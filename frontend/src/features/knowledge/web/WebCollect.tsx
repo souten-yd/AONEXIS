@@ -56,10 +56,11 @@ function when(t: number | null | undefined) {
 }
 
 /** 断っているサイトを巡回する設定に変える前の確認（1 回）。 */
-function AllowConfirm({ host, busy, onConfirm, onClose }: { host: string; busy: boolean; onConfirm: () => void; onClose: () => void }) {
+function AllowConfirm({ host, unknown, busy, onConfirm, onClose }: { host: string; unknown: boolean; busy: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
-    <ConfirmDialog title={`${host} を巡回する設定にしますか？`} confirmLabel="巡回する設定にする" danger={false} busy={busy} onConfirm={onConfirm} onClose={onClose}
-      message="このサイトは robots.txt で bot の巡回を断っています。設定を変えると、その意思に反して巡回します。">
+    <ConfirmDialog title={`${host} を巡回する設定にしますか？`} confirmLabel="設定を変える" danger={false} busy={busy} onConfirm={onConfirm} onClose={onClose}
+      message={unknown ? "このサイトが bot の巡回を断っているか、確かめられませんでした。設定を変えると、確かめないまま巡回します。"
+        : "このサイトは robots.txt で bot の巡回を断っています。設定を変えると、その意思に反して巡回します。"}>
       <ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400" data-testid="crawl-allow-terms">
         <li>サイトの利用規約は自分で確かめてください。</li>
         <li>間隔は 10 秒以上あけ、同じサイトの中だけを上限つきで読みます。</li>
@@ -402,7 +403,7 @@ export function WebCollect({ preset }: {
       {(data ?? []).length > 0 && <ul className="space-y-2" data-testid="crawl-list">{data!.map((c) => <Row key={c.id} c={c} can={can} labels={labels} />)}</ul>}
       <SiteRules canManage={canManage} busy={act.setSite.isPending} onAllow={setAllowing} onMode={setMode} />
       {allowing && (
-        <AllowConfirm host={allowing} busy={act.setSite.isPending} onClose={() => setAllowing(null)}
+        <AllowConfirm host={allowing} unknown={info?.host === allowing && info.robots === "unknown"} busy={act.setSite.isPending} onClose={() => setAllowing(null)}
           onConfirm={() => act.setSite.mutate({ host: allowing, mode: "allow" }, {
             onSuccess: () => { show(`${allowing} を巡回する設定にしました`); setRefused(null); setAllowing(null); },
             onError: (e) => { show(e instanceof Error ? e.message : "変えられませんでした", "error"); setAllowing(null); },

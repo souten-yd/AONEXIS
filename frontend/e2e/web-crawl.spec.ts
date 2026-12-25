@@ -135,7 +135,7 @@ for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
 
 /** 目的: bot を断っているサイトは既定では始められず、その場で理由とスイッチが出る。スイッチは確認を 1 回はさんでから設定を変える。
  *  評価: 断っている URL では「始める」が押せない → スイッチ → 確認（相手の意思に反する・利用規約・10 秒以上・ログインや CAPTCHA は回避しない）→
- *        キャンセルでは PUT しない → 「巡回する設定にする」で PUT {mode:"allow"} が 1 回 → 始められる。変えたサイトは一覧に出て、元に戻せる・いつも巡回しないにできる。
+ *        キャンセルでは PUT しない → 「設定を変える」で PUT {mode:"allow"} が 1 回 → 始められる。変えたサイトは一覧に出て、元に戻せる・いつも巡回しないにできる。
  *  根拠: docs/PLAN-knowledge-patent-refresh.md §4（既定 OFF・確認 1 回）。 対象: api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host} */
 test("巡回: 断っているサイトは既定で始められず、確認してから設定を変える", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
@@ -161,7 +161,7 @@ test("巡回: 断っているサイトは既定で始められず、確認して
   await expect(page.getByTestId("crawl-start")).toBeDisabled();
 
   await sw.click();
-  await dialog.getByRole("button", { name: "巡回する設定にする" }).click();
+  await dialog.getByRole("button", { name: "設定を変える" }).click();
   await expect.poll(() => state.puts).toEqual([{ host: "closed.example.test", mode: "allow" }]);
   await expect(check).toHaveAttribute("data-mode", "allow");
   await expect(sw).toHaveAttribute("aria-checked", "true");

@@ -112,6 +112,9 @@ def fallback(html: str, url: str = "") -> dict:
         tag.insert_before("\n")
     for level in range(1, 7):
         for h in soup.find_all(f"h{level}"):
+            for a in h.find_all("a"):
+                if a.get_text(strip=True) in ("¶", "#", "§", "🔗"):      # 見出しへのリンクの目印（文書サイトに多い）。題の一部ではない
+                    a.decompose()
             h.insert_before("#" * level + " ")
     lines = [" ".join(line.split()) for line in soup.get_text().splitlines()]
     text = "\n".join(line for line in lines if line)

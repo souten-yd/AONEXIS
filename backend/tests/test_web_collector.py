@@ -129,6 +129,8 @@ def test_fallback_extraction_keeps_headings_and_paragraphs(monkeypatch):
     assert text.index("窒化ガリウム") < text.index("ゲート抵抗") and "\n" in text
     assert out["links"][0]["url"] == "https://example.com/next" and out["extractor"] == "beautifulsoup"
     assert "trafilatura_not_installed" in out["warnings"]
+    marked = '<h1>題<a class="headerlink" href="#t">¶</a></h1><h2><a href="/b">別の章</a></h2><p>段落記号 ¶ の説明</p>'      # 見出しへのリンクの目印だけを落とす
+    assert asyncio.run(extract.extract(marked, "https://example.com/a"))["markdown"].splitlines() == ["# 題", "## 別の章", "段落記号 ¶ の説明"]
 
 
 def test_japanese_legacy_encodings_are_decoded():
