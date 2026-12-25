@@ -154,6 +154,14 @@ def test_the_conclusion_sees_the_well_supported_rows_first_and_keeps_all_their_s
 
 # ---- 分からない事・次に掘る所 ----
 
+def test_follow_up_questions_written_without_bullets_are_kept():
+    """目的: 「次に掘る所」（画面の「掘る」ボタンの元）が消えないこと。
+    根拠: モデルが行頭の「- 」を付けずに並べ、3 本の調査すべてで見出しごと消えた（2026-12-25 実測）。評価: 印が無くても 1 行を 1 項目として載せ、画面へ渡る。"""
+    text = f"{rnext.UNKNOWN_HEAD}\n- 相場の幅の理由が、この一覧では分からない。[5]\n\n{rnext.NEXT_HEAD}\n2026年の見積もり額を、容量ごとに比べる。\n2027年の公募の条件を、前の年と比べる。\n"
+    out = rnext.chapter(text, query="蓄電池の相場", titles=["価格"], rows=[("相場は110万円である。", [5])], differ=[], thin=[])
+    assert rnext.next_questions(out) == ["2026年の見積もり額を、容量ごとに比べる", "2027年の公募の条件を、前の年と比べる"]
+
+
 BODY = [("相場は80万円から200万円である。", [5]), ("相場は110万円から260万円である。", [6]), ("DR補助金の上限は60万円である。", [1])]
 
 
