@@ -395,7 +395,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
                       if not g.chapter and not away and isinstance(part, list) and (count := sum(id(c) in shown for c in part)) <= rnext.THIN]}
     rows = rcc.candidates(kept)
     picked, unknown = await asyncio.gather(
-        close("結論", rcc.prompt(query, rows, [len(_backed(c)) for c in rows], asked), rcc.MAX_TOKENS, lambda t: bool(rcc.read(t, len(rows)) or rcc.answers(t, rows) or rcc.absent(t, len(asked))), "一覧の行が選ばれませんでした", rcc.SYSTEM) if rows else asyncio.sleep(0, ""),
+        close("結論", rcc.prompt(query, rows, [len(_backed(c)) for c in rows], asked), rcc.MAX_TOKENS, lambda t: bool(rcc.read(t, len(rows)) or rcc.answers(t, rows) or rcc.absent(t, len(rcc.questions(asked, query)))), "一覧の行が選ばれませんでした", rcc.SYSTEM) if rows else asyncio.sleep(0, ""),
         close(rnext.NEXT_TITLE, rnext.ask(marked, query, assessment.gaps, **hints), 900, rnext.usable, "項目がありませんでした"))
     answered = await answers(unknown) if unknown and judged else {}
     listing = [(g.title, lines(part, checker.line), away) for g, part, away in zip(groups, parts, elsewhere) if not g.chapter]
@@ -422,7 +422,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     at = {id(rows[n]): i for i, used in reversed(refused.items()) for n in used}
     lead += [(at.get(id(row), len(written)), claim) for row, claim in zip(more, checker.repeat("結論", more))]
     lead = [claim for _, claim in sorted(lead, key=lambda x: x[0])]
-    heard = rcc.questions(asked)
+    heard = rcc.questions(asked, query)
     absent = "".join(f"「{heard[k][0]}」" for k in rcc.absent(picked, len(heard))) if picked else ""
     report = "\n\n".join(filter(None, [
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) + (f"\n\n> {absent}の答えは、集めた資料には見つかりませんでした。" if absent else "") if picked or not rows else dr._missing_chapter("結論", missing_reason(missing, "結論")),

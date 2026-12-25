@@ -561,3 +561,21 @@ def test_what_is_asked_for_each_thing_is_answered_one_thing_a_line():
     assert "1 方法ごとの効果・費用。1 行に書く方法は 1 つだけ" in text and "\n2 向かない人\n3 地域ごとの差" in text
     report, _, _ = write(Llm("変えません", conclusion="無し 1"), asked=["方法ごとの効果", "方法ごとの費用"])
     assert "> 「方法ごとの効果・費用」の答えは、集めた資料には見つかりませんでした。" in report
+
+
+def test_a_question_that_wants_a_choice_is_answered_first():
+    """目的: 「どちらが安いか」に、どちらかを言い切る 1 行を先頭に頼む。
+    根拠: 暖房の問いで、広さごとの金額だけが並び、結局どちらが安いかを言わない結論になった（2026-12-25 の実物）。
+    対象: research_conclude.questions・prompt。評価: 選ぶ問い・できるかの問い・何かを聞く問いだけに足す。聞かれた事が無い計画には足さない。"""
+    first = lambda q: rcc.questions(["費用の差"], q)[0]      # noqa: E731
+    assert first("エアコンと石油ファンヒーターのどちらが安いか")[0] == first("SQLite を使うのはどこまで現実的か")[0] == first("効いた取り組みは何か")[0] == "問いへの答え"
+    assert first("種類ごとの費用の違い") == ("費用の差", "費用の差") and rcc.questions([], "どちらか") == []
+    assert "1 問いへの答えそのもの。どちら" in rcc.prompt("どちらが安いか", [], [], ["費用の差"]) and "\n2 費用の差" in rcc.prompt("どちらが安いか", [], [], ["費用の差"])
+
+
+def test_the_same_answer_in_other_words_is_kept_once():
+    """目的・根拠: 「6〜8 畳の部屋では」「6〜8 畳の個室では」と、同じ値の答えが 2 行並んだ（2026-12-25 の実物）。対象: research_conclude.answers。評価: 値も言葉も重なる物だけを除き、広さの違う答えは残す。"""
+    rows = [{"text": "x"}] * 3
+    raw = ("答え 1: 6〜8畳の部屋では、エアコンが月額約2,520円、石油ファンヒーターが月額約3,300円である。\n答え 2: 6〜8畳の個室では、エアコンの月額は約2,520円、石油ファンヒーターの月額は約3,300円である。\n"
+           "答え 3: 14〜18畳の部屋では、エアコンが月額約6,480円、石油ファンヒーターが月額約8,430円である。")
+    assert [used for _, used in rcc.answers(raw, rows)] == [[0], [2]]
