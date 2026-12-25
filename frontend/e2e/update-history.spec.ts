@@ -2,6 +2,7 @@
 //       - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る
 //       - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない
 //       320px でも横にはみ出さない。
+//       - 最後に確かめた時刻と結果を出し、この起動では動かないときは理由を出す（2026-12-26 Mac は「入」のまま動いていなかった）
 // 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、
 //       通知先が無く画面にも出ないので気づけなかった。API は模擬する。
 import { expect, test } from "@playwright/test";
@@ -17,6 +18,7 @@ const history = { items: [
 for (const width of [320, 1280]) {
   test(`update history and one-time auto update notice (${width}px)`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E credentials required");
+    let stopped = "";
     await page.setViewportSize({ width, height: 800 });
     await establishSession(page, context);
     await page.route(/\/api\/v1\/system\/control-deck-update\/history$/, (route) => route.fulfill({ json: history }));
@@ -25,7 +27,8 @@ for (const width of [320, 1280]) {
       current_release_tag: "ControlDeck_v0.97",
       update_available: true, can_update: true, error: "", job: {} } }));
     await page.route(/\/api\/v1\/system\/control-deck-update\/auto$/, (route) => route.fulfill({ json: {
-      enabled: true, idle_minutes: 5, check_interval_minutes: 30, busy: ["LLM の推論中"] } }));
+      enabled: true, idle_minutes: 5, check_interval_minutes: 30, busy: ["LLM の推論中"], stopped,
+      last_check: { at: now - 60, note: "最新です" } } }));
     await page.addInitScript(() => { if (!sessionStorage.getItem("cleared")) { localStorage.removeItem("control-deck-auto-update-seen"); sessionStorage.setItem("cleared", "1"); } });
 
     await page.goto("/");
@@ -43,6 +46,7 @@ for (const width of [320, 1280]) {
     await expect(list.locator("li").nth(1)).toContainText("失敗: 更新後の画面が配信されません");
     await expect(list.locator("li").nth(2)).toContainText("手動");
     await expect(page.locator("[data-auto-update-wait]")).toContainText("v0.98 の適用を待っています: LLM の推論中");
+    await expect(page.locator("[data-auto-update-last]")).toContainText("（最新です）");   // 本当に確かめているかが分かる（2026-12-26）
     // 何から何へ更新するのかを Release の名前で出す（コミットの羅列だけにしない）
     await expect(page.locator("[data-update-current]")).toContainText("いまの版: v0.97");
     await expect(page.locator("[data-update-latest]")).toContainText("最新の正式 Release: v0.98");
@@ -50,6 +54,10 @@ for (const width of [320, 1280]) {
     await page.getByRole("button", { name: "本体を更新" }).click();
     await expect(page.getByText("v0.97 から v0.98 へ更新し")).toBeVisible();
     await page.getByRole("button", { name: "キャンセル" }).click();
+    stopped = "検証用に隔離した起動のため、自動では更新しません";     // 設定が「入」でも動かない起動は、そう書く
+    await page.reload();
+    await expect(page.locator("[data-auto-update-stopped]")).toContainText("自動では更新しません");
+    await expect(page.locator("[data-auto-update-wait], [data-auto-update-last]")).toHaveCount(0);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/update-history-${width}.png`, fullPage: true });

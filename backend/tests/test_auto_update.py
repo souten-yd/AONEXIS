@@ -287,3 +287,45 @@ def test_the_result_written_after_the_restart_is_still_reported(env, monkeypatch
     with pytest.raises(asyncio.CancelledError):
         run(auto_update.auto_update_loop())
     assert rounds == [[], ["AONEXIS を更新しました"], ["AONEXIS を更新しました"]]
+
+
+@pytest.mark.parametrize(("isolated", "chosen", "runs"), [("", "", True), ("1", "", False), ("1", "0", False), ("1", "1", True)])
+def test_an_isolated_copy_updates_itself_only_when_chosen(env, monkeypatch, isolated, chosen, runs):
+    """目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
+    根拠: 2026-12-26 Mac の本体が、設定は「入」のまま一度も自動で確かめていなかった（隔離の印だけを見て繰り返しを終えていた）。
+    対象: auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。"""
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED", isolated)
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED_UPDATE", chosen)
+    ticks = []
+
+    async def tick(since, now):
+        ticks.append(now)
+
+    async def report():
+        return None
+
+    monkeypatch.setattr(auto_update, "tick", tick)
+    monkeypatch.setattr(auto_update, "report_result_once", report)
+
+    async def go():
+        loop = asyncio.create_task(auto_update.auto_update_loop())
+        await asyncio.wait([loop], timeout=0.2)
+        loop.cancel()
+
+    run(go())
+    assert (len(ticks) == 1) is runs and (auto_update.stopped() == "") is runs
+
+
+def test_the_last_check_is_kept_for_the_screen(env, monkeypatch):
+    """目的: 自動の更新が本当に確かめているかを、画面で分かるようにする。根拠: 2026-11-20 と 2026-12-26 の利用者
+    「自動更新が動いていない気がする」「どうなっている」。対象: tick の last_check。評価: 最新・失敗・待ちのそれぞれで、時刻と理由が残る。"""
+    monkeypatch.setattr(auto_update, "last_check", {})
+    env["status"]["update_available"] = False
+    run(auto_update.tick(None, 0.0))
+    assert auto_update.last_check["note"] == "最新です" and auto_update.last_check["at"] > 0
+    env["status"].update(update_available=True, error="公式の正式Releaseを確認できません")
+    run(auto_update.tick(None, 0.0))
+    assert "確認できません" in auto_update.last_check["note"]
+    env["status"]["error"], env["busy"] = "", ["LLM の推論中"]
+    run(auto_update.tick(None, 0.0))
+    assert auto_update.last_check["note"] == "ControlDeck_v0.13 を待っています: LLM の推論中"
