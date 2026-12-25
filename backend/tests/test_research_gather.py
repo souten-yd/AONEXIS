@@ -96,7 +96,7 @@ def test_sources_follow_the_kind_of_question():
     everything = ["web", "academic", "github", "direct"]
     rules = rs.first_asks(_outline(), everything)
     assert _names(rules) == {"web"} and sum(a.query.endswith("site:go.jp") for a in rules) == 1
-    assert {a.aspect for a in rules} == {-1, *range(len(NAMES))} and len(rules) <= rs.WEB_FIRST
+    assert {a.aspect for a in rules} == {-1, *range(len(NAMES))} and len(rules) <= rs.WEB_ROOM[0]
     assert _names(rs.first_asks(_outline(kinds=["tech"]), everything)) == {"web", "github", "hackernews", "openalex_recent"}
     papers = rs.first_asks(_outline(kinds=["academic", "new"]), everything)
     assert _names(papers) == {"web", "openalex", "europepmc", "arxiv"}      # OpenAlex へは 1 本だけ
@@ -127,7 +127,32 @@ def test_results_of_special_sources_must_be_about_the_subject():
 def test_paraphrases_survive_when_there_are_too_many_queries():
     outline = _outline(aspects=[{"name": n, "query": f"{n} 資料"} for n in ("窓", "壁", "床", "屋根", "換気", "給湯", "照明", "家電")])
     asks = [a for a in rs.first_asks(outline, ["web"]) if a.source == "web"]
-    assert len(asks) == rs.WEB_FIRST and {*outline.ja, *outline.en} <= {a.query for a in asks}
+    assert len(asks) == rs.WEB_ROOM[0] and {*outline.ja, *outline.en} <= {a.query for a in asks}
+
+
+def test_scarce_searches_go_to_the_question_first_and_words_use_the_encyclopedia():
+    """根拠: 2026-12-25 の実測で、DuckDuckGo は間隔を空けても短い間の 11 本目を断り、2 周目（足りない観点・新しい言葉）が全部失敗した。
+    評価: 少ない枠でも、問い全体の日本語と英語・公的な資料・言い換えが残り、1 周目と 2 周目で 10 本を超えない。新しい言葉は百科で引き、Web を選んでいないときは引かない。"""
+    from app.workflows.research_tools import DUCK_ROOM
+
+    outline = _outline()
+    first = [a for a in rs.first_asks(outline, ["web"], DUCK_ROOM[0]) if a.source == "web"]
+    assert len(first) <= DUCK_ROOM[0] and {outline.ja[0], outline.en[0], outline.ja[1], outline.en[1]} <= {a.query for a in first}
+    wanted = [(f"{x} 調査", i) for i, x in enumerate(("測定", "助成", "結露", "工期", "騒音", "保険"))]
+    second = rs.next_asks(outline, wanted, ["web"], [], terms=["気密測定（C 値）", "ZEH"], room=DUCK_ROOM[1])
+    assert _names(second) == {"web", "wikipedia"} and sum(a.source == "web" for a in second) == DUCK_ROOM[1] and sum(DUCK_ROOM) <= 10
+    assert "wikipedia" not in _names(rs.next_asks(outline, wanted, ["rag", "academic"], [], terms=["ZEH"]))
+
+
+def test_an_encyclopedia_page_about_something_else_is_dropped(monkeypatch):
+    """根拠: 「卒FIT」を引くと、人物の一覧が返った。評価: 引いた言葉（括弧の中の読みも可）が題名か冒頭に出てくる項目だけが残る。"""
+    from app.workflows import external_search
+
+    async def found(source, query, limit):
+        return [{"title": "Vehicle-to-grid", "snippet": "V2G, V2H and V2B"}, {"title": "人物の一覧", "snippet": "大学に関係する人物"}]
+
+    monkeypatch.setattr(external_search, "search", found)
+    assert [x["title"] for x in run(rs.searcher(None, None, _outline())("wikipedia", "V2H（Vehicle to Home）", 2))] == ["Vehicle-to-grid"]
 
 
 def test_the_second_round_does_not_repeat_a_query():

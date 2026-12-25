@@ -260,7 +260,8 @@ class CrawlTransport:
                                 raise StopCrawl("blocked")
                             if response.status == 200 and "html" in response.content_type.casefold() and len(response.body) < 60_000:
                                 from app.web_collector import fetch
-                                if fetch._CAPTCHA.search(fetch._decode(response.body[:20_000], response.content_type)):
+                                body = fetch._decode(response.body, response.content_type)
+                                if fetch.is_challenge(body, fetch.visible_text(body)):
                                     self.stopped = True
                                     self.retry_after = 3600.0
                                     raise StopCrawl("captcha")

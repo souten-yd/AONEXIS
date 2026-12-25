@@ -32,7 +32,7 @@ import time
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
-from app.web_collector import egress
+from app.web_collector import egress, fetch
 from app.workflows import research_keys
 
 logger = logging.getLogger("control_deck.workflows.research_tools")
@@ -43,7 +43,7 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 30
 MAX_SITES = 6
 MAX_LINKS = 30
-UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"   # 一般の名前（利用者の情報を入れない）
+UA = fetch.UA   # ページの取得と同じ、製品の名前（ブラウザを名乗らない。利用者・機械の情報も入れない）
 TIME_RANGES = ("day", "week", "month", "year")
 _TIME_DAYS = {"day": 1, "week": 7, "month": 31, "year": 366}
 
@@ -644,6 +644,37 @@ def _is_ddg_ad(href: str) -> bool:
     return (host == "duckduckgo.com" or host.endswith(".duckduckgo.com")) and parts.path == "/y.js"
 
 
+class Pace:
+    """1 つの相手への送り方。続けて送るのは burst 本までで、その後は every 秒に 1 本。断られたら rest 秒は送らない。
+    3 秒足らずに 11 本を送ると DuckDuckGo に断られ、続く検索も全部断られた（2026-12-25 実測）。"""
+
+    def __init__(self, burst: int, every: float, rest: float) -> None:
+        self.burst, self.every, self.rest = burst, every, rest
+        self.due = self.closed = 0.0      # 次の 1 本の番・断られた後に送り始めてよい時刻
+
+    def refused(self) -> None:
+        self.closed = time.monotonic() + self.rest
+
+    @property
+    def resting(self) -> bool:
+        return time.monotonic() < self.closed
+
+    async def turn(self) -> None:
+        now = time.monotonic()
+        self.due = max(self.due, now) + self.every
+        try:
+            await asyncio.sleep(max(0.0, self.due - now - self.burst * self.every))
+        except asyncio.CancelledError:      # 送らずにやめた分の番を返す
+            self.due -= self.every
+            raise
+
+
+# 間隔を空けても、短い間に 11 本目で断られた（同日 2 回）。調査は 1 周目と 2 周目で合わせて 10 本までにする
+DUCK_PACE = Pace(burst=7, every=4, rest=60)
+DUCK_ROOM = (6, 4)
+DUCK_REFUSED = "DuckDuckGo に検索を断られました（{}）。時間をおいて試してください"
+
+
 async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict]:
     """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。広告は入れない。
     断られて（202 のロボット確認・403・429 など）結果が無いときは、0 件ではなく失敗にする。"""
@@ -651,6 +682,9 @@ async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict
     from bs4 import BeautifulSoup
 
     results: list[dict] = []
+    await DUCK_PACE.turn()
+    if DUCK_PACE.resting:
+        raise SearchEngineError(DUCK_REFUSED.format("少し前"))
     try:
         r = await _get("https://html.duckduckgo.com/html/", params={"q": query, **({"df": period} if period else {})}, accept="text/html",
                        headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
@@ -667,7 +701,8 @@ async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict
         results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
                         "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
     if not results and r.status_code != 200:
-        raise SearchEngineError(f"DuckDuckGo に検索を断られました（{r.status_code}）。時間をおいて試してください")
+        DUCK_PACE.refused()
+        raise SearchEngineError(DUCK_REFUSED.format(r.status_code))
     return results
 
 
@@ -684,6 +719,14 @@ async def _without_searxng() -> bool:
         return not await asyncio.to_thread(searxng.registered)
     except SQLAlchemyError as e:
         raise SearchEngineError(f"SearXNG の登録を確かめられません: {type(e).__name__}") from e
+
+
+async def web_room(engine: str, searxng_url: str = "") -> tuple[int, int] | None:
+    """調査の 1 周目と 2 周目に頼んでよい一般検索の本数。DuckDuckGo だけのときに少なくする。None は決まりどおり。"""
+    try:
+        return DUCK_ROOM if engine != "searxng" or not searxng_url and await _without_searxng() else None
+    except SearchEngineError:      # 登録を確かめられない。検索そのものが理由つきで失敗する
+        return None
 
 
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
@@ -1070,9 +1113,6 @@ async def read_hn(url: str) -> dict | None:
     return {"title": item.get("title", ""), "text": text, "date": str(item.get("created_at") or "")[:10], "links": links}
 
 
-_CHALLENGE = re.compile(r"prove your humanity|just a moment|verify you are (?:a )?human|attention required|access denied|ロボットではありません", re.I)
-
-
 async def read_page(url: str, focus: str = "", max_chars: int = 6000, *, ranker=rerank_scores) -> dict:
     """1 ページを読む。{"ok", "url", "title", "date", "text"（抜粋）, "links", "total_chars", "truncated", "error"}。"""
     ensure_external_allowed("ページの取得")
@@ -1102,11 +1142,7 @@ async def read_page(url: str, focus: str = "", max_chars: int = 6000, *, ranker=
         text, truncated = await select_excerpt(special["text"], focus, max_chars, ranker=ranker)
         return {"ok": True, "url": url, "title": special["title"], "date": special["date"], "text": text,
                 "links": page_links(special["links"], url, focus), "total_chars": len(special["text"]), "truncated": truncated}
-    from app.web_collector import fetch
-
     page = await fetch.collect(url, limit_chars=400_000, render="auto")
-    if page["status"] == "success" and _CHALLENGE.search(f"{page.get('title', '')}\n{page['markdown'][:300]}") and len(page["markdown"]) < 1500:
-        page = {**page, "status": "captcha", "error": "ロボット確認のページ（回避しません）"}
     if page["status"] == "success" and len(page["markdown"].strip()) < 80:
         page = {**page, "status": "empty", "error": "本文がほとんど取れませんでした（ログイン・ロボット確認・JavaScript が要るページの可能性）"}
     if page["status"] != "success":

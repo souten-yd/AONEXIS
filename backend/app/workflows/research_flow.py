@@ -71,7 +71,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
               plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True, academic_for_dig: bool = True,
-              search_notes: list[str] | None = None) -> dict:
+              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None) -> dict:
     """引数と戻り値の意味は deep_research.run_deep_research と同じ。flow は量（research_budget）で、呼び出し側が明示した数を反映した物。"""
     from app.workflows import deep_research as dr
     from app.workflows.research_source_quality import apply_quality, mark_single_source
@@ -85,6 +85,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     c_search = clock.wrap(meter.count("search", complete), rbroad.COLLECT_PART)
     c_shape = shape_clock.wrap(meter.count("search", complete), 1.0)
     c_write, c_verify = meter.count("write", complete), meter.count("verify", complete)
+    room = web_room or rs.WEB_ROOM
     ledger = meter.ledger = BudgetLedger(flow.calls, verify=False)
     allowed = list(dict.fromkeys(t for t in source_types or () if t in SOURCE_TYPES)) or ["web", "academic", "github", "direct"]
 
@@ -114,7 +115,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                            allow=lambda: ledger.take("overview"), papers=flow.papers, pool=flow.pool) as gather:
         gather.add(initial_sources or [], rs.Ask("provided", query))
         gather.add([{"title": url, "url": url} for url in URL_RE.findall(query)], rs.Ask("direct", "direct URL"))
-        await gather.collect(rs.first_asks(outline, allowed), pages=flow.fetch)
+        await gather.collect(rs.first_asks(outline, allowed, room[0]), pages=flow.fetch)
         stop = "max_rounds"
         for _ in range(1, max(1, flow.rounds)):
             emit("discover", "足りない観点と、問いに無かった大事な言葉を探しています", len(gather.rounds), pages=len(gather.texts))
@@ -123,7 +124,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                                                 _repositories(query, outline, gather, allowed, clock))
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
-            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries)
+            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, terms=[w.term for w in seen.words], room=room[1])
             if clock.over(rbroad.COLLECT_PART):
                 stop = "time_limit"
                 break
@@ -269,7 +270,7 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> l
     資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
     from app.workflows.claim_check import _terms
 
-    of_word = {w.query: i for i, w in enumerate(words)}
+    of_word = {q: i for i, w in enumerate(words) for q in (w.query, w.term)}
     terms = [_terms(f"{a.name} {a.query}") for a in outline.aspects]
     groups: list[list[int]] = [[] for _ in outline.aspects]
     about: list[list[int]] = [[] for _ in words]
@@ -292,20 +293,27 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> l
     numbers = list(dict.fromkeys(n for g in about for n in g))
     if numbers:
         names = "、".join(w.term for w in words)
-        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く", 
-                                lambda texts: _word_lead(words, texts)))
+        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く",
+                                lambda claims, line: _word_chapter(words, claims, line)))
     return out
 
 
-def _word_lead(words: list[rdis.Word], texts: list[str]) -> str:
-    """新しい言葉の章の前置き。根拠の文で説明できた言葉と、見かけただけの言葉を分ける。"""
-    body = " ".join(texts).casefold()
-    told = [w for w in words if w.term.casefold() in body]
-    rest = [w.term for w in words if w not in told]
-    rows = ["> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です" + (f": {'、'.join(f'**{w.term}**' for w in told)}" if told else "。")]
-    if rest:
-        rows.append(f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}")
-    return "\n".join(rows)
+def _word_chapter(words: list[rdis.Word], claims: list[dict], line: Callable[[dict], str]) -> str:
+    """新しい言葉の章。言葉ごとに、その言葉が出てくる文だけを並べる。どの言葉も出てこない文は載せない。根拠の文で説明できなかった言葉は、名前だけを挙げる。"""
+    told: dict[str, list[str]] = {w.term: [] for w in words}
+    for claim in claims:
+        if (word := next((w for w in words if _names(w).search(claim["text"])), None)) is not None:
+            told[word.term].append(line(claim))
+    rest = [term for term, rows in told.items() if not rows]
+    return "\n\n".join([
+        "> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です。", *(f"### {term}\n\n" + "\n".join(rows) for term, rows in told.items() if rows),
+        *([f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}"] if rest else [])])
+
+
+def _names(word: rdis.Word) -> re.Pattern[str]:
+    """文の中でその言葉を見つける型。「Expert Choice (EC)」は、括弧の外の名前でも中の略でもよい。"""
+    names = [n.strip() for n in re.split(r"[（()）]", word.term) if len(n.strip()) > 1] or [word.term]
+    return re.compile("|".join(rf"(?<![A-Za-z0-9]){re.escape(n)}(?![A-Za-z0-9])" for n in names), re.I)
 
 
 async def _verified(checker: Any, report: str, metrics: dict, ledger: Any) -> tuple[str, list[dict], dict]:

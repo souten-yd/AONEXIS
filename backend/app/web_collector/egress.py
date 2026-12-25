@@ -203,6 +203,25 @@ def lan_policy(entries: Iterable[str]) -> Policy:
     return Policy(allow_networks=tuple(networks), allow_hosts=frozenset(hosts), lan_any_port=bool(networks or hosts))
 
 
+STAGGER_S = 0.25   # 次の IP を試すまでの間（RFC 8305 の推奨値）
+_dropping: set[asyncio.Task] = set()
+
+
+def _drop(tasks: set[asyncio.Task]) -> None:
+    """使わない接続を取り消し、もうつながっていた物は閉じる（呼び出し側は待たない）。"""
+    async def close() -> None:
+        for result in await asyncio.gather(*tasks, return_exceptions=True):
+            if isinstance(result, httpcore.AsyncNetworkStream):
+                await result.aclose()
+
+    if tasks:
+        for task in tasks:
+            task.cancel()
+        closing = asyncio.create_task(close())
+        _dropping.add(closing)
+        closing.add_done_callback(_dropping.discard)
+
+
 class GuardedBackend(httpcore.AsyncNetworkBackend):
     """httpcore の接続を、検査済みの IP へ固定する。"""
 
@@ -211,15 +230,30 @@ class GuardedBackend(httpcore.AsyncNetworkBackend):
         self._policy = policy
 
     async def connect_tcp(self, host, port, timeout=None, local_address=None, socket_options=None):
-        addresses = await resolve_public(host, int(port), self._policy)
-        last: Exception | None = None
-        for address in addresses:
-            try:
-                return await self._inner.connect_tcp(address, port, timeout=timeout, local_address=local_address,
-                                                     socket_options=socket_options)
-            except (httpcore.ConnectError, httpcore.ConnectTimeout, OSError) as exc:
-                last = exc
-        raise httpcore.ConnectError(str(last) if last else "接続できません")
+        """検査済みの IP だけを STAGGER_S ずつずらして試し、最初につながった物を使う（つながらない IP で時間切れまで待たない）。
+        残りは取り消し、同時につながった物・外から取り消されたときの物も必ず閉じる。"""
+        waiting = iter(await resolve_public(host, int(port), self._policy))
+        running: set[asyncio.Task] = set()
+        last: BaseException | None = None
+        try:
+            while True:
+                address = next(waiting, None)
+                if address is not None:
+                    running.add(asyncio.create_task(self._inner.connect_tcp(
+                        address, port, timeout=timeout, local_address=local_address, socket_options=socket_options)))
+                elif not running:
+                    raise httpcore.ConnectError(str(last) if last else "接続できません")
+                done, _ = await asyncio.wait(running, timeout=None if address is None else STAGGER_S,
+                                             return_when=asyncio.FIRST_COMPLETED)
+                for task in done:
+                    running.discard(task)
+                    last = task.exception()
+                    if last is None:
+                        return task.result()         # ここから先に await は無い（つながった物を受け取る前に取り消されない）
+                    if not isinstance(last, (httpcore.ConnectError, httpcore.ConnectTimeout, OSError)):
+                        raise last
+        finally:
+            _drop(running)
 
     async def connect_unix_socket(self, *args, **kwargs):  # noqa: D401 - 使わせない
         raise EgressRejected("UNIX ソケットへは接続しません")

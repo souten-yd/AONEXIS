@@ -5,7 +5,7 @@
 - DNS の答えに内部のアドレスが 1 つでも混ざれば拒むこと。リダイレクトの先も各段で検査すること。
 - 接続は**検査した IP にそのまま**行うこと（検査の後で別に名前解決しない。DNS rebinding の対策）。Host は元の名前のまま。
 - 失敗を status で区別すること（security_rejected / blocked / captcha / too_large / http_error）。
-- Trafilatura が無くても、見出し・段落の区切りを残して本文を取り出すこと（以前は 1 行に連結）。
+- 機能「Web 本文抽出」が無くても、見出し・段落・表の区切りを残して本文を取り出すこと（以前は 1 行に連結）。
 - Deep Research の `_page_text` と Workflow の `web.scrape` が同じ安全な取得を使うこと。
 
 根拠: docs/research-web-collector.md §1・§3、docs/PLAN-web-collector.md W1（2026-11-21 利用者「検索基盤の強化」）。
@@ -128,7 +128,8 @@ def test_fallback_extraction_keeps_headings_and_paragraphs(monkeypatch):
     assert "メニュー" not in text and "著作権" not in text
     assert text.index("窒化ガリウム") < text.index("ゲート抵抗") and "\n" in text
     assert out["links"][0]["url"] == "https://example.com/next" and out["extractor"] == "beautifulsoup"
-    assert "trafilatura_not_installed" in out["warnings"]
+    assert "| 従来 | 10 W |" in text
+    assert "web_extract_not_installed" in out["warnings"]     # 抽出の部品を resiliparse に替えたので、名前から部品の名を外した
 
 
 def test_japanese_legacy_encodings_are_decoded():
@@ -156,10 +157,10 @@ def test_deep_research_and_workflow_scrape_share_the_guarded_fetch(server, monke
 
 
 @pytest.mark.skipif(not __import__("os").environ.get("CONTROL_DECK_TEST_WEB_EXTRACT_PYTHON"),
-                    reason="Trafilatura の入った venv を CONTROL_DECK_TEST_WEB_EXTRACT_PYTHON で渡したときだけ（CI は外へ出ない）")
-def test_trafilatura_worker_extracts_markdown_in_a_separate_process(monkeypatch):
-    """本物の Trafilatura を専用 venv の子プロセスで動かす。表・見出しを Markdown で残し、メニュー・フッターを落とす。
-    短すぎる抽出は網羅寄りでやり直す。worker は使い回し、壊れたら起こし直す。"""
+                    reason="resiliparse の入った venv を CONTROL_DECK_TEST_WEB_EXTRACT_PYTHON で渡したときだけ（CI は外へ出ない）")
+def test_resiliparse_worker_extracts_markdown_in_a_separate_process(monkeypatch):
+    """本物の resiliparse を専用 venv の子プロセスで動かす。表・見出しを Markdown で残し、メニュー・フッターを落とす。
+    短い本文と、記事の一覧の見出しも落とさない。worker は使い回し、壊れたら起こし直す。"""
     import os
     from pathlib import Path
 
@@ -171,18 +172,21 @@ def test_trafilatura_worker_extracts_markdown_in_a_separate_process(monkeypatch)
         second = await extract.extract("<html><body><div id=app></div><p>短い</p></body></html>", "https://example.com/b")
         await extract._worker.stop()                       # 壊れた・殺された後も次の要求で起こし直す
         third = await extract.extract(ARTICLE, "https://example.com/a", "documentation")
-        version = await extract.worker_version(python)
+        listing = await extract.extract("<html><body><h1>新着</h1>" + "".join(
+            f'<div><a href="/n/{i}">窒化ガリウムの新しい素子を発表、損失を {i} 割減らす</a><span>12月{i}日</span></div>' for i in range(1, 10))
+            + "</body></html>", "https://example.com/")
         await extract.shutdown()
-        return first, second, third, version
+        return first, second, third, listing
 
-    first, second, third, version = asyncio.run(run())
-    assert first["extractor"].startswith("trafilatura 2.") and version.startswith("2.")
+    first, second, third, listing = asyncio.run(run())
+    assert first["extractor"] == "resiliparse" and first["warnings"] == []
     md = first["markdown"]
     assert "窒化ガリウム" in md and "メニュー" not in md and "著作権" not in md
-    assert "|" in md and "10 W" in md                    # 表は Markdown の表で残る
+    assert "# ゲート駆動の損失を減らす" in md and "## 方法" in md and "| 従来 | 10 W |" in md
     assert first["title"].startswith("ゲート駆動の損失") and first["links"][0]["url"] == "https://example.com/next"
     assert "短い" in second["markdown"]
     assert "窒化ガリウム" in third["markdown"]
+    assert all(f"損失を {i} 割減らす" in listing["markdown"] for i in range(1, 10))
 
 
 def test_knowledge_and_patent_url_import_use_the_body_not_the_whole_page(server, monkeypatch):

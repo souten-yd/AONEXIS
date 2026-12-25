@@ -188,7 +188,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
     万一外へ出ようとしても、通信の直前（security/offline.py）で止まる。"""
     from app.models_mgmt import runtime_policy
     from app.models_mgmt.runtime_provider import resolve_target
-    from app.workflows import deep_research
+    from app.workflows import deep_research, research_tools
     from app.workflows.engine import _load_secrets
 
     public_types = {"web", "academic", "github", "direct", "patent", "market"}
@@ -283,8 +283,6 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
                 "meta": {"collection": body.rag_collection, "score": item.get("score")},
             } for item in result.get("matches", [])]
         if source_type == "knowledge":
-            from app.workflows import research_tools
-
             return await research_tools.knowledge_search(
                 query, limit, consumer=research_tools.knowledge_consumer(body.base_url, body.model))
         if source_type == "local_code":
@@ -324,7 +322,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             requested_source_types=requested_sources, preserve_academic_only=preserve_academic_only, llm_parallel=llm_parallel,
             compare_allowed=not local and "web" in requested_sources,
             search_mode=not local, embed=None if local else _embed_texts, resolve_oa=ext.oa_lookup if "academic" in requested_sources else None,
-            search_notes=search_notes,
+            search_notes=search_notes, web_room=None if local or "web" not in requested_sources else await research_tools.web_room(body.engine, body.searxng_url),
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
             verify_parallel=lambda: parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"]),
         )
