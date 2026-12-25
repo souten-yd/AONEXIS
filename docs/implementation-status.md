@@ -11,6 +11,12 @@
 - 出典とエラー文には、実際に使った窓口の名前が出る。RustXNG を選んだ Mac では、つながらなくても DuckDuckGo へ替えない。
 - 試験: `tests/test_rustxng.py`（偽の実行ファイルと手元の HTTP サーバー）、`e2e/settings-rustxng.spec.ts`。
 - 未確認: 実物の RustXNG は取得していない。起動・設定の効き方・見つかる率は、導入した後に確かめる。
+## 2026-12-26 [共通] v0.457 の前の直し: Python 3.11 で起動できない不具合と、CI の不合格（fix/v0457-ci）
+
+- **Python 3.11 では起動時に失敗した**: `workflows/research_scope.py` の f-string の式の中に `\s`（3.12 からの書き方）があった（#1237 で入った。直しは #1241 を取り込んだ）。開発の Mac と PC は 3.12 なので、手元の全試験では見えなかった。同じ事を手元で見つける試験を足した（`tests/test_python311_syntax.py`）。
+- **CI（最新の FastAPI）で入口の守りの試験が 9 件不合格**: 試験が FastAPI の内部の形を直に読んでいて、入口が 4 つしか見えなかった。公開の列挙（`iter_route_contexts`）に替え、読み方を `tests/routes_of.py` の 1 か所にした。今の版では、前と同じ入口（HTTP 1,070・WebSocket 13）が並ぶことを突き合わせた。製品の側の変更は無い。
+- 消した robots の部品（`crawl_robots_worker`）を呼ぶ Mac だけの試験を消した。
+
 ## 2026-12-26 [共通] Knowledge・Patent の刷新: 検索・Web から集める・読み取り・画面（feat/knowledge-patent-refresh）
 
 計画・測った数字・画面と裏の約束は `docs/PLAN-knowledge-patent-refresh.md`。引き継ぎは `docs/HANDOFF-web-collector.md` §0 と `docs/HANDOFF-knowledge-platform.md`。
