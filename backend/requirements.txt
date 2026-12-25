@@ -14,6 +14,7 @@ cryptography>=42.0
 packaging>=24.1,<26
 pytest>=8.0
 httpx>=0.27
+certifi>=2026.10.19   # httpx が使う認証局の一覧。これより古い版は、鍵の漏れた中間の認証局を信頼する（CVE-2026-144304）
 jsonschema>=4.23
 croniter
 beautifulsoup4
