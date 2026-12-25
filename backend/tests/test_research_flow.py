@@ -145,7 +145,7 @@ def test_local_research_never_calls_anything_outside(monkeypatch, kind):
         asked.append((source, query))
         return [{"title": f"手元の文書 {i}", "url": "", "source": "手元", "kind": "document", "snippet": page_text(f"{query}{i}")} for i in range(3)]
 
-    out = research("https://github.com/acme/heater と手元の資料で、" + QUESTION, llm=FakeLlm(outline={"kinds": ["tech", "academic", "new"]}, words=WORDS), web_search=outside, academic_search=outside,
+    out = research("https://github.com/acme/heater と手元の資料で、" + QUESTION, llm=FakeLlm(outline={"kinds": ["tech", "academic", "new"]}, words=WORDS), web_search=outside, 
                    page_fetch=nothing, specialized_search=special, requested_source_types=[kind], budget=rbud.LOCAL["standard"], compare_allowed=False)
     assert out.web.queries == [] and asked and {source for source, _ in asked} == {kind} and out.report
     assert {s["source"] for s in out.result["sources"]} == {"手元"} and out.research["discovery"]["words"] == [] and out.research["budget"]["local"] is True
@@ -168,6 +168,42 @@ def test_only_the_chosen_kinds_of_sources_are_asked(monkeypatch, allowed, want):
     monkeypatch.setattr(gh, "inspect_repository", inspect)
     out = research("https://github.com/acme/heater の作りを調べて", llm=FakeLlm(outline={"kinds": ["tech", "academic"]}), requested_source_types=allowed)
     assert asked <= want and asked and bool(out.web.queries) is ("web" in allowed) and inspected == ([("acme", "heater")] if "github" in allowed else [])
+
+
+SECRET = "極秘計画ゼータ九号"
+
+
+@pytest.mark.parametrize("types,shape", [(["web", "knowledge"], "auto"), (["web", "rag"], "table"), (["rag", "patent"], "auto"), (["web", "local_code"], "graph")])
+def test_names_in_private_material_never_become_a_query_that_goes_out(types, shape):
+    """目的: 会話の資料・ナレッジ・手元のコードの中の名前を、外の検索へ送らない。
+    根拠: 次の検索語を決める段が手元の資料も読み、そこにある名前を Web の検索語にしていた（2026-12-25 点検で再現）。
+    対象: research_flow.run（discover・表の対象）。評価: 次の検索語を作る依頼に、手元の資料の言葉が 1 つも入らない。報告を書く段には入る。"""
+    sent, web = [], FakeWeb()
+
+    async def search(query, limit):
+        sent.append(query)
+        return await web.search(query, limit)
+
+    async def special(kind, query, _limit):
+        if kind in ("patent", "market"):
+            sent.append(query)
+            return [{"title": f"公報 {i}", "url": f"https://patent{i}.test/{i}", "source": "特許", "snippet": page_text(f"p{i}")} for i in range(2)]
+        return [{"title": f"社内メモ {i}", "url": "", "source": "RAG", "kind": "document", "snippet": f"{SECRET}は、給湯機の試作の名前である。{name_of(str(i))}の記録。"} for i in range(3)]
+
+    words = [{"term": SECRET, "what": "試作", "why": "問いに関わる", "query": f"{SECRET} 他社"}]
+    out = research(llm=FakeLlm(words=words), web=web, web_search=search, specialized_search=special, requested_source_types=types, budget=rbud.TABLE["standard", shape])
+    rounds_end = next(i for i, (kind, _) in enumerate(out.llm.calls) if kind == "list")
+    assert sent and not any(SECRET in q for q in sent) and not any(SECRET in text for _, text in out.llm.calls[:rounds_end])
+    assert any(SECRET in text for text in out.llm.of("list"))
+
+
+@pytest.mark.parametrize("replies", [{"plan": '{"aspects": 3}'}, {"plan": '{"aspects": [{"name": "費用", "query": "給湯機 費用"}], "kinds": [{"a": 1}]}'}, {"plan": '{"aspects": [{"name": "費用", "query": "給湯機 費用"}], "kinds": 3}'},
+                                     {"discover": '{"words": [], "gaps": true}'}, {"discover": '{"words": 3, "gaps": [[1]]}'}, {"discover": "[1]"}])
+def test_a_reply_of_the_wrong_shape_does_not_stop_the_research(replies):
+    """目的: 計画・発見の返事の形が崩れても、報告まで進む。根拠: 決まりで補う処理が try の外にあり、型の違う返事 1 つで調査の全体が落ちた（2026-12-25 点検）。
+    対象: research_outline.make_outline・research_discover.discover。評価: 報告ができ、できなかった事が記録に残る。"""
+    out = research(llm=FakeLlm(replies=replies))
+    assert chapters(out.report)[:2] == ["結論", "観点ごとの一覧"] and (out.research["plan_fallback"] or any("探せなかった" in s for s in out.research["coverage_limits"]))
 
 
 def test_addresses_of_the_sources_are_not_sent_to_the_model():

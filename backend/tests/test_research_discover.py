@@ -10,6 +10,9 @@
 """
 import asyncio
 import json
+import time
+
+import pytest
 
 from app.workflows import research_common_words as words
 from app.workflows import research_discover as rd
@@ -139,3 +142,15 @@ def test_without_the_model_the_thin_aspects_are_still_searched():
     for reply in (TimeoutError(), "", "[]"):
         out = run(reply)
         assert out.failed and not out.words and len(out.gaps) == 3 and all(q and i >= 0 for q, i in out.wanted())
+
+
+@pytest.mark.parametrize("text", ["A" + "-a" * 6000, "Aa " * 4000, "Arg-Gly-Asp-" * 1000, "A" * 12000])
+def test_a_long_name_with_hyphens_does_not_stop_the_server(text):
+    """目的: 検索で見つけたページの文 1 つで、サーバーの全体が止まらない。
+    根拠: 略語を探す正規表現が、- の続く名前（ペプチドの配列など）で組み合わせを試し続け、51 残基で 9 秒、もっと長いと終わらなかった（2026-12-25 実測。処理はイベントループの上）。
+    対象: research_discover._ABBR・candidates。評価: 1 秒未満で終わる。ふつうの略語はこれまでどおり見つかる。"""
+    begun = time.monotonic()
+    assert not rd._ABBR.findall(text)
+    rd.candidates([{"title": "配列", "url": f"https://s{i}.example/", "snippet": text} for i in range(3)], "問い")
+    assert time.monotonic() - begun < 1
+    assert rd._ABBR.findall("the Solid-State Battery Alliance (SSBA) and Heat Pump (HP)") == [("Solid-State Battery Alliance", "SSBA"), ("Heat Pump", "HP")]

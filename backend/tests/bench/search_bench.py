@@ -767,14 +767,11 @@ async def run_deep_question(q: dict, depth: str = "quick") -> dict:
     async def web(query: str, limit: int) -> list[dict]:
         return await cr._web_results(body, query, limit)            # noqa: SLF001
 
-    async def academic(query: str, limit: int) -> list[dict]:
-        return (await cr.ext.federated(query, limit)).get("results", [])[: max(12, limit * 3)]
-
     started = time.monotonic()
     rec = {"id": q["id"], "type": "web", "kind": q["kind"], "lang": q["lang"], "err": "", "load_before": load_avg()}
     try:
         result = await deep_research.run_deep_research(
-            q["q"], complete=complete, web_search=web, academic_search=academic, page_fetch=cr._page_text,       # noqa: SLF001
+            q["q"], complete=complete, web_search=web, page_fetch=cr._page_text,       # noqa: SLF001
             budget=research_budget.choose("standard"), max_rounds=rounds, max_search_calls=calls, requested_source_types=["web", "academic"])
     except Exception as exc:  # noqa: BLE001
         rec.update(err=f"{type(exc).__name__}: {exc}"[:140], ms=round((time.monotonic() - started) * 1000, 1))

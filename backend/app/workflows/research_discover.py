@@ -41,7 +41,8 @@ _NUMBERISH = re.compile(r"[\d年月日度版時分秒%％円万億件社名人�
 _ORG = re.compile(r"(?:株式|合同|有限)会社|(?:社団|財団|行政|学校)法人|(?:協会|センター|新聞|銀行|大学|研究所|機構|学会|委員会|事務所|財団|省|庁)$")
 _HAS_JA = re.compile(r"[ぁ-ゖァ-ヺ一-龥々]")
 
-_ABBR = re.compile(r"((?:[A-Z][\w-]*)(?:[ -](?:of|and|for|to|the|in|[A-Za-z][\w-]*)){1,5}) ?[（(]([A-Z][A-Za-z0-9-]{1,8}?)s?[)）]")
+# 語の中に区切りの - を含めない。含めると分け方が何通りもでき、- の続く長い名前（ペプチドの配列など）1 つでサーバー全体が何分も止まる（2026-12-25 実測）
+_ABBR = re.compile(r"(?<![\w-])([A-Z]\w{0,40}(?:[ -][A-Za-z]\w{0,40}){1,5}) ?[（(]([A-Z][A-Za-z0-9-]{1,8}?)s?[)）]")
 _JA_PAIR = re.compile(r"([一-龥々ァ-ヺーA-Za-z0-9]{3,20})（([A-Za-z][^（）。、]{1,30}|[^（）。、はがをに]{3,16})）")
 _CALLED = (
     re.compile(r"[「『“\"]([^「」『』”\"]{2,24})[」』”\"]\s*(?:と(?:は|呼|称|い[うっ])|という(?:概念|考え方|手法|仕組み|制度|用語))"),
@@ -242,7 +243,7 @@ def candidates(sources: list[dict], known_text: str, limit: int = SHOWN) -> list
     full_names = {_flat(shown.rpartition(" (")[0]): (short, shown) for named in introduced for short, shown in named.items() if shown.endswith(f" ({short})")}
     for number, (source, text, named) in enumerate(zip(sources, texts, introduced)):
         host = (urlsplit(str(source.get("url") or "")).hostname or "").lower().removeprefix("www.")
-        site = registrable(host) or f"no-url-{number}"
+        site = registrable(host) or f"no-url:{source.get('source') or ''}"      # 同じ所から来た断片は、いくつあっても 1 つのサイト
         flat = _flat(text)
         named = {**{short: shown for full, (short, shown) in full_names.items() if full in flat}, **named}
         found = set(named)
@@ -352,7 +353,7 @@ def _named(name: str, item: Candidate, sources: list[dict]) -> Candidate:
     parts = re.findall(r"[a-z0-9一-龥々ァ-ヺー%.+-]+", flat) if is_japanese(name) else [flat]
     written = re.compile(".{0,6}".join(map(re.escape, parts or [flat])))
     using = [n for n, s in enumerate(sources) if written.search(_flat(f"{s.get('title') or ''}\n{str(s.get('snippet') or '')[:TEXT_CHARS]}"))]
-    return Candidate(name, {registrable((urlsplit(str(sources[n].get("url") or "")).hostname or "").lower()) or f"no-url-{n}" for n in using}, using, 0, item.context) if using else item
+    return Candidate(name, {registrable((urlsplit(str(sources[n].get("url") or "")).hostname or "").lower()) or f"no-url:{sources[n].get('source') or ''}" for n in using}, using, 0, item.context) if using else item
 
 
 def _query(row: dict) -> str:
@@ -424,7 +425,7 @@ async def discover(outline: Outline, sources: list[dict], complete: Complete, *,
         raw = await complete([{"role": "system", "content": SYSTEM}, {"role": "user", "content": _prompt(outline, sources, shown, asked)}], max_tokens=1_000,
                              response_format={"type": "json_schema", "name": "research_discovery", "schema": _schema(len(outline.aspects), len(shown)), "strict": True})
         data = parse_json(raw)
-        if not isinstance(data, dict):
+        if not isinstance(data, dict) or not all(isinstance(data.get(k) or [], list) for k in ("words", "gaps")):
             raise ValueError("返事の形が合いません")
     except Exception as exc:  # noqa: BLE001  見つける段の失敗で調査は止めない
         result.failed = _failure_reason(exc)

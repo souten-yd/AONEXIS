@@ -75,7 +75,7 @@ class Meter:
             self.progress(phase, label, round_number, {**details, "llm_calls": self.calls, **({"research_progress": metric} if metric is not None else {})})
 
 
-async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, academic_search: Any, page_fetch: Any, specialized_search: Any = None,
+async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, page_fetch: Any, specialized_search: Any = None,
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
               plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True,
@@ -97,6 +97,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     ledger = meter.ledger = BudgetLedger(flow.calls)
     allowed = list(dict.fromkeys(t for t in source_types or () if t in SOURCE_TYPES)) or ["web", "academic", "github", "direct"]
     local = set(allowed) <= set(rs.LOCAL)      # 手元の資料・専用の台帳だけの調べ
+    outside = not set(allowed) <= set(rs.OWN)      # 検索語が、この機械の外へ出る調べ
 
     # ---- 計画 ----
     emit("plan", "調査計画を作成中")
@@ -131,9 +132,11 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
         stop = "max_rounds"
         for _ in range(1, max(1, flow.rounds)):
             emit("discover", "足りない観点と、問いに無かった大事な言葉を探しています", len(gather.rounds), pages=len(gather.texts))
+            # 次の検索語は外へ出る。手元の資料（会話の資料・ナレッジ・コード）にある名前が混ざらないよう、外へ探しに行く調べでは、公開の資料だけを見て作る
+            public = [s for s in gather.sources if not (outside and s["own"])]
             # LLM が読んでいる間に、名指しされた・見つかった GitHub の中身を見ておく
-            seen, frame, _repos = await asyncio.gather(rdis.discover(outline, gather.sources, c_search, asked=gather.queries),
-                                                       _frame(query, flow, gather, c_search, frame), _repositories(query, outline, gather, allowed, clock))
+            seen, frame, _repos = await asyncio.gather(rdis.discover(outline, public, c_search, asked=gather.queries),
+                                                       _frame(query, flow, public, c_search, frame), _repositories(query, outline, gather, allowed, clock))
             if local:      # 新しい言葉は、独立した複数のサイトに出ることで選ぶ。手元の資料だけでは、ただの部品の名前が並ぶ（実測）
                 seen.words = []
             found.append(seen)
@@ -141,7 +144,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             unasked = [(a.query, i) for i, a in enumerate(outline.aspects) if i not in asked]
             wanted = seen.wanted(unasked)
             if frame and compare_allowed:      # 表の足りない所を、検索の本数の枠の半分まで
-                wanted = _turns(rcmp.missing(frame, gather.sources, max(1, room[1] // 2)), wanted)
+                wanted = _turns(rcmp.missing(frame, public, max(1, room[1] // 2)), wanted)
             asks = rs.next_asks(outline, wanted, allowed, gather.queries, room[1])
             asked |= {a.aspect for a in asks}
             if clock.over(rbroad.COLLECT_PART):
@@ -154,8 +157,10 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             if not last.new and not last.failed:
                 stop = "no_new_sources"
                 break
+        await gather.settle()
     limits = [*([f"調査の計画を作れず、固定の検索語で調べた（{plan_fallback}）"] if plan_fallback else []), *gather.limits, *dict.fromkeys(search_notes or ())]
     limits += [f"新しい言葉を探せなかった（{d.failed}）" for d in found if d.failed]
+    limits += ["検索の回数の上限に達したため、残りの検索語は調べていない"] if stop == "search_budget" else []
     usable = [s for s in gather.sources if s["snippet"].strip()]
     if not usable:
         raise RuntimeError("Deep Researchで根拠を取得できませんでした" + _why_empty(gather.searches))
@@ -193,7 +198,9 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     judge = checker or Checker(selected, c_verify, parallel=lanes)
     if flow.limit_s:      # 本流の照合の時間を使い切っていても、形のために空けた時間を使う
         judge.budget_s, judge.left = None, shape_clock.left
-    frame = await _frame(query, flow, gather, c_shape, frame)
+    if frame and len(frame.things) < 2 and any(s["own"] for s in gather.sources):      # 公開の資料だけでは対象が決まらなかった。もう外へは探しに行かないので、手元の資料も見て決め直す
+        frame = None
+    frame = await _frame(query, flow, gather.sources, c_shape, frame)
     try:
         table, comparison, compare_record = await _table(query, flow, plan, suggested, frame, judge, c_shape, emit, rounds)
         picture, graph, dig_record = await _graph(query, flow, suggested, outline, words, judge, c_shape, emit, rounds)
@@ -236,7 +243,7 @@ async def _repositories(query: str, outline: ro.Outline, gather: rg.Gatherer, al
 
     named = extract_repositories([query], 3)
     known = {s["url"] for s in gather.sources if s["source"].startswith("GitHub:")}
-    seen = extract_repositories([s["url"] for s in gather.sources], REPOSITORIES) if "tech" in outline.kinds else []
+    seen = extract_repositories([s["url"] for s in gather.sources if not s["own"]], REPOSITORIES) if "tech" in outline.kinds else []
     repos = [r for r in dict.fromkeys([*named, *seen]) if not any(f"/{r[0]}/{r[1]}".casefold() in u.casefold() for u in known)][:3]
     if not repos:
         return
@@ -381,9 +388,9 @@ def _turns(first: list[Any], second: list[Any]) -> list[Any]:
     return [x for i in range(max(len(first), len(second))) for x in (*first[i:i + 1], *second[i:i + 1])]
 
 
-async def _frame(query: str, flow: rbud.Budget, gather: rg.Gatherer, complete: Any, known: rcmp.Scope | None) -> rcmp.Scope | None:
+async def _frame(query: str, flow: rbud.Budget, sources: list[dict], complete: Any, known: rcmp.Scope | None) -> rcmp.Scope | None:
     """表の対象と項目。1 回だけ決める。表を選んでいなければ何もしない。"""
-    return known or (await rcmp.scope(query, gather.sources, complete, flow.entities) if flow.shape == "table" and flow.entities else None)
+    return known or (await rcmp.scope(query, sources, complete, flow.entities) if flow.shape == "table" and flow.entities else None)
 
 
 async def _table(query: str, flow: rbud.Budget, plan: Any, suggested: str, frame: rcmp.Scope | None, checker: Any, complete: Any, emit: Any,

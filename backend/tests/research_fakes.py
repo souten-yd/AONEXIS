@@ -152,7 +152,7 @@ def research(query: str = QUESTION, *, llm: FakeLlm | None = None, web: FakeWeb 
     from app.workflows.deep_research import run_deep_research
 
     llm, web, events = llm or FakeLlm(), web or FakeWeb(), []
-    given = {"web_search": web.search, "academic_search": nothing, "page_fetch": web.read, "budget": rbud.TABLE["standard", "auto"], "requested_source_types": ["web"],
+    given = {"web_search": web.search, "page_fetch": web.read, "budget": rbud.TABLE["standard", "auto"], "requested_source_types": ["web"],
              "llm_parallel": 2, "progress": lambda phase, label, _round, details: events.append((phase, label, details)), **kwargs}
     result = asyncio.run(run_deep_research(query, complete=llm, **given))
     return SimpleNamespace(result=result, report=result.get("report", ""), research=result.get("research", {}), events=events, llm=llm, web=web)

@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import http.server
 import threading
+import time
 
 import pytest
 
@@ -242,3 +243,16 @@ def test_web_documents_are_split_by_headings_without_changing_the_collection(mon
     rows = rag.chunk_rows("web-md-test")
     assert any(r["text"].startswith("[題 > 効果]") for r in rows)
     assert rag.get_config("web-md-test")["strategy"] == "recursive"
+
+
+@pytest.mark.parametrize("html", ["<script" * 28_000, "<" * 200_000, "<style><script>" * 13_000, "<meta " * 33_000, "<meta name=" * 18_000, "<link rel=canonical " * 10_000, "<title" * 33_000, "</script" * 25_000])
+def test_a_hostile_page_does_not_hold_up_the_server(html):
+    """目的: 閉じていない印が何万個も並ぶページ 1 つで、サーバーの全体が止まらない。
+    根拠: ロボット確認の判定と書誌の読み取りは、イベントループの上で正規表現を使う。印の数の 2 乗の時間がかかり、20 万字で 10〜25 秒止まった（2026-12-25 点検で実測）。
+    対象: fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。"""
+    begun = time.monotonic()
+    fetch.visible_text(html), fetch.biblio(html), fetch._CANONICAL.search(html)
+    assert time.monotonic() - begun < 1
+    assert " ".join(fetch.visible_text('<p>前</p><script>a<b</script><style>p{}</style ><b>後</b><SCRIPT src="x">').split()) == "前 後"
+    assert fetch.biblio('<meta property="og:site_name" data-x="1" content="例 &amp; 例">') == {"サイト": ["例 & 例"]}
+    assert fetch._CANONICAL.search('<link data-a="1" rel="canonical" href="https://a.example/x">').group(1) == "https://a.example/x"

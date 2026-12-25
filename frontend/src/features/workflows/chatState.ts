@@ -49,7 +49,7 @@ export interface DeepResearchResult {
   sources_selected: number;
   repositories_inspected: number;
   coverage?: { coverage_score?: number; failed?: boolean; gaps?: string[]; contradictions?: string[] };
-  citation_metrics?: { citation_coverage?: number; cited_sources?: number; report_chars?: number; revised?: boolean; section_count?: number; completed_sections?: number; possibly_truncated_sections?: string[]; missing_sections?: { title: string; reason: string }[] };
+  citation_metrics?: { citation_coverage?: number; cited_sources?: number; report_chars?: number; revised?: boolean; section_count?: number; completed_sections?: number; missing_sections?: { title: string; reason: string }[] };
   coverage_limits?: string[];
   stage_log?: { phase: string; t: number }[];
   elapsed_s?: number;

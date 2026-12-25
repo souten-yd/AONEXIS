@@ -36,7 +36,7 @@ _TECH_RE = re.compile(r"実装|ライブラリ|サーバー?|データベース|
                       r"\b(?:API|SDK|GPU|CPU|LLM|SQL|OSS|HTTP|Python|Rust|Linux|Docker|Kubernetes|framework|library|inference|open[- ]source)\b", re.I)
 _NEW_RE = re.compile(r"最近|最新|新しい|動向|動き|トレンド|今後|登場|\b(?:latest|recent|emerging|trends?|new)\b", re.I)
 # 依頼の言い回し（検索語に要らない部分）
-_REQUEST_RE = re.compile(r"(?:に?ついて|を|は)?[、,\s]*(?:広く浅く|詳しく|簡単に|わかりやすく|分かりやすく|できるだけ|網羅的に)?[、,\s]*"
+_REQUEST_RE = re.compile(r"(?:に?ついて|を|は)?[、,\s]{0,5}(?:広く浅く|詳しく|簡単に|わかりやすく|分かりやすく|できるだけ|網羅的に)?[、,\s]{0,5}"
                          r"(?:教えて|調べて|調査して|まとめて|整理して|説明して|比較して|解説して|知りたい|お願い)(?:ください|下さい|ほしい|欲しい|します|です)?[。.!！?？\s]*$")
 
 SCHEMA = obj({
@@ -223,7 +223,6 @@ async def make_outline(question: str, complete: Complete, *, premises: list[str]
     today = today or dt.date.today()
     fixed = [t[:200] for t in premises or [] if t.strip()][:5]
     user = f"今日: {today.isoformat()}\n依頼: {question}" + (f"\n利用者が確かめた前提（検索語に反映する）: {' / '.join(fixed)}" if fixed else "")
-    data, reason = {}, ""
     try:
         raw = await complete([{"role": "system", "content": SYSTEM}, {"role": "user", "content": user}], max_tokens=1_200,
                              response_format={"type": "json_schema", "name": "research_outline", "schema": SCHEMA, "strict": True})
@@ -232,8 +231,8 @@ async def make_outline(question: str, complete: Complete, *, premises: list[str]
         found = parse_json(raw)
         if not isinstance(found, dict) or not found.get("aspects"):
             raise ValueError("観点がありません")
-        data = found
-    except Exception as exc:  # noqa: BLE001  計画の失敗で調査は止めない
+        return complete_outline(question, found, premises=fixed or None, year=today.year)
+    except Exception as exc:  # noqa: BLE001  計画の失敗（返事の形の崩れも）で調査は止めない
         reason = _failure_reason(exc)
         logger.warning("調査の計画を作れず、決まりだけの検索語にしました: %s", reason)
-    return complete_outline(question, data, premises=fixed or None, fallback=reason, year=today.year)
+    return complete_outline(question, {}, premises=fixed or None, fallback=reason, year=today.year)

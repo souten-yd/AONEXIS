@@ -1309,7 +1309,11 @@ def knowledge_consumer(base_url: str, model: str) -> str:
     return caller_tier.consumer_of_tier(caller_tier.tier_of_target(base_url, model))
 
 
-async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None) -> list[dict]:
+PROTECTED_LEFT_OUT = "守る資料（規格・自分のアイデア・案件など）は、秘密の会話の調査だけで使うため、この調査には入れていません"
+
+
+async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None,
+                           notes: list[str] | None = None) -> list[dict]:
     """Deep Research の情報源 knowledge。手元の Knowledge（と連携した Noesis）を、画面・MCP・CLI と同じ串刺し検索
     （knowledge/unified_search.search）で引く。守り（機密・local_only・守る資料を cloud へ出さない）は unified_search が
     consumer で判定する（ここでは新しい判定を持たない）。戻りは調査の資料の形（title・url・source・kind・snippet・meta）。"""
@@ -1319,13 +1323,10 @@ async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud
     if not query:
         return []
     params = unified_search.Params(q=query, consumer=consumer, locked=locked, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
-                                   fields=tuple(f for f in (field,) if f), rerank=False, translate=False)
+                                   fields=tuple(f for f in (field,) if f), rerank=False, translate=False, exclude_protected=True)
     found = await unified_search.search(params)
-    if (found.get("access") or {}).get("lock_after"):
-        # 守る資料を読んだ。ここから先は秘密のスコープ（外部の調査を止める）。会話の鍵は呼び出した側が付ける（access_gate の lock_after）
-        from app.security import offline
-
-        offline.enter_confidential()
+    if notes is not None and (found.get("access") or {}).get("need_lock"):
+        notes.append(PROTECTED_LEFT_OUT)
     out: list[dict] = []
     for it in found.get("items", []):
         detail = it.get("detail") or {}
