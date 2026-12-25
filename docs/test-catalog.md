@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 542 ファイル、6452 テスト（目的の未記入 7 ファイル）
+- backend: 542 ファイル、6454 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、624 テスト
 
 ## backend（backend/tests）
@@ -8899,7 +8899,9 @@
 - `test_same_body_under_another_url_and_redirects_are_kept_once`
 - `test_root_that_moved_to_https_or_www_is_followed_but_another_site_is_not`
 - `test_second_run_asks_only_what_changed`
+- `test_next_run_checks_old_pages_and_keeps_room_for_new_ones` — 上限まで集めた巡回の次の回: 入口は枠を余分に使わず、枠が広いときは 1/5 を新しいページに空け、残りは長く確かめていないものから。
 - `test_repeat_runs_when_due_and_not_when_stopped_by_hand`
+- `test_diagnostic_tells_overdue_and_stopped_repeats` — 診断「Web から集める」: 時刻を過ぎても始まらないくり返しと、サイトに止められたままの物を警告にする。1 回だけの巡回は数えるだけ。
 - `test_old_database_gets_the_new_columns` — 前の版の DB（列が少ない）を開いても、記録が残って読めること。
 - `test_collected_pages_go_into_knowledge_once_per_url` — 入口は 1 つ（intake）。同じ URL は置き換わり、変わっていない物は入れ直さない。PDF は PDF の読み取りへ渡す。
 - `test_api_refuses_before_starting_and_only_managers_change_the_setting`
@@ -10983,7 +10985,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 779・試験 7076・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 433）
+- 試験ファイル 779・試験 7078・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 433）
 - 対象が消えた試験（統廃合の候補）: 140 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

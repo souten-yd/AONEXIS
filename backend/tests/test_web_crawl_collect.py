@@ -198,6 +198,24 @@ def test_second_run_asks_only_what_changed(site):  # noqa: F811
     assert paths(q)["/c"]["markdown"]
 
 
+@pytest.mark.parametrize("limit,expected", [(4, 4), (10, 8)])
+def test_next_run_checks_old_pages_and_keeps_room_for_new_ones(tmp_path, limit, expected):
+    """上限まで集めた巡回の次の回: 入口は枠を余分に使わず、枠が広いときは 1/5 を新しいページに空け、残りは長く確かめていないものから。"""
+    q = crawl.CrawlQueue(tmp_path / "crawl.sqlite3")
+    root = "https://a.example/"
+    q.create("c1", root, max_pages=limit)
+    with q._connect() as db:
+        for i in range(limit):
+            url = root if i == 0 else f"{root}p{i}"
+            db.execute("INSERT INTO crawl_pages(job_id,url,title,markdown,sha256,http_status,fetched_at,run_no) VALUES ('c1',?,?,?,?,200,?,?)",
+                       (url, "", "本文", str(i), i, 1 if i % 2 else 2))
+    q.begin_run("c1")
+    with q._connect() as db:
+        queued = [r["url"] for r in db.execute("SELECT url FROM crawl_queue WHERE job_id='c1' ORDER BY id")]
+    assert len(queued) == len(set(queued)) == expected and queued[0] == root
+    assert queued[1:3] == [f"{root}p1", f"{root}p3"]                          # 前の回で確かめなかったもの（run_no が小さい）が先
+
+
 def test_repeat_runs_when_due_and_not_when_stopped_by_hand(site, monkeypatch):  # noqa: F811
     root, _ = site
     q = _start(root, interval=1, use_sitemap=False, max_depth=0, repeat_hours=24)
@@ -212,6 +230,27 @@ def test_repeat_runs_when_due_and_not_when_stopped_by_hand(site, monkeypatch):  
     assert asyncio.run(crawl_run.tick(time.time() + 2 * 86500)) == 0           # 動いている間は重ねて始めない
     q.state("c1", "cancel")
     assert asyncio.run(crawl_run.tick(time.time() + 9 * 86500)) == 0
+
+
+def test_diagnostic_tells_overdue_and_stopped_repeats(tmp_path, monkeypatch):
+    """診断「Web から集める」: 時刻を過ぎても始まらないくり返しと、サイトに止められたままの物を警告にする。1 回だけの巡回は数えるだけ。"""
+    from app.diagnostics import selftest
+
+    path = tmp_path / "crawl.sqlite3"
+    monkeypatch.setattr(site_policy, "db_path", lambda: path)
+    assert selftest._web_crawls() == (True, "集めているサイトはありません")
+    q = crawl.CrawlQueue(path)
+    q.create("once", "https://once.example/")
+    q.create("weekly", "https://weekly.example/", repeat_hours=168)
+    assert selftest._web_crawls()[0] is True
+    with q._connect() as db:
+        db.execute("UPDATE crawl_jobs SET state='finished', next_run=? WHERE id='weekly'", (time.time() - 7 * 3600,))
+    status, text = selftest._web_crawls()
+    assert status == "warn" and "weekly.example" in text and "始まらない" in text
+    with q._connect() as db:
+        db.execute("UPDATE crawl_jobs SET state='paused', next_run=0, note='サイトに止められました' WHERE id='weekly'")
+    status, text = selftest._web_crawls()
+    assert status == "warn" and "止まったまま" in text and "once" not in text
 
 
 def test_old_database_gets_the_new_columns(tmp_path):

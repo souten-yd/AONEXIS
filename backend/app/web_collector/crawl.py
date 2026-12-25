@@ -24,6 +24,7 @@ from urllib.parse import parse_qsl, urlencode, urljoin, urlsplit, urlunsplit
 
 MAX_DEPTH = 3
 MAX_PAGES = 200
+NEW_SHARE = 5                      # くり返しの回で、枠の 1/5 を新しく見つかったページに空ける
 MAX_XML_CHARS = 10_000_000         # sitemap は大きい（取り出すのは MAX_PAGES 件まで）
 MAX_URL_CHARS = 2048
 SCOPES = {"path", "site"}
@@ -250,7 +251,8 @@ class CrawlQueue:
                        (job_id, root, kind))
 
     def begin_run(self, job_id: str) -> None:
-        """同じ巡回の次の回を始める。入口と前に集めたページを待ちへ入れ直し、上限の使った分を 0 に戻す（集めた本文は残す）。"""
+        """同じ巡回の次の回を始める。入口と前に集めたページを待ちへ入れ直し、上限の使った分を 0 に戻す（集めた本文は残す）。
+        上限いっぱいまで集めたサイトでも新しいページを拾えるよう、枠の一部を空ける。入りきらない分は、長く確かめていないものから順に回る。"""
         with closing(self._connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
             job = self._job(db, job_id)
@@ -261,8 +263,8 @@ class CrawlQueue:
             db.execute("DELETE FROM crawl_queue WHERE job_id=?", (job_id,))
             db.execute("INSERT INTO crawl_queue(job_id,url,kind,depth,status) VALUES (?,?,'page',0,'queued')", (job_id, job["root"]))
             db.execute("INSERT OR IGNORE INTO crawl_queue(job_id,url,kind,depth,status,label) "
-                       "SELECT job_id,url,'page',depth,'queued',title FROM crawl_pages WHERE job_id=? AND change!='gone' ORDER BY depth,fetched_at LIMIT ?",
-                       (job_id, job["max_pages"] - 1))
+                       "SELECT job_id,url,'page',depth,'queued',title FROM crawl_pages WHERE job_id=? AND change!='gone' AND url!=? ORDER BY run_no,depth,fetched_at LIMIT ?",
+                       (job_id, job["root"], job["max_pages"] - 1 - job["max_pages"] // NEW_SHARE))
             db.execute("UPDATE crawl_jobs SET state='active', seeded=0, requests=0, bytes=0, elapsed=0, note='', blocked_until=0, next_run=0,"
                        " run_no=run_no+1, updated_at=? WHERE id=?", (time.time(), job_id))
 
@@ -468,6 +470,15 @@ class CrawlQueue:
             rows = db.execute("SELECT * FROM crawl_jobs WHERE repeat_hours>0 AND next_run>0 AND next_run<=? AND blocked_until<=?"
                               " AND state IN ('finished','paused') ORDER BY next_run LIMIT ?", (now, now, limit)).fetchall()
         return [dict(r) for r in rows]
+
+    def health(self, now: float) -> dict:
+        """診断「Web から集める」用: 件数・時刻を 6 時間過ぎても始まっていないくり返し・サイトに止められたままのくり返し。"""
+        with closing(self._connect()) as db:
+            total, repeating = db.execute("SELECT count(*), coalesce(sum(repeat_hours>0 AND state!='cancelled'),0) FROM crawl_jobs").fetchone()
+            stuck = [r[0] for r in db.execute("SELECT root FROM crawl_jobs WHERE repeat_hours>0 AND next_run>0 AND next_run<? AND blocked_until<=?"
+                                              " AND state IN ('finished','paused') ORDER BY next_run", (now - 6 * 3600, now))]
+            stopped = [r[0] for r in db.execute("SELECT root FROM crawl_jobs WHERE repeat_hours>0 AND state='paused' AND note!='' ORDER BY updated_at DESC")]
+        return {"total": total, "repeating": repeating, "overdue": stuck, "stopped": stopped}
 
     def recover(self, job_id: str) -> int:
         """前 worker が完全に停止したことを実行側が確認してから呼ぶ。"""
