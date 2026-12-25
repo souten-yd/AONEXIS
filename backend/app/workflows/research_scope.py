@@ -29,7 +29,8 @@ def found_by_search(source: dict) -> bool:
 
 
 def prompt(query: str, target: str, sources: list[dict]) -> str:
-    rows = [f"{n} {re.sub(r'\s+', ' ', str(s.get('title') or ''))[:80]}｜{re.sub(r'\s+', ' ', str(s.get('snippet') or '').strip())[:HEAD_CHARS]}"
+    whitespace = r"\s+"
+    rows = [f"{n} {re.sub(whitespace, ' ', str(s.get('title') or ''))[:80]}｜{re.sub(whitespace, ' ', str(s.get('snippet') or '').strip())[:HEAD_CHARS]}"
             for n, s in enumerate(sources, 1) if found_by_search(s)]
     return f"調査の問い: {query}\n対象: {target}\n\n資料（番号 題名｜書き出し）:\n" + "\n".join(rows) + "\n\n" + ASK.format(most=max(1, len(rows) // SHARE))
 
