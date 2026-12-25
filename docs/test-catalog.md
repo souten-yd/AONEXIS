@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 542 ファイル、6438 テスト（目的の未記入 7 ファイル）
+- backend: 542 ファイル、6440 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、624 テスト
 
 ## backend（backend/tests）
@@ -6806,7 +6806,8 @@
 - `test_writing_goes_before_checking_when_there_is_one_lane`
 - `test_a_cancelled_wait_gives_the_lane_back`
 - `test_short_replies_are_read_and_unknown_sentences_are_ignored`
-- `test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown` — LLM が見落とした 2 種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5 件を支持と誤った内の 2 件）を、決まりで拾う。正しい言い方は下げない。
+- `test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown` — LLM が見落とした種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5〜6 件を支持と誤った。落とした限りと条件・資料に無い名前が 4 件）を、決まりで拾う。正しい言い方は下げない。
+- `test_stopping_the_research_leaves_no_check_running` — 利用者が途中でやめたら、照合の呼び出しも止まる（1 台のモデルを、要らない照合が使い続けない）。
 
 ### backend/tests/test_research_citation_stage.py
 
@@ -6980,6 +6981,7 @@
 
 - `test_long_report_every_claim_gets_a_verdict_or_not_checked_and_ids_link` — 300 主張: 打ち切らない。照合の予算（check_limit）を超えた分は not_checked で記録し、保存した主張の全部に判定か not_checked が付く。
 - `test_claims_are_the_sentences_themselves_and_link_to_the_saved_claims_by_id` — 主張は報告の文そのもの（LLM で分けない）で、元の文の ID で保存した主張へ結ぶ。
+- `test_every_item_of_the_overview_links_to_the_saved_claims_by_id` — 「広く浅く」の一覧は、章の最初の項目も含めて、保存した主張と照合の結果が ID で結ばれる。
 - `test_old_data_without_ids_is_still_read_and_written` — ID の無い古い調査（claims に id なし）も get で ID が付き、ID を持つ判定・ID の無い古い検証の結果（文字列で結ぶ）のどちらも書ける。
 - `test_unverified_run_marks_every_saved_claim_not_checked_with_reason`
 - `test_every_research_route_saves_through_from_chat` — OpenCode の前の調べ・MCP の精密調査・ワークフローも調査として保存する。ローカルの情報源を使ったときは保存しない。
@@ -10969,7 +10971,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 779・試験 7062・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 試験ファイル 779・試験 7064・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 136 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11118,7 +11120,7 @@
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 64 |
+| `assistant` | 7 | 65 |
 | `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
