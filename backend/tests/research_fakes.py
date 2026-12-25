@@ -63,7 +63,7 @@ class FakeLlm:
         if name:
             return {"research_outline": "plan", "research_discovery": "discover", "deep_research_plan": "revise"}.get(name, name)
         return ("verify" if "根拠の検査係" in system else "arrange" if "一覧を整える" in system else "list" if "\n観点: " in user
-                else "next" if "### 次に掘る所" in user else "conclusion" if "問いへの答えを箇条書き" in user else "other")
+                else "next" if "### 次に掘る所" in user else "conclusion" if "調査の編集者" in system else "seek" if "資料を引き直す係" in system else "other")
 
     def of(self, kind: str) -> list[str]:
         """その段の依頼の文（指示と本文）。"""
@@ -99,8 +99,11 @@ class FakeLlm:
         return "同じ・外す行はありません"
 
     def _conclusion(self, user: str) -> str:
-        """一覧の先頭の 2 行を、そのまま結論にする。"""
-        return "\n".join(re.findall(r"(?m)^- .+\[\d+(?:\.\d+)?\].*$", user)[:2])
+        """一覧の先頭の 2 行を選ぶ。"""
+        return "1, 2"
+
+    def _seek(self, _user: str) -> str:
+        return "1 なし"
 
     def _next(self, _user: str) -> str:
         return CLOSING

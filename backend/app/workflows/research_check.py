@@ -24,7 +24,6 @@ from app.workflows import research_judge as rj
 from app.workflows import research_match as rm
 from app.workflows import research_numbers as rn
 from app.workflows import research_verify as rv
-from app.workflows.research_rows import same_said
 from app.workflows.research_sentences import Point, Shelf, hedged
 
 logger = logging.getLogger("control_deck.deep_research")
@@ -95,22 +94,30 @@ class Checker:
         self.stray: list[str] = []      # 本文から消した、番号の無い印
 
     # ---- 受け取る ----
-    def add(self, section: str, items: list[tuple[str, list[Point]]], *, lead: bool = False, start: bool = True, mend: bool = False) -> list[dict]:
+    def add(self, section: str, items: list[tuple[str, list[Point]]], *, start: bool = True, mend: bool = False) -> list[dict]:
         """(文, 指された文) を主張として受け取り、照合を始める。返す dict は、判定が決まると書き足される（verdict が None のあいだは照合中）。
-        lead=True は冒頭の結論。照合済みの項目を写しただけなら、その項目の判定を使う。start=False は受け取るだけ（次の add・join・settle で始まる）。
+        start=False は受け取るだけ（次の add・join・settle で始まる）。
         mend=True の文は、照合で見つかった条件（「1 社の 22 件の平均」など）を足して、文そのものを直す。"""
         added = []
         for text, points in items:
             claim = self._new(self.clean(text), points)
-            claim.update(section=section, lead=lead, mend=mend)
+            claim.update(section=section, lead=False, mend=mend)
             added.append(claim)
             self.claims.append(claim)
-            if claim["verdict"] is None and not (lead and self._from_list(claim)) and not self._match(claim):
+            if claim["verdict"] is None and not self._match(claim):
                 self._first.append(claim)
         self.stats["atoms"] = len(self.claims)
         self._say()
         if start:
             self._start()
+        return added
+
+    def repeat(self, section: str, claims: list[dict]) -> list[dict]:
+        """一覧の行を、冒頭の結論にもそのまま置く。同じ文と同じ資料なので、照合の結果も同じ。"""
+        added = [{**c, "id": f"c{next(self._ids)}", "section": section, "lead": True, "dup_of": c["id"], "cited": [*c["cited"]], "points": [*c["points"]]} for c in claims]
+        self.claims += added
+        self.stats["duplicates"] += len(added)
+        self.stats["atoms"] = len(self.claims)
         return added
 
     def clean(self, text: str) -> str:
@@ -162,28 +169,6 @@ class Checker:
                 self._first.append(c)
         self.stats["atoms"] = len(self.claims)
 
-    def _share(self, claim: dict) -> None:
-        """結論が一覧の行を写した物なら、その行を支えると分かっている資料は、結論の文も支える。"""
-        for row in self.claims:
-            if row["lead"] or row["verdict"] != "supported" or not set(row["cited"]) & set(claim["cited"]) or not same_said(claim["text"], row["text"]):
-                continue
-            for n in row["cited"]:
-                if (row.get("per_source") or {}).get(str(n)) == "supported":
-                    claim["per_source"][str(n)] = "supported"
-                    claim["cited"] += [n] * (n not in claim["cited"])
-
-    def _from_list(self, claim: dict) -> bool:
-        for c in self.claims:
-            if c["verdict"] == "supported" and not c["lead"] and set(c["cited"]) & set(claim["cited"]) and rm.settled(claim["text"], c["text"])[0]:
-                per = c.get("per_source") or {}
-                claim["cited"] += [n for n in c["cited"] if n not in claim["cited"] and per.get(str(n)) == "supported"]      # その項目を支える資料は、写した文も支える
-                claim.update(verdict="supported", by=c["by"], ref=c["ref"], quote=c["quote"], evidence=c.get("evidence"), dup_of=c["id"],
-                             per_source={str(n): per[str(n)] for n in claim["cited"] if str(n) in per}, reasons=["照合済みの項目と同じ内容"])
-                claim["facets"]["support"] = 1.0
-                self.stats["duplicates"] += 1
-                return True
-        return False
-
     def _match(self, claim: dict) -> bool:
         """挙げた資料のどれもが、指された文だけで言い切れるときだけ、決まりで照合済みにする。すぐ後の文が断りや条件なら、LLM に見せる。"""
         hit: dict[int, Point] = {}
@@ -219,8 +204,6 @@ class Checker:
         claim["by"] = by
         if verdict == "supported":      # 書き手が指した文より、確かめた文を先に置く
             claim["points"] = list(dict.fromkeys([*points, *claim["points"]]))
-            if claim.get("lead"):
-                self._share(claim)
         claim["evidence"] = quote if verdict != "not_found" else None
 
     def _skip(self, claim: dict) -> None:
@@ -332,16 +315,15 @@ class Checker:
 
     def _mend(self, claim: dict, reply: rj.Reply) -> tuple[str, list[Point], str]:
         """落とした条件を文に足し、後の検査を通した (判定, 決め手の文, 理由)。
-        根拠の文の言葉で書かれた条件は、そのまま足して支持とする。訳した条件は、足した文で見直しに出し、支持と返ったときだけ使う。"""
+        根拠の文の言葉で書かれた条件は、そのまま足して支持とする。訳した条件は、足した文で見直しに出し、
+        食い違う・書いていないと返らなければ使う（見直しでは、同じ条件か別の条件を挙げて「一部」と答えることが多い。別の条件なら、それも足す）。"""
         tried, was = claim.pop("_mended", ""), claim["text"]
         verdict, points, lack = reply
-        if tried and verdict == "supported":
-            verdict, reason = rj.after(tried, verdict, points, self.shelf)
-            if verdict == "supported":
-                return self._rewrite(claim, tried, points)
-            return "partially_supported", points, reason
-        if tried:      # 足した条件が合わなかった
-            return "partially_supported", points, "条件を落としている"
+        if tried:
+            for text in (rj.mended(tried, lack), tried) if verdict in ("supported", "partially_supported") else ():
+                if text and rj.after(text, "supported", points, self.shelf)[0] == "supported":
+                    return self._rewrite(claim, text, points)
+            return "partially_supported", points, "条件を落としている"      # 足した条件が合わなかった
         if verdict == "supported":
             lack = "、".join(rj.left_out(was, points, self.shelf)[:2])
         around = " ".join(self.shelf.text(n, s + d) for n, s in points for d in (-1, 0, 1))
@@ -354,6 +336,16 @@ class Checker:
             claim["_mended"] = text
         verdict, reason = rj.after(was, verdict, points, self.shelf)
         return verdict, points, reason or (f"条件を落としている（{lack}）" if lack else "")
+
+    def amend(self, claim: dict, lack: str, point: Point) -> bool:
+        """後から見つかった条件（point の文の言葉）を、確かめた行に足す。足せたか。"""
+        text = rj.mended(claim["text"], lack) if claim["verdict"] == "supported" and rj.holds(lack, self.shelf.text(*point)) else ""
+        points = [*claim["points"], point]
+        if text in ("", claim["text"]) or rj.after(text, "supported", points, self.shelf)[0] != "supported":
+            return False
+        self._rewrite(claim, text, points)
+        claim["points"] = list(dict.fromkeys(points))
+        return True
 
     def _rewrite(self, claim: dict, text: str, points: list[Point]) -> tuple[str, list[Point], str]:
         claim["added"], claim["text"] = text[len(claim["text"].rstrip("。 ").rstrip("）")):].strip("（）、。"), text

@@ -48,3 +48,12 @@ def test_block_shows_the_sentences_that_answer_the_aspect_first():
 def test_marks_written_in_different_ways_are_read_the_same(written, points):
     assert rs.points_of(rs.tidy(written)) == points
     assert rs.unmarked(rs.tidy(written)).strip() == "本文。"
+
+
+def test_a_sentence_that_limits_the_one_before_is_handed_over_together():
+    """根拠: 「平均 240.6 万円」の次の文（1 社の 22 件の値で、全国平均ではない）が渡らず、書き手も照合も条件を落とした（2026-12-25 の採点）。ページの更新日だけの文は、事業の出来事と読み違えられたので渡さない。
+    評価: 字数が足りないときも、値のある文と、そのすぐ後の断りの文が一緒に選ばれる。"""
+    other = "".join(f"この会社の{name}は、最寄りの駅から歩いて行ける場所にあり、見学の申し込みを受け付けています。" for name in ("本社", "支店", "倉庫", "工場", "研究所", "食堂", "売店", "寮"))
+    text = other + "家庭に置く蓄電池の設置費用は、工事の費用まで含めて平均で240.6万円という結果になりました。ただし、これは自社で集めた見積もり22件の値なので、全国の平均としては扱えません。" + other + "\n\n最終更新日：2026年11月6日。"
+    block = rs.Shelf([{"title": "", "url": "https://a.test/", "snippet": text}]).block(1, "蓄電池の設置費用", 120)
+    assert "240.6万円" in block and "見積もり22件" in block and "最終更新日" not in block

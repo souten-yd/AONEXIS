@@ -113,17 +113,9 @@ def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
     return list(out.items())
 
 
-def same_said(text: str, other: str) -> bool:
-    """text の言うことが other にも書いてあるか（結論が、一覧の行を少し言い換えて写したとき）。数値は全部 other にあり、語もほとんど同じ。"""
-    a, b = rm.normal(text), rm.normal(other)
-    mine, theirs = {t for t in _terms(text) if not re.fullmatch(r"[ぁ-ん]+", t)}, _terms(other)      # 「されていた」などの言い回しの違いは数えない
-    return ({(v, u) for v, u, _ in rm.figures(a)} <= {(v, u) for v, u, _ in rm.figures(b)} and len(mine & theirs) >= NEARLY * len(mine)
-            and ("打ち消し" in rm.tones(a)) == ("打ち消し" in rm.tones(b)))
-
-
 def loses(gone: str, kept: str) -> bool:
     """gone を消すと、kept に無い数値が一覧から消えるか。年と「1 件・1 申請」の 1 は、文の中身の数値と見ない。"""
-    have = {v for v, _, _ in rm.figures(rm.normal(kept))}
+    have = {v for v, _, _ in rm.figures(rm.normal(kept))} | rm.counted(rm.normal(gone))
     return any(v not in have and v != 1 and u != "年" for v, u, _ in rm.figures(rm.normal(gone)))
 
 

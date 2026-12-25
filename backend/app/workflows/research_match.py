@@ -47,6 +47,14 @@ def normal(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("〜", "~").replace("～", "~"))
 
 
+_COUNTED = re.compile(r"([^、。は]+(?:、[^、。は]+)+)の\d+(?:つ|種類|点|段階|層)")
+
+
+def counted(text: str) -> set[float]:
+    """「A、B、Cの3つ」の 3。並べた物を数えただけなので、資料に無くても誤りではなく、消えても情報は減らない。"""
+    return {float(len(re.split(r"、|及び|および|と|・", m.group(1)))) for m in _COUNTED.finditer(text)}
+
+
 def figures(text: str) -> list[tuple[float, str, int]]:
     """(値, 単位の頭, 位置) の一覧。範囲や移り変わり（110~260万円・13.9→12.1万円）の前の数には、後ろの位取りと単位を足す。text は normal() を通した物。"""
     found = [[float(m[1]), m[2], (m[3] or ""), m.start(), m.end()] for m in _FIGURE.finditer(text)]

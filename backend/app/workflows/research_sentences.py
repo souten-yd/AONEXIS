@@ -85,7 +85,7 @@ _LINKS = re.compile(r"https?://|(?:[\w.-]+/){3,}|©|Cookie|cookie|ログイン|�
 _HEDGE = re.compile(r"^\W{0,3}(?:ただし|しかし|もっとも|なお|一方|※|However|But\b|Note)|扱えな|扱えませ|とは限|に限[りるっ]|以外|を除|同等|比べ|比較し|例であり|参考値"
                     r"|\b(?:compared (?:to|with)|relative to|baseline|on average|averages?|only (?:for|when|in|on)|challenge|in contrast|limited to)\b", re.I)
 # 中身でなく、ページそのものの日付や連絡先を言う短い文（「最終更新日：2026年1月29日」を、事業の出来事として書いたことがある）
-_ABOUT_PAGE = re.compile(r"^\W*(?:最終更新|更新日|公開日|掲載日|投稿日|last (?:updated|modified)|(?:updated|published|posted) on)[^。]{0,40}$", re.I)
+_ABOUT_PAGE = re.compile(r"^\W*(?:最終更新|更新日|公開日|掲載日|投稿日|last (?:updated|modified)|(?:updated|published|posted) on)[^。]{0,40}。?$", re.I)
 
 
 def hedged(text: str) -> bool:

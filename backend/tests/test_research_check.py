@@ -146,19 +146,96 @@ def test_a_source_that_disagrees_is_dropped_when_another_supports_the_claim():
     assert "[2]" not in out["report"].split("## 検証の結果")[0]
 
 
-def test_conclusions_that_repeat_a_checked_item_use_its_verdict():
+def test_a_row_repeated_in_the_conclusion_is_not_asked_again():
     judge = Judge()
 
     async def go():
         checker = rc.Checker(SOURCES, judge)
-        checker.add("観点", [reworded(1)])
+        rows = checker.add("観点", [reworded(1)])
         await checker.settle()
-        lead = checker.add("結論", [reworded(1)], lead=True)
+        lead = checker.repeat("結論", rows)
         await checker.settle()
-        return lead[0]
+        return rows[0], lead[0]
 
-    lead = run(go())
-    assert lead["verdict"] == "supported" and lead["dup_of"] == "c1" and len(judge.asked) == 1
+    row, lead = run(go())
+    assert (lead["verdict"], lead["dup_of"], lead["text"], lead["lead"], lead["section"]) == ("supported", row["id"], row["text"], True, "結論") and len(judge.asked) == 1
+
+
+# ---- 落とした条件を文に足す ----
+# 根拠: 2026-12-25 の伏せた採点。誤りの大半が条件落ち（「1 社の 22 件の平均」「上限」「同じ精度のモデルと比べて」）で、前の照合は 146 件中 140 件を支持とした。
+PRICE = "家庭用蓄電池の設置費用は、平均すると240.6万円です。この金額はある販売会社が集めた見積もり22件の値で、全国の平均としては扱えません。" + "工事の日程は相談して決めます。" * 6
+SPEED = "Our engine reaches 2.8x higher throughput. The gain is measured against a dense model of the same quality. " + "The rest of this page explains how to install the engine on a server. " * 4
+
+
+async def _mend(text, snippet, replies, **kwargs):
+    asked = []
+
+    async def judge(messages, *, max_tokens, response_format=None):
+        asked.append(messages)
+        return replies[min(len(asked), len(replies)) - 1]
+
+    checker = rc.Checker([{"title": "資料", "url": "https://a.test/1", "source": "web", "snippet": snippet}], judge)
+    claim, = checker.add("観点", [(text, [(1, 1)])], mend=True, **kwargs)
+    await checker.settle()
+    return claim, asked
+
+
+def test_a_dropped_condition_in_the_words_of_the_source_is_added_to_the_row():
+    """決め手の文とその前後の言葉で書かれた条件は、聞き直さずに足す。数値が資料に無い条件は足さない。"""
+    claim, asked = run(_mend("家庭用蓄電池の設置費用は平均240.6万円である。", PRICE, ["1 P 1.1 1.2 / ある販売会社が集めた見積もり22件の値"]))
+    assert claim["text"] == "家庭用蓄電池の設置費用は平均240.6万円である（ある販売会社が集めた見積もり22件の値）。" and claim["verdict"] == "supported" and len(asked) == 1
+    assert "落とした条件" in asked[0][0]["content"] and "[1.1] → " in asked[0][1]["content"] and "見積もり22件の値で、全国の平均としては扱えません" in asked[0][1]["content"]
+    claim, _ = run(_mend("家庭用蓄電池の設置費用は平均240.6万円である。", PRICE, ["1 P 1.1 1.2 / ある販売会社が集めた見積もり99件の値"]))
+    assert "99" not in claim["text"] and claim["verdict"] == "partially_supported"
+
+
+@pytest.mark.parametrize("second,added", [("1 S 1.1", True), ("1 P 1.1 / 同じ品質の密なモデルと比べた値", True), ("1 C 1.1", False), ("1 N", False)])
+def test_a_translated_condition_is_looked_at_once_more(second, added):
+    """根拠の文にそのまま無い（訳した）条件は、足した文を広い根拠で聞き直し、食い違う・書いていないと返れば使わない。"""
+    was = "このエンジンは処理量を2.8倍にする。"
+    claim, asked = run(_mend(was, SPEED, ["1 P 1.1 1.2 / 同じ品質の密なモデルと比べた値", second]))
+    assert len(asked) == 2 and "2.8倍にする（同じ品質の密なモデルと比べた値）。" in asked[1][1]["content"]
+    assert (claim["text"], claim["verdict"]) == (("このエンジンは処理量を2.8倍にする（同じ品質の密なモデルと比べた値）。", "supported") if added else (was, "partially_supported"))
+
+
+def test_a_condition_already_in_the_row_changes_nothing():
+    text = "ある販売会社が集めた見積もり22件では、家庭用蓄電池の設置費用は平均240.6万円である。"
+    claim, asked = run(_mend(text, PRICE, ["1 P 1.1 1.2 / 販売会社が集めた見積もり22件"]))
+    assert (claim["text"], claim["verdict"], len(asked)) == (text, "supported", 1)
+
+
+@pytest.mark.parametrize("claim,evidence,text", [
+    ("国の補助額は1申請あたり60万円である。", "補助額(補助上限額)は、国の事業では1申請あたり60万円となっています。", "国の補助額は1申請あたり60万円である（60万円は上限）。"),
+    ("補助額は60万円である。", "この事業の補助上限額は、下の表のとおり1申請あたり60万円です。", "補助額は60万円である（60万円は上限）。"),
+    ("設置費用は240万円である。", "見積もりを平均すると240万円でした。", "設置費用は240万円である（240万円は平均）。"),
+])
+def test_limits_and_averages_are_added_without_asking_what_was_dropped(claim, evidence, text):
+    """LLM が支持と答えても、数値に付いている上限・平均は決まりで見つけて足す。"""
+    assert run(_mend(claim, evidence + "申し込みの方法は次のページにあります。" * 6, ["1 S 1.1"]))[0]["text"] == text
+
+
+def test_a_sentence_followed_by_a_caveat_is_shown_to_the_llm():
+    """語も数値もそのまま写した文でも、すぐ後の文が断りなら決まりだけで通さない。"""
+    copied_text = "この方式は、従来の装置より3割速い。"
+    for after, asks in {"ただし、同じ条件で比べた値ではありません。": 1, "装置は3月に発売されました。": 0}.items():
+        assert len(run(_mend(copied_text, copied_text + after + "取り付けの工事は別の業者が行います。" * 6, ["1 S 1.1"]))[1]) == asks
+
+
+def test_tables_and_graphs_keep_the_short_question():
+    """表の升・図の線は短い決まった形なので、条件を足す指示も、文の書き換えもしない（足すと、升に入らない）。"""
+    judge = Judge(lambda text: "P")
+    checker, _ = run(check([("家庭用蓄電池の設置費用は平均240.6万円である。", [(1, 1)])], judge))
+    assert checker.claims[0]["text"] == "家庭用蓄電池の設置費用は平均240.6万円である。" and checker.stats["mended"] == 0
+
+
+def test_another_sentence_with_the_same_figure_is_shown():
+    """数値の条件（比べた相手・対象の部門）は、離れた別の文に書いてあることがある。年だけが同じ文は選ばない。"""
+    filler = [f"{i}番目の段落では、2026年の会社の沿革を順に説明しています。" for i in range(1, 30)]
+    text = "自動化で作業が70%減りました。" + "".join(filler) + "財務の部門では、作業の70%を自動化しました。"
+    q = rj.Question("2026年に、自動化で作業が70%減った。", [(1, 1)])
+    shelf = Shelf([{"title": "", "url": "https://a.test/", "snippet": text}])
+    shown = "".join(shelf.text(*p) for p in rj.show(shelf, q))
+    assert "財務の部門では、作業の70%" in shown and "15番目" not in shown
 
 
 def test_writing_goes_before_checking_when_there_is_one_lane():

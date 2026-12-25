@@ -363,3 +363,12 @@ def test_no_new_request_starts_after_the_collecting_stage(monkeypatch):
     out = research(web=FakeWeb(wait=0.01))
     at = [phase for phase, _, _ in out.events].index("synthesize")
     assert not {"search", "fetch"} & {phase for phase, _, _ in out.events[at:]}
+
+
+def test_what_the_question_is_about_reaches_the_writer_and_the_editor():
+    """根拠: 「家庭用」の問いに工場向けの補助や電池メーカー向けの計画、言語モデルの問いに火災検知の論文が混ざった（2026-12-25 の採点）。
+    評価: 計画の 1 句（対象）が、書く依頼の全部と整える依頼に入り、計画に無ければ（古い保存・返事の欠け）何も足さない。"""
+    for target in ("家庭に置くヒートポンプ給湯機", ""):
+        out = research(llm=FakeLlm(outline={"target": target}))
+        asked = [*out.llm.of("list"), *out.llm.of("arrange")]
+        assert out.llm.of("arrange") and all((f"対象: {target}\n" in text) if target else ("\n対象: " not in text) for text in asked)

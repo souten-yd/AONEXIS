@@ -70,7 +70,7 @@ class Llm:
         name, user = (response_format or {}).get("name"), messages[-1]["content"]
         return ("plan" if name in ("research_outline", "deep_research_plan") else "assess" if name in ("research_discovery", "deep_research_assessment")
                 else "arrange" if "一覧を整える" in messages[0]["content"] else "verify" if name or "根拠の検査係" in messages[0]["content"]
-                else "list" if "\n観点: " in user else "chapter" if "「## " in user else "next" if "### 次に掘る所" in user else "conclusion" if "観点ごとの一覧:" in user else "other")
+                else "list" if "\n観点: " in user else "chapter" if "「## " in user else "next" if "### 次に掘る所" in user else "conclusion" if "調査の編集者" in messages[0]["content"] else "other")
 
     async def __call__(self, messages, *, max_tokens, response_format=None):
         user, kind = messages[-1]["content"], self.kind_of(messages, response_format)
@@ -95,7 +95,7 @@ class Llm:
             title = user.split("「## ", 1)[1].split("」", 1)[0]
             return f"## {title}\n\n{title}では、大気の熱をくみ上げて湯を沸かすことを確かめた。[1][2]\n{dr.SECTION_COMPLETE}"
         if kind == "conclusion":
-            return "- 給湯機は大気の熱を使うため、電気だけで沸かす方式より消費が少ない。[1]\n- 寒冷地では外気の温度で効率が下がるため、機種を選ぶ必要がある。[2]"
+            return "1, 2"
         if kind == "next":
             return "### 分からない事\n- 騒音の実測は今回の資料に無かった。\n\n### 次に掘る所\n- ヒートポンプ給湯機の除霜の仕組みと効率への影響：寒冷地の差の原因になるため\n- **CO2 冷媒とプロパン冷媒の違い**：機種の選び方に効くため"
         if kind == "verify" and not response_format:
@@ -438,9 +438,9 @@ def test_json_pieces_are_still_not_citations():
 
 def test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed():
     out, *_ = research(Broken("conclusion", BROKEN[0], times=1))
-    assert "- 給湯機は大気の熱を使うため" in out["report"] and out["research"]["citation_metrics"]["missing_sections"] == []
-    out, *_ = research(Broken("conclusion", "- 給湯機は大気の熱を使うため、電気だけで沸かす方式より消費が少ない。[1][777]"))
-    assert "消費が少ない。[1]" in out["report"] and "[777]" not in out["report"]
+    assert "## 結論\n\n- " in out["report"] and out["research"]["citation_metrics"]["missing_sections"] == []
+    out, *_ = research(Broken("conclusion", "777, 1"))                                                  # 無い行の番号
+    assert out["report"].split("## 観点ごとの一覧")[0].count("\n- ") == 1
 
 
 @pytest.mark.parametrize("reply", BROKEN[:2])
@@ -465,7 +465,7 @@ def test_time_limit_writes_the_report_from_what_was_gathered(monkeypatch):
     assert re.search(r"> 時間の上限（[\d.]+ 分）に収めるため、途中でやめた所があります", out["report"][:600]) and "達した" not in out["report"][:600]
     assert out["research"]["stop"]["reason"] == "time_limit"
     # 書けた観点は載る（どの資料がどの観点へ回るかは、同時に走る検索の返る順で変わるので、番号は決めない）
-    assert "## 結論\n\n- 給湯機は" in out["report"] and re.search(r"貯湯タンクの湯を沸かす方式を採る。\[\d+\]", out["report"])
+    assert "## 結論\n\n- " in out["report"] and re.search(r"貯湯タンクの湯を沸かす方式を採る。\[\d+\]", out["report"])
     late = [m["title"] for m in out["research"]["citation_metrics"]["missing_sections"]]
     assert late and all(m["reason"] == "時間の上限" for m in out["research"]["citation_metrics"]["missing_sections"])
     assert f"給湯機 {late[0]} の資料" in out["report"]                                                # 書けなかった観点も、見つけた資料は並べる

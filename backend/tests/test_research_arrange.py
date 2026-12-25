@@ -2,10 +2,10 @@
 
 目的: (1) 返事の番号だけを読み、壊れた返事・外しすぎの返事では一覧を変えないこと。(2) 残す行に無い数値を持つ行は寄せないこと（情報を減らさない）。
 (3) 寄せた行の出典は、その資料の文が残す文を支えると確かめられたときだけ付き、確かめられなければ元の行が残ること。(4) 照合の回数が、寄せないときより増えないこと。
-(5) 複数の資料が支える行が結論の書き手に先に見え、写した結論に出典が全部付くこと。(6) 一覧に無い数値・名前の項目と、観点の名前の言い換えだけの項目を章に載せないこと。
+(5) 結論は確かめた行をそのまま置くこと。(6) 一覧に無い数値・名前の項目、観点の名前の言い換えだけの項目、資料に答えのある項目を章に載せないこと。
 根拠: 2026-12-25 の統合した流れの実測。1 資料 1 行にしたため「DR 補助金は上限 60 万円で 5/29 に終了」が 4 つの観点に並び、結論が全部〔単独の出典〕になり、
 「〇〇について、この一覧では分からなかった」だけの項目が出た。
-対象: file:backend/app/workflows/research_arrange.py, file:backend/app/workflows/research_next.py, file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_broad.py
+対象: file:backend/app/workflows/research_arrange.py, file:backend/app/workflows/research_next.py, file:backend/app/workflows/research_conclude.py, file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_broad.py
 評価: 上の 1 つでも破れると落ちる。
 """
 import asyncio
@@ -17,6 +17,8 @@ from app.workflows import deep_research as dr
 from app.workflows import research_arrange as ra
 from app.workflows import research_broad as rb
 from app.workflows import research_check as rc
+from app.workflows import research_conclude as rcc
+from app.workflows import research_judge as rj
 from app.workflows import research_next as rnext
 
 
@@ -57,10 +59,10 @@ ROWS = [FACT, "国の補助金は2026年5月29日に予算に達して終了し�
 class Llm:
     """観点は資料 1〜5 と 6〜9 の 2 つ。refuse の資料は、FACT を支えないと答える。"""
 
-    def __init__(self, arrange="", refuse=(), conclusion=None, unknown="", rows=ROWS):
-        self.rows = rows
+    def __init__(self, arrange="", refuse=(), conclusion=None, unknown="", rows=ROWS, found="1 なし"):
+        self.rows, self.found = rows, found
         self.arrange, self.refuse, self.asked, self.seen = arrange, refuse, [], {}
-        self.conclusion = conclusion or f"- {FACT}[1.1]\n- 国の目標価格は1kWhあたり7万円である。[9.1]"
+        self.conclusion = conclusion or "1, 2"
         self.unknown = unknown or "### 分からない事\n- 工事費を含む相場は、110万円からとする資料と80万円からとする資料がある。どちらも容量が書かれていない。[5][6]\n\n### 次に掘る所\n- 2026年に設置した家庭の見積もり額を、容量ごとに比べる"
 
     async def __call__(self, messages, *, max_tokens, response_format=None):
@@ -73,11 +75,11 @@ class Llm:
                     self.asked.append((m.group(2), int(point.group(2))))
                     rows.append(f"{m.group(1)} {'P' if m.group(2) == FACT and int(point.group(2)) in self.refuse else 'S'} {point.group(1)}")
             return "\n".join(rows)
-        kind = "arrange" if "一覧を整える" in system else "list" if "\n観点: " in user else "next" if rnext.NEXT_HEAD in user else "conclusion"
+        kind = "seek" if "資料を引き直す係" in system else "arrange" if "一覧を整える" in system else "list" if "\n観点: " in user else "next" if rnext.NEXT_HEAD in user else "conclusion"
         self.seen[kind] = user
         if kind == "list":
             return "\n".join(f"{n}.1 {self.rows[int(n) - 1]}" for n in re.findall(r"(?m)^\[(\d+)\] \(", user))
-        return {"arrange": self.arrange, "next": self.unknown, "conclusion": self.conclusion}[kind]
+        return {"arrange": self.arrange, "next": self.unknown, "conclusion": self.conclusion, "seek": self.found}[kind]
 
 
 def write(llm, *, judged=True, parallel=1, chapter=None):
@@ -144,12 +146,35 @@ def test_without_checking_only_copies_are_joined():
 
 # ---- 結論 ----
 
-def test_the_conclusion_sees_the_well_supported_rows_first_and_keeps_all_their_sources():
-    llm = Llm("同じ 1=2")
-    report, *_ = write(llm)
-    marked = llm.seen["conclusion"].split("観点ごとの一覧:\n")[1]
-    assert marked.startswith("### 複数の資料が支えること\n\n- " + FACT + "[1.1][2.") and "（資料 2 件）" in marked and marked.count(FACT) == 1
-    assert f"- {FACT}[1][2]" in report.split("## 観点ごとの一覧")[0]                                               # [1.1] だけを挙げた結論にも、同じ文を支える資料が付く
+def test_the_conclusion_is_made_of_checked_rows_as_they_are():
+    """選んだ行が、文も出典もそのまま結論に置かれ、照合の結果も同じになる（以前は LLM が書き直し、値・条件・出典が落ちた。2026-12-25 の伏せた採点で「結論が選別になっていない」）。"""
+    llm = Llm("同じ 1=2", conclusion="4, 1")
+    report, _, checker = write(llm)
+    listing = llm.seen["conclusion"].split("観点ごとの一覧:\n")[1]
+    assert f"1 {FACT}（資料 2 件）" in listing and listing.startswith("### 補助\n1 ") and ROWS[1] not in listing
+    chosen = re.search(r"(?m)^4 (.*)$", listing).group(1)
+    assert report.startswith("## 結論\n\n- " + chosen) and f"- {FACT}[1][2]" in report.split("## 観点ごとの一覧")[0]
+    lead = [c for c in checker.claims if c["lead"]]
+    assert [c["verdict"] for c in lead] == ["supported"] * 2 and all(c["dup_of"] for c in lead) and not any(FACT == t for t, _ in llm.asked[len(ROWS):])
+    out = run(checker.finish(report, missing_sections=[]))
+    assert f"- {FACT}[1][2]" in out["report"].split("## 観点ごとの一覧")[0]      # 引用を直す段でも外れない
+
+
+def test_the_conclusion_is_short_and_a_reply_that_is_not_numbers_is_refused():
+    assert rcc.read("12, 3, 27, 8, 19, 4, 5", 30) == [11, 2, 26, 7, 18, 3] and rcc.read("行: 2、1、2、99", 5) == [1, 0]
+    for reply in ("", "申し訳ありませんが、選べません。", '{"rows": [1, 2]}', "- 給湯機は 3 割安い。[1]", "```\n```"):
+        assert rcc.read(reply, 30) == [], reply
+
+
+def test_general_remarks_are_not_offered_to_the_conclusion():
+    """「〜という手法がある」「〜が重要である」だけの文は、結論に置いても何も分からない。値のある文と、確かめた行が足りないときは残す。"""
+    def row(text, verdict="supported"):
+        return {"text": text, "verdict": verdict}
+    good = [row(f"方式{i}は、同じ精度で{i}倍速い。") for i in range(2, 7)]
+    empty = [row("負荷を分ける手法がある。"), row("人の確認を組み込むことが重要である。"), row("この技術は広く用いられている。")]
+    kept = [row("3段の保管で 45% 速くする手法がある。"), row("費用は 12 万円である。", "partially_supported")]
+    assert rcc.candidates([*empty, *good, *kept]) == [*good, kept[0]]
+    assert rcc.candidates([*empty, *good[:2]]) == [*empty, *good[:2]]
 
 
 # ---- 分からない事・次に掘る所 ----
@@ -231,22 +256,6 @@ def test_rows_that_cannot_be_joined_are_checked_on_their_own_once():
     assert [(c["cited"], c["verdict"]) for c in checker.claims] == [([1], "supported"), ([2], "supported"), ([3], "supported")] and checker.stats["joined"] == 0
 
 
-def test_a_paraphrased_conclusion_keeps_the_sources_of_its_row():
-    """結論が行を少し言い換え、出典を 1 つしか付けず、照合も決め手を 1 つしか挙げなくても、その行を支えると分かっている資料は全部付ける
-    （2026-12-25 の実測: 3 件の資料が支える行を写した結論が、全部〔単独の出典〕になった）。"""
-    said = "国の家庭用蓄電池の補助金は、2026年5月29日に受付を終えており、上限は60万円とされていた。"
-    report, _, checker = write(Llm("同じ 1=2=3\n外す 7", refuse=(3,), conclusion=f"- {said}[1.1]"))
-    assert f"- {said}[1][2]" in report.split("## 観点ごとの一覧")[0]
-    out = run(checker.finish(report, missing_sections=[]))
-    assert f"- {said}[1][2]" in out["report"]      # 引用を直す段でも外れない
-
-
-def test_the_conclusion_is_short():
-    many = "\n".join(f"- {t}[{n}.1]" for n, t in enumerate(ROWS, 1))
-    report, *_ = write(Llm("変えません", conclusion=many))
-    assert report.split("## 観点ごとの一覧")[0].count("\n- ") == rb.CONCLUDE_MOST
-
-
 def test_source_numbers_used_as_words_stay_readable():
     """「[5]と[6]とで違う」と書かれた項目から印だけを除くと「ととで違う」になる（実物）。文の中で使った番号は「資料 5」と読める形で残す。"""
     text = f"{rnext.UNKNOWN_HEAD}\n- [5.1]と[6.1]とで、工事費を含む相場の下限が 110万円と80万円とで違う。\n- [5.1]の相場が、どの容量の物か分からない。\n{rnext.NEXT_HEAD}\n- 容量ごとの見積もり額を、2026年の事例で比べる"
@@ -308,3 +317,58 @@ def _aspects(report: str) -> list[list[str]]:
     listing = report.split("## 観点ごとの一覧")[1].split("## 分からない事")[0]
     return [[re.sub(r"\[\d+\]", "", line)[2:] for line in part.splitlines() if line.startswith("- ")] for part in listing.split("### 価格")]
 
+
+def test_a_heading_without_items_is_not_written():
+    """根拠: 観点の名前の言い換えだけの返事で、「### 分からない事」の見出しと注記だけが残った（2026-12-25 の実物）。評価: 項目の無い見出しは出さず、集め損ねの知らせは残す。"""
+    empty = f"{rnext.UNKNOWN_HEAD}\n- 製品の価格の詳細がこの一覧では分からない[5]\n\n{rnext.NEXT_HEAD}\n"
+    out = chapter(empty + "- 2026年に工事まで終えた家庭の支払い額を、容量ごとに比べる")
+    assert rnext.UNKNOWN_HEAD not in out and rnext.LIST_ONLY not in out and out.startswith(f"## {rnext.NEXT_TITLE}\n\n{rnext.NEXT_HEAD}\n\n- 2026年")
+    none = f"{rnext.UNKNOWN_HEAD}\nなし\n\n{rnext.NEXT_HEAD}\n- なし"
+    assert rnext.usable(none) and chapter(none) == ""
+    assert chapter(none, lost="> 失敗した検索があります。") == f"## {rnext.NEXT_TITLE}\n\n> 失敗した検索があります。"
+
+
+def test_an_item_answered_in_its_own_source_is_moved_to_the_row():
+    """目的: 資料に書いてあることを「分からない事」に書かないこと。根拠: 「平均 240.6 万円の件数が分からない」と書いた資料の次の文に「22 件」があった（2026-12-25 の採点）。
+    評価: 答えは近い行に条件として付き、項目と、対になる「次に掘る所」が消える。答えの無い項目は残る。見せていない文の番号・その文に無い数値の答えは使わない。"""
+    unknown = (f"{rnext.UNKNOWN_HEAD}\n- 相場の80万円から200万円に、何が含まれるのか分からない。[6.1]\n- 目標価格の7万円が、いつの物か分からない。[9.1]\n\n"
+               f"{rnext.NEXT_HEAD}\n- 相場に含まれる物を、見積もりの内訳で調べる\n- 国の目標価格の年度を、審議会の資料で調べる")
+    row = next(r for r in ROWS if "80万円から200" in r)
+    at = ROWS.index(row) + 1
+    unknown = unknown.replace("[6.1]", f"[{at}.1]")
+    told = re.search(r"[^。]+。", SOURCES[at - 1]["snippet"].split("。", 1)[1]).group(0).rstrip("。")
+    llm = Llm("変えません", unknown=unknown, found=f"1 あり {at}.2 / {told[:30]}\n2 なし")
+    report, *_ = write(llm)
+    last = report.split(f"## {rnext.NEXT_TITLE}")[1]
+    assert "何が含まれるのか" not in last and "内訳で調べる" not in last and "いつの物か分からない" in last and "年度を、審議会" in last
+    assert f"{row.rstrip('。')}（{told[:30]}）。[{at}]" in report and "- 目標価格" not in llm.seen["seek"]
+    _, asked = rnext.seek(["相場が分からない。[1.1]", "番号の無い項目。"], [{"points": [(1, 1)]}], shelf := rc.Shelf(SOURCES))
+    assert list(asked) == [0] and rnext.found("1 あり 99.1 / 22 件の平均", asked, shelf) == {} == rnext.found("1 あり 1.1 / 987 件の平均", asked, shelf) == rnext.found("1 なし", asked, shelf)
+
+
+def test_rows_that_are_never_left_out_do_not_spoil_the_reply():
+    """外す行を挙げすぎた返事は使わない。ただし、もともと外さない行（言葉の説明）は数に入れない（54 行のうち 11 行を挙げ、5 行が言葉の説明だった返事を、まるごと捨てていた。2026-12-25）。"""
+    reply = "外す 1(ア), 2(ア), 3(ウ), 18(ウ), 19(ウ), 20(ウ)"
+    assert ra.read(reply, 20, 3).drop == [] and ra.read(reply, 20, 3, fixed={17, 18, 19}).drop == [0, 1, 2]
+
+
+def test_what_the_question_is_about_is_shown_to_the_editor():
+    assert ra.prompt("相場は？", [("価格", ["あ"])], "家庭が自宅に置く蓄電池").startswith("調査の問い: 相場は？\n対象: 家庭が自宅に置く蓄電池\n") and "対象: " not in ra.prompt("相場は？", [("価格", ["あ"])]).split("一覧:")[0]
+
+
+def test_restatements_inside_one_aspect_are_joined_even_if_the_reply_missed_them():
+    """根拠: 1 つの観点に「損害賠償・対応費用・利益の損失を補償する」の言い換えが 6 行並んだ（2026-12-25 の実走）。「同じ」の挙げ残しと、「A、B、Cの3つ」の 3 が資料に無いという理由で寄らなかった。
+    評価: 言い換えは 1 行に寄る。別の数値・別の中身の行と、別の観点の行は寄らない。"""
+    texts = ["保険は、損害賠償、事故対応の費用、利益の損失の3つを補償する。", "保険は、損害賠償責任、事故対応費用、利益損失を補償する。", "保険は、損害賠償と事故対応の費用を1億円まで補償する。",
+             "保険の加入率は、中小企業で8.2%である。", "保険は、身代金の支払いを補償しない。"]
+    cities = ["京都市は、家庭の蓄電池の設置費用を補助する。", "大阪市は、家庭の蓄電池の設置費用を補助する。"]
+    assert ra.restated([0, 1], cities) == []
+    assert ra.restated([0, 1, 2, 3, 4], texts) == [(0, 1)] and ra.restated([1, 3, 4], texts) == [] and ra.restated([0, 1], texts, keeps={1}) == [(1, 0)]
+    assert rj.unseen_figures(texts[0], "賠償責任と対応の費用と逸失利益を補償します。") == [] and rj.unseen_figures("保険は3つの損害を補償する。", "補償します。") == ["3"]
+
+
+def test_a_missed_restatement_keeps_its_source_only_when_it_backs_the_row():
+    rows = [FACT, "国の家庭用蓄電池の補助金は、2026年5月29日に受付を終えた。", *ROWS[2:]]
+    for refuse, marks in {(): "[1][2]", (2,): "[1]"}.items():
+        report, metrics, _ = write(Llm("変えません", refuse=refuse, rows=rows))
+        assert f"- {FACT}{marks}\n" in report and metrics["arranged"]["joined"] == (not refuse) and (rows[1] in report) == bool(refuse)
