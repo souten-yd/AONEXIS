@@ -26,3 +26,14 @@ def test_the_topic_is_read_from_the_head_of_the_question():
     assert ro.with_topic("路線バス 対策 効果", heads, topic) == "路線バス 運転手不足 対策 効果"
     assert ro.with_topic("路線バス 運転手 待遇", heads, topic) == "路線バス 運転手 待遇"      # もう一部が書いてある
     assert ro.with_topic("bus driver shortage", heads, topic) == "bus driver shortage"
+
+
+def test_a_cost_in_this_country_is_searched_in_the_language_of_the_question():
+    """目的: 費用・保険・始める時期のように国で変わる観点を、問いの言語で探す。
+    根拠: 近視の問いで、検索語が全部英語になり、費用がドルとユーロの研究の値ばかりになった（2026-12-25 の実物）。
+    対象: at_home・complete_outline。評価: 効果の観点の英語はそのまま、費用と時期だけが日本語になる。英字の名前の物（pgvector）・英語の問い・もう日本語の検索語は変えない。"""
+    rows = [{"name": "点眼薬の効果", "query": "atropine eye drops myopia control efficacy"}, {"name": "各手法の費用", "query": "myopia control methods cost comparison"}, {"name": "開始時期の目安", "query": "optimal timing myopia control"}]
+    out = ro.complete_outline("子どもの近視が進むのを抑える方法と、それぞれの効果・費用・始める時期", {"aspects": rows, "ja": ["子ども 近視 進行抑制 方法 効果 費用"], "en": ["myopia control children"], "phrases": ["myopia control"]})
+    assert [a.query for a in out.aspects][:3] == ["atropine eye drops myopia control efficacy", "子ども 近視 進行抑制 費用 相場", "子ども 近視 進行抑制 時期"]
+    named = ro.complete_outline("Postgres の Pgvector はどこまで使えるか。費用も", {"aspects": [{"name": "費用", "query": "Pgvector cost"}], "ja": ["Pgvector 費用 比較"], "phrases": ["Pgvector"]})
+    assert named.aspects[0].query == "Pgvector cost" and ro.at_home("費用", "近視 費用", "近視 費用") == "近視 費用"
