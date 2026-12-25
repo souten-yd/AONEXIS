@@ -853,7 +853,7 @@ const STEP_LABELS: Record<string, string> = {
   fetch: "取得", waiting_for_chat: "会話・OpenCodeの完了待ち", build: "準備・ビルド", restart: "再起動・確認",
 };
 
-interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[]; gave_up?: string }
+interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[]; gave_up?: string; stopped?: string; last_check?: { at: number; note: string } | null }
 
 /** 正式 Release は、使われていない時間に自動で適用する（L1、docs/POLICY-autonomous-development.md）。
  * 手動の「本体を更新」も残す。自動で適用した結果は通知先へ届き、履歴（UpdateHistoryList）と次に開いた画面の知らせにも出る。 */
@@ -931,7 +931,15 @@ function ControlDeckUpdateSection() {
               </select>
             </label>
           )}
-          {auto.data.enabled && (
+          {auto.data.enabled && auto.data.stopped && <p className="text-[11px] text-amber-600" data-auto-update-stopped>{auto.data.stopped}</p>}
+          {auto.data.enabled && !auto.data.stopped && (
+            <p className="text-[11px] text-zinc-500" data-auto-update-last>
+              {auto.data.last_check
+                ? `最後に確かめた時刻: ${new Date(auto.data.last_check.at * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}（${auto.data.last_check.note}）`
+                : "起動してから、まだ確かめていません"}
+            </p>
+          )}
+          {auto.data.enabled && !auto.data.stopped && (
             <p className="text-[11px] text-zinc-500" data-auto-update-wait>
               {auto.data.gave_up && auto.data.gave_up === data?.remote_sha
                 ? `${versionName(data.release_tag, data.remote_sha)} は続けて失敗したため、自動では更新しません。次の Release から再開します。「本体を更新」で今すぐ試せます`
