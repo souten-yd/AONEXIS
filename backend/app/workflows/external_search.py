@@ -1,6 +1,8 @@
 """外部情報検索ソース群（統合ノードから呼ばれる）。
 
-- arxiv:    arXiv 論文（キー不要）
+- arxiv:    arXiv 論文（キー不要。3 秒に 1 回・同時 1 本）
+- openalex・openalex_recent: OpenAlex（後者は題名と要旨・1 年以内）
+- github・hackernews: リポジトリと、技術の話題（元の記事の URL を返す）
 - crossref: Crossref 文献/DOI（キー不要）
 - patent:   PatentsView 特許（無料 API キーが必要 = data.uspto.gov で取得）
 - market:   SEC EDGAR 全文検索（企業/市場調査・キー不要）
@@ -9,7 +11,11 @@
 """
 from __future__ import annotations
 
+import asyncio
+import datetime as dt
 import re
+import time
+import weakref
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -40,8 +46,6 @@ def _mailto(params: dict) -> dict:
 
 async def _get_retry(client, url: str, **kwargs):
     """429（混雑）なら間をあけて 1 回だけやり直す。"""
-    import asyncio
-
     r = await client.get(url, **kwargs)
     if r.status_code == 429:
         await asyncio.sleep(RETRY_WAIT_S)
@@ -65,11 +69,41 @@ def _client(**kwargs) -> httpx.AsyncClient:
     return httpx.AsyncClient(transport=egress.guarded_transport(egress.DEFAULT_POLICY), trust_env=False, **kwargs)
 
 
+ARXIV_GAP_S = 3.0      # arXiv の利用の決まり: 3 秒に 1 回・同時に 1 本（https://info.arxiv.org/help/api/tou.html）
+_arxiv_next = 0.0
+_arxiv_one: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
+_EN_STOP = frozenset("a an the of to in on for and or not is are be with by from as at that this how what why which when do does can using use used via vs recent latest new".split())
+ABSTRACT_CHARS = 2_000
+
+
+def arxiv_query(query: str) -> str:
+    """検索語を arXiv の書き方へ。"" で囲んだ句は題名と要旨の句、ほかの語は（多くても 4 語を）全部含む物。英字の語が無ければ空。
+    そのまま all: に続けると最初の語にしか掛からず、無関係な論文が並ぶ（2026-12-25 実測: 有用 4/40。句は 7/25）。"""
+    if re.search(r"\b(?:ti|abs|au|cat|all|id):", query):      # arXiv の書き方で渡された物は、そのまま
+        return query
+    phrases = [" ".join(re.findall(r"[A-Za-z0-9][\w.+-]*", p)) for p in re.findall(r'"([^"]+)"', query)]
+    words = [w for w in re.findall(r"[A-Za-z][\w.+-]*", re.sub(r'"[^"]*"', " ", query)) if w.casefold() not in _EN_STOP]
+    parts = [f'(ti:"{p}" OR abs:"{p}")' for p in phrases if p][:3]
+    return " AND ".join([*parts, *(f"all:{w}" for w in words[:4 - len(parts)])])
+
+
 async def arxiv(query: str, limit: int) -> list[dict]:
-    params = {"search_query": f"all:{query}", "start": "0", "max_results": str(limit),
-              "sortBy": "relevance", "sortOrder": "descending"}
-    async with _client(timeout=30, follow_redirects=True, headers=_headers()) as client:
-        r = await _get_retry(client, "https://export.arxiv.org/api/query", params=params)
+    global _arxiv_next
+    search_query = arxiv_query(query)
+    if not search_query:
+        return []
+    # 句で絞れた検索は新しい順。語だけの検索は当たりが広いので、近い順
+    params = {"search_query": search_query, "start": "0", "max_results": str(limit),
+              "sortBy": "submittedDate" if '"' in search_query else "relevance", "sortOrder": "descending"}
+    async with _arxiv_one.setdefault(asyncio.get_running_loop(), asyncio.Lock()):
+        start = max(time.monotonic(), _arxiv_next)
+        _arxiv_next = start + ARXIV_GAP_S
+        await asyncio.sleep(max(0.0, start - time.monotonic()))
+        try:
+            async with _client(timeout=30, follow_redirects=True, headers=_headers()) as client:
+                r = await _get_retry(client, "https://export.arxiv.org/api/query", params=params)
+        finally:
+            _arxiv_next = max(_arxiv_next, time.monotonic() + ARXIV_GAP_S)
     if r.status_code >= 400:
         raise SearchError(f"arXiv エラー {r.status_code}（混雑・制限の可能性）")
     ns = {"a": "http://www.w3.org/2005/Atom"}
@@ -82,8 +116,8 @@ async def arxiv(query: str, limit: int) -> list[dict]:
         pdf = next((l.get("href", "") for l in e.findall("a:link", ns) if l.get("title") == "pdf"), "")
         out.append({
             "title": (e.findtext("a:title", "", ns) or "").strip(),
-            "snippet": (e.findtext("a:summary", "", ns) or "").strip()[:1000],
-            "url": (e.findtext("a:id", "", ns) or "").strip(),
+            "snippet": (e.findtext("a:summary", "", ns) or "").strip()[:ABSTRACT_CHARS],
+            "url": re.sub(r"v\d+$", "", (e.findtext("a:id", "", ns) or "").strip()).replace("http://", "https://", 1),
             "meta": {"authors": [a.findtext("a:name", "", ns) for a in e.findall("a:author", ns)],
                      "published": e.findtext("a:published", "", ns), "pdf": pdf},
         })
@@ -144,18 +178,32 @@ async def openalex(query: str, limit: int) -> list[dict]:
     return [_openalex_item(w) for w in r.json().get("results", [])]
 
 
+async def openalex_recent(query: str, limit: int) -> list[dict]:
+    """OpenAlex のうち、題名と要旨に語があり、1 年以内に出た物（2026-12-25 実測: 有用 17/40、月齢の中央 5 か月）。"""
+    words = " ".join(re.findall(r"[^\s,:|()\"!&]+", query))      # filter の区切りと演算子に読まれる記号を除く
+    if not words:
+        return []
+    since = dt.date.today() - dt.timedelta(days=365)
+    async with _client(timeout=25, headers=_headers()) as client:
+        r = await _get_retry(client, "https://api.openalex.org/works", params=_mailto({
+            "filter": f"title_and_abstract.search:{words},from_publication_date:{since}", "sort": "relevance_score:desc", "per-page": limit}))
+    if r.status_code >= 400:
+        raise SearchError(f"OpenAlex エラー {r.status_code}")
+    return [_openalex_item(w) for w in r.json().get("results", [])]
+
+
 def _openalex_item(w: dict) -> dict:
     # abstract は inverted index なので語順復元
     inv = w.get("abstract_inverted_index") or {}
     abstract = ""
     if inv:
         positions = sorted((pos, word) for word, poss in inv.items() for pos in poss)
-        abstract = " ".join(w for _, w in positions)[:1000]
+        abstract = " ".join(w for _, w in positions)[:ABSTRACT_CHARS]
     return {
         "title": w.get("title", "") or "",
         "snippet": abstract,
         "url": w.get("doi") or w.get("id", ""),
-        "meta": {"year": w.get("publication_year"), "cited_by": w.get("cited_by_count"),
+        "meta": {"year": w.get("publication_year"), "published": w.get("publication_date"), "cited_by": w.get("cited_by_count"),
                  "authors": [a.get("author", {}).get("display_name", "") for a in (w.get("authorships") or [])][:8],
                  "oa": (w.get("open_access") or {}).get("oa_url", ""),
                  "oa_urls": oa_candidates(w)},
@@ -292,7 +340,7 @@ async def europepmc(query: str, limit: int) -> list[dict]:
     """Europe PMC（生医学・ライフサイエンス中心・キー不要）。"""
     async with _client(timeout=25, headers=_headers()) as client:
         r = await client.get("https://www.ebi.ac.uk/europepmc/webservices/rest/search",
-                             params={"query": query, "format": "json", "pageSize": limit})
+                             params={"query": query, "format": "json", "pageSize": limit, "resultType": "core"})      # core でないと要旨が付かない
     if r.status_code >= 400:
         raise SearchError(f"Europe PMC エラー {r.status_code}")
     out = []
@@ -300,10 +348,39 @@ async def europepmc(query: str, limit: int) -> list[dict]:
         pmid = it.get("pmid", "")
         out.append({
             "title": it.get("title", "") or "",
-            "snippet": (it.get("abstractText") or "")[:1000],
+            "snippet": re.sub(r"<[^>]+>", " ", it.get("abstractText") or "")[:ABSTRACT_CHARS],
             "url": f"https://europepmc.org/article/{it.get('source','MED')}/{it.get('id','')}",
-            "meta": {"year": it.get("pubYear"), "journal": it.get("journalTitle", ""), "authors": it.get("authorString", ""), "pmid": pmid},
+            "meta": {"year": it.get("pubYear"), "published": it.get("firstPublicationDate"), "doi": it.get("doi", ""),
+                     "journal": it.get("journalTitle", ""), "authors": it.get("authorString", ""), "pmid": pmid},
         })
+    return out
+
+
+async def github(query: str, limit: int) -> list[dict]:
+    """GitHub のリポジトリ（近い順・キー不要で 1 分 10 回まで）。"""
+    async with _client(timeout=20, headers={"User-Agent": UA, "Accept": "application/vnd.github+json"}) as client:
+        r = await client.get("https://api.github.com/search/repositories", params={"q": query, "per_page": limit})
+    if r.status_code >= 400:
+        raise SearchError(f"GitHub エラー {r.status_code}")
+    return [{
+        "title": x.get("full_name", ""), "url": x.get("html_url", ""), "kind": "repository",
+        "snippet": f"{x.get('description') or ''} ★{x.get('stargazers_count', 0)} {' '.join(x.get('topics') or [])}".strip()[:ABSTRACT_CHARS],
+        "meta": {"published": str(x.get("pushed_at") or "")[:10], "stars": x.get("stargazers_count", 0)},
+    } for x in r.json().get("items", [])]
+
+
+async def hackernews(query: str, limit: int) -> list[dict]:
+    """Hacker News に投稿された記事。URL は元の記事（無ければ投稿）。"""
+    async with _client(timeout=20, headers={"User-Agent": UA}) as client:
+        r = await client.get("https://hn.algolia.com/api/v1/search", params={"query": query, "tags": "story", "hitsPerPage": limit})
+    if r.status_code >= 400:
+        raise SearchError(f"Hacker News エラー {r.status_code}")
+    out = []
+    for x in r.json().get("hits", []):
+        thread = f"https://news.ycombinator.com/item?id={x.get('objectID')}"
+        out.append({"title": x.get("title") or "", "url": x.get("url") or thread,
+                    "snippet": re.sub(r"<[^>]+>", " ", x.get("story_text") or "")[:ABSTRACT_CHARS],
+                    "meta": {"published": str(x.get("created_at") or "")[:10], "points": x.get("points"), "comments": x.get("num_comments"), "thread": thread}})
     return out
 
 
@@ -385,9 +462,11 @@ SOURCES = {
     "arxiv": arxiv, "crossref": crossref, "openalex": openalex,
     "semanticscholar": semanticscholar, "europepmc": europepmc, "doaj": doaj,
     "dblp": dblp, "patent": patent, "market": market,
+    "openalex_recent": openalex_recent, "github": github, "hackernews": hackernews,
 }
-# 串刺し検索（all）で並列に叩くキー不要の学術ソース
-FEDERATED_SOURCES = ["openalex", "crossref", "arxiv", "europepmc", "dblp", "doaj"]
+# 串刺し検索（all）で並列に叩くキー不要の学術ソース。DBLP（ロボット確認）・Crossref（中央 5.3 秒で OpenAlex より当たりが少ない）・
+# 鍵なしの Semantic Scholar（17 回中 16 回断られた）は入れない（2026-12-25 実測。docs/design-research-renewal.md §4）
+FEDERATED_SOURCES = ["openalex", "arxiv", "europepmc", "doaj"]
 
 
 async def unpaywall_pdf(doi: str) -> str:
@@ -429,8 +508,6 @@ async def search(source: str, query: str, limit: int, api_key: str = "") -> list
 
 async def federated(query: str, limit_per: int, sources: list[str] | None = None) -> dict:
     """複数ソースを並列に叩き、タイトル/DOI で重複統合する串刺し検索。"""
-    import asyncio
-
     srcs = sources or FEDERATED_SOURCES
     limit_per = max(1, min(int(limit_per), 25))
     results = await asyncio.gather(

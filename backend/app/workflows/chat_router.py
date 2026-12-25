@@ -274,8 +274,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             from app.security.offline import ensure_external_allowed
 
             ensure_external_allowed("チャットの学術調査")
-        # 段 2: arXiv・OpenAlex・Semantic Scholar を直接検索に含める（Semantic Scholar は混雑で失敗しても他は残る）
-        result = await ext.federated(query, limit, [*ext.FEDERATED_SOURCES, "semanticscholar"] if search_mode else None)
+        result = await ext.federated(query, limit)
         for src, message in (result.get("errors") or {}).items():   # 黙って落とさず、調査の診断（取得上の制限）へ残す
             search_notes.append(f"学術の検索元 {src}: {message}")
         return result.get("results", [])[: max(12, limit * 3)]
