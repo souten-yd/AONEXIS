@@ -125,7 +125,8 @@ class Checker:
         keep = [n for n in dict.fromkeys(n for r in rows for n in r["cited"]) if any((r.get("per_source") or {}).get(str(n)) == "supported" for r in rows)]
         points = [p for r in rows for p in r["points"] if not keep or p[0] in keep]
         claim = {**rows[0], "id": f"c{next(self._ids)}", "section": section, "lead": True, "text": self.clean(text), "verdict": "supported", "cited": keep or [*rows[0]["cited"]],
-                 "points": list(dict.fromkeys(points)), "per_source": {str(n): "supported" for n in keep}, "from_rows": [r["id"] for r in rows]}
+                 "points": list(dict.fromkeys(points)), "per_source": {str(n): "supported" for n in keep}, "from_rows": [r["id"] for r in rows],
+                 "reasons": [f"一覧の {len(rows)} 行をつないだ文。もとの行は、それぞれ根拠の文と照合した"]}
         claim.pop("derivation", None)
         self.claims.append(claim)
         self.stats["atoms"] = len(self.claims)
