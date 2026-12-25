@@ -405,3 +405,80 @@ def test_a_remark_about_the_sentence_is_not_a_condition():
     claim = "遅延は pgvector が 5ms、Qdrant が 3ms であった。"
     assert rj.mended(claim, "約という言葉が抜けている") == rj.mended(claim, "比較対象の記載なし") == ""
     assert rj.mended(claim, "負荷の低いとき、約という言葉が抜けている") == "遅延は pgvector が 5ms、Qdrant が 3ms であった（負荷の低いとき）。"
+
+
+# ---- 1 つの会社・医院だけの話 ----
+# 根拠: 伏せた採点の 2 回目（2026-12-25、60 文）。新しい版で「一部だけ正しい」33 文のうち、いちばん多かった型。医院の料金表・ある会社の失敗・記事の試算を、だれにでも当てはまる話として書いた。
+CLINIC = "当院では、初診の方の予約を受け付けています。当院の診療は予約制です。"
+
+
+@pytest.mark.parametrize("claim,page,at,want", [
+    ("点眼の費用は、年間約3〜6万円である。", f"点眼の費用は、年間約3〜6万円です。{CLINIC}", 1, "ある医院の料金"),
+    ("初年度は165,000円である。", "公開例では、初年度は165,000円です。", 1, "公開例"),
+    ("問題を放置した結果、離職が増えた。", "### 事例4: 人間関係に踏み込まない\n\nある中小企業では、制度だけを増やしました。\n問題を放置した結果、離職が増えました。", 3, "ある企業の事例"),
+    ("3か月後に使っていたのは5名だった。", "## 事例① 目的が曖昧なまま導入\n\n結果: 3か月後に使っていたのは5名でした。", 2, "ある事例の話"),
+    ("年間の効果は約18万円である。", "## 費用の試算\n\n年間の効果は約18万円です。", 2, "試算"),
+    # ここから下は足さない
+    ("善光会では、記録の時間が76%減った。", "## 事例1：記録の時間を76%減らした ── 善光会\n\n記録の時間は76%減りました。", 2, ""),      # だれの話かが書いてある
+    ("記録の時間は半分になった。", "## 導入の成功事例7選\n\n記録の時間は半分になりました。", 2, ""),      # 見出しは、いくつもの事例の題
+    ("2040年までに約20GWを導入する目標である。", "## 需要の試算\n\n2040年までに約20GWを導入する目標です。", 2, ""),      # 国の目標は試算ではない
+    ("攻撃は前年比で約1.4倍に増えた。", "## 失敗の事例\n\nある企業では、メールから侵入されました。\n警察庁によると、攻撃は前年比で約1.4倍に増えています。", 3, ""),      # 例の後ろの、別の資料の話
+    ("寿命は8〜15年程度である。", "寿命は8〜15年程度で、あるメーカーでは次のように説明しています。", 1, ""),      # 例は、値の後ろから始まる
+])
+def test_a_story_of_one_company_or_clinic_says_so(claim, page, at, want):
+    """評価: 見出しと前後の文から、1 つだけの話だと分かる文に、そう書き足す。だれの話かが書いてある文・全体の統計・国の目標には足さない（保存した報告の 6,006 文に当てて、外れが出なくなるまで絞った型）。"""
+    shelf = Shelf([{"title": "資料", "source": "web", "snippet": page}])
+    points = [(1, s) for s in range(1, len(shelf.sentences(1)) + 1) if rj.rm.normal(claim)[:4] in rj.rm.normal(shelf.text(1, s))] or [(1, at)]
+    got = "" if rj.CASED.search(claim) else rj.one_case(claim, points[-1:], shelf)
+    assert got == want
+
+
+def test_the_note_of_one_clinic_is_added_after_the_check_and_kept_in_the_conclusion():
+    """評価: 確かめた後に足すので、照合の回数は増えない。「当院」は読み手に分かる言い方にする。行をつないだ結論が落としたら足し直し、別の資料も同じ事を言っていたら外す。"""
+    page = f"点眼の費用は、年間約3〜6万円です。当院では、8歳前後から始める方が多くなっています。{CLINIC}" + "詳しくは受付でお尋ねください。" * 5
+    judge = Judge()
+    sources = [{"title": "目薬の料金", "url": "https://a.test/1", "source": "web", "snippet": page}, {"title": "学会の指針", "url": "https://b.test/2", "source": "web", "snippet": "点眼の費用は、年間約3〜6万円です。" + "指針の詳しい説明は本文にあります。" * 5}]
+    checker = rc.Checker(sources, judge)
+
+    async def go():
+        rows = checker.add("費用", [("点眼の費用は、年間約3〜6万円である。", [(1, 1)]), ("当院では8歳前後から始める人が多い。", [(1, 2)])], mend=True)
+        await checker.settle()
+        return rows
+
+    price, age = run(go())
+    assert price["text"] == "点眼の費用は、年間約3〜6万円である（ある医院の料金）。" and age["text"] == "ある医院では8歳前後から始める人が多い。"
+    assert (price["case"], age["case"], len(judge.asked)) == ("ある医院の料金", "ある医院の事例", len(set(judge.asked)))
+    assert checker.compose("結論", "点眼は年間約3〜6万円で、8歳前後から始める。", [price, age])["text"] == "点眼は年間約3〜6万円で、8歳前後から始める（ある医院の料金）。"
+    assert checker.compose("結論", "点眼は年間約3〜6万円である。", [price, {**age, "case": ""}])["text"] == "点眼は年間約3〜6万円である（ある医院の料金を含む）。"
+    price["points"].append((2, 1))
+    checker._shared(price)
+    assert (price["text"], price["case"]) == ("点眼の費用は、年間約3〜6万円である。", "")
+
+
+def test_a_cost_without_its_subject_gets_the_title():
+    """根拠: 「費用（税込）は、適応検査が5,500円…」だけでは、何の費用か分からなかった（2 回目の採点）。評価: 題名を足すのは、題名の言葉も物の名前も文に無いときだけ。"""
+    title = "近視の目薬（低濃度アトロピン点眼）の費用と続け方｜眼科"
+    assert rj.nameless("費用（税込）は、適応検査が5,500円である。", "適応検査 5,500円", title) == "「近視の目薬（低濃度アトロピン点眼）の費用と続け方」より"
+    assert rj.nameless("費用は、オルソケラトロジーが165,000円である。", "165,000円", title) == rj.nameless("費用は、アトロピンが5,500円である。", "5,500円", title) == rj.nameless("費用は上限の内だけで動く。", "費用は上限の内だけ", title) == ""
+
+
+def test_a_word_copied_with_one_wrong_letter_is_put_right():
+    """根拠: 「ほぼ半減」を「ほぼ半額」、「骨子」を「骨体」と書いた（2 回目の採点。照合の LLM は支持と答えた）。評価: 資料に無い言葉の、漢字 1 字だけの違いを直す。言い換え・送り仮名の付く語・中国語の資料は触らない。"""
+    page = "問合せは、1日約10件まで減少（ほぼ半減）しました。数分で骨子が出ます。"
+    assert rj.respelled("問合せがほぼ半額になり、数分で骨体が出る。", page, page) == "問合せがほぼ半減になり、数分で骨子が出る。"
+    for claim, evidence in (("負荷が3倍以上異なる。", "負荷が3倍以上違います。"), ("欧氏距離を使う。", "支持欧氏距离。"), ("問合せがほぼ半額になった。", f"{page}費用は半額です。")):
+        assert rj.respelled(claim, evidence, evidence) == claim
+
+
+@pytest.mark.parametrize("claim,evidence,why", [
+    ("取り組まない理由は、人材の不足が30.9%で1位だった。", "1位は「メリットがわからない」54.0%で、「人材が不足している」は30.9%でした。", "54.0%"),
+    ("取り組まない理由の1位は、メリットがわからない（54.0%）である。", "1位は「メリットがわからない」54.0%で、「人材が不足している」は30.9%でした。", ""),
+    ("灯油の費用は、1時間あたり約14.2円である。", "Cost of kerosene heat is about 14.2 yen per 1kWh of heat.", "1kWh"),
+    ("灯油の熱は、1kWhあたり約14.2円である。", "Cost of kerosene heat is about 14.2 yen per 1kWh of heat.", ""),
+    ("電気代は、1時間あたり約31円である。", "1時間あたりの電気代は約31円（990W × 31円/kWh）です。", ""),
+])
+def test_a_wrong_rank_or_a_wrong_per_unit_is_not_supported(claim, evidence, why):
+    """根拠: 2 回目の採点の誤り 2 件（54.0% の答えがあるのに 30.9% を 1 位と書いた・熱 1kWh あたりの値を 1 時間あたりと書いた）。どちらも照合の LLM は支持と答えた。"""
+    shelf = Shelf([{"title": "資料", "source": "web", "snippet": evidence}])
+    verdict, reason = rj.after(claim, "supported", [(1, 1)], shelf)
+    assert (verdict, bool(why)) == (("partially_supported", True) if why else ("supported", False)) and why in reason

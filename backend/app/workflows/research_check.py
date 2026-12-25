@@ -106,7 +106,7 @@ class Checker:
         mend=True の文は、照合で見つかった条件（「1 社の 22 件の平均」など）を足して、文そのものを直す。"""
         added = []
         for text, points in items:
-            claim = self._new(self.clean(text), points)
+            claim = self._new(rj.respelled(self.clean(text), " ".join(self.shelf.text(*p) for p in points), " ".join(str(self.shelf.sources[n - 1].get("snippet") or "") for n in {n for n, _ in points if n <= len(self.shelf.sources)})), points)
             claim.update(section=section, lead=False, mend=mend)
             added.append(claim)
             self.claims.append(claim)
@@ -131,7 +131,11 @@ class Checker:
         出典は、どの行の物も残す（1 行の分でも落とすと、その行の事実が別の資料の話になる）。"""
         keep = list(dict.fromkeys(n for r in rows for n in cites(r)))
         points = [p for r in rows for p in r["points"] if p[0] in keep]
-        claim = {**rows[0], "id": f"c{next(self._ids)}", "section": section, "lead": True, "text": self.clean(text), "verdict": "supported", "cited": keep,
+        cases = [r.get("case") or "" for r in rows]
+        text = self.clean(text)
+        if (case := next(filter(None, cases), "")) and not rj.CASED.search(text):      # 行にある「ある医院の料金」を、つないだ文が落とした
+            text = rj.mended(text, case if all(cases) else f"{case}を含む") or text
+        claim = {**rows[0], "id": f"c{next(self._ids)}", "section": section, "lead": True, "text": text, "verdict": "supported", "cited": keep,
                  "points": list(dict.fromkeys(points)), "per_source": {str(n): "supported" for n in keep}, "from_rows": [r["id"] for r in rows],
                  "reasons": [f"一覧の {len(rows)} 行をつないだ文。もとの行は、それぞれ根拠の文と照合した"]}
         claim.pop("derivation", None)
@@ -182,6 +186,7 @@ class Checker:
                 keep["cited"] += [n for n in backed if n not in keep["cited"]]
                 keep["points"] += [p for p in asked["points"] if p[0] in backed and p not in keep["points"]]
                 keep["per_source"] = {**(keep.get("per_source") or {}), **{str(n): "supported" for n in backed}}
+                self._shared(keep)
                 self.drop(c)
                 self.stats["joined"] += 1
             elif c["verdict"] is None and not self._match(c):
@@ -223,7 +228,23 @@ class Checker:
         claim["by"] = by
         if verdict == "supported":      # 書き手が指した文より、確かめた文を先に置く
             claim["points"] = list(dict.fromkeys([*points, *claim["points"]]))
+            if claim.get("mend"):
+                self._single(claim, points)
         claim["evidence"] = quote if verdict != "not_found" else None
+
+    def _single(self, claim: dict, points: list[Point]) -> None:
+        """1 つの会社・医院だけの話なら、そう書き足す。確かめた後に足すので、照合の回数は増えない。"""
+        claim["text"] = rj.third_person(claim["text"])
+        if case := rj.one_case(claim["text"], points or claim["points"], self.shelf):
+            claim["case"] = case
+            if not rj.CASED.search(claim["text"]):
+                claim["text"] = rj.mended(claim["text"], case) or claim["text"]
+
+    def _shared(self, claim: dict) -> None:
+        """別の資料も同じ事を言っていたので、1 つだけの話ではなくなった行から、書き足した言葉を外す。"""
+        if (case := claim.get("case")) and not rj.one_case(claim["text"], claim["points"], self.shelf):
+            claim["text"] = claim["text"].replace(f"、{case}）", "）").replace(f"（{case}）", "")
+            claim["case"] = ""
 
     def _skip(self, claim: dict) -> None:
         rv._skip(claim, self.budget_s)

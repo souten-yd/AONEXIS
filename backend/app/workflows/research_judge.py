@@ -264,15 +264,81 @@ _SELF = re.compile(r"\b(?:we|our|this (?:paper|study|work))\b|提案手法|提�
 _AGENT = re.compile(r"[がもと]|により|によって|による|すれば|れば")      # 主語や原因が、「は」でなくこれで書いてある
 _BARE = re.compile(r"\d\s*(?:[%％倍割]|[a-zA-Z]+)|の(?:一つ|1つ|ひとつ)(?:である|です)[。.]?$")      # 値か、「〜の一つである」。物の名前が無いと読めない
 _TOPIC = re.compile(r"(?<![でにとら])は|によると|によれば")
+_BLUNT = re.compile(r"(?:(?:初期|年間|月額|月間|初年度|初回|\d年目以降|治療|導入|総)の?)?(?:費用|料金|価格|代金|総額|効果|期間)(?:[（(][^）)]*[）)])?は")      # 「費用（税込）は、適応検査が 5,500 円」。何の費用かが無い
+_LISTED = re.compile(r"(?:[ァ-ヴー]{5,}|[A-Z][A-Za-z]{2,})[^、。]{0,30}が")      # 「費用は、オルソケラトロジーが 16 万円、…」。物の名前は、後ろに書いてある
+_NAMED = re.compile(r"[ァ-ヴー]{4,}|[A-Za-z]{3,}|[一-鿿]{3,}")
 
 
 def nameless(claim: str, evidence: str, title: str) -> str:
     """「提案手法は…」「…を 2.2 倍に向上させた」のように、だれの話かが無い文に足す出所（「〇〇」より）。根拠の文が「我々・本研究」と自分を指しているときと、文に主語が全く無いときだけ。
     書き手に名前へ直させると、資料に無い主語を作った（2026-12-25 の実測: 「DuckDuckGo は」）ので、題名をそのまま足す。"""
     title = re.sub(r"【[^】]*】|^\s*PDF\b|\s*(?:[|｜]| [-–] ).*$|\s*\.{3}\s*$", "", title).strip()
-    if len(title) < 8 or "「" in title or not (_SELF.search(claim) or (_SELF.search(evidence) or _BARE.search(claim) and not _AGENT.search(claim)) and not _TOPIC.search(claim)):
+    blunt = (m := _BLUNT.match(claim)) and re.search(r"\d", claim) and not _LISTED.search(claim[m.end():]) and not any(w in claim for w in _NAMED.findall(title))
+    if len(title) < 8 or "「" in title or not (blunt or _SELF.search(claim) or (_SELF.search(evidence) or _BARE.search(claim) and not _AGENT.search(claim)) and not _TOPIC.search(claim)):
         return ""
     return f"「{title if len(title) <= 40 else title[:40].rstrip() + '…'}」より"
+
+
+# ---- 1 社・1 院だけの話 --------------------------------------------------------------------------------
+# 伏せた採点（2026-12-25、60 文）で「一部だけ正しい」とされた 37 文のうち、いちばん多かった型。ある医院の料金表・ある会社の失敗・記事の試算を、だれにでも当てはまる話として書いた。
+# LLM に条件を挙げさせても拾わない（根拠の文 1 つには「当院」と書いていないことが多い）ので、見出しと前後の文から決まりで見分ける。保存した報告の 5,587 文に当てて、外れ（後ろの教訓・別の資料の話・国の目標）が出なくなるまで条件を絞った
+_PLACES = "企業|会社|施設|病院|医院|クリニック|メーカー|店舗|自治体|学校|工場"
+CASED = re.compile(rf"事例|実例|公開例|ケース|(?<![比条慣特凡])例(?:[がもではに、。）]|$)|(?<![A-Za-z])[A-ZＡ-Ｚ]社|当院|当社|株式会社|[一-鿿ァ-ヴー]{{2,}}(?:眼科|クリニック|医院|病院)(?:の|では|は)|ある[一-鿿ァ-ヴーA-Za-z]{{0,10}}(?:{_PLACES})")      # もう 1 つの話だと書いてある
+_ONE = re.compile(rf"ある[一-鿿ァ-ヴーA-Za-z]{{0,10}}?({_PLACES})(?:では|が|は|の|で)|(?<![A-Za-z])[A-ZＡ-Ｚ]社(?![A-Za-z])")
+_CASE_HEAD = re.compile(r"(?:事例|実例|失敗例|成功例|ケース)\s*(?:[①-⑳]|\d{1,2}(?!\d|\s*(?:選|つ|件|社|例|[〜~～\-–]\s*\d)))")      # 「事例③」。「成功事例7選」「事例1〜7」は 1 つの話ではない
+_COMMON = re.compile(r"老人ホーム|施設|病院|企業|会社|介護|製造業|中小")
+_OWN_CLINIC = re.compile(r"当(?:院|クリニック|医院)")
+_USUAL = re.compile(r"相場|一般|程度が目安")
+_TRIAL = re.compile(r"仮置き|計算例|試算例|モデルケース|シミュレーション|と仮定|試算")
+_TRIED = re.compile(r"試算|想定|概算|推定|推計|仮定|計算[でだ]")
+_LESSON = re.compile(r"(?:避ける|防ぐ|成功する|失敗しない)(?:に|ため)|べき|(?:必要|重要|大切)(?:で|が)|必須|ポイント|教訓|成功させて|によると|公表|調査|改正|できるように(?:な|し)")      # 例の後ろの教訓や、別の資料の話
+_RULED = re.compile(r"目標|上限|補助|加算|保険料")      # 国や会社が決めた額
+_TRIAL_UNIT = re.compile(r"\d\s*(?:[万億]?円|[%％]|(?:か|ヶ|カ)?月|年|時間)|[$€]\s?\d")
+
+
+def _about(claim: str, head: str) -> bool:
+    """だれの話かが、文の頭（「善光会では」「春日部市の〇〇は」）にもう書いてあるか。見出しと同じ話題（「福利厚生の充実」）が書いてあるだけなら違う。"""
+    if re.match(r"[一-鿿]{1,4}[都道府県市区町村]の", claim):
+        return True
+    m = re.match(r"([^、。]{2,30}?)(?:では|は|、)", claim)
+    top, told = rm.normal(m[1]) if m else "", rm.normal(head)
+    return bool(top) and (top in told and not _COMMON.search(top) or any(top[i:i + 4] in told and not _COMMON.search(top[max(0, i - 3):i + 7]) for i in range(len(top) - 3)))
+
+
+def _case(claim: str, n: int, s: int, shelf: Shelf) -> str:
+    own, place = shelf.text(n, s), shelf.place(n, s)
+    last, before = place.split(" ＞ ")[-1], shelf.text(n, s - 1) if s > 1 else ""
+    if shelf.place(n, s - 1) != place and not (last and before.startswith("#") and last in before):      # 前の文は、同じ見出しの下にあるときだけ見る
+        before = ""
+    if not own:
+        return ""
+    if "公開例" in own:
+        return "公開例"
+    first = next((at for v, u, at in rm.figures(rm.normal(own)) if (v, u) in {(x, y) for x, y, _ in rm.figures(rm.normal(claim))}), len(own))
+    body = str(shelf.sources[n - 1].get("snippet") or "")
+    head = last if _CASE_HEAD.search(last) else body[shelf.sentences(n)[s - 1].at:].split("\n")[0][:60] if _CASE_HEAD.search(own[:40]) else ""      # 「事例③」の下の文
+    if re.search(r"\d[千万億]?円", rm.normal(claim)) and len(_OWN_CLINIC.findall(body)) > 1 and not _USUAL.search(own):
+        return "ある医院の料金"
+    if not _LESSON.search(own) and not _LESSON.search(claim) and "よくある" not in own + last:
+        if (m := _ONE.search(own[:first])) or re.search(r"事例|失敗|成功", last) and (m := _ONE.search(before)):
+            return f"ある{m[1] or '会社'}の事例"
+        if head:
+            return "" if _about(claim, head) else "ある事例の話"
+    if "|" not in own and re.search(rf"{_OWN_CLINIC.pattern}(?:では|は|で)", own):
+        return "ある医院の事例"
+    return "試算" if _TRIAL_UNIT.search(claim) and not _TRIED.search(claim) and not _RULED.search(claim) and _TRIAL.search(f"{place} {own[:first]}") else ""
+
+
+def third_person(claim: str) -> str:
+    """資料の「当院」「当社」を、報告の読み手に分かる言い方にする。"""
+    return re.sub(r"(?:当社|弊社)(?=では|は|が|の|で|に|を|調べ|、|）|\))", "ある会社", _OWN_CLINIC.sub("ある医院", claim))
+
+
+def one_case(claim: str, points: list[Point], shelf: Shelf) -> str:
+    """1 つの会社・医院・試算だけの話か。そうなら、その言い方（「ある医院の料金」）。支える資料のどれもが 1 つだけの話のときだけ。もう文に書いてあるかは CASED で見る。"""
+    first = {n: s for n, s in reversed(points) if s}
+    found = [_case(claim, n, s, shelf) for n, s in first.items()]
+    return found[0] if found and all(found) else ""
 
 
 def whole(shelf: Shelf, n: int, s: int) -> str:
@@ -334,6 +400,52 @@ def mistaken_short_names(claim: str, evidence: str) -> list[str]:
     return [f"{x}（根拠の文は {y}）" for x in sorted(c - e - {"AI", "IT"}) if x not in evidence for y in sorted(e - c) if len(y) > 2 and near(x, y)]
 
 
+_KANJI = re.compile(r"[一-鿿]")
+
+
+def respelled(claim: str, evidence: str, source: str) -> str:
+    """1 字だけ写し間違えた言葉（「ほぼ半減」を「ほぼ半額」、「骨子」を「骨体」）を、根拠の文の字に直した文。
+    直すのは、前の 3 字が同じ所で漢字 1 字だけが違い、書いた言葉が資料のどこにも無いときだけ。後ろに送り仮名が続く物（「異なります」と「違います」）と、仮名の無い文（中国語の資料。字体が違うだけ）は見ない。"""
+    if not re.search(r"[ぁ-ん]", evidence):
+        return claim
+    out = list(claim)
+    for i in range(3, len(claim)):
+        if not (_KANJI.match(claim[i]) and _KANJI.match(claim[i - 1])) or not re.match(r"[をにがはでとのもへやァ-ヴ、。（）()・]|$", claim[i + 1:i + 2]) or claim[i - 1:i + 1] in source:
+            continue
+        if m := re.search(rf"{re.escape(claim[i - 3:i])}([一-鿿])(?![一-鿿])", evidence):
+            out[i] = m[1]
+    return "".join(out)
+
+
+_TOP = re.compile(r"(?<!\d)1位|最多|最も(?:多|高)|一番多")
+_SHARE = re.compile(r"(\d+(?:\.\d+)?)%")
+_PER = {"1kWh": r"kwh", "1時間": r"時間|hours?\b|h\b", "1日": r"日|day\b", "1か月": r"月|month\b|mo\b", "1年": r"年|year\b|yr\b"}
+
+
+def misranked(claim: str, evidence: str) -> str:
+    """「30.9% で 1 位」と書いたのに、根拠の文にはもっと大きい割合がある（1 位は 54.0% の別の答えだった）。その割合。"""
+    c, e = rm.normal(claim), rm.normal(evidence)
+    shares = [float(x) for x in _SHARE.findall(c)] if _TOP.search(c) else []
+    return next((f"{x}%" for x in _SHARE.findall(e) if float(x) > max(shares)), "") if shares else ""
+
+
+def misper(claim: str, evidence: str) -> str:
+    """何あたりの値かの取り違え（熱 1kWh あたり 14.2 円を「1 時間あたり 14.2 円」と書いた）。根拠の文では、その値のどれもが同じ「〜あたり」で、主張には別の「〜あたり」が書いてあるときだけ。"""
+    c, e = rm.normal(claim), rm.normal(evidence)
+    if not re.search(r"あたり|当たり|1\s*(?:時間|日|か月|ヶ月|年)の", c):      # 単位を書かなかっただけの物は、取り違えではない
+        return ""
+    said = {v: u for v, u, _ in rm.figures(c) if v > 3 and u not in ("年", "月", "日")}      # 円と yen のように単位の書き方が違うので、値だけで見る
+    spots: dict[float, list[set[str]]] = {}
+    for v, _, at in rm.figures(e):
+        if v in said:
+            end = at + len(re.match(r"[\d.,]*", e[at:])[0])
+            spots.setdefault(v, []).append({k for k, p in _PER.items() if re.match(rf"[^\d、,。|]{{0,6}}?(?:/|per)\s*1?\s*(?:{p})", e[end:end + 22]) or re.search(rf"(?:1\s*(?:か|ヶ|カ)?(?:{p})|毎{p})\s*(?:あたり|当たり|につき)[^\d、。|]{{0,8}}$", e[max(0, at - 16):at])})
+    for v, kinds in spots.items():
+        if (same := set.intersection(*kinds)) and not any(re.search(_PER[k], c) for k in same):
+            return f"{rm.shown(v, said[v])}は{min(same)}あたり"
+    return ""
+
+
 def after(claim: str, verdict: str, points: list[Point], shelf: Shelf) -> tuple[str, str]:
     """(後の検査を通した判定, 理由)。支持なのに、数値や名前が根拠に無い・数値の「上限」などを落としていれば「一部だけ」に下げる。"""
     if verdict != "supported":
@@ -350,6 +462,10 @@ def after(claim: str, verdict: str, points: list[Point], shelf: Shelf) -> tuple[
         return "partially_supported", f"略語 {'、'.join(names[:3])} が根拠の文と違うため格下げ"
     if lost := left_out(claim, points, shelf):
         return "partially_supported", f"根拠の文の言い方（{'、'.join(lost[:3])}）を落としているため格下げ"
+    if best := misranked(claim, pointed):
+        return "partially_supported", f"1 位ではない（根拠の文に {best} がある）ため格下げ"
+    if per := misper(claim, " ".join(shelf.told(n, s) for n, s in points)):
+        return "partially_supported", f"何あたりの値か（{per}）が違うため格下げ"
     if dropped_only(claim, pointed):
         return "partially_supported", "根拠の文の「限り・のみ」を落としているため格下げ"
     return verdict, ""
