@@ -211,7 +211,7 @@ def test_what_the_list_cannot_answer_is_said_and_not_replaced():
 
 
 def test_the_conclusion_is_short_and_a_reply_that_is_not_numbers_is_refused():
-    assert rcc.read("12, 3, 27, 8, 19, 4, 5, 6", 30) == [11, 2, 26, 7, 18, 3, 4] and rcc.read("行: 2、1、2、99", 5) == [1, 0]
+    assert rcc.read("12, 3, 27, 8, 19, 4, 5, 6, 7", 30) == [11, 2, 26, 7, 18, 3, 4, 5] and rcc.read("行: 2、1、2、99", 5) == [1, 0]
     for reply in ("", "申し訳ありませんが、選べません。", '{"rows": [1, 2]}', "- 給湯機は 3 割安い。[1]", "```\n```"):
         assert rcc.read(reply, 30) == [], reply
 
@@ -509,3 +509,11 @@ def test_a_value_of_another_thing_and_a_repeated_answer_are_not_in_the_conclusio
     assert rcc.proved("1 はい", rcc.answers(wrong, rows), rows) == []
     for right in ("答え 1, 3: 全固体電池は61円/Whで、世界のリチウムイオン電池は2026年に117ドル/kWhの見込みである。", "答え 4, 5: 費用は生ワクチンが10,670円で、シングリックスは合計41,042円である。", "答え 1, 3: 相場は117ドル/kWhである。"):
         assert rcc.proved("1 はい", rcc.answers(right, rows), rows) == [0], right
+
+
+def test_a_refused_answer_leaves_the_rows_with_values_it_used():
+    """目的: 言い切れなかった答えの代わりに、使おうとした行のうち値のある行を、3 行まで残す。
+    根拠: 「方法ごとの効果」の答えが検査で落ち、代わりに 1 つの方法の行だけが結論に載った（2026-12-25 の実物）。
+    対象: research_conclude.stands_in。評価: 値のある行が先に、上限まで返る。"""
+    rows = [{"text": t} for t in ("効果がある。", "A は 60% 減らす。", "B は 50% 減らす。", "方法は多い。", "C は 30% 減らす。", "D は 20% 減らす。")]
+    assert rcc.stands_in([0, 1, 2, 3, 4, 5], rows) == [1, 2, 4] and rcc.stands_in([3, 1], rows) == [1, 3]

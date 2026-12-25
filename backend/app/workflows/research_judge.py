@@ -258,14 +258,16 @@ def dropped_setting(claim: str, sentences: list[str]) -> str:
 
 
 _SELF = re.compile(r"\b(?:we|our|this (?:paper|study|work))\b|提案手法|提案(?:する|された)|本研究|本論文|本手法|本稿|論文[のはが]", re.I)
+_AGENT = re.compile(r"[がもと]|により|によって|による|すれば|れば")      # 主語や原因が、「は」でなくこれで書いてある
+_BARE = re.compile(r"\d\s*(?:[%％倍割]|[a-zA-Z]+)|の(?:一つ|1つ|ひとつ)(?:である|です)[。.]?$")      # 値か、「〜の一つである」。物の名前が無いと読めない
 _TOPIC = re.compile(r"(?<![でにとら])は|によると|によれば")
 
 
 def nameless(claim: str, evidence: str, title: str) -> str:
-    """「提案手法は…」「…を 2.2 倍に向上させた」のように、だれの話かが無い文に足す出所（「〇〇」より）。根拠の文が「我々・本研究」と自分を指しているときだけ。
+    """「提案手法は…」「…を 2.2 倍に向上させた」のように、だれの話かが無い文に足す出所（「〇〇」より）。根拠の文が「我々・本研究」と自分を指しているときと、文に主語が全く無いときだけ。
     書き手に名前へ直させると、資料に無い主語を作った（2026-12-25 の実測: 「DuckDuckGo は」）ので、題名をそのまま足す。"""
     title = re.sub(r"【[^】]*】|^\s*PDF\b|\s*(?:[|｜]| [-–] ).*$|\s*\.{3}\s*$", "", title).strip()
-    if len(title) < 8 or "「" in title or not (_SELF.search(claim) or _SELF.search(evidence) and not _TOPIC.search(claim)):
+    if len(title) < 8 or "「" in title or not (_SELF.search(claim) or (_SELF.search(evidence) or _BARE.search(claim) and not _AGENT.search(claim)) and not _TOPIC.search(claim)):
         return ""
     return f"「{title if len(title) <= 40 else title[:40].rstrip() + '…'}」より"
 

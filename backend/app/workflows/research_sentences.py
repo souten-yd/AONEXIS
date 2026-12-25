@@ -82,6 +82,7 @@ _FIGURE = re.compile(r"\d[\d,.]*\s*(?:[%％°℃]|[A-Za-zµμΩ]{1,4}\b|[一-鿿
 _PRICE = re.compile(r"費用|価格|料金|値段|相場|コスト|cost|price", re.I)
 _MONEY = re.compile(r"\d\s*(?:円|万円|億円|ドル|ユーロ)|[¥￥$€£]\s*\d")
 _CLOSED = re.compile(r"[。．.!！」）)]$")
+_FINISHED = re.compile(r"[。．.!！?？」）):：]\s*$")
 _ASK = re.compile(r"[？?]\s*$")
 _LINKS = re.compile(r"https?://|(?:[\w.-]+/){3,}|©|Cookie|cookie|ログイン|関連記事|お問い合わせ|Sign in")
 
@@ -97,32 +98,46 @@ def hedged(text: str) -> bool:
     return bool(_HEDGE.search(text))
 
 
-def _worth(sentences: list[Sentence], focus: str) -> list[float]:
-    """文ごとの、渡す値打ち。focus の語（どの文にもある語は軽く数える）と、言い切った文・単位つきの数値を高く、目次・問いかけ・リンクの並びを低く。"""
-    own = _terms(focus)
-    has = [own & _terms(s.text) for s in sentences]
+def _worth(sentences: list[Sentence], focus: str, places: list[str] | None = None) -> list[float]:
+    """文ごとの、渡す値打ち。focus の語（どの文にもある語は軽く数える）と、言い切った文・単位つきの数値を高く、目次・問いかけ・リンクの並びを低く。
+    places（見出しと列の名前）の語も、文の語に数える: 料金表の行「| A | 5,500円 | 165,000円 |」には「費用」の語が無い。費用を探しているときは、金額のある文を先にする。"""
+    own, money = _terms(focus), bool(_PRICE.search(focus))
+    has = [own & _terms(f"{place} {s.text}") for s, place in zip(sentences, places or [""] * len(sentences))]
     count = Counter(t for terms in has for t in terms)
     weight = {t: math.log(1 + len(sentences) / n) for t, n in count.items()}
     hits = [sum(weight[t] for t in terms) for terms in has]
     top = max(hits, default=0) or 1.0
-    base = [hit / top + 0.35 * bool(_CLOSED.search(s.text)) + 0.15 * min(2, len(_FIGURE.findall(s.text))) - 0.5 * bool(_ASK.search(s.text))
-            - 0.5 * bool(_LINKS.search(s.text)) - 0.4 * (len(s.text) < 25) - 0.3 * (s.text.startswith("#") and not _CLOSED.search(s.text)) for hit, s in zip(hits, sentences)]
+    base = [hit / top + 0.35 * bool(_CLOSED.search(s.text) or "|" in s.text and len(_FIGURE.findall(s.text)) > 1) + 0.15 * min(2, len(_FIGURE.findall(s.text))) - 0.5 * bool(_ASK.search(s.text))
+            - 0.5 * bool(_LINKS.search(s.text)) - 0.4 * (len(s.text) < 25) - 0.3 * (s.text.startswith("#") and not _CLOSED.search(s.text)) + 0.4 * (money and bool(_MONEY.search(s.text))) for hit, s in zip(hits, sentences)]
     out = [b + 0.25 * max(base[i - 1] if i else 0, base[i + 1] if i + 1 < len(base) else 0) for i, b in enumerate(base)]
     return [max(w, 0.95 * out[i - 1]) if i and hedged(s.text) and _FIGURE.search(sentences[i - 1].text) else w for i, (w, s) in enumerate(zip(out, sentences))]
 
 
-def pick(sentences: list[Sentence], focus: str, room: int) -> list[int]:
+def _opened(sentences: list[Sentence], i: int) -> list[int]:
+    """i 番目（0 始まり）の文が、句点の無い短い行の並び（方法・効果・費用を縦に並べた札）の途中なら、その前の文。2 つまで。
+    札の頭にある物の名前を渡さないと、上に見える別の物の値になる（MiSight の「3 年で約 59%」が、オルソケラトロジーの値になった。2026-12-25）。"""
+    out: list[int] = []
+    while len(out) < 2 and i > 0 and not re.match(r"[#|]", sentences[i].text) and "|" not in sentences[i - 1].text and not _FINISHED.search(sentences[i - 1].text):
+        i -= 1
+        out.append(i)
+    return out
+
+
+def pick(sentences: list[Sentence], focus: str, room: int, places: list[str] | None = None) -> list[int]:
     """focus に答える文の番号（1 始まり・文書の順）を、字数の枠に収まるだけ。同じ文の繰り返しは 1 つだけ。"""
     kept = [i for i, s in enumerate(sentences, 1) if not _ABOUT_PAGE.search(s.text)]
     if sum(len(sentences[i - 1].text) for i in kept) <= room:
         return kept
-    worth = _worth(sentences, focus)
-    chosen, seen = [], set()
+    worth = _worth(sentences, focus, places)
+    chosen, seen = set(), set()
     for i in sorted(range(len(sentences)), key=lambda i: (-worth[i], i)):
-        if len(sentences[i].text) <= room and sentences[i].text not in seen and i + 1 in kept:
-            chosen.append(i + 1)
-            seen.add(sentences[i].text)
-            room -= len(sentences[i].text)
+        if sentences[i].text in seen or i + 1 not in kept or i + 1 in chosen:
+            continue
+        whole = [i, *(j for j in _opened(sentences, i) if j + 1 not in chosen)]
+        if sum(len(sentences[j].text) for j in whole) <= room:
+            chosen |= {j + 1 for j in whole}
+            seen |= {sentences[j].text for j in whole}
+            room -= sum(len(sentences[j].text) for j in whole)
     return sorted(chosen)
 
 
@@ -250,5 +265,6 @@ class Shelf:
     def block(self, n: int, focus: str, room: int, *, note: str = "") -> str:
         """書き手に渡す 1 件分。"""
         source = self.sources[n - 1]
-        picked = pick(self.sentences(n), f"{source.get('query', '')} {focus}", room)
+        own = self.sentences(n)
+        picked = pick(own, f"{source.get('query', '')} {focus}", room, [self.place(n, s) for s in range(1, len(own) + 1)] if sum(len(x.text) for x in own) > room else None)
         return f"[{n}] ({source.get('source', '')}{note}) {self.title(n)}\n" + "\n".join(self.lines((n, s) for s in picked))

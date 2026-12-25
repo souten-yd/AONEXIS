@@ -255,6 +255,8 @@ def test_where_a_figure_holds_is_added_without_asking(text, page, want):
     ("家庭用の GPU を用いた実装では、1 秒に 2 トークンを出す。", "論文の実装では、家庭用の GPU で 1 秒に 2 トークンを出します。", "混合した専門家のモデルの高速な推論", "「混合した専門家のモデルの高速な推論」より"),
     ("MoEShard は、推論を速める。", "We introduce MoEShard, a faster system.", "Accelerating Inference with Sharding", ""),
     ("量子化により、計算を減らせる。", "Quantization reduces the compute.", "What is quantization?", ""),
+    ("3年間の試験において、度数の進行を59%抑制した。", "3 年間の試験で、度数の進行を 59% 抑えました。", "ソフトコンタクトレンズの近視抑制の効果", "「ソフトコンタクトレンズの近視抑制の効果」より"),
+    ("費用が 59% 減った。", "費用が 59% 減りました。", "ソフトコンタクトレンズの近視抑制の効果", ""),
 ])
 def test_a_row_without_a_name_gets_the_title_of_its_source(claim, evidence, title, want):
     """根拠: 論文の「我々の手法は」が、だれの話か分からない行になった（2026-12-25 の採点で 11 件中 3 件）。書き手に名前へ直させると、資料に無い主語（「DuckDuckGo は」）を作った。

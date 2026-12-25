@@ -140,6 +140,7 @@ def test_leftover_numbers_at_the_head_are_read_and_real_figures_stay():
 def test_what_was_studied_without_its_result_gives_way_to_results():
     """「1104人の参加者を含む18の試験で、2 つの療法の効果が検討された。」のような、結果の無い行が一覧の 3 割を占めた（2026-12-25、睡眠の問い）。ほかに何も無い観点では残す。"""
     empty = ["1104人の参加者を含む18の試験において、BBTI法とCBT-I等の効果が検討された。", "精神疾患群92人と対照群82人を比較した。", "睡眠に悩みを持つ成人を対象とした試験である。", "この研究は、主に健康な集団を対象としている。", "100万件のベクトルを用いた、各データベースの月額コストを比較している。"]
+    empty += ["0.01%の点眼薬による近視の抑制の効果を、RCTの結果を用いてメタ解析した。", "点眼薬が、異なる地域の子どもにどの程度効くかを評価することを目的とした。"]      # 2026-12-25 の近視の問い
     result = ["太極拳は、総睡眠時間を平均 23 分延ばした。", "2 つの療法を比較した試験で、寝つくまでの時間が 12 分短くなった。"]
     rows = [(text, [(n, 1)]) for n, text in enumerate([*empty, *result], 1)]
     assert [t for t, _ in rr.fit(rows, [])[0]] == result and [t for t, _ in rr.fit(rows[:2], [])[0]] == empty[:2]

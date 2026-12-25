@@ -406,16 +406,16 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
                 for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
     written, instead = rcc.answers(picked, rows) if picked else [], []
     if not judged:      # 言い切れるかを確かめないので、つないだ文は使わず、使った行をそのまま置く
-        written, instead = [], [n for _, used in written for n in used[:2]]
+        written, instead = [], [n for _, used in written for n in rcc.stands_in(used, rows)]
     loose = [used for _, used in written if not all(rcc.firm(rows[n]) for n in used)]      # 確かめ切れていない行をつなぐと、確かめた文に見える。行のまま（判定も付いたまま）置く
     written = [(text, used) for text, used in written if used not in loose]
     if written:      # 行をつないで書いた答えは、もとの行だけで言い切れると確かめた物だけを残す
         told, _ = await ask(concluding, rcc.check_prompt(written, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
         proved = rcc.proved(told, written, rows)
         arranged["unproved"] = [text for i, (text, _) in enumerate(written) if i not in proved]
-        instead = [used[0] for i, (_, used) in enumerate(written) if i not in proved]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
+        instead = [n for i, (_, used) in enumerate(written) if i not in proved for n in rcc.stands_in(used, rows)]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
         written = [written[i] for i in proved]
-    instead += [n for used in loose for n in used[:2]]
+    instead += [n for used in loose for n in rcc.stands_in(used, rows)]
     lead = [checker.compose("結論", text, [rows[n] for n in used]) for text, used in written]
     told = {n for _, used in written for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
     more = rcc.beside([c["text"] for c in lead], [rows[i] for i in dict.fromkeys([*instead, *rcc.read(picked, len(rows))]) if i not in told])
