@@ -200,13 +200,17 @@ def test_a_cancelled_wait_gives_the_lane_back():
     run(asyncio.wait_for(go(), 2))
 
 
+def _read(raw: str, batch: list[rj.Question]) -> dict[int, tuple[str, list]]:
+    return {i: (reply.verdict, reply.points) for i, reply in rj.read(raw, batch).items()}
+
+
 def test_short_replies_are_read_and_unknown_sentences_are_ignored():
     shelf = Shelf(SOURCES)
     batch = [rj.Question("a", [(1, 1)]), rj.Question("b", [(2, 1)]), rj.Question("c", [(3, 1)])]
     for q in batch:
         q.shown = rj.show(shelf, q)
-    assert rj.read("1 S 1.1\n主張 2: C [2.1]\n３ Ｎ", batch) == {0: ("supported", [(1, 1)]), 1: ("contradicted", [(2, 1)]), 2: ("not_found", [])}
-    assert rj.read("1 S 9.9\n7 S 1.1\nよく分かりません", batch) == {0: ("supported", [])}                 # 見せていない文・無い番号は使わない
+    assert _read("1 S 1.1\n主張 2: C [2.1]\n３ Ｎ", batch) == {0: ("supported", [(1, 1)]), 1: ("contradicted", [(2, 1)]), 2: ("not_found", [])}
+    assert _read("1 S 9.9\n7 S 1.1\nよく分かりません", batch) == {0: ("supported", [])}                 # 見せていない文・無い番号は使わない
 
 
 def test_a_sentence_number_without_its_source_is_read_when_it_is_the_only_one():
@@ -214,8 +218,8 @@ def test_a_sentence_number_without_its_source_is_read_when_it_is_the_only_one():
     見せた文の中で 1 つに決まるときだけ読む。2 つの資料に同じ番号の文がある・資料の番号とも読めるときは使わない（後の検査が格下げして聞き直す）。"""
     one, two, both = rj.Question("a", [(30, 38)]), rj.Question("b", [(30, 38), (31, 38)]), rj.Question("c", [(3, 4), (4, 3)])
     one.shown, two.shown, both.shown = [(30, 37), (30, 38)], [(30, 38), (31, 38)], [(3, 4), (4, 3)]
-    assert rj.read("1 S 38\n2 S 38\n3 S 4", [one, two, both]) == {0: ("supported", [(30, 38)]), 1: ("supported", []), 2: ("supported", [])}
-    assert rj.read("1 S 30", [one]) == {0: ("supported", [])}
+    assert _read("1 S 38\n2 S 38\n3 S 4", [one, two, both]) == {0: ("supported", [(30, 38)]), 1: ("supported", []), 2: ("supported", [])}
+    assert _read("1 S 30", [one]) == {0: ("supported", [])}
 
 
 @pytest.mark.parametrize("claim,evidence,why", [

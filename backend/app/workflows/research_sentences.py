@@ -81,6 +81,17 @@ _CLOSED = re.compile(r"[。．.!！」）)]$")
 _ASK = re.compile(r"[？?]\s*$")
 _LINKS = re.compile(r"https?://|(?:[\w.-]+/){3,}|©|Cookie|cookie|ログイン|関連記事|お問い合わせ|Sign in")
 
+# すぐ前の文の値や言い切りに、条件・比べた相手・断りを付ける文。前の文を渡すなら一緒に渡す（離すと「最大」「1 社の 22 件」「全国平均としては扱えない」が落ちる）
+_HEDGE = re.compile(r"^\W{0,3}(?:ただし|しかし|もっとも|なお|一方|※|However|But\b|Note)|扱えな|扱えませ|とは限|に限[りるっ]|以外|を除|同等|比べ|比較し|例であり|参考値"
+                    r"|\b(?:compared (?:to|with)|relative to|baseline|on average|averages?|only (?:for|when|in|on)|challenge|in contrast|limited to)\b", re.I)
+# 中身でなく、ページそのものの日付や連絡先を言う短い文（「最終更新日：2026年1月29日」を、事業の出来事として書いたことがある）
+_ABOUT_PAGE = re.compile(r"^\W*(?:最終更新|更新日|公開日|掲載日|投稿日|last (?:updated|modified)|(?:updated|published|posted) on)[^。]{0,40}$", re.I)
+
+
+def hedged(text: str) -> bool:
+    """前の文の値や言い切りに、条件や断りを付ける文か。"""
+    return bool(_HEDGE.search(text))
+
 
 def _worth(sentences: list[Sentence], focus: str) -> list[float]:
     """文ごとの、渡す値打ち。focus の語（どの文にもある語は軽く数える）と、言い切った文・単位つきの数値を高く、目次・問いかけ・リンクの並びを低く。"""
@@ -92,17 +103,19 @@ def _worth(sentences: list[Sentence], focus: str) -> list[float]:
     top = max(hits, default=0) or 1.0
     base = [hit / top + 0.35 * bool(_CLOSED.search(s.text)) + 0.15 * min(2, len(_FIGURE.findall(s.text))) - 0.5 * bool(_ASK.search(s.text))
             - 0.5 * bool(_LINKS.search(s.text)) - 0.4 * (len(s.text) < 25) - 0.3 * (s.text.startswith("#") and not _CLOSED.search(s.text)) for hit, s in zip(hits, sentences)]
-    return [b + 0.25 * max(base[i - 1] if i else 0, base[i + 1] if i + 1 < len(base) else 0) for i, b in enumerate(base)]
+    out = [b + 0.25 * max(base[i - 1] if i else 0, base[i + 1] if i + 1 < len(base) else 0) for i, b in enumerate(base)]
+    return [max(w, 0.95 * out[i - 1]) if i and hedged(s.text) and _FIGURE.search(sentences[i - 1].text) else w for i, (w, s) in enumerate(zip(out, sentences))]
 
 
 def pick(sentences: list[Sentence], focus: str, room: int) -> list[int]:
     """focus に答える文の番号（1 始まり・文書の順）を、字数の枠に収まるだけ。同じ文の繰り返しは 1 つだけ。"""
-    if sum(len(s.text) for s in sentences) <= room:
-        return list(range(1, len(sentences) + 1))
+    kept = [i for i, s in enumerate(sentences, 1) if not _ABOUT_PAGE.search(s.text)]
+    if sum(len(sentences[i - 1].text) for i in kept) <= room:
+        return kept
     worth = _worth(sentences, focus)
     chosen, seen = [], set()
     for i in sorted(range(len(sentences)), key=lambda i: (-worth[i], i)):
-        if len(sentences[i].text) <= room and sentences[i].text not in seen:
+        if len(sentences[i].text) <= room and sentences[i].text not in seen and i + 1 in kept:
             chosen.append(i + 1)
             seen.add(sentences[i].text)
             room -= len(sentences[i].text)

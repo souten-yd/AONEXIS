@@ -139,11 +139,12 @@ SYSTEM = (
 # 文の番号を先に書かせる。文の終わりに付けさせると、同じ項目を上限まで繰り返す暴走が 8 観点中 2 つで起きた（2026-12-25 Mac の Gemma 4 26B）
 LIST_RULES = (
     "下の観点について、資料から分かることを、{rows}書き出してください。\n"
-    "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を日本語の 1 文（80 字以内。英語の資料も日本語に訳す）で書く。例:\n"
-    "12.3 〇〇の価格は 2025 年に △△ 円だった。\n"
+    "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を日本語の 1 文（「だ・である」で 110 字以内。英語の資料も日本語に訳す）で書く。例:\n"
+    "12.3 〇〇の価格は 2025 年に平均 △△ 円だった（A 社が集めた見積もり 20 件）。\n"
+    "- 資料が付けている条件を落とさない。上限・最大・平均・目安・見込みの別、だれが調べた何件の値か、どの製品・地域・業種・場合の話か、何と比べた値か。すぐ後の文に断りがあれば、それも入れる。長くなるときは、条件を残してほかの事を削る。\n"
     "- その資料にしか無い、役に立つことを選ぶ。数値・固有名・時期など、具体的なことを優先する。似た資料が続いても、まだ書いていないことを選ぶ。\n"
-    "- 問いと関係の無い話しか載っていない資料は、「47 なし」のように、資料の番号と「なし」だけを書く。\n"
-    "- 何についての話かが、その行だけで分かるように主語を書く。数値には、対象・時期・条件を付ける。\n"
+    "- 問いの答えになることが書いていない資料は、「47 なし」のように、資料の番号と「なし」だけを書く。同じ言葉を使っていても、別の用途・規模・業種・分野・国の物の話は、答えにならない。\n"
+    "- 何についての話かが、その行だけで分かるように主語を書く。\n"
     "- 題名や見出しでなく、内容の書いてある文を選ぶ。見出し・前置き・まとめは書かない。"
 )
 
@@ -182,6 +183,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     own_chapter = {g.title for g in groups if g.chapter}
     elsewhere = [0] * len(groups)      # 同じ行がほかの観点にあるので載せなかった行の数
     over = 0                           # 1 つの観点の上限で載せなかった行の数
+    scope = f"対象: {plan.intent['target']}\n" if plan.intent.get("target") else ""
     listing = clock.wrap(complete, LIST_PART)
     concluding = clock.wrap(complete, CONCLUDE_PART, at_least=MIN_CONCLUDE_S)
 
@@ -232,8 +234,8 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
             step()
             return _nothing_found(plan, at, failed_queries)
         text, reason = await ask(listing, (
-            f"調査の問い: {query}\n\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}\n\n資料:\n{handed(numbers, about)}\n\n"
-            f"資料 {'・'.join(map(str, numbers))} の順に、" + (f"1 件 1 行で、{most} 行を書いてください。" if each == 1 else f"1 件につき {each} 行までで、全部の資料に触れてください。{most} 行で終わります。")),
+            f"調査の問い: {query}\n{scope}\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}\n\n資料:\n{handed(numbers, about)}\n\n"
+            f"資料 {'・'.join(map(str, numbers))} の順に、" + (f"1 件 1 行で、多くても {most} 行を書いてください。" if each == 1 else f"1 件につき {each} 行までで、全部の資料に触れてください。{most} 行で終わります。")),
             200 + (100 if each == 1 else 70) * most, lambda t: bool(rr.items(t, set(numbers))), "出典の付いた項目がありませんでした")
         if reason:      # 集めた資料は捨てず、題名だけでも並べる
             missing.append({"title": aspect, "reason": reason})
@@ -245,7 +247,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         found, again, cut = rr.fit(rr.items(text, set(numbers)), written, each)
         elsewhere[at] += again
         over += cut
-        claims = checker.add(aspect, found, start=checker.parallel > 1)
+        claims = checker.add(aspect, found, start=checker.parallel > 1, mend=True)
         step()
         if section_ready:
             section_ready(aspect, "\n".join(map(checker.line, claims)) or ELSEWHERE)
@@ -367,7 +369,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
               lambda t: bool(rr.items(t, listed)), "出典の付いた文がありませんでした"),
         close(rnext.NEXT_TITLE, rnext.ask(marked, query, assessment.gaps, **hints), 900, rnext.usable, "項目がありませんでした"))
     checker.left = lambda: None if clock.left() is None else max(MIN_VERIFY_S, clock.left())
-    lead = checker.add("結論", rr.items(conclusion, listed)[:CONCLUDE_MOST], lead=True) if conclusion else []
+    lead = checker.add("結論", rr.items(conclusion, listed)[:CONCLUDE_MOST], lead=True, mend=True) if conclusion else []
     if judged and lead:
         await checker.settle()
         lead = checker.prune(lead)

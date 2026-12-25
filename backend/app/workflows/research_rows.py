@@ -23,10 +23,11 @@ SAME = 0.6           # 同じ文を指す 2 つの行が、語のこれだけを
 _MARK = r"\[\d+(?:\.\d+)?\]"      # tidy() を通した印: [12]・[12.3]
 _NUMBER = r"\d{1,3}[.．]\d{1,3}"
 # 「2.4 倍に」のような、数字で始まる本文。後に漢字が続けば別の語（「日本の」「台湾の」「人工知能は」）
-_UNIT = r"(?:[%％万億兆]|[倍円年月日度台件人回秒分社割点個本枚](?![一-鿿])|時間(?![一-鿿])|ポイント|パーセント|インチ|[kMGT]?(?:Wh?|B|Hz)\b)"
+_UNIT = r"(?:[%％万億兆]|[倍円年月日度台件人回秒分社割点個本枚](?![一-鿿])|時間(?![一-鿿])|ポイント|パーセント|インチ|(?:[kMGT]?(?:Wh?|B|Hz|A|Ah|V)|m[AVWs]|[kmcnµ]?[mg]|[Kx])(?![A-Za-z]))"
 # 文の番号の前に、資料の番号だけを重ねて書くことがある: 「[12] 12.3」「12 12.3」「12. 12.3」「12.12.3」
 _TWICE = r"(?:[\[［【]\s*(?P<box>\d{1,3})\s*[\]］】]\s*|(?P<bare>\d{1,3})(?:[.．:：、)）]\s*|\s+)(?=(?P=bare)[.．]\d))?"
-_AHEAD = re.compile(rf"^(\s*(?:[-*・•]\s*)?){_TWICE}(?P<numbers>(?P<first>\d{{1,3}})[.．]\d{{1,3}}(?:[\s,，、・]+{_NUMBER}|[.．](?P=first)[.．]\d{{1,3}})*)(?:[.．](?P=first)(?!\d))?[\s:：、.．)）|]+(?![\s:：、.．)）|]|{_UNIT})(?P<body>.*)$")
+_MORE = r"(?:[.．]\d{1,3}(?![.．]?\d))?"      # 文の番号の後に付く、意味の無い 3 つ目の数（「8.81.1 計画の前に」。観点の全部の行に付くことがある）
+_AHEAD = re.compile(rf"^(\s*(?:[-*・•]\s*)?){_TWICE}(?P<numbers>(?P<first>\d{{1,3}})[.．]\d{{1,3}}(?:[.．](?P=first)[.．]\d{{1,3}}|{_MORE}[.．]?[\s,，、・]+{_NUMBER})*){_MORE}[\s:：、.．)）|]+(?![\s:：、.．)）|]|{_UNIT})(?P<body>.*)$")
 _TAIL = re.compile(r"((?:\s*[\[［【][\d.．,，、\s]+[\]］】])*)\s*[。.]?\s*$")      # 行の終わりの印
 _INNER = re.compile(r"\[(\d[\d.,，、\s]*)\]")
 _LEAD = re.compile(rf"\s*(?:{_MARK}\s*)+[^\s\[\]{{}}\",:]")      # 行頭の [1] の後に文が続く行（JSON の切れ端ではない）
@@ -54,7 +55,8 @@ def _headed(line: str) -> str:
     if not m:
         return line
     source, body = m["box"] or m["bare"], m["body"]
-    numbers = re.sub(rf"[.．](?={m['first']}[.．]\d)", ", ", m["numbers"])      # 「15.9.15.24」は 15.9 と 15.24
+    numbers = re.sub(rf"(?<=\d)[.．](?={m['first']}[.．]\d)", ", ", m["numbers"])      # 「15.9.15.24」は 15.9 と 15.24
+    numbers = re.sub(rf"({_NUMBER})(?:[.．]\d{{1,3}})?[.．]?(?!\d)", r"\1", numbers)      # 「1.9.15 1.16」は 1.9 と 1.16、「4.15. 4.15」は 4.15
     sources = {n.split(".")[0] for n in re.split(r"[\s,，、・]+", numbers.replace("．", "."))}
     end = {str(n) for n, _ in points_of(tidy(_TAIL.search(body).group(1)))}
     if (source and source not in sources) or (end and not source and not end & sources):
