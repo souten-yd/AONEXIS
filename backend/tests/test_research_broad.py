@@ -1,7 +1,7 @@
 """Deep Research「広く浅く」（見渡し）の試験。検索・LLM・HTTP は偽物（外へ出ない）。
 
 目的:
-1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 1,500 字まで、その観点の章にだけ渡す。
+1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 900 字まで、文の番号つきで、その観点の章にだけ渡す。
 2. 書き方: 結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。1 件の資料につき 1 行。編集・全体の書き直しをしない。渡していない番号の引用を残さない。
 3. 照合: 書けた項目を全部、根拠の文と照らしてから結論を書く。食い違う項目は結論の材料にもしない。追加の検索をしない。時間切れは件数つきで「未照合」と出す。
    （2026-12-25 まで: 数値・比較・結論の文だけ。返事を「番号・判定・文の番号」に縮めて、同じ時間で全部を見られるようになったため広げた。）
@@ -131,7 +131,7 @@ def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources
     for text, aspect in zip(lists, ASPECTS):
         assert f"給湯機 {aspect} の資料" in text
         bodies = [part for part in text.split("\n資料:\n", 1)[1].split("\n\n---\n\n")]
-        assert max(map(len, bodies)) <= 1_500 + 400                                                        # 1 件は約 1,500 字＋見出し
+        assert max(map(len, bodies)) <= 900 + 400                                                          # 1 件は約 900 字＋見出しと文の番号
     assert out["research"]["citation_metrics"]["cited_sources"] == SOURCES
     assert len(fetches) <= 64
 
@@ -204,6 +204,19 @@ def test_an_item_whose_source_the_aspect_was_not_given_is_left_out():
 
     out, *_ = research(Mixed())
     assert "渡していない資料を挙げた" not in out["report"] and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
+
+
+def test_the_sentence_number_is_read_wherever_the_model_puts_it():
+    """「12.3 内容」・「- 内容[12.3]」・「[12.3] 内容」を同じ項目として読む。小数で始まる文を番号と読み違えない。同じ行の繰り返しは 1 つにする
+    （2026-12-25 の実測で、文の終わりに番号を付けさせると、同じ項目を 60 行以上繰り返した）。"""
+    from app.workflows import research_broad as rb
+
+    for line in ("12.3 平均価格は 60 万円だった。", "- 平均価格は 60 万円だった[12.3]。", "[12.3] 平均価格は 60 万円だった。", "- 12.3 平均価格は 60 万円だった。", "12.3. 平均価格は 60 万円だった。",
+                 "12.3: 平均価格は 60 万円だった。"):
+        assert rb._items(line, {12}) == [("平均価格は 60 万円だった。", [(12, 3)])], line
+    assert rb._items("3.5 倍に増えたと書かれている。\n- 3.5 kWh の機種が売れている[7.1]。", {3, 7}) == [("3.5 kWh の機種が売れている。", [(7, 1)])]
+    assert rb._items("12.3, 7.1 二つの資料が同じことを述べている。", {7, 12}) == [("二つの資料が同じことを述べている。", [(12, 3), (7, 1)])]
+    assert len(rb._items("- 価格は下げ止まり、ほぼ安定している[14.5]。\n" * 60, {14})) == 1
 
 
 def test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place():
@@ -366,6 +379,21 @@ def test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found():
     assert "この観点の資料は見つかりませんでした。" in write([]).split("### 費用")[1][:60]
     other = write(["給湯機 寿命の長さ"]).split("### 費用")[1].split("###")[0]
     assert "失敗した検索があるため" in other and "無いとは限りません" in other                              # どの観点の検索か分からない失敗
+
+
+def test_failed_searches_are_said_by_rule_and_not_handed_to_the_model():
+    """失敗した検索元は、決まりの 1 文で必ず出す。内部の失敗の文は LLM に渡さない（2026-12-25 の基準の報告に「DBLP でロボット確認の応答」が事実の項目として並んでいた）。"""
+    from app.workflows import research_broad as rb
+
+    plan = dr.DeepPlan.model_validate(PLAN)
+    source = {"title": "資料", "url": "https://a.test", "snippet": "本文。" * 400, "query": "給湯機 全体像"}
+    limits = ["学術の検索元 dblp: DBLP はロボット確認の応答（回避しない）（3 回）", "Web検索「給湯機 寿命」: TimeoutError", "新しい資料が増えなくなったため探索を終了（ラウンド 2。8 件中 新しいもの 0 件）"]
+    for llm in (Llm(), Broken("next", "")):      # 章が書けなかったときも言う
+        report = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits, llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000))[0]
+        assert "失敗した検索や取得があります（dblp・Web）" in report and "無いと確かめたことではありません" in report and "ロボット" not in report
+        assert not any("ロボット確認" in text or "dblp" in text for _, text in llm.calls)
+    quiet = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits[2:], Llm(), clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000))[0]
+    assert "失敗した検索や取得" not in quiet
 
 
 def test_all_refused_or_no_answer_in_time_says_why(monkeypatch):

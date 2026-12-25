@@ -152,7 +152,7 @@ def _nothing_found(plan: Any, aspect: int, failed_queries: list[str]) -> str:
 
 _ITEM = re.compile(r"\s*(?:[-*・•]|\d+[.)．]\s)\s*\S")
 _MARK = r"\[\d+(?:\.\d+)?\]"      # tidy() を通した印: [12]・[12.3]
-_AHEAD = re.compile(r"^(\s*(?:[-*・•]\s*)?)(\d{1,3}[.．]\d{1,3}(?:[\s,，、・]+\d{1,3}[.．]\d{1,3})*)[\s:：、]+(?![\d倍%％万億兆円年月度台件])(?!.*\[\d)")      # 「12.3 内容」
+_AHEAD = re.compile(r"^(\s*(?:[-*・•]\s*)?)(\d{1,3}[.．]\d{1,3}(?:[\s,，、・]+\d{1,3}[.．]\d{1,3})*)[\s:：、.．)）|]+(?![\d倍%％万億兆円年月度台件])(?!.*\[\d)")      # 「12.3 内容」
 
 _LEAD = re.compile(rf"\s*(?:{_MARK}\s*)+[^\s\[\]{{}}\",:]")      # 行頭の [1] の後に文が続く行（JSON の切れ端ではない）
 
@@ -186,13 +186,13 @@ def _items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
     lines = [line for line in _marks(text).splitlines() if line.strip() and not line.lstrip().startswith("#")]
     if len(lines) > 1 and not re.search(r"[。．.!?！？)）\]]\s*$", lines[-1]):
         lines.pop()
-    out = []
+    out: dict[str, list[Point]] = {}
     for line in lines:
         points = [p for p in points_of(line) if p[0] in allowed]
         body = _BULLET.sub("", unmarked(line))
         if points and _cited(line) and len(body) >= 6:
-            out.append((body, points))
-    return out
+            out.setdefault(body, points)      # 同じ行の繰り返し（モデルの暴走）は 1 つだけ
+    return list(out.items())
 
 
 def next_questions(report: str) -> list[str]:
@@ -211,10 +211,11 @@ SYSTEM = (
 # 文の番号を先に書かせる。文の終わりに付けさせると、同じ項目を上限まで繰り返す暴走が 8 観点中 2 つで起きた（2026-12-25 Mac の Gemma 4 26B）
 LIST_RULES = (
     "この観点について、下の資料から分かることを、1 件の資料につき 1 行ずつ書き出してください。\n"
-    "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を 1 文（60 字以内）で書く。例:\n"
+    "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を 1 文（80 字以内）で書く。例:\n"
     "12.3 〇〇の価格は 2025 年に △△ 円だった。\n"
     "- その資料にしか無い、いちばん役に立つことを 1 つだけ選ぶ。数値・固有名・時期など、具体的なことを優先する。前の行と同じことは書かない。\n"
-    "- 題名や見出しでなく、内容の書いてある文を選ぶ。見出し・前置き・まとめは書かない。問いに関係の無い資料は飛ばす。"
+    "- 何についての話かが、その行だけで分かるように主語を書く。数値には、対象・時期・条件を付ける。\n"
+    "- 題名や見出しでなく、内容の書いてある文を選ぶ。見出し・前置き・まとめは書かない。"
 )
 
 
@@ -285,7 +286,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
             return _nothing_found(plan, at, failed_queries or [])
         text, reason = await ask(listing, (
             f"調査の問い: {query}\n観点: {aspect}\n\n{LIST_RULES}\n\n資料:\n{handed(numbers, aspect)}\n\n"
-            f"資料 {'・'.join(map(str, numbers))} の順に、1 件 1 行で、全部で {len(numbers)} 行までで書いてください。"),
+            f"資料 {'・'.join(map(str, numbers))} の順に、1 件 1 行で、全部で {len(numbers)} 行までで書いてください。似た資料が続いても、まだ書いていないことを選んで必ず 1 行書き、問いと関係の無い話しか載っていない資料だけを飛ばします。"),
             200 + 100 * len(numbers), lambda t: bool(_items(t, set(numbers))), "出典の付いた項目がありませんでした")
         if reason:      # 集めた資料は捨てず、題名だけでも並べる
             missing.append({"title": aspect, "reason": reason})
@@ -321,6 +322,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
             missing.append({"title": title, "reason": reason})
         return text
 
+    lost = _lost_searches(coverage_limits)
     gaps = "\n".join(f"- {g}" for g in assessment.gaps) or "- 特になし"
     conclusion, unknown = await asyncio.gather(
         close("結論", "下の一覧だけを根拠に、問いへの答えを箇条書き 4〜7 項目で書いてください。いちばん大事なことから書き、各項目は「- 」で始まる 1〜2 文にします。"
@@ -339,7 +341,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
     report = "\n\n".join([
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) if conclusion else dr._missing_chapter("結論", missing_reason(missing, "結論")),
         f"## {LIST_TITLE}\n\n{body}",
-        _unknown_chapter(unknown) if unknown else dr._missing_chapter(NEXT_TITLE, missing_reason(missing, NEXT_TITLE))])
+        _unknown_chapter(unknown, lost) if unknown else "\n\n".join(filter(None, [dr._missing_chapter(NEXT_TITLE, missing_reason(missing, NEXT_TITLE)), lost]))])
     if missing:
         logger.warning("Deep Research（広く浅く）で書けなかった所があります: %s", "、".join(f"{m['title']}（{m['reason']}）" for m in missing))
         if section_missing:
@@ -385,10 +387,16 @@ def _merge_same(claims: list[dict]) -> list[dict]:
     return [c for c in claims if id(c) not in gone]
 
 
-def _unknown_chapter(text: str) -> str:
+def _lost_searches(coverage_limits: list[str]) -> str:
+    """失敗した検索を、決まりの 1 文で言う（LLM に渡すと、内部の失敗の文がそのまま「分からない事」に並んだ）。無ければ空。"""
+    names = list(dict.fromkeys(m.group(1) for x in coverage_limits if (m := re.match(r"(?:学術の検索元 )?([^:「]{1,40}?)(?:検索「[^」]*」)?: ", x))))
+    return f"> 集めるときに失敗した検索や取得があります（{'・'.join(names[:6])}）。ここに見当たらないことは、無いと確かめたことではありません。" if names else ""
+
+
+def _unknown_chapter(text: str, lost: str = "") -> str:
     """「無い」と言えるだけの物を見ていないことは、モデルの書き方に任せず必ず出す。"""
     text = re.sub(r"(?m)^#{1,2} .*\n?", "", unmarked(tidy(text)))
     lead, found, rest = text.partition(UNKNOWN_HEAD)
     if not found:      # 小見出しを書かなかった返事
         lead, rest = "", text
-    return f"## {NEXT_TITLE}\n\n{lead.strip()}\n\n".replace("\n\n\n\n", "\n\n") + f"{UNKNOWN_HEAD}\n\n{LIST_ONLY}\n\n{rest.strip()}"
+    return f"## {NEXT_TITLE}\n\n{lead.strip()}\n\n".replace("\n\n\n\n", "\n\n") + f"{UNKNOWN_HEAD}\n\n{LIST_ONLY}\n" + (f"{lost}\n" if lost else "") + f"\n{rest.strip()}"

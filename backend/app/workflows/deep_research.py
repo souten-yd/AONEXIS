@@ -885,9 +885,9 @@ async def _synthesize(
 
 def _citation_view(outcome: dict) -> dict:
     """画面用: 主張ごとの根拠の箇所と、段 4 の処置（付け直し・弱めた・文言を合わせた）。根拠か処置のある主張だけ（上限 200）。"""
-    rows = [{"id": c["id"], "text": c["text"][:300], "verdict": c["verdict"], "action": c.get("citation_action"),
+    rows = [{"id": c["id"], "text": c["text"][:300], "verdict": c["verdict"], "action": c.get("citation_action") or ("removed" if c.get("removed") else None),
              "evidence": c.get("evidence"), "cited": c.get("cited")}
-            for c in outcome["claims"] if c.get("evidence") or c.get("citation_action")]
+            for c in outcome["claims"] if (c.get("evidence") or c.get("citation_action")) and not c.get("merged")]
     return {"claims": rows[:200], "record": outcome.get("citation_stage")}
 
 
