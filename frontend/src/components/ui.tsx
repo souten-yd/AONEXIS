@@ -176,6 +176,7 @@ export function BottomSheet({
   stable,
   sideOnDesktop,
   headerActions,
+  reader,
 }: {
   title: string;
   onClose: () => void;
@@ -186,6 +187,8 @@ export function BottomSheet({
   /** preview等をmobile bottom sheet／desktop right panelにする。 */
   sideOnDesktop?: boolean;
   headerActions?: ReactNode;
+  /** 読み物（資料の詳細）: 高さを画面いっぱい近くまで使い、PC では幅を 920px まで広げる。 */
+  reader?: boolean;
 }) {
   return (
     <Overlay onClose={onClose} align={sideOnDesktop ? "preview" : "bottom"}>
@@ -193,8 +196,8 @@ export function BottomSheet({
         role="dialog"
         aria-label={title}
         className={`flex w-full max-w-[100dvw] flex-col rounded-t-2xl bg-white shadow-xl dark:bg-zinc-900 sm:rounded-2xl ${
-          wide ? "sm:w-[640px]" : "sm:w-[480px]"
-        } ${stable ? "h-[85dvh] sm:h-[min(760px,85dvh)]" : "max-h-[85dvh]"} ${
+          reader ? "sm:w-[min(920px,94vw)]" : wide ? "sm:w-[640px]" : "sm:w-[480px]"
+        } ${reader ? "h-[94dvh] sm:h-[92dvh]" : stable ? "h-[85dvh] sm:h-[min(760px,85dvh)]" : "max-h-[85dvh]"} ${
           sideOnDesktop ? "sm:h-dvh sm:max-h-dvh sm:w-[min(720px,60vw)] sm:rounded-none" : ""
         } safe-bottom`}
       >
@@ -318,7 +321,7 @@ export function ConfirmDialog({
       <div
         role="alertdialog"
         aria-label={title}
-        className="safe-bottom mx-4 max-h-[calc(100dvh-2rem)] w-[min(420px,90vw)] overflow-y-auto rounded-2xl bg-white p-5 shadow-xl dark:bg-zinc-900"
+        className="mx-4 max-h-[calc(100dvh-2rem)] w-[min(420px,90vw)] overflow-y-auto rounded-2xl bg-white p-5 pb-[max(1.25rem,var(--cd-safe-area-bottom))] shadow-xl dark:bg-zinc-900"
       >
         <h2 className="text-base font-semibold leading-6">{title}</h2>
         <p className="mt-2 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400">{message}</p>

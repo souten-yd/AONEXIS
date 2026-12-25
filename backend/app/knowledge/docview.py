@@ -84,38 +84,73 @@ def window(items: list[dict], *, offset: int = 0, limit: int | None = None, page
     return (items[start:] if limit is None else items[start:start + max(0, limit)]), total
 
 
-def graphs(ref: str) -> list[dict]:
-    """グラフ（較正つきで数値化したもの）。曲線ごとの点を間引いた表（Markdown）つき。元の図の画像は figures() の同じページの図。"""
+def _graph_item(n: int, b: dict, figs: dict[str, str]) -> dict:
     from app.knowledge.reader import graph as reader_graph
 
+    g = b.get("vlm_graph")
+    if not g:
+        return {"id": b["id"], "page": n, "bbox": b["bbox"], "title": (b["giveup"].get("caption") or ""), "giveup": _giveup(b, figs),
+                "curves": [], "warnings": ["giveup"]}
+    return {"id": b["id"], "page": n, "bbox": b["bbox"], "title": g.get("title"), "method": g.get("method"), "score": g.get("score"),
+            "unconfirmed": g.get("unconfirmed"), "warnings": g.get("warnings"), "x_axis": g["x_axis"], "y_axis": g["y_axis"],
+            "methods": g.get("methods"), "reason": g.get("reason"), "calibration": g.get("calibration"),
+            "curves": [{"name": c["name"], "points": len(c["points"]), "markdown": reader_graph.markdown(c, g["x_axis"], g["y_axis"]),
+                        "unconfirmed_points": c["status"].count("g")} for c in g["curves"]]}
+
+
+def graphs_window(ref: str, *, offset: int = 0, limit: int | None = None, page_from: int | None = None,
+                  page_to: int | None = None) -> tuple[list[dict], int]:
+    """グラフ（較正つきで数値化したもの）の (その範囲の項目, 範囲に入る全件数)。元の図の画像は figures() の同じページの図。
+
+    曲線の表（Markdown）は返す分だけ作る（1 ページ分の要求で、本 1 冊分の表を作らない）。"""
     got = load_layout(ref, shared=True)
     if got is None:
-        return []
-    out = []
-    for p in got[0]["pages"]:
-        for b in p["blocks"]:
-            if b["t"] == "graph" and b.get("giveup") and not b.get("vlm_graph"):
-                gu = _giveup(b, got[1])
-                if gu:
-                    out.append({"id": b["id"], "page": p["n"], "bbox": b["bbox"], "title": (b["giveup"].get("caption") or ""), "giveup": gu,
-                                "curves": [], "warnings": ["giveup"]})
-            if b["t"] == "graph" and b.get("vlm_graph"):
-                g = b["vlm_graph"]
-                out.append({"id": b["id"], "page": p["n"], "bbox": b["bbox"], "title": g.get("title"), "method": g.get("method"), "score": g.get("score"),
-                            "unconfirmed": g.get("unconfirmed"), "warnings": g.get("warnings"), "x_axis": g["x_axis"], "y_axis": g["y_axis"],
-                            "methods": g.get("methods"), "reason": g.get("reason"), "calibration": g.get("calibration"),
-                            "curves": [{"name": c["name"], "points": len(c["points"]), "markdown": reader_graph.markdown(c, g["x_axis"], g["y_axis"]),
-                                        "unconfirmed_points": c["status"].count("g")} for c in g["curves"]]})
-    return out
+        return [], 0
+    found = [{"page": p["n"], "b": b} for p in got[0]["pages"] for b in p["blocks"]
+             if b["t"] == "graph" and (b.get("vlm_graph") or _giveup(b, got[1]))]
+    picked, total = window(found, offset=offset, limit=limit, page_from=page_from, page_to=page_to)
+    return [_graph_item(x["page"], x["b"], got[1]) for x in picked], total
+
+
+def graphs(ref: str) -> list[dict]:
+    return graphs_window(ref)[0]
 
 
 def _assets(ref: str) -> list[dict]:
-    return documents.get_document(ref)["assets"]
+    return documents.document_assets(ref)
 
 
 _LAYOUT_CACHE: "OrderedDict[str, dict]" = OrderedDict()   # レイアウトの blob の sha256 -> 展開済みのレイアウト（読み取り専用）
 _LAYOUT_CACHE_MAX = 4
 _cache_lock = threading.Lock()
+_parse_lock = threading.Lock()     # 同じ本を開いた直後の並んだ要求（構造・図・表の件数）が、同じ JSON を何度も解釈しないように
+
+
+def _read_layout(sha: str) -> dict:
+    return expand(json.loads(store.blob_path(sha).read_text("utf-8")))
+
+
+def _cached_layout(sha: str) -> dict | None:
+    with _cache_lock:
+        layout = _LAYOUT_CACHE.get(sha)
+        if layout is not None:
+            _LAYOUT_CACHE.move_to_end(sha)
+        return layout
+
+
+def _shared_layout(sha: str) -> dict:
+    layout = _cached_layout(sha)
+    if layout is not None:
+        return layout
+    with _parse_lock:                  # 待った側は、先に読んだ側の写しを使う
+        layout = _cached_layout(sha)
+        if layout is None:
+            layout = _read_layout(sha)
+            with _cache_lock:
+                _LAYOUT_CACHE[sha] = layout
+                while len(_LAYOUT_CACHE) > _LAYOUT_CACHE_MAX:
+                    _LAYOUT_CACHE.popitem(last=False)
+    return layout
 
 
 def load_layout(ref: str, *, shared: bool = False) -> tuple[dict, dict[str, str]] | None:
@@ -130,21 +165,7 @@ def load_layout(ref: str, *, shared: bool = False) -> tuple[dict, dict[str, str]
     if lay is None:
         return None
     key = lay["sha256"]
-    layout = None
-    if shared:
-        with _cache_lock:
-            layout = _LAYOUT_CACHE.get(key)
-            if layout is not None:
-                _LAYOUT_CACHE.move_to_end(key)
-    if layout is None:
-        layout = expand(json.loads(store.blob_path(key).read_text("utf-8")))
-        if shared:
-            with _cache_lock:
-                _LAYOUT_CACHE[key] = layout
-    if shared:
-        with _cache_lock:
-            while len(_LAYOUT_CACHE) > _LAYOUT_CACHE_MAX:
-                _LAYOUT_CACHE.popitem(last=False)
+    layout = _shared_layout(key) if shared else _read_layout(key)
     figs = {a["meta"].get("fig_id"): a["sha256"] for a in assets if a["role"] == FIGURE_ROLE}
     return layout, figs
 

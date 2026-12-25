@@ -62,10 +62,6 @@ function ChartCard({ title, caption, wide, children }: { title: string; caption?
   );
 }
 
-function NoData({ children = "書誌が読めた公報がまだありません。" }: { children?: ReactNode }) {
-  return <p className="py-2 text-xs text-zinc-500">{children}</p>;
-}
-
 /** 縦の棒（年別の件数・請求項の数の分布）。 */
 function ColumnChart({ rows, label, unit = "件", keySuffix = "" }: { rows: CountRow[]; label: string; unit?: string; keySuffix?: string }) {
   const [ref, width] = useWidth<HTMLDivElement>();
@@ -343,6 +339,40 @@ export function AnalyticsDashboard({ onOpenDocs }: { onOpenDocs?: () => void }) 
   }
   const cov = data.coverage;
   const histogram = data.claims_histogram.some((r) => r.count > 0) ? data.claims_histogram : [];
+  const reread = can("workflows.edit") && (
+    <button className={secondaryButtonClass} disabled={refresh.isPending} onClick={() => refresh.mutate()}>書誌を読み直す</button>
+  );
+  const points = map.data?.points ?? [];
+  // 図は、出せる物だけを出す（空のカードを並べない。2026-12-26）。出せない図は名前を 1 行にまとめる
+  const charts: { title: string; caption?: string; wide?: boolean; body: ReactNode | null }[] = [
+    { title: "年別の件数", caption: "公開日（無ければ出願日）の年",
+      body: data.by_year.length ? <ColumnChart rows={data.by_year} keySuffix=" 年" label={`年別の件数: ${data.by_year.map((r) => `${r.key}年 ${r.count}件`).join("、")}`} /> : null },
+    { title: "請求項の数", caption: "公報 1 件あたりの請求項の数の分布",
+      body: histogram.length ? <ColumnChart rows={histogram} keySuffix=" 項" label={`請求項の数の分布: ${histogram.map((r) => `${r.key}項 ${r.count}件`).join("、")}`} /> : null },
+    { title: "出願人ランキング", caption: "多い順に 15 位まで", body: data.applicants.length ? <RankBars rows={data.applicants} label="出願人ごとの件数" /> : null },
+    { title: "IPC サブクラス", caption: "技術の分類（4 桁）ごとの件数", body: data.ipc_subclasses.length ? <RankBars rows={data.ipc_subclasses} label="IPC サブクラスごとの件数" /> : null },
+    { title: "出願人 × IPC", caption: "誰がどの分野に出しているか", body: data.applicant_ipc.length ? <BubbleChart data={data.applicant_ipc} /> : null },
+    { title: "出願人 × 年", caption: "いつ出しているか", body: data.applicant_year.length ? <HeatMap data={data.applicant_year} /> : null },
+    { title: "国・種別", wide: true, body: data.countries.length || data.kinds.length ? (
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Breakdown title="国" rows={data.countries} />
+        <Breakdown title="種別" rows={data.kinds} />
+      </div>
+    ) : null },
+    { title: "類似マップ", caption: "近い点ほど内容が似ている（軸に意味はありません）", wide: true,
+      body: points.length ? <SimilarityMap points={points} onOpen={setOpen} /> : null },
+  ];
+  const shown = charts.filter((c) => c.body);
+  const missing = charts.filter((c) => !c.body).map((c) => c.title);
+  if (shown.length === 0) {
+    return (
+      <div data-testid="analytics-empty">
+        <EmptyState actions={reread}>
+          公報は {data.documents} 件ありますが、書誌（公開年・出願人・IPC・請求項の数）がまだ読めていません。書誌が読めると、年ごとの件数・出願人・IPC・似た公報の地図をここで見られます。
+        </EmptyState>
+      </div>
+    );
+  }
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -355,39 +385,12 @@ export function AnalyticsDashboard({ onOpenDocs }: { onOpenDocs?: () => void }) 
         )}
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2">
-        <ChartCard title="年別の件数" caption="公開日（無ければ出願日）の年">
-          {data.by_year.length ? <ColumnChart rows={data.by_year} keySuffix=" 年" label={`年別の件数: ${data.by_year.map((r) => `${r.key}年 ${r.count}件`).join("、")}`} /> : <NoData />}
-        </ChartCard>
-        <ChartCard title="請求項の数" caption="公報 1 件あたりの請求項の数の分布">
-          {histogram.length ? <ColumnChart rows={histogram} keySuffix=" 項" label={`請求項の数の分布: ${histogram.map((r) => `${r.key}項 ${r.count}件`).join("、")}`} /> : <NoData>請求項の数が読めた公報がまだありません。</NoData>}
-        </ChartCard>
-        <ChartCard title="出願人ランキング" caption="多い順に 15 位まで">
-          {data.applicants.length ? <RankBars rows={data.applicants} label="出願人ごとの件数" /> : <NoData />}
-        </ChartCard>
-        <ChartCard title="IPC サブクラス" caption="技術の分類（4 桁）ごとの件数">
-          {data.ipc_subclasses.length ? <RankBars rows={data.ipc_subclasses} label="IPC サブクラスごとの件数" /> : <NoData />}
-        </ChartCard>
-        <ChartCard title="出願人 × IPC" caption="誰がどの分野に出しているか">
-          {data.applicant_ipc.length ? <BubbleChart data={data.applicant_ipc} /> : <NoData>出願人と IPC の両方が読めた公報がまだありません。</NoData>}
-        </ChartCard>
-        <ChartCard title="出願人 × 年" caption="いつ出しているか">
-          {data.applicant_year.length ? <HeatMap data={data.applicant_year} /> : <NoData>出願人と年の両方が読めた公報がまだありません。</NoData>}
-        </ChartCard>
-        <ChartCard title="国・種別" wide>
-          {data.countries.length || data.kinds.length ? (
-            <div className="grid gap-4 sm:grid-cols-2">
-              <Breakdown title="国" rows={data.countries} />
-              <Breakdown title="種別" rows={data.kinds} />
-            </div>
-          ) : <NoData />}
-        </ChartCard>
-        <ChartCard title="類似マップ" caption="近い点ほど内容が似ている（軸に意味はありません）" wide>
-          {map.isLoading ? <Skeleton className="h-60" /> : map.data && map.data.points.length ? (
-            <SimilarityMap points={map.data.points} onOpen={setOpen} />
-          ) : <NoData>内容を読み込んだ公報が 3 件以上になると出ます。</NoData>}
-        </ChartCard>
+      <div className="grid gap-4 lg:grid-cols-2" data-testid="analytics-charts">
+        {shown.map((c) => <ChartCard key={c.title} title={c.title} caption={c.caption} wide={c.wide}>{c.body}</ChartCard>)}
       </div>
+      {missing.length > 0 && (
+        <p className="text-xs leading-relaxed text-zinc-500" data-testid="analytics-missing">まだ出せない図: {missing.join("・")}（書誌が読めた公報が増えると出ます。類似マップは内容を読み込んだ公報が 3 件以上で出ます）。</p>
+      )}
       <p className="text-xs leading-relaxed text-zinc-500">{data.note}</p>
       {open && <DocumentSheet docRef={open} onClose={() => setOpen(null)} />}
     </div>

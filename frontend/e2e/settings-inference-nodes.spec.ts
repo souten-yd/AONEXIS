@@ -122,7 +122,7 @@ for (const width of [1280, 320]) {
     expect(started).toBe(1);
     await page.screenshot({ path: `test-results/settings-nodes-pair-fingerprint-${width}.png`, fullPage: true });
     await page.getByRole("button", { name: "相手の画面と同じ" }).click();
-    expect(confirmed).toEqual({ pending_id: "p1", match: true });
+    await expect.poll(() => confirmed).toEqual({ pending_id: "p1", match: true });          // 押した直後は、要求がまだ届いていない
     const summary = page.getByTestId("pair-auto-summary");
     await expect(summary).toContainText("https://100.64.0.5:8791/v1");
     await expect(summary).toContainText("aa:bb:cc:dd:ee:ff");

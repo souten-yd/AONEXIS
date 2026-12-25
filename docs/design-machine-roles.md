@@ -114,7 +114,7 @@
 | P27 | `translate`（翻訳。`news/translate.py`・`doc_translate.py`・queue） | 本体にある | C/G（LLM 経由） | 低 | △（公開は OpenRouter 無料可・規格と未公開特許はローカルだけ） | 推（または司の LLM）。守る資料は手元のみ |
 | P28 | `extract`（要約・抽出・知識グラフの関係の抽出。Noesis のニュースの抽出・`knowledge/` の関係） | 本体にある | G（LLM）・C | 低 | △ | 推。公開は他機も可 |
 | P29 | `deep-research`（多数の LLM 呼び出し・検索・取得。`workflows/deep_research.py`） | 本体にある | G（LLM）・N | 低（長い） | △（外部検索を含む。秘密の会話では外部を断つ） | 司（段取り）＋推（LLM）。LLM の呼び出しだけ別の機械へ |
-| P30 | `web-search-fetch`（検索・取得・egress の守り。SearXNG・`web_collector`・`web-extract`・`web-robots`） | features にある | C・R・N | 低 | ×（外へ出す）。取得は守る資料を載せない | **司令塔 1 か所**（外への口を 1 つに）。web-extract 182 MB（実測） |
+| P30 | `web-search-fetch`（検索・取得・egress の守り。SearXNG・`web_collector`・`web-extract`） | features にある | C・R・N | 低 | ×（外へ出す）。取得は守る資料を載せない | **司令塔 1 か所**（外への口を 1 つに）。web-extract 182 MB（実測） |
 | P31 | `index-build`（知識の索引づくり＝埋め込みの一括。`knowledge/ingest.py`） | 本体にある | G or C・R | 低（バッチ） | △ | 推（P3 を使う）。**P3 と同じモデルを必ず使う**（embed_mismatch） |
 | P32 | `speech-pre`（VAD〔Silero VAD v5〕・雑音除去〔GTCRN。英語で害なので既定 off〕） | `workflows/asr.py` | C（小） | 高 | ○ | ASR と同じ機械（P5 とセット） |
 | P33 | `diarization`（話者の分離） | **無い**（`diariz` の実装は見当たらない） | — | — | — | **将来**（Noesis の音声が出てから） |

@@ -270,7 +270,7 @@ ROUTES: tuple[Route, ...] = (
           _o("workflows/chat_persist.py", "workflows/chat_tools.py", "knowledge/context.py", "knowledge/documents.py", "knowledge/access_gate.py", "security/chat_local.py", "security/caller_tier.py"), "assistant",
           "呼び手の区分は caller_tier（この PC の確認済みユニット・home_lan の手元のノード＝ローカル／それ以外＝外部）。ローカルは守る資料も引き（意味検索も使う。埋め込みがローカルのときだけ）、読んだら会話に鍵を付ける。"
           "自分の案件・アイデアは鍵のある会話だけ。外部のモデルの会話は守る資料が出ない。鍵の会話で外部のモデルを選ぶと置き換えず 409（chat_local.require_local_choice）。"
-          "Noesis の行も unified_search の入口で足す（noesis_section）。"),
+          "並べ方は串刺し検索と同じ式（unified_search.score_pool: 合算の順位＋並べ直し＋問いの性格）で、関所を通った行の順番だけを変える（2026-12-26）。Noesis の行も unified_search の入口（noesis_rows）で、手元の検索と並べて引く。"),
     Route("asst-memory", "assistant", "knowledge", "api", "AI アシスタントの記憶（会話から作る・system へ注入する。ローカル LLM だけで作り、秘密・特許の流れは protected）",
           ("confidential", "local_only"), _o("workflows/chat_persist.py", "memory/service.py", "memory/store.py"), "assistant",
           "記憶は 0 件（最終更新 11/23）。知識の kind=memory へ寄せるかは配線の統廃合 Z1 で決める。作る LLM は手元だけ"),
@@ -959,20 +959,22 @@ ROUTES: tuple[Route, ...] = (
           "秘密の会話では停止。画像は最大 2 枚、ラスターのみ、各 8 MiB 以下。ブラウザには外部 image URL ではなく会話専用の画像 ID を渡す"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
           _o("web_collector/egress.py", "web_collector/browser.py", "web_collector/fetch.py", "web_collector/data_api.py",
-             "web_collector/robots.py", "web_collector/save.py", "files/url_save.py", "web_collector/patent_pages.py",
+             "web_collector/robots.py", "web_collector/site_policy.py", "web_collector/save.py", "files/url_save.py", "web_collector/patent_pages.py",
              "web_collector/crawl.py", "web_collector/crawl_http.py", "web_collector/crawl_run.py", "web_collector/router.py"), "external",
           "出口（guarded_client）が内部アドレスを断つ。接続の直前に ensure_external_allowed。"
-          "（2026-12-02 W3 サイトの巡回: 通信は crawl_http だけ・egress の guarded_client を通る。始める入口は /api/v1/web-collector/crawls（workflows.edit・監査）で、"
-          "同じ origin だけ（リダイレクトも・外へのリンクは候補にも入れない）・robots.txt（Protego、無ければ既存の解析）と Crawl-delay を守り・ドメインごとに間隔（既定 2 秒以上）をあけ・"
-          "200 ページ・深さ 3・400 要求・250 MiB・1 時間の上限（再開をまたいで SQLite に累計）。429・503・Retry-After・CAPTCHA は回避せず止めて再開の時刻を残し、"
-          "停止・再開・取り消しは Job 基盤（jobs.stop / resume_stopped / cancel_visible_job）と同じ道。取れた本文は crawl_pages に置くだけで、ナレッジへは自動で入れない）"
-          "（2026-12-02: Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
+          "サイトの巡回（/api/v1/web-collector/crawls。始めるのは workflows.edit・監査）は crawl_http だけが通信し、同じ origin だけ・サイトごとに 1 件ずつ間隔（既定 2 秒以上）をあけ、"
+          "200 ページ・深さ 3・400 要求・250 MiB・1 時間の上限（再開をまたいで SQLite に累計）。機械での取得を断っているサイトとページ（robots.txt・Content-Signal の ai-input=no・noindex）は既定で取らない。"
+          "判定は web_collector/robots の 1 か所〔1 ページは check・巡回は verdict〕。サイトごとの設定（web_collector/site_policy。PUT /web-collector/sites/{host}＝settings.manage・監査。AI の道具には無い）は読み取り・保存・巡回の全部に効き、"
+          "全体の設定 read_disallowed より優先する。巡回を変えられるのはサイトごとの設定だけで、許しても 10 秒以上の間隔。"
+          "401/403・429・503・ロボット確認・ログインは設定にかかわらず回避せず止める。停止・再開・取り消しは Job 基盤と同じ道。くり返し（毎日・毎週・毎月）は保守の周期が crawl_run.tick で起こす。"
+          "集めた物は利用者が選んだとき（または入れ先を決めた巡回の終わりに）、いつもの入口（rag.add_document・reader/register.ingest_file → intake）で Knowledge へ入れる"
+          "（Google Patents の /patent/ ページは data_api の kind=google_patent として robots.txt を確かめ、同じサイトへ 10 秒以上あけて取り、"
           "専用の取り出し patent_pages で書誌・請求項・明細書・引用・ファミリー・法的事象にする。検索画面・内部の検索 API は robots.txt が禁じるので取らない。"
           "J-PlatPat・Espacenet・PATENTSCOPE・FreePatentsOnline は規約か 403 で自動取得を断るので取らない）"
           "（2026-12-26 robots.txt の関所: 対象はページの本文とファイルの保存。取りに行く前に、どの道も robots.check を 1 回通る〔リダイレクトの各段も。ブラウザの中は CDP の Fetch で、"
-          "移動の先・JavaScript の移動・フォーム・iframe の HTML を、要求を出す前に止める＝browser.session〕。判定は robots.allowed の 1 つ〔ニュースの巡回・画像探しも同じ〕。"
+          "移動の先・JavaScript の移動・フォーム・iframe の HTML を、要求を出す前に止める＝browser.session〕。規則の読み方は robots.allowed の 1 つ〔ニュースの巡回・画像探しも同じ〕。"
           "既定では断っているページを読まず status=robots_denied。設定 read_disallowed〔GET/PUT /api/v1/web-collector/settings。変えるのは settings.manage・監査・壊れた値は切〕が入なら通す。"
-          "ログイン・401/403/429・CAPTCHA・内部アドレス・秘密の会話の決まりは、この設定では変わらない。巡回は設定に関係なく守る。画像の表示・ページの部品・ページの JavaScript が自分で読む通信・先読み〔prefetch〕・公式の API・RSS・http.request と、管理者が許した LAN の機器は対象外。"
+          "ログイン・401/403/429・CAPTCHA・内部アドレス・秘密の会話の決まりは、この設定では変わらない。巡回もこの設定では変わらない。画像の表示・ページの部品・ページの JavaScript が自分で読む通信・先読み〔prefetch〕・公式の API・RSS・http.request と、管理者が許した LAN の機器は対象外。"
           "サイトにつながらない・証明書を確かめられないだけのときは http_error〔断られたのとは分ける〕。"
           "ファイルの保存は save.save_url だけ〔ファイル画面の URL から保存＝files.save_url の Job・チャットの save_file・Workflow の http.download・Knowledge の URL の PDF〕。"
           ".part へ書いて置き換え、失敗・取り消し・遅すぎる相手〔60 秒に 64KB 未満〕で何も残さない。実行ファイルと HTML は保存しない。"
@@ -1086,7 +1088,7 @@ ROUTES: tuple[Route, ...] = (
           "出口は egress.guarded_sync_client（PRIVATE_OK_POLICY）: LAN・ループバックは通すが、クラウドのメタデータ（169.254.x.x）へは出ない。リダイレクトは辿らない"),
     Route("ext-news-sources", "news", "web", "egress", "ニュースの取得（RSS・ページ・Google ニュース・画像）", ("ssrf_guard",),
           _o("news/sources.py", "news/probe.py", "news/gnews.py", "news/images.py", "news/sourcemgr.py"), "external",
-          "公開情報だけ。出口は guarded_client。一覧の巡回と、記事のページからの画像探しは robots.txt を確かめる〔判定は web_collector/robots.allowed。巡回は設定に関係なく守る〕"),
+          "公開情報だけ。出口は guarded_client。一覧の巡回と、記事のページからの画像探しは robots.txt を確かめる〔判定は web_collector/robots。巡回が従うのはサイトごとの設定だけで、read_disallowed では変わらない〕"),
     Route("ext-knowledge-sources", "knowledge", "web", "egress", "特許・論文の公開データ（EPO・USPTO・特許庁）と米国政府の公開規格（FAA・DoD）の取り込み", ("ssrf_guard", "no_secrets"),
           _o("knowledge/sources.py", "knowledge/public_standards.py", "web_collector/public_standards.py"), "external", "キーは暗号化して保存。取り込んだ文書は既定で confidential。"
           "（2026-12-26: 資料の URL 取り込みは、URL が PDF なら原本を Web 収集の save.save_url で知識の一時の置き場へ取り、端末から送った PDF と同じ ingest_resume.pdf_runner〔reader/register.ingest_file・入口 intake〕へ渡す。"

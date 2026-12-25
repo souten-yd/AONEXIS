@@ -1051,13 +1051,13 @@ def _hydrate(scored: list[tuple[float, str, int]], exclude_confidential: bool, *
     return out
 
 
-def search_all(question: str, *, consumer: str, bound: Iterable[str] = (), **kwargs) -> list[dict]:
-    """全分野の横断検索。consumer=cloud のときは、会話に紐づくコレクション（bound）以外の
+def search_all(question: str, *, consumer: str, bound: Iterable[str] = (), shards: tuple[str, ...] = SHARDS, **kwargs) -> list[dict]:
+    """全分野（shards で絞れる）の横断検索。consumer=cloud のときは、会話に紐づくコレクション（bound）以外の
     confidential な文書を返さない。consumer は呼び出し側が答えを作る LLM の種類で決める。"""
     if consumer not in ("local", "cloud"):
         raise KnowledgeError("consumer は local か cloud")
     bound_set = set(bound)
-    names = [c["collection"] for c in list_collections() if c["kind"] != "conversation" or c["collection"] in bound_set]
+    names = [c["collection"] for c in list_collections() if c["shard"] in shards and (c["kind"] != "conversation" or c["collection"] in bound_set)]
     if consumer == "local":
         from app.knowledge import access_gate
 

@@ -21,7 +21,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "コレクション作成" }).click();
     await page.getByPlaceholder("my-docs").fill(name);
     await page.getByRole("button", { name: /^(作成|保存)/ }).last().click();
-    await page.getByText(name, { exact: true }).first().click();
+    await page.getByTestId("knowledge-collections").getByText(name, { exact: true }).first().click();   // 置き場所の一覧から開く（同じ名前は「入れる」の口の置き場所の選択にも出る）
     const sheet = page.getByRole("dialog");
     await sheet.getByRole("button", { name: "取り込み", exact: true }).click();
     await expect(sheet.getByTestId("quality-tier-picker")).toHaveCount(0);       // テキストでは出さない

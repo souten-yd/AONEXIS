@@ -10,7 +10,7 @@ import asyncio
 import logging
 from dataclasses import dataclass, field
 
-from app.knowledge import access_gate, documents, protection
+from app.knowledge import access_gate, documents, protection, textproc
 
 logger = logging.getLogger("control_deck.knowledge.context")
 
@@ -182,17 +182,43 @@ async def search_and_build(question: str, *, consumer: str, budget_chars: int, b
     from app.knowledge import unified_search
 
     with access_gate.locked_scope(locked):
-        built, ranked = await _search_and_build(question, consumer=consumer, budget_chars=budget_chars, bound=bound, names=names,
-                                                max_docs=max_docs, exclude_protected=exclude_protected,
-                                                lexical_only=lexical_only, first_label=first_label)
-        if noesis:
-            extra = await unified_search.noesis_section(question, consumer=consumer, locked=locked, bound=bound,
-                                                        first_label=first_label + len(built.sources), budget=min(2500, max(0, budget_chars // 4)))
+        extra_budget = min(2500, max(0, budget_chars // 4)) if noesis else 0
+        rows = asyncio.ensure_future(unified_search.noesis_rows(question, consumer=consumer, locked=locked, bound=bound)) if extra_budget >= 200 else None
+        try:
+            built, ranked = await _search_and_build(question, consumer=consumer, budget_chars=budget_chars, bound=bound, names=names,
+                                                    max_docs=max_docs, exclude_protected=exclude_protected,
+                                                    lexical_only=lexical_only, first_label=first_label)
+        except BaseException:
+            if rows is not None:
+                rows.cancel()
+            raise
+        if rows is not None:
+            extra = unified_search.noesis_section(await rows, first_label=first_label + len(built.sources), budget=extra_budget)
             if extra is not None:
                 text, sources, excerpts = extra
                 built = Built((built.text + "\n\n" if built.text else _preamble("full")) + text, built.mode if built.mode != "empty" else "full",
                               [*built.sources, *sources], built.hidden_protected, {**built.reply_excerpts, **excerpts})
         return built, ranked
+
+
+async def _order(question: str, ranked: list[dict], vector, model: str) -> list[dict]:
+    """関所と版の確認を済ませた行を、串刺し検索と同じ式（unified_search.score_pool）で並べ直す。行の中身は変えない・足さない。
+    題名で名指しした本と、番号が一致した文書は前のまま先頭に置く。"""
+    from app.knowledge import unified_search
+
+    fixed = [d for d in ranked if d.get("relation") in ("title", "exact")]
+    rest = [d for d in ranked if d.get("relation") not in ("title", "exact")]
+    if len(rest) < 2:
+        return ranked
+    rows = await asyncio.to_thread(unified_search.rows_by_ref)
+    pool = []
+    for i, d in enumerate(rest, 1):
+        row = rows.get(d["ref"]) or {"title": d["title"], "collection": d["collection"]}
+        pool.append(unified_search.Cand(ref=d["ref"], type=unified_search._type_of(d["ref"], rows), row=row,
+                                        hit_text=d["hits"][0]["text"] if d.get("hits") else "", rrf=1.0 / (unified_search.RRF_K + i)))
+    await unified_search.score_pool(question, pool, vector=vector, model=model, intent=True)
+    at = {c.ref: c.final for c in pool}
+    return fixed + sorted(rest, key=lambda d: -at[d["ref"]])
 
 
 async def _search_and_build(question: str, *, consumer: str, budget_chars: int, bound=(), names=None,
@@ -214,11 +240,19 @@ async def _search_and_build(question: str, *, consumer: str, budget_chars: int, 
     if not lexical_only and consumer == "local" and not await embedding_is_local():
         logger.info("埋め込みの宛先がローカルでないため、ローカルの呼び手の検索は全文検索だけにします")
         lexical_only = True
-    vector, model = (None, "") if lexical_only else await query_vector(question)
+    from app.knowledge import unified_search
+
+    vector, model = (None, "") if lexical_only else await unified_search.question_vector(question)
+    limit = max_docs * 2 if exclude_protected else max_docs
     ranked = await asyncio.to_thread(documents.search_documents, question, names=names, consumer=consumer,
                                      bound=list(bound), query_vector=vector, model=model,
                                      mode="hybrid" if vector is not None else "fulltext",
-                                     limit=max_docs * 2 if exclude_protected else max_docs, evidence_snapshot=True)
+                                     limit=limit if lexical_only else max(limit, unified_search.RERANK_POOL),
+                                     expand=lexical_only, evidence_snapshot=True)
+    if not lexical_only:
+        ranked = (await _order(question, ranked, vector, model))[:limit]
+        if not textproc.has_explicit_syntax(question):
+            ranked += await asyncio.to_thread(documents.related_rows, ranked, names=names, consumer=consumer, bound=bound, evidence_snapshot=True)
     hidden = 0
     if exclude_protected:
         kept = [d for d in ranked if access_gate.classify(d) == "public"]

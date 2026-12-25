@@ -183,7 +183,7 @@ def get_document(ref: str, text_limit: int = Query(PREVIEW_CHARS, ge=0, le=MAX_V
     doc["related"] = _wrap(documents.related_documents, ref, 12)
     from app.knowledge import analysis
 
-    doc["annotations"] = _wrap(analysis.annotations_with_state, ref)
+    doc["annotations"] = _wrap(analysis.annotations_with_state, ref, doc)
     doc["analysis_kinds"] = {k: v["label"] for k, v in analysis.KINDS.items()}
     # 図 1 枚ごとの資産（layout_figure）は何千件にもなる（1,400 ページの本で 2,700 件）。図は GET /documents/{ref}/figures（ページ送り）で取る
     doc["figure_assets"] = sum(1 for a in doc["assets"] if a["role"] == "layout_figure")
@@ -1146,7 +1146,7 @@ def _block(fn, *a, **k):
 def list_graphs(ref: str, offset: int = Query(0, ge=0), limit: int | None = Query(None, ge=1, le=500),
                 page_from: int | None = Query(None, ge=1), page_to: int | None = Query(None, ge=1), user: User = VIEW):
     """グラフの一覧（ページ送り・ページの範囲は表と同じ）。"""
-    items, total = docview.window(_wrap(docview.graphs, ref), offset=offset, limit=limit, page_from=page_from, page_to=page_to)
+    items, total = _wrap(docview.graphs_window, ref, offset=offset, limit=limit, page_from=page_from, page_to=page_to)
     return {"graphs": items, "total": total, "offset": offset}
 
 

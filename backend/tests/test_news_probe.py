@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 
 from tests.conftest import CSRF_HEADERS
 
 from app.news import presets, probe, sources
+from app.web_collector import egress, robots
 
 RSS = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 <item><title>First article</title><link>https://site.test/a/1</link><pubDate>Mon, 23 Nov 2026 10:00:00 GMT</pubDate></item>
@@ -26,6 +28,8 @@ HTML_LINKED = b"""<html><head><title>Site A</title><link rel="alternate" type="a
 
 def serve(monkeypatch, pages: dict, calls: list | None = None):
     """pages: url -> (status, headers, body) か probe.ProbeError。無い URL は 404。"""
+    robots.forget()             # 覚えている robots.txt を捨てる（同じ名前のサイトの中身を試験ごとに変えるため）
+
     async def fake(url, *, timeout=15):
         if calls is not None:
             calls.append(url)
@@ -34,6 +38,11 @@ def serve(monkeypatch, pages: dict, calls: list | None = None):
             raise got
         return got
     monkeypatch.setattr(probe, "http_fetch", fake)
+
+    def robots_txt(request: httpx.Request) -> httpx.Response:       # robots.txt は Web 収集と同じ判定（web_collector/robots）が取りに行く
+        status, headers, body = pages.get(str(request.url), (404, {}, b""))
+        return httpx.Response(status, headers=headers, content=body)
+    monkeypatch.setattr(egress, "guarded_client", lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(robots_txt)))
 
 
 def ok(body: bytes, ctype: str = "text/html; charset=utf-8", url_headers: dict | None = None):

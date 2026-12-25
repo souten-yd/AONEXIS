@@ -44,6 +44,7 @@ _LINK_MARKS = re.compile("[\x01\x02]")
 _LINKED = re.compile("\x01([^\x02]*)\x02?")
 _PRE = re.compile(r"(<pre\b[^>]*>)(.*?)(</pre\s*>)", re.I | re.S)
 _BEFORE = (
+    (re.compile(r"<a\b[^>]*>\s*(?:¶|&para;|&#182;|#|§|🔗)\s*</a\s*>", re.I), ""),                # 見出しへのリンクの目印（文書サイトに多い）。題の一部ではない
     (re.compile(r"<(/?)time\b", re.I), r"<\1span"),                                             # resiliparse が必ず捨てる
     (re.compile(r"""\sitemprop\s*=\s*["']?(?:datePublished|author|url)\b["']?""", re.I), " "),   # 同上
     (re.compile(r"(<a\b[^>]*>)", re.I), "\\1" + _LINK_ON),

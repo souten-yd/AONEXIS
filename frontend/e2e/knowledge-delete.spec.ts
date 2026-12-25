@@ -29,6 +29,7 @@ const initial = (): Item[] => [
 /** 一般だけにする（最初は全部の種類。チップで一般を選ぶ）。 */
 async function onlyGeneral(library: import("@playwright/test").Locator) {
   await library.getByRole("button", { name: /^一般 3$/ }).click();
+  await expect(library.getByTestId("library-list").getByRole("listitem")).toHaveCount(3);   // 絞り込みが届いてから（前の一覧の位置を測って、隣の行を押すことがあった）
 }
 
 async function stub(page: Page) {
@@ -108,7 +109,7 @@ for (const width of [1280, 390, 320]) {
     await photo(page, `${width}-3-確かめ`);
     await dialog.getByRole("button", { name: "消す（2 件）" }).click();
     await expect(list.getByRole("button")).toHaveCount(1);
-    expect(sent.delete).toEqual([["general:1", "general:2"]]);
+    await expect.poll(() => sent.delete).toEqual([["general:1", "general:2"]]);
     await expect(library.getByRole("button", { name: /^一般 1$/ })).toBeVisible();
 
     // ごみ箱（エキスパート）から 1 件戻す
@@ -119,7 +120,7 @@ for (const width of [1280, 390, 320]) {
     await noHorizontalOverflow(page);
     await photo(page, `${width}-4-ごみ箱`);
     await sheet.getByRole("listitem").filter({ hasText: "放熱の設計メモ" }).getByRole("button", { name: "戻す" }).click();
-    expect(sent.restore).toEqual([["general:1"]]);
+    await expect.poll(() => sent.restore).toEqual([["general:1"]]);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("trash-sheet")).toHaveCount(0);
     await expect(list.getByText("放熱の設計メモ")).toBeVisible();
@@ -146,7 +147,7 @@ test("同じ公報のまとめの行は、消す写しを選べる・この分�
   await dialog.getByRole("checkbox", { name: /守る資料/ }).uncheck();
   await photo(page, "390-5-写しを選ぶ");
   await dialog.getByRole("button", { name: "消す（1 件）" }).click();
-  expect(sent.delete).toEqual([["patents:1"]]);
+  await expect.poll(() => sent.delete).toEqual([["patents:1"]]);
   // 一般: この分類を全部選ぶ（確かめまで。ここでは消さない）
   await onlyGeneral(library);
   await library.getByRole("button", { name: "選ぶ", exact: true }).click();
@@ -160,7 +161,7 @@ test("同じ公報のまとめの行は、消す写しを選べる・この分�
   await photo(page, "390-7-詳細のメニュー");
   await page.getByRole("menuitem", { name: "この資料を消す" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "消す（1 件）" }).click();
-  expect(sent.delete.at(-1)).toEqual(["general:3"]);
+  await expect.poll(() => sent.delete.at(-1)).toEqual(["general:3"]);
   await expect(page.getByTestId("library")).toBeVisible();   // 消したあとは一覧へ戻る
 });
 

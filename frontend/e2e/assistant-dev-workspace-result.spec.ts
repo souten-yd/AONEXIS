@@ -101,7 +101,7 @@ for (const width of [320, 1280]) {
 
     // 確認してから取り込む: 確認を流す（進み具合 → 合格）
     await checkAndAdopt.click();
-    expect(state.checks).toBe(1);
+    await expect.poll(() => state.checks).toBe(1);          // 押した直後は、要求がまだ届いていない
     await expect(card.getByTestId("workspace-check-and-adopt")).toHaveText("確認中…");   // 4 つの状態の札: 確認中…
     await expect(card.getByTestId("workspace-check-note")).toContainText("テストを流しています");
     await expect(card.getByTestId("workspace-check-label")).toHaveText("合格", { timeout: 15_000 });

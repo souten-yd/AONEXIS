@@ -1,5 +1,6 @@
 /** Web ページの読み取り: サイトが機械での読み取りを断っているページも読むか（既定は切）。
  *  利用者 2026-12-26「禁止されているところでは規定OFFとして設定を変えられるようにして」。見るのは誰でも、変えられるのは settings.manage だけ。 */
+import { Link } from "react-router-dom";
 import { ApiError } from "../../api/client";
 import { useWebReading } from "../../api/webCollector";
 import { useAuth, useToasts } from "../../stores";
@@ -20,6 +21,11 @@ export function WebReadingSettings() {
         onChange={(on) => save.mutate(on, { onError: (error) => show(error instanceof Error ? error.message : "保存できませんでした", "error") })} />
       <p className={`mt-2 ${settingsHintClass}`}>
         入にしても、ログインが要るページ・403 などで断られたページ・ロボット確認の画面は読みません。サイトの利用規約を守るのは、使う人の責任です。
+      </p>
+      <p className={`mt-2 ${settingsHintClass}`}>
+        サイトの巡回は、この設定では変わりません。サイトごとの設定（こちらが優先）は{" "}
+        <Link className="font-medium text-accent-700 underline underline-offset-2 dark:text-accent-300" to="/knowledge?tab=add">Knowledge の「Web から集める」</Link>
+        {" "}で変えられます。
       </p>
       {!canChange && <p className={`mt-2 ${settingsHintClass}`}>変えられるのは、管理者（設定を管理できる人）だけです。{hidden && "いまの入・切は、この権限では見られません。"}</p>}
       {settings.isError && !hidden && <p role="alert" className="mt-2 text-xs text-red-600 dark:text-red-400">いまの設定を読めませんでした。</p>}

@@ -37,6 +37,8 @@ for (const width of [320, 1280]) {
     await expect(card).toContainText("robots.txt");
     await expect(card).toContainText("ログインが要るページ・403 などで断られたページ・ロボット確認の画面は読みません");
     await expect(card).toContainText("利用規約を守るのは、使う人の責任");
+    await expect(card).toContainText("サイトの巡回は、この設定では変わりません");         // 巡回とサイトごとの設定は別の場所（2 つの設定の関係）
+    await expect(card.getByRole("link", { name: /Web から集める/ })).toHaveAttribute("href", "/knowledge?tab=add");
     await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `test-results/web-reading-${width}.png` });
     expect(await overflow(page)).toBeLessThanOrEqual(0);

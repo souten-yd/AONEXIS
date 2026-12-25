@@ -246,12 +246,14 @@ async def add_document(
     collection: str, text: str, source: str, api_key: str = "",
     config_override: dict | None = None, reset: bool = False, basis: str = "source_fact",
     strategy: str | None = None, kind: str = "document", public: bool = False, patent_idea: bool = False,
+    title: str = "", url: str = "", ext_id: str | None = None,
 ) -> dict:
     """文書を取り込む。コレクション設定のチャンク戦略で分割し、埋め込み+全文索引に登録する。
 
     basis: 原文の事実（source_fact）か、AI の回答（model_inference）か。AI の回答を根拠として扱わないため（計画 §10.2）。
     kind: 入口の種類（intake.KIND_RULES。会話の資料は conversation・ノードは workflow・特許文献は patent_literature）。
     public: 公開済みの資料として登録する（区分は入口が決める。機密の資料集へは public を明示したときだけ入る）。
+    title・url: 題と取ってきた所（無ければ source を題にする）。ext_id: 同じ名前の文書があれば置き換える（Web は web:<URL>）。
     patent_idea: 自分の特許の案件・アイデアの資料の印（入口が meta.policy に付ける。鍵のある会話のローカルだけが検索できる）。"""
     ref = await asyncio.to_thread(_ensure, collection)
     cfg = _merged(ref.config if ref else {})
@@ -285,7 +287,7 @@ async def add_document(
     chunks = [store.NewChunk(text=c.text, parent=c.parent, vector=e) for c, e in zip(chunk_objs, embeddings)]
     try:
         result = await asyncio.to_thread(
-            intake.write, admission, chunks, source=source or "document", title=source or "",
+            intake.write, admission, chunks, source=source or "document", title=title or source or "", url=url, ext_id=ext_id,
             meta={"strategy": cfg["strategy"]}, model=cfg["embed_model"], replace_collection=reset, body=text,
             basis=basis, stages=stages.describe(
                 "text", used_strategy, size=cfg.get("size"), overlap=cfg.get("overlap")))

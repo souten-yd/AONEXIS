@@ -3,6 +3,24 @@
 別の AI がここから続けられるように書く。進み具合が動いたら、必ずこの文書の「状態」「作業記録」を更新する（AGENTS.md「引き継ぎ資料の決まり」）。
 計画は `PLAN-web-collector.md`、調査と採否の理由は `research-web-collector.md`。関連: ナレッジと Patent は `HANDOFF-knowledge-platform.md`。
 
+## 0. いまの形: Web から集める（2026-12-26。ここが最新。下の W3 の節は経緯）
+
+利用者「Web からのデータ取得機能の強化（bot 禁止されているページは既定設定が巡回 OFF とし、設定を変更できるようにして）」（2026-12-26）。計画と画面との約束は `PLAN-knowledge-patent-refresh.md`。
+
+- **断りの判定は `robots.py` の 1 か所**。規則の読み方（RFC 9309。同じ名前の組の合算・最長一致・5 段までのリダイレクト・500KB まで）・取得・覚え方は共通で、入口が 2 つ:
+  - `check`＝1 ページの読み取り・保存・ブラウザ・URL を 1 つ入れる口・Google Patents・公開の規格。429/5xx は「確かめられない」＝取らない。
+  - `verdict`＝巡回（`crawl_http.py`・`news/probe.py`）。こちらは厳しく、robots.txt そのものの 401/403、`Content-Signal` の `ai-input=no`、30 秒を超える `Crawl-delay` も断りとして扱う。ページの `noindex`・`nofollow`（`page_marks`）も見る。
+  - **Protego と `crawl_robots_worker.py` は撤去**（本番で一度も導入されず、解析が 2 つあった。同じ判定になることは 2 万通りで確かめてある）。
+- **設定は 2 つ。サイトごとの設定が先**（どちらも `settings.manage`・監査。AI の道具からは変えられない）:
+  - サイトごと（`site_policy.py`・`PUT /web-collector/sites/{host}`・Knowledge ›「Web から集める」）: `default`（断っていれば取らない）・`allow`（断りの印があっても取る。巡回の間隔は 10 秒以上）・`deny`（いつも取らない。robots.txt も見に行かない）。読み取り・保存・巡回の全部に効く。
+  - 全体（`read_disallowed`・設定 › AI › 機能ごとの AI › 調査・既定 切）: 1 ページずつの読み取りと保存だけ。**巡回はこの設定では変わらない**（たくさんのページを続けて取るので、サイトを名指しして決めてもらう）。
+- **設定にかかわらず回避しない**: ログイン・ロボット確認・401/403・429。User-Agent は詐称しない。
+- **巡回**（`crawl.py`＝待ち行列と記録、`crawl_http.py`＝通信、`crawl_run.py`＝Job）: 場所の下だけ（`scope=path`・既定）かサイト全体、同じ本文は 1 度だけ、PDF もファイルで持つ、くり返し（毎日・毎週・毎月。保守の周期が `crawl_run.tick` で起こす）、2 回目からは変わった物だけ（ETag・Last-Modified）。上限いっぱいのサイトは、枠の 1/5 を新しいページに空ける。
+- **Knowledge へ入れる**（`POST /crawls/{id}/import`、または入れ先を決めておく）: いつもの入口（`rag.add_document`・`reader/register.ingest_file` → intake）で、同じ URL は置き換える。まとめて入れる PDF の図の説明（手元の画像モデル）は後回し（「作り直し」の計画が拾う）。
+- 診断「Web から集める」: 時刻を過ぎても始まらないくり返し・止められたままのくり返しを警告にする。
+- 試験: `test_web_robots.py`（判定と 2 つの設定の順）・`test_web_robots_setting.py`（全部の道が関所を通る）・`test_web_crawl_collect.py`・`test_web_crawl.py`。
+- 未了: 巡回の中でのドメインをまたぐ同時の取得（サイトごとに 1 件ずつの決まりのまま）。
+
 ## 1. 状態（2026-11-21）
 
 | 段階 | 状態 | PR |
@@ -20,7 +38,7 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
 ## W3 の仕上げ（2026-12-02）
 
 - 下書き（W3a=`crawl.py`、W3b=`crawl_http.py`・`crawl_robots_worker.py`）を今の main に合わせて取り込み直した。ポート許可を Policy.ports に連動（試験の模擬サーバー用）、job ごとの上限・使用量・状態を DB に持たせ、sitemap の子は同じ深さ、Sitemap 行・RSS 自動発見・Atom を足した。
-- `crawl_http.py`: robots の解析は専用 venv の Protego、未導入なら既存の `robots.allowed`＋Crawl-delay の読み取り（下書きは全拒否だった）。429/503/Retry-After/CAPTCHA は crawl 全体を止めて再開してよい時刻を保存、401/403 は 3 回続けたら止める。間隔は interval（既定 2 秒以上・Crawl-delay が長ければそれ・30 秒超は巡回しない）。要求数・容量・経過時間は再開をまたいで累計。
+- `crawl_http.py`: robots の解析は当時 Protego と簡易な解析の 2 つ（2026-12-26 に `robots.py` の 1 つにした）。429/503/Retry-After/CAPTCHA は crawl 全体を止めて再開してよい時刻を保存、401/403 は 3 回続けたら止める。間隔は interval（既定 2 秒以上・Crawl-delay が長ければそれ・30 秒超は巡回しない）。要求数・容量・経過時間は再開をまたいで累計。
 - `crawl_run.py`: Job 基盤（kind `web.crawl`、再起動後の自動再開に対応）。再開の記録は crawl_id だけで、状態は SQLite（`data/web_collector/crawl.sqlite3`）。停止は途中のまま残し、再開で走っていた行を待ちへ戻す。取り消しはキューを終える。
 - API `/api/v1/web-collector/crawls`（始める・一覧・詳細・pages・stop・resume・cancel。始める/止めるは workflows.edit・監査）。画面は Knowledge › 資料の管理の「サイトを巡回して集める」（既定は閉じる・上限と使用量はエキスパート）。
 - 未了: 取れた本文のナレッジへの明示の登録、ブラウザ（W2）への切り替え、ドメインをまたぐ同時数。
@@ -32,7 +50,7 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
 - `extract.py` と `worker.py`: 機能「Web 本文抽出（resiliparse）」の専用 venv（`data/features/web-extract/venv`）の Python で worker を使い回す（`-I`、RLIMIT_AS 1.5 GiB、1 件 30 秒）。無ければ本体の Python の worker で BeautifulSoup。PDF は別の worker。
   2026-12-25 に Trafilatura から替えた。数字と理由は `PLAN-web-collector.md` §8。
 - 共通化: Deep Research `_page_text`、Workflow `web.scrape`（`text` は従来どおり全文、`markdown`・`title` を追加）、`knowledge/sources.py::http_get`（urllib → egress）。
-- 機能と拡張（検索と収集）: SearXNG・Web 本文抽出・robots.txt 解析・Web 収集用ブラウザ。チェックを付けて「選んだものを導入」。種類 `python-lib`（`packages` 固定・`latest_packages` で更新・import できるかで導入済み判定）、分類 `search`「検索と収集」、
+- 機能と拡張（検索と収集）: SearXNG・Web 本文抽出・Web 収集用ブラウザ（robots.txt 解析は 2026-12-26 に撤去）。チェックを付けて「選んだものを導入」。種類 `python-lib`（`packages` 固定・`latest_packages` で更新・import できるかで導入済み判定）、分類 `search`「検索と収集」、
   `features/package_updates.py`（PyPI / npm の最新版と比べて「更新あり」、30 分覚える）、`POST /features/install-all-jobs {category}`（まとめて導入）、
   検索と収集の中に「公開データの取得先」の入口（`SourceKeysSheet`）。
 - JPO: `sources.py::jpo`（トークン取得の URL は `https://ip-data.jpo.go.jp/` に限る、password → refresh_token、`app_progress/{10桁}`）。**応答の JSON の形は未確認**（題名・出願人は `_first_key` で名前を探して拾う）。登録後に実際の応答で確かめて直す。
@@ -43,7 +61,7 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
   `session()`（この PC の Chrome を Playwright の `launch_persistent_context` で。使い捨てのプロファイル、`--proxy-server`＋`--proxy-bypass-list=<-loopback>`＋`--host-resolver-rules=MAP * ~NOTFOUND`、WebRTC 無効・QUIC 無効・Service Worker block、
   画像・動画・フォント遮断、時間・RSS・転送量の上限と監視、終了時に Chrome を必ず kill して一時プロファイルを消す、同時 1）。`render(url)` は status（success / blocked / captcha / login_required / security_rejected / timeout …）・html・stats を返す。
 - `js_detect.py`: JS が要るかの判定（本文の短さ・noscript・SPA の空の根・script の大きさ・初期 JSON）。初期 JSON に本文があれば `fetch_method="data_api"` でブラウザなしに取る。見本 15 件（`tests/fixtures/js_pages`）で評価。
-- `robots.py`: ブラウザへ進む前の robots.txt 確認（最長一致・`*`/`$`・4xx は可・5xx/失敗は拒否）。巡回（W3）で Protego に替えてよい。
+- `robots.py`: ブラウザへ進む前の robots.txt 確認（最長一致・`*`/`$`・4xx は可・5xx/失敗は拒否）。（2026-12-26 に §0 の形へ作り直した。）
 - `fetch.collect(render="auto")`: 静的 → 初期 JSON → ブラウザ。呼び出し元は `read_page`・`_page_text`・`web.scrape`（既定の "never" の他の呼び出しは不変）。機能「Web 収集のブラウザ」が無効なら警告つきの静的の結果。`web.browser` ノードも同じ `session()`（以前は接続先の制限なし）。
 - 止める条件: 静的の 401/403/429・ブラウザの 403/429・CAPTCHA・ログイン（password 入力）・robots 拒否は、その status と理由を返して止まる。別経路で取り直さない。UA は詐称しない。
 - 試験: `test_web_browser.py`（実 Chrome。127.0.0.2 の「内部」サーバーへ iframe・Worker・fetch・WebSocket・IPv6・rebinding・リダイレクトが 1 件も届かない／中継が内部を 403／認証／上限）、`test_js_detect.py`、`test_js_render.py`。conftest の autouse で試験は自動のブラウザを起こさない。

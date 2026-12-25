@@ -780,5 +780,6 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
     Files.hits.clear()
     assert ingest("/page").status == "succeeded" and "本文です" in texts[0][0] and len(pdfs) == 1
     assert Files.hits == ["/page"]            # 普通のページは 1 回だけ取る（PDF かどうかを見るために、2 回取りに行かない）
-    assert robots.HOW_TO_ALLOW in ingest("/no/a.pdf").error
+    refused = admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + "/no/a.pdf", "source": ""}, headers=CSRF_HEADERS)
+    assert refused.status_code == 409 and refused.json()["detail"]["code"] == "robots_denied"       # 断られたサイトは、始める前に（画面が設定を変える道を出せる形で）返す
     assert not upload.root().exists() or left(upload.root()) == []

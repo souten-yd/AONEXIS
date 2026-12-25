@@ -187,3 +187,23 @@ def test_news_translate_order_cache_noesis_then_llm(client, monkeypatch):
     assert got[1]["ja"].startswith("訳:") and got[1]["origin"] == "cpu-model" and got[2]["ja"] == "" and calls == [["Plain English headline here"]]
     again = asyncio.run(translate.translate(rows))
     assert again[1]["ja"] == got[1]["ja"] and len(calls) == 1
+
+
+def test_is_english_counts_the_same_as_one_char_at_a_time():
+    """目的: 英語かの判定を速い数え方にしても、1 字ずつ数えた結果と同じ。根拠: 2026-12-26 の計測で translate-info の大半がこの判定だった。
+    対象: file:backend/app/knowledge/doc_translate.py"""
+    import random
+    import re
+
+    from app.knowledge import doc_translate
+
+    def slow(t: str) -> bool:
+        letters, ja = len(re.findall(r"[A-Za-z]", t)), len(re.findall(r"[぀-ヿ一-鿿]", t))
+        return letters >= 20 and letters > ja * 2
+
+    rnd = random.Random(0)
+    alphabet = "aZ9 .,\n-éあア漢。Ａ"
+    for _ in range(3000):
+        weights = [rnd.random() ** 3 for _ in alphabet]
+        t = "".join(rnd.choices(alphabet, weights, k=rnd.randrange(0, 90)))
+        assert doc_translate.is_english(t) == slow(t), t
