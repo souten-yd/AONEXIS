@@ -43,6 +43,7 @@ def normal(text: str) -> str:
     text = unicodedata.normalize("NFKC", text).casefold()
     text = re.sub(r"\*\*|[「」『』【】《》\"“”]", "", text)
     text = re.sub(r"(?<=\d),(?=\d{3})", "", text)
+    text = re.sub(r"(?<=[ぁ-鿿\d])\s+(?=[ぁ-鿿])|(?<=[ぁ-鿿])\s+(?=\d)", "", text)      # PDF の「1 万 円」
     return re.sub(r"\s+", " ", text.replace("〜", "~").replace("～", "~"))
 
 

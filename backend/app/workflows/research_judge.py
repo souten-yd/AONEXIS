@@ -95,6 +95,8 @@ async def ask(shelf: Shelf, batch: list[Question], complete: Complete, *, wide: 
 # ---- 後の検査（決まり）-----------------------------------------------------------------------------------
 _WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten".split())}
 _WORDS.update(half="0.5", twice="2", double="2", doubled="2", triple="3", 半分="0.5", 倍増="2")
+_MONTHS = {m: i for i, m in enumerate("january february march april may june july august september october november december".split(), 1)}
+_EACH = re.compile(r"1[一-鿿]{0,2}(?:あたり|当たり|につき|ごと|毎)")      # 「1 件あたり」の 1 は、each・per でもよい
 _BIG = re.compile(r"(\d+(?:\.\d+)?)\s*(thousand|million|billion|trillion|k|m|b|bn)\b")
 _BIG_OF = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, "b": 1e9, "bn": 1e9, "trillion": 1e12}
 
@@ -110,10 +112,13 @@ def _values(text: str) -> set[float]:
 def unseen_figures(claim: str, evidence: str) -> list[str]:
     """主張の数値のうち、根拠の文のどこにも無い値。「約」「程度」の付いた主張だけ、3% までの丸めを許す（年月日は許さない）。"""
     have = _values(evidence)
-    c = rm.normal(claim)
+    c, e = rm.normal(claim), rm.normal(evidence)
+    months = {float(i) for name, i in _MONTHS.items() if re.search(rf"\b{name[:3]}(?:{name[3:]})?\b", e)}
     loose = "およそ" in rm.tones(c)
     out = []
-    for value, unit, _ in rm.figures(c):
+    for value, unit, at in rm.figures(c):
+        if (unit == "月" and value in months) or _EACH.match(c, at):
+            continue
         near = loose and unit not in ("年", "月", "日") and any(abs(value - h) <= 0.03 * abs(value) for h in have)
         if value not in have and not near:
             out.append(rm.shown(value, unit))
@@ -135,6 +140,19 @@ def dropped_limits(claim: str, evidence: str) -> list[str]:
     return [rm.shown(v, u) for v, u, _ in rm.figures(c) if all(ahead.get((v, u), [False]))]
 
 
+_ONLY = re.compile(r"に限[りるっ]|限定|のみ")
+_ONLY_KEPT = re.compile(r"限|のみ|だけ|場合|とき")
+_MEAN = re.compile(r"平均|\baverage\b|\bmean\b")
+
+
+def dropped_conditions(claim: str, evidence: str) -> list[str]:
+    """根拠の文にある「〜に限り」と、数値の「平均」を落とした物（英語の only は、ほかの意味が多いので見ない）。"""
+    c, e = rm.normal(claim), rm.normal(evidence)
+    same = {(v, u) for v, u, _ in rm.figures(c)}
+    mean = not _MEAN.search(c) and any((v, u) in same and _MEAN.search(e[max(0, at - 6):at + 18]) for v, u, at in rm.figures(e))
+    return ["「限り・のみ」"] * bool(_ONLY.search(e) and not _ONLY_KEPT.search(c)) + ["「平均」"] * mean
+
+
 def unknown_names(claim: str, sources: str) -> list[str]:
     """資料の本文と題名のどこにも無い、英字の名前。"""
     have = re.sub(r"[\s\-]", "", unicodedata.normalize("NFKC", sources)).casefold()
@@ -152,6 +170,9 @@ def after(claim: str, verdict: str, points: list[Point], shelf: Shelf) -> tuple[
         return "partially_supported", f"主張の数値 {'、'.join(gone[:3])} が根拠の文に無いため格下げ"
     if names := unknown_names(claim, " ".join(f"{shelf.title(n)} {shelf.sources[n - 1].get('snippet') or ''}" for n in {n for n, _ in points})):
         return "partially_supported", f"名前 {'、'.join(names[:3])} が資料に無いため格下げ"
-    if limits := dropped_limits(claim, " ".join(shelf.text(n, s) for n, s in points)):
+    pointed = " ".join(shelf.text(n, s) for n, s in points)
+    if limits := dropped_limits(claim, pointed):
         return "partially_supported", f"{'、'.join(limits[:3])} に付いている上限・下限の言い方を落としているため格下げ"
+    if conditions := dropped_conditions(claim, pointed):
+        return "partially_supported", f"根拠の文の{'・'.join(conditions)}を落としているため格下げ"
     return verdict, ""

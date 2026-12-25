@@ -201,9 +201,12 @@ def test_short_replies_are_read_and_unknown_sentences_are_ignored():
     ("DR補助金は、1申請60万円である。", "国のDR補助金は、1申請上限60万円である。", "上限"), ("SonicMoEは2.62倍速い。", "SonicMoEは最大2.62倍速い。", "上限"),
     ("DER補助金は、1申請上限60万円である。", "国のDR補助金は、1申請上限60万円である。", "DER"), ("H200で2倍速い。", "H100で2倍速い。", "200"),
     ("DR補助金は、1申請上限60万円である。", "国のDR補助金は、1申請上限60万円である。", ""), ("実績は3〜5年である。", "日本での実績長い（10年以上）短め（3〜5年の製品が多い）", ""),
-    ("価格は60万円である。", "価格は60万円で、最大60万円の補助がある。", "")])
+    ("都内の住宅に設置する蓄電池に10万円を助成する。", "都内の住宅に設置する場合に限り、10万円を助成します。", "限り"), ("遅延を30%減らす。", "It reduces latency by 30% on average.", "平均"),
+    ("都内の住宅に設置する場合は10万円を助成する。", "都内の住宅に設置する場合に限り、10万円を助成します。", ""), ("価格は60万円である。", "価格は60万円で、最大60万円の補助がある。", ""), ("コストの目標は1万円/kWhである。", "コストを 1 万 円 /kWh とする目標である。", ""),
+    ("2026年2月に障害が起きた。", "The outage happened in February 2026.", ""), ("2026年3月に障害が起きた。", "The outage happened in February 2026.", "3月"),
+    ("請求書は1件あたり2.78ドルで処理される。", "Invoices are processed at $2.78 each.", "")])
 def test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown(claim, evidence, why):
-    """LLM が見落とした 2 種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5 件を支持と誤った内の 2 件）を、決まりで拾う。正しい言い方は下げない。"""
+    """LLM が見落とした種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5〜6 件を支持と誤った。落とした限りと条件・資料に無い名前が 4 件）を、決まりで拾う。正しい言い方は下げない。"""
     shelf = Shelf([{"title": "資料", "source": "web", "snippet": evidence}])
     verdict, reason = rj.after(claim, "supported", [(1, 1)], shelf)
     assert (verdict, bool(why)) == (("partially_supported", True) if why else ("supported", False)) and why in reason
