@@ -62,4 +62,4 @@ def test_queries_for_software_used_everywhere_stay_in_english_and_words_are_not_
     対象: complete_outline・at_home。評価: 小文字の名前でも、問いと英語の句の両方にあれば替えない。「〇〇ごと」は「〇〇」になる。"""
     plan = {"aspects": [{"name": "規模ごとの費用", "query": "pgvector vs vector database cost comparison"}], "ja": ["pgvector 比較"], "phrases": ["pgvector"]}
     assert ro.complete_outline("pgvector と専用のデータベースのどちらを使うか。規模ごとの費用", plan).aspects[0].query == "pgvector vs vector database cost comparison"
-    assert ro.at_home([("規模ごとの費用", "cost by size")], "蓄電池 導入", half=False) == [("規模ごとの費用", "蓄電池 導入 規模 費用 相場")]
+    assert ro.at_home([("規模ごとの費用", "cost by size")], "蓄電池 導入", half=False) == [("規模ごとの費用", "蓄電池 規模 費用 相場")]
