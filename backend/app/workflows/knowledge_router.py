@@ -190,21 +190,15 @@ async def restore_collection(
     return out
 
 
-async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job) -> tuple[dict, str] | None:
-    """URL が PDF なら、文字だけでなく原本を取り、端末から送った PDF と同じ取り込み（pdf-jobs の runner）へ渡す。PDF でなければ None。
-    全部の入れ替え・外部の埋め込みのキー・分類の辞書は PDF の取り込みに無い形なので、今までの道のまま。"""
+async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job) -> tuple[dict, str]:
+    """PDF の URL を、文字だけでなく原本を取り、端末から送った PDF と同じ取り込み（pdf-jobs の runner）へ渡す。"""
     from app.knowledge import ingest_resume, store as kstore, upload
-    from app.web_collector import data_api, save
+    from app.web_collector import save
 
-    ref = await asyncio.to_thread(kstore.find_collection, name)
-    if body.reset or body.api_key or (ref is not None and ref.kind == "classification") or data_api.match(body.url) is not None:
-        return None
     try:
         got = await upload.save_url(body.url, user.id)
     except save.SaveError as exc:
         raise rag.RagError(str(exc)) from exc
-    if got is None:
-        return None
     params = ingest_resume.pdf_params(collection=name, path=Path(got["name"]), upload_id=got["upload_id"], user_id=user.id, title=body.source,
                                       describe_figures=True, quality=None, exclusive=False, url=body.url)      # 出典は利用者の渡した URL（移動先は期限つきの鍵を含むことがある）
     try:
@@ -221,12 +215,18 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
     text, source = body.text, body.source
     if body.url:
         progress("URLを取得中", 0)
-        if job is not None and (pdf := await _ingest_url_pdf(name, body, user, job)) is not None:     # 時間がかかるので、Job のときだけ
-            return pdf
+        from app.knowledge import store as kstore
         from app.workflows import scrape_tools as st
 
+        # PDF は原本ごと取り込む。時間がかかるので Job のときだけ。全部の入れ替え・外部の埋め込みのキー・分類の辞書は、
+        # PDF の取り込みに無い形なので、文字だけの道のまま
+        ref = await asyncio.to_thread(kstore.find_collection, name)
+        original = job is not None and not (body.reset or body.api_key or ref is not None and ref.kind == "classification")
         # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
-        text, _title, final = await st.fetch_document(body.url)
+        page = await st.fetch_document(body.url, stop_at_pdf=original)
+        if page is None:
+            return await _ingest_url_pdf(name, body, user, job)
+        text, _title, final = page
         source = source or final
     elif body.upload_id:
         progress("ファイルを読み込み中", 0)

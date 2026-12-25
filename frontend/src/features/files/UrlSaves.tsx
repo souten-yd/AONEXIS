@@ -8,7 +8,7 @@ import { formatBytes } from "../../lib/format";
 import { useToasts } from "../../stores";
 
 interface UrlSave {
-  id: string; source: string; status: "queued" | "running" | "succeeded" | "failed";
+  id: string; source: string; status: "queued" | "running" | "succeeded" | "failed" | "interrupted";
   completed: number; total: number; error: string; name: string; path: string;
 }
 
@@ -69,10 +69,12 @@ export function UrlSaveList({ onSaved }: { onSaved: () => void }) {
     onError: (error) => show(error instanceof Error ? error.message : "中止できませんでした", "error"),
     onSettled: () => qc.invalidateQueries({ queryKey: key }),
   });
-  const seen = useRef(new Set<string>());
+  // 保存できた物ごとに 1 回だけ一覧を読み直す（小さなファイルは、最初の問い合わせの時にはもう終わっている）
+  const told = useRef(new Set<string>());
   useEffect(() => {
-    if (data.some((item) => item.status === "succeeded" && seen.current.has(item.id))) onSaved();
-    seen.current = new Set(data.filter(running).map((item) => item.id));
+    const fresh = data.filter((item) => item.status === "succeeded" && !told.current.has(item.id));
+    fresh.forEach((item) => told.current.add(item.id));
+    if (fresh.length > 0) onSaved();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);
 
@@ -89,7 +91,7 @@ export function UrlSaveList({ onSaved }: { onSaved: () => void }) {
               <p className="truncate text-sm" title={item.source}>{title(item)}</p>
               {running(item) ? <>
                 <p className="num mt-0.5 text-zinc-500 dark:text-zinc-400">
-                  {item.completed ? `${formatBytes(item.completed)}${item.total ? ` / ${formatBytes(item.total)}（${percent}%）` : ""}` : "つないでいます"}
+                  {item.status === "queued" ? "順番を待っています（同時に 2 件まで）" : item.completed ? `${formatBytes(item.completed)}${item.total ? ` / ${formatBytes(item.total)}（${percent}%）` : ""}` : "つないでいます"}
                 </p>
                 {percent !== null && (
                   <div role="progressbar" aria-label="受け取った量" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
@@ -102,7 +104,7 @@ export function UrlSaveList({ onSaved }: { onSaved: () => void }) {
             </div>
             {running(item)
               ? <button type="button" onClick={() => cancel.mutate(item.id)} disabled={cancel.isPending} className="min-h-11 shrink-0 rounded-lg px-2 text-red-600 hover:bg-red-50 disabled:opacity-40 dark:text-red-400 dark:hover:bg-red-950/30">中止</button>
-              : <button type="button" onClick={() => { closed.add(item.id); redraw((n) => n + 1); }} className="min-h-11 shrink-0 rounded-lg px-2 text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800">閉じる</button>}
+              : <button type="button" onClick={() => { closed.add(item.id); redraw((n) => n + 1); if (item.status === "interrupted") cancel.mutate(item.id); }} className="min-h-11 shrink-0 rounded-lg px-2 text-zinc-500 hover:bg-zinc-100 dark:text-zinc-400 dark:hover:bg-zinc-800">閉じる</button>}
           </li>
         );
       })}

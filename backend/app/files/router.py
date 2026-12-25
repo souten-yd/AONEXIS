@@ -189,9 +189,10 @@ async def cancel_url_save(
     job_id: str, request: Request,
     user: User = Depends(require_permission("files.edit")), db: Session = Depends(get_db),
 ):
-    """自分の保存だけを取り消す。/jobs の取り消しは workflows.edit が要るので、ファイルだけを使う人のための入口（止め方は同じ関数）。"""
-    job = jobs.get(job_id)
-    if job is None or job.kind != url_save.KIND or job.owner_user_id != user.id:
+    """自分の保存だけを取り消す（再起動で途切れた物は、一覧から消す）。/jobs の取り消しは workflows.edit が要るので、
+    ファイルだけを使う人のための入口（止め方は同じ関数）。"""
+    job = await jobs.get_any(job_id)
+    if job is None or job["kind"] != url_save.KIND or job["owner_user_id"] != user.id:
         raise HTTPException(status_code=404, detail="保存が見つかりません")
     if not await jobs_router.cancel_visible_job(job_id, user.id):
         raise HTTPException(status_code=409, detail="もう終わっています")

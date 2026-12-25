@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import datetime as dt
 import hashlib
 import logging
@@ -155,21 +156,31 @@ def _page(url: str, status: str, **fields) -> dict:
 
 
 def _decode(content: bytes, content_type: str) -> str:
+    """本文を文字にする。文字コードは、先頭の印（BOM）→ 応答の申告 → HTML の申告 → 中身から推す順。"""
     charset = ""
-    match = re.search(r"charset=([\w\-]+)", content_type or "", re.I)
-    if match:
+    match = re.search(r"charset=[\"']?([\w\-]+)", content_type or "", re.I)
+    if content[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        charset = "utf-16"
+    elif match:
         charset = match.group(1)
     else:
         meta = _META_CHARSET.search(content[:4096])
         if meta:
             charset = meta.group(1).decode("ascii", "ignore")
+        elif b"\x1b$B" in content:
+            charset = "iso2022_jp"
     for candidate in (charset, "utf-8", "cp932", "euc-jp"):
         if not candidate:
             continue
         try:
-            return content.decode(candidate)
+            text = content.decode(candidate)
         except (LookupError, UnicodeDecodeError):
             continue
+        if candidate == "cp932" and candidate != charset and len(re.findall(r"[\uff61-\uff9f]", text)) > len(text) / 4:
+            with contextlib.suppress(UnicodeDecodeError):       # EUC-JP は、cp932 としても半角カナの並びとして読めてしまう
+                if re.search(r"[\u3041-\u3093]", other := content.decode("euc-jp")):
+                    return other
+        return text
     return content.decode("utf-8", errors="replace")
 
 
@@ -193,17 +204,19 @@ async def _pdf_text(content: bytes, limit_chars: int, layout: bool = False) -> t
 
 async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S, max_bytes: int = MAX_BYTES,
                   policy: egress.Policy | None = None, limit_chars: int = 2_000_000,
-                  keep_html: bool = False, render: str = "never", data_api: bool = True, pdf_layout: bool = False) -> dict:
+                  keep_html: bool = False, render: str = "never", data_api: bool = True, pdf_layout: bool = False,
+                  stop_at_pdf: bool = False) -> dict:
     """公開の URL を 1 つ取得して本文を取り出す。`timeout` 秒で必ず返る（1 ページ全体の締め切り）。
 
     render: "never"（静的な HTTP だけ）/ "auto"（静的で足りず、JavaScript が要ると判定したら、機能「Web 収集のブラウザ」が
     有効なときだけブラウザへ。初期 JSON に本文があればブラウザを使わずそこから取る）。
-    pdf_layout: PDF の表の桁をそろえて読む（知識への取り込み用。遅い）。"""
+    pdf_layout: PDF の表の桁をそろえて読む（知識への取り込み用。遅い）。
+    stop_at_pdf: 中身が PDF なら、先頭だけで止めて status "pdf" を返す（原本を save.save_url で取る呼び出し側が、ページの判定に使う）。"""
     seen: dict = {"url": url}            # 締め切りで止めたときに返す、そこまでの結果
     try:
         async with asyncio.timeout(timeout) as clock:
             page = await _collect(url, mode, timeout, max_bytes, policy or egress.DEFAULT_POLICY, limit_chars, render, data_api,
-                                  pdf_layout, seen, clock)
+                                  pdf_layout, seen, clock, stop_at_pdf)
     except TimeoutError:
         page = seen.get("page")
         if page is None:
@@ -217,9 +230,13 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
 
 
 async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: egress.Policy, limit_chars: int, render: str,
-                   data_api: bool, pdf_layout: bool, seen: dict, clock: asyncio.Timeout) -> dict:
-    parts = urlsplit(url)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+                   data_api: bool, pdf_layout: bool, seen: dict, clock: asyncio.Timeout, stop_at_pdf: bool = False) -> dict:
+    try:
+        parts = urlsplit(url)
+        good = parts.scheme in ("http", "https") and parts.hostname and parts.port != 0      # ポートが数でなければ ValueError
+    except ValueError:
+        good = False
+    if not good:
         return _page(url, "security_rejected", error="http(s) の公開 URL だけを取得します")
     pre_warnings: list[str] = []
     if data_api:
@@ -263,7 +280,7 @@ async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: 
                         continue
                     content_type = response.headers.get("content-type", "").casefold()
                     declared = int(response.headers.get("content-length") or 0)
-                    if declared > max_bytes:
+                    if declared > max_bytes and not stop_at_pdf:
                         return _page(url, "too_large", final_url=current, http_status=response.status_code,
                                      content_type=content_type, error=f"{declared} バイト")
                     chunks, size = [], 0
@@ -273,6 +290,9 @@ async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: 
                             return _page(url, "too_large", final_url=current, http_status=response.status_code,
                                          content_type=content_type, error=f"{max_bytes} バイトを超えました")
                         chunks.append(chunk)
+                        if stop_at_pdf and response.status_code < 400 and size - len(chunk) < 1024 and (
+                                b"%PDF-" in (head := b"".join(chunks)[:1024]) and head.lstrip()[:1] != b"<"):
+                            return _page(url, "pdf", final_url=current, http_status=response.status_code, content_type=content_type)
                     content = b"".join(chunks)
                     status_code = response.status_code
                     mitigated = response.headers.get("cf-mitigated", "") == "challenge"
@@ -285,6 +305,10 @@ async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: 
         return _page(url, "security_rejected", final_url=current, error=str(exc))
     except httpx.TimeoutException:
         return _page(url, "timeout", final_url=current, error=f"{timeout:g} 秒で応答がありません")
+    except httpx.ConnectError:      # robots.txt を見に行く所でも、ページを取る所でも同じ
+        return _page(url, "http_error", final_url=current, error=f"サイトにつながりません（{urlsplit(current).hostname}）")
+    except (httpx.InvalidURL, ValueError):      # 移動先の形がおかしい
+        return _page(url, "http_error", error="URL の形が正しくありません")
     except (httpx.HTTPError, OSError) as exc:
         return _page(url, "http_error", final_url=current, error=f"{type(exc).__name__}: {exc}"[:300])
 
@@ -357,29 +381,18 @@ async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy,
         return page
     if not await asyncio.to_thread(browser.is_enabled):
         return {**page, "warnings": [*page["warnings"], "JavaScript が要るページですが、機能「Web 収集のブラウザ」が使えません"]}
-    target = page["final_url"]
-    try:       # 静的な取得で通った後に、設定や robots.txt が変わっていることがある
-        allowed, reason = await robots.check(target, policy=policy)
-    except (egress.EgressRejected, ExternalResearchBlocked) as exc:
-        return {**page, "status": "security_rejected", "error": str(exc)}
-    if not allowed:
-        return {**page, "status": "robots_denied", "error": reason}
     left = (clock.when() or 0) - asyncio.get_running_loop().time()
     if left < RENDER_MIN_S:
         return {**page, "warnings": [*page["warnings"], "JavaScript が要るページですが、ブラウザで開く時間が残っていません"]}
     try:
-        out = await _render(target, policy, min(left, 30))
+        out = await _render(page["final_url"], policy, min(left, 30))
     except ExternalResearchBlocked as exc:
         return {**page, "status": "security_rejected", "error": str(exc)}
     except browser.BrowserError as exc:
         return {**page, "warnings": [*page["warnings"], f"ブラウザを使えませんでした: {exc}"]}
     stats = out.get("stats") or {}
-    if out["status"] in ("blocked", "captcha", "login_required", "security_rejected"):
+    if out["status"] in ("blocked", "captcha", "login_required", "robots_denied", "security_rejected"):
         return {**page, "status": out["status"], "error": out["error"], "browser": stats}
-    if out["status"] == "success" and out["final_url"] != target:      # ブラウザの中で別のページへ移った
-        allowed, reason = await robots.check(out["final_url"], policy=policy)
-        if not allowed:
-            return {**page, "status": "robots_denied", "error": reason, "browser": stats}
     if out["status"] != "success":
         return {**page, "warnings": [*page["warnings"], f"ブラウザでも取れませんでした（{out['status']}: {out['error']}）"], "browser": stats}
     result = await extract.extract(out["html"], out["final_url"], mode)

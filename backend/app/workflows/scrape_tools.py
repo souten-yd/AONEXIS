@@ -26,11 +26,14 @@ async def fetch(url: str, timeout: float = 20.0) -> tuple[str, int, str]:
     return page.get("html") or page["markdown"], page["http_status"], page["final_url"]
 
 
-async def fetch_document(url: str, timeout: float = 60.0) -> tuple[str, str, str]:
+async def fetch_document(url: str, timeout: float = 60.0, *, stop_at_pdf: bool = False) -> tuple[str, str, str] | None:
     """資料として取り込む本文（Markdown）・題名・最終 URL。ナレッジ・Patent の URL 取り込みが使う。
     timeout は 1 ページ全体の締め切り。大きな PDF を、表の桁をそろえて読む時間を見込む。
-    以前はページ全体の文字（メニュー・フッターを含む）を取り込んでいた。"""
-    page = await _collect(url, timeout)
+    以前はページ全体の文字（メニュー・フッターを含む）を取り込んでいた。
+    stop_at_pdf: URL が PDF なら読まずに None を返す（呼び出し側が原本を取る）。"""
+    page = await _collect(url, timeout, stop_at_pdf)
+    if page["status"] == "pdf":
+        return None
     if page["status"] != "success":
         raise ScrapeError(f"本文を取り出せませんでした（{page['status']}）")
     from app.web_collector import fetch as web_fetch
@@ -44,12 +47,12 @@ async def fetch_document(url: str, timeout: float = 60.0) -> tuple[str, str, str
     return text, page["title"], page["final_url"]
 
 
-async def _collect(url: str, timeout: float) -> dict:
+async def _collect(url: str, timeout: float, stop_at_pdf: bool = False) -> dict:
     from app.web_collector import fetch as web_fetch
 
     if not url.startswith(("http://", "https://")):
         raise ScrapeError("URL は http:// または https:// で始めてください")
-    page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True, pdf_layout=True)
+    page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True, pdf_layout=True, stop_at_pdf=stop_at_pdf)
     if page["status"] == "robots_denied":
         raise ScrapeError(page["error"])
     if page["status"] in ("security_rejected", "timeout", "too_large", "captcha") or (

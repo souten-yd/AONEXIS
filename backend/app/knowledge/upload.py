@@ -118,8 +118,8 @@ def _keep(folder: Path, user_id: int, name: str, kind: str) -> None:
     (folder / _META).write_text(json.dumps({"user_id": user_id, "name": name, "kind": kind}, ensure_ascii=False), encoding="utf-8")
 
 
-async def save_url(url: str, user_id: int) -> dict | None:
-    """公開の URL が PDF なら、原本を同じ置き場へ取る。戻り値は save と同じ形。PDF でなければ None。
+async def save_url(url: str, user_id: int) -> dict:
+    """公開の URL の PDF の原本を、同じ置き場へ取る。戻り値は save と同じ形。
     取得は Web 収集の共通の保存（robots.txt の関所・各段の検査・上限）。止まった理由は save.SaveError のまま上げる。"""
     import asyncio
 
@@ -131,10 +131,8 @@ async def save_url(url: str, user_id: int) -> dict | None:
     try:
         saved = await web_save.save_url(url, folder, max_bytes=max_bytes(), kinds={".pdf"})
         _keep(folder, user_id, saved.path.name, "pdf")
-    except BaseException as exc:
+    except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
-        if isinstance(exc, web_save.SaveError) and exc.status in ("unsupported", "empty"):
-            return None
         raise
     return {"upload_id": upload_id, "name": saved.path.name, "bytes": saved.size, "kind": "pdf"}
 

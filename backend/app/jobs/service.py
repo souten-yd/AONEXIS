@@ -25,6 +25,7 @@ import time
 import uuid
 from collections import OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, BinaryIO, Callable
 
@@ -381,6 +382,7 @@ class _ResumableKind:
     # 保存した引数だけを受け取り、完成済みのファイル・別の Job・symlink を触らない。
     # 再開で途中ファイルを残す契約を持つ種類（hf 取得など）だけが登録する。
     cleanup: Callable[[dict[str, Any]], None] | None = None
+    max_active: int = MAX_CONCURRENT
 
 
 _resumable_kinds: dict[str, _ResumableKind] = {}
@@ -392,14 +394,17 @@ def register_resumable(
     *,
     title: Callable[[dict[str, Any]], str],
     cleanup: Callable[[dict[str, Any]], None] | None = None,
+    max_active: int = MAX_CONCURRENT,
 ) -> None:
     """再起動後に続きから作り直せる Job の種類を登録する（モジュールの読み込み時に呼ぶ）。
 
     factory は保存した引数から runner を作る。title は引数から画面に出す題を作る。
     cleanup は明示的な取り消しのときに、その Job の引数から所有する途中ファイルを消す
     （停止・再起動では呼ばない）。
+    max_active はこの種類が同時に動く数。超えた分は共通の枠を持たずに待つ（queued のまま）。相手しだいで
+    長く続く種類が枠を使い切り、会話の Job を待たせないため。
     """
-    _resumable_kinds[kind] = _ResumableKind(factory=factory, title=title, cleanup=cleanup)
+    _resumable_kinds[kind] = _ResumableKind(factory=factory, title=title, cleanup=cleanup, max_active=max_active)
 
 
 def _resume_dir() -> Path:
@@ -944,10 +949,16 @@ def chat_cancel_outcome(job: Job) -> tuple[str, str]:
 
 def _dispatch() -> None:
     global _running_count
+    waiting = []            # 種類ごとの上限で待つ物。順番を変えずに戻す
     while _running_count < MAX_CONCURRENT and _pending:
-        _, _, job_id, runner = heapq.heappop(_pending)
+        entry = heapq.heappop(_pending)
+        _, _, job_id, runner = entry
         job = _jobs.get(job_id)
         if job is None or job.status != "queued":
+            continue
+        spec = _resumable_kinds.get(job.kind)
+        if spec is not None and sum(j.kind == job.kind and j.status == "running" for j in _jobs.values()) >= spec.max_active:
+            waiting.append(entry)
             continue
         job.status = "running"
         _running_count += 1
@@ -956,6 +967,8 @@ def _dispatch() -> None:
         job.task = asyncio.create_task(_run_job(job, runner))
         if job.kind == "chat.completion":
             job.task.add_done_callback(lambda _task, j=job: _release_chat_update_guard(j))
+    for entry in waiting:
+        heapq.heappush(_pending, entry)
 
 
 async def _heartbeat(job: Job) -> None:
@@ -1165,6 +1178,11 @@ def _loads(text: str | None, default):
         return {"truncated": True} if default is None else default
 
 
+def _epoch(value: datetime | None) -> float | None:
+    """DB の時刻（UTC。SQLite は時差の印を落とす）→ 秒。印が無いまま読むと、日本では 9 時間ずれる。"""
+    return value.replace(tzinfo=value.tzinfo or timezone.utc).timestamp() if value else None
+
+
 def _row_to_dict(row, control=None) -> dict:
     return {
         "id": row.id, "kind": row.kind, "title": row.title, "status": row.status,
@@ -1172,12 +1190,12 @@ def _row_to_dict(row, control=None) -> dict:
         "progress": _loads(row.progress_json, {}),
         "events": _loads(row.events_json, []),
         "result": _loads(row.result_json, None),
-        "error": row.error, "created_at": row.created_at.timestamp() if row.created_at else None,
-        "finished_at": row.finished_at.timestamp() if row.finished_at else None,
+        "error": row.error, "created_at": _epoch(row.created_at),
+        "finished_at": _epoch(row.finished_at),
         "owner_user_id": row.owner_user_id,
         "priority": control.priority if control else 0,
         "revision": control.revision if control else 0,
-        "heartbeat_at": control.heartbeat_at.timestamp() if control and control.heartbeat_at else None,
+        "heartbeat_at": _epoch(control.heartbeat_at if control else None),
         "persisted": True,
     }
 

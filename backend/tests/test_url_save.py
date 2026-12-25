@@ -4,6 +4,7 @@
 - 途中切れ・上限超過・取り消し・失敗のどれでも、書きかけも空のファイルも残さない。同じ名前があれば上書きしない。
 - 名前は Content-Disposition（日本語の書き方も）→ URL → 種類の順に決め、フォルダの外へは出ない。
 - 実行できる物と、ログイン画面などの HTML を、名前や種類の申告が何であっても保存しない。
+- 相手が遅くても、いくつ並べても、会話などほかの Job とサーバーの応答を止めない（2026-12-26 の評価で見つけた）。URL の鍵を記録に残さない。
 - ファイル画面の保存は、書き込みの権限と場所の検査を通り、取り消せて、他人の物は見えない。チャットの保存は会話の添付と同じ形で残る。
 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」
 対象: feature:web-egress, feature:files, feature:knowledge, api:POST /api/v1/files/url-saves, api:GET /api/v1/files/url-saves, api:POST /api/v1/files/url-saves/{job_id}/cancel, api:GET /api/v1/chat/conversations/{conv_id}/attachments/{attachment_id}, file:backend/app/web_collector/save.py, file:backend/app/files/url_save.py, file:backend/app/workflows/chat_tools.py
@@ -12,8 +13,10 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import http.server
 import json
+import logging
 import shutil
 import threading
 import time
@@ -26,7 +29,7 @@ import pytest
 
 from app.config import data_dir
 from app.security import offline
-from app.web_collector import egress, robots, save
+from app.web_collector import egress, fetch, robots, save
 from app.workflows import chat_tools, nodes
 from tests.conftest import CSRF_HEADERS, _sandbox
 from tests.test_ingest_stage1 import _text_pdf
@@ -37,7 +40,7 @@ SAVES = "/api/v1/files/url-saves"
 
 
 class Files(http.server.BaseHTTPRequestHandler):
-    """パス → (状態, ヘッダー, 本文)。本文の後ろに続きがあると言って切る・少しずつ送る形も選べる。"""
+    """パス → (状態, ヘッダー, 本文)。本文の後ろに続きがあると言って切る（size）・黙る（hold）・1 バイトずつ送る（drip）形も選べる。"""
     routes: dict = {}
     hits: list = []
     go = threading.Event()
@@ -46,7 +49,7 @@ class Files(http.server.BaseHTTPRequestHandler):
         self.hits.append(self.path)
         status, headers, body = self.routes.get(self.path, (404, {}, b""))
         headers = dict(headers)
-        size, hold = headers.pop("size", len(body)), headers.pop("hold", False)
+        size, hold, drip = headers.pop("size", len(body)), headers.pop("hold", False), headers.pop("drip", False)
         try:
             self.send_response(status)
             for key, value in {"Content-Type": "application/octet-stream", "Content-Length": str(size), **headers}.items():
@@ -55,6 +58,9 @@ class Files(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             self.wfile.flush()
+            while drip and not self.go.wait(0.1):
+                self.wfile.write(b"x")
+                self.wfile.flush()
             if hold:
                 self.go.wait(20)
         except (BrokenPipeError, ConnectionResetError):
@@ -142,6 +148,70 @@ def test_cancelling_leaves_nothing(site, tmp_path):
     assert left(tmp_path) == []
 
 
+def test_a_peer_that_drips_is_cut_off(site, tmp_path, monkeypatch):
+    """目的: 0.1 秒ごとに 1 バイトだけ送り続ける相手（途切れないので、応答の待ち時間の上限には当たらない）を止め、何も残さないこと。
+    十分に届いている相手は、長くかかっても止めないこと。評価: 決まりの秒数を短くして測る。"""
+    Files.routes |= {"/drip.pdf": (200, {"size": 100_000, "drip": True}, b"%PDF-1.4\n"), "/ok.pdf": (200, {}, PDF + b"x" * 1_000_000)}
+    monkeypatch.setattr(save, "SLOW_S", 1)
+    started = time.monotonic()
+    with pytest.raises(save.SaveError, match="相手が遅すぎます") as error:
+        get(site + "/drip.pdf", tmp_path, timeout=0.5)
+    assert error.value.status == "timeout" and 0.9 < time.monotonic() - started < 4 and left(tmp_path) == []
+
+    def slowly(*_a):
+        time.sleep(0.4)
+    assert get(site + "/ok.pdf", tmp_path, timeout=0.5, progress=slowly).size > 1_000_000
+
+
+@pytest.mark.parametrize("step", ["_open", "_place"])
+def test_cancelling_during_a_disk_operation_leaves_nothing(site, tmp_path, monkeypatch, step):
+    """目的: 開く・名前を決めて置く途中（別スレッド）で取り消しとすれ違っても、終わるのを待って戻し、物を残さないこと。
+    評価: その操作を終えた直後に 0.3 秒止め、その間に 2 回取り消す。"""
+    Files.routes["/a.pdf"] = (200, {}, PDF)
+    real, reached = getattr(save, step), threading.Event()
+
+    def slow(*args):
+        done = real(*args)
+        reached.set()
+        time.sleep(0.3)
+        return done
+    monkeypatch.setattr(save, step, slow)
+
+    async def scenario():
+        task = asyncio.create_task(save.save_url(site + "/a.pdf", tmp_path, max_bytes=5_000_000))
+        await asyncio.to_thread(reached.wait, 10)
+        assert len(left(tmp_path)) == 1                # 対照: もう物はできている
+        task.cancel()
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(scenario())
+    assert left(tmp_path) == []
+
+
+def test_many_files_of_the_same_name_do_not_stop_the_server(site, tmp_path, monkeypatch):
+    """目的: 同じ名前が 900 個あるフォルダでも、名前を探す間に event loop が止まらず、置き場所の確認は使う名前の 1 回だけであること。
+    許可の外を指すリンクが同じ名前で置いてあっても、上書きも失敗もせず、次の番号になること。"""
+    Files.routes["/a.pdf"] = (200, {}, PDF)
+    (tmp_path / "a.pdf").symlink_to("/nonexistent/outside")
+    for n in range(2, 900):
+        (tmp_path / f"a ({n}).pdf").touch()
+    real, asked = save._place, []  # noqa: SLF001
+    monkeypatch.setattr(save, "_place", lambda *args: (time.sleep(0.3), real(*args))[1])
+
+    async def scenario():
+        gaps, last = [], time.monotonic()
+        task = asyncio.create_task(save.save_url(site + "/a.pdf", tmp_path, max_bytes=5_000_000, approve=asked.append))
+        while not task.done():
+            await asyncio.sleep(0.01)
+            gaps.append(time.monotonic() - last)
+            last = time.monotonic()
+        return max(gaps), await task
+    gap, got = asyncio.run(scenario())
+    assert gap < 0.15 and got.path.name == "a (900).pdf" and asked == [got.path] and (tmp_path / "a.pdf").is_symlink()
+
+
 def test_the_server_keeps_answering_while_a_file_is_written(site, tmp_path, monkeypatch):
     """目的: 遅いディスクへ書いている間も、event loop が止まらないこと。評価: 書き込み 1 回に 0.2 秒かかるようにし、その間も 10ms の刻みが進む。"""
     Files.routes["/a.pdf"] = (200, {}, PDF + b"x" * 600_000)
@@ -188,11 +258,27 @@ def test_the_server_keeps_answering_while_a_file_is_written(site, tmp_path, monk
     ("", "/x.bin", "image/png", b"\x89PNG\r\n\x1a\n" + b"\0" * 40, "x.bin.png"),
     ("", "/book", "application/epub+zip", b"PK\x03\x04" + b"\0" * 26 + b"mimetypeapplication/epub+zip", "book.epub"),
     ("", "/src.tar.gz", "application/gzip", b"\x1f\x8b\x08" + b"\0" * 20, "src.tar.gz"),
+    ("attachment; filename*=idna''%ff.pdf", "/spec.pdf", "application/pdf", PDF, "spec.pdf"),
 ])
 def test_names_come_from_the_header_then_the_url_then_the_type(disposition, url, media, body, expected):
     """目的: 保存する名前の決め方（Content-Disposition → URL → 種類）と、中身に合う拡張子を付けること。フォルダの部分は落とすこと。"""
     headers = httpx.Headers({"content-type": media, **({"content-disposition": disposition} if disposition else {})})
     assert save.file_name(headers, "http://files.test" + url, body) == expected
+
+
+def test_a_file_unpacked_on_the_way_is_named_for_what_it_is(site, tmp_path):
+    """目的: `.gz` のファイルを、サーバーが通信の圧縮（Content-Encoding: gzip）として送ると、受け取る途中で展開される。
+    中身に合わせて、名前からも .gz を外すこと（以前は src.tar.tar になり、表は断られた）。"""
+    tar = b"\0" * 257 + b"ustar" + b"\0" * 5000
+    for name, body, expected in (("src.tar.gz", tar, "src.tar"), ("src.tgz", tar, "src (2).tar"), ("list.csv.gz", b"a,b\n1,2\n", "list.csv"),
+                                 ("spec.pdf", PDF, "spec.pdf")):
+        Files.routes[f"/{name}"] = (200, {"Content-Encoding": "gzip"}, gzip.compress(body))
+        got = get(f"{site}/{name}", tmp_path)
+        assert got.path.name == expected and got.path.read_bytes() == body
+    (tmp_path / "in.sh.gz").touch()
+    Files.routes["/in.sh.gz"] = (200, {"Content-Encoding": "gzip"}, gzip.compress(b"echo hi"))
+    with pytest.raises(save.SaveError, match="実行できるファイル"):
+        get(site + "/in.sh.gz", tmp_path)
 
 
 def test_long_and_shift_jis_names_are_usable(site, tmp_path):
@@ -218,6 +304,9 @@ LOGIN = b"<!DOCTYPE html><html><head><title>Login</title></head><body><form><inp
     ("macro.xlsm", "application/octet-stream", b"PK\x03\x04" + b"\0" * 60), ("mystery", "application/octet-stream", b"\x01\x02\x03" + b"\0" * 60),
     ("paper.pdf", "application/pdf", LOGIN), ("paper.pdf", "text/html", b"Please sign in"), ("data.csv", "text/csv", LOGIN),
     ("notes.txt", "text/plain", b"abc\x00\x01def"),
+    # 中に PDF の印を隠した実行ファイル（Windows・Linux・macOS・スクリプト）
+    *((f"hidden{n}.pdf", "application/pdf", sign + b"\0" * 60 + b"%PDF-1.4" + b"\0" * 5000)
+      for n, sign in enumerate((b"MZ\x90\x00", b"\x7fELF", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"#!/bin/sh\n"))),
 ])
 def test_programs_and_login_pages_are_not_saved(site, tmp_path, name, media, body):
     """目的: 名前か中身のどちらかが実行できる物・HTML・分からない物なら、保存せずに理由を言うこと。"""
@@ -248,6 +337,25 @@ def test_refused_sites_internal_addresses_and_confidential_chats(site, tmp_path)
     for bad in ("ftp://files.test/a.pdf", "file:///etc/hosts", "http://[", ""):
         with pytest.raises(save.SaveError):
             get(bad, tmp_path)
+
+
+def test_keys_in_urls_do_not_reach_the_log(site, tmp_path, caplog):
+    """目的: 本体の記録の設定（INFO）で、取りに行った URL の query（鍵・署名）と user:pass@ が、転送先の分も失敗の分も記録に出ないこと。
+    根拠: httpx は INFO で URL を丸ごと書く。"""
+    import app.main  # noqa: F401 - 記録の設定は本体の読み込みで決まる
+
+    Files.routes |= {"/spec.pdf?key=himitsu": (302, {"Location": "/cdn/spec.pdf?X-Amz-Signature=himitsu"}, b""),
+                     "/cdn/spec.pdf?X-Amz-Signature=himitsu": (200, {}, PDF), "/page?key=himitsu": (200, {"Content-Type": "text/html"}, b"<html><p>x</p></html>")}
+    with caplog.at_level(logging.INFO):
+        logging.getLogger("control_deck").info("対照")
+        get(site + "/spec.pdf?key=himitsu", tmp_path)
+        with pytest.raises(save.SaveError):
+            get(site + "/none.pdf?key=himitsu", tmp_path)
+        assert asyncio.run(fetch.collect(site.replace("//", "//himitsu:himitsu@") + "/page?key=himitsu"))["http_status"] == 200
+        with pytest.raises(nodes.NodeError) as error:
+            asyncio.run(nodes.node_http_download({"url": "http://down.test:1/a?key=himitsu", "path": str(tmp_path / "x")}, {}))
+    assert "対照" in caplog.text and "himitsu" not in caplog.text and "himitsu" not in str(error.value)
+    assert logging.getLogger("httpx").level == logging.getLogger("httpcore").level == logging.WARNING
 
 
 # ---- Workflow の http.download ----
@@ -336,6 +444,105 @@ def test_a_running_save_can_be_cancelled_and_leaves_nothing(admin_client, site, 
         time.sleep(0.025)
     assert left(folder) == [] and [r for r in admin_client.get(SAVES).json() if r["id"] == job] == []
     assert admin_client.post(f"{SAVES}/{job}/cancel", headers=CSRF_HEADERS).status_code in (404, 409)
+
+
+def _start(client, url, folder) -> str:
+    return client.post(SAVES, json={"url": url, "directory": str(folder)}, headers=CSRF_HEADERS).json()["job_id"]
+
+
+def test_slow_saves_do_not_keep_a_conversation_waiting(admin_client, site, folder):
+    """目的: 遅い相手からの保存をいくつ頼んでも、動くのは 2 件までで、残りは共通の Job の枠を持たずに待ち、会話の Job がすぐ始まること。
+    1 件やめると、待っていた次が動くこと。根拠: 共通の枠は 4 つで、4 件の保存が全部を使うと、会話が始まらなかった。"""
+    from app.jobs import service as jobs
+
+    Files.routes["/big.zip"] = (200, {"size": 3_000_000, "hold": True}, b"PK\x03\x04" + b"\0" * 900_000)
+    ids = [_start(admin_client, site + "/big.zip", folder) for _ in range(6)]
+
+    def states():
+        return [jobs.get(i).status for i in ids]
+    assert states() == ["running"] * 2 + ["queued"] * 4
+    ran = threading.Event()
+
+    async def talk(_job):
+        ran.set()
+        return {}
+
+    async def ask():
+        return jobs.create("chat.completion", "会話", talk)
+    admin_client.portal.call(ask)
+    assert ran.wait(2)
+    assert admin_client.post(f"{SAVES}/{ids[0]}/cancel", headers=CSRF_HEADERS).status_code == 200
+    for _ in range(200):
+        if states()[2] == "running":
+            break
+        time.sleep(0.025)
+    assert states()[1:] == ["running"] * 2 + ["queued"] * 3
+    for i in ids[1:]:
+        admin_client.post(f"{SAVES}/{i}/cancel", headers=CSRF_HEADERS)
+    for _ in range(200):
+        if not left(folder) and set(states()) == {"canceled"}:
+            break
+        time.sleep(0.025)
+    assert left(folder) == [] and set(states()) == {"canceled"}
+
+
+def test_a_save_cut_by_a_restart_is_shown_until_it_is_closed(admin_client, client, site, folder, monkeypatch):
+    """目的: 再起動で途切れ、続きも始められなかった保存が、一覧から黙って消えず「中断しました」と出て、閉じると消えること。
+    続きの Job ができた物・これから続きを始める物は、二重に出さない。1 日を過ぎた物は出さない（時差のある地域でも同じ）。ほかの人は消せない。"""
+    import datetime as dt
+
+    from app.config import get_config
+    from app.database import SessionLocal
+    from app.files import url_save
+    from app.jobs import service as jobs
+    from app.models import Job as Row, User, utcnow
+
+    made = {}
+    with SessionLocal() as db:
+        owner = db.query(User).filter(User.username == "admin").one().id
+        for name, error, hours in (("lost", "再開できませんでした: ValueError", 0), ("gone", "バックエンド再起動により中断されました", 20), ("old", "同上", 30),
+                                   ("moved", "再起動のあと Job x で続きから再開しました", 0), ("soon", "サーバーの停止により中断しました", 0)):
+            made[name] = uuid.uuid4().hex[:12]
+            db.add(Row(id=made[name], kind=url_save.KIND, title=f"URL から保存: {site}/{name}.pdf", status="interrupted", error=error,
+                       owner_user_id=owner, finished_at=utcnow() - dt.timedelta(hours=hours)))
+        db.commit()
+    record = jobs._resume_dir() / f"{made['soon']}.json"  # noqa: SLF001
+    record.write_text("{}")
+
+    def shown():
+        return {row["source"].rpartition("/")[2]: row for row in admin_client.get(SAVES).json() if row["id"] in made.values()}
+    try:
+        rows = shown()
+        assert set(rows) == {"lost.pdf", "gone.pdf"} and {row["status"] for row in rows.values()} == {"interrupted"}
+        assert all(row["error"] == "中断しました。もう一度始めてください" for row in rows.values())
+        monkeypatch.setattr(get_config().jobs, "auto_resume", False)       # 自動で続けない設定なら、待っても続きは始まらない
+        assert set(shown()) == {"lost.pdf", "gone.pdf", "soon.pdf"}
+        assert admin_client.post(f"{SAVES}/{made['lost']}/cancel", headers=CSRF_HEADERS).status_code == 200
+        assert set(shown()) == {"gone.pdf", "soon.pdf"}
+        login_as(client, "operator")
+        assert client.post(f"{SAVES}/{made['gone']}/cancel", headers=CSRF_HEADERS).status_code == 404
+    finally:
+        client.cookies.clear()
+        record.unlink(missing_ok=True)
+        with SessionLocal() as db:
+            db.query(Row).filter(Row.id.in_(made.values())).delete()
+            db.commit()
+
+
+def test_a_folder_swapped_while_receiving_is_not_followed(admin_client, site, folder, tmp_path, monkeypatch):
+    """目的: 受け取っている間に、保存先のフォルダが許可の外へのリンクに替わったら、保存せず、外の場所を理由の文に出さないこと。"""
+    Files.routes["/spec.pdf"] = (200, {}, PDF)
+    place, sub = folder / "sub", tmp_path / "outside"
+    place.mkdir()
+    real = save._place  # noqa: SLF001
+
+    def swapped(*args):
+        place.rename(sub)
+        place.symlink_to(sub)
+        return real(*args)
+    monkeypatch.setattr(save, "_place", swapped)
+    row = _wait(admin_client, _start(admin_client, site + "/spec.pdf", place), "succeeded", "failed")
+    assert row["status"] == "failed" and "使える場所の外" in row["error"] and str(tmp_path) not in row["error"] and left(sub) == []
 
 
 def test_a_failure_shows_the_reason_and_how_to_change_it(admin_client, site, folder):
@@ -430,6 +637,34 @@ def test_the_chat_tool_keeps_the_original_pdf(site, chat, admin_client):
             db.commit()
 
 
+@pytest.mark.parametrize("media,encoding", [
+    ("text/csv; charset=EUC-JP", "euc-jp"), ("text/csv; charset=\"Shift_JIS\"", "cp932"), ("text/csv; charset=utf-16", "utf-16"), ("text/csv", "utf-16"),
+    ("text/csv", "euc-jp"), ("text/csv", "iso-2022-jp"), ("text/csv", "cp932"), ("text/csv", "utf-8-sig")])
+def test_text_is_registered_readable(site, chat, media, encoding):
+    """目的: 応答の申告・先頭の印・中身から文字コードを決め、文字化けしたまま「保存しました」と言わないこと。"""
+    _conv, ask, registered = chat
+    words = "型番と電圧の表,値\n電源の部品です,200\n"
+    Files.routes["/hyou.csv"] = (200, {"Content-Type": media}, words.encode(encoding))
+    assert "保存しました" in ask(site + "/hyou.csv")[0] and registered == [("hyou.csv", words)]
+
+
+def test_text_that_cannot_be_read_or_kept_whole_is_said_so(site, chat):
+    """目的: 読めない文字が多ければ保存を断り、上限で切ったら、切ったことと全体の長さを言うこと。半角カナの表は文字化けと取り違えない。"""
+    from app.workflows import chat_attachments
+
+    _conv, ask, registered = chat
+    limit = chat_attachments.MAX_TEXT_CHARS
+    kana = "ｶﾌﾞｼｷｶﾞｲｼｬ､ﾀﾛｳ,100\nﾔﾏﾀﾞ ﾊﾅｺ,200\n"
+    Files.routes |= {"/bad.txt": (200, {"Content-Type": "text/plain"}, "型番と電圧の表".encode("utf-16-le")), "/long.txt": (200, {"Content-Type": "text/plain"}, b"abcd\n" * (limit // 5 + 100)),
+                     "/kana.csv": (200, {"Content-Type": "text/csv"}, kana.encode("cp932"))}
+    text, record = ask(site + "/bad.txt")
+    assert record["error"] == "unreadable" and "読めない文字" in text and registered == []
+    text, _ = ask(site + "/long.txt")
+    assert "先頭の" in text and f"{limit:,}" in text and f"{limit + 500:,}" in text and len(registered[0][1]) == limit
+    text, _ = ask(site + "/kana.csv")
+    assert "先頭の" not in text and registered[1] == ("kana.csv", kana)
+
+
 def test_the_chat_tool_explains_what_it_cannot_save(site, chat, monkeypatch):
     """目的: 断られた・扱えない種類・大きすぎる・壊れた PDF のどれも、理由の文としてモデルへ返り（例外で会話を止めない）、何も残さないこと。"""
     from app.workflows import chat_attachments
@@ -496,6 +731,8 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
     done = ingest("/get?id=1")
     assert done.status == "succeeded" and done.result["added_chunks"] == 3, done.error
     assert pdfs == [("c", "spec.pdf", PDF, "", site + "/get?id=1")] and texts == []      # 出典は渡した URL（移動先の鍵は残さない）
+    Files.hits.clear()
     assert ingest("/page").status == "succeeded" and "本文です" in texts[0][0] and len(pdfs) == 1
+    assert Files.hits == ["/page"]            # 普通のページは 1 回だけ取る（PDF かどうかを見るために、2 回取りに行かない）
     assert robots.HOW_TO_ALLOW in ingest("/no/a.pdf").error
     assert not upload.root().exists() or left(upload.root()) == []

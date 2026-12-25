@@ -1,5 +1,5 @@
 // 目的: 設定 › AI › 調査に「機械での読み取りを断っているサイトも読む」（既定は切）があり、管理者だけが変えられること。設定の検索からも見つかること。
-//       ファイル画面の「URL から保存」で、いま開いているフォルダへ保存でき、進み・中止・断られた理由が見えること。320px・1280px とも横にはみ出さない。
+//       ファイル画面の「URL から保存」で、いま開いているフォルダへ保存でき、進み・中止・断られた理由が見えること。すぐ終わった保存でも一覧が読み直され、再起動で途切れた物は黙って消えないこと。320px・1280px とも横にはみ出さない。
 // 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」
 //       API は page.route で模擬する（外のサイトへは何も取りに行かない。本物の API は backend/tests/test_web_robots_setting.py・test_url_save.py）。
 // 対象: feature:web-egress, feature:files, api:PUT /api/v1/web-collector/settings, api:POST /api/v1/files/url-saves
@@ -7,7 +7,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
 const LABEL = "機械での読み取りを断っているサイトも読む";
-const REFUSED = `example.org は、このページの機械での読み取りを断っています（robots.txt）。設定の「${LABEL}」（AI › 機能ごとの AI › 調査）を入にすると読めます`;
+const REFUSED = `example.org は、このページの機械での読み取りを断っています（robots.txt）。管理者が、設定の「${LABEL}」（AI › 機能ごとの AI › 調査）を入にすると読めます`;
 const overflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
 async function mockSetting(page: Page, on = false) {
@@ -135,6 +135,70 @@ test("設定: 管理できない人には見えるだけで、変えられない
   await page.goto("/settings/research");
   const card = page.getByTestId("web-reading");
   await expect(card.getByLabel(LABEL)).toBeDisabled();
-  await expect(card).toContainText("変えられるのは、設定を管理できる人だけです");
+  await expect(card).toContainText("変えられるのは、管理者（設定を管理できる人）だけです");
   expect(sent).toEqual([]);
+
+  // いまの設定を見る権限も無い人（403）。失敗ではないので、赤い文にしない
+  await page.unroute(/\/api\/v1\/web-collector\/settings$/);
+  await page.route(/\/api\/v1\/web-collector\/settings$/, (route) => route.fulfill({ status: 403, json: { detail: "権限がありません" } }));
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto("/settings/research");
+  await expect(card).toContainText("いまの入・切は、この権限では見られません", { timeout: 15_000 });
+  await expect(card.getByRole("alert")).toHaveCount(0);
+  await expect(card.getByLabel(LABEL)).toBeDisabled();
+  await card.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: "test-results/web-reading-403.png" });
 });
+
+for (const width of [320, 1280]) {
+  test(`ファイル: すぐ終わった保存・順番待ち・途切れた保存（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: 900 });
+    await establishSession(page, context);
+    const folder = "/srv/files";
+    const base = { completed: 0, total: 0, error: "", name: "", path: "" };
+    let saves: Record<string, unknown>[] = [];
+    const cancelled: string[] = [];
+    let listed = 0;
+    await page.route(/\/api\/v1\/files\/presets$/, (route) => route.fulfill({ json: [{ id: "p", label: "資料", path: folder }] }));
+    await page.route(/\/api\/v1\/files\/list\?/, (route) => {
+      listed += 1;
+      const entries = saves.length ? [{ name: "small.pdf", path: `${folder}/small.pdf`, is_dir: false, is_symlink: false, size: 10, mtime: 1, hidden: false }] : [];
+      return route.fulfill({ json: { path: folder, entries } });
+    });
+    await page.route(/\/api\/v1\/files\/url-saves$/, (route) => {
+      if (route.request().method() === "GET") return route.fulfill({ json: saves });
+      saves = [{ ...base, id: "s1", source: "https://example.org/small.pdf", status: "succeeded", name: "small.pdf", path: `${folder}/small.pdf` }];
+      return route.fulfill({ status: 201, json: { job_id: "s1" } });
+    });
+    await page.route(/\/api\/v1\/files\/url-saves\/([^/]+)\/cancel$/, (route) => {
+      cancelled.push(route.request().url().split("/").at(-2) ?? "");
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.goto(`/files?path=${encodeURIComponent(folder)}`);
+    await page.getByRole("button", { name: "File menu" }).click();
+    await page.getByRole("menuitem", { name: "URL から保存" }).click();
+    const dialog = page.getByRole("dialog", { name: "URL から保存" });
+    await dialog.getByLabel("ファイルの URL").fill("https://example.org/small.pdf");
+    const before = listed;
+    await dialog.getByRole("button", { name: "保存する" }).click();
+    const list = page.getByRole("list", { name: "URL からの保存" });
+    await expect(list.locator("[data-status=succeeded]")).toContainText("保存しました");
+    await expect.poll(() => listed).toBe(before + 1);             // 動いている所を一度も見ていなくても、1 回だけ読み直す
+    await expect(page.getByText("small.pdf", { exact: true })).toHaveCount(2);      // 保存の札と、一覧の行
+    await page.waitForTimeout(1500);
+    expect(listed).toBe(before + 1);
+
+    saves = [...saves, { ...base, id: "q1", source: "https://example.org/wait.pdf", status: "queued" },
+      { ...base, id: "i1", source: "https://example.org/cut.pdf", status: "interrupted", error: "中断しました。もう一度始めてください" }];
+    await page.reload();
+    await expect(list.locator("[data-status=queued]")).toContainText("順番を待っています");
+    const cut = list.locator("[data-status=interrupted]");
+    await expect(cut).toContainText("中断しました。もう一度始めてください");
+    await page.screenshot({ path: `test-results/url-save-interrupted-${width}.png` });
+    expect(await overflow(page)).toBeLessThanOrEqual(0);
+    await cut.getByRole("button", { name: "閉じる" }).click();
+    await expect(cut).toHaveCount(0);
+    await expect.poll(() => cancelled).toEqual(["i1"]);           // 開き直しても、もう出ないように
+  });
+}

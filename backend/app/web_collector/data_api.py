@@ -391,6 +391,8 @@ async def google_patent_document(url: str, part: dict, get, *, check_robots: boo
             ok, reason = await robots.check(url, policy=policy)
         except egress.EgressRejected as exc:
             raise DataApiError(str(exc), status="security_rejected", stop=True) from exc
+        except httpx.HTTPError as exc:
+            raise DataApiError(str(exc), stop=True) from exc
         if not ok:
             raise DataApiError(reason, status="robots_denied", stop=True)
     import time

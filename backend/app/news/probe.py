@@ -3,7 +3,7 @@
 2026-11-24 利用者「任意のサイトのクロール機能を追加できるのか、サイト追加後に通信確認みたいなことがあるといい」。
 - 取得は既存の安全な取得（web_collector/egress.guarded_client。内部アドレスの遮断・大きさ・時間の上限）だけを使う。新しい生の httpx は書かない。
 - ログインが要る・ロボット確認（403/429/チャレンジのページ）のサイトは、すり抜けない。理由を言って止まる。
-- 巡回は robots.txt を守る（Protego があればそれ、無ければ標準の robotparser）。同じサイトの中の 1 ページ（一覧）だけを読み、
+- 巡回は robots.txt を守る（判定は Web 収集と同じ web_collector/robots.allowed。設定「断っているサイトも読む」に関係なく必ず守る）。同じサイトの中の 1 ページ（一覧）だけを読み、
   1 回の件数と取得の頻度に上限がある。記事のページ自体は巡回しない。
 - 失敗の理由は code（dns・timeout・blocked・login・notfound・http・redirect・format・robots・private・toolarge・connect）で返す。
 """
@@ -16,10 +16,9 @@ import time
 from dataclasses import dataclass
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
-from urllib.robotparser import RobotFileParser
 
 from app.news import sources
-from app.web_collector import egress
+from app.web_collector import egress, robots
 
 MAX_BYTES = 2 * 1024 * 1024
 FETCH_TIMEOUT = 15
@@ -317,37 +316,15 @@ def list_links(text: str, base: str, limit: int = PAGE_ITEMS) -> list[dict]:
     return [{k: v for k, v in r.items() if k != "_score"} for r in list(best.values())[:limit]]
 
 
-class _Robots:
-    """robots.txt の判定。Protego があればそれ（Google の仕様のワイルドカード）、無ければ標準の robotparser。"""
-
-    def __init__(self, text: str):
-        try:
-            from protego import Protego
-
-            self._p = Protego.parse(text)
-            self._std = None
-        except ImportError:
-            self._p = None
-            self._std = RobotFileParser()
-            self._std.parse(text.splitlines())
-
-    def allowed(self, url: str) -> bool:
-        if self._p is not None:
-            return bool(self._p.can_fetch(url, UA))
-        return bool(self._std.can_fetch(UA, url))
-
-
 async def robots_allows(url: str) -> bool:
-    """同じホストの robots.txt が url の取得を許すか。robots.txt が無い（4xx）なら許す。取れない（5xx・通信失敗）なら許さない。"""
+    """同じホストの robots.txt が url の取得を許すか。robots.txt が無い（4xx）なら許す。確かめられない（429・5xx・通信失敗）なら許さない。"""
     parts = urlsplit(url)
     robots_url = f"{parts.scheme}://{parts.netloc}/robots.txt"
     try:
         got = await fetch(robots_url)
     except ProbeError as exc:
-        if exc.status is not None and 400 <= exc.status < 500:
-            return True
-        return False
-    return _Robots(got.text).allowed(url)
+        return exc.status is not None and 400 <= exc.status < 500 and exc.status != 429
+    return robots.allowed(got.text, robots.path_of(url), UA)
 
 
 def blocked_page(f: Fetched) -> ProbeError | None:

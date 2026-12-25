@@ -14,14 +14,25 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.config import get_config
 from app.files import service as files
 from app.jobs import service as jobs
 from app.web_collector import save
 
 KIND = "files.save_url"
 MAX_BYTES = 500 * 1024 * 1024
-KEEP_S = 600          # 終わった物を画面に出しておく時間（閉じて戻ってきた人が、結果を見られるように）
+# 終わった物を画面に出しておく秒数（閉じて戻ってきた人が、結果を見られるように）。再起動で途切れた物は、気づけるように長く出す（閉じれば消える）
+KEEP_S = {"succeeded": 600, "failed": 600, "interrupted": 24 * 3600}
+MAX_ACTIVE = 2        # 同時に受け取る数。相手の速さしだいで何時間も続くので、共通の Job の枠（4）を使い切って会話を待たせない
 _PART = re.compile(r"\.[0-9a-f]{32}\.part")
+
+
+def _allowed_place(target: Path) -> None:
+    """保存する名前が決まった時に、もう一度確かめる（受け取っている間に、フォルダが別の場所へのリンクに替わることがある）。"""
+    try:
+        files.resolve(str(target), must_exist=False)
+    except files.FileAccessError as exc:
+        raise save.SaveError("保存先のフォルダが、使える場所の外へ変わりました。保存しません", "security_rejected") from exc
 
 
 def _runner(params: dict[str, Any]) -> Callable[[jobs.Job], Awaitable[Any]]:
@@ -33,7 +44,7 @@ def _runner(params: dict[str, Any]) -> Callable[[jobs.Job], Awaitable[Any]]:
         folder = await asyncio.to_thread(files.resolve, directory, write=True)
         job.set_progress("つないでいます", 0, None)
         saved = await save.save_url(
-            url, folder, max_bytes=MAX_BYTES, part_name=part, approve=lambda target: files.resolve(str(target), must_exist=False),
+            url, folder, max_bytes=MAX_BYTES, part_name=part, approve=_allowed_place,
             progress=lambda done, total: job.set_progress("受け取っています", done, total or None))
         return {"path": str(saved.path), "name": saved.path.name, "bytes": saved.size}
 
@@ -50,7 +61,7 @@ def _cleanup(params: dict[str, Any]) -> None:
         (files.resolve(str(params["directory"]), write=True) / part).unlink(missing_ok=True)
 
 
-jobs.register_resumable(KIND, _runner, title=_title, cleanup=_cleanup)
+jobs.register_resumable(KIND, _runner, title=_title, cleanup=_cleanup, max_active=MAX_ACTIVE)
 
 
 def check(url: str, directory: str) -> None:
@@ -71,15 +82,20 @@ def start(url: str, directory: str, owner_user_id: int) -> jobs.Job:
 
 
 async def listing(owner_user_id: int) -> list[dict]:
-    """自分の、動いている物と、最近終わった物。"""
+    """自分の、動いている物と、最近終わった物。再起動で途切れた物は、続きの Job があればそちらだけを、無ければ途切れたことを出す。"""
     out = []
+    resuming = await asyncio.to_thread(jobs.resume_record_ids) if get_config().jobs.auto_resume else set()
     for item in await jobs.list_any(KIND, 30, owner_user_id):
-        active = item["status"] in ("queued", "running")
-        if item.get("owner_user_id") != owner_user_id or not (active or item["status"] in ("succeeded", "failed")
-                                                              and (item.get("finished_at") or 0) > time.time() - KEEP_S):
+        status, error = item["status"], re.sub(r"^\w+: ", "", item.get("error") or "")
+        kept = status in ("queued", "running") or (item.get("finished_at") or 0) > time.time() - KEEP_S.get(status, 0)
+        if item.get("owner_user_id") != owner_user_id or not kept:
             continue
+        if status == "interrupted":
+            if item["id"] in resuming or "再開しました" in error:
+                continue
+            error = "中断しました。もう一度始めてください"
         progress, result = item.get("progress") or {}, item.get("result") or {}
-        out.append({"id": item["id"], "source": item["title"].removeprefix("URL から保存: "), "status": item["status"],
+        out.append({"id": item["id"], "source": item["title"].removeprefix("URL から保存: "), "status": status,
                     "completed": progress.get("completed") or 0, "total": progress.get("total") or 0,
-                    "error": re.sub(r"^\w+: ", "", item.get("error") or ""), "name": result.get("name", ""), "path": result.get("path", "")})
+                    "error": error, "name": result.get("name", ""), "path": result.get("path", "")})
     return out

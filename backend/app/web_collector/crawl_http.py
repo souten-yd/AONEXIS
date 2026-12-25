@@ -81,7 +81,7 @@ def crawl_delay(text: str, agent: str = AGENT) -> float:
         if key == "user-agent":
             if not reading:
                 agents = []
-            agents.append(value.casefold())
+            agents.append(robots.product(value))
             reading = True
         else:
             reading = False
@@ -91,17 +91,14 @@ def crawl_delay(text: str, agent: str = AGENT) -> float:
                 except ValueError:
                     continue
                 for name in agents:
-                    if name == "*" or name in me:
+                    if name and (name == "*" or name in me):
                         found[name] = delay
     specific = [v for k, v in found.items() if k != "*"]
     return max(0.0, (specific[0] if specific else found.get("*", 0.0)))
 
 
 async def builtin_parser(text: str, url: str) -> tuple[bool, float]:
-    from urllib.parse import urlsplit
-
-    p = urlsplit(url)
-    return robots.allowed(text, (p.path or "/") + (f"?{p.query}" if p.query else "")), crawl_delay(text)
+    return robots.allowed(text, robots.path_of(url)), crawl_delay(text)
 
 
 async def protego_parser(text: str, url: str) -> tuple[bool, float]:

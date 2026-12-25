@@ -4,7 +4,7 @@ Knowledge の URL 取り込みが同じ `save_url` を使う。取得先の決�
 順番: 秘密の会話の確認 → リダイレクトの各段で robots.txt の関所と egress の検査 → 401/403/429・ログインや確認の画面は止まる →
 名前（Content-Disposition → URL → 種類）→ 種類（拡張子と中身の先頭の両方。実行できる物・HTML・分からない物は断る）→
 同じフォルダの隠しファイル（.part）へ書く → 置き換え。同じ名前があれば上書きせず番号を付ける。
-途中で切れた・上限を超えた・取り消したときは何も残さない。ディスクへの書き込みは別スレッドで行い、サーバーを止めない。
+途中で切れた・遅すぎる・上限を超えた・取り消したときは何も残さない。ディスクの操作は別スレッドで行い、サーバーを止めない。
 """
 from __future__ import annotations
 
@@ -25,7 +25,8 @@ import httpx
 from app.security.offline import ensure_external_allowed
 from app.web_collector import egress, robots
 
-CHUNK = 256 * 1024
+CHUNK = 256 * 1024       # まとめてディスクへ書く大きさ
+SLOW_S, SLOW_BYTES = 60, 64 * 1024      # この秒数にこれだけ届かない相手は止める（1 バイトずつ送り続ける相手に、いつまでも付き合わない）
 TEXT = frozenset({".txt", ".md", ".markdown", ".csv", ".tsv", ".json", ".jsonl", ".xml", ".yaml", ".yml", ".log", ".tex", ".bib", ".srt", ".vtt", ".ics"})
 _ZIP_KINDS = (".zip", ".epub", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp")
 _ISO_MEDIA = (".mp4", ".m4v", ".mov", ".m4a", ".heic", ".avif")
@@ -53,6 +54,8 @@ _BY_TYPE = {
     "text/csv": ".csv", "text/tab-separated-values": ".tsv", "application/json": ".json", "text/markdown": ".md",
     "application/xml": ".xml", "text/xml": ".xml", "application/yaml": ".yaml", "text/calendar": ".ics",
 }
+# 中身の先頭で断る物（Windows・Linux・macOS の実行ファイル・スクリプト）。後ろに PDF の印が隠れていても、ここで先に止める
+_PROGRAMS = (b"MZ", b"\x7fELF", b"\xfe\xed\xfa\xce", b"\xfe\xed\xfa\xcf", b"\xce\xfa\xed\xfe", b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe")
 # 名前で断る物（理由をはっきり言うための表。ここに無くても、KINDS に無い物は保存しない）
 _RUNS = frozenset((".exe .msi .msix .com .scr .dll .sys .bat .cmd .ps1 .vbs .wsf .hta .lnk .jar .apk .ipa .dmg .pkg .app .deb .rpm .appimage "
                    ".run .sh .bash .zsh .command .workflow .docm .xlsm .pptm").split())
@@ -79,6 +82,7 @@ class Saved:
     path: Path
     size: int
     url: str        # リダイレクトの後の URL
+    content_type: str = ""      # 応答の Content-Type（文字コードの申告を含む）
 
 
 def shown(url: str) -> str:
@@ -100,7 +104,7 @@ def _header_name(headers: httpx.Headers) -> str:
     if match := _NAME_EXT.search(value):
         try:
             return unquote_to_bytes(match[2].strip('"')).decode(match[1], errors="replace")
-        except LookupError:
+        except (LookupError, UnicodeError):       # 知らない・使えない文字コードの名前
             pass
     if match := _NAME.search(value):
         return unquote(re.sub(r"\\(.)", r"\1", match[1]) if match[1] is not None else match[2].strip())
@@ -116,13 +120,15 @@ def file_name(headers: httpx.Headers, url: str, head: bytes, kinds: frozenset[st
     from app.knowledge.upload import safe_name
 
     name = safe_name(_header_name(headers)) or safe_name(_url_name(url))
+    if "gzip" in headers.get("content-encoding", "").lower() and not head.startswith(b"\x1f\x8b"):
+        name = re.sub(r"(\.t)gz$|\.gz$", lambda m: ".tar" if m[1] else "", name, flags=re.I)       # 通信の途中で展開済み。中身に合わせて名前からも外す
     suffix = Path(name).suffix.lower()
     if suffix in _RUNS:
         raise SaveError(f"実行できるファイル（{suffix}）は保存しません", "unsupported")
     media = headers.get("content-type", "").partition(";")[0].strip().lower()
     text = not _BINARY.search(head) or head[:2] in (b"\xff\xfe", b"\xfe\xff")
-    if head[:2] == b"#!":
-        raise SaveError("実行できるファイル（スクリプト）は保存しません", "unsupported")
+    if head.startswith(b"#!") or not text and head.startswith(_PROGRAMS):
+        raise SaveError("中身が実行できるファイルなので、保存しません", "unsupported")
     looks_html = head.lstrip(b"\xef\xbb\xbf \t\r\n")[:1] == b"<" and _HTML.search(head)
     if text and not head.startswith(b"%PDF-") and (looks_html or media in ("text/html", "application/xhtml+xml") and suffix not in TEXT):
         raise SaveError(_LOGIN, "unsupported")
@@ -150,12 +156,14 @@ def file_name(headers: httpx.Headers, url: str, head: bytes, kinds: frozenset[st
 
 
 def _place(part: Path, folder: Path, name: str, approve: Callable[[Path], None] | None) -> Path:
-    """.part を、使われていない名前へ動かす。同じ名前があれば「名前 (2).pdf」のように番号を付ける。"""
+    """.part を、使われていない名前へ動かす。同じ名前があれば（どこを指しているリンクでも）「名前 (2).pdf」のように番号を付ける。"""
     stem, suffix = Path(name).stem, Path(name).suffix
     if stem.lower().endswith(".tar"):
         stem, suffix = stem[:-4], stem[-4:] + suffix
     for number in range(1, 1000):
         target = folder / (name if number == 1 else f"{stem} ({number}){suffix}")
+        if os.path.lexists(target):
+            continue
         if approve is not None:
             approve(target)
         try:
@@ -169,6 +177,26 @@ def _place(part: Path, folder: Path, name: str, approve: Callable[[Path], None] 
             raise
         return target
     raise SaveError("同じ名前のファイルが多すぎます。別のフォルダを選んでください")
+
+
+async def _disk(call: Callable, *args, undo: Callable | None = None):
+    """ディスクの操作を別スレッドで行う。取り消されても終わるまで待ち、済んだことは undo で戻してから伝える（途中で離れると、片付けた後に物ができる）。"""
+    work, stopped = asyncio.ensure_future(asyncio.to_thread(call, *args)), None
+    while not work.done():
+        try:
+            await asyncio.wait([work])
+        except asyncio.CancelledError as exc:
+            stopped = exc
+    if stopped is None:
+        return work.result()
+    if not work.cancelled() and work.exception() is None and undo is not None:
+        await _disk(undo, work.result())
+    raise stopped
+
+
+def _open(part: Path):
+    part.parent.mkdir(parents=True, exist_ok=True)
+    return part.open("wb")
 
 
 def _overwrite(part: Path, target: Path) -> Path:
@@ -185,6 +213,7 @@ async def save_url(url: str, folder: Path, *, max_bytes: int, kinds: frozenset[s
     秘密の会話は ExternalResearchBlocked のまま上げる）。
 
     timeout: 応答が途切れてから止めるまでの秒数（全体の締め切りではない。要るなら呼び出し側で asyncio.timeout）。
+    途切れなくても、SLOW_S 秒（timeout の方が長ければ timeout）に SLOW_BYTES 届かなければ止める。
     overwrite: 名前も種類も利用者が決めた保存先（Workflow の http.download）。種類を問わず、そのパスへ上書きする。
     approve: 決まった保存先を呼び出し側の決まりで確かめる（ファイル画面の resolve）。断るなら例外。
     part_name: 書きかけの名前を決めておく（再起動の後に同じ物を消せるように）。 progress(受けた大きさ, 全体。分からなければ 0)。"""
@@ -193,8 +222,9 @@ async def save_url(url: str, folder: Path, *, max_bytes: int, kinds: frozenset[s
     from app.web_collector.fetch import UA
 
     current, part, last = url, folder / (part_name or f".{uuid.uuid4().hex}.part"), 0.0
+    slow, now = max(SLOW_S, timeout), asyncio.get_running_loop().time
     try:
-        async with egress.guarded_client(timeout=timeout, policy=policy, headers={"User-Agent": UA, "Accept": "*/*", "Accept-Encoding": "identity"}) as client:
+        async with asyncio.timeout(slow) as clock, egress.guarded_client(timeout=timeout, policy=policy, headers={"User-Agent": UA, "Accept": "*/*", "Accept-Encoding": "identity"}) as client:
             for _hop in range(egress.MAX_REDIRECTS + 1):
                 parts = urlsplit(current)
                 if parts.scheme not in ("http", "https") or not parts.hostname:
@@ -214,34 +244,45 @@ async def save_url(url: str, folder: Path, *, max_bytes: int, kinds: frozenset[s
                     total = int(response.headers.get("content-length") or 0)
                     if total > max_bytes:
                         raise over
-                    # 作る・置き換えるのは一瞬なので、その場で行う（待ちを挟むと、取り消しとすれ違って物が残る）。時間のかかる書き込みだけ別スレッド
-                    name, head, size = "", b"", 0
-                    folder.mkdir(parents=True, exist_ok=True)
-                    stream = part.open("wb")
+                    name, head, size, counted, held = "", b"", 0, 0, bytearray()
+                    stream = await _disk(_open, part, undo=lambda opened: opened.close())
                     try:
-                        async for chunk in response.aiter_bytes(CHUNK):
+                        async for chunk in response.aiter_bytes():
                             size += len(chunk)
+                            if size - counted >= SLOW_BYTES:
+                                counted = size
+                                clock.reschedule(now() + slow)
                             if size > max_bytes:
                                 raise over
                             if overwrite is None and not name:      # 大きな物を最後まで取る前に、先頭だけで種類を決める
                                 head += chunk[: _HEAD - len(head)]
                                 if len(head) >= _HEAD:
                                     name = file_name(response.headers, current, head, kinds)
-                            await asyncio.to_thread(stream.write, chunk)
+                            held += chunk
+                            if len(held) >= CHUNK:
+                                await asyncio.to_thread(stream.write, bytes(held))
+                                held.clear()
                             if progress is not None and time.monotonic() - last >= 0.5:
                                 last = time.monotonic()
                                 progress(size, total)
+                        await asyncio.to_thread(stream.write, bytes(held))
                     finally:
-                        await asyncio.to_thread(stream.close)
+                        await _disk(stream.close)
+                    clock.reschedule(None)      # 受け終わった
+                    media = response.headers.get("content-type", "")
                     if overwrite is not None:
-                        return Saved(_overwrite(part, overwrite), size, current)
+                        return Saved(await _disk(_overwrite, part, overwrite), size, current, media)
                     if not size:
                         raise SaveError("ファイルが空です", "empty")
                     name = name or file_name(response.headers, current, head, kinds)
-                    return Saved(_place(part, folder, name, approve), size, current)
+                    return Saved(await _disk(_place, part, folder, name, approve, undo=Path.unlink), size, current, media)
             raise SaveError("リダイレクトが多すぎます", "http_error")
     except httpx.TimeoutException as exc:
         raise SaveError(f"ダウンロード失敗: {timeout:g} 秒間、応答がありません", "timeout") from exc
+    except TimeoutError as exc:
+        raise SaveError(f"ダウンロード失敗: 相手が遅すぎます（{slow:g} 秒に {SLOW_BYTES // 1024} KB も届きません）", "timeout") from exc
+    except httpx.ConnectError as exc:
+        raise SaveError(f"サイトにつながりません（{urlsplit(current).hostname}）", "http_error") from exc
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise SaveError(f"ダウンロード失敗: {type(exc).__name__}: {exc}"[:300], "http_error") from exc
     except OSError as exc:
@@ -250,4 +291,4 @@ async def save_url(url: str, folder: Path, *, max_bytes: int, kinds: frozenset[s
         raise SaveError("URL の形が正しくありません", "security_rejected") from exc
     finally:
         with contextlib.suppress(OSError):
-            part.unlink(missing_ok=True)    # 置き換えた後は無い。失敗・取り消しでは必ず消す
+            await _disk(part.unlink, True)      # 置き換えた後は無い。失敗・取り消しでは必ず消す

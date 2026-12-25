@@ -2490,11 +2490,6 @@ async def node_browser(config: dict, ctx: dict) -> dict:
     from app.web_collector import browser as web_browser
     from app.web_collector import robots
 
-    async def readable(target: str) -> None:
-        allowed, reason = await robots.check(target)
-        if not allowed:
-            raise NodeError(reason)
-
     url = render_template(str(config.get("url", "")), ctx)
     if not url.startswith(("http://", "https://")):
         raise NodeError(f"不正な URL: {url}")
@@ -2502,19 +2497,25 @@ async def node_browser(config: dict, ctx: dict) -> dict:
     selector = str(config.get("selector", "")).strip()
     timeout = min(float(config.get("timeout", 60)), 180)
     try:
-        await readable(url)
+        allowed, reason = await robots.check(url)       # 断られたページのために Chrome を起動しない（移った先は session の関所が見る）
+        if not allowed:
+            raise NodeError(reason)
         # 画面写真のときだけ画像を取る。それ以外は画像・動画・フォントを取らない
         async with web_browser.session(timeout_s=timeout + 10, block_resources=action != "screenshot") as sess:
             page = sess.page
+
+            def stop_if_refused() -> None:      # 開く途中・開いた後に、断っているページへ移ろうとした（取りに行く前に止めてある）
+                if sess.refusal:
+                    raise NodeError(sess.refusal)
             try:
                 await page.goto(url, timeout=int(timeout * 1000), wait_until="domcontentloaded")
             except Exception as e:  # noqa: BLE001
+                stop_if_refused()
                 if sess.proxy.rejected:
                     raise NodeError(f"ブラウザで開けない URL です: {sess.proxy.rejected[0].reason}")
                 raise
-            if page.url != url and page.url.startswith(("http://", "https://")):     # ブラウザが追ったリダイレクトの先
-                await readable(page.url)
             output: dict = {"url": url, "title": await page.title()}
+            stop_if_refused()
             if action == "screenshot":
                 from app.files.service import resolve
 
@@ -2527,6 +2528,7 @@ async def node_browser(config: dict, ctx: dict) -> dict:
                 output["text"] = (await el.inner_text()) if el else ""
             else:
                 output["content"] = (await page.content())[:20000]
+            stop_if_refused()
             return output
     except NodeError:
         raise

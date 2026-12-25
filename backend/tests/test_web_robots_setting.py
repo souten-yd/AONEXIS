@@ -5,8 +5,9 @@
 - 設定を入にしても、403・429・ログイン・ロボット確認・内部のアドレス・秘密の会話の決まりは何も変わらない。
 - 断ったときは「資料が無い」ではなく、断られたことと、設定で変えられることが伝わる。
 - 確かめるのは速く・少なく（同じサイトへは 1 回・確かめられなかったことは短い間だけ覚える）。
+- 断っているページは、書き方を変えた URL・リダイレクト・JavaScript の移動・iframe・ニュースの画像探しからも読まない（2026-12-26 の評価で見つけた抜け道）。
 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」
-対象: feature:web-egress, api:GET /api/v1/web-collector/settings, api:PUT /api/v1/web-collector/settings, file:backend/app/web_collector/robots.py, file:backend/app/web_collector/fetch.py, file:backend/app/workflows/research_tools.py
+対象: feature:web-egress, api:GET /api/v1/web-collector/settings, api:PUT /api/v1/web-collector/settings, file:backend/app/web_collector/robots.py, file:backend/app/web_collector/fetch.py, file:backend/app/web_collector/browser.py, file:backend/app/news/images.py, file:backend/app/workflows/research_tools.py
 評価: 相手はこの PC の試験サーバーだけ（外へは出ない）。サーバーに届いた要求の記録で、読んでいないことを見る。
 """
 from __future__ import annotations
@@ -16,16 +17,18 @@ import datetime as dt
 import http.server
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
 from app.security import offline
-from app.web_collector import egress, fetch, robots
+from app.web_collector import browser, egress, fetch, robots
 from app.workflows import nodes, research_gather, research_tools as rt
 from tests.conftest import CSRF_HEADERS
 
 BODY = "<html><head><title>題</title></head><body><p>" + "窒化ガリウムの素子は速く切り替わる。" * 30 + "</p></body></html>"
 DENY = "User-agent: *\nDisallow: /private/\n"
+needs_chrome = pytest.mark.skipif(not browser.system_chrome(), reason="この PC に Chrome が無い")
 SETTINGS = "/api/v1/web-collector/settings"
 
 
@@ -186,6 +189,38 @@ def test_a_short_failure_is_forgotten_soon(site, monkeypatch):
     assert collect(site + "/open")["status"] == "success"
 
 
+def test_a_busy_robots_txt_is_not_permission(site):
+    """目的: robots.txt が 429（しばらく待って）のとき、「制限なし」と読まず、確かめられないとして止まること。覚えるのは 1 分だけ。"""
+    Site.routes |= {"/robots.txt": (429, {}, "slow down"), "/open": (200, {}, BODY)}
+    page = collect(site + "/open")
+    assert page["status"] == "robots_denied" and "確かめられません" in page["error"] and Site.hits == ["/robots.txt"]
+    assert robots._known(site)[1] is None      # noqa: SLF001
+
+
+def test_a_site_that_is_down_is_not_called_refused(site, monkeypatch):
+    """目的: サイトにつながらないだけのとき、「設定を入にすると読めます」と案内しないこと（入にしても読めない）。
+    評価: 設定の入・切で同じ状態と文になる。保存でも同じ。"""
+    from app.web_collector import save
+
+    policy = egress.Policy(ports=frozenset({1}), allow_networks=("127.0.0.1/32",), resolver_override={"down.test": ["127.0.0.1"]})
+    monkeypatch.setattr(egress, "DEFAULT_POLICY", policy)
+    for on in (False, True):
+        robots.set_read_disallowed(on)
+        page = collect("http://down.test:1/a")
+        assert page["status"] == "http_error" and page["error"] == "サイトにつながりません（down.test）"
+        with pytest.raises(save.SaveError, match="サイトにつながりません") as error:
+            asyncio.run(save.save_url("http://down.test:1/a.pdf", Path("/nonexistent"), max_bytes=10))
+        assert error.value.status == "http_error" and "設定" not in str(error.value)
+
+
+def test_urls_that_do_not_parse_are_refused_not_raised(site):
+    """目的: 形のおかしい URL（移動先も）で、例外のまま止まらないこと。"""
+    Site.routes["/go"] = (302, {"Location": "http://[::1"}, "")
+    for url in ("http://[::1", "http://site.test:abc/x", "http://site.test:99999/x", "ftp://site.test/x"):
+        assert collect(url)["status"] == "security_rejected", url
+    assert collect(site + "/go")["status"] == "http_error"
+
+
 def test_a_slow_robots_txt_does_not_hold_up_the_page(site):
     """目的: robots.txt が返らないサイトで、ページの締め切りまで待たされないこと。"""
     Site.robots_delay = 1.5
@@ -205,12 +240,47 @@ def test_rules_are_matched_without_regular_expressions():
     assert time.monotonic() - started < 1
 
 
+@pytest.mark.parametrize("path", ["/x/../private/a", "/./private/a", "/%70rivate/a", "/x/%2e%2E/private/a", "/private/a?q=1"])
+def test_another_spelling_of_the_path_is_the_same_page(site, path):
+    """目的: 同じページを指す別の書き方（.. と .・書かなくてよい %XX）で、断っているページを読めないこと。評価: 要求を送っていない。"""
+    Site.routes["/private/a"] = (200, {}, BODY)
+    assert collect(site + path)["status"] == "robots_denied" and Site.hits == ["/robots.txt"]
+
+
+@pytest.mark.parametrize("text,path,ok", [
+    ("User-agent: *\nDisallow: /%e8%b3%87/", "/%E8%B3%87/a", False), ("User-agent: *\nDisallow: /資/", "/%e8%b3%87/a", False),
+    ("User-agent: *\nDisallow: /%70rivate/", "/private/a", False), ("User-agent: *\nDisallow: /a%2Fb", "/a/b", True),
+    ("User-agent: *\nDisallow: /.", "/open", True), ("User-agent: *\nDisallow: /.", "/.git/config", False),
+    # 同じ名前の組が分かれて書いてある（間に別の名前の組・自分の名前の組が 2 つ）
+    ("User-agent: *\nDisallow: /a/\n\nUser-agent: other\nDisallow: /\n\nUser-agent: *\nDisallow: /b/", "/b/1", False),
+    ("User-agent: controldeck-webcollector\nDisallow: /a/\n\nUser-agent: *\nDisallow: /c/\n\nUser-agent: ControlDeck-WebCollector\nDisallow: /b/", "/b/1", False),
+    ("User-agent: controldeck-webcollector\nDisallow: /a/\n\nUser-agent: *\nDisallow: /c/", "/c/1", True),
+    # 版・説明つきの名指し、名前の無い行
+    ("User-agent: ControlDeck-WebCollector/1.0\nDisallow: /n/", "/n/1", False), ("User-agent: ControlDeck-WebCollector (+https://example.org)\nDisallow: /n/", "/n/1", False),
+    ("User-agent:\nDisallow: /\n\nUser-agent: *\nDisallow: /q", "/n/1", True),
+], ids=["規則の16進が小文字", "規則が日本語", "規則が無用の%XX", "%2Fは/でない", "/.は全部ではない", "/.で始まる", "*の組が2つ", "自分の組が2つ",
+        "自分の組があれば*を見ない", "版つきの名前", "説明つきの名前", "名前の無い行"])
+def test_rules_are_read_the_way_sites_write_them(text, path, ok):
+    """目的: 規則と path の %XX の書き方の違い・分かれた同じ名前の組・版つきの名指しで、断られていることを見落とさないこと。
+    反対に、名前の一部や「/.」の書き始めを広く取りすぎて、許されたページを断らないこと。"""
+    assert robots.allowed(text, path) is ok
+
+
+def test_five_redirects_of_robots_txt_are_followed(site):
+    """目的: robots.txt のリダイレクトを 5 段まで追い（Google と同じ）、その先は確かめられないとして進まないこと。"""
+    Site.routes |= {"/robots.txt": (302, {"Location": "/r1"}, ""), **{f"/r{i}": (302, {"Location": f"/r{i + 1}"}, "") for i in range(1, 5)}, "/r5": (200, {}, DENY)}
+    ok, reason = asyncio.run(robots.check(site + "/private/a"))
+    assert not ok and "断っています" in reason and asyncio.run(robots.check(site + "/open"))[0]
+    robots._cache.clear()  # noqa: SLF001
+    Site.routes |= {"/r5": (302, {"Location": "/r6"}, ""), "/r6": (200, {}, "")}
+    ok, reason = asyncio.run(robots.check(site + "/open"))
+    assert not ok and "確かめられません" in reason
+
+
 # ---- どの道も同じ関所 ----
 
 def test_the_browser_node_and_the_page_node_stop_with_the_reason(site, monkeypatch):
     """目的: Workflow のブラウザ・スクレイピングも同じ関所で止まり、失敗の文に理由と設定の場所が出ること。ブラウザは起動もしない。"""
-    from app.web_collector import browser
-
     def never(**_kw):
         raise AssertionError("断られたページのためにブラウザを起動した")
     monkeypatch.setattr(browser, "session", never)
@@ -222,21 +292,58 @@ def test_the_browser_node_and_the_page_node_stop_with_the_reason(site, monkeypat
     assert Site.hits == ["/robots.txt"]
 
 
-def test_a_browser_that_ends_up_on_a_refused_page_gives_nothing_back(site, monkeypatch):
-    """目的: ブラウザの中の移動（JavaScript・リダイレクト）で断っているページに着いたら、その中身を渡さないこと。"""
-    from app.web_collector import browser
+ESCAPES = {
+    "/go": (302, {"Location": "/go2"}, ""), "/go2": (302, {"Location": "/private/a"}, ""),
+    "/js": (200, {}, "<html><body>js<script>location.href='/private/a'</script></body></html>"),
+    "/form": (200, {}, "<html><body><form id=f action='/private/a'></form><script>f.submit()</script></body></html>"),
+    "/frame": (200, {}, "<html><body><p>外側の本文</p><iframe src='/private/a'></iframe><iframe src='/go'></iframe></body></html>"),
+    "/private/a": (200, {}, BODY),
+}
 
+
+@needs_chrome
+def test_the_browser_never_asks_for_a_refused_page(site):
+    """目的: ブラウザの中のリダイレクト・JavaScript の移動・フォーム・iframe の先が断っているページなら、**取りに行く前に**止まること。
+    評価: 本物の Chrome で開き、サーバーに届いた要求の記録に断っているページが無い。iframe だけが断られたときは、外側の本文は渡す。
+    設定を入にすれば、同じ道で読める。根拠: 以前は、取った後に捨てていた。"""
+    Site.routes |= ESCAPES
+    for path in ("/go", "/js", "/form"):
+        out = asyncio.run(browser.render(site + path, policy=egress.DEFAULT_POLICY, timeout_s=15))
+        assert out["status"] == "robots_denied" and "断っています" in out["error"] and out["html"] == "", (path, out)
+        with pytest.raises(nodes.NodeError, match="断っています"):
+            asyncio.run(nodes.node_browser({"url": site + path, "action": "content", "timeout": 20}, {}))
+    out = asyncio.run(browser.render(site + "/frame", policy=egress.DEFAULT_POLICY, timeout_s=15))
+    assert out["status"] == "success" and "外側の本文" in out["html"] and "枠 2 件" in out["warnings"][-1], out
+    assert "/go2" in Site.hits and "/js" in Site.hits and not [hit for hit in Site.hits if hit.startswith("/private/")]
+    robots.set_read_disallowed(True)
+    assert "窒化" in asyncio.run(browser.render(site + "/go", policy=egress.DEFAULT_POLICY, timeout_s=15))["html"]
+
+
+def test_a_page_the_browser_was_refused_is_reported_as_refused(site, monkeypatch):
+    """目的: 描画の途中で関所が止めたページは、静的な取得の結果で代わりにせず、断られたとして返すこと。"""
     shell = '<html><body><div id="root"></div><noscript>You need to enable JavaScript to run this app.</noscript><script src="/static/js/main.js"></script></body></html>'
     Site.routes["/spa"] = (200, {}, shell)
 
     async def render(url, **_kw):
-        return {"status": "success", "html": BODY, "final_url": site + "/private/a", "stats": {}, "error": ""}
+        return {"status": "robots_denied", "html": "", "final_url": url, "stats": {}, "error": f"断っています（robots.txt）。{robots.HOW_TO_ALLOW}"}
     monkeypatch.setattr(browser, "is_enabled", lambda: True)
     monkeypatch.setattr(browser, "render", render)
     page = collect(site + "/spa", render="auto")
-    assert page["status"] == "robots_denied" and "窒化" not in page["markdown"]
-    robots.set_read_disallowed(True)
-    assert "窒化" in collect(site + "/spa", render="auto")["markdown"]
+    assert page["status"] == "robots_denied" and robots.HOW_TO_ALLOW in page["error"]
+
+
+def test_the_news_picture_search_does_not_read_refused_articles(site, monkeypatch):
+    """目的: ニュースの画像探し（記事の HTML を読む）も関所を通り、断っている記事（リダイレクトの先も）は読まず、画像なしのままにすること。
+    画像の URL を見つけるだけで、画像そのものは取らない。"""
+    from app.news import images
+
+    real = egress.guarded_client
+    monkeypatch.setattr(egress, "guarded_client", lambda **kw: real(**{"policy": egress.DEFAULT_POLICY, **kw}))       # 試験サーバーへつなぐ
+    Site.routes |= {"/private/n": (200, {}, '<meta property="og:image" content="/p.png">'), "/n": (200, {}, '<meta property="og:image" content="/p.png">'),
+                    "/moved": (302, {"Location": "/private/n"}, "")}
+    assert asyncio.run(images.fetch_page_image(site + "/n")) == site + "/p.png"
+    assert asyncio.run(images.fetch_page_image(site + "/private/n")) is None and asyncio.run(images.fetch_page_image(site + "/moved")) is None
+    assert Site.hits == ["/robots.txt", "/n", "/moved"]
 
 
 def test_reddit_and_forums_go_through_the_same_gate_but_the_official_api_does_not(monkeypatch):
