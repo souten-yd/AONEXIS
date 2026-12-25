@@ -12,9 +12,9 @@
 import asyncio
 import json
 
+from app.workflows import research_budget as rbud
 from app.workflows import research_compare as rc
 from app.workflows import research_concepts as rcon
-from app.workflows import research_keys as rk
 from app.workflows import research_verify as rv
 
 
@@ -130,13 +130,9 @@ def test_owner_pages_are_read_before_unrelated_primary_type_hosts():
 # ---- 2. 掘る段 ----
 
 def test_dig_defaults_are_two_levels_and_six_concepts_and_really_descend():
-    assert rk.LIMITS["dr_dig_depth"][2] == 2 and rk.LIMITS["dr_dig_concepts"][2] == 6
+    graph = rbud.TABLE["thorough", "graph"]      # 掘る深さと数は、設定でなく表が決める
+    assert (graph.dig_depth, graph.concepts) == (2, 6)
     assert rcon.clamp_depth(None) == 2 and rcon.clamp_max(None) == 6
-    import inspect
-
-    from app.workflows.deep_research import run_deep_research
-    sig = inspect.signature(run_deep_research).parameters
-    assert sig["dig_depth"].default == 2 and sig["dig_max_concepts"].default == 6
     searched: list[tuple[str, str]] = []
 
     async def web(query, limit, categories="", engines=""):

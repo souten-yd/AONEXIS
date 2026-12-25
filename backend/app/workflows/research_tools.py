@@ -1018,13 +1018,6 @@ async def read_reddit(url: str) -> dict:
 _GH = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/(.*))?$")
 
 
-def _md_links(text: str, base: str) -> list[dict]:
-    out = []
-    for m in re.finditer(r"\[([^\]]{1,100})\]\(([^)\s]+)\)", text):
-        out.append({"text": m.group(1), "url": urljoin(base, m.group(2))})
-    return out
-
-
 async def read_github(url: str) -> dict | None:
     """README（リポジトリの先頭）・issue/PR（コメント付き）・ファイル（blob）。変換は web_collector.data_api と共通（二重に持たない）。
     それ以外は None（通常の取得へ）。"""

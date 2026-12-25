@@ -12,7 +12,7 @@ import { emptyCloud } from "./support/cloudModels";
  *   - 前の URL（/settings/memory・/settings/assistant・/settings/nodes・/settings/runpod・/settings/dev）が移した先を開き、
  *     名前が変わった面は前の名前を知らせること。
  *   - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。
- *   - 調べる量が API キーの一覧から「調査」の面へ移り、鍵の一覧に案内が残ること。
+ *   - 調査の動かし方（前の「調べる量」。2026-12-25 に、読むページ数などの量の欄をやめて名前を変えた）が「調査」の面にあり、鍵の一覧に案内が残ること。
  *   - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を
  *     左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。
  *   - 390px・320px ではみ出さないこと。
@@ -93,7 +93,7 @@ test("Settings: AI は 6 つのカテゴリと面で並び、前の URL は移�
   await shot(page, "1280-team");
 });
 
-test("Settings: 調べる量は API キーから調査の面へ移り、鍵の一覧に案内が残る", async ({ page, context }) => {
+test("Settings: 調査の動かし方は API キーから調査の面へ移り、鍵の一覧に案内が残る", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, false);
@@ -101,18 +101,19 @@ test("Settings: 調べる量は API キーから調査の面へ移り、鍵の�
   await page.goto("/settings/keys");
   const research = page.locator("section[aria-labelledby='keys-research']");
   await expect(research).toBeVisible();
-  await expect(research.getByRole("listitem").filter({ hasText: "調べる量" })).toHaveCount(0);
+  await expect(research.getByRole("listitem").filter({ hasText: "調査の動かし方" })).toHaveCount(0);
   await expect(research.locator("[data-moved-note]").getByRole("link")).toHaveAttribute("href", "/settings/research");
   await research.locator("[data-moved-note]").getByRole("link").click();
   await expect(page.getByRole("navigation", { name: "機能ごとの AI" }).getByRole("link", { name: "調査" })).toHaveAttribute("aria-current", "page");
-  // 普段: 自動の切り替え・制限時間・調べる量。数値の上限はエキスパート。
+  // 普段: 自動の切り替え・制限時間・調査の動かし方。数値の上限はエキスパート。
   await expect(page.getByTestId("research-caps").getByRole("checkbox", { name: "Deep Research の量を自動で決める" })).toBeVisible();
   await expect(page.getByLabel("Deep Research の制限時間", { exact: true })).toBeVisible();
   await expect(page.getByLabel("根拠の文字数の上限", { exact: true })).toHaveCount(0);
   const limits = page.getByTestId("research-limits");
-  await expect(limits.getByRole("heading", { name: "調べる量", exact: true })).toBeVisible();
+  await expect(limits.getByRole("heading", { name: "調査の動かし方", exact: true })).toBeVisible();
   await limits.getByRole("button", { name: "数を変える" }).click();
-  await expect(limits.getByLabel(/観点ごとに読むページ数/)).toBeVisible();
+  await expect(limits.getByLabel(/LLM を同時に使う本数/)).toBeVisible();
+  await expect(limits.getByRole("textbox")).toHaveCount(4);                    // やめた 18 個の欄は出さない（量は深さで決まる）
   await shot(page, "1280-research");
 });
 

@@ -15,6 +15,7 @@ import pytest
 from app.security import offline
 from app.workflows import research_compare as rc
 from app.workflows.deep_research import run_deep_research
+from app.workflows import research_budget as rbud
 from tests.test_research_search_stage import _harness
 
 
@@ -150,15 +151,11 @@ def test_protected_scope_does_not_run():
     assert res["skipped_reason"] == "protected" and res["table"] is None and calls == []
 
 
-def test_decide_style_explicit_wins_and_auto_only_suggests():
-    assert rc.decide_style("survey", "compare", True) == ("survey", "explicit")
-    assert rc.decide_style("compare", "survey", False) == ("compare", "explicit")
-    assert rc.decide_style("", "compare", False) == ("survey", "suggested")
-    assert rc.decide_style("", "compare", True) == ("compare", "auto")
+def test_number_of_entities_stays_in_range():
     assert rc.clamp_n(99) == rc.MAX_N and rc.clamp_n("x") == rc.DEFAULT_N
 
 
-def _deep(style="", auto=False, allowed=True, shape="compare"):
+def _deep(form="auto", allowed=True, shape="compare"):
     plan_inputs = []
     base, _w, academic, _f = _harness(plan_inputs)
     inner = make_complete()
@@ -173,16 +170,16 @@ def _deep(style="", auto=False, allowed=True, shape="compare"):
         return await base(messages, max_tokens=max_tokens, response_format=response_format)
 
     return run(run_deep_research("家庭用エアコンを比較", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
-                                 verify=False, style=style, compare_auto=auto, compare_allowed=allowed))
+                                 verify=False, budget=rbud.choose("standard", form, local=not allowed), compare_allowed=allowed))
 
 
 def test_deep_research_default_does_not_run_table_but_suggests():
     out = _deep()
-    assert out["comparison"] is None and out["research"]["compare"]["reason"] == "suggested" and not out["research"]["compare"]["ran"]
+    assert out["comparison"] is None and out["research"]["budget"]["suggested"] == "table" and not out["research"]["compare"]["ran"]
 
 
 def test_deep_research_explicit_compare_puts_table_in_outcome_and_report():
-    out = _deep(style="compare")
+    out = _deep("table")
     assert out["comparison"]["entities"] == ["東芝", "ダイキン"]
     assert "## 比べる（表）" in out["report"] and "| 対象 |" in out["report"]
     assert out["research"]["compare"]["ran"] and any(s["url"] == "https://toshiba.test/spec" for s in out["sources"])
@@ -191,11 +188,11 @@ def test_deep_research_explicit_compare_puts_table_in_outcome_and_report():
     assert out["sources"][n - 1]["url"] == "https://toshiba.test/spec" and f"7.2 [{n}]" in out["report"]
 
 
-def test_deep_research_auto_and_protected():
-    assert _deep(auto=True)["comparison"] is not None
-    prot = _deep(style="compare", allowed=False)
+def test_deep_research_protected_does_not_make_a_table():
+    """自動で表の段を動かす設定（dr_compare_auto）はやめた。形が自動なら、いつも勧めるだけ（上の試験）。"""
+    prot = _deep("table", allowed=False)
     assert prot["comparison"] is None and prot["research"]["compare"]["skipped_reason"] == "protected"
-    assert _deep(style="survey", auto=True)["comparison"] is None      # 明示の survey が優先
+    assert _deep(shape="survey")["research"]["budget"]["suggested"] == ""
 
 
 def test_every_json_call_passes_a_strict_json_schema_response_format():

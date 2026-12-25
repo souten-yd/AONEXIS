@@ -21,23 +21,16 @@ DEFAULT_FORUMS = (
     "community.home-assistant.io", "forums.developer.nvidia.com",
 )
 MAX_EXTRA = 30
-# 読むページ数と出典の上限（2026-11-23 利用者「ニュースを調べて 3 件くらいしか文献を調査していない。エビデンスを増やせるか」）
-# llm_reserve: Deep Research が他の利用者のために空けておく枠（既定 0 = 空き枠を全部使う）
-# verify_minutes: 検証の段が LLM で主張を照合する時間の予算（分）。件数ではなく時間で区切る。超えた分は not_checked（決定論の検査は全件）
+# 調査の設定。名前: (最小, 最大, 既定)。調べる量（周・回数・資料・時間）は設定に持たせず、深さと形の表（research_budget）で決める
 # llm_parallel: 調査で LLM を呼ぶ処理の同時数。0 は自動（モデルの並列のスロット数から。会話に 1 つ残す）、1〜8 は固定の上書き
-LIMITS = {"read_per_aspect": (2, 10, 5), "max_sources": (5, 30, 20), "llm_parallel": (0, 8, 0), "llm_reserve": (0, 4, 0),
-          "verify_minutes": (1, 120, 20),
-          # Deep Research の製品並み化（docs/PLAN-deepresearch-product-level.md）。0=従来どおり（既定）・1=入。環境変数 CD_DR_<名前>=0/1 が設定より優先（物差しの入・切の比較用）
-          "dr_context": (0, 1, 0), "dr_search": (0, 1, 0), "dr_writing": (0, 1, 0), "dr_citation": (0, 1, 0),
-          "dr_scale": (0, 1, 0), "dr_roles": (0, 1, 0), "dr_plan_confirm": (0, 1, 0), "dr_intent": (0, 1, 0),   # dr_intent: 計画の前に「求めていること」をブレストする（research_brainstorm）
-          "dr_chunks_only": (0, 1, 0), "dr_snowball": (0, 1, 0),
-          "dr_oa_fetch": (0, 12, 3),
-          # 「比べる（表）」の段（research_compare）。dr_style: 既定の調べ方（0=指定なし・1=標準・2=比べる・3=根っこまで掘る・4=広く浅く・5=一次資料を掘る。チャットの明示が優先）。
-          # dr_compare_auto: 計画が「比べる問い」と判定したとき自動で表の段を動かす（0=勧めるだけ・既定）。dr_compare_n: 並べる対象の上限
-          "dr_style": (0, 5, 0), "dr_compare_auto": (0, 1, 0), "dr_compare_n": (2, 15, 8),
-          # 「根っこまで掘る」の段（research_concepts）。dr_dig_auto: 計画が「仕組みを掘る問い」と判定したとき自動で掘る（0=勧めるだけ・既定）。dr_dig_depth: 掘る深さ（1〜2 段）。dr_dig_concepts: 鍵の概念の数の上限
-          "dr_dig_auto": (0, 1, 0), "dr_dig_depth": (1, 2, 2), "dr_dig_concepts": (1, 8, 6)}   # dr_oa_fetch: 1 周に論文の本文（OA）を取りに行く件数（既定 3・上限 12。エキスパートの設定）
-# 名前: (最小, 最大, 既定)。dr_chunks_only: 段 1 を「塊のみ」（学びのメモなし）にする。dr_context が 1 のときだけ効く（測り分け用）
+# llm_reserve: Deep Research が他の利用者のために空けておく枠（既定 0 = 空き枠を全部使う）
+# verify_minutes: 主張を LLM で照合する時間の上限（分）。表の時間より短くしたいときに効く。超えた分は「未照合」と記録する（決まりだけの検査は全件）
+# dr_plan_confirm: 調べる前に計画を見せて、続ける・直す・やめるを選べる（環境変数 CD_DR_PLAN_CONFIRM=0/1 が優先）
+LIMITS = {"llm_parallel": (0, 8, 0), "llm_reserve": (0, 4, 0), "verify_minutes": (1, 120, 20), "dr_plan_confirm": (0, 1, 0)}
+# やめた設定（2026-12-25。docs/design-research-renewal.md §2.1）。古い画面・自動化が送ってきても断らず、保存しない。保存済みの値は読まない
+RETIRED = frozenset({"read_per_aspect", "max_sources", "dr_context", "dr_search", "dr_writing", "dr_citation", "dr_scale", "dr_roles", "dr_intent",
+                     "dr_chunks_only", "dr_snowball", "dr_oa_fetch", "dr_style", "dr_compare_auto", "dr_compare_n", "dr_dig_auto", "dr_dig_depth",
+                     "dr_dig_concepts"})
 
 
 class ResearchKeyError(ValueError):
@@ -110,7 +103,7 @@ def forums() -> list[str]:
 
 
 def limits() -> dict[str, int]:
-    """観点ごとに読むページ数（ふつうの深さ。速い・深いはここから決まる）と出典の上限。範囲外・壊れた値は範囲へ寄せる。"""
+    """調査の設定（LIMITS）。範囲外・壊れた値は範囲へ寄せる。やめた設定の保存済みの値は読まない。"""
     raw = _load().get("limits", {})
     out = {}
     for name, (low, high, default) in LIMITS.items():
@@ -143,7 +136,7 @@ def set_contact_email(value: str) -> None:
 
 
 def flag(name: str) -> bool:
-    """段ごとの入・切（LIMITS の 0/1 の項目）。環境変数 CD_DR_<NAME> が設定より優先。"""
+    """入・切の設定（LIMITS の 0/1 の項目）。環境変数 CD_DR_<NAME> が設定より優先。"""
     import os
 
     env = os.environ.get(f"CD_{name.upper()}")
@@ -152,35 +145,12 @@ def flag(name: str) -> bool:
     return bool(limits().get(name, LIMITS[name][2]))
 
 
-ROLES = ("search", "extract", "verify", "write")   # 段 5: 検索の語の生成（計画・不足の評価）・資料の抜き出し（学びのメモ）・照合（検証・引用）・執筆（章・編集）
-_ROLE_MODEL = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@+\- ]{0,119}$")
-
-
-def roles() -> dict[str, str]:
-    """段ごとのモデル名（空＝今のモデル）。フラグ dr_roles が入のときだけ使われる。"""
-    raw = _load().get("roles", {})
-    return {r: str(raw.get(r) or "") for r in ROLES}
-
-
-def set_roles(values: dict[str, str]) -> None:
-    cleaned = {}
-    for name, value in values.items():
-        if name not in ROLES:
-            raise ResearchKeyError("知らない項目です")
-        text = str(value or "").strip()
-        if text and not _ROLE_MODEL.match(text):
-            raise ResearchKeyError("モデル名として使えません（英数字と . _ : / @ + - だけ）")
-        cleaned[name] = text
-    with _lock:
-        raw = _load()
-        raw["roles"] = {**raw.get("roles", {}), **cleaned}
-        _save(raw)
-
-
 def set_limits(values: dict[str, str]) -> None:
-    """読むページ数・出典の上限を保存する（範囲外・数字でない値は拒む）。"""
+    """調査の設定を保存する（範囲外・数字でない値・知らない名前は拒む。やめた設定は受けて捨てる）。"""
     cleaned = {}
     for name, value in values.items():
+        if name in RETIRED:
+            continue
         if name not in LIMITS:
             raise ResearchKeyError("知らない項目です")
         low, high, _ = LIMITS[name]
@@ -201,11 +171,4 @@ def reset_limits() -> None:
     with _lock:
         raw = _load()
         raw.pop("limits", None)
-        _save(raw)
-
-
-def reset_roles() -> None:
-    with _lock:
-        raw = _load()
-        raw.pop("roles", None)
         _save(raw)

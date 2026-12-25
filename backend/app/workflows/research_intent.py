@@ -27,8 +27,10 @@ from app.workflows import research_tools as rt
 
 logger = logging.getLogger("control_deck.workflows.research_intent")
 
-ROUNDS = {"simple": 1, "normal": 3, "deep": 5}
-READ_BY_DEPTH = {"simple": -2, "normal": 0, "deep": 3}   # 設定の「観点ごとに読むページ数」（ふつう）からの差。既定 5 なら 速い 3・ふつう 5・深い 8
+ROUNDS = {"simple": 1, "normal": 3}     # 調べる周の数の上限（簡単な問い・ふつう）
+READ_PER_ASPECT = 5        # 観点ごとに読むページ数（ふつう）
+READ_BY_DEPTH = {"simple": -2, "normal": 0}     # 簡単な問いは 3 件
+MAX_SOURCES = 20           # 出典の上限
 READ_LATEST_MIN = 5        # 「ニュース」「最新」「今日」など時事の依頼は、速い調査でも最低これだけ読む
 READ_PARALLEL = 4          # ページを同時に読む数（HTTP と reranker だけでチャットの LLM を使わないので、モデルのスロット数とは無関係）
 MIN_RERANK = 0.05          # reranker の点数（0〜1）がこれ未満の結果は、観点に関係が薄いとして落とす（最上位は残す）
@@ -98,8 +100,8 @@ class Intent:
 _REQUEST = re.compile(r"(について|に関して|のことを?|を|は|って)?\s*(詳しく|くわしく|できるだけ|ざっくり)?\s*(調べて|しらべて|調査して|検索して|探して|教えて|知りたい|まとめて|ください|くれ)+.*$")
 
 
-def read_per_aspect(depth: str, intent: "Intent", base: int = 5) -> int:
-    """観点ごとに読むページ数。深さ（simple/normal/deep）で変え、時事の依頼は最低 READ_LATEST_MIN 件。"""
+def read_per_aspect(depth: str, intent: "Intent", base: int = READ_PER_ASPECT) -> int:
+    """観点ごとに読むページ数。簡単な問い（simple）は少なくし、時事の依頼は最低 READ_LATEST_MIN 件。"""
     count = max(2, min(10, base + READ_BY_DEPTH.get(depth, 0)))
     if intent.freshness == "latest" or intent.date_sensitive:
         count = max(count, READ_LATEST_MIN)
@@ -358,7 +360,7 @@ async def _evaluate(intent: Intent, inv: Investigation, base_url: str, model: st
 
 async def investigate(intent: Intent, *, searx, base_url: str, model: str, progress=None, rounds: int | None = None,
                       now: dt.datetime | None = None, llm=None, read=rt.read_page, ranker=rt.rerank_scores,
-                      site_limit: int = 10, read_base: int = 5, max_sources: int = 20, digest=None) -> Investigation:
+                      site_limit: int = 10, read_base: int = READ_PER_ASPECT, max_sources: int = MAX_SOURCES, digest=None) -> Investigation:
     """観点ごとに 検索 → 選別 → 本文を読む（時期が大事なら日付も確かめる）→ 足りない観点だけ追加、を rounds 回まで。"""
     say = progress or (lambda phase, label: None)
     today = (now or rtime.now_jst()).astimezone(rtime.TZ).date()
@@ -370,7 +372,7 @@ async def investigate(intent: Intent, *, searx, base_url: str, model: str, progr
         time_range = "year"
     inv = Investigation(intent=intent)
     rounds = max(1, rounds or (ROUNDS["simple"] if intent.simple else ROUNDS["normal"]))
-    depth = "simple" if rounds <= ROUNDS["simple"] else "deep" if rounds >= ROUNDS["deep"] else "normal"
+    depth = "simple" if rounds <= ROUNDS["simple"] else "normal"
     per_aspect = read_per_aspect(depth, intent, read_base)
     from app.models_mgmt import parallel_slots
 

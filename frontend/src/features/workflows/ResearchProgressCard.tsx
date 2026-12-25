@@ -1,7 +1,7 @@
 /** Only show denominators from the server, not timers or model confidence. */
 import type { DeepResearchResult, ResearchProgress } from "./chatState";
 import { useExpert } from "../../components/ExpertSwitch";
-import { LiveStyleLine, type Rerun } from "./ResearchShape";
+import { LiveChoiceLine, type Rerun } from "./ResearchShape";
 
 const STAGES = [
   ["strategy", "戦略策定"], ["collection", "情報収集"],
@@ -47,7 +47,7 @@ function researchNotices(events: readonly ResearchProgress[]): string[] {
 
 export function ResearchProgressCard({ events = [], status, streaming, onRerun }: {
   events?: readonly ResearchProgress[]; status?: string; streaming?: boolean;
-  /** 止めた・失敗した調査を、勧められた調べ方で調べ直す */
+  /** 止めた・失敗した調査を、勧められた形で調べ直す */
   onRerun?: Rerun;
 }) {
   const stages = new Set(STAGES.map(([id]) => id));
@@ -81,7 +81,7 @@ export function ResearchProgressCard({ events = [], status, streaming, onRerun }
   return (
     <section aria-label="調査の進捗" className="my-1 w-full max-w-xl min-w-0 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
       <h3 className="text-xs font-semibold">調査の進捗</h3>
-      <LiveStyleLine events={events} streaming={streaming} onRerun={onRerun} />
+      <LiveChoiceLine events={events} streaming={streaming} onRerun={onRerun} />
       {researchNotices(events).map((text) => <p key={text} role="status" className="mt-0.5 break-words text-[11px] text-amber-600 dark:text-amber-400">{text}</p>)}
       {expert && <p className="mt-0.5 text-[11px] text-zinc-500">根拠充足率: 未計測</p>}
       {seen.get("verification")?.count && (

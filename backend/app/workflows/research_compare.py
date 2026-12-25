@@ -22,7 +22,6 @@ from urllib.parse import urlsplit
 from app.workflows.research_llm import JSON_TOKENS, call_json, obj, parse_json  # noqa: F401  共通の部品（ほかの段・試験もここから使う）
 from app.workflows.source_url import canonical_url
 
-STYLES = ("survey", "compare")
 DEFAULT_N, MIN_N, MAX_N = 8, 2, 15
 MIN_ATTRS, MAX_ATTRS = 5, 10
 SCOPE_QUERIES = (3, 5)           # 洗い出しの検索の本数（下限・上限）
@@ -50,15 +49,6 @@ _COMPARE_WORDS = re.compile(r"比較|比べ|違い|どれ(が|を)|どっち|お
 def guess_shape(query: str) -> str:
     """計画の LLM が使えないときの語の規則。"""
     return "compare" if _COMPARE_WORDS.search(query or "") else "survey"
-
-
-def decide_style(explicit: str, plan_shape: str, auto: bool) -> tuple[str, str]:
-    """(使う型, 理由)。利用者の明示が最優先。自動の判定は勧めるだけで、auto が入のときだけ表の段を動かす。"""
-    if explicit in STYLES:
-        return explicit, "explicit"
-    if plan_shape == "compare":
-        return ("compare", "auto") if auto else ("survey", "suggested")
-    return "survey", "default"
 
 
 def clamp_n(value: Any) -> int:

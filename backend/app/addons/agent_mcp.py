@@ -1346,7 +1346,7 @@ async def _run_research(arguments: dict[str, Any], user: User, claims: dict[str,
     if block:
         raise HTTPException(status_code=403, detail=block)
     body = SearchBody(
-        query=planned["question"], mode="deep", depth=planned["depth"],
+        query=planned["question"], mode="deep", level=planned["level"], shape=planned["shape"],
         base_url=str(settings.get("base_url") or ""), model=str(settings.get("model") or ""),
         source_types=planned["sources"], local_project_path=planned["project_path"],
     )
@@ -1362,7 +1362,7 @@ async def _run_research(arguments: dict[str, Any], user: User, claims: dict[str,
     record = reports.save(report_body, owner_user_id=user.id, session=session, images_from=None)
     audit.record(db, "opencode.research", user=user, resource_type="opencode_report",
                  resource_id=record["id"], request=request,
-                 metadata={"sources": planned["sources"], "depth": planned["depth"],
+                 metadata={"sources": planned["sources"], "level": planned["level"], "shape": planned["shape"],
                            "external": any(item in research.EXTERNAL_SOURCES for item in planned["sources"])})
     report_text = str(result.get("report") or "")
     from app.integrations.opencode import research as _research

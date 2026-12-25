@@ -314,7 +314,7 @@ def test_workflow_deep_node_uses_shared_assistant_engine(monkeypatch):
         "llm_model": "model-x", "max_search_calls": 30,
     }, {"trigger": {"output": {"topic": "統合を調査"}}}))
     body = captured["body"]
-    assert body.query == "統合を調査" and body.depth == "exhaustive"
+    assert body.query == "統合を調査" and (body.level, body.shape) == ("thorough", "auto")      # 保存済みの depth を読み替える
     assert body.source_types == ["web", "github", "local_code"]
     assert body.max_search_calls == 30 and body.model == "model-x"
     assert result["report"] == "shared report" and result["count"] == 1
@@ -475,13 +475,13 @@ def test_exhaustive_search_budget_and_custom_limit():
     import pytest
     from pydantic import ValidationError
     from app.workflows.chat_router import SearchBody
-    from app.workflows.research_scale import decide
+    from app.workflows.research_budget import TABLE, with_numbers
     from app.workflows.research_verify import BudgetLedger
 
     assert SearchBody(query="topic", max_search_calls=72).max_search_calls == 72
     with pytest.raises(ValidationError):
         SearchBody(query="topic", max_search_calls=73)
-    assert decide("MXene の遮蔽性能は何 dB ですか", 6, 72, 48).search_calls == 72
+    assert with_numbers(TABLE["thorough", "auto"], calls=72).calls == 72
     for total in range(73):
         ledger = BudgetLedger(total)
         assert sum(ledger.alloc.values()) == total

@@ -133,7 +133,7 @@ Ollamaはrequest単位の`num_ctx`を使い、通常値と異なる場合は完�
 
 planは問いごとに`web / academic / github / patent / market / direct`を選ぶ。
 
-- academic: OpenAlex、Crossref、arXiv、Europe PMC、DBLP、DOAJを並列検索し、titleで重複排除
+- academic: OpenAlex、Crossref、arXiv、Europe PMC、DOAJを並列検索し（DBLPはロボット確認の応答しか返らないため2026-12-25にやめた）、titleで重複排除
 - patent: PatentsViewを検索し、発明のabstract、出願/公開情報、assigneeを一次根拠化。APIキーは既存の暗号化
   Workflow Secret `PATENTSVIEW_API_KEY`を利用し、値をログやmessage metaへ出さない
 - market: SEC EDGARの企業開示を一次情報として検索
@@ -220,6 +220,8 @@ Ollama Qwen3.6-27B Q5_K_Mのモデル個別設定を`deep_research_num_ctx=26214
 ノードの存在だけで高品質な反復調査と誤認し得るため、この実装は廃止し、アシスタントの`run_deep_research`、
 LLM runtime provider、Deep Research専用CTX、SearXNG、本文/PDF取得、GitHub adapterをそのまま共有する。
 
+> **2026-12-25**: 検索深度の4段はやめ、深さ（しっかり・とことん）と形（自動・表・つながりの図）の表（`research_budget.TABLE`）が、round・検索回数・資料の数・時間を決める。ノードの保存済みの`depth`は読み替える（exhaustiveはとことん、ほかはしっかり）。個別上書きの扱いは以下のまま。詳しくは`design-research-renewal.md`。
+
 検索深度はquick（2 round/8 search）、standard（3/24）、deep（4/48）、exhaustive（最大6/72）を用意し、
 ノードではround、検索呼出し、根拠context、report tokenを有限範囲で個別上書きできる。アシスタントも同じ深度と
 source portfolioを設定画面で選択する。通常はstandardで入力・出力を確認してからdeep/exhaustiveへ上げる。
@@ -243,5 +245,5 @@ tool call上限と同様に、ControlDeckではserver job、source portfolio、p
 
 - 場所は連絡先なしで引ける OpenAlex の情報を使う。順は ①OA の PDF（出版社・リポジトリ）②arXiv の版（locations の arXiv・DOI `10.48550/arXiv.`）③OA の HTML（`oa_url`・landing page）。OA でない場所は入れない。検索結果の論文は `meta.oa_urls` に持ち、DOI しか無い論文は `external_search.oa_lookup` が OpenAlex を 1 回引く。
 - Unpaywall は利用者が連絡先（エキスパートの設定・既定は空）を入れたときだけ。空なら呼ばず、OpenAlex の `mailto` も付けない。架空の連絡先は送らず、保存もできない。
-- 取りに行く件数は `dr_oa_fetch`（既定 3・上限 12）。要旨で関連を絞った順の上位だけ本文を取る順は変えない。1 件につき最大 3 つの場所を試し、出版元の壁は回避しない。
-- 検索元の失敗は黙らず診断（取得上の制限）に残す。dblp は Anubis のロボット確認を返すため使えない（回避しない）。OpenAlex の 429 は 1 回だけやり直す。
+- 取りに行く件数は深さの表（しっかり 1 周 3 件・とことん 6 件。設定 `dr_oa_fetch` は 2026-12-25 にやめた）。要旨で関連を絞った順の上位だけ本文を取る順は変えない。1 件につき最大 3 つの場所を試し、出版元の壁は回避しない。
+- 検索元の失敗は黙らず診断（取得上の制限）に残す。dblp は Anubis のロボット確認を返すため使えず（回避しない）、2026-12-25 に情報源から外した。OpenAlex の 429 は 1 回だけやり直す。
