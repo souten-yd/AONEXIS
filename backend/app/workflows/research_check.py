@@ -405,7 +405,8 @@ class Checker:
         note = "（推論）" if claim["verdict"] == "inferred" else ""
         if claim["verdict"] == "derived" and (d := claim.get("derivation")):
             note = f"（計算: {d['formula']} = {d['value']} {d['unit']}）"
-        return f"- {claim['text']}{note}" + "".join(f"[{n}]" for n in cited)
+        text = claim["text"].removesuffix("。")      # 断りは句点の前に置く。後ろに置くと、引用の点検が断りだけを 1 文と数え、同じ印を 2 度付けた
+        return f"- {text}{note}{claim['text'][len(text):]}" + "".join(f"[{n}]" for n in cited)
 
     def prune(self, claims: list[dict]) -> list[dict]:
         """本文に残す主張。食い違う・根拠の文に無いと判定した物は外す（記録は finish が「外した文」に書く）。時間切れの物は残す。"""

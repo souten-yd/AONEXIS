@@ -102,7 +102,9 @@ def test_the_same_fact_becomes_one_row_with_the_sources_that_back_it(parallel):
     assert "用語集" not in report and metrics["arranged"]["dropped"] == [ROWS[6]]
     assert listing.index("### 価格") < listing.index("相場は110万円")                                            # 移した行
     assert {k: metrics["arranged"][k] for k in ("joined", "moved", "differ", "failed")} == {"joined": 1, "moved": 1, "differ": 1, "failed": ""}
-    assert all(c["verdict"] == "supported" for c in checker.claims) and len(checker.claims) == 7 + 1                # 外した行・寄せた行は、主張にも数えない。結論に選んだ 2 行のうち、同じ事の繰り返しは置かない
+    assert all(c["verdict"] == "supported" for c in checker.claims) and len([c for c in checker.claims if not c["lead"]]) == 7      # 外した行・寄せた行は、主張にも数えない
+    lead = [c["text"] for c in checker.claims if c["lead"]]
+    assert len(lead) == len(set(lead)) <= rcc.FEW                                                                    # 同じ事の繰り返しは置かない
 
 
 def test_rows_that_explain_a_new_word_are_not_left_out():
@@ -155,7 +157,7 @@ def test_the_conclusion_is_made_of_checked_rows_as_they_are():
     chosen = re.search(r"(?m)^4 (.*)$", listing).group(1)
     assert report.startswith("## 結論\n\n- " + chosen) and f"- {FACT}[1][2]" in report.split("## 観点ごとの一覧")[0]
     lead = [c for c in checker.claims if c["lead"]]
-    assert [c["verdict"] for c in lead] == ["supported"] * 2 and all(c["dup_of"] for c in lead) and not any(FACT == t for t, _ in llm.asked[len(ROWS):])
+    assert {c["verdict"] for c in lead} == {"supported"} and 2 <= len(lead) <= rcc.FEW and all(c["dup_of"] for c in lead) and not any(FACT == t for t, _ in llm.asked[len(ROWS):])
     out = run(checker.finish(report, missing_sections=[]))
     assert f"- {FACT}[1][2]" in out["report"].split("## 観点ごとの一覧")[0]      # 引用を直す段でも外れない
 
@@ -411,3 +413,22 @@ def test_a_missed_restatement_keeps_its_source_only_when_it_backs_the_row():
     for refuse, marks in {(): "[1][2]", (2,): "[1]"}.items():
         report, metrics, _ = write(Llm("変えません", refuse=refuse, rows=rows))
         assert f"- {FACT}{marks}\n" in report and metrics["arranged"]["joined"] == (not refuse) and (rows[1] in report) == bool(refuse)
+
+
+def test_a_short_conclusion_is_filled_from_the_topics_it_does_not_mention():
+    """根拠: 「効果が確かめられている方法はどれか」に、結論が認知行動療法の 2 行だけになり、運動や光の行は本文に埋もれた（2026-12-25 の実物）。
+    評価: 触れていない観点の、数値のある行だけが 1 つずつ足され、FEW 行で止まる。足りていれば何も足さない。"""
+    row = lambda section, text: {"section": section, "text": text}      # noqa: E731
+    used = row("認知行動療法", "寛解は 54% である。")
+    rows = [used, row("認知行動療法", "効果量は 0.98 である。"), row("運動", "運動は大切である。"), row("運動", "得点が 3.22 良くなった。"), row("光", "光で 10 分早まる。"), row("食事", "28 日で 5% 良くなった。")]
+    assert [r["section"] for r in rcc.fill(["1 行目"], rows, [used])] == ["運動", "光", "食事"] and rcc.fill(["1 行目"], rows, [used])[0] is rows[3]
+    assert len(rcc.fill(["済"] * (rcc.FEW - 1), rows, [used])) == 1 and not rcc.fill(["済"] * rcc.FEW, rows, [used])
+
+
+def test_a_note_goes_before_the_full_stop():
+    """根拠: 「改善する。[15]（推論）[15]」と、同じ出典の印が 2 つ付いた（2026-12-25 の実物）。"""
+    from app.workflows.research_check import Checker
+
+    claim = {"text": "睡眠の質を改善する。", "verdict": "inferred", "cited": [15], "per_source": {}}
+    assert Checker.line(None, claim) == "- 睡眠の質を改善する（推論）。[15]"
+    assert Checker.line(None, {**claim, "text": "差は 3 点", "verdict": "supported"}) == "- 差は 3 点[15]"

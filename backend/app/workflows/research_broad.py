@@ -143,7 +143,8 @@ LIST_RULES = (
     "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を日本語の 1 文（「だ・である」で 110 字以内。英語の資料も日本語に訳す）で書く。例:\n"
     "12.3 〇〇の価格は 2025 年に平均 △△ 円だった（A 社が集めた見積もり 20 件）。\n"
     "- 資料が付けている条件を落とさない。上限・最大・平均・目安・見込みの別、だれが調べた何件の値か、どの製品・地域・業種・場合の話か、何と比べた値か。すぐ後の文に断りがあれば、それも入れる。長くなるときは、条件を残してほかの事を削る。\n"
-    "- 問いの答えに使える、具体的なことを選ぶ。だれが・何を・なぜ・どれだけ、が入る事例や数値を先にする。「課題がある」「重要である」だけの行は書かず、何がどう課題なのかを書く。研究なら、「効果を調べた」「2 つを比べた」ではなく、その結果（何が、どれだけ変わったか）を書く。結果が書いていなければ「なし」にする。\n"
+    "- 問いの答えに使える、具体的なことを選ぶ。だれが・何を・なぜ・どれだけ、が入る事例や数値を先にする。「課題がある」「重要である」だけの行は書かず、何がどう課題なのかを書く。研究なら、「効果を調べた」「2 つを比べた」ではなく、その結果（何が、どれだけ変わったか）を書く。結果が書いていなければ「なし」にする。"
+    "点が低いほど良い尺度もあるので、点の増減を「良くなる・悪くなる」と決めつけず、資料がどちらと言っているかを確かめて、「〇〇の点が 3 下がった（改善）」のように書く。\n"
     "- 同じ事は 1 度だけ書く。似た資料が続くときは、まだ書いていない値・事例・条件を選ぶ。もう書いた事しか無い資料は「なし」にする。\n"
     "- 問いの答えになることが書いていない資料は、「47 なし」のように、資料の番号と「なし」だけを書く。同じ言葉を使っていても、別の用途・規模・業種・分野・国の物の話は、答えにならない。\n"
     "- 何についての話かが、その行だけで分かるように主語を書く。\n"
@@ -401,7 +402,11 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         instead = [used[0] for i, (_, used) in enumerate(written) if i not in proved]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
         written = [written[i] for i in proved]
     lead = [checker.compose("結論", text, [rows[n] for n in used]) for text, used in written]
-    lead += checker.repeat("結論", rcc.beside([c["text"] for c in lead], [rows[i] for i in dict.fromkeys([*instead, *rcc.read(picked, len(rows))])]))
+    told = {n for _, used in written for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
+    more = rcc.beside([c["text"] for c in lead], [rows[i] for i in dict.fromkeys([*instead, *rcc.read(picked, len(rows))]) if i not in told])
+    if picked:
+        more += rcc.fill([c["text"] for c in [*lead, *more]], rows, [*more, *(rows[n] for n in told)])
+    lead += checker.repeat("結論", more)
     report = "\n\n".join(filter(None, [
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) if picked or not rows else dr._missing_chapter("結論", missing_reason(missing, "結論")),
         *chapters,
