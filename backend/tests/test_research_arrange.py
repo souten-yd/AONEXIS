@@ -82,10 +82,10 @@ class Llm:
         return {"arrange": self.arrange, "next": self.unknown, "conclusion": self.conclusion, "seek": self.found}[kind]
 
 
-def write(llm, *, judged=True, parallel=1, chapter=None):
+def write(llm, *, judged=True, parallel=1, chapter=None, asked=()):
     async def go():
         checker = rc.Checker(SOURCES, llm, parallel=parallel) if judged else None
-        plan = dr.DeepPlan(objective="o", sub_questions=["補助", "価格"], search_queries=["補助金", "価格"])
+        plan = dr.DeepPlan(objective="o", sub_questions=["補助", "価格"], search_queries=["補助金", "価格"], intent={"asked": list(asked)})
         report, metrics = await rb.write("家庭用蓄電池の補助と価格", plan, SOURCES, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=90_000,
                                          checker=checker, groups=[rb.Group("補助", [1, 2, 3, 4, 5]), rb.Group("価格", [6, 7, 8, 9], chapter=chapter)])
         return report, metrics, checker
@@ -196,7 +196,18 @@ def test_an_answer_with_a_figure_the_rows_do_not_have_is_never_shown():
 
 
 def test_the_question_s_own_items_are_put_to_the_writer_of_the_conclusion():
-    assert "問いが聞いているのは「効果の違い」「費用の違い」。" in rcc.prompt("違いは？", [], [], ["効果の違い", "費用の違い"]) and "問いが聞いているのは" not in rcc.prompt("違いは？", [], [])
+    assert "1 効果の違い\n2 費用の違い\n" in rcc.prompt("違いは？", [], [], ["効果の違い", "費用の違い"]) and "聞いているのは次の事" not in rcc.prompt("違いは？", [], [])
+
+
+def test_what_the_list_cannot_answer_is_said_and_not_replaced():
+    """目的: 聞かれた事の答えが一覧に無いとき、近い話で埋めずに、無いと言う。
+    根拠: 「続かなかった理由」を聞いた問いで、休日の取りにくさや 2030 年の人手の予測が結論に並び、伏せた採点で「半分に答えていない」とされた（2026-12-25）。
+    対象: research_conclude.absent・fill・research_broad の結論。評価: 「無し 2」が聞かれた事の名前になって 1 行で出る。見込みの行と、単位の無い数値の行は足さない。"""
+    assert rcc.absent("答え 1: ある。\n無し 2、3\n無し 9", 3) == [1, 2] and rcc.absent("答え 2: 効果は無し 2 である。", 3) == []
+    row = lambda section, text: {"section": section, "text": text, "verdict": "supported"}      # noqa: E731
+    assert rcc.fill([], [row("将来", "2030 年に 187 万人の不足に増える見込みである。"), row("設定", "速くするため m=16 にした。"), row("人数", "在留者は 67,871 人である。")], []) == []
+    report, _, _ = write(Llm("変えません", conclusion="無し 1"), asked=["続かなかった理由"])
+    assert "> 「続かなかった理由」の答えは、集めた資料には見つかりませんでした。" in report
 
 
 def test_the_conclusion_is_short_and_a_reply_that_is_not_numbers_is_refused():

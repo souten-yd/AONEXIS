@@ -15,9 +15,11 @@ from dataclasses import dataclass
 from app.workflows.claim_check import _terms
 
 MIN_CHARS, MAX_CHARS = 30, 240      # これより短い行（表の升・見出し）は次とつなぎ、長い文は読点か空白で切る
+PLACE_CHARS = 40                    # 見出し 1 つを見せる字数
 CELLS_CHARS = 140                   # 短い行が続く所（表）を 1 つにまとめる長さ
 Point = tuple[int, int]             # (資料の番号, 文の番号)。どちらも 1 始まり。文の 0 は「資料だけ」
 _END = re.compile(r"[。．！？!?]+[」』）)\]*]*|\.(?=\s+[A-Z0-9“\"(\[])")
+_HEADING = re.compile(r"^(#{1,6})[ \t]+(\S[^\n]{0,300})$", re.M)
 _SOFT = re.compile(r"[、，,;；]\s*|\s+")
 
 
@@ -77,6 +79,8 @@ def split(text: str) -> list[Sentence]:
 
 
 _FIGURE = re.compile(r"\d[\d,.]*\s*(?:[%％°℃]|[A-Za-zµμΩ]{1,4}\b|[一-鿿ァ-ヶ])")
+_PRICE = re.compile(r"費用|価格|料金|値段|相場|コスト|cost|price", re.I)
+_MONEY = re.compile(r"\d\s*(?:円|万円|億円|ドル|ユーロ)|[¥￥$€£]\s*\d")
 _CLOSED = re.compile(r"[。．.!！」）)]$")
 _ASK = re.compile(r"[？?]\s*$")
 _LINKS = re.compile(r"https?://|(?:[\w.-]+/){3,}|©|Cookie|cookie|ログイン|関連記事|お問い合わせ|Sign in")
@@ -160,6 +164,7 @@ class Shelf:
     def __init__(self, sources: list[dict]) -> None:
         self.sources = sources
         self._split: dict[int, list[Sentence]] = {}
+        self._titles: dict[int, list[tuple[int, int, str]]] = {}
 
     def sentences(self, n: int) -> list[Sentence]:
         if n not in self._split:
@@ -172,6 +177,64 @@ class Shelf:
 
     def title(self, n: int) -> str:
         return " ".join(str(self.sources[n - 1].get("title") or "").split())
+
+    def place(self, n: int, s: int) -> str:
+        """文のある所: 上の見出し（2 段まで）と、表の行なら列の名前。文だけを渡すと、だれの・何の値かが分からない
+        （料金のページで、レッドライト治療の 2 年目の費用を、隣の治療の費用として書いた。2026-12-25）。"""
+        own, body = self.sentences(n), str(self.sources[n - 1].get("snippet") or "")
+        if not 1 <= s <= len(own):
+            return ""
+        if n not in self._titles:
+            title = "".join(self.title(n).split())
+            found = [(m.start(), len(m[1]), name[:PLACE_CHARS]) for m in _HEADING.finditer(body) if (name := " ".join(m[2].split()).strip("# ")) and "".join(name.split()) not in title]
+            whole = min((level for _, level, _ in found), default=0)      # いちばん上の段が 1 つだけなら、ページの題名
+            self._titles[n] = [x for x in found if x[1] > whole] if sum(level == whole for _, level, _ in found) == 1 and len(found) > 1 else found
+        path: list[tuple[int, str]] = []
+        for at, level, name in self._titles[n]:
+            if at >= own[s - 1].at:      # 自分の頭の見出しは、文に書いてある
+                break
+            path = [*(p for p in path if p[0] < level), (level, name)]
+        if own[s - 1].text.startswith("#"):      # 文の頭の見出しより上の段だけ
+            path = [p for p in path if p[0] < len(own[s - 1].text) - len(own[s - 1].text.lstrip("#"))]
+        names = [name for _, name in path[-2:]]
+        if "|" in own[s - 1].text:
+            above = body[:own[s - 1].at].rstrip(" ").split("\n")
+            above = above[:-1] if above and not above[-1].strip() else above
+            top = ""
+            for line in reversed(above):
+                if "|" not in line:
+                    break
+                top = line if re.search(r"[^\s|:-]", line) else top
+            if top:
+                names.append("列: " + " ".join(top.split())[:2 * PLACE_CHARS])
+        return " ＞ ".join(names)
+
+    def lines(self, points: Iterable[Point], mark: Iterable[Point] = ()) -> list[str]:
+        """文を番号つきで並べる。見出しの所が変わるたびに、〔見出し〕の行を挟む。mark の文には「→」を付ける。"""
+        out, last, mark = [], ("", 0), set(mark)
+        for n, s in points:
+            if (here := self.place(n, s)) and (here, n) != last:
+                out.append(f"〔{here}〕")
+            last = (here, n)
+            out.append(f"[{n}.{s}] {'→ ' if (n, s) in mark else ''}{self.text(n, s)}")
+        return out
+
+    def across(self, numbers: Iterable[int], focus: str, room: int, per: int = 2) -> list[Point]:
+        """numbers の資料の全部から、focus に答えていそうな、値のある文。1 件の資料から per 個まで。
+        資料は 1 つの観点にしか渡さないので、別の観点で集めた資料に載っている値段や年齢が、抜けていた。"""
+        pool = [(n, s, x) for n in numbers for s, x in enumerate(self.sentences(n), 1) if _FIGURE.search(x.text) and not _ASK.search(x.text) and not _LINKS.search(x.text)]
+        own, money = _terms(focus), bool(_PRICE.search(focus))
+        has = [own & _terms(f"{self.place(n, s)} {x.text}") for n, s, x in pool]
+        count = Counter(t for terms in has for t in terms)
+        hits = [sum(math.log(1 + len(pool) / count[t]) for t in terms) for terms in has]
+        top = max(hits, default=0.0)
+        scored = [(hit / top + 0.5 * (money and bool(_MONEY.search(x.text))) + 0.1 * min(2, len(_FIGURE.findall(x.text))), n, s) for hit, (n, s, x) in zip(hits, pool) if top and hit >= 0.5 * top]
+        out: list[Point] = []
+        for _, n, s in sorted(scored, key=lambda x: (-x[0], x[1], x[2])):
+            if sum(m == n for m, _ in out) < per and len(self.text(n, s)) <= room:
+                out.append((n, s))
+                room -= len(self.text(n, s))
+        return sorted(out)
 
     def nearest(self, n: int, claim: str, count: int = 1) -> list[int]:
         """claim に語の近い文の番号。番号を付けずに資料だけを挙げた項目と、広い見直しに使う。"""
@@ -188,4 +251,4 @@ class Shelf:
         """書き手に渡す 1 件分。"""
         source = self.sources[n - 1]
         picked = pick(self.sentences(n), f"{source.get('query', '')} {focus}", room)
-        return f"[{n}] ({source.get('source', '')}{note}) {self.title(n)}\n" + "\n".join(f"[{n}.{s}] {self.text(n, s)}" for s in picked)
+        return f"[{n}] ({source.get('source', '')}{note}) {self.title(n)}\n" + "\n".join(self.lines((n, s) for s in picked))
