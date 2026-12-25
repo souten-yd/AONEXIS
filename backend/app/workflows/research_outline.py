@@ -194,17 +194,38 @@ _COMMON = {"AI", "IT", "DX", "ICT", "IoT", "SNS", "PC", "EC", "EV", "LED", "CO2"
 _LOCAL = re.compile(r"費用|価格|料金|相場|値段|保険|制度|補助|助成|法律|規制|規則|時期|年齢|企業|会社|店|施設|失敗|成功|人材|教育")
 
 
-def at_home(rows: list[tuple[str, str]], core: str, *, half: bool) -> list[tuple[str, str]]:
-    """日本語の問いの観点（名前, 検索語）のうち、英語で探す物を日本語に替える。費用・始める時期・会社の実例のように国で変わる観点は全部。half なら、ほかも英語を半分までにする。
-    近視の治療の費用がドルとユーロばかりになり、中小企業の生成 AI の問いでは、日本の会社の実例が 1 つも集まらなかった（2026-12-25）。"""
-    def told(name: str) -> str:
-        words = [w for w in core.split() if len(_PLAIN.sub("", w)) > 1 and w not in name][:3]
-        own = [w for w in re.split(r"ごとの?|[の・、と\s]+", name) if len(w) > 1 and not re.fullmatch(r"(?:各|それぞれ).*|目安|状況|具体.*", w)]
-        return " ".join(dict.fromkeys([*words, *own, *(["相場"] if re.search("費用|価格|料金", name) else [])]))[:QUERY_CHARS] if words else ""
+def _told(core: str, name: str) -> str:
+    """観点の名前から作る、日本語の検索語。core（問い全体の検索語）に対象の名前が無ければ空。"""
+    words = [w for w in core.split() if len(_PLAIN.sub("", w)) > 1 and w not in name][:3]
+    own = [w for w in re.split(r"ごとの?|[の・、と\s]+", name) if len(w) > 1 and not re.fullmatch(r"(?:各|それぞれ).*|目安|状況|具体.*", w)]
+    return " ".join(dict.fromkeys([*words, *own, *(["相場"] if re.search("費用|価格|料金", name) else [])]))[:QUERY_CHARS] if words else ""
 
-    away = [i for i, (name, query) in enumerate(rows) if not is_japanese(query) and not _LOCAL.search(name)]
+
+def answers_asked(names: list[str], asked: list[str]) -> set[int]:
+    """問いが聞いている事にあたる観点の番号。計画は聞かれている事を先に並べるので、前からその数だけと、見出しに同じ 3 字以上の言葉がある物。"""
+    runs = {a[i:i + 3] for a in asked for i in range(len(a) - 2)}
+    return {i for i, name in enumerate(names) if i < len(asked) or any(name[j:j + 3] in runs for j in range(len(name) - 2))}
+
+
+def in_own_words(outline: Outline, searched: list[str]) -> list[tuple[str, int]]:
+    """（検索語, 観点の番号）。問いが聞いている事なのに英語でしか引いていない観点を、問いの言葉で引き直す。searched は使った検索語。
+    「在宅勤務に向かない仕事は」を英語 1 本でしか引かず、2 周目を聞かれていない観点に使って、仕事の名前が 1 つも出なかった（2026-12-26 の採点）。"""
+    if not is_japanese(outline.question) or not outline.ja:
+        return []
+    core = re.sub(r"\s*20\d\d年", "", outline.ja[0])
+    due = answers_asked([a.name for a in outline.aspects], outline.asked)
+    rows = {_told(core, a.name): i for i, a in enumerate(outline.aspects) if i in due and not is_japanese(a.query) and f"（{a.query[:10]}" not in a.name}
+    return [(query, rows[query]) for query in distinct(list(rows), searched)]
+
+
+def at_home(rows: list[tuple[str, str]], core: str, *, half: bool, asked: list[str] | None = None) -> list[tuple[str, str]]:
+    """日本語の問いの観点（名前, 検索語）のうち、英語で探す物を日本語に替える。費用・始める時期・会社の実例のように国で変わる観点は全部。
+    half なら、問いが聞いている事も全部替え、ほかも英語を半分までにする。
+    近視の治療の費用がドルとユーロばかりになり、中小企業の生成 AI の問いでは、日本の会社の実例が 1 つも集まらなかった（2026-12-25）。"""
+    due = answers_asked([name for name, _ in rows], asked or []) if half else set()
+    away = [i for i, (name, query) in enumerate(rows) if not is_japanese(query) and not _LOCAL.search(name) and i not in due]
     kept = {*(away[:len(rows) // 2] if half else away), *(i for i, (name, query) in enumerate(rows) if f"（{query[:10]}" in name)}      # 後ろは、検索語を名前にした観点
-    return [(name, query if is_japanese(query) or i in kept else told(name) or query) for i, (name, query) in enumerate(rows)]
+    return [(name, query if is_japanese(query) or i in kept else _told(core, name) or query) for i, (name, query) in enumerate(rows)]
 
 
 def kinds_of(question: str) -> list[str]:
@@ -273,7 +294,7 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
                 and distinct([query], [a.query for a in aspects]):
             aspects.append(Aspect(name, query))
 
-    for name, query in at_home(rows, core, half="academic" not in kinds) if ja and is_japanese(question) and not worldwide else rows:
+    for name, query in at_home(rows, core, half="academic" not in kinds, asked=_texts(data.get("asked"), NAME_CHARS)[:MAX_ASKED]) if ja and is_japanese(question) and not worldwide else rows:
         add(name, fit(query))
     for name in SPARE_ASPECTS:
         if len(aspects) >= MIN_ASPECTS:

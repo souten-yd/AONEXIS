@@ -109,6 +109,7 @@ class Group(NamedTuple):
     chapter: Callable[[list[dict], Callable[[dict], str]], str] | None = None
     most: int = 0                                     # 書き出す行の数の上限（0 なら、資料の数と each から決める）
     trim: Callable[[list[Row]], list[Row]] | None = None      # 書けた行のうち、載せる物を選ぶ（照合の前に減らす）
+    hint: str = ""                                    # 引き直すときに、about と一緒に見る語（その観点の検索語。見出しは日本語で、資料は英語のことがある）
 
 
 def _clean(query: Any) -> str:
@@ -259,7 +260,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
 
         rows, reason = await rows_of(whole, allowed, room)
         if len(rows) < THIN and rest and not reason and not group.chapter and not clock.over(LIST_PART):      # この観点の検索が外れた。集めた資料の全部から、この観点に触れた文だけを抜いて、もう一度
-            around = shelf.across([n for g in groups if not g.chapter for n in g.numbers], about, WIDE_CHARS, 3, valued=False)
+            around = shelf.across([n for g in groups if not g.chapter for n in g.numbers], f"{about} {group.hint}", WIDE_CHARS, 3, valued=False)
             around = shelf.beside(around, WIDE_CHARS // 2)
             if around:
                 more, _ = await rows_of(f"{head}資料から抜いた文:\n" + "\n".join(shelf.lines(around)) + f"\n\n多くても {THIN * 2} 項目を書いてください。", {n for n, _ in around}, 200 + 70 * THIN * 2)
