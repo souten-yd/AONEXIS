@@ -54,3 +54,12 @@ def test_a_query_keeps_whom_the_question_is_about():
     assert ro.with_who("近視治療 費用", "近視の治療の費用") == "近視治療 費用"
     out = ro.complete_outline(question, {"aspects": [{"name": "費用", "query": "近視治療 費用 相場"}], "ja": ["子ども 近視 進行抑制"]})
     assert out.aspects[0].query == "子ども 近視治療 費用 相場"
+
+
+def test_queries_for_software_used_everywhere_stay_in_english_and_words_are_not_cut_in_half():
+    """目的: 世界で使われるソフトの問いの英語の検索語を、日本語に替えない。替えるときは、語を途中で切らない。
+    根拠: pgvector の問いで「pgvector vs vector database cost comparison」が「PostgreSQL pgvector ベクトルデータベース 規模ご 費用 相場」に替わった（2026-12-25 の実物）。
+    対象: complete_outline・at_home。評価: 小文字の名前でも、問いと英語の句の両方にあれば替えない。「〇〇ごと」は「〇〇」になる。"""
+    plan = {"aspects": [{"name": "規模ごとの費用", "query": "pgvector vs vector database cost comparison"}], "ja": ["pgvector 比較"], "phrases": ["pgvector"]}
+    assert ro.complete_outline("pgvector と専用のデータベースのどちらを使うか。規模ごとの費用", plan).aspects[0].query == "pgvector vs vector database cost comparison"
+    assert ro.at_home([("規模ごとの費用", "cost by size")], "蓄電池 導入", half=False) == [("規模ごとの費用", "蓄電池 導入 規模 費用 相場")]

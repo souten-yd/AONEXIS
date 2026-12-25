@@ -190,7 +190,7 @@ def at_home(rows: list[tuple[str, str]], core: str, *, half: bool) -> list[tuple
     近視の治療の費用がドルとユーロばかりになり、中小企業の生成 AI の問いでは、日本の会社の実例が 1 つも集まらなかった（2026-12-25）。"""
     def told(name: str) -> str:
         words = [w for w in core.split() if len(_PLAIN.sub("", w)) > 1 and w not in name][:3]
-        own = [w for w in re.split(r"[の・、と\s]+", name) if len(w) > 1 and not re.fullmatch(r"(?:各|それぞれ).*|目安|状況|具体.*", w)]
+        own = [w for w in re.split(r"ごとの?|[の・、と\s]+", name) if len(w) > 1 and not re.fullmatch(r"(?:各|それぞれ).*|目安|状況|具体.*", w)]
         return " ".join(dict.fromkeys([*words, *own, *(["相場"] if re.search("費用|価格|料金", name) else [])]))[:QUERY_CHARS] if words else ""
 
     away = [i for i, (name, query) in enumerate(rows) if not is_japanese(query) and not _LOCAL.search(name)]
@@ -243,6 +243,8 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
     other = [w for n in names for w in (*re.findall(rf"{re.escape(n)}\s?(?:と|や|か|・|、)\s?{noun}", question), *re.findall(rf"{noun}\s?(?:と|や|か|・|、)\s?{re.escape(n)}", question))]
     known = {n.casefold() for n in proper.findall(" ".join([question, *ja, *en, *phrases]))} if names else set()
 
+    # 問いと英語の句の両方に出る英字の語（pgvector のような小文字の名前も）があれば、世界で使われる物の話なので、英語の検索語を日本語に替えない
+    worldwide = {w for w in latin_words.findall(question) if w.casefold() in core_words} - _COMMON
     heads, topic = topic_of(question)
 
     def fit(query: str) -> str:
@@ -259,7 +261,7 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
                 and distinct([query], [a.query for a in aspects]):
             aspects.append(Aspect(name, query))
 
-    for name, query in at_home(rows, core, half="academic" not in kinds) if ja and is_japanese(question) and not set(names) - _COMMON else rows:
+    for name, query in at_home(rows, core, half="academic" not in kinds) if ja and is_japanese(question) and not worldwide else rows:
         add(name, fit(query))
     for name in SPARE_ASPECTS:
         if len(aspects) >= MIN_ASPECTS:
