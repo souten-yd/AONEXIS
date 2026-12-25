@@ -940,7 +940,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-research-search", "workflows", "web", "egress", "Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索",
           ("confidential", "ssrf_guard", "approval"),
           _o("workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py",
-             "workflows/research_snowball.py", "workflows/research_compare.py", "workflows/research_brainstorm.py", "workflows/research_concepts.py", "workflows/research_budget.py", "workflows/research_levels.py", "workflows/research_llm.py", "workflows/deep_research.py",
+             "workflows/research_snowball.py", "workflows/research_brainstorm.py", "workflows/research_budget.py", "workflows/research_levels.py", "workflows/research_llm.py", "workflows/deep_research.py",
              "workflows/chat_router.py"), "external",
           "ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。"
           "チャットから明示した学術のみの選択は、公開・所有者を確認済みで添付等のない対話送信に限り、質問語句による学術除外を上書きする。"
@@ -949,13 +949,10 @@ ROUTES: tuple[Route, ...] = (
           "DOI から open access の本文の場所を引く OpenAlex の works（api.openalex.org・best_oa_location・locations。連絡先なし・DOI の形だけ送る）と、利用者が設定の連絡先（既定は空）を入れたときだけ Unpaywall（api.unpaywall.org・空なら呼ばず、OpenAlex の mailto も付けない。架空の連絡先は送らない）。どれも external_search._client（egress の検査つき）で出る。公開の情報源を使う調べで、情報源に論文があるときに動く。"
           "段 2b（引用のたどり・research_snowball）: 今は使っていない（会話・Workflow・MCP のどこからも動かさない）。動かすときは、上位の学術資料の DOI を api.openalex.org へ送り、参考文献・被引用を取る（external_search.openalex_links・_client 経由）。"
           "守る資料・秘密の会話・外部調査の禁止では動かさない（DOI・題名を外へ送らない）。"
-          "段「比べる（表）」（2026-12-18・research_compare・結果の形に「表」を選んだとき）: 対象の洗い出し・対象ごとの仕様・価格の検索と本文の取得。"
-          "新しい通信先は作らず、呼び出し側が渡す web_search・page_fetch（検索エンジン・Web 収集の egress）だけを使い、始める前に ensure_external_allowed を通る。"
-          "秘密の会話・守る資料・外部調査の禁止では動かさない。LLM が抜いた値は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ不明にする。"
-          "問いが名指しした対象（LLM が挙げ、問いの文に実在すると機械で確認）は必ず行に入れ、埋まらなくても外さず、不明の枠と外した行に理由を残す（2026-12-19）。原典への届き方（2026-12-18）: 対象ごとに LLM が原典の持ち主のドメインを推定し（1 回）、そのドメインへ絞った検索（site:）と、SearXNG の検索エンジンを一般の Web 用（bing・yahoo）に名指しした検索（ニュースを外す）を足す。"
-          "ドメインへ直接つなぐ通信は足さない（検索結果の URL を既存の取得 egress で読むだけ・robots・拒否は回避しない）。論文の対象は既存の学術検索（external_search.federated）を使う。新しい通信先なし。"
+          "結果の形の「表」（research_compare）と「つながりの図」（research_concepts）は、自分では検索も取得もしない（2026-12-25 に作り替え）。本流が集めて選んだ資料の文から組み、値と関係は本文と同じ照合を通す。"
+          "表の足りない所は、本流の 2 回目の集めの検索語に混ぜる（検索の本数は増やさない。同じ出口・同じ検査。Web を使えない調べでは足さない）。外へ出ないので、守る資料・秘密の会話でも、手元の資料だけから作れる。"
           "段「求めていることのブレスト」（2026-12-18・research_brainstorm）: 今は使っていない。動かすときは、計画の前に、LLM が意図の仮説を広げ（1 回）、人が気にしている点を裏づける短い検索を最大 2 本（「<主題> よくある質問」「<主題> 注意点」）と LLM 1 回で足す。"
-          "検索は呼び出し側が渡す web_search だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では検索せず仮説だけ。新しい通信先は作らない。段「根っこまで掘る」（2026-12-18・research_concepts・深さに「とことん」か、結果の形に「つながりの図」を選んだとき）: 鍵の概念（ブレストの concepts と、集めた資料から LLM が拾うもの）ごとに、定義・仕組み・上の層での効き方を調べる検索（Web 2〜3 本・学術 1 本。Web は一般の Web 用の検索エンジン（bing・yahoo）に絞り、英語の学術用語があれば教科書・百科を探す 1 本を足す。報道・プレスリリースの資料は後回し）と本文の取得。新しい通信先は作らず、呼び出し側が渡す web_search・academic_search・page_fetch だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では動かさない。LLM が抜いた事実と辺は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ捨てる（辺は出典未確認の印）。深さ（1〜2 段）と概念の数（最大 6）の上限は research_budget の表が持ち、同じ概念には 2 度降りない。"
+          "検索は呼び出し側が渡す web_search だけを使い、始める前に ensure_external_allowed を通る。守る資料・秘密の会話・外部調査の禁止では検索せず仮説だけ。新しい通信先は作らない。"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"
           "リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない）"),
     Route("ext-assistant-reply-images", "assistant", "web", "egress",

@@ -12,11 +12,11 @@ export const RESEARCH_SHAPES = [
 /** 深さ/形ごとの量（エキスパートの表示）。 */
 export const RESEARCH_AMOUNTS: Record<string, string> = {
   "standard/auto": "集める周 2・検索 28 回まで・資料 55 件まで・照合 90 秒まで・全体で最長 5 分",
-  "standard/table": "集める周 2・検索 28 回まで・資料 55 件まで・照合 90 秒まで・対象 8 件まで・全体で最長 10 分",
-  "standard/graph": "集める周 2・検索 28 回まで・資料 55 件まで・照合 90 秒まで・鍵の概念 4 つまで（1 段）・全体で最長 7 分",
-  "thorough/auto": "集める周 3・検索 48 回まで・資料 55 件まで・照合 180 秒まで・鍵の概念 3 つまで（1 段）・全体で最長 10 分",
-  "thorough/table": "集める周 2・検索 36 回まで・資料 55 件まで・照合 120 秒まで・対象 8 件まで・全体で最長 10 分",
-  "thorough/graph": "集める周 3・検索 48 回まで・資料 55 件まで・照合 180 秒まで・鍵の概念 6 つまで（2 段）・全体で最長 10 分",
+  "standard/table": "集める周 2・検索 28 回まで・資料 55 件まで・照合 90 秒まで・対象 8 件まで・全体で最長 7 分",
+  "standard/graph": "集める周 2・検索 28 回まで・資料 55 件まで・照合 90 秒まで・図の言葉 12 個まで・全体で最長 6 分",
+  "thorough/auto": "集める周 3・検索 48 回まで・資料 55 件まで・照合 180 秒まで・全体で最長 10 分",
+  "thorough/table": "集める周 2・検索 36 回まで・資料 55 件まで・照合 120 秒まで・対象 10 件まで・全体で最長 10 分",
+  "thorough/graph": "集める周 3・検索 48 回まで・資料 55 件まで・照合 180 秒まで・図の言葉 18 個まで・全体で最長 10 分",
 };
 /** 前の版の選択の読み替え（ブラウザに残った選択・保存した会話）。 */
 export const OLD_STYLE = {"broad": {"level": "standard", "shape": "auto"}, "survey": {"level": "standard", "shape": "auto"}, "compare": {"level": "standard", "shape": "table"}, "dig": {"level": "thorough", "shape": "graph"}, "primary": {"level": "thorough", "shape": "auto"}} as const;

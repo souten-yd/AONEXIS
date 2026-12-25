@@ -34,24 +34,23 @@ class Budget:
     verify_key_only: bool = True   # 数値・比較・結論の文だけを照合する（ほかは「未照合」と数える）
     followup: bool = False     # 根拠の無い主張のために探し直す
     entities: int = 0          # 表に並べる対象の数の上限（0 = 表を作らない）
-    concepts: int = 0          # 掘る鍵の概念の数の上限（0 = 掘らない）
-    dig_depth: int = 1         # 概念を何段まで掘るか
+    concepts: int = 0          # 図に出す言葉の数の上限（0 = 図を作らない）
     limit_s: float = 0         # 全体の時間の上限（0 = 無し）
     shape_s: float = 0         # そのうち、最後に表・図のために空けておく時間
 
 
-# しっかり: 目安は Mac の手元のモデルで 150 秒（上限は、遅い回の打ち切り）。とことん: 上限の 10 分に、論文と公式の本文・鍵の概念・探し直しまで入れる
+# しっかり: 目安は Mac の手元のモデルで 150 秒（上限は、遅い回の打ち切り）。とことん: 上限の 10 分に、論文と公式の本文・探し直しまで入れる
 _STANDARD = Budget("standard", rounds=2, calls=28, sources=55, pool=240, queries=8, results=10, fetch=32, papers=0, full_chars=900,
                    until="exhausted", fresh_min=0.2, verify_s=90, limit_s=300)
 _THOROUGH = replace(_STANDARD, level="thorough", rounds=3, calls=48, papers=6, full_chars=2_500, until="primary",
-                    verify_s=180, followup=True, concepts=3, limit_s=600)
-_TABLE = [
+                    verify_s=180, followup=True, limit_s=600)
+_TABLE = [      # 表・図は、集めた資料の文から組むだけ（検索しない）。本流の量は「自動」と同じで、組んで照合する時間を最後に足す
     _STANDARD,
-    replace(_STANDARD, shape="table", entities=8, limit_s=600, shape_s=300),
-    replace(_STANDARD, shape="graph", concepts=4, limit_s=420, shape_s=120),
+    replace(_STANDARD, shape="table", entities=8, limit_s=420, shape_s=120),
+    replace(_STANDARD, shape="graph", concepts=12, limit_s=360, shape_s=60),
     _THOROUGH,
-    replace(_THOROUGH, shape="table", rounds=2, calls=36, entities=8, concepts=0, verify_s=120, shape_s=210),
-    replace(_THOROUGH, shape="graph", concepts=6, dig_depth=2, shape_s=90),
+    replace(_THOROUGH, shape="table", rounds=2, calls=36, entities=10, verify_s=120, shape_s=150),
+    replace(_THOROUGH, shape="graph", concepts=18, shape_s=90),
 ]
 TABLE: dict[tuple[str, str], Budget] = {(b.level, b.shape): b for b in _TABLE}
 
@@ -62,9 +61,8 @@ LOCAL: dict[str, Budget] = {"standard": _LOCAL, "thorough": replace(_LOCAL, leve
 
 def choose(level: str, shape: str = "auto", *, local: bool = False) -> Budget:
     """深さと形から量を決める。local は、公開の情報源を 1 つも使わない（使えない）調べ。"""
-    if local:
-        return replace(LOCAL[level], shape=shape)
-    return TABLE[level, shape]
+    full = TABLE[level, shape]
+    return replace(LOCAL[level], shape=shape, entities=full.entities, concepts=full.concepts) if local else full
 
 
 def with_numbers(b: Budget, *, rounds: int = 0, calls: int = 0) -> Budget:
@@ -104,7 +102,7 @@ def detail(b: Budget) -> str:
     """量の 1 行（エキスパートの表示）。"""
     parts = [f"集める周 {b.rounds}", f"検索 {b.calls} 回まで", f"資料 {b.sources} 件まで", f"照合 {b.verify_s:g} 秒まで"]
     parts += [f"対象 {b.entities} 件まで"] if b.entities else []
-    parts += [f"鍵の概念 {b.concepts} つまで（{b.dig_depth} 段）"] if b.concepts else []
+    parts += [f"図の言葉 {b.concepts} 個まで"] if b.concepts else []
     return "・".join([*parts, f"全体で最長 {b.limit_s / 60:g} 分"])
 
 
