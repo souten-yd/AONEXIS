@@ -269,31 +269,34 @@ def _research_store():
 
 
 def _compare_guard():
-    """比べる（表）の守り: 本文に無い抜き書きの値を表に入れていないか（偽物の本文で照合の関門が効くかを毎回確かめる。外へは出ない）。"""
+    """表の守り: 指した文に無い値・別の対象の値が表に入らないか（偽物の資料と返事で毎回確かめる。外へは出ない）。"""
     from app.workflows import research_compare as rc
+    from app.workflows.research_sentences import Shelf
 
-    attrs = [{"name": "価格", "unit": "円"}]
-    page = {1: "標準価格 198,000円 の製品です。" * 3}
-    fake, _ = rc.verify_cells({"価格": {"value": "99000", "source": 1, "quote": "標準価格 99,000円"}}, attrs, page, {1: "k"}, "2026-01-01")
-    real, _ = rc.verify_cells({"価格": {"value": "198000", "source": 1, "quote": "標準価格 198,000円"}}, attrs, page, {1: "k"}, "2026-01-01")
-    if fake["価格"]["value"] != rc.UNKNOWN or real["価格"]["value"] != "198000":
-        return False, "比べる表の抜き書きの照合が効いていません（本文に無い値が表に入る）"
-    return True, "抜き書きの照合: 作り話は不明にし、本文にある値は残す"
+    price = rc.Item("価格", ("価格",), ("円",))
+    scope = rc.Scope([rc.Thing("機種 A", ("機種 A",)), rc.Thing("機種 B", ("機種 B",))], [price])
+    shelf = Shelf([{"title": "価格の一覧", "url": "https://example.com/", "snippet": "機種 A の標準価格は 198,000円 で、どの店でも同じです。\n機種 B の値段は、まだ発表されていません。発売の日も決まっていません。"}])
+    reply = "1.1 | A | 198,000円 | 標準価格 | 製品\n1.1 | A | 99,000円 | 標準価格 | 製品\n1.1 | B | 198,000円 | 標準価格 | 製品\n1.2 | B | 150,000円 | | 製品"
+    got = [(v.thing, v.text) for v in rc.read_values(reply, price, rc.Finder(shelf, scope), {(1, 1), (1, 2)})]
+    if got != [("機種 A", "198,000円")]:
+        return False, "表の値の検査が効いていません（指した文に無い値か、別の対象の値が表に入る）"
+    return True, "表の値の検査: 指した文に無い値と、別の対象の値は捨てる"
 
 
 def _dig_guard():
-    """根っこまで掘る（概念の調査）の守り: 本文に無い抜き書きの事実・辺が通っていないか、調べ方ごとの予算が上乗せでなく配り直しか（偽物で毎回確かめる。外へは出ない）。"""
+    """つながりの図の守り: 指した文に無い言葉のつながりが図に入らないか、どの深さと形も時間の上限が 10 分以内か（偽物で毎回確かめる。外へは出ない）。"""
     from app.workflows import research_budget as rb
     from app.workflows import research_concepts as rcon
+    from app.workflows.research_sentences import Shelf
 
-    text = "トンネル効果とは、粒子が障壁を一定の確率で通り抜ける現象である。"
-    if rcon.quote_in_text("本文に無い文", text) or not rcon.quote_in_text("一定の確率で通り抜ける現象", text):
-        return False, "根っこまで掘るの抜き書きの照合が効いていません（本文に無い事実・つながりが通る）"
-    for style in ("compare", "dig", "primary"):
-        a = rb.apply(style, 4, 48, 36, 1200.0)
-        if not (a["rounds"] < 4 and a["calls"] < 48 and a["verify_s"] <= 1440.0):
-            return False, f"調べ方「{style}」の予算が、ふつうの周回を減らす配り直しになっていません（上乗せは時間が 1.5 倍を超える）"
-    return True, "掘る段の抜き書きの照合: 本文に無いものは捨てる／比べる・掘る・一次資料を掘るは周回を減らして配り直す"
+    shelf = Shelf([{"title": "劣化の原因", "url": "https://example.com/", "snippet": "水分が入ると、膜の劣化が進む。封止がこれを防ぐ。"}])
+    _, edges = rcon.read_edges("主題 | 膜の寿命\n1.1 | 水分 | 起こす | 膜の劣化\n1.1 | 紫外線 | 起こす | 膜の劣化\n1.1 | 水分 | 関係する | 膜の劣化", shelf, [(1, 1)], {})
+    if [e.text() for e in edges] != ["水分が膜の劣化を起こす"]:
+        return False, "つながりの図の検査が効いていません（指した文に無い言葉か、中身の無い関係が図に入る）"
+    for b in rb.TABLE.values():
+        if not (0 < b.limit_s <= 600 and b.verify_s + b.shape_s < b.limit_s):
+            return False, f"深さ「{b.level}」・形「{b.shape}」の時間の上限が 10 分を超えるか、照合と形の段で使い切ります"
+    return True, "つながりの図の検査: 指した文に無い言葉のつながりは捨てる／どの深さと形も 10 分以内で打ち切る"
 
 
 def _noesis_links():
@@ -656,7 +659,7 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
           ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("比べる表の抜き書き照合", _compare_guard), ("掘る段の照合と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("表の値の検査", _compare_guard), ("つながりの図の検査と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
 
 
 _latest: dict | None = None

@@ -10,14 +10,10 @@ research.from_chat の入口へ保存する（ローカルの情報源を使っ�
 from __future__ import annotations
 
 import asyncio
-import json
-import shutil
 
-import pytest
-
-from app.config import data_dir
 from app.knowledge import research, store
 from app.workflows import research_verify as rv
+from tests.research_fakes import FakeLlm, checked
 from tests.test_research_evidence import fresh  # noqa: F401  (隔離した知識の data を使う fixture)
 
 PAGE = "ワイヤレス給電の効率は、コイルの位置ずれが 5 mm を超えると 80 パーセントから急に下がる。" * 6
@@ -27,53 +23,51 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def _report(n: int) -> str:
-    return "\n\n".join(f"項目{i}のコイルの位置ずれは {i + 1} mm を超えると効率が下がる。[1]" for i in range(n))
-
-
 def _sources():
     return [{"reference_id": "R1", "title": "給電の効率", "url": "https://example.com/a", "excerpt_preview": PAGE[:80], "snippet": PAGE, "kind": "web"}]
 
 
-def _verify(report: str, **kw) -> dict:
-    return run(rv.verify_report(report, _sources(), complete=None, **kw))
-
-
 def test_long_report_every_claim_gets_a_verdict_or_not_checked_and_ids_link():
-    """300 主張: 打ち切らない。照合の予算（check_limit）を超えた分は not_checked で記録し、保存した主張の全部に判定か not_checked が付く。"""
-    report = _report(300)
-    out = _verify(report, check_limit=40)
-    assert len(out["claims"]) == 300 and all(c["sid"] for c in out["claims"])
-    assert out["counts"]["not_checked"] == 260 and sum(out["counts"].values()) == 300
-    assert any(w["kind"] == "not_checked" and "260" in w["detail"] for w in out["gate"]["warnings"])   # 件数が表示に出る
-    assert "予算超過で未検証 260 件" in out["report"]
-    answer = report.replace("[1]", "[R1]") + "。" * 80
+    """300 主張: 打ち切らない。時間の上限までに照合できなかった分は not_checked で記録し、保存した主張の全部に判定か not_checked が付く。"""
+    items = [(f"項目{i}のコイルの位置ずれは {i + 1} mm を超えると効率が下がる。", [1]) for i in range(300)]
+    out = checked(items, _sources(), FakeLlm(), budget_s=0)
+    left = out["counts"]["not_checked"]
+    assert len(out["claims"]) == 300 and all(c["sid"] for c in out["claims"]) and left > 200 and sum(out["counts"].values()) == 300
+    assert any(w["kind"] == "not_checked" and str(left) in w["detail"] for w in out["gate"]["warnings"])      # 件数が表示に出る
+    assert f"予算超過で未検証 {left} 件" in out["report"]
+    answer = out["report"].split("\n## 検証の結果")[0].replace("[1]", "[R1]")
     done = rv.save_verified_research(conversation_id="", question="給電は？", answer=answer, web_sources=_sources(),
                                      verification={"claims": out["claims"]}, confidential=False)
     got = research.get(done["ref"])
     assert len(got["claims"]) == 300 and done["by_id"] == 300 and done["not_checked"] == 0
     labels = [c["verdict"]["label"] for c in got["claims"]]
-    assert None not in labels and labels.count("not_checked") == 260
+    assert None not in labels and labels.count("not_checked") == left
     assert all(c["checks"]["link"] == "id" and c["checks"]["atoms"][0]["evidence"] == ["e1"] for c in got["claims"])   # 根拠（evidence の id）まで結ぶ
     assert research.stats()["verdicts"]["pending"] == 0
 
 
-def test_paraphrased_atoms_still_link_to_their_sentence_by_id():
-    """LLM が言い換えて分けた原子（文字列では包含しない）でも、元の文の ID で保存した主張へ結ぶ。"""
-    par = "給電の効率は位置ずれ 5 mm で 80 % となる。[1] 整列すると位置ずれ 1 mm で 95 % となる。[1]"
+def test_every_item_of_the_overview_links_to_the_saved_claims_by_id():
+    """「広く浅く」の一覧は、章の最初の項目も含めて、保存した主張と照合の結果が ID で結ばれる。
+    2026-12-25 の実測で、見出しの直後の項目だけが結ばれず「未照合」と保存されていた（保存の側の文の分け方は、見出しから文の終わりまでを 1 文にする）。"""
+    from app.workflows.research_check import Checker
 
-    async def complete(messages, **kw):
-        return json.dumps({"claims": [{"text": "位置ずれが 5 mm のとき給電の効率 80 % である", "cited": [1]},
-                                     {"text": "位置を揃えて位置ずれ 1 mm のとき効率は 95 % である", "cited": [1]}]})
+    items = [("給電の効率は位置ずれ 5 mm で 80 % となる。", [(1, 1)]), ("位置を揃えると、ずれが抑えられる。効率は位置ずれ 1 mm で 95 % となる。", [(1, 2)]), ("センサで位置を合わせる方式である。", [(1, 3)])]
 
-    atoms = run(rv.atomize(par, complete, asyncio.Semaphore(1)))
-    assert len(atoms) == 2 and atoms[0]["text"].startswith("位置ずれが") and atoms[0]["sid"] != atoms[1]["sid"]
-    saved = research.claims_from_answer(par.replace("[1]", "[R1]"), [{"id": "e1", "label": "R1", "excerpt": PAGE}])
-    assert [a["sid"] for a in sorted(atoms, key=lambda a: a["text"] != atoms[0]["text"])] == [c["id"] for c in saved]
-    claims = [{**a, "verdict": "supported", "facets": {"support": 1.0, "source_reliability": 0.9, "technical_accuracy": "ok", "applicability": "ok"},
-               "reasons": [], "quote": ""} for a in atoms]
-    verdicts, stat = rv.verdicts_for_saved(saved, claims)
-    assert stat["by_id"] == 2 and stat["by_text"] == 0 and [v["label"] for v in verdicts] == ["supported", "supported"]
+    async def judge(messages, *, max_tokens, response_format=None):
+        n = messages[-1]["content"].count("根拠の文:")
+        return "\n".join(f"{i} P 1.1" for i in range(1, n + 1))
+
+    async def go():
+        checker = Checker([{"title": "給電", "url": "https://example.com/a", "snippet": PAGE * 2}], judge)
+        claims = checker.add("効率", items)
+        await checker.settle()
+        rows = list(map(checker.line, claims))
+        return await checker.finish("## 結論\n\n" + rows[0] + "\n\n## 観点ごとの一覧\n\n### 効率\n\n" + rows[1] + "\n" + rows[2])
+
+    out = run(go())
+    saved = research.claims_from_answer(out["report"].split("## 検証の結果")[0].replace("[1]", "[R1]"), [{"id": "e1", "label": "R1", "excerpt": PAGE}])
+    verdicts, stat = rv.verdicts_for_saved(saved, out["claims"])
+    assert stat["by_id"] == 3 and [v["label"] for v in verdicts if v["label"] != "not_checked"] == ["partially_supported"] * 3
 
 
 def test_old_data_without_ids_is_still_read_and_written():

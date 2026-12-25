@@ -49,7 +49,7 @@ export interface DeepResearchResult {
   sources_selected: number;
   repositories_inspected: number;
   coverage?: { coverage_score?: number; failed?: boolean; gaps?: string[]; contradictions?: string[] };
-  citation_metrics?: { citation_coverage?: number; cited_sources?: number; report_chars?: number; revised?: boolean; section_count?: number; completed_sections?: number; possibly_truncated_sections?: string[]; missing_sections?: { title: string; reason: string }[] };
+  citation_metrics?: { citation_coverage?: number; cited_sources?: number; report_chars?: number; revised?: boolean; section_count?: number; completed_sections?: number; missing_sections?: { title: string; reason: string }[] };
   coverage_limits?: string[];
   stage_log?: { phase: string; t: number }[];
   elapsed_s?: number;
@@ -60,7 +60,9 @@ export interface DeepResearchResult {
 
 /** Deep Research の「調査の形」（サーバーの research_view が作る。発言の meta.shape）。 */
 export interface ShapeCite { ref: string; host: string; url: string }
-export type ShapeCell = { unknown: true } | ({ unknown?: false; value: string; unit: string; as_of: string; quote: string } & ShapeCite);
+export type ShapeValue = { value: string; unit: string; as_of: string; quote: string } & ShapeCite;
+/** note は値の無い理由。more は、条件の違うほかの値（前の版の記録には無い）。 */
+export type ShapeCell = { unknown: true; note?: string } | (ShapeValue & { unknown?: false; more?: ShapeValue[] });
 export interface ShapeComparison {
   attributes: { name: string; unit: string; compare: string }[];
   rows: { name: string; cells: Record<string, ShapeCell> }[];
@@ -72,14 +74,15 @@ export interface ShapeGraph {
     link: ({ relation: string; label: string; sentence: string; explanation: string; supported: boolean; quote: string } & ShapeCite) | null;
     facts: ({ kind: string; label: string; text: string; quote: string } & ShapeCite)[] }[];
 }
-export interface ShapeStyle { style: string; label: string; reason: string; suggested: string; suggested_label?: string; breadth?: string; depth?: string; sure?: string }
-export interface ResearchShape extends ShapeStyle {
-  /** 「次に掘る所」の問い（広く浅くの報告だけ）。前の版の記録には無い。 */
+/** 使った深さと形・勧める形。前の版の記録は、代わりに調べ方（style・reason）を持つ（ResearchShape.tsx が読み替える）。 */
+export interface ShapeChoice { level?: string; shape?: string; suggested?: string; detail?: string; style?: string; reason?: string }
+export interface ResearchShape extends ShapeChoice {
+  /** 「次に掘る所」の問い。古い記録・手元だけの調べには無い。 */
   next?: string[];
   query: string; assumptions: string[]; comparison: ShapeComparison | null; graph: ShapeGraph | null; skipped?: { compare?: string; dig?: string };
 }
 /** 計画の確認（dr_plan_confirm）で止まった回の記録（発言の meta.deep_plan）。 */
-export interface DeepPlanCard { status: string; query: string; plan?: { shape?: string; intent?: { assumptions?: string[]; questions?: string[] } }; style?: ShapeStyle }
+export interface DeepPlanCard { status: string; query: string; plan?: { shape?: string; intent?: { assumptions?: string[]; questions?: string[] } }; style?: ShapeChoice }
 
 /** 届いた順の並び。t = 思考（thinking の from〜to 文字）、x = 本文（content の from〜to）、u = 道具（id） */
 export type TimelineSeg = { k: "t" | "x"; from: number; to: number } | { k: "u"; id: string } | { k: "n"; id?: string; text: string };
@@ -102,7 +105,7 @@ export interface PersistMsg {
   model: string;
   /** 失敗・中断の理由（成功した回答では空）。 */
   error?: string;
-  meta?: { auto_resume?: AutoResume; changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
+  meta?: { auto_resume?: AutoResume; changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; research_papers?: boolean; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
     imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; knowledge_sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; shape?: ResearchShape; deep_plan?: DeepPlanCard; compaction?: CompactionNote; attachments?: string[];
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
@@ -188,7 +191,7 @@ export interface Msg {
   plan?: AssistantPlan;
   progress?: ResearchProgress[];
   research?: DeepResearchResult;
-  /** Deep Research の調査の形（調べ方・前提・表・つながり）と、確認待ちの計画 */
+  /** Deep Research の調査の形（深さと形・前提・表・つながり）と、確認待ちの計画 */
   shape?: ResearchShape;
   deepPlan?: DeepPlanCard;
   /** この回答の前に古いやり取りを自動で要約した（会話の自動圧縮） */
@@ -262,7 +265,7 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     plan: m.meta?.plan,
     progress: m.meta?.progress,
     research: m.meta?.research,
-    shape: m.role === "assistant" && m.status === "completed" && m.meta?.shape?.style ? { ...m.meta.shape, assumptions: m.meta.shape.assumptions ?? [] } : undefined,
+    shape: m.role === "assistant" && m.status === "completed" && m.meta?.shape ? { ...m.meta.shape, assumptions: m.meta.shape.assumptions ?? [] } : undefined,
     deepPlan: m.meta?.deep_plan,
     compaction: m.meta?.compaction,
   };
@@ -293,7 +296,7 @@ export const MODES: { id: Mode; icon: string; label: string; hint: string; short
   { id: "web", icon: "🌐", label: "Web Search", short: "Web を検索して根拠つきで回答", hint: "Web 検索（DuckDuckGo / SearXNG）の結果を根拠に回答します" },
   { id: "academic", icon: "🎓", label: "Academic", short: "論文・学術ソースを検索して回答", hint: "学術ソース串刺し検索（OpenAlex/arXiv 等）を根拠に回答します" },
   { id: "deep", icon: "🔬", label: "Deep Research", short: "分解して調べ、引用付きレポート（数分）", hint: "テーマを分解して収集し、引用付きレポートを生成します（数分かかります）" },
-  { id: "research", icon: "🧭", label: "Research", short: "Web と学術を組み合わせて調査", hint: "LLMがWeb・学術検索を組み合わせ、不足を評価しながら要約します" },
+  { id: "research", icon: "🧭", label: "Research", short: "Web と学術を組み合わせた報告（数分）", hint: "Web と論文を集めて、引用付きの報告を作ります（数分かかります）" },
   { id: "gen", icon: "⚙️", label: "Generate Flow", tile: "Gen Flow", short: "ワークフローを自動で作って確認", hint: "やりたいことを書くと、ワークフローを自動生成 → 登録 → 動作確認 → 修正まで行います", needsEdit: true },
   { id: "run", icon: "▶", label: "Run Flow", short: "既存のワークフローを実行", hint: "既存のワークフローをチャットから実行し、結果を表示します" },
   { id: "code", icon: "⌨️", label: "OpenCode", short: "コーディングエージェントが作業", hint: "コーディングエージェント（OpenCode）がこのチャット内で作業し、進捗と結果を表示します（同じ会話で継続対話。フル操作はOpenCode画面から）" },

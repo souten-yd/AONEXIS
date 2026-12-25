@@ -658,27 +658,21 @@ def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
     async def fake_model(messages, base, *args, **kwargs):
         assert base == "https://fixture.invalid/v1"
         sent.append(json.dumps(messages, ensure_ascii=False))
-        return "検証結果。[1]\n<!-- CONTROLDECK_SECTION_COMPLETE -->"
+        return "検証結果。[1]"
 
     async def run(*args, complete, specialized_search, requested_source_types, **kwargs):
         if "knowledge" not in options:
             assert requested_source_types == ["rag"]
-            # 通常の探索に加えて、検証の追加Web/学術検索やリンク本文も呼べないことを確認。
+            # 渡される道具（Web・ページの本文・ほかの情報源・表と図の段）が、どれも外へ出ないことを確認。
             assert await kwargs["web_search"]("query", 1) == []
-            assert await kwargs["academic_search"]("query", 1) == []
             assert await kwargs["page_fetch"]("https://fixture.invalid/secret", 100) == ""
             assert await specialized_search("patent", "query", 1) == []
-            assert not kwargs["snowball_mode"] and kwargs["check_links"] is None
-        # 実際の Deep 情報源ハンドラーとレポート組み立てを使う。探索・外部通信だけを置換。
+            assert kwargs["resolve_oa"] is None and not kwargs["compare_allowed"]
+        # 実際の Deep 情報源ハンドラーを使い、集めた資料をそのまま LLM の依頼に入れる。探索・外部通信だけを置換。
         sources = []
         for kind in requested_source_types:
             sources.extend(await specialized_search(kind, "fixture search", 2))
-        report, _ = await deep_research._synthesize(
-            "fixture", deep_research.DeepPlan(objective="fixture", sub_questions=["one", "two"],
-                                              search_queries=["fixture", "evidence"]),
-            sources, deep_research.DeepAssessment(sufficient=True), [], complete,
-            max_context_chars=12000, max_report_tokens=8192,
-        )
+        report = await complete([{"role": "user", "content": json.dumps(sources, ensure_ascii=False)}], max_tokens=100)
         return {"report": report, "research": {}}
 
     monkeypatch.setattr(engine, "_load_secrets", lambda: {})
@@ -687,7 +681,7 @@ def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
     monkeypatch.setattr(runtime_policy, "prepare_deep_research_context", noop)
     monkeypatch.setattr(runtime_policy, "restore_deep_research_context", noop)
     monkeypatch.setattr(runtime_policy, "get_policy", lambda: SimpleNamespace(deep_research=SimpleNamespace(
-        auto_from_context=False, evidence_context_chars=12000, max_report_tokens=8192, timeout_seconds=3)))
+        auto_from_context=False, evidence_context_chars=12000, timeout_seconds=3)))
     monkeypatch.setattr(research_keys, "flag", lambda *args: False)
     monkeypatch.setattr(rag, "collection_exists", lambda *_: True)
     monkeypatch.setattr(rag, "search", fake_rag)

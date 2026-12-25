@@ -19,7 +19,6 @@ def test_bigger_windows_get_more_but_evidence_is_capped():
     assert small.research_evidence_chars < mid.research_evidence_chars < big.research_evidence_chars
     assert big.research_evidence_chars == huge.research_evidence_chars == cb.EVIDENCE_CAP_TOKENS * cb.CHARS_PER_TOKEN
     assert small.rag_top_k == 4 and mid.rag_top_k == 6 and big.rag_top_k == huge.rag_top_k == 8
-    assert huge.research_report_tokens > big.research_report_tokens
     assert huge.handoff_chars > mid.handoff_chars
 
 
@@ -28,21 +27,19 @@ def test_short_windows_leave_room_for_the_answer():
         b = cb.for_window(window)
         used = b.research_evidence_chars // cb.CHARS_PER_TOKEN + b.output_tokens
         assert used < window
-        assert b.research_report_tokens <= window // 2
 
 
 def test_unknown_window_is_close_to_the_old_fixed_values():
     b = cb.for_window(0)
     assert not b.known and b.window == cb.DEFAULT_WINDOW
     assert 80_000 <= b.research_evidence_chars <= 110_000   # 旧既定 90,000 文字
-    assert b.research_report_tokens == 32_768               # 旧既定。短くしない（レビュー指摘）
 
 
 def test_exhaustive_stays_within_the_cap_and_the_window():
     for window in (8_192, 32_768, 131_072, 1_048_576):
         b = cb.for_window(window)
         assert b.exhaustive_evidence_chars <= int(cb.EVIDENCE_CAP_TOKENS * 1.5) * cb.CHARS_PER_TOKEN
-        assert b.exhaustive_evidence_chars // cb.CHARS_PER_TOKEN + b.exhaustive_report_tokens <= window
+        assert b.exhaustive_evidence_chars // cb.CHARS_PER_TOKEN + b.output_tokens <= window
 
 
 def test_custom_deep_research_values_from_before_stay_in_use():

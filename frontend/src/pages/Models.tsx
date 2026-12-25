@@ -894,7 +894,7 @@ function SettingsSheet({ onClose }: { onClose: () => void }) {
         <p className="px-1 text-[11px] font-medium text-zinc-500 dark:text-zinc-400">ほかの場所にある設定</p>
         {[
           { label: "アシスタントの名前・会話の自動圧縮・記憶", where: "設定 › 機能ごとの AI › チャットと記憶", to: "/settings/usage" },
-          { label: "Deep Research の上限・調べる量", where: "設定 › 機能ごとの AI › 調査", to: "/settings/research" },
+          { label: "Deep Research の上限・調査の動かし方", where: "設定 › 機能ごとの AI › 調査", to: "/settings/research" },
           { label: "GPU の電力・静音・クロック・ファン", where: "設定 › GPU とファン", to: "/settings/gpu" },
           { label: "ランタイムの導入・更新", where: "設定 › 機能と拡張", to: "/settings/features?kind=runtime" },
         ].map((item) => (

@@ -429,7 +429,8 @@ def test_two_exclusive_resource_jobs_execute_serially(monkeypatch):
         assert order == ["first-start"]
         first_gate.set()
         for _ in range(1000):   # 最大 10 秒（関門の全体実行の負荷でも待てるように。速ければすぐ抜ける）
-            if first.status == second.status == "succeeded":
+            # 貸し出しを返すのは、succeeded になった後。返し終えるまで待つ（混んだ機械で、返す前を見て落ちた: 2026-12-25）
+            if first.status == second.status == "succeeded" and not (first.resource_lease_id or second.resource_lease_id):
                 break
             await asyncio.sleep(0.01)
         return first, second, order, await broker.snapshot()

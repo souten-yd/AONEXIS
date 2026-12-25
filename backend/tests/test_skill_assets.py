@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import hashlib
 import io
 import json
@@ -31,7 +32,8 @@ LICENSE = b"MIT License\n"
 
 def _npm_tarball(files: dict[str, bytes]) -> bytes:
     buffer = io.BytesIO()
-    with tarfile.open(fileobj=buffer, mode="w:gz") as archive:
+    # gzip の頭に入る時刻を固定する。入れたままだと、記録と配布物を作る 2 回が秒をまたいだときだけ指紋が変わり、たまに落ちた（2026-12-25 の Linux の全試験）
+    with gzip.GzipFile(fileobj=buffer, mode="wb", mtime=0) as packed, tarfile.open(fileobj=packed, mode="w") as archive:
         for name, content in files.items():
             info = tarfile.TarInfo(f"package/{name}")
             info.size = len(content)

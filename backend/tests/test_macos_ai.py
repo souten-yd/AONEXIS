@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import io
 import sys
+import time
 import wave
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,10 +40,9 @@ def web(monkeypatch):
     from app.web_collector import egress
     from app.workflows import research_tools, searxng
 
-    state = SimpleNamespace(registered=False, asked=[], status=200, html=DUCK, failure=httpx.ConnectError("refused"), engines=[])
+    state = SimpleNamespace(registered=False, asked=[], status=200, html=DUCK, failure=httpx.ConnectError("refused"))
 
     def local(request):
-        state.engines.append(request.url.params.get("engines", ""))
         if isinstance(state.failure, Exception):
             raise state.failure
         return httpx.Response(state.failure)
@@ -130,35 +130,112 @@ def test_searxng_counts_as_installed_only_when_its_program_is_here(client, monke
             db.commit()
 
 
-def test_a_robot_check_is_a_failure_only_after_the_switch(web):
-    """目的: 代わりに使った DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。名指しで選んだときの動きは変えないこと。
-    根拠: ロボット確認は 202 で返り、0 件として回答していた。名指しは Linux でも使うので、今までどおりにする。
-    対象: _duck_search。評価: 202 でも結果があれば両方とも返す。無ければ、替えたときは失敗・名指しは 0 件。"""
+def test_a_robot_check_is_a_failure_and_not_zero_results(web, monkeypatch):
+    """目的: DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと（代わりに使ったときも、名指しで選んだときも）。
+    根拠: ロボット確認は 202 で返り、0 件として回答していた。2026-12-25 に名指しの扱いも変えた。前は「Linux でも使うので今までどおり 0 件」としていたが、
+      断られた検索を 0 件と見せると、調査の報告に「資料が無い」と書かれる（docs/design-research-renewal.md §2.3・§4）。
+    対象: _duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。"""
     from app.workflows import research_tools
 
+    monkeypatch.setattr(research_tools, "DUCK_PACE", research_tools.Pace(9, 0, 0))
     web.status = 202
     for engine in ("searxng", "duckduckgo"):
         assert len(asyncio.run(research_tools.engine_search(engine, "q", 5))) == 1
     web.html = "<form>anomaly</form>"
-    with pytest.raises(research_tools.SearchEngineError):
-        asyncio.run(research_tools.engine_search("searxng", "q", 5))
+    for engine in ("searxng", "duckduckgo"):
+        with pytest.raises(research_tools.SearchEngineError, match="断られました"):
+            asyncio.run(research_tools.engine_search(engine, "q", 5))
+    web.status = 200
     assert asyncio.run(research_tools.engine_search("duckduckgo", "q", 5)) == []
 
 
-def test_engines_chosen_by_the_app_do_not_stop_the_switch(web):
-    """目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
-    根拠: 一般の Web に絞るために AONEXIS が付けるエンジンの名前を、利用者の指定と取り違えて必ず失敗していた。
-    対象: research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。"""
-    from app.workflows import chat_router, nodes, research_compare
+def test_a_refusal_stops_further_requests_for_a_while(web, monkeypatch):
+    """目的: 断られた相手へ、続けて頼み続けないこと。根拠: 2026-12-25 の実測で、断られた後の検索 6 本も全部断られた。相手にも迷惑になる。
+    対象: _duck_search・Pace。評価: 断られた後の検索は、送らずに失敗になる（0 件と見せない）。休む時間が過ぎれば、また送る。"""
+    from app.workflows import research_tools
 
-    async def web_search(query, limit, categories="", engines=""):
-        return await chat_router._web_results(chat_router.SearchBody(query=query), query, limit, categories, engines)      # noqa: SLF001
+    sent = []
+    real = research_tools._get
 
-    found = asyncio.run(research_compare.general_only(web_search)("q", 3))
-    assert [item["source"] for item in found] == ["DuckDuckGo"] and web.engines == [research_compare.GENERAL_ENGINES]
-    with pytest.raises(nodes.NodeError):
-        asyncio.run(nodes.node_web_search({"query": "q", "engine": "searxng", "engines": research_compare.GENERAL_ENGINES}, {}))
-    assert len(web.asked) == 1
+    async def counted(*a, **k):
+        sent.append(k["params"]["q"])
+        return await real(*a, **k)
+
+    pace = research_tools.Pace(9, 0, 60)
+    monkeypatch.setattr(research_tools, "DUCK_PACE", pace)
+    monkeypatch.setattr(research_tools, "_get", counted)
+    web.status, good, web.html = 202, web.html, "<form>anomaly</form>"
+    for q in "ab":
+        with pytest.raises(research_tools.SearchEngineError, match="断られました"):
+            asyncio.run(research_tools.engine_search("duckduckgo", q, 5))
+    assert sent == ["a"]
+    web.status, web.html, pace.closed = 200, good, 0
+    assert asyncio.run(research_tools.engine_search("duckduckgo", "c", 5)) and sent == ["a", "c"]
+
+
+def test_one_refusal_rests_briefly_and_a_second_one_rests_longer(monkeypatch):
+    """目的: 1 本の拒否で、次の周の検索まで止めないこと。根拠: 2026-12-25 の実測で、1 本断られた約 15 秒後の 4 本が、送る前に自分の 60 秒の休みで全部失敗し、2 つの章が空になった。
+    対象: Pace。評価: はじめは短く休む。同時に送った物の拒否は 1 回と数える。続けて断られたら長く休む。残りが短ければ、失敗にせず待つ。間が空けば、また短い休みから。"""
+    from app.workflows import research_tools
+
+    clock = [1000.0]
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(round(seconds, 1))
+        clock[0] += seconds
+
+    monkeypatch.setattr(research_tools, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
+    monkeypatch.setattr(research_tools.asyncio, "sleep", sleep)
+    pace = research_tools.Pace(9, 0, 60, 15)
+    pace.refused(), pace.refused()
+    assert pace.resting and pace.closed == 1015
+    clock[0] = 1011
+    asyncio.run(pace.turn())
+    assert slept == [4.0] and not pace.resting
+    pace.refused()
+    assert pace.closed == clock[0] + 60
+    asyncio.run(pace.turn())
+    assert slept[-1] == 0 and pace.resting      # 長い休みは待たずに、失敗にする
+    clock[0] += 500
+    pace.refused()
+    assert pace.closed == clock[0] + 15
+
+
+def test_a_burst_is_sent_at_once_and_the_rest_is_spaced(monkeypatch):
+    """目的: 続けて送ってよい本数までは待たせず、その先だけ間隔を空けること。やめた検索が番を使い切らないこと。
+    根拠: 3 秒足らずに 11 本で断られた（7〜8 本なら断られていない）。対象: Pace。評価: 3 本まで同時・4 本目と 5 本目は 0.1 秒ずつ後。取り消した分は次の待ちに残らない。"""
+    from app.workflows import research_tools
+
+    async def main():
+        pace, begun, times = research_tools.Pace(3, 0.1, 60), time.monotonic(), []
+
+        async def one():
+            await pace.turn()
+            times.append(time.monotonic() - begun)
+
+        await asyncio.gather(*(one() for _ in range(5)))
+        tasks = [asyncio.ensure_future(one()) for _ in range(4)]
+        await asyncio.sleep(0)
+        for t in tasks:
+            t.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        return times, pace.due - time.monotonic()
+
+    times, left = asyncio.run(main())
+    assert max(times[:3]) < 0.08 and 0.09 < times[3] < 0.19 and 0.19 < times[4] < 0.35
+    assert left < 0.35
+
+
+def test_advertisements_are_not_results_and_do_not_use_up_the_limit(web):
+    """目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
+    対象: _duck_search。評価: 広告 2 件（直の URL・リダイレクトの形）が結果に入らず、2 件を頼めば広告でない 2 件が返る。"""
+    from app.workflows import research_tools
+
+    row = '<div class="result"><a class="result__a" href="{}">題</a></div>'
+    web.html = "".join(map(row.format, ("https://duckduckgo.com/y.js?ad_domain=shop.example", "//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad_domain%3Dx",
+                                        "//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fy.js", "https://b.example/2")))
+    assert [r["url"] for r in asyncio.run(research_tools.engine_search("duckduckgo", "q", 2))] == ["https://a.example/y.js", "https://b.example/2"]
 
 
 def test_the_switch_is_visible_beside_the_source(web):

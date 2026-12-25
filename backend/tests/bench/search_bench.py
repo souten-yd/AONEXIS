@@ -756,9 +756,9 @@ async def judge_citations(report: str, sources: list[dict], max_claims: int = 12
 async def run_deep_question(q: dict, depth: str = "quick") -> dict:
     """1 問。本番の組み立て（chat_router._deep_search_impl）と同じ道具（Web 検索・ページ取得・学術検索）で run_deep_research を呼び、LLM はゲートウェイの HTTP。"""
     from app.workflows import chat_router as cr
-    from app.workflows import deep_research
+    from app.workflows import deep_research, research_budget
 
-    preset = {"quick": (2, 8, 30_000, 8192), "standard": (3, 16, 60_000, 16384)}[depth]
+    rounds, calls = {"quick": (2, 8), "standard": (3, 16)}[depth]
     body = cr.SearchBody(query=q["q"], mode="deep")
 
     async def complete(messages: list[dict], *, max_tokens: int, response_format: dict | None = None) -> str:
@@ -767,16 +767,12 @@ async def run_deep_question(q: dict, depth: str = "quick") -> dict:
     async def web(query: str, limit: int) -> list[dict]:
         return await cr._web_results(body, query, limit)            # noqa: SLF001
 
-    async def academic(query: str, limit: int) -> list[dict]:
-        return (await cr.ext.federated(query, limit)).get("results", [])[: max(12, limit * 3)]
-
     started = time.monotonic()
     rec = {"id": q["id"], "type": "web", "kind": q["kind"], "lang": q["lang"], "err": "", "load_before": load_avg()}
     try:
         result = await deep_research.run_deep_research(
-            q["q"], complete=complete, web_search=web, academic_search=academic, page_fetch=cr._page_text,       # noqa: SLF001
-            max_rounds=preset[0], max_search_calls=preset[1], max_evidence_chars=preset[2], max_report_tokens=preset[3],
-            requested_source_types=["web", "academic"])
+            q["q"], complete=complete, web_search=web, page_fetch=cr._page_text,       # noqa: SLF001
+            budget=research_budget.choose("standard"), max_rounds=rounds, max_search_calls=calls, requested_source_types=["web", "academic"])
     except Exception as exc:  # noqa: BLE001
         rec.update(err=f"{type(exc).__name__}: {exc}"[:140], ms=round((time.monotonic() - started) * 1000, 1))
         return rec

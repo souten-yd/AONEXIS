@@ -24,7 +24,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from typing import Annotated, Any, BinaryIO, Literal
 
-from pydantic import BaseModel, Field, PrivateAttr
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -37,7 +37,7 @@ from app.schemas.assistant import AssistantPlan, ResearchStep
 from app.security.deps import authenticate_websocket, require_permission
 from app.models_mgmt.gateway import default_llm_url
 from app.workflows.chat_router import resolve_think
-from app.workflows import research_tools
+from app.workflows import research_levels, research_tools
 
 logger = logging.getLogger("control_deck.chat_persist")
 
@@ -565,11 +565,6 @@ def _owned_conversation(db: Session, conv_id: str, user: User) -> Conversation:
 
 
 class SendBody(BaseModel):
-    # Only the owner-checked /send route sets this server-only provenance.
-    # It is not a Pydantic request field, so clients and other send callers
-    # cannot opt in by setting a JSON key.
-    _owner_academic_selection: tuple[int, str] | None = PrivateAttr(default=None)
-
     content: str = Field(min_length=1, max_length=32000)
     mode: str = "chat"  # auto / chat / web / academic / deep / research
     plan: AssistantPlan | None = None
@@ -577,13 +572,16 @@ class SendBody(BaseModel):
     model: str = "llama3.2"
     engine: str = "searxng"  # web/deep 用（SearXNG既定）
     searxng_url: str = ""
-    deep_depth: str = "deep"
+    # 調査の深さと結果の形（research_levels。空は mode・古い指定から読む）。deep_depth・deep_style は前の版の画面が送る指定
+    level: str = Field(default="", pattern=research_levels.LEVEL_PATTERN)
+    shape: str = Field(default="", pattern=research_levels.SHAPE_PATTERN)
+    deep_depth: str = Field(default="", max_length=16)
+    deep_style: str = Field(default="", max_length=16)
     deep_sources: list[str] = Field(
         default_factory=lambda: ["web", "academic", "github", "direct"], max_length=8,
     )
     deep_conversation_materials: bool = False  # 今回だけ過去資料を検索する
-    # Deep Research の調べ方（"" は自動＝設定の既定。自動の判定は勧めるだけ）と、直した前提（「前提を直して調べ直す」）
-    deep_style: str = Field(default="", pattern="^(|broad|survey|compare|dig|primary)$")
+    # 利用者が直した前提（「前提を直して調べ直す」）
     deep_assumptions: list[Annotated[str, Field(max_length=200)]] = Field(default_factory=list, max_length=5)
     system: str = "あなたは AONEXIS の AI アシスタントです。日本語で簡潔に答えてください。"
     thinking: str | None = None  # off / auto / on。省略時はruntime共通設定。
@@ -600,6 +598,7 @@ class SendBody(BaseModel):
     # 画面の機能の選択（自動・固定）と調査の深さ。会話を開き直したときに戻す
     mode_choice: str = Field(default="", max_length=16)
     research_depth: str = Field(default="", max_length=16)
+    research_papers: bool = False    # 「論文だけ」で調べる（情報源の選択）
     agent_choice: str = Field(default="", max_length=16)
     # 会話のモデルの選び方（model_choice.py）。model_choice＝会話で選んだチャットのモデル・code_model＝OpenCode で
     # 使うモデル（OpenCode 専用のものを選んでいるとき。空なら会話のモデルを OpenCode でも使う）。画面の記録として発言へ残し、
@@ -2217,7 +2216,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.security import offline as _offline
 
     if _offline.external_research_blocked():
-        if mode in ("web", "academic", "research"):
+        if mode in ("web", "academic", "research") or (mode == "deep" and params.get("level") == "quick" and not params.get("deep_pending")):
             mode = "chat"
         if mode in ("chat", "deep"):
             buf["meta"] = {**(buf.get("meta") or {}), "confidential": True}
@@ -2225,14 +2224,17 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
     # ---- 検索モード: サーバー側で検索し履歴を組み立てる ----
     if mode in ("web", "academic", "deep", "research"):
+        # 深さと形を決める（古い画面・自動の判定の指定もここで読み替える）。確認待ちの計画への返事は、いつも報告の道
+        if not params.get("deep_pending"):
+            mode, choice = research_levels.read_chat(mode, sources=params.get("deep_sources"), level=params.get("level") or "",
+                                                     shape=params.get("shape") or "", style=params.get("deep_style") or "",
+                                                     depth=params.get("deep_depth") or "")
+            params = {**params, "level": choice.level, "shape": choice.shape}
         try:
             query = history[-1]["content"]
-            if mode == "research":
-                search_history = await _server_research(job, buf, conv_id, query, params, plan, _recent_text(history))
-            else:
-                with _offline.external_guard(check_dialog_state):
-                    search_history = await _server_search(job, buf, conv_id, mode, query, params, checkpoint,
-                                                          recent=_recent_text(history))
+            with _offline.external_guard(check_dialog_state):
+                search_history = await _server_search(job, buf, conv_id, mode, query, params, checkpoint,
+                                                      recent=_recent_text(history))
             if search_history is None and (buf.get("meta") or {}).get("mode") == "deep_plan":   # 計画の確認: 計画を見せて止まる（調査はまだ）
                 await asyncio.to_thread(checkpoint, True, "completed")
                 await asyncio.to_thread(_maybe_title, conv_id)
@@ -2714,13 +2716,13 @@ def _pending_deep_plan(conv_id: str, assistant_id: str) -> dict | None:
     return None
 
 
-async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb, progress, *,
-                          preserve_academic_only: bool = False) -> bool:
+async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb, progress) -> bool:
     """計画の確認（dr_plan_confirm）。True なら計画（または終了の知らせ）を見せて止まった。False なら調査を続ける（sb を確認済みの計画へ更新）。"""
     from app.workflows import chat_router as cr
     from app.workflows import deep_research
     from app.workflows import research_keys as rk
     from app.workflows import research_plan_confirm as rpc
+    from app.workflows import research_view as rv
 
     pending = params.get("deep_pending")
     if not pending and not await asyncio.to_thread(rk.flag, "dr_plan_confirm"):
@@ -2733,6 +2735,10 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         return True
 
     if pending:
+        # 深さと形は、この発言で選び直していなければ、計画を作ったときのまま（前の版の計画は、調べ方 style を持つ）
+        made = pending.get("style") or {}
+        level = sb.level if sb.level in research_levels.REPORT_LEVELS else made.get("level", "")
+        sb.level, sb.shape = research_levels.read(level=level, shape=sb.shape or made.get("shape", ""), style=str(made.get("style") or ""))
         kind = rpc.classify_reply(str(params.get("deep_reply") or ""))
         if kind == "cancel":
             return show("調査をやめました。", {"status": "canceled", "query": pending["query"]})
@@ -2749,16 +2755,14 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         note = "" if revised else "（計画を直せませんでした。元の計画のままです）\n\n"
         plan = revised or pending["plan"]
         fallback = "" if revised else str(pending.get("plan_fallback") or "")     # 指示で直した計画は、もう固定の検索語ではない
-        return show(note + rpc.render(pending["query"], plan, None, fallback),
-                    {"status": "awaiting", "query": pending["query"], "plan": plan, "plan_fallback": fallback})
+        return show(note + rpc.render(pending["query"], plan, fallback),
+                    {"status": "awaiting", "query": pending["query"], "plan": plan, "plan_fallback": fallback,
+                     "style": rv.level_view({"level": sb.level, "shape": sb.shape})})
     sb.plan_only = True
-    opts = {"preserve_academic_only": True} if preserve_academic_only else {}
-    res = await cr._deep_search(sb, progress=progress, **opts)
+    res = await cr._deep_search(sb, progress=progress)
     plan = res["plan"]
-    from app.workflows import research_view as rv
-
     fallback = str(res.get("plan_fallback") or "")
-    return show(rpc.render(query, plan, res.get("scale"), fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.style_view(res.get("budget"))})
+    return show(rpc.render(query, plan, fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.level_view(res.get("budget"))})
 
 
 async def _server_search(
@@ -2767,7 +2771,6 @@ async def _server_search(
 ):
     """Web/学術/Deep 検索をサーバー側で実行。web/academic は LLM 生成用の history を返し、
     deep はレポートを buf["content"] に保存して None を返す（呼び出し側で完結）。"""
-    from app.security import offline
     from app.workflows import chat_router as cr
 
     job.log("delta", delta="")  # ストリーム開始マーカー
@@ -2788,8 +2791,7 @@ async def _server_search(
     sb = cr.SearchBody(query=query, mode=mode, engine=params.get("engine", "searxng"),
                        searxng_url=params.get("searxng_url", ""),
                        base_url=params["base_url"], model=params["model"],
-                       depth=params.get("deep_depth", "deep"),
-                       style=params.get("deep_style") or "", assumptions=list(params.get("deep_assumptions") or []),
+                       level=params.get("level") or "", shape=params.get("shape") or "", assumptions=list(params.get("deep_assumptions") or []),
                        source_types=sources,
                        rag_collection=conversation_collection(conv_id) if allow_history else "",
                        local_project_path=params.get("code_project_path", ""))
@@ -2804,20 +2806,11 @@ async def _server_search(
         if checkpoint_fn is not None:
             checkpoint_fn()
 
-    selection = params.get("owner_academic_selection")
-    preserve_academic_only = (
-        selection is not None and job.owner_user_id is not None
-        and selection == (job.owner_user_id, conv_id)
-        and mode == "deep" and set(sources) == {"academic"} and not offline.external_research_blocked()
-    )
-    if preserve_academic_only:
-        offline.check_external_guard()  # Recheck the current owner and lock before admitting the opt-in.
-    opts = {"preserve_academic_only": True} if preserve_academic_only else {}
-    if await _deep_plan_step(job, buf, query, params, sb, deep_progress, **opts):
+    if await _deep_plan_step(job, buf, query, params, sb, deep_progress):
         return None
     from app.workflows import research_view as rv
 
-    res = await cr._deep_search(sb, progress=deep_progress, **opts)
+    res = await cr._deep_search(sb, progress=deep_progress)
     raw_sources = res.get("sources", [])
     sources = await asyncio.to_thread(_register_conversation_sources, conv_id, raw_sources)
     report = str(res["report"])
@@ -2996,13 +2989,9 @@ async def _intent_research(job: jobs.Job, buf: dict, conv_id: str, mode: str, qu
     papers: list[dict] = []
     inv = ri.Investigation(intent=intent)
     if mode in ("web", "research"):
-        from app.workflows import research_keys
-
-        limits = await asyncio.to_thread(research_keys.limits)   # 設定の「読むページ数」「出典の上限」
         searx = research_tools.searx_for(params, base_url, model)
         inv = await ri.investigate(intent, searx=searx, base_url=base_url, model=model, progress=progress,
-                                   rounds=ri.ROUNDS["simple"] if intent.simple else ri.ROUNDS["normal"],
-                                   read_base=limits["read_per_aspect"], max_sources=limits["max_sources"])
+                                   rounds=ri.ROUNDS["simple"] if intent.simple else ri.ROUNDS["normal"])
     if mode in ("academic", "research"):
         queries = [q for a in intent.aspects for q in a.queries][:6]
         progress("search", "論文を検索しています: " + " / ".join(queries))
@@ -3218,11 +3207,6 @@ async def send_message(
     conv = db.get(Conversation, conv_id)
     if conv is None or conv.owner_user_id != user.id:
         raise HTTPException(status_code=404, detail="会話が見つかりません")
-    if (conv.confidential_at is None and body.mode == "deep" and "deep_sources" in body.model_fields_set
-            and set(body.deep_sources) == {"academic"} and not body.deep_conversation_materials
-            and not body.attachments and not body.code_project and not body.code_project_path
-            and body.patent_case_id is None):
-        body._owner_academic_selection = (user.id, conv.id)
     return await _start_send(db, conv, body, user.id)
 
 
@@ -3369,6 +3353,8 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["mode_choice"] = body.mode_choice
     if body.research_depth:
         user_meta["research_depth"] = body.research_depth
+    if body.research_papers:
+        user_meta["research_papers"] = True
     if body.agent_choice:
         user_meta["agent_choice"] = body.agent_choice
     if body.code_team and body.mode == "code":
@@ -3463,10 +3449,9 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "submitted_confidential": submitted_confidential, "handoff_ids": handoff_ids,
               "chat_model": chat_model, "model_explicit": body.model_explicit,
               "engine": body.engine, "searxng_url": body.searxng_url,
-              "deep_depth": body.deep_depth, "deep_sources": body.deep_sources,
+              "level": body.level, "shape": body.shape, "deep_depth": body.deep_depth, "deep_sources": body.deep_sources,
               "deep_conversation_materials": body.deep_conversation_materials,
               "deep_style": body.deep_style, "deep_assumptions": body.deep_assumptions,
-              "owner_academic_selection": body._owner_academic_selection if not submitted_confidential else None,
               # 未指定ならモデル個別設定へ委ねる（共通設定で一律に縛らない）
               # 会話モードは待たせないため、思考を指定していなければ切る（声の会話で数十秒黙らない）
               "thinking": body.thinking or ("off" if body.voice_style and body.mode != "code" else ""),

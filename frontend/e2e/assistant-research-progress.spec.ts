@@ -59,6 +59,51 @@ for (const width of [320, 1280]) {
   });
 }
 
+// 目的: 調べ終わる前に、見つけた言葉と書けた所を読めること。照合の前だと分かり、狭い画面で崩れず、読み込み直しても残り、報告が出たら消えること。
+for (const width of [320, 1280]) {
+  test(`found words and finished parts are readable before the report (${width}px)`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await page.setViewportSize({ width, height: 800 });
+    await establishSession(page, context);
+    const cid = `research-draft-${width}`, mid = "research-draft-message";
+    await page.evaluate((id) => localStorage.setItem("cd-chat-conversation", id), cid);
+    const base = { thinking: "", model: "", error: "", job_id: null, created_at: "2026-12-16T00:00:00Z" };
+    const event = (phase: string, details: Record<string, unknown>) => ({ phase, label: phase, iteration: 1, details });
+    const progress = [
+      event("plan_ready", { research_progress: { stage: "strategy", completed: 1, total: 1, unit: "steps" } }),
+      event("discovered", { words: ["ストレージパリティ", "V2H（Vehicle to Home）"], research_progress: { stage: "collection", revision: 2 } }),
+      event("section_ready", { title: "導入費用の動き", text: "- 工事費込みの単価は 2019 年度の 18.7 万円から 12.1 万円に下がった。[3]\n- 目標は 2030 年に 7 万円。[4][5]", research_progress: { stage: "analysis", revision: 3 } }),
+    ];
+    let done = false;
+    await page.route(new RegExp(`/api/v1/chat/conversations/${cid}/messages$`), (route) => route.fulfill({ json: {
+      conversation: { id: cid, title: "調査" },
+      messages: [
+        { ...base, id: "q", role: "user", content: "架空の調査", status: "completed", meta: {} },
+        { ...base, id: mid, role: "assistant", content: done ? "## 結論\n\n報告の本文。" : "", status: done ? "completed" : "generating", meta: { mode: "deep", progress } },
+      ],
+    } }));
+    await page.route(new RegExp(`/api/v1/chat/conversations/${cid}/queue$`), (route) => route.fulfill({ json: { items: [], generating_message_id: done ? null : mid, held: false } }));
+    let send: ((message: string) => void) | undefined;
+    await page.routeWebSocket(new RegExp(`/chat/messages/${mid}/stream`), (socket) => { send = (message) => socket.send(message); });
+    await page.goto("/assistant");
+    const draft = page.locator("[data-research-draft]");
+    await expect(draft).toContainText("ストレージパリティ・V2H（Vehicle to Home）");
+    await expect(draft).toContainText("根拠との照合はこれからです");
+    await expect(draft.getByText("目標は 2030 年に 7 万円。")).toBeVisible();
+    await expect(draft).not.toContainText("[4]");      // 番号はまだ仮なので出さない
+    await expect.poll(() => !!send).toBeTruthy();
+    send?.(JSON.stringify({ type: "progress", ...event("section_ready", { title: "とても長い観点の名前がここに入る場合の折り返しの確認", text: "- 次の観点。[1]", research_progress: { stage: "analysis", revision: 4 } }) }));
+    await expect(draft.locator("details")).toHaveCount(2);
+    await expect(draft.getByText("次の観点。")).toBeVisible();      // 新しく書けた所が開く
+    expect(await draft.evaluate((el) => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    await page.screenshot({ path: test.info().outputPath("draft.png") });
+    done = true;
+    await page.reload();
+    await expect(page.getByText("報告の本文。")).toBeVisible();
+    await expect(draft).toHaveCount(0);
+  });
+}
+
 test("expert view shows the unmeasured coverage note", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);

@@ -20,7 +20,7 @@ import { WorkRoleChip } from "./workKinds";
 import { MODES, sourcesToCite, type GenData, type GenStats, type Msg, type Quality, type SourceItem } from "./chatState";
 import { CitationProvider, flashListItem, useCitations } from "../knowledge/CitationMarks";
 import { ResearchProgressCard, ResearchSummaryLine, isDeepPhase } from "./ResearchProgressCard";
-import { ComparisonTable, ConceptGraph, PlanConfirmBar, ShapeStrip, splitShape, type Rerun, type ResearchStyleId } from "./ResearchShape";
+import { ComparisonTable, ConceptGraph, PlanConfirmBar, ShapeStrip, splitShape, type Rerun, type ResearchShapeId } from "./ResearchShape";
 import { ClaimEvidence } from "./ClaimEvidence";
 import { diagramFenceCount, MAX_DIAGRAM_REPLY, MAX_DIAGRAMS_PER_REPLY } from "./technicalDiagrams/syntax";
 
@@ -374,10 +374,10 @@ export function MessageBubble({
   onBuildFromPlan?: () => void;
   /** 本文の「決めてもらいたいこと」への答えを送る（build=true はビルドへ切り替える。違えば同じ会話・同じ agent） */
   onProceedRecommended?: (text: string, build: boolean) => void;
-  /** Deep Research: 勧められた調べ方・直した前提で調べ直す */
+  /** Deep Research: 勧められた形・直した前提で調べ直す */
   onResearchRerun?: Rerun;
-  /** Deep Research の計画の確認: 進める（選んだ調べ方）・やめる */
-  onPlanReply?: (go: boolean, style: ResearchStyleId) => void;
+  /** Deep Research の計画の確認: 進める（選んだ形）・やめる */
+  onPlanReply?: (go: boolean, shape?: ResearchShapeId) => void;
   resendDisabled?: boolean;
   editing?: boolean;
   actionsDisabled?: boolean;
@@ -433,7 +433,7 @@ export function MessageBubble({
   const recommendations = onProceedRecommended && !msg.streaming ? extractPlanQuestions(msg.content) : [];
   const showResearchProgress = (msg.answeredBy === "deep" || msg.plan?.mode === "deep" || isDeepPhase(msg.progress))
     && (msg.streaming || msg.persistStatus === "canceled" || msg.persistStatus === "failed" || msg.persistStatus === "interrupted");
-  const shape = !msg.streaming && msg.persistStatus === "completed" && msg.shape?.style ? msg.shape : undefined;
+  const shape = !msg.streaming && msg.persistStatus === "completed" ? msg.shape : undefined;
   const unsettled = !msg.streaming && (msg.persistStatus === "failed" || msg.persistStatus === "canceled" || msg.persistStatus === "interrupted")
     ? msg.persistStatus : null;
   const textEnd = msg.timeline?.length && msg.messageId ? inlineTextEnd(msg) : 0;
@@ -534,9 +534,6 @@ export function MessageBubble({
             {(msg.research?.citation_metrics?.missing_sections?.length ?? 0) > 0 && (
               <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">書けなかった章: {msg.research!.citation_metrics!.missing_sections!.map((m) => `${m.title}（${m.reason}）`).join("、")}</p>
             )}
-            {(msg.research?.citation_metrics?.possibly_truncated_sections?.length ?? 0) > 0 && (
-              <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">未完結の可能性: {msg.research!.citation_metrics!.possibly_truncated_sections!.join("、")}</p>
-            )}
           </details>
         )}
         {msg.timeline?.length && msg.messageId ? (
@@ -591,7 +588,7 @@ export function MessageBubble({
         )}
 
         {!msg.streaming && msg.deepPlan?.status === "awaiting" && onPlanReply && (
-          <PlanConfirmBar plan={msg.deepPlan} onGo={(style) => onPlanReply(true, style)} onCancel={() => onPlanReply(false, "")} />
+          <PlanConfirmBar plan={msg.deepPlan} onGo={(shape) => onPlanReply(true, shape)} onCancel={() => onPlanReply(false)} />
         )}
         {/* 失敗・停止・中断: 本文が無くても、何が起きたかと理由を必ず出す。 */}
         {!msg.streaming && !unsettled && msg.persistStatus === "completed" && <ResearchSummaryLine research={msg.research} />}

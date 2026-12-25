@@ -1,7 +1,8 @@
 """1 ページの取得（W1: HTTP）。Deep Research・Workflow・公開データの取得・Patent の調査が同じ `collect` を使う。
 
 - 接続は egress（解決した IP にそのまま接続）。リダイレクトは各段で同じ検査を通して最大 MAX_REDIRECTS 段。
-- 応答の大きさ・時間に上限。PDF は pdf_ingest（Poppler）で（ページ数の上限）。HTML は extract（Trafilatura か従来の抽出）。
+- 応答の大きさに上限。`timeout` は 1 ページ全体の締め切り（リダイレクト・robots・API・PDF・ブラウザを含む）。
+- HTML・PDF の読みは extract（別プロセスの worker）。PDF が読めないときと、表の桁をそろえる取り込みは pdf_ingest。
 - 失敗は例外にせず `status` で返す（blocked / timeout / empty / security_rejected / http_error / too_large /
   unsupported / captcha）。呼び出し側は status を見て扱いを決める。
 - 応答の形は docs/PLAN-web-collector.md §2（設計案 §7）に合わせる。
@@ -11,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import hashlib
+import logging
 import re
 from urllib.parse import urljoin, urlsplit
 
@@ -19,14 +21,55 @@ import httpx
 from app.security.offline import ExternalResearchBlocked
 from app.web_collector import egress, extract
 
+logger = logging.getLogger("control_deck.web_collector.fetch")
+
 MAX_BYTES = 20 * 1024 * 1024
 MAX_REDIRECTS = 5
 TIMEOUT_S = 30
 PDF_MAX_PAGES = 80
 UA = "Mozilla/5.0 (X11; Linux x86_64) ControlDeck-WebCollector/1.0"
-_CAPTCHA = re.compile(r"captcha|cf-chl-|challenge-platform|are you a robot|ロボットではありません|hcaptcha|recaptcha|prove your humanity", re.I)
+# ロボット確認のページ。普通のページも reCAPTCHA・Cloudflare の script を持つので、部品の名前だけでは決めない
+_CHALLENGE = re.compile(r"just a moment|(?:verifying|checking) (?:your browser|you are (?:a )?human|if the site connection)|attention required"
+                        r"|verify (?:that )?you(?:'re| are) (?:not a (?:ro)?bot|(?:a )?human)|making sure you(?:'re| are) not a bot|are you a (?:robot|human)|prove your humanity"
+                        r"|access denied|enable javascript and cookies|cookies must be enabled|unusual traffic"
+                        r"|ロボットではありません|ボットで(?:は)?ないこと|人間であることを", re.I)
+_CHALLENGE_PAGE = re.compile(r"_cf_chl_opt|cf-chl-|cf_captcha_kind|px-captcha|captcha-delivery\.com|anubis_challenge", re.I)   # 確認のページだけに出る部品
+_CAPTCHA_PART = re.compile(r"captcha|challenge-platform|cf-turnstile", re.I)
+_CHALLENGE_CHARS = 1500      # 確認のページの文字はこれより少ない（本文のある記事の中の言葉では当てない）
+
+
+def is_challenge(html: str, text: str, title: str = "") -> bool:
+    """ロボット確認のページか（回避はしない。本文として通さず、普通のページを誤って捨てないための判定）。text は見えている文字。"""
+    size = len(" ".join(text.split()))
+    if size >= _CHALLENGE_CHARS:
+        return False
+    return bool(_CHALLENGE.search(f"{title}\n{text[:600]}") or _CHALLENGE_PAGE.search(html[:200_000])
+                or size < 200 and _CAPTCHA_PART.search(html[:200_000]))
+
+
+_HIDDEN = re.compile(r"<(script|style|template|noscript)\b", re.I)
+_CLOSING = {tag: re.compile(rf"</{tag}\s*>", re.I) for tag in ("script", "style", "template", "noscript")}
+
+
+def visible_text(html: str) -> str:
+    """script・style とタグを除いた文字（ロボット確認の判定用。本文の抽出は extract）。
+    イベントループの上で動くので、閉じていない印が何万個続いても、文字数に比例した時間で終わる作りにする。"""
+    out, at, unclosed = [], 0, set()
+    while hit := _HIDDEN.search(html, at):
+        tag = hit.group(1).lower()
+        end = None if tag in unclosed else _CLOSING[tag].search(html, hit.end())
+        if end is None:      # 閉じる印がもう無い。次からは探さない
+            unclosed.add(tag)
+            out.append(html[at:hit.end()])
+            at = hit.end()
+        else:
+            out += [html[at:hit.start()], " "]
+            at = end.end()
+    return re.sub(r"<[^<>]*>", " ", "".join([*out, html[at:]]))
+
+
 _META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_\-]+)""", re.I)
-_META = re.compile(r"""<meta\s+[^>]*?(?:name|property)\s*=\s*["']([^"']+)["'][^>]*?content\s*=\s*["']([^"']*)["']""", re.I)
+_META = re.compile(r"""<meta\s[^<>]{0,300}?(?:name|property)\s*=\s*["']([^"'<>]{1,200})["'][^<>]{0,300}?content\s*=\s*["']([^"']*)["']""", re.I)
 # 書誌のメタデータ（Highwire Press の citation_*・Dublin Core の DC.*・Open Graph）。Google Patents・Google Scholar に載る論文・
 # J-STAGE・arXiv などが持つ。本文に出ない出願人・発明者・著者・DOI がここにある（2026-11-21 本番の評価: Google Patents の
 # 出願人・発明者は本文に無く、meta の DC.contributor にだけあった）。
@@ -51,7 +94,7 @@ def biblio(html: str) -> dict[str, list[str]]:
             out[label].append(value)
     # 種別記号の付いた番号（US6285999B1）は meta に無く <title> にある。質問は種別記号付きで書かれやすいので足す
     if "patent" in [v.casefold() for v in out.get("種類", [])]:
-        title_tag = re.search(r"<title[^>]*>([^<]{0,300})", html[:300000], re.I)
+        title_tag = re.search(r"<title[^<>]*>([^<]{0,300})", html[:300000], re.I)
         for number in _PATENT_NO.findall(title_tag.group(1) if title_tag else ""):
             if number not in out.setdefault("公開番号", []):
                 out["公開番号"].insert(0, number)
@@ -95,7 +138,7 @@ def biblio_block(data: dict[str, list[str]]) -> str:
     return f"## 書誌（{name}）\n\n" + "\n".join(lines) if name else "## 書誌（ページのメタデータ）\n\n" + "\n".join(lines)
 
 
-_CANONICAL = re.compile(r"""<link[^>]+rel=["']?canonical["']?[^>]*href=["']([^"']+)["']""", re.I)
+_CANONICAL = re.compile(r"""<link\s[^<>]{0,300}?rel=["']?canonical["']?[^<>]{0,300}?href=["']([^"'<>]+)["']""", re.I)
 
 
 def _now() -> str:
@@ -129,22 +172,51 @@ def _decode(content: bytes, content_type: str) -> str:
     return content.decode("utf-8", errors="replace")
 
 
-async def _pdf_text(content: bytes, limit_chars: int) -> str:
-    """PDF の本文。読みは知識の取り込みと同じ pdf_ingest（Poppler）。Web 調査では時間のかかる OCR はしない。"""
+async def _pdf_text(content: bytes, limit_chars: int, layout: bool = False) -> tuple[str, str]:
+    """PDF の (本文, 読んだ物)。時間のかかる OCR はしない。
+
+    調査は文字だけあればよいので、pypdfium2 を別プロセスで使う（2026-12-25 の実測: 14 件で 8〜13 秒 → 0.5〜0.7 秒）。
+    読めない・文字が無いときと、知識への取り込み（layout。表の桁をそろえる）は、知識の取り込みと同じ pdf_ingest。"""
+    if not layout:
+        try:
+            text = await extract.pdf_text(content, max_pages=PDF_MAX_PAGES, limit_chars=limit_chars)
+            if text.strip():
+                return text, "pypdfium2"
+        except (RuntimeError, OSError) as exc:
+            logger.info("PDF を pdf_ingest で読み直します: %s", exc)
     from app.knowledge import pdf_ingest
 
     text, _ = await pdf_ingest.extract_text(content, max_pages=PDF_MAX_PAGES, ocr=False)
-    return text[:limit_chars]
+    return text[:limit_chars], "pdftotext"
 
 
 async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S, max_bytes: int = MAX_BYTES,
                   policy: egress.Policy | None = None, limit_chars: int = 2_000_000,
-                  keep_html: bool = False, render: str = "never", data_api: bool = True) -> dict:
-    """公開の URL を 1 つ取得して本文を取り出す。
+                  keep_html: bool = False, render: str = "never", data_api: bool = True, pdf_layout: bool = False) -> dict:
+    """公開の URL を 1 つ取得して本文を取り出す。`timeout` 秒で必ず返る（1 ページ全体の締め切り）。
 
     render: "never"（静的な HTTP だけ）/ "auto"（静的で足りず、JavaScript が要ると判定したら、機能「Web 収集のブラウザ」が
-    有効なときだけブラウザへ。初期 JSON に本文があればブラウザを使わずそこから取る）。"""
-    policy = policy or egress.DEFAULT_POLICY
+    有効なときだけブラウザへ。初期 JSON に本文があればブラウザを使わずそこから取る）。
+    pdf_layout: PDF の表の桁をそろえて読む（知識への取り込み用。遅い）。"""
+    seen: dict = {"url": url}            # 締め切りで止めたときに返す、そこまでの結果
+    try:
+        async with asyncio.timeout(timeout) as clock:
+            page = await _collect(url, mode, timeout, max_bytes, policy or egress.DEFAULT_POLICY, limit_chars, render, data_api,
+                                  pdf_layout, seen, clock)
+    except TimeoutError:
+        page = seen.get("page")
+        if page is None:
+            page = _page(url, "timeout", final_url=seen["url"], error=f"{timeout:g} 秒で読み終わりません")
+        else:
+            page = {**page, "warnings": [*page["warnings"], f"ブラウザの描画が {timeout:g} 秒に間に合わず、静的な取得の結果です"]}
+    html = page.pop("_html", "")
+    if keep_html and html:
+        page["html"] = html
+    return page
+
+
+async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: egress.Policy, limit_chars: int, render: str,
+                   data_api: bool, pdf_layout: bool, seen: dict, clock: asyncio.Timeout) -> dict:
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         return _page(url, "security_rejected", error="http(s) の公開 URL だけを取得します")
@@ -152,8 +224,13 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
     if data_api:
         from app.web_collector import data_api as api
 
+        async def own_turn(seconds: float) -> None:
+            """こちらが決めた間隔（Google Patents は 10 秒おき）の順番待ち。相手の遅さではないので、締め切りに数えない。"""
+            clock.reschedule((clock.when() or 0) + seconds)
+            await asyncio.sleep(seconds)
+
         try:
-            got = await api.fetch(url, policy=policy, timeout=min(timeout, 25), limit_chars=limit_chars)
+            got = await api.fetch(url, policy=policy, timeout=min(timeout, 25), limit_chars=limit_chars, wait=own_turn)
         except ExternalResearchBlocked as exc:
             return _page(url, "security_rejected", error=str(exc))
         if got is not None and got["status"] == "success":
@@ -178,7 +255,7 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
                 async with client.stream("GET", current) as response:
                     nxt = egress.redirect_target(current, response)
                     if nxt is not None:
-                        current = nxt
+                        current = seen["url"] = nxt
                         continue
                     content_type = response.headers.get("content-type", "").casefold()
                     declared = int(response.headers.get("content-length") or 0)
@@ -194,6 +271,7 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
                         chunks.append(chunk)
                     content = b"".join(chunks)
                     status_code = response.status_code
+                    mitigated = response.headers.get("cf-mitigated", "") == "challenge"
                     break
             else:
                 return _page(url, "http_error", final_url=current, error="リダイレクトが多すぎます")
@@ -202,46 +280,43 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
     except ExternalResearchBlocked as exc:  # オフライン調査（取得の前に止まった）
         return _page(url, "security_rejected", final_url=current, error=str(exc))
     except httpx.TimeoutException:
-        return _page(url, "timeout", final_url=current, error=f"{timeout} 秒で応答がありません")
+        return _page(url, "timeout", final_url=current, error=f"{timeout:g} 秒で応答がありません")
     except (httpx.HTTPError, OSError) as exc:
         return _page(url, "http_error", final_url=current, error=f"{type(exc).__name__}: {exc}"[:300])
 
     digest = hashlib.sha256(content).hexdigest()
     base = {"final_url": current, "http_status": status_code, "content_type": content_type, "content_sha256": digest}
     if status_code >= 400:
-        snippet = _decode(content[:20000], content_type) if content else ""
-        if status_code in (403, 429, 503) and _CAPTCHA.search(snippet):
+        snippet = _decode(content[:200_000], content_type) if content else ""
+        if status_code in (403, 429, 503) and (mitigated or is_challenge(snippet, visible_text(snippet))):
             return _page(url, "captcha", **base, error=f"HTTP {status_code}（ロボット確認。回避しません）")
         return _page(url, "blocked" if status_code in (401, 403, 429) else "http_error", **base,
                      error=f"HTTP {status_code}")
     if "pdf" in content_type or current.casefold().endswith(".pdf") or content[:5] == b"%PDF-":
         try:
-            text = await _pdf_text(content, limit_chars)
+            text, reader = await _pdf_text(content, limit_chars, pdf_layout)
         except Exception as exc:  # noqa: BLE001 - 壊れた PDF
             return _page(url, "empty", **base, error=f"PDF を読めません: {exc}"[:300])
-        return _page(url, "success" if text.strip() else "empty", **base, markdown=text[:limit_chars], extractor="pdftotext")
+        return _page(url, "success" if text.strip() else "empty", **base, markdown=text, extractor=reader)
     if content_type and "html" not in content_type and not content_type.startswith("text/"):
         return _page(url, "unsupported", **base, error=f"本文として扱えない種類: {content_type}")
     html = _decode(content, content_type)
-    if _CAPTCHA.search(html[:20000]) and len(html) < 60000:
-        return _page(url, "captcha", **base, error="ロボット確認のページ（回避しません）")
     if "html" not in content_type and "<html" not in html[:2000].casefold():
         return _page(url, "success" if html.strip() else "empty", **base, markdown=html[:limit_chars], extractor="text")
     result = await extract.extract(html, current, mode)
+    if mitigated or is_challenge(html, result["markdown"] or visible_text(html[:200_000]), result.get("title", "")):
+        return _page(url, "captcha", **base, title=result.get("title", ""), error="ロボット確認のページ（回避しません）")
     canonical = _CANONICAL.search(html[:200000])
     page = _page(url, "success" if result["markdown"].strip() else "empty", **base,
                  canonical_url=urljoin(current, canonical.group(1)) if canonical else "",
                  title=result.get("title", ""), markdown=result["markdown"][:limit_chars],
                  language=result.get("metadata", {}).get("language", ""), links=result.get("links", []),
                  metadata=result.get("metadata", {}), biblio=biblio(html), warnings=result.get("warnings", []),
-                 extractor=result.get("extractor", ""))
+                 extractor=result.get("extractor", ""), _html=html)
+    page["warnings"] = [*pre_warnings, *page["warnings"]]
     if render == "auto" and page["status"] in ("success", "empty"):
-        page = await _maybe_render(page, html, mode, policy, timeout, limit_chars)
-    if keep_html:
-        page["html"] = page.pop("_rendered_html", None) or html
-    page.pop("_rendered_html", None)
-    if pre_warnings:
-        page["warnings"] = [*pre_warnings, *page["warnings"]]
+        seen["page"] = page
+        page = await _maybe_render(page, html, mode, policy, limit_chars, clock)
     return page
 
 
@@ -279,7 +354,25 @@ async def fetch_pdf(url: str, *, max_bytes: int = 100 * 1024 * 1024, timeout: fl
     raise RuntimeError("リダイレクトが多すぎます")
 
 
-async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy, timeout: float, limit_chars: int) -> dict:
+_closing: set[asyncio.Task] = set()     # 締め切りの後、裏で Chrome を片付けている描画
+RENDER_MIN_S = 5                        # 残りがこれより短ければ、Chrome を起動しても間に合わない
+
+
+async def _render(url: str, policy: egress.Policy, timeout_s: float) -> dict:
+    """browser.render。締め切りで取り消されたら、Chrome の片付け（最大で十数秒）は裏で続けて、すぐ返る。"""
+    from app.web_collector import browser
+
+    task = asyncio.create_task(browser.render(url, policy=policy, timeout_s=timeout_s))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        _closing.add(task)
+        task.add_done_callback(lambda t: (_closing.discard(t), t.cancelled() or t.exception()))
+        task.cancel()
+        raise
+
+
+async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy, limit_chars: int, clock: asyncio.Timeout) -> dict:
     """静的な取得で足りないときの段階: 初期 JSON → ブラウザ。止める条件（robots 拒否・403/429・CAPTCHA・ログイン）は回避せず、
     その状態を返す。ブラウザを起動できないなど環境の問題は、静的な結果に警告を足して返す（失敗にしない）。"""
     from app.web_collector import browser, js_detect, robots
@@ -298,8 +391,11 @@ async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy,
     ok, reason = await robots.check(target, policy=policy)
     if not ok:
         return {**page, "status": "robots_denied", "error": reason}
+    left = (clock.when() or 0) - asyncio.get_running_loop().time()
+    if left < RENDER_MIN_S:
+        return {**page, "warnings": [*page["warnings"], "JavaScript が要るページですが、ブラウザで開く時間が残っていません"]}
     try:
-        out = await browser.render(target, policy=policy, timeout_s=min(timeout, 30))
+        out = await _render(target, policy, min(left, 30))
     except ExternalResearchBlocked as exc:
         return {**page, "status": "security_rejected", "error": str(exc)}
     except browser.BrowserError as exc:
@@ -316,4 +412,4 @@ async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy,
             "title": result.get("title") or page["title"], "links": result.get("links", []) or page["links"],
             "metadata": result.get("metadata", {}) or page["metadata"], "extractor": result.get("extractor", ""),
             "warnings": [*page["warnings"], *(out.get("warnings") or []), "ブラウザで描画して取りました"],
-            "browser": stats, "_rendered_html": out["html"]}
+            "browser": stats, "_html": out["html"]}

@@ -2293,7 +2293,7 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
             searxng_url=render_template(str(config.get("searxng_url", "")), ctx) if engine == "searxng" else "",
             categories=str(config.get("categories", "") or "").strip(),
             time_range=str(config.get("time_range") or ""), pageno=int(config.get("pageno") or 1),
-            engines=str(config.get("engines") or "").strip(), default_engines=str(config.get("default_engines") or ""))
+            engines=str(config.get("engines") or "").strip())
     except research_tools.SearchEngineError as e:
         raise NodeError(str(e))
 
@@ -2308,7 +2308,7 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
 
 async def node_deep_research(config: dict, ctx: dict) -> dict:
     """AIアシスタントと同じ反復Deep Researchエンジンをワークフローから実行する。"""
-    from app.workflows import chat_router
+    from app.workflows import chat_router, research_budget, research_levels
 
     topic = render_template(str(config.get("topic", "")), ctx).strip()
     if not topic:
@@ -2326,25 +2326,28 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
         except (TypeError, ValueError):
             return 0
 
+    # depth は前の版の設定。保存済みの Workflow はそのまま動く
+    choice = research_levels.read_report(**{key: str(config.get(key) or "") for key in ("level", "shape", "depth")})
     body = chat_router.SearchBody(
-        query=topic, mode="deep",
+        query=topic, mode="deep", level=choice.level, shape=choice.shape,
         engine=str(config.get("web_engine") or "searxng"),
         searxng_url=str(config.get("searxng_url") or ""),
         categories=str(config.get("categories") or "general,science,news"),
         base_url=str(config.get("llm_base_url") or default_llm_url()),
         model=str(config.get("llm_model") or "llama3.2"),
         api_key=render_template(str(config.get("api_key") or ""), ctx),
-        depth=str(config.get("depth") or "deep"), source_types=source_types,
+        source_types=source_types,
         rag_collection=str(config.get("collection") or ""),
         local_project_path=render_template(str(config.get("project_path") or ""), ctx),
         max_rounds=integer("max_rounds"), max_search_calls=integer("max_search_calls"),
-        max_evidence_chars=integer("max_evidence_chars"), max_report_tokens=integer("max_report_tokens"),
+        max_evidence_chars=integer("max_evidence_chars"),
     )
+    rounds = body.max_rounds or research_budget.choose(*choice, local=set(source_types) <= set(chat_router.OFFLINE_SOURCES)).rounds
     try:
         result = await chat_router._deep_search(
             body,
             progress=lambda phase, label, round_number, details: report_progress(
-                label, round_number, body.max_rounds or 4,
+                label, round_number, rounds,
             ),
         )
     except Exception as exc:
@@ -2354,7 +2357,7 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
     from app.workflows.research_verify import save_deep_result
 
     saved = await asyncio.to_thread(save_deep_result, topic, result, created_by="workflow",
-                                    local_sources=bool(body.rag_collection) or "local_code" in source_types)
+                                    local_sources=bool(body.rag_collection) or bool({"knowledge", "local_code"} & set(source_types)))
     return {
         **result,
         **({"research_ref": saved["ref"]} if saved and saved.get("ref") else {}),
