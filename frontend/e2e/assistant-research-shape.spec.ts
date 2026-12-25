@@ -109,6 +109,50 @@ for (const width of [320, 1280]) {
     expect(sent[0]).toMatchObject({ content: "家庭用エアコンを比べて", mode: "deep", level: "standard", shape: "table", deep_assumptions: ["20 畳の居間・北海道", "本体と標準工事で 15 万円まで"] });
   });
 
+  // 目的: 集めた資料の文から組んだ表と図（2026-12-25 からの形）が、はみ出さずに読めること。値が 2 つ以上のマスは全部見え、押すとそれぞれの抜き書きと出典が出ること。
+  //   埋まらないマスは「資料に見当たらず」と出ること。根とのつながりの無い言葉に「出典未確認」の印を付けないこと。
+  test(`cells list several values with their own sources (${width}px)`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await page.setViewportSize({ width, height: 800 });
+    await establishSession(page, context);
+    const value = (text: string, quote: string, n: number, host: string) => ({ value: text, unit: "", as_of: "", quote, ...cite(n, host) });
+    const table = {
+      attributes: [{ name: "価格", unit: "", compare: "neutral" }, { name: "重さ", unit: "", compare: "lower_better" }],
+      rows: [
+        { name: "全固体の電源", cells: { 価格: { unknown: true, note: "資料に見当たらず" }, 重さ: value("7.5 kg（1,000Wh）", "全固体は 7.5 kg", 1, "guide.test") } },
+        { name: "リン酸鉄の電源", cells: { 価格: { ...value("149,800円（機種 X1）", "価格: 149,800円", 2, "shop.test"), more: [value("89,800円（機種 Y2）", "価格: 89,800円", 3, "store.test")] }, 重さ: value("11.5 kg（1,000Wh）", "リン酸鉄は 11.5 kg", 1, "guide.test") } },
+      ], unknown: 1, total: 4,
+    };
+    const links = {
+      root: "太陽電池の実用化",
+      nodes: [
+        { name: "劣化", level: 1, parent: "太陽電池の実用化", why: "", facts: [], link: { relation: "blocks_by", label: "を妨げる物", sentence: "劣化が太陽電池の実用化を妨げる", explanation: "", supported: true, quote: "劣化が早いため、実用化は妨げられている", ...cite(4, "edu.test") } },
+        { name: "鉛の回収", level: 1, parent: "太陽電池の実用化", why: "", facts: [], link: null },
+      ],
+    };
+    const shape = { query: "電源を比べて", ...USED("standard", "table"), assumptions: [], comparison: table, graph: links, skipped: {} };
+    await open(page, `shape-values-${width}`, [
+      { ...base, id: "q", role: "user", content: "電源を比べて", status: "completed", meta: {} },
+      { ...base, id: "a", role: "assistant", content: "## 結論\n\n- 重さに差があります [R1]。\n\n## 比べる（表）\n\n| 対象 | 価格 |\n|---|---|\n| 全固体の電源 | 資料に見当たらず |\n\n## 根っこまで（つながり）\n\n### つなぎ目の説明\n\n- 劣化が太陽電池の実用化を妨げる [R4]", status: "completed", meta: { mode: "deep", sources, shape } },
+    ]);
+    const view = page.locator("[data-research-table]");
+    await expect(view.locator('[data-table-cell="unknown"]')).toHaveText("資料に見当たらず");
+    const two = view.locator('[data-table-row="リン酸鉄の電源"] [data-table-cell="known"]').first();
+    await expect(two).toContainText("149,800円（機種 X1）");
+    await expect(two.locator("[data-cell-more]")).toHaveText("89,800円（機種 Y2）");
+    expect(await fits(page)).toBe(true);
+    await page.screenshot({ path: `${SHOTS}/compare-values-${width}.png` });
+    await two.click();
+    const detail = page.locator("[data-cell-detail]");
+    for (const text of ["価格: 149,800円", "shop.test", "価格: 89,800円", "store.test"]) await expect(detail).toContainText(text);
+    expect(await inside(page, "[data-finger-popover]")).toBe(true);
+    await page.keyboard.press("Escape");
+    const drawn = page.locator("[data-research-graph]");
+    await expect(drawn.locator('[data-concept="劣化"] [data-concept-relation="blocks_by"]')).toHaveText(/を妨げる物/);
+    await expect(drawn.locator("[data-concept-unsupported]")).toHaveCount(0);      // つながりを作らなかった言葉は、印を付けずに置く
+    await expect(drawn.locator('[data-concept="鉛の回収"] [data-concept-relation]')).toHaveCount(0);
+  });
+
   test(`concept links show relation, source and unsupported mark (${width}px)`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E credentials required");
     await page.setViewportSize({ width, height: 800 });

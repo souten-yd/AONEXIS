@@ -3,13 +3,11 @@
 目的:
 1. 本文: 本文を書かせる呼び出しは思考を切る（切れない相手は最短の思考にし、思考の分の枠を別に足す）。
 2. 計画: 手元のランタイムが断る語（uniqueItems など）を送らない。
-3. 掘る段: 関係を本文で確かめられないつながりを「確認済み」（実線）にしない。
-評価: 偽の LLM（400 を返す・つながりを確かめられない）で、上の 3 つがそれぞれ破れると落ちる。
-根拠: 2026-12-23 Mac（Splash）の実測。3 本とも 6 章中の同じ 3 章が消えたのに検証は passed、計画は 3/3 で固定の検索語、
-  「関係を本文から確認できない」と書いたつながりが実線になった。
+評価: 偽の LLM（400 を返す）で、上の 2 つがそれぞれ破れると落ちる。
+根拠: 2026-12-23 Mac（Splash）の実測。3 本とも 6 章中の同じ 3 章が消えたのに検証は passed、計画は 3/3 で固定の検索語になった。
 書けなかった章と固定の計画の知らせは、流れを最後まで通して test_research_flow で確かめる。
-2026-12-25: 事実の構造化と、追加検索の後の再照合の試験は、その段をやめたので消した。
-対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_outline.py, file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/chat_router.py, file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/thinking.py
+2026-12-25: 事実の構造化と、追加検索の後の再照合の試験は、その段をやめたので消した。確かめられないつながりを図に出さないことは、test_research_concepts で確かめる。
+対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_outline.py, file:backend/app/workflows/chat_router.py, file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/thinking.py
 """
 import asyncio
 import json
@@ -18,7 +16,6 @@ import httpx
 import pytest
 
 from app.workflows import deep_research as dr
-from app.workflows import research_concepts as rcon
 from app.workflows import research_outline as ro
 from tests.research_fakes import ASPECTS, OUTLINE
 
@@ -128,43 +125,3 @@ def test_unenforceable_keywords_are_dropped_in_one_place_but_property_names_are_
     assert json.dumps(schema) == before                                                          # 元の schema は書き換えない
     loose = {"type": "json_schema", "json_schema": {"name": "x", "schema": schema, "strict": False}}
     assert normalize_response_format(loose) == loose                                             # strict でなければ、どのランタイムも断らない
-
-
-# ---- 3. 掘る段 ----
-
-def dig(link: dict, facts=True):
-    async def web(query, limit, categories="", engines=""):
-        return [{"title": "とは 入門 解説", "url": "https://edu.test/a", "snippet": "x"}]
-
-    async def fetch(url, limit):
-        return "熱機関の効率やカルノーの原理など多くの重要な応用を持つ。温度差が大きいほど仕事が増える。" * 6
-
-    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
-        if response_format["name"] == "research_concepts_pick":
-            return json.dumps({"root": "給湯機の効率", "concepts": [{"name": "熱力学の限界", "en": "", "why": "x"}]})
-        fact = {"kind": "mechanism", "text": "温度差で仕事が増える", "source": 1, "quote": "温度差が大きいほど仕事が増える"}
-        return json.dumps({"facts": [fact] if facts else [], "children": [],
-                           "link": {"related": True, "relation": "uses", "source": 1, "quote": "カルノーの原理など多くの重要な応用を持つ", **link}})
-
-    return run(rcon.run_dig("給湯機の効率", complete=complete, web_search=web, academic_search=None, page_fetch=fetch, depth=1))
-
-
-DENIED = "資料には具体的な記述がなく、上の層「給湯機の効率」との関係を本文から確認できない。"
-
-
-@pytest.mark.parametrize("link,supported", [
-    ({"stated": True, "explanation": "給湯機の効率は熱力学の限界で上限が決まる。"}, True),
-    ({"explanation": "給湯機の効率は熱力学の限界で上限が決まる。"}, True),              # 印の無い古い形の返事は、今までどおり抜き書きで決める
-    ({"stated": False, "explanation": "給湯機の効率は熱力学の限界で上限が決まる。"}, False),
-    ({"stated": True, "explanation": DENIED}, False),                                      # 抜き書きが本文にあっても、説明が「確認できない」なら確認済みにしない
-])
-def test_a_link_is_confirmed_only_when_the_relation_is(link, supported):
-    res = dig(link)
-    edge = res["graph"]["edges"][0]
-    assert edge["supported"] is supported and bool(edge["quote"]) is supported
-    assert ("-->" in rcon.render_mermaid(res["graph"])) is supported and ("（出典未確認）" in rcon.render_markdown(res["graph"], {edge["key"]: 1}, 1)) is not supported
-
-
-def test_concept_without_facts_or_confirmed_link_is_left_out_and_recorded():
-    res = dig({"stated": True, "explanation": DENIED}, facts=False)
-    assert res["graph"] is None and res["stats"]["unconfirmed"] == ["熱力学の限界"]

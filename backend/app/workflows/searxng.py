@@ -9,9 +9,9 @@ deck.sh searxng・rustxng で直接導入したローカルインスタンス（
   停止していれば即起動（コールドスタート 2〜3 秒）。
 - アシスタント UI は SearXNG エンジン選択時にウォームアップを投げるため、
   実際の検索時にはほぼ起動済みになる。
-- ControlDeck が自動起動した分は、アイドル IDLE_STOP_MINUTES 経過で自動停止する。
-  ユーザーが Apps ページから手動起動した場合は対象外（勝手に止めない）。
-- ControlDeck 終了時、自動起動した分は道連れに停止する。
+- だれが起動したかに関わらず、最後の検索から IDLE_STOP_MINUTES（既定 15 分）たてば自動停止する。
+  AONEXIS を起動し直した直後は、最後の検索の時刻が分からないので、そこから数え直す。
+- AONEXIS の終了時は、AONEXIS が起動した分だけを一緒に止める。
 """
 from __future__ import annotations
 
@@ -49,7 +49,7 @@ class Window:
     default_url: str
     prepare: Callable[[], None] | None = None    # 起動の直前に呼ぶ（設定ファイルを書き直す）
     start_lock: asyncio.Lock = field(default_factory=asyncio.Lock)      # 多重起動要求を防ぐ
-    # 最終利用時刻と「ControlDeck が起動した」フラグ（手動起動分は自動停止しない）
+    # 最後に検索した時刻と、AONEXIS が起動したか（終了のとき、自分が起動した分だけを止める）
     last_used: float = 0.0
     started_by_us: bool = False
     # 自動検出した既定 URL のキャッシュ（DB 参照を検索のたびにしないため）

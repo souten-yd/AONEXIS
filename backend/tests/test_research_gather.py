@@ -414,3 +414,52 @@ def test_every_aspect_gets_its_own_search_and_nearby_sources():
     sources = [{"title": f"保険の補償 {i}", "snippet": "保険の補償の説明。" + ("脅威は増えている。" if i == 4 else ""), "aspect": 0} for i in range(8)]
     groups = {g.title: g.numbers for g in rf.group(outline, sources, [])}
     assert groups == {"補償の範囲": list(range(1, 9)), "最近の脅威": [5], "海外の制度": []}
+
+
+def test_sources_of_the_whole_question_are_spread_over_the_aspects():
+    """目的: 1 つの観点だけが長くなり、ほかが薄くなるのを防ぐ。
+    根拠: 55 件のうち 24〜31 件が 1 つの観点に集まり、12 行の一覧を書くのにそこだけ約 20 秒かかった（2026-12-25 実測 3 本）。
+    対象: research_flow.group。評価: 問い全体の検索で見つけた資料は 12 件までの観点へ先に回り、使われない資料は出ない。観点の検索で見つけた資料は移さない。"""
+    from app.workflows import research_flow as rf
+    from app.workflows.research_outline import Aspect
+
+    outline = _outline()
+    outline.aspects = [Aspect("補助金の額", "蓄電池 補助金"), Aspect("価格", "蓄電池 価格"), Aspect("設置", "蓄電池 設置")]
+    sources = [{"title": f"蓄電池の補助金 {i}", "snippet": "補助金の説明。", "aspect": 0 if i < 14 else -1} for i in range(30)]
+    first, *others = (g.numbers for g in rf.group(outline, sources, []))
+    assert first == list(range(1, 15)) and all(len(g) == 8 for g in others) and {n for g in (first, *others) for n in g} == set(range(1, 31))
+    sources = [{**s, "aspect": -1} for s in sources]
+    assert max(len(g.numbers) for g in rf.group(outline, sources, [])) == rf.MANY
+
+
+def test_the_question_itself_is_used_to_search_what_is_at_hand():
+    """目的: 手元のコード・資料の調査で、問いの話題のファイルを必ず探す。
+    根拠: 計画が作った英語の検索語だけで探し、「SearXNG は何分で止まるか」の問いで searxng.py を 1 度も読まなかった（2026-12-25 実測）。
+    対象: research_sources.first_asks。評価: 手元の情報源へは問いの文と観点の名前も渡る。外の台帳（特許など）へは、これまでどおり計画の検索語だけが渡る。"""
+    outline = _outline()
+    own = [a.query for a in rs.first_asks(outline, ["local_code"])]
+    assert own[0] == outline.question and own[1:] == [f"{a.name} {a.query}" for a in outline.aspects]
+    outside = [a.query for a in rs.first_asks(outline, ["patent"])]
+    assert outside and outline.question not in outside and not any(a.name in q for a in outline.aspects for q in outside if a.name not in a.query)
+
+
+def test_files_near_the_top_of_many_searches_are_read_first():
+    """目的: 手元のコードの調査で、何本もの検索で上に来たファイルが、書く段まで残る。
+    根拠: 最初に返った検索の順番だけで 16 件に絞っていて、6 本の検索で 3 位以内だった searxng.py が落ち、停止までの分数を「分からない」と書いた（2026-12-25 実測）。
+    対象: Gatherer.add・research_flow._nearest・group(local=True)。
+    評価: 話題のファイルが全体でも各観点でも先頭に来る。1 本の検索にだけ出たファイルは、その観点の近くに残る。利用者が渡した資料は落とさない。"""
+    from app.workflows import research_flow as rf
+
+    outline = _outline()
+    page = lambda name: {"title": f"local project: {name}", "url": "", "source": "Local code", "kind": "document", "snippet": f"{name} の中身。" * 30}
+    gather = Gatherer(None, None)
+    gather.add([page("手元のメモ")], Ask("provided", outline.question))
+    for i, ask in enumerate(rs.first_asks(outline, ["local_code"])):      # どの検索も、別のファイルが 1 位で、話題のファイルは 2 位か 3 位
+        gather.add([page(f"only_{i}.py"), *([page("noise.py")] if i % 2 else []), page("topic.py")], ask, 1)
+    names = lambda sources: [s["title"].split(": ")[1] for s in sources]
+    ranked = rf._nearest(gather.sources)
+    assert names(ranked)[:2] == ["手元のメモ", "topic.py"]
+    groups = rf.group(outline, ranked, [], local=True)
+    for i, g in enumerate(groups):
+        near = [names(ranked)[n - 1] for n in g.numbers]
+        assert "topic.py" in near and f"only_{i + 1}.py" in near and len(near) <= rf.LOCAL_NEAR

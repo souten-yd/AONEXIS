@@ -63,16 +63,16 @@ def test_table_has_six_rows_within_ten_minutes():
         assert (b.level, b.shape) == (level, shape) and not b.local
         assert 0 < b.shape_s + b.verify_s < b.limit_s <= 600 and b.calls <= rbud.MAX_CALLS
         assert bool(b.entities) == (shape == "table")                       # 表の段は、表を選んだときだけ
-        assert bool(b.concepts) == (shape == "graph" or (level, shape) == ("thorough", "auto"))
+        assert bool(b.concepts) == (shape == "graph")                       # 図も同じ（とことん＋自動で作るのはやめた）
     quick, deep = rbud.choose("standard"), rbud.choose("thorough")
     assert quick.limit_s == 300 and deep.calls > quick.calls and deep.papers > quick.papers and deep.full_chars > quick.full_chars and deep.rounds > quick.rounds
 
 
 def test_local_research_reads_more_of_fewer_sources_without_a_time_limit():
-    """手元のコード・守る資料・秘密の会話: 資料は少なく長いので、1 件から多めに読む。外のページは読まず、表・図は作らず、全体の時間の上限も置かない。"""
+    """手元のコード・守る資料・秘密の会話: 資料は少なく長いので、1 件から多めに読む。外のページは読まず、全体の時間の上限も置かない。表・図は、手元の資料の文から組むだけなので、選べば作る。"""
     b = rbud.choose("standard", "table", local=True)
     assert (b.rounds, b.calls, b.sources, b.fetch, b.papers, b.full_chars, b.verify_s, b.limit_s, b.local) == (2, 28, 40, 0, 0, 2_000, 0, 0, True)
-    assert b.shape == "table" and b.entities == b.concepts == 0 and rbud.record(b)["local"] is True and rbud.record(rbud.choose("standard"))["local"] is False
+    assert (b.shape, b.entities, b.concepts) == ("table", rbud.choose("standard", "table").entities, 0) and rbud.record(b)["local"] is True and rbud.record(rbud.choose("standard"))["local"] is False
     deep = rbud.choose("thorough", local=True)
     assert (deep.rounds, deep.calls, deep.full_chars) == (3, 48, 4_000)
 
@@ -155,3 +155,15 @@ def test_bodies_accept_old_values_and_reject_only_bad_new_names():
     for bad in ({"deep_assumptions": ["a"] * 6}, {"deep_assumptions": ["a" * 201]}):
         with pytest.raises(ValueError):
             cp.SendBody(content="q", **bad)
+
+
+def test_an_abbreviation_that_differs_by_one_letter_is_marked():
+    """目的: 資料が DER と書く所を DR と書いた文を、確認済みにしない。
+    根拠: 同じ資料の別の所に DR があるため、「資料に無い名前」の検査を通っていた（2026-12-25 実測）。
+    対象: research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。"""
+    from app.workflows.research_judge import mistaken_short_names as wrong
+
+    assert wrong("2026年度のDR補助金は約3.2万円である。", "国の補助金（DER等）は約3.2万円") == ["DR（根拠の文は DER）"]
+    for claim, evidence in (("KPIを決めてから導入する。", "clear pre-deployment KPIs and an API"), ("GPUとCPUを使う。", "GPU を使う。CPU も使う。"),
+                            ("AIの費用は下がった。", "API の費用は下がった"), ("MoEは速い。", "SMoE は速い")):
+        assert wrong(claim, evidence) == []

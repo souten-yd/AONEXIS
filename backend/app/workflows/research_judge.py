@@ -169,6 +169,17 @@ def unknown_names(claim: str, sources: str) -> list[str]:
     return [w for w in dict.fromkeys(_LATIN.findall(unicodedata.normalize("NFKC", claim))) if w.casefold() not in have]
 
 
+def mistaken_short_names(claim: str, evidence: str) -> list[str]:
+    """根拠の文の略語と 1 字だけ違う略語（DER を DR と書いた、など）。同じ資料の別の所に両方の名前があると、unknown_names では見つからない。"""
+    c, e = (set(re.findall(r"(?<![A-Za-z])[A-Z]{2,6}(?![A-Za-z])", unicodedata.normalize("NFKC", x))) for x in (claim, evidence))
+
+    def near(a: str, b: str) -> bool:
+        short, long = sorted((a, b), key=len)
+        return any(long[:i] + long[i + 1:] == (short if len(short) < len(long) else short[:i] + short[i + 1:]) for i in range(len(long))) if len(long) - len(short) < 2 else False
+
+    return [f"{x}（根拠の文は {y}）" for x in sorted(c - e - {"AI", "IT"}) if x not in evidence for y in sorted(e - c) if len(y) > 2 and near(x, y)]
+
+
 def after(claim: str, verdict: str, points: list[Point], shelf: Shelf) -> tuple[str, str]:
     """(後の検査を通した判定, 理由)。支持なのに、数値や名前が根拠に無い・数値の「上限」などを落としていれば「一部だけ」に下げる。"""
     if verdict != "supported":
@@ -181,6 +192,8 @@ def after(claim: str, verdict: str, points: list[Point], shelf: Shelf) -> tuple[
     if names := unknown_names(claim, " ".join(f"{shelf.title(n)} {shelf.sources[n - 1].get('snippet') or ''}" for n in {n for n, _ in points})):
         return "partially_supported", f"名前 {'、'.join(names[:3])} が資料に無いため格下げ"
     pointed = " ".join(shelf.text(n, s) for n, s in points)
+    if names := mistaken_short_names(claim, around):
+        return "partially_supported", f"略語 {'、'.join(names[:3])} が根拠の文と違うため格下げ"
     if limits := dropped_limits(claim, pointed):
         return "partially_supported", f"{'、'.join(limits[:3])} に付いている上限・下限の言い方を落としているため格下げ"
     if conditions := dropped_conditions(claim, pointed):

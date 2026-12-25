@@ -131,11 +131,10 @@ class SearchBody(BaseModel):
     assumptions: list[str] = Field(default_factory=list, max_length=5)
 
 
-async def _web_results(body: SearchBody, query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
-    """engines は調査の側が選ぶ（利用者の指定ではない）ので、default_engines で渡す。"""
+async def _web_results(body: SearchBody, query: str, limit: int) -> list[dict]:
     config = {
         "query": query, "engine": body.engine, "searxng_url": body.searxng_url,
-        "categories": categories or body.categories, "default_engines": engines, "max_results": limit,
+        "categories": body.categories, "max_results": limit,
     }
     out = await node_web_search(config, {})
     return out["results"]
@@ -243,10 +242,10 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             timeout_seconds=settings.timeout_seconds,
         )
 
-    async def web_search(query: str, limit: int, categories: str = "", engines: str = "") -> list[dict]:
+    async def web_search(query: str, limit: int) -> list[dict]:
         if "web" not in requested_sources:
             return []
-        return await _web_results(body, query, limit, categories, engines)
+        return await _web_results(body, query, limit)
 
     search_notes: list[str] = []
 
@@ -280,7 +279,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
                 return []
             from app.workflows.local_research import inspect_local_project
 
-            result = await asyncio.to_thread(inspect_local_project, body.local_project_path, query)
+            result = await asyncio.to_thread(inspect_local_project, body.local_project_path, query, max_files=max(1, limit - 2))      # 残りの 2 件は、ファイルの一覧と部品の索引
             return result["sources"][:limit]
         api_key = secrets.get("PATENTSVIEW_API_KEY", "") if source_type == "patent" else ""
         return await ext.search(source_type, query, limit, api_key=api_key)

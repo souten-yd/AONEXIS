@@ -60,7 +60,9 @@ export interface DeepResearchResult {
 
 /** Deep Research の「調査の形」（サーバーの research_view が作る。発言の meta.shape）。 */
 export interface ShapeCite { ref: string; host: string; url: string }
-export type ShapeCell = { unknown: true } | ({ unknown?: false; value: string; unit: string; as_of: string; quote: string } & ShapeCite);
+export type ShapeValue = { value: string; unit: string; as_of: string; quote: string } & ShapeCite;
+/** note は値の無い理由。more は、条件の違うほかの値（前の版の記録には無い）。 */
+export type ShapeCell = { unknown: true; note?: string } | (ShapeValue & { unknown?: false; more?: ShapeValue[] });
 export interface ShapeComparison {
   attributes: { name: string; unit: string; compare: string }[];
   rows: { name: string; cells: Record<string, ShapeCell> }[];

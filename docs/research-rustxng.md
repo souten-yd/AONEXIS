@@ -37,7 +37,7 @@ SearXNG も検索サイトの画面を読むので、同じ注意が当てはま
 
 - DuckDuckGo・Brave・Yandex・Qwant は、入にしても足さない。自動の問い合わせを CAPTCHA やアクセス拒否で断っている（開発元の文書）。
 - UA の偽装と、CAPTCHA・アクセス拒否の回避はしない。RustXNG は自分の名前を名乗る（`identified_ua` は既定のまま）。
-- **名指しは渡さない。** SearXNG と同じ形では、`engines=bing` や検索の語の `!bing` が、既定で無効の検索元も動かす。AONEXIS の「表」「つながりの図」も bing・yahoo を名指ししている。RustXNG へは名指しを渡さず、一般の Web（`categories=general`）に替え、語の頭の `!` を外す。
+- **名指しは渡さない。** SearXNG と同じ形では、`engines=bing` や検索の語の `!bing` が、既定で無効の検索元も動かす。RustXNG では、利用者の `engines` は理由つきで断り、語の頭の `!` は外す。
 
 ## 組み込み方
 

@@ -13,7 +13,7 @@ import { createPortal } from "react-dom";
 import { RESEARCH_AMOUNTS, RESEARCH_LEVELS, RESEARCH_SHAPES } from "../../api/researchStyles.generated";
 import { useExpert } from "../../components/ExpertSwitch";
 import { oldChoice, validDepth, type ResearchDepth } from "./assistantMode";
-import type { DeepPlanCard, ResearchProgress, ResearchShape, ShapeCell, ShapeChoice, ShapeComparison, ShapeGraph } from "./chatState";
+import type { DeepPlanCard, ResearchProgress, ResearchShape, ShapeCell, ShapeChoice, ShapeComparison, ShapeGraph, ShapeValue } from "./chatState";
 
 export type ResearchLevelId = Exclude<ResearchDepth, "auto">;
 export type ResearchShapeId = (typeof RESEARCH_SHAPES)[number]["id"];
@@ -294,12 +294,15 @@ const numberOf = (cell: ShapeCell | undefined): number | null => {
   const match = /-?\d+(?:\.\d+)?/.exec(cell.value.replace(/[,，]/g, ""));
   return match ? Number(match[0]) : null;
 };
+/** 値の無いマスに出す言葉。前の版の記録は、理由（note）があっても「不明」と出す長い文なので、短い物だけを使う。 */
+const noteOf = (cell: ShapeCell | undefined) => (cell?.unknown && cell.note === "資料に見当たらず" ? cell.note : "不明");
 const CiteLink = ({ cite }: { cite: { ref: string; host: string; url: string } }) => (cite.url ? (
   <a href={cite.url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 max-w-full items-center gap-1 text-xs text-accent-600 hover:underline dark:text-accent-400">
     {cite.ref && <span className="shrink-0 rounded bg-accent-100 px-1 font-mono text-[10px] font-semibold text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">{cite.ref}</span>}
     <span className="min-w-0 truncate">{cite.host || cite.url}</span>
   </a>
 ) : cite.ref ? <span className="font-mono text-xs text-zinc-500">[{cite.ref}]</span> : null);
+const withUnit = (cell: ShapeValue) => (cell.unit && !cell.value.endsWith(cell.unit) ? `${cell.value}${cell.unit}` : cell.value);
 const Quote = ({ text }: { text: string }) => (text ? (
   <blockquote className="mt-1 border-l-2 border-zinc-300 pl-2 text-xs leading-5 text-zinc-600 [overflow-wrap:anywhere] dark:border-zinc-600 dark:text-zinc-300">「{text}」</blockquote>
 ) : null);
@@ -344,7 +347,7 @@ export function ComparisonTable({ table }: { table: ShapeComparison }) {
       <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span className="text-zinc-500">対象 {table.rows.length} · 項目 {attrs.length}</span>
         {table.unknown > 0 && (
-          <span data-table-unknown title="資料の本文で確かめられなかった値は、作らずに「不明」としています"
+          <span data-table-unknown title="資料の本文で確かめられなかった値は、作らずに空けています"
             className="rounded border border-dashed border-zinc-400 px-1 text-[11px] text-zinc-600 dark:border-zinc-500 dark:text-zinc-300">不明 {table.unknown}/{table.total}</span>
         )}
         <span className="flex-1" />
@@ -388,14 +391,15 @@ export function ComparisonTable({ table }: { table: ShapeComparison }) {
                   return (
                     <td key={a.name} className="p-0 align-middle">
                       <button type="button" data-table-cell={unknown ? "unknown" : "known"}
-                        aria-label={unknown ? `${row.name} の ${a.name}: 不明` : `${row.name} の ${a.name}: ${c.value}${c.unit}（押すと抜き書きと出典）`}
+                        aria-label={unknown ? `${row.name} の ${a.name}: ${noteOf(c)}` : `${row.name} の ${a.name}: ${c.value}${c.unit}（押すと抜き書きと出典）`}
                         onClick={(event) => setOpen({ at: pointOf(event), row: row.name, attr: a.name })}
                         className="flex min-h-11 w-full max-w-[14rem] items-center gap-1 px-2 py-1 text-left hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/50 dark:hover:bg-zinc-800">
                         {unknown ? (
-                          <span className="rounded border border-dashed border-zinc-300 px-1 text-zinc-400 dark:border-zinc-600 dark:text-zinc-500">不明</span>
+                          <span className="rounded border border-dashed border-zinc-300 px-1 text-zinc-400 dark:border-zinc-600 dark:text-zinc-500">{noteOf(c)}</span>
                         ) : (
                           <>
-                            <span className={`min-w-0 [overflow-wrap:anywhere] ${top ? "font-semibold text-accent-700 dark:text-accent-300" : ""}`}>{c.value}{c.unit && !c.value.endsWith(c.unit) ? <span className="ml-0.5 font-normal text-zinc-500">{c.unit}</span> : null}</span>
+                            <span className={`min-w-0 [overflow-wrap:anywhere] ${top ? "font-semibold text-accent-700 dark:text-accent-300" : ""}`}>{c.value}{c.unit && !c.value.endsWith(c.unit) ? <span className="ml-0.5 font-normal text-zinc-500">{c.unit}</span> : null}
+                              {c.more?.map((other, i) => <span key={i} data-cell-more className="block font-normal text-zinc-600 dark:text-zinc-300">{withUnit(other)}</span>)}</span>
                             {top && <span className="sr-only">（この項目でいちばん良い値）</span>}
                             {c.ref && <span className="shrink-0 rounded bg-accent-100 px-1 font-mono text-[10px] font-semibold leading-4 text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">{c.ref}</span>}
                           </>
@@ -415,13 +419,17 @@ export function ComparisonTable({ table }: { table: ShapeComparison }) {
           <div data-cell-detail className="px-2 py-1.5">
             <p className="text-xs text-zinc-500">{open.row} · {open.attr}</p>
             {!cell || cell.unknown ? (
-              <p className="mt-1 text-sm leading-6">不明<span className="mt-1 block text-xs leading-5 text-zinc-500">資料の本文で確かめられませんでした。値は作らず「不明」としています。</span></p>
+              <p className="mt-1 text-sm leading-6">{noteOf(cell)}<span className="mt-1 block text-xs leading-5 text-zinc-500">資料の本文で確かめられませんでした。値は作らずに空けています。</span></p>
             ) : (
               <>
-                <p className="mt-0.5 text-base font-semibold">{cell.value}{cell.unit && !cell.value.endsWith(cell.unit) ? <span className="ml-1 text-sm font-normal text-zinc-500">{cell.unit}</span> : null}</p>
-                {cell.as_of && <p className="text-xs text-zinc-500">時点: {cell.as_of}</p>}
-                <Quote text={cell.quote} />
-                <div className="mt-1"><CiteLink cite={cell} /></div>
+                {[cell, ...(cell.more ?? [])].map((one, i) => (
+                  <div key={i} className={i ? "mt-2 border-t border-zinc-200 pt-1.5 dark:border-zinc-700" : ""}>
+                    <p className="mt-0.5 text-base font-semibold [overflow-wrap:anywhere]">{one.value}{one.unit && !one.value.endsWith(one.unit) ? <span className="ml-1 text-sm font-normal text-zinc-500">{one.unit}</span> : null}</p>
+                    {one.as_of && <p className="text-xs text-zinc-500">時点: {one.as_of}</p>}
+                    <Quote text={one.quote} />
+                    <div className="mt-1"><CiteLink cite={one} /></div>
+                  </div>
+                ))}
                 {expert && <p className="text-[11px] text-zinc-500">比べ方: {picked.attr.compare}</p>}
               </>
             )}
@@ -439,7 +447,8 @@ type GraphNode = ShapeGraph["nodes"][number];
 function ConceptRow({ node, kids, childrenOf }: { node: GraphNode; kids: GraphNode[]; childrenOf: (name: string) => GraphNode[] }) {
   const [open, setOpen] = useState(false);
   const link = node.link;
-  const dashed = !link?.supported;
+  // つながりの無い言葉（根までたどれなかった固まりの中心）は、札も「出典未確認」も出さない
+  const dashed = !!link && !link.supported;
   return (
     <li data-concept={node.name} className="min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -458,7 +467,7 @@ function ConceptRow({ node, kids, childrenOf }: { node: GraphNode; kids: GraphNo
           {link && (
             <div>
               <p className="font-medium">{link.sentence}</p>
-              <p className="text-zinc-700 dark:text-zinc-200">{link.explanation}</p>
+              {link.explanation && <p className="text-zinc-700 dark:text-zinc-200">{link.explanation}</p>}
               {link.supported ? <><Quote text={link.quote} /><CiteLink cite={link} /></>
                 : <p className="text-zinc-500">このつながりは、根拠となる抜き書きを資料の本文で確かめられませんでした。</p>}
             </div>
@@ -486,7 +495,7 @@ export function ConceptGraph({ graph }: { graph: ShapeGraph }) {
   const childrenOf = (name: string) => graph.nodes.filter((n) => n.parent === name);
   // 親が図に無い概念（親が落ちた 2 段目）は、根の下に置いて失わない
   const top = graph.nodes.filter((n) => n.parent === graph.root || !names.has(n.parent));
-  const unsupported = graph.nodes.filter((n) => !n.link?.supported).length;
+  const unsupported = graph.nodes.filter((n) => n.link && !n.link.supported).length;
   return (
     <section aria-label="つながり" data-research-graph className="my-2 min-w-0 max-w-2xl rounded-xl border border-zinc-200 px-2 py-2 dark:border-zinc-700">
       <p className="px-1.5 text-sm font-semibold [overflow-wrap:anywhere]">{graph.root}</p>
@@ -494,7 +503,7 @@ export function ConceptGraph({ graph }: { graph: ShapeGraph }) {
         {top.map((node) => <ConceptRow key={node.name} node={node} kids={childrenOf(node.name)} childrenOf={childrenOf} />)}
       </ul>
       <p className="mt-1 px-1.5 text-[11px] leading-4 text-zinc-500">
-        上の層から下の層へ。札はつながりの種類です。概念を押すと、説明・抜き書き・出典が開きます。
+        上から下へつながりをたどります。札は、上の言葉から見た、下の言葉の役割です。押すと、説明・抜き書き・出典が開きます。
         {unsupported > 0 ? ` 点線の札（${unsupported} 件）は、出典を確かめられなかったつながりです。` : ""}
       </p>
     </section>

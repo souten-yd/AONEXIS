@@ -254,7 +254,8 @@ def test_stopping_the_research_leaves_no_check_running():
     async def go():
         plan = dr.DeepPlan(objective="o", sub_questions=["価格", "発売の年"], search_queries=["価格", "発売"])
         checker = rc.Checker(SOURCES, llm)
-        work = asyncio.ensure_future(rb.write("価格", plan, SOURCES, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=99_000, checker=checker))
+        work = asyncio.ensure_future(rb.write("価格", plan, SOURCES, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=99_000, checker=checker,
+                                              groups=[rb.Group("価格", list(range(1, len(SOURCES) + 1, 2))), rb.Group("発売の年", list(range(2, len(SOURCES) + 1, 2)))]))
         await judging.wait()
         work.cancel()
         await asyncio.gather(work, return_exceptions=True)

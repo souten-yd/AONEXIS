@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import unicodedata
 from collections import Counter
 from pathlib import Path
 
@@ -61,10 +62,20 @@ def _kind(name: str) -> str:
     return "test" if re.search(r"/(tests?|spec|e2e)/|/test_|\.(spec|test)\.", low) else "code"
 
 
+def _words(query: str) -> set[str]:
+    """問いの中の、漢字・カタカナ・英字のまとまり。長い漢字の並びは 2 字ずつにも分ける。
+    2 字ずつに切るだけだと、「計画から」の「画か」のような切れ端が珍しい語として重く数えられ、関係の無いファイルが前に並んだ（2026-12-25 実測）。"""
+    text = unicodedata.normalize("NFKC", query).casefold()
+    found = set(re.findall(r"[a-z][a-z0-9_.+-]*[a-z0-9]|[ァ-ヴー]{2,}", text))
+    for run in re.findall(r"[一-鿿々]{2,}", text):
+        found |= {run, *(run[i:i + 2] for i in range(len(run) - 1) if len(run) > 3)}
+    return found or _terms(query)
+
+
 def _best_files(root: Path, entries: list[dict], query: str, count: int) -> tuple[list[tuple[str, str]], list[str]]:
     """中身が問いに近いファイルの（場所, 抜き書き）と、読めなかった物。
     前はファイルの名前だけで選んでいたので、日本語の問いでは関係の無い試験ばかりを読んだ（2026-12-25: 主張 39 件中 24 件が根拠なし）。"""
-    terms = {t for t in _terms(query) if not re.fullmatch(r"[ぁ-んー]+", t)}      # 「から」「まで」のような、どこにでもある切れ端は数えない
+    terms = _words(query)
     errors, texts = [], {}
     for entry in entries:
         relative = str(entry["path"])
@@ -127,7 +138,7 @@ def inspect_local_project(project_path: str, query: str, *, max_files: int = 12)
             "snippet": content,
             "meta": {"path": relative, "project": root.name},
         })
-    sources.insert(0, {
+    sources.append({      # 一覧は、どの問いにも同じ物が付く。中身を読めたファイルより後ろに置く
         "title": f"local project: {root.name} structure",
         "url": "",
         "source": "Local project tree",

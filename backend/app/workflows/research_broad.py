@@ -113,22 +113,6 @@ def _aspect_index(plan: Any) -> tuple[dict[str, int], list[set[str]]]:
     return by_query, [_terms(f"{a} {plan.search_queries[i] if by_query else ''}") for i, a in enumerate(aspects)]
 
 
-def group_sources(plan: Any, sources: list[dict]) -> list[tuple[str, list[int]]]:
-    """観点ごとの資料の番号（1 始まり）。その観点の検索語で見つけた資料はそこへ、ほかの検索語（2 周目・追加の情報源）の資料は、語の重なる観点へ。
-    資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
-    aspects = list(plan.sub_questions)
-    by_query, words = _aspect_index(plan)
-    groups: list[list[int]] = [[] for _ in aspects]
-    rest = []
-    for n, source in enumerate(sources, 1):
-        at = by_query.get(_clean(source.get("query")))
-        groups[at].append(n) if at is not None else rest.append(n)
-    for n in rest:
-        own = _terms(f"{sources[n - 1].get('query', '')} {sources[n - 1].get('title', '')}")
-        groups[max(range(len(aspects)), key=lambda i: (len(own & words[i]), -len(groups[i])))].append(n)
-    return [(a, g) for a, g in zip(aspects, groups)]
-
-
 def _nothing_found(plan: Any, aspect: int, failed_queries: list[str]) -> str:
     """資料の無い観点に書く文。検索が失敗しただけのときに、資料が無いように読ませない。"""
     by_query, words = _aspect_index(plan)
@@ -170,7 +154,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
                 checker: Checker | None = None, groups: list[Group] | None = None) -> tuple[str, dict]:
     """(報告, 計測)。報告は、結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。
 
-    groups は観点ごとの資料の割り当て（無ければ、検索語と語の重なりで決める）。
+    groups は観点ごとの資料の割り当て（research_flow.group が決める）。
     checker（research_check.Checker）を渡すと、観点が書けるたびに照合を始め、食い違う項目を外してから結論を書く。渡さなければ書くだけ。
     section_ready(観点, 本文) は、観点が 1 つ書けるたびに呼ぶ（照合の前の、途中の本文）。
     llm_parallel は checker が無いときの同時数（あれば checker の枠を一緒に使い、書く呼び出しを先に通す）。"""
@@ -178,7 +162,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
     checker = checker or Checker(sources, None, parallel=llm_parallel)
     try:
         return await _write(query, plan, sources, assessment, coverage_limits, complete, checker, judged, clock,
-                            groups or [Group(a, g) for a, g in group_sources(plan, sources)], full_chars, max_context_chars, failed_queries or [],
+                            groups, full_chars, max_context_chars, failed_queries or [],
                             section_progress, section_missing, section_ready)
     finally:
         checker.stop()      # 途中でやめたとき、照合の呼び出しを残さない（最後まで書けたときは何も動いていない）
@@ -401,7 +385,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     claims = check_claims(report, sources)
     metrics = {
         **dr.citation_metrics(report, len(sources)), "duplicates_merged": sum(bool(c.get("merged")) for c in checker.claims), "section_count": total, "completed_sections": total - len(missing),
-        "possibly_truncated_sections": [], "cut_sections": [], "missing_sections": missing, "evidence": reached, "revised": False, "claims_revised": False,
+        "possibly_truncated_sections": [], "cut_sections": [], "missing_sections": missing, "evidence": reached,
         "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated, "over": over}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
     }
     return report, metrics

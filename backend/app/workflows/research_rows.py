@@ -1,6 +1,6 @@
 """書き手の返事を、一覧の行（文と、指された文の番号）に読む。多すぎる行は選んで減らす（設計: docs/design-research-renewal.md §2.2 の 5）。
 
-書き手には「12.3 内容」の形を頼むが、返事の書き方はそろわない（「[12] 12.3 内容」「12 12.3 内容」「12.12.3. 内容」「12.3.12 内容」「12 内容」「[12]」だけの見出し行の後に内容、など。
+書き手には「12.3 内容」の形を頼むが、返事の書き方はそろわない（「[12] 12.3 内容」「12 12.3 内容」「12.12.3. 内容」「12.3.12 内容」「12.3.12.8 内容」「12 内容」「[12]」だけの見出し行の後に内容、など。
 2026-12-25 の実測: 手元のコードの調査で 51 行に文の番号が本文として残り、製品の比較では 1 行も読めずに章が丸ごと落ちた）。どの形も、行の頭の [12.3] にそろえてから読む。
 """
 from __future__ import annotations
@@ -26,7 +26,7 @@ _NUMBER = r"\d{1,3}[.．]\d{1,3}"
 _UNIT = r"(?:[%％万億兆]|[倍円年月日度台件人回秒分社割点個本枚](?![一-鿿])|時間(?![一-鿿])|ポイント|パーセント|インチ|[kMGT]?(?:Wh?|B|Hz)\b)"
 # 文の番号の前に、資料の番号だけを重ねて書くことがある: 「[12] 12.3」「12 12.3」「12. 12.3」「12.12.3」
 _TWICE = r"(?:[\[［【]\s*(?P<box>\d{1,3})\s*[\]］】]\s*|(?P<bare>\d{1,3})(?:[.．:：、)）]\s*|\s+)(?=(?P=bare)[.．]\d))?"
-_AHEAD = re.compile(rf"^(\s*(?:[-*・•]\s*)?){_TWICE}(?P<numbers>(?P<first>\d{{1,3}})[.．]\d{{1,3}}(?:[\s,，、・]+{_NUMBER})*)(?:[.．](?P=first)(?!\d))?[\s:：、.．)）|]+(?![\s:：、.．)）|]|{_UNIT})(?P<body>.*)$")
+_AHEAD = re.compile(rf"^(\s*(?:[-*・•]\s*)?){_TWICE}(?P<numbers>(?P<first>\d{{1,3}})[.．]\d{{1,3}}(?:[\s,，、・]+{_NUMBER}|[.．](?P=first)[.．]\d{{1,3}})*)(?:[.．](?P=first)(?!\d))?[\s:：、.．)）|]+(?![\s:：、.．)）|]|{_UNIT})(?P<body>.*)$")
 _TAIL = re.compile(r"((?:\s*[\[［【][\d.．,，、\s]+[\]］】])*)\s*[。.]?\s*$")      # 行の終わりの印
 _INNER = re.compile(r"\[(\d[\d.,，、\s]*)\]")
 _LEAD = re.compile(rf"\s*(?:{_MARK}\s*)+[^\s\[\]{{}}\",:]")      # 行頭の [1] の後に文が続く行（JSON の切れ端ではない）
@@ -53,7 +53,8 @@ def _headed(line: str) -> str:
     m = _AHEAD.match(line)
     if not m:
         return line
-    source, numbers, body = m["box"] or m["bare"], m["numbers"], m["body"]
+    source, body = m["box"] or m["bare"], m["body"]
+    numbers = re.sub(rf"[.．](?={m['first']}[.．]\d)", ", ", m["numbers"])      # 「15.9.15.24」は 15.9 と 15.24
     sources = {n.split(".")[0] for n in re.split(r"[\s,，、・]+", numbers.replace("．", "."))}
     end = {str(n) for n, _ in points_of(tidy(_TAIL.search(body).group(1)))}
     if (source and source not in sources) or (end and not source and not end & sources):

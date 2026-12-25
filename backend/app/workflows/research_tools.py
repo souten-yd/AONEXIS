@@ -734,12 +734,11 @@ _BANG = re.compile(r"(?<!\S)!+(?=\S)")      # 検索の語の頭の !（SearXNG 
 
 
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
-                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "",
-                        default_engines: str = "") -> list[dict]:
+                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "") -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
     searxng は「この機械の検索の窓口」で、設定で RustXNG を選んでいればそちらへ聞く（searxng.window_for）。結果の source には RustXNG と書く。
-    engines は利用者が名指しした検索エンジン、default_engines は AONEXIS が選んだもの（engines が無いときだけ使う）。
+    engines は利用者が名指しした検索エンジン。
     SearXNG を導入していない Mac では、利用者が接続先もエンジンも指定していない文字の検索だけ duckduckgo で続け、結果の source にその名前を書く。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
     ensure_external_allowed("Web 検索")
@@ -759,13 +758,10 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         params: dict = {"q": query, "format": "json"}
         if categories:
             params["categories"] = categories
-        if rust:
-            # 名指し（engines・検索の語の !bing など）は、既定で無効の検索元も動かす。画面を読まない設定を素通りさせないため、どちらも渡さない
+        if rust:      # 検索の語の !bing などは、既定で無効の検索元も動かす。画面を読まない設定を素通りさせないため、頭の ! を外す（engines は上で断っている）
             params["q"] = _BANG.sub("", query)
-            if default_engines:                # AONEXIS の名指しは「ニュースを外した一般の Web」のため（research_compare.GENERAL_ENGINES）
-                params["categories"] = "general"
-        elif engines or default_engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
-            params["engines"] = engines or default_engines
+        if engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
+            params["engines"] = engines
         if time_range in ("day", "week", "month", "year"):
             params["time_range"] = time_range
         if pageno > 1:

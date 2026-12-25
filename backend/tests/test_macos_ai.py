@@ -40,10 +40,9 @@ def web(monkeypatch):
     from app.web_collector import egress
     from app.workflows import research_tools, searxng
 
-    state = SimpleNamespace(registered=False, asked=[], status=200, html=DUCK, failure=httpx.ConnectError("refused"), engines=[])
+    state = SimpleNamespace(registered=False, asked=[], status=200, html=DUCK, failure=httpx.ConnectError("refused"))
 
     def local(request):
-        state.engines.append(request.url.params.get("engines", ""))
         if isinstance(state.failure, Exception):
             raise state.failure
         return httpx.Response(state.failure)
@@ -208,22 +207,6 @@ def test_advertisements_are_not_results_and_do_not_use_up_the_limit(web):
     web.html = "".join(map(row.format, ("https://duckduckgo.com/y.js?ad_domain=shop.example", "//duckduckgo.com/l/?uddg=https%3A%2F%2Fduckduckgo.com%2Fy.js%3Fad_domain%3Dx",
                                         "//duckduckgo.com/l/?uddg=https%3A%2F%2Fa.example%2Fy.js", "https://b.example/2")))
     assert [r["url"] for r in asyncio.run(research_tools.engine_search("duckduckgo", "q", 2))] == ["https://a.example/y.js", "https://b.example/2"]
-
-
-def test_engines_chosen_by_the_app_do_not_stop_the_switch(web):
-    """目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
-    根拠: 一般の Web に絞るために AONEXIS が付けるエンジンの名前を、利用者の指定と取り違えて必ず失敗していた。
-    対象: research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。"""
-    from app.workflows import chat_router, nodes, research_compare
-
-    async def web_search(query, limit, categories="", engines=""):
-        return await chat_router._web_results(chat_router.SearchBody(query=query), query, limit, categories, engines)      # noqa: SLF001
-
-    found = asyncio.run(research_compare.general_only(web_search)("q", 3))
-    assert [item["source"] for item in found] == ["DuckDuckGo"] and web.engines == [research_compare.GENERAL_ENGINES]
-    with pytest.raises(nodes.NodeError):
-        asyncio.run(nodes.node_web_search({"query": "q", "engine": "searxng", "engines": research_compare.GENERAL_ENGINES}, {}))
-    assert len(web.asked) == 1
 
 
 def test_the_switch_is_visible_beside_the_source(web):

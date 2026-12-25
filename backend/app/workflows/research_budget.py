@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 
 from app.workflows import research_levels as levels
@@ -27,23 +28,22 @@ class Budget:
     full_chars: int = 900      # 1 件の資料から渡す字数の上限
     verify_s: float = 0        # 照合の時間の上限（設定 verify_minutes の方が短ければ、短い方。0 = 設定だけ）
     entities: int = 0          # 表に並べる対象の数の上限（0 = 表を作らない）
-    concepts: int = 0          # 掘る鍵の概念の数の上限（0 = 掘らない）
-    dig_depth: int = 1         # 概念を何段まで掘るか
+    concepts: int = 0          # 図に出す言葉の数の上限（0 = 図を作らない）
     limit_s: float = 0         # 全体の時間の上限（0 = 無し）
     shape_s: float = 0         # そのうち、最後に表・図のために空けておく時間
     local: bool = False        # 外へ調べに行けない調べか
 
 
-# しっかり: 目安は Mac の手元のモデルで 150 秒（上限は、遅い回の打ち切り）。とことん: 上限の 10 分に、論文と公式の本文・鍵の概念まで入れる
+# しっかり: 目安は Mac の手元のモデルで 150 秒（上限は、遅い回の打ち切り）。とことん: 上限の 10 分に、論文と公式の本文まで入れる
 _STANDARD = Budget("standard", verify_s=90, limit_s=300)
-_THOROUGH = replace(_STANDARD, level="thorough", rounds=3, calls=48, papers=6, full_chars=2_500, verify_s=180, concepts=3, limit_s=600)
-_TABLE = [
+_THOROUGH = replace(_STANDARD, level="thorough", rounds=3, calls=48, papers=6, full_chars=2_500, verify_s=180, limit_s=600)
+_TABLE = [      # 表・図は、集めた資料の文から組むだけ（検索しない）。本流の量は「自動」と同じで、組んで照合する時間を最後に足す
     _STANDARD,
-    replace(_STANDARD, shape="table", entities=8, limit_s=600, shape_s=300),
-    replace(_STANDARD, shape="graph", concepts=4, limit_s=420, shape_s=120),
+    replace(_STANDARD, shape="table", entities=8, limit_s=420, shape_s=120),
+    replace(_STANDARD, shape="graph", concepts=12, limit_s=360, shape_s=60),
     _THOROUGH,
-    replace(_THOROUGH, shape="table", rounds=2, calls=36, entities=8, concepts=0, verify_s=120, shape_s=210),
-    replace(_THOROUGH, shape="graph", concepts=6, dig_depth=2, shape_s=90),
+    replace(_THOROUGH, shape="table", rounds=2, calls=36, entities=10, verify_s=120, shape_s=150),
+    replace(_THOROUGH, shape="graph", concepts=18, shape_s=90),
 ]
 TABLE: dict[tuple[str, str], Budget] = {(b.level, b.shape): b for b in _TABLE}
 
@@ -54,9 +54,8 @@ LOCAL: dict[str, Budget] = {"standard": _LOCAL, "thorough": replace(_LOCAL, leve
 
 def choose(level: str, shape: str = "auto", *, local: bool = False) -> Budget:
     """深さと形から量を決める。local は、公開の情報源を 1 つも使わない（使えない）調べ。"""
-    if local:
-        return replace(LOCAL[level], shape=shape)
-    return TABLE[level, shape]
+    full = TABLE[level, shape]
+    return replace(LOCAL[level], shape=shape, entities=full.entities, concepts=full.concepts) if local else full
 
 
 def with_numbers(b: Budget, *, rounds: int = 0, calls: int = 0) -> Budget:
@@ -65,11 +64,16 @@ def with_numbers(b: Budget, *, rounds: int = 0, calls: int = 0) -> Budget:
     return replace(b, rounds=rounds or b.rounds, calls=calls or b.calls, limit_s=max(b.limit_s, OLD_TOTAL_S) if more and b.limit_s else b.limit_s)
 
 
-def suggest(shape: str, plan_shape: str, intent_shape: str) -> str:
-    """形が自動のときに勧める形（無ければ空）。勧めるだけで、表・図の段を足すかは利用者が選ぶ。"""
+# 仕組み・理由・つながりを尋ねる言葉（「関係法令」「国際関係」「原理主義」のような、別の意味の語は外す）
+_ASKS_WHY = re.compile(r"仕組み|しくみ|原理(?!主義)|メカニズム|なぜ|なんで|どうして|原因|要因|因果|妨げ|壁にな|ボトルネック|つなが[りっる]|繋が[りっる]|関連性"
+                       r"|(?<!国際)(?<!人間)関係(?!法|者|省庁|機関|会社|団体|人口|書類)|\bwhy\b|\bhow (?:do|does|did|is|are)\b|\bmechanisms?\b|\bprinciples?\b|\brelationships?\b", re.I)
+
+
+def suggest(shape: str, plan_shape: str, query: str) -> str:
+    """形が自動のときに勧める形（無ければ空）。比べる問いなら表、仕組み・理由・つながりを尋ねる問いなら図。勧めるだけで、作るかは利用者が選ぶ。"""
     if shape != "auto":
         return ""
-    return "table" if plan_shape == "compare" else "graph" if intent_shape == "dig" else ""
+    return "table" if plan_shape == "compare" else "graph" if _ASKS_WHY.search(query) else ""
 
 
 def record(b: Budget, suggested: str = "") -> dict:
@@ -96,7 +100,7 @@ def detail(b: Budget) -> str:
     """量の 1 行（エキスパートの表示）。"""
     parts = [f"集める周 {b.rounds}", f"検索 {b.calls} 回まで", f"資料 {b.sources} 件まで", f"照合 {b.verify_s:g} 秒まで"]
     parts += [f"対象 {b.entities} 件まで"] if b.entities else []
-    parts += [f"鍵の概念 {b.concepts} つまで（{b.dig_depth} 段）"] if b.concepts else []
+    parts += [f"図の言葉 {b.concepts} 個まで"] if b.concepts else []
     return "・".join([*parts, f"全体で最長 {b.limit_s / 60:g} 分"])
 
 

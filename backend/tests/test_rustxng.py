@@ -347,18 +347,16 @@ def test_the_chosen_window_answers_and_is_named(window):
 
 
 def test_the_off_setting_cannot_be_bypassed_from_a_search(window):
-    """目的: 画面を読まない設定を、検索元の名指し（engines・AONEXIS の bing,yahoo・検索の語の !bing）で素通りさせないこと。
-    根拠: SearXNG と同じ形では、名指しは既定で無効の検索元も動かす。Deep Research の「表」「つながりの図」は bing,yahoo を名指ししている。
-    評価: 利用者の名指しは理由つきで断り、AONEXIS の名指しは一般の Web（general）に替え、語の頭の ! は外す。文の中の ! は残す。URL で RustXNG を指しても同じ。"""
-    from app.workflows.research_compare import GENERAL_ENGINES
-
+    """目的: 画面を読まない設定を、検索元の名指し（engines・検索の語の !bing）で素通りさせないこと。
+    根拠: SearXNG と同じ形では、名指しは既定で無効の検索元も動かす。
+    評価: engines の名指しは理由つきで断り、語の頭の ! は外す。文の中の ! は残す。URL で RustXNG を指しても同じ。"""
     with pytest.raises(research_tools.SearchEngineError, match="名指し"):
         search(engines="bing")
-    search("!bing  !!g !important println! a!b", default_engines=GENERAL_ENGINES, categories="general,science,news")
+    search("!bing  !!g !important println! a!b", categories="general,science,news")
     rustxng.save({"window": "searxng"})
     search("!yjp 天気", searxng_url=window.url + "/")
     assert [query for _, query in window.asked] == [
-        {"q": "bing  g important println! a!b", "format": "json", "categories": "general"}, {"q": "yjp 天気", "format": "json"}]
+        {"q": "bing  g important println! a!b", "format": "json", "categories": "general,science,news"}, {"q": "yjp 天気", "format": "json"}]
 
 
 @pytest.mark.parametrize("case", ["down", "http-500"])
