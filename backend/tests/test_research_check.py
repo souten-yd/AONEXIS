@@ -394,3 +394,10 @@ def test_stopping_the_research_leaves_no_check_running():
         assert work.cancelled() and len(asked) == 1 and not checker._running and checker.lane.free == 1
 
     run(go())
+
+
+def test_a_remark_about_the_sentence_is_not_a_condition():
+    """根拠: 照合の返事の「約という言葉が抜けている」が、そのまま報告の括弧に入った（2026-12-25、ベクトルの問いの実物）。評価: 感想だけなら元の文のまま足さず、値の付いた部分は残す。"""
+    claim = "遅延は pgvector が 5ms、Qdrant が 3ms であった。"
+    assert rj.mended(claim, "約という言葉が抜けている") == rj.mended(claim, "比較対象の記載なし") == ""
+    assert rj.mended(claim, "負荷の低いとき、約という言葉が抜けている") == "遅延は pgvector が 5ms、Qdrant が 3ms であった（負荷の低いとき）。"

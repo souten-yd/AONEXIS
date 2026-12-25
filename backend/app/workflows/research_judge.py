@@ -299,9 +299,14 @@ def written(words: str, text: str) -> bool:
     return sum(g in have for g in own) >= SAID_WORDS * len(own)
 
 
+# 「約という言葉が抜けている」「比較対象の記載なし」は、文への感想で、資料の条件ではない
+_REMARK = re.compile(r"(?:という)(?:言葉|語|文字|表現|条件|断り)が|(?:抜け|欠け|落ち)て(?:いる|います)[。.]?$|(?:記載|記述|言及)(?:が|は|も)?(?:なし|無し|ない|無い|ありません)[。.]?$")
+
+
 def mended(claim: str, lack: str) -> str:
     """落とした条件を括弧で足した文。もう書いてあれば claim のまま。日本語でない・長すぎるなど、足せない返事なら空。"""
     lack = re.sub(r"[A-Za-z ]+[(（]([ぁ-鿿]+)[)）]?", r"\1", lack)      # 「up to（最大）」は「最大」
+    lack = "、".join(part for part in lack.split("、") if not _REMARK.search(part))
     if not 2 <= len(lack) <= 60 or not re.search(r"[ぁ-鿿]", lack) or any(lack.count(a) != lack.count(b) for a, b in ("「」", "()", "（）")) or _CUT.search(lack):
         return ""
     if written(lack, claim) or _EMPTY.fullmatch(lack) or _VALUE.search(lack) and not re.search(r"\d", claim):
