@@ -25,6 +25,13 @@ from app.workflows import research_budget as rbud
 from app.workflows import research_verify as rv
 
 
+@pytest.fixture(autouse=True)
+def every_source_fits(monkeypatch):
+    """ここの試験は「渡した資料が全部、報告と照合へ届く」ことを見るので、1 つの観点の行の上限には当たらないようにする。
+    偽の検索では 13 件以上集まる観点が回によって出る。上限そのものは test_no_aspect_lists_more_than_twelve_rows_and_the_rest_is_counted と test_research_rows / test_research_arrange が見る。"""
+    monkeypatch.setattr("app.workflows.research_rows.MOST", SOURCES)
+
+
 def run(coro):
     return asyncio.run(coro)
 
@@ -179,6 +186,16 @@ def test_a_failed_aspect_is_said_and_its_sources_are_still_listed():
     out, *_ = research(Llm(fail_aspect="費用"))
     assert "書けなかった章: 費用" in out["report"][:300] and "給湯機 費用 の資料" in out["report"]
     assert out["research"]["verification"]["status"] != "passed"
+
+
+def test_no_aspect_lists_more_than_twelve_rows_and_the_rest_is_counted(monkeypatch):
+    """資料が 12 件を超えて集まった観点も 12 行まで。載せなかった行の数は記録に残る。"""
+    monkeypatch.setattr("app.workflows.research_rows.MOST", 12)
+    out, *_ = research(Llm())
+    listing = out["report"].split("## 観点ごとの一覧")[1].split("\n## ")[0]
+    metrics = out["research"]["citation_metrics"]
+    counts = [part.count("\n- ") for part in listing.split("\n### ")[1:]]
+    assert len(counts) == 8 and max(counts) == 12 and metrics["arranged"]["over"] == SOURCES - sum(counts) > 0
 
 
 def test_each_aspect_is_written_once_with_one_line_per_source():

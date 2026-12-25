@@ -80,12 +80,12 @@ class Llm:
         return {"arrange": self.arrange, "next": self.unknown, "conclusion": self.conclusion}[kind]
 
 
-def write(llm, *, judged=True, parallel=1):
+def write(llm, *, judged=True, parallel=1, chapter=None):
     async def go():
         checker = rc.Checker(SOURCES, llm, parallel=parallel) if judged else None
         plan = dr.DeepPlan(objective="o", sub_questions=["補助", "価格"], search_queries=["補助金", "価格"])
         report, metrics = await rb.write("家庭用蓄電池の補助と価格", plan, SOURCES, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=90_000,
-                                         checker=checker, groups=[rb.Group("補助", [1, 2, 3, 4, 5]), rb.Group("価格", [6, 7, 8, 9])])
+                                         checker=checker, groups=[rb.Group("補助", [1, 2, 3, 4, 5]), rb.Group("価格", [6, 7, 8, 9], chapter=chapter)])
         return report, metrics, checker
     return run(go())
 
@@ -101,6 +101,12 @@ def test_the_same_fact_becomes_one_row_with_the_sources_that_back_it(parallel):
     assert listing.index("### 価格") < listing.index("相場は110万円")                                            # 移した行
     assert {k: metrics["arranged"][k] for k in ("joined", "moved", "differ", "failed")} == {"joined": 1, "moved": 1, "differ": 1, "failed": ""}
     assert all(c["verdict"] == "supported" for c in checker.claims) and len(checker.claims) == 7 + 2                # 外した行・寄せた行は、主張にも数えない
+
+
+def test_rows_that_explain_a_new_word_are_not_left_out():
+    """新しい言葉の章の行は、「外す」に挙がっても残す。問いに直には答えないので挙がりやすく、言葉の説明が消えていた（2026-12-25 の実走。MCP の定義の行）。観点の行は外す。"""
+    report, metrics, _ = write(Llm("外す 4(ア), 7(ウ)"), chapter=lambda claims, line: "\n".join(map(line, claims)))
+    assert ROWS[6] in report.split("## 価格")[1].split("## 観点ごとの一覧")[0] and metrics["arranged"]["dropped"] == [ROWS[3]] and ROWS[3] not in report
 
 
 def test_joining_does_not_ask_more_than_checking_every_row():
@@ -148,6 +154,14 @@ def test_the_conclusion_sees_the_well_supported_rows_first_and_keeps_all_their_s
 
 # ---- 分からない事・次に掘る所 ----
 
+def test_follow_up_questions_written_without_bullets_are_kept():
+    """目的: 「次に掘る所」（画面の「掘る」ボタンの元）が消えないこと。
+    根拠: モデルが行頭の「- 」を付けずに並べ、3 本の調査すべてで見出しごと消えた（2026-12-25 実測）。評価: 印が無くても 1 行を 1 項目として載せ、画面へ渡る。"""
+    text = f"{rnext.UNKNOWN_HEAD}\n- 相場の幅の理由が、この一覧では分からない。[5]\n\n{rnext.NEXT_HEAD}\n2026年の見積もり額を、容量ごとに比べる。\n2027年の公募の条件を、前の年と比べる。\n"
+    out = rnext.chapter(text, query="蓄電池の相場", titles=["価格"], rows=[("相場は110万円である。", [5])], differ=[], thin=[])
+    assert rnext.next_questions(out) == ["2026年の見積もり額を、容量ごとに比べる", "2027年の公募の条件を、前の年と比べる"]
+
+
 BODY = [("相場は80万円から200万円である。", [5]), ("相場は110万円から260万円である。", [6]), ("DR補助金の上限は60万円である。", [1])]
 
 
@@ -162,6 +176,12 @@ def test_items_with_unknown_figures_or_names_are_not_put_in_the_chapter():
     assert "容量が書かれていない。（資料 5・6）" in out and "300万円" not in out and "XYZ" not in out
     assert "- DR補助金の上限の60万円が、買い替えにも使えるのか分からない。\n" in out                                      # 番号の付け違いは、番号だけを外す
     assert not re.search(r"\[\d", out) and out.index(rnext.LIST_ONLY) < out.index("- 相場は") and "2027年のDR補助金" in out.split(rnext.NEXT_HEAD)[1]
+
+
+def test_a_name_in_brackets_is_not_left_at_the_end_of_an_item():
+    """「…この一覧には無い[観点の名前]」の印は、どの資料も指さないので消す。文の途中のかぎ括弧と、[17] の番号はそのまま読む。"""
+    assert rnext._items("- 保証の年数がこの一覧には無い[蓄電池の保証]\n- 工事の額が違う[価格]。\n- [17] と [45] で額が違う。[17][45]") == [
+        "保証の年数がこの一覧には無い", "工事の額が違う。", "[17] と [45] で額が違う。[17][45]"]
 
 
 def test_items_that_only_restate_an_aspect_are_dropped_and_rules_fill_in():
@@ -189,8 +209,8 @@ def test_rows_said_to_be_the_same_are_joined_only_when_they_share_words():
     assert ra.keepers([0, 1, 2], texts) == [(0, [1])]
 
 
-def test_rows_left_out_are_joined_once_more_among_themselves():
-    """残す行の「上限60万円」を書いていない資料 2 件は寄せられないが、終わった日だけを言う 2 行どうしは 1 行にできる。"""
+def test_rows_that_cannot_be_joined_are_checked_on_their_own_once():
+    """残す行の「上限60万円」を書いていない資料 2 件は寄せず、元の文のまま照合する。残りどうしをもう 1 度寄せる問いは出さない（1 回の調べで約 5 秒かかり、減る行は 1〜2 行だった。2026-12-25）。"""
     ended = "国の補助金は2026年5月29日に予算に達して終了した。"
     pages = [f"{FACT}詳しい条件は公募の要領にある。", f"{ended}次の公募は決まっていない。", "国の補助金は2026年5月29日に予算へ達して受付が終了した。問い合わせの窓口は別にある。"]
     sources = [{"title": f"資料{i}", "url": f"https://s{i}.test/", "source": "web", "snippet": text + "このページでは、ほかの話題も順に説明している。" * 3} for i, text in enumerate(pages, 1)]
@@ -208,7 +228,7 @@ def test_rows_left_out_are_joined_once_more_among_themselves():
         await checker.settle()
         return checker
     checker = run(go())
-    assert [(c["cited"], c["verdict"]) for c in checker.claims] == [([1], "supported"), ([2, 3], "supported")] and checker.stats["joined"] == 1
+    assert [(c["cited"], c["verdict"]) for c in checker.claims] == [([1], "supported"), ([2], "supported"), ([3], "supported")] and checker.stats["joined"] == 0
 
 
 def test_a_paraphrased_conclusion_keeps_the_sources_of_its_row():
@@ -235,11 +255,56 @@ def test_source_numbers_used_as_words_stay_readable():
     assert "- 資料 5 と資料 6 とで、工事費を含む相場の下限が 110万円と80万円とで違う。" in out and "- 資料 5 の相場が、どの容量の物か分からない。" in out
 
 
+def test_next_questions_written_without_a_bullet_are_kept():
+    """「次に掘る所」の行だけ「- 」を付けずに書く返事が 3 回続き、章と画面の「掘る」の元が消えていた（2026-12-25 の実物）。見出しと引用の行は問いにしない。"""
+    asks = ["2026年7月10日から8月8日の太陽光＋蓄電池の設置総額の調査条件を調べる。", "主要6メーカーの補助金込みの実質負担額の比較。"]
+    text = f"{rnext.UNKNOWN_HEAD}\n- 相場がどの容量の物か分からない。[5.1]\n\n{rnext.NEXT_HEAD}\n" + "\n".join(asks) + "\n> 補足"
+    out = rnext.chapter(text, query="蓄電池", titles=["価格"], rows=[(ROWS[4], [5])], differ=[], thin=[])
+    assert out.endswith(f"{rnext.NEXT_HEAD}\n\n" + "\n".join(f"- {a}" for a in asks)) and len(rnext.next_questions(out)) == 2
+
+
 def test_rows_about_the_same_fact_stand_next_to_each_other():
-    """出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。行が全部よそへ移った観点は、「見つからなかった」と書かない。"""
-    same = ["国の補助金は2026年5月29日に予算に達して終了した。", "国の補助金の受付は5月29日に終わった。", "国の家庭用蓄電池の補助金は終了した。", "国の補助金の上限は60万円である。"]
+    """出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。"""
+    same = ["国の補助金は2026年5月29日に予算に達して終了した。", "国の補助金の受付は5月29日に終わった。", "国の家庭用蓄電池の補助金は終了した。"]
     other = [*ROWS[3:6], ROWS[7]]
-    report, *_ = write(Llm("同じ 1=6=7=8=9", refuse=range(1, 10), rows=[FACT, *other, *same]))
-    first, second = report.split("## 観点ごとの一覧")[1].split("## 分からない事")[0].split("### 価格")
-    rows = [re.sub(r"\[\d+\]", "", line)[2:] for line in first.splitlines() if line.startswith("- ")]
-    assert set(rows[:5]) - {FACT} == set(same) and rows[5:] == other and rb.ELSEWHERE in second
+    report, *_ = write(Llm("同じ 1=6=7=8", refuse=range(1, 10), rows=[FACT, *other, *same, ROWS[8]]))
+    first, second = _aspects(report)
+    assert set(first[:4]) - {FACT} == set(same) and first[4:] == other and second == [ROWS[8]]
+
+
+@pytest.mark.parametrize("reply", ["移す 6>A, 7>A, 8>A, 9>A", "同じ 1=6=7=8=9"])
+def test_an_aspect_is_not_emptied_by_moving_its_rows(reply):
+    """全部の行をよそへ移せという返事でも、その観点に行を残す。
+
+    2026-12-25 の実走で「市場の動向」が「この観点で分かったことは、ほかの観点の一覧に載せました」の 1 行だけになった。"""
+    same = ["国の補助金は2026年5月29日に予算に達して終了した。", "国の補助金の受付は5月29日に終わった。", "国の家庭用蓄電池の補助金は終了した。", "国の補助金の上限は60万円である。"]
+    report, metrics, _ = write(Llm(reply, refuse=range(1, 10), rows=[FACT, *ROWS[3:6], ROWS[7], *same]))
+    first, second = _aspects(report)
+    assert len(second) == (rb.STAY if "移す" in reply else 4) and set(second) <= set(same) and len(first) + len(second) == 9
+    assert "ほかの観点に載せました" not in report
+
+
+def test_an_aspect_whose_rows_were_all_joined_elsewhere_is_named_in_one_line(monkeypatch):
+    """行が全部よそへ寄せられた観点は、見出しごと省き、名前だけを最後に言う（黙って消さず、「見つからなかった」とも書かない）。"""
+    said = ["国の補助金は60万円が上限。", "国の補助金は2026年5月29日に終了した。", "国の補助金は終了した。", "国の補助金の上限は60万円。"]
+    monkeypatch.setitem(globals(), "SOURCES", [*SOURCES[:5], *({**s, "snippet": PAGES[1] + "このページでは、ほかの話題も順に説明している。" * 3} for s in SOURCES[5:])])
+    report, metrics, _ = write(Llm("同じ 1=6=7=8=9", rows=[FACT, *ROWS[3:6], ROWS[7], *said]))
+    assert metrics["arranged"]["joined"] == 4 and "### 価格" not in report and rb.NOTHING_LEFT not in report
+    assert "> 「価格」で分かったことは、ほかの観点に載せました。" in report.split("## 分からない事")[0]
+
+
+def test_an_aspect_keeps_its_limit_after_rows_are_moved(monkeypatch):
+    """行の上限は、整える段で行を移した後にも効く（2026-12-25 の実走で、移した行が集まって 23 行になった）。入らない行は元の観点に残り、消えない。"""
+    monkeypatch.setattr("app.workflows.research_rows.MOST", 6)
+    rows = [FACT, *ROWS[3:6], ROWS[7], "国の補助金は2026年5月29日に予算に達して終了した。", "国の補助金の受付は5月29日に終わった。", "国の家庭用蓄電池の補助金は終了した。", ROWS[8]]
+    for reply in ("移す 6>A, 7>A, 8>A", "同じ 1=6=7=8"):
+        report, *_ = write(Llm(reply, refuse=range(1, 10), rows=rows))
+        first, second = _aspects(report)
+        assert len(first) == 6 and len(second) == 3 and {*first, *second} == set(rows)
+
+
+def _aspects(report: str) -> list[list[str]]:
+    """観点「補助」と「価格」の行（出典の番号は除く）。"""
+    listing = report.split("## 観点ごとの一覧")[1].split("## 分からない事")[0]
+    return [[re.sub(r"\[\d+\]", "", line)[2:] for line in part.splitlines() if line.startswith("- ")] for part in listing.split("### 価格")]
+

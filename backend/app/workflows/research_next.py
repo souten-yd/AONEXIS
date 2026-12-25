@@ -19,13 +19,13 @@ MAX_ITEMS = 5
 
 ASK = (
     "上の一覧を読み、次の 2 つを、この見出しのまま書いてください。\n"
-    f"{UNKNOWN_HEAD}\n「- 」で始まる項目を 3 つまで。問いの人が一覧を使おうとして困る所を、1 項目 1 文・80 字以内で具体的に書く。次のどれかにする。言い方が違うだけで食い違っていない所は書かない。\n"
+    f"{UNKNOWN_HEAD}\n「- 」で始まる項目を 3 つまで。問いの人が一覧を使おうとして困る所を、1 項目 1 文・70 字以内で具体的に書く。次のどれかにする。言い方が違うだけで食い違っていない所は書かない。\n"
     "・資料どうしで数値や言い分が違う所: 何が、どの値とどの値で違うか。違いの元になりそうな条件（時点・大きさ・対象・含む物）のうち、一覧に書いていない物はどれか。\n"
     "・数値や話はあるのに、いつの・どの条件の・誰が調べた物かが一覧に無く、そのままでは使えない所。\n"
     "・問いに答えるのに要るのに、一覧に 1 行も無い具体的な事。\n"
     "一覧の行を使った項目には、その行の[番号]を文の終わりに付ける。「〇〇の詳細が分からない」のように、観点の名前を言い換えただけの項目は書かない。"
     "あなたが見ているのは資料の全文ではなく一覧だけなので、「資料に無い」と書かず「この一覧では分からない」と書く。\n"
-    f"{NEXT_HEAD}\n「- 」で始まる項目を 3 つまで。上の分からない事を片づける調べ物を、次の調査の依頼としてそのまま使える 1 文・60 字以内で書く。"
+    f"{NEXT_HEAD}\n「- 」で始まる項目を 3 つまで。上の分からない事を片づける調べ物を、次の調査の依頼としてそのまま使える 1 文・40 字以内で書く。"
     "調べる物の名前・時期・条件・比べる相手を入れる（「〇〇の詳細を調べる」とは書かない。「問い」「理由」などの語や説明、番号は付けない）。"
 )
 
@@ -63,7 +63,8 @@ def _bare(line: str, titles: list[str]) -> bool:
 
 
 def _items(text: str) -> list[str]:
-    return list(dict.fromkeys(m.group(1).strip() for line in text.splitlines() if (m := _ITEM.match(line))))
+    """「- 」で始まる項目。終わりに付けた [観点の名前] は、どの資料も指さないので除く。"""
+    return list(dict.fromkeys(re.sub(r"\s*\[[^\[\]\d]+\](?=[。.]?$)", "", m.group(1).strip()) for line in text.splitlines() if (m := _ITEM.match(line))))
 
 
 def _spoken(item: str) -> str:
@@ -94,7 +95,8 @@ def chapter(text: str, *, query: str, titles: list[str], rows: list[Row], differ
     """返事を章にする。「無い」と言えるだけの物を見ていないことは、モデルの書き方に任せず必ず出す。"""
     head, found, rest = tidy(text).partition(NEXT_HEAD)
     unknown = [line for item in _items(head) if not _bare(unmarked(item), titles) and (line := _checked(item, rows, query))]
-    asks = [_spoken(item) for item in _items(rest)]
+    plain = "\n".join(f"- {line.strip()}" for line in rest.splitlines() if line.strip() and not re.match(r"\s*[#>]", line))      # 「- 」を付けずに 1 行ずつ書いた返事
+    asks = [_spoken(item) for item in _items(rest) or _items(plain)]
     asks = [a for a in asks if not _bare(a, titles)] or asks
     parts = [f"## {NEXT_TITLE}", f"{UNKNOWN_HEAD}", LIST_ONLY + (f"\n{lost}" if lost else ""),
              "\n".join(f"- {x}" for x in (unknown or _by_rule(differ, thin))[:MAX_ITEMS])]

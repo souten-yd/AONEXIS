@@ -13,7 +13,9 @@ from app.workflows import research_match as rm
 from app.workflows.claim_check import _terms
 from app.workflows.research_sentences import Point, points_of, tidy, unmarked
 
-MOST = 12            # 1 つの観点の行の数の上限（これより多くの資料を渡した観点は、資料 1 件に 1 行まで）
+MOST = 12            # 1 つの観点の行の数の上限
+PER_SOURCE = 3       # 1 つの観点に、1 件の資料から載せる行の数の上限
+SERIES, SERIES_MOST = 3, 6      # 同じ形の行がこれだけ並んだら 1 行にまとめる・まとめた 1 行に並べる数
 BACKERS = 6          # 同じ文を書いた資料を、ここまで 1 行に集める（1 回の照合に渡す根拠の文を増やしすぎない）
 NEARLY = 0.75        # 結論の語のこれだけが一覧の 1 行にあれば、その行を写した物とみなす
 SAME = 0.6           # 同じ文を指す 2 つの行が、語のこれだけを共にすれば、同じ行とみなす
@@ -130,8 +132,31 @@ def _repeats(text: str, points: Iterable[Point], other: str, theirs: Iterable[Po
     return len(a & b) >= SAME * min(len(a), len(b)) and not loses(text, other)
 
 
-def fit(rows: list[tuple[str, list[Point]]], written: list[tuple[str, list[Point]]], sources: int) -> tuple[list[tuple[str, list[Point]]], int]:
-    """(載せる行, ほかの観点と同じなので除いた行の数)。written はほかの観点に書けた行。
+_FORM = re.compile(r"(?P<who>[^はがを、。]{1,20}?)の(?P<what>[^は、。]{2,30})は、?(?P<value>[^、。]*\d[^、。]*?)(?P<end>です|である|だ)?。?")
+
+
+def _series(rows: list[tuple[str, list[Point]]]) -> list[tuple[str, list[Point]]]:
+    """1 件の資料の表から「A市の補助金は最大120万円です。」「B市の…」と 1 つずつ書いた行を、「補助金は、A市が最大120万円、B市が…です。」の 1 行にする。
+    言葉は元の行の物だけを使い、出典はまとめた行の物を全部付ける（支えるかは、ほかの行と同じく照合が見る）。"""
+    groups: dict[tuple, list[int]] = {}
+    forms = [_FORM.fullmatch(text) for text, _ in rows]
+    for i, m in enumerate(forms):
+        if m and len(of := {n for n, _ in rows[i][1]}) == 1:
+            groups.setdefault((*of, m["what"], re.sub(r"[\d.,]+", "0", m["value"]), m["end"]), []).append(i)
+    out: list[tuple[str, list[Point]] | None] = list(rows)
+    for (_, what, _, end), at in groups.items():
+        if len(at) < SERIES:
+            continue
+        told = at[:SERIES_MOST]
+        listed = "、".join(f"{forms[i]['who']}が{forms[i]['value']}" for i in told) + "など" * (len(at) > len(told))
+        out[at[0]] = (f"{what}は、{listed}{end or ''}。", list(dict.fromkeys(p for i in told for p in rows[i][1])))
+        for i in at[1:]:
+            out[i] = None
+    return [row for row in out if row]
+
+
+def fit(rows: list[tuple[str, list[Point]]], written: list[tuple[str, list[Point]]], each: int = 1) -> tuple[list[tuple[str, list[Point]]], int, int]:
+    """(載せる行, ほかの観点と同じなので除いた行の数, 上限で除いた行の数)。written はほかの観点に書けた行、each は書き手に頼んだ 1 件の資料の行の数。
     上限を超えたら、どの資料からも 1 行ずつ取り、次に、ほかの行に無い語と数値の多い行から取る。並びは元のまま。"""
     fresh: list[tuple[str, list[Point]]] = []
     again = 0
@@ -140,9 +165,7 @@ def fit(rows: list[tuple[str, list[Point]]], written: list[tuple[str, list[Point
             again += 1
         elif not any(_repeats(text, points, *f) for f in fresh):
             fresh.append((text, points))
-    most = max(MOST, sources)
-    if len(fresh) <= most:
-        return fresh, again
+    fresh = _series(fresh)
     used = Counter(t for text, _ in [*written, *fresh] for t in _terms(text))
     worth = [sum(used[t] == 1 for t in _terms(text)) + 2 * len(rm.figures(rm.normal(text))) for text, _ in fresh]
     turn: dict[int, int] = {}      # その資料の中で何番目に具体的か
@@ -150,5 +173,6 @@ def fit(rows: list[tuple[str, list[Point]]], written: list[tuple[str, list[Point
     for i in sorted(range(len(fresh)), key=lambda i: (-worth[i], i)):
         source = fresh[i][1][0][0]
         turn[i] = count[source] = count.get(source, 0) + 1
-    chosen = sorted(range(len(fresh)), key=lambda i: (turn[i], -worth[i], i))[:most]
-    return [fresh[i] for i in sorted(chosen)], again
+    allowed = [i for i in range(len(fresh)) if turn[i] <= max(PER_SOURCE, each)]
+    chosen = sorted(allowed, key=lambda i: (turn[i], -worth[i], i))[:MOST]
+    return [fresh[i] for i in sorted(chosen)], again, len(fresh) - len(chosen)

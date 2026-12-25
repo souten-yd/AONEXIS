@@ -209,6 +209,15 @@ def test_short_replies_are_read_and_unknown_sentences_are_ignored():
     assert rj.read("1 S 9.9\n7 S 1.1\nよく分かりません", batch) == {0: ("supported", [])}                 # 見せていない文・無い番号は使わない
 
 
+def test_a_sentence_number_without_its_source_is_read_when_it_is_the_only_one():
+    """「1 S 38」（正しくは 30.38）という返事を、束の 8 件とも「支える文を挙げなかった」と読み、全部を広い根拠で聞き直していた（2026-12-25 の実測。1 回 約 9 秒）。
+    見せた文の中で 1 つに決まるときだけ読む。2 つの資料に同じ番号の文がある・資料の番号とも読めるときは使わない（後の検査が格下げして聞き直す）。"""
+    one, two, both = rj.Question("a", [(30, 38)]), rj.Question("b", [(30, 38), (31, 38)]), rj.Question("c", [(3, 4), (4, 3)])
+    one.shown, two.shown, both.shown = [(30, 37), (30, 38)], [(30, 38), (31, 38)], [(3, 4), (4, 3)]
+    assert rj.read("1 S 38\n2 S 38\n3 S 4", [one, two, both]) == {0: ("supported", [(30, 38)]), 1: ("supported", []), 2: ("supported", [])}
+    assert rj.read("1 S 30", [one]) == {0: ("supported", [])}
+
+
 @pytest.mark.parametrize("claim,evidence,why", [
     ("DR補助金は、1申請60万円である。", "国のDR補助金は、1申請上限60万円である。", "上限"), ("SonicMoEは2.62倍速い。", "SonicMoEは最大2.62倍速い。", "上限"),
     ("DER補助金は、1申請上限60万円である。", "国のDR補助金は、1申請上限60万円である。", "DER"), ("H200で2倍速い。", "H100で2倍速い。", "200"),

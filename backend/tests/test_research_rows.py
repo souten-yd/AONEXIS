@@ -67,13 +67,26 @@ def _rows(source: int, count: int, start: int = 1) -> list[tuple[str, list[tuple
 def test_an_aspect_keeps_at_most_twelve_rows_and_every_source():
     """上限を超えたら、どの資料からも 1 行は残し、数値と、ほかの観点に無い言葉の多い行を選ぶ。並びは書かれた順のまま。"""
     many = [*_rows(1, 30), *_rows(2, 3), ("検索は標準で 3 回、上限は 8 回とする。", [(1, 40)]), *_rows(3, 1)]
-    kept, again = rr.fit(many, [], 3)
-    assert len(kept) == rr.MOST and again == 0 and {p[0][0] for _, p in kept} == {1, 2, 3}
+    kept, again, cut = rr.fit(many, [], 30)
+    assert len(kept) == rr.MOST and again == 0 and cut == len(many) - rr.MOST and {p[0][0] for _, p in kept} == {1, 2, 3}
     assert "検索は標準で 3 回、上限は 8 回とする。" in [t for t, _ in kept] and kept == [r for r in many if r in kept]
     told = [("検索は標準で 3 回、上限は 8 回とする。", [(9, 1)]), *[(t, [(9, i)]) for i, (t, _) in enumerate(_rows(1, 8), 2)]]
-    fresh = [t for t, _ in rr.fit(_rows(1, 16), told, 1)[0]]
+    fresh = [t for t, _ in rr.fit(_rows(1, 16), told, 16)[0]]
     assert len(fresh) == rr.MOST and all(t in fresh for t, _ in _rows(1, 16)[8:])      # ほかの観点に書いた話より、まだ書いていない話を残す
-    assert len(rr.fit([r for n in range(1, 15) for r in _rows(n, 2)], [], 14)[0]) == 14      # 資料が 12 件を超えれば、資料 1 件に 1 行
+    crowd = rr.fit([r for n in range(1, 15) for r in _rows(n, 2)], [])[0]
+    assert len(crowd) == rr.MOST and len({p[0][0] for _, p in crowd}) == rr.MOST      # 資料が 12 件を超えても 12 行まで。どの行も別の資料から取る
+
+
+def test_one_page_does_not_fill_an_aspect():
+    """1 件の資料から載せるのは 3 行まで。同じ形の行が並ぶ所は、元の行の言葉だけで 1 行にまとめ、指した文を全部付ける。
+
+    2026-12-25 の実走で、自治体の一覧の頁 1 件から「〇〇市の蓄電池補助金は最大△万円です。」が 11 行続き、「補助金の額」が 23 行になった。文はその実物。"""
+    towns = [("京田辺市", 122, 45), ("京丹後市", 120, 45), ("大山崎町", 85, 45), ("和泉市", 70, 94), ("枚方市", 63, 94), ("東大阪市", 25, 94), ("摂津市", 10, 95), ("池田市", 7, 95)]
+    rows = [("DR補助金の補助額は1申請あたり60万円です。", [(36, 28)]), *[(f"{who}の蓄電池補助金は最大{yen}万円です。", [(48, at)]) for who, yen, at in towns], ("東京都の蓄電池補助金は最大120万円です。", [(51, 5)])]
+    kept, _, cut = rr.fit(rows, [])
+    assert kept == [rows[0], ("蓄電池補助金は、京田辺市が最大122万円、京丹後市が最大120万円、大山崎町が最大85万円、和泉市が最大70万円、枚方市が最大63万円、東大阪市が最大25万円などです。", [(48, 45), (48, 94)]), rows[-1]]
+    assert cut == 0 and rr.fit(rows[:3], [])[0] == rows[:3]      # 2 行ならそのまま
+    assert len(rr.fit(_rows(1, 8), [])[0]) == rr.PER_SOURCE and rr.fit(_rows(1, 8), [])[2] == 5
 
 
 def test_the_same_sentence_said_again_is_dropped_by_rule():
@@ -81,7 +94,7 @@ def test_the_same_sentence_said_again_is_dropped_by_rule():
     written = [("鍵の会話は外部のモデルを選べず、検索語は検査しない。", [(8, 61)])]
     rows = [("鍵の会話は外部のモデルを選べない。", [(8, 61)]), ("鍵の会話は外部のモデルを選べず、検索語の検査も行わない。", [(8, 61)]),
             ("鍵の会話は外部のモデルを 3 種類から選べない。", [(8, 61)]), ("守る資料は手元のモデルだけが読む。", [(8, 61)]), ("鍵の会話は外部のモデルを選べない。", [(9, 57)])]
-    kept, again = rr.fit(rows, written, 2)
+    kept, again, _ = rr.fit(rows, written, 2)
     assert again == 2 and kept == rows[2:]
     assert rr.fit([rows[0], rows[1]], [], 1)[0] == [rows[0]]      # 同じ観点の中の繰り返し
 

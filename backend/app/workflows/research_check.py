@@ -24,7 +24,6 @@ from app.workflows import research_judge as rj
 from app.workflows import research_match as rm
 from app.workflows import research_numbers as rn
 from app.workflows import research_verify as rv
-from app.workflows.research_arrange import keepers
 from app.workflows.research_rows import same_said
 from app.workflows.research_sentences import Point, Shelf
 
@@ -90,7 +89,7 @@ class Checker:
         self.stats = {"atoms": 0, "duplicates": 0, "matched": 0, "batches": 0, "batch_items": 0, "second_looks": 0, "skipped": 0, "joined": 0, "seconds": 0.0}
         self._first: list[dict] = []      # 照合を待つ主張
         self._again: list[dict] = []      # 広い根拠で聞き直す主張
-        self._joins: list[tuple[dict, dict, dict, bool]] = []      # (残す主張, 寄せたい主張, 残す文を寄せたい側の資料と照らす問い, 2 度目か)
+        self._joins: list[tuple[dict, dict, dict]] = []      # (残す主張, 寄せたい主張, 残す文を寄せたい側の資料と照らす問い)
         self._running: set[asyncio.Task] = set()
         self._ids = itertools.count(1)
         self.stray: list[str] = []      # 本文から消した、番号の無い印
@@ -131,9 +130,9 @@ class Checker:
         for queue in (self.claims, self._first, self._again):
             queue[:] = [c for c in queue if c is not claim]
 
-    def join(self, keep: dict, others: list[dict], *, last: bool = False) -> None:
+    def join(self, keep: dict, others: list[dict]) -> None:
         """同じ事実を言う others を keep に寄せる。others の資料の文が keep の文を支えると確かめられた物だけ、settle() の中で出典を keep に付けて others を外す。
-        支えない・確かめられない物は、残った行どうしでもう 1 度だけ寄せ（last）、それでも残れば元の行のまま照合する。先に寄せる方を聞くので、寄せられた行の照合の分は増えない。"""
+        支えない・確かめられない物は、元の行のまま照合する。先に寄せる方を聞くので、寄せられた行の照合の分は増えない。"""
         for c in others:
             for queue in (self._first, self._again):
                 queue[:] = [x for x in queue if x is not c]
@@ -142,14 +141,13 @@ class Checker:
             asked.update(section=c["section"], lead=False, joining=True)
             if asked["verdict"] is None and not self._match(asked) and self.complete:
                 self._first.append(asked)
-            self._joins.append((keep, c, asked, last))
+            self._joins.append((keep, c, asked))
         self._start()
 
     def settle_joins(self) -> None:
         """寄せてよいと分かった物を寄せ、残りは元の行の照合へ戻す（settle() が呼ぶ。照合をしない調査では、決まりだけで寄せるために直に呼ぶ）。"""
         joins, self._joins = self._joins, []
-        left: dict[int, list[dict]] = {}
-        for keep, c, asked, last in joins:
+        for keep, c, asked in joins:
             backed = [n for n in asked["cited"] if (asked.get("per_source") or {}).get(str(n)) == "supported"]
             if backed and asked["verdict"] == "supported" and asked["by"] != "fallback" and keep["verdict"] not in DROP:
                 keep["cited"] += [n for n in backed if n not in keep["cited"]]
@@ -157,23 +155,9 @@ class Checker:
                 keep["per_source"] = {**(keep.get("per_source") or {}), **{str(n): "supported" for n in backed}}
                 self.drop(c)
                 self.stats["joined"] += 1
-            elif last:
-                self._back(c)
-            else:
-                left.setdefault(id(keep), []).append(c)
-        for rest in left.values():
-            texts, waiting = [c["text"] for c in rest], set(range(len(rest)))
-            for keep_at, others in keepers(list(waiting), texts):
-                waiting -= set(others)
-                self.join(rest[keep_at], [rest[i] for i in others], last=True)
-            for i in sorted(waiting):
-                self._back(rest[i])
+            elif c["verdict"] is None and not self._match(c):
+                self._first.append(c)
         self.stats["atoms"] = len(self.claims)
-
-    def _back(self, claim: dict) -> None:
-        """寄せなかった行を、自分の文の照合へ戻す。"""
-        if claim["verdict"] is None and not self._match(claim):
-            self._first.append(claim)
 
     def _share(self, claim: dict) -> None:
         """結論が一覧の行を写した物なら、その行を支えると分かっている資料は、結論の文も支える。"""
@@ -340,7 +324,7 @@ class Checker:
     async def settle(self) -> None:
         """受け取った主張が全部決まるまで待つ。時間（budget_s・left()）を過ぎた分は not_checked になる。"""
         await self._drain()
-        while self._joins:      # 多くて 2 回（2 度目に寄せられなかった行は、元の照合へ戻す）
+        if self._joins:      # 寄せられなかった行は、元の照合へ戻る
             self.settle_joins()
             await self._drain()
 
