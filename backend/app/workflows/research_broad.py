@@ -14,6 +14,7 @@ import time
 from collections.abc import Awaitable, Callable
 from typing import Any, NamedTuple
 
+from app.workflows.claim_check import _terms
 from app.workflows import research_arrange as ra
 from app.workflows import research_next as rnext
 from app.workflows import research_rows as rr
@@ -28,7 +29,8 @@ COLLECT_PART, LIST_PART, CHECK_PART, CONCLUDE_PART = 0.45, 0.7, 0.78, 0.85
 MIN_CONCLUDE_S = 90.0      # 上限を過ぎていても、結論には必ずこれだけ待つ（資料を集めたのに結論の無い報告にしない）
 MIN_VERIFY_S = 15.0
 
-CONCLUDE_MOST = 7          # 結論の項目の数の上限（数を頼んでも、一覧を 38 項目そのまま写したことがある。問いに直に答える物から書かせているので、先の物を残す）
+CONCLUDE_MOST = 6          # 結論の項目の数の上限（数を頼んでも、一覧を 38 項目そのまま写したことがある。問いに直に答える物から書かせているので、先の物を残す）
+STAY = 2                   # 整える段で全部の行が移ると言われた観点に、残す行の数
 LIST_TITLE = "観点ごとの一覧"
 NOTHING_LEFT = "> 根拠の文で確かめられた項目が残りませんでした。"
 ELSEWHERE = "> この観点で分かったことは、ほかの観点の一覧に載せました。"
@@ -106,8 +108,6 @@ def _clean(query: Any) -> str:
 
 def _aspect_index(plan: Any) -> tuple[dict[str, int], list[set[str]]]:
     """(検索語 → 観点の番号, 観点ごとの語)。計画が観点と検索語を同じ数で返したときだけ、並びで結べる。"""
-    from app.workflows.claim_check import _terms
-
     aspects = list(plan.sub_questions)
     by_query = {_clean(q): i for i, q in enumerate(plan.search_queries)} if len(plan.search_queries) == len(aspects) else {}
     return by_query, [_terms(f"{a} {plan.search_queries[i] if by_query else ''}") for i, a in enumerate(aspects)]
@@ -116,8 +116,6 @@ def _aspect_index(plan: Any) -> tuple[dict[str, int], list[set[str]]]:
 def group_sources(plan: Any, sources: list[dict]) -> list[tuple[str, list[int]]]:
     """観点ごとの資料の番号（1 始まり）。その観点の検索語で見つけた資料はそこへ、ほかの検索語（2 周目・追加の情報源）の資料は、語の重なる観点へ。
     資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
-    from app.workflows.claim_check import _terms
-
     aspects = list(plan.sub_questions)
     by_query, words = _aspect_index(plan)
     groups: list[list[int]] = [[] for _ in aspects]
@@ -133,8 +131,6 @@ def group_sources(plan: Any, sources: list[dict]) -> list[tuple[str, list[int]]]
 
 def _nothing_found(plan: Any, aspect: int, failed_queries: list[str]) -> str:
     """資料の無い観点に書く文。検索が失敗しただけのときに、資料が無いように読ませない。"""
-    from app.workflows.claim_check import _terms
-
     by_query, words = _aspect_index(plan)
 
     def owner(query: str) -> int:
@@ -158,7 +154,7 @@ SYSTEM = (
 )
 # 文の番号を先に書かせる。文の終わりに付けさせると、同じ項目を上限まで繰り返す暴走が 8 観点中 2 つで起きた（2026-12-25 Mac の Gemma 4 26B）
 LIST_RULES = (
-    "この観点について、下の資料から分かることを、{rows}書き出してください。\n"
+    "下の観点について、資料から分かることを、{rows}書き出してください。\n"
     "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を日本語の 1 文（80 字以内。英語の資料も日本語に訳す）で書く。例:\n"
     "12.3 〇〇の価格は 2025 年に △△ 円だった。\n"
     "- その資料にしか無い、役に立つことを選ぶ。数値・固有名・時期など、具体的なことを優先する。似た資料が続いても、まだ書いていないことを選ぶ。\n"
@@ -201,6 +197,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     missing: list[dict] = []
     own_chapter = {g.title for g in groups if g.chapter}
     elsewhere = [0] * len(groups)      # 同じ行がほかの観点にあるので載せなかった行の数
+    over = 0                           # 1 つの観点の上限で載せなかった行の数
     listing = clock.wrap(complete, LIST_PART)
     concluding = clock.wrap(complete, CONCLUDE_PART, at_least=MIN_CONCLUDE_S)
 
@@ -243,6 +240,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
 
     async def one_aspect(at: int, group: Group) -> str | list[dict]:
         """観点 1 つ分の主張。書けなかったときは、報告に載せる文。"""
+        nonlocal over
         aspect, numbers, about = group.title, group.numbers, group.about or group.title
         each, most = group.each, min(max(rr.MOST, len(numbers)), len(numbers) * group.each)
         shape = "1 件の資料につき、いちばん大事なことを 1 行ずつ" if each == 1 else f"1 件の資料につき {each} 行まで、全部で {most} 行まで"
@@ -250,7 +248,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
             step()
             return _nothing_found(plan, at, failed_queries)
         text, reason = await ask(listing, (
-            f"調査の問い: {query}\n観点: {about}\n\n{LIST_RULES.format(rows=shape)}\n\n資料:\n{handed(numbers, about)}\n\n"
+            f"調査の問い: {query}\n\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}\n\n資料:\n{handed(numbers, about)}\n\n"
             f"資料 {'・'.join(map(str, numbers))} の順に、" + (f"1 件 1 行で、{most} 行を書いてください。" if each == 1 else f"1 件につき {each} 行までで、全部の資料に触れてください。{most} 行で終わります。")),
             200 + (100 if each == 1 else 70) * most, lambda t: bool(rr.items(t, set(numbers))), "出典の付いた項目がありませんでした")
         if reason:      # 集めた資料は捨てず、題名だけでも並べる
@@ -260,8 +258,9 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         # 枠が 1 つなら、照合は一覧を整えてから（寄せる行・外す行を先に照合しても無駄になる）。空く枠があれば、待たずに始める
         # 新しい言葉の章とは比べない（その言葉の説明なので、同じ行が観点の一覧にあっても両方に要る）
         written = [] if group.chapter else [(c["text"], c["points"]) for c in checker.claims if c["section"] not in own_chapter]
-        found, again = rr.fit(rr.items(text, set(numbers)), written, len(numbers))
+        found, again, cut = rr.fit(rr.items(text, set(numbers)), written, each)
         elsewhere[at] += again
+        over += cut
         claims = checker.add(aspect, found, start=checker.parallel > 1)
         step()
         if section_ready:
@@ -269,17 +268,25 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         return claims
 
     def beside(out: list[str | list[dict]], keep: dict, others: list[dict]) -> None:
-        """寄せたい行を、残す行のすぐ後へ移す。出典を寄せられずに残っても、同じ話が観点をまたいで散らばらないように。"""
+        """寄せたい行を、残す行のすぐ後へ移す。出典を寄せられずに残っても、同じ話が観点をまたいで散らばらないように。
+        行の上限を超える分と、移すと空になる観点の行は、元の所に置く。"""
         home = next((i for i, part in enumerate(out) if isinstance(part, list) and any(c is keep for c in part)), None)
         if home is None:      # 残す行は「外す」にも挙がっていた
             return
+        moved: list[dict] = []
+        room = rr.MOST - len(out[home])
         for i, part in enumerate(out):
-            if isinstance(part, list) and (gone := [c for c in part if any(c is o for o in others)]):
-                part[:] = [c for c in part if not any(c is o for o in others)]
-                elsewhere[i] += len(gone) * (i != home)
+            if not isinstance(part, list) or not (gone := [c for c in part if any(c is o for o in others)]):
+                continue
+            if i != home:
+                gone = [] if len(gone) == len(part) else gone[:max(0, room)]
+                room -= len(gone)
+                elsewhere[i] += len(gone)
+            part[:] = [c for c in part if not any(c is g for g in gone)]
+            moved += gone
         at = next(k for k, c in enumerate(out[home]) if c is keep) + 1
-        out[home][at:at] = others
-        for c in others:
+        out[home][at:at] = moved
+        for c in moved:
             c["section"] = groups[home].title
 
     async def arrange(parts: list[str | list[dict]]) -> tuple[list[str | list[dict]], list[list[dict]], dict]:
@@ -292,19 +299,26 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         text, record["failed"] = await ask(clock.wrap(complete, CHECK_PART), ra.prompt(query, [(groups[i].title, [c["text"] for c in parts[i]]) for i in at]), ra.MAX_TOKENS, bool, "",
                                            system=ra.SYSTEM)
         changes = ra.read(text, len(rows), len(at))
-        lead = {n for n, (i, _) in enumerate(rows) if groups[i].chapter}      # 新しい言葉の章の行は、その言葉の説明なので、その章の中だけで寄せる
-        out = [part if isinstance(part, str) else [] for part in parts]
-        for n, (i, c) in enumerate(rows):
-            to = at[changes.move[n]] if n in changes.move else i
-            if n in changes.drop:
+        lead = {n for n, (i, _) in enumerate(rows) if groups[i].chapter}      # 新しい言葉の章の行は、その言葉の説明なので、その章の中だけで寄せ、外さない（問いに直には答えないので「外す」に挙がりやすい）
+        texts = [c["text"] for _, c in rows]
+        home = {n: i for n, (i, _) in enumerate(rows) if n not in changes.drop or n in lead}
+        for n, (_, c) in enumerate(rows):
+            if n not in home:
                 checker.drop(c)
                 record["dropped"].append(c["text"][:160])
-                continue
-            if to != i and n not in lead and not groups[to].chapter:
+        going = {n: at[to] for n, to in sorted(changes.move.items()) if n in home and n not in lead and at[to] != home[n] and not groups[at[to]].chapter}
+        for i in at:      # 全部の行が移る観点には、いちばん合う行を残す（見出しだけの観点にしない）
+            mine = [n for n in home if home[n] == i]
+            if mine and all(n in going for n in mine):
+                own = _terms(f"{groups[i].title} {groups[i].about}")
+                for n in sorted(mine, key=lambda n: (-len(own & _terms(texts[n])), n))[:STAY]:
+                    del going[n]
+        for n, to in going.items():
+            if sum(i == to for i in home.values()) < rr.MOST:      # 移した先も、行の上限を守る
+                home[n] = to
+                rows[n][1]["section"] = groups[to].title
                 record["moved"] += 1
-                i, c["section"] = to, groups[to].title
-            out[i].append(c)
-        texts = [c["text"] for _, c in rows]
+        out = [part if isinstance(part, str) else [rows[n][1] for n in home if home[n] == i] for i, part in enumerate(parts)]
         for group in changes.same:
             for part in ([n for n in group if n not in lead], [n for n in group if n in lead]):
                 for keep, others in ra.keepers(part, texts):
@@ -337,7 +351,10 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     def lines(part: str | list[dict], line: Callable[[dict], str]) -> str:
         return part if isinstance(part, str) else "\n".join(line(c) for c in part if id(c) in shown)
 
-    body = "\n\n".join(f"### {g.title}\n\n{lines(part, checker.line) or (ELSEWHERE if away else NOTHING_LEFT)}" for g, part, away in zip(groups, parts, elsewhere) if not g.chapter)
+    listing = [(g.title, lines(part, checker.line), away) for g, part, away in zip(groups, parts, elsewhere) if not g.chapter]
+    body = "\n\n".join(f"### {title}\n\n{text or NOTHING_LEFT}" for title, text, away in listing if text or not away)
+    if gone := "".join(f"「{title}」" for title, text, away in listing if not text and away):      # 見出しだけの観点は出さない。計画にあった観点が黙って消えないよう、名前は言う
+        body += f"\n\n> {gone}で分かったことは、ほかの観点に載せました。"
     chapters = [f"## {g.title}\n\n{g.chapter([c for c in part if id(c) in shown], checker.line)}"
                 for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
     listed = {n for c in kept for n in c["cited"]} | {int(n) for part in parts if isinstance(part, str) for n in re.findall(r"\[(\d+)\]", part)}
@@ -360,9 +377,9 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
              "thin": [(g.title, count) for g, part, away in zip(groups, parts, elsewhere)
                       if not g.chapter and not away and isinstance(part, list) and (count := sum(id(c) in shown for c in part)) <= rnext.THIN]}
     conclusion, unknown = await asyncio.gather(
-        close("結論", f"{rnext.listed(query, marked)}\n\n上の一覧だけを根拠に、問いへの答えを箇条書きで書いてください。項目は 4〜6 つだけです。一覧を写し直さず、問いの人がまず知るべきことだけを選びます。問いにいちばん直に答えることから書き、各項目は「- 」で始まる 1 文・100 字以内にします。"
+        close("結論", f"{rnext.listed(query, marked)}\n\n上の一覧だけを根拠に、問いへの答えを箇条書きで書いてください。項目は 4〜5 つだけです。一覧を写し直さず、問いの人がまず知るべきことだけを選びます。問いにいちばん直に答えることから書き、各項目は「- 」で始まる 1 文・80 字以内にします。"
               "「複数の資料が支えること」にある行を先に使い、近いことを言う行は 1 項目にまとめます。同じことを 2 つの項目に書きません。"
-              f"一覧の文に付いている[番号]を、使った内容に合わせてそのまま全部付けます。一覧に無いことは書きません。見出しは書きません。6 項目を書いたら終わります。", 700,
+              f"一覧の文に付いている[番号]を、使った内容に合わせてそのまま全部付けます。一覧に無いことは書きません。見出しは書きません。5 項目を書いたら終わります。", 600,
               lambda t: bool(rr.items(t, listed)), "出典の付いた文がありませんでした"),
         close(rnext.NEXT_TITLE, rnext.ask(marked, query, assessment.gaps, **hints), 900, rnext.usable, "項目がありませんでした"))
     checker.left = lambda: None if clock.left() is None else max(MIN_VERIFY_S, clock.left())
@@ -385,7 +402,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     metrics = {
         **dr.citation_metrics(report, len(sources)), "duplicates_merged": sum(bool(c.get("merged")) for c in checker.claims), "section_count": total, "completed_sections": total - len(missing),
         "possibly_truncated_sections": [], "cut_sections": [], "missing_sections": missing, "evidence": reached, "revised": False, "claims_revised": False,
-        "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
+        "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated, "over": over}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
     }
     return report, metrics
 

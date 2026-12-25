@@ -74,13 +74,17 @@ _ROW = re.compile(r"^\W*(?:主張\s*)?(\d{1,2})\s*[:：.．)）]?\s*([SPCIN])\b(
 
 
 def read(raw: str, batch: list[Question]) -> dict[int, tuple[str, list[Point]]]:
-    """返事 → {主張の並び（0 始まり）: (判定, 決め手の文)}。見せていない文の番号は捨てる。読めない行は入れない（呼び出し側が聞き直す）。"""
+    """返事 → {主張の並び（0 始まり）: (判定, 決め手の文)}。見せていない文の番号は捨てる。読めない行は入れない（呼び出し側が聞き直す）。
+    「1 S 38」のように資料の番号を略した返事は、見せた文の中で 1 つに決まるときだけ、その文と読む。"""
     out: dict[int, tuple[str, list[Point]]] = {}
     for m in _ROW.finditer(unicodedata.normalize("NFKC", raw)):
         at = int(m.group(1)) - 1
         if 0 <= at < len(batch) and at not in out:
             shown = set(batch[at].shown)
             named = points_of(tidy(re.sub(r"\[?(\d{1,3}(?:\.\d{1,3})?(?:\s*[-–〜~]\s*\d{1,3}(?:\.\d{1,3})?)?)\]?", r"[\1]", m.group(3))))
+            for i, (n, s) in enumerate(named):
+                if not s and n not in {source for source, _ in shown} and len(same := [p for p in shown if p[1] == n]) == 1:
+                    named[i] = same[0]
             out[at] = (VERDICT[m.group(2)], [p for p in named if p in shown])
     return out
 
