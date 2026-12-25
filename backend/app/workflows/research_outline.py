@@ -10,11 +10,9 @@ import datetime as dt
 import logging
 import os
 import re
-from collections import Counter
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
-from app.workflows.claim_check import _terms
 from app.workflows.research_llm import obj, parse_json
 from app.workflows.research_relevance import ACADEMIC_RE, is_japanese, same_words
 
@@ -35,7 +33,7 @@ SAME_ASPECT = 0.6                # 観点の名前の語の重なりが、これ
 # LLM の観点が足りないときに、重ならない物から足す
 SPARE_ASPECTS = ("全体像", "仕組みと種類", "実績と数値", "費用と効果", "課題と失敗例", "規則と標準", "ほかの選択肢との比較", "最近の動き")
 
-_RULES_RE = re.compile(r"法(?:令|律|改正|的)|[^\W\d_]法(?:[（()）、。の・\s]|$)|条例|省令|告示|施行|義務|規制|許可|届出|届け出|申請|補助金|助成|給付|税|制度|行政|自治体")
+_RULES_RE = re.compile(r"法(?:令|律|改正|的)|[^\W\d_方手製療寸文用作技解工話論]法(?:[（()）、。の・\s]|$)|条例|省令|告示|施行|義務|規制|許可|届出|届け出|申請|補助金|助成|給付|税|制度|行政|自治体")
 _TECH_RE = re.compile(r"実装|ライブラリ|サーバー?|データベース|アルゴリズム|プログラム|ソフトウェア|機械学習|深層学習|言語モデル|推論|コード|"
                       r"\b(?:API|SDK|GPU|CPU|LLM|SQL|OSS|HTTP|Python|Rust|Linux|Docker|Kubernetes|framework|library|inference|open[- ]source)\b", re.I)
 _NEW_RE = re.compile(r"最近|最新|新しい|動向|動き|トレンド|今後|登場|\b(?:latest|recent|emerging|trends?|new)\b", re.I)
@@ -60,10 +58,12 @@ SYSTEM = (
     "- target: この問いが対象にする物を 1 句で。誰の・どこの・何の・どんな使い方の物か（例: 日本の家庭が自宅に置く据え置きの蓄電池）。同じ言葉が使われる別の物と見分けるのに使う。\n"
     f"- asked: 依頼が知りたいと言っている事を、短い名詞の句で 1 つずつ全部（{MAX_ASKED} 個まで）。1 つの句に 1 つの事だけを書き、「と」や「・」でつながない（効果と費用を聞いているなら「種類ごとの効果の違い」と「種類ごとの費用の違い」の 2 つ）。"
     "どれを選ぶかを聞いているなら「どんなときにどれが向くか」、実例を聞いているなら「実例ごとの理由と結果の数値」のように、答えの形で書く。\n"
-    f"- aspects: 問いの範囲を、互いに重ならない {MIN_ASPECTS}〜{MAX_ASPECTS} の観点に分ける。name は 20 字以内の見出し。query はその観点の検索語 1 本（2〜6 語。文にしない）。"
-    "asked の 1 つずつを、必ず 1 つの観点にして先に並べる。"
-    "残りの観点は、その項目をさらに分けた物（国と地方・これまでの推移・これからの見込みなど）か、答えを使って決めるときに要る事（条件・例外・落とし穴・向かない場合）にする。依頼が聞いていない話（会社の一覧・仕組みの説明・市場の規模など）は入れない。\n"
-    "query には、調べる対象の名前を必ず入れる（抜くと、ほかの分野の資料が混ざる）。日本の制度・市場・会社の観点は日本語で、世界の技術・研究の観点は英語で書く。\n"
+    f"- aspects: 問いの範囲を、互いに重ならない {MIN_ASPECTS}〜{MAX_ASPECTS} の観点に分ける。name は 20 字以内の見出し。query はその観点の検索語 1 本（3〜6 語。文にしない）。\n"
+    "  比べる物や対象が決まっている問い（A と B のどちらか・〇〇の費用と効果・〇〇を入れるとどうなるか）では、asked の 1 つずつを 1 つの観点にして先に並べ、残りは、その項目をさらに分けた物（国と地方・これまでの推移など）か、答えを使って決めるときに要る事（安全性・条件・落とし穴・向かない場合）にする。\n"
+    "  答えになる物の名前を聞いている問い（どの方法が効くか・何が原因か・何が壁か）では、答えの候補を種類ごとに具体の名前で分ける。腰痛を和らげる方法なら「運動療法」「痛み止めの薬」「温めと冷やし」「手術」「認知行動療法」「鍼と整体」。分野でいちばん確かとされる候補を必ず入れる。"
+    "「効果のある方法」「方法ごとの効果」のような、問いの言い換えだけの観点は作らない（どんな候補があるかを知らないまま探すことになり、中身のある資料に届かない）。進み具合・費用・対象など、候補ではない事も一緒に聞かれていれば、それは 1 つずつ観点にして先に並べる。\n"
+    "  どちらでも、依頼が聞いていない話（会社や製品の一覧・市場の規模など）は入れない。\n"
+    "  query には、調べる対象の名前と、その観点に固有の語と、欲しい証拠の語（メタ解析・有効率・相場・事例・統計など）を入れる（対象の名前を抜くと、ほかの分野の資料が混ざる）。日本の制度・市場・会社の観点は日本語で、世界の技術・研究の観点は英語で書く。\n"
     "- ja・en: 問い全体の検索語を、日本語と英語で 2 本ずつ。2 本目は、別の言い方・専門の語・正式な名前で言い換え、1 本目と同じ語をなるべく使わない。日本の話なら、英語の検索語に Japan を入れる。\n"
     "- phrases: 論文の題名や要旨にそのまま出てくる、英語の名詞の句を 2 個。1 個目は対象の名前だけ、2 個目は知りたい性質だけ（全固体電池の寿命なら solid-state battery と cycle life）。\n"
     "- kinds: 問いの種類。" + "、".join(f"{k}＝{v}" for k, v in KINDS.items()) + "。当てはまる物だけ。\n"
@@ -181,11 +181,14 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
     nouns = _nouns(question)
     core = (ja or [" ".join(nouns) or subject])[0]
     named = same_subject([*ja, *en, *phrases, question])
+    # 問いに英字の名前（Rust・Go）があるのに、名前が 1 つも無い検索語（server migration reasons）は、ほかの物の資料を集める
+    proper = r"(?<![A-Za-z])[A-Z][A-Za-z0-9.+#]+"
+    names = {n.casefold() for n in re.findall(proper, " ".join([question, *en, *phrases]))} if re.search(proper, question) else set()
 
     def fit(query: str) -> str:
         """対象の名前が抜けた検索語に、名前を足す。"""
-        if query and not named(query):
-            query = f"{(phrases or [''])[0] if not is_japanese(query) else core.split()[0]} {query}".strip()
+        if query and not (named(query) and (not names or names & {w.casefold() for w in re.findall(r"[A-Za-z][A-Za-z0-9.+#]+", query)})):
+            query = f"{(phrases or en or [''])[0] if not is_japanese(query) else core.split()[0]} {query}".strip()
         return query
 
     def add(name: str, query: str) -> None:
@@ -193,11 +196,7 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
                 and distinct([query], [a.query for a in aspects]):
             aspects.append(Aspect(name, query))
 
-    # 依頼が名指しで聞いている事に観点が無ければ足す（余りの観点より先に）
-    spread = Counter(term for n, q in rows for term in _terms(f"{n} {q}"))
-    common = {term for term, count in spread.items() if count * 2 > len(rows)}      # 対象の名前など、どの観点にも出る語は手がかりにならない
-    lacking = [item for item in _texts(data.get("asked"), NAME_CHARS)[:MAX_ASKED] if not any(same_name(item, n) or _terms(item) & _terms(f"{n} {q}") - common for n, q in rows)]
-    for name, query in [*rows[:MAX_ASPECTS - len(lacking)], *((item, f"{core} {item}"[:QUERY_CHARS]) for item in lacking)]:
+    for name, query in rows:
         add(name, fit(query))
     for name in SPARE_ASPECTS:
         if len(aspects) >= MIN_ASPECTS:

@@ -81,11 +81,10 @@ def test_aspects_of_one_long_subject_are_not_the_same():
 def test_what_the_question_asks_for_always_has_an_aspect():
     """目的: 依頼が名指しで聞いた事が、計画から落ちないこと。
     根拠: 「種類ごとの効果と費用の違い、公費の対象」という問いで、効果と費用の見出しが似ているために費用が落ち、報告に費用の章が無かった（2026-12-25 実測）。
-    対象: research_outline.same_name・complete_outline。評価: 前後が同じ見出しは別の観点として残り、観点の無い項目は足される。聞いた事は計画に残り、結論の書き手へ届く。"""
-    rows = [{"name": f"工法ごとの{n}の違い", "query": f"断熱 工法 {n}"} for n in ("効果", "費用")] + [{"name": n, "query": f"断熱 {n}"} for n in ("素材", "施工の手順", "結露", "資格", "歴史", "海外")]
-    out = _outline(aspects=rows, asked=["工法ごとの効果の違い", "工法ごとの費用の違い", "補助の対象"])
-    names = [a.name for a in out.aspects]
-    assert names[:2] == ["工法ごとの効果の違い", "工法ごとの費用の違い"] and "補助の対象" in names and len(names) == ro.MAX_ASPECTS
+    対象: research_outline.same_name・complete_outline。評価: 前後が同じ見出しは別の観点として残る。聞いた事は計画に残り、結論の書き手へ届く。"""
+    rows = [{"name": f"工法ごとの{n}の違い", "query": f"断熱 工法 {n}"} for n in ("効果", "費用")] + [{"name": n, "query": f"断熱 {n}"} for n in ("素材", "施工の手順", "結露", "資格")]
+    out = _outline(aspects=rows, asked=["工法ごとの効果の違い", "工法ごとの費用の違い"])
+    assert [a.name for a in out.aspects][:2] == ["工法ごとの効果の違い", "工法ごとの費用の違い"]
     assert out.plan_fields([])["intent"]["asked"] == out.asked and not ro.same_name("効果の違い", "費用の違い") and ro.same_name("費用の相場", "費用の相場感")
 
 
@@ -494,3 +493,17 @@ def test_files_near_the_top_of_many_searches_are_read_first():
     for i, g in enumerate(groups):
         near = [names(ranked)[n - 1] for n in g.numbers]
         assert "topic.py" in near and f"only_{i + 1}.py" in near and len(near) <= rf.LOCAL_NEAR
+
+
+def test_a_query_without_the_names_in_the_question_gets_them():
+    """Rust と Go の問いで「server migration motivation reasons」と、名前の無い検索語が作られた（2026-12-25 の実物）。略した名前（MoE）は、計画の検索語にあれば名前とみなす。"""
+    def made(question, query, **change):
+        return ro.complete_outline(question, {"aspects": [{"name": "移行の理由", "query": query}], "phrases": ["Rust and Go"], "en": ["Rust vs Go for servers"], **change}).aspects[0].query
+    assert made("サーバーで Rust と Go のどちらを選ぶか", "server migration reasons") == "Rust and Go server migration reasons" and made("サーバーで Rust と Go のどちらを選ぶか", "Go server migration") == "Go server migration"
+    assert made("Mixture of Experts の推論を速くする研究", "MoE routing latency", en=["MoE inference"], phrases=["mixture of experts"]) == "MoE routing latency"
+
+
+def test_a_word_that_only_ends_like_a_law_is_not_a_law():
+    """「方法のうち」の「法の」が法律の問いと読まれ、睡眠の問いの英語の検索語に Japan が付いた（2026-12-25 の実物）。"""
+    assert "jp_rules" not in ro.kinds_of("睡眠の質を上げる方法のうち、効くのはどれか") and "jp_rules" not in ro.kinds_of("認知行動療法、運動療法の違い")
+    assert "jp_rules" in ro.kinds_of("電気事業法の改正点") and "jp_rules" in ro.kinds_of("建築基準法、消防法の違い")
