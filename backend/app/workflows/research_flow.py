@@ -39,6 +39,7 @@ WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す
 FEW = 6                       # 1 つの観点に渡す資料の数の下限
 MANY = 12               # 問い全体の検索で見つけた資料は、これより少ない観点を先に選んで渡す（1 観点の一覧は 12 行まで）
 LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
+RANK_BASE = 5      # 検索の順位を足し合わせるときの、1 位と 2 位の差のつけ方（小さいほど 1 位を重く見る）
 URL_RE = re.compile(r"https?://[^\s<>()\]\[\"'ぁ-ん、。「」（）]+")      # 空白なしで続く「…を読んで」は含めない
 
 
@@ -163,7 +164,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
 
     # ---- 書く・確かめる ----
     quality = apply_quality(usable)
-    selected = dr._select_evidence(usable, max_sources=flow.sources or 36)
+    selected = _nearest(usable)[:flow.sources or 36] if local else dr._select_evidence(usable, max_sources=flow.sources or 36)
     words = _words(found)
     rounds = len(gather.rounds)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
@@ -280,6 +281,16 @@ def _why_empty(searches: list[dict]) -> str:
 
 # ---- 書く ----
 
+def _nearest(sources: list[dict], aspect: int | None = None) -> list[dict]:
+    """手元の資料を、検索での順位の良い順に並べる。何本もの検索で上に来た物ほど先。aspect を渡すと、その観点の検索と問い全体の検索だけで比べる。
+    （手元には「サイトごとの上限」や「どの検索が先に返ったか」は意味が無い。最初の検索の順だけで選ぶと、話題そのもののファイルが落ちた: 2026-12-25 実測）"""
+    def worth(source: dict) -> float:
+        ranks = source.get("ranks") or {}
+        return sum(1 / (RANK_BASE + r) for a, r in ranks.items() if aspect is None or a in (aspect, -1))
+
+    return sorted(sources, key=lambda s: (aspect is None and s.get("round") != 0, -worth(s)))      # 利用者が渡した資料（周 0）は必ず残す
+
+
 def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], local: bool = False) -> list[rbroad.Group]:
     """観点ごとの資料の番号（1 始まり）と、新しい言葉の章。観点の検索で見つけた資料はそこへ、問い全体の検索の資料は語の重なる観点へ。
     資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
@@ -307,7 +318,8 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     # 半分を超える資料に出てくる語（問いの対象の名前など）は、観点に近い手がかりにならない
     close = [[n for n in order if any(spread[term] * 2 <= len(sources) for term in t & have[n - 1])] for t, order in zip(terms, near)]
     if local:      # 手元の資料は少なく長い。観点ごとに近い物を選び、同じ資料を何度でも使う
-        out = [rbroad.Group(a.name, sorted(g[:LOCAL_NEAR]), each=LOCAL_ROWS) for a, g in zip(outline.aspects, near)]
+        number = {id(s): n for n, s in enumerate(sources, 1)}
+        out = [rbroad.Group(a.name, sorted(number[id(s)] for s in _nearest(sources, i)[:LOCAL_NEAR]), each=LOCAL_ROWS) for i, a in enumerate(outline.aspects)]
     else:          # 資料が足りない観点には、ほかの観点で集めた近い資料も渡す（関係が無ければ、書き手が「なし」と書く）
         out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))]) for a, g, more in zip(outline.aspects, groups, close)]
     keys = {s.get("key"): n for n, s in enumerate(sources, 1)}

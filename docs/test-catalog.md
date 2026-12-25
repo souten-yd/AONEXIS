@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6421 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6423 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -4330,7 +4330,6 @@
 - `test_a_refusal_stops_further_requests_for_a_while` — 目的: 断られた相手へ、続けて頼み続けないこと。根拠: 2026-12-25 の実測で、断られた後の検索 6 本も全部断られた。相手にも迷惑になる。
 - `test_a_burst_is_sent_at_once_and_the_rest_is_spaced` — 目的: 続けて送ってよい本数までは待たせず、その先だけ間隔を空けること。やめた検索が番を使い切らないこと。
 - `test_advertisements_are_not_results_and_do_not_use_up_the_limit` — 目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
-- `test_engines_chosen_by_the_app_do_not_stop_the_switch` — 目的: SearXNG の無い Mac でも、AONEXIS がエンジンを選んで探すときに Web を探せること。
 - `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
 - `test_translation_queue_can_use_the_splash_of_this_mac` — 目的: 翻訳キューの一覧から Splash を選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
 - `test_local_only_work_can_use_the_splash_of_this_mac` — 目的: 外へ出さない処理が Splash で動き、他の宛先・外のノードは断ること。根拠: 特許の AI・ナレッジの要約が Mac で全部 503 だった。
@@ -7012,6 +7011,8 @@
 - `test_nothing_goes_out_in_a_confidential_conversation` — 目的: 実物の入口をつないでも、秘密の会話の中では 1 回も通信しないこと。根拠: 止めるのは通信の直前の関数なので、集める側が文脈を落とすと守りが外れる。
 - `test_every_aspect_gets_its_own_search_and_nearby_sources` — 目的: 計画に挙げた観点が「資料は集まりませんでした」で終わらないこと。
 - `test_sources_of_the_whole_question_are_spread_over_the_aspects` — 目的: 1 つの観点だけが長くなり、ほかが薄くなるのを防ぐ。
+- `test_the_question_itself_is_used_to_search_what_is_at_hand` — 目的: 手元のコード・資料の調査で、問いの話題のファイルを必ず探す。
+- `test_files_near_the_top_of_many_searches_are_read_first` — 目的: 手元のコードの調査で、何本もの検索で上に来たファイルが、書く段まで残る。
 
 ### backend/tests/test_research_levels.py
 
@@ -7248,6 +7249,7 @@
 - `test_fixed_assumptions_are_used_by_the_plan_and_shown` — 利用者が確かめた前提は、計画の依頼・計画・報告の冒頭・画面の写しに出る。深さと形は、計画の中身より先に画面へ知らせる。
 - `test_plan_only_returns_the_budget_for_the_view`
 - `test_frontend_style_table_is_generated_from_the_budget_table` — 画面の深さと形の選択は、表から作った 1 つの定義だけを読む。表を変えたら `python -m app.workflows.research_budget --write` で作り直す。
+- `test_every_value_of_a_cell_reaches_the_view_with_its_own_source` — 目的: 1 つのマスに並べた値が、それぞれの抜き書きと出典つきで画面に届く。根拠: 表は、条件の違う値を 1 つに決めずに並べる（2026-12-25）。対象: comparison_view。
 
 ### backend/tests/test_resource_api.py
 
@@ -10965,8 +10967,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7048・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 154 件
+- 試験ファイル 781・試験 7050・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
+- 対象が消えた試験（統廃合の候補）: 155 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11018,7 +11020,6 @@
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search・Pace。評価: 断られた後の検索は、送らずに失敗になる（0 件と見せない）。休む時間が過ぎれば、また送る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 広告 2 件（直の URL・リダイレクトの形）が結果に入らず、2 件を頼めば広告でない 2 件が返る。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `require_local_target。評価: 自分のゲートウェイ＋手元のノードのモデルだけ通る。`（ファイルが無い）
@@ -11084,6 +11085,8 @@
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_flow.group。評価: 問い全体の検索で見つけた資料は 12 件までの観点へ先に回り、使われない資料は出ない。観点の検索で見つけた資料は移さない。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `research_sources.first_asks。評価: 手元の情報源へは問いの文と観点の名前も渡る。外の台帳（特許など）へは、これまでどおり計画の検索語だけが渡る。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `Gatherer.add・research_flow._nearest・group(local=True)。`（ファイルが無い）
   - `backend/tests/test_research_levels.py`: `research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）

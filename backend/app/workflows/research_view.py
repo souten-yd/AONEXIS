@@ -57,8 +57,8 @@ def comparison_view(table: dict | None, sources: list[dict]) -> dict | None:
                 unknown += 1
                 cells[attr["name"]] = {"unknown": True, "note": str(c.get("note") or "")}
                 continue
-            cells[attr["name"]] = {"value": str(c.get("value") or ""), "unit": str(c.get("unit") or ""), "as_of": str(c.get("as_of") or ""),
-                                   "quote": str(c.get("quote") or ""), **_cite(c["source_key"], index, sources)}
+            one, *more = [{**{k: str(v.get(k) or "") for k in ("value", "unit", "as_of", "quote")}, **_cite(v["source_key"], index, sources)} for v in (c, *c.get("more", []))]
+            cells[attr["name"]] = {**one, **({"more": more} if more else {})}      # more は、同じマスに並べるほかの値（条件つき）
         rows.append({"name": name, "cells": cells})
     total = len(rows) * len(table["attributes"])
     return {"attributes": [{"name": a["name"], "unit": a.get("unit", ""), "compare": a.get("compare", "neutral")} for a in table["attributes"]],
