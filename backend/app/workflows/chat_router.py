@@ -246,15 +246,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             return []
         return await _web_results(body, query, limit)
 
-    search_notes: list[str] = []
-
-    async def academic_search(query: str, limit: int) -> list[dict]:
-        if "academic" not in requested_sources:
-            return []
-        result = await ext.federated(query, limit)
-        for src, message in (result.get("errors") or {}).items():   # 黙って落とさず、調査の診断（取得上の制限）へ残す
-            search_notes.append(f"学術の検索元 {src}: {message}")
-        return result.get("results", [])[: max(12, limit * 3)]
+    search_notes: list[str] = []      # 検索の側から報告へ伝えること（取得上の制限として載る）
 
     async def specialized_search(source_type: str, query: str, limit: int) -> list[dict]:
         if source_type not in requested_sources:
@@ -272,7 +264,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             } for item in result.get("matches", [])]
         if source_type == "knowledge":
             return await research_tools.knowledge_search(
-                query, limit, consumer=research_tools.knowledge_consumer(body.base_url, body.model))
+                query, limit, consumer=research_tools.knowledge_consumer(body.base_url, body.model), notes=search_notes)
         if source_type == "local_code":
             if not body.local_project_path:
                 return []
@@ -294,7 +286,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     llm_parallel = parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"])  # イベントループ上で調停の使用中を読む
     try:
         result = await deep_research.run_deep_research(
-            body.query, complete=complete, web_search=web_search, academic_search=academic_search,
+            body.query, complete=complete, web_search=web_search,
             specialized_search=specialized_search, page_fetch=selected_page_fetch, progress=progress,
             budget=research_budget.choose(choice.level, choice.shape, local=local), max_rounds=body.max_rounds, max_search_calls=body.max_search_calls,
             plan_only=body.plan_only, plan_override=body.plan_override, plan_fallback=body.plan_fallback, assumptions=body.assumptions,

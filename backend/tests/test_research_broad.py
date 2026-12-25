@@ -125,7 +125,7 @@ def research(llm, *, local=False, per_query=10, same=False, chars=4_000, refused
         fetches.append(url)
         return ("この機種は貯湯タンクの湯を沸かす方式を採る。大気の熱をくみ上げる仕組みである。" * 400)[:chars]
 
-    out = run(dr.run_deep_research("ヒートポンプ給湯機を広く見渡す", complete=llm, web_search=web, academic_search=none, page_fetch=fetch, budget=rbud.choose("standard", local=local),
+    out = run(dr.run_deep_research("ヒートポンプ給湯機を広く見渡す", complete=llm, web_search=web, page_fetch=fetch, budget=rbud.choose("standard", local=local),
                                    progress=lambda phase, label, n, details: events.append((phase, label, details)),
                                    **{"requested_source_types": ["web"], "max_evidence_chars": 98_304, "llm_parallel": 2, **kwargs}))
     return out, searches, fetches, events

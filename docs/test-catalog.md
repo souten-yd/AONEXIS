@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6423 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6428 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -24,6 +24,7 @@
 - `test_mcp_knowledge_search_is_external`
 - `test_deep_research_source_external_consumer_hides_protected`
 - `test_deep_research_source_local_with_lock_reaches_protected`
+- `test_deep_research_without_lock_leaves_protected_out_and_says_so` — 目的: 鍵の無い会話の調査に、守る資料を出さない。
 - `test_rule_table_override_changes_decision`
 - `test_validate_returns_defaults_and_problems_for_bad_tables`
 - `test_override_file_wins_and_change_is_audited`
@@ -2191,7 +2192,6 @@
 - `test_github_adapter_reads_tree_key_files_and_static_index`
 - `test_deep_context_profile_ignores_removed_ollama` — 目的: 撤去した Ollama の宛先（127.0.0.1:11434）や、古い状態（runtime=ollama）が残っていても、Deep Research が落ちず何も変えないこと。
 - `test_deep_context_profile_resizes_managed_llamacpp`
-- `test_sources_without_urls_deduplicate_by_title_not_root_path`
 - `test_local_project_adapter_excludes_secrets_dependencies_and_symlinks`
 - `test_local_files_are_chosen_by_what_they_say` — 目的: 手元のコードの調査で、問いの答えが書いてあるファイルの、その箇所を読むこと。
 - `test_local_files_are_ranked_by_whole_words_of_the_question` — 目的: 手元のコードの調査で、問いの話題のファイルを読むこと。
@@ -6891,6 +6891,7 @@
 - `test_ungrounded_and_promotional_words_are_dropped`
 - `test_the_name_may_be_completed_only_from_the_material_and_must_match_its_query` — 根拠: 2026-12-25 の実測。番号だけで答えさせると、候補が切れ端のとき、別の事の説明を近い番号に付けていた（名前は法律、説明は手形払いの禁止）。
 - `test_without_the_model_the_thin_aspects_are_still_searched`
+- `test_a_long_name_with_hyphens_does_not_stop_the_server` — 目的: 検索で見つけたページの文 1 つで、サーバーの全体が止まらない。
 
 ### backend/tests/test_research_evidence.py
 
@@ -6942,6 +6943,8 @@
 - `test_no_words_means_no_chapter_for_them`
 - `test_local_research_never_calls_anything_outside` — 目的: 手元の資料・ナレッジ・手元のコードだけの調べで、一般検索・論文・GitHub・ページの取得を 1 度も呼ばず、報告まで書けること。
 - `test_only_the_chosen_kinds_of_sources_are_asked` — 目的: 技術と学術の問いでも、利用者が選んでいない情報源へは問い合わせない。GitHub を選んでいなければ、問いに書かれたリポジトリの中身も見ない。
+- `test_names_in_private_material_never_become_a_query_that_goes_out` — 目的: 会話の資料・ナレッジ・手元のコードの中の名前を、外の検索へ送らない。
+- `test_a_reply_of_the_wrong_shape_does_not_stop_the_research` — 目的: 計画・発見の返事の形が崩れても、報告まで進む。根拠: 決まりで補う処理が try の外にあり、型の違う返事 1 つで調査の全体が落ちた（2026-12-25 点検）。
 - `test_addresses_of_the_sources_are_not_sent_to_the_model` — 目的: 見つけた資料の URL を LLM へ送らない（クラウドのモデルへ、どこを読んだかを渡さない。モデルが URL を書き写して作り変えることも防ぐ）。
 - `test_given_sources_and_addresses_in_the_question_are_always_read` — 目的: 渡した資料・問いの中の URL を、同じサイトに 4 件以上あっても全部読み、書く段まで届ける。
 - `test_an_address_followed_by_japanese_without_a_space` — 目的: 「https://…/aを読んで」の URL を正しく取り出す。根拠: 続く日本語まで URL に含め、読めなかった（2026-12-25 の点検）。評価: 助詞・句読点・かっこの前で切れる。
@@ -7012,6 +7015,7 @@
 - `test_every_aspect_gets_its_own_search_and_nearby_sources` — 目的: 計画に挙げた観点が「資料は集まりませんでした」で終わらないこと。
 - `test_sources_of_the_whole_question_are_spread_over_the_aspects` — 目的: 1 つの観点だけが長くなり、ほかが薄くなるのを防ぐ。
 - `test_the_question_itself_is_used_to_search_what_is_at_hand` — 目的: 手元のコード・資料の調査で、問いの話題のファイルを必ず探す。
+- `test_slow_searches_at_hand_are_waited_for_and_the_last_ones_are_received` — 目的: 手元の資料だけの調べを、検索が遅いだけで失敗にしない。
 - `test_files_near_the_top_of_many_searches_are_read_first` — 目的: 手元のコードの調査で、何本もの検索で上に来たファイルが、書く段まで残る。
 
 ### backend/tests/test_research_levels.py
@@ -8857,6 +8861,7 @@
 - `test_knowledge_and_patent_url_import_use_the_body_not_the_whole_page` — ナレッジ・Patent の URL 取り込みと Workflow のページ解析（scrape_tools）も共通の安全な取得を使い、
 - `test_bibliographic_meta_tags_are_kept_for_patents_and_papers` — Google Patents・論文のページは出願人・発明者・DOI を本文ではなく meta（DC.* / citation_*）に持つ。拾って本文の先頭に置く。
 - `test_web_documents_are_split_by_headings_without_changing_the_collection` — Web から取り込む文書は見出しで分ける（2026-11-21 本番の評価で検索の当たり 19→23/26）。コレクションの設定は変えない。
+- `test_a_hostile_page_does_not_hold_up_the_server` — 目的: 閉じていない印が何万個も並ぶページ 1 つで、サーバーの全体が止まらない。
 
 ### backend/tests/test_web_crawl.py
 
@@ -10967,12 +10972,13 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7050・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 155 件
+- 試験ファイル 781・試験 7055・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
+- 対象が消えた試験（統廃合の候補）: 161 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
@@ -11080,12 +11086,16 @@
   - `backend/tests/test_research_concepts.py`: `read_edges。評価: 主題の物の話をしている資料の文なら主題だけ認める。別の分野の資料・主題でない言葉では認めない。「熱」のような 1 字は、語の中の字では数えない。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `_named_alike。評価: 言い直した辺は照合し直し、支えられなければ元の言葉のまま残る。支えられれば、元の主張は記録から外れて 2 重に数えない。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `research_budget・research_flow。評価: 図もその章も無く、勧めの知らせが出て、古い段の検索語が 1 本も無い。`（ファイルが無い）
+  - `backend/tests/test_research_discover.py`: `research_discover._ABBR・candidates。評価: 1 秒未満で終わる。ふつうの略語はこれまでどおり見つかる。`（ファイルが無い）
+  - `backend/tests/test_research_flow.py`: `research_flow.run（discover・表の対象）。評価: 次の検索語を作る依頼に、手元の資料の言葉が 1 つも入らない。報告を書く段には入る。`（ファイルが無い）
+  - `backend/tests/test_research_flow.py`: `research_outline.make_outline・research_discover.discover。評価: 報告ができ、できなかった事が記録に残る。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.collect・_pick。評価: 検索とページのどちらが遅くても、2 周目に読むページの 4 分の 3 以上が 2 周目の検索の物。足りなければ読み残しで埋める。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_flow.group。評価: 問い全体の検索で見つけた資料は 12 件までの観点へ先に回り、使われない資料は出ない。観点の検索で見つけた資料は移さない。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_sources.first_asks。評価: 手元の情報源へは問いの文と観点の名前も渡る。外の台帳（特許など）へは、これまでどおり計画の検索語だけが渡る。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `Gatherer.collect・settle。評価: 手元の検索は 1 周の締め切りを過ぎても待つ。最後の周に間に合わなかった検索は、手元の物か、まだ 1 件も無いときだけ受け取る。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.add・research_flow._nearest・group(local=True)。`（ファイルが無い）
   - `backend/tests/test_research_levels.py`: `research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
@@ -11111,6 +11121,7 @@
   - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

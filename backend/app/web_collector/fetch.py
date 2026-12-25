@@ -47,13 +47,29 @@ def is_challenge(html: str, text: str, title: str = "") -> bool:
                 or size < 200 and _CAPTCHA_PART.search(html[:200_000]))
 
 
+_HIDDEN = re.compile(r"<(script|style|template|noscript)\b", re.I)
+_CLOSING = {tag: re.compile(rf"</{tag}\s*>", re.I) for tag in ("script", "style", "template", "noscript")}
+
+
 def visible_text(html: str) -> str:
-    """script・style とタグを除いた文字（ロボット確認の判定用。本文の抽出は extract）。"""
-    return re.sub(r"<[^>]*>", " ", re.sub(r"<(script|style|template|noscript)\b.*?</\1\s*>", " ", html, flags=re.I | re.S))
+    """script・style とタグを除いた文字（ロボット確認の判定用。本文の抽出は extract）。
+    イベントループの上で動くので、閉じていない印が何万個続いても、文字数に比例した時間で終わる作りにする。"""
+    out, at, unclosed = [], 0, set()
+    while hit := _HIDDEN.search(html, at):
+        tag = hit.group(1).lower()
+        end = None if tag in unclosed else _CLOSING[tag].search(html, hit.end())
+        if end is None:      # 閉じる印がもう無い。次からは探さない
+            unclosed.add(tag)
+            out.append(html[at:hit.end()])
+            at = hit.end()
+        else:
+            out += [html[at:hit.start()], " "]
+            at = end.end()
+    return re.sub(r"<[^<>]*>", " ", "".join([*out, html[at:]]))
 
 
 _META_CHARSET = re.compile(rb"""<meta[^>]+charset\s*=\s*["']?([A-Za-z0-9_\-]+)""", re.I)
-_META = re.compile(r"""<meta\s+[^>]*?(?:name|property)\s*=\s*["']([^"']+)["'][^>]*?content\s*=\s*["']([^"']*)["']""", re.I)
+_META = re.compile(r"""<meta\s[^<>]{0,300}?(?:name|property)\s*=\s*["']([^"'<>]{1,200})["'][^<>]{0,300}?content\s*=\s*["']([^"']*)["']""", re.I)
 # 書誌のメタデータ（Highwire Press の citation_*・Dublin Core の DC.*・Open Graph）。Google Patents・Google Scholar に載る論文・
 # J-STAGE・arXiv などが持つ。本文に出ない出願人・発明者・著者・DOI がここにある（2026-11-21 本番の評価: Google Patents の
 # 出願人・発明者は本文に無く、meta の DC.contributor にだけあった）。
@@ -78,7 +94,7 @@ def biblio(html: str) -> dict[str, list[str]]:
             out[label].append(value)
     # 種別記号の付いた番号（US6285999B1）は meta に無く <title> にある。質問は種別記号付きで書かれやすいので足す
     if "patent" in [v.casefold() for v in out.get("種類", [])]:
-        title_tag = re.search(r"<title[^>]*>([^<]{0,300})", html[:300000], re.I)
+        title_tag = re.search(r"<title[^<>]*>([^<]{0,300})", html[:300000], re.I)
         for number in _PATENT_NO.findall(title_tag.group(1) if title_tag else ""):
             if number not in out.setdefault("公開番号", []):
                 out["公開番号"].insert(0, number)
@@ -122,7 +138,7 @@ def biblio_block(data: dict[str, list[str]]) -> str:
     return f"## 書誌（{name}）\n\n" + "\n".join(lines) if name else "## 書誌（ページのメタデータ）\n\n" + "\n".join(lines)
 
 
-_CANONICAL = re.compile(r"""<link[^>]+rel=["']?canonical["']?[^>]*href=["']([^"']+)["']""", re.I)
+_CANONICAL = re.compile(r"""<link\s[^<>]{0,300}?rel=["']?canonical["']?[^<>]{0,300}?href=["']([^"'<>]+)["']""", re.I)
 
 
 def _now() -> str:

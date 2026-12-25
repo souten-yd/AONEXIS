@@ -451,6 +451,7 @@ class Params:
     noesis_kinds: tuple[str, ...] = ()     # Noesis へ求める行の種類（空＝既定の分け合い。("doc",) なら文書の行だけを深く。開発の文脈 dev_context が使う）
     noesis_wait: float = 0.0               # Noesis を待つ上限（秒）。0＝既定の NOESIS_WAIT_S
     intent_weights: bool | None = None     # 問いの性格による資料の種類の重み（search_weights）。None＝AI の道（consumer が local・cloud）だけ入。画面（human）は人が分野を選ぶので入れない（2026-12-13 利用者）
+    exclude_protected: bool = False        # 読んだ会話に鍵の要る資料（守る資料・案件・アイデア）は、出さずに件数だけを数える（鍵を付けられない呼び手 = 調査）
     locked: bool | None = None             # 会話に鍵があるか（None＝会話の秘密のスコープに従う）。資料の関所（access_gate）の入力
     cumulative: bool = False               # 続きの読み込み（画面）: 先頭からこのページの終わりまでを返す。続きのページは深く探し直して順位が動くので、ページの切れ目で抜けないように
 
@@ -978,7 +979,7 @@ def _stamp() -> int:
 
 def _cache_key(p: Params) -> tuple:
     return (p.q, p.types, p.date_from, p.date_to, p.publisher, p.assignee, p.section, p.source, p.sort, p.page, p.per_page, p.collections,
-            p.consumer, p.locked, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights, p.noesis_kinds)
+            p.consumer, p.locked, p.exclude_protected, p.bound, p.user_id, p.rerank, p.translate, p.noesis, p.fields, p.claims, p.conversations, p.index, p.related, p.cumulative, p.intent_weights, p.noesis_kinds)
 
 
 async def search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None, use_cache: bool = True) -> dict:
@@ -1100,10 +1101,10 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
                     continue
                 full = _doc_view(ref)
                 d = access_gate.decide({**full, "collection": full.get("collection")}, tier=tier, locked=locked, bound=p.bound) if full else None
-                if d is None or not d.visible:
+                if d is None or not d.visible or (d.lock_after and p.exclude_protected):
                     local.pop(ref)
                     access["hidden"] += 1
-                    access["need_lock"] = access["need_lock"] or bool(d and d.need_lock)
+                    access["need_lock"] = access["need_lock"] or bool(d and (d.need_lock or d.lock_after))
                 elif d.lock_after:
                     access["lock_after"] = True
         await asyncio.to_thread(check)
@@ -1243,7 +1244,8 @@ async def _search(p: Params, *, vector_fn=None, noesis_fn=None, rerank_fn=None) 
         rows = rows_by_ref()
         for c in [c for c in page if c.ref.split(":")[0] in store.SHARDS and c.type != "news" and "local" in c.origin][:3]:
             for rel in documents.related_documents(c.ref, limit=3):
-                if rel["ref"] in have or not access_gate.decide(rel, tier=tier, locked=locked, bound=p.bound).visible:
+                d = access_gate.decide(rel, tier=tier, locked=locked, bound=p.bound)
+                if rel["ref"] in have or not d.visible or (d.lock_after and p.exclude_protected):
                     continue
                 have.add(rel["ref"])
                 row = rows.get(rel["ref"]) or {"title": rel["title"], "collection": rel["collection"], "sensitivity": rel["sensitivity"], "ai_use": rel["ai_use"]}

@@ -20,12 +20,13 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from app.workflows.research_source_quality import registrable
-from app.workflows.research_sources import Ask, SearchFrom
+from app.workflows.research_sources import OWN, Ask, SearchFrom
 
 logger = logging.getLogger("control_deck.deep_research")
 Fetch = Callable[[str, int], Awaitable[str]]
 
 SEARCH_S = 8.0             # 検索 1 本を待つ秒
+OWN_S = 60.0               # 手元の資料の検索 1 本を待つ秒（埋め込みのモデルの冷えた起動・大きいコード。ほかに聞く相手がいない）
 PAGE_S = 5.0               # ページ 1 つを待つ秒（中央は 1 秒前後。過ぎた物は次の周で受け取る）
 STAGE_S = 12.0             # 1 周の全体の秒
 WEB_PARALLEL = 4           # 一般検索の同時数（相手に続けて投げすぎると、ロボット確認で断られる）
@@ -124,7 +125,7 @@ class Gatherer:
         """資料を足す（同じページは 1 つにまとめる）。利用者が渡した資料・問いの中の URL を先に入れるときにも使う。新しく入った数を返す。"""
         from app.workflows.deep_research import _normalize_source
 
-        new = 0
+        new, own = 0, ask.source in (*OWN, "provided")
         for rank, item in enumerate(items):
             if not isinstance(item, dict):
                 continue
@@ -137,12 +138,14 @@ class Gatherer:
             if old is not None:      # ほかの検索でも見つかった。長い方の抜き書きを残す
                 old["found_by"] += 1
                 old["ranks"][ask.aspect] = min(rank, old["ranks"].get(ask.aspect, rank))
+                old["own"] = old["own"] or own
                 if key not in self.texts and len(source["snippet"]) > len(old["snippet"]):
                     old["snippet"] = source["snippet"]
                 continue
             if len(self.by_key) >= self.pool:
                 break
-            self.by_key[key] = {**source, "key": key, "asked": f"{ask.source}:{ask.query}", "aspect": ask.aspect, "round": round_number, "rank": rank, "found_by": 1, "ranks": {ask.aspect: rank}}
+            self.by_key[key] = {**source, "key": key, "asked": f"{ask.source}:{ask.query}", "aspect": ask.aspect, "round": round_number, "rank": rank, "found_by": 1, "ranks": {ask.aspect: rank},
+                                "own": own}      # 手元の資料（中の言葉を、外への検索語に使わない）
             new += 1
         return new
 
@@ -153,6 +156,8 @@ class Gatherer:
         begun, rnd = now(), Round(len(self.rounds) + 1)
         self.rounds.append(rnd)
         left = self.clock.left(self.part) if self.clock is not None else None
+        if asks and all(a.source in OWN for a in asks):
+            stage_s = max(stage_s, OWN_S)
         end = begun + (stage_s if left is None else max(0.0, min(stage_s, left)))
         waiting: deque[Ask] = deque(asks)
         turns: Counter = Counter()             # 検索語 → この周に読んだ数
@@ -235,7 +240,8 @@ class Gatherer:
             for task in done:
                 absorb(task, self._jobs.pop(task))
 
-        tell("search", f"{len(asks)}件の検索を並列実行", search_calls=len(self.searches) + len(asks))
+        if asks:
+            tell("search", f"{len(asks)}件の検索を並列実行", search_calls=len(self.searches) + len(asks))
         paper_left = self.papers
         finish({t for t in self._jobs if t.done()})      # 前の周に間に合わなかった物を先に受け取る
         while True:
@@ -259,11 +265,11 @@ class Gatherer:
                     send(ask)
                 waiting.clear()
                 break
-            due = min(end, *(j.started + (self.search_s if j.kind == "search" else self.page_s) for j in active.values()))
+            due = min(end, *(j.started + self._limit(j) for j in active.values()))
             done, _ = await asyncio.wait(self._jobs, timeout=max(0.0, due - now()), return_when=asyncio.FIRST_COMPLETED)
             finish(done)
             for task, job in self._jobs.items():
-                if now() >= job.started + (self.search_s if job.kind == "search" else self.page_s):
+                if now() >= job.started + self._limit(job):
                     job.late = True      # 枠を空けて先へ進む。返ってくれば、この周の残りか次の周で受け取る
         for ask in waiting:      # 頼む前に段が終わった検索も「返っていない」と記録する（0 件と取り違えない）
             self.searches.append({"provider": ask.source, "query": ask.query, "aspect": ask.aspect, "round": rnd.number, "failed": LATE})
@@ -273,6 +279,22 @@ class Gatherer:
             self.clock.over(self.part)      # 全体の上限のために切ったなら、その印を残す
         rnd.late, rnd.domains, rnd.seconds = len(self._jobs) + len(waiting), len(domains), round(now() - begun, 2)
         return rnd
+
+    def _limit(self, job: _Job) -> float:
+        return self.page_s if job.kind == "page" else OWN_S if job.ask.source in OWN else self.search_s
+
+    async def settle(self) -> None:
+        """次の周が無いときに、裏で続いている検索を受け取る（周には数えない）。手元の資料の検索と、まだ 1 件も集まっていないときの全部の検索が相手。"""
+        empty = not any(s["snippet"].strip() for s in self.by_key.values())
+        left = [j for j in self._jobs.values() if j.kind == "search" and (empty or j.ask.source in OWN)]
+        if not left:
+            return
+        for job in left:
+            job.late, job.started = False, time.monotonic()
+        await self.collect([], pages=0, stage_s=max(map(self._limit, left)))
+        extra = self.rounds.pop()
+        self.rounds[-1].new += extra.new
+        self.rounds[-1].late = extra.late
 
     def _pick(self, turns: Counter, share: int, number: int, old_left: int) -> dict | None:
         """次に読むページ。この周で見つけた物を、検索語ごとに順番に、同じ順番の中では、まだ読んでいないドメイン・検索の並びの上から。

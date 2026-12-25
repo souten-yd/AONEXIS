@@ -385,7 +385,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     claims = check_claims(report, sources)
     metrics = {
         **dr.citation_metrics(report, len(sources)), "duplicates_merged": sum(bool(c.get("merged")) for c in checker.claims), "section_count": total, "completed_sections": total - len(missing),
-        "possibly_truncated_sections": [], "cut_sections": [], "missing_sections": missing, "evidence": reached,
+        "missing_sections": missing, "evidence": reached,
         "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated, "over": over}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
     }
     return report, metrics

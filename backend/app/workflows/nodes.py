@@ -2357,7 +2357,7 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
     from app.workflows.research_verify import save_deep_result
 
     saved = await asyncio.to_thread(save_deep_result, topic, result, created_by="workflow",
-                                    local_sources=bool(body.rag_collection) or "local_code" in source_types)
+                                    local_sources=bool(body.rag_collection) or bool({"knowledge", "local_code"} & set(source_types)))
     return {
         **result,
         **({"research_ref": saved["ref"]} if saved and saved.get("ref") else {}),

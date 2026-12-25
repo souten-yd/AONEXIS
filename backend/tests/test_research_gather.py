@@ -443,6 +443,26 @@ def test_the_question_itself_is_used_to_search_what_is_at_hand():
     assert outside and outline.question not in outside and not any(a.name in q for a in outline.aspects for q in outside if a.name not in a.query)
 
 
+def test_slow_searches_at_hand_are_waited_for_and_the_last_ones_are_received():
+    """目的: 手元の資料だけの調べを、検索が遅いだけで失敗にしない。
+    根拠: 一般検索のための締め切り（1 本 8 秒・1 周 12 秒）が手元の検索にも効き、索引の大きいコードで「根拠を取得できませんでした」になった。次の周が無いと、裏で返った結果も捨てていた（2026-12-25 点検で再現）。
+    対象: Gatherer.collect・settle。評価: 手元の検索は 1 周の締め切りを過ぎても待つ。最後の周に間に合わなかった検索は、手元の物か、まだ 1 件も無いときだけ受け取る。"""
+    page = lambda name: [{"title": name, "url": f"https://{name}.example/", "snippet": f"{name} の中身"}]
+
+    async def go(asks, **sleep):
+        world = World({a.query: page(a.query) for a in asks}, sleep)
+        async with Gatherer(world.search, world.fetch, search_s=0.05) as g:
+            await g.collect(asks, pages=0, stage_s=0.1)
+            first = {s["title"] for s in g.sources}
+            await g.settle()
+        return first, {s["title"] for s in g.sources}, len(g.rounds)
+
+    assert run(go([Ask("rag", "memo")], memo=0.3)) == ({"memo"}, {"memo"}, 1)
+    assert run(go([Ask("web", "news"), Ask("rag", "memo")], memo=0.3)) == ({"news"}, {"news", "memo"}, 1)
+    assert run(go([Ask("web", "news")], news=0.08)) == (set(), {"news"}, 1)
+    assert run(go([Ask("web", "news"), Ask("web", "slow")], slow=0.08)) == ({"news"}, {"news"}, 1)      # もう資料があれば、遅い一般検索は待たない
+
+
 def test_files_near_the_top_of_many_searches_are_read_first():
     """目的: 手元のコードの調査で、何本もの検索で上に来たファイルが、書く段まで残る。
     根拠: 最初に返った検索の順番だけで 16 件に絞っていて、6 本の検索で 3 位以内だった searxng.py が落ち、停止までの分数を「分からない」と書いた（2026-12-25 実測）。
