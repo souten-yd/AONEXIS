@@ -58,18 +58,15 @@ def test_long_report_every_claim_gets_a_verdict_or_not_checked_and_ids_link():
     assert research.stats()["verdicts"]["pending"] == 0
 
 
-def test_paraphrased_atoms_still_link_to_their_sentence_by_id():
-    """LLM が言い換えて分けた原子（文字列では包含しない）でも、元の文の ID で保存した主張へ結ぶ。"""
+def test_claims_are_the_sentences_themselves_and_link_to_the_saved_claims_by_id():
+    """主張は報告の文そのもの（LLM で分けない）で、元の文の ID で保存した主張へ結ぶ。
+    以前は LLM が言い換えて分けた原子を結ぶ試験だった。分解の LLM は 2026-12-25 にやめた（文がほぼそのまま返るのに 20〜30 秒かかった）。
+    ID だけで全部が結ばれる、という元の期待は変えていない。"""
     par = "給電の効率は位置ずれ 5 mm で 80 % となる。[1] 整列すると位置ずれ 1 mm で 95 % となる。[1]"
-
-    async def complete(messages, **kw):
-        return json.dumps({"claims": [{"text": "位置ずれが 5 mm のとき給電の効率 80 % である", "cited": [1]},
-                                     {"text": "位置を揃えて位置ずれ 1 mm のとき効率は 95 % である", "cited": [1]}]})
-
-    atoms = run(rv.atomize(par, complete, asyncio.Semaphore(1)))
-    assert len(atoms) == 2 and atoms[0]["text"].startswith("位置ずれが") and atoms[0]["sid"] != atoms[1]["sid"]
+    atoms = rv.claims_of(par)
+    assert [a["cited"] for a in atoms] == [[1], [1]] and atoms[0]["sid"] != atoms[1]["sid"] and all(par[a["at"]:].startswith(a["text"][:8]) for a in atoms)
     saved = research.claims_from_answer(par.replace("[1]", "[R1]"), [{"id": "e1", "label": "R1", "excerpt": PAGE}])
-    assert [a["sid"] for a in sorted(atoms, key=lambda a: a["text"] != atoms[0]["text"])] == [c["id"] for c in saved]
+    assert [a["sid"] for a in atoms] == [c["id"] for c in saved]
     claims = [{**a, "verdict": "supported", "facets": {"support": 1.0, "source_reliability": 0.9, "technical_accuracy": "ok", "applicability": "ok"},
                "reasons": [], "quote": ""} for a in atoms]
     verdicts, stat = rv.verdicts_for_saved(saved, claims)

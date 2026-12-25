@@ -2,8 +2,7 @@
 
 - 品質の物差し（report_metrics）: 重複率・出典の印の壊れ・根拠の無い数値の数（目標 0）・出典つきの文の割合・条件つき数値の割合・長さあたりの固有の事実。
 - 重複の統合（dedupe_report）: 同じ事実（数値と単位が同じで語の重なりが高い）は最初の 1 か所に残し、後の言い換えは消す（出典の印は残す側へ足す）。
-- 根拠の無い数値を外す（strip_numbers）: 文に数値だけがある文は消し、段落が崩れるなら LLM で書き直す。書き直しは決定論の検査にかけ、
-  新しい数値が増えていない・外す数値が残っていない・出典の印が増えていないことを確かめる。通らなければ文ごと消す。
+- 根拠の無い数値を外す（strip_numbers）: その数値のある文を、文ごと消す（LLM に書き直させない）。
 - 最後の編集（edit_sections）: 重複・出典の印・単位・条件・結論と根拠の対応・長さのチェックリストで章ごとに整える（同じ検査つき）。
 LLM は注入された complete（手元のモデル）だけ。
 """
@@ -245,76 +244,22 @@ async def _ask_text(complete: Complete, system: str, user: str, max_tokens: int)
         return ""
 
 
-REWRITE_SYSTEM = ("あなたは技術レポートの編集者です。根拠の無い数値を段落から外し、文が崩れないように書き直します。"
-                  "新しい数値・新しい事実・新しい出典の印は足さない。残す数値と出典の印はそのまま。")
-
-
-async def strip_numbers(report: str, targets: list[dict], complete: Complete | None, gate: asyncio.Semaphore) -> tuple[str, list[dict]]:
-    """targets（text・id・verdict・reasons・researched）の数値を本文から外す。返り値は (直した文, 外した記録の一覧)。
-    各記録は {id, text, numbers, method（rewrite/delete）, reason, researched}。レポートに見つからない主張は記録しない（もう無い）。"""
+def strip_numbers(report: str, targets: list[dict]) -> tuple[str, list[dict]]:
+    """targets（text・id・verdict・reasons・researched）の数値のある文を、本文から消す。返り値は (直した文, 外した記録の一覧)。
+    各記録は {id, text, numbers, method（delete）, reason, researched}。レポートに見つからない主張は記録しない（もう無い）。
+    段落を LLM に書き直させる形は、新しい数値を足す・時間がかかるためやめ、文ごとに決まりで消す（2026-12-25）。"""
     sents = fact_sentences(report)
-    by_line: dict[int, list[tuple[dict, dict]]] = {}
-    for t in targets:
-        s = _locate(sents, t["text"], quantity_values(t["text"]))
-        if s is not None:
-            by_line.setdefault(s["line"], []).append((t, s))
-    if not by_line:
-        return report, []
-    lines_end = {}
-    pos = 0
-    for line in report.splitlines(keepends=True):
-        lines_end[pos] = pos + len(line.rstrip("\n"))
-        pos += len(line)
-    removed: list[dict] = []
-
-    async def one(line_start: int, items: list[tuple[dict, dict]]) -> tuple[int, int, str]:
-        end = lines_end[line_start]
-        old = report[line_start:end]
-        # 同じ文を指す主張は 1 つにまとめる
-        uniq = {s["at"]: (t, s) for t, s in items}
-        removed_nums: set[float] = set()
-        for _, s in uniq.values():
-            removed_nums |= {float(v) for v in quantity_values(s["clean"])}
-        keep_nums: set[float] = set()
-        for s in sents:
-            if s["line"] == line_start and s["at"] not in uniq:
-                keep_nums |= set(rn.numbers_in(s["clean"]))
-        removed_only = removed_nums - keep_nums
-        new, method = None, "delete"
-        if complete is not None:
-            listing = "\n".join(f"- {s['clean']}（外す数値: {', '.join(q.text for q in s['quants']) or '数値'}）" for _, s in uniq.values())
-            prompt = ("次の段落から、下の文の数値（根拠が確認できなかったもの）を外してください。\n"
-                      "- 数値を外しても意味が通るように、その文だけを書き直す（数値の無い定性的な言い方にする・または文ごと削る）。\n"
-                      "- 他の文・残す数値・[番号]の出典の印は変えない。新しい数値・事実・出典の印は足さない。\n"
-                      "- 書き直した段落の本文だけを text に入れる（説明・前置き・引用符は付けない）。\n\n外す対象:\n" + listing + "\n\n段落:\n" + old)
-            for attempt in range(2):
-                try:
-                    async with gate:
-                        cand = await _ask_text(complete, REWRITE_SYSTEM, prompt, max(512, int(len(old) * 1.6)))
-                except Exception:   # noqa: BLE001  LLM の失敗は文の削除へ落とす
-                    break
-                if cand and not check_rewrite(old, cand, removed_only):
-                    new, method = cand, "rewrite"
-                    break
-                prompt += "\n\n（前の返事は、新しい数値が増えたか、外す数値が残っていたため不採用。数値を足さずもう一度。）"
-        if new is None:
-            new = old
-            for _, s in sorted(uniq.values(), key=lambda p: p[1]["at"], reverse=True):
-                new = new[:s["at"] - line_start] + new[s["end"] - line_start:]
-            new = re.sub(r"[ 　]+([。．、])", r"\1", new)
-            if _LIST_EMPTY.match(new):
-                new = ""
-        for t, s in items:
-            removed.append({"id": t.get("id"), "text": s["clean"][:160], "numbers": [q.text for q in s["quants"]], "method": method,
-                            "verdict": t.get("verdict"), "reason": (t.get("reasons") or [""])[-1][:200], "researched": t.get("researched") or []})
-        return line_start, end, new
-
-    edits = await asyncio.gather(*(one(ls, items) for ls, items in by_line.items()))
+    found = [(t, s) for t in targets if (s := _locate(sents, t["text"], quantity_values(t["text"]))) is not None]
     out = report
-    for start, end, new in sorted(edits, reverse=True):
-        out = out[:start] + new + out[end:]
-    out = re.sub(r"\n{3,}", "\n\n", out)
-    return out, removed
+    for s in sorted({s["at"]: s for _, s in found}.values(), key=lambda s: -s["at"]):
+        line_end = out.find("\n", s["at"])
+        line_end = len(out) if line_end < 0 else line_end
+        line = out[s["line"]:s["at"]] + out[s["end"]:line_end]
+        line = "" if _LIST_EMPTY.match(line) else re.sub(r"[ 　]+([。．、])", r"\1", line)
+        out = out[:s["line"]] + line + out[line_end:]
+    removed = [{"id": t.get("id"), "text": s["clean"][:160], "numbers": [q.text for q in s["quants"]], "method": "delete", "verdict": t.get("verdict"),
+                "reason": (t.get("reasons") or [""])[-1][:200], "researched": t.get("researched") or []} for t, s in found]
+    return re.sub(r"\n{3,}", "\n\n", out) if found else out, removed
 
 
 # ---- 最後の編集（章ごと）--------------------------------------------------------------------------------------

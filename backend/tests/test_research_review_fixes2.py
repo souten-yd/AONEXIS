@@ -58,17 +58,21 @@ def test_chapters_wrapped_in_a_fence_are_kept_without_the_fence(wrap):
     assert out["research"]["verification"]["claims_checked"] >= 6          # 囲みの中のままだと、照合の文にも数えられない
 
 
-def test_a_whole_report_rewrite_in_a_fence_is_unwrapped():
-    """検証の書き直しが全体を囲みで返しても、囲みは報告に残らない。"""
+def test_a_wrong_sentence_is_deleted_without_asking_for_a_whole_rewrite():
+    """計算と合わない文は、その文だけが決まりで消え、ほかの文と見出しは残る。全体の書き直しは頼まない。
+    以前は「書き直しの返事が囲みで返っても囲みが残らない」の試験だった。書き直し自体を 2026-12-25 にやめた（6 回中 5 回が不採用で、新しい誤りの元にもなる）。
+    誤りの文が残らない・見出しが 1 つ・囲みが無い、という元の期待は変えていない。"""
     report = "## 結論\n\n17µm の銅箔の吸収損失は 1GHz で 3dB である。[1]\n\n" + "\n\n".join(f"{w}は大気の熱を使う方式だと説明されている。[1]" for w in ("給湯機", "暖房機", "乾燥機"))
+    asked: list[str] = []
 
     async def complete(messages, *, max_tokens, response_format=None):
-        if "校正者" in messages[0]["content"]:
-            return "```markdown\n" + report.replace("3dB", "71dB") + "\n```"
+        asked.append(messages[0]["content"])
         return "{}" if response_format else ""
 
     out = run(rv.verify_report(report, [{"title": "a", "url": "https://a.test", "snippet": "給湯機と暖房機と乾燥機は大気の熱を使う方式だと説明されている。" * 9}], complete=complete))
-    assert out["revised"] and "```" not in out["report"] and out["report"].count("## 結論") == 1
+    body = out["report"].split("## 検証の結果")[0]
+    assert "3dB" not in body and all(w in body for w in ("給湯機", "暖房機", "乾燥機")) and "```" not in body and out["report"].count("## 結論") == 1
+    assert not out["revised"] and not any("校正者" in a for a in asked)
 
 
 def test_two_wrapped_blocks_and_a_wrapped_continuation_do_not_turn_the_rest_into_code():

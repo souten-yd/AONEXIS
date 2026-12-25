@@ -16,8 +16,14 @@ const MARK: Record<string, { s: string; label: string; cls: string }> = {
   aligned: { s: "≈", label: "文言を根拠に合わせた", cls: "bg-sky-100 text-sky-800 dark:bg-sky-500/20 dark:text-sky-200" },
   partial: { s: "△", label: "一部だけ支持", cls: "bg-amber-100 text-amber-800 dark:bg-amber-500/20 dark:text-amber-200" },
   supported: { s: "✓", label: "根拠を確認した", cls: "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200" },
+  removed: { s: "×", label: "根拠と合わないため本文から外した", cls: "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200" },
+  missing: { s: "？", label: "根拠が見当たらない、または食い違う", cls: "bg-red-100 text-red-800 dark:bg-red-500/20 dark:text-red-200" },
+  open: { s: "—", label: "まだ確かめていない", cls: "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300" },
 };
-const markOf = (c: ClaimRow) => MARK[c.action ?? ""] ?? (c.verdict === "supported" ? MARK.supported : MARK.partial);
+const OF_VERDICT: Record<string, keyof typeof MARK> = {
+  supported: "supported", derived: "supported", contradicted: "missing", not_found: "missing", not_checked: "open", unverifiable: "open",
+};
+const markOf = (c: ClaimRow) => MARK[c.action ?? ""] ?? MARK[OF_VERDICT[c.verdict] ?? "partial"];
 
 export function ClaimEvidence({ claims, sources }: { claims?: ClaimRow[]; sources?: SourceItem[] }) {
   const [open, setOpen] = useState<ClaimRow | null>(null);

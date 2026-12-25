@@ -1,9 +1,10 @@
 """Deep Research の深さ「しっかり」（観点ごとの一覧。前の「広く浅く」）の試験。検索・LLM・HTTP は偽物（外へ出ない）。
 
 目的:
-1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 1,500 字まで、その観点の章にだけ渡す。
-2. 書き方: 結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。編集・全体の書き直しをしない。渡していない番号の引用を残さない。
-3. 照合: 数値・比較・結論の文だけを、分解の前に選ぶ。追加の検索をしない。残りは件数つきで「未照合」と出す。
+1. 集め方: 観点ごとに 1 本ずつ、2 周まで、候補は 240 件まで。新しい資料が増えなければ 1 周で止める。約 55 件を 1 件 900 字まで、文の番号つきで、その観点の章にだけ渡す。
+2. 書き方: 結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。1 件の資料につき 1 行。編集・全体の書き直しをしない。渡していない番号の引用を残さない。
+3. 照合: 書けた項目を全部、根拠の文と照らしてから結論を書く。食い違う項目は結論の材料にもしない。追加の検索をしない。時間切れは件数つきで「未照合」と出す。
+   （2026-12-25 まで: 数値・比較・結論の文だけ。返事を「番号・判定・文の番号」に縮めて、同じ時間で全部を見られるようになったため広げた。）
 4. 時間: 上限に達したら、そこまでの資料で報告を書き、その旨を出す。
 5. 手元だけの調べ（守る資料・秘密の会話・手元のコード）は、6 章の書き方のまま。
 評価: 上の 1 つでも破れると落ちる。
@@ -44,17 +45,17 @@ def word(n: int) -> str:
 
 
 class Llm:
-    """観点の一覧は、渡された資料を 1 件ずつ使って書く。slow は名前（plan・assess・list・conclusion・next・verify）→ 秒。"""
+    """観点の一覧は、渡された資料を 1 件ずつ使って書く。照合は、verdict(主張) の判定を返す。slow は名前（plan・assess・list・conclusion・next・verify）→ 秒。"""
 
-    def __init__(self, *, slow=None, fail_aspect="", next_queries=("給湯機 騒音", "給湯機 寿命"), line="{w}の機種は貯湯タンクの湯を沸かす方式を採る。[{n}]"):
-        self.slow, self.fail_aspect, self.next_queries, self.line = slow or {}, fail_aspect, list(next_queries), line
+    def __init__(self, *, slow=None, fail_aspect="", next_queries=("給湯機 騒音", "給湯機 寿命"), line="{w}の機種は貯湯タンクの湯を沸かす方式を採る。[{n}]", verdict=lambda text: "S"):
+        self.slow, self.fail_aspect, self.next_queries, self.line, self.verdict = slow or {}, fail_aspect, list(next_queries), line, verdict
         self.calls: list[tuple[str, str]] = []
         self.formats: list[dict] = []
 
     @staticmethod
     def kind_of(messages, response_format):
         name, user = (response_format or {}).get("name"), messages[-1]["content"]
-        return ("plan" if name == "deep_research_plan" else "assess" if name == "deep_research_assessment" else "verify" if name
+        return ("plan" if name == "deep_research_plan" else "assess" if name == "deep_research_assessment" else "verify" if name or "根拠の検査係" in messages[0]["content"]
                 else "list" if "\n観点: " in user else "chapter" if "「## " in user else "next" if "### 次に掘る所" in user else "conclusion" if "観点ごとの一覧:" in user else "other")
 
     async def __call__(self, messages, *, max_tokens, response_format=None):
@@ -79,6 +80,9 @@ class Llm:
             return "- 給湯機は大気の熱を使うため、電気だけで沸かす方式より消費が少ない。[1]\n- 寒冷地では外気の温度で効率が下がるため、機種を選ぶ必要がある。[2]"
         if kind == "next":
             return "### 分からない事\n- 騒音の実測は今回の資料に無かった。\n\n### 次に掘る所\n- ヒートポンプ給湯機の除霜の仕組みと効率への影響：寒冷地の差の原因になるため\n- **CO2 冷媒とプロパン冷媒の違い**：機種の選び方に効くため"
+        if kind == "verify" and not response_format:
+            parts = re.findall(r"(?ms)^主張 (\d+): (.*?)\n根拠の文:\n.*?^\[(\d+\.\d+)\]", user)
+            return "\n".join(f"{i} {self.verdict(text)} {point}" for i, text, point in parts)
         return "{}"
 
     def of(self, kind):
@@ -127,7 +131,7 @@ def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources
     for text, aspect in zip(lists, ASPECTS):
         assert f"給湯機 {aspect} の資料" in text
         bodies = [part for part in text.split("\n資料:\n", 1)[1].split("\n\n---\n\n")]
-        assert max(map(len, bodies)) <= 1_500 + 400                                                        # 1 件は約 1,500 字＋見出し
+        assert max(map(len, bodies)) <= 900 + 400                                                          # 1 件は約 900 字＋見出しと文の番号
     assert out["research"]["citation_metrics"]["cited_sources"] == SOURCES
     assert len(fetches) <= 64
 
@@ -155,7 +159,7 @@ def test_report_has_three_chapters_and_no_rewrite_pass():
     assert heads[:3] == ["結論", "観点ごとの一覧", "分からない事と次に掘る所"] and set(heads[3:]) <= {"検証の結果"}
     assert re.findall(r"(?m)^### (.+)$", out["report"])[:8] == ASPECTS
     assert "[999]" not in out["report"]
-    assert all("translator" in text for text in llm.of("other")) and len(llm.of("list") + llm.of("conclusion") + llm.of("next")) == 10       # 8 観点＋結論＋次に掘る所。ほかは照合の英訳だけ
+    assert llm.of("other") == [] and len(llm.of("list") + llm.of("conclusion") + llm.of("next")) == 10       # 8 観点＋結論＋次に掘る所。ほかは照合だけ
     assert "騒音の実測が無い" in llm.of("next")[0]                                                            # 足りなかったものが「分からない事」へ届く
 
 
@@ -165,32 +169,31 @@ def test_a_failed_aspect_is_said_and_its_sources_are_still_listed():
     assert out["research"]["verification"]["status"] != "passed"
 
 
-def test_sources_skipped_at_first_are_looked_at_once_more():
-    class Lazy(Llm):
-        """1 度目は先頭の 3 件しか使わない。見直しでは、費用の観点だけ「なし」と答える。"""
-        async def __call__(self, messages, *, max_tokens, response_format=None):
-            text, user = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format), messages[-1]["content"]
-            if "\n観点: " not in user:
-                return text
-            if "前に作った一覧" not in user:
-                return "\n".join(text.splitlines()[:3])
-            return "なし" if "\n観点: 費用\n" in user else "足す項目です。\n" + text
-
-    llm = Lazy()
-    out, *_ = research(llm)
-    first = [t for t in llm.of("list") if "前に作った一覧" not in t]
-    again = [t for t in llm.of("list") if "前に作った一覧" in t]
-    assert len(first) == len(again) == 8
-    for a, b in zip(sorted(first, key=lambda t: _source_numbers(t)), sorted(again, key=lambda t: _source_numbers(t))):
-        assert _source_numbers(b) == _source_numbers(a)[3:]                                             # 使った資料は、もう一度読ませない
-    cost = next(t for t in again if "\n観点: 費用\n" in t)
-    assert out["research"]["citation_metrics"]["cited_sources"] == SOURCES - len(_source_numbers(cost))
-    assert "なし" not in out["report"] and "足す項目です" not in out["report"] and "[999]" not in out["report"]
-
-
-def test_numbers_of_sources_the_aspect_was_not_given_are_removed():
+def test_each_aspect_is_written_once_with_one_line_per_source():
+    """1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
+    以前は、1 度目に使わなかった資料をもう 1 度読ませていた（…looked_at_once_more）。2026-12-25 の実測で、資料ごとに 1 行と頼むと 1 度で全部の資料を使い、
+    2 度目（7 回・約 17 秒で約 10 項目）が要らなくなったため外した。使える資料を落とさない、という目的は、番号を並べて頼むことで守る。"""
     llm = Llm()
+    limits = []
+
+    class Watch(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            if self.kind_of(messages, response_format) == "list":
+                limits.append((len(_source_numbers(messages[-1]["content"])), max_tokens))
+            return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+
+    llm = Watch()
     out, *_ = research(llm)
+    assert len(llm.of("list")) == 8 and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
+    for text in llm.of("list"):
+        assert f"資料 {'・'.join(map(str, _source_numbers(text)))} の順に、1 件 1 行" in text
+    assert all(limit <= 200 + 100 * count for count, limit in limits)                                    # 同じ行を繰り返す暴走を、ここで止める
+
+
+def test_an_item_whose_source_the_aspect_was_not_given_is_left_out():
+    """渡していない資料だけを挙げた項目は、根拠を見ずに書いた物なので載せない（以前は番号だけを外し、出典の無い文を残していた。2026-12-25 に、どの項目も根拠の文を持つ形へ変えた）。"""
+    llm = Llm()
+    research(llm)
     other = {a: next(n for n in range(1, SOURCES + 1) if n not in _source_numbers(text)) for a, text in zip(ASPECTS, llm.of("list"))}
 
     class Mixed(Llm):
@@ -200,8 +203,42 @@ def test_numbers_of_sources_the_aspect_was_not_given_are_removed():
             return text + f"\n- {word(900 + ASPECTS.index(aspect))}という機種は渡していない資料を挙げた。[{other[aspect]}]" if aspect else text
 
     out, *_ = research(Mixed())
-    lines = [line for line in out["report"].splitlines() if "渡していない資料を挙げた" in line]
-    assert len(lines) == 8 and not any("[" in line for line in lines)
+    assert "渡していない資料を挙げた" not in out["report"] and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
+
+
+def test_the_sentence_number_is_read_wherever_the_model_puts_it():
+    """「12.3 内容」・「- 内容[12.3]」・「[12.3] 内容」を同じ項目として読む。小数で始まる文を番号と読み違えない。同じ行の繰り返しは 1 つにする
+    （2026-12-25 の実測で、文の終わりに番号を付けさせると、同じ項目を 60 行以上繰り返した）。"""
+    from app.workflows import research_broad as rb
+
+    for line in ("12.3 平均価格は 60 万円だった。", "- 平均価格は 60 万円だった[12.3]。", "[12.3] 平均価格は 60 万円だった。", "- 12.3 平均価格は 60 万円だった。", "12.3. 平均価格は 60 万円だった。",
+                 "12.3: 平均価格は 60 万円だった。"):
+        assert rb._items(line, {12}) == [("平均価格は 60 万円だった。", [(12, 3)])], line
+    assert rb._items("3.5 倍に増えたと書かれている。\n- 3.5 kWh の機種が売れている[7.1]。", {3, 7}) == [("3.5 kWh の機種が売れている。", [(7, 1)])]
+    for text in ("2026年6月の補助金は 3 つである。", "4.5倍に増えたと書かれている。", "10万円の助成がある。"):      # 内容が数字で始まる行（年・額）も落とさない
+        assert rb._items(f"31.20 {text}", {31}) == [(text, [(31, 20)])]
+    assert rb._items("47 なし\n12.3 平均価格は 60 万円だった。\n9 なし", {9, 12, 47}) == [("平均価格は 60 万円だった。", [(12, 3)])]
+    assert rb._items("12.3, 7.1 二つの資料が同じことを述べている。", {7, 12}) == [("二つの資料が同じことを述べている。", [(12, 3), (7, 1)])]
+    assert len(rb._items("- 価格は下げ止まり、ほぼ安定している[14.5]。\n" * 60, {14})) == 1
+
+
+def test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place():
+    """「12.3 内容」と書いた項目から、画面には [12]、主張ごとの根拠には原文の抜粋と位置が出る。途中の本文は、観点が書けるたびに届く。"""
+    class Pointing(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            text = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+            return re.sub(r"(?m)^- (.*?)\[(\d+)\]$", r"\2.1 \1", text) if self.kind_of(messages, response_format) == "list" else text
+
+    out, _, _, events = research(Pointing())
+    body = out["report"].split("## 検証の結果")[0]
+    assert re.search(r"沸かす方式を採る。\[1\]", body) and not re.search(r"\[\d+\.\d+\]|^\d+\.\d+ ", body, re.M)
+    rows = out["research"]["verification"]["citation_stage"]["claims"]
+    assert len(rows) == SOURCES + 2
+    for row in rows[:20]:
+        evidence = row["evidence"]
+        assert evidence["quote"] and out["sources"][evidence["n"] - 1]["snippet"][evidence["at"]:].startswith(evidence["quote"][:10])
+    ready = [details for phase, _, details in events if phase == "section_ready"]
+    assert sorted(d["title"] for d in ready) == sorted(ASPECTS) and all(d["text"].startswith("- ") and "[" in d["text"] for d in ready)
 
 
 def test_no_aspect_written_is_an_error():
@@ -245,16 +282,30 @@ def test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay(
     assert "大気の熱を" not in kept and all(kept.index(x) == REPORT.index(x) for x in ("寒冷地では", "90℃", "電気だけで"))
 
 
-def test_verification_checks_only_key_sentences_and_reports_the_rest_as_unchecked():
+def test_every_item_is_checked_against_its_sentences_before_the_conclusion_is_written():
+    """全部の項目を照合し、本文の件数と合う。照合は一覧のあと・結論の前に済む。
+    以前は数値・比較・結論の 2 文だけを照合し、残り 56 文を「未照合」と出していた。2026-12-25 に返事を短くして全部を見る形へ替えた。
+    追加の検索をしない・本文を LLM に渡して分解しない、という元の期待は変えていない。"""
     llm = Llm()
     out, searches, *_ = research(llm, search_notes=[])
     verification = out["research"]["verification"]
-    scope = verification["stats"]["scope"]
-    assert (scope["sentences"], scope["unchecked_sentences"]) == (2, SOURCES + 1) and verification["claims_checked"] == 2
-    assert f"全 {SOURCES + 3} 文のうち、照合できたのは 2 文です。残り {SOURCES + 1} 文は未照合です" in out["report"]
-    assert not any("貯湯タンクの湯を沸かす方式を採る。[" in text for text in llm.of("verify"))       # 分解にも渡さない
+    total = SOURCES + 2
+    assert verification["claims_checked"] == total and verification["counts"]["supported"] == total and verification["counts"]["not_checked"] == 0
+    assert f"全 {total} 文のうち、照合できたのは {total} 文です。残り 0 文は未照合です" in out["report"]
+    kinds = [k for k, _ in llm.calls]
+    assert kinds.index("conclusion") > max(i for i, k in enumerate(kinds) if k == "list") and "verify" in kinds[:kinds.index("conclusion")]
     assert "claim_atoms" not in {f.get("name") for f in llm.formats}                                  # 1 項目 1 事柄なので、LLM で分けない
     assert len(searches) == 10 and verification["new_sources"] == 0                                 # 追加の検索をしない
+
+
+def test_an_item_that_disagrees_with_its_source_never_reaches_the_conclusion():
+    """食い違うと判定した項目は、本文からも、結論を書くための一覧からも外し、外したことを結果の章に書く。"""
+    llm = Llm(verdict=lambda text: "C" if word(3) in text else "N" if word(5) in text else "S")
+    out, *_ = research(llm)
+    body, _, result = out["report"].partition("## 検証の結果")
+    for n in (3, 5):
+        assert word(n) not in body and word(n) in result and word(n) not in llm.of("conclusion")[0] and word(n) not in llm.of("next")[0]
+    assert "根拠と食い違う" in result and "根拠が見当たらない" in result and word(4) in body
 
 
 def test_conclusions_are_checked_first_when_time_is_short():
@@ -331,6 +382,21 @@ def test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found():
     assert "この観点の資料は見つかりませんでした。" in write([]).split("### 費用")[1][:60]
     other = write(["給湯機 寿命の長さ"]).split("### 費用")[1].split("###")[0]
     assert "失敗した検索があるため" in other and "無いとは限りません" in other                              # どの観点の検索か分からない失敗
+
+
+def test_failed_searches_are_said_by_rule_and_not_handed_to_the_model():
+    """失敗した検索元は、決まりの 1 文で必ず出す。内部の失敗の文は LLM に渡さない（2026-12-25 の基準の報告に「DBLP でロボット確認の応答」が事実の項目として並んでいた）。"""
+    from app.workflows import research_broad as rb
+
+    plan = dr.DeepPlan.model_validate(PLAN)
+    source = {"title": "資料", "url": "https://a.test", "snippet": "本文。" * 400, "query": "給湯機 全体像"}
+    limits = ["学術の検索元 dblp: DBLP はロボット確認の応答（回避しない）（3 回）", "Web検索「給湯機 寿命」: TimeoutError", "新しい資料が増えなくなったため探索を終了（ラウンド 2。8 件中 新しいもの 0 件）"]
+    for llm in (Llm(), Broken("next", "")):      # 章が書けなかったときも言う
+        report = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits, llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000))[0]
+        assert "失敗した検索や取得があります（dblp・Web）" in report and "無いと確かめたことではありません" in report and "ロボット" not in report
+        assert not any("ロボット確認" in text or "dblp" in text for _, text in llm.calls)
+    quiet = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits[2:], Llm(), clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000))[0]
+    assert "失敗した検索や取得" not in quiet
 
 
 def test_all_refused_or_no_answer_in_time_says_why(monkeypatch):
@@ -464,7 +530,7 @@ def test_slow_checking_also_stays_inside_the_whole_limit(monkeypatch):
     monkeypatch.setattr(rb, "MIN_VERIFY_S", 0.5)
     began = time.monotonic()
     out, *_ = research(Llm(slow={"verify": 30}))
-    assert time.monotonic() - began < 8 and "時間の上限（" in out["report"][:600] and out["research"]["verification"]["counts"]["not_checked"] == 2
+    assert time.monotonic() - began < 8 and "時間の上限（" in out["report"][:600] and out["research"]["verification"]["counts"]["not_checked"] == SOURCES + 2      # 全部を照合の対象にしたので、時間切れも全部の数
 
 
 def test_finishing_in_time_does_not_mention_the_limit():

@@ -58,21 +58,15 @@ def _target(text):
     return {"id": "c1", "text": text, "verdict": "not_found", "reasons": ["本文に見当たらない"], "researched": ["q1"]}
 
 
-def test_strip_numbers_rewrites_when_valid_and_deletes_sentence_when_llm_adds_numbers():
+def test_strip_numbers_deletes_only_the_sentence_and_never_asks_an_llm():
+    """根拠の無い数値の文だけが消え、同じ段落のほかの文と出典は残る。
+    以前は段落を LLM に書き直させていた（試験名 …rewrites_when_valid…）。2026-12-25 の依頼で、全体・段落の書き直しをやめて文ごとの決まりに替えたので、
+    「書き直しが通ったとき」の期待は無くなった。数値が残らない・ほかの文が残る、という元の期待は変えていない。"""
     report = "## 主要分析\n\n銅箔は 17 µm で 90 dB の遮蔽効果がある。[2] 構造は多層で、設計の自由度が高い。[2]\n"
-    sem = asyncio.Semaphore(2)
-
-    async def good(messages, **kw):
-        return json.dumps({"text": "銅箔は高い遮蔽効果がある。[2] 構造は多層で、設計の自由度が高い。[2]"}, ensure_ascii=False)
-
-    out, removed = run(rq.strip_numbers(report, [_target("銅箔は 17 µm で 90 dB の遮蔽効果がある。")], good, sem))
-    assert "90 dB" not in out and "多層" in out and removed[0]["method"] == "rewrite"
-
-    async def bad(messages, **kw):
-        return json.dumps({"text": "銅箔は 95 dB の遮蔽効果がある。[2] 構造は多層で、設計の自由度が高い。[2]"}, ensure_ascii=False)
-
-    out, removed = run(rq.strip_numbers(report, [_target("銅箔は 17 µm で 90 dB の遮蔽効果がある。")], bad, sem))
-    assert "90 dB" not in out and "95 dB" not in out and "多層" in out and removed[0]["method"] == "delete"
+    out, removed = rq.strip_numbers(report, [_target("銅箔は 17 µm で 90 dB の遮蔽効果がある。")])
+    assert "90 dB" not in out and "構造は多層で、設計の自由度が高い。[2]" in out and "## 主要分析" in out
+    assert removed[0]["method"] == "delete" and removed[0]["researched"] == ["q1"] and any("90" in n for n in removed[0]["numbers"])
+    assert rq.strip_numbers(report, [_target("アルミ箔は 5 µm で 20 dB である。")]) == (report, [])      # 本文に無い主張は、何も変えない
 
 
 def test_numeric_ungrounded_claims_are_selected_and_counted():
