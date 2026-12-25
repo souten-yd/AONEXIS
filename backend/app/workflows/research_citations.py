@@ -16,13 +16,14 @@ SUPPORTING = ("supported", "partially_supported")   # 引用が文を支える�
 REFUTING = ("not_found", "contradicted")             # 引用が文を支えていないとみなす判定（LLM が判定したときだけ）
 _CITE = re.compile(r"\[(\d{1,3})\]")
 MAX_ADD = 2   # 1 文へ足す出典の上限
+JUDGED = ("llm", "match")   # 判定を信じる出所: LLM の照合・根拠の文だけで言い切れるかの決まり（research_match）
 
 
 def claim_support(c: dict) -> dict[int, bool | None]:
     """主張の判定から、出典 n ごとの「支える（True）・支えない（False）・分からない（None）」。
-    per_source（出典ごとの判定）があればそれ。無い古い記録は ref（最も支えた出典）と全体の判定から読む。LLM の判定だけ信じる（by が llm 以外は None）。"""
+    per_source（出典ごとの判定）があればそれ。無い古い記録は ref（最も支えた出典）と全体の判定から読む。照合の判定だけ信じる（by が JUDGED 以外は None）。"""
     out: dict[int, bool | None] = {}
-    if c.get("by") != "llm":
+    if c.get("by") not in JUDGED:
         return out
     per = c.get("per_source")
     if per:
@@ -40,7 +41,7 @@ def claim_support(c: dict) -> dict[int, bool | None]:
 
 def strict_support(c: dict) -> set[int]:
     """主張を支える（verdict が supported で、出典の本文に引用が在った）出典の番号。付け直しの候補。部分的な支持は含めない。"""
-    if c.get("by") != "llm" or c.get("verdict") != "supported" or "fabricated_quote" in (c.get("flags") or []):
+    if c.get("by") not in JUDGED or c.get("verdict") != "supported" or "fabricated_quote" in (c.get("flags") or []):
         return set()
     per = c.get("per_source")
     if per:

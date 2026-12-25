@@ -2,10 +2,10 @@
 
 外部評価（2026-12-03）の「推奨の処理の段」②〜⑧のうち P0 を作る。検索・収集・体系化は作り直さず、その後ろに足す。
   ② 事実の構造化（主張の原子＋数値＋単位＋測定条件＋出典〔ref・位置・原文の引用〕。引用は本文に在るものだけ残す）
-  ③ 複合主張の原子化 → 主張ごとの根拠の判定（7 値）と、別々に持つ 4 つの値（支持度・出典の信頼性・技術的正確性・適用可能性）
+  ③ 主張ごとの根拠の判定（7 値）と、別々に持つ 4 つの値（支持度・出典の信頼性・技術的正確性・適用可能性）
   ④ 数値の検証（決定論。research_numbers）
   ⑤ 矛盾と不足の検出 → 予約した検索の予算での追加検索
-  ⑥ 確認済みの事実と推論を分けて書く（contradicted は直すか削る）
+  ⑥ 確認済みの事実と推論を分けて書く（contradicted は削る）
   ⑧ 最終の品質の関門（重大な誤りがあれば確定せず「要確認」で返す）
 判定の形（7 値・4 つの別の値）は feat/research-evidence の調査の保存と同じにする。LLM は注入された complete（手元のモデル）だけ。
 """
@@ -135,9 +135,6 @@ def _json(text: str) -> dict:
     raise ValueError("JSON なし")
 
 
-ATOM_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["claims"], "properties": {"claims": {
-    "type": "array", "maxItems": 12, "items": {"type": "object", "additionalProperties": False, "required": ["text", "cited"],
-    "properties": {"text": {"type": "string", "maxLength": 400}, "cited": {"type": "array", "items": {"type": "integer"}}}}}}}
 JUDGE_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["verdict", "quote", "missing_conditions", "reason"],
                 "properties": {"verdict": {"type": "string", "enum": ["supported", "partially_supported", "contradicted", "inferred", "not_found"]},
                                "quote": {"type": "string", "maxLength": 500},
@@ -168,44 +165,8 @@ def quote_in(quote: str, text: str) -> bool:
     return len(q) >= 8 and q in _norm(text)
 
 
-# ---- ③ 複合主張の原子化 ------------------------------------------------------------------------------------
+# ---- ③ 主張 ------------------------------------------------------------------------------------
 _CITE = re.compile(r"\[(\d{1,3})\]")
-
-
-def _fallback_atoms(paragraph: str) -> list[dict]:
-    """文ごとの原子。句点の後ろの引用の印（「…である。[1]」）は前の文のものとして付ける（保存の側の文の分け方と同じ）。"""
-    from app.knowledge import research
-
-    atoms = []
-    for sentence in (s for line in paragraph.splitlines() for _, s in research.sentence_spans(line)):
-        cited = [int(n) for n in _CITE.findall(sentence)]
-        text = _CITE.sub("", sentence).strip(" 　-*#>")
-        if len(text) >= 12:
-            atoms.append({"text": text, "cited": cited})
-    return atoms
-
-
-def _sentence_id_for(atom_text: str, sentences: list[tuple[int, str]]) -> tuple[str, int]:
-    """原子（文の一部・言い換えでもよい）が元にした文を、同じ段落の文から選ぶ。包含を先に、なければ語の重なりが最大のもの。
-    返り値は（保存の主張と同じ指紋の ID, その文の位置）。文が無ければ ("", -1)。"""
-    from app.knowledge import research
-
-    if not sentences:
-        return "", -1
-    own = _norm(_CITE.sub("", atom_text))
-    for at, sent in sentences:
-        whole = _norm(_CITE.sub("", sent))
-        if own and own in whole:
-            return research.claim_id(sent), at
-    terms, nums = _terms(atom_text), set(rn.numbers_in(_CITE.sub("", atom_text)))
-
-    def score(item: tuple[int, str]) -> float:   # 語の重なり（Dice）＋ 数値の一致（数が合う文を優先）
-        sent_terms = _terms(item[1])
-        dice = 2 * len(sent_terms & terms) / max(1, len(sent_terms) + len(terms))
-        return dice + (0.5 * len(nums & set(rn.numbers_in(_CITE.sub("", item[1])))) / len(nums) if nums else 0.0)
-
-    best = max(sentences, key=score)
-    return research.claim_id(best[1]), best[0]
 
 
 # 比較の言い方（_COMPARE より広い。照合の順番の点には使わず、照合する文を選ぶときだけ使う）
@@ -232,45 +193,21 @@ def key_sentences(report: str) -> tuple[str, dict]:
     return out, {"sentences": kept, "unchecked_sentences": skipped, "lead_end": lead_end}
 
 
-async def atomize(report: str, complete: Complete | None, gate: asyncio.Semaphore, limit: int | None = None) -> list[dict]:
-    """レポートの文を、1 つの事実ずつの主張へ分ける。LLM が使えない・壊れたときは文の分割。
-    各原子は sid（元の文の ID。knowledge/research.claim_id と同じ指紋）と at（レポート中の文の位置）を持ち、保存した主張と ID で結ぶ。
+def claims_of(report: str, limit: int | None = None) -> list[dict]:
+    """レポートの文を、そのまま 1 つずつの主張にする（LLM で分けない。58 文が 63 件になるだけで 20〜30 秒かかった。2026-12-25 の棚卸し）。
+    各主張は sid（元の文の ID。knowledge/research.claim_id と同じ指紋）と at（レポート中の文の位置）を持ち、保存した主張と ID で結ぶ。
     limit は無し（既定）= 打ち切らない。件数が多いときの扱いは verify_report の check_limit（超えた分は not_checked で記録）。"""
     from app.knowledge import research
 
-    paragraphs, offset = [], 0
+    claims: list[dict] = []
+    offset = 0
     for chunk in re.split(r"(\n\s*\n)", report):
-        if len(chunk.strip()) >= 20 and not chunk.lstrip().startswith("#") and not re.fullmatch(r"\n\s*\n", chunk):
-            paragraphs.append((offset + len(chunk) - len(chunk.lstrip()), chunk))
+        if len(chunk.strip()) >= 20 and not chunk.lstrip().startswith("#"):
+            for at, sent in research.sentence_spans(chunk):      # 句点の後ろの引用の印（「…である。[1]」）は前の文のもの（保存の側と同じ分け方）
+                text = _CITE.sub("", sent).strip(" 　-*#>")
+                if len(text) >= 12:
+                    claims.append({"text": text, "cited": [int(n) for n in _CITE.findall(sent)], "sid": research.claim_id(sent), "at": offset + at})
         offset += len(chunk)
-
-    async def one(start: int, par: str) -> list[dict]:
-        base = _fallback_atoms(par)
-        sentences = [(start + at, sent) for at, sent in research.sentence_spans(par)]
-        if complete is not None and base:
-            compound = any(len(rn.extract_quantities(a["text"])) >= 2 or len(a["text"]) > 90 for a in base)
-            if compound:
-                try:
-                    async with gate:
-                        data = await _ask(complete, "あなたは主張を原子化する器です。",
-                                          "次の段落を、1 つの事実（1 つの数値とその条件を含めて 1 つ）ずつの主張に分けてください。"
-                                          "意味を足さず、数値・単位・条件（厚み・周波数・測定法・試料）は主張の中に残し、元の[番号]は cited に整数で入れます。"
-                                          "指定 JSON だけを返す。\n\n" + par, "claim_atoms", ATOM_SCHEMA)
-                    atoms = [{"text": str(a["text"]).strip(), "cited": [int(x) for x in a.get("cited", [])]}
-                             for a in data.get("claims", []) if len(str(a.get("text", "")).strip()) >= 8]
-                    # 数値が落ちた原子化は信用しない（元の数値が全部残っていること）
-                    before = {x for x in rn.numbers_in(_CITE.sub("", par))}
-                    after = {x for a in atoms for x in rn.numbers_in(a["text"])}
-                    if atoms and before <= after | {float(n) for n in range(0, 4)}:
-                        base = atoms
-                except Exception:
-                    pass
-        for a in base:
-            a["sid"], a["at"] = _sentence_id_for(a["text"], sentences)
-        return base
-
-    results = await asyncio.gather(*(one(st, p) for st, p in paragraphs))
-    claims = [a for group in results for a in group]
     # 数値か引用のあるものを先に（予算が足りないとき、LLM の照合はこの順で使う）
     claims.sort(key=lambda a: (not a["cited"], not rn.extract_quantities(a["text"])))
     if limit is not None:
@@ -1258,20 +1195,19 @@ async def verify_report(
     time_budget_s: float | None = VERIFY_TIME_BUDGET_S, check_limit: int | None = None, citation_fix: bool = True,
     citation_stage: bool = False, missing_sections: list[dict] | None = None, key_only: bool = False,
 ) -> dict:
-    """検証の段の全体。key_only=True なら、数値・比較・結論の文だけを分解の前に選んで照合し、残りは「未照合」と数える。
-    そのときは、照合の後の LLM の書き直しをしない（根拠の無い数値・誤りの文は決まりだけで外す）。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
+    """検証の段の全体。key_only=True なら、数値・比較・結論の文だけを選んで照合し、残りは「未照合」と数える。
+    根拠の無い数値・誤りの文は、文ごとに決まりで外す（LLM に書き直させない）。sources は 1 始まりの番号の順（追加検索で見つけた資料は末尾へ足す）。返り値の report は書き分け済み。"""
     gate = asyncio.Semaphore(max(1, parallel))
     sources = list(sources)
     note = (lambda *a, **k: None) if emit is None else emit
-    note("verify_atomize", "主張を 1 つの事実ずつに分けています")
     scope: dict | None = None
-    if key_only:      # 一覧は 1 項目 1 事柄で書かせているので、LLM で分けず文のまま使う（分解だけで 30 秒かかり、58 文が 63 件になっただけだった）
+    if key_only:
         scoped, scope = key_sentences(report)
-        atoms = await atomize(scoped, None, gate)
+        atoms = claims_of(scoped)
         for a in atoms:
             a["lead"] = 0 <= a["at"] < scope["lead_end"]
     else:
-        atoms = await atomize(report, complete, gate)
+        atoms = claims_of(report)
     note("verify_judge", f"{len(atoms)} 件の主張を引用先の本文と照合しています", claims_done=0, claims_total=len(atoms))
     # 全部の原子を記録する（先頭の件数で切らない）。重複は 1 回だけ照合して写し、同じ出典の短い主張はバッチで判定する。
     # LLM の照合は重要度の高い順に time_budget_s（秒）まで・並列は parallel（モデルの空き枠）。残りは not_checked（決定論の検査は全件で済む）
@@ -1355,7 +1291,7 @@ async def verify_report(
                     claims[i][mark] = rep[mark]
             if rep is not None and rep.get("researched") and not c.get("researched"):
                 claims[i]["researched"] = rep["researched"]
-    return await _finalize(report, claims, sources, new_sources, None if key_only else complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
+    return await _finalize(report, claims, sources, new_sources, complete, ledger, stats=stats, issues=issues, citation_fix=citation_fix,
                            citation_stage=citation_stage, gate_sem=gate, embed=embed, emit=emit, missing_sections=missing_sections)
 
 
@@ -1365,25 +1301,9 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
                     gate_sem: asyncio.Semaphore | None = None, embed: Embed | None = None, emit: Callable[..., None] | None = None,
                     missing_sections: list[dict] | None = None) -> dict:
     bad = [c for c in claims if c["verdict"] == "contradicted"]
-    revised = False
     out = report
     if bad:
-        listing = "\n".join(f"- {c['text']}（問題: {'; '.join(c['reasons'])[:240]}）" for c in bad[:20])
-        if complete is not None:
-            try:
-                out2 = await complete([{"role": "system", "content": "あなたは技術レポートの校正者です。"}, {"role": "user", "content":
-                    "次のレポートに、検証で誤りと判定した主張があります。下の主張だけを、問題の欄の計算結果・根拠に合わせて直すか、"
-                    "直せないなら削ってください。根拠の正しい値で直すときは、その値の出典の[番号]を付ける。根拠に無い数値は書かない・新しい数値を足さない。"
-                    "他の文・引用番号は変えず、レポート全体を返す。\n\n誤りの主張:\n" + listing + "\n\nレポート:\n" + report}],
-                    max_tokens=16384)
-                from app.workflows.deep_research import _unwrap
-
-                out2 = _unwrap(out2)
-                if len(out2) >= int(len(report) * 0.8):
-                    out, revised = out2, True
-            except Exception:
-                pass
-        # 直しきれなかった誤りの文は削る（誤りを確定した形で残さない）
+        # 誤りの文は、文ごとに削る（誤りを確定した形で残さない）。全体を LLM に書き直させる形は、走った 6 回中 5 回が不採用だった（2026-12-25 の棚卸し）
         for c in bad:
             for sent in rn.split_sentences(out):
                 if c["text"][:20] in _CITE.sub("", sent):
@@ -1398,7 +1318,6 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
     # 根拠の無い数値を本文から外す（再検索でも根拠が見つからなかったもの）。書き直しで増えた根拠の無い数値も同じ扱い
     from app.workflows import research_quality as rq
 
-    gate_llm = asyncio.Semaphore(4)
     # 外すのは照合して根拠が見つからなかったもの（not_found・unverifiable）だけ。時間切れ（最初の照合・追加の検索・再照合のどれでも）は本文に残し、「未照合」と結果に出す
     ungrounded = rq.ungrounded_numeric(claims)
     unchecked_numbers = rq.unchecked_numeric(claims)
@@ -1410,7 +1329,7 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
                   and not all(f"{q.value:g}" in src_nums for q in x["quants"])] if out != report else []
     removed_numbers: list[dict] = []
     if ungrounded or introduced:
-        out, removed_numbers = await rq.strip_numbers(out, ungrounded + introduced, complete, gate_llm)
+        out, removed_numbers = rq.strip_numbers(out, ungrounded + introduced)
         removed_ids = {r["id"] for r in removed_numbers}
         for c in claims:
             if c["id"] in removed_ids:
@@ -1482,7 +1401,7 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
         block += [f"### 外した数値（根拠が確認できなかったため本文から除いた {len(removed_numbers)} 件）", ""]
         for r in removed_numbers[:30]:
             tried = f"・探した検索語: {' / '.join(x[:60] for x in r['researched'][:2])}" if r["researched"] else "・再検索なし（予算または検索語なし）"
-            block.append(f"- {', '.join(r['numbers'][:3]) or '数値'}: 「{r['text'][:70]}」（{r['verdict']}・{'段落を書き直し' if r['method'] == 'rewrite' else '文を削除'}{tried}）")
+            block.append(f"- {', '.join(r['numbers'][:3]) or '数値'}: 「{r['text'][:70]}」（{r['verdict']}・文を削除{tried}）")
         block.append("")
     if citation_audit:
         b, a = citation_audit["before"], citation_audit["after"]
@@ -1518,7 +1437,7 @@ async def _finalize(report: str, claims: list[dict], sources: list[dict], new_so
         block += ["足りない根拠・条件:"] + [f"- {w['detail']}（{w['kind']}）" for w in gate["warnings"][:8]] + [""]
     out += "\n".join(block)
     return {"report": out, "claims": claims, "gate": gate, "counts": counts, "sources": sources,
-            "new_sources": new_sources, "revised": revised, "budget": ledger.snapshot() if ledger else None,
+            "new_sources": new_sources, "revised": False, "budget": ledger.snapshot() if ledger else None,
             "internal_conflicts": inconsistencies, "stats": st, "health": health, "citation_issues": issues,
             "removed_numbers": removed_numbers, "unchecked_numbers": len(unchecked_numbers),
             "citation_audit": citation_audit, "citation_stage": citation_stage_record, "unsupported_claims": unsupported_claims, "unit_suspects": unit_suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], len(sources), claims)}

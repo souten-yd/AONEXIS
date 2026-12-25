@@ -1,0 +1,209 @@
+"""書けた文から順に根拠の文と照らす流れ（Lane・Checker・短い返事の読み取り）の試験。LLM は偽物。
+
+目的: (1) 並列 1 では書く呼び出しを照合が待たせないこと。(2) 決まりで済む主張は LLM に渡らないこと。(3) LLM の返事は「番号 判定 文の番号」だけで、
+抜粋と位置はこちらで切り出すこと。(4) 時間切れ・LLM の失敗・読めない返事を、確認済みとして数えないこと。(5) 食い違う・根拠の無い文を本文から外すこと。
+(6) 並列 1 と 8 で結果が同じこと。
+根拠: 2026-12-25 の依頼 2〜4・6、docs/design-research-renewal.md §2.2 の 6。「確かめられなかった」を「確かめた」に混ぜない決まりは前の照合（research_verify）から引き継ぐ。
+対象: file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_judge.py
+"""
+import asyncio
+import re
+
+import pytest
+
+from app.workflows import research_check as rc
+from app.workflows import research_judge as rj
+from app.workflows import research_verify as rv
+from app.workflows.research_sentences import Shelf
+
+TEXTS = [f"機種{i}の価格は{100 + i}万円で、{2000 + i}年に発売された。詳しい仕様は販売店の資料に載っている。" + "取り付けの工事は別の業者が行い、日程は相談して決める。" * 3 for i in range(1, 25)]
+SOURCES = [{"title": f"資料{i}", "url": f"https://example.com/{i}", "source": "web", "snippet": t} for i, t in enumerate(TEXTS, 1)]
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def copied(i):
+    return (f"機種{i}の価格は{100 + i}万円で、{2000 + i}年に発売された。", [(i, 1)])
+
+
+def reworded(i):
+    return (f"{2000 + i}年に出た機種{i}は{100 + i}万円である。", [(i, 1)])
+
+
+class Judge:
+    """主張の番号を読み、answer(主張の文) の判定を、見せられた最初の文の番号と一緒に返す偽の LLM。"""
+
+    def __init__(self, answer=lambda text: "S", wait=0.0):
+        self.answer, self.wait, self.asked, self.now, self.most = answer, wait, [], 0, 0
+
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        self.now += 1
+        self.most = max(self.most, self.now)
+        await asyncio.sleep(self.wait)
+        self.now -= 1
+        rows = []
+        for part in re.split(r"(?m)^(?=主張 \d+: )", messages[-1]["content"]):
+            if m := re.match(r"主張 (\d+): (.*)", part):
+                self.asked.append(m.group(2))
+                rows.append(f"{m.group(1)} {self.answer(m.group(2))} {re.search(r'(?m)^\[(\d+[.]\d+)\]', part).group(1)}")
+        return "\n".join(rows)
+
+
+def report_of(checker):
+    return "## 観点ごとの一覧\n\n" + "\n".join(map(checker.line, checker.claims))
+
+
+async def check(items, judge, **kw):
+    checker = rc.Checker(SOURCES, judge, **kw)
+    checker.add("観点", items)
+    await checker.settle()
+    return checker, await checker.finish(report_of(checker))
+
+
+def test_copied_claims_are_settled_without_the_llm_and_the_rest_are_asked():
+    judge = Judge()
+    checker, out = run(check([copied(1), reworded(2), copied(3)], judge))
+    assert [c["by"] for c in out["claims"]] == ["match", "llm", "match"] and judge.asked == [reworded(2)[0]]
+    assert out["counts"]["supported"] == 3 and len({c["id"] for c in out["claims"]}) == 3
+    first = out["claims"][0]["evidence"]
+    assert first["n"] == 1 and first["sentence"] == 1 and first["quote"] in TEXTS[0] and TEXTS[0][first["at"]:].startswith(first["quote"][:6])
+    assert "全 3 文のうち、照合できたのは 3 文です。残り 0 文は未照合です" in out["report"]
+
+
+def test_wrong_and_unsupported_claims_leave_the_report_and_are_listed():
+    judge = Judge(lambda text: "C" if "機種2" in text else "N" if "機種4" in text else "S")
+    _, out = run(check([copied(1), reworded(2), reworded(3), reworded(4)], judge))
+    body, _, result = out["report"].partition("## 検証の結果")
+    assert "機種2" not in body and "機種4" not in body and "機種1" in body and "機種3" in body
+    assert "根拠と食い違う" in result and "根拠が見当たらない" in result and len(out["removed_numbers"]) == 2
+    assert sum("機種2" in text for text in judge.asked) == 2                         # 支持以外は、根拠を広く見せてもう 1 度だけ聞く
+
+
+def test_supported_with_a_number_that_is_not_in_the_evidence_is_lowered():
+    """LLM が「支持」と返しても、数値が根拠の文に無ければ確認済みにしない。"""
+    _, out = run(check([("2005年に出た機種5は190万円である。", [(5, 1)])], Judge()))
+    assert out["claims"][0]["verdict"] == "partially_supported" and "190" in out["claims"][0]["reasons"][-1]
+
+
+@pytest.mark.parametrize("parallel", [1, 8])
+def test_the_result_does_not_depend_on_the_number_of_lanes(parallel):
+    judge = Judge(lambda text: "C" if "機種7" in text else "S", wait=0.002)
+    _, out = run(check([reworded(i) for i in range(1, 25)], judge, parallel=parallel))
+    assert out["counts"]["supported"] == 23 and out["counts"]["contradicted"] == 1 and judge.most <= parallel
+
+
+def test_out_of_time_claims_stay_in_the_report_as_unchecked():
+    checker, out = run(check([copied(1)] + [reworded(i) for i in range(2, 6)], Judge(), budget_s=0))
+    assert out["counts"][rv.NOT_CHECKED] == 4 and out["counts"]["supported"] == 1       # 決まりの照合は時間切れでも走る
+    assert "機種3" in out["report"].split("## 検証の結果")[0] and "残り 4 文は未照合です" in out["report"]
+    assert out["claims"][1]["evidence"]["n"] == 2 and out["quality"]["ungrounded_numbers"] == 0
+
+
+def test_a_failing_llm_is_not_counted_as_checked():
+    async def broken(messages, *, max_tokens, response_format=None):
+        raise RuntimeError("接続できない")
+
+    _, out = run(check([reworded(i) for i in range(1, 4)], broken))
+    assert {c["by"] for c in out["claims"]} == {"fallback"} and out["health"]["fallback"] == 3
+    assert "機種1" in out["report"] and "確認済みとして扱わないでください" in out["report"] and out["gate"]["status"] != "passed"
+
+
+def test_an_unreadable_reply_is_asked_once_more():
+    calls = []
+
+    async def twice(messages, *, max_tokens, response_format=None):
+        calls.append(1)
+        return "わかりました。判定します。" if len(calls) == 1 else "1 S 1.1\n2 S 2.1"
+
+    _, out = run(check([reworded(1), reworded(2)], twice))
+    assert len(calls) == 2 and out["counts"]["supported"] == 2
+
+
+def test_a_source_that_disagrees_is_dropped_when_another_supports_the_claim():
+    """並べた 2 つの資料の片方とだけ食い違う主張は、支える資料の出典だけを残す。"""
+    seen = []
+
+    async def judge(messages, *, max_tokens, response_format=None):
+        seen.append(messages[-1]["content"])
+        return "1 C 2.1" if "[2.1]" in seen[-1] else "1 S 1.1"
+
+    _, out = run(check([("2001年に出た機種1は101万円である。", [(1, 1), (2, 1)])], judge))
+    assert out["claims"][0]["verdict"] == "supported" and out["claims"][0]["cited"] == [1] and "source_conflict" in out["claims"][0]["flags"]
+    assert "[2]" not in out["report"].split("## 検証の結果")[0]
+
+
+def test_conclusions_that_repeat_a_checked_item_use_its_verdict():
+    judge = Judge()
+
+    async def go():
+        checker = rc.Checker(SOURCES, judge)
+        checker.add("観点", [reworded(1)])
+        await checker.settle()
+        lead = checker.add("結論", [reworded(1)], lead=True)
+        await checker.settle()
+        return lead[0]
+
+    lead = run(go())
+    assert lead["verdict"] == "supported" and lead["dup_of"] == "c1" and len(judge.asked) == 1
+
+
+def test_writing_goes_before_checking_when_there_is_one_lane():
+    order = []
+
+    async def go():
+        lane = rc.Lane(1)
+
+        async def use(name, rank):
+            async with lane.slot(rank):
+                order.append(name)
+                await asyncio.sleep(0.001)
+
+        first = asyncio.ensure_future(use("書く1", rc.WRITE_FIRST))
+        await asyncio.sleep(0)
+        await asyncio.gather(first, use("照合1", rc.CHECK_AFTER), use("照合2", rc.CHECK_AFTER), use("書く2", rc.WRITE_FIRST), use("書く3", rc.WRITE_FIRST))
+        assert lane.free == 1
+
+    run(go())
+    assert order == ["書く1", "書く2", "書く3", "照合1", "照合2"]
+
+
+def test_a_cancelled_wait_gives_the_lane_back():
+    async def go():
+        lane = rc.Lane(1)
+
+        async def hold():
+            async with lane.slot():
+                await asyncio.sleep(0.01)
+
+        holder, waiter = asyncio.ensure_future(hold()), asyncio.ensure_future(hold())
+        await asyncio.sleep(0.001)
+        waiter.cancel()
+        await asyncio.gather(holder, waiter, return_exceptions=True)
+        assert lane.free == 1
+        async with lane.slot():
+            pass
+
+    run(asyncio.wait_for(go(), 2))
+
+
+def test_short_replies_are_read_and_unknown_sentences_are_ignored():
+    shelf = Shelf(SOURCES)
+    batch = [rj.Question("a", [(1, 1)]), rj.Question("b", [(2, 1)]), rj.Question("c", [(3, 1)])]
+    for q in batch:
+        q.shown = rj.show(shelf, q)
+    assert rj.read("1 S 1.1\n主張 2: C [2.1]\n３ Ｎ", batch) == {0: ("supported", [(1, 1)]), 1: ("contradicted", [(2, 1)]), 2: ("not_found", [])}
+    assert rj.read("1 S 9.9\n7 S 1.1\nよく分かりません", batch) == {0: ("supported", [])}                 # 見せていない文・無い番号は使わない
+
+
+@pytest.mark.parametrize("claim,evidence,why", [
+    ("DR補助金は、1申請60万円である。", "国のDR補助金は、1申請上限60万円である。", "上限"), ("SonicMoEは2.62倍速い。", "SonicMoEは最大2.62倍速い。", "上限"),
+    ("DER補助金は、1申請上限60万円である。", "国のDR補助金は、1申請上限60万円である。", "DER"), ("H200で2倍速い。", "H100で2倍速い。", "200"),
+    ("DR補助金は、1申請上限60万円である。", "国のDR補助金は、1申請上限60万円である。", ""), ("実績は3〜5年である。", "日本での実績長い（10年以上）短め（3〜5年の製品が多い）", ""),
+    ("価格は60万円である。", "価格は60万円で、最大60万円の補助がある。", "")])
+def test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown(claim, evidence, why):
+    """LLM が見落とした 2 種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5 件を支持と誤った内の 2 件）を、決まりで拾う。正しい言い方は下げない。"""
+    shelf = Shelf([{"title": "資料", "source": "web", "snippet": evidence}])
+    verdict, reason = rj.after(claim, "supported", [(1, 1)], shelf)
+    assert (verdict, bool(why)) == (("partially_supported", True) if why else ("supported", False)) and why in reason

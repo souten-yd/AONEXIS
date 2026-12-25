@@ -1420,8 +1420,19 @@ async def run_deep_research(
         relevance_method = await rr.rank(query, list(source_by_key.values()), embed)   # 全資料を 1 回で（正規化を揃える）
     selected = _select_evidence(list(source_by_key.values()), max_sources=max_sources, by_relevance=search_mode and not flow.overview)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
+    if verify and verify_time_budget_s is None:   # 設定（research:limits の verify_minutes）。件数ではなく時間で区切る
+        from app.workflows import research_keys
+
+        verify_time_budget_s = 60.0 * research_keys.limits()["verify_minutes"]
+    check_lanes = max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel))
+    checker = None
+    if flow.overview and verify:      # 広く浅く: 観点が書けるたびに、根拠の文と照らし始める
+        from app.workflows.research_check import Checker
+
+        checker = Checker(selected, c_verify, parallel=check_lanes, budget_s=verify_time_budget_s, emit=lambda phase, label, **d: emit(phase, label, rounds, **d))
     writer = functools.partial(
-        rbroad.write, clock=clock, full_chars=flow.full_chars, failed_queries=[s["query"] for s in web if s["failed"]]) if flow.overview else functools.partial(
+        rbroad.write, clock=clock, full_chars=flow.full_chars, failed_queries=[s["query"] for s in web if s["failed"]], checker=checker,
+        section_ready=lambda title, text: emit("section_ready", f"「{title}」を書きました", rounds, title=title, text=text)) if flow.overview else functools.partial(
         _synthesize, max_report_tokens=max_report_tokens, weak_note=not verify, context_mode=context_mode, fulltext=fulltext, notes=notes,
         search_mode=search_mode, writing_mode=writing_mode, citation_mode=citation_mode, chunks_only=chunks_only_mode)
     report, metrics = await writer(
@@ -1463,16 +1474,12 @@ async def run_deep_research(
         async def followup_fetch(url: str) -> str:
             return await page_fetch(url, 6000)
 
-        emit("verify_claims", "主張を分解して引用先の本文と照合", rounds)
-        if verify_time_budget_s is None:   # 設定（research:limits の verify_minutes）。件数ではなく時間で区切る
-            from app.workflows import research_keys
-
-            verify_time_budget_s = 60.0 * research_keys.limits()["verify_minutes"]
+        emit("verify_claims", "主張を引用先の本文と照合", rounds)
         try:
-            outcome = await verify_report(
+            outcome = await checker.finish(report, missing_sections=missing_sections, ledger=ledger) if checker else await verify_report(
                 report, selected, complete=c_verify, ledger=ledger, search=followup_search if flow.followup else None, fetch=followup_fetch,
                 key_only=flow.verify_key_only,
-                parallel=max(1, verify_parallel() if callable(verify_parallel) else (verify_parallel or llm_parallel)),
+                parallel=check_lanes,
                 emit=lambda phase, label, **d: emit(phase, label, rounds, **d),
                 time_budget_s=clock.within(verify_time_budget_s), citation_stage=citation_mode, missing_sections=missing_sections,
             )
@@ -1492,7 +1499,7 @@ async def run_deep_research(
             verification["removed_numbers"] = outcome.get("removed_numbers")
             verification["quality"] = outcome.get("quality")
             verification["citation_audit"] = outcome.get("citation_audit")
-            if citation_mode:
+            if citation_mode or checker:      # 広く浅くは、どの主張も根拠の文を持つので、いつも画面に出す
                 verification["citation_stage"] = _citation_view(outcome)
                 verification["unsupported_claims"] = outcome.get("unsupported_claims")
             verification["unit_suspects"] = outcome.get("unit_suspects")
