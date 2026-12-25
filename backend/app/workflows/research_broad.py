@@ -422,7 +422,8 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     at = {id(rows[n]): i for i, used in reversed(refused.items()) for n in used}
     lead += [(at.get(id(row), len(written)), claim) for row, claim in zip(more, checker.repeat("結論", more))]
     lead = [claim for _, claim in sorted(lead, key=lambda x: x[0])]
-    absent = "".join(f"「{asked[k]}」" for k in rcc.absent(picked, len(asked))) if picked else ""
+    heard = rcc.questions(asked)
+    absent = "".join(f"「{heard[k][0]}」" for k in rcc.absent(picked, len(heard))) if picked else ""
     report = "\n\n".join(filter(None, [
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) + (f"\n\n> {absent}の答えは、集めた資料には見つかりませんでした。" if absent else "") if picked or not rows else dr._missing_chapter("結論", missing_reason(missing, "結論")),
         *chapters,

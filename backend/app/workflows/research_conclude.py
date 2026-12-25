@@ -66,6 +66,27 @@ def candidates(claims: list[dict]) -> list[dict]:
     return good if len(good) >= ENOUGH else claims
 
 
+_EACH = re.compile(r"^(.{1,14}?)ごとの(.+)$")
+
+
+def questions(asked: list[str]) -> list[tuple[str, str]]:
+    """聞かれた事の (名前, 頼み方)。「方法ごとの効果・方法ごとの費用」のように同じ物ごとに 2 つ以上聞かれたら 1 つにまとめ、物 1 つにつき 1 行と頼む。
+    別々に並べると、効果の行に 17 の行を詰め込んで検査で落ち、効果が結論から消えた（2026-12-25 の近視の問い）。"""
+    each: dict[str, list[str]] = {}
+    for a in asked:
+        if m := _EACH.match(a):
+            each.setdefault(m[1], []).append(m[2])
+    out: list[tuple[str, str]] = []
+    for a in asked:
+        thing = m[1] if (m := _EACH.match(a)) else ""
+        if not thing:
+            out.append((a, a))
+        elif each.get(thing):
+            facts = each.pop(thing)
+            out.append((f"{thing}ごとの{'・'.join(facts)}", f"{thing}ごとの{'・'.join(facts)}。1 行に書く{thing}は 1 つだけにし、その 1 つの{'と'.join(facts)}をその行に書く。大事な{thing}から 5 行まで"))
+    return out
+
+
 def prompt(query: str, rows: list[dict], sources: list[int], asked: list[str] | None = None) -> str:
     """sources は、行ごとの、その行を支える資料の数。asked は、問いが聞いている事（計画に書いた物）。"""
     out, section = [], None
@@ -74,7 +95,7 @@ def prompt(query: str, rows: list[dict], sources: list[int], asked: list[str] | 
             section = row["section"]
             out.append(f"### {section}")
         out.append(f"{i} {row['text']}" + (f"（資料 {count} 件）" if count > 1 else ""))
-    return f"調査の問い: {query}\n\n観点ごとの一覧:\n" + "\n".join(out) + "\n\n" + ASK.format(used=USED, most=ANSWERS, asked="問いが聞いているのは次の事です。全部に、この順に答えます（1 つにつき 1 行から 3 行。「〇〇ごと」は、〇〇の 1 つにつき 1 行）。\n" + "\n".join(f"{i} {a}" for i, a in enumerate(asked, 1)) if asked else "")
+    return f"調査の問い: {query}\n\n観点ごとの一覧:\n" + "\n".join(out) + "\n\n" + ASK.format(used=USED, most=ANSWERS, asked="問いが聞いているのは次の事です。全部に、この順に答えます（1 つにつき 1 行から 3 行。「〇〇ごと」は、〇〇の 1 つにつき 1 行）。\n" + "\n".join(f"{i} {told}" for i, (_, told) in enumerate(questions(asked), 1)) if asked else "")
 
 
 def read(raw: str, count: int) -> list[int]:

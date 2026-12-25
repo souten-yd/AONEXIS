@@ -42,3 +42,15 @@ def test_what_differs_by_country_is_searched_in_the_language_of_the_question():
     assert asked[0].startswith("中小企業 生成AI") and "失敗" in asked[0] and asked[1].startswith("中小企業 生成AI") and "成功企業" in asked[1] and sum(ro.is_japanese(q) for q in asked) >= 3
     named = ro.complete_outline("Postgres の Pgvector はどこまで使えるか。費用も", {"aspects": [{"name": "費用", "query": "Pgvector cost"}], "ja": ["Pgvector 費用 比較"], "phrases": ["Pgvector"]})
     assert named.aspects[0].query == "Pgvector cost" and ro.at_home([("費用", "近視 費用")], "近視 費用", half=True) == [("費用", "近視 費用")]
+
+
+def test_a_query_keeps_whom_the_question_is_about():
+    """目的: 問いが限っている相手を、検索語から落とさない。
+    根拠: 子どもの近視の問いで「近視治療 費用 相場」と探し、大人の手術（ICL・レーザー）の費用が混ざった（2026-12-25 の実物）。
+    対象: with_who・complete_outline。評価: 言い換え（小児）があれば足さない。英語の検索語と、限定の無い問いは変えない。"""
+    question = "子どもの近視が進むのを抑える方法と費用"
+    assert ro.with_who("近視治療 費用 相場", question) == "子ども 近視治療 費用 相場"
+    assert [ro.with_who(q, question) for q in ("小児 近視 費用", "myopia control cost")] == ["小児 近視 費用", "myopia control cost"]
+    assert ro.with_who("近視治療 費用", "近視の治療の費用") == "近視治療 費用"
+    out = ro.complete_outline(question, {"aspects": [{"name": "費用", "query": "近視治療 費用 相場"}], "ja": ["子ども 近視 進行抑制"]})
+    assert out.aspects[0].query == "子ども 近視治療 費用 相場"

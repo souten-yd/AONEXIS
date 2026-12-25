@@ -549,3 +549,15 @@ def test_the_rows_for_a_refused_answer_stand_at_its_place():
     report, _, _ = write(Second("変えません", conclusion=f"答え 4: 都の助成は、国より多い。\n答え 5, 6: {ANSWER}"))
     lead = report.split("## 結論")[1].split("\n## ")[0]
     assert 0 < lead.index(ROWS[3][:12]) < lead.index(ANSWER[:20]) and "国より多い" not in lead
+
+
+def test_what_is_asked_for_each_thing_is_answered_one_thing_a_line():
+    """目的: 「方法ごとの効果・費用・始める時期」に、方法 1 つにつき 1 行で答えさせる。
+    根拠: 3 つを別々に頼むと、効果の 1 行に 17 の行を詰め込んで検査で落ち、いちばん知りたい効果が結論から消えた（2026-12-25 の実物）。
+    対象: research_conclude.questions・prompt・結論の「見つかりませんでした」。評価: 同じ「〇〇ごと」だけがまとまり、ほかの聞かれた事の順と番号は変わらない。"""
+    asked = ["方法ごとの効果", "向かない人", "方法ごとの費用", "地域ごとの差"]
+    assert [name for name, _ in rcc.questions(asked)] == ["方法ごとの効果・費用", "向かない人", "地域ごとの差"]
+    text = rcc.prompt("近視", [], [], asked)
+    assert "1 方法ごとの効果・費用。1 行に書く方法は 1 つだけ" in text and "\n2 向かない人\n3 地域ごとの差" in text
+    report, _, _ = write(Llm("変えません", conclusion="無し 1"), asked=["方法ごとの効果", "方法ごとの費用"])
+    assert "> 「方法ごとの効果・費用」の答えは、集めた資料には見つかりませんでした。" in report
