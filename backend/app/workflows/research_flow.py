@@ -89,6 +89,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     room = web_room or rs.WEB_ROOM
     ledger = meter.ledger = BudgetLedger(flow.calls, verify=False)
     allowed = list(dict.fromkeys(t for t in source_types or () if t in SOURCE_TYPES)) or ["web", "academic", "github", "direct"]
+    local = set(allowed) <= set(rs.LOCAL)      # 手元の資料・専用の台帳だけの調べ
 
     # ---- 計画 ----
     emit("plan", "調査計画を作成中")
@@ -123,6 +124,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             # LLM が読んでいる間に、名指しされた・見つかった GitHub の中身を見ておく
             seen, _repos = await asyncio.gather(rdis.discover(outline, gather.sources, c_search, asked=gather.queries),
                                                 _repositories(query, outline, gather, allowed, clock))
+            if local:      # 新しい言葉は、独立した複数のサイトに出ることで選ぶ。手元の資料だけでは、ただの部品の名前が並ぶ（実測）
+                seen.words = []
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
             asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, room[1])
@@ -163,7 +166,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     assessment = dr.DeepAssessment(gaps=gaps)
     report, metrics = await rbroad.write(
         query, plan, selected, assessment, limits, c_write, clock=clock, full_chars=flow.full_chars, max_context_chars=max_evidence_chars,
-        failed_queries=[s["query"] for s in web_failed], llm_parallel=llm_parallel, checker=checker, groups=group(outline, selected, words, local=set(allowed) <= set(rs.LOCAL)),
+        failed_queries=[s["query"] for s in web_failed], llm_parallel=llm_parallel, checker=checker, groups=group(outline, selected, words, local=local),
         section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
         section_missing=lambda done, total, items: emit("synthesize_missing", "書けなかった章: " + "、".join(m["title"] for m in items), rounds,
                                                         sections_done=done, sections_total=total, sections_missing=[m["title"] for m in items]),
