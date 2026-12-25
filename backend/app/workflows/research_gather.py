@@ -34,6 +34,7 @@ SNIPPET_CHARS = 12_000
 PER_DOMAIN = 3             # 1 つの組織のドメインから本文を読むページの数（調査の全体で）
 PAGE_CHARS = 300           # これより短い本文は、読めなかった物として扱う（「ブラウザを確認しています」などの画面）
 SPARE = 1.5                # 読めないページの分、余計に試してよい倍率
+ENOUGH = 0.9               # 頼んだページのこの割合が読めたら、残りの数ページ（と論文の検索）は待たずに次の周で受け取る
 PAPER_SOURCES = ("openalex", "openalex_recent", "arxiv", "europepmc")      # 要旨が付いて返る検索元
 LATE = "時間の上限"
 
@@ -143,7 +144,7 @@ class Gatherer:
 
     async def collect(self, asks: list[Ask], *, pages: int, stage_s: float = STAGE_S) -> Round:
         """1 周分を集める。pages は本文を読むページの数。頼んだ物が全部返るか、段の締め切りで戻る。
-        ページがそろっていれば、遅い論文の検索は待たない（次の周で受け取る）。"""
+        ページがほぼそろえば、遅い数ページと論文の検索は待たない（次の周で受け取る）。"""
         now = time.monotonic
         begun, rnd = now(), Round(len(self.rounds) + 1)
         self.rounds.append(rnd)
@@ -206,8 +207,8 @@ class Gatherer:
             nonlocal tried
             # 遅れているページは返る見込みがあるので、代わりを頼まない。読めなかったページの分だけ、代わりを頼む
             running = [j for j in self._jobs.values() if j.kind == "page" and j.round == rnd.number]
-            searching = bool(waiting or live("search"))
-            # 検索が出そろうまでは、先に返った検索語だけで枠を使い切らない
+            # ページを返す検索が出そろうまでは、先に返った検索語だけで枠を使い切らない（遅い論文の検索は待たない）
+            searching = any(a.source not in PAPER_SOURCES for a in [*waiting, *(j.ask for j in live("search"))])
             share = math.ceil(pages / max(1, readers)) + 1 if searching else len(self.by_key)
             while sum(not j.late for j in running) < self.fetch_parallel and got + len(running) < pages and tried < pages * SPARE:
                 source = self._pick(turns, share)
@@ -244,7 +245,7 @@ class Gatherer:
             active = {t: j for t, j in self._jobs.items() if not j.late}
             if not active or now() >= end:
                 break
-            if got and got >= pages and not paper_left and all(j.kind == "search" and j.ask.source in PAPER_SOURCES for j in active.values()):
+            if got and got >= pages * ENOUGH and not paper_left and not waiting and all(j.ask is None or j.ask.source in PAPER_SOURCES for j in active.values()):
                 break
             due = min(end, *(j.started + (self.search_s if j.kind == "search" else self.page_s) for j in active.values()))
             done, _ = await asyncio.wait(self._jobs, timeout=max(0.0, due - now()), return_when=asyncio.FIRST_COMPLETED)

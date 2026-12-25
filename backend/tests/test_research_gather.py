@@ -199,6 +199,22 @@ def test_slow_paper_search_does_not_hold_the_round_and_is_used_next_time():
     assert [s["failed"] for s in g.searches] == ["", "", ""]
 
 
+def test_the_last_few_slow_pages_are_received_in_the_next_round():
+    """根拠: 2026-12-25 の実測。32 ページ中 31 ページが 3 秒で読めても、最後の 1 ページを 5 秒の締め切りまで待っていた。"""
+    world = World({"q": [_page(i, "slow.example" if i == 3 else "") for i in range(10)], "次": [_page(20)]}, {"slow": 0.3, "次": 0.5})
+    g, (one, two) = _gather(world, ([Ask("web", "q")], 10, 0), ([Ask("web", "次")], 1, 0))
+    assert one.pages == 9 and one.late == 1 and one.seconds < 0.2
+    assert two.pages == 2 and len(g.texts) == 11 and len(world.urls()) == len(set(world.urls()))
+
+
+def test_a_slow_paper_search_does_not_hold_back_the_replacement_pages():
+    """根拠: 2026-12-25 の実測。論文の検索（8〜9 秒）が返るまで検索語ごとの枠が解けず、読めなかったページの代わりを頼むのが 8 秒まで遅れた。"""
+    pages = [_page(i, f"empty{i}.example" if i < 4 else "") for i in range(8)]
+    world = World({"q": pages, "w": [], "論文": []}, {"論文": 0.5})
+    g, (r,) = _gather(world, ([Ask("web", "q"), Ask("web", "w"), Ask("arxiv", "論文")], 4, 0))
+    assert r.pages == 2 and len(world.urls()) == 6 and max(t for kind, _, t in world.log if kind == "fetch") < 0.3
+
+
 def test_a_slow_page_goes_to_the_next_round_and_is_fetched_only_once():
     world = World({"q": [_page(1), _page(2, "slow.example")], "次": [_page(2, "slow.example"), _page(3)]}, {"slow": 0.3, "次": 0.4})
     g, (one, two) = _gather(world, ([Ask("web", "q")], 2, 0), ([Ask("web", "次")], 2, 0), page_s=0.1)
