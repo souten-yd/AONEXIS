@@ -143,20 +143,24 @@ def test_results_of_special_sources_must_be_about_the_subject():
     assert rs.on_topic(_outline(phrases=[]), {"title": "何でも"})
 
 
-def test_paraphrases_survive_when_there_are_too_many_queries():
+def test_aspects_come_before_paraphrases_when_there_are_too_many_queries():
+    """根拠: 言い換えを残して後ろの観点を落としたら、睡眠の問いで 6 観点のうち 3 つが一度も引かれず、章が空になった（2026-12-25 の実物）。
+    評価: 問い全体の日英 1 本ずつと観点が先に残り、言い換えは枠が余ったときだけ入る。"""
     outline = _outline(aspects=[{"name": n, "query": f"{n} 資料"} for n in ("窓", "壁", "床", "屋根", "換気", "給湯", "照明", "家電")])
     asks = [a for a in rs.first_asks(outline, ["web"]) if a.source == "web"]
-    assert len(asks) == rs.WEB_ROOM[0] and {*outline.ja, *outline.en} <= {a.query for a in asks}
+    assert len(asks) <= rs.WEB_ROOM[0] and {outline.ja[0], outline.en[0], *(a.query for a in outline.aspects)} <= {a.query for a in asks}
+    scarce = [a.query for a in rs.first_asks(outline, ["web"], 6) if a.source == "web"]
+    assert len(scarce) == 6 and not {outline.ja[1], outline.en[1]} & set(scarce)
 
 
 def test_scarce_searches_go_to_the_question_first():
     """根拠: 2026-12-25 の実測で、DuckDuckGo は間隔を空けても短い間の 11 本目を断り、2 周目（足りない観点・新しい言葉）が全部失敗した。
-    評価: 少ない枠でも、問い全体の日本語と英語・公的な資料・言い換えが残り、1 周目と 2 周目で 10 本を超えない。"""
+    評価: 少ない枠でも、問い全体の日本語と英語・公的な資料と、入るだけの観点が残り、1 周目と 2 周目で 10 本を超えない。"""
     from app.workflows.research_tools import DUCK_ROOM
 
     outline = _outline()
     first = [a for a in rs.first_asks(outline, ["web"], DUCK_ROOM[0]) if a.source == "web"]
-    assert len(first) <= DUCK_ROOM[0] and {outline.ja[0], outline.en[0], outline.ja[1], outline.en[1]} <= {a.query for a in first}
+    assert len(first) <= DUCK_ROOM[0] and {outline.ja[0], outline.en[0], outline.aspects[0].query} <= {a.query for a in first}
     wanted = [(f"{x} 調査", i) for i, x in enumerate(("測定", "助成", "結露", "工期", "騒音", "保険"))]
     second = rs.next_asks(outline, wanted, ["web"], [], DUCK_ROOM[1])
     assert len(second) == DUCK_ROOM[1] and sum(DUCK_ROOM) <= 10
@@ -418,7 +422,7 @@ def test_every_aspect_gets_its_own_search_and_nearby_sources():
 
     word = rdis.Word("免責金額", "", "", "免責金額 設定", ["a", "b"], 2)
     seen = rdis.Discovery(words=[word], gaps=[{"name": "保険料", "query": "保険料 決まり方", "aspect": 1}])
-    assert seen.wanted([("保険料 要因", 1), ("脅威 動向", 2)]) == [("保険料 決まり方", 1), ("免責金額 設定", -1), ("脅威 動向", 2)]
+    assert seen.wanted([("保険料 要因", 1), ("脅威 動向", 2)]) == [("保険料 決まり方", 1), ("脅威 動向", 2), ("免責金額 設定", -1)]
     outline = _outline()
     outline.aspects = [Aspect("補償の範囲", "保険 補償"), Aspect("最近の脅威", "保険 脅威"), Aspect("海外の制度", "保険 海外")]
     sources = [{"title": f"保険の補償 {i}", "snippet": "保険の補償の説明。" + ("脅威は増えている。" if i == 4 else ""), "aspect": 0} for i in range(8)]

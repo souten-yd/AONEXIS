@@ -66,9 +66,9 @@ def first_asks(outline: Outline, allowed: list[str] | set[str], room: int = WEB_
         keep = distinct([*whole, *(a.query for a in outline.aspects), *again])
         # 観点の検索語が問い全体の物とほぼ同じなら、1 本にまとめて観点の番号を付ける
         owner = {q: next((i for i, a in enumerate(outline.aspects) if same_query(a.query, q)), -1) for q in keep}
-        left = room - len(whole) - len(gov) - len(again)      # 多すぎるときは、後ろの観点から落とす（言い換えは落とさない）
-        late = {q for q in [q for q in keep if owner[q] >= 0][max(left, 0):]}
-        web = [Ask("web", q, WEB_RESULTS, owner[q]) for q in keep if q not in late]
+        # 枠が足りないときは、言い換え・後ろの観点の順に落とす。落とした観点は 2 周目の先頭で引く（flow の unasked）。
+        # 言い換えを残していたら、観点の半分が一度も引かれず、章が空になった（2026-12-25 の睡眠の問い）
+        web = [Ask("web", q, WEB_RESULTS, owner[q]) for q in keep[:max(room - len(gov), len(whole))]]
         asks += [*web[:2], *(Ask("web", q) for q in gov), *web[2:]]
     names = list(dict.fromkeys(n for kind in outline.kinds for n in BY_KIND.get(kind, ())))
     if "openalex" in names:      # 同じ相手に 2 本投げない（1 日の枠を回線で分け合う）
