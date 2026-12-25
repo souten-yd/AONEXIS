@@ -12,7 +12,7 @@ const phases: Record<string, Stage> = {
   preview: "strategy", plan: "strategy", plan_fallback: "strategy", style: "strategy", plan_ready: "strategy",
   round: "collection", search: "collection", fetch: "collection", github: "collection",
   notes: "collection", assess: "collection", coverage: "collection", snowball: "collection", snowball_done: "collection",
-  synthesize: "analysis", synthesize_missing: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
+  discover: "collection", discovered: "collection", synthesize: "analysis", section_ready: "analysis", synthesize_missing: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
 };
 const unitLabels: Record<string, string> = { steps: "工程", search_calls: "台帳単位", sections: "章", claims: "件" };
 const countPrefix: Record<string, string> = { search_calls: "探索枠 ", sections: "完結した章 ", claims: "初回判定 " };
@@ -43,6 +43,27 @@ function researchNotices(events: readonly ResearchProgress[]): string[] {
   const titles = Array.isArray(missing) ? missing.filter((t): t is string => typeof t === "string") : [];
   if (titles.length) out.push(`書けなかった章: ${titles.join("、")}`);
   return out;
+}
+
+/** 見つけた言葉と、書けた所。照合の前の途中の内容なので、報告が出来たら消える（報告が正）。 */
+function ResearchDraft({ events, streaming }: { events: readonly ResearchProgress[]; streaming?: boolean }) {
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+  const words = [...new Set(events.filter((e) => e.phase === "discovered").flatMap((e) => strings(e.details?.words)))];
+  const parts = events.filter((e) => e.phase === "section_ready" && typeof e.details?.title === "string" && typeof e.details?.text === "string")
+    .map((e) => ({ title: e.details!.title as string, lines: (e.details!.text as string).split("\n").map((l) => l.replace(/^[-*]\s*/, "").replace(/\[\d+\]/g, "").trim()).filter(Boolean) }));
+  if (!words.length && !parts.length) return null;
+  return (
+    <div data-research-draft className="mt-2 border-t border-zinc-200 pt-2 text-xs dark:border-zinc-700">
+      {words.length > 0 && <p className="break-words"><span className="text-zinc-500">見つけた言葉 </span>{words.join("・")}</p>}
+      {parts.length > 0 && <p className="mt-1 text-[11px] text-zinc-500">{streaming ? "書けた所から出しています。根拠との照合はこれからです。" : "途中までの内容です。根拠との照合は終わっていません。"}</p>}
+      {parts.map((part, i) => (
+        <details key={part.title} open={i === parts.length - 1} className="mt-1">
+          <summary className="cursor-pointer py-1 font-medium">{part.title}<span className="ml-1 font-normal text-zinc-500">{part.lines.length} 件</span></summary>
+          <ul className="list-disc space-y-0.5 pl-5">{part.lines.map((line) => <li key={line} className="break-words">{line}</li>)}</ul>
+        </details>
+      ))}
+    </div>
+  );
 }
 
 export function ResearchProgressCard({ events = [], status, streaming, onRerun }: {
@@ -107,6 +128,7 @@ export function ResearchProgressCard({ events = [], status, streaming, onRerun }
           );
         })}
       </ol>
+      {!success && <ResearchDraft events={events} streaming={streaming} />}
     </section>
   );
 }

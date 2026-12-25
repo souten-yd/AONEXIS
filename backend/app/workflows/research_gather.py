@@ -298,14 +298,17 @@ class Gatherer:
 
 
 def key_of(source: dict) -> str:
-    """同じページの鍵。www・http と https・追跡用の引数・末尾の / の違いは同じ。URL が無ければ題名。"""
+    """同じページの鍵。www・http と https・追跡用の引数・末尾の / の違いは同じ。URL が無ければ題名と抜き書きの頭。"""
     from app.workflows.research_tools import _norm_url
 
     url = str(source.get("url") or "")
     if url:
         key = _norm_url(url)
         return key.replace("arxiv.org/pdf/", "arxiv.org/abs/").removesuffix(".pdf") if key.startswith("arxiv.org/") else key or url.strip()
-    return "title:" + "".join(str(source.get("title") or "").casefold().split())[:200] if source.get("title") else ""
+    if not source.get("title"):
+        return ""
+    # 手元の資料は、同じ文書の別の所が同じ題名で返る。抜き書きの頭も見て、別の資料として扱う
+    return "title:" + "".join(f"{source['title']}|{str(source.get('snippet') or '')[:120]}".casefold().split())[:300]
 
 
 def _domain(url: str) -> str:

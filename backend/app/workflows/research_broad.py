@@ -13,7 +13,7 @@ import logging
 import re
 import time
 from collections.abc import Awaitable, Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.workflows.research_check import DROP, WRITE_FIRST, Checker
 from app.workflows.research_sentences import Point, points_of, tidy, unmarked
@@ -96,6 +96,14 @@ class Clock:
                 task.cancel()
         done = await asyncio.gather(*tasks, return_exceptions=True)
         return [asyncio.TimeoutError() if isinstance(x, asyncio.CancelledError) else x for x in done]
+
+
+class Group(NamedTuple):
+    """1 回で書く範囲。lead があれば、観点の一覧でなく独立した章にして、書けた文を渡して作る前置きを付ける。"""
+    title: str
+    numbers: list[int]                                # 渡す資料の番号（1 始まり）
+    about: str = ""                                   # 書き手に見せる観点の説明（空なら title）
+    lead: Callable[[list[str]], str] | None = None
 
 
 def _clean(query: Any) -> str:
@@ -223,22 +231,24 @@ LIST_RULES = (
 async def write(query: str, plan: Any, sources: list[dict], assessment: Any, coverage_limits: list[str], complete: Complete, *, clock: Clock,
                 full_chars: int, max_context_chars: int, failed_queries: list[str] | None = None, llm_parallel: int = 1, section_progress: Callable[[int, int], None] | None = None,
                 section_missing: Callable[[int, int, list[dict]], None] | None = None, section_ready: Callable[[str, str], None] | None = None,
-                checker: Checker | None = None) -> tuple[str, dict]:
+                checker: Checker | None = None, groups: list[Group] | None = None) -> tuple[str, dict]:
     """結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。戻り値の形は deep_research._synthesize と同じ。
 
+    groups は観点ごとの資料の割り当て（無ければ、検索語と語の重なりで決める）。
     checker（research_check.Checker）を渡すと、観点が書けるたびに照合を始め、食い違う項目を外してから結論を書く。渡さなければ書くだけ。
     section_ready(観点, 本文) は、観点が 1 つ書けるたびに呼ぶ（照合の前の、途中の本文）。
     llm_parallel は checker が無いときの同時数（あれば checker の枠を一緒に使い、書く呼び出しを先に通す）。"""
     judged = checker is not None
     checker = checker or Checker(sources, None, parallel=llm_parallel)
     try:
-        return await _write(query, plan, sources, assessment, coverage_limits, complete, checker, judged, clock, full_chars, max_context_chars, failed_queries or [],
+        return await _write(query, plan, sources, assessment, coverage_limits, complete, checker, judged, clock,
+                            groups or [Group(a, g) for a, g in group_sources(plan, sources)], full_chars, max_context_chars, failed_queries or [],
                             section_progress, section_missing, section_ready)
     finally:
         checker.stop()      # 途中でやめたとき、照合の呼び出しを残さない（最後まで書けたときは何も動いていない）
 
 
-async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, coverage_limits: list[str], complete: Complete, checker: Checker, judged: bool, clock: Clock,
+async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, coverage_limits: list[str], complete: Complete, checker: Checker, judged: bool, clock: Clock, groups: list[Group],
                  full_chars: int, max_context_chars: int, failed_queries: list[str], section_progress: Callable[[int, int], None] | None,
                  section_missing: Callable[[int, int, list[dict]], None] | None, section_ready: Callable[[str, str], None] | None) -> tuple[str, dict]:
     from app.workflows import deep_research as dr
@@ -246,7 +256,6 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
 
     checker.left = lambda: clock.left(CHECK_PART)      # 一覧の照合はここまで。残りは結論のために空けておく（終わらなかった分は「未照合」）
     shelf, lane = checker.shelf, checker.lane
-    groups = group_sources(plan, sources)
     total, done = len(groups) + 2, 0
     reached = {"selected": len(sources), "reached": 0, "full": 0, "min_chars": full_chars, "chars": 0, "limit": max_context_chars}
     missing: list[dict] = []
@@ -290,13 +299,14 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
                        chars=reached["chars"] + sum(map(len, blocks)), min_chars=min(reached["min_chars"], room))
         return "\n\n---\n\n".join(blocks)
 
-    async def one_aspect(at: int, aspect: str, numbers: list[int]) -> str | list[dict]:
+    async def one_aspect(at: int, group: Group) -> str | list[dict]:
         """観点 1 つ分の主張。書けなかったときは、報告に載せる文。"""
+        aspect, numbers, about = group.title, group.numbers, group.about or group.title
         if not numbers:
             step()
             return _nothing_found(plan, at, failed_queries)
         text, reason = await ask(listing, (
-            f"調査の問い: {query}\n観点: {aspect}\n\n{LIST_RULES}\n\n資料:\n{handed(numbers, aspect)}\n\n"
+            f"調査の問い: {query}\n観点: {about}\n\n{LIST_RULES}\n\n資料:\n{handed(numbers, about)}\n\n"
             f"資料 {'・'.join(map(str, numbers))} の順に、1 件 1 行で、{len(numbers)} 行を書いてください。"),
             200 + 100 * len(numbers), lambda t: bool(_items(t, set(numbers))), "出典の付いた項目がありませんでした")
         if reason:      # 集めた資料は捨てず、題名だけでも並べる
@@ -311,8 +321,8 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
 
     if section_progress:
         section_progress(0, total)
-    parts = await asyncio.gather(*(one_aspect(i, a, g) for i, (a, g) in enumerate(groups)))
-    if len(missing) == sum(bool(g) for _, g in groups) and not clock.hit:
+    parts = await asyncio.gather(*(one_aspect(i, g) for i, g in enumerate(groups)))
+    if len(missing) == sum(bool(g.numbers) for g in groups) and not clock.hit:
         raise RuntimeError(f"Deep Researchの章をどれも生成できませんでした（{missing[0]['reason'] if missing else '資料なし'}）")
     if judged:
         await checker.settle()
@@ -320,10 +330,13 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
             clock.over(CHECK_PART)
     kept = _merge_same([c for part in parts if isinstance(part, list) for c in (checker.prune(part) if judged else part)])
     shown = {id(c) for c in kept}
-    body = "\n\n".join(f"### {aspect}\n\n" + (part if isinstance(part, str) else "\n".join(checker.line(c) for c in part if id(c) in shown) or NOTHING_LEFT)
-                       for (aspect, _), part in zip(groups, parts))
-    marked = "\n\n".join(f"### {aspect}\n\n" + (part if isinstance(part, str) else "\n".join(f"- {c['text']}{_point_marks(c)}" for c in part if id(c) in shown))
-                         for (aspect, _), part in zip(groups, parts))
+    def lines(part: str | list[dict], line: Callable[[dict], str]) -> str:
+        return part if isinstance(part, str) else "\n".join(line(c) for c in part if id(c) in shown)
+
+    body = "\n\n".join(f"### {g.title}\n\n{lines(part, checker.line) or NOTHING_LEFT}" for g, part in zip(groups, parts) if not g.lead)
+    marked = "\n\n".join(f"### {g.title}\n\n" + lines(part, lambda c: f"- {c['text']}{_point_marks(c)}") for g, part in zip(groups, parts))
+    chapters = [f"## {g.title}\n\n{g.lead([c['text'] for c in part if id(c) in shown])}\n\n{lines(part, checker.line)}".rstrip()
+                for g, part in zip(groups, parts) if g.lead and not isinstance(part, str)]
     listed = {n for c in kept for n in c["cited"]} | {int(n) for part in parts if isinstance(part, str) for n in re.findall(r"\[(\d+)\]", part)}
 
     async def close(title: str, instruction: str, max_tokens: int, usable: Callable[[str], bool], unusable: str) -> str:
@@ -351,6 +364,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         lead = checker.prune(lead)
     report = "\n\n".join([
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) if conclusion else dr._missing_chapter("結論", missing_reason(missing, "結論")),
+        *chapters,
         f"## {LIST_TITLE}\n\n{body}",
         _unknown_chapter(unknown, lost) if unknown else "\n\n".join(filter(None, [dr._missing_chapter(NEXT_TITLE, missing_reason(missing, NEXT_TITLE)), lost]))])
     if missing:

@@ -925,7 +925,7 @@ def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict
     """Allowlist work counts; never substitute model confidence for evidence coverage."""
     if phase in {"preview", "intent", "plan", "plan_fallback", "style", "plan_ready"}:
         return {"stage": "strategy", "completed": int(phase == "plan_ready"), "total": 1, "unit": "steps"}
-    if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done"}:
+    if phase in {"round", "search", "github", "fetch", "notes", "assess", "coverage", "snowball", "snowball_done", "discover", "discovered"}:
         from app.workflows.research_verify import COLLECT_STAGES
 
         budget = ledger.snapshot()
@@ -936,7 +936,7 @@ def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict
         if isinstance(details.get("sections_done"), int) and details.get("sections_total"):
             return {"stage": "analysis", "completed": details["sections_done"], "total": details["sections_total"], "unit": "sections"}
         return {"stage": "analysis"}
-    if phase == "synthesize":
+    if phase in {"synthesize", "section_ready"}:
         return {"stage": "analysis"}
     if (phase.startswith("verify") and phase != "verify") or phase == "links":
         if details.get("claims_total"):
@@ -982,6 +982,15 @@ async def run_deep_research(
     """budget: 深さと形の量（research_budget）。無ければ、手元だけの調べと同じ 6 章の書き方。max_rounds・max_search_calls は呼び出し側が明示した数で、表より優先する。
     search_mode: 論文の本文・関連の順・検索語の重複の除去・資料の質の印（公開の情報源を使う調べでは、いつも入）。search_extras: 下見の検索・目的つきの検索語・学術の検索を問いで外すこと（使っていない）。
     compare_allowed: 表・図のために、外へ探しに行ってよいか。"""
+    flow = rbud.with_numbers(budget or rbud.LOCAL["standard"], rounds=max_rounds, calls=max_search_calls)
+    if flow.overview:
+        from app.workflows import research_flow
+
+        return await research_flow.run(
+            query, flow=flow, complete=complete, web_search=web_search, academic_search=academic_search, page_fetch=page_fetch, specialized_search=specialized_search,
+            progress=progress, source_types=requested_source_types, initial_sources=initial_sources, max_evidence_chars=max_evidence_chars, llm_parallel=llm_parallel,
+            verify=verify, verify_parallel=verify_parallel, plan_only=plan_only, plan_override=plan_override, plan_fallback=plan_fallback, assumptions=assumptions,
+            compare_allowed=compare_allowed, academic_for_dig=academic_for_dig, search_notes=search_notes)
     # LLM 呼び出しの数と最大同時数を測る（llm_parallel=1 なら従来どおり 1）。役割（search・extract・verify・write）ごとの数も数える
     llm_stats: dict[str, Any] = {"calls": 0, "active": 0, "max_active": 0, "by_role": {}}
     raw_complete = complete
@@ -1004,7 +1013,6 @@ async def run_deep_research(
 
     from app.workflows import research_broad as rbroad
 
-    flow = rbud.with_numbers(budget or rbud.LOCAL["standard"], rounds=max_rounds, calls=max_search_calls)
     if verify_time_budget_s is None:   # 設定（research:limits の verify_minutes）。件数ではなく時間で区切る
         from app.workflows import research_keys
 

@@ -41,7 +41,7 @@ class Budget:
 
 
 # しっかり: 目安は Mac の手元のモデルで 150 秒（上限は、遅い回の打ち切り）。とことん: 上限の 10 分に、論文と公式の本文・鍵の概念・探し直しまで入れる
-_STANDARD = Budget("standard", rounds=2, calls=28, sources=55, pool=240, queries=8, results=10, fetch=32, full_chars=900,
+_STANDARD = Budget("standard", rounds=2, calls=28, sources=55, pool=240, queries=8, results=10, fetch=32, papers=0, full_chars=900,
                    until="exhausted", fresh_min=0.2, verify_s=90, limit_s=300)
 _THOROUGH = replace(_STANDARD, level="thorough", rounds=3, calls=48, papers=6, full_chars=2_500, until="primary",
                     verify_s=180, followup=True, concepts=3, limit_s=600)
