@@ -1,25 +1,47 @@
+import { MODE_LEVEL, OLD_DEPTH, OLD_STYLE, RESEARCH_LEVELS } from "../../api/researchStyles.generated";
+import routingWords from "./routingWords.json";
+
 export type AssistantMode = "chat" | "web" | "academic" | "deep" | "research" | "gen" | "run" | "code";
 /** "investigate" は「調査」: Web・論文・Deep Research をまとめた選択。深さ（ResearchDepth）で中身が決まる。 */
 export type AssistantModeChoice = "auto" | "investigate" | AssistantMode;
-export type ResearchDepth = "auto" | "web" | "research" | "deep" | "academic";
+/** 調べる深さ。自動は問いから選ぶ。さっとは会話の中で答え、しっかり・とことんは報告を作る（名前と時間の目安は researchStyles.generated.ts）。 */
+export type ResearchDepth = "auto" | (typeof RESEARCH_LEVELS)[number]["id"];
 export const SEARCH_MODES: AssistantMode[] = ["web", "academic", "research", "deep"];
 
 /** 会話ごとに覚える選択。2026-11-18 利用者「固定している場合は変わって欲しくない。開き直すと外れないか」。
  *  「自動」は毎回判定し、機能を選んだときだけ固定する。固定は送信や判定では変えない。 */
-export interface ConversationPrefs { choice: AssistantModeChoice; depth: ResearchDepth; agent: "build" | "plan" }
+export interface ConversationPrefs { choice: AssistantModeChoice; depth: ResearchDepth; papers: boolean; agent: "build" | "plan" }
 const LS_PREFS = "cd-chat-conversation-prefs";
 const MAX_REMEMBERED = 200;
 const CHOICES: AssistantModeChoice[] = ["auto", "investigate", "chat", "gen", "run", "code"];
-const DEPTHS: ResearchDepth[] = ["auto", "web", "research", "deep", "academic"];
 
 export const validChoice = (value: unknown): AssistantModeChoice | undefined =>
   CHOICES.includes(value as AssistantModeChoice) ? value as AssistantModeChoice : undefined;
-export const validDepth = (value: unknown): ResearchDepth | undefined =>
-  DEPTHS.includes(value as ResearchDepth) ? value as ResearchDepth : undefined;
+const known = <T extends object>(table: T, key: unknown): T[keyof T] | undefined =>
+  Object.keys(table).includes(String(key)) ? table[key as keyof T] : undefined;
+/** 前の版の調べ方・検索深度の読み替え（サーバーの research_levels.read と同じ順）。形は「自動」なら無い物として扱える。 */
+export const oldChoice = (style?: unknown, depth?: unknown) =>
+  known(OLD_STYLE, style) ?? { level: known(OLD_DEPTH, depth) ?? "standard" as const, shape: "auto" as const };
+/** 会話に残った深さ。前の版の値（web・research・deep・academic）も読む。oldDeep: 前の版の「深い」の中身（調べ方と検索深度）。 */
+export const validDepth = (value: unknown, oldDeep: ResearchDepth = "standard"): ResearchDepth | undefined =>
+  value === "auto" || RESEARCH_LEVELS.some((level) => level.id === value) ? value as ResearchDepth
+    : value === "deep" ? oldDeep : known(MODE_LEVEL, value);
+
+/** 判定された道の深さ（調査でなければ無し）。 */
+export const researchLevelOf = (mode: AssistantMode) => known(MODE_LEVEL, mode);
+
+/** 深さと「論文だけ」から送る道を決める。detected: 自動のときに、問いから判定した道。 */
+export function researchMode(depth: ResearchDepth, papers: boolean, detected: AssistantMode = "web"): AssistantMode {
+  const level = depth === "auto" ? researchLevelOf(detected) ?? "quick" : depth;
+  if (level !== "quick") return "deep";
+  return papers || (depth === "auto" && detected === "academic") ? "academic" : "web";
+}
 
 type PrefField = keyof ConversationPrefs;
 /** seen: この端末が選択を決めた時点で見えていた最後の発言（"*" は分岐のように「いまの選択が正」） */
 type SavedPrefs = Partial<ConversationPrefs> & { seen?: string };
+/** 記録に残っている選択（深さは前の版の値のことがある） */
+type RawPrefs = Omit<SavedPrefs, "depth"> & { depth?: string };
 
 function allPrefs(): Record<string, SavedPrefs> {
   try {
@@ -44,9 +66,12 @@ export function updateConversationPrefs(id: string, changed: Partial<Conversatio
 
 /** 発言の順で新旧を決める（端末とサーバーの時計は比べない）。この端末が見ていない新しい発言があれば
  *  別の端末の選択を使い、そうでなければこの端末の選択を使う。 */
-export function resolveConversationPrefs(id: string, sent: Partial<ConversationPrefs>, sentId: string,
-  orderedIds: string[]): Partial<ConversationPrefs> {
-  const saved = allPrefs()[id] ?? {};
+export function resolveConversationPrefs(id: string, sentRaw: RawPrefs, sentId: string,
+  orderedIds: string[], oldDeep?: ResearchDepth): Partial<ConversationPrefs> {
+  // 前の版の「論文だけ」は深さの 1 つだった。深さと情報源に分けて読む
+  const read = (prefs: RawPrefs) => ({ ...prefs, depth: validDepth(prefs.depth, oldDeep),
+    papers: prefs.depth === undefined ? undefined : prefs.papers === true || prefs.depth === "academic" });
+  const saved: SavedPrefs = read(allPrefs()[id] ?? {}), sent: Partial<ConversationPrefs> = read(sentRaw);
   // 分岐の目印は最初に開いたときだけ。以後は発言の位置で比べる（別の端末の新しい発言を見落とさない）
   if (saved.seen === "*" && orderedIds.length) updateConversationPrefs(id, {}, orderedIds[orderedIds.length - 1]);
   const localIsCurrent = saved.seen === "*" || !sentId
@@ -56,7 +81,7 @@ export function resolveConversationPrefs(id: string, sent: Partial<ConversationP
     return localIsCurrent ? local ?? sent[field] : sent[field] ?? local;
   };
   const agent = pick("agent");
-  return { choice: validChoice(pick("choice")), depth: validDepth(pick("depth")),
+  return { choice: validChoice(pick("choice")), depth: pick("depth"), papers: pick("papers"),
     agent: agent === "plan" || agent === "build" ? agent : undefined };
 }
 
@@ -83,8 +108,6 @@ const WORK_WORDS = ["実装", "反映", "直して", "修正", "書き換え", "
 // 質問（作業の依頼ではない）。OpenCode の会話中でも、作業の語が無ければチャットで答える
 
 interface NamedWorkflow { id: number; name: string }
-
-import routingWords from "./routingWords.json";
 
 const includesAny = (text: string, words: string[]) => words.some((word) => text.includes(word.toLocaleLowerCase("ja")));
 

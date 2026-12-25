@@ -40,18 +40,6 @@ COPPER_CONDUCTIVITY = 5.8e7  # S/m（焼きなまし銅 IACS）
 MU0 = 4e-7 * math.pi
 
 
-def _canon_unit(unit: str) -> str:
-    u = re.sub(r"\s+", "", unit)
-    u = u.replace("□", "sq")
-    low = u.lower()
-    if low in _UNITS:
-        return low
-    # Ω の大文字小文字（mΩ と MΩ）を保つ
-    if "Ω" in u and u.endswith("/sq"):
-        return u.replace("MΩ", "mΩ") if u.startswith("m") else u
-    return low
-
-
 @dataclass
 class Quantity:
     value: float
@@ -145,18 +133,10 @@ METAL_CONDUCTIVITY = (
 # 周波数が書いていない「高周波」の主張を判定する代表の周波数の幅（Hz）。主張の前提として理由に書く
 REPRESENTATIVE_FREQ_HZ = (1e8, 1e10)
 
-PHYSICS_FORMULAS = (
-    {"id": "skin_depth", "formula": "δ = sqrt(1/(π f μ σ))", "inputs": ["freq", "conductivity", "mu_r"], "output": "length"},
-    {"id": "absorption_loss", "formula": "SE_A ≈ 8.686 t/δ [dB]", "inputs": ["thickness", "freq", "conductivity"], "output": "dB"},
-    {"id": "reflectance", "formula": "R = 1 - 10^(-SE_R/10)", "inputs": ["SE_R dB"], "output": "ratio"},
-    {"id": "transmitted_power", "formula": "T = 10^(-SE/10)", "inputs": ["SE dB"], "output": "ratio"},
-)
-
 _CU = re.compile(r"銅|copper|\bCu\b", re.I)
 _ABSORPTION = re.compile(r"吸収損失|吸収による|吸収(?:が|は)?|absorption", re.I)
 _REFLECTION_LOSS = re.compile(r"反射損失|SE[_\s]?R|reflection\s+loss", re.I)
 _LOW_REFLECTION = re.compile(r"低反射|反射(?:が|を|は)?(?:小さ|少な|抑)|超低反射|ほとんど反射し|low[- ]reflect|minimal reflection", re.I)
-_FREQ_CTX = re.compile(rf"(?P<n>{_NUM})\s*(?P<u>GHz|MHz|kHz)", re.I)
 
 
 @dataclass

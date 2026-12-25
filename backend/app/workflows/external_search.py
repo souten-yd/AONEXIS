@@ -329,35 +329,6 @@ async def doaj(query: str, limit: int) -> list[dict]:
     return out
 
 
-async def dblp(query: str, limit: int) -> list[dict]:
-    """DBLP（計算機科学の書誌・キー不要）。"""
-    async with _client(timeout=25, headers=_headers()) as client:
-        r = await client.get("https://dblp.org/search/publ/api", params={"q": query, "format": "json", "h": limit})
-    if r.status_code >= 400:
-        raise SearchError(f"DBLP エラー {r.status_code}")
-    try:
-        body = r.json()
-    except ValueError as exc:
-        # dblp は Anubis のロボット確認（HTTP 202・HTML）を返す。回避しない（決まり）＝この検索元は使えないと診断に残す
-        robot = "robot" in r.text[:2000].lower() or "bot" in r.text[:400].lower()
-        raise SearchError("DBLP はロボット確認の応答（回避しない）" if robot else f"DBLP が JSON でない応答（HTTP {r.status_code}）") from exc
-    hits = body.get("result", {}).get("hits", {}).get("hit", [])
-    out = []
-    for h in hits:
-        info = h.get("info", {})
-        authors = info.get("authors", {}).get("author", [])
-        if isinstance(authors, dict):
-            authors = [authors]
-        out.append({
-            "title": info.get("title", "") or "",
-            "snippet": f"{info.get('venue','')} {info.get('year','')}",
-            "url": info.get("ee") or info.get("url", ""),
-            "meta": {"year": info.get("year"), "venue": info.get("venue", ""),
-                     "authors": [a.get("text", "") if isinstance(a, dict) else str(a) for a in authors][:8]},
-        })
-    return out
-
-
 async def market(query: str, limit: int) -> list[dict]:
     """SEC EDGAR 全文検索（企業の開示文書＝市場/競合調査に有用）。"""
     async with _client(timeout=30, headers=_headers()) as client:
@@ -384,10 +355,10 @@ async def market(query: str, limit: int) -> list[dict]:
 SOURCES = {
     "arxiv": arxiv, "crossref": crossref, "openalex": openalex,
     "semanticscholar": semanticscholar, "europepmc": europepmc, "doaj": doaj,
-    "dblp": dblp, "patent": patent, "market": market,
+    "patent": patent, "market": market,
 }
 # 串刺し検索（all）で並列に叩くキー不要の学術ソース
-FEDERATED_SOURCES = ["openalex", "crossref", "arxiv", "europepmc", "dblp", "doaj"]
+FEDERATED_SOURCES = ["openalex", "crossref", "arxiv", "europepmc", "doaj"]
 
 
 async def unpaywall_pdf(doi: str) -> str:
@@ -417,6 +388,8 @@ async def search(source: str, query: str, limit: int, api_key: str = "") -> list
     try:
         if source == "patent":
             return await patent(query, limit, api_key)
+        if source == "dblp":     # 保存済みの Workflow に残る選択
+            raise SearchError("DBLP の検索はやめました（ロボット確認の応答しか返らないため）。ほかの情報源を選んでください")
         fn = SOURCES.get(source)
         if fn is None:
             raise SearchError(f"不明な検索ソース: {source}")

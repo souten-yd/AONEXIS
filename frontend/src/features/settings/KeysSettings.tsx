@@ -18,19 +18,19 @@ interface KeysState { groups: { id: string; label: string; description: string }
 const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const btn = "min-h-10 rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
 
-/** 鍵ではない設定（調べる量）。前は「調査」の鍵の並びに混ざっていたが、Deep Research の量の話なので
+/** 鍵ではない設定（調査の動かし方。前の名前は「調べる量」）。前は「調査」の鍵の並びに混ざっていたが、調査の話なので
  *  「機能ごとの AI › 調査」へ移した（2026-12-04）。保存先と API（/settings/keys/research:limits）は同じ。 */
 const RESEARCH_LIMITS = "research:limits";
 
-/** 「機能ごとの AI › 調査」に出す、調べる量の枠。 */
+/** 「機能ごとの AI › 調査」に出す、調査の動かし方の枠。 */
 export function ResearchLimitsCard() {
   const { data } = useQuery({ queryKey: ["settings-keys"], queryFn: () => api<KeysState>("/settings/keys") });
   const item = data?.keys.find((k) => k.id === RESEARCH_LIMITS);
   if (!item) return null;
   return (
     <section aria-labelledby="research-limits-title" data-testid="research-limits" className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5">
-      <h3 id="research-limits-title" className="text-sm font-semibold">調べる量</h3>
-      <p className="mb-3 text-xs leading-relaxed text-zinc-500">観点ごとに読むページ数・出典の上限・LLM を同時に使う本数です。増やすほど詳しくなり、時間がかかります。いまの値は「数を変える」の中に出ます。</p>
+      <h3 id="research-limits-title" className="text-sm font-semibold">調査の動かし方</h3>
+      <p className="mb-3 text-xs leading-relaxed text-zinc-500">LLM を同時に使う本数・照合の時間の上限・計画の確認です。調べる量は、調べるときに選ぶ深さで決まります。いまの値は「数を変える」の中に出ます。</p>
       <ul><KeyCard item={item} noun="" /></ul>
     </section>
   );
@@ -57,7 +57,7 @@ export function KeysSettings() {
             )}
             {g.id === "research" && data.keys.some((k) => k.id === RESEARCH_LIMITS) && (
               <p className="mt-3 text-xs text-zinc-500" data-moved-note>
-                調べる量（読むページ数・出典の上限）は鍵ではないので、
+                調査の動かし方（同時に使う本数・照合の時間）は鍵ではないので、
                 <Link to="/settings/research" className="text-accent-700 underline dark:text-accent-300">機能ごとの AI › 調査</Link> へ移しました。
               </p>
             )}
@@ -74,7 +74,7 @@ function KeyCard({ item, noun = " のキー" }: { item: KeyItem; noun?: string }
   const [values, setValues] = useState<Record<string, string>>({});
   const [open, setOpen] = useState(false);
   const [removing, setRemoving] = useState(false);
-  // 鍵ではない設定（調べる量）は、鍵の札（設定済み・未設定）と名前を出さず、変えるボタンと欄だけにする。
+  // 鍵ではない設定（調査の動かし方）は、鍵の札（設定済み・未設定）と名前を出さず、変えるボタンと欄だけにする。
   const bare = noun === "";
   const changed = Object.values(values).some((v) => v.trim());
   const done = (next: KeysState) => { qc.setQueryData(["settings-keys"], next); qc.invalidateQueries({ queryKey: ["patent-sources"] }); qc.invalidateQueries({ queryKey: ["cloud-state"] }); qc.invalidateQueries({ queryKey: ["runpod"] }); };

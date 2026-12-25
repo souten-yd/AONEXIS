@@ -122,20 +122,13 @@ def test_dig_blocked_when_external_research_forbidden(monkeypatch):
     assert res["skipped_reason"] == "protected" and res["graph"] is None and calls == []
 
 
-def test_budget_table_redistributes_not_adds():
-    assert rb.decide("dig", "survey", "", False, False) == ("dig", "explicit")
-    assert rb.decide("", "survey", "dig", False, False) == ("survey", "suggested_dig")
-    assert rb.decide("", "survey", "dig", False, True) == ("dig", "auto")
-    assert rb.decide("", "compare", "", False, True) == ("survey", "suggested")
-    std = rb.apply("survey", 4, 48, 36, 1200.0)
-    assert not std["changed"] and std["rounds"] == 4
-    for style in ("compare", "dig"):
-        a = rb.apply(style, 4, 48, 36, 1200.0)
-        assert a["changed"] and a["rounds"] < 4 and a["calls"] < 48 and a["verify_s"] < 1200.0
-    assert rb.apply("broad", 4, 48, 36, 1200.0)["rounds"] == 2      # 広く浅くは、周を重ねず 1 周を広くする（docs/design-research-shape.md §8）
+def test_only_suggests_the_graph_when_the_shape_is_auto():
+    """自動で掘る設定（dr_dig_auto）はやめた。問いの読みは勧めるだけで、選んだ形を変えない。数の配り直しは表（test_research_levels）になった。"""
+    assert rb.suggest("auto", "survey", "dig") == "graph" and rb.suggest("auto", "compare", "dig") == "table" and rb.suggest("auto", "survey", "") == ""
+    assert rb.suggest("table", "survey", "dig") == "" and rb.suggest("graph", "compare", "") == ""
 
 
-def _deep(style="", allowed=True, intent_shape=""):
+def _deep(shape="auto", allowed=True, level="standard"):
     plan_inputs = []
     base, _w, academic, _f = _harness(plan_inputs)
     inner = make_complete()
@@ -146,15 +139,15 @@ def _deep(style="", allowed=True, intent_shape=""):
         return await base(messages, max_tokens=max_tokens, response_format=response_format)
 
     return run(run_deep_research("量子コンピュータはどういう原理で動くのか", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
-                                 verify=False, style=style, compare_allowed=allowed, dig_depth=1))
+                                 verify=False, budget=rb.choose(level, shape, local=not allowed), compare_allowed=allowed))
 
 
-def test_deep_research_dig_puts_section_in_report_and_cuts_rounds():
-    out = _deep(style="dig")
+def test_deep_research_graph_puts_section_in_report():
+    out = _deep("graph")
     r = out["research"]
     assert "## 根っこまで（つながり）" in out["report"] and "```mermaid" in out["report"]
     assert r["dig"]["ran"] and r["dig"]["concepts"][0]["name"] == "ジョセフソン接合"
-    assert r["budget"]["style"] == "dig" and r["budget"]["after"]["rounds"] < r["budget"]["before"]["rounds"]
+    assert (r["budget"]["level"], r["budget"]["shape"]) == ("standard", "graph")
     n = r["dig"]["sources"]["https://edu.test/josephson"]["n"] if "https://edu.test/josephson" in r["dig"]["sources"] else None
     assert any(s["url"] == "https://edu.test/josephson" for s in out["sources"]) and n is not None
     assert f"[{n}]" in out["report"]
@@ -162,10 +155,11 @@ def test_deep_research_dig_puts_section_in_report_and_cuts_rounds():
 
 def test_deep_research_default_and_protected_do_not_dig():
     base = _deep()
-    assert base["research"]["dig"] is None and base["research"]["budget"]["style"] == "survey" and "根っこまで" not in base["report"]
-    prot = _deep(style="dig", allowed=False)
+    assert base["research"]["dig"] is None and base["research"]["budget"]["shape"] == "auto" and "根っこまで" not in base["report"]
+    assert _deep(level="thorough")["research"]["dig"]["ran"]            # とことんは、形が自動でも鍵の概念を掘る
+    prot = _deep("graph", allowed=False)
     assert prot["research"]["dig"]["skipped_reason"] == "protected" and "根っこまで" not in prot["report"]
-    assert prot["research"]["budget"]["after"]["rounds"] == prot["research"]["budget"]["before"]["rounds"]       # 動かさないなら周回も減らさない
+    assert prot["research"]["budget"]["local"] and prot["research"]["budget"]["after"]["rounds"] == 4       # 動かさないなら周回も減らさない
 
 
 def test_concept_without_relation_in_sources_is_not_in_graph():

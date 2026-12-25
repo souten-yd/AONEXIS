@@ -26,7 +26,7 @@ def classify_reply(text: str) -> str:
     return "edit"
 
 
-def render(query: str, plan: dict, scale: dict | None, fallback: str = "") -> str:
+def render(query: str, plan: dict, fallback: str = "") -> str:
     """チャットに見せる計画（Markdown）。fallback: 計画を作れず固定の検索語になった理由（あれば冒頭で知らせる）。"""
     def lines(items) -> str:
         return "\n".join(f"- {x}" for x in items) or "- （なし）"
@@ -44,16 +44,13 @@ def render(query: str, plan: dict, scale: dict | None, fallback: str = "") -> st
         out.append("\n**前提**（違うものは直してください。前提のまま進みます）\n" + lines(intent["assumptions"]))
     if intent.get("questions"):
         out.append("\n**聞きたいこと**（答えると調べ方が決まります。答えが無ければ上の前提で進みます）\n" + lines(intent["questions"]))
-    if scale:
-        out.append(f"\n**規模**（問いの種類: {scale.get('kind')}）: 最大 {scale.get('rounds')} 周・検索 {scale.get('search_calls')} 回・"
-                   f"1 周に本文を読む資料 {scale.get('fetch_per_round')} 件・出典 {scale.get('max_sources')} 件まで・読む深さ ×{scale.get('read_depth', 1.0):g}")
     out.append("\nこの計画で進めるなら「続けて」と返信してください。直したいときは、直す内容をそのまま書いてください"
                "（例: 「GitHub の実装例も調べて」「検索語から○○を外して」「前提の予算は 20 万円にして」）。やめるなら「やめて」。")
     return "\n".join(out)
 
 
 def pending_from_meta(meta_json: str | None) -> dict | None:
-    """assistant メッセージの meta から、確認待ちの計画（{query, plan, plan_fallback}）を取り出す。"""
+    """assistant メッセージの meta から、確認待ちの計画（{query, plan, plan_fallback, style＝計画を作ったときの深さと形}）を取り出す。"""
     try:
         meta = json.loads(meta_json or "{}")
     except json.JSONDecodeError:

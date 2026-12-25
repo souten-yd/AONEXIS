@@ -1,4 +1,5 @@
 /** ワークフローノードのメタデータ（ラベル・アイコン・設定フォーム定義）。 */
+import { RESEARCH_LEVELS, RESEARCH_SHAPES } from "../../api/researchStyles.generated";
 
 export interface FieldDef {
   key: string;
@@ -776,7 +777,6 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
           { value: "semanticscholar", label: "Semantic Scholar" },
           { value: "europepmc", label: "Europe PMC（生医学）" },
           { value: "doaj", label: "DOAJ（オープンアクセス誌）" },
-          { value: "dblp", label: "DBLP（計算機科学）" },
           { value: "patent", label: "特許（PatentsView・要APIキー）" },
           { value: "market", label: "市場調査（SEC EDGAR 企業開示）" },
         ],
@@ -810,7 +810,9 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     desc: "AIアシスタントと同じ反復エンジンでWeb・PDF・論文・GitHub・RAG・ローカルコードを横断調査",
     fields: [
       { key: "topic", label: "調査テーマ", type: "textarea", hint: TEMPLATE_HINT },
-      { key: "depth", label: "検索深度", type: "select", options: [{ value: "quick", label: "クイック（2周・検索8回）" }, { value: "standard", label: "標準（3周・検索24回）" }, { value: "deep", label: "詳細（4周・検索48回）" }, { value: "exhaustive", label: "徹底（最大6周・検索72回）" }, { value: "custom", label: "カスタム" }] },
+      { key: "level", label: "調べる深さ", type: "select", hint: "空のときは、前の版で選んだ検索深度（徹底だけ「とことん」、ほかは「しっかり」）",
+        options: [{ value: "", label: "指定しない（しっかり）" }, ...RESEARCH_LEVELS.filter((level) => level.id !== "quick").map((level) => ({ value: level.id, label: `${level.label}（${level.note}）` }))] },
+      { key: "shape", label: "結果の形", type: "select", options: [{ value: "", label: "自動" }, ...RESEARCH_SHAPES.filter((shape) => shape.id !== "auto").map((shape) => ({ value: shape.id, label: `${shape.label}（${shape.note}）` }))] },
       { key: "sources", label: "調査ソース", type: "text", placeholder: "web,academic,github,direct", hint: "web / academic / github / direct / rag / local_code / patent / market。arxiv・crossref・local は旧設定として自動移行" },
       { key: "web_engine", label: "Web エンジン", type: "select", options: [{ value: "searxng", label: "SearXNG（推奨・ローカル）" }, { value: "duckduckgo", label: "DuckDuckGo（予備）" }] },
       { key: "searxng_url", label: "SearXNG URL", type: "text", showIf: { key: "web_engine", value: "searxng" }, hint: "空ならローカル既定" },
@@ -820,8 +822,8 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "llm_base_url", label: "LLM エンドポイント", type: "text", placeholder: "http://127.0.0.1:8765/api/v1/llm/v1" },
       { key: "llm_model", label: "LLM モデル", type: "text", placeholder: "llama3.2" },
       { key: "api_key", label: "API キー（任意）", type: "text" },
-      { key: "max_rounds", label: "最大探索ラウンド（任意）", type: "number", placeholder: "プリセット値" },
-      { key: "max_search_calls", label: "最大検索回数（検証込み・上限72回）", type: "number", placeholder: "プリセット値" },
+      { key: "max_rounds", label: "最大探索ラウンド（任意）", type: "number", placeholder: "深さで決まる値" },
+      { key: "max_search_calls", label: "最大検索回数（検証込み・上限72回）", type: "number", placeholder: "深さで決まる値" },
       { key: "max_evidence_chars", label: "根拠コンテキスト文字数（任意）", type: "number", placeholder: "ランタイム設定値" },
       { key: "max_report_tokens", label: "レポートtoken上限（任意）", type: "number", placeholder: "ランタイム設定値" },
     ],
@@ -1271,11 +1273,11 @@ export const NODE_DOCS: Record<string, string> = {
   "rag.query":
     "ナレッジから関連文脈を検索します。RAG の検索段。\n\n■ 検索方式\n- hybrid: ベクトル+全文の融合（推奨）\n- vector / fulltext: 単独方式\n- graph: GraphRAG。知識グラフからエンティティ関係（{{ID.facts}}）も取得し、関係を問う質問に強い\n\n■ 精度向上\nHyDE（仮想文書）とマルチクエリ（RAG-Fusion）を有効にすると曖昧な質問への再現率が上がります（LLM 使用）。\n\n■ 組み合わせ\n{{ID.context}}（+ graph 時は {{ID.facts}}）を LLM 生成のプロンプトに渡して根拠付き回答を作ります。",
   "academic.search":
-    "論文・文献・特許・市場情報の外部検索。\n\n■ ソース\n「串刺し」は OpenAlex / Crossref / arXiv / Europe PMC / DBLP / DOAJ を並列検索し、タイトルで重複統合・被引用数順に並べます。個別ソース指定も可能。特許（PatentsView）のみ無料 API キーが必要。\n\n■ 出力\n{{ID.text}} は LLM に渡しやすい整形済みテキスト、{{ID.results}} は構造化データ。\n\n■ 組み合わせ\n串刺し検索 → LLM 要約 → Webhook 通知 で論文ウォッチ（サンプルあり）。RAG 構築へ繋げば文献ナレッジも作れます。",
+    "論文・文献・特許・市場情報の外部検索。\n\n■ ソース\n「串刺し」は OpenAlex / Crossref / arXiv / Europe PMC / DOAJ を並列検索し、タイトルで重複統合・被引用数順に並べます。個別ソース指定も可能。特許（PatentsView）のみ無料 API キーが必要。\n\n■ 出力\n{{ID.text}} は LLM に渡しやすい整形済みテキスト、{{ID.results}} は構造化データ。\n\n■ 組み合わせ\n串刺し検索 → LLM 要約 → Webhook 通知 で論文ウォッチ（サンプルあり）。RAG 構築へ繋げば文献ナレッジも作れます。",
   "web.search":
     "Web 検索の結果（タイトル/URL/スニペット）を取得します。\n\n■ エンジン\n- DuckDuckGo: キー不要ですぐ使える\n- SearXNG: ./deck.sh searxng で直接導入済みなら URL 空欄でローカルインスタンス（127.0.0.1:8888）を使用。AONEXIS と同時に起動/停止し、停止中でも検索時に自動起動。カテゴリ絞り込み可\n\n■ 組み合わせ\n{{ID.urls}} をループ → Web スクレイピングで本文収集、{{ID.text}} を LLM でダイジェスト化。",
   "research.deep":
-    "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF本文取得 → coverage判定 → 追加検索 → 6章レポート生成 → 引用検証まで一体で行います。\n\n■ 検索深度（検証を含む上限）\nクイック（2周/8検索）、標準（3周/24検索）、詳細（4周/48検索）、徹底（最大6周/72検索）を選べます。カスタム上限を指定した場合はそちらを優先します。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
+    "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF本文取得 → coverage判定 → 追加検索 → レポート生成 → 引用検証まで一体で行います。\n\n■ 調べる深さと結果の形\nしっかり（約 3〜5 分）か、とことん（最長 10 分。論文や公式の本文まで読む）。形は、自動（観点ごとの一覧）・表・つながりの図から選べます。最大ラウンド・最大検索回数を指定した場合はそちらを優先します。Web・論文などの公開の情報源を使わない調査（RAG・ローカルコードだけ）は、これまでどおり 6 章の報告です。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
   "util.now": "現在日時を strftime 書式で取得。ファイル名（report_{{now.date}}.md）や通知メッセージに。",
   "http.request":
     "任意の HTTP API を呼び出します。\n\n■ 使い方\nGET でヘルスチェック、POST + JSON ボディで API 連携。期待ステータスを設定すると不一致で失敗扱いになり、条件分岐なしで異常検知できます。",

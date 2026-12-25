@@ -190,7 +190,7 @@ INITIAL_CONFIGS: dict[str, dict[str, Any]] = {
     "rag.query": {"search_mode": "hybrid", "top_k": 4, "hyde": False, "multi_query": False},
     "academic.search": {"source": "all", "max_results": 8},
     "web.search": {"engine": "searxng", "max_results": 8},
-    "research.deep": {"depth": "standard", "sources": ["web", "academic", "github", "direct"]},
+    "research.deep": {"level": "standard", "sources": ["web", "academic", "github", "direct"]},
     "http.request": {"method": "GET", "timeout": 30},
     "db.query": {"engine": "sqlite"},
     "web.browser": {"action": "content"},
@@ -250,7 +250,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "data.state": [{"title": "成功回数を原子的に加算", "config": {"operation": "increment", "namespace": "metrics", "key": "success_count", "delta": 1}}],
     "event.emit": [{"title": "レポート完成を通知", "config": {"event_name": "report.completed", "payload": {"report_id": "{{trigger.report_id}}"}}}],
     "human.form": [{"title": "担当者から修正内容を受け取る", "config": {"message": "修正内容を入力してください", "form_timeout_seconds": 86400, "inputs": [{"key": "comment", "label": "修正内容", "type": "paragraph", "required": True, "maxLength": 2000}]}}],
-    "research.deep": [{"title": "標準の技術調査", "config": {"topic": "{{trigger.topic}}", "depth": "standard", "sources": ["web", "academic", "github", "direct"]}}],
+    "research.deep": [{"title": "標準の技術調査", "config": {"topic": "{{trigger.topic}}", "level": "standard", "sources": ["web", "academic", "github", "direct"]}}],
     "ai.route": [{"title": "利用可能なruntimeを自動選択", "config": {"strategy": "balanced", "min_context": 0, "min_free_vram_mb": 0, "allow_unavailable": False}}],
 }
 

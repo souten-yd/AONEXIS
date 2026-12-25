@@ -6,8 +6,9 @@ import logging
 import re
 from pathlib import Path
 
-from app.schemas.assistant import AssistantPlan, ResearchEvaluation, ResearchStep  # noqa: F401 - 他から assistant_planner.ResearchStep で使う
+from app.schemas.assistant import AssistantPlan, ResearchStep  # noqa: F401 - 他から assistant_planner.ResearchStep で使う
 from app.workflows.chat_router import _llm
+from app.workflows.research_levels import MODE_LEVEL
 
 logger = logging.getLogger(__name__)
 
@@ -28,12 +29,9 @@ def routing_words() -> dict[str, tuple[str, ...]]:
     return {key: tuple(str(w).lower() for w in raw.get(key, ())) for key in _FALLBACK_WORDS}
 
 
-DEPTH_BY_MODE = {"web": "quick", "academic": "standard", "research": "standard", "deep": "deep"}
-
-
 def _with_depth(plan: AssistantPlan) -> AssistantPlan:
-    """調べる深さ（速い / 標準 / 深い）を mode から付ける。チャットは None。"""
-    plan.depth = DEPTH_BY_MODE.get(plan.mode)
+    """調べる深さ（さっと・しっかり）を mode から付ける。チャットは None。"""
+    plan.depth = MODE_LEVEL.get(plan.mode)
     return plan
 
 
@@ -58,20 +56,6 @@ PLAN_SCHEMA = {
         "max_iterations": {"type": "integer", "minimum": 1, "maximum": 5},
     },
 }
-
-EVALUATION_SCHEMA = {
-    "type": "object", "additionalProperties": False,
-    "required": ["sufficient", "reason", "next_steps"],
-    "properties": {
-        "sufficient": {"type": "boolean"},
-        "reason": {"type": "string", "maxLength": 200},
-        "next_steps": {
-            "type": "array", "maxItems": 3,
-            "items": PLAN_SCHEMA["properties"]["steps"]["items"],
-        },
-    },
-}
-
 
 def _contains(text: str, words: tuple[str, ...]) -> bool:
     return any(word in text for word in words)
@@ -149,22 +133,3 @@ async def decide(query: str, base_url: str, model: str, api_key: str = "", conte
     except Exception as exc:
         logger.warning("AIアシスタントのLLM判定をruleへfallback: %s", type(exc).__name__)
         return AssistantPlan(mode="chat", reason="LLM判定を利用できないため通常対話へフォールバック", decided_by="fallback")
-
-
-async def evaluate(
-    query: str, evidence_summary: str, base_url: str, model: str, api_key: str = "",
-) -> ResearchEvaluation:
-    prompt = (
-        "元の依頼に答える根拠が十分か評価してください。不足時だけ、重複しない追加検索を最大3件返してください。"
-        "指定JSON以外は出力しません。\n\n依頼:\n" + query + "\n\n現在の根拠:\n" + evidence_summary[:12000]
-    )
-    try:
-        raw = await _llm(
-            [{"role": "system", "content": "あなたは調査品質の評価器です。"}, {"role": "user", "content": prompt}],
-            base_url, model, api_key, temperature=0, max_tokens=768, disable_thinking=True,
-            response_format={"type": "json_schema", "name": "research_evaluation", "schema": EVALUATION_SCHEMA, "strict": True},
-        )
-        return ResearchEvaluation.model_validate(_json_object(raw))
-    except Exception as exc:
-        logger.warning("複合調査の不足評価を省略: %s", type(exc).__name__)
-        return ResearchEvaluation(sufficient=True, reason="再評価を利用できないため収集済み根拠で要約")

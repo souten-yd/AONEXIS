@@ -80,7 +80,7 @@
 - `backend/app/models_mgmt/parallel_slots.py`（新規）: `slots_of`（ランタイムで 1 か n）・`helper_slots`（n-1、上限 8）・`background_parallel(base_url, model, override)`。モデルは宛先のポート（`local_llm.instance_for_port`）か別名（`local_llm.find`）で特定する。特定できない・設定が壊れているローカルは 1 本。外部 API はスロットを持たないので従来の 4 本。
 - `workflows/research_intent.py`: `investigate` の観点ごとの処理（選別 → ページ読み取り → その観点の LLM 処理 `digest`）を、観点をまたいで並べて走らせる。ページ読み取りは観点をまたいで共有の Semaphore で総数 `READ_PARALLEL`、`digest`（LLM を呼ぶ処理）は `background_parallel` 本までの Semaphore。並列 1 なら LLM 処理は順に。観点をまたぐ重複 URL の除外は並べる前に順に決める。足りない観点の判定 `_evaluate` は 1 回の呼び出しなのでそのまま。
 - 現状 `digest` は未接続（None）。今の調査にはチャットの LLM で観点ごとに要約する処理がまだ無く、第 2 段で接続する。第 1 段は、その受け皿（本数の決め方・Semaphore）と設定・試験までを入れた。
-- 設定: 設定 → API キー → 調べる量 に「LLM を同時に使う本数」（`research_keys.LIMITS["llm_parallel"]`、0〜8、0 は自動）。0 以外は上書きで、スロット数と 8 を超えない。伸びないランタイムは上書きでも 1。
+- 設定: 設定 → 機能ごとの AI → 調査 → 調査の動かし方 に「LLM を同時に使う本数」（`research_keys.LIMITS["llm_parallel"]`、0〜8、0 は自動）。0 以外は上書きで、スロット数と 8 を超えない。伸びないランタイムは上書きでも 1。
 - 会話の生成と裏の LLM 処理がスロットを取り合わない: 本数が n-1 までなので、会話の 1 本分は常に空く。
 - 見えるようにする点（同時数の画面表示）は第 1 段では入れていない。
 

@@ -668,7 +668,7 @@ def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
             assert await kwargs["academic_search"]("query", 1) == []
             assert await kwargs["page_fetch"]("https://fixture.invalid/secret", 100) == ""
             assert await specialized_search("patent", "query", 1) == []
-            assert not kwargs["snowball_mode"] and kwargs["check_links"] is None
+            assert not kwargs.get("snowball_mode") and kwargs.get("check_links") is None and not kwargs["search_mode"] and not kwargs["compare_allowed"]
         # 実際の Deep 情報源ハンドラーとレポート組み立てを使う。探索・外部通信だけを置換。
         sources = []
         for kind in requested_source_types:

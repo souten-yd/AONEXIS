@@ -472,7 +472,7 @@ def test_investigation_stops_at_the_round_limit_and_says_when_nothing_matches():
     assert "見つかりませんでした" in ri.build_context(inv, {}, now=NOW)
     one = run(ri.investigate(ri.Intent(goal="g", aspects=[ri.Aspect("観点", ["x one"])], simple=True), searx=searx, base_url="b", model="m",
                              rounds=ri.ROUNDS["simple"], now=NOW, llm=llm, read=read, ranker=ranker))
-    assert one.rounds == 1 and ri.ROUNDS == {"simple": 1, "normal": 3, "deep": 5}
+    assert one.rounds == 1 and ri.ROUNDS == {"simple": 1, "normal": 3}
 
 
 def _count_reads(intent, **kwargs):
@@ -493,17 +493,17 @@ def _count_reads(intent, **kwargs):
     return inv, read_urls
 
 
-def test_pages_read_per_aspect_follow_depth_setting_and_latest_floor():
-    """読む件数は深さ（速い 3・ふつう 5・深い 8）で変わり、設定の値が基準になる。時事は速くても最低 5 件。"""
+def test_pages_read_per_aspect_and_latest_floor():
+    """読む件数は、簡単な問い 3・ふつう 5。時事は簡単でも最低 5 件。
+    深い（8 件・5 周）は呼び出し元が無く、件数の設定（read_per_aspect）もやめたので外した（2026-12-25。docs/design-research-renewal.md）。"""
     plain = lambda **kw: ri.Intent(goal="g", subjects=["x"], aspects=[ri.Aspect("観点", ["x one"])], **kw)  # noqa: E731
-    assert [ri.read_per_aspect(d, plain()) for d in ("simple", "normal", "deep")] == [3, 5, 8]
-    assert [ri.read_per_aspect(d, plain(), 8) for d in ("simple", "normal", "deep")] == [6, 8, 10]    # 設定を増やすと全部増える（上限 10）
+    assert [ri.read_per_aspect(d, plain()) for d in ("simple", "normal")] == [3, 5]
+    assert [ri.read_per_aspect(d, plain(), 8) for d in ("simple", "normal")] == [6, 8]
     assert ri.read_per_aspect("simple", plain(freshness="latest")) == 5 and ri.read_per_aspect("simple", plain(date_sensitive=True)) == 5
     _, quick = _count_reads(plain(simple=True), rounds=1)
     _, normal = _count_reads(plain(), rounds=3)
-    _, deep = _count_reads(plain(), rounds=5)
     _, news = _count_reads(plain(simple=True, freshness="latest"), rounds=1)
-    assert (len(quick), len(normal), len(deep), len(news)) == (3, 5, 8, 5)
+    assert (len(quick), len(normal), len(news)) == (3, 5, 5)
     _, more = _count_reads(plain(simple=True), rounds=1, read_base=9)
     assert len(more) == 7
 
@@ -519,15 +519,15 @@ def test_research_limits_are_clamped_and_saved(monkeypatch, tmp_path):
     from app.workflows import research_keys as rk
 
     monkeypatch.setattr(rk, "data_dir", lambda: tmp_path)
-    assert rk.limits() == {"read_per_aspect": 5, "max_sources": 20, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0, "dr_dig_auto": 0, "dr_dig_depth": 2, "dr_dig_concepts": 6}
-    rk.set_limits({"read_per_aspect": "8", "max_sources": "30"})
-    assert rk.limits() == {"read_per_aspect": 8, "max_sources": 30, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0, "dr_dig_auto": 0, "dr_dig_depth": 2, "dr_dig_concepts": 6}
-    for bad in ({"read_per_aspect": "1"}, {"max_sources": "99"}, {"read_per_aspect": "abc"}, {"x": "3"}):
+    default = {"llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_plan_confirm": 0}      # やめた 18 個は test_research_plan_confirm で確かめる
+    assert rk.limits() == default
+    rk.set_limits({"llm_parallel": "4", "verify_minutes": "30"})
+    assert rk.limits() == {**default, "llm_parallel": 4, "verify_minutes": 30}
+    for bad in ({"verify_minutes": "0"}, {"llm_parallel": "99"}, {"verify_minutes": "abc"}, {"x": "3"}):
         with pytest.raises(rk.ResearchKeyError):
             rk.set_limits(bad)
     rk.reset_limits()
-    assert rk.limits() == {"read_per_aspect": 5, "max_sources": 20, "llm_parallel": 0, "llm_reserve": 0, "verify_minutes": 20, "dr_context": 0, "dr_search": 0, "dr_writing": 0, "dr_citation": 0, "dr_scale": 0, "dr_roles": 0, "dr_plan_confirm": 0, "dr_chunks_only": 0, "dr_snowball": 0, "dr_oa_fetch": 3, "dr_style": 0, "dr_compare_auto": 0, "dr_compare_n": 8, "dr_intent": 0, "dr_dig_auto": 0, "dr_dig_depth": 2, "dr_dig_concepts": 6}
-
+    assert rk.limits() == default
 
 
 def test_unselected_candidate_is_available_in_later_round(monkeypatch):

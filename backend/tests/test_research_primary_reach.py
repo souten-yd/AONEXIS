@@ -1,15 +1,17 @@
 """Deep Research 一次資料への到達（第 1 弾）の回帰試験。
 
 目的: 論文の本文の場所を OpenAlex の情報（連絡先なし）から選ぶこと・連絡先が空なら Unpaywall を呼ばず mailto も付けないこと・
-本文を取る枠が設定値であること・検索元の失敗が診断に残ること・OpenAlex の 429 を 1 回だけやり直すこと。
+本文を取る枠が深さで決まること・検索元の失敗が診断に残ること・OpenAlex の 429 を 1 回だけやり直すこと。
 根拠: ~/ControlDeck-評価/2026-12-18-調査の一次資料到達と5段階.md（Unpaywall が架空の連絡先で 422・本文を取る枠が先頭 3 件だけ）。外へは出ない（模擬）。
 """
 import asyncio
+import dataclasses
 
 import httpx
 import pytest
 
 from app.workflows import external_search as ext
+from app.workflows import research_budget as rbud
 from app.workflows import research_keys as rk
 from app.workflows.deep_research import run_deep_research
 
@@ -21,11 +23,9 @@ def run(coro):
 @pytest.fixture(autouse=True)
 def _clean(monkeypatch):
     rk.set_contact_email("")
-    rk.set_limits({"dr_oa_fetch": "3"})
     monkeypatch.setattr(ext, "RETRY_WAIT_S", 0)
     yield
     rk.set_contact_email("")
-    rk.set_limits({"dr_oa_fetch": "3"})
 
 
 def _mock(monkeypatch, handler):
@@ -130,25 +130,20 @@ def test_openalex_429_twice_is_an_error(monkeypatch):
     assert len(calls) == 2
 
 
-def test_dblp_robot_check_and_arxiv_bad_xml_are_recorded_as_search_errors(monkeypatch):
-    def handler(request):
-        if request.url.host == "dblp.org":
-            return httpx.Response(202, text="<html><title>Making sure you're not a bot!</title></html>")
-        return httpx.Response(200, text="Rate exceeded. busy")
-
-    _mock(monkeypatch, handler)
+def test_stopped_dblp_is_not_called_and_arxiv_bad_xml_is_a_search_error(monkeypatch):
+    """DBLP はロボット確認の応答しか返らないのでやめた（2026-12-25）。保存済みの Workflow に残る選択には、通信せずに理由を返す。"""
+    sent = _mock(monkeypatch, lambda request: httpx.Response(200, text="Rate exceeded. busy"))
+    assert "dblp" not in ext.FEDERATED_SOURCES
     out = run(ext.federated("q", 3, ["dblp", "arxiv"]))
-    assert "ロボット確認" in out["errors"]["dblp"] and "XML でない" in out["errors"]["arxiv"]
+    assert "やめました" in out["errors"]["dblp"] and "XML でない" in out["errors"]["arxiv"] and all(r.url.host != "dblp.org" for r in sent)
 
 
 # ---- 本文を取る枠 ----
 
-def test_limit_is_a_setting_with_cap():
-    assert rk.limits()["dr_oa_fetch"] == 3
-    rk.set_limits({"dr_oa_fetch": "6"})
-    assert rk.limits()["dr_oa_fetch"] == 6
-    with pytest.raises(rk.ResearchKeyError):
-        rk.set_limits({"dr_oa_fetch": "13"})
+def test_quota_is_decided_by_the_depth_not_by_a_setting():
+    """設定 dr_oa_fetch はやめた。しっかりは 1 周 3 件（前の既定）、とことんは 6 件。"""
+    assert "dr_oa_fetch" in rk.RETIRED and "dr_oa_fetch" not in rk.limits()
+    assert (rbud.TABLE["standard", "auto"].papers, rbud.TABLE["thorough", "auto"].papers) == (3, 6)
 
 
 def _research(n_papers, per_round, resolve=None, fetch=None, notes=None):
@@ -173,7 +168,7 @@ def _research(n_papers, per_round, resolve=None, fetch=None, notes=None):
 
     return run(run_deep_research("alpha の論文", complete=complete, web_search=web, academic_search=academic,
                                  page_fetch=fetch or default_fetch, verify=False, search_mode=True, resolve_oa=resolve,
-                                 oa_fetch_per_round=per_round, search_notes=notes, max_rounds=2))
+                                 budget=dataclasses.replace(rbud.TABLE["standard", "auto"], papers=per_round), search_notes=notes))
 
 
 async def _no_resolve(url):
@@ -181,7 +176,7 @@ async def _no_resolve(url):
 
 
 @pytest.mark.parametrize("per_round", [3, 5, 0])
-def test_oa_fetch_quota_follows_setting(per_round):
+def test_oa_fetch_quota_follows_the_table(per_round):
     fetched = []
 
     async def fetch(url, limit):
@@ -189,7 +184,7 @@ def test_oa_fetch_quota_follows_setting(per_round):
         return "本文 " * 300
 
     _research(12, per_round, resolve=_no_resolve, fetch=fetch)
-    assert len(fetched) == per_round * 2     # 2 周。1 周あたり設定の件数まで（取った論文は取り直さない）
+    assert len(fetched) == per_round * 2     # 2 周。1 周あたり表の件数まで（取った論文は取り直さない）
 
 
 def test_falls_back_to_arxiv_when_publisher_fails():
