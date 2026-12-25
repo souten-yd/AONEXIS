@@ -644,6 +644,35 @@ def _is_ddg_ad(href: str) -> bool:
     return (host == "duckduckgo.com" or host.endswith(".duckduckgo.com")) and parts.path == "/y.js"
 
 
+class Pace:
+    """1 つの相手への送り方。続けて送るのは burst 本までで、その後は every 秒に 1 本。断られたら rest 秒は送らない。
+    3 秒足らずに 11 本を送ると DuckDuckGo に断られ、続く検索も全部断られた（2026-12-25 実測）。"""
+
+    def __init__(self, burst: int, every: float, rest: float) -> None:
+        self.burst, self.every, self.rest = burst, every, rest
+        self.due = self.closed = 0.0      # 次の 1 本の番・断られた後に送り始めてよい時刻
+
+    def refused(self) -> None:
+        self.closed = time.monotonic() + self.rest
+
+    @property
+    def resting(self) -> bool:
+        return time.monotonic() < self.closed
+
+    async def turn(self) -> None:
+        now = time.monotonic()
+        self.due = max(self.due, now) + self.every
+        try:
+            await asyncio.sleep(max(0.0, self.due - now - self.burst * self.every))
+        except asyncio.CancelledError:      # 送らずにやめた分の番を返す
+            self.due -= self.every
+            raise
+
+
+DUCK_PACE = Pace(burst=7, every=2.5, rest=60)
+DUCK_REFUSED = "DuckDuckGo に検索を断られました（{}）。時間をおいて試してください"
+
+
 async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict]:
     """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。広告は入れない。
     断られて（202 のロボット確認・403・429 など）結果が無いときは、0 件ではなく失敗にする。"""
@@ -651,6 +680,9 @@ async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict
     from bs4 import BeautifulSoup
 
     results: list[dict] = []
+    await DUCK_PACE.turn()
+    if DUCK_PACE.resting:
+        raise SearchEngineError(DUCK_REFUSED.format("少し前"))
     try:
         r = await _get("https://html.duckduckgo.com/html/", params={"q": query, **({"df": period} if period else {})}, accept="text/html",
                        headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
@@ -667,7 +699,8 @@ async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict
         results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
                         "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
     if not results and r.status_code != 200:
-        raise SearchEngineError(f"DuckDuckGo に検索を断られました（{r.status_code}）。時間をおいて試してください")
+        DUCK_PACE.refused()
+        raise SearchEngineError(DUCK_REFUSED.format(r.status_code))
     return results
 
 

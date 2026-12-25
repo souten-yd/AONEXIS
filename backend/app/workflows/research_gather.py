@@ -34,7 +34,7 @@ SNIPPET_CHARS = 12_000
 PER_DOMAIN = 3             # 1 つの組織のドメインから本文を読むページの数（調査の全体で）
 PAGE_CHARS = 300           # これより短い本文は、読めなかった物として扱う（「ブラウザを確認しています」などの画面）
 SPARE = 1.5                # 読めないページの分、余計に試してよい倍率
-ENOUGH = 0.9               # 頼んだページのこの割合が読めたら、残りの数ページ（と論文の検索）は待たずに次の周で受け取る
+ENOUGH = 0.9               # 頼んだページのこの割合が読めたら、残りの数ページと検索は待たずに次の周で受け取る
 PAPER_SOURCES = ("openalex", "openalex_recent", "arxiv", "europepmc")      # 要旨が付いて返る検索元
 LATE = "時間の上限"
 
@@ -144,7 +144,7 @@ class Gatherer:
 
     async def collect(self, asks: list[Ask], *, pages: int, stage_s: float = STAGE_S) -> Round:
         """1 周分を集める。pages は本文を読むページの数。頼んだ物が全部返るか、段の締め切りで戻る。
-        ページがほぼそろえば、遅い数ページと論文の検索は待たない（次の周で受け取る）。"""
+        ページがほぼそろえば、遅い数ページと残りの検索は待たない（裏で続け、次の周で受け取る）。"""
         now = time.monotonic
         begun, rnd = now(), Round(len(self.rounds) + 1)
         self.rounds.append(rnd)
@@ -190,18 +190,21 @@ class Gatherer:
             else:
                 self._domains[_domain(source["url"])] -= 1      # 読めなかった分の枠は、同じドメインの別のページに返す
 
+        def send(ask: Ask) -> None:
+            if self.allow is not None and not self.allow():
+                return
+            record = {"provider": ask.source, "query": ask.query, "aspect": ask.aspect, "round": rnd.number, "failed": LATE}
+            self.searches.append(record)
+            rnd.searches += 1
+            self._jobs[asyncio.ensure_future(self.search(ask.source, ask.query, ask.limit))] = _Job("search", now(), rnd.number, ask, record)
+
         def start_searches() -> None:
             for _ in range(len(waiting)):
                 ask = waiting.popleft()
                 if ask.source == "web" and sum(j.ask.source == "web" for j in live("search")) >= self.web_parallel:
                     waiting.append(ask)      # 順番はそのまま（回し終えると元の並び）
                     continue
-                if self.allow is not None and not self.allow():
-                    continue
-                record = {"provider": ask.source, "query": ask.query, "aspect": ask.aspect, "round": rnd.number, "failed": LATE}
-                self.searches.append(record)
-                rnd.searches += 1
-                self._jobs[asyncio.ensure_future(self.search(ask.source, ask.query, ask.limit))] = _Job("search", now(), rnd.number, ask, record)
+                send(ask)
 
         def start_pages() -> None:
             nonlocal tried
@@ -245,7 +248,10 @@ class Gatherer:
             active = {t: j for t, j in self._jobs.items() if not j.late}
             if not active or now() >= end:
                 break
-            if got and got >= pages * ENOUGH and not paper_left and not waiting and all(j.ask is None or j.ask.source in PAPER_SOURCES for j in active.values()):
+            if got and got >= pages * ENOUGH and not paper_left:
+                for ask in waiting:      # 残りの検索は、間隔を空けて送る相手でも待たない。次の段の裏で続け、次の周で受け取る
+                    send(ask)
+                waiting.clear()
                 break
             due = min(end, *(j.started + (self.search_s if j.kind == "search" else self.page_s) for j in active.values()))
             done, _ = await asyncio.wait(self._jobs, timeout=max(0.0, due - now()), return_when=asyncio.FIRST_COMPLETED)
