@@ -200,6 +200,9 @@ _ONLY = re.compile(r"に限[りるっ]|限定|のみ")
 _ONLY_KEPT = re.compile(r"限|のみ|だけ|場合|とき")
 _GUESS = re.compile(r"推計|推定|試算|概算")
 _MEAN = re.compile(r"平均|\baverage\b|\bmean\b")
+# 平均がその値に掛かっている所だけ。「平均2kW・1日8時間」の 1日 や、「12.4円（全国平均の灯油価格で計算）」の 12.4円 は平均ではない（2026-12-25 の暖房の問いで「1は平均」と足した）
+_MEAN_BEFORE = re.compile(r"(?:平均|\baverage\b|\bmean\b)[^\d・、,。;；)）]{0,8}$")
+_MEAN_AFTER = re.compile(r"[\d.,]+[^\d・、,。;；]{0,10}?(?:[(（]\d{1,6}[^\d・、,。;；]{1,6}?)?(?:平均|\baverage\b|\bmean\b)(?!の|価格|気温)")
 
 
 # 比べた相手は、すぐ前の文に書いて、次の文では略すことが多い（「…24% to 60% improvement over PyTorch. … the speedup gets boosted (2x - 3.2x).」）
@@ -225,7 +228,7 @@ def dropped_means(claim: str, evidence: str) -> list[str]:
     """根拠の文では平均の値なのに、「平均」を付けずに書いた数値（「12円は平均」の形で返す）。"""
     c, e = rm.normal(claim), rm.normal(evidence)
     same = {(v, u) for v, u, _ in rm.figures(c)}
-    return [] if _MEAN.search(c) else list(dict.fromkeys(f"{rm.shown(v, u)}は平均" for v, u, at in rm.figures(e) if (v, u) in same and _MEAN.search(e[max(0, at - 6):at + 18])))
+    return [] if _MEAN.search(c) else list(dict.fromkeys(f"{rm.shown(v, u)}は平均" for v, u, at in rm.figures(e) if (v, u) in same and (_MEAN_BEFORE.search(e[max(0, at - 14):at]) or _MEAN_AFTER.match(e[at:at + 24]))))
 
 
 def dropped_only(claim: str, evidence: str) -> bool:
