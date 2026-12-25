@@ -107,6 +107,7 @@ class Group(NamedTuple):
     about: str = ""                                   # 書き手に見せる観点の説明（空なら title）
     each: int = 1                                     # 1 件の資料から書き出す行の数の上限（資料が少ない調べでは増やす）
     chapter: Callable[[list[dict], Callable[[dict], str]], str] | None = None
+    most: int = 0                                     # 書き出す行の数の上限（0 なら、資料の数と each から決める）
     trim: Callable[[list[Row]], list[Row]] | None = None      # 書けた行のうち、載せる物を選ぶ（照合の前に減らす）
 
 
@@ -147,7 +148,7 @@ SYSTEM = (
 # 文の番号を先に書かせる。文の終わりに付けさせると、同じ項目を上限まで繰り返す暴走が 8 観点中 2 つで起きた（2026-12-25 Mac の Gemma 4 26B）
 LIST_RULES = (
     "下の観点について、資料から分かる事を、{rows}箇条書きで並べてください。\n"
-    "- 1 項目は「- 」で始まる 1〜2 文（「だ・である」で 120 字以内）。終わりに、その内容が書いてある文の番号を付ける。例:\n"
+    "- 1 項目は「- 」で始まる 1〜2 文（「だ・である」で 150 字以内）。資料の文をほぼそのまま写し（英語は訳す）、縮めて条件を落とさない。「上記」「この」は、指す物の名前に直す。終わりに、その文の番号を付ける。例:\n"
     "- 〇〇の価格は 2025 年に平均 △△ 円だった（A 社が集めた見積もり 20 件）。[12.3]\n"
     "- 1 つの項目に入れるのは 1 つの事柄だけ。別々の資料の内容を 1 文に混ぜない。複数の資料が同じ事を述べているときだけ、番号を並べて付ける。\n"
     "- だれの・何の話かと、値の条件（時期・対象・件数・比べた相手・目安や試算や予定の別）を入れる。前後の文にある断りを落とさない。1 つの会社や施設だけの話は、その名前を主語にする。\n"
@@ -237,8 +238,8 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         """観点 1 つ分の主張。書けなかったときは、報告に載せる文。"""
         nonlocal over
         aspect, numbers, about = group.title, group.numbers, group.about or group.title
-        each, most = group.each, min(max(rr.MOST, len(numbers)), len(numbers) * group.each)
-        shape = "1 件の資料につき、いちばん大事なことを 1 つずつ" if each == 1 else f"1 件の資料につき {each} つまで、全部で {most} つまで"
+        each, most = group.each, group.most or min(max(rr.MOST, len(numbers)), len(numbers) * group.each)
+        shape = "" if group.most else "1 件の資料につき、いちばん大事なことを 1 つずつ" if each == 1 else f"1 件の資料につき {each} つまで、全部で {most} つまで"
         others = "" if group.chapter else "・".join(g.title for g in groups if not g.chapter and g is not group)
         others = others and f"\nほかの観点（{others}）は別に書くので、ここには書かない。"
         if not numbers:
@@ -422,7 +423,9 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     written, proved = rcc.answers(picked, rows) if picked else [], []
     # 確かめ切れていない行をつなぐと、確かめた文に見える。言い切れるかを確かめないときも、つないだ文は使わない。どちらも、使った行を（判定も付いたまま）置く
     sure = [i for i, (_, used) in enumerate(written) if judged and all(rcc.firm(rows[n]) for n in used)]
-    if sure:      # 行をつないで書いた答えは、もとの行だけで言い切れると確かめた物だけを残す
+    # 2 つ目からの答えは、使った行を条件ごとそのまま置く。書き直させると、行にあった条件（比べた時期・試算の前提）が落ち、別の行の値と 1 文に混ざった（2026-12-26 の伏せた採点で、結論の 3 行に 1 行）
+    sure = [i for i in sure if i == 0]
+    if sure:      # 行をつないで書いた、先頭の答えは、もとの行だけで言い切れると確かめたときだけ使う
         asking = [written[i] for i in sure]
         told, _ = await ask(concluding, rcc.check_prompt(asking, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
         proved = [sure[k] for k in rcc.proved(told, asking, rows)]
@@ -430,7 +433,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     shown = {i: rcc.needed(*written[i], rows) for i in proved}
     lead = [(i, checker.compose("結論", written[i][0], [rows[n] for n in used])) for i, used in shown.items()]
     told = {n for used in shown.values() for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
-    refused = {i: used for i, (_, used) in enumerate(written) if i not in proved}      # 言い切れなかった答えの代わりに、使おうとした行を、その答えの所にそのまま置く
+    refused = {i: rcc.needed(*written[i], rows) for i in range(len(written)) if i not in proved}      # ほかの答えの所には、その答えを言うのに要る行を、そのまま置く
     more = rcc.beside([c["text"] for _, c in lead], [rows[n] for n in rcc.in_turn(list(refused.values()), rows) if n not in told])
     if picked:
         more += rcc.fill([c["text"] for c in [*(c for _, c in lead), *more]], rows, [*more, *(rows[n] for n in told)], own_chapter, [query, *asked])

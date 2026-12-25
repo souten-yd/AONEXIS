@@ -347,10 +347,30 @@ def whole(shelf: Shelf, n: int, s: int) -> str:
     return text if re.search(r"[.。!?！？)）|:]\s*$", text) else f"{text} {shelf.text(n, s + 1)}".strip()
 
 
+_YEAR = re.compile(r"(?:(?:19|20)\d\d|(?:令和|平成)\s?(?:\d{1,2}|元))\s?年(?:度|\s?\d{1,2}\s?月)?")
+_SURVEY = re.compile(r"調査|アンケート|統計|集計|白書")
+_DATED = re.compile(rf"{_YEAR.pattern}|(?<![\d.])(?:19|20)\d\d(?!\d)|(?:前年|昨年|今年|本年|去年)")
+
+
+def undated(claim: str, points: list[Point], shelf: Shelf) -> str:
+    """調査や統計の値なのに、いつの物かを落としているなら、その時期（「2019年の調査」）。根拠の文と、その前置きの文に、時期が 1 つだけ書いてあるときだけ。
+    2019 年と 2021 年の調査が、時期の無いまま今の事として並び、食い違って見えた（2026-12-26 の伏せた採点）。"""
+    if not rm.figures(rm.normal(claim)) or _DATED.search(claim):
+        return ""
+    found = set()
+    for n, s in points:
+        text = f"{shelf.text(n, shelf.lead(n, s))} {shelf.text(n, s)}"
+        years = {"".join(m[0].split()) for m in _YEAR.finditer(text) if not re.match(r"\s?(?:から|[〜~～以])", text[m.end():])}
+        if not (kind := _SURVEY.search(text)) or len(years) != 1:
+            return ""
+        found.add(f"{years.pop()}の{kind[0]}")
+    return found.pop() if len(found) == 1 else ""
+
+
 def left_out(claim: str, points: list[Point], shelf: Shelf) -> list[str]:
     """決まりで見つかる、落とした言い方。そのまま文に足せる形。"""
     pointed = " ".join(shelf.text(n, s) for n, s in points)
-    return dropped_limits(claim, pointed) or dropped_means(claim, pointed)
+    return dropped_limits(claim, pointed) or dropped_means(claim, pointed) or list(filter(None, [undated(claim, points, shelf)]))
 
 
 def holds(words: str, evidence: str) -> bool:

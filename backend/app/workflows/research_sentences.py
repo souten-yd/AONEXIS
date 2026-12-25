@@ -17,6 +17,7 @@ from app.workflows.claim_check import _terms
 
 MIN_CHARS, MAX_CHARS = 30, 240      # これより短い行（表の升・見出し）は次とつなぎ、長い文は読点か空白で切る
 PLACE_CHARS = 40                    # 見出し 1 つを見せる字数
+LEAD_CHARS, LEAD_REACH = 120, 8     # 前置きの文（「東京都墨田区では、以下の改正を…」）を見せる字数と、いくつ下の文までに付けるか
 COLUMN_CHARS = 16                   # 表の列の名前を見せる字数
 CELLS_CHARS = 140                   # 短い行が続く所（表）を 1 つにまとめる長さ
 Point = tuple[int, int]             # (資料の番号, 文の番号)。どちらも 1 始まり。文の 0 は「資料だけ」
@@ -95,6 +96,10 @@ _HEDGE = re.compile(r"^\W{0,3}(?:ただし|しかし|もっとも|なお|一方|
 _ABOUT_PAGE = re.compile(r"^\W*(?:最終更新|更新日|公開日|掲載日|投稿日|last (?:updated|modified)|(?:updated|published|posted) on)[^。]{0,40}。?$", re.I)
 
 
+# 下に並ぶ物が何の話か（どこの・いつの・何人の）を言う前置き。離れた下の行だけを渡すと、墨田区の条例を全国の決まりとして、2019 年の調査を今の話として書いた（2026-12-26 の伏せた採点）
+_LEADS = re.compile(r"以下(?:の|に|は|が)|下記|下の(?:表|図|一覧)|次の(?:とおり|通り|よう|表|一覧|[0-9０-９一二三四五六七八九]+\s?(?:つ|点|種類))|次に(?:示|挙)|表の(?:とおり|通り)|\bas follows\b|\bthe following\b|[:：]\s*$", re.I)
+
+
 def hedged(text: str) -> bool:
     """前の文の値や言い切りに、条件や断りを付ける文か。"""
     return bool(_HEDGE.search(text))
@@ -131,8 +136,11 @@ def _beside(sentences: list[Sentence], i: int) -> list[int]:
     伏せた採点の 4 回目で、間違いの多くがこれだった（2026-12-25。docs/design-research-renewal.md §10）。"""
     def plain(j: int) -> bool:
         return 0 <= j < len(sentences) and "|" not in sentences[j].text and not _LINKS.search(sentences[j].text)
-    if "|" in sentences[i].text:
-        return []
+    if "|" in sentences[i].text:      # 表の行には、表の始めの 2 つ（列の名前と、試算の前提になる行）
+        top = i
+        while top and "|" in sentences[top - 1].text and not sentences[top].text.startswith("#"):
+            top -= 1
+        return [j for j in (top, top + 1) if j < i]
     return [j for j, new in ((i + 1, i + 1), (i - 1, i)) if plain(j) and not sentences[new].text.startswith("#")]
 
 
@@ -255,6 +263,16 @@ class Shelf:
             path = [p for p in path if p[0] < len(own[s - 1].text) - len(own[s - 1].text.lstrip("#"))]
         return " ＞ ".join(name for _, name in path[-2:])
 
+    def lead(self, n: int, s: int) -> int:
+        """文の上にある、前置きの文の番号（同じ見出しの下の、いちばん近い物。無ければ 0）。"""
+        own = self.sentences(n)
+        for k in range(s, max(1, s - LEAD_REACH), -1):
+            if own[k - 1].text.startswith("#"):
+                return 0
+            if _LEADS.search(own[k - 2].text) and "|" not in own[k - 2].text and not _LINKS.search(own[k - 2].text):
+                return k - 1
+        return 0
+
     def around(self, n: int, s: int) -> str:
         """文を選ぶときに、文の語に数える言葉（見出しと列の名前）。"""
         one = self.sentences(n)[s - 1]
@@ -284,10 +302,14 @@ class Shelf:
         return " ".join(out) or self.text(n, s)
 
     def lines(self, points: Iterable[Point], mark: Iterable[Point] = ()) -> list[str]:
-        """文を番号つきで並べる。見出しの所が変わるたびに〔見出し〕の行を、間の文を飛ばした所に「…」を挟む。mark の文には「→」を付ける。"""
+        """文を番号つきで並べる。見出しの所が変わるたびに〔見出し〕の行を、間の文を飛ばした所に「…」を挟む。mark の文には「→」を付ける。
+        並べない文が前置き（「2019 年の調査では次のとおり」）なら、それも〔 〕に入れる。"""
+        points = list(points)
         out, last, before, mark = [], ("", 0), (0, 0), set(mark)
         for n, s in points:
-            if (here := self.place(n, s)) and (here, n) != last:
+            lead = self.lead(n, s)
+            told = self.text(n, lead)[-LEAD_CHARS:] if lead and (n, lead) not in points else ""
+            if (here := " ＞ ".join(filter(None, (self.place(n, s), told)))) and (here, n) != last:
                 out.append(f"〔{here}〕")
             elif before[0] == n and s > before[1] + 1:
                 out.append("…")

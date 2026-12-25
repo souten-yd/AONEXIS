@@ -25,7 +25,7 @@ class Budget:
     pool: int = 240            # 集める候補の上限
     fetch: int = 32            # 1 周に本文を読むページの数
     papers: int = 0            # 1 周に本文（open access）を取りに行く論文の数
-    full_chars: int = 900      # 1 件の資料から渡す字数の上限
+    full_chars: int = 1_200      # 1 件の資料から渡す字数の上限
     verify_s: float = 0        # 照合の時間の上限（設定 verify_minutes の方が短ければ、短い方。0 = 設定だけ）
     entities: int = 0          # 表に並べる対象の数の上限（0 = 表を作らない）
     concepts: int = 0          # 図に出す言葉の数の上限（0 = 図を作らない）

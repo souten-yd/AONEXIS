@@ -542,7 +542,7 @@ def test_an_answer_without_a_subject_is_not_shown():
 def test_the_rows_for_a_refused_answer_stand_at_its_place():
     """目的: 結論を、聞かれた事の順に並べる。
     根拠: 1 つ目に聞かれた「失敗する理由」の答えが検査で落ち、代わりの行がいちばん後ろに置かれた（2026-12-25 の実物）。
-    対象: research_broad の結論。評価: 1 つ目が落ちても、その行（都の助成）が先頭に来て、確かめられた 2 つ目の答えが後に続く。"""
+    対象: research_broad の結論。評価: 1 つ目が落ちても、その行（都の助成）が先頭に来て、2 つ目の答えの行が後に続く。"""
     class Second(Llm):
         async def __call__(self, messages, *, max_tokens, response_format=None):
             if "答えごとに" in messages[0]["content"]:
@@ -551,7 +551,17 @@ def test_the_rows_for_a_refused_answer_stand_at_its_place():
 
     report, _, _ = write(Second("変えません", conclusion=f"- 都の助成は、国より多い。[4]\n- {ANSWER} [5][6]"))
     lead = report.split("## 結論")[1].split("\n## ")[0]
-    assert 0 < lead.index(ROWS[3][:12]) < lead.index(ANSWER[:20]) and "国より多い" not in lead
+    assert 0 < lead.index(ROWS[3][:12]) < lead.index(ROWS[4]) and "国より多い" not in lead
+
+
+def test_only_the_first_answer_may_reword_the_rows():
+    """目的: 結論の値から、条件が落ちない。
+    根拠: 一覧では「（問い合わせが最も多かった時期と比べた値）」と断ってあった 25% 減が、書き直した結論ではただの「25% 減」になり、別の行の値も 1 文に混ざった
+      （2026-12-26 の伏せた採点で、新しい版の結論の行は 3 行に 1 行が不正確だった）。
+    対象: research_broad の結論。評価: 先頭の答えは行をつないで書いてよい。2 つ目からは、答えに要る行を条件ごとそのまま置き、書き直した文は出さない。"""
+    report, _, _ = write(Llm("変えません", conclusion=f"- {ROWS[3]}[4]\n- {ANSWER} [5][6]"))
+    lead = report.split("## 結論")[1].split("\n## ")[0]
+    assert ANSWER not in lead and lead.index(ROWS[3][:12]) < lead.index(ROWS[4]) and ROWS[5] in lead
 
 
 def test_the_same_answer_in_other_words_is_kept_once():

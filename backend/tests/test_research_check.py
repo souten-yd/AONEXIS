@@ -517,3 +517,24 @@ def test_a_clinic_s_price_label_is_not_put_on_an_answer_without_a_price():
     row = {"id": "c1", "text": "費用は月 3,000 円で、3 年続ける。", "case": "ある医院の料金", "cited": [1], "points": [(1, 1)], "per_source": {"1": "supported"}, "verdict": "supported", "section": "費用"}
     said = lambda text: checker.compose("結論", text, [row])["text"]      # noqa: E731
     assert said("治療は 3 年続ける必要がある。") == "治療は 3 年続ける必要がある。" and "ある医院の料金" in said("費用は月 3,000 円である。")
+
+
+def test_a_survey_value_says_when_it_was_taken():
+    """目的: 調査や統計の値に、いつの物かを必ず付ける。
+    根拠: 2019 年と 2020 年の調査が、年の無いまま今の事として並び、「廃止の理由」が食い違って見えた（2026-12-26 の伏せた採点。1 本の報告で 5 行）。
+      過去の全記録 5,447 行で試し、30 行ほどに効いて、誤りは「2022年2月から9月までの間」を拾った 1 行だけだった。その形も除いた。
+    対象: research_judge.undated / left_out。評価: 根拠の文か前置きの文に時期が 1 つだけあれば、その時期を返す。時期がもう書いてある行・値の無い行・時期が 2 つある文・期間の始まり・調査でない文には、何も足さない。"""
+    from app.workflows import research_judge as rj
+    from app.workflows.research_sentences import Shelf
+
+    text = "\n\n".join(["観光庁が2019年に行った調査（223件が回答）では、廃止の理由は次のとおりでした。", "| 理由 | 割合 |\n| --- | --- |\n| 旅館業または特区民泊に切り替えるため | 57.8% |\n| 収益が見込めないため | 7.2% |",
+                        "## ほか\n\n令和2年11月の調査では、収益が見込めないためが49.1%で最も多くなりました。", "2019年の調査では7.2%でしたが、2020年の調査では49.1%に増えています。",
+                        "2022年2月から9月までの間に、施設の約4分の1が使わずに終わっていたことが調査で分かりました。", "この会社の売上は、2024年に30%増えて過去最高になりました。"])
+    shelf = Shelf([{"title": "", "snippet": text}])
+    at = {word: next(s for s, x in enumerate(shelf.sentences(1), 1) if word in x.text) for word in ("57.8%", "令和2年", "増えています", "4分の1", "30%")}
+    said = lambda claim, word: rj.undated(claim, [(1, at[word])], shelf)
+    assert said("廃止の理由は、旅館業への切り替えが57.8%で最も多い。", "57.8%") == "2019年の調査" == rj.left_out("廃止の理由は、旅館業への切り替えが57.8%で最も多い。", [(1, at["57.8%"])], shelf)[0]
+    assert said("収益が見込めないためが49.1%で最も多い。", "令和2年") == "令和2年11月の調査"
+    assert rj.mended("収益が見込めないためが49.1%で最も多い。", "令和2年11月の調査") == "収益が見込めないためが49.1%で最も多い（令和2年11月の調査）。"
+    assert not said("2019年は、旅館業への切り替えが57.8%で最も多い。", "57.8%") and not said("廃止の理由は、旅館業への切り替えが最も多い。", "57.8%")
+    assert not said("収益が見込めないためが49.1%に増えた。", "増えています") and not said("施設の約4分の1が使わずに終わった。", "4分の1") and not said("売上は30%増えた。", "30%")

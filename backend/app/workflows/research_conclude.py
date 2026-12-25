@@ -13,7 +13,7 @@ from collections.abc import Iterable
 from app.workflows import research_match as rm
 from app.workflows.claim_check import _terms
 from app.workflows.research_judge import subjectless
-from app.workflows.research_rows import marks
+from app.workflows.research_rows import loses, marks
 from app.workflows.research_sentences import unmarked
 
 MOST = 9                # 結論に置く行の数の上限
@@ -97,12 +97,12 @@ def needed(text: str, used: list[int], rows: list[dict]) -> list[int]:
 
 
 def beside(told: list[str], rows: list[dict]) -> list[dict]:
-    """答えの後に並べる行。もう書いた事の繰り返しを除き、答えと合わせて MOST 行まで。"""
-    seen, out = [_terms(t) for t in told], []
+    """答えの後に並べる行。もう書いた事の繰り返しを除き、答えと合わせて MOST 行まで。言葉が同じでも、値の違う行（110 万円からと 80 万円から）は繰り返しではない。"""
+    seen, out = [(_terms(t), t) for t in told], []
     for row in rows:
         own = _terms(row["text"])
-        if len(seen) < MOST and not any(len(own & s) >= SAID * min(len(own), len(s)) for s in seen):
-            seen.append(own)
+        if len(seen) < MOST and not any(len(own & s) >= SAID * min(len(own), len(s)) and not loses(row["text"], t) for s, t in seen):
+            seen.append((own, row["text"]))
             out.append(row)
     return out
 

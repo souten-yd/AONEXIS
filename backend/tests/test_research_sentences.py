@@ -195,7 +195,7 @@ def test_the_sentences_next_to_a_picked_one_go_with_it():
     """目的: 値の条件や断りが隣の文に書いてあるとき、書き手に一緒に見せる。
     根拠: 点の高い文だけを飛び飛びに渡していたら、「39 秒が 13 秒になる」の次の「これは計算例で、実測ではない」が見えず、実測として書いた。
       伏せた採点の 4 回目で、間違いの多くがこの形だった（2026-12-25）。
-    対象: pick・Shelf.beside・Shelf.lines。評価: 前後の文が一緒に選ばれ、見出しの向こうと表の行は連れて来ない。間を飛ばした所に「…」が入る。字数の枠は守る。"""
+    対象: pick・Shelf.beside・Shelf.lines。評価: 前後の文が一緒に選ばれ、見出しの向こうは連れて来ない。間を飛ばした所に「…」が入る。字数の枠は守る。"""
     filler = "この段落では、背景となる事柄を順番に説明しており、値は出てこない文が続いている。"
     text = "\n\n".join(["## 速さ", filler, "読み込みの時間は、条件をそろえて比べると 39 秒が 13 秒になる。", "ただし、これは平均の待ち時間から求めた計算例で、測った値ではないと著者は書いている。", *[f"{i} 番目の補足。{filler}" for i in range(8)],
                         "## 別の話", f"別の話の始め。{filler}"])
@@ -211,4 +211,19 @@ def test_the_sentences_next_to_a_picked_one_go_with_it():
     assert "…" in shelf.lines([(1, value), (1, value + 3)]) and "…" not in shelf.lines([(1, value), (1, value + 1)])
     table = rs.Shelf([{"title": "", "snippet": FEES}])
     row = next(s for s, x in enumerate(table.sentences(1), 1) if "一括払い" in x.text)
-    assert table.beside([(1, row)], 9_999) == [(1, row)]
+    assert table.beside([(1, row)], 9_999) == [(1, row - 1), (1, row)]      # 表の行には、表の始め（列の名前のある所）だけ
+
+
+def test_what_the_list_below_is_about_comes_with_its_rows():
+    """目的: 表や箇条書きの行を、どこの・いつの・どんな前提の話かと一緒に見せる。
+    根拠: 「東京都墨田区では、2026 年 4 月より以下のような条例改正を…」の下の 1 行だけが渡り、全国の旅館業の義務として書いた。2019 年の調査の表は時期が、
+      試算の表は 1 泊の単価が落ちた（2026-12-26 の伏せた採点）。
+    対象: Shelf.lead・Shelf.lines・pick。評価: 前置きの文が〔 〕に入り、見出しを越えない。表の行には、表の始めの 2 つが付く。前置きの文も並ぶときは、2 度は書かない。"""
+    text = ("## 規制\n\n例えば、東京都墨田区では、2026年4月より以下のような条例改正を開始しています。\n\n【旅館業】営業中に、施設内もしくは規則に定める場所へ従事者を常駐させることが義務化\n\n"
+            "## 収支\n\n営業を続けるには、近くの施設との競争に勝てるだけの特色が要ると言われています。\n\n"
+            + "| 項目 | 民泊新法 | 旅館業 |\n| --- | --- | --- |\n" + "\n".join(f"| {name}（この試算で使う、都市部の平均的な物件の値） | {i}6,000円の場合 | {i}8,000円の場合 |" for i, name in enumerate(("1泊単価", "稼働率", "清掃費", "代行費", "年間売上"), 1)))
+    shelf = rs.Shelf([{"title": "", "snippet": text}])
+    at = {word: next(s for s, x in enumerate(shelf.sentences(1), 1) if word in x.text) for word in ("以下の", "常駐", "競争", "1泊単価", "年間売上")}
+    assert shelf.lead(1, at["常駐"]) == at["以下の"] and not shelf.lead(1, at["競争"])
+    assert "東京都墨田区" in "".join(shelf.lines([(1, at["常駐"])])) and "\n".join(shelf.lines([(1, at["以下の"]), (1, at["常駐"])])).count("墨田区") == 1
+    assert (1, at["1泊単価"]) in shelf.beside([(1, at["年間売上"])], 9_999)

@@ -35,7 +35,7 @@ SOURCE_TYPES = ("web", "academic", "github", "patent", "market", "direct", "rag"
 NEXT_PAGES = 0.75          # 2 周目に読むページの数（1 周目に対する割合）
 REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数（問いが名指しした物は 3 つまで）
 WORDS_TITLE = "新しく見えてきたこと"
-WORD_ROWS = 3               # 新しい言葉 1 つにつき、載せる行の数
+WORD_ROWS = 1               # 新しい言葉 1 つにつき、載せる行の数（それが何かを言う 1 行。値の話は、観点の一覧に載る）
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
 FEW = 6                       # 1 つの観点に渡す資料の数の下限
 ROWS = 2                      # 1 件の資料から書き出す行の数。1 行ずつだと、詳しい資料の中身（事例の理由と数値）がほとんど載らなかった（2026-12-25 実測）
@@ -338,36 +338,39 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     numbers = list(dict.fromkeys(n for g in about for n in g))
     if numbers:
         names = "、".join(w.term for w in words)
-        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く",
-                                chapter=lambda claims, line: _word_chapter(words, claims, line), trim=lambda rows: _word_rows(words, rows)))
+        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）の説明。1 つの言葉に 1 項目で、「言葉: それが何で、問いにどう関わるか」の形",
+                                most=len(words) * WORD_ROWS + 1, chapter=lambda claims, line: _word_chapter(words, claims, line), trim=lambda rows: _word_rows(words, rows)))
     return out
 
 
 def _word_rows(words: list[rdis.Word], rows: list[rbroad.Row]) -> list[rbroad.Row]:
-    """新しい言葉の章に載せる行。言葉 1 つに WORD_ROWS 行まで、別の資料から先に取る。どの言葉も出てこない行は載せない。
+    """新しい言葉の章に載せる行。言葉 1 つに WORD_ROWS 行まで。どの言葉も出てこない行は載せない。
     上限が無いと、「ビットマップヒープスキャン」の章に、ほぼ同じ文が 7 行並んだ（2026-12-25）。"""
-    told: dict[str, list[int]] = {}
-    for i, (text, _) in enumerate(rows):
-        if (word := next((w for w in words if _names(w).search(text)), None)) is not None:
-            told.setdefault(word.term, []).append(i)
-    kept: set[int] = set()
-    for at in told.values():
-        seen: set[int] = set()
-        fresh = [i for i in at if not (rows[i][1][0][0] in seen or seen.add(rows[i][1][0][0]))]
-        kept |= {*[*fresh, *(i for i in at if i not in fresh)][:WORD_ROWS]}
-    return [row for i, row in enumerate(rows) if i in kept]
+    told: dict[str, int] = {}
+    kept: list[rbroad.Row] = []
+    for row in rows:
+        if (word := _told_of(words, row[0])) and told.setdefault(word.term, 0) < WORD_ROWS:
+            told[word.term] += 1
+            kept.append(row)
+    return kept
+
+
+def _told_of(words: list[rdis.Word], text: str) -> rdis.Word | None:
+    """文が説明している言葉。「特区民泊: 旅館業法の特例で…」は、旅館業法ではなく特区民泊の説明。"""
+    head = re.split(r"[:：]", text, maxsplit=1)[0]
+    return next((w for part in (head, text) for w in words if _names(w).search(part)), None)
 
 
 def _word_chapter(words: list[rdis.Word], claims: list[dict], line: Callable[[dict], str]) -> str:
-    """新しい言葉の章。言葉ごとに、その言葉が出てくる文だけを並べる。どの言葉も出てこない文は載せない。根拠の文で説明できなかった言葉は、名前だけを挙げる。"""
+    """新しい言葉の章。言葉ごとに、それが何かを言う行を並べる。どの言葉も出てこない文は載せない。根拠の文で説明できなかった言葉は、名前だけを挙げる。"""
     told: dict[str, list[str]] = {w.term: [] for w in words}
     for claim in claims:
-        if (word := next((w for w in words if _names(w).search(claim["text"])), None)) is not None:
+        if word := _told_of(words, claim["text"]):
             told[word.term].append(line(claim))
     rest = [term for term, rows in told.items() if not rows]
-    return "\n\n".join([
-        "> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です。", *(f"### {term}\n\n" + "\n".join(rows) for term, rows in told.items() if rows),
-        *([f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}"] if rest else [])])
+    return "\n\n".join(filter(None, [
+        "> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です。", "\n".join(row for rows in told.values() for row in rows),
+        *([f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}"] if rest else [])]))
 
 
 def _names(word: rdis.Word) -> re.Pattern[str]:

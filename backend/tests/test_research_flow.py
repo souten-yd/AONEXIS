@@ -110,7 +110,7 @@ def with_words(url: str) -> str:
 
 
 def test_new_words_get_their_own_chapter_ordered_by_word():
-    """目的: 問いにも計画にも無い言葉を探し直し、言葉ごとに並べる。根拠の文で説明できなかった言葉は、名前だけを挙げる（説明を作らない）。"""
+    """目的: 問いにも計画にも無い言葉を探し直し、言葉 1 つに 1 行で並べる。根拠の文で説明できなかった言葉は、名前だけを挙げる（説明を作らない）。"""
     def about_words(user: str) -> str:
         n = re.search(r"(?m)^\[(\d+)\.1\] ", user).group(1)
         return f"{n}.1 除霜スリープという制御で、霜取りの間隔を空けて電気を減らす。\n{n}.2 この行には、どちらの言葉も出てこない。"
@@ -121,7 +121,7 @@ def test_new_words_get_their_own_chapter_ordered_by_word():
     out = research(llm=llm, web=FakeWeb(page=with_words))
     assert [w["term"] for w in out.research["discovery"]["words"]] == ["除霜スリープ", "給湯クレジット"] and {w["query"] for w in WORDS} <= set(out.web.queries)
     chapter = out.report.split(f"## {rf.WORDS_TITLE}\n", 1)[1].split("\n## ", 1)[0]
-    assert "### 除霜スリープ\n\n- 除霜スリープという制御で" in chapter and "### 給湯クレジット" not in chapter
+    assert "\n\n- 除霜スリープという制御で" in chapter and "- 給湯クレジット" not in chapter
     assert "説明できなかった言葉: 給湯クレジット" in chapter and "契約" not in chapter and "どちらの言葉も出てこない" not in chapter
     label = next(label for phase, label, _ in out.events if phase == "discovered")
     assert "除霜スリープ" in label and chapters(out.report).index(rf.WORDS_TITLE) == 1
