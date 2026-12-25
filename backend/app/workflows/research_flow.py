@@ -125,7 +125,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                                                 _repositories(query, outline, gather, allowed, clock))
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
-            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, terms=[w.term for w in seen.words], room=room[1])
+            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, room[1])
             if clock.over(rbroad.COLLECT_PART):
                 stop = "time_limit"
                 break
@@ -271,7 +271,7 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
     from app.workflows.claim_check import _terms
 
-    of_word = {q: i for i, w in enumerate(words) for q in (w.query, w.term)}
+    of_word = {w.query: i for i, w in enumerate(words)}
     terms = [_terms(f"{a.name} {a.query}") for a in outline.aspects]
     groups: list[list[int]] = [[] for _ in outline.aspects]
     about: list[list[int]] = [[] for _ in words]
