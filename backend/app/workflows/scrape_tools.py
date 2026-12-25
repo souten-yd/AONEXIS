@@ -26,8 +26,9 @@ async def fetch(url: str, timeout: float = 20.0) -> tuple[str, int, str]:
     return page.get("html") or page["markdown"], page["http_status"], page["final_url"]
 
 
-async def fetch_document(url: str, timeout: float = 30.0) -> tuple[str, str, str]:
+async def fetch_document(url: str, timeout: float = 60.0) -> tuple[str, str, str]:
     """資料として取り込む本文（Markdown）・題名・最終 URL。ナレッジ・Patent の URL 取り込みが使う。
+    timeout は 1 ページ全体の締め切り。大きな PDF を、表の桁をそろえて読む時間を見込む。
     以前はページ全体の文字（メニュー・フッターを含む）を取り込んでいた。"""
     page = await _collect(url, timeout)
     if page["status"] != "success":
@@ -48,7 +49,7 @@ async def _collect(url: str, timeout: float) -> dict:
 
     if not url.startswith(("http://", "https://")):
         raise ScrapeError("URL は http:// または https:// で始めてください")
-    page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True)
+    page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True, pdf_layout=True)
     if page["status"] in ("security_rejected", "timeout", "too_large", "captcha") or (
             page["status"] == "http_error" and not page["http_status"]):
         raise ScrapeError(f"取得に失敗しました（{page['status']}）: {page['error']}")

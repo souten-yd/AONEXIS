@@ -32,7 +32,7 @@ import time
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
-from app.web_collector import egress
+from app.web_collector import egress, fetch
 from app.workflows import research_keys
 
 logger = logging.getLogger("control_deck.workflows.research_tools")
@@ -43,7 +43,7 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 30
 MAX_SITES = 6
 MAX_LINKS = 30
-UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"   # 一般の名前（利用者の情報を入れない）
+UA = fetch.UA   # ページの取得と同じ、製品の名前（ブラウザを名乗らない。利用者・機械の情報も入れない）
 TIME_RANGES = ("day", "week", "month", "year")
 _TIME_DAYS = {"day": 1, "week": 7, "month": 31, "year": 366}
 
@@ -1070,9 +1070,6 @@ async def read_hn(url: str) -> dict | None:
     return {"title": item.get("title", ""), "text": text, "date": str(item.get("created_at") or "")[:10], "links": links}
 
 
-_CHALLENGE = re.compile(r"prove your humanity|just a moment|verify you are (?:a )?human|attention required|access denied|ロボットではありません", re.I)
-
-
 async def read_page(url: str, focus: str = "", max_chars: int = 6000, *, ranker=rerank_scores) -> dict:
     """1 ページを読む。{"ok", "url", "title", "date", "text"（抜粋）, "links", "total_chars", "truncated", "error"}。"""
     ensure_external_allowed("ページの取得")
@@ -1102,11 +1099,7 @@ async def read_page(url: str, focus: str = "", max_chars: int = 6000, *, ranker=
         text, truncated = await select_excerpt(special["text"], focus, max_chars, ranker=ranker)
         return {"ok": True, "url": url, "title": special["title"], "date": special["date"], "text": text,
                 "links": page_links(special["links"], url, focus), "total_chars": len(special["text"]), "truncated": truncated}
-    from app.web_collector import fetch
-
     page = await fetch.collect(url, limit_chars=400_000, render="auto")
-    if page["status"] == "success" and _CHALLENGE.search(f"{page.get('title', '')}\n{page['markdown'][:300]}") and len(page["markdown"]) < 1500:
-        page = {**page, "status": "captcha", "error": "ロボット確認のページ（回避しません）"}
     if page["status"] == "success" and len(page["markdown"].strip()) < 80:
         page = {**page, "status": "empty", "error": "本文がほとんど取れませんでした（ログイン・ロボット確認・JavaScript が要るページの可能性）"}
     if page["status"] != "success":

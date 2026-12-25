@@ -249,7 +249,8 @@ def _text_pdf(pages: list[str]) -> bytes:
 
 @pytest.mark.skipif(shutil.which("pdftotext") is None, reason="pdftotext が無い")
 def test_chat_attachment_and_web_pdf_use_the_main_parser_and_are_not_worse_than_pypdf():
-    """目的: チャット添付・Web 調査の PDF の読みを知識の取り込みと同じ pdf_ingest（Poppler）へ寄せても結果が劣らない。
+    """目的: チャット添付の PDF の読みを知識の取り込みと同じ pdf_ingest（Poppler）へ寄せても、結果が劣らない。Web 調査の PDF も劣らない
+    （2026-12-25 から pypdfium2 を別プロセスで使い、URL からの取り込みだけが pdf_ingest。戻り値に、読んだ物の名前が付いた）。
     根拠: 棚卸し D3。旧 pypdf との比較（実 PDF 5 本: 語の再現率 0.87〜1.00・差は pypdf の語頭欠落。速さは 2〜3 倍）。"""
     from pypdf import PdfReader
 
@@ -265,7 +266,10 @@ def test_chat_attachment_and_web_pdf_use_the_main_parser_and_are_not_worse_than_
     assert count == 2
     words = lambda t: set(re.findall(r"[A-Za-z]{4,}", t))  # noqa: E731
     assert words(old) <= words(text)                                  # 旧の語はすべて新にもある（劣らない）
-    assert asyncio.run(fetch._pdf_text(data, 10_000)).count("discharge") == 2 and "Housing" in text
+    for layout, reader in ((False, "pypdfium2"), (True, "pdftotext")):
+        web, used = asyncio.run(fetch._pdf_text(data, 10_000, layout))
+        assert used == reader and words(old) <= words(web) and web.count("discharge") == 2
+    assert "Housing" in text
     # PDF の読みが pypdf へ戻っていないこと（読みは pdf_ingest の 1 系統）
     app_dir = Path(pdf_ingest.__file__).resolve().parents[1]
     users = [p.relative_to(app_dir).as_posix() for p in app_dir.rglob("*.py") if "import PdfReader" in p.read_text(encoding="utf-8")]
