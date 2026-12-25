@@ -17,6 +17,7 @@ import asyncio
 import logging
 import os
 import time
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
@@ -82,12 +83,19 @@ async def resolve_url(url: str | None) -> str:
     return await asyncio.to_thread(default_url_sync)
 
 
+def _missing_program(app) -> str:
+    """登録が指す実行ファイルが、この機械に無ければその場所（あれば空）。別の機械から移したデータには、登録だけが残る。"""
+    path = {"shell_script": app.script_path, "python_script": app.script_path, "executable": app.executable_path}.get(app.application_type)
+    return path if path and not Path(path).expanduser().is_file() else ""
+
+
 def registered() -> bool:
-    """管理アプリに SearXNG が登録されているか（port が空でも登録は登録）。"""
+    """この機械に SearXNG を入れてあるか（port が空でも登録は登録。登録だけで実体が無いものは、入っていない）。"""
     from app.database import SessionLocal
 
     with SessionLocal() as db:
-        return _find_app(db) is not None
+        app = _find_app(db)
+        return app is not None and not _missing_program(app)
 
 
 def _is_local(url: str) -> bool:
@@ -124,6 +132,8 @@ def _start_registered_app() -> str | None:
         app = _find_app(db)
         if app is None:
             return "管理アプリ「SearXNG」が未登録です（./deck.sh searxng で導入できます）"
+        if missing := _missing_program(app):   # 起動を試みると、検索のたびに _START_WAIT_SECONDS 待つ
+            return f"登録された SearXNG がこの機械にありません: {missing}"
         if app.application_type != "systemd_service":
             if not app.systemd_unit_name:  # 外部登録などでユニット名が未設定の場合に補完
                 app.systemd_unit_name = sd.unit_name_for(app.id)

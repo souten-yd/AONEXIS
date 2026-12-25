@@ -4326,7 +4326,7 @@
 
 - `test_web_search_works_without_searxng` — 目的: 既定の検索（SearXNG）のままでも結果が出ること。根拠: Mac では 0 件のまま回答していた。対象: engine_search。評価: 1 件返り、2 ページ目は同じ結果を繰り返さない。
 - `test_a_real_searxng_failure_is_still_reported` — 目的: Linux・入れてある SearXNG の故障・登録を確かめられないとき・接続先やエンジンの指定・画像の検索で、検索の語を黙って別の会社へ送らないこと。
-- `test_searxng_without_a_port_still_counts_as_installed` — 目的: port の欄が空の SearXNG も「入れてある」とみなすこと。根拠: port の有無で見ていて、登録があるのに DuckDuckGo へ替わっていた。
+- `test_searxng_counts_as_installed_only_when_its_program_is_here` — 目的: port の欄が空の SearXNG も「入れてある」とみなし、登録だけで実体が無いものは「入っていない」とみなすこと。
 - `test_a_robot_check_is_a_failure_only_after_the_switch` — 目的: 代わりに使った DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。名指しで選んだときの動きは変えないこと。
 - `test_engines_chosen_by_the_app_do_not_stop_the_switch` — 目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
 - `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
@@ -10975,7 +10975,7 @@
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `feature:chat`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_macos_ai.py`: `engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `searxng.registered。評価: 登録の前は False、port の無い登録の後は True。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `searxng.registered・_start_registered_app。評価: 登録の前は False、実体のある port の無い登録は True。 実体が消えると False になり、起動は OS に頼まず、無い場所を言って断る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ、替えたときは失敗・名指しは 0 件。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）

@@ -101,20 +101,30 @@ def test_a_real_searxng_failure_is_still_reported(web, monkeypatch, case):
     assert not any("duckduckgo" in url for url, _ in web.asked)
 
 
-def test_searxng_without_a_port_still_counts_as_installed(client):
-    """目的: port の欄が空の SearXNG も「入れてある」とみなすこと。根拠: port の有無で見ていて、登録があるのに DuckDuckGo へ替わっていた。
-    対象: searxng.registered。評価: 登録の前は False、port の無い登録の後は True。"""
+def test_searxng_counts_as_installed_only_when_its_program_is_here(client, monkeypatch, tmp_path):
+    """目的: port の欄が空の SearXNG も「入れてある」とみなし、登録だけで実体が無いものは「入っていない」とみなすこと。
+    根拠: port の有無で見ていて、登録があるのに DuckDuckGo へ替わっていた。逆に、Linux から移したデータでは /home の下を指す登録だけが
+      残り、Mac の検索が 1 件ごとに起動を 25 秒待って、代わりの検索へも替わらなかった（2026-12-25 実測。広く浅くの調査が 2 分たっても進まない）。
+    対象: searxng.registered・_start_registered_app。評価: 登録の前は False、実体のある port の無い登録は True。
+      実体が消えると False になり、起動は OS に頼まず、無い場所を言って断る。"""
+    from app.applications import systemd
     from app.database import SessionLocal
     from app.models import ManagedApplication
     from app.workflows import searxng
 
+    program = tmp_path / "run.sh"
+    program.write_text("#!/bin/bash\n")
     assert searxng.registered() is False
     with SessionLocal() as db:
-        item = ManagedApplication(name="SearXNG", application_type="shell_script", script_path="/tmp/run.sh")
+        item = ManagedApplication(name="SearXNG", application_type="shell_script", script_path=str(program))
         db.add(item)
         db.commit()
         try:
             assert searxng.registered() is True
+            program.unlink()
+            monkeypatch.setattr(systemd, "start", lambda name: pytest.fail("無いものを起動しようとした"))
+            assert searxng.registered() is False
+            assert str(program) in searxng._start_registered_app()
         finally:
             db.delete(item)
             db.commit()
