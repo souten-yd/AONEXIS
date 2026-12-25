@@ -14,7 +14,7 @@ export function DocumentSheet({ docRef, onClose, detailLink = true, focus }: {
 }) {
   const [ref, setRef] = useState(docRef);
   return (
-    <BottomSheet title="資料" onClose={onClose} wide stable>
+    <BottomSheet title="資料" onClose={onClose} reader>
       <LibraryDocument key={ref} docRef={ref} mode="sheet" focus={ref === docRef ? focus : undefined} detailLink={detailLink}
         onBack={onClose} onClose={onClose} onOpen={setRef} />
     </BottomSheet>
