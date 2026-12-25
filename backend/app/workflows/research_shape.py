@@ -76,11 +76,10 @@ async def confirm(checker: Any, section: str, items: list[tuple[str, list[Point]
     claims = checker.add(section, items)
     await checker.settle()
     good = [c if c["verdict"] in ("supported", "derived") and c["by"] != "fallback" else None for c in claims]
-    lost = {id(c) for c, ok in zip(claims, good) if ok is None}
-    checker.claims[:] = [c for c in checker.claims if id(c) not in lost]
+    for claim, ok in zip(claims, good):
+        if not ok:
+            checker.drop(claim)
     checker.stats["atoms"] = len(checker.claims)
-    for i, c in enumerate(claims, 1):      # 番号は「今ある主張の数」から付く。外した分だけ重ならないように、名前を分ける
-        c["id"] = f"{section}-{i}"
     return good
 
 

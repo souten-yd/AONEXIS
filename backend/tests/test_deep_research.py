@@ -271,7 +271,7 @@ def test_writes_in_parallel_and_keeps_order():
 
 
 def test_letter_citation_marks_are_read_as_numbers_or_told():
-    """目的: 実レポートに混じった英字の出典の印のうち、[R12] は番号として読んで [12] にする。番号の無い [RD] は、壊れた印として報告と記録に件数を出す（黙って残さない）。
+    """目的: 実レポートに混じった英字の出典の印のうち、[R12] は番号として読んで [12] にする。どの資料も指さない [RD] は本文から消し、消した数を報告と記録に出す（黙って消さない）。
     根拠: 2026-12-03 実レポート（EMI 遮蔽）で [RD]・[RA]・[RE] が混じり「存在しない出典 [100]」の判定も出た。"""
     def marked(form: str):
         return lambda user: "\n".join(f"- {text}{form.format(n=n, s=s)}" for n, s, text in re.findall(r"(?m)^\[(\d+)\.(1)\] (.+)$", user))
@@ -280,7 +280,7 @@ def test_letter_citation_marks_are_read_as_numbers_or_told():
     assert "[R" not in out.report and "[1]" in out.report and out.research["verification"]["citation_issues"]["total"] == 0
     out = research(llm=FakeLlm(replies={"list": marked("[RD][{n}.{s}]")}))
     letters = out.research["verification"]["citation_issues"]["letter"]
-    assert letters > 0 and f"英字の印 {letters}" in out.report
+    assert letters > 0 and f"英字の印 {letters}" in out.report and "[RD]" not in out.report and "[1]" in out.report
 
 
 @pytest.mark.parametrize("cap,verify", [(24, True), (72, True), (24, False)])

@@ -161,7 +161,7 @@ def test_broken_citation_marks_are_counted_and_warned():
     issues = rv.citation_issues(report, 36)
     assert issues["letter"] == 3 and issues["out_of_range"] == 2 and issues["total"] == 5
     out = checked([("[RD]の薄膜は厚み 15 µm である。", [1])], [{"title": "t", "url": "u", "snippet": "x" * 100}])
-    assert any(w["kind"] == "broken_citations" and "1 件" in w["detail"] for w in out["gate"]["warnings"]) and "出典の番号が壊れている" in out["report"]
+    assert any(w["kind"] == "broken_citations" and "1 件" in w["detail"] for w in out["gate"]["warnings"]) and "出典の番号が壊れている" in out["report"] and "[RD]" not in out["report"]
 
 
 def test_not_found_always_carries_a_reason_naming_the_source():

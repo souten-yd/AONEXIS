@@ -55,7 +55,9 @@ def test_one_run_returns_the_report_the_record_and_the_measurements():
     assert record["sources_selected"] == len(out.result["sources"]) <= record["sources_discovered"]
     assert record["citation_metrics"]["invalid_citations"] == [] and record["citation_metrics"]["completed_sections"] == record["citation_metrics"]["section_count"]
     verification = record["verification"]
-    assert verification["status"] == "passed" and verification["claims_checked"] == len(verification["claims"]) == verification["counts"]["supported"] > 0
+    counts = verification["counts"]      # 本文を読まずに抜き書きだけで載せた資料の文は、支持と数えず「確かめられない」と残す
+    assert verification["status"] == "passed" and verification["claims_checked"] == len(verification["claims"]) == counts["supported"] + counts["unverifiable"]
+    assert counts["supported"] > 10 * counts["unverifiable"]
     assert record["llm"]["calls"] == len(out.llm.calls) == sum(record["llm"]["by_role"].values()) and record["llm"]["max_concurrent"] <= 2
 
 
@@ -186,6 +188,12 @@ def test_given_sources_and_addresses_in_the_question_are_always_read():
     assert set(out.web.pages[:12]) == wanted                                                 # 検索で見つけた物より先に読む
     assert wanted <= {s["url"] for s in out.result["sources"]} and any(s["title"] == "渡したメモ" for s in out.result["sources"])
     assert all(name_of(url) in out.report for url in wanted)
+
+
+def test_an_address_followed_by_japanese_without_a_space():
+    """目的: 「https://…/aを読んで」の URL を正しく取り出す。根拠: 続く日本語まで URL に含め、読めなかった（2026-12-25 の点検）。評価: 助詞・句読点・かっこの前で切れる。"""
+    text = "https://a.test/xを読んで。「https://b.test/y?z=1」と https://c.test/報告書、比べて"
+    assert rf.URL_RE.findall(text) == ["https://a.test/x", "https://b.test/y?z=1", "https://c.test/報告書"]
 
 
 def test_a_confirmed_plan_is_used_as_it_is():

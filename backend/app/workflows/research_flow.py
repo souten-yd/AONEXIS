@@ -38,7 +38,7 @@ WORDS_TITLE = "新しく見えてきたこと"
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
 FEW = 6                       # 1 つの観点に渡す資料の数の下限
 LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
-URL_RE = re.compile(r"https?://[^\s<>()\]\[\"']+")
+URL_RE = re.compile(r"https?://[^\s<>()\]\[\"'ぁ-ん、。「」（）]+")      # 空白なしで続く「…を読んで」は含めない
 
 
 class Meter:
@@ -77,7 +77,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
               plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True,
-              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None) -> dict:
+              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None, resolve_oa: Any = None) -> dict:
     """引数と戻り値の意味は deep_research.run_deep_research と同じ。flow は量（research_budget）で、呼び出し側が明示した数を反映した物。"""
     from app.workflows import deep_research as dr
     from app.workflows.research_source_quality import apply_quality, mark_single_source
@@ -120,7 +120,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     found: list[rdis.Discovery] = []
     frame: rcmp.Scope | None = None      # 表の対象と項目
     async with rg.Gatherer(rs.searcher(web_search, specialized_search, outline), page_fetch, clock=clock, part=rbroad.COLLECT_PART, emit=emit,
-                           allow=ledger.take, papers=flow.papers, pool=flow.pool) as gather:
+                           allow=ledger.take, papers=flow.papers, pool=flow.pool, resolve=resolve_oa) as gather:
         gather.add(initial_sources or [], rs.Ask("provided", query))
         gather.add([{"title": url, "url": url} for url in URL_RE.findall(query)], rs.Ask("direct", "direct URL"))
         asks = rs.first_asks(outline, allowed, room[0])

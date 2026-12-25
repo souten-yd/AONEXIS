@@ -111,11 +111,10 @@ def material(checker: Any, rule: re.Pattern[str] | None) -> tuple[list[Point], d
         return rule is None or bool(rule.search(flat(f"{shelf.title(n)}\n{text}")))
 
     told: dict[Point, str] = {}
-    for c in checker.claims:
-        if c["verdict"] == "supported" and c.get("evidence") and c["by"] != "fallback":
-            point = (c["evidence"]["n"], c["evidence"]["sentence"])
-            if _CUE.search(c["text"]) and fits(point[0], f"{c['text']} {shelf.text(*point)}"):
-                told.setdefault(point, c["text"])
+    for row in checker.passed():
+        point = next((p for p in row.points if p[1]), None)
+        if point and _CUE.search(row.text) and fits(point[0], f"{row.text} {shelf.text(*point)}"):
+            told.setdefault(point, row.text)
     shown = sorted(told, key=lambda p: (-_worth(told[p]), p))[:SHOWN]
     room = SHOWN_CHARS - sum(len(told[p]) for p in shown)
     extra = []
@@ -299,10 +298,10 @@ def _facts(name: str, checker: Any, edges: list[Edge], rest: list[Edge]) -> list
     out = [{"kind": "also", "text": e.text(), "quote": checker.shelf.quote(*_spot(e))["quote"], "key": str(_spot(e)[0])} for e in rest if name in (e.x, e.y)]
     shown = {_spot(e) for e in edges}
     rule = shape.pattern([name, *(form for e in edges for end, form in e.forms if end == name)])
-    for c in checker.claims:
-        spot = c.get("evidence") or {}
-        if len(out) < FACTS and c["verdict"] == "supported" and spot and c.get("section") != SECTION and (spot["n"], spot["sentence"]) not in shown and rule.search(flat(c["text"])):
-            out.append({"kind": "said", "text": c["text"], "quote": spot["quote"], "key": str(spot["n"])})
+    for row in checker.passed():
+        point = next((p for p in row.points if p[1]), None)
+        if len(out) < FACTS and point and row.section != SECTION and point not in shown and rule.search(flat(row.text)):
+            out.append({"kind": "said", "text": row.text, "quote": checker.shelf.quote(*point)["quote"], "key": str(point[0])})
     return out[:FACTS]
 
 

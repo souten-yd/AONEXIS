@@ -467,8 +467,7 @@ def _best(values: list[Value], every: list[Value], order: list[Point]) -> list[V
 
 async def fill(query: str, scope_: Scope, checker: Any, complete: Complete) -> dict | None:
     """表を作る。checker は本文の照合（research_check.Checker）で、その資料と判定の仕組みをそのまま使う。値が 1 つも無ければ None。"""
-    trusted = {(c["evidence"]["n"], c["evidence"]["sentence"]) for c in checker.claims if c["verdict"] == "supported" and c.get("evidence")}
-    finder = Finder(checker.shelf, scope_, trusted, home=is_japanese(query))
+    finder = Finder(checker.shelf, scope_, {p for row in checker.passed() for p in row.points}, home=is_japanese(query))
     got = await asyncio.gather(*(_values(query, item, finder, complete, checker.lane) for item in scope_.items), return_exceptions=True)
     failed = [type(x).__name__ for x in got if isinstance(x, BaseException)]
     values = [v for x in got if not isinstance(x, BaseException) for v in x]
