@@ -277,6 +277,13 @@ class Finder:
                 return worth
         return 0.0
 
+    def paper(self, n: int) -> bool:
+        return str(self.shelf.sources[n - 1].get("source") or "").casefold().startswith(("openalex", "arxiv", "semanticscholar", "crossref"))
+
+    def tried_only(self, n: int, s: int) -> bool:
+        """研究・試作の値と言ってよいか。その種類の売り物の話をしていて、試作とも実験とも書いていない資料の値は、一般に言われる値（目安）として扱う。"""
+        return self.sort is None or not self.fits(n, s) or self.paper(n) or bool(_TRIED.search(f"{self.flat[n][s - 1]} {self.titles[n]}"))
+
     def fits(self, n: int, s: int) -> bool:
         """文・見出し・題名のどれかが、その種類の物の話をしているか。電池の一般論や電気自動車の値を、電源の値と取り違えない。"""
         return self.sort is None or any(self.sort.search(text) for text in (self.flat[n][s - 1], flat(self.head(n, s)[1]), self.titles[n]))
@@ -286,7 +293,7 @@ class Finder:
         value, words = _has_value(item), shape.pattern(item.words)
         scored = []
         for n, own in self.flat.items():
-            paper = str(self.shelf.sources[n - 1].get("source") or "").casefold().startswith(("openalex", "arxiv", "semanticscholar", "crossref"))
+            paper = self.paper(n)
             for s, text in enumerate(own, 1):
                 if not value.search(text) or not (near := self.near(thing, n, s)):
                     continue
@@ -368,6 +375,7 @@ class Value:
         return self.claim().partition(f"{self.thing}の{self.item.name}は")[2]
 
 
+_TRIED = re.compile(r"研究|試作|実験|試験|論文|開発中|prototype|\blab\b|laborator|experiment|research|\bstud(?:y|ies)\b|pilot|pouch cell")
 _USUAL_ONES = re.compile(r"一般的な|従来|通常の|ふつうの|普通の|\btypical\b|\bconventional\b|\btraditional\b|\bregular\b")      # 引き合いに出した、別の物
 
 
@@ -415,6 +423,8 @@ def read_values(raw: str, item: Item, finder: Finder, shown: set[Point]) -> list
         value = _with_unit(value, item, text)
         if not value:
             continue
+        if kind == "研究" and not finder.tried_only(n, s):
+            kind = "目安"
         if kind == "製品" and not finder.fits(n, s) or not _same_row(value, about, text):      # 売っている、別の種類の物。隣の行の製品の値
             continue
         said = _about(about, things[at], finder, point) if finder.near(things[at], n, s) else None

@@ -153,27 +153,37 @@ def test_checked_sentences_of_the_report_come_first_and_explain_the_link():
 
 
 def test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources():
-    """目的: 「実用化」と「商業化」、「長期信頼性」と「安定性」を別の言葉として並べない。根拠: 2026-12-25 の実測で、同じ壁が 5 つの名前で並び、図が 3 つに割れた。対象: merge。
+    """目的: 「実用化」と「商業化」、「長期信頼性」と「安定性」を別の言葉として並べない。根拠: 2026-12-25 の実測で、同じ壁が 5 つの名前で並び、図が 3 つに割れた。対象: same_names・merge。
     評価: 主題の言い換えは主題の名前になり、同じになったつながりは根拠の文を合わせて 1 本になる。同じ 2 つの言葉に、食い違う関係を並べない。番号の外れた返事では壊れない。"""
     rows = "主題 | 実用化\n1.1 | 劣化 | 妨げる | 実用化\n1.2 | 劣化 | 妨げる | 商業化\n2.1 | 劣化 | 要る | 実用化\n1.3 | 水分 | 起こす | 劣化"
     shelf = Shelf([{"title": "太陽電池", "url": "https://a.example/", "snippet": "膜の劣化が、この太陽電池の実用化を長いあいだ妨げてきたと言われる。膜の劣化が、この太陽電池の商業化を長いあいだ妨げてきたと言われる。水分が膜に入り込むと、膜の劣化が内側から起こると言われている。"},
                    {"title": "太陽電池", "url": "https://b.example/", "snippet": "膜の劣化のしくみを知ることが、この太陽電池の実用化には欠かせないと言われる。"}])
     root, edges = rcon.read_edges(rows, shelf, [(1, 1), (1, 2), (1, 3), (2, 1)], {})
     names = ["実用化", "劣化", "商業化", "水分"]
-    got = rcon.merge(root, edges, "1, 3\n9, 2", names)
+    called = rcon.same_names(root, "1, 3\n9, 2", names)
+    assert called["商業化"] == "実用化"
+    got = rcon.merge([rcon.Edge(e.x, e.kind, called.get(e.y, e.y), e.points, e.forms) for e in edges])
     assert [(e.text(), e.points) for e in got] == [("劣化が実用化を妨げる", [(1, 1), (1, 2)]), ("水分が劣化を起こす", [(1, 3)])]
-    assert ("実用化", "商業化") in got[0].forms and len(rcon.merge(root, edges, "なし", names)) == 3
+    assert rcon.same_names(root, "なし", names) == {} and len(rcon.merge(edges)) == 3
 
 
 def test_words_of_opposite_meaning_are_never_joined():
-    """目的: そろえたせいで、つながりの意味を逆にしない。根拠: 「安定性」と「安定性の欠如」が 1 つになり、「不均一性が安定性の欠如を妨げる」という逆の辺ができた（2026-12-25 の実測）。対象: merge。
+    """目的: そろえたせいで、つながりの意味を逆にしない。根拠: 「安定性」と「安定性の欠如」が 1 つになり、「不均一性が安定性の欠如を妨げる」という逆の辺ができた（2026-12-25 の実測）。対象: same_names。
     評価: LLM が同じと答えても、向きの逆の言葉は別のまま。向きの同じ言葉どうしは、それぞれそろう。「劣化の抑制」は良い方と数える。"""
-    def edge(x, y):
-        return rcon.Edge(x, "blocks", y, [(1, 1)], set())
+    names = ["実用化", "安定性の欠如", "安定性", "長期安定性", "劣化のしやすさ", "劣化の抑制"]
+    called = rcon.same_names("実用化", "2, 3, 4, 5, 6", names)
+    assert {called[n] for n in ("安定性の欠如", "劣化のしやすさ")} == {"安定性の欠如"} and {called[n] for n in ("安定性", "長期安定性", "劣化の抑制")} == {"安定性"}
 
-    names = ["実用化", "安定性の欠如", "安定性", "長期安定性", "劣化のしやすさ", "劣化の抑制", "不均一性"]
-    got = rcon.merge("実用化", [edge("不均一性", "安定性"), edge("安定性の欠如", "実用化"), edge("劣化のしやすさ", "実用化"), edge("塩", "長期安定性"), edge("油", "劣化の抑制")], "2, 3, 4, 5, 6", names)
-    assert [(e.x, e.y) for e in got] == [("不均一性", "安定性"), ("安定性の欠如", "実用化"), ("塩", "安定性"), ("油", "安定性")]
+
+def test_a_renamed_edge_is_checked_again_and_keeps_its_own_words_when_the_source_does_not_back_it():
+    """目的: 名前をそろえたせいで、出典の言っていないつながりを出さない。根拠: 「光の照射が分相を起こす」が、分相とイオンの移動を同じとした返事のせいで「光がイオンの移動を起こす」になり、抜き書きと合わなくなった（2026-12-25 の実測）。
+    対象: _named_alike。評価: 言い直した辺は照合し直し、支えられなければ元の言葉のまま残る。支えられれば、元の主張は記録から外れて 2 重に数えない。"""
+    same = [("水分", "イオンの移動")]
+    kept, _ = graph_of(Llm(same=same, judge=lambda text: "N" if "添加剤が水分" in text else "S"))
+    assert "添加剤がイオンの移動を抑える" in said(kept) and "添加剤が水分を抑える" not in said(kept)
+    moved, checker = graph_of(Llm(same=same))
+    texts = [c["text"] for c in checker.claims]
+    assert "添加剤が水分を抑える" in said(moved) and "添加剤が水分を抑える" in texts and "添加剤がイオンの移動を抑える" not in texts
 
 
 def test_a_barrier_of_the_thing_is_read_as_a_barrier_of_the_subject():
@@ -184,10 +194,12 @@ def test_a_barrier_of_the_thing_is_read_as_a_barrier_of_the_subject():
 
 
 def test_the_number_of_words_stays_in_the_budget():
-    """目的: 図を読める大きさに保つ。根拠: 320px の画面で読む。対象: tree・research_budget。評価: 言葉の数が上限を超えず、残った辺の両端は図にある。"""
+    """目的: 図を読める大きさに保つ。根拠: 320px の画面で読む。対象: tree・research_budget。評価: 言葉の数が上限を超えず、残った辺の両端は図にある。つながりの無い言葉が、上限のせいで 1 つだけ残らない。"""
     graph, _ = graph_of(most=2)
     names = {graph["root"], *(n["name"] for n in graph["nodes"])}
     assert len(graph["nodes"]) == 2 and all({e["from"], e["to"]} <= names for e in [*graph["edges"], *graph["more"]])
+    edges = [rcon.Edge("水分", "起こす", "劣化", [(1, 1)], set()), rcon.Edge("粉", "起こす", "詰まり", [(1, 1)], set())]
+    assert [n["name"] for n in rcon.tree("普及", edges, 3)[1]] == ["水分", "劣化"]      # 相手まで入らない言葉を、1 つだけで置かない
 
 
 @pytest.mark.parametrize("query, plan_shape, want", [

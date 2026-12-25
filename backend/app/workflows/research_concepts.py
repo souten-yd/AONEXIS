@@ -193,8 +193,8 @@ def _turned(name: str) -> bool:
     return len(_TURNS.findall(name)) % 2 == 1
 
 
-def merge(root: str, edges: list[Edge], raw: str, names: list[str]) -> list[Edge]:
-    """「1, 4, 7」の返事どおりに、同じ物事の言葉を先頭の名前にそろえる。主題を含む組は、主題の名前にする。そろえて同じになった関係は、根拠の文を 1 つに集める。
+def same_names(root: str, raw: str, names: list[str]) -> dict[str, str]:
+    """「1, 4, 7」の返事 → {言い換え: そろえる先の名前}。主題を含む組は、主題の名前にそろえる。
     「安定性」と「安定性の欠如」のように向きの逆の言葉は、返事が同じと言っても合わせない（つながりの意味が逆になる）。"""
     called: dict[str, str] = {}
     groups = [[names[int(i) - 1] for i in re.findall(r"\d+", unicodedata.normalize("NFKC", line)) if 0 < int(i) <= len(names)] for line in raw.splitlines()]
@@ -202,15 +202,17 @@ def merge(root: str, edges: list[Edge], raw: str, names: list[str]) -> list[Edge
         group = [name for name in dict.fromkeys(group) if name not in called and not root.startswith(f"{name}の")]      # 「太陽電池の実用化」と「太陽電池」は別の物事
         for same in ([n for n in group if not _turned(n)], [n for n in group if _turned(n)]):
             called |= {name: root if root in same else same[0] for name in same}
+    return called
+
+
+def merge(edges: list[Edge]) -> list[Edge]:
+    """同じ 2 つの言葉のあいだの関係を 1 本にする。同じ関係は根拠の文を合わせ、違う関係は根拠の多い方を残す（「要る」と「妨げる」を並べて見せない）。"""
     out: dict[tuple[str, str, str], Edge] = {}
     for e in edges:
-        x, y = called.get(e.x, e.x), called.get(e.y, e.y)
-        if x == y:
-            continue
-        kept = out.setdefault((x, e.kind, y), Edge(x, e.kind, y, [], set(), e.claim))
+        kept = out.setdefault((e.x, e.kind, e.y), Edge(e.x, e.kind, e.y, [], set(), e.claim))
         kept.points += [p for p in e.points if p not in kept.points]
-        kept.forms |= e.forms | {(x, e.x), (y, e.y)}
-    best: dict[frozenset[str], Edge] = {}      # 同じ 2 つの言葉のあいだの関係は 1 つだけ（根拠の文の多い方）。「要る」と「妨げる」を並べて見せない
+        kept.forms |= e.forms
+    best: dict[frozenset[str], Edge] = {}
     for e in out.values():
         pair = frozenset((e.x, e.y))
         if pair not in best or len(e.points) > len(best[pair].points):
@@ -218,15 +220,32 @@ def merge(root: str, edges: list[Edge], raw: str, names: list[str]) -> list[Edge
     return list(best.values())
 
 
-async def _same_names(root: str, edges: list[Edge], complete: Complete) -> list[Edge]:
-    """言い換えをそろえる（LLM 1 回。言葉だけを渡す短い問い）。失敗しても、そろえないまま続ける。"""
+async def _named_alike(root: str, edges: list[Edge], checker: Any, complete: Complete) -> list[Edge]:
+    """言い換えをそろえる（LLM 1 回。言葉だけを渡す短い問い）。そろえた言い方でも根拠の文が支えるかを照合し直し、支えない辺は元の名前のままにする。失敗しても、そろえないまま続ける。"""
     names = list(dict.fromkeys([root, *(name for e in edges for name in (e.x, e.y))]))
     try:
-        raw = await complete([{"role": "system", "content": SAME_SYSTEM}, {"role": "user", "content": "\n".join(f"{i}. {name}" for i, name in enumerate(names, 1))}], max_tokens=200)
+        async with checker.lane.slot():
+            raw = await complete([{"role": "system", "content": SAME_SYSTEM}, {"role": "user", "content": "\n".join(f"{i}. {name}" for i, name in enumerate(names, 1))}], max_tokens=200)
     except Exception:  # noqa: BLE001
         logger.warning("図の言葉の名前をそろえられず、そのまま続けます", exc_info=True)
-        raw = ""
-    return merge(root, edges, raw, names)
+        return merge(edges)
+    called = same_names(root, raw, names)
+    out, moved = [], []
+    for e in edges:
+        new = Edge(called.get(e.x, e.x), e.kind, called.get(e.y, e.y), e.points, e.forms | {(called.get(e.x, e.x), e.x), (called.get(e.y, e.y), e.y)}, e.claim)
+        if new.x == new.y:
+            continue
+        if all(flat(a) in flat(b) or flat(b) in flat(a) for a, b in ((e.x, new.x), (e.y, new.y))):      # 「材料の劣化」と「劣化」は、言い直しではない
+            out.append(new)
+        else:
+            moved.append((e, new))
+    for (e, new), claim in zip(moved, await shape.confirm(checker, SECTION, [(new.text(), new.points) for _, new in moved])):
+        if claim:
+            checker.drop(e.claim)
+            new.claim = claim
+        out.append(new if claim else e)
+    checker.stats["atoms"] = len(checker.claims)
+    return merge(out)
 
 
 def tree(root: str, edges: list[Edge], most: int) -> tuple[str, list[dict], list[tuple[str, str, Edge]]]:
@@ -242,7 +261,7 @@ def tree(root: str, edges: list[Edge], most: int) -> tuple[str, list[dict], list
     while len(nodes) < most:
         if not queue:
             rest = [name for name in links if name not in seen]
-            if not rest:
+            if not rest or len(nodes) + 2 > most:      # つながる相手まで入らない言葉は、1 つだけで置かない
                 break
             head = max(rest, key=lambda name: len(links[name]))
             nodes.append({"name": head, "level": 1, "parent": root})
@@ -280,7 +299,7 @@ async def build(query: str, checker: Any, complete: Complete, *, words: list[str
         e.claim = ok or {}
     if len(edges) < MIN_EDGES:
         return None
-    edges = await _same_names(root, edges, complete)
+    edges = await _named_alike(root, edges, checker, complete)
     if is_japanese(query):      # 日本語の名前を付けられなかった英語の言い方は、図に並べない（略語は残す）
         edges = [e for e in edges if not any(re.fullmatch(r"[a-z][a-z ,'-]*", name) for name in (e.x, e.y))]
     root, nodes, used = tree(root, edges, most)

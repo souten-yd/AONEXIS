@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6407 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6409 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -6837,6 +6837,7 @@
 - `test_values_of_an_experiment_are_not_mixed_with_products` — 目的: 実験の値を製品の値の隣に置かない。根拠: 実験のセルの 80 回が製品の寿命として載り、逆の勧めになった。対象: fill。
 - `test_a_value_that_cannot_be_pinned_to_its_sentence_is_dropped` — 目的: 指した文で確かめられない値を表に入れない。根拠: 依頼「値がその文に実際に書いてあることをコードで確かめる」。対象: read_values。評価: why のどれでも、値が 1 つも残らない。
 - `test_a_product_of_another_kind_is_not_a_value_of_the_thing` — 目的: 電気自動車や電池の一般論の値を、家庭用の電源の値にしない。根拠: 全固体の電源の寿命に、電動バイクの 100,000 回が入った（2026-12-25 の実測）。対象: Finder.fits・read_values・Scope.sort。
+- `test_a_general_value_called_research_by_the_llm_is_still_compared` — 目的: いちばん比べやすい値（同じ容量の両方の重さ）を捨てない。根拠: 選び方の記事の「1,000Wh なら 7.5kg と 11.5kg」を LLM が研究の値と答え、機種ごとのばらばらな重さだけが残った（2026-12-25 の実測）。対象: Finder.tried_only・read_values。
 - `test_a_value_of_the_next_row_is_not_taken_for_the_product` — 目的: 隣の行の製品の値を取り違えない。根拠: 表の行が 1 つの文につながった資料で、前の行の ¥83,400 が次の行の製品の値として返ってきた（2026-12-25 の実測）。対象: _same_row・read_values。
 - `test_a_condition_written_in_the_heading_of_the_table_counts_as_evidence` — 目的: 見出しに条件がある表の値を捨てない。根拠: 「£850 – £1,200（1kWh Unit）」が、判定係が値の行だけを挙げたため「1kWh が根拠の文に無い」と下げられ、マスが空になった（2026-12-25 の実測）。
 - `test_a_condition_that_is_not_in_the_source_is_not_shown` — 目的: 値に、資料に無い条件を付けない。根拠: 同上。対象: read_values。評価: 作った条件だけが消え、値は残る。
@@ -6860,10 +6861,11 @@
 - `test_words_that_do_not_reach_the_subject_get_no_made_up_link` — 目的: 根とのつながりを作り話にしない。根拠: 前の作りは、確かめられない言葉も「で説明される」で根につないだ。対象: tree と画面の写し。評価: 根とのつながりの無い言葉として置き、画面でも link が無い。
 - `test_sentences_of_another_field_are_not_shown_to_the_llm` — 目的: 別の分野の話を混ぜない。根拠: 半導体の樹脂の封止の話が図に入った。対象: material・subject_rule。評価: 問いの主題の名前が題名にも文にも無い資料は渡らない。主題の名前がどの資料にも無いときは、絞らない。
 - `test_checked_sentences_of_the_report_come_first_and_explain_the_link` — 目的: 本文で確かめた文を活かす。根拠: 依頼「照合済みの一覧の文から取り出させる」。対象: material と、つながり・言葉の説明。評価: 照合済みの言い直しがつながりの説明になり、使わなかった文はその言葉の説明に付く。
-- `test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources` — 目的: 「実用化」と「商業化」、「長期信頼性」と「安定性」を別の言葉として並べない。根拠: 2026-12-25 の実測で、同じ壁が 5 つの名前で並び、図が 3 つに割れた。対象: merge。
-- `test_words_of_opposite_meaning_are_never_joined` — 目的: そろえたせいで、つながりの意味を逆にしない。根拠: 「安定性」と「安定性の欠如」が 1 つになり、「不均一性が安定性の欠如を妨げる」という逆の辺ができた（2026-12-25 の実測）。対象: merge。
+- `test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources` — 目的: 「実用化」と「商業化」、「長期信頼性」と「安定性」を別の言葉として並べない。根拠: 2026-12-25 の実測で、同じ壁が 5 つの名前で並び、図が 3 つに割れた。対象: same_names・merge。
+- `test_words_of_opposite_meaning_are_never_joined` — 目的: そろえたせいで、つながりの意味を逆にしない。根拠: 「安定性」と「安定性の欠如」が 1 つになり、「不均一性が安定性の欠如を妨げる」という逆の辺ができた（2026-12-25 の実測）。対象: same_names。
+- `test_a_renamed_edge_is_checked_again_and_keeps_its_own_words_when_the_source_does_not_back_it` — 目的: 名前をそろえたせいで、出典の言っていないつながりを出さない。根拠: 「光の照射が分相を起こす」が、分相とイオンの移動を同じとした返事のせいで「光がイオンの移動を起こす」になり、抜き書きと合わなくなった（2026-12-25 の実測）。
 - `test_a_barrier_of_the_thing_is_read_as_a_barrier_of_the_subject` — 目的: 「鉛の毒性が太陽電池を妨げる」のような、意味の通らない辺を出さない。根拠: 2026-12-25 の実測。対象: build。評価: 主題（〜の実用化）を妨げると読み替え、その文で照合する。日本語にできなかった英語の言い方は並べない。
-- `test_the_number_of_words_stays_in_the_budget` — 目的: 図を読める大きさに保つ。根拠: 320px の画面で読む。対象: tree・research_budget。評価: 言葉の数が上限を超えず、残った辺の両端は図にある。
+- `test_the_number_of_words_stays_in_the_budget` — 目的: 図を読める大きさに保つ。根拠: 320px の画面で読む。対象: tree・research_budget。評価: 言葉の数が上限を超えず、残った辺の両端は図にある。つながりの無い言葉が、上限のせいで 1 つだけ残らない。
 - `test_the_graph_is_suggested_by_the_words_of_the_question` — 目的: 仕組み・理由・つながりを尋ねる問いに、図を勧める。根拠: 新しい計画は意図の形を作らないので、図が 1 度も勧められなくなっていた（2026-12-25）。対象: research_budget.suggest。
 - `test_the_graph_is_built_without_any_extra_search_even_when_protected` — 目的: 図のために外へ出ない。根拠: 前の作りは言葉ごとに検索と取得をし、断られる原因にもなった。守る資料・秘密の会話の決まり。対象: research_flow。
 - `test_thorough_and_auto_no_longer_digs_but_still_suggests` — 目的: 「自動」では図を作らず、勧めるだけ。根拠: とことん＋自動で古い段が動き、「〜とは 仕組み 原理 解説 大学 講義」のような検索を 20 本近く投げていた（2026-12-25 の実測）。
@@ -10951,8 +10953,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7034・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 150 件
+- 試験ファイル 781・試験 7036・目的の未記入 3（ラベル無しの従来の説明 200・対象を書いていない 431）
+- 対象が消えた試験（統廃合の候補）: 151 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11062,6 +11064,7 @@
   - `backend/tests/test_research_compare.py`: `research_shape.confirm。評価: 離れた見出しの条件ごと値が残る。判定係が「一部だけ」と答えた値は残さない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_flow・research_budget。評価: どちらの深さでも表も図も作らず、勧めの知らせが出る。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `read_edges。評価: 主題の物の話をしている資料の文なら主題だけ認める。別の分野の資料・主題でない言葉では認めない。「熱」のような 1 字は、語の中の字では数えない。`（ファイルが無い）
+  - `backend/tests/test_research_concepts.py`: `_named_alike。評価: 言い直した辺は照合し直し、支えられなければ元の言葉のまま残る。支えられれば、元の主張は記録から外れて 2 重に数えない。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `research_budget・research_flow。評価: 図もその章も無く、勧めの知らせが出て、古い段の検索語が 1 本も無い。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.collect・_pick。評価: 検索とページのどちらが遅くても、2 周目に読むページの 4 分の 3 以上が 2 周目の検索の物。足りなければ読み残しで埋める。`（ファイルが無い）

@@ -179,6 +179,14 @@ def test_a_product_of_another_kind_is_not_a_value_of_the_thing():
     assert frame.sort == () and rcmp.Finder(Shelf(pages), frame).sort is None
 
 
+def test_a_general_value_called_research_by_the_llm_is_still_compared():
+    """目的: いちばん比べやすい値（同じ容量の両方の重さ）を捨てない。根拠: 選び方の記事の「1,000Wh なら 7.5kg と 11.5kg」を LLM が研究の値と答え、機種ごとのばらばらな重さだけが残った（2026-12-25 の実測）。対象: Finder.tried_only・read_values。
+    評価: 売り物の話の資料で、試作とも実験とも書いていなければ、目安として並ぶ。試作と書いてある値は、研究の値のまま。"""
+    made, _, _ = table_of(Llm({"重さ": ROWS["重さ"].replace("製品", "研究")}))
+    assert values(made["cells"][HEAT]["重さ"]) == ["52kg（容量 9kg）"] and {a["name"]: a["compare"] for a in made["attributes"]}["重さ"] == "lower_better"
+    assert values(table_of(Llm({"寿命": ROWS["寿命"].splitlines()[1]}))[0]["cells"][HEAT]["寿命"]) == ["2 年（研究の値、試作の圧縮機）"]
+
+
 def test_a_value_of_the_next_row_is_not_taken_for_the_product():
     """目的: 隣の行の製品の値を取り違えない。根拠: 表の行が 1 つの文につながった資料で、前の行の ¥83,400 が次の行の製品の値として返ってきた（2026-12-25 の実測）。対象: _same_row・read_values。
     評価: 行の切れ目をはさんだ値と名前の組は落ち、同じ行の組は残る。行の切れ目の無い文では落とさない。"""
