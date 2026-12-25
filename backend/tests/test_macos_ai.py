@@ -173,6 +173,35 @@ def test_a_refusal_stops_further_requests_for_a_while(web, monkeypatch):
     assert asyncio.run(research_tools.engine_search("duckduckgo", "c", 5)) and sent == ["a", "c"]
 
 
+def test_one_refusal_rests_briefly_and_a_second_one_rests_longer(monkeypatch):
+    """目的: 1 本の拒否で、次の周の検索まで止めないこと。根拠: 2026-12-25 の実測で、1 本断られた約 15 秒後の 4 本が、送る前に自分の 60 秒の休みで全部失敗し、2 つの章が空になった。
+    対象: Pace。評価: はじめは短く休む。同時に送った物の拒否は 1 回と数える。続けて断られたら長く休む。残りが短ければ、失敗にせず待つ。間が空けば、また短い休みから。"""
+    from app.workflows import research_tools
+
+    clock = [1000.0]
+    slept = []
+
+    async def sleep(seconds):
+        slept.append(round(seconds, 1))
+        clock[0] += seconds
+
+    monkeypatch.setattr(research_tools, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
+    monkeypatch.setattr(research_tools.asyncio, "sleep", sleep)
+    pace = research_tools.Pace(9, 0, 60, 15)
+    pace.refused(), pace.refused()
+    assert pace.resting and pace.closed == 1015
+    clock[0] = 1011
+    asyncio.run(pace.turn())
+    assert slept == [4.0] and not pace.resting
+    pace.refused()
+    assert pace.closed == clock[0] + 60
+    asyncio.run(pace.turn())
+    assert slept[-1] == 0 and pace.resting      # 長い休みは待たずに、失敗にする
+    clock[0] += 500
+    pace.refused()
+    assert pace.closed == clock[0] + 15
+
+
 def test_a_burst_is_sent_at_once_and_the_rest_is_spaced(monkeypatch):
     """目的: 続けて送ってよい本数までは待たせず、その先だけ間隔を空けること。やめた検索が番を使い切らないこと。
     根拠: 3 秒足らずに 11 本で断られた（7〜8 本なら断られていない）。対象: Pace。評価: 3 本まで同時・4 本目と 5 本目は 0.1 秒ずつ後。取り消した分は次の待ちに残らない。"""

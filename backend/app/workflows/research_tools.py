@@ -647,14 +647,23 @@ def _is_ddg_ad(href: str) -> bool:
 
 class Pace:
     """1 つの相手への送り方。続けて送るのは burst 本までで、その後は every 秒に 1 本。断られたら rest 秒は送らない。
-    3 秒足らずに 11 本を送ると DuckDuckGo に断られ、続く検索も全部断られた（2026-12-25 実測）。"""
+    3 秒足らずに 11 本を送ると DuckDuckGo に断られ、続く検索も全部断られた（2026-12-25 実測）。
+    1 回だけの拒否は、次の周（15〜20 秒後）には終わっていることが多い。はじめの 1 回は first 秒だけ休み、rest の倍の間にまた断られたら rest 秒休む
+    （いつも 60 秒休むと、1 本の拒否で次の周の検索が全部止まり、2 つの観点が空になった）。"""
+    PATIENCE = 5.0      # 休みの残りがこれより短ければ、失敗にせずに待つ
 
-    def __init__(self, burst: int, every: float, rest: float) -> None:
+    def __init__(self, burst: int, every: float, rest: float, first: float | None = None) -> None:
         self.burst, self.every, self.rest = burst, every, rest
+        self.first = rest if first is None else first
         self.due = self.closed = 0.0      # 次の 1 本の番・断られた後に送り始めてよい時刻
+        self.last = float("-inf")         # 前に断られた時刻
 
     def refused(self) -> None:
-        self.closed = time.monotonic() + self.rest
+        now = time.monotonic()
+        if now < self.closed:      # 同時に送った物が一緒に断られた。1 回と数える
+            return
+        self.closed = now + (self.rest if now - self.last < 2 * self.rest else self.first)
+        self.last = now
 
     @property
     def resting(self) -> bool:
@@ -663,15 +672,16 @@ class Pace:
     async def turn(self) -> None:
         now = time.monotonic()
         self.due = max(self.due, now) + self.every
+        left = self.closed - now
         try:
-            await asyncio.sleep(max(0.0, self.due - now - self.burst * self.every))
+            await asyncio.sleep(max(0.0, self.due - now - self.burst * self.every, left if left <= self.PATIENCE else 0.0))
         except asyncio.CancelledError:      # 送らずにやめた分の番を返す
             self.due -= self.every
             raise
 
 
 # 間隔を空けても、短い間に 11 本目で断られた（同日 2 回）。調査は 1 周目と 2 周目で合わせて 10 本までにする
-DUCK_PACE = Pace(burst=7, every=4, rest=60)
+DUCK_PACE = Pace(burst=7, every=4, rest=60, first=15)
 DUCK_ROOM = (6, 4)
 DUCK_REFUSED = "DuckDuckGo に検索を断られました（{}）。時間をおいて試してください"
 
@@ -1322,7 +1332,11 @@ def knowledge_consumer(base_url: str, model: str) -> str:
     return caller_tier.consumer_of_tier(caller_tier.tier_of_target(base_url, model))
 
 
-async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None) -> list[dict]:
+PROTECTED_LEFT_OUT = "守る資料（規格・自分のアイデア・案件など）は、秘密の会話の調査だけで使うため、この調査には入れていません"
+
+
+async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None,
+                           notes: list[str] | None = None) -> list[dict]:
     """Deep Research の情報源 knowledge。手元の Knowledge（と連携した Noesis）を、画面・MCP・CLI と同じ串刺し検索
     （knowledge/unified_search.search）で引く。守り（機密・local_only・守る資料を cloud へ出さない）は unified_search が
     consumer で判定する（ここでは新しい判定を持たない）。戻りは調査の資料の形（title・url・source・kind・snippet・meta）。"""
@@ -1332,13 +1346,10 @@ async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud
     if not query:
         return []
     params = unified_search.Params(q=query, consumer=consumer, locked=locked, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
-                                   fields=tuple(f for f in (field,) if f), rerank=False, translate=False)
+                                   fields=tuple(f for f in (field,) if f), rerank=False, translate=False, exclude_protected=True)
     found = await unified_search.search(params)
-    if (found.get("access") or {}).get("lock_after"):
-        # 守る資料を読んだ。ここから先は秘密のスコープ（外部の調査を止める）。会話の鍵は呼び出した側が付ける（access_gate の lock_after）
-        from app.security import offline
-
-        offline.enter_confidential()
+    if notes is not None and (found.get("access") or {}).get("need_lock"):
+        notes.append(PROTECTED_LEFT_OUT)
     out: list[dict] = []
     for it in found.get("items", []):
         detail = it.get("detail") or {}

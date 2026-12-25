@@ -35,8 +35,10 @@ SOURCE_TYPES = ("web", "academic", "github", "patent", "market", "direct", "rag"
 NEXT_PAGES = 0.75          # 2 周目に読むページの数（1 周目に対する割合）
 REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数（問いが名指しした物は 3 つまで）
 WORDS_TITLE = "新しく見えてきたこと"
+WORD_ROWS = 1               # 新しい言葉 1 つにつき、載せる行の数（それが何かを言う 1 行。値の話は、観点の一覧に載る）
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
 FEW = 6                       # 1 つの観点に渡す資料の数の下限
+ROWS = 2                      # 1 件の資料から書き出す行の数。1 行ずつだと、詳しい資料の中身（事例の理由と数値）がほとんど載らなかった（2026-12-25 実測）
 MANY = 12               # 問い全体の検索で見つけた資料は、これより少ない観点を先に選んで渡す（1 観点の一覧は 12 行まで）
 LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
 RANK_BASE = 5      # 検索の順位を足し合わせるときの、1 位と 2 位の差のつけ方（小さいほど 1 位を重く見る）
@@ -75,7 +77,7 @@ class Meter:
             self.progress(phase, label, round_number, {**details, "llm_calls": self.calls, **({"research_progress": metric} if metric is not None else {})})
 
 
-async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, academic_search: Any, page_fetch: Any, specialized_search: Any = None,
+async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, page_fetch: Any, specialized_search: Any = None,
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
               plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True,
@@ -97,6 +99,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     ledger = meter.ledger = BudgetLedger(flow.calls)
     allowed = list(dict.fromkeys(t for t in source_types or () if t in SOURCE_TYPES)) or ["web", "academic", "github", "direct"]
     local = set(allowed) <= set(rs.LOCAL)      # 手元の資料・専用の台帳だけの調べ
+    outside = not set(allowed) <= set(rs.OWN)      # 検索語が、この機械の外へ出る調べ
 
     # ---- 計画 ----
     emit("plan", "調査計画を作成中")
@@ -127,21 +130,26 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
         gather.add([{"title": url, "url": url} for url in URL_RE.findall(query)], rs.Ask("direct", "direct URL"))
         asks = rs.first_asks(outline, allowed, room[0])
         await gather.collect(asks, pages=flow.fetch)
-        asked = {a.aspect for a in asks if a.source == "web"}      # 自分の検索語で引いた観点
+        asked = {a.aspect for a in asks if a.source == "web" or "web" not in allowed}      # 自分の検索語で引いた観点
         stop = "max_rounds"
         for _ in range(1, max(1, flow.rounds)):
             emit("discover", "足りない観点と、問いに無かった大事な言葉を探しています", len(gather.rounds), pages=len(gather.texts))
+            # 次の検索語は外へ出る。手元の資料（会話の資料・ナレッジ・コード）にある名前が混ざらないよう、外へ探しに行く調べでは、公開の資料だけを見て作る
+            public = [s for s in gather.sources if not (outside and s["own"])]
             # LLM が読んでいる間に、名指しされた・見つかった GitHub の中身を見ておく
-            seen, frame, _repos = await asyncio.gather(rdis.discover(outline, gather.sources, c_search, asked=gather.queries),
-                                                       _frame(query, flow, gather, c_search, frame), _repositories(query, outline, gather, allowed, clock))
+            seen, frame, _repos = await asyncio.gather(rdis.discover(outline, public, c_search, asked=gather.queries),
+                                                       _frame(query, flow, public, c_search, frame), _repositories(query, outline, gather, allowed, clock))
             if local:      # 新しい言葉は、独立した複数のサイトに出ることで選ぶ。手元の資料だけでは、ただの部品の名前が並ぶ（実測）
                 seen.words = []
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
             unasked = [(a.query, i) for i, a in enumerate(outline.aspects) if i not in asked]
-            wanted = seen.wanted(unasked)
-            if frame and compare_allowed:      # 表の足りない所を、検索の本数の枠の半分まで
-                wanted = _turns(rcmp.missing(frame, gather.sources, max(1, room[1] // 2)), wanted)
+            again = [] if local or len(gather.rounds) > 1 else ro.in_own_words(outline, gather.queries)[:room[1] // 2]
+            wanted = seen.wanted([u for u in unasked if u[1] not in {i for _, i in again}])
+            if again:      # 残りの枠は、まだ引いていない観点と新しい言葉で分ける
+                wanted = [*again, *_turns([w for w in wanted if w[1] >= 0], [w for w in wanted if w[1] < 0])]
+            if frame and compare_allowed:      # 表の足りない所を、検索の本数の枠の半分まで（表を頼まれているので、まだ引いていない観点より後にはしない）
+                wanted = _turns(rcmp.missing(frame, public, max(1, room[1] // 2)), wanted)
             asks = rs.next_asks(outline, wanted, allowed, gather.queries, room[1])
             asked |= {a.aspect for a in asks}
             if clock.over(rbroad.COLLECT_PART):
@@ -154,8 +162,10 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             if not last.new and not last.failed:
                 stop = "no_new_sources"
                 break
+        await gather.settle()
     limits = [*([f"調査の計画を作れず、固定の検索語で調べた（{plan_fallback}）"] if plan_fallback else []), *gather.limits, *dict.fromkeys(search_notes or ())]
     limits += [f"新しい言葉を探せなかった（{d.failed}）" for d in found if d.failed]
+    limits += ["検索の回数の上限に達したため、残りの検索語は調べていない"] if stop == "search_budget" else []
     usable = [s for s in gather.sources if s["snippet"].strip()]
     if not usable:
         raise RuntimeError("Deep Researchで根拠を取得できませんでした" + _why_empty(gather.searches))
@@ -193,7 +203,9 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     judge = checker or Checker(selected, c_verify, parallel=lanes)
     if flow.limit_s:      # 本流の照合の時間を使い切っていても、形のために空けた時間を使う
         judge.budget_s, judge.left = None, shape_clock.left
-    frame = await _frame(query, flow, gather, c_shape, frame)
+    if frame and len(frame.things) < 2 and any(s["own"] for s in gather.sources):      # 公開の資料だけでは対象が決まらなかった。もう外へは探しに行かないので、手元の資料も見て決め直す
+        frame = None
+    frame = await _frame(query, flow, gather.sources, c_shape, frame)
     try:
         table, comparison, compare_record = await _table(query, flow, plan, suggested, frame, judge, c_shape, emit, rounds)
         picture, graph, dig_record = await _graph(query, flow, suggested, outline, words, judge, c_shape, emit, rounds)
@@ -236,7 +248,7 @@ async def _repositories(query: str, outline: ro.Outline, gather: rg.Gatherer, al
 
     named = extract_repositories([query], 3)
     known = {s["url"] for s in gather.sources if s["source"].startswith("GitHub:")}
-    seen = extract_repositories([s["url"] for s in gather.sources], REPOSITORIES) if "tech" in outline.kinds else []
+    seen = extract_repositories([s["url"] for s in gather.sources if not s["own"]], REPOSITORIES) if "tech" in outline.kinds else []
     repos = [r for r in dict.fromkeys([*named, *seen]) if not any(f"/{r[0]}/{r[1]}".casefold() in u.casefold() for u in known)][:3]
     if not repos:
         return
@@ -319,9 +331,9 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     close = [[n for n in order if any(spread[term] * 2 <= len(sources) for term in t & have[n - 1])] for t, order in zip(terms, near)]
     if local:      # 手元の資料は少なく長い。観点ごとに近い物を選び、同じ資料を何度でも使う
         number = {id(s): n for n, s in enumerate(sources, 1)}
-        out = [rbroad.Group(a.name, sorted(number[id(s)] for s in _nearest(sources, i)[:LOCAL_NEAR]), each=LOCAL_ROWS) for i, a in enumerate(outline.aspects)]
+        out = [rbroad.Group(a.name, sorted(number[id(s)] for s in _nearest(sources, i)[:LOCAL_NEAR]), each=LOCAL_ROWS, hint=a.query) for i, a in enumerate(outline.aspects)]
     else:          # 資料が足りない観点には、ほかの観点で集めた近い資料も渡す（関係が無ければ、書き手が「なし」と書く）
-        out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))]) for a, g, more in zip(outline.aspects, groups, close)]
+        out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))], each=ROWS, hint=a.query) for a, g, more in zip(outline.aspects, groups, close)]
     keys = {s.get("key"): n for n, s in enumerate(sources, 1)}
     for at, word in enumerate(words):      # その言葉を見つけた元の資料も渡す
         roots = [keys[k] for k in word.sources if k in keys]
@@ -329,21 +341,39 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     numbers = list(dict.fromkeys(n for g in about for n in g))
     if numbers:
         names = "、".join(w.term for w in words)
-        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く",
-                                chapter=lambda claims, line: _word_chapter(words, claims, line)))
+        out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）の説明。1 つの言葉に 1 項目で、「言葉: それが何で、問いにどう関わるか」の形",
+                                most=len(words) * WORD_ROWS + 1, chapter=lambda claims, line: _word_chapter(words, claims, line), trim=lambda rows: _word_rows(words, rows)))
     return out
 
 
+def _word_rows(words: list[rdis.Word], rows: list[rbroad.Row]) -> list[rbroad.Row]:
+    """新しい言葉の章に載せる行。言葉 1 つに WORD_ROWS 行まで。どの言葉も出てこない行は載せない。
+    上限が無いと、「ビットマップヒープスキャン」の章に、ほぼ同じ文が 7 行並んだ（2026-12-25）。"""
+    told: dict[str, int] = {}
+    kept: list[rbroad.Row] = []
+    for row in rows:
+        if (word := _told_of(words, row[0])) and told.setdefault(word.term, 0) < WORD_ROWS:
+            told[word.term] += 1
+            kept.append(row)
+    return kept
+
+
+def _told_of(words: list[rdis.Word], text: str) -> rdis.Word | None:
+    """文が説明している言葉。「特区民泊: 旅館業法の特例で…」は、旅館業法ではなく特区民泊の説明。"""
+    head = re.split(r"[:：]", text, maxsplit=1)[0]
+    return next((w for part in (head, text) for w in words if _names(w).search(part)), None)
+
+
 def _word_chapter(words: list[rdis.Word], claims: list[dict], line: Callable[[dict], str]) -> str:
-    """新しい言葉の章。言葉ごとに、その言葉が出てくる文だけを並べる。どの言葉も出てこない文は載せない。根拠の文で説明できなかった言葉は、名前だけを挙げる。"""
+    """新しい言葉の章。言葉ごとに、それが何かを言う行を並べる。どの言葉も出てこない文は載せない。根拠の文で説明できなかった言葉は、名前だけを挙げる。"""
     told: dict[str, list[str]] = {w.term: [] for w in words}
     for claim in claims:
-        if (word := next((w for w in words if _names(w).search(claim["text"])), None)) is not None:
+        if word := _told_of(words, claim["text"]):
             told[word.term].append(line(claim))
     rest = [term for term, rows in told.items() if not rows]
-    return "\n\n".join([
-        "> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です。", *(f"### {term}\n\n" + "\n".join(rows) for term, rows in told.items() if rows),
-        *([f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}"] if rest else [])])
+    return "\n\n".join(filter(None, [
+        "> 問いにも計画にも無く、集めた資料の複数のサイトに出てきた言葉です。", "\n".join(row for rows in told.values() for row in rows),
+        *([f"> 見かけたが、根拠の文で説明できなかった言葉: {'、'.join(rest)}"] if rest else [])]))
 
 
 def _names(word: rdis.Word) -> re.Pattern[str]:
@@ -381,9 +411,9 @@ def _turns(first: list[Any], second: list[Any]) -> list[Any]:
     return [x for i in range(max(len(first), len(second))) for x in (*first[i:i + 1], *second[i:i + 1])]
 
 
-async def _frame(query: str, flow: rbud.Budget, gather: rg.Gatherer, complete: Any, known: rcmp.Scope | None) -> rcmp.Scope | None:
+async def _frame(query: str, flow: rbud.Budget, sources: list[dict], complete: Any, known: rcmp.Scope | None) -> rcmp.Scope | None:
     """表の対象と項目。1 回だけ決める。表を選んでいなければ何もしない。"""
-    return known or (await rcmp.scope(query, gather.sources, complete, flow.entities) if flow.shape == "table" and flow.entities else None)
+    return known or (await rcmp.scope(query, sources, complete, flow.entities) if flow.shape == "table" and flow.entities else None)
 
 
 async def _table(query: str, flow: rbud.Budget, plan: Any, suggested: str, frame: rcmp.Scope | None, checker: Any, complete: Any, emit: Any,

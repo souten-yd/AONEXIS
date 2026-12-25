@@ -10,7 +10,7 @@
 - 開いている OpenCode の対話セッション（再起動で LLM への接続が切れる）
 - Add-on が持っている GPU の lease
 
-検証用インスタンス（CONTROL_DECK_ISOLATED）では動かない。
+検証用インスタンス（CONTROL_DECK_ISOLATED）では動かない。隔離したまま更新だけを使う起動（CONTROL_DECK_ISOLATED_UPDATE=1）では動く。
 
 強制（force・既定は入。利用者 2026-11-28「本体の更新は 5 分ごとにチェックして、強制的に更新する機能を入れて。
 使われている時でも更新する。既定 On」）: 上の「使われている」を待たず、新しい Release を見つけたらすぐ適用する。
@@ -294,6 +294,21 @@ async def report_result_once() -> None:
     await asyncio.to_thread(self_update._write_state, state)
 
 
+# 最後に確かめた時刻と結果（画面に出す。設定が「入」でも動いていなければ、時刻が無い・古いことで分かる）
+last_check: dict = {}
+
+
+def _checked(note: str) -> None:
+    last_check.update(at=int(time.time()), note=note)
+
+
+def stopped() -> str:
+    """設定が「入」でも、この起動では自動の更新が動かない理由。動くなら空。"""
+    from app.config import updates_itself
+
+    return "" if updates_itself() else "検証用に隔離した起動のため、自動では更新しません"
+
+
 async def tick(idle_since: float | None, now: float) -> float | None:
     """1 回分の判断。戻り値は「使われていない状態がいつから続いているか」。"""
     from app.maintenance import self_update
@@ -302,8 +317,11 @@ async def tick(idle_since: float | None, now: float) -> float | None:
     if not settings["enabled"]:
         return None
     current = await asyncio.to_thread(self_update.status)
+    release = str(current.get("release_tag") or "新しい Release")
     if current.get("error") or not current.get("update_available"):
+        _checked(str(current.get("error") or "") or "最新です")
         return None
+    _checked(f"{release} が出ています")
     if str((current.get("job") or {}).get("phase")) in ("scheduled", "running"):
         return None
     hold = get_hold()
@@ -311,6 +329,7 @@ async def tick(idle_since: float | None, now: float) -> float | None:
         if settings["hold_on_rollback"] and str(current.get("remote_sha")) == hold["sha"]:
             logger.info("更新 %s は、前の版へ戻したため保留しています（新しい Release が出るか、手動の更新で解けます）",
                         current.get("release_tag"))
+            _checked(f"{release} は、前の版へ戻したため保留しています")
             return None
         clear_hold()          # 新しい Release が出た・保留を使わない設定: 保留を解く
     if (await asyncio.to_thread(gave_up) == str(current.get("remote_sha"))
@@ -323,6 +342,7 @@ async def tick(idle_since: float | None, now: float) -> float | None:
         waiting = await asyncio.to_thread(job_reasons)
         if waiting:
             logger.info("更新 %s を待っています（強制の設定でも Job は待ちます）: %s", current.get("release_tag"), "、".join(waiting))
+            _checked(f"{release} を待っています: {'、'.join(waiting)}")
             return None
         target = str(current["remote_sha"])
         _prompt_path().unlink(missing_ok=True)
@@ -333,6 +353,7 @@ async def tick(idle_since: float | None, now: float) -> float | None:
     reasons = await asyncio.to_thread(busy_reasons)
     if reasons:
         logger.info("更新 %s を待っています: %s", current.get("release_tag"), "、".join(reasons))
+        _checked(f"{release} を待っています: {'、'.join(reasons)}")
         return None
     idle_since = idle_since or now
     prompt = _prompt_requested(str(current.get("release_tag") or ""))
@@ -348,9 +369,8 @@ async def tick(idle_since: float | None, now: float) -> float | None:
 
 
 async def auto_update_loop() -> None:
-    from app.config import isolated
-
-    if isolated():
+    if reason := stopped():
+        logger.info("%s", reason)
         return
     idle_since: float | None = None
     while True:
@@ -365,6 +385,7 @@ async def auto_update_loop() -> None:
             idle_since = await tick(idle_since, time.time())
         except Exception:  # noqa: BLE001 - 判断の失敗で service を止めない
             logger.exception("自動更新の判断に失敗しました")
+            _checked("確かめられませんでした（記録に理由があります）")
             idle_since = None
         # 承認された Release が待っていれば 1 分ごとに見る（使われていなくなったらすぐ適用）。
         # 長く眠っている間に承認されても気づけるよう、眠りは 1 分ずつに分ける。

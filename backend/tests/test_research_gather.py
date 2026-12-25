@@ -78,6 +78,16 @@ def test_aspects_of_one_long_subject_are_not_the_same():
     assert ro.same_query("solid state battery price", "Solid State Battery price") and ro.same_query("家庭用蓄電池 補助金 2026", "家庭用蓄電池 補助金 2026年")
 
 
+def test_what_the_question_asks_for_always_has_an_aspect():
+    """目的: 依頼が名指しで聞いた事が、計画から落ちないこと。
+    根拠: 「種類ごとの効果と費用の違い、公費の対象」という問いで、効果と費用の見出しが似ているために費用が落ち、報告に費用の章が無かった（2026-12-25 実測）。
+    対象: research_outline.same_name・complete_outline。評価: 前後が同じ見出しは別の観点として残る。聞いた事は計画に残り、結論の書き手へ届く。"""
+    rows = [{"name": f"工法ごとの{n}の違い", "query": f"断熱 工法 {n}"} for n in ("効果", "費用")] + [{"name": n, "query": f"断熱 {n}"} for n in ("素材", "施工の手順", "結露", "資格")]
+    out = _outline(aspects=rows, asked=["工法ごとの効果の違い", "工法ごとの費用の違い"])
+    assert [a.name for a in out.aspects][:2] == ["工法ごとの効果の違い", "工法ごとの費用の違い"]
+    assert out.plan_fields([])["intent"]["asked"] == out.asked and not ro.same_name("効果の違い", "費用の違い") and ro.same_name("費用の相場", "費用の相場感")
+
+
 @pytest.mark.parametrize("reply", ["", "これは JSON ではない", "{}", TimeoutError()])
 def test_without_the_model_the_rules_still_make_a_plan(reply):
     async def complete(messages, *, max_tokens, response_format=None):
@@ -133,20 +143,24 @@ def test_results_of_special_sources_must_be_about_the_subject():
     assert rs.on_topic(_outline(phrases=[]), {"title": "何でも"})
 
 
-def test_paraphrases_survive_when_there_are_too_many_queries():
+def test_aspects_come_before_paraphrases_when_there_are_too_many_queries():
+    """根拠: 言い換えを残して後ろの観点を落としたら、睡眠の問いで 6 観点のうち 3 つが一度も引かれず、章が空になった（2026-12-25 の実物）。
+    評価: 問い全体の日英 1 本ずつと観点が先に残り、言い換えは枠が余ったときだけ入る。"""
     outline = _outline(aspects=[{"name": n, "query": f"{n} 資料"} for n in ("窓", "壁", "床", "屋根", "換気", "給湯", "照明", "家電")])
     asks = [a for a in rs.first_asks(outline, ["web"]) if a.source == "web"]
-    assert len(asks) == rs.WEB_ROOM[0] and {*outline.ja, *outline.en} <= {a.query for a in asks}
+    assert len(asks) <= rs.WEB_ROOM[0] and {outline.ja[0], outline.en[0], *(a.query for a in outline.aspects)} <= {a.query for a in asks}
+    scarce = [a.query for a in rs.first_asks(outline, ["web"], 6) if a.source == "web"]
+    assert len(scarce) == 6 and not {outline.ja[1], outline.en[1]} & set(scarce)
 
 
 def test_scarce_searches_go_to_the_question_first():
     """根拠: 2026-12-25 の実測で、DuckDuckGo は間隔を空けても短い間の 11 本目を断り、2 周目（足りない観点・新しい言葉）が全部失敗した。
-    評価: 少ない枠でも、問い全体の日本語と英語・公的な資料・言い換えが残り、1 周目と 2 周目で 10 本を超えない。"""
+    評価: 少ない枠でも、問い全体・公的な資料と、入るだけの観点が残り、1 周目と 2 周目で 10 本を超えない。"""
     from app.workflows.research_tools import DUCK_ROOM
 
     outline = _outline()
     first = [a for a in rs.first_asks(outline, ["web"], DUCK_ROOM[0]) if a.source == "web"]
-    assert len(first) <= DUCK_ROOM[0] and {outline.ja[0], outline.en[0], outline.ja[1], outline.en[1]} <= {a.query for a in first}
+    assert len(first) <= DUCK_ROOM[0] and {outline.ja[0], outline.aspects[0].query} <= {a.query for a in first}
     wanted = [(f"{x} 調査", i) for i, x in enumerate(("測定", "助成", "結露", "工期", "騒音", "保険"))]
     second = rs.next_asks(outline, wanted, ["web"], [], DUCK_ROOM[1])
     assert len(second) == DUCK_ROOM[1] and sum(DUCK_ROOM) <= 10
@@ -408,7 +422,7 @@ def test_every_aspect_gets_its_own_search_and_nearby_sources():
 
     word = rdis.Word("免責金額", "", "", "免責金額 設定", ["a", "b"], 2)
     seen = rdis.Discovery(words=[word], gaps=[{"name": "保険料", "query": "保険料 決まり方", "aspect": 1}])
-    assert seen.wanted([("保険料 要因", 1), ("脅威 動向", 2)]) == [("保険料 決まり方", 1), ("免責金額 設定", -1), ("脅威 動向", 2)]
+    assert seen.wanted([("保険料 要因", 1), ("脅威 動向", 2)]) == [("保険料 決まり方", 1), ("脅威 動向", 2), ("免責金額 設定", -1)]
     outline = _outline()
     outline.aspects = [Aspect("補償の範囲", "保険 補償"), Aspect("最近の脅威", "保険 脅威"), Aspect("海外の制度", "保険 海外")]
     sources = [{"title": f"保険の補償 {i}", "snippet": "保険の補償の説明。" + ("脅威は増えている。" if i == 4 else ""), "aspect": 0} for i in range(8)]
@@ -443,6 +457,26 @@ def test_the_question_itself_is_used_to_search_what_is_at_hand():
     assert outside and outline.question not in outside and not any(a.name in q for a in outline.aspects for q in outside if a.name not in a.query)
 
 
+def test_slow_searches_at_hand_are_waited_for_and_the_last_ones_are_received():
+    """目的: 手元の資料だけの調べを、検索が遅いだけで失敗にしない。
+    根拠: 一般検索のための締め切り（1 本 8 秒・1 周 12 秒）が手元の検索にも効き、索引の大きいコードで「根拠を取得できませんでした」になった。次の周が無いと、裏で返った結果も捨てていた（2026-12-25 点検で再現）。
+    対象: Gatherer.collect・settle。評価: 手元の検索は 1 周の締め切りを過ぎても待つ。最後の周に間に合わなかった検索は、手元の物か、まだ 1 件も無いときだけ受け取る。"""
+    page = lambda name: [{"title": name, "url": f"https://{name}.example/", "snippet": f"{name} の中身"}]
+
+    async def go(asks, **sleep):
+        world = World({a.query: page(a.query) for a in asks}, sleep)
+        async with Gatherer(world.search, world.fetch, search_s=0.05) as g:
+            await g.collect(asks, pages=0, stage_s=0.1)
+            first = {s["title"] for s in g.sources}
+            await g.settle()
+        return first, {s["title"] for s in g.sources}, len(g.rounds)
+
+    assert run(go([Ask("rag", "memo")], memo=0.3)) == ({"memo"}, {"memo"}, 1)
+    assert run(go([Ask("web", "news"), Ask("rag", "memo")], memo=0.3)) == ({"news"}, {"news", "memo"}, 1)
+    assert run(go([Ask("web", "news")], news=0.08)) == (set(), {"news"}, 1)
+    assert run(go([Ask("web", "news"), Ask("web", "slow")], slow=0.08)) == ({"news"}, {"news"}, 1)      # もう資料があれば、遅い一般検索は待たない
+
+
 def test_files_near_the_top_of_many_searches_are_read_first():
     """目的: 手元のコードの調査で、何本もの検索で上に来たファイルが、書く段まで残る。
     根拠: 最初に返った検索の順番だけで 16 件に絞っていて、6 本の検索で 3 位以内だった searxng.py が落ち、停止までの分数を「分からない」と書いた（2026-12-25 実測）。
@@ -463,3 +497,43 @@ def test_files_near_the_top_of_many_searches_are_read_first():
     for i, g in enumerate(groups):
         near = [names(ranked)[n - 1] for n in g.numbers]
         assert "topic.py" in near and f"only_{i + 1}.py" in near and len(near) <= rf.LOCAL_NEAR
+
+
+def test_a_query_without_the_names_in_the_question_gets_them():
+    """Rust と Go の問いで「server migration motivation reasons」と、名前の無い検索語が作られた（2026-12-25 の実物）。略した名前（MoE）は、計画の検索語にあれば名前とみなす。"""
+    def made(question, query, **change):
+        return ro.complete_outline(question, {"aspects": [{"name": "移行の理由", "query": query}], "phrases": ["Rust and Go"], "en": ["Rust vs Go for servers"], **change}).aspects[0].query
+    assert made("サーバーで Rust と Go のどちらを選ぶか", "server migration reasons") == "Rust Go server migration reasons" and made("サーバーで Rust と Go のどちらを選ぶか", "Go server migration") == "Go server migration"
+    assert made("Mixture of Experts の推論を速くする研究", "MoE routing latency", en=["MoE inference"], phrases=["mixture of experts"]) == "MoE routing latency"
+
+
+def test_a_word_that_only_ends_like_a_law_is_not_a_law():
+    """「方法のうち」の「法の」が法律の問いと読まれ、睡眠の問いの英語の検索語に Japan が付いた（2026-12-25 の実物）。"""
+    assert "jp_rules" not in ro.kinds_of("睡眠の質を上げる方法のうち、効くのはどれか") and "jp_rules" not in ro.kinds_of("認知行動療法、運動療法の違い")
+    assert "jp_rules" in ro.kinds_of("電気事業法の改正点") and "jp_rules" in ro.kinds_of("建築基準法、消防法の違い")
+
+
+@pytest.mark.parametrize("kinds", [["jp_rules"], ["tech"], ["jp_rules", "academic"]])
+def test_seven_aspects_all_get_a_search_when_searches_are_scarce(kinds):
+    """根拠: 制度の問いは公的な資料に 1 本使うので、7 観点のうち 1 つが 2 周目でもこぼれた（2026-12-25 の点検で再現）。評価: 6 本と 4 本の枠で、全部の観点が 1 度は引かれる。"""
+    from app.workflows import research_discover as rdis
+    from app.workflows.research_tools import DUCK_ROOM
+
+    outline = _outline(kinds=kinds, aspects=[{"name": n, "query": f"断熱 {n}"} for n in ("窓", "壁", "床", "屋根", "換気", "給湯", "照明")])
+    first = [a for a in rs.first_asks(outline, ["web"], DUCK_ROOM[0]) if a.source == "web"]
+    late = [(a.query, i) for i, a in enumerate(outline.aspects) if i not in {x.aspect for x in first}]
+    seen = rdis.Discovery(words=[rdis.Word(w, "", "", f"{w} とは", ["a", "b"], 2) for w in ("気密", "熱橋")], gaps=[{"name": "窓", "query": "窓 結露", "aspect": 0}])
+    second = rs.next_asks(outline, seen.wanted(late), ["web"], [a.query for a in first], DUCK_ROOM[1])
+    assert {a.aspect for a in [*first, *second]} >= set(range(7)) and len(first) <= DUCK_ROOM[0] and len(second) <= DUCK_ROOM[1]
+
+
+def test_words_that_are_not_the_subject_are_not_added_to_queries():
+    """根拠: 問いの RCT・EV・What を対象の名前と読み、「睡眠の質 睡眠の質 光」「家庭用蓄電池 家庭用蓄電池 価格」と、同じ語を重ねた（2026-12-25 の点検で再現）。"""
+    def made(question, query, **change):
+        return ro.complete_outline(question, {"aspects": [{"name": "観点", "query": query}], **change}).aspects[0].query
+    sleep = {"ja": ["睡眠の質 改善 方法"], "phrases": ["sleep quality"], "en": ["sleep quality RCT"]}
+    assert made("睡眠の質を上げる方法で RCT で効いた物は?", "睡眠の質 光 照明 メタ解析", **sleep) == "睡眠の質 光 照明 メタ解析"
+    assert made("What are the most effective ways to improve sleep quality?", "sleep quality exercise meta-analysis", **sleep) == "sleep quality exercise meta-analysis"
+    assert made("サーバーを Rust で書き直した会社の理由", "サーバー 書き換え 理由 事例", ja=["サーバー Rust 書き換え"], phrases=["Rust rewrite"]) == "Rust サーバー 書き換え 理由 事例"
+    car = {"ja": ["EV ガソリン車 維持費"], "phrases": ["EV vs gasoline car"]}
+    assert made("EV とガソリン車の維持費の違い", "ガソリン車 車検 自動車税", **car) == "ガソリン車 車検 自動車税" and made("EV とガソリン車の維持費の違い", "車検 維持費 比較", **car) == "EV 車検 維持費 比較"

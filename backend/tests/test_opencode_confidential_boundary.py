@@ -663,9 +663,8 @@ def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
     async def run(*args, complete, specialized_search, requested_source_types, **kwargs):
         if "knowledge" not in options:
             assert requested_source_types == ["rag"]
-            # 渡される道具（Web・学術・ページの本文・ほかの情報源・表と図の段）が、どれも外へ出ないことを確認。
+            # 渡される道具（Web・ページの本文・ほかの情報源・表と図の段）が、どれも外へ出ないことを確認。
             assert await kwargs["web_search"]("query", 1) == []
-            assert await kwargs["academic_search"]("query", 1) == []
             assert await kwargs["page_fetch"]("https://fixture.invalid/secret", 100) == ""
             assert await specialized_search("patent", "query", 1) == []
             assert kwargs["resolve_oa"] is None and not kwargs["compare_allowed"]

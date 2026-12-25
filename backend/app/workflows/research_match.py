@@ -47,6 +47,14 @@ def normal(text: str) -> str:
     return re.sub(r"\s+", " ", text.replace("〜", "~").replace("～", "~"))
 
 
+_COUNTED = re.compile(r"([^、。は]+(?:、[^、。は]+)+)の\d+(?:つ|種類|点|段階|層)")
+
+
+def counted(text: str) -> set[float]:
+    """「A、B、Cの3つ」の 3。並べた物を数えただけなので、資料に無くても誤りではなく、消えても情報は減らない。"""
+    return {float(len(re.split(r"、|及び|および|と|・", m.group(1)))) for m in _COUNTED.finditer(text)}
+
+
 def figures(text: str) -> list[tuple[float, str, int]]:
     """(値, 単位の頭, 位置) の一覧。範囲や移り変わり（110~260万円・13.9→12.1万円）の前の数には、後ろの位取りと単位を足す。text は normal() を通した物。"""
     found = [[float(m[1]), m[2], (m[3] or ""), m.start(), m.end()] for m in _FIGURE.finditer(text)]
@@ -81,7 +89,7 @@ def missing_figures(claim: str, evidence: str) -> list[str]:
     return [shown(v, u) for v, u, _ in figures(normal(claim)) if (v, u) not in have and not (not u and v in loose)]
 
 
-def _pairs(text: str) -> set[str]:
+def pairs(text: str) -> set[str]:
     text = re.sub(r"[\s、。，．,.!?()・:：]", "", text)
     return {text[i:i + 2] for i in range(len(text) - 1)}
 
@@ -105,8 +113,8 @@ def settled(claim: str, evidence: str) -> tuple[bool, str]:
         return False, f"数値が文に無い: {'、'.join(gone[:3])}"
     if odd := tones(c) ^ tones(e):
         return False, f"言い方が違う: {'、'.join(sorted(odd))}"
-    own = _pairs(c)
-    if len(own & _pairs(e)) < SAME_SHARE * len(own):
+    own = pairs(c)
+    if len(own & pairs(e)) < SAME_SHARE * len(own):
         return False, "書き方が違う"
     words = [m.group(0) for m in re.finditer(rf"{_NAME.pattern}|\d+(?:\.\d+)?", c) if m.group(0) not in _FREE]
     if gone := next((w for w in words if w not in e), None):

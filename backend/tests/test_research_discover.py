@@ -10,6 +10,9 @@
 """
 import asyncio
 import json
+import time
+
+import pytest
 
 from app.workflows import research_common_words as words
 from app.workflows import research_discover as rd
@@ -139,3 +142,37 @@ def test_without_the_model_the_thin_aspects_are_still_searched():
     for reply in (TimeoutError(), "", "[]"):
         out = run(reply)
         assert out.failed and not out.words and len(out.gaps) == 3 and all(q and i >= 0 for q, i in out.wanted())
+
+
+@pytest.mark.parametrize("text", ["A" + "-a" * 6000, "Aa " * 4000, "Arg-Gly-Asp-" * 1000, "A" * 12000])
+def test_a_long_name_with_hyphens_does_not_stop_the_server(text):
+    """目的: 検索で見つけたページの文 1 つで、サーバーの全体が止まらない。
+    根拠: 略語を探す正規表現が、- の続く名前（ペプチドの配列など）で組み合わせを試し続け、51 残基で 9 秒、もっと長いと終わらなかった（2026-12-25 実測。処理はイベントループの上）。
+    対象: research_discover._ABBR・candidates。評価: 1 秒未満で終わる。ふつうの略語はこれまでどおり見つかる。"""
+    begun = time.monotonic()
+    assert not rd._ABBR.findall(text)
+    rd.candidates([{"title": "配列", "url": f"https://s{i}.example/", "snippet": text} for i in range(3)], "問い")
+    assert time.monotonic() - begun < 1
+    assert rd._ABBR.findall("the Solid-State Battery Alliance (SSBA) and Heat Pump (HP)") == [("Solid-State Battery Alliance", "SSBA"), ("Heat Pump", "HP")]
+
+
+def test_a_japanese_and_an_english_name_of_one_word_are_not_two_words():
+    """「zero-cost abstractions」と「ゼロコスト抽象化」が別々の言葉として並んだ（2026-12-25 の実走）。資料が括弧で言い換えを添えていれば、1 つの言葉とみなす。"""
+    sources = [{"title": "Rust の設計", "snippet": "設計の柱は Zero-cost abstractions（ゼロコスト抽象化）である。"}, {"title": "比較", "snippet": "Rust と Go を比べた。"}]
+    assert rd._paired("ゼロコスト抽象化", "zero-cost abstractions", sources) and rd._paired("zero-cost abstractions", "ゼロコスト抽象化", sources)
+    assert not rd._paired("ゼロコスト抽象化", "Go", sources) and not rd._paired("(", "a", sources)
+
+
+def test_a_new_word_gets_one_row():
+    """目的: 新しい言葉の章を、同じ話の繰り返しで長くしない。
+    根拠: 「ビットマップヒープスキャン」の章に、「〜の読み取りが速くなる」という文が 7 行並び、ほかの章より目立った（2026-12-25 の測り直し）。
+      3 行までにしても、その言葉を無理に主語にした文が 13 行中 4 行で意味を変えていた（2026-12-26 の伏せた採点）。それが何かを言う 1 行だけにする。
+    対象: research_flow._word_rows。評価: 言葉 1 つに 1 行で、並びは元のまま。どの言葉も出てこない行は載せない。"""
+    from app.workflows import research_flow as flow
+    found = [rd.Word(term, "", "", "", [], 2) for term in ("読み取りの先回り", "LFP")]
+    rows = [(f"読み取りの先回りは {i} 番目の話である。", [(n, 1)]) for i, n in enumerate((4, 4, 4, 7, 9, 9), 1)] + [("LFP は寿命が長い。", [(4, 2)]), ("どの言葉も出てこない。", [(5, 1)])]
+    kept = flow._word_rows(found, rows)
+    assert kept == [rows[0], rows[6]] and flow._word_rows(found, rows[-1:]) == []
+    laws = [rd.Word(term, "", "", "", [], 2) for term in ("旅館業法", "特区民泊")]      # 説明の中に別の言葉が出てきても、頭の言葉の説明として扱う
+    told = [("特区民泊: 旅館業法の特例で、180 日を超えて営業できる。", [(8, 1)]), ("旅館業法: 宿を営む許可を決めた法律である。", [(9, 1)])]
+    assert flow._word_rows(laws, told) == told and flow._word_chapter(laws, [{"text": t} for t, _ in told], lambda c: f"- {c['text']}").endswith(f"- {told[1][0]}\n- {told[0][0]}")

@@ -16,8 +16,10 @@ from typing import Any, NamedTuple
 
 from app.workflows.claim_check import _terms
 from app.workflows import research_arrange as ra
+from app.workflows import research_conclude as rcc
 from app.workflows import research_next as rnext
 from app.workflows import research_rows as rr
+from app.workflows import research_scope as rsc
 from app.workflows.research_check import DROP, WRITE_FIRST, Checker
 
 logger = logging.getLogger("control_deck.deep_research")
@@ -29,11 +31,13 @@ COLLECT_PART, LIST_PART, CHECK_PART, CONCLUDE_PART = 0.45, 0.7, 0.78, 0.85
 MIN_CONCLUDE_S = 90.0      # 上限を過ぎていても、結論には必ずこれだけ待つ（資料を集めたのに結論の無い報告にしない）
 MIN_VERIFY_S = 15.0
 
-CONCLUDE_MOST = 6          # 結論の項目の数の上限（数を頼んでも、一覧を 38 項目そのまま写したことがある。問いに直に答える物から書かせているので、先の物を残す）
 STAY = 2                   # 整える段で全部の行が移ると言われた観点に、残す行の数
 LIST_TITLE = "観点ごとの一覧"
 NOTHING_LEFT = "> 根拠の文で確かめられた項目が残りませんでした。"
 ELSEWHERE = "> この観点で分かったことは、ほかの観点の一覧に載せました。"
+THIN = 3                  # 1 つの観点の行がこれより少なければ、集めた資料の全部から引き直す
+WIDE_CHARS = 5_000        # 引き直すときに渡す字数
+BORROW_CHARS = 1_000       # ほかの観点の資料から、その観点に答えていそうな値のある文を足す字数
 HEAD_CHARS = 200            # 資料 1 件の見出しと番号に見込む字数
 
 
@@ -93,6 +97,9 @@ class Clock:
         return [asyncio.TimeoutError() if isinstance(x, asyncio.CancelledError) else x for x in done]
 
 
+Row = tuple[str, list[tuple[int, int]]]      # 書き手の 1 行: (文, 指した (資料, 文) の番号)
+
+
 class Group(NamedTuple):
     """1 回で書く範囲。chapter があれば、観点の一覧でなく独立した章にする（残った主張と、1 行にする関数を渡して、章の中身を作らせる）。"""
     title: str
@@ -100,6 +107,9 @@ class Group(NamedTuple):
     about: str = ""                                   # 書き手に見せる観点の説明（空なら title）
     each: int = 1                                     # 1 件の資料から書き出す行の数の上限（資料が少ない調べでは増やす）
     chapter: Callable[[list[dict], Callable[[dict], str]], str] | None = None
+    most: int = 0                                     # 書き出す行の数の上限（0 なら、資料の数と each から決める）
+    trim: Callable[[list[Row]], list[Row]] | None = None      # 書けた行のうち、載せる物を選ぶ（照合の前に減らす）
+    hint: str = ""                                    # 引き直すときに、about と一緒に見る語（その観点の検索語。見出しは日本語で、資料は英語のことがある）
 
 
 def _clean(query: Any) -> str:
@@ -138,13 +148,13 @@ SYSTEM = (
 )
 # 文の番号を先に書かせる。文の終わりに付けさせると、同じ項目を上限まで繰り返す暴走が 8 観点中 2 つで起きた（2026-12-25 Mac の Gemma 4 26B）
 LIST_RULES = (
-    "下の観点について、資料から分かることを、{rows}書き出してください。\n"
-    "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を日本語の 1 文（80 字以内。英語の資料も日本語に訳す）で書く。例:\n"
-    "12.3 〇〇の価格は 2025 年に △△ 円だった。\n"
-    "- その資料にしか無い、役に立つことを選ぶ。数値・固有名・時期など、具体的なことを優先する。似た資料が続いても、まだ書いていないことを選ぶ。\n"
-    "- 問いと関係の無い話しか載っていない資料は、「47 なし」のように、資料の番号と「なし」だけを書く。\n"
-    "- 何についての話かが、その行だけで分かるように主語を書く。数値には、対象・時期・条件を付ける。\n"
-    "- 題名や見出しでなく、内容の書いてある文を選ぶ。見出し・前置き・まとめは書かない。"
+    "下の観点について、資料から分かる事を、{rows}箇条書きで並べてください。\n"
+    "- 1 項目は「- 」で始まる 1〜2 文（「だ・である」で 150 字以内）。資料の文をほぼそのまま写し（英語は訳す）、縮めて条件を落とさない。「上記」「この」は、指す物の名前に直す。終わりに、その文の番号を付ける。例:\n"
+    "- 〇〇の価格は 2025 年に平均 △△ 円だった（A 社が集めた見積もり 20 件）。[12.3]\n"
+    "- 1 つの項目に入れるのは 1 つの事柄だけ。別々の資料の内容を 1 文に混ぜない。複数の資料が同じ事を述べているときだけ、番号を並べて付ける。\n"
+    "- だれの・何の話かと、値の条件（時期・対象・件数・比べた相手・目安や試算や予定の別）を入れる。前後の文にある断りを落とさない。1 つの会社や施設だけの話は、その名前を主語にする。\n"
+    "- 資料を 1 件ずつ見て、問いの答えになる事を選ぶ。関係のある資料はどれも少なくとも 1 度は使い、関係の無い資料は飛ばす。1 つも無ければ「なし」とだけ書く。\n"
+    "- 同じ事は 1 度だけ書く。見出し・前置き・まとめは書かない。"
 )
 
 
@@ -182,6 +192,9 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     own_chapter = {g.title for g in groups if g.chapter}
     elsewhere = [0] * len(groups)      # 同じ行がほかの観点にあるので載せなかった行の数
     over = 0                           # 1 つの観点の上限で載せなかった行の数
+    target = str(plan.intent.get("target") or "")
+    asked = [str(a) for a in plan.intent.get("asked") or []]
+    scope = f"対象: {target}\n" if target else ""
     listing = clock.wrap(complete, LIST_PART)
     concluding = clock.wrap(complete, CONCLUDE_PART, at_least=MIN_CONCLUDE_S)
 
@@ -191,10 +204,10 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         if section_progress:
             section_progress(done, total)
 
-    async def ask(call: Complete, user: str, max_tokens: int, usable: Callable[[str], bool], unusable: str, system: str = SYSTEM) -> tuple[str, str]:
+    async def ask(call: Complete, user: str, max_tokens: int, usable: Callable[[str], bool], unusable: str, system: str = SYSTEM, *, tries: int = 2) -> tuple[str, str]:
         """(本文, 失敗の理由)。空の返事と、使えない返事（断りの文・JSON の切れ端など。理由は unusable）は 1 回だけやり直す。時間切れはやり直さない。"""
         reason = ""
-        for _ in range(2):
+        for _ in range(tries):
             try:
                 async with lane.slot(WRITE_FIRST):
                     text = await call([{"role": "system", "content": system}, {"role": "user", "content": user}], max_tokens=max_tokens)
@@ -226,26 +239,49 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         """観点 1 つ分の主張。書けなかったときは、報告に載せる文。"""
         nonlocal over
         aspect, numbers, about = group.title, group.numbers, group.about or group.title
-        each, most = group.each, min(max(rr.MOST, len(numbers)), len(numbers) * group.each)
-        shape = "1 件の資料につき、いちばん大事なことを 1 行ずつ" if each == 1 else f"1 件の資料につき {each} 行まで、全部で {most} 行まで"
+        each, most = group.each, group.most or min(max(rr.MOST, len(numbers)), len(numbers) * group.each)
+        shape = "" if group.most else "1 件の資料につき、いちばん大事なことを 1 つずつ" if each == 1 else f"1 件の資料につき {each} つまで、全部で {most} つまで"
+        others = "" if group.chapter else "・".join(g.title for g in groups if not g.chapter and g is not group)
+        others = others and f"\nほかの観点（{others}）は別に書くので、ここには書かない。"
         if not numbers:
             step()
             return _nothing_found(plan, at, failed_queries)
-        text, reason = await ask(listing, (
-            f"調査の問い: {query}\n\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}\n\n資料:\n{handed(numbers, about)}\n\n"
-            f"資料 {'・'.join(map(str, numbers))} の順に、" + (f"1 件 1 行で、{most} 行を書いてください。" if each == 1 else f"1 件につき {each} 行までで、全部の資料に触れてください。{most} 行で終わります。")),
-            200 + (100 if each == 1 else 70) * most, lambda t: bool(rr.items(t, set(numbers))), "出典の付いた項目がありませんでした")
-        if reason:      # 集めた資料は捨てず、題名だけでも並べる
+        rest = {n for g in groups if not g.chapter for n in g.numbers} - set(numbers)
+        borrowed = shelf.beside(shelf.across(sorted(rest), about, BORROW_CHARS), BORROW_CHARS) if rest and not group.chapter and any(map(rsc.found_by_search, sources)) else []
+        allowed = {*numbers, *(n for n, _ in borrowed)}
+        extra = "\n\n---\n\nほかの観点の資料から抜いた文（この観点の答えになる値だけ、同じ形で使う）:\n" + "\n".join(shelf.lines(borrowed)) if borrowed else ""
+        head = f"調査の問い: {query}\n{scope}\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}{others}\n\n"
+        whole = f"{head}資料:\n{handed(numbers, about)}{extra}\n\n資料 {'・'.join(map(str, numbers))} の順に、多くても {most} 項目を書いてください。"
+        room = 200 + (100 if each == 1 else 70) * most
+
+        async def rows_of(user: str, allowed: set[int], limit: int) -> tuple[list, str]:
+            text, reason = await ask(listing, user, limit, lambda t: bool(rr.items(t, allowed)) or rr.nothing(t), "出典の付いた項目がありませんでした", tries=1)
+            return [] if reason else rr.items(text, allowed), reason
+
+        rows, reason = await rows_of(whole, allowed, room)
+        if len(rows) < THIN and rest and not reason and not group.chapter and not clock.over(LIST_PART):      # この観点の検索が外れた。集めた資料の全部から、この観点に触れた文だけを抜いて、もう一度
+            around = shelf.across([n for g in groups if not g.chapter for n in g.numbers], f"{about} {group.hint}", WIDE_CHARS, 3, valued=False)
+            around = shelf.beside(around, WIDE_CHARS // 2)
+            if around:
+                more, _ = await rows_of(f"{head}資料から抜いた文:\n" + "\n".join(shelf.lines(around)) + f"\n\n多くても {THIN * 2} 項目を書いてください。", {n for n, _ in around}, 200 + 70 * THIN * 2)
+                rows += [r for r in more if r[0] not in {t for t, _ in rows}]
+        if reason and not clock.hit:
+            rows, reason = await rows_of(whole, allowed, room)
+        titles = "見つけた資料の題名だけを並べます。\n" + "\n".join(f"> - {shelf.title(n)[:120] or sources[n - 1].get('url')} [{n}]" for n in numbers)
+        if reason and not rows:      # 集めた資料は捨てず、題名だけでも並べる
             missing.append({"title": aspect, "reason": reason})
             step()
-            return f"{dr.MISSING_MARK}（{reason}）。見つけた資料の題名だけを並べます。\n" + "\n".join(f"> - {shelf.title(n)[:120] or sources[n - 1].get('url')} [{n}]" for n in numbers)
+            return f"{dr.MISSING_MARK}（{reason}）。{titles}"
+        if not rows:      # 読んだが、どの資料にも答えが無かった。書けなかったのとは違う
+            step()
+            return f"> 集めた資料に、この観点の答えになる事は書いてありませんでした。{titles}"
         # 枠が 1 つなら、照合は一覧を整えてから（寄せる行・外す行を先に照合しても無駄になる）。空く枠があれば、待たずに始める
         # 新しい言葉の章とは比べない（その言葉の説明なので、同じ行が観点の一覧にあっても両方に要る）
         written = [] if group.chapter else [(c["text"], c["points"]) for c in checker.claims if c["section"] not in own_chapter]
-        found, again, cut = rr.fit(rr.items(text, set(numbers)), written, each)
+        found, again, cut = rr.fit(group.trim(rows) if group.trim else rows, written, each)
         elsewhere[at] += again
         over += cut
-        claims = checker.add(aspect, found, start=checker.parallel > 1)
+        claims = checker.add(aspect, found, start=checker.parallel > 1, mend=True)
         step()
         if section_ready:
             section_ready(aspect, "\n".join(map(checker.line, claims)) or ELSEWHERE)
@@ -280,12 +316,12 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         record: dict = {"dropped": [], "moved": 0, "differ": 0, "failed": ""}
         if len(rows) < ra.MIN_ROWS:
             return parts, [], record
-        text, record["failed"] = await ask(clock.wrap(complete, CHECK_PART), ra.prompt(query, [(groups[i].title, [c["text"] for c in parts[i]]) for i in at]), ra.MAX_TOKENS, bool, "",
+        text, record["failed"] = await ask(clock.wrap(complete, CHECK_PART), ra.prompt(query, [(groups[i].title, [c["text"] for c in parts[i]]) for i in at], target), ra.MAX_TOKENS, bool, "",
                                            system=ra.SYSTEM)
-        changes = ra.read(text, len(rows), len(at))
         lead = {n for n, (i, _) in enumerate(rows) if groups[i].chapter}      # 新しい言葉の章の行は、その言葉の説明なので、その章の中だけで寄せ、外さない（問いに直には答えないので「外す」に挙がりやすい）
+        changes = ra.read(text, len(rows), len(at), lead)
         texts = [c["text"] for _, c in rows]
-        home = {n: i for n, (i, _) in enumerate(rows) if n not in changes.drop or n in lead}
+        home = {n: i for n, (i, _) in enumerate(rows) if n not in changes.drop}
         for n, (_, c) in enumerate(rows):
             if n not in home:
                 checker.drop(c)
@@ -303,17 +339,24 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
                 rows[n][1]["section"] = groups[to].title
                 record["moved"] += 1
         out = [part if isinstance(part, str) else [rows[n][1] for n in home if home[n] == i] for i, part in enumerate(parts)]
-        for group in changes.same:
-            for part in ([n for n in group if n not in lead], [n for n in group if n in lead]):
-                for keep, others in ra.keepers(part, texts):
-                    checker.join(rows[keep][1], [rows[n][1] for n in others])
-                    beside(out, rows[keep][1], [rows[n][1] for n in others])
+        joins = [found for group in changes.same for part in ([n for n in group if n not in lead], [n for n in group if n in lead]) for found in ra.keepers(part, texts)]
+        gone = {n for _, others in joins for n in others}
+        for i in at:
+            joins += [(keep, [n]) for keep, n in ra.restated([n for n in home if home[n] == i and n not in gone], texts, {keep for keep, _ in joins})]
+        for keep, others in joins:
+            checker.join(rows[keep][1], [rows[n][1] for n in others])
+            beside(out, rows[keep][1], [rows[n][1] for n in others])
         differ = [[rows[n][1] for n in group] for group in changes.differ]
         record["differ"] = len(differ)
         return out, differ, record
 
     if section_progress:
         section_progress(0, total)
+    away: dict[int, str] = {}      # 対象とは別の物の話なので、書き手に渡さない資料
+    if target and any(map(rsc.found_by_search, sources)) and not clock.over(LIST_PART):
+        text, _ = await ask(listing, rsc.prompt(query, target, sources), rsc.MAX_TOKENS, bool, "", rsc.SYSTEM)
+        away = rsc.read(text, target, sources)
+        groups = [g._replace(numbers=rsc.without(g.numbers, away)) for g in groups]
     parts = await asyncio.gather(*(one_aspect(i, g) for i, g in enumerate(groups)))
     if len(missing) == sum(bool(g.numbers) for g in groups) and not clock.hit:
         raise RuntimeError(f"Deep Researchの章をどれも生成できませんでした（{missing[0]['reason'] if missing else '資料なし'}）")
@@ -335,48 +378,75 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     def lines(part: str | list[dict], line: Callable[[dict], str]) -> str:
         return part if isinstance(part, str) else "\n".join(line(c) for c in part if id(c) in shown)
 
-    listing = [(g.title, lines(part, checker.line), away) for g, part, away in zip(groups, parts, elsewhere) if not g.chapter]
-    body = "\n\n".join(f"### {title}\n\n{text or NOTHING_LEFT}" for title, text, away in listing if text or not away)
-    if gone := "".join(f"「{title}」" for title, text, away in listing if not text and away):      # 見出しだけの観点は出さない。計画にあった観点が黙って消えないよう、名前は言う
-        body += f"\n\n> {gone}で分かったことは、ほかの観点に載せました。"
-    chapters = [f"## {g.title}\n\n{g.chapter([c for c in part if id(c) in shown], checker.line)}"
-                for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
-    listed = {n for c in kept for n in c["cited"]} | {int(n) for part in parts if isinstance(part, str) for n in re.findall(r"\[(\d+)\]", part)}
-    # 結論の書き手には、複数の資料が支える行を先に見せる
+    # 複数の資料が支える行を先に見せる
     several = sorted((c for c in kept if len(_backed(c)) > 1), key=lambda c: -len(_backed(c)))
     first = {id(c) for c in several}
     marked = "\n\n".join(["### 複数の資料が支えること\n\n" + "\n".join(f"- {c['text']}{_point_marks(c, 3)}（資料 {len(_backed(c))} 件）" for c in several)] * bool(several) + [
         f"### {g.title}\n\n" + (part if isinstance(part, str) else "\n".join(f"- {c['text']}{_point_marks(c)}" for c in part if id(c) in shown and id(c) not in first))
         for g, part in zip(groups, parts)])
 
-    async def close(title: str, user: str, max_tokens: int, usable: Callable[[str], bool], unusable: str) -> str:
-        text, reason = await ask(concluding, user, max_tokens, usable, unusable)
+    async def close(title: str, user: str, max_tokens: int, usable: Callable[[str], bool], unusable: str, system: str = SYSTEM) -> str:
+        text, reason = await ask(concluding, user, max_tokens, usable, unusable, system)
         step()
         if reason:
             missing.append({"title": title, "reason": reason})
         return text
 
+    async def answers(unknown: str) -> dict[int, Any]:
+        """「分からない事」のうち、資料に答えのあった項目。答えは、いちばん近いことを言う行に条件として足す。"""
+        items = rnext.openings(unknown)
+        user, asked = rnext.seek(items, kept, checker.shelf)
+        if not user or clock.over(CONCLUDE_PART):
+            return {}
+        text, _ = await ask(concluding, user, 200, bool, "", rnext.SEEK_SYSTEM)
+        found = rnext.found(text, asked, checker.shelf, [(c["text"], c["cited"]) for c in kept])
+        for i, (point, said) in found.items():
+            near = [c for c in kept if point[0] in _backed(c)]
+            if near:
+                checker.amend(max(near, key=lambda c: len(_terms(c["text"]) & _terms(items[i]))), said, point)
+        return found
+
     lost = _lost_searches(coverage_limits)
     hints = {"differ": [group for ids in differ if len(group := [(c["text"], c["cited"]) for c in ids if id(c) in shown]) > 1],
              "thin": [(g.title, count) for g, part, away in zip(groups, parts, elsewhere)
                       if not g.chapter and not away and isinstance(part, list) and (count := sum(id(c) in shown for c in part)) <= rnext.THIN]}
-    conclusion, unknown = await asyncio.gather(
-        close("結論", f"{rnext.listed(query, marked)}\n\n上の一覧だけを根拠に、問いへの答えを箇条書きで書いてください。項目は 4〜5 つだけです。一覧を写し直さず、問いの人がまず知るべきことだけを選びます。問いにいちばん直に答えることから書き、各項目は「- 」で始まる 1 文・80 字以内にします。"
-              "「複数の資料が支えること」にある行を先に使い、近いことを言う行は 1 項目にまとめます。同じことを 2 つの項目に書きません。"
-              f"一覧の文に付いている[番号]を、使った内容に合わせてそのまま全部付けます。一覧に無いことは書きません。見出しは書きません。5 項目を書いたら終わります。", 600,
-              lambda t: bool(rr.items(t, listed)), "出典の付いた文がありませんでした"),
+    rows = rcc.candidates(kept)
+    picked, unknown = await asyncio.gather(
+        close("結論", rcc.prompt(query, rows, [len(_backed(c)) for c in rows], asked), rcc.MAX_TOKENS, lambda t: bool(rcc.answers(t, rows)), "一覧の行を使った項目がありませんでした", rcc.SYSTEM) if rows else asyncio.sleep(0, ""),
         close(rnext.NEXT_TITLE, rnext.ask(marked, query, assessment.gaps, **hints), 900, rnext.usable, "項目がありませんでした"))
-    checker.left = lambda: None if clock.left() is None else max(MIN_VERIFY_S, clock.left())
-    lead = checker.add("結論", rr.items(conclusion, listed)[:CONCLUDE_MOST], lead=True) if conclusion else []
-    if judged and lead:
-        await checker.settle()
-        lead = checker.prune(lead)
-    report = "\n\n".join([
-        "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) if conclusion else dr._missing_chapter("結論", missing_reason(missing, "結論")),
+    answered = await answers(unknown) if unknown and judged else {}
+    listing = [(g.title, lines(part, checker.line), away) for g, part, away in zip(groups, parts, elsewhere) if not g.chapter]
+    body = "\n\n".join(f"### {title}\n\n{text or NOTHING_LEFT}" for title, text, away in listing if text or not away)
+    if gone := "".join(f"「{title}」" for title, text, away in listing if not text and away):      # 見出しだけの観点は出さない。計画にあった観点が黙って消えないよう、名前は言う
+        body += f"\n\n> {gone}で分かったことは、ほかの観点に載せました。"
+    chapters = [f"## {g.title}\n\n{g.chapter([c for c in part if id(c) in shown], checker.line)}"
+                for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
+    written, proved = rcc.answers(picked, rows) if picked else [], []
+    # 確かめ切れていない行をつなぐと、確かめた文に見える。言い切れるかを確かめないときも、つないだ文は使わない。どちらも、使った行を（判定も付いたまま）置く
+    sure = [i for i, (_, used) in enumerate(written) if judged and all(rcc.firm(rows[n]) for n in used)]
+    # 2 つ目からの答えは、使った行を条件ごとそのまま置く。書き直させると、行にあった条件（比べた時期・試算の前提）が落ち、別の行の値と 1 文に混ざった（2026-12-26 の伏せた採点で、結論の 3 行に 1 行）
+    sure = [i for i in sure if i == 0]
+    if sure:      # 行をつないで書いた、先頭の答えは、もとの行だけで言い切れると確かめたときだけ使う
+        asking = [written[i] for i in sure]
+        told, _ = await ask(concluding, rcc.check_prompt(asking, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
+        proved = [sure[k] for k in rcc.proved(told, asking, rows)]
+        arranged["unproved"] = [written[i][0] for i in sure if i not in proved]
+    shown = {i: rcc.needed(*written[i], rows) for i in proved}
+    lead = [(i, checker.compose("結論", written[i][0], [rows[n] for n in used])) for i, used in shown.items()]
+    told = {n for used in shown.values() for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
+    refused = {i: rcc.needed(*written[i], rows) for i in range(len(written)) if i not in proved}      # ほかの答えの所には、その答えを言うのに要る行を、そのまま置く
+    more = rcc.beside([c["text"] for _, c in lead], [rows[n] for n in rcc.in_turn(list(refused.values()), rows) if n not in told])
+    if picked:
+        more += rcc.fill([c["text"] for c in [*(c for _, c in lead), *more]], rows, [*more, *(rows[n] for n in told)], own_chapter, [query, *asked])
+    at = {id(rows[n]): i for i, used in reversed(refused.items()) for n in used}
+    lead += [(at.get(id(row), len(written)), claim) for row, claim in zip(more, checker.repeat("結論", more))]
+    lead = [claim for _, claim in sorted(lead, key=lambda x: x[0])]
+    report = "\n\n".join(filter(None, [
+        "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) if picked or not rows else dr._missing_chapter("結論", missing_reason(missing, "結論")),
         *chapters,
         f"## {LIST_TITLE}\n\n{body}",
-        rnext.chapter(unknown, query=query, titles=[g.title for g in groups], rows=[(c["text"], c["cited"]) for c in kept], lost=lost, **hints) if unknown
-        else "\n\n".join(filter(None, [dr._missing_chapter(rnext.NEXT_TITLE, missing_reason(missing, rnext.NEXT_TITLE)), lost]))])
+        rnext.chapter(unknown, query=query, titles=[g.title for g in groups], rows=[(c["text"], c["cited"]) for c in kept], lost=lost, answered=answered, **hints) if unknown
+        else "\n\n".join(filter(None, [dr._missing_chapter(rnext.NEXT_TITLE, missing_reason(missing, rnext.NEXT_TITLE)), lost]))]))
     report = checker.clean(report)
     if missing:
         logger.warning("Deep Research で書けなかった所があります: %s", "、".join(f"{m['title']}（{m['reason']}）" for m in missing))
@@ -385,8 +455,8 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     claims = check_claims(report, sources)
     metrics = {
         **dr.citation_metrics(report, len(sources)), "duplicates_merged": sum(bool(c.get("merged")) for c in checker.claims), "section_count": total, "completed_sections": total - len(missing),
-        "possibly_truncated_sections": [], "cut_sections": [], "missing_sections": missing, "evidence": reached,
-        "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated, "over": over}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
+        "missing_sections": missing, "evidence": reached,
+        "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated, "over": over, "away": away}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
     }
     return report, metrics
 

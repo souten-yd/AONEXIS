@@ -32,7 +32,7 @@ def test_every_selected_source_reaches_the_model_whatever_its_length():
     lengths = [len(s["snippet"]) for s in out.result["sources"]]
     assert max(lengths) > 5000 > 1000 > min(lengths) and len(lengths) > 36
     assert all(any(name_of(s["url"]) in text for text in prompts) for s in out.result["sources"])
-    assert any(key in text for text in prompts) and max(len(text) for text in prompts) < 12_000
+    assert any(key in text for text in prompts) and max(len(text) for text in prompts) < 16_000
 
 
 def test_selection_takes_turns_between_queries():

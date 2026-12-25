@@ -813,7 +813,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "level", label: "調べる深さ", type: "select", hint: "空のときは、前の版で選んだ検索深度（徹底だけ「とことん」、ほかは「しっかり」）",
         options: [{ value: "", label: "指定しない（しっかり）" }, ...RESEARCH_LEVELS.filter((level) => level.id !== "quick").map((level) => ({ value: level.id, label: `${level.label}（${level.note}）` }))] },
       { key: "shape", label: "結果の形", type: "select", options: [{ value: "", label: "自動" }, ...RESEARCH_SHAPES.filter((shape) => shape.id !== "auto").map((shape) => ({ value: shape.id, label: `${shape.label}（${shape.note}）` }))] },
-      { key: "sources", label: "調査ソース", type: "text", placeholder: "web,academic,github,direct", hint: "web / academic / github / direct / rag / local_code / patent / market。arxiv・crossref・local は旧設定として自動移行" },
+      { key: "sources", label: "調査ソース", type: "text", placeholder: "web,academic,github,direct", hint: "web / academic / github / direct / rag / knowledge / local_code / patent / market。arxiv・crossref・local は旧設定として自動移行" },
       { key: "web_engine", label: "Web エンジン", type: "select", options: [{ value: "searxng", label: "SearXNG（推奨・ローカル）" }, { value: "duckduckgo", label: "DuckDuckGo（予備）" }] },
       { key: "searxng_url", label: "SearXNG URL", type: "text", showIf: { key: "web_engine", value: "searxng" }, hint: "空ならローカル既定（設定で検索の窓口に RustXNG を選んでいれば RustXNG）" },
       { key: "categories", label: "SearXNGカテゴリ", type: "text", placeholder: "general,science,news", showIf: { key: "web_engine", value: "searxng" }, hint: "general / science / news / it などをカンマ区切り" },
@@ -1276,7 +1276,7 @@ export const NODE_DOCS: Record<string, string> = {
   "web.search":
     "Web 検索の結果（タイトル/URL/スニペット）を取得します。\n\n■ エンジン\n- DuckDuckGo: キー不要ですぐ使える\n- SearXNG: ./deck.sh searxng で直接導入済みなら URL 空欄でローカルインスタンス（127.0.0.1:8888）を使用。AONEXIS と同時に起動/停止し、停止中でも検索時に自動起動。カテゴリ絞り込み可\n\n■ 組み合わせ\n{{ID.urls}} をループ → Web スクレイピングで本文収集、{{ID.text}} を LLM でダイジェスト化。",
   "research.deep":
-    "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF本文取得 → coverage判定 → 追加検索 → レポート生成 → 引用検証まで一体で行います。\n\n■ 調べる深さと結果の形\nしっかり（約 3〜5 分）か、とことん（最長 10 分。論文や公式の本文まで読む）。形は、自動（観点ごとの一覧）・表・つながりの図から選べます。最大ラウンド・最大検索回数を指定した場合はそちらを優先します。Web・論文などの公開の情報源を使わない調査（RAG・ローカルコードだけ）は、これまでどおり 6 章の報告です。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
+    "AIアシスタントと同じ反復型Deep Researchエンジンを実行する上位ノードです。計画 → 並列検索 → 公開ページ/PDF の本文 → 足りない観点と新しい言葉を見つけて追加検索 → レポート → 引用の照合まで一体で行います。\n\n■ 調べる深さと結果の形\nしっかり（約 3〜5 分）か、とことん（最長 10 分。論文や公式の本文まで読む）。形は、自動（観点ごとの一覧）・表・つながりの図から選べます。最大ラウンド・最大検索回数を指定した場合はそちらを優先します。RAG・ナレッジ・ローカルコードだけの調査も同じ流れで、観点ごとに答えます。\n\n■ 調査ソース\nwebはSearXNG推奨、academicは複数学術API、githubは公開repositoryのtree・主要実装・テスト・CIを静的解析します。directはテーマ中のURL/PDFを直接取得します。ragは指定コレクション、knowledgeは手元のナレッジ（守る資料は入りません）、local_codeはfiles.allowed_roots配下のローカルprojectを読み取り専用で解析します。patentとmarketも併用できます。\n\n■ 安全性と出力\nローカルコードは実行せず、秘密ファイル・symlink・許可root外を拒否します。reportに加え、sources、research.coverage、coverage_limits、citation_metricsを返すため、後段で品質条件を判定できます。長時間処理なので進捗表示とtimeoutを確認してください。",
   "util.now": "現在日時を strftime 書式で取得。ファイル名（report_{{now.date}}.md）や通知メッセージに。",
   "http.request":
     "任意の HTTP API を呼び出します。\n\n■ 使い方\nGET でヘルスチェック、POST + JSON ボディで API 連携。期待ステータスを設定すると不一致で失敗扱いになり、条件分岐なしで異常検知できます。",

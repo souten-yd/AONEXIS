@@ -113,15 +113,6 @@ def test_deep_context_profile_resizes_managed_llamacpp(monkeypatch):
     assert changes == [262144, 32768]
 
 
-def test_sources_without_urls_deduplicate_by_title_not_root_path():
-    from app.workflows.deep_research import _normalize_source, _source_key
-
-    first = _normalize_source({"title": "local: app.py", "url": ""}, "Local code", "query")
-    second = _normalize_source({"title": "local: test_app.py", "url": ""}, "Local code", "query")
-    assert _source_key(first) != _source_key(second)
-    assert _source_key(first) != "/"
-
-
 def test_local_project_adapter_excludes_secrets_dependencies_and_symlinks(tmp_path, monkeypatch):
     from app.files import service as files
     from app.workflows.local_research import inspect_local_project
@@ -263,7 +254,7 @@ def test_deep_research_runs_multiple_rounds_and_source_portfolio():
 def test_requested_local_sources_skip_web_search():
     """目的: 手元のコードだけを選んだら、計画の LLM が web と答えても Web を引かず、記録の情報源も手元のコードのまま。"""
     asked: list[str] = []
-    out = research(web_search=outside, academic_search=outside, specialized_search=_special(asked), requested_source_types=["local_code"])
+    out = research(web_search=outside, specialized_search=_special(asked), requested_source_types=["local_code"])
     assert set(asked) == {"local_code"} and out.research["plan"]["source_types"] == ["local_code"] and out.research["sources_selected"] >= 4
 
 

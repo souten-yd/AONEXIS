@@ -452,7 +452,7 @@ def save_verified_research(*, conversation_id: str, question: str, answer: str, 
 
 def save_deep_result(question: str, result: dict, *, created_by: str, local_sources: bool) -> dict | None:
     """会話の外（MCP の精密調査・ワークフローのノード）で走らせた Deep の結果を、会話の調査と同じ入口で保存する。
-    守る資料に触れうるローカルの情報源（local_sources=True: RAG・手元のコード）を使ったときは保存しない（別の保存の道は作らない）。失敗は握る。"""
+    守る資料に触れうるローカルの情報源（local_sources=True: RAG・ナレッジ・手元のコード）を使ったときは保存しない（別の保存の道は作らない）。失敗は握る。"""
     if local_sources:
         return None
     try:

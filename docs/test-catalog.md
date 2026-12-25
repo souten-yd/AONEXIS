@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 545 ファイル、6437 テスト（目的の未記入 7 ファイル）
+- backend: 547 ファイル、6535 テスト（目的の未記入 7 ファイル）
 - E2E: 238 spec、629 テスト
 
 ## backend（backend/tests）
@@ -24,6 +24,7 @@
 - `test_mcp_knowledge_search_is_external`
 - `test_deep_research_source_external_consumer_hides_protected`
 - `test_deep_research_source_local_with_lock_reaches_protected`
+- `test_deep_research_without_lock_leaves_protected_out_and_says_so` — 目的: 鍵の無い会話の調査に、守る資料を出さない。
 - `test_rule_table_override_changes_decision`
 - `test_validate_returns_defaults_and_problems_for_bad_tables`
 - `test_override_file_wins_and_change_is_audited`
@@ -763,6 +764,8 @@
 - `test_the_hold_is_kept_after_failures` — 戻した版の保留は、失敗の回数と関わりなく残り、新しい Release で解ける。
 - `test_a_failing_release_is_announced_at_most_twice` — 5 分ごとの確認を 1 日分くり返しても、始めるのも失敗を知らせるのも 2 回まで。2 回目に、もう自動では試さないと伝える。
 - `test_the_result_written_after_the_restart_is_still_reported` — 目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
+- `test_an_isolated_copy_updates_itself_only_when_chosen` — 目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
+- `test_the_last_check_is_kept_for_the_screen` — 目的: 自動の更新が本当に確かめているかを、画面で分かるようにする。根拠: 2026-11-20 と 2026-12-26 の利用者
 
 ### backend/tests/test_aux_model_platforms.py
 
@@ -2191,7 +2194,6 @@
 - `test_github_adapter_reads_tree_key_files_and_static_index`
 - `test_deep_context_profile_ignores_removed_ollama` — 目的: 撤去した Ollama の宛先（127.0.0.1:11434）や、古い状態（runtime=ollama）が残っていても、Deep Research が落ちず何も変えないこと。
 - `test_deep_context_profile_resizes_managed_llamacpp`
-- `test_sources_without_urls_deduplicate_by_title_not_root_path`
 - `test_local_project_adapter_excludes_secrets_dependencies_and_symlinks`
 - `test_local_files_are_chosen_by_what_they_say` — 目的: 手元のコードの調査で、問いの答えが書いてあるファイルの、その箇所を読むこと。
 - `test_local_files_are_ranked_by_whole_words_of_the_question` — 目的: 手元のコードの調査で、問いの話題のファイルを読むこと。
@@ -4328,6 +4330,7 @@
 - `test_searxng_counts_as_installed_only_when_its_program_is_here` — 目的: port の欄が空の SearXNG も「入れてある」とみなし、登録だけで実体が無いものは「入っていない」とみなすこと。
 - `test_a_robot_check_is_a_failure_and_not_zero_results` — 目的: DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと（代わりに使ったときも、名指しで選んだときも）。
 - `test_a_refusal_stops_further_requests_for_a_while` — 目的: 断られた相手へ、続けて頼み続けないこと。根拠: 2026-12-25 の実測で、断られた後の検索 6 本も全部断られた。相手にも迷惑になる。
+- `test_one_refusal_rests_briefly_and_a_second_one_rests_longer` — 目的: 1 本の拒否で、次の周の検索まで止めないこと。根拠: 2026-12-25 の実測で、1 本断られた約 15 秒後の 4 本が、送る前に自分の 60 秒の休みで全部失敗し、2 つの章が空になった。
 - `test_a_burst_is_sent_at_once_and_the_rest_is_spaced` — 目的: 続けて送ってよい本数までは待たせず、その先だけ間隔を空けること。やめた検索が番を使い切らないこと。
 - `test_advertisements_are_not_results_and_do_not_use_up_the_limit` — 目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
 - `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
@@ -6734,7 +6737,7 @@
 
 ### backend/tests/test_research_arrange.py
 
-目的: 書けた一覧を整える段（同じ事実を寄せる・役に立たない行を外す・観点を移す）と、「分からない事と次に掘る所」の決まりの試験。LLM は偽物。 目的: (1) 返事の番号だけを読み、壊れた返事・外しすぎの返事では一覧を変えないこと。(2) 残す行に無い数値を持つ行は寄せないこと（情報を減らさない）。 (3) 寄せた行の出典は、その資料の文が残す文を支えると確かめられたときだけ付き、確かめられなければ元の行が残ること。(4) 照合の回数が、寄せないときより増えないこと。 (5) 複数の資料が支える行が結論の書き手に先に見え、写した結論に出典が全部付くこと。(6) 一覧に無い数値・名前の項目と、観点の名前の言い換えだけの項目を章に載せないこと。 根拠: 2026-12-25 の統合した流れの実測。1 資料 1 行にしたため「DR 補助金は上限 60 万円で 5/29 に終了」が 4 つの観点に並び、結論が全部〔単独の出典〕になり、 「〇〇について、この一覧では分からなかった」だけの項目が出た。 対象: file:backend/app/workflows/research_arrange.py, file:backend/app/workflows/research_next.py, file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_broad.py 評価: 上の 1 つでも破れると落ちる。
+目的: 書けた一覧を整える段（同じ事実を寄せる・役に立たない行を外す・観点を移す）と、「分からない事と次に掘る所」の決まりの試験。LLM は偽物。 目的: (1) 返事の番号だけを読み、壊れた返事・外しすぎの返事では一覧を変えないこと。(2) 残す行に無い数値を持つ行は寄せないこと（情報を減らさない）。 (3) 寄せた行の出典は、その資料の文が残す文を支えると確かめられたときだけ付き、確かめられなければ元の行が残ること。(4) 照合の回数が、寄せないときより増えないこと。 (5) 結論は確かめた行をそのまま置くこと。(6) 一覧に無い数値・名前の項目、観点の名前の言い換えだけの項目、資料に答えのある項目を章に載せないこと。 根拠: 2026-12-25 の統合した流れの実測。1 資料 1 行にしたため「DR 補助金は上限 60 万円で 5/29 に終了」が 4 つの観点に並び、結論が全部〔単独の出典〕になり、 「〇〇について、この一覧では分からなかった」だけの項目が出た。 対象: file:backend/app/workflows/research_arrange.py, file:backend/app/workflows/research_next.py, file:backend/app/workflows/research_conclude.py, file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_broad.py 評価: 上の 1 つでも破れると落ちる。
 
 - `test_the_reply_is_read_as_row_numbers_only`
 - `test_a_broken_or_too_eager_reply_changes_nothing` — 読めない返事・範囲の外の番号・一覧の 2 割を超えて外せという返事は使わない（行を落としすぎると、集めた資料が報告から消える）。
@@ -6744,7 +6747,13 @@
 - `test_joining_does_not_ask_more_than_checking_every_row` — 枠が 1 つのとき、寄せる行は「残す文をその資料が支えるか」だけを聞き、自分の文は聞かない。外す行は聞かない。
 - `test_a_kept_row_that_turns_out_wrong_does_not_take_the_others_with_it`
 - `test_without_checking_only_copies_are_joined` — 照合をしない調査では、残す文が相手の資料の文だけで言い切れるときだけ寄せる（推し量って出典を付けない）。
-- `test_the_conclusion_sees_the_well_supported_rows_first_and_keeps_all_their_sources`
+- `test_the_conclusion_is_made_of_checked_rows_as_they_are` — 目的: 結論の項目を言い切れると確かめられなかったときは、使った行が、文も出典もそのまま結論に置かれ、照合の結果も同じになる。
+- `test_an_answer_made_from_rows_is_shown_only_when_the_rows_say_all_of_it` — 目的: 結論が、選んだ行の写しだけでなく、行をつないだ「問いへの答え」になること。行だけで言い切れない答えは出さないこと。
+- `test_an_answer_with_a_figure_the_rows_do_not_have_is_never_shown`
+- `test_the_question_s_own_items_are_put_to_the_writer_of_the_conclusion` — 目的: 聞かれた事を名前で渡し、1 つ目の項目に問いへの答えを頼む。頼み文は短く保つ。
+- `test_forecasts_and_bare_numbers_do_not_fill_the_conclusion` — 根拠: 「続かなかった理由」を聞いた問いで、2030 年の人手の予測が結論に並んだ（2026-12-25 の伏せた採点）。対象: research_conclude.fill。評価: 見込みの行と、単位の無い数値の行は足さない。
+- `test_a_reply_that_is_not_a_list_of_answers_is_refused`
+- `test_general_remarks_are_not_offered_to_the_conclusion` — 「〜という手法がある」「〜が重要である」だけの文は、結論に置いても何も分からない。値のある文と、確かめた行が足りないときは残す。
 - `test_follow_up_questions_written_without_bullets_are_kept` — 目的: 「次に掘る所」（画面の「掘る」ボタンの元）が消えないこと。
 - `test_items_with_unknown_figures_or_names_are_not_put_in_the_chapter`
 - `test_a_name_in_brackets_is_not_left_at_the_end_of_an_item` — 「…この一覧には無い[観点の名前]」の印は、どの資料も指さないので消す。文の途中のかぎ括弧と、[17] の番号はそのまま読む。
@@ -6752,14 +6761,36 @@
 - `test_rows_that_passed_can_be_handed_to_tables_and_graphs` — 表・図の段が使う取り出し口: 確かめられた一覧の行だけを、移した先の観点の名前と、支える資料ごとの文の番号つきで返す。finish() の前でも後でも同じ。
 - `test_rows_said_to_be_the_same_are_joined_only_when_they_share_words` — 関係の無い 11 行を「同じ」と答えた返事が実際にあった。語がほとんど重ならない行は、照合に聞かずにそのまま残す。
 - `test_rows_that_cannot_be_joined_are_checked_on_their_own_once` — 残す行の「上限60万円」を書いていない資料 2 件は寄せず、元の文のまま照合する。残りどうしをもう 1 度寄せる問いは出さない（1 回の調べで約 5 秒かかり、減る行は 1〜2 行だった。2026-12-25）。
-- `test_a_paraphrased_conclusion_keeps_the_sources_of_its_row` — 結論が行を少し言い換え、出典を 1 つしか付けず、照合も決め手を 1 つしか挙げなくても、その行を支えると分かっている資料は全部付ける
-- `test_the_conclusion_is_short`
 - `test_source_numbers_used_as_words_stay_readable` — 「[5]と[6]とで違う」と書かれた項目から印だけを除くと「ととで違う」になる（実物）。文の中で使った番号は「資料 5」と読める形で残す。
 - `test_next_questions_written_without_a_bullet_are_kept` — 「次に掘る所」の行だけ「- 」を付けずに書く返事が 3 回続き、章と画面の「掘る」の元が消えていた（2026-12-25 の実物）。見出しと引用の行は問いにしない。
 - `test_rows_about_the_same_fact_stand_next_to_each_other` — 出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。
 - `test_an_aspect_is_not_emptied_by_moving_its_rows` — 全部の行をよそへ移せという返事でも、その観点に行を残す。
 - `test_an_aspect_whose_rows_were_all_joined_elsewhere_is_named_in_one_line` — 行が全部よそへ寄せられた観点は、見出しごと省き、名前だけを最後に言う（黙って消さず、「見つからなかった」とも書かない）。
 - `test_an_aspect_keeps_its_limit_after_rows_are_moved` — 行の上限は、整える段で行を移した後にも効く（2026-12-25 の実走で、移した行が集まって 23 行になった）。入らない行は元の観点に残り、消えない。
+- `test_a_heading_without_items_is_not_written` — 根拠: 観点の名前の言い換えだけの返事で、「### 分からない事」の見出しと注記だけが残った（2026-12-25 の実物）。評価: 項目の無い見出しは出さず、集め損ねの知らせは残す。
+- `test_an_item_answered_in_its_own_source_is_moved_to_the_row` — 目的: 資料に書いてあることを「分からない事」に書かないこと。根拠: 「平均 240.6 万円の件数が分からない」と書いた資料の次の文に「22 件」があった（2026-12-25 の採点）。
+- `test_rows_that_are_never_left_out_do_not_spoil_the_reply` — 外す行を挙げすぎた返事は使わない。ただし、もともと外さない行（言葉の説明）は数に入れない（54 行のうち 11 行を挙げ、5 行が言葉の説明だった返事を、まるごと捨てていた。2026-12-25）。
+- `test_what_the_question_is_about_is_shown_to_the_editor`
+- `test_restatements_inside_one_aspect_are_joined_even_if_the_reply_missed_them` — 根拠: 1 つの観点に「損害賠償・対応費用・利益の損失を補償する」の言い換えが 6 行並んだ（2026-12-25 の実走）。「同じ」の挙げ残しと、「A、B、Cの3つ」の 3 が資料に無いという理由で寄らなかった。
+- `test_a_missed_restatement_keeps_its_source_only_when_it_backs_the_row`
+- `test_a_short_conclusion_is_filled_from_the_topics_it_does_not_mention` — 根拠: 「効果が確かめられている方法はどれか」に、結論が認知行動療法の 2 行だけになり、運動や光の行は本文に埋もれた（2026-12-25 の実物）。
+- `test_a_note_goes_before_the_full_stop` — 根拠: 「改善する。[15]（推論）[15]」と、同じ出典の印が 2 つ付いた（2026-12-25 の実物）。
+- `test_an_answer_is_not_made_from_rows_that_were_not_confirmed` — 根拠: 照合が時間切れの行（資料 3）と確かめた行（資料 8）をつないだ答えが「確認済み」になり、資料 3 の事実に [8] だけが付いた（2026-12-25 の点検で再現）。
+- `test_the_reply_about_answers_is_read_in_the_forms_models_use` — 「1. はい」「1) はい」と、1 つだけ聞いたときの「はい」を読む。答えの文に写した行の番号は、出典の印と読み違えないよう消す。値の単位が違えば、行に無い数値とみなす。
+- `test_topics_whose_sources_hold_no_answer_say_so` — 根拠: 全部の資料に「なし」と答えた観点が「書けませんでした。別のモデルで試してください」と出て、同じことを 2 度聞いていた（2026-12-25、睡眠の問いの薬の章）。
+- `test_units_written_another_way_are_the_same_figure` — 目的: 行に無い数値を止めながら、単位の書き方が違うだけの正しい答えを捨てないこと（2026-12-25 の点検で、両方の誤りを再現）。
+- `test_a_value_of_another_thing_and_a_repeated_answer_are_not_in_the_conclusion` — 目的: 結論に、別の物の値と、同じ文の繰り返しを出さない。
+- `test_a_refused_answer_leaves_the_rows_with_values_it_used` — 目的: 言い切れなかった答えの代わりに、使おうとした行のうち、値のある読みやすい行を残す。答えが 2 つ落ちたら、順に 1 行ずつ。
+- `test_an_answer_keeps_only_the_rows_it_needs` — 目的: 答えに付く出典を、値と言葉を出すのに要る行の物だけにする。
+- `test_an_answer_without_a_subject_is_not_shown` — 目的: 何の話かが分からない答えを結論に置かない。
+- `test_the_rows_for_a_refused_answer_stand_at_its_place` — 目的: 結論を、聞かれた事の順に並べる。
+- `test_only_the_first_answer_may_reword_the_rows` — 目的: 結論の値から、条件が落ちない。
+- `test_the_same_answer_in_other_words_is_kept_once` — 目的・根拠: 「6〜8 畳の部屋では」「6〜8 畳の個室では」と、同じ値の答えが 2 行並んだ（2026-12-25 の実物）。対象: research_conclude.answers。評価: 値も言葉も重なる物だけを除き、広さの違う答えは残す。
+- `test_an_answer_without_its_row_number_is_traced_back_by_its_values` — 目的: 行の番号を書き忘れた答えを、値と言葉から元の行を見つけて残す。
+- `test_an_answer_that_names_no_one_is_not_shown` — 目的・根拠: 「AIエージェントと複数システムを連携させ、判断を伴う業務を自動化する。」が、うまくいった会社の答えとして結論に出た（2026-12-25 の実物）。
+- `test_a_contradiction_needs_two_sources` — 目的・根拠: 「月額費用が、資料によって異なる。（資料 3）」のように、同じ資料の中の別の広さの値を見比べただけの項目が 3 つ並んだ（2026-12-25 の暖房の問いの実物）。
+- `test_an_answer_does_not_say_what_it_lacks` — 目的・根拠: 「…初年度は約 27 万円、開始時期は無し。」と、分からない事まで答えの行に書いた（2026-12-25 の近視の問いの実物）。
+- `test_an_answer_that_lost_its_currency_is_not_shown` — 目的・根拠: 資料の「約$120」が、結論の答えで「月額約120である」になり、円と読めた（2026-12-25 の pgvector の問いの試し書き）。
 
 ### backend/tests/test_research_broad.py
 
@@ -6771,7 +6802,7 @@
 - `test_report_has_three_chapters_and_no_rewrite_pass`
 - `test_a_failed_aspect_is_said_and_its_sources_are_still_listed`
 - `test_no_aspect_lists_more_rows_than_the_limit_and_the_rest_is_counted` — 資料が上限を超えて集まった観点も、一覧は上限の行数まで。載せなかった行の数は記録に残る。
-- `test_each_aspect_is_written_once_with_one_line_per_source` — 1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
+- `test_each_aspect_is_written_once_from_all_of_its_sources` — 1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
 - `test_an_item_whose_source_the_aspect_was_not_given_is_left_out` — 渡していない資料だけを挙げた項目は、根拠を見ずに書いた物なので載せない（以前は番号だけを外し、出典の無い文を残していた。2026-12-25 に、どの項目も根拠の文を持つ形へ変えた）。
 - `test_the_sentence_number_is_read_wherever_the_model_puts_it` — 「12.3 内容」・「- 内容[12.3]」・「[12.3] 内容」を同じ項目として読む。小数で始まる文を番号と読み違えない。同じ行の繰り返しは 1 つにする
 - `test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place` — 「12.3 内容」と書いた項目から、画面には [12]、主張ごとの根拠には原文の抜粋と位置が出る。途中の本文は、観点が書けるたびに届く。
@@ -6797,6 +6828,8 @@
 - `test_a_shorter_verify_setting_wins` — 照合の時間は、深さの表と設定 verify_minutes の短い方。手元だけの調べは設定だけで決まる。
 - `test_next_questions_are_given_to_the_view_only_for_the_overview`
 - `test_next_questions_read_the_forms_models_write`
+- `test_a_thin_topic_is_filled_once_from_all_the_sources` — 目的: 検索が外れた観点を、集めた資料の全部から 1 度だけ引き直す。
+- `test_a_thin_topic_is_also_looked_up_by_its_search_words` — 目的: 見出しが日本語で資料が英語のとき、引き直しで英語の文も拾う。
 
 ### backend/tests/test_research_check.py
 
@@ -6811,13 +6844,34 @@
 - `test_a_failing_llm_is_not_counted_as_checked`
 - `test_an_unreadable_reply_is_asked_once_more`
 - `test_a_source_that_disagrees_is_dropped_when_another_supports_the_claim` — 並べた 2 つの資料の片方とだけ食い違う主張は、支える資料の出典だけを残す。
-- `test_conclusions_that_repeat_a_checked_item_use_its_verdict`
+- `test_a_row_repeated_in_the_conclusion_is_not_asked_again`
+- `test_a_dropped_condition_in_the_words_of_the_source_is_added_to_the_row` — 決め手の文とその前後の言葉で書かれた条件は、聞き直さずに足す。数値が資料に無い条件は足さない。
+- `test_a_translated_condition_is_looked_at_once_more` — 根拠の文にそのまま無い（訳した）条件は、足した文を広い根拠で聞き直し、食い違う・書いていないと返れば使わない。
+- `test_a_condition_already_in_the_row_changes_nothing`
+- `test_limits_and_averages_are_added_without_asking_what_was_dropped` — LLM が支持と答えても、数値に付いている上限・平均は決まりで見つけて足す。
+- `test_a_sentence_followed_by_a_caveat_is_shown_to_the_llm` — 語も数値もそのまま写した文でも、すぐ後の文が断りなら決まりだけで通さない。
+- `test_the_rival_named_in_the_sentence_before_is_added` — 根拠: 「2〜3.2 倍になる」の比べた相手（PyTorch）は 1 つ前の文にしか無く、LLM は支持と答えた（2026-12-25 の採点）。評価: 名前で書いてある相手だけを足し、もう比べ方を書いた文・速さの話でない文には足さない。
+- `test_where_a_figure_holds_is_added_without_asking` — 根拠: 「1.42 倍」（入力を読む段だけの値）・「11.1 万円」（推計）の条件を、LLM は 3 通りの頼み方のどれでも安定して拾わなかった（2026-12-25 の実測）。
+- `test_a_row_without_a_name_gets_the_title_of_its_source` — 根拠: 論文の「我々の手法は」が、だれの話か分からない行になった（2026-12-25 の採点で 11 件中 3 件）。書き手に名前へ直させると、資料に無い主語（「DuckDuckGo は」）を作った。
+- `test_a_reply_that_only_repeats_the_row_or_borrows_a_date_is_not_added` — 実物: 「業界標準となった（業界標準になった）」「…（2026年11月6日の値）」（前の文にある、情報を確かめた日）「…（More Agents…」の報告）」。
+- `test_tables_and_graphs_keep_the_short_question` — 表の升・図の線は短い決まった形なので、条件を足す指示も、文の書き換えもしない（足すと、升に入らない）。
+- `test_another_sentence_with_the_same_figure_is_shown` — 数値の条件（比べた相手・対象の部門）は、離れた別の文に書いてあることがある。年だけが同じ文は選ばない。
 - `test_writing_goes_before_checking_when_there_is_one_lane`
 - `test_a_cancelled_wait_gives_the_lane_back`
 - `test_short_replies_are_read_and_unknown_sentences_are_ignored`
 - `test_a_sentence_number_without_its_source_is_read_when_it_is_the_only_one` — 「1 S 38」（正しくは 30.38）という返事を、束の 8 件とも「支える文を挙げなかった」と読み、全部を広い根拠で聞き直していた（2026-12-25 の実測。1 回 約 9 秒）。
 - `test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown` — LLM が見落とした種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5〜6 件を支持と誤った。落とした限りと条件・資料に無い名前が 4 件）を、決まりで拾う。正しい言い方は下げない。
 - `test_stopping_the_research_leaves_no_check_running` — 利用者が途中でやめたら、照合の呼び出しも止まる（1 台のモデルを、要らない照合が使い続けない）。
+- `test_a_remark_about_the_sentence_is_not_a_condition` — 根拠: 照合の返事の「約という言葉が抜けている」が、そのまま報告の括弧に入った（2026-12-25、ベクトルの問いの実物）。評価: 感想だけなら元の文のまま足さず、値の付いた部分は残す。
+- `test_a_story_of_one_company_or_clinic_says_so` — 評価: 見出しと前後の文から、1 つだけの話だと分かる文に、そう書き足す。だれの話かが書いてある文・全体の統計・国の目標には足さない（保存した報告の 6,006 文に当てて、外れが出なくなるまで絞った型）。
+- `test_the_note_of_one_clinic_is_added_after_the_check_and_kept_in_the_conclusion` — 評価: 確かめた後に足すので、照合の回数は増えない。「当院」は読み手に分かる言い方にする。行をつないだ結論が落としたら足し直し、別の資料も同じ事を言っていたら外す。
+- `test_a_cost_without_its_subject_gets_the_title` — 根拠: 「費用（税込）は、適応検査が5,500円…」だけでは、何の費用か分からなかった（2 回目の採点）。評価: 題名を足すのは、題名の言葉も物の名前も文に無いときだけ。
+- `test_a_word_copied_with_one_wrong_letter_is_put_right` — 根拠: 「ほぼ半減」を「ほぼ半額」、「骨子」を「骨体」と書いた（2 回目の採点。照合の LLM は支持と答えた）。評価: 資料に無い言葉の、漢字 1 字だけの違いを直す。言い換え・送り仮名の付く語・中国語の資料は触らない。
+- `test_a_wrong_rank_or_a_wrong_per_unit_is_not_supported` — 根拠: 2 回目の採点の誤り 2 件（54.0% の答えがあるのに 30.9% を 1 位と書いた・熱 1kWh あたりの値を 1 時間あたりと書いた）。どちらも照合の LLM は支持と答えた。
+- `test_only_real_conditions_are_added_to_a_claim` — 目的: 照合の返事を、値の条件や話の範囲のときだけ文に足す。
+- `test_a_row_that_names_no_subject_is_found` — 目的・根拠: 「3カ月間の治療で、標準治療と比較して有意に症状を抑えることができた」（別の薬の試験）が、問いの治療の結果として結論の先頭に載った（2026-12-25）。
+- `test_a_clinic_s_price_label_is_not_put_on_an_answer_without_a_price` — 根拠: 「3〜5 年の継続が必要である（ある医院の料金を含む）」と、料金の話でない結論に付いた（2026-12-25 の実走）。対象: Checker.compose。評価: 金額のある答えにだけ付く。
+- `test_a_survey_value_says_when_it_was_taken` — 目的: 調査や統計の値に、いつの物かを必ず付ける。
 
 ### backend/tests/test_research_citations.py
 
@@ -6891,6 +6945,9 @@
 - `test_ungrounded_and_promotional_words_are_dropped`
 - `test_the_name_may_be_completed_only_from_the_material_and_must_match_its_query` — 根拠: 2026-12-25 の実測。番号だけで答えさせると、候補が切れ端のとき、別の事の説明を近い番号に付けていた（名前は法律、説明は手形払いの禁止）。
 - `test_without_the_model_the_thin_aspects_are_still_searched`
+- `test_a_long_name_with_hyphens_does_not_stop_the_server` — 目的: 検索で見つけたページの文 1 つで、サーバーの全体が止まらない。
+- `test_a_japanese_and_an_english_name_of_one_word_are_not_two_words` — 「zero-cost abstractions」と「ゼロコスト抽象化」が別々の言葉として並んだ（2026-12-25 の実走）。資料が括弧で言い換えを添えていれば、1 つの言葉とみなす。
+- `test_a_new_word_gets_one_row` — 目的: 新しい言葉の章を、同じ話の繰り返しで長くしない。
 
 ### backend/tests/test_research_evidence.py
 
@@ -6931,17 +6988,21 @@
 
 ### backend/tests/test_research_flow.py
 
-目的: 調査の 1 本の流れ（計画 → 集める → 見つける → もう一度集める → 書く・確かめる → まとめる）を、入口の run_deep_research から最後まで通す試験。 検索・LLM・ページは偽物（tests/research_fakes.py。外へ出ない）。 目的: 1. 全体: 報告・資料・記録・計測がそろって返り、段の順番と、画面が読む鍵が変わらないこと。 2. 外へ出る範囲: 手元だけの調べで外の関数を 1 度も呼ばない。利用者が選んでいない情報源へ問い合わせない。資料の URL を LLM へ送らない。 3. 利用者が渡した物: 渡した資料と問いの中の URL は必ず読む。確かめた計画をそのまま使う（前提は test_research_plan_confirm と test_research_view）。 4. 黙って欠けない: 断られた検索・書けなかった章・時間の上限・計画や照合の失敗を、報告の冒頭か記録で知らせ、書けた所は出す。 5. 上限: 明示した検索の回数と周の数を超えない。 評価: 上の 1 つでも破れると落ちる。文章の良し悪しと速さは、ここでは見ない。 根拠: docs/design-research-renewal.md §2。2026-12-25 に、古い流れだけを見ていた試験を消し、利用者への約束をこの 1 本の流れで確かめる形へ移した。 対象: file:backend/app/workflows/research_flow.py, file:backend/app/workflows/deep_research.py
+目的: 調査の 1 本の流れ（計画 → 集める → 見つける → もう一度集める → 書く・確かめる → まとめる）を、入口の run_deep_research から最後まで通す試験。 検索・LLM・ページは偽物（tests/research_fakes.py。外へ出ない）。 目的: 1. 全体: 報告・資料・記録・計測がそろって返り、段の順番と、画面が読む鍵が変わらないこと。 2. 外へ出る範囲: 手元だけの調べで外の関数を 1 度も呼ばない。利用者が選んでいない情報源へ問い合わせない。資料の URL を LLM へ送らない。 3. 利用者が渡した物: 渡した資料と問いの中の URL は必ず読む。確かめた計画をそのまま使う（前提は test_research_plan_confirm と test_research_view）。 4. 黙って欠けない: 断られた検索・書けなかった章・時間の上限・計画や照合の失敗を、報告の冒頭か記録で知らせ、書けた所は出す。 5. 上限: 明示した検索の回数と周の数を超えない。 評価: 上の 1 つでも破れると落ちる。文章の良し悪しと速さは、ここでは見ない。 根拠: docs/design-research-renewal.md §2。2026-12-25 に、古い流れだけを見ていた試験を消し、利用者への約束をこの 1 本の流れで確かめる形へ移した。 対象: file:backend/app/workflows/research_flow.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_scope.py
 
 - `test_one_run_returns_the_report_the_record_and_the_measurements`
 - `test_progress_comes_in_order_with_what_the_screen_reads`
 - `test_the_second_round_looks_for_what_was_missing`
+- `test_what_was_asked_and_only_searched_in_english_goes_first_in_the_second_round` — 目的: 2 周目の少ない枠を、聞かれていない観点より先に、聞かれている観点の引き直しに使う。
 - `test_it_stops_when_nothing_new_can_be_found`
 - `test_a_single_source_still_makes_a_report` — 目的: 資料が 1 件だけでも報告になり、その資料だけを引き、資料の無い観点は「見つからなかった」と書く。
-- `test_new_words_get_their_own_chapter_ordered_by_word` — 目的: 問いにも計画にも無い言葉を探し直し、言葉ごとに並べる。根拠の文で説明できなかった言葉は、名前だけを挙げる（説明を作らない）。
+- `test_new_words_get_their_own_chapter_ordered_by_word` — 目的: 問いにも計画にも無い言葉を探し直し、言葉 1 つに 1 行で並べる。根拠の文で説明できなかった言葉は、名前だけを挙げる（説明を作らない）。
 - `test_no_words_means_no_chapter_for_them`
 - `test_local_research_never_calls_anything_outside` — 目的: 手元の資料・ナレッジ・手元のコードだけの調べで、一般検索・論文・GitHub・ページの取得を 1 度も呼ばず、報告まで書けること。
+- `test_the_second_local_round_asks_for_what_was_missing` — 根拠: 手元だけの調べでは「まだ引いていない観点」がいつも全部になり、2 周目が 1 周目とほぼ同じ検索をやり直した（2026-12-25 の点検で再現）。評価: 足りないと答えた観点の検索語が使われる。
 - `test_only_the_chosen_kinds_of_sources_are_asked` — 目的: 技術と学術の問いでも、利用者が選んでいない情報源へは問い合わせない。GitHub を選んでいなければ、問いに書かれたリポジトリの中身も見ない。
+- `test_names_in_private_material_never_become_a_query_that_goes_out` — 目的: 会話の資料・ナレッジ・手元のコードの中の名前を、外の検索へ送らない。
+- `test_a_reply_of_the_wrong_shape_does_not_stop_the_research` — 目的: 計画・発見の返事の形が崩れても、報告まで進む。根拠: 決まりで補う処理が try の外にあり、型の違う返事 1 つで調査の全体が落ちた（2026-12-25 点検）。
 - `test_addresses_of_the_sources_are_not_sent_to_the_model` — 目的: 見つけた資料の URL を LLM へ送らない（クラウドのモデルへ、どこを読んだかを渡さない。モデルが URL を書き写して作り変えることも防ぐ）。
 - `test_given_sources_and_addresses_in_the_question_are_always_read` — 目的: 渡した資料・問いの中の URL を、同じサイトに 4 件以上あっても全部読み、書く段まで届ける。
 - `test_an_address_followed_by_japanese_without_a_space` — 目的: 「https://…/aを読んで」の URL を正しく取り出す。根拠: 続く日本語まで URL に含め、読めなかった（2026-12-25 の点検）。評価: 助詞・句読点・かっこの前で切れる。
@@ -6961,6 +7022,8 @@
 - `test_an_explicit_number_of_searches_is_never_exceeded` — 目的: max_search_calls は、一般検索・論文・開発者向けの検索を合わせた回数。どの組み合わせでも超えず、最初の 1 回は問い全体の検索に使う。
 - `test_an_explicit_number_of_rounds_is_never_exceeded`
 - `test_no_new_request_starts_after_the_collecting_stage` — 目的: 書く段に入った後で、検索やページの取得を新しく始めない（遅れて返った物を使わないのに、相手へ頼み続けない）。
+- `test_what_the_question_is_about_reaches_the_writer_and_the_editor` — 根拠: 「家庭用」の問いに工場向けの補助や電池メーカー向けの計画、言語モデルの問いに火災検知の論文が混ざった（2026-12-25 の採点）。
+- `test_sources_about_something_else_are_not_handed_to_the_writer` — 根拠: 言語モデルの問いに、火災検知・タンパク質の論文の行が並んだ（2026-12-25 の採点）。
 
 ### backend/tests/test_research_forums.py
 
@@ -6984,12 +7047,13 @@
 - `test_both_languages_and_a_paraphrase_of_each_are_always_there`
 - `test_overlapping_aspects_are_dropped_and_missing_ones_are_filled`
 - `test_aspects_of_one_long_subject_are_not_the_same` — 目的: 「価格・寿命・重さで比べて」の 3 つが、別々の観点と検索として残ること。
+- `test_what_the_question_asks_for_always_has_an_aspect` — 目的: 依頼が名指しで聞いた事が、計画から落ちないこと。
 - `test_without_the_model_the_rules_still_make_a_plan`
 - `test_a_confirmed_plan_keeps_its_aspects_as_the_user_left_them`
 - `test_sources_follow_the_kind_of_question`
 - `test_only_the_chosen_sources_are_asked` — 秘密の会話・守る資料では、手元の情報源だけが渡される。外の検索元が 1 本も混ざらないこと。
 - `test_results_of_special_sources_must_be_about_the_subject` — 根拠: 2026-12-25 の実測。Europe PMC は混合エキスパートの問いに船の航路の論文を、GitHub は AI エージェントの問いに売買の道具を返した。
-- `test_paraphrases_survive_when_there_are_too_many_queries`
+- `test_aspects_come_before_paraphrases_when_there_are_too_many_queries` — 根拠: 言い換えを残して後ろの観点を落としたら、睡眠の問いで 6 観点のうち 3 つが一度も引かれず、章が空になった（2026-12-25 の実物）。
 - `test_scarce_searches_go_to_the_question_first` — 根拠: 2026-12-25 の実測で、DuckDuckGo は間隔を空けても短い間の 11 本目を断り、2 周目（足りない観点・新しい言葉）が全部失敗した。
 - `test_the_second_round_does_not_repeat_a_query`
 - `test_reading_starts_before_the_slow_search_returns` — 根拠: 前の作りは、いちばん遅い論文の検索（5〜16 秒）が返るまで、どのページも読み始めなかった。
@@ -7012,7 +7076,12 @@
 - `test_every_aspect_gets_its_own_search_and_nearby_sources` — 目的: 計画に挙げた観点が「資料は集まりませんでした」で終わらないこと。
 - `test_sources_of_the_whole_question_are_spread_over_the_aspects` — 目的: 1 つの観点だけが長くなり、ほかが薄くなるのを防ぐ。
 - `test_the_question_itself_is_used_to_search_what_is_at_hand` — 目的: 手元のコード・資料の調査で、問いの話題のファイルを必ず探す。
+- `test_slow_searches_at_hand_are_waited_for_and_the_last_ones_are_received` — 目的: 手元の資料だけの調べを、検索が遅いだけで失敗にしない。
 - `test_files_near_the_top_of_many_searches_are_read_first` — 目的: 手元のコードの調査で、何本もの検索で上に来たファイルが、書く段まで残る。
+- `test_a_query_without_the_names_in_the_question_gets_them` — Rust と Go の問いで「server migration motivation reasons」と、名前の無い検索語が作られた（2026-12-25 の実物）。略した名前（MoE）は、計画の検索語にあれば名前とみなす。
+- `test_a_word_that_only_ends_like_a_law_is_not_a_law` — 「方法のうち」の「法の」が法律の問いと読まれ、睡眠の問いの英語の検索語に Japan が付いた（2026-12-25 の実物）。
+- `test_seven_aspects_all_get_a_search_when_searches_are_scarce` — 根拠: 制度の問いは公的な資料に 1 本使うので、7 観点のうち 1 つが 2 周目でもこぼれた（2026-12-25 の点検で再現）。評価: 6 本と 4 本の枠で、全部の観点が 1 度は引かれる。
+- `test_words_that_are_not_the_subject_are_not_added_to_queries` — 根拠: 問いの RCT・EV・What を対象の名前と読み、「睡眠の質 睡眠の質 光」「家庭用蓄電池 家庭用蓄電池 価格」と、同じ語を重ねた（2026-12-25 の点検で再現）。
 
 ### backend/tests/test_research_levels.py
 
@@ -7060,6 +7129,12 @@
 - `test_there_are_enough_changed_claims_and_none_slips_through`
 - `test_copied_claims_are_settled`
 - `test_numbers_are_read_with_their_places_and_units`
+
+### backend/tests/test_research_patterns.py
+
+目的: 調査の部品の正規表現が、どんな文字の並びでもすぐ終わること。 目的: 検索で見つけたページの文・AI の返事・問いの文は、何が書いてあるか決められない。後戻りの爆発する式が 1 つあると、その文 1 つでサーバーの全体が止まる（処理はイベントループの上で動く）。 根拠: 2026-12-25 の点検で、略語を探す式が - の続く名前で終わらなくなった。全部の式に意地の悪い並びを当てたら、空白の続く問い・「1,」の続く問いでも 3 秒で終わらない式が 3 つあった（会話の検索が使う式を含む）。 対象: file:backend/app/workflows/research_*.py と claim_check・local_research・deep_research の、モジュールに置いた正規表現の全部。 評価: 2,000 字の並びに、どの式も 2 秒以内で終わる。新しく足した式も、ここで自動で調べる。式が「答え」のような決まった語で始まるときは、その語の後に並びを続けた文でも見る （その語が無いと式が動かず、「答え 1111…」で終わらない式を見落とした）。
+
+- `test_no_pattern_hangs_on_hostile_text`
 
 ### backend/tests/test_research_plan_confirm.py
 
@@ -7166,7 +7241,16 @@
 - `test_no_sentence_number_is_left_in_the_real_replies` — 実物の返事の 4 つの書き方（番号だけ・見出しの後・資料の番号つき・混ざった物）で、行の頭に番号が残らない。
 - `test_the_same_words_from_other_sources_add_their_sources` — 別の資料から全く同じ文を書いた行は、1 行にして出典を集める（以前は 2 件目からの出典を捨てていた。2026-12-25 の実物では、4 件の資料が同じ文だった）。
 - `test_a_source_number_alone_at_the_head_is_read_as_the_source` — 文の番号を省いて「1 2026年10月から…」と書いた行（実物。8 行中 7 行が落ちていた）は、資料だけを指した行として読む。ただの箇条書きの番号は、出典と数えない。
-- `test_a_copied_row_is_told_from_a_row_about_something_else`
+- `test_leftover_numbers_at_the_head_are_read_and_real_figures_stay` — 根拠: 手元の資料の調査で、ある観点の行が全部「1 計画の前に…」「4.15 調べる深さは…」で始まった（2026-12-25 の実物。文の番号に意味の無い 3 つ目の数を付けた返事）。
+- `test_what_was_studied_without_its_result_gives_way_to_results` — 「1104人の参加者を含む18の試験で、2 つの療法の効果が検討された。」のような、結果の無い行が一覧の 3 割を占めた（2026-12-25、睡眠の問い）。ほかに何も無い観点では残す。
+- `test_a_line_copied_from_a_table_is_not_a_row` — 表の 1 行をそのまま写した「Go #8（5.34 | 5.36 | 4,059）」が報告に載った（2026-12-25 の実物）。何の値か読めないので載せない。
+- `test_rows_that_answer_the_question_are_not_taken_for_empty_ones` — 根拠: 2026-12-25 の点検で、結果の無い行・表の行・記事の前置きを落とす決まりが、次の行も落としていた。評価: 数値の行と並べても、どれも残る。
+- `test_an_honest_nothing_is_not_a_broken_reply`
+- `test_page_introductions_and_table_lines_with_numbers_still_go` — 根拠: 数字のある行を残すようにしたら、「2026年最新」「10選」の前置きと 3 列の表の行が戻り、数値のある行として結論に載った（2026-12-25 の点検で再現）。
+- `test_a_list_number_put_before_every_mark_is_not_the_source` — 根拠: 依頼の例の「1.」まで写して「1.17.17 離職率が13%から5%に改善した。」と書かれ、全部が資料 1 の文と読まれて、章が空になった（2026-12-25、介護の問いの実物）。
+- `test_an_empty_note_at_the_end_of_a_row_is_dropped` — 目的: 分からないことを断っただけの括弧を、報告に出さない。
+- `test_a_line_that_uses_another_source_after_the_list_number_is_read` — 目的・根拠: 「17. 43.99 内容」（資料 17 の番で資料 43 の文を使った）が読めず、売上の章が丸ごと「書けなかった」になった（2026-12-25 の週休3日制の問いの実物）。
+- `test_sentence_numbers_do_not_stay_in_the_text` — 目的: 根拠の文の番号を、読む人の本文に残さない。
 
 ### backend/tests/test_research_search_stage.py
 
@@ -7184,6 +7268,16 @@
 - `test_quote_returns_the_original_words_and_the_place`
 - `test_block_shows_the_sentences_that_answer_the_aspect_first`
 - `test_marks_written_in_different_ways_are_read_the_same`
+- `test_a_sentence_that_limits_the_one_before_is_handed_over_together` — 根拠: 「平均 240.6 万円」の次の文（1 社の 22 件の値で、全国平均ではない）が渡らず、書き手も照合も条件を落とした（2026-12-25 の採点）。ページの更新日だけの文は、事業の出来事と読み違えられたので渡さない。
+- `test_a_sentence_is_shown_with_the_headings_and_columns_above_it` — 目的: 値だけの文が、だれの・何の値かを、書き手と照合が見て分かること。
+- `test_a_figure_in_another_topic_s_source_can_be_borrowed` — 目的: ほかの観点で集めた資料に載っている値も、使えるようにする。
+- `test_a_card_of_short_lines_is_handed_over_with_its_name` — 目的: 名前・方法・効果・費用を短い行で縦に並べた所の値に、名前の行を付けて渡す。
+- `test_a_row_of_a_price_table_is_found_by_its_heading_and_columns` — 目的: 料金表の行を、費用の観点に渡す。
+- `test_every_value_of_a_table_row_is_named_by_its_own_column` — 目的: 1 つの文に表の行が 2 つ入っていても、どの値がどの列かを数えずに分かるようにする。
+- `test_the_search_engine_is_not_shown_as_the_author` — 目的: 検索エンジンの名前を、調べた人の名前として書かせない。
+- `test_sentences_without_figures_can_be_borrowed_when_a_topic_is_thin` — 目的・根拠: 検索が外れた観点（行が 3 未満）を、集めた資料の全部から引き直す。理由や条件には値が無いので、値のある文だけを見ると引けない（2026-12-25 の「やめた会社の理由」）。
+- `test_the_sentences_next_to_a_picked_one_go_with_it` — 目的: 値の条件や断りが隣の文に書いてあるとき、書き手に一緒に見せる。
+- `test_what_the_list_below_is_about_comes_with_its_rows` — 目的: 表や箇条書きの行を、どこの・いつの・どんな前提の話かと一緒に見せる。
 
 ### backend/tests/test_research_tools.py
 
@@ -7218,6 +7312,19 @@
 - `test_same_page_found_by_two_aspects_is_read_once` — 目的: 2 つの観点の検索で同じページが見つかっても、取得（と本文の取り出し・ブラウザの描画）は 1 回だけ。
 - `test_snippet_date_does_not_certify_unread_page` — 目的: 本文が取得できなければ検索要約の日付が合っていても確認済みにしない。
 - `test_norm_url_keeps_signed_spa_and_port_but_merges_cosmetic_differences` — 目的: 重複の判定で、見た目だけ違う URL（www・http/https・末尾の /・引数の順番・追跡の引数・節のアンカー）は同じ、
+
+### backend/tests/test_research_topic.py
+
+目的: 問いの中心の事柄が、検索語から落ちないこと。 目的: 観点の検索語が対象の名前と一般の語だけになり、問いと関係の薄い資料を集めるのを防ぐ。 根拠: 介護の人手不足の問いで、検索語が「介護施設 対策 効果 統計」「介護 施策 継続困難 理由」になり、転倒の予防・サービス提供の拒否の資料で 2 つの章が埋まった（2026-12-25 の実物）。 対象: app/workflows/research_outline.py の topic_of・with_topic・complete_outline。 評価: 抜けた検索語には足し、ほかに中身のある検索語・もう書いてある検索語・中心の事柄が取れない問いは変えない。
+
+- `test_a_query_that_lost_the_topic_gets_it_back` — 目的・根拠: 上の実物の計画をそのまま使う。対象: complete_outline。評価: 中身の無い 2 つだけが変わる。
+- `test_the_topic_is_read_from_the_head_of_the_question` — 目的: 中心の事柄の取り方。根拠: 「種類」「費用」のような一般の語を足しても、検索は良くならない。対象: topic_of・with_topic。評価: 一般の語と英字の名前の問いでは空、「の」が続けば最後の語。
+- `test_what_differs_by_country_is_searched_in_the_language_of_the_question` — 目的: 費用・始める時期・会社の実例のように国で変わる観点を、問いの言語で探す。
+- `test_a_query_keeps_whom_the_question_is_about` — 目的: 問いが限っている相手を、検索語から落とさない。
+- `test_queries_for_software_used_everywhere_stay_in_english_and_words_are_not_cut_in_half` — 目的: 世界で使われるソフトの問いの英語の検索語を、日本語に替えない。替えるときは、語を途中で切らない。
+- `test_a_stand_in_name_is_replaced_by_what_is_searched` — 目的: 章の名前だけで、何の話かが分かる。
+- `test_a_question_about_now_is_searched_with_the_year` — 目的: 「いま」を聞く問いで、始まる前の古い記事ばかりを集めない。
+- `test_what_the_question_asks_is_searched_again_in_its_own_words` — 目的: 問いが聞いている事を英語でしか引いていなければ、2 周目に問いの言葉で引き直す。
 
 ### backend/tests/test_research_verify.py
 
@@ -8876,6 +8983,7 @@
 - `test_knowledge_and_patent_url_import_use_the_body_not_the_whole_page` — ナレッジ・Patent の URL 取り込みと Workflow のページ解析（scrape_tools）も共通の安全な取得を使い、
 - `test_bibliographic_meta_tags_are_kept_for_patents_and_papers` — Google Patents・論文のページは出願人・発明者・DOI を本文ではなく meta（DC.* / citation_*）に持つ。拾って本文の先頭に置く。
 - `test_web_documents_are_split_by_headings_without_changing_the_collection` — Web から取り込む文書は見出しで分ける（2026-11-21 本番の評価で検索の当たり 19→23/26）。コレクションの設定は変えない。
+- `test_a_hostile_page_does_not_hold_up_the_server` — 目的: 閉じていない印が何万個も並ぶページ 1 つで、サーバーの全体が止まらない。
 
 ### backend/tests/test_web_crawl.py
 
@@ -10852,7 +10960,7 @@
 
 ### frontend/e2e/update-history.spec.ts
 
-目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
+目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 - 最後に確かめた時刻と結果を出し、この起動では動かないときは理由を出す（2026-12-26 Mac は「入」のまま動いていなかった） 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
 
 - update history and one-time auto update notice (${width}px)
 
@@ -10993,13 +11101,15 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 783・試験 7066・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
-- 対象が消えた試験（統廃合の候補）: 155 件
+- 試験ファイル 785・試験 7164・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 430）
+- 対象が消えた試験（統廃合の候補）: 204 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_access_gate_scenes.py`: `research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
+  - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -11045,6 +11155,7 @@
   - `backend/tests/test_macos_ai.py`: `searxng.registered・_start_registered_app。評価: 登録の前は False、実体のある port の無い登録は True。 実体が消えると False になり、起動は OS に頼まず、無い場所を言って断る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search・Pace。評価: 断られた後の検索は、送らずに失敗になる（0 件と見せない）。休む時間が過ぎれば、また送る。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `Pace。評価: はじめは短く休む。同時に送った物の拒否は 1 回と数える。続けて断られたら長く休む。残りが短ければ、失敗にせず待つ。間が空けば、また短い休みから。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 広告 2 件（直の URL・リダイレクトの形）が結果に入らず、2 件を頼めば広告でない 2 件が返る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。`（ファイルが無い）
@@ -11100,23 +11211,68 @@
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.prompt。評価: 聞かれた事が 1 度ずつ入る。聞かれた事が無い計画には足さない。頼み文は 450 字まで。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude の answers・proved。評価: 取り違えと繰り返しは使わず、同じ物の別の名前・行に主語の無い値・正しい比較は使う。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.in_turn。評価: 値のある行が先・統計の言葉のままの行は後・答えごとに 3 行まで・交互に並ぶ。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.needed。評価: 値を持つ行と、残りの言葉を持つ行だけが残る。何も重ならなければ、挙げた行のまま（上限まで）。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.proved。評価: 主語も原因も無い答えは「はい」でも使わない。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_broad の結論。評価: 1 つ目が落ちても、その行（都の助成）が先頭に来て、2 つ目の答えの行が後に続く。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_broad の結論。評価: 先頭の答えは行をつないで書いてよい。2 つ目からは、答えに要る行を条件ごとそのまま置き、書き直した文は出さない。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.answers。評価: 値が全部ある 1 行に結び付く。値の無い行・一覧に無い値の行・前置きは、確かめられないので捨てる。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.proved。評価: 主語も値も無い答えは使わない。値のある短い答えは使う。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_next.chapter。評価: 食い違いは 2 件以上を指した物だけを載せ、対になる「次に掘る所」も一緒に落とす。食い違いでない項目は 1 件でも残す。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.answers。評価: 終わりの断りだけが消え、「副作用は少なく、中断は無し」のような文の途中や、値の話は残る。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude.proved・answers。評価: 通貨の落ちた答えだけを使わない。「$120」「120 ドル」は使う。`（ファイルが無い）
+  - `backend/tests/test_research_broad.py`: `research_broad.one_aspect。評価: 行が THIN 未満のときだけ 2 度目を呼び、その文の番号が付いた行が足される。"なし" なら足さない。足りている観点では呼ばない。`（ファイルが無い）
+  - `backend/tests/test_research_broad.py`: `Group.hint・Shelf.across。評価: 検索語を渡したときだけ、その語を含む英語の文が引き直しの資料に入る。`（ファイルが無い）
+  - `backend/tests/test_research_check.py`: `research_judge.mended。評価: 値の言い方は値の所、可能性は文の終わり、範囲は括弧。切れ端と別の値は足さない。`（ファイルが無い）
+  - `backend/tests/test_research_check.py`: `research_judge.subjectless。評価: 主語の無い文だけを見つける。結論の候補（research_conclude.candidates）には入れない。`（ファイルが無い）
+  - `backend/tests/test_research_check.py`: `research_judge.undated / left_out。評価: 根拠の文か前置きの文に時期が 1 つだけあれば、その時期を返す。時期がもう書いてある行・値の無い行・時期が 2 つある文・期間の始まり・調査でない文には、何も足さない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `scope。評価: 行の名前は問いのままで、別名は近い方から来る。取り違えない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_shape.confirm。評価: 離れた見出しの条件ごと値が残る。判定係が「一部だけ」と答えた値は残さない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_flow・research_budget。評価: どちらの深さでも表も図も作らず、勧めの知らせが出る。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `read_edges。評価: 主題の物の話をしている資料の文なら主題だけ認める。別の分野の資料・主題でない言葉では認めない。「熱」のような 1 字は、語の中の字では数えない。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `_named_alike。評価: 言い直した辺は照合し直し、支えられなければ元の言葉のまま残る。支えられれば、元の主張は記録から外れて 2 重に数えない。`（ファイルが無い）
   - `backend/tests/test_research_concepts.py`: `research_budget・research_flow。評価: 図もその章も無く、勧めの知らせが出て、古い段の検索語が 1 本も無い。`（ファイルが無い）
+  - `backend/tests/test_research_discover.py`: `research_discover._ABBR・candidates。評価: 1 秒未満で終わる。ふつうの略語はこれまでどおり見つかる。`（ファイルが無い）
+  - `backend/tests/test_research_discover.py`: `research_flow._word_rows。評価: 言葉 1 つに 1 行で、並びは元のまま。どの言葉も出てこない行は載せない。`（ファイルが無い）
+  - `backend/tests/test_research_flow.py`: `research_flow.run。評価: 引き直しの検索語が 2 周目の先頭に来て、枠の半分までに収まり、残りの枠で足りない観点も引く。`（ファイルが無い）
+  - `backend/tests/test_research_flow.py`: `research_flow.run（discover・表の対象）。評価: 次の検索語を作る依頼に、手元の資料の言葉が 1 つも入らない。報告を書く段には入る。`（ファイルが無い）
+  - `backend/tests/test_research_flow.py`: `research_outline.make_outline・research_discover.discover。評価: 報告ができ、できなかった事が記録に残る。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `research_outline.same_name・complete_outline。評価: 前後が同じ見出しは別の観点として残る。聞いた事は計画に残り、結論の書き手へ届く。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.collect・_pick。評価: 検索とページのどちらが遅くても、2 周目に読むページの 4 分の 3 以上が 2 周目の検索の物。足りなければ読み残しで埋める。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_flow.group。評価: 問い全体の検索で見つけた資料は 12 件までの観点へ先に回り、使われない資料は出ない。観点の検索で見つけた資料は移さない。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_sources.first_asks。評価: 手元の情報源へは問いの文と観点の名前も渡る。外の台帳（特許など）へは、これまでどおり計画の検索語だけが渡る。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `Gatherer.collect・settle。評価: 手元の検索は 1 周の締め切りを過ぎても待つ。最後の周に間に合わなかった検索は、手元の物か、まだ 1 件も無いときだけ受け取る。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `Gatherer.add・research_flow._nearest・group(local=True)。`（ファイルが無い）
   - `backend/tests/test_research_levels.py`: `research_judge.mistaken_short_names。評価: 1 字違いの略語だけを挙げ、複数形・両方ある文・一般の語は挙げない（記録の 2,228 文で誤って挙げた物は 0）。`（ファイルが無い）
+  - `backend/tests/test_research_patterns.py`: `file:backend/app/workflows/research_*.py と claim_check・local_research・deep_research の、モジュールに置いた正規表現の全部。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_broad.py file:backend/app/workflows/research_flow.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
   - `backend/tests/test_research_rows.py`: `marks・items・fit（LLM は呼ばない）。返事の形は、そのときの実物の返事から取った。`（ファイルが無い）
+  - `backend/tests/test_research_rows.py`: `research_rows.items。評価: 終わりの「（なし）」だけが消え、中身のある括弧と、文の途中の括弧は残る。`（ファイルが無い）
+  - `backend/tests/test_research_rows.py`: `research_rows.items。評価: 文の番号は 43.99 と読む。「17. 43.5% だった」の値は番号と読まない。`（ファイルが無い）
+  - `backend/tests/test_research_rows.py`: `research_rows.items。評価: 出典と同じ綴りの番号と、番号だけの括弧は消え、本文の値（5.8 倍・5.8 は小数）は残る。答えが無いときの「なし」1 語も、無いという返事と読む。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `Shelf.place・lines・block。評価: 上の段の見出しも付く。ページの題名（1 つだけの一番上の段）は付けない。表の行には、値ごとに列の名前が付く（元の文は変えない）。同じ所が続けば 1 度だけ。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `Shelf.across。評価: 観点に近い、値のある文だけが、1 件から 2 つまで、字数の枠の中で返る。関係の無い観点では何も返らない。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `pick。評価: 値の文を選んだら、句点で終わっていない前の文も入る。言い切った文の後の文には、前の文を足さない。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `Shelf.block。評価: 字数の枠が狭くても、表の行が入る。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `Shelf.told。評価: 列の数の合う行だけに名前を付ける。空の値・見出しの行・区切り線は出さない。列の数が違う行と、表でない縦棒はそのまま。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `research_sentences.publisher・Shelf.block。評価: 書き手には資料のサイト名を見せる。URL の無い資料（手元の文書）は、これまでどおり出どころの名前。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `Shelf.across の valued。評価: 既定は値のある文だけ。valued=False なら値の無い文も出る。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `pick・Shelf.beside・Shelf.lines。評価: 前後の文が一緒に選ばれ、見出しの向こうは連れて来ない。間を飛ばした所に「…」が入る。字数の枠は守る。`（ファイルが無い）
+  - `backend/tests/test_research_sentences.py`: `Shelf.lead・Shelf.lines・pick。評価: 前置きの文が〔 〕に入り、見出しを越えない。表の行には、表の始めの 2 つが付く。前置きの文も並ぶときは、2 度は書かない。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `app/workflows/research_outline.py の topic_of・with_topic・complete_outline。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `at_home・complete_outline。評価: 研究の問いでは効果の観点の英語を残し、費用と時期だけを替える。研究でない問いでは、英語は半分まで。英字の名前の物（Pgvector）と日本語の検索語は変えない。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `with_who・complete_outline。評価: 言い換え（小児）があれば足さない。英語の検索語と、限定の無い問いは変えない。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `complete_outline・at_home。評価: 小文字の名前でも、問いと英語の句の両方にあれば替えない。「〇〇ごと」は「〇〇」になる。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `complete_outline。評価: 仮の名前は検索語に替わり、別々の観点のまま残る。会社の名前の一部（「NTT社」「B2B」）は変えない。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `complete_outline。評価: いま・現在を聞く問いだけ、日本語の 1 本目に年が付く。年がもう書いてあれば足さず、「今後」「今回」は数えない。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `answers_asked・in_own_words。評価: 聞かれている事の英語の観点だけが選ばれる。日本語で引いた観点・使った検索語・英語の問いでは何も出さない。`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
@@ -11137,6 +11293,7 @@
   - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11161,7 +11318,7 @@
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 60 |
+| `assistant` | 7 | 59 |
 | `auth-access` | 16 | 65 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
@@ -11191,7 +11348,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 12 |
-| `workflows` | 35 | 83 |
+| `workflows` | 35 | 85 |
 
 試験の無い機能: `memory`
 

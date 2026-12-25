@@ -95,14 +95,6 @@ async def revise_plan(plan: dict, instruction: str, complete: Complete) -> dict 
         return None
 
 
-def _source_key(source: dict) -> str:
-    provider = str(source.get("source") or "").casefold()
-    if provider.startswith("github"):
-        return f"github:{str(source.get('title') or '').strip().casefold()}"
-    url = canonical_url(str(source.get("url") or ""))
-    return url or re.sub(r"\W+", "", str(source.get("title") or "").casefold())[:200]
-
-
 def _normalize_source(item: dict, provider: str, query: str) -> dict:
     actual_provider = str(item.get("source") or provider)
     return {
@@ -225,7 +217,7 @@ def _research_progress(phase: str, ledger: Any, details: dict[str, Any]) -> dict
 
 
 async def run_deep_research(
-    query: str, *, complete: Complete, web_search: Search, academic_search: Search, page_fetch: Fetch,
+    query: str, *, complete: Complete, web_search: Search, page_fetch: Fetch,
     specialized_search: SpecializedSearch | None = None, progress: Progress | None = None,
     budget: rbud.Budget | None = None, max_rounds: int = 0, max_search_calls: int = 0, max_evidence_chars: int = 90_000,
     requested_source_types: list[str] | None = None, initial_sources: list[dict] | None = None,
@@ -244,7 +236,7 @@ async def run_deep_research(
 
     flow = rbud.with_numbers(budget or rbud.LOCAL["standard"], rounds=max_rounds, calls=max_search_calls)
     return await research_flow.run(
-        query, flow=flow, complete=complete, web_search=web_search, academic_search=academic_search, page_fetch=page_fetch, specialized_search=specialized_search,
+        query, flow=flow, complete=complete, web_search=web_search, page_fetch=page_fetch, specialized_search=specialized_search,
         progress=progress, source_types=requested_source_types, initial_sources=initial_sources, max_evidence_chars=max_evidence_chars, llm_parallel=llm_parallel,
         verify=verify, verify_parallel=verify_parallel, plan_only=plan_only, plan_override=plan_override, plan_fallback=plan_fallback, assumptions=assumptions,
         compare_allowed=compare_allowed, search_notes=search_notes, web_room=web_room, resolve_oa=resolve_oa)

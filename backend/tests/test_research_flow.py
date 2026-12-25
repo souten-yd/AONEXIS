@@ -9,7 +9,7 @@
 5. 上限: 明示した検索の回数と周の数を超えない。
 評価: 上の 1 つでも破れると落ちる。文章の良し悪しと速さは、ここでは見ない。
 根拠: docs/design-research-renewal.md §2。2026-12-25 に、古い流れだけを見ていた試験を消し、利用者への約束をこの 1 本の流れで確かめる形へ移した。
-対象: file:backend/app/workflows/research_flow.py, file:backend/app/workflows/deep_research.py
+対象: file:backend/app/workflows/research_flow.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_scope.py
 """
 import asyncio
 import dataclasses
@@ -24,7 +24,8 @@ from app.workflows import research_check as rc
 from app.workflows import research_flow as rf
 from app.workflows import research_gather as rg
 from app.workflows import research_plan_confirm as rpc
-from tests.research_fakes import ASPECTS, QUERIES, QUESTION, FakeLlm, FakeWeb, name_of, nothing, outside, page_text, research
+from app.workflows import research_scope as rsc
+from tests.research_fakes import ASPECTS, PLAN, QUERIES, QUESTION, FakeLlm, FakeWeb, name_of, nothing, outside, page_text, research
 
 STANDARD = rbud.TABLE["standard", "auto"]
 
@@ -81,6 +82,19 @@ def test_the_second_round_looks_for_what_was_missing():
     assert any(f"の資料 {name_of(s['url'])}" in s["title"] and s["query"] == "給湯機 除霜 実測" for s in out.result["sources"])
 
 
+def test_what_was_asked_and_only_searched_in_english_goes_first_in_the_second_round():
+    """目的: 2 周目の少ない枠を、聞かれていない観点より先に、聞かれている観点の引き直しに使う。
+    根拠: 2 周目が「ポモドーロ」のような新しい言葉と聞かれていない観点に使われ、聞かれた「向かない仕事」が英語 1 本のままだった（2026-12-26 の採点）。
+    対象: research_flow.run。評価: 引き直しの検索語が 2 周目の先頭に来て、枠の半分までに収まり、残りの枠で足りない観点も引く。"""
+    rows = [{"name": a, "query": q} for a, q in zip(ASPECTS, QUERIES)]
+    rows[3] = {"name": "本体と工事の費用", "query": "heat pump water heater installation price"}
+    given = {**PLAN, "search_queries": [r["query"] for r in rows], "intent": {"asked": ["選び方", "種類", "寒冷地での効率", "本体と工事の費用"]}}
+    out = research(llm=FakeLlm(gaps=[{"aspect": 6, "query": "給湯機 故障 実測"}]), plan_override=given)
+    late = [q for q in out.web.queries if q not in given["search_queries"]]
+    again = [q for q in out.web.queries if "工事" in q]
+    assert len(again) == 1 and late.index(again[0]) < late.index("給湯機 故障 実測")
+
+
 @pytest.mark.parametrize("web,gaps,rounds,reason", [
     (FakeWeb(urls=lambda _q: ["https://same.test/1", "https://other.test/1"]), [{"aspect": 1, "query": "給湯機 騒音"}], 2, "no_new_sources"),
     (FakeWeb(), [], 1, "no_new_queries")])
@@ -109,7 +123,7 @@ def with_words(url: str) -> str:
 
 
 def test_new_words_get_their_own_chapter_ordered_by_word():
-    """目的: 問いにも計画にも無い言葉を探し直し、言葉ごとに並べる。根拠の文で説明できなかった言葉は、名前だけを挙げる（説明を作らない）。"""
+    """目的: 問いにも計画にも無い言葉を探し直し、言葉 1 つに 1 行で並べる。根拠の文で説明できなかった言葉は、名前だけを挙げる（説明を作らない）。"""
     def about_words(user: str) -> str:
         n = re.search(r"(?m)^\[(\d+)\.1\] ", user).group(1)
         return f"{n}.1 除霜スリープという制御で、霜取りの間隔を空けて電気を減らす。\n{n}.2 この行には、どちらの言葉も出てこない。"
@@ -120,7 +134,7 @@ def test_new_words_get_their_own_chapter_ordered_by_word():
     out = research(llm=llm, web=FakeWeb(page=with_words))
     assert [w["term"] for w in out.research["discovery"]["words"]] == ["除霜スリープ", "給湯クレジット"] and {w["query"] for w in WORDS} <= set(out.web.queries)
     chapter = out.report.split(f"## {rf.WORDS_TITLE}\n", 1)[1].split("\n## ", 1)[0]
-    assert "### 除霜スリープ\n\n- 除霜スリープという制御で" in chapter and "### 給湯クレジット" not in chapter
+    assert "\n\n- 除霜スリープという制御で" in chapter and "- 給湯クレジット" not in chapter
     assert "説明できなかった言葉: 給湯クレジット" in chapter and "契約" not in chapter and "どちらの言葉も出てこない" not in chapter
     label = next(label for phase, label, _ in out.events if phase == "discovered")
     assert "除霜スリープ" in label and chapters(out.report).index(rf.WORDS_TITLE) == 1
@@ -144,10 +158,24 @@ def test_local_research_never_calls_anything_outside(monkeypatch, kind):
         asked.append((source, query))
         return [{"title": f"手元の文書 {i}", "url": "", "source": "手元", "kind": "document", "snippet": page_text(f"{query}{i}")} for i in range(3)]
 
-    out = research("https://github.com/acme/heater と手元の資料で、" + QUESTION, llm=FakeLlm(outline={"kinds": ["tech", "academic", "new"]}, words=WORDS), web_search=outside, academic_search=outside,
+    out = research("https://github.com/acme/heater と手元の資料で、" + QUESTION, llm=FakeLlm(outline={"kinds": ["tech", "academic", "new"]}, words=WORDS), web_search=outside, 
                    page_fetch=nothing, specialized_search=special, requested_source_types=[kind], budget=rbud.LOCAL["standard"], compare_allowed=False)
     assert out.web.queries == [] and asked and {source for source, _ in asked} == {kind} and out.report
     assert {s["source"] for s in out.result["sources"]} == {"手元"} and out.research["discovery"]["words"] == [] and out.research["budget"]["local"] is True
+
+
+def test_the_second_local_round_asks_for_what_was_missing():
+    """根拠: 手元だけの調べでは「まだ引いていない観点」がいつも全部になり、2 周目が 1 周目とほぼ同じ検索をやり直した（2026-12-25 の点検で再現）。評価: 足りないと答えた観点の検索語が使われる。"""
+    asked = []
+
+    async def special(source, query, limit):
+        asked.append(query)
+        return [{"title": f"手元の文書 {query}{i}", "url": "", "source": "手元", "kind": "document", "snippet": page_text(f"{query}{i}")} for i in range(3)]
+
+    english = [{"name": n, "query": f"heat pump {word} {word}s"} for n, word in zip(("全体", "仕組み", "効率", "費用", "補助", "故障"), ("overview", "cycle", "winter", "price", "grant", "fault"))]
+    research(llm=FakeLlm(outline={"aspects": english}, gaps=[{"aspect": 6, "query": "締め切り 秒数 設定"}]), web_search=outside, page_fetch=nothing, specialized_search=special,
+             requested_source_types=["local_code"], budget=rbud.LOCAL["standard"], compare_allowed=False)
+    assert "締め切り 秒数 設定" in asked
 
 
 @pytest.mark.parametrize("allowed,want", [(["web"], {"hackernews"}), (["academic"], {"openalex", "arxiv", "europepmc"}), (["web", "github"], {"hackernews", "github"})])
@@ -167,6 +195,42 @@ def test_only_the_chosen_kinds_of_sources_are_asked(monkeypatch, allowed, want):
     monkeypatch.setattr(gh, "inspect_repository", inspect)
     out = research("https://github.com/acme/heater の作りを調べて", llm=FakeLlm(outline={"kinds": ["tech", "academic"]}), requested_source_types=allowed)
     assert asked <= want and asked and bool(out.web.queries) is ("web" in allowed) and inspected == ([("acme", "heater")] if "github" in allowed else [])
+
+
+SECRET = "極秘計画ゼータ九号"
+
+
+@pytest.mark.parametrize("types,shape", [(["web", "knowledge"], "auto"), (["web", "rag"], "table"), (["rag", "patent"], "auto"), (["web", "local_code"], "graph")])
+def test_names_in_private_material_never_become_a_query_that_goes_out(types, shape):
+    """目的: 会話の資料・ナレッジ・手元のコードの中の名前を、外の検索へ送らない。
+    根拠: 次の検索語を決める段が手元の資料も読み、そこにある名前を Web の検索語にしていた（2026-12-25 点検で再現）。
+    対象: research_flow.run（discover・表の対象）。評価: 次の検索語を作る依頼に、手元の資料の言葉が 1 つも入らない。報告を書く段には入る。"""
+    sent, web = [], FakeWeb()
+
+    async def search(query, limit):
+        sent.append(query)
+        return await web.search(query, limit)
+
+    async def special(kind, query, _limit):
+        if kind in ("patent", "market"):
+            sent.append(query)
+            return [{"title": f"公報 {i}", "url": f"https://patent{i}.test/{i}", "source": "特許", "snippet": page_text(f"p{i}")} for i in range(2)]
+        return [{"title": f"社内メモ {i}", "url": "", "source": "RAG", "kind": "document", "snippet": f"{SECRET}は、給湯機の試作の名前である。{name_of(str(i))}の記録。"} for i in range(3)]
+
+    words = [{"term": SECRET, "what": "試作", "why": "問いに関わる", "query": f"{SECRET} 他社"}]
+    out = research(llm=FakeLlm(words=words), web=web, web_search=search, specialized_search=special, requested_source_types=types, budget=rbud.TABLE["standard", shape])
+    rounds_end = next(i for i, (kind, _) in enumerate(out.llm.calls) if kind == "list")
+    assert sent and not any(SECRET in q for q in sent) and not any(SECRET in text for _, text in out.llm.calls[:rounds_end])
+    assert any(SECRET in text for text in out.llm.of("list"))
+
+
+@pytest.mark.parametrize("replies", [{"plan": '{"aspects": 3}'}, {"plan": '{"aspects": [{"name": "費用", "query": "給湯機 費用"}], "kinds": [{"a": 1}]}'}, {"plan": '{"aspects": [{"name": "費用", "query": "給湯機 費用"}], "kinds": 3}'},
+                                     {"discover": '{"words": [], "gaps": true}'}, {"discover": '{"words": 3, "gaps": [[1]]}'}, {"discover": "[1]"}])
+def test_a_reply_of_the_wrong_shape_does_not_stop_the_research(replies):
+    """目的: 計画・発見の返事の形が崩れても、報告まで進む。根拠: 決まりで補う処理が try の外にあり、型の違う返事 1 つで調査の全体が落ちた（2026-12-25 点検）。
+    対象: research_outline.make_outline・research_discover.discover。評価: 報告ができ、できなかった事が記録に残る。"""
+    out = research(llm=FakeLlm(replies=replies))
+    assert chapters(out.report)[:2] == ["結論", "観点ごとの一覧"] and (out.research["plan_fallback"] or any("探せなかった" in s for s in out.research["coverage_limits"]))
 
 
 def test_addresses_of_the_sources_are_not_sent_to_the_model():
@@ -363,3 +427,36 @@ def test_no_new_request_starts_after_the_collecting_stage(monkeypatch):
     out = research(web=FakeWeb(wait=0.01))
     at = [phase for phase, _, _ in out.events].index("synthesize")
     assert not {"search", "fetch"} & {phase for phase, _, _ in out.events[at:]}
+
+
+def test_what_the_question_is_about_reaches_the_writer_and_the_editor():
+    """根拠: 「家庭用」の問いに工場向けの補助や電池メーカー向けの計画、言語モデルの問いに火災検知の論文が混ざった（2026-12-25 の採点）。
+    評価: 計画の 1 句（対象）が、書く依頼の全部と整える依頼に入り、計画に無ければ（古い保存・返事の欠け）何も足さない。"""
+    for target in ("家庭に置くヒートポンプ給湯機", ""):
+        out = research(llm=FakeLlm(outline={"target": target}))
+        asked = [*out.llm.of("list"), *out.llm.of("arrange")]
+        assert out.llm.of("arrange") and all((f"対象: {target}\n" in text) if target else ("\n対象: " not in text) for text in asked)
+
+
+def test_sources_about_something_else_are_not_handed_to_the_writer():
+    """根拠: 言語モデルの問いに、火災検知・タンパク質の論文の行が並んだ（2026-12-25 の採点）。
+    評価: 挙がった資料は、どの観点の書き手にも渡らず、記録に残る。挙げた理由が対象の言葉を含む物・上限を超えた分・利用者が渡した資料は外さない。"""
+    plain = research(llm=FakeLlm(outline={"target": "家庭に置く給湯機"}))
+    out = research(llm=FakeLlm(outline={"target": "家庭に置く給湯機"}, replies={"scope": "3 火災の検知\n4 業務用の給湯機\n5 タンパク質\n5 タンパク質"}))
+    asked, = out.llm.of("scope")
+    assert "対象: 家庭に置く給湯機\n" in asked and re.search(r"(?m)^3 .+｜", asked)
+    assert out.research["citation_metrics"]["arranged"]["away"] == {3: "火災の検知", 5: "タンパク質"} and plain.research["citation_metrics"]["arranged"]["away"] == {}
+    handed = "\n".join(out.llm.of("list"))
+    assert "\n[4] (" in handed and "\n[3] (" not in handed and "\n[5] (" not in handed and "\n[3] (" in "\n".join(plain.llm.of("list"))
+    web = [{"url": f"https://a.test/{i}", "round": 1} for i in range(12)]
+    assert rsc.read("1 火災の検知\n2 画像\n3 工場", "給湯機", web) == {1: "火災の検知", 2: "画像"}
+    assert rsc.read("1 火災の検知\n2 画像", "給湯機", [{"url": "https://a.test/", "round": 0}, {"url": "file:手元.md", "round": 1}, *web]) == {}
+    places = [{"url": f"https://a.test/{i}", "round": 1, "title": t} for i, t in enumerate(["Battery Rebates in 2026", "神奈川県の補助金", "Battery Subsidies in Japan", *"あいうえおかきくけこさしすせそ"])]
+    assert rsc.read("1 アメリカの補助金\n2 神奈川県の補助金\n3 海外の補助金\n4 2027年の制度", "日本の家庭の給湯機", places) == {1: "アメリカの補助金"}      # 対象の国の資料を、場所の取り違えで外さない
+    assert rsc.without([1, 2], {1: "", 2: ""}) == [1, 2] and rsc.without([1, 2, 3], {1: ""}) == [2, 3]
+    # 対象と同じ言葉（介護）が入る「米国の介護施設」も外す。題名が日本語なら残す（2026-12-25: 日本の介護施設の問いに、米国の資料 7 件が全部残っていた）
+    care = [{"url": f"https://a.test/{i}", "round": 1, "title": t} for i, t in enumerate(["Skilled nursing facility shortages", "米国の介護施設に学ぶ", *"あいうえおかきくけこ"])]
+    assert rsc.read("1 米国の介護施設\n2 米国の介護施設", "日本の介護施設", care) == {1: "米国の介護施設"}
+    assert rsc.read("1 米国の介護施設\n2 米国の介護施設", "介護施設の人手", care) == {}      # 国を限らない問いでは、ほかの国の結果も答えになる（週休3日制の海外の試行が外れた。2026-12-25）
+    # 別の物でなく、別の面の話（睡眠の問いの「運動の習慣」「食事の影響」）は外さない
+    assert rsc.read("1 運動の習慣\n2 食事の影響\n3 県の補助金\n4 大麻の成分", "睡眠の質を上げる方法", [*web, *web]) == {4: "大麻の成分"}
