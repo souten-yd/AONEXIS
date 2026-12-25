@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6444 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6452 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、626 テスト
 
 ## backend（backend/tests）
@@ -6740,19 +6740,24 @@
 - `test_a_broken_or_too_eager_reply_changes_nothing` — 読めない返事・範囲の外の番号・一覧の 2 割を超えて外せという返事は使わない（行を落としすぎると、集めた資料が報告から消える）。
 - `test_a_row_is_kept_when_joining_would_lose_its_figures`
 - `test_the_same_fact_becomes_one_row_with_the_sources_that_back_it` — 資料 2 は残す文を支えるので出典に足し、行は消える。資料 3 は支えない（終わった日が書かれていない）ので、元の行のまま残る。
+- `test_rows_that_explain_a_new_word_are_not_left_out` — 新しい言葉の章の行は、「外す」に挙がっても残す。問いに直には答えないので挙がりやすく、言葉の説明が消えていた（2026-12-25 の実走。MCP の定義の行）。観点の行は外す。
 - `test_joining_does_not_ask_more_than_checking_every_row` — 枠が 1 つのとき、寄せる行は「残す文をその資料が支えるか」だけを聞き、自分の文は聞かない。外す行は聞かない。
 - `test_a_kept_row_that_turns_out_wrong_does_not_take_the_others_with_it`
 - `test_without_checking_only_copies_are_joined` — 照合をしない調査では、残す文が相手の資料の文だけで言い切れるときだけ寄せる（推し量って出典を付けない）。
 - `test_the_conclusion_sees_the_well_supported_rows_first_and_keeps_all_their_sources`
 - `test_items_with_unknown_figures_or_names_are_not_put_in_the_chapter`
+- `test_a_name_in_brackets_is_not_left_at_the_end_of_an_item` — 「…この一覧には無い[観点の名前]」の印は、どの資料も指さないので消す。文の途中のかぎ括弧と、[17] の番号はそのまま読む。
 - `test_items_that_only_restate_an_aspect_are_dropped_and_rules_fill_in`
 - `test_rows_that_passed_can_be_handed_to_tables_and_graphs` — 表・図の段が使う取り出し口: 確かめられた一覧の行だけを、移した先の観点の名前と、支える資料ごとの文の番号つきで返す。finish() の前でも後でも同じ。
 - `test_rows_said_to_be_the_same_are_joined_only_when_they_share_words` — 関係の無い 11 行を「同じ」と答えた返事が実際にあった。語がほとんど重ならない行は、照合に聞かずにそのまま残す。
-- `test_rows_left_out_are_joined_once_more_among_themselves` — 残す行の「上限60万円」を書いていない資料 2 件は寄せられないが、終わった日だけを言う 2 行どうしは 1 行にできる。
+- `test_rows_that_cannot_be_joined_are_checked_on_their_own_once` — 残す行の「上限60万円」を書いていない資料 2 件は寄せず、元の文のまま照合する。残りどうしをもう 1 度寄せる問いは出さない（1 回の調べで約 5 秒かかり、減る行は 1〜2 行だった。2026-12-25）。
 - `test_a_paraphrased_conclusion_keeps_the_sources_of_its_row` — 結論が行を少し言い換え、出典を 1 つしか付けず、照合も決め手を 1 つしか挙げなくても、その行を支えると分かっている資料は全部付ける
 - `test_the_conclusion_is_short`
 - `test_source_numbers_used_as_words_stay_readable` — 「[5]と[6]とで違う」と書かれた項目から印だけを除くと「ととで違う」になる（実物）。文の中で使った番号は「資料 5」と読める形で残す。
-- `test_rows_about_the_same_fact_stand_next_to_each_other` — 出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。行が全部よそへ移った観点は、「見つからなかった」と書かない。
+- `test_rows_about_the_same_fact_stand_next_to_each_other` — 出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。
+- `test_an_aspect_is_not_emptied_by_moving_its_rows` — 全部の行をよそへ移せという返事でも、その観点に行を残す。
+- `test_an_aspect_whose_rows_were_all_joined_elsewhere_is_named_in_one_line` — 行が全部よそへ寄せられた観点は、見出しごと省き、名前だけを最後に言う（黙って消さず、「見つからなかった」とも書かない）。
+- `test_an_aspect_keeps_its_limit_after_rows_are_moved` — 行の上限は、整える段で行を移した後にも効く（2026-12-25 の実走で、移した行が集まって 23 行になった）。入らない行は元の観点に残り、消えない。
 
 ### backend/tests/test_research_broad.py
 
@@ -6763,6 +6768,7 @@
 - `test_stops_when_the_next_round_returns_the_same_pages` — 2 周目に新しい資料が 1 件も増えなければ、そこで止める（2026-12-25 の新しい流れは、1 周目の中で同じページが返っても、足りない観点を 1 度は探す）。
 - `test_report_has_three_chapters_and_no_rewrite_pass`
 - `test_a_failed_aspect_is_said_and_its_sources_are_still_listed`
+- `test_no_aspect_lists_more_than_twelve_rows_and_the_rest_is_counted` — 資料が 12 件を超えて集まった観点も 12 行まで。載せなかった行の数は記録に残る。
 - `test_each_aspect_is_written_once_with_one_line_per_source` — 1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
 - `test_an_item_whose_source_the_aspect_was_not_given_is_left_out` — 渡していない資料だけを挙げた項目は、根拠を見ずに書いた物なので載せない（以前は番号だけを外し、出典の無い文を残していた。2026-12-25 に、どの項目も根拠の文を持つ形へ変えた）。
 - `test_the_sentence_number_is_read_wherever_the_model_puts_it` — 「12.3 内容」・「- 内容[12.3]」・「[12.3] 内容」を同じ項目として読む。小数で始まる文を番号と読み違えない。同じ行の繰り返しは 1 つにする
@@ -6808,6 +6814,7 @@
 - `test_writing_goes_before_checking_when_there_is_one_lane`
 - `test_a_cancelled_wait_gives_the_lane_back`
 - `test_short_replies_are_read_and_unknown_sentences_are_ignored`
+- `test_a_sentence_number_without_its_source_is_read_when_it_is_the_only_one` — 「1 S 38」（正しくは 30.38）という返事を、束の 8 件とも「支える文を挙げなかった」と読み、全部を広い根拠で聞き直していた（2026-12-25 の実測。1 回 約 9 秒）。
 - `test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown` — LLM が見落とした種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5〜6 件を支持と誤った。落とした限りと条件・資料に無い名前が 4 件）を、決まりで拾う。正しい言い方は下げない。
 - `test_stopping_the_research_leaves_no_check_running` — 利用者が途中でやめたら、照合の呼び出しも止まる（1 台のモデルを、要らない照合が使い続けない）。
 
@@ -7184,6 +7191,7 @@
 - `test_a_line_with_only_a_source_number_is_a_heading` — 「[8]」だけの見出しの後に「8.61. 内容」が続く形。見出しの番号を、すぐ上の別の資料の行の出典にしない（以前は上の行に付いていた）。
 - `test_numbers_in_the_text_are_left_alone` — 本文の数字で始まる文・本文の中の [1, 2]・別の資料の番号に見える数は、文の番号と読まない。
 - `test_an_aspect_keeps_at_most_twelve_rows_and_every_source` — 上限を超えたら、どの資料からも 1 行は残し、数値と、ほかの観点に無い言葉の多い行を選ぶ。並びは書かれた順のまま。
+- `test_one_page_does_not_fill_an_aspect` — 1 件の資料から載せるのは 3 行まで。同じ形の行が並ぶ所は、元の行の言葉だけで 1 行にまとめ、指した文を全部付ける。
 - `test_the_same_sentence_said_again_is_dropped_by_rule` — 同じ資料の同じ文を指して同じことを言う行は、LLM に聞かずに 1 つにする。同じ文から別のこと・別の数値を取り出した行は残す。
 - `test_no_sentence_number_is_left_in_the_real_replies` — 実物の返事の 4 つの書き方（番号だけ・見出しの後・資料の番号つき・混ざった物）で、行の頭に番号が残らない。
 - `test_the_same_words_from_other_sources_add_their_sources` — 別の資料から全く同じ文を書いた行は、1 行にして出典を集める（以前は 2 件目からの出典を捨てていた。2026-12-25 の実物では、4 件の資料が同じ文だった）。
@@ -10987,7 +10995,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7070・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 431）
+- 試験ファイル 781・試験 7078・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 431）
 - 対象が消えた試験（統廃合の候補）: 145 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
