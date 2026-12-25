@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
@@ -189,7 +190,30 @@ async def restore_collection(
     return out
 
 
-async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda message, done: None) -> tuple[dict, str]:
+async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job) -> tuple[dict, str] | None:
+    """URL が PDF なら、文字だけでなく原本を取り、端末から送った PDF と同じ取り込み（pdf-jobs の runner）へ渡す。PDF でなければ None。
+    全部の入れ替え・外部の埋め込みのキー・分類の辞書は PDF の取り込みに無い形なので、今までの道のまま。"""
+    from app.knowledge import ingest_resume, store as kstore, upload
+    from app.web_collector import data_api, save
+
+    ref = await asyncio.to_thread(kstore.find_collection, name)
+    if body.reset or body.api_key or (ref is not None and ref.kind == "classification") or data_api.match(body.url) is not None:
+        return None
+    try:
+        got = await upload.save_url(body.url, user.id)
+    except save.SaveError as exc:
+        raise rag.RagError(str(exc)) from exc
+    if got is None:
+        return None
+    params = ingest_resume.pdf_params(collection=name, path=Path(got["name"]), upload_id=got["upload_id"], user_id=user.id, title=body.source,
+                                      describe_figures=True, quality=None, exclusive=False, url=body.url)      # 出典は利用者の渡した URL（移動先は期限つきの鍵を含むことがある）
+    try:
+        return await ingest_resume.pdf_runner(params)(job), body.source or body.url
+    except kstore.KnowledgeError as exc:
+        raise rag.RagError(str(exc)) from exc
+
+
+async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda message, done: None, job=None) -> tuple[dict, str]:
     """URL・端末から送ったファイル・サーバーのファイル・貼り付けた文を読んで取り込む（その場の口とジョブの口が同じ 1 つを使う）。
 
     本文と出典の決め方・ファイルを読む場所（裏のスレッド）・送ったファイルの後始末を、ここだけに持つ。返すのは取り込みの結果と出典。
@@ -197,6 +221,8 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
     text, source = body.text, body.source
     if body.url:
         progress("URLを取得中", 0)
+        if job is not None and (pdf := await _ingest_url_pdf(name, body, user, job)) is not None:     # 時間がかかるので、Job のときだけ
+            return pdf
         from app.workflows import scrape_tools as st
 
         # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
@@ -275,7 +301,7 @@ async def ingest_job(
         _read_upload(body.upload_id, user)   # 無い・他人の・種類違いは、ジョブを作る前に断る
 
     async def run(job: jobs.Job) -> dict:
-        out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3))
+        out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3), job)
         job.set_progress("完了", 3, 3)
         return out
 

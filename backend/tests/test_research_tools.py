@@ -24,7 +24,13 @@ def run(coro):
 
 
 def mock_http(monkeypatch, handler):
-    """research_tools の通信（guarded_client）を MockTransport に差し替える。"""
+    """research_tools の通信（guarded_client）を MockTransport に差し替える。
+    Reddit・Discourse は読む前に robots.txt を見る決まりになった（2026-12-26）ので、断られていない事にする（本物のサイトへ
+    見に行かないためでもある）。断られたときの動きは test_web_robots_setting.py で見る。"""
+    async def allowed(url, **_kw):
+        return True, ""
+
+    monkeypatch.setattr(rt.robots, "check", allowed)
     monkeypatch.setattr(rt, "_client", lambda accept="application/json": httpx.AsyncClient(
         transport=httpx.MockTransport(handler), headers={"Accept": accept}))
 

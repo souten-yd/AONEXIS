@@ -50,6 +50,8 @@ async def _collect(url: str, timeout: float) -> dict:
     if not url.startswith(("http://", "https://")):
         raise ScrapeError("URL は http:// または https:// で始めてください")
     page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True, pdf_layout=True)
+    if page["status"] == "robots_denied":
+        raise ScrapeError(page["error"])
     if page["status"] in ("security_rejected", "timeout", "too_large", "captcha") or (
             page["status"] == "http_error" and not page["http_status"]):
         raise ScrapeError(f"取得に失敗しました（{page['status']}）: {page['error']}")

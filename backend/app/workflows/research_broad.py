@@ -501,4 +501,12 @@ def _merge_same(claims: list[dict]) -> list[dict]:
 def _lost_searches(coverage_limits: list[str]) -> str:
     """失敗した検索を、決まりの 1 文で言う（LLM に渡すと、内部の失敗の文がそのまま「分からない事」に並んだ）。無ければ空。"""
     names = list(dict.fromkeys(m.group(1) for x in coverage_limits if (m := re.match(r"(?:学術の検索元 )?([^:「]{1,40}?)(?:検索「[^」]*」)?: ", x))))
-    return f"> 集めるときに失敗した検索や取得があります（{'・'.join(names[:6])}）。ここに見当たらないことは、無いと確かめたことではありません。" if names else ""
+    lines = [f"> 集めるときに失敗した検索や取得があります（{'・'.join(names[:6])}）。ここに見当たらないことは、無いと確かめたことではありません。"] if names else []
+    # 断られたページは、利用者が設定で変えられるので、別に言う
+    hosts = list(dict.fromkeys(m.group(1) for x in coverage_limits if (m := re.match(r"本文取得「https?://([^/」]+)[^」]*」: .*robots\.txt", x))))
+    if hosts:
+        from app.web_collector.robots import HOW_TO_ALLOW
+
+        more = f" ほか {len(hosts) - 6} サイト" if len(hosts) > 6 else ""
+        lines.append(f"> 資料が無いのではなく、サイトが機械での読み取りを断っている（か、断っていないと確かめられない）ため、本文を読まなかったページがあります（{'・'.join(hosts[:6])}{more}）。{HOW_TO_ALLOW}。")
+    return "\n>\n".join(lines)

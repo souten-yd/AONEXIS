@@ -1,8 +1,9 @@
-"""Web 収集 API。/api/v1/web-collector（W3: サイトの巡回を始める・止める・再開する・見る）。
+"""Web 収集 API。/api/v1/web-collector（W3: サイトの巡回を始める・止める・再開する・見る。設定: 断っているサイトも読むか）。
 
 閲覧は workflows.run、始める・止める・再開・取り消しは workflows.edit（監査に残す。本文は監査に書かない）。
 通信は crawl_run → crawl_http → egress（関所）だけ。止める・再開する・取り消す操作は Job 基盤（/jobs/{id}/stop・resume・cancel）と同じ道
 （jobs.stop / resume_stopped / cancel_visible_job）を使い、巡回の画面のために別の止め方を作らない。
+設定（robots.txt が断っているサイトも読むか）は、見るのは workflows.run、変えるのは settings.manage だけ。巡回はこの設定に関係なく robots.txt を守る。
 """
 from __future__ import annotations
 
@@ -11,7 +12,7 @@ import time
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.audit import service as audit
 from app.database import get_db
@@ -20,7 +21,7 @@ from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
-from app.web_collector import crawl, crawl_run
+from app.web_collector import crawl, crawl_run, robots
 
 router = APIRouter(prefix="/web-collector", tags=["web-collector"])
 VIEW = Depends(require_permission("workflows.run"))
@@ -33,6 +34,27 @@ class CrawlStart(BaseModel):
     max_depth: int = Field(default=2, ge=0, le=crawl.MAX_DEPTH)
     interval: float = Field(default=2.0, ge=1.0, le=30.0)
     use_sitemap: bool = True
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    read_disallowed: StrictBool
+
+
+@router.get("/settings")
+async def get_settings(user: User = VIEW) -> dict:
+    return {"read_disallowed": await asyncio.to_thread(robots.read_disallowed)}
+
+
+@router.put("/settings")
+async def put_settings(body: Settings, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)) -> dict:
+    def apply() -> dict:
+        robots.set_read_disallowed(body.read_disallowed)
+        audit.record(db, "web_collector.settings", user=user, resource_type="settings", resource_id="web_collector",
+                     request=request, metadata={"read_disallowed": body.read_disallowed})
+        return {"read_disallowed": robots.read_disallowed()}
+
+    return await asyncio.to_thread(apply)
 
 
 def _own(cid: str, user: User) -> dict:

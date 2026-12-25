@@ -265,7 +265,8 @@ async def read_and_judge(results: list[dict], *, window, today: dt.date, focus: 
                          ranker=rt.rerank_scores, max_chars: int = 3500, parallel: int | None = None,
                          gate: asyncio.Semaphore | None = None) -> list[dict]:
     """上位の結果を read_page で読み、ページの日付が依頼の期間に合うかを判定する。window が None なら照合しない。
-    各要素: {result, page|None, status(match/mismatch/unknown/any/unread), date}。読めなかったものは unread（要約だけ）。"""
+    各要素: {result, page|None, status(match/mismatch/unknown/any/unread), date}。読めなかったものは unread（要約だけ）。
+    サイトが機械での読み取りを断っていて読まなかったものは、denied も真。"""
     sem = gate or asyncio.Semaphore(max(1, parallel or READ_PARALLEL))   # gate は観点をまたいで共有する（全体で READ_PARALLEL 本）
 
     async def one(r: dict) -> dict:
@@ -275,13 +276,14 @@ async def read_and_judge(results: list[dict], *, window, today: dt.date, focus: 
             except Exception as exc:  # noqa: BLE001 - 1 ページの失敗で止めない
                 logger.info("読めませんでした: %s %s", r.get("url"), type(exc).__name__)
                 page = {"ok": False}
+        denied = page.get("status") == "robots_denied"
         if page.get("ok") and len(str(page.get("text") or "").strip()) < 150 and r.get("snippet"):
             page = {"ok": False}   # 本文がほぼ取れない（ロボット確認の殻など）ときは、検索の要約で扱う
         hint = str(r.get("snippet") or "")[:60]   # 検索の要約の先頭にある日付（「2026/11/13 …」）も手がかりにする
         if not page.get("ok"):
             status, shown = rtime.judge_page("", r.get("url", ""), hint, window, today)
             # 検索結果や URL の日付は手がかりであり、本文による確認ではない。
-            return {"result": r, "page": None, "status": "mismatch" if status == "mismatch" else "unread", "date": shown}
+            return {"result": r, "page": None, "status": "mismatch" if status == "mismatch" else "unread", "date": shown, "denied": denied}
         status, shown = rtime.judge_page(page["text"], page["url"], f"{page.get('date', '')}\n{hint}", window, today)
         return {"result": r, "page": page, "status": status, "date": shown or str(page.get("date") or "")[:10]}
 
@@ -310,6 +312,7 @@ class Investigation:
     evidence: list[Evidence] = field(default_factory=list)
     queries_used: list[str] = field(default_factory=list)
     dropped_dates: int = 0
+    denied: list[str] = field(default_factory=list)     # サイトが機械での読み取りを断っていて、本文を読まなかったページ
     rounds: int = 0
 
     def usable(self, index: int) -> list[Evidence]:
@@ -432,6 +435,8 @@ async def investigate(intent: Intent, *, searx, base_url: str, model: str, progr
                     inv.dropped_dates += 1
                     continue
                 r, page = j["result"], j["page"]
+                if j.get("denied"):
+                    inv.denied.append(r["url"])
                 text = page["text"] if page else str(r.get("snippet") or "")
                 inv.evidence.append(Evidence(i, (page or {}).get("title") or r.get("title", ""), (page or {}).get("url") or r["url"],
                                              text, j["status"], j["date"],
@@ -479,6 +484,11 @@ def build_context(inv: Investigation, refs: dict[str, str], *, now: dt.datetime 
     head.append("検索語: " + " / ".join(inv.queries_used))
     if inv.dropped_dates:
         head.append(f"期間に合わない日付のページ {inv.dropped_dates} 件は除きました")
+    if inv.denied:
+        from app.web_collector.robots import HOW_TO_ALLOW
+
+        head.append(f"サイトが機械での読み取りを断っている（か、断っていないと確かめられない）ため、本文を読まなかったページが {len(inv.denied)} 件あります（資料が無いのではありません）。"
+                    f"答えの最後に、このことを利用者へ伝えてください: {HOW_TO_ALLOW}")
     count = max(len(inv.evidence), 1)
     per = max(600, min(2200, budget_chars // count))
     parts = ["\n".join(head)]

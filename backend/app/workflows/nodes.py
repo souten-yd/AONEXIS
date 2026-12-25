@@ -29,7 +29,7 @@ _progress_reporter: contextvars.ContextVar[Any] = contextvars.ContextVar("workfl
 
 
 def _egress_client(timeout: float) -> httpx.AsyncClient:
-    """http.request・ダウンロード・webhook ノードの外への通信の入口（egress の 1 か所）。
+    """http.request・webhook ノードの外への通信の入口（egress の 1 か所。ダウンロードは同じ方針で web_collector/save）。
     宛先は利用者・LLM が書ける URL なので、内部のアドレス（ループバック・プライベート・リンクローカル・メタデータ）は
     拒否する。LAN の機器を呼ぶ正当な使い方は、管理者が設定 egress.lan_allowed_hosts に書いた宛先だけ許す（ノードの設定では広げられない）。"""
     return egress.guarded_client(timeout=timeout, policy=egress.configured_lan_policy())
@@ -1872,8 +1872,10 @@ async def node_now(config: dict, ctx: dict) -> dict:
 
 
 async def node_http_download(config: dict, ctx: dict) -> dict:
-    """URL の内容をファイルへ保存する（許可ルート配下のみ、上限 500MB）。"""
+    """URL の内容をファイルへ保存する（許可ルート配下のみ、上限 500MB）。指定したパスへ、種類を問わず上書きする。
+    取得は Web 収集の共通の保存（robots.txt の関所・各段の検査・失敗や取り消しで書きかけを残さない）。"""
     from app.files.service import FileAccessError, resolve
+    from app.web_collector import save
 
     url = render_template(str(config.get("url", "")), ctx)
     if not url.startswith(("http://", "https://")):
@@ -1883,37 +1885,15 @@ async def node_http_download(config: dict, ctx: dict) -> dict:
         dest = resolve(raw_path, must_exist=False)
     except FileAccessError as e:
         raise NodeError(f"保存先が不正です: {e}")
-    limit = 500 * 1024 * 1024
-    timeout = min(float(config.get("timeout", 300)), 1800)
-    written = 0
+    real = dest.resolve() if dest.is_symlink() else dest       # リンクはそのまま残し、指している先へ書く（先も resolve が検査済み）
     try:
-        async with _egress_client(timeout) as client:
-            current = url
-            for _hop in range(egress.MAX_REDIRECTS + 1):
-                async with client.stream("GET", current) as r:
-                    nxt = egress.redirect_target(current, r)
-                    if nxt is not None:
-                        if urlsplit(nxt).scheme not in ("http", "https"):
-                            raise NodeError("http(s) 以外へのリダイレクトは辿りません")
-                        current = nxt
-                        continue
-                    if r.status_code >= 400:
-                        raise NodeError(f"ダウンロード失敗: HTTP {r.status_code}")
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    with open(dest, "wb") as f:
-                        async for chunk in r.aiter_bytes(65536):
-                            written += len(chunk)
-                            if written > limit:
-                                raise NodeError("ファイルサイズが上限（500MB）を超えました")
-                            f.write(chunk)
-                    break
-            else:
-                raise NodeError("リダイレクトが多すぎます")
+        saved = await save.save_url(url, real.parent, overwrite=real, max_bytes=500 * 1024 * 1024, policy=egress.configured_lan_policy(),
+                                    timeout=min(float(config.get("timeout", 300)), 1800))
     except (egress.EgressRejected, ExternalResearchBlocked) as e:
         raise NodeError(f"ダウンロードしません: {e}") from e
-    except httpx.HTTPError as e:
-        raise NodeError(f"ダウンロード失敗: {e}")
-    return {"path": str(dest), "bytes": written, "url": url}
+    except save.SaveError as e:
+        raise NodeError(str(e)) from e
+    return {"path": str(dest), "bytes": saved.size, "url": url}
 
 
 # ---- Web スクレイピング ----
@@ -1949,7 +1929,7 @@ async def node_scrape(config: dict, ctx: dict) -> dict:
     timeout = min(float(config.get("timeout", 30)), 120)
     page = await fetch.collect(url, timeout=timeout, keep_html=True, render="auto")
     if page["status"] not in ("success", "empty"):
-        raise NodeError(f"取得失敗（{page['status']}）: {page['error'] or page['http_status']}")
+        raise NodeError(page["error"] if page["status"] == "robots_denied" else f"取得失敗（{page['status']}）: {page['error'] or page['http_status']}")
 
     class _Resp:  # 以前の httpx の応答の代わり（status_code と text）
         status_code = page["http_status"]
@@ -2507,9 +2487,13 @@ async def node_db_query(config: dict, ctx: dict) -> dict:
 async def node_browser(config: dict, ctx: dict) -> dict:
     """ブラウザ操作。Web 収集の共通のブラウザ（この PC の Chrome・使い捨てのプロファイル・全通信を検査する中継）で開く。
     以前は Playwright を直接起動し、接続先の制限が無かった（docs/PLAN-web-collector.md W2）。"""
-    from app.security.offline import ExternalResearchBlocked
     from app.web_collector import browser as web_browser
-    from app.web_collector import egress
+    from app.web_collector import robots
+
+    async def readable(target: str) -> None:
+        allowed, reason = await robots.check(target)
+        if not allowed:
+            raise NodeError(reason)
 
     url = render_template(str(config.get("url", "")), ctx)
     if not url.startswith(("http://", "https://")):
@@ -2518,6 +2502,7 @@ async def node_browser(config: dict, ctx: dict) -> dict:
     selector = str(config.get("selector", "")).strip()
     timeout = min(float(config.get("timeout", 60)), 180)
     try:
+        await readable(url)
         # 画面写真のときだけ画像を取る。それ以外は画像・動画・フォントを取らない
         async with web_browser.session(timeout_s=timeout + 10, block_resources=action != "screenshot") as sess:
             page = sess.page
@@ -2527,6 +2512,8 @@ async def node_browser(config: dict, ctx: dict) -> dict:
                 if sess.proxy.rejected:
                     raise NodeError(f"ブラウザで開けない URL です: {sess.proxy.rejected[0].reason}")
                 raise
+            if page.url != url and page.url.startswith(("http://", "https://")):     # ブラウザが追ったリダイレクトの先
+                await readable(page.url)
             output: dict = {"url": url, "title": await page.title()}
             if action == "screenshot":
                 from app.files.service import resolve

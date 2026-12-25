@@ -657,7 +657,7 @@ from app.workflows.chat_attachments import (  # noqa: E402,F401
     ATTACHMENT_IMAGE_TYPES, MAX_ATTACHMENT_BYTES, _ARCHIVE_ID_RE, _ATTACHMENT_ID_RE,
     _archive_name, _archive_path, _attachment_dir, _attachment_root, _collection_embed_override,
     _document_brief, _document_names, _documents_dir, _extract_document_text, _install_documents, _knowledge_chars,
-    _remove_archive, _remove_attachments, _remove_document, _save_archive, _save_pdf, _sent_archives,
+    _remove_archive, _remove_attachments, _remove_document, _save_archive, _save_pdf, _save_text, _sent_archives,
     conversation_collection, delete_archive_attachment, get_attachment, register_chat_document,
     upload_attachment,
 )
@@ -2468,7 +2468,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         while True:
             tool_defs = ([chat_tools.TOOL_SEARCH_MATERIALS] if material_tool is not None else []) + (
                 [chat_tools.TOOL_SEARCH_KNOWLEDGE] if knowledge_tool is not None else []) + (
-                [chat_tools.TOOL_WEB_SEARCH, chat_tools.TOOL_READ_PAGE, chat_tools.TOOL_HF_MODELS, *chat_tools.TOOLS_PATENT] if web_tool and not _offline.external_research_blocked() else []) + (
+                [chat_tools.TOOL_WEB_SEARCH, chat_tools.TOOL_READ_PAGE, chat_tools.TOOL_SAVE_FILE, chat_tools.TOOL_HF_MODELS, *chat_tools.TOOLS_PATENT] if web_tool and not _offline.external_research_blocked() else []) + (
                 [chat_tools.TOOL_HAND_OFF_OPENCODE] if code_target is not None and web_tool else []) + (
                 chat_tools.TOOLS_SKILL if skill_tool is not None else []) + (
                 [assistant_image_sources.MEDIA_TOOL] if media_enabled and not media_attempted
@@ -2556,6 +2556,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         web_sources.extend(s for s in found if s.get("reference_id") not in known)
                         buf["meta"]["sources"] = web_sources
                         job.log("sources", sources=web_sources)
+                elif call["name"] == chat_tools.SAVE_FILE and web_tool and not _offline.external_research_blocked():
+                    job.log("stats", phase="retrieve", detail="ファイルを保存しています", tok_per_sec=0,
+                            gen_tokens=0, prompt_tokens=None, context_max=None)
+                    result, record = await chat_tools.run_save_file(call, conv_id=conv_id)
                 elif call["name"] == chat_tools.HF_MODELS and web_tool and not _offline.external_research_blocked():
                     job.log("stats", phase="retrieve", detail=f"Hugging Face を検索しています: {query}", tok_per_sec=0,
                             gen_tokens=0, prompt_tokens=None, context_max=None)

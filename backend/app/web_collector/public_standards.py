@@ -102,7 +102,7 @@ class Session:
 
                     ok, reason = await robots.check(current, policy=self._policy)
                     if not ok:
-                        raise PublicStandardError(f"robots.txt が許していません: {reason}", stop=True)
+                        raise PublicStandardError(reason, stop=True)
                 await _wait_turn(parts.hostname)
                 self.requests += 1
                 hdr = {"Accept": "*/*", **(headers or {})}

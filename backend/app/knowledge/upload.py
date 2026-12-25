@@ -114,6 +114,31 @@ def _check_content(path: Path, kind: str) -> None:
                 raise UploadError("テキストではないようです（バイナリが含まれています）")
 
 
+def _keep(folder: Path, user_id: int, name: str, kind: str) -> None:
+    (folder / _META).write_text(json.dumps({"user_id": user_id, "name": name, "kind": kind}, ensure_ascii=False), encoding="utf-8")
+
+
+async def save_url(url: str, user_id: int) -> dict | None:
+    """公開の URL が PDF なら、原本を同じ置き場へ取る。戻り値は save と同じ形。PDF でなければ None。
+    取得は Web 収集の共通の保存（robots.txt の関所・各段の検査・上限）。止まった理由は save.SaveError のまま上げる。"""
+    import asyncio
+
+    from app.web_collector import save as web_save
+
+    upload_id = uuid.uuid4().hex
+    folder = _dir(upload_id)
+    await asyncio.to_thread(sweep)
+    try:
+        saved = await web_save.save_url(url, folder, max_bytes=max_bytes(), kinds={".pdf"})
+        _keep(folder, user_id, saved.path.name, "pdf")
+    except BaseException as exc:
+        shutil.rmtree(folder, ignore_errors=True)
+        if isinstance(exc, web_save.SaveError) and exc.status in ("unsupported", "empty"):
+            return None
+        raise
+    return {"upload_id": upload_id, "name": saved.path.name, "bytes": saved.size, "kind": "pdf"}
+
+
 async def save(file, filename: str, user_id: int) -> dict:
     """UploadFile を 1 MiB ずつ流して保存し、検査する。戻り値 {upload_id, name, bytes, kind}。"""
     import asyncio
@@ -139,7 +164,7 @@ async def save(file, filename: str, user_id: int) -> dict:
         if size == 0:
             raise UploadError("ファイルが空です")
         await asyncio.to_thread(_check_content, target, kind)
-        (folder / _META).write_text(json.dumps({"user_id": user_id, "name": name, "kind": kind}, ensure_ascii=False), encoding="utf-8")
+        _keep(folder, user_id, name, kind)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
