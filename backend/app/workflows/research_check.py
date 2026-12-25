@@ -1,9 +1,9 @@
 """書けた文から順に、根拠の文と照らす（設計: docs/design-research-renewal.md §2.2 の 6）。
 
-使い方（組み込みは deep_research.run_deep_research の「観点ごとの一覧で書く」道）:
+使い方（組み込みは research_flow.run）:
     checker = Checker(sources, complete, parallel=1, budget_s=90)
     report, metrics = await research_broad.write(..., checker=checker)     # 観点が書けるたびに checker.add() へ渡り、照合が始まる
-    outcome = await checker.finish(report, missing_sections=..., ledger=...)   # 戻り値のキーは research_verify.verify_report と同じ
+    outcome = await checker.finish(report, missing_sections=..., ledger=...)   # 「検証の結果」を足した報告と、主張ごとの判定・件数・品質の関門
 
 順番: 1) 数値・物理式・出典の番号の決まり（research_verify._prejudge） 2) 根拠の文だけで言い切れるかの決まり（research_match） 3) 残りだけ LLM（research_judge）。
 支持以外の判定は、根拠を広く見せてもう 1 度だけ聞く。時間切れは not_checked と記録し、確認済みとして数えない。
@@ -93,6 +93,7 @@ class Checker:
         self._joins: list[tuple[dict, dict, dict, bool]] = []      # (残す主張, 寄せたい主張, 残す文を寄せたい側の資料と照らす問い, 2 度目か)
         self._running: set[asyncio.Task] = set()
         self._ids = itertools.count(1)
+        self.stray: list[str] = []      # 本文から消した、番号の無い印
 
     # ---- 受け取る ----
     def add(self, section: str, items: list[tuple[str, list[Point]]], *, lead: bool = False, start: bool = True) -> list[dict]:
@@ -100,7 +101,7 @@ class Checker:
         lead=True は冒頭の結論。照合済みの項目を写しただけなら、その項目の判定を使う。start=False は受け取るだけ（次の add・join・settle で始まる）。"""
         added = []
         for text, points in items:
-            claim = self._new(text, points)
+            claim = self._new(self.clean(text), points)
             claim.update(section=section, lead=lead)
             added.append(claim)
             self.claims.append(claim)
@@ -111,6 +112,11 @@ class Checker:
         if start:
             self._start()
         return added
+
+    def clean(self, text: str) -> str:
+        """番号の無い印（[RD] など。どの資料も指さない）を消した文。件数は finish が記録と報告に書く。"""
+        self.stray += rv.STRAY_MARK.findall(text)
+        return rv.STRAY_MARK.sub("", text)
 
     def _new(self, text: str, points: list[Point]) -> dict:
         cited = list(dict.fromkeys(n for n, _ in points))
@@ -372,7 +378,7 @@ class Checker:
         return [c for c in claims if not c["removed"]]
 
     async def finish(self, report: str, *, missing_sections: list[dict] | None = None, ledger: Any = None) -> dict:
-        """外すと決めた文が残っていれば行ごと外し、引用を直し、「検証の結果」を足す。LLM は使わない。戻り値のキーは verify_report と同じ。"""
+        """外すと決めた文が残っていれば行ごと外し、引用を直し、「検証の結果」を足す。LLM は使わない。"""
         from app.knowledge import research
         from app.workflows import deep_research as dr
         from app.workflows import research_citations as rc
@@ -381,7 +387,7 @@ class Checker:
 
         await self.settle()
         count = len(self.shelf.sources)
-        issues = rv.citation_issues(report, count)
+        issues = rv.citation_issues(report, count, self.stray)
         self.prune(self.claims)
         lines = report.split("\n")
         for c in self.claims:
@@ -447,7 +453,7 @@ class Checker:
             rows += [f"### 外した文（根拠の文と合わなかったため本文から除いた {len(removed)} 件）", "",
                      *(f"- 「{r['text'][:90]}」（{'根拠と食い違う' if r['verdict'] == 'contradicted' else '根拠が見当たらない'}）" for r in removed[:30]), ""]
         if issues["total"]:
-            rows += [f"出典の番号が壊れている箇所が {issues['total']} 件（英字の印 {issues['letter']}・範囲外 {issues['out_of_range']}）あります。", ""]
+            rows += [f"出典の番号が壊れている箇所が {issues['total']} 件（英字の印 {issues['letter']}・範囲外 {issues['out_of_range']}）ありました。英字の印は本文から外しました。", ""]
         if audit["removed"]:
             rows += [f"文を支えていない引用を {audit['removed']} 件外しました。", ""]
         if suspects:

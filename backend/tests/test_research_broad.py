@@ -119,7 +119,7 @@ def research(llm, *, local=False, per_query=10, same=False, chars=4_000, refused
 
     out = run(dr.run_deep_research("ヒートポンプ給湯機を広く見渡す", complete=llm, web_search=web, academic_search=none, page_fetch=fetch, budget=rbud.choose("standard", local=local),
                                    progress=lambda phase, label, n, details: events.append((phase, label, details)),
-                                   **{"requested_source_types": ["web"], "verify_time_budget_s": 60, "max_evidence_chars": 98_304, "llm_parallel": 2, **kwargs}))
+                                   **{"requested_source_types": ["web"], "max_evidence_chars": 98_304, "llm_parallel": 2, **kwargs}))
     return out, searches, fetches, events
 
 
@@ -238,11 +238,12 @@ def test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place():
             text = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
             return re.sub(r"(?m)^- (.*?)\[(\d+)\]$", r"\2.1 \1", text) if self.kind_of(messages, response_format) == "list" else text
 
-    out, _, _, events = research(Pointing())
+    out, _, fetches, events = research(Pointing())
     body = out["report"].split("## 検証の結果")[0]
     assert re.search(r"沸かす方式を採る。\[1\]", body) and not re.search(r"\[\d+\.\d+\]|^\d+\.\d+ ", body, re.M)
     rows = out["research"]["verification"]["citation_stage"]["claims"]
-    assert len(rows) == SOURCES + 2
+    unread = [s for s in out["sources"] if s["url"] not in fetches]      # 集める段は最後の遅いページを待たない。本文を読めなかった資料の文は、根拠の文を出せない
+    assert len(rows) == SOURCES + 2 - len(unread) and len(unread) <= 2
     for row in rows[:20]:
         evidence = row["evidence"]
         assert evidence["quote"] and out["sources"][evidence["n"] - 1]["snippet"][evidence["at"]:].startswith(evidence["quote"][:10])
@@ -271,36 +272,18 @@ def test_sources_from_other_queries_go_to_the_closest_aspect():
 
 # ---- 3. 照合 ----
 
-REPORT = """## 結論
-
-- 寒冷地では霜取りの運転が入るので湯を沸かす時間が長くなる。[1]
-
-## 観点ごとの一覧
-
-### 仕組み
-
-- 大気の熱をくみ上げて貯湯タンクの湯を沸かす方式である。[1]
-- 沸き上げの温度は最高で 90℃ まで選べると書かれている。[2]
-- 電気だけで沸かす方式より消費する電力が少ないとされる。[1]
-"""
-
-
-def test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay():
-    kept, scope = rv.key_sentences(REPORT)
-    assert len(kept) == len(REPORT) and (scope["sentences"], scope["unchecked_sentences"]) == (3, 1) and scope["lead_end"] == REPORT.index("\n\n## 観点")
-    assert "大気の熱を" not in kept and all(kept.index(x) == REPORT.index(x) for x in ("寒冷地では", "90℃", "電気だけで"))
-
-
 def test_every_item_is_checked_against_its_sentences_before_the_conclusion_is_written():
     """全部の項目を照合し、本文の件数と合う。照合は一覧のあと・結論の前に済む。
     以前は数値・比較・結論の 2 文だけを照合し、残り 56 文を「未照合」と出していた。2026-12-25 に返事を短くして全部を見る形へ替えた。
     追加の検索をしない・本文を LLM に渡して分解しない、という元の期待は変えていない。"""
     llm = Llm()
-    out, searches, *_ = research(llm, search_notes=[])
+    out, searches, fetches, _ = research(llm, search_notes=[])
     verification = out["research"]["verification"]
     total = SOURCES + 2
-    assert verification["claims_checked"] == total and verification["counts"]["supported"] == total and verification["counts"]["not_checked"] == 0
-    assert f"全 {total} 文のうち、照合できたのは {total} 文です。残り 0 文は未照合です" in out["report"]
+    unread = sum(s["url"] not in fetches for s in out["sources"])      # 本文を読めなかった資料の文だけは「確かめられない」（集める段が最後の遅いページを待たなくなった。2026-12-25）
+    assert verification["claims_checked"] == total and verification["counts"]["supported"] == total - unread and unread <= 2
+    assert verification["counts"]["unverifiable"] == unread and verification["counts"]["not_checked"] == 0
+    assert f"全 {total} 文のうち、照合できたのは {total - unread} 文です。残り {unread} 文は未照合です" in out["report"]
     kinds = [k for k, _ in llm.calls]
     assert kinds.index("conclusion") > max(i for i, k in enumerate(kinds) if k == "list") and "verify" in kinds[:kinds.index("conclusion")]
     assert "claim_atoms" not in {f.get("name") for f in llm.formats}                                  # 1 項目 1 事柄なので、LLM で分けない
@@ -315,57 +298,6 @@ def test_an_item_that_disagrees_with_its_source_never_reaches_the_conclusion():
     for n in (3, 5):
         assert word(n) not in body and word(n) in result and word(n) not in llm.of("conclusion")[0] and word(n) not in llm.of("next")[0]
     assert "根拠と食い違う" in result and "根拠が見当たらない" in result and word(4) in body
-
-
-def test_conclusions_are_checked_first_when_time_is_short():
-    seen = []
-
-    async def slow(messages, *, max_tokens, response_format=None):
-        seen.append(messages[-1]["content"])
-        await asyncio.sleep(0.3)
-        return json.dumps({"results": [{"id": 1, "verdict": "not_found", "quote": "", "reason": "無い"}]})
-
-    report = "## 結論\n\n- 寒冷地では霜取りの運転が入るため、沸かす時間は長くなる。[3]\n\n## 観点ごとの一覧\n\n### 温度\n\n" + "\n".join(f"- 機種の沸き上げの温度は最高で {60 + i * 5}℃ と書かれている。[{1 + i % 2}]" for i in range(6))
-    out = run(rv.verify_report(report, [{"url": f"https://{i}.test", "title": "x", "snippet": "温度の話。" * 20} for i in range(3)], complete=slow, time_budget_s=0.45, key_only=True))
-    assert "沸かす時間は長くなる" in seen[0] and out["counts"]["not_checked"] == 6
-
-
-def test_waiting_checks_are_dropped_at_the_limit_only_for_the_overview():
-    async def judge(messages, *, max_tokens, response_format=None):
-        await asyncio.sleep(1.0)
-        return "{}"
-
-    atoms = [{"id": "c1", "sid": "s", "at": 0, "text": "沸き上げの温度は最高で 90℃ である。", "cited": [1]}]
-    sources = [{"url": "https://a.test", "title": "a", "snippet": "沸き上げの温度は最高で 90℃ と書かれている機種と、そうでない機種がある。" * 12}]
-    for hard in (True, False):      # ほかの調べ方は、始めた照合の返事を待つ
-        began = time.monotonic()
-        got = run(rv.judge_all([dict(a) for a in atoms], sources, judge, asyncio.Semaphore(2), time_budget_s=0.3, hard_stop=hard))[0]
-        assert (time.monotonic() - began < 0.9) is hard and (got["verdict"] == "not_checked") is hard
-
-
-def test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked():
-    async def slow(messages, *, max_tokens, response_format=None):
-        await asyncio.sleep(30)
-        return "{}"
-
-    began = time.monotonic()
-    out = run(rv.verify_report(REPORT, [{"url": "https://a.test", "title": "a", "snippet": "本文"}, {"url": "https://b.test", "title": "b", "snippet": "温度の話"}],
-                               complete=slow, time_budget_s=1.5, key_only=True))
-    assert time.monotonic() - began < 6
-    assert "全 4 文のうち、照合できたのは" in out["report"] and "90℃" in out["report"]                       # 時間切れの数値は消さない
-
-
-def test_the_report_says_how_many_sentences_were_checked_in_one_line():
-    async def judge(messages, *, max_tokens, response_format=None):
-        user = messages[-1]["content"]
-        return json.dumps({"results": [{"id": 1, "verdict": "supported", "quote": "機種の沸き上げの温度は最高で 60℃ と書かれている。", "missing_conditions": [], "reason": ""}]}) if "60℃" in user else await asyncio.sleep(30)
-
-    report = ("## 結論\n\n- 機種の沸き上げの温度は最高で 60℃ と書かれている。[1]\n\n## 観点ごとの一覧\n\n### 温度\n\n- 別の機種の沸き上げの温度は最高で 90℃ と書かれている。[2]\n"
-              "- 大気の熱をくみ上げて湯を沸かす仕組みの機種である。[2]")
-    sources = [{"url": "https://1.test", "title": "x", "snippet": "機種の沸き上げの温度は最高で 60℃ と書かれている。" * 10}, {"url": "https://2.test", "title": "y", "snippet": "別の話が続くだけの文である。" * 20}]
-    out = run(rv.verify_report(report, sources, complete=judge, time_budget_s=0.6, key_only=True))
-    lines = [line for line in out["report"].splitlines() if "未照合" in line]
-    assert lines == ["全 3 文のうち、照合できたのは 1 文です。残り 2 文は未照合です（照合の対象にしない文 1・時間内に確かめられなかった文など 1。対象は数値・比較・結論の文だけ）。"]
 
 
 # ---- 3b. 検索の失敗・壊れた返事 ----
@@ -420,7 +352,7 @@ def test_all_refused_or_no_answer_in_time_says_why(monkeypatch):
     with pytest.raises(RuntimeError, match=r"根拠を取得できませんでした（Web 検索 \d+ 本が全部断られた・失敗しました）"):
         research(Llm(), local=True, refused="all")
     with pytest.raises(RuntimeError, match="根拠を取得できませんでした（Web 検索 "):      # 学術の検索は 0 件で返った
-        research(Llm(), refused="all", requested_source_types=["web", "academic"], preserve_academic_only=False)
+        research(Llm(), refused="all", requested_source_types=["web", "academic"])
     limited(monkeypatch, limit_s=2.0)
     with pytest.raises(RuntimeError, match="根拠を取得できませんでした（時間の上限までに、Web 検索が 1 本も返りませんでした）"):
         research(Llm(), web_wait=20)
@@ -495,15 +427,6 @@ def test_json_pieces_are_still_not_citations():
     assert rr.marks("2024 年の値［１２］と [2024] と [R3、4]") == "2024 年の値[12]と [2024] と [3][4]"
 
 
-def test_answers_that_fell_back_to_word_matching_are_not_counted_as_checked():
-    async def broken(messages, *, max_tokens, response_format=None):
-        raise RuntimeError("down")
-
-    report = "## 結論\n\n- 機種の沸き上げの温度は最高で 60℃ と書かれている。[1]\n- 別の機種の沸き上げの温度は最高で 90℃ と書かれている。[1]"
-    out = run(rv.verify_report(report, [{"url": "https://1.test", "title": "x", "snippet": "機種の沸き上げの温度は最高で 60℃ と書かれている。" * 10}], complete=broken, time_budget_s=5, key_only=True))
-    assert {c["by"] for c in out["claims"]} == {"fallback"} and "全 2 文のうち、照合できたのは 0 文です。残り 2 文は未照合です" in out["report"]
-
-
 def test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed():
     out, *_ = research(Broken("conclusion", BROKEN[0], times=1))
     assert "- 給湯機は大気の熱を使うため" in out["report"] and out["research"]["citation_metrics"]["missing_sections"] == []
@@ -545,8 +468,10 @@ def test_slow_checking_also_stays_inside_the_whole_limit(monkeypatch):
     limited(monkeypatch, limit_s=3.0)
     monkeypatch.setattr(rb, "MIN_VERIFY_S", 0.5)
     began = time.monotonic()
-    out, *_ = research(Llm(slow={"verify": 30}))
-    assert time.monotonic() - began < 8 and "時間の上限（" in out["report"][:600] and out["research"]["verification"]["counts"]["not_checked"] == SOURCES + 2      # 全部を照合の対象にしたので、時間切れも全部の数
+    out, _, fetches, _ = research(Llm(slow={"verify": 30}))
+    unread = sum(s["url"] not in fetches for s in out["sources"])      # 本文を読めなかった資料の文は、時間によらず確かめられない
+    assert time.monotonic() - began < 8 and "時間の上限（" in out["report"][:600] and unread <= 2
+    assert out["research"]["verification"]["counts"]["not_checked"] == SOURCES + 2 - unread      # 全部を照合の対象にしたので、時間切れも全部の数
 
 
 def test_finishing_in_time_does_not_mention_the_limit():
@@ -583,25 +508,20 @@ def test_material_kept_at_home_is_written_the_same_way():
 
 
 def test_a_shorter_verify_setting_wins(monkeypatch):
-    """照合の時間は、深さの表と設定 verify_minutes の短い方。手元だけの調べは設定だけで決まる。"""
+    """照合の時間は、深さの表と設定 verify_minutes の短い方。手元だけの調べは設定だけで決まる。
+    2026-12-25: 照合の入口が Checker の 1 つになり、設定は research_flow が読むので、Checker が受け取った秒だけを見る。"""
     from app.workflows import research_check, research_keys
 
-    seen = []
-    actual, begin = rv.verify_report, research_check.Checker.__init__
-
-    async def spy(*args, **kw):
-        seen.append(kw["time_budget_s"])
-        return await actual(*args, **kw)
+    seen, begin = [], research_check.Checker.__init__
 
     def started(self, *args, **kw):
         seen.append(kw["budget_s"])
         begin(self, *args, **kw)
 
-    monkeypatch.setattr(rv, "verify_report", spy)
     monkeypatch.setattr(research_check.Checker, "__init__", started)
     for local, minutes in ((False, 20), (False, 1), (True, 20)):
         monkeypatch.setattr(research_keys, "limits", lambda m=minutes: {"verify_minutes": m})
-        research(Llm(), local=local, verify_time_budget_s=60 * minutes)
+        research(Llm(), local=local)
     assert seen == [90, 60, 1200]
 
 
@@ -622,10 +542,3 @@ def test_next_questions_read_the_forms_models_write():
 
     text = rb.NEXT_HEAD + "\n- 問い：寒冷地の基準値はいくつか？\n- 問い1: 除霜の損失はどの程度か[3]——理由は差が大きいため\n- 短い\n\n## 検証の結果\n- これは問いではない文です"
     assert rb.next_questions(text) == ["寒冷地の基準値はいくつか？", "除霜の損失はどの程度か"] and rb.next_questions("") == []
-
-
-def test_assessment_numbers_are_choices_not_free_integers():
-    """番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。"""
-    row = dr._assessment_schema(8, 21, False)["properties"]["answers"]["items"]["properties"]
-    assert row["question"]["enum"] == list(range(1, 9)) and row["refs"]["items"]["enum"] == list(range(1, 22))
-    assert "enum" not in dr.ASSESSMENT_SCHEMA["properties"]["answers"]["items"]["properties"]["question"]

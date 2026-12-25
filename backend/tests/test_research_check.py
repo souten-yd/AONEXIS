@@ -8,6 +8,7 @@
 """
 import asyncio
 import re
+import time
 
 import pytest
 
@@ -101,12 +102,23 @@ def test_out_of_time_claims_stay_in_the_report_as_unchecked():
     assert out["claims"][1]["evidence"]["n"] == 2 and out["quality"]["ungrounded_numbers"] == 0
 
 
+def test_numbers_are_checked_first_when_time_is_short():
+    """時間が足りないとき、数値の入った文から確かめる（後から渡しても先に聞く）。残りは未照合と数え、始めた照合も上限で止める。"""
+    judge = Judge(wait=0.2)
+    plain = [(f"販売店{'甲乙丙丁戊己庚辛'[i]}の資料に仕様の説明がある。", [(i + 1, 1)]) for i in range(8)]
+    began = time.monotonic()
+    _, out = run(check([*plain, *(reworded(i) for i in range(9, 17))], judge, budget_s=0.3))
+    assert judge.asked[:8] == [reworded(i)[0] for i in range(9, 17)] and time.monotonic() - began < 1
+    assert out["counts"][rv.NOT_CHECKED] == 8 and all(c["verdict"] != rv.NOT_CHECKED for c in out["claims"][8:])
+
+
 def test_a_failing_llm_is_not_counted_as_checked():
     async def broken(messages, *, max_tokens, response_format=None):
         raise RuntimeError("接続できない")
 
     _, out = run(check([reworded(i) for i in range(1, 4)], broken))
     assert {c["by"] for c in out["claims"]} == {"fallback"} and out["health"]["fallback"] == 3
+    assert "全 3 文のうち、照合できたのは 0 文です。残り 3 文は未照合です" in out["report"]
     assert "機種1" in out["report"] and "確認済みとして扱わないでください" in out["report"] and out["gate"]["status"] != "passed"
 
 
@@ -205,7 +217,9 @@ def test_short_replies_are_read_and_unknown_sentences_are_ignored():
     ("都内の住宅に設置する場合は10万円を助成する。", "都内の住宅に設置する場合に限り、10万円を助成します。", ""), ("価格は60万円である。", "価格は60万円で、最大60万円の補助がある。", ""), ("コストの目標は1万円/kWhである。", "コストを 1 万 円 /kWh とする目標である。", ""),
     ("2026年2月に障害が起きた。", "The outage happened in February 2026.", ""), ("2026年3月に障害が起きた。", "The outage happened in February 2026.", "3月"),
     ("最大100万トークンを扱える。", "It supports contexts of up to one million tokens.", ""), ("最大200万トークンを扱える。", "It supports contexts of up to one million tokens.", "200万"),
-    ("請求書は1件あたり2.78ドルで処理される。", "Invoices are processed at $2.78 each.", "")])
+    ("請求書は1件あたり2.78ドルで処理される。", "Invoices are processed at $2.78 each.", ""), ("補助金は初期実効容量1kWhあたり3.45万円である。", "補助金の基準額は、初期実効容量で3.45万円/kWhである。", ""),
+    ("補助金は初期実効容量2kWhあたり3.45万円である。", "補助金の基準額は、初期実効容量で3.45万円/kWhである。", "2k"),
+    ("単価は、2022年度が13.9万円、2023年度が12.1万円である。", "2022→2023年度の単価は、13.9→12.1万円/kWhと下げ幅が大きい。", ""), ("単価は、2022年度が14.9万円である。", "2022→2023年度の単価は、13.9→12.1万円/kWhである。", "14.9")])
 def test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown(claim, evidence, why):
     """LLM が見落とした種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5〜6 件を支持と誤った。落とした限りと条件・資料に無い名前が 4 件）を、決まりで拾う。正しい言い方は下げない。"""
     shelf = Shelf([{"title": "資料", "source": "web", "snippet": evidence}])

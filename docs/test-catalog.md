@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6449 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6444 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、626 テスト
 
 ## backend（backend/tests）
@@ -2200,7 +2200,7 @@
 - `test_deep_research_runs_multiple_rounds_and_source_portfolio` — 目的: 足りない観点を 2 周目で調べ直し、選んだ情報源（特許・市場）にも聞く。画面の進み具合は、決めた鍵だけで段ごとの数を出す。
 - `test_requested_local_sources_skip_web_search` — 目的: 手元のコードだけを選んだら、計画の LLM が web と答えても Web を引かず、記録の情報源も手元のコードのまま。
 - `test_writes_in_parallel_and_keeps_order` — 目的: 書く・確かめる LLM が llm_parallel 本まで同時に走り、観点の並びは返ってきた順に左右されない。
-- `test_letter_citation_marks_are_read_as_numbers_or_told` — 目的: 実レポートに混じった英字の出典の印のうち、[R12] は番号として読んで [12] にする。番号の無い [RD] は、壊れた印として報告と記録に件数を出す（黙って残さない）。
+- `test_letter_citation_marks_are_read_as_numbers_or_told` — 目的: 実レポートに混じった英字の出典の印のうち、[R12] は番号として読んで [12] にする。どの資料も指さない [RD] は本文から消し、消した数を報告と記録に出す（黙って消さない）。
 - `test_search_calls_in_the_record_are_the_calls_that_were_made`
 - `test_exhaustive_search_budget_and_custom_limit`
 
@@ -6769,13 +6769,8 @@
 - `test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place` — 「12.3 内容」と書いた項目から、画面には [12]、主張ごとの根拠には原文の抜粋と位置が出る。途中の本文は、観点が書けるたびに届く。
 - `test_no_aspect_written_is_an_error`
 - `test_sources_from_other_queries_go_to_the_closest_aspect`
-- `test_only_numbers_comparisons_and_conclusions_are_picked_and_positions_stay`
 - `test_every_item_is_checked_against_its_sentences_before_the_conclusion_is_written` — 全部の項目を照合し、本文の件数と合う。照合は一覧のあと・結論の前に済む。
 - `test_an_item_that_disagrees_with_its_source_never_reaches_the_conclusion` — 食い違うと判定した項目は、本文からも、結論を書くための一覧からも外し、外したことを結果の章に書く。
-- `test_conclusions_are_checked_first_when_time_is_short`
-- `test_waiting_checks_are_dropped_at_the_limit_only_for_the_overview`
-- `test_slow_split_and_judge_stay_inside_the_time_and_say_what_was_not_checked`
-- `test_the_report_says_how_many_sentences_were_checked_in_one_line`
 - `test_refused_searches_are_said_at_the_top_and_their_aspects_do_not_claim_there_is_nothing`
 - `test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found`
 - `test_failed_searches_are_said_by_rule_and_not_handed_to_the_model` — 失敗した検索元は、決まりの 1 文で必ず出す。内部の失敗の文は LLM に渡さない（2026-12-25 の基準の報告に「DBLP でロボット確認の応答」が事実の項目として並んでいた）。
@@ -6785,7 +6780,6 @@
 - `test_a_broken_conclusion_is_a_missing_chapter`
 - `test_other_ways_of_writing_the_numbers_are_read_as_citations`
 - `test_json_pieces_are_still_not_citations`
-- `test_answers_that_fell_back_to_word_matching_are_not_counted_as_checked`
 - `test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed`
 - `test_a_broken_unknown_chapter_is_missing`
 - `test_time_limit_writes_the_report_from_what_was_gathered`
@@ -6796,7 +6790,6 @@
 - `test_a_shorter_verify_setting_wins` — 照合の時間は、深さの表と設定 verify_minutes の短い方。手元だけの調べは設定だけで決まる。
 - `test_next_questions_are_given_to_the_view_only_for_the_overview`
 - `test_next_questions_read_the_forms_models_write`
-- `test_assessment_numbers_are_choices_not_free_integers` — 番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。
 
 ### backend/tests/test_research_check.py
 
@@ -6807,6 +6800,7 @@
 - `test_supported_with_a_number_that_is_not_in_the_evidence_is_lowered` — LLM が「支持」と返しても、数値が根拠の文に無ければ確認済みにしない。
 - `test_the_result_does_not_depend_on_the_number_of_lanes`
 - `test_out_of_time_claims_stay_in_the_report_as_unchecked`
+- `test_numbers_are_checked_first_when_time_is_short` — 時間が足りないとき、数値の入った文から確かめる（後から渡しても先に聞く）。残りは未照合と数え、始めた照合も上限で止める。
 - `test_a_failing_llm_is_not_counted_as_checked`
 - `test_an_unreadable_reply_is_asked_once_more`
 - `test_a_source_that_disagrees_is_dropped_when_another_supports_the_claim` — 並べた 2 つの資料の片方とだけ食い違う主張は、支える資料の出典だけを残す。
@@ -7186,6 +7180,7 @@
 
 - `test_a_source_number_before_the_sentence_number_is_one_mark` — 「[2] 2.8 内容」「2 2.8 内容」「2.2.8. 内容」は、同じ資料の番号を 2 度書いただけなので [2.8] 1 つに読む。末尾の点・箇条書きの印・全角も同じ。
 - `test_a_chapter_is_not_lost_when_every_line_repeats_the_source_number` — 製品の比較で、章が丸ごと「書けませんでした」になった実物の返事（2026-12-25）。「なし」の行は、番号の後の点の有無によらず捨てる。
+- `test_a_source_number_after_the_sentence_number_is_dropped` — 「10.35.10 内容」は、文の番号の後に資料の番号をもう 1 度書いた形（2026-12-25 の手元のコードの調査で 11 行）。残すと「10 最低2ラウンド…」が本文になり、
 - `test_a_line_with_only_a_source_number_is_a_heading` — 「[8]」だけの見出しの後に「8.61. 内容」が続く形。見出しの番号を、すぐ上の別の資料の行の出典にしない（以前は上の行に付いていた）。
 - `test_numbers_in_the_text_are_left_alone` — 本文の数字で始まる文・本文の中の [1, 2]・別の資料の番号に見える数は、文の番号と読まない。
 - `test_an_aspect_keeps_at_most_twelve_rows_and_every_source` — 上限を超えたら、どの資料からも 1 行は残し、数値と、ほかの観点に無い言葉の多い行を選ぶ。並びは書かれた順のまま。
@@ -10992,7 +10987,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7075・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 431）
+- 試験ファイル 781・試験 7070・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 431）
 - 対象が消えた試験（統廃合の候補）: 145 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

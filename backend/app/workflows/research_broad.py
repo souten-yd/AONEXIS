@@ -1,10 +1,9 @@
-"""Deep Research「広く浅く」（見渡し）の書き方と、全体の時間の上限（設計: docs/design-research-shape.md §8）。
+"""調査の「書く」段: 観点ごとに、その観点の資料だけを短く読ませて一覧を書き、整えて照合し、結論と「分からない事」はその一覧から書く（設計: docs/design-research-renewal.md §2.2）。
 
-標準は、同じ根拠の全部を読ませて 6 章を書き、編集と全体の書き直しをする。広く見渡すときにそれを続けると、時間だけが延びて引用は増えない
-（2026-12-23 実測）。ここでは観点ごとに、その観点の資料だけを短く読ませて一覧を書き、結論と「分からない事」はその一覧から書く。
+全部の根拠を読ませて章を書き、編集と書き直しを重ねる形は、時間だけが延びて引用は増えなかった（2026-12-23 実測）ので使わない。
 1 回の入力が小さいので、窓の小さい手元のモデルでも、遅い 1 台でも同じ作りで動く。
 
-集める数・渡す字数・時間は research_budget.Flow が持つ。資料の配り方は deep_research の部品（_select_evidence・_build_corpus）を使う。
+渡す字数と時間は research_budget.Budget が持つ。行の読み取りは research_rows、整える段は research_arrange、照合は research_check、最後の章は research_next。
 """
 from __future__ import annotations
 
@@ -34,12 +33,6 @@ LIST_TITLE = "観点ごとの一覧"
 NOTHING_LEFT = "> 根拠の文で確かめられた項目が残りませんでした。"
 ELSEWHERE = "> この観点で分かったことは、ほかの観点の一覧に載せました。"
 HEAD_CHARS = 200            # 資料 1 件の見出しと番号に見込む字数
-
-PLAN_GUIDE = (
-    "この調査は、広く見渡すためのものです。問いの範囲を、互いに重ならない 6〜8 の観点に分けてください"
-    "（全体像・種類・仕組み・性能や実績・費用・課題・制度や市場・最近の動きなどから、問いに合うもの）。"
-    "sub_questionsには観点を 1 つずつ、25 字以内の見出しの形で書き、search_queriesには同じ順・同じ数で、その観点の検索語を 1 本ずつ書きます。"
-)
 
 
 class Clock:
@@ -179,7 +172,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
                 full_chars: int, max_context_chars: int, failed_queries: list[str] | None = None, llm_parallel: int = 1, section_progress: Callable[[int, int], None] | None = None,
                 section_missing: Callable[[int, int, list[dict]], None] | None = None, section_ready: Callable[[str, str], None] | None = None,
                 checker: Checker | None = None, groups: list[Group] | None = None) -> tuple[str, dict]:
-    """結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。戻り値の形は deep_research._synthesize と同じ。
+    """(報告, 計測)。報告は、結論／観点ごとの一覧／分からない事と次に掘る所、の 3 章。
 
     groups は観点ごとの資料の割り当て（無ければ、検索語と語の重なりで決める）。
     checker（research_check.Checker）を渡すと、観点が書けるたびに照合を始め、食い違う項目を外してから結論を書く。渡さなければ書くだけ。
@@ -206,6 +199,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     total, done = len(groups) + 2, 0
     reached = {"selected": len(sources), "reached": 0, "full": 0, "min_chars": full_chars, "chars": 0, "limit": max_context_chars}
     missing: list[dict] = []
+    own_chapter = {g.title for g in groups if g.chapter}
     elsewhere = [0] * len(groups)      # 同じ行がほかの観点にあるので載せなかった行の数
     listing = clock.wrap(complete, LIST_PART)
     concluding = clock.wrap(complete, CONCLUDE_PART, at_least=MIN_CONCLUDE_S)
@@ -264,7 +258,9 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
             step()
             return f"{dr.MISSING_MARK}（{reason}）。見つけた資料の題名だけを並べます。\n" + "\n".join(f"> - {shelf.title(n)[:120] or sources[n - 1].get('url')} [{n}]" for n in numbers)
         # 枠が 1 つなら、照合は一覧を整えてから（寄せる行・外す行を先に照合しても無駄になる）。空く枠があれば、待たずに始める
-        found, again = rr.fit(rr.items(text, set(numbers)), [(c["text"], c["points"]) for c in checker.claims], len(numbers))
+        # 新しい言葉の章とは比べない（その言葉の説明なので、同じ行が観点の一覧にあっても両方に要る）
+        written = [] if group.chapter else [(c["text"], c["points"]) for c in checker.claims if c["section"] not in own_chapter]
+        found, again = rr.fit(rr.items(text, set(numbers)), written, len(numbers))
         elsewhere[at] += again
         claims = checker.add(aspect, found, start=checker.parallel > 1)
         step()
@@ -334,7 +330,8 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     alive = {id(c) for c in checker.claims}      # 寄せた行は、照合の側で外れている
     elsewhere = [n + (0 if isinstance(part, str) else sum(id(c) not in alive for c in part)) for n, part in zip(elsewhere, parts)]
     parts = [part if isinstance(part, str) else [c for c in part if id(c) in alive] for part in parts]
-    kept = _merge_same([c for part in parts if isinstance(part, list) for c in (checker.prune(part) if judged else part)])
+    kept = [c for chapter in (False, True) for c in _merge_same(
+        [c for g, part in zip(groups, parts) if isinstance(part, list) and bool(g.chapter) is chapter for c in (checker.prune(part) if judged else part)])]
     shown = {id(c) for c in kept}
 
     def lines(part: str | list[dict], line: Callable[[dict], str]) -> str:
@@ -379,8 +376,9 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         f"## {LIST_TITLE}\n\n{body}",
         rnext.chapter(unknown, query=query, titles=[g.title for g in groups], rows=[(c["text"], c["cited"]) for c in kept], lost=lost, **hints) if unknown
         else "\n\n".join(filter(None, [dr._missing_chapter(rnext.NEXT_TITLE, missing_reason(missing, rnext.NEXT_TITLE)), lost]))])
+    report = checker.clean(report)
     if missing:
-        logger.warning("Deep Research（広く浅く）で書けなかった所があります: %s", "、".join(f"{m['title']}（{m['reason']}）" for m in missing))
+        logger.warning("Deep Research で書けなかった所があります: %s", "、".join(f"{m['title']}（{m['reason']}）" for m in missing))
         if section_missing:
             section_missing(total - len(missing), total, missing)
     claims = check_claims(report, sources)

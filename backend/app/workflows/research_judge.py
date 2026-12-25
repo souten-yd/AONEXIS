@@ -102,7 +102,7 @@ def each(claim: str, points: list[Point], shelf: Shelf) -> list[Point]:
 _WORDS = {w: str(i) for i, w in enumerate("zero one two three four five six seven eight nine ten".split())}
 _WORDS.update(half="0.5", twice="2", double="2", doubled="2", triple="3", 半分="0.5", 倍増="2")
 _MONTHS = {m: i for i, m in enumerate("january february march april may june july august september october november december".split(), 1)}
-_EACH = re.compile(r"1[一-鿿]{0,2}(?:あたり|当たり|につき|ごと|毎)")      # 「1 件あたり」の 1 は、each・per でもよい
+_EACH = re.compile(r"1(?:[一-鿿]{0,2}|[a-z]{1,4})(?:あたり|当たり|につき|ごと|毎)")      # 「1 件あたり」「1kWh あたり」の 1 は、each・per・「/kWh」でもよい
 _BIG = re.compile(r"(\d+(?:\.\d+)?)\s*(thousand|million|billion|trillion|k|m|b|bn)\b")
 _BIG_OF = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, "b": 1e9, "bn": 1e9, "trillion": 1e12}
 
