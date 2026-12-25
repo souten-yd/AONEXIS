@@ -147,6 +147,27 @@ def _nouns(question: str) -> list[str]:
     return [w for w in dict.fromkeys(re.findall(r"[A-Za-z0-9][\w.+-]*|[一-龥々ァ-ヺー]{2,}", plain_question(question))) if not re.fullmatch(r"\d+", w)][:5]
 
 
+# それだけでは何の話か決まらない語。検索語がこれらと対象の名前だけなら、問いの中心の事柄が抜けている
+_PLAIN = re.compile(r"対策|施策|取り?組み?|効果|統計|継続|困難|理由|原因|要因|成功|失敗|事例|実例|方法|手法|種類|比較|費用|価格|料金|課題|問題|数字|数値|データ|割合|調査|研究|評価|結果|現状|傾向|動向|導入|実施|改善|開発|違い|影響|条件|時期|範囲|全体|具体|最新|日本|国内|[の・、\s\d年]")
+
+
+def topic_of(question: str) -> tuple[list[str], str]:
+    """問いの頭の「地方の路線バスの運転手不足を…」から、([地方, 路線バス], 運転手不足)。中心の事柄が取れなければ空。"""
+    word = r"[一-龥々ァ-ヺー]{2,}"
+    m = re.search(rf"{word}(?:の{word})+", plain_question(question))
+    *heads, topic = m[0].split("の") if m else [""]
+    return (heads, topic) if _PLAIN.sub("", topic) else ([], "")
+
+
+def with_topic(query: str, heads: list[str], topic: str) -> str:
+    """「介護施設 対策 効果 統計」のように中心の事柄が抜けた検索語に、それを足す（転倒の対策の資料ばかりが集まった）。"""
+    if not topic or not is_japanese(query) or any(topic[i:i + 2] in query for i in range(len(topic) - 1)):
+        return query
+    first, *rest = query.split()
+    own = [w for w in (first, *rest) if not any(w in h or h in w for h in heads)]
+    return query if any(len(_PLAIN.sub("", w)) > 1 for w in own) else " ".join([first, topic, *rest])[:QUERY_CHARS]
+
+
 def kinds_of(question: str) -> list[str]:
     """語の決まりだけの、問いの種類。"""
     found = [k for k, hit in (("jp_rules", is_japanese(question) and _RULES_RE.search(question)), ("tech", _TECH_RE.search(question)),
@@ -192,8 +213,11 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
     other = [w for n in names for w in (*re.findall(rf"{re.escape(n)}\s?(?:と|や|か|・|、)\s?{noun}", question), *re.findall(rf"{noun}\s?(?:と|や|か|・|、)\s?{re.escape(n)}", question))]
     known = {n.casefold() for n in proper.findall(" ".join([question, *ja, *en, *phrases]))} if names else set()
 
+    heads, topic = topic_of(question)
+
     def fit(query: str) -> str:
-        """対象の名前が抜けた検索語に、名前を足す。"""
+        """対象の名前か、問いの中心の事柄が抜けた検索語に、それを足す。"""
+        query = with_topic(query, heads, topic)
         if query and names and not any(w in query for w in other) and not known & {w.casefold() for w in latin_words.findall(query)}:
             return " ".join([*names, query])
         if query and not named(query):
