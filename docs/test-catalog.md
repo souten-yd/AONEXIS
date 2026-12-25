@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 546 ファイル、6474 テスト（目的の未記入 7 ファイル）
+- backend: 546 ファイル、6475 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -6775,6 +6775,7 @@
 - `test_the_reply_about_answers_is_read_in_the_forms_models_use` — 「1. はい」「1) はい」と、1 つだけ聞いたときの「はい」を読む。答えの文に写した行の番号は、出典の印と読み違えないよう消す。値の単位が違えば、行に無い数値とみなす。
 - `test_topics_whose_sources_hold_no_answer_say_so` — 根拠: 全部の資料に「なし」と答えた観点が「書けませんでした。別のモデルで試してください」と出て、同じことを 2 度聞いていた（2026-12-25、睡眠の問いの薬の章）。
 - `test_units_written_another_way_are_the_same_figure` — 目的: 行に無い数値を止めながら、単位の書き方が違うだけの正しい答えを捨てないこと（2026-12-25 の点検で、両方の誤りを再現）。
+- `test_a_value_of_another_thing_and_a_repeated_answer_are_not_in_the_conclusion` — 目的: 結論に、別の物の値と、同じ文の繰り返しを出さない。
 
 ### backend/tests/test_research_broad.py
 
@@ -11028,8 +11029,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 783・試験 7101・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
-- 対象が消えた試験（統廃合の候補）: 165 件
+- 試験ファイル 783・試験 7102・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
+- 対象が消えた試験（統廃合の候補）: 166 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11137,6 +11138,7 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。`（ファイルが無い）
+  - `backend/tests/test_research_arrange.py`: `research_conclude の answers・proved。評価: 取り違えと繰り返しは使わず、同じ物の別の名前・行に主語の無い値・正しい比較は使う。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `scope。評価: 行の名前は問いのままで、別名は近い方から来る。取り違えない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_shape.confirm。評価: 離れた見出しの条件ごと値が残る。判定係が「一部だけ」と答えた値は残さない。`（ファイルが無い）
   - `backend/tests/test_research_compare.py`: `research_flow・research_budget。評価: どちらの深さでも表も図も作らず、勧めの知らせが出る。`（ファイルが無い）

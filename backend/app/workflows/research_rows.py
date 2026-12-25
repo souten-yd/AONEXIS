@@ -116,6 +116,7 @@ _NO_RESULT = re.compile(r"(?:効果|影響|関連|関係|違い|有効性|安全
                         r"|を対象(?:と|に)し(?:た|ている)[^、。]{0,30}(?:試験|研究|調査|解析)(?:である|です)?[。.]?$|(?:試験|研究|調査|レビュー|解析)は[^。]{0,120}を対象としている[。.]?$")
 # 「本記事では、タイプ別の料金を比較して解説していく。」は、その記事が何を書くかを言うだけで、分かったことではない
 _ABOUT_PAGE = re.compile(r"^(?:本|この|当)(?:記事|ページ|サイト|コラム|資料|ガイド)(?:では|は).{0,120}(?<!と)(?:解説|紹介|説明|比較|まとめ)[^、。]{0,12}[。.]?$")
+_MIXED = re.compile(r"[가-힣][ぁ-んァ-ヶ]|[ぁ-んァ-ヶ][가-힣]")      # 「従来の리튬イオン電池」。日本語の文に、別の文字が混じって壊れた行
 _NOT_WRITTEN = re.compile(r"(?:記載|記述|言及)(?:は|が|の|も)?(?:なし|無し|ない|無い|見当たらない|ありません)[。.]?$")      # 「効果の数値の記載なし。」は、資料への感想で、分かったことではない
 _ABOUT_COUNT = re.compile(r"20\d\d\s?年|\d+\s?(?:選|つ|種類|社|製品|点|項目)")      # 前置きにも出る数（「2026年最新」「おすすめ10選」）
 _TABLE = re.compile(r"^\s*\|| \| [^|]*[^|\s] \| [^|]*[^|\s] \| |\d \| \d[^|]* \| \d")
@@ -138,7 +139,7 @@ def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
         points = [p for p in points_of(line) if p[0] in allowed]
         exact = {n for n, s in points if s}
         body = _BULLET.sub("", unmarked(line))
-        if points and cited(line) and len(body) >= 6 and not _tabular(body) and not _NOT_WRITTEN.search(body) and not (_ABOUT_PAGE.search(body) and not re.search(r"\d", _ABOUT_COUNT.sub("", body))):
+        if points and cited(line) and len(body) >= 6 and not _tabular(body) and not _NOT_WRITTEN.search(body) and not _MIXED.search(body) and not (_ABOUT_PAGE.search(body) and not re.search(r"\d", _ABOUT_COUNT.sub("", body))):
             own = out.setdefault(body, [])      # 同じ文は 1 行だけ。別の資料から同じ文を書いたなら、出典を足す（支えるかは照合が資料ごとに見る）
             own += [p for p in points if (p[1] or p[0] not in exact) and p not in own and len(own) < BACKERS]
     return list(out.items())

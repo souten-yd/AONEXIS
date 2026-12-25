@@ -485,3 +485,16 @@ def test_topics_whose_sources_hold_no_answer_say_so():
 def test_units_written_another_way_are_the_same_figure(answer, row, same):
     """目的: 行に無い数値を止めながら、単位の書き方が違うだけの正しい答えを捨てないこと（2026-12-25 の点検で、両方の誤りを再現）。"""
     assert (rcc.proved("1 はい", [(answer, [0])], [{"text": row}]) == [0]) is same
+
+
+def test_a_value_of_another_thing_and_a_repeated_answer_are_not_in_the_conclusion():
+    """目的: 結論に、別の物の値と、同じ文の繰り返しを出さない。
+    根拠: 電源の比較で、世界のリチウムイオン電池全体の平均価格が「リン酸鉄は 117 ドル/kWh」になり、LLM の検査も「はい」と答え、同じ答えが 2 行並んだ（2026-12-25 の実物）。
+    対象: research_conclude の answers・proved。評価: 取り違えと繰り返しは使わず、同じ物の別の名前・行に主語の無い値・正しい比較は使う。"""
+    rows = [{"text": t} for t in ("2026年の世界のリチウムイオン電池パックの平均価格は、117ドル/kWhとなる見込みである。", "リン酸鉄リチウムは、重くなりやすい。", "全固体電池の製造コストは61円/Whである。",
+                                  "生ワクチンは1回10,670円、不活化ワクチンは2回で合計41,042円である。", "不活化ワクチン（シングリックス）は、50歳以上が対象である。")]
+    wrong = "答え 1, 2, 3: 価格は全固体電池が61円/Whで、リン酸鉄は2026年に117ドル/kWhの見込みである。"
+    assert len(rcc.answers(f"{wrong}\n{wrong}\n{wrong}", rows)) == 1
+    assert rcc.proved("1 はい", rcc.answers(wrong, rows), rows) == []
+    for right in ("答え 1, 3: 全固体電池は61円/Whで、世界のリチウムイオン電池は2026年に117ドル/kWhの見込みである。", "答え 4, 5: 費用は生ワクチンが10,670円で、シングリックスは合計41,042円である。", "答え 1, 3: 相場は117ドル/kWhである。"):
+        assert rcc.proved("1 はい", rcc.answers(right, rows), rows) == [0], right

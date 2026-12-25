@@ -110,7 +110,7 @@ def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
     for line in raw.splitlines():
         if m := _ANSWER.match(line):
             used = [n for n in dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", m[1])) if 0 <= n < len(rows)][:USED_MOST]
-            if used and len(text := unmarked(m[2])) >= 10:
+            if used and len(text := unmarked(m[2])) >= 10 and not any(rm.normal(text) == rm.normal(t) for t, _ in out):      # 同じ答えを何度も書くことがある
                 out.append((text, used))
     return out[:ANSWERS]
 
@@ -129,6 +129,26 @@ def _unseen(text: str, told: str) -> bool:
     return any(odd(v, _KIND.get(u, "")) for v, u, _ in rm.figures(rm.normal(text)))
 
 
+def _swapped(text: str, told: list[str], every: Iterable[str] = ()) -> bool:
+    """「リン酸鉄は 117 ドル」のように、その値の書いてある行が別の物の話をしている（平均の価格の行だった）答えか。
+    句の主語（値の前の「〜は」「〜が」）の語が、その値を持つ行のどれにも無く、値を持たない別の行にはあるとき。主語がどの行にも無ければ、言い換えかもしれないので見ない。
+    一覧（every）のどこかに「不活化ワクチン（シングリックス）」とあれば、2 つは同じ物の名前とみなす。"""
+    def grams(t: str) -> set[str]:
+        return {g for run in re.findall(r"[一-鿿ァ-ヴー]{2,}|[a-z][a-z0-9.+#-]+", rm.normal(t)) for g in (run[i:i + 2] for i in range(len(run) - 1))}
+    also = [(grams(a), grams(b)) for t in every for a, b in re.findall(r"([一-鿿ァ-ヴーA-Za-z0-9]{2,30})\s?[（(「]([^（(「」)）]{2,30})[)）」]", t)]
+    for clause in re.split(r"[、。;；]", text):
+        values = {v for v, _, _ in rm.figures(rm.normal(clause))}
+        subject = re.match(r"(?:[^0-9０-９]*?は)?([^0-9０-９は]{2,30}?)(?:は|が)(?=[^はが]*[0-9０-９])", clause)
+        if not values or not subject or not (own := grams(subject[1])):
+            continue
+        for v in values:
+            holds = [grams(t) for t in told if any(v == x for x, _, _ in rm.figures(rm.normal(t)))]
+            named = own.union(*(b for a, b in also if own & a), *(a for a, b in also if own & b))
+            if holds and not any(named & h for h in holds) and any(len(own & grams(t)) >= SAID * len(own) for t in told):
+                return True
+    return False
+
+
 def check_prompt(written: list[tuple[str, list[int]]], rows: list[dict]) -> str:
     return "\n\n".join(f"答え {i}: {text}\n" + "\n".join(f"- {rows[n]['text']}" for n in used) for i, (text, used) in enumerate(written, 1)) + "\n\n" + CHECK
 
@@ -138,4 +158,4 @@ def proved(raw: str, written: list[tuple[str, list[int]]], rows: list[dict]) -> 
     told = {int(n): word for n, word in re.findall(r"(?m)^\W{0,8}(?:答え)?\s{0,4}(\d{1,2})\s{0,4}[:.)、]?\s{0,4}(はい|いいえ)", unicodedata.normalize("NFKC", raw))}
     if len(written) == 1 and not told and (only := re.match(r"\W{0,8}(はい|いいえ)", raw)):      # 1 つだけ聞くと、番号を付けないことがある
         told = {1: only[1]}
-    return [i for i, (text, used) in enumerate(written) if told.get(i + 1) == "はい" and not _unseen(text, " ".join(rows[n]["text"] for n in used))]
+    return [i for i, (text, used) in enumerate(written) if told.get(i + 1) == "はい" and not _unseen(text, " ".join(rows[n]["text"] for n in used)) and not _swapped(text, [rows[n]["text"] for n in used], [r["text"] for r in rows])]
