@@ -135,7 +135,7 @@ def control_deck_auto_update(user: User = Depends(require_permission("settings.m
     from app.maintenance import auto_update
 
     return {**auto_update.get_settings(), "busy": auto_update.busy_reasons(), "hold": auto_update.get_hold(),
-            "gave_up": auto_update.gave_up()}
+            "gave_up": auto_update.gave_up(), "stopped": auto_update.stopped(), "last_check": auto_update.last_check or None}
 
 
 @router.put("/control-deck-update/auto")

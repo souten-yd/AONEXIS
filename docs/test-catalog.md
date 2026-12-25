@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 546 ファイル、6516 テスト（目的の未記入 7 ファイル）
+- backend: 546 ファイル、6521 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -764,6 +764,8 @@
 - `test_the_hold_is_kept_after_failures` — 戻した版の保留は、失敗の回数と関わりなく残り、新しい Release で解ける。
 - `test_a_failing_release_is_announced_at_most_twice` — 5 分ごとの確認を 1 日分くり返しても、始めるのも失敗を知らせるのも 2 回まで。2 回目に、もう自動では試さないと伝える。
 - `test_the_result_written_after_the_restart_is_still_reported` — 目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
+- `test_an_isolated_copy_updates_itself_only_when_chosen` — 目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
+- `test_the_last_check_is_kept_for_the_screen` — 目的: 自動の更新が本当に確かめているかを、画面で分かるようにする。根拠: 2026-11-20 と 2026-12-26 の利用者
 
 ### backend/tests/test_aux_model_platforms.py
 
@@ -6827,6 +6829,7 @@
 - `test_next_questions_are_given_to_the_view_only_for_the_overview`
 - `test_next_questions_read_the_forms_models_write`
 - `test_a_thin_topic_is_filled_once_from_all_the_sources` — 目的: 検索が外れた観点を、集めた資料の全部から 1 度だけ引き直す。
+- `test_a_thin_topic_is_also_looked_up_by_its_search_words` — 目的: 見出しが日本語で資料が英語のとき、引き直しで英語の文も拾う。
 
 ### backend/tests/test_research_check.py
 
@@ -6990,6 +6993,7 @@
 - `test_one_run_returns_the_report_the_record_and_the_measurements`
 - `test_progress_comes_in_order_with_what_the_screen_reads`
 - `test_the_second_round_looks_for_what_was_missing`
+- `test_what_was_asked_and_only_searched_in_english_goes_first_in_the_second_round` — 目的: 2 周目の少ない枠を、聞かれていない観点より先に、聞かれている観点の引き直しに使う。
 - `test_it_stops_when_nothing_new_can_be_found`
 - `test_a_single_source_still_makes_a_report` — 目的: 資料が 1 件だけでも報告になり、その資料だけを引き、資料の無い観点は「見つからなかった」と書く。
 - `test_new_words_get_their_own_chapter_ordered_by_word` — 目的: 問いにも計画にも無い言葉を探し直し、言葉 1 つに 1 行で並べる。根拠の文で説明できなかった言葉は、名前だけを挙げる（説明を作らない）。
@@ -7320,6 +7324,7 @@
 - `test_queries_for_software_used_everywhere_stay_in_english_and_words_are_not_cut_in_half` — 目的: 世界で使われるソフトの問いの英語の検索語を、日本語に替えない。替えるときは、語を途中で切らない。
 - `test_a_stand_in_name_is_replaced_by_what_is_searched` — 目的: 章の名前だけで、何の話かが分かる。
 - `test_a_question_about_now_is_searched_with_the_year` — 目的: 「いま」を聞く問いで、始まる前の古い記事ばかりを集めない。
+- `test_what_the_question_asks_is_searched_again_in_its_own_words` — 目的: 問いが聞いている事を英語でしか引いていなければ、2 周目に問いの言葉で引き直す。
 
 ### backend/tests/test_research_verify.py
 
@@ -10929,7 +10934,7 @@
 
 ### frontend/e2e/update-history.spec.ts
 
-目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
+目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 - 最後に確かめた時刻と結果を出し、この起動では動かないときは理由を出す（2026-12-26 Mac は「入」のまま動いていなかった） 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
 
 - update history and one-time auto update notice (${width}px)
 
@@ -11070,14 +11075,15 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 783・試験 7143・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 430）
-- 対象が消えた試験（統廃合の候補）: 200 件
+- 試験ファイル 783・試験 7148・目的の未記入 3（ラベル無しの従来の説明 196・対象を書いていない 430）
+- 対象が消えた試験（統廃合の候補）: 204 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
+  - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -11193,6 +11199,7 @@
   - `backend/tests/test_research_arrange.py`: `research_conclude.answers。評価: 終わりの断りだけが消え、「副作用は少なく、中断は無し」のような文の途中や、値の話は残る。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_conclude.proved・answers。評価: 通貨の落ちた答えだけを使わない。「$120」「120 ドル」は使う。`（ファイルが無い）
   - `backend/tests/test_research_broad.py`: `research_broad.one_aspect。評価: 行が THIN 未満のときだけ 2 度目を呼び、その文の番号が付いた行が足される。"なし" なら足さない。足りている観点では呼ばない。`（ファイルが無い）
+  - `backend/tests/test_research_broad.py`: `Group.hint・Shelf.across。評価: 検索語を渡したときだけ、その語を含む英語の文が引き直しの資料に入る。`（ファイルが無い）
   - `backend/tests/test_research_check.py`: `research_judge.mended。評価: 値の言い方は値の所、可能性は文の終わり、範囲は括弧。切れ端と別の値は足さない。`（ファイルが無い）
   - `backend/tests/test_research_check.py`: `research_judge.subjectless。評価: 主語の無い文だけを見つける。結論の候補（research_conclude.candidates）には入れない。`（ファイルが無い）
   - `backend/tests/test_research_check.py`: `research_judge.undated / left_out。評価: 根拠の文か前置きの文に時期が 1 つだけあれば、その時期を返す。時期がもう書いてある行・値の無い行・時期が 2 つある文・期間の始まり・調査でない文には、何も足さない。`（ファイルが無い）
@@ -11204,6 +11211,7 @@
   - `backend/tests/test_research_concepts.py`: `research_budget・research_flow。評価: 図もその章も無く、勧めの知らせが出て、古い段の検索語が 1 本も無い。`（ファイルが無い）
   - `backend/tests/test_research_discover.py`: `research_discover._ABBR・candidates。評価: 1 秒未満で終わる。ふつうの略語はこれまでどおり見つかる。`（ファイルが無い）
   - `backend/tests/test_research_discover.py`: `research_flow._word_rows。評価: 言葉 1 つに 1 行で、並びは元のまま。どの言葉も出てこない行は載せない。`（ファイルが無い）
+  - `backend/tests/test_research_flow.py`: `research_flow.run。評価: 引き直しの検索語が 2 周目の先頭に来て、枠の半分までに収まり、残りの枠で足りない観点も引く。`（ファイルが無い）
   - `backend/tests/test_research_flow.py`: `research_flow.run（discover・表の対象）。評価: 次の検索語を作る依頼に、手元の資料の言葉が 1 つも入らない。報告を書く段には入る。`（ファイルが無い）
   - `backend/tests/test_research_flow.py`: `research_outline.make_outline・research_discover.discover。評価: 報告ができ、できなかった事が記録に残る。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
@@ -11238,6 +11246,7 @@
   - `backend/tests/test_research_topic.py`: `complete_outline・at_home。評価: 小文字の名前でも、問いと英語の句の両方にあれば替えない。「〇〇ごと」は「〇〇」になる。`（ファイルが無い）
   - `backend/tests/test_research_topic.py`: `complete_outline。評価: 仮の名前は検索語に替わり、別々の観点のまま残る。会社の名前の一部（「NTT社」「B2B」）は変えない。`（ファイルが無い）
   - `backend/tests/test_research_topic.py`: `complete_outline。評価: いま・現在を聞く問いだけ、日本語の 1 本目に年が付く。年がもう書いてあれば足さず、「今後」「今回」は数えない。`（ファイルが無い）
+  - `backend/tests/test_research_topic.py`: `answers_asked・in_own_words。評価: 聞かれている事の英語の観点だけが選ばれる。日本語で引いた観点・使った検索語・英語の問いでは何も出さない。`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
