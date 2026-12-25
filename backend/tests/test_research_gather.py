@@ -430,3 +430,14 @@ def test_sources_of_the_whole_question_are_spread_over_the_aspects():
     assert first == list(range(1, 15)) and all(len(g) == 8 for g in others) and {n for g in (first, *others) for n in g} == set(range(1, 31))
     sources = [{**s, "aspect": -1} for s in sources]
     assert max(len(g.numbers) for g in rf.group(outline, sources, [])) == rf.MANY
+
+
+def test_the_question_itself_is_used_to_search_what_is_at_hand():
+    """目的: 手元のコード・資料の調査で、問いの話題のファイルを必ず探す。
+    根拠: 計画が作った英語の検索語だけで探し、「SearXNG は何分で止まるか」の問いで searxng.py を 1 度も読まなかった（2026-12-25 実測）。
+    対象: research_sources.first_asks。評価: 手元の情報源へは問いの文と観点の名前も渡る。外の台帳（特許など）へは、これまでどおり計画の検索語だけが渡る。"""
+    outline = _outline()
+    own = [a.query for a in rs.first_asks(outline, ["local_code"])]
+    assert own[0] == outline.question and own[1:] == [f"{a.name} {a.query}" for a in outline.aspects]
+    outside = [a.query for a in rs.first_asks(outline, ["patent"])]
+    assert outside and outline.question not in outside and not any(a.name in q for a in outline.aspects for q in outside if a.name not in a.query)
