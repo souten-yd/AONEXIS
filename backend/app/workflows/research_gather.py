@@ -136,12 +136,13 @@ class Gatherer:
             old = self.by_key.get(key)
             if old is not None:      # ほかの検索でも見つかった。長い方の抜き書きを残す
                 old["found_by"] += 1
+                old["ranks"][ask.aspect] = min(rank, old["ranks"].get(ask.aspect, rank))
                 if key not in self.texts and len(source["snippet"]) > len(old["snippet"]):
                     old["snippet"] = source["snippet"]
                 continue
             if len(self.by_key) >= self.pool:
                 break
-            self.by_key[key] = {**source, "key": key, "asked": f"{ask.source}:{ask.query}", "aspect": ask.aspect, "round": round_number, "rank": rank, "found_by": 1}
+            self.by_key[key] = {**source, "key": key, "asked": f"{ask.source}:{ask.query}", "aspect": ask.aspect, "round": round_number, "rank": rank, "found_by": 1, "ranks": {ask.aspect: rank}}
             new += 1
         return new
 

@@ -441,3 +441,25 @@ def test_the_question_itself_is_used_to_search_what_is_at_hand():
     assert own[0] == outline.question and own[1:] == [f"{a.name} {a.query}" for a in outline.aspects]
     outside = [a.query for a in rs.first_asks(outline, ["patent"])]
     assert outside and outline.question not in outside and not any(a.name in q for a in outline.aspects for q in outside if a.name not in a.query)
+
+
+def test_files_near_the_top_of_many_searches_are_read_first():
+    """目的: 手元のコードの調査で、何本もの検索で上に来たファイルが、書く段まで残る。
+    根拠: 最初に返った検索の順番だけで 16 件に絞っていて、6 本の検索で 3 位以内だった searxng.py が落ち、停止までの分数を「分からない」と書いた（2026-12-25 実測）。
+    対象: Gatherer.add・research_flow._nearest・group(local=True)。
+    評価: 話題のファイルが全体でも各観点でも先頭に来る。1 本の検索にだけ出たファイルは、その観点の近くに残る。利用者が渡した資料は落とさない。"""
+    from app.workflows import research_flow as rf
+
+    outline = _outline()
+    page = lambda name: {"title": f"local project: {name}", "url": "", "source": "Local code", "kind": "document", "snippet": f"{name} の中身。" * 30}
+    gather = Gatherer(None, None)
+    gather.add([page("手元のメモ")], Ask("provided", outline.question))
+    for i, ask in enumerate(rs.first_asks(outline, ["local_code"])):      # どの検索も、別のファイルが 1 位で、話題のファイルは 2 位か 3 位
+        gather.add([page(f"only_{i}.py"), *([page("noise.py")] if i % 2 else []), page("topic.py")], ask, 1)
+    names = lambda sources: [s["title"].split(": ")[1] for s in sources]
+    ranked = rf._nearest(gather.sources)
+    assert names(ranked)[:2] == ["手元のメモ", "topic.py"]
+    groups = rf.group(outline, ranked, [], local=True)
+    for i, g in enumerate(groups):
+        near = [names(ranked)[n - 1] for n in g.numbers]
+        assert "topic.py" in near and f"only_{i + 1}.py" in near and len(near) <= rf.LOCAL_NEAR

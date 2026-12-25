@@ -172,7 +172,7 @@ def test_route_dispatch(monkeypatch, scope, choice, cap):
     assert got[0]['max_search_calls'] == cap
     assert 0 < len(hits) <= cap
     if cap == 1:
-        assert hits[0][1] == OUTLINE['ja'][0]
+        assert hits[0][1] == (OUTLINE['ja'][0] if scope == 'public' else body.query)      # 手元の資料へは、問いの文そのもので聞く
     if scope != 'public':
         assert all((t == 'rag' for t, q in hits))
 

@@ -138,7 +138,7 @@ def inspect_local_project(project_path: str, query: str, *, max_files: int = 12)
             "snippet": content,
             "meta": {"path": relative, "project": root.name},
         })
-    sources.insert(0, {
+    sources.append({      # 一覧は、どの問いにも同じ物が付く。中身を読めたファイルより後ろに置く
         "title": f"local project: {root.name} structure",
         "url": "",
         "source": "Local project tree",
