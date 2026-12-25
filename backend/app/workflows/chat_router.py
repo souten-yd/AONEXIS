@@ -33,7 +33,6 @@ router = APIRouter(prefix="/chat", tags=["chat"])
 socket_router = APIRouter(prefix="/chat", tags=["chat"])
 
 
-EMBED_WAIT_S = 8      # 検索語の重複・関連の見積りの埋め込みを待つ秒。過ぎたら語の一致で決める（載っていないモデルの起動を待って調査を止めない）
 OFFLINE_SOURCES = ("rag", "local_code")   # オフライン調査中に Deep Research が使ってよい情報源
 
 
@@ -124,7 +123,6 @@ class SearchBody(BaseModel):
     max_rounds: int = Field(default=0, ge=0, le=6)
     max_search_calls: int = Field(default=0, ge=0, le=research_budget.MAX_CALLS)
     max_evidence_chars: int = Field(default=0, ge=0, le=500000)
-    max_report_tokens: int = Field(default=0, ge=0, le=262144)
     # 段 5: 計画の確認（dr_plan_confirm）。plan_only=計画だけ作って返す・plan_override=確認済み（直した）計画で続ける
     plan_only: bool = False
     plan_override: dict | None = None
@@ -164,7 +162,7 @@ async def searxng_warmup(user: User = Depends(require_permission("workflows.run"
     return {"ok": True, "url": url}
 
 
-async def _deep_search(body: SearchBody, progress=None, *, preserve_academic_only: bool = False) -> dict:
+async def _deep_search(body: SearchBody, progress=None) -> dict:
     """守るコレクション（規格・自分のアイデア）を情報源にするなら、ローカルの LLM だけ（実行前に断る）。
     さらに外部の情報源は渡さず、通信の直前でも止まるよう秘密のスコープの中で動かす（knowledge/protection.py）。"""
     from app.knowledge import protection
@@ -177,11 +175,10 @@ async def _deep_search(body: SearchBody, progress=None, *, preserve_academic_onl
             raise HTTPException(status_code=409, detail=str(exc)) from exc
         with confidential_scope():
             return await _deep_search_impl(body, progress)
-    opts = {"preserve_academic_only": True} if preserve_academic_only else {}
-    return await _deep_search_impl(body, progress, **opts)
+    return await _deep_search_impl(body, progress)
 
 
-async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academic_only: bool = False) -> dict:
+async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     """反復型Deep Research。検索実装とruntimeを共通engineへ注入する。
 
     秘密の会話のスコープの中なら、情報源は添付・RAG とローカルコードだけ（外部の情報源は渡さない）。
@@ -201,7 +198,6 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
         # 空を検索エンジンへ渡して、モデルの選んだ情報源に戻さない。
         requested_sources = [value for value in requested_sources if value in OFFLINE_SOURCES] or list(OFFLINE_SOURCES)
     allow_public_sources = bool(public_types.intersection(requested_sources))
-    preserve_academic_only = preserve_academic_only and set(requested_sources) == {"academic"} and not external_research_blocked()
 
     settings = runtime_policy.get_policy().deep_research
     secrets = await asyncio.to_thread(_load_secrets)
@@ -209,7 +205,7 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
     body.base_url, body.model = resolve_target(body.base_url, body.model)
     context_state = await runtime_policy.prepare_deep_research_context(body.base_url, body.model)
     request_context = context_state.get("request_context_tokens")
-    evidence, report = settings.evidence_context_chars, settings.max_report_tokens
+    evidence = settings.evidence_context_chars
     budget = None
     if settings.auto_from_context:
         from app.models_mgmt import context_budget
@@ -217,21 +213,18 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
         # Deep Research 専用の CTX に切り替えたなら、その窓で決める
         budget = (context_budget.for_window(int(request_context)) if request_context
                   else context_budget.for_model(body.base_url, body.model))
-        evidence, report = budget.research_evidence_chars, budget.research_report_tokens
+        evidence = budget.research_evidence_chars
     choice = research_levels.read_report(level=body.level, shape=body.shape, style=body.style, depth=body.depth)
     local = not allow_public_sources or external_research_blocked()
     if choice.level == "thorough":
-        evidence, report = ((budget.exhaustive_evidence_chars, budget.exhaustive_report_tokens) if budget
-                            else (min(300_000, evidence * 2), min(131_072, report * 2)))
+        evidence = budget.exhaustive_evidence_chars if budget else min(300_000, evidence * 2)
     evidence_chars = body.max_evidence_chars or evidence
-    report_tokens = body.max_report_tokens or report
     if budget is not None:
-        context_state = {**context_state, "budget_window": budget.window, "budget_known": budget.known,
-                         "evidence_chars": evidence_chars, "report_tokens": report_tokens}
+        context_state = {**context_state, "budget_window": budget.window, "budget_known": budget.known, "evidence_chars": evidence_chars}
     if progress:
         progress(
             "context", f"Deep Research CTX: {context_state.get('reason') or '未適用'}"
-            + (f"・根拠 {evidence_chars:,} 文字・レポート {report_tokens:,} トークン（窓 {budget.window:,}）" if budget else ""), 0,
+            + (f"・根拠 {evidence_chars:,} 文字（窓 {budget.window:,}）" if budget else ""), 0,
             {"context_profile": context_state},
         )
 
@@ -259,10 +252,6 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
     async def academic_search(query: str, limit: int) -> list[dict]:
         if "academic" not in requested_sources:
             return []
-        if preserve_academic_only:
-            from app.security.offline import ensure_external_allowed
-
-            ensure_external_allowed("チャットの学術調査")
         result = await ext.federated(query, limit)
         for src, message in (result.get("errors") or {}).items():   # 黙って落とさず、調査の診断（取得上の制限）へ残す
             search_notes.append(f"学術の検索元 {src}: {message}")
@@ -298,13 +287,6 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
     async def selected_page_fetch(url: str, limit: int) -> str:
         return await _page_text(url, limit) if allow_public_sources else ""
 
-    async def _embed_texts(texts: list[str]) -> list[list[float]]:
-        # 段 2: 検索語の重複・関連の見積り用。管理中の埋め込みモデル（ループバックだけ）。使えなければ呼び出し側が語の一致へ戻る
-        from app.workflows import rag
-
-        vectors = await asyncio.wait_for(rag._embed_batched(texts, rag._merged({}), body.api_key), EMBED_WAIT_S)  # noqa: SLF001
-        return [v.tolist() for v in vectors]
-
     # 章の執筆など LLM を呼ぶ処理の同時数: モデルの空き枠から（共通の決め方 parallel_slots.free_slots）
     from app.models_mgmt import parallel_slots
     from app.workflows import research_keys
@@ -317,11 +299,8 @@ async def _deep_search_impl(body: SearchBody, progress=None, *, preserve_academi
             specialized_search=specialized_search, page_fetch=selected_page_fetch, progress=progress,
             budget=research_budget.choose(choice.level, choice.shape, local=local), max_rounds=body.max_rounds, max_search_calls=body.max_search_calls,
             plan_only=body.plan_only, plan_override=body.plan_override, plan_fallback=body.plan_fallback, assumptions=body.assumptions,
-            max_sources=budget.research_max_sources if budget else 36,
-            max_evidence_chars=evidence_chars, max_report_tokens=report_tokens,
-            requested_source_types=requested_sources, preserve_academic_only=preserve_academic_only, llm_parallel=llm_parallel,
-            compare_allowed=not local and "web" in requested_sources,
-            search_mode=not local, embed=None if local else _embed_texts, resolve_oa=ext.oa_lookup if "academic" in requested_sources else None,
+            max_evidence_chars=evidence_chars, requested_source_types=requested_sources, llm_parallel=llm_parallel,
+            compare_allowed=not local and "web" in requested_sources, resolve_oa=ext.oa_lookup if "academic" in requested_sources else None,
             search_notes=search_notes, web_room=None if local or "web" not in requested_sources else await research_tools.web_room(body.engine, body.searxng_url),
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）
             verify_parallel=lambda: parallel_slots.free_slots(body.base_url, body.model, limits["llm_parallel"], limits["llm_reserve"]),

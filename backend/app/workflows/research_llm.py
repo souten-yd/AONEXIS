@@ -1,6 +1,6 @@
 """Deep Research の LLM 呼び出しの共通部品（JSON の返事を確実に得る）。
 
-research_compare（比べる表）と research_brainstorm（求めていることのブレスト）が使う。
+research_compare（表）と research_concepts（つながりの図）が call_json を、ほかの段は parse_json と obj を使う。
 OpenRouter の DeepSeek は思考を切れず、返事の上限を思考で使い切って空の返事（finish=length）を返すことがある。
 そのため max_tokens を大きく取り、空・読めない返事は枠を広げて再試行する。
 """

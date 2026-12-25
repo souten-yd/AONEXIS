@@ -274,46 +274,6 @@ async def oa_lookup(doi: str) -> list[str]:
     return out
 
 
-async def openalex_links(doi: str, per_side: int = 10) -> dict[str, list[dict]]:
-    """OpenAlex の引用のたどり（Deep Research 段 2b・1 ホップ）。DOI の作品の後方（参考文献）と前方（被引用）を、
-    それぞれ被引用数の多い順に最大 per_side 件。通信は _client（egress・秘密の会話では止まる）。キー不要。"""
-    fields = "id,doi,title,publication_year,cited_by_count,authorships,open_access,best_oa_location,locations,abstract_inverted_index"
-    base = "https://api.openalex.org/works"
-    common = _mailto({})
-    async with _client(timeout=25, headers=_headers(), follow_redirects=False) as client:
-        r = await _get_retry(client, base, params={"filter": f"doi:https://doi.org/{doi}", "select": "id,referenced_works", **common})
-        if r.status_code >= 400:
-            raise SearchError(f"OpenAlex エラー {r.status_code}")
-        found = (r.json().get("results") or [None])[0]
-        if not found:
-            return {"backward": [], "forward": []}
-        refs = found.get("referenced_works") or []
-        work_id = str(found.get("id") or "").rsplit("/", 1)[-1]
-        valid_work_id = re.fullmatch(r"W[0-9]+", work_id) is not None
-        out: dict[str, list[dict]] = {"backward": [], "forward": []}
-        # For wide lists have OpenAlex sort the full backward relation, not an
-        # arbitrary first-50 slice. This replaces one request; no retry/fallback.
-        backward_filter = ""
-        if len(refs) > 50:
-            if valid_work_id:
-                backward_filter = f"cited_by:{work_id}"
-        elif refs:
-            ids = [str(x).rsplit("/", 1)[-1] for x in refs]
-            if all(re.fullmatch(r"W[0-9]+", wid) for wid in ids):
-                backward_filter = "openalex:" + "|".join(ids)
-        if backward_filter:
-            r = await client.get(base, params={"filter": backward_filter, "sort": "cited_by_count:desc",
-                                               "per-page": per_side, "select": fields, **common})
-            if r.status_code < 400:
-                out["backward"] = [_openalex_item(w) for w in r.json().get("results", [])[:per_side]]
-        if valid_work_id:
-            r = await client.get(base, params={"filter": f"cites:{work_id}", "sort": "cited_by_count:desc",
-                                               "per-page": per_side, "select": fields, **common})
-            if r.status_code < 400:
-                out["forward"] = [_openalex_item(w) for w in r.json().get("results", [])]
-    return out
-
-
 async def semanticscholar(query: str, limit: int) -> list[dict]:
     """Semantic Scholar（キー不要・レート制限あり）。"""
     async with _client(timeout=25, headers=_headers()) as client:
