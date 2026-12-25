@@ -162,6 +162,15 @@ def test_local_files_are_chosen_by_what_they_say(tmp_path, monkeypatch):
     assert own[0]["meta"]["path"] == "app/z.py" and "通信の直前で止める" in own[0]["snippet"] and len(own[0]["snippet"]) <= local_research.EXCERPT_CHARS
 
 
+def test_local_files_leave_room_for_the_code_itself():
+    """目的: 設計書や試験の言葉がよく合っても、実装そのものを読むこと。根拠: 前の設計書に残る値を、今の動きとして答えた（2026-12-25）。
+    対象: local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。"""
+    from app.workflows.local_research import _kind
+
+    assert [_kind(name) for name in ("docs/PLAN.md", "backend/tests/test_a.py", "frontend/e2e/a.spec.ts", "src/a.test.ts", "backend/app/latest.py", "app/contest/x.py")] == [
+        "doc", "test", "test", "test", "code", "code"]
+
+
 def test_workflow_deep_node_uses_shared_assistant_engine(monkeypatch):
     from app.workflows import chat_router
     from app.workflows.nodes import node_deep_research

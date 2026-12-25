@@ -81,9 +81,11 @@ class Discovery:
     candidates: int = 0
     failed: str = ""                                      # LLM を使えなかった理由（空 = 使えた）
 
-    def wanted(self) -> list[tuple[str, int]]:
-        """次に調べる（検索語, 観点の番号）。足りない観点と新しい言葉を交互に。"""
+    def wanted(self, unasked: list[tuple[str, int]] | None = None) -> list[tuple[str, int]]:
+        """次に調べる（検索語, 観点の番号）。足りない観点と新しい言葉を交互に。
+        unasked は、枠が足りずにまだ一度も引いていない観点。足りない観点の後ろに並べる。"""
         gaps, words = [(g["query"], g["aspect"]) for g in self.gaps], [(w.query, -1) for w in self.words]
+        gaps += [x for x in unasked or [] if x[1] not in {aspect for _, aspect in gaps}]
         return [x for i in range(max(len(gaps), len(words))) for x in (*gaps[i:i + 1], *words[i:i + 1])]
 
     def record(self) -> dict:

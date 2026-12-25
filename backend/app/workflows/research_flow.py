@@ -14,6 +14,7 @@ import dataclasses
 import logging
 import re
 import time
+from collections import Counter
 from collections.abc import Awaitable, Callable
 from typing import Any
 
@@ -32,6 +33,7 @@ NEXT_PAGES = 0.75          # 2 周目に読むページの数（1 周目に対�
 REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数（問いが名指しした物は 3 つまで）
 WORDS_TITLE = "新しく見えてきたこと"
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
+FEW = 6                       # 1 つの観点に渡す資料の数の下限
 LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
 URL_RE = re.compile(r"https?://[^\s<>()\]\[\"']+")
 
@@ -117,7 +119,9 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                            allow=ledger.take, papers=flow.papers, pool=flow.pool) as gather:
         gather.add(initial_sources or [], rs.Ask("provided", query))
         gather.add([{"title": url, "url": url} for url in URL_RE.findall(query)], rs.Ask("direct", "direct URL"))
-        await gather.collect(rs.first_asks(outline, allowed, room[0]), pages=flow.fetch)
+        asks = rs.first_asks(outline, allowed, room[0])
+        await gather.collect(asks, pages=flow.fetch)
+        asked = {a.aspect for a in asks if a.source == "web"}      # 自分の検索語で引いた観点
         stop = "max_rounds"
         for _ in range(1, max(1, flow.rounds)):
             emit("discover", "足りない観点と、問いに無かった大事な言葉を探しています", len(gather.rounds), pages=len(gather.texts))
@@ -128,7 +132,9 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                 seen.words = []
             found.append(seen)
             emit("discovered", _discovered(seen), len(gather.rounds), words=[w.term for w in seen.words], gaps=[g["name"] for g in seen.gaps])
-            asks = rs.next_asks(outline, seen.wanted(), allowed, gather.queries, room[1])
+            unasked = [(a.query, i) for i, a in enumerate(outline.aspects) if i not in asked]
+            asks = rs.next_asks(outline, seen.wanted(unasked), allowed, gather.queries, room[1])
+            asked |= {a.aspect for a in asks}
             if clock.over(rbroad.COLLECT_PART):
                 stop = "time_limit"
                 break
@@ -289,11 +295,16 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     for n in rest:
         own = _terms(f"{sources[n - 1].get('title', '')} {sources[n - 1].get('query', '')}")
         groups[max(range(len(groups)), key=lambda i: (len(own & terms[i]), -len(groups[i])))].append(n)
-    out = [rbroad.Group(a.name, g) for a, g in zip(outline.aspects, groups)]
+    have = [_terms(f"{s.get('title', '')} {s.get('snippet', '')}") for s in sources]
+    spread = Counter(term for own in have for term in own)
+    worth = [[sum(1 / spread[term] for term in t & own) for own in have] for t in terms]
+    near = [sorted(range(1, len(sources) + 1), key=lambda n: (-w[n - 1], n)) for w in worth]
+    # 半分を超える資料に出てくる語（問いの対象の名前など）は、観点に近い手がかりにならない
+    close = [[n for n in order if any(spread[term] * 2 <= len(sources) for term in t & have[n - 1])] for t, order in zip(terms, near)]
     if local:      # 手元の資料は少なく長い。観点ごとに近い物を選び、同じ資料を何度でも使う
-        have = [_terms(f"{s.get('title', '')} {s.get('snippet', '')}") for s in sources]
-        near = [sorted(range(len(sources)), key=lambda n: (-len(t & have[n]), n))[:LOCAL_NEAR] for t in terms]
-        out = [rbroad.Group(a.name, sorted(n + 1 for n in g), each=LOCAL_ROWS) for a, g in zip(outline.aspects, near)]
+        out = [rbroad.Group(a.name, sorted(g[:LOCAL_NEAR]), each=LOCAL_ROWS) for a, g in zip(outline.aspects, near)]
+    else:          # 資料が足りない観点には、ほかの観点で集めた近い資料も渡す（関係が無ければ、書き手が「なし」と書く）
+        out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))]) for a, g, more in zip(outline.aspects, groups, close)]
     keys = {s.get("key"): n for n, s in enumerate(sources, 1)}
     for at, word in enumerate(words):      # その言葉を見つけた元の資料も渡す
         roots = [keys[k] for k in word.sources if k in keys]
