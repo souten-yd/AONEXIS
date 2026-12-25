@@ -142,11 +142,12 @@ SYSTEM = (
 )
 # 文の番号を先に書かせる。文の終わりに付けさせると、同じ項目を上限まで繰り返す暴走が 8 観点中 2 つで起きた（2026-12-25 Mac の Gemma 4 26B）
 LIST_RULES = (
-    "下の観点について、資料から分かる事を、{rows}並べてください。\n"
-    "- 1 行の形は「文の番号 内容」。内容が書いてある文の番号を先に置き、続けて日本語の 1〜2 文（「だ・である」で 120 字以内）で書く。複数の資料が同じ事を述べているときは、番号を並べる。例:\n"
-    "12.3 〇〇の価格は 2025 年に平均 △△ 円だった（A 社が集めた見積もり 20 件）。\n15.8, 21.4 〇〇は 3 年以上続けると効果が保たれる。\n"
-    "- 問いの答えになる事を選び、だれの・何の話かと、値の条件（時期・件数・比べた相手・目安や最大の別）を入れる。1 つの会社や施設だけの話は、その名前を主語にする。\n"
-    "- 資料を 1 件ずつ見て、問いに関係のある資料はどれも 1 度は使う。関係の無い資料は「47 なし」と書く。\n"
+    "下の観点について、資料から分かる事を、{rows}箇条書きで並べてください。\n"
+    "- 1 項目は「- 」で始まる 1〜2 文（「だ・である」で 120 字以内）。終わりに、その内容が書いてある文の番号を付ける。例:\n"
+    "- 〇〇の価格は 2025 年に平均 △△ 円だった（A 社が集めた見積もり 20 件）。[12.3]\n"
+    "- 1 つの項目に入れるのは 1 つの事柄だけ。別々の資料の内容を 1 文に混ぜない。複数の資料が同じ事を述べているときだけ、番号を並べて付ける。\n"
+    "- だれの・何の話かと、値の条件（時期・対象・件数・比べた相手・目安や試算や予定の別）を入れる。前後の文にある断りを落とさない。1 つの会社や施設だけの話は、その名前を主語にする。\n"
+    "- 資料を 1 件ずつ見て、問いの答えになる事を選ぶ。関係のある資料はどれも少なくとも 1 度は使い、関係の無い資料は飛ばす。1 つも無ければ「なし」とだけ書く。\n"
     "- 同じ事は 1 度だけ書く。見出し・前置き・まとめは書かない。"
 )
 
@@ -233,18 +234,18 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         nonlocal over
         aspect, numbers, about = group.title, group.numbers, group.about or group.title
         each, most = group.each, min(max(rr.MOST, len(numbers)), len(numbers) * group.each)
-        shape = "1 件の資料につき、いちばん大事なことを 1 行ずつ" if each == 1 else f"1 件の資料につき {each} 行まで、全部で {most} 行まで"
+        shape = "1 件の資料につき、いちばん大事なことを 1 つずつ" if each == 1 else f"1 件の資料につき {each} つまで、全部で {most} つまで"
         others = "" if group.chapter else "・".join(g.title for g in groups if not g.chapter and g is not group)
         others = others and f"\nほかの観点（{others}）は別に書くので、ここには書かない。"
         if not numbers:
             step()
             return _nothing_found(plan, at, failed_queries)
         rest = {n for g in groups if not g.chapter for n in g.numbers} - set(numbers)
-        borrowed = shelf.across(sorted(rest), about, BORROW_CHARS) if rest and not group.chapter and any(map(rsc.found_by_search, sources)) else []
+        borrowed = shelf.beside(shelf.across(sorted(rest), about, BORROW_CHARS), BORROW_CHARS) if rest and not group.chapter and any(map(rsc.found_by_search, sources)) else []
         allowed = {*numbers, *(n for n, _ in borrowed)}
-        extra = "\n\n---\n\nほかの観点の資料から抜いた文（この観点の答えになる値だけ、同じ形で使う。使わない文に「なし」は要らない）:\n" + "\n".join(shelf.lines(borrowed)) if borrowed else ""
+        extra = "\n\n---\n\nほかの観点の資料から抜いた文（この観点の答えになる値だけ、同じ形で使う）:\n" + "\n".join(shelf.lines(borrowed)) if borrowed else ""
         head = f"調査の問い: {query}\n{scope}\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}{others}\n\n"
-        whole = f"{head}資料:\n{handed(numbers, about)}{extra}\n\n資料 {'・'.join(map(str, numbers))} の順に、多くても {most} 行を書いてください。"
+        whole = f"{head}資料:\n{handed(numbers, about)}{extra}\n\n資料 {'・'.join(map(str, numbers))} の順に、多くても {most} 項目を書いてください。"
         room = 200 + (100 if each == 1 else 70) * most
 
         async def rows_of(user: str, allowed: set[int], limit: int) -> tuple[list, str]:
@@ -254,8 +255,9 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         rows, reason = await rows_of(whole, allowed, room)
         if len(rows) < THIN and rest and not reason and not group.chapter and not clock.over(LIST_PART):      # この観点の検索が外れた。集めた資料の全部から、この観点に触れた文だけを抜いて、もう一度
             around = shelf.across([n for g in groups if not g.chapter for n in g.numbers], about, WIDE_CHARS, 3, valued=False)
+            around = shelf.beside(around, WIDE_CHARS // 2)
             if around:
-                more, _ = await rows_of(f"{head}資料から抜いた文:\n" + "\n".join(shelf.lines(around)) + f"\n\n多くても {THIN * 2} 行を書いてください。答えになる文が無ければ「なし」とだけ書きます。", {n for n, _ in around}, 200 + 70 * THIN * 2)
+                more, _ = await rows_of(f"{head}資料から抜いた文:\n" + "\n".join(shelf.lines(around)) + f"\n\n多くても {THIN * 2} 項目を書いてください。", {n for n, _ in around}, 200 + 70 * THIN * 2)
                 rows += [r for r in more if r[0] not in {t for t, _ in rows}]
         if reason and not clock.hit:
             rows, reason = await rows_of(whole, allowed, room)

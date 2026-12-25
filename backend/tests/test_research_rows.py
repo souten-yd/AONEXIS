@@ -201,3 +201,15 @@ def test_a_line_that_uses_another_source_after_the_list_number_is_read():
     対象: research_rows.items。評価: 文の番号は 43.99 と読む。「17. 43.5% だった」の値は番号と読まない。"""
     assert rr.items("17. 43.99 建新は、休みを増やしても売上が伸びている。", {17, 43}) == [("建新は、休みを増やしても売上が伸びている。", [(43, 99)])]
     assert not any((43, 5) in points for _, points in rr.items("17. 43.5% が売上の増加を挙げた。", {17, 43}))
+
+
+def test_sentence_numbers_do_not_stay_in_the_text():
+    """目的: 根拠の文の番号を、読む人の本文に残さない。
+    根拠: 「5.8, 5.30 5.8は家事代行の予算は…」「（45.17, 17.17）」が、伏せた採点の 4 回目の報告に載った（2026-12-25）。
+    対象: research_rows.items。評価: 出典と同じ綴りの番号と、番号だけの括弧は消え、本文の値（5.8 倍・5.8 は小数）は残る。答えが無いときの「なし」1 語も、無いという返事と読む。"""
+    said = lambda line: [text for text, _ in rr.items(line, {5, 17, 45})]
+    assert said("- 5.8は家事の予算は月 15,000 円である。[5.8]") == ["家事の予算は月 15,000 円である。"]
+    assert said("- 効果は 2 倍になる（45.17, 17.17）。[45.17]") == ["効果は 2 倍になる。"]
+    assert said("- 5.8, 5.30 5.8は手取り月 40 万円の話である。[5.8][5.30]") == ["手取り月 40 万円の話である。"]
+    assert said("- 速さは 5.8 倍になる。[5.8]") == ["速さは 5.8 倍になる。"] and said("- 5.8 倍の速さになる。[5.8]") == ["5.8 倍の速さになる。"]
+    assert rr.nothing("なし") and rr.nothing("- なし。") and not rr.nothing("なしと答えた人は 3 割だった。[5.8]")

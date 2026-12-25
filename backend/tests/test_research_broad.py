@@ -218,7 +218,7 @@ def test_each_aspect_is_written_once_from_all_of_its_sources():
     out, *_ = research(llm)
     assert len(llm.of("list")) == 7 and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
     for text in llm.of("list"):
-        assert f"資料 {'・'.join(map(str, _source_numbers(text)))} の順に、多くても {2 * len(_source_numbers(text))} 行" in text and "\nほかの観点（" in text
+        assert f"資料 {'・'.join(map(str, _source_numbers(text)))} の順に、多くても {2 * len(_source_numbers(text))} 項目" in text and "\nほかの観点（" in text
     assert all(limit <= 200 + 70 * 2 * count for count, limit in limits)                                    # 同じ行を繰り返す暴走を、ここで止める
 
 
@@ -578,5 +578,5 @@ def test_a_thin_topic_is_filled_once_from_all_the_sources():
         report = run(rb.write("給湯機の費用", plan, pages, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000,
                               groups=[rb.Group("仕組み", [1]), rb.Group("費用", [2])]))[0]
         again = [text for text in llm.of("list") if "資料から抜いた文:" in text]
-        assert sum(text.split("\n観点: ", 1)[1].startswith("費用") and "多くても 6 行" in text for text in again) == 1
+        assert sum(text.split("\n観点: ", 1)[1].startswith("費用") and "多くても 6 項目" in text for text in again) == 1
         assert (f"- {said}" in report.split("### 費用")[1].split("\n### ")[0]) is shown, reply

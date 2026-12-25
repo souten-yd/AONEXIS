@@ -29,6 +29,7 @@ KINDS = {
 MIN_ASPECTS, MAX_ASPECTS = 6, 7
 MAX_ASKED = 5
 NAME_CHARS, QUERY_CHARS = 40, 120
+_STAND_IN = re.compile(r"\s*(?:(?<![A-Za-z])[A-ZＡ-Ｚ]社|[〇○△]{2,}社?)")      # まだ名前の分からない物に付けた、仮の名前
 SAME_ASPECT = 0.6                # 観点の名前の語の重なりが、これ以上なら同じ観点
 # LLM の観点が足りないときに、重ならない物から足す
 SPARE_ASPECTS = ("全体像", "仕組みと種類", "実績と数値", "費用と効果", "課題と失敗例", "規則と標準", "ほかの選択肢との比較", "最近の動き")
@@ -97,6 +98,14 @@ class Outline:
         return {"objective": self.question[:500], "sub_questions": [a.name for a in self.aspects], "search_queries": [a.query for a in self.aspects],
                 "source_types": list(dict.fromkeys(source_types))[:6], "shape": "survey",
                 "intent": {k: v for k, v in (("assumptions", self.premises), ("target", self.target), ("asked", self.asked)) if v}}
+
+
+def _named(name: str, query: str) -> str:
+    """「通信事業者 A社」（検索語は Starlink …）の仮の名前を、検索語に替えた観点の名前。仮の名前のまま、章の名前になった。"""
+    if not _STAND_IN.search(name):
+        return name
+    head = _STAND_IN.sub("", name).strip(" の") or "候補"
+    return f"{head}（{query[:max(0, NAME_CHARS - len(head) - 2)].strip()}）"
 
 
 def _text(value: object, limit: int) -> str:
@@ -192,7 +201,7 @@ def at_home(rows: list[tuple[str, str]], core: str, *, half: bool) -> list[tuple
         return " ".join(dict.fromkeys([*words, *own, *(["相場"] if re.search("費用|価格|料金", name) else [])]))[:QUERY_CHARS] if words else ""
 
     away = [i for i, (name, query) in enumerate(rows) if not is_japanese(query) and not _LOCAL.search(name)]
-    kept = set(away[:len(rows) // 2] if half else away)
+    kept = {*(away[:len(rows) // 2] if half else away), *(i for i, (name, query) in enumerate(rows) if f"（{query[:10]}" in name)}      # 後ろは、検索語を名前にした観点
     return [(name, query if is_japanese(query) or i in kept else told(name) or query) for i, (name, query) in enumerate(rows)]
 
 
@@ -214,7 +223,8 @@ def same_subject(texts: list[str]) -> Callable[[str], bool]:
 def complete_outline(question: str, data: dict, *, premises: list[str] | None = None, fallback: str = "", year: int | None = None) -> Outline:
     """LLM の返事（欠けていてもよい）を、決まりで補って計画にする。純粋な関数。"""
     year = year or dt.date.today().year
-    rows = [(_text(a.get("name"), NAME_CHARS), _text(a.get("query"), QUERY_CHARS)) for a in data.get("aspects") or [] if isinstance(a, dict)]
+    rows = [(_text(a.get("name"), NAME_CHARS), _STAND_IN.sub("", _text(a.get("query"), QUERY_CHARS)).strip()) for a in data.get("aspects") or [] if isinstance(a, dict)]
+    rows = [(_named(name, query), query) for name, query in rows]
     aspects: list[Aspect] = []
     subject = plain_question(question)
 

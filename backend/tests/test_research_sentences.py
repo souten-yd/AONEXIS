@@ -189,3 +189,26 @@ def test_sentences_without_figures_can_be_borrowed_when_a_topic_is_thin():
     shelf = rs.Shelf([{"title": "事例", "url": "https://a.test/", "snippet": "休みを増やす制度をやめた理由は、取引先からの連絡に応えられなくなったことである。\n休みを増やす制度の試行は 2023 年に 12 社で行われた。"}])
     spoken = lambda **kw: " ".join(shelf.text(*p) for p in shelf.across([1], "休みを増やす制度 やめた理由", 800, 3, **kw))      # noqa: E731
     assert "取引先" not in spoken() and "取引先" in spoken(valued=False)
+
+
+def test_the_sentences_next_to_a_picked_one_go_with_it():
+    """目的: 値の条件や断りが隣の文に書いてあるとき、書き手に一緒に見せる。
+    根拠: 点の高い文だけを飛び飛びに渡していたら、「39 秒が 13 秒になる」の次の「これは計算例で、実測ではない」が見えず、実測として書いた。
+      伏せた採点の 4 回目で、間違いの多くがこの形だった（2026-12-25）。
+    対象: pick・Shelf.beside・Shelf.lines。評価: 前後の文が一緒に選ばれ、見出しの向こうと表の行は連れて来ない。間を飛ばした所に「…」が入る。字数の枠は守る。"""
+    filler = "この段落では、背景となる事柄を順番に説明しており、値は出てこない文が続いている。"
+    text = "\n\n".join(["## 速さ", filler, "読み込みの時間は、条件をそろえて比べると 39 秒が 13 秒になる。", "ただし、これは平均の待ち時間から求めた計算例で、測った値ではないと著者は書いている。", *[f"{i} 番目の補足。{filler}" for i in range(8)],
+                        "## 別の話", f"別の話の始め。{filler}"])
+    shelf = rs.Shelf([{"title": "", "source": "web", "snippet": text}])
+    own = shelf.sentences(1)
+    value = next(i for i, x in enumerate(own, 1) if "39 秒" in x.text)
+    room = sum(len(own[value - 1 + d].text) for d in (-1, 0, 1)) + 5
+    assert rs.pick(own, "読み込みの時間", room) == [value - 1, value, value + 1]
+    assert rs.pick(own, "読み込みの時間", len(own[value - 1].text)) == [value]
+    last = next(i for i, x in enumerate(own, 1) if x.text.startswith("7 番目"))
+    assert (1, last + 1) not in shelf.beside([(1, last)], 9_999) and own[last].text.startswith("## 別の話")
+    assert shelf.beside([(1, value)], 0) == [(1, value)] and shelf.beside([(1, value)], 9_999) == [(1, value - 1), (1, value), (1, value + 1)]
+    assert "…" in shelf.lines([(1, value), (1, value + 3)]) and "…" not in shelf.lines([(1, value), (1, value + 1)])
+    table = rs.Shelf([{"title": "", "snippet": FEES}])
+    row = next(s for s, x in enumerate(table.sentences(1), 1) if "一括払い" in x.text)
+    assert table.beside([(1, row)], 9_999) == [(1, row)]

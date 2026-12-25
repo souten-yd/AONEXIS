@@ -128,7 +128,18 @@ _BLANK = re.compile(r"\s*[（(](?:(?:特に)?(?:なし|無し|不明|記載な�
 _NOT_WRITTEN = re.compile(r"(?:記載|記述|言及)(?:は|が|の|も)?(?:なし|無し|ない|無い|見当たらない|ありません)[。.]?$")      # 「効果の数値の記載なし。」は、資料への感想で、分かったことではない
 _ABOUT_COUNT = re.compile(r"20\d\d\s?年|\d+\s?(?:選|つ|種類|社|製品|点|項目)")      # 前置きにも出る数（「2026年最新」「おすすめ10選」）
 _TABLE = re.compile(r"^\s*\|| \| [^|]*[^|\s] \| [^|]*[^|\s] \| |\d \| \d[^|]* \| \d")
-_NOTHING = re.compile(r"\W{0,6}(?:資料\s{0,2})?\[?\d{1,3}(?:\.\d{1,3}){0,2}\]?[\s.:：、]{0,4}(?:該当)?\s?(?:なし|無し)[。.]?")
+_NOTHING = re.compile(r"\W{0,6}(?:(?:資料\s{0,2})?\[?\d{1,3}(?:\.\d{1,3}){0,2}\]?[\s.:：、]{0,4})?(?:該当)?\s?(?:なし|無し)[。.]?")
+_HANDED = re.compile(r"\s*[（(]\s*\d{1,3}\.\d{1,3}(?:\s*[,，、・]\s*\d{1,3}\.\d{1,3})+\s*[)）]")      # 本文に残った文の番号の並び「（45.17, 17.17）」
+
+
+def _unnumbered(body: str, points: list[Point]) -> str:
+    """文の番号が本文に混じった所（「5.8, 5.30 5.8は…」「（45.17, 17.17）」）から、その番号を消す。自分の出典と同じ綴りで、行の頭にあるか、すぐ「は」が続く物だけ（「5.8 倍」は値）。"""
+    body = _HANDED.sub("", body)
+    own = "|".join(rf"{n}\.{s}" for n, s in points if s)
+    if own:
+        body = re.sub(rf"(?<![\d.])(?:{own})は、?", "", body)
+        body = re.sub(rf"^(?:(?:{own})(?![\d.])[\s,，、・]*)+(?![\s,，、・]|{_UNIT})", "", body)
+    return body.strip()
 
 
 def _tabular(body: str) -> bool:
@@ -146,7 +157,7 @@ def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
     for line in lines:
         points = [p for p in points_of(line) if p[0] in allowed]
         exact = {n for n, s in points if s}
-        body = _BLANK.sub("", _BULLET.sub("", unmarked(line)))
+        body = _BLANK.sub("", _unnumbered(_BULLET.sub("", unmarked(line)), points))
         if points and cited(line) and len(body) >= 6 and not _tabular(body) and not _NOT_WRITTEN.search(body) and not _MIXED.search(body) and not (_ABOUT_PAGE.search(body) and not re.search(r"\d", _ABOUT_COUNT.sub("", body))):
             own = out.setdefault(body, [])      # 同じ文は 1 行だけ。別の資料から同じ文を書いたなら、出典を足す（支えるかは照合が資料ごとに見る）
             own += [p for p in points if (p[1] or p[0] not in exact) and p not in own and len(own) < BACKERS]

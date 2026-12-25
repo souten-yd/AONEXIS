@@ -125,8 +125,19 @@ def _opened(sentences: list[Sentence], i: int) -> list[int]:
     return out
 
 
+def _beside(sentences: list[Sentence], i: int) -> list[int]:
+    """i 番目（0 始まり）の文のすぐ後と、すぐ前の文。同じ見出しの下の、普通の文だけ。
+    点の高い文だけを飛び飛びに渡すと、隣の文に書いてある断り（計算例・比べられない・設定の消し忘れが原因・対象は子ども）が書き手に見えず、
+    伏せた採点の 4 回目で、間違いの多くがこれだった（2026-12-25。docs/design-research-renewal.md §10）。"""
+    def plain(j: int) -> bool:
+        return 0 <= j < len(sentences) and "|" not in sentences[j].text and not _LINKS.search(sentences[j].text)
+    if "|" in sentences[i].text:
+        return []
+    return [j for j, new in ((i + 1, i + 1), (i - 1, i)) if plain(j) and not sentences[new].text.startswith("#")]
+
+
 def pick(sentences: list[Sentence], focus: str, room: int, places: list[str] | None = None) -> list[int]:
-    """focus に答える文の番号（1 始まり・文書の順）を、字数の枠に収まるだけ。同じ文の繰り返しは 1 つだけ。"""
+    """focus に答える文の番号（1 始まり・文書の順）を、すぐ前後の文ごと、字数の枠に収まるだけ。同じ文の繰り返しは 1 つだけ。"""
     kept = [i for i, s in enumerate(sentences, 1) if not _ABOUT_PAGE.search(s.text)]
     if sum(len(sentences[i - 1].text) for i in kept) <= room:
         return kept
@@ -140,6 +151,11 @@ def pick(sentences: list[Sentence], focus: str, room: int, places: list[str] | N
             chosen |= {j + 1 for j in whole}
             seen |= {sentences[j].text for j in whole}
             room -= sum(len(sentences[j].text) for j in whole)
+            for j in _beside(sentences, i):
+                if j + 1 in kept and j + 1 not in chosen and sentences[j].text not in seen and len(sentences[j].text) <= room:
+                    chosen.add(j + 1)
+                    seen.add(sentences[j].text)
+                    room -= len(sentences[j].text)
     return sorted(chosen)
 
 
@@ -268,12 +284,14 @@ class Shelf:
         return " ".join(out) or self.text(n, s)
 
     def lines(self, points: Iterable[Point], mark: Iterable[Point] = ()) -> list[str]:
-        """文を番号つきで並べる。見出しの所が変わるたびに、〔見出し〕の行を挟む。mark の文には「→」を付ける。"""
-        out, last, mark = [], ("", 0), set(mark)
+        """文を番号つきで並べる。見出しの所が変わるたびに〔見出し〕の行を、間の文を飛ばした所に「…」を挟む。mark の文には「→」を付ける。"""
+        out, last, before, mark = [], ("", 0), (0, 0), set(mark)
         for n, s in points:
             if (here := self.place(n, s)) and (here, n) != last:
                 out.append(f"〔{here}〕")
-            last = (here, n)
+            elif before[0] == n and s > before[1] + 1:
+                out.append("…")
+            last, before = (here, n), (n, s)
             out.append(f"[{n}.{s}] {'→ ' if (n, s) in mark else ''}{self.told(n, s)}")
         return out
 
@@ -292,6 +310,16 @@ class Shelf:
             if sum(m == n for m, _ in out) < per and len(self.text(n, s)) <= room:
                 out.append((n, s))
                 room -= len(self.text(n, s))
+        return sorted(out)
+
+    def beside(self, points: Iterable[Point], room: int) -> list[Point]:
+        """points と、それぞれのすぐ前後の文（足す分は room 字まで）。"""
+        out = set(points)
+        for n, s in sorted(out):
+            for j in _beside(self.sentences(n), s - 1):
+                if (n, j + 1) not in out and len(self.text(n, j + 1)) <= room:
+                    out.add((n, j + 1))
+                    room -= len(self.text(n, j + 1))
         return sorted(out)
 
     def nearest(self, n: int, claim: str, count: int = 1) -> list[int]:

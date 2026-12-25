@@ -63,3 +63,15 @@ def test_queries_for_software_used_everywhere_stay_in_english_and_words_are_not_
     plan = {"aspects": [{"name": "規模ごとの費用", "query": "pgvector vs vector database cost comparison"}], "ja": ["pgvector 比較"], "phrases": ["pgvector"]}
     assert ro.complete_outline("pgvector と専用のデータベースのどちらを使うか。規模ごとの費用", plan).aspects[0].query == "pgvector vs vector database cost comparison"
     assert ro.at_home([("規模ごとの費用", "cost by size")], "蓄電池 導入", half=False) == [("規模ごとの費用", "蓄電池 規模 費用 相場")]
+
+
+def test_a_stand_in_name_is_replaced_by_what_is_searched():
+    """目的: 章の名前だけで、何の話かが分かる。
+    根拠: スマートフォンと衛星の問いで「通信事業者 A社」「B社」「C社」（検索語は Apple・Starlink・AST SpaceMobile）がそのまま章の名前になり、違いが読み取れなかった（2026-12-25 の伏せた採点）。
+    対象: complete_outline。評価: 仮の名前は検索語に替わり、別々の観点のまま残る。会社の名前の一部（「NTT社」「B2B」）は変えない。"""
+    rows = {"通信事業者 A社": "Apple Satellite Connectivity", "通信事業者 B社": "Starlink Smartphone Connectivity", "〇〇社の料金": "AST SpaceMobile price", "NTT社の計画": "NTT 衛星 計画"}
+    out = ro.complete_outline("スマートフォンと衛星の直接通信は、会社ごとにどう違うか", {"aspects": [{"name": n, "query": q} for n, q in rows.items()], "ja": ["スマートフォン 衛星 直接通信"]})
+    names = [a.name for a in out.aspects][:4]
+    assert names[0].startswith("通信事業者（Apple") and names[1].startswith("通信事業者（Starlink") and not any("A社" in n or "B社" in n or "〇" in n for n in names) and names[3] == "NTT社の計画"
+    assert out.aspects[1].query.endswith("Starlink Smartphone Connectivity") and "（" not in out.aspects[1].query
+    assert all(len(n) <= ro.NAME_CHARS and n.count("（") == n.count("）") for n in names)
