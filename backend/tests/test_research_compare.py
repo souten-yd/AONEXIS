@@ -177,6 +177,8 @@ def test_a_product_of_another_kind_is_not_a_value_of_the_thing():
     assert [v.split("（")[0] for v in values(made["cells"][HEAT]["寿命"])] == ["約 7 年"]
     frame = asyncio.run(rcmp.scope("MySQL と PostgreSQL の違い", pages, Llm(scope={**SCOPE, "sort": ["乾燥機"]}), 8))
     assert frame.sort == () and rcmp.Finder(Shelf(pages), frame).sort is None
+    wide = asyncio.run(rcmp.scope(QUERY, pages, Llm(scope={**SCOPE, "sort": ["乾燥機", "clothes dryer", "heater"]}), 8))
+    assert wide.sort == ("乾燥機", "clothes dryer")      # はっきりした呼び方があれば、部品にも使う広い 1 語では探さない
 
 
 def test_a_general_value_called_research_by_the_llm_is_still_compared():
