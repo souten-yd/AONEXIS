@@ -28,12 +28,17 @@ def test_the_topic_is_read_from_the_head_of_the_question():
     assert ro.with_topic("bus driver shortage", heads, topic) == "bus driver shortage"
 
 
-def test_a_cost_in_this_country_is_searched_in_the_language_of_the_question():
-    """目的: 費用・保険・始める時期のように国で変わる観点を、問いの言語で探す。
-    根拠: 近視の問いで、検索語が全部英語になり、費用がドルとユーロの研究の値ばかりになった（2026-12-25 の実物）。
-    対象: at_home・complete_outline。評価: 効果の観点の英語はそのまま、費用と時期だけが日本語になる。英字の名前の物（pgvector）・英語の問い・もう日本語の検索語は変えない。"""
+def test_what_differs_by_country_is_searched_in_the_language_of_the_question():
+    """目的: 費用・始める時期・会社の実例のように国で変わる観点を、問いの言語で探す。
+    根拠: 近視の問いで費用がドルとユーロの研究の値ばかりになり、中小企業の生成 AI の問いで日本の会社の実例が 1 つも集まらなかった（2026-12-25 の実物の計画をそのまま使う）。
+    対象: at_home・complete_outline。評価: 研究の問いでは効果の観点の英語を残し、費用と時期だけを替える。研究でない問いでは、英語は半分まで。英字の名前の物（Pgvector）と日本語の検索語は変えない。"""
     rows = [{"name": "点眼薬の効果", "query": "atropine eye drops myopia control efficacy"}, {"name": "各手法の費用", "query": "myopia control methods cost comparison"}, {"name": "開始時期の目安", "query": "optimal timing myopia control"}]
-    out = ro.complete_outline("子どもの近視が進むのを抑える方法と、それぞれの効果・費用・始める時期", {"aspects": rows, "ja": ["子ども 近視 進行抑制 方法 効果 費用"], "en": ["myopia control children"], "phrases": ["myopia control"]})
-    assert [a.query for a in out.aspects][:3] == ["atropine eye drops myopia control efficacy", "子ども 近視 進行抑制 費用 相場", "子ども 近視 進行抑制 時期"]
+    study = ro.complete_outline("研究で確かめられた、子どもの近視が進むのを抑える方法と、それぞれの効果・費用・始める時期", {"aspects": rows, "ja": ["子ども 近視 進行抑制 方法 効果 費用"], "en": ["myopia control children"], "phrases": ["myopia control"]})
+    assert [a.query for a in study.aspects][:3] == ["atropine eye drops myopia control efficacy", "子ども 近視 進行抑制 費用 相場", "子ども 近視 進行抑制 開始時期"]
+    names = {"導入失敗の理由": "failure reasons", "成功企業の施策": "success case studies", "データ整備の状況": "data preparation issues", "人材・教育の課題": "skill gap", "コストと投資対効果": "ROI challenges", "セキュリティとリスク": "security risks"}
+    work = ro.complete_outline("中小企業で生成AIの導入がうまくいかない理由は何か。うまくいった会社は何をしたか",
+                               {"aspects": [{"name": n, "query": f"SME generative AI {q}"} for n, q in names.items()], "ja": ["中小企業 生成AI 導入 失敗理由 成功事例"], "phrases": ["generative AI"], "kinds": ["general"]})
+    asked = [a.query for a in work.aspects]
+    assert asked[0].startswith("中小企業 生成AI") and "失敗" in asked[0] and asked[1].startswith("中小企業 生成AI") and "成功企業" in asked[1] and sum(ro.is_japanese(q) for q in asked) >= 3
     named = ro.complete_outline("Postgres の Pgvector はどこまで使えるか。費用も", {"aspects": [{"name": "費用", "query": "Pgvector cost"}], "ja": ["Pgvector 費用 比較"], "phrases": ["Pgvector"]})
-    assert named.aspects[0].query == "Pgvector cost" and ro.at_home("費用", "近視 費用", "近視 費用") == "近視 費用"
+    assert named.aspects[0].query == "Pgvector cost" and ro.at_home([("費用", "近視 費用")], "近視 費用", half=True) == [("費用", "近視 費用")]

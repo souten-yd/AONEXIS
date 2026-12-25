@@ -42,6 +42,7 @@ INSTEAD = 3             # 言い切れなかった答え 1 つの代わりに置
 SAID = 0.6              # 語のこれだけが重なれば、もう書いた事
 _CHANGE = re.compile(r"減|増え|増加|短縮|改善|向上|低下|上昇|抑制|抑え|伸び|延び|早ま|速く|[良悪高低長短]くな")
 _JARGON = re.compile(r"\b(?:MD|RR|OR|HR|SMD|CI|SD|SE)\b|オッズ比|信頼区間|\bp\s*[<=＜]")      # 統計の言葉のままの値。結論では、ほかに行があればそちらを先にする
+_NO_SUBJECT = re.compile(r"^[^。はがも]{2,24}(?:の場合|において|の場面で)、?[^。はがも]*[。]?$")
 _YET = re.compile(r"見込|予想|予測|想定|目指|目標|予定|必要とされ")      # まだ起きていない事。数値があっても、答えの代わりにはならない
 _NONE = re.compile(r"(?m)^\W{0,8}無し\s{0,4}((?:\d{1,2}(?!\d)[\s,、，・]{0,4})+)[。.]?\s*$")
 _KIND = {"パ": "%", **{u: u for u in ("%", "割", "倍", "年", "日", "時", "分", "秒", "円", "℃")}}      # 取り違えると意味の変わる単位（figures の単位の頭）
@@ -189,8 +190,8 @@ def check_prompt(written: list[tuple[str, list[int]]], rows: list[dict]) -> str:
 
 
 def proved(raw: str, written: list[tuple[str, list[int]]], rows: list[dict]) -> list[int]:
-    """言い切れると答えのあった物の番号（0 始まり）。返事が無い物は、確かめていないので使わない。使った行に無い数値のある答えは、「はい」でも使わない。"""
+    """言い切れると答えのあった物の番号（0 始まり）。返事が無い物は、確かめていないので使わない。主語の無い答え（「中小企業の場合、〜の両輪で構成されます」）も使わない。使った行に無い数値のある答えは、「はい」でも使わない。"""
     told = {int(n): word for n, word in re.findall(r"(?m)^\W{0,8}(?:答え)?\s{0,4}(\d{1,2})\s{0,4}[:.)、]?\s{0,4}(はい|いいえ)", unicodedata.normalize("NFKC", raw))}
     if len(written) == 1 and not told and (only := re.match(r"\W{0,8}(はい|いいえ)", raw)):      # 1 つだけ聞くと、番号を付けないことがある
         told = {1: only[1]}
-    return [i for i, (text, used) in enumerate(written) if told.get(i + 1) == "はい" and not _unseen(text, " ".join(rows[n]["text"] for n in used)) and not _swapped(text, [rows[n]["text"] for n in used], [r["text"] for r in rows])]
+    return [i for i, (text, used) in enumerate(written) if told.get(i + 1) == "はい" and not _NO_SUBJECT.match(text) and not _unseen(text, " ".join(rows[n]["text"] for n in used)) and not _swapped(text, [rows[n]["text"] for n in used], [r["text"] for r in rows])]

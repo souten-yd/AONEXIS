@@ -63,7 +63,7 @@ SYSTEM = (
     "  答えになる物の名前を聞いている問い（どの方法が効くか・何が原因か・何が壁か）では、答えの候補を種類ごとに具体の名前で分ける。腰痛を和らげる方法なら「運動療法」「痛み止めの薬」「温めと冷やし」「手術」「認知行動療法」「鍼と整体」。分野でいちばん確かとされる候補を必ず入れる。"
     "「効果のある方法」「方法ごとの効果」のような、問いの言い換えだけの観点は作らない（どんな候補があるかを知らないまま探すことになり、中身のある資料に届かない）。進み具合・費用・対象など、候補ではない事も一緒に聞かれていれば、それは 1 つずつ観点にして先に並べる。体に使う物・受ける治療の問いでは、「副作用と危険」を 1 つの観点にする。\n"
     "  どちらでも、依頼が聞いていない話（会社や製品の一覧・市場の規模など）は入れない。\n"
-    "  query には、調べる対象の名前と、その観点に固有の語と、欲しい証拠の語（メタ解析・有効率・相場・事例・統計など）を入れる（対象の名前を抜くと、ほかの分野の資料が混ざる）。暮らす国で変わる観点（費用・保険・補助・規則・始める年齢）と、日本の市場・会社・現場の観点は日本語で、世界の技術・研究の観点は英語で書く。うまくいかなかった理由・続かなかった理由の観点は、取り組みの具体の名前と「失敗事例」「やめた理由」で探す。\n"
+    "  query には、調べる対象の名前と、その観点に固有の語と、欲しい証拠の語（メタ解析・有効率・相場・事例・統計など）を入れる（対象の名前を抜くと、ほかの分野の資料が混ざる）。日本語の依頼なら、日本語で書く。英語で書くのは、研究の結果（薬や治療の効果など）と、世界で使われる製品・技術の性能の観点だけで、多くても半分まで。暮らす国で変わる観点（費用・保険・補助・規則・始める年齢）と、会社・店・施設の実例や失敗の観点は、必ず日本語。うまくいかなかった理由・続かなかった理由の観点は、取り組みの具体の名前と「失敗事例」「やめた理由」で探す。\n"
     "- ja・en: 問い全体の検索語を、日本語と英語で 2 本ずつ。2 本目は、別の言い方・専門の語・正式な名前で言い換え、1 本目と同じ語をなるべく使わない。日本の話なら、英語の検索語に Japan を入れる。\n"
     "- phrases: 論文の題名や要旨にそのまま出てくる、英語の名詞の句を 2 個。1 個目は対象の名前だけ、2 個目は知りたい性質だけ（全固体電池の寿命なら solid-state battery と cycle life）。\n"
     "- kinds: 問いの種類。" + "、".join(f"{k}＝{v}" for k, v in KINDS.items()) + "。当てはまる物だけ。\n"
@@ -168,16 +168,21 @@ def with_topic(query: str, heads: list[str], topic: str) -> str:
     return query if any(len(_PLAIN.sub("", w)) > 1 for w in own) else " ".join([first, topic, *rest])[:QUERY_CHARS]
 
 
-_LOCAL = re.compile(r"費用|価格|料金|相場|値段|保険|制度|補助|助成|法律|規制|規則|時期|年齢")
+_COMMON = {"AI", "IT", "DX", "ICT", "IoT", "SNS", "PC", "EC", "EV", "LED", "CO2", "CT", "MRI", "Web", "Wi-Fi", "WiFi"}      # 英字でも、日本語の文でふつうに使う言葉。これだけなら、英字の名前の物の話ではない
+_LOCAL = re.compile(r"費用|価格|料金|相場|値段|保険|制度|補助|助成|法律|規制|規則|時期|年齢|企業|会社|店|施設|失敗|成功|人材|教育")
 
 
-def at_home(name: str, query: str, core: str) -> str:
-    """費用・保険・始める時期のように国で変わる観点を英語で探す検索語を、日本語に替える（近視の治療の費用が、ドルとユーロばかりになった。2026-12-25）。"""
-    found = _LOCAL.search(name)
-    if not found or is_japanese(query):
-        return query
-    words = [w for w in core.split() if len(_PLAIN.sub("", w)) > 1 and found[0] not in w][:3]
-    return " ".join([*words, found[0], *(["相場"] if found[0] in ("費用", "価格", "料金", "値段") else [])])[:QUERY_CHARS] if words else query
+def at_home(rows: list[tuple[str, str]], core: str, *, half: bool) -> list[tuple[str, str]]:
+    """日本語の問いの観点（名前, 検索語）のうち、英語で探す物を日本語に替える。費用・始める時期・会社の実例のように国で変わる観点は全部。half なら、ほかも英語を半分までにする。
+    近視の治療の費用がドルとユーロばかりになり、中小企業の生成 AI の問いでは、日本の会社の実例が 1 つも集まらなかった（2026-12-25）。"""
+    def told(name: str) -> str:
+        words = [w for w in core.split() if len(_PLAIN.sub("", w)) > 1 and w not in name][:3]
+        own = [w for w in re.split(r"[の・、と\s]+", name) if len(w) > 1 and not re.fullmatch(r"(?:各|それぞれ).*|目安|状況|具体.*", w)]
+        return " ".join(dict.fromkeys([*words, *own, *(["相場"] if re.search("費用|価格|料金", name) else [])]))[:QUERY_CHARS] if words else ""
+
+    away = [i for i, (name, query) in enumerate(rows) if not is_japanese(query) and not _LOCAL.search(name)]
+    kept = set(away[:len(rows) // 2] if half else away)
+    return [(name, query if is_japanese(query) or i in kept else told(name) or query) for i, (name, query) in enumerate(rows)]
 
 
 def kinds_of(question: str) -> list[str]:
@@ -241,8 +246,8 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
                 and distinct([query], [a.query for a in aspects]):
             aspects.append(Aspect(name, query))
 
-    for name, query in rows:
-        add(name, fit(at_home(name, query, core) if ja and is_japanese(question) and not names else query))
+    for name, query in at_home(rows, core, half="academic" not in kinds) if ja and is_japanese(question) and not set(names) - _COMMON else rows:
+        add(name, fit(query))
     for name in SPARE_ASPECTS:
         if len(aspects) >= MIN_ASPECTS:
             break
