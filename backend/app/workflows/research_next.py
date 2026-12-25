@@ -95,7 +95,8 @@ def chapter(text: str, *, query: str, titles: list[str], rows: list[Row], differ
     """返事を章にする。「無い」と言えるだけの物を見ていないことは、モデルの書き方に任せず必ず出す。"""
     head, found, rest = tidy(text).partition(NEXT_HEAD)
     unknown = [line for item in _items(head) if not _bare(unmarked(item), titles) and (line := _checked(item, rows, query))]
-    asks = [_spoken(item) for item in _items(rest)]
+    plain = "\n".join(f"- {line.strip()}" for line in rest.splitlines() if line.strip() and not re.match(r"\s*[#>]", line))      # 「- 」を付けずに 1 行ずつ書いた返事
+    asks = [_spoken(item) for item in _items(rest) or _items(plain)]
     asks = [a for a in asks if not _bare(a, titles)] or asks
     parts = [f"## {NEXT_TITLE}", f"{UNKNOWN_HEAD}", LIST_ONLY + (f"\n{lost}" if lost else ""),
              "\n".join(f"- {x}" for x in (unknown or _by_rule(differ, thin))[:MAX_ITEMS])]

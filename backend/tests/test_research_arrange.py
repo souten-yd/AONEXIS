@@ -247,6 +247,14 @@ def test_source_numbers_used_as_words_stay_readable():
     assert "- 資料 5 と資料 6 とで、工事費を含む相場の下限が 110万円と80万円とで違う。" in out and "- 資料 5 の相場が、どの容量の物か分からない。" in out
 
 
+def test_next_questions_written_without_a_bullet_are_kept():
+    """「次に掘る所」の行だけ「- 」を付けずに書く返事が 3 回続き、章と画面の「掘る」の元が消えていた（2026-12-25 の実物）。見出しと引用の行は問いにしない。"""
+    asks = ["2026年7月10日から8月8日の太陽光＋蓄電池の設置総額の調査条件を調べる。", "主要6メーカーの補助金込みの実質負担額の比較。"]
+    text = f"{rnext.UNKNOWN_HEAD}\n- 相場がどの容量の物か分からない。[5.1]\n\n{rnext.NEXT_HEAD}\n" + "\n".join(asks) + "\n> 補足"
+    out = rnext.chapter(text, query="蓄電池", titles=["価格"], rows=[(ROWS[4], [5])], differ=[], thin=[])
+    assert out.endswith(f"{rnext.NEXT_HEAD}\n\n" + "\n".join(f"- {a}" for a in asks)) and len(rnext.next_questions(out)) == 2
+
+
 def test_rows_about_the_same_fact_stand_next_to_each_other():
     """出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。"""
     same = ["国の補助金は2026年5月29日に予算に達して終了した。", "国の補助金の受付は5月29日に終わった。", "国の家庭用蓄電池の補助金は終了した。"]
