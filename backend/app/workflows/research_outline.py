@@ -38,6 +38,7 @@ _RULES_RE = re.compile(r"医療法(?!人)|法(?:令|律|改正|的)|[^\W\d_方�
 _TECH_RE = re.compile(r"実装|ライブラリ|サーバー?|データベース|アルゴリズム|プログラム|ソフトウェア|機械学習|深層学習|言語モデル|推論|コード|"
                       r"\b(?:API|SDK|GPU|CPU|LLM|SQL|OSS|HTTP|Python|Rust|Linux|Docker|Kubernetes|framework|library|inference|open[- ]source)\b", re.I)
 _NEW_RE = re.compile(r"最近|最新|新しい|動向|動き|トレンド|今後|登場|\b(?:latest|recent|emerging|trends?|new)\b", re.I)
+_NOW_RE = re.compile(r"いま|今(?![後回])|現在|現状|最新|最近|どこまで(?:進|来)")
 # 依頼の言い回し（検索語に要らない部分）
 _REQUEST_RE = re.compile(r"(?:に?ついて|を|は)?[、,\s]{0,5}(?:広く浅く|詳しく|簡単に|わかりやすく|分かりやすく|できるだけ|網羅的に)?[、,\s]{0,5}"
                          r"(?:教えて|調べて|調査して|まとめて|整理して|説明して|比較して|解説して|知りたい|お願い)(?:ください|下さい|ほしい|欲しい|します|です)?[。.!！?？\s]*$")
@@ -105,7 +106,8 @@ def _named(name: str, query: str) -> str:
     if not _STAND_IN.search(name):
         return name
     head = _STAND_IN.sub("", name).strip(" の") or "候補"
-    return f"{head}（{query[:max(0, NAME_CHARS - len(head) - 2)].strip()}）"
+    room = max(0, NAME_CHARS - len(head) - 2)
+    return f"{head}（{query if len(query) <= room else query[:room + 1].rsplit(' ', 1)[0][:room]}）"      # 語の途中では切らない
 
 
 def _text(value: object, limit: int) -> str:
@@ -279,6 +281,8 @@ def complete_outline(question: str, data: dict, *, premises: list[str] | None = 
         add(name, f"{core} {name.replace('と', ' ')}"[:QUERY_CHARS])
     if is_japanese(question) or ja:
         ja = distinct([*ja, " ".join(nouns), " ".join([*nouns[:2], "課題", "比較"]), subject])[:2]
+        if _NOW_RE.search(question) and not re.search(r"20\d\d", ja[0]):      # 「いま何ができるか」。年を入れないと、始まる前の記事が先に並び、もう始まったサービスを「これから」と書いた
+            ja[0] = f"{ja[0]} {year}年"
     # 英語は訳せないので、手元にある英字の語（英語の句・問いの中の英字）から作る。無ければ英語なし
     latin = " ".join(phrases) or " ".join(re.findall(r"[A-Za-z][\w.+-]*(?: [A-Za-z][\w.+-]*)*", question))
     if latin:

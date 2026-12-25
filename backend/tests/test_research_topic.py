@@ -74,4 +74,14 @@ def test_a_stand_in_name_is_replaced_by_what_is_searched():
     names = [a.name for a in out.aspects][:4]
     assert names[0].startswith("通信事業者（Apple") and names[1].startswith("通信事業者（Starlink") and not any("A社" in n or "B社" in n or "〇" in n for n in names) and names[3] == "NTT社の計画"
     assert out.aspects[1].query.endswith("Starlink Smartphone Connectivity") and "（" not in out.aspects[1].query
+    assert ro._named("通信事業者 C社", "AST SpaceMobile Smartphone Service Japan coverage").endswith("（AST SpaceMobile Smartphone）")      # 語の途中で切らない
     assert all(len(n) <= ro.NAME_CHARS and n.count("（") == n.count("）") for n in names)
+
+
+def test_a_question_about_now_is_searched_with_the_year():
+    """目的: 「いま」を聞く問いで、始まる前の古い記事ばかりを集めない。
+    根拠: 「日本でいま何ができるか」の問いで、2025 年の予告の記事から、もう始まっているサービスを「これから開始」と結論に書いた（2026-12-25 の伏せた採点）。
+    対象: complete_outline。評価: いま・現在を聞く問いだけ、日本語の 1 本目に年が付く。年がもう書いてあれば足さず、「今後」「今回」は数えない。"""
+    first = lambda question, ja="衛星 直接通信 日本": ro.complete_outline(question, {"ja": [ja]}, year=2026).ja[0]
+    assert first("衛星の直接通信は、日本でいま何ができるか") == "衛星 直接通信 日本 2026年" and first("衛星の直接通信の現状", "衛星 2025年 現状") == "衛星 2025年 現状"
+    assert first("衛星の直接通信は今後どうなるか") == first("衛星の直接通信の費用") == "衛星 直接通信 日本"
