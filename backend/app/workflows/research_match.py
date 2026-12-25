@@ -66,7 +66,8 @@ def tones(text: str) -> frozenset[str]:
 
 
 def shown(value: float, unit: str) -> str:
-    """人に見せる数値（1900000 円 → 190万円）。"""
+    """人に見せる数値（1900000 円 → 190万円）。単位の頭だけの片仮名（トークンの「ト」）は出さない。"""
+    unit = "" if re.fullmatch(r"[ァ-ヶ]", unit) else unit
     for size, name in ((1e12, "兆"), (1e8, "億"), (1e4, "万")):
         if value >= size:
             return f"{value / size:.10g}{name}{unit}"
