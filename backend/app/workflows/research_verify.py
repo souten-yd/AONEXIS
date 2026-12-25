@@ -220,7 +220,7 @@ def _tried(sources: list[dict], usable: dict[int, str]) -> list[tuple[int, str, 
 # ---- 重要度 ----------------------------------------------------------------------------------------------
 _COMPARE = re.compile(r"比べ|比較|より(?:も)?(?:高|低|大|小|優|劣|薄|厚)|上回|下回|倍|優れ|劣る|vs\.?|versus|higher|lower|exceed", re.I)
 _CONCLUDE = re.compile(r"推奨|べき|必要|結論|採用|選定|設計|優先|望まし|最適|recommend|should|must", re.I)
-_STRAY_MARK = re.compile(r"\[R[A-Za-z]\d{0,3}\]|\[R\d{1,3}\]")
+STRAY_MARK = re.compile(r"\[R[A-Za-z]\d{0,3}\]|\[R\d{1,3}\]")
 
 
 def claim_priority(claim: dict) -> int:
@@ -243,9 +243,9 @@ def claim_priority(claim: dict) -> int:
 
 
 # ---- 出典の番号の崩れ ----------------------------------------------------------------------------------------
-def citation_issues(report: str, source_count: int) -> dict:
-    """英字の印（[RD]・[RA]・[R12]）と、範囲外の番号（[0]・[100]）を数える。生成側の誤り。"""
-    letters = _STRAY_MARK.findall(report)
+def citation_issues(report: str, source_count: int, removed: list[str] | None = None) -> dict:
+    """英字の印（[RD]・[RA]・[R12]）と、範囲外の番号（[0]・[100]）を数える。生成側の誤り。removed は、本文から先に消した英字の印。"""
+    letters = [*(removed or []), *STRAY_MARK.findall(report)]
     out_of_range = [int(n) for n in _CITE.findall(report) if not 1 <= int(n) <= source_count]
     return {"total": len(letters) + len(out_of_range), "letter": len(letters), "out_of_range": len(out_of_range),
             "examples": sorted(set(letters))[:6] + [f"[{n}]" for n in sorted(set(out_of_range))[:4]]}

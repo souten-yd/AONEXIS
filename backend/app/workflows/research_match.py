@@ -48,10 +48,10 @@ def normal(text: str) -> str:
 
 
 def figures(text: str) -> list[tuple[float, str, int]]:
-    """(値, 単位の頭, 位置) の一覧。範囲（110~260万円）の前の数には、後ろの位取りと単位を足す。text は normal() を通した物。"""
+    """(値, 単位の頭, 位置) の一覧。範囲や移り変わり（110~260万円・13.9→12.1万円）の前の数には、後ろの位取りと単位を足す。text は normal() を通した物。"""
     found = [[float(m[1]), m[2], (m[3] or ""), m.start(), m.end()] for m in _FIGURE.finditer(text)]
     for left, right in zip(reversed(found[:-1]), reversed(found[1:])):
-        if not left[1] and not left[2] and re.fullmatch(r"\s*[~\-–]\s*", text[left[4]:right[3]]):
+        if not left[1] and not left[2] and re.fullmatch(r"\s*[~\-–→]\s*", text[left[4]:right[3]]):
             left[1], left[2] = right[1], right[2]
     out = []
     for value, scale, unit, at, _ in found:
