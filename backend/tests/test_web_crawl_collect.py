@@ -248,6 +248,7 @@ def test_collected_pages_go_into_knowledge_once_per_url(site, monkeypatch):  # n
     seen = []
 
     async def pdf(collection, path, **options):
+        assert options["describe_figures"] is False      # まとめて入れるときは、図の説明（手元の画像モデル）を後回しにする
         seen.append((collection, path.read_bytes(), options["url"], options["ext_id"]))
         return {"doc_id": 7}
 

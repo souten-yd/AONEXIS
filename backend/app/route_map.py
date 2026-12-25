@@ -270,7 +270,7 @@ ROUTES: tuple[Route, ...] = (
           _o("workflows/chat_persist.py", "workflows/chat_tools.py", "knowledge/context.py", "knowledge/documents.py", "knowledge/access_gate.py", "security/chat_local.py", "security/caller_tier.py"), "assistant",
           "呼び手の区分は caller_tier（この PC の確認済みユニット・home_lan の手元のノード＝ローカル／それ以外＝外部）。ローカルは守る資料も引き（意味検索も使う。埋め込みがローカルのときだけ）、読んだら会話に鍵を付ける。"
           "自分の案件・アイデアは鍵のある会話だけ。外部のモデルの会話は守る資料が出ない。鍵の会話で外部のモデルを選ぶと置き換えず 409（chat_local.require_local_choice）。"
-          "Noesis の行も unified_search の入口で足す（noesis_section）。"),
+          "並べ方は串刺し検索と同じ式（unified_search.score_pool: 合算の順位＋並べ直し＋問いの性格）で、関所を通った行の順番だけを変える（2026-12-26）。Noesis の行も unified_search の入口（noesis_rows）で、手元の検索と並べて引く。"),
     Route("asst-memory", "assistant", "knowledge", "api", "AI アシスタントの記憶（会話から作る・system へ注入する。ローカル LLM だけで作り、秘密・特許の流れは protected）",
           ("confidential", "local_only"), _o("workflows/chat_persist.py", "memory/service.py", "memory/store.py"), "assistant",
           "記憶は 0 件（最終更新 11/23）。知識の kind=memory へ寄せるかは配線の統廃合 Z1 で決める。作る LLM は手元だけ"),

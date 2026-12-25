@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 539 ファイル、6414 テスト（目的の未記入 7 ファイル）
+- backend: 542 ファイル、6452 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、624 テスト
 
 ## backend（backend/tests）
@@ -642,6 +642,16 @@
 - `test_frontend_and_backend_share_the_routing_words` — 画面とサーバーが同じ語の表を読む（ずれると判定が食い違う）。
 - `test_llm_plan_can_choose_deep`
 
+### backend/tests/test_assistant_search_order.py
+
+目的: AI の文脈の検索（context.search_and_build）の並べ方の試験。 目的: AI アシスタント・Nexarch のリーダー・特許の AI 支援が使う検索が、Knowledge の画面の串刺し検索と同じ式（unified_search.score_pool）で 並べ直されること。並べ直しは順番を変えるだけで、関所で外れた資料を戻したり、番号が一致した文書を下げたりしないこと。 根拠: 2026-12-26 利用者「検索の効率化」。同じ 53 問で、AI の道だけ MRR が 0.16 低かった（並べ直しが無かった）。直して R@5 0.73→0.85・MRR 0.60→0.70。 対象: file:backend/app/knowledge/context.py, file:backend/app/knowledge/unified_search.py, file:backend/app/knowledge/documents.py
+
+- `test_reranker_decides_the_order`
+- `test_rerank_never_sees_or_returns_what_the_gate_removed`
+- `test_exact_number_stays_first`
+- `test_fulltext_only_does_not_call_the_reranker`
+- `test_noesis_is_asked_while_the_local_search_runs` — Noesis の答えを待つ時間を、手元の検索の時間に重ねる。番号は手元の資料の続きから振る。
+
 ### backend/tests/test_atlas_modern.py
 
 目的: 目的: 現代語の層（knowledge/atlas_modern.py・計画 §11.4 の 1 の表記の現代化）と、P2 のチャンク（atlas_chunks.py）の試験。ネットへ出ない。 守ること: - 規則だけ（LLM なし・語の辞書なし）。変えた箇所は edits に残り、revert で原文へ完全に戻せる（原文は一字も変えずに持つための検算）。 - 入れてはいけない規則（誤変換しやすいもの）を、反例の試験として残す（くわ・づ・かう・ならう・外来語のカタカナ・助詞の へ・ひとり・彼はずっと）。 - OCR の行の例で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。 - P2 のチャンクは原文と現代語の層が一対一。章は見出しで区切る。 根拠: 2026-12-11 計画 §11.4（原文は一字も変えない・知識は現代語の層で書く）・利用者「誤変換しやすい規則は入れない」。
@@ -899,6 +909,10 @@
 - `test_refresh_job_uses_no_vlm_unless_a_vlm_stage_is_chosen`
 - `test_refresh_api_plan_by_stage_and_refs`
 - `test_progress_never_writes_a_db_row_for_a_job_nobody_created` — 目的: jobs.create を通らない Job（試験や呼び出し側が直接作った物）の set_progress が DB に行を作らない。
+- `test_parallel_first_open_parses_the_layout_once`
+- `test_graph_list_builds_only_the_requested_window`
+- `test_detail_reads_the_document_once_and_keeps_stale_marks`
+- `test_light_asset_read_refuses_missing_and_trashed_documents`
 
 ### backend/tests/test_bootstrap_retired_app.py
 
@@ -2546,6 +2560,7 @@
 - `test_summary_is_remembered_and_rebuilt_when_source_changes`
 - `test_sections_find_pages_and_headings`
 - `test_news_translate_order_cache_noesis_then_llm`
+- `test_is_english_counts_the_same_as_one_char_at_a_time` — 目的: 英語かの判定を速い数え方にしても、1 字ずつ数えた結果と同じ。根拠: 2026-12-26 の計測で translate-info の大半がこの判定だった。
 
 ### backend/tests/test_docextract.py
 
@@ -2880,7 +2895,7 @@
 - `test_broken_library_asks_for_reinstall`
 - `test_update_check_compares_with_pypi`
 - `test_install_all_in_a_category_runs_one_job`
-- `test_search_category_lists_the_search_components` — 検索と収集に、検索エンジン（SearXNG）・本文抽出・robots.txt・JS ページ用のブラウザが並ぶ。
+- `test_search_category_lists_the_search_components` — 検索と収集に、検索エンジン（SearXNG）・本文抽出・JS ページ用のブラウザが並ぶ。
 - `test_searxng_is_managed_by_its_setup_script_and_not_uninstalled_here`
 - `test_browser_is_this_pcs_chrome_and_nothing_is_downloaded` — Web 収集のブラウザは、この PC の Chrome を使う（Playwright 用の Chromium を別に入れない）。
 - `test_install_only_the_checked_features`
@@ -3419,6 +3434,7 @@
 - `test_given_up_graph_is_kept_as_an_image`
 - `test_raising_the_tier_rereads_and_the_image_stays_as_a_version`
 - `test_quality_api_lists_tiers_and_saves_the_default`
+- `test_region_png_keeps_pixels_and_uses_slow_compression_only_near_the_limit` — 目的: VLM へ渡す PNG を速い圧縮にしても画素は同じで、上限を超えそうなときは従来どおり最小化を試す。
 
 ### backend/tests/test_ingest_stage1.py
 
@@ -6141,6 +6157,7 @@
 - `test_deadlines_and_claim_elements_follow_japanese_practice`
 - `test_case_lifecycle_over_api`
 - `test_search_and_claim_chart_use_the_shared_knowledge`
+- `test_prior_art_search_keeps_to_publications_and_never_asks_noesis` — 目的: 先行文献の検索と「案件に近い公報」に、ニュース・規格・自分のメモが混ざらないこと。範囲を広げたときも、ニュースは出ないこと。
 - `test_assist_refuses_without_a_verified_local_model`
 - `test_assist_runs_local_only_and_is_saved_as_unreviewed_inference`
 - `test_patentbuddy_is_gone_from_the_catalog_and_retired_when_installed`
@@ -8854,7 +8871,7 @@
 - `test_crawl_discovery_stays_same_origin_and_rejects_dtd`
 - `test_queue_persists_dedups_limits_depth_and_recovers_after_crash`
 - `test_pause_blocked_until_refuses_resume`
-- `test_crawl_delay_and_builtin_robots`
+- `test_retry_after_seconds`
 - `test_transport_checks_robots_every_redirect_and_stops_on_429`
 - `test_transport_never_connects_in_confidential_scope`
 - `test_crawl_runs_sitemap_rss_robots_depth_and_interval`
@@ -8867,6 +8884,28 @@
 - `test_crawl_runner_is_single_per_crawl`
 - `test_crawl_api_start_list_pages_cancel` — API は認証・権限つき。始める入口は同一 origin の http(s) だけ。Job は作らず（実行は上の試験）に入口の検査だけを見る。
 - `test_crawl_api_really_creates_the_job` — 目的: 「巡回を始める」「再開」で Job が本当に作られること。
+
+### backend/tests/test_web_crawl_collect.py
+
+目的: サイトの巡回: 断っているサイトの扱い・範囲・PDF・くり返し・Knowledge へ入れるまで。 目的: - 機械での取得を断っているサイト・ページ（robots.txt・noindex）は、既定で 1 ページも残さないこと。サイトごとに許したときだけ、 10 秒以上の間隔で集めること。許しても、403・ロボット確認・ログインは回避しないこと。 - 「この場所の下だけ」の範囲・画像などの除外・リンクされた PDF・入口の www/https への転送・同じ中身の重複を正しく扱うこと。 - もう一度集めたとき、変わっていないページは 304 で済ませ、新しい・変わった・無くなったを見分けること。くり返しの時刻で始まること。 - 集めた物がいつもの取り込みの入口から Knowledge に入り、同じ URL は置き換わること。 - 設定を変えられるのは設定の権限を持つ人だけで、監査に残り、AI の道具からは触れないこと。 根拠: 2026-12-26 利用者「Webからのデータ取得機能の強化(bot禁止されているページは規定設定が巡回OFFとし、設定を変更できるようにして)」、 docs/PLAN-knowledge-patent-refresh.md §4。 対象: app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。
+
+- `test_refusing_site_collects_nothing_by_default_and_only_after_the_setting`
+- `test_technical_refusals_stop_even_when_the_site_is_allowed`
+- `test_a_recaptcha_script_on_an_ordinary_page_is_not_a_robot_check` — 問い合わせ欄の reCAPTCHA の部品があるだけのページで、巡回全体を止めない（前の版は「captcha」の字だけで止めていた）。
+- `test_noindex_page_is_not_kept_but_its_links_are_followed`
+- `test_scope_path_is_the_place_and_below`
+- `test_discovery_drops_assets_and_tracking_queries`
+- `test_linked_pdf_is_kept_as_a_file_with_the_link_text_as_title`
+- `test_same_body_under_another_url_and_redirects_are_kept_once`
+- `test_root_that_moved_to_https_or_www_is_followed_but_another_site_is_not`
+- `test_second_run_asks_only_what_changed`
+- `test_repeat_runs_when_due_and_not_when_stopped_by_hand`
+- `test_old_database_gets_the_new_columns` — 前の版の DB（列が少ない）を開いても、記録が残って読めること。
+- `test_collected_pages_go_into_knowledge_once_per_url` — 入口は 1 つ（intake）。同じ URL は置き換わり、変わっていない物は入れ直さない。PDF は PDF の読み取りへ渡す。
+- `test_api_refuses_before_starting_and_only_managers_change_the_setting`
+- `test_site_setting_needs_the_settings_permission_and_is_not_an_ai_tool`
+- `test_single_url_import_also_respects_the_refusal` — URL を 1 つ入れる口（Knowledge・Patent）も、断っているサイトは既定で止め、設定を変える道の分かる 409 を返す。
+- `test_pdf_url_goes_through_the_pdf_reader` — PDF の URL は、文字だけを抜かずに PDF の読み取り（図・表・ページの画像）へ渡す。同じ URL は置き換える名前を持つ。
 
 ### backend/tests/test_web_data_api.py
 
@@ -8899,6 +8938,20 @@
 - `test_finished_run_notifies_its_starter_once_and_not_on_cancel`
 - `test_push_channel_sends_to_monitoring_viewers`
 - `test_push_channel_needs_no_url`
+
+### backend/tests/test_web_robots.py
+
+目的: 機械で取ってよいかの判定（web_collector/robots）と、サイトごとの設定（site_policy）。 目的: - robots.txt を RFC 9309 のとおりに読むこと（同じ名前のグループの合算・最長一致・同じ長さは Allow・%エンコード・4xx/5xx）。 - robots.txt のほかの断りの印（Content-Signal の ai-input=no・X-Robots-Tag・meta robots）も断りとして扱うこと。 - 断られたサイトは既定で取らず、サイトごとの設定（allow / deny）でだけ変わること。 根拠: 2026-12-26 利用者「bot禁止されているページは規定設定が巡回OFFとし、設定を変更できるようにして」。RFC 9309 §2.2、 https://blog.cloudflare.com/content-signals-policy/、Google の robots meta の説明。前の版は同じ名前のグループの 2 つ目を読まず、 後ろに書かれた禁止を見落としていた。 対象: app/web_collector/robots.py、app/web_collector/site_policy.py。外へは出ない（get を差し替える）。
+
+- `test_rules_follow_rfc9309`
+- `test_delay_rate_and_sitemaps`
+- `test_wildcards_do_not_get_slow` — 相手の書いた規則で遅くならない（正規表現なら指数・多項式に遅くなる形）。
+- `test_missing_robots_allows_but_unreadable_does_not`
+- `test_ai_input_no_and_too_long_delay_are_refusals`
+- `test_site_setting_changes_only_that_site`
+- `test_bad_host_names_are_rejected`
+- `test_robots_is_read_once_per_site`
+- `test_page_marks`
 
 ### backend/tests/test_wiki_dump.py
 
@@ -10930,8 +10983,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 776・試験 7038・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
-- 対象が消えた試験（統廃合の候補）: 137 件
+- 試験ファイル 779・試験 7076・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 433）
+- 対象が消えた試験（統廃合の候補）: 140 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11056,6 +11109,9 @@
   - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
+  - `backend/tests/test_web_robots.py`: `app/web_collector/robots.py`（ファイルが無い）
+  - `backend/tests/test_web_robots.py`: `app/web_collector/site_policy.py。外へは出ない（get を差し替える）。`（ファイルが無い）
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11089,7 +11145,7 @@
 | `files` | 2 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 26 | 69 |
+| `knowledge` | 26 | 72 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -11109,7 +11165,7 @@
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 0 | 11 |
+| `web-egress` | 0 | 15 |
 | `workflows` | 35 | 76 |
 
 試験の無い機能: `memory`

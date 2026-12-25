@@ -567,11 +567,12 @@ def test_ranked_body_evidence_never_reopens_id_after_rank(monkeypatch, route, ch
     question = {"match": "targetlexical", "exact": "IEC 61000-4-2", "cites": "anchorlexical"}[route]
     if route == "exact":
         monkeypatch.setattr(store, "search", lambda *_a, **_k: [])
-    search = documents.search_documents
+    stage = "related_rows" if route == "cites" else "search_documents"      # 引用でたどった行は、並べ直しの後の段で足される（2026-12-26）
+    search = getattr(documents, stage)
 
     def mutate_after_rank(*args, **kwargs):
         candidates = search(*args, **kwargs)
-        hit = next(d for d in candidates if d["ref"] == ref)
+        hit = [d for d in candidates if d["ref"] == ref][0]
         assert hit["relation"] == route and hit["_evidence_version"]
         if change == "revoked":
             conn = store.connect("general")
@@ -594,7 +595,7 @@ def test_ranked_body_evidence_never_reopens_id_after_rank(monkeypatch, route, ch
         pytest.fail("ranked body or excerpt bypassed its version lock")
 
     monkeypatch.setattr(context, "query_vector", no_vector)
-    monkeypatch.setattr(documents, "search_documents", mutate_after_rank)
+    monkeypatch.setattr(documents, stage, mutate_after_rank)
     monkeypatch.setattr(documents, "document_text", never_by_id)
     monkeypatch.setattr(documents, "document_outline", never_by_id)
     built, ranked = asyncio.run(context.search_and_build(question, consumer="local", names=["books"], budget_chars=3000))

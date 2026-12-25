@@ -314,7 +314,8 @@ async def import_pages(job: jobs.Job | None, cid: str, collection: str, urls: li
         ext_id = f"web:{row['url']}"
         try:
             if row["kind"] == "pdf":
-                out = await register.ingest_file(collection, files_dir(cid) / f"{row['sha256']}.pdf", title=row["title"], url=row["url"], ext_id=ext_id)
+                out = await register.ingest_file(collection, files_dir(cid) / f"{row['sha256']}.pdf", title=row["title"], url=row["url"], ext_id=ext_id,
+                                                 describe_figures=False)   # 一度に何十件も入り得る。図の説明（手元の画像モデル）は作り直しの計画が後から拾う
             else:
                 page = await _to(q.page, cid, row["url"])
                 out = await rag.add_document(collection, page["markdown"], row["url"], title=row["title"], url=row["url"], ext_id=ext_id,

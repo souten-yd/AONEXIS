@@ -500,6 +500,19 @@ def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[
     return text
 
 
+def visible_names(names: Iterable[str] | None, consumer: str, bound: frozenset[str]):
+    """この呼び手が探してよいコレクションの名前と、1 件ずつ確かめる関数。会話の資料は、画面か、その会話に結び付けた物だけ。"""
+    collections = store.list_collections()
+    conversation_names = {c["collection"] for c in collections if c["kind"] == "conversation"}
+
+    def in_scope(name: str, kind: str = "") -> bool:
+        return consumer == "human" or (kind != "conversation" and name not in conversation_names) or name in bound
+
+    candidates = list(names) if names is not None else [
+        c["collection"] for c in collections if c["kind"] != "conversation" or c["collection"] in bound]
+    return [name for name in candidates if in_scope(name)], in_scope
+
+
 def search_documents(question: str, *, names: Iterable[str] | None = None, consumer: str = "human",
                      bound: Iterable[str] = (), query_vector=None, model: str = "", mode: str = "hybrid",
                      limit: int = 10, expand: bool = True, evidence_snapshot: bool = False) -> list[dict]:
@@ -507,17 +520,7 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
     if consumer not in CONSUMERS:
         raise store.KnowledgeError("consumer は human / local / cloud")
     bound = frozenset(bound)
-    collections = store.list_collections()
-    conversation_names = {c["collection"] for c in collections if c["kind"] == "conversation"}
-
-    def in_scope(name: str, kind: str = "") -> bool:
-        if consumer == "human":
-            return True
-        return (kind != "conversation" and name not in conversation_names) or name in bound
-
-    candidates = list(names) if names is not None else [
-        c["collection"] for c in collections if c["kind"] != "conversation" or c["collection"] in bound]
-    names = [name for name in candidates if in_scope(name)]
+    names, in_scope = visible_names(names, consumer, bound)
     allowed_names = set(names)
     if not allowed_names:
         return []  # 一覧が空のとき、下位の検索に「全体」と扱わせない。
@@ -583,22 +586,32 @@ def search_documents(question: str, *, names: Iterable[str] | None = None, consu
         ranked = books + [entry for entry in ranked if entry["ref"] not in refs]
     ranked = ranked[:limit]
     if expand and not explicit:
-        have = {d["ref"] for d in ranked}
-        extra = []
-        for doc in ranked[:3]:
-            for rel in related_documents(doc["ref"], limit=3, allowed_names=allowed_names,
-                                         **({"evidence_snapshot": True} if evidence_snapshot else {})):
-                if rel["ref"] in have or rel["collection"] not in allowed_names or not in_scope(rel["collection"], rel.get("collection_kind", "")) or not access_gate.allowed(rel, consumer, bound):
-                    continue
-                have.add(rel["ref"])
-                extra.append({"ref": rel["ref"], "title": rel["title"], "collection": rel["collection"],
-                              "sensitivity": rel["sensitivity"], "ai_use": rel["ai_use"],
-                              "score": round(doc["score"] * 0.5, 5), "best": 0.0, "hits": [],
-                              "relation": rel["relation"], "via": rel["via"], "from": doc["ref"],
-                              **({"_evidence_version": rel["_evidence_version"], "policy": rel.get("policy")}
-                                 if evidence_snapshot else {})})
-        ranked += extra[:MAX_RELATED]
+        ranked += related_rows(ranked, names=names, consumer=consumer, bound=bound, evidence_snapshot=evidence_snapshot)
     return ranked
+
+
+def related_rows(ranked: list[dict], *, names: Iterable[str] | None, consumer: str, bound: Iterable[str],
+                 evidence_snapshot: bool = False) -> list[dict]:
+    """上位 3 件の文書から、書誌の関係（引用する・引用される・別の版）を 1 段だけたどった行。見てよい範囲は検索と同じ。"""
+    bound = frozenset(bound)
+    names, in_scope = visible_names(names, consumer, bound)
+    allowed_names = set(names)
+    have = {d["ref"] for d in ranked}
+    extra = []
+    for doc in ranked[:3]:
+        for rel in related_documents(doc["ref"], limit=3, allowed_names=allowed_names,
+                                     **({"evidence_snapshot": True} if evidence_snapshot else {})):
+            if (rel["ref"] in have or rel["collection"] not in allowed_names or not in_scope(rel["collection"], rel.get("collection_kind", ""))
+                    or not access_gate.allowed(rel, consumer, bound)):
+                continue
+            have.add(rel["ref"])
+            extra.append({"ref": rel["ref"], "title": rel["title"], "collection": rel["collection"],
+                          "sensitivity": rel["sensitivity"], "ai_use": rel["ai_use"],
+                          "score": round(doc["score"] * 0.5, 5), "best": 0.0, "hits": [],
+                          "relation": rel["relation"], "via": rel["via"], "from": doc["ref"],
+                          **({"_evidence_version": rel["_evidence_version"], "policy": rel.get("policy")}
+                             if evidence_snapshot else {})})
+    return extra[:MAX_RELATED]
 
 
 def snippet(text: str, question: str, width: int = 180) -> str:
