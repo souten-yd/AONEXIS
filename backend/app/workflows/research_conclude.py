@@ -10,7 +10,6 @@ import unicodedata
 
 from app.workflows import research_match as rm
 from app.workflows.claim_check import _terms
-from app.workflows.research_rows import loses
 
 MOST = 7                # 結論に置く行の数の上限
 ENOUGH = 5              # 確かめた行がこれより少なければ、確かめ切れなかった行からも選ばせる
@@ -33,7 +32,7 @@ CHECK = (
 CHECK_TOKENS = 40
 USED = 5                # 答え 1 つに使ってよい行の数（多くの行をつなぐほど、値の取り違えが増える）
 SAID = 0.6              # 語のこれだけが重なれば、もう書いた事
-_ANSWER = re.compile(r"^\W*答え\s*((?:\d{1,3}[\s,、，・]*)+)\s*[:：]\s*(\S.*)$")
+_ANSWER = re.compile(r"^\W{0,8}答え\s{0,4}((?:\d{1,3}(?!\d)[\s,、，・]{0,4})+)[:：]\s{0,4}(\S.*)$")
 # 値も時期も無く、これで終わる文は、結論に置いても何も分からない
 _VAGUE = re.compile(r"(?:(?:重要|不可欠|必要|大切|有効)(?:である|だ|です|とな(?:る|ります))|(?:手法|方法|技術|仕組み|取り組み|アプローチ)が(?:ある|存在する|あります)|(?:用いら|使わ|使用さ|利用さ|活用さ|注目さ)れ(?:る|ている|ます|ています))[。\s]*$")
 
@@ -82,16 +81,22 @@ def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
     for line in raw.splitlines():
         if m := _ANSWER.match(line):
             used = [n for n in dict.fromkeys(int(x) - 1 for x in re.findall(r"\d+", m[1])) if 0 <= n < len(rows)][:USED]
-            if used and len(m[2]) >= 10 and not loses(m[2], " ".join(rows[n]["text"] for n in used)):
+            if used and len(m[2]) >= 10 and not _unseen(m[2], " ".join(rows[n]["text"] for n in used)):
                 out.append((m[2].strip(), used))
     return out[:ANSWERS]
+
+
+def _unseen(text: str, told: str) -> bool:
+    """答えに、使った行のどこにも無い数値（年も含む）があるか。「3 つの壁」のように数えただけの数は別。"""
+    have = {v for v, _, _ in rm.figures(rm.normal(told))} | rm.counted(rm.normal(text))
+    return any(v not in have for v, _, _ in rm.figures(rm.normal(text)))
 
 
 def check_prompt(written: list[tuple[str, list[int]]], rows: list[dict]) -> str:
     return "\n\n".join(f"答え {i}: {text}\n" + "\n".join(f"- {rows[n]['text']}" for n in used) for i, (text, used) in enumerate(written, 1)) + "\n\n" + CHECK
 
 
-def proved(raw: str, written: list[tuple[str, list[int]]], rows: list[dict]) -> list[int]:
+def proved(raw: str, count: int) -> list[int]:
     """言い切れると答えのあった物の番号（0 始まり）。返事が無い物は、確かめていないので使わない。"""
-    told = {int(n): word for n, word in re.findall(r"(?m)^\W*(?:答え)?\s*(\d+)\s*[::]?\s*(はい|いいえ)", unicodedata.normalize("NFKC", raw))}
-    return [i for i in range(len(written)) if told.get(i + 1) == "はい"]
+    told = {int(n): word for n, word in re.findall(r"(?m)^\W{0,8}(?:答え)?\s{0,4}(\d{1,2})\s{0,4}:?\s{0,4}(はい|いいえ)", unicodedata.normalize("NFKC", raw))}
+    return [i for i in range(count) if told.get(i + 1) == "はい"]

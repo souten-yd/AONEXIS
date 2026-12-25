@@ -396,7 +396,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     written, instead = rcc.answers(picked, rows) if judged and picked else [], []
     if written:      # 行をつないで書いた答えは、もとの行だけで言い切れると確かめた物だけを残す
         told, _ = await ask(concluding, rcc.check_prompt(written, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
-        proved = rcc.proved(told, written, rows)
+        proved = rcc.proved(told, len(written))
         arranged["unproved"] = [text for i, (text, _) in enumerate(written) if i not in proved]
         instead = [used[0] for i, (_, used) in enumerate(written) if i not in proved]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
         written = [written[i] for i in proved]

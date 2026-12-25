@@ -221,7 +221,7 @@ def from_plan(question: str, plan: dict) -> Outline:
     names, queries = plan.get("sub_questions") or [], plan.get("search_queries") or []
     rows = [{"name": n, "query": queries[i] if i < len(queries) else f"{plain_question(question)} {n}"} for i, n in enumerate(names)]
     intent = plan.get("intent") or {}
-    out = complete_outline(question, {"aspects": rows, "target": intent.get("target")}, premises=_texts(intent.get("assumptions"), 200))
+    out = complete_outline(question, {"aspects": rows, "target": intent.get("target"), "asked": intent.get("asked")}, premises=_texts(intent.get("assumptions"), 200))
     given = [Aspect(_text(r["name"], 500), _text(r["query"], 500)) for r in rows if _text(r["name"], 500)]
     out.aspects = given[:MAX_ASPECTS] or out.aspects      # 利用者が見て決めた観点は、足しも引きもしない
     return out
