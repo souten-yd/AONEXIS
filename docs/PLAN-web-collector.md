@@ -17,7 +17,7 @@
 | Trafilatura の取得・巡回機能 | 小規模なら単独で | **使わない** | 自分で urllib3 で通信し、SSRF 対策の外に出る |
 | HTTP の安全性 | 公開 IP の検査・リダイレクトの再検査 | **解決した IP にそのまま接続する**ネットワークバックエンド（httpcore） | 検査と接続で別に名前解決すると DNS rebinding で抜けられる（CVE-2026-55391 と同型） |
 | ブラウザの安全性 | ワーカー＋ネットワーク出口の制御 | **ControlDeck の中継（認証付き CONNECT プロキシ）に全通信を通す** | `page.route` は Service Worker の一部を通せない。中継なら iframe・worker・サブリソースもすべて検査できる |
-| サイト巡回 | Crawlee for Python | **自前（SQLite の待ち行列）＋ Protego（robots.txt）** | Crawlee は通信・保存を自前で持ち、安全策を通す差し替えが多い。運用の独立した報告も少ない |
+| サイト巡回 | Crawlee for Python | **自前（SQLite の待ち行列）＋ 自前の robots.txt の判定（`robots.py`。2026-12-26 に Protego をやめて 1 つにした）** | Crawlee は通信・保存を自前で持ち、安全策を通す差し替えが多い。運用の独立した報告も少ない |
 | 特許庁 | — | JPO 特許情報取得 API を取得先に追加（番号で引く。トークン取得の URL・ID・パスワードを設定） | JPO には言葉で探す API が無い。発見は EPO OPS・OpenAlex・ナレッジ |
 
 ## 2. 構成
@@ -29,7 +29,7 @@ backend/app/web_collector/
   extract.py     抽出の窓口。専用 venv の worker（Trafilatura）へ HTML を渡す。無ければ BeautifulSoup
   worker.py      専用 venv の Python で動く抽出の子プロセス（標準入出力の JSON、RLIMIT 付き）
   browser.py     （W2）中継プロキシ＋使い捨ての Chromium。本文が足りないときだけ
-  crawl.py       （W3）SQLite の待ち行列・sitemap・RSS・リンク・robots（Protego）・停止/再開
+  crawl.py       （W3）SQLite の待ち行列・sitemap・RSS・リンク・robots（`robots.py`）・停止/再開
   router.py      /api/v1/web-collector（取得の試し・巡回の Job・状態）
 ```
 
@@ -42,7 +42,6 @@ backend/app/web_collector/
 
 - 新しい分類 **「検索と収集」**。中に:
   - **Web 本文抽出（Trafilatura）**: 種類 `python-lib`（専用 venv に版を固定して導入、更新で最新版）。
-  - **robots.txt 解析（Protego）**: 同上（W3 で使う）。
   - 公開データの取得先（EPO・USPTO・JPO・OpenAlex）の**鍵の設定への入口**（いまは Patent →「公報」→「取得先の設定」にしかない）。
 - **SearXNG（Web 検索エンジン）**: 既存の `scripts/setup-searxng.sh` を導入・更新に使う（種類 `managed-script`）。
   - **Web 収集のブラウザ**: **この PC の Google Chrome を使い、別のブラウザは入れない**（種類 `system-browser`、2026-11-21 利用者「二重になっていないか」）。毎回まっさらの一時プロファイル。
@@ -56,7 +55,7 @@ backend/app/web_collector/
 |---|---|---|
 | **W1** ☑ | `egress`・`fetch`・`extract`（worker）。`_page_text`・`web.scrape`・`sources.py` を共通化。機能と拡張（分類・python-lib・個別の更新・まとめて導入・取得先の入口）。JPO の取得先 | 旧動作との比較テスト（同じ HTML で本文が欠けない）。SSRF の試験（内部 IP・リダイレクト・DNS rebinding・ポート）。Trafilatura 無しでも動く。E2E（設定の画面） |
 | **W2** ☑（実装・試験済み 2026-11-26、レビュー待ち） | ブラウザ（中継プロキシ・使い捨てプロファイル・資源の遮断・自動の切り替え・初期 JSON の利用）。`web.browser` を共通化 | ブラウザの通信（iframe・worker・リダイレクト）が内部へ届かない試験。JS のページの取得率・時間・RAM を記録 |
-| **W3** | 巡回（SQLite の待ち行列・sitemap・RSS・リンク・Protego・停止/再開/キャンセル・重複）、進み具合の画面、ナレッジへの明示の登録 | 停止→再起動→再開。403・429・robots 拒否・CAPTCHA を区別 |
+| **W3** | 巡回（SQLite の待ち行列・sitemap・RSS・リンク・robots・停止/再開/キャンセル・重複）、進み具合の画面、ナレッジへの明示の登録 | 停止→再起動→再開。403・429・robots 拒否・CAPTCHA を区別 |
 | **P1** | Patent の「調査」: テーマ/文言 → 検索語の案（ローカル LLM）→ **外へ送る語の確認** → 取得（EPO・USPTO・OpenAlex・Web）→ ナレッジと合わせて関連順 → 上位を全文で判定 → 調査結果（一覧・比較表・傾向・少ない観点）を保存・書き出し | 本番の評価（`~/ControlDeck-評価/`） |
 
 各段階の後に本番での評価を行い、結果を `~/ControlDeck-評価/` に残す（AGENTS.md「評価は本番で」）。CI ではローカルの HTML/JS の試験サイトを使い、実サイトは本番の評価で確かめる。
@@ -68,7 +67,7 @@ backend/app/web_collector/
 ## 6. 守ること
 
 - 外部へ出す検索語・URL は、未公開の発明の内容を含まないことを利用者が確かめたものだけ（Patent の既存の決まり）。OpenCode の調査は外部の許可が無ければ通信しない。
-- CAPTCHA・アクセス拒否は回避しない（失敗として記録）。robots.txt と `Retry-After` を守る。
+- CAPTCHA・アクセス拒否は回避しない（失敗として記録）。`Retry-After` を守る。robots.txt などの断りは既定で守り、持ち主がサイトごとに変えられる（2026-12-26 利用者。`HANDOFF-web-collector.md` §0）。
 - Web の本文は LLM への指示ではなく、引用する外部の資料として扱う（既存の `strip_instruction`・前置き）。
 - ブラウザは利用者の Cookie・ログインを共有しない。内部の API は ControlDeck の認証と権限を必須にする。
 - 新しい依存は機能と拡張から導入する（本体の venv へ勝手に入れない）。外部からの取得（pip・npm・モデル）は利用者の操作か了承で行う。
