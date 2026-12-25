@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 539 ファイル、6413 テスト（目的の未記入 7 ファイル）
+- backend: 540 ファイル、6431 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、624 テスト
 
 ## backend（backend/tests）
@@ -2874,7 +2874,7 @@
 
 ### backend/tests/test_feature_search_tools.py
 
-目的: 機能と拡張: 「検索と収集」の分類、Python ライブラリの機能（専用 venv）、更新ありの確認、まとめて導入。 目的: - Web 本文抽出（Trafilatura）は分類「検索と収集」に出て、専用 venv に**版を固定して**入れ、更新で最新版へ上げること（本体の venv を汚さない）。 - 導入済みかは「専用 venv の Python でライブラリを import できるか」で決め、版を出すこと（壊れていれば再導入を促す）。 - pip・npm の機能でも PyPI / npm の最新版と比べて「更新あり」を出せること。 - 分類ごとの「まとめて導入」が、未導入の pip・npm の機能だけを 1 つの Job で入れ、失敗を結果に残すこと。 根拠: 2026-11-21 利用者「必要なコードやプラグインは、ControlDeck の設定の機能と拡張に導入ボタンと更新ボタンを付けて、 個別管理・一括導入・更新ができるようにすること」。docs/PLAN-web-collector.md §3。外部（PyPI）へは出ない（差し替え）。
+目的: 機能と拡張: 「検索と収集」の分類、Python ライブラリの機能（専用 venv）、更新ありの確認、まとめて導入。 目的: - Web 本文抽出（resiliparse）は分類「検索と収集」に出て、専用 venv に**版を固定して**入れ、更新で最新版へ上げること（本体の venv を汚さない）。 - 導入済みかは「専用 venv の Python でライブラリを import できるか」で決め、版を出すこと（壊れていれば再導入を促す）。 - pip・npm の機能でも PyPI / npm の最新版と比べて「更新あり」を出せること。 - 分類ごとの「まとめて導入」が、未導入の pip・npm の機能だけを 1 つの Job で入れ、失敗を結果に残すこと。 根拠: 2026-11-21 利用者「必要なコードやプラグインは、ControlDeck の設定の機能と拡張に導入ボタンと更新ボタンを付けて、 個別管理・一括導入・更新ができるようにすること」。docs/PLAN-web-collector.md §3。外部（PyPI）へは出ない（差し替え）。
 
 - `test_web_extract_is_a_pinned_python_library_in_the_search_category`
 - `test_broken_library_asks_for_reinstall`
@@ -3431,7 +3431,7 @@
 - `test_protection_reads_policy_and_falls_back_to_inference` — 目的: 守る資料かは方針の値を読む。方針が無い古い文書・列と食い違う方針は、分野・区分からの推測（安全側）。
 - `test_search_rows_carry_policy_and_cloud_search_follows_it` — 目的: 検索の行に方針が載り、後段（守る資料の除外）がそれに従う。特許の機密文書は cloud 向けに出ない。
 - `test_embedding_follows_prohibited_ai_use` — 目的: 利用が prohibited の資料は埋め込み（AI 処理）へ送らない。後の段は方針に従うだけ（自分では判定しない）。
-- `test_chat_attachment_and_web_pdf_use_the_main_parser_and_are_not_worse_than_pypdf` — 目的: チャット添付・Web 調査の PDF の読みを知識の取り込みと同じ pdf_ingest（Poppler）へ寄せても結果が劣らない。
+- `test_chat_attachment_and_web_pdf_use_the_main_parser_and_are_not_worse_than_pypdf` — 目的: チャット添付の PDF の読みを知識の取り込みと同じ pdf_ingest（Poppler）へ寄せても、結果が劣らない。Web 調査の PDF も劣らない
 - `test_unused_chunk_strategies_are_removed_and_old_configs_fall_back` — 目的: 本番の全コレクションが使っていない方式（fixed・sentence・paragraph）を消す。既存の設定は再帰分割として扱う。
 - `test_legacy_cleanup_moves_only_files_that_match_the_migrated_data` — 目的: 旧 data/rag/*.db は、移行先に同じ断片が全部あるものだけを（消さずに）移す。未移行・不一致は動かさない。
 - `test_standards_are_protected_even_if_the_policy_says_otherwise` — 規格の分野は、meta の方針が「守らない」と言っていても守る（方針が壊れた・書き換えられたときの二重の守り）。
@@ -8830,7 +8830,7 @@
 
 ### backend/tests/test_web_collector.py
 
-目的: Web 収集エンジン W1（共通の取得・抽出・SSRF）。 目的: - 内部のアドレス（ループバック・プライベート・リンクローカル＝クラウドのメタデータ・CGNAT・IPv4 射影の IPv6）へ接続しないこと。 - DNS の答えに内部のアドレスが 1 つでも混ざれば拒むこと。リダイレクトの先も各段で検査すること。 - 接続は**検査した IP にそのまま**行うこと（検査の後で別に名前解決しない。DNS rebinding の対策）。Host は元の名前のまま。 - 失敗を status で区別すること（security_rejected / blocked / captcha / too_large / http_error）。 - Trafilatura が無くても、見出し・段落の区切りを残して本文を取り出すこと（以前は 1 行に連結）。 - Deep Research の `_page_text` と Workflow の `web.scrape` が同じ安全な取得を使うこと。 根拠: docs/research-web-collector.md §1・§3、docs/PLAN-web-collector.md W1（2026-11-21 利用者「検索基盤の強化」）。 外部へは出ない（名前の解決は差し替え、相手はローカルの試験サーバー）。
+目的: Web 収集エンジン W1（共通の取得・抽出・SSRF）。 目的: - 内部のアドレス（ループバック・プライベート・リンクローカル＝クラウドのメタデータ・CGNAT・IPv4 射影の IPv6）へ接続しないこと。 - DNS の答えに内部のアドレスが 1 つでも混ざれば拒むこと。リダイレクトの先も各段で検査すること。 - 接続は**検査した IP にそのまま**行うこと（検査の後で別に名前解決しない。DNS rebinding の対策）。Host は元の名前のまま。 - 失敗を status で区別すること（security_rejected / blocked / captcha / too_large / http_error）。 - 機能「Web 本文抽出」が無くても、見出し・段落・表の区切りを残して本文を取り出すこと（以前は 1 行に連結）。 - Deep Research の `_page_text` と Workflow の `web.scrape` が同じ安全な取得を使うこと。 根拠: docs/research-web-collector.md §1・§3、docs/PLAN-web-collector.md W1（2026-11-21 利用者「検索基盤の強化」）。 外部へは出ない（名前の解決は差し替え、相手はローカルの試験サーバー）。
 
 - `test_internal_addresses_are_not_public`
 - `test_dns_answers_mixing_an_internal_address_are_rejected`
@@ -8841,7 +8841,7 @@
 - `test_fallback_extraction_keeps_headings_and_paragraphs`
 - `test_japanese_legacy_encodings_are_decoded`
 - `test_deep_research_and_workflow_scrape_share_the_guarded_fetch`
-- `test_trafilatura_worker_extracts_markdown_in_a_separate_process` — 本物の Trafilatura を専用 venv の子プロセスで動かす。表・見出しを Markdown で残し、メニュー・フッターを落とす。
+- `test_resiliparse_worker_extracts_markdown_in_a_separate_process` — 本物の resiliparse を専用 venv の子プロセスで動かす。表・見出しを Markdown で残し、メニュー・フッターを落とす。
 - `test_knowledge_and_patent_url_import_use_the_body_not_the_whole_page` — ナレッジ・Patent の URL 取り込みと Workflow のページ解析（scrape_tools）も共通の安全な取得を使い、
 - `test_bibliographic_meta_tags_are_kept_for_patents_and_papers` — Google Patents・論文のページは出願人・発明者・DOI を本文ではなく meta（DC.* / citation_*）に持つ。拾って本文の先頭に置く。
 - `test_web_documents_are_split_by_headings_without_changing_the_collection` — Web から取り込む文書は見出しで分ける（2026-11-21 本番の評価で検索の当たり 19→23/26）。コレクションの設定は変えない。
@@ -8869,7 +8869,7 @@
 
 ### backend/tests/test_web_data_api.py
 
-目的: 公開データ API の直接利用（data_api）。 目的: - URL の形で GitHub（repo・blob・issue・PR）・Wikipedia・OpenAlex（works・authors）・arXiv（abs）だけを判定し、それ以外は対象にしないこと。 - 固定の応答の見本から本文へ変換できること（README・issue のコメントの上位と件数の上限・Wikipedia の見出しと脚注の除去・ OpenAlex の抄録の再構成・arXiv の Atom）。 - 上限（コメント件数・応答の大きさ）、失敗の扱い（403/429 は止めて理由を返し HTML へ戻らない／404 は HTML へ戻る／ 内部アドレスは止める／XML の宣言は読まない）。 - `fetch.collect` が前段で data_api を使い（fetch_method="data_api"）、`data_api=False` や対象外の URL では使わないこと。 根拠: docs/HANDOFF-web-collector.md「W2 で最初にやること」（GitHub README の見出し・OpenAlex の 403・Wikipedia REST）。外へは通信しない。
+目的: 公開データ API の直接利用（data_api）。 目的: - URL の形で GitHub（repo・blob・issue・PR）・OpenAlex（works・authors）・e-Gov 法令検索だけを判定し、それ以外は対象にしないこと。 - 固定の応答の見本から本文へ変換できること（README・issue のコメントの上位と件数の上限・Wikipedia の見出しと脚注の除去・ OpenAlex の抄録の再構成・arXiv の Atom）。 - 上限（コメント件数・応答の大きさ）、失敗の扱い（403/429 は止めて理由を返し HTML へ戻らない／404 は HTML へ戻る／ 内部アドレスは止める／XML の宣言は読まない）。 - `fetch.collect` が前段で data_api を使い（fetch_method="data_api"）、`data_api=False` や対象外の URL では使わないこと。 根拠: docs/HANDOFF-web-collector.md「W2 で最初にやること」（GitHub README の見出し・OpenAlex の 403・Wikipedia REST）。外へは通信しない。
 
 - `test_match_supported`
 - `test_match_rejects_others`
@@ -8880,8 +8880,31 @@
 - `test_openalex_work_rebuilds_abstract`
 - `test_openalex_author_survives_works_failure_but_stops_on_429`
 - `test_http_get_rejects_internal_address_and_foreign_redirect`
+- `test_law_text_comes_from_the_official_api` — 目的: e-Gov 法令検索のページを、公式の法令 API から条文の Markdown にすること。
 - `test_collect_uses_data_api_before_html`
 - `test_collect_stops_on_blocked_and_never_falls_back`
+
+### backend/tests/test_web_fetch_limits.py
+
+目的: 1 ページの取得の締め切り・つながらない IP・本文の抽出・PDF・ロボット確認の判定。 目的: - `collect(timeout=…)` が、リダイレクト・PDF・ブラウザを含む 1 ページ全体の締め切りとして働くこと。 - つながらない IP があっても待たず、しかも**検査済みの IP だけ**へつなぎ、使わない接続を必ず閉じること。 - 本文の行を落とさないこと。普通のページをロボット確認と誤らず、確認のページを本文として通さないこと。 - 壊れた・暗号化された・長い PDF で落ちず、元の道へ戻ること。解析の子プロセスを残さないこと。 根拠: 2026-12-25 の実測（docs/PLAN-web-collector.md §8）。3 秒の設定で 12 秒かかる・本文が 20 字になる・確認のページを本文として 通す・PDF 14 件で 8 秒、のそれぞれを直した。 対象: file:backend/app/web_collector/fetch.py, file:backend/app/web_collector/egress.py, file:backend/app/web_collector/extract.py, file:backend/app/web_collector/worker.py 評価: 外へは出ない（相手はローカルの試験サーバーか、差し替えた接続）。時間は、決めた締め切りから大きく外れないこと（混んだ機械でも落ちない幅）で見る。
+
+- `test_a_dead_address_does_not_hold_up_the_connection` — 目的: 応答しない IP が先頭にあっても、少し後に次を試して、そちらを使うこと。
+- `test_connections_that_are_not_used_are_closed` — 目的: 競争に負けた接続と、つながった直後に呼び出し側が取り消した接続を残さないこと。
+- `test_only_checked_addresses_are_raced` — 目的: 並べて試すようにしても、内部アドレスの遮断・DNS の差し替え対策・秘密の会話の停止を弱めないこと。
+- `test_the_timeout_covers_the_whole_page` — 目的: 少しずつ届くページ・リダイレクトの連続・読むのに長くかかる PDF のどれでも、timeout 秒で返ること。
+- `test_a_late_browser_returns_the_static_page` — 目的: ブラウザの描画が締め切りに間に合わなくても、もう取れている静的な結果を捨てず、Chrome の片付けも待たないこと。
+- `test_waiting_for_our_own_turn_does_not_use_up_the_timeout` — 目的: Google Patents を 10 秒おきに取る順番待ちで、後ろのページが時間切れにならないこと。
+- `test_a_cancelled_reading_leaves_no_child_process` — 目的: 締め切りで取り消された解析の子プロセスを、裏で動かし続けないこと（次のページが待たされ、CPU も使い続ける）。
+- `test_the_body_is_not_lost` — 目的: 本文が form・header の中にあるページ、XML 宣言の付いたページ、古い書き方の表・コードで、本文を落とさないこと。
+- `test_page_frames_are_still_removed` — 目的: 本文を落とさないようにしても、本文が十分あるページのヘッダー・メニューの行は混ぜないこと。
+- `test_lost_paragraphs_are_put_back_in_place` — 目的: resiliparse の「本文だけ」が落とした文章の塊を、元の位置に戻し、リンクの一覧は戻さないこと。
+- `test_list_pages_are_told_from_articles` — 目的: 記事の一覧・サイトの入口（文字の大半がリンク）を「本文だけ」に絞らず、見出しの一覧を残すこと。
+- `test_dates_come_from_what_the_page_says` — 目的: 日付を、ページが名乗る場所だけから決まりで取り、決まらないときは付けないこと（推し量った日付は、無いより悪い）。
+- `test_an_old_feature_environment_is_not_used` — 目的: 前の版（Trafilatura）で導入した専用 venv が残っていても、resiliparse が無ければ使わず、本体の Python で読めること。
+- `test_robot_checks_are_told_from_ordinary_pages` — 目的: 部品の名前だけで普通のページを捨てず、確認のページは本文として通さないこと（どちらも回避はしない）。
+- `test_web_pdf_stops_at_the_limits` — 目的: 長い PDF でも、文字かページの上限で止まること。評価: 上限より後ろのページが無い。
+- `test_unreadable_pdfs_do_not_break_the_page` — 目的: 読めない PDF で例外を出さず、元の道（pdf_ingest）も試してから「読めない」と返すこと。その後の PDF は読めること。
+- `test_the_old_reader_is_used_when_the_new_one_fails_or_for_imports` — 目的: 新しい読みが失敗したら pdf_ingest で読み直すこと。知識への取り込み（表の桁をそろえる）は、はじめから pdf_ingest を使うこと。
 
 ### backend/tests/test_web_push.py
 
@@ -10592,7 +10615,7 @@
 
 ### frontend/e2e/settings-search-tools.spec.ts
 
-目的: 機能と拡張の「検索と収集」: Web 本文抽出（Trafilatura）の導入ボタン、取得先の設定（特許庁 API を含む）への入口、 分類ごとの「まとめて導入」。導入・まとめて導入は PyPI / npm から取得するので、ここでは押さない（見える・押せることまで）。 根拠: 2026-11-21 利用者「必要なコードやプラグインは、機能と拡張に導入ボタンと更新ボタンを付けて、個別管理・一括導入・更新」 「特許庁などからデータをダウンロードする API の設定はどこ？見当たらない」。 */
+目的: 機能と拡張の「検索と収集」: Web 本文抽出（resiliparse）の導入ボタン、取得先の設定（特許庁 API を含む）への入口、 分類ごとの「まとめて導入」。導入・まとめて導入は PyPI / npm から取得するので、ここでは押さない（見える・押せることまで）。 根拠: 2026-11-21 利用者「必要なコードやプラグインは、機能と拡張に導入ボタンと更新ボタンを付けて、個別管理・一括導入・更新」 「特許庁などからデータをダウンロードする API の設定はどこ？見当たらない」。 */
 
 - 機能と拡張: 検索と収集（${width}px）
 
@@ -10929,7 +10952,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 776・試験 7037・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 435）
+- 試験ファイル 777・試験 7055・目的の未記入 3（ラベル無しの従来の説明 201・対象を書いていない 435）
 - 対象が消えた試験（統廃合の候補）: 136 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11079,15 +11102,15 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 64 |
-| `auth-access` | 16 | 67 |
+| `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 15 |
-| `features-registry` | 12 | 25 |
+| `features-registry` | 12 | 26 |
 | `files` | 2 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 26 | 69 |
+| `knowledge` | 26 | 70 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -11107,8 +11130,8 @@
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 0 | 11 |
-| `workflows` | 35 | 76 |
+| `web-egress` | 0 | 12 |
+| `workflows` | 35 | 77 |
 
 試験の無い機能: `memory`
 
