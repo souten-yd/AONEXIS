@@ -376,6 +376,7 @@ class Value:
 
 
 _TRIED = re.compile(r"研究|試作|実験|試験|論文|開発中|prototype|\blab\b|laborator|experiment|research|\bstud(?:y|ies)\b|pilot|pouch cell")
+_PARTS = re.compile(r"\bcells?\b|セル|部品|材料費|原価")      # 完成品の比較に混ぜない、部品だけの値
 _USUAL_ONES = re.compile(r"一般的な|従来|通常の|ふつうの|普通の|\btypical\b|\bconventional\b|\btraditional\b|\bregular\b")      # 引き合いに出した、別の物
 
 
@@ -422,6 +423,8 @@ def read_values(raw: str, item: Item, finder: Finder, shown: set[Point]) -> list
             continue
         value = _with_unit(value, item, text)
         if not value:
+            continue
+        if finder.sort and _PARTS.search(flat(about)) and not _PARTS.search(flat(" ".join(finder.scope.sort))):
             continue
         if kind == "研究" and not finder.tried_only(n, s):
             kind = "目安"

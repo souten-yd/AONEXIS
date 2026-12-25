@@ -170,9 +170,9 @@ def test_other_names_of_the_same_thing_become_one_word_and_keep_their_sources():
 def test_words_of_opposite_meaning_are_never_joined():
     """目的: そろえたせいで、つながりの意味を逆にしない。根拠: 「安定性」と「安定性の欠如」が 1 つになり、「不均一性が安定性の欠如を妨げる」という逆の辺ができた（2026-12-25 の実測）。対象: same_names。
     評価: LLM が同じと答えても、向きの逆の言葉は別のまま。向きの同じ言葉どうしは、それぞれそろう。「劣化の抑制」は良い方と数える。"""
-    names = ["実用化", "安定性の欠如", "安定性", "長期安定性", "劣化のしやすさ", "劣化の抑制"]
-    called = rcon.same_names("実用化", "2, 3, 4, 5, 6", names)
-    assert {called[n] for n in ("安定性の欠如", "劣化のしやすさ")} == {"安定性の欠如"} and {called[n] for n in ("安定性", "長期安定性", "劣化の抑制")} == {"安定性"}
+    names = ["実用化", "安定性の欠如", "安定性", "長期安定性", "劣化のしやすさ", "劣化の抑制", "安定性の問題"]
+    called = rcon.same_names("実用化", "2, 3, 4, 5, 6, 7", names)
+    assert {called[n] for n in ("安定性の欠如", "劣化のしやすさ", "安定性の問題")} == {"安定性の欠如"} and {called[n] for n in ("安定性", "長期安定性", "劣化の抑制")} == {"安定性"}
 
 
 def test_a_renamed_edge_is_checked_again_and_keeps_its_own_words_when_the_source_does_not_back_it():
