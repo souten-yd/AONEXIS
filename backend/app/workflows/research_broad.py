@@ -412,7 +412,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     told = {n for _, used in written for n in used}      # 答えに使った行は、一覧にある。結論で繰り返さない
     more = rcc.beside([c["text"] for c in lead], [rows[i] for i in dict.fromkeys([*instead, *rcc.read(picked, len(rows))]) if i not in told])
     if picked:
-        more += rcc.fill([c["text"] for c in [*lead, *more]], rows, [*more, *(rows[n] for n in told)], own_chapter)
+        more += rcc.fill([c["text"] for c in [*lead, *more]], rows, [*more, *(rows[n] for n in told)], own_chapter, [query, *asked])
     lead += checker.repeat("結論", more)
     report = "\n\n".join(filter(None, [
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) if picked or not rows else dr._missing_chapter("結論", missing_reason(missing, "結論")),

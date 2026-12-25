@@ -36,6 +36,7 @@ CHECK = (
 CHECK_TOKENS = 60
 USED, USED_MOST = 5, 12 # 答え 1 つに使うよう頼む行の数と、受け取る上限（「どれか」を聞かれると、行を 10 ほど使って名前を並べることがある）
 SAID = 0.6              # 語のこれだけが重なれば、もう書いた事
+_CHANGE = re.compile(r"減|増え|増加|短縮|改善|向上|低下|上昇|抑制|抑え|伸び|延び|早ま|速く|効果")
 _KIND = {"パ": "%", **{u: u for u in ("%", "割", "倍", "年", "日", "時", "分", "秒", "円", "℃")}}      # 取り違えると意味の変わる単位（figures の単位の頭）
 _ANSWER = re.compile(r"^\W{0,8}答え\s{0,4}((?:\d{1,3}(?!\d)[\s,、，・]{0,4})+)[:：]\s{0,4}(\S.*)$")
 # 値も時期も無く、これで終わる文は、結論に置いても何も分からない
@@ -85,16 +86,21 @@ def beside(told: list[str], rows: list[dict]) -> list[dict]:
     return out
 
 
-def fill(told: list[str], rows: list[dict], shown: list[dict], apart: Iterable[str] = ()) -> list[dict]:
+def fill(told: list[str], rows: list[dict], shown: list[dict], apart: Iterable[str] = (), asked: Iterable[str] = ()) -> list[dict]:
     """結論が FEW 行に足りないとき、まだ触れていない観点から、数値のある行を 1 つずつ足す。
     候補を聞いた問いで、結論がいちばん有名な 1 つの話だけになった（2026-12-25 の睡眠の問い）。shown は、答えに使った行と、もう選んだ行。
-    apart は、問いに直には答えない章（新しい言葉の説明）の名前。確かめ切れなかった行も、ここからは足さない。"""
-    seen, out = {r["section"] for r in shown} | set(apart), []
+    apart は、問いに直には答えない章（新しい言葉の説明）の名前。確かめ切れなかった行も、ここからは足さない。
+    1 つの観点の中では、問い（asked）と語の重なる行・何がどう変わったかを言う行を先にする（「在留者数は 67,871 人」より「採用の費用が 30% 減った」）。"""
+    seen, want = {r["section"] for r in shown} | set(apart), _terms(" ".join(asked))
+    best: dict[str, dict] = {}
     for row in rows:
-        if len(told) + len(out) < FEW and row["section"] not in seen and firm(row) and rm.figures(rm.normal(row["text"])):
-            seen.add(row["section"])
-            out.append(row)
-    return out
+        if row["section"] not in seen and firm(row) and rm.figures(rm.normal(row["text"])) and _worth(row, want) > _worth(best.get(row["section"]), want):
+            best[row["section"]] = row
+    return list(best.values())[:max(0, FEW - len(told))]
+
+
+def _worth(row: dict | None, want: set[str]) -> int:
+    return -1 if row is None else len(want & _terms(row["text"])) + 2 * bool(_CHANGE.search(row["text"]))
 
 
 def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:

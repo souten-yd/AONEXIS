@@ -39,6 +39,20 @@ _BULLET = re.compile(r"^\s*(?:[-*・•]\s*)?(?:\d+[.)．](?!\d)\s*)?")
 _BARE = re.compile(rf"^\s*(?:[-*・•]\s*)?(\d{{1,3}})(?:[.．:：、)）](?!\d)\s*|\s+)(?!\d{{0,3}}[.．]\d|なし|{_UNIT})(\S.{{5,}})$")      # 「45 内容」
 
 
+_THREE = re.compile(r"(\s*(?:[-*・•]\s*)?)(\d{1,3})[.．]\s?(\d{1,3})(?=[.．]\d{1,3}[\s:：、.．])")      # 「1.17.17 内容」
+
+
+def _unlisted(lines: list[str], allowed: set[int]) -> list[str]:
+    """依頼の例の「1.」まで写し、全部の行の頭に同じ数を重ねた返事（「1.4.13 …」「1.17.17 …」）から、その数を外す。
+    外さないと全部が資料 1 の文と読まれ、照合で 1 行も残らない（2026-12-25、いちばん大事な章が空になった）。後ろに付く意味の無い数（「8.81.1」）とは、
+    頭の数だけが同じで、2 つ目が渡した資料の番号としてばらけていることで見分ける。"""
+    found = [m for line in lines if (m := _THREE.match(line))]
+    second = {int(m[3]) for m in found}
+    if len(found) < 3 or len({m[2] for m in found}) > 1 or len(second) < 3 or not second <= allowed:
+        return lines
+    return [m[1] + line[m.start(3):] if (m := _THREE.match(line)) else line for line in lines]
+
+
 def _bare(lines: list[str], allowed: set[int]) -> list[str]:
     """文の番号を書かず、資料の番号だけを頭に置いた行（「1 2026年10月から…」）を [1] の行にする。1・2・3 と並ぶだけの箇条書きの番号とは、
     同じ返事に「12.3 内容」か「12 なし」の行があること、または番号が 1 からの通しでないことで見分ける。"""
@@ -102,9 +116,10 @@ _NO_RESULT = re.compile(r"(?:効果|影響|関連|関係|違い|有効性|安全
                         r"|を対象(?:と|に)し(?:た|ている)[^、。]{0,30}(?:試験|研究|調査|解析)(?:である|です)?[。.]?$|(?:試験|研究|調査|レビュー|解析)は[^。]{0,120}を対象としている[。.]?$")
 # 「本記事では、タイプ別の料金を比較して解説していく。」は、その記事が何を書くかを言うだけで、分かったことではない
 _ABOUT_PAGE = re.compile(r"^(?:本|この|当)(?:記事|ページ|サイト|コラム|資料|ガイド)(?:では|は).{0,120}(?<!と)(?:解説|紹介|説明|比較|まとめ)[^、。]{0,12}[。.]?$")
+_NOT_WRITTEN = re.compile(r"(?:記載|記述|言及)(?:は|が|の|も)?(?:なし|無し|ない|無い|見当たらない|ありません)[。.]?$")      # 「効果の数値の記載なし。」は、資料への感想で、分かったことではない
 _ABOUT_COUNT = re.compile(r"20\d\d\s?年|\d+\s?(?:選|つ|種類|社|製品|点|項目)")      # 前置きにも出る数（「2026年最新」「おすすめ10選」）
 _TABLE = re.compile(r"^\s*\|| \| [^|]*[^|\s] \| [^|]*[^|\s] \| |\d \| \d[^|]* \| \d")
-_NOTHING = re.compile(r"\W{0,6}(?:資料\s{0,2})?\[?\d{1,3}(?:\.\d{1,3})?\]?[\s.:：、]{0,4}(?:該当)?\s?(?:なし|無し)[。.]?")
+_NOTHING = re.compile(r"\W{0,6}(?:資料\s{0,2})?\[?\d{1,3}(?:\.\d{1,3}){0,2}\]?[\s.:：、]{0,4}(?:該当)?\s?(?:なし|無し)[。.]?")
 
 
 def _tabular(body: str) -> bool:
@@ -115,7 +130,7 @@ def _tabular(body: str) -> bool:
 def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
     """一覧の項目を (文, 指された文の番号) で。見出し・JSON の切れ端・出力の上限で途切れた最後の項目と、出典の無い項目を除く。
     渡していない資料の番号（根拠を見ずに付けたもの）は、出典と数えない。"""
-    lines = [line for line in marks("\n".join(_bare(text.splitlines(), allowed))).splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    lines = [line for line in marks("\n".join(_bare(_unlisted(text.splitlines(), allowed), allowed))).splitlines() if line.strip() and not line.lstrip().startswith("#")]
     if len(lines) > 1 and not re.search(r"[。．.!?！？)）\]]\s*$", lines[-1]):
         lines.pop()
     out: dict[str, list[Point]] = {}
@@ -123,7 +138,7 @@ def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
         points = [p for p in points_of(line) if p[0] in allowed]
         exact = {n for n, s in points if s}
         body = _BULLET.sub("", unmarked(line))
-        if points and cited(line) and len(body) >= 6 and not _tabular(body) and not (_ABOUT_PAGE.search(body) and not re.search(r"\d", _ABOUT_COUNT.sub("", body))):
+        if points and cited(line) and len(body) >= 6 and not _tabular(body) and not _NOT_WRITTEN.search(body) and not (_ABOUT_PAGE.search(body) and not re.search(r"\d", _ABOUT_COUNT.sub("", body))):
             own = out.setdefault(body, [])      # 同じ文は 1 行だけ。別の資料から同じ文を書いたなら、出典を足す（支えるかは照合が資料ごとに見る）
             own += [p for p in points if (p[1] or p[0] not in exact) and p not in own and len(own) < BACKERS]
     return list(out.items())
