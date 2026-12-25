@@ -299,7 +299,7 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
     if numbers:
         names = "、".join(w.term for w in words)
         out.append(rbroad.Group(WORDS_TITLE, numbers, f"問いには出てこなかった言葉（{names}）が、それぞれ何で、問いにどう関わるか。どの行にも、その言葉の名前を書く",
-                                lambda claims, line: _word_chapter(words, claims, line)))
+                                chapter=lambda claims, line: _word_chapter(words, claims, line)))
     return out
 
 

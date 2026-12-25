@@ -292,6 +292,23 @@ def test_local_project_adapter_excludes_secrets_dependencies_and_symlinks(tmp_pa
     assert ".pytest_cache" not in titles
 
 
+def test_local_files_are_chosen_by_what_they_say(tmp_path, monkeypatch):
+    """目的: 手元のコードの調査で、問いの答えが書いてあるファイルの、その箇所を読むこと。
+    根拠: 名前だけで選んでいたので、日本語の問いでは関係の無い試験を読み、照合した主張 39 件中 24 件が根拠なしだった（2026-12-25 実測）。
+    対象: local_research._best_files・_excerpt。評価: 名前に手がかりの無いファイルが先頭に来る。長いファイルは後ろにある該当の行が入り、字数の上限を超えない。"""
+    from app.files import service as files
+    from app.workflows import local_research
+
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "main.py").write_text("def main():\n    return 1\n")
+    (tmp_path / "app" / "z.py").write_text("# 関係の無い行\n" * 3000 + "# 秘密の会話では、通信の直前で止める\n" + "# 続き\n" * 500)
+    for i in range(20):
+        (tmp_path / "app" / f"server{i}.py").write_text("# 画面から来た要求を返す\n" * 5)
+    monkeypatch.setattr(files, "resolve", lambda path: tmp_path.resolve())
+    own = [s for s in local_research.inspect_local_project(str(tmp_path), "秘密の会話から通信までの守り", max_files=3)["sources"] if s["source"] == "Local code"]
+    assert own[0]["meta"]["path"] == "app/z.py" and "通信の直前で止める" in own[0]["snippet"] and len(own[0]["snippet"]) <= local_research.EXCERPT_CHARS
+
+
 def test_workflow_deep_node_uses_shared_assistant_engine(monkeypatch):
     from app.workflows import chat_router
     from app.workflows.nodes import node_deep_research

@@ -1,12 +1,16 @@
 """Deep Research向けローカルコードプロジェクトの有限・読み取り専用アダプター。"""
 from __future__ import annotations
 
+import math
 import os
+import re
+from collections import Counter
 from pathlib import Path
 
 from app.files import service as files
+from app.workflows.claim_check import _terms
 from app.workflows.code_structure import repository_structure_summary
-from app.workflows.github_research import _select_files
+from app.workflows.github_research import _file_score
 
 
 SKIP_DIRS = {
@@ -44,24 +48,63 @@ def _safe_candidates(root: Path, *, max_entries: int = 5000) -> tuple[list[dict]
     return entries, truncated
 
 
+EXCERPT_CHARS = 12_000      # 1 つのファイルから渡す字数
+CHUNK_LINES = 40            # 長いファイルから抜き出すときの、ひとまとまりの行数
+
+
+def _best_files(root: Path, entries: list[dict], query: str, count: int) -> tuple[list[tuple[str, str]], list[str]]:
+    """中身が問いに近いファイルの（場所, 抜き書き）と、読めなかった物。
+    前はファイルの名前だけで選んでいたので、日本語の問いでは関係の無い試験ばかりを読んだ（2026-12-25: 主張 39 件中 24 件が根拠なし）。"""
+    terms = {t for t in _terms(query) if not re.fullmatch(r"[ぁ-んー]+", t)}      # 「から」「まで」のような、どこにでもある切れ端は数えない
+    errors, texts = [], {}
+    for entry in entries:
+        relative = str(entry["path"])
+        if _file_score(relative, int(entry["size"]), []) < 0:      # 画像・生成物・大きすぎる物
+            continue
+        try:
+            path = (root / relative).resolve(strict=True)
+            path.relative_to(root)
+            texts[relative] = path.read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError) as exc:
+            errors.append(f"{relative}: {type(exc).__name__}")
+    low = {name: text.casefold() for name, text in texts.items()}
+    found = {name: {term: n for term in terms if (n := text.count(term))} for name, text in low.items()}
+    spread = Counter(term for own in found.values() for term in own)
+    weight = {term: math.log(1 + len(texts) / n) for term, n in spread.items()}
+    usual = sum(map(len, texts.values())) / max(1, len(texts)) or 1
+
+    def worth(name: str) -> float:
+        room = 1.5 * (0.25 + 0.75 * len(texts[name]) / usual)
+        return sum(weight[term] * (n / (n + room) + 0.5 * (term in name.casefold())) for term, n in found[name].items())
+
+    best = sorted(texts, key=lambda name: (-worth(name), -_file_score(name, 0, []), name))[:count]
+    return [(name, _excerpt(texts[name], weight)) for name in best], errors
+
+
+def _excerpt(text: str, weight: dict[str, float]) -> str:
+    """長いファイルは、問いの語の多い所を選んで、元の順に並べる。"""
+    if len(text) <= EXCERPT_CHARS:
+        return text
+    lines = text.splitlines()
+    chunks = ["\n".join(lines[i:i + CHUNK_LINES])[:EXCERPT_CHARS // 2] for i in range(0, len(lines), CHUNK_LINES)]
+    order = sorted(range(len(chunks)), key=lambda i: (-sum(w for term, w in weight.items() if term in chunks[i].casefold()), i))
+    room, chosen = EXCERPT_CHARS, []
+    for i in order:
+        if len(chunks[i]) + 3 <= room:
+            chosen.append(i)
+            room -= len(chunks[i]) + 3
+    return "\n…\n".join(chunks[i] for i in sorted(chosen))
+
+
 def inspect_local_project(project_path: str, query: str, *, max_files: int = 12) -> dict:
     """許可root配下のprojectを実行せず、主要テキストファイルと静的構造だけ収集する。"""
     root = files.resolve(project_path)
     if not root.is_dir():
         raise NotADirectoryError(f"コードプロジェクトではありません: {project_path}")
     entries, truncated = _safe_candidates(root)
-    selected = _select_files(entries, query, max(1, min(max_files, 24)))
+    selected, errors = _best_files(root, entries, query, max(1, min(max_files, 24)))
     sources: list[dict] = []
-    errors: list[str] = []
-    for entry in selected:
-        relative = str(entry["path"])
-        try:
-            path = (root / relative).resolve(strict=True)
-            path.relative_to(root)
-            content = path.read_text(encoding="utf-8", errors="replace")[:12_000]
-        except (OSError, ValueError) as exc:
-            errors.append(f"{relative}: {type(exc).__name__}")
-            continue
+    for relative, content in selected:
         sources.append({
             "title": f"local project: {relative}",
             "url": "",
