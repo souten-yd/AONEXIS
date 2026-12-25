@@ -103,7 +103,7 @@ _BIG_OF = {"thousand": 1e3, "k": 1e3, "million": 1e6, "m": 1e6, "billion": 1e9, 
 
 def _values(text: str) -> set[float]:
     """根拠の文に書いてある値。英語の数の語と million なども読む。"""
-    t = rm.normal(text)
+    t = re.sub(r"\b(?:one|a|two|three|four|five|six|seven|eight|nine|ten)(?= (?:thousand|million|billion|trillion))", lambda m: _WORDS.get(m.group(0), "1"), rm.normal(text))
     out = {v for v, _, _ in rm.figures(t)} | {float(x) for x in re.findall(r"\d+(?:\.\d+)?", t)}
     out |= {float(_WORDS[w]) for w in re.findall(r"[a-z]+|半分|倍増", t) if w in _WORDS}
     return out | {float(a) * _BIG_OF[b] for a, b in _BIG.findall(t)}

@@ -73,6 +73,30 @@ def test_claims_are_the_sentences_themselves_and_link_to_the_saved_claims_by_id(
     assert stat["by_id"] == 2 and stat["by_text"] == 0 and [v["label"] for v in verdicts] == ["supported", "supported"]
 
 
+def test_every_item_of_the_overview_links_to_the_saved_claims_by_id():
+    """「広く浅く」の一覧は、章の最初の項目も含めて、保存した主張と照合の結果が ID で結ばれる。
+    2026-12-25 の実測で、見出しの直後の項目だけが結ばれず「未照合」と保存されていた（保存の側の文の分け方は、見出しから文の終わりまでを 1 文にする）。"""
+    from app.workflows.research_check import Checker
+
+    items = [("給電の効率は位置ずれ 5 mm で 80 % となる。", [(1, 1)]), ("位置を揃えると、ずれが抑えられる。効率は位置ずれ 1 mm で 95 % となる。", [(1, 2)]), ("センサで位置を合わせる方式である。", [(1, 3)])]
+
+    async def judge(messages, *, max_tokens, response_format=None):
+        n = messages[-1]["content"].count("根拠の文:")
+        return "\n".join(f"{i} P 1.1" for i in range(1, n + 1))
+
+    async def go():
+        checker = Checker([{"title": "給電", "url": "https://example.com/a", "snippet": PAGE * 2}], judge)
+        claims = checker.add("効率", items)
+        await checker.settle()
+        rows = list(map(checker.line, claims))
+        return await checker.finish("## 結論\n\n" + rows[0] + "\n\n## 観点ごとの一覧\n\n### 効率\n\n" + rows[1] + "\n" + rows[2])
+
+    out = run(go())
+    saved = research.claims_from_answer(out["report"].split("## 検証の結果")[0].replace("[1]", "[R1]"), [{"id": "e1", "label": "R1", "excerpt": PAGE}])
+    verdicts, stat = rv.verdicts_for_saved(saved, out["claims"])
+    assert stat["by_id"] == 3 and [v["label"] for v in verdicts if v["label"] != "not_checked"] == ["partially_supported"] * 3
+
+
 def test_old_data_without_ids_is_still_read_and_written():
     """ID の無い古い調査（claims に id なし）も get で ID が付き、ID を持つ判定・ID の無い古い検証の結果（文字列で結ぶ）のどちらも書ける。"""
     ev = [{"type": "web", "label": "R1", "title": "給電", "url": "https://example.com/old", "excerpt": PAGE[:60], "body": PAGE}]

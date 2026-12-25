@@ -204,6 +204,7 @@ def test_short_replies_are_read_and_unknown_sentences_are_ignored():
     ("都内の住宅に設置する蓄電池に10万円を助成する。", "都内の住宅に設置する場合に限り、10万円を助成します。", "限り"), ("遅延を30%減らす。", "It reduces latency by 30% on average.", "平均"),
     ("都内の住宅に設置する場合は10万円を助成する。", "都内の住宅に設置する場合に限り、10万円を助成します。", ""), ("価格は60万円である。", "価格は60万円で、最大60万円の補助がある。", ""), ("コストの目標は1万円/kWhである。", "コストを 1 万 円 /kWh とする目標である。", ""),
     ("2026年2月に障害が起きた。", "The outage happened in February 2026.", ""), ("2026年3月に障害が起きた。", "The outage happened in February 2026.", "3月"),
+    ("最大100万トークンを扱える。", "It supports contexts of up to one million tokens.", ""), ("最大200万トークンを扱える。", "It supports contexts of up to one million tokens.", "200万"),
     ("請求書は1件あたり2.78ドルで処理される。", "Invoices are processed at $2.78 each.", "")])
 def test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown(claim, evidence, why):
     """LLM が見落とした種類の誤り（2026-12-25 の実測: 変えた主張 63 件中 5〜6 件を支持と誤った。落とした限りと条件・資料に無い名前が 4 件）を、決まりで拾う。正しい言い方は下げない。"""
