@@ -178,13 +178,13 @@ def test_install_only_the_checked_features(admin_client, monkeypatch):
     r = admin_client.post("/api/v1/features/install-all-jobs",
                           json={"category": "search", "feature_ids": ["web-extract", "playwright-browsers"]}, headers=CSRF_HEADERS)
     assert r.status_code == 201, r.text
-    assert r.json()["features"] == ["web-extract", "playwright-browsers"]
+    assert r.json()["features"] == ["playwright-browsers", "web-extract"]   # 並びは名前順
     for _ in range(50):
         job = admin_client.get(f"/api/v1/jobs/{r.json()['job_id']}").json()
         if job["status"] not in ("queued", "running"):
             break
         asyncio.run(asyncio.sleep(0.05))
-    assert installed == ["web-extract", "playwright-browsers"]
+    assert installed == ["playwright-browsers", "web-extract"]
     bad = admin_client.post("/api/v1/features/install-all-jobs", json={"category": "search", "feature_ids": ["opencode-v2"]},
                             headers=CSRF_HEADERS)
     assert bad.status_code == 422
