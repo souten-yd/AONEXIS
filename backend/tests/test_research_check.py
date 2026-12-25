@@ -210,3 +210,31 @@ def test_supported_is_lowered_when_a_limit_is_dropped_or_a_name_is_unknown(claim
     shelf = Shelf([{"title": "資料", "source": "web", "snippet": evidence}])
     verdict, reason = rj.after(claim, "supported", [(1, 1)], shelf)
     assert (verdict, bool(why)) == (("partially_supported", True) if why else ("supported", False)) and why in reason
+
+
+def test_stopping_the_research_leaves_no_check_running():
+    """利用者が途中でやめたら、照合の呼び出しも止まる（1 台のモデルを、要らない照合が使い続けない）。"""
+    from app.workflows import deep_research as dr
+    from app.workflows import research_broad as rb
+
+    judging, asked = asyncio.Event(), []
+
+    async def llm(messages, *, max_tokens, response_format=None):
+        if "根拠の検査係" not in messages[0]["content"]:
+            return "\n".join(f"{n}.1 {reworded(int(n))[0]}" for n in re.findall(r"(?m)^\[(\d+)\] \(", messages[-1]["content"]))
+        asked.append(1)
+        judging.set()
+        await asyncio.sleep(0.05)
+        return ""
+
+    async def go():
+        plan = dr.DeepPlan(objective="o", sub_questions=["価格", "発売の年"], search_queries=["価格", "発売"])
+        checker = rc.Checker(SOURCES, llm)
+        work = asyncio.ensure_future(rb.write("価格", plan, SOURCES, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=99_000, checker=checker))
+        await judging.wait()
+        work.cancel()
+        await asyncio.gather(work, return_exceptions=True)
+        await asyncio.sleep(0.12)
+        assert work.cancelled() and len(asked) == 1 and not checker._running and checker.lane.free == 1
+
+    run(go())

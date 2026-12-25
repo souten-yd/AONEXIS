@@ -159,7 +159,16 @@ class Checker:
         rooms = [x for x in (None if self.budget_s is None else self.budget_s - self.stats["seconds"], self.left()) if x is not None]
         return min(rooms) if rooms else None
 
+    def stop(self) -> None:
+        """途中でやめる: 動いている照合を止め、待っている分も捨てる。"""
+        self._first.clear()
+        self._again.clear()
+        for task in self._running:
+            task.cancel()
+
     def _start(self) -> None:
+        if self.complete is None:      # LLM が無いときは、語と数値の一致だけで見る（settle の中で済ませる）
+            return
         jobs = -(-len(self._first) // BATCH) + -(-len(self._again) // WIDE_BATCH)
         while len(self._running) < min(self.parallel, jobs):
             task = asyncio.ensure_future(self._work())
@@ -187,9 +196,8 @@ class Checker:
         room, began = self._time(), time.monotonic()
         questions = [rj.Question(c["text"], c["points"]) for c in batch]
         got: dict[int, tuple[str, list[Point]]] = {}
-        failed = self.complete is None
         late = room is not None and room <= 0
-        for _ in range(0 if failed or late else 2):      # 読めない返事・通信の失敗は 1 回だけやり直す
+        for _ in range(0 if late else 2):      # 読めない返事・通信の失敗は 1 回だけやり直す
             left = [i for i in range(len(batch)) if i not in got]
             try:
                 room = self._time()
@@ -237,6 +245,8 @@ class Checker:
 
     async def settle(self) -> None:
         """受け取った主張が全部決まるまで待つ。時間（budget_s・left()）を過ぎた分は not_checked になる。"""
+        while self.complete is None and self._first:
+            self._fall_back(self._first.pop())
         while True:
             self._start()
             if not self._running:

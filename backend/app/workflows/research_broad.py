@@ -228,11 +228,21 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
     checker（research_check.Checker）を渡すと、観点が書けるたびに照合を始め、食い違う項目を外してから結論を書く。渡さなければ書くだけ。
     section_ready(観点, 本文) は、観点が 1 つ書けるたびに呼ぶ（照合の前の、途中の本文）。
     llm_parallel は checker が無いときの同時数（あれば checker の枠を一緒に使い、書く呼び出しを先に通す）。"""
+    judged = checker is not None
+    checker = checker or Checker(sources, None, parallel=llm_parallel)
+    try:
+        return await _write(query, plan, sources, assessment, coverage_limits, complete, checker, judged, clock, full_chars, max_context_chars, failed_queries or [],
+                            section_progress, section_missing, section_ready)
+    finally:
+        checker.stop()      # 途中でやめたとき、照合の呼び出しを残さない（最後まで書けたときは何も動いていない）
+
+
+async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, coverage_limits: list[str], complete: Complete, checker: Checker, judged: bool, clock: Clock,
+                 full_chars: int, max_context_chars: int, failed_queries: list[str], section_progress: Callable[[int, int], None] | None,
+                 section_missing: Callable[[int, int, list[dict]], None] | None, section_ready: Callable[[str, str], None] | None) -> tuple[str, dict]:
     from app.workflows import deep_research as dr
     from app.workflows.claim_check import check_claims
 
-    judged = checker is not None
-    checker = checker or Checker(sources, None, parallel=llm_parallel)
     checker.left = lambda: clock.left(CHECK_PART)      # 一覧の照合はここまで。残りは結論のために空けておく（終わらなかった分は「未照合」）
     shelf, lane = checker.shelf, checker.lane
     groups = group_sources(plan, sources)
@@ -283,7 +293,7 @@ async def write(query: str, plan: Any, sources: list[dict], assessment: Any, cov
         """観点 1 つ分の主張。書けなかったときは、報告に載せる文。"""
         if not numbers:
             step()
-            return _nothing_found(plan, at, failed_queries or [])
+            return _nothing_found(plan, at, failed_queries)
         text, reason = await ask(listing, (
             f"調査の問い: {query}\n観点: {aspect}\n\n{LIST_RULES}\n\n資料:\n{handed(numbers, aspect)}\n\n"
             f"資料 {'・'.join(map(str, numbers))} の順に、1 件 1 行で、全部で {len(numbers)} 行までで書いてください。似た資料が続いても、まだ書いていないことを選んで必ず 1 行書き、問いと関係の無い話しか載っていない資料だけを飛ばします。"),
