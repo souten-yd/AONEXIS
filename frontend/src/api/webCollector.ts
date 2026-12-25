@@ -1,4 +1,4 @@
-/** Web 収集（サイトの巡回）API の型と取得。backend/app/web_collector/router.py と対になる。 */
+/** Web 収集（サイトの巡回・読み取りの設定）API の型と取得。backend/app/web_collector/router.py と対になる。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 
@@ -33,5 +33,20 @@ export function useCrawlActions() {
     stop: useMutation({ mutationFn: (id: string) => post(`/${id}/stop`), onSuccess: done }),
     resume: useMutation({ mutationFn: (id: string) => post(`/${id}/resume`), onSuccess: done }),
     cancel: useMutation({ mutationFn: (id: string) => post(`/${id}/cancel`), onSuccess: done }),
+  };
+}
+
+/** 機械での読み取りを断っているサイト（robots.txt）も読むか。既定は切。 */
+export interface WebReading { read_disallowed: boolean }
+
+export function useWebReading() {
+  const qc = useQueryClient();
+  const queryKey = ["web-reading"];
+  return {
+    settings: useQuery({ queryKey, queryFn: () => api<WebReading>("/web-collector/settings") }),
+    save: useMutation({
+      mutationFn: (read_disallowed: boolean) => api<WebReading>("/web-collector/settings", { method: "PUT", json: { read_disallowed } }),
+      onSuccess: (value) => qc.setQueryData(queryKey, value),
+    }),
   };
 }

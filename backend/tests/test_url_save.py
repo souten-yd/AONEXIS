@@ -6,7 +6,7 @@
 - 実行できる物と、ログイン画面などの HTML を、名前や種類の申告が何であっても保存しない。
 - ファイル画面の保存は、書き込みの権限と場所の検査を通り、取り消せて、他人の物は見えない。チャットの保存は会話の添付と同じ形で残る。
 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」
-対象: feature:ext-web-collector, feature:files, feature:knowledge, api:POST /api/v1/files/url-saves, api:GET /api/v1/files/url-saves, api:POST /api/v1/files/url-saves/{job_id}/cancel, api:GET /api/v1/chat/conversations/{conv_id}/attachments/{attachment_id}, file:backend/app/web_collector/save.py, file:backend/app/files/url_save.py, file:backend/app/workflows/chat_tools.py
+対象: feature:web-egress, feature:files, feature:knowledge, api:POST /api/v1/files/url-saves, api:GET /api/v1/files/url-saves, api:POST /api/v1/files/url-saves/{job_id}/cancel, api:GET /api/v1/chat/conversations/{conv_id}/attachments/{attachment_id}, file:backend/app/web_collector/save.py, file:backend/app/files/url_save.py, file:backend/app/workflows/chat_tools.py
 評価: 相手はこの PC の試験サーバーだけ（外へは出ない）。保存先のフォルダに残った物を、隠しファイルまで数える。
 """
 from __future__ import annotations
@@ -288,7 +288,12 @@ def _wait(client, job_id, *states):
 
 
 @pytest.fixture()
-def folder():
+def folder(monkeypatch):
+    """保存先のフォルダ。「サーバーの停止中」の印は切にする（本体を閉じる試験の後に流すと残っていて、取り消しが「停止による中断」と扱われる。
+    test_knowledge_ingest_resume と同じ）。"""
+    from app.jobs import service as jobs
+
+    monkeypatch.setattr(jobs, "_shutdown_started", False)
     path = Path(str(_sandbox)) / f"url-{uuid.uuid4().hex[:8]}"
     path.mkdir()
     yield path
@@ -329,7 +334,7 @@ def test_a_running_save_can_be_cancelled_and_leaves_nothing(admin_client, site, 
         if not left(folder):
             break
         time.sleep(0.025)
-    assert left(folder) == [] and job not in [r["id"] for r in admin_client.get(SAVES).json()]
+    assert left(folder) == [] and [r for r in admin_client.get(SAVES).json() if r["id"] == job] == []
     assert admin_client.post(f"{SAVES}/{job}/cancel", headers=CSRF_HEADERS).status_code in (404, 409)
 
 

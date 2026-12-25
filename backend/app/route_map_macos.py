@@ -254,7 +254,7 @@ LINES: dict[str, Line] = {
     "ext-flowapp-llm": _same("flow_app"),
     "ext-research-search": _same("offline_research", "research_forums", "egress_unify"),
     "ext-assistant-reply-images": _same("assistant_image_sources"),
-    "ext-web-collector": _same("web_collector", "egress_unify", "patent_egress"),
+    "ext-web-collector": _same("web_collector", "egress_unify", "patent_egress", "web_robots_setting", "url_save"),
     "ext-assistant-github": _same("assistant_github"),
     "ext-github-research": _same("offline_research", "github_api"),
     "ext-hf-search": _same("hf_search"),

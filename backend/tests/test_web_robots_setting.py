@@ -6,7 +6,7 @@
 - 断ったときは「資料が無い」ではなく、断られたことと、設定で変えられることが伝わる。
 - 確かめるのは速く・少なく（同じサイトへは 1 回・確かめられなかったことは短い間だけ覚える）。
 根拠: 2026-12-26 利用者「Webを読み取る機能も導入し、pdfなどのダウンロード機能も。禁止されているところでは規定OFFとして設定を変えられるようにして。」
-対象: feature:ext-web-collector, api:GET /api/v1/web-collector/settings, api:PUT /api/v1/web-collector/settings, file:backend/app/web_collector/robots.py, file:backend/app/web_collector/fetch.py, file:backend/app/workflows/research_tools.py
+対象: feature:web-egress, api:GET /api/v1/web-collector/settings, api:PUT /api/v1/web-collector/settings, file:backend/app/web_collector/robots.py, file:backend/app/web_collector/fetch.py, file:backend/app/workflows/research_tools.py
 評価: 相手はこの PC の試験サーバーだけ（外へは出ない）。サーバーに届いた要求の記録で、読んでいないことを見る。
 """
 from __future__ import annotations

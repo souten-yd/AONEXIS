@@ -6,7 +6,7 @@
 
 - 線: 228 本（地図の 218 本と、Mac だけの 10 本）
 - 分類: 同じ 177・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 143・コードを読んだだけ 6・通らない 0
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 142・コードを読んだだけ 7・通らない 0
 
 ## 守りが弱い線
 
@@ -248,7 +248,7 @@ flowchart LR
 | `ext-flowapp-llm` | Workflow エンジン・Project Lab → 外部 LLM（OpenRouter ほか） | - | Linux と同じ | 試験が通った | 試験 test_flow_app（8 件・飛ばし 1） | 2026-12-23 |
 | `ext-research-search` | Workflow エンジン・Project Lab → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_offline_research（20 件）・test_research_forums（9 件）・test_egress_unify（63 件） | 2026-12-23 |
 | `ext-assistant-reply-images` | AI アシスタント（チャット） → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_assistant_image_sources（5 件） | 2026-12-23 |
-| `ext-web-collector` | backend（FastAPI） → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | 試験が通った | 試験 test_web_collector（12 件・飛ばし 1）・test_egress_unify（63 件）・test_patent_egress（7 件） | 2026-12-23 |
+| `ext-web-collector` | backend（FastAPI） → 公開インターネット（Web・学術・フォーラム） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `ext-assistant-github` | OpenCode（serve・実行） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_assistant_github（7 件） | 2026-12-23 |
 | `ext-github-research` | Workflow エンジン・Project Lab → GitHub | - | Linux と同じ | 試験が通った | 試験 test_offline_research（20 件）・test_github_api（10 件） | 2026-12-23 |
 | `ext-hf-search` | モデル管理 → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_hf_search（11 件） | 2026-12-23 |

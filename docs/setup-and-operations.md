@@ -86,6 +86,13 @@ A release that migrates the database cannot always be rolled back automatically.
 
 It verifies the connection first, backs up your current SQLite database, and stores credentials only in `config/database.env` (mode 0600).
 
+### Web ページの読み取りとファイルの保存 / Reading web pages and saving files
+
+- アシスタント・調査・Workflow は、サイトが `robots.txt` で機械での読み取りを断っているページを、既定では読まず、保存もしません。「設定 › AI › 機能ごとの AI › 調査」の「機械での読み取りを断っているサイトも読む」で変えられます（管理者だけ）。入にしても、ログイン・403・ロボット確認は回避しません。サイトの規約を守るのは使う人の責任です。
+  By default, pages a site disallows in `robots.txt` are neither read nor saved. An administrator can change this under *設定 › AI › 機能ごとの AI › 調査*. Logins, 403s and CAPTCHAs are never bypassed, and following each site's terms is up to you.
+- ファイル画面のメニュー「URL から保存」で、公開の URL の PDF・文書・画像・音声・動画・zip など（500MB まで）を、開いているフォルダへ保存します。画面を閉じても続きます。実行ファイルとログイン画面は保存しません。会話では「この PDF を保存して」と頼むと、その会話の資料として原本が残ります（20MB まで）。
+  *URL から保存* in Files saves a public PDF, document, image, audio, video or archive (up to 500 MB) into the open folder, and carries on if you leave the page. Programs and login pages are refused. In a chat, ask to save a PDF and the original is kept with that conversation (up to 20 MB).
+
 ## 追加の機能 / Optional features
 
 既定では入っていません。「設定」の画面か、次の命令で入れます。 / Off until you ask, from Settings or the command line.

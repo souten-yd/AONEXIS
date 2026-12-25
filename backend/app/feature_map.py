@@ -199,7 +199,7 @@ FEATURES: tuple[Feature, ...] = (
        docs=["architecture.md", "implementation-plan.md", "PLAN-integrated-knowledge.md", "HANDOFF-ai-commander.md", "research-model-catalog-*.md", "research-models-*.md"]),
     _f("web-egress", "外への取得（Web 収集）", "core", "外への HTTP の関所（egress・SSRF の守り）と Web の取得・抽出・サイトの巡回",
        api=["/web-collector"],
-       code=[_B + "web_collector/**", _F + "api/webCollector.ts", _F + "features/knowledge/CrawlPanel.tsx"], docs=["PLAN-web-collector.md", "HANDOFF-web-collector.md", "research-web-collector.md"],
+       code=[_B + "web_collector/**", _F + "api/webCollector.ts", _F + "features/knowledge/CrawlPanel.tsx", _F + "features/settings/WebReadingSettings.tsx"], docs=["PLAN-web-collector.md", "HANDOFF-web-collector.md", "research-web-collector.md"],
        addons=["web-*", "searxng", "playwright-browsers", "system-ocr"]),
 )
 
