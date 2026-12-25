@@ -28,6 +28,7 @@ _UNIT = r"(?:[%％万億兆]|[倍円年月日度台件人回秒分社割点個�
 _TWICE = r"(?:[\[［【]\s*(?P<box>\d{1,3})\s*[\]］】]\s*|(?P<bare>\d{1,3})(?:[.．:：、)）]\s*|\s+)(?=(?P=bare)[.．]\d))?"
 _MORE = r"(?:[.．]\d{1,3}(?![.．]?\d))?"      # 文の番号の後に付く、意味の無い 3 つ目の数（「8.81.1 計画の前に」。観点の全部の行に付くことがある）
 _AHEAD = re.compile(rf"^(\s*(?:[-*・•]\s*)?){_TWICE}(?P<numbers>(?P<first>\d{{1,3}})[.．]\d{{1,3}}(?:[.．](?P=first)[.．]\d{{1,3}}|{_MORE}[.．]?[\s,，、・]+{_NUMBER})*){_MORE}[\s:：、.．)）|]+(?![\s:：、.．)）|]|{_UNIT})(?P<body>.*)$")
+_CHAIN = re.compile(r"^(\s*(?:[-*・•]\s*)?)(\d{1,3})((?:[.．]\d{1,3}){3,8})(?=[\s:：、])")      # 「17.55.80.85 」は、資料 17 の 55・80・85 番目の文
 _TAIL = re.compile(r"((?:\s*[\[［【][\d.．,，、\s]+[\]］】])*)\s*[。.]?\s*$")      # 行の終わりの印
 _INNER = re.compile(r"\[(\d[\d.,，、\s]*)\]")
 _LEAD = re.compile(rf"\s*(?:{_MARK}\s*)+[^\s\[\]{{}}\",:]")      # 行頭の [1] の後に文が続く行（JSON の切れ端ではない）
@@ -65,6 +66,7 @@ def _bare(lines: list[str], allowed: set[int]) -> list[str]:
 
 def _headed(line: str) -> str:
     """行の頭の「12.3 」「[12] 12.3. 」「12.3.12 」を [12.3] にする。本文の数字（「2.4 倍に増えた」）と、終わりに別の資料の印がある行はそのまま。"""
+    line = _CHAIN.sub(lambda m: m[1] + ", ".join(f"{m[2]}.{s}" for s in dict.fromkeys(re.findall(r"\d+", m[3])) if s != m[2]), line)
     m = _AHEAD.match(line)
     if not m:
         return line
