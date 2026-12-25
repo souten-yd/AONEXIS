@@ -70,7 +70,7 @@ class RefBody(BaseModel):
 class SearchBody(BaseModel):
     query: str = Field(min_length=1, max_length=2000)
     limit: int = Field(default=20, ge=1, le=50)
-    mode: str = Field(default="hybrid", pattern="^(hybrid|fulltext|vector)$")
+    scope: str = Field(default="patent", pattern="^(patent|all)$")            # patent＝公報と論文／all＝手元の資料の全部（ニュースは除く）
     exclude_terms: list[str] = Field(default_factory=list, max_length=20)      # 画面で外した「広げた語」
 
 
@@ -190,7 +190,7 @@ def delete_ref(case_id: int, ref_id: int, user: User = Depends(EDIT)):
 @router.post("/search")
 async def search(body: SearchBody, user: User = VIEW):
     expansion: dict = {}
-    results = await service.search(body.query, limit=body.limit, mode=body.mode, exclude_terms=tuple(body.exclude_terms), expansion=expansion)
+    results = await service.search(body.query, limit=body.limit, scope=body.scope, exclude_terms=tuple(body.exclude_terms), expansion=expansion)
     return {"results": results, "expanded": [{"term": t["term"], "weight": t["weight"], "reason": t["reason"]} for t in expansion.get("terms", [])]}
 
 
@@ -403,19 +403,19 @@ def patch_biblio(ref: str, body: BiblioBody, user: User = Depends(EDIT)):
 
 @router.get("/cases/{case_id}/similar")
 async def similar(case_id: int, user: User = VIEW):
-    """案件の請求項（無ければ課題・解決手段）に近い公報。分析画面と先行文献の候補に使う。"""
+    """案件の請求項（無ければ課題・解決手段）に近い公報・論文。先行文献の候補に使う。"""
     from app.knowledge import documents as kdocs
 
     case = await asyncio.to_thread(_call, pstore.get_case, case_id)
     claims = case["claims"][0]["text"] if case["claims"] else case["data"].get("claims_draft", "")
     text = claims or " ".join(str(case["data"].get(k, "")) for k in ("problem", "solution")) or case["title"]
     query = " ".join(domain.keywords(text)[:12]) or case["title"]
-    hits = await service.search(query, limit=10)
+    hits = [h for h in await service.search(query, limit=12, translate=False) if h["relation"] in ("match", "exact")][:10]
     out = []
     for h in hits:
         doc = await asyncio.to_thread(kdocs.get_document, h["doc_ref"])
         b = doc["meta"].get("biblio") or {}
-        out.append({"ref": h["doc_ref"], "title": h["title"], "score": h["score"], "snippet": h["snippet"],
+        out.append({"ref": h["doc_ref"], "kind": h["kind"], "number": h["number"], "title": h["title"], "title_ja": h["title_ja"], "score": h["score"], "snippet": h["snippet"],
                     "applicants": b.get("applicants") or [], "ipc": b.get("ipc") or [],
                     "date": b.get("publication_date") or b.get("filing_date") or "",
                     "registered": any(r["doc_ref"] == h["doc_ref"] for r in case["refs"])})

@@ -398,8 +398,8 @@ def read_evidence_material(hit: dict, *, consumer: str, bound: Iterable[str],
         conn.close()
 
 
-def fill_book_excerpt_hits(question: str, doc: dict, chunks: list[dict]) -> None:
-    """Recover a few book-only hits if the global ranking window supplied none."""
+def fill_book_excerpt_hits(question: str, doc: dict, chunks: list[dict], limit: int = 4) -> None:
+    """Recover a few hits inside one document (a book found by title, a patent opened by the claim judge)."""
     if doc["hits"]:
         return
     title_tokens = set(textproc.tokens(doc["title"]))
@@ -415,7 +415,7 @@ def fill_book_excerpt_hits(question: str, doc: dict, chunks: list[dict]) -> None
         if count:
             scored.append((-count, chunk["idx"], chunk["id"], chunk))
     doc["hits"] = [{"chunk_id": chunk["id"], "locator": chunk["locator"]}
-                   for _, _, _, chunk in sorted(scored)[:4]]
+                   for _, _, _, chunk in sorted(scored)[:limit]]
 
 
 def book_title_outline(hit: dict, limit: int, *, consumer: str, bound: Iterable[str] = (),
