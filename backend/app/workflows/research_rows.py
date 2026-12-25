@@ -1,0 +1,154 @@
+"""書き手の返事を、一覧の行（文と、指された文の番号）に読む。多すぎる行は選んで減らす（設計: docs/design-research-renewal.md §2.2 の 5）。
+
+書き手には「12.3 内容」の形を頼むが、返事の書き方はそろわない（「[12] 12.3 内容」「12 12.3 内容」「12.12.3. 内容」「12 内容」「[12]」だけの見出し行の後に内容、など。
+2026-12-25 の実測: 手元のコードの調査で 51 行に文の番号が本文として残り、製品の比較では 1 行も読めずに章が丸ごと落ちた）。どの形も、行の頭の [12.3] にそろえてから読む。
+"""
+from __future__ import annotations
+
+import re
+from collections import Counter
+from collections.abc import Iterable
+
+from app.workflows import research_match as rm
+from app.workflows.claim_check import _terms
+from app.workflows.research_sentences import Point, points_of, tidy, unmarked
+
+MOST = 12            # 1 つの観点の行の数の上限（これより多くの資料を渡した観点は、資料 1 件に 1 行まで）
+BACKERS = 6          # 同じ文を書いた資料を、ここまで 1 行に集める（1 回の照合に渡す根拠の文を増やしすぎない）
+NEARLY = 0.75        # 結論の語のこれだけが一覧の 1 行にあれば、その行を写した物とみなす
+SAME = 0.6           # 同じ文を指す 2 つの行が、語のこれだけを共にすれば、同じ行とみなす
+
+_MARK = r"\[\d+(?:\.\d+)?\]"      # tidy() を通した印: [12]・[12.3]
+_NUMBER = r"\d{1,3}[.．]\d{1,3}"
+# 「2.4 倍に」のような、数字で始まる本文。後に漢字が続けば別の語（「日本の」「台湾の」「人工知能は」）
+_UNIT = r"(?:[%％万億兆]|[倍円年月日度台件人回秒分社割点個本枚](?![一-鿿])|時間(?![一-鿿])|ポイント|パーセント|インチ|[kMGT]?(?:Wh?|B|Hz)\b)"
+# 文の番号の前に、資料の番号だけを重ねて書くことがある: 「[12] 12.3」「12 12.3」「12. 12.3」「12.12.3」
+_TWICE = r"(?:[\[［【]\s*(?P<box>\d{1,3})\s*[\]］】]\s*|(?P<bare>\d{1,3})(?:[.．:：、)）]\s*|\s+)(?=(?P=bare)[.．]\d))?"
+_AHEAD = re.compile(rf"^(\s*(?:[-*・•]\s*)?){_TWICE}(?P<numbers>{_NUMBER}(?:[\s,，、・]+{_NUMBER})*)[\s:：、.．)）|]+(?![\s:：、.．)）|]|{_UNIT})(?P<body>.*)$")
+_TAIL = re.compile(r"((?:\s*[\[［【][\d.．,，、\s]+[\]］】])*)\s*[。.]?\s*$")      # 行の終わりの印
+_INNER = re.compile(r"\[(\d[\d.,，、\s]*)\]")
+_LEAD = re.compile(rf"\s*(?:{_MARK}\s*)+[^\s\[\]{{}}\",:]")      # 行頭の [1] の後に文が続く行（JSON の切れ端ではない）
+_LED = re.compile(r"\s*(?:[-*・•]\s*)?\[(\d+)\.\d+\]")            # 行の頭の、文を指す印
+_ONLY = re.compile(rf"\s*(?:[-*・•]\s*)?(?:{_MARK}\s*)+[。.]?\s*")        # 番号だけの行
+_BULLET = re.compile(r"^\s*(?:[-*・•]\s*)?(?:\d+[.)．](?!\d)\s*)?")
+
+
+_BARE = re.compile(rf"^\s*(?:[-*・•]\s*)?(\d{{1,3}})(?:[.．:：、)）](?!\d)\s*|\s+)(?!\d{{0,3}}[.．]\d|なし|{_UNIT})(\S.{{5,}})$")      # 「45 内容」
+
+
+def _bare(lines: list[str], allowed: set[int]) -> list[str]:
+    """文の番号を書かず、資料の番号だけを頭に置いた行（「1 2026年10月から…」）を [1] の行にする。1・2・3 と並ぶだけの箇条書きの番号とは、
+    同じ返事に「12.3 内容」か「12 なし」の行があること、または番号が 1 からの通しでないことで見分ける。"""
+    found = {i: m for i, line in enumerate(lines) if (m := _BARE.match(line)) and int(m[1]) in allowed and not re.search(r"[\]］】]\s*[。.]?\s*$", line)}
+    styled = any(_LED.match(_headed(line)) or re.match(r"\s*[-*・•]?\s*\d{1,3}[.．:：]?\s*なし", line) for line in lines)
+    if not styled and [int(m[1]) for m in found.values()] == list(range(1, len(found) + 1)):
+        return lines
+    return [f"[{found[i][1]}] {found[i][2]}" if i in found else line for i, line in enumerate(lines)]
+
+
+def _headed(line: str) -> str:
+    """行の頭の「12.3 」「[12] 12.3. 」を [12.3] にする。本文の数字（「2.4 倍に増えた」）と、終わりに別の資料の印がある行はそのまま。"""
+    m = _AHEAD.match(line)
+    if not m:
+        return line
+    source, numbers, body = m["box"] or m["bare"], m["numbers"], m["body"]
+    sources = {n.split(".")[0] for n in re.split(r"[\s,，、・]+", numbers.replace("．", "."))}
+    end = {str(n) for n, _ in points_of(tidy(_TAIL.search(body).group(1)))}
+    if (source and source not in sources) or (end and not source and not end & sources):
+        return line
+    return f"{m[1]}[{numbers}] {body}"
+
+
+def _plain(line: str) -> str:
+    """文の番号を頭に置いた行の、途中の [1, 2] は本文（コードの一覧など）。引用の印と読み違えないよう、丸括弧にする。"""
+    if not (m := _LED.match(line)):
+        return line
+    tail = _TAIL.search(line).start(1)
+    return line[:m.end()] + _INNER.sub(r"(\1)", line[m.end():tail]) + line[tail:] if tail > m.end() else line
+
+
+def marks(text: str) -> str:
+    """出典の番号の書き方をそろえる（research_sentences.tidy）。番号を文の前に置いた行は、一覧の項目にする。
+    番号だけの行は、すぐ上の文へつなぐ。ただし、下の行がその資料の文の番号で始まるときと、上の行が自分の番号を持つときは、資料の見出しなので捨てる。"""
+    read = [tidy(_plain(_headed(line))) for line in text.splitlines()]
+    lines: list[str] = []
+    for i, line in enumerate(read):
+        above = next((k for k in range(len(lines) - 1, -1, -1) if lines[k].strip()), None)
+        if _ONLY.fullmatch(line):
+            points = points_of(line)
+            below = _LED.match(next((x for x in read[i + 1:] if x.strip()), ""))
+            if not any(s for _, s in points) and (below and int(below.group(1)) in {n for n, _ in points} or above is not None and _LED.match(lines[above])):
+                continue
+            if above is not None and not re.search(r"[\[{,:\"]\s*$|^\s*#", lines[above]):
+                lines[above] = lines[above].rstrip() + "".join(re.findall(_MARK, line))
+                continue
+        lines.append(f"- {line.strip()}" if _LEAD.match(line) else line)
+    return "\n".join(lines)
+
+
+def cited(text: str) -> bool:
+    """出典の番号の付いた文が 1 つでもあるか（JSON の切れ端の中の [1] は数えない）。"""
+    return any(re.search(_MARK, line) and not re.match(r"\s*[\[{}\]\"]", line) for line in text.splitlines())
+
+
+def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
+    """一覧の項目を (文, 指された文の番号) で。見出し・JSON の切れ端・出力の上限で途切れた最後の項目と、出典の無い項目を除く。
+    渡していない資料の番号（根拠を見ずに付けたもの）は、出典と数えない。"""
+    lines = [line for line in marks("\n".join(_bare(text.splitlines(), allowed))).splitlines() if line.strip() and not line.lstrip().startswith("#")]
+    if len(lines) > 1 and not re.search(r"[。．.!?！？)）\]]\s*$", lines[-1]):
+        lines.pop()
+    out: dict[str, list[Point]] = {}
+    for line in lines:
+        points = [p for p in points_of(line) if p[0] in allowed]
+        exact = {n for n, s in points if s}
+        body = _BULLET.sub("", unmarked(line))
+        if points and cited(line) and len(body) >= 6:
+            own = out.setdefault(body, [])      # 同じ文は 1 行だけ。別の資料から同じ文を書いたなら、出典を足す（支えるかは照合が資料ごとに見る）
+            own += [p for p in points if (p[1] or p[0] not in exact) and p not in own and len(own) < BACKERS]
+    return list(out.items())
+
+
+def same_said(text: str, other: str) -> bool:
+    """text の言うことが other にも書いてあるか（結論が、一覧の行を少し言い換えて写したとき）。数値は全部 other にあり、語もほとんど同じ。"""
+    a, b = rm.normal(text), rm.normal(other)
+    mine, theirs = {t for t in _terms(text) if not re.fullmatch(r"[ぁ-ん]+", t)}, _terms(other)      # 「されていた」などの言い回しの違いは数えない
+    return ({(v, u) for v, u, _ in rm.figures(a)} <= {(v, u) for v, u, _ in rm.figures(b)} and len(mine & theirs) >= NEARLY * len(mine)
+            and ("打ち消し" in rm.tones(a)) == ("打ち消し" in rm.tones(b)))
+
+
+def loses(gone: str, kept: str) -> bool:
+    """gone を消すと、kept に無い数値が一覧から消えるか。年と「1 件・1 申請」の 1 は、文の中身の数値と見ない。"""
+    have = {v for v, _, _ in rm.figures(rm.normal(kept))}
+    return any(v not in have and v != 1 and u != "年" for v, u, _ in rm.figures(rm.normal(gone)))
+
+
+def _repeats(text: str, points: Iterable[Point], other: str, theirs: Iterable[Point]) -> bool:
+    """同じ資料の同じ文を指して、同じことを言う行か。"""
+    if not {p for p in points if p[1]} & set(theirs):
+        return False
+    a, b = _terms(text), _terms(other)
+    return len(a & b) >= SAME * min(len(a), len(b)) and not loses(text, other)
+
+
+def fit(rows: list[tuple[str, list[Point]]], written: list[tuple[str, list[Point]]], sources: int) -> tuple[list[tuple[str, list[Point]]], int]:
+    """(載せる行, ほかの観点と同じなので除いた行の数)。written はほかの観点に書けた行。
+    上限を超えたら、どの資料からも 1 行ずつ取り、次に、ほかの行に無い語と数値の多い行から取る。並びは元のまま。"""
+    fresh: list[tuple[str, list[Point]]] = []
+    again = 0
+    for text, points in rows:
+        if any(_repeats(text, points, *w) for w in written):
+            again += 1
+        elif not any(_repeats(text, points, *f) for f in fresh):
+            fresh.append((text, points))
+    most = max(MOST, sources)
+    if len(fresh) <= most:
+        return fresh, again
+    used = Counter(t for text, _ in [*written, *fresh] for t in _terms(text))
+    worth = [sum(used[t] == 1 for t in _terms(text)) + 2 * len(rm.figures(rm.normal(text))) for text, _ in fresh]
+    turn: dict[int, int] = {}      # その資料の中で何番目に具体的か
+    count: dict[int, int] = {}
+    for i in sorted(range(len(fresh)), key=lambda i: (-worth[i], i)):
+        source = fresh[i][1][0][0]
+        turn[i] = count[source] = count.get(source, 0) + 1
+    chosen = sorted(range(len(fresh)), key=lambda i: (turn[i], -worth[i], i))[:most]
+    return [fresh[i] for i in sorted(chosen)], again

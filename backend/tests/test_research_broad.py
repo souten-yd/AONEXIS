@@ -146,15 +146,13 @@ def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources
     assert len(fetches) <= 64
 
 
-def test_candidate_pool_goes_past_the_standard_cap_but_stops_at_the_table_number(monkeypatch):
-    """候補は、手元だけの調べの上限（120 件）を超えて集め、表の数（pool）で止める。1 本の検索で受け取る数は研究の流れが決める（10 件）ので、上限の方を下げて確かめる。"""
+def test_candidate_pool_stops_at_the_table_number(monkeypatch):
+    """候補は、表の数（pool）で止める。1 本の検索で受け取る数は研究の流れが決める（10 件）ので、上限の方を下げて確かめる。"""
     out, *_ = research(Llm(), per_query=10)
     assert rbud.TABLE["standard", "auto"].pool == 240
     limited(monkeypatch, pool=60)
     big, *_ = research(Llm(), per_query=10)
     assert out["research"]["sources_discovered"] == 140 and big["research"]["sources_discovered"] == 60
-    std, *_ = research(Llm(), local=True, per_query=40)
-    assert std["research"]["sources_discovered"] <= 120
 
 
 def test_stops_when_the_next_round_returns_the_same_pages():
@@ -220,17 +218,17 @@ def test_an_item_whose_source_the_aspect_was_not_given_is_left_out():
 def test_the_sentence_number_is_read_wherever_the_model_puts_it():
     """「12.3 内容」・「- 内容[12.3]」・「[12.3] 内容」を同じ項目として読む。小数で始まる文を番号と読み違えない。同じ行の繰り返しは 1 つにする
     （2026-12-25 の実測で、文の終わりに番号を付けさせると、同じ項目を 60 行以上繰り返した）。"""
-    from app.workflows import research_broad as rb
+    from app.workflows import research_rows as rr
 
     for line in ("12.3 平均価格は 60 万円だった。", "- 平均価格は 60 万円だった[12.3]。", "[12.3] 平均価格は 60 万円だった。", "- 12.3 平均価格は 60 万円だった。", "12.3. 平均価格は 60 万円だった。",
                  "12.3: 平均価格は 60 万円だった。"):
-        assert rb._items(line, {12}) == [("平均価格は 60 万円だった。", [(12, 3)])], line
-    assert rb._items("3.5 倍に増えたと書かれている。\n- 3.5 kWh の機種が売れている[7.1]。", {3, 7}) == [("3.5 kWh の機種が売れている。", [(7, 1)])]
+        assert rr.items(line, {12}) == [("平均価格は 60 万円だった。", [(12, 3)])], line
+    assert rr.items("3.5 倍に増えたと書かれている。\n- 3.5 kWh の機種が売れている[7.1]。", {3, 7}) == [("3.5 kWh の機種が売れている。", [(7, 1)])]
     for text in ("2026年6月の補助金は 3 つである。", "4.5倍に増えたと書かれている。", "10万円の助成がある。"):      # 内容が数字で始まる行（年・額）も落とさない
-        assert rb._items(f"31.20 {text}", {31}) == [(text, [(31, 20)])]
-    assert rb._items("47 なし\n12.3 平均価格は 60 万円だった。\n9 なし", {9, 12, 47}) == [("平均価格は 60 万円だった。", [(12, 3)])]
-    assert rb._items("12.3, 7.1 二つの資料が同じことを述べている。", {7, 12}) == [("二つの資料が同じことを述べている。", [(12, 3), (7, 1)])]
-    assert len(rb._items("- 価格は下げ止まり、ほぼ安定している[14.5]。\n" * 60, {14})) == 1
+        assert rr.items(f"31.20 {text}", {31}) == [(text, [(31, 20)])]
+    assert rr.items("47 なし\n12.3 平均価格は 60 万円だった。\n9 なし", {9, 12, 47}) == [("平均価格は 60 万円だった。", [(12, 3)])]
+    assert rr.items("12.3, 7.1 二つの資料が同じことを述べている。", {7, 12}) == [("二つの資料が同じことを述べている。", [(12, 3), (7, 1)])]
+    assert len(rr.items("- 価格は下げ止まり、ほぼ安定している[14.5]。\n" * 60, {14})) == 1
 
 
 def test_items_point_at_a_sentence_and_the_view_gets_the_quote_and_its_place():
@@ -487,14 +485,14 @@ def test_other_ways_of_writing_the_numbers_are_read_as_citations(form):
 
 
 def test_json_pieces_are_still_not_citations():
-    from app.workflows import research_broad as rb
+    from app.workflows import research_rows as rr
 
     for piece in ('"cited": [1, 2]', '[1, 2]', '[1, {"text": "x"}]', '{"refs": [1]}', '[1], [2]'):
-        assert not rb._cited(rb._marks(piece)), piece
-    assert rb._marks("- 一つ目の文。\n  [1]\n\n- 二つ目の文。\n［2］【3】\n") == "- 一つ目の文。[1]\n\n- 二つ目の文。[2][3]"
+        assert not rr.cited(rr.marks(piece)), piece
+    assert rr.marks("- 一つ目の文。\n  [1]\n\n- 二つ目の文。\n［2］【3】\n") == "- 一つ目の文。[1]\n\n- 二つ目の文。[2][3]"
     for left in ("## 見出し\n[1]", '"cited":\n[1, 2]', '"items": [\n[1]', "[1]"):      # 見出し・JSON の途中・つなぐ文が無いとき
-        assert not rb._cited(rb._marks(left)), left
-    assert rb._marks("2024 年の値［１２］と [2024] と [R3、4]") == "2024 年の値[12]と [2024] と [3][4]"
+        assert not rr.cited(rr.marks(left)), left
+    assert rr.marks("2024 年の値［１２］と [2024] と [R3、4]") == "2024 年の値[12]と [2024] と [3][4]"
 
 
 def test_answers_that_fell_back_to_word_matching_are_not_counted_as_checked():
@@ -571,10 +569,17 @@ def test_a_timeout_of_the_model_itself_is_not_our_limit():
 
 # ---- 5. 手元だけの調べは変わらない ----
 
-def test_protected_material_keeps_the_standard_flow():
+def test_material_kept_at_home_is_written_the_same_way():
+    """手元の資料だけの調べも、観点ごとの一覧で書き、書けた主張を全部照合する（2026-12-25 に 6 章の書き方をやめた）。外へは探しに行かない。"""
     llm = Llm()
-    out, *_ = research(llm, local=True, compare_allowed=False)
-    assert llm.of("list") == [] and len(llm.of("chapter")) >= 6 and "scope" not in out["research"]["verification"]["stats"]
+
+    async def own(_name, _query, _limit):
+        return [{"title": f"手元の資料 {i}", "url": f"local://{i}", "snippet": f"{word(i)}の機種は貯湯タンクの湯を沸かす方式を採る。大気の熱をくみ上げる仕組みである。"} for i in range(6)]
+
+    out, searches, fetches, _ = research(llm, local=True, compare_allowed=False, requested_source_types=["local_code"], specialized_search=own)
+    assert llm.of("list") and not llm.of("chapter") and not searches and not fetches
+    claims = out["research"]["verification"]["claims"]
+    assert claims and all(c["verdict"] != "not_checked" for c in claims)
 
 
 def test_a_shorter_verify_setting_wins(monkeypatch):
@@ -608,7 +613,7 @@ def test_next_questions_are_given_to_the_view_only_for_the_overview():
     out, *_ = research(Llm())
     shape = research_view.build("q", out, out["sources"])
     assert (shape["level"], shape["shape"], shape["label"]) == ("standard", "auto", "しっかり") and shape["next"] == ["ヒートポンプ給湯機の除霜の仕組みと効率への影響", "CO2 冷媒とプロパン冷媒の違い"]
-    chapters, *_ = research(Llm(), local=True)
+    chapters = {**out, "report": "## 概要\n\n- 除霜の仕組みと効率への影響を調べる。[1]\n\n## 未解決点\n\n- 冷媒の違い。[2]"}      # 前の版の 6 章の報告（保存した会話に残っている）
     assert research_view.build("q", chapters, [])["next"] == []
 
 
@@ -620,11 +625,7 @@ def test_next_questions_read_the_forms_models_write():
 
 
 def test_assessment_numbers_are_choices_not_free_integers():
-    """番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。周の評価を使うのは、今は手元だけの調べ。"""
+    """番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。"""
     row = dr._assessment_schema(8, 21, False)["properties"]["answers"]["items"]["properties"]
     assert row["question"]["enum"] == list(range(1, 9)) and row["refs"]["items"]["enum"] == list(range(1, 22))
-    llm = Llm()
-    research(llm, local=True)
-    sent = [f["schema"] for f in llm.formats if f.get("name") == "deep_research_assessment"]
-    assert sent and all("enum" in s["properties"]["answers"]["items"]["properties"]["refs"]["items"] for s in sent)
     assert "enum" not in dr.ASSESSMENT_SCHEMA["properties"]["answers"]["items"]["properties"]["question"]

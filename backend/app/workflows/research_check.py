@@ -18,12 +18,14 @@ import logging
 import re
 import time
 from collections.abc import AsyncIterator, Callable
-from typing import Any
+from typing import Any, NamedTuple
 
 from app.workflows import research_judge as rj
 from app.workflows import research_match as rm
 from app.workflows import research_numbers as rn
 from app.workflows import research_verify as rv
+from app.workflows.research_arrange import keepers
+from app.workflows.research_rows import same_said
 from app.workflows.research_sentences import Point, Shelf
 
 logger = logging.getLogger("control_deck.deep_research")
@@ -69,6 +71,13 @@ class Lane:
         self.free += 1
 
 
+class Passed(NamedTuple):
+    """確かめられた 1 行。points は支える資料ごとに 1 つの (資料の番号, 文の番号)。根拠の文そのものは checker.shelf.text(資料, 文)。文の番号 0 は「資料だけ」。"""
+    section: str
+    text: str
+    points: list[Point]
+
+
 class Checker:
     def __init__(self, sources: list[dict], complete: rj.Complete | None, *, parallel: int = 1, budget_s: float | None = None,
                  emit: Callable[..., None] | None = None) -> None:
@@ -81,7 +90,7 @@ class Checker:
         self.stats = {"atoms": 0, "duplicates": 0, "matched": 0, "batches": 0, "batch_items": 0, "second_looks": 0, "skipped": 0, "joined": 0, "seconds": 0.0}
         self._first: list[dict] = []      # 照合を待つ主張
         self._again: list[dict] = []      # 広い根拠で聞き直す主張
-        self._joins: list[tuple[dict, dict, dict]] = []      # (残す主張, 寄せたい主張, 残す文を寄せたい側の資料と照らす問い)
+        self._joins: list[tuple[dict, dict, dict, bool]] = []      # (残す主張, 寄せたい主張, 残す文を寄せたい側の資料と照らす問い, 2 度目か)
         self._running: set[asyncio.Task] = set()
         self._ids = itertools.count(1)
 
@@ -116,9 +125,9 @@ class Checker:
         for queue in (self.claims, self._first, self._again):
             queue[:] = [c for c in queue if c is not claim]
 
-    def join(self, keep: dict, others: list[dict]) -> None:
+    def join(self, keep: dict, others: list[dict], *, last: bool = False) -> None:
         """同じ事実を言う others を keep に寄せる。others の資料の文が keep の文を支えると確かめられた物だけ、settle() の中で出典を keep に付けて others を外す。
-        支えない・確かめられない物は、元の行のまま残して照合する。先に寄せる方を聞くので、寄せられた行の照合の分は増えない。"""
+        支えない・確かめられない物は、残った行どうしでもう 1 度だけ寄せ（last）、それでも残れば元の行のまま照合する。先に寄せる方を聞くので、寄せられた行の照合の分は増えない。"""
         for c in others:
             for queue in (self._first, self._again):
                 queue[:] = [x for x in queue if x is not c]
@@ -127,13 +136,14 @@ class Checker:
             asked.update(section=c["section"], lead=False, joining=True)
             if asked["verdict"] is None and not self._match(asked) and self.complete:
                 self._first.append(asked)
-            self._joins.append((keep, c, asked))
+            self._joins.append((keep, c, asked, last))
         self._start()
 
     def settle_joins(self) -> None:
         """寄せてよいと分かった物を寄せ、残りは元の行の照合へ戻す（settle() が呼ぶ。照合をしない調査では、決まりだけで寄せるために直に呼ぶ）。"""
         joins, self._joins = self._joins, []
-        for keep, c, asked in joins:
+        left: dict[int, list[dict]] = {}
+        for keep, c, asked, last in joins:
             backed = [n for n in asked["cited"] if (asked.get("per_source") or {}).get(str(n)) == "supported"]
             if backed and asked["verdict"] == "supported" and asked["by"] != "fallback" and keep["verdict"] not in DROP:
                 keep["cited"] += [n for n in backed if n not in keep["cited"]]
@@ -141,9 +151,33 @@ class Checker:
                 keep["per_source"] = {**(keep.get("per_source") or {}), **{str(n): "supported" for n in backed}}
                 self.drop(c)
                 self.stats["joined"] += 1
-            elif c["verdict"] is None and not self._match(c):
-                self._first.append(c)
+            elif last:
+                self._back(c)
+            else:
+                left.setdefault(id(keep), []).append(c)
+        for rest in left.values():
+            texts, waiting = [c["text"] for c in rest], set(range(len(rest)))
+            for keep_at, others in keepers(list(waiting), texts):
+                waiting -= set(others)
+                self.join(rest[keep_at], [rest[i] for i in others], last=True)
+            for i in sorted(waiting):
+                self._back(rest[i])
         self.stats["atoms"] = len(self.claims)
+
+    def _back(self, claim: dict) -> None:
+        """寄せなかった行を、自分の文の照合へ戻す。"""
+        if claim["verdict"] is None and not self._match(claim):
+            self._first.append(claim)
+
+    def _share(self, claim: dict) -> None:
+        """結論が一覧の行を写した物なら、その行を支えると分かっている資料は、結論の文も支える。"""
+        for row in self.claims:
+            if row["lead"] or row["verdict"] != "supported" or not set(row["cited"]) & set(claim["cited"]) or not same_said(claim["text"], row["text"]):
+                continue
+            for n in row["cited"]:
+                if (row.get("per_source") or {}).get(str(n)) == "supported":
+                    claim["per_source"][str(n)] = "supported"
+                    claim["cited"] += [n] * (n not in claim["cited"])
 
     def _from_list(self, claim: dict) -> bool:
         for c in self.claims:
@@ -169,6 +203,16 @@ class Checker:
         self.stats["matched"] += 1
         return True
 
+    def passed(self) -> list[Passed]:
+        """根拠の文で確かめられた一覧の行（結論・寄せて消えた行・LLM の失敗で粗く見ただけの行は入らない）。表・図の材料に使う。write() の後なら、finish() の前でも後でもよい。"""
+        out = []
+        for c in self.claims:
+            if c["verdict"] == "supported" and c["by"] != "fallback" and not (c["lead"] or c.get("merged") or c.get("removed")):
+                per = c.get("per_source") or {}
+                spot = {n: s for n, s in reversed(c["points"]) if per.get(str(n)) == "supported"}      # 資料ごとに、先に挙がった文
+                out.append(Passed(c["section"], c["text"], [(n, spot[n]) for n in c["cited"] if n in spot]))
+        return out
+
     # ---- 決める ----
     def _decide(self, claim: dict, verdict: str, points: list[Point], reason: str, by: str) -> None:
         backed = {n for n, _ in points}
@@ -178,6 +222,10 @@ class Checker:
         rv._finish(claim, {"verdict": verdict, "quote": quote["quote"] if quote and points else "", "reason": reason}, best[0] if best and points else None,
                    rv._tried(self.shelf.sources, {n: str(self.shelf.sources[n - 1].get("snippet") or "") for n in claim["cited"]}), False, per)
         claim["by"] = by
+        if verdict == "supported":      # 書き手が指した文より、確かめた文を先に置く
+            claim["points"] = list(dict.fromkeys([*points, *claim["points"]]))
+            if claim.get("lead"):
+                self._share(claim)
         claim["evidence"] = quote if verdict != "not_found" else None
 
     def _skip(self, claim: dict) -> None:
@@ -265,6 +313,8 @@ class Checker:
                 continue
             verdict, points = got[i]
             verdict, reason = rj.after(claim["text"], verdict, points, self.shelf)
+            if verdict == "supported":
+                points = rj.each(claim["text"], points, self.shelf)
             if wide:
                 before = claim.pop("_was")
                 if rv._RANK[before[0]] > rv._RANK[verdict] and verdict != "contradicted":
@@ -284,7 +334,7 @@ class Checker:
     async def settle(self) -> None:
         """受け取った主張が全部決まるまで待つ。時間（budget_s・left()）を過ぎた分は not_checked になる。"""
         await self._drain()
-        if self._joins:
+        while self._joins:      # 多くて 2 回（2 度目に寄せられなかった行は、元の照合へ戻す）
             self.settle_joins()
             await self._drain()
 
@@ -351,7 +401,6 @@ class Checker:
         for c in self.claims:
             row = re.sub(r"\[\d+\]", "", self.line(c))
             c["at"] = spots.get(row, -1)
-            c.pop("points", None)
             if c["at"] >= 0:      # 保存する側（knowledge/research）は本文の全体を文に分ける。同じ文から番号を作り、結べるようにする
                 last = max((k for k, (begin, _) in enumerate(sentences) if begin <= c["at"] + len(row) - 1), default=None)
                 c["sid"] = c["sid"] if last is None else research.claim_id(sentences[last][1])

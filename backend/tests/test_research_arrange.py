@@ -57,7 +57,8 @@ ROWS = [FACT, "国の補助金は2026年5月29日に予算に達して終了し�
 class Llm:
     """観点は資料 1〜5 と 6〜9 の 2 つ。refuse の資料は、FACT を支えないと答える。"""
 
-    def __init__(self, arrange="", refuse=(), conclusion=None, unknown=""):
+    def __init__(self, arrange="", refuse=(), conclusion=None, unknown="", rows=ROWS):
+        self.rows = rows
         self.arrange, self.refuse, self.asked, self.seen = arrange, refuse, [], {}
         self.conclusion = conclusion or f"- {FACT}[1.1]\n- 国の目標価格は1kWhあたり7万円である。[9.1]"
         self.unknown = unknown or "### 分からない事\n- 工事費を含む相場は、110万円からとする資料と80万円からとする資料がある。どちらも容量が書かれていない。[5][6]\n\n### 次に掘る所\n- 2026年に設置した家庭の見積もり額を、容量ごとに比べる"
@@ -75,7 +76,7 @@ class Llm:
         kind = "arrange" if "一覧を整える" in system else "list" if "\n観点: " in user else "next" if rnext.NEXT_HEAD in user else "conclusion"
         self.seen[kind] = user
         if kind == "list":
-            return "\n".join(f"{n}.1 {ROWS[int(n) - 1]}" for n in re.findall(r"(?m)^\[(\d+)\] \(", user))
+            return "\n".join(f"{n}.1 {self.rows[int(n) - 1]}" for n in re.findall(r"(?m)^\[(\d+)\] \(", user))
         return {"arrange": self.arrange, "next": self.unknown, "conclusion": self.conclusion}[kind]
 
 
@@ -170,3 +171,75 @@ def test_items_that_only_restate_an_aspect_are_dropped_and_rules_fill_in():
     assert "分からなかった" not in out and "資料によって書いてあることが違います: 「相場は80万円から200万円である」（資料 5）／「相場は110万円から260万円である」（資料 6）" in out
     assert "「ROIの測定と評価」は、確かめられた項目が 2 件だけです。" in out
     assert rnext.next_questions(out) == ["2026年に工事まで終えた家庭の支払い額を、容量ごとに比べる"]
+
+
+def test_rows_that_passed_can_be_handed_to_tables_and_graphs():
+    """表・図の段が使う取り出し口: 確かめられた一覧の行だけを、移した先の観点の名前と、支える資料ごとの文の番号つきで返す。finish() の前でも後でも同じ。"""
+    report, metrics, checker = write(Llm("同じ 1=2=3\n外す 7\n移す 5>B", refuse=(3,)))
+    rows = checker.passed()
+    assert rows[0] == rc.Passed("補助", FACT, [(1, 1), (2, 1)]) and rc.Passed("価格", ROWS[4], [(5, 1)]) in rows
+    assert len(rows) == 7 and not any("用語集" in row.text for row in rows)      # 結論の写し・外した行・寄せて消えた行は入らない
+    run(checker.finish(report, missing_sections=[]))
+    assert checker.passed() == rows
+
+
+def test_rows_said_to_be_the_same_are_joined_only_when_they_share_words():
+    """関係の無い 11 行を「同じ」と答えた返事が実際にあった。語がほとんど重ならない行は、照合に聞かずにそのまま残す。"""
+    texts = ["国の補助金は2026年5月29日に終了した。", "国の補助金の公募は2026年5月に終了した。", "エージェントの記憶は会話の履歴を保つ。"]
+    assert ra.keepers([0, 1, 2], texts) == [(0, [1])]
+
+
+def test_rows_left_out_are_joined_once_more_among_themselves():
+    """残す行の「上限60万円」を書いていない資料 2 件は寄せられないが、終わった日だけを言う 2 行どうしは 1 行にできる。"""
+    ended = "国の補助金は2026年5月29日に予算に達して終了した。"
+    pages = [f"{FACT}詳しい条件は公募の要領にある。", f"{ended}次の公募は決まっていない。", "国の補助金は2026年5月29日に予算へ達して受付が終了した。問い合わせの窓口は別にある。"]
+    sources = [{"title": f"資料{i}", "url": f"https://s{i}.test/", "source": "web", "snippet": text + "このページでは、ほかの話題も順に説明している。" * 3} for i, text in enumerate(pages, 1)]
+
+    async def judge(messages, *, max_tokens, response_format=None):
+        parts = re.split(r"(?m)^(?=主張 \d+: )", messages[-1]["content"])
+        rows = [re.match(r"主張 (\d+): (.*)", p) for p in parts]
+        return "\n".join(f"{m.group(1)} {'P' if '60万円' in m.group(2) and '60万円' not in p.split(chr(10), 1)[1] else 'S'} {re.search(r'(?m)^.([0-9.]+). ', p.split(chr(10), 2)[2]).group(1)}"
+                         for m, p in zip(rows, parts) if m)
+
+    async def go():
+        checker = rc.Checker(sources, judge)
+        claims = checker.add("補助", [(FACT, [(1, 1)]), (ended, [(2, 1)]), ("国の補助金は2026年5月29日に予算へ達して受付が終了した。", [(3, 1)])], start=False)
+        checker.join(claims[0], claims[1:])
+        await checker.settle()
+        return checker
+    checker = run(go())
+    assert [(c["cited"], c["verdict"]) for c in checker.claims] == [([1], "supported"), ([2, 3], "supported")] and checker.stats["joined"] == 1
+
+
+def test_a_paraphrased_conclusion_keeps_the_sources_of_its_row():
+    """結論が行を少し言い換え、出典を 1 つしか付けず、照合も決め手を 1 つしか挙げなくても、その行を支えると分かっている資料は全部付ける
+    （2026-12-25 の実測: 3 件の資料が支える行を写した結論が、全部〔単独の出典〕になった）。"""
+    said = "国の家庭用蓄電池の補助金は、2026年5月29日に受付を終えており、上限は60万円とされていた。"
+    report, _, checker = write(Llm("同じ 1=2=3\n外す 7", refuse=(3,), conclusion=f"- {said}[1.1]"))
+    assert f"- {said}[1][2]" in report.split("## 観点ごとの一覧")[0]
+    out = run(checker.finish(report, missing_sections=[]))
+    assert f"- {said}[1][2]" in out["report"]      # 引用を直す段でも外れない
+
+
+def test_the_conclusion_is_short():
+    many = "\n".join(f"- {t}[{n}.1]" for n, t in enumerate(ROWS, 1))
+    report, *_ = write(Llm("変えません", conclusion=many))
+    assert report.split("## 観点ごとの一覧")[0].count("\n- ") == rb.CONCLUDE_MOST
+
+
+def test_source_numbers_used_as_words_stay_readable():
+    """「[5]と[6]とで違う」と書かれた項目から印だけを除くと「ととで違う」になる（実物）。文の中で使った番号は「資料 5」と読める形で残す。"""
+    text = f"{rnext.UNKNOWN_HEAD}\n- [5.1]と[6.1]とで、工事費を含む相場の下限が 110万円と80万円とで違う。\n- [5.1]の相場が、どの容量の物か分からない。\n{rnext.NEXT_HEAD}\n- 容量ごとの見積もり額を、2026年の事例で比べる"
+    out = rnext.chapter(text, query="蓄電池", titles=["価格"], rows=[(ROWS[4], [5]), (ROWS[5], [6])], differ=[], thin=[])
+    assert rnext._spoken("平均は 210万円[45]という話と、12万円[37.2]という話がある。[45][37]") == "平均は 210万円という話と、12万円という話がある。"
+    assert "- 資料 5 と資料 6 とで、工事費を含む相場の下限が 110万円と80万円とで違う。" in out and "- 資料 5 の相場が、どの容量の物か分からない。" in out
+
+
+def test_rows_about_the_same_fact_stand_next_to_each_other():
+    """出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。行が全部よそへ移った観点は、「見つからなかった」と書かない。"""
+    same = ["国の補助金は2026年5月29日に予算に達して終了した。", "国の補助金の受付は5月29日に終わった。", "国の家庭用蓄電池の補助金は終了した。", "国の補助金の上限は60万円である。"]
+    other = [*ROWS[3:6], ROWS[7]]
+    report, *_ = write(Llm("同じ 1=6=7=8=9", refuse=range(1, 10), rows=[FACT, *other, *same]))
+    first, second = report.split("## 観点ごとの一覧")[1].split("## 分からない事")[0].split("### 価格")
+    rows = [re.sub(r"\[\d+\]", "", line)[2:] for line in first.splitlines() if line.startswith("- ")]
+    assert set(rows[:5]) - {FACT} == set(same) and rows[5:] == other and rb.ELSEWHERE in second

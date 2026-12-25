@@ -26,7 +26,7 @@ SYSTEM = (
     "I = 書いてはいないが、根拠の文から推し量れる。\n"
     "N = 書いていない。\n"
     "数値は 1 つずつ、誰の・何の・いつの数値かまで合っているかを見ます。似た別の物の数値なら C です。知識で補いません。\n"
-    "返事は主張ごとに 1 行だけ。形は「主張の番号 判定 決め手の文の番号」。例:\n1 S 12.3 12.4\n2 C 7.1\n3 N"
+    "返事は主張ごとに 1 行だけ。形は「主張の番号 判定 決め手の文の番号」。根拠の文が 2 つ以上の資料にある主張では、それだけで主張を支える資料を全部、1 つずつ文の番号で挙げます。例:\n1 S 12.3 7.1\n2 C 7.1\n3 N"
 )
 
 
@@ -90,6 +90,12 @@ async def ask(shelf: Shelf, batch: list[Question], complete: Complete, *, wide: 
         q.shown = show(shelf, q, wide=wide)
     raw = await complete([{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt(shelf, batch)}], max_tokens=64 + 40 * len(batch))
     return read(raw, batch)
+
+
+def each(claim: str, points: list[Point], shelf: Shelf) -> list[Point]:
+    """支えると挙がった文のうち、その資料だけで後の検査を通る物。1 つも無ければ（2 つの資料で 1 つの主張を支えるとき）全部。"""
+    alone = [p for p in points if after(claim, "supported", [q for q in points if q[0] == p[0]], shelf)[0] == "supported"]
+    return alone or points
 
 
 # ---- 後の検査（決まり）-----------------------------------------------------------------------------------

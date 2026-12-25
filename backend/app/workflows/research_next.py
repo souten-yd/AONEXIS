@@ -18,14 +18,14 @@ THIN = 2                # 項目がこれ以下の観点は、書けているこ
 MAX_ITEMS = 5
 
 ASK = (
-    "下の一覧を読み、次の 2 つを、この見出しのまま書いてください。\n"
-    f"{UNKNOWN_HEAD}\n「- 」で始まる項目を 3〜4 つ。問いの人が一覧を使おうとして困る所を、具体的に 1〜2 文で書く。次のどれかにする。\n"
+    "上の一覧を読み、次の 2 つを、この見出しのまま書いてください。\n"
+    f"{UNKNOWN_HEAD}\n「- 」で始まる項目を 3 つまで。問いの人が一覧を使おうとして困る所を、1 項目 1 文・80 字以内で具体的に書く。次のどれかにする。言い方が違うだけで食い違っていない所は書かない。\n"
     "・資料どうしで数値や言い分が違う所: 何が、どの値とどの値で違うか。違いの元になりそうな条件（時点・大きさ・対象・含む物）のうち、一覧に書いていない物はどれか。\n"
     "・数値や話はあるのに、いつの・どの条件の・誰が調べた物かが一覧に無く、そのままでは使えない所。\n"
     "・問いに答えるのに要るのに、一覧に 1 行も無い具体的な事。\n"
-    "一覧の行を使った項目には、その行の[番号]を付ける。「〇〇の詳細が分からない」のように、観点の名前を言い換えただけの項目は書かない。"
+    "一覧の行を使った項目には、その行の[番号]を文の終わりに付ける。「〇〇の詳細が分からない」のように、観点の名前を言い換えただけの項目は書かない。"
     "あなたが見ているのは資料の全文ではなく一覧だけなので、「資料に無い」と書かず「この一覧では分からない」と書く。\n"
-    f"{NEXT_HEAD}\n「- 」で始まる項目を 3 つ。上の分からない事を片づける調べ物を、次の調査の依頼としてそのまま使える 1 文で書く。"
+    f"{NEXT_HEAD}\n「- 」で始まる項目を 3 つまで。上の分からない事を片づける調べ物を、次の調査の依頼としてそのまま使える 1 文・60 字以内で書く。"
     "調べる物の名前・時期・条件・比べる相手を入れる（「〇〇の詳細を調べる」とは書かない。「問い」「理由」などの語や説明、番号は付けない）。"
 )
 
@@ -36,6 +36,11 @@ _FILLER = re.compile(r"この一覧(?:だけ)?(?:で|から)は|(?:明らか|明
                      r"|(?:調査|確認|整理|把握|調べ)\w*|してください|する|した|ない|です|ます|[のをがはにでともやな]")
 
 
+def listed(query: str, rows_text: str) -> str:
+    """結論とこの章の依頼文の、同じ書き出し（長い一覧を先に置く。続けて聞くと、サーバーが読み終えた分を使い回せる）。"""
+    return f"調査の問い: {query}\n\n観点ごとの一覧:\n{rows_text}"
+
+
 def ask(rows_text: str, query: str, gaps: list[str], differ: list[list[Row]], thin: list[tuple[str, int]]) -> str:
     """章を書かせる依頼文。gaps は集めるときに足りなかった観点、differ は数値の食い違いそうな行の組、thin は項目の少ない観点と行の数。"""
     hints = ["資料どうしで違うかもしれない行:\n" + "\n".join("- " + " ／ ".join(t + "".join(f"[{n}]" for n in nums[:2]) for t, nums in group) for group in differ)] if differ else []
@@ -43,7 +48,7 @@ def ask(rows_text: str, query: str, gaps: list[str], differ: list[list[Row]], th
         hints.append("行の少ない観点:\n" + "\n".join(few))
     if gaps:
         hints.append("集めるときに足りなかったもの:\n" + "\n".join(f"- {g}" for g in gaps))
-    return f"調査の問い: {query}\n\n{ASK}\n\n" + "\n\n".join([*hints, f"一覧:\n{rows_text}"])
+    return "\n\n".join([listed(query, rows_text), *hints, ASK])
 
 
 def usable(text: str) -> bool:
@@ -61,6 +66,12 @@ def _items(text: str) -> list[str]:
     return list(dict.fromkeys(m.group(1).strip() for line in text.splitlines() if (m := _ITEM.match(line))))
 
 
+def _spoken(item: str) -> str:
+    """印を除いた文。「[17]と[45]で違う」のように番号を名前として使った所だけは、「資料 17 と資料 45 で違う」と読める形で残す。"""
+    return unmarked(re.sub(r"(^|[と、。／])((?:\[\d+(?:\.\d+)?\]\s*)+)(?=[のとではがにをもや])",
+                           lambda m: f"{m.group(1)}資料 {'・'.join(dict.fromkeys(str(n) for n, _ in points_of(m.group(2))))} ", item))
+
+
 def _checked(item: str, rows: list[Row], known: str) -> str:
     """一覧にある数値と名前だけで書いた項目なら、資料の番号を添えた 1 行。違えば空。番号は [12] の形にしない（照合した主張と読み違えないように）。"""
     body, cited = unmarked(item), list(dict.fromkeys(n for n, _ in points_of(item)))
@@ -69,8 +80,9 @@ def _checked(item: str, rows: list[Row], known: str) -> str:
         return ""
     if rj.unseen_figures(body, " ".join([known, *(t for t, _ in named)])):      # 番号の付け違い
         cited = []
-    cited = [n for n in cited if any(n in nums for _, nums in named)]
-    return body + (f"（資料 {'・'.join(map(str, cited[:6]))}）" if cited else "")
+    said = _spoken(item)
+    cited = [n for n in cited if any(n in nums for _, nums in named) and not re.search(rf"資料 (?:\d+・)*{n}(?!\d)", said)]
+    return said + (f"（資料 {'・'.join(map(str, cited[:6]))}）" if cited else "")
 
 
 def _by_rule(differ: list[list[Row]], thin: list[tuple[str, int]]) -> list[str]:
@@ -82,7 +94,7 @@ def chapter(text: str, *, query: str, titles: list[str], rows: list[Row], differ
     """返事を章にする。「無い」と言えるだけの物を見ていないことは、モデルの書き方に任せず必ず出す。"""
     head, found, rest = tidy(text).partition(NEXT_HEAD)
     unknown = [line for item in _items(head) if not _bare(unmarked(item), titles) and (line := _checked(item, rows, query))]
-    asks = [unmarked(item) for item in _items(rest)]
+    asks = [_spoken(item) for item in _items(rest)]
     asks = [a for a in asks if not _bare(a, titles)] or asks
     parts = [f"## {NEXT_TITLE}", f"{UNKNOWN_HEAD}", LIST_ONLY + (f"\n{lost}" if lost else ""),
              "\n".join(f"- {x}" for x in (unknown or _by_rule(differ, thin))[:MAX_ITEMS])]
