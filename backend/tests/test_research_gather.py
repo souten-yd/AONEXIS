@@ -69,6 +69,15 @@ def test_overlapping_aspects_are_dropped_and_missing_ones_are_filled():
     assert names[:2] == ["費用の相場", "壁の工法"] and len(names) == ro.MIN_ASPECTS and len(set(names)) == len(names)
 
 
+def test_aspects_of_one_long_subject_are_not_the_same():
+    """目的: 「価格・寿命・重さで比べて」の 3 つが、別々の観点と検索として残ること。
+    根拠: 対象の名前が長いと検索語の大半が重なり、寿命と重さが重複として落ちていた（2026-12-25 実測）。
+    対象: research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。"""
+    rows = [{"name": n, "query": f"全固体電池 ポータブル電源 {n}"} for n in ("価格", "寿命", "重さ")]
+    assert [a.name for a in _outline(aspects=rows).aspects][:3] == ["価格", "寿命", "重さ"]
+    assert ro.same_query("solid state battery price", "Solid State Battery price") and ro.same_query("家庭用蓄電池 補助金 2026", "家庭用蓄電池 補助金 2026年")
+
+
 @pytest.mark.parametrize("reply", ["", "これは JSON ではない", "{}", TimeoutError()])
 def test_without_the_model_the_rules_still_make_a_plan(reply):
     async def complete(messages, *, max_tokens, response_format=None):
@@ -340,3 +349,21 @@ def test_nothing_goes_out_in_a_confidential_conversation():
     finally:
         ext.ARXIV_GAP_S = old
     assert {s["failed"] for s in g.searches} == {"ExternalResearchBlocked"} and not g.texts
+
+
+def test_every_aspect_gets_its_own_search_and_nearby_sources():
+    """目的: 計画に挙げた観点が「資料は集まりませんでした」で終わらないこと。
+    根拠: 検索の枠が新しい言葉に使われ、ある観点は一度も引かれず、100 件集めた報告に資料 0 件の章が出た（2026-12-25 実測）。
+    対象: Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。"""
+    from app.workflows import research_discover as rdis
+    from app.workflows import research_flow as rf
+    from app.workflows.research_outline import Aspect
+
+    word = rdis.Word("免責金額", "", "", "免責金額 設定", ["a", "b"], 2)
+    seen = rdis.Discovery(words=[word], gaps=[{"name": "保険料", "query": "保険料 決まり方", "aspect": 1}])
+    assert seen.wanted([("保険料 要因", 1), ("脅威 動向", 2)]) == [("保険料 決まり方", 1), ("免責金額 設定", -1), ("脅威 動向", 2)]
+    outline = _outline()
+    outline.aspects = [Aspect("補償の範囲", "保険 補償"), Aspect("最近の脅威", "保険 脅威"), Aspect("海外の制度", "保険 海外")]
+    sources = [{"title": f"保険の補償 {i}", "snippet": "保険の補償の説明。" + ("脅威は増えている。" if i == 4 else ""), "aspect": 0} for i in range(8)]
+    groups = {g.title: g.numbers for g in rf.group(outline, sources, [])}
+    assert groups == {"補償の範囲": list(range(1, 9)), "最近の脅威": [5], "海外の制度": []}

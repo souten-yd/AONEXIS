@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 548 ファイル、6532 テスト（目的の未記入 7 ファイル）
+- backend: 548 ファイル、6536 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、626 テスト
 
 ## backend（backend/tests）
@@ -2197,6 +2197,7 @@
 - `test_sources_without_urls_deduplicate_by_title_not_root_path`
 - `test_local_project_adapter_excludes_secrets_dependencies_and_symlinks`
 - `test_local_files_are_chosen_by_what_they_say` — 目的: 手元のコードの調査で、問いの答えが書いてあるファイルの、その箇所を読むこと。
+- `test_local_files_leave_room_for_the_code_itself` — 目的: 設計書や試験の言葉がよく合っても、実装そのものを読むこと。根拠: 前の設計書に残る値を、今の動きとして答えた（2026-12-25）。
 - `test_workflow_deep_node_uses_shared_assistant_engine`
 - `test_claim_check_flags_sentences_their_sources_do_not_support` — 引用先の本文に支えられていない文・出典に無い数値を見つける（2026-11-17: 引用は番号の形式しか見ていなかった）。
 - `test_synthesize_rewrites_weak_claims_once_and_keeps_the_better_report` — 弱い文があれば一度だけ直させ、弱い文が減ったときだけ採る。残りは末尾に並べる。
@@ -4686,6 +4687,7 @@
 - `test_memory_need_counts_context_and_parallel_answers` — 会話の記憶は、全体を見る層が文脈の長さ、窓の層が窓の長さだけ持つ。小さいときは共通の余白（3 GiB）が下限。
 - `test_model_that_never_fits_does_not_unload_others` — 登録した後で文脈やモデルが変わり載らなくなっても、ほかのモデルを降ろしに行かず、理由を残す。
 - `test_server_starts_with_key_and_answers_by_alias` — 起動した偽のサーバーが別名で準備完了になり、鍵の無い要求は断られ、鍵が引数にも指示書にも出ないこと。
+- `test_the_shared_opening_is_kept_in_memory_and_never_on_disk` — 目的: 会話の続きで同じ前置きを読み直さないことと、会話の中身を MLX がディスクへ書かないこと。
 - `test_key_goes_only_to_our_server` — MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。
 - `test_only_text_and_own_images_pass` — 通すのは文章と、要求の中に入った画像だけ。ほかの種類・場所の指定・壊れた base64 は断る。
 - `test_extra_fields_of_a_part_are_dropped` — 通す部品も、決めた欄だけに作り直す（知らない欄にほかの場所が書いてあっても届かない）。元の要求は書き換えない。
@@ -7020,6 +7022,7 @@
 - `test_outline_keeps_what_the_model_wrote_and_says_what_it_assumed`
 - `test_both_languages_and_a_paraphrase_of_each_are_always_there`
 - `test_overlapping_aspects_are_dropped_and_missing_ones_are_filled`
+- `test_aspects_of_one_long_subject_are_not_the_same` — 目的: 「価格・寿命・重さで比べて」の 3 つが、別々の観点と検索として残ること。
 - `test_without_the_model_the_rules_still_make_a_plan`
 - `test_a_confirmed_plan_keeps_its_aspects_as_the_user_left_them`
 - `test_sources_follow_the_kind_of_question`
@@ -7042,6 +7045,7 @@
 - `test_parallel_searches_and_the_budget_are_kept`
 - `test_progress_kinds_stay_the_same`
 - `test_nothing_goes_out_in_a_confidential_conversation` — 目的: 実物の入口をつないでも、秘密の会話の中では 1 回も通信しないこと。根拠: 止めるのは通信の直前の関数なので、集める側が文脈を落とすと守りが外れる。
+- `test_every_aspect_gets_its_own_search_and_nearby_sources` — 目的: 計画に挙げた観点が「資料は集まりませんでした」で終わらないこと。
 
 ### backend/tests/test_research_levels.py
 
@@ -11095,8 +11099,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 785・試験 7158・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 433）
-- 対象が消えた試験（統廃合の候補）: 142 件
+- 試験ファイル 785・試験 7162・目的の未記入 3（ラベル無しの従来の説明 202・対象を書いていない 433）
+- 対象が消えた試験（統廃合の候補）: 146 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11124,6 +11128,7 @@
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_companion_noesis.py`: `api:GET /companion/device/kgmap/neighbors`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_deep_research.py`: `local_research._best_files・_excerpt。評価: 名前に手がかりの無いファイルが先頭に来る。長いファイルは後ろにある該当の行が入り、字数の上限を超えない。`（ファイルが無い）
+  - `backend/tests/test_deep_research.py`: `local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。`（ファイルが無い）
@@ -11172,6 +11177,7 @@
   - `backend/tests/test_macos_self_update.py`: `macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
+  - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）
@@ -11201,7 +11207,9 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_evidence_share.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `research_outline.same_query。評価: 3 つとも残り、書き方だけの違いは今までどおり 1 つにまとめる。`（ファイルが無い）
   - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `Discovery.wanted・research_flow.group。評価: まだ引いていない観点が次の検索に入り、足りない観点には語の近い資料が回る。対象の名前しか重ならない資料は回さない。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_budget.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
   - `backend/tests/test_research_rows.py`: `marks・items・fit（LLM は呼ばない）。返事の形は、そのときの実物の返事から取った。`（ファイルが無い）
