@@ -138,6 +138,64 @@ def test_stopped_dblp_is_not_called_and_arxiv_bad_xml_is_a_search_error(monkeypa
     assert "やめました" in out["errors"]["dblp"] and "XML でない" in out["errors"]["arxiv"] and all(r.url.host != "dblp.org" for r in sent)
 
 
+# ---- 検索元ごとの頼み方（2026-12-25 の実測で決めた。docs/design-research-renewal.md §4） ----
+
+def test_arxiv_is_asked_by_phrase_and_not_with_a_loose_string():
+    """根拠: all: の後に語を続けると最初の語にしか掛からず、有用な論文は 40 件中 4 件だった（句では 25 件中 7 件）。"""
+    assert ext.arxiv_query('"solid-state battery" "cycle life"') == '(ti:"solid-state battery" OR abs:"solid-state battery") AND (ti:"cycle life" OR abs:"cycle life")'
+    assert ext.arxiv_query("the latest methods for heat pump defrost control") == "all:methods AND all:heat AND all:pump AND all:defrost"
+    assert ext.arxiv_query("cat:cs.LG AND ti:routing") == "cat:cs.LG AND ti:routing" and ext.arxiv_query("固体電池の寿命") == ""
+
+
+def test_arxiv_is_asked_one_at_a_time_with_a_gap(monkeypatch):
+    """根拠: arXiv の利用の決まり（3 秒に 1 回・同時に 1 本）。評価: 同時に 3 本頼んでも重ならず、始まりの間が空く。英字の無い検索語は送らない。"""
+    import time
+
+    starts, running, most = [], [0], [0]
+
+    async def slow(request):
+        starts.append(time.monotonic())
+        running[0] += 1
+        most[0] = max(most[0], running[0])
+        await asyncio.sleep(0.02)
+        running[0] -= 1
+        return httpx.Response(200, text='<feed xmlns="http://www.w3.org/2005/Atom"><entry><id>http://arxiv.org/abs/2601.00001v2</id><title>t</title><summary>s</summary></entry></feed>')
+
+    monkeypatch.setattr(ext, "_client", lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(slow), **kw))
+    monkeypatch.setattr(ext, "ARXIV_GAP_S", 0.1)
+    monkeypatch.setattr(ext, "_arxiv_next", 0.0)
+
+    async def go():
+        return await asyncio.gather(*(ext.arxiv(q, 3) for q in ("alpha", "beta", "gamma", "日本語")))
+
+    out = run(go())
+    assert out[0][0]["url"] == "https://arxiv.org/abs/2601.00001" and out[3] == []
+    assert most[0] == 1 and len(starts) == 3 and min(b - a for a, b in zip(starts, starts[1:])) >= 0.09
+
+
+def test_recent_openalex_looks_in_title_and_abstract_within_a_year(monkeypatch):
+    sent = _mock(monkeypatch, lambda request: httpx.Response(200, json={"results": []}))
+    assert run(ext.search("openalex_recent", "heat pump, defrost|control", 5)) == []
+    chosen = sent[0].url.params["filter"]
+    assert chosen.startswith("title_and_abstract.search:heat pump defrost control,from_publication_date:") and "mailto" not in sent[0].url.params
+
+
+def test_developer_sources_return_the_original_article(monkeypatch):
+    def handler(request):
+        if request.url.host == "api.github.com":
+            return httpx.Response(200, json={"items": [{"full_name": "a/b", "html_url": "https://github.com/a/b", "description": "説明", "stargazers_count": 3}]})
+        return httpx.Response(200, json={"hits": [{"objectID": "7", "title": "記事", "url": "https://blog.example/x"}, {"objectID": "8", "title": "質問", "story_text": "<p>本文"}]})
+
+    _mock(monkeypatch, handler)
+    assert run(ext.search("github", "q", 5))[0]["url"] == "https://github.com/a/b"
+    assert [x["url"] for x in run(ext.search("hackernews", "q", 5))] == ["https://blog.example/x", "https://news.ycombinator.com/item?id=8"]
+
+
+def test_sources_that_refuse_us_are_not_in_the_default_set():
+    """根拠: DBLP はロボット確認、Crossref は中央 5.3 秒で OpenAlex より当たりが少なく、鍵なしの Semantic Scholar は 17 回中 16 回断られた。"""
+    assert not {"dblp", "crossref", "semanticscholar"} & set(ext.FEDERATED_SOURCES)
+
+
 # ---- 本文を取る枠 ----
 
 def test_quota_is_decided_by_the_depth_not_by_a_setting():

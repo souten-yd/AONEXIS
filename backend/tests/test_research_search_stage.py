@@ -187,6 +187,20 @@ def test_dedupe_queries_by_embedding_and_lexical():
     assert len(kept3) == 1
 
 
+def test_a_japanese_query_and_its_translation_are_both_searched():
+    """目的: 日本語の検索語とその英訳を、意味が近いからと 1 つにまとめないこと。同じ言語の言い換えの重なりは、今までどおり落とす。
+    根拠: 2026-12-25 の実測。手元の埋め込み（bge-m3）で日英の 6 組中 1 組が類似 0.917 で、しきい値 0.9 を超えて捨てられていた。日英の結果はほぼ重ならない（71 → 130 ドメイン）。
+    対象: research_relevance.dedupe_queries。評価: どれも同じ向きのベクトルでも日英は両方残り、日本語どうしは 1 つになる。"""
+    from app.workflows import research_relevance as rr
+
+    async def embed(texts):
+        return [[1.0, 0.0] for _ in texts]
+
+    for used in (embed, None):
+        kept, dropped = run(rr.dedupe_queries(["AIエージェント 決済 認証", "AI agent payment authentication", "AIエージェント 決済 認証"], [], used))
+        assert kept == ["AIエージェント 決済 認証", "AI agent payment authentication"] and dropped == 1
+
+
 def test_user_selected_academic_only_is_not_removed_by_query_heuristic():
     # This public question is scholarly despite not matching the built-in
     # words, and the owner explicitly selected the academic-only source.

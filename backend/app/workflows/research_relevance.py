@@ -94,8 +94,19 @@ def _terms(text: str) -> set[str]:
     return set(rt.tokens_of(text))
 
 
+def is_japanese(text: str) -> bool:
+    return bool(re.search(r"[ぁ-ゖァ-ヺ一-龥々]", text))
+
+
+def same_words(a: str, b: str, limit: float = DUP_JACCARD) -> bool:
+    """語の重なりで、ほぼ同じ検索語か。"""
+    left, right = ({*_terms(x), *(w for w in x.split() if len(w) == 1)} for x in (a, b))      # 1 字の語（窓・床）も数える
+    return bool(left and right) and len(left & right) / len(left | right) >= limit
+
+
 async def dedupe_queries(candidates: list[str], history: list[tuple[str, list[float] | None]], embed: Embed | None = None) -> tuple[list[str], int]:
     """候補の検索語から、既に使った検索語（history＝[(文字列, ベクトルか None)]）や候補どうしと意味がほぼ同じものを除く。
+    日本語の検索語とその英訳は、意味が同じでも別物とする（返る資料がほぼ重ならない。2026-12-25 実測: 日英で 71 → 130 ドメイン）。
     history へ採った検索語を足す。返り値は (残した検索語, 除いた数)。"""
     if not candidates:
         return [], 0
@@ -111,14 +122,11 @@ async def dedupe_queries(candidates: list[str], history: list[tuple[str, list[fl
     dropped = 0
     for i, text in enumerate(candidates):
         vec = vecs[i] if vecs else None
-        terms = _terms(text)
         same = False
         for old_text, old_vec in history:
-            if vec is not None and old_vec is not None:
-                same = _cos(vec, old_vec) >= DUP_COSINE
-            else:
-                other = _terms(old_text)
-                same = bool(terms and other) and len(terms & other) / len(terms | other) >= DUP_JACCARD
+            if is_japanese(text) != is_japanese(old_text):
+                continue
+            same = _cos(vec, old_vec) >= DUP_COSINE if vec is not None and old_vec is not None else same_words(text, old_text)
             if same:
                 break
         if same:

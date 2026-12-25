@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 540 ファイル、6416 テスト（目的の未記入 7 ファイル）
+- backend: 542 ファイル、6456 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、625 テスト
 
 ## backend（backend/tests）
@@ -4327,7 +4327,8 @@
 - `test_web_search_works_without_searxng` — 目的: 既定の検索（SearXNG）のままでも結果が出ること。根拠: Mac では 0 件のまま回答していた。対象: engine_search。評価: 1 件返り、2 ページ目は同じ結果を繰り返さない。
 - `test_a_real_searxng_failure_is_still_reported` — 目的: Linux・入れてある SearXNG の故障・登録を確かめられないとき・接続先やエンジンの指定・画像の検索で、検索の語を黙って別の会社へ送らないこと。
 - `test_searxng_counts_as_installed_only_when_its_program_is_here` — 目的: port の欄が空の SearXNG も「入れてある」とみなし、登録だけで実体が無いものは「入っていない」とみなすこと。
-- `test_a_robot_check_is_a_failure_only_after_the_switch` — 目的: 代わりに使った DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと。名指しで選んだときの動きは変えないこと。
+- `test_a_robot_check_is_a_failure_and_not_zero_results` — 目的: DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと（代わりに使ったときも、名指しで選んだときも）。
+- `test_advertisements_are_not_results_and_do_not_use_up_the_limit` — 目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
 - `test_engines_chosen_by_the_app_do_not_stop_the_switch` — 目的: SearXNG の無い Mac でも、Deep Research の「比べる（表）」「根っこまで掘る」が Web を探せること。
 - `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
 - `test_translation_queue_can_use_the_splash_of_this_mac` — 目的: 翻訳キューの一覧から Splash を選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
@@ -6888,6 +6889,20 @@
 - `test_stops_after_two_rounds_without_new_notes_ignoring_self_score`
 - `test_continuation_joins_mid_sentence_and_truncated_summary_is_rewritten`
 
+### backend/tests/test_research_discover.py
+
+目的: 調査の「見つける」（新しい言葉と足りない観点）の試験。LLM は偽物（外へ出ない）。 目的: 1. 候補: 独立した複数のドメインに出る語と、紹介の形（正式名 (略語)・〜と呼ばれる）を日英で拾う。転載・一般語・日付や金額・問いに既にある語を拾わない。 2. 絞る: LLM は候補の番号で答える。候補に無い番号・1 つの組織だけの語・同じ言葉を、後の検査で落とす。資料に無い数字を書いた説明は出さない。 3. 資料の文は、命令でなくデータとして渡す。LLM が使えなくても、足りない観点を決まりで返して調査を続ける。 評価: 上の 1 つでも破れると落ちる。語の選び方の良し悪しは、ここでは見ない（記録済みの材料での測定は docs/design-research-renewal.md §5）。 根拠: 2026-12-25 の実測。決まりだけの上位 15 語のうち有用なのは 3 割で、残りは当たり前の語か雑音だった。 対象: file:backend/app/workflows/research_discover.py, file:backend/app/workflows/research_common_words.py
+
+- `test_terms_on_independent_sites_and_introduced_names_are_found_in_both_languages`
+- `test_known_common_and_numeric_terms_are_not_candidates`
+- `test_the_same_text_on_two_sites_is_one_source`
+- `test_the_abbreviation_of_a_known_name_is_known_but_a_new_name_made_of_known_words_is_not`
+- `test_common_words_do_not_name_a_field` — 目的: 特定の問いの成績だけを良くする語（制度・製品・病気の名前など）を、一般語の表に入れないこと。根拠: 測定の担当が除外語に入れて、数字が甘くなった。
+- `test_words_come_with_their_sources_and_next_queries`
+- `test_ungrounded_and_promotional_words_are_dropped`
+- `test_the_name_may_be_completed_only_from_the_material_and_must_match_its_query` — 根拠: 2026-12-25 の実測。番号だけで答えさせると、候補が切れ端のとき、別の事の説明を近い番号に付けていた（名前は法律、説明は手形払いの禁止）。
+- `test_without_the_model_the_thin_aspects_are_still_searched`
+
 ### backend/tests/test_research_evidence.py
 
 目的: 調査の結果を根拠の資料ごと知識の DB へ入れる（knowledge/research.py）の試験。 目的: (1) 調査と根拠は intake を通り、判定シートの行（c-research-bound・c-conversation）が扱いを決める。 (2) 守る資料・守る会話に結び付いた調査と、その根拠の Web ページは機密・手元の LLM だけで外へ出ない（MCP も返さない）。 (3) 同じ Web ページを何度調べても重ねて作らない・知識の中の文書は新しく作らず ref で結ぶ。 (4) 答えの文の印（[R1]）から根拠の本文のどこに拠るかが meta に残る。(5) 逆引き（この資料を根拠にした調査）・MCP の道具・設定・会話の終わりの自動保存。 評価: 隔離した data に直接入れ、関数と API の結果を確かめる（外への取得はしない）。 対象: feature:knowledge, file:backend/app/knowledge/research.py 根拠: 2026-12-02 利用者「AI アシスタントなどでも調査した結果は、その根拠となる資料含めてデータベースに格納し、根拠資料として参照できるようにすること」。
@@ -6949,6 +6964,35 @@
 - `test_stackexchange_site_names_key_and_read`
 - `test_xda_stays_on_searxng_and_confidential_conversations_do_not_connect`
 - `test_settings_group_save_test_and_delete`
+
+### backend/tests/test_research_gather.py
+
+目的: 調査の「計画」「どこを探すか」「流れ作業で集める」の試験。検索・LLM・取得は偽物（外へ出ない）。 目的: 1. 計画: 日本語・英語・それぞれの言い換えの検索語が必ずそろう。観点と検索語の重なりを落とし、足りない分を決まりで補う。LLM が使えなくても計画ができる。 2. 検索元: 問いの種類で組が決まり、利用者が選んでいない情報源・外した検索元（DBLP・Crossref・Semantic Scholar）へは問い合わせない。 3. 集める: 検索が 1 本返れば取得を始める。遅い検索・遅いページを全員で待たない。締め切りの後に返った物は次の周で使う。同じページは 1 回だけ取る。 観点とドメインが偏らない。断られた検索を 0 件と書かない。段が終わった後に新しい通信を始めない。 評価: 上の 1 つでも破れると落ちる。時間は、偽物の遅さ（0.05〜1 秒）との前後だけを見る。 根拠: docs/design-research-renewal.md §2.2・§4（2026-12-25 の実測。前の作りは、検索の全部がそろうまで 11〜18 秒、取得の全部がそろうまで 4〜28 秒待っていた）。 対象: file:backend/app/workflows/research_outline.py, file:backend/app/workflows/research_sources.py, file:backend/app/workflows/research_gather.py
+
+- `test_outline_keeps_what_the_model_wrote_and_says_what_it_assumed`
+- `test_both_languages_and_a_paraphrase_of_each_are_always_there`
+- `test_overlapping_aspects_are_dropped_and_missing_ones_are_filled`
+- `test_without_the_model_the_rules_still_make_a_plan`
+- `test_a_confirmed_plan_keeps_its_aspects_as_the_user_left_them`
+- `test_sources_follow_the_kind_of_question`
+- `test_only_the_chosen_sources_are_asked` — 秘密の会話・守る資料では、手元の情報源だけが渡される。外の検索元が 1 本も混ざらないこと。
+- `test_results_of_special_sources_must_be_about_the_subject` — 根拠: 2026-12-25 の実測。Europe PMC は混合エキスパートの問いに船の航路の論文を、GitHub は AI エージェントの問いに売買の道具を返した。
+- `test_paraphrases_survive_when_there_are_too_many_queries`
+- `test_the_second_round_does_not_repeat_a_query`
+- `test_reading_starts_before_the_slow_search_returns` — 根拠: 前の作りは、いちばん遅い論文の検索（5〜16 秒）が返るまで、どのページも読み始めなかった。
+- `test_slow_paper_search_does_not_hold_the_round_and_is_used_next_time`
+- `test_the_last_few_slow_pages_are_received_in_the_next_round` — 根拠: 2026-12-25 の実測。32 ページ中 31 ページが 3 秒で読めても、最後の 1 ページを 5 秒の締め切りまで待っていた。
+- `test_a_slow_paper_search_does_not_hold_back_the_replacement_pages` — 根拠: 2026-12-25 の実測。論文の検索（8〜9 秒）が返るまで検索語ごとの枠が解けず、読めなかったページの代わりを頼むのが 8 秒まで遅れた。
+- `test_a_slow_page_goes_to_the_next_round_and_is_fetched_only_once`
+- `test_the_stage_deadline_cuts_and_unasked_searches_are_not_shown_as_empty`
+- `test_refused_search_is_a_failure_with_its_reason`
+- `test_pages_are_spread_over_queries_and_domains`
+- `test_unreadable_pages_are_replaced_and_the_same_page_is_one_source`
+- `test_a_browser_check_screen_is_not_a_page_that_was_read` — 根拠: 2026-12-25 の実測で、OpenReview の「Verifying your browser」（210 字）3 件が、読めたページに数えられていた。評価: 代わりのページを読みに行き、抜き書きを残す。
+- `test_papers_are_read_only_when_asked_and_fall_back_to_another_version`
+- `test_parallel_searches_and_the_budget_are_kept`
+- `test_progress_kinds_stay_the_same`
+- `test_nothing_goes_out_in_a_confidential_conversation` — 目的: 実物の入口をつないでも、秘密の会話の中では 1 回も通信しないこと。根拠: 止めるのは通信の直前の関数なので、集める側が文脈を落とすと守りが外れる。
 
 ### backend/tests/test_research_levels.py
 
@@ -7022,6 +7066,11 @@
 - `test_openalex_429_retried_once`
 - `test_openalex_429_twice_is_an_error`
 - `test_stopped_dblp_is_not_called_and_arxiv_bad_xml_is_a_search_error` — DBLP はロボット確認の応答しか返らないのでやめた（2026-12-25）。保存済みの Workflow に残る選択には、通信せずに理由を返す。
+- `test_arxiv_is_asked_by_phrase_and_not_with_a_loose_string` — 根拠: all: の後に語を続けると最初の語にしか掛からず、有用な論文は 40 件中 4 件だった（句では 25 件中 7 件）。
+- `test_arxiv_is_asked_one_at_a_time_with_a_gap` — 根拠: arXiv の利用の決まり（3 秒に 1 回・同時に 1 本）。評価: 同時に 3 本頼んでも重ならず、始まりの間が空く。英字の無い検索語は送らない。
+- `test_recent_openalex_looks_in_title_and_abstract_within_a_year`
+- `test_developer_sources_return_the_original_article`
+- `test_sources_that_refuse_us_are_not_in_the_default_set` — 根拠: DBLP はロボット確認、Crossref は中央 5.3 秒で OpenAlex より当たりが少なく、鍵なしの Semantic Scholar は 17 回中 16 回断られた。
 - `test_quota_is_decided_by_the_depth_not_by_a_setting` — 設定 dr_oa_fetch はやめた。しっかりは 1 周 3 件（前の既定）、とことんは 6 件。
 - `test_oa_fetch_quota_follows_the_table`
 - `test_falls_back_to_arxiv_when_publisher_fails`
@@ -7142,6 +7191,7 @@
 - `test_ranking_is_quality_times_relevance_not_quality_alone`
 - `test_relevance_falls_back_to_embedding_then_lexical`
 - `test_dedupe_queries_by_embedding_and_lexical`
+- `test_a_japanese_query_and_its_translation_are_both_searched` — 目的: 日本語の検索語とその英訳を、意味が近いからと 1 つにまとめないこと。同じ言語の言い換えの重なりは、今までどおり落とす。
 - `test_user_selected_academic_only_is_not_removed_by_query_heuristic`
 - `test_noninteractive_source_list_does_not_override_the_heuristic`
 
@@ -10938,8 +10988,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 777・試験 7041・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 435）
-- 対象が消えた試験（統廃合の候補）: 136 件
+- 試験ファイル 779・試験 7081・目的の未記入 3（ラベル無しの従来の説明 203・対象を書いていない 434）
+- 対象が消えた試験（統廃合の候補）: 139 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -10985,7 +11035,8 @@
   - `backend/tests/test_macos_ai.py`: `feature:chat`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_macos_ai.py`: `engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `searxng.registered・_start_registered_app。評価: 登録の前は False、実体のある port の無い登録は True。 実体が消えると False になり、起動は OS に頼まず、無い場所を言って断る。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ、替えたときは失敗・名指しは 0 件。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 広告 2 件（直の URL・リダイレクトの形）が結果に入らず、2 件を頼めば広告でない 2 件が返る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `research_compare.general_only・chat_router._web_results・web.search ノード。評価: AONEXIS が付けた名前は SearXNG へ届き、居なければ替わる。利用者が書いた名前では替わらない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。`（ファイルが無い）
@@ -11041,8 +11092,10 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_evidence_share.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py`（ファイルが無い）
+  - `backend/tests/test_research_gather.py`: `searcher・Gatherer。評価: 偽の通信の口が 1 度も呼ばれず、全部が「断られた」と記録される。`（ファイルが無い）
   - `backend/tests/test_research_review_fixes.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/models_mgmt/runtime_provider.py file:backend/app/models_mgmt/thinking.py file:backend/app/workflows/research_concepts.py file:backend/app/integrations/opencode/research.py`（ファイルが無い）
   - `backend/tests/test_research_review_fixes2.py`: `file:backend/app/workflows/deep_research.py file:backend/app/workflows/research_verify.py file:backend/app/workflows/research_numbers.py file:backend/app/workflows/research_budget.py file:backend/app/workflows/research_concepts.py file:backend/app/models_mgmt/thinking.py file:backend/app/models_mgmt/runtime_provider.py`（ファイルが無い）
+  - `backend/tests/test_research_search_stage.py`: `research_relevance.dedupe_queries。評価: どれも同じ向きのベクトルでも日英は両方残り、日本語どうしは 1 つになる。`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）
@@ -11087,7 +11140,7 @@
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 62 |
+| `assistant` | 7 | 64 |
 | `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
@@ -11117,7 +11170,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 0 | 11 |
-| `workflows` | 35 | 77 |
+| `workflows` | 35 | 79 |
 
 試験の無い機能: `memory`
 
