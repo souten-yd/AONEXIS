@@ -23,6 +23,7 @@ import pytest
 from app.workflows import deep_research as dr
 from app.workflows import research_budget as rbud
 from app.workflows import research_verify as rv
+from tests.research_fakes import alone
 
 
 @pytest.fixture(autouse=True)
@@ -188,14 +189,15 @@ def test_a_failed_aspect_is_said_and_its_sources_are_still_listed():
     assert out["research"]["verification"]["status"] != "passed"
 
 
-def test_no_aspect_lists_more_than_twelve_rows_and_the_rest_is_counted(monkeypatch):
-    """資料が 12 件を超えて集まった観点も 12 行まで。載せなかった行の数は記録に残る。"""
-    monkeypatch.setattr("app.workflows.research_rows.MOST", 12)
+def test_no_aspect_lists_more_rows_than_the_limit_and_the_rest_is_counted(monkeypatch):
+    """資料が上限を超えて集まった観点も、一覧は上限の行数まで。載せなかった行の数は記録に残る。
+    資料は 1 観点 12 件までに散らして渡すので（research_flow.MANY）、ふだんの 12 行には届かない。ここでは上限を 8 行に下げて、切る働きを確かめる。"""
+    monkeypatch.setattr("app.workflows.research_rows.MOST", 8)
     out, *_ = research(Llm())
     listing = out["report"].split("## 観点ごとの一覧")[1].split("\n## ")[0]
     metrics = out["research"]["citation_metrics"]
     counts = [part.count("\n- ") for part in listing.split("\n### ")[1:]]
-    assert len(counts) == 8 and max(counts) == 12 and metrics["arranged"]["over"] == SOURCES - sum(counts) > 0
+    assert len(counts) == 8 and max(counts) == 8 and metrics["arranged"]["over"] == SOURCES - sum(counts) > 0
 
 
 def test_each_aspect_is_written_once_with_one_line_per_source():
@@ -277,16 +279,6 @@ def test_no_aspect_written_is_an_error():
         research(Silent())
 
 
-def test_sources_from_other_queries_go_to_the_closest_aspect():
-    from app.workflows import research_broad as rb
-
-    plan = dr.DeepPlan(objective="o", sub_questions=["寒冷地の効率", "費用と補助金"], search_queries=["給湯機 寒冷地 効率", "給湯機 価格 補助金"])
-    sources = [{"title": "a", "query": "給湯機  寒冷地 効率"}, {"title": "b", "query": "給湯機 価格 補助金"}, {"title": "補助金の一覧", "query": "2026 補助金"}, {"title": "効率の実測", "query": "寒冷地 実測"}]
-    assert rb.group_sources(plan, sources) == [("寒冷地の効率", [1, 4]), ("費用と補助金", [2, 3])]
-    plan = plan.model_copy(update={"search_queries": ["補助金", "寒冷地 効率", "そのほか"]})      # 数が違えば、並びでは結ばない
-    assert rb.group_sources(plan, [{"title": "a", "query": "補助金"}]) == [("寒冷地の効率", []), ("費用と補助金", [1])]
-
-
 # ---- 3. 照合 ----
 
 def test_every_item_is_checked_against_its_sentences_before_the_conclusion_is_written():
@@ -328,7 +320,7 @@ def test_refused_searches_are_said_at_the_top_and_their_aspects_do_not_claim_the
 
     from app.workflows import research_broad as rb
     source = {"title": "資料", "url": "https://a.test", "snippet": "本文。" * 400, "query": "給湯機 全体像"}
-    report = run(rb.write("問い", dr.DeepPlan.model_validate(PLAN), [source], dr.DeepAssessment(), [], Llm(), clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000,
+    report = run(rb.write("問い", plan := dr.DeepPlan.model_validate(PLAN), [source], dr.DeepAssessment(), [], Llm(), clock=rb.Clock(0, 0), groups=alone(plan), full_chars=900, max_context_chars=9000,
                           failed_queries=["給湯機 費用", "給湯機 補助の制度"]))[0]
     for aspect in ("費用", "補助の制度"):      # 1 件も回らなかったとき。同じ文が 2 つの観点に続いても消えない
         part = report.split(f"### {aspect}\n\n")[1].split("\n\n###")[0]
@@ -342,7 +334,7 @@ def test_no_refusal_no_notice_and_an_empty_aspect_still_says_not_found():
     from app.workflows import research_broad as rb
     plan = dr.DeepPlan.model_validate(PLAN)
     source = {"title": "資料", "url": "https://a.test", "snippet": "本文。" * 400, "query": "給湯機 全体像"}
-    write = lambda failed: run(rb.write("問い", plan, [source], dr.DeepAssessment(), [], Llm(), clock=rb.Clock(0, 0), full_chars=1500, max_context_chars=9000, failed_queries=failed))[0]      # noqa: E731
+    write = lambda failed: run(rb.write("問い", plan, [source], dr.DeepAssessment(), [], Llm(), clock=rb.Clock(0, 0), groups=alone(plan), full_chars=1500, max_context_chars=9000, failed_queries=failed))[0]      # noqa: E731
     assert "この観点の資料は見つかりませんでした。" in write([]).split("### 費用")[1][:60]
     other = write(["給湯機 寿命の長さ"]).split("### 費用")[1].split("###")[0]
     assert "失敗した検索があるため" in other and "無いとは限りません" in other                              # どの観点の検索か分からない失敗
@@ -356,10 +348,10 @@ def test_failed_searches_are_said_by_rule_and_not_handed_to_the_model():
     source = {"title": "資料", "url": "https://a.test", "snippet": "本文。" * 400, "query": "給湯機 全体像"}
     limits = ["学術の検索元 dblp: DBLP はロボット確認の応答（回避しない）（3 回）", "Web検索「給湯機 寿命」: TimeoutError", "新しい資料が増えなくなったため探索を終了（ラウンド 2。8 件中 新しいもの 0 件）"]
     for llm in (Llm(), Broken("next", "")):      # 章が書けなかったときも言う
-        report = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits, llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000))[0]
+        report = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits, llm, clock=rb.Clock(0, 0), groups=alone(plan), full_chars=900, max_context_chars=9000))[0]
         assert "失敗した検索や取得があります（dblp・Web）" in report and "無いと確かめたことではありません" in report and "ロボット" not in report
         assert not any("ロボット確認" in text or "dblp" in text for _, text in llm.calls)
-    quiet = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits[2:], Llm(), clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000))[0]
+    quiet = run(rb.write("問い", plan, [source], dr.DeepAssessment(), limits[2:], Llm(), clock=rb.Clock(0, 0), groups=alone(plan), full_chars=900, max_context_chars=9000))[0]
     assert "失敗した検索や取得" not in quiet
 
 

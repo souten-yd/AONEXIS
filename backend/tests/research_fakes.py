@@ -162,3 +162,10 @@ def checked(items: list[tuple[str, list[int]]], sources: list[dict], llm=None, *
         await checker.settle()
         return await checker.finish("## 観点ごとの一覧\n\n" + "\n".join(map(checker.line, checker.claims)), missing_sections=missing_sections)
     return asyncio.run(go())
+
+
+def alone(plan):
+    """資料 1 だけを、計画の最初の観点に渡す割り当て（ほかの観点には 1 件も回らない）。research_broad.write の groups に使う。"""
+    from app.workflows.research_broad import Group
+
+    return [Group(aspect, [1] if at == 0 else []) for at, aspect in enumerate(plan.sub_questions)]
