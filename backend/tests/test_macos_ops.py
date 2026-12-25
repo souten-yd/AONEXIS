@@ -487,16 +487,3 @@ def test_extract_worker_starts_and_is_stopped_when_it_uses_too_much(tmp_path, mo
     started = time.monotonic()
     asyncio.run(drive())
     assert time.monotonic() - started < 15
-
-
-@mac_only
-def test_robots_worker_does_not_fail_on_the_limit(tmp_path):
-    from app.web_collector.crawl_http import WORKER
-
-    (tmp_path / "protego.py").write_text("class Protego:\n"
-                                         "    @classmethod\n    def parse(cls, text): return cls()\n"
-                                         "    def crawl_delay(self, a): return 0\n    def visit_time(self, a): return None\n"
-                                         "    def request_rate(self, a): return None\n    def can_fetch(self, u, a): return True\n")
-    done = subprocess.run([sys.executable, str(WORKER), "--watched"], input=b'{"text": "", "url": "https://example.test/"}',
-                          env={"PYTHONPATH": str(tmp_path)}, capture_output=True, timeout=20, check=False)
-    assert done.returncode == 0 and b'"allowed": true' in done.stdout

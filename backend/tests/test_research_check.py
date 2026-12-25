@@ -48,7 +48,8 @@ class Judge:
         for part in re.split(r"(?m)^(?=主張 \d+: )", messages[-1]["content"]):
             if m := re.match(r"主張 (\d+): (.*)", part):
                 self.asked.append(m.group(2))
-                rows.append(f"{m.group(1)} {self.answer(m.group(2))} {re.search(r'(?m)^\[(\d+[.]\d+)\]', part).group(1)}")
+                sentence_number = r"(?m)^\[(\d+[.]\d+)\]"
+                rows.append(f"{m.group(1)} {self.answer(m.group(2))} {re.search(sentence_number, part).group(1)}")
         return "\n".join(rows)
 
 

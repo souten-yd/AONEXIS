@@ -13,6 +13,7 @@ import pytest
 from starlette.websockets import WebSocketDisconnect
 
 from tests.conftest import CSRF_HEADERS
+from tests.routes_of import routes_of
 
 API = "/api/v1"
 # ログインを要らない入口: (道の始まり, 返してよい番号, 理由)。ここに足すときは、だれでも呼べて困らない理由を書く。
@@ -60,15 +61,8 @@ KEYS = {"no key": {}, "wrong key": {"Authorization": "Bearer wrong"}}
 def _entries() -> list:
     from app.main import app
 
-    def flat(items):
-        for item in items:
-            if type(item).__name__ == "_IncludedRouter":
-                yield from flat(item.effective_candidates())
-            elif getattr(item, "path_regex", None) is not None or getattr(item, "original_route", None) is not None:
-                yield item
-
     # 画面の受け皿と部品の置き場（frontend/dist があるときだけ付く）は、API ではなく画面のファイルを返す。中身の API はこの試験の対象
-    return [route for route in flat(app.routes) if getattr(route, "path", "") != SCREENS and type(route).__name__ != "Mount"]
+    return [route for route in routes_of(app.routes) if route.path != SCREENS]
 
 
 def _screens_are_built() -> bool:
@@ -87,7 +81,7 @@ def _sockets() -> list[str]:
 
 
 def _socket_routes() -> list:
-    return [getattr(route, "starlette_route", None) or route for route in _entries() if not getattr(route, "methods", None)]
+    return [route for route in _entries() if not getattr(route, "methods", None)]
 
 
 def _fill(path: str, value: str = "1") -> str:

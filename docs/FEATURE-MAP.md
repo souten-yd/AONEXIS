@@ -6,7 +6,7 @@
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
 - 機能: 36 件、画面: 31 本、API: 1093 本、ファイル: 1186 件、資料: 128 件、オプション機能: 31 件、ルートマップのルート: 218 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 26・backend の試験 14・E2E 31 は持ち主が決まらないだけで不合格にしない）
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 26・backend の試験 15・E2E 31 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -470,5 +470,5 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 ## 持ち主が決まらないもの（不合格にはしない）
 
 - 資料（26）: `docs/HANDOFF-remaining-work-20261204.md`、`docs/LIVE-KV-PLACEMENT.md`、`docs/LOCAL-MODEL-REGISTRATION.md`、`docs/PLAN-assistant-generated-images.md`、`docs/PLAN-board-and-skills-discussion.md`、`docs/PLAN-deepresearch-product-level.md`、`docs/PLAN-source-catalog.md`、`docs/PROTECTED-KNOWLEDGE-ROUTES.md`、`docs/design-deep-research-stage-progress.md`、`docs/design-display-power.md`、`docs/design-machine-roles.md`、`docs/design-malware-scan.md`、`docs/design-nexarch-control-room.md`、`docs/design-research-quality-evaluation.md`、`docs/design-research-renewal.md`、`docs/design-research-shape.md`、`docs/design-runpod-strata-maya.md`、`docs/design-server-mode.md`、`docs/design-settings-ux.md`、`docs/design-skill-ledger.md`、`docs/features-overview.md`、`docs/motherboard-sensors.md`、`docs/project-lab-cast.md`、`docs/research-mac-llm-runtimes.md`、`docs/setup-and-operations.md`、`docs/speech-engine-updates.md`
-- backend の試験（`app.` を import していない）（14）: `test_addon_runtime_job_credentials.py`、`test_apps_url.py`、`test_backup_restore_scripts.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_macos_service.py`、`test_route_callers.py`、`test_route_map_macos.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
+- backend の試験（`app.` を import していない）（15）: `test_addon_runtime_job_credentials.py`、`test_apps_url.py`、`test_backup_restore_scripts.py`、`test_deck_sh_production_guard.py`、`test_dev_skill_planning.py`、`test_inline_code.py`、`test_macos_service.py`、`test_python311_syntax.py`、`test_route_callers.py`、`test_route_map_macos.py`、`test_search_bench.py`、`test_testharness_affected.py`、`test_testharness_catalog.py`、`test_testharness_triage.py`、`test_workflow_try_control.py`
 - E2E（画面を開かず、名前でも決まらない）（31）: `a11y.spec.ts`、`addon-locale.spec.ts`、`client-id.spec.ts`、`display-settings.spec.ts`、`fan-temperature-margin.spec.ts`、`feature-auto-update.spec.ts`、`feature-boot-restore.spec.ts`、`generated-blazor-gui.spec.ts`、`generated-blazor-navigation.spec.ts`、`generated-blazor-query.spec.ts`、`generated-blazor-state.spec.ts`、`gpu-settings.spec.ts`、`guard-categories.spec.ts`、`home-marquee-mobile.spec.ts`、`home-smooth-motion.spec.ts`、`home-summary-calls.spec.ts`、`navigation-visibility.spec.ts`、`new-home-marquee.spec.ts`、`new-home.spec.ts`、`node-status.spec.ts`、`notification-settings.spec.ts`、`persistent-login.spec.ts`、`positioned-figure.spec.ts`、`runpod-lifecycle.spec.ts`、`server-mode.spec.ts`、`skill-assets.spec.ts`、`skill-grants.spec.ts`、`skill-scan-report.spec.ts`、`skill-sources.spec.ts`、`update-history.spec.ts`、`ux-swipe-and-metrics-gap.spec.ts`
