@@ -1,4 +1,4 @@
-/** Web 収集（サイトの巡回）API の型と取得。backend/app/web_collector/router.py と対になる。
+/** Web 収集（サイトの巡回・読み取りの設定）API の型と取得。backend/app/web_collector/router.py と対になる。
  *  約束は docs/PLAN-knowledge-patent-refresh.md §4（巡回してよいかの確認・サイトごとの設定・くり返し・Knowledge へ入れる）。
  *  古いサーバーが返さない項目は ? にしてあり、画面は無いものを出さない。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -8,7 +8,8 @@ export type CrawlState = "active" | "paused" | "finished" | "cancelled";
 export type CrawlScope = "path" | "site";
 /** くり返しの間隔（時間）。0＝1 回だけ */
 export type RepeatHours = 0 | 24 | 168 | 720;
-/** サイトごとの設定。default＝robots.txt に従う / allow＝断られていても巡回する / deny＝いつも巡回しない */
+/** サイトごとの設定。default＝robots.txt に従う / allow＝断られていても取る / deny＝いつも取らない。
+ *  巡回・1 ページの読み取り・保存の全部に効き、下の WebReading（全体の設定）より優先する。 */
 export type SiteMode = "default" | "allow" | "deny";
 
 export interface Crawl {
@@ -103,6 +104,21 @@ export function useCrawlActions() {
       mutationFn: ({ host, mode }: { host: string; mode: SiteMode }) =>
         api<unknown>(`/web-collector/sites/${encodeURIComponent(host)}`, { method: "PUT", json: { mode } }),
       onSuccess: () => { void qc.invalidateQueries({ queryKey: sitesKey }); void qc.invalidateQueries({ queryKey: ["web-crawl-check"] }); },
+    }),
+  };
+}
+
+/** 機械での読み取りを断っているサイト（robots.txt）も、1 ページずつなら読む・保存するか。既定は切。巡回には効かない。 */
+export interface WebReading { read_disallowed: boolean }
+
+export function useWebReading() {
+  const qc = useQueryClient();
+  const queryKey = ["web-reading"];
+  return {
+    settings: useQuery({ queryKey, queryFn: () => api<WebReading>("/web-collector/settings") }),
+    save: useMutation({
+      mutationFn: (read_disallowed: boolean) => api<WebReading>("/web-collector/settings", { method: "PUT", json: { read_disallowed } }),
+      onSuccess: (value) => qc.setQueryData(queryKey, value),
     }),
   };
 }

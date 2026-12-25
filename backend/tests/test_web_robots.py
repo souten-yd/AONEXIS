@@ -3,40 +3,55 @@
 目的:
 - robots.txt を RFC 9309 のとおりに読むこと（同じ名前のグループの合算・最長一致・同じ長さは Allow・%エンコード・4xx/5xx）。
 - robots.txt のほかの断りの印（Content-Signal の ai-input=no・X-Robots-Tag・meta robots）も断りとして扱うこと。
-- 断られたサイトは既定で取らず、サイトごとの設定（allow / deny）でだけ変わること。
+- 断られたサイトは既定で取らず、巡回はサイトごとの設定（allow / deny）でだけ変わること。
+- 設定が 2 つあるとき（サイトごと・全体の read_disallowed）の効く順: サイトごとが先。全体の設定は 1 ページずつの読み取りと保存だけに効くこと。
 
 根拠: 2026-12-26 利用者「bot禁止されているページは規定設定が巡回OFFとし、設定を変更できるようにして」。RFC 9309 §2.2、
 https://blog.cloudflare.com/content-signals-policy/、Google の robots meta の説明。前の版は同じ名前のグループの 2 つ目を読まず、
 後ろに書かれた禁止を見落としていた。
-対象: app/web_collector/robots.py、app/web_collector/site_policy.py。外へは出ない（get を差し替える）。
+対象: file:backend/app/web_collector/robots.py, file:backend/app/web_collector/site_policy.py
+評価: 外へは出ない（出口の egress.guarded_client を模擬の応答に差し替え、届いた要求を数える）。
 """
 from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 
-from app.web_collector import robots, site_policy
+from app.web_collector import egress, robots, site_policy
 
 
 @pytest.fixture(autouse=True)
 def fresh(tmp_path, monkeypatch):
     monkeypatch.setattr(site_policy, "db_path", lambda: tmp_path / "crawl.sqlite3")
     monkeypatch.setattr(site_policy, "_loaded", None)
+    monkeypatch.setattr(robots, "_settings_path", lambda: tmp_path / "settings.json")
     robots.forget()
     yield
     robots.forget()
 
 
-def ask(url: str, status: int = 200, body: str = "", calls: list | None = None, **options) -> robots.Verdict:
-    async def get(target: str):
+def ask(url: str, status: int = 200, body: str = "", calls: list | None = None, how=None):
+    """robots.txt が status と body を返すサイトで、how（既定は巡回の判定 verdict）を呼ぶ。"""
+    def answer(request: httpx.Request) -> httpx.Response:
         if calls is not None:
-            calls.append(target)
+            calls.append(str(request.url))
         if status == 0:
-            raise OSError("つながらない")
-        return status, {}, body.encode()
+            raise httpx.ConnectError("つながらない")
+        return httpx.Response(status, content=body.encode())
 
-    return asyncio.run(robots.verdict(url, get=get, **options))
+    def client(**_):
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(egress, "guarded_client", client)
+        return asyncio.run((how or robots.verdict)(url))
+
+
+def read(url: str, **site) -> bool:
+    """1 ページずつの読み取り・保存の判定。"""
+    return ask(url, how=robots.check, **site)[0]
 
 
 @pytest.mark.parametrize("text, path, expected", [
@@ -61,11 +76,11 @@ def test_rules_follow_rfc9309(text, path, expected):
 
 
 def test_delay_rate_and_sitemaps():
-    assert robots.parse("User-agent: *\nCrawl-delay: 7\nDisallow: /d\n\nUser-agent: ControlDeck-WebCollector\nCrawl-delay: 3").delay == 3
-    assert robots.parse("User-agent: *\nRequest-rate: 1/2m").delay == 120
-    assert robots.parse("User-agent: other\nCrawl-delay: 9").delay == 0
-    assert robots.parse("User-agent: *\nCrawl-delay: abc").delay == 0
-    assert robots.parse("Sitemap: https://a.test/s.xml\nUser-agent: *\nDisallow: /x").sitemaps == ("https://a.test/s.xml",)
+    bodies = {"User-agent: *\nCrawl-delay: 7\nDisallow: /d\n\nUser-agent: ControlDeck-WebCollector\nCrawl-delay: 3": 3, "User-agent: *\nRequest-rate: 1/2m": 120,
+              "User-agent: other\nCrawl-delay: 9": 0, "User-agent: *\nCrawl-delay: abc": 0, "User-agent: *\nRequest-rate: 1/0": 0}
+    for i, (body, delay) in enumerate(bodies.items()):
+        assert ask(f"https://d{i}.test/x", body=body).delay == delay, body
+    assert ask("https://a.test/x", body="Sitemap: https://a.test/s.xml\nUser-agent: *\nDisallow: /y").sitemaps == ("https://a.test/s.xml",)
 
 
 def test_wildcards_do_not_get_slow():
@@ -107,6 +122,41 @@ def test_site_setting_changes_only_that_site():
     site_policy.set_mode("a.test", "default", by="u")
     robots.forget()
     assert not ask("https://a.test/x", body=refuse).allowed
+
+
+REFUSE = "User-agent: *\nDisallow: /"
+
+
+def test_reading_one_page_follows_the_site_setting_first_then_the_common_one():
+    """目的: 1 ページの読み取り・保存は、サイトごとの設定 → 全体の設定 → robots.txt の順に決まり、巡回は全体の設定では変わらないこと。
+    根拠: 2026-12-26 利用者の 2 つの依頼（「巡回OFFとし、設定を変更できるように」「禁止されているところでは規定OFFとして設定を変えられるように」）を 1 つの判定にまとめた。"""
+    assert not read("https://a.test/x", body=REFUSE)
+    robots.set_read_disallowed(True)
+    assert read("https://a.test/x", body=REFUSE) and not ask("https://a.test/x", body=REFUSE).allowed      # 巡回は変わらない
+    site_policy.set_mode("a.test", "deny", by="u")
+    calls: list = []
+    allowed, why = ask("https://a.test/x", how=robots.check, calls=calls)
+    assert not allowed and "いつも取らない" in why and robots.HOW_TO_ALLOW not in why and calls == []       # 「いつも取らない」が勝つ
+    robots.set_read_disallowed(False)
+    site_policy.set_mode("a.test", "allow", by="u")
+    assert read("https://a.test/x", body=REFUSE) and read("https://a.test/x", status=503)                   # 許しは読み取りにも効く
+    assert not read("https://b.test/x", body=REFUSE)                                                        # 移動の先は、移動の先の設定で見る（許しを引き継がない）
+
+
+def test_permission_never_opens_internal_addresses_or_confidential_chats():
+    """目的: サイトを許しても、内部のアドレスと秘密の会話の決まりは変わらないこと。"""
+    from app.security import offline
+
+    site_policy.set_mode("10.0.0.5", "allow", by="u")
+    seen = asyncio.run(robots.verdict("http://10.0.0.5/x"))
+    assert not seen.allowed and seen.robots == "unknown" and seen.reason
+    site_policy.set_mode("a.test", "allow", by="u")
+    calls: list = []
+    with offline.confidential_scope():
+        for how in (robots.check, robots.verdict):
+            with pytest.raises(offline.ExternalResearchBlocked):
+                ask("https://a.test/x", how=how, calls=calls)
+    assert calls == []
 
 
 @pytest.mark.parametrize("bad", ["", "a/b", "a b", "user@a.test", "a\\b"])

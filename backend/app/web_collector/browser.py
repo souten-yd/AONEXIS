@@ -7,6 +7,9 @@
   `--host-resolver-rules="MAP * ~NOTFOUND , EXCLUDE 127.0.0.1"` で、中継を迂回した名前解決は失敗させる（二重の備え）。
 - 中継は CONNECT（https・WebSocket）と http の絶対 URI を扱い、**どちらも `egress.open_guarded`（解決 → 全アドレス検査 → その IP に接続）**。
   iframe・worker・fetch・リダイレクト・WebSocket・IPv6・内部 IP・DNS rebinding は、すべてこの 1 か所で検査される。拒否は 403 で返し記録する。
+- **ページと iframe の HTML は、取りに行く前に robots.txt の関所（robots.check）を通す**。Chrome 全体へつないだ CDP の Fetch で止めるので、
+  リダイレクトの各段・JavaScript の移動・フォームの送信・別ウィンドウも 1 回ずつ見る（Playwright の route はリダイレクトの先を見せない。
+  中継からは https の経路が見えない）。画像・スクリプトなどの部品、ページの JavaScript が自分で読む通信（fetch・XHR）、先読み（prefetch）は対象外。
 - WebRTC（`disable_non_proxied_udp`＋ API の除去）・QUIC 無効・Service Worker は block・拡張・同期・バックグラウンド通信は無効。
 - 使い捨てのプロファイル（利用者の Cookie・ログイン状態・履歴は使わない）。画像・動画・フォントは取らない。
 - 時間（全体）・容量（中継を通る合計バイト・同時接続）・メモリ（Chrome 全プロセスの RSS）に上限。超えたら止める。
@@ -20,7 +23,6 @@ import contextlib
 import hmac
 import logging
 import os
-import re
 import secrets
 import shutil
 import signal
@@ -34,8 +36,8 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 from app.platforms import host
-from app.security.offline import ensure_external_allowed
-from app.web_collector import egress
+from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
+from app.web_collector import egress, fetch, robots
 
 logger = logging.getLogger("control_deck.web_collector.browser")
 
@@ -311,6 +313,8 @@ class Session:
     killed: str = ""
     profile_dir: str = ""
     notes: list[str] = field(default_factory=list)
+    refusal: str = ""            # 開こうとしたページそのもの（移動の先を含む）が robots.txt の関所で止まった理由
+    refused_frames: int = 0      # 同じ関所で止めた、ページの中の枠（iframe）・別ウィンドウの数
 
     def stats(self) -> dict:
         return {"elapsed_s": round(time.monotonic() - self.started, 2), "peak_rss_mb": round(self.peak_rss_mb, 1),
@@ -365,7 +369,32 @@ async def session(*, policy: egress.Policy | None = None, timeout_s: float = SES
                     await r.continue_()
 
             await context.route("**/*", route)
+            if context.browser is None:
+                raise BrowserError("Playwright（Python）が古いため、開く前に robots.txt を確かめられません。本体の環境の playwright を更新してください")
             sess.page = context.pages[0] if context.pages else await context.new_page()
+            main = (await (await context.new_cdp_session(sess.page)).send("Page.getFrameTree"))["frameTree"]["frame"]["id"]
+            cdp = await context.browser.new_browser_cdp_session()
+
+            async def gate(event) -> None:
+                method, answer = "Fetch.failRequest", {"requestId": event["requestId"], "errorReason": "BlockedByClient"}
+                try:
+                    allowed, reason = await robots.check(event["request"]["url"], policy=proxy.policy)
+                    if not allowed and event["frameId"] == main:
+                        sess.refusal = reason
+                    elif not allowed:
+                        sess.refused_frames += 1
+                except (egress.EgressRejected, ExternalResearchBlocked):
+                    allowed = True          # 続きは中継が同じ検査で断り、その記録（proxy.rejected）が理由になる
+                except Exception as exc:  # noqa: BLE001 - 確かめられないなら進まない
+                    logger.info("ブラウザのページを開く前の確認に失敗しました: %s", type(exc).__name__)
+                    allowed, answer["errorReason"] = False, "ConnectionFailed"
+                if allowed:
+                    method, answer = "Fetch.continueRequest", {"requestId": event["requestId"]}
+                with contextlib.suppress(Exception):    # 待っている間にページが閉じた
+                    await cdp.send(method, answer)
+
+            cdp.on("Fetch.requestPaused", gate)
+            await cdp.send("Fetch.enable", {"patterns": [{"urlPattern": "http*", "resourceType": "Document"}]})
 
             async def kill(reason: str) -> None:
                 state["killed"] = sess.killed = reason
@@ -409,10 +438,6 @@ async def session(*, policy: egress.Policy | None = None, timeout_s: float = SES
 
 # ---- 1 ページの描画 ----
 
-_CAPTCHA = re.compile(r"captcha|cf-chl-|challenge-platform|are you a robot|ロボットではありません|hcaptcha|recaptcha|prove your humanity|"
-                      r"verify you are (?:a )?human|just a moment", re.I)
-
-
 async def _settle(page, deadline: float) -> None:
     """読み込みと描画が落ち着くまで待つ（通信が静まる → 本文の長さが 2 回続けて同じ）。"""
     with contextlib.suppress(Exception):
@@ -434,7 +459,7 @@ async def _settle(page, deadline: float) -> None:
 async def render(url: str, *, policy: egress.Policy | None = None, timeout_s: float = 30, **session_opts) -> dict:
     """URL を Chrome（検査つきの中継経由）で開き、描画後の HTML を返す。
 
-    返す dict: status（success / blocked / captcha / login_required / security_rejected / timeout / http_error / empty）、
+    返す dict: status（success / blocked / captcha / login_required / robots_denied / security_rejected / timeout / http_error / empty）、
     html, final_url, title, http_status, error, stats（時間・RAM・転送量・止めた通信）。
     環境の問題（Chrome が無い・起動できない）は BrowserError。"""
     parts = urlsplit(url)
@@ -453,10 +478,12 @@ async def render(url: str, *, policy: egress.Policy | None = None, timeout_s: fl
             html = (await page.content())[:MAX_HTML_CHARS]
             out["html"], out["final_url"], out["title"] = html, page.url, await page.title()
             has_password = await page.locator("input[type=password]").count() > 0
-            visible = await page.evaluate("() => (document.body ? document.body.innerText.length : 0)")
+            shown = await page.evaluate("() => (document.body ? document.body.innerText : '').slice(0, 2000)")
         except Exception as exc:  # noqa: BLE001 - 中継の拒否・時間切れ・Chrome の停止
             rejected = sess.proxy.rejected
-            if rejected:
+            if sess.refusal:
+                out.update(status="robots_denied", error=sess.refusal)
+            elif rejected:
                 out.update(status="security_rejected", error=f"{rejected[0].reason}（{rejected[0].host}:{rejected[0].port}）")
             elif sess.killed:
                 out.update(status="timeout" if "時間" in sess.killed else "too_large", error=sess.killed)
@@ -469,17 +496,21 @@ async def render(url: str, *, policy: egress.Policy | None = None, timeout_s: fl
         code = out["http_status"]
         final_host = (urlsplit(out["final_url"]).hostname or "").strip("[]")
         denied = next((e for e in sess.proxy.rejected if e.host == final_host), None)
-        if denied is not None:  # 開こうとした先（リダイレクトの先を含む）を中継が断った。サイトの 403 ではない
+        if sess.refusal:        # 開いた後に、断っているページへ移ろうとした（取りに行く前に止めてある）
+            out.update(status="robots_denied", error=sess.refusal, html="")
+        elif denied is not None:  # 開こうとした先（リダイレクトの先を含む）を中継が断った。サイトの 403 ではない
             out.update(status="security_rejected", error=f"{denied.reason}（{denied.host}:{denied.port}）")
-        elif code in (401, 403, 429) or code >= 500 and _CAPTCHA.search(html[:20000]):
-            out.update(status="captcha" if _CAPTCHA.search(html[:20000]) else "blocked", error=f"HTTP {code}「{out['title'][:60]}」（回避しません）")
+        elif code in (401, 403, 429) or code >= 500 and fetch.is_challenge(html, shown, out["title"]):
+            out.update(status="captcha" if fetch.is_challenge(html, shown, out["title"]) else "blocked", error=f"HTTP {code}「{out['title'][:60]}」（回避しません）")
         elif code >= 400:
             out.update(status="http_error", error=f"HTTP {code}")
-        elif _CAPTCHA.search(html[:30000]) and visible < 1500:
+        elif fetch.is_challenge(html, shown, out["title"]):
             out.update(status="captcha", error="ロボット確認のページ（回避しません）")
-        elif has_password and visible < 2000:
+        elif has_password and len(shown) < 2000:
             out.update(status="login_required", error="ログインが要るページです（ログインはしません）")
-        elif sess.proxy.rejected:
-            out["warnings"] = [f"内部・許可外への通信 {len(sess.proxy.rejected)} 件を止めました"]
+        else:
+            out["warnings"] = [text for count, text in (
+                (len(sess.proxy.rejected), f"内部・許可外への通信 {len(sess.proxy.rejected)} 件を止めました"),
+                (sess.refused_frames, f"ページの中の枠 {sess.refused_frames} 件は、サイトが機械での読み取りを断っているため読んでいません")) if count]
         out["stats"] = sess.stats()
     return out

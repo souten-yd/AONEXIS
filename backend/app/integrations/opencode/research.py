@@ -14,16 +14,22 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.workflows import research_levels
+
 LOCAL_SOURCES = ("local_code", "rag")
 EXTERNAL_SOURCES = ("web", "academic", "github", "direct")
-DEPTHS = ("quick", "standard", "deep")
+DEPTHS = ("quick", "standard", "deep")      # 前の版の深さ。受けて読み替える（research_levels）
 REPORT_INLINE_CHARS = 12_000
 
 RESEARCH_SCHEMA = {
     "type": "object",
     "properties": {
         "question": {"type": "string", "description": "調べたい問い。版や前提（使っているライブラリと版）を含めて具体的に"},
-        "depth": {"type": "string", "enum": list(DEPTHS), "description": "quick（数分）/ standard / deep（長い）"},
+        "level": {"type": "string", "enum": list(research_levels.REPORT_LEVELS),
+                  "description": "調べる深さ。standard（数分・既定）/ thorough（最長 10 分。論文や公式の本文まで読む。数値の確かめ・原理に）"},
+        "shape": {"type": "string", "enum": list(research_levels.SHAPES),
+                  "description": "結果の形。auto（観点ごとの一覧・既定）/ table（製品や方式を同じ項目で並べる）/ graph（鍵の概念のつながり）"},
+        "depth": {"type": "string", "enum": list(DEPTHS), "description": "前の版の指定。level を使う（level があれば使わない）"},
         "sources": {"type": "array", "items": {"type": "string", "enum": [*LOCAL_SOURCES, *EXTERNAL_SOURCES]},
                     "description": "使う情報源。外部（web / academic / github / direct）は利用者が許可したときだけ使える"},
         "project_dir": {"type": "string", "description": "コードを調べる対象のプロジェクト（CodeDEV 配下の絶対パス）。いまの作業ディレクトリ"},
@@ -49,6 +55,10 @@ def plan(arguments: dict[str, Any], settings: dict, *, project_path: Path | None
     depth = str(arguments.get("depth") or "standard")
     if depth not in DEPTHS:
         raise ResearchRefused(f"depth は {' / '.join(DEPTHS)} のどれかです")
+    for name, values in (("level", research_levels.REPORT_LEVELS), ("shape", research_levels.SHAPES)):
+        if arguments.get(name) and arguments[name] not in values:
+            raise ResearchRefused(f"{name} は {' / '.join(values)} のどれかです")
+    choice = research_levels.read_report(level=str(arguments.get("level") or ""), shape=str(arguments.get("shape") or ""), depth=depth)
     allowed = allowed_sources(settings)
     wanted = [str(item) for item in (arguments.get("sources") or [])] or list(allowed)
     refused = [item for item in wanted if item not in allowed]
@@ -59,7 +69,7 @@ def plan(arguments: dict[str, Any], settings: dict, *, project_path: Path | None
         sources = [item for item in sources if item != "local_code"] or []
         if not sources:
             raise ResearchRefused("project_dir に CodeDEV 配下のプロジェクトを渡してください")
-    return {"question": question, "depth": depth, "sources": sources, "refused": refused,
+    return {"question": question, "level": choice.level, "shape": choice.shape, "sources": sources, "refused": refused,
             "project_path": str(project_path) if project_path else ""}
 
 
@@ -102,7 +112,6 @@ def to_report(question: str, result: dict[str, Any], *, refused: list[str]) -> d
     metrics = research.get("citation_metrics") or {}
     coverage = float(metrics.get("citation_coverage") or 0)
     limits += [f"「{m['title']}」の章を書けませんでした（{m['reason']}）"[:1000] for m in metrics.get("missing_sections") or []]
-    limits += [f"「{m['title']}」の章は途中で終わっています（{m['reason']}）"[:1000] for m in metrics.get("cut_sections") or []]
     return {
         "kind": "research",
         "title": question[:300],

@@ -7,8 +7,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
-from urllib.parse import unquote, urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -21,35 +20,18 @@ class ScrapeError(Exception):
 
 
 class SiteRefused(ScrapeError):
-    """サイトが機械での取得を断っている（robots.txt・サイトごとの設定）。画面で、そのサイトの設定を変えられる。"""
+    """サイトが機械での読み取りを断っている（robots.txt・サイトごとの設定）。host は断ったサイト（移動の先のことがある）。"""
 
-    def __init__(self, host: str, reason: str):
+    def __init__(self, url: str, reason: str):
         super().__init__(reason)
-        self.host = host
+        self.host = urlsplit(url).hostname or ""
 
     @property
     def detail(self) -> dict:
-        return {"code": "robots_denied", "host": self.host, "message": str(self)}
+        """画面へ返す形（409）。画面は、そのサイトの設定を変える道を出す。"""
+        from app.web_collector.robots import HOW_TO_ALLOW
 
-
-@dataclass(frozen=True)
-class WebDocument:
-    """資料として取り込む 1 件。PDF は pdf に中身を持つ（文字だけを抜かず、いつもの PDF の読み取りへ渡す）。"""
-    url: str
-    title: str
-    text: str = ""
-    pdf: bytes | None = None
-
-
-async def ensure_open(url: str) -> None:
-    """資料として集めてよいサイトか。断られていれば SiteRefused（既定。サイトごとの設定で変えられる）。"""
-    from app.web_collector import robots
-
-    if not url.startswith(("http://", "https://")):
-        raise ScrapeError("URL は http:// または https:// で始めてください")
-    seen = await robots.verdict(url)
-    if not seen.allowed:
-        raise SiteRefused(urlsplit(url).hostname or "", seen.reason)
+        return {"code": "robots_denied", "host": self.host, "message": str(self).removesuffix(HOW_TO_ALLOW)}
 
 
 async def fetch(url: str, timeout: float = 20.0) -> tuple[str, int, str]:
@@ -59,44 +41,35 @@ async def fetch(url: str, timeout: float = 20.0) -> tuple[str, int, str]:
     return page.get("html") or page["markdown"], page["http_status"], page["final_url"]
 
 
-async def fetch_document(url: str, timeout: float = 30.0) -> WebDocument:
-    """資料として取り込む 1 件（本文の Markdown か PDF の中身）。ナレッジ・Patent の URL 取り込みが使う。
-    ページ全体の文字ではなく、メニュー・フッターを除いた本文にする。"""
-    from app.web_collector import fetch as web_fetch
-
-    await ensure_open(url)
-    if urlsplit(url).path.lower().endswith(".pdf"):
-        return await _pdf_document(url)
-    page = await _collect(url, timeout)
-    if page["status"] == "success" and "pdf" in page["content_type"]:
-        return await _pdf_document(page["final_url"])
+async def fetch_document(url: str, timeout: float = 60.0, *, stop_at_pdf: bool = False) -> tuple[str, str, str] | None:
+    """資料として取り込む本文（Markdown）・題名・最終 URL。ナレッジ・Patent の URL 取り込みが使う。
+    timeout は 1 ページ全体の締め切り。大きな PDF を、表の桁をそろえて読む時間を見込む。
+    以前はページ全体の文字（メニュー・フッターを含む）を取り込んでいた。
+    stop_at_pdf: URL が PDF なら読まずに None を返す（呼び出し側が原本を取る）。"""
+    page = await _collect(url, timeout, stop_at_pdf)
+    if page["status"] == "pdf":
+        return None
     if page["status"] != "success":
         raise ScrapeError(f"本文を取り出せませんでした（{page['status']}）")
+    from app.web_collector import fetch as web_fetch
+
     text = page["markdown"]
     block = web_fetch.biblio_block(page.get("biblio") or {})
     if block:
         text = f"{block}\n\n{text}"
     if page["title"] and not text.lstrip().startswith("# "):
         text = f"# {page['title']}\n\n{text}"
-    return WebDocument(page["final_url"], page["title"], text)
+    return text, page["title"], page["final_url"]
 
 
-async def _pdf_document(url: str) -> WebDocument:
-    from app.web_collector import fetch as web_fetch
-
-    try:
-        data = await web_fetch.fetch_pdf(url)
-    except (PermissionError, RuntimeError, ValueError, OSError, httpx.HTTPError) as exc:
-        raise ScrapeError(f"PDF を取得できませんでした: {exc}"[:300]) from exc
-    return WebDocument(url, unquote(urlsplit(url).path.rsplit("/", 1)[-1]).removesuffix(".pdf"), pdf=data)
-
-
-async def _collect(url: str, timeout: float) -> dict:
+async def _collect(url: str, timeout: float, stop_at_pdf: bool = False) -> dict:
     from app.web_collector import fetch as web_fetch
 
     if not url.startswith(("http://", "https://")):
         raise ScrapeError("URL は http:// または https:// で始めてください")
-    page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True)
+    page = await web_fetch.collect(url, timeout=min(timeout, 60), keep_html=True, pdf_layout=True, stop_at_pdf=stop_at_pdf)
+    if page["status"] == "robots_denied":
+        raise SiteRefused(page["final_url"], page["error"])
     if page["status"] in ("security_rejected", "timeout", "too_large", "captcha") or (
             page["status"] == "http_error" and not page["http_status"]):
         raise ScrapeError(f"取得に失敗しました（{page['status']}）: {page['error']}")

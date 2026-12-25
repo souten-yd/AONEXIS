@@ -134,7 +134,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                      ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False,
                      layout: bool = True, vlm_tables: bool | None = None, profile: str | None = None,
                      quality: str | None = None, source: str = "", url: str = "") -> dict:
-    """quality: 取り込み品質の段（fast・standard・high・max。reader/tiers.py）。None なら設定の既定。"""
+    """quality: 取り込み品質の段（fast・standard・high・max。reader/tiers.py）。None なら設定の既定。source・url: 原本を取った所（出典）。"""
     tier = reader_tiers.resolve(quality)
     vlm_counter = pdf_ingest.start_vlm_counter()
     # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用はその結果に従う

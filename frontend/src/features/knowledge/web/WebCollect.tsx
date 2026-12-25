@@ -1,7 +1,7 @@
 /** Knowledge ›「入れる」の「Web から集める」（サイトの巡回。Web 収集 W3 と 2026-12-26 の刷新）。
  *
  *  - URL を入れると、その場で巡回してよいか（robots.txt）を示す（GET /web-collector/check）。
- *  - bot を断っているサイトは既定で巡回しない。設定を変えられるのは settings.manage を持つ人だけで、入れるときに確認を 1 回取る
+ *  - bot を断っているサイトは既定で取らない。設定を変えられるのは settings.manage を持つ人だけで、入れるときに確認を 1 回取る
  *    （相手の意思に反すること・利用規約・間隔 10 秒以上・ログインや CAPTCHA は回避しない）。変えたサイトの一覧と元に戻す操作は下の折りたたみ。
  *  - 巡回の行: 状態、新しい・変わった・同じ、PDF の数、取れなかった理由、Knowledge に入れる、くり返しと次の予定。
  *  - 既定（エキスパート切）に出すのは毎回使う操作と要対応の印だけ。上限の数値・要求数はエキスパートの中。
@@ -55,15 +55,16 @@ function when(t: number | null | undefined) {
   return t ? new Date(t * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "";
 }
 
-/** 断っているサイトを巡回する設定に変える前の確認（1 回）。 */
+/** 断っているサイトも取る設定に変える前の確認（1 回）。 */
 function AllowConfirm({ host, unknown, busy, onConfirm, onClose }: { host: string; unknown: boolean; busy: boolean; onConfirm: () => void; onClose: () => void }) {
   return (
-    <ConfirmDialog title={`${host} を巡回する設定にしますか？`} confirmLabel="設定を変える" danger={false} busy={busy} onConfirm={onConfirm} onClose={onClose}
-      message={unknown ? "このサイトが bot の巡回を断っているか、確かめられませんでした。設定を変えると、確かめないまま巡回します。"
-        : "このサイトは robots.txt で bot の巡回を断っています。設定を変えると、その意思に反して巡回します。"}>
+    <ConfirmDialog title={`${host} を、断られていても取る設定にしますか？`} confirmLabel="設定を変える" danger={false} busy={busy} onConfirm={onConfirm} onClose={onClose}
+      message={unknown ? "このサイトが bot の巡回を断っているか、確かめられませんでした。設定を変えると、確かめないまま取ります。"
+        : "このサイトは robots.txt で bot の巡回を断っています。設定を変えると、その意思に反して取ります。"}>
       <ul className="mt-3 list-disc space-y-1 pl-5 text-sm leading-relaxed text-zinc-600 dark:text-zinc-400" data-testid="crawl-allow-terms">
         <li>サイトの利用規約は自分で確かめてください。</li>
-        <li>間隔は 10 秒以上あけ、同じサイトの中だけを上限つきで読みます。</li>
+        <li>巡回だけでなく、アシスタントや調査がこのサイトのページを読む・保存するときにも効きます。</li>
+        <li>巡回の間隔は 10 秒以上あけ、同じサイトの中だけを上限つきで読みます。</li>
         <li>ログイン・CAPTCHA・アクセスの制限は回避しません（そこで止まります）。</li>
         <li>この変更は記録に残ります。あとで元に戻せます。</li>
       </ul>
@@ -78,8 +79,8 @@ function SiteStatus({ check, canManage, onMode, busy }: { check: SiteCheck; canM
     : "border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-700 dark:bg-amber-500/10 dark:text-amber-100";
   const delay = check.crawl_delay ? `サイトの指定で ${check.crawl_delay} 秒ずつあけます。` : "";
   let text: string;
-  if (check.mode === "deny") text = "このサイトは「いつも巡回しない」にしています。";
-  else if (denied && check.mode === "allow") text = "このサイトは bot の巡回を断っています（robots.txt）が、巡回する設定にしてあります。間隔は 10 秒以上あけます。";
+  if (check.mode === "deny") text = "このサイトは「いつも取らない」にしています。";
+  else if (denied && check.mode === "allow") text = "このサイトは bot の巡回を断っています（robots.txt）が、取る設定にしてあります。間隔は 10 秒以上あけます。";
   else if (check.robots === "denied") text = "このサイトは bot の巡回を断っています（robots.txt）。既定では巡回しません。";
   else if (check.robots === "unknown") text = "robots.txt を読めませんでした。断っている扱いにして、既定では巡回しません。";
   else text = `巡回できます（robots.txt が許しています）。${delay}`;
@@ -90,12 +91,12 @@ function SiteStatus({ check, canManage, onMode, busy }: { check: SiteCheck; canM
       {check.reason && denied && <p className="text-xs opacity-80 [overflow-wrap:anywhere]">{check.reason}</p>}
       {denied && check.mode !== "deny" && (canManage ? (
         <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm font-medium">
-          <button type="button" role="switch" aria-checked={check.mode === "allow"} aria-label={`${check.host} は断られていても巡回する`} disabled={busy}
+          <button type="button" role="switch" aria-checked={check.mode === "allow"} aria-label={`${check.host} は断られていても取る`} disabled={busy}
             data-testid="crawl-allow-switch" onClick={() => onMode(check.mode === "allow" ? "default" : "allow")}
             className={`relative h-6 w-11 shrink-0 rounded-full transition disabled:opacity-50 ${check.mode === "allow" ? "bg-accent-600" : "bg-zinc-400 dark:bg-zinc-600"}`}>
             <span className={`absolute top-0.5 h-5 w-5 rounded-full bg-white shadow transition-all ${check.mode === "allow" ? "left-[22px]" : "left-0.5"}`} />
           </button>
-          <span>このサイトは断られていても巡回する（{check.mode === "allow" ? "入" : "切"}）</span>
+          <span>このサイトは断られていても取る（{check.mode === "allow" ? "入" : "切"}）</span>
         </label>
       ) : (
         <p className="text-xs" data-testid="crawl-allow-locked">この設定を変えられるのは、設定を管理できる人だけです。</p>
@@ -264,7 +265,7 @@ function Row({ c, can, labels }: { c: Crawl; can: boolean; labels: Record<string
   );
 }
 
-/** 既定と違う設定にしたサイトの一覧（元に戻す・いつも巡回しない・巡回する）。 */
+/** 既定と違う設定にしたサイトの一覧（元に戻す・いつも取らない・断られていても取る）。 */
 function SiteRules({ canManage, onAllow, onMode, busy }: { canManage: boolean; onAllow: (host: string) => void; onMode: (host: string, mode: SiteMode) => void; busy: boolean }) {
   const expert = useExpert();
   const { data } = useSiteRules();
@@ -273,7 +274,7 @@ function SiteRules({ canManage, onAllow, onMode, busy }: { canManage: boolean; o
   if (!data?.length && !canManage) return null;
   return (
     <Fold id="crawl-sites" title={`サイトごとの設定${data?.length ? `（${data.length}）` : ""}`}>
-      <p className="text-xs leading-relaxed text-zinc-500">既定は robots.txt に従います（断っているサイトは巡回しません）。ここには、既定と違う設定にしたサイトだけが並びます。</p>
+      <p className="text-xs leading-relaxed text-zinc-500">既定は robots.txt に従います（断っているサイトは取りません）。ここで変えた設定は、巡回と、アシスタントや調査がページを読む・保存するときの両方に効きます。</p>
       {data && data.length > 0 ? (
         <ul className="divide-y divide-zinc-100 dark:divide-zinc-800" data-testid="crawl-sites">
           {data.map((s) => (
@@ -281,13 +282,13 @@ function SiteRules({ canManage, onAllow, onMode, busy }: { canManage: boolean; o
               <span className="min-w-0 flex-1 basis-40">
                 <span className="block truncate text-sm font-medium">{s.host}</span>
                 <span className={`block text-xs ${s.mode === "allow" ? "text-amber-700 dark:text-amber-300" : "text-zinc-500"}`}>
-                  {s.mode === "allow" ? "断られていても巡回する" : "いつも巡回しない"}{expert && ` · ${s.by} · ${when(s.updated_at)}`}
+                  {s.mode === "allow" ? "断られていても取る" : "いつも取らない"}{expert && ` · ${s.by} · ${when(s.updated_at)}`}
                 </span>
               </span>
               {canManage && (
                 <>
                   <button type="button" className={textButton} disabled={busy} onClick={() => onMode(s.host, "default")}>元に戻す</button>
-                  {s.mode === "allow" && <button type="button" className={textButton} disabled={busy} onClick={() => onMode(s.host, "deny")}>いつも巡回しない</button>}
+                  {s.mode === "allow" && <button type="button" className={textButton} disabled={busy} onClick={() => onMode(s.host, "deny")}>いつも取らない</button>}
                 </>
               )}
             </li>
@@ -297,8 +298,8 @@ function SiteRules({ canManage, onAllow, onMode, busy }: { canManage: boolean; o
       {canManage ? (
         <form className="flex flex-wrap items-center gap-2" onSubmit={(e) => { e.preventDefault(); if (clean) { onMode(clean, "deny"); setHost(""); } }}>
           <input className={`${input} flex-1 basis-40`} value={host} onChange={(e) => setHost(e.target.value)} placeholder="example.com" aria-label="設定するサイト（ホスト名）" inputMode="url" autoCapitalize="none" />
-          <button type="submit" className={`${secondaryButtonClass} !px-3`} disabled={!clean || busy}>いつも巡回しない</button>
-          <button type="button" className={`${secondaryButtonClass} !px-3`} disabled={!clean || busy} onClick={() => { onAllow(clean); setHost(""); }}>断られていても巡回する</button>
+          <button type="submit" className={`${secondaryButtonClass} !px-3`} disabled={!clean || busy}>いつも取らない</button>
+          <button type="button" className={`${secondaryButtonClass} !px-3`} disabled={!clean || busy} onClick={() => { onAllow(clean); setHost(""); }}>断られていても取る</button>
         </form>
       ) : <p className="text-xs text-zinc-500">設定を変えられるのは、設定を管理できる人だけです。</p>}
     </Fold>
@@ -337,7 +338,7 @@ export function WebCollect({ preset }: {
   const shown = refused && target && refused.host === hostOf(target) ? refused : info;
   const blocked = shown ? !shown.allowed : false;
   const setMode = (host: string, mode: SiteMode) => act.setSite.mutate({ host, mode }, {
-    onSuccess: () => { setRefused(null); show(mode === "allow" ? `${host} を巡回する設定にしました` : mode === "deny" ? `${host} をいつも巡回しない設定にしました` : `${host} を元に戻しました（robots.txt に従います）`); },
+    onSuccess: () => { setRefused(null); show(mode === "allow" ? `${host} は、断られていても取る設定にしました` : mode === "deny" ? `${host} は、いつも取らない設定にしました` : `${host} を元に戻しました（robots.txt に従います）`); },
     onError: (e) => show(e instanceof Error ? e.message : "変えられませんでした", "error"),
   });
   const go = () => act.start.mutate({
@@ -405,7 +406,7 @@ export function WebCollect({ preset }: {
       {allowing && (
         <AllowConfirm host={allowing} unknown={info?.host === allowing && info.robots === "unknown"} busy={act.setSite.isPending} onClose={() => setAllowing(null)}
           onConfirm={() => act.setSite.mutate({ host: allowing, mode: "allow" }, {
-            onSuccess: () => { show(`${allowing} を巡回する設定にしました`); setRefused(null); setAllowing(null); },
+            onSuccess: () => { show(`${allowing} は、断られていても取る設定にしました`); setRefused(null); setAllowing(null); },
             onError: (e) => { show(e instanceof Error ? e.message : "変えられませんでした", "error"); setAllowing(null); },
           })} />
       )}

@@ -7,13 +7,18 @@
 
 利用者「Web からのデータ取得機能の強化（bot 禁止されているページは既定設定が巡回 OFF とし、設定を変更できるようにして）」（2026-12-26）。計画と画面との約束は `PLAN-knowledge-patent-refresh.md`。
 
-- **断りの判定は `robots.py` の 1 か所**（`verdict`・`check`・`page_marks`）。巡回・ニュースの取得元の確認・Google Patents・URL を 1 つ入れる口が同じ物を使う。RFC 9309（同じ名前のグループの合算・最長一致・5 段までのリダイレクト・512KiB）。401/403/429/5xx/不通は「確かめられない」＝取らない。`Content-Signal` の `ai-input=no`、30 秒を超える `Crawl-delay`、ページの `noindex`・`nofollow` も断りとして扱う。**Protego と `crawl_robots_worker.py` は撤去**（本番で一度も導入されず、解析が 2 つあった）。
-- **変えられるのはサイトごと**（`site_policy.py`・`PUT /web-collector/sites/{host}`・`settings.manage`・監査 `web_collector.site_mode`）: `default`（断っていれば取らない）・`allow`（断りの印があっても取る。間隔は 10 秒以上）・`deny`（いつも取らない）。全サイト一括のスイッチは作らない。AI の道具からは変えられない。
+- **断りの判定は `robots.py` の 1 か所**。規則の読み方（RFC 9309。同じ名前の組の合算・最長一致・5 段までのリダイレクト・500KB まで）・取得・覚え方は共通で、入口が 2 つ:
+  - `check`＝1 ページの読み取り・保存・ブラウザ・URL を 1 つ入れる口・Google Patents・公開の規格。429/5xx は「確かめられない」＝取らない。
+  - `verdict`＝巡回（`crawl_http.py`・`news/probe.py`）。こちらは厳しく、robots.txt そのものの 401/403、`Content-Signal` の `ai-input=no`、30 秒を超える `Crawl-delay` も断りとして扱う。ページの `noindex`・`nofollow`（`page_marks`）も見る。
+  - **Protego と `crawl_robots_worker.py` は撤去**（本番で一度も導入されず、解析が 2 つあった。同じ判定になることは 2 万通りで確かめてある）。
+- **設定は 2 つ。サイトごとの設定が先**（どちらも `settings.manage`・監査。AI の道具からは変えられない）:
+  - サイトごと（`site_policy.py`・`PUT /web-collector/sites/{host}`・Knowledge ›「Web から集める」）: `default`（断っていれば取らない）・`allow`（断りの印があっても取る。巡回の間隔は 10 秒以上）・`deny`（いつも取らない。robots.txt も見に行かない）。読み取り・保存・巡回の全部に効く。
+  - 全体（`read_disallowed`・設定 › AI › 機能ごとの AI › 調査・既定 切）: 1 ページずつの読み取りと保存だけ。**巡回はこの設定では変わらない**（たくさんのページを続けて取るので、サイトを名指しして決めてもらう）。
 - **設定にかかわらず回避しない**: ログイン・ロボット確認・401/403・429。User-Agent は詐称しない。
 - **巡回**（`crawl.py`＝待ち行列と記録、`crawl_http.py`＝通信、`crawl_run.py`＝Job）: 場所の下だけ（`scope=path`・既定）かサイト全体、同じ本文は 1 度だけ、PDF もファイルで持つ、くり返し（毎日・毎週・毎月。保守の周期が `crawl_run.tick` で起こす）、2 回目からは変わった物だけ（ETag・Last-Modified）。上限いっぱいのサイトは、枠の 1/5 を新しいページに空ける。
 - **Knowledge へ入れる**（`POST /crawls/{id}/import`、または入れ先を決めておく）: いつもの入口（`rag.add_document`・`reader/register.ingest_file` → intake）で、同じ URL は置き換える。まとめて入れる PDF の図の説明（手元の画像モデル）は後回し（「作り直し」の計画が拾う）。
 - 診断「Web から集める」: 時刻を過ぎても始まらないくり返し・止められたままのくり返しを警告にする。
-- 試験: `test_web_robots.py`・`test_web_crawl_collect.py`・`test_web_crawl.py`。
+- 試験: `test_web_robots.py`（判定と 2 つの設定の順）・`test_web_robots_setting.py`（全部の道が関所を通る）・`test_web_crawl_collect.py`・`test_web_crawl.py`。
 - 未了: 巡回の中でのドメインをまたぐ同時の取得（サイトごとに 1 件ずつの決まりのまま）。
 
 ## 1. 状態（2026-11-21）
@@ -41,9 +46,9 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
 ## 2. W1 で作ったもの
 
 - `backend/app/web_collector/egress.py`: 解決 → 全アドレス検査 → 検査した IP に接続（httpcore の `GuardedBackend`）。`guarded_client`（リダイレクトは自動で追わない・環境のプロキシを使わない）、`open_guarded`（W2 のブラウザ中継用）。試験用に `Policy(resolver_override, allow_networks)`。
-- `fetch.py::collect(url, mode, keep_html)`: 1 ページの取得。status で失敗を区別。PDF は pypdf。文字コードは header → meta → utf-8/cp932/euc-jp。
-- `extract.py` と `worker.py`: 機能「Web 本文抽出（Trafilatura）」の専用 venv（`data/features/web-extract/venv`）の Python で worker を 1 つ使い回す（`-I`、RLIMIT_AS 1.5 GiB、1 件 30 秒）。無ければ BeautifulSoup（見出し・段落の区切りを残す）。
-  **精度寄り（favor_precision）は見出しを落とすので使わない**（ja.wikipedia「特許」で見出し 0 件、標準は 19 件）。`[編集]` の行は取り除く。
+- `fetch.py::collect(url, mode, keep_html)`: 1 ページの取得。status で失敗を区別。PDF は調査では pypdfium2（別プロセス）、取り込みでは pdf_ingest。timeout は 1 ページ全体の締め切り。文字コードは header → meta → utf-8/cp932/euc-jp。
+- `extract.py` と `worker.py`: 機能「Web 本文抽出（resiliparse）」の専用 venv（`data/features/web-extract/venv`）の Python で worker を使い回す（`-I`、RLIMIT_AS 1.5 GiB、1 件 30 秒）。無ければ本体の Python の worker で BeautifulSoup。PDF は別の worker。
+  2026-12-25 に Trafilatura から替えた。数字と理由は `PLAN-web-collector.md` §8。
 - 共通化: Deep Research `_page_text`、Workflow `web.scrape`（`text` は従来どおり全文、`markdown`・`title` を追加）、`knowledge/sources.py::http_get`（urllib → egress）。
 - 機能と拡張（検索と収集）: SearXNG・Web 本文抽出・Web 収集用ブラウザ（robots.txt 解析は 2026-12-26 に撤去）。チェックを付けて「選んだものを導入」。種類 `python-lib`（`packages` 固定・`latest_packages` で更新・import できるかで導入済み判定）、分類 `search`「検索と収集」、
   `features/package_updates.py`（PyPI / npm の最新版と比べて「更新あり」、30 分覚える）、`POST /features/install-all-jobs {category}`（まとめて導入）、
@@ -72,7 +77,7 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
 ### W2 で最初にやること（W1 の本番評価から。2b で実装済み）
 
 - JavaScript が無いと本文が出ないページ（例: openalex.org は「needs JavaScript」の案内だけ、254 字）を判定してブラウザへ切り替える。判定の材料: 本文の短さ・`noscript` の案内・SPA の根要素（`#root`/`#app`/`#__next`）・初期 JSON（`__NEXT_DATA__` など）。
-- 公開データ API の直接利用（data_api）: GitHub の README は Trafilatura が見出しを拾えない → `api.github.com/repos/{owner}/{repo}/readme`（raw）を使う。Wikipedia の REST API は実測で本文が減ったので使わない（2026-11-26）。
+- 公開データ API の直接利用（data_api）: GitHub の README は HTML の抽出で見出しを拾いにくい → `api.github.com/repos/{owner}/{repo}/readme`（raw）を使う。Wikipedia の REST API は実測で本文が減ったので使わない（2026-11-26）。
 - ブラウザの安全策は `research-web-collector.md` §4（中継プロキシ・`--proxy-bypass-list=<-loopback>`・WebRTC・Service Worker の block・使い捨てのプロファイル）。`egress.open_guarded` を中継の接続に使う。
 
 ## 2d. 特許の公報ページを鍵なしで取る（2026-12-02、ブランチ eval/patent-web）
@@ -102,8 +107,8 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
 
 ## 4. 守ること（変えない）
 
-- 取得は必ず `web_collector.egress` を通す（解決した IP にそのまま接続）。ライブラリに自分で通信させない（Trafilatura の fetch・sitemaps・spider を使わない）。
-- 抽出の worker は機能の専用 venv の Python で、標準入出力の JSON だけで話す。本体の venv に trafilatura を入れない。
+- 取得は必ず `web_collector.egress` を通す（解決した IP にそのまま接続）。ライブラリに自分で通信させない。
+- 抽出の worker は標準入出力だけで話す。本体の venv に resiliparse を入れない（依存の brotli で、httpx が br の解凍を始める）。
 - 外へ出す検索語は利用者の確認（approved_public）が要る。未公開の発明・案件の内容は外へ出さない。
 - 隔離テストは `env -u CONTROL_DECK_CONFIG`（外さないと本番の data に書く）。本番の worktree（`/data1tb/ControlDeck/app-strata`）で作業しない。
 - 外部からの取得（pip・npm）は利用者の操作（機能と拡張のボタン）か了承で行う。
@@ -114,8 +119,8 @@ W3 は Codex の #638（発見・SQLite の待ち行列）と #640（巡回の H
 - 画面: `cd frontend && npm run build`、E2E `env -u CONTROL_DECK_CONFIG ./deck.sh e2e <spec>`（検証用インスタンス 18765）
 - テストの目録: `cd backend && python -m app.maintenance.test_catalog`（`./deck.sh test-catalog` は PyPI へ取りに行くので使わない）
 - SSRF の試験は実際の外部へ出ない（`Policy.resolver_override` と `allow_networks`、ローカルの試験サーバー）。
-- 本物の Trafilatura の試験: Trafilatura を入れた venv の python を `CONTROL_DECK_TEST_WEB_EXTRACT_PYTHON` で渡す（無ければ skip）。
-  例: `python3 -m venv /tmp/x && /tmp/x/bin/pip install trafilatura==2.3.1`（PyPI から取得するので利用者の了承が要る。2026-11-21 は了承済み）。
+- 本物の resiliparse の試験: resiliparse を入れた venv の python を `CONTROL_DECK_TEST_WEB_EXTRACT_PYTHON` で渡す（無ければ skip）。
+  例: `python3 -m venv /tmp/x && /tmp/x/bin/pip install resiliparse==2.1.0`（PyPI から取得するので利用者の了承が要る）。
 
 ## 6. 未決事項（利用者に確認すること）
 

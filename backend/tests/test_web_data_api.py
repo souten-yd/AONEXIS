@@ -1,7 +1,7 @@
 """公開データ API の直接利用（data_api）。
 
 目的:
-- URL の形で GitHub（repo・blob・issue・PR）・Wikipedia・OpenAlex（works・authors）・arXiv（abs）だけを判定し、それ以外は対象にしないこと。
+- URL の形で GitHub（repo・blob・issue・PR）・OpenAlex（works・authors）・e-Gov 法令検索だけを判定し、それ以外は対象にしないこと。
 - 固定の応答の見本から本文へ変換できること（README・issue のコメントの上位と件数の上限・Wikipedia の見出しと脚注の除去・
   OpenAlex の抄録の再構成・arXiv の Atom）。
 - 上限（コメント件数・応答の大きさ）、失敗の扱い（403/429 は止めて理由を返し HTML へ戻らない／404 は HTML へ戻る／
@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 
 import pytest
@@ -44,6 +45,9 @@ def fake(routes: dict, calls: list | None = None):
     ("https://github.com/o/r/blob/main/docs/a.md", "github"),
     ("https://openalex.org/works/W123456", "openalex_work"),
     ("https://openalex.org/A5023888391", "openalex_author"),
+    ("https://laws.e-gov.go.jp/law/425AC0000000027", "egov_law"),
+    ("https://laws.e-gov.go.jp/law/425AC0000000027/20261001_507AC0000000087#Mp-At_2", "egov_law"),
+    ("https://elaws.e-gov.go.jp/document?lawid=425AC0000000027", "egov_law"),
 ])
 def test_match_supported(url, kind):
     assert da.match(url)[0] == kind
@@ -53,7 +57,7 @@ def test_match_supported(url, kind):
     "https://github.com/orgs/x/people", "https://github.com/ggml-org", "https://github.com/o/r/actions", "https://github.com/search?q=a",
     "https://ja.wikipedia.org/wiki/%E7%AA%92%E5%8C%96", "https://arxiv.org/abs/2401.01234v2", "https://evil.test/wiki/x", "https://wikipedia.org.evil.test/wiki/x",
     "https://openalex.org/works?filter=a", "https://arxiv.org/pdf/2401.01234", "https://example.com/", "ftp://github.com/o/r",
-    "https://github.com:8443/o/r",
+    "https://github.com:8443/o/r", "https://laws.e-gov.go.jp/", "https://laws.e-gov.go.jp/law/../x", "https://elaws.e-gov.go.jp/document?lawid=a/b",
 ])
 def test_match_rejects_others(url):
     assert da.match(url) is None
@@ -122,6 +126,35 @@ def test_http_get_rejects_internal_address_and_foreign_redirect():
         run(da.http_get("https://api.github.com/repos/o/r", {}, 1000, policy=policy))
     assert err.value.stop and err.value.status == "security_rejected"
     assert da._allowed_host("api.github.com") and not da._allowed_host("evil.test") and not da._allowed_host("ja.wikipedia.org")
+
+
+def test_law_text_comes_from_the_official_api():
+    """目的: e-Gov 法令検索のページを、公式の法令 API から条文の Markdown にすること。
+    根拠: 画面は JavaScript だけで、HTML の取得では 0 字だった（2026-12-25 の実測）。応答の形は同じ日の実物に合わせた見本。
+    評価: 章は見出し、条・項・号は番号付きの行、表は | の行になり、目次とふりがなは入らない。形が違うときは HTML の取得へ戻る。"""
+    xml = """<Law><LawNum>令和八年法律第一号</LawNum><LawBody><LawTitle>試験法</LawTitle><TOC><TOCLabel>目次</TOCLabel></TOC>
+<MainProvision><Chapter><ChapterTitle>第一章　総則</ChapterTitle><Article><ArticleCaption>（目的）</ArticleCaption><ArticleTitle>第一条</ArticleTitle>
+<Paragraph><ParagraphNum/><ParagraphSentence><Sentence>この法律は、<Ruby>跨<Rt>こ</Rt></Ruby>線橋を定める。</Sentence></ParagraphSentence>
+<Item><ItemTitle>一</ItemTitle><ItemSentence><Column><Sentence>壁</Sentence></Column><Column><Sentence>外壁をいう。</Sentence></Column></ItemSentence>
+<Subitem1><Subitem1Title>イ</Subitem1Title><Subitem1Sentence><Sentence>れんが</Sentence></Subitem1Sentence></Subitem1></Item></Paragraph>
+<Paragraph><ParagraphNum>２</ParagraphNum><ParagraphSentence><Sentence>次の項。</Sentence></ParagraphSentence></Paragraph></Article></Chapter></MainProvision>
+<AppdxTable><AppdxTableTitle>別表</AppdxTableTitle><TableStruct><Table><TableRow><TableColumn><Sentence>用途</Sentence></TableColumn>
+<TableColumn><Sentence>面積</Sentence></TableColumn></TableRow></Table></TableStruct></AppdxTable></LawBody></Law>"""
+    body = {"law_info": {"law_num": "令和八年法律第一号", "promulgation_date": "2026-01-01"},
+            "revision_info": {"law_title": "試験法", "amendment_enforcement_date": "2026-04-01", "amendment_law_title": None},
+            "law_full_text": base64.b64encode(xml.encode()).decode()}
+    calls = []
+    out = run(da.fetch("https://laws.e-gov.go.jp/law/508AC0000000001", get=fake({"https://laws.e-gov.go.jp/api/2/law_data/508AC0000000001": body}, calls)))
+    assert out["status"] == "success" and out["title"] == "試験法" and out["metadata"]["date"] == "2026-04-01" and len(calls) == 1
+    text = out["markdown"]
+    for line in ("### 第一章 総則", "第一条（目的）　この法律は、跨線橋を定める。", "- 一　壁 外壁をいう。", "  - イ　れんが", "２　次の項。",
+                 "## 別表", "| 用途 | 面積 |"):
+        assert line in text.splitlines(), (line, text)
+    assert "目次" not in text and "こ線" not in text
+    broken = run(da.fetch("https://laws.e-gov.go.jp/law/508AC0000000001", get=fake({"https://laws.e-gov.go.jp/api": {**body, "law_full_text": "PGE+"}})))
+    assert broken["status"] == "fallback"
+    refused = run(da.fetch("https://laws.e-gov.go.jp/law/508AC0000000001", get=fake({"https://laws.e-gov.go.jp/api": da.Resp(429, b"", {})})))
+    assert refused["status"] == "blocked"
 
 
 def test_collect_uses_data_api_before_html(monkeypatch):

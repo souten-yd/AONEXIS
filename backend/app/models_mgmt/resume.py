@@ -87,7 +87,7 @@ def _hf_cleanup(params: dict[str, Any]) -> None:
 jobs.register_resumable(
     "model.hf_download",
     huggingface_download_runner, title=huggingface_download_title,
-    cleanup=_hf_cleanup,
+    cleanup=_hf_cleanup, keep_partial=True,       # 何十 GB にもなる。もう一度始めれば続きから取れる（hf.py の決まり）
 )
 jobs.register_resumable("model.strata.start", strata_start_runner, title=strata_start_title)
 

@@ -591,7 +591,7 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
     if body.url:
         from app.web_collector.router import refuse_closed_site
 
-        await refuse_closed_site(body.url)
+        await refuse_closed_site(body.url, one_page=True)
     if await asyncio.to_thread(kstore.find_collection, LITERATURE_COLLECTION) is None:
         await asyncio.to_thread(intake.create_collection, LITERATURE_COLLECTION, policy_kind="patent_literature",
                                 shard="patents", kind="patent", config=dict(rag.DEFAULT_CONFIG),
@@ -605,13 +605,22 @@ async def add_literature(body: LiteratureBody, request: Request, user: User = De
             job.set_progress("URLを取得中", 0, 3)
             from app.workflows import scrape_tools as st
 
-            page = await st.fetch_document(body.url)
-            if page.pdf is not None:      # PDF はいつもの PDF の読み取り（図・表・ページの画像）へ
+            page = await st.fetch_document(body.url, stop_at_pdf=True)
+            if page is None:              # PDF は原本を取り、いつもの PDF の読み取り（図・表・ページの画像）へ
+                from app.knowledge import upload
                 from app.knowledge.reader import register
 
-                admission = await asyncio.to_thread(lambda: intake.admit(LITERATURE_COLLECTION, **policy))
-                return await register.ingest_web_pdf(LITERATURE_COLLECTION, page.pdf, page.url, title=source or page.title, admission=admission, job=job)
-            text, source, origin = page.text, source or page.url, {"title": source or page.title, "url": page.url, "ext_id": f"web:{page.url}"}
+                job.set_progress("PDF を読んでいます", 1, 3)
+                got = await upload.save_url(body.url, user.id)
+                try:
+                    path = await asyncio.to_thread(upload.resolve, got["upload_id"], user.id, kinds=("pdf",))
+                    admission = await asyncio.to_thread(lambda: intake.admit(LITERATURE_COLLECTION, **policy))
+                    return await register.ingest_file(LITERATURE_COLLECTION, path, title=source, admission=admission, job=job,
+                                                      source=body.url, url=body.url, ext_id=f"web:{body.url}")
+                finally:
+                    await asyncio.to_thread(upload.discard, got["upload_id"])
+            text, title, final = page
+            source, origin = source or final, {"title": source or title, "url": final, "ext_id": f"web:{final}"}
         elif body.upload_id:
             job.set_progress("ファイルを読み込み中", 0, 3)
             from app.knowledge import upload

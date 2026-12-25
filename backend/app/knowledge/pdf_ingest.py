@@ -77,9 +77,11 @@ async def _run(*argv: str, timeout: int = 120, cwd: Path | None = None) -> tuple
     try:
         out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
         raise PdfError(f"{Path(argv[0]).name} が時間内に終わりませんでした")
+    finally:
+        if proc.returncode is None:     # 時間切れのほか、呼び出し側の締め切り・取り消しでも残さない
+            proc.kill()
+            await proc.wait()
     return proc.returncode or 0, out, err
 
 

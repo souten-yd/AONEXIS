@@ -1,7 +1,7 @@
 /** Only show denominators from the server, not timers or model confidence. */
 import type { DeepResearchResult, ResearchProgress } from "./chatState";
 import { useExpert } from "../../components/ExpertSwitch";
-import { LiveStyleLine, type Rerun } from "./ResearchShape";
+import { LiveChoiceLine, type Rerun } from "./ResearchShape";
 
 const STAGES = [
   ["strategy", "戦略策定"], ["collection", "情報収集"],
@@ -12,7 +12,7 @@ const phases: Record<string, Stage> = {
   preview: "strategy", plan: "strategy", plan_fallback: "strategy", style: "strategy", plan_ready: "strategy",
   round: "collection", search: "collection", fetch: "collection", github: "collection",
   notes: "collection", assess: "collection", coverage: "collection", snowball: "collection", snowball_done: "collection",
-  synthesize: "analysis", synthesize_missing: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
+  discover: "collection", discovered: "collection", synthesize: "analysis", section_ready: "analysis", synthesize_missing: "analysis", links: "verification", verify: "verification", verify_claims: "verification",
 };
 const unitLabels: Record<string, string> = { steps: "工程", search_calls: "台帳単位", sections: "章", claims: "件" };
 const countPrefix: Record<string, string> = { search_calls: "探索枠 ", sections: "完結した章 ", claims: "初回判定 " };
@@ -45,9 +45,30 @@ function researchNotices(events: readonly ResearchProgress[]): string[] {
   return out;
 }
 
+/** 見つけた言葉と、書けた所。照合の前の途中の内容なので、報告が出来たら消える（報告が正）。 */
+function ResearchDraft({ events, streaming }: { events: readonly ResearchProgress[]; streaming?: boolean }) {
+  const strings = (value: unknown) => (Array.isArray(value) ? value.filter((v): v is string => typeof v === "string") : []);
+  const words = [...new Set(events.filter((e) => e.phase === "discovered").flatMap((e) => strings(e.details?.words)))];
+  const parts = events.filter((e) => e.phase === "section_ready" && typeof e.details?.title === "string" && typeof e.details?.text === "string")
+    .map((e) => ({ title: e.details!.title as string, lines: (e.details!.text as string).split("\n").map((l) => l.replace(/^[-*]\s*/, "").replace(/\[\d+\]/g, "").trim()).filter(Boolean) }));
+  if (!words.length && !parts.length) return null;
+  return (
+    <div data-research-draft className="mt-2 border-t border-zinc-200 pt-2 text-xs dark:border-zinc-700">
+      {words.length > 0 && <p className="break-words"><span className="text-zinc-500">見つけた言葉 </span>{words.join("・")}</p>}
+      {parts.length > 0 && <p className="mt-1 text-[11px] text-zinc-500">{streaming ? "書けた所から出しています。根拠との照合はこれからです。" : "途中までの内容です。根拠との照合は終わっていません。"}</p>}
+      {parts.map((part, i) => (
+        <details key={part.title} open={i === parts.length - 1} className="mt-1">
+          <summary className="cursor-pointer py-1 font-medium">{part.title}<span className="ml-1 font-normal text-zinc-500">{part.lines.length} 件</span></summary>
+          <ul className="list-disc space-y-0.5 pl-5">{part.lines.map((line) => <li key={line} className="break-words">{line}</li>)}</ul>
+        </details>
+      ))}
+    </div>
+  );
+}
+
 export function ResearchProgressCard({ events = [], status, streaming, onRerun }: {
   events?: readonly ResearchProgress[]; status?: string; streaming?: boolean;
-  /** 止めた・失敗した調査を、勧められた調べ方で調べ直す */
+  /** 止めた・失敗した調査を、勧められた形で調べ直す */
   onRerun?: Rerun;
 }) {
   const stages = new Set(STAGES.map(([id]) => id));
@@ -81,7 +102,7 @@ export function ResearchProgressCard({ events = [], status, streaming, onRerun }
   return (
     <section aria-label="調査の進捗" className="my-1 w-full max-w-xl min-w-0 rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
       <h3 className="text-xs font-semibold">調査の進捗</h3>
-      <LiveStyleLine events={events} streaming={streaming} onRerun={onRerun} />
+      <LiveChoiceLine events={events} streaming={streaming} onRerun={onRerun} />
       {researchNotices(events).map((text) => <p key={text} role="status" className="mt-0.5 break-words text-[11px] text-amber-600 dark:text-amber-400">{text}</p>)}
       {expert && <p className="mt-0.5 text-[11px] text-zinc-500">根拠充足率: 未計測</p>}
       {seen.get("verification")?.count && (
@@ -107,6 +128,7 @@ export function ResearchProgressCard({ events = [], status, streaming, onRerun }
           );
         })}
       </ol>
+      {!success && <ResearchDraft events={events} streaming={streaming} />}
     </section>
   );
 }

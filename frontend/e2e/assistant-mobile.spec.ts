@@ -70,15 +70,23 @@ test("assistant input stays flush in standalone iPhone viewports", async ({ page
   await expect(detected).toContainText("Web Search");
   await pickMode("investigate");
   await expect(modePill).toHaveText("調査");
-  await dialog.getByLabel("調べる深さ").selectOption("academic");
+  // 深さと「論文だけ」は、深さのボタンのメニューから（2026-12-25: 深さ 4 段の select と検索深度の 4 段をやめた）
+  const pickDepth = async (id: string) => {
+    await dialog.getByRole("button", { name: /^調べる深さ/ }).click();
+    await page.getByRole("menu", { name: "調べる深さの選択" }).locator(id).click();
+  };
+  await pickDepth("[data-choice-more]");
+  await dialog.getByRole("checkbox", { name: "論文だけ" }).check();
+  await expect(dialog.locator("[data-research-papers]")).toBeVisible();
+  await dialog.getByRole("button", { name: "AI設定を閉じる" }).click();
   await pickMode("auto");
   await textarea.fill("20ノードのワークフローを作って");
   await expect(detected).toContainText("Generate Flow");
   await pickMode("investigate");
-  await dialog.getByLabel("調べる深さ").selectOption("deep");
+  await pickDepth('[data-choice="standard"]');
   await dialog.getByRole("button", { name: "AI設定を開く" }).click();
-  await expect(dialog.getByText("Deep Research 検索深度")).toBeVisible();
-  await expect(dialog.getByText("添付PDF・文書は会話RAGから再利用します。", { exact: false })).toBeVisible();
+  await expect(dialog.locator("[data-research-sources]")).toBeVisible();
+  await expect(dialog.getByText("今回選んだ添付は、報告の証拠に未対応です", { exact: false })).toBeVisible();   // 前の文（会話RAGから再利用）は画面に無くなっていて、この試験は落ちていた
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
   await dialog.getByRole("button", { name: "AI設定を閉じる" }).click();
   await pickMode("auto");

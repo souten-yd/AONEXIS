@@ -75,8 +75,8 @@ Purchased standards stay away from every model because their licences forbid it;
   Whole books, on a local model. The original is kept, and the queue yields while you chat.
 - **特許 / Patents**: 案件ごとに段階・期限の目安・請求項・文献を持つ。AI の手伝いは手元のモデルだけで動く。期限は目安で、法的な助言ではない。
   Cases with stages, estimated deadlines, claims and references. AI help runs on local models only. Deadlines are estimates, not legal advice.
-- **Deep Research**: 計画を立て、分けて調べ、足りない所を調べ直し、引用つきで書く。根拠を確認できない数値は本文から外し、外した物の一覧を末尾に出す。時間内に照合できなかった数値は、未照合と書いて残す。
-  Plans, searches in rounds, re-checks coverage and writes with citations. Numbers without support are removed and listed; numbers it ran out of time to check stay, marked as unchecked.
+- **Deep Research**: 深さを選ぶ。さっと（会話の中で答える）・しっかり（数分の報告）・とことん（最長 10 分。論文や公式の本文まで読む）。結果は一覧・表・つながりの図から選べる。計画を立て、分けて調べ、足りない所を調べ直し、引用つきで書く。根拠を確認できない数値は本文から外し、外した物の一覧を末尾に出す。時間内に照合できなかった数値は、未照合と書いて残す。
+  Pick a depth: quick (answered in the chat), standard (a report in minutes) or thorough (up to 10 minutes, reading papers and official documents), as a list, a table or a concept graph. Plans, searches in rounds, re-checks coverage and writes with citations. Numbers without support are removed and listed; numbers it ran out of time to check stay, marked as unchecked.
 
 ## コードを書く AI / Coding agents
 

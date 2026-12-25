@@ -4,6 +4,8 @@
 変える操作は監査に残す（本文は監査に書かない）。AI の道具（MCP）からはどれも呼べない。
 通信は crawl_run → crawl_http → egress（関所）だけ。止める・再開する・取り消す操作は Job 基盤（/jobs/{id}/stop・resume・cancel）と同じ道
 （jobs.stop / resume_stopped / cancel_visible_job）を使い、巡回の画面のために別の止め方を作らない。
+設定 read_disallowed（1 ページの読み取りと保存で、断っているサイトも読むか）も、変えるのは settings.manage だけ。巡回はこの設定に関係なく断りを守り、
+変えられるのはサイトごとの設定だけ。判定はどちらも robots の 1 か所。
 """
 from __future__ import annotations
 
@@ -12,8 +14,9 @@ import time
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
 from app.audit import service as audit
 from app.database import get_db
@@ -22,7 +25,7 @@ from app.jobs import service as jobs
 from app.models import User
 from app.security.deps import require_permission
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
-from app.web_collector import crawl, crawl_run, robots, site_policy
+from app.web_collector import crawl, crawl_run, egress, robots, site_policy
 
 router = APIRouter(prefix="/web-collector", tags=["web-collector"])
 VIEW = Depends(require_permission("workflows.run"))
@@ -55,6 +58,27 @@ class CrawlImport(BaseModel):
 
 class SiteMode(BaseModel):
     mode: Literal["default", "allow", "deny"]
+
+
+class Settings(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    read_disallowed: StrictBool
+
+
+@router.get("/settings")
+async def get_settings(user: User = VIEW) -> dict:
+    return {"read_disallowed": await asyncio.to_thread(robots.read_disallowed)}
+
+
+@router.put("/settings")
+async def put_settings(body: Settings, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)) -> dict:
+    def apply() -> dict:
+        robots.set_read_disallowed(body.read_disallowed)
+        audit.record(db, "web_collector.settings", user=user, resource_type="settings", resource_id="web_collector",
+                     request=request, metadata={"read_disallowed": body.read_disallowed})
+        return {"read_disallowed": robots.read_disallowed()}
+
+    return await asyncio.to_thread(apply)
 
 
 def _own(cid: str, user: User) -> dict:
@@ -101,13 +125,24 @@ async def _verdict(url: str) -> robots.Verdict:
     return await robots.verdict(url, policy=crawl_run.policy)
 
 
-async def refuse_closed_site(url: str) -> None:
-    """機械での取得を断っているサイトは 409 で返す（画面が、そのサイトの設定を変える道を出す）。URL を 1 つ入れる口も使う。"""
+async def refuse_closed_site(url: str, *, one_page: bool = False) -> None:
+    """機械での取得を断っているサイトは 409 で返す（画面が、そのサイトの設定を変える道を出す）。one_page は URL を 1 つ入れる口
+    （1 ページの読み取りと同じ判定。つながらない・内部のアドレスなどは、続く取得が理由を言うのでここでは止めない）。"""
     if not url.startswith(("http://", "https://")):
         raise HTTPException(status_code=422, detail="URL は http:// または https:// で始めてください")
-    seen = await _verdict(url)
-    if not seen.allowed:
-        raise HTTPException(status_code=409, detail={"code": "robots_denied", "host": urlsplit(url).hostname or "", "message": seen.reason})
+    if not one_page:
+        seen = await _verdict(url)
+        allowed, reason = seen.allowed, seen.reason
+    else:
+        try:
+            allowed, reason = await robots.check(url)
+        except ExternalResearchBlocked as exc:
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        except (httpx.HTTPError, httpx.InvalidURL, egress.EgressRejected, ValueError):
+            return
+    if not allowed:
+        raise HTTPException(status_code=409, detail={"code": "robots_denied", "host": urlsplit(url).hostname or "",
+                                                     "message": reason.removesuffix(robots.HOW_TO_ALLOW)})
 
 
 async def _known_collection(name: str) -> None:

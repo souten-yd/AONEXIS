@@ -3,7 +3,8 @@
 調査の結果（run_deep_research の戻り値）から、チャットの発言の meta.shape を作る。画面はこれを読むだけで、
 表・図・前提を自前で組み立て直さない（報告の Markdown を読み直さない）。
 
-- style: 使った調べ方・その理由・勧め（自動は勧めるだけ。切り替えるのは利用者）
+- level・shape・suggested: 使った深さと結果の形・勧める形（自動は勧めるだけ。切り替えるのは利用者）。前の版の記録は style（調べ方）を持つ。
+  画面が読み替える（frontend の ResearchShape.tsx）ので、保存した記録は書き換えない
 - assumptions: ブレストの段が置いた前提（直して調べ直す元）
 - comparison: 表（対象×項目）。セルごとに値・単位・時点・抜き書き・出典（会話の引用番号とホスト）
 - graph: 鍵の概念のつながり。辺ごとに種類・説明・抜き書き・出典、概念ごとに事実
@@ -18,17 +19,14 @@ from app.workflows import research_budget as rbud
 from app.workflows import research_compare as rcmp
 from app.workflows import research_concepts as rcon
 
-SUGGEST = {"suggested": "compare", "suggested_dig": "dig"}
 
-
-def style_view(budget: dict | None) -> dict:
-    """使った調べ方と勧め。budget は research_budget.record の形。"""
+def level_view(budget: dict | None) -> dict:
+    """使った深さ・形と勧め。budget は research_budget.record の形。label は画面に出す名前（「しっかり・表」）。"""
     b = budget or {}
-    style = b.get("style") if b.get("style") in rbud.STYLES else "survey"
-    reason = str(b.get("reason") or "default")
-    suggested = SUGGEST.get(reason, "")
-    return {"style": style, "label": rbud.LABEL[style], "reason": reason, "suggested": suggested,
-            "suggested_label": rbud.LABEL.get(suggested, ""), "breadth": b.get("breadth", ""), "depth": b.get("depth", ""), "sure": b.get("sure", "")}
+    level, shape, suggested = b.get("level", "standard"), b.get("shape", "auto"), b.get("suggested", "")
+    amount = rbud.choose(level, shape, local=bool(b.get("local")))
+    return {"level": level, "shape": shape, "suggested": suggested, "detail": "" if b.get("local") else rbud.detail(amount),
+            "label": rbud.LEVEL_TEXT[level][0] + (f"・{rbud.SHAPE_TEXT[shape][0]}" if shape != "auto" else "")}
 
 
 def _host(url: str) -> str:
@@ -59,8 +57,8 @@ def comparison_view(table: dict | None, sources: list[dict]) -> dict | None:
                 unknown += 1
                 cells[attr["name"]] = {"unknown": True, "note": str(c.get("note") or "")}
                 continue
-            cells[attr["name"]] = {"value": str(c.get("value") or ""), "unit": str(c.get("unit") or ""), "as_of": str(c.get("as_of") or ""),
-                                   "quote": str(c.get("quote") or ""), **_cite(c["source_key"], index, sources)}
+            one, *more = [{**{k: str(v.get(k) or "") for k in ("value", "unit", "as_of", "quote")}, **_cite(v["source_key"], index, sources)} for v in (c, *c.get("more", []))]
+            cells[attr["name"]] = {**one, **({"more": more} if more else {})}      # more は、同じマスに並べるほかの値（条件つき）
         rows.append({"name": name, "cells": cells})
     total = len(rows) * len(table["attributes"])
     return {"attributes": [{"name": a["name"], "unit": a.get("unit", ""), "compare": a.get("compare", "neutral")} for a in table["attributes"]],
@@ -93,11 +91,10 @@ def build(query: str, res: dict, sources: list[dict]) -> dict:
     plan = research.get("plan") or {}
     intent = plan.get("intent") or {}
     dig = research.get("dig") or {}
-    from app.workflows import research_broad, research_budget
+    from app.workflows import research_next
 
-    view = style_view(research.get("budget"))
-    return {"query": query, **view,
-            "next": research_broad.next_questions(str(res.get("report") or "")) if research_budget.flow(str(view.get("style") or "")).overview else [],
+    return {"query": query, **level_view(research.get("budget")),
+            "next": research_next.next_questions(str(res.get("report") or "")),
             "assumptions": [str(x) for x in intent.get("assumptions") or [] if str(x).strip()][:5],
             "comparison": comparison_view(res.get("comparison"), sources),
             "graph": graph_view(res.get("dig_graph"), dig.get("sources"), sources),

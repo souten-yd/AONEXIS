@@ -6,10 +6,8 @@
 from __future__ import annotations
 
 import asyncio
-import tempfile
 from pathlib import Path
 
-from app.config import data_dir
 from app.knowledge import intake, store
 
 
@@ -45,16 +43,6 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
                                                               profile="book", job=job, quality=quality, **origin), job)
     return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=admission, job=job, quality=quality,
                                    **origin)
-
-
-async def ingest_web_pdf(collection: str, data: bytes, url: str, **options) -> dict:
-    """Web から取ってきた PDF の中身を取り込む（同じ URL は置き換える）。"""
-    root = data_dir() / "tmp" / "web-pdf"
-    root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=root) as tmp:
-        path = Path(tmp) / "document.pdf"
-        await asyncio.to_thread(path.write_bytes, data)
-        return await ingest_file(collection, path, source=url, url=url, ext_id=f"web:{url}", **options)
 
 
 async def _with_front(ref, result: dict, job) -> dict:

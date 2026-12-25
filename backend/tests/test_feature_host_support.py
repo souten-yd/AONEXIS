@@ -181,7 +181,7 @@ def test_feature_venv_uses_a_new_enough_python(monkeypatch, tmp_path, platform, 
     calls: list[list[str]] = []
     monkeypatch.setattr(registry.subprocess, "run",
                         lambda args, **_k: calls.append([str(a) for a in args]) or subprocess.CompletedProcess(args, 0, "", ""))
-    registry._pip_install("web-extract", ["trafilatura==2.3.1"])
+    registry._pip_install("web-extract", ["resiliparse==2.1.0"])
     assert calls[0][:3] == [python, "-m", "venv"]
 
 
@@ -204,10 +204,10 @@ def test_venv_left_by_the_old_python_is_rebuilt_on_mac(monkeypatch, tmp_path, pl
     calls: list[list[str]] = []
     monkeypatch.setattr(registry.subprocess, "run",
                         lambda args, **_k: calls.append([str(a) for a in args]) or subprocess.CompletedProcess(args, 0, "", ""))
-    registry._pip_install("web-extract", ["trafilatura==2.3.1"])
+    registry._pip_install("web-extract", ["resiliparse==2.1.0"])
     made = [call for call in calls if "venv" in call]
     assert made == ([[sys.executable, "-m", "venv", "--clear", str(venv)]] if rebuilt else [])
-    assert calls[-1] == [str(venv / "bin" / "pip"), "install", "--upgrade", "--disable-pip-version-check", "trafilatura==2.3.1"]
+    assert calls[-1] == [str(venv / "bin" / "pip"), "install", "--upgrade", "--disable-pip-version-check", "resiliparse==2.1.0"]
 
 
 def test_system_packages_show_brew_on_mac(mac, monkeypatch):

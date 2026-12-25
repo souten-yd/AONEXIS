@@ -276,7 +276,8 @@ def test_durable_delay_survives_task_loss_and_resumes_without_rerunning_upstream
         # 再開待ちの実行を一緒に拾うこともあり、全体実行で 0 や 2 になって落ちた（台帳 #7）。この実行が再開されることだけを見る。
         await engine.recover_paused_workflows_once()
         task = engine._running.get(execution_id)
-        if task is not None:
+        # 周期の側が先に拾ったときの task は、アプリの別の loop の物。ここで待つと「attached to a different loop」で落ちる（2026-12-25 の Linux の全試験）。下の _wait が結果を見る
+        if task is not None and task.get_loop() is asyncio.get_running_loop():
             try:
                 await task
             except asyncio.CancelledError:

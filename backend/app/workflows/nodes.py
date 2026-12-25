@@ -29,7 +29,7 @@ _progress_reporter: contextvars.ContextVar[Any] = contextvars.ContextVar("workfl
 
 
 def _egress_client(timeout: float) -> httpx.AsyncClient:
-    """http.request・ダウンロード・webhook ノードの外への通信の入口（egress の 1 か所）。
+    """http.request・webhook ノードの外への通信の入口（egress の 1 か所。ダウンロードは同じ方針で web_collector/save）。
     宛先は利用者・LLM が書ける URL なので、内部のアドレス（ループバック・プライベート・リンクローカル・メタデータ）は
     拒否する。LAN の機器を呼ぶ正当な使い方は、管理者が設定 egress.lan_allowed_hosts に書いた宛先だけ許す（ノードの設定では広げられない）。"""
     return egress.guarded_client(timeout=timeout, policy=egress.configured_lan_policy())
@@ -1872,8 +1872,10 @@ async def node_now(config: dict, ctx: dict) -> dict:
 
 
 async def node_http_download(config: dict, ctx: dict) -> dict:
-    """URL の内容をファイルへ保存する（許可ルート配下のみ、上限 500MB）。"""
+    """URL の内容をファイルへ保存する（許可ルート配下のみ、上限 500MB）。指定したパスへ、種類を問わず上書きする。
+    取得は Web 収集の共通の保存（robots.txt の関所・各段の検査・失敗や取り消しで書きかけを残さない）。"""
     from app.files.service import FileAccessError, resolve
+    from app.web_collector import save
 
     url = render_template(str(config.get("url", "")), ctx)
     if not url.startswith(("http://", "https://")):
@@ -1883,37 +1885,15 @@ async def node_http_download(config: dict, ctx: dict) -> dict:
         dest = resolve(raw_path, must_exist=False)
     except FileAccessError as e:
         raise NodeError(f"保存先が不正です: {e}")
-    limit = 500 * 1024 * 1024
-    timeout = min(float(config.get("timeout", 300)), 1800)
-    written = 0
+    real = dest.resolve() if dest.is_symlink() else dest       # リンクはそのまま残し、指している先へ書く（先も resolve が検査済み）
     try:
-        async with _egress_client(timeout) as client:
-            current = url
-            for _hop in range(egress.MAX_REDIRECTS + 1):
-                async with client.stream("GET", current) as r:
-                    nxt = egress.redirect_target(current, r)
-                    if nxt is not None:
-                        if urlsplit(nxt).scheme not in ("http", "https"):
-                            raise NodeError("http(s) 以外へのリダイレクトは辿りません")
-                        current = nxt
-                        continue
-                    if r.status_code >= 400:
-                        raise NodeError(f"ダウンロード失敗: HTTP {r.status_code}")
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    with open(dest, "wb") as f:
-                        async for chunk in r.aiter_bytes(65536):
-                            written += len(chunk)
-                            if written > limit:
-                                raise NodeError("ファイルサイズが上限（500MB）を超えました")
-                            f.write(chunk)
-                    break
-            else:
-                raise NodeError("リダイレクトが多すぎます")
+        saved = await save.save_url(url, real.parent, overwrite=real, max_bytes=500 * 1024 * 1024, policy=egress.configured_lan_policy(),
+                                    timeout=min(float(config.get("timeout", 300)), 1800))
     except (egress.EgressRejected, ExternalResearchBlocked) as e:
         raise NodeError(f"ダウンロードしません: {e}") from e
-    except httpx.HTTPError as e:
-        raise NodeError(f"ダウンロード失敗: {e}")
-    return {"path": str(dest), "bytes": written, "url": url}
+    except save.SaveError as e:
+        raise NodeError(str(e)) from e
+    return {"path": str(dest), "bytes": saved.size, "url": url}
 
 
 # ---- Web スクレイピング ----
@@ -1949,7 +1929,7 @@ async def node_scrape(config: dict, ctx: dict) -> dict:
     timeout = min(float(config.get("timeout", 30)), 120)
     page = await fetch.collect(url, timeout=timeout, keep_html=True, render="auto")
     if page["status"] not in ("success", "empty"):
-        raise NodeError(f"取得失敗（{page['status']}）: {page['error'] or page['http_status']}")
+        raise NodeError(page["error"] if page["status"] == "robots_denied" else f"取得失敗（{page['status']}）: {page['error'] or page['http_status']}")
 
     class _Resp:  # 以前の httpx の応答の代わり（status_code と text）
         status_code = page["http_status"]
@@ -2293,7 +2273,7 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
             searxng_url=render_template(str(config.get("searxng_url", "")), ctx) if engine == "searxng" else "",
             categories=str(config.get("categories", "") or "").strip(),
             time_range=str(config.get("time_range") or ""), pageno=int(config.get("pageno") or 1),
-            engines=str(config.get("engines") or "").strip(), default_engines=str(config.get("default_engines") or ""))
+            engines=str(config.get("engines") or "").strip())
     except research_tools.SearchEngineError as e:
         raise NodeError(str(e))
 
@@ -2308,7 +2288,7 @@ async def node_web_search(config: dict, ctx: dict) -> dict:
 
 async def node_deep_research(config: dict, ctx: dict) -> dict:
     """AIアシスタントと同じ反復Deep Researchエンジンをワークフローから実行する。"""
-    from app.workflows import chat_router
+    from app.workflows import chat_router, research_budget, research_levels
 
     topic = render_template(str(config.get("topic", "")), ctx).strip()
     if not topic:
@@ -2326,25 +2306,28 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
         except (TypeError, ValueError):
             return 0
 
+    # depth は前の版の設定。保存済みの Workflow はそのまま動く
+    choice = research_levels.read_report(**{key: str(config.get(key) or "") for key in ("level", "shape", "depth")})
     body = chat_router.SearchBody(
-        query=topic, mode="deep",
+        query=topic, mode="deep", level=choice.level, shape=choice.shape,
         engine=str(config.get("web_engine") or "searxng"),
         searxng_url=str(config.get("searxng_url") or ""),
         categories=str(config.get("categories") or "general,science,news"),
         base_url=str(config.get("llm_base_url") or default_llm_url()),
         model=str(config.get("llm_model") or "llama3.2"),
         api_key=render_template(str(config.get("api_key") or ""), ctx),
-        depth=str(config.get("depth") or "deep"), source_types=source_types,
+        source_types=source_types,
         rag_collection=str(config.get("collection") or ""),
         local_project_path=render_template(str(config.get("project_path") or ""), ctx),
         max_rounds=integer("max_rounds"), max_search_calls=integer("max_search_calls"),
-        max_evidence_chars=integer("max_evidence_chars"), max_report_tokens=integer("max_report_tokens"),
+        max_evidence_chars=integer("max_evidence_chars"),
     )
+    rounds = body.max_rounds or research_budget.choose(*choice, local=set(source_types) <= set(chat_router.OFFLINE_SOURCES)).rounds
     try:
         result = await chat_router._deep_search(
             body,
             progress=lambda phase, label, round_number, details: report_progress(
-                label, round_number, body.max_rounds or 4,
+                label, round_number, rounds,
             ),
         )
     except Exception as exc:
@@ -2354,7 +2337,7 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
     from app.workflows.research_verify import save_deep_result
 
     saved = await asyncio.to_thread(save_deep_result, topic, result, created_by="workflow",
-                                    local_sources=bool(body.rag_collection) or "local_code" in source_types)
+                                    local_sources=bool(body.rag_collection) or bool({"knowledge", "local_code"} & set(source_types)))
     return {
         **result,
         **({"research_ref": saved["ref"]} if saved and saved.get("ref") else {}),
@@ -2501,12 +2484,16 @@ async def node_db_query(config: dict, ctx: dict) -> dict:
 # ---- ブラウザ操作（Playwright があれば） ----
 
 
+def _write_file(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
 async def node_browser(config: dict, ctx: dict) -> dict:
     """ブラウザ操作。Web 収集の共通のブラウザ（この PC の Chrome・使い捨てのプロファイル・全通信を検査する中継）で開く。
     以前は Playwright を直接起動し、接続先の制限が無かった（docs/PLAN-web-collector.md W2）。"""
-    from app.security.offline import ExternalResearchBlocked
     from app.web_collector import browser as web_browser
-    from app.web_collector import egress
+    from app.web_collector import robots
 
     url = render_template(str(config.get("url", "")), ctx)
     if not url.startswith(("http://", "https://")):
@@ -2515,28 +2502,43 @@ async def node_browser(config: dict, ctx: dict) -> dict:
     selector = str(config.get("selector", "")).strip()
     timeout = min(float(config.get("timeout", 60)), 180)
     try:
+        allowed, reason = await robots.check(url)       # 断られたページのために Chrome を起動しない（移った先は session の関所が見る）
+        if not allowed:
+            raise NodeError(reason)
         # 画面写真のときだけ画像を取る。それ以外は画像・動画・フォントを取らない
         async with web_browser.session(timeout_s=timeout + 10, block_resources=action != "screenshot") as sess:
             page = sess.page
+
+            def stop_if_refused() -> None:      # 開く途中・開いた後に、断っているページへ移ろうとした（取りに行く前に止めてある）
+                if sess.refusal:
+                    raise NodeError(sess.refusal)
             try:
                 await page.goto(url, timeout=int(timeout * 1000), wait_until="domcontentloaded")
             except Exception as e:  # noqa: BLE001
+                stop_if_refused()
                 if sess.proxy.rejected:
                     raise NodeError(f"ブラウザで開けない URL です: {sess.proxy.rejected[0].reason}")
                 raise
             output: dict = {"url": url, "title": await page.title()}
+            stop_if_refused()
             if action == "screenshot":
                 from app.files.service import resolve
 
                 out_path = render_template(str(config.get("output_path", "")), ctx)
                 dest = resolve(out_path, must_exist=False)
-                await page.screenshot(path=str(dest), full_page=bool(config.get("full_page")))
+                kind = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp"}.get(dest.suffix.lower())
+                if kind is None:
+                    raise NodeError("画面写真の保存先は .png・.jpg・.webp のファイルにしてください")
+                shot = await page.screenshot(type=kind, full_page=bool(config.get("full_page")))
                 output["screenshot"] = str(dest)
             elif action == "text" and selector:
                 el = await page.query_selector(selector)
                 output["text"] = (await el.inner_text()) if el else ""
             else:
                 output["content"] = (await page.content())[:20000]
+            stop_if_refused()
+            if action == "screenshot":      # 断られていないと分かってから書く（断られたときに、前のファイルを上書きしない）
+                await asyncio.to_thread(_write_file, dest, shot)
             return output
     except NodeError:
         raise

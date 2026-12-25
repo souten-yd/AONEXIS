@@ -27,8 +27,10 @@ from app.workflows import research_tools as rt
 
 logger = logging.getLogger("control_deck.workflows.research_intent")
 
-ROUNDS = {"simple": 1, "normal": 3, "deep": 5}
-READ_BY_DEPTH = {"simple": -2, "normal": 0, "deep": 3}   # 設定の「観点ごとに読むページ数」（ふつう）からの差。既定 5 なら 速い 3・ふつう 5・深い 8
+ROUNDS = {"simple": 1, "normal": 3}     # 調べる周の数の上限（簡単な問い・ふつう）
+READ_PER_ASPECT = 5        # 観点ごとに読むページ数（ふつう）
+READ_BY_DEPTH = {"simple": -2, "normal": 0}     # 簡単な問いは 3 件
+MAX_SOURCES = 20           # 出典の上限
 READ_LATEST_MIN = 5        # 「ニュース」「最新」「今日」など時事の依頼は、速い調査でも最低これだけ読む
 READ_PARALLEL = 4          # ページを同時に読む数（HTTP と reranker だけでチャットの LLM を使わないので、モデルのスロット数とは無関係）
 MIN_RERANK = 0.05          # reranker の点数（0〜1）がこれ未満の結果は、観点に関係が薄いとして落とす（最上位は残す）
@@ -95,11 +97,11 @@ class Intent:
 
 # ---- 依頼の理解 ----
 
-_REQUEST = re.compile(r"(について|に関して|のことを?|を|は|って)?\s*(詳しく|くわしく|できるだけ|ざっくり)?\s*(調べて|しらべて|調査して|検索して|探して|教えて|知りたい|まとめて|ください|くれ)+.*$")
+_REQUEST = re.compile(r"(について|に関して|のことを?|を|は|って)?\s{0,5}(詳しく|くわしく|できるだけ|ざっくり)?\s{0,5}(調べて|しらべて|調査して|検索して|探して|教えて|知りたい|まとめて|ください|くれ)+.*$")
 
 
-def read_per_aspect(depth: str, intent: "Intent", base: int = 5) -> int:
-    """観点ごとに読むページ数。深さ（simple/normal/deep）で変え、時事の依頼は最低 READ_LATEST_MIN 件。"""
+def read_per_aspect(depth: str, intent: "Intent", base: int = READ_PER_ASPECT) -> int:
+    """観点ごとに読むページ数。簡単な問い（simple）は少なくし、時事の依頼は最低 READ_LATEST_MIN 件。"""
     count = max(2, min(10, base + READ_BY_DEPTH.get(depth, 0)))
     if intent.freshness == "latest" or intent.date_sensitive:
         count = max(count, READ_LATEST_MIN)
@@ -263,7 +265,8 @@ async def read_and_judge(results: list[dict], *, window, today: dt.date, focus: 
                          ranker=rt.rerank_scores, max_chars: int = 3500, parallel: int | None = None,
                          gate: asyncio.Semaphore | None = None) -> list[dict]:
     """上位の結果を read_page で読み、ページの日付が依頼の期間に合うかを判定する。window が None なら照合しない。
-    各要素: {result, page|None, status(match/mismatch/unknown/any/unread), date}。読めなかったものは unread（要約だけ）。"""
+    各要素: {result, page|None, status(match/mismatch/unknown/any/unread), date}。読めなかったものは unread（要約だけ）。
+    サイトが機械での読み取りを断っていて読まなかったものは、denied も真。"""
     sem = gate or asyncio.Semaphore(max(1, parallel or READ_PARALLEL))   # gate は観点をまたいで共有する（全体で READ_PARALLEL 本）
 
     async def one(r: dict) -> dict:
@@ -273,13 +276,14 @@ async def read_and_judge(results: list[dict], *, window, today: dt.date, focus: 
             except Exception as exc:  # noqa: BLE001 - 1 ページの失敗で止めない
                 logger.info("読めませんでした: %s %s", r.get("url"), type(exc).__name__)
                 page = {"ok": False}
+        denied = page.get("status") == "robots_denied"
         if page.get("ok") and len(str(page.get("text") or "").strip()) < 150 and r.get("snippet"):
             page = {"ok": False}   # 本文がほぼ取れない（ロボット確認の殻など）ときは、検索の要約で扱う
         hint = str(r.get("snippet") or "")[:60]   # 検索の要約の先頭にある日付（「2026/11/13 …」）も手がかりにする
         if not page.get("ok"):
             status, shown = rtime.judge_page("", r.get("url", ""), hint, window, today)
             # 検索結果や URL の日付は手がかりであり、本文による確認ではない。
-            return {"result": r, "page": None, "status": "mismatch" if status == "mismatch" else "unread", "date": shown}
+            return {"result": r, "page": None, "status": "mismatch" if status == "mismatch" else "unread", "date": shown, "denied": denied}
         status, shown = rtime.judge_page(page["text"], page["url"], f"{page.get('date', '')}\n{hint}", window, today)
         return {"result": r, "page": page, "status": status, "date": shown or str(page.get("date") or "")[:10]}
 
@@ -308,6 +312,7 @@ class Investigation:
     evidence: list[Evidence] = field(default_factory=list)
     queries_used: list[str] = field(default_factory=list)
     dropped_dates: int = 0
+    denied: list[str] = field(default_factory=list)     # サイトが機械での読み取りを断っていて、本文を読まなかったページ
     rounds: int = 0
 
     def usable(self, index: int) -> list[Evidence]:
@@ -358,7 +363,7 @@ async def _evaluate(intent: Intent, inv: Investigation, base_url: str, model: st
 
 async def investigate(intent: Intent, *, searx, base_url: str, model: str, progress=None, rounds: int | None = None,
                       now: dt.datetime | None = None, llm=None, read=rt.read_page, ranker=rt.rerank_scores,
-                      site_limit: int = 10, read_base: int = 5, max_sources: int = 20, digest=None) -> Investigation:
+                      site_limit: int = 10, read_base: int = READ_PER_ASPECT, max_sources: int = MAX_SOURCES, digest=None) -> Investigation:
     """観点ごとに 検索 → 選別 → 本文を読む（時期が大事なら日付も確かめる）→ 足りない観点だけ追加、を rounds 回まで。"""
     say = progress or (lambda phase, label: None)
     today = (now or rtime.now_jst()).astimezone(rtime.TZ).date()
@@ -370,7 +375,7 @@ async def investigate(intent: Intent, *, searx, base_url: str, model: str, progr
         time_range = "year"
     inv = Investigation(intent=intent)
     rounds = max(1, rounds or (ROUNDS["simple"] if intent.simple else ROUNDS["normal"]))
-    depth = "simple" if rounds <= ROUNDS["simple"] else "deep" if rounds >= ROUNDS["deep"] else "normal"
+    depth = "simple" if rounds <= ROUNDS["simple"] else "normal"
     per_aspect = read_per_aspect(depth, intent, read_base)
     from app.models_mgmt import parallel_slots
 
@@ -430,6 +435,8 @@ async def investigate(intent: Intent, *, searx, base_url: str, model: str, progr
                     inv.dropped_dates += 1
                     continue
                 r, page = j["result"], j["page"]
+                if j.get("denied"):
+                    inv.denied.append(r["url"])
                 text = page["text"] if page else str(r.get("snippet") or "")
                 inv.evidence.append(Evidence(i, (page or {}).get("title") or r.get("title", ""), (page or {}).get("url") or r["url"],
                                              text, j["status"], j["date"],
@@ -477,6 +484,11 @@ def build_context(inv: Investigation, refs: dict[str, str], *, now: dt.datetime 
     head.append("検索語: " + " / ".join(inv.queries_used))
     if inv.dropped_dates:
         head.append(f"期間に合わない日付のページ {inv.dropped_dates} 件は除きました")
+    if inv.denied:
+        from app.web_collector.robots import HOW_TO_ALLOW
+
+        head.append(f"サイトが機械での読み取りを断っている（か、断っていないと確かめられない）ため、本文を読まなかったページが {len(inv.denied)} 件あります（資料が無いのではありません）。"
+                    f"答えの最後に、このことを利用者へ伝えてください: {HOW_TO_ALLOW}")
     count = max(len(inv.evidence), 1)
     per = max(600, min(2200, budget_chars // count))
     parts = ["\n".join(head)]

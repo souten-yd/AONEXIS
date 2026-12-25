@@ -115,71 +115,21 @@ def _research() -> list[dict]:
          "signup": "", "configured": bool(extra), "hint": f"{len(extra)} 件" if extra else "",
          "fields": [{"name": "domains", "label": "足すドメイン（例: forum.example.com, discuss.example.org）", "configured": bool(extra), "plain": True}],
          "used_by": "AI アシスタントの調査（web_search の sites・read_page）", "manage": ""},
-        {"id": "research:limits", "group": "research", "name": "調べる量（読むページ数・出典の上限）",
-         "note": "「LLM を同時に使う本数」は 0 で自動（並列のスロットが 2 以上のローカルモデルなら、会話に 1 つ残して残りを使う。並列 1 は 1 本ずつ）。"
-                 "「観点ごとに読むページ数」はふつうの深さの値。速い調査は 2 少なく、深い調査は 3 多く読む（ニュースなど時事の依頼は最低 5 件）。"
-                 "増やすほど確かだが時間がかかる。キーは不要。空の欄は今のまま",
+        {"id": "research:limits", "group": "research", "name": "調査の動かし方",
+         "note": "調べる量（検索の回数・資料の数・時間）は、調べるときに選ぶ深さと結果の形で決まります。ここは、この機械に合わせるときだけ変えます。空の欄は今のまま",
          "signup": "", "configured": rk.limits() != {n: v[2] for n, v in rk.LIMITS.items()},
-         "hint": f"{rk.limits()['read_per_aspect']} 件・上限 {rk.limits()['max_sources']} 件",
-         "fields": [{"name": "read_per_aspect", "label": f"観点ごとに読むページ数（{rk.LIMITS['read_per_aspect'][0]}〜{rk.LIMITS['read_per_aspect'][1]}。今 {rk.limits()['read_per_aspect']}）",
-                     "configured": True, "plain": True},
-                    {"name": "max_sources", "label": f"出典の上限（{rk.LIMITS['max_sources'][0]}〜{rk.LIMITS['max_sources'][1]}。今 {rk.limits()['max_sources']}）",
-                     "configured": True, "plain": True},
-                    {"name": "llm_parallel", "label": f"LLM を同時に使う本数（{rk.LIMITS['llm_parallel'][0]}〜{rk.LIMITS['llm_parallel'][1]}。0 は自動＝モデルの並列数から。今 {rk.limits()['llm_parallel']}）",
-                     "configured": True, "plain": True},
-                    {"name": "llm_reserve", "label": f"Deep Research が他の利用者のために空けておく枠（{rk.LIMITS['llm_reserve'][0]}〜{rk.LIMITS['llm_reserve'][1]}。0 は空きを全部使う。今 {rk.limits()['llm_reserve']}）",
-                     "configured": True, "plain": True},
-                    {"name": "verify_minutes", "label": f"検証の段が主張を照合する時間の予算・分（{rk.LIMITS['verify_minutes'][0]}〜{rk.LIMITS['verify_minutes'][1]}。超えた分は未検証として記録。今 {rk.limits()['verify_minutes']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_context", "label": f"Deep Research: 資料の渡し方を関連する塊＋学びのメモにする（0 か 1。0 は従来の先頭 6,000 字。ラウンドごとに LLM 呼び出しが 1 回増える。今 {rk.limits()['dr_context']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_search", "label": f"Deep Research: 下見の検索・目的つきの検索語・資料の質の印・単独の出典の印・リンクの生死・論文の本文・Semantic Scholar（0 か 1。検索が最大 +1 回・論文本文の取得が 1 ラウンド 3 件まで・HEAD が最大 40 件。今 {rk.limits()['dr_search']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_writing", "label": f"Deep Research: 問いの種類でレポートの型を変える（冒頭の結論・確信度・表・限界と反対の見方・洞察の節。0 か 1。章が 6→7 に増え、LLM 呼び出しが章の編集を含め約 +2 回。今 {rk.limits()['dr_writing']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_citation", "label": f"Deep Research: 引用の専任の段（支持されない主張の引用を別の資料で付け直す・外して弱める・一部だけ支持の文言を根拠に合わせる・主張ごとの根拠の抜粋。0 か 1。LLM 呼び出しが最大 約 +36 回・時間は progress の verify_citation で測る。今 {rk.limits()['dr_citation']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_scale", "label": f"Deep Research: 問いの種類で規模（周・検索の回数・読む資料・出典の数）を変える（0 か 1。簡単な問いは小さく・数値の多い技術は大きく。LLM 呼び出しは増えず、簡単な問いでは減る。深さを数で指定したときは使わない。今 {rk.limits()['dr_scale']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_roles", "label": f"Deep Research: 段ごとにモデルを使い分ける（0 か 1。下の「段ごとのモデル」を使う。今 {rk.limits()['dr_roles']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_chunks_only", "label": f"Deep Research: 資料の渡し方を「関連する塊のみ」にする（0 か 1。dr_context が 1 のときだけ効く。1 は学びのメモを作らず LLM 呼び出しが減る。「塊＋メモ」との測り分け用。今 {rk.limits()['dr_chunks_only']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_snowball", "label": f"Deep Research: 引用のたどり（段 2b。学術の問いか DOI つきの資料があるとき、上位 5 件の参考文献・被引用を OpenAlex で各 10 件たどり、関連判定を通った上位 6 件だけ資料に加える。0 か 1。LLM は増えず OpenAlex への問い合わせが最大 約 15 回/周。守る資料・秘密の会話では常に切。今 {rk.limits()['dr_snowball']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_style", "label": f"Deep Research: 既定の調べ方（0 は指定なし＝標準・1 は標準・2 は比べる＝対象を並べて同じ項目で表にする・3 は根っこまで掘る＝鍵の概念を拾って下の層へ降りつなぎを図にする・4 は広く浅く・5 は一次資料を掘る。チャットで選んだ調べ方が優先。2〜5 は段の分だけふつうの周回を減らして配り直す＝全体の時間は標準の 1.5 倍以内。今 {rk.limits()['dr_style']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_compare_auto", "label": f"Deep Research: 計画が「比べる問い」と判定したとき、自動で表の段（対象の洗い出し・項目・値の抜き出し）を動かす（0 か 1。0 は勧めるだけ。今 {rk.limits()['dr_compare_auto']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_compare_n", "label": f"Deep Research: 比べる表に並べる対象の上限（{rk.LIMITS['dr_compare_n'][0]}〜{rk.LIMITS['dr_compare_n'][1]}。今 {rk.limits()['dr_compare_n']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_dig_auto", "label": f"Deep Research: 計画が「仕組み・原理を掘る問い」と判定したとき、自動で「根っこまで掘る」を動かす（0 か 1。0 は勧めるだけ。今 {rk.limits()['dr_dig_auto']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_dig_depth", "label": f"Deep Research: 根っこまで掘る深さ（{rk.LIMITS['dr_dig_depth'][0]}〜{rk.LIMITS['dr_dig_depth'][1]} 段。今 {rk.limits()['dr_dig_depth']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_dig_concepts", "label": f"Deep Research: 根っこまで掘る鍵の概念の数の上限（{rk.LIMITS['dr_dig_concepts'][0]}〜{rk.LIMITS['dr_dig_concepts'][1]}。1 概念につき検索 3 本・本文 3 件・LLM 1 回。今 {rk.limits()['dr_dig_concepts']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_intent", "label": f"Deep Research: 計画の前に「求めていること」をブレストする（0 か 1。判断の基準・前提・答えの形・掘る概念を広げて計画へ入れる。LLM 2 回以内・検索 2 本以内が増える。守る資料・秘密の会話では検索しない。今 {rk.limits()['dr_intent']}）",
-                     "configured": True, "plain": True},
-                    {"name": "dr_plan_confirm", "label": f"Deep Research: 調査の前に計画をチャットで見せ、続ける・直す・やめるを選べる（0 か 1。0 は確認なしで続ける。今 {rk.limits()['dr_plan_confirm']}）",
-                     "configured": True, "plain": True}],
+         "hint": f"照合 {rk.limits()['verify_minutes']} 分まで" + ("・計画を確認する" if rk.limits()["dr_plan_confirm"] else ""),
+         "fields": [{"name": n, "label": f"{label}（{rk.LIMITS[n][0]}〜{rk.LIMITS[n][1]}。今 {rk.limits()[n]}）", "configured": True, "plain": True} for n, label in (
+             ("llm_parallel", "LLM を同時に使う本数。0 は自動＝モデルの並列数から、会話に 1 つ残す"),
+             ("llm_reserve", "Deep Research が他の利用者のために空けておく枠。0 は空きを全部使う"),
+             ("verify_minutes", "主張を引用元と照合する時間の上限・分。深さごとの時間（1 分半〜3 分）と短い方を使う。超えた分は未照合と記録する"),
+             ("dr_plan_confirm", "調べる前に計画を会話に見せ、続ける・直す・やめるを選ぶ。1 で見せる、0 で確認なし"))],
          "used_by": "AI アシスタントの Web 調査・調査モード", "manage": ""},
-        {"id": "research:roles", "group": "research", "name": "Deep Research の段ごとのモデル（エキスパート）",
-         "note": "「段ごとにモデルを使い分ける」（dr_roles）が 1 のときだけ使う。空の欄は今のモデル。並列が伸びるモデル（Sly-Radiance など）を検索の語・抜き出し・照合へ、質の要るモデルを執筆へ。"
-                 "モデル名はチャットで選ぶ名前と同じ。守る資料・秘密の会話ではローカルでないモデルは使わない。指定したモデルが失敗したら今のモデルでやり直す",
-         "signup": "", "configured": any(rk.roles().values()), "hint": "・".join(f"{r}={v}" for r, v in rk.roles().items() if v),
-         "fields": [{"name": f"role_{r}", "label": f"{label}（今 {rk.roles()[r] or '今のモデル'}）", "configured": bool(rk.roles()[r]), "plain": True}
-                    for r, label in (("search", "検索の語の生成（計画・不足の評価）のモデル"), ("extract", "資料の抜き出し（学びのメモ）のモデル"),
-                                     ("verify", "照合（主張の検証・引用の段）のモデル"), ("write", "執筆（章・編集）のモデル"))],
-         "used_by": "Deep Research", "manage": ""},
-        {"id": "research:expert", "group": "research", "name": "Deep Research の論文本文の取得（エキスパート）",
-         "note": "論文の本文（open access）を 1 周に何件取りに行くか（既定 3）。連絡先は空が既定で、空のあいだは Unpaywall を呼ばず、OpenAlex にも連絡先を付けません"
-                 "（本文の場所は連絡先なしで OpenAlex の情報から取ります）。入れるとその連絡先が Unpaywall・OpenAlex の問い合わせに付き、Unpaywall も使えます。あなた自身のアドレスを入れたときだけ送られます",
-         "signup": "", "configured": bool(rk.contact_email()) or rk.limits()["dr_oa_fetch"] != rk.LIMITS["dr_oa_fetch"][2],
-         "hint": f"本文 {rk.limits()['dr_oa_fetch']} 件/周" + ("・連絡先あり" if rk.contact_email() else ""),
-         "fields": [{"name": "dr_oa_fetch", "label": f"1 周に論文の本文を取りに行く件数（{rk.LIMITS['dr_oa_fetch'][0]}〜{rk.LIMITS['dr_oa_fetch'][1]}。今 {rk.limits()['dr_oa_fetch']}）",
-                     "configured": True, "plain": True},
-                    {"name": "contact_email", "label": f"学術 API へ付ける連絡先メール（空なら付けない。今 {rk.contact_email() or '空'}）",
+        {"id": "research:expert", "group": "research", "name": "学術 API の連絡先（エキスパート）",
+         "note": "空が既定で、空のあいだは Unpaywall を呼ばず、OpenAlex にも連絡先を付けません（論文の本文の場所は、連絡先なしで OpenAlex の情報から取ります）。"
+                 "入れるとその連絡先が Unpaywall・OpenAlex の問い合わせに付き、Unpaywall も使えます。あなた自身のアドレスを入れたときだけ送られます",
+         "signup": "", "configured": bool(rk.contact_email()), "hint": "連絡先あり" if rk.contact_email() else "連絡先なし",
+         "fields": [{"name": "contact_email", "label": f"学術 API へ付ける連絡先メール（空なら付けない。今 {rk.contact_email() or '空'}）",
                      "configured": bool(rk.contact_email()), "plain": True}],
          "used_by": "Deep Research（学術の本文の取得）", "manage": ""},
     ]
@@ -247,8 +197,8 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
 
         allowed = {"reddit": {"reddit_client_id", "reddit_client_secret", "reddit_username"},
                    "stackexchange": {"stackexchange_key"}, "github": {"github_token"}, "forums": {"domains"},
-                   "limits": set(rk.LIMITS), "roles": {f"role_{r}" for r in rk.ROLES},
-                   "expert": {"dr_oa_fetch", "contact_email"}}.get(name)
+                   "limits": set(rk.LIMITS) | rk.RETIRED, "expert": {"contact_email", "dr_oa_fetch"},
+                   "roles": {f"role_{r}" for r in ("search", "extract", "verify", "write")}}.get(name)   # roles・dr_oa_fetch はやめた設定（受けて捨てる）
         if allowed is None or set(values) - allowed:
             raise HTTPException(status_code=422 if allowed else 404, detail="この項目は保存できません" if allowed else "知らないキーです")
         try:
@@ -256,14 +206,10 @@ def _apply(key_id: str, values: dict[str, str], db) -> None:
                 rk.set_extra_forums([*rk.extra_forums(), *[d for d in re.split(r"[,\s、]+", values["domains"]) if d]])
             elif name == "limits":
                 rk.set_limits(values)
-            elif name == "roles":
-                rk.set_roles({k.removeprefix("role_"): v for k, v in values.items()})
             elif name == "expert":
                 if "contact_email" in values:
                     rk.set_contact_email(values["contact_email"])
-                if "dr_oa_fetch" in values:
-                    rk.set_limits({"dr_oa_fetch": values["dr_oa_fetch"]})
-            else:
+            elif name != "roles":
                 rk.set_keys(values)
         except rk.ResearchKeyError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -327,11 +273,8 @@ def delete_key(key_id: str, request: Request, user: User = MANAGE, db=Depends(ge
             rk.set_extra_forums([])
         elif name == "limits":
             rk.reset_limits()
-        elif name == "roles":
-            rk.reset_roles()
         elif name == "expert":
             rk.set_contact_email("")
-            rk.set_limits({"dr_oa_fetch": str(rk.LIMITS["dr_oa_fetch"][2])})
     elif key_id == "gpu:runpod":
         from app.models_mgmt import runpod
 

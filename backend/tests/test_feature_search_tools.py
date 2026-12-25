@@ -1,7 +1,7 @@
 """機能と拡張: 「検索と収集」の分類、Python ライブラリの機能（専用 venv）、更新ありの確認、まとめて導入。
 
 目的:
-- Web 本文抽出（Trafilatura）は分類「検索と収集」に出て、専用 venv に**版を固定して**入れ、更新で最新版へ上げること（本体の venv を汚さない）。
+- Web 本文抽出（resiliparse）は分類「検索と収集」に出て、専用 venv に**版を固定して**入れ、更新で最新版へ上げること（本体の venv を汚さない）。
 - 導入済みかは「専用 venv の Python でライブラリを import できるか」で決め、版を出すこと（壊れていれば再導入を促す）。
 - pip・npm の機能でも PyPI / npm の最新版と比べて「更新あり」を出せること。
 - 分類ごとの「まとめて導入」が、未導入の pip・npm の機能だけを 1 つの Job で入れ、失敗を結果に残すこと。
@@ -34,7 +34,7 @@ def test_web_extract_is_a_pinned_python_library_in_the_search_category(monkeypat
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path)
     spec = registry.FEATURES["web-extract"]
     assert registry.category("web-extract") == "search" and spec["kind"] == "python-lib"
-    assert spec["packages"] == ["trafilatura==2.3.1"] and spec["latest_packages"] == ["trafilatura"]
+    assert spec["packages"] == ["resiliparse==2.1.0"] and spec["latest_packages"] == ["resiliparse"]
     calls = []
 
     def fake_pip(feature_id, packages):
@@ -46,15 +46,15 @@ def test_web_extract_is_a_pinned_python_library_in_the_search_category(monkeypat
         return subprocess.CompletedProcess([], 0, "", "")
 
     monkeypatch.setattr(registry, "_pip_install", fake_pip)
-    # 専用 venv の python で import できた版を出す（ここでは本体の python を差し替えて、json を trafilatura に見立てる）
+    # 専用 venv の python で import できた版を出す（ここでは本体の python を差し替えて、json を resiliparse に見立てる）
     monkeypatch.setitem(registry.FEATURES["web-extract"], "module", "json")
-    monkeypatch.setattr(registry, "_python_lib_version", lambda spec, python: "2.3.1" if python.is_file() else "")
+    monkeypatch.setattr(registry, "_python_lib_version", lambda spec, python: "2.1.0" if python.is_file() else "")
     before = registry.status("web-extract")
     assert not before["installed"] and before["category"] == "search"
     state = registry.install("web-extract")
-    assert calls == [["trafilatura==2.3.1"]] and state["installed"] and state["version"] == "2.3.1" and state["enabled"]
+    assert calls == [["resiliparse==2.1.0"]] and state["installed"] and state["version"] == "2.1.0" and state["enabled"]
     registry.update("web-extract")
-    assert calls[-1] == ["trafilatura"]
+    assert calls[-1] == ["resiliparse"]
 
 
 def test_broken_library_asks_for_reinstall(monkeypatch, tmp_path):
@@ -62,14 +62,14 @@ def test_broken_library_asks_for_reinstall(monkeypatch, tmp_path):
     python = registry._feature_root("web-extract") / "venv" / "bin" / "python"
     python.parent.mkdir(parents=True)
     python.symlink_to(sys.executable)
-    # 本物の判定: 専用 venv の python で import する（本体の python には trafilatura が無い → 壊れている扱い）
+    # 本物の判定: 専用 venv の python で import する（本体の python には resiliparse が無い → 壊れている扱い）
     state = registry.status("web-extract")
     assert not state["installed"] and not state["enabled"]
 
 
 def test_update_check_compares_with_pypi(monkeypatch):
     async def fake_json(url):
-        assert url == "https://pypi.org/pypi/trafilatura/json"
+        assert url == "https://pypi.org/pypi/resiliparse/json"
         return {"info": {"version": "2.4.0"}, "urls": [{"upload_time_iso_8601": "2026-11-01T00:00:00Z"}]}
 
     monkeypatch.setattr(package_updates, "_get_json", fake_json)

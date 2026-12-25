@@ -28,6 +28,11 @@ def run(coro):
 
 
 def mock_http(monkeypatch, handler):
+    """通信を差し替える。読む前に見る robots.txt（2026-12-26 の決まり）は、断られていない事にする（本物のサイトへ見に行かない）。"""
+    async def allowed(url, **_kw):
+        return True, ""
+
+    monkeypatch.setattr(rt.robots, "check", allowed)
     monkeypatch.setattr(rt, "_client", lambda accept="application/json": httpx.AsyncClient(
         transport=httpx.MockTransport(handler), headers={"Accept": accept, "User-Agent": "browser-ua"}))
 

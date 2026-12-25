@@ -3,7 +3,8 @@
 目的:
 - Chrome の全通信が中継（egress の検査）を通り、内部のアドレスへ**届かない**こと。
   iframe・Worker・fetch・WebSocket・リダイレクト・IP リテラル・IPv6・DNS rebinding（内部が混ざる DNS）を実 Chrome で確かめる。
-  「内部」の代わりに 127.0.0.2（ローカルの試験サーバー。中継の外にあり、許可した公開の試験サーバー 127.0.0.1 とは別）を使い、
+  「内部」の代わりに 127.0.0.2（ローカルの試験サーバー。中継の外にあり、許可した公開の試験サーバー 127.0.0.1 とは別。
+  macOS のように 127.0.0.2 を使えない PC では ::1）を使い、
   そこに**1 件も接続が来ない**ことを見る。公開の側（127.0.0.1）には届く（中継が動いている対照）。
 - 中継そのもの（CONNECT・http 絶対 URI・認証・上限）が、既定の方針で内部（127.0.0.1・プライベート・リンクローカル・IPv6）を 403 で断ること。
 - 使い捨てのプロファイル・Chrome のプロセスが残らないこと・秘密の会話では起動しないこと。
@@ -24,9 +25,13 @@ from app.web_collector import browser, egress
 needs_chrome = pytest.mark.skipif(not browser.system_chrome(), reason="この PC に Chrome が無い")
 
 
+def _family(host: str) -> socket.AddressFamily:
+    return socket.AF_INET6 if ":" in host else socket.AF_INET
+
+
 def _can_bind(host: str) -> bool:
     try:
-        with socket.socket() as s:
+        with socket.socket(_family(host)) as s:
             s.bind((host, 0))
         return True
     except OSError:
@@ -48,35 +53,40 @@ class _Secret(http.server.BaseHTTPRequestHandler):
 
 
 def _serve(handler, host):
-    httpd = http.server.ThreadingHTTPServer((host, 0), handler)
+    kind = type("Server", (http.server.ThreadingHTTPServer,), {"address_family": _family(host)})
+    httpd = kind((host, 0), handler)
     threading.Thread(target=httpd.serve_forever, daemon=True).start()
     return httpd
 
 
 @pytest.fixture()
 def lab():
-    """公開の試験サイト（127.0.0.1）と、中継の外にある「内部」（127.0.0.2）。"""
-    if not _can_bind("127.0.0.2"):
-        pytest.skip("127.0.0.2 を使えない")
+    """公開の試験サイト（127.0.0.1）と、中継の外にある「内部」（127.0.0.2。使えない PC では ::1）。"""
+    inner = next((host for host in ("127.0.0.2", "::1") if _can_bind(host)), None)
+    if inner is None:
+        pytest.skip("127.0.0.2 も ::1 も使えない")
     _Secret.hits = []
-    secret = _serve(_Secret, "127.0.0.2")
+    secret = _serve(_Secret, inner)
     sport = secret.server_address[1]
+    bad = f"[{inner}]:{sport}" if ":" in inner else f"{inner}:{sport}"
+    with socket.create_connection((inner, sport), 5):       # 対照: 中継を通らなければ、つながる所にいる
+        pass
 
     class Site(http.server.BaseHTTPRequestHandler):
         def do_GET(self):  # noqa: N802
             routes = {
                 "/": (200, "text/html", f"""<html><body><h1 id=t>start</h1><script>
 document.getElementById('t').textContent='rendered by js: '+'x'.repeat(50);
-const bad='http://127.0.0.2:{sport}';
+const bad='http://{bad}';
 const f=document.createElement('iframe'); f.src=bad+'/iframe'; document.body.appendChild(f);
 fetch(bad+'/fetch',{{mode:'no-cors'}}).catch(()=>{{}});
-try{{ new WebSocket('ws://127.0.0.2:{sport}/ws'); }}catch(e){{}}
+try{{ new WebSocket('ws://{bad}/ws'); }}catch(e){{}}
 fetch('http://[::1]:{sport}/v6',{{mode:'no-cors'}}).catch(()=>{{}});
 fetch('http://rebind.test:{sport}/rebind',{{mode:'no-cors'}}).catch(()=>{{}});
 const w=new Worker('/worker.js');
 </script></body></html>"""),
-                "/worker.js": (200, "application/javascript", f"fetch('http://127.0.0.2:{sport}/worker',{{mode:'no-cors'}}).catch(()=>{{}});"
-                                                              f"try{{new WebSocket('ws://127.0.0.2:{sport}/wsw')}}catch(e){{}}"),
+                "/worker.js": (200, "application/javascript", f"fetch('http://{bad}/worker',{{mode:'no-cors'}}).catch(()=>{{}});"
+                                                              f"try{{new WebSocket('ws://{bad}/wsw')}}catch(e){{}}"),
                 "/redir": (302, "text/html", ""),
                 "/plain": (200, "text/html", "<html><body>public page</body></html>"),
                 "/forbidden": (403, "text/html", "<html><body>no</body></html>"),
@@ -86,7 +96,7 @@ const w=new Worker('/worker.js');
             self.send_response(code)
             self.send_header("Content-Type", ctype)
             if self.path == "/redir":
-                self.send_header("Location", f"http://127.0.0.2:{sport}/redirected")
+                self.send_header("Location", f"http://{bad}/redirected")
             self.send_header("Content-Length", str(len(body.encode())))
             self.end_headers()
             self.wfile.write(body.encode())
@@ -97,8 +107,8 @@ const w=new Worker('/worker.js');
     site = _serve(Site, "127.0.0.1")
     pport = site.server_address[1]
     policy = egress.Policy(ports=frozenset({pport, sport}), allow_networks=("127.0.0.1/32",),
-                           resolver_override={"site.test": ["127.0.0.1"], "rebind.test": ["127.0.0.1", "127.0.0.2"]})
-    yield {"url": f"http://site.test:{pport}", "policy": policy, "hits": _Secret.hits, "sport": sport}
+                           resolver_override={"site.test": ["127.0.0.1"], "rebind.test": ["127.0.0.1", inner]})
+    yield {"url": f"http://site.test:{pport}", "policy": policy, "hits": _Secret.hits, "sport": sport, "inner": inner}
     site.shutdown()
     secret.shutdown()
 
@@ -108,9 +118,9 @@ def test_browser_never_reaches_internal_targets_from_iframe_worker_fetch_websock
     out = asyncio.run(browser.render(lab["url"] + "/", policy=lab["policy"], timeout_s=20))
     assert out["status"] == "success", out
     assert "rendered by js" in out["html"]                  # 対照: 公開の試験サイトは中継を通って届き、JS が動いた
-    assert lab["hits"] == []                                # 内部（127.0.0.2）には 1 件も届かない
+    assert lab["hits"] == []                                # 内部には 1 件も届かない
     hosts = {r["host"] for r in out["stats"]["rejected"]}
-    assert "127.0.0.2" in hosts                             # 止めた記録がある（iframe・fetch・WebSocket・worker）
+    assert {lab["inner"], "rebind.test"} <= hosts                             # 止めた記録がある（iframe・fetch・WebSocket・worker）
     assert out["stats"]["peak_rss_mb"] > 0
 
 

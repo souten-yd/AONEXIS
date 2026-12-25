@@ -1,14 +1,16 @@
 """公開データ API の直接利用（fetch_method="data_api"）。
 
-HTML を読むより、そのサイトが公開している API で取る方が正確で負荷も小さい（GitHub の README は Trafilatura が見出しを拾えない・
+HTML を読むより、そのサイトが公開している API で取る方が正確で負荷も小さい（GitHub の README は HTML の抽出で見出しを拾いにくい・
 OpenAlex の画面はブラウザを 403 で断り「API を使って」と案内する）。
-`fetch.collect` の前段で、URL の形から次の 2 つを判定して API へ置き換える。
+`fetch.collect` の前段で、URL の形から次の物を判定して API へ置き換える。
 
 - GitHub: リポジトリ（README＋説明・スター・更新日）・blob（raw の内容）・issue / PR（本文＋コメントの上位）
 - OpenAlex: works / authors（題・著者・年・抄録の再構成・引用数・DOI）
+- e-Gov 法令検索: 法令の全文（画面は JavaScript だけで、HTML の取得では 0 字。公式の法令 API v2 から取る）
 
 実測（2026-11-26・~/ControlDeck-評価/2026-11-26-公開データAPIの直接利用.md）で、Wikipedia の REST は本文が大きく減り（en 30,753 → 13,574 字・
 ja 4,498 → 1,626 字・infobox も落ちる）、arXiv の Atom は今の HTML の取得と同程度だったので、どちらも API に置き換えない（HTML のまま）。
+arXiv の PDF を HTML 版に替えることもしない（2026-12-25 の実測: PDF も 1 秒で読め、文字の量は同じ。取れるページは増えない）。
 
 守ること: 通信は全部 `egress.guarded_client`（検査済み IP・ポート 80/443）。API の鍵は使わない（無認証の範囲）。UA は fetch.UA（詐称しない）。
 リダイレクトは同じ許可リストのホストの中だけ・最大 3 段。応答の大きさに上限。403/429 は止めて理由を返す（別経路で取り直さない）。
@@ -18,11 +20,13 @@ ja 4,498 → 1,626 字・infobox も落ちる）、arXiv の Atom は今の HTML
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
 import re
 import threading
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
-from urllib.parse import quote, unquote, urljoin, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit
 
 import httpx
 
@@ -114,6 +118,11 @@ def match(url: str) -> tuple[str, dict] | None:
         if m:
             ident = m.group(2).upper()
             return ("openalex_work" if ident[0] == "W" else "openalex_author"), {"id": ident}
+    if host in ("laws.e-gov.go.jp", "elaws.e-gov.go.jp"):       # /law/法令ID(/施行日_改正法令ID)。前のサイトの形は ?lawid=
+        m = re.fullmatch(r"/law/([0-9A-Z]{15})(?:/(\d{8}_[0-9A-Z]{15}))?", path)
+        ident = "_".join(filter(None, m.groups())) if m else (parse_qs(parts.query).get("lawid") or [""])[0]
+        if re.fullmatch(r"[0-9A-Z]{15}(?:_\d{8}_[0-9A-Z]{15})?", ident):
+            return "egov_law", {"id": ident}
     return None
 
 
@@ -121,7 +130,7 @@ def match(url: str) -> tuple[str, dict] | None:
 
 def _allowed_host(host: str) -> bool:
     host = host.lower()
-    return host in {"api.github.com", "raw.githubusercontent.com", "api.openalex.org", patent_pages.HOST}
+    return host in {"api.github.com", "raw.githubusercontent.com", "api.openalex.org", "laws.e-gov.go.jp", patent_pages.HOST}
 
 
 async def http_get(url: str, headers: dict, max_bytes: int, *, policy: egress.Policy = egress.DEFAULT_POLICY,
@@ -307,28 +316,92 @@ async def openalex_document(kind: str, ident: str, get) -> Doc:
     return openalex_author_text(author, works)
 
 
+LAW_MAX_BYTES = 20 * 1024 * 1024      # 民法・会社法で 2〜4 MB
+_LAW_HEADS = {"PartTitle": 2, "ChapterTitle": 3, "SectionTitle": 4, "SubsectionTitle": 5, "DivisionTitle": 6, "SupplProvisionLabel": 2,
+              "AppdxTableTitle": 2, "AppdxStyleTitle": 2, "AppdxTitle": 2, "AppdxNoteTitle": 2, "AppdxFigTitle": 2}
+
+
+def law_text(data: dict) -> Doc:
+    """法令 API v2 の law_data（全文は XML を base64 にした物）→ Markdown。目次とふりがなは除く。"""
+    info, revision = data.get("law_info") or {}, data.get("revision_info") or {}
+    title, enforced = str(revision.get("law_title") or ""), str(revision.get("amendment_enforcement_date") or "")
+    lines = [f"# {title}", "", f"- 法令番号: {info.get('law_num') or ''}", f"- 公布日: {info.get('promulgation_date') or ''}",
+             f"- この版の施行日: {enforced}（{revision.get('amendment_law_title') or '制定時'}）"]
+
+    def text(node) -> str:
+        if node is None or node.tag == "Rt":
+            return ""
+        return " ".join(((node.text or "") + "".join(text(c) + ("\u3000" if c.tag == "Column" else "") + (c.tail or "") for c in node)).split())
+
+    def walk(node, head: str = "", depth: int = 0) -> None:
+        """head: 条の見出し（第一条（目的））。最初の項の行の頭に付ける。"""
+        for child in node:
+            tag = child.tag
+            if tag in ("TOC", "LawTitle", "ArticleTitle", "ArticleCaption"):
+                continue
+            if tag in _LAW_HEADS:
+                lines.extend(["", f"{'#' * _LAW_HEADS[tag]} {text(child)}", ""])
+            elif tag == "Article":
+                walk(child, f"{text(child.find('ArticleTitle'))}{text(child.find('ArticleCaption'))}\u3000")
+            elif tag == "Paragraph":
+                number = text(child.find("ParagraphNum"))
+                lines.extend(["", f"{head}{number + chr(0x3000) if number else ''}{text(child.find('ParagraphSentence'))}"])
+                head = ""
+                walk(child)
+            elif tag == "Item" or tag.startswith("Subitem") and tag[-1].isdigit():
+                lines.append(f"{'  ' * depth}- {text(child.find(tag + 'Title'))}\u3000{text(child.find(tag + 'Sentence'))}")
+                walk(child, depth=depth + 1)
+            elif tag == "TableRow":
+                lines.append("| " + " | ".join(text(cell) for cell in child) + " |")
+            elif not tag.endswith(("Num", "Sentence", "Title")):
+                if len(child):
+                    walk(child, depth=depth)
+                elif text(child):
+                    lines.extend(["", text(child)])
+
+    root = ET.fromstring(base64.b64decode(data["law_full_text"]))
+    body = root.find("LawBody") if root.tag == "Law" else root.find(".//LawBody")
+    if body is None or not title:
+        raise ValueError("法令の本文がありません")
+    walk(body)
+    return Doc(title, re.sub(r"\n{3,}", "\n\n", "\n".join(lines)), enforced or str(info.get("promulgation_date") or ""), [], "egov_law", "ja")
+
+
+async def egov_law_document(ident: str, get) -> Doc:
+    url = f"https://laws.e-gov.go.jp/api/2/law_data/{quote(ident)}?response_format=json&law_full_text_format=xml"
+    data = _check(await get(url, {"Accept": "application/json"}, LAW_MAX_BYTES), "e-Gov 法令 API").json()
+    try:
+        return await asyncio.to_thread(law_text, data)
+    except (ValueError, KeyError, TypeError, ET.ParseError) as exc:
+        raise DataApiError(f"法令の形を読めません: {exc}"[:200]) from exc
+
 
 PATENT_MIN_INTERVAL_S = 10.0     # 同じサイトへは 1 分 6 回以下（機械の取得で負荷をかけない）
 _patent_gate = {"lock": threading.Lock(), "last": 0.0}
 PATENT_HTML_MAX = 12 * 1024 * 1024      # US の公報ページは 2 MB 前後・大きい物でも 10 MB 未満
 
 
-async def google_patent_document(url: str, part: dict, get, *, check_robots: bool, policy: egress.Policy, timeout: float) -> Doc:
+async def google_patent_document(url: str, part: dict, get, *, check_robots: bool, policy: egress.Policy, timeout: float, wait=asyncio.sleep) -> Doc:
     """Google Patents の公報ページ（robots.txt が /patent/ を許している）を HTML で取り、専用の取り出し（patent_pages）で構造化する。
     robots の拒否・403/429・ロボット確認は止める（回避しない）。ページの形が合わなければ通常の HTML の取得へ戻る。"""
     if check_robots:
         from app.web_collector import robots
 
-        ok, reason = await robots.check(url, policy=policy)
+        try:
+            ok, reason = await robots.check(url, policy=policy)
+        except egress.EgressRejected as exc:
+            raise DataApiError(str(exc), status="security_rejected", stop=True) from exc
+        except httpx.HTTPError as exc:
+            raise DataApiError(str(exc), stop=True) from exc
         if not ok:
-            raise DataApiError(f"robots.txt が許していません: {reason}", status="blocked", stop=True)
+            raise DataApiError(reason, status="robots_denied", stop=True)
     import time
 
     with _patent_gate["lock"]:      # 順番（枠）だけを取る。待つのはロックの外（別のイベントループからも呼ばれる）
         slot = max(time.monotonic(), _patent_gate["last"] + PATENT_MIN_INTERVAL_S)
         _patent_gate["last"] = slot
     if slot > time.monotonic():
-        await asyncio.sleep(slot - time.monotonic())
+        await wait(slot - time.monotonic())
     resp = await get(url, {"Accept": "text/html", "Accept-Language": "en,ja;q=0.5"}, PATENT_HTML_MAX)
     if resp.status in (404, 410):      # 同じ URL を HTML の取得で取り直さない（回数を増やすだけ）
         raise DataApiError(f"その公報はありません HTTP {resp.status}", http_status=resp.status, stop=True)
@@ -345,9 +418,10 @@ async def google_patent_document(url: str, part: dict, get, *, check_robots: boo
 
 
 async def fetch(url: str, *, policy: egress.Policy = egress.DEFAULT_POLICY, timeout: float = 25, limit_chars: int = 2_000_000,
-                get=None) -> dict | None:
+                get=None, wait=asyncio.sleep) -> dict | None:
     """URL が対象でなければ None。対象なら {"status": "success" | "blocked" | ... | "fallback", ...}。
-    "fallback" は API で取れなかった（404・形が合わない・通信の失敗）ので、呼び出し側が通常の HTML の取得へ戻る。"""
+    "fallback" は API で取れなかった（404・形が合わない・通信の失敗）ので、呼び出し側が通常の HTML の取得へ戻る。
+    wait: こちらの間隔の順番待ちの待ち方（呼び出し側が、締め切りから除くために渡す）。"""
     found = match(url)
     if found is None:
         return None
@@ -358,7 +432,9 @@ async def fetch(url: str, *, policy: egress.Policy = egress.DEFAULT_POLICY, time
             return await http_get(u, headers, max_bytes, policy=policy, timeout=timeout)
     try:
         if kind == "google_patent":
-            doc = await google_patent_document(url, part, get, check_robots=check_robots, policy=policy, timeout=timeout)
+            doc = await google_patent_document(url, part, get, check_robots=check_robots, policy=policy, timeout=timeout, wait=wait)
+        elif kind == "egov_law":
+            doc = await egov_law_document(part["id"], get)
         elif kind == "github":
             doc = await github_document(part["owner"], part["repo"], part["rest"], get)
         else:

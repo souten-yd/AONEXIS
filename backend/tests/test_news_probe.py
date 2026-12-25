@@ -9,12 +9,13 @@ from __future__ import annotations
 
 import asyncio
 
+import httpx
 import pytest
 
 from tests.conftest import CSRF_HEADERS
 
 from app.news import presets, probe, sources
-from app.web_collector import robots
+from app.web_collector import egress, robots
 
 RSS = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>t</title>
 <item><title>First article</title><link>https://site.test/a/1</link><pubDate>Mon, 23 Nov 2026 10:00:00 GMT</pubDate></item>
@@ -37,6 +38,11 @@ def serve(monkeypatch, pages: dict, calls: list | None = None):
             raise got
         return got
     monkeypatch.setattr(probe, "http_fetch", fake)
+
+    def robots_txt(request: httpx.Request) -> httpx.Response:       # robots.txt は Web 収集と同じ判定（web_collector/robots）が取りに行く
+        status, headers, body = pages.get(str(request.url), (404, {}, b""))
+        return httpx.Response(status, headers=headers, content=body)
+    monkeypatch.setattr(egress, "guarded_client", lambda **_: httpx.AsyncClient(transport=httpx.MockTransport(robots_txt)))
 
 
 def ok(body: bytes, ctype: str = "text/html; charset=utf-8", url_headers: dict | None = None):
@@ -142,9 +148,26 @@ def test_crawl_respects_robots_and_gap(monkeypatch):
 
 
 def test_robots_missing_allows_but_server_error_denies(monkeypatch):
-    serve(monkeypatch, {"https://a.test/robots.txt": (404, {}, b""), "https://b.test/robots.txt": (503, {}, b"")})
+    serve(monkeypatch, {"https://a.test/robots.txt": (404, {}, b""), "https://b.test/robots.txt": (503, {}, b""), "https://c.test/robots.txt": (429, {}, b"")})
     assert run(probe.robots_allows("https://a.test/x")) is True
     assert run(probe.robots_allows("https://b.test/x")) is False
+    assert run(probe.robots_allows("https://c.test/x")) is False       # しばらく待てと言われた。許されたのではない
+
+
+def test_robots_are_judged_like_the_web_collector_and_the_setting_does_not_matter(monkeypatch):
+    """目的: ニュースの巡回の判定が Web 収集と同じ 1 つの関数であること（以前は標準の robotparser で、`*` を含む規則を見落とした）。
+    設定「断っているサイトも読む」を入にしても、巡回は守ること。根拠: 2026-12-26 の評価。"""
+    from app.web_collector import robots
+
+    monkeypatch.setattr(robots, "read_disallowed", lambda: True)
+    text = b"User-agent: *\nDisallow: /*/draft/\n\nUser-agent: *\nDisallow: /q\n\nUser-agent: named\nDisallow: /\n"
+    serve(monkeypatch, {"https://a.test/robots.txt": ok(text, "text/plain"),
+                        "https://b.test/robots.txt": ok(b"User-agent: ControlDeck-Knowledge/1.0\nDisallow: /news/\n", "text/plain")})
+    assert [run(probe.robots_allows("https://a.test" + p)) for p in ("/news/", "/a/draft/1", "/q", "/x/../q")] == [True, False, False, False]
+    assert run(probe.robots_allows("https://b.test/news/")) is False
+    # 登録済みのサイトが、ほかの名前への「全部だめ」の組に巻き込まれて止まらない（よくある書き方）
+    serve(monkeypatch, {"https://c.test/robots.txt": ok(b"User-agent: *\nCrawl-delay: 10\n\nUser-agent: AhrefsBot\nDisallow: /\n", "text/plain")})
+    assert run(probe.robots_allows("https://c.test/news/")) is True
 
 
 def test_check_success_shape_and_failures(monkeypatch):

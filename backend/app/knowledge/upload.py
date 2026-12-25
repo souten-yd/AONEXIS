@@ -24,6 +24,7 @@ logger = logging.getLogger("control_deck.knowledge")
 
 CHUNK = 1024 * 1024
 TEXT_MAX_BYTES = 5 * 1024 * 1024          # files.service.read_text と同じ（テキストは 5 MB まで）
+URL_DEADLINE_S = 600                      # 公開の URL から原本を取る全体の締め切り（少しずつ届く相手に、取り込みを占められない）
 STALE_SECONDS = 24 * 3600                 # 取り込まれずに残った一時ファイルを消すまで
 SUFFIX_KIND = {".pdf": "pdf", ".epub": "epub", ".md": "text", ".markdown": "text", ".txt": "text"}
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -114,6 +115,33 @@ def _check_content(path: Path, kind: str) -> None:
                 raise UploadError("テキストではないようです（バイナリが含まれています）")
 
 
+def _keep(folder: Path, user_id: int, name: str, kind: str) -> None:
+    (folder / _META).write_text(json.dumps({"user_id": user_id, "name": name, "kind": kind}, ensure_ascii=False), encoding="utf-8")
+
+
+async def save_url(url: str, user_id: int) -> dict:
+    """公開の URL の PDF の原本を、同じ置き場へ取る。戻り値は save と同じ形。
+    取得は Web 収集の共通の保存（robots.txt の関所・各段の検査・上限）。止まった理由は save.SaveError のまま上げる。"""
+    import asyncio
+
+    from app.web_collector import save as web_save
+
+    upload_id = uuid.uuid4().hex
+    folder = _dir(upload_id)
+    await asyncio.to_thread(sweep)
+    try:
+        try:
+            async with asyncio.timeout(URL_DEADLINE_S):
+                saved = await web_save.save_url(url, folder, max_bytes=max_bytes(), kinds={".pdf"})
+        except TimeoutError as exc:
+            raise web_save.SaveError(f"PDF の取得が {URL_DEADLINE_S / 60:g} 分で終わらないため、やめました。端末へ保存してから、ファイルとして入れてください", "timeout") from exc
+        _keep(folder, user_id, saved.path.name, "pdf")
+    except BaseException:
+        shutil.rmtree(folder, ignore_errors=True)
+        raise
+    return {"upload_id": upload_id, "name": saved.path.name, "bytes": saved.size, "kind": "pdf"}
+
+
 async def save(file, filename: str, user_id: int) -> dict:
     """UploadFile を 1 MiB ずつ流して保存し、検査する。戻り値 {upload_id, name, bytes, kind}。"""
     import asyncio
@@ -139,7 +167,7 @@ async def save(file, filename: str, user_id: int) -> dict:
         if size == 0:
             raise UploadError("ファイルが空です")
         await asyncio.to_thread(_check_content, target, kind)
-        (folder / _META).write_text(json.dumps({"user_id": user_id, "name": name, "kind": kind}, ensure_ascii=False), encoding="utf-8")
+        _keep(folder, user_id, name, kind)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise

@@ -1,30 +1,39 @@
-/** Deep Research の「調査の形」の画面（設計: docs/design-research-shape.md §7）。
+/** 調査の深さと形の画面（設計: docs/design-research-renewal.md §2.1・docs/design-research-shape.md §7）。
  *
- * - 調べ方の選択（入力欄の下の 1 つのボタン。普段は名前と向く問いだけ、広さ・深さ・確かさはエキスパート）
- * - 調べ方の帯（報告の上: 使った調べ方・勧め・置いた前提を直して調べ直す）
- * - 比べる（表）: 並べ替え・不明の印・出典（引用番号とホスト）・抜き書き
- * - 根っこまで（つながり）: つながりの種類・出典・抜き書き・各層の事実
- * - 計画の確認の帯（調べ方を選んで進める・やめる）
+ * - 深さ・形の選択（入力欄の下の小さなボタン。メニューの各行に、時間の目安と向く問い。量の内訳はエキスパート）
+ * - 報告の上の帯（使った深さと形・勧め・置いた前提を直して調べ直す・次に掘る所）
+ * - 表: 並べ替え・不明の印・出典（引用番号とホスト）・抜き書き
+ * - つながりの図: つながりの種類・出典・抜き書き・各層の事実
+ * - 計画の確認の帯（形を選んで進める・やめる）
  *
  * 表・図・前提はサーバーが作った発言の meta.shape を読むだけで、報告の Markdown を読み直して組み立てない。
  * メニューと抜き書きは、押した指の位置に付けて出す（操作の手本は Claude アプリ）。 */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { RESEARCH_STYLES } from "../../api/researchStyles.generated";
+import { RESEARCH_AMOUNTS, RESEARCH_LEVELS, RESEARCH_SHAPES } from "../../api/researchStyles.generated";
 import { useExpert } from "../../components/ExpertSwitch";
-import type { DeepPlanCard, ResearchProgress, ResearchShape, ShapeCell, ShapeComparison, ShapeGraph } from "./chatState";
+import { oldChoice, validDepth, type ResearchDepth } from "./assistantMode";
+import type { DeepPlanCard, ResearchProgress, ResearchShape, ShapeCell, ShapeChoice, ShapeComparison, ShapeGraph, ShapeValue } from "./chatState";
 
-export type ResearchStyleId = "" | (typeof RESEARCH_STYLES)[number]["id"];
-const STYLE_IDS = RESEARCH_STYLES.map((s) => s.id) as readonly string[];
-export const validStyle = (value: unknown): ResearchStyleId => (typeof value === "string" && STYLE_IDS.includes(value) ? value as ResearchStyleId : "");
-const styleOf = (id: string) => RESEARCH_STYLES.find((s) => s.id === id);
-/** 名前に結果の形を添える（「比べる（表）」「根っこまで掘る（つながりの図）」）。 */
-const styleName = (id: string) => { const s = styleOf(id); return s ? `${s.label}${s.result ? `（${s.result}）` : ""}` : "自動"; };
-const SUGGEST_REASON: Record<string, string> = {
-  compare: "複数の対象を並べて比べる問いです。", dig: "仕組み・原理を問う問いです。",
-};
+export type ResearchLevelId = Exclude<ResearchDepth, "auto">;
+export type ResearchShapeId = (typeof RESEARCH_SHAPES)[number]["id"];
+export const validShape = (value: unknown): ResearchShapeId | undefined => RESEARCH_SHAPES.find((shape) => shape.id === value)?.id;
+const nameOf = (list: readonly { id: string; label: string }[], id: string) => list.find((item) => item.id === id)?.label ?? "自動";
+export const levelName = (level: string) => nameOf(RESEARCH_LEVELS, level);
+/** 深さに結果の形を添える（「しっかり・表」）。 */
+const choiceName = (level: string, shape: string) => `${levelName(level)}${shape === "auto" ? "" : `・${nameOf(RESEARCH_SHAPES, shape)}`}`;
+/** 使った深さと形・勧める形。前の版の記録（調べ方 style・reason と、勧めの前の名前）は読み替える。 */
+function chosen(raw?: ShapeChoice | null): { level: ResearchLevelId; shape: ResearchShapeId; suggested: "" | "table" | "graph" } {
+  const old = oldChoice(raw?.style);
+  const level = validDepth(raw?.level);
+  const suggested = raw?.suggested || (raw?.reason === "suggested" ? "table" : raw?.reason === "suggested_dig" ? "graph" : "");
+  return { level: level && level !== "auto" ? level : old.level, shape: validShape(raw?.shape) ?? old.shape,
+    suggested: suggested === "table" || suggested === "compare" ? "table" : suggested === "graph" || suggested === "dig" ? "graph" : "" };
+}
+const SUGGEST_REASON = { table: "複数の対象を並べて比べる問いです。", graph: "仕組み・原理を問う問いです。" };
 const SKIPPED: Record<string, string> = {
   protected: "守る資料・秘密の会話のため、外へ探しに行く段は動かしていません。",
+  no_web: "情報源に Web が無いため、外へ探しに行く段は動かしていません。",
   no_evidence: "確かめられる資料が見つからず、作れませんでした。",
   no_entities: "並べる対象を確かめられず、表を作れませんでした。",
 };
@@ -103,87 +112,87 @@ export function FingerPopover({ at, onClose, label, role = "dialog", width = 288
     </div>, document.body);
 }
 
-// ---- 調べ方の選択 ----
+// ---- 深さ・形の選択 ----
 
-function StyleRows({ value, recommended, onPick, expert, auto }: {
-  value: string; recommended?: string; onPick: (id: ResearchStyleId) => void; expert: boolean; auto: boolean;
+interface Choice<T extends string> { id: T; name: string; note: string; detail?: string }
+const japanese = () => navigator.language.toLowerCase().startsWith("ja");
+/** 形の選び先。detail は、いまの深さでの量（エキスパートの表示）。 */
+export const shapeChoices = (level: ResearchLevelId): Choice<ResearchShapeId>[] => RESEARCH_SHAPES.map((item) =>
+  ({ id: item.id, name: item.label, note: japanese() ? item.note : item.noteEn, detail: RESEARCH_AMOUNTS[`${level}/${item.id}`] }));
+/** 深さの選び先。now: 自動のとき、いまの問いで選ばれる深さ（分かるときだけ）。 */
+export const depthChoices = (now: string | undefined, shape: ResearchShapeId): Choice<ResearchDepth>[] => [
+  { id: "auto", name: now ? `自動（${levelName(now)}）` : "自動", note: "問いを読んで、さっとかしっかりを選びます" },
+  ...RESEARCH_LEVELS.map((item) => ({ id: item.id, name: item.label, note: japanese() ? item.note : item.noteEn, detail: RESEARCH_AMOUNTS[`${item.id}/${shape}`] })),
+];
+
+/** 1 つを選ぶボタンとメニュー（調べる深さ・結果の形）。各行に、時間の目安と向く問いを 1 行で出す。
+ *  more: メニューの下に足す行（押すとメニューを閉じる）。 */
+export function ChoicePicker<T extends string>({ kind, label, title, value, choices, onChange, recommended, more, large }: {
+  kind: "depth" | "shape"; label: string; title: string; value: T; choices: Choice<T>[]; onChange: (id: T) => void;
+  recommended?: string; more?: { name: string; note: string; onSelect: () => void }; large?: boolean;
 }) {
-  const ja = navigator.language.toLowerCase().startsWith("ja");
-  const rows: { id: ResearchStyleId; name: string; fits: string; note?: string; detail?: string }[] = [
-    ...(auto ? [{ id: "" as const, name: "自動", fits: "問いを読んで向く調べ方を勧めます（設定で既定を決めていればその調べ方）" }] : []),
-    ...RESEARCH_STYLES.map((s) => ({ id: s.id, name: styleName(s.id), fits: s.fits, note: ja ? s.note : s.noteEn, detail: `広さ ${s.breadth} · 深さ ${s.depth} · 確かさ ${s.sure}` })),
-  ];
-  return (
-    <>
-      {rows.map((row) => {
-        const on = row.id === value;
-        return (
-          <button key={row.id || "auto"} type="button" role="menuitemradio" aria-checked={on} data-style-option={row.id || "auto"} {...(on ? { "data-autofocus": true } : {})}
-            onClick={() => onPick(row.id)}
-            className={`flex min-h-11 w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 dark:hover:bg-white/[0.06] ${on ? "bg-accent-50 dark:bg-accent-950/40" : ""}`}>
-            <span aria-hidden className={`mt-0.5 w-4 shrink-0 text-accent-600 dark:text-accent-400 ${on ? "" : "invisible"}`}>✓</span>
-            <span className="min-w-0 flex-1">
-              <span className="flex flex-wrap items-center gap-x-1.5 font-medium leading-5">{row.name}
-                {recommended && recommended === row.id && <span className="rounded bg-accent-100 px-1 text-[10px] font-semibold text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">おすすめ</span>}
-              </span>
-              <span className="block text-xs leading-4 text-zinc-500 dark:text-zinc-400">{row.fits}</span>
-              {row.note && <span data-style-note lang={ja ? "ja" : "en"} className="mt-0.5 block text-xs leading-4 text-zinc-600 dark:text-zinc-300">{row.note}</span>}
-              {expert && row.detail && <span data-style-detail className="mt-0.5 block text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{row.detail}</span>}
-            </span>
-          </button>
-        );
-      })}
-    </>
-  );
-}
-
-/** 入力欄の下の「調べ方」。普段はこの 1 つだけを見せる。 */
-export function ResearchStylePicker({ value, onChange }: { value: ResearchStyleId; onChange: (id: ResearchStyleId) => void }) {
   const [at, setAt] = useState<Point | null>(null);
   const expert = useExpert();
+  const current = choices.find((choice) => choice.id === value) ?? choices[0];
+  const pick = (action: () => void) => { setAt(null); action(); };
+  const row = "flex min-h-11 w-full items-start gap-2 rounded-xl px-2.5 py-2 text-left transition-colors hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/50 dark:hover:bg-white/[0.06]";
   return (
     <>
-      <button type="button" data-research-style={value || "auto"} aria-haspopup="menu" aria-expanded={!!at}
-        aria-label={`調べ方: ${styleName(value)}（押すと選べます）`} onClick={(event) => setAt(at ? null : pointOf(event))}
-        className="flex h-7 max-w-[60%] shrink-0 items-center gap-1 whitespace-nowrap rounded-lg border border-zinc-300 bg-white px-1.5 text-[11px] text-zinc-700 outline-none focus-visible:border-accent-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200">
-        <span className="shrink-0 text-zinc-500">調べ方</span>
-        <span className="min-w-0 truncate font-medium">{styleOf(value)?.label ?? "自動"}</span>
+      <button type="button" data-research-choice={kind} data-value={value} aria-haspopup="menu" aria-expanded={!!at}
+        aria-label={`${title}: ${current.name}（押すと選べます）`} onClick={(event) => setAt(at ? null : pointOf(event))}
+        className={`flex min-w-0 items-center gap-0.5 whitespace-nowrap rounded-lg border border-zinc-300 bg-white text-zinc-700 outline-none focus-visible:border-accent-500 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-200 ${large ? "min-h-11 px-2.5 text-xs" : "h-7 px-1.5 text-[11px]"}`}>
+        <span className="shrink-0 text-zinc-500">{label}</span>
+        <span className="min-w-0 truncate font-medium">{current.name}</span>
         <span aria-hidden className="shrink-0 text-zinc-400">▾</span>
       </button>
       {at && (
-        <FingerPopover at={at} onClose={() => setAt(null)} label="調べ方" role="menu" width={320}>
-          <StyleRows value={value} auto expert={expert} onPick={(id) => { onChange(id); setAt(null); }} />
+        <FingerPopover at={at} onClose={() => setAt(null)} label={`${title}の選択`} role="menu" width={320}>
+          {choices.map((choice) => {
+            const on = choice.id === current.id;
+            return (
+              <button key={choice.id} type="button" role="menuitemradio" aria-checked={on} data-choice={choice.id} {...(on ? { "data-autofocus": true } : {})}
+                onClick={() => pick(() => onChange(choice.id))} className={`${row} ${on ? "bg-accent-50 dark:bg-accent-950/40" : ""}`}>
+                <span aria-hidden className={`mt-0.5 w-4 shrink-0 text-accent-600 dark:text-accent-400 ${on ? "" : "invisible"}`}>✓</span>
+                <span className="min-w-0 flex-1">
+                  <span className="flex flex-wrap items-center gap-x-1.5 font-medium leading-5">{choice.name}
+                    {recommended === choice.id && <span className="rounded bg-accent-100 px-1 text-[10px] font-semibold text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">おすすめ</span>}
+                  </span>
+                  <span data-choice-note className="block text-xs leading-4 text-zinc-600 dark:text-zinc-300">{choice.note}</span>
+                  {expert && choice.detail && <span data-choice-detail className="mt-0.5 block text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{choice.detail}</span>}
+                </span>
+              </button>
+            );
+          })}
+          {more && (
+            <button type="button" role="menuitem" data-choice-more onClick={() => pick(more.onSelect)} className={`${row} mt-1 border-t border-zinc-200 dark:border-zinc-700`}>
+              <span aria-hidden className="w-4 shrink-0" />
+              <span className="min-w-0 flex-1">
+                <span className="block font-medium leading-5">{more.name}</span>
+                <span className="block text-xs leading-4 text-zinc-600 dark:text-zinc-300">{more.note}</span>
+              </span>
+            </button>
+          )}
         </FingerPopover>
       )}
     </>
   );
 }
 
-// ---- 進捗の中の調べ方（計画ができた時点の知らせ） ----
+// ---- 進捗の中の深さと形（計画ができた時点の知らせ） ----
 
-/** 進捗の出来事から、決まった調べ方と勧め。 */
-export function liveStyle(events: readonly ResearchProgress[] = []): { style: string; label: string; suggested: ResearchStyleId } | null {
-  for (let i = events.length - 1; i >= 0; i -= 1) {
-    if (events[i].phase !== "style") continue;
-    const raw = events[i].details?.style as { style?: unknown; label?: unknown; reason?: unknown } | undefined;
-    if (!raw || typeof raw.style !== "string") return null;
-    const suggested = raw.reason === "suggested" ? "compare" : raw.reason === "suggested_dig" ? "dig" : "";
-    return { style: raw.style, label: typeof raw.label === "string" ? raw.label : styleName(raw.style), suggested };
-  }
-  return null;
-}
+/** level が空なら、調べる深さは今の選択（自動ならサーバーの既定）のまま。 */
+export type Rerun = (opts: { query?: string; level?: ResearchLevelId; shape?: ResearchShapeId; assumptions?: string[] }) => void;
 
-export type Rerun = (opts: { query?: string; style?: ResearchStyleId; assumptions?: string[] }) => void;
-
-function SuggestLine({ suggested, onRerun, waiting }: { suggested: ResearchStyleId; onRerun?: () => void; waiting?: boolean }) {
+function SuggestLine({ suggested, onPick, action = "で調べ直す", waiting }: { suggested: "" | "table" | "graph"; onPick?: () => void; action?: string; waiting?: boolean }) {
   if (!suggested) return null;
+  const name = nameOf(RESEARCH_SHAPES, suggested);
   return (
-    <p data-style-suggest={suggested} className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-zinc-700 dark:text-zinc-200">
-      <span className="min-w-0">{SUGGEST_REASON[suggested]}「{styleName(suggested)}」が向いています。{waiting && !onRerun ? "止めるか、終わった後に調べ直せます。" : ""}</span>
-      {onRerun && (
-        <button type="button" onClick={onRerun}
+    <p data-shape-suggest={suggested} className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-zinc-700 dark:text-zinc-200">
+      <span className="min-w-0">{SUGGEST_REASON[suggested]}「{name}」が向いています。{waiting ? "止めるか、終わった後に調べ直せます。" : ""}</span>
+      {onPick && (
+        <button type="button" onClick={onPick}
           className="min-h-9 shrink-0 rounded-lg border border-accent-300 px-2.5 text-xs font-medium text-accent-700 hover:bg-accent-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 dark:border-accent-700 dark:text-accent-300 dark:hover:bg-accent-950/40">
-          「{styleOf(suggested)?.label}」で調べ直す
+          「{name}」{action}
         </button>
       )}
     </p>
@@ -191,18 +200,19 @@ function SuggestLine({ suggested, onRerun, waiting }: { suggested: ResearchStyle
 }
 
 /** 進捗カードの中の 1 行。調査の途中は勧めを言葉で見せ、止めた後は調べ直すボタンを出す。 */
-export function LiveStyleLine({ events, streaming, onRerun }: { events?: readonly ResearchProgress[]; streaming?: boolean; onRerun?: Rerun }) {
-  const live = liveStyle(events);
-  if (!live) return null;
+export function LiveChoiceLine({ events = [], streaming, onRerun }: { events?: readonly ResearchProgress[]; streaming?: boolean; onRerun?: Rerun }) {
+  const raw = [...events].reverse().find((event) => event.phase === "style")?.details?.style as ShapeChoice | undefined;
+  if (!raw || (typeof raw.level !== "string" && typeof raw.style !== "string")) return null;
+  const { level, shape, suggested } = chosen(raw);
   return (
-    <div data-research-live-style={live.style} className="mt-1 text-[11px] text-zinc-600 dark:text-zinc-300">
-      <span>調べ方: <span className="font-medium">{styleName(live.style)}</span></span>
-      <SuggestLine suggested={live.suggested} waiting={streaming} onRerun={!streaming && onRerun ? () => onRerun({ style: live.suggested }) : undefined} />
+    <div data-research-live={`${level}/${shape}`} className="mt-1 text-[11px] text-zinc-600 dark:text-zinc-300">
+      <span>深さ: <span className="font-medium">{choiceName(level, shape)}</span></span>
+      <SuggestLine suggested={suggested} waiting={streaming} onPick={!streaming && onRerun && suggested ? () => onRerun({ level, shape: suggested }) : undefined} />
     </div>
   );
 }
 
-// ---- 報告の上の帯（調べ方・勧め・前提） ----
+// ---- 報告の上の帯（深さと形・勧め・前提） ----
 
 function AssumptionEditor({ initial, onSubmit, onCancel }: { initial: string[]; onSubmit: (items: string[]) => void; onCancel: () => void }) {
   const [items, setItems] = useState<string[]>(initial.length ? initial : [""]);
@@ -235,16 +245,15 @@ function AssumptionEditor({ initial, onSubmit, onCancel }: { initial: string[]; 
 export function ShapeStrip({ shape, onRerun }: { shape: ResearchShape; onRerun?: Rerun }) {
   const expert = useExpert();
   const [editing, setEditing] = useState(false);
+  const used = chosen(shape);
   const made = Boolean(shape.comparison || shape.graph);
-  const skipped = shape.style === "compare" && !shape.comparison ? shape.skipped?.compare
-    : (shape.style === "dig" || shape.style === "primary") && !shape.graph ? shape.skipped?.dig : "";
-  // 明示して選んだ調べ方だけ引き継ぐ（自動・設定の既定で決まったものは、調べ直しでも自動のまま）
-  const keep = shape.reason === "explicit" ? validStyle(shape.style) : "";
+  const skipped = used.shape === "table" && !shape.comparison ? shape.skipped?.compare
+    : (used.shape === "graph" || (used.level === "thorough" && used.shape === "auto")) && !shape.graph ? shape.skipped?.dig : "";
   return (
-    <section aria-label="調べ方" data-research-shape={shape.style} className="my-1 w-full min-w-0 max-w-xl rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
+    <section aria-label="調べた深さと形" data-research-shape={`${used.level}/${used.shape}`} className="my-1 w-full min-w-0 max-w-xl rounded-xl border border-zinc-200 px-3 py-2 dark:border-zinc-700">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
-        <span className="text-zinc-500">調べ方</span>
-        <span className="font-semibold">{styleName(shape.style)}</span>
+        <span className="text-zinc-500">深さ</span>
+        <span className="font-semibold">{choiceName(used.level, used.shape)}</span>
         {shape.assumptions.length > 0 && <span className="text-zinc-500">· 置いた前提 {shape.assumptions.length} 件</span>}
         <span className="flex-1" />
         {shape.assumptions.length > 0 && onRerun && !editing && (
@@ -254,16 +263,16 @@ export function ShapeStrip({ shape, onRerun }: { shape: ResearchShape; onRerun?:
           </button>
         )}
       </div>
-      {expert && <p data-shape-detail className="mt-0.5 text-[11px] text-zinc-500">広さ {shape.breadth || "—"} · 深さ {shape.depth || "—"} · 確かさ {shape.sure || "—"}</p>}
-      {skipped && <p data-shape-skipped className="mt-1 text-xs text-amber-700 dark:text-amber-300">{SKIPPED[skipped] ?? "この調べ方の段は完了できませんでした。"}{expert ? `（${skipped}）` : ""}</p>}
-      {!made && <SuggestLine suggested={validStyle(shape.suggested)} onRerun={onRerun ? () => onRerun({ query: shape.query, style: validStyle(shape.suggested) }) : undefined} />}
+      {expert && shape.detail && <p data-shape-detail className="mt-0.5 text-[11px] text-zinc-500">{shape.detail}</p>}
+      {skipped && <p data-shape-skipped className="mt-1 text-xs text-amber-700 dark:text-amber-300">{SKIPPED[skipped] ?? "この形の段は完了できませんでした。"}{expert ? `（${skipped}）` : ""}</p>}
+      {!made && used.suggested && <SuggestLine suggested={used.suggested} onPick={onRerun ? () => onRerun({ query: shape.query, level: used.level, shape: used.suggested || "auto" }) : undefined} />}
       {onRerun && !!shape.next?.length && (
         <details data-shape-next className="mt-1.5 border-t border-zinc-200 pt-0.5 dark:border-zinc-700">
-          <summary className="min-h-11 cursor-pointer content-center text-xs text-zinc-600 dark:text-zinc-300">次に掘る所 {shape.next.length} 件（選ぶと「根っこまで掘る」で調べます）</summary>
+          <summary className="min-h-11 cursor-pointer content-center text-xs text-zinc-600 dark:text-zinc-300">次に掘る所 {shape.next.length} 件（選ぶと「{choiceName("thorough", "graph")}」で調べます）</summary>
           <ul className="mt-0.5">
             {shape.next.map((question) => (
               <li key={question}>
-                <button type="button" data-dig-next onClick={() => onRerun({ query: question, style: "dig" })}
+                <button type="button" data-dig-next onClick={() => onRerun({ query: question, level: "thorough", shape: "graph" })}
                   className="min-h-11 w-full rounded-lg px-1.5 py-1.5 text-left text-xs leading-5 text-accent-700 [overflow-wrap:anywhere] hover:bg-accent-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 dark:text-accent-300 dark:hover:bg-accent-950/40">{question}</button>
               </li>
             ))}
@@ -272,7 +281,7 @@ export function ShapeStrip({ shape, onRerun }: { shape: ResearchShape; onRerun?:
       )}
       {editing && onRerun && (
         <AssumptionEditor initial={shape.assumptions} onCancel={() => setEditing(false)}
-          onSubmit={(items) => { setEditing(false); onRerun({ query: shape.query, style: keep, assumptions: items }); }} />
+          onSubmit={(items) => { setEditing(false); onRerun({ query: shape.query, level: used.level, shape: used.shape, assumptions: items }); }} />
       )}
     </section>
   );
@@ -285,12 +294,15 @@ const numberOf = (cell: ShapeCell | undefined): number | null => {
   const match = /-?\d+(?:\.\d+)?/.exec(cell.value.replace(/[,，]/g, ""));
   return match ? Number(match[0]) : null;
 };
+/** 値の無いマスに出す言葉。前の版の記録は、理由（note）があっても「不明」と出す長い文なので、短い物だけを使う。 */
+const noteOf = (cell: ShapeCell | undefined) => (cell?.unknown && cell.note === "資料に見当たらず" ? cell.note : "不明");
 const CiteLink = ({ cite }: { cite: { ref: string; host: string; url: string } }) => (cite.url ? (
   <a href={cite.url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 max-w-full items-center gap-1 text-xs text-accent-600 hover:underline dark:text-accent-400">
     {cite.ref && <span className="shrink-0 rounded bg-accent-100 px-1 font-mono text-[10px] font-semibold text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">{cite.ref}</span>}
     <span className="min-w-0 truncate">{cite.host || cite.url}</span>
   </a>
 ) : cite.ref ? <span className="font-mono text-xs text-zinc-500">[{cite.ref}]</span> : null);
+const withUnit = (cell: ShapeValue) => (cell.unit && !cell.value.endsWith(cell.unit) ? `${cell.value}${cell.unit}` : cell.value);
 const Quote = ({ text }: { text: string }) => (text ? (
   <blockquote className="mt-1 border-l-2 border-zinc-300 pl-2 text-xs leading-5 text-zinc-600 [overflow-wrap:anywhere] dark:border-zinc-600 dark:text-zinc-300">「{text}」</blockquote>
 ) : null);
@@ -335,7 +347,7 @@ export function ComparisonTable({ table }: { table: ShapeComparison }) {
       <div className="mb-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
         <span className="text-zinc-500">対象 {table.rows.length} · 項目 {attrs.length}</span>
         {table.unknown > 0 && (
-          <span data-table-unknown title="資料の本文で確かめられなかった値は、作らずに「不明」としています"
+          <span data-table-unknown title="資料の本文で確かめられなかった値は、作らずに空けています"
             className="rounded border border-dashed border-zinc-400 px-1 text-[11px] text-zinc-600 dark:border-zinc-500 dark:text-zinc-300">不明 {table.unknown}/{table.total}</span>
         )}
         <span className="flex-1" />
@@ -379,14 +391,15 @@ export function ComparisonTable({ table }: { table: ShapeComparison }) {
                   return (
                     <td key={a.name} className="p-0 align-middle">
                       <button type="button" data-table-cell={unknown ? "unknown" : "known"}
-                        aria-label={unknown ? `${row.name} の ${a.name}: 不明` : `${row.name} の ${a.name}: ${c.value}${c.unit}（押すと抜き書きと出典）`}
+                        aria-label={unknown ? `${row.name} の ${a.name}: ${noteOf(c)}` : `${row.name} の ${a.name}: ${c.value}${c.unit}（押すと抜き書きと出典）`}
                         onClick={(event) => setOpen({ at: pointOf(event), row: row.name, attr: a.name })}
                         className="flex min-h-11 w-full max-w-[14rem] items-center gap-1 px-2 py-1 text-left hover:bg-zinc-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent-500/50 dark:hover:bg-zinc-800">
                         {unknown ? (
-                          <span className="rounded border border-dashed border-zinc-300 px-1 text-zinc-400 dark:border-zinc-600 dark:text-zinc-500">不明</span>
+                          <span className="rounded border border-dashed border-zinc-300 px-1 text-zinc-400 dark:border-zinc-600 dark:text-zinc-500">{noteOf(c)}</span>
                         ) : (
                           <>
-                            <span className={`min-w-0 [overflow-wrap:anywhere] ${top ? "font-semibold text-accent-700 dark:text-accent-300" : ""}`}>{c.value}{c.unit && !c.value.endsWith(c.unit) ? <span className="ml-0.5 font-normal text-zinc-500">{c.unit}</span> : null}</span>
+                            <span className={`min-w-0 [overflow-wrap:anywhere] ${top ? "font-semibold text-accent-700 dark:text-accent-300" : ""}`}>{c.value}{c.unit && !c.value.endsWith(c.unit) ? <span className="ml-0.5 font-normal text-zinc-500">{c.unit}</span> : null}
+                              {c.more?.map((other, i) => <span key={i} data-cell-more className="block font-normal text-zinc-600 dark:text-zinc-300">{withUnit(other)}</span>)}</span>
                             {top && <span className="sr-only">（この項目でいちばん良い値）</span>}
                             {c.ref && <span className="shrink-0 rounded bg-accent-100 px-1 font-mono text-[10px] font-semibold leading-4 text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">{c.ref}</span>}
                           </>
@@ -406,13 +419,17 @@ export function ComparisonTable({ table }: { table: ShapeComparison }) {
           <div data-cell-detail className="px-2 py-1.5">
             <p className="text-xs text-zinc-500">{open.row} · {open.attr}</p>
             {!cell || cell.unknown ? (
-              <p className="mt-1 text-sm leading-6">不明<span className="mt-1 block text-xs leading-5 text-zinc-500">資料の本文で確かめられませんでした。値は作らず「不明」としています。</span></p>
+              <p className="mt-1 text-sm leading-6">{noteOf(cell)}<span className="mt-1 block text-xs leading-5 text-zinc-500">資料の本文で確かめられませんでした。値は作らずに空けています。</span></p>
             ) : (
               <>
-                <p className="mt-0.5 text-base font-semibold">{cell.value}{cell.unit && !cell.value.endsWith(cell.unit) ? <span className="ml-1 text-sm font-normal text-zinc-500">{cell.unit}</span> : null}</p>
-                {cell.as_of && <p className="text-xs text-zinc-500">時点: {cell.as_of}</p>}
-                <Quote text={cell.quote} />
-                <div className="mt-1"><CiteLink cite={cell} /></div>
+                {[cell, ...(cell.more ?? [])].map((one, i) => (
+                  <div key={i} className={i ? "mt-2 border-t border-zinc-200 pt-1.5 dark:border-zinc-700" : ""}>
+                    <p className="mt-0.5 text-base font-semibold [overflow-wrap:anywhere]">{one.value}{one.unit && !one.value.endsWith(one.unit) ? <span className="ml-1 text-sm font-normal text-zinc-500">{one.unit}</span> : null}</p>
+                    {one.as_of && <p className="text-xs text-zinc-500">時点: {one.as_of}</p>}
+                    <Quote text={one.quote} />
+                    <div className="mt-1"><CiteLink cite={one} /></div>
+                  </div>
+                ))}
                 {expert && <p className="text-[11px] text-zinc-500">比べ方: {picked.attr.compare}</p>}
               </>
             )}
@@ -430,7 +447,8 @@ type GraphNode = ShapeGraph["nodes"][number];
 function ConceptRow({ node, kids, childrenOf }: { node: GraphNode; kids: GraphNode[]; childrenOf: (name: string) => GraphNode[] }) {
   const [open, setOpen] = useState(false);
   const link = node.link;
-  const dashed = !link?.supported;
+  // つながりの無い言葉（根までたどれなかった固まりの中心）は、札も「出典未確認」も出さない
+  const dashed = !!link && !link.supported;
   return (
     <li data-concept={node.name} className="min-w-0">
       <button type="button" aria-expanded={open} onClick={() => setOpen(!open)}
@@ -449,7 +467,7 @@ function ConceptRow({ node, kids, childrenOf }: { node: GraphNode; kids: GraphNo
           {link && (
             <div>
               <p className="font-medium">{link.sentence}</p>
-              <p className="text-zinc-700 dark:text-zinc-200">{link.explanation}</p>
+              {link.explanation && <p className="text-zinc-700 dark:text-zinc-200">{link.explanation}</p>}
               {link.supported ? <><Quote text={link.quote} /><CiteLink cite={link} /></>
                 : <p className="text-zinc-500">このつながりは、根拠となる抜き書きを資料の本文で確かめられませんでした。</p>}
             </div>
@@ -477,7 +495,7 @@ export function ConceptGraph({ graph }: { graph: ShapeGraph }) {
   const childrenOf = (name: string) => graph.nodes.filter((n) => n.parent === name);
   // 親が図に無い概念（親が落ちた 2 段目）は、根の下に置いて失わない
   const top = graph.nodes.filter((n) => n.parent === graph.root || !names.has(n.parent));
-  const unsupported = graph.nodes.filter((n) => !n.link?.supported).length;
+  const unsupported = graph.nodes.filter((n) => n.link && !n.link.supported).length;
   return (
     <section aria-label="つながり" data-research-graph className="my-2 min-w-0 max-w-2xl rounded-xl border border-zinc-200 px-2 py-2 dark:border-zinc-700">
       <p className="px-1.5 text-sm font-semibold [overflow-wrap:anywhere]">{graph.root}</p>
@@ -485,7 +503,7 @@ export function ConceptGraph({ graph }: { graph: ShapeGraph }) {
         {top.map((node) => <ConceptRow key={node.name} node={node} kids={childrenOf(node.name)} childrenOf={childrenOf} />)}
       </ul>
       <p className="mt-1 px-1.5 text-[11px] leading-4 text-zinc-500">
-        上の層から下の層へ。札はつながりの種類です。概念を押すと、説明・抜き書き・出典が開きます。
+        上から下へつながりをたどります。札は、上の言葉から見た、下の言葉の役割です。押すと、説明・抜き書き・出典が開きます。
         {unsupported > 0 ? ` 点線の札（${unsupported} 件）は、出典を確かめられなかったつながりです。` : ""}
       </p>
     </section>
@@ -531,41 +549,27 @@ export function splitShape(text: string, shape: ResearchShape | undefined): Shap
   return out;
 }
 
-// ---- 計画の確認（調べ方を選んで進める） ----
+// ---- 計画の確認（形を選んで進める） ----
 
-export function PlanConfirmBar({ plan, onGo, onCancel }: { plan: DeepPlanCard; onGo: (style: ResearchStyleId) => void; onCancel: () => void }) {
+export function PlanConfirmBar({ plan, onGo, onCancel }: { plan: DeepPlanCard; onGo: (shape: ResearchShapeId) => void; onCancel: () => void }) {
   const expert = useExpert();
-  const suggested = validStyle(plan.style?.suggested);
-  // 既定は自動（今のまま）。勧めは印で見せるだけで、選ぶのは利用者
-  const [style, setStyle] = useState<ResearchStyleId>(plan.style?.reason === "explicit" ? validStyle(plan.style?.style) : "");
-  const [at, setAt] = useState<Point | null>(null);
+  // 深さは計画のまま。形だけは、計画を読んでから選び直せる（勧めは印で見せるだけ）
+  const planned = chosen(plan.style);
+  const [shape, setShape] = useState<ResearchShapeId>(planned.shape);
   return (
     <section aria-label="計画の確認" data-plan-confirm className="my-1 w-full min-w-0 max-w-xl rounded-xl border border-accent-200 bg-accent-50/40 px-3 py-2 dark:border-accent-800 dark:bg-accent-950/20">
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
-        <button type="button" data-plan-style={style || "auto"} aria-haspopup="menu" aria-expanded={!!at} onClick={(event) => setAt(at ? null : pointOf(event))}
-          className="flex min-h-11 min-w-0 items-center gap-1 rounded-lg border border-zinc-300 bg-white px-2.5 text-xs text-zinc-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40 dark:border-zinc-600 dark:bg-zinc-900 dark:text-zinc-200">
-          <span className="shrink-0 text-zinc-500">調べ方</span>
-          <span className="min-w-0 truncate font-medium">{style ? styleName(style) : `自動（${styleName(plan.style?.style ?? "survey")}）`}</span>
-          <span aria-hidden className="shrink-0 text-zinc-400">▾</span>
-        </button>
-        <span className="flex-1" />
-        <button type="button" onClick={onCancel} className="min-h-11 rounded-lg px-3 text-xs text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">やめる</button>
-        <button type="button" data-plan-go onClick={() => onGo(style)}
-          className="min-h-11 rounded-lg bg-accent-600 px-3.5 text-sm font-medium text-white hover:bg-accent-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40">この計画で進める</button>
+        <span className="text-xs"><span className="text-zinc-500">深さ </span><span className="font-semibold">{levelName(planned.level)}</span></span>
+        <ChoicePicker kind="shape" label="形" title="結果の形" value={shape} choices={shapeChoices(planned.level)} onChange={setShape} recommended={planned.suggested || undefined} large />
+        <span className="ml-auto flex items-center gap-x-2">
+          <button type="button" onClick={onCancel} className="min-h-11 rounded-lg px-3 text-xs text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">やめる</button>
+          <button type="button" data-plan-go onClick={() => onGo(shape)}
+            className="min-h-11 rounded-lg bg-accent-600 px-3.5 text-sm font-medium text-white hover:bg-accent-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-accent-500/40">この計画で進める</button>
+        </span>
       </div>
-      {suggested && style !== suggested && (
-        <p data-style-suggest={suggested} className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs leading-5 text-zinc-700 dark:text-zinc-200">
-          <span className="min-w-0">{SUGGEST_REASON[suggested]}「{styleName(suggested)}」が向いています。</span>
-          <button type="button" onClick={() => setStyle(suggested)} className="min-h-9 shrink-0 rounded-lg border border-accent-300 px-2.5 text-xs font-medium text-accent-700 hover:bg-accent-50 dark:border-accent-700 dark:text-accent-300 dark:hover:bg-accent-950/40">「{styleOf(suggested)?.label}」にする</button>
-        </p>
-      )}
+      {planned.suggested && shape !== planned.suggested && <SuggestLine suggested={planned.suggested} action="にする" onPick={() => setShape(planned.suggested || "auto")} />}
       <p className="mt-1 text-[11px] leading-4 text-zinc-500">計画や前提を直すときは、直す内容を入力欄に書いて送ってください。</p>
       {expert && plan.plan?.shape && <p className="text-[11px] text-zinc-500">計画が読んだ問いの形: {plan.plan.shape}</p>}
-      {at && (
-        <FingerPopover at={at} onClose={() => setAt(null)} label="調べ方" role="menu" width={320}>
-          <StyleRows value={style} auto recommended={suggested || undefined} expert={expert} onPick={(id) => { setStyle(id); setAt(null); }} />
-        </FingerPopover>
-      )}
     </section>
   );
 }

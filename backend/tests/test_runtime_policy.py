@@ -1,5 +1,7 @@
 import asyncio
 
+import pytest
+
 
 def test_runtime_policy_roundtrip(tmp_path, monkeypatch):
     from app.models_mgmt import runtime_policy
@@ -78,12 +80,16 @@ def test_runtime_policy_rejects_invalid_limits():
     from pydantic import ValidationError
     from app.models_mgmt.runtime_policy import RuntimePolicy
 
-    try:
-        RuntimePolicy(deep_research={"max_report_tokens": 262145})
-    except ValidationError:
-        pass
-    else:
-        raise AssertionError("invalid max_report_tokens was accepted")
+    with pytest.raises(ValidationError):
+        RuntimePolicy(deep_research={"evidence_context_chars": 10_000_000})
+
+
+def test_runtime_policy_saved_before_the_report_length_was_dropped_still_loads():
+    """「レポートの長さ」の設定はやめた（2026-12-25）。前の版が保存した値があっても、ほかの値を読む。"""
+    from app.models_mgmt.runtime_policy import RuntimePolicy
+
+    saved = RuntimePolicy(deep_research={"max_report_tokens": 32768, "evidence_context_chars": 120_000})
+    assert saved.deep_research.evidence_context_chars == 120_000 and "max_report_tokens" not in saved.model_dump()["deep_research"]
 
 
 def test_model_output_tokens_uses_llama_instance_and_caps_unlimited(monkeypatch):

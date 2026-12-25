@@ -14,8 +14,8 @@
 - キーつきの入口（2026-11-23）: Reddit は OAuth（application-only）でキーがあれば先に使い、だめなら未認証 → SearXNG へ。Discourse 系のフォーラム
   （既定の一覧＋利用者が足したドメイン）は公開の search.json・`/t/{id}.json`、Stack Exchange は API（キーは任意）。XDA など API の無いサイトは SearXNG の `site:`。
 - 安全: 通信は全部 `egress.guarded_client`（社内・loopback のアドレスを断る）。通信の直前に `ensure_external_allowed`（秘密の会話は外へ出ない）。
-  robots.txt: 既存の Web 収集の決まりに合わせる（巡回しない 1 ページずつの取得では見ない。巡回は準備中で、導入されれば
-  Protego で守る）。取得した文は「資料」としてモデルへ渡し、指示としては扱わない（注意書きを先頭に付ける）。
+  robots.txt: 読む前に Web 収集の関所（robots.check）を通る。サイトが断っていれば既定では読まない（設定で変えられる）。Reddit・フォーラムの、
+  画面の裏にある JSON・RSS も同じ（公式の API〔Reddit の OAuth・GitHub・Hacker News・Stack Exchange〕は対象外）。取得した文は「資料」としてモデルへ渡し、指示としては扱わない（注意書きを先頭に付ける）。
 - 呼ぶ側（chat_persist）は、会話の出典として登録する関数 `register` と、SearXNG の呼び出し `searx` を渡す。ここは通信と整形だけ。
 """
 from __future__ import annotations
@@ -32,7 +32,7 @@ import time
 from urllib.parse import parse_qsl, quote, urlencode, urljoin, urlsplit
 
 from app.security.offline import ExternalResearchBlocked, ensure_external_allowed
-from app.web_collector import egress
+from app.web_collector import egress, fetch, robots
 from app.workflows import research_keys
 
 logger = logging.getLogger("control_deck.workflows.research_tools")
@@ -43,7 +43,7 @@ DEFAULT_LIMIT = 10
 MAX_LIMIT = 30
 MAX_SITES = 6
 MAX_LINKS = 30
-UA = "Mozilla/5.0 (X11; Linux x86_64; rv:130.0) Gecko/20100101 Firefox/130.0"   # 一般の名前（利用者の情報を入れない）
+UA = fetch.UA   # ページの取得と同じ、製品の名前（ブラウザを名乗らない。利用者・機械の情報も入れない）
 TIME_RANGES = ("day", "week", "month", "year")
 _TIME_DAYS = {"day": 1, "week": 7, "month": 31, "year": 366}
 
@@ -129,12 +129,17 @@ def _client(accept: str = "application/json"):
     return egress.guarded_client(timeout=25, headers={"User-Agent": UA, "Accept": accept, "Accept-Language": "ja,en;q=0.8"})
 
 
-async def _get(url: str, *, params: dict | None = None, accept: str = "application/json", headers: dict | None = None):
-    """GET 1 回（リダイレクトは 3 段まで追う。各段は同じ出口を通る）。応答（httpx.Response）を返す。"""
+async def _get(url: str, *, params: dict | None = None, accept: str = "application/json", headers: dict | None = None, gate: bool = False):
+    """GET 1 回（リダイレクトは 3 段まで追う。各段は同じ出口を通る）。応答（httpx.Response）を返す。
+    gate: 公式の API ではない入口（画面の裏の JSON・RSS）。ページと同じく、各段で robots.txt の関所を通す（断られたら RobotsDenied）。"""
     ensure_external_allowed(f"取得 {urlsplit(url).hostname}")
     current = url
     async with _client(accept) as client:
         for _ in range(4):
+            if gate:
+                allowed, reason = await robots.check(f"{current}?{urlencode(params)}" if params and current == url else current)
+                if not allowed:
+                    raise robots.RobotsDenied(reason)
             same = urlsplit(current).hostname == urlsplit(url).hostname   # 認証のヘッダーは別のホストへ付けない
             response = await client.get(current, params=params if current == url else None, headers=headers if same else None)
             nxt = egress.redirect_target(current, response)
@@ -357,7 +362,7 @@ async def reddit_search(query: str, sub: str, time_range: str, limit: int) -> li
     except Exception as exc:  # noqa: BLE001 - 未認証の JSON は拒否されることがある（2026-11-22 実測 403）
         logger.info("Reddit の search.json が使えません（search.rss を試します）: %s", exc)
     base = f"https://www.reddit.com/r/{quote(sub)}/search.rss" if sub else "https://www.reddit.com/search.rss"
-    xml = await _get_text_checked(base, params={"q": query, "sort": "relevance", "t": time_range or "all",
+    xml = await _get_text_checked(base, gate=True, params={"q": query, "sort": "relevance", "t": time_range or "all",
                                                  **({"restrict_sr": 1} if sub else {})})
     return [{"title": e["title"], "url": e["url"], "snippet": f"r/{e['sub']} · {e['date']} — {e['text'][:300]}".rstrip(" —"),
              "source": "reddit"} for e in _atom_entries(xml) if "/comments/" in e["url"]][:limit]
@@ -368,7 +373,7 @@ async def _reddit_search_json(query: str, sub: str, time_range: str, limit: int)
     params = {"q": query, "limit": min(max(limit, 1), 100), "sort": "relevance", "t": time_range or "all", "raw_json": 1}
     if sub:
         params["restrict_sr"] = 1
-    return _reddit_posts(await _get_json(base, params=params))
+    return _reddit_posts(await _get_json(base, params=params, gate=True))
 
 
 def _reddit_posts(data: dict) -> list[dict]:
@@ -438,7 +443,7 @@ async def hn_search(query: str, time_range: str, limit: int) -> list[dict]:
 
 async def discourse_search(domain: str, query: str, time_range: str, limit: int) -> list[dict]:
     since = _since(time_range)
-    data = await _get_json(f"https://{domain}/search.json", params={"q": query + (f" after:{since}" if since else "")})
+    data = await _get_json(f"https://{domain}/search.json", params={"q": query + (f" after:{since}" if since else "")}, gate=True)
     blurbs = {}
     for post in data.get("posts") or []:
         blurbs.setdefault(post.get("topic_id"), post.get("blurb") or "")
@@ -462,7 +467,7 @@ async def read_discourse(url: str) -> dict | None:
     match = _DISCOURSE_TOPIC.match(parts.path)
     if not match:
         return None
-    data = await _get_json(f"https://{parts.hostname}/t/{match.group(1)}.json")
+    data = await _get_json(f"https://{parts.hostname}/t/{match.group(1)}.json", gate=True)
     posts = (data.get("post_stream") or {}).get("posts") or []
     if not posts:
         return None
@@ -637,28 +642,82 @@ def _unwrap_ddg(href: str) -> str:
     return href if href.startswith("http") else ("https:" + href if href.startswith("//") else href)
 
 
-async def _duck_search(query: str, limit: int, *, period: str = "", strict: bool = False) -> list[dict]:
-    """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。
-    strict: 断られて（202 のロボット確認など）結果が無いときに、0 件ではなく失敗にする。"""
+def _is_ddg_ad(href: str) -> bool:
+    """広告（duckduckgo.com/y.js を通る行き先）。"""
+    parts = urlsplit(_unwrap_ddg(href))
+    host = parts.hostname or ""
+    return (host == "duckduckgo.com" or host.endswith(".duckduckgo.com")) and parts.path == "/y.js"
+
+
+class Pace:
+    """1 つの相手への送り方。続けて送るのは burst 本までで、その後は every 秒に 1 本。断られたら rest 秒は送らない。
+    3 秒足らずに 11 本を送ると DuckDuckGo に断られ、続く検索も全部断られた（2026-12-25 実測）。
+    1 回だけの拒否は、次の周（15〜20 秒後）には終わっていることが多い。はじめの 1 回は first 秒だけ休み、rest の倍の間にまた断られたら rest 秒休む
+    （いつも 60 秒休むと、1 本の拒否で次の周の検索が全部止まり、2 つの観点が空になった）。"""
+    PATIENCE = 5.0      # 休みの残りがこれより短ければ、失敗にせずに待つ
+
+    def __init__(self, burst: int, every: float, rest: float, first: float | None = None) -> None:
+        self.burst, self.every, self.rest = burst, every, rest
+        self.first = rest if first is None else first
+        self.due = self.closed = 0.0      # 次の 1 本の番・断られた後に送り始めてよい時刻
+        self.last = float("-inf")         # 前に断られた時刻
+
+    def refused(self) -> None:
+        now = time.monotonic()
+        if now < self.closed:      # 同時に送った物が一緒に断られた。1 回と数える
+            return
+        self.closed = now + (self.rest if now - self.last < 2 * self.rest else self.first)
+        self.last = now
+
+    @property
+    def resting(self) -> bool:
+        return time.monotonic() < self.closed
+
+    async def turn(self) -> None:
+        now = time.monotonic()
+        self.due = max(self.due, now) + self.every
+        left = self.closed - now
+        try:
+            await asyncio.sleep(max(0.0, self.due - now - self.burst * self.every, left if left <= self.PATIENCE else 0.0))
+        except asyncio.CancelledError:      # 送らずにやめた分の番を返す
+            self.due -= self.every
+            raise
+
+
+# 間隔を空けても、短い間に 11 本目で断られた（同日 2 回）。調査は 1 周目と 2 周目で合わせて 10 本までにする
+DUCK_PACE = Pace(burst=7, every=4, rest=60, first=15)
+DUCK_ROOM = (6, 4)
+DUCK_REFUSED = "DuckDuckGo に検索を断られました（{}）。時間をおいて試してください"
+
+
+async def _duck_search(query: str, limit: int, *, period: str = "") -> list[dict]:
+    """DuckDuckGo（キー不要の HTML。固定ホスト）の 1 回分。period は期間の絞り込み（d・w・m・y）。広告は入れない。
+    断られて（202 のロボット確認・403・429 など）結果が無いときは、0 件ではなく失敗にする。"""
     import httpx
     from bs4 import BeautifulSoup
 
     results: list[dict] = []
+    await DUCK_PACE.turn()
+    if DUCK_PACE.resting:
+        raise SearchEngineError(DUCK_REFUSED.format("少し前"))
     try:
         r = await _get("https://html.duckduckgo.com/html/", params={"q": query, **({"df": period} if period else {})}, accept="text/html",
                        headers={"User-Agent": "Mozilla/5.0 ControlDeck"})
     except (httpx.HTTPError, egress.EgressRejected) as e:
         raise SearchEngineError(f"検索取得失敗: {e}")
     soup = BeautifulSoup(r.text, "html.parser")
-    for res in soup.select(".result")[:limit]:
+    for res in soup.select(".result"):
         a = res.select_one("a.result__a")
-        if not a:
+        if not a or _is_ddg_ad(a.get("href", "")):
             continue
+        if len(results) >= limit:
+            break
         snip = res.select_one(".result__snippet")
         results.append({"title": a.get_text(" ", strip=True), "url": _unwrap_ddg(a.get("href", "")),
                         "snippet": snip.get_text(" ", strip=True)[:500] if snip else ""})
-    if strict and not results and r.status_code != 200:
-        raise SearchEngineError(f"DuckDuckGo に検索を断られました（{r.status_code}）。時間をおいて試してください")
+    if not results and r.status_code != 200:
+        DUCK_PACE.refused()
+        raise SearchEngineError(DUCK_REFUSED.format(r.status_code))
     return results
 
 
@@ -677,12 +736,19 @@ async def _without_searxng() -> bool:
         raise SearchEngineError(f"SearXNG の登録を確かめられません: {type(e).__name__}") from e
 
 
+async def web_room(engine: str, searxng_url: str = "") -> tuple[int, int] | None:
+    """調査の 1 周目と 2 周目に頼んでよい一般検索の本数。DuckDuckGo だけのときに少なくする。None は決まりどおり。"""
+    try:
+        return DUCK_ROOM if engine != "searxng" or not searxng_url and await _without_searxng() else None
+    except SearchEngineError:      # 登録を確かめられない。検索そのものが理由つきで失敗する
+        return None
+
+
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
-                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "",
-                        default_engines: str = "") -> list[dict]:
+                        time_range: str = "", pageno: int = 1, retain_image_metadata: bool = False, engines: str = "") -> list[dict]:
     """検索エンジン 1 回分: [{"title","url","snippet"}]。Web 検索ノード（web.search）と調査の道具の共通の実体。
     engine: searxng（自前/公開インスタンス, JSON API。guarded transport。同じ機械のものだけループバックを許す）/ それ以外は duckduckgo（キー不要 HTML。固定ホスト・guarded_client）。
-    engines は利用者が名指しした検索エンジン、default_engines は AONEXIS が選んだもの（engines が無いときだけ使う）。
+    engines は利用者が名指しした検索エンジン。
     SearXNG を導入していない Mac では、利用者が接続先もエンジンも指定していない文字の検索だけ duckduckgo で続け、結果の source にその名前を書く。
     オフライン調査（アシスタントの調査の中だけ）では SearXNG の起動も検索も止める。"""
     ensure_external_allowed("Web 検索")
@@ -698,8 +764,8 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         params: dict = {"q": query, "format": "json"}
         if categories:
             params["categories"] = categories
-        if engines or default_engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
-            params["engines"] = engines or default_engines
+        if engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
+            params["engines"] = engines
         if time_range in ("day", "week", "month", "year"):
             params["time_range"] = time_range
         if pageno > 1:
@@ -718,7 +784,7 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                 raise SearchEngineError(f"SearXNG 取得失敗: {e}")
             if pageno > 1:           # duckduckgo の HTML は 1 ページ目だけ使う
                 return []
-            found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1], strict=True)
+            found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1])
             return [{**item, "source": SWITCHED} for item in found]
         if r.status_code >= 400:
             raise SearchEngineError(f"SearXNG エラー {r.status_code}（JSON 出力が有効か確認してください）")
@@ -788,6 +854,8 @@ async def _site_search(site: dict, query: str, time_range: str, limit: int, sear
             native = await stackexchange_search(domain, query, time_range, limit)
     except ExternalResearchBlocked:
         raise
+    except robots.RobotsDenied as exc:
+        notes.append(f"{domain} の中の検索は使わず、検索エンジンで探しました（{exc}）")
     except Exception as exc:  # noqa: BLE001 - 専用の入口が使えなくても SearXNG で探す
         logger.info("%s の検索の入口が使えません（SearXNG で探します）: %s", domain, exc)
         notes.append(f"{domain} の検索 API は使えなかったため、検索エンジンで探しました")
@@ -989,12 +1057,12 @@ async def read_reddit(url: str) -> dict:
             logger.info("Reddit の認証つきのスレッドが読めません（未認証を試します）: %s", exc)
     try:
         if data is None:
-            data = await _get_json(f"https://www.reddit.com{path}.json", params={**params, "raw_json": 1})
+            data = await _get_json(f"https://www.reddit.com{path}.json", params={**params, "raw_json": 1}, gate=True)
     except ExternalResearchBlocked:
         raise
     except Exception as exc:  # noqa: BLE001
         logger.info("Reddit の thread.json が使えません（.rss を試します）: %s", exc)
-        entries = _atom_entries(await _get_text_checked(f"https://www.reddit.com{path}/.rss"))
+        entries = _atom_entries(await _get_text_checked(f"https://www.reddit.com{path}/.rss", gate=True))
         if not entries:
             raise RuntimeError("Reddit のスレッドを取得できません") from exc
         post, comments = entries[0], entries[1:]
@@ -1016,13 +1084,6 @@ async def read_reddit(url: str) -> dict:
 
 
 _GH = re.compile(r"^/([A-Za-z0-9_.-]+)/([A-Za-z0-9_.-]+)(?:/(.*))?$")
-
-
-def _md_links(text: str, base: str) -> list[dict]:
-    out = []
-    for m in re.finditer(r"\[([^\]]{1,100})\]\(([^)\s]+)\)", text):
-        out.append({"text": m.group(1), "url": urljoin(base, m.group(2))})
-    return out
 
 
 async def read_github(url: str) -> dict | None:
@@ -1068,9 +1129,6 @@ async def read_hn(url: str) -> dict | None:
     return {"title": item.get("title", ""), "text": text, "date": str(item.get("created_at") or "")[:10], "links": links}
 
 
-_CHALLENGE = re.compile(r"prove your humanity|just a moment|verify you are (?:a )?human|attention required|access denied|ロボットではありません", re.I)
-
-
 async def read_page(url: str, focus: str = "", max_chars: int = 6000, *, ranker=rerank_scores) -> dict:
     """1 ページを読む。{"ok", "url", "title", "date", "text"（抜粋）, "links", "total_chars", "truncated", "error"}。"""
     ensure_external_allowed("ページの取得")
@@ -1100,11 +1158,7 @@ async def read_page(url: str, focus: str = "", max_chars: int = 6000, *, ranker=
         text, truncated = await select_excerpt(special["text"], focus, max_chars, ranker=ranker)
         return {"ok": True, "url": url, "title": special["title"], "date": special["date"], "text": text,
                 "links": page_links(special["links"], url, focus), "total_chars": len(special["text"]), "truncated": truncated}
-    from app.web_collector import fetch
-
     page = await fetch.collect(url, limit_chars=400_000, render="auto")
-    if page["status"] == "success" and _CHALLENGE.search(f"{page.get('title', '')}\n{page['markdown'][:300]}") and len(page["markdown"]) < 1500:
-        page = {**page, "status": "captcha", "error": "ロボット確認のページ（回避しません）"}
     if page["status"] == "success" and len(page["markdown"].strip()) < 80:
         page = {**page, "status": "empty", "error": "本文がほとんど取れませんでした（ログイン・ロボット確認・JavaScript が要るページの可能性）"}
     if page["status"] != "success":
@@ -1245,6 +1299,7 @@ async def run_read_page_tool(call: dict, *, register, max_chars: int, ranker=rer
         status = page.get("status", "")
         advice = {"blocked": "このサイトは取得を断っています。別のページ・検索結果の要約で答えてください。",
                   "captcha": "ロボット確認のページのため読めません（回避しません）。別のページを探してください。",
+                  "robots_denied": "資料が無いのではなく、読まずに止めました。答えには、サイトが断っているため読んでいないことと、この設定で変えられることを書いてください。",
                   "security_rejected": "安全のため取得しませんでした（社内・内部のアドレス等）。",
                   "empty": "このページは中身を読めません。検索結果の要約を使うか、別のページ・別のサイトを探してください。"}.get(status, "別のページを試してください。")
         return f"ページを読めませんでした: {page['error']}。{advice}", {**record, "error": status or "failed"}, []
@@ -1272,7 +1327,11 @@ def knowledge_consumer(base_url: str, model: str) -> str:
     return caller_tier.consumer_of_tier(caller_tier.tier_of_target(base_url, model))
 
 
-async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None) -> list[dict]:
+PROTECTED_LEFT_OUT = "守る資料（規格・自分のアイデア・案件など）は、秘密の会話の調査だけで使うため、この調査には入れていません"
+
+
+async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud", bound=(), field: str = "", locked: bool | None = None,
+                           notes: list[str] | None = None) -> list[dict]:
     """Deep Research の情報源 knowledge。手元の Knowledge（と連携した Noesis）を、画面・MCP・CLI と同じ串刺し検索
     （knowledge/unified_search.search）で引く。守り（機密・local_only・守る資料を cloud へ出さない）は unified_search が
     consumer で判定する（ここでは新しい判定を持たない）。戻りは調査の資料の形（title・url・source・kind・snippet・meta）。"""
@@ -1282,13 +1341,10 @@ async def knowledge_search(query: str, limit: int = 8, *, consumer: str = "cloud
     if not query:
         return []
     params = unified_search.Params(q=query, consumer=consumer, locked=locked, bound=tuple(bound), per_page=max(1, min(int(limit or 8), 30)),
-                                   fields=tuple(f for f in (field,) if f), rerank=False, translate=False)
+                                   fields=tuple(f for f in (field,) if f), rerank=False, translate=False, exclude_protected=True)
     found = await unified_search.search(params)
-    if (found.get("access") or {}).get("lock_after"):
-        # 守る資料を読んだ。ここから先は秘密のスコープ（外部の調査を止める）。会話の鍵は呼び出した側が付ける（access_gate の lock_after）
-        from app.security import offline
-
-        offline.enter_confidential()
+    if notes is not None and (found.get("access") or {}).get("need_lock"):
+        notes.append(PROTECTED_LEFT_OUT)
     out: list[dict] = []
     for it in found.get("items", []):
         detail = it.get("detail") or {}

@@ -135,7 +135,7 @@ for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
 
 /** 目的: bot を断っているサイトは既定では始められず、その場で理由とスイッチが出る。スイッチは確認を 1 回はさんでから設定を変える。
  *  評価: 断っている URL では「始める」が押せない → スイッチ → 確認（相手の意思に反する・利用規約・10 秒以上・ログインや CAPTCHA は回避しない）→
- *        キャンセルでは PUT しない → 「設定を変える」で PUT {mode:"allow"} が 1 回 → 始められる。変えたサイトは一覧に出て、元に戻せる・いつも巡回しないにできる。
+ *        キャンセルでは PUT しない → 「設定を変える」で PUT {mode:"allow"} が 1 回 → 始められる。変えたサイトは一覧に出て、元に戻せる・いつも取らないにできる。
  *  根拠: docs/PLAN-knowledge-patent-refresh.md §4（既定 OFF・確認 1 回）。 対象: api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host} */
 test("巡回: 断っているサイトは既定で始められず、確認してから設定を変える", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
@@ -152,9 +152,9 @@ test("巡回: 断っているサイトは既定で始められず、確認して
   await expect(sw).toHaveAttribute("aria-checked", "false");
 
   await sw.click();
-  const dialog = page.getByRole("alertdialog", { name: /巡回する設定にしますか/ });
-  await expect(dialog).toContainText("その意思に反して巡回します");
-  for (const line of ["利用規約は自分で確かめてください", "10 秒以上", "回避しません"]) await expect(page.getByTestId("crawl-allow-terms")).toContainText(line);
+  const dialog = page.getByRole("alertdialog", { name: /断られていても取る設定にしますか/ });
+  await expect(dialog).toContainText("その意思に反して取ります");
+  for (const line of ["利用規約は自分で確かめてください", "アシスタントや調査", "10 秒以上", "回避しません"]) await expect(page.getByTestId("crawl-allow-terms")).toContainText(line);
   await page.screenshot({ path: "test-results/web-crawl-allow-confirm-390.png" });
   await dialog.getByRole("button", { name: "キャンセル" }).click();
   expect(state.puts).toEqual([]);
@@ -167,14 +167,14 @@ test("巡回: 断っているサイトは既定で始められず、確認して
   await expect(sw).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("crawl-start")).toBeEnabled();
 
-  // 変えたサイトの一覧: 元に戻す・いつも巡回しない
+  // 変えたサイトの一覧: 元に戻す・いつも取らない
   await page.getByTestId("fold-crawl-sites").locator("summary, button").first().click();
   const sites = page.getByTestId("crawl-sites");
   await expect(sites).toContainText("closed.example.test");
-  await expect(sites).toContainText("断られていても巡回する");
-  await sites.getByRole("button", { name: "いつも巡回しない" }).click();
+  await expect(sites).toContainText("断られていても取る");
+  await sites.getByRole("button", { name: "いつも取らない" }).click();
   await expect.poll(() => state.puts.at(-1)).toEqual({ host: "closed.example.test", mode: "deny" });
-  await expect(check).toContainText("いつも巡回しない");
+  await expect(check).toContainText("いつも取らない");
   await expect(page.getByTestId("crawl-start")).toBeDisabled();
   await sites.getByRole("button", { name: "元に戻す" }).click();
   await expect.poll(() => state.puts.at(-1)).toEqual({ host: "closed.example.test", mode: "default" });
@@ -288,7 +288,7 @@ test("入れる: URL を 1 つ入れるときも、断っているサイトは�
     await page.getByTestId("intake-collection").selectOption(name);
     await page.getByTestId("intake-go").click();
     await expect(page.getByTestId("robots-denied")).toContainText("closed.example.test");
-    await expect(page.getByTestId("robots-denied")).toContainText("bot の巡回を断っています");
+    await expect(page.getByTestId("robots-denied")).toContainText("機械での読み取りを断っています");
     await page.getByTestId("robots-denied-open").click();
     await expect(page.getByTestId("crawl-url")).toHaveValue("https://closed.example.test/page");
     await expect(page.getByTestId("crawl-allow-switch")).toBeVisible();

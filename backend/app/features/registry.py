@@ -106,15 +106,19 @@ FEATURES: dict[str, dict] = {
     # 検索と収集（docs/PLAN-web-collector.md）。本体の venv を汚さず、機能の専用 venv に版を固定して入れる。
     # ControlDeck は取得済みの HTML を子プロセス（app/web_collector/worker.py）に渡して本文を取り出す。
     "web-extract": {
-        "name": "Web 本文抽出（Trafilatura）",
+        # resiliparse 2.1.0（Apache-2.0）。wheel の sha256（cp312。入れ直すときの照合用）:
+        #  manylinux_2_28 x86_64 5d558b5c5323c51f93e737ff3ea6645cc1f36a27eb6ea25fbf342c2ea21bb4a1
+        #  macosx arm64          b15288fb752b79fee84bbd2fcbe1288d0a58bbacd28a5dec504d4350ea5d4956
+        # 本体の requirements.txt には入れない: 依存の fastwarc が brotli を連れてきて、httpx が黙って br の解凍を始めるため
+        "name": "Web 本文抽出（resiliparse）",
         "kind": "python-lib",
-        "packages": ["trafilatura==2.3.1"],
-        "latest_packages": ["trafilatura"],
-        "module": "trafilatura",
-        "distribution": "trafilatura",
+        "packages": ["resiliparse==2.1.0"],
+        "latest_packages": ["resiliparse"],
+        "module": "resiliparse",
+        "distribution": "resiliparse",
         "category": "search",
         "route_gated": False,
-        "summary": "Web ページから本文・見出し・表・リンクを Markdown で取り出す。Deep Research・Workflow・特許の調査で使う。未導入なら従来の簡易な抽出",
+        "summary": "Web ページの本文から、メニューや広告などの余分な行を減らして読む。Deep Research・Workflow・特許の調査で使う。未導入でも読めるが、余分な行が多く残る",
     },
     # ニュースの画像生成（docs/implementation-status.md 2026-11-23）。専用 venv（OpenVINO の CPU 実行だけ。torch・CUDA・ROCm は入れない）と、
     # 精度の段ごとのモデル（小 SDXS 約 1.7GB・中 LCM-Dreamshaper 約 1.0GB・大 SDXL-Lightning 約 4.2GB。data/models/news-imagegen）。

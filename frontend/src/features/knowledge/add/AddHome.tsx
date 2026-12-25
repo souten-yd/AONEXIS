@@ -118,8 +118,8 @@ export function AddHome({ canEdit, collections, onOpenCollection, onCreate, onBr
           <JobProgress jobId={jobId} onFinished={(job) => {
             setJobId(null);
             if (job.status === "succeeded") {
-              const r = job.result as { added_chunks?: number; embedded?: boolean } | undefined;
-              show(r?.embedded === false ? "入れました（埋め込みのサーバーに届かず、意味の検索はまだ使えません。「作り直し」で付けられます）" : `「${label(collection)}」に入れました`);
+              const r = job.result as { added_chunks?: number; embedded?: boolean; pdf?: { embedded?: boolean } } | undefined;
+              show((r?.embedded ?? r?.pdf?.embedded) === false ? "入れました（埋め込みのサーバーに届かず、意味の検索はまだ使えません。「作り直し」で付けられます）" : `「${label(collection)}」に入れました`);
               setText(""); setSource(""); refresh();
             } else show(job.error || "取り込みに失敗しました", "error");
           }} />

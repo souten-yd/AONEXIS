@@ -10,7 +10,8 @@
   - 「bot 禁止」は robots.txt の拒否（取れない・5xx も拒否扱い）と、ページの `noindex`／`none` の印。設定で変えられるのはこの**意思表示**だけ。
   - ログイン・CAPTCHA・401/403・429 は**技術的な遮断**なので、設定にかかわらず回避しない。User-Agent も詐称しない。
   - 許可したサイトは間隔を広げ（10 秒以上）、同じサイトの中だけ・上限つき。AI（MCP・エージェント・LLM）からは変えられない。変更は監査に残す。
-- 採らなかった案: 全サイト一括の「robots を無視する」スイッチ（1 回の操作で全部の取得の道に効き、取り返しがつきにくい。サイトごとの許可なら 1 回の操作で足りる）。
+- 採らなかった案: 巡回を全サイトまとめて許すスイッチ（1 回の操作でたくさんのページを続けて取る道の全部に効き、取り返しがつきにくい。サイトごとの許可なら 1 回の操作で足りる）。
+- 同じ日の別の依頼（「Web を読み取る機能…禁止されているところでは規定 OFF として設定を変えられるように」）で、1 ページずつの読み取りと保存には全体の設定（`read_disallowed`）が先に入った。判定を 1 か所にまとめ、**サイトごとの設定 → 全体の設定 → robots.txt** の順に決める。巡回が従うのはサイトごとの設定だけ。
 
 ## 2. 測って分かったこと（写しのデータ・隔離した検証用）
 
@@ -40,7 +41,7 @@
 
 - `GET /check?url=` → `{url, host, allowed, robots: "allowed"|"denied"|"unknown", reason, crawl_delay, mode: "default"|"allow"|"deny"}`。始める前に、巡回してよいかを見る。
 - `GET /sites` → `[{host, mode: "allow"|"deny", updated_at, by}]`（既定と違うサイトだけ）
-- `PUT /sites/{host}` `{mode: "default"|"allow"|"deny"}`（`settings.manage`・監査）。`allow`＝robots.txt が断っていても巡回する、`deny`＝いつも巡回しない。
+- `PUT /sites/{host}` `{mode: "default"|"allow"|"deny"}`（`settings.manage`・監査）。`allow`＝robots.txt が断っていても取る、`deny`＝いつも取らない。巡回・1 ページの読み取り・保存の全部に効く。
 - `POST /crawls` に追加: `scope: "path"|"site"`（既定 path＝指定した場所の下だけ）、`repeat_hours: 0|24|168|720`（0＝1 回だけ）、`collection: ""`（入れておくと、集めた物を終わりに自動で Knowledge へ）。
   - 断られているサイトは **409** `{detail: {code: "robots_denied", host, message}}` で始めない（空の巡回を残さない）。
 - `GET /crawls` の各行に追加: `scope, repeat_hours, next_run_at, collection, mode, changes: {new, changed, same}, files（PDF の数）, imported, skipped: {理由: 件数}`
@@ -50,7 +51,8 @@
 - `POST /crawls/{id}/import` `{collection, urls?: string[]}` → `{job_id}`（urls を省くと、まだ入れていない物の全部）
 
 - `/check` の `robots: "unknown"`（robots.txt が 401・403・429・5xx・不通で確かめられない）は `allowed: false` で返す。拒否と同じ扱いで、サイトごとに変えられる。
-- URL を 1 つ入れる口（`POST /knowledge/collections/{c}/ingest-jobs`・Patent の取り込み）も同じ判定で 409 を返す。
+- `GET/PUT /settings` `{read_disallowed}`: 1 ページずつの読み取りと保存の、全体の設定。巡回には効かない。
+- URL を 1 つ入れる口（`POST /knowledge/collections/{c}/ingest-jobs`・Patent の取り込み）は、1 ページの読み取りの判定（`robots.check`）で、断られていれば 409 を返す。つながらない・内部のアドレスなどは、続く取得が理由を言う。
 - くり返しの巡回では、枠の 1/5 を 2 回目から新しいページに空ける（前に集めた物の確かめ直しだけで枠が終わらないように）。
 
 ### Patent（`/api/v1/patents`）

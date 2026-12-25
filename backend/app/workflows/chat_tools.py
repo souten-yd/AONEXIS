@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+from pathlib import Path
 
 from app.knowledge import patent_tools
 from app.skills import serve as skill_serve
@@ -97,6 +98,70 @@ WEB_SEARCH = research_tools.WEB_SEARCH
 TOOL_WEB_SEARCH = research_tools.TOOL_WEB_SEARCH
 READ_PAGE = research_tools.READ_PAGE
 TOOL_READ_PAGE = research_tools.TOOL_READ_PAGE
+
+SAVE_FILE = "save_file"
+TOOL_SAVE_FILE = {
+    "type": "function",
+    "function": {
+        "name": SAVE_FILE,
+        "description": (
+            "公開の URL の文書（PDF・テキスト・CSV・JSON など）を 1 つ、この会話の資料として保存する。PDF は原本のまま、文字の文書は中身だけが残る。"
+            "利用者が「この PDF を保存して」「このファイルをダウンロードして」と頼んだときだけ使う。中身を読むだけなら read_page を使う。"
+            "ログインが要るページ・画像・動画・圧縮ファイル・実行ファイルは保存できない。"),
+        "parameters": {
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "保存するファイルの URL（http・https）。検索結果や読んだページにあった物をそのまま"}},
+            "required": ["url"],
+        },
+    },
+}
+SAVE_TIMEOUT_S = 120
+
+
+async def run_save_file(call: dict, *, conv_id: str) -> tuple[str, dict]:
+    """文書を 1 つ取り、添付と同じ仕組みで会話に残す（PDF は原本ごと）。取得は Web 収集の共通の保存（robots・種類・上限の検査つき）。"""
+    import asyncio
+    import tempfile
+
+    from fastapi import HTTPException
+
+    from app.config import data_dir
+    from app.security.offline import ExternalResearchBlocked
+    from app.web_collector import egress, fetch, save
+    from app.workflows import chat_attachments as attachments
+
+    url = str(arguments_of(call).get("url") or "").strip()[:4000]
+    record = {"name": SAVE_FILE, "url": save.shown(url) if url else ""}
+    kinds = {".pdf"} | (save.TEXT & attachments._TEXT_SUFFIXES)  # noqa: SLF001
+    cut = ""
+    try:
+        base = data_dir() / "tmp"
+        base.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="save-file-", dir=base) as folder:
+            async with asyncio.timeout(SAVE_TIMEOUT_S):
+                saved = await save.save_url(url, Path(folder), max_bytes=attachments.MAX_ATTACHMENT_BYTES, kinds=kinds)
+            name, data = saved.path.name, await asyncio.to_thread(saved.path.read_bytes)
+        if saved.path.suffix == ".pdf":
+            kept = await attachments._save_pdf(conv_id, name, data)  # noqa: SLF001
+        else:       # 添付の仕組みは UTF-8 だけなので、Shift_JIS・EUC-JP・UTF-16 などの文書は直してから渡す
+            content = fetch._decode(data, saved.content_type)  # noqa: SLF001
+            if len(re.findall(r"[\ufffd\x00-\x08\x0e-\x1a\x7f-\x9f]", content)) > 2 + len(content) / 200:
+                raise save.SaveError("文字コードが分からず、読めない文字が多くあります。保存しません", "unreadable")
+            kept = await attachments._save_text(conv_id, name, content.encode())  # noqa: SLF001
+            if len(content) > attachments.MAX_TEXT_CHARS:
+                cut = f"長いので、先頭の {attachments.MAX_TEXT_CHARS:,} 字だけを保存しました（全体は {len(content):,} 字。利用者へ伝えてください）。"
+    except ExternalResearchBlocked as exc:
+        return str(exc), {**record, "error": "blocked"}
+    except (save.SaveError, egress.EgressRejected) as exc:
+        return f"保存できませんでした: {exc}。この理由を利用者へ伝えてください。", {**record, "error": getattr(exc, "status", "security_rejected")}
+    except TimeoutError:
+        return f"保存できませんでした: {SAVE_TIMEOUT_S} 秒で受け取り終わりません。", {**record, "error": "timeout"}
+    except HTTPException as exc:
+        return f"保存できませんでした: {exc.detail}", {**record, "error": "unreadable"}
+    link = f"原本を開くリンク（答えにそのまま入れる）: [{re.sub(r'[][]', '', name)}](/api/v1/chat/conversations/{conv_id}/attachments/{kept['id']})。" if kept.get("pages") else ""
+    return (f"「{name}」（{saved.size / 1024:,.0f} KB{'・%d ページ' % kept['pages'] if kept.get('pages') else ''}）を、この会話の資料として保存しました。"
+            f"{cut}{link}{kept.get('note') or '次の発言から、この資料について聞けます。'}"), {**record, "file": name, "bytes": saved.size}
+
 
 HF_MODELS = "huggingface_models"
 TOOL_HF_MODELS = {

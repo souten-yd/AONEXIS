@@ -16,11 +16,5 @@ class AssistantPlan(BaseModel):
     max_iterations: int = Field(default=3, ge=1, le=5)
     # tools: 道具を使えるモデルで、機能の判定を省いて対話として送った（調べるかはモデルが道具で決める）
     decided_by: Literal["rule", "llm", "fallback", "tools"] = "llm"
-    # 調べる深さ。web=速い、academic/research=標準、deep=深い。チャットなどは None
-    depth: Literal["quick", "standard", "deep"] | None = None
-
-
-class ResearchEvaluation(BaseModel):
-    sufficient: bool
-    reason: str = Field(default="", max_length=200)
-    next_steps: list[ResearchStep] = Field(default_factory=list, max_length=3)
+    # 調べる深さ（research_levels.LEVELS）。deep は前の版の画面・保存した計画の値。チャットなどは None
+    depth: Literal["quick", "standard", "thorough", "deep"] | None = None

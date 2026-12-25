@@ -31,6 +31,7 @@ logger = logging.getLogger("control_deck.web_collector.crawl")
 KIND = "web.crawl"
 IMPORT_KIND = "web.crawl_import"
 MAX_PAGE_CHARS = 200_000
+RENDER_S = 45          # ブラウザで読む 1 ページの締め切り（起動・描画・本文の取り出し）
 BLOCKED_STREAK = 3     # 401/403 が続けて返ったら（アクセスを断られている）巡回を止める
 ROOT_NOTES = {
     "robots_denied": "入口のページは、サイトが機械での取得を断っています", "blocked": "入口のページを断られました（ログインが要る・許可されていない）",
@@ -193,7 +194,11 @@ async def _read_html(t: crawl_http.CrawlTransport, url: str, html: str) -> dict:
         if not await asyncio.to_thread(browser.is_enabled):
             return {**page, "status": "needs_js"} if len(page["markdown"].strip()) < js_detect.EMPTY_CHARS else page
         await t.pause()                            # ブラウザもサイトへの 1 回の訪問として、間隔と回数に数える
-    return await fetch._maybe_render(page, html, "article", t.policy, 30, MAX_PAGE_CHARS)
+    try:
+        async with asyncio.timeout(RENDER_S) as clock:
+            return await fetch._maybe_render(page, html, "article", t.policy, MAX_PAGE_CHARS, clock)
+    except TimeoutError:
+        return page if len(page["markdown"].strip()) >= js_detect.EMPTY_CHARS else {**page, "status": "timeout"}
 
 
 async def run_crawl(job: jobs.Job | None, cid: str) -> dict:
@@ -314,7 +319,7 @@ async def import_pages(job: jobs.Job | None, cid: str, collection: str, urls: li
         ext_id = f"web:{row['url']}"
         try:
             if row["kind"] == "pdf":
-                out = await register.ingest_file(collection, files_dir(cid) / f"{row['sha256']}.pdf", title=row["title"], url=row["url"], ext_id=ext_id,
+                out = await register.ingest_file(collection, files_dir(cid) / f"{row['sha256']}.pdf", title=row["title"], source=row["url"], url=row["url"], ext_id=ext_id,
                                                  describe_figures=False)   # 一度に何十件も入り得る。図の説明（手元の画像モデル）は作り直しの計画が後から拾う
             else:
                 page = await _to(q.page, cid, row["url"])

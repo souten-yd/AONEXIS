@@ -175,6 +175,19 @@ def test_deep_research_source_local_with_lock_reaches_protected(corpus):
     assert {"book", "idea"} <= _names(corpus, {g["meta"]["ref"] for g in got}) and "prohibited" not in _names(corpus, {g["meta"]["ref"] for g in got})
 
 
+def test_deep_research_without_lock_leaves_protected_out_and_says_so(corpus):
+    """目的: 鍵の無い会話の調査に、守る資料を出さない。
+    根拠: 調査の検索は子の task で動き、読んだ後に付ける鍵が親へ届かない。守る資料を読んだ調査が、そのまま Web を調べ続け、会話も秘密にならなかった（2026-12-25 点検）。
+    対象: research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。"""
+    from app.workflows import research_tools
+
+    notes: list[str] = []
+    got = _names(corpus, {g["meta"]["ref"] for g in asyncio.run(research_tools.knowledge_search(WORD, consumer="local", locked=False, notes=notes))})
+    assert "public" in got and not got & {"book", "idea", "standard", "prohibited"} and notes == [research_tools.PROTECTED_LEFT_OUT]
+    asyncio.run(research_tools.knowledge_search(WORD, consumer="local", locked=True, notes=(quiet := [])))
+    assert quiet == []
+
+
 # ---- 表（データ）を差し替えたら判定が変わる（R5） ----
 
 def test_rule_table_override_changes_decision(corpus, tmp_path, monkeypatch):

@@ -353,39 +353,56 @@ def test_single_url_import_also_respects_the_refusal(admin_client, monkeypatch):
     from app.knowledge import intake
 
     async def refused(url, **_):
-        return robots.Verdict(False, "denied", "robots.txt が / の取得を断っています")
+        return False, f"closed.test は、このページの機械での読み取りを断っています（robots.txt）。{robots.HOW_TO_ALLOW}"
 
-    monkeypatch.setattr(robots, "verdict", refused)
+    monkeypatch.setattr(robots, "check", refused)
     intake.create_collection("web-single-test")
     for path in ("/api/v1/knowledge/collections/web-single-test/ingest-jobs", "/api/v1/knowledge/collections/web-single-test/documents",
                  "/api/v1/patents/literature"):
         r = admin_client.post(path, json={"url": "https://closed.test/x"}, headers=CSRF_HEADERS)
-        assert r.status_code == 409 and r.json()["detail"] == {"code": "robots_denied", "host": "closed.test", "message": "robots.txt が / の取得を断っています"}, path
+        assert r.status_code == 409, path
+        assert r.json()["detail"] == {"code": "robots_denied", "host": "closed.test", "message": "closed.test は、このページの機械での読み取りを断っています（robots.txt）。"}, path
 
 
-def test_pdf_url_goes_through_the_pdf_reader(monkeypatch):
-    """PDF の URL は、文字だけを抜かずに PDF の読み取り（図・表・ページの画像）へ渡す。同じ URL は置き換える名前を持つ。"""
-    from app.knowledge import intake
+def test_patent_literature_reads_a_pdf_url_with_the_pdf_reader(admin_client, monkeypatch):
+    """目的: 特許文献の URL が PDF なら、文字だけを抜かずに原本を取り、Knowledge と同じ PDF の読み取り（図・表・ページの画像）へ渡すこと。
+    公開と印を付けない文献は、自分の案件の資料として入ること。同じ URL は置き換える名前を持ち、一時の写しは消えること。
+    評価: 取得と読み取りを差し替え、渡した中身・区分・残ったファイルを見る。"""
+    from app.jobs import service as jobs
+    from app.knowledge import upload
     from app.knowledge.reader import register
-    from app.web_collector import fetch
-    from app.workflows import knowledge_router
+    from app.web_collector import save as web_save
+    from app.workflows import scrape_tools
 
-    async def allowed(url, **_):
-        return robots.Verdict(True, "allowed")
+    url, got = "https://a.test/files/spec.pdf", {}
 
-    async def pdf(url, **_):
-        return PDF
+    async def allowed(target, **_):
+        return True, ""
 
-    got = {}
+    async def is_pdf(target, *_, **options):
+        assert options["stop_at_pdf"]
+        return None
 
-    async def ingest(collection, path, **options):
-        got.update(options, body=path.read_bytes())
+    async def original(target, folder, **_):
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "spec.pdf").write_bytes(PDF)
+        return web_save.Saved(folder / "spec.pdf", len(PDF), target, "application/pdf")
+
+    async def ingest(collection, path, *, admission, job, **options):
+        got.update(options, collection=collection, body=path.read_bytes(), idea=admission.policy.get("patent_idea"))
         return {"doc_id": 1}
 
-    monkeypatch.setattr(robots, "verdict", allowed)
-    monkeypatch.setattr(fetch, "fetch_pdf", pdf)
+    monkeypatch.setattr(robots, "check", allowed)
+    monkeypatch.setattr(scrape_tools, "fetch_document", is_pdf)
+    monkeypatch.setattr(web_save, "save_url", original)
     monkeypatch.setattr(register, "ingest_file", ingest)
-    intake.create_collection("web-pdf-test")
-    body = knowledge_router.DocumentAdd(url="https://a.test/files/%E4%BB%95%E6%A7%98%E6%9B%B8.pdf")
-    asyncio.run(knowledge_router._ingest_body("web-pdf-test", body, None))
-    assert got == {"source": body.url, "url": body.url, "ext_id": f"web:{body.url}", "title": "仕様書", "body": PDF}
+    r = admin_client.post("/api/v1/patents/literature", json={"url": url, "title": "仕様書"}, headers=CSRF_HEADERS)
+    assert r.status_code == 201, r.text
+    for _ in range(400):
+        job = jobs.get(r.json()["job_id"])
+        if job.status not in ("queued", "running"):
+            break
+        time.sleep(0.025)
+    assert job.status == "succeeded", job.error
+    assert got == {"collection": "patent-literature", "body": PDF, "title": "仕様書", "source": url, "url": url, "ext_id": f"web:{url}", "idea": True}
+    assert not [p for p in upload.root().rglob("*") if p.is_file()]

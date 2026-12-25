@@ -4,6 +4,7 @@
 - RSS が持つ画像（media:content・enclosure・本文の最初の img）は sources.parse_feed が先に取る。ここはそれでも無かった記事の分。
 - 対象は **新しく入った記事だけ**・1 回の取得で最大 MAX_PER_RUN 件・同時 CONCURRENCY・1 件 PER_ITEM_SECONDS 秒・先頭 READ_BYTES だけ読む。
 - 通信は web_collector.egress.guarded_client（私的・内部のアドレスは断る。リダイレクトは各段を検査して追う）。http/https だけ。
+- 記事のページを読む前に、各段で robots.txt の関所（web_collector/robots.check）を通る。断っているサイトの記事は、画像なしのまま（画像の生成へ回る）。
 - 取れなかった記事にも image_tried の印を付け、再試行しない。保存するのは画像の URL だけ（画像そのものはブラウザが読む）。
 - リリース（GitHub の汎用の画像）・出来事は対象にしない。Google ニュースの転送 URL は gnews.resolve で元の記事の URL を解いてから取る（解けなければ諦める。記事の url は変えない）。
 - 対象は新着と、画像を試していない古い記事（新しい順に最大 BACKFILL_PER_RUN 件。2026-11-24 利用者の本番: 既存 860 件が image_tried=0 のまま）。1 回で合わせて MAX_PER_RUN 件まで。
@@ -76,7 +77,7 @@ def extract_image(markup: bytes | str, base_url: str) -> str | None:
 
 async def fetch_page_image(url: str) -> str | None:
     """記事のページの先頭だけ読んで画像の URL を返す。取れない・内部のアドレス・大きすぎる等は None（例外は投げない）。"""
-    from app.web_collector import egress
+    from app.web_collector import egress, robots
 
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname or gnews.is_google_news(url):
@@ -85,6 +86,8 @@ async def fetch_page_image(url: str) -> str | None:
     try:
         async with egress.guarded_client(timeout=PER_ITEM_SECONDS, headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml;q=0.9,*/*;q=0.5"}) as client:
             for _ in range(MAX_REDIRECTS + 1):
+                if not (await robots.check(current, agent="ControlDeckNews"))[0]:
+                    return None
                 async with client.stream("GET", current) as resp:
                     nxt = egress.redirect_target(current, resp)
                     if nxt is not None:

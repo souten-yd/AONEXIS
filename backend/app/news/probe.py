@@ -3,7 +3,7 @@
 2026-11-24 利用者「任意のサイトのクロール機能を追加できるのか、サイト追加後に通信確認みたいなことがあるといい」。
 - 取得は既存の安全な取得（web_collector/egress.guarded_client。内部アドレスの遮断・大きさ・時間の上限）だけを使う。新しい生の httpx は書かない。
 - ログインが要る・ロボット確認（403/429/チャレンジのページ）のサイトは、すり抜けない。理由を言って止まる。
-- 巡回は robots.txt とサイトごとの設定（web_collector/robots）を守る。同じサイトの中の 1 ページ（一覧）だけを読み、
+- 巡回は robots.txt とサイトごとの設定を守る（判定は Web から集めるときと同じ web_collector/robots.verdict。設定「断っているサイトも読む」では変わらない）。同じサイトの中の 1 ページ（一覧）だけを読み、
   1 回の件数と取得の頻度に上限がある。記事のページ自体は巡回しない。
 - 失敗の理由は code（dns・timeout・blocked・login・notfound・http・redirect・format・robots・private・toolarge・connect）で返す。
 """
@@ -83,7 +83,7 @@ async def http_fetch(url: str, *, timeout: float = FETCH_TIMEOUT) -> tuple[int, 
     """1 回の GET（リダイレクトは追わない）。(status, headers, 本文)。例外は ProbeError。"""
     import httpx
 
-    from app.web_collector import egress, robots
+    from app.web_collector import egress
 
     try:
         async with egress.guarded_client(timeout=timeout, headers={"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,application/xml,application/rss+xml,*/*;q=0.8"}) as client:
@@ -318,16 +318,7 @@ def list_links(text: str, base: str, limit: int = PAGE_ITEMS) -> list[dict]:
 
 async def robots_allows(url: str) -> bool:
     """このページを巡回してよいか。判定（robots.txt・サイトごとの設定）は web_collector/robots の 1 か所。"""
-    async def get(target: str) -> tuple[int, dict, bytes]:
-        try:
-            got = await fetch(target)
-        except ProbeError as exc:
-            if exc.status is None:
-                raise
-            return exc.status, {}, b""
-        return got.status, {}, got.body
-
-    return (await robots.check(url, agent=UA.partition("/")[0], get=get))[0]
+    return (await robots.verdict(url, agent=UA)).allowed
 
 
 def blocked_page(f: Fetched) -> ProbeError | None:

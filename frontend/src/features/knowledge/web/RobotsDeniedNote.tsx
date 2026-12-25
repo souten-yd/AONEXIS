@@ -13,7 +13,7 @@ export function RobotsDeniedNote({ host, url, onOpen, onNavigate }: {
 }) {
   return (
     <div role="alert" data-testid="robots-denied" className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-100">
-      <p>このサイト{host ? `（${host}）` : ""}は bot の巡回を断っています（robots.txt）。既定では取りに行きません。</p>
+      <p>このサイト{host ? `（${host}）` : ""}は、機械での読み取りを断っています（robots.txt）。既定では取りに行きません。</p>
       {onOpen
         ? <button type="button" className={action} onClick={onOpen} data-testid="robots-denied-open">サイトの設定を変える</button>
         : <Link className={action} to={`/knowledge?tab=add&collect=${encodeURIComponent(url)}`} onClick={onNavigate} data-testid="robots-denied-open">サイトの設定を変える（Knowledge › 入れる）</Link>}

@@ -45,7 +45,7 @@ export async function mockModelsWorld(page: Page): Promise<{ puts: Record<string
     snapshot.compaction_windows = aliases;
     snapshot.context_budgets = aliases.map((a) => ({
       alias: a.alias, name: a.name, window: a.window, output_tokens: Math.round(a.window / 10),
-      research_evidence_chars: Math.min(390000, a.window * 2), research_report_tokens: Math.min(32768, a.window / 4), research_max_sources: 12,
+      research_evidence_chars: Math.min(390000, a.window * 2),
       search_pages: 8, investigate_calls: 6, rag_top_k: 6, rag_chars: 24000, handoff_chars: 48000,
     }));
     last = snapshot;
