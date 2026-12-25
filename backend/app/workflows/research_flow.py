@@ -369,7 +369,7 @@ async def _table(query: str, flow: rbud.Budget, plan: Any, suggested: str, repor
             emit("compare_suggest", "複数の対象を並べて比べる問いです。結果の形を「表」にして調べ直すと、項目をそろえた表にできます", rounds)
         return report, None, record
     if not allowed:
-        return report, None, {**record, "skipped_reason": "no_web"}
+        return report, None, {**record, "skipped_reason": rcmp.blocked() or "no_web"}
     try:
         got = await rcmp.run_compare(query, complete=complete, web_search=web_search, page_fetch=page_fetch, n=flow.entities,
                                      emit=lambda phase, label, **d: emit(phase, label, rounds, **d), seed_queries=list(plan.search_queries),
@@ -396,7 +396,7 @@ async def _graph(flow: rbud.Budget, dig: asyncio.Task | None, suggested: str, re
     if dig is None:
         if suggested == "graph":
             emit("dig_suggest", "仕組み・原理を問う問いです。結果の形を「つながりの図」にして調べ直すと、鍵の概念とそのつながりを図にできます", rounds)
-        return report, None, {"ran": False, "skipped_reason": "no_web"} if flow.concepts and not allowed else None
+        return report, None, {"ran": False, "skipped_reason": rcon.blocked() or "no_web"} if (flow.concepts or flow.shape == "graph") and not allowed else None
     try:
         got = await dig
     except Exception as exc:  # noqa: BLE001  掘る段の失敗で調査全体を落とさない
