@@ -260,6 +260,19 @@ def dropped_setting(claim: str, sentences: list[str]) -> str:
     return ""
 
 
+_SELF = re.compile(r"\b(?:we|our|this (?:paper|study|work))\b|提案手法|提案する|本研究|本論文|本手法|本稿|この論文", re.I)
+_TOPIC = re.compile(r"は|によると|によれば")
+
+
+def nameless(claim: str, evidence: str, title: str) -> str:
+    """「提案手法は…」「…を 2.2 倍に向上させた」のように、だれの話かが無い文に足す出所（「〇〇」より）。根拠の文が「我々・本研究」と自分を指しているときだけ。
+    書き手に名前へ直させると、資料に無い主語を作った（2026-12-25 の実測: 「DuckDuckGo は」）ので、題名をそのまま足す。"""
+    title = re.sub(r"【[^】]*】|^\s*PDF\b|\s*(?:[|｜]| [-–] ).*$|\s*\.{3}\s*$", "", title).strip()
+    if len(title) < 8 or "「" in title or not (_SELF.search(claim) or _SELF.search(evidence) and not _TOPIC.search(claim)):
+        return ""
+    return f"「{title if len(title) <= 40 else title[:40].rstrip() + '…'}」より"
+
+
 def whole(shelf: Shelf, n: int, s: int) -> str:
     """文の全体。PDF の改行で途中で切れた文（終わりの句点が無い）は、次の文とつなぐ。"""
     text = shelf.text(n, s)

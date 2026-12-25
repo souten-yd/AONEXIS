@@ -317,7 +317,8 @@ class Checker:
         """LLM を使わずに分かる、文が落とした条件（そのまま足せる形。無ければ空）。"""
         pointed = [rj.whole(self.shelf, *p) for p in points]
         around = " ".join(self.shelf.text(n, s + d) for n, s in points for d in (-1, 0, 1))
-        return "、".join(rj.left_out(text, points, self.shelf)[:2]) or rj.dropped_guess(text, " ".join(pointed)) or rj.dropped_rival(text, around) or rj.dropped_setting(text, pointed)
+        return "、".join(rj.left_out(text, points, self.shelf)[:2]) or rj.dropped_guess(text, " ".join(pointed)) or rj.dropped_rival(text, around) or rj.dropped_setting(text, pointed) \
+            or (rj.nameless(text, " ".join(pointed), self.shelf.title(points[0][0])) if points else "")
 
     def _mend(self, claim: dict, reply: rj.Reply) -> tuple[str, list[Point], str]:
         """落とした条件を文に足し、後の検査を通した (判定, 決め手の文, 理由)。

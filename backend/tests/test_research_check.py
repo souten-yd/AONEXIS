@@ -247,6 +247,18 @@ def test_where_a_figure_holds_is_added_without_asking(text, page, want):
     assert claim["text"] == (want or text) and claim["verdict"] == "supported"
 
 
+@pytest.mark.parametrize("claim,evidence,title,want", [
+    ("既存の方式と比べて推論を最大2.2倍に速めた。", "Our solution beats the older one with up to 2.2x improvement.", "Exploiting Expert Affinity for Inference ...", "「Exploiting Expert Affinity for Inference」より"),
+    ("提案手法は、推論を速める。", "提案手法は、推論を速める。", "PDF 【2026年】専門家の配置を工夫した推論の高速化 | 学会", "「専門家の配置を工夫した推論の高速化」より"),
+    ("MoEShard は、推論を速める。", "We introduce MoEShard, a faster system.", "Accelerating Inference with Sharding", ""),
+    ("量子化により、計算を減らせる。", "Quantization reduces the compute.", "What is quantization?", ""),
+])
+def test_a_row_without_a_name_gets_the_title_of_its_source(claim, evidence, title, want):
+    """根拠: 論文の「我々の手法は」が、だれの話か分からない行になった（2026-12-25 の採点で 11 件中 3 件）。書き手に名前へ直させると、資料に無い主語（「DuckDuckGo は」）を作った。
+    評価: 根拠の文が自分を指していて、行に名前が無いときだけ、題名（飾りと媒体の名前を除く）を足す。"""
+    assert rj.nameless(claim, evidence, title) == want
+
+
 def test_a_reply_that_only_repeats_the_row_or_borrows_a_date_is_not_added():
     """実物: 「業界標準となった（業界標準になった）」「…（2026年11月6日の値）」（前の文にある、情報を確かめた日）「…（More Agents…」の報告）」。"""
     for lack in ("業界の標準になった", "現在", "Many Agents」の報告", "例として挙げられているもの", "卸売業(売上高 約1,000億円", "補助金が交付されており", "密なモデルと比べた値"):      # 最後は、数値の無い主張に付いた数値の条件

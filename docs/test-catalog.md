@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6447 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6448 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -6825,6 +6825,7 @@
 - `test_a_sentence_followed_by_a_caveat_is_shown_to_the_llm` — 語も数値もそのまま写した文でも、すぐ後の文が断りなら決まりだけで通さない。
 - `test_the_rival_named_in_the_sentence_before_is_added` — 根拠: 「2〜3.2 倍になる」の比べた相手（PyTorch）は 1 つ前の文にしか無く、LLM は支持と答えた（2026-12-25 の採点）。評価: 名前で書いてある相手だけを足し、もう比べ方を書いた文・速さの話でない文には足さない。
 - `test_where_a_figure_holds_is_added_without_asking` — 根拠: 「1.42 倍」（入力を読む段だけの値）・「11.1 万円」（推計）の条件を、LLM は 3 通りの頼み方のどれでも安定して拾わなかった（2026-12-25 の実測）。
+- `test_a_row_without_a_name_gets_the_title_of_its_source` — 根拠: 論文の「我々の手法は」が、だれの話か分からない行になった（2026-12-25 の採点で 11 件中 3 件）。書き手に名前へ直させると、資料に無い主語（「DuckDuckGo は」）を作った。
 - `test_a_reply_that_only_repeats_the_row_or_borrows_a_date_is_not_added` — 実物: 「業界標準となった（業界標準になった）」「…（2026年11月6日の値）」（前の文にある、情報を確かめた日）「…（More Agents…」の報告）」。
 - `test_tables_and_graphs_keep_the_short_question` — 表の升・図の線は短い決まった形なので、条件を足す指示も、文の書き換えもしない（足すと、升に入らない）。
 - `test_another_sentence_with_the_same_figure_is_shown` — 数値の条件（比べた相手・対象の部門）は、離れた別の文に書いてあることがある。年だけが同じ文は選ばない。
@@ -10991,7 +10992,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7074・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
+- 試験ファイル 781・試験 7075・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
 - 対象が消えた試験（統廃合の候補）: 161 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

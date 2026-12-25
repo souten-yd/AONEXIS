@@ -424,4 +424,6 @@ def test_sources_about_something_else_are_not_handed_to_the_writer():
     web = [{"url": f"https://a.test/{i}", "round": 1} for i in range(12)]
     assert rsc.read("1 火災の検知\n2 画像\n3 工場", "給湯機", web) == {1: "火災の検知", 2: "画像"}
     assert rsc.read("1 火災の検知\n2 画像", "給湯機", [{"url": "https://a.test/", "round": 0}, {"url": "file:手元.md", "round": 1}, *web]) == {}
+    places = [{"url": f"https://a.test/{i}", "round": 1, "title": t} for i, t in enumerate(["Battery Rebates in 2026", "神奈川県の補助金", "Battery Subsidies in Japan", *"あいうえおかきくけこさしすせそ"])]
+    assert rsc.read("1 アメリカの補助金\n2 神奈川県の補助金\n3 海外の補助金\n4 2027年の制度", "日本の家庭の給湯機", places) == {1: "アメリカの補助金"}      # 対象の国の資料を、場所の取り違えで外さない
     assert rsc.without([1, 2], {1: "", 2: ""}) == [1, 2] and rsc.without([1, 2, 3], {1: ""}) == [2, 3]
