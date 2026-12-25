@@ -331,6 +331,11 @@ def delete_instance(alias: str) -> dict:
         return result
 
 
+# 会話の続きで、前と同じ前置きを読み直さない（4,000 トークンの続きが 5.0 → 3.1 秒。2026-12-25 実測）。会話の中身をディスクへ書かないので、メモリーの中だけに
+# 直近の 2 つを 2 GB まで持つ。メモリーの余裕が足りないときは、MLX の側が貯めるのをやめて普通に読む（3 万 5 千トークンでは貯めなかった）
+PREFIX_CACHE = {"APC_ENABLED": "1", "APC_MEMORY_MAX_GB": "2", "APC_DISK_ENABLED": "0"}
+
+
 # ---- 起動と停止 -----------------------------------------------------------------------------
 
 def memory_problem(cfg: dict) -> str:
@@ -374,7 +379,7 @@ def _start(alias: str) -> tuple[bool, str]:
         sd.write_unit(_unit(alias), sd.build_unit_content(
             name=f"MLX {alias}", exec_argv=launch_args(alias, cfg), working_directory=str(link.parent),
             environment={"HF_HUB_OFFLINE": "1", "TRANSFORMERS_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1",
-                         "HF_HOME": str(root() / "hf"), "APC_DISK_ENABLED": "0"},
+                         "HF_HOME": str(root() / "hf"), **PREFIX_CACHE},
             restart_policy="no", stop_timeout_seconds=30, stdout_path=log, stderr_path=log))
     except (MlxError, OSError, ValueError) as exc:
         return False, str(exc)
