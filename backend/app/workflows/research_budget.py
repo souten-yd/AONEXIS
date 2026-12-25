@@ -55,9 +55,9 @@ _TABLE = [
 ]
 TABLE: dict[tuple[str, str], Budget] = {(b.level, b.shape): b for b in _TABLE}
 
-# 外へ調べに行けない調べ（手元のコード・守る資料・秘密の会話）は、これまでの 6 章の書き方のまま。時間は設定 verify_minutes だけで区切る
-_LOCAL = Budget("standard", rounds=4, calls=48, overview=False, verify_key_only=False, followup=True)
-LOCAL: dict[str, Budget] = {"standard": _LOCAL, "thorough": replace(_LOCAL, level="thorough", rounds=6, calls=MAX_CALLS)}
+# 外へ調べに行けない調べ（手元のコード・守る資料・秘密の会話）。資料は少なく長いので、1 件から多めに読む。時間は設定 verify_minutes だけで区切る
+_LOCAL = replace(_STANDARD, sources=40, fetch=0, full_chars=2_000, verify_s=0, limit_s=0)
+LOCAL: dict[str, Budget] = {"standard": _LOCAL, "thorough": replace(_LOCAL, level="thorough", rounds=3, calls=48, full_chars=4_000)}
 
 
 def choose(level: str, shape: str = "auto", *, local: bool = False) -> Budget:

@@ -18,7 +18,7 @@ from app.workflows.research_relevance import is_japanese
 Search = Callable[[str, int], Awaitable[list[dict]]]
 SearchFrom = Callable[[str, str, int], Awaitable[list[dict]]]
 
-WEB_RESULTS, PAPER_RESULTS = 10, 8
+WEB_RESULTS, PAPER_RESULTS, LOCAL_RESULTS = 10, 8, 12
 WEB_ROOM = (12, 6)      # 1 周目と 2 周目の一般検索の本数の上限。SearXNG の無い機械（DuckDuckGo だけ）では research_tools.DUCK_ROOM まで減らす
 LOCAL = ("rag", "knowledge", "local_code", "patent", "market")      # 渡された専用の検索の関数が受け持つ情報源
 # 検索元 → 利用者が選ぶ情報源の名前。選ばれていない物へは問い合わせない
@@ -76,8 +76,9 @@ def first_asks(outline: Outline, allowed: list[str] | set[str], room: int = WEB_
         names = list(dict.fromkeys([*names, *ONLY_PAPERS]))
         asks += [Ask("openalex", a.query, PAPER_RESULTS, i) for i, a in enumerate(outline.aspects) if not is_japanese(a.query)][:3]
     asks += _papers(outline, names)
-    local_queries = [(-1, q) for q in outline.ja[:1] or outline.en[:1]] + [(i, a.query) for i, a in enumerate(outline.aspects[:2])]
-    asks += [Ask(name, q, 5, i) for name in LOCAL for i, q in local_queries]
+    only_local = not {NEEDS[name] for name in ("web", *ONLY_PAPERS, "github")} & set(allowed)      # 手元だけの調べでは、観点ごとに引く
+    local_queries = [(-1, q) for q in outline.ja[:1] or outline.en[:1]] + [(i, a.query) for i, a in enumerate(outline.aspects[:None if only_local else 2])]
+    asks += [Ask(name, q, LOCAL_RESULTS if only_local else 5, i) for name in LOCAL for i, q in local_queries]
     return [a for a in dict.fromkeys(asks) if NEEDS[a.source] in allowed]
 
 

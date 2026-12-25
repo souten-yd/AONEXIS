@@ -103,6 +103,7 @@ class Group(NamedTuple):
     title: str
     numbers: list[int]                                # 渡す資料の番号（1 始まり）
     about: str = ""                                   # 書き手に見せる観点の説明（空なら title）
+    each: int = 1                                     # 1 件の資料から書き出す行の数の上限（資料が少ない調べでは増やす）
     chapter: Callable[[list[dict], Callable[[dict], str]], str] | None = None
 
 
@@ -218,10 +219,10 @@ SYSTEM = (
 )
 # 文の番号を先に書かせる。文の終わりに付けさせると、同じ項目を上限まで繰り返す暴走が 8 観点中 2 つで起きた（2026-12-25 Mac の Gemma 4 26B）
 LIST_RULES = (
-    "この観点について、下の資料から分かることを、1 件の資料につき 1 行ずつ書き出してください。\n"
+    "この観点について、下の資料から分かることを、{rows}書き出してください。\n"
     "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を日本語の 1 文（80 字以内。英語の資料も日本語に訳す）で書く。例:\n"
     "12.3 〇〇の価格は 2025 年に △△ 円だった。\n"
-    "- その資料にしか無い、いちばん役に立つことを 1 つだけ選ぶ。数値・固有名・時期など、具体的なことを優先する。似た資料が続いても、まだ書いていないことを選ぶ。\n"
+    "- その資料にしか無い、役に立つことを選ぶ。数値・固有名・時期など、具体的なことを優先する。似た資料が続いても、まだ書いていないことを選ぶ。\n"
     "- 問いと関係の無い話しか載っていない資料は、「47 なし」のように、資料の番号と「なし」だけを書く。\n"
     "- 何についての話かが、その行だけで分かるように主語を書く。数値には、対象・時期・条件を付ける。\n"
     "- 題名や見出しでなく、内容の書いてある文を選ぶ。見出し・前置き・まとめは書かない。"
@@ -302,13 +303,14 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     async def one_aspect(at: int, group: Group) -> str | list[dict]:
         """観点 1 つ分の主張。書けなかったときは、報告に載せる文。"""
         aspect, numbers, about = group.title, group.numbers, group.about or group.title
+        rows = "1 件の資料につき、いちばん大事なことを 1 行ずつ" if group.each == 1 else f"1 件の資料につき 1〜{group.each} 行"
         if not numbers:
             step()
             return _nothing_found(plan, at, failed_queries)
         text, reason = await ask(listing, (
-            f"調査の問い: {query}\n観点: {about}\n\n{LIST_RULES}\n\n資料:\n{handed(numbers, about)}\n\n"
-            f"資料 {'・'.join(map(str, numbers))} の順に、1 件 1 行で、{len(numbers)} 行を書いてください。"),
-            200 + 100 * len(numbers), lambda t: bool(_items(t, set(numbers))), "出典の付いた項目がありませんでした")
+            f"調査の問い: {query}\n観点: {about}\n\n{LIST_RULES.format(rows=rows)}\n\n資料:\n{handed(numbers, about)}\n\n"
+            f"資料 {'・'.join(map(str, numbers))} の順に、" + (f"1 件 1 行で、{len(numbers)} 行を書いてください。" if group.each == 1 else "書いてください。")),
+            200 + 100 * len(numbers) * group.each, lambda t: bool(_items(t, set(numbers))), "出典の付いた項目がありませんでした")
         if reason:      # 集めた資料は捨てず、題名だけでも並べる
             missing.append({"title": aspect, "reason": reason})
             step()

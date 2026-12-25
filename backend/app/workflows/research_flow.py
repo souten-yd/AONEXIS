@@ -32,6 +32,7 @@ NEXT_PAGES = 0.75          # 2 周目に読むページの数（1 周目に対�
 REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数（問いが名指しした物は 3 つまで）
 WORDS_TITLE = "新しく見えてきたこと"
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
+LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
 URL_RE = re.compile(r"https?://[^\s<>()\]\[\"']+")
 
 
@@ -162,7 +163,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     assessment = dr.DeepAssessment(gaps=gaps)
     report, metrics = await rbroad.write(
         query, plan, selected, assessment, limits, c_write, clock=clock, full_chars=flow.full_chars, max_context_chars=max_evidence_chars,
-        failed_queries=[s["query"] for s in web_failed], llm_parallel=llm_parallel, checker=checker, groups=group(outline, selected, words),
+        failed_queries=[s["query"] for s in web_failed], llm_parallel=llm_parallel, checker=checker, groups=group(outline, selected, words, local=set(allowed) <= set(rs.LOCAL)),
         section_progress=lambda done, total: emit("synthesize_sections", "レポートの章を作成", rounds, sections_done=done, sections_total=total),
         section_missing=lambda done, total, items: emit("synthesize_missing", "書けなかった章: " + "、".join(m["title"] for m in items), rounds,
                                                         sections_done=done, sections_total=total, sections_missing=[m["title"] for m in items]),
@@ -265,7 +266,7 @@ def _why_empty(searches: list[dict]) -> str:
 
 # ---- 書く ----
 
-def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> list[rbroad.Group]:
+def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], local: bool = False) -> list[rbroad.Group]:
     """観点ごとの資料の番号（1 始まり）と、新しい言葉の章。観点の検索で見つけた資料はそこへ、問い全体の検索の資料は語の重なる観点へ。
     資料の無い観点も残す（報告に「見つからなかった」と書く）。"""
     from app.workflows.claim_check import _terms
@@ -286,6 +287,10 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word]) -> l
         own = _terms(f"{sources[n - 1].get('title', '')} {sources[n - 1].get('query', '')}")
         groups[max(range(len(groups)), key=lambda i: (len(own & terms[i]), -len(groups[i])))].append(n)
     out = [rbroad.Group(a.name, g) for a, g in zip(outline.aspects, groups)]
+    if local:      # 手元の資料は少なく長い。観点ごとに近い物を選び、同じ資料を何度でも使う
+        have = [_terms(f"{s.get('title', '')} {s.get('snippet', '')}") for s in sources]
+        near = [sorted(range(len(sources)), key=lambda n: (-len(t & have[n]), n))[:LOCAL_NEAR] for t in terms]
+        out = [rbroad.Group(a.name, sorted(n + 1 for n in g), each=LOCAL_ROWS) for a, g in zip(outline.aspects, near)]
     keys = {s.get("key"): n for n, s in enumerate(sources, 1)}
     for at, word in enumerate(words):      # その言葉を見つけた元の資料も渡す
         roots = [keys[k] for k in word.sources if k in keys]
