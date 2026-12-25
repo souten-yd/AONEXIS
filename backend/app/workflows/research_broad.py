@@ -19,6 +19,7 @@ from app.workflows import research_arrange as ra
 from app.workflows import research_conclude as rcc
 from app.workflows import research_next as rnext
 from app.workflows import research_rows as rr
+from app.workflows import research_scope as rsc
 from app.workflows.research_check import DROP, WRITE_FIRST, Checker
 
 logger = logging.getLogger("control_deck.deep_research")
@@ -183,7 +184,8 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     own_chapter = {g.title for g in groups if g.chapter}
     elsewhere = [0] * len(groups)      # 同じ行がほかの観点にあるので載せなかった行の数
     over = 0                           # 1 つの観点の上限で載せなかった行の数
-    scope = f"対象: {plan.intent['target']}\n" if plan.intent.get("target") else ""
+    target = str(plan.intent.get("target") or "")
+    scope = f"対象: {target}\n" if target else ""
     listing = clock.wrap(complete, LIST_PART)
     concluding = clock.wrap(complete, CONCLUDE_PART, at_least=MIN_CONCLUDE_S)
 
@@ -282,7 +284,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         record: dict = {"dropped": [], "moved": 0, "differ": 0, "failed": ""}
         if len(rows) < ra.MIN_ROWS:
             return parts, [], record
-        text, record["failed"] = await ask(clock.wrap(complete, CHECK_PART), ra.prompt(query, [(groups[i].title, [c["text"] for c in parts[i]]) for i in at], plan.intent.get("target", "")), ra.MAX_TOKENS, bool, "",
+        text, record["failed"] = await ask(clock.wrap(complete, CHECK_PART), ra.prompt(query, [(groups[i].title, [c["text"] for c in parts[i]]) for i in at], target), ra.MAX_TOKENS, bool, "",
                                            system=ra.SYSTEM)
         lead = {n for n, (i, _) in enumerate(rows) if groups[i].chapter}      # 新しい言葉の章の行は、その言葉の説明なので、その章の中だけで寄せ、外さない（問いに直には答えないので「外す」に挙がりやすい）
         changes = ra.read(text, len(rows), len(at), lead)
@@ -318,6 +320,11 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
 
     if section_progress:
         section_progress(0, total)
+    away: dict[int, str] = {}      # 対象とは別の物の話なので、書き手に渡さない資料
+    if target and any(map(rsc.found_by_search, sources)) and not clock.over(LIST_PART):
+        text, _ = await ask(listing, rsc.prompt(query, target, sources), rsc.MAX_TOKENS, bool, "", rsc.SYSTEM)
+        away = rsc.read(text, target, sources)
+        groups = [g._replace(numbers=rsc.without(g.numbers, away)) for g in groups]
     parts = await asyncio.gather(*(one_aspect(i, g) for i, g in enumerate(groups)))
     if len(missing) == sum(bool(g.numbers) for g in groups) and not clock.hit:
         raise RuntimeError(f"Deep Researchの章をどれも生成できませんでした（{missing[0]['reason'] if missing else '資料なし'}）")
@@ -360,7 +367,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         if not user or clock.over(CONCLUDE_PART):
             return {}
         text, _ = await ask(concluding, user, 200, bool, "", rnext.SEEK_SYSTEM)
-        found = rnext.found(text, asked, checker.shelf)
+        found = rnext.found(text, asked, checker.shelf, [(c["text"], c["cited"]) for c in kept])
         for i, (point, said) in found.items():
             near = [c for c in kept if point[0] in _backed(c)]
             if near:
@@ -398,7 +405,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     metrics = {
         **dr.citation_metrics(report, len(sources)), "duplicates_merged": sum(bool(c.get("merged")) for c in checker.claims), "section_count": total, "completed_sections": total - len(missing),
         "possibly_truncated_sections": [], "cut_sections": [], "missing_sections": missing, "evidence": reached,
-        "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated, "over": over}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
+        "arranged": {**arranged, "joined": checker.stats["joined"], "repeated": repeated, "over": over, "away": away}, "claims_checked": claims["claims_checked"], "weak_claims": claims["weak_claims"], "supported_ratio": claims["supported_ratio"],
     }
     return report, metrics
 

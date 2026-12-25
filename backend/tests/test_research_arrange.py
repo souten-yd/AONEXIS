@@ -343,7 +343,9 @@ def test_an_item_answered_in_its_own_source_is_moved_to_the_row():
     assert "何が含まれるのか" not in last and "内訳で調べる" not in last and "いつの物か分からない" in last and "年度を、審議会" in last
     assert f"{row.rstrip('。')}（{told[:30]}）。[{at}]" in report and "- 目標価格" not in llm.seen["seek"]
     _, asked = rnext.seek(["相場が分からない。[1.1]", "番号の無い項目。"], [{"points": [(1, 1)]}], shelf := rc.Shelf(SOURCES))
-    assert list(asked) == [0] and rnext.found("1 あり 99.1 / 22 件の平均", asked, shelf) == {} == rnext.found("1 あり 1.1 / 987 件の平均", asked, shelf) == rnext.found("1 なし", asked, shelf)
+    assert list(asked) == [0] and rnext.found("1 あり 1.1 / 予算に達した", asked, shelf, []) == {0: ((1, 1), "予算に達した")}
+    for reply in ("1 あり 99.1 / 22 件の平均", "1 あり 1.1 / 987 件の平均", "1 あり 1.1 / 補助金の上限", "1 なし"):      # 3 つ目は、一覧の行の言い直し
+        assert rnext.found(reply, asked, shelf, [(FACT, [1])]) == {}, reply
 
 
 def test_rows_that_are_never_left_out_do_not_spoil_the_reply():

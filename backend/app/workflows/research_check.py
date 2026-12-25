@@ -324,9 +324,11 @@ class Checker:
                 if text and rj.after(text, "supported", points, self.shelf)[0] == "supported":
                     return self._rewrite(claim, text, points)
             return "partially_supported", points, "条件を落としている"      # 足した条件が合わなかった
-        if verdict == "supported":
-            lack = "、".join(rj.left_out(was, points, self.shelf)[:2])
         around = " ".join(self.shelf.text(n, s + d) for n, s in points for d in (-1, 0, 1))
+        if verdict == "supported":
+            lack = "、".join(rj.left_out(was, points, self.shelf)[:2]) or rj.dropped_rival(was, around)
+        elif rj.unseen_figures(lack, " ".join(self.shelf.text(n, s + d) for n, s in points for d in (0, 1))):      # 前の文の日付などを、条件と取り違えた返事
+            lack = ""
         text = rj.mended(was, lack) if verdict in ("supported", "partially_supported") and points else ""
         if text == was:      # 挙げた条件は、もう書いてある
             verdict = "supported"

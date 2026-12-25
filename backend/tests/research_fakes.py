@@ -47,7 +47,7 @@ def answer(reply, user: str) -> str:
 
 
 class FakeLlm:
-    """段の名前: plan・discover・revise・list・arrange・conclusion・next・verify と、JSON の名前そのまま（compare_scope など）。
+    """段の名前: plan・discover・revise・scope・list・arrange・conclusion・next・seek・verify と、JSON の名前そのまま（compare_scope など）。
     replies: 段 → 返事の文字列・例外・関数(依頼の文) → 返事。chapter: 観点 → 返事か例外（一覧の章だけ）。slow: 段 → 秒。verdict: 主張の文 → 判定。
     words: 見つける段が選ぶ言葉 {"term", "what", "why", "query"}（資料の本文に出てこない言葉は、候補に無いので選ばれない）。"""
 
@@ -63,7 +63,7 @@ class FakeLlm:
         if name:
             return {"research_outline": "plan", "research_discovery": "discover", "deep_research_plan": "revise"}.get(name, name)
         return ("verify" if "根拠の検査係" in system else "arrange" if "一覧を整える" in system else "list" if "\n観点: " in user
-                else "next" if "### 次に掘る所" in user else "conclusion" if "調査の編集者" in system else "seek" if "資料を引き直す係" in system else "other")
+                else "next" if "### 次に掘る所" in user else "conclusion" if "調査の編集者" in system else "seek" if "資料を引き直す係" in system else "scope" if "資料を選ぶ係" in system else "other")
 
     def of(self, kind: str) -> list[str]:
         """その段の依頼の文（指示と本文）。"""
@@ -101,6 +101,9 @@ class FakeLlm:
     def _conclusion(self, user: str) -> str:
         """一覧の先頭の 2 行を選ぶ。"""
         return "1, 2"
+
+    def _scope(self, _user: str) -> str:
+        return "なし"
 
     def _seek(self, _user: str) -> str:
         return "1 なし"

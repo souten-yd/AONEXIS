@@ -18,13 +18,14 @@ NEXT_TITLE = "分からない事と次に掘る所"
 UNKNOWN_HEAD = "### 分からない事"
 NEXT_HEAD = "### 次に掘る所"
 LIST_ONLY = "> この一覧から見た不足です。資料の全文は確かめていません。"
+SEEK_CHARS = 1_400      # 1 項目の答えを探すときに見せる字数
 THIN = 2                # 項目がこれ以下の観点は、書けていることが少ないと知らせる
 MAX_ITEMS = 5
 
 ASK = (
     "上の一覧を読み、次の 2 つを、この見出しのまま書いてください。\n"
-    f"{UNKNOWN_HEAD}\n「- 」で始まる項目を 3 つまで。問いの人が一覧を使おうとして困る所を、1 項目 1 文・70 字以内で具体的に書く。次のどれかにする。言い方が違うだけで食い違っていない所は書かない。1 つも無ければ「なし」とだけ書く。\n"
-    "・資料どうしで数値や言い分が違う所: 何が、どの値とどの値で違うか。違いの元になりそうな条件（時点・大きさ・対象・含む物）のうち、一覧に書いていない物はどれか。\n"
+    f"{UNKNOWN_HEAD}\n「- 」で始まる項目を 3 つまで。問いの人が一覧を使おうとして困る所を、1 項目 1 文・70 字以内で具体的に書く。次のどちらかにする。言い方が違うだけで食い違っていない所は書かない。1 つも無ければ「なし」とだけ書く。\n"
+    "・資料どうしで数値や言い分が違う所: 何が、どの値とどの値で違うか。違いの元になりそうな条件（時点・大きさ・対象・含む物）のうち、一覧に書いていない物はどれか。例: 工事費込みの価格は、△円とする資料と □円とする資料がある。どちらも容量がこの一覧では分からない。\n"
     "・問いに答えるのに要るのに、一覧に 1 行も無い具体的な事（何の、どんな値・時期・条件か）。\n"
     "一覧の行を使った項目には、その行の[番号]を文の終わりに付ける。「〇〇の詳細が分からない」のように、観点の名前を言い換えただけの項目は書かない。"
     "あなたが見ているのは資料の全文ではなく一覧だけなので、「資料に無い」と書かず「この一覧では分からない」と書く。\n"
@@ -73,16 +74,17 @@ def seek(items: list[str], claims: list[dict], shelf: Shelf) -> tuple[str, dict[
         numbers = {n for n, _ in points_of(item)}
         if points := list(dict.fromkeys(p for c in claims for p in c["points"] if p[1] and p[0] in numbers))[:6]:
             asked[i] = rj.Question(unmarked(item), points)
-            asked[i].shown = rj.show(shelf, asked[i], wide=True)
+            asked[i].shown = rj.show(shelf, asked[i], wide=True, room=SEEK_CHARS)
     return (f"{rj.prompt(shelf, list(asked.values()))}\n\n{SEEK_ASK}" if asked else ""), asked
 
 
-def found(raw: str, asked: dict[int, rj.Question], shelf: Shelf) -> dict[int, tuple[Point, str]]:
-    """返事 → {項目の並び: (答えのある文, 答え)}。見せていない文の番号と、その文に無い数値を持つ答えは使わない。"""
+def found(raw: str, asked: dict[int, rj.Question], shelf: Shelf, rows: list[Row]) -> dict[int, tuple[Point, str]]:
+    """返事 → {項目の並び: (答えのある文, 答え)}。見せていない文の番号・その文に無い数値を持つ答えと、項目か一覧の行にもう書いてあることを言い直しただけの答えは使わない。"""
     out, order = {}, list(asked)
+    known = {i: " ".join([q.text, *(t for t, nums in rows if {n for n, _ in q.points} & set(nums))]) for i, q in asked.items()}
     for m in re.finditer(r"(?m)^\W*(?:主張|項目)?\s*(\d{1,2})\s*[:.]?\s*あり\s*\[?(\d{1,3})\.(\d{1,3})\]?[\s\d.,\[\]]*/\s*(\S.*)$", unicodedata.normalize("NFKC", raw)):
         at, point, said = int(m[1]) - 1, (int(m[2]), int(m[3])), m[4].strip(" 。")
-        if 0 <= at < len(order) and point in asked[order[at]].shown and not rj.unseen_figures(said, shelf.text(*point)):
+        if 0 <= at < len(order) and point in asked[order[at]].shown and not rj.unseen_figures(said, shelf.text(*point)) and not rj.written(said, known.get(order[at], "")):
             out[order[at]] = (point, said)
     return out
 

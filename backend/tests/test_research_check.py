@@ -221,6 +221,23 @@ def test_a_sentence_followed_by_a_caveat_is_shown_to_the_llm():
         assert len(run(_mend(copied_text, copied_text + after + "取り付けの工事は別の業者が行います。" * 6, ["1 S 1.1"]))[1]) == asks
 
 
+def test_the_rival_named_in_the_sentence_before_is_added():
+    """根拠: 「2〜3.2 倍になる」の比べた相手（PyTorch）は 1 つ前の文にしか無く、LLM は支持と答えた（2026-12-25 の採点）。評価: 名前で書いてある相手だけを足し、もう比べ方を書いた文・速さの話でない文には足さない。"""
+    page = "The generic engine gives a 24% to 60% performance improvement over PyTorch on this cluster in our own tests. With every feature enabled the speedup gets boosted to 3.2x on the same cluster. " + "The rest of this page explains how to install the engine. " * 5
+    for text, want in {"全機能を使うと、処理は3.2倍速くなる。": "全機能を使うと、処理は3.2倍速くなる（PyTorch との比較）。", "全機能を使うと、PyTorchより3.2倍速い。": "全機能を使うと、PyTorchより3.2倍速い。"}.items():
+        assert run(_mend(text, page, ["1 S 1.2"]))[0]["text"] == want
+    assert rj.dropped_rival("価格は 3 倍になった。", "The price went over Tokyo.") == ""
+
+
+def test_a_reply_that_only_repeats_the_row_or_borrows_a_date_is_not_added():
+    """実物: 「業界標準となった（業界標準になった）」「…（2026年11月6日の値）」（前の文にある、情報を確かめた日）「…（More Agents…」の報告）」。"""
+    for lack in ("業界の標準になった", "現在", "Many Agents」の報告"):
+        assert rj.mended("この規格は、業界の標準となった。", lack) in ("", "この規格は、業界の標準となった。"), lack
+    page = "価格の情報を確認した日は2026年11月6日で、その後に変わることがあります。" + "家庭用の装置の費用は、成約した件数の中心の値で見ると約200万円前後です。" + "工事の日程は相談して決めます。" * 9
+    claim, _ = run(_mend("家庭用の装置の費用は、約200万円前後である。", page, ["1 P 1.2 / 2026年11月6日の成約の値", "1 S 1.2"]))
+    assert "11月" not in claim["text"]
+
+
 def test_tables_and_graphs_keep_the_short_question():
     """表の升・図の線は短い決まった形なので、条件を足す指示も、文の書き換えもしない（足すと、升に入らない）。"""
     judge = Judge(lambda text: "P")

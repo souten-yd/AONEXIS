@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6423 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6438 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -6734,7 +6734,7 @@
 
 ### backend/tests/test_research_arrange.py
 
-目的: 書けた一覧を整える段（同じ事実を寄せる・役に立たない行を外す・観点を移す）と、「分からない事と次に掘る所」の決まりの試験。LLM は偽物。 目的: (1) 返事の番号だけを読み、壊れた返事・外しすぎの返事では一覧を変えないこと。(2) 残す行に無い数値を持つ行は寄せないこと（情報を減らさない）。 (3) 寄せた行の出典は、その資料の文が残す文を支えると確かめられたときだけ付き、確かめられなければ元の行が残ること。(4) 照合の回数が、寄せないときより増えないこと。 (5) 複数の資料が支える行が結論の書き手に先に見え、写した結論に出典が全部付くこと。(6) 一覧に無い数値・名前の項目と、観点の名前の言い換えだけの項目を章に載せないこと。 根拠: 2026-12-25 の統合した流れの実測。1 資料 1 行にしたため「DR 補助金は上限 60 万円で 5/29 に終了」が 4 つの観点に並び、結論が全部〔単独の出典〕になり、 「〇〇について、この一覧では分からなかった」だけの項目が出た。 対象: file:backend/app/workflows/research_arrange.py, file:backend/app/workflows/research_next.py, file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_broad.py 評価: 上の 1 つでも破れると落ちる。
+目的: 書けた一覧を整える段（同じ事実を寄せる・役に立たない行を外す・観点を移す）と、「分からない事と次に掘る所」の決まりの試験。LLM は偽物。 目的: (1) 返事の番号だけを読み、壊れた返事・外しすぎの返事では一覧を変えないこと。(2) 残す行に無い数値を持つ行は寄せないこと（情報を減らさない）。 (3) 寄せた行の出典は、その資料の文が残す文を支えると確かめられたときだけ付き、確かめられなければ元の行が残ること。(4) 照合の回数が、寄せないときより増えないこと。 (5) 結論は確かめた行をそのまま置くこと。(6) 一覧に無い数値・名前の項目、観点の名前の言い換えだけの項目、資料に答えのある項目を章に載せないこと。 根拠: 2026-12-25 の統合した流れの実測。1 資料 1 行にしたため「DR 補助金は上限 60 万円で 5/29 に終了」が 4 つの観点に並び、結論が全部〔単独の出典〕になり、 「〇〇について、この一覧では分からなかった」だけの項目が出た。 対象: file:backend/app/workflows/research_arrange.py, file:backend/app/workflows/research_next.py, file:backend/app/workflows/research_conclude.py, file:backend/app/workflows/research_check.py, file:backend/app/workflows/research_broad.py 評価: 上の 1 つでも破れると落ちる。
 
 - `test_the_reply_is_read_as_row_numbers_only`
 - `test_a_broken_or_too_eager_reply_changes_nothing` — 読めない返事・範囲の外の番号・一覧の 2 割を超えて外せという返事は使わない（行を落としすぎると、集めた資料が報告から消える）。
@@ -6744,7 +6744,9 @@
 - `test_joining_does_not_ask_more_than_checking_every_row` — 枠が 1 つのとき、寄せる行は「残す文をその資料が支えるか」だけを聞き、自分の文は聞かない。外す行は聞かない。
 - `test_a_kept_row_that_turns_out_wrong_does_not_take_the_others_with_it`
 - `test_without_checking_only_copies_are_joined` — 照合をしない調査では、残す文が相手の資料の文だけで言い切れるときだけ寄せる（推し量って出典を付けない）。
-- `test_the_conclusion_sees_the_well_supported_rows_first_and_keeps_all_their_sources`
+- `test_the_conclusion_is_made_of_checked_rows_as_they_are` — 選んだ行が、文も出典もそのまま結論に置かれ、照合の結果も同じになる（以前は LLM が書き直し、値・条件・出典が落ちた。2026-12-25 の伏せた採点で「結論が選別になっていない」）。
+- `test_the_conclusion_is_short_and_a_reply_that_is_not_numbers_is_refused`
+- `test_general_remarks_are_not_offered_to_the_conclusion` — 「〜という手法がある」「〜が重要である」だけの文は、結論に置いても何も分からない。値のある文と、確かめた行が足りないときは残す。
 - `test_follow_up_questions_written_without_bullets_are_kept` — 目的: 「次に掘る所」（画面の「掘る」ボタンの元）が消えないこと。
 - `test_items_with_unknown_figures_or_names_are_not_put_in_the_chapter`
 - `test_a_name_in_brackets_is_not_left_at_the_end_of_an_item` — 「…この一覧には無い[観点の名前]」の印は、どの資料も指さないので消す。文の途中のかぎ括弧と、[17] の番号はそのまま読む。
@@ -6752,14 +6754,18 @@
 - `test_rows_that_passed_can_be_handed_to_tables_and_graphs` — 表・図の段が使う取り出し口: 確かめられた一覧の行だけを、移した先の観点の名前と、支える資料ごとの文の番号つきで返す。finish() の前でも後でも同じ。
 - `test_rows_said_to_be_the_same_are_joined_only_when_they_share_words` — 関係の無い 11 行を「同じ」と答えた返事が実際にあった。語がほとんど重ならない行は、照合に聞かずにそのまま残す。
 - `test_rows_that_cannot_be_joined_are_checked_on_their_own_once` — 残す行の「上限60万円」を書いていない資料 2 件は寄せず、元の文のまま照合する。残りどうしをもう 1 度寄せる問いは出さない（1 回の調べで約 5 秒かかり、減る行は 1〜2 行だった。2026-12-25）。
-- `test_a_paraphrased_conclusion_keeps_the_sources_of_its_row` — 結論が行を少し言い換え、出典を 1 つしか付けず、照合も決め手を 1 つしか挙げなくても、その行を支えると分かっている資料は全部付ける
-- `test_the_conclusion_is_short`
 - `test_source_numbers_used_as_words_stay_readable` — 「[5]と[6]とで違う」と書かれた項目から印だけを除くと「ととで違う」になる（実物）。文の中で使った番号は「資料 5」と読める形で残す。
 - `test_next_questions_written_without_a_bullet_are_kept` — 「次に掘る所」の行だけ「- 」を付けずに書く返事が 3 回続き、章と画面の「掘る」の元が消えていた（2026-12-25 の実物）。見出しと引用の行は問いにしない。
 - `test_rows_about_the_same_fact_stand_next_to_each_other` — 出典を寄せられずに残った行も、残す行のすぐ後に並べる（同じ話が観点をまたいで何度も出るのを防ぐ）。
 - `test_an_aspect_is_not_emptied_by_moving_its_rows` — 全部の行をよそへ移せという返事でも、その観点に行を残す。
 - `test_an_aspect_whose_rows_were_all_joined_elsewhere_is_named_in_one_line` — 行が全部よそへ寄せられた観点は、見出しごと省き、名前だけを最後に言う（黙って消さず、「見つからなかった」とも書かない）。
 - `test_an_aspect_keeps_its_limit_after_rows_are_moved` — 行の上限は、整える段で行を移した後にも効く（2026-12-25 の実走で、移した行が集まって 23 行になった）。入らない行は元の観点に残り、消えない。
+- `test_a_heading_without_items_is_not_written` — 根拠: 観点の名前の言い換えだけの返事で、「### 分からない事」の見出しと注記だけが残った（2026-12-25 の実物）。評価: 項目の無い見出しは出さず、集め損ねの知らせは残す。
+- `test_an_item_answered_in_its_own_source_is_moved_to_the_row` — 目的: 資料に書いてあることを「分からない事」に書かないこと。根拠: 「平均 240.6 万円の件数が分からない」と書いた資料の次の文に「22 件」があった（2026-12-25 の採点）。
+- `test_rows_that_are_never_left_out_do_not_spoil_the_reply` — 外す行を挙げすぎた返事は使わない。ただし、もともと外さない行（言葉の説明）は数に入れない（54 行のうち 11 行を挙げ、5 行が言葉の説明だった返事を、まるごと捨てていた。2026-12-25）。
+- `test_what_the_question_is_about_is_shown_to_the_editor`
+- `test_restatements_inside_one_aspect_are_joined_even_if_the_reply_missed_them` — 根拠: 1 つの観点に「損害賠償・対応費用・利益の損失を補償する」の言い換えが 6 行並んだ（2026-12-25 の実走）。「同じ」の挙げ残しと、「A、B、Cの3つ」の 3 が資料に無いという理由で寄らなかった。
+- `test_a_missed_restatement_keeps_its_source_only_when_it_backs_the_row`
 
 ### backend/tests/test_research_broad.py
 
@@ -6811,7 +6817,14 @@
 - `test_a_failing_llm_is_not_counted_as_checked`
 - `test_an_unreadable_reply_is_asked_once_more`
 - `test_a_source_that_disagrees_is_dropped_when_another_supports_the_claim` — 並べた 2 つの資料の片方とだけ食い違う主張は、支える資料の出典だけを残す。
-- `test_conclusions_that_repeat_a_checked_item_use_its_verdict`
+- `test_a_row_repeated_in_the_conclusion_is_not_asked_again`
+- `test_a_dropped_condition_in_the_words_of_the_source_is_added_to_the_row` — 決め手の文とその前後の言葉で書かれた条件は、聞き直さずに足す。数値が資料に無い条件は足さない。
+- `test_a_translated_condition_is_looked_at_once_more` — 根拠の文にそのまま無い（訳した）条件は、足した文を広い根拠で聞き直し、食い違う・書いていないと返れば使わない。
+- `test_a_condition_already_in_the_row_changes_nothing`
+- `test_limits_and_averages_are_added_without_asking_what_was_dropped` — LLM が支持と答えても、数値に付いている上限・平均は決まりで見つけて足す。
+- `test_a_sentence_followed_by_a_caveat_is_shown_to_the_llm` — 語も数値もそのまま写した文でも、すぐ後の文が断りなら決まりだけで通さない。
+- `test_tables_and_graphs_keep_the_short_question` — 表の升・図の線は短い決まった形なので、条件を足す指示も、文の書き換えもしない（足すと、升に入らない）。
+- `test_another_sentence_with_the_same_figure_is_shown` — 数値の条件（比べた相手・対象の部門）は、離れた別の文に書いてあることがある。年だけが同じ文は選ばない。
 - `test_writing_goes_before_checking_when_there_is_one_lane`
 - `test_a_cancelled_wait_gives_the_lane_back`
 - `test_short_replies_are_read_and_unknown_sentences_are_ignored`
@@ -6961,6 +6974,7 @@
 - `test_an_explicit_number_of_searches_is_never_exceeded` — 目的: max_search_calls は、一般検索・論文・開発者向けの検索を合わせた回数。どの組み合わせでも超えず、最初の 1 回は問い全体の検索に使う。
 - `test_an_explicit_number_of_rounds_is_never_exceeded`
 - `test_no_new_request_starts_after_the_collecting_stage` — 目的: 書く段に入った後で、検索やページの取得を新しく始めない（遅れて返った物を使わないのに、相手へ頼み続けない）。
+- `test_what_the_question_is_about_reaches_the_writer_and_the_editor` — 根拠: 「家庭用」の問いに工場向けの補助や電池メーカー向けの計画、言語モデルの問いに火災検知の論文が混ざった（2026-12-25 の採点）。
 
 ### backend/tests/test_research_forums.py
 
@@ -7166,7 +7180,7 @@
 - `test_no_sentence_number_is_left_in_the_real_replies` — 実物の返事の 4 つの書き方（番号だけ・見出しの後・資料の番号つき・混ざった物）で、行の頭に番号が残らない。
 - `test_the_same_words_from_other_sources_add_their_sources` — 別の資料から全く同じ文を書いた行は、1 行にして出典を集める（以前は 2 件目からの出典を捨てていた。2026-12-25 の実物では、4 件の資料が同じ文だった）。
 - `test_a_source_number_alone_at_the_head_is_read_as_the_source` — 文の番号を省いて「1 2026年10月から…」と書いた行（実物。8 行中 7 行が落ちていた）は、資料だけを指した行として読む。ただの箇条書きの番号は、出典と数えない。
-- `test_a_copied_row_is_told_from_a_row_about_something_else`
+- `test_leftover_numbers_at_the_head_are_read_and_real_figures_stay` — 根拠: 手元の資料の調査で、ある観点の行が全部「1 計画の前に…」「4.15 調べる深さは…」で始まった（2026-12-25 の実物。文の番号に意味の無い 3 つ目の数を付けた返事）。
 
 ### backend/tests/test_research_search_stage.py
 
@@ -7184,6 +7198,7 @@
 - `test_quote_returns_the_original_words_and_the_place`
 - `test_block_shows_the_sentences_that_answer_the_aspect_first`
 - `test_marks_written_in_different_ways_are_read_the_same`
+- `test_a_sentence_that_limits_the_one_before_is_handed_over_together` — 根拠: 「平均 240.6 万円」の次の文（1 社の 22 件の値で、全国平均ではない）が渡らず、書き手も照合も条件を落とした（2026-12-25 の採点）。ページの更新日だけの文は、事業の出来事と読み違えられたので渡さない。
 
 ### backend/tests/test_research_tools.py
 
@@ -10967,7 +10982,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7050・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
+- 試験ファイル 781・試験 7065・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
 - 対象が消えた試験（統廃合の候補）: 155 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -9,7 +9,7 @@
 5. 上限: 明示した検索の回数と周の数を超えない。
 評価: 上の 1 つでも破れると落ちる。文章の良し悪しと速さは、ここでは見ない。
 根拠: docs/design-research-renewal.md §2。2026-12-25 に、古い流れだけを見ていた試験を消し、利用者への約束をこの 1 本の流れで確かめる形へ移した。
-対象: file:backend/app/workflows/research_flow.py, file:backend/app/workflows/deep_research.py
+対象: file:backend/app/workflows/research_flow.py, file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_scope.py
 """
 import asyncio
 import dataclasses
@@ -24,6 +24,7 @@ from app.workflows import research_check as rc
 from app.workflows import research_flow as rf
 from app.workflows import research_gather as rg
 from app.workflows import research_plan_confirm as rpc
+from app.workflows import research_scope as rsc
 from tests.research_fakes import ASPECTS, QUERIES, QUESTION, FakeLlm, FakeWeb, name_of, nothing, outside, page_text, research
 
 STANDARD = rbud.TABLE["standard", "auto"]
@@ -372,3 +373,19 @@ def test_what_the_question_is_about_reaches_the_writer_and_the_editor():
         out = research(llm=FakeLlm(outline={"target": target}))
         asked = [*out.llm.of("list"), *out.llm.of("arrange")]
         assert out.llm.of("arrange") and all((f"対象: {target}\n" in text) if target else ("\n対象: " not in text) for text in asked)
+
+
+def test_sources_about_something_else_are_not_handed_to_the_writer():
+    """根拠: 言語モデルの問いに、火災検知・タンパク質の論文の行が並んだ（2026-12-25 の採点）。
+    評価: 挙がった資料は、どの観点の書き手にも渡らず、記録に残る。挙げた理由が対象の言葉を含む物・上限を超えた分・利用者が渡した資料は外さない。"""
+    plain = research(llm=FakeLlm(outline={"target": "家庭に置く給湯機"}))
+    out = research(llm=FakeLlm(outline={"target": "家庭に置く給湯機"}, replies={"scope": "3 火災の検知\n4 業務用の給湯機\n5 タンパク質\n5 タンパク質"}))
+    asked, = out.llm.of("scope")
+    assert "対象: 家庭に置く給湯機\n" in asked and re.search(r"(?m)^3 .+｜", asked)
+    assert out.research["citation_metrics"]["arranged"]["away"] == {3: "火災の検知", 5: "タンパク質"} and plain.research["citation_metrics"]["arranged"]["away"] == {}
+    handed = "\n".join(out.llm.of("list"))
+    assert "\n[4] (" in handed and "\n[3] (" not in handed and "\n[5] (" not in handed and "\n[3] (" in "\n".join(plain.llm.of("list"))
+    web = [{"url": f"https://a.test/{i}", "round": 1} for i in range(12)]
+    assert rsc.read("1 火災の検知\n2 画像\n3 工場", "給湯機", web) == {1: "火災の検知", 2: "画像"}
+    assert rsc.read("1 火災の検知\n2 画像", "給湯機", [{"url": "https://a.test/", "round": 0}, {"url": "file:手元.md", "round": 1}, *web]) == {}
+    assert rsc.without([1, 2], {1: "", 2: ""}) == [1, 2] and rsc.without([1, 2, 3], {1: ""}) == [2, 3]
