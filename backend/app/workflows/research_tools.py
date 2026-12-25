@@ -646,14 +646,23 @@ def _is_ddg_ad(href: str) -> bool:
 
 class Pace:
     """1 つの相手への送り方。続けて送るのは burst 本までで、その後は every 秒に 1 本。断られたら rest 秒は送らない。
-    3 秒足らずに 11 本を送ると DuckDuckGo に断られ、続く検索も全部断られた（2026-12-25 実測）。"""
+    3 秒足らずに 11 本を送ると DuckDuckGo に断られ、続く検索も全部断られた（2026-12-25 実測）。
+    1 回だけの拒否は、次の周（15〜20 秒後）には終わっていることが多い。はじめの 1 回は first 秒だけ休み、rest の倍の間にまた断られたら rest 秒休む
+    （いつも 60 秒休むと、1 本の拒否で次の周の検索が全部止まり、2 つの観点が空になった）。"""
+    PATIENCE = 5.0      # 休みの残りがこれより短ければ、失敗にせずに待つ
 
-    def __init__(self, burst: int, every: float, rest: float) -> None:
+    def __init__(self, burst: int, every: float, rest: float, first: float | None = None) -> None:
         self.burst, self.every, self.rest = burst, every, rest
+        self.first = rest if first is None else first
         self.due = self.closed = 0.0      # 次の 1 本の番・断られた後に送り始めてよい時刻
+        self.last = float("-inf")         # 前に断られた時刻
 
     def refused(self) -> None:
-        self.closed = time.monotonic() + self.rest
+        now = time.monotonic()
+        if now < self.closed:      # 同時に送った物が一緒に断られた。1 回と数える
+            return
+        self.closed = now + (self.rest if now - self.last < 2 * self.rest else self.first)
+        self.last = now
 
     @property
     def resting(self) -> bool:
@@ -662,15 +671,16 @@ class Pace:
     async def turn(self) -> None:
         now = time.monotonic()
         self.due = max(self.due, now) + self.every
+        left = self.closed - now
         try:
-            await asyncio.sleep(max(0.0, self.due - now - self.burst * self.every))
+            await asyncio.sleep(max(0.0, self.due - now - self.burst * self.every, left if left <= self.PATIENCE else 0.0))
         except asyncio.CancelledError:      # 送らずにやめた分の番を返す
             self.due -= self.every
             raise
 
 
 # 間隔を空けても、短い間に 11 本目で断られた（同日 2 回）。調査は 1 周目と 2 周目で合わせて 10 本までにする
-DUCK_PACE = Pace(burst=7, every=4, rest=60)
+DUCK_PACE = Pace(burst=7, every=4, rest=60, first=15)
 DUCK_ROOM = (6, 4)
 DUCK_REFUSED = "DuckDuckGo に検索を断られました（{}）。時間をおいて試してください"
 

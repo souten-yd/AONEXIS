@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 546 ファイル、6475 テスト（目的の未記入 7 ファイル）
+- backend: 546 ファイル、6476 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -4328,6 +4328,7 @@
 - `test_searxng_counts_as_installed_only_when_its_program_is_here` — 目的: port の欄が空の SearXNG も「入れてある」とみなし、登録だけで実体が無いものは「入っていない」とみなすこと。
 - `test_a_robot_check_is_a_failure_and_not_zero_results` — 目的: DuckDuckGo に断られたことを「結果 0 件」と取り違えないこと（代わりに使ったときも、名指しで選んだときも）。
 - `test_a_refusal_stops_further_requests_for_a_while` — 目的: 断られた相手へ、続けて頼み続けないこと。根拠: 2026-12-25 の実測で、断られた後の検索 6 本も全部断られた。相手にも迷惑になる。
+- `test_one_refusal_rests_briefly_and_a_second_one_rests_longer` — 目的: 1 本の拒否で、次の周の検索まで止めないこと。根拠: 2026-12-25 の実測で、1 本断られた約 15 秒後の 4 本が、送る前に自分の 60 秒の休みで全部失敗し、2 つの章が空になった。
 - `test_a_burst_is_sent_at_once_and_the_rest_is_spaced` — 目的: 続けて送ってよい本数までは待たせず、その先だけ間隔を空けること。やめた検索が番を使い切らないこと。
 - `test_advertisements_are_not_results_and_do_not_use_up_the_limit` — 目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
 - `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
@@ -11029,8 +11030,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 783・試験 7102・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
-- 対象が消えた試験（統廃合の候補）: 166 件
+- 試験ファイル 783・試験 7103・目的の未記入 3（ラベル無しの従来の説明 197・対象を書いていない 430）
+- 対象が消えた試験（統廃合の候補）: 167 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11082,6 +11083,7 @@
   - `backend/tests/test_macos_ai.py`: `searxng.registered・_start_registered_app。評価: 登録の前は False、実体のある port の無い登録は True。 実体が消えると False になり、起動は OS に頼まず、無い場所を言って断る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 202 でも結果があれば両方とも返す。無ければ両方とも失敗。200 で無いときは 0 件。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search・Pace。評価: 断られた後の検索は、送らずに失敗になる（0 件と見せない）。休む時間が過ぎれば、また送る。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `Pace。評価: はじめは短く休む。同時に送った物の拒否は 1 回と数える。続けて断られたら長く休む。残りが短ければ、失敗にせず待つ。間が空けば、また短い休みから。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `_duck_search。評価: 広告 2 件（直の URL・リダイレクトの形）が結果に入らず、2 件を頼めば広告でない 2 件が返る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。`（ファイルが無い）
