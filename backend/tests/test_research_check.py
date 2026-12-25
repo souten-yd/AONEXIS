@@ -205,11 +205,11 @@ def test_a_condition_already_in_the_row_changes_nothing():
 
 
 @pytest.mark.parametrize("claim,evidence,text", [
-    ("国の補助額は1申請あたり60万円である。", "補助額(補助上限額)は、国の事業では1申請あたり60万円となっています。", "国の補助額は1申請あたり60万円である（60万円は上限）。"),
-    ("補助額は60万円である。", "この事業の補助上限額は、下の表のとおり1申請あたり60万円です。", "補助額は60万円である（60万円は上限）。"),
-    ("設置費用は240万円である。", "見積もりを平均すると240万円でした。", "設置費用は240万円である（240万円は平均）。"),
+    ("国の補助額は1申請あたり60万円である。", "補助額(補助上限額)は、国の事業では1申請あたり60万円となっています。", "国の補助額は1申請あたり最大60万円である。"),
+    ("補助額は60万円である。", "この事業の補助上限額は、下の表のとおり1申請あたり60万円です。", "補助額は最大60万円である。"),
+    ("設置費用は240万円である。", "見積もりを平均すると240万円でした。", "設置費用は平均240万円である。"),
     ("1日8時間使うと7,276円である。", "1か月の例は、平均2kW・1日8時間で使った場合で、7,276円（全国平均の灯油価格で計算）です。", "1日8時間使うと7,276円である。"),
-    ("設置費用は240万円である。", "設置費用は240万円（22件の平均）でした。", "設置費用は240万円である（240万円は平均）。"),
+    ("設置費用は240万円である。", "設置費用は240万円（22件の平均）でした。", "設置費用は平均240万円である。"),
 ])
 def test_limits_and_averages_are_added_without_asking_what_was_dropped(claim, evidence, text):
     """LLM が支持と答えても、数値に付いている上限・平均は決まりで見つけて足す。"""
@@ -482,3 +482,38 @@ def test_a_wrong_rank_or_a_wrong_per_unit_is_not_supported(claim, evidence, why)
     shelf = Shelf([{"title": "資料", "source": "web", "snippet": evidence}])
     verdict, reason = rj.after(claim, "supported", [(1, 1)], shelf)
     assert (verdict, bool(why)) == (("partially_supported", True) if why else ("supported", False)) and why in reason
+
+
+@pytest.mark.parametrize("claim,lack,text", [
+    ("導入費用は60万円である。", "最大60万円", "導入費用は最大60万円である。"),                                                    # 値の言い方は、値の所に
+    ("応募は10倍に増えた。", "10倍以上", "応募は10倍以上に増えた。"),
+    ("光熱費は年2万円減る。", "可能性がある", "光熱費は年2万円減る可能性がある。"),                                                  # 言い切りの強さは、文の終わりに
+    ("離職は57%減った。", "英国の61社の調査", "離職は57%減った（英国の61社の調査）。"),                                              # 話の範囲は、括弧に
+    ("離職は57%減った。", "3年後には週休2日のスタイルに戻した", ""), ("離職は57%減った。", "達成したそうです", ""),                    # 文の切れ端
+    ("生産性は上がった。", "雇用は1.86%増", ""), ("離職は57%減った。", "欠勤は65%", ""),                                            # 別の値
+])
+def test_only_real_conditions_are_added_to_a_claim(claim, lack, text):
+    """目的: 照合の返事を、値の条件や話の範囲のときだけ文に足す。
+    根拠: 返事をそのまま足していた版では、伏せた採点の 4 本で足した 33 個のうち 20 個ほどが文の切れ端で、1 個は別の値（雇用の 1.86% を生産性に）を持ち込んだ（2026-12-25）。
+    対象: research_judge.mended。評価: 値の言い方は値の所、可能性は文の終わり、範囲は括弧。切れ端と別の値は足さない。"""
+    assert rj.mended(claim, lack) == (text if text else rj.mended(claim, lack) if rj.mended(claim, lack) in ("", claim) else "足さない")
+
+
+def test_a_row_that_names_no_subject_is_found():
+    """目的・根拠: 「3カ月間の治療で、標準治療と比較して有意に症状を抑えることができた」（別の薬の試験）が、問いの治療の結果として結論の先頭に載った（2026-12-25）。
+    対象: research_judge.subjectless。評価: 主語の無い文だけを見つける。結論の候補（research_conclude.candidates）には入れない。"""
+    from app.workflows import research_conclude as rcc
+
+    bare = "3カ月間の治療で、標準治療と比較して有意に症状を抑えることができた。"
+    named = ["舌下免疫療法は、症状を 30% 軽くする。", "厚生労働省によると、2025 年の実施は 0.9% だった。", "約 7 割の患者で効果が出る。", "費用も年 3 万円で済む。", "窓の断熱が先である。"]
+    assert rj.subjectless(bare) and not any(map(rj.subjectless, named))
+    rows = [{"text": t, "verdict": "supported"} for t in [bare, *named]]
+    assert bare not in [r["text"] for r in rcc.candidates(rows)]
+
+
+def test_a_clinic_s_price_label_is_not_put_on_an_answer_without_a_price():
+    """根拠: 「3〜5 年の継続が必要である（ある医院の料金を含む）」と、料金の話でない結論に付いた（2026-12-25 の実走）。対象: Checker.compose。評価: 金額のある答えにだけ付く。"""
+    checker = rc.Checker([{"title": "資料", "url": "https://a.test/", "source": "web", "snippet": "費用は月 3,000 円である。"}], None)
+    row = {"id": "c1", "text": "費用は月 3,000 円で、3 年続ける。", "case": "ある医院の料金", "cited": [1], "points": [(1, 1)], "per_source": {"1": "supported"}, "verdict": "supported", "section": "費用"}
+    said = lambda text: checker.compose("結論", text, [row])["text"]      # noqa: E731
+    assert said("治療は 3 年続ける必要がある。") == "治療は 3 年続ける必要がある。" and "ある医院の料金" in said("費用は月 3,000 円である。")

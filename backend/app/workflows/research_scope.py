@@ -61,6 +61,8 @@ def read(raw: str, target: str, sources: list[dict]) -> dict[int, str]:
     out: dict[int, str] = {}
     for m in re.finditer(r"(?m)^\W*(\d{1,3})[\s.:、]+(\S.*)$", unicodedata.normalize("NFKC", raw)):
         n = int(m[1])
+        if "日本" not in target and (_ABROAD.search(m[2]) or _PLACE.search(m[2])):      # 国を限らない問いなら、ほかの国の話も答えになる
+            continue
         if 1 <= n <= len(sources) and found_by_search(sources[n - 1]) and (_abroad(m[2], target, sources[n - 1]) or not _terms(m[2]) & _terms(target) and not _ASPECT.search(m[2].strip())) and not _YEAR.search(m[2]) and not _at_home(m[2], target, sources[n - 1]):
             out.setdefault(n, m[2].strip()[:40])
     return dict(list(out.items())[:len(sources) // SHARE])

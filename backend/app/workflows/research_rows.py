@@ -64,8 +64,12 @@ def _bare(lines: list[str], allowed: set[int]) -> list[str]:
     return [f"[{found[i][1]}] {found[i][2]}" if i in found else line for i, line in enumerate(lines)]
 
 
+_LISTED = re.compile(rf"^(\s*(?:[-*・•]\s*)?)\d{{1,3}}[.．)）]\s+(?=\d{{1,3}}[.．]\d{{1,3}}\s+(?!{_UNIT}))")      # 「17. 43.99 内容」。別の資料の文を使ったとき、始めの資料の番号が残る（売上の章が丸ごと「書けなかった」になった。2026-12-25）
+
+
 def _headed(line: str) -> str:
     """行の頭の「12.3 」「[12] 12.3. 」「12.3.12 」を [12.3] にする。本文の数字（「2.4 倍に増えた」）と、終わりに別の資料の印がある行はそのまま。"""
+    line = _LISTED.sub(r"\1", line)
     line = _CHAIN.sub(lambda m: m[1] + ", ".join(f"{m[2]}.{s}" for s in dict.fromkeys(re.findall(r"\d+", m[3])) if s != m[2]), line)
     m = _AHEAD.match(line)
     if not m:

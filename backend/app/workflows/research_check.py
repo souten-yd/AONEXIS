@@ -15,6 +15,7 @@ import contextlib
 import heapq
 import itertools
 import logging
+import os
 import re
 import time
 from collections.abc import AsyncIterator, Callable
@@ -133,7 +134,7 @@ class Checker:
         points = [p for r in rows for p in r["points"] if p[0] in keep]
         cases = [r.get("case") or "" for r in rows]
         text = self.clean(text)
-        if (case := next(filter(None, cases), "")) and not rj.CASED.search(text):      # 行にある「ある医院の料金」を、つないだ文が落とした
+        if (case := next(filter(None, cases), "")) and not rj.CASED.search(text) and ("円" in text or "料金" not in case):      # 行にある「ある医院の料金」を、つないだ文が落とした
             text = rj.mended(text, case if all(cases) else f"{case}を含む") or text
         claim = {**rows[0], "id": f"c{next(self._ids)}", "section": section, "lead": True, "text": text, "verdict": "supported", "cited": keep,
                  "points": list(dict.fromkeys(points)), "per_source": {str(n): "supported" for n in keep}, "from_rows": [r["id"] for r in rows],
@@ -196,7 +197,7 @@ class Checker:
     def _match(self, claim: dict) -> bool:
         """挙げた資料のどれもが、指された文だけで言い切れるときだけ、決まりで照合済みにする。すぐ後の文が断りや条件か、決まりで分かる条件を落としていれば、LLM に見せる。"""
         hit: dict[int, Point] = {}
-        if claim.get("mend") and (any(s and hedged(self.shelf.text(n, s + 1)) for n, s in claim["points"]) or self._lost(claim["text"], [p for p in claim["points"] if p[1]])):
+        if claim.get("mend") and (rj.subjectless(claim["text"]) or any(s and hedged(self.shelf.text(n, s + 1)) for n, s in claim["points"]) or self._lost(claim["text"], [p for p in claim["points"] if p[1]])):
             return False
         for n, s in claim["points"]:
             if s and n not in hit and rm.settled(claim["text"], self.shelf.text(n, s))[0]:
@@ -397,7 +398,10 @@ class Checker:
         return True
 
     def _rewrite(self, claim: dict, text: str, points: list[Point]) -> tuple[str, list[Point], str]:
-        claim["added"], claim["text"] = text[len(claim["text"].rstrip("。 ").rstrip("）")):].strip("（）、。"), text
+        was = claim["text"]
+        head = len(os.path.commonprefix([was, text]))
+        tail = min(len(os.path.commonprefix([was[::-1], text[::-1]])), len(was) - head)
+        claim["added"], claim["text"] = text[head:len(text) - tail].strip("（）、。"), text
         self.stats["mended"] += 1
         return "supported", points, "落としていた条件を、根拠の文から足した"
 

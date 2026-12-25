@@ -172,3 +172,20 @@ def test_every_value_of_a_table_row_is_named_by_its_own_column():
     told = " ".join(shelf.told(1, s) for s in range(1, len(shelf.sentences(1)) + 1))
     assert "| レンズ | 検査: 5,500円 | 初年度: 165,000円 |" in told and "| 目薬 | 検査: 5,500円 | 初年度: 約 30,000円 |" in told and "| 赤い光 | 初年度: 270,600円 |" in told
     assert "---" not in told and "| 合計だけ | 1円 |" in told and shelf.told(2, 1) == shelf.text(2, 1)
+
+
+def test_the_search_engine_is_not_shown_as_the_author():
+    """目的: 検索エンジンの名前を、調べた人の名前として書かせない。
+    根拠: 「DuckDuckGoの研究では、生産性が 40% 向上した」と 8 か所に書かれ、伏せた採点で 2 文が誤りになった（2026-12-25）。
+    対象: research_sentences.publisher・Shelf.block。評価: 書き手には資料のサイト名を見せる。URL の無い資料（手元の文書）は、これまでどおり出どころの名前。"""
+    page = {"title": "週休3日制の試行", "url": "https://www.example.org/a", "source": "DuckDuckGo", "snippet": "週休3日制の試行では、離職が 57% 減った。"}
+    assert rs.publisher(page) == "example.org" and rs.publisher({"url": "local:memo.md", "source": "RAG"}) == "RAG" and rs.publisher({}) == ""
+    assert "DuckDuckGo" not in (block := rs.Shelf([page]).block(1, "離職", 400)) and "(example.org" in block
+
+
+def test_sentences_without_figures_can_be_borrowed_when_a_topic_is_thin():
+    """目的・根拠: 検索が外れた観点（行が 3 未満）を、集めた資料の全部から引き直す。理由や条件には値が無いので、値のある文だけを見ると引けない（2026-12-25 の「やめた会社の理由」）。
+    対象: Shelf.across の valued。評価: 既定は値のある文だけ。valued=False なら値の無い文も出る。"""
+    shelf = rs.Shelf([{"title": "事例", "url": "https://a.test/", "snippet": "休みを増やす制度をやめた理由は、取引先からの連絡に応えられなくなったことである。\n休みを増やす制度の試行は 2023 年に 12 社で行われた。"}])
+    spoken = lambda **kw: " ".join(shelf.text(*p) for p in shelf.across([1], "休みを増やす制度 やめた理由", 800, 3, **kw))      # noqa: E731
+    assert "取引先" not in spoken() and "取引先" in spoken(valued=False)

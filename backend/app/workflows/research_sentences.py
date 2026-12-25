@@ -11,6 +11,7 @@ import re
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from app.workflows.claim_check import _terms
 
@@ -192,6 +193,12 @@ def _columns(body: str, at: int) -> list[str]:
     return []
 
 
+def publisher(source: dict) -> str:
+    """書き手に見せる、資料の出どころ。検索エンジンの名前を見せると、「DuckDuckGoの研究では」と、調べた人の名前として書いた（2026-12-25 の伏せた採点）。"""
+    url = str(source.get("url") or "")
+    return (urlsplit(url).hostname or "").removeprefix("www.") if url.startswith(("http://", "https://")) else str(source.get("source") or "")
+
+
 class Shelf:
     """1 本の調査の資料と、その文。番号は 1 始まり。"""
 
@@ -270,10 +277,10 @@ class Shelf:
             out.append(f"[{n}.{s}] {'→ ' if (n, s) in mark else ''}{self.told(n, s)}")
         return out
 
-    def across(self, numbers: Iterable[int], focus: str, room: int, per: int = 2) -> list[Point]:
-        """numbers の資料の全部から、focus に答えていそうな、値のある文。1 件の資料から per 個まで。
+    def across(self, numbers: Iterable[int], focus: str, room: int, per: int = 2, *, valued: bool = True) -> list[Point]:
+        """numbers の資料の全部から、focus に答えていそうな、値のある文（valued=False なら値の無い文も）。1 件の資料から per 個まで。
         資料は 1 つの観点にしか渡さないので、別の観点で集めた資料に載っている値段や年齢が、抜けていた。"""
-        pool = [(n, s, x) for n in numbers for s, x in enumerate(self.sentences(n), 1) if _FIGURE.search(x.text) and not _ASK.search(x.text) and not _LINKS.search(x.text)]
+        pool = [(n, s, x) for n in numbers for s, x in enumerate(self.sentences(n), 1) if (not valued or _FIGURE.search(x.text)) and len(x.text) >= 12 and not _ASK.search(x.text) and not _LINKS.search(x.text)]
         own, money = _terms(focus), bool(_PRICE.search(focus))
         has = [own & _terms(f"{self.around(n, s)} {x.text}") for n, s, x in pool]
         count = Counter(t for terms in has for t in terms)
@@ -303,4 +310,4 @@ class Shelf:
         source = self.sources[n - 1]
         own = self.sentences(n)
         picked = pick(own, f"{source.get('query', '')} {focus}", room, [self.around(n, s) for s in range(1, len(own) + 1)] if sum(len(x.text) for x in own) > room else None)
-        return f"[{n}] ({source.get('source', '')}{note}) {self.title(n)}\n" + "\n".join(self.lines((n, s) for s in picked))
+        return f"[{n}] ({publisher(source)}{note}) {self.title(n)}\n" + "\n".join(self.lines((n, s) for s in picked))

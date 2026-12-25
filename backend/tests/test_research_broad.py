@@ -23,7 +23,7 @@ import pytest
 from app.workflows import deep_research as dr
 from app.workflows import research_budget as rbud
 from app.workflows import research_verify as rv
-from tests.research_fakes import alone
+from tests.research_fakes import alone, bullets
 
 
 @pytest.fixture(autouse=True)
@@ -95,7 +95,7 @@ class Llm:
             title = user.split("「## ", 1)[1].split("」", 1)[0]
             return f"## {title}\n\n{title}では、大気の熱をくみ上げて湯を沸かすことを確かめた。[1][2]\n{dr.SECTION_COMPLETE}"
         if kind == "conclusion":
-            return "1, 2"
+            return bullets(user)
         if kind == "next":
             return "### 分からない事\n- 騒音の実測は今回の資料に無かった。\n\n### 次に掘る所\n- ヒートポンプ給湯機の除霜の仕組みと効率への影響：寒冷地の差の原因になるため\n- **CO2 冷媒とプロパン冷媒の違い**：機種の選び方に効くため"
         if kind == "verify" and not response_format:
@@ -218,7 +218,7 @@ def test_each_aspect_is_written_once_from_all_of_its_sources():
     out, *_ = research(llm)
     assert len(llm.of("list")) == 7 and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
     for text in llm.of("list"):
-        assert f"資料 {'・'.join(map(str, _source_numbers(text)))} の順に、詳しい資料からは 2 行" in text and "\nほかの観点（" in text
+        assert f"資料 {'・'.join(map(str, _source_numbers(text)))} の順に、多くても {2 * len(_source_numbers(text))} 行" in text and "\nほかの観点（" in text
     assert all(limit <= 200 + 70 * 2 * count for count, limit in limits)                                    # 同じ行を繰り返す暴走を、ここで止める
 
 
@@ -440,7 +440,7 @@ def test_json_pieces_are_still_not_citations():
 def test_a_broken_reply_is_asked_once_more_and_unknown_numbers_are_removed():
     out, *_ = research(Broken("conclusion", BROKEN[0], times=1))
     assert "## 結論\n\n- " in out["report"] and out["research"]["citation_metrics"]["missing_sections"] == []
-    out, *_ = research(Broken("conclusion", "777, 1"))                                                  # 無い行の番号
+    out, *_ = research(Broken("conclusion", "- 実在しない番号の項目をここに書いてしまった。[777]\n- 都の助成のほうが手厚い。[1]"))                                                  # 無い行の番号
     assert out["report"].split("## 観点ごとの一覧")[0].count("\n- ") == 1
 
 
@@ -552,3 +552,31 @@ def test_next_questions_read_the_forms_models_write():
 
     text = rb.NEXT_HEAD + "\n- 問い：寒冷地の基準値はいくつか？\n- 問い1: 除霜の損失はどの程度か[3]——理由は差が大きいため\n- 短い\n\n## 検証の結果\n- これは問いではない文です"
     assert rb.next_questions(text) == ["寒冷地の基準値はいくつか？", "除霜の損失はどの程度か"] and rb.next_questions("") == []
+
+
+def test_a_thin_topic_is_filled_once_from_all_the_sources():
+    """目的: 検索が外れた観点を、集めた資料の全部から 1 度だけ引き直す。
+    根拠: 「やめた会社の理由」の検索が外れ、別の観点の資料に理由が書いてあったのに 1 行だけになった（2026-12-25 の実走）。
+    対象: research_broad.one_aspect。評価: 行が THIN 未満のときだけ 2 度目を呼び、その文の番号が付いた行が足される。"なし" なら足さない。足りている観点では呼ばない。"""
+    from app.workflows import research_broad as rb
+
+    class Thin(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            user = messages[-1]["content"]
+            if self.kind_of(messages, response_format) != "list" or not user.split("\n観点: ", 1)[1].startswith("費用"):
+                return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+            self.calls.append(("list", user))
+            return self.second if "資料から抜いた文:" in user else "2 なし"
+
+    plan = dr.DeepPlan.model_validate({**PLAN, "sub_questions": ["仕組み", "費用"]})
+    said = "本体と工事の費用は、合わせて 45 万円ほどである。"
+    pages = [{"title": "仕組み", "url": "https://a.test/", "source": "web", "snippet": f"湯は夜のうちに沸かす。{said}" + "ほかの話題も順に説明している。" * 4},
+             {"title": "お知らせ", "url": "https://b.test/", "source": "web", "snippet": "営業の時間が変わる。" * 8}]
+    for reply, shown in ((f"1.1 {said}", True), ("なし", False)):
+        llm = Thin()
+        llm.second = reply
+        report = run(rb.write("給湯機の費用", plan, pages, dr.DeepAssessment(), [], llm, clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000,
+                              groups=[rb.Group("仕組み", [1]), rb.Group("費用", [2])]))[0]
+        again = [text for text in llm.of("list") if "資料から抜いた文:" in text]
+        assert sum(text.split("\n観点: ", 1)[1].startswith("費用") and "多くても 6 行" in text for text in again) == 1
+        assert (f"- {said}" in report.split("### 費用")[1].split("\n### ")[0]) is shown, reply

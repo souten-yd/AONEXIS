@@ -444,5 +444,6 @@ def test_sources_about_something_else_are_not_handed_to_the_writer():
     # 対象と同じ言葉（介護）が入る「米国の介護施設」も外す。題名が日本語なら残す（2026-12-25: 日本の介護施設の問いに、米国の資料 7 件が全部残っていた）
     care = [{"url": f"https://a.test/{i}", "round": 1, "title": t} for i, t in enumerate(["Skilled nursing facility shortages", "米国の介護施設に学ぶ", *"あいうえおかきくけこ"])]
     assert rsc.read("1 米国の介護施設\n2 米国の介護施設", "日本の介護施設", care) == {1: "米国の介護施設"}
+    assert rsc.read("1 米国の介護施設\n2 米国の介護施設", "介護施設の人手", care) == {}      # 国を限らない問いでは、ほかの国の結果も答えになる（週休3日制の海外の試行が外れた。2026-12-25）
     # 別の物でなく、別の面の話（睡眠の問いの「運動の習慣」「食事の影響」）は外さない
     assert rsc.read("1 運動の習慣\n2 食事の影響\n3 県の補助金\n4 大麻の成分", "睡眠の質を上げる方法", [*web, *web]) == {4: "大麻の成分"}

@@ -46,6 +46,11 @@ def answer(reply, user: str) -> str:
     return reply
 
 
+def bullets(user: str, count: int = 2) -> str:
+    """結論の返事: 渡された一覧の先頭の行を、そのまま番号付きの箇条書きにする。"""
+    return "\n".join(f"- {text} [{n}]" for n, text in re.findall(r"(?m)^(\d+) (.+?)(?:（資料 \d+ 件）)?$", user.split("観点ごとの一覧:\n", 1)[1])[:count])
+
+
 class FakeLlm:
     """段の名前: plan・discover・revise・scope・list・arrange・conclusion・next・seek・verify と、JSON の名前そのまま（compare_scope など）。
     replies: 段 → 返事の文字列・例外・関数(依頼の文) → 返事。chapter: 観点 → 返事か例外（一覧の章だけ）。slow: 段 → 秒。verdict: 主張の文 → 判定。
@@ -99,8 +104,7 @@ class FakeLlm:
         return "同じ・外す行はありません"
 
     def _conclusion(self, user: str) -> str:
-        """一覧の先頭の 2 行を選ぶ。"""
-        return "1, 2"
+        return bullets(user)
 
     def _scope(self, _user: str) -> str:
         return "なし"
