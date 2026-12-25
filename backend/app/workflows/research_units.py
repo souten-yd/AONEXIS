@@ -11,7 +11,6 @@ import re
 
 from app.workflows import research_numbers as rn
 
-_CITE = re.compile(r"\[(\d{1,3})\]")
 _GAP_BAND = re.compile(r"[\s　はがの約およそ帯域：:=（）()≈~]{0,6}")   # 帯の名前の後ろは「（8〜12 GHz）」と括弧で続けてよい
 _GAP = re.compile(r"[\s　はがの約およそ最大値：:=）)≈~]{0,6}")   # 語と数量の間に入ってよい短い助詞・記号だけ
 _DIMS = [   # (直前の語, 許す次元)

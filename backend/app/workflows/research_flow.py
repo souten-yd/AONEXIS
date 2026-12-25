@@ -76,7 +76,7 @@ class Meter:
 async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, academic_search: Any, page_fetch: Any, specialized_search: Any = None,
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
-              plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True, academic_for_dig: bool = True,
+              plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True,
               search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None) -> dict:
     """引数と戻り値の意味は deep_research.run_deep_research と同じ。flow は量（research_budget）で、呼び出し側が明示した数を反映した物。"""
     from app.workflows import deep_research as dr
@@ -92,7 +92,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     c_shape = shape_clock.wrap(meter.count("shape", complete), 1.0)
     c_write, c_verify = meter.count("write", complete), meter.count("verify", complete)
     room = web_room or rs.WEB_ROOM
-    ledger = meter.ledger = BudgetLedger(flow.calls, verify=False)
+    ledger = meter.ledger = BudgetLedger(flow.calls)
     allowed = list(dict.fromkeys(t for t in source_types or () if t in SOURCE_TYPES)) or ["web", "academic", "github", "direct"]
     local = set(allowed) <= set(rs.LOCAL)      # 手元の資料・専用の台帳だけの調べ
 
@@ -104,11 +104,11 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
         outline = ro.from_plan(query, plan.model_dump())
     else:
         outline = await ro.make_outline(query, c_search, premises=fixed or None)
-        plan = dr.DeepPlan.model_validate({**outline.plan_fields(allowed), "shape": dr._guess_shape(query)})
+        plan = dr.DeepPlan.model_validate({**outline.plan_fields(allowed), "shape": rcmp.guess_shape(query)})
         plan_fallback = outline.fallback
     if plan_fallback:
         emit("plan_fallback", f"調査の計画を作れなかったため、固定の検索語で調べます（{plan_fallback}）", plan_fallback=plan_fallback)
-    suggested = rbud.suggest(flow.shape, plan.shape, str(plan.intent.get("shape") or ""))
+    suggested = rbud.suggest(flow.shape, plan.shape, query)
     budget_record = rbud.record(flow, suggested)
     emit("style", f"調査: {rbud.LEVEL_TEXT[flow.level][0]}", style={k: budget_record[k] for k in ("level", "shape", "suggested")})
     emit("plan_ready", f"{len(outline.aspects)}個の観点を計画", details=plan.model_dump())
@@ -120,7 +120,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     found: list[rdis.Discovery] = []
     frame: rcmp.Scope | None = None      # 表の対象と項目
     async with rg.Gatherer(rs.searcher(web_search, specialized_search, outline), page_fetch, clock=clock, part=rbroad.COLLECT_PART, emit=emit,
-                           allow=lambda: ledger.take("overview"), papers=flow.papers, pool=flow.pool) as gather:
+                           allow=ledger.take, papers=flow.papers, pool=flow.pool) as gather:
         gather.add(initial_sources or [], rs.Ask("provided", query))
         gather.add([{"title": url, "url": url} for url in URL_RE.findall(query)], rs.Ask("direct", "direct URL"))
         asks = rs.first_asks(outline, allowed, room[0])
@@ -145,7 +145,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             if clock.over(rbroad.COLLECT_PART):
                 stop = "time_limit"
                 break
-            if not asks or ledger.left("overview") <= 0:
+            if not asks or ledger.left() <= 0:
                 stop = "search_budget" if asks else "no_new_queries"
                 break
             last = await gather.collect(asks, pages=max(1, round(flow.fetch * NEXT_PAGES)))
@@ -210,7 +210,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     return {
         "mode": "deep", "report": report, "sources": selected, "sub_questions": plan.sub_questions, "comparison": comparison, "dig_graph": graph,
         "research": {
-            "rounds": rounds, "search_calls": ledger.total_used, "sources_discovered": len(gather.sources), "sources_selected": len(selected),
+            "rounds": rounds, "search_calls": ledger.used, "sources_discovered": len(gather.sources), "sources_selected": len(selected),
             "repositories_inspected": sum(s["source"].startswith("GitHub:") for s in gather.sources),
             "coverage": assessment.model_dump(), "citation_metrics": metrics, "coverage_limits": limits[:30],
             "searches": {"web": {"total": len(web), "failed": len(web_failed)}}, "plan": plan.model_dump(), "plan_fallback": plan_fallback,
@@ -417,13 +417,11 @@ async def _graph(query: str, flow: rbud.Budget, suggested: str, outline: ro.Outl
 
 def _notices(report: str, cut: bool, flow: rbud.Budget, metrics: dict, plan: Any, plan_fallback: str, web: int, web_failed: int) -> str:
     """途中でやめた所・失敗した所・置いた前提は、報告の冒頭で知らせる。"""
-    from app.workflows import research_brainstorm as rb
-
     rows = []
     if plan_fallback:
         rows.append(f"> 調査の計画を作れなかったため、固定の検索語で調べました（{' '.join(plan_fallback.split())}）。")
     if plan.intent.get("assumptions"):
-        rows.append(rb.assumptions_section(plan.intent))
+        rows.append(ro.assumptions_section(plan.intent))
     if metrics["missing_sections"]:
         rows.append(f"> 書けなかった章: {'、'.join(m['title'] for m in metrics['missing_sections'])}。この報告はその章の内容を欠いています。"
                     "もう一度調べ直すか、別のモデルで試してください。")

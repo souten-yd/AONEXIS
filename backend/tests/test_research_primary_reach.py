@@ -13,7 +13,7 @@ import pytest
 from app.workflows import external_search as ext
 from app.workflows import research_budget as rbud
 from app.workflows import research_keys as rk
-from app.workflows.deep_research import run_deep_research
+from tests.research_fakes import FakeLlm, FakeWeb, name_of, page_text, research
 
 
 def run(coro):
@@ -199,68 +199,50 @@ def test_sources_that_refuse_us_are_not_in_the_default_set():
 # ---- 本文を取る枠 ----
 
 def test_quota_is_decided_by_the_depth_not_by_a_setting():
-    """設定 dr_oa_fetch はやめた。しっかりは 1 周 3 件（前の既定）、とことんは 6 件。"""
+    """設定 dr_oa_fetch はやめた。論文の本文まで読むのは「とことん」（1 周 6 件）で、「しっかり」は要旨まで（docs/design-research-renewal.md §2.1）。"""
     assert "dr_oa_fetch" in rk.RETIRED and "dr_oa_fetch" not in rk.limits()
-    assert (rbud.TABLE["standard", "auto"].papers, rbud.TABLE["thorough", "auto"].papers) == (3, 6)
+    assert (rbud.TABLE["standard", "auto"].papers, rbud.TABLE["thorough", "auto"].papers) == (0, 6)
 
 
-def _research(n_papers, per_round, resolve=None, fetch=None, notes=None):
-    async def complete(messages, *, max_tokens, response_format=None):
-        import json
-        name = (response_format or {}).get("name")
-        if name == "deep_research_plan":
-            return json.dumps({"objective": "o", "sub_questions": ["a"], "search_queries": ["alpha"], "evaluation_criteria": [], "source_types": ["academic"]})
-        if name == "deep_research_assessment":
-            return json.dumps({"answers": [{"question": n, "status": "covered", "refs": [1, 2]} for n in range(1, 9)], "gaps": [], "contradictions": [], "next_queries": []})
-        return "## 本文\nx [1]"
+PLAN = {"kinds": ["academic"], "en": ["alpha heat pump", "alpha defrost"], "phrases": ["alpha"]}
 
-    async def web(q, n):
-        return []
 
-    async def academic(q, n):
-        return [{"title": f"paper {i} alpha", "url": f"https://doi.org/10.1/p{i}", "snippet": "要旨",
+def _research(monkeypatch, n_papers, per_round, fetch=None, notes=None):
+    """学術だけを選んだ調査。OpenAlex だけが論文を返し、どの論文にも出版元と arXiv の 2 つの場所がある。"""
+    async def search(source, query, limit, **_kw):
+        if source != "openalex":
+            return []
+        return [{"title": f"paper {i} alpha", "url": f"https://doi.org/10.1/p{i}", "snippet": "alpha の要旨", "source": "openalex",
                  "meta": {"oa_urls": [f"https://pub.test/{i}.pdf", f"https://arxiv.org/pdf/2101.{i:05d}"]}} for i in range(n_papers)]
 
-    async def default_fetch(url, limit):
-        return "本文 " * 300
-
-    return run(run_deep_research("alpha の論文", complete=complete, web_search=web, academic_search=academic,
-                                 page_fetch=fetch or default_fetch, verify=False, search_mode=True, resolve_oa=resolve,
-                                 budget=dataclasses.replace(rbud.TABLE["standard", "auto"], papers=per_round), search_notes=notes))
-
-
-async def _no_resolve(url):
-    raise AssertionError("OpenAlex の場所を持つ論文では DOI の照会をしない")
+    monkeypatch.setattr(ext, "search", search)
+    web = FakeWeb()
+    out = research("alpha の論文", llm=FakeLlm(outline=PLAN, gaps=[{"aspect": 1, "query": "alpha frost sensor"}]), web=web, page_fetch=fetch or web.read, verify=False, requested_source_types=["academic"],
+                   budget=dataclasses.replace(rbud.TABLE["standard", "auto"], papers=per_round), search_notes=notes)
+    return out
 
 
 @pytest.mark.parametrize("per_round", [3, 5, 0])
-def test_oa_fetch_quota_follows_the_table(per_round):
-    fetched = []
-
-    async def fetch(url, limit):
-        fetched.append(url)
-        return "本文 " * 300
-
-    _research(12, per_round, resolve=_no_resolve, fetch=fetch)
-    assert len(fetched) == per_round * 2     # 2 周。1 周あたり表の件数まで（取った論文は取り直さない）
+def test_oa_fetch_quota_follows_the_table(monkeypatch, per_round):
+    out = _research(monkeypatch, 12, per_round)
+    assert out.research["rounds"] == 2 and len(out.web.pages) == len(set(out.web.pages)) == per_round * 2     # 2 周。1 周あたり表の件数まで（取った論文は取り直さない）
 
 
-def test_falls_back_to_arxiv_when_publisher_fails():
+def test_falls_back_to_arxiv_when_publisher_fails(monkeypatch):
     fetched = []
 
     async def fetch(url, limit):
         fetched.append(url)
         if "pub.test" in url:
             raise RuntimeError("403")
-        return "本文 " * 300
+        return page_text(url)
 
-    r = _research(1, 3, resolve=_no_resolve, fetch=fetch)
+    out = _research(monkeypatch, 1, 3, fetch=fetch)
     assert fetched[:2] == ["https://pub.test/0.pdf", "https://arxiv.org/pdf/2101.00000"]
-    assert any(s.get("fulltext_from") == "open_access" for s in r["sources"])
-    assert any("論文本文" in x for x in r["research"]["coverage_limits"])
+    assert [s["fulltext_from"] for s in out.result["sources"]] == ["open_access"] and name_of("https://arxiv.org/pdf/2101.00000") in out.report
 
 
-def test_search_notes_reach_coverage_limits_with_count():
-    notes = ["学術の検索元 dblp: DBLP はロボット確認の応答（回避しない）"] * 3
-    r = _research(1, 3, resolve=_no_resolve, notes=notes)
-    assert any("dblp" in x and "3 回" in x for x in r["research"]["coverage_limits"])
+def test_search_notes_reach_coverage_limits_once():
+    """検索元の断りは診断に残る。同じ文は 1 つにまとめる。"""
+    out = research(search_notes=["学術の検索元 dblp: DBLP はロボット確認の応答（回避しない）"] * 3)
+    assert [x for x in out.research["coverage_limits"] if "dblp" in x] == ["学術の検索元 dblp: DBLP はロボット確認の応答（回避しない）"]

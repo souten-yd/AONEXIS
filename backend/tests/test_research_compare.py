@@ -19,9 +19,10 @@ from app.workflows import research_budget as rbud
 from app.workflows import research_compare as rcmp
 from app.workflows import research_judge as rj
 from app.workflows import research_shape as shape
-from app.workflows.deep_research import run_deep_research
+from app.workflows import research_sources as rs
 from app.workflows.research_check import Checker
 from app.workflows.research_sentences import Shelf
+from tests.research_fakes import FakeLlm, FakeWeb, outside, research
 
 QUERY = "家庭用のヒートポンプ乾燥機と、ヒーター式の乾燥機を、価格・寿命・重さで比べて"
 HEAT, HEATER = "ヒートポンプ乾燥機", "ヒーター式の乾燥機"
@@ -105,8 +106,17 @@ def test_named_things_and_items_stay_even_when_the_llm_drops_them_or_fails():
     odd = {"things": [{"name": "洗濯機", "words": []}], "items": [{"name": "色", "words": [], "units": [], "better": "none"}]}
     for llm in (Llm(scope=odd), Llm(broken=("scope",))):
         frame = asyncio.run(rcmp.scope(QUERY, SOURCES, llm, 8))
-        assert [t.name for t in frame.things] == ["家庭用のヒートポンプ乾燥機", "ヒーター式の乾燥機"] and [i.name for i in frame.items] == ["価格", "寿命", "重さ"]
+        assert [t.name for t in frame.things] == ["家庭用のヒートポンプ乾燥機", "ヒーター式の乾燥機"] and frame.things[0].words[1] == "ヒートポンプ" and [i.name for i in frame.items] == ["価格", "寿命", "重さ"]
         assert "円" in frame.items[0].units and "kg" in frame.items[2].units and bool(frame.failed) == bool(llm.broken)
+
+
+def test_a_named_thing_takes_the_ways_of_writing_of_the_nearest_answer():
+    """目的: 問いの名前と LLM の名前が少し違っても、別名を失わない。根拠: 「全固体電池のポータブル電源」と答えたため別名が落ち、その行が全部「見当たらず」になった（2026-12-25 の実測）。
+    対象: scope。評価: 行の名前は問いのままで、別名は近い方から来る。取り違えない。"""
+    llm = Llm(scope={**SCOPE, "things": [{"name": "リン酸鉄のポータブル電源", "words": ["LFP"]}, {"name": "全固体電池のポータブル電源", "words": ["Solid-state"]}]})
+    solid, iron = asyncio.run(rcmp.scope("家庭用の全固体電池ポータブル電源と、リン酸鉄リチウムのポータブル電源を、価格・寿命・重さで比べて", SOURCES, llm, 8)).things
+    assert (solid.name, iron.name) == ("家庭用の全固体電池ポータブル電源", "リン酸鉄リチウムのポータブル電源")
+    assert {"全固体電池", "Solid-state"} <= set(solid.words) and {"リン酸鉄リチウム", "LFP"} <= set(iron.words) and "LFP" not in solid.words
 
 
 def test_without_names_only_things_seen_on_two_sites_are_compared():
@@ -122,7 +132,7 @@ def test_without_names_only_things_seen_on_two_sites_are_compared():
 def test_table_keeps_values_with_their_condition_and_source():
     """目的: 値を、何の値かと出典つきで並べる。根拠: 依頼の表の形 (3)(4)。対象: fill・render_markdown。評価: 値は指した文にそのままあり、抜き書きも本文にある。空のマスは理由を書く。"""
     made, _, checker = table_of()
-    cells = made["cells"]["家庭用の" + HEAT] if "家庭用の" + HEAT in made["cells"] else made["cells"][HEAT]
+    cells = made["cells"][HEAT]
     assert values(cells["重さ"]) == ["52kg（容量 9kg）"] and values(cells["価格"]) == ["198,000円（機種 P9）"]
     assert made["cells"][HEATER]["価格"] == rcmp.unknown_cell(rcmp.NOT_FOUND)
     for own in made["cells"].values():
@@ -199,73 +209,63 @@ def test_missing_cells_become_a_few_queries_for_the_second_round():
 
 # ---- 1 本の流れの中で ----
 
-def deep(shape_="auto", *, allowed=True, sources=("web",), local=False):
-    """run_deep_research を偽物で通す。返り値 (結果, 使った検索語, 進捗の段)。"""
-    llm, searched, phases = Llm(advice="- 軽さならヒーター式の乾燥機。38kg と 52kg [1]"), [], []
+class Flow(FakeLlm):
+    """流れ全体の偽の LLM に、表の段の返事を足した物。選ばれた資料の並びは流れが決めるので、値は文を見て答える。"""
 
-    async def complete(messages, *, max_tokens, response_format=None, **_):
-        name, system, user = (response_format or {}).get("name"), messages[0]["content"], messages[-1]["content"]
-        if name == "compare_scope" or system in (rj.SYSTEM, rcmp.FILL_SYSTEM, rcmp.ADVISE_SYSTEM):
-            if system == rcmp.FILL_SYSTEM:      # 選ばれた資料の並びは流れが決めるので、文を見て答える
-                item = re.search(r"比べる項目: (\S+?)(?:（|\n)", user).group(1)
-                weight = re.search(r"\[(\d+\.\d+)\] 容量 9kg", user)
-                llm.rows[item] = "\n".join(f"{weight.group(1)} | {mark} | {value} | 容量 9kg | 製品" for mark, value in (("A", "52kg"), ("B", "38kg"))) if item == "重さ" and weight else "なし"
-            if system == rcmp.ADVISE_SYSTEM:
-                llm.advice = "- 軽さならヒーター式の乾燥機。38kg と 52kg " + re.search(r"\[\d+\]", user).group(0)
-            return await llm(messages, max_tokens=max_tokens, response_format=response_format)
-        if name == "research_outline":
-            names = ["価格の相場", "寿命の目安", "重さと設置", "電気代", "手入れ", "選び方"]
-            return json.dumps({"premises": [], "kinds": ["general"], "ja": ["乾燥機 比較", "衣類乾燥 方式"], "en": ["heat pump dryer comparison", "vented dryer cost"], "phrases": ["heat pump dryer"],
-                               "aspects": [{"name": n, "query": f"乾燥機 {n}"} for n in names]}, ensure_ascii=False)
-        if name == "research_discovery":
-            return json.dumps({"words": [], "gaps": [{"aspect": 4, "query": "乾燥機 電気代 実測"}]}, ensure_ascii=False)
-        if "4〜7" in user:
-            return "- 乾燥機は、方式で重さが違う。[1]"
-        points = re.findall(r"^\[(\d+\.\d+)\] (.+)$", user, re.M)
-        return "\n".join(f"{p} {text[:60]}" for p, text in points[:4]) or "- なし"
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        system, user = messages[0]["content"], messages[-1]["content"]
+        if (response_format or {}).get("name") == "compare_scope":
+            return json.dumps(SCOPE, ensure_ascii=False)
+        if system == rcmp.FILL_SYSTEM:
+            at = re.search(r"\[(\d+\.\d+)\] 容量 9kg", user)
+            return f"{at[1]} | A | 52kg | 容量 9kg | 製品\n{at[1]} | B | 38kg | 容量 9kg | 製品" if at and "比べる項目: 重さ" in user else "なし"
+        if system == rcmp.ADVISE_SYSTEM:
+            return "- 軽さならヒーター式の乾燥機。38kg と 52kg " + re.search(r"\[\d+\]", user)[0]
+        return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
 
-    async def web(query, limit, *_, **__):
-        searched.append(query)
-        return [{"title": s["title"], "url": s["url"], "snippet": s["snippet"]} for s in SOURCES]
 
-    async def nothing(*_, **__):
-        return []
+class Shops(FakeWeb):
+    """どの検索にも、上の 4 つのページを返す。"""
 
-    async def special(kind, query, limit):
-        searched.append(f"{kind}:{query}")
-        return [{**s, "source": "RAG", "kind": "document"} for s in SOURCES]
+    async def search(self, query, limit):
+        self.queries.append(query)
+        return [dict(s) for s in SOURCES][:limit]
 
-    async def page(url, limit):
-        return next(s["snippet"] for s in SOURCES if s["url"] == url)
 
-    out = asyncio.run(run_deep_research(
-        QUERY, complete=complete, web_search=web, academic_search=nothing, specialized_search=special, page_fetch=page, budget=rbud.choose("standard", shape_, local=local),
-        requested_source_types=list(sources), compare_allowed=allowed, progress=lambda phase, label, n, details: phases.append(phase)))
-    return out, searched, phases
+async def _own_documents(kind, query, limit):
+    return [{**s, "source": "RAG", "kind": "document"} for s in SOURCES]
+
+
+def deep(shape_="auto", *, level="standard", protected=False):
+    """調査を 1 本、最後まで通す（表の段を含む）。protected は、手元の資料だけの調べ（外へ出たら落ちる）。"""
+    web = Shops(page=lambda url: next(s["snippet"] for s in SOURCES if s["url"] == url))
+    more = {"requested_source_types": ["rag"], "specialized_search": _own_documents, "web_search": outside, "page_fetch": outside, "compare_allowed": False} if protected else {}
+    return research(QUERY, llm=Flow(), web=web, budget=rbud.choose(level, shape_, local=protected), **more)
 
 
 def test_auto_only_suggests_and_makes_no_table_or_graph():
     """目的: 「自動」は勧めるだけ。根拠: 利用者が形を選ぶ決まり。とことん＋自動でも古い「掘る」段が動き、的外れの検索を 20 本近く投げていた（2026-12-25）。
-    対象: research_flow・research_budget.TABLE。評価: 表も図も作らず、勧めの知らせが出る。自動の量の表は、対象も図の言葉も 0。"""
-    out, _, phases = deep()
-    assert out["comparison"] is None and out["dig_graph"] is None and "compare_suggest" in phases and "比べる（表）" not in out["report"]
-    assert all(rbud.choose(level).entities == rbud.choose(level).concepts == 0 for level in ("standard", "thorough"))
+    対象: research_flow・research_budget。評価: どちらの深さでも表も図も作らず、勧めの知らせが出る。"""
+    for level in ("standard", "thorough"):
+        out = deep(level=level)
+        assert out.result["comparison"] is None and out.result["dig_graph"] is None and rcmp.SECTION not in out.report
+        assert "compare_suggest" in [phase for phase, _, _ in out.events] and out.research["budget"]["suggested"] == "table"
 
 
 def test_table_sits_after_the_conclusion_and_adds_no_extra_searches():
-    """目的: 表を先に読める所へ置き、検索の本数を増やさない。根拠: 前の作りは表のために 20 本を足した。対象: research_flow。
-    評価: 表は結論のすぐ後ろで、2 周目に表の質問が混ざり、検索の本数は「自動」と同じ枠の中。"""
-    out, searched, _ = deep("table")
-    heads = re.findall(r"^## (.+)$", out["report"], re.M)
-    assert heads[heads.index("結論") + 1] == "比べる（表）" and "### 用途別のおすすめ" in out["report"]
-    assert values(out["comparison"]["cells"][HEATER]["重さ"]) == ["38kg（容量 9kg）"] and out["research"]["compare"]["ran"] is True
-    assert any(q.startswith(HEATER) for q in searched) and len(searched) <= 12 + 6
-    n = out["comparison"]["cells"][HEATER]["重さ"]["source_key"]
-    assert f"38kg（容量 9kg）[{n}]" in out["report"] and out["sources"][int(n) - 1]["url"] == "https://a.example/1"
+    """目的: 表を先に読める所へ置き、検索の本数を増やさない。根拠: 前の作りは表のために 20 本を足した。対象: research_flow・missing。
+    評価: 表は結論のすぐ後ろ。2 周目に表の質問が混ざり、検索の本数は 2 周の枠を超えない。値の出典は、報告の資料の番号で引ける。"""
+    out = deep("table")
+    heads = re.findall(r"^## (.+)$", out.report, re.M)
+    assert heads[heads.index("結論") + 1] == rcmp.SECTION and "### 用途別のおすすめ" in out.report
+    cell = out.result["comparison"]["cells"][HEATER]["重さ"]
+    assert values(cell) == ["38kg（容量 9kg）"] and f"38kg（容量 9kg）[{cell['source_key']}]" in out.report
+    assert out.result["sources"][int(cell["source_key"]) - 1]["url"] == "https://a.example/1" and out.research["compare"]["ran"] is True
+    assert any(q.startswith(HEATER) for q in out.web.queries) and len(out.web.queries) <= sum(rs.WEB_ROOM)
 
 
 def test_protected_research_makes_the_table_without_going_outside():
-    """目的: 外へ出ない約束を守る。根拠: 守る資料・秘密の会話の決まり（compare_allowed）。対象: research_flow。評価: Web を 1 度も引かず、表の質問も足さず、手元の資料から表を作る。"""
-    out, searched, _ = deep("table", allowed=False, sources=("rag",), local=True)
-    assert searched and all(q.startswith("rag:") for q in searched) and not any(q.startswith(f"rag:{HEATER} 価格") for q in searched)
-    assert values(out["comparison"]["cells"][HEAT]["重さ"]) == ["52kg（容量 9kg）"]
+    """目的: 外へ出ない約束を守る。根拠: 守る資料・秘密の会話の決まり（compare_allowed）。対象: research_flow。評価: Web の検索も取得も 1 度も呼ばず、手元の資料から表を作る。"""
+    out = deep("table", protected=True)
+    assert values(out.result["comparison"]["cells"][HEAT]["重さ"]) == ["52kg（容量 9kg）"] and out.web.queries == [] == out.web.pages
+    assert not any(q.startswith(HEATER) for q in (s["query"] for s in out.result["sources"]))

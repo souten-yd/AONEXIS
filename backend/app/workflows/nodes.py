@@ -2340,7 +2340,7 @@ async def node_deep_research(config: dict, ctx: dict) -> dict:
         rag_collection=str(config.get("collection") or ""),
         local_project_path=render_template(str(config.get("project_path") or ""), ctx),
         max_rounds=integer("max_rounds"), max_search_calls=integer("max_search_calls"),
-        max_evidence_chars=integer("max_evidence_chars"), max_report_tokens=integer("max_report_tokens"),
+        max_evidence_chars=integer("max_evidence_chars"),
     )
     rounds = body.max_rounds or research_budget.choose(*choice, local=set(source_types) <= set(chat_router.OFFLINE_SOURCES)).rounds
     try:

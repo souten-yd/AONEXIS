@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 
 from app.workflows import research_levels as levels
@@ -20,30 +21,22 @@ class Budget:
     shape: str = "auto"
     rounds: int = 2            # 集める周の数
     calls: int = 28            # 検索の回数
-    sources: int = 0           # 報告に渡す資料の数（0 = モデルの窓から決める）
-    pool: int = 120            # 集める候補の上限
-    queries: int = 6           # 1 周の検索語の数（1 語 = 1 観点）
-    results: int = 8           # 1 つの検索語で受け取る件数
-    fetch: int = 8             # 1 周に本文を読むページの数
-    papers: int = 3            # 1 周に本文（open access）を取りに行く論文の数
-    full_chars: int = 6_000    # 1 件の資料から渡す字数の上限
-    until: str = "covered"     # いつ集め終えるか: covered=観点に根拠がそろったら・primary=一次資料でそろったら・exhausted=新しい資料が出なくなったら
-    fresh_min: float = 0       # exhausted のとき、1 周の結果のうち新しい資料の割合がこれ以下なら終える
-    overview: bool = True      # 観点ごとの一覧で書く（research_broad）。False は 6 章の書き方（手元だけの調べ）
+    sources: int = 55          # 報告に渡す資料の数
+    pool: int = 240            # 集める候補の上限
+    fetch: int = 32            # 1 周に本文を読むページの数
+    papers: int = 0            # 1 周に本文（open access）を取りに行く論文の数
+    full_chars: int = 900      # 1 件の資料から渡す字数の上限
     verify_s: float = 0        # 照合の時間の上限（設定 verify_minutes の方が短ければ、短い方。0 = 設定だけ）
-    verify_key_only: bool = True   # 数値・比較・結論の文だけを照合する（ほかは「未照合」と数える）
-    followup: bool = False     # 根拠の無い主張のために探し直す
     entities: int = 0          # 表に並べる対象の数の上限（0 = 表を作らない）
     concepts: int = 0          # 図に出す言葉の数の上限（0 = 図を作らない）
     limit_s: float = 0         # 全体の時間の上限（0 = 無し）
     shape_s: float = 0         # そのうち、最後に表・図のために空けておく時間
+    local: bool = False        # 外へ調べに行けない調べか
 
 
-# しっかり: 目安は Mac の手元のモデルで 150 秒（上限は、遅い回の打ち切り）。とことん: 上限の 10 分に、論文と公式の本文・探し直しまで入れる
-_STANDARD = Budget("standard", rounds=2, calls=28, sources=55, pool=240, queries=8, results=10, fetch=32, papers=0, full_chars=900,
-                   until="exhausted", fresh_min=0.2, verify_s=90, limit_s=300)
-_THOROUGH = replace(_STANDARD, level="thorough", rounds=3, calls=48, papers=6, full_chars=2_500, until="primary",
-                    verify_s=180, followup=True, limit_s=600)
+# しっかり: 目安は Mac の手元のモデルで 150 秒（上限は、遅い回の打ち切り）。とことん: 上限の 10 分に、論文と公式の本文まで入れる
+_STANDARD = Budget("standard", verify_s=90, limit_s=300)
+_THOROUGH = replace(_STANDARD, level="thorough", rounds=3, calls=48, papers=6, full_chars=2_500, verify_s=180, limit_s=600)
 _TABLE = [      # 表・図は、集めた資料の文から組むだけ（検索しない）。本流の量は「自動」と同じで、組んで照合する時間を最後に足す
     _STANDARD,
     replace(_STANDARD, shape="table", entities=8, limit_s=420, shape_s=120),
@@ -55,7 +48,7 @@ _TABLE = [      # 表・図は、集めた資料の文から組むだけ（検�
 TABLE: dict[tuple[str, str], Budget] = {(b.level, b.shape): b for b in _TABLE}
 
 # 外へ調べに行けない調べ（手元のコード・守る資料・秘密の会話）。資料は少なく長いので、1 件から多めに読む。時間は設定 verify_minutes だけで区切る
-_LOCAL = replace(_STANDARD, sources=40, fetch=0, full_chars=2_000, verify_s=0, limit_s=0)
+_LOCAL = replace(_STANDARD, sources=40, fetch=0, full_chars=2_000, verify_s=0, limit_s=0, local=True)
 LOCAL: dict[str, Budget] = {"standard": _LOCAL, "thorough": replace(_LOCAL, level="thorough", rounds=3, calls=48, full_chars=4_000)}
 
 
@@ -71,16 +64,21 @@ def with_numbers(b: Budget, *, rounds: int = 0, calls: int = 0) -> Budget:
     return replace(b, rounds=rounds or b.rounds, calls=calls or b.calls, limit_s=max(b.limit_s, OLD_TOTAL_S) if more and b.limit_s else b.limit_s)
 
 
-def suggest(shape: str, plan_shape: str, intent_shape: str) -> str:
-    """形が自動のときに勧める形（無ければ空）。勧めるだけで、表・図の段を足すかは利用者が選ぶ。"""
+# 仕組み・理由・つながりを尋ねる言葉（「関係法令」「国際関係」「原理主義」のような、別の意味の語は外す）
+_ASKS_WHY = re.compile(r"仕組み|しくみ|原理(?!主義)|メカニズム|なぜ|なんで|どうして|原因|要因|因果|妨げ|壁にな|ボトルネック|つなが[りっる]|繋が[りっる]|関連性"
+                       r"|(?<!国際)(?<!人間)関係(?!法|者|省庁|機関|会社|団体|人口|書類)|\bwhy\b|\bhow (?:do|does|did|is|are)\b|\bmechanisms?\b|\bprinciples?\b|\brelationships?\b", re.I)
+
+
+def suggest(shape: str, plan_shape: str, query: str) -> str:
+    """形が自動のときに勧める形（無ければ空）。比べる問いなら表、仕組み・理由・つながりを尋ねる問いなら図。勧めるだけで、作るかは利用者が選ぶ。"""
     if shape != "auto":
         return ""
-    return "table" if plan_shape == "compare" else "graph" if intent_shape == "dig" else ""
+    return "table" if plan_shape == "compare" else "graph" if _ASKS_WHY.search(query) else ""
 
 
 def record(b: Budget, suggested: str = "") -> dict:
     """報告の記録（research.budget）に残す、使った深さ・形と量。"""
-    return {"level": b.level, "shape": b.shape, "suggested": suggested, "local": not b.overview,
+    return {"level": b.level, "shape": b.shape, "suggested": suggested, "local": b.local,
             "after": {"rounds": b.rounds, "calls": b.calls, "sources": b.sources, "verify_s": b.verify_s, "limit_s": b.limit_s}}
 
 

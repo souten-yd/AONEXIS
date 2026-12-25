@@ -6,10 +6,9 @@
 根拠: 2026-12-23/24 の再現。通常のチャット画面と計画確認前後の合算、別段・HTTP 合計は別契約。
 2026-12-25: 調べ方 5 つを、深さ 2 段 × 形 3 つに置き換えた（docs/design-research-renewal.md）。数の指定なしのときの回数は表（research_budget）の値。
 外へ出られない範囲（秘密・守る資料）は手元だけの表。上限を超えないことの検査は前と同じで、弱めていない。
+2026-12-25: 検索は「集める」段だけになり（検証の追加検索をやめた）、台帳の回数と実際に頼んだ回数が、どの組でも同じになった。
 """
 import asyncio
-import json
-import re
 from contextlib import nullcontext
 
 import pytest
@@ -25,7 +24,7 @@ from app.workflows import deep_research as dr
 from app.workflows import research_budget as b
 from app.workflows import research_keys as rk
 from app.workflows import research_verify as rv
-from tests.test_research_broad import Llm, PLAN
+from tests.research_fakes import OUTLINE, FakeLlm, page_text
 
 CHOICES = list(b.TABLE)      # (深さ, 形) の 6 通り
 
@@ -67,10 +66,26 @@ def stub(monkeypatch):
     async def observe(q, **kw):
         got.append({k: kw[k] for k in ('max_search_calls', 'requested_source_types', 'compare_allowed')})
         got[-1]['secret'] = in_confidential_scope()
-        return await actual(q, **kw, verify_time_budget_s=120)
+        return await actual(q, **kw)
 
     monkeypatch.setattr(dr, 'run_deep_research', observe)
     return got
+
+
+def answered_by(monkeypatch, llm):
+    """チャットの LLM の入口を、偽物に替える。"""
+    async def model(messages, *a, **kw):
+        return await llm(messages, max_tokens=kw.get('max_tokens', 0), response_format=kw.get('response_format'))
+
+    monkeypatch.setattr(cr, '_llm', model)
+
+
+def pay_no_attention_to_vectors(monkeypatch):
+    async def embed(*a, **k):
+        return []
+
+    monkeypatch.setattr(rag, '_embed_batched', embed)
+    monkeypatch.setattr(rag, '_merged', lambda *a: {})
 
 
 @pytest.mark.parametrize('scope', ['public', 'secret', 'protected'])
@@ -114,47 +129,32 @@ def test_route_plan(monkeypatch, scope, choice, cap):
 @pytest.mark.parametrize('choice', CHOICES, ids='-'.join)
 @pytest.mark.parametrize('cap', [1, 4])
 def test_route_dispatch(monkeypatch, scope, choice, cap):
+    """1 件も見つからない調べでも、頼む回数は上限まで。秘密・守る資料では手元の資料にだけ聞く。1 回だけなら、問い全体の検索語に使う。"""
     got = stub(monkeypatch)
     hits = []
-    plan = dict(
-        objective='Synthetic public topic',
-        sub_questions=['A', 'B'],
-        search_queries=[
-            'synthetic alpine', 'synthetic birch', 'synthetic cedar',
-            'synthetic fir', 'synthetic spruce', 'synthetic willow',
-        ],
-        source_types=['web', 'academic', 'rag'],
-    )
-
-    async def model(*a, **k):
-        return json.dumps(plan)
 
     async def web(body, q, n, *a):
         assert scope == 'public'
         hits.append(('web', q))
         return []
 
-    async def academic(q, n, *a):
+    async def papers(source, q, n, **kw):
         assert scope == 'public'
-        hits.append(('academic', q))
-        return {'results': []}
+        hits.append((source, q))
+        return []
 
     async def rag_search(name, q, n, **kw):
         assert name == 'synthetic-protected' or name == 'synthetic-local'
         hits.append(('rag', q))
         return {'matches': []}
 
-    async def embed(*a, **k):
-        return []
-
-    monkeypatch.setattr(cr, '_llm', model)
+    answered_by(monkeypatch, FakeLlm(outline={'kinds': ['academic', 'tech']}))
     monkeypatch.setattr(cr, '_web_results', web)
-    monkeypatch.setattr(cr.ext, 'federated', academic)
+    monkeypatch.setattr(cr.ext, 'search', papers)
     monkeypatch.setattr(rag, 'collection_exists', lambda name: True)
     monkeypatch.setattr(rag, 'search', rag_search)
-    monkeypatch.setattr(rag, '_embed_batched', embed)
-    monkeypatch.setattr(rag, '_merged', lambda *a: {})
-    b = cr.SearchBody(
+    pay_no_attention_to_vectors(monkeypatch)
+    body = cr.SearchBody(
         query='Synthetic public topic',
         mode='deep',
         base_url='http://127.0.0.1:9/v1',
@@ -167,12 +167,12 @@ def test_route_dispatch(monkeypatch, scope, choice, cap):
     )
     with confidential_scope() if scope == 'secret' else nullcontext():
         with pytest.raises(HTTPException) as e:
-            asyncio.run(cr._deep_search(b))
+            asyncio.run(cr._deep_search(body))
     assert e.value.status_code == 502 and '根拠を取得できませんでした' in e.value.detail
     assert got[0]['max_search_calls'] == cap
     assert 0 < len(hits) <= cap
     if cap == 1:
-        assert hits[0][1] != 'Synthetic public topic'
+        assert hits[0][1] == OUTLINE['ja'][0]
     if scope != 'public':
         assert all((t == 'rag' for t, q in hits))
 
@@ -211,135 +211,69 @@ def test_workflow_entry(monkeypatch, cap):
     p = got[0]
     assert p['max_search_calls'] == cap
     assert p['compare_allowed'] and p['requested_source_types'] == ['web']
-    assert result['budget']['after']['calls'] == (cap or 28)
+    assert result['budget']['after']['calls'] == (cap or b.TABLE['standard', 'auto'].calls)
     assert result['research_ref'] == 'synthetic-ref'
 
 
-@pytest.mark.parametrize(
-    'level,cap,many',
-    [(s, n, False) for s in ('standard', 'thorough') for n in (1, 4, 12, 24)] + [('thorough', 12, True)],
-)
-def test_full_report(monkeypatch, level, cap, many):
+@pytest.mark.parametrize('choice', CHOICES, ids='-'.join)
+@pytest.mark.parametrize('cap', [1, 4, 12, 24])
+def test_full_report(monkeypatch, choice, cap):
+    """報告まで通す。集める段で実際に頼んだ回数・台帳・記録が同じで、上限を超えない。根拠の無い主張だけの報告でも、照合の段は検索を足さない。"""
     got = stub(monkeypatch)
-    events = []
-    hits = []
-    llmcalls = []
-    fetch = []
+    hits, events = [], []
     phase = 'collect'
-    llm = Llm(line='{w}の機種は 44.8 dB の遮蔽を示した。[{n}]')
-
-    async def model(messages, *args, **kw):
-        name = (kw.get('response_format') or {}).get('name')
-        llmcalls.append(name or llm.kind_of(messages, kw.get('response_format')))
-        if name == 'deep_research_plan':
-            return json.dumps({**PLAN, 'source_types': ['web', 'academic']})
-        if name == 'claim_judge':
-            return json.dumps(dict(verdict='not_found', quote='', missing_conditions=[], reason='synthetic unsupported'))
-        if name == 'claim_judge_batch':
-            p = messages[-1]['content']
-            nums = re.findall('(?m)^(\\d+)\\. ', p.partition('全部の番号')[0])
-            return json.dumps({'results': [
-                dict(
-                    id=int(n), verdict='not_found', quote='',
-                    missing_conditions=[], reason='synthetic unsupported',
-                )
-                for n in nums
-            ]})
-        if llm.kind_of(messages, kw.get('response_format')) == 'chapter':
-            t = messages[-1]['content'].split('「## ', 1)[1].split('」', 1)[0]
-            lines = ['複合膜は 44.8 dB の遮蔽を示した。[1]']
-            if many:
-                lines = [
-                    f'{name} は {value} dB の遮蔽を示した。[1]'
-                    for name, value in zip(
-                        ['青色膜', '緑色膜', '赤色膜', '白色膜', '黄色膜', '灰色膜', '黒色膜', '紫色膜'],
-                        [44.8, 31.2, 55.5, 12.3, 22.2, 33.3, 66.6, 77.7],
-                    )
-                ]
-            return f'## {t}\n\n' + '\n\n'.join(lines) + '\n' + dr.SECTION_COMPLETE
-        return await llm(messages, max_tokens=kw.get('max_tokens', 1000), response_format=kw.get('response_format'))
 
     def source(q, provider):
         i = len(hits)
-        return {
-            'title': f'Synthetic {provider} evidence {i}',
-            'url': f'https://example-{provider}-{i}.test/article',
-            'snippet': 'Synthetic source about unrelated materials and their appearance. ' * 10,
-        }
+        url = f'https://example-{provider}-{i}.test/article'
+        return {'title': f'ヒートポンプ heat pump water heater {provider} {i}', 'url': url, 'source': provider, 'snippet': page_text(url)}
 
     async def web(body, q, n, *a):
         assert not in_confidential_scope()
         hits.append((phase, 'web', q))
         return [source(q, 'web')]
 
-    async def acad(q, n, *a):
+    async def papers(kind, q, n, **kw):
         assert not in_confidential_scope()
-        hits.append((phase, 'academic', q))
+        hits.append((phase, kind, q))
+        return [source(q, kind)]
+
+    async def federated(q, n, *a):
+        hits.append((phase, 'federated', q))
         return {'results': [source(q, 'academic')]}
 
     async def page(url, n):
-        fetch.append(url)
-        return 'Synthetic source about unrelated materials and their appearance. ' * 100
+        return page_text(url)
 
-    async def embed(*a, **k):
-        return []
-
-    monkeypatch.setattr(cr, '_llm', model)
+    answered_by(monkeypatch, FakeLlm(outline={'kinds': ['academic', 'tech']}, verdict=lambda claim: 'N'))
     monkeypatch.setattr(cr, '_web_results', web)
-    monkeypatch.setattr(cr.ext, 'federated', acad)
     monkeypatch.setattr(cr, '_page_text', page)
+    monkeypatch.setattr(cr.ext, 'search', papers)
+    monkeypatch.setattr(cr.ext, 'federated', federated)      # 図の段だけが使う
+    pay_no_attention_to_vectors(monkeypatch)
 
-    async def no_oa(*a):
-        return None
-    # No external resolution; paper body acquisition is mocked separately.
-    monkeypatch.setattr(cr.ext, 'oa_lookup', no_oa)
-    monkeypatch.setattr(rag, '_embed_batched', embed)
-    monkeypatch.setattr(rag, '_merged', lambda *a: {})
-
-    def progress(p, l, i, d):
+    def progress(p, label, i, d):
         nonlocal phase
-        if p == 'verify_claims':
-            phase = 'verify'
+        if p == 'synthesize':
+            phase = 'write'
         events.append(p)
 
-    b = cr.SearchBody(
+    body = cr.SearchBody(
         query='Synthetic material survey',
         mode='deep',
         base_url='http://127.0.0.1:9/v1',
         model='synthetic',
         source_types=['web', 'academic'],
         max_search_calls=cap,
-        level=level,
-        max_report_tokens=3072,
+        level=choice[0],
+        shape=choice[1],
     )
-    r = asyncio.run(cr._deep_search(b, progress))
-    z = r['research']
-    ledger = z['search_budget']
-    v = z['verification']
-    assert r['report'] and r['sources'] and ('verify_claims' in events)
-    assert v and v['status'] != 'unverified', v
-    used = sum(ledger['used'].values())
-    collection = len([1 for p, *_ in hits if p == 'collect'])
-    verification = len(hits) - collection
-    assert used <= ledger['total'] and used == z['search_calls'], (used, z['search_calls'])
+    result = asyncio.run(cr._deep_search(body, progress))
+    research = result['research']
+    ledger = research['search_budget']
+    collected = [x for x in hits if x[0] == 'collect']
+    assert result['report'] and result['sources'] and 'verify_claims' in events and research['verification']['status'] != 'unverified'
     assert got[0]['max_search_calls'] == cap
-    assert used <= cap
-    if many:
-        assert used == 12 and collection == 7 and (verification == 10) and (len(hits) == 17)
-    if level == 'standard':
-        assert verification == 0
-    print(json.dumps(dict(
-        level=level,
-        cap=cap,
-        search_total=ledger['total'],
-        logical_used=used,
-        collection_callbacks=collection,
-        verification_callbacks=verification,
-        provider_callbacks=len(hits),
-        verification_status=v['status'],
-        claims=v.get('claims_checked'),
-        sources=len(r['sources']),
-        model_callbacks=len(llmcalls),
-        body_attempts=len(fetch),
-        ledger=ledger['used'],
-    )))
+    assert 0 < len(collected) == research['search_calls'] == sum(ledger['used'].values()) <= cap == ledger['total']
+    if choice == ('standard', 'auto'):      # 表・図の段が無ければ、書き始めてから検索しない
+        assert len(hits) == len(collected)

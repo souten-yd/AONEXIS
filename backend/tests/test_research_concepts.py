@@ -1,174 +1,209 @@
-"""Deep Research「根っこまで掘る」の段（research_concepts）と、調べ方ごとの予算の配り直し（research_budget）の試験。
+"""結果の形「つながりの図」（research_concepts）の試験。LLM・検索・取得は偽物（外へ出ない）。
 
-目的: 鍵の概念を拾い、概念ごとに調べ、上の層とのつながりを「根拠つきの有向の辺」にして報告の節「## 根っこまで（つながり）」（Mermaid の図つき）に出すこと。
-抜き書きが取得した本文に無い事実は捨て、辺は「出典未確認」の印を付けること。深さ・概念の数の上限を守り、同じ概念に 2 度降りないこと。
-守る資料・秘密の会話・外部調査の禁止では動かないこと。比べる・掘る・一次資料を掘るでは、ふつうの周回を減らして配り直し（上乗せしない）、自動は勧めるだけであること。
-根拠: 2026-12-18 利用者「量子コンピュータを調べたら、トンネル効果について深く調査して、どういうつながりかを示したい」。設計 docs/design-research-shape.md §3.3・§3.4・§4。
-  比べる段が通常の調査 約 17 分の後に足されて約 22 分かかっていた。検索・LLM は偽物（外へ出ない）。
-対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_budget.py, route:ext-research-search
+目的:
+1. 辺は、両端の言葉が指した文に書いてあり、関係も照合を通った物だけ。だから、どの辺にも出典と抜き書きがある。「関係する」「で説明される」のような中身の無い関係は出さない。
+2. 図は問いの主題を根にし、つながりをたどって並べる。上下と関係の向きが逆でも、文と矢印の向きは資料のとおり。根に届かない言葉に、根とのつながりを作らない。
+3. 図のために検索も取得もしない。守る資料・秘密の会話でも、手元の資料から作れる。「自動」では作らず、仕組み・理由・つながりを尋ねる問いに勧めるだけ。
+根拠: 2026-12-18 利用者「どういうつながりかを示したい」。2026-12-25 の実測では、前の作りは 4 本の辺が全部「で説明される」で、3 本は出典が無く、別の分野（半導体の封止）の話が混ざった。docs/design-research-shape.md §3.4。
+対象: file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_shape.py, file:backend/app/workflows/research_budget.py, route:ext-research-search
+評価: 上の 1 つでも破れると落ちる。
 """
 import asyncio
-import json
+import re
 
-from app.security import offline
-from app.workflows import research_budget as rb
+import pytest
+
+from app.workflows import research_budget as rbud
 from app.workflows import research_concepts as rcon
-from app.workflows.deep_research import run_deep_research
-from tests.test_research_search_stage import _harness
+from app.workflows import research_judge as rj
+from app.workflows import research_view
+from app.workflows.research_check import Checker
+from app.workflows.research_sentences import Shelf
+from tests.research_fakes import FakeLlm, FakeWeb, outside, research
+
+QUERY = "ペロブスカイト太陽電池の実用化で、いま何が壁になっているか"
+PAGES = [
+    ("ペロブスカイト太陽電池の耐久性", "https://a.example/1", "水分が膜に入ると、ペロブスカイト層の劣化が起こる。封止は水分の侵入を抑える対策として使われている。\n"
+                                                        "劣化が早いため、ペロブスカイト太陽電池の実用化は妨げられている。封止の寿命は、屋外での試験がまだ続いている。"),
+    ("Stability of perovskite solar cells", "https://b.example/2", "Ion migration causes degradation of the perovskite layer under light. Additives suppress ion migration in the perovskite film."),
+    ("半導体の封止樹脂", "https://c.example/3", "半導体の樹脂の封止では、熱の応力により反りが起こる。反りの抑制のために、充填材の量を増やす工夫が必要である。どの工程でも温度の管理が欠かせない。"),
+]
+SOURCES = [{"title": t, "url": u, "snippet": s, "source": "web"} for t, u, s in PAGES]
+ROWS = """主題 | ペロブスカイト太陽電池の実用化
+1.2 | 劣化 | 妨げる | ペロブスカイト太陽電池の実用化
+1.1 | 水分 | 起こす | 劣化
+1.1 | 封止 | 抑える | 水分
+2.1 | イオンの移動 = Ion migration | 起こす | 劣化 = degradation
+2.2 | 添加剤 = Additives | 抑える | イオンの移動 = ion migration"""
 
 
-def run(coro):
-    return asyncio.run(coro)
+class Llm:
+    """図の段だけを動かすときの偽の LLM。judge は主張 → 判定の印。"""
+
+    def __init__(self, rows=ROWS, judge=lambda text: "S"):
+        self.rows, self.judge, self.asked = rows, judge, []
+
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        system, user = messages[0]["content"], messages[-1]["content"]
+        self.asked.append(user)
+        if system == rcon.SYSTEM:
+            return self.rows
+        assert system == rj.SYSTEM
+        return "\n".join(f"{i} {self.judge(text)} " + " ".join(re.findall(r"(?m)^\[(\d+\.\d+)\]", body))
+                         for i, text, body in re.findall(r"(?ms)^主張 (\d+): (.*?)\n根拠の文:\n(.*?)(?=^主張 |\Z)", user))
 
 
-PAGES = {
-    "https://edu.test/josephson": "ジョセフソン接合は超伝導体の間に薄い絶縁体を挟んだ構造で、クーパー対がトンネル効果で絶縁層を通り抜ける。" * 4,
-    "https://edu.test/tunnel": "トンネル効果とは、粒子が古典的には越えられないエネルギー障壁を、波動関数のしみ出しにより一定の確率で通り抜ける現象である。" * 4,
-    "https://edu.test/wave": "波動関数は粒子の状態を表し、その絶対値の二乗が存在確率を与える。" * 6,
-}
+def graph_of(llm=None, most=12, before=()):
+    """図の段だけ。before は、本文を書く段が先に確かめた文。"""
+    llm = llm or Llm()
+
+    async def go():
+        checker = Checker(SOURCES, llm)
+        checker.add("耐久性", list(before))
+        await checker.settle()
+        return await rcon.build(QUERY, checker, llm, words=["イオンの移動"], phrases=["perovskite solar cell"], most=most), checker
+
+    return asyncio.run(go())
 
 
-async def web(query, limit):
-    out = []
-    for key, url in (("ジョセフソン", "https://edu.test/josephson"), ("トンネル", "https://edu.test/tunnel"), ("波動関数", "https://edu.test/wave")):
-        if key in query:
-            out.append({"title": f"{key} 入門 解説", "url": url, "snippet": key})
-    return out or [{"title": "一般", "url": "https://blog.note.com/x", "snippet": "x"}]
+def said(graph):
+    return [rcon.SENTENCE[e["relation"]].format(a=e["from"], b=e["to"]) for e in [*graph["edges"], *graph["more"]]]
 
 
-async def fetch(url, limit):
-    return PAGES.get(url, "")[:limit]
+def written_ends(edge):
+    """両端の言葉が、抜き書きの中に（日本語か英語の書き方で）あるか。"""
+    english = {"イオンの移動": "ion migration", "劣化": "degradation", "添加剤": "additives"}
+    return all(name in edge["quote"] or name == "ペロブスカイト太陽電池の実用化" or english.get(name, "?") in edge["quote"].lower() for name in (edge["from"], edge["to"]))
 
 
-def make_complete(calls=None, bad_quote=False, children=True):
-    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
-        name = (response_format or {}).get("name")
-        user = messages[-1]["content"]
-        if calls is not None:
-            calls.append(name)
-        if name == "research_concepts_pick":
-            return json.dumps({"root": "量子コンピュータ", "concepts": [{"name": "ジョセフソン接合", "why": "超伝導量子ビットの素子"}, {"name": "ジョセフソン接合", "why": "重複"}]})
-        if name == "research_concepts_note":
-            if "調べる概念: ジョセフソン接合" in user:
-                return json.dumps({"facts": [{"kind": "mechanism", "text": "超伝導体の間の薄い絶縁体をクーパー対が通り抜ける", "source": 1,
-                                              "quote": "クーパー対がトンネル効果で絶縁層を通り抜ける"},
-                                             {"kind": "definition", "text": "作り話の事実", "source": 1, "quote": "本文に無い抜き書き"}],
-                                   "link": {"related": True, "relation": "uses", "explanation": "量子コンピュータの量子ビットはジョセフソン接合を使う", "source": 1,
-                                            "quote": "薄い絶縁体を挟んだ構造" if not bad_quote else "でたらめな引用"},
-                                   "children": ["トンネル効果", "ジョセフソン接合"] if children else []})
-            return json.dumps({"facts": [{"kind": "definition", "text": "障壁を確率的に通り抜ける現象", "source": 1, "quote": "一定の確率で通り抜ける現象である"}],
-                               "link": {"related": True, "relation": "explained_by", "explanation": "接合の動作はトンネル効果で説明される", "source": 1, "quote": "波動関数のしみ出しにより"},
-                               "children": ["波動関数"]})
-        return "{}"
-    return complete
+def test_every_edge_has_a_meaning_a_source_and_a_quote_from_it():
+    """目的: 出典の無い辺・中身の無い関係を出さない。根拠: 4 本中 3 本が出典未確認だった。対象: build・read_edges。評価: 全部の辺に、資料の本文にある抜き書きと番号がある。関係は決めた名前だけ。"""
+    graph, checker = graph_of()
+    assert said(graph) == ["劣化がペロブスカイト太陽電池の実用化を妨げる", "水分が劣化を起こす", "イオンの移動が劣化を起こす", "封止が水分を抑える", "添加剤がイオンの移動を抑える"]
+    for e in graph["edges"]:
+        source = SOURCES[int(e["key"]) - 1]
+        assert e["supported"] and written_ends(e) and e["quote"] in " ".join(source["snippet"].split()) and graph["sources"][e["key"]]["url"] == source["url"]
+    assert all(c["verdict"] == "supported" for c in checker.claims) and set(rcon.RELATIONS) == set(rcon.SENTENCE)
 
 
-def _dig(**kw):
-    kw.setdefault("complete", make_complete())
-    return run(rcon.run_dig("量子コンピュータはどういう原理で動くのか", web_search=web, academic_search=None, page_fetch=fetch, **kw))
+@pytest.mark.parametrize("row, why", [
+    ("1.1 | 紫外線 | 起こす | 劣化", "言葉が文に無い"), ("2.1 | 湿気 = moisture | 起こす | 劣化 = degradation", "書き方が文に無い"), ("1.1 | 水分 | 説明する | 劣化", "知らない関係"),
+    ("1.1 | 水分 | 起こす | 水分", "同じ言葉"), ("9.1 | 水分 | 起こす | 劣化", "見せていない文"), ("1.1 | 水分が膜に入ると、ペロブスカイト層の劣化が起こるという現象 | 起こす | 劣化", "文のような言葉"),
+])
+def test_an_edge_that_cannot_be_pinned_to_its_sentence_is_dropped(row, why):
+    """目的: 指した文で確かめられないつながりを図に入れない。根拠: 依頼「両端の言葉か別名がその文に出ることをコードで確かめる」。対象: read_edges。評価: why のどれでも、辺が 1 つも残らない。"""
+    assert rcon.read_edges(row, Shelf(SOURCES), [(1, 1), (1, 2), (1, 3), (2, 1)], {})[1] == [], why
 
 
-def test_dig_builds_cited_graph_and_drops_fabricated_quotes():
-    res = _dig(seeds=["ジョセフソン接合"], depth=1, max_concepts=4)
-    g = res["graph"]
-    assert g["root"] == "量子コンピュータ" and [n["name"] for n in g["nodes"]] == ["ジョセフソン接合"]
-    assert len(g["nodes"][0]["facts"]) == 1                       # 本文に無い抜き書きの事実は捨てる
-    e = g["edges"][0]
-    assert (e["from"], e["to"], e["relation"], e["supported"]) == ("量子コンピュータ", "ジョセフソン接合", "uses", True)
-    assert res["stats"]["unsupported"] == 1 and res["sources"][0]["url"] == "https://edu.test/josephson"
+def test_edges_the_check_does_not_support_are_not_drawn():
+    """目的: 向きや関係の取り違えを出さない。根拠: 言葉が文にあるだけでは、関係は確かめられない。対象: build。評価: 食い違うと判定した辺と、それだけでつながっていた言葉が消える。2 本に満たなければ図を作らない。"""
+    graph, checker = graph_of(Llm(judge=lambda text: "C" if "封止" in text else "S"))
+    assert "封止" not in [n["name"] for n in graph["nodes"]] and not any("封止" in s for s in said(graph)) and not any("封止" in c["text"] for c in checker.claims)
+    assert graph_of(Llm(judge=lambda text: "N"))[0] is None
 
 
-def test_unsupported_link_is_kept_but_marked():
-    res = _dig(complete=make_complete(bad_quote=True), depth=1)
-    e = res["graph"]["edges"][0]
-    assert e["supported"] is False and e["key"] == ""
-    md = rcon.render_markdown(res["graph"], {}, 1)
-    assert "（出典未確認）" in md and "-.->" in md                 # 点線
+def test_the_tree_starts_at_the_subject_and_keeps_the_direction_of_the_source():
+    """目的: 原因をたどって読める並びにしつつ、向きを資料のとおりに保つ。根拠: 画面は親から子への 1 本ずつで描く。対象: tree・render_mermaid。評価: 根から 1 段ずつ下り、札は親から見た役割、矢印は「A が B を起こす」の向き。"""
+    graph, _ = graph_of()
+    assert graph["root"] == "ペロブスカイト太陽電池の実用化"
+    assert [(n["name"], n["level"], n["parent"]) for n in graph["nodes"]][:3] == [("劣化", 1, graph["root"]), ("水分", 2, "劣化"), ("イオンの移動", 2, "劣化")]
+    assert graph["edges"][0]["relation"] == "blocks_by" and rcon.RELATIONS["blocks_by"] == "を妨げる物"
+    names = dict(re.findall(r'(n\d+)\["(.+?)"\]', rcon.render_mermaid(graph)))
+    arrows = {(names[a], label, names[b]) for a, label, b in re.findall(r"(n\d+) -->\|(.+?)\| (n\d+)", rcon.render_mermaid(graph))}
+    assert ("水分", "起こす", "劣化") in arrows and ("劣化", "妨げる", graph["root"]) in arrows
 
 
-def test_depth_two_descends_once_per_concept_and_respects_cap():
-    calls = []
-    res = _dig(complete=make_complete(calls), depth=2, max_concepts=3)
-    names = [(n["name"], n["level"], n["parent"]) for n in res["graph"]["nodes"]]
-    assert names == [("ジョセフソン接合", 1, "量子コンピュータ"), ("トンネル効果", 2, "ジョセフソン接合")]      # 同じ概念（ジョセフソン接合）には降りない・上限 3 のうち 1 段目 2 枠・2 段目 1 枠
-    assert calls.count("research_concepts_note") == 2 and res["stats"]["levels"] == [1, 1]
-    assert rcon.split_levels(4, 1) == (4, 0) and rcon.split_levels(4, 2) == (3, 1) and rcon.clamp_depth(9) == 2 and rcon.clamp_max(0) == 1
+def test_words_that_do_not_reach_the_subject_get_no_made_up_link():
+    """目的: 根とのつながりを作り話にしない。根拠: 前の作りは、確かめられない言葉も「で説明される」で根につないだ。対象: tree と画面の写し。評価: 根とのつながりの無い言葉として置き、画面でも link が無い。"""
+    graph, _ = graph_of(Llm("主題 | 普及\n1.1 | 水分 | 起こす | 劣化\n1.1 | 封止 | 抑える | 水分"))
+    assert graph["root"] == "普及" and graph["nodes"][0]["parent"] == "普及" and not any(e["from"] == "普及" for e in graph["edges"])
+    view = research_view.graph_view(graph, graph["sources"], [{**s, "reference_id": f"R{i}"} for i, s in enumerate(SOURCES, 1)])
+    assert view["nodes"][0]["link"] is None and view["nodes"][1]["link"]["ref"] == "R1" and view["nodes"][1]["link"]["host"] == "a.example"
+    assert "普及" not in rcon.render_mermaid(graph)
 
 
-def test_render_has_mermaid_edges_and_citation_numbers():
-    res = _dig(complete=make_complete(), depth=2, max_concepts=3)
-    number_of = {res["sources"][0]["key"]: 5}
-    md = rcon.render_markdown(res["graph"], number_of, 2)
-    assert "```mermaid" in md and "n0[" in md and "|使う|" in md and "|で説明される|" in md
-    assert "### つなぎ目の説明" in md and "[5]" in md
-    assert 'n0["量子コンピュータ"]' in md
+def test_sentences_of_another_field_are_not_shown_to_the_llm():
+    """目的: 別の分野の話を混ぜない。根拠: 半導体の樹脂の封止の話が図に入った。対象: material・subject_rule。評価: 問いの主題の名前が題名にも文にも無い資料は渡らない。主題の名前がどの資料にも無いときは、絞らない。"""
+    llm = Llm()
+    graph_of(llm)
+    assert "ペロブスカイト" in llm.asked[0] and "反り" not in llm.asked[0]
+    assert rcon.subject_rule("量子計算の原理", [], SOURCES) is None
 
 
-def test_textbook_sources_are_read_first():
-    good = {"title": "量子力学 入門 解説", "url": "https://phys.ac.jp/a"}
-    bad = {"title": "個人の日記", "url": "https://x.com/a"}
-    assert rcon.source_score(good) > rcon.source_score(bad)
+def test_checked_sentences_of_the_report_come_first_and_explain_the_link():
+    """目的: 本文で確かめた文を活かす。根拠: 依頼「照合済みの一覧の文から取り出させる」。対象: material と、つながり・言葉の説明。評価: 照合済みの言い直しがつながりの説明になり、使わなかった文はその言葉の説明に付く。"""
+    before = [("ペロブスカイト層は、水分が入ると劣化が起こる。", [(1, 1)]), ("封止の寿命は、屋外での試験がまだ続いている。", [(1, 3)])]
+    graph, _ = graph_of(before=before)
+    link = next(e for e in graph["edges"] if {e["from"], e["to"]} == {"水分", "劣化"})
+    assert link["explanation"] == before[0][0] and [f["kind"] for n in graph["nodes"] if n["name"] == "封止" for f in n["facts"]] == ["said"]
 
 
-def test_dig_blocked_when_external_research_forbidden(monkeypatch):
-    calls = []
-
-    async def spy(q, n):
-        calls.append(q)
-        return []
-
-    monkeypatch.setattr(offline, "external_research_blocked", lambda: True)
-    res = run(rcon.run_dig("問い", complete=make_complete(), web_search=spy, academic_search=None, page_fetch=fetch))
-    assert res["skipped_reason"] == "protected" and res["graph"] is None and calls == []
+def test_the_number_of_words_stays_in_the_budget():
+    """目的: 図を読める大きさに保つ。根拠: 320px の画面で読む。対象: tree・research_budget。評価: 言葉の数が上限を超えず、残った辺の両端は図にある。"""
+    graph, _ = graph_of(most=2)
+    names = {graph["root"], *(n["name"] for n in graph["nodes"])}
+    assert len(graph["nodes"]) == 2 and all({e["from"], e["to"]} <= names for e in [*graph["edges"], *graph["more"]])
 
 
-def test_only_suggests_the_graph_when_the_shape_is_auto():
-    """自動で掘る設定（dr_dig_auto）はやめた。問いの読みは勧めるだけで、選んだ形を変えない。数の配り直しは表（test_research_levels）になった。"""
-    assert rb.suggest("auto", "survey", "dig") == "graph" and rb.suggest("auto", "compare", "dig") == "table" and rb.suggest("auto", "survey", "") == ""
-    assert rb.suggest("table", "survey", "dig") == "" and rb.suggest("graph", "compare", "") == ""
+@pytest.mark.parametrize("query, plan_shape, want", [
+    ("量子コンピュータはどういう原理で動くのか", "survey", "graph"), (QUERY, "survey", "graph"), ("睡眠と記憶の関係", "survey", "graph"), ("How does TLS work?", "survey", "graph"),
+    ("全固体とリン酸鉄を比べて、なぜ寿命が違うのか", "compare", "table"), ("賃貸の関係法令を教えて", "survey", ""), ("住宅ローンの金利の見通し", "survey", ""),
+])
+def test_the_graph_is_suggested_by_the_words_of_the_question(query, plan_shape, want):
+    """目的: 仕組み・理由・つながりを尋ねる問いに、図を勧める。根拠: 新しい計画は意図の形を作らないので、図が 1 度も勧められなくなっていた（2026-12-25）。対象: research_budget.suggest。
+    評価: 比べる問いは今までどおり表。「関係法令」のような別の意味の語では勧めない。形を選んでいれば、何も勧めない。"""
+    assert rbud.suggest("auto", plan_shape, query) == want and rbud.suggest("table", plan_shape, query) == rbud.suggest("graph", plan_shape, query) == ""
 
 
-def _deep(shape="auto", allowed=True, level="standard"):
-    plan_inputs = []
-    base, _w, academic, _f = _harness(plan_inputs)
-    inner = make_complete()
+# ---- 1 本の流れの中で ----
 
-    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
-        if (response_format or {}).get("name", "").startswith("research_concepts"):
-            return await inner(messages, response_format=response_format)
-        return await base(messages, max_tokens=max_tokens, response_format=response_format)
+class Flow(FakeLlm):
+    """流れ全体の偽の LLM に、図の段の返事を足した物。選ばれた資料の並びは流れが決めるので、番号は文を見て書き直す。"""
 
-    return run(run_deep_research("量子コンピュータはどういう原理で動くのか", complete=complete, web_search=web, academic_search=academic, page_fetch=fetch,
-                                 verify=False, budget=rb.choose(level, shape, local=not allowed), compare_allowed=allowed))
-
-
-def test_deep_research_graph_puts_section_in_report():
-    out = _deep("graph")
-    r = out["research"]
-    assert "## 根っこまで（つながり）" in out["report"] and "```mermaid" in out["report"]
-    assert r["dig"]["ran"] and r["dig"]["concepts"][0]["name"] == "ジョセフソン接合"
-    assert (r["budget"]["level"], r["budget"]["shape"]) == ("standard", "graph")
-    n = r["dig"]["sources"]["https://edu.test/josephson"]["n"] if "https://edu.test/josephson" in r["dig"]["sources"] else None
-    assert any(s["url"] == "https://edu.test/josephson" for s in out["sources"]) and n is not None
-    assert f"[{n}]" in out["report"]
+    async def __call__(self, messages, *, max_tokens, response_format=None):
+        if messages[0]["content"] != rcon.SYSTEM:
+            return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+        rows = ROWS.splitlines()
+        at = [re.search(rf"\[(\d+\.\d+)\] [^\n]*{text}", messages[-1]["content"]) for text in ("劣化が早いため", "劣化が起こる", "封止は水分")]
+        return "\n".join([rows[0], *(m[1] + row[3:] for m, row in zip(at, rows[1:]) if m)])
 
 
-def test_deep_research_default_and_protected_do_not_dig():
-    base = _deep()
-    assert base["research"]["dig"] is None and base["research"]["budget"]["shape"] == "auto" and "根っこまで" not in base["report"]
-    assert _deep(level="thorough")["research"]["dig"]["ran"]            # とことんは、形が自動でも鍵の概念を掘る
-    prot = _deep("graph", allowed=False)
-    assert prot["research"]["dig"]["skipped_reason"] == "protected" and "根っこまで" not in prot["report"]
-    assert prot["research"]["budget"]["local"] and prot["research"]["budget"]["after"]["rounds"] == 4       # 動かさないなら周回も減らさない
+class Papers(FakeWeb):
+    """どの検索にも、上の 3 つのページを返す。"""
+
+    async def search(self, query, limit):
+        self.queries.append(query)
+        return [dict(s) for s in SOURCES][:limit]
 
 
-def test_concept_without_relation_in_sources_is_not_in_graph():
-    base = make_complete()
+async def _own_documents(kind, query, limit):
+    return [{**s, "source": "RAG", "kind": "document"} for s in SOURCES]
 
-    async def complete(messages, *, max_tokens=0, response_format=None, temperature=None):
-        if "調べる概念: トンネル効果" in messages[-1]["content"]:
-            return json.dumps({"facts": [], "link": {"related": False, "relation": "uses", "explanation": "", "source": 1, "quote": ""}, "children": []})
-        return await base(messages, max_tokens=max_tokens, response_format=response_format)
 
-    res = _dig(complete=complete, depth=2, max_concepts=3)
-    assert [n["name"] for n in res["graph"]["nodes"]] == ["ジョセフソン接合"] and res["stats"]["unrelated"] == ["トンネル効果"]
+def deep(shape="auto", *, level="standard", protected=False):
+    """調査を 1 本、最後まで通す（図の段を含む）。protected は、手元の資料だけの調べ（外へ出たら落ちる）。"""
+    web = Papers(page=lambda url: next(s["snippet"] for s in SOURCES if s["url"] == url))
+    more = {"requested_source_types": ["rag"], "specialized_search": _own_documents, "web_search": outside, "page_fetch": outside, "compare_allowed": False} if protected else {}
+    outline = {"phrases": ["perovskite solar cell"]}
+    return research(QUERY, llm=Flow(outline=outline), web=web, budget=rbud.choose(level, shape, local=protected), **more)
+
+
+@pytest.mark.parametrize("protected", [False, True])
+def test_the_graph_is_built_without_any_extra_search_even_when_protected(protected):
+    """目的: 図のために外へ出ない。根拠: 前の作りは言葉ごとに検索と取得をし、断られる原因にもなった。守る資料・秘密の会話の決まり。対象: research_flow。
+    評価: 検索語が「自動」と同じ。手元だけの調べでは Web を 1 度も呼ばない。どちらも、結論のすぐ後ろに図の章が出て、出典は報告の資料の番号で引ける。"""
+    out, plain = deep("graph", protected=protected), deep(protected=protected)
+    assert out.web.queries == plain.web.queries and (not protected or out.web.queries == [])
+    heads = re.findall(r"^## (.+)$", out.report, re.M)
+    assert heads[heads.index("結論") + 1] == rcon.SECTION and "```mermaid" in out.report and "### つなぎ目の説明" in out.report
+    dig = out.research["dig"]
+    assert dig["ran"] and dig["edges"] and all(e["supported"] for e in dig["edges"])
+    assert all(out.result["sources"][s["n"] - 1]["url"] == s["url"] for s in dig["sources"].values())
+
+
+def test_thorough_and_auto_no_longer_digs_but_still_suggests():
+    """目的: 「自動」では図を作らず、勧めるだけ。根拠: とことん＋自動で古い段が動き、「〜とは 仕組み 原理 解説 大学 講義」のような検索を 20 本近く投げていた（2026-12-25 の実測）。
+    対象: research_budget・research_flow。評価: 図もその章も無く、勧めの知らせが出て、古い段の検索語が 1 本も無い。"""
+    out = deep(level="thorough")
+    assert out.result["dig_graph"] is None and rcon.SECTION not in out.report and "dig_suggest" in [phase for phase, _, _ in out.events]
+    assert not any("とは" in q or "講義" in q for q in out.web.queries)

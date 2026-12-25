@@ -35,7 +35,7 @@ test("explains the add-on GPU policy and reload controls at mobile and desktop w
       selected_runtime: "llama.cpp", selected_backend: "rocm", coexistence: "exclusive",
       idle_unload_enabled: false, idle_unload_minutes: 30, max_loaded_models: 1,
       assistant_name: "Assistant", chat: { timeout_seconds: 300 },
-      deep_research: { evidence_context_chars: 90000, max_report_tokens: 32768, timeout_seconds: 1800 },
+      deep_research: { evidence_context_chars: 90000, timeout_seconds: 1800 },
       addon_gpu: { mode: "auto", restore: true, restore_delay_sec: 15, max_lend_sec: 1800 },
       amd_gpu: { enabled: false, profile: "quiet", power_limit_watts: 210,
         memory_clock_mode: "auto", memory_clock_level: 0, core_clock_mode: "auto", core_clock_level: 0 },

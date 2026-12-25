@@ -1,7 +1,7 @@
-"""Deep Research 段 2: 資料の質の印・独立した出典の数（docs/PLAN-deepresearch-product-level.md）。
+"""Deep Research の資料の質の印と、独立した出典の数。
 
 - 質の印: primary（一次資料: 公式・論文・規格団体・メーカー・リポジトリ）/ secondary（報道・解説・Q&A）/ low（まとめサイト・SEO・
-  匿名・宣伝調）。URL とタイトルだけで決める決定論の分類（LLM を呼ばない）。low は事実の単独の根拠にしない（書き手へ伝える）。
+  匿名・宣伝調）。URL とタイトルだけで決める（LLM を呼ばない）。根拠を選ぶとき、一次を先に・低を後ろにする。
 - 重要な結論（要約・結論の章）の文は、独立した 2 つ以上の出典（別の組織＝別のドメイン）を求める。単独のものには印を付ける。
 """
 from __future__ import annotations
@@ -23,8 +23,6 @@ LOW_HOSTS = ("medium.com", "quora.com", "pinterest.com", "linkedin.com", "slides
 LOW_TITLE = re.compile(r"(top\s*\d+|best\s+\w+.*\b(20\d\d|for)\b|\d+\s+best|ultimate guide|ランキング|おすすめ\d*選|徹底比較|まとめ|"
                        r"sponsored|advertorial|affiliate|PR\b|【PR】|buy now|discount|coupon)", re.I)
 LOW_URL = re.compile(r"(/affiliate|/sponsored|[?&]utm_|/listicle|/top-\d+|/best-)", re.I)
-RANK = {"primary": 0, "secondary": 1, "low": 2}
-LABEL = {"primary": "一次", "secondary": "二次", "low": "低"}
 
 
 def _host(url: str) -> str:
@@ -65,11 +63,6 @@ def apply_quality(sources: list[dict]) -> dict:
         source["quality"] = tier
         counts[tier] += 1
     return counts
-
-
-def label(source: dict) -> str:
-    tier = source.get("quality")
-    return f"; 質: {LABEL[tier]}" if tier in LABEL else ""
 
 
 _KEY_SECTION = re.compile(r"サマリー|要約|結論|Summary|Conclusion", re.I)

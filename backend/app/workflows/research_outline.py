@@ -85,7 +85,7 @@ class Outline:
     def plan_fields(self, source_types: list[str]) -> dict:
         """今の計画の形（deep_research.DeepPlan）。保存済みの報告・計画の確認・画面が読む。観点と検索語は同じ順・同じ数。"""
         return {"objective": self.question[:500], "sub_questions": [a.name for a in self.aspects], "search_queries": [a.query for a in self.aspects],
-                "evaluation_criteria": [], "source_types": list(dict.fromkeys(source_types))[:6], "shape": "survey",
+                "source_types": list(dict.fromkeys(source_types))[:6], "shape": "survey",
                 "intent": {"assumptions": self.premises} if self.premises else {}}
 
 
@@ -98,8 +98,13 @@ def _texts(value: object, limit: int) -> list[str]:
 
 
 def same_query(a: str, b: str) -> bool:
-    """ほぼ同じ検索語か（言語が違えば別物）。"""
-    return is_japanese(a) == is_japanese(b) and (a.casefold() == b.casefold() or same_words(a, b))
+    """ほぼ同じ検索語か（言語が違えば別物）。対象の名前が長いと、知りたい事が違っても語の大半が重なるので、
+    「全固体電池 ポータブル電源 価格」と「… 寿命」のように、互いに相手に無い語が残り、それが似ていなければ別物とする。"""
+    if is_japanese(a) != is_japanese(b):
+        return False
+    ours, theirs = a.casefold().split(), b.casefold().split()
+    rest = [" ".join(w for w in x if w not in y) for x, y in ((ours, theirs), (theirs, ours))]
+    return same_words(a, b) and not (all(rest) and not same_words(*rest))
 
 
 def distinct(queries: list[str], seen: list[str] | None = None) -> list[str]:
@@ -194,6 +199,15 @@ def from_plan(question: str, plan: dict) -> Outline:
     given = [Aspect(_text(r["name"], 500), _text(r["query"], 500)) for r in rows if _text(r["name"], 500)]
     out.aspects = given[:MAX_ASPECTS] or out.aspects      # 利用者が見て決めた観点は、足しも引きもしない
     return out
+
+
+def assumptions_section(intent: dict) -> str:
+    """報告の冒頭に置く「前提」の節（前提が無ければ空）。"""
+    items = [x for x in intent.get("assumptions") or [] if x]
+    if not items:
+        return ""
+    body = "\n".join(f"- {x}" for x in items)
+    return f"## 前提\n\nこの調査は、次の前提で進めました。前提が違うときは、その文を直して調べ直してください。\n\n{body}"
 
 
 async def make_outline(question: str, complete: Complete, *, premises: list[str] | None = None, today: dt.date | None = None) -> Outline:
