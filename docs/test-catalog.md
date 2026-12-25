@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 544 ファイル、6421 テスト（目的の未記入 7 ファイル）
+- backend: 544 ファイル、6422 テスト（目的の未記入 7 ファイル）
 - E2E: 237 spec、627 テスト
 
 ## backend（backend/tests）
@@ -7248,6 +7248,7 @@
 - `test_fixed_assumptions_are_used_by_the_plan_and_shown` — 利用者が確かめた前提は、計画の依頼・計画・報告の冒頭・画面の写しに出る。深さと形は、計画の中身より先に画面へ知らせる。
 - `test_plan_only_returns_the_budget_for_the_view`
 - `test_frontend_style_table_is_generated_from_the_budget_table` — 画面の深さと形の選択は、表から作った 1 つの定義だけを読む。表を変えたら `python -m app.workflows.research_budget --write` で作り直す。
+- `test_every_value_of_a_cell_reaches_the_view_with_its_own_source` — 目的: 1 つのマスに並べた値が、それぞれの抜き書きと出典つきで画面に届く。根拠: 表は、条件の違う値を 1 つに決めずに並べる（2026-12-25）。対象: comparison_view。
 
 ### backend/tests/test_resource_api.py
 
@@ -10965,7 +10966,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 781・試験 7048・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
+- 試験ファイル 781・試験 7049・目的の未記入 3（ラベル無しの従来の説明 199・対象を書いていない 431）
 - 対象が消えた試験（統廃合の候補）: 154 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

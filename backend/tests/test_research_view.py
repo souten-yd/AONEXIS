@@ -88,3 +88,15 @@ def test_frontend_style_table_is_generated_from_the_budget_table():
 
     path = Path(__file__).resolve().parents[2] / rbud.TS_PATH
     assert path.read_text(encoding="utf-8") == rbud.render_ts()
+
+
+def test_every_value_of_a_cell_reaches_the_view_with_its_own_source():
+    """目的: 1 つのマスに並べた値が、それぞれの抜き書きと出典つきで画面に届く。根拠: 表は、条件の違う値を 1 つに決めずに並べる（2026-12-25）。対象: comparison_view。
+    評価: 2 つ目の値も出典の番号とホストを持つ。値が 1 つのマスには more を足さない。"""
+    cell = {"value": "149,800円（機種 X1）", "unit": "", "source_key": "1", "quote": "価格: 149,800円", "as_of": ""}
+    other = {"value": "89,800円（機種 Y2）", "unit": "", "source_key": "2", "quote": "価格: 89,800円", "as_of": ""}
+    table = {"entities": ["A", "B"], "attributes": [{"name": "価格", "unit": "", "compare": "neutral"}], "cells": {"A": {"価格": {**cell, "more": [other]}}, "B": {"価格": cell}},
+             "sources": {"1": {"n": 1, "url": "https://shop.test/"}, "2": {"n": 2, "url": "https://store.test/"}}}
+    a, b = (row["cells"]["価格"] for row in rv.comparison_view(table, [{"reference_id": "R1"}, {"reference_id": "R2"}])["rows"])
+    assert [(v["value"], v["ref"], v["host"], v["quote"]) for v in a["more"]] == [("89,800円（機種 Y2）", "R2", "store.test", "価格: 89,800円")]
+    assert a["ref"] == "R1" and "more" not in b
