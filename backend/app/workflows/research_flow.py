@@ -37,6 +37,7 @@ REPOSITORIES = 2           # 構造まで見る GitHub のリポジトリの数�
 WORDS_TITLE = "新しく見えてきたこと"
 WORD_SOURCES = 4           # 新しい言葉 1 つにつき、書く段へ渡す資料の数
 FEW = 6                       # 1 つの観点に渡す資料の数の下限
+ROWS = 2                      # 1 件の資料から書き出す行の数。1 行ずつだと、詳しい資料の中身（事例の理由と数値）がほとんど載らなかった（2026-12-25 実測）
 MANY = 12               # 問い全体の検索で見つけた資料は、これより少ない観点を先に選んで渡す（1 観点の一覧は 12 行まで）
 LOCAL_NEAR, LOCAL_ROWS = 6, 2      # 手元だけの調べで、1 つの観点に渡す資料の数と、1 件から書き出す行の数
 RANK_BASE = 5      # 検索の順位を足し合わせるときの、1 位と 2 位の差のつけ方（小さいほど 1 位を重く見る）
@@ -328,7 +329,7 @@ def group(outline: ro.Outline, sources: list[dict], words: list[rdis.Word], loca
         number = {id(s): n for n, s in enumerate(sources, 1)}
         out = [rbroad.Group(a.name, sorted(number[id(s)] for s in _nearest(sources, i)[:LOCAL_NEAR]), each=LOCAL_ROWS) for i, a in enumerate(outline.aspects)]
     else:          # 資料が足りない観点には、ほかの観点で集めた近い資料も渡す（関係が無ければ、書き手が「なし」と書く）
-        out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))]) for a, g, more in zip(outline.aspects, groups, close)]
+        out = [rbroad.Group(a.name, g + [n for n in more if n not in g][:max(0, FEW - len(g))], each=ROWS) for a, g, more in zip(outline.aspects, groups, close)]
     keys = {s.get("key"): n for n, s in enumerate(sources, 1)}
     for at, word in enumerate(words):      # その言葉を見つけた元の資料も渡す
         roots = [keys[k] for k in word.sources if k in keys]

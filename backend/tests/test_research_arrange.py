@@ -102,7 +102,7 @@ def test_the_same_fact_becomes_one_row_with_the_sources_that_back_it(parallel):
     assert "用語集" not in report and metrics["arranged"]["dropped"] == [ROWS[6]]
     assert listing.index("### 価格") < listing.index("相場は110万円")                                            # 移した行
     assert {k: metrics["arranged"][k] for k in ("joined", "moved", "differ", "failed")} == {"joined": 1, "moved": 1, "differ": 1, "failed": ""}
-    assert all(c["verdict"] == "supported" for c in checker.claims) and len(checker.claims) == 7 + 2                # 外した行・寄せた行は、主張にも数えない
+    assert all(c["verdict"] == "supported" for c in checker.claims) and len(checker.claims) == 7 + 1                # 外した行・寄せた行は、主張にも数えない。結論に選んだ 2 行のうち、同じ事の繰り返しは置かない
 
 
 def test_rows_that_explain_a_new_word_are_not_left_out():
@@ -160,8 +160,43 @@ def test_the_conclusion_is_made_of_checked_rows_as_they_are():
     assert f"- {FACT}[1][2]" in out["report"].split("## 観点ごとの一覧")[0]      # 引用を直す段でも外れない
 
 
+ANSWER = "工事費を含む相場は、110万円から260万円とする資料と、80万円から200万円とする資料がある。"
+
+
+@pytest.mark.parametrize("told,first", [("1 はい", f"- {ANSWER}[5][6]"), ("1 いいえ", f"- {ROWS[4]}[5]"), ("", f"- {ROWS[4]}[5]"), ("答えられません。", f"- {ROWS[4]}[5]")])
+def test_an_answer_made_from_rows_is_shown_only_when_the_rows_say_all_of_it(told, first):
+    """目的: 結論が、選んだ行の写しだけでなく、行をつないだ「問いへの答え」になること。行だけで言い切れない答えは出さないこと。
+    根拠: 写しだけの結論は「どちらを選ぶか」「違いは何か」に答えず、前の版より役に立たなかった（2026-12-25、初めての問い 3 つを読み比べて）。
+    対象: research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。"""
+    class Judge(Llm):
+        async def __call__(self, messages, *, max_tokens, response_format=None):
+            if "答えごとに" in messages[0]["content"]:
+                self.seen["check"] = messages[-1]["content"]
+                return told
+            return await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
+
+    llm = Judge("変えません", conclusion=f"答え 5, 6: {ANSWER}\n行 4")
+    report, metrics, checker = write(llm)
+    lines = report.split("## 観点ごとの一覧")[0].splitlines()[2:]
+    assert lines[0] == first and f"- {ROWS[3]}[4]" in lines and llm.seen["check"].startswith(f"答え 1: {ANSWER}\n- {ROWS[4]}\n- {ROWS[5]}")
+    assert metrics["arranged"]["unproved"] == ([] if told == "1 はい" else [ANSWER])
+    out = run(checker.finish(report, missing_sections=[]))
+    assert first in out["report"].split("## 観点ごとの一覧")[0]
+
+
+def test_an_answer_with_a_figure_the_rows_do_not_have_is_not_even_asked():
+    rows = [{"text": t} for t in ROWS]
+    assert rcc.answers("答え 5: 相場は110万円から300万円である。", rows) == [] and rcc.answers("答え 99: 相場は分からないので調べる。", rows) == []
+    assert rcc.answers("答え 5、6： 相場は（工事費を含めて）110万円から260万円である。\n行 4", rows) == [("相場は（工事費を含めて）110万円から260万円である。", [4, 5])]
+    assert rcc.proved("答え 1: はい\n2 いいえ\n3：はい", [("", [])] * 4, rows) == [0, 2]
+
+
+def test_the_question_s_own_items_are_put_to_the_writer_of_the_conclusion():
+    assert "問いが聞いているのは「効果の違い」「費用の違い」。" in rcc.prompt("違いは？", [], [], ["効果の違い", "費用の違い"]) and "問いが聞いているのは" not in rcc.prompt("違いは？", [], [])
+
+
 def test_the_conclusion_is_short_and_a_reply_that_is_not_numbers_is_refused():
-    assert rcc.read("12, 3, 27, 8, 19, 4, 5", 30) == [11, 2, 26, 7, 18, 3] and rcc.read("行: 2、1、2、99", 5) == [1, 0]
+    assert rcc.read("12, 3, 27, 8, 19, 4, 5, 6", 30) == [11, 2, 26, 7, 18, 3, 4] and rcc.read("行: 2、1、2、99", 5) == [1, 0]
     for reply in ("", "申し訳ありませんが、選べません。", '{"rows": [1, 2]}', "- 給湯機は 3 割安い。[1]", "```\n```"):
         assert rcc.read(reply, 30) == [], reply
 

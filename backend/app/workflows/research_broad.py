@@ -143,7 +143,8 @@ LIST_RULES = (
     "- 1 行の形は「文の番号 内容」。先に、内容が書いてある文の番号を資料にあるとおり書き、続けてその内容を日本語の 1 文（「だ・である」で 110 字以内。英語の資料も日本語に訳す）で書く。例:\n"
     "12.3 〇〇の価格は 2025 年に平均 △△ 円だった（A 社が集めた見積もり 20 件）。\n"
     "- 資料が付けている条件を落とさない。上限・最大・平均・目安・見込みの別、だれが調べた何件の値か、どの製品・地域・業種・場合の話か、何と比べた値か。すぐ後の文に断りがあれば、それも入れる。長くなるときは、条件を残してほかの事を削る。\n"
-    "- その資料にしか無い、役に立つことを選ぶ。数値・固有名・時期など、具体的なことを優先する。似た資料が続いても、まだ書いていないことを選ぶ。\n"
+    "- 問いの答えに使える、具体的なことを選ぶ。だれが・何を・なぜ・どれだけ、が入る事例や数値を先にする。「課題がある」「重要である」「注目されている」だけの行は書かず、何がどう課題なのかを書く。\n"
+    "- 同じ事は 1 度だけ書く。似た資料が続くときは、まだ書いていない値・事例・条件を選ぶ。もう書いた事しか無い資料は「なし」にする。\n"
     "- 問いの答えになることが書いていない資料は、「47 なし」のように、資料の番号と「なし」だけを書く。同じ言葉を使っていても、別の用途・規模・業種・分野・国の物の話は、答えにならない。\n"
     "- 何についての話かが、その行だけで分かるように主語を書く。\n"
     "- 題名や見出しでなく、内容の書いてある文を選ぶ。見出し・前置き・まとめは書かない。"
@@ -185,6 +186,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
     elsewhere = [0] * len(groups)      # 同じ行がほかの観点にあるので載せなかった行の数
     over = 0                           # 1 つの観点の上限で載せなかった行の数
     target = str(plan.intent.get("target") or "")
+    asked = [str(a) for a in plan.intent.get("asked") or []]
     scope = f"対象: {target}\n" if target else ""
     listing = clock.wrap(complete, LIST_PART)
     concluding = clock.wrap(complete, CONCLUDE_PART, at_least=MIN_CONCLUDE_S)
@@ -232,12 +234,14 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         aspect, numbers, about = group.title, group.numbers, group.about or group.title
         each, most = group.each, min(max(rr.MOST, len(numbers)), len(numbers) * group.each)
         shape = "1 件の資料につき、いちばん大事なことを 1 行ずつ" if each == 1 else f"1 件の資料につき {each} 行まで、全部で {most} 行まで"
+        others = "" if group.chapter else "・".join(g.title for g in groups if not g.chapter and g is not group)
+        others = others and f"\nほかの観点（{others}）は別に書くので、ここには書かない。"
         if not numbers:
             step()
             return _nothing_found(plan, at, failed_queries)
         text, reason = await ask(listing, (
-            f"調査の問い: {query}\n{scope}\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}\n\n資料:\n{handed(numbers, about)}\n\n"
-            f"資料 {'・'.join(map(str, numbers))} の順に、" + (f"1 件 1 行で、多くても {most} 行を書いてください。" if each == 1 else f"1 件につき {each} 行までで、全部の資料に触れてください。{most} 行で終わります。")),
+            f"調査の問い: {query}\n{scope}\n{LIST_RULES.format(rows=shape)}\n\n観点: {about}{others}\n\n資料:\n{handed(numbers, about)}\n\n"
+            f"資料 {'・'.join(map(str, numbers))} の順に、" + (f"1 件 1 行で、多くても {most} 行を書いてください。" if each == 1 else f"詳しい資料からは {each} 行、答えになる事が 1 つの資料からは 1 行、無い資料は「なし」。{most} 行までで終わります。")),
             200 + (100 if each == 1 else 70) * most, lambda t: bool(rr.items(t, set(numbers))), "出典の付いた項目がありませんでした")
         if reason:      # 集めた資料は捨てず、題名だけでも並べる
             missing.append({"title": aspect, "reason": reason})
@@ -380,7 +384,7 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
                       if not g.chapter and not away and isinstance(part, list) and (count := sum(id(c) in shown for c in part)) <= rnext.THIN]}
     rows = rcc.candidates(kept)
     picked, unknown = await asyncio.gather(
-        close("結論", rcc.prompt(query, rows, [len(_backed(c)) for c in rows]), rcc.MAX_TOKENS, lambda t: bool(rcc.read(t, len(rows))), "一覧の行が選ばれませんでした", rcc.SYSTEM) if rows else asyncio.sleep(0, ""),
+        close("結論", rcc.prompt(query, rows, [len(_backed(c)) for c in rows], asked), rcc.MAX_TOKENS, lambda t: bool(rcc.read(t, len(rows)) or rcc.answers(t, rows)), "一覧の行が選ばれませんでした", rcc.SYSTEM) if rows else asyncio.sleep(0, ""),
         close(rnext.NEXT_TITLE, rnext.ask(marked, query, assessment.gaps, **hints), 900, rnext.usable, "項目がありませんでした"))
     answered = await answers(unknown) if unknown and judged else {}
     listing = [(g.title, lines(part, checker.line), away) for g, part, away in zip(groups, parts, elsewhere) if not g.chapter]
@@ -389,7 +393,15 @@ async def _write(query: str, plan: Any, sources: list[dict], assessment: Any, co
         body += f"\n\n> {gone}で分かったことは、ほかの観点に載せました。"
     chapters = [f"## {g.title}\n\n{g.chapter([c for c in part if id(c) in shown], checker.line)}"
                 for g, part in zip(groups, parts) if g.chapter and not isinstance(part, str)]
-    lead = checker.repeat("結論", [rows[i] for i in rcc.read(picked, len(rows))])
+    written, instead = rcc.answers(picked, rows) if judged and picked else [], []
+    if written:      # 行をつないで書いた答えは、もとの行だけで言い切れると確かめた物だけを残す
+        told, _ = await ask(concluding, rcc.check_prompt(written, rows), rcc.CHECK_TOKENS, bool, "", rcc.CHECK_SYSTEM)
+        proved = rcc.proved(told, written, rows)
+        arranged["unproved"] = [text for i, (text, _) in enumerate(written) if i not in proved]
+        instead = [used[0] for i, (_, used) in enumerate(written) if i not in proved]      # 言い切れなかった答えの代わりに、使おうとした行をそのまま置く
+        written = [written[i] for i in proved]
+    lead = [checker.compose("結論", text, [rows[n] for n in used]) for text, used in written]
+    lead += checker.repeat("結論", rcc.beside([c["text"] for c in lead], [rows[i] for i in dict.fromkeys([*instead, *rcc.read(picked, len(rows))])]))
     report = "\n\n".join(filter(None, [
         "## 結論\n\n" + ("\n".join(map(checker.line, lead)) or NOTHING_LEFT) if picked or not rows else dr._missing_chapter("結論", missing_reason(missing, "結論")),
         *chapters,

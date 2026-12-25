@@ -384,7 +384,7 @@ def _check_words(rows: list, shown: list[Candidate], sources: list[dict], known:
         reason = ""
         if known.has(item.term):
             reason = "問いか計画に既にある"
-        elif any(_flat(w.term) == _flat(item.term) for w in out):
+        elif any(_flat(w.term) == _flat(item.term) or _paired(w.term, item.term, sources) for w in out):
             reason = "同じ言葉"
         elif len(item.sites) < 2 and not any(classify(sources[n]) == "primary" for n in item.sources):
             reason = "1 つの組織しか使っていない"
@@ -403,6 +403,13 @@ def _check_words(rows: list, shown: list[Candidate], sources: list[dict], known:
         if len(out) >= MAX_WORDS:
             break
     return out
+
+
+def _paired(a: str, b: str, sources: list[dict]) -> bool:
+    """「zero-cost abstractions（ゼロコスト抽象化）」のように、資料が片方をもう片方の言い換えとして括弧で添えているか。"""
+    a, b = re.escape(a), re.escape(b)
+    told = re.compile(rf"{a}\s?[（(]{b}[）)]|{b}\s?[（(]{a}[）)]", re.I)
+    return any(told.search(f"{s.get('title') or ''} {s.get('snippet') or ''}") for s in sources)
 
 
 def _thin_aspects(outline: Outline, sources: list[dict]) -> list[dict]:

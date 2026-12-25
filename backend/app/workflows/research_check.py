@@ -120,6 +120,17 @@ class Checker:
         self.stats["atoms"] = len(self.claims)
         return added
 
+    def compose(self, section: str, text: str, rows: list[dict]) -> dict:
+        """確かめた行をつないで書いた文を、冒頭の結論に置く。呼び出し側が、行だけで言い切れると確かめてある。出典は、行を支えた資料。"""
+        keep = [n for n in dict.fromkeys(n for r in rows for n in r["cited"]) if any((r.get("per_source") or {}).get(str(n)) == "supported" for r in rows)]
+        points = [p for r in rows for p in r["points"] if not keep or p[0] in keep]
+        claim = {**rows[0], "id": f"c{next(self._ids)}", "section": section, "lead": True, "text": self.clean(text), "verdict": "supported", "cited": keep or [*rows[0]["cited"]],
+                 "points": list(dict.fromkeys(points)), "per_source": {str(n): "supported" for n in keep}, "from_rows": [r["id"] for r in rows]}
+        claim.pop("derivation", None)
+        self.claims.append(claim)
+        self.stats["atoms"] = len(self.claims)
+        return claim
+
     def clean(self, text: str) -> str:
         """番号の無い印（[RD] など。どの資料も指さない）を消した文。件数は finish が記録と報告に書く。"""
         self.stray += rv.STRAY_MARK.findall(text)

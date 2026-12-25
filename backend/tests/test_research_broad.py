@@ -37,7 +37,7 @@ def run(coro):
     return asyncio.run(coro)
 
 
-ASPECTS = ["全体像", "仕組み", "種類", "寒冷地の効率", "費用", "補助の制度", "故障と課題", "最近の動き"]
+ASPECTS = ["全体像", "仕組み", "種類", "寒冷地の効率", "費用", "補助の制度", "故障と課題"]
 SOURCES = rbud.TABLE["standard", "auto"].sources      # 渡す資料の数。表の 1 か所だけで変えられる
 PLAN = {"objective": "給湯機を見渡す", "sub_questions": ASPECTS, "search_queries": [f"給湯機 {a}" for a in ASPECTS],
         "evaluation_criteria": [], "source_types": ["web"], "shape": "survey"}
@@ -140,10 +140,10 @@ def limited(monkeypatch, **changes):
 def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources():
     llm = Llm()
     out, searches, fetches, _ = research(llm)
-    assert out["research"]["rounds"] == 2 and set(PLAN["search_queries"]) < set(searches[:12])                      # 観点ごと 8 本と、問い全体の検索
-    assert out["research"]["sources_discovered"] == 10 * len(searches) == 140 and out["research"]["sources_selected"] == SOURCES       # (12 + 2) 本 × 10 件
+    assert out["research"]["rounds"] == 2 and set(PLAN["search_queries"]) < set(searches[:11])                      # 観点ごと 7 本と、問い全体の検索
+    assert out["research"]["sources_discovered"] == 10 * len(searches) == 130 and out["research"]["sources_selected"] == SOURCES       # (11 + 2) 本 × 10 件
     lists = llm.of("list")
-    assert len(lists) == 8
+    assert len(lists) == len(ASPECTS)
     given = [_source_numbers(text) for text in lists]
     assert sorted(n for numbers in given for n in numbers) == list(range(1, SOURCES + 1))                           # 全件がどこか 1 つの観点に届く
     for text, aspect in zip(lists, ASPECTS):
@@ -160,13 +160,13 @@ def test_candidate_pool_stops_at_the_table_number(monkeypatch):
     assert rbud.TABLE["standard", "auto"].pool == 240
     limited(monkeypatch, pool=60)
     big, *_ = research(Llm(), per_query=10)
-    assert out["research"]["sources_discovered"] == 140 and big["research"]["sources_discovered"] == 60
+    assert out["research"]["sources_discovered"] == 130 and big["research"]["sources_discovered"] == 60
 
 
 def test_stops_when_the_next_round_returns_the_same_pages():
     """2 周目に新しい資料が 1 件も増えなければ、そこで止める（2026-12-25 の新しい流れは、1 周目の中で同じページが返っても、足りない観点を 1 度は探す）。"""
     out, searches, *_ = research(Llm(), same=True)
-    assert out["research"]["rounds"] == 2 and len(searches) == 14 and out["research"]["stop"]["reason"] == "no_new_sources"
+    assert out["research"]["rounds"] == 2 and len(searches) == 13 and out["research"]["stop"]["reason"] == "no_new_sources"
 
 
 # ---- 2. 書き方 ----
@@ -176,10 +176,10 @@ def test_report_has_three_chapters_and_no_rewrite_pass():
     out, *_ = research(llm)
     heads = re.findall(r"(?m)^## (.+)$", out["report"])
     assert heads[:3] == ["結論", "観点ごとの一覧", "分からない事と次に掘る所"] and set(heads[3:]) <= {"検証の結果"}
-    assert re.findall(r"(?m)^### (.+)$", out["report"])[:8] == ASPECTS
+    assert re.findall(r"(?m)^### (.+)$", out["report"])[:7] == ASPECTS
     assert "[999]" not in out["report"]
-    # 8 観点＋整える＋結論＋次に掘る所。ほかは照合だけ（整える 1 回は、観点をまたぐ重なりを寄せるために 2026-12-25 に足した）
-    assert llm.of("other") == [] and len(llm.of("list") + llm.of("arrange") + llm.of("conclusion") + llm.of("next")) == 11
+    # 7 観点＋整える＋結論＋次に掘る所。ほかは照合だけ（整える 1 回は、観点をまたぐ重なりを寄せるために 2026-12-25 に足した）
+    assert llm.of("other") == [] and len(llm.of("list") + llm.of("arrange") + llm.of("conclusion") + llm.of("next")) == 10
     assert "集めるときに足りなかったもの:\n- 全体像\n- 仕組み\n" in llm.of("next")[0]                                # 足りなかった観点が「分からない事」へ届く
 
 
@@ -197,13 +197,14 @@ def test_no_aspect_lists_more_rows_than_the_limit_and_the_rest_is_counted(monkey
     listing = out["report"].split("## 観点ごとの一覧")[1].split("\n## ")[0]
     metrics = out["research"]["citation_metrics"]
     counts = [part.count("\n- ") for part in listing.split("\n### ")[1:]]
-    assert len(counts) == 8 and max(counts) == 8 and metrics["arranged"]["over"] == SOURCES - sum(counts) > 0
+    assert len(counts) == 7 and max(counts) == 8 and metrics["arranged"]["over"] == SOURCES - sum(counts) > 0
 
 
-def test_each_aspect_is_written_once_with_one_line_per_source():
+def test_each_aspect_is_written_once_from_all_of_its_sources():
     """1 観点につき書く呼び出しは 1 回だけで、使ってほしい資料の番号を並べて渡し、出力の上限も資料の数で決める。
-    以前は、1 度目に使わなかった資料をもう 1 度読ませていた（…looked_at_once_more）。2026-12-25 の実測で、資料ごとに 1 行と頼むと 1 度で全部の資料を使い、
-    2 度目（7 回・約 17 秒で約 10 項目）が要らなくなったため外した。使える資料を落とさない、という目的は、番号を並べて頼むことで守る。"""
+    以前は、1 度目に使わなかった資料をもう 1 度読ませていた（…looked_at_once_more）。2026-12-25 の実測で、資料ごとに書くよう頼むと 1 度で全部の資料を使い、
+    2 度目（7 回・約 17 秒で約 10 項目）が要らなくなったため外した。使える資料を落とさない、という目的は、番号を並べて頼むことで守る。
+    1 件 1 行に限ると、事例の理由と数値を持つ詳しい資料の中身がほとんど載らなかったので、2 行まで書かせる（同日、前の版と読み比べて）。"""
     llm = Llm()
     limits = []
 
@@ -215,10 +216,10 @@ def test_each_aspect_is_written_once_with_one_line_per_source():
 
     llm = Watch()
     out, *_ = research(llm)
-    assert len(llm.of("list")) == 8 and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
+    assert len(llm.of("list")) == 7 and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
     for text in llm.of("list"):
-        assert f"資料 {'・'.join(map(str, _source_numbers(text)))} の順に、1 件 1 行" in text
-    assert all(limit <= 200 + 100 * count for count, limit in limits)                                    # 同じ行を繰り返す暴走を、ここで止める
+        assert f"資料 {'・'.join(map(str, _source_numbers(text)))} の順に、詳しい資料からは 2 行" in text and "\nほかの観点（" in text
+    assert all(limit <= 200 + 70 * 2 * count for count, limit in limits)                                    # 同じ行を繰り返す暴走を、ここで止める
 
 
 def test_an_item_whose_source_the_aspect_was_not_given_is_left_out():
@@ -296,7 +297,7 @@ def test_every_item_is_checked_against_its_sentences_before_the_conclusion_is_wr
     kinds = [k for k, _ in llm.calls]
     assert kinds.index("conclusion") > max(i for i, k in enumerate(kinds) if k == "list") and "verify" in kinds[:kinds.index("conclusion")]
     assert "claim_atoms" not in {f.get("name") for f in llm.formats}                                  # 1 項目 1 事柄なので、LLM で分けない
-    assert len(searches) == 14 and verification["new_sources"] == 0                                 # 追加の検索をしない
+    assert len(searches) == 13 and verification["new_sources"] == 0                                 # 追加の検索をしない
 
 
 def test_an_item_that_disagrees_with_its_source_never_reaches_the_conclusion():

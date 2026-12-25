@@ -78,6 +78,17 @@ def test_aspects_of_one_long_subject_are_not_the_same():
     assert ro.same_query("solid state battery price", "Solid State Battery price") and ro.same_query("家庭用蓄電池 補助金 2026", "家庭用蓄電池 補助金 2026年")
 
 
+def test_what_the_question_asks_for_always_has_an_aspect():
+    """目的: 依頼が名指しで聞いた事が、計画から落ちないこと。
+    根拠: 「種類ごとの効果と費用の違い、公費の対象」という問いで、効果と費用の見出しが似ているために費用が落ち、報告に費用の章が無かった（2026-12-25 実測）。
+    対象: research_outline.same_name・complete_outline。評価: 前後が同じ見出しは別の観点として残り、観点の無い項目は足される。聞いた事は計画に残り、結論の書き手へ届く。"""
+    rows = [{"name": f"工法ごとの{n}の違い", "query": f"断熱 工法 {n}"} for n in ("効果", "費用")] + [{"name": n, "query": f"断熱 {n}"} for n in ("素材", "施工の手順", "結露", "資格", "歴史", "海外")]
+    out = _outline(aspects=rows, asked=["工法ごとの効果の違い", "工法ごとの費用の違い", "補助の対象"])
+    names = [a.name for a in out.aspects]
+    assert names[:2] == ["工法ごとの効果の違い", "工法ごとの費用の違い"] and "補助の対象" in names and len(names) == ro.MAX_ASPECTS
+    assert out.plan_fields([])["intent"]["asked"] == out.asked and not ro.same_name("効果の違い", "費用の違い") and ro.same_name("費用の相場", "費用の相場感")
+
+
 @pytest.mark.parametrize("reply", ["", "これは JSON ではない", "{}", TimeoutError()])
 def test_without_the_model_the_rules_still_make_a_plan(reply):
     async def complete(messages, *, max_tokens, response_format=None):

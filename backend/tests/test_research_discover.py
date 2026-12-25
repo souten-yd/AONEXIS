@@ -154,3 +154,10 @@ def test_a_long_name_with_hyphens_does_not_stop_the_server(text):
     rd.candidates([{"title": "配列", "url": f"https://s{i}.example/", "snippet": text} for i in range(3)], "問い")
     assert time.monotonic() - begun < 1
     assert rd._ABBR.findall("the Solid-State Battery Alliance (SSBA) and Heat Pump (HP)") == [("Solid-State Battery Alliance", "SSBA"), ("Heat Pump", "HP")]
+
+
+def test_a_japanese_and_an_english_name_of_one_word_are_not_two_words():
+    """「zero-cost abstractions」と「ゼロコスト抽象化」が別々の言葉として並んだ（2026-12-25 の実走）。資料が括弧で言い換えを添えていれば、1 つの言葉とみなす。"""
+    sources = [{"title": "Rust の設計", "snippet": "設計の柱は Zero-cost abstractions（ゼロコスト抽象化）である。"}, {"title": "比較", "snippet": "Rust と Go を比べた。"}]
+    assert rd._paired("ゼロコスト抽象化", "zero-cost abstractions", sources) and rd._paired("zero-cost abstractions", "ゼロコスト抽象化", sources)
+    assert not rd._paired("ゼロコスト抽象化", "Go", sources) and not rd._paired("(", "a", sources)

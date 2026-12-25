@@ -107,7 +107,7 @@ def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
         points = [p for p in points_of(line) if p[0] in allowed]
         exact = {n for n, s in points if s}
         body = _BULLET.sub("", unmarked(line))
-        if points and cited(line) and len(body) >= 6:
+        if points and cited(line) and len(body) >= 6 and body.count("|") < 2:      # 表の 1 行をそのまま写した物は、読んでも分からない
             own = out.setdefault(body, [])      # 同じ文は 1 行だけ。別の資料から同じ文を書いたなら、出典を足す（支えるかは照合が資料ごとに見る）
             own += [p for p in points if (p[1] or p[0] not in exact) and p not in own and len(own) < BACKERS]
     return list(out.items())
