@@ -260,8 +260,8 @@ def dropped_setting(claim: str, sentences: list[str]) -> str:
     return ""
 
 
-_SELF = re.compile(r"\b(?:we|our|this (?:paper|study|work))\b|提案手法|提案する|本研究|本論文|本手法|本稿|この論文", re.I)
-_TOPIC = re.compile(r"は|によると|によれば")
+_SELF = re.compile(r"\b(?:we|our|this (?:paper|study|work))\b|提案手法|提案する|本研究|本論文|本手法|本稿|論文[のはが]", re.I)
+_TOPIC = re.compile(r"(?<![でにとら])は|によると|によれば")
 
 
 def nameless(claim: str, evidence: str, title: str) -> str:

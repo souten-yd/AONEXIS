@@ -250,6 +250,7 @@ def test_where_a_figure_holds_is_added_without_asking(text, page, want):
 @pytest.mark.parametrize("claim,evidence,title,want", [
     ("既存の方式と比べて推論を最大2.2倍に速めた。", "Our solution beats the older one with up to 2.2x improvement.", "Exploiting Expert Affinity for Inference ...", "「Exploiting Expert Affinity for Inference」より"),
     ("提案手法は、推論を速める。", "提案手法は、推論を速める。", "PDF 【2026年】専門家の配置を工夫した推論の高速化 | 学会", "「専門家の配置を工夫した推論の高速化」より"),
+    ("家庭用の GPU を用いた実装では、1 秒に 2 トークンを出す。", "論文の実装では、家庭用の GPU で 1 秒に 2 トークンを出します。", "混合した専門家のモデルの高速な推論", "「混合した専門家のモデルの高速な推論」より"),
     ("MoEShard は、推論を速める。", "We introduce MoEShard, a faster system.", "Accelerating Inference with Sharding", ""),
     ("量子化により、計算を減らせる。", "Quantization reduces the compute.", "What is quantization?", ""),
 ])
