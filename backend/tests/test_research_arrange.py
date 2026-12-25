@@ -608,3 +608,11 @@ def test_a_contradiction_needs_two_sources():
     out = rnext.chapter(text, query="暖房の費用", titles=["電気代"], rows=rows, differ=[], thin=[])
     assert "資料によって異なる" not in out and "広さごとの月の費用" not in out
     assert "3,300 円とする資料がある。（資料 3・4）" in out and "基本料金が入るか" in out and "- 6 畳の費用の試算の条件\n- 基本料金を含む月の費用" in out
+
+
+def test_an_answer_does_not_say_what_it_lacks():
+    """目的・根拠: 「…初年度は約 27 万円、開始時期は無し。」と、分からない事まで答えの行に書いた（2026-12-25 の近視の問いの実物）。
+    対象: research_conclude.answers。評価: 終わりの断りだけが消え、「副作用は少なく、中断は無し」のような文の途中や、値の話は残る。"""
+    rows = [{"text": "光の治療は、1 年で約 80% 抑え、費用は約 27 万円である。"}]
+    assert rcc.answers("答え 1: 光の治療は、1 年で約 80% 抑え、費用は約 27 万円、開始時期は無し。", rows) == [("光の治療は、1 年で約 80% 抑え、費用は約 27 万円。", [0])]
+    assert rcc.answers("答え 1: 光の治療は、費用は不明とされるが、1 年で約 80% 抑える。", rows)[0][0].endswith("不明とされるが、1 年で約 80% 抑える。")

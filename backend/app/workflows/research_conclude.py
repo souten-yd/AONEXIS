@@ -43,6 +43,7 @@ _CHANGE = re.compile(r"減|増え|増加|短縮|改善|向上|低下|上昇|抑�
 _JARGON = re.compile(r"\b(?:MD|RR|OR|HR|SMD|CI|SD|SE)\b|オッズ比|信頼区間|\bp\s*[<=＜]")      # 統計の言葉のままの値。結論では、ほかに行があればそちらを先にする
 _NO_SUBJECT = re.compile(r"^[^。はがも0-9０-９]*[。]?$")      # 「複数のシステムを連携させ、業務を自動化する」。だれの・何の話か分からない
 _YET = re.compile(r"見込|予想|予測|想定|目指|目標|予定|必要とされ")      # まだ起きていない事。数値があっても、答えの代わりにはならない
+_LACKS = re.compile(r"、[^、。]{1,14}[はが](?:無し|なし|不明|記載なし|分からない)(?:である|です)?(?=。?$)")      # 答えの終わりの「、開始時期は無し」
 _NONE = re.compile(r"(?m)^\W{0,8}無し\s{0,4}((?:\d{1,2}(?!\d)[\s,、，・]{0,4})+)[。.]?\s*$")
 _KIND = {"パ": "%", **{u: u for u in ("%", "割", "倍", "年", "日", "時", "分", "秒", "円", "℃")}}      # 取り違えると意味の変わる単位（figures の単位の頭）
 _ANSWER = re.compile(r"^\W{0,8}答え\s{0,4}((?:\d{1,3}(?!\d)[\s,、，・]{0,4})+)[:：]\s{0,4}(\S.*)$")
@@ -175,6 +176,7 @@ def answers(raw: str, rows: list[dict]) -> list[tuple[str, list[int]]]:
         else:
             text = unmarked(re.sub(r"^\W{0,8}(?:答え\s{0,4}[:：]?)?\s{0,4}", "", line))
             used = _from(text, rows)
+        text = _LACKS.sub("", text)
         if used and len(text) >= 10 and not any(_same(text, t) for t, _ in out):      # 同じ答えを何度も書くことがある
             out.append((text, used))
     return out[:ANSWERS]
