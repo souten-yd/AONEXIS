@@ -91,10 +91,10 @@ def build(query: str, res: dict, sources: list[dict]) -> dict:
     plan = research.get("plan") or {}
     intent = plan.get("intent") or {}
     dig = research.get("dig") or {}
-    from app.workflows import research_broad
+    from app.workflows import research_next
 
     return {"query": query, **level_view(research.get("budget")),
-            "next": research_broad.next_questions(str(res.get("report") or "")),
+            "next": research_next.next_questions(str(res.get("report") or "")),
             "assumptions": [str(x) for x in intent.get("assumptions") or [] if str(x).strip()][:5],
             "comparison": comparison_view(res.get("comparison"), sources),
             "graph": graph_view(res.get("dig_graph"), dig.get("sources"), sources),

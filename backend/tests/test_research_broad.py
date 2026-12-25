@@ -33,6 +33,9 @@ ASPECTS = ["全体像", "仕組み", "種類", "寒冷地の効率", "費用", "
 SOURCES = rbud.TABLE["standard", "auto"].sources      # 渡す資料の数。表の 1 か所だけで変えられる
 PLAN = {"objective": "給湯機を見渡す", "sub_questions": ASPECTS, "search_queries": [f"給湯機 {a}" for a in ASPECTS],
         "evaluation_criteria": [], "source_types": ["web"], "shape": "survey"}
+WHOLE = ["ヒートポンプ給湯機 見渡し", "エコキュート 概要"]      # 問い全体の検索語
+OUTLINE = {"premises": [], "kinds": ["general"], "ja": WHOLE, "en": [], "phrases": ["heat pump water heater"],
+           "aspects": [{"name": a, "query": q} for a, q in zip(ASPECTS, PLAN["search_queries"])]}
 
 
 def _source_numbers(prompt: str) -> list[int]:
@@ -45,17 +48,20 @@ def word(n: int) -> str:
 
 
 class Llm:
-    """観点の一覧は、渡された資料を 1 件ずつ使って書く。照合は、verdict(主張) の判定を返す。slow は名前（plan・assess・list・conclusion・next・verify）→ 秒。"""
+    """観点の一覧は、渡された資料を 1 件ずつ使って書く。照合は、verdict(主張) の判定を返す。arrange は、一覧を整える段の返事。
+    slow は名前（plan・assess・list・arrange・conclusion・next・verify）→ 秒。"""
 
-    def __init__(self, *, slow=None, fail_aspect="", next_queries=("給湯機 騒音", "給湯機 寿命"), line="{w}の機種は貯湯タンクの湯を沸かす方式を採る。[{n}]", verdict=lambda text: "S"):
+    def __init__(self, *, slow=None, fail_aspect="", next_queries=("給湯機 騒音", "給湯機 寿命"), line="{w}の機種は貯湯タンクの湯を沸かす方式を採る。[{n}]", verdict=lambda text: "S", arrange="同じ・外す行はありません"):
         self.slow, self.fail_aspect, self.next_queries, self.line, self.verdict = slow or {}, fail_aspect, list(next_queries), line, verdict
+        self.arrange = arrange
         self.calls: list[tuple[str, str]] = []
         self.formats: list[dict] = []
 
     @staticmethod
     def kind_of(messages, response_format):
         name, user = (response_format or {}).get("name"), messages[-1]["content"]
-        return ("plan" if name == "deep_research_plan" else "assess" if name == "deep_research_assessment" else "verify" if name or "根拠の検査係" in messages[0]["content"]
+        return ("plan" if name in ("research_outline", "deep_research_plan") else "assess" if name in ("research_discovery", "deep_research_assessment")
+                else "arrange" if "一覧を整える" in messages[0]["content"] else "verify" if name or "根拠の検査係" in messages[0]["content"]
                 else "list" if "\n観点: " in user else "chapter" if "「## " in user else "next" if "### 次に掘る所" in user else "conclusion" if "観点ごとの一覧:" in user else "other")
 
     async def __call__(self, messages, *, max_tokens, response_format=None):
@@ -64,7 +70,11 @@ class Llm:
         self.calls.append((kind, "\n".join(m["content"] for m in messages)))
         await asyncio.sleep(self.slow.get(kind, 0))
         if kind == "plan":
-            return json.dumps(PLAN)
+            return json.dumps(OUTLINE if response_format["name"] == "research_outline" else PLAN)
+        if kind == "arrange":
+            return self.arrange
+        if kind == "assess" and response_format["name"] == "research_discovery":
+            return json.dumps({"words": [], "gaps": [{"aspect": i, "query": q} for i, q in enumerate(self.next_queries, 1)]})
         if kind == "assess":
             return json.dumps({"answers": [{"question": 1, "status": "partial", "refs": [1]}], "gaps": ["騒音の実測が無い"], "contradictions": [],
                                "next_queries": self.next_queries})
@@ -122,8 +132,8 @@ def limited(monkeypatch, **changes):
 def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources():
     llm = Llm()
     out, searches, fetches, _ = research(llm)
-    assert out["research"]["rounds"] == 2 and searches[:8] == PLAN["search_queries"]
-    assert out["research"]["sources_discovered"] == 100 and out["research"]["sources_selected"] == SOURCES       # (8 + 2) 本 × 10 件
+    assert out["research"]["rounds"] == 2 and set(PLAN["search_queries"]) < set(searches[:12])                      # 観点ごと 8 本と、問い全体の検索
+    assert out["research"]["sources_discovered"] == 10 * len(searches) == 140 and out["research"]["sources_selected"] == SOURCES       # (12 + 2) 本 × 10 件
     lists = llm.of("list")
     assert len(lists) == 8
     given = [_source_numbers(text) for text in lists]
@@ -136,18 +146,21 @@ def test_collects_wide_in_two_rounds_and_hands_each_aspect_its_own_short_sources
     assert len(fetches) <= 64
 
 
-def test_candidate_pool_goes_past_the_standard_cap_but_stops_at_240(monkeypatch):
+def test_candidate_pool_goes_past_the_standard_cap_but_stops_at_the_table_number(monkeypatch):
+    """候補は、手元だけの調べの上限（120 件）を超えて集め、表の数（pool）で止める。1 本の検索で受け取る数は研究の流れが決める（10 件）ので、上限の方を下げて確かめる。"""
     out, *_ = research(Llm(), per_query=10)
-    limited(monkeypatch, results=40)
-    big, *_ = research(Llm(), per_query=40)
-    assert out["research"]["sources_discovered"] == 100 and big["research"]["sources_discovered"] == 240
+    assert rbud.TABLE["standard", "auto"].pool == 240
+    limited(monkeypatch, pool=60)
+    big, *_ = research(Llm(), per_query=10)
+    assert out["research"]["sources_discovered"] == 140 and big["research"]["sources_discovered"] == 60
     std, *_ = research(Llm(), local=True, per_query=40)
     assert std["research"]["sources_discovered"] <= 120
 
 
-def test_stops_after_one_round_when_searches_return_the_same_pages():
+def test_stops_when_the_next_round_returns_the_same_pages():
+    """2 周目に新しい資料が 1 件も増えなければ、そこで止める（2026-12-25 の新しい流れは、1 周目の中で同じページが返っても、足りない観点を 1 度は探す）。"""
     out, searches, *_ = research(Llm(), same=True)
-    assert out["research"]["rounds"] == 1 and len(searches) == 8 and out["research"]["stop"]["reason"] == "no_new_sources"
+    assert out["research"]["rounds"] == 2 and len(searches) == 14 and out["research"]["stop"]["reason"] == "no_new_sources"
 
 
 # ---- 2. 書き方 ----
@@ -159,8 +172,9 @@ def test_report_has_three_chapters_and_no_rewrite_pass():
     assert heads[:3] == ["結論", "観点ごとの一覧", "分からない事と次に掘る所"] and set(heads[3:]) <= {"検証の結果"}
     assert re.findall(r"(?m)^### (.+)$", out["report"])[:8] == ASPECTS
     assert "[999]" not in out["report"]
-    assert llm.of("other") == [] and len(llm.of("list") + llm.of("conclusion") + llm.of("next")) == 10       # 8 観点＋結論＋次に掘る所。ほかは照合だけ
-    assert "騒音の実測が無い" in llm.of("next")[0]                                                            # 足りなかったものが「分からない事」へ届く
+    # 8 観点＋整える＋結論＋次に掘る所。ほかは照合だけ（整える 1 回は、観点をまたぐ重なりを寄せるために 2026-12-25 に足した）
+    assert llm.of("other") == [] and len(llm.of("list") + llm.of("arrange") + llm.of("conclusion") + llm.of("next")) == 11
+    assert "集めるときに足りなかったもの:\n- 全体像\n- 仕組み\n" in llm.of("next")[0]                                # 足りなかった観点が「分からない事」へ届く
 
 
 def test_a_failed_aspect_is_said_and_its_sources_are_still_listed():
@@ -192,15 +206,12 @@ def test_each_aspect_is_written_once_with_one_line_per_source():
 
 def test_an_item_whose_source_the_aspect_was_not_given_is_left_out():
     """渡していない資料だけを挙げた項目は、根拠を見ずに書いた物なので載せない（以前は番号だけを外し、出典の無い文を残していた。2026-12-25 に、どの項目も根拠の文を持つ形へ変えた）。"""
-    llm = Llm()
-    research(llm)
-    other = {a: next(n for n in range(1, SOURCES + 1) if n not in _source_numbers(text)) for a, text in zip(ASPECTS, llm.of("list"))}
-
     class Mixed(Llm):
         async def __call__(self, messages, *, max_tokens, response_format=None):
             text = await super().__call__(messages, max_tokens=max_tokens, response_format=response_format)
             aspect = messages[-1]["content"].partition("\n観点: ")[2].split("\n", 1)[0]
-            return text + f"\n- {word(900 + ASPECTS.index(aspect))}という機種は渡していない資料を挙げた。[{other[aspect]}]" if aspect else text
+            other = next((n for n in range(1, SOURCES + 1) if n not in _source_numbers(messages[-1]["content"])), 0)
+            return text + f"\n- {word(900 + ASPECTS.index(aspect))}という機種は渡していない資料を挙げた。[{other}]" if aspect else text
 
     out, *_ = research(Mixed())
     assert "渡していない資料を挙げた" not in out["report"] and out["research"]["citation_metrics"]["cited_sources"] == SOURCES
@@ -295,7 +306,7 @@ def test_every_item_is_checked_against_its_sentences_before_the_conclusion_is_wr
     kinds = [k for k, _ in llm.calls]
     assert kinds.index("conclusion") > max(i for i, k in enumerate(kinds) if k == "list") and "verify" in kinds[:kinds.index("conclusion")]
     assert "claim_atoms" not in {f.get("name") for f in llm.formats}                                  # 1 項目 1 事柄なので、LLM で分けない
-    assert len(searches) == 10 and verification["new_sources"] == 0                                 # 追加の検索をしない
+    assert len(searches) == 14 and verification["new_sources"] == 0                                 # 追加の検索をしない
 
 
 def test_an_item_that_disagrees_with_its_source_never_reaches_the_conclusion():
@@ -366,8 +377,14 @@ def test_refused_searches_are_said_at_the_top_and_their_aspects_do_not_claim_the
     top = out["report"].split("## 結論")[0]
     failed, total = map(int, re.search(r"Web 検索 (\d+) 本中 (\d+) 本が断られた・失敗したため、資料が少ない可能性があります", top).groups()[::-1])
     assert failed >= 2 and total > failed and out["research"]["searches"]["web"] == {"total": total, "failed": failed}
-    for aspect in ("費用", "補助の制度"):      # 同じ文が 2 つの観点に続いても消えない
-        part = out["report"].split(f"### {aspect}\n\n")[1].split("\n\n###")[0]
+    assert "見つかりませんでした" not in out["report"]                                                  # 問い全体の検索で見つけた資料が、その観点へ回る
+
+    from app.workflows import research_broad as rb
+    source = {"title": "資料", "url": "https://a.test", "snippet": "本文。" * 400, "query": "給湯機 全体像"}
+    report = run(rb.write("問い", dr.DeepPlan.model_validate(PLAN), [source], dr.DeepAssessment(), [], Llm(), clock=rb.Clock(0, 0), full_chars=900, max_context_chars=9000,
+                          failed_queries=["給湯機 費用", "給湯機 補助の制度"]))[0]
+    for aspect in ("費用", "補助の制度"):      # 1 件も回らなかったとき。同じ文が 2 つの観点に続いても消えない
+        part = report.split(f"### {aspect}\n\n")[1].split("\n\n###")[0]
         assert part.startswith("> 検索が失敗したため、この観点の資料を集められませんでした") and "見つかりませんでした" not in part
 
 
@@ -416,7 +433,7 @@ def test_unknown_chapter_says_it_only_saw_the_list():
     out, *_ = research(llm)
     part = out["report"].split("### 分からない事")[1].split("### 次に掘る所")[0]
     assert part.strip().startswith("> この一覧から見た不足です。資料の全文は確かめていません。")
-    assert "「資料に無い」と書かない" in llm.of("next")[0]
+    assert "「資料に無い」と書かず" in llm.of("next")[0]
 
 
 JSON_REPLY = '{"text": "給湯機は大気の熱を使う", "cited": [1]}'
@@ -517,7 +534,8 @@ def test_time_limit_writes_the_report_from_what_was_gathered(monkeypatch):
     # 工程ごとの割り当てで切るので、全体が上限に達したとは書かない
     assert re.search(r"> 時間の上限（[\d.]+ 分）に収めるため、途中でやめた所があります", out["report"][:600]) and "達した" not in out["report"][:600]
     assert out["research"]["stop"]["reason"] == "time_limit"
-    assert "## 結論\n\n- 給湯機は" in out["report"] and "貯湯タンクの湯を沸かす方式を採る。[1]" in out["report"]
+    # 書けた観点は載る（どの資料がどの観点へ回るかは、同時に走る検索の返る順で変わるので、番号は決めない）
+    assert "## 結論\n\n- 給湯機は" in out["report"] and re.search(r"貯湯タンクの湯を沸かす方式を採る。\[\d+\]", out["report"])
     late = [m["title"] for m in out["research"]["citation_metrics"]["missing_sections"]]
     assert late and all(m["reason"] == "時間の上限" for m in out["research"]["citation_metrics"]["missing_sections"])
     assert f"給湯機 {late[0]} の資料" in out["report"]                                                # 書けなかった観点も、見つけた資料は並べる
@@ -561,16 +579,24 @@ def test_protected_material_keeps_the_standard_flow():
 
 def test_a_shorter_verify_setting_wins(monkeypatch):
     """照合の時間は、深さの表と設定 verify_minutes の短い方。手元だけの調べは設定だけで決まる。"""
+    from app.workflows import research_check, research_keys
+
     seen = []
-    actual = rv.verify_report
+    actual, begin = rv.verify_report, research_check.Checker.__init__
 
     async def spy(*args, **kw):
         seen.append(kw["time_budget_s"])
         return await actual(*args, **kw)
 
+    def started(self, *args, **kw):
+        seen.append(kw["budget_s"])
+        begin(self, *args, **kw)
+
     monkeypatch.setattr(rv, "verify_report", spy)
-    for local, setting in ((False, 1200), (False, 60), (True, 1200)):
-        research(Llm(), local=local, verify_time_budget_s=setting)
+    monkeypatch.setattr(research_check.Checker, "__init__", started)
+    for local, minutes in ((False, 20), (False, 1), (True, 20)):
+        monkeypatch.setattr(research_keys, "limits", lambda m=minutes: {"verify_minutes": m})
+        research(Llm(), local=local, verify_time_budget_s=60 * minutes)
     assert seen == [90, 60, 1200]
 
 
@@ -587,18 +613,18 @@ def test_next_questions_are_given_to_the_view_only_for_the_overview():
 
 
 def test_next_questions_read_the_forms_models_write():
-    from app.workflows import research_broad as rb
+    from app.workflows import research_next as rb
 
     text = rb.NEXT_HEAD + "\n- 問い：寒冷地の基準値はいくつか？\n- 問い1: 除霜の損失はどの程度か[3]——理由は差が大きいため\n- 短い\n\n## 検証の結果\n- これは問いではない文です"
     assert rb.next_questions(text) == ["寒冷地の基準値はいくつか？", "除霜の損失はどの程度か"] and rb.next_questions("") == []
 
 
 def test_assessment_numbers_are_choices_not_free_integers():
-    """番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。"""
+    """番号を自由な整数にすると、手元のモデルが桁の終わらない番号を書き続けて評価が失敗した（2026-12-23 実測）。周の評価を使うのは、今は手元だけの調べ。"""
     row = dr._assessment_schema(8, 21, False)["properties"]["answers"]["items"]["properties"]
     assert row["question"]["enum"] == list(range(1, 9)) and row["refs"]["items"]["enum"] == list(range(1, 22))
     llm = Llm()
-    research(llm)
+    research(llm, local=True)
     sent = [f["schema"] for f in llm.formats if f.get("name") == "deep_research_assessment"]
     assert sent and all("enum" in s["properties"]["answers"]["items"]["properties"]["refs"]["items"] for s in sent)
     assert "enum" not in dr.ASSESSMENT_SCHEMA["properties"]["answers"]["items"]["properties"]["question"]

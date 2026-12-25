@@ -78,15 +78,17 @@ class Checker:
         self.left: Callable[[], float | None] = lambda: None      # 調査の全体の残り秒。工程の持ち主（research_broad.write）が入れ替える
         self.emit = emit or (lambda *a, **k: None)
         self.claims: list[dict] = []
-        self.stats = {"atoms": 0, "duplicates": 0, "matched": 0, "batches": 0, "batch_items": 0, "second_looks": 0, "skipped": 0, "seconds": 0.0}
+        self.stats = {"atoms": 0, "duplicates": 0, "matched": 0, "batches": 0, "batch_items": 0, "second_looks": 0, "skipped": 0, "joined": 0, "seconds": 0.0}
         self._first: list[dict] = []      # 照合を待つ主張
         self._again: list[dict] = []      # 広い根拠で聞き直す主張
+        self._joins: list[tuple[dict, dict, dict]] = []      # (残す主張, 寄せたい主張, 残す文を寄せたい側の資料と照らす問い)
         self._running: set[asyncio.Task] = set()
+        self._ids = itertools.count(1)
 
     # ---- 受け取る ----
-    def add(self, section: str, items: list[tuple[str, list[Point]]], *, lead: bool = False) -> list[dict]:
+    def add(self, section: str, items: list[tuple[str, list[Point]]], *, lead: bool = False, start: bool = True) -> list[dict]:
         """(文, 指された文) を主張として受け取り、照合を始める。返す dict は、判定が決まると書き足される（verdict が None のあいだは照合中）。
-        lead=True は冒頭の結論。照合済みの項目を写しただけなら、その項目の判定を使う。"""
+        lead=True は冒頭の結論。照合済みの項目を写しただけなら、その項目の判定を使う。start=False は受け取るだけ（次の add・join・settle で始まる）。"""
         added = []
         for text, points in items:
             claim = self._new(text, points)
@@ -97,21 +99,57 @@ class Checker:
                 self._first.append(claim)
         self.stats["atoms"] = len(self.claims)
         self._say()
-        self._start()
+        if start:
+            self._start()
         return added
 
     def _new(self, text: str, points: list[Point]) -> dict:
         cited = list(dict.fromkeys(n for n, _ in points))
-        claim, usable = rv._prejudge({"id": f"c{len(self.claims) + 1}", "text": text, "cited": cited}, self.shelf.sources)
+        claim, usable = rv._prejudge({"id": f"c{next(self._ids)}", "text": text, "cited": cited}, self.shelf.sources)
         claim["points"] = [(n, s) for n, s in points if usable and n in usable and (not s or self.shelf.text(n, s))] or [(n, 0) for n in usable or ()]
         if usable is not None:
             claim["verdict"] = None
         return claim
 
+    def drop(self, claim: dict) -> None:
+        """報告に載せないと決めた主張を、照合の列と記録から外す。"""
+        for queue in (self.claims, self._first, self._again):
+            queue[:] = [c for c in queue if c is not claim]
+
+    def join(self, keep: dict, others: list[dict]) -> None:
+        """同じ事実を言う others を keep に寄せる。others の資料の文が keep の文を支えると確かめられた物だけ、settle() の中で出典を keep に付けて others を外す。
+        支えない・確かめられない物は、元の行のまま残して照合する。先に寄せる方を聞くので、寄せられた行の照合の分は増えない。"""
+        for c in others:
+            for queue in (self._first, self._again):
+                queue[:] = [x for x in queue if x is not c]
+            near = [(n, s) for n in c["cited"] for s in self.shelf.nearest(n, keep["text"], 2)]
+            asked = self._new(keep["text"], list(dict.fromkeys([*c["points"], *near])))
+            asked.update(section=c["section"], lead=False, joining=True)
+            if asked["verdict"] is None and not self._match(asked) and self.complete:
+                self._first.append(asked)
+            self._joins.append((keep, c, asked))
+        self._start()
+
+    def settle_joins(self) -> None:
+        """寄せてよいと分かった物を寄せ、残りは元の行の照合へ戻す（settle() が呼ぶ。照合をしない調査では、決まりだけで寄せるために直に呼ぶ）。"""
+        joins, self._joins = self._joins, []
+        for keep, c, asked in joins:
+            backed = [n for n in asked["cited"] if (asked.get("per_source") or {}).get(str(n)) == "supported"]
+            if backed and asked["verdict"] == "supported" and asked["by"] != "fallback" and keep["verdict"] not in DROP:
+                keep["cited"] += [n for n in backed if n not in keep["cited"]]
+                keep["points"] += [p for p in asked["points"] if p[0] in backed and p not in keep["points"]]
+                keep["per_source"] = {**(keep.get("per_source") or {}), **{str(n): "supported" for n in backed}}
+                self.drop(c)
+                self.stats["joined"] += 1
+            elif c["verdict"] is None and not self._match(c):
+                self._first.append(c)
+        self.stats["atoms"] = len(self.claims)
+
     def _from_list(self, claim: dict) -> bool:
         for c in self.claims:
             if c["verdict"] == "supported" and not c["lead"] and set(c["cited"]) & set(claim["cited"]) and rm.settled(claim["text"], c["text"])[0]:
                 per = c.get("per_source") or {}
+                claim["cited"] += [n for n in c["cited"] if n not in claim["cited"] and per.get(str(n)) == "supported"]      # その項目を支える資料は、写した文も支える
                 claim.update(verdict="supported", by=c["by"], ref=c["ref"], quote=c["quote"], evidence=c.get("evidence"), dup_of=c["id"],
                              per_source={str(n): per[str(n)] for n in claim["cited"] if str(n) in per}, reasons=["照合済みの項目と同じ内容"])
                 claim["facets"]["support"] = 1.0
@@ -231,7 +269,7 @@ class Checker:
                 before = claim.pop("_was")
                 if rv._RANK[before[0]] > rv._RANK[verdict] and verdict != "contradicted":
                     verdict, points, reason = before
-            elif verdict != "supported":
+            elif verdict != "supported" and not claim.get("joining"):      # 寄せる問いは聞き直さない（元の行を残せばよい）
                 claim["_was"] = (verdict, points, reason)
                 against = {n for n, _ in points}
                 if verdict == "contradicted" and (rest := [p for p in claim["points"] if p[0] not in against]):
@@ -245,6 +283,12 @@ class Checker:
 
     async def settle(self) -> None:
         """受け取った主張が全部決まるまで待つ。時間（budget_s・left()）を過ぎた分は not_checked になる。"""
+        await self._drain()
+        if self._joins:
+            self.settle_joins()
+            await self._drain()
+
+    async def _drain(self) -> None:
         while self.complete is None and self._first:
             self._fall_back(self._first.pop())
         while True:
@@ -280,6 +324,7 @@ class Checker:
     async def finish(self, report: str, *, missing_sections: list[dict] | None = None, ledger: Any = None) -> dict:
         """外すと決めた文が残っていれば行ごと外し、引用を直し、「検証の結果」を足す。LLM は使わない。戻り値のキーは verify_report と同じ。"""
         from app.knowledge import research
+        from app.workflows import deep_research as dr
         from app.workflows import research_citations as rc
         from app.workflows import research_quality as rq
         from app.workflows import research_units as ru
@@ -329,7 +374,7 @@ class Checker:
             out = rv.review_banner(gate["blockers"]) + out
         return {"report": out, "claims": self.claims, "gate": gate, "counts": counts, "sources": self.shelf.sources, "new_sources": [], "revised": False,
                 "budget": ledger.snapshot() if ledger else None, "internal_conflicts": conflicts, "stats": self.stats, "health": health,
-                "citation_issues": issues, "removed_numbers": removed, "unchecked_numbers": len(unchecked), "citation_audit": audit, "citation_stage": None,
+                "citation_issues": issues, "removed_numbers": removed, "unchecked_numbers": len(unchecked), "citation_audit": audit, "citation_stage": dr._citation_view({"claims": self.claims}),
                 "unsupported_claims": [], "unit_suspects": suspects, "quality": rq.report_metrics(out.split("\n## 検証の結果")[0], count, self.claims)}
 
     def _result(self, kept: list[dict], removed: list[dict], counts: dict, health: dict, issues: dict, audit: dict, suspects: list[dict], gate: dict) -> str:
