@@ -183,7 +183,7 @@ LINES: dict[str, Line] = {
     "mcp-lab": _box("Project Lab の実行を sandbox-exec の箱で動かす。プロジェクトの中だけに書ける", "lab_mcp_tools", "project_lab", owner="backend/app/project_lab/runs.py", marker="host.unit_hides", guard_note="CPU の上限（Linux は 200%）は効かない。"),
     "mcp-report": _same("opencode_dev_tools"),
     "mcp-ui-check": _same("ui_check", gap="箱の中の開発サーバーの画面は調べられない（箱で Chrome を安全に動かせないので断る）。箱の外の手元の URL は使える"),
-    "mcp-research": _same("deep_research", "research_verify"),
+    "mcp-research": _same("deep_research", "research_flow", "research_verify"),
     "mcp-knowledge": _same("unified_search", "access_gate_scenes"),
     "mcp-noesis": _same("noesis_tools"),
     "mcp-board": _same("board", "board_auto"),

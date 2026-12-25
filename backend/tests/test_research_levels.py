@@ -60,21 +60,21 @@ def test_chat_level_decides_the_path_and_papers_only_is_a_source_choice():
 def test_table_has_six_rows_within_ten_minutes():
     assert set(rbud.TABLE) == set(itertools.product(rl.REPORT_LEVELS, rl.SHAPES))
     for (level, shape), b in rbud.TABLE.items():
-        assert (b.level, b.shape) == (level, shape) and b.overview and b.verify_key_only
+        assert (b.level, b.shape) == (level, shape) and not b.local
         assert 0 < b.shape_s + b.verify_s < b.limit_s <= 600 and b.calls <= rbud.MAX_CALLS
         assert bool(b.entities) == (shape == "table")                       # 表の段は、表を選んだときだけ
         assert bool(b.concepts) == (shape == "graph" or (level, shape) == ("thorough", "auto"))
-        assert b.followup == (level == "thorough")                          # 根拠の無い主張の探し直しは、とことんだけ
     quick, deep = rbud.choose("standard"), rbud.choose("thorough")
-    assert quick.limit_s == 300 and deep.calls > quick.calls and deep.papers > quick.papers and deep.full_chars > quick.full_chars and deep.until == "primary"
+    assert quick.limit_s == 300 and deep.calls > quick.calls and deep.papers > quick.papers and deep.full_chars > quick.full_chars and deep.rounds > quick.rounds
 
 
-def test_local_research_keeps_the_six_chapter_way():
-    """手元のコード・守る資料・秘密の会話: 前の「標準」の数のまま（4 周・48 回・全部の主張を照合・全体の時間の上限なし）。"""
+def test_local_research_reads_more_of_fewer_sources_without_a_time_limit():
+    """手元のコード・守る資料・秘密の会話: 資料は少なく長いので、1 件から多めに読む。外のページは読まず、表・図は作らず、全体の時間の上限も置かない。"""
     b = rbud.choose("standard", "table", local=True)
-    assert (b.rounds, b.calls, b.pool, b.queries, b.results, b.fetch, b.full_chars, b.verify_s, b.limit_s, b.overview, b.verify_key_only, b.followup, b.until) == (
-        4, 48, 120, 6, 8, 8, 6_000, 0, 0, False, False, True, "covered")
-    assert b.shape == "table" and b.entities == 0 and rbud.choose("thorough", local=True).calls == 72
+    assert (b.rounds, b.calls, b.sources, b.fetch, b.papers, b.full_chars, b.verify_s, b.limit_s, b.local) == (2, 28, 40, 0, 0, 2_000, 0, 0, True)
+    assert b.shape == "table" and b.entities == b.concepts == 0 and rbud.record(b)["local"] is True and rbud.record(rbud.choose("standard"))["local"] is False
+    deep = rbud.choose("thorough", local=True)
+    assert (deep.rounds, deep.calls, deep.full_chars) == (3, 48, 4_000)
 
 
 def test_explicit_numbers_win_over_the_table():
@@ -119,7 +119,7 @@ def test_workflow_and_mcp_read_the_same_way(monkeypatch, given, want):
     got = _budgets(monkeypatch)
     monkeypatch.setattr("app.workflows.research_verify.save_deep_result", lambda *a, **k: None)
     asyncio.run(nodes.node_deep_research({**BASE, **given, "sources": "web"}, {}))
-    assert got[0]["budget"] == rbud.TABLE[want] and got[0]["search_mode"] is True
+    assert got[0]["budget"] == rbud.TABLE[want]
     if given.get("depth") != "exhaustive":        # MCP の depth は前から 3 つだけ
         planned = mcp.plan({"question": "q", "sources": ["web"], **given}, {"research_external": True}, project_path=None)
         assert (planned["level"], planned["shape"]) == want
@@ -132,8 +132,7 @@ def test_defaults_of_the_three_entries_are_standard_and_local_code_stays_local(m
         asyncio.run(cr._deep_search(cr.SearchBody(query="q", mode="deep", level=planned["level"], shape=planned["shape"], source_types=planned["sources"],
                                                   base_url="http://127.0.0.1:9/v1", model="synthetic")))
     assert got[0]["budget"] == rbud.TABLE["standard", "auto"] and got[1]["budget"] == rbud.LOCAL["standard"]
-    assert got[0]["search_mode"] is True and got[1]["search_mode"] is False and not got[1]["compare_allowed"]
-    assert got[0].get("search_extras", False) is False and got[0].get("check_links") is None        # 下見の検索・リンクの確認は、どの入口も使わない
+    assert got[0]["compare_allowed"] and not got[1]["compare_allowed"]
 
 
 def test_mcp_refuses_unknown_names_as_before():

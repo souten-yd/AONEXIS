@@ -53,7 +53,6 @@ export interface RuntimePolicy {
   deep_research: {
     auto_from_context?: boolean;
     evidence_context_chars: number;
-    max_report_tokens: number;
     timeout_seconds: number;
   };
   compaction: CompactionPolicy;
@@ -89,7 +88,7 @@ export interface RuntimeEnvironment {
   compaction_windows?: Array<{ alias: string; runtime: string; name: string; window: number }>;
   context_budgets?: Array<{
     alias: string; name: string; window: number; output_tokens: number;
-    research_evidence_chars: number; research_report_tokens: number; research_max_sources: number;
+    research_evidence_chars: number;
     search_pages: number; investigate_calls: number; rag_top_k: number; rag_chars: number; handoff_chars: number;
   }>;
   addon_gpu_state?: { lending: boolean; lent: Array<{ runtime: string; alias: string }>; waiting_llm_requests: number };

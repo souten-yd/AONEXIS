@@ -4,10 +4,10 @@
 >
 > | 段 | 扱い |
 > |---|---|
-> | 1 資料の渡し方（`dr_context`・`dr_chunks_only`） | 設定をやめた。塊の選び方の部品（`research_context.py`）は残り、使うかどうかは流れの組み直しで決める |
+> | 1 資料の渡し方（`dr_context`・`dr_chunks_only`） | 設定をやめ、流れの組み直しで部品も消した（資料は文に分けて番号を付けて渡す。`research_sentences.py`） |
 > | 2 検索（`dr_search`） | 論文の本文・関連の順・検索語の重複の除去は**常に入**。下見の検索・リンクの生死の確認（`research_links.py` は削除）・Semantic Scholar の追加は**切に固定** |
-> | 2b 引用のたどり（`dr_snowball`） | 設定をやめた。どの入口からも動かない。部品は残り、使うかどうかは流れの組み直しで決める |
-> | 3 書き方（`dr_writing`）・4 引用（`dr_citation`） | 設定をやめた。部品は残り、使うかどうかは流れの組み直しで決める |
+> | 2b 引用のたどり（`dr_snowball`） | 設定をやめ、流れの組み直しで部品も消した |
+> | 3 書き方（`dr_writing`）・4 引用（`dr_citation`） | 設定をやめ、流れの組み直しで部品も消した（書くのは `research_broad.py`、確かめるのは `research_check.py`） |
 > | 5 規模（`dr_scale`）・役割（`dr_roles`） | やめた。`research_scale.py`・`research_roles.py` は削除。規模は深さの表が決める |
 > | 5 計画の確認（`dr_plan_confirm`） | **残した**（既定は切。設定 → 機能ごとの AI → 調査 → 調査の動かし方） |
 

@@ -58,15 +58,3 @@ def check_claims(report: str, sources: list[dict]) -> dict:
             "supported_ratio": round(1 - len(weak) / checked, 3) if checked else 1.0}
 
 
-def weak_claims_note(result: dict, limit: int = 8) -> str:
-    """直しきれなかった弱い主張をレポートの末尾に正直に並べる。"""
-    if not result.get("weak"):
-        return ""
-    lines = ["", "## 根拠の確認が弱い主張", "",
-             f"引用先の本文と照らし合わせて、支えが弱いと判定した主張です（{result['weak_claims']} / {result['claims_checked']} 件）。"
-             "出典を開いて確かめてください。", ""]
-    for item in result["weak"][:limit]:
-        reason = f"数値 {', '.join(item['missing_numbers'])} が出典に見当たらない" if item["missing_numbers"] \
-            else f"出典との一致 {int(item['support'] * 100)}%"
-        lines.append(f"- {item['sentence']}（{reason}）")
-    return "\n".join(lines)

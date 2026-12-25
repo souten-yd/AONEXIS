@@ -55,7 +55,7 @@ test("llama.cpp instance save excludes read-only status fields", async ({ page }
   await page.getByRole("button", { name: "LLM 共通設定" }).click();
   const common = page.getByRole("dialog", { name: "LLM 共通設定" });
   await expect(common.getByText("起動と停止", { exact: true })).toBeVisible();
-  // 2026-11-29: Deep Research の上限は Models の共通設定から Settings →「機能ごとの AI › 調査」にある（2026-12-04。文字数とトークンの上限はエキスパートで開く）。
+  // 2026-11-29: Deep Research の上限は Models の共通設定から Settings →「機能ごとの AI › 調査」にある（2026-12-04。文字数の上限はエキスパートで開く）。
   // 共通設定には残らず、案内のリンクだけがある。
   await expect(common.getByText("Deep Research専用CTX")).toHaveCount(0);
   await expect(common.getByText("チャット・ワークフロー生成の出力token上限")).toHaveCount(0);
@@ -64,8 +64,6 @@ test("llama.cpp instance save excludes read-only status fields", async ({ page }
   await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "1"));
   await page.goto("/settings/research");
   await expect(page.getByLabel("根拠の文字数の上限", { exact: true })).toHaveValue("90000");
-  await expect(page.getByLabel("レポートの長さの上限", { exact: true })).toHaveValue("32768");   // 既定（runtime_policy.py）。262144 も選べること（次の行）;
-  await expect(page.getByLabel("レポートの長さの上限", { exact: true }).locator("option[value='262144']")).toHaveCount(1);
   expect(["300", "600", "1200", "1800", "3600"]).toContain(await page.getByLabel("Deep Research の制限時間", { exact: true }).inputValue());
   await page.evaluate(() => localStorage.setItem("control-deck:commander-expert", "0"));
   await page.goto("/models");

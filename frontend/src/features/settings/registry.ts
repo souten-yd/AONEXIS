@@ -85,7 +85,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     allowed: manageOrRuns,
     faces: [
       { id: "usage", label: "チャットと記憶", summary: "アシスタントの名前・長い会話の自動圧縮・会話をまたぐ記憶", allowed: runs },
-      { id: "research", label: "調査", summary: "Deep Research が集める根拠の量・レポートの長さ・かけてよい時間", allowed: runs },
+      { id: "research", label: "調査", summary: "Deep Research が集める根拠の量・かけてよい時間", allowed: runs },
       { id: "library", label: "資料（Knowledge）", summary: "資料の取り込みの品質・翻訳・検索に使うモデル", allowed: runs },
       { id: "dev", label: "開発（OpenCode）", summary: "OpenCode と AI アシスタントでの開発に使う設定です。", allowed: manageOrRuns },
       { id: "team", label: "AI チーム（Nexarch）", summary: "チームリーダーと役割の既定・同時に動かす数・上限で止まったときの動き", allowed: runs },
@@ -235,7 +235,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "会話の自動圧縮", face: "usage", was: "AI アシスタント", keywords: ["圧縮", "コンテキスト", "要約"] },
   { label: "圧縮を始める大きさ（割合・トークン）", face: "usage", expert: true, keywords: ["圧縮", "割合", "トークン"] },
   { label: "AI の記憶（覚えていること・承認待ち・すべて消す）", face: "usage", anchor: "[data-memory-section]", was: "AI の記憶", keywords: ["記憶", "メモリ", "覚える", "忘れる"] },
-  { label: "Deep Research の上限（根拠の量・レポートの長さ・制限時間）", face: "research", was: "AI アシスタント › Deep Research の上限", keywords: ["Deep Research", "根拠", "レポート", "制限時間"] },
+  { label: "Deep Research の上限（根拠の量・制限時間）", face: "research", was: "AI アシスタント › Deep Research の上限", keywords: ["Deep Research", "根拠", "制限時間"] },
   { label: "調査の動かし方（同時に使う本数・照合の時間・計画の確認）", face: "research", anchor: "[data-testid='research-limits']", was: "API キー › 調査 › 調べる量", keywords: ["検証", "照合", "同時", "計画"] },
   { label: "モデルごとに入れる量", face: "research", expert: true, keywords: ["コンテキスト", "予算", "RAG"] },
   { label: "資料の取り込みの品質（速い・標準・高品質・最高）", face: "library", keywords: ["取り込み", "品質", "PDF", "VLM", "表"] },

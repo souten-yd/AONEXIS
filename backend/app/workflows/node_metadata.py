@@ -124,7 +124,7 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
 
 _INTEGER_KEYS = {
     "app_id", "count", "parallel", "max_results", "workflow_id", "agent_max_steps", "limit", "top_n",
-    "max_rounds", "max_search_calls", "max_evidence_chars", "max_report_tokens", "retry_count", "quorum",
+    "max_rounds", "max_search_calls", "max_evidence_chars", "retry_count", "quorum",
     "max_calls", "batch_size", "failure_threshold", "min_context", "min_free_vram_mb",
 }
 _NUMBER_KEYS = {"seconds", "timeout", "startup_timeout", "retry_wait", "node_timeout", "approval_timeout_seconds", "form_timeout_seconds", "window_seconds", "max_wait_seconds", "recovery_seconds"}

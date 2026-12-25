@@ -10,14 +10,10 @@ research.from_chat の入口へ保存する（ローカルの情報源を使っ�
 from __future__ import annotations
 
 import asyncio
-import json
-import shutil
 
-import pytest
-
-from app.config import data_dir
 from app.knowledge import research, store
 from app.workflows import research_verify as rv
+from tests.research_fakes import FakeLlm, checked
 from tests.test_research_evidence import fresh  # noqa: F401  (隔離した知識の data を使う fixture)
 
 PAGE = "ワイヤレス給電の効率は、コイルの位置ずれが 5 mm を超えると 80 パーセントから急に下がる。" * 6
@@ -27,50 +23,27 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def _report(n: int) -> str:
-    return "\n\n".join(f"項目{i}のコイルの位置ずれは {i + 1} mm を超えると効率が下がる。[1]" for i in range(n))
-
-
 def _sources():
     return [{"reference_id": "R1", "title": "給電の効率", "url": "https://example.com/a", "excerpt_preview": PAGE[:80], "snippet": PAGE, "kind": "web"}]
 
 
-def _verify(report: str, **kw) -> dict:
-    return run(rv.verify_report(report, _sources(), complete=None, **kw))
-
-
 def test_long_report_every_claim_gets_a_verdict_or_not_checked_and_ids_link():
-    """300 主張: 打ち切らない。照合の予算（check_limit）を超えた分は not_checked で記録し、保存した主張の全部に判定か not_checked が付く。"""
-    report = _report(300)
-    out = _verify(report, check_limit=40)
-    assert len(out["claims"]) == 300 and all(c["sid"] for c in out["claims"])
-    assert out["counts"]["not_checked"] == 260 and sum(out["counts"].values()) == 300
-    assert any(w["kind"] == "not_checked" and "260" in w["detail"] for w in out["gate"]["warnings"])   # 件数が表示に出る
-    assert "予算超過で未検証 260 件" in out["report"]
-    answer = report.replace("[1]", "[R1]") + "。" * 80
+    """300 主張: 打ち切らない。時間の上限までに照合できなかった分は not_checked で記録し、保存した主張の全部に判定か not_checked が付く。"""
+    items = [(f"項目{i}のコイルの位置ずれは {i + 1} mm を超えると効率が下がる。", [1]) for i in range(300)]
+    out = checked(items, _sources(), FakeLlm(), budget_s=0)
+    left = out["counts"]["not_checked"]
+    assert len(out["claims"]) == 300 and all(c["sid"] for c in out["claims"]) and left > 200 and sum(out["counts"].values()) == 300
+    assert any(w["kind"] == "not_checked" and str(left) in w["detail"] for w in out["gate"]["warnings"])      # 件数が表示に出る
+    assert f"予算超過で未検証 {left} 件" in out["report"]
+    answer = out["report"].split("\n## 検証の結果")[0].replace("[1]", "[R1]")
     done = rv.save_verified_research(conversation_id="", question="給電は？", answer=answer, web_sources=_sources(),
                                      verification={"claims": out["claims"]}, confidential=False)
     got = research.get(done["ref"])
     assert len(got["claims"]) == 300 and done["by_id"] == 300 and done["not_checked"] == 0
     labels = [c["verdict"]["label"] for c in got["claims"]]
-    assert None not in labels and labels.count("not_checked") == 260
+    assert None not in labels and labels.count("not_checked") == left
     assert all(c["checks"]["link"] == "id" and c["checks"]["atoms"][0]["evidence"] == ["e1"] for c in got["claims"])   # 根拠（evidence の id）まで結ぶ
     assert research.stats()["verdicts"]["pending"] == 0
-
-
-def test_claims_are_the_sentences_themselves_and_link_to_the_saved_claims_by_id():
-    """主張は報告の文そのもの（LLM で分けない）で、元の文の ID で保存した主張へ結ぶ。
-    以前は LLM が言い換えて分けた原子を結ぶ試験だった。分解の LLM は 2026-12-25 にやめた（文がほぼそのまま返るのに 20〜30 秒かかった）。
-    ID だけで全部が結ばれる、という元の期待は変えていない。"""
-    par = "給電の効率は位置ずれ 5 mm で 80 % となる。[1] 整列すると位置ずれ 1 mm で 95 % となる。[1]"
-    atoms = rv.claims_of(par)
-    assert [a["cited"] for a in atoms] == [[1], [1]] and atoms[0]["sid"] != atoms[1]["sid"] and all(par[a["at"]:].startswith(a["text"][:8]) for a in atoms)
-    saved = research.claims_from_answer(par.replace("[1]", "[R1]"), [{"id": "e1", "label": "R1", "excerpt": PAGE}])
-    assert [a["sid"] for a in atoms] == [c["id"] for c in saved]
-    claims = [{**a, "verdict": "supported", "facets": {"support": 1.0, "source_reliability": 0.9, "technical_accuracy": "ok", "applicability": "ok"},
-               "reasons": [], "quote": ""} for a in atoms]
-    verdicts, stat = rv.verdicts_for_saved(saved, claims)
-    assert stat["by_id"] == 2 and stat["by_text"] == 0 and [v["label"] for v in verdicts] == ["supported", "supported"]
 
 
 def test_every_item_of_the_overview_links_to_the_saved_claims_by_id():

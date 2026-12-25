@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import math
+import re
 import time
 from collections import Counter, deque
 from collections.abc import Awaitable, Callable
@@ -35,6 +36,7 @@ PER_DOMAIN = 3             # 1 つの組織のドメインから本文を読む�
 PAGE_CHARS = 300           # これより短い本文は、読めなかった物として扱う（「ブラウザを確認しています」などの画面）
 SPARE = 1.5                # 読めないページの分、余計に試してよい倍率
 ENOUGH = 0.9               # 頼んだページのこの割合が読めたら、残りの数ページと検索は待たずに次の周で受け取る
+OLD_PAGES = 0.25           # その周の検索を待つ間に、前の周の読み残しを読んでよい割合
 PAPER_SOURCES = ("openalex", "openalex_recent", "arxiv", "europepmc")      # 要旨が付いて返る検索元
 LATE = "時間の上限"
 
@@ -81,6 +83,7 @@ class Gatherer:
     emit: Callable[..., None] | None = None          # emit(種類, 文, 周, **詳しい値)
     allow: Callable[[], bool] | None = None          # 検索 1 本ごとの予算。False なら頼まない
     papers: int = 0                                  # 1 周に本文まで読む論文の数（0 = 要旨だけ）
+    resolve: Callable[[str], Awaitable[list[str]]] | None = None      # DOI → 自由に読める本文の場所（検索元が場所を返さなかった論文に使う）
     pool: int = 240                                  # 集める候補の上限
     search_s: float = SEARCH_S
     page_s: float = PAGE_S
@@ -156,6 +159,7 @@ class Gatherer:
         domains: set[str] = set()
         got = tried = 0                        # この周に頼んで読めた数・頼んだ数
         announced = 0
+        old_left = math.ceil(pages * OLD_PAGES)      # この周の検索を待つ間に、前の周の読み残しを読む数
 
         def tell(kind: str, label: str, **details: Any) -> None:
             if self.emit:
@@ -207,20 +211,21 @@ class Gatherer:
                 send(ask)
 
         def start_pages() -> None:
-            nonlocal tried
+            nonlocal tried, old_left
             # 遅れているページは返る見込みがあるので、代わりを頼まない。読めなかったページの分だけ、代わりを頼む
             running = [j for j in self._jobs.values() if j.kind == "page" and j.round == rnd.number]
             # ページを返す検索が出そろうまでは、先に返った検索語だけで枠を使い切らない（遅い論文の検索は待たない）
             searching = any(a.source not in PAPER_SOURCES for a in [*waiting, *(j.ask for j in live("search"))])
             share = math.ceil(pages / max(1, readers)) + 1 if searching else len(self.by_key)
             while sum(not j.late for j in running) < self.fetch_parallel and got + len(running) < pages and tried < pages * SPARE:
-                source = self._pick(turns, share)
+                source = self._pick(turns, share, rnd.number, old_left if searching else pages)
                 if source is None:
                     return
                 self._tried.add(source["key"])
                 self._domains[_domain(source["url"])] += 1
                 turns[source["asked"]] += 1
                 tried += 1
+                old_left -= source["round"] < rnd.number
                 job = _Job("page", now(), rnd.number, key=source["key"])
                 self._jobs[asyncio.ensure_future(self._read(source))] = job
                 running.append(job)
@@ -268,29 +273,36 @@ class Gatherer:
         rnd.late, rnd.domains, rnd.seconds = len(self._jobs) + len(waiting), len(domains), round(now() - begun, 2)
         return rnd
 
-    def _pick(self, turns: Counter, share: int) -> dict | None:
-        """次に読むページ。検索語ごとに順番に、同じ順番の中では、まだ読んでいないドメイン・検索の並びの上から。"""
+    def _pick(self, turns: Counter, share: int, number: int, old_left: int) -> dict | None:
+        """次に読むページ。この周で見つけた物を、検索語ごとに順番に、同じ順番の中では、まだ読んでいないドメイン・検索の並びの上から。
+        前の周の読み残しは、この周の物が無いときだけ（old_left まで）。2 周目は、足りないと分かった事を調べる周なので、
+        読み残しに枠を使うと、足りない観点のページがほとんど読まれない（2026-12-25 の測定で 24 ページ中 0〜3）。
+        利用者が渡した資料と問いの中の URL（周 0）は、検索語とドメインの枠に数えず、先に読む。"""
         best, best_key = None, None
         for source in self.by_key.values():
-            if source["key"] in self._tried or not _readable(source) or turns[source["asked"]] >= share:
+            given, seen = not source["round"], self._domains[_domain(source["url"])]
+            if source["key"] in self._tried or not _readable(source) or (not given and (turns[source["asked"]] >= share or seen >= PER_DOMAIN)):
                 continue
-            seen = self._domains[_domain(source["url"])]
-            if seen >= PER_DOMAIN:
+            old = not given and source["round"] < number
+            if old and old_left <= 0:
                 continue
-            order = (turns[source["asked"]] + seen, -source["round"], source["rank"])
+            order = (not given, old, turns[source["asked"]] + seen, -source["round"], source["rank"])
             if best_key is None or order < best_key:
                 best, best_key = source, order
         return best
 
     def _papers(self) -> list[dict]:
-        """本文を読む論文。取り先（OA の PDF・arXiv の版）のある物を、新しい周・検索の並びの上から。"""
-        found = [s for s in self.by_key.values() if s["kind"] == "paper" and s["key"] not in self._tried and _targets(s)]
-        return sorted(found, key=lambda s: (-s["round"], s["rank"]))
+        """本文を読む論文。取り先（OA の PDF・arXiv の版）の分かっている物を、新しい周・検索の並びの上から。その後に、DOI から取り先を引く物。"""
+        found = [s for s in self.by_key.values() if s["kind"] == "paper" and s["key"] not in self._tried and (_targets(s) or (self.resolve and _doi(s)))]
+        return sorted(found, key=lambda s: (not _targets(s), -s["round"], s["rank"]))
 
     async def _read(self, source: dict) -> str:
         """本文。論文は、取れなければ次の版へ（出版元の壁は回避しない）。"""
         last: Exception | None = None
-        for url in _targets(source):
+        urls = _targets(source)
+        if not urls and self.resolve:
+            urls = [u for u in await self.resolve(_doi(source)) if u.startswith(("http://", "https://"))][:3]
+        for url in urls:
             try:
                 if text := await self.fetch(url, FETCH_CHARS):
                     if source["kind"] == "paper":
@@ -332,6 +344,12 @@ def _targets(source: dict) -> list[str]:
     meta = source.get("meta") or {}
     urls = [*(meta.get("oa_urls") or []), meta.get("pdf") or "", meta.get("oa") or ""]
     return [u for u in dict.fromkeys(map(str, urls)) if u.startswith(("http://", "https://"))][:3]
+
+
+def _doi(source: dict) -> str:
+    """論文の DOI（無ければ空）。"""
+    found = re.search(r"10\.\d{4,9}/[^\s?#]+", f"{(source.get('meta') or {}).get('doi') or ''} {source['url']}")
+    return found[0] if found else ""
 
 
 def _reason(exc: BaseException | None) -> str:

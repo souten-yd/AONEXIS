@@ -9,12 +9,10 @@
 """
 from __future__ import annotations
 
-import re
 from typing import Any
 
 SUPPORTING = ("supported", "partially_supported")   # 引用が文を支えるとみなす判定
 REFUTING = ("not_found", "contradicted")             # 引用が文を支えていないとみなす判定（LLM が判定したときだけ）
-_CITE = re.compile(r"\[(\d{1,3})\]")
 MAX_ADD = 2   # 1 文へ足す出典の上限
 JUDGED = ("llm", "match")   # 判定を信じる出所: LLM の照合・根拠の文だけで言い切れるかの決まり（research_match）
 

@@ -118,20 +118,15 @@ export function AssistantPolicySettings({ part }: { part: "chat" | "research" })
 
       {part === "research" && (
         <SettingsCard id="assistant-research-title" title="Deep Research の上限" testId="research-caps"
-          description="根拠の量・レポートの長さ・かけてよい時間です。Deep Research 用のコンテキストの長さは、Models の各モデルの個別設定で決めます。モデルごとに選んだ「思考の深さ」は使わず、思考は切るか最短にします（思考が長いと、報告の章が欠けるため）。">
+          description="根拠の量と、かけてよい時間です。Deep Research 用のコンテキストの長さは、Models の各モデルの個別設定で決めます。モデルごとに選んだ「思考の深さ」は使わず、思考は切るか最短にします（思考が長いと、報告の章が欠けるため）。">
           <SettingRows>
-            <SwitchRow label="量と長さをモデルに合わせて自動で決める（おすすめ）" ariaLabel="Deep Research の量を自動で決める"
-              hint="使うモデルのコンテキストの長さから決めます。入にすると、根拠の文字数とレポートの長さの上限（エキスパート）は使いません"
+            <SwitchRow label="量をモデルに合わせて自動で決める（おすすめ）" ariaLabel="Deep Research の量を自動で決める"
+              hint="使うモデルのコンテキストの長さから決めます。入にすると、根拠の文字数の上限（エキスパート）は使いません"
               checked={auto} disabled={!canEdit} onChange={(v) => setDr({ auto_from_context: v })} />
             {expert && <SettingRow label="根拠の文字数の上限">
               <div className="w-48 max-w-full"><PresetOrCustom ariaLabel="根拠の文字数の上限" value={dr.evidence_context_chars} disabled={!canEdit || auto}
                 presets={[30000, 60000, 90000, 150000, 300000].map((v) => ({ v, label: v.toLocaleString() }))} placeholder="90000"
                 onChange={(v) => setDr({ evidence_context_chars: Number(v ?? 90000) })} /></div>
-            </SettingRow>}
-            {expert && <SettingRow label="レポートの長さの上限（トークン）">
-              <div className="w-48 max-w-full"><PresetOrCustom ariaLabel="レポートの長さの上限" value={dr.max_report_tokens} disabled={!canEdit || auto}
-                presets={[8192, 16384, 24576, 32768, 65536, 131072, 262144].map((v) => ({ v, label: v.toLocaleString() }))} placeholder="32768"
-                onChange={(v) => setDr({ max_report_tokens: Number(v ?? 32768) })} /></div>
             </SettingRow>}
             <SettingRow label="制限時間">
               <div className="w-48 max-w-full"><PresetOrCustom ariaLabel="Deep Research の制限時間" value={dr.timeout_seconds} disabled={!canEdit}
@@ -149,7 +144,7 @@ export function AssistantPolicySettings({ part }: { part: "chat" | "research" })
             <table className="w-full min-w-[34rem] text-left text-xs tabular-nums" aria-label="モデルごとの量">
               <thead className="text-zinc-500">
                 <tr><th className="py-1 pr-2 font-medium">モデル</th><th className="pr-2 font-medium">窓</th>
-                  <th className="pr-2 font-medium">Deep Research 根拠 / レポート</th><th className="pr-2 font-medium">調査の検索</th>
+                  <th className="pr-2 font-medium">Deep Research 根拠</th><th className="pr-2 font-medium">調査の検索</th>
                   <th className="pr-2 font-medium">資料の検索</th><th className="font-medium">OpenCode への引き継ぎ</th></tr>
               </thead>
               <tbody>
@@ -157,7 +152,7 @@ export function AssistantPolicySettings({ part }: { part: "chat" | "research" })
                   <tr key={b.alias} className="border-t border-zinc-100 dark:border-zinc-800">
                     <td className="py-1.5 pr-2">{b.name}</td>
                     <td className="pr-2">{(b.window / 1024).toLocaleString()}K</td>
-                    <td className="pr-2">{Math.round(b.research_evidence_chars / 1000).toLocaleString()}千字 / {Math.round(b.research_report_tokens / 1024)}K・出典 {b.research_max_sources}</td>
+                    <td className="pr-2">{Math.round(b.research_evidence_chars / 1000).toLocaleString()}千字</td>
                     <td className="pr-2">{b.investigate_calls} 回・{b.search_pages} 件</td>
                     <td className="pr-2">{b.rag_top_k} 件・{Math.round(b.rag_chars / 1000)}千字</td>
                     <td>{Math.round(b.handoff_chars / 1000)}千字</td>
@@ -169,7 +164,7 @@ export function AssistantPolicySettings({ part }: { part: "chat" | "research" })
         </SettingsCard>
       )}
 
-      <ExpertHint items={part === "chat" ? ["圧縮を始める大きさ"] : ["根拠の文字数とレポートの長さの上限", "モデルごとに入れる量"]} />
+      <ExpertHint items={part === "chat" ? ["圧縮を始める大きさ"] : ["根拠の文字数の上限", "モデルごとに入れる量"]} />
       {!canEdit && <p className={settingsHintClass}>この設定を変えるには、ワークフローを編集できる権限が要ります。</p>}
 
       {modified && (

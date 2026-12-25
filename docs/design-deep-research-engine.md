@@ -1,5 +1,9 @@
 # AIアシスタント／ワークフローノード共有 Deep Research 強化設計
 
+> 2026-12-25: 調べる流れ（計画・検索・評価・執筆・照合）は [`design-research-renewal.md`](design-research-renewal.md) の 1 本に置き換え、この文書が述べる
+> 反復の流れ（`_count_coverage`・`_share_chars`・固定 6 章の書き方・照合の追加の検索）は消した。以下は当時の設計と実測の記録。
+> GitHub の構造調査（§4）・モデル個別の CTX（§5）・情報源（§6）は、今も使っている。
+
 ## 1. 問題と目標
 
 従来のDeep Searchは、LLMが検索語を3件生成し、Web検索結果の先頭8ページを一度だけ収集して、そのまま1回要約していた。
@@ -121,8 +125,8 @@ Deep Researchだから一律256Kへ変更する共通policyは持たない。Mod
 
 - Ollama: `deep_research_num_ctx`（未設定時は同じモデルの通常`num_ctx`）
 - llama.cpp: `deep_research_ctx_size`（0/未設定時は同じinstanceの通常`ctx_size`）
-- runtime共通policy: 根拠文字数`evidence_context_chars`、HTTP待機上限`timeout_seconds`、
-  レポート総出力`max_report_tokens`（既定32K、最大256K）だけを保持
+- runtime共通policy: 根拠文字数`evidence_context_chars`とHTTP待機上限`timeout_seconds`だけを保持
+  （レポート総出力`max_report_tokens`は、章ごとの枠で書く今の流れでは効き目が無いため2026-12-25に外した）
 
 Ollamaはrequest単位の`num_ctx`を使い、通常値と異なる場合は完了後に実行前のロード状態と通常optionsへ戻す。
 管理中llama.cppはserver起動時にCTXが固定されるため、値が異なる場合だけ開始前に専用CTXで再ロードし、

@@ -4,10 +4,9 @@
 （照合していない文・支えを確かめていない文には付けない）。(3) 単位の取り違えを決まりだけで疑うこと（数値は直さない）。LLM の呼び出しは増やさない。
 評価: 精度・再現が手計算の値と一致する。外す・足す・残すが決めた規則どおり。照合していない文へは出典が付かない。保存済みの本文（公開の Web の資料）でも
 前後の物差しが動く。単位の疑いは作った誤りを拾い、正しい記述を拾わない。
-対象: file:backend/app/workflows/research_citations.py, file:backend/app/workflows/research_units.py, file:backend/app/workflows/research_verify.py, route:mcp-research
+対象: file:backend/app/workflows/research_citations.py, file:backend/app/workflows/research_units.py, file:backend/app/workflows/research_check.py, route:mcp-research
 根拠: 2026-12-04 外部調査（ALCE の citation precision・recall、FACT・VeriScore、post-hoc citation）と、出典の付いた文の割合 0.68→0.53 の悪化（引用を安易に消さない）。
 """
-import asyncio
 import json
 import pathlib
 
@@ -16,7 +15,7 @@ import pytest
 from app.workflows import research_citations as rc
 from app.workflows import research_quality as rq
 from app.workflows import research_units as ru
-from app.workflows import research_verify as rv
+from tests.research_fakes import FakeLlm, checked
 
 
 def claim(text, cited, verdict, **kw):
@@ -109,39 +108,16 @@ def test_source_prefix_mismatch_is_flagged_but_matching_source_is_not():
     assert "source_prefix" not in {s["kind"] for s in ru.unit_suspects("この箔の厚さは45 mmであると報告されている。[1][2]\n", sources)}          # 他の引用先に同じ値があれば出さない
 
 
-def test_verify_report_records_per_source_and_reports_without_extra_llm_calls():
-    """per_source は照合の副産物なので、LLM の呼び出し回数は検証の機能を切った場合と同じ。"""
+def test_unsupported_citations_are_removed_without_extra_llm_calls():
+    """引用先ごとの判定は照合の副産物で、LLM の呼び出しは増えない。文を支えない引用だけを外し、支える引用は残す。"""
     sources = [{"title": "a", "url": "https://doi.org/a", "snippet": "The alpha film reached a shielding effectiveness of 45 dB at 2.25 um thickness. " * 4},
                {"title": "b", "url": "https://doi.org/b", "snippet": "A report about unrelated copper pricing and logistics in the market. " * 6}]
-    calls = {"n": 0}
-
-    async def complete(messages, *, max_tokens, response_format=None):
-        calls["n"] += 1
-        user = messages[-1]["content"]
-        name = (response_format or {}).get("name", "")
-        if name == "claim_judge_batch":
-            body = user.split("引用先の本文（抜粋）:\n")[1]
-            ok = "alpha film" in body
-            rows = [{"id": i, "verdict": "supported" if ok else "not_found", "quote": "shielding effectiveness of 45 dB" if ok else "", "reason": "", "missing_conditions": []}
-                    for i in range(1, user.count("\n") + 1) if f"\n{i}. " in "\n" + user]
-            return json.dumps({"results": rows})
-        if name == "claim_judge":
-            ok = "alpha film" in user
-            return json.dumps({"verdict": "supported" if ok else "not_found", "quote": "shielding effectiveness of 45 dB" if ok else "", "reason": "", "missing_conditions": []})
-        return "{}"
-    report = "alphaフィルムは厚さ2.25 umで遮蔽効果45 dBを示した。[1][2]\n\n銅の価格は物流で決まるが45 dBの話は無い。[2]\n"
-    on = asyncio.run(rv.verify_report(report, sources, complete=complete))
-    n_on = calls["n"]
-    calls["n"] = 0
-    off = asyncio.run(rv.verify_report(report, sources, complete=complete, citation_fix=False))
-    assert n_on == calls["n"]                                                         # LLM の呼び出しは増えない
-    first = next(c for c in on["claims"] if "alpha" in c["text"])
-    assert first["per_source"] == {"1": "supported", "2": "not_found"}
-    body = on["report"].split("## 検証の結果")[0]
-    assert "[1][2]" not in body and "[1]" in body                                      # 支えない [2] を外した
-    assert off["citation_audit"] == {} and "[1][2]" in off["report"]
-    assert on["citation_audit"]["removed"] >= 1 and "引用の正しさ" in on["report"]
-    assert on["quality"]["citation_precision"] > on["citation_audit"]["before"]["citation_precision"] - 1e-9
+    llm = FakeLlm()      # 見せられた最初の文（資料 1）だけを根拠に挙げる
+    out = checked([("alphaフィルムは厚さ2.25 umで遮蔽効果45 dBを示した。", [1, 2])], sources, llm)
+    assert out["claims"][0]["per_source"] == {"1": "supported", "2": "not_found"} and len(llm.calls) == 1
+    body = out["report"].split("## 検証の結果")[0]
+    assert "[1]" in body and "[2]" not in body
+    assert out["quality"]["citation_precision"] == 1.0
 
 
 EVAL = pathlib.Path.home() / "ControlDeck-評価" / "DeepResearch-比較スクリプト"

@@ -641,15 +641,16 @@ ROUTES: tuple[Route, ...] = (
           "開けるのは localhost / 127.0.0.1 / [::1] だけ・AONEXIS 本体のポートは断り、ページが出す外への要求も遮る（ui_check.check_url・route）。LLM を呼ばない（新しい出口なし）。箱（podman の pod）の会話は自動で同じ pod の中で検査する（ui_check.run_in_pod。箱の開発サーバーは箱の 127.0.0.1 にある）。新しい経路は作らず、箱を作るときと同じ container_argv でpod に 1 回限りのコンテナを足すだけ: ネットワークは pod のまま（ホストへは中継のポートだけ。広げない）・書けるのは画面写真の置き場と作業用の場所だけ・読み取り専用で見せるのはこの検査のスクリプトと playwright 一式だけ・開けないのは本体のポートと中継の範囲（19100〜19899）・ページが出す外への要求は遮る。箱の中継（MCP_ALLOWED_TOOLS）にも載せ、開発の作業場（sandbox）の会話も同じ道で pod を見つける。重い処理ではないので子へ分けず主の会話に載せる（結果は数行）",
           tools=("control_deck.ui_check",)),
     Route("mcp-research", "mcp", "web", "mcp", "調査（Web・学術・Deep・複合）の実行", ("auth", "confidential", "ssrf_guard"),
-          _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py", "workflows/research_tools.py",
-             "workflows/research_broad.py", "workflows/research_sentences.py", "workflows/research_match.py", "workflows/research_judge.py", "workflows/research_check.py"), "mcp",
-          "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep の章の執筆は models_mgmt/parallel_slots.free_slots の本数（モデルの空き枠。予備の既定 0）で同時に流す。"
-          "調べる量は深さ（しっかり・とことん）と結果の形（自動・表・つながりの図）の表 workflows/research_budget.py で決め、古い指定は workflows/research_levels.py が読み替える（設定では変えない）。"
+          _o("addons/agent_mcp.py", "workflows/deep_research.py", "workflows/research_flow.py", "workflows/research_outline.py", "workflows/research_gather.py", "workflows/research_discover.py",
+             "workflows/research_broad.py", "workflows/research_sentences.py", "workflows/research_match.py", "workflows/research_judge.py", "workflows/research_check.py",
+             "workflows/research_verify.py", "workflows/research_numbers.py", "workflows/research_quality.py", "workflows/research_tools.py"), "mcp",
+          "外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep Research の流れは 1 本（2026-12-25。workflows/research_flow.py）: 計画 → 集める → 新しい言葉と足りない観点を見つける → もう一度集める → 書く → 確かめる。"
+          "調べる量は深さ（しっかり・とことん）と結果の形（自動・表・つながりの図）の表 workflows/research_budget.py で決め、古い指定は workflows/research_levels.py が読み替える（設定では変えない）。検索 1 本ごとに台帳（BudgetLedger）から引き、明示した上限（max_search_calls・max_rounds）を超えない。"
           "設定 dr_plan_confirm（既定 切）は計画をチャットに見せ、続ける・直す・やめる（workflows/research_plan_confirm.py）。progress の段名と LLM の呼び出し数（research.stage_log・research.llm.by_role）を残す。"
-          "引用の専任の段（workflows/research_citation_stage.py）は今は使っていない。"
-          "しっかり・とことんの書く・確かめる（2026-12-25。research_broad・research_sentences・research_match・research_judge・research_check）: 資料を文に分けて番号を付け、書き手に文の番号まで指させ、書けた観点から照合する。根拠の文だけで言い切れる主張は決まりで済ませ、残りだけ LLM に短く聞く（新しい出口なし）。"
-          "レポートの後ろに検証の段（workflows/research_verify.py・research_numbers.py）: 報告の文ごとに、引用先の本文と照合して 7 値（supported・partially_supported・contradicted・derived・inferred・not_found・unverifiable）と別の 4 値（支持度・出典の信頼性・技術的正確性・適用可能性）で判定、"
-          "数値は単位を揃えて決定論で再計算（比・dB・表皮深さ）。根拠の無い数値（not_found・unverifiable・not_checked）は数値と条件・出典の題名・DOI で狙いを絞って再検索し（予算は数値を先に・収集の段の残りも借りる）、それでも無ければ、その文を本文から外す（LLM に書き直させない。workflows/research_quality.py）。統合では章の担当範囲を先に決め、重複を統合し、章ごとの最後の編集（検査つき）をかける。LLM は呼び出し元が渡した手元のモデルだけ（新しい出口なし）。検索の予算は段ごとに予約（全体 4・定量 6・原著 3・不足の補完 9・矛盾と反証 2）、重大な誤りが残れば「要確認」で確定しない。照合は同じ・ほぼ同じ主張を 1 回にまとめ（dup_of）、同じ出典の短い主張は 1 回の呼び出しでバッチ判定し、件数でなく時間の予算（設定 research:limits の verify_minutes・既定 20 分）を重要度（数値・比較・結論・推奨）の順に使う。決定論の検査（比・表皮深さ。金属箔の厚みと dB を含む）は予算の外で全件に走る。LLM の失敗は by=fallback で数えて関門と末尾の「検証の結果」へ、出典の印の崩れ（[RD]・範囲外）も warnings へ", tools=("control_deck.research",)),
+          "書く（research_broad・research_sentences）: 資料を文に分けて番号を付け、書き手に文の番号まで指させる。観点は models_mgmt/parallel_slots.free_slots の本数で同時に書く。"
+          "確かめる（research_check）: 書けた観点から照合する。数値は単位を揃えて決定論で再計算（比・dB・表皮深さ。research_verify・research_numbers）し、根拠の文だけで言い切れる主張は決まりで済ませ（research_match）、残りだけ LLM に短く聞く（research_judge）。"
+          "支持されない文は本文から外し（LLM に書き直させない）、確かめていない文は件数を冒頭で知らせ、重大な誤りが残れば「要確認」で確定しない。時間は表の上限と設定 research:limits の verify_minutes の短い方。照合の段は検索を足さない。"
+          "LLM は呼び出し元が渡したモデルだけ（新しい出口なし）", tools=("control_deck.research",)),
     Route("mcp-knowledge", "mcp", "knowledge", "mcp", "ナレッジの検索（つないでいれば Noesis の公開の行も横断で足す）", ("auth", "confidential"),
           _o("addons/agent_mcp.py", "knowledge/unified_search.py", "knowledge/federated.py", "knowledge/access_gate.py"), "mcp",
           "中身は串刺し検索のエンジン（search-unified。外部＝consumer cloud 扱いで access_gate を通る。守る資料・案件・アイデアは出ない）。件数＋最大 5 行と上位の骨格。Noesis へは用途 noesis_query の表に従って問う（既定は問う。検索語は検査しない）。返すのは公開・AI 利用可の行だけ", tools=("control_deck.knowledge_search",)),
@@ -940,22 +941,19 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-research-search", "workflows", "web", "egress", "Web・学術・特許・市場の検索、ページの取得、フォーラム・Reddit の検索",
           ("confidential", "ssrf_guard", "approval"),
           _o("workflows/research_tools.py", "workflows/external_search.py", "workflows/nodes.py", "workflows/research_keys.py",
-             "workflows/research_snowball.py", "workflows/research_compare.py", "workflows/research_brainstorm.py", "workflows/research_concepts.py", "workflows/research_budget.py", "workflows/research_levels.py", "workflows/research_llm.py", "workflows/deep_research.py",
+             "workflows/research_flow.py", "workflows/research_gather.py", "workflows/research_sources.py", "workflows/research_compare.py", "workflows/research_concepts.py", "workflows/research_budget.py", "workflows/research_levels.py", "workflows/research_llm.py", "workflows/deep_research.py",
              "workflows/chat_router.py"), "external",
           "ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。"
-          "チャットから明示した学術のみの選択は、公開・所有者を確認済みで添付等のない対話送信に限り、質問語句による学術除外を上書きする。"
-          "ジョブの所有者・会話を照合し、検索前に現在の鍵と外部調査許可を再確認。OpenCode・MCP・ワークフローからはこの例外を設定できない。"
+          "調査は、利用者が選んだ情報源だけに問い合わせる（学術だけを選んだ調べに Web を足さない）。"
           "Deep Research の段 2（2026-12-04）: 学術は OpenAlex・arXiv・Europe PMC・DOAJ の検索（external_search.FEDERATED_SOURCES。api.openalex.org・export.arxiv.org・www.ebi.ac.uk・doaj.org。2026-12-25 に Crossref・DBLP・鍵なしの Semantic Scholar を外した）に加え、"
-          "DOI から open access の本文の場所を引く OpenAlex の works（api.openalex.org・best_oa_location・locations。連絡先なし・DOI の形だけ送る）と、利用者が設定の連絡先（既定は空）を入れたときだけ Unpaywall（api.unpaywall.org・空なら呼ばず、OpenAlex の mailto も付けない。架空の連絡先は送らない）。どれも external_search._client（egress の検査つき）で出る。公開の情報源を使う調べで、情報源に論文があるときに動く。"
-          "段 2b（引用のたどり・research_snowball）: 今は使っていない（会話・Workflow・MCP のどこからも動かさない）。動かすときは、上位の学術資料の DOI を api.openalex.org へ送り、参考文献・被引用を取る（external_search.openalex_links・_client 経由）。"
+          "DOI から open access の本文の場所を引く OpenAlex の works（api.openalex.org・best_oa_location・locations。連絡先なし・DOI の形だけ送る）と、利用者が設定の連絡先（既定は空）を入れたときだけ Unpaywall（api.unpaywall.org・空なら呼ばず、OpenAlex の mailto も付けない。架空の連絡先は送らない）。どれも external_search._client（egress の検査つき）で出る。公開の情報源を使う調べで、情報源に論文があるときの部品（2026-12-25 からの流れは、検索元が返した本文の場所だけを読み、DOI からはまだ引かない）。"
           "守る資料・秘密の会話・外部調査の禁止では動かさない（DOI・題名を外へ送らない）。"
           "段「比べる（表）」（2026-12-18・research_compare・結果の形に「表」を選んだとき）: 対象の洗い出し・対象ごとの仕様・価格の検索と本文の取得。"
           "新しい通信先は作らず、呼び出し側が渡す web_search・page_fetch（検索エンジン・Web 収集の egress）だけを使い、始める前に ensure_external_allowed を通る。"
           "秘密の会話・守る資料・外部調査の禁止では動かさない。LLM が抜いた値は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ不明にする。"
           "問いが名指しした対象（LLM が挙げ、問いの文に実在すると機械で確認）は必ず行に入れ、埋まらなくても外さず、不明の枠と外した行に理由を残す（2026-12-19）。原典への届き方（2026-12-18）: 対象ごとに LLM が原典の持ち主のドメインを推定し（1 回）、そのドメインへ絞った検索（site:）と、SearXNG の検索エンジンを一般の Web 用（bing・yahoo）に名指しした検索（ニュースを外す）を足す。"
           "ドメインへ直接つなぐ通信は足さない（検索結果の URL を既存の取得 egress で読むだけ・robots・拒否は回避しない）。論文の対象は既存の学術検索（external_search.federated）を使う。新しい通信先なし。"
-          "段「求めていることのブレスト」（2026-12-18・research_brainstorm）: 今は使っていない。動かすときは、計画の前に、LLM が意図の仮説を広げ（1 回）、人が気にしている点を裏づける短い検索を最大 2 本（「<主題> よくある質問」「<主題> 注意点」）と LLM 1 回で足す。"
-          "検索は呼び出し側が渡す web_search だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では検索せず仮説だけ。新しい通信先は作らない。段「根っこまで掘る」（2026-12-18・research_concepts・深さに「とことん」か、結果の形に「つながりの図」を選んだとき）: 鍵の概念（ブレストの concepts と、集めた資料から LLM が拾うもの）ごとに、定義・仕組み・上の層での効き方を調べる検索（Web 2〜3 本・学術 1 本。Web は一般の Web 用の検索エンジン（bing・yahoo）に絞り、英語の学術用語があれば教科書・百科を探す 1 本を足す。報道・プレスリリースの資料は後回し）と本文の取得。新しい通信先は作らず、呼び出し側が渡す web_search・academic_search・page_fetch だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では動かさない。LLM が抜いた事実と辺は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ捨てる（辺は出典未確認の印）。深さ（1〜2 段）と概念の数（最大 6）の上限は research_budget の表が持ち、同じ概念には 2 度降りない。"
+          "段「根っこまで掘る」（2026-12-18・research_concepts・深さに「とことん」か、結果の形に「つながりの図」を選んだとき）: 鍵の概念（集めた資料から見つけた言葉と、LLM が拾うもの）ごとに、定義・仕組み・上の層での効き方を調べる検索（Web 2〜3 本・学術 1 本。Web は一般の Web 用の検索エンジン（bing・yahoo）に絞り、英語の学術用語があれば教科書・百科を探す 1 本を足す。報道・プレスリリースの資料は後回し）と本文の取得。新しい通信先は作らず、呼び出し側が渡す web_search・academic_search・page_fetch だけを使い、始める前に research_compare.blocked（ensure_external_allowed）を通る。守る資料・秘密の会話・外部調査の禁止では動かさない。LLM が抜いた事実と辺は、抜き書きが取得した本文に含まれるか機械で照合し、無ければ捨てる（辺は出典未確認の印）。深さ（1〜2 段）と概念の数（最大 6）の上限は research_budget の表が持ち、同じ概念には 2 度降りない。"
           "Workflow の http.request・ダウンロード・webhook ノードも同じ出口（egress.guarded_client）: 内部のアドレス（ループバック・LAN・メタデータ）と、"
           "リダイレクトで内部へ向かう先を断つ。LAN の機器を呼ぶときだけ管理者が設定 egress.lan_allowed_hosts に宛先を書く（ノードの設定・LLM は広げられない）"),
     Route("ext-assistant-reply-images", "assistant", "web", "egress",

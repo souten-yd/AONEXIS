@@ -19,19 +19,17 @@ class ChatDefaults(BaseModel):
 
 
 class DeepResearchSettings(BaseModel):
-    # True: 根拠の量とレポートの長さを、使うモデルのコンテキスト長から決める（context_budget）。
-    # False: 下の 2 つの固定値を使う（2026-11-18 から既定は True）
+    # True: 根拠の量を、使うモデルのコンテキスト長から決める（context_budget）。
+    # False: 下の固定値を使う（2026-11-18 から既定は True）
     auto_from_context: bool = True
     evidence_context_chars: int = Field(default=90000, ge=12000, le=500000)
-    max_report_tokens: int = Field(default=32768, ge=8192, le=262144)
     timeout_seconds: int = Field(default=1800, ge=300, le=7200)
 
     @model_validator(mode="before")
     @classmethod
     def keep_custom_values(cls, data):
-        """この項目が無かった頃に、根拠の量かレポートの長さを手で変えていたなら、自動にしない（上書きしない）。"""
-        if isinstance(data, dict) and "auto_from_context" not in data and (
-                data.get("evidence_context_chars", 90000) != 90000 or data.get("max_report_tokens", 32768) != 32768):
+        """この項目が無かった頃に、根拠の量を手で変えていたなら、自動にしない（上書きしない）。"""
+        if isinstance(data, dict) and "auto_from_context" not in data and data.get("evidence_context_chars", 90000) != 90000:
             return {**data, "auto_from_context": False}
         return data
 

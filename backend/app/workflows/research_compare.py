@@ -19,7 +19,7 @@ from datetime import date
 from typing import Any
 from urllib.parse import urlsplit
 
-from app.workflows.research_llm import JSON_TOKENS, call_json, obj, parse_json  # noqa: F401  共通の部品（ほかの段・試験もここから使う）
+from app.workflows.research_llm import JSON_TOKENS, call_json, obj
 from app.workflows.source_url import canonical_url
 
 DEFAULT_N, MIN_N, MAX_N = 8, 2, 15
@@ -147,11 +147,9 @@ def ensure_named(entities: list[dict], named: list[str], pool: list[dict], n: in
     return (front + rest)[:max(n, len(front))]
 
 
-_json = parse_json
 _obj = obj
 
 
-_STR = {"type": "string"}
 SCOPE_SCHEMA = _obj({"kind": {"type": "string", "maxLength": 200}, "unit": {"type": "string", "maxLength": 80}, "unit_reason": {"type": "string", "maxLength": 200},
                      "constraint": {"type": "string", "maxLength": 100}, "paired": {"type": "boolean"}, "one_per_parent": {"type": "boolean"},
                      "named": {"type": "array", "maxItems": MAX_N, "items": {"type": "string", "maxLength": 80}},

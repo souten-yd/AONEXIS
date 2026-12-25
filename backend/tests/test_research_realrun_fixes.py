@@ -4,7 +4,7 @@
 1. 比べる表: 問いが名指しした対象は、洗い出し・埋まり具合によらず必ず行に入る。表から外す対象は理由が表に残る。不明の枠は理由（note）が残る。
    原典の持ち主の場所は、洗い出しで拾った無関係の論文などより先に読まれる。
 2. 掘る段: 既定の深さが 2 段・概念 6 件で、実際に 2 段目へ降りる。検索は一般の Web に絞り、英語の学術用語の検索を足し、報道の資料を後回しにする。
-3. 検証: 内容の誤りが無く検証の道具（LLM）の失敗が多いだけのときは「重大な誤りの疑い」と書かない。照合の返事の枠が思考で尽きても、やり直しで枠を広げる。
+3. 検証: 内容の誤りが無く検証の道具（LLM）の失敗が多いだけのときは「重大な誤りの疑い」と書かない。
 根拠: 実走 ~/ControlDeck-評価/DeepResearch-物差し/runs/2026-12-19-調べ方-*。問い「Qdrant・Milvus・Weaviate・pgvector など」の表の行が Qdrant・LanceDB・Marqo・Vald になり、
   名指しの 3 つが「埋まらない」ことを理由に外れた。掘る段は既定 1 段・報道（PR TIMES・日経）だけ。3 問とも冒頭が「重大な誤りの疑い」だったが blocker は LLM の失敗の多さだけだった。
 対象: file:backend/app/workflows/research_compare.py, file:backend/app/workflows/research_concepts.py, file:backend/app/workflows/research_verify.py, file:backend/app/workflows/research_keys.py
@@ -172,18 +172,6 @@ def test_banner_says_serious_error_only_for_content_blockers():
     assert "重大な誤り" not in rv.review_banner(infra) and "誤りが見つかったわけではありません" in rv.review_banner(infra)
     for kind in ("contradicted", "fabricated_citation", "numeric_conflict", "contradicted_many"):
         assert "重大な誤りの疑い" in rv.review_banner(infra + [{"kind": kind, "detail": "y"}])
-
-
-def test_ask_retry_widens_the_reply_budget():
-    """思考で枠を使い切った空の返事は、同じ枠でやり直しても空になる。2 回目は枠を 2 倍にする。"""
-    seen = []
-
-    async def complete(messages, *, max_tokens, response_format=None):
-        seen.append(max_tokens)
-        return "" if len(seen) == 1 else json.dumps({"verdict": "supported"})
-
-    out = run(rv._ask_retry(complete, "s", "u", "claim_judge", rv.JUDGE_SCHEMA))
-    assert out == {"verdict": "supported"} and seen == [rv.JUDGE_TOKENS, rv.JUDGE_TOKENS * 2] and rv.JUDGE_TOKENS >= 4000
 
 
 def test_related_false_with_explanation_is_kept_and_without_is_dropped():
