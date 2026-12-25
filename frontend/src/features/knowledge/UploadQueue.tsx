@@ -10,13 +10,15 @@ type Row = { id: number; name: string; size: number; phase: "wait" | "upload" | 
 
 const mb = (n: number) => (n >= 1024 * 1024 ? `${(n / 1024 / 1024).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 
-export function UploadQueue({ accept, hint, start, onFinished, disabled = false, multiple = true }: {
+export function UploadQueue({ accept, hint, start, onFinished, disabled = false, multiple = true, plain = false }: {
   accept: string;                                      // input の accept（拡張子で書く。image/* にしないので iPhone の「ファイル」から選べる）
   hint: string;                                        // 受けられる種類の説明
   start: (up: UploadedFile, file: File) => Promise<{ job_id: string }>;
   onFinished?: (summary: { ok: number; failed: number }) => void;
   disabled?: boolean;
   multiple?: boolean;
+  /** 枠の中に置くとき: 破線の枠を描かず、ボタンを控えめにする（「入れる」の口） */
+  plain?: boolean;
 }) {
   const [rows, setRows] = useState<Row[]>([]);
   const [over, setOver] = useState(false);
@@ -62,13 +64,15 @@ export function UploadQueue({ accept, hint, start, onFinished, disabled = false,
         onDragOver={(e) => { if (disabled) return; e.preventDefault(); setOver(true); }}
         onDragLeave={() => setOver(false)}
         onDrop={(e) => { e.preventDefault(); setOver(false); add(e.dataTransfer.files); }}
-        className={`rounded-xl border-2 border-dashed p-4 text-center transition-colors ${over ? "border-accent-500 bg-accent-50 dark:bg-accent-950/30" : "border-zinc-300 dark:border-zinc-700"}`}
+        className={plain ? `flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl transition-colors ${over ? "bg-accent-50 outline-dashed outline-2 outline-accent-500 dark:bg-accent-950/30" : ""}`
+          : `rounded-xl border-2 border-dashed p-4 text-center transition-colors ${over ? "border-accent-500 bg-accent-50 dark:bg-accent-950/30" : "border-zinc-300 dark:border-zinc-700"}`}
       >
         <button type="button" disabled={disabled} onClick={() => input.current?.click()}
-          className="w-full rounded-xl bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40 sm:w-auto">
+          className={plain ? "inline-flex min-h-11 shrink-0 items-center rounded-xl border border-zinc-300 px-4 text-sm font-medium hover:border-zinc-400 disabled:opacity-40 dark:border-zinc-700"
+            : "w-full rounded-xl bg-accent-600 px-4 py-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40 sm:w-auto"}>
           ファイルを選ぶ
         </button>
-        <p className="mt-2 text-xs leading-relaxed text-zinc-500">{hint}<span className="hidden sm:inline">。ここへドラッグ＆ドロップもできます</span></p>
+        <p className={`${plain ? "min-w-0 flex-1 basis-40" : "mt-2"} text-xs leading-relaxed text-zinc-500`}>{hint}<span className="hidden sm:inline">。ここへドラッグ＆ドロップもできます</span></p>
         <input ref={input} type="file" accept={accept} multiple={multiple} hidden aria-label="端末のファイル"
           onChange={(e) => { add(e.target.files); e.target.value = ""; }} />
       </div>

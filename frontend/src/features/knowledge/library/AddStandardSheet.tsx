@@ -25,12 +25,12 @@ const EMPTY: StandardInput = {
   reviewer: "", reviewed_on: "", granted_storage: null, granted_ai_use: null,
 };
 
-export function AddStandardSheet({ onClose }: { onClose: () => void }) {
+export function AddStandardSheet({ onClose, initialDesignation = "" }: { onClose: () => void; /** 「入れる」の口が判定した番号 */ initialDesignation?: string }) {
   const qc = useQueryClient();
   const { data: standards } = useQuery({ queryKey: ["standards"], queryFn: knowledgeApi.standards, staleTime: 60_000 });
   const instruments = standards ? Object.keys(standards.instruments) : null;
   const show = useToasts((s) => s.show);
-  const [form, setForm] = useState<StandardInput>(EMPTY);
+  const [form, setForm] = useState<StandardInput>({ ...EMPTY, designation: initialDesignation });
   const [picking, setPicking] = useState(false);
   const [why, setWhy] = useState(false);
   const expert = useExpert();

@@ -74,15 +74,14 @@ test("Knowledge: 審査基準のコレクションを作る（詳細設定は既
   await page.setViewportSize({ width: 320, height: 640 });
   await establishSession(page, context);
   await page.goto("/knowledge");
-  await page.getByLabel("Knowledge の入口").getByRole("button", { name: "資料", exact: true }).click();
-  await page.getByRole("button", { name: "入れる", exact: true }).click();
+  await page.getByLabel("Knowledge の入口").getByRole("button", { name: "入れる", exact: true }).click();
   await page.getByRole("button", { name: "コレクション作成" }).click();
   const sheet = page.getByRole("dialog");
   await sheet.getByPlaceholder("my-docs").fill("guidelines-e2e");
   await sheet.getByRole("combobox").first().selectOption("law");
   await expect(sheet.getByText("チャンク戦略")).toBeHidden();     // 分割の方式は「詳細設定」の中
   await sheet.getByRole("button", { name: "作成", exact: true }).click();
-  await expect(page.getByText("guidelines-e2e")).toBeVisible();
+  await expect(page.getByTestId("knowledge-collections").getByText("guidelines-e2e")).toBeVisible();   // 置き場所の一覧に出る（「入れる」の口の置き場所の選択にも同じ名前が入る）
 
   // 作り直しは件数を先に見せる（実行はしない）。2026-12-04: エキスパートの中
   await expect(page.getByRole("button", { name: "作り直し", exact: true })).toHaveCount(0);

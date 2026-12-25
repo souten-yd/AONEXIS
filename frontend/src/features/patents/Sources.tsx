@@ -52,12 +52,12 @@ export function firstReady(sources: PatentSource[] | undefined) {
   return sources?.find((s) => s.ready)?.id ?? "";
 }
 
-export function FetchSheet({ onClose }: { onClose: () => void }) {
+export function FetchSheet({ onClose, initialQuery = "" }: { onClose: () => void; /** 先に入れておく検索語（番号など） */ initialQuery?: string }) {
   const show = useToasts((s) => s.show);
   const { data } = useSources();
   const sources = data?.sources ?? [];
   const [source, setSource] = useState("");
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [limit, setLimit] = useState(25);
   const [blocked, setBlocked] = useState<BlockedQuery | null>(null);
   const chosen = sources.find((s) => s.id === (source || firstReady(sources)));

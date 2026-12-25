@@ -1,4 +1,5 @@
-/** Patent（特許調査・検討）の入口。「案件」「分析」「公報」を切り替える。案件は /patents/:id のページで開く
+/** Patent（特許調査・検討）の入口。「案件」「公報」「分析」を切り替える（公報は Knowledge の「資料 › 特許」と同じ一覧。分析はその公報から作る）。
+ *  2026-12-26: 毎回 3 行を使っていた頭の説明文をやめた（案件が空のときの案内に書く）。案件は /patents/:id のページで開く
  *  （2026-11-21 利用者「開発フローがフローティングウィンドウになっている。コントロールデックと統合してほしい」）。
  *  PatentBuddy Add-on を本体へ統合したもの。案件の内容は外部へ送らない（AI 支援は Host 管理のローカルモデルだけ）。
  *  案件の一覧は、上に全案件の期限の線（DeadlineRail）、下に期限の近い順のカード（段階の帯つき）。
@@ -19,7 +20,7 @@ import { PublicationsPanel } from "../features/patents/PublicationsPanel";
 const AnalyticsDashboard = lazy(() => import("../features/patents/AnalyticsDashboard").then((m) => ({ default: m.AnalyticsDashboard })));
 
 type Tab = "cases" | "analysis" | "docs";
-const TABS: ReadonlyArray<readonly [Tab, string]> = [["cases", "案件"], ["analysis", "分析"], ["docs", "公報"]];
+const TABS: ReadonlyArray<readonly [Tab, string]> = [["cases", "案件"], ["docs", "公報"], ["analysis", "分析"]];
 type Order = "deadline" | "updated";
 const ORDERS: ReadonlyArray<readonly [Order, string]> = [["deadline", "期限が近い順"], ["updated", "更新が新しい順"]];
 
@@ -42,7 +43,7 @@ export default function PatentsPage() {
   const tab: Tab = (TABS.find(([id]) => id === params.get("tab"))?.[0]) ?? "cases";
   const setTab = (next: Tab) => setParams(next === "cases" ? {} : { tab: next }, { replace: true });
   const [creating, setCreating] = useState(false);
-  const [importing, setImporting] = useState(false);
+  const [adding, setAdding] = useState<"menu" | "fetch" | "paste" | null>(null);
   const [title, setTitle] = useState("");
   const [order, setOrder] = useState<Order>("deadline");
   const { data: cases, isLoading } = useQuery({ queryKey: ["patents"], queryFn: patentsApi.list });
@@ -59,21 +60,20 @@ export default function PatentsPage() {
   });
 
   return (
-    <div className="mx-auto max-w-5xl p-4 md:p-6">
+    <div className={`mx-auto p-4 md:p-6 ${tab === "docs" ? "max-w-6xl" : "max-w-5xl"}`}>
       <PageHeader
         title="Patent"
-        description="特許の調査と検討。案件ごとに段階・期限・請求項・先行文献を管理し、取り込んだ公報を分析します。内容は外部へ送りません。"
         actions={can("workflows.edit") && (
           <IconButton variant="primary" label="案件を作成" onClick={() => setCreating(true)}><IconPlus /></IconButton>
         )}
       />
-      <SegmentedTabs tabs={TABS} value={tab} onChange={setTab} className="mb-4 max-w-md" />
+      <SegmentedTabs tabs={TABS} value={tab} onChange={setTab} ariaLabel="Patent の入口" className="mb-4 max-w-md" />
 
       {tab === "cases" && (isLoading ? <Skeleton className="h-24" /> : !cases || cases.length === 0 ? (
         <div className="space-y-3">
           <EmptyState actions={can("workflows.edit") && (
             <button className={primaryButtonClass} onClick={() => setCreating(true)}>案件を作成</button>
-          )}>案件がありません。発明の名称から始めて、課題・構成・請求項を書き足していきます。</EmptyState>
+          )}>案件がありません。発明の名称から始めて、課題・構成・請求項・先行文献・期限を案件ごとに管理します。案件の内容は外部へ送りません。</EmptyState>
           <FlowEntry />
         </div>
       ) : (
@@ -91,15 +91,16 @@ export default function PatentsPage() {
       ))}
       {tab === "analysis" && (
         <Suspense fallback={<Skeleton className="h-56" />}>
-          <AnalyticsDashboard onOpenDocs={() => { setTab("docs"); if (can("workflows.edit")) setImporting(true); }} />
+          <AnalyticsDashboard onOpenDocs={() => { setTab("docs"); if (can("workflows.edit")) setAdding("menu"); }} />
         </Suspense>
       )}
-      {tab === "docs" && <PublicationsPanel importing={importing} onImport={() => setImporting(true)} onImportClose={() => setImporting(false)} />}
+      {tab === "docs" && <PublicationsPanel adding={adding} onAdding={setAdding} />}
 
       {creating && (
         <BottomSheet title="案件を作成" onClose={() => setCreating(false)}>
           <form className="space-y-3" onSubmit={(e) => { e.preventDefault(); if (title.trim()) create.mutate(); }}>
-            <input className={input} autoFocus placeholder="発明の名称" value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
+            <input className={input} autoFocus placeholder="発明の名称" aria-label="発明の名称" value={title} maxLength={300} onChange={(e) => setTitle(e.target.value)} />
+            <p className="text-xs text-zinc-500">案件の内容は外部へ送りません（AI 支援は手元のモデルだけ）。</p>
             <button className={`${primaryButtonClass} w-full`} disabled={!title.trim() || create.isPending}>作成</button>
           </form>
         </BottomSheet>

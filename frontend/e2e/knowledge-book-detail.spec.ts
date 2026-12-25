@@ -236,6 +236,85 @@ for (const width of [1280, 320]) {
     await page.screenshot({ path: shot(`big-body-${width}`), fullPage: true });
   });
 
+  /** 目的: 本文は読み物として読める（2026-12-26 の刷新。前は等幅の箱の中だけが送れて、探す・見出し・続きからが無かった）。
+   *  評価: 行の長さが 42rem（672px）以内・枠の中の送りが無い → 文書の中を探すと件数と今の位置が出て、次へ・前へで移れる → 見出しを 3 つ以上拾えたら「見出しへ移る」が出る →
+   *        字の大きさを変えると本文の字が大きくなり、開き直しても覚えている → 続きがあるとき「全部読み込んで探す」で残りも探せる → 読んだ所を覚え、開き直すと「続きから読む」が出る。
+   *  根拠: 利用者の指摘（資料の詳細は読むことが主役。行の長さ・字の大きさ・章の移動・文書の中の検索・続きから読む）・docs/design-knowledge-ux.md §7。
+   *  対象: feature:knowledge, file:frontend/src/features/knowledge/library/Reader.tsx, api:GET /api/v1/knowledge/documents/{ref}/text */
+  test(`本文を読む: 探す・見出し・字の大きさ・続きから（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
+    await establishSession(page, context);
+    await presetExpert(page, false);
+    await stub(page, { big: true });
+    const head = ["1 適用範囲", "この文書は架空の試験の決まりです。", "", "2 引用規格", "架空の引用はありません。", "", "3 試験の方法", "3.1 試験の環境", "温度は 23 度とする。"].join("\n");
+    const filler = Array.from({ length: 120 }, (_, i) => `供試品 ${i + 1} に架空の信号を加える。`).join("\n");
+    const text = `${head}\n${filler}`;
+    await page.route("**/api/v1/knowledge/documents/general%3A7", (route) => route.fulfill({ json: { ...BOOK(), text, text_chars: text.length + 30, text_truncated: true } }));
+    await page.route("**/api/v1/knowledge/documents/general%3A7/text**", (route) => route.fulfill({ json: { start: text.length, end: text.length + 30, text: "\n4 判定\n試験の後に確かめる（続きの本文）。", chars: text.length + 30, next: null } }));
+    await page.goto("/knowledge?tab=collections&doc=general%3A7");
+    await page.getByTestId("doc-read-text").click();
+    const body = page.getByTestId("doc-body");
+    const prose = body.getByTestId("reader-text");
+    await expect(prose).toContainText("1 適用範囲");
+    // 読み物の形: 行は 42rem まで、本文の箱の中だけが送れる作りではない
+    const box = await prose.evaluate((el) => ({ width: el.getBoundingClientRect().width, overflowY: getComputedStyle(el).overflowY, maxHeight: getComputedStyle(el).maxHeight }));
+    expect(box.width).toBeLessThanOrEqual(672.5);
+    expect(box.overflowY).toBe("visible");
+    expect(box.maxHeight).toBe("none");
+
+    // 見出しへ移る（3 つ以上拾えた）
+    const toc = body.getByTestId("reader-toc");
+    await expect(toc.locator("option")).toHaveCount(5);            // 「見出し 4」＋ 4 件（1・2・3・3.1）
+    await toc.selectOption({ label: "3 試験の方法" });
+    await expect(prose.getByRole("heading", { name: "3 試験の方法" })).toBeInViewport();
+
+    // 字の大きさ（この端末に覚える）
+    const size = () => prose.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+    const before = await size();
+    await body.getByRole("button", { name: "字を大きく" }).click();
+    expect(await size()).toBeGreaterThan(before);
+    const bigger = await size();
+
+    // 文書の中を探す: 読み込んだ範囲 → 全部読み込んで探す
+    const find = body.getByRole("searchbox", { name: "文書の中を探す" });
+    await find.fill("試験");
+    await expect(body.getByTestId("reader-find-count")).toHaveText("1 / 3");
+    await expect(prose.locator("mark")).toHaveCount(3);
+    await body.getByRole("button", { name: "次の当たりへ" }).click();
+    await expect(body.getByTestId("reader-find-count")).toHaveText("2 / 3");
+    await find.press("Enter");
+    await expect(body.getByTestId("reader-find-count")).toHaveText("3 / 3");
+    await expect(prose.locator("mark[data-find-current]")).toBeInViewport();
+    await body.getByRole("button", { name: "前の当たりへ" }).click();
+    await expect(body.getByTestId("reader-find-count")).toHaveText("2 / 3");
+    await page.screenshot({ path: shot(`reader-find-${width}`) });
+    await body.getByTestId("reader-load-all").click();
+    await expect(body.getByTestId("reader-find-count")).toContainText("/ 4");        // 続き（「試験の後に…」）も当たる
+    await expect(body.getByTestId("reader-load-all")).toHaveCount(0);
+    await body.getByRole("button", { name: "探すのをやめる" }).click();
+    await expect(prose.locator("mark")).toHaveCount(0);
+    await noHorizontalOverflow(page);
+
+    // 続きから読む: 下まで読んでから開き直す
+    await prose.getByText("供試品 110 に架空の信号を加える。").scrollIntoViewIfNeeded();
+    await page.mouse.wheel(0, 200);
+    await expect.poll(() => page.evaluate(() => Object.keys(JSON.parse(localStorage.getItem("controldeck.reader.positions") ?? "{}"))), { timeout: 5000 }).toEqual(["general:7"]);
+    await page.reload();
+    await page.getByTestId("doc-read-text").click();
+    expect(await page.getByTestId("reader-text").evaluate((el) => parseFloat(getComputedStyle(el).fontSize))).toBe(bigger);
+    const resume = page.getByTestId("reader-resume");
+    await expect(resume).toContainText("続きから読む");
+    await resume.getByRole("button", { name: /続きから読む/ }).click();
+    // 読んでいた所（後ろの方の行）が画面に出る。冒頭ではない
+    const seen = () => page.getByTestId("reader-text").evaluate((el) => [...el.querySelectorAll("[data-o]")].filter((e) => { const r = e.getBoundingClientRect(); return r.top >= 0 && r.bottom <= window.innerHeight; })
+      .map((e) => Number(/^供試品 (\d+) /.exec(e.textContent ?? "")?.[1] ?? 0)).filter(Boolean));
+    await expect.poll(async () => Math.min(...(await seen()), 999)).toBeGreaterThan(60);
+    await expect.poll(async () => (await seen()).length).toBeGreaterThan(0);
+    await expect(resume).toHaveCount(0);
+    await page.screenshot({ path: shot(`reader-${width}`) });
+  });
+
   test(`この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });

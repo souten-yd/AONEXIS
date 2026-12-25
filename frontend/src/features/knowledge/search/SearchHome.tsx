@@ -147,6 +147,17 @@ export function SearchHome({ onBrowse }: {
     return MATERIALS.filter(([id]) => counts[id] > 0 || kinds.includes(id));
   })();
   const essenceNext = scope === "essence" ? (more ? more.next : result?.essenceNext ?? null) : null;
+  // タブの件数は、出した結果と合わせる（サーバーの件数は旧版の規格などを除く前の数で、「すべて 2」なのに 1 件と食い違っていた 2026-12-26）。
+  // 結果を最後まで出しているときは出した物から数え、続きがあるときだけサーバーの件数（「以上」の意味）を使う。
+  const complete = Boolean(result) && scope !== "essence" && !search.hasNextPage && !search.isPlaceholderData;
+  const shownMaterials = hits.filter((h) => isMaterial(h.kind)).length;
+  const tabCount = (id: SearchScope): number | undefined => {
+    if (!result) return undefined;
+    if (id === "essence") return scope === "essence" ? result.counts.essence : undefined;
+    if (complete && scope === "all") return id === "all" ? hits.length : id === "materials" ? shownMaterials : hits.length - shownMaterials;
+    if (complete && scope === id && !(id === "materials" && kinds.length)) return hits.length;
+    return result.counts[id];
+  };
   const loadMore = useMutation({
     mutationFn: (cursor: number) => searchApi.moreEssences(q, essenceKind, cursor),
     onSuccess: (r) => setExtra({ key: moreKey, items: [...(more?.items ?? []), ...r.items], next: r.next }),
@@ -191,7 +202,7 @@ export function SearchHome({ onBrowse }: {
 
       <div ref={scopeBar} role="group" aria-label="種類" className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800/80 [&::-webkit-scrollbar]:hidden">
         {[...SEARCH_SCOPES, ...(expert ? [["essence", ESSENCE_SCOPE_LABEL] as const] : [])].map(([id, label]) => {
-          const count = id === "essence" ? (scope === "essence" ? result?.counts.essence : undefined) : result?.counts[id];
+          const count = tabCount(id);
           return (
             <button key={id} type="button" aria-pressed={scope === id} onClick={() => patch({ kind: id }, true)}
               className={`flex min-h-9 flex-auto shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg px-2 text-xs font-medium transition ${
@@ -350,7 +361,7 @@ function Marked({ hit, q }: { hit: SearchHit; q: string }) {
 
 /** 1 行目の要点（種類ごと）。特許: 番号・公開日／規格: 発行元・番号・版・状態／ニュース: 媒体・日付／資料: 置き場所。 */
 function Lead({ hit }: { hit: SearchHit }) {
-  const number = hit.number && <span className="num min-w-0 truncate font-mono text-xs text-zinc-700 dark:text-zinc-200">{hit.number}</span>;
+  const number = hit.number && <span className="num min-w-0 font-mono text-xs text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{hit.number}</span>;
   const date = hit.date && <span className="num ml-auto shrink-0 text-xs text-zinc-500">{hit.date}</span>;
   if (hit.kind === "standard") {
     return (
@@ -418,7 +429,7 @@ function HitRow({ hit, q }: { hit: SearchHit; q: string }) {
   const relation = RELATION_LABEL[hit.relation];
   return (
     <span className="block min-w-0 space-y-1" data-kind={hit.kind}>
-      <span className="flex min-w-0 items-center gap-2"><Lead hit={hit} /></span>
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1"><Lead hit={hit} /></span>
       <span className="block text-sm font-semibold leading-snug [overflow-wrap:anywhere]"><Highlight text={title} query={q} /></span>
       {hit.titleJa && hit.title && hit.title !== hit.titleJa && <span className="block truncate text-xs text-zinc-500">{hit.title}</span>}
       {hit.kind === "patent" && hit.assignees.length > 0 && (
@@ -461,7 +472,7 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
   const overview = useQuery({ queryKey: ["knowledge-search-overview"], queryFn: () => searchApi.overview(8), staleTime: 60_000,
     refetchInterval: (q) => (q.state.data?.remote === "loading" ? 3_000 : false) });   // 講座などの件数（Noesis）は裏で読む。出来次第取り直す
   const data = overview.data;
-  const pendingRemote = (id: LibraryCategory) => data && data.remote !== "ready" && NOESIS_ONLY.includes(id as MaterialKind) && !data.counts[id];
+  const pendingNames = data && data.remote !== "ready" ? NOESIS_ONLY.filter((id) => !data.counts[id]).map((id) => MATERIAL_LABEL[id]) : [];
   // 例の番号は、手元に実在する番号へ差し替える（押して 0 件にならないように）
   const real = (kind: "patent" | "standard") => data?.recent.find((hit) => hit.kind === kind && hit.number)?.number;
   const examples = EXAMPLES.map((ex) => (ex.kind === "word" ? ex : { ...ex, query: real(ex.kind) ?? ex.query }))
@@ -469,7 +480,7 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
   return (
     <div data-testid="search-entry" className="space-y-5 pt-1">
       <p data-testid="search-scope-note" className="-mt-1 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-        手元の資料（特許・規格・論文・本・メモ・ニュース）と、Noesis の公開の記事をまとめて探します。守る資料が当たるときは、手元だけを探します。
+        手元の資料と Noesis をまとめて探します（守る資料が当たるときは手元だけ）。
       </p>
       {recent.length > 0 && (
         <section aria-label="最近の検索" className="space-y-2">
@@ -489,11 +500,11 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
         </section>
       )}
 
-      <section aria-label="例の問い" className="space-y-2">
-        <h2 className={heading}>こう探せます</h2>
-        <ul className="flex flex-wrap gap-1.5">
+      <section aria-label="例の問い" className="-mx-4 flex items-center gap-2 overflow-x-auto overscroll-x-contain px-4 [scrollbar-width:none] md:mx-0 md:px-0 [&::-webkit-scrollbar]:hidden">
+        <h2 className={`${heading} shrink-0`}>例</h2>
+        <ul className="flex gap-1.5">
           {examples.map((ex) => (
-            <li key={ex.query} className="max-w-full">
+            <li key={ex.query} className="shrink-0">
               <button type="button" className={chip} onClick={() => onRun(ex.query)} aria-label={`例: ${ex.label} ${ex.query}`}>
                 <span className="shrink-0 text-[11px] text-zinc-400">{ex.label}</span>
                 <span className={`min-w-0 truncate ${ex.kind === "word" ? "" : "num font-mono text-[13px]"}`}>{ex.query}</span>
@@ -511,19 +522,21 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
           </p>
         ) : (
           <ul className="grid grid-cols-2 gap-2 md:grid-cols-4">
-            {CATEGORIES.filter(([id]) => !data || data.total === 0 || data.counts[id] > 0 || pendingRemote(id)).map(([id, label]) => (
+            {CATEGORIES.filter(([id]) => !data || data.counts[id] > 0).map(([id, label]) => (
               <li key={id}>
                 <button type="button" onClick={() => onBrowse(id)} aria-label={data ? `${label} ${data.counts[id] ?? 0} 件の一覧を開く` : `${label}の一覧を開く`}
-                  className={`flex min-h-12 w-full items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-left transition hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-600 ${data && !data.counts[id] ? "opacity-60" : ""}`}>
+                  className="flex min-h-12 w-full items-center gap-2 rounded-xl border border-zinc-200 bg-white px-3 text-left transition hover:border-zinc-400 dark:border-zinc-800 dark:bg-zinc-900 dark:hover:border-zinc-600">
                   <span className="min-w-0 flex-1 truncate text-sm">{label}</span>
-                  {pendingRemote(id) ? <span data-testid={`count-pending-${id}`} className="num text-base font-semibold text-zinc-400">{data?.remote === "loading" ? "…" : "—"}</span>
-                    : data ? <span className="num text-base font-semibold">{(data.counts[id] ?? 0).toLocaleString()}</span> : <Skeleton className="h-5 w-8" />}
+                  {data ? <span className="num text-base font-semibold">{(data.counts[id] ?? 0).toLocaleString()}</span> : <Skeleton className="h-5 w-8" />}
                   <IconChevronRight aria-hidden className="shrink-0 text-zinc-400" />
                 </button>
               </li>
             ))}
           </ul>
         )}
+        {/* Noesis にだけある種類（講座など）の件数は後から届く。待つ間は 1 行だけ出し、空のカードを並べない。読めなかったことはエキスパートでだけ言う */}
+        {pendingNames.length > 0 && data?.remote === "loading" && <p role="status" data-testid="count-pending" className="text-xs text-zinc-500">Noesis の件数を読んでいます…（{pendingNames.join("・")}）</p>}
+        {pendingNames.length > 0 && data?.remote !== "loading" && expert && <p data-testid="count-unavailable" className="text-xs text-zinc-500">Noesis の件数は読めませんでした（{pendingNames.join("・")}）。</p>}
       </section>
 
       {data && data.total === 0 && (
