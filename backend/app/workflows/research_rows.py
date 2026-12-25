@@ -96,6 +96,10 @@ def cited(text: str) -> bool:
     return any(re.search(_MARK, line) and not re.match(r"\s*[\[{}\]\"]", line) for line in text.splitlines())
 
 
+# 「本記事では、タイプ別の料金を比較して解説していく。」は、その記事が何を書くかを言うだけで、分かったことではない
+_ABOUT_PAGE = re.compile(r"^(?:本|この|当)(?:記事|ページ|サイト|コラム|資料|ガイド)(?:では|は).{0,120}(?:解説|紹介|説明|比較|まとめ)[^、。]{0,12}[。.]?$")
+
+
 def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
     """一覧の項目を (文, 指された文の番号) で。見出し・JSON の切れ端・出力の上限で途切れた最後の項目と、出典の無い項目を除く。
     渡していない資料の番号（根拠を見ずに付けたもの）は、出典と数えない。"""
@@ -107,7 +111,7 @@ def items(text: str, allowed: set[int]) -> list[tuple[str, list[Point]]]:
         points = [p for p in points_of(line) if p[0] in allowed]
         exact = {n for n, s in points if s}
         body = _BULLET.sub("", unmarked(line))
-        if points and cited(line) and len(body) >= 6 and body.count("|") < 2:      # 表の 1 行をそのまま写した物は、読んでも分からない
+        if points and cited(line) and len(body) >= 6 and body.count("|") < 2 and not _ABOUT_PAGE.search(body):      # 表の 1 行をそのまま写した物は、読んでも分からない
             own = out.setdefault(body, [])      # 同じ文は 1 行だけ。別の資料から同じ文を書いたなら、出典を足す（支えるかは照合が資料ごとに見る）
             own += [p for p in points if (p[1] or p[0] not in exact) and p not in own and len(own) < BACKERS]
     return list(out.items())
