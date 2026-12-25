@@ -616,3 +616,12 @@ def test_an_answer_does_not_say_what_it_lacks():
     rows = [{"text": "光の治療は、1 年で約 80% 抑え、費用は約 27 万円である。"}]
     assert rcc.answers("答え 1: 光の治療は、1 年で約 80% 抑え、費用は約 27 万円、開始時期は無し。", rows) == [("光の治療は、1 年で約 80% 抑え、費用は約 27 万円。", [0])]
     assert rcc.answers("答え 1: 光の治療は、費用は不明とされるが、1 年で約 80% 抑える。", rows)[0][0].endswith("不明とされるが、1 年で約 80% 抑える。")
+
+
+def test_an_answer_that_lost_its_currency_is_not_shown():
+    """目的・根拠: 資料の「約$120」が、結論の答えで「月額約120である」になり、円と読めた（2026-12-25 の pgvector の問いの試し書き）。
+    対象: research_conclude.proved・answers。評価: 通貨の落ちた答えだけを使わない。「$120」「120 ドル」は使う。重ねて書いた「答え 1:」は本文に残さない。"""
+    rows = [{"text": "pgvector を RDS で使う月額は、1,000 万件で約$120、100 万件で約$50 である。"}]
+    written = rcc.answers("答え 1: pgvector の月額は、1,000 万件で約120である。\n答え 1: 100 万件なら、pgvector の月額は約 50 ドルで済む。", rows)
+    assert rcc.proved("1 はい\n2 はい", written, rows) == [1]
+    assert rcc.answers("答え 1: 答え 1: pgvector の月額は、1,000 万件で約$120 である。", rows) == [("pgvector の月額は、1,000 万件で約$120 である。", [0])]
