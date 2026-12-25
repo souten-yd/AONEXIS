@@ -1009,6 +1009,45 @@ def test_startup_stops_after_three_resume_attempts(client, monkeypatch, tmp_path
     assert _job_row(old_id).error == "自動の再開を 3 回試してやめました"
 
 
+def test_giving_up_a_resume_cleans_the_partial_files(client, monkeypatch, tmp_path):
+    """目的: 自動の再開を諦めた（3 回・期限）Job の書きかけが残らないこと。もう一度始めると続きに使う種類（HF の取得）の物は消さないこと。
+    掃除が失敗しても、起動もほかの Job の片付けも止まらないこと。根拠: 2026-12-26 の評価で、「URL から保存」の .part が残り続けた。"""
+    import shutil
+    import uuid
+    from pathlib import Path
+
+    from app.files import url_save
+    from app.models_mgmt import resume  # noqa: F401 - 登録は読み込み時
+    from tests.conftest import _sandbox
+
+    root = _use_tmp_resume_dir(monkeypatch, tmp_path)
+    cleaned = []
+
+    def broken(params):
+        cleaned.append(params["n"])
+        raise OSError("消せない")
+    for kind, extra in (("test.broken", {}), ("test.keep", {"keep_partial": True})):
+        monkeypatch.setitem(jobs._resumable_kinds, kind, jobs._ResumableKind(lambda params: None, lambda params: "再開", cleanup=broken, **extra))
+    folder = Path(str(_sandbox)) / f"giveup-{uuid.uuid4().hex[:8]}"
+    folder.mkdir()
+    try:
+        ids = []
+        for kind, params, fields in (("test.broken", {"n": 1}, {"attempts": 3}), ("test.keep", {"n": 2}, {"attempts": 3}),
+                                     ("test.broken", {"n": 3}, {"created_at": time.time() - jobs.RESUME_MAX_AGE_SECONDS - 60})):
+            ids.append(_seed_interrupted(root, tmp_path, kind=kind, params=params, owner_user_id=None, **fields))
+        part = f".{uuid.uuid4().hex}.part"
+        for name in (part, "ほかの人の物.pdf"):
+            (folder / name).write_bytes(b"x")
+        ids.append(_seed_interrupted(root, tmp_path, kind=url_save.KIND, params={"url": "http://a.test/a.pdf", "directory": str(folder), "part": part},
+                                     owner_user_id=None, attempts=3))
+        assert _run(jobs.resume_after_startup()) == []
+        assert sorted(cleaned) == [1, 3] and [path.name for path in folder.iterdir()] == ["ほかの人の物.pdf"]
+        assert not [i for i in ids if (root / f"{i}.json").exists()] and _job_row(ids[-1]).error == "自動の再開を 3 回試してやめました"
+        assert jobs._resumable_kinds["model.hf_download"].keep_partial
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def test_planned_update_restart_does_not_count_as_a_resume_attempt(client, monkeypatch, tmp_path):
     """目的: 本体の更新（計画どおり）の再起動は、自動の再開の回数（3 回）に数えないこと。
     根拠: 2026-11-28、Release が続いて更新の再起動が 3 回を超え、Maya の取得の再開の記録が消えた。"""

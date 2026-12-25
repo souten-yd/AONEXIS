@@ -15,8 +15,10 @@ from __future__ import annotations
 import asyncio
 import datetime as dt
 import http.server
+import shutil
 import threading
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -24,7 +26,7 @@ import pytest
 from app.security import offline
 from app.web_collector import browser, egress, fetch, robots
 from app.workflows import nodes, research_gather, research_tools as rt
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, _sandbox
 
 BODY = "<html><head><title>題</title></head><body><p>" + "窒化ガリウムの素子は速く切り替わる。" * 30 + "</p></body></html>"
 DENY = "User-agent: *\nDisallow: /private/\n"
@@ -213,6 +215,39 @@ def test_a_site_that_is_down_is_not_called_refused(site, monkeypatch):
         assert error.value.status == "http_error" and "設定" not in str(error.value)
 
 
+def test_a_bad_certificate_is_called_a_bad_certificate(monkeypatch, tmp_path):
+    """目的: 証明書の失敗（自己署名・期限切れ）が、サイトが落ちているのと区別でき、検証を緩めて読まないこと。
+    評価: 自己署名の証明書のサーバーへ、設定の入・切、読む・保存する・特許のページの道で同じ理由になり、要求は 1 件も届かない。"""
+    import ssl
+
+    from app.web_collector import data_api, save
+    from tests.test_node_pair import _cert
+
+    Site.hits = []
+    httpd = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Site)
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    context.load_cert_chain(*_cert(tmp_path)[:2])
+    httpd.socket = context.wrap_socket(httpd.socket, server_side=True)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    monkeypatch.setattr(egress, "DEFAULT_POLICY", egress.Policy(ports=frozenset({port}), allow_networks=("127.0.0.1/32",), resolver_override={"tls.test": ["127.0.0.1"]}))
+    says = "証明書を確かめられません（tls.test。期限切れ・自己署名など）"
+    try:
+        for on in (False, True):
+            robots.set_read_disallowed(on)
+            page = collect(f"https://tls.test:{port}/a")
+            assert (page["status"], page["error"]) == ("http_error", says)
+            with pytest.raises(save.SaveError) as error:
+                asyncio.run(save.save_url(f"https://tls.test:{port}/a.pdf", tmp_path, max_bytes=10))
+            assert (error.value.status, str(error.value)) == ("http_error", says)
+        robots.set_read_disallowed(False)
+        with pytest.raises(data_api.DataApiError, match="証明書を確かめられません"):
+            asyncio.run(data_api.google_patent_document(f"https://tls.test:{port}/patent/x", {}, None, check_robots=True, policy=egress.DEFAULT_POLICY, timeout=5))
+        assert Site.hits == []
+    finally:
+        httpd.shutdown()
+
+
 def test_urls_that_do_not_parse_are_refused_not_raised(site):
     """目的: 形のおかしい URL（移動先も）で、例外のまま止まらないこと。"""
     Site.routes["/go"] = (302, {"Location": "http://[::1"}, "")
@@ -258,8 +293,20 @@ def test_another_spelling_of_the_path_is_the_same_page(site, path):
     # 版・説明つきの名指し、名前の無い行
     ("User-agent: ControlDeck-WebCollector/1.0\nDisallow: /n/", "/n/1", False), ("User-agent: ControlDeck-WebCollector (+https://example.org)\nDisallow: /n/", "/n/1", False),
     ("User-agent:\nDisallow: /\n\nUser-agent: *\nDisallow: /q", "/n/1", True),
+    # 名前の並びは、サイト全体の項目（Sitemap・Host）のほかの、どの行でも終わる（Protego と同じ。続くと見ると、ほかの名前への「全部だめ」がこちらにも効く）
+    ("User-agent: *\nCrawl-delay: 10\n\nUser-agent: AhrefsBot\nDisallow: /", "/news/1", True), ("User-agent: *\nContent-Signal: search=yes\n\nUser-agent: GPTBot\nDisallow: /", "/news/1", True),
+    ("User-agent: *\nSitemap: https://h/s.xml\nUser-agent: AhrefsBot\nDisallow: /", "/news/1", False), ("User-agent: *\n\nUser-agent: AhrefsBot\nDisallow: /", "/news/1", False),
+    # 記号の %XX（区切りと規則の印だけは別の文字）
+    ("User-agent: *\nDisallow: /wiki/Special:", "/wiki/Special%3ASearch", False), ("User-agent: *\nDisallow: /wiki/Special%3A", "/wiki/Special:Search", False),
+    ("User-agent: *\nDisallow: /a%24b", "/a$b", True), ("User-agent: *\nDisallow: /a%3Fb", "/a?b", True), ("User-agent: *\nDisallow: /a%2A", "/a/b", True),
+    # 綴り違い
+    ("Useragent: *\nDisallow: /n/", "/n/1", False), ("User agent: *\nDissallow: /n/", "/n/1", False), ("User-agent *\nDisalow /n/", "/n/1", False),
+    ("User-agent: ControlDeck*\nDisallow: /n/", "/n/1", False), ("User-agent: *\nDisallowed: /n/", "/n/1", True),
+    ("\ufeffUser-agent: *\nDisallow: /n/", "/n/1", False),
 ], ids=["規則の16進が小文字", "規則が日本語", "規則が無用の%XX", "%2Fは/でない", "/.は全部ではない", "/.で始まる", "*の組が2つ", "自分の組が2つ",
-        "自分の組があれば*を見ない", "版つきの名前", "説明つきの名前", "名前の無い行"])
+        "自分の組があれば*を見ない", "版つきの名前", "説明つきの名前", "名前の無い行",
+        "Crawl-delayで区切る", "知らない項目で区切る", "Sitemapは区切らない", "空行は区切らない", "規則が記号の:", "規則が%3A", "%24は$でない", "%3Fは?でない", "%2Aは*でない",
+        "Useragent", "User agentとDissallow", "コロン無し", "名前の後ろの*", "似た別の項目", "先頭に BOM"])
 def test_rules_are_read_the_way_sites_write_them(text, path, ok):
     """目的: 規則と path の %XX の書き方の違い・分かれた同じ名前の組・版つきの名指しで、断られていることを見落とさないこと。
     反対に、名前の一部や「/.」の書き始めを広く取りすぎて、許されたページを断らないこと。"""
@@ -317,6 +364,65 @@ def test_the_browser_never_asks_for_a_refused_page(site):
     assert "/go2" in Site.hits and "/js" in Site.hits and not [hit for hit in Site.hits if hit.startswith("/private/")]
     robots.set_read_disallowed(True)
     assert "窒化" in asyncio.run(browser.render(site + "/go", policy=egress.DEFAULT_POLICY, timeout_s=15))["html"]
+
+
+@pytest.fixture()
+def folder():
+    path = Path(str(_sandbox)) / f"shot-{uuid.uuid4().hex[:8]}"
+    path.mkdir()
+    yield path
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def test_a_refused_screenshot_does_not_overwrite_the_old_file(site, folder, monkeypatch):
+    """目的: 画面写真を撮っている間・撮った後に「断っています」で失敗したら、同じ名前の前のファイルを上書きしないこと。
+    断られなければ、無いフォルダも作って書くこと。画像の形は名前に合わせ、知らない拡張子は書く前に断る。"""
+    from contextlib import asynccontextmanager
+    from types import SimpleNamespace
+
+    asked = []
+
+    @asynccontextmanager
+    async def session(**_kw):
+        class Page:
+            async def goto(self, *_a, **_k):
+                pass
+
+            async def title(self):
+                return "題"
+
+            async def screenshot(self, **kw):
+                asked.append(kw)
+                sess.refusal = refusal
+                return b"image"
+        sess = SimpleNamespace(page=Page(), refusal="", proxy=SimpleNamespace(rejected=[]))
+        yield sess
+    monkeypatch.setattr(browser, "session", session)
+    old = folder / "shot.png"
+    old.write_bytes(b"before")
+
+    def shoot(path):
+        return asyncio.run(nodes.node_browser({"url": site + "/open", "action": "screenshot", "output_path": str(path)}, {}))
+    refusal = "site.test は、このページの機械での読み取りを断っています（robots.txt）"
+    with pytest.raises(nodes.NodeError, match="断っています"):
+        shoot(old)
+    assert old.read_bytes() == b"before" and len(asked) == 1
+    refusal = ""
+    assert shoot(old)["screenshot"] == str(old) and old.read_bytes() == b"image"
+    assert shoot(folder / "new" / "a.JPG")["title"] == "題" and (folder / "new" / "a.JPG").read_bytes() == b"image"
+    assert [kw["type"] for kw in asked] == ["png", "png", "jpeg"]
+    with pytest.raises(nodes.NodeError, match=".png"):
+        shoot(folder / "a.gif")
+    assert len(asked) == 3 and not (folder / "a.gif").exists()
+
+
+@needs_chrome
+def test_a_real_screenshot_is_written(site, folder):
+    """目的: 本物の Chrome の画面写真が、名前に合う形で書かれること（メモリで受けてから書く形にした後も）。"""
+    Site.routes["/open"] = (200, {}, BODY)
+    for name, sign in (("a.png", b"\x89PNG"), ("a.jpg", b"\xff\xd8\xff")):
+        asyncio.run(nodes.node_browser({"url": site + "/open", "action": "screenshot", "output_path": str(folder / name), "timeout": 20}, {}))
+        assert (folder / name).read_bytes().startswith(sign)
 
 
 def test_a_page_the_browser_was_refused_is_reported_as_refused(site, monkeypatch):

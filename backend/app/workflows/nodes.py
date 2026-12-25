@@ -2484,6 +2484,11 @@ async def node_db_query(config: dict, ctx: dict) -> dict:
 # ---- ブラウザ操作（Playwright があれば） ----
 
 
+def _write_file(path: Path, data: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data)
+
+
 async def node_browser(config: dict, ctx: dict) -> dict:
     """ブラウザ操作。Web 収集の共通のブラウザ（この PC の Chrome・使い捨てのプロファイル・全通信を検査する中継）で開く。
     以前は Playwright を直接起動し、接続先の制限が無かった（docs/PLAN-web-collector.md W2）。"""
@@ -2521,7 +2526,10 @@ async def node_browser(config: dict, ctx: dict) -> dict:
 
                 out_path = render_template(str(config.get("output_path", "")), ctx)
                 dest = resolve(out_path, must_exist=False)
-                await page.screenshot(path=str(dest), full_page=bool(config.get("full_page")))
+                kind = {".png": "png", ".jpg": "jpeg", ".jpeg": "jpeg", ".webp": "webp"}.get(dest.suffix.lower())
+                if kind is None:
+                    raise NodeError("画面写真の保存先は .png・.jpg・.webp のファイルにしてください")
+                shot = await page.screenshot(type=kind, full_page=bool(config.get("full_page")))
                 output["screenshot"] = str(dest)
             elif action == "text" and selector:
                 el = await page.query_selector(selector)
@@ -2529,6 +2537,8 @@ async def node_browser(config: dict, ctx: dict) -> dict:
             else:
                 output["content"] = (await page.content())[:20000]
             stop_if_refused()
+            if action == "screenshot":      # 断られていないと分かってから書く（断られたときに、前のファイルを上書きしない）
+                await asyncio.to_thread(_write_file, dest, shot)
             return output
     except NodeError:
         raise

@@ -156,6 +156,9 @@ def test_robots_are_judged_like_the_web_collector_and_the_setting_does_not_matte
                         "https://b.test/robots.txt": ok(b"User-agent: ControlDeck-Knowledge/1.0\nDisallow: /news/\n", "text/plain")})
     assert [run(probe.robots_allows("https://a.test" + p)) for p in ("/news/", "/a/draft/1", "/q", "/x/../q")] == [True, False, False, False]
     assert run(probe.robots_allows("https://b.test/news/")) is False
+    # 登録済みのサイトが、ほかの名前への「全部だめ」の組に巻き込まれて止まらない（よくある書き方）
+    serve(monkeypatch, {"https://c.test/robots.txt": ok(b"User-agent: *\nCrawl-delay: 10\n\nUser-agent: AhrefsBot\nDisallow: /\n", "text/plain")})
+    assert run(probe.robots_allows("https://c.test/news/")) is True
 
 
 def test_check_success_shape_and_failures(monkeypatch):

@@ -486,6 +486,40 @@ def test_slow_saves_do_not_keep_a_conversation_waiting(admin_client, site, folde
     assert left(folder) == [] and set(states()) == {"canceled"}
 
 
+def test_slow_knowledge_urls_do_not_keep_a_conversation_waiting(admin_client, site, folder, monkeypatch):
+    """目的: 少しずつ届く相手からの Knowledge の URL 取り込みと、ファイル画面の保存を一緒に頼んでも、共通の枠が 1 つ残り、会話の Job がすぐ始まること。
+    原本の取得は全体の締め切りで止まり、理由が出て、一時の写しも残らないこと。"""
+    from app.jobs import service as jobs
+    from app.knowledge import upload
+    from app.workflows import rag
+
+    monkeypatch.setattr(rag, "collection_exists", lambda name: True)
+    monkeypatch.setattr(upload, "URL_DEADLINE_S", 2)
+    Files.routes |= {"/slow.pdf": (200, {"size": 30_000_000, "drip": True, "Content-Type": "application/pdf"}, PDF + b"\0" * 70_000),
+                     "/big.zip": (200, {"size": 3_000_000, "hold": True}, b"PK\x03\x04" + b"\0" * 900_000)}
+    ids = [admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + "/slow.pdf"}, headers=CSRF_HEADERS).json()["job_id"] for _ in range(4)]
+    saves = [_start(admin_client, site + "/big.zip", folder) for _ in range(2)]
+    assert [jobs.get(i).status for i in ids + saves] == ["running"] * 2 + ["queued"] * 2 + ["running", "queued"]
+    ran = threading.Event()
+
+    async def talk(_job):
+        ran.set()
+        return {}
+
+    async def ask():
+        return jobs.create("chat.completion", "会話", talk)
+    admin_client.portal.call(ask)
+    assert ran.wait(1.5)
+    for i in saves:
+        admin_client.post(f"{SAVES}/{i}/cancel", headers=CSRF_HEADERS)
+    for _ in range(400):
+        if {jobs.get(i).status for i in ids} == {"failed"}:
+            break
+        time.sleep(0.025)
+    assert all(jobs.get(i).status == "failed" and "終わらないため、やめました" in jobs.get(i).error for i in ids), [jobs.get(i).error for i in ids]
+    assert not upload.root().exists() or left(upload.root()) == []
+
+
 def test_a_save_cut_by_a_restart_is_shown_until_it_is_closed(admin_client, client, site, folder, monkeypatch):
     """目的: 再起動で途切れ、続きも始められなかった保存が、一覧から黙って消えず「中断しました」と出て、閉じると消えること。
     続きの Job ができた物・これから続きを始める物は、二重に出さない。1 日を過ぎた物は出さない（時差のある地域でも同じ）。ほかの人は消せない。"""
@@ -648,6 +682,16 @@ def test_text_is_registered_readable(site, chat, media, encoding):
     assert "保存しました" in ask(site + "/hyou.csv")[0] and registered == [("hyou.csv", words)]
 
 
+@pytest.mark.parametrize("words,encoding", [
+    ("容量,型番,電圧\n10,ABC,200\n20,DEF,400\n", "euc-jp"), ("品名,単価\n" + "GaN,120\n" * 200, "euc-jp"), ("ケーブル,コネクタ\n1,2\n", "euc-jp"), ("都道府県,市区町村,人口\n", "euc-jp"),
+    ("ﾔﾏﾀﾞ ﾀﾛｳ\n", "cp932"), ("ｶﾅ,1\n", "cp932"), ("ﾃﾞｰﾀﾍﾞｰｽ,ﾌﾟﾘﾝﾀ\n", "cp932"), ("ｺﾉ ﾃﾞﾝｷｭｳﾊ 100V ﾃﾞ ﾂｶｲﾏｽ\n", "cp932"), ("品名,ｹｰﾌﾞﾙ\n電源ﾕﾆｯﾄ,ﾊﾟｿｺﾝの電源\n", "cp932")])
+def test_short_tables_without_a_declared_charset_are_told_apart(site, chat, words, encoding):
+    """目的: 漢字だけの EUC-JP の表が、半角カナの並びに化けたまま「保存しました」にならず、Shift_JIS の半角カナの普通の文も壊さないこと。"""
+    _conv, ask, registered = chat
+    Files.routes["/hyou.csv"] = (200, {"Content-Type": "text/csv"}, words.encode(encoding))
+    assert "保存しました" in ask(site + "/hyou.csv")[0] and registered == [("hyou.csv", words)]
+
+
 def test_text_that_cannot_be_read_or_kept_whole_is_said_so(site, chat):
     """目的: 読めない文字が多ければ保存を断り、上限で切ったら、切ったことと全体の長さを言うこと。半角カナの表は文字化けと取り違えない。"""
     from app.workflows import chat_attachments
@@ -657,8 +701,10 @@ def test_text_that_cannot_be_read_or_kept_whole_is_said_so(site, chat):
     kana = "ｶﾌﾞｼｷｶﾞｲｼｬ､ﾀﾛｳ,100\nﾔﾏﾀﾞ ﾊﾅｺ,200\n"
     Files.routes |= {"/bad.txt": (200, {"Content-Type": "text/plain"}, "型番と電圧の表".encode("utf-16-le")), "/long.txt": (200, {"Content-Type": "text/plain"}, b"abcd\n" * (limit // 5 + 100)),
                      "/kana.csv": (200, {"Content-Type": "text/csv"}, kana.encode("cp932"))}
-    text, record = ask(site + "/bad.txt")
-    assert record["error"] == "unreadable" and "読めない文字" in text and registered == []
+    Files.routes["/cn.csv"] = (200, {"Content-Type": "text/csv"}, "中文内容测试，说明书\n".encode("gb18030"))       # 半角カナの並びとして読めてしまっていた
+    for name in ("bad.txt", "cn.csv"):
+        text, record = ask(f"{site}/{name}")
+        assert record["error"] == "unreadable" and "読めない文字" in text and registered == []
     text, _ = ask(site + "/long.txt")
     assert "先頭の" in text and f"{limit:,}" in text and f"{limit + 500:,}" in text and len(registered[0][1]) == limit
     text, _ = ask(site + "/kana.csv")

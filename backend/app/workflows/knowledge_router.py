@@ -292,6 +292,7 @@ async def ingest_job(
 ):
     """取り込みをサーバー側ジョブで実行する（URL取得・埋め込み中にブラウザを閉じても継続）。"""
     from app.jobs import service as jobs
+    from app.knowledge import ingest_resume
 
     if not rag.collection_exists(name):
         raise HTTPException(status_code=404, detail="コレクションが見つかりません")
@@ -305,7 +306,7 @@ async def ingest_job(
         job.set_progress("完了", 3, 3)
         return out
 
-    job = jobs.create("rag.ingest", f"RAG取り込み: {name}", run, owner_user_id=user.id,
+    job = jobs.create(ingest_resume.KIND_URL if body.url else "rag.ingest", f"RAG取り込み: {name}", run, owner_user_id=user.id,
                       idempotency_key=request.headers.get("idempotency-key"))
     audit.record(db, "knowledge.add_doc", user=user, resource_type="knowledge",
                  resource_id=name, request=request,

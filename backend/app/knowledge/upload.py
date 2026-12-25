@@ -24,6 +24,7 @@ logger = logging.getLogger("control_deck.knowledge")
 
 CHUNK = 1024 * 1024
 TEXT_MAX_BYTES = 5 * 1024 * 1024          # files.service.read_text と同じ（テキストは 5 MB まで）
+URL_DEADLINE_S = 600                      # 公開の URL から原本を取る全体の締め切り（少しずつ届く相手に、取り込みを占められない）
 STALE_SECONDS = 24 * 3600                 # 取り込まれずに残った一時ファイルを消すまで
 SUFFIX_KIND = {".pdf": "pdf", ".epub": "epub", ".md": "text", ".markdown": "text", ".txt": "text"}
 _ID_RE = re.compile(r"^[0-9a-f]{32}$")
@@ -129,7 +130,11 @@ async def save_url(url: str, user_id: int) -> dict:
     folder = _dir(upload_id)
     await asyncio.to_thread(sweep)
     try:
-        saved = await web_save.save_url(url, folder, max_bytes=max_bytes(), kinds={".pdf"})
+        try:
+            async with asyncio.timeout(URL_DEADLINE_S):
+                saved = await web_save.save_url(url, folder, max_bytes=max_bytes(), kinds={".pdf"})
+        except TimeoutError as exc:
+            raise web_save.SaveError(f"PDF の取得が {URL_DEADLINE_S / 60:g} 分で終わらないため、やめました。端末へ保存してから、ファイルとして入れてください", "timeout") from exc
         _keep(folder, user_id, saved.path.name, "pdf")
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)

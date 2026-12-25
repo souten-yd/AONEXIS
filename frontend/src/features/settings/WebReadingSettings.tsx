@@ -14,7 +14,7 @@ export function WebReadingSettings() {
   const hidden = settings.error instanceof ApiError && settings.error.status === 403;      // 見る権限が無い人。失敗ではない
   return (
     <SettingsCard title="Web ページの読み取り" testId="web-reading"
-      description="アシスタント・調査・Workflow・ニュースがページの本文を読むときと、ファイルの保存（「URL から保存」など）に効きます。画像の表示・公式の API・RSS・Workflow の HTTP リクエストは対象外です。">
+      description="アシスタント・調査・Workflow・ニュースがページの本文を読むときと、ファイルの保存（「URL から保存」など）に効きます。画像の表示・ページの中のスクリプトが読む通信・公式の API・RSS・Workflow の HTTP リクエストは対象外です。">
       <SwitchRow label={LABEL} ariaLabel={LABEL} checked={settings.data?.read_disallowed ?? false} disabled={!canChange || !settings.data || save.isPending}
         hint="切（既定）では、サイトが robots.txt（機械で読んでよい範囲を書いた、サイトのファイル）で断っているページを、読まず、保存もしません。robots.txt を確かめられないサイトも同じです。"
         onChange={(on) => save.mutate(on, { onError: (error) => show(error instanceof Error ? error.message : "保存できませんでした", "error") })} />

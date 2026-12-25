@@ -56,12 +56,13 @@ def _title(params: dict[str, Any]) -> str:
 
 
 def _cleanup(params: dict[str, Any]) -> None:
-    """止めたまま取り消したとき、残っているかもしれない書きかけ（電源断など）を消す。"""
+    """止めたまま取り消したとき・再開を諦めたときに、残っているかもしれない書きかけ（電源断など）を消す。"""
     if _PART.fullmatch(part := str(params.get("part") or "")):
         (files.resolve(str(params["directory"]), write=True) / part).unlink(missing_ok=True)
 
 
-jobs.register_resumable(KIND, _runner, title=_title, cleanup=_cleanup, max_active=MAX_ACTIVE)
+jobs.register_resumable(KIND, _runner, title=_title, cleanup=_cleanup)
+jobs.limit_active(KIND, MAX_ACTIVE)
 
 
 def check(url: str, directory: str) -> None:

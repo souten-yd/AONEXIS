@@ -169,19 +169,31 @@ def _decode(content: bytes, content_type: str) -> str:
             charset = meta.group(1).decode("ascii", "ignore")
         elif b"\x1b$B" in content:
             charset = "iso2022_jp"
-    for candidate in (charset, "utf-8", "cp932", "euc-jp"):
-        if not candidate:
-            continue
-        try:
-            text = content.decode(candidate)
-        except (LookupError, UnicodeDecodeError):
-            continue
-        if candidate == "cp932" and candidate != charset and len(re.findall(r"[\uff61-\uff9f]", text)) > len(text) / 4:
-            with contextlib.suppress(UnicodeDecodeError):       # EUC-JP は、cp932 としても半角カナの並びとして読めてしまう
-                if re.search(r"[\u3041-\u3093]", other := content.decode("euc-jp")):
-                    return other
-        return text
-    return content.decode("utf-8", errors="replace")
+    for candidate in filter(None, (charset, "utf-8")):
+        with contextlib.suppress(LookupError, UnicodeDecodeError):
+            return content.decode(candidate)
+    return _japanese(content) or content.decode("utf-8", errors="replace")
+
+
+_EUC_USUAL = frozenset({0xA1, 0xA3, 0xA4, 0xA5, *range(0xB0, 0xD0)})       # 記号・英数字・かな・よく使う漢字（第 1 水準）の 1 バイト目
+_VOICED = re.compile(rb"[\xb3\xb6-\xc4\xca-\xce]\xde|[\xca-\xce]\xdf")     # 半角カナの濁音・半濁音
+
+
+def _japanese(content: bytes) -> str:
+    """申告の無い Shift_JIS・EUC-JP を見分けて読む。どちらとも言えなければ空（半角カナの並びに化けた物を、本文として返さない）。
+    Shift_JIS のかな・漢字は 0x81〜0x9F のバイトを必ず含み、それがあると EUC-JP としては読めない。紛れるのは、半角カナだけの Shift_JIS と、
+    0xA1〜0xDF だけで書ける短い EUC-JP の表（「容量,型番,電圧」など）で、そこは濁点とよく使う漢字の割合で決める。"""
+    kana_only = not re.search(rb"[\x80-\xa0\xe0-\xff]", content)
+    pairs = re.findall(rb"[\xa1-\xfe]{2}", content[:65536])
+    usual = sum(pair[0] in _EUC_USUAL for pair in pairs)
+    with contextlib.suppress(UnicodeDecodeError):
+        text = content.decode("euc-jp")
+        if usual == len(pairs) >= 4 and not _VOICED.search(content) if kana_only else usual >= len(pairs) * 0.9:
+            return text
+    if kana_only or re.search(rb"[\x81-\x9f]", content):
+        with contextlib.suppress(UnicodeDecodeError):
+            return content.decode("cp932")
+    return ""
 
 
 async def _pdf_text(content: bytes, limit_chars: int, layout: bool = False) -> tuple[str, str]:
@@ -305,8 +317,8 @@ async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: 
         return _page(url, "security_rejected", final_url=current, error=str(exc))
     except httpx.TimeoutException:
         return _page(url, "timeout", final_url=current, error=f"{timeout:g} 秒で応答がありません")
-    except httpx.ConnectError:      # robots.txt を見に行く所でも、ページを取る所でも同じ
-        return _page(url, "http_error", final_url=current, error=f"サイトにつながりません（{urlsplit(current).hostname}）")
+    except httpx.ConnectError as exc:      # robots.txt を見に行く所でも、ページを取る所でも同じ
+        return _page(url, "http_error", final_url=current, error=egress.down_reason(current, exc))
     except (httpx.InvalidURL, ValueError):      # 移動先の形がおかしい
         return _page(url, "http_error", error="URL の形が正しくありません")
     except (httpx.HTTPError, OSError) as exc:

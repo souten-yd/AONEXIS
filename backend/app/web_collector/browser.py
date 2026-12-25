@@ -9,7 +9,7 @@
   iframe・worker・fetch・リダイレクト・WebSocket・IPv6・内部 IP・DNS rebinding は、すべてこの 1 か所で検査される。拒否は 403 で返し記録する。
 - **ページと iframe の HTML は、取りに行く前に robots.txt の関所（robots.check）を通す**。Chrome 全体へつないだ CDP の Fetch で止めるので、
   リダイレクトの各段・JavaScript の移動・フォームの送信・別ウィンドウも 1 回ずつ見る（Playwright の route はリダイレクトの先を見せない。
-  中継からは https の経路が見えない）。画像・スクリプトなどの部品は対象外。
+  中継からは https の経路が見えない）。画像・スクリプトなどの部品、ページの JavaScript が自分で読む通信（fetch・XHR）、先読み（prefetch）は対象外。
 - WebRTC（`disable_non_proxied_udp`＋ API の除去）・QUIC 無効・Service Worker は block・拡張・同期・バックグラウンド通信は無効。
 - 使い捨てのプロファイル（利用者の Cookie・ログイン状態・履歴は使わない）。画像・動画・フォントは取らない。
 - 時間（全体）・容量（中継を通る合計バイト・同時接続）・メモリ（Chrome 全プロセスの RSS）に上限。超えたら止める。

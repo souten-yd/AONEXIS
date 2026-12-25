@@ -282,7 +282,7 @@ async def save_url(url: str, folder: Path, *, max_bytes: int, kinds: frozenset[s
     except TimeoutError as exc:
         raise SaveError(f"ダウンロード失敗: 相手が遅すぎます（{slow:g} 秒に {SLOW_BYTES // 1024} KB も届きません）", "timeout") from exc
     except httpx.ConnectError as exc:
-        raise SaveError(f"サイトにつながりません（{urlsplit(current).hostname}）", "http_error") from exc
+        raise SaveError(egress.down_reason(current, exc), "http_error") from exc
     except (httpx.HTTPError, httpx.InvalidURL) as exc:
         raise SaveError(f"ダウンロード失敗: {type(exc).__name__}: {exc}"[:300], "http_error") from exc
     except OSError as exc:

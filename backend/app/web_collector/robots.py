@@ -5,12 +5,13 @@
   別の検査で、この設定では何も変わらない**。
 - 対象は**ページの本文とファイルの保存**（ブラウザで開くページと、その中の iframe・ニュースの記事のページを含む）。リダイレクトや
   JavaScript の移動の先も、取りに行く前に 1 回ずつ見る。
-- 対象外: 画像の表示（一覧の小さな画像・答えに添える画像）と、ページの部品（画像・スクリプト）、公式の API（GitHub・OpenAlex など）、
+- 対象外: 画像の表示（一覧の小さな画像・答えに添える画像）と、ページの部品（画像・スクリプト・ページの JavaScript が自分で読む通信〔fetch・XHR〕・
+  先読み〔prefetch〕。どれもブラウザが閲覧者として行う通信）、公式の API（GitHub・OpenAlex など）、
   RSS と検索エンジン（機械が読むための入口）、ニュースの「サイトを追加」で入れた URL を 1 回だけ見る下見（断っていることは画面で伝える）、Workflow の http.request（利用者が書いた要求そのもの）、管理者が許した LAN の機器。
   巡回（crawl_http）とニュースの一覧の巡回（news/probe）は、ここの設定に関係なく**必ず守る**。
 - Google の仕様に沿う最小の実装: User-agent のグループ選択（自分の名前 → `*`。同じ名前の組は合わせる）、最長一致の規則（同じ長さなら Allow）、
-  `*` と `$`。path は実際に送る形にそろえてから比べる。robots.txt が 4xx なら制限なし、429・5xx・時間切れは**拒否扱い**（確かめられないものは
-  進まない）。サイトにつながらないときは httpx.ConnectError（断られたのではないので、設定の案内を付けない）。
+  `*` と `$`。組の区切りと綴り違い（Useragent・Dissallow・コロン無し）の読み方は Protego に合わせる。path は実際に送る形にそろえてから比べる。robots.txt が 4xx なら制限なし、429・5xx・時間切れは**拒否扱い**（確かめられないものは
+  進まない）。サイトにつながらない・証明書を確かめられないときは httpx.ConnectError（断られたのではないので、設定の案内を付けない）。
 - 取得は egress（検査済みの IP）。結果は origin ごとに覚える（読めたら 1 時間、確かめられなかったら 1 分だけ）。
   同じ origin への同時の問い合わせは 1 回にまとめる（調査は同じサイトを何ページも並べて読む）。
 """
@@ -22,6 +23,7 @@ import logging
 import re
 import string
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from urllib.parse import quote, urlsplit
 
@@ -38,9 +40,8 @@ TTL_S = 3600
 RETRY_S = 60             # 確かめられなかった（429・5xx・通信の失敗）ことを覚える時間。一時的な不調を長く引きずらない
 MAX_BYTES = 500_000      # これより後ろは読まない（Google の上限と同じ）
 REDIRECTS = 5            # robots.txt のリダイレクトを追う段数（Google と同じ。各段は検査される）
-_DOWN = -1               # 状態: サイトにつながらない
 _CACHE_MAX = 300         # 覚える origin の数
-_cache: dict[str, tuple[float, str | None, int]] = {}  # origin → (取得時刻, 本文 None=確かめられない, 状態)
+_cache: dict[str, tuple[float, str | None, str]] = {}  # origin → (取得時刻, 本文 None=確かめられない, つながらない理由)
 _asking: dict[tuple, asyncio.Task] = {}                # 問い合わせ中（(event loop, origin, 方針) → task）
 
 # 断った理由に添える、利用者への案内（チャット・Workflow・調査・保存が同じ文を出す）
@@ -74,13 +75,13 @@ def set_read_disallowed(on: bool) -> None:
     write_json(_settings_path(), {"read_disallowed": on is True}, make_parents=True)
 
 
-_UNRESERVED = frozenset(string.ascii_letters + string.digits + "-._~")
 _LITERAL = "".join(c for c in string.printable if c not in string.whitespace + '"<>`{}')
+_SAME = frozenset(_LITERAL) - set("/?#%*$&")        # %XX で書いても同じ意味の文字（残りは、区切りや規則の印として意味が変わる）
 
 
 def _norm(text: str) -> str:
-    """文字の書き方をそろえる: 日本語などは %XX へ、%XX で書かなくてよい文字は元の文字へ、16 進は大文字へ（%70rivate と private・%e8 と %E8 は同じ）。"""
-    return re.sub(r"%([0-9A-Fa-f]{2})", lambda m: c if (c := chr(int(m[1], 16))) in _UNRESERVED else m[0].upper(), quote(text, safe=_LITERAL))
+    """文字の書き方をそろえる: 日本語などは %XX へ、%XX で書いても同じ文字は元の文字へ、16 進は大文字へ（%70rivate と private・%3A と「:」・%e8 と %E8 は同じ）。"""
+    return re.sub(r"%([0-9A-Fa-f]{2})", lambda m: c if (c := chr(int(m[1], 16))) in _SAME else m[0].upper(), quote(text, safe=_LITERAL))
 
 
 def path_of(url: str) -> str:
@@ -105,9 +106,24 @@ def _matches(pattern: str, path: str) -> bool:
     return not end or (path.endswith(rest[-1]) and len(path) - len(rest[-1]) >= at)
 
 
+_FIELD = re.compile(r"(?:(user[- ]?agent)|(dis{1,2}al{1,2}ow|diasllow|disallaw)|(allow)|(crawl[- ]delay))(?:\s*:|\s)\s*(.*)", re.I)
+SITE_WIDE = frozenset({"sitemap", "sitemaps", "site-map", "host"})       # サイト全体の項目。組を区切らない
+
+
+def fields(text: str) -> Iterator[tuple[str, str]]:
+    """robots.txt の行を (項目, 値) で。よくある綴り違いとコロンの無い行は正しい名前に直す。知らない項目も、組を区切るので返す。"""
+    for raw in text.removeprefix("\ufeff").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if match := _FIELD.fullmatch(line):
+            yield next(key for key, hit in zip(("user-agent", "disallow", "allow", "crawl-delay"), match.groups()) if hit), match[5]
+        elif ":" in line:
+            yield line.split(":", 1)[0].strip().casefold(), ""
+
+
 def product(value: str) -> str:
-    """User-agent の行の名前（`ControlDeck-WebCollector/1.0` のような版や説明は除く）。"""
-    return re.split(r"[/\s]", value.casefold(), maxsplit=1)[0]
+    """User-agent の行の名前（`ControlDeck-WebCollector/1.0` のような版や説明と、名前の後ろの `*` は除く）。"""
+    name = re.split(r"[/\s]", value.casefold(), maxsplit=1)[0]
+    return name.replace("*", "") or name
 
 
 def allowed(text: str, path: str, agent: str = AGENT) -> bool:
@@ -116,21 +132,16 @@ def allowed(text: str, path: str, agent: str = AGENT) -> bool:
     agents: list[str] = []
     rules: list[tuple[bool, str]] = []
     reading_agents = False
-    for raw in text.splitlines():
-        line = raw.split("#", 1)[0].strip()
-        if ":" not in line:
-            continue
-        key, value = (x.strip() for x in line.split(":", 1))
-        key = key.casefold()
+    for key, value in fields(text):
         if key == "user-agent":
             if not reading_agents and (agents or rules):
                 groups.append((agents, rules))
                 agents, rules = [], []
             agents.append(product(value))
             reading_agents = True
-        elif key in ("allow", "disallow"):
+        elif key not in SITE_WIDE:
             reading_agents = False
-            if value:  # 空の Disallow は何も禁じない
+            if value and key in ("allow", "disallow"):  # 空の Disallow は何も禁じない
                 rules.append((key == "allow", value))
     if agents or rules:
         groups.append((agents, rules))
@@ -146,16 +157,16 @@ def allowed(text: str, path: str, agent: str = AGENT) -> bool:
     return verdict
 
 
-def _known(origin: str) -> tuple[float, str | None, int] | None:
+def _known(origin: str) -> tuple[float, str | None, str] | None:
     hit = _cache.get(origin)
     if hit is None or time.monotonic() - hit[0] > (RETRY_S if hit[1] is None else TTL_S):
         return None
     return hit
 
 
-async def _ask(origin: str, policy: egress.Policy, timeout: float) -> tuple[float, str | None, int]:
+async def _ask(origin: str, policy: egress.Policy, timeout: float) -> tuple[float, str | None, str]:
     """robots.txt を取って覚える。最初の宛先が内部のアドレスなら EgressRejected（ページの取得と同じ扱いにするため、ここで丸めない）。"""
-    body, status, url = None, 0, f"{origin}/robots.txt"
+    body, down, url = None, "", f"{origin}/robots.txt"
     try:
         async with asyncio.timeout(timeout), egress.guarded_client(timeout=timeout, policy=policy, headers={"User-Agent": AGENT}) as client:
             for hop in range(REDIRECTS + 1):
@@ -179,8 +190,8 @@ async def _ask(origin: str, policy: egress.Policy, timeout: float) -> tuple[floa
                     break       # robots.txt の移動先が内部のアドレス。確かめられない
     except (TimeoutError, httpx.HTTPError, httpx.InvalidURL, OSError, ValueError) as exc:
         logger.info("robots.txt を確かめられません: %s（%s）", origin, type(exc).__name__)
-        body, status = None, _DOWN if isinstance(exc, httpx.ConnectError) and url == f"{origin}/robots.txt" else 0
-    hit = (time.monotonic(), body, status)
+        body, down = None, egress.down_reason(url, exc) if isinstance(exc, httpx.ConnectError) and url == f"{origin}/robots.txt" else ""
+    hit = (time.monotonic(), body, down)
     _cache.pop(origin, None)
     _cache[origin] = hit
     while len(_cache) > _CACHE_MAX:
@@ -197,7 +208,7 @@ def _asked(key: tuple):
     return done
 
 
-async def _look(origin: str, policy: egress.Policy, timeout: float) -> tuple[float, str | None, int]:
+async def _look(origin: str, policy: egress.Policy, timeout: float) -> tuple[float, str | None, str]:
     """覚えていればそれ、無ければ問い合わせる。同じサイトを聞いている人がいれば、その答えを一緒に待つ。"""
     while True:
         ensure_external_allowed("robots.txt の確認")     # 秘密の会話は、覚えていても・人の問い合わせに乗るだけでも進まない
@@ -232,9 +243,9 @@ async def check(url: str, *, policy: egress.Policy | None = None, timeout: float
     if await asyncio.to_thread(read_disallowed):
         return True, ""
     origin = f"{parts.scheme}://{parts.netloc.rpartition('@')[2].lower()}"
-    _, body, status = await _look(origin, policy, timeout)
-    if status == _DOWN:
-        raise httpx.ConnectError(f"サイトにつながりません（{host}）")
+    _, body, down = await _look(origin, policy, timeout)
+    if down:
+        raise httpx.ConnectError(down)
     if body is None:
         return False, f"{host} の robots.txt を確かめられませんでした（サイトの一時的な不調など）。確かめられないサイトは読みません。少し待ってから試してください。{HOW_TO_ALLOW}"
     if allowed(body, path_of(url), agent):
