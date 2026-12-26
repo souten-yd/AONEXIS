@@ -45,7 +45,6 @@ import { AssistantPolicySettings } from "../features/settings/AssistantPolicySet
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
 import { MachinesCard } from "../features/settings/UsagePlacementSettings";
 import { UsageRows } from "../features/settings/UsageRows";
-import { ScheduleSettings } from "../features/settings/ScheduleSettings";
 import { AiTasksSettings } from "../features/settings/AiTasksSettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
@@ -62,6 +61,7 @@ const AccessManagement = lazy(() => import("../features/auth/AccessManagement"))
 // 重い部品は、その面を開いたときだけ読む（Models・Knowledge・Nexarch の画面と同じ部品）。
 const ThisPcModels = lazy(() => import("../features/settings/ThisPcModels"));
 const LibrarySettings = lazy(() => import("../features/settings/LibrarySettings"));
+const ScheduleSettings = lazy(() => import("../features/settings/ScheduleSettings").then((m) => ({ default: m.ScheduleSettings })));
 const NexarchDefaultsPanel = lazy(() => import("../features/commander/NexarchDefaultsPanel"));
 const CloudProviders = lazy(() => import("../features/models/FrontierModelsPanel").then((m) => ({ default: m.FrontierModelsGroup })));
 const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}>{children}</Suspense>;
@@ -458,7 +458,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     </>;
 
     // 予定と通知
-    case "schedule": return <ScheduleSettings />;
+    case "schedule": return <Lazy><ScheduleSettings /></Lazy>;
     case "notifications": return <AlertsSettings />;
     case "users": return <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}><AccessManagement /></Suspense>;
     case "system": return <>
