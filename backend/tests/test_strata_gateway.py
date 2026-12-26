@@ -495,3 +495,72 @@ def test_linux_start_and_stop_keep_the_same_systemd_unit(monkeypatch, tmp_path):
             "--property=UMask=0077", "--setenv=PYTHONUNBUFFERED=1", f"--setenv=HOME={tmp_path / 'home'}"} <= set(start)
     assert start[-5:] == [str(strata.binary_path()), "launch", "--save-preset", "cd-qwen", "--no-tui"]
     assert strata_gateway._unit_active("qwen") is False and calls[-1] == ["systemctl", "--user", "is-active", "control-deck-strata-qwen"]
+
+
+def test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines(monkeypatch, tmp_path):
+    """目的: AMD の GPU だけの PC では、起動・状態・本体の目録の読み取りに GPU の種類（hip）を渡し、
+    ほかの作り手の GPU もある PC・GPU の分からない PC では渡さず、導入と更新には決して渡さないこと。
+
+    根拠: 2026-12-26 本番で `strata launch --plan` が 100 秒でも終わらず、本体の目録の読み取りが 90 秒で時間切れになった。Strata が目録の
+    行ごとに rocminfo を呼び直し、続けて呼ぶと 1 回約 1 秒かかるため（渡すと 2〜6 秒）。更新では「利用者が選んだ」と扱われ、
+    GPU を替えたときの確認が飛ばされる（上流の updater.py の make_guard）。
+    対象: file:backend/app/models_mgmt/strata.py, file:backend/app/models_mgmt/strata_gateway.py, file:backend/app/models_mgmt/strata_live.py
+    """
+    from app.diagnostics import selftest
+    from app.models_mgmt import strata_catalog, strata_live
+
+    vendors = {strata_catalog.AMD_VENDOR}
+    monkeypatch.setattr(strata_catalog, "gpu_vendors", lambda: vendors)
+    monkeypatch.delenv(strata.ENGINE_BACKEND, raising=False)
+    monkeypatch.setattr(strata, "_root", lambda: tmp_path)
+    monkeypatch.setattr(strata, "installed", lambda: True)
+    seen = {}
+
+    class Host:
+        def launch_service(self, _name, _command, *, env, **_kw):
+            seen["launch"] = env
+            return 0, ""
+
+    def run(command, *, env, **_kw):
+        seen[command[1] if command[1] != "-I" else "catalog"] = env
+        return subprocess.CompletedProcess(command, 0, "[]", "")
+
+    monkeypatch.setattr(strata_gateway, "host", Host())
+    monkeypatch.setattr(subprocess, "run", run)
+    strata_gateway._run(["launch", "--no-tui", "--save-preset", "cd-nano"])
+    assert seen["launch"][strata.ENGINE_BACKEND] == "hip" and "HOME" in seen["launch"]
+    assert set(seen["launch"]) <= {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "STRATA_HOME", "PATH", strata.ENGINE_BACKEND, "PYTHONUNBUFFERED"}
+    strata_gateway._run(["launch", "--status"])
+    assert seen["launch"][strata.ENGINE_BACKEND] == "hip"
+
+    control = tmp_path / "control" / "0.1.96"
+    (control / "python" / "bin").mkdir(parents=True)
+    (control / "python" / "bin" / "python3.12").write_text("")
+    monkeypatch.setattr(strata_live, "_control_dir", lambda: control)
+    strata_live.rows(refresh=True)
+    assert seen["catalog"][strata.ENGINE_BACKEND] == "hip"
+
+    # 目録を読めないときは、手の表へ戻ったことと理由が診断に出て、読めたら消える
+    def slow(command, **_kw):
+        raise subprocess.TimeoutExpired(command, 90)
+
+    monkeypatch.setattr(strata_live, "_last_problem", "")
+    monkeypatch.setattr(strata_live, "_last_failure", 0.0)
+    monkeypatch.setattr(subprocess, "run", slow)
+    assert strata_live.rows(refresh=True) is None
+    state, text = selftest._strata_catalog()
+    assert state == "warn" and "90 秒で読み終わりません" in text
+    monkeypatch.setattr(strata_live, "_last_failure", 0.0)
+    monkeypatch.setattr(subprocess, "run", run)
+    strata_live.rows(refresh=True)
+    assert selftest._strata_catalog()[0] is True
+
+    strata._run(["update"], timeout=5)
+    assert strata.ENGINE_BACKEND not in seen["update"]
+
+    monkeypatch.setenv(strata.ENGINE_BACKEND, "sycl")                   # 自分で決めた値は上書きしない
+    assert strata.launch_env()[strata.ENGINE_BACKEND] == "sycl"
+    monkeypatch.delenv(strata.ENGINE_BACKEND)
+    for others in (set(), {strata_catalog.NVIDIA_VENDOR, strata_catalog.AMD_VENDOR}, {"0x8086", strata_catalog.AMD_VENDOR}):
+        vendors = others
+        assert strata.ENGINE_BACKEND not in strata.launch_env()

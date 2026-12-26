@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6649 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6658 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -610,6 +610,7 @@
 - `test_github_skill_and_link`
 - `test_nexarch_closed_team`
 - `test_workflow_api_for_admin_only`
+- `test_a_slow_gh_is_left_to_finish` — gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。
 
 ### backend/tests/test_assistant_image_sources.py
 
@@ -6319,7 +6320,7 @@
 
 ### backend/tests/test_private_addon_catalog.py
 
-目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
+目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。鍵束がロックされて gh が返らなくても、一覧は待たされず、別のアカウントのトークンで見えることも無い。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
 
 - `test_only_the_owner_sees_it`
 - `test_anything_doubtful_stays_hidden`
@@ -6327,6 +6328,11 @@
 - `test_an_installed_one_stays_after_logging_out`
 - `test_release_files_come_through_the_login_and_stay_bounded`
 - `test_the_list_and_the_install_door_agree`
+- `test_a_locked_keyring_does_not_hold_up_the_list` — 2026-12-26、鍵束がロックされた PC で gh が解錠を待ち続け、オプション機能の一覧が毎回 30 秒返らなかった。
+- `test_a_locked_keyring_never_shows_it_to_someone_else`
+- `test_changing_the_account_looks_again`
+- `test_no_answer_at_all_is_reported_without_asking_again`
+- `test_a_slow_gh_is_left_to_finish` — gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。
 
 ### backend/tests/test_project_lab.py
 
@@ -7748,6 +7754,7 @@
 - `test_catalog_files_endpoint_lists_only_the_selected_quantization` — 目的: GGUF の量子化行のファイル一覧がサブフォルダの分割全片だけを返すこと。
 - `test_new_registration_rejects_outside_paths_even_with_wide_files_config` — 目的: 新規登録 API が Files の許可ルートを広く設定しても 2 ルート外を断ること。
 - `test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows` — 目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1 の古い量子化・Inkling の提供終了の 9 種・
+- `test_live_strata_rows_offer_new_builds_and_hide_unknown_uncensored_ones` — 目的: 本体の目録を読めたとき、手の表にある新しい量子化は登録でき、手の表に無い無検閲（作り手を確かめていない物）は出ないこと。
 - `test_uncensored_catalog_rows_come_only_from_whitelisted_makers` — 目的: 2026-12-19 に白名単へ足した SC117・OpenUncensored の行が出る。白名単の外・名前の似た別人の行は出ない。
 
 ### backend/tests/test_runtime_policy.py
@@ -8419,6 +8426,7 @@
 - `test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule` — 目的: Qwen4 の GGUF の行が上流の表の全部（Unsloth の UD-*・ISTA の K 量子・UkisAI の Swift）にそろい、
 - `test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable` — 目的: SC117 の無検閲 GSQ-RCO は 2026-12-19 に白名単へ入ったので出る。白名単の外へ戻す（作り手が外れる）と画面にも登録にも出ない。
 - `test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid` — 目的: 0.2.13 までの DeepSeek V4.1 の量子化は登録できない（0.2.40 の 1214 版は出る）。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
+- `test_mistral_5_nano_gsq_rows_match_upstream_and_need_the_new_strata` — 目的: Mistral 5 Nano（NemoChonk）の GSQ-RCO の 5 種が上流の大きさで並び、古い Strata では登録の前に「どの版から使えるか」が出ること。
 
 ### backend/tests/test_strata_gateway.py
 
@@ -8448,6 +8456,7 @@
 - `test_stop_still_fails_when_the_process_remains`
 - `test_start_records_stage_timings_and_launch_log_lines` — 起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。
 - `test_linux_start_and_stop_keep_the_same_systemd_unit` — 目的: 起動の仕組みを platforms へ移しても、Linux の unit の名前・設定・止め方が前と同じこと。根拠: 本番の推論 PC は Linux で動く。
+- `test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines` — 目的: AMD の GPU だけの PC では、起動・状態・本体の目録の読み取りに GPU の種類（hip）を渡し、
 
 ### backend/tests/test_strata_mac.py
 
@@ -11267,7 +11276,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7290・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 793・試験 7299・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

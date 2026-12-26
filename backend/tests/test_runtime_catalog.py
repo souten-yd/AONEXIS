@@ -698,6 +698,30 @@ def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(discrete_gpu
     assert "Mistral" in rc._MAYA_MODEL["Mistral 5 Nano"]                  # Maya の probe が付ける model 名と同じ綴り
 
 
+def test_live_strata_rows_offer_new_builds_and_hide_unknown_uncensored_ones(discrete_gpu, monkeypatch):
+    """目的: 本体の目録を読めたとき、手の表にある新しい量子化は登録でき、手の表に無い無検閲（作り手を確かめていない物）は出ないこと。
+
+    根拠: 2026-12-26 Strata v0.2.44 の目録に、白名単の外の作り手の無検閲（CHiPS-Abliterated）が 13 行増えていた。
+    2026-12-05 白名単の決まり（無検閲は確かめた作り手だけ）。
+    対象: file:backend/app/models_mgmt/runtime_catalog.py
+    """
+    from app.models_mgmt import runtime_catalog as rc
+    from app.models_mgmt import strata_catalog, strata_live
+
+    base = {"family": "nemochonk", "download_gb": 41.8, "memory_gb": 40.0, "verdict": "fits", "offered": True, "about": "", "credit": ""}
+    monkeypatch.setattr(strata_live, "control_version", lambda: (0, 1, 96))
+    monkeypatch.setattr(strata_live, "rows", lambda **kw: [
+        {**base, "model": "GSQ-RCO-IQ3_S", "credit": "ISTA-DASLab GSQ-RCO"},
+        {**base, "model": "CHiPS-Ultra", "credit": "CHiPS-Abliterated"},
+        {**base, "model": "NEW-1", "about": "a later build"}])
+    monkeypatch.setattr(strata_catalog, "machine_gib", lambda: (96.0, 32.0))
+    rows = {e.quantization: e for e in rc.entries_for("strata") if e.family == "nemochonk"}
+    assert set(rows) == {"gsq-rco-iq3_s", "new-1"}
+    assert rows["gsq-rco-iq3_s"].supported and rows["gsq-rco-iq3_s"].name == "Mistral 5 Nano · GSQ-RCO-IQ3_S"
+    assert rows["gsq-rco-iq3_s"].api_row("unknown")["source_url"].endswith("GSQ-RCO-GGUF")
+    assert not rows["new-1"].supported                                        # 知らない行は出すが、登録はさせない
+
+
 def test_uncensored_catalog_rows_come_only_from_whitelisted_makers(discrete_gpu, monkeypatch):
     """目的: 2026-12-19 に白名単へ足した SC117・OpenUncensored の行が出る。白名単の外・名前の似た別人の行は出ない。
 
