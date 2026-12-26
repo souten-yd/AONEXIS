@@ -291,7 +291,7 @@ export default function ApplicationsPage() {
               <p className="as-export-name">{preview.name}</p>
               <p className="as-export-d">{preview.portable
                 ? `${(capability.data?.formats ?? []).find((option) => option.id === format)?.label ?? format} で 1 ファイルの実行アプリを作ります。`
-                : "書き出せないノードがあります。左の指摘を直すと書き出せます。"}</p>
+                : "書き出せないノードがあります。赤い指摘を直すと書き出せます。"}</p>
               <div className="as-export-acts">
                 {exportButton}
                 {selected && <button type="button" className="lx-btn" data-quiet="" onClick={() => navigate(`/workflows/${selected.id}`)}>編集</button>}
