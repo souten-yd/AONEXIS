@@ -12,7 +12,9 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { patentsApi, type CaseDetail, type PatentMeta } from "../api/patents";
 import { useAuth, useToasts } from "../stores";
 import { ConfirmDialog, DropdownMenu, EmptyState, Skeleton, primaryButtonClass, type MenuItem } from "../components/ui";
-import { IconChevronLeft, IconChevronRight, IconDots } from "../components/icons";
+import { IconChevronLeft, IconChevronRight, IconDots, IconLock } from "../components/icons";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import "../features/patents/patents-desk.css";
 import { PageHeader } from "../components/PageHeader";
 import { AssistTab, ClaimsTab, DeadlinesTab, HearingTab, SummaryTab } from "../features/patents/CaseSections";
 import { PriorArtSection, pendingHits, watchesKey } from "../features/patents/CasePriorArt";
@@ -94,41 +96,144 @@ export default function PatentCasePage() {
     </Link>
   );
 
+  // PC の姿（docs/design-lux-desktop.md 4.3・幅 1360px〜）: 案件の机。左に区画、中央に本文、右に「いま」（段階・次にやること・期限・守り）。
+  const pc = useMediaQuery("(min-width: 1360px)");
+  const header = (
+    <PageHeader title={c?.title ?? "案件"} leading={back} actions={editable && c && (
+      <DropdownMenu ariaLabel="案件のその他の操作" trigger={<IconDots />} items={menu} />
+    )} />
+  );
+  const failed = (
+    <EmptyState actions={<Link to="/patents" className="text-sm text-accent-700 dark:text-accent-300">一覧へ戻る</Link>}>
+      案件を開けませんでした。削除されたか、見る権限がありません。
+    </EmptyState>
+  );
+  const body = c && meta && (
+    <>
+      <header className="mb-4">
+        <h2 id="patent-section-title" className="text-base font-semibold">{SECTIONS.find(([s]) => s === section)?.[1]}</h2>
+        <p className="mt-0.5 text-xs text-zinc-500">{SECTION_HINT[section]}</p>
+      </header>
+      {section === "summary" && <SummaryTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
+      {section === "hearing" && <HearingTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} onOpenAssist={() => setSection("assist")} />}
+      {section === "claims" && <ClaimsTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
+      {section === "prior" && <PriorArtSection c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
+      {section === "deadlines" && <DeadlinesTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
+      {section === "assist" && <AssistTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
+    </>
+  );
+  const confirm = deleting && (
+    <ConfirmDialog title="案件を削除しますか？" message="期限・請求項の版・先行文献・AI 支援の記録も削除されます。取り込んだ文献は残ります。取り消せません。"
+      confirmLabel="削除する" busy={remove.isPending} onConfirm={() => remove.mutate()} onClose={() => setDeleting(false)} />
+  );
+
+  if (pc) {
+    return (
+      <div data-testid="patent-case" data-layout="desk" className="flex h-full min-h-0 flex-col">
+        {header}
+        {isError ? <div className="p-[var(--lx-pad)]">{failed}</div> : !c || !meta ? <div className="p-[var(--lx-pad)]"><Skeleton className="h-64" /></div> : (
+          <div className="pt-desk">
+            <div className="pt-desk-nav">
+              <p className="lx-eyebrow">区画</p>
+              <SectionNav value={section} onChange={setSection} pending={pending} rich />
+            </div>
+            <section aria-labelledby="patent-section-title" className="pt-desk-main" data-testid="patent-desk-main">
+              <div key={section} className="pt-desk-paper lx-enter">{body}</div>
+            </section>
+            <CaseSide meta={meta} c={c} pending={pending} section={section} onOpen={setSection} />
+          </div>
+        )}
+        {confirm}
+      </div>
+    );
+  }
+
   return (
     <div className="mx-auto max-w-5xl p-4 md:p-6">
-      <PageHeader title={c?.title ?? "案件"} leading={back} actions={editable && c && (
-        <DropdownMenu ariaLabel="案件のその他の操作" trigger={<IconDots />} items={menu} />
-      )} />
-      {isError ? (
-        <EmptyState actions={<Link to="/patents" className="text-sm text-accent-700 dark:text-accent-300">一覧へ戻る</Link>}>
-          案件を開けませんでした。削除されたか、見る権限がありません。
-        </EmptyState>
-      ) : !c || !meta ? <Skeleton className="h-64" /> : (
+      {header}
+      {isError ? failed : !c || !meta ? <Skeleton className="h-64" /> : (
         <>
           <NowCard meta={meta} c={c} pending={pending} section={section} onOpen={setSection} />
           <SectionTabs value={section} onChange={setSection} pending={pending} />
           <div className="items-start lg:grid lg:grid-cols-[11rem_minmax(0,1fr)] lg:gap-6">
             <SectionNav value={section} onChange={setSection} pending={pending} />
             <section aria-labelledby="patent-section-title" className={`${card} min-w-0 md:p-5`}>
-              <header className="mb-4">
-                <h2 id="patent-section-title" className="text-base font-semibold">{SECTIONS.find(([s]) => s === section)?.[1]}</h2>
-                <p className="mt-0.5 text-xs text-zinc-500">{SECTION_HINT[section]}</p>
-              </header>
-              {section === "summary" && <SummaryTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
-              {section === "hearing" && <HearingTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} onOpenAssist={() => setSection("assist")} />}
-              {section === "claims" && <ClaimsTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
-              {section === "prior" && <PriorArtSection c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
-              {section === "deadlines" && <DeadlinesTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
-              {section === "assist" && <AssistTab c={c} meta={meta} editable={editable} onSaved={set} onError={fail} />}
+              {body}
             </section>
           </div>
         </>
       )}
-      {deleting && (
-        <ConfirmDialog title="案件を削除しますか？" message="期限・請求項の版・先行文献・AI 支援の記録も削除されます。取り込んだ文献は残ります。取り消せません。"
-          confirmLabel="削除する" busy={remove.isPending} onConfirm={() => remove.mutate()} onClose={() => setDeleting(false)} />
-      )}
+      {confirm}
     </div>
+  );
+}
+
+/** PC の机の右: 「いま」。NowCard と同じ値を、段階・次にやること・期限・候補・守り・数の区画に分けて並べる（面を持たない）。 */
+function CaseSide({ meta, c, pending, section, onOpen }: { meta: PatentMeta; c: CaseDetail; pending: number; section: Section; onOpen: (s: Section) => void }) {
+  const index = Math.max(0, meta.stages.findIndex((s) => s.id === c.stage));
+  const total = meta.stages.length;
+  const nextStage = meta.stages[index + 1];
+  const deadlines = sortDeadlines(c.deadlines);
+  const action = STAGE_ACTION[c.stage];
+  const facts: [string, number, Section][] = [["請求項の版", c.claims.length, "claims"], ["登録した文献", c.refs.length, "prior"], ["出来事", c.events.length, "deadlines"], ["AI 支援", c.assists.length, "assist"]];
+  return (
+    <aside aria-label="いま" data-testid="patent-now" className="pt-desk-side">
+      <section className="lx-section">
+        <div className="lx-section-h"><h2>段階</h2><span className="lx-section-x num">{index + 1}/{total}</span></div>
+        <p className="pt-stage-now">{c.stage_label}</p>
+        <StageTrack index={index} total={total} labels={meta.stages.map((s) => s.label)} className="mt-3" />
+        {nextStage && <p className="pt-none mt-2 !pl-0">次は {nextStage.label}</p>}
+      </section>
+      {c.stage_info && (
+        <section className="lx-section">
+          <div className="lx-section-h"><h2>次にやること</h2></div>
+          <p className="pt-goal" data-testid="patent-now-goal">{c.stage_info.goal}</p>
+          {action && section !== action[0] && (
+            <button type="button" className="lx-btn mt-3" data-primary="" onClick={() => onOpen(action[0])} data-testid="patent-now-action">
+              {action[1]}<IconChevronRight aria-hidden />
+            </button>
+          )}
+        </section>
+      )}
+      <section className="lx-section">
+        <div className="lx-section-h"><h2>近い期限</h2>{deadlines.length > 0 && <button type="button" className="lx-section-x lx-more" onClick={() => onOpen("deadlines")}>すべて<IconChevronRight /></button>}</div>
+        {deadlines.length === 0 ? <p className="pt-none !pl-0">まだ期限はありません。出願日などの出来事を「期限」に記録すると、目安が出ます。</p> : (
+          <ul className="pt-due">
+            {deadlines.slice(0, 4).map((d, i) => (
+              <li key={d.key}>
+                <button type="button" className="lx-row" data-alert={needsAction(d.days_left) || undefined} onClick={() => onOpen("deadlines")}
+                  aria-label={i === 0 ? `次の期限: ${d.label}、${daysText(d.days_left)}。期限を開く` : `${d.label}、${daysText(d.days_left)}。期限を開く`}>
+                  <span className="min-w-0 flex-1"><span className="block truncate">{d.label}</span><span className="num block text-xs text-zinc-500">{d.due}</span></span>
+                  <DeadlineChip days={d.days_left} />
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+        {deadlines.length > 4 && <p className="pt-none !pl-0 num">ほか {deadlines.length - 4} 件</p>}
+      </section>
+      {pending > 0 && (
+        <section className="lx-section">
+          <div className="lx-section-h"><h2>先行文献の候補</h2></div>
+          <button type="button" onClick={() => onOpen("prior")} data-testid="patent-now-pending" aria-label={`先行文献の候補が ${pending} 件あります。先行文献を開く`} className="lx-row pt-pending">
+            <span className="min-w-0 flex-1">新しい候補 <span className="num font-semibold">{pending}</span> 件</span><IconChevronRight aria-hidden />
+          </button>
+        </section>
+      )}
+      <section className="lx-section">
+        <div className="lx-section-h"><h2>この案件</h2></div>
+        <div className="pt-facts">
+          {facts.map(([k, v, to]) => (
+            <button key={k} type="button" className="lx-stat" onClick={() => onOpen(to)}><span className="k">{k}</span><span className="v">{v}</span></button>
+          ))}
+        </div>
+      </section>
+      <section className="lx-section">
+        <div className="lx-section-h"><h2>守り</h2></div>
+        <p className="pt-guard"><span className="lx-tag" data-tone="lock"><IconLock />守る案件</span>案件の内容は外部へ送りません。</p>
+        <p className="pt-guard mt-1.5">{meta.local_ai_available ? "AI 支援は、手元のモデルだけで動きます。" : "手元のモデルが無いので、AI 支援は使えません（Models で登録すると使えます）。"}</p>
+      </section>
+    </aside>
   );
 }
 
@@ -213,7 +318,7 @@ function SectionTabs({ value, onChange, pending }: { value: Section; onChange: (
 }
 
 /** PC の左の区画一覧。上下の矢印キーで移れる。 */
-function SectionNav({ value, onChange, pending }: { value: Section; onChange: (s: Section) => void; pending: number }) {
+function SectionNav({ value, onChange, pending, rich = false }: { value: Section; onChange: (s: Section) => void; pending: number; rich?: boolean }) {
   const refs = useRef<(HTMLButtonElement | null)[]>([]);
   const onKey = (e: KeyboardEvent, i: number) => {
     const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
@@ -224,7 +329,7 @@ function SectionNav({ value, onChange, pending }: { value: Section; onChange: (s
     refs.current[next]?.focus();
   };
   return (
-    <nav aria-label="案件の区画" className="sticky top-4 hidden lg:block">
+    <nav aria-label="案件の区画" className={rich ? "pt-sections" : "sticky top-4 hidden lg:block"}>
       <ul className="space-y-1">
         {SECTIONS.map(([id, label], i) => {
           const active = id === value;
@@ -235,7 +340,8 @@ function SectionNav({ value, onChange, pending }: { value: Section; onChange: (s
                 className={`flex min-h-11 w-full items-center rounded-xl px-3 text-left text-sm transition-colors ${active
                   ? "bg-accent-50 font-medium text-accent-700 dark:bg-accent-600/15 dark:text-accent-300"
                   : "text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800/70"}`}>
-                {label}{id === "prior" && <PendingMark n={pending} />}
+                {rich ? <span className="min-w-0"><span className="flex items-center">{label}{id === "prior" && <PendingMark n={pending} />}</span><small>{SECTION_HINT[id]}</small></span>
+                  : <>{label}{id === "prior" && <PendingMark n={pending} />}</>}
               </button>
             </li>
           );
