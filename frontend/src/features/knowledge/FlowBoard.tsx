@@ -15,6 +15,8 @@ import { searchApi } from "../../api/searchApi";
 import { EmptyState, IconButton, Skeleton, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { IconBookOpen, IconCheck, IconChevronLeft, IconChevronRight, IconSearch } from "../../components/icons";
 import { useToasts } from "../../stores";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
+import "./flow-desk.css";
 import { card, input, subheading, textLink } from "../patents/shared";
 import { DocumentSheet } from "./DocumentSheet";
 import { FLOW_STAGES, type FlowStage } from "./FlowEntry";
@@ -96,19 +98,16 @@ export function FlowBoard() {
   const counts: Record<FlowStage, number> = { source: docs.length, knowledge: entries.length, idea: evidence.length };
   const left: FlowStage = stage === "idea" ? "knowledge" : stage;
 
-  return (
-    <div>
-      <FlowRail stage={stage} counts={counts} onStage={(s) => patch({ stage: s === "source" ? "" : s, cite: "" })} />
-      <div className="items-start lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-6">
-        <div className={stage === "idea" && !cited ? "hidden lg:block" : ""}>
-          {cited ? <CitationView entry={cited} onBack={closeCite} /> : (
-            <>
+  // PC の姿（docs/design-lux-desktop.md 4.3・幅 1360px〜）: 3 つの段を横に並べた机。資料・知識・アイデアが同時に見える。それより狭い幅は前のまま。
+  const wide = useMediaQuery("(min-width: 1360px)");
+  const searchForm = (
               <form role="search" className="mb-3 flex gap-2" onSubmit={(e) => { e.preventDefault(); if (text.trim()) patch({ q: text.trim(), doc: "", stage: left === "source" ? "" : left }); }}>
                 <input className={input} value={text} onChange={(e) => setText(e.target.value)} aria-label="資料と知識を探す"
                   placeholder="言葉・公報番号で探す（例: ゲート駆動 損失）" />
                 <IconButton label="探す" variant="primary" type="submit" disabled={!text.trim() || found.isFetching}><IconSearch /></IconButton>
               </form>
-              {left === "source" ? (
+  );
+  const sourceSection = (
                 <section aria-labelledby="flow-source-title" key="source" className="nx-enter">
                   <h2 id="flow-source-title" className={`${subheading} mb-2`}>資料</h2>
                   {!q ? (
@@ -141,7 +140,8 @@ export function FlowBoard() {
                     </>
                   )}
                 </section>
-              ) : (
+  );
+  const knowledgeSection = (
                 <section aria-labelledby="flow-knowledge-title" key={`knowledge-${doc}`} className="nx-enter">
                   <div className="mb-2 flex flex-wrap items-center gap-x-2">
                     <h2 id="flow-knowledge-title" className={`${subheading} min-w-0 flex-1 truncate`}>
@@ -170,13 +170,55 @@ export function FlowBoard() {
                     </ul>
                   )}
                 </section>
-              )}
+  );
+  const ideaPanel = (
+    <IdeaPanel evidence={evidence} draft={draft} onDraft={setDraft} onCite={openCite}
+      onRemove={(key) => setEvidence(evidence.filter((e) => e.key !== key))} onPick={() => patch({ stage: "knowledge" })} />
+  );
+  const sheetEl = sheet && (
+    <DocumentSheet docRef={sheet} onClose={() => {
+      // 資料の画面で抽出・承認したかもしれないので、知識を読み直す
+      qc.invalidateQueries({ queryKey: ["knowledge-essences", sheet] });
+      qc.invalidateQueries({ queryKey: ["flow-cross"] });
+      setSheet(null);
+    }} />
+  );
+  if (wide) {
+    const cols: [FlowStage, JSX.Element][] = [
+      ["source", <>{searchForm}{sourceSection}</>],
+      ["knowledge", cited ? <CitationView entry={cited} onBack={closeCite} /> : knowledgeSection],
+      ["idea", ideaPanel],
+    ];
+    return (
+      <div className="kf-desk" data-testid="flow-desk">
+        <div className="kf-rail"><FlowRail stage={stage} counts={counts} onStage={(s) => patch({ stage: s === "source" ? "" : s, cite: "" })} /></div>
+        <div className="kf-cols">
+          {cols.map(([id, body], i) => (
+            <div key={id} className="kf-col" data-stage={id} data-active={stage === id || undefined} data-testid={`flow-col-${id}`}>
+              <p className="kf-col-h"><span className="num">{String(i + 1).padStart(2, "0")}</span>{FLOW_STAGES[i].label}<small>{FLOW_STAGES[i].hint}</small></p>
+              {body}
+            </div>
+          ))}
+        </div>
+        {sheetEl}
+      </div>
+    );
+  }
+
+  return (
+    <div>
+      <FlowRail stage={stage} counts={counts} onStage={(s) => patch({ stage: s === "source" ? "" : s, cite: "" })} />
+      <div className="items-start lg:grid lg:grid-cols-[minmax(0,1fr)_22rem] lg:gap-6">
+        <div className={stage === "idea" && !cited ? "hidden lg:block" : ""}>
+          {cited ? <CitationView entry={cited} onBack={closeCite} /> : (
+            <>
+              {searchForm}
+              {left === "source" ? sourceSection : knowledgeSection}
             </>
           )}
         </div>
         <div className={`lg:sticky lg:top-4 ${stage === "idea" && !cited ? "nx-enter" : "hidden lg:block"}`}>
-          <IdeaPanel evidence={evidence} draft={draft} onDraft={setDraft} onCite={openCite}
-            onRemove={(key) => setEvidence(evidence.filter((e) => e.key !== key))} onPick={() => patch({ stage: "knowledge" })} />
+          {ideaPanel}
         </div>
       </div>
 
@@ -188,14 +230,7 @@ export function FlowBoard() {
           </button>
         </div>
       )}
-      {sheet && (
-        <DocumentSheet docRef={sheet} onClose={() => {
-          // 資料の画面で抽出・承認したかもしれないので、知識を読み直す
-          qc.invalidateQueries({ queryKey: ["knowledge-essences", sheet] });
-          qc.invalidateQueries({ queryKey: ["flow-cross"] });
-          setSheet(null);
-        }} />
-      )}
+      {sheetEl}
     </div>
   );
 }
