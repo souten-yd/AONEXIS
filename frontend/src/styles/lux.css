@@ -238,3 +238,23 @@
   .lx-seg > button { border-radius: 7px; min-height: 30px; font-size: 12.5px; letter-spacing: .02em; padding-inline: 14px; transition: color var(--lx-t1), background var(--lx-t1); }
   .lx-seg > button[aria-pressed="true"] { background: var(--lx-bg-2); color: var(--lx-ink); box-shadow: 0 0 0 1px var(--lx-line), 0 1px 2px rgba(0, 0, 0, .18); }
 }
+
+/* ---- Ctrl+K の手触り（PC だけ）: 板がすっと降りてくる・選んだ行の印が行から行へ滑る。全面のぼかしは使わない ---- */
+.lx-pal-glide, .lx-pal-foot { display: none; }
+@media (min-width: 768px) {
+  .lx-pal-back { backdrop-filter: none; background: color-mix(in srgb, #05070a 58%, transparent); animation: lx-fade var(--lx-t2) ease-out both; }
+  .lx-pal { width: min(640px, 92vw); border: 1px solid var(--lx-line-2); border-radius: var(--lx-r-panel); box-shadow: var(--lx-shadow-2), 0 30px 80px -20px rgb(0 0 0 / .55); background: var(--lx-bg-3);
+    animation: lx-pal-in var(--lx-t3) var(--lx-ease) both; transform-origin: 50% 0; }
+  .lx-pal input { font-size: 15px; padding-block: 16px; }
+  .lx-pal-list { max-height: 420px; padding-block: 6px; }
+  .lx-pal-row { height: 40px; padding-block: 0; position: relative; background: none !important; color: var(--lx-ink-2); transition: color var(--lx-t1); }
+  [aria-selected="true"] > .lx-pal-row { color: var(--lx-ink); }
+  .lx-pal-glide { display: block; position: absolute; left: 6px; right: 6px; top: 6px; height: 40px; border-radius: 9px; background: var(--lx-accent-soft); box-shadow: inset 2px 0 0 var(--lx-accent);
+    transform: translateY(calc(var(--i, 0) * 40px)); transition: transform var(--lx-t1) var(--lx-ease); pointer-events: none; }
+  .lx-pal-foot { display: flex; align-items: center; gap: 6px; padding: 9px 16px; border-top: 1px solid var(--lx-line); font-size: 11px; color: var(--lx-ink-3); }
+  .lx-pal-foot { gap: 18px; letter-spacing: .04em; } .lx-pal-foot span { display: inline-flex; align-items: center; gap: 5px; }
+  :root[data-motion="reduce"] :is(.lx-pal, .lx-pal-back) { animation: none; } :root[data-motion="reduce"] .lx-pal-glide { transition: none; }
+}
+@keyframes lx-fade { from { opacity: 0; } }
+@keyframes lx-pal-in { from { opacity: 0; transform: translateY(-10px) scale(.985); } }
+@media (min-width: 768px) { .lx-btn, .lx-rail .lx-nav-row { transition: transform var(--lx-t1) var(--lx-ease), background-color var(--lx-t1), color var(--lx-t1), border-color var(--lx-t1); } .lx-btn:active, .lx-rail .lx-nav-row:active { transform: scale(.975); } }

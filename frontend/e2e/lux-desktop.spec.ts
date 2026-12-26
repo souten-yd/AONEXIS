@@ -11,7 +11,7 @@
 // 対象: file:frontend/src/styles/lux.css, file:frontend/src/layouts/AppLayout.tsx, feature:home, feature:knowledge
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { mockNewHome, presetNewHome } from "./support/new-home-mock";
+import { mockNewHome, presetNewHome, snapshot } from "./support/new-home-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); };
@@ -29,10 +29,15 @@ const openHome = async (page: Page, w: number, h: number, theme: "light" | "dark
   await page.setViewportSize({ width: w, height: h });
   await page.emulateMedia({ colorScheme: theme });
   await presetNewHome(page, { theme, motion: "calm", expert });
-  await mockNewHome(page, summary);
+  // 計器が動いて見えるよう、点ごとに少しずつ違う値を送る（乱数は使わない。同じ絵になる）
+  const wave = (i: number, a: number, b: number) => (Math.sin(i * a) + Math.sin(i * b + 1)) / 2;
+  await mockNewHome(page, summary, { everyMs: 50, make: (i) => { const s = snapshot();
+    s.gpu.utilization_percent = Math.round(62 + 26 * wave(i, 0.31, 0.11)); s.power.output_power_w = Math.round(300 + 60 * wave(i, 0.27, 0.09));
+    s.io.net_rx_bps = 1.2e6 * (1.2 + wave(i, 0.4, 0.17)); s.io.disk_write_bps = 8e6 * Math.max(0, wave(i, 0.22, 0.6)); s.io.disk_read_bps = 3e6 * Math.max(0, wave(i, 0.5, 0.13));
+    s.cpu.per_cpu = Array.from({ length: 16 }, (_, c) => Math.round(30 + 28 * wave(i + c * 7, 0.33, 0.21))); return s; } });
   await page.goto("/");
   await expect(page.getByTestId("home-status")).toBeVisible();
-  await page.waitForTimeout(700);
+  await page.waitForTimeout(1600);
 };
 
 for (const [w, h] of [[1440, 900], [1920, 1080], [2560, 1440]] as const) for (const theme of ["dark", "light"] as const) {
@@ -81,6 +86,29 @@ test("Home: 携帯では包みが消え、次の一手・目盛りは出ない�
     const value = getComputedStyle(probe).backgroundColor; probe.remove(); return value;
   }));
   await shot(page, "home-390-dark");
+});
+
+test("Ctrl+K: 選んだ行の印が行から行へ動き、Esc で閉じる（PC）。広い Home には流れの区画が出る", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await openHome(page, 1920, 1080, "dark", { attention: [] });
+  // 流れ: 4 本の線（GPU・電力・通信・ディスク）。新しい取得は無く、メトリクスの点から描く
+  await expect(page.getByTestId("home-flow").getByRole("img")).toHaveCount(4);
+  await page.keyboard.press("Control+k");
+  const input = page.getByRole("textbox", { name: "コマンド検索" });
+  await expect(input).toBeFocused();
+  const glide = page.locator(".lx-pal-glide");
+  await expect(glide).toBeVisible();
+  const top = async () => (await glide.boundingBox())!.y;
+  const first = await top();
+  await page.keyboard.press("ArrowDown");
+  await expect.poll(top).toBeGreaterThan(first + 30);
+  await expect(page.getByRole("option").nth(1)).toHaveAttribute("aria-selected", "true");
+  const row = (await page.getByRole("option").nth(1).boundingBox())!;
+  await expect.poll(async () => Math.abs((await top()) - row.y)).toBeLessThanOrEqual(1);   // 印は選んだ行にぴったり重なる
+  await shot(page, "palette-1920-dark");
+  await page.keyboard.press("Escape");
+  await expect(input).toBeHidden();
 });
 
 test("殻: まとまりを畳める（端末に覚える・いまいる所は残る）・畳んだ姿でも名前が読める・機械の脈", async ({ page, context }) => {

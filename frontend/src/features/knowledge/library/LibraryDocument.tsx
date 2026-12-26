@@ -99,8 +99,10 @@ export function Handling({ doc }: { doc: Pick<DocumentDetail, "sensitivity" | "a
   return <p data-testid="doc-handling" data-ai-use={doc.ai_use} data-sensitivity={doc.sensitivity} className={`inline-flex min-h-7 items-center rounded-lg border px-2 text-xs font-medium ${tone}`}>{text}</p>;
 }
 
-function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, onClose, detailLink = true }: {
+function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, onClose, detailLink = true, backLabel = "一覧へ" }: {
   docRef: string; onBack: () => void; onOpen: (ref: string) => void;
+  /** 戻るボタンの言葉。一覧と並べて出すとき（PC の 2 列）は「閉じる」 */
+  backLabel?: string;
   /** page: 「資料」の中のページ。sheet: シートの中（戻るボタンを出さず、「全画面で開く」を出す） */
   mode?: "page" | "sheet";
   /** 出典の印から開いたとき: 本文のこの抜き書きの所を出して印を付ける */
@@ -129,7 +131,7 @@ function LibraryDocumentLocal({ docRef, onBack, onOpen, mode = "page", focus, on
   useEffect(() => { if (!sheet) { window.scrollTo({ top: 0 }); document.querySelector("main")?.scrollTo?.({ top: 0 }); } }, [docRef, sheet]);
   const back = sheet ? null : (
     <button type="button" onClick={onBack} className="-ml-2 inline-flex min-h-11 items-center gap-1 rounded-xl px-2 text-sm text-accent-700 hover:bg-accent-600/10 dark:text-accent-300">
-      <IconChevronLeft />一覧へ
+      {backLabel === "一覧へ" && <IconChevronLeft />}{backLabel}
     </button>
   );
   if (isError) return <div>{back}<p className="mt-4 text-sm text-zinc-500">文書を開けませんでした（消されたか、参照が違います）。</p></div>;

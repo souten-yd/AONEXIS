@@ -115,10 +115,10 @@ export function CommandPalette({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[15vh] backdrop-blur-[2px]"
+      className="lx-pal-back fixed inset-0 z-50 flex items-start justify-center bg-black/40 pt-[15vh] backdrop-blur-[2px]"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="w-[min(560px,92vw)] overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-zinc-900">
+      <div className="lx-pal w-[min(560px,92vw)] overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-zinc-900">
         <div className="flex items-center gap-2 border-b border-zinc-200 px-4 dark:border-zinc-800">
           <IconSearch className="text-zinc-400" />
           <input
@@ -145,13 +145,15 @@ export function CommandPalette({
             className="w-full bg-transparent py-3.5 text-sm outline-none placeholder:text-zinc-400"
           />
         </div>
-        <ul role="listbox" className="max-h-72 overflow-y-auto py-1">
+        <ul role="listbox" className="lx-pal-list relative max-h-72 overflow-y-auto py-1">
+          {/* PC だけ: 選んだ行の印が、行から行へ滑る（styles/lux.css）。携帯では出さない */}
+          {filtered.length > 0 && <li aria-hidden className="lx-pal-glide" style={{ "--i": selected } as React.CSSProperties} />}
           {filtered.map((c, i) => (
             <li key={c.id} role="option" aria-selected={i === selected}>
               <button
                 onClick={() => run(c)}
                 onMouseEnter={() => setSelected(i)}
-                className={`flex w-full items-center px-4 py-2.5 text-left text-sm ${
+                className={`lx-pal-row flex w-full items-center px-4 py-2.5 text-left text-sm ${
                   i === selected ? "bg-accent-50 dark:bg-accent-600/15" : ""
                 }`}
               >
@@ -164,6 +166,7 @@ export function CommandPalette({
             <li className="px-4 py-6 text-center text-sm text-zinc-400">該当なし</li>
           )}
         </ul>
+        <p aria-hidden className="lx-pal-foot"><span><kbd className="lx-kbd">↑</kbd><kbd className="lx-kbd">↓</kbd>選ぶ</span><span><kbd className="lx-kbd">Enter</kbd>開く</span><span><kbd className="lx-kbd">Esc</kbd>閉じる</span></p>
       </div>
     </div>,
     document.body,

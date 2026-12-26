@@ -4,8 +4,9 @@ import { Link } from "react-router-dom";
 import { selectNews, useHomeSummary } from "../../api/homeSummary";
 import { DEFAULT_PREFS, relativeTime, useNewsAction, type NewsItem } from "../../api/news";
 import { ArticleLink } from "../news/ArticleLink";
-import { digestSummary, NewsTelop } from "../news/NewsHomeCard";
+import { digestLines, digestSummary, NewsTelop } from "../news/NewsHomeCard";
 import { newsRootProps } from "../news/newsTheme";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { HomeCard } from "./parts";
 import { useFitCount } from "./useHomeLive";
 
@@ -24,18 +25,21 @@ export function NewsCard() {
   const act = useNewsAction();
   const items = useMemo(() => (data?.items ?? []).filter((i) => !i.state.hide), [data]);
   const digest = useMemo(() => digestSummary([data?.digests.daily]), [data]);
+  // 今週のまとめ（大画面の列だけ。要約にある物をそのまま）
+  const week = useMemo(() => { const w = data?.digests.weekly; return w && w.body && !w.fallback ? digestLines(w.body) : []; }, [data]);
+  const pc = useMediaQuery("(min-width: 768px)");      // PC: まとめを下に出すので、テロップは見出しを流す（同じ文を 2 行続けない）
   const [first, ...rest] = items;
   const rows = useRef<HTMLUListElement>(null);
-  const fit = useFitCount(rows, 36, 0, 8, 0, rest.length > 0);      // PC の盤は高さに入るだけ（最大 8）。縦に流れる配置は CSS が 3 件までにする
+  const fit = useFitCount(rows, 36, 0, 12, 0, rest.length > 0);      // PC の盤は高さに入るだけ（最大 8）。縦に流れる配置は CSS が 3 件までにする
   const open = (id: number) => act.mutate({ id, action: "open" });
   return (
     <HomeCard title="ニュース" titleId="h-news" to="/news" moreLabel="開く" index={5} className="hm-news" testId="home-news">
       {data && (
-        <div {...newsRootProps({ ...DEFAULT_PREFS.display, design: "text" })} className="nw nwh"><NewsTelop /></div>
+        <div {...newsRootProps({ ...DEFAULT_PREFS.display, design: "text" })} className="nw nwh"><NewsTelop prefer={pc && digest ? "headlines" : "digest"} /></div>
       )}
       {digest && (
         <Link to="/news" className="hm-digest" data-testid="home-digest" aria-label={`${digest.label}: ${digest.lines.join(" ")}`}>
-          <span className="hm-tag">{digest.label}</span><span className="hm-digest-t">{digest.lines.join(" ・ ")}</span>
+          <span className="hm-tag">{digest.label}</span><span className="hm-digest-t">{digest.lines.map((l, i) => <span key={i}>{i > 0 && <i> ・ </i>}{l}</span>)}</span>
         </Link>
       )}
       {first ? (
@@ -56,6 +60,11 @@ export function NewsCard() {
               </li>
             ))}
           </ul>
+          {week.length > 0 && (
+            <Link to="/news" className="hm-digest week" data-testid="home-digest-week">
+              <span className="hm-tag">今週のまとめ</span><span className="hm-digest-t">{week.map((l, i) => <span key={i}>{l}</span>)}</span>
+            </Link>
+          )}
         </>
       ) : isLoading ? <p className="hm-empty">読み込み中</p> : (
         <div className="hm-blank" data-testid="home-news-empty">

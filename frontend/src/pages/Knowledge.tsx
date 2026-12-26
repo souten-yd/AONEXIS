@@ -103,7 +103,7 @@ export default function KnowledgePage() {
       onSearchAll={(q) => patch({ tab: null, q, kind: null, cat: null })}
       onOpen={(ref) => patch({ doc: ref })} onManage={() => setTab("add")} />
   );
-  const document_ = docRef && <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />;
+  const document_ = docRef && <LibraryDocument key={docRef} docRef={docRef} backLabel={split ? "閉じる" : undefined} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />;
   const body = (
     <>
       {tab === "translate" ? (

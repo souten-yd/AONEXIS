@@ -273,7 +273,7 @@
    携帯・狭い窓は上のまま（.hm-deck は包みごと消え、次の一手・目盛り・空の姿の補足は出ない）。
    =========================================================================== */
 .hm-deck { display: contents; }
-.hm-next, .hm-tick, .hm-blank-x { display: none; }
+.hm-next, .hm-tick, .hm-blank-x, .hm-flow { display: none; }
 .hm-rows li:nth-child(n+4) { display: none; }
 @media (min-width: 768px) and (min-height: 680px) { @container hm (min-width: 940px) {
   .hm { font-size: 13px; }
@@ -375,4 +375,78 @@
 /* 背の高い画面（2560×1440 など）: 主役の盤を伸ばしすぎない。下の段は入るだけ行を増やす */
 @media (min-width: 768px) and (min-height: 1180px) { @container hm (min-width: 940px) {
   .hm-home { grid-template-rows: auto 520px minmax(0, 1fr); max-height: 1240px; }
+} }
+
+/* ---- 広い PC（1920×1080 など）: 主役の盤の下に「流れ」の帯（GPU・電力・通信・ディスクのここ数分）。下の段の空きを計器で埋める ---- */
+.hm-digest-t i { font-style: normal; } .hm-digest.week { display: none; }
+@media (min-width: 1700px) and (min-height: 980px) { @container hm (min-width: 1300px) {
+  .hm-home { grid-template-rows: auto minmax(0, 1.22fr) auto minmax(0, 1fr); }
+  .hm-flow { display: block; grid-column: 1 / -1; background: none; border: 0; border-block: 1px solid var(--lx-line); box-shadow: none; border-radius: 0; padding: clamp(10px, 1.4vh, 16px) 2px; }
+  .hm-flow .hm-card-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
+  .hm-traces { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0; }
+  .hm-trace { display: grid; grid-template-columns: minmax(118px, auto) minmax(0, 1fr); align-items: center; gap: 16px; padding-inline: clamp(14px, 1.3vw, 28px); min-width: 0; }
+  .hm-trace:first-child { padding-left: 0; } .hm-trace:last-child { padding-right: 0; }
+  .hm-trace + .hm-trace { border-left: 1px solid var(--lx-line); }
+  .hm-trace-h { display: grid; gap: 1px; min-width: 0; }
+  .hm-trace-h .k { font-size: 11px; letter-spacing: .12em; color: var(--lx-ink-3); }
+  .hm-trace-h b { font-size: 19px; font-weight: 300; letter-spacing: -.01em; line-height: 1.25; white-space: nowrap; }
+  .hm-trace-h b small { font-size: .58em; font-weight: 500; margin-left: 3px; color: var(--lx-ink-2); }
+  .hm-trace-h .s { font-size: 11px; color: var(--lx-ink-3); white-space: nowrap; min-height: 15px; }
+  .hm-trace .hm-spark { height: 46px; flex: none; margin: 0; }
+  .hm-spark.gpu { color: var(--cd-accent); } .hm-spark.pow { color: var(--lx-metal); } .hm-spark.net { color: var(--cd-ok); } .hm-spark.disk { color: var(--cd-ram); }
+  .hm-cores { display: none; }
+} }
+/* ---- 大画面（2560×1440 など）: 中央寄せで止めず、主役の盤の右にニュースの列を立て、下の段は 流れ・動いているもの・次の一手（要対応） ---- */
+@media (min-width: 2000px) and (min-height: 1100px) { @container hm (min-width: 1800px) {
+  .hm-home { max-width: 2480px; max-height: none; grid-template-rows: auto minmax(0, 1.12fr) minmax(0, 1fr); --wide-gap: clamp(24px, 1.6vw, 44px); column-gap: var(--wide-gap); }
+  .hm-deck { grid-column: 1 / span 9; grid-row: 2; }
+  .hm-news, .hm-home[data-state="attention"] .hm-news { grid-column: 10 / -1; grid-row: 2; }
+  .hm-next, .hm-att { grid-column: 10 / -1; grid-row: 3; }
+  .hm-news, .hm-next, .hm-att { border-left: 1px solid var(--lx-line); padding-left: var(--wide-gap); }
+  .hm-flow, .hm-act { grid-row: 3; }
+  .hm-flow { display: flex; grid-column: 1 / span 5; border: 0; padding: 0; }
+  .hm-act { grid-column: 6 / span 4; }
+  .hm-flow .hm-card-h { position: static; width: auto; height: auto; overflow: visible; clip-path: none; margin-bottom: clamp(8px, 1.4vh, 14px); padding-bottom: clamp(6px, 1.1vh, 10px); border-bottom: 1px solid var(--lx-line); }
+  .hm-traces { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-auto-rows: minmax(0, 1fr); gap: clamp(14px, 2vh, 26px) 0; flex: 1; min-height: 0; }
+  .hm-trace { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); gap: 8px; min-height: 0; }
+  .hm-trace:nth-child(odd) { padding-left: 0; border-left: 0; } .hm-trace:nth-child(even) { padding-right: 0; }
+  .hm-trace-h { grid-template-columns: auto 1fr auto; align-items: baseline; column-gap: 12px; }
+  .hm-trace-h b { font-size: 24px; } .hm-trace-h .s { text-align: right; }
+  .hm-trace .hm-spark { height: 100%; min-height: 40px; max-height: 150px; align-self: end; }
+  .hm-cores { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: end; gap: 16px; flex: none; padding-top: clamp(10px, 1.6vh, 18px); margin-top: clamp(10px, 1.6vh, 18px); border-top: 1px solid var(--lx-line); }
+  .hm-cores .k { font-size: 11px; letter-spacing: .12em; color: var(--lx-ink-3); } .hm-cores .k b { font-weight: 500; color: var(--lx-ink-2); }
+  .hm-cores-g { display: flex; align-items: flex-end; gap: 4px; height: 40px; }
+  .hm-cores-g i { flex: 1; height: 100%; border-radius: 2px; background: color-mix(in srgb, var(--cd-accent) 70%, transparent); transform-origin: bottom; transform: scaleY(var(--p, .03)); transition: transform 600ms linear; }
+  .hm-cores-g i.hot { background: var(--cd-warn); }
+  /* ニュースの列: まとめは行ごとに読める形で、見出しは大きく */
+  .hm-digest { flex-direction: column; align-items: flex-start; gap: 8px; padding-bottom: clamp(10px, 1.6vh, 18px); border-bottom: 1px solid var(--lx-line); }
+  .hm-digest-t { display: grid; gap: 6px; -webkit-line-clamp: none; font-size: 13.5px; line-height: 1.6; }
+  .hm-digest-t > span { display: flex; gap: 10px; align-items: baseline; } .hm-digest-t i { display: none; }
+  .hm-digest-t > span::before { content: ""; width: 4px; height: 4px; flex: none; border-radius: 50%; background: var(--lx-metal); transform: translateY(-3px); }
+  .hm-digest.week { display: flex; border-bottom: 0; border-top: 1px solid var(--lx-line); padding: clamp(10px, 1.6vh, 18px) 0 0; margin-top: auto; }
+  .hm-lead h3 { font-size: 20px; -webkit-line-clamp: 3; } .hm-rows li { padding: 10px 0; } .hm-r-t { font-size: 13.5px; }
+  .hm-ring-wrap { width: clamp(220px, min(27vh, 15cqw), 340px); }
+} }
+
+/* ---- 楽しさ（PC の盤だけ・1 回だけ動く・待機中は止まっている） ---- */
+@media (min-width: 768px) and (min-height: 680px) { @container hm (min-width: 940px) {
+  /* 時間帯で、主役の盤の地の階調と上端の線の色が変わる（静止。朝は曙・昼は空・夕は茜・夜は藍） */
+  .hm { --hm-sky: #8fb4e6; }
+  .hm[data-daypart="morning"] { --hm-sky: #f0b98c; } .hm[data-daypart="dusk"] { --hm-sky: #e58a6c; } .hm[data-daypart="night"] { --hm-sky: #7b86dc; }
+  .hm-deck { background:
+    radial-gradient(90% 120% at 50% -55%, color-mix(in srgb, var(--hm-sky) 13%, transparent), transparent 62%),
+    linear-gradient(180deg, color-mix(in srgb, var(--lx-bg-3) 55%, var(--lx-bg-2)), var(--lx-bg-2) 62%); }
+  .hm-deck::before { background: linear-gradient(90deg, transparent, color-mix(in srgb, var(--hm-sky) 55%, var(--lx-metal)), transparent); }
+  /* 開いたとき: 目盛りがふわりと現れ、最初の値で輪がすっと満ちる */
+  .hm-tick { transform-origin: 60px 60px; animation: hm-tick-in 720ms var(--lx-ease) both; }
+  .hm-ring-wrap[data-first] .hm-arc { transition: stroke-dashoffset 900ms cubic-bezier(.2, .8, .2, 1); }
+  .hm-ring-c { animation: lx-enter 420ms 140ms var(--lx-ease) both; }
+  :root[data-motion="reduce"] :is(.hm-tick, .hm-ring-c) { animation: none; }
+} }
+@keyframes hm-tick-in { from { opacity: 0; transform: scale(.93) rotate(-14deg); } }
+/* 広い盤では、状態の見出しの横に時間帯のひとこと */
+@media (min-width: 1700px) and (min-height: 980px) { @container hm (min-width: 1300px) {
+  .hm-hero-h::after { margin-left: 16px; font-size: 12px; font-weight: 400; letter-spacing: .08em; color: var(--lx-ink-3); }
+  .hm[data-daypart="morning"] .hm-hero-h::after { content: "おはようございます"; } .hm[data-daypart="day"] .hm-hero-h::after { content: "こんにちは"; }
+  .hm[data-daypart="dusk"] .hm-hero-h::after { content: "おつかれさまです"; } .hm[data-daypart="night"] .hm-hero-h::after { content: "夜の作業、おつかれさまです"; }
 } }
