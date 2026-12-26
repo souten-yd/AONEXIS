@@ -34,3 +34,23 @@ export async function mockApps(page: Page, apps: unknown[] = demoApps()) {
   await page.route(/\/api\/v1\/apps\/\d+\/log-sources$/, (route) => route.fulfill(json([{ id: "stdout", label: "stdout", kind: "file", deletable: true }, { id: "stderr", label: "stderr", kind: "file", deletable: true }])));
 }
 export const demoLogLines = () => Array.from({ length: 40 }, () => LOG).flat();
+
+const now = () => Math.floor(Date.now() / 1000);
+const repo = (id: number, name: string, message: string, ago: number, over: Record<string, unknown> = {}) => ({
+  id, name, url: `https://github.com/example/${name}.git`, path: `/srv/demo/repos/${name}`,
+  status: { ok: true, branch: "main", commit: (0xabc1230 + id * 7919).toString(16).slice(0, 7), commit_time: now() - ago, commit_message: message, dirty: false, ...over },
+});
+export const demoRepos = () => [
+  repo(1, "sample-app", "画面の文言を直す", 3 * 3600),
+  repo(2, "notes", "12 月の記録", 2 * 86400, { dirty: true }),
+  repo(3, "tools", "変換の道具を追加", 5 * 86400, { branch: "dev" }),
+  repo(4, "old-site", "", 0, { ok: false, error: "フォルダが見つかりません" }),
+];
+/** GitHub の画面の模擬。本物の GitHub にはつながない（一覧・ログイン状態・記録だけ返す）。 */
+export async function mockGitHub(page: Page, repos: unknown[] = demoRepos()) {
+  await page.route(/\/api\/v1\/gitrepos$/, (route) => (route.request().method() === "GET" ? route.fulfill(json(repos)) : route.fallback()));
+  await page.route(/\/api\/v1\/gitrepos\/auth-status$/, (route) => route.fulfill(json({ available: true, logged_in: true, account: "example-user" })));
+  await page.route(/\/api\/v1\/gitrepos\/\d+\/log$/, (route) => route.fulfill(json(
+    ["画面の文言を直す", "一覧の並びを新しい順に", "試験を足す", "設定の読み込みを 1 か所に", "依存を更新", "最初の版"].map((message, i) => ({ sha: (0xfeed0000 + i * 104729).toString(16).padEnd(40, "0"), time: now() - (3 + i * 29) * 3600, message })),
+  )));
+}

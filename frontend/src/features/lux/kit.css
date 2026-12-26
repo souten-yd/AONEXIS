@@ -103,3 +103,18 @@
 .lb-tile:focus-visible { outline: 2px solid var(--lx-accent); outline-offset: 2px; }
 .lb-tile[aria-current="true"] { border-color: color-mix(in srgb, var(--lx-accent) 60%, transparent); }
 :root[data-motion="reduce"] .lb-tile { transition: none; } :root[data-motion="reduce"] .lb-tile:hover { transform: none; }
+
+/* 記録の流れ（コミット・実行の履歴）。data-rail で左に細い線と節 */
+.lb-log { display: grid; margin: 0; padding: 0; list-style: none; }
+.lb-log > li > :is(button, div, a) { display: flex; align-items: baseline; gap: 12px; width: 100%; min-height: 40px; padding: 8px 6px; text-align: left; border-bottom: 1px solid var(--lx-line); }
+.lb-log > li > :is(button, a) { cursor: pointer; transition: background var(--lx-t1); } .lb-log > li > :is(button, a):hover { background: color-mix(in srgb, var(--lx-ink) 4%, transparent); }
+.lb-log-sha { flex: none; font: 11.5px/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--lx-ink-3); }
+.lb-log-m { display: block; font-size: 13px; color: var(--lx-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lb-log-s { display: block; font-size: 11.5px; color: var(--lx-ink-3); margin-top: 1px; }
+.lb-log-t { flex: none; font-size: 11.5px; color: var(--lx-ink-3); }
+.lb-log[data-rail] > li { position: relative; padding-left: 22px; }
+.lb-log[data-rail] > li::before { content: ""; position: absolute; left: 5px; top: 0; bottom: 0; border-left: 1px solid var(--lx-line-2); }
+.lb-log[data-rail] > li:first-child::before { top: 18px; } .lb-log[data-rail] > li:last-child::before { bottom: calc(100% - 18px); }
+.lb-log[data-rail] > li::after { content: ""; position: absolute; left: 2px; top: 15px; width: 7px; height: 7px; border-radius: 50%; background: var(--lx-bg-1); box-shadow: inset 0 0 0 1.5px var(--lx-ink-3); }
+.lb-log[data-rail] > li[aria-current="true"]::after { background: var(--lx-accent); box-shadow: 0 0 0 3px var(--lx-accent-soft); }
+.lb-log[data-rail] > li[aria-current="true"] .lb-log-m { font-weight: 600; }

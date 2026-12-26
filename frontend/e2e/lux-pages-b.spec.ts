@@ -8,7 +8,7 @@
 // 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { mockApps } from "./support/lux-b-mock";
+import { mockApps, mockGitHub } from "./support/lux-b-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
@@ -78,4 +78,40 @@ test("Apps: 空の姿は、次の一手とできること（破線の箱では�
   await expect(empty.getByRole("listitem")).toHaveCount(3);
   expect(await fills(page, "apps-empty")).toBeGreaterThan(0.55);
   await shot(page, "apps-1920-light-empty");
+});
+
+test("GitHub: 一覧＋詳細（選ばないときはリポジトリの今・選ぶと記録の流れ・主操作は更新だけ）。空の姿", async ({ page }) => {
+  await mockGitHub(page);
+  for (const [w, h] of SIZES) {
+    await pc(page, w, h, w === 1440 ? "light" : "dark");
+    await page.goto("/github");
+    await expect(page.getByTestId("github-page")).toHaveAttribute("data-layout", "split");
+    const overview = page.getByTestId("github-detail").getByTestId("github-overview");
+    await expect(overview).toContainText("example-user でログイン中");
+    await expect(page.getByTestId("github-care")).toContainText("notes");
+    expect(await noOverflow(page)).toBe(true);
+    expect(await fills(page, "github-detail")).toBeGreaterThan(0.55);
+    await shot(page, `github-${w}-overview`);
+  }
+  await page.getByTestId("github-list").getByRole("button", { name: /sample-app/ }).click();
+  await expect(page).toHaveURL(/repo=1/);
+  await expect(page.getByTestId("github-list").getByRole("button", { name: /sample-app/ })).toHaveAttribute("aria-current", "true");
+  const pane = page.getByTestId("repo-pane");
+  await expect(pane.getByTestId("repo-log").getByRole("listitem")).toHaveCount(6);
+  await expect(pane.getByRole("button", { name: "更新" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: /削除/ })).toHaveCount(0);       // 破壊的な操作は常時は出さない（メニューの中）
+  await shot(page, "github-2560-detail");
+  await pane.getByRole("button", { name: "sample-app のメニュー" }).click();
+  await page.getByRole("menuitem", { name: "削除" }).click();
+  await expect(page.getByText("フォルダごと削除する（取り消せません）")).toBeVisible();   // 確認は前のシートのまま
+  await page.keyboard.press("Escape");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId("github-page")).toHaveAttribute("data-layout", "column");
+  await expect(page.getByRole("button", { name: "⏪ リバート" }).first()).toBeVisible();
+  // 空の姿
+  await page.unrouteAll(); await mockGitHub(page, []);
+  await pc(page, 1920, 1080);
+  await page.goto("/github");
+  await expect(page.getByTestId("github-empty").getByRole("button", { name: "最初のリポジトリを追加" })).toBeVisible();
+  await shot(page, "github-1920-empty");
 });
