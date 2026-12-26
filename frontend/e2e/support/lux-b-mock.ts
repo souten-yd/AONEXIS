@@ -104,3 +104,13 @@ export const demoWorkflows = () => [
 export async function mockWorkflows(page: Page, workflows: unknown[] = demoWorkflows()) {
   await page.route(/\/api\/v1\/workflows$/, (route) => (route.request().method() === "GET" ? route.fulfill(json(workflows)) : route.fallback()));
 }
+
+/** 公開したワークフローのアプリ（Runner）の模擬。 */
+export async function mockRunner(page: Page) {
+  await page.route(/\/api\/v1\/workflow-runner\/1$/, (route) => route.fulfill(json({
+    id: 1, name: "朝のまとめ", description: "朝の見出しと天気を集めて、短くまとめて通知します。", version: 3, published_at: "2026-12-20T07:00:00Z", enabled: true, input_count: 2, output_count: 1, side_effects: ["read", "external"],
+    input_schema: { "x-control-deck-fields": [{ key: "topic", label: "話題", type: "text", required: true, default: "ローカル LLM" }, { key: "length", label: "長さ", type: "select", options: "短く,ふつう,くわしく", default: "短く" }] },
+    output_schema: { "x-control-deck-outputs": [{ name: "summary", type: "text", title: "まとめ" }] },
+  })));
+  await page.route(/\/api\/v1\/workflow-runner\/1\/runs/, (route) => route.fulfill(json([3, 2, 1].map((id) => ({ id, status: id === 2 ? "FAILED" : "SUCCEEDED", trigger_type: "manual", started_at: `2026-12-2${3 + id}T07:00:00Z`, finished_at: `2026-12-2${3 + id}T07:00:40Z` })))));
+}

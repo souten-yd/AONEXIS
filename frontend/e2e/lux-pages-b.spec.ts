@@ -8,7 +8,7 @@
 // 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { demoLogLines, mockApps, mockFiles, mockGitHub, mockRemote, mockWorkflows } from "./support/lux-b-mock";
+import { demoLogLines, mockApps, mockFiles, mockGitHub, mockRemote, mockRunner, mockWorkflows } from "./support/lux-b-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
@@ -258,4 +258,22 @@ test("Workflows: 一覧＋詳細（選ばないときはワークフローの今
   await expect(page.getByTestId("workflows-empty").getByRole("button", { name: "最初のワークフローを作成" })).toBeVisible();
   await expect(page.getByTestId("workflows-empty").getByRole("button", { name: "サンプルから始める" })).toBeVisible();
   await shot(page, "workflows-1920-empty");
+});
+
+test("WorkflowRunner: 広い画面は 入力・実行と出力・契約 の 3 列（実行前も真ん中は空でない）。1440 は 2 列", async ({ page }) => {
+  await mockRunner(page);
+  await pc(page, 2560, 1440);
+  await page.goto("/runner?workflow=1");
+  await expect(page.getByRole("heading", { name: "朝のまとめ" })).toBeVisible();
+  await expect(page.getByTestId("runner-desk")).toHaveAttribute("data-cols", "3");
+  await expect(page.getByTestId("runner-result")).toContainText("まとめ（text）");
+  const box = (await page.getByTestId("runner-desk").boundingBox())!;
+  expect(box.width, "2560 でも中央に細く寄せない").toBeGreaterThan(1500);
+  expect(await noOverflow(page)).toBe(true);
+  await shot(page, "runner-2560");
+  await page.setViewportSize({ width: 1920, height: 1080 }); await shot(page, "runner-1920");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await expect(page.getByTestId("runner-result")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /実行/ }).first()).toBeVisible();
+  await shot(page, "runner-1440");
 });
