@@ -173,6 +173,8 @@
 .hm-act-btn { padding: 6px 12px; min-height: 36px; display: grid; place-items: center; border-radius: 9px; font-size: 12px; font-weight: 600; background: var(--cd-surface); border: 1px solid var(--cd-line); transition: transform var(--t-fast) var(--ease); }
 .hm-act-btn.primary { background: var(--cd-accent); border-color: transparent; color: #fff; } .dark .hm-act-btn.primary { color: #0b1220; }
 .hm-x-btn { width: 36px; height: 36px; display: grid; place-items: center; border-radius: 9px; border: 0; background: transparent; color: var(--cd-ink-3); font-size: 14px; cursor: pointer; }
+/* 指で押せるよう、見た目は変えずに × の押せる範囲だけ広げる（「開く」の側へは広げない） */
+.hm-x-btn { position: relative; } .hm-x-btn::after { content: ""; position: absolute; inset: -8px -10px -8px 0; }
 .hm-act-btn:active { transform: scale(.96); }
 .hm-att-row.leave { opacity: 0; transform: translateX(24px); }
 /* 要対応のカードが狭いとき（PC の 3 列め・タブレット）は、ボタンを札の行へ上げて、題と説明に全幅を使う（『…』で切らない） */

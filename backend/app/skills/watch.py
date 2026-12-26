@@ -181,14 +181,17 @@ def signals(*, include_acked: bool = True) -> list[dict]:
 
 
 def acknowledge(key: str | None = None) -> int:
-    """既読にする（key が None なら全部）。数を返す。"""
+    """既読にする（key が None なら全部。ホームで 1 行にまとめた `sg-…` なら、その中身を全部）。数を返す。"""
     now = time.time()
+    keys = None if key is None else {key}
+    if key and key.startswith("sg-"):
+        keys = {r["key"] for same in _groups() if _group_key(same) == key for r in same}
     done = 0
     with _LOCK:
         data = _read("watch.json")
         rows = dict(data.get("signals") or {})
         for k, row in rows.items():
-            if (key is None or k == key) and not row.get("acked_at"):
+            if (keys is None or k in keys) and not row.get("acked_at"):
                 row["acked_at"] = now
                 done += 1
         _write("watch.json", {**data, "signals": rows})
@@ -381,13 +384,18 @@ def _group_key(rows: list[dict]) -> str:
     return rows[0]["key"] if len(rows) == 1 else "sg-" + hashlib.sha1("\0".join(sorted(r["key"] for r in rows)).encode()).hexdigest()[:12]
 
 
-def notices() -> list[dict]:
-    """ホームの要対応へ出す行。1 つの実行に渡した全部のスキルへ同じ検知が付くので、中身が同じものは 1 行にまとめる。"""
-    out: list[dict] = []
+def _groups() -> list[list[dict]]:
+    """未読の検知。1 つの実行に渡した全部のスキルへ同じ検知が付くので、中身が同じものをまとめる。"""
     groups: dict[tuple, list[dict]] = {}
     for row in signals(include_acked=False):
         groups.setdefault((row["kind"], tuple(sorted(row["details"])), row["count"] if row["kind"] != "integrity" else row["key"]), []).append(row)
-    for same in groups.values():
+    return list(groups.values())
+
+
+def notices() -> list[dict]:
+    """ホームの要対応へ出す行（中身が同じ検知は 1 行）。"""
+    out: list[dict] = []
+    for same in _groups():
         row = same[0]
         names = "・".join(r["skill_name"] for r in same[:3]) + (f" ほか {len(same) - 3} 本" if len(same) > 3 else "")
         top = sorted(row["details"], key=lambda d: -row["details"][d])
@@ -397,7 +405,7 @@ def notices() -> list[dict]:
                  "integrity": f"スキル {row['skill_name']} の中身が変わっていたため無効にした",
                  "rescan_worse": f"スキル {row['skill_name']} は検査の決まりを変えると判定が悪くなった"}[row["kind"]]
         out.append({"key": f"skill:{_group_key(same)}:{int(min(r.get('first_at', 0) for r in same))}"[:80], "level": row["level"], "title": title[:100],
-                    "message": f"{shown}（{row['count']} 回）。{STOPPED.get(row['kind'], '')}診断の「スキル」で確かめて既読にできます",
+                    "message": f"{shown}（{row['count']} 回）。{STOPPED.get(row['kind'], '')}診断の「スキル」で中身を確かめられます。× で既読にします",
                     "to": "/diagnostics#skills", "at": float(row.get("last_at", 0))})
     return out
 

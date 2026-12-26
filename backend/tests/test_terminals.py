@@ -54,6 +54,31 @@ def test_fallback_pty_lifecycle():
     assert all(s["id"] != session["id"] for s in mgr.list_sessions())
 
 
+@pytest.mark.skipif(not tmux_available(), reason="tmux が無い")
+def test_tmux_mouse_is_off_whatever_the_tmux_default_is():
+    """目的: ターミナルの文字を選んでコピーできること（tmux がマウスを取らないこと）。
+    根拠: 2026-12-26 の実測で、tmux 3.8a は mouse の既定が on（3.4 は off）。Mac の画面で、文字を選べず、コピーできず、履歴も送れなかった。
+    対象: feature:terminal, file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。"""
+    def mouse(*value: str) -> str:
+        command = ["set-option", "-t", target, "mouse", *value] if value else ["show-options", "-Av", "-t", target, "mouse"]
+        return subprocess.run(["tmux", *command], check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+
+    mgr = TerminalManager()
+    session = mgr.create_session()
+    target = f"cdterm-{session['id']}"
+    try:
+        assert mouse() == "off"
+        mouse("on")
+        assert mouse() == "on"
+        conn = mgr.open_connection(session["id"], rows=24, cols=80)
+        try:
+            assert mouse() == "off"
+        finally:
+            conn.close()
+    finally:
+        mgr.kill_session(session["id"])
+
+
 def test_terminal_api_requires_permission(client):
     client.cookies.clear()
     assert client.get("/api/v1/terminals").status_code == 401

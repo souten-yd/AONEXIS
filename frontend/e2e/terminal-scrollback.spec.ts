@@ -44,7 +44,7 @@ for (const width of [1280, 320]) {
               }
             });
             const track = page.locator("[data-terminal-history-track]");
-            await expect.poll(() => track.getAttribute("aria-valuemax")).not.toBe("0");
+            await expect.poll(async () => Number(await track.getAttribute("aria-valuemax"))).toBeGreaterThan(1000);
             await track.evaluate((target) => {
               const box = target.getBoundingClientRect();
               const touch = new Touch({ identifier: 2, target, clientX: box.x + 2, clientY: box.y });
@@ -54,7 +54,7 @@ for (const width of [1280, 320]) {
             await screen.hover();
             await page.mouse.wheel(0, -1000000);
             const track = page.locator("[data-terminal-history-track]");
-            await expect.poll(() => track.getAttribute("aria-valuemax")).not.toBe("0");
+            await expect.poll(async () => Number(await track.getAttribute("aria-valuemax"))).toBeGreaterThan(1000);
             // Browsers clamp a single wheel event's delta. Drag the authoritative
             // scrollbar to reach the oldest retained line in one operation.
             const box = (await track.boundingBox())!;

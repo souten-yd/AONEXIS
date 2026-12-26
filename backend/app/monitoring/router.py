@@ -4,7 +4,7 @@ import asyncio
 import platform
 import socket
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 import psutil
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
@@ -305,55 +305,65 @@ def metrics_history(
     user: User = Depends(require_permission("system.view")),
     db=Depends(get_db),
 ):
-    """生24時間、1分平均30日、1時間平均1年を期間に応じて返す。"""
+    """生24時間、1分平均30日、1時間平均1年を期間に応じて返す。
+
+    生の値は本体の中だけにあり、起動し直すと消える。生より前の部分は、残っている 1 分平均で埋める。"""
     cfg = get_config().monitoring
+    cutoff_dt = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     if minutes <= cfg.raw_retention_hours * 60:
-        cutoff = datetime.now(timezone.utc).timestamp() - minutes * 60
-        samples = [
-            {
-                "timestamp": s["timestamp"],
-                "cpu_percent": s["cpu"]["percent"],
-                "memory_percent": s["memory"]["percent"],
-                "gpu_percent": (s.get("gpu") or {}).get("utilization_percent"),
-                "vram_percent": _vram_pct(s),
-                "net_rx_bps": s["io"]["net_rx_bps"],
-                "net_tx_bps": s["io"]["net_tx_bps"],
-            }
-            for s in collector.history
-            if datetime.fromisoformat(s["timestamp"]).timestamp() >= cutoff
-        ]
+        cutoff = cutoff_dt.timestamp()
+        samples = []
+        # 先に写しを取る（測定の側が同時に足すので、そのまま回すと「deque mutated」で落ちることがある）。新しい方から見て、期間を出たら止める。
+        for s in reversed(list(collector.history)):
+            if datetime.fromisoformat(s["timestamp"]).timestamp() < cutoff:
+                break
+            samples.append(
+                {
+                    "timestamp": s["timestamp"],
+                    "cpu_percent": s["cpu"]["percent"],
+                    "memory_percent": s["memory"]["percent"],
+                    "gpu_percent": (s.get("gpu") or {}).get("utilization_percent"),
+                    "vram_percent": _vram_pct(s),
+                    "net_rx_bps": s["io"]["net_rx_bps"],
+                    "net_tx_bps": s["io"]["net_tx_bps"],
+                }
+            )
+        samples.reverse()
         # モバイル向けに最大 600 点へ間引き
         step = max(1, (len(samples) + 599) // 600)
-        return {"resolution": "raw", "samples": samples[::step]}
+        first = datetime.fromisoformat(samples[0]["timestamp"]) if samples else datetime.now(timezone.utc)
+        # 期間の少し前から読む（1 分平均の点でも、線が左の端まで届く）
+        older = _stored(db, MetricMinute, cutoff_dt - timedelta(seconds=90), first)
+        return {"resolution": "raw", "samples": _thin(older, 600) + samples[::step]}
 
-    from datetime import timedelta
-
-    cutoff_dt = datetime.now(timezone.utc) - timedelta(minutes=minutes)
     model = MetricMinute if minutes <= cfg.minute_retention_days * 24 * 60 else MetricHour
-    rows = (
-        db.execute(
-            select(model).where(model.timestamp >= cutoff_dt).order_by(model.timestamp)
-        )
-        .scalars()
-        .all()
-    )
-    step = max(1, (len(rows) + 1999) // 2000)
-    rows = rows[::step]
     return {
         "resolution": "minute" if model is MetricMinute else "hour",
-        "samples": [
-            {
-                "timestamp": r.timestamp.isoformat(),
-                "cpu_percent": r.cpu_percent,
-                "memory_percent": r.memory_percent,
-                "gpu_percent": r.gpu_percent,
-                "vram_percent": r.vram_percent,
-                "net_rx_bps": r.net_rx_bps,
-                "net_tx_bps": r.net_tx_bps,
-            }
-            for r in rows
-        ],
+        "samples": _thin(_stored(db, model, cutoff_dt), 2000),
     }
+
+
+def _thin(rows: list[dict], limit: int) -> list[dict]:
+    return rows[:: max(1, (len(rows) + limit - 1) // limit)]
+
+
+def _stored(db, model, since: datetime, until: datetime | None = None) -> list[dict]:
+    """DB に残した平均。時刻は UTC と分かる形で返す（SQLite は時差の印を落とすので、付け直さないと画面が 9 時間ずれて読む）。"""
+    query = select(model).where(model.timestamp >= since).order_by(model.timestamp)
+    if until is not None:
+        query = query.where(model.timestamp < until)
+    return [
+        {
+            "timestamp": (r.timestamp if r.timestamp.tzinfo else r.timestamp.replace(tzinfo=timezone.utc)).isoformat(),
+            "cpu_percent": r.cpu_percent,
+            "memory_percent": r.memory_percent,
+            "gpu_percent": r.gpu_percent,
+            "vram_percent": r.vram_percent,
+            "net_rx_bps": r.net_rx_bps,
+            "net_tx_bps": r.net_tx_bps,
+        }
+        for r in db.execute(query).scalars()
+    ]
 
 
 def _vram_pct(s: dict) -> float | None:
