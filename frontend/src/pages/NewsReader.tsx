@@ -74,8 +74,8 @@ function SideList({ title, items, testid }: { title: string; items: NewsItem[]; 
         {items.map((it) => (
           <li key={it.id}>
             <ArticleLink item={it} className="nrd-link">
-              <strong>{it.title_ja || it.title}</strong>
-              <span>{it.source} · {relativeTime(it.published_at)}</span>
+              {it.image_url && <img className="nrd-thumb" src={it.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+              <span className="nrd-text"><strong>{it.title_ja || it.title}</strong><span>{it.source} · {relativeTime(it.published_at)}</span></span>
             </ArticleLink>
           </li>
         ))}

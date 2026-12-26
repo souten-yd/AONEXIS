@@ -4,7 +4,7 @@
 import type { ReactNode } from "react";
 import { useAuth } from "../../stores";
 import { DropdownMenu } from "../../components/ui";
-import { IconChevronRight, IconDots, IconPlus, IconSettings, IconTerminal } from "../../components/icons";
+import { IconDots, IconPlus, IconSettings, IconTerminal } from "../../components/icons";
 import { EmptyStage, Lamp, NextList, SectionH, useEscape } from "../lux/kit";
 import { PROTO_LABEL, type Connection, type RemoteStatus } from "./remoteTypes";
 
@@ -67,29 +67,38 @@ export default function RemoteDesk(p: RemoteDeskProps) {
   );
 }
 
+const LAST_KEY = "cd-remote-last";      // 最後につないだ接続先の id（この端末だけ。名前や行き先は入れない）
+
 function Overview({ ordered, status, notices, canConnect, onConnect, onAdd, onSelect }: RemoteDeskProps & { ordered: Connection[]; canConnect: boolean }) {
   const can = useAuth((s) => s.can);
   const self = ordered.find((c) => c.is_self);
   const selfDown = status?.self_connection_configured && status.self_connection_available === false;
+  // 主操作は 1 つ: 最後につないだ先（この端末が覚えている id）。無ければ「この PC の画面」、それも無ければ先頭。
+  const lastId = (() => { try { return Number(localStorage.getItem(LAST_KEY)) || 0; } catch { return 0; } })();
+  const main = ordered.find((c) => c.id === lastId) ?? self ?? ordered[0];
+  const connect = (c: Connection) => { try { localStorage.setItem(LAST_KEY, String(c.id)); } catch { /* 覚えられなくても、つなぐ */ } onConnect(c); };
   return (
     <div className="lb-pane lb-wide lx-enter" data-testid="remote-overview">
       <div className="lb-head">
         <div className="lx-stat" data-size="lg"><span className="k">リモートの今</span><span className="v">{ordered.length}<small>件の接続先</small></span></div>
+        {main && (
+          <div className="lb-acts">
+            <button type="button" className="lx-btn" data-primary="" disabled={!canConnect} onClick={() => connect(main)} aria-label={`${main.name} へ接続`}>
+              <IconScreen />{main.is_self ? "この PC の画面を開く" : `${main.name} へ接続`}
+            </button>
+          </div>
+        )}
       </div>
       <p className="lb-sub"><Lamp tone={canConnect ? (selfDown ? "warn" : "ok") : "warn"} />{canConnect ? (selfDown ? "中継は動いていますが、この PC の RDP が止まっています" : "中継（guacd）は動いています。すぐにつなげます") : "中継（guacd）が動いていないので、いまはつなげません"}</p>
       <div className="grid gap-3 empty:hidden">{notices}</div>
       <div className="lb-cols" data-even="">
-        <section className="lx-section" aria-label="すぐつなぐ">
-          <SectionH>すぐつなぐ</SectionH>
-          <div className="lb-tiles">
-            {(self ? [self, ...ordered.filter((c) => !c.is_self).slice(0, 3)] : ordered.slice(0, 4)).map((c) => (
-              <button key={c.id} type="button" className="lb-tile" data-row="" disabled={!canConnect} onClick={() => onConnect(c)} aria-label={`${c.name} へ接続`}>
-                <span className="lb-mark"><IconScreen /></span>
-                <span className="min-w-0 flex-1"><span className="lb-row-t">{c.name}</span><span className="lb-row-s">{c.is_self ? "この PC の画面" : `${PROTO_LABEL[c.protocol] ?? c.protocol} · ${where(c)}`}</span></span>
-                <span className="text-[12.5px] font-semibold text-accent-700 dark:text-accent-300">接続</span><IconChevronRight className="text-zinc-500" />
-              </button>
-            ))}
-          </div>
+        <section className="lx-section" aria-label="ここでできること">
+          <SectionH>ここでできること</SectionH>
+          <ul className="lx-empty-can" style={{ borderTop: 0, paddingTop: 0, margin: 0 }}>
+            <li>この PC の画面を、ブラウザからそのまま操作する。</li>
+            <li>ほかの機械へ RDP・VNC・SSH でつなぐ。</li>
+            <li>パスワードは預かったまま使い、画面には出しません。</li>
+          </ul>
         </section>
         <section className="lx-section" aria-label="次の一手">
           <SectionH>次の一手</SectionH>
