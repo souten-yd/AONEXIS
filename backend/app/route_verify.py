@@ -94,7 +94,7 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/news/cpu_llm.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（モデルの取得は egress の pinned_stream_sync）",
     "backend/app/simbench/ocr_cpu.py": "宛先は 127.0.0.1 の CPU 用 llama-server だけ（講座の --ocr-device cpu。取得はしない）",
     "backend/app/workflows/chat_persist.py": "宛先は 127.0.0.1 の llama.cpp の /slots だけ",
-    "backend/app/workflows/searxng.py": "宛先は同じ機械の SearXNG の healthz",
+    "backend/app/workflows/searxng.py": "宛先は同じ機械の検索の窓口（SearXNG・RustXNG）の healthz",
     "backend/app/maintenance/sandbox.py": "宛先は 127.0.0.1（箱のゲートウェイ・本体の health）だけ",
     "backend/app/maintenance/sandbox_gateway.py": "箱からの中継。宛先はホストの loopback のゲートウェイ・MCP だけ（外部は中継が断つ）",
     "backend/app/skills/scan/llm.py": "宛先は本番の LLM ゲートウェイ（loopback）で、cloud:・auto・空のモデルは送る直前に断る（require_local_model）。機密の印つき",

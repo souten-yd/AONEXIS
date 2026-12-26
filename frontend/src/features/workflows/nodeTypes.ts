@@ -796,7 +796,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     fields: [
       { key: "query", label: "検索クエリ", type: "text", hint: TEMPLATE_HINT },
       { key: "engine", label: "エンジン", type: "select", options: [{ value: "duckduckgo", label: "DuckDuckGo（キー不要）" }, { value: "searxng", label: "SearXNG（自前/公開）" }] },
-      { key: "searxng_url", label: "SearXNG URL", type: "text", placeholder: "http://127.0.0.1:8888", showIf: { key: "engine", value: "searxng" }, hint: "空ならローカル既定（./deck.sh searxng で導入・停止中は自動起動）" },
+      { key: "searxng_url", label: "SearXNG URL", type: "text", placeholder: "http://127.0.0.1:8888", showIf: { key: "engine", value: "searxng" }, hint: "空ならローカル既定（./deck.sh searxng で導入・停止中は自動起動。設定で検索の窓口に RustXNG を選んでいれば RustXNG）" },
       { key: "categories", label: "カテゴリ（任意）", type: "text", placeholder: "general, science, news", showIf: { key: "engine", value: "searxng" } },
       { key: "max_results", label: "件数", type: "number", placeholder: "8" },
     ],
@@ -815,7 +815,7 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
       { key: "shape", label: "結果の形", type: "select", options: [{ value: "", label: "自動" }, ...RESEARCH_SHAPES.filter((shape) => shape.id !== "auto").map((shape) => ({ value: shape.id, label: `${shape.label}（${shape.note}）` }))] },
       { key: "sources", label: "調査ソース", type: "text", placeholder: "web,academic,github,direct", hint: "web / academic / github / direct / rag / knowledge / local_code / patent / market。arxiv・crossref・local は旧設定として自動移行" },
       { key: "web_engine", label: "Web エンジン", type: "select", options: [{ value: "searxng", label: "SearXNG（推奨・ローカル）" }, { value: "duckduckgo", label: "DuckDuckGo（予備）" }] },
-      { key: "searxng_url", label: "SearXNG URL", type: "text", showIf: { key: "web_engine", value: "searxng" }, hint: "空ならローカル既定" },
+      { key: "searxng_url", label: "SearXNG URL", type: "text", showIf: { key: "web_engine", value: "searxng" }, hint: "空ならローカル既定（設定で検索の窓口に RustXNG を選んでいれば RustXNG）" },
       { key: "categories", label: "SearXNGカテゴリ", type: "text", placeholder: "general,science,news", showIf: { key: "web_engine", value: "searxng" }, hint: "general / science / news / it などをカンマ区切り" },
       { key: "collection", label: "RAGコレクション", type: "text", placeholder: "docs", hint: "sources に rag を含む場合に使用" },
       { key: "project_path", label: "ローカルコードプロジェクト", type: "text", placeholder: "/home/user/project", hint: "sources に local_code を含む場合に使用。files.allowed_roots配下のみ・コードは実行しません" },

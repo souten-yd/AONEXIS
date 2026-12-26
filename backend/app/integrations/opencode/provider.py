@@ -674,7 +674,7 @@ _COMMAND_SEPARATORS = ("", " ", ";", "&", "|", "(", "\t")
 # 開発と確認はサンドボックスとミラー（./deck.sh sandbox）、検証用インスタンス（./deck.sh e2e）で行う。
 _FORBIDDEN_DECK_COMMANDS = (
     "start", "service", "stop", "restore", "database", "admin", "passwd", "reset-totp",
-    "enable-desktop", "disable-desktop", "feature", "plugin", "update-prepare", "searxng",
+    "enable-desktop", "disable-desktop", "feature", "plugin", "update-prepare", "searxng", "rustxng",
 )
 
 

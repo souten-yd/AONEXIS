@@ -264,14 +264,14 @@ def test_health_command_cannot_write_and_is_stopped_in_time(tmp_path):
 @pytest.mark.parametrize("ending", ["exit", "timeout"])
 def test_health_command_leaves_no_detached_child(ending):
     """start_new_session の子は、命令と別の組になるので、組をまとめて止めても残っていた。"""
-    import psutil
+    from app.platforms.base import processes
 
     mark = f"{40000 + os.getpid() % 10000}.5"         # 自分が起こした子だけを見分ける秒数
     code = (f"import subprocess, time; subprocess.Popen(['/bin/sleep', '{mark}'], start_new_session=True);"
             f"time.sleep({2 if ending == 'exit' else 60})")
 
-    def left() -> list[psutil.Process]:
-        return [p for p in psutil.process_iter(["cmdline"]) if p.info["cmdline"] == ["/bin/sleep", mark]]
+    def left() -> list:
+        return [p for p in processes("cmdline") if p.info["cmdline"] == ["/bin/sleep", mark]]
 
     try:
         if ending == "exit":

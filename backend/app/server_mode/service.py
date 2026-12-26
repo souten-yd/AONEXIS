@@ -22,6 +22,7 @@ from pathlib import Path
 from app.config import data_dir, isolated
 from app.display_power import service as display
 from app.platforms import host
+from app.platforms.base import processes
 
 HELPER_PATH = display.HELPER_PATH
 SUDO_PATH = display.SUDO_PATH
@@ -95,7 +96,7 @@ def ram_snapshot(top: int = 8) -> dict:
 
     vm = psutil.virtual_memory()
     groups: dict[str, list[int]] = {}
-    for proc in psutil.process_iter(["name", "memory_info"]):
+    for proc in processes("name", "memory_info"):
         try:
             rss = proc.info["memory_info"].rss
         except (psutil.Error, AttributeError, TypeError):

@@ -6,7 +6,7 @@ import platform
 import shutil
 import signal
 import subprocess
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -35,6 +35,21 @@ class SignalOrigin:
     signo: int
     pid: int | None = None
     uid: int | None = None
+
+
+def processes(*attrs: str) -> Iterator[Any]:
+    """動いているプロセス（psutil.Process）を 1 つずつ。attrs は .info に入る。
+
+    psutil.process_iter(attrs) と違い、読めないものは飛ばして続ける。macOS では、終わりかけのプロセスの引数や名前を読むと SystemError に
+    なることがあり（2026-12-26 に再現。約 1 万回に 2 回）、そのままだと 1 つのために一覧の全部が読めなくなる。"""
+    import psutil
+
+    for proc in psutil.process_iter():
+        try:
+            proc.info = proc.as_dict(attrs)
+        except (psutil.Error, OSError, SystemError):
+            continue
+        yield proc
 
 
 class HostPlatform:
@@ -270,16 +285,7 @@ class HostPlatform:
 
     def pids_with_argument(self, text: str) -> list[int]:
         """起動の引数に text を含むプロセス。"""
-        import psutil
-
-        found = []
-        for proc in psutil.process_iter():
-            try:
-                if any(text in item for item in proc.cmdline()):
-                    found.append(proc.pid)
-            except (psutil.Error, OSError):
-                continue
-        return found
+        return [proc.pid for proc in processes("cmdline") if any(text in item for item in proc.info["cmdline"] or ())]
 
     def rss(self, pid: int) -> int:
         """プロセスが使っている RAM（バイト）。読めなければ 0。"""

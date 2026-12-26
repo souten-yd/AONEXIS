@@ -56,7 +56,7 @@ def web(monkeypatch):
             raise state.registered
         return state.registered
 
-    async def ensure_running(base):
+    async def ensure_running(base, window):
         return None
 
     monkeypatch.setattr(platforms, "host", MacPlatform())

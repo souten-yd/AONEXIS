@@ -447,7 +447,7 @@ def _podman_pod(store: mac_supervisor.Store, verb: str, rest: list[str]) -> int:
             for pid in seatbelt.members(store.box(box)):
                 try:
                     print(pid, " ".join(psutil.Process(pid).cmdline()))
-                except (psutil.Error, OSError):
+                except (psutil.Error, OSError, SystemError):      # 終わりかけのものは、macOS では SystemError になることがある
                     print(pid, "?")
         return 0
     if verb == "ps":

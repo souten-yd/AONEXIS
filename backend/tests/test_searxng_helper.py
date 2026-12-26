@@ -1,11 +1,14 @@
-"""SearXNG 連携ヘルパーのテスト。"""
+"""検索の窓口（SearXNG・RustXNG）の起動・停止・待ちのテスト。RustXNG だけの決まりは test_rustxng.py。"""
 import asyncio
+
+import pytest
 
 
 def _reset_cache():
     from app.workflows import searxng
 
-    searxng._url_cache = (0.0, "")
+    for window in searxng.WINDOWS:
+        window.url_cache = (0.0, "")
 
 
 def test_resolve_url_defaults_to_local():
@@ -19,8 +22,9 @@ def test_resolve_url_defaults_to_local():
     assert asyncio.run(resolve_url("  http://192.168.1.5:8888/  ")) == "http://192.168.1.5:8888"
 
 
-def test_default_url_autodetects_registered_app(client):
-    """管理アプリ「SearXNG」の web_port から既定 URL を自動検出する。
+@pytest.mark.parametrize("name", ["SearXNG", "RustXNG"])
+def test_default_url_autodetects_registered_app(client, name):
+    """管理アプリ「SearXNG」「RustXNG」の web_port から既定 URL を自動検出する。もう一方の窓口の番号とは混ざらない。
 
     web.search / チャット検索 / Deep Research / warmup は全て resolve_url("") を
     通るため、ここが正しければ呼び出し経路間で URL の不整合は起きない。
@@ -29,10 +33,11 @@ def test_default_url_autodetects_registered_app(client):
     from app.models import ManagedApplication
     from app.workflows import searxng
 
+    window, other = searxng.WINDOWS if name == "SearXNG" else reversed(searxng.WINDOWS)
     db = SessionLocal()
     try:
         app = ManagedApplication(
-            name="SearXNG", application_type="shell_script",
+            name=name, application_type="shell_script",
             script_path="/tmp/run.sh", web_port=8890,
         )
         db.add(app)
@@ -42,10 +47,11 @@ def test_default_url_autodetects_registered_app(client):
         db.close()
     try:
         _reset_cache()
-        assert searxng.default_url_sync() == "http://127.0.0.1:8890"
-        assert asyncio.run(searxng.resolve_url("")) == "http://127.0.0.1:8890"
+        assert searxng.default_url_sync(window) == "http://127.0.0.1:8890"
+        assert asyncio.run(searxng.resolve_url("", window)) == "http://127.0.0.1:8890"
         # TTL キャッシュが効く（DB を消しても直後は同じ値）
-        assert searxng.default_url_sync() == "http://127.0.0.1:8890"
+        assert searxng.default_url_sync(window) == "http://127.0.0.1:8890"
+        assert searxng.default_url_sync(other) == other.default_url
     finally:
         db = SessionLocal()
         try:
@@ -75,7 +81,8 @@ def test_ensure_running_noop_for_remote_and_unregistered():
     asyncio.run(ensure_running("http://127.0.0.1:59999"))
 
 
-def test_idle_check_stops_regardless_of_starter(monkeypatch):
+@pytest.mark.parametrize("name", ["searxng", "rustxng"])
+def test_idle_check_stops_regardless_of_starter(monkeypatch, name):
     """起動元を問わずアイドル停止する。利用時刻不明時は猶予を仕切り直す。"""
     import time
 
@@ -85,23 +92,29 @@ def test_idle_check_stops_regardless_of_starter(monkeypatch):
         return True
 
     stopped = {"n": 0}
+    window = next(w for w in searxng.WINDOWS if w.app_name == name)
+
+    def stop(which):
+        assert which is window
+        stopped["n"] += 1
+
     monkeypatch.setattr(searxng, "_alive", alive_true)
-    monkeypatch.setattr(searxng, "_stop_registered_app", lambda: stopped.__setitem__("n", stopped["n"] + 1))
+    monkeypatch.setattr(searxng, "_stop_registered_app", stop)
 
     # 利用時刻不明（backend再起動直後）→ 停止せず猶予を仕切り直す
-    monkeypatch.setattr(searxng, "_started_by_us", False)
-    monkeypatch.setattr(searxng, "_last_used", 0.0)
-    assert asyncio.run(searxng._idle_check_once()) is False
-    assert searxng._last_used > 0.0  # 猶予起点がセットされる
+    monkeypatch.setattr(window, "started_by_us", False)
+    monkeypatch.setattr(window, "last_used", 0.0)
+    assert asyncio.run(searxng._idle_check_once(window=window)) is False
+    assert window.last_used > 0.0  # 猶予起点がセットされる
     assert stopped["n"] == 0
 
     # 直近利用あり → 停止しない
-    monkeypatch.setattr(searxng, "_last_used", time.time())
-    assert asyncio.run(searxng._idle_check_once()) is False
+    monkeypatch.setattr(window, "last_used", time.time())
+    assert asyncio.run(searxng._idle_check_once(window=window)) is False
     assert stopped["n"] == 0
 
     # アイドル閾値超過 → 起動元を問わず停止
-    monkeypatch.setattr(searxng, "_last_used", time.time() - searxng.IDLE_STOP_MINUTES * 60 - 1)
-    assert asyncio.run(searxng._idle_check_once()) is True
+    monkeypatch.setattr(window, "last_used", time.time() - searxng.IDLE_STOP_MINUTES * 60 - 1)
+    assert asyncio.run(searxng._idle_check_once(window=window)) is True
     assert stopped["n"] == 1
-    assert searxng._started_by_us is False
+    assert window.started_by_us is False

@@ -1,6 +1,8 @@
 """OS との窓口（app/platforms）。どの OS でも同じ形で答え、使えない口は例外でなく「無い」を返す。"""
 from __future__ import annotations
 
+import os
+import subprocess
 import sys
 
 import psutil
@@ -86,3 +88,36 @@ def test_shell_idle_requires_a_live_shell_without_children(monkeypatch):
 
     monkeypatch.setattr(psutil, "Process", denied)
     assert not mac.shell_idle(123)
+
+
+def test_one_unreadable_process_does_not_hide_the_others(monkeypatch):
+    """目的: 読めないプロセスが 1 つあっても、プロセスの一覧（監視・負荷の記録・RAM の内訳・引数での検索）が残りを出す。
+    根拠: 2026-12-26 Mac の全試験で、終わりかけのプロセスの引数を読んだ psutil が SystemError を投げ、一覧の全体が止まった（約 1 万回に 2 回）。
+    対象: platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。"""
+    from app.diagnostics import recorder
+    from app.monitoring import router
+    from app.platforms.base import processes
+    from app.server_mode import service
+
+    code = "import time; time.sleep(60)  # seen-by-argument"
+    bad, good = (subprocess.Popen([sys.executable, "-I", "-c", code]) for _ in range(2))
+    try:
+        for name in ("cmdline", "name"):
+            real = getattr(psutil.Process, name)
+
+            def broken(self, _real=real):
+                if self.pid == bad.pid:
+                    raise SystemError("returned a result with an exception set")
+                return _real(self)
+            monkeypatch.setattr(psutil.Process, name, broken)
+        pids = {p.pid for p in processes("pid", "name", "cmdline")}
+        assert good.pid in pids and os.getpid() in pids and bad.pid not in pids
+        found = HostPlatform().pids_with_argument("seen-by-argument")
+        assert good.pid in found and bad.pid not in found
+        assert recorder.memory_sample()["top"] and service.ram_snapshot()["top"] and router.top_processes(limit=5, user=None)
+        table = host.process_table()
+        assert table is None or good.pid in {pid for pid, _ in table}
+    finally:
+        for child in (bad, good):
+            child.kill()
+            child.wait()

@@ -112,12 +112,12 @@ def test_install_all_in_a_category_runs_one_job(admin_client, monkeypatch):
 
 
 def test_search_category_lists_the_search_components(monkeypatch, tmp_path):
-    """検索と収集に、検索エンジン（SearXNG）・本文抽出・JS ページ用のブラウザが並ぶ。
+    """検索と収集に、検索エンジン（SearXNG・RustXNG）・本文抽出・JS ページ用のブラウザが並ぶ。
     robots.txt の解析は本体の判定（web_collector/robots）だけで、導入する部品ではない（2026-12-26。本番で一度も導入されず、簡易な解析と 2 つあった）。
     根拠: 2026-11-21 利用者「まとめて導入するのはこの検索機能に関する部分のこと。チェックを付けて一括導入でもいい」。"""
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path)
     ids = {fid for fid in registry.KNOWN_FEATURES if registry.category(fid) == "search"}
-    assert ids == {"searxng", "web-extract", "web-browser", "playwright-browsers", "system-ocr"}
+    assert ids == {"searxng", "rustxng", "web-extract", "web-browser", "playwright-browsers", "system-ocr"}
 
 
 def test_searxng_is_managed_by_its_setup_script_and_not_uninstalled_here(monkeypatch, tmp_path):

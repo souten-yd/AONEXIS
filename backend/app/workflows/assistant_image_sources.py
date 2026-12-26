@@ -251,7 +251,7 @@ async def retain_web_search(conv_id: str, assistant_id: str, query: str,
         if any(item["id"] == ref["id"] for item in refs):
             continue
         registered = await asyncio.to_thread(_web_reference, conv_id, {
-            "title": str(hit.get("title") or "画像の出典")[:240], "url": source_url, "source": "SearXNG",
+            "title": str(hit.get("title") or "画像の出典")[:240], "url": source_url, "source": str(hit.get("source") or "SearXNG"),
         })
         if registered:
             ref["reference_id"] = registered[0]["reference_id"]

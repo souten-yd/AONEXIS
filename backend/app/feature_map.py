@@ -200,7 +200,7 @@ FEATURES: tuple[Feature, ...] = (
     _f("web-egress", "外への取得（Web 収集）", "core", "外への HTTP の関所（egress・SSRF の守り）と Web の取得・抽出・サイトの巡回",
        api=["/web-collector"],
        code=[_B + "web_collector/**", _F + "api/webCollector.ts", _F + "features/knowledge/web/**", _F + "features/settings/WebReadingSettings.tsx"], docs=["PLAN-web-collector.md", "HANDOFF-web-collector.md", "research-web-collector.md"],
-       addons=["web-*", "searxng", "playwright-browsers", "system-ocr"]),
+       addons=["web-*", "searxng", "rustxng", "playwright-browsers", "system-ocr"]),
 )
 
 

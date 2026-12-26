@@ -76,7 +76,7 @@ def _collect(site, path, **kw):
 def test_js_page_is_rendered_by_the_browser_when_the_feature_is_enabled(site, monkeypatch):
     monkeypatch.setattr(browser, "is_enabled", lambda: True)
     page = _collect(site, "/spa")
-    assert page["status"] == "success" and page["fetch_method"] == "browser", page
+    assert page["status"] == "success" and page["fetch_method"] == "browser", (page["warnings"], page["error"])
     assert "gallium nitride" in page["markdown"]
     assert page["browser"]["peak_rss_mb"] > 0 and page["js_check"]["needs_js"]
 
@@ -116,7 +116,7 @@ def test_robots_denied_page_is_not_opened_in_the_browser(site, monkeypatch):
 def test_login_page_stops_with_a_reason(site, monkeypatch):
     monkeypatch.setattr(browser, "is_enabled", lambda: True)
     page = _collect(site, "/login")
-    assert page["status"] == "login_required" and "ログイン" in page["error"]
+    assert page["status"] == "login_required" and "ログイン" in page["error"], (page["status"], page["warnings"], page["error"])
 
 
 def test_read_page_uses_the_browser_for_js_pages(site, monkeypatch):

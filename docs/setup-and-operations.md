@@ -28,6 +28,7 @@ Each table carries both languages; the full list of settings is in the example c
 | `./deck.sh database <status\|postgresql\|sqlite>` | 使う DB を見る・切り替える / inspect or switch the database |
 | `./deck.sh enable-desktop` | この PC の画面をブラウザから使えるようにする（xrdp と guacd）。`--active` で今の画面を共有 / headless remote desktop through xrdp and guacd; `--active` shares the current session |
 | `./deck.sh searxng` | Deep Research 用の SearXNG を入れる / install SearXNG for Deep Research |
+| `./deck.sh rustxng` | SearXNG の代わりに選べる RustXNG を入れる（使うには設定で検索の窓口に選ぶ。`docs/research-rustxng.md`） / install RustXNG, an optional alternative to SearXNG; select it in Settings |
 | `./deck.sh sandbox` | AI の担い手に渡す作業用の箱。認証情報は渡さない / a box for agents to work in, with no credentials passed in |
 | `./deck.sh test` | backend の試験を流す / run the backend test suite |
 | `./deck.sh dev-check` | 変更が通るべき検査をまとめて流す / the checks a change has to pass |

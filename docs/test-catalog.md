@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 552 ファイル、6626 テスト（目的の未記入 7 ファイル）
-- E2E: 239 spec、639 テスト
+- backend: 553 ファイル、6645 テスト（目的の未記入 7 ファイル）
+- E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
 
@@ -776,6 +776,7 @@
 - `test_a_failing_release_is_announced_at_most_twice` — 5 分ごとの確認を 1 日分くり返しても、始めるのも失敗を知らせるのも 2 回まで。2 回目に、もう自動では試さないと伝える。
 - `test_the_result_written_after_the_restart_is_still_reported` — 目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
 - `test_an_isolated_copy_updates_itself_only_when_chosen` — 目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
+- `test_the_startup_runs_the_loop_only_where_updates_are_allowed` — 目的: 更新を許した起動では、起動の処理が自動更新の繰り返しを実際に始める。検証用の起動では始めない。
 - `test_the_last_check_is_kept_for_the_screen` — 目的: 自動の更新が本当に確かめているかを、画面で分かるようにする。根拠: 2026-11-20 と 2026-12-26 の利用者
 
 ### backend/tests/test_aux_model_platforms.py
@@ -2897,7 +2898,7 @@
 - `test_broken_library_asks_for_reinstall`
 - `test_update_check_compares_with_pypi`
 - `test_install_all_in_a_category_runs_one_job`
-- `test_search_category_lists_the_search_components` — 検索と収集に、検索エンジン（SearXNG）・本文抽出・JS ページ用のブラウザが並ぶ。
+- `test_search_category_lists_the_search_components` — 検索と収集に、検索エンジン（SearXNG・RustXNG）・本文抽出・JS ページ用のブラウザが並ぶ。
 - `test_searxng_is_managed_by_its_setup_script_and_not_uninstalled_here`
 - `test_browser_is_this_pcs_chrome_and_nothing_is_downloaded` — Web 収集のブラウザは、この PC の Chrome を使う（Playwright 用の Chromium を別に入れない）。
 - `test_install_only_the_checked_features`
@@ -3898,6 +3899,8 @@
 - `test_unknown_specifiers_are_refused`
 - `test_restart_policies`
 - `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
+- `test_a_missing_folder_is_counted_and_given_up` — 目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
+- `test_launchd_stops_retrying_a_missing_folder` — 目的・根拠: 上の試験と同じ。対象: 本物の launchd。評価: 回数の上限に達した後、もう起動を予約していない（上限を 1 にして待ちを短くする）。
 - `test_only_our_services_are_accepted`
 - `test_start_replace_and_stop_for_real`
 - `test_a_crash_is_reported`
@@ -6251,6 +6254,7 @@
 - `test_linux_runs_systemctl_without_a_shell`
 - `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
 - `test_shell_idle_requires_a_live_shell_without_children`
+- `test_one_unreadable_process_does_not_hide_the_others` — 目的: 読めないプロセスが 1 つあっても、プロセスの一覧（監視・負荷の記録・RAM の内訳・引数での検索）が残りを出す。
 
 ### backend/tests/test_playwright_browsers_feature.py
 
@@ -7771,6 +7775,26 @@
 - `test_local_only_transport_ignores_proxy_and_never_follows_redirect` — A redirect cannot forward a confidential request to another destination.
 - `test_managed_chat_tokenizer_is_guarded_before_post`
 
+### backend/tests/test_rustxng.py
+
+目的: RustXNG（SearXNG と同じ形で答える検索エンジン）の導入・設定・検索。 目的: - 導入: 版と SHA-256 の合う実行ファイルだけが置かれ、合わなければ何も残らないこと。 - 設定: 「検索サイトの結果の画面も読む」は既定で切。管理者だけが変えられ、変えたら TOML が書き直され、動いていれば起動し直すこと。 - 検索: 選んだときだけ RustXNG へ聞き、名前が出典とエラーに出て、切の設定を検索の側から素通りできないこと。 根拠: 2026-12-25 利用者「SearXNGよりRustXNGの方がいいとかあるか？評価して。」「画面を読む機能を設定できるようにし、規定OfFとしておいて」。 結果の画面の自動取得を規約で禁じているサイトがある（docs/research-rustxng.md）。何も選んでいない利用者の動きは変えない （そちらは test_macos_ai・test_offline_research・test_searxng_helper が同じ期待値のまま見る）。 対象: file:backend/app/features/rustxng.py, file:backend/app/workflows/searxng.py, file:backend/app/workflows/research_tools.py, file:scripts/setup-rustxng.sh, api:PUT /api/v1/features/rustxng/settings 評価: 本物の RustXNG は使わない（取得していない）。偽の実行ファイルと手元の HTTP サーバーで、置かれた物・渡した設定・届いた問い合わせを見る。
+
+- `test_setup_pins_the_official_version_and_hashes` — 目的: 取りに行く版・場所・SHA-256 が、確かめた値から黙って変わらないこと。対象: setup-rustxng.sh・registry の pinned。
+- `test_setup_leaves_nothing_when_the_file_does_not_match` — 目的: すり替わった物・途中で切れた物・無かった物を、置きも動かしもしないこと。評価: 失敗で終わり、導入先は空、登録もされない。
+- `test_setup_installs_once_and_registers` — 目的: 合う物は置かれ、既定の設定（画面を読まない・この機械からだけ）で登録され、2 度目は取りに行かないこと。
+- `test_automatic_updates_do_not_fetch_it` — 目的: 取りに行くのは利用者が押したときだけであること。対象: 毎日の自動更新の対象。評価: 版を固定した機能は外れ、ほかは残る。
+- `test_reading_pages_is_off_unless_clearly_on` — 目的: 何も選んでいない・設定が読めない・形が違うときは、画面を読まないこと。評価: 窓口は SearXNG、TOML に検索元の指定が無い。
+- `test_the_setting_rewrites_the_config_and_restarts` — 目的: 入切がすぐ効くこと。評価: 動いていれば止めてから新しい設定で起動し、止まっていれば止まったまま。
+- `test_a_failed_restart_is_reported_and_never_keeps_the_old_config_running` — 目的: 切にしたのに前の設定のまま動き続けることを、黙って見過ごさないこと。
+- `test_it_does_not_start_when_the_config_cannot_be_written` — 目的: 設定を書けないとき、前の設定（画面を読む）のまま起動しないこと。対象: _start_registered_app。評価: OS に起動を頼まず、理由を返す。
+- `test_only_administrators_can_change_it` — 目的: 規約に関わる設定を、管理者だけが変えられること。評価: ほかの役割は 403。知らない項目・真偽でない値・未導入の窓口は 422 で、設定は変わらない。断った変更も監査に残る。
+- `test_the_chosen_window_answers_and_is_named` — 目的: 選んだ窓口へ、SearXNG と同じ形で聞き、出典に実際の名前が付くこと。対象: engine_search・画像の検索。評価: 届いた問い合わせと結果。
+- `test_the_off_setting_cannot_be_bypassed_from_a_search` — 目的: 画面を読まない設定を、検索元の名指し（engines・検索の語の !bing）で素通りさせないこと。
+- `test_a_site_filter_keeps_only_that_site` — 目的: site: で場所を絞る検索（官公庁の資料・特許の番号探し・掲示板）に、頼んでいない場所の結果を混ぜないこと。
+- `test_a_failure_names_the_window_and_does_not_switch` — 目的: RustXNG を選んだ Mac で、つながらないときに検索の語を黙って DuckDuckGo へ送らず、失敗に実際の窓口の名前が出ること。
+- `test_the_name_reaches_the_sources_of_a_report` — 目的: 出典の一覧に、実際に使った窓口の名前が出ること。対象: run_search_tool・research_intent。評価: RustXNG の結果だけに名前が付き、ほかは web。
+- `test_warmup_starts_the_chosen_window` — 目的: 先読みの起動が、選んだ窓口に向くこと。評価: 返る URL と、起動を頼んだ窓口。
+
 ### backend/tests/test_samplebook_chat.py
 
 目的: サンプルブック API と Chat アシスタント API のテスト。
@@ -7852,10 +7876,10 @@
 
 ### backend/tests/test_searxng_helper.py
 
-目的: SearXNG 連携ヘルパーのテスト。
+目的: 検索の窓口（SearXNG・RustXNG）の起動・停止・待ちのテスト。RustXNG だけの決まりは test_rustxng.py。
 
 - `test_resolve_url_defaults_to_local`
-- `test_default_url_autodetects_registered_app` — 管理アプリ「SearXNG」の web_port から既定 URL を自動検出する。
+- `test_default_url_autodetects_registered_app` — 管理アプリ「SearXNG」「RustXNG」の web_port から既定 URL を自動検出する。もう一方の窓口の番号とは混ざらない。
 - `test_is_local_detection`
 - `test_ensure_running_noop_for_remote_and_unregistered` — リモート URL は何もしない。未登録環境でも例外を出さない（検索側のエラーに任せる）。
 - `test_idle_check_stops_regardless_of_starter` — 起動元を問わずアイドル停止する。利用時刻不明時は猶予を仕切り直す。
@@ -10879,6 +10903,13 @@
 
 - 機能と拡張: Playwright のブラウザ（${width}px）
 
+### frontend/e2e/settings-rustxng.spec.ts
+
+目的: 目的: 機能と拡張の RustXNG の行で、検索の窓口と「検索サイトの結果の画面も読む」（既定は切）を変えられること。 未導入なら設定を出さず「導入」だけを出すこと。規約の注意と、切のときに見つからないことの説明が出ること。 固定している版が入っていれば「更新」を出さないこと。320px・1280px とも横にはみ出さない。 根拠: 2026-12-25 利用者「画面を読む機能を設定できるようにし、規定OfFとしておいて」。結果の画面の自動取得を規約で禁じているサイトがある（docs/research-rustxng.md）。 API は page.route で模擬する（GitHub から何も取得しない。本物の API は backend/tests/test_rustxng.py）。 対象: feature:features-registry, api:PUT /api/v1/features/rustxng/settings
+
+- 機能と拡張: RustXNG の窓口と、画面を読む設定（${width}px）
+- 機能と拡張: 未導入の RustXNG は導入だけを出し、反映の失敗は理由を出す
+
 ### frontend/e2e/settings-search-tools.spec.ts
 
 目的: 機能と拡張の「検索と収集」: Web 本文抽出（resiliparse）の導入ボタン、取得先の設定（特許庁 API を含む）への入口、 分類ごとの「まとめて導入」。導入・まとめて導入は PyPI / npm から取得するので、ここでは押さない（見える・押せることまで）。 根拠: 2026-11-21 利用者「必要なコードやプラグインは、機能と拡張に導入ボタンと更新ボタンを付けて、個別管理・一括導入・更新」 「特許庁などからデータをダウンロードする API の設定はどこ？見当たらない」。 */
@@ -11232,8 +11263,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 791・試験 7265・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
-- 対象が消えた試験（統廃合の候補）: 209 件
+- 試験ファイル 793・試験 7286・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11341,6 +11372,7 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。`（ファイルが無い）
@@ -11458,8 +11490,8 @@
 | `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 15 |
-| `features-registry` | 12 | 27 |
+| `diagnostics` | 3 | 17 |
+| `features-registry` | 13 | 28 |
 | `files` | 4 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
@@ -11474,17 +11506,17 @@
 | `patents` | 1 | 9 |
 | `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 21 |
-| `remote` | 2 | 3 |
+| `remote` | 2 | 4 |
 | `route-map` | 0 | 2 |
-| `self-update` | 7 | 116 |
-| `settings` | 2 | 22 |
+| `self-update` | 7 | 117 |
+| `settings` | 2 | 23 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 3 | 16 |
-| `workflows` | 35 | 86 |
+| `workflows` | 35 | 87 |
 
 試験の無い機能: `memory`
 
