@@ -148,9 +148,25 @@ export default function NewsPage() {
           home.isLoading ? <div className="nw-skel" aria-busy="true" aria-label="読み込み中" style={{ minHeight: 320 }} /> : home.isError || !home.data ? (
             <p role="alert" className="nw-note">放送を読み込めませんでした。</p>
           ) : home.data.sections.every((s) => s.items.length === 0) && !home.data.onair ? (
-            <div className="nw-empty">
+            <div className="nw-empty" data-testid="news-empty">
               <p>まだ記事がありません。</p>
               <button type="button" className="nw-btn on" onClick={runRefresh} disabled={refresh.isPending}>今すぐ取得する</button>
+              {pc && (
+                /* PC の空の姿: 次の一手と、ここでできること */
+                <div className="nwd-empty">
+                  <p>取得先（RSS・GitHub の Release・フォーラムなど）から記事を集め、チャンネルごとの紙面にします。最初の取得には少し時間がかかります。</p>
+                  <div className="nwd-empty-acts">
+                    <Link to="/news/sources" className="nw-btn">取得先を選ぶ</Link>
+                    <Link to="/settings/news" className="nw-btn">デザインと取るタイミング</Link>
+                    {!linked && <Link to="/settings/news?tab=hub" className="nw-btn">Noesis とつなぐ</Link>}
+                  </div>
+                  <ul>
+                    <li>トップの見出し・いま／今日／今週の紙面（デザインは 5 種）</li>
+                    <li>英語の記事は、要約と訳をつけて中で読めます</li>
+                    <li>全文・意味での検索、日付ごとのアーカイブ、保存</li>
+                  </ul>
+                </div>
+              )}
             </div>
           ) : design !== "broadcast" ? (
             <DesignHome design={design} home={home.data} prefs={prefs} onTopic={pickTopic} onOpen={(id) => act.mutate({ id, action: "open" })} onChannel={pickChannel} onArchive={() => pickTab("archive")} />
