@@ -52,7 +52,7 @@ export function AttentionCard() {
                   <div className="hm-att-t"><b title={n.title}>{n.title}</b>{n.message && n.message !== n.title && <span title={n.message}>{n.message}</span>}</div>
                   <div className="hm-act-btns">
                     <Link to={n.to} className={`hm-act-btn ${kd.primary ? "primary" : ""}`}>{kd.act}</Link>
-                    {expert && <button type="button" className="hm-x-btn" aria-label={`「${n.title}」を閉じる（既読にする）`} disabled={dismiss.isPending} onClick={() => dismiss.mutate(n.key)}><HomeIcon name="close" /></button>}
+                    {(expert || !n.key.startsWith("approval:")) && <button type="button" className="hm-x-btn" aria-label={`「${n.title}」を閉じる（既読にする）`} disabled={dismiss.isPending} onClick={() => dismiss.mutate(n.key)}><HomeIcon name="close" /></button>}
                   </div>
                 </li>
               );

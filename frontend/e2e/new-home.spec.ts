@@ -272,6 +272,26 @@ test("新しいホーム: 見えていないカード（iPhone の画面の外�
   await expect(page.getByTestId("home-activity")).toHaveAttribute("data-inview", "1");
 });
 
+test("新しいホーム: 要対応は普段の表示でも × で閉じられる（承認待ちは除く）", async ({ page, context }) => {
+  // 2026-12-26 利用者「要対応が出ており、消せない」。× はエキスパートのときしか出なかった
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const rows = [
+    { key: "skill:sg-abc:1", level: "warning", title: "許可していない宛先への通信を止めた（使っていたスキル: 3D シーン制作・音楽制作・効果音制作 ほか 1 本）", message: "registry.npmjs.org（2 回）。外へは出ていません。診断の「スキル」で中身を確かめられます。× で既読にします", to: "/diagnostics#skills", at: 2 },
+    { key: "approval:1", level: "attention", title: "承認待ち", message: "確かめてください", to: "/?approvals=1", at: 1 },
+  ];
+  const sent: unknown[] = [];
+  await page.route("**/api/v1/home-notices/dismiss", (r) => { sent.push(r.request().postDataJSON()); return r.fulfill({ json: { ok: true } }); });
+  for (const [w, h] of [[320, 700], [390, 844]] as const) {
+    await open(page, w, h, "dark", { motion: "calm", expert: false }, { attention: rows });
+    await expect(page.getByRole("button", { name: /を閉じる/ })).toHaveCount(1);
+    expect(await clipped(page)).toEqual([]);
+    expect(await underButtons(page)).toEqual([]);
+  }
+  await page.getByRole("button", { name: /を閉じる/ }).click();
+  await expect.poll(() => sent).toEqual([{ key: "skill:sg-abc:1" }]);
+});
+
 test("新しいホーム: 要対応が溢れたら「ほか n 件」・エキスパートで閉じるボタン", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);

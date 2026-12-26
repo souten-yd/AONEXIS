@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6662 テスト（目的の未記入 7 ファイル）
-- E2E: 247 spec、685 テスト
+- backend: 553 ファイル、6663 テスト（目的の未記入 7 ファイル）
+- E2E: 247 spec、686 テスト
 
 ## backend（backend/tests）
 
@@ -8246,6 +8246,7 @@
 - `test_denied_hosts_are_tied_to_the_skills_of_that_run`
 - `test_hosts_of_the_cli_vendor_are_not_blamed_on_skills` — 目的: CLI が自分の作り元（計測・画像置き場）へ出そうとした分を、スキルの警告にしない。似た名前の別の宛先は今までどおり警告する。
 - `test_old_vendor_rows_are_dropped_and_same_signals_become_one_notice` — 目的: 前の版がためた記録も作り元の分を外して見せ、同じ中身の検知は 1 行の要対応にまとめる（既読は今までどおりスキルごと）。
+- `test_closing_a_grouped_notice_marks_every_member_as_read` — 目的: ホームで 1 行にまとめた検知を × で閉じると、その中身が全部既読になること。
 - `test_gate_denial_marks_only_skills_of_running_runs`
 - `test_hash_mismatch_is_disabled_and_shown_as_a_signal`
 - `test_old_auto_disable_records_are_picked_up`
@@ -10549,6 +10550,7 @@
 - 新しいホーム: ${name}と祝いは出ない
 - 新しいホーム: 画面が隠れたら動きが止まり、戻ると再開する／控えめでは繰り返しの動きが無い
 - 新しいホーム: 見えていないカード（iPhone の画面の外）は繰り返しの動きを止める
+- 新しいホーム: 要対応は普段の表示でも × で閉じられる（承認待ちは除く）
 - 新しいホーム: 要対応が溢れたら「ほか n 件」・エキスパートで閉じるボタン
 - 新しいホーム: 動きが控えめなら繰り返しの動きが無い（テロップ・小さな明滅を除く）
 - 状態の帯: ${w}x${h} ${scheme} は 1 行で細く、切れ・はみ出しが無い
@@ -11064,7 +11066,7 @@
 
 ### frontend/e2e/skill-watch.spec.ts
 
-目的: 目的: 動いている間の守り（スキル段 7）の画面を守る。 - 診断の「スキル」欄に、未読の検知（許可していない宛先・関所の断り）が 1 行ずつ出て、「既読にする」で POST /skills/watch/ack が送られる。 - 設定 →「スキル」の「外のスキルを全部止める」は確認ダイアログを通ってから POST /skills/kill-switch（on・confirm）を送る。止めたあとは「止めるのをやめる」が出る。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 9 章・11 章 段 7、利用者の要望「おかしな動きをするスキルはチェックできるようにして」。API は page.route で差し替える。撮影: E2E_SHOT_DIR。
+目的: 目的: 動いている間の守り（スキル段 7）の画面を守る。 - 診断の「スキル」欄に、未読の検知（許可していない宛先・関所の断り）が 1 行ずつ出て、「既読にする」で POST /skills/watch/ack が送られる。 - ホームの「開く」（/diagnostics#skills）で来ると、この欄まで動き、「すべて既読にする」で key: null が送られる（2026-12-26 利用者「要対応が出ており、消せない」）。 - 設定 →「スキル」の「外のスキルを全部止める」は確認ダイアログを通ってから POST /skills/kill-switch（on・confirm）を送る。止めたあとは「止めるのをやめる」が出る。 - 320px と 1280px・ライトとダークで横にはみ出さない。 根拠: 設計書 docs/design-skill-system.md 9 章・11 章 段 7、利用者の要望「おかしな動きをするスキルはチェックできるようにして」。API は page.route で差し替える。撮影: E2E_SHOT_DIR。
 
 - skill watch: signals and ack (${label}, ${scheme})
 - skill kill switch: confirm then stop (${label}, ${scheme})
@@ -11359,8 +11361,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 800・試験 7347・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 421）
-- 対象が消えた試験（統廃合の候補）: 213 件
+- 試験ファイル 800・試験 7349・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 420）
+- 対象が消えた試験（統廃合の候補）: 214 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11548,6 +11550,7 @@
   - `backend/tests/test_runpod_engines.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_eval.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_runpod_lifecycle.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_skill_watch.py`: `file:backend/app/alerts/home_notice.py。評価: まとめた 4 件だけが既読になり、別の検知は残る。`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
@@ -11610,7 +11613,7 @@
 | `self-update` | 7 | 116 |
 | `settings` | 2 | 23 |
 | `shell` | 3 | 1 |
-| `skills` | 1 | 8 |
+| `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 6 | 13 |
 | `terminal` | 10 | 10 |

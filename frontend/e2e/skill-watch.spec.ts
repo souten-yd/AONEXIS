@@ -1,6 +1,7 @@
 /**
  * 目的: 動いている間の守り（スキル段 7）の画面を守る。
  * - 診断の「スキル」欄に、未読の検知（許可していない宛先・関所の断り）が 1 行ずつ出て、「既読にする」で POST /skills/watch/ack が送られる。
+ * - ホームの「開く」（/diagnostics#skills）で来ると、この欄まで動き、「すべて既読にする」で key: null が送られる（2026-12-26 利用者「要対応が出ており、消せない」）。
  * - 設定 →「スキル」の「外のスキルを全部止める」は確認ダイアログを通ってから POST /skills/kill-switch（on・confirm）を送る。止めたあとは「止めるのをやめる」が出る。
  * - 320px と 1280px・ライトとダークで横にはみ出さない。
  * 根拠: 設計書 docs/design-skill-system.md 9 章・11 章 段 7、利用者の要望「おかしな動きをするスキルはチェックできるようにして」。API は page.route で差し替える。撮影: E2E_SHOT_DIR。
@@ -38,6 +39,12 @@ for (const [label, width, height] of [["pc-1280", 1280, 900], ["mobile-320", 320
       await rows.first().locator("[data-skill-ack]").click();
       await expect.poll(() => acks.length).toBe(1);
       expect(acks[0]).toEqual({ key: "sk-1" });
+      await page.locator("[data-skill-ack-all]").click();
+      await expect.poll(() => acks.length).toBe(2);
+      expect(acks[1]).toEqual({ key: null });
+      await page.goto("/");
+      await page.goto("/diagnostics#skills");
+      await expect(page.getByTestId("skill-watch").getByRole("heading")).toBeInViewport({ timeout: 45_000 });
       await page.waitForTimeout(300);
       await page.screenshot({ path: `${process.env.E2E_SHOT_DIR || testInfo.outputDir}/skill-watch-${label}-${scheme}.png`, fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);

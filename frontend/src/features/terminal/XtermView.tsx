@@ -1316,7 +1316,9 @@ export default function XtermView({
       const target = Math.round(maxLine * ratio);
       if (persistentHistory) {
         const inFlight = historyInFlight && requestHistoryEpoch === historyEpoch ? inFlightHistoryLines : 0;
-        pendingHistoryLines = target - (serverHistoryTotal - serverHistoryPosition + inFlight);
+        // 送りは端で止まる。止まる分を引かないと、勢いよく送った直後に帯を押したとき、逆の端へ戻ってしまう
+        const arriving = Math.min(serverHistoryTotal, Math.max(0, serverHistoryTotal - serverHistoryPosition + inFlight));
+        pendingHistoryLines = target - arriving;
         diagnostics.record("history-seek", { target, pendingHistoryLines, serverHistoryPosition, inFlight });
         flushServerHistory();
       } else term.scrollToLine(target);

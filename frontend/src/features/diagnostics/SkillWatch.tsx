@@ -1,5 +1,6 @@
 /** 診断の「スキル」欄: 動いている間の守り（検知・全部止めるスイッチ・再検査）。読むだけ＋既読・再検査（GET /diagnostics/skills）。
  *  未読の検知は常に出す。再検査の記録・スキルごとの状態はエキスパート。 */
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useExpert } from "../../components/ExpertSwitch";
@@ -26,10 +27,22 @@ export function SkillWatch() {
     onSuccess: (r) => { show(r.worse.length ? `${r.worse.length} 件の判定が悪くなりました` : `${r.checked} 件を検査し直しました。悪くなったものはありません`); refresh(); },
     onError: (error: Error) => show(error.message, "error"),
   });
+  // ホームの「開く」（/diagnostics#skills）から来たら、この欄まで動く
+  const box = useRef<HTMLElement>(null);
+  const ready = !!data;
+  useEffect(() => {
+    if (ready && window.location.hash === "#skills") box.current?.scrollIntoView({ block: "start" });
+  }, [ready]);
   return (
-    <section id="skills" data-testid="skill-watch" className="min-w-0 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+    <section ref={box} id="skills" data-testid="skill-watch" className="min-w-0 scroll-mt-4 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">スキル（動いている間の守り）</h2>
+        {data && data.open.length > 1 && (
+          <button type="button" data-skill-ack-all onClick={() => ack.mutate(null)} disabled={ack.isPending}
+            className="min-h-9 rounded-lg bg-zinc-100 px-3 text-xs hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800">
+            すべて既読にする（{data.open.length} 件）
+          </button>
+        )}
         <button type="button" data-skill-rescan onClick={() => rescan.mutate()} disabled={rescan.isPending}
           className="min-h-9 rounded-lg bg-zinc-100 px-3 text-xs hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800">
           {rescan.isPending ? "検査しています…" : "導入済みを検査し直す"}
