@@ -129,6 +129,7 @@ test("Project Lab と App Studio: 1440 の空の姿は次の一手とできる�
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   await wide(page);
+  await page.route(/\/api\/v1\/project-lab\/projects$/, (r) => r.fulfill({ json: [] }));      // 前の試験が残した物に左右されない
   await page.goto("/project-lab");
   const lab = page.getByTestId("lab-overview");
   await expect(lab).toBeVisible();

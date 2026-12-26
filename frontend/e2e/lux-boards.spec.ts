@@ -78,6 +78,7 @@ const busyDiagnostics = (page: Page) => page.route(/\/api\/v1\/diagnostics\/summ
     ];
     body.journal.oom_kills = [{ ts: now - 9.1 * h, process: "example-worker", unit: "example.service", anon_rss_gb: 41.2, shmem_rss_gb: 0 }];
     body.loop_stalls = [{ where: "app/example/service.py:120 in refresh", count: 3, total_seconds: 7.4, max_seconds: 3.1 }];
+    body.failed_jobs = [];      // 前の試験が残した失敗に左右されない（記録の無い区画の形を見る）
     body.errors = [{ level: "ERROR", logger: "app.example", message: "example: 取り込みに失敗しました", count: 4, last: now - 1.5 * h, traceback: "" }];
     await route.fulfill({ response: res, json: body });
   } catch { /* 試験の終わりに届いた応答 */ }

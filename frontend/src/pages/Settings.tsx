@@ -32,7 +32,7 @@ import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
-import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconPower, IconSearch, IconShield, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX } from "../components/icons";
+import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconPower, IconSearch, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX, IconFan, IconUpdate, IconWatch } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
 import { WebReadingSettings } from "../features/settings/WebReadingSettings";
 import { MemorySettings } from "../features/settings/MemorySettings";
@@ -116,7 +116,7 @@ export default function SettingsPage() {
 
 const ICONS: Record<IconName, (p: SVGProps<SVGSVGElement>) => ReactNode> = {
   switches: IconPower, user: IconUser, palette: IconPalette, news: IconNews, sparkle: IconSparkle, chip: IconChip, key: IconKey, chat: IconChat,
-  shield: IconShieldCheck, bell: IconBell, fan: IconChip, plugin: IconPlugin, users: IconUsers, update: IconShield, watch: IconChip,
+  shield: IconShieldCheck, bell: IconBell, fan: IconFan, plugin: IconPlugin, users: IconUsers, update: IconUpdate, watch: IconWatch,
 };
 
 /** 検索の結果から開いたとき、その枠まで送って縁を少し光らせる（どこを見ればよいかが分かるように）。 */

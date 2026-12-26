@@ -217,7 +217,7 @@ const NEEDS: Record<string, string[]> = {
     "OpenCode と開発の道具の導入・更新",
     "AI の CLI（Claude Code・Codex・Gemini）・Android SDK・Lean の導入・更新",
     "音声のエンジン（Supertonic）の導入",
-    "検索と収集の道具（本文抽出・SearXNG・ブラウザ）の導入・更新",
+    "検索と収集の道具（本文抽出・SearXNG・RustXNG・ブラウザ）の導入・更新",
     "その他の道具（ニュースの画像生成・下ごしらえ・アプリビルド・OS のパッケージ）の導入",
     "スキル（追加・更新）",
     "拡張機能"

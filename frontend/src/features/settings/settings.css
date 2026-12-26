@@ -29,7 +29,7 @@
   .st .st-choice { background: color-mix(in srgb, var(--lx-ink) 6%, transparent); border-radius: 10px; padding: 3px; gap: 2px; box-shadow: inset 0 0 0 1px var(--lx-line); }
   .st .st-choice > button { min-height: 34px; border-radius: 7px; font-size: 12.5px; letter-spacing: .02em; color: var(--lx-ink-2); }
   .st .st-choice > button[aria-pressed="true"] { background: var(--lx-bg-2); color: var(--lx-ink); box-shadow: 0 0 0 1px var(--lx-line), 0 1px 2px rgba(0, 0, 0, .18); }
-  .st .st-choice > button[aria-pressed="true"]::before { content: "✓"; margin-right: 6px; font-size: 11px; color: var(--lx-accent-ink); }
+  .st .st-choice > button[aria-pressed="true"]::before { content: "✓"; content: "✓" / ""; margin-right: 6px; font-size: 11px; color: var(--lx-accent-ink); }
 
   /* 保存の帯（下書きがあるときだけ出る）: ぼかさない。板が下から 1 回だけ入る */
   .st .st-savebar { bottom: 14px; padding: 10px 12px 10px 18px; background: var(--lx-bg-2); backdrop-filter: none; border-color: var(--lx-line-2); border-top-color: color-mix(in srgb, var(--lx-metal) 60%, transparent);

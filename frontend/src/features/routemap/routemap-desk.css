@@ -1,7 +1,13 @@
-/* ルートマップの PC の姿（幅 1360px〜）。docs/design-lux-desktop.md の「盤」。1360px 未満と携帯には効かせない。
+/* ルートマップの PC の姿（幅 1360px〜）。docs/design-lux-desktop.md の「盤」。携帯（768px 未満）には効かせない。
    - 上の帯: 見方・OS の切り替えを左に、検索を右に 1 行で。
    - 俯瞰: 主役は全体のまとめ（本数と道の内訳の帯）。左に分野の格子、右に「よく通る所」とエキスパート（面を持たない区画）。
    - 範囲の図: 図を広く、右の一覧／詳細の列も幅に合わせて広げる。 */
+/* 切り替えの棒は、PC では中身の幅にする（全幅に伸ばすと間延びする）。広い幅で同じ行に並べるのは下の節 */
+@media (min-width: 768px) {
+  .rm-root > .rm-seg { width: fit-content; }
+  .rm-root > .rm-seg > button { flex: none; padding-inline: 16px; }
+}
+
 @media (min-width: 1360px) {
   .rm-root { max-width: var(--lx-board-max); padding: calc(var(--lx-pad) * .7) var(--lx-pad) 64px; display: flex; flex-wrap: wrap; align-items: center; gap: 14px 12px; }
   .rm-root > * { flex: 0 0 100%; min-width: 0; margin-block: 0 !important; }

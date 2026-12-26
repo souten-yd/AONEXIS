@@ -10,6 +10,7 @@
  *  更新: レビュー #25 / 2026-11-28。目録の見出しを「目録から取得」へ固定し、Sly の prefix cache は
  *        常時オンの決まり（切る選択肢を出さない）を画面と保存本文の両方で明示的に確かめる。 */
 import { expect, test } from "@playwright/test";
+import { withRuntimes } from "./support/runtimeEnv";
 import { requireRuntime } from "./support/runtimes";
 import { establishSession, hasSession } from "./support/session";
 import { openCardAndAct, withModels } from "./support/catalog";
@@ -35,7 +36,9 @@ for (const width of [320, 1280]) {
     await establishSession(page, context);
     await requireRuntime(page, "sly-radiance");
     await page.route("**/api/v1/models/runtime-environment", async (route) => {
-      const env = await (await route.fetch()).json();
+      const response = await route.fetch().catch(() => null);
+      const env = await response?.json().catch(() => null);
+      if (!env) return;      // 試験の終わりに届いた返事（頁はもう閉じている）
       env.policy = { ...env.policy, selected_runtime: "sly-radiance" };
       env.runtimes = RUNTIME_IDS.map((id) => ({ id, runtime: id, label: id, installed: true, available: true }));
       await route.fulfill({ json: env });
@@ -178,7 +181,7 @@ test("Sly-Radiance の個別設定を保存できる（表示用の項目を送�
   };
   let saved: Record<string, unknown> | null = null;
   await page.route("**/api/v1/models/runtime-environment", async (route) => {
-    const env = await (await route.fetch()).json();
+    const env = withRuntimes(await (await route.fetch()).json(), "radiance", "sly-radiance");
     env.policy.selected_runtime = "radiance";
     await route.fulfill({ json: env });
   });
