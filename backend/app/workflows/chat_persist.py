@@ -2174,7 +2174,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         from app.workflows import research_keys as _rk
 
         if await asyncio.to_thread(_rk.flag, "dr_plan_confirm"):
-            pending = await asyncio.to_thread(_pending_deep_plan, conv_id, assistant_id)
+            pending = await asyncio.to_thread(_pending_deep_plan, conv_id, assistant_id,
+                                              owner_user_id=job.owner_user_id, job_id=job.id)
             if pending:
                 params = {**params, "deep_pending": pending, "deep_reply": user_query, "plan": None}
                 mode = "deep"
@@ -2703,17 +2704,26 @@ def _deep_view(meta: dict) -> dict:
     return {key: meta[key] for key in ("shape", "deep_plan") if isinstance(meta.get(key), dict)}
 
 
-def _pending_deep_plan(conv_id: str, assistant_id: str) -> dict | None:
-    """この回より前の、いちばん近い assistant メッセージが「調査計画の確認待ち」ならその計画（{query, plan}）。"""
+def _pending_deep_plan(conv_id: str, assistant_id: str, *, owner_user_id: int | None, job_id: str) -> dict | None:
+    """現在の所有者・会話・実行中の応答から、直前の確定済みの計画だけを読む。"""
     from app.workflows import research_plan_confirm as rpc
 
     with SessionLocal() as db:
-        rows = _ordered_messages(db, conv_id)
+        rows = list(db.execute(
+            select(ChatMessage).join(Conversation, Conversation.id == ChatMessage.conversation_id)
+            .where(ChatMessage.conversation_id == conv_id, Conversation.owner_user_id == owner_user_id)
+            .order_by(ChatMessage.created_at)
+        ).scalars().all())
         ids = [m.id for m in rows]
-        before = rows[: ids.index(assistant_id)] if assistant_id in ids else rows
-        for row in reversed(before):
+        if assistant_id not in ids:
+            return None
+        idx = ids.index(assistant_id)
+        current = rows[idx]
+        if not job_id or current.role != "assistant" or current.status != "generating" or current.job_id != job_id:
+            return None
+        for row in reversed(rows[:idx]):
             if row.role == "assistant":
-                return rpc.pending_from_meta(row.meta_json)
+                return rpc.pending_from_meta(row.meta_json) if row.status == "completed" else None
     return None
 
 

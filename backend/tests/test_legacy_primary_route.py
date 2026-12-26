@@ -233,3 +233,183 @@ def test_workflow_and_mcp_do_not_infer_primary(fake_dependencies, monkeypatch):
     planned = mcp_research.plan({"question": QUESTION, "level": "thorough", "style": "primary"}, {}, project_path=Path("/fixture"))
     assert set(planned["sources"]) <= set(mcp_research.LOCAL_SOURCES) and not ({"style", "legacy_primary", "primary_intent"} & planned.keys())
     assert "style" not in mcp_research.RESEARCH_SCHEMA["properties"]
+
+
+# Preserve the merged #1239 routing: use both real adapter code paths, replacing
+# transport with a purely in-memory response and never starting either daemon.
+_real_web_results = cr._web_results
+_real_web_room = research_tools.web_room
+
+
+@pytest.fixture
+def selected_window(monkeypatch, fake_dependencies):
+    import httpx
+
+    from app.features import rustxng
+    from app.web_collector import egress
+    from app.workflows import searxng
+
+    f = fake_dependencies
+    selected = {"window": "searxng"}
+    queries, started, resolved = [], [], []
+
+    monkeypatch.setattr(rustxng, "settings", lambda: {**selected, "read_pages": False})
+    monkeypatch.setattr(searxng, "registered", lambda _window=searxng.SEARXNG: True)
+
+    async def resolve(url, window):
+        assert not url
+        resolved.append(window.app_name)
+        return window.default_url
+
+    async def ensure(base, window):
+        assert base == window.default_url
+        started.append(window.app_name)
+
+    async def no_fallback(*_args, **_kw):
+        pytest.fail("unexpected alternate provider")
+
+    async def respond(request):
+        assert str(request.url).startswith((searxng.SEARXNG.default_url, searxng.RUSTXNG.default_url))
+        assert request.url.path == "/search"
+        query = request.url.params["q"]
+        queries.append((request.url.port, query))
+        rows = await f.web.search(query, 1)
+        return httpx.Response(200, json={"results": [
+            {"title": row["title"], "url": row["url"], "content": row["snippet"], "meta": {"primary": True}}
+            for row in rows
+        ]}, request=request)
+
+    monkeypatch.setattr(searxng, "resolve_url", resolve)
+    monkeypatch.setattr(searxng, "ensure_running", ensure)
+    monkeypatch.setattr(research_tools, "_duck_search", no_fallback)
+    monkeypatch.setattr(egress, "guarded_transport", lambda *_a, **_kw: httpx.MockTransport(respond))
+    monkeypatch.setattr(cr, "_web_results", _real_web_results)
+    monkeypatch.setattr(research_tools, "web_room", _real_web_room)
+    return SimpleNamespace(selected=selected, resolved=resolved, started=started, queries=queries, deps=f)
+
+
+@pytest.mark.parametrize("window", ["searxng", "rustxng"])
+def test_primary_route_both_search_windows(window, selected_window, monkeypatch):
+    f = selected_window
+    f.selected["window"] = window
+    monkeypatch.setattr(research_keys, "flag", lambda _name: True)
+    options = {**PARAMS, "mode": "deep", "level": "standard", "shape": "table"}
+    measured = {}
+    for style in ("", "primary"):
+        n_queries, n_resolved, n_started, n_pages, n_llm = (len(f.queries), len(f.resolved), len(f.started),
+                                                           len(f.deps.web.pages), len(f.deps.llm.calls))
+        prepared = chat({**options, "deep_style": style})
+        pending = pending_from(prepared)
+        assert ("legacy_primary" in pending) is bool(style)
+        assert len(f.queries) == n_queries
+        result = chat({**options, "mode": "auto", "deep_pending": pending, "deep_reply": "続けて"})
+        r = result["meta"]["research"]
+        assert ("primary_intent" in r) is bool(style)
+        if style:
+            assert r["primary_intent"] == {"status": "unverified"}
+        assert r["budget"]["level"] == "standard" and r["budget"]["shape"] == "table"
+        assert {s["source"] for s in result["meta"]["sources"]} == ({"RustXNG"} if window == "rustxng" else {"web"})
+        assert set(f.resolved[n_resolved:]) == set(f.started[n_started:]) == {window}
+        measured[style] = (f.queries[n_queries:], r["search_calls"], r["budget"], r["stop"],
+                           len(f.deps.web.pages) - n_pages, len(f.deps.llm.calls) - n_llm)
+        f.deps.web.queries.clear()
+        f.deps.web.pages.clear()
+    assert measured[""] == measured["primary"]
+
+    # Neither backend may run for a protected/locked replay of the very same plan.
+    before = (len(f.queries), len(f.resolved), len(f.started))
+    with confidential_scope():
+        locked = chat({**PARAMS, "mode": "auto", "deep_pending": pending, "deep_reply": "続けて",
+                       "code_project_path": "/synthetic"})
+    assert (len(f.queries), len(f.resolved), len(f.started)) == before
+    assert "primary_intent" not in locked["meta"]["research"]
+
+
+@pytest.fixture
+def pending_store(tmp_path, monkeypatch):
+    # Only synthetic conversation/user IDs. Bind pending metadata to the real
+    # ORM query and current reply/job, rather than passing a dict just in a unit test.
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.models import ChatMessage, Conversation, Role, User
+
+    db = create_engine("sqlite:///" + str(tmp_path / "fixture.db"))
+    for table in (Role.__table__, User.__table__, Conversation.__table__, ChatMessage.__table__):
+        table.create(db)
+    sessions = sessionmaker(bind=db)
+    monkeypatch.setattr(cp, "SessionLocal", sessions)
+    now = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    record = {"status": "awaiting", "query": QUESTION, "plan": PLAN, "legacy_primary": True,
+              "style": {"level": "standard", "shape": "graph"}}
+    def message(ident, conv, offset, role="assistant", status="completed", job_id=None, metadata=None):
+        return ChatMessage(id=ident, conversation_id=conv, role=role, status=status, job_id=job_id,
+                           content="synthetic", created_at=now + timedelta(seconds=offset),
+                           meta_json=json.dumps(metadata or {}))
+    with sessions.begin() as s:
+        s.add(Role(id=1, name="synthetic"))
+        for i in (1, 2):
+            s.add(User(id=i, username=f"fixture{i}", password_hash="fixture", role_id=1))
+            s.add(Conversation(id=f"conv{i}", owner_user_id=i))
+        s.add_all([
+            message("plan1", "conv1", 1, metadata={"deep_plan": record}),
+            message("user1", "conv1", 2, role="user", metadata={"deep_plan": {**record, "query": "user mock"}}),
+            message("reply1", "conv1", 3, status="generating", job_id="job1"),
+            message("future", "conv1", 4, metadata={"deep_plan": {**record, "query": "future mock"}}),
+            message("plan2", "conv2", 1, metadata={"deep_plan": {**record, "query": "other owner mock"}}),
+            message("reply2", "conv2", 2, status="generating", job_id="job2"),
+        ])
+    yield sessions
+    db.dispose()
+
+
+@pytest.mark.parametrize("conv,reply,owner,job,expected", [
+    ("conv1", "reply1", 1, "job1", QUESTION),
+    ("conv1", "reply1", 2, "job1", None),
+    ("conv1", "reply1", None, "job1", None),
+    ("conv1", "reply1", 1, "job2", None),
+    ("conv1", "reply1", 1, "", None),
+    ("conv1", "reply2", 1, "job1", None),
+    ("conv1", "missing", 1, "job1", None),
+    ("conv1", "user1", 1, "job1", None),
+    ("conv2", "reply2", 2, "job2", "other owner mock"),
+])
+def test_owner_bound_pending_context(pending_store, conv, reply, owner, job, expected):
+    pending = cp._pending_deep_plan(conv, reply, owner_user_id=owner, job_id=job)
+    assert (pending["query"] if pending else None) == expected
+
+
+@pytest.mark.parametrize("committed", [True, False])
+@pytest.mark.parametrize("provider", ["searxng", "rustxng"])
+def test_pending_authoritative_lookup_then_resume(pending_store, selected_window, monkeypatch, committed, provider):
+    from app.models import ChatMessage
+
+    f = selected_window
+    f.selected["window"] = provider
+    if not committed:
+        with pending_store.begin() as s:
+            s.get(ChatMessage, "plan1").status = "failed"
+    pending = cp._pending_deep_plan("conv1", "reply1", owner_user_id=1, job_id="job1")
+    if not committed:
+        assert pending is None and not f.queries
+        return
+    monkeypatch.setattr(research_keys, "flag", lambda _name: True)
+    actual = chat({**PARAMS, "mode": "auto", "deep_pending": pending, "deep_reply": "続けて"})
+    assert f.resolved and set(f.resolved) == {provider}
+    assert actual["meta"]["research"]["primary_intent"] == {"status": "unverified"}
+    assert f.deps.calls[-1][0] == QUESTION and f.deps.calls[-1][3].shape == "graph"
+
+
+@pytest.mark.parametrize("window", ["searxng", "rustxng"])
+@pytest.mark.parametrize("stale_style,expected", [("primary", True), ("compare", False)])
+def test_old_pending_uses_selected_backend_without_inference(window, stale_style, expected, selected_window):
+    f = selected_window
+    f.selected["window"] = window
+    pending = {"status": "awaiting", "query": QUESTION, "plan": PLAN, "style": {"style": stale_style}}
+    result = chat({**PARAMS, "mode": "auto", "level": "standard", "shape": "graph",
+                   "deep_pending": pending, "deep_reply": "続けて"})
+    r = result["meta"]["research"]
+    assert set(f.resolved) == set(f.started) == {window}
+    assert f.queries and r["budget"]["level"] == "standard" and r["budget"]["shape"] == "graph"
+    assert ("primary_intent" in r) is expected
