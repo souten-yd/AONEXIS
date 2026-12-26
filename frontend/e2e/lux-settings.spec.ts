@@ -81,7 +81,7 @@ test("設定の面: 右に目次（見ている所に印・押すとその枠へ
   await open(page, "/settings/schedule", 1920, 1080, "dark");
   const toc = page.getByTestId("settings-toc");
   await expect(toc.getByRole("button").first()).toHaveText("1 日の流れ");
-  expect(await toc.getByRole("button").count()).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => toc.getByRole("button").count()).toBeGreaterThanOrEqual(3);      // カードは読めた順に増える
   await expect(toc.getByRole("button").first()).toHaveAttribute("aria-current", "location");
   await expect(page.locator("[data-settings-faces]")).toHaveClass(/lx-seg/);
   await expect(page.locator("[data-settings-faces] a[aria-current='page']")).toHaveText("自動の予定");

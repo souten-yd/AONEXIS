@@ -153,8 +153,7 @@ function SettingsLayout() {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const mac = useIsMac();
-  // Mac には調整できる GPU・ファンが無いので、その 2 面は出さない（サーバーモードと画面は残る）。
-  const shownFaces = (def: SettingsCategory) => facesOf(def, can).filter((f) => !(mac && (f.id === "gpu" || f.id === "hardware")));
+  const shownFaces = (def: SettingsCategory) => facesOf(def, can, mac);
   const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can) && (!def.faces || shownFaces(def).length > 0));
   // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめた・移したカテゴリの旧 URL は、移した先へ。
   // 2026-12-20: 拡張機能・スキルは「機能と拡張」の中の面になった。前の ?tab=… もその面を開く。
@@ -165,7 +164,7 @@ function SettingsLayout() {
   const face = place?.face ?? null;
   const faces = shown ? shownFaces(shown) : [];
   const faceId: FaceId | undefined = face?.id ?? shown?.id;
-  const hits = searchSettings(query, can);
+  const hits = searchSettings(query, can, mac);
   const results = visible.map((def) => ({ def, ...categoryMatch(def, query, hits) })).filter((r) => r.hit);
   const searching = query.trim() !== "";
   // PC（1100px〜）: 分類を選んでいないときは「今の様子」の盤が入口。分類を開くと 左＝分類・中＝設定・右＝この面の目次。

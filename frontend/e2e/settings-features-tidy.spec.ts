@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 import { presetExpert } from "./support/expert";
 
 /** 設定「機能と拡張」の整理（3 つの面・絞り込み・前の URL・検索）。
@@ -30,7 +30,9 @@ for (const width of [1280, 320]) {
     await expect(page.locator("[data-server-mode]")).toBeVisible();
     await expect(page.getByRole("heading", { name: /^画面表示/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "リモートデスクトップ" })).toBeVisible();
-    await expect(faces.getByRole("link", { name: "サーバーモードと画面" })).toHaveAttribute("aria-current", "page");
+    // Mac はこの分類の面が 1 つだけなので、面の切り替えは出ない
+    if (await serverIsMac(page)) await expect(faces).toHaveCount(0);
+    else await expect(faces.getByRole("link", { name: "サーバーモードと画面" })).toHaveAttribute("aria-current", "page");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
     // 前の URL は新しい面を開く

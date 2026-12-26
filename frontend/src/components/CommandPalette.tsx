@@ -113,13 +113,13 @@ export function CommandPalette({
     /* 設定の面へ直に行く。場所と名前は設定の地図（registry.ts）から。権限の無い面は並べない。 */
     for (const category of SETTINGS_CATEGORIES) {
       if (!category.allowed(can)) continue;
-      const faces = facesOf(category, can);
+      const faces = facesOf(category, can, meta?.os === "macos");
       if (faces.length === 0) list.push({ id: `settings-${category.id}`, label: category.label, kind: "設定", alias: `設定 Settings ${category.summary}`, run: () => navigate(`/settings/${category.id}`) });
       for (const face of faces)
         list.push({ id: `settings-${face.id}`, label: placeLabel(category, face), kind: "設定", alias: `設定 Settings ${face.summary}`, run: () => navigate(`/settings/${face.id}`) });
     }
     return list;
-  }, [apps, can, navigate, action, onPower, meta?.enabled_features, meta?.plugin_navigation, effectiveAddons]);
+  }, [apps, can, navigate, action, onPower, meta?.os, meta?.enabled_features, meta?.plugin_navigation, effectiveAddons]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();

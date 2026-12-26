@@ -1,6 +1,6 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 import { presetExpert } from "./support/expert";
 import { emptyCloud } from "./support/cloudModels";
 import { SETTINGS_CATEGORIES, SETTINGS_ITEMS, searchSettings } from "../src/features/settings/registry";
@@ -103,10 +103,11 @@ test("Settings: 前の URL が全部、正しい面に着く", async ({ page, co
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, false);
   await establishSession(page, context);
+  const mac = await serverIsMac(page);
   for (const [url, category, face] of OLD_URLS) {
     await page.goto(url.startsWith("?") ? `/settings${url}` : `/settings/${url}`);
     await expect(page.getByRole("heading", { level: 2, name: category, exact: true }), url).toBeVisible();
-    if (face) await expect(page.getByRole("navigation", { name: category }).locator("[aria-current='page']"), url).toHaveText(face);
+    if (face && !(mac && category === "静かさと電力")) await expect(page.getByRole("navigation", { name: category }).locator("[aria-current='page']"), url).toHaveText(face);
   }
   await page.goto("/settings/assistant");
   await expect(page.locator("[data-settings-moved]")).toContainText("「AI アシスタント」は");
@@ -128,7 +129,8 @@ test("Settings: 目録の全項目が、実在する面と枠を指す", async (
   await establishSession(page, context);
   // OpenCode を入れた機械・RunPod の鍵がある機械でだけ出る枠（中身は dev-workspace-settings・runpod-lifecycle の spec が見る）
   const needsSetup = ["#dev-roles", "#dev-workflow", "[data-testid='runpod-summary']", "[data-testid='runpod-manual']"];
-  const anchored = SETTINGS_ITEMS.filter((i) => i.face && i.anchor && !needsSetup.includes(i.anchor));
+  const macOnlyGone = (await serverIsMac(page)) ? ["gpu", "hardware"] : [];      // Mac に無い面の枠
+  const anchored = SETTINGS_ITEMS.filter((i) => i.face && i.anchor && !needsSetup.includes(i.anchor) && !macOnlyGone.includes(i.face));
   for (const face of new Set(anchored.map((i) => i.face!))) {
     await page.goto(`/settings/${face}`);
     for (const item of anchored.filter((i) => i.face === face)) await expect.soft(page.locator(item.anchor!).first(), `${item.label}（${face}）`).toBeAttached();
@@ -263,6 +265,34 @@ test("Settings: 検索に出る項目の権限は、組み替えの前から緩�
       expect(found, `${item.label}: ${have.join("+") || "権限なし"}`).toBe(allows(rules.get(item.label)!, have));
     }
   }
+});
+
+test("Settings: Mac には無い GPU・ファンの面を、一覧・検索・Ctrl+K のどれにも出さない", async ({ page, context }) => {
+  // 2026-12-26 Mac での確認: 一覧からは消えていたのに、検索と Ctrl+K には残り、開くと空の面だった
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await presetExpert(page, true);
+  await establishSession(page, context);
+  await page.route(/\/api\/v1\/meta$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), os: "macos" } });
+  });
+  await page.goto("/settings/machine");
+  await expect(page.getByRole("heading", { level: 2, name: "静かさと電力", exact: true })).toBeVisible();
+  await expect(page.locator("[data-settings-faces]")).toHaveCount(0);                 // 残る面は 1 つだけ
+  const search = page.getByRole("searchbox", { name: "設定を検索" });
+  for (const word of ["ファンの制御", "GPU のクロック", "温度"]) {
+    await search.fill(word);
+    await expect(page.getByTestId("settings-search-results").locator("[data-search-where]", { hasText: /性能と電力|ファンと温度/ })).toHaveCount(0);
+  }
+  await search.fill("サーバーモード");
+  await expect(page.getByTestId("settings-search-results").locator("[data-search-hit]").first()).toBeVisible();
+  await search.fill("");
+  await page.keyboard.press("Control+k");
+  const palette = page.locator(".lx-pal");
+  await palette.getByLabel("コマンド検索").fill("静かさと電力");
+  await expect(palette.getByText("サーバーモードと画面")).toBeVisible();
+  await expect(palette.getByText(/性能と電力|ファンと温度/)).toHaveCount(0);
 });
 
 test("Settings: 調査の動かし方は API キーから調査の面へ移り、鍵の一覧に案内が残る", async ({ page, context }) => {

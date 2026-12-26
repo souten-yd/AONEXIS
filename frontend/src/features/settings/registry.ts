@@ -144,8 +144,11 @@ export const MOVED_FACES: Partial<Record<FaceId, { was: string; wasPath: string[
 
 export interface ResolvedPlace { category: SettingsCategory; face: SettingsFace | null }
 
-export function facesOf(category: SettingsCategory, can: Can): SettingsFace[] {
-  return (category.faces ?? []).filter((f) => f.allowed(can));
+/** Mac には調整できる GPU・ファンが無いので、一覧・検索・Ctrl+K のどれにも出さない面（サーバーモードと画面は残る）。 */
+const NOT_ON_MAC: ReadonlySet<FaceId> = new Set<FaceId>(["gpu", "hardware"]);
+
+export function facesOf(category: SettingsCategory, can: Can, mac = false): SettingsFace[] {
+  return (category.faces ?? []).filter((f) => f.allowed(can) && !(mac && NOT_ON_MAC.has(f.id)));
 }
 
 /** URL の :section から、開くカテゴリと面を決める。権限の無い面は、同じカテゴリの最初に開ける面へ。 */
@@ -312,12 +315,13 @@ function norm(text: string): string {
 
 /** 検索。語は空白で区切り、全部の語が（名前・前の名前・語・置き場所の名前の）どこかに当たる項目を返す。
  *  全角／半角・大文字／小文字・空白の有無は区別しない。名前に当たったものを先に並べる。 */
-export function searchSettings(query: string, can: Can): SearchHit[] {
+export function searchSettings(query: string, can: Can, mac = false): SearchHit[] {
   const words = query.normalize("NFKC").toLowerCase().split(/\s+/).filter(Boolean).map(norm);
   if (words.length === 0) return [];
   const hits: (SearchHit & { rank: number })[] = [];
   for (const item of SETTINGS_ITEMS) {
     if (item.allowed && !item.allowed(can)) continue;
+    if (mac && item.face && NOT_ON_MAC.has(item.face)) continue;
     let category: SettingsCategory | null = null;
     let face: SettingsFace | null = null;
     let to = item.to ?? "";

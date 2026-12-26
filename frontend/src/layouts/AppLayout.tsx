@@ -614,13 +614,15 @@ function RailPulse({ compact }: { compact: boolean }) {
   const pct = gpu?.utilization_percent;
   const watts = power ? (power.available && power.output_power_w != null ? power.output_power_w : power.total_watts_estimated) : null;
   const tone = !live ? "warn" : pct != null && pct >= 15 ? "busy" : "ok";
-  const text = [pct != null ? `GPU ${Math.round(pct)}%` : null, gpu?.temperature_c != null ? `${Math.round(gpu.temperature_c)}°C` : null, watts != null ? `${Math.round(watts)} W` : null].filter(Boolean).join(" · ");
+  // 読めない値は区切りごと出さない（Mac は温度と電力が読めない）
+  const rest = [gpu?.temperature_c != null ? `${Math.round(gpu.temperature_c)}°C` : null, watts != null ? `${Math.round(watts)} W` : null].filter(Boolean).join(" · ");
+  const text = [pct != null ? `GPU ${Math.round(pct)}%` : "", rest].filter(Boolean).join(" · ");
   const label = live ? `機械の今: ${text || "計測なし"}` : "機械の今: 接続中";
   return (
     <NavLink to="/system" className="lx-pulse shrink-0" title={label} aria-label={label} data-rail-pulse>
       <i data-tone={tone} />
       {!compact && (live
-        ? <span>{pct != null && <><b>GPU {Math.round(pct)}%</b>{" · "}</>}{[gpu?.temperature_c != null ? `${Math.round(gpu.temperature_c)}°C` : null, watts != null ? `${Math.round(watts)} W` : null].filter(Boolean).join(" · ") || (pct == null ? "計測なし" : "")}</span>
+        ? <span>{pct != null && <b>GPU {Math.round(pct)}%</b>}{rest && (pct != null ? ` · ${rest}` : rest)}{!text && "計測なし"}</span>
         : <span>接続中</span>)}
     </NavLink>
   );
