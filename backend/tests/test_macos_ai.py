@@ -186,7 +186,8 @@ def test_one_refusal_rests_briefly_and_a_second_one_rests_longer(monkeypatch):
         clock[0] += seconds
 
     monkeypatch.setattr(research_tools, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
-    monkeypatch.setattr(research_tools.asyncio, "sleep", sleep)
+    # asyncio.sleep そのものを替えると、ほかの試験が残した周期の sleep(2) まで混ざり、CI で落ちた（2026-12-26）。Pace が見る asyncio だけを替える
+    monkeypatch.setattr(research_tools, "asyncio", SimpleNamespace(sleep=sleep, CancelledError=asyncio.CancelledError))
     pace = research_tools.Pace(9, 0, 60, 15)
     pace.refused(), pace.refused()
     assert pace.resting and pace.closed == 1015

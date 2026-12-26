@@ -3617,6 +3617,20 @@ def _research_progress_snapshot(meta: dict) -> list[dict]:
     return sorted(latest.values(), key=lambda item: item["details"]["research_progress"]["revision"])
 
 
+def _snapshot_of(row) -> dict:
+    """保存済みの発言を、つなぎ直した画面へまとめて送る形にする。
+
+    切れている間の知らせは送り直さないので、途中で 1 度だけ流す記録（引用元・OpenCode の道具と許可と予定）もここへ載せる。
+    載せないと、iPhone が眠ってつなぎ直した回答で本文の [R1] だけが残り、引用元が出なかった（2026-12-26 利用者の報告）。"""
+    meta = _meta_of(row)
+    view = {"type": "snapshot", "content": row.content or "", "thinking": row.thinking or "",
+            "timeline": _timeline_of(row), "changes": _changes_of(row), "research_progress": _research_progress_snapshot(meta)}
+    for key in ("sources", *(("tools", "permissions", "todos") if meta.get("mode") == "code" else ())):
+        if isinstance(meta.get(key), list) and meta[key]:
+            view[key] = meta[key]
+    return view
+
+
 @router.websocket("/messages/{message_id}/stream")
 async def stream_message(websocket: WebSocket, message_id: str):
     """assistant メッセージの生成をストリームする。job_id から購読を再開できる。"""
@@ -3630,14 +3644,10 @@ async def stream_message(websocket: WebSocket, message_id: str):
         if msg is not None and (conversation is None or conversation.owner_user_id != user.id):
             msg = None
         job_id = msg.job_id if msg else None
-        saved_content = msg.content if msg else ""
-        saved_thinking = msg.thinking if msg else ""
-        saved_timeline = _timeline_of(msg) if msg else []
-        saved_changes = _changes_of(msg) if msg else []
-        saved_research = _research_progress_snapshot(_meta_of(msg)) if msg else []
+        saved = _snapshot_of(msg) if msg else {}
         # 本文がまだ無くても、思考や並びがあれば今の内容を送る（送らないと最初からの出来事を重ねて流し、
         # 同じ思考が 2 つの窓に出る。レビュー指摘 2026-11-18）
-        has_saved = bool(saved_content or saved_thinking or saved_timeline)
+        has_saved = any(saved.get(key) for key in ("content", "thinking", "timeline"))
         saved_status = msg.status if msg else "failed"
         saved_error = (msg.error or "") if msg else ""
         saved_completed = bool(msg and msg.role == "assistant" and msg.status == "completed")
@@ -3652,10 +3662,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
 
     # まず現在までの保存済み内容を送る（再接続時の即時復元）。snapshotを送った場合は
     # それ以前のdeltaを再送しない。最終snapshotでもDB内容へ必ず収束させる。
-    if has_saved or saved_research:
-        await websocket.send_text(json.dumps({"type": "snapshot", "content": saved_content, "thinking": saved_thinking,
-                                              "timeline": saved_timeline, "changes": saved_changes,
-                                              **({"research_progress": saved_research} if saved_research else {})}))
+    if has_saved or saved["research_progress"]:
+        await websocket.send_text(json.dumps(saved, ensure_ascii=False))
     if message_id in _latest_stats:     # 開き直しても、いまの段階をすぐ出す
         await websocket.send_text(json.dumps(_latest_stats[message_id], ensure_ascii=False))
 
@@ -3696,11 +3704,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                     current_conv = snapshot_db.get(Conversation, current.conversation_id) if current else None
                     if (current is not None and current_conv is not None and current_conv.owner_user_id == user.id
                             and current.conversation_id == msg.conversation_id and current.job_id == job_id):
-                        await websocket.send_text(json.dumps({
-                            "type": "snapshot", "content": current.content,
-                            "thinking": current.thinking or "", "timeline": _timeline_of(current), "changes": _changes_of(current),
-                            "research_progress": _research_progress_snapshot(_meta_of(current)),
-                        }, ensure_ascii=False))
+                        await websocket.send_text(json.dumps(_snapshot_of(current), ensure_ascii=False))
                 cursor = next_cursor
                 continue
             for ev in events:
@@ -3769,12 +3773,11 @@ async def stream_message(websocket: WebSocket, message_id: str):
                         final_knowledge = _meta_of(final).get("knowledge_sources", [])
                         final_deep = _deep_view(_meta_of(final))
                 final_error = final.error or ""
-                same_job = final.conversation_id == msg.conversation_id and final.job_id == job_id
-                await websocket.send_text(json.dumps({
-                    "type": "snapshot", "content": final.content,
-                    "thinking": final.thinking or "", "timeline": _timeline_of(final), "changes": _changes_of(final),
-                    **({"research_progress": _research_progress_snapshot(_meta_of(final))} if same_job else {}),
-                }, ensure_ascii=False))
+                snapshot = _snapshot_of(final)
+                if final.conversation_id != msg.conversation_id or final.job_id != job_id:
+                    # 別の回に差し替わった発言。この回の記録として出さない
+                    snapshot = {key: snapshot[key] for key in ("type", "content", "thinking", "timeline", "changes")}
+                await websocket.send_text(json.dumps(snapshot, ensure_ascii=False))
         await websocket.send_text(json.dumps(
             {"type": "done", "status": job.status, "error": final_error or job.error,
              "output_images": final_images, "conversation_id": msg.conversation_id,

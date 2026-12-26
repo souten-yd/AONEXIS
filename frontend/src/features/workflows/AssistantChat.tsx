@@ -504,7 +504,12 @@ export default function AssistantChat() {
             patchMsg((m) => ({ ...m, content: d.content, thinking: d.thinking || undefined,
               timeline: Array.isArray(d.timeline) && d.timeline.length ? d.timeline : m.timeline,
               progress: restoreResearchProgress(m.progress, d.research_progress),
-              changes: Array.isArray(d.changes) && d.changes.length ? d.changes : m.changes }));
+              changes: Array.isArray(d.changes) && d.changes.length ? d.changes : m.changes,
+              // 切れている間に 1 度だけ流れた記録。無いときは、いま出しているものを残す
+              ...(Array.isArray(d.sources) && d.sources.length ? { kind: "sources" as const, sources: d.sources } : {}),
+              ...(Array.isArray(d.tools) && d.tools.length ? { tools: d.tools as OpenCodeTool[] } : {}),
+              ...(Array.isArray(d.permissions) && d.permissions.length ? { permissions: d.permissions as OpenCodePermission[] } : {}),
+              ...(Array.isArray(d.todos) && d.todos.length ? { todos: d.todos as OpenCodeTodo[] } : {}) }));
           } else if (d.type === "delta") {
             if (pendingThinking) flush();   // 種類が変わる所で区切る（思考と本文の順番を保つ）
             pendingContent += d.content;
