@@ -6,6 +6,16 @@
 - **直し**（`features/private_catalog.py`）: 待つのを 2 秒までにし、返らなければ 10 分は尋ね直さない。その間は今選ばれているアカウントのトークンで代える。所有者のものかは、これまでどおり GitHub に尋ねて確かめる（別のアカウントなら何も出ない）。トークンが変われば、目録の使い回しをやめて確かめ直す。
 - **診断**: 自己診断に「GitHub のログイン（gh）」を足した。鍵束を開けるのは利用者（PC の画面でログインする）。
 - 試験: `test_private_addon_catalog.py`
+## 2026-12-26 [共通][Linux] Mistral 5 Nano の GSQ-RCO を Strata で使えるようにし、AMD の PC で Strata の起動と目録を速くする（feat/strata-0244-nemochonk）
+
+利用者「推論PC側でこれ入れて」（Strata v0.2.44 × Mistral 5 Nano・64K の性能の図）。
+
+- **目録**: Mistral 5 Nano（NemoChonk-Nano-95B-A7B）に ISTA-DASLab の GSQ-RCO 5 種（IQ3_S・IQ3_XXS・IQ2_S・IQ2_XS・IQ2_XXS）を足した。Strata 0.2.44 から使える。古い版では、登録の前に「更新すると使えます」と出る。Mac は動く裏づけが無いので出さない。
+- **作り手の誤り**: 「NVIDIA の NemoChonk」と書いていたのを、Mistral AI の Mistral 5 Nano に直した。
+- **起動と目録の読み取りが遅い**: AMD の GPU だけの PC では、Strata に GPU の種類（hip）を先に渡す。渡さないと Strata が目録の行ごとに `rocminfo` を呼び直す。続けて呼ぶと 1 回約 1 秒かかるので、`strata launch --plan` は 100 秒でも終わらず、本体の目録の読み取りは 90 秒で時間切れになっていた（前の版 0.2.42 でも同じ）。渡すと 5.6 秒と 1.8 秒。
+- **無検閲の決まり**: 本体の目録にあって手の表に無い無検閲の量子化は、作り手を確かめるまで画面に出さない（0.2.44 で白名単の外の作り手の行が増えた）。
+- **診断**: 自己診断に「Strata の目録」を足した。
+- 試験: `test_strata_catalog.py`・`test_strata_gateway.py`・`test_strata_mac.py`・`test_runtime_catalog.py`
 
 ## 2026-12-26 [共通][Mac] 読めないプロセスが 1 つあると、プロセスの一覧の全部が止まるのを直す（fix/mac-process-scan）
 
