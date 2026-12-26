@@ -27,12 +27,18 @@ export function SkillWatch() {
     onSuccess: (r) => { show(r.worse.length ? `${r.worse.length} 件の判定が悪くなりました` : `${r.checked} 件を検査し直しました。悪くなったものはありません`); refresh(); },
     onError: (error: Error) => show(error.message, "error"),
   });
-  // ホームの「開く」（/diagnostics#skills）から来たら、この欄まで動く
+  // ホームの「開く」（/diagnostics#skills）から来たら、この欄まで動く。上の欄は後から届いて伸びるので、自分で動かすまで合わせ直す
   const box = useRef<HTMLElement>(null);
-  const ready = !!data;
   useEffect(() => {
-    if (ready && window.location.hash === "#skills") box.current?.scrollIntoView({ block: "start" });
-  }, [ready]);
+    const el = box.current;
+    if (!el?.parentElement || window.location.hash !== "#skills") return;
+    const grow = new ResizeObserver(() => el.scrollIntoView({ block: "start" }));
+    const hands = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => { grow.disconnect(); hands.forEach((n) => window.removeEventListener(n, stop)); };
+    grow.observe(el.parentElement);
+    hands.forEach((n) => window.addEventListener(n, stop, { passive: true }));
+    return stop;
+  }, []);
   return (
     <section ref={box} id="skills" data-testid="skill-watch" className="min-w-0 scroll-mt-4 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">

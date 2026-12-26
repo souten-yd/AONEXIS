@@ -44,7 +44,19 @@ for (const [label, width, height] of [["pc-1280", 1280, 900], ["mobile-320", 320
       expect(acks[1]).toEqual({ key: null });
       await page.goto("/");
       await page.goto("/diagnostics#skills");
-      await expect(page.getByTestId("skill-watch").getByRole("heading")).toBeInViewport({ timeout: 45_000 });
+      const head = page.getByTestId("skill-watch").getByRole("heading");
+      await expect(head).toBeInViewport({ timeout: 15_000 });
+      // 上の欄の中身が後から届いて伸びても、この欄に合わせ直す（2026-12-26 Linux で、記録がたまると画面の外へ押し出された）
+      await page.addStyleTag({ content: '[data-testid="load-history"] { min-height: 1600px }' });
+      await page.waitForTimeout(400);
+      await expect(head).toBeInViewport();
+      // 自分で動かしたあとは、伸びても引き戻さない
+      await page.mouse.move(width / 2, height / 2);
+      await page.mouse.wheel(0, -20_000);
+      await expect(head).not.toBeInViewport();
+      await page.addStyleTag({ content: '[data-testid="load-history"] { min-height: 2000px !important }' });
+      await page.waitForTimeout(400);
+      await expect(head).not.toBeInViewport();
       await page.waitForTimeout(300);
       await page.screenshot({ path: `${process.env.E2E_SHOT_DIR || testInfo.outputDir}/skill-watch-${label}-${scheme}.png`, fullPage: true });
       expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true);
