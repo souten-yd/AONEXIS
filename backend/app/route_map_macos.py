@@ -125,6 +125,7 @@ LINES: dict[str, Line] = {
     "llm-gw-assistant": _same("chat_memory", "offline_research", "opencode_confidential_boundary"),
     "llm-gw-workflows": _same("workflows", "workflow_llm_autoload"),
     "llm-gw-news": _same("news_rag_llm", "news_hub_link"),
+    "llm-gw-alerts": _same("addon_health"),
     "llm-gw-noesis": _same("news_hub_link", "gateway_status"),
     "llm-gw-api": _same("local_llm_gateway", "gateway_status", "cloud_models"),
     "llm-internal-features": _same("knowledge_essence", "patent_judge", "runtime_provider"),

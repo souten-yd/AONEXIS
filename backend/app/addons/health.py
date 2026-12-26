@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.addons import registry
+from app.addons import night_judge, registry
 from app.addons.contract import AddonHealthState, AddonReasonCode
 from app.addons.schema import AddonHealthReport
 from app.config import get_config
@@ -29,6 +29,8 @@ TROUBLE_REASONS = {AddonReasonCode.HEALTH_CHECK_FAILED, AddonReasonCode.SERVICE_
 URGENT_REASONS = {AddonReasonCode.SERVICE_NOT_RUNNING, AddonReasonCode.SERVICE_UNREACHABLE}
 TROUBLE_SECONDS = 180.0  # 更新・再起動の一瞬の切断では鳴らさない
 _trouble: dict[str, dict] = {}
+_kept: dict[str, tuple[str, float]] = {}   # 正常なときに拡張機能が message で伝えた預かり物と、その時刻
+_judging: dict[str, asyncio.Task] = {}
 _failure_counts: dict[str, int] = {}
 _healthy_streaks: dict[str, int] = {}
 _next_checks: dict[str, float] = {}
@@ -87,14 +89,22 @@ async def fetch_health(addon_id: str, client: httpx.AsyncClient | None = None) -
 
 def _watch(current: dict, report: AddonHealthReport) -> None:
     """異常が TROUBLE_SECONDS 続いたら 1 度だけ知らせる。治れば忘れる（ホームの行もここから出るので一緒に消える）。
-    お休み中で届けられなかった人には、明けてもまだ治っていなければ、そのときに 1 度だけ届ける。"""
+    お休み中で届けられなかった人には、明けてもまだ治っていなければ、そのときに 1 度だけ届ける。
+    役目が止まった異常（URGENT_REASONS）は、そのまえに起こすかを AI に聞く（_judge）。"""
     addon_id = current["id"]
+    if report.status == AddonHealthState.HEALTHY:
+        if report.message:
+            _kept[addon_id] = (report.message, time.time())
+        else:
+            _kept.pop(addon_id, None)
     if report.reason_code not in TROUBLE_REASONS or report.status == AddonHealthState.HEALTHY:
         _trouble.pop(addon_id, None)
         return
     row = _trouble.get(addon_id)
     if row is None or row["reason"] != report.reason_code.value:
-        row = _trouble[addon_id] = {"reason": report.reason_code.value, "since": time.time(), "told": False, "resting": []}
+        kept, at = _kept.get(addon_id, ("", 0.0))
+        row = _trouble[addon_id] = {"reason": report.reason_code.value, "since": time.time(), "told": False, "resting": [],
+                                    "kept": kept, "kept_at": at, "waits": 0, "ask_at": None, "judged": ""}
     screens = (current.get("contributions") or {}).get("navigation") or []
     # 自分で異常を伝えられる拡張機能はその画面へ、つながらないものは管理の画面へ
     reported = report.reason_code != AddonReasonCode.SERVICE_UNREACHABLE and screens
@@ -110,14 +120,57 @@ def _watch(current: dict, report: AddonHealthReport) -> None:
     if not row["told"]:
         row["told"] = True
         row["resting"] = events.notify_event("addon_alert", **send, cooldown=3600)["resting"]
+        if row["resting"] and send["urgent"]:
+            row["ask_at"] = time.time()
     else:
         row["resting"] = events.notify_event("addon_alert", **send, user_ids=row["resting"], again=True)["resting"]
+
+
+async def _judge(addon_id: str, row: dict) -> None:
+    """お休み中の人を起こすかを聞き、答えに従う。聞いている間に治っていたら何もしない。"""
+    try:
+        await _judge_once(addon_id, row)
+    except Exception:  # noqa: BLE001 - 聞くこと自体に失敗しても、朝まで黙らずにもう一度聞く
+        logger.exception("夜の判断に失敗しました id=%s", addon_id)
+        row["ask_at"] = time.time() + 60
+
+
+async def _judge_once(addon_id: str, row: dict) -> None:
+    from app.alerts import events
+
+    users = await asyncio.to_thread(events.judged_users, row["resting"])
+    if not users:
+        return
+    verdict = await night_judge.ask(row, time.time(), await asyncio.to_thread(events.minutes_to_morning, users[0]))
+    users = [uid for uid in users if uid in row["resting"]]      # 聞いている間に朝になり、もう届いた人を除く
+    if _trouble.get(addon_id) is not row or not users:
+        return
+    said = f"{'起こす' if verdict.wake else '様子を見る'}（{verdict.reason}）"
+    row["judged"] = f"{'AI' if verdict.by else '決まり'}の判断: {said}"
+    logger.info("夜の判断 id=%s wake=%s by=%s", addon_id, verdict.wake, verdict.by or "rule")
+    if not verdict.wake:
+        row["waits"] += 1
+        # 預かり物が無ければ、聞くのは 1 度だけ（朝に知らせる）
+        row["ask_at"] = time.time() + night_judge.AGAIN if night_judge.held(row) else None
+        return
+    result = await asyncio.to_thread(
+        events.notify_event, "addon_alert", title=f"{row['name']} に異常があります", body=f"{row['message'][:120]}\n{row['judged']}",
+        url=row["url"], tag=f"addon-{addon_id}-{row['reason']}", permission="settings.manage", user_ids=users, again=True, wake=True)
+    row["resting"] = [uid for uid in row["resting"] if uid not in users or uid in result["resting"]]
+
+
+def _judge_when_due(addon_id: str) -> None:
+    """返事に数分かかりうるので、健康確認を待たせず横で聞く。1 件ずつ。"""
+    row, task = _trouble.get(addon_id), _judging.get(addon_id)
+    if row and row["resting"] and row["ask_at"] and time.time() >= row["ask_at"] and (task is None or task.done()):
+        row["ask_at"] = None
+        _judging[addon_id] = asyncio.create_task(_judge(addon_id, row))
 
 
 def notices() -> list[dict]:
     """ホームの要対応に出す行（知らせた異常のうち、まだ治っていないもの）。"""
     return [{"key": f"addon:{addon_id}:{row['reason']}"[:80], "level": "warning", "title": f"{row['name']} に異常があります",
-             "message": row["message"][:120], "to": row["url"], "at": row["since"]}
+             "message": " ".join(x for x in (row["message"][:120], row.get("judged")) if x), "to": row["url"], "at": row["since"]}
             for addon_id, row in list(_trouble.items()) if row["told"]]
 
 
@@ -147,6 +200,7 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
             _healthy_streaks[addon_id] = 0
     result = await asyncio.to_thread(registry.update_health, addon_id, fetched, failed=failed)
     await asyncio.to_thread(_watch, current, fetched)
+    _judge_when_due(addon_id)
     failures = _failure_counts.get(addon_id, 0)
     interval = min(MAX_BACKOFF_SECONDS, POLL_INTERVAL_SECONDS * (2 ** max(0, failures - 1))) if failed else POLL_INTERVAL_SECONDS
     _next_checks[addon_id] = time.monotonic() + interval
@@ -164,6 +218,7 @@ async def poll_once(client: httpx.AsyncClient | None = None) -> None:
             _failure_counts.pop(addon_id, None)
             _healthy_streaks.pop(addon_id, None)
             _trouble.pop(addon_id, None)
+            _kept.pop(addon_id, None)
     for addon_id in sorted(enabled_ids):
         if now < _next_checks.get(addon_id, 0):
             continue
@@ -185,3 +240,5 @@ def reset_for_tests() -> None:
     _healthy_streaks.clear()
     _next_checks.clear()
     _trouble.clear()
+    _kept.clear()
+    _judging.clear()
