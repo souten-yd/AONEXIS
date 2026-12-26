@@ -340,6 +340,7 @@
   .hm-news .hm-card-h, .hm-act .hm-card-h, .hm-next .hm-card-h, .hm-att .hm-card-h { padding-bottom: clamp(6px, 1.1vh, 10px); border-bottom: 1px solid var(--lx-line); }
   .hm-news { grid-column: span 6; order: 1; } .hm-act { grid-column: span 3; order: 2; } .hm-next { display: flex; grid-column: span 3; order: 3; } .hm-att { grid-column: span 4; order: 3; }
   .hm-home[data-state="attention"] .hm-news { grid-column: span 5; } .hm-home[data-state="attention"] .hm-next { display: none; }
+  .hm-att-list { grid-auto-rows: max-content; }   /* 行を縮めない（縮むと、入る件数の測り方が 1 件多く出て、行の中が切れる） */
   .hm-rows li:nth-child(n+4) { display: grid; }
   .hm-lead h3 { font-size: clamp(15px, 2.2vh, 18px); font-weight: 600; line-height: 1.45; letter-spacing: .01em; }
   .hm-lead { margin: clamp(8px, 1.4vh, 14px) 0 clamp(6px, 1vh, 10px); gap: 14px; } .hm-lead-bar { width: 2px; }
@@ -366,6 +367,11 @@
   .hm-next-foot { display: flex; align-items: center; gap: 8px; flex: none; padding-top: 8px; font-size: 11px; color: var(--lx-ink-3); }
 } }
 @media (min-width: 768px) and (min-height: 680px) { @container hm (min-width: 940px) and (max-width: 1260px) { .hm-p-ico { display: none; } .hm-power { gap: 14px; } } }
+/* 狭い盤（1280px の窓など）: 下の段の列を配り直す（動いているものの文字を切らない） */
+@media (min-width: 768px) and (min-height: 680px) { @container hm (min-width: 940px) and (max-width: 1180px) {
+  .hm-news { grid-column: span 5; } .hm-act { grid-column: span 4; }
+  .hm-home[data-state="attention"] .hm-news { grid-column: span 4; }
+} }
 /* 背の高い画面（2560×1440 など）: 主役の盤を伸ばしすぎない。下の段は入るだけ行を増やす */
 @media (min-width: 768px) and (min-height: 1180px) { @container hm (min-width: 940px) {
   .hm-home { grid-template-rows: auto 520px minmax(0, 1fr); max-height: 1240px; }

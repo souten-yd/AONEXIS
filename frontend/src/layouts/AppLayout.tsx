@@ -437,6 +437,12 @@ function NavPanel({ compact, twoColumn = false, rail = false, pulse = false, app
 }) {
   const [folded, toggleFold] = useFoldedSections();
   const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement | null>(null);
+  // PC のサイドバー: いまいる所の行が見える位置にあるようにする（項目が多く、下へ流れているとき）
+  useEffect(() => {
+    if (!rail) return;
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [rail, pathname, compact]);
   const rowBase = `lx-nav-row flex min-h-11 items-center rounded-xl text-sm transition-colors md:min-h-9 ${
     compact ? "w-11 justify-center" : twoColumn ? "w-full gap-2 px-2.5" : "w-full gap-3 px-3"
   }`;
@@ -490,6 +496,7 @@ function NavPanel({ compact, twoColumn = false, rail = false, pulse = false, app
       </div>
 
       <nav
+        ref={navRef}
         aria-label="メインナビゲーション"
         className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-3 ${compact ? "px-2" : "px-3"}`}
       >

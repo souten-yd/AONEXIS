@@ -5,7 +5,7 @@
  *  - 翻訳: 全文の翻訳のキューに何かあるときだけ出す（進み具合・要対応）。
  *  旧 URL は移す: ?tab=cross → 探すのエキスパートの「要点」（切なら資料）、?tab=standards → 資料の規格、?tab=collections&view=manage → 入れる。
  *  資料の種類は ?cat=（カンマ区切りで複数・無し／all は全部）。語彙は api/materialKinds.ts の 1 か所。 */
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { useAuth } from "../stores";
@@ -25,10 +25,12 @@ import { TrashSheet } from "../features/knowledge/library/DeleteDocs";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
 import { TranslateQueue, useTranslateQueue } from "../features/knowledge/TranslateQueue";
-import { KnowledgeOverview } from "../features/knowledge/KnowledgeOverview";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import type { LibraryCategory } from "../api/knowledge";
 import { parseMaterials } from "../api/materialKinds";
+
+/** 書庫の今（PC の脇の列・一覧＋詳細のまとめ）。携帯では使わないので、最初に読む JS に入れない。 */
+const KnowledgeOverview = lazy(() => import("../features/knowledge/KnowledgeOverview").then((m) => ({ default: m.KnowledgeOverview })));
 
 type Tab = "find" | "collections" | "add" | "translate";
 /** ?cat= の読み書き。無し・all は資料の全部（最初に開くと全部の種類を並べる。特許だけから始めると、ほかの種類を見るのに 2 回押していた 2026-12-13）・複数はカンマ区切り。 */
@@ -152,13 +154,13 @@ export default function KnowledgePage() {
             <div className="lx-split flex-1" data-testid="knowledge-split">
               <div className="lx-split-list">{library}</div>
               <div className="lx-split-detail" data-testid="knowledge-detail">
-                {document_ || <KnowledgeOverview variant="detail" onBrowse={(c) => patch({ cat: writeCategories([c]) }, true)} onOpen={(ref) => patch({ doc: ref })} onAdd={() => setTab("add")} />}
+                {document_ || <Suspense fallback={null}><KnowledgeOverview variant="detail" onBrowse={(c) => patch({ cat: writeCategories([c]) }, true)} onOpen={(ref) => patch({ doc: ref })} onAdd={() => setTab("add")} /></Suspense>}
               </div>
             </div>
           ) : tab === "find" ? (
             <div className="lx-desk" data-side="">
               <div className="lx-desk-main !max-w-[49rem]">{body}</div>
-              <aside className="lx-desk-side" aria-label="書庫の今"><KnowledgeOverview variant="side" onBrowse={browse} onAdd={() => setTab("add")} /></aside>
+              <aside className="lx-desk-side" aria-label="書庫の今"><Suspense fallback={null}><KnowledgeOverview variant="side" onBrowse={browse} onAdd={() => setTab("add")} /></Suspense></aside>
             </div>
           ) : (
             <div className={`mx-auto p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>{body}</div>
