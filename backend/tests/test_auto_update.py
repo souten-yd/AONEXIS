@@ -1,6 +1,8 @@
 """本体の自動適用（L1）: 更新があり、使われていない時間が続いたときだけ始める。"""
 import asyncio
+import contextlib
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
@@ -321,7 +323,7 @@ def test_an_isolated_copy_updates_itself_only_when_chosen(env, monkeypatch, isol
 
 
 _STARTUP = """
-import asyncio
+import asyncio, os
 from app.maintenance import auto_update
 
 async def loop():
@@ -336,6 +338,7 @@ async def main():
     print("DONE", flush=True)
 
 asyncio.run(main())
+os._exit(0)      # 起動の直後に終わるので、読み込み中の部品（C++ の糸）が Python の後片付けで中断することがある（2026-12-26 の CI）。見たいのは DONE まで
 """
 
 
@@ -354,17 +357,17 @@ def test_the_startup_runs_the_loop_only_where_updates_are_allowed(tmp_path):
                      "CONTROL_DECK_ISOLATED": isolated, "CONTROL_DECK_ISOLATED_UPDATE": chosen, "CONTROL_DECK_NO_MACHINE_TASKS": beside}
         started[isolated, chosen, beside] = subprocess.Popen(
             [sys.executable, "-c", _STARTUP], cwd=Path(__file__).resolve().parents[1], env=child_env,
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True)
     try:
         for case, child in started.items():
             out, err = child.communicate(timeout=120)
-            assert child.returncode == 0 and "DONE" in out, err[-2000:]
+            assert child.returncode == 0 and "DONE" in out, f"{case} {child.returncode} {out[-200:]!r} {err[-2000:]}"
             assert ("LOOP" in out) is cases[case], case
     finally:
         for child in started.values():
-            if child.poll() is None:
-                child.kill()
-                child.communicate()
+            with contextlib.suppress(ProcessLookupError, PermissionError):      # 途中で止めたときも、起動の処理が始めた子を残さない
+                os.killpg(child.pid, signal.SIGKILL)
+            child.communicate()
 
 
 def test_the_last_check_is_kept_for_the_screen(env, monkeypatch):
