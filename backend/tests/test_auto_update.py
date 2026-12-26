@@ -290,18 +290,22 @@ def test_the_result_written_after_the_restart_is_still_reported(env, monkeypatch
     monkeypatch.setattr(auto_update, "tick", tick)
     monkeypatch.setattr(auto_update.asyncio, "sleep", no_wait)
     monkeypatch.setattr("app.config.isolated", lambda: False)
+    monkeypatch.setenv("CONTROL_DECK_NO_MACHINE_TASKS", "0")  # 直接動かす loop は全更新先を mock
     with pytest.raises(asyncio.CancelledError):
         run(auto_update.auto_update_loop())
     assert rounds == [[], ["AONEXIS を更新しました"], ["AONEXIS を更新しました"]]
 
 
+@pytest.mark.parametrize("no_machine", ("0", "1"))
 @pytest.mark.parametrize(("isolated", "chosen", "runs"), [("", "", True), ("1", "", False), ("1", "0", False), ("1", "1", True)])
-def test_an_isolated_copy_updates_itself_only_when_chosen(env, monkeypatch, isolated, chosen, runs):
+def test_an_isolated_copy_updates_itself_only_when_chosen(env, monkeypatch, isolated, chosen, runs, no_machine):
     """目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
     根拠: 2026-12-26 Mac の本体が、設定は「入」のまま一度も自動で確かめていなかった（隔離の印だけを見て繰り返しを終えていた）。
     対象: auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。"""
     monkeypatch.setenv("CONTROL_DECK_ISOLATED", isolated)
     monkeypatch.setenv("CONTROL_DECK_ISOLATED_UPDATE", chosen)
+    monkeypatch.setenv("CONTROL_DECK_NO_MACHINE_TASKS", no_machine)
+    runs = runs and no_machine != "1"
     ticks = []
 
     async def tick(since, now):
