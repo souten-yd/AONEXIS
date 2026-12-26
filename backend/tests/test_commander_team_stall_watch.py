@@ -64,6 +64,9 @@ def test_silent_but_busy_process_is_not_stopped(monkeypatch, tmp_path):
 
 
 def test_process_that_keeps_printing_is_not_stopped(monkeypatch, tmp_path):
+    # 窓 1 秒では、機械が重いときに 0.3 秒おきの出力が 1 秒途切れて落ちた（2026-12-26）。出力は計 3.6 秒なので、窓 3 秒でも
+    # 「出力を進みと数えない」誤りは見つかる
+    monkeypatch.setattr(team_runner, "IDLE_TIMEOUT", 3.0)
     body = "for _ in range(12):\n    print(json.dumps({'type':'assistant','message':{'content':[{'type':'text','text':'x'}]}}), flush=True)\n    time.sleep(0.3)\n"
     result, _ = _run(monkeypatch, tmp_path, body)
     assert result["stalled"] is False and result["exit"] == 0, result
