@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 553 ファイル、6663 テスト（目的の未記入 7 ファイル）
-- E2E: 247 spec、688 テスト
+- E2E: 247 spec、689 テスト
 
 ## backend（backend/tests）
 
@@ -11335,6 +11335,7 @@
 
 - shows the exact publish blocker instead of a generic 409
 - integrates trigger input, safe preview, test result, and past input at 320px
+- keeps the selected node when the observation arrives late
 
 ### frontend/e2e/workflow-resilience.spec.ts
 
@@ -11363,7 +11364,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 800・試験 7351・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 420）
+- 試験ファイル 800・試験 7352・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 420）
 - 対象が消えた試験（統廃合の候補）: 214 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

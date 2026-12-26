@@ -290,6 +290,12 @@ test("keeps the selected node when the observation arrives late", async ({ page 
     await expect(observation.getByText(/signal\.display/)).toBeVisible();     // 本物の一覧に替わった
     await expect(observation.getByLabel("ノード answer の詳細")).toBeVisible();
     await expect(observation.getByRole("button", { name: "answer SUCCEEDED" })).toHaveAttribute("aria-pressed", "true");
+    for (const width of [320, 1280]) for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme });
+      await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(colorScheme === "dark");
+      await page.screenshot({ path: `test-results/workflow-late-observation-${width}-${colorScheme}.png` });
+    }
   } finally {
     await page.evaluate(async (id) => {
       await fetch(`/api/v1/workflows/${id}`, { method: "DELETE", credentials: "same-origin", headers: { "X-Requested-With": "ControlDeck" } });
