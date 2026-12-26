@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1094 本、ファイル: 1247 件、資料: 130 件、オプション機能: 32 件、ルートマップのルート: 219 本
+- 機能: 36 件、画面: 31 本、API: 1093 本、ファイル: 1247 件、資料: 130 件、オプション機能: 32 件、ルートマップのルート: 219 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 28・backend の試験 15・E2E 34 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -30,7 +30,7 @@
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 2 |
 | Skills（`skills`） | - | 34 | 26 | 9 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 170 | 73 | 27 | 12 | 24 |
-| Patent（`patents`） | `/patents`<br>`/patents/:id` | 42 | 23 | 7 | 4 | 0 | 4 |
+| Patent（`patents`） | `/patents`<br>`/patents/:id` | 41 | 23 | 7 | 4 | 0 | 4 |
 | Models（`models`） | `/models` | 89 | 104 | 130 | 26 | 10 | 25 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 82 | 38 | 16 | 0 | 5 | 39 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
@@ -224,7 +224,7 @@ AI。知識の保管庫（検索・本文・関連・規格・守るデータ）
 AI。特許の案件・検索・分析・先行文献
 
 - 画面: `/patents`（`frontend/src/pages/Patents.tsx`）、`/patents/:id`（`frontend/src/pages/PatentCase.tsx`）
-- API（42 本）: `/patents/analytics`（3）、`/patents/cases`（31）、`/patents/documents`（1）、`/patents/literature`（2）、`/patents/meta`（1）、`/patents/search`（1）、`/patents/sources`（3）
+- API（41 本）: `/patents/analytics`（3）、`/patents/cases`（31）、`/patents/documents`（1）、`/patents/literature`（2）、`/patents/meta`（1）、`/patents/search`（1）、`/patents/sources`（2）
 - ファイル（23 件）: `backend/app/patents/`（10）、`frontend/src/api/`（1）、`frontend/src/features/patents/`（10）、`frontend/src/pages/`（2）
 - 試験（backend 7 件）: `test_patent_analytics.py`、`test_patent_egress.py`、`test_patent_judge.py`、`test_patent_survey.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_patents.py`
 - E2E（4 件）: `button-sweep.spec.ts`、`lux-pages-c.spec.ts`、`patents-ux.spec.ts`、`patents.spec.ts`
