@@ -156,6 +156,7 @@ test("Ctrl+K: 画面は名前と分類・前の「Open …」でも当たる・�
   await expect(page.getByRole("option").first()).toContainText("Home");
   await expect(page.getByRole("option").first()).not.toContainText("Open");
   await expect(page.getByRole("option").first().locator("[data-kind]")).toHaveText("開く");
+  await page.waitForTimeout(500);
   await shot(page, "palette-1440-dark");
   await input.fill("Open Know");
   await expect(page.getByRole("option").first()).toContainText("Knowledge");

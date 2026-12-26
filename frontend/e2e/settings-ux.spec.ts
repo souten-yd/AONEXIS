@@ -43,7 +43,8 @@ test("Settings: 11 のカテゴリと面で並び、面には案内でなく部�
   await page.goto("/settings/models");
   const nav = page.getByRole("navigation", { name: "設定のカテゴリ" });
   await expect(nav.getByRole("link").first()).toBeVisible();      // 一覧が描かれる前に読まない
-  const names = (await nav.getByRole("link").allInnerTexts()).map((n) => n.trim());
+  // PC（1100px〜）は先頭に入口の盤「今の様子」が付く。分類の並びはそのあと
+  const names = (await nav.getByRole("link").allInnerTexts()).map((n) => n.trim()).filter((n) => n !== "今の様子");
   expect(names).toEqual(SETTINGS_CATEGORIES.map((c) => c.label));
   expect(names).toEqual(["アカウント", "表示と操作", "時計", "AI の使い方", "AI を動かす場所", "鍵・守り・費用", "ニュースと Noesis",
     "静かさと電力", "予定と通知", "機能と拡張", "更新と管理"]);
@@ -293,7 +294,7 @@ test("Settings: 検索は項目に当たり、前の名前でも探せて、結�
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, false);
   await establishSession(page, context);
-  await page.goto("/settings");
+  await page.goto("/settings/account");      // PC の /settings は入口の盤（今の様子）。検索は分類を開いた姿から確かめる
   // 「/」で検索欄へ
   await page.getByRole("heading", { level: 2, name: "アカウント" }).click();
   await page.keyboard.press("/");
@@ -336,7 +337,7 @@ test("Settings: 検索は項目に当たり、前の名前でも探せて、結�
   await expect(page.getByTestId("llm-common").getByText("使っていないモデルを自動で止める")).toBeVisible();
 
   // 当たらないとき
-  await page.goto("/settings");
+  await page.goto("/settings/account");
   await search.fill("zzzz-no-such-setting");
   await expect(results).toContainText("一致する項目はありません");
   await search.press("Escape");
