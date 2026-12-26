@@ -283,7 +283,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "音声モデルの自動更新", allowed: manage, face: "schedule", anchor: "[data-testid='schedule-speech-update']", was: "Models › TTS / ASR", keywords: ["TTS", "ASR", "声", "自動更新"] },
   { label: "ニュースを取得しない時間帯", face: "schedule", anchor: "[data-testid='schedule-news-quiet']", was: "ニュースと Noesis › 記事", keywords: ["夜", "止める", "取得"] },
   { label: "日刊・週刊のまとめを作る時刻と曜日", face: "schedule", anchor: "[data-testid='schedule-digest']", was: "ニュースと Noesis › 記事", keywords: ["日刊", "週刊", "今朝のまとめ", "時刻"] },
-  { label: "通知のお休み（時間帯）", allowed: (can) => can("system.view"), face: "schedule", anchor: "[data-quiet-hours]", was: "お休みモード・通知", keywords: ["お休み", "夜", "通知を止める", "緊急"] },
+  { label: "通知のお休み（時間帯）", allowed: (can) => can("system.view"), face: "schedule", anchor: "[data-quiet-hours]", was: "お休みモード・通知", keywords: ["お休み", "夜", "通知を止める", "緊急", "起こす", "AI が判断"] },
   { label: "通知チャンネル・アラートルール", face: "notifications", keywords: ["Discord", "Slack", "メール", "Webhook"] },
 
   // 機能と拡張

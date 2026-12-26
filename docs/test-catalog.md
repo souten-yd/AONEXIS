@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6657 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6658 テスト（目的の未記入 7 ファイル）
 - E2E: 245 spec、681 テスト
 
 ## backend（backend/tests）
@@ -610,6 +610,7 @@
 - `test_github_skill_and_link`
 - `test_nexarch_closed_team`
 - `test_workflow_api_for_admin_only`
+- `test_a_slow_gh_is_left_to_finish` — gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。
 
 ### backend/tests/test_assistant_image_sources.py
 
@@ -6331,7 +6332,7 @@
 - `test_a_locked_keyring_never_shows_it_to_someone_else`
 - `test_changing_the_account_looks_again`
 - `test_no_answer_at_all_is_reported_without_asking_again`
-- `test_only_a_silent_gh_counts_as_a_locked_keyring` — gh が無い・断られたは「返らない」に数えない（数えると、gh を入れた直後も休んだままになる）。
+- `test_a_slow_gh_is_left_to_finish` — gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。
 
 ### backend/tests/test_project_lab.py
 
@@ -11340,7 +11341,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 798・試験 7338・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
+- 試験ファイル 798・試験 7339・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
 - 対象が消えた試験（統廃合の候補）: 211 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
