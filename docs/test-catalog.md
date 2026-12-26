@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 552 ファイル、6626 テスト（目的の未記入 7 ファイル）
+- backend: 552 ファイル、6628 テスト（目的の未記入 7 ファイル）
 - E2E: 239 spec、639 テスト
 
 ## backend（backend/tests）
@@ -9134,6 +9134,8 @@
 
 - `test_rules_follow_rfc9309`
 - `test_delay_rate_and_sitemaps`
+- `test_unsupported_crawl_timing_is_not_unrestricted`
+- `test_crawl_timing_uses_selected_groups_and_site_mode_only`
 - `test_wildcards_do_not_get_slow` — 相手の書いた規則で遅くならない（正規表現なら指数・多項式に遅くなる形）。
 - `test_missing_robots_allows_but_unreadable_does_not`
 - `test_ai_input_no_and_too_long_delay_are_refusals`
@@ -11232,7 +11234,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 791・試験 7265・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
+- 試験ファイル 791・試験 7267・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 209 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
