@@ -42,6 +42,8 @@ async function mock(page: Page) {
     seq += 1;
     return route.fulfill({ status: 201, json: { user_message_id: `u${seq}`, assistant_message_id: `a${seq}`, job_id: `j${seq}`, status: "generating" } });
   });
+  // 自動のときは、送る前にサーバーが振り分ける（会話の LLM が要るので、ここでは見本の返事）
+  await page.route(/\/api\/v1\/chat\/route$/, (route) => route.fulfill({ json: { mode: "chat", reason: "", steps: [], max_iterations: 1, decided_by: "rule" } }));
   await page.routeWebSocket(/\/chat\/messages\/[^/]+\/stream/, (ws) => {
     ws.send(JSON.stringify({ type: "delta", content: "1. 画面を分ける\n2. テストを足す" }));
     setTimeout(() => { ws.send(JSON.stringify({ type: "done", status: "completed" })); void ws.close(); }, 200);
