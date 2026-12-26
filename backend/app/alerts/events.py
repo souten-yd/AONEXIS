@@ -5,7 +5,8 @@
 
 どの場所から出す通知も、必ず `notify_event` を通す。この入口が次の順に判断し、送ってよい人だけを `webpush` へ渡す。
 1. 利用者ごとの「その種類を受け取る」の設定（既定は KINDS の default）。
-2. お休みモード（既定は有効・22:00〜07:00・サーバーの地域の時刻）。お休み中は送らず捨てる。
+2. お休みモード（既定は有効・22:00〜07:00・サーバーの地域の時刻）。お休み中は送らず捨てる
+   （続いている拡張機能の異常だけは、明けてもまだ治っていなければ addons/health.py が送り直す）。
    監視の警報のうち緊急のもの（urgent=True）は、利用者が「お休み中も送る」を選んだときだけ送る（既定は送らない。2026-11-23 利用者「お休み中の通知は届かないようにしてほしい」）。
 3. 送ってよければ `webpush.send_in_background`（待つ呼び出しは send_to）へ渡す。
 
@@ -198,22 +199,25 @@ _last_sent: dict[tuple[str, str], float] = {}
 
 def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: str | None = None,
                  user_ids: list[int] | None = None, permission: str | None = None,
-                 urgent: bool = False, cooldown: float = 0, wait: bool = False) -> dict:
-    """通知の入口。送った人数（users）を返す。wait=True なら送り終わるまで待ち、webpush.send_to の結果も混ぜる
+                 urgent: bool = False, cooldown: float = 0, wait: bool = False, again: bool = False) -> dict:
+    """通知の入口。送った人数（users）と、お休み中で送らなかった人（resting）を返す。wait=True なら送り終わるまで待ち、webpush.send_to の結果も混ぜる
     （通知チャンネルが「届いたか」を知るため）。通知の失敗で本来の処理を止めない。
 
     urgent は監視の警報のうち緊急のもの。お休み中でも、利用者が許していれば送る。
-    cooldown は同じ（種類・tag）をこの秒数のあいだ 1 回だけにする（同じ失敗の連発を抑える）。"""
+    cooldown は同じ（種類・tag）をこの秒数のあいだ 1 回だけにする（同じ失敗の連発を抑える）。
+    again は、お休み中で送らなかった人へ明けてから送り直すとき（出来事の記録を二重にしない）。"""
     if kind not in KIND_BY_ID:
         raise ValueError(f"知らない通知の種類です: {kind}")
-    none = {"users": 0}
+    resting: list[int] = []
+    none = {"users": 0, "resting": resting}
     try:
         if cooldown and tag:
             now = time.monotonic()
             if now - _last_sent.get((kind, tag), -1e12) < cooldown:
                 return none
             _last_sent[(kind, tag)] = now
-        _record_news(kind, title=title, body=body, url=url, user_ids=user_ids, permission=permission)
+        if not again:
+            _record_news(kind, title=title, body=body, url=url, user_ids=user_ids, permission=permission)
         candidates = user_ids if user_ids is not None else _users_with_permission(permission or "")
         now_local = local_now()
         allowed = []
@@ -222,6 +226,7 @@ def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: 
             if not prefs["kinds"][kind]:
                 continue
             if quiet_state(prefs["quiet"], now_local)["active"] and not (urgent and prefs["quiet"]["urgent_alerts"]):
+                resting.append(uid)
                 continue
             allowed.append(uid)
         if not allowed:
@@ -230,9 +235,9 @@ def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: 
 
         send = dict(title=title, body=body, url=url, tag=tag, user_ids=allowed, permission=permission)
         if wait:
-            return {"users": len(allowed), **webpush.send_to(**send)}
+            return {"users": len(allowed), "resting": resting, **webpush.send_to(**send)}
         webpush.send_in_background(**send)
-        return {"users": len(allowed)}
+        return {"users": len(allowed), "resting": resting}
     except Exception:  # noqa: BLE001 - 通知の失敗で本来の処理を止めない
         logger.exception("通知の入口で失敗しました (%s)", kind)
-        return none
+        return {"users": 0, "resting": []}
