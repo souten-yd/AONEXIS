@@ -8,6 +8,42 @@
 
 画面の並べ方・名前・見せ方だけを変えた。**バックエンドの API・保存先・値の意味は変えていない。**
 
+## いまの姿（2026-12-26 の統廃合）
+
+利用者「設定の統廃合をして分類や表示を整理整頓してわかりやすくして。関連する設定を散りばめずに集めて。大改造になっても良い」。
+下の 1〜7 章は 2026-12-04 の設計の記録で、**分類と置き場はこの章が正本**（実物の正本は `frontend/src/features/settings/registry.ts`）。
+
+決まりは 3 つ。
+
+1. **1 つの値に、変える部品は 1 つ。** ほかの画面では、いまの値を見せて、その場所へ送る。
+2. **案内だけの面を作らない。** 前の「この PC」「モデル」のように、押して先へ進むだけの面をやめ、部品をその面に直に出す。
+3. **前の URL は全部生かす。** 面の id は変えず、無くなった id は `FACE_ALIASES` で今の面へ送り、場所が変わった面は 1 行で知らせる。
+
+15 → 11 カテゴリ。
+
+```
+Settings（1100px〜 は、選んでいないとき「今の様子」）
+├─ 自分
+│   ├─ アカウント            /settings/account
+│   ├─ 表示と操作            /settings/appearance
+│   └─ 時計                  /settings/companion
+├─ AI とニュース
+│   ├─ AI の使い方           入り切り aitasks・チャットと記憶 usage・調査 research・資料 library・開発 dev・AI チーム team
+│   ├─ AI を動かす場所       この PC models・別の機械 nodes・外部の GPU runpod・クラウドの AI cloud・モデルの共有 modelshare
+│   ├─ 鍵・守り・費用        守りと費用 guard・API キー keys
+│   └─ ニュースと Noesis     /settings/news
+└─ この PC
+    ├─ 静かさと電力          性能と電力 gpu・ファンと温度 hardware・サーバーモードと画面 machine
+    ├─ 予定と通知            自動の予定 schedule・通知 notifications
+    ├─ 機能と拡張            オプション機能 features・拡張機能 extensions・スキル skills
+    └─ 更新と管理            更新とバックアップ system・ユーザーと権限 users
+```
+
+- **自動の予定**（新しい面）: 決まった時刻に動くもの・止まるもの（自動の更新・まとめ・お休み）を 1 日の帯で見て、そこで変える。前は通知・ニュース・機能・更新に分かれていた。行ごとの権限は前と同じ。
+- **前の URL**: `/settings/compute` → この PC（models）、`/settings/placement` → 入り切り（aitasks）。4 章の表の URL も今までどおり開く。
+- **PC の姿**（入口「今の様子」・右の目次・入り切りの表）は `docs/design-lux-desktop.md` の 4.4。携帯は横の札のまま。
+- **採らなかった案**: 機能ごと（ニュース・資料・開発）に大分類を立てる案は、GPU や鍵のように複数の機能にまたがる物の置き場が決まらない。全部を 1 枚に並べて検索だけで探す案は、名前を知らない人が探せない。
+
 ## 1. 棚卸し
 
 Settings の中は 2026-11-29 の一覧（同文書 3.2）を元に、その後に足された物を加えた。Settings の外は今回あらためて洗い出した。
@@ -90,7 +126,7 @@ Settings の中は 2026-11-29 の一覧（同文書 3.2）を元に、その後�
 
 共通して見られた作法: ①対象の軸で分け、個人と全体を分ける ②最上位は利用者の言葉 ③普段使う物を先頭に ④詳細は別の段へ ⑤検索は項目に当て、結果から飛ぶ ⑥守りと費用は機能と別の面 ⑦その作業の中で効く設定はその作業の場所に。
 
-## 3. 新しい分類と名前
+## 3. 新しい分類と名前（2026-12-04 の時点。いまの分類は上の「いまの姿」）
 
 設定は「まとまり › カテゴリ › 面 › 項目」の 4 段。カテゴリは左の一覧（携帯は横に流れる札）、面はカテゴリの中の切り替え。どちらも URL を持つ。
 
@@ -196,7 +232,7 @@ Settings
 |---|---|
 | 地図（まとまり・カテゴリ・面・前の URL・検索の目録） | `frontend/src/features/settings/registry.ts` |
 | 枠（左の一覧・面の切り替え・検索の結果・移った知らせ・要対応の印） | `frontend/src/pages/Settings.tsx` |
-| 案内の面（モデル・この PC・クラウドの AI・資料・AI チーム） | `frontend/src/features/settings/AiGuides.tsx` |
+| 面の中身 | `frontend/src/features/settings/` の各 `*Settings.tsx`（自動の予定は `ScheduleSettings.tsx`） |
 | 守りと費用・要対応の判定 | `frontend/src/features/settings/GuardSettings.tsx` |
 | 案内の行・要対応の印の部品 | `frontend/src/features/settings/primitives.tsx`（`GuideRow`・`AttentionMark`） |
 | 受け入れの E2E | `frontend/e2e/settings-ux.spec.ts`（写しは `settings-ux-shots.spec.ts`） |

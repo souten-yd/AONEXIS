@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6645 テスト（目的の未記入 7 ファイル）
-- E2E: 240 spec、641 テスト
+- backend: 553 ファイル、6650 テスト（目的の未記入 7 ファイル）
+- E2E: 245 spec、681 テスト
 
 ## backend（backend/tests）
 
@@ -6315,7 +6315,7 @@
 
 ### backend/tests/test_private_addon_catalog.py
 
-目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
+目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。鍵束がロックされて gh が返らなくても、一覧は待たされず、別のアカウントのトークンで見えることも無い。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
 
 - `test_only_the_owner_sees_it`
 - `test_anything_doubtful_stays_hidden`
@@ -6323,6 +6323,11 @@
 - `test_an_installed_one_stays_after_logging_out`
 - `test_release_files_come_through_the_login_and_stay_bounded`
 - `test_the_list_and_the_install_door_agree`
+- `test_a_locked_keyring_does_not_hold_up_the_list` — 2026-12-26、鍵束がロックされた PC で gh が解錠を待ち続け、オプション機能の一覧が毎回 30 秒返らなかった。
+- `test_a_locked_keyring_never_shows_it_to_someone_else`
+- `test_changing_the_account_looks_again`
+- `test_no_answer_at_all_is_reported_without_asking_again`
+- `test_only_a_silent_gh_counts_as_a_locked_keyring` — gh が無い・断られたは「返らない」に数えない（数えると、gh を入れた直後も休んだままになる）。
 
 ### backend/tests/test_project_lab.py
 
@@ -9446,9 +9451,10 @@
 
 ### frontend/e2e/addon-update.spec.ts
 
-目的: 目的: 設定の機能タブから、導入済みの OpenCode Add-on を更新できる。 評価: 「更新」ボタンが出て、押すと更新中の表示のあと完了（更新しました／すでに最新）が出て版数が表示される。レ イアウトが画面幅に収まる。 対象: feature:addons, feature:features-registry
+目的: 目的: 設定の「オプション機能」から、導入済みの機能を更新できる。 評価: 新しい版があれば札の前に「更新する」、無ければ「詳細と操作」の中に「更新」が出る。押すと更新中の表示のあと、 版の変わり方（v1 から v2・すでに最新・失敗の理由）が知らせに出る。320px と 1280px で画面幅に収まる。 外部からは取得しない（一覧・更新の作業・その進みは見本の返事）。 対象: feature:addons, feature:features-registry 根拠: 前の試験は、無くした OpenCode v1 の札（#feature-opencode）を探し、npm から実際に取得していた（2026-12-26 に作り直し）。
 
-- updates the installed OpenCode addon from the settings tab
+- オプション機能: 新しい版があれば札から更新できる（${width}px）
+- オプション機能: 新しい版が無くても手で確かめられ、失敗は理由が出る
 
 ### frontend/e2e/addon-v2-embedded.spec.ts
 
@@ -9972,7 +9978,7 @@
 
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
-目的: 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
+目的: 目的: 設定 → AI の使い方 → 開発（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
 
 - dev workspace settings at ${width}px
 
@@ -10011,7 +10017,7 @@
 
 ### frontend/e2e/feature-auto-update.spec.ts
 
-目的: 目的: 設定 → 機能と拡張 → オプション機能で、毎日の自動更新のオン・時刻を保存でき、「今すぐすべて更新」で 一括更新の Job が始まり、終わると前回の結果（更新・失敗）が出ること。320px でも横にはみ出さないこと。 根拠: 2026-11-20 利用者「オプション機能を 1 日 1 回ぐらい時間を決めて自動でバージョンアップ。ボタンと時間設定を」。 API は模擬する（実際の更新は走らせない）。
+目的: 目的: 設定 → 自動の予定で毎日の自動更新のオン・時刻を保存でき、オプション機能の面の「今すぐすべて更新」で 一括更新の Job が始まり、終わると前回の結果（更新・失敗）が出ること。320px でも横にはみ出さないこと。 根拠: 2026-11-20 利用者「オプション機能を 1 日 1 回ぐらい時間を決めて自動でバージョンアップ。ボタンと時間設定を」。 API は模擬する（実際の更新は走らせない）。
 
 - feature auto update settings and run now (${width}px)
 
@@ -10035,7 +10041,7 @@
 
 ### frontend/e2e/frontier-models.spec.ts
 
-目的: Models の「フロンティアモデル」: キーは Settings の「API キー」で入れる（2026-11-29 利用者が入力を 1 か所に決めた）→ 有効 → モデルを選ぶ → 外部への送信を許可、を 320px で通す。 API は page.route で差し替える。本物の設定には書かず、外部へも送らない。 */
+目的: Models の「フロンティアモデル」: キーは「API キー」の面の行と同じ部品で入れる（2026-11-29 利用者が入力を 1 か所に決め、12-26 に部品を共有）→ 有効 → モデルを選ぶ → 外部への送信を許可、を 320px で通す。 API は page.route で差し替える。本物の設定には書かず、外部へも送らない。 */
 
 - キーは Settings で入れ、有効にし、モデルを選び、確認のうえで外部への送信を許可できる（320px）
 - OpenRouter の費用・入力の扱い・残高が見え、並べ替えと絞り込みができる（320px）
@@ -10293,6 +10299,67 @@
 
 - never renders application log secrets at mobile or desktop widths
 
+### frontend/e2e/lux-boards.spec.ts
+
+目的: 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の「盤」の型が、System・Diagnostics・Models で守られていること。 - System: 幅 1100px〜 は計器の盤（主役は「機械の今」の 1 枚に CPU・GPU・メモリの計器。下にディスク・ネットワーク・プロセス・自己診断）。 それより狭い幅は前と同じ縦の並び。横にはみ出さない。 - Diagnostics: 幅 1100px〜 は、自己診断の注意と異常を上に大きく出し、正常は数だけにして畳む（開けば全部読める）。 本体の再起動は時間の帯の印で見せる。記録の無い区画は 1 行に縮める（題は残す）。 - Models: 幅 1100px〜 の LLM は、主役が「いま載っている」、下に棚（札の格子）、脇に「いまの様子」。 行の操作は前と同じ（主操作 1 個＋メニュー）。それより狭い幅は前と同じ縦の並び。空の棚は破線の箱にしない。 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。 値は検証用インスタンスの実物。画面写真（SHOTS_DIR を指定したときだけ）ではホスト名を架空の名に差し替える。 対象: file:frontend/src/pages/Models.tsx, file:frontend/src/features/models/models.css, file:frontend/src/features/diagnostics/DiagnosticsBoard.tsx, file:frontend/src/pages/Diagnostics.tsx, file:frontend/src/features/system/SystemBoard.tsx, file:frontend/src/components/lux/Gauge.tsx, file:frontend/src/pages/System.tsx
+
+- System の盤 ${w}x${h} ${theme}: 機械の今に計器が並ぶ・はみ出さない
+- System: 1100px より狭い幅は前と同じ縦の並び（盤は出ない）
+- Diagnostics の盤: 注意と異常が主役・正常は畳む・再起動は時間の帯・記録の無い区画は 1 行
+- Diagnostics の盤 ${w}x${h} ${theme}: 実物の要約で開く・はみ出さない
+- Models の盤 ${w}x${h} ${theme}: いま載っているが主役・棚は札の格子・操作は 1 個＋メニュー
+- Models: 空の棚は次の一手つきの空の姿（PC）。1100px より狭い幅は前と同じ縦の並び
+
+### frontend/e2e/lux-desktop.spec.ts
+
+目的: 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の型が守られていること。 - 殻: 中身は 1 枚の舞台（角のある板）に載り、サイドバーのまとまりは畳めて（端末に覚える・いまいる所の行は残る）、畳んだ姿でも行き先の名前が読める。機械の脈が出る。 - Home（盤）: 主役は「機械の今」の 1 枚（GPU とシステムが横に並ぶ）。要対応が無ければ「次の一手」が出て、あれば要対応へ列を譲る。 1440×900・1920×1080・2560×1440 でスクロールなし・カードの中の切れなし・横にはみ出さない。携帯では包みが消えて前と同じ並び（次の一手・目盛りは出ない）。 - Knowledge（一覧＋詳細）: 幅 1360px〜 の「資料」は左に一覧・右に詳細。選んでいないときは右に「書庫の今」（空のままにしない）。 選ぶと一覧を残したまま右に資料が開き、行に印が付き、Esc で閉じる。「探す」は中央に探す列・脇に書庫の今。1280px では前のまま（1 列）。 - 携帯（390px）では色の土台が変わらない（zinc の染め直しは 768px〜 だけ）。 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。 API は Home だけ模擬（要約とメトリクス）。Knowledge は検証用インスタンスの見本データ。 画面写真: SHOTS_DIR を指定すると、そこへ撮る（コミットしない）。 対象: file:frontend/src/styles/lux.css, file:frontend/src/layouts/AppLayout.tsx, feature:home, feature:knowledge
+
+- Home の盤 ${w}x${h} ${theme}: 機械の今が 1 枚・次の一手・スクロールなし
+- Home の盤: 要対応があるときは、次の一手の列を要対応へ譲る（エキスパート入でも切れない）
+- Home: 携帯では包みが消え、次の一手・目盛りは出ない。色の土台は前のまま
+- Ctrl+K: 選んだ行の印が行から行へ動き、Esc で閉じる（PC）。広い Home には流れの区画が出る
+- 殻: まとまりを畳める（端末に覚える・いまいる所は残る）・畳んだ姿でも名前が読める・機械の脈
+- Knowledge: 1360px〜 は一覧＋詳細（選ばないときは書庫の今・選ぶと右に開く・Esc で閉じる）。探すは脇に書庫の今
+
+### frontend/e2e/lux-pages-b.spec.ts
+
+目的: 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の型が、Apps・Files・GitHub・Logs・Remote・Workflows・News でも守られていること。 - 一覧＋詳細（Apps・GitHub・Files・Logs・Remote・Workflows）: 幅 1360px〜 は左に一覧・右に詳細。選んでいないときも右は空でない（まとめ・下見）。 選んだ物は URL に持ち、行に印（aria-current）、Esc で閉じる。空の姿は「次の一手」と「できること」。1280px では前のまま（1 列）。 - News: 紙面（トップの見出しが大きい・脇に文脈）。読む画面は本文の読む幅を守り、脇に出どころと同じ話題。News の色のテーマは壊さない。 - どの画面も 1440・1920・2560 で横にはみ出さない。 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。 API は模擬（support/lux-b-mock.ts）。本物の GitHub・リモート接続にはつながない。画面写真: SHOTS_DIR を指定すると、そこへ撮る（コミットしない）。 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
+
+- Apps: 1360px〜 は一覧＋詳細（選ばないときはアプリの今・選ぶと右に開く・Esc で閉じる）。1280px は前のまま
+- Apps: 空の姿は、次の一手とできること（破線の箱ではない）
+- GitHub: 一覧＋詳細（選ばないときはリポジトリの今・選ぶと記録の流れ・主操作は更新だけ）。空の姿
+- Remote: 一覧＋詳細（選ばないときはリモートの今・要対応の知らせは残る・削除はメニューの中）。空の姿
+- Logs: 左にアプリ・右にログ（選ばないときはログの今・重さで絞れる・ログソースは残る）。1280px は前のまま
+- Files: 一覧＋下見（選ばないときはこのフォルダ・選ぶと右に下見・並べ替え・フォルダは 1 回で入る）。空のフォルダ。1280px は前のまま
+- Workflows: 一覧＋詳細（選ばないときはワークフローの今・選ぶと流れ図・主操作は編集だけ・削除はメニューの中）。空の姿
+- WorkflowRunner: 広い画面は 入力・実行と出力・契約 の 3 列（実行前も真ん中は空でない）。1440 は 2 列
+- News: 1360px〜 の今日は紙面＋脇の列（見出しが上・脇にまとめ）。デザインを変えても崩れない。1280px は前のまま
+- News: デザイン ${design} でも 1920px の紙面＋脇が崩れない
+- News の読む画面: 1360px〜 は本文の読む幅を守り、脇に出どころと近い記事。1700px〜 は左に目次
+- News の取得先の管理: 1360px〜 は幅を使い、状態の数字を押して絞れる
+
+### frontend/e2e/lux-pages-c.spec.ts
+
+目的: 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）で作り直した画面（Login・Assistant・Patent・Project Lab・App Studio・Nexarch・ ルートマップ・資料→知識→アイデア）の型が守られていること。 - 幅 1360px〜 だけ新しい並びになり、1280px では前の並びのまま（新しい部品が出ない）。 - 右を空にしない: 作業の机は脇に文脈の列、空の姿は「次の一手」と「できること」。 - 守りの印を減らさない: 秘密の会話は脇の列にも出る。守る資料の出典に印が付く。 - Assistant の「試せること」は入力欄に書き出しを入れるだけで、送らない。 - 横にはみ出さない。 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。 Nexarch は API を全部差し替える（本物の tmux・CLI に触らない。差し替えの外へ出た通信は止めて 0 件を確かめる）。 Assistant の中身のある会話も差し替え（モデルへ送らない）。ほかは検証用インスタンスの空の姿。 画面写真: SHOTS_DIR を指定すると、そこへ撮る（コミットしない）。 対象: file:frontend/src/pages/Login.tsx, file:frontend/src/features/workflows/AssistantDesk.tsx, file:frontend/src/pages/Patents.tsx, file:frontend/src/pages/ProjectLab.tsx, file:frontend/src/pages/Applications.tsx, file:frontend/src/pages/Commander.tsx, file:frontend/src/pages/RouteMap.tsx, file:frontend/src/pages/KnowledgeFlow.tsx
+
+- Login: 1440 は広間と舞台の 2 列・入力で文字盤が回る。1280 は前のまま
+- Assistant: 新しい会話はあいさつ・試せること・続きから、脇に文脈の列。試せることは送らない。1280 は前のまま
+- Assistant: 中身のある秘密の会話は、脇の列に秘密の印と出典（守る資料に印）が出る
+- Patent: 1440 の案件は盤（空なら次の一手とできること）、公報は右を空にしない。1280 は前のまま
+- Project Lab と App Studio: 1440 の空の姿は次の一手とできること。1280 は前のまま
+- ルートマップと資料→知識→アイデア: 1440 は横に並ぶ
+- Nexarch: 1440 の空の姿は次の一手、脇に「コンソールの今」。1280 は前のまま（API は全部差し替え）
+
+### frontend/e2e/lux-settings.spec.ts
+
+目的: 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の、設定の画面の PC の姿が守られていること。 - 入口: 幅 1100px〜 で分類を選んでいない /settings は「今の様子」の盤。要対応があればそれが主役（押すとその面へ）、無ければ「順調」。 携帯は前のまま（入口は最初の分類。盤は出ない）。 - 分類を開く: 左＝分類・中＝設定・右＝この面の目次（1500px〜。押すとその枠へ・見ている所に印）。面の切り替えは .lx-seg の形。 - 入り切り: 1360px〜 は 1 つの作業＝1 行の表（入切と機械が同じ行）。細かい物は行を開いて出す。それより狭い幅は縦の並び。 - スイッチの入／切は色だけに頼らない（入は｜、切は○の印）。 - 自動の予定: 1100px〜 は 1 日の帯の図（読み上げの文は残る）。携帯は前の帯。 - Ctrl+K: 画面は名前だけ＋分類。前の「Open …」でも当たり、設定の面へ直に行ける。 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。 値は検証用インスタンスの実物。要対応と更新の有無だけ応答を差し替える。 対象: file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/SettingsOverview.tsx, file:frontend/src/features/settings/FaceToc.tsx, file:frontend/src/features/settings/settings.css, file:frontend/src/features/settings/UsageRows.tsx, file:frontend/src/features/settings/AiTasksSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx, file:frontend/src/components/CommandPalette.tsx
+
+- 設定の入口: PC は「今の様子」の盤。要対応が主役で、押すとその面へ。無ければ順調。携帯は前のまま
+- 設定の面: 右に目次（見ている所に印・押すとその枠へ）・面の切り替えは溝と駒・1 日の帯は図。携帯は前の帯
+- 入り切りの表 ${w}x${h} ${theme}${expert ?
+- 入り切り: 1360px より狭い幅は縦の並びのまま（自動の作業は開かなくても見える）
+- Ctrl+K: 画面は名前と分類・前の「Open …」でも当たる・設定の面へ直に行ける
+
 ### frontend/e2e/maya-ablate.spec.ts
 
 目的: Maya のモデル設定で拒否の除去を切り替え、一覧の印と未取得時の再試行を確認する。 API は模擬し、実機のモデルや設定は変えない。 */
@@ -10397,7 +10464,7 @@
 
 ### frontend/e2e/models-settings-ux.spec.ts
 
-目的: Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。 目的: - Settings のカテゴリが 3 つのまとまり（自分と端末／AI／この PC の管理）で並び、まとめる前の URL （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。 （AI のまとまりの並びと名前は 2026-12-04 に作り直した。その受け入れは settings-ux.spec.ts。） - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定 （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。 - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、 AI アシスタントの設定（名前・会話の自動圧縮・Deep Research）は Settings →「AI アシスタント」の 1 か所にあり、 共通設定からはそこへ案内すること。保存は、それぞれの画面が持つ項目だけを送ること（互いに古い値で上書きしない）。 - 320px ではみ出さず、選んでいるカテゴリの札が見えること。写しを 320/1280px・ライト/ダーク・エキスパート切/入で残すこと。 根拠: 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、 大きく改修して」。決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 棚卸しと対応表は docs/research-models-settings-ux-20261129.md。 API は page.route で差し替え（support/modelsMock）、外部へは何も取りに行かない。 */
+目的: Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。 目的: - Settings のカテゴリが 3 つのまとまり（自分／AI とニュース／この PC）で並び、まとめる前の URL （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。 （カテゴリの並びと名前は 2026-12-26 に組み替えた。その受け入れは settings-ux.spec.ts。） - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定 （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。 - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、 AI アシスタントの設定（名前・会話の自動圧縮・Deep Research）は Settings →「AI の使い方 › チャットと記憶」の 1 か所にあり、 共通設定からはそこへ案内すること。保存は、それぞれの画面が持つ項目だけを送ること（互いに古い値で上書きしない）。 - 320px ではみ出さず、選んでいるカテゴリの札が見えること。写しを 320/1280px・ライト/ダーク・エキスパート切/入で残すこと。 根拠: 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、 大きく改修して」。決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 棚卸しと対応表は docs/research-models-settings-ux-20261129.md。 API は page.route で差し替え（support/modelsMock）、外部へは何も取りに行かない。 */
 
 - Settings: カテゴリは 3 つのまとまりで並び、まとめる前の URL はまとめた先を開く（1280px）
 - Settings: 320px ではみ出さず、後ろの方のカテゴリを直接開いても選んでいる札が見える
@@ -10503,7 +10570,7 @@
 目的: ニュース: 画像の無い記事のアクセントライン・ホームのカード（テロップ・まとめの概要・表示数）・取得の失敗の件数を出さないこと。API は page.route で差し替える。 根拠: 2026-11-23 利用者「無意味なアイコンを貼ったデカデカとしたエリア…アクセントラインだけにして、表示を小さくする」「取れなかった総数が1件ありますと表示されてますけれども、ニュースのところで表示しないでほしい」 「ニュースのソースの右側にプリセットボタン」「ホームのニュースに、今日（無ければ昨日）のまとめの概要と、記事を何個か。何個かは設定できるように」。 撮影は test-results/news-noimg-*.png・news-home-digest-{today,yesterday,none}-{390,1280}.png・news-presets-{320,1280}.png。 */
 
 - ニュース: 画像の無い記事は大きな箱でなく細いアクセントラインで、取得の失敗の件数は出ない
-- ニュース: 設定でホームに出す記事の数を変えると表示が変わる
+- ニュース: 効かない「ホームに出す記事の数」は出さず、ほかの欄を保存しても値は残る
 
 ### frontend/e2e/news-sources-manage.spec.ts
 
@@ -10544,7 +10611,7 @@
 - ニュース: 新着・チャンネル・絞り込み・👍・隠す・アーカイブ・検索（${width}px）
 - ニュース: 記事が無いとき「今すぐ取得する」が出る
 - ニュース: 今朝のまとめ・今週のまとめのカードと本文・出典（${width}px）
-- ニュース設定: 取るタイミング・まとめ・モデル（AI を使う作業へ移した）（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ?
+- ニュース設定: 取るタイミング・まとめ・モデル（時刻は自動の予定・入切は AI の使い方）（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ?
 - ニュース: 検索を「意味で探す（RAG）」に切り替えられる（消えた古い記事は操作なしで出る）
 - ニュース: まとめは話題ごとの傾向・主な技術・注目点と「3 行」、英語の概要は「訳」の印、設定に重点の欄（${width}px）
 
@@ -10594,7 +10661,7 @@
 
 ### frontend/e2e/notification-settings.spec.ts
 
-目的: 目的: - 設定 → 通知 の「通知の種類」で、種類ごとのスイッチの保存（再読み込みしても残る）と、既定（調査の完了は有効・ ふつうの会話は無効）が出る。 - 「お休みモード」の開始・終了の時刻が保存され、表示に出る。今の状態（お休み中かどうか）が出る。 - 320px と 1280px で横にあふれず、ライト・ダークで読める（撮影を test-results に残す）。 根拠: 2026-11-23 利用者の依頼（お休みモード・通知の種類の拡充）。実の API（検証用インスタンス）で確かめる。
+目的: 目的: - 設定 → 通知 の「通知の種類」で、種類ごとのスイッチの保存（再読み込みしても残る）と、既定（調査の完了は有効・ ふつうの会話は無効）が出る。 - 「通知のお休み」の開始・終了の時刻が「自動の予定」で保存され、通知の面に値と行き先が出る。今の状態（お休み中かどうか）が出る。 - 320px と 1280px で横にあふれず、ライト・ダークで読める（撮影を test-results に残す）。 根拠: 2026-11-23 利用者の依頼（お休みモード＝今の「通知のお休み」・通知の種類の拡充）。2026-12-26 の組み替えで時刻は「自動の予定」へ。実の API（検証用インスタンス）で確かめる。
 
 - notification kinds and quiet hours are saved and shown
 
@@ -10643,7 +10710,7 @@
 
 ### frontend/e2e/patents-ux.spec.ts
 
-目的: Patent の「見やすさ」と、資料 → 知識 → アイデアの 3 段の画面（K5）。 目的（どれも、中身のある状態でないと確かめられないので、応答は e2e/fixtures/patents-mock.ts へ差し替える）: 1. 一覧: 期限を超過した案件・14 日以内の案件が、上の「期限」の線と、期限が近い順のカードの先頭に出ること （作成順の一覧に埋もれない）。並べ方を「更新が新しい順」に替えられること。 2. 案件: どの幅でも、上の「いま」のカードに段階・次にやること・いちばん近い期限が見え、押すと「期限」が開くこと。区画のタブは 6 個とも ラベルが切れず、横へ送らずに全部見えること（390px で「概…ヒア…請…」と読めず、8 個のうち後ろが隠れていた。2026-12-26 に 文献・ウォッチ・分析を「先行文献」へまとめ、右の欄をやめた）。「期限」は 出来事 → 今日 → 期限 の順に 1 本の線で並ぶこと。 3. 請求項: 構成要件 × 文献の対応表が出て、どの文献にも ○ が無い構成要件（相違点の候補）が分かり、 印からその文献の判定（根拠）へ移れること。狭い幅でもページは横に崩れないこと（表の中だけ横へ送る）。 4. 3 段の画面: 資料を探す → 資料を選ぶと知識 → 引用元へ行って戻る（ボタンでも、ブラウザの戻るでも、押した知識へ戻る）→ 承認済みの知識だけを根拠に選べる → アイデアを書いて案件にする（作成・概要・先行文献の 3 つの API へ、書いた内容と根拠が渡る）。 PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列（段を切り替える）。 根拠: 2026-11-29 利用者「特許の開発もクロードが進めて。特に使いやすい UI/UX を心がけて、見てて楽しくなるデザインにして」、 docs/HANDOFF-knowledge-platform.md §6 の K5「資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）」、 計画 §10.2 の 1（3 層を混ぜない: 根拠にできるのは承認済みの知識だけ）。 本物の API での案件の操作（作成・保存・削除）は patents.spec.ts と button-sweep.spec.ts が確かめる。ここでは外部へ何も送らない。 */
+目的: Patent の「見やすさ」と、資料 → 知識 → アイデアの 3 段の画面（K5）。 目的（どれも、中身のある状態でないと確かめられないので、応答は e2e/fixtures/patents-mock.ts へ差し替える）: 1. 一覧: 期限を超過した案件・14 日以内の案件が、上の「期限」の線と、期限が近い順のカードの先頭に出ること （作成順の一覧に埋もれない）。並べ方を「更新が新しい順」に替えられること。 2. 案件: どの幅でも、上の「いま」のカードに段階・次にやること・いちばん近い期限が見え、押すと「期限」が開くこと。区画のタブは 6 個とも ラベルが切れず、横へ送らずに全部見えること（390px で「概…ヒア…請…」と読めず、8 個のうち後ろが隠れていた。2026-12-26 に 文献・ウォッチ・分析を「先行文献」へまとめ、右の欄をやめた。2026-12-26 の PC の刷新で、1360px〜 だけ右に「いま」の列を戻した。この試験は 1280px 以下）。「期限」は 出来事 → 今日 → 期限 の順に 1 本の線で並ぶこと。 3. 請求項: 構成要件 × 文献の対応表が出て、どの文献にも ○ が無い構成要件（相違点の候補）が分かり、 印からその文献の判定（根拠）へ移れること。狭い幅でもページは横に崩れないこと（表の中だけ横へ送る）。 4. 3 段の画面: 資料を探す → 資料を選ぶと知識 → 引用元へ行って戻る（ボタンでも、ブラウザの戻るでも、押した知識へ戻る）→ 承認済みの知識だけを根拠に選べる → アイデアを書いて案件にする（作成・概要・先行文献の 3 つの API へ、書いた内容と根拠が渡る）。 PC は 2 列（知識とアイデアが同時に見える）、iPhone は 1 列（段を切り替える）。 根拠: 2026-11-29 利用者「特許の開発もクロードが進めて。特に使いやすい UI/UX を心がけて、見てて楽しくなるデザインにして」、 docs/HANDOFF-knowledge-platform.md §6 の K5「資料 → 知識 → アイデアの 3 段の画面（PC 2 列・iPhone 1 列、引用元へ行って戻る）」、 計画 §10.2 の 1（3 層を混ぜない: 根拠にできるのは承認済みの知識だけ）。 本物の API での案件の操作（作成・保存・削除）は patents.spec.ts と button-sweep.spec.ts が確かめる。ここでは外部へ何も送らない。 */
 
 - Patent 一覧: 期限の線と、期限が近い順のカード（${width}px）
 - 案件: 期限の帯・切れないタブ・期限の時系列・対応表（${width}px）
@@ -10805,7 +10872,7 @@
 目的: 設定 › AI を使う作業。入切を 1 枚で変える・ニュースのモデルをその場で選ぶ・メインの Noesis と行き先（AONEXIS／OpenRouter）を選ぶ。 対象: AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。 根拠: 2026-12-23 利用者「LLM を使う作業については入り切りをまとめて設定できるように」「複数の Noesis があってもメインの Noesis のみ」「OpenRouter の LLM も選べるように」。 撮影は test-results/settings-ai-tasks-*.png。 */
 
 - AI を使う作業: まとめて止める・用途を切る・ニュースの作業を切ると保存され、読み直しても残る
-- AI を使う作業: つないだ Noesis が無ければ、Noesis の欄を出さない
+- AI を使う作業: つないだ Noesis が無ければ、つなぐ行き先の 1 行だけを出す
 - メインの Noesis: 行き先・OpenRouter のモデル・入切・メインの固定（${width}px・${scheme}）
 
 ### frontend/e2e/settings-android-sdk.spec.ts
@@ -10826,9 +10893,9 @@
 
 ### frontend/e2e/settings-features-tidy.spec.ts
 
-目的: 設定「機能と拡張」の整理（4 つの面・絞り込み・前の URL・検索）。 目的: 機能と拡張が「オプション機能／この PC の動き／拡張機能／スキル」の 4 つの面に分かれ、 前の URL（?tab=skills・?tab=extensions・#feature-<id>）と設定の検索から、移した項目へ行けること。 オプション機能の一覧は、状態と分類の札で絞れ、札に状態が言葉で出ること。 評価: 面の並び・面ごとの中身・前の URL の行き先・絞り込み後に残る分類の見出し・検索結果の場所の表示。 320px で横にはみ出さないこと。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts 根拠: 2026-12-20 利用者「設定の機能と拡張画面のオプション機能が散乱してきたので、整理して。別のタブを作ってもいい」。 */
+目的: 設定「機能と拡張」の整理（3 つの面・絞り込み・前の URL・検索）。 目的: 機能と拡張が「オプション機能／拡張機能／スキル」の 3 つの面に分かれ（この PC の動きは 2026-12-26 に「静かさと電力」の「サーバーモードと画面」へ）、 前の URL（?tab=skills・?tab=extensions・#feature-<id>）と設定の検索から、移した項目へ行けること。 オプション機能の一覧は、状態と分類の札で絞れ、札に状態が言葉で出ること。 評価: 面の並び・面ごとの中身・前の URL の行き先・絞り込み後に残る分類の見出し・検索結果の場所の表示。 320px で横にはみ出さないこと。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts 根拠: 2026-12-20 利用者「設定の機能と拡張画面のオプション機能が散乱してきたので、整理して。別のタブを作ってもいい」。 */
 
-- 機能と拡張: 4 つの面と前の URL（${width}px）
+- 機能と拡張: 3 つの面と前の URL（${width}px）
 - 機能と拡張: 状態と分類で絞る・札に状態が出る・絞り込み中でも #feature-<id> へ行ける
 - 機能と拡張: 設定の検索で、移した項目と分類へ行ける
 
@@ -10918,7 +10985,7 @@
 
 ### frontend/e2e/settings-usage-placement.spec.ts
 
-目的: 設定 › 計算の場所 ›「用途ごとの割り当て」（2026-12-21）。 目的: (1) ふだんは主な用途ごとの選択と機械の状態の要点だけが出る (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる） (3) Models の「この PC では動かさない」から用途ごとの割り当てへの案内がある (4) PC 幅と 320px で横にはみ出さない 評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。 対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx 根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
+目的: 設定 › AI の使い方 ›「入り切り」の「動かす機械」（2026-12-21 の用途ごとの割り当て。12-26 に入・切と 1 枚にした）。 目的: (1) ふだんは主な用途ごとの選択だけが出て、機械の状態は「別の機械」の面にある (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる） (3) 前の URL（/settings/placement）で開ける (4) PC 幅と 320px で横にはみ出さない 評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。 対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/settings/UsageRows.tsx 根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
 
 - 用途ごとの割り当て: 簡易の選択・順番と条件の編集・機械の状態（${label}）
 - 用途ごとの割り当て: ふだん（エキスパートでない）は主な用途だけで、順番の編集は出ない
@@ -10931,9 +10998,12 @@
 
 ### frontend/e2e/settings-ux.spec.ts
 
-目的: Settings の作り直し（2026-12-04）: AI の項目の分類・名前・検索・移した項目の案内・要対応の印の受け入れ E2E。 目的: - AI のまとまりが 5 つ（モデル・計算の場所・API キー・機能ごとの AI・守りと費用）で並び、計算の場所と機能ごとの AI は 面（この PC／別の機械／外部の GPU／クラウドの AI、チャットと記憶／調査／資料／開発／AI チーム）で切り替わること。 - 前の URL（/settings/memory・/settings/assistant・/settings/nodes・/settings/runpod・/settings/dev）が移した先を開き、 名前が変わった面は前の名前を知らせること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 調査の動かし方（前の「調べる量」。2026-12-25 に、読むページ数などの量の欄をやめて名前を変えた）が「調査」の面にあり、鍵の一覧に案内が残ること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/AiGuides.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
+目的: Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。 目的: - 左の一覧が 11 カテゴリで並び、AI の使い方（入り切り／チャットと記憶／調査／資料／開発／AI チーム）と AI を動かす場所（この PC／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。 - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。 - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 1280px・390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を 整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
 
-- Settings: AI は 6 つのカテゴリと面で並び、前の URL は移した先を開く（1280px）
+- Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）
+- Settings: 前の URL が全部、正しい面に着く
+- Settings: 目録の全項目が、実在する面と枠を指す
+- Settings: 検索に出る項目の権限は、組み替えの前から緩めていない
 - Settings: 調査の動かし方は API キーから調査の面へ移り、鍵の一覧に案内が残る
 - Settings: 検索は項目に当たり、前の名前でも探せて、結果からその枠を開く
 - Settings: 守りと費用は 1 枚で見渡せ、要対応の印はエキスパートが切でも出る（${width}px）
@@ -11108,7 +11178,7 @@
 
 ### frontend/e2e/update-history.spec.ts
 
-目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 - 最後に確かめた時刻と結果を出し、この起動では動かないときは理由を出す（2026-12-26 Mac は「入」のまま動いていなかった） 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
+目的: 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。 - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）、自動の予定に待っている理由が出る - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない 320px でも横にはみ出さない。 - 最後に確かめた時刻と結果を出し、この起動では動かないときは理由を出す（2026-12-26 Mac は「入」のまま動いていなかった） 根拠: 2026-11-20 利用者「自動更新が動いていない気がする。気づいてないだけ？」。実際は自動 38 回動いていたが、 通知先が無く画面にも出ないので気づけなかった。API は模擬する。
 
 - update history and one-time auto update notice (${width}px)
 
@@ -11263,8 +11333,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7286・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
-- 対象が消えた試験（統廃合の候補）: 210 件
+- 試験ファイル 798・試験 7331・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 対象が消えた試験（統廃合の候補）: 211 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11463,6 +11533,7 @@
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
+  - `frontend/e2e/lux-desktop.spec.ts`: `feature:home`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
@@ -11484,30 +11555,30 @@
 | `addons` | 29 | 22 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 14 |
-| `app-studio` | 4 | 1 |
-| `apps` | 8 | 5 |
-| `assistant` | 7 | 59 |
+| `app-studio` | 4 | 2 |
+| `apps` | 9 | 5 |
+| `assistant` | 7 | 60 |
 | `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
 | `features-registry` | 13 | 28 |
-| `files` | 4 | 7 |
-| `github` | 0 | 4 |
+| `files` | 5 | 7 |
+| `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 28 | 73 |
+| `knowledge` | 29 | 74 |
 | `llm-gateway` | 7 | 11 |
-| `logs` | 2 | 0 |
+| `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
 | `models` | 22 | 136 |
-| `news` | 2 | 35 |
-| `nexarch` | 7 | 47 |
+| `news` | 3 | 35 |
+| `nexarch` | 7 | 48 |
 | `opencode` | 3 | 34 |
-| `patents` | 1 | 9 |
+| `patents` | 1 | 10 |
 | `platform-core` | 1 | 2 |
-| `project-lab` | 6 | 21 |
-| `remote` | 2 | 4 |
-| `route-map` | 0 | 2 |
+| `project-lab` | 6 | 22 |
+| `remote` | 3 | 4 |
+| `route-map` | 0 | 3 |
 | `self-update` | 7 | 117 |
 | `settings` | 2 | 23 |
 | `shell` | 3 | 1 |
@@ -11516,7 +11587,7 @@
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
 | `web-egress` | 3 | 16 |
-| `workflows` | 35 | 87 |
+| `workflows` | 36 | 87 |
 
 試験の無い機能: `memory`
 
