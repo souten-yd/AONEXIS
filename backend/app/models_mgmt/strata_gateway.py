@@ -161,14 +161,15 @@ def _run(args: list[str], *, timeout: int = 30) -> subprocess.CompletedProcess:
             if not preset.startswith("cd-") or not _ALIAS.fullmatch(preset[3:]):
                 raise StrataGatewayError("Strata起動設定が不正です")
             alias = preset[3:]
-            env = {key: strata._env()[key] for key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "STRATA_HOME", "PATH")}
+            env = {key: value for key, value in strata.launch_env().items()
+                   if key in ("HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "STRATA_HOME", "PATH", strata.ENGINE_BACKEND)}
             code, reason = host.launch_service(_unit_name(alias), command, env={**env, "PYTHONUNBUFFERED": "1"},
                                                log=log, timeout=timeout, left=_host_name(alias))
             with log.open("rb") as handle:
                 handle.seek(max(0, log.stat().st_size - 8192))
                 output = handle.read().decode("utf-8", errors="replace")
             return subprocess.CompletedProcess(args, code, output, reason)
-        return subprocess.run(command, env=strata._env(), stdin=subprocess.DEVNULL,
+        return subprocess.run(command, env=strata.launch_env(), stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=timeout, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise StrataGatewayError("Strataコマンドが失敗、またはタイムアウトしました") from exc

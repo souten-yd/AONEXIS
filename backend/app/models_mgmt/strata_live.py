@@ -26,6 +26,7 @@ _TIMEOUT_S = 90
 _KEEP_S = 6 * 3600          # 同じ版でも 6 時間で読み直す（この PC の RAM・判定が変わることがある）
 _FAILED_RETRY_S = 600       # 読めなかったときは 10 分は試さない（画面を開くたびに 90 秒待たせない）
 _last_failure = 0.0
+_last_problem = ""          # 直近の読み取りが失敗した理由（成功したら空。診断が読む）
 
 
 def _control_dir() -> Path | None:
@@ -60,7 +61,7 @@ def _cache_file(version: str) -> Path:
 
 def rows(*, refresh: bool = False) -> list[dict] | None:
     """Strata 本体の目録の行（`strata launch` と同じ）。読めなければ None。"""
-    global _last_failure
+    global _last_failure, _last_problem
     from app.models_mgmt import strata
 
     control = _control_dir()
@@ -77,21 +78,24 @@ def rows(*, refresh: bool = False) -> list[dict] | None:
             pass
     if time.time() - _last_failure < _FAILED_RETRY_S:
         return None
+    problem = "形が違います"
     python = control / "python" / "bin" / "python3.12"
     script = Path(__file__).with_name("strata_live_dump.py")
     if not python.is_file():
         return None
     try:
-        result = subprocess.run([str(python), "-I", str(script), str(control)], env=strata._env(),  # noqa: SLF001
+        result = subprocess.run([str(python), "-I", str(script), str(control)], env=strata.launch_env(),
                                 capture_output=True, text=True, timeout=_TIMEOUT_S, check=False)
         data = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         logger.warning("Strata の目録を読めませんでした (%s)", type(exc).__name__)
+        problem = f"{_TIMEOUT_S} 秒で読み終わりません" if isinstance(exc, subprocess.TimeoutExpired) else "読み取りの命令が失敗しました"
         data = None
     if not isinstance(data, list) or not all(isinstance(r, dict) and r.get("family") and r.get("model") for r in data):
-        _last_failure = time.time()
+        _last_failure, _last_problem = time.time(), problem
         logger.warning("Strata の目録の形が違うので手の表を使います")
         return None
+    _last_problem = ""
     try:
         cache.parent.mkdir(parents=True, exist_ok=True)
         temp = cache.with_suffix(f".{os.getpid()}.tmp")
@@ -100,6 +104,11 @@ def rows(*, refresh: bool = False) -> list[dict] | None:
     except OSError:
         pass
     return data
+
+
+def last_problem() -> str:
+    """直近の読み取りが失敗したままなら、その理由。"""
+    return _last_problem
 
 
 def cached_rows() -> list[dict] | None:

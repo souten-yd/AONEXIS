@@ -112,8 +112,14 @@ def test_terminal_create_accepts_cwd_for_chat_command_runs(admin_client, tmp_pat
     assert r.status_code == 201, r.text
     sid = r.json()["id"]
     try:
-        listed = admin_client.get("/api/v1/terminals").json()["sessions"]
-        created = next(item for item in listed if item["id"] == sid)
+        # 作った直後の tmux は、シェルがまだ移る前の場所（tmux の親の場所）を返すことがある（2026-12-26 CI で発生）
+        deadline = time.monotonic() + 5
+        while True:
+            listed = admin_client.get("/api/v1/terminals").json()["sessions"]
+            created = next(item for item in listed if item["id"] == sid)
+            if created["cwd"] == _display_path(str(work)) or time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
         assert created["cwd"] == _display_path(str(work)), "指定した作業場所でセッションが始まる"
     finally:
         admin_client.delete(f"/api/v1/terminals/{sid}", headers=CSRF_HEADERS)
