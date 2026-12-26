@@ -8,7 +8,7 @@
 // 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { mockApps, mockGitHub } from "./support/lux-b-mock";
+import { mockApps, mockGitHub, mockRemote } from "./support/lux-b-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
@@ -114,4 +114,38 @@ test("GitHub: 一覧＋詳細（選ばないときはリポジトリの今・選
   await page.goto("/github");
   await expect(page.getByTestId("github-empty").getByRole("button", { name: "最初のリポジトリを追加" })).toBeVisible();
   await shot(page, "github-1920-empty");
+});
+
+test("Remote: 一覧＋詳細（選ばないときはリモートの今・要対応の知らせは残る・削除はメニューの中）。空の姿", async ({ page }) => {
+  await mockRemote(page, undefined, { self_connection_available: false, recovery_hint: "sudo systemctl start xrdp" });
+  for (const [w, h] of SIZES) {
+    await pc(page, w, h, w === 2560 ? "light" : "dark");
+    await page.goto("/remote");
+    test.skip(await page.locator("[data-remote-disabled]").count() > 0, "リモートデスクトップが切ってある環境");
+    await expect(page.getByTestId("remote-page")).toHaveAttribute("data-layout", "split");
+    const overview = page.getByTestId("remote-detail").getByTestId("remote-overview");
+    await expect(overview.getByText("ServerPCのRDPサービスが停止しています")).toBeVisible();     // 要対応の知らせは PC でも出す
+    await expect(overview.getByText("sudo systemctl start xrdp")).toBeVisible();
+    await expect(overview.getByRole("button", { name: "ServerPC へ接続" })).toBeEnabled();
+    expect(await noOverflow(page)).toBe(true);
+    expect(await fills(page, "remote-detail")).toBeGreaterThan(0.55);
+    await shot(page, `remote-${w}-overview`);
+  }
+  await pc(page, 1920, 1080);
+  await page.getByTestId("remote-list").getByRole("button", { name: /作業用の Windows/ }).click();
+  await expect(page).toHaveURL(/c=2/);
+  const pane = page.getByTestId("remote-pane");
+  await expect(pane.getByRole("button", { name: "接続", exact: true })).toBeEnabled();
+  await expect(pane.getByText("預かっています（表示しません）")).toBeVisible();          // パスワードの値は出さない
+  await shot(page, "remote-1920-detail");
+  await pane.getByRole("button", { name: "作業用の Windows のメニュー" }).click();
+  await page.getByRole("menuitem", { name: "削除" }).click();
+  await expect(page.getByText("「作業用の Windows」を削除しますか？")).toBeVisible();
+  await page.getByRole("button", { name: "キャンセル" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/c=/);
+  await page.unrouteAll(); await mockRemote(page, []);
+  await page.goto("/remote");
+  await expect(page.getByTestId("remote-empty").getByRole("button", { name: "接続を追加" })).toBeVisible();
+  await shot(page, "remote-1920-empty");
 });

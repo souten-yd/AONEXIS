@@ -54,3 +54,16 @@ export async function mockGitHub(page: Page, repos: unknown[] = demoRepos()) {
     ["画面の文言を直す", "一覧の並びを新しい順に", "試験を足す", "設定の読み込みを 1 か所に", "依存を更新", "最初の版"].map((message, i) => ({ sha: (0xfeed0000 + i * 104729).toString(16).padEnd(40, "0"), time: now() - (3 + i * 29) * 3600, message })),
   )));
 }
+
+const conn = (id: number, name: string, protocol: string, host: string, port: number, over: Record<string, unknown> = {}) => ({ id, name, protocol, host, port, username: "demo", has_password: true, is_self: false, ...over });
+export const demoConnections = () => [
+  conn(1, "ServerPC", "rdp", "localhost", 3389, { is_self: true }),
+  conn(2, "作業用の Windows", "rdp", "192.0.2.10", 3389),
+  conn(3, "検証のサーバー", "ssh", "192.0.2.20", 22, { has_password: false }),
+  conn(4, "古い計測機", "vnc", "192.0.2.30", 5900),
+];
+/** Remote の画面の模擬。生の接続はしない（一覧と中継の状態だけ返す）。 */
+export async function mockRemote(page: Page, connections: unknown[] = demoConnections(), status: Record<string, unknown> = {}) {
+  await page.route(/\/api\/v1\/remote\/connections$/, (route) => (route.request().method() === "GET" ? route.fulfill(json(connections)) : route.fallback()));
+  await page.route(/\/api\/v1\/remote\/status$/, (route) => route.fulfill(json({ guacd_available: true, guacd_install: "sudo apt install guacd", self_connection_configured: true, self_connection_available: true, self_connection_protocol: "rdp", self_connection_port: 3389, recovery_hint: null, ...status })));
+}
