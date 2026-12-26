@@ -3,7 +3,7 @@
 
 - AI が答えるのは「起こす（wake）」か「様子を見る（wait）」の 2 つだけ。再起動・設定・外への操作はさせない
   （落ちたプログラムは systemd / launchd が自分で起こし直す）。
-- 順番: 外のモデル（Models で「夜の異常の判断」への送信を許可し、使うモデルに選んだもの）→ 手元の既定のモデル。
+- 健康報告の自由記述に安全な型・発行元の証明がないため、外のモデルへの送信は保留。手元の既定のモデルのみ。
 - 渡すのは、拡張機能が health で伝えた文（金額・名前を入れない約束）と、止まっている長さ・朝までの長さだけ。
 - 預かり物があるとき（拡張機能が正常なときに message で伝えていた・自分から「役目が止まった」と伝えてきた）は、
   AI が答えられないとき・様子見が LONGEST を超えたときに必ず起こす。無ければ今までどおり朝に知らせる。
@@ -81,15 +81,14 @@ async def _complete(model: str, text: str, seconds: int, client: str = CALLER) -
 
 
 async def ask(row: dict, now: float, morning: int | None) -> Verdict:
-    from app.models_mgmt import cloud
-
     kept = held(row)
     if kept and now - row["since"] >= LONGEST:
         return Verdict(True, f"{LONGEST / 60:.0f}分たっても戻りません", "")
     text = question(row, now, morning)
-    # 無料の枠は混み合って断られやすいので使わない
-    models = [m["id"] for m in await asyncio.to_thread(cloud.models_for, CALLER) if not m["id"].endswith(":free")][:2]
-    for model in (*models, "auto"):
+    # Raw message/kept can contain arbitrary add-on text. Do not send it to a
+    # cloud model even if the global caller switch is on. Keep local judgment
+    # and wake/wait timing unchanged pending a typed, issuer-bound contract.
+    for model in ("auto",):
         try:
             seconds = LOCAL_SECONDS if model == "auto" else CLOUD_SECONDS
             wake, reason = parse(await asyncio.wait_for(_complete(model, text, seconds), seconds + 5))
