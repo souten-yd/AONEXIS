@@ -49,13 +49,13 @@
 | Apps（`apps`） | `/apps` | 24 | 15 | 8 | 4 | 0 | 2 |
 | Logs（`logs`） | `/logs` | 4 | 4 | 1 | 1 | 0 | 0 |
 | Files（`files`） | `/files` | 27 | 8 | 7 | 3 | 0 | 3 |
-| Remote（`remote`） | `/remote` | 11 | 19 | 4 | 1 | 0 | 1 |
+| Remote（`remote`） | `/remote` | 11 | 19 | 5 | 1 | 0 | 1 |
 | System（`system`） | `/system` | 5 | 8 | 17 | 0 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 122 | 0 | 10 | 25 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 37 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 63 | 39 | 43 | 0 | 8 | 30 |
-| Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 14 | 4 | 1 | 6 |
+| Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 16 | 15 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 13 | 1 | 1 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 26 | 0 | 25 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 24 | 38 | 47 | 35 | 1 | 6 |
@@ -322,7 +322,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/remote`（`frontend/src/pages/Remote.tsx`）
 - API（11 本）: `/remote/connections`（3）、`/remote/status`（1）、`/settings/display`（2）、`/settings/remote-desktop`（2）、`/settings/server-mode`（3）
 - ファイル（19 件）: `backend/app/display_power/`（3）、`backend/app/remote_desktop/`（7）、`backend/app/server_mode/`（4）、`frontend/src/features/remote/`（1）、`frontend/src/features/settings/`（3）、`frontend/src/pages/`（1）
-- 試験（backend 4 件）: `test_display_power.py`、`test_remote_desktop.py`、`test_remote_desktop_toggle.py`、`test_server_mode.py`
+- 試験（backend 5 件）: `test_display_power.py`、`test_platforms.py`、`test_remote_desktop.py`、`test_remote_desktop_toggle.py`、`test_server_mode.py`
 - E2E（1 件）: `remote-desktop-toggle.spec.ts`
 - ルートマップ（1 本）: `sys-server-mode`
 
@@ -387,7 +387,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/diagnostics`（`frontend/src/pages/Diagnostics.tsx`）
 - API（14 本）: `/diagnostics/client`（1）、`/diagnostics/llm-usage`（1）、`/diagnostics/load`（3）、`/diagnostics/malware-scan`（1）、`/diagnostics/report`（1）、`/diagnostics/selftest`（1）、`/diagnostics/skills`（1）、`/diagnostics/summary`（1）、`/diagnostics/test-catalog`（1）、`/diagnostics/test-ledger`（2）、`/diagnostics/tests`（1）
 - ファイル（16 件）: `backend/app/diagnostics/`（12）、`frontend/src/features/diagnostics/`（3）、`frontend/src/pages/`（1）
-- 試験（backend 14 件）: `test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_github_api.py`、`test_home_summary.py`、`test_llm_trace.py`、`test_load_history.py`、`test_node_ops.py`、`test_perf_diag_fixes.py`、`test_server_mode.py`、`test_shutdown_hang.py`、`test_testledger.py`
+- 試験（backend 15 件）: `test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_github_api.py`、`test_home_summary.py`、`test_llm_trace.py`、`test_load_history.py`、`test_node_ops.py`、`test_perf_diag_fixes.py`、`test_platforms.py`、`test_server_mode.py`、`test_shutdown_hang.py`、`test_testledger.py`
 - E2E（4 件）: `diagnostics-load.spec.ts`、`diagnostics.spec.ts`、`skill-watch.spec.ts`、`test-ledger.spec.ts`
 - 資料: `docs/diagnostics.md`
 - ルートマップ（6 本）: `ui-api-monitor`、`llm-trace-record`、`mcp-research-store`、`mcp-diagnostics`、`skills-watch-ui`、`dev-test-ledger-read`

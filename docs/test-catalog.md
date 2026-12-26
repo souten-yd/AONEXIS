@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6643 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6644 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -6253,6 +6253,7 @@
 - `test_linux_runs_systemctl_without_a_shell`
 - `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
 - `test_shell_idle_requires_a_live_shell_without_children`
+- `test_one_unreadable_process_does_not_hide_the_others` — 目的: 読めないプロセスが 1 つあっても、プロセスの一覧（監視・負荷の記録・RAM の内訳・引数での検索）が残りを出す。
 
 ### backend/tests/test_playwright_browsers_feature.py
 
@@ -11261,8 +11262,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7284・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
-- 対象が消えた試験（統廃合の候補）: 209 件
+- 試験ファイル 793・試験 7285・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11370,6 +11371,7 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。`（ファイルが無い）
@@ -11487,7 +11489,7 @@
 | `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 16 |
+| `diagnostics` | 3 | 17 |
 | `features-registry` | 13 | 28 |
 | `files` | 4 | 7 |
 | `github` | 0 | 4 |
@@ -11503,7 +11505,7 @@
 | `patents` | 1 | 9 |
 | `platform-core` | 1 | 2 |
 | `project-lab` | 6 | 21 |
-| `remote` | 2 | 3 |
+| `remote` | 2 | 4 |
 | `route-map` | 0 | 2 |
 | `self-update` | 7 | 117 |
 | `settings` | 2 | 23 |

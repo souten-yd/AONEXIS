@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from app.platforms import launchd_web
-from app.platforms.base import HostPlatform, Memory
+from app.platforms.base import HostPlatform, Memory, processes
 
 
 # macOS の Python が知らない種類（Linux は /etc/mime.types で知っている）。Project Lab の 3D の表示に要る
@@ -568,14 +568,14 @@ class MacPlatform(HostPlatform):
         import psutil
 
         units, clock, table = self.service_pids(), os.sysconf("SC_CLK_TCK"), {}
-        for proc in psutil.process_iter():
+        for proc in processes():
             try:
                 with proc.oneshot():
                     cpu = proc.cpu_times()
                     table[(proc.pid, int(proc.create_time()))] = {
                         "comm": proc.name(), "ticks": (cpu.user + cpu.system) * clock, "rss": proc.memory_info().rss, "rd": None, "wr": None,
                         "unit": units.get(proc.pid, "")}
-            except (psutil.Error, OSError):
+            except (psutil.Error, OSError, SystemError):      # SystemError は processes() の説明のとおり
                 continue
         return table
 
@@ -688,6 +688,4 @@ class MacPlatform(HostPlatform):
         return (int(fields[0]), int(fields[1])) if code == 0 and len(fields) == 2 else None
 
     def command_lines(self) -> list[str]:
-        import psutil
-
-        return ["\0".join(p.info["cmdline"]) for p in psutil.process_iter(["cmdline"]) if p.info["cmdline"]]
+        return ["\0".join(p.info["cmdline"]) for p in processes("cmdline") if p.info["cmdline"]]

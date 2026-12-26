@@ -23,6 +23,8 @@ from pathlib import Path
 
 import psutil
 
+from app.platforms.base import processes
+
 _NAME = re.compile(r"(cdapp-[A-Za-z0-9@_.-]+|control-deck-model-share)\.service")
 _LAUNCHCTL = os.environ.get("CONTROL_DECK_LAUNCHCTL") or "/bin/launchctl"       # 変えるのは試験と、登録する仕事も隔離する Mac だけ
 
@@ -57,14 +59,8 @@ while /usr/bin/pgrep -U "$(/usr/bin/id -u)" -f -- "$left" > /dev/null; do /bin/s
 
 def _left_pids(left: str) -> list[int]:
     """切り離されて残ったプロセス（引数の 1 つが left とちょうど同じ、自分の利用者のもの）。"""
-    found = []
-    for proc in psutil.process_iter():
-        try:
-            if left in proc.cmdline()[1:] and proc.uids().real == os.getuid():
-                found.append(proc.pid)
-        except (psutil.Error, OSError):
-            continue
-    return found
+    return [proc.pid for proc in processes("cmdline", "uids")
+            if left in (proc.info["cmdline"] or [])[1:] and proc.info["uids"] and proc.info["uids"].real == os.getuid()]
 
 
 def _end_tree(pids: list[int], grace: float) -> None:

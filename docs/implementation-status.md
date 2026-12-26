@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-26 [共通][Mac] 読めないプロセスが 1 つあると、プロセスの一覧の全部が止まるのを直す（fix/mac-process-scan）
+
+- **起きたこと**: Mac の全試験で、終わりかけのプロセスの引数を読んだ psutil（7.2.2）が `SystemError` を投げた。手元で再現すると、プロセスを止め続けながらの走査 9,703 回で 2 回。`psutil.process_iter(attrs)` はこの例外を受けないので、一覧の全体が止まる
+- **当たりうる所**: 監視のプロセス一覧・負荷の記録・RAM の内訳・プロセス表・引数での検索（ブラウザの片付け、作業の置き場の片付け、launchd の残りの片付け）
+- **直し**: 読み方を `platforms/base.py` の `processes()` にまとめ、読めない物だけを飛ばす。Linux の動きは変わらない（`/proc` を直に読む所は触っていない）
+- 試験: `tests/test_platforms.py::test_one_unreadable_process_does_not_hide_the_others`
+
 ## 2026-12-25 [共通] 検索の窓口に RustXNG を選べるようにする（feat/rustxng）
 
 利用者「SearXNGよりRustXNGの方がいいとかあるか？評価して。」「画面を読む機能を設定できるようにし、規定OfFとしておいて」。評価と規約の確認は `docs/research-rustxng.md`。結論は、既定は SearXNG のまま、RustXNG は選べる 2 つ目。
