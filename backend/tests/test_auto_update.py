@@ -1,5 +1,9 @@
 """本体の自動適用（L1）: 更新があり、使われていない時間が続いたときだけ始める。"""
 import asyncio
+import os
+import subprocess
+import sys
+from pathlib import Path
 
 import pytest
 
@@ -314,6 +318,53 @@ def test_an_isolated_copy_updates_itself_only_when_chosen(env, monkeypatch, isol
 
     run(go())
     assert (len(ticks) == 1) is runs and (auto_update.stopped() == "") is runs
+
+
+_STARTUP = """
+import asyncio
+from app.maintenance import auto_update
+
+async def loop():
+    print("LOOP", flush=True)
+
+auto_update.auto_update_loop = loop
+from app.main import app
+
+async def main():
+    async with app.router.lifespan_context(app):
+        await asyncio.sleep(0)
+    print("DONE", flush=True)
+
+asyncio.run(main())
+"""
+
+
+def test_the_startup_runs_the_loop_only_where_updates_are_allowed(tmp_path):
+    """目的: 更新を許した起動では、起動の処理が自動更新の繰り返しを実際に始める。検証用の起動では始めない。
+    根拠: 2026-12-26 Mac を v0.457 へ上げた後、12 分たっても GitHub へ問い合わせが無かった。上の試験は繰り返しを直接呼ぶので通るが、
+    起動の処理（main.lifespan）は、隔離した起動では繰り返しを始めていなかった。対象: app.main の lifespan。
+    評価: 隔離・更新の許可・診断からの試験の印の組み合わせごとに、始めたかどうかを別プロセスの本物の起動で見る。"""
+    cases = {("1", "1", ""): True, ("1", "", ""): False, ("1", "1", "1"): False, ("", "", "1"): False}
+    started = {}
+    for number, (isolated, chosen, beside) in enumerate(cases):
+        home = tmp_path / str(number)
+        home.mkdir()
+        (home / "config.yaml").write_text(f"data_dir: {home}/data\nserver:\n  host: 127.0.0.1\n  port: 18765\n", encoding="utf-8")
+        child_env = {**os.environ, "CONTROL_DECK_CONFIG": str(home / "config.yaml"), "CONTROL_DECK_DB_URL": f"sqlite:///{home}/test.db",
+                     "CONTROL_DECK_ISOLATED": isolated, "CONTROL_DECK_ISOLATED_UPDATE": chosen, "CONTROL_DECK_NO_MACHINE_TASKS": beside}
+        started[isolated, chosen, beside] = subprocess.Popen(
+            [sys.executable, "-c", _STARTUP], cwd=Path(__file__).resolve().parents[1], env=child_env,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    try:
+        for case, child in started.items():
+            out, err = child.communicate(timeout=120)
+            assert child.returncode == 0 and "DONE" in out, err[-2000:]
+            assert ("LOOP" in out) is cases[case], case
+    finally:
+        for child in started.values():
+            if child.poll() is None:
+                child.kill()
+                child.communicate()
 
 
 def test_the_last_check_is_kept_for_the_screen(env, monkeypatch):

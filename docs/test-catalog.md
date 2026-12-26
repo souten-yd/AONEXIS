@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 552 ファイル、6623 テスト（目的の未記入 7 ファイル）
+- backend: 552 ファイル、6626 テスト（目的の未記入 7 ファイル）
 - E2E: 239 spec、639 テスト
 
 ## backend（backend/tests）
@@ -775,6 +775,7 @@
 - `test_a_failing_release_is_announced_at_most_twice` — 5 分ごとの確認を 1 日分くり返しても、始めるのも失敗を知らせるのも 2 回まで。2 回目に、もう自動では試さないと伝える。
 - `test_the_result_written_after_the_restart_is_still_reported` — 目的: 更新の結果の通知が、次の再起動まで届かないことを防ぐ。
 - `test_an_isolated_copy_updates_itself_only_when_chosen` — 目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
+- `test_the_startup_runs_the_loop_only_where_updates_are_allowed` — 目的: 更新を許した起動では、起動の処理が自動更新の繰り返しを実際に始める。検証用の起動では始めない。
 - `test_the_last_check_is_kept_for_the_screen` — 目的: 自動の更新が本当に確かめているかを、画面で分かるようにする。根拠: 2026-11-20 と 2026-12-26 の利用者
 
 ### backend/tests/test_aux_model_platforms.py
@@ -3897,6 +3898,8 @@
 - `test_unknown_specifiers_are_refused`
 - `test_restart_policies`
 - `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
+- `test_a_missing_folder_is_counted_and_given_up` — 目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
+- `test_launchd_stops_retrying_a_missing_folder` — 目的・根拠: 上の試験と同じ。対象: 本物の launchd。評価: 回数の上限に達した後、もう起動を予約していない（上限を 1 にして待ちを短くする）。
 - `test_only_our_services_are_accepted`
 - `test_start_replace_and_stop_for_real`
 - `test_a_crash_is_reported`
@@ -11229,7 +11232,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 791・試験 7262・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
+- 試験ファイル 791・試験 7265・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 209 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

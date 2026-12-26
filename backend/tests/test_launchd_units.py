@@ -46,10 +46,51 @@ def test_restart_policies(tmp_path, policy, keep):
 
 def test_the_guard_gives_up_after_repeated_starts(tmp_path):
     """2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。"""
-    run = ["/bin/sh", "-c", launchd_units._GUARD, "t", str(tmp_path), "60", "2", "echo before", "/bin/sh", "-c", "echo body; exit 7"]
+    run = ["/bin/sh", "-c", launchd_units._GUARD, "t", str(tmp_path), "60", "2", "", "echo before", "/bin/sh", "-c", "echo body; exit 7"]
     first, second, third = (subprocess.run(run, capture_output=True, text=True, check=False) for _ in range(3))
     assert first.returncode == second.returncode == 7 and second.stdout == "before\nbody\n"
     assert third.returncode == 0 and third.stdout == "" and (tmp_path / "failed").is_file()
+
+
+def test_a_missing_folder_is_counted_and_given_up(tmp_path):
+    """目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
+    launchd の中で sh より前に失敗し（78）、10 秒ごとに 6,784 回続いていた。対象: plist・_GUARD。
+    評価: launchd の設定に作業フォルダを渡さず、sh が数えてから移る。無ければ理由を残して失敗し、上限の次は正常終了して印を残す。"""
+    gone, there = tmp_path / "gone", tmp_path / "a b"
+    there.mkdir()
+    state = tmp_path / "state"
+    state.mkdir()
+
+    def run(folder: Path):
+        data = plist("t", {**parse(_unit(["/bin/pwd"], tmp_path / "l", working_directory=str(folder))), "burst": 2}, state)
+        assert "WorkingDirectory" not in data
+        return subprocess.run(data["ProgramArguments"], capture_output=True, text=True, check=False)
+
+    first, second, third = (run(gone) for _ in range(3))
+    assert first.returncode == second.returncode == 1 and str(gone) in first.stderr and first.stdout == ""
+    assert third.returncode == 0 and (state / "failed").is_file()
+    (state / "starts").unlink()
+    assert run(there).stdout.strip().endswith("/a b")
+
+
+@mac_only
+def test_launchd_stops_retrying_a_missing_folder(tmp_path, monkeypatch):
+    """目的・根拠: 上の試験と同じ。対象: 本物の launchd。評価: 回数の上限に達した後、もう起動を予約していない（上限を 1 にして待ちを短くする）。"""
+    monkeypatch.setattr(launchd_units, "_LAUNCHCTL", "/bin/launchctl")
+    units = Units(tmp_path / "units", tmp_path / "agents")
+    units.directory.mkdir()
+    name = "cdapp-gone.service"
+    unit = _unit(["/bin/sleep", "300"], tmp_path / "log", working_directory=str(tmp_path / "gone")).replace("StartLimitBurst=5", "StartLimitBurst=1")
+    assert "StartLimitBurst=1\n" in unit
+    (units.directory / name).write_text(unit, encoding="utf-8")
+    try:
+        units.command("start", name)
+        until = time.monotonic() + 40       # launchd は起動の間隔を 10 秒以上あける
+        while units.show(name)["ActiveState"] != "failed" and time.monotonic() < until:
+            time.sleep(0.5)
+        assert units.show(name)["ActiveState"] == "failed" and "作業フォルダがありません" in (tmp_path / "log").read_text(encoding="utf-8")
+    finally:
+        units.stop(name)
 
 
 def test_only_our_services_are_accepted(tmp_path):
