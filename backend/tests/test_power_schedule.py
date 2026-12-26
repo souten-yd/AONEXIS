@@ -76,7 +76,8 @@ def test_platform_reload_is_scheduled_as_user_systemd_unit(admin_client, monkeyp
     ))
     response = admin_client.post("/api/v1/system/platform/reload", headers=CSRF_HEADERS)
     assert response.status_code == 202, response.text
-    argv, kwargs = calls[0]
+    # subprocess.run は常駐の計測も使うので、混むと先に入ることがある。再起動の予約だけを選び、ちょうど 1 回かを見る
+    [(argv, kwargs)] = [call for call in calls if call[0][0] == "systemd-run"]
     assert argv[:2] == ["systemd-run", "--user"]
     assert argv[-4:] == ["/usr/bin/systemctl", "--user", "restart", "control-deck-web.service"]
     assert kwargs["timeout"] == 10
