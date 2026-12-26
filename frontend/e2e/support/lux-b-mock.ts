@@ -86,3 +86,21 @@ export async function mockFiles(page: Page, entries: unknown[] = demoFiles()) {
   await page.route(/\/api\/v1\/files\/preview\?/, (route) => route.fulfill({ status: 200, contentType: "image/svg+xml", body: SVG }));
   await page.route(/\/api\/v1\/files\/url-saves/, (route) => route.fulfill(json([])));
 }
+
+const node = (id: string, type: string, name: string, x: number, y: number) => ({ id, type, name, config: {}, position: { x, y } });
+const flow = (id: number, name: string, nodes: unknown[], edges: [string, string][], over: Record<string, unknown> = {}) => ({
+  id, name, description: "", definition: { nodes, edges: edges.map(([source, target]) => ({ source, target })) }, enabled: false, state: "draft", published_version: null, last_execution: null, ...over,
+});
+const run = (status: string, hoursAgo: number) => ({ id: 100 + hoursAgo, status, started_at: new Date(Date.now() - hoursAgo * 3600e3).toISOString(), finished_at: new Date(Date.now() - hoursAgo * 3600e3 + 42e3).toISOString() });
+export const demoWorkflows = () => [
+  flow(1, "朝のまとめ", [node("t", "trigger", "毎朝 7:00", 80, 160), node("a", "http_request", "見出しを取る", 330, 80), node("b", "http_request", "天気を取る", 330, 240), node("c", "llm", "要約する", 590, 160), node("d", "notify", "通知する", 850, 160)],
+    [["t", "a"], ["t", "b"], ["a", "c"], ["b", "c"], ["c", "d"]], { description: "朝の見出しと天気を集めて、短くまとめて通知します。", enabled: true, state: "published", published_version: 3, last_execution: run("SUCCEEDED", 2) }),
+  flow(2, "受け取った資料の整理", [node("t", "trigger", "フォルダの変化", 80, 160), node("a", "file_read", "読む", 330, 160), node("b", "llm", "分類する", 590, 160), node("c", "file_write", "置き場へ移す", 850, 100), node("d", "notify", "知らせる", 850, 230)],
+    [["t", "a"], ["a", "b"], ["b", "c"], ["b", "d"]], { state: "published", published_version: 1, last_execution: run("FAILED", 5) }),
+  flow(3, "夜のバックアップ", [node("t", "trigger", "毎晩 2:00", 80, 160), node("a", "command", "書き出す", 330, 160), node("b", "notify", "結果を知らせる", 590, 160)], [["t", "a"], ["a", "b"]], { enabled: true, state: "published", published_version: 2, last_execution: run("SUCCEEDED", 9) }),
+  flow(4, "下書き: 週の振り返り", [node("t", "trigger", "手動", 80, 160)], []),
+];
+/** Workflows の一覧の模擬（編集できる人の一覧）。 */
+export async function mockWorkflows(page: Page, workflows: unknown[] = demoWorkflows()) {
+  await page.route(/\/api\/v1\/workflows$/, (route) => (route.request().method() === "GET" ? route.fulfill(json(workflows)) : route.fallback()));
+}

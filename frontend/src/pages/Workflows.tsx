@@ -1,6 +1,6 @@
 import { lazy, Suspense, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate, useParams } from "react-router-dom";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth, useToasts } from "../stores";
 import { BottomSheet, ConfirmDialog, DropdownMenu, EmptyState, IconButton, Skeleton, primaryButtonClass, secondaryButtonClass } from "../components/ui";
@@ -8,9 +8,12 @@ import { IconBookOpen, IconDots, IconPlay, IconPlus } from "../components/icons"
 import { DEFAULT_DEFINITION } from "../features/workflows/nodeTypes";
 import { PageHeader } from "../components/PageHeader";
 import { useMediaQuery } from "../hooks/useMediaQuery";
+import { usePc } from "../features/lux/kit";
 
 const WorkflowEditor = lazy(() => import("../features/workflows/WorkflowEditor"));
 const SampleBook = lazy(() => import("../features/workflows/SampleBook"));
+/** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
+const WorkflowsDesk = lazy(() => import("../features/workflows/WorkflowsDesk"));
 
 export interface WorkflowSummary {
   id: number;
@@ -151,8 +154,21 @@ function WorkflowList() {
   });
 
   const narrow = useMediaQuery("(max-width: 479px)");
+  // PC（幅 1360px〜）は一覧＋詳細（features/workflows/WorkflowsDesk）。選んだワークフローは URL（?wf=）に持つ。それより狭い幅は前の並びのまま。
+  const pc = usePc();
+  const [params, setParams] = useSearchParams();
+  const select = (id: number | null) => setParams((prev) => { const next = new URLSearchParams(prev); if (id == null) next.delete("wf"); else next.set("wf", String(id)); return next; });
+  const menuItems = (wf: WorkflowSummary) => [
+    { label: "Edit", onSelect: () => navigate(`/workflows/${wf.id}`) },
+    { label: "Export JSON", onSelect: () => void exportWorkflow(wf) },
+    {
+      label: wf.enabled ? "Disable Schedule" : "Enable Schedule",
+      onSelect: () => toggle.mutate({ id: wf.id, enabled: !wf.enabled }),
+    },
+    { label: "Delete", danger: true, onSelect: () => setDeleting(wf) },
+  ];
   return (
-    <div className="mx-auto max-w-4xl p-4 md:p-6">
+    <div data-testid="workflows-page" data-layout={pc ? "split" : "column"} className={pc ? "flex h-full min-h-0 flex-col" : "mx-auto max-w-4xl p-4 md:p-6"}>
       <PageHeader title="Workflows" actions={<>
           {/* 狭い画面では上の行に主操作とメニューだけを置き、残りはメニューへ入れる。 */}
           {canEdit && !narrow && (
@@ -187,7 +203,13 @@ function WorkflowList() {
           )}
         </>} />
 
-      {isLoading ? (
+      {pc && !isLoading ? (
+        <Suspense fallback={null}>
+          <WorkflowsDesk workflows={workflows ?? []} canEdit={canEdit} canRun={can("workflows.run")} creating={create.isPending} selectedId={Number(params.get("wf")) || null} onSelect={select}
+            onOpen={(wf) => navigate(canEdit ? `/workflows/${wf.id}` : `/runner?workflow=${wf.id}`)} onRun={(wf) => navigate(`/runner?workflow=${wf.id}`)}
+            onCreate={() => create.mutate()} onSamples={() => setShowSamples(true)} onImport={() => importRef.current?.click()} onSecrets={() => setShowSecrets(true)} menuItems={menuItems} />
+        </Suspense>
+      ) : isLoading ? (
         <div className="space-y-3">
           {[0, 1].map((i) => (
             <Skeleton key={i} className="h-20" />
@@ -239,15 +261,7 @@ function WorkflowList() {
                 {canEdit && <DropdownMenu
                   ariaLabel={`${wf.name} menu`}
                   trigger={<IconDots />}
-                  items={[
-                    { label: "Edit", onSelect: () => navigate(`/workflows/${wf.id}`) },
-                    { label: "Export JSON", onSelect: () => void exportWorkflow(wf) },
-                    {
-                      label: wf.enabled ? "Disable Schedule" : "Enable Schedule",
-                      onSelect: () => toggle.mutate({ id: wf.id, enabled: !wf.enabled }),
-                    },
-                    { label: "Delete", danger: true, onSelect: () => setDeleting(wf) },
-                  ]}
+                  items={menuItems(wf)}
                 />}
               </li>
             );

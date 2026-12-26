@@ -8,7 +8,7 @@
 // 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { demoLogLines, mockApps, mockFiles, mockGitHub, mockRemote } from "./support/lux-b-mock";
+import { demoLogLines, mockApps, mockFiles, mockGitHub, mockRemote, mockWorkflows } from "./support/lux-b-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
@@ -221,4 +221,41 @@ test("Files: 一覧＋下見（選ばないときはこのフォルダ・選ぶ�
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByTestId("files-page")).toHaveCount(0);
   await expect(page.getByText("空のフォルダです")).toBeVisible();
+});
+
+test("Workflows: 一覧＋詳細（選ばないときはワークフローの今・選ぶと流れ図・主操作は編集だけ・削除はメニューの中）。空の姿", async ({ page }) => {
+  await mockWorkflows(page);
+  for (const [w, h] of SIZES) {
+    await pc(page, w, h, w === 1440 ? "light" : "dark");
+    await page.goto("/workflows");
+    await expect(page.getByTestId("workflows-page")).toHaveAttribute("data-layout", "split");
+    await expect(page.getByTestId("workflows-overview")).toContainText("公開 3 · スケジュール 2");
+    await expect(page.getByTestId("workflows-care")).toContainText("受け取った資料の整理");
+    expect(await noOverflow(page)).toBe(true);
+    expect(await fills(page, "workflows-detail")).toBeGreaterThan(0.55);
+    await shot(page, `workflows-${w}-overview`);
+    await page.getByTestId("workflows-list").getByRole("button", { name: /朝のまとめ/ }).click();
+    await expect(page).toHaveURL(/wf=1/);
+    const pane = page.getByTestId("workflow-pane");
+    await expect(pane.getByRole("img", { name: "ノード 5 個の流れ図" })).toBeVisible();
+    await expect(pane.getByRole("button", { name: "編集", exact: true })).toBeVisible();
+    await expect(pane.getByRole("button", { name: /Delete|削除/ })).toHaveCount(0);
+    expect(await fills(page, "workflows-detail")).toBeGreaterThan(0.55);
+    await shot(page, `workflows-${w}-detail`);
+  }
+  await page.getByRole("button", { name: "朝のまとめ のメニュー" }).click();
+  await page.getByRole("menuitem", { name: "Delete" }).click();
+  await expect(page.getByText("「朝のまとめ」を削除しますか？")).toBeVisible();
+  await page.getByRole("button", { name: "キャンセル" }).click();
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/wf=/);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId("workflows-page")).toHaveAttribute("data-layout", "column");
+  await expect(page.getByRole("button", { name: "朝のまとめ menu" })).toBeVisible();
+  await page.unrouteAll(); await mockWorkflows(page, []);
+  await pc(page, 1920, 1080);
+  await page.goto("/workflows");
+  await expect(page.getByTestId("workflows-empty").getByRole("button", { name: "最初のワークフローを作成" })).toBeVisible();
+  await expect(page.getByTestId("workflows-empty").getByRole("button", { name: "サンプルから始める" })).toBeVisible();
+  await shot(page, "workflows-1920-empty");
 });
