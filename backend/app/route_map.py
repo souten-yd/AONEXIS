@@ -945,6 +945,7 @@ ROUTES: tuple[Route, ...] = (
              "workflows/chat_router.py"), "external",
           "ensure_external_allowed を通る。秘密の会話・オフライン調査では通信の前に止まる。"
           "調査は、利用者が選んだ情報源だけに問い合わせる（学術だけを選んだ調べに Web を足さない）。"
+          "Web の検索の窓口は、この機械の SearXNG（既定）か RustXNG（2026-12-25・設定で選んだとき。127.0.0.1:29483）。RustXNG が検索サイトの結果の画面（Yahoo! JAPAN・Bing・Mojeek）を読むのは、管理者が設定を入にしたときだけで、検索エンジンの名指しは渡さない。"
           "Deep Research の段 2（2026-12-04）: 学術は OpenAlex・arXiv・Europe PMC・DOAJ の検索（external_search.FEDERATED_SOURCES。api.openalex.org・export.arxiv.org・www.ebi.ac.uk・doaj.org。2026-12-25 に Crossref・DBLP・鍵なしの Semantic Scholar を外した）に加え、"
           "DOI から open access の本文の場所を引く OpenAlex の works（api.openalex.org・best_oa_location・locations。連絡先なし・DOI の形だけ送る）と、利用者が設定の連絡先（既定は空）を入れたときだけ Unpaywall（api.unpaywall.org・空なら呼ばず、OpenAlex の mailto も付けない。架空の連絡先は送らない）。どれも external_search._client（egress の検査つき）で出る。公開の情報源を使う調べで、情報源に論文があるときの部品（2026-12-25 からの流れは、検索元が返した本文の場所だけを読み、DOI からはまだ引かない）。"
           "守る資料・秘密の会話・外部調査の禁止では動かさない（DOI・題名を外へ送らない）。"
@@ -955,7 +956,7 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-assistant-reply-images", "assistant", "web", "egress",
           "利用者が依頼した検索結果から返答用の画像を取得", ("confidential", "ssrf_guard"),
           _o("workflows/assistant_image_sources.py", "workflows/research_tools.py", "web_collector/egress.py"), "external",
-          "明示された画像検索のみ既定の SearXNG に渡す。返答用画像の URL は検索結果からだけ使い、guarded_client が各段で公開宛先を検査する。"
+          "明示された画像検索のみ、この機械の検索の窓口（既定は SearXNG。設定で RustXNG）に渡す。返答用画像の URL は検索結果からだけ使い、guarded_client が各段で公開宛先を検査する。"
           "秘密の会話では停止。画像は最大 2 枚、ラスターのみ、各 8 MiB 以下。ブラウザには外部 image URL ではなく会話専用の画像 ID を渡す"),
     Route("ext-web-collector", "backend", "web", "egress", "Web 収集（取得・ブラウザ・robots・データ API）", ("confidential", "ssrf_guard"),
           _o("web_collector/egress.py", "web_collector/browser.py", "web_collector/fetch.py", "web_collector/data_api.py",
@@ -1226,7 +1227,7 @@ ROUTES: tuple[Route, ...] = (
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
     Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）", ("auth",),
           _o("models_mgmt/node_ops.py"), "notify", kinds=("node_alert",)),
-    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。管理者へ）", ("auth",),
+    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
           _o("addons/health.py"), "notify", "文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない", kinds=("addon_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),

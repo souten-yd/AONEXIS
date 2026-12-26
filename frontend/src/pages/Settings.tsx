@@ -41,6 +41,7 @@ import { DevWorkspaceSettings } from "../features/settings/DevWorkspaceSettings"
 import { DisplaySettings } from "../features/settings/DisplaySettings";
 import { ServerModeSettings } from "../features/settings/ServerModeSettings";
 import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSettings";
+import { RustxngSettings, type RustxngState } from "../features/settings/RustxngSettings";
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
 import { MachinesCard } from "../features/settings/UsagePlacementSettings";
@@ -1026,6 +1027,10 @@ interface AddonState {
   box_playwright?: BoxPlaywrightDetail;
   /** Playwright のブラウザ。版ごとの置き場と、入っているもの・足りないもの。 */
   components?: PlaywrightComponent[];
+  /** 固定している版（RustXNG）。空なら固定していない。 */
+  pinned?: string;
+  /** RustXNG の設定（検索の窓口・検索サイトの結果の画面も読むか）。 */
+  rustxng?: RustxngState;
   /** ニュースの画像生成: 精度の段（小・中・大）ごとのモデルの導入状況。 */
   model_tiers?: ImagegenTier[];
 }
@@ -1926,6 +1931,7 @@ function AddonsSection() {
                     {addon.kind === "system-packages" && !addon.installed && addon.install_command && !addon.host_note && (
                       <p className="mt-2 break-all rounded-lg bg-zinc-100 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">{addon.install_command}</p>
                     )}
+                    {addon.installed && addon.rustxng && <RustxngSettings value={addon.rustxng} />}
                     {addon.installed && (
                       <div className="relative">
                       {/* その機能の設定が別の画面にあるときの入口（PC は「詳細と操作」の行の右、携帯はその上の 1 行）。 */}
@@ -1964,6 +1970,7 @@ function AddonsSection() {
                               ))}
                             </ul>
                           )}
+                          {addon.pinned && <p className="text-[11px] text-zinc-500">版は {addon.pinned} に固定し、SHA-256 が合う物だけを入れます。自動の更新では取りに行きません。</p>}
                           <div className="flex flex-wrap gap-1.5">
                             {/* 音声エンジン（Supertonic 3）は上流が開発終了。更新は無く、保管庫の版を使う */}
                             {addon.kind === "speech-engine" && !addon.host_note && (
@@ -1973,9 +1980,10 @@ function AddonsSection() {
                                 アンインストールしても保管庫（ソース・重み）は残ります。
                               </p>
                             )}
-                            {addon.managed && !hasUpdate && !addon.host_note && !releases?.[addon.id]?.note && addon.kind !== "speech-engine" && addon.kind !== "box-playwright" && (
+                            {addon.managed && !hasUpdate && !addon.host_note && !releases?.[addon.id]?.note && addon.kind !== "speech-engine" && addon.kind !== "box-playwright" && !(addon.pinned && addon.pinned === addon.version) && (
                               <button onClick={() => void update(addon)} disabled={busy}
                                 title={addon.kind === "gpu-runtime" ? `${addon.repo ?? "配布元"} の最新リリースへ更新します` : ["pip", "python-lib"].includes(addon.kind) ? "PyPI の最新版へ更新します"
+                                  : addon.pinned ? `固定している ${addon.pinned} へそろえます`
                                   : addon.kind === "managed-script" ? "配布元の最新のソースへ更新します"
                                   : addon.kind === "android-sdk" ? "入れてある SDK の部品を sdkmanager --update で更新します"
                                   : "npmの最新版へ更新します"}

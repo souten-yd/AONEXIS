@@ -617,10 +617,18 @@ def test_code_mode_rejects_a_second_message_while_working_and_never_stays_genera
 
     from app.database import SessionLocal
     from app.models import ChatMessage
+    from app.workflows import chat_persist
+
+    with SessionLocal() as db:
+        job_id = db.get(ChatMessage, aid).job_id
+    for _ in range(200):                              # Job は最後に「生成中」の残りを締める。終わる前に書き戻すと、それが直してしまう
+        if not chat_persist._job_alive(job_id):
+            break
+        time.sleep(0.05)
+    assert job_id and not chat_persist._job_alive(job_id)
     with SessionLocal() as db:                        # 作業中の発言があれば、次は 409
         db.get(ChatMessage, aid).status = "generating"
         db.commit()
-    from app.workflows import chat_persist
 
     monkeypatch.setattr(chat_persist, "_job_alive", lambda _job_id: True)   # 動いている Job がある発言は断る
     second = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send",

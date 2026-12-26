@@ -1,5 +1,5 @@
 """目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。
-評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。
+評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。お休み中の異常は、明けてもまだ続いているときに 1 度だけ届ける。
 対象: feature:addons, file:backend/app/addons
 """
 from __future__ import annotations
@@ -132,7 +132,7 @@ def test_lasting_trouble_is_told_once_and_leaves_home_when_healed(health_registr
     clock = [1000.0]
     monkeypatch.setattr(health, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
     told = []
-    monkeypatch.setattr(events, "notify_event", lambda kind, **kw: told.append((kind, kw)))
+    monkeypatch.setattr(events, "notify_event", lambda kind, **kw: told.append((kind, kw)) or {"users": 1, "resting": []})
 
     def sick(reason):
         return httpx.Response(200, json={"status": "degraded", "contract_version": "2.0", "reason_code": reason,
@@ -166,3 +166,56 @@ def test_lasting_trouble_is_told_once_and_leaves_home_when_healed(health_registr
         await check(httpx.Response(200, json=well), 15)
         assert not health.notices()
     asyncio.run(scenario())
+
+
+def test_trouble_at_night_is_told_in_the_morning_unless_healed(health_registry, monkeypatch, tmp_path):
+    """目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
+    根拠: 2026-12-26。知らせは 1 件に 1 回だけなので、休み中に捨てると治るまで二度と届かなかった。"""
+    from datetime import datetime
+    from types import SimpleNamespace
+
+    from app.alerts import events, webpush
+
+    _registry, health = health_registry
+    clock, hour, sent, news = [1000.0], [23], [], []
+    monkeypatch.setattr(health, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
+    monkeypatch.setattr(events, "_path", lambda: tmp_path / "prefs.json")
+    monkeypatch.setattr(events, "local_now", lambda: datetime(2026, 12, 26, hour[0]))
+    monkeypatch.setattr(events, "_users_with_permission", lambda permission: [7, 8])
+    monkeypatch.setattr(events, "_record_news", lambda kind, **kw: news.append(kind))
+    monkeypatch.setattr(webpush, "send_in_background", lambda **kw: sent.append(kw["user_ids"]))
+    current = {"id": "watch-me", "name": "拡張", "contributions": {"navigation": [{"route": "/x/watch-me"}]}}
+
+    def look(reason=None, seconds=100):
+        clock[0] += seconds
+        doc = {"status": "degraded" if reason else "healthy", "contract_version": "2.0", "reason_code": reason,
+               "message": "見張りが止まっています"}
+        health._watch(current, health.AddonHealthReport.model_validate(doc))
+
+    def begin(reason):
+        events._last_sent.clear()
+        sent.clear()
+        hour[0] = 23
+        for _ in range(4):
+            look(reason)
+
+    begin("health_check_failed")
+    assert not sent and len(news) == 1 and health.notices()      # ホームには夜のうちから出る
+    hour[0] = 7
+    look("health_check_failed")
+    look("health_check_failed")
+    assert sent == [[7, 8]] and len(news) == 1                   # 朝に 1 度だけ。出来事の記録は二重にしない
+    look()
+    begin("health_check_failed")
+    look()                                                       # 夜のうちに治った
+    hour[0] = 7
+    look()
+    assert not sent
+    events.save_prefs(7, quiet={"urgent_alerts": True})          # 緊急は夜も受け取る人
+    begin("service_not_running")
+    assert sent == [[7]] and health._trouble["watch-me"]["url"] == "/x/watch-me"
+    hour[0] = 7
+    look("service_not_running")
+    look("service_not_running")
+    assert sent == [[7], [8]]                                    # 夜に届いた人へは繰り返さない
+    look()

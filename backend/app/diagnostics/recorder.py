@@ -18,6 +18,7 @@ from collections import defaultdict, deque
 
 from app.diagnostics import store
 from app.platforms import host
+from app.platforms.base import processes
 
 logger = logging.getLogger("control_deck.diagnostics")
 
@@ -170,7 +171,7 @@ def memory_sample(top: int = 8) -> dict:
     vm = psutil.virtual_memory()
     swap = psutil.swap_memory()
     procs = []
-    for proc in psutil.process_iter(["pid", "name", "memory_info"]):
+    for proc in processes("pid", "name", "memory_info"):
         try:
             rss = proc.info["memory_info"].rss
         except (psutil.Error, AttributeError):

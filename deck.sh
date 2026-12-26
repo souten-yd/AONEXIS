@@ -55,6 +55,7 @@
 #   ./deck.sh change-class 変更の危険度の区分（L0/L1/L2、docs/POLICY-autonomous-development.md）
 #   ./deck.sh sandbox ...  開発用の軽量サンドボックス（new|list|status|shell|exec|opencode|mirror-start|mirror-stop|allow-load|destroy）。箱は pod の中で、本番へは LLM の中継だけ届く
 #   ./deck.sh searxng [update]    SearXNG を直接導入し管理アプリ登録（検索時に自動起動）
+#   ./deck.sh rustxng             RustXNG（版固定）を直接導入し管理アプリ登録（使うかは設定で選ぶ）
 #   ./deck.sh update-prepare    明示的なControlDeck本体更新の依存導入・UIビルド（内部用）
 #   ./deck.sh feature <status|install|update|enable|disable|uninstall> [feature-id]
 #                                オプション機能を明示的に管理（通常起動では自動導入しない）
@@ -1190,6 +1191,11 @@ cmd_searxng() {
   exec bash "$REPO_ROOT/scripts/setup-searxng.sh" "$@"
 }
 
+cmd_rustxng() {
+  check_root
+  exec bash "$REPO_ROOT/scripts/setup-rustxng.sh" "$@"
+}
+
 # Only called from an explicitly requested ControlDeck updater worker.
 # Installing dependencies and rebuilding here is intentional; never from server startup.
 cmd_update_prepare() {
@@ -1299,6 +1305,7 @@ case "${1:-start}" in
   change-class) shift; cmd_change_class "$@" ;;
   approval) shift; cmd_approval "$@" ;;
   searxng) shift; cmd_searxng "$@" ;;
+  rustxng) shift; cmd_rustxng "$@" ;;
   feature) shift; cmd_feature "$@" ;;
   update-prepare) shift; cmd_update_prepare "$@" ;;
   plugin)  shift; cmd_plugin "$@" ;;

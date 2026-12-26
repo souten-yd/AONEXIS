@@ -158,11 +158,12 @@ async def lifespan(app: FastAPI):
         resource_broker.providers.register(addon_residency_provider)
     except ValueError:
         pass  # 同上
-    from app.config import isolated
+    from app.config import isolated, updates_itself
 
     # 診断の画面から本番の隣でテストを流すときは、機械全体に効く常駐（ファン・常駐の復元・自動更新・
     # モデルの自動起動と自動停止）だけを止める（CONTROL_DECK_ISOLATED は他の振る舞いも変えるので使わない）。
-    machine_wide = not isolated() and os.environ.get("CONTROL_DECK_NO_MACHINE_TASKS") != "1"
+    beside = os.environ.get("CONTROL_DECK_NO_MACHINE_TASKS") == "1"
+    machine_wide = not isolated() and not beside
     if not machine_wide:
         logger.warning("検証用インスタンス（CONTROL_DECK_ISOLATED=1）: ファン制御・通知・外部プロセスの管理を起動しません")
     from app.diagnostics import recorder as diagnostics_recorder
@@ -216,6 +217,10 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(runpod_guard_loop()),
         asyncio.create_task(resource_device_refresh_loop(resource_broker.devices)),
     ]
+    if updates_itself() and not beside:
+        # 正式 Release を、使われていない時間に自動適用する（L1、docs/POLICY-autonomous-development.md）。
+        # 機械全体に効く常駐とは別に決める: 隔離したまま使い続ける本体でも、更新だけを使えるようにしてあれば動かす。
+        tasks.append(asyncio.create_task(auto_update_loop()))
     if machine_wide:
         tasks += [
             asyncio.create_task(asyncio.to_thread(restore_enabled_services)),
@@ -227,8 +232,6 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(llama_idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.autostart()),
-            # 正式 Release を、使われていない時間に自動適用する（L1、docs/POLICY-autonomous-development.md）。
-            asyncio.create_task(auto_update_loop()),
             # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
             asyncio.create_task(feature_auto_update_loop()),
             asyncio.create_task(speech_auto_update_loop()),

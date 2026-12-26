@@ -107,7 +107,8 @@ def targets() -> list[dict]:
     invalidate_feature_cache()
     return [item for item in list_features()
             if item.get("installed") and item.get("managed") and not item.get("error") and not item.get("host_note")
-            and item.get("kind") not in ("speech-engine", "playwright-browsers", "system-packages", "android-sdk", "box-playwright", "lean-toolchain")]
+            and item.get("kind") not in ("speech-engine", "playwright-browsers", "system-packages", "android-sdk", "box-playwright", "lean-toolchain")
+            and not item.get("pinned")]            # 版を固定した物（RustXNG）は、利用者が押したときだけ取りに行く
 
 
 async def _update_one(item: dict, job=None) -> dict:

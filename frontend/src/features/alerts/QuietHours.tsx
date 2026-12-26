@@ -54,10 +54,10 @@ export function QuietHours() {
         </label>
       </div>
       <label className="mt-3 flex items-start gap-3 text-sm">
-        <Toggle on={quiet.urgent_alerts} label="緊急の監視の警報はお休み中も送る" data-quiet-urgent="1"
+        <Toggle on={quiet.urgent_alerts} label="緊急の知らせはお休み中も送る" data-quiet-urgent="1"
           onChange={(urgent_alerts) => save.mutate({ quiet: { urgent_alerts } })} />
-        <span className="min-w-0">緊急の監視の警報はお休み中も送る
-          <span className="block text-xs text-zinc-500">アプリの停止・ヘルスチェック失敗・高温の警報だけ</span></span>
+        <span className="min-w-0">緊急の知らせはお休み中も送る
+          <span className="block text-xs text-zinc-500">アプリの停止・ヘルスチェック失敗・高温の警報と、拡張機能の停止だけ</span></span>
       </label>
       <p data-quiet-state={now.active ? "active" : "idle"}
         className={`mt-3 text-xs font-medium ${now.active ? "text-amber-700 dark:text-amber-300" : "text-zinc-500"}`}>

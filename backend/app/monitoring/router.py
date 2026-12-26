@@ -15,6 +15,7 @@ from app.database import SessionLocal, get_db
 from app.models import MetricHour, MetricMinute, User
 from app.monitoring.collector import collector
 from app.platforms import host
+from app.platforms.base import processes
 from app.security.deps import authenticate_websocket, require_permission
 
 router = APIRouter(prefix="/system", tags=["system"])
@@ -280,7 +281,7 @@ def top_processes(
     user: User = Depends(require_permission("system.view")),
 ):
     procs = []
-    for p in psutil.process_iter(["pid", "name", "username", "cpu_percent", "memory_info"]):
+    for p in processes("pid", "name", "username", "cpu_percent", "memory_info"):
         try:
             info = p.info
             procs.append(

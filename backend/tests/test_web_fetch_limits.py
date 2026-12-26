@@ -114,7 +114,7 @@ def test_a_dead_address_does_not_hold_up_the_connection(loop):
 def test_connections_that_are_not_used_are_closed(loop):
     """目的: 競争に負けた接続と、つながった直後に呼び出し側が取り消した接続を残さないこと。
     評価: 2 つともつながったとき、使わない側だけが閉じる。締め切りで取り消したときは、後からつながった物も全部閉じる。"""
-    backend = _backend({"8.8.8.8": (0.35, "stubborn"), "8.8.4.4": (0.05, "ok")}, ["8.8.8.8", "8.8.4.4"])
+    backend = _backend({"8.8.8.8": (5, "stubborn"), "8.8.4.4": (0.05, "ok")}, ["8.8.8.8", "8.8.4.4"])      # 負荷が高くても、勝つ側が入れ替わらない差
     won = _run(loop, backend.connect_tcp("site.test", 443))
     assert won.address == "8.8.4.4" and {s.address: s.closed for s in backend._inner.streams} == {"8.8.4.4": False, "8.8.8.8": True}
 
