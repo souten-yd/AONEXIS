@@ -4,7 +4,6 @@
  * その呼び出し元が cloud: のモデルを選んだ」がそろったときだけなので、その状態を先頭に 1 行で出す。
  * キーは保存後に画面へ戻ってこない（末尾 4 文字だけ）。 */
 import { useDeferredValue, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   CLOUD_QUERY_KEY, cloudCost, cloudGatewayId, getCloudAccount, getCloudState, getCloudUsage, listCloudRemoteModels,
@@ -19,6 +18,7 @@ import {
 import { useToasts } from "../../stores";
 import { SettingsGroup, SheetActions, Toggle, primaryButton, secondaryButton } from "./formControls";
 import { OpenCodeModelPanel } from "./OpenCodeModelPanel";
+import { KeyRow } from "../settings/KeysSettings";
 
 const field = "min-h-11 w-full min-w-0 rounded-xl border border-zinc-300 bg-white px-3 text-sm disabled:opacity-50 dark:border-zinc-700 dark:bg-zinc-900";
 const smallButton = "min-h-11 shrink-0 rounded-xl border border-zinc-300 px-3 text-xs font-medium hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800";
@@ -285,7 +285,7 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
     if (!done) { show("コピーできませんでした。長押しで選択してください", "error"); return; }
     done.then(() => show("コピーしました"), () => show("コピーできませんでした", "error"));
   };
-  const enableBlocked = !p.configured ? "先に Settings の「API キー」でキーを入れます"
+  const enableBlocked = !p.configured ? "先に API キーを入れます"
     : isCustom && !p.base_url ? "先に送信先の URL を保存します" : "";
   const unknownCost = !!p.month?.unpriced && p.month.unpriced === p.month.calls - p.month.errors && !p.spent_this_month_usd;
   const ratio = p.monthly_budget_usd > 0 ? p.spent_this_month_usd / p.monthly_budget_usd : 0;
@@ -337,18 +337,8 @@ function ProviderCard({ provider: p }: { provider: CloudProvider }) {
             </form>
           )}
 
-          {/* キーの入力は Settings の「API キー」だけ（2026-11-29 利用者が (b) を選んだ: 入力の場所を 1 か所に）。
-              ここは状態と、そこへの道だけを出す。 */}
-          <div className="flex flex-wrap items-center gap-2 text-xs" data-frontier-key-status={p.id}>
-            <p className="min-w-0 flex-1">
-              <span className="font-medium">API キー</span>
-              <span className="ml-2">{p.configured
-                ? <>設定済み <span className="num font-mono" aria-label={`末尾 ${p.key_hint}`}>••••{p.key_hint}</span></>
-                : <span className="text-amber-700 dark:text-amber-300">未設定</span>}</span>
-            </p>
-            <Link to="/settings/keys" data-frontier-key-link
-              className={`${smallButton} inline-flex items-center`}>{p.configured ? "API キーで変える" : "API キーで入れる"}</Link>
-          </div>
+          {/* キーを入れる部品は「API キー」の行と同じ 1 つ（2026-12-26 の設定の組み替え）。 */}
+          <div data-frontier-key-status={p.id}><KeyRow keyId={`cloud:${p.id}`} /></div>
 
           <Toggle label="このプロバイダを有効にする" hint={enableBlocked || "切ると、キーを残したまま使えなくします"}
             value={p.enabled} disabled={busy || (!p.enabled && !!enableBlocked)}
@@ -477,7 +467,7 @@ function AccountBlock({ provider: p }: { provider: CloudProvider }) {
             {a.management_key && (
               <p role="alert" className="mb-1.5 flex items-start gap-1 rounded-lg bg-red-50 px-2 py-1.5 text-[11px] leading-relaxed text-red-800 dark:bg-red-950/40 dark:text-red-200">
                 <IconWarning className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-                <span>このキーは管理用キーです。残高は見られますが、モデルへの問い合わせはできません。{p.name} の Keys で通常の API キーを作り、Settings の「API キー」から入れ直してください。</span>
+                <span>このキーは管理用キーです。残高は見られますが、モデルへの問い合わせはできません。{p.name} の Keys で通常の API キーを作り、上の API キーを入れ直してください。</span>
               </p>
             )}
             {a.balance !== null ? (

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { Toggle } from "../models/formControls";
 import {
-  useConfirmHub, useDisconnectHub, useDiscoverHub, useHubJobsNow, useRefreshHubRoles, useHubSyncNow, useNewsChannels, useNoesisLink, useNewsSettings, usePairHub, useSaveNewsSettings, useSendHubSecret,
+  useConfirmHub, useDisconnectHub, useDiscoverHub, useHubJobsNow, useRefreshHubRoles, useHubSyncNow, useNewsChannels, useNoesisLink, useNewsSettings, usePairHub, useSaveNewsSettings,
   type HubFound, type NoesisLinkSettings, type NoesisLinkSource,
 } from "../../api/news";
 import { useAuth, useToasts } from "../../stores";
@@ -27,7 +27,7 @@ function when(value: string): string {
   return value ? new Date(value).toLocaleString("ja-JP", { hour12: false }) : "まだありません";
 }
 
-/** 設定 → ニュース →「Noesis とつなぐ」。出どころ・つなぐ（指紋の見比べ）・鍵を渡す・受け取る範囲・機能の入切・仕事を借りる・診断。 */
+/** 設定 → ニュース →「Noesis とつなぐ」。出どころ・つなぐ（指紋の見比べ）・受け取る範囲・機能の入切・仕事を借りる・診断。 */
 export function NoesisLinkCard() {
   const settings = useNewsSettings();
   const channels = useNewsChannels();
@@ -38,7 +38,6 @@ export function NoesisLinkCard() {
   const disconnect = useDisconnectHub();
   const discover = useDiscoverHub();
   const [found, setFound] = useState<{ found: HubFound[]; tried: string[] } | null>(null);
-  const sendSecret = useSendHubSecret();
   const refreshRoles = useRefreshHubRoles();
   const syncNow = useHubSyncNow();
   const jobsNow = useHubJobsNow();
@@ -155,8 +154,6 @@ export function NoesisLinkCard() {
           {canEdit && <div className="flex flex-wrap gap-2"><button type="button" className={ghost} data-testid="hub-add-link" onClick={() => setAdding((v) => !v)}>{adding ? "足すのをやめる" : "2 台目の Noesis を足す"}</button>
             <button type="button" className={ghost} disabled={refreshRoles.isPending} onClick={() => refreshRoles.mutate(undefined, { onError: fail })}>役割を読み直す</button></div>}
           {canEdit && <div className="flex flex-wrap items-center gap-2">
-            <button type="button" className={ghost} data-testid="hub-send-secret" disabled={sendSecret.isPending || !st.openrouter_key}
-              onClick={() => sendSecret.mutate(undefined, { onSuccess: () => toast("OpenRouter の鍵を Noesis へ渡しました", "success"), onError: fail })}>OpenRouter の鍵を Noesis に渡す</button>
             {verifiedLinks.length > 1 ? null : !confirmingCut ? <button type="button" className={ghost} onClick={() => setConfirmingCut(true)}>つなぎを切る</button> : (
               <span className="flex items-center gap-2" role="alert">
                 <span className="text-red-600">保存したトークンと cursor を捨てます。取り込んだ記事は残ります。</span>
@@ -166,12 +163,7 @@ export function NoesisLinkCard() {
               </span>
             )}
           </div>}
-          <p className="text-[11px] text-zinc-500" data-testid="hub-secret-note">
-            鍵は押したときだけ、Noesis の公開鍵で封じて送ります（LAN の中でも平文では流しません。値は画面にもログにも出しません）。渡すのは鍵だけです。
-            {!st.openrouter_key && " AONEXIS に OpenRouter の鍵が入っていないので、先に設定 → API キーで入れてください。"}
-            {st.secret.sent_at && ` 最後に渡した時刻: ${when(st.secret.sent_at)}`}
-            {st.secret.error && <span className="text-red-600"> 失敗: {st.secret.error}</span>}
-          </p>
+          <p className="text-[11px] text-zinc-500">OpenRouter の鍵を渡すのは「<Link to="/settings/aitasks" className="font-semibold underline">AI の使い方</Link>」の Noesis の欄です。</p>
         </div>
       )}
 
@@ -216,7 +208,7 @@ export function NoesisLinkCard() {
       </div>
 
       <div className="space-y-2" data-testid="hub-jobs-settings">
-        <p className="text-xs text-zinc-500" data-testid="hub-jobs-switch-note">Noesis の仕事を引き受けて、この PC で処理する: <b>{draft.jobs.enabled ? "入" : "切"}</b>（「<Link to="/settings/aitasks" className="font-semibold underline">AI を使う作業</Link>」で変えます）</p>
+        <p className="text-xs text-zinc-500" data-testid="hub-jobs-switch-note">Noesis の仕事を引き受けて、この PC で処理する: <b>{draft.jobs.enabled ? "入" : "切"}</b>（「<Link to="/settings/aitasks" className="font-semibold underline">AI の使い方</Link>」で変えます）</p>
         {draft.jobs.enabled && <>
           <fieldset className="space-y-1" disabled={dis}>
             <legend className={label}>借りる種類</legend>
@@ -229,7 +221,7 @@ export function NoesisLinkCard() {
               <input type="number" min={1} max={240} aria-label="仕事を借りる間隔" value={draft.jobs.interval_minutes} disabled={dis} onChange={(e) => set({ jobs: { ...draft.jobs, interval_minutes: Math.max(1, Math.min(240, Number(e.target.value) || 1)) } })} className={`${field} mt-1 w-full`} /></label>
           </div>
           <p className="text-[11px] text-zinc-500" data-testid="hub-jobs-note">
-            記事は公開情報なので機密はありません。ただし<b>要約・取り出しは「AI を使う作業」で選んだモデルで動かすので、ローカルのモデルを選んでいると、この PC の GPU を使います</b>（使うときにロードされます）。クラウドのモデルを選んでいるときは、外部への送信の許可が要ります（無ければその種類は借りません）。
+            記事は公開情報なので機密はありません。ただし<b>要約・取り出しは「AI の使い方」で選んだモデルで動かすので、ローカルのモデルを選んでいると、この PC の GPU を使います</b>（使うときにロードされます）。クラウドのモデルを選んでいるときは、外部への送信の許可が要ります（無ければその種類は借りません）。
             同時に動かすのは 1 本です。取得しない時間帯は借りません。
             {draft.jobs.kinds.includes("image") && !st.imagegen_ready && <span className="text-amber-700 dark:text-amber-400"> 画像は、機能と拡張の「ニュースの画像生成（CPU）」が未導入のため借りません。</span>}
           </p>

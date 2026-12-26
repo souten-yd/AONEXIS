@@ -5,8 +5,11 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { useToasts } from "../../stores";
+import { useAuth, useToasts } from "../../stores";
 import { ConfirmDialog, Skeleton } from "../../components/ui";
+import { CLOUD_QUERY_KEY } from "../../api/cloudModels";
+import { runpodKey, runpodOverviewKey, syncRunpod } from "../../api/runpod";
+import { nodesKey } from "../../api/inferenceNodes";
 
 interface KeyField { name: string; label: string; configured: boolean; plain?: boolean }
 interface KeyItem {
@@ -36,6 +39,19 @@ export function ResearchLimitsCard() {
   );
 }
 
+/** 鍵を変える部品は、この 1 つ（2026-12-26 の設定の組み替え）。API キーの面の行を、クラウドの AI・RunPod の面と
+ *  Nexarch の RunPod の枠にもそのまま出す。鍵の値は出さない（設定済みか・末尾の数文字だけ）。鍵の一覧を読めるのは
+ *  設定の管理権限だけなので、無い人には何も出さない。 */
+export function KeyRow({ keyId }: { keyId: string }) {
+  const manage = useAuth((s) => s.can)("settings.manage");
+  const { data, isError } = useQuery({ queryKey: ["settings-keys"], queryFn: () => api<KeysState>("/settings/keys"), enabled: manage });
+  if (!manage) return <p className="text-xs text-zinc-500">API キーの変更には、設定の管理権限が要ります。</p>;
+  if (isError) return <p className="text-xs text-zinc-500">API キーの状態を読み込めませんでした。</p>;
+  const item = data?.keys.find((k) => k.id === keyId);
+  if (!item) return data ? null : <Skeleton className="h-14 rounded-xl" />;
+  return <ul data-key-row={keyId}><KeyCard item={item} embedded /></ul>;
+}
+
 export function KeysSettings() {
   const { data, isError } = useQuery({ queryKey: ["settings-keys"], queryFn: () => api<KeysState>("/settings/keys") });
   if (isError) return <p className="text-sm text-zinc-500">キーの一覧を読み込めませんでした。</p>;
@@ -58,7 +74,7 @@ export function KeysSettings() {
             {g.id === "research" && data.keys.some((k) => k.id === RESEARCH_LIMITS) && (
               <p className="mt-3 text-xs text-zinc-500" data-moved-note>
                 調査の動かし方（同時に使う本数・照合の時間）は鍵ではないので、
-                <Link to="/settings/research" className="text-accent-700 underline dark:text-accent-300">機能ごとの AI › 調査</Link> へ移しました。
+                <Link to="/settings/research" className="text-accent-700 underline dark:text-accent-300">AI の使い方 › 調査</Link> にあります。
               </p>
             )}
           </section>
@@ -68,7 +84,7 @@ export function KeysSettings() {
   );
 }
 
-function KeyCard({ item, noun = " のキー" }: { item: KeyItem; noun?: string }) {
+function KeyCard({ item, noun = " のキー", embedded = false }: { item: KeyItem; noun?: string; embedded?: boolean }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [values, setValues] = useState<Record<string, string>>({});
@@ -77,10 +93,17 @@ function KeyCard({ item, noun = " のキー" }: { item: KeyItem; noun?: string }
   // 鍵ではない設定（調査の動かし方）は、鍵の札（設定済み・未設定）と名前を出さず、変えるボタンと欄だけにする。
   const bare = noun === "";
   const changed = Object.values(values).some((v) => v.trim());
-  const done = (next: KeysState) => { qc.setQueryData(["settings-keys"], next); qc.invalidateQueries({ queryKey: ["patent-sources"] }); qc.invalidateQueries({ queryKey: ["cloud-state"] }); qc.invalidateQueries({ queryKey: ["runpod"] }); };
+  const done = (next: KeysState) => {
+    qc.setQueryData(["settings-keys"], next);
+    for (const queryKey of [["patent-sources"], CLOUD_QUERY_KEY, runpodKey, runpodOverviewKey, nodesKey]) void qc.invalidateQueries({ queryKey });
+  };
   const save = useMutation({
     mutationFn: () => api<KeysState>(`/settings/keys/${encodeURIComponent(item.id)}`, { method: "PUT", json: { values } }),
-    onSuccess: (next) => { done(next); setValues({}); setOpen(false); show(`${item.name}${noun}を保存しました`); },
+    onSuccess: (next) => {
+      done(next); setValues({}); setOpen(false); show(`${item.name}${noun}を保存しました`);
+      // RunPod は鍵を入れたらすぐ Pod の一覧を合わせる（鍵が違うときは「つながりを確かめる」で理由が出る）。
+      if (item.id === "gpu:runpod") void syncRunpod().then(() => qc.invalidateQueries({ queryKey: runpodKey })).catch(() => undefined);
+    },
     onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
   });
   const remove = useMutation({
@@ -106,7 +129,7 @@ function KeyCard({ item, noun = " のキー" }: { item: KeyItem; noun?: string }
             </span>
             {item.enabled === false && item.configured && <span className="text-[11px] font-normal text-zinc-500">（使う設定はオフ）</span>}
           </p>
-          <p className="text-xs text-zinc-500">{item.note}</p>
+          {!embedded && <p className="text-xs text-zinc-500">{item.note}</p>}
         </div>}
         <button onClick={() => setOpen(!open)} aria-expanded={open}
           className={`${btn} shrink-0 border border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800`}>
@@ -124,9 +147,9 @@ function KeyCard({ item, noun = " のキー" }: { item: KeyItem; noun?: string }
             </label>
           ))}
           {bare && <p className="text-[11px] leading-relaxed text-zinc-500">{item.note}</p>}
-          <p className={`text-[11px] text-zinc-500 ${bare ? "hidden" : ""}`}>使う場所: {item.used_by}{" "}
-            {item.manage && <Link to={item.manage} className="text-accent-700 underline dark:text-accent-300">開く</Link>}
-            {item.signup && <> ・ <a href={item.signup} target="_blank" rel="noreferrer" className="text-accent-700 underline dark:text-accent-300">キーの取得・登録の案内</a></>}
+          <p className={`text-[11px] text-zinc-500 ${bare ? "hidden" : ""}`}>{!embedded && <>使う場所: {item.used_by}{" "}</>}
+            {!embedded && item.manage && <Link to={item.manage} className="text-accent-700 underline dark:text-accent-300">開く</Link>}
+            {item.signup && <>{!embedded && " ・ "}<a href={item.signup} target="_blank" rel="noreferrer" className="text-accent-700 underline dark:text-accent-300">キーの取得・登録の案内</a></>}
           </p>
           <div className="flex flex-wrap gap-2">
             <button className={`${btn} bg-accent-600 text-white hover:bg-accent-700`} disabled={!changed || save.isPending}>保存</button>
