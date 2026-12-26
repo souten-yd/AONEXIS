@@ -11458,7 +11458,7 @@
 | `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 15 |
+| `diagnostics` | 3 | 16 |
 | `features-registry` | 12 | 27 |
 | `files` | 4 | 7 |
 | `github` | 0 | 4 |
