@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6660 テスト（目的の未記入 7 ファイル）
-- E2E: 246 spec、683 テスト
+- backend: 553 ファイル、6662 テスト（目的の未記入 7 ファイル）
+- E2E: 247 spec、685 テスト
 
 ## backend（backend/tests）
 
@@ -4654,6 +4654,7 @@
 - `test_hourly_metrics_are_recomputed_idempotently`
 - `test_metrics_history_selects_minute_and_hour_resolution`
 - `test_metrics_history_keeps_raw_resolution_for_full_day`
+- `test_metrics_history_fills_the_part_before_a_restart_with_minutes` — 目的: 本体を起動し直した直後も、ホームの線が前の時間を含むこと。
 
 ### backend/tests/test_metrics_stream.py
 
@@ -8685,6 +8686,7 @@
 目的: **未記入**
 
 - `test_fallback_pty_lifecycle` — tmux 有無に関わらず、セッション作成→一覧→終了が動作すること。
+- `test_tmux_mouse_is_off_whatever_the_tmux_default_is` — 目的: ターミナルの文字を選んでコピーできること（tmux がマウスを取らないこと）。
 - `test_terminal_api_requires_permission`
 - `test_terminal_api_admin`
 - `test_terminal_create_accepts_cwd_for_chat_command_runs` — 目的: チャットの返事のコマンドを「その会話の作業場所」で実行するため、セッション作成に cwd を
@@ -10123,6 +10125,13 @@
 - ホーム（既定の新しい画面）: 開いて 1 分の間に呼ばれるのは要約だけ（旧い個別の取得を呼ばない）
 - ホーム（新しい画面・エキスパート）: 通知の行を閉じたあと、要約を 1 回だけ取り直す
 
+### frontend/e2e/home-wave.spec.ts
+
+目的: 目的: ホームの CPU・RAM の線が、時間どおりに左へ進むこと。値が届くたびに山が伸び縮みしたり、横へ跳んだりしないこと。 根拠: 2026-12-26 利用者「ホームの波形のリソース波形がおかしい」。届いた点を頭から数えて 60 等分していたので、値が 1 つ届くたびに 全部の区切りがずれ、同じ山の高さが 46→32→59 と変わり、線は 1 点ぶん右へ戻っては流れていた（本当に進むのは約 1/7 点）。 対象: feature:system, file:frontend/src/features/home/useMetricSeries.ts, file:frontend/src/features/home/Spark.tsx 評価: 15 分の履歴（鋭い山が 5 つ）のあとへ 2 秒ごとに値を足し、線の点を届くたびに読む。 - 終わった区切りの高さは、横へずれても変わらない。 - 横へずれた量は、進んだ時間（÷ 15 分）と一致する。 - 本体を起動し直した直後（生の値が少ない）でも、1 分平均が左の側を埋める。
+
+- ホームの線: 山は形を変えず、進んだ時間のぶんだけ左へ動く
+- ホームの線: 起動し直した直後も、1 分平均が左の側を埋める
+
 ### frontend/e2e/ios-keyboard-field.spec.ts
 
 目的: iPhone: キーボードが出ても、触った入力欄が見える範囲に出る（AI アシスタント以外の画面でも）。 根拠: 2026-11-21 利用者「設定の API キーの入力欄をタップするとキーボードが上がって入力欄が消え、貼り付けられない」。 実機（iOS 18.7、設定の画面）: innerHeight 932 のまま、visual viewport だけ 517 に縮み、殻は 932 のままだった。 殻を見える範囲に合わせる useKeyboardViewportFit を AI アシスタントだけが呼んでいたため。 Chromium はキーボードで visual viewport だけを縮められないので、visualViewport を偽物にして iOS と同じ値を作る。 */
@@ -11350,8 +11359,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 799・試験 7343・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 422）
-- 対象が消えた試験（統廃合の候補）: 211 件
+- 試験ファイル 800・試験 7347・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 421）
+- 対象が消えた試験（統廃合の候補）: 213 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11430,6 +11439,7 @@
   - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
   - `backend/tests/test_macos_self_update.py`: `macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -11543,6 +11553,7 @@
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
   - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
+  - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
@@ -11596,13 +11607,13 @@
 | `project-lab` | 6 | 22 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 117 |
+| `self-update` | 7 | 116 |
 | `settings` | 2 | 23 |
 | `shell` | 3 | 1 |
 | `skills` | 1 | 8 |
 | `speech` | 1 | 9 |
-| `system` | 5 | 13 |
-| `terminal` | 9 | 11 |
+| `system` | 6 | 13 |
+| `terminal` | 10 | 10 |
 | `web-egress` | 3 | 16 |
 | `workflows` | 36 | 87 |
 

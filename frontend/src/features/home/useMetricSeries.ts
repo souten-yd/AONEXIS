@@ -43,7 +43,8 @@ export function wave(points: WavePoint[], windowMs: number, columns = SPARK_POIN
     i = j;
   }
   const before = points[points.length - 2]?.t;
-  out.step = before == null ? 0 : ((now - before) / windowMs) * 100;
+  // 途切れたあと（閉じていて戻ったとき）は、空いた分を流さずその場で描く
+  out.step = before == null || now - before > METRICS_GAP_MS ? 0 : ((now - before) / windowMs) * 100;
   return out;
 }
 
