@@ -111,3 +111,46 @@ def test_cancelled_apply_waits_for_marker_clear_before_next_apply(monkeypatch, t
         assert calls == 2 and rustxng.pending()
         assert not await rustxng.admit_dispatch()
     asyncio.run(run())
+
+
+def test_warmup_admitted_before_apply_rechecks_marker_inside_start_lock(monkeypatch, tmp_path):
+    setup(monkeypatch, tmp_path)
+    monkeypatch.setattr(searxng.RUSTXNG, "start_lock", asyncio.Lock())
+    started = []
+    async def exercise():
+        warmup_entered, allow_warmup = asyncio.Event(), asyncio.Event()
+        apply_entered, fail_apply = asyncio.Event(), asyncio.Event()
+        first = True
+        async def alive(url):
+            nonlocal first
+            if first:
+                first = False
+                warmup_entered.set()
+                await allow_warmup.wait()
+            return False
+        def start(window):
+            started.append(window)
+            return "synthetic; no actual provider"
+        async def failed_restart(window):
+            async with window.start_lock:
+                assert rustxng.pending()
+                apply_entered.set()
+                await fail_apply.wait()
+                return "synthetic apply failure"
+        monkeypatch.setattr(searxng, "_alive", alive)
+        monkeypatch.setattr(searxng, "_start_registered_app", start)
+        monkeypatch.setattr(searxng, "restart", failed_restart)
+        warmup = asyncio.create_task(searxng.ensure_running("http://127.0.0.1:29483", searxng.RUSTXNG))
+        await warmup_entered.wait()
+        apply = asyncio.create_task(rustxng.apply({"read_pages": False}))
+        await apply_entered.wait()
+        allow_warmup.set()
+        await asyncio.sleep(.01)
+        assert not warmup.done()
+        fail_apply.set()
+        with pytest.raises(registry.FeatureError):
+            await apply
+        await warmup
+        assert rustxng.pending()
+        assert started == []
+    asyncio.run(exercise())

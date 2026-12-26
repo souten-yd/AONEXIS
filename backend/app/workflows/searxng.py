@@ -242,6 +242,8 @@ async def ensure_running(url: str, window: Window = SEARXNG) -> None:
     if await _alive(url):
         return
     async with window.start_lock:
+        if window is RUSTXNG and await asyncio.to_thread(rustxng.pending):
+            return  # A failed apply may have marked the provider while waiting.
         if await _alive(url):  # ロック待ちの間に起動済み
             return
         error = await asyncio.to_thread(_start_registered_app, window)
