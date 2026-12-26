@@ -1,4 +1,4 @@
-// 目的: 設定 → 機能と拡張 → オプション機能で、毎日の自動更新のオン・時刻を保存でき、「今すぐすべて更新」で
+// 目的: 設定 → 自動の予定で毎日の自動更新のオン・時刻を保存でき、オプション機能の面の「今すぐすべて更新」で
 //       一括更新の Job が始まり、終わると前回の結果（更新・失敗）が出ること。320px でも横にはみ出さないこと。
 // 根拠: 2026-11-20 利用者「オプション機能を 1 日 1 回ぐらい時間を決めて自動でバージョンアップ。ボタンと時間設定を」。
 //       API は模擬する（実際の更新は走らせない）。
@@ -31,8 +31,8 @@ for (const width of [320, 1280]) {
       ] } };
       return route.fulfill({ json: { status: "succeeded", error: "" } });
     });
-    await page.goto("/settings/features");
-    const panel = page.locator("[data-feature-auto-update]");
+    await page.goto("/settings/schedule");
+    let panel = page.locator("[data-feature-auto-update]");
     await expect(panel).toBeVisible();
     await panel.getByLabel("オプション機能を毎日自動で更新する").click();
     await expect(panel.getByLabel("オプション機能を毎日自動で更新する")).toBeChecked();
@@ -40,6 +40,9 @@ for (const width of [320, 1280]) {
     await panel.getByLabel("自動更新の時刻").fill("03:30");
     await panel.getByLabel("自動更新の時刻").blur();
     await expect.poll(() => saved).toEqual([{ enabled: true }, { time: "03:30" }]);
+    await page.goto("/settings/features");
+    panel = page.locator("[data-feature-auto-update]");
+    await expect(panel.getByTestId("feature-update-summary")).toContainText("03:30 から");
     await panel.getByRole("button", { name: "今すぐすべて更新" }).click();
     await expect(panel.locator("[data-auto-update-last]")).toContainText("OpenCode 1.0 → 1.1", { timeout: 15_000 });
     await expect(panel.locator("[data-auto-update-last]")).toContainText("失敗 Strata（モデルが稼働中）");

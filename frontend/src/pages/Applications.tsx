@@ -12,6 +12,9 @@ import type { WorkflowSummary } from "./Workflows";
 import { ConfirmDialog, Popover, Skeleton } from "../components/ui";
 import { IconDots, IconDownload, IconTrash } from "../components/icons";
 import { useAuth, useToasts } from "../stores";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { StudioOverview } from "../features/apps/StudioDesk";
+import "../features/apps/appstudio-desk.css";
 
 type SheetKind = "workflows" | "guide" | null;
 
@@ -33,6 +36,8 @@ export default function ApplicationsPage() {
   const [deleting, setDeleting] = useState<FlowAppExport | null>(null);
   const [format, setFormat] = useState<FlowAppFormat>("pyz");
   const [jobId, setJobId] = useState<string | null>(null);
+  // PC（1360px〜）は一覧＋詳細: 左にワークフロー、中に書き出しの机、右に「書き出す」と使い方
+  const desk = useMediaQuery("(min-width: 1360px)");
 
   const workflowsQuery = useQuery({
     queryKey: ["workflows", "flow-app"],
@@ -100,78 +105,7 @@ export default function ApplicationsPage() {
   const blocking = (preview?.diagnostics ?? []).filter((item) => item.severity === "error");
   const warnings = (preview?.diagnostics ?? []).filter((item) => item.severity !== "error");
 
-  return (
-    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950">
-      <header className="flex h-12 shrink-0 items-center gap-2 px-2 md:px-3">
-        <div className="relative min-w-0 max-w-[64%]">
-          <button
-            type="button"
-            aria-haspopup="dialog"
-            aria-expanded={sheet === "workflows"}
-            onClick={() => setSheet(sheet === "workflows" ? null : "workflows")}
-            className="flex min-h-10 w-full min-w-0 items-center gap-1.5 rounded-xl px-2.5 text-left hover:bg-white dark:hover:bg-zinc-900"
-          >
-            <span className="min-w-0 truncate text-sm font-semibold">{selected?.name ?? "App Studio"}</span>
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-zinc-400 transition-transform ${sheet === "workflows" ? "rotate-180" : ""}`} aria-hidden>
-              <path d="m6 9 6 6 6-6" />
-            </svg>
-          </button>
-          <Popover open={sheet === "workflows"} label="ワークフロー" onClose={() => setSheet(null)}>
-            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">ワークフロー</p>
-            {workflows.map((workflow) => (
-              <button
-                key={workflow.id}
-                type="button"
-                onClick={() => {
-                  setWorkflowId(workflow.id);
-                  setSheet(null);
-                }}
-                aria-current={workflow.id === workflowId}
-                className={`mb-1 flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left ${
-                  workflow.id === workflowId
-                    ? "bg-accent-50 text-accent-900 dark:bg-accent-500/15 dark:text-accent-200"
-                    : "hover:bg-zinc-100 dark:hover:bg-zinc-800"
-                }`}
-              >
-                <span className="min-w-0 flex-1">
-                  <span className="block truncate text-sm font-medium">{workflow.name}</span>
-                  <span className="num block truncate text-[11px] text-zinc-400">
-                    {workflow.definition.nodes.length} nodes · {workflow.state === "published" ? `v${workflow.published_version}` : "draft"}
-                  </span>
-                </span>
-              </button>
-            ))}
-            {workflows.length === 0 && (
-              <p className="px-2.5 py-4 text-xs leading-relaxed text-zinc-500">
-                まだワークフローがありません。Workflows で作成すると、ここから実行ファイルに書き出せます。
-              </p>
-            )}
-          </Popover>
-        </div>
-        <div className="ml-auto flex items-center gap-1">
-          {selected && (
-            <button
-              type="button"
-              onClick={() => navigate(`/workflows/${selected.id}`)}
-              className="min-h-10 rounded-xl px-2.5 text-xs font-medium text-zinc-500 hover:bg-white dark:hover:bg-zinc-900"
-            >
-              編集
-            </button>
-          )}
-          <div className="relative">
-            <button
-              type="button"
-              onClick={() => setSheet(sheet === "guide" ? null : "guide")}
-              aria-label="使い方"
-              aria-haspopup="dialog"
-              aria-expanded={sheet === "guide"}
-              className="grid h-10 w-10 place-items-center rounded-xl text-zinc-500 hover:bg-white dark:hover:bg-zinc-900"
-            >
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
-                <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" />
-              </svg>
-            </button>
-            <Popover open={sheet === "guide"} label="使い方" align="right" onClose={() => setSheet(null)}>
+  const guideBody = (
               <div className="px-2 pb-2 pt-1 text-[12px] leading-relaxed text-zinc-600 dark:text-zinc-300">
                 <p className="text-sm font-semibold text-zinc-900 dark:text-zinc-100">配布用の実行ファイルを作る</p>
                 <p className="mt-1.5">
@@ -192,13 +126,20 @@ export default function ApplicationsPage() {
                   AONEXIS の基盤が要るノードは書き出せません。
                 </p>
               </div>
-            </Popover>
-          </div>
-        </div>
-      </header>
-
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-24 md:px-3">
-        <div className="mx-auto max-w-3xl space-y-3">
+  );
+  const exportButton = (
+            <button
+              type="button"
+              disabled={!preview?.portable || !canExport || exportApp.isPending || jobId !== null}
+              onClick={() => exportApp.mutate()}
+              data-testid="studio-export"
+              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-accent-600 px-4 text-xs font-semibold text-white hover:bg-accent-700 disabled:opacity-40"
+            >
+              {exportApp.isPending || jobId !== null ? "書き出し中…" : "書き出す"}
+            </button>
+  );
+  const mainBody = (
+    <>
           {workflowsQuery.isLoading && <Skeleton className="h-32 rounded-2xl" />}
           {!workflowsQuery.isLoading && workflows.length === 0 && (
             <Card>
@@ -220,7 +161,7 @@ export default function ApplicationsPage() {
 
           {preview && (
             <>
-              <Card>
+              <Card className="as-hero">
                 <div className="flex items-start gap-2">
                   <div className="min-w-0 flex-1">
                     <h2 className="truncate text-base font-semibold">{preview.name}</h2>
@@ -319,6 +260,144 @@ export default function ApplicationsPage() {
               </section>
             </>
           )}
+    </>
+  );
+  const studioEmpty = !workflowsQuery.isLoading && workflows.length === 0;
+
+  if (desk) {
+    return (
+      <div className="as-root relative flex h-full min-h-0 overflow-hidden" data-testid="studio-desk" data-empty={studioEmpty}>
+        {!studioEmpty && (
+          <aside className="as-list" aria-label="ワークフロー">
+            <p className="lx-eyebrow">ワークフロー<span className="num">{workflows.length}</span></p>
+            {workflowsQuery.isLoading && <Skeleton className="h-14 rounded-xl" />}
+            {workflows.map((workflow) => (
+              <button key={workflow.id} type="button" className="lx-row as-row" aria-current={workflow.id === workflowId} onClick={() => setWorkflowId(workflow.id)}>
+                <b className="truncate">{workflow.name}</b>
+                <small className="num">{workflow.definition.nodes.length} nodes · {workflow.state === "published" ? `v${workflow.published_version}` : "draft"}</small>
+              </button>
+            ))}
+          </aside>
+        )}
+        <div className="as-main">
+          {studioEmpty
+            ? <StudioOverview formats={capability.data?.formats ?? []} nodes={capability.data?.supportedNodes.length ?? 0} onOpenWorkflows={() => navigate("/workflows")} />
+            : <div className="as-main-in space-y-3">{mainBody}</div>}
+        </div>
+        <aside className="as-side" aria-label="書き出しと使い方">
+          {preview && (
+            <section className="lx-panel as-export lx-enter" data-hero="" data-ready={preview.portable}>
+              <p className="lx-eyebrow">書き出す</p>
+              <p className="as-export-name">{preview.name}</p>
+              <p className="as-export-d">{preview.portable
+                ? `${(capability.data?.formats ?? []).find((option) => option.id === format)?.label ?? format} で 1 ファイルの実行アプリを作ります。`
+                : "書き出せないノードがあります。赤い指摘を直すと書き出せます。"}</p>
+              <div className="as-export-acts">
+                {exportButton}
+                {selected && <button type="button" className="lx-btn" data-quiet="" onClick={() => navigate(`/workflows/${selected.id}`)}>編集</button>}
+              </div>
+            </section>
+          )}
+          <section className="lx-section as-guide">
+            <div className="lx-section-h"><h2>使い方</h2></div>
+            {guideBody}
+          </section>
+        </aside>
+        {deleting && (
+          <ConfirmDialog
+            title="実行ファイルを削除しますか？"
+            message={`${deleting.filename} を削除します。配布済みのコピーには影響しません。`}
+            confirmLabel="削除する"
+            busy={removeApp.isPending}
+            onConfirm={() => removeApp.mutate(deleting.filename)}
+            onClose={() => !removeApp.isPending && setDeleting(null)}
+          />
+        )}
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative flex h-full min-h-0 flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950">
+      <header className="flex h-12 shrink-0 items-center gap-2 px-2 md:px-3">
+        <div className="relative min-w-0 max-w-[64%]">
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={sheet === "workflows"}
+            onClick={() => setSheet(sheet === "workflows" ? null : "workflows")}
+            className="flex min-h-10 w-full min-w-0 items-center gap-1.5 rounded-xl px-2.5 text-left hover:bg-white dark:hover:bg-zinc-900"
+          >
+            <span className="min-w-0 truncate text-sm font-semibold">{selected?.name ?? "App Studio"}</span>
+            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-zinc-400 transition-transform ${sheet === "workflows" ? "rotate-180" : ""}`} aria-hidden>
+              <path d="m6 9 6 6 6-6" />
+            </svg>
+          </button>
+          <Popover open={sheet === "workflows"} label="ワークフロー" onClose={() => setSheet(null)}>
+            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">ワークフロー</p>
+            {workflows.map((workflow) => (
+              <button
+                key={workflow.id}
+                type="button"
+                onClick={() => {
+                  setWorkflowId(workflow.id);
+                  setSheet(null);
+                }}
+                aria-current={workflow.id === workflowId}
+                className={`mb-1 flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left ${
+                  workflow.id === workflowId
+                    ? "bg-accent-50 text-accent-900 dark:bg-accent-500/15 dark:text-accent-200"
+                    : "hover:bg-zinc-100 dark:hover:bg-zinc-800"
+                }`}
+              >
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-medium">{workflow.name}</span>
+                  <span className="num block truncate text-[11px] text-zinc-400">
+                    {workflow.definition.nodes.length} nodes · {workflow.state === "published" ? `v${workflow.published_version}` : "draft"}
+                  </span>
+                </span>
+              </button>
+            ))}
+            {workflows.length === 0 && (
+              <p className="px-2.5 py-4 text-xs leading-relaxed text-zinc-500">
+                まだワークフローがありません。Workflows で作成すると、ここから実行ファイルに書き出せます。
+              </p>
+            )}
+          </Popover>
+        </div>
+        <div className="ml-auto flex items-center gap-1">
+          {selected && (
+            <button
+              type="button"
+              onClick={() => navigate(`/workflows/${selected.id}`)}
+              className="min-h-10 rounded-xl px-2.5 text-xs font-medium text-zinc-500 hover:bg-white dark:hover:bg-zinc-900"
+            >
+              編集
+            </button>
+          )}
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => setSheet(sheet === "guide" ? null : "guide")}
+              aria-label="使い方"
+              aria-haspopup="dialog"
+              aria-expanded={sheet === "guide"}
+              className="grid h-10 w-10 place-items-center rounded-xl text-zinc-500 hover:bg-white dark:hover:bg-zinc-900"
+            >
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden>
+                <circle cx="12" cy="12" r="9" /><path d="M12 11v5M12 8h.01" />
+              </svg>
+            </button>
+            <Popover open={sheet === "guide"} label="使い方" align="right" onClose={() => setSheet(null)}>
+              {guideBody}
+            </Popover>
+          </div>
+        </div>
+      </header>
+
+      <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-24 md:px-3">
+        <div className="mx-auto max-w-3xl space-y-3">
+          {mainBody}
         </div>
       </div>
 
@@ -333,14 +412,7 @@ export default function ApplicationsPage() {
               <span className="min-w-0 max-w-[8rem] truncate text-xs font-medium sm:max-w-[16rem]">{preview.name}</span>
             </button>
             <span className="h-6 w-px shrink-0 bg-zinc-200 dark:bg-zinc-700" />
-            <button
-              type="button"
-              disabled={!preview.portable || !canExport || exportApp.isPending || jobId !== null}
-              onClick={() => exportApp.mutate()}
-              className="flex h-10 shrink-0 items-center gap-1.5 rounded-xl bg-accent-600 px-4 text-xs font-semibold text-white hover:bg-accent-700 disabled:opacity-40"
-            >
-              {exportApp.isPending || jobId !== null ? "書き出し中…" : "書き出す"}
-            </button>
+            {exportButton}
             <button
               type="button"
               onClick={() => setSheet("guide")}
@@ -367,8 +439,8 @@ export default function ApplicationsPage() {
   );
 }
 
-function Card({ children }: { children: ReactNode }) {
-  return <section className="rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">{children}</section>;
+function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
+  return <section className={`${className} rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900`}>{children}</section>;
 }
 
 function FieldList({ title, fields, empty }: { title: string; fields: FlowAppField[]; empty: string }) {

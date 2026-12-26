@@ -4,17 +4,24 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { prefersReducedMotion } from "../../lib/motion";
 import { metricsFlowMs } from "./flow";
 
-export function Spark({ values, xs, shift, tone, flowKey, label }: { values: (number | null)[]; /** 点の横の位置（0〜100）。無ければ等間隔 */ xs?: number[]; /** 新しい値 1 つで左へ進む量（横 100 のうち）。無ければ 1 点ぶん */ shift?: number; tone: "cpu" | "ram"; flowKey: string; label: string }) {
+type Tone = "cpu" | "ram" | "gpu" | "pow" | "net" | "disk";
+
+export function Spark({ values, xs, shift, tone, flowKey, label, max = 100 }: {
+  values: (number | null)[]; tone: Tone; flowKey: string; label: string;
+  /** 点の横の位置（0〜100）。無ければ等間隔 */ xs?: number[];
+  /** 新しい値 1 つで左へ進む量（横 100 のうち）。無ければ 1 点ぶん */ shift?: number;
+  /** 縦の上端の値（既定 100。割合でない値はここで合わせる） */ max?: number;
+}) {
   const g = useRef<SVGGElement>(null);
   const seen = useRef<string | null>(null);
   const anim = useRef<Animation | null>(null);
   const { line, area, step } = useMemo(() => {
     const n = Math.max(2, values.length);
     const stepX = 100 / (n - 1);
-    const pts = values.flatMap((v, i) => (v == null ? [] : [[xs?.[i] ?? i * stepX, 28 - (Math.max(0, Math.min(100, v)) / 100) * 25] as const]));
+    const pts = values.flatMap((v, i) => (v == null ? [] : [[xs?.[i] ?? i * stepX, 28 - (Math.max(0, Math.min(max, v)) / max) * 25] as const]));
     const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join("");
     return { line: d, area: d ? `${d}L${pts[pts.length - 1][0].toFixed(2)} 30L${pts[0][0].toFixed(2)} 30Z` : "", step: shift ?? stepX };
-  }, [values, xs, shift]);
+  }, [values, xs, shift, max]);
   useLayoutEffect(() => {
     const el = g.current;
     const first = seen.current === null;

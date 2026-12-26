@@ -1,95 +1,79 @@
-/** Settings › 計算の場所 ›「用途ごとの割り当て」（2026-12-21）。設計: ~/ControlDeck-評価/計算の場所-設計-20261221.md
- *  モデルは、この PC でも別の機械（ゲーム PC・Mac mini など）でも使える。作業（用途）ごとに、どの機械で動かすか・だめなら次はどこか・どんな状況のときだけかを選ぶ。
- *  ふだんは主な用途ごとの 1 つの選択（自動・この PC だけ・機械を優先・機械だけ）。エキスパートで、候補の順番・条件・最後の手段を編集し、機械の台帳と名前を出す。
- *  判断はゲートウェイ 1 か所（呼び手は用途を名乗るだけ）。守る資料・鍵の会話は手元の機械だけ（外部の機械では断る）。 */
+/** 作業（用途）ごとに「どの機械で動かすか」の部品（2026-12-21。設計: ~/ControlDeck-評価/計算の場所-設計-20261221.md）。
+ *  モデルは、この PC でも別の機械（ゲーム PC・Mac mini など）でも使える。作業ごとに、どの機械で動かすか・だめなら次はどこか・どんな状況のときだけかを選ぶ。
+ *  ふだんは 1 つの選択（自動・この PC だけ・機械を優先・機械だけ）。エキスパートで、候補の順番・条件・最後の手段を編集する。
+ *  判断はゲートウェイ 1 か所（呼び手は用途を名乗るだけ）。守る資料・鍵の会話は手元の機械だけ（外部の機械では断る）。
+ *  置き場所は、入り切りと同じ行（AI の使い方。UsageRows.tsx）と、機械の状態（AI を動かす場所 › 別の機械）。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { Skeleton } from "../../components/ui";
 import { useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
-import { ExpertBadge, SettingRow, SettingRows, SettingsCard, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
+import { ExpertBadge, SettingsCard, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 type Mode = "auto" | "local" | "prefer" | "only" | "custom";
 interface Candidate { node: string; model: string; when: string[] }
 interface Placement { mode: Mode; node: string; model: string; chain: Candidate[]; last: string; effective_from?: string }
-interface UsageRow { id: string; parent: string; label: string; description: string; expert: boolean; group: string; placement: Placement }
+export interface PlacementUsage { id: string; parent: string; label: string; description: string; expert: boolean; group: string; placement: Placement }
 interface NodeChoice { id: string; name: string; kind: string; hand: boolean; status: string; models: string[] }
 interface Ledger { id: string; name: string; kind: string; status: string; game: boolean; busy_reason: string; slots_total: number; slots_busy: number; models: string[]; age_s: number | null; fresh: boolean; last_error: string; ema_ms: number | null; source?: string }
-interface Listing { usages: UsageRow[]; nodes: NodeChoice[]; ledger: Ledger[]; conditions: { id: string; label: string }[]; lasts: string[] }
+interface Listing { usages: PlacementUsage[]; nodes: NodeChoice[]; ledger: Ledger[]; conditions: { id: string; label: string }[]; lasts: string[] }
 
 const KEY = ["models", "usage-placement"];
 const LAST_LABEL: Record<string, string> = { auto: "今の動き（この PC を優先し、だめなら別の機械）", local: "この PC", wait: "待つ（あとで再試行・この PC へは回さない）", refuse: "断る（待たない）" };
 const label = (n: NodeChoice) => `${n.name}${n.kind === "mac" ? "（Mac）" : ""}`;
 const smallBtn = "min-h-11 min-w-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700";
 
-export function UsagePlacementSettings() {
+export function usePlacement(enabled = true) {
+  return useQuery({ queryKey: KEY, queryFn: () => api<Listing>("/models/usage-placement"), refetchInterval: 15000, enabled });
+}
+
+/** 作業 1 つの「動かす機械」。選んだらその場で保存する。 */
+export function PlacementControl({ usage: u, data }: { usage: PlacementUsage; data: Listing }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const expert = useExpert();
-  const { data, isError } = useQuery({ queryKey: KEY, queryFn: () => api<Listing>("/models/usage-placement"), refetchInterval: 15000 });
   const save = useMutation({
     mutationFn: ({ id, body }: { id: string; body: Record<string, unknown> }) => api(`/models/usage-placement/${encodeURIComponent(id)}`, { method: "PUT", json: body }),
-    onSuccess: () => { qc.invalidateQueries({ queryKey: KEY }); show("割り当てを保存しました"); },
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: KEY }); show("割り当てを保存しました"); },
     onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
   });
-  if (isError) return <p className="text-sm text-zinc-500">用途ごとの割り当てを読み込めませんでした。</p>;
-  if (!data) return <Skeleton className="h-48 rounded-2xl" />;
-  const rows = data.usages.filter((u) => expert || !u.expert || u.placement.mode !== "auto");
-  const nodeOf = (id: string) => data.nodes.find((n) => n.id === id);
-  const change = (u: UsageRow, value: string) => {
-    const [mode, node = ""] = value.split(":");
-    const first = nodeOf(node)?.models[0] ?? "";
-    save.mutate({ id: u.id, body: { mode, node, model: mode === "prefer" || mode === "only" ? first : "" } });
+  const p = u.placement;
+  const value = p.mode === "prefer" || p.mode === "only" ? `${p.mode}:${p.node}` : p.mode;
+  const node = data.nodes.find((n) => n.id === p.node);
+  const inherited = p.mode === "auto" && u.parent && p.effective_from && p.effective_from !== u.id;
+  const change = (next: string) => {
+    const [mode, id = ""] = next.split(":");
+    const first = data.nodes.find((n) => n.id === id)?.models[0] ?? "";
+    save.mutate({ id: u.id, body: { mode, node: id, model: mode === "prefer" || mode === "only" ? first : "" } });
   };
   return (
-    <div className="space-y-4">
-      <SettingsCard title="用途ごとの割り当て" testId="usage-placement"
-        description="モデルは、この PC でも別の機械（ゲーム PC・Mac mini など）でも使えます。作業の種類ごとに、どの機械で動かすかを選びます。「自動」は今までどおり（この PC を優先し、だめなら別の機械）です。">
-        {data.nodes.length === 0 && <p className={`mb-3 ${settingsHintClass}`}>別の機械がまだ登録されていません。登録すると、ここで選べます（設定 › 計算の場所 › 別の機械）。</p>}
-        <SettingRows>
-          {rows.map((u) => {
-            const p = u.placement;
-            const value = p.mode === "prefer" || p.mode === "only" ? `${p.mode}:${p.node}` : p.mode;
-            const node = nodeOf(p.node);
-            const inherited = p.mode === "auto" && u.parent && u.placement.effective_from && u.placement.effective_from !== u.id;
-            return (
-              <div key={u.id} data-usage-row={u.id} className="py-3 first:pt-0 last:pb-0">
-                <SettingRow label={<>{u.label}{u.expert && <> <ExpertBadge /></>}</>} hint={u.description} htmlFor={`up-${u.id}`}>
-                  <select id={`up-${u.id}`} aria-label={`${u.label}の場所`} className={settingsSelectClass} value={value} disabled={save.isPending}
-                    onChange={(e) => change(u, e.target.value)}>
-                    <option value="auto">{inherited ? "親に従う" : "自動（この PC を優先）"}</option>
-                    <option value="local">この PC だけ</option>
-                    {data.nodes.map((n) => <option key={`p${n.id}`} value={`prefer:${n.id}`}>{label(n)} を優先（だめならこの PC）</option>)}
-                    {data.nodes.map((n) => <option key={`o${n.id}`} value={`only:${n.id}`}>{label(n)} だけ</option>)}
-                    {p.mode === "custom" && <option value="custom">細かい設定（下で編集）</option>}
-                  </select>
-                  {node && (p.mode === "prefer" || p.mode === "only") && (
-                    <select aria-label={`${u.label}のモデル`} className={settingsSelectClass} value={p.model} disabled={save.isPending}
-                      onChange={(e) => save.mutate({ id: u.id, body: { mode: p.mode, node: p.node, model: e.target.value } })}>
-                      <option value="">依頼のモデルのまま</option>
-                      {node.models.map((m) => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                  )}
-                  {node && !node.hand && <span className={settingsHintClass}>外部の機械（守る資料・鍵の会話では使いません）</span>}
-                </SettingRow>
-                {expert && <ChainEditor usage={u} data={data} busy={save.isPending} onSave={(chain, last) => save.mutate({ id: u.id, body: { chain, last } })} />}
-              </div>
-            );
-          })}
-        </SettingRows>
-        <p className={`mt-3 ${settingsHintClass}`}>
-          「だけ」にした機械が使えないとき（ゲーム中・眠っている・モデルが無い）は、この PC へ落とさず、理由つきで「あとで再試行」を返します。「優先」は使えなければ次の候補へ回ります。
-          モデル単位で全部を別の機械へ回したいときは Models のモデルの個別設定「この PC では動かさない」です。
-        </p>
-      </SettingsCard>
-      <MachinesCard data={data} expert={expert} />
+    <div data-usage-row={u.id} className="mt-1">
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={`up-${u.id}`} className="min-w-0 flex-1 basis-24 text-xs text-zinc-500 dark:text-zinc-400">動かす機械</label>
+        <select id={`up-${u.id}`} aria-label={`${u.label}の場所`} className={settingsSelectClass} value={value} disabled={save.isPending}
+          onChange={(e) => change(e.target.value)}>
+          <option value="auto">{inherited ? "親に従う" : "自動（この PC を優先）"}</option>
+          <option value="local">この PC だけ</option>
+          {data.nodes.map((n) => <option key={`p${n.id}`} value={`prefer:${n.id}`}>{label(n)} を優先（だめならこの PC）</option>)}
+          {data.nodes.map((n) => <option key={`o${n.id}`} value={`only:${n.id}`}>{label(n)} だけ</option>)}
+          {p.mode === "custom" && <option value="custom">細かい設定（下で編集）</option>}
+        </select>
+        {node && (p.mode === "prefer" || p.mode === "only") && (
+          <select aria-label={`${u.label}のモデル`} className={settingsSelectClass} value={p.model} disabled={save.isPending}
+            onChange={(e) => save.mutate({ id: u.id, body: { mode: p.mode, node: p.node, model: e.target.value } })}>
+            <option value="">依頼のモデルのまま</option>
+            {node.models.map((m) => <option key={m} value={m}>{m}</option>)}
+          </select>
+        )}
+      </div>
+      {node && !node.hand && <p className={settingsHintClass}>外部の機械（守る資料・鍵の会話では使いません）</p>}
+      {expert && <ChainEditor usage={u} data={data} busy={save.isPending} onSave={(chain, last) => save.mutate({ id: u.id, body: { chain, last } })} />}
     </div>
   );
 }
 
 /** 用途 1 つの「代わりの順番」の編集（エキスパート）。上から見て、条件に合い使える最初の機械へ送る。最後の手段は候補が全部だめなときの動き。 */
-function ChainEditor({ usage, data, busy, onSave }: { usage: UsageRow; data: Listing; busy: boolean; onSave: (chain: Candidate[], last: string) => void }) {
+function ChainEditor({ usage, data, busy, onSave }: { usage: PlacementUsage; data: Listing; busy: boolean; onSave: (chain: Candidate[], last: string) => void }) {
   const [open, setOpen] = useState(false);
   const [chain, setChain] = useState<Candidate[]>(usage.placement.chain);
   const [last, setLast] = useState(usage.placement.last);
@@ -152,7 +136,13 @@ function ChainEditor({ usage, data, busy, onSave }: { usage: UsageRow; data: Lis
 const STATUS_LABEL: Record<string, string> = { up: "使える", busy: "使用中（ゲームなど）", down: "応答なし", asleep: "眠っている", waking: "起こしている", unknown: "未確認", cooldown: "一時的に外れている", disabled: "無効", blocked: "使えません", warming: "起動中" };
 
 /** 機械の台帳（ゲートウェイが振り分けに使う値）と、この機械の固有の名前。ふだんは 1 行ずつの要点、細かい値はエキスパート。 */
-function MachinesCard({ data, expert }: { data: Listing; expert: boolean }) {
+export function MachinesCard() {
+  const { data } = usePlacement();
+  const expert = useExpert();
+  return data ? <MachineList data={data} expert={expert} /> : null;
+}
+
+function MachineList({ data, expert }: { data: Listing; expert: boolean }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const self = data.ledger.find((m) => m.id === "local");

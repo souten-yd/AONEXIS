@@ -1,25 +1,26 @@
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 import { presetExpert } from "./support/expert";
 import { emptyCloud } from "./support/cloudModels";
+import { SETTINGS_CATEGORIES, SETTINGS_ITEMS, searchSettings } from "../src/features/settings/registry";
 
-/** Settings の作り直し（2026-12-04）: AI の項目の分類・名前・検索・移した項目の案内・要対応の印の受け入れ E2E。
+/** Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。
  *
  *  目的:
- *   - AI のまとまりが 5 つ（モデル・計算の場所・API キー・機能ごとの AI・守りと費用）で並び、計算の場所と機能ごとの AI は
- *     面（この PC／別の機械／外部の GPU／クラウドの AI、チャットと記憶／調査／資料／開発／AI チーム）で切り替わること。
- *   - 前の URL（/settings/memory・/settings/assistant・/settings/nodes・/settings/runpod・/settings/dev）が移した先を開き、
- *     名前が変わった面は前の名前を知らせること。
+ *   - 左の一覧が 11 カテゴリで並び、AI の使い方（入り切り／チャットと記憶／調査／資料／開発／AI チーム）と
+ *     AI を動かす場所（この PC／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。
+ *   - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。
+ *   - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。
  *   - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。
- *   - 調査の動かし方（前の「調べる量」。2026-12-25 に、読むページ数などの量の欄をやめて名前を変えた）が「調査」の面にあり、鍵の一覧に案内が残ること。
  *   - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を
  *     左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。
- *   - 390px・320px ではみ出さないこと。
- *  評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。
+ *   - 1280px・390px・320px ではみ出さないこと。
+ *  評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。
  *  対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts,
- *        file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/AiGuides.tsx
- *  根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」。設計は docs/design-settings-ux.md。
+ *        file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx
+ *  根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を
+ *        整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。
  *        決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。
  *  外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
 
@@ -31,7 +32,10 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: `${shotDir}/accept-${name}.png`, fullPage: true });
 }
 
-test("Settings: AI は 6 つのカテゴリと面で並び、前の URL は移した先を開く（1280px）", async ({ page, context }) => {
+const AITASK_FACES = ["入り切り", "チャットと記憶", "調査", "資料", "開発", "AI チーム"];
+const MODEL_FACES = ["この PC", "別の機械", "外部の GPU", "クラウドの AI", "モデルの共有"];
+
+test("Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, false);
@@ -39,58 +43,256 @@ test("Settings: AI は 6 つのカテゴリと面で並び、前の URL は移�
   await page.goto("/settings/models");
   const nav = page.getByRole("navigation", { name: "設定のカテゴリ" });
   await expect(nav.getByRole("link").first()).toBeVisible();      // 一覧が描かれる前に読まない
-  const names = (await nav.getByRole("link").allInnerTexts()).map((n) => n.trim());
-  expect(names.slice(0, 4)).toEqual(["アカウント", "コンパニオン機器", "表示と操作", "ニュースと Noesis"]);
-  expect(names.slice(4, 10)).toEqual(["AI を使う作業", "モデル", "計算の場所", "API キー", "機能ごとの AI", "守りと費用"]);
+  // PC（1100px〜）は先頭に入口の盤「今の様子」が付く。分類の並びはそのあと
+  const names = (await nav.getByRole("link").allInnerTexts()).map((n) => n.trim()).filter((n) => n !== "今の様子");
+  expect(names).toEqual(SETTINGS_CATEGORIES.map((c) => c.label));
+  expect(names).toEqual(["アカウント", "表示と操作", "時計", "AI の使い方", "AI を動かす場所", "鍵・守り・費用", "ニュースと Noesis",
+    "静かさと電力", "予定と通知", "機能と拡張", "更新と管理"]);
 
-  // モデル: 値を変える画面（Models）への案内の行。共通設定は URL で直接開く。
-  await expect(page.getByRole("heading", { level: 2, name: "モデル" })).toBeVisible();
-  const models = page.getByTestId("models-guide");
-  await expect(models.locator("[data-guide-row]")).toHaveCount(3);
-  await expect(models.getByRole("link", { name: /検索に使うモデル/ })).toHaveAttribute("href", "/models?tab=embed");
-  await expect(page.getByTestId("models-runtime-guide").getByRole("link", { name: /使っていないモデルを自動で止める/ })).toHaveAttribute("href", "/models?settings=1");
-
-  // 計算の場所: 4 つの面。前の「推論の機械」「外部の GPU（RunPod）」の URL は面としてそのまま開く。
-  await nav.getByRole("link", { name: "計算の場所" }).click();
-  await expect(page).toHaveURL(/\/settings\/compute$/);
-  const compute = page.getByRole("navigation", { name: "計算の場所" });
-  await expect(compute.getByRole("link")).toHaveText(["この PC", "別の機械", "用途ごとの割り当て", "モデルの共有", "外部の GPU（RunPod）", "クラウドの AI"]);
-  await expect(page.getByTestId("compute-local")).toBeVisible();
-  await page.goto("/settings/nodes");
-  await expect(page.getByRole("heading", { level: 2, name: "計算の場所" })).toBeVisible();
-  await expect(compute.getByRole("link", { name: "別の機械" })).toHaveAttribute("aria-current", "page");
-  await expect(nav.getByRole("link", { name: "計算の場所" })).toHaveAttribute("aria-current", "page");
-  await expect(page.locator("[data-face-was]")).toContainText("前の名前: 推論の機械");
+  const models = page.getByRole("navigation", { name: "AI を動かす場所" });
+  await expect(models.getByRole("link")).toHaveText(MODEL_FACES);
+  await expect(page.getByTestId("models-guide").getByRole("link", { name: /検索に使うモデル/ })).toHaveAttribute("href", "/models?tab=embed");
+  await expect(page.getByTestId("llm-common")).toBeVisible();
+  await models.getByRole("link", { name: "別の機械" }).click();
   await expect(page.getByTestId("inference-nodes")).toBeVisible();
-  await page.goto("/settings/runpod");
-  await expect(compute.getByRole("link", { name: "外部の GPU（RunPod）" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("runpod-settings")).toBeVisible();
-  await compute.getByRole("link", { name: "クラウドの AI" }).click();
-  await expect(page.getByTestId("compute-cloud")).toContainText("いまは使っていません");
-  await expect(page.getByTestId("compute-cloud").getByRole("link", { name: /プロバイダと使うモデルを選ぶ/ })).toHaveAttribute("href", "/models?tab=frontier");
+  await expect(page.getByTestId("machine-ledger")).toBeVisible();
+  await models.getByRole("link", { name: "クラウドの AI" }).click();
+  await expect(page.getByRole("list", { name: "プロバイダ" })).toBeVisible();
 
-  // 機能ごとの AI: 5 つの面。前の「AI アシスタント」の URL はチャットと記憶を開き、移ったことを知らせる。
-  await page.goto("/settings/assistant");
-  const usage = page.getByRole("navigation", { name: "機能ごとの AI" });
-  await expect(usage.getByRole("link")).toHaveText(["チャットと記憶", "調査", "資料（Knowledge）", "開発（OpenCode）", "AI チーム（Nexarch）"]);
-  await expect(usage.getByRole("link", { name: "チャットと記憶" })).toHaveAttribute("aria-current", "page");
-  await expect(page.locator("[data-settings-moved]")).toContainText("「AI アシスタント」は");
-  await expect(page.getByRole("textbox", { name: "アシスタントの名前", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "AI の記憶", exact: true })).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Deep Research の上限/ })).toHaveCount(0);
-  // 新しい URL で開いたときは、移った知らせを出さない
-  await page.goto("/settings/usage");
-  await expect(page.getByRole("textbox", { name: "アシスタントの名前", exact: true })).toBeVisible();
-  await expect(page.locator("[data-settings-moved]")).toHaveCount(0);
-  await page.goto("/settings/dev");
-  await expect(usage.getByRole("link", { name: "開発（OpenCode）" })).toHaveAttribute("aria-current", "page");
-  await expect(page.locator("#dev-workspace")).toBeVisible();
-  await usage.getByRole("link", { name: "資料（Knowledge）" }).click();
-  await expect(page).toHaveURL(/\/settings\/library$/);
-  await expect(page.getByTestId("library-quality")).toHaveAttribute("href", "/knowledge");
-  await usage.getByRole("link", { name: "AI チーム（Nexarch）" }).click();
-  await expect(page.getByTestId("team-leader")).toHaveAttribute("href", "/commander");
+  await nav.getByRole("link", { name: "AI の使い方" }).click();
+  const usage = page.getByRole("navigation", { name: "AI の使い方" });
+  await expect(usage.getByRole("link")).toHaveText(AITASK_FACES);
+  await expect(page.getByTestId("ai-tasks")).toBeVisible();
+  await usage.getByRole("link", { name: "チャットと記憶" }).click();
+  await expect(page.getByTestId("usage-rows")).toBeVisible();
+  await usage.getByRole("link", { name: "資料" }).click();
+  await expect(page.getByTestId("usage-library").getByTestId("research-auto-save")).toBeVisible();
+  await expect(page.getByTestId("quality-default")).toBeVisible();
+  await usage.getByRole("link", { name: "AI チーム" }).click();
+  await expect(page.locator("[data-nexarch-settings]")).toBeVisible();
   await shot(page, "1280-team");
+
+  await nav.getByRole("link", { name: "予定と通知" }).click();
+  await expect(page).toHaveURL(/\/settings\/schedule$/);
+  await expect(page.getByTestId("schedule-band")).toBeVisible();
+  await expect(page.getByTestId("schedule-news-quiet")).toBeVisible();
+  await expect(page.locator("[data-quiet-hours]")).toBeVisible();
+});
+
+/** 前の URL（と今の URL）→ 開くカテゴリの見出し・選ばれる面。 */
+const OLD_URLS: [string, string, string | null][] = [
+  ["account", "アカウント", null], ["companion", "時計", null], ["appearance", "表示と操作", null], ["experience", "表示と操作", null],
+  ["news", "ニュースと Noesis", null], ["news?tab=display", "ニュースと Noesis", null],
+  ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI の使い方", "入り切り"],
+  ["models", "AI を動かす場所", "この PC"], ["compute", "AI を動かす場所", "この PC"], ["nodes", "AI を動かす場所", "別の機械"],
+  ["modelshare", "AI を動かす場所", "モデルの共有"], ["runpod", "AI を動かす場所", "外部の GPU"], ["cloud", "AI を動かす場所", "クラウドの AI"],
+  ["frontier", "AI を動かす場所", "クラウドの AI"], ["keys", "鍵・守り・費用", "API キー"],
+  ["usage", "AI の使い方", "チャットと記憶"], ["assistant", "AI の使い方", "チャットと記憶"], ["memory", "AI の使い方", "チャットと記憶"], ["chat", "AI の使い方", "チャットと記憶"],
+  ["research", "AI の使い方", "調査"], ["library", "AI の使い方", "資料"], ["knowledge", "AI の使い方", "資料"],
+  ["dev", "AI の使い方", "開発"], ["opencode", "AI の使い方", "開発"], ["team", "AI の使い方", "AI チーム"], ["nexarch", "AI の使い方", "AI チーム"],
+  ["guard", "鍵・守り・費用", "守りと費用"], ["privacy", "鍵・守り・費用", "守りと費用"], ["cost", "鍵・守り・費用", "守りと費用"],
+  ["notifications", "予定と通知", "通知"], ["gpu", "静かさと電力", "性能と電力"], ["hardware", "静かさと電力", "ファンと温度"], ["machine", "静かさと電力", "サーバーモードと画面"],
+  ["features", "機能と拡張", "オプション機能"], ["features?tab=skills", "機能と拡張", "スキル"], ["features?tab=extensions", "機能と拡張", "拡張機能"],
+  ["extensions", "機能と拡張", "拡張機能"], ["skills", "機能と拡張", "スキル"], ["?extension=none", "機能と拡張", "拡張機能"],
+  ["users", "更新と管理", "ユーザーと権限"], ["system", "更新と管理", "更新とバックアップ"],
+];
+
+test("Settings: 前の URL が全部、正しい面に着く", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await presetExpert(page, false);
+  await establishSession(page, context);
+  const mac = await serverIsMac(page);
+  for (const [url, category, face] of OLD_URLS) {
+    await page.goto(url.startsWith("?") ? `/settings${url}` : `/settings/${url}`);
+    await expect(page.getByRole("heading", { level: 2, name: category, exact: true }), url).toBeVisible();
+    if (face && !(mac && category === "静かさと電力")) await expect(page.getByRole("navigation", { name: category }).locator("[aria-current='page']"), url).toHaveText(face);
+  }
+  await page.goto("/settings/assistant");
+  await expect(page.locator("[data-settings-moved]")).toContainText("「AI アシスタント」は");
+  await page.goto("/settings/usage");
+  await expect(page.getByTestId("usage-rows")).toBeVisible();
+  await expect(page.locator("[data-settings-moved]")).toHaveCount(0);
+});
+
+test("Settings: 目録の全項目が、実在する面と枠を指す", async ({ page, context }) => {
+  test.skip(!hasSession(), "ログイン情報がありません");
+  test.setTimeout(240_000);
+  const faces = SETTINGS_CATEGORIES.flatMap((c) => c.faces?.map((f) => f.id) ?? [c.id]);
+  for (const item of SETTINGS_ITEMS) {
+    if (item.face) expect(faces, item.label).toContain(item.face);
+    else expect(item.to, item.label).toMatch(/^\/(models|knowledge|commander|patents|settings\/(news|features)\?)/);
+  }
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await presetExpert(page, true);
+  await establishSession(page, context);
+  // OpenCode を入れた機械・RunPod の鍵がある機械でだけ出る枠（中身は dev-workspace-settings・runpod-lifecycle の spec が見る）
+  const needsSetup = ["#dev-roles", "#dev-workflow", "[data-testid='runpod-summary']", "[data-testid='runpod-manual']"];
+  const macOnlyGone = (await serverIsMac(page)) ? ["gpu", "hardware"] : [];      // Mac に無い面の枠
+  const anchored = SETTINGS_ITEMS.filter((i) => i.face && i.anchor && !needsSetup.includes(i.anchor) && !macOnlyGone.includes(i.face));
+  for (const face of new Set(anchored.map((i) => i.face!))) {
+    await page.goto(`/settings/${face}`);
+    for (const item of anchored.filter((i) => i.face === face)) await expect.soft(page.locator(item.anchor!).first(), `${item.label}（${face}）`).toBeAttached();
+  }
+});
+
+/** 権限の組み合わせ → 検索に出る項目。2026-12-26 の組み替えの前の地図と突き合わせて、同じであることを確かめた表。 */
+const PERMISSIONS = ["settings.manage", "workflows.run", "workflows.edit", "system.view", "users.manage", "audit.view"];
+const NEEDS: Record<string, string[]> = {
+  "誰でも": [
+    "パスワードを変える",
+    "二要素認証（TOTP）",
+    "顔認証・指紋・パスキー",
+    "ログイン中の端末",
+    "テーマ・アクセントカラー・OLED 完全黒",
+    "画面の動き",
+    "フリックでメニューを開閉・題名で先頭へ",
+    "Home のグラフの履歴",
+    "ホームの祝い・試験の失敗をホームに出す",
+    "メニューに出す項目・よく使う機能",
+    "不具合の切り分けの目印",
+    "ニュースのチャンネル・ソース・表示",
+    "日刊・週刊のまとめの重点",
+    "ニュースの表示・好み（デザイン・関心・ミュート）",
+    "Noesis とつなぐ",
+    "ニュースを取得しない時間帯",
+    "日刊・週刊のまとめを作る時刻と曜日"
+  ],
+  "workflows.run": [
+    "コンパニオン機器（時計）の登録・診断",
+    "USB でつないで登録",
+    "時計のアプリ（目録・取り込み）",
+    "アシスタントの名前",
+    "会話の自動圧縮",
+    "圧縮を始める大きさ（割合・トークン）",
+    "AI の記憶（覚えていること・承認待ち・すべて消す）",
+    "Deep Research の上限（根拠の量・制限時間）",
+    "調査の動かし方（同時に使う本数・照合の時間・計画の確認）",
+    "機械での読み取りを断っているサイトも読む（robots.txt）",
+    "モデルごとに入れる量",
+    "資料の取り込みの品質（速い・標準・高品質・最高）",
+    "資料の翻訳の順番待ち",
+    "会話の調査を資料へ自動で入れる",
+    "AI チームの既定（チームリーダー・役割・保存先）",
+    "AI チームの全体の既定（聞かずに進める・Web の調査・通知・同時並列・スウォーム）",
+    "AI チームのアカウント・自動で戻す・再開の文言"
+  ],
+  "settings.manage": [
+    "自動で動く AI の作業をまとめて止める",
+    "作業ごとの AI の入・切（会話・開発・調査・ニュースなど）",
+    "ニュースに使うモデル（まとめ・下ごしらえ・一言要約）",
+    "メインの Noesis と、Noesis が使う AI（AONEXIS・OpenRouter）",
+    "作業ごとに動かす機械",
+    "別の機械を登録する",
+    "チャットの主の機械",
+    "機械の状態・この機械の名前",
+    "直近の振り分け",
+    "RunPod のお任せ・全部止める",
+    "RunPod の 1 日の上限・自動停止",
+    "RunPod の Pod・endpoint を手動で作る・消す",
+    "クラウドの AI を使う（プロバイダ・使うモデル・月の上限・送ってよい機能）",
+    "モデルを他の機械へ公開する",
+    "公開するフォルダの場所・除く物・つないでよい相手・ポート",
+    "外の AI へ送ってよい機能",
+    "送った内容の扱い（保存しない・学習に使わせない）",
+    "守る資料（規格・未公開の特許・自分のアイデア）",
+    "資料の区分（公開・守る資料・自分の案件・AI 利用不可をカテゴリごとに変える）",
+    "費用の上限（クラウドの AI・RunPod）",
+    "クラウドの AI のキー",
+    "特許・論文の公開データのキー",
+    "調査のキー（Reddit・フォーラム）",
+    "RunPod のキー",
+    "開発のキー（OpenCode Zen）",
+    "ファンの制御・温度の上限",
+    "ファンの効き具合（Kp・Ti）",
+    "Home に出す CPU ファンの番号",
+    "サーバーモード（RAM を空ける）",
+    "画面表示（RAM の解放）",
+    "リモートデスクトップ",
+    "本体を使われていない時間に自動で更新する",
+    "オプション機能を毎日自動で更新する時刻",
+    "音声モデルの自動更新",
+    "オプション機能の導入・更新・自動更新",
+    "アプリ（MediaForge・SonicForge・TaleForge）の導入・更新",
+    "LLM ランタイム（llama.cpp・Strata・Maya・Radiance）の導入・更新",
+    "OpenCode と開発の道具の導入・更新",
+    "AI の CLI（Claude Code・Codex・Gemini）・Android SDK・Lean の導入・更新",
+    "音声のエンジン（Supertonic）の導入",
+    "検索と収集の道具（本文抽出・SearXNG・RustXNG・ブラウザ）の導入・更新",
+    "その他の道具（ニュースの画像生成・下ごしらえ・アプリビルド・OS のパッケージ）の導入",
+    "スキル（追加・更新）",
+    "拡張機能"
+  ],
+  "settings.manage | workflows.run": [
+    "役割とモデル・子エージェント",
+    "開発ワークフロー（箱・自動レビュー・道具）",
+    "接続先（LLM endpoint）",
+    "ディスクの下限と自動保存",
+    "作業場の権限モード・画面の記録の容量",
+    "会話と画像を読むモデル（LLM / VLM）",
+    "検索に使うモデル（埋め込み・並べ替え）",
+    "声のモデル（読み上げ・聞き取り）",
+    "既定のランタイム・起動するモデル",
+    "使っていないモデルを自動で止める",
+    "モデルの保存場所・載せ替え・VRAM マージン",
+    "この PC の GPU をアドオンへ譲る（画像・音楽の生成）"
+  ],
+  "settings.manage | workflows.edit": [
+    "GPU のクロック・電圧・電力・静音"
+  ],
+  "system.view": [
+    "通知のお休み（時間帯）",
+    "通知チャンネル・アラートルール"
+  ],
+  "settings.manage | audit.view": [
+    "本体の更新・バックアップ",
+    "監査ログ"
+  ],
+  "users.manage": [
+    "ユーザーの追加・ロール・権限"
+  ]
+};
+
+test("Settings: 検索に出る項目の権限は、組み替えの前から緩めていない", () => {
+  const combos = [...Array(2 ** PERMISSIONS.length).keys()].map((n) => PERMISSIONS.filter((_, i) => n & (1 << i)));
+  const allows = (rule: string, have: string[]) => rule === "誰でも" || rule.split(" | ").some((p) => have.includes(p));
+  const rules = new Map(Object.entries(NEEDS).flatMap(([rule, labels]) => labels.map((label) => [label, rule] as const)));
+  expect(SETTINGS_ITEMS.map((i) => i.label).sort()).toEqual([...rules.keys()].sort());
+  for (const item of SETTINGS_ITEMS) {
+    for (const have of combos) {
+      const found = searchSettings(item.label, (p) => have.includes(p)).some((h) => h.item === item);
+      expect(found, `${item.label}: ${have.join("+") || "権限なし"}`).toBe(allows(rules.get(item.label)!, have));
+    }
+  }
+});
+
+test("Settings: Mac には無い GPU・ファンの面を、一覧・検索・Ctrl+K のどれにも出さない", async ({ page, context }) => {
+  // 2026-12-26 Mac での確認: 一覧からは消えていたのに、検索と Ctrl+K には残り、開くと空の面だった
+  test.skip(!hasSession(), "ログイン情報がありません");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await presetExpert(page, true);
+  await establishSession(page, context);
+  await page.route(/\/api\/v1\/meta$/, async (route) => {
+    const response = await route.fetch();
+    await route.fulfill({ response, json: { ...(await response.json()), os: "macos" } });
+  });
+  await page.goto("/settings/machine");
+  await expect(page.getByRole("heading", { level: 2, name: "静かさと電力", exact: true })).toBeVisible();
+  await expect(page.locator("[data-settings-faces]")).toHaveCount(0);                 // 残る面は 1 つだけ
+  const search = page.getByRole("searchbox", { name: "設定を検索" });
+  for (const word of ["ファンの制御", "GPU のクロック", "温度"]) {
+    await search.fill(word);
+    await expect(page.getByTestId("settings-search-results").locator("[data-search-where]", { hasText: /性能と電力|ファンと温度/ })).toHaveCount(0);
+  }
+  await search.fill("サーバーモード");
+  await expect(page.getByTestId("settings-search-results").locator("[data-search-hit]").first()).toBeVisible();
+  await search.fill("");
+  await page.keyboard.press("Control+k");
+  const palette = page.locator(".lx-pal");
+  await palette.getByLabel("コマンド検索").fill("静かさと電力");
+  await expect(palette.getByText("サーバーモードと画面")).toBeVisible();
+  await expect(palette.getByText(/性能と電力|ファンと温度/)).toHaveCount(0);
 });
 
 test("Settings: 調査の動かし方は API キーから調査の面へ移り、鍵の一覧に案内が残る", async ({ page, context }) => {
@@ -104,7 +306,7 @@ test("Settings: 調査の動かし方は API キーから調査の面へ移り�
   await expect(research.getByRole("listitem").filter({ hasText: "調査の動かし方" })).toHaveCount(0);
   await expect(research.locator("[data-moved-note]").getByRole("link")).toHaveAttribute("href", "/settings/research");
   await research.locator("[data-moved-note]").getByRole("link").click();
-  await expect(page.getByRole("navigation", { name: "機能ごとの AI" }).getByRole("link", { name: "調査" })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "AI の使い方" }).getByRole("link", { name: "調査" })).toHaveAttribute("aria-current", "page");
   // 普段: 自動の切り替え・制限時間・調査の動かし方。数値の上限はエキスパート。
   await expect(page.getByTestId("research-caps").getByRole("checkbox", { name: "Deep Research の量を自動で決める" })).toBeVisible();
   await expect(page.getByLabel("Deep Research の制限時間", { exact: true })).toBeVisible();
@@ -122,7 +324,7 @@ test("Settings: 検索は項目に当たり、前の名前でも探せて、結�
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, false);
   await establishSession(page, context);
-  await page.goto("/settings");
+  await page.goto("/settings/account");      // PC の /settings は入口の盤（今の様子）。検索は分類を開いた姿から確かめる
   // 「/」で検索欄へ
   await page.getByRole("heading", { level: 2, name: "アカウント" }).click();
   await page.keyboard.press("/");
@@ -134,7 +336,7 @@ test("Settings: 検索は項目に当たり、前の名前でも探せて、結�
   await search.fill("推論の機械");
   const node = results.locator("[data-search-hit]", { hasText: "別の機械を登録する" });
   await expect(node).toContainText("前の名前: 推論の機械");
-  await expect(node.locator("[data-search-where]")).toHaveText("AI › 計算の場所 › 別の機械");
+  await expect(node.locator("[data-search-where]")).toHaveText("AI とニュース › AI を動かす場所 › 別の機械");
   // 全角・半角・大文字小文字は区別しない。語は空白で区切って全部に当てる
   await search.fill("ｒｕｎｐｏｄ 上限");
   await expect(results.locator("[data-search-hit]").first()).toContainText("RunPod の 1 日の上限・自動停止");
@@ -155,17 +357,17 @@ test("Settings: 検索は項目に当たり、前の名前でも探せて、結�
   await expect(page.getByRole("switch", { name: "エキスパート" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("heading", { name: "監査ログ" })).toBeVisible();
 
-  // Settings の外にある設定は、画面の名前を出してそこへ送る
+  // 前は Models の画面にだけあった設定も、「この PC」の面で開く
   await search.fill("自動アンロード");
   const unload = results.locator("[data-search-hit]", { hasText: "使っていないモデルを自動で止める" });
   await expect(unload).toContainText("前の名前: アイドル時に自動アンロード");
-  await expect(unload.locator("[data-search-where]")).toHaveText("Models › LLM 共通設定");
+  await expect(unload.locator("[data-search-where]")).toHaveText("AI とニュース › AI を動かす場所 › この PC");
   await unload.click();
-  await expect(page).toHaveURL(/\/models/);
-  await expect(page.getByRole("dialog", { name: "LLM 共通設定", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(/\/settings\/models$/);
+  await expect(page.getByTestId("llm-common").getByText("使っていないモデルを自動で止める")).toBeVisible();
 
   // 当たらないとき
-  await page.goto("/settings");
+  await page.goto("/settings/account");
   await search.fill("zzzz-no-such-setting");
   await expect(results).toContainText("一致する項目はありません");
   await search.press("Escape");
@@ -192,23 +394,23 @@ for (const width of [1280, 390, 320]) {
     await establishSession(page, context);
     await mockGuardWorld(page);
     await page.goto("/settings/guard");
-    await expect(page.getByRole("heading", { level: 2, name: "守りと費用" })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: "鍵・守り・費用" })).toBeVisible();
     const nav = page.getByRole("navigation", { name: "設定のカテゴリ" });
     // 要対応の印: 左の一覧（守りと費用・計算の場所）と、面の先頭
-    await expect(nav.getByRole("link", { name: /守りと費用/ }).locator("[data-attention-dot]")).toHaveCount(1);
-    await expect(nav.getByRole("link", { name: /計算の場所/ }).locator("[data-attention-dot]")).toHaveCount(1);
+    await expect(nav.getByRole("link", { name: /鍵・守り・費用/ }).locator("[data-attention-dot]")).toHaveCount(1);
+    await expect(nav.getByRole("link", { name: /AI を動かす場所/ }).locator("[data-attention-dot]")).toHaveCount(1);
     await expect(nav.getByRole("link", { name: /アカウント/ }).locator("[data-attention-dot]")).toHaveCount(0);
     const attention = page.getByTestId("guard-attention");
     await expect(attention).toContainText("OpenRouter に月の上限がありません");
     await expect(attention).toContainText("今日の上限（5.00 ドル）に達したので、RunPod を止めています");
 
-    // 外への送信: 機能ごとに送る／送らない。変える場所は Models › Frontier の 1 つ（ここは見るだけ）。
+    // 外への送信: 機能ごとに送る／送らない。変える場所は「クラウドの AI」の 1 つ（ここは見るだけ）。
     const egress = page.getByTestId("guard-egress");
     await expect(egress.locator("[data-guard-egress-summary]")).toHaveText("1 個の機能が、クラウドの AI へ送れます。");
     await expect(egress.locator("[data-guard-caller='opencode']")).toContainText("送る");
     await expect(egress.locator("[data-guard-caller='assistant']")).toContainText("送らない");
     await expect(egress.getByRole("checkbox")).toHaveCount(0);
-    await expect(egress.getByTestId("guard-egress-edit")).toHaveAttribute("href", "/models?tab=frontier");
+    await expect(egress.getByTestId("guard-egress-edit")).toHaveAttribute("href", "/settings/cloud");
     await expect(egress.getByRole("link", { name: /送った内容の扱い（OpenRouter）/ })).toContainText("学習に使う提供元へは送らない");
 
     // 守る資料: 資料ごとの区分の変更は下の「資料の区分」の 1 か所（この枠には切り替えを置かない）。扱える機械はこの PC だけ。
@@ -229,15 +431,15 @@ for (const width of [1280, 390, 320]) {
     await shot(page, `${width}-guard`);
 
     // 面の切り替えにも印（外部の GPU）。別の面には付かない。
-    await page.goto("/settings/compute");
-    const faces = page.getByRole("navigation", { name: "計算の場所" });
+    await page.goto("/settings/models");
+    const faces = page.getByRole("navigation", { name: "AI を動かす場所" });
     await expect(faces.getByRole("link", { name: /外部の GPU/ }).locator("[data-attention-dot]")).toHaveCount(1);
     await expect(faces.getByRole("link", { name: "この PC" }).locator("[data-attention-dot]")).toHaveCount(0);
     expect(await overflow(page)).toBeLessThanOrEqual(0);
     // 携帯では、後ろの面を直接開いても選んでいる面が見える
     await page.goto("/settings/team");
-    await expect(page.getByRole("navigation", { name: "機能ごとの AI" }).getByRole("link", { name: "AI チーム（Nexarch）" })).toBeInViewport({ ratio: 0.9 });
-    await expect(nav.getByRole("link", { name: /機能ごとの AI/ })).toBeInViewport({ ratio: 0.9 });
+    await expect(page.getByRole("navigation", { name: "AI の使い方" }).getByRole("link", { name: "AI チーム" })).toBeInViewport({ ratio: 0.9 });
+    await expect(nav.getByRole("link", { name: /AI の使い方/ })).toBeInViewport({ ratio: 0.9 });
     expect(await overflow(page)).toBeLessThanOrEqual(0);
     await shot(page, `${width}-team`);
   });

@@ -6,37 +6,23 @@ import { BottomSheet, ConfirmDialog, EmptyState, IconButton, Skeleton } from "..
 import { IconPlus, IconTrash } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { useMeta } from "../api/hooks";
+import { useSearchParams } from "react-router-dom";
+import { PROTO_LABEL, type Connection, type RemoteStatus } from "../features/remote/remoteTypes";
+import { usePc } from "../features/lux/pc";
+
 
 const RemoteViewer = lazy(() => import("../features/remote/RemoteViewer"));
-
-interface Connection {
-  id: number;
-  name: string;
-  protocol: string;
-  host: string;
-  port: number;
-  username: string;
-  has_password: boolean;
-  is_self: boolean;
-}
-
-interface RemoteStatus {
-  guacd_available: boolean;
-  guacd_install?: string;
-  self_connection_configured: boolean;
-  self_connection_available: boolean | null;
-  self_connection_protocol: string | null;
-  self_connection_port: number | null;
-  recovery_hint: string | null;
-}
-
-const PROTO_LABEL: Record<string, string> = { rdp: "RDP", vnc: "VNC", ssh: "SSH" };
+/** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
+const RemoteDesk = lazy(() => import("../features/remote/RemoteDesk"));
+const RemoteOff = lazy(() => import("../features/remote/RemoteOff"));
 
 /** 設定でオフのとき（meta の enabled_features に "remote-desktop" が無い）は、画面の中身を出さない。 */
 export default function RemotePage() {
   const { data: meta, isLoading } = useMeta();
+  const pc = usePc();
   if (isLoading) return <div className="p-6 text-sm text-zinc-400">読み込み中...</div>;
   if (!(meta?.enabled_features ?? []).includes("remote-desktop")) {
+    if (pc) return <Suspense fallback={null}><RemoteOff /></Suspense>;
     return (
       <div className="mx-auto max-w-3xl p-4 md:p-6">
         <PageHeader title="Remote Desktop" />
@@ -56,6 +42,8 @@ function RemoteEnabledPage() {
   const [active, setActive] = useState<Connection | null>(null);
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<Connection | null>(null);
+  const pc = usePc();
+  const [params, setParams] = useSearchParams();
 
   const { data: status } = useQuery({ queryKey: ["remote-status"], queryFn: () => api<RemoteStatus>("/remote/status"), refetchInterval: 10_000 });
   const { data: connections, isLoading } = useQuery({ queryKey: ["remote-connections"], queryFn: () => api<Connection[]>("/remote/connections") });
@@ -73,12 +61,7 @@ function RemoteEnabledPage() {
     );
   }
 
-  return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
-      <PageHeader title="Remote Desktop" actions={can("remote_desktop.use") && (
-          <IconButton variant="primary" label="接続を追加" onClick={() => setAdding(true)}><IconPlus /></IconButton>
-        )} />
-
+  const notices = (<>
       {status && !status.guacd_available && status.guacd_install === "" && (
         <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
           この Mac では、まだリモートの画面を開けません（中継の部品 guacd に、Mac 用の配布がないため）。接続先の登録はできます。
@@ -97,8 +80,24 @@ function RemoteEnabledPage() {
           {status.recovery_hint && <code className="mt-2 block select-all overflow-x-auto rounded-lg bg-white/70 p-2 font-mono text-[11px] dark:bg-black/20">{status.recovery_hint}</code>}
         </div>
       )}
+  </>);
+  // PC（幅 1360px〜）は一覧＋詳細（features/remote/RemoteDesk）。選んだ接続は URL（?c=）に持つ。それより狭い幅は前の並びのまま。
+  const select = (id: number | null) => setParams((prev) => { const next = new URLSearchParams(prev); if (id == null) next.delete("c"); else next.set("c", String(id)); return next; });
 
-      {isLoading ? (
+  return (
+    <div data-testid="remote-page" data-layout={pc ? "split" : "column"} className={pc ? "flex h-full min-h-0 flex-col" : "mx-auto max-w-3xl p-4 md:p-6"}>
+      <PageHeader title="Remote Desktop" actions={can("remote_desktop.use") && (
+          <IconButton variant="primary" label="接続を追加" onClick={() => setAdding(true)}><IconPlus /></IconButton>
+        )} />
+
+      {!pc && notices}
+
+      {pc && !isLoading ? (
+        <Suspense fallback={null}>
+          <RemoteDesk connections={connections ?? []} status={status} notices={notices} selectedId={Number(params.get("c")) || null} onSelect={select}
+            onConnect={setActive} onAdd={() => setAdding(true)} onDelete={setDeleting} />
+        </Suspense>
+      ) : isLoading ? (
         <Skeleton className="h-24" />
       ) : (
         (() => {

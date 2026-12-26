@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect } from "react";
+import { useEffect } from "react";
 import { LoadingView } from "./components/Loader";
 import {
   createBrowserRouter,
@@ -12,56 +12,40 @@ import { useAuth } from "./stores";
 import AppLayout from "./layouts/AppLayout";
 import LoginPage from "./pages/Login";
 import HomeRoute from "./pages/Home";
-import AppsPage from "./pages/Apps";
-import LogsPage from "./pages/Logs";
-import SystemPage from "./pages/System";
-import SettingsPage from "./pages/Settings";
-import FilesPage from "./pages/Files";
-import TerminalPage from "./pages/Terminal";
-import CommanderPage from "./pages/Commander";
-import WorkflowsPage from "./pages/Workflows";
-import WorkflowRunnerPage from "./pages/WorkflowRunner";
-import RemotePage from "./pages/Remote";
-import GitHubPage from "./pages/GitHub";
-import KnowledgePage from "./pages/Knowledge";
-const PatentsPage = lazy(() => import("./pages/Patents"));
-const NewsPage = lazy(() => import("./pages/News"));
-const NewsReaderPage = lazy(() => import("./pages/NewsReader"));
-const NewsSourcesPage = lazy(() => import("./pages/NewsSources"));
-const PatentCasePage = lazy(() => import("./pages/PatentCase"));
-const KnowledgeFlowPage = lazy(() => import("./pages/KnowledgeFlow"));
-import ModelsPage from "./pages/Models";
-import AssistantPage from "./pages/Assistant";
-import AddonHostPage from "./pages/AddonHost";
+import { lazyPage, preloadPages } from "./lib/lazyPage";
 
-/** 再デプロイ後、開きっぱなしの旧画面は消えたchunkを読みに行き
- *  "Importing a module script failed" で落ちる。1度だけ自動再読み込みして復帰する。 */
-function lazyPage<P extends object>(load: () => Promise<{ default: React.ComponentType<P> }>) {
-  return lazy<React.ComponentType<P>>(async () => {
-    try {
-      return await load();
-    } catch (error) {
-      const last = Number(sessionStorage.getItem("cd-chunk-reload") || 0);
-      if (Date.now() - last > 10_000) {
-        sessionStorage.setItem("cd-chunk-reload", String(Date.now()));
-        location.reload();
-        await new Promise(() => {});  // reload完了までエラー画面を出さない
-      }
-      throw error;
-    }
-  });
-}
-
-const OpenCodePage = lazyPage(() => import("./features/opencode/OpenCodePage"));
+// 画面は開いたときに読む（最初に読むのは、入口・殻・Home だけ）。よく使う画面は、手の空いた時間に先に読んでおく。
+const AppsPage = lazyPage(() => import("./pages/Apps"));
+const LogsPage = lazyPage(() => import("./pages/Logs"));
+const SystemPage = lazyPage(() => import("./pages/System"));
+const SettingsPage = lazyPage(() => import("./pages/Settings"));
+const FilesPage = lazyPage(() => import("./pages/Files"));
+const TerminalPage = lazyPage(() => import("./pages/Terminal"));
+const CommanderPage = lazyPage(() => import("./pages/Commander"));
+const WorkflowsPage = lazyPage(() => import("./pages/Workflows"));
+const WorkflowRunnerPage = lazyPage(() => import("./pages/WorkflowRunner"));
+const RemotePage = lazyPage(() => import("./pages/Remote"));
+const GitHubPage = lazyPage(() => import("./pages/GitHub"));
+const KnowledgePage = lazyPage(() => import("./pages/Knowledge"));
+const KnowledgeFlowPage = lazyPage(() => import("./pages/KnowledgeFlow"));
+const PatentsPage = lazyPage(() => import("./pages/Patents"));
+const PatentCasePage = lazyPage(() => import("./pages/PatentCase"));
+const NewsPage = lazyPage(() => import("./pages/News"));
+const NewsReaderPage = lazyPage(() => import("./pages/NewsReader"));
+const NewsSourcesPage = lazyPage(() => import("./pages/NewsSources"));
+const ModelsPage = lazyPage(() => import("./pages/Models"));
+const AssistantPage = lazyPage(() => import("./pages/Assistant"));
+const AddonHostPage = lazyPage(() => import("./pages/AddonHost"));
+const OpenCodePage = lazyPage(() => import("./features/opencode/OpenCodePage"), <LoadingView label="OpenCode を読み込み中" />);
 const DiagnosticsPage = lazyPage(() => import("./pages/Diagnostics"));
 const RouteMapPage = lazyPage(() => import("./pages/RouteMap"));
 const ApplicationsPage = lazyPage(() => import("./pages/Applications"));
 const ProjectLabPage = lazyPage(() => import("./pages/ProjectLab"));
 const ProjectCastPage = lazyPage(() => import("./features/projectlab/cast/CastPage"));
 
-function LazyPage({ children }: { children: React.ReactNode }) {
-  return <Suspense fallback={<LoadingView />}>{children}</Suspense>;
-}
+/** 先に読む順（よく使う順）。残りは開いたときに読む。 */
+const PRELOAD = [AssistantPage, NewsPage, KnowledgePage, SettingsPage, AppsPage, ModelsPage, TerminalPage, CommanderPage, SystemPage,
+  FilesPage, WorkflowsPage, PatentsPage, GitHubPage, RemotePage, LogsPage, ProjectLabPage, ApplicationsPage, DiagnosticsPage];
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const user = useAuth((s) => s.user);
@@ -78,6 +62,8 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   }, [setUser]);
 
   const resolvedUser = user ?? data;
+  const signedIn = !!resolvedUser;
+  useEffect(() => (signedIn ? preloadPages(PRELOAD) : undefined), [signedIn]);
   if (resolvedUser) {
     if (resolvedUser.totp_required && !resolvedUser.totp_enabled && !location.pathname.startsWith("/settings")) {
       return <Navigate to="/settings" replace />;
@@ -113,7 +99,7 @@ function buildRouter() {
   // OpenCode は v2 だけ。旧 v1 の /opencode（チャットからの ?session= を含む）は v2 画面へ送る。
   featureRoutes.push({
     path: "opencode-v2",
-    element: <FeatureRoute feature="opencode-v2"><Suspense fallback={<LoadingView label="OpenCode を読み込み中" />}><OpenCodePage runtime="v2" /></Suspense></FeatureRoute>,
+    element: <FeatureRoute feature="opencode-v2"><OpenCodePage runtime="v2" /></FeatureRoute>,
   });
   featureRoutes.push({ path: "opencode", element: <OpenCodeRedirect /> });
   return createBrowserRouter([
@@ -129,27 +115,27 @@ function buildRouter() {
       { index: true, element: <HomeRoute /> },
       { path: "apps", element: <AppsPage /> },
       { path: "logs", element: <LogsPage /> },
-      { path: "diagnostics", element: <Suspense fallback={null}><DiagnosticsPage /></Suspense> },
-      { path: "route-map", element: <Suspense fallback={null}><RouteMapPage /></Suspense> },
+      { path: "diagnostics", element: <DiagnosticsPage /> },
+      { path: "route-map", element: <RouteMapPage /> },
       { path: "files", element: <FilesPage /> },
       { path: "terminal", element: <TerminalPage /> },
       { path: "commander", element: <CommanderPage /> },
       { path: "workflows", element: <WorkflowsPage /> },
       { path: "runner", element: <WorkflowRunnerPage /> },
       { path: "workflows/:id", element: <WorkflowsPage /> },
-      { path: "applications", element: <LazyPage><ApplicationsPage /></LazyPage> },
-      { path: "project-lab", element: <LazyPage><ProjectLabPage /></LazyPage> },
-      { path: "project-lab/:project/cast", element: <LazyPage><ProjectCastPage /></LazyPage> },
-      { path: "project-lab/:project/cast/:person", element: <LazyPage><ProjectCastPage /></LazyPage> },
+      { path: "applications", element: <ApplicationsPage /> },
+      { path: "project-lab", element: <ProjectLabPage /> },
+      { path: "project-lab/:project/cast", element: <ProjectCastPage /> },
+      { path: "project-lab/:project/cast/:person", element: <ProjectCastPage /> },
       { path: "remote", element: <RemotePage /> },
       { path: "github", element: <GitHubPage /> },
       { path: "knowledge", element: <KnowledgePage /> },
-      { path: "knowledge/flow", element: <LazyPage><KnowledgeFlowPage /></LazyPage> },
-      { path: "patents", element: <LazyPage><PatentsPage /></LazyPage> },
-      { path: "patents/:id", element: <LazyPage><PatentCasePage /></LazyPage> },
-      { path: "news", element: <LazyPage><NewsPage /></LazyPage> },
-      { path: "news/sources", element: <LazyPage><NewsSourcesPage /></LazyPage> },
-      { path: "news/read/:id", element: <LazyPage><NewsReaderPage /></LazyPage> },
+      { path: "knowledge/flow", element: <KnowledgeFlowPage /> },
+      { path: "patents", element: <PatentsPage /> },
+      { path: "patents/:id", element: <PatentCasePage /> },
+      { path: "news", element: <NewsPage /> },
+      { path: "news/sources", element: <NewsSourcesPage /> },
+      { path: "news/read/:id", element: <NewsReaderPage /> },
       { path: "models", element: <ModelsPage /> },
       { path: "assistant", element: <AssistantPage /> },
       { path: "system", element: <SystemPage /> },

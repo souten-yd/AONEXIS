@@ -121,6 +121,8 @@ test("何も入っていない Mac は MLX を開き、未導入の案内を 1 �
 test("導入済みのランタイムから開き、目録が届くまで別の並びを見せない", async ({ page, context }) => {
   let release = () => {};
   const hold = new Promise<void>((resolve) => { release = resolve; });
+  // Mac かどうかは meta が決める（目録はまだ届いていないので、目録からは分からない）
+  await page.route(/\/api\/v1\/meta$/, async (route) => { const response = await route.fetch(); await route.fulfill({ response, json: { ...await response.json(), os: "macos" } }); });
   await openModels(page, context, { installed: ["llama"], hold });
   const sheet = await openSheet(page);
   await expect(sheet.getByRole("group", { name: "ランタイム" })).toHaveCount(0);
@@ -133,7 +135,7 @@ test("MLX のモデルの行から個別設定とログを開く（320px）", as
   await page.setViewportSize({ width: 320, height: 900 });
   await openModels(page, context, { registered: true });
   await page.route("**/api/v1/models/mlx/instances/*/log", (r) => r.fulfill({ json: { log: "ready" } }));
-  await page.getByRole("button", { name: /設定/ }).filter({ hasNotText: "共通" }).last().click();
+  await page.getByRole("button", { name: /の個別設定を開く$/ }).click();      // 行が出る前に「LLM 共通設定」を押してしまわない
   const sheet = page.getByRole("dialog", { name: /個別設定/ });
   await expect(sheet).toContainText("mlx-vlm 0.8.6");
   await sheet.getByRole("button", { name: "ログ", exact: true }).click();

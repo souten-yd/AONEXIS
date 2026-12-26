@@ -36,6 +36,8 @@ import { RestoreDialog, restoreCode, type RestoreChoice } from "./RestoreDialog"
 import { WS_NEW, WS_PREFIX, WorkspaceBar, selectedWorkspace, workspaceModelPill, workspaceValue, type DevWorkspace, type WorkspaceProgressItem } from "./DevWorkspace";
 import { RunCommandContext, RunCommandSheet, type RunCommandRequest } from "./RunCommandSheet";
 import { clearAskFromUrl, readAsk } from "./askParam";
+import { AssistantSide, AssistantWelcome } from "./AssistantDesk";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { LS_CONV, targetInfo, type CapabilityId, type DevTargetState } from "./workspaceTargets";
 import { writeClipboard } from "../../lib/clipboard";
 import {
@@ -112,6 +114,8 @@ export default function AssistantChat() {
   const [messages, setMessages] = useState<Msg[]>([]); // 会話本文は DB から復元
   const [askText] = useState(() => readAsk(window.location.search));      // ?ask=<問い>: 新しい会話の入力欄に置く（送らない）
   const [input, setInput] = useState(askText);
+  // PC（1360px〜）の机（脇の文脈の列・新しい会話の姿）を出すか。狭い幅では DOM に置かない
+  const deskWide = useMediaQuery("(min-width: 1360px)");
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [talkStyle, setTalkStyle] = useState(voiceStyle);
@@ -979,7 +983,13 @@ export default function AssistantChat() {
 
   /** 📎添付アップロード。画像→保存（送信時にVLMへ）、文書/PDF→会話コレクションへ即RAG登録。 */
   // FileList は選択欄と連動していて、選択欄を空にすると中身も消える。呼ぶ側で File[] に写してから渡す。
+  // 会話を作る間と、ファイルとファイルの間は、一覧にまだ「送信中」が無い。その間に送ると添付が抜けるので、始めから終わりまでを数える。
+  const attachingRef = useRef(0);
   const attachFiles = async (files: File[]) => {
+    attachingRef.current += 1;
+    try { await attachEach(files); } finally { attachingRef.current -= 1; }
+  };
+  const attachEach = async (files: File[]) => {
     if (privacyPending || lockBusy || files.length === 0) return;
     let cid: string;
     try {
@@ -1329,7 +1339,7 @@ export default function AssistantChat() {
     const selectedDocuments = readyDocuments.map((a) => a.id);
     const selectedMedia = [...readyImages.map((a) => a.id), ...selectedDocuments];
     const selectedCodeAttachments = [...readyArchives.map((a) => a.id), ...selectedMedia];
-    if (attachments.some((a) => a.status === "uploading")) {
+    if (attachingRef.current > 0 || attachments.some((a) => a.status === "uploading")) {
       show("添付のアップロードが終わってから送信してください", "error");
       return;
     }
@@ -2394,7 +2404,12 @@ export default function AssistantChat() {
           <TodoFloat todos={latestAssistant?.todos} tools={latestAssistant?.tools} agent={latestAssistant?.agent}
             active={busy || Boolean(latestAssistant?.todos?.some((t) => t.status !== "completed" && t.status !== "cancelled"))} />
           {messages.length === 0 && (
-            <div data-assistant-empty className="mx-auto max-w-md pt-[12vh] text-center">
+            <div data-assistant-empty className="ad-empty mx-auto max-w-md pt-[12vh] text-center">
+              {/* PC（1360px〜）: あいさつ・試せること・続きから。押しても送らない（入力欄に書き出しを入れるだけ） */}
+              {deskWide && <AssistantWelcome name={assistantName} secret={secret} canCode={opencodeAvailable && !protectedView} recent={conversations ?? []}
+                onOpen={(id) => void pickConversation(id)}
+                onStarter={(text) => { setInput(text); window.setTimeout(() => { const el = composerRef.current; el?.focus({ preventScroll: true }); el?.setSelectionRange?.(text.length, text.length); }, 30); }} />}
+              <div className="ad-old-empty">
               <p aria-hidden className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-accent-50 text-2xl text-accent-600 dark:bg-accent-600/15 dark:text-accent-300">{modeChoice === "auto" ? "✦" : currentMode.icon}</p>
               <p className="mt-4 text-xl font-semibold tracking-tight">{assistantName}</p>
               <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
@@ -2406,6 +2421,7 @@ export default function AssistantChat() {
                   「URL を入力すると本文を要約してナレッジに登録するフロー」
                 </p>
               )}
+              </div>
             </div>
           )}
           <div className="mx-auto max-w-3xl space-y-5">
@@ -2821,6 +2837,11 @@ export default function AssistantChat() {
           </div>
         </div>
       </div>
+      {/* PC（1360px〜）: 文脈の列。いまある値を読むだけ（送受信には触らない） */}
+      {deskWide && <AssistantSide isNew={messages.length === 0} secret={secret}
+        externalName={externalSelected ? externalSelected.label.replace(/^外部｜/, "").split(" / ")[0] : ""}
+        modelPill={headerPill} modeLabel={modeChoice === "auto" ? `自動（いまは ${currentMode.label}）` : currentMode.label} modeHint={currentMode.short}
+        messages={messages} settingsOpen={showSettings} onOpenSettings={() => setShowSettings(true)} onLock={() => setLockSheet(true)} />}
     </section>
     </ConversationLockContext.Provider>
     </DiffAskContext.Provider>

@@ -30,3 +30,8 @@ export async function establishSession(page: Page, context: BrowserContext): Pro
   await page.getByRole("button", { name: "ログイン", exact: true }).click();
   await page.waitForURL((current) => !current.pathname.startsWith("/login"));
 }
+
+/** 検証用インスタンスが Mac で動いているか（Mac には GPU・ファンの設定の面が無い）。 */
+export async function serverIsMac(page: Page): Promise<boolean> {
+  return ((await (await page.request.get("/api/v1/meta")).json()) as { os?: string }).os === "macos";
+}

@@ -91,9 +91,9 @@ export function GuardSettings() {
           {(cloud?.providers ?? []).filter((p) => p.data_policy && (p.enabled || p.configured)).map((p) => (
             <GuideRow key={p.id} label={`送った内容の扱い（${p.name}）`} hint="送った文を保存・学習に使う提供元を避けるかどうか"
               value={DATA_POLICY[p.data_policy!]} attention={p.enabled && p.data_policy === "allow" ? "制限なし" : undefined}
-              where="Models › Frontier" to="/models?tab=frontier" />
+              where="AI を動かす場所 › クラウドの AI" to="/settings/cloud" />
           ))}
-          <GuideRow label="送ってよい機能を変える" where="Models › Frontier" to="/models?tab=frontier" testId="guard-egress-edit" />
+          <GuideRow label="送ってよい機能を変える" where="AI を動かす場所 › クラウドの AI" to="/settings/cloud" testId="guard-egress-edit" />
         </SettingRows>
       </div>
     </SettingsCard>
@@ -107,9 +107,9 @@ export function GuardSettings() {
         <SettingRows>
           <GuideRow label="守る資料を扱える別の機械" hint="自分の機械として登録し、鍵と暗号化した通信がそろった機械だけです"
             value={nodes ? (trusted.length ? trusted.map((n) => n.name).join("・") : "この PC だけ") : undefined}
-            where="計算の場所 › 別の機械" to="/settings/nodes" />
-          {others.length > 0 && <GuideRow label="外部扱いの機械" hint="守る資料の仕事は振りません" value={`${others.length} 台`} where="計算の場所 › 別の機械" to="/settings/nodes" />}
-          <GuideRow label="会話をまたぐ記憶・秘密の会話" hint="覚えてよいこと・外の AI に渡さない記憶" where="機能ごとの AI › チャットと記憶" to="/settings/usage" />
+            where="AI を動かす場所 › 別の機械" to="/settings/nodes" />
+          {others.length > 0 && <GuideRow label="外部扱いの機械" hint="守る資料の仕事は振りません" value={`${others.length} 台`} where="AI を動かす場所 › 別の機械" to="/settings/nodes" />}
+          <GuideRow label="会話をまたぐ記憶・秘密の会話" hint="覚えてよいこと・外の AI に渡さない記憶" where="AI の使い方 › チャットと記憶" to="/settings/usage" />
           <GuideRow label="資料ごとの扱いを見る" where="Knowledge" to="/knowledge" />
         </SettingRows>
       </div>
@@ -124,14 +124,14 @@ export function GuardSettings() {
           return <GuideRow key={p.id} label={`${p.name}（月）`} hint={`今月 ${cloudCost(p.month, usd(p.spent_this_month_usd))}`}
             value={p.monthly_budget_usd > 0 ? `アプリの上限 ${usd(p.monthly_budget_usd)}` : "アプリの上限未設定"}
             attention={over ? "上限に達しました" : p.monthly_budget_usd <= 0 && sending.length > 0 ? "上限なし" : undefined}
-            where="Models › Frontier" to="/models?tab=frontier" />;
+            where="AI を動かす場所 › クラウドの AI" to="/settings/cloud" />;
         })}
-        {cloud && active.length === 0 && <GuideRow label="クラウドの AI" value="使っていません" where="計算の場所 › クラウドの AI" to="/settings/cloud" />}
+        {cloud && active.length === 0 && <GuideRow label="クラウドの AI" value="使っていません" where="AI を動かす場所 › クラウドの AI" to="/settings/cloud" />}
         <GuideRow label="RunPod（1 日）" hint={runpod?.key_set ? `今日 ${usd(runpod.spend_today ?? 0)}` : undefined}
           value={!runpod ? undefined : !runpod.key_set ? "使っていません" : runpod.daily_limit_usd ? `上限 ${usd(runpod.daily_limit_usd)}` : "上限なし"}
           attention={runpod?.key_set ? (runpod.blocked ? "止まっています" : !runpod.daily_limit_usd ? "上限なし" : undefined) : undefined}
-          where="計算の場所 › 外部の GPU" to="/settings/runpod" testId="guard-runpod" />
-        <GuideRow label="調査が使う量" hint="Deep Research が読むページ数・かけてよい時間" where="機能ごとの AI › 調査" to="/settings/research" />
+          where="AI を動かす場所 › 外部の GPU" to="/settings/runpod" testId="guard-runpod" />
+        <GuideRow label="調査が使う量" hint="Deep Research が読むページ数・かけてよい時間" where="AI の使い方 › 調査" to="/settings/research" />
         <GuideRow label="AI チームのトークンの上限" hint="定額のアカウントの使いすぎを防ぎます（チームごと）" where="Nexarch" to="/commander" />
       </SettingRows>
     </SettingsCard>

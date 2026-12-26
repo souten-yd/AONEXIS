@@ -1,0 +1,9 @@
+/* Workflows の一覧の PC の姿（一覧＋詳細）: 小さな流れ図。土台は styles/lux.css、共通の小部品は features/lux/kit.css。 */
+.wd-flow { width: 100%; padding: clamp(12px, 1.6cqw, 28px); background-color: var(--lx-bg-2); background-image: radial-gradient(color-mix(in srgb, var(--lx-ink) 11%, transparent) 1px, transparent 1.2px); background-size: 22px 22px; overflow: hidden; }
+.wd-flow > svg { display: block; width: 100%; max-height: min(46vh, 620px); margin-inline: auto; }
+.wd-edge { fill: none; stroke: var(--lx-metal); stroke-width: 1.6; opacity: .7; vector-effect: non-scaling-stroke; }
+.wd-node rect { fill: var(--lx-bg-1); stroke: var(--lx-line-2); stroke-width: 1.2; vector-effect: non-scaling-stroke; transition: stroke var(--lx-t1); }
+.wd-node circle { fill: var(--lx-ink-3); }
+.wd-node text { font-size: 13px; font-weight: 600; fill: var(--lx-ink); }
+.wd-node[data-trigger] rect { stroke: var(--lx-accent); } .wd-node[data-trigger] circle { fill: var(--lx-accent); }
+.wd-flow:hover .wd-node rect { stroke: color-mix(in srgb, var(--lx-ink) 34%, transparent); } .wd-flow:hover .wd-node[data-trigger] rect { stroke: var(--lx-accent); }

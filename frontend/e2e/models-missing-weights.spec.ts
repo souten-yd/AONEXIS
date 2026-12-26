@@ -24,6 +24,11 @@ const row = (id: string, extra: Record<string, unknown>) => ({
 for (const width of [320, 1280]) {
   test(`重みが無い登録の表示 (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
+    // 入っていないエンジンには一覧を聞かないので、Radiance が入っている PC に見せる（2026-12-23 から）
+    await page.route("**/api/v1/models/runtime-environment", (route) => route.fulfill({ json: {
+      platform: "linux", gpu: "e2e", runtimes: [{ id: "radiance", runtime: "radiance", label: "Radiance", installed: true, available: true }],
+      policy: { selected_runtime: "radiance", selected_backend: "", coexistence: "exclusive", idle_unload_enabled: false, idle_unload_minutes: 30, max_loaded_models: 1, assistant_name: "Assistant" },
+    } }));
     await page.route("**/api/v1/models/providers/radiance/models", (route) => route.fulfill({ json: [
       row("qwen3.8-27b-radiance", { weights_missing: true, weights_state: "missing",
         weights_reason: "重みのファイルがありません。登録を消すか、ファイルを戻してください" }),

@@ -1,0 +1,45 @@
+/* Diagnostics の PC の盤（pages/Diagnostics.tsx・features/diagnostics/DiagnosticsBoard.tsx）。色・線は styles/lux.css の変数だけ。 */
+.dg { width: 100%; max-width: var(--lx-board-max); margin-inline: auto; padding: var(--lx-pad); display: grid; gap: var(--lx-gap); align-content: start; }
+.dg-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.dg-hero { padding: 0; display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 6fr); }
+.dg-self, .dg-restart { padding: clamp(18px, 1.7vw, 30px) clamp(20px, 1.9vw, 34px); min-width: 0; display: grid; align-content: start; gap: 14px; }
+.dg-restart { border-left: 1px solid var(--lx-line); }
+.dg-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 32px; }
+.dg-h h2 { margin: 0; }
+.dg-verdict { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; }
+.dg-verdict b { font-size: clamp(24px, 2vw, 34px); font-weight: 300; letter-spacing: .01em; line-height: 1.2; color: var(--lx-ink); }
+.dg-verdict[data-tone="ok"] b { color: var(--lx-ok-ink); } .dg-verdict[data-tone="warn"] b { color: var(--lx-warn-ink); } .dg-verdict[data-tone="err"] b { color: var(--lx-err-ink); }
+.dg-verdict span { font-size: var(--lx-fs-small); color: var(--lx-ink-3); }
+.dg-loud { display: grid; gap: 8px; }
+.dg-loud li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 14px; border-radius: var(--lx-r-ctl); background: color-mix(in srgb, var(--lx-warn) 8%, transparent); box-shadow: inset 2px 0 0 var(--lx-warn); }
+.dg-loud li[data-tone="err"] { background: color-mix(in srgb, var(--lx-err) 9%, transparent); box-shadow: inset 2px 0 0 var(--lx-err); }
+.dg-loud b { font-size: 14px; font-weight: 600; } .dg-loud p { font-size: 12.5px; line-height: 1.6; color: var(--lx-ink-2); overflow-wrap: anywhere; margin-top: 2px; }
+.dg-calm { border-top: 1px solid var(--lx-line); padding-top: 6px; }
+.dg-calm-t { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 40px; font-size: var(--lx-fs-small); color: var(--lx-ink-3); border-radius: 8px; }
+.dg-calm-t:hover { color: var(--lx-ink); } .dg-calm-t .lx-key { font-size: 13px; color: var(--lx-ink); } .dg-calm-t .lx-key b { font-weight: 600; }
+.dg-calm-t > span:nth-child(2) { margin-left: auto; } .dg-calm-t svg { transition: transform var(--lx-t2) var(--lx-ease); } .dg-calm-t[aria-expanded="true"] svg { transform: rotate(180deg); }
+.dg-calm-l { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 24px; padding: 8px 0 4px; animation: lx-enter var(--lx-t3) var(--lx-ease) both; }
+.dg-calm-l li { display: grid; gap: 1px; font-size: 12px; min-width: 0; } .dg-calm-l b { font-weight: 500; color: var(--lx-ink-2); } .dg-calm-l span { font-size: 11px; line-height: 1.5; color: var(--lx-ink-3); overflow-wrap: anywhere; }
+/* 時間の帯 */
+.dg-band { padding-top: 14px; }
+.dg-band-rail { position: relative; height: 44px; border-radius: 8px; background: color-mix(in srgb, var(--lx-ink) 5%, transparent); box-shadow: inset 0 0 0 1px var(--lx-line); }
+.dg-band-rail .g { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--lx-line); }
+.dg-band-rail .m { position: absolute; top: 7px; bottom: 7px; width: 4px; margin-left: -2px; border-radius: 2px; background: color-mix(in srgb, var(--lx-ink) 30%, transparent); }
+.dg-band-rail .m[data-kind="update"] { background: var(--lx-metal); } .dg-band-rail .m[data-kind="bad"] { background: var(--lx-err); top: 2px; bottom: 2px; width: 5px; z-index: 1; }
+.dg-band-rail .m[data-kind="oom"] { background: var(--lx-warn); top: auto; bottom: -4px; height: 8px; width: 8px; margin-left: -4px; border-radius: 50%; z-index: 2; }
+.dg-band-x { display: flex; justify-content: space-between; margin-top: 6px; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); }
+.dg-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; }
+.dg-bad { display: grid; gap: 6px; font-size: 13px; border-top: 1px solid var(--lx-line); padding-top: 12px; }
+.dg-bad li { display: flex; gap: 14px; align-items: baseline; } .dg-bad span { color: var(--lx-ink-3); font-size: 12px; } .dg-bad b { font-weight: 500; color: var(--lx-err-ink); }
+.dg-none { font-size: var(--lx-fs-small); color: var(--lx-ink-3); border-top: 1px solid var(--lx-line); padding-top: 12px; }
+/* 下の段: 記録のある区画は面なしで並べ、記録の無い区画は 1 行の「静かな所」にまとめる */
+.dg-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--lx-gap); grid-auto-flow: dense; align-items: start; }
+.dg-grid > * { grid-column: span 6; min-width: 0; order: 3; }
+.dg-grid > .lx-section { order: 1; } .dg-grid > [data-testid="load-history"] { grid-column: 1 / -1; }
+.dg-grid > .dg-quiet { order: 2; grid-column: span 4; display: flex; align-items: baseline; gap: 12px; padding: 10px 0; border-top: 1px solid var(--lx-line); font-size: var(--lx-fs-small); min-height: 0; }
+.dg-quiet h2 { margin: 0; font-size: 13px; font-weight: 500; color: var(--lx-ink-2); white-space: nowrap; } .dg-quiet h2 + * { margin: 0; } .dg-quiet > :not(h2) { color: var(--lx-ink-3); font-size: 12px; min-width: 0; }
+.dg-quiet::before { content: ""; width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--lx-ok); transform: translateY(-1px); }
+.dg-grid .lx-section ul { font-size: 12.5px; line-height: 1.6; }
+@media (min-width: 1700px) { .dg-grid > .lx-section { grid-column: span 4; } .dg-grid > .dg-quiet { grid-column: span 3; } }
+@media (min-width: 2000px) { .dg { max-width: 2440px; } .dg-grid > [data-testid="test-ledger"], .dg-grid > [data-testid="skill-watch"], .dg-grid > .dg-tests { grid-column: span 4; } }
+.dg-grid > .dg-tests { order: 3; }

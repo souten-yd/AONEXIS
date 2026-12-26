@@ -32,8 +32,8 @@ for (const width of [320, 1280]) {
     await expect.poll(() => applied.length).toBe(1);
     expect(applied[0]).toEqual({ core_offset_mhz: -500, voltage_offset_mv: -25 });
     await expect(panel.getByRole("button", { name: "適用前の値に戻す" })).toBeVisible();
-    // 2026-11-29: 「GPU 設定」と「温度管理」は 1 つのカテゴリ「GPU とファン」にまとめ、面（性能と電力／ファンと温度）で切り替える
-    await expect(page.getByRole("navigation", { name: "GPU とファン" }).getByRole("link", { name: "ファンと温度" })).toHaveAttribute("href", "/settings/hardware");
+    // 2026-11-29: 「GPU 設定」と「温度管理」は 1 つのカテゴリ（今の名前は「静かさと電力」）にまとめ、面（性能と電力／ファンと温度）で切り替える
+    await expect(page.getByRole("navigation", { name: "静かさと電力" }).getByRole("link", { name: "ファンと温度" })).toHaveAttribute("href", "/settings/hardware");
     await expect(page.getByRole("link", { name: /^AI モデル/ })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   });

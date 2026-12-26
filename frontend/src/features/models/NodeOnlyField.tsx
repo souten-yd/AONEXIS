@@ -37,7 +37,7 @@ export function NodeOnlyField({ alias }: { alias: string }) {
             ノードがゲーム中・応答なしのときは、この PC へ落とさず「あとで再試行」を返します。枠（並列数）が埋まっているあいだは、空くまで待ちます。
           </p>
           <p className="mt-1 text-[11px] text-zinc-500" data-testid="node-only-usage-hint">
-            作業ごとに分けたいとき（例: 会話は推論 PC、Add-on はゲーム PC）は、設定 › 計算の場所 › 用途ごとの割り当て で選びます。
+            作業ごとに分けたいとき（例: 会話は推論 PC、Add-on はゲーム PC）は、設定 › AI の使い方 › 入り切り で選びます。
           </p>
         </div>
         <button type="button" role="switch" aria-checked={on} aria-label="この PC では動かさない" disabled={save.isPending}

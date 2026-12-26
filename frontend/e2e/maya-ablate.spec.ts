@@ -2,6 +2,7 @@
  *  API は模擬し、実機のモデルや設定は変えない。 */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { withRuntimes } from "./support/runtimeEnv";
 
 const GLM = "maya-glm-m";
 const DS = "maya-deepseek-xs";
@@ -9,7 +10,7 @@ const DS = "maya-deepseek-xs";
 async function mockModels(page: Page, state: { put?: Record<string, unknown>; on: boolean; dsOn?: boolean; dsFail?: boolean }) {
   await page.route("**/api/v1/models/runtime-environment", async (route) => {
     const response = await route.fetch();
-    const env = await response.json();
+    const env = withRuntimes(await response.json(), "maya-s");
     env.policy = { ...env.policy, selected_runtime: "maya-s" };
     await route.fulfill({ response, json: env });
   });

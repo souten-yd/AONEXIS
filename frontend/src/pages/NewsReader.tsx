@@ -1,6 +1,9 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
-import { DEFAULT_PREFS, relativeTime, useNewsPrefs, useReader, useReaderAction, type ReaderBlock, type ReaderPage } from "../api/news";
+import { DEFAULT_PREFS, relativeTime, useNewsItems, useNewsPrefs, useReader, useReaderAction, type NewsItem, type ReaderBlock, type ReaderPage } from "../api/news";
+import { ArticleLink } from "../features/news/ArticleLink";
+import { usePc } from "../features/lux/pc";
+import "../features/news/news-desk.css";
 import { newsRootProps } from "../features/news/newsTheme";
 import "../styles/news.css";
 import { prefersReducedMotion } from "../lib/motion";
@@ -22,7 +25,7 @@ function inline(text: string): ReactNode {
   });
 }
 
-function Block({ block, showSrc }: { block: ReaderBlock; showSrc: boolean }) {
+function Block({ block, showSrc, anchor }: { block: ReaderBlock; showSrc: boolean; anchor?: string }) {
   const translatable = block.ja !== undefined;
   const pending = translatable && block.ja === null && !block.fail;
   const text = translatable && block.ja ? block.ja : block.src;
@@ -39,7 +42,7 @@ function Block({ block, showSrc }: { block: ReaderBlock; showSrc: boolean }) {
   if (block.t === "table") return <pre className="nr-code">{block.src}</pre>;
   const Heading = `h${Math.min(Math.max((block.level ?? 2) + 1, 2), 5)}` as "h2";
   return (
-    <div className={`nr-block ${cls ?? ""}`} data-state={state} data-testid="reader-block">
+    <div id={anchor} className={`nr-block ${cls ?? ""}`} data-state={state} data-testid="reader-block">
       {block.t === "h" ? <Heading className="nr-h">{inline(text)}</Heading> : body(text)}
       {showSrc && translatable && block.ja && <div className="nr-src">{block.t === "h" ? block.src : body(block.src)}</div>}
       {block.fail && <p className="nr-note">この段落は訳せませんでした（原文のまま）。</p>}
@@ -59,8 +62,85 @@ function Summary({ page, retry }: { page: ReaderPage; retry: () => void }) {
   );
 }
 
+const KIND_LABEL: Record<string, string> = { news: "ニュース", release: "更新", model: "モデル", forum: "フォーラム", paper: "論文", event: "催し", video: "動画" };
+
+/** PC の脇の列の、記事の短い一覧（題と出どころ・時刻）。 */
+function SideList({ title, items, testid }: { title: string; items: NewsItem[]; testid: string }) {
+  if (items.length === 0) return null;
+  return (
+    <section className="nrd-sec" data-testid={testid}>
+      <h2 className="nr-label">{title}</h2>
+      <ul className="nrd-list">
+        {items.map((it) => (
+          <li key={it.id}>
+            <ArticleLink item={it} className="nrd-link">
+              {it.image_url && <img className="nrd-thumb" src={it.image_url} alt="" loading="lazy" referrerPolicy="no-referrer" onError={(e) => { e.currentTarget.style.display = "none"; }} />}
+              <span className="nrd-text"><strong>{it.title_ja || it.title}</strong><span>{it.source} · {relativeTime(it.published_at)}</span></span>
+            </ArticleLink>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** PC（1360px〜）の脇: 出どころと、同じ話題・同じ出どころの記事。新着の一覧（いまある API）から選ぶ。記事の中身は増やさない。 */
+function ReaderSide({ page }: { page: ReaderPage }) {
+  const latest = useNewsItems({ view: "latest", kinds: "", q: "", date: "", topic: "", source: "" });
+  const all = (latest.data?.pages ?? []).flatMap((p) => p.items);
+  const self = all.find((it) => it.id === page.item.id);
+  const others = all.filter((it) => it.id !== page.item.id);
+  const topics = self?.topics ?? [];
+  const sameTopic = topics.length ? others.filter((it) => it.topics.some((t) => topics.includes(t))).slice(0, 5) : [];
+  const taken = new Set(sameTopic.map((it) => it.id));
+  const sameSource = others.filter((it) => it.source === page.item.source && !taken.has(it.id)).slice(0, 4);
+  for (const it of sameSource) taken.add(it.id);
+  const rest = others.filter((it) => !taken.has(it.id)).slice(0, Math.max(3, 8 - taken.size));
+  const published = page.item.published_at ? new Date(page.item.published_at).toLocaleString("ja-JP", { year: "numeric", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : "—";
+  return (
+    <aside className="nrd-side" aria-label="この記事の文脈" data-testid="reader-side">
+      <section className="nrd-sec" data-testid="reader-source">
+        <h2 className="nr-label">出どころ</h2>
+        <dl className="nrd-dl">
+          <dt>ソース</dt><dd>{page.item.source}</dd>
+          {page.domain && <><dt>サイト</dt><dd>{page.domain}</dd></>}
+          <dt>公開</dt><dd>{published}</dd>
+          <dt>種類</dt><dd>{KIND_LABEL[page.item.kind] ?? page.item.kind}</dd>
+          <dt>言語</dt><dd>{page.lang === "ja" ? "日本語" : page.lang ? `${page.lang}（日本語に訳して表示）` : "—"}</dd>
+          {page.lang !== "ja" && page.progress.total > 0 && <><dt>訳</dt><dd>{page.progress.done}/{page.progress.total} 段落</dd></>}
+        </dl>
+        {topics.length > 0 && (
+          <p className="nrd-topics">{topics.map((t) => <Link key={t} to={`/news?topic=${encodeURIComponent(t)}`} >{t}</Link>)}</p>
+        )}
+      </section>
+      <SideList title="同じ話題" items={sameTopic} testid="reader-same-topic" />
+      <SideList title={`${page.item.source} から`} items={sameSource} testid="reader-same-source" />
+      <SideList title="ほかの新着" items={rest} testid="reader-latest" />
+    </aside>
+  );
+}
+
+/** PC の左の柱: 見出しの目次（見出しのある記事だけ）。押すとその見出しへ。 */
+function ReaderToc({ page }: { page: ReaderPage }) {
+  const heads = page.blocks.map((b, i) => ({ b, i })).filter(({ b }) => b.t === "h");
+  if (heads.length < 2) return <div className="nrd-toc" aria-hidden />;
+  return (
+    <nav className="nrd-toc" aria-label="目次" data-testid="reader-toc">
+      <h2 className="nr-label">目次</h2>
+      <ol>
+        {heads.map(({ b, i }) => (
+          <li key={i} data-level={b.level ?? 2}>
+            <button type="button" onClick={() => document.getElementById(`nr-h-${i}`)?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" })}>{b.ja || b.src}</button>
+          </li>
+        ))}
+      </ol>
+    </nav>
+  );
+}
+
 export default function NewsReaderPage() {
   const id = Number(useParams().id);
+  const pc = usePc();
   const prefs = (useNewsPrefs().data ?? DEFAULT_PREFS).display;
   const query = useReader(id);
   const more = useReaderAction(id, "more");
@@ -96,8 +176,7 @@ export default function NewsReaderPage() {
   const translating = page.lang !== "ja" && page.progress.total > 0;
   const finished = page.progress.done >= page.progress.total;
   const generated = item.image_url?.startsWith("/api/v1/news/images/");
-  return (
-    <div {...root}>
+  const article = (
       <article className="nr" data-testid="reader" data-status={page.status}>
         <div className="nr-bar" ref={topRef}>{back}</div>
         <p className="nr-meta"><span>{item.source}</span><span>· {relativeTime(item.published_at)}</span></p>
@@ -125,7 +204,7 @@ export default function NewsReaderPage() {
               <p className="nr-muted" role="status">訳が止まりました: {page.llm_error} <button type="button" className="nw-btn" onClick={() => retry.mutate()}>続きから訳す</button></p>
             )}
             <div className="nr-body" data-testid="reader-body">
-              {page.blocks.map((block, i) => <Block key={i} block={block} showSrc={showSrc} />)}
+              {page.blocks.map((block, i) => <Block key={i} block={block} showSrc={showSrc} anchor={block.t === "h" ? `nr-h-${i}` : undefined} />)}
             </div>
             {page.remaining > 0 && finished && !page.working && (
               <p><button type="button" className="nw-btn on" data-testid="reader-more" disabled={more.isPending} onClick={() => more.mutate()}>続きを訳す（残り {page.remaining} 段落）</button></p>
@@ -133,6 +212,16 @@ export default function NewsReaderPage() {
           </>
         )}
       </article>
+  );
+  return (
+    <div {...root} data-reader-layout={pc ? "desk" : "stack"}>
+      {pc ? (
+        <div className="nrd" data-testid="reader-desk">
+          <ReaderToc page={page} />
+          {article}
+          <ReaderSide page={page} />
+        </div>
+      ) : article}
       {!barVisible && (
         <button type="button" className="nr-top" aria-label="一番上へ戻る" title="一番上へ戻る" data-testid="reader-top"
           onClick={() => topRef.current?.scrollIntoView({ behavior: prefersReducedMotion() ? "auto" : "smooth", block: "start" })}>

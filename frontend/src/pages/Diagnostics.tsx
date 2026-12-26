@@ -13,6 +13,9 @@ import { TestLedger } from "../features/diagnostics/TestLedger";
 import { SkillWatch } from "../features/diagnostics/SkillWatch";
 import { ExpertSwitch } from "../components/ExpertSwitch";
 import { Link } from "react-router-dom";
+import { createContext, useContext } from "react";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { RestartBand, SelftestPanel } from "../features/diagnostics/DiagnosticsBoard";
 
 type Status = "ok" | "warn" | "fail";
 interface Check { name: string; status: Status; detail: string; seconds: number }
@@ -46,7 +49,19 @@ const TONE: Record<Status, string> = {
 };
 const LABEL: Record<Status, string> = { ok: "正常", warn: "注意", fail: "異常" };
 
-function Section({ title, count, children }: { title: string; count?: number; children: React.ReactNode }) {
+/** PC の盤（1100px〜）かどうか。区画の見た目を切り替える */
+const BoardCtx = createContext(false);
+
+/** quiet: 記録が無い区画。PC の盤では 1 行の「静かな所」に縮める（題は残す） */
+function Section({ title, count, quiet = false, className = "", children }: { title: string; count?: number; quiet?: boolean; className?: string; children: React.ReactNode }) {
+  const board = useContext(BoardCtx);
+  if (board && quiet) return <section className="dg-quiet"><h2>{title}</h2>{children}</section>;
+  if (board) return (
+    <section className={`lx-section ${className}`}>
+      <header className="lx-section-h"><h2>{title}</h2>{count !== undefined && <span className="lx-section-x"><span className="lx-tag num">{count}</span></span>}</header>
+      {children}
+    </section>
+  );
   return (
     <section className="min-w-0 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
       <h2 className="mb-2 flex items-center gap-2 text-sm font-semibold">
@@ -138,11 +153,13 @@ export default function DiagnosticsPage() {
       return acc;
     }, {})).map(([, v]) => v).sort((a, b) => b.count - a.count);
 
+  const board = useMediaQuery("(min-width: 1100px)");
   return (
-    <div className="mx-auto max-w-5xl space-y-4 p-4 pb-24 sm:p-6">
+    <BoardCtx.Provider value={board}>
+    <div className={board ? "dg" : "mx-auto max-w-5xl space-y-4 p-4 pb-24 sm:p-6"} data-testid="diagnostics-page" data-layout={board ? "board" : "column"}>
       <PageHeader title="Diagnostics" description="再起動・OOM・応答の詰まり・遅い API・エラーを記録し、AI に渡せるレポートにします" />
 
-      <div className="flex flex-wrap items-center gap-2">
+      <div className={board ? "dg-bar" : "flex flex-wrap items-center gap-2"}>
         <SegmentedTabs value={hours} onChange={(value) => setHours(value as "6" | "24" | "72")}
           tabs={[["6", "6時間"], ["24", "24時間"], ["72", "3日"]] as const} />
         <ExpertSwitch />
@@ -171,8 +188,15 @@ export default function DiagnosticsPage() {
         </p>
       )}
       {!data ? (!error && <Skeleton className="h-64" />) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0">
-          <Section title="自己診断">
+        <>
+        {board && (
+          <div className="lx-panel dg-hero lx-enter" data-hero>
+            <SelftestPanel overall={data.selftest.overall} checks={data.selftest.checks} busy={busy !== ""} onRerun={() => void runSelftest()} />
+            <RestartBand restarts={restarts} ooms={data.journal.oom_kills} hours={data.journal.hours} now={data.generated_at} noCause={NO_CAUSE} />
+          </div>
+        )}
+        <div className={board ? "dg-grid" : "grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0"}>
+          {!board && <><Section title="自己診断">
             <div className="mb-2 flex items-center gap-2">
               <span className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${TONE[data.selftest.overall]}`}>{LABEL[data.selftest.overall]}</span>
               <button type="button" onClick={() => void runSelftest()} disabled={busy !== ""}
@@ -201,9 +225,9 @@ export default function DiagnosticsPage() {
                 ))}
               </ul>
             ) : <Empty text="更新以外の再起動はありません" />}
-          </Section>
+          </Section></>}
 
-          <Section title="OOM で強制終了" count={data.journal.oom_kills.length}>
+          <Section title="OOM で強制終了" count={data.journal.oom_kills.length} quiet={!data.journal.oom_kills.length && !data.memory_low.length}>
             {data.journal.oom_kills.length ? (
               <ul className="space-y-1 text-xs">
                 {data.journal.oom_kills.slice().reverse().map((o) => (
@@ -219,7 +243,7 @@ export default function DiagnosticsPage() {
             )}
           </Section>
 
-          <Section title="常駐の異常終了" count={failures.length}>
+          <Section title="常駐の異常終了" count={failures.length} quiet={!failures.length}>
             {failures.length ? (
               <ul className="space-y-1 text-xs">
                 {failures.slice(0, 10).map((f) => (
@@ -231,7 +255,7 @@ export default function DiagnosticsPage() {
             ) : <Empty text="ありません" />}
           </Section>
 
-          <Section title="応答の詰まり（画面が遅くなる原因）" count={data.loop_stalls.length}>
+          <Section title="応答の詰まり（画面が遅くなる原因）" count={data.loop_stalls.length} quiet={!data.loop_stalls.length}>
             {data.loop_stalls.length ? (
               <ul className="space-y-2 text-xs">
                 {data.loop_stalls.slice(0, 6).map((s) => (
@@ -244,7 +268,7 @@ export default function DiagnosticsPage() {
             ) : <Empty text="1 秒以上の詰まりはありません" />}
           </Section>
 
-          <Section title="遅い API（p95 の大きい順）">
+          <Section title="遅い API（p95 の大きい順）" quiet={!data.route_stats.length}>
             {data.route_stats.length ? (
               <ul className="space-y-1 text-xs">
                 {data.route_stats.slice(0, 8).map((r) => (
@@ -257,7 +281,7 @@ export default function DiagnosticsPage() {
             ) : <Empty text="まだ集計がありません（再起動後から数えます）" />}
           </Section>
 
-          <Section title="警告・エラー" count={data.errors.length}>
+          <Section title="警告・エラー" count={data.errors.length} quiet={!data.errors.length}>
             {data.errors.length ? (
               <ul className="space-y-1.5 text-xs">
                 {data.errors.slice(0, 10).map((e) => (
@@ -282,7 +306,7 @@ export default function DiagnosticsPage() {
             </ul>
           </Section>
 
-          <Section title="失敗したジョブ" count={data.failed_jobs.length}>
+          <Section title="失敗したジョブ" count={data.failed_jobs.length} quiet={!data.failed_jobs.length}>
             {data.failed_jobs.length ? (
               <ul className="space-y-1 text-xs">
                 {data.failed_jobs.slice(0, 6).map((j, i) => (
@@ -298,7 +322,7 @@ export default function DiagnosticsPage() {
 
           <SkillWatch />
 
-          <Section title="テスト">
+          <Section title="テスト" className="dg-tests">
             <p className="mb-2 text-xs text-zinc-500">backend のテストを本番のデータに触らずに流します（全部で約 2 分）。空欄なら全部、またはファイル名やテスト名を空白区切りで。</p>
             <div className="flex gap-2">
               <input value={selection} onChange={(e) => setSelection(e.target.value)} placeholder="例: tests/test_chat_persist.py"
@@ -311,8 +335,10 @@ export default function DiagnosticsPage() {
             {!testJob && data.tests?.summary && <p className="mt-2 text-xs">前回: {data.tests.summary}</p>}
           </Section>
         </div>
+        </>
       )}
     </div>
+    </BoardCtx.Provider>
   );
 }
 

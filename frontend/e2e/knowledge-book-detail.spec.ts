@@ -359,7 +359,9 @@ for (const width of [1280, 320]) {
     await noHorizontalOverflow(page);
     await page.screenshot({ path: shot(`rebuild-stages-${width}`), fullPage: true });
     await panel.getByTestId("refresh-go").click();
-    const post = posts.find((p) => p.body && (p.body as { stages?: string[] }).stages);
+    const find = () => posts.find((p) => p.body && (p.body as { stages?: string[] }).stages);
+    await expect.poll(() => Boolean(find())).toBe(true);      // 押してから届くまで待つ
+    const post = find();
     expect(post?.body).toMatchObject({ stages: ["text", "layout", "chunks", "tables"] });
     expect((post?.body as { refs?: string[] }).refs).toBeUndefined();               // 全体（1 冊に絞らない）
   });
