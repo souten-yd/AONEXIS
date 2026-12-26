@@ -14,13 +14,13 @@ from urllib.parse import urlsplit
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from app.workflows import research_budget as rbud
+from app.workflows.research_fetch import Fetch
 from app.workflows.research_llm import parse_json
 from app.workflows.source_url import canonical_url
 
 Complete = Callable[..., Awaitable[str]]
 Search = Callable[[str, int], Awaitable[list[dict]]]
 SpecializedSearch = Callable[[str, str, int], Awaitable[list[dict]]]
-Fetch = Callable[[str, int], Awaitable[str]]
 Progress = Callable[[str, str, int, dict[str, Any]], None]
 
 

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.workflows import research_fetch
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
@@ -146,12 +147,30 @@ async def _page_text(url: str, limit_chars: int = 3500) -> str:
     以前はここで公開 IP を確かめてから httpx が別に名前解決していた（DNS rebinding で抜けられた）。本文も
     BeautifulSoup で 1 行に連結していた。docs/PLAN-web-collector.md W1。
     読めなければ空。サイトが機械での読み取りを断っているときだけは、利用者が設定で変えられるので理由を上げる（RobotsDenied）。"""
+    page = await _page_acquisition(url, limit_chars)
+    if page.error is not None:
+        raise page.error
+    return page.text
+
+
+async def _page_acquisition(url: str, limit_chars: int) -> research_fetch.Page:
     from app.web_collector import fetch, robots
 
-    page = await fetch.collect(url, limit_chars=max(limit_chars, 1), render="auto")
-    if page["status"] == "robots_denied":
-        raise robots.RobotsDenied(page["error"])
-    return page["markdown"][:limit_chars] if page["status"] == "success" else ""
+    page = await fetch.collect(url, limit_chars=max(limit_chars, 1), render="auto", include_body_url=True)
+    status = page["status"]
+    observations = tuple(research_fetch.HttpObservation(url_, code) for url_, code in page.get("_http_observations", ()))
+    if status == "success":
+        # A data API can produce text without proving the input URL was served.
+        path = page.get("_acquisition_path") or (
+            "data_api" if page.get("fetch_method") == "data_api" else "unknown")
+        # A browser DOM or API-produced markdown is not a fetched HTTP entity.
+        entity = page.get("_entity_sha256") if path in ("http", "embedded_json") else None
+        return research_fetch.Page.extracted(url, page.get("body_url"), page["markdown"][:limit_chars],
+                                             entity_sha256=entity, acquisition_path=path, http_observations=observations,
+                                             entity_format=page.get("_entity_format"))
+    # A failure URL can be merely a rejected/unreached next hop.
+    error = robots.RobotsDenied(page["error"]) if status == "robots_denied" else None
+    return research_fetch.Page(research_fetch.Attempt(url, status, http_observations=observations), error=error)
 
 
 @router.post("/searxng-warmup")
@@ -285,8 +304,8 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         api_key = secrets.get("PATENTSVIEW_API_KEY", "") if source_type == "patent" else ""
         return await ext.search(source_type, query, limit, api_key=api_key)
 
-    async def selected_page_fetch(url: str, limit: int) -> str:
-        return await _page_text(url, limit) if allow_public_sources else ""
+    async def selected_page_fetch(url: str, limit: int) -> research_fetch.Page | str:
+        return await _page_acquisition(url, limit) if allow_public_sources else ""
 
     # 章の執筆など LLM を呼ぶ処理の同時数: モデルの空き枠から（共通の決め方 parallel_slots.free_slots）
     from app.models_mgmt import parallel_slots
