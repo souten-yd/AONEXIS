@@ -3,11 +3,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 import { presetExpert } from "./support/expert";
 
-/** 設定 › 計算の場所 ›「用途ごとの割り当て」（2026-12-21）。
- *  目的: (1) ふだんは主な用途ごとの選択と機械の状態の要点だけが出る (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる）
- *        (3) Models の「この PC では動かさない」から用途ごとの割り当てへの案内がある (4) PC 幅と 320px で横にはみ出さない
+/** 設定 › AI の使い方 ›「入り切り」の「動かす機械」（2026-12-21 の用途ごとの割り当て。12-26 に入・切と 1 枚にした）。
+ *  目的: (1) ふだんは主な用途ごとの選択だけが出て、機械の状態は「別の機械」の面にある (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる）
+ *        (3) 前の URL（/settings/placement）で開ける (4) PC 幅と 320px で横にはみ出さない
  *  評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。
- *  対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx
+ *  対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx,
+ *        file:frontend/src/features/settings/UsageRows.tsx
  *  根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
 
 const shotDir = process.env.USAGE_SHOT_DIR ?? "";
@@ -48,12 +49,10 @@ for (const [label, width] of [["pc", 1280], ["320", 320]] as const) {
       return route.fulfill({ json: listing });
     });
     await page.goto("/settings/placement");
-    const card = page.getByTestId("usage-placement");
+    const card = page.getByTestId("ai-tasks");
     await expect(card).toBeVisible();
     await expect(card.locator("[data-usage-row='research'] select").first()).toHaveValue("prefer:game");
     await expect(card.locator("[data-usage-row='subagent']")).toBeVisible();
-    await expect(page.locator("[data-ledger-row='mini']")).toContainText("値が古い");
-    await expect(page.locator("[data-ledger-row='game']")).toContainText("gaming");
     // 順番と条件を開いて編集する
     await card.locator("[data-chain-toggle='noesis']").click();
     const editor = card.locator("[data-chain-editor='noesis']");
@@ -68,6 +67,9 @@ for (const [label, width] of [["pc", 1280], ["320", 320]] as const) {
     expect(body.chain[0].when).toEqual(["no_game", "free_slot"]);
     expect(body.last).toBe("refuse");
     expect(await overflow(page)).toBeLessThanOrEqual(1);
+    await page.goto("/settings/nodes");
+    await expect(page.locator("[data-ledger-row='mini']")).toContainText("値が古い");
+    await expect(page.locator("[data-ledger-row='game']")).toContainText("gaming");
     if (shotDir) { mkdirSync(shotDir, { recursive: true }); await page.screenshot({ path: `${shotDir}/usage-placement-${label}.png`, fullPage: true }); }
   });
 }
@@ -79,10 +81,9 @@ test("用途ごとの割り当て: ふだん（エキスパートでない）は
   await establishSession(page, context);
   await page.route("**/api/v1/models/usage-placement**", (route) => route.fulfill({ json: listing }));
   await page.goto("/settings/placement");
-  await expect(page.getByTestId("usage-placement")).toBeVisible();
+  await expect(page.getByTestId("ai-tasks")).toBeVisible();
   await expect(page.locator("[data-usage-row='workflow']")).toHaveCount(0);
   await expect(page.locator("[data-chain-toggle]")).toHaveCount(0);
-  await expect(page.locator("[data-ledger-row='game']")).toBeVisible();
   expect(await overflow(page)).toBeLessThanOrEqual(1);
   if (shotDir) { mkdirSync(shotDir, { recursive: true }); await page.screenshot({ path: `${shotDir}/usage-placement-normal-320.png`, fullPage: true }); }
 });

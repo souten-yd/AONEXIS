@@ -67,13 +67,14 @@ test("AI を使う作業: まとめて止める・用途を切る・ニュース
   await expect(power).toBeChecked();
 });
 
-test("AI を使う作業: つないだ Noesis が無ければ、Noesis の欄を出さない", async ({ page, context }) => {
+test("AI を使う作業: つないだ Noesis が無ければ、つなぐ行き先の 1 行だけを出す", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await establishSession(page, context);
   await mockNoesis(page, { mode: "", main: null, links: [], two_primaries: false, ai: null, error: "" });
   await page.goto("/settings/aitasks");
   await expect(page.getByTestId("ai-tasks")).toBeVisible();
-  await expect(page.getByTestId("noesis-main")).toHaveCount(0);
+  await expect(page.getByTestId("noesis-connect")).toHaveAttribute("href", "/settings/news?tab=hub");
+  await expect(page.getByTestId("noesis-main").getByRole("switch")).toHaveCount(0);
 });
 
 for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
@@ -103,9 +104,10 @@ for (const [width, scheme] of [[1280, "light"], [320, "dark"]] as const) {
     await expect(card.getByTestId("noesis-key-missing")).toBeVisible();                     // 鍵が渡っていない 1 台だけに出す
     expect(await noOverflow(page)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/settings-ai-tasks-${width}-${scheme}.png`, fullPage: true });
-    // ニュースの設定の Noesis のタブにも同じ欄を出す
+    // ニュースの設定の Noesis のタブには、いまの値と行き先だけ（変える場所は 1 つ）
     await page.goto("/settings/news?tab=hub");
-    await expect(page.getByTestId("noesis-main")).toBeVisible();
+    await expect(page.getByTestId("noesis-ai-summary").getByRole("link")).toHaveAttribute("href", "/settings/aitasks");
+    await expect(page.getByTestId("noesis-main")).toHaveCount(0);
     expect(await noOverflow(page)).toBeLessThanOrEqual(0);
   });
 }
