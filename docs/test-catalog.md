@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6649 テスト（目的の未記入 7 ファイル）
-- E2E: 240 spec、641 テスト
+- backend: 553 ファイル、6650 テスト（目的の未記入 7 ファイル）
+- E2E: 241 spec、642 テスト
 
 ## backend（backend/tests）
 
@@ -1096,6 +1096,7 @@
 - `test_fork_to_a_vault_locks_only_the_new_conversation` — 「金庫の会話」: 分岐先だけをロック（秘密の印）にして、元の会話はロックしない。守るデータを全範囲で調べても、
 - `test_assistant_output_image_lifecycle` — 出力は正しい完了済み返答からだけ読め、分岐で保持され、発言削除で消える。
 - `test_diagram_readiness_comes_from_owned_reply_not_job`
+- `test_reconnected_stream_restores_records_sent_only_once` — 目的: 切れている間に 1 度だけ流れた引用元（OpenCode は道具・許可・予定も）が、つなぎ直した画面へ届く。
 - `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
 - `test_context_usage_survives_live_websocket_events`
 - `test_deep_progress_available_in_message_snapshot_without_socket`
@@ -9752,6 +9753,12 @@
 
 - restore the code to the checkpoint of an autosaved turn
 
+### frontend/e2e/assistant-resume-sources.spec.ts
+
+目的: 目的: 回答の途中で通信が切れても、つなぎ直した後に出典の印と一覧が出る。 根拠: 2026-12-26 の不具合。iPhone が眠っている間に 1 度だけ流れた引用元を落としていた。 評価: 最初の接続は引用元の前に切れ、2 本目の snapshot だけに引用元がある。読み直さずに [R1] が押せる印になり、題名が読める。 対象: file:frontend/src/features/workflows/AssistantChat.tsx
+
+- sources missed while the phone slept appear after the stream reconnects
+
 ### frontend/e2e/assistant-run-inline.spec.ts
 
 目的: 目的: 返事のコマンドの「▶ 実行」が、画面の中（確認のシートの実行の枠）で走り、出力・状態・止める・閉じるが出ること、 sudo がパスワードを求めたらポップアップで受け、入力欄をすぐ空にして POST の本文だけに載せること （API は模擬。パスワードが画面・URL・保存に残らない）。320px と 1280px・ダークとライトを撮る。 根拠: 2026-11-28 利用者「コンソールコマンドをユーザ側で実行できるように。管理者パスワードが必要ならポップアップで 入力できるように。LLM が実行できないコマンドもコンソールへ移動せずに実行したい」。
@@ -11267,7 +11274,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7290・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 794・試験 7292・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 424）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11490,7 +11497,7 @@
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
-| `assistant` | 7 | 59 |
+| `assistant` | 7 | 60 |
 | `auth-access` | 16 | 67 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
