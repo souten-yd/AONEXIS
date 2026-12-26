@@ -33,7 +33,7 @@ RAW = "application/vnd.github.raw+json"
 BINARY = "application/octet-stream"
 logger = logging.getLogger("control_deck.features")
 # 鍵束（GNOME Keyring など）がロックされていると、gh は解錠を待って返らない。待つのは短くし、返らなければしばらく尋ね直さない
-KEYRING_WAIT = 5.0      # 返るときは 0.1 秒ほど
+KEYRING_WAIT = 2.0      # 返るときは 0.1 秒ほど。画面の最初の表示がこの分だけ遅れるので長くしない
 KEYRING_PAUSE = 600.0
 _stuck: dict[tuple[str, ...], float] = {}      # 返らなかった尋ね方 → 次に尋ねてよい時刻
 _found: tuple[float, str, dict[str, dict]] | None = None      # (確かめた時刻, 使ったトークンの指紋, 目録)

@@ -153,7 +153,7 @@ def test_a_locked_keyring_does_not_hold_up_the_list(gh, monkeypatch):
     asked = _locked_keyring(gh, monkeypatch, active="t0ken")
     registry.sync_private()
     assert "hidden-deck" in registry.KNOWN_FEATURES, "今選ばれているアカウントが所有者なら出る"
-    assert all(wait <= 5 for _, wait in asked)
+    assert all(wait <= 2 for _, wait in asked)
     registry.sync_private()
     assert [named for named, _ in asked] == [True, False, False], "返らない尋ね方は、しばらく繰り返さない"
     assert "代えて" in pc.keyring_problem()
