@@ -5,13 +5,13 @@ import { useAuth, useToasts } from "../../stores";
 import { SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsSelectClass } from "../settings/primitives";
 import { ghost } from "./settingsUi";
 
-const ROUTES: { id: NoesisRoute; title: string; hint: string }[] = [
+export const ROUTES: { id: NoesisRoute; title: string; hint: string }[] = [
   { id: "aonexis_first", title: "AONEXIS を先に", hint: "つながらないときは OpenRouter" },
   { id: "openrouter_first", title: "OpenRouter を先に", hint: "使えないときは AONEXIS" },
   { id: "aonexis", title: "AONEXIS だけ", hint: "外の AI は使いません" },
   { id: "openrouter", title: "OpenRouter だけ", hint: "この PC の AI は使いません" },
 ];
-const MACHINE: Record<string, string> = { linux: "Linux", qnap: "QNAP" };
+export const MACHINE: Record<string, string> = { linux: "Linux", qnap: "QNAP" };
 const PREFIX = "cloud:openrouter/";
 const nameOf = (l: NoesisBrief) => `${MACHINE[l.platform] ?? (l.platform || "Noesis")}（${l.url.replace(/^https?:\/\//, "")}）`;
 const when = (value: string) => new Date(value).toLocaleString("ja-JP", { hour12: false });

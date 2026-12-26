@@ -647,7 +647,7 @@ export function FanControlSettings() {
 
       {/* ---- 保存（変更があるときだけ） ---- */}
       {modified && (
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-white/95 px-3 pt-3 shadow-lg backdrop-blur pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-zinc-700 dark:bg-zinc-900/95">
+        <div data-save-bar className="st-savebar sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-white/95 px-3 pt-3 shadow-lg backdrop-blur pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-zinc-700 dark:bg-zinc-900/95">
           <p className="min-w-0 flex-1 basis-full text-[11px] text-amber-700 dark:text-amber-300 sm:basis-auto">
             {blocker || "未保存の変更があります。保存するとすぐに反映されます。"}
           </p>

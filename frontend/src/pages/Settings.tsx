@@ -55,6 +55,9 @@ import {
   MOVED_FACES, SETTINGS_CATEGORIES, SETTINGS_GROUPS, categoryMatch, facesOf, placeLabel, resolvePlace, searchSettings,
   type FaceId, type IconName, type SearchHit, type SettingsCategory, type SettingsFace,
 } from "../features/settings/registry";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { FaceToc } from "../features/settings/FaceToc";
+import "../features/settings/settings.css";
 import { AttentionMark, ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
@@ -64,6 +67,7 @@ const LibrarySettings = lazy(() => import("../features/settings/LibrarySettings"
 const ScheduleSettings = lazy(() => import("../features/settings/ScheduleSettings").then((m) => ({ default: m.ScheduleSettings })));
 const NexarchDefaultsPanel = lazy(() => import("../features/commander/NexarchDefaultsPanel"));
 const CloudProviders = lazy(() => import("../features/models/FrontierModelsPanel").then((m) => ({ default: m.FrontierModelsGroup })));
+const SettingsOverview = lazy(() => import("../features/settings/SettingsOverview"));
 const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}>{children}</Suspense>;
 
 interface SessionInfo {
@@ -163,6 +167,11 @@ function SettingsLayout() {
   const hits = searchSettings(query, can);
   const results = visible.map((def) => ({ def, ...categoryMatch(def, query, hits) })).filter((r) => r.hit);
   const searching = query.trim() !== "";
+  // PC（1100px〜）: 分類を選んでいないときは「今の様子」の盤が入口。分類を開くと 左＝分類・中＝設定・右＝この面の目次。
+  // 携帯と 768〜1099px は前のまま（入口は最初の分類）。
+  const pc = useMediaQuery("(min-width: 1100px)");
+  const overview = pc && !raw && !searching;
+  const bodyRef = useRef<HTMLDivElement>(null);
   const guardAttention = useSettingsAttention(can);
   const featureAttention = useFeatureAttention(can("settings.manage"));
   const attention = featureAttention.length > 0 ? { ...guardAttention, features: featureAttention } : guardAttention;
@@ -194,8 +203,8 @@ function SettingsLayout() {
   const cameByOldUrl = !!raw && !!moved && raw !== faceId && moved.wasPath.includes(raw);
 
   return (
-    <div className="mx-auto max-w-5xl p-4 md:p-6">
-      <div className="md:grid md:grid-cols-[15rem_minmax(0,1fr)] md:gap-6">
+    <div className="st mx-auto max-w-5xl p-4 md:p-6" data-testid="settings-page" data-layout={pc ? "pc" : "column"} data-face={searching ? "search" : overview ? "overview" : faceId}>
+      <div className="st-grid md:grid md:grid-cols-[15rem_minmax(0,1fr)] md:gap-6">
         {/* 携帯でもカテゴリの一覧だけの画面は挟まない（☰ → Settings → 一覧 → 中身、と
             入れ子が深くなる）。横に流れる札で切り替え、中身はすぐ下に出す。PC は左の一覧。 */}
         <nav aria-label="設定のカテゴリ" className="mb-4 min-w-0 md:mb-0">
@@ -219,9 +228,19 @@ function SettingsLayout() {
             )}
           </div>
           <ul ref={listRef} data-settings-categories className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:sticky md:top-4 md:mx-0 md:block md:space-y-0.5 md:overflow-visible md:px-0 md:pb-0">
+            {pc && !searching && (
+              <li className="shrink-0">
+                <Link to="/settings" aria-current={overview ? "page" : undefined} data-testid="settings-overview-link"
+                  className={`st-home flex min-h-11 items-center gap-3 rounded-xl px-3 py-1.5 text-sm ${overview ? "bg-accent-50 text-accent-700 dark:bg-accent-600/15 dark:text-accent-300" : "hover:bg-zinc-100 dark:hover:bg-zinc-800/70"}`}>
+                  <span className={`grid h-7 w-7 shrink-0 place-items-center rounded-lg text-base ${overview ? "bg-accent-600 text-white" : "bg-zinc-100 text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300"}`}><IconSparkle /></span>
+                  <span className="min-w-0 flex-1 whitespace-nowrap font-medium">今の様子</span>
+                  {Object.values(attention).some((a) => (a?.length ?? 0) > 0) && <span data-attention-dot className="h-2 w-2 shrink-0 rounded-full bg-amber-500"><span className="sr-only">要対応</span></span>}
+                </Link>
+              </li>
+            )}
             {results.map(({ def, word }, index) => {
               const Icon = ICONS[def.icon];
-              const active = def.id === shown?.id && !searching;
+              const active = def.id === shown?.id && !searching && !overview;
               const group = SETTINGS_GROUPS.find((g) => g.id === def.group)!;
               const firstOfGroup = index === 0 || results[index - 1].def.group !== def.group;
               const marks = attentionFor(def);
@@ -229,7 +248,7 @@ function SettingsLayout() {
                 {/* まとまりの名前。PC は小さな見出し、携帯は札の間の細い区切り（名前は読み上げにだけ渡す）。 */}
                 {firstOfGroup && (
                   <li role="presentation" data-settings-group={group.id}
-                    className={`shrink-0 ${index === 0 ? "hidden md:block" : "my-2 w-px self-stretch bg-zinc-200 dark:bg-zinc-700 md:my-0 md:mt-4 md:w-auto md:bg-transparent md:dark:bg-transparent"}`}>
+                    className={`shrink-0 ${index === 0 ? (pc && !searching ? "hidden md:mt-4 md:block" : "hidden md:block") : "my-2 w-px self-stretch bg-zinc-200 dark:bg-zinc-700 md:my-0 md:mt-4 md:w-auto md:bg-transparent md:dark:bg-transparent"}`}>
                     <span className="sr-only md:not-sr-only md:block md:px-3 md:pb-1 md:text-xs md:font-medium md:text-zinc-500 md:dark:text-zinc-400">{group.label}</span>
                   </li>
                 )}
@@ -252,8 +271,10 @@ function SettingsLayout() {
             {results.length === 0 && <li className="px-3 py-3 text-sm text-zinc-500">{hits.length > 0 ? "ほかの画面にある設定が見つかりました" : "一致する設定はありません"}</li>}
           </ul>
         </nav>
-        <main className="min-w-0">
-          {searching ? <SearchResults query={query} hits={hits} onOpen={openHit} /> : shown && <>
+        <main className="st-main min-w-0">
+          {searching ? <SearchResults query={query} hits={hits} onOpen={openHit} /> : overview ? (
+            <Lazy><SettingsOverview attention={attention} /></Lazy>
+          ) : shown && <>
             <header className="mb-4 md:pt-1">
               <div className="flex items-center justify-between gap-3">
                 <div className="min-w-0">
@@ -265,8 +286,8 @@ function SettingsLayout() {
               </div>
               <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">{shown.summary}</p>
             </header>
-            <div className="space-y-6">
-              {faces.length > 1 && <FaceTabs category={shown} faces={faces} active={faceId!} attention={attention} />}
+            <div className="st-body space-y-6" ref={bodyRef}>
+              {faces.length > 1 && <FaceTabs category={shown} faces={faces} active={faceId!} attention={attention} pc={pc} />}
               {faces.length > 1 && face && (
                 <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-face-summary>
                   {face.summary}{moved && !moved.quiet && <span data-face-was>（前の名前: {moved.was}）</span>}
@@ -281,20 +302,21 @@ function SettingsLayout() {
             </div>
           </>}
         </main>
+        {pc && !searching && !overview && shown && <FaceToc root={bodyRef} face={faceId!} />}
       </div>
     </div>
   );
 }
 
 /** カテゴリの中の面の切り替え。面は URL に持つ（前のカテゴリの URL がそのまま面の URL になっている）。 */
-function FaceTabs({ category, faces, active, attention }: {
-  category: SettingsCategory; faces: SettingsFace[]; active: FaceId; attention: Partial<Record<FaceId, string[]>>;
+function FaceTabs({ category, faces, active, attention, pc }: {
+  category: SettingsCategory; faces: SettingsFace[]; active: FaceId; attention: Partial<Record<FaceId, string[]>>; pc: boolean;
 }) {
   const ref = useRef<HTMLElement>(null);
   useShowCurrent(ref, active);
   return (
     <nav ref={ref} aria-label={category.label} data-settings-faces
-      className="flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800">
+      className={`flex gap-1 overflow-x-auto overscroll-x-contain rounded-xl bg-zinc-100 p-1 [scrollbar-width:none] dark:bg-zinc-800 ${pc ? "st-faces lx-seg" : ""}`}>
       {faces.map((f) => (
         <Link key={f.id} to={`/settings/${f.id}`} aria-current={active === f.id ? "page" : undefined}
           className={`flex min-h-11 flex-1 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg px-3 text-sm font-medium ${active === f.id
