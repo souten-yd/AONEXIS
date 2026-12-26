@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -20,25 +20,11 @@ import { IconDots, IconPlay, IconPlus, IconRestart, IconStop, IconX } from "../c
 import { AddAppSheet } from "../features/apps/AddAppSheet";
 import type { ManagedApp } from "../types";
 import { PageHeader } from "../components/PageHeader";
+import { appFacts, canRunSystemdAction, formatStartedAt } from "../features/apps/appView";
+import { usePc } from "../features/lux/kit";
 
-function formatStartedAt(value: string | null): string {
-  if (!value) return "開始日時 —";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "開始日時 —";
-  const now = new Date();
-  const includeYear = date.getFullYear() !== now.getFullYear();
-  return `開始 ${new Intl.DateTimeFormat("ja-JP", {
-    ...(includeYear ? { year: "numeric" as const } : {}),
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(date)}`;
-}
-
-function canRunSystemdAction(app: ManagedApp, action: "start" | "stop" | "restart" | "kill"): boolean {
-  return app.systemd_scope !== "system" || (app.systemd_actions ?? []).includes(action);
-}
+/** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
+const AppsDesk = lazy(() => import("../features/apps/AppsDesk"));
 
 export default function AppsPage() {
   const { data: allApps, isLoading } = useApps();
@@ -95,11 +81,26 @@ export default function AppsPage() {
     return null; // 遷移中
   };
 
+  // PC（幅 1360px〜）は一覧＋詳細（features/apps/AppsDesk）。選んだアプリは URL（?app=）に持つ。それより狭い幅は前の並びのまま。
+  const pc = usePc();
+  const openAdd = () => setParams((prev) => { const next = new URLSearchParams(prev); next.set("add", "1"); return next; });
+  const closeAdd = () => setParams((prev) => { const next = new URLSearchParams(prev); next.delete("add"); return next; }, { replace: true });
+  const select = (id: number | null) => setParams((prev) => { const next = new URLSearchParams(prev); if (id == null) next.delete("app"); else next.set("app", String(id)); return next; });
+  const header = (
+    <PageHeader title="Apps" actions={can("apps.edit") && (
+      <IconButton variant="primary" label="アプリを追加" onClick={openAdd}><IconPlus /></IconButton>
+    )} />
+  );
+
   return (
-    <div className="mx-auto max-w-5xl p-4 md:p-6">
-      <PageHeader title="Apps" actions={can("apps.edit") && (
-          <IconButton variant="primary" label="アプリを追加" onClick={() => setParams({ add: "1" })}><IconPlus /></IconButton>
-        )} />
+    <div data-testid="apps-page" data-layout={pc ? "split" : "column"} className={pc ? "flex h-full min-h-0 flex-col" : "mx-auto max-w-5xl p-4 md:p-6"}>
+      {header}
+      {pc && !isLoading ? (
+        <Suspense fallback={null}>
+          <AppsDesk apps={apps ?? []} selectedId={Number(params.get("app")) || null} onSelect={select} onAdd={openAdd}
+            onEdit={setEditing} onDelete={setDeleting} onWeb={handleWeb} hasWeb={hasWeb} primaryAction={primaryAction} />
+        </Suspense>
+      ) : <>
 
       {isLoading ? (
         <div className="space-y-3">
@@ -109,7 +110,7 @@ export default function AppsPage() {
         </div>
       ) : !apps || apps.length === 0 ? (
         <EmptyState actions={can("apps.edit") && (
-          <button onClick={() => setParams({ add: "1" })} className={primaryButtonClass}>最初のアプリを追加</button>
+          <button onClick={openAdd} className={primaryButtonClass}>最初のアプリを追加</button>
         )}>登録されたアプリはありません</EmptyState>
       ) : (
         <ul className="grid grid-cols-1 gap-3 lg:grid-cols-2">
@@ -191,9 +192,9 @@ export default function AppsPage() {
         </ul>
       )}
 
-      {/* モバイル FAB */}
+      </>}
 
-      {addOpen && <AddAppSheet onClose={() => setParams({})} />}
+      {addOpen && <AddAppSheet onClose={closeAdd} />}
       {editing && <AddAppSheet editApp={editing} onClose={() => setEditing(null)} />}
 
       {detail && (
@@ -322,34 +323,7 @@ function AppDetailSheet({
   const show = useToasts((s) => s.show);
   const qc = useQueryClient();
   const isUrl = app.application_type === "url_shortcut";
-  const rows: [string, string][] = [
-    ["種類", app.application_type],
-    ...(isUrl ? ([["URL", app.url ?? "—"]] as [string, string][]) : []),
-    ["状態", app.runtime.status],
-    ["PID", app.runtime.pid?.toString() ?? "—"],
-    ["稼働時間", formatUptime(app.runtime.uptime_seconds)],
-    ["CPU", app.runtime.cpu_percent != null ? `${app.runtime.cpu_percent.toFixed(1)}%` : "—"],
-    ["RAM", app.runtime.memory_bytes != null ? formatBytes(app.runtime.memory_bytes) : "—"],
-    ["GPU", app.runtime.gpu_percent != null ? `${app.runtime.gpu_percent.toFixed(1)}%` : "N/A"],
-    ["VRAM", app.runtime.vram_bytes != null ? formatBytes(app.runtime.vram_bytes) : "N/A"],
-    ["再起動回数", String(app.runtime.restart_count)],
-    ["ユニット", app.systemd_unit_name || "—"],
-    ...(app.application_type === "systemd_service" ? ([["scope", app.systemd_scope]] as [string, string][]) : []),
-    ["Python", app.python_path ?? "—"],
-    ["スクリプト", app.script_path ?? app.executable_path ?? "—"],
-    ["作業ディレクトリ", app.working_directory ?? "—"],
-    ["引数", app.arguments.join(" ") || "—"],
-    ["自動起動", app.auto_start ? "有効" : "無効"],
-    ["再起動ポリシー", app.restart_policy],
-    ["ヘルスチェック", app.health_check.type === "none" ? "未設定" : app.health_check.type],
-    ...(app.runtime.health ? ([["確認結果", `${app.runtime.health.ok ? "正常" : "異常"} · ${app.runtime.health.message}`]] as [string, string][]) : []),
-    ...(!isUrl
-      ? ([
-          ["Web ポート", app.web_port != null ? String(app.web_port) : "—"],
-          ["待受ポート", (app.runtime.listening_ports ?? []).join(", ") || "—"],
-        ] as [string, string][])
-      : []),
-  ];
+  const rows = appFacts(app);
   return (
     <BottomSheet title={app.name} onClose={onClose} wide>
       <div className="mb-4 flex flex-wrap gap-2">

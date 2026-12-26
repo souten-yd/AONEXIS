@@ -1,0 +1,81 @@
+// 目的: PC 版の刷新（Lux・docs/design-lux-desktop.md）の型が、Apps・Files・GitHub・Logs・Remote・Workflows・News でも守られていること。
+//   - 一覧＋詳細（Apps・GitHub・Files・Logs・Remote・Workflows）: 幅 1360px〜 は左に一覧・右に詳細。選んでいないときも右は空でない（まとめ・下見）。
+//     選んだ物は URL に持ち、行に印（aria-current）、Esc で閉じる。空の姿は「次の一手」と「できること」。1280px では前のまま（1 列）。
+//   - News: 紙面（トップの見出しが大きい・脇に文脈）。読む画面は本文の読む幅を守り、脇に出どころと同じ話題。News の色のテーマは壊さない。
+//   - どの画面も 1440・1920・2560 で横にはみ出さない。
+// 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。
+//   API は模擬（support/lux-b-mock.ts）。本物の GitHub・リモート接続にはつながない。画面写真: SHOTS_DIR を指定すると、そこへ撮る（コミットしない）。
+// 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
+import { expect, test, type Page } from "@playwright/test";
+import { establishSession, hasSession } from "./support/session";
+import { mockApps } from "./support/lux-b-mock";
+
+const SHOTS = process.env.SHOTS_DIR;
+const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
+const noOverflow = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth);
+const SIZES = [[1440, 900], [1920, 1080], [2560, 1440]] as const;
+const pc = async (page: Page, w = 1920, h = 1080, theme: "dark" | "light" = "dark") => {
+  await page.setViewportSize({ width: w, height: h });
+  await page.emulateMedia({ colorScheme: theme });
+  await page.addInitScript((t) => { try { localStorage.setItem("cd-theme", t); } catch { /* 無視 */ } }, theme);
+};
+/** 右の列（詳細）が、幅の 55% 以上を中身で使っていること（中央に細く寄せて両脇を空けない）。 */
+const fills = (page: Page, testid: string) => page.getByTestId(testid).evaluate((el) => {
+  const box = el.getBoundingClientRect(); let l = Infinity; let r = -Infinity;
+  for (const child of el.querySelectorAll<HTMLElement>("*")) { const b = child.getBoundingClientRect(); if (b.width && b.height) { l = Math.min(l, b.left); r = Math.max(r, b.right); } }
+  return (r - l) / box.width;
+});
+
+test.beforeEach(async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+});
+
+test("Apps: 1360px〜 は一覧＋詳細（選ばないときはアプリの今・選ぶと右に開く・Esc で閉じる）。1280px は前のまま", async ({ page }) => {
+  await mockApps(page);
+  for (const [w, h] of SIZES) {
+    await pc(page, w, h);
+    await page.goto("/apps");
+    await expect(page.getByTestId("apps-page")).toHaveAttribute("data-layout", "split");
+    const overview = page.getByTestId("apps-detail").getByTestId("apps-overview");
+    await expect(overview).toContainText("3/ 6 件が稼働中");
+    await expect(page.getByTestId("apps-care")).toContainText("通知の中継");      // 要対応の印は常に出す
+    expect(await noOverflow(page)).toBe(true);
+    expect(await fills(page, "apps-detail"), `${w}: 右の列を使い切る`).toBeGreaterThan(0.55);
+    await shot(page, `apps-${w}-overview`);
+  }
+  const list = page.getByTestId("apps-list");
+  await list.locator("[data-app-card]").first().click();
+  await expect(page).toHaveURL(/app=1/);
+  await expect(list.locator("[data-app-card]").first()).toHaveAttribute("aria-current", "true");
+  const pane = page.getByTestId("app-pane");
+  await expect(pane.getByRole("heading", { name: "見本の Web サーバー" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: "見本の Web サーバー を停止" })).toBeVisible();   // 主操作は 1 個
+  await expect(pane.getByRole("log", { name: "ログの末尾" })).toContainText("server started");
+  await shot(page, "apps-2560-detail");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await shot(page, "apps-1440-detail");
+  await pane.getByRole("button", { name: "見本の Web サーバー のメニュー" }).click();
+  await expect(page.getByRole("menuitem", { name: "削除" })).toBeVisible();          // 破壊的な操作はメニューの中（確認は前のまま）
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/app=/);
+  await expect(page.getByTestId("apps-overview")).toBeVisible();
+  // 1280px は前のまま（1 列のカード。押すと詳細のシート）
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId("apps-page")).toHaveAttribute("data-layout", "column");
+  await expect(page.getByTestId("apps-overview")).toHaveCount(0);
+  await expect(page.locator("[data-app-card]")).toHaveCount(6);
+});
+
+test("Apps: 空の姿は、次の一手とできること（破線の箱ではない）", async ({ page }) => {
+  await mockApps(page, []);
+  await pc(page, 1920, 1080, "light");
+  await page.goto("/apps");
+  const empty = page.getByTestId("apps-empty");
+  await expect(empty.getByText("登録されたアプリはありません")).toBeVisible();
+  await expect(empty.getByRole("button", { name: "最初のアプリを追加" })).toBeVisible();
+  await expect(empty.getByRole("listitem")).toHaveCount(3);
+  expect(await fills(page, "apps-empty")).toBeGreaterThan(0.55);
+  await shot(page, "apps-1920-light-empty");
+});
