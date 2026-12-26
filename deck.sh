@@ -754,7 +754,15 @@ YAML
     CONTROL_DECK_E2E_FAKE_ADDON_URL="http://127.0.0.1:$fake_port" \
     CONTROL_DECK_E2E_URL="http://127.0.0.1:$port" CONTROL_DECK_E2E_USER=e2e-admin CONTROL_DECK_E2E_PASSWORD="$password" \
     npx playwright test "$@") || status=$?
-  [ "$status" -eq 0 ] || info "失敗した spec の trace と画面写真: frontend/test-results/、一覧: frontend/playwright-report/"
+  if [ "$status" -ne 0 ]; then
+    info "失敗した spec の trace と画面写真: frontend/test-results/、一覧: frontend/playwright-report/"
+    # サーバーの記録は後始末で消えるので、例外だけ残す。2026-12-26: 1 回だけ出た 500 の原因が、記録ごと消えて追えなかった
+    if grep -q 'Traceback (most recent' "$work/server.log"; then
+      mkdir -p "$REPO_ROOT/frontend/test-results"
+      grep -A60 'Traceback (most recent' "$work/server.log" | tail -400 > "$REPO_ROOT/frontend/test-results/server-errors.log"
+      info "検証用インスタンスで例外が $(grep -c 'Traceback (most recent' "$work/server.log") 件: frontend/test-results/server-errors.log"
+    fi
+  fi
   return "$status"
 }
 

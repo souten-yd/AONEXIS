@@ -22,6 +22,18 @@
 - 対処（次の手）　件数の多い Models の 17 件から、画面と模擬のどちらが古いかを見る。画面の全試験を main でも定期に流し、結果を試験の台帳へ残す（いまは main の結果が無く、関門が新旧を判定できない）。
 - 担当　Claude（試験の棚卸し）。
 
+## [解決できない（回避あり）] 画面の試験の中で `/models/runtime-environment` が 1 回だけ 500 を返した（2026-12-26）
+- 経緯　v0.460 の候補の画面の全試験で、`model-node-only`（320px）が 1 件落ちた。模擬の元になる本物の応答が 500 だった。
+- 状況　原因は特定できていない。同じ試験の繰り返し 185 件・同じ並びの流し直し・この API への同時 400 回では、どれも再現しなかった。本番の 4 日分の記録にも、この API の 500 は無い。モデルの処理は v0.459 から変わっていない。検証用インスタンスの記録は後始末で消えるため、例外の中身が残らなかった。
+- 対処　`./deck.sh e2e` が不合格で終わり、サーバーに例外があれば、`frontend/test-results/server-errors.log` へ残す。次に起きたら、その例外から直す。
+- 担当　Claude。
+
+## [未対応] CI の backend の試験が、終わり近くで Python ごと落ちることがある（根本・2026-12-26）
+- 経緯　12/26 に 2 回、`python -m pytest` が終了コード 139（segfault）で落ちた（run 51897616254・51922142728）。試験の不合格ではない。別々の枝で起き、同じ日の別の回は合格している。
+- 状況　2 回とも `test_workflow_dry_run` の `test_node_metadata_guided_configuration_is_safe_and_consistent` か、その次の試験の所で落ちた（件数の数え上げによる。並行の書き込みの試験 `test_concurrent_cache_set_keeps_one_valid_entry` の直後）。CI は Python 3.11。本番と手元は 3.12 で、手元の全試験では起きていない。stack が残らず、原因は特定できていない。
+- 対処　CI に core の採り口を足した。次に起きたら「Show native stack after a crash」に stack が出るので、そこから直す。落ちた回は流し直して合否を決める。
+- 担当　Claude。
+
 ## [未対応] 時計の配布物の試験が、時刻の刻みをまたぐと落ちる（2026-12-24）
 - 経緯　v0.456 の候補を Mac で検証したとき、`test_companion.py::test_paired_new_release_missing_other_board_keeps_shared_data[stopwatch]` が 409 で 1 回落ちた。流し直すと合格した。
 - 状況　試験が作る zip に今の時刻が 2 秒刻みで入り、同じ中身でも刻みをまたぐと sha256 が変わる。製品の不具合ではない。

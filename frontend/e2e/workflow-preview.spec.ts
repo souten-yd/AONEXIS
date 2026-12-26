@@ -245,3 +245,60 @@ test("integrates trigger input, safe preview, test result, and past input at 320
     }, workflowId);
   }
 });
+
+/** 実行の詳細は、仮の一覧（実行の記録）を先に出し、ノードの観測が届いたら替える。替わる前に選んだノードが、別のノードにならない。
+ *  根拠: 2026-12-26、読み込みが遅れた間に「answer」を押すと「trigger」の詳細が出た（仮の番号と本物の番号が重なっていた）。 */
+test("keeps the selected node when the observation arrives late", async ({ page }) => {
+  test.skip(!username || !password, "CONTROL_DECK_E2E_USER/PASSWORD are required");
+  await login(page);
+  const workflowId = await page.evaluate(async () => {
+    const send = async (path: string, body: unknown) => {
+      const response = await fetch(`/api/v1/workflows${path}`, {
+        method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json", "X-Requested-With": "ControlDeck" }, body: JSON.stringify(body),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      return response.json();
+    };
+    const { id } = await send("", { name: "E2E Late Observation", definition: {
+      nodes: [
+        { id: "trigger", type: "trigger", name: "入力", config: { mode: "manual" }, position: { x: 80, y: 160 } },
+        { id: "answer", type: "signal.display", name: "回答", config: { signal: "answer", value: "ok" }, position: { x: 340, y: 160 } },
+      ],
+      edges: [{ id: "e1", source: "trigger", target: "answer" }],
+    } });
+    await send(`/${id}/publish`, {});
+    await send(`/${id}/run`, {});
+    return id as number;
+  });
+  try {
+    await expect.poll(async () => page.evaluate(async (id) => {
+      const response = await fetch(`/api/v1/workflow-executions?workflow_id=${id}`, { credentials: "same-origin" });
+      return ((await response.json()) as Array<{ status: string }>)[0]?.status;
+    }, workflowId)).toBe("SUCCEEDED");
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(`**/api/v1/workflows/${workflowId}/executions/*/nodes`, async (route) => { await held; await route.continue(); });
+    await page.goto(`/workflows/${workflowId}`);
+    await page.getByRole("button", { name: "More" }).click();
+    await page.getByRole("menuitem", { name: "実行履歴" }).click();
+    await page.getByRole("dialog", { name: "実行履歴" }).getByRole("button").filter({ hasText: "SUCCEEDED" }).first().click();
+    const observation = page.getByRole("dialog", { name: /実行 #/ }).getByLabel("ノード実行の観測");
+    await observation.getByRole("button", { name: "answer SUCCEEDED" }).click();
+    await expect(observation.getByLabel("ノード answer の詳細")).toBeVisible();
+    release();
+    await expect(observation.getByText(/signal\.display/)).toBeVisible();     // 本物の一覧に替わった
+    await expect(observation.getByLabel("ノード answer の詳細")).toBeVisible();
+    await expect(observation.getByRole("button", { name: "answer SUCCEEDED" })).toHaveAttribute("aria-pressed", "true");
+    for (const width of [320, 1280]) for (const colorScheme of ["light", "dark"] as const) {
+      await page.setViewportSize({ width, height: 800 });
+      await page.emulateMedia({ colorScheme });
+      await expect.poll(() => page.evaluate(() => document.documentElement.classList.contains("dark"))).toBe(colorScheme === "dark");
+      await page.screenshot({ path: `test-results/workflow-late-observation-${width}-${colorScheme}.png` });
+    }
+  } finally {
+    await page.evaluate(async (id) => {
+      await fetch(`/api/v1/workflows/${id}`, { method: "DELETE", credentials: "same-origin", headers: { "X-Requested-With": "ControlDeck" } });
+    }, workflowId);
+  }
+});

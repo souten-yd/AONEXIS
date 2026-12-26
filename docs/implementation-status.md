@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-26 [共通] ワークフローの実行の詳細で、選んだノードが替わるのを直す・試験が落ちた原因を残す
+
+- **ワークフロー**: 実行の詳細は、仮の一覧を先に出し、ノードの観測が届いたら替える。仮の番号（0〜）が本物の番号（1〜）と重なり、その間に選んだノードが別のノードに替わっていた。仮の番号を負にし、番号が替わったら、選んだノードを名前で引き継ぐ。
+- **画面の試験**: `./deck.sh e2e` が不合格で終わり、検証用サーバーに例外があれば、`frontend/test-results/server-errors.log` へ残す（記録は後始末で消えていた）。
+- **CI**: Python ごと落ちた（segfault）とき、core から stack を出す（「Show native stack after a crash」）。
+- 試験: `frontend/e2e/workflow-preview.spec.ts`「keeps the selected node when the observation arrives late」（v0.460 の候補では不合格）。`test_commander_team_stall_watch.py` は、機械が重いと窓 1 秒を超えて落ちた 1 件の窓を 3 秒にした。
+- 原因が分かっていない 2 件（1 回だけの 500・CI の segfault）は `docs/ISSUES.md`。
+
 ## 2026-12-26 [共通] ホームの波形を時間どおりに描く・ターミナルの選択コピーを Mac でも使えるようにする
 
 - **ホームの CPU・RAM の線**: 届いた点を頭から数えて 60 等分していたので、2 秒ごとに全部の区切りがずれ、同じ山が伸び縮みし（計算での再現で、高さ 46→32→59）、4 分ごとに線全体が縮んで跳んでいた。期間を時計に合わせた 60 の区切りにし、終わった区切りは二度と変えない。横の位置と流れる量は時刻だけで決める（`frontend/src/features/home/useMetricSeries.ts` の `wave`）。
