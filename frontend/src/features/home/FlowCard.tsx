@@ -1,12 +1,14 @@
 /** ⑧ 流れ（広い PC の盤だけ）: GPU・電力（読めない機械ではメモリ）・通信・ディスクのここ数分の線と、CPU のコアごとの今。
- *  値はメトリクスの WebSocket が手元にためている点（useMetrics の history）だけ。新しい取得は無い。
+ *  値はメトリクスの WebSocket が手元にためている点（useMetrics の history）。開く前の分は、開いたときに履歴を 1 回だけ読んで埋める。
  *  1700px 未満・背の低い窓では描かない（部品ごと出さない）。 */
 import { useMemo } from "react";
 import type { CSSProperties } from "react";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { api } from "../../api/client";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { formatBps } from "../../lib/format";
 import { niceMax } from "../../components/lux/Gauge";
-import { useMetrics } from "../../stores";
+import { METRICS_GAP_MS, useAuth, useMetrics } from "../../stores";
 import { HomeCard } from "./parts";
 import { Spark } from "./Spark";
 
@@ -19,25 +21,50 @@ export function FlowCard() {
   return on ? <Flow /> : null;
 }
 
+/** /system/metrics/history の生の値。電力とディスクは、起動し直す前の分（1 分平均）には無い。 */
+interface Past { timestamp: string; memory_percent: number | null; gpu_percent: number | null; net_rx_bps: number | null; net_tx_bps: number | null; disk_bps?: number; power_watts?: number | null }
+
 function Flow() {
   const history = useMetrics((s) => s.history);
+  const gapEpoch = useMetrics((s) => s.gapEpoch);
+  const can = useAuth((s) => s.can);
   const m = history[history.length - 1];
   const key = m?.timestamp ?? "";
+  // 線の幅は 4 分。読まないと、開いてから 4 分のあいだ左側が空く
+  const { data: past } = useQuery({
+    queryKey: ["metrics-history", "flow", gapEpoch],
+    enabled: can("system.view"),
+    queryFn: () => api<{ samples: Past[] }>("/system/metrics/history?minutes=5"),
+    staleTime: Infinity,
+    placeholderData: keepPreviousData,
+    refetchOnWindowFocus: false,
+  });
   // 横は時刻で決める（点の数で割ると、開いて数分は値が届くたびに線全体が縮む）
-  const { xs, shift } = useMemo(() => {
-    const t = history.map((h) => Date.parse(h.timestamp)), now = t[t.length - 1] ?? 0;
-    return { xs: t.map((v) => 100 - ((now - v) / FLOW_MS) * 100), shift: t.length > 1 ? ((now - t[t.length - 2]) / FLOW_MS) * 100 : 0 };
-  }, [history]);
-  const s = useMemo(() => ({
-    gpu: history.map((h) => h.gpu?.utilization_percent ?? 0),
-    pow: history.map((h) => (h.power?.available && h.power.output_power_w != null ? h.power.output_power_w : h.power?.total_watts_estimated) ?? 0),
-    mem: history.map((h) => h.memory.percent),
-    net: history.map((h) => h.io.net_rx_bps + h.io.net_tx_bps),
-    disk: history.map((h) => h.io.disk_read_bps + h.io.disk_write_bps),
-  }), [history]);
+  const s = useMemo(() => {
+    const live = history.map((h) => ({
+      t: Date.parse(h.timestamp),
+      gpu: h.gpu?.utilization_percent ?? 0,
+      pow: (h.power?.available && h.power.output_power_w != null ? h.power.output_power_w : h.power?.total_watts_estimated) ?? 0,
+      mem: h.memory.percent,
+      net: h.io.net_rx_bps + h.io.net_tx_bps,
+      disk: h.io.disk_read_bps + h.io.disk_write_bps,
+    }));
+    const now = live[live.length - 1]?.t ?? 0;
+    const before = (past?.samples ?? [])
+      .map((p) => ({ t: Date.parse(p.timestamp), gpu: p.gpu_percent ?? 0, pow: p.power_watts ?? null, mem: p.memory_percent, net: (p.net_rx_bps ?? 0) + (p.net_tx_bps ?? 0), disk: p.disk_bps ?? null }))
+      .filter((p) => live.length > 0 && p.t < live[0].t && p.t >= now - FLOW_MS);
+    const all = [...before, ...live];
+    const step = all.length > 1 ? now - all[all.length - 2].t : 0;
+    return {
+      xs: all.map((p) => 100 - ((now - p.t) / FLOW_MS) * 100),
+      shift: step > METRICS_GAP_MS ? 0 : (step / FLOW_MS) * 100,      // 途切れたあとは流さず、その場で描く
+      gpu: all.map((p) => p.gpu), pow: all.map((p) => p.pow), mem: all.map((p) => p.mem), net: all.map((p) => p.net), disk: all.map((p) => p.disk),
+    };
+  }, [history, past]);
+  const { xs, shift } = s;
   const watts = s.pow[s.pow.length - 1];
   // 電力を 1 度も読めていない機械（Mac など）では、枠をメモリに使う。1 回読めないだけでは替えない
-  const noPower = history.length > 0 && !s.pow.some((w) => w > 0);
+  const noPower = history.length > 0 && !s.pow.some((w) => w != null && w > 0);
   const cores = m?.cpu.per_cpu ?? [];
   return (
     <HomeCard title="流れ" titleId="h-flow" index={4} className="hm-flow" testId="home-flow">
@@ -51,14 +78,14 @@ function Flow() {
           </Trace>
         ) : (
           <Trace k="電力" v={watts ? `${Math.round(watts)}` : "—"} u="W" sub={m?.gpu?.power_watts != null ? `GPU ${Math.round(m.gpu.power_watts)} W` : ""}>
-            <Spark values={s.pow} xs={xs} shift={shift} tone="pow" flowKey={key} label="消費電力の推移" max={niceMax(s.pow, 100)} />
+            <Spark values={s.pow} xs={xs} shift={shift} tone="pow" flowKey={key} label="消費電力の推移" max={niceMax(known(s.pow), 100)} />
           </Trace>
         )}
         <Trace k="通信" v={m ? `↓ ${formatBps(m.io.net_rx_bps)}` : "—"} sub={m ? `↑ ${formatBps(m.io.net_tx_bps)}` : ""}>
           <Spark values={s.net} xs={xs} shift={shift} tone="net" flowKey={key} label="通信の速さの推移" max={niceMax(s.net, 100_000)} />
         </Trace>
         <Trace k="ディスク" v={m ? `読 ${formatBps(m.io.disk_read_bps)}` : "—"} sub={m ? `書 ${formatBps(m.io.disk_write_bps)}` : ""}>
-          <Spark values={s.disk} xs={xs} shift={shift} tone="disk" flowKey={key} label="ディスクの読み書きの推移" max={niceMax(s.disk, 1_000_000)} />
+          <Spark values={s.disk} xs={xs} shift={shift} tone="disk" flowKey={key} label="ディスクの読み書きの推移" max={niceMax(known(s.disk), 1_000_000)} />
         </Trace>
       </div>
       {cores.length > 0 && (
@@ -70,6 +97,8 @@ function Flow() {
     </HomeCard>
   );
 }
+
+const known = (values: (number | null)[]) => values.filter((v): v is number => v != null);
 
 function Trace({ k, v, u, sub, children }: { k: string; v: string; u?: string; sub: string; children: React.ReactNode }) {
   return (
