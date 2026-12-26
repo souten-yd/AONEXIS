@@ -5,7 +5,7 @@ import { api } from "../../api/client";
 import { useToasts } from "../../stores";
 
 interface KindRow { id: string; group: string; label: string; note: string; default: boolean; enabled: boolean }
-interface Quiet { enabled: boolean; start: string; end: string; urgent_alerts: boolean }
+interface Quiet { enabled: boolean; start: string; end: string; urgent_alerts: boolean; judge: boolean }
 export interface NotificationView {
   groups: { id: string; label: string }[]; kinds: KindRow[]; quiet: Quiet;
   quiet_now: { active: boolean; until: string | null };
@@ -13,6 +13,12 @@ export interface NotificationView {
 export type NotificationPatch = { kinds?: Record<string, boolean>; quiet?: Partial<Quiet> };
 
 export const card = "rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5";
+
+const URGENT_NOTE = {
+  judge: "拡張機能の役目が止まったときだけ、AI が状況を見て決めます。AI が答えられないときや長引くときは起こします。",
+  always: "アプリの停止・ヘルスチェック失敗・高温の警報と、拡張機能の停止を送ります。",
+  never: "お休みが明けるまで、緊急の知らせも送りません。",
+};
 
 export function Toggle({ on, label, onChange, ...rest }: { on: boolean; label: string; onChange: (value: boolean) => void } & { [key in `data-${string}`]?: string }) {
   return (
@@ -34,6 +40,7 @@ export function QuietHours() {
   });
   if (!view.data) return null;
   const { quiet, quiet_now: now } = view.data;
+  const urgent = quiet.urgent_alerts ? "always" : quiet.judge ? "judge" : "never";
   return (
     <section data-quiet-hours className={card}>
       <div className="flex items-center gap-3">
@@ -53,11 +60,15 @@ export function QuietHours() {
             className="min-h-10 rounded-lg border border-zinc-300 bg-white px-2 dark:border-zinc-700 dark:bg-zinc-950" />
         </label>
       </div>
-      <label className="mt-3 flex items-start gap-3 text-sm">
-        <Toggle on={quiet.urgent_alerts} label="緊急の知らせはお休み中も送る" data-quiet-urgent="1"
-          onChange={(urgent_alerts) => save.mutate({ quiet: { urgent_alerts } })} />
-        <span className="min-w-0">緊急の知らせはお休み中も送る
-          <span className="block text-xs text-zinc-500">アプリの停止・ヘルスチェック失敗・高温の警報と、拡張機能の停止だけ</span></span>
+      <label className="mt-3 block text-sm">お休み中の緊急の知らせ
+        <select value={urgent} disabled={!quiet.enabled} data-quiet-urgent
+          onChange={(e) => save.mutate({ quiet: { urgent_alerts: e.target.value === "always", judge: e.target.value === "judge" } })}
+          className="mt-1 block min-h-10 w-full max-w-sm rounded-lg border border-zinc-300 bg-white px-2 dark:border-zinc-700 dark:bg-zinc-950">
+          <option value="judge">AI が判断して、必要なら起こす</option>
+          <option value="always">いつも送る</option>
+          <option value="never">送らない（拡張機能の異常は朝に届きます）</option>
+        </select>
+        <span className="mt-1 block text-xs text-zinc-500">{URGENT_NOTE[urgent]}</span>
       </label>
       <p data-quiet-state={now.active ? "active" : "idle"}
         className={`mt-3 text-xs font-medium ${now.active ? "text-amber-700 dark:text-amber-300" : "text-zinc-500"}`}>

@@ -6,7 +6,8 @@
 どの場所から出す通知も、必ず `notify_event` を通す。この入口が次の順に判断し、送ってよい人だけを `webpush` へ渡す。
 1. 利用者ごとの「その種類を受け取る」の設定（既定は KINDS の default）。
 2. お休みモード（既定は有効・22:00〜07:00・サーバーの地域の時刻）。お休み中は送らず捨てる
-   （続いている拡張機能の異常だけは、明けてもまだ治っていなければ addons/health.py が送り直す）。
+   （続いている拡張機能の異常だけは、明けてもまだ治っていなければ addons/health.py が送り直す。役目が止まった異常は、
+   起こすかを AI に聞く。既定は有効。2026-12-26 利用者「夜に止まった場合は、LLM に判断を求めて」）。
    監視の警報のうち緊急のもの（urgent=True）は、利用者が「お休み中も送る」を選んだときだけ送る（既定は送らない。2026-11-23 利用者「お休み中の通知は届かないようにしてほしい」）。
 3. 送ってよければ `webpush.send_in_background`（待つ呼び出しは send_to）へ渡す。
 
@@ -79,7 +80,7 @@ KINDS: tuple[Kind, ...] = (
 )
 KIND_BY_ID = {kind.id: kind for kind in KINDS}
 
-QUIET_DEFAULT = {"enabled": True, "start": "22:00", "end": "07:00", "urgent_alerts": False}
+QUIET_DEFAULT = {"enabled": True, "start": "22:00", "end": "07:00", "urgent_alerts": False, "judge": True}
 
 _lock = threading.Lock()
 
@@ -160,6 +161,19 @@ def quiet_state(quiet: dict, now: datetime | None = None) -> dict:
     return {"active": active, "until": quiet["end"] if active else None}
 
 
+def judged_users(user_ids: list[int]) -> list[int]:
+    """お休み中に拡張機能の役目が止まったとき、起こすかを AI に任せている人。"""
+    return [uid for uid in user_ids if get_prefs(uid)["quiet"]["judge"]]
+
+
+def minutes_to_morning(user_id: int) -> int | None:
+    """その人のお休みが明けるまでの分。お休み中でなければ None。"""
+    quiet, now = get_prefs(user_id)["quiet"], local_now()
+    if not quiet_state(quiet, now)["active"]:
+        return None
+    return (parse_clock(quiet["end"]) - now.hour * 60 - now.minute) % 1440
+
+
 def settings_view(user_id: int) -> dict:
     """設定の画面へ返す形（種類の一覧・既定・今の状態）。"""
     prefs = get_prefs(user_id)
@@ -199,13 +213,14 @@ _last_sent: dict[tuple[str, str], float] = {}
 
 def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: str | None = None,
                  user_ids: list[int] | None = None, permission: str | None = None,
-                 urgent: bool = False, cooldown: float = 0, wait: bool = False, again: bool = False) -> dict:
+                 urgent: bool = False, cooldown: float = 0, wait: bool = False, again: bool = False, wake: bool = False) -> dict:
     """通知の入口。送った人数（users）と、お休み中で送らなかった人（resting）を返す。wait=True なら送り終わるまで待ち、webpush.send_to の結果も混ぜる
     （通知チャンネルが「届いたか」を知るため）。通知の失敗で本来の処理を止めない。
 
     urgent は監視の警報のうち緊急のもの。お休み中でも、利用者が許していれば送る。
     cooldown は同じ（種類・tag）をこの秒数のあいだ 1 回だけにする（同じ失敗の連発を抑える）。
-    again は、お休み中で送らなかった人へ明けてから送り直すとき（出来事の記録を二重にしない）。"""
+    again は、お休み中で送らなかった人へ明けてから送り直すとき（出来事の記録を二重にしない）。
+    wake は、起こすと決まったとき（addons/night_judge.py）。お休み中でも送る。種類を切った人へは送らない。"""
     if kind not in KIND_BY_ID:
         raise ValueError(f"知らない通知の種類です: {kind}")
     resting: list[int] = []
@@ -225,7 +240,7 @@ def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: 
             prefs = get_prefs(uid)
             if not prefs["kinds"][kind]:
                 continue
-            if quiet_state(prefs["quiet"], now_local)["active"] and not (urgent and prefs["quiet"]["urgent_alerts"]):
+            if quiet_state(prefs["quiet"], now_local)["active"] and not wake and not (urgent and prefs["quiet"]["urgent_alerts"]):
                 resting.append(uid)
                 continue
             allowed.append(uid)

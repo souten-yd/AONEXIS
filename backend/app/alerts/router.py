@@ -272,6 +272,7 @@ class QuietBody(BaseModel):
     start: str | None = None
     end: str | None = None
     urgent_alerts: bool | None = None
+    judge: bool | None = None
 
 
 class NotificationSettingsBody(BaseModel):

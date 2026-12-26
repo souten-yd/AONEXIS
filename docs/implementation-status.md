@@ -8771,3 +8771,10 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
 - 判定: 普通のページをロボット確認と誤る・確認のページを本文として通す、を直した。e-Gov 法令は公式の法令 API から条文を取る。検索元へも製品の UA で聞く。
 - 数字と採らなかった案は `PLAN-web-collector.md` §8。Linux の実機は未確認。
 - 試験: test_web_fetch_limits.py（新規）、test_web_collector.py、test_web_data_api.py ほか。
+
+## 2026-12-26 [共通] 夜に拡張機能の役目が止まったら、LLM が起こすかを決める
+- 利用者「夜に止まった場合は、LLM（フロンティア/ローカル）に判断を求めて」。`addons/night_judge.py`（問いと答えの形）・`addons/health.py`（いつ聞くか・答えに従う）・`alerts/events.py`（お休み中でも送る `wake`）。決まりは `design-notification-kinds.md`。
+- LLM の道は既存のゲートウェイ（呼び出し元 `alerts`）。外への送信は既定で切で、Models → 外部への送信 で入れる。
+- 拡張機能は、正常なときの health の `message` で預かり物を伝えられる。この文が変わっても拡張機能の一覧は読み直さない。
+- 採点（18 場面・実際のモデル・Linux）: 外の小型モデル 33/36、手元の既定のモデル 13/15（最後の 3 場面は時間切れで未採点）。外れのうち起こすべきなのに待ったのは、外 3 回・手元 1 回で、どれも 10 分後の聞き直しか 30 分の上限で起こす。
+- 試験: test_addon_health.py、test_notify_events.py、notification-settings.spec.ts。Mac と本物の夜の停止は未確認。
