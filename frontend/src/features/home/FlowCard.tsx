@@ -5,18 +5,12 @@ import { useMemo } from "react";
 import type { CSSProperties } from "react";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { formatBps } from "../../lib/format";
+import { niceMax } from "../../components/lux/Gauge";
 import { useMetrics } from "../../stores";
 import { HomeCard } from "./parts";
 import { Spark } from "./Spark";
 
 export const FLOW_QUERY = "(min-width: 1700px) and (min-height: 980px)";
-
-/** 線の上端: 見えている点の最大を、きりのよい値へ切り上げる（線が天井に張り付かない・小さな揺れで跳ねない） */
-export function niceMax(values: number[], floor: number): number {
-  const top = Math.max(floor, ...values);
-  const unit = 10 ** Math.floor(Math.log10(top));
-  return Math.ceil(top / unit) * unit;
-}
 
 export function FlowCard() {
   const on = useMediaQuery(FLOW_QUERY);
