@@ -25,6 +25,7 @@ import {
   type ReactFlowInstance,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
+import "./workflow-editor-lux.css";
 import { api, ApiError } from "../../api/client";
 import { useAuth, useToasts } from "../../stores";
 import { BottomSheet, DropdownMenu } from "../../components/ui";
