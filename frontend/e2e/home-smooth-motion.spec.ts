@@ -62,11 +62,11 @@ test("ホームの動き: 数字・輪の弧・線グラフが止まらず跳ば
   await establishSession(page, context);
   await open(page, "full");
   const r = await sample(page, 12_000);
-  // 線グラフは新しい点が来るたびに translateX が 1 コマ分（+step）へ戻る。同時に線の形も 1 コマ左へ寄るので見た目は連続。
+  // 線グラフは新しい値が来るたびに、進んだ時間のぶん（15 分の線なら 2 秒 = 横の 0.22%）だけ translateX が戻る。同時に線の形も同じだけ左へ寄るので見た目は連続。
   // 見た目の位置は「戻り（増えた分）を除いた、左へ動いた量の累計」で測る。
   let pos = 0;
   r.spark = r.spark.map((x, i) => { if (i) pos += Math.max(0, r.spark[i - 1].v - x.v); return { t: x.t, v: pos }; });
-  const out = { count: judge(r.count, 0.5), arc: judge(r.arc, 0.05), spark: judge(r.spark, 0.005) };
+  const out = { count: judge(r.count, 0.5), arc: judge(r.arc, 0.05), spark: judge(r.spark, 0.0005) };
   console.log("SMOOTH", JSON.stringify(out));
   for (const k of ["count", "arc", "spark"] as const) {
     expect(out[k].total, `${k} が動いている`).toBeGreaterThan(0);

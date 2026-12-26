@@ -130,3 +130,36 @@ def test_metrics_history_keeps_raw_resolution_for_full_day(admin_client, monkeyp
             }
         ],
     }
+
+
+def test_metrics_history_fills_the_part_before_a_restart_with_minutes(admin_client, monkeypatch):
+    """目的: 本体を起動し直した直後も、ホームの線が前の時間を含むこと。
+    根拠: 2026-12-26 利用者「ホームの波形のリソース波形がおかしい」。生の値は本体の中だけにあり、起動し直すと線が数点だけになっていた。
+    対象: feature:system, file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。"""
+    from app.monitoring import router
+
+    _clean_metrics()
+    now = datetime.now(timezone.utc)
+    raw = [
+        {
+            "timestamp": (now - timedelta(seconds=s)).isoformat(),
+            "cpu": {"percent": 50}, "memory": {"percent": 34}, "gpu": None, "io": {"net_rx_bps": 0, "net_tx_bps": 0},
+        }
+        for s in (120, 60, 2)
+    ]
+    monkeypatch.setattr(router.collector, "history", raw)
+    db = SessionLocal()
+    try:
+        db.add_all([MetricMinute(timestamp=now - timedelta(minutes=m), cpu_percent=m) for m in (40, 16, 14, 5, 1)])
+        db.commit()
+    finally:
+        db.close()
+    try:
+        body = admin_client.get("/api/v1/system/metrics/history?minutes=15").json()
+        assert body["resolution"] == "raw"
+        # 40 分前は期間の外、1 分前は生の値があるので使わない。16 分前は、線が左の端まで届くための 1 点
+        assert [s["cpu_percent"] for s in body["samples"]] == [16, 14, 5, 50, 50, 50]
+        times = [datetime.fromisoformat(s["timestamp"]) for s in body["samples"]]
+        assert all(t.tzinfo for t in times) and times == sorted(times)
+    finally:
+        _clean_metrics()
