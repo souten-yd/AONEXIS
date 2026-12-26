@@ -16,9 +16,10 @@
 ## 2026-12-26 [共通] オプション機能の一覧が 30 秒返らないのを直す（fix/gh-keyring-wait）
 
 - **原因**: 非公開の Add-on の確認で `gh auth token --user` を呼ぶ。PC の鍵束（GNOME Keyring）がロックされていると、gh は解錠を待って返らず、上限の 30 秒まで毎回待っていた。
-- **直し**（`features/private_catalog.py`）: 待つのを 2 秒までにし、返らなければ 10 分は尋ね直さない。その間は今選ばれているアカウントのトークンで代える。所有者のものかは、これまでどおり GitHub に尋ねて確かめる（別のアカウントなら何も出ない）。トークンが変われば、目録の使い回しをやめて確かめ直す。
+- **直し**（`features/private_catalog.py`）: 画面が待つのを 2 秒までにし、返らなければ今選ばれているアカウントのトークンで代える。gh は止めずに裏で待たせ（同じ尋ね方は 1 つずつ）、遅れて届いた答えは 10 分使い回す（ロックされた PC では 60 秒後に届いた）。所有者のものかは、これまでどおり GitHub に尋ねて確かめる（別のアカウントなら何も出ない）。トークンが変われば、目録の使い回しをやめて確かめ直す。
 - **診断**: 自己診断に「GitHub のログイン（gh）」を足した。鍵束を開けるのは利用者（PC の画面でログインする）。
-- 試験: `test_private_addon_catalog.py`
+- **gh を途中で止めない**: gh 2.108 から、期限の近いトークンは入れ替えてから返る。短い時間で止めると、古い物が無効・新しい物が保存前のままになり、ログインし直しが要る（公式の `gh auth token` の説明。Mac の検証で見つかった）。箱の GitHub の中継（`maintenance/github_bridge.py`・10 秒）も同じ直し。
+- 試験: `test_private_addon_catalog.py`・`test_assistant_github.py`
 ## 2026-12-26 [共通][Linux] Mistral 5 Nano の GSQ-RCO を Strata で使えるようにし、AMD の PC で Strata の起動と目録を速くする（feat/strata-0244-nemochonk）
 
 利用者「推論PC側でこれ入れて」（Strata v0.2.44 × Mistral 5 Nano・64K の性能の図）。

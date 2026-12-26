@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import IO, Any, Literal
@@ -32,19 +33,17 @@ TTL = 600.0
 RAW = "application/vnd.github.raw+json"
 BINARY = "application/octet-stream"
 logger = logging.getLogger("control_deck.features")
-# 鍵束（GNOME Keyring など）がロックされていると、gh は解錠を待って返らない。待つのは短くし、返らなければしばらく尋ね直さない
+# 鍵束（GNOME Keyring など）がロックされていると、gh は解錠を待って返らない。画面が待つのは短くし、gh は止めずに裏で待たせる:
+# gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（`gh auth token --help`、2.108）
 KEYRING_WAIT = 2.0      # 返るときは 0.1 秒ほど。画面の最初の表示がこの分だけ遅れるので長くしない
-KEYRING_PAUSE = 600.0
-_stuck: dict[tuple[str, ...], float] = {}      # 返らなかった尋ね方 → 次に尋ねてよい時刻
+LATE_TTL = 600.0        # 遅れて届いたトークンを使い回す長さ（ロックされた鍵束では、尋ね直すたびに 60 秒ほどかかる）
+_asking: dict[tuple[str, ...], _Ask] = {}      # 尋ね方ごとに、同時に 1 つだけ
+_asking_lock = threading.Lock()
 _found: tuple[float, str, dict[str, dict]] | None = None      # (確かめた時刻, 使ったトークンの指紋, 目録)
 
 
 class PrivateCatalogError(RuntimeError):
     pass
-
-
-class GhTimeout(PrivateCatalogError):
-    """gh が時間内に返らない。"""
 
 
 class Entry(BaseModel):
@@ -72,36 +71,56 @@ class Entry(BaseModel):
         }
 
 
-def _gh(args: list[str], *, token: str = "", stdout: IO[bytes] | int = subprocess.PIPE, timeout: float = 30) -> bytes:
+def _gh(args: list[str], *, token: str = "", stdout: IO[bytes] | int = subprocess.PIPE, timeout: float | None = 30) -> bytes:
     environment = {**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
     if token:
         environment["GH_TOKEN"] = token
     try:
         result = subprocess.run(["gh", *args], stdout=stdout, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
                                 env=environment, timeout=timeout, check=False)
-    except subprocess.TimeoutExpired as exc:
-        raise GhTimeout(f"gh が {timeout:g} 秒たっても返りません") from exc
-    except OSError as exc:
+    except (OSError, subprocess.TimeoutExpired) as exc:
         raise PrivateCatalogError(f"gh を実行できません（{type(exc).__name__}）") from exc
     if result.returncode != 0:
         raise PrivateCatalogError("GitHub から読めません")
     return result.stdout or b""
 
 
+class _Ask:
+    """gh への 1 回の問い合わせ。返るまで裏で待つ。"""
+
+    def __init__(self, user: tuple[str, ...]) -> None:
+        self.user, self.token, self.started = user, "", time.monotonic()
+        self.finished, self.done = 0.0, threading.Event()
+        threading.Thread(target=self._run, name="gh-token", daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            self.token = _gh(["auth", "token", "--hostname", "github.com", *self.user], timeout=None).decode().strip()
+        except (PrivateCatalogError, UnicodeError):
+            pass      # gh が無い・断られた・読めない。どれも「ログインが無い」と同じ扱い
+        finally:
+            self.finished = time.monotonic()
+            self.done.set()
+
+    def late(self) -> bool:
+        return (self.finished or time.monotonic()) - self.started >= KEYRING_WAIT
+
+    def usable(self) -> bool:
+        """待っている途中か、遅れて届いたばかりか。ふだん（すぐ返る）は毎回尋ね直す。"""
+        return not self.done.is_set() or bool(self.token) and self.late() and time.monotonic() - self.finished < LATE_TTL
+
+
 def _ask_token(*user: str) -> str | None:
-    """gh にトークンを尋ねる。無ければ空、返らなければ None（KEYRING_PAUSE の間は尋ね直さない）。"""
-    if time.monotonic() < _stuck.get(user, 0.0):
-        return None
-    try:
-        token = _gh(["auth", "token", "--hostname", "github.com", *user], timeout=KEYRING_WAIT).decode().strip()
-    except GhTimeout:
-        _stuck[user] = time.monotonic() + KEYRING_PAUSE
-        logger.warning("gh がトークンを返しません。鍵束がロックされているようです（%d 分は尋ね直しません）", KEYRING_PAUSE // 60)
-        return None
-    except PrivateCatalogError:
-        token = ""
-    _stuck.pop(user, None)
-    return token
+    """gh にトークンを尋ねる。無ければ空、KEYRING_WAIT のうちに返らなければ None（gh は止めない）。"""
+    with _asking_lock:
+        ask = _asking.get(user)
+        if fresh := ask is None or not ask.usable():
+            ask = _asking[user] = _Ask(user)
+    if ask.done.wait(max(0.0, ask.started + KEYRING_WAIT - time.monotonic())):
+        return ask.token
+    if fresh:
+        logger.warning("gh がトークンを返しません。鍵束がロックされているようです")
+    return None
 
 
 def _token() -> str:
@@ -114,11 +133,15 @@ def _token() -> str:
 
 
 def keyring_problem() -> str:
-    """鍵束が返らず、尋ねるのを休んでいるか（自己診断のため。gh は動かさない）。"""
-    now = time.monotonic()
-    if now >= _stuck.get(("--user", OWNER), 0.0):
+    """鍵束がロックされて、gh がすぐに返らないか（自己診断のため。gh は動かさない）。"""
+    named, active = _asking.get(("--user", OWNER)), _asking.get(())
+    if named is None or not named.usable() or not named.late():
         return ""
-    return "今選ばれている GitHub のアカウントで代えています" if now >= _stuck.get((), 0.0) else "GitHub のログインを確かめられません"
+    if named.done.is_set():
+        return f"返るまで {named.finished - named.started:.0f} 秒かかりました"
+    if active is not None and active.late() and not active.done.is_set():
+        return "GitHub のログインを確かめられません"
+    return "今選ばれている GitHub のアカウントで代えています"
 
 
 def _api(path: str, *, accept: str = "application/vnd.github+json", token: str = "", **options: Any) -> bytes:

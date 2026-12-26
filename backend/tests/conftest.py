@@ -288,10 +288,10 @@ def _no_real_private_catalog():
         raise private_catalog.PrivateCatalogError("試験は本物の gh を呼ばない")
 
     private_catalog._gh, private_catalog._found = blocked, None
-    private_catalog._stuck.clear()
+    private_catalog._asking.clear()
     yield
     private_catalog._gh, private_catalog._found = original, None
-    private_catalog._stuck.clear()
+    private_catalog._asking.clear()
     for key in registry._private_features:
         registry.FEATURES.pop(key, None)
     registry.KNOWN_FEATURES = registry.KNOWN_FEATURES - registry._private_features
