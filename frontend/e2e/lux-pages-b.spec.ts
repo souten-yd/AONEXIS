@@ -80,6 +80,14 @@ test("Apps: 空の姿は、次の一手とできること（破線の箱では�
   await expect(empty.getByRole("listitem")).toHaveCount(3);
   expect(await fills(page, "apps-empty")).toBeGreaterThan(0.55);
   await shot(page, "apps-1920-light-empty");
+  // 見本の一覧の字が、隣の列へはみ出さない（狭い見本では一覧だけにする）
+  for (const width of [1440, 1920]) {
+    await page.setViewportSize({ width, height: 900 });
+    const list = page.locator(".lb-ghost-list");
+    await expect(list).toBeVisible();
+    expect(await list.evaluate((e) => e.scrollWidth - e.clientWidth)).toBeLessThanOrEqual(0);
+    expect(await page.locator(".lb-ghost-detail").isVisible()).toBe(width === 1920);
+  }
 });
 
 test("GitHub: 一覧＋詳細（選ばないときはリポジトリの今・選ぶと記録の流れ・主操作は更新だけ）。空の姿", async ({ page }) => {

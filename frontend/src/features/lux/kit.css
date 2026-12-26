@@ -79,17 +79,19 @@
 .lb-next > :is(a, button):hover .lb-next-go { transform: translateX(3px); color: var(--lx-accent-ink); }
 
 /* 空の姿（画面まるごと）: 左に言葉と次の一手、右に「こう並びます」の見本。見本は押せない・読み上げない */
-.lb-void { display: grid; gap: clamp(28px, 5vw, 112px); align-items: center; align-content: center; min-height: 100%; width: 100%; max-width: var(--lx-board-max); margin-inline: auto; padding: var(--lx-pad) clamp(24px, 5vw, 112px); }
+.lb-void { container: lbvoid / inline-size; display: grid; gap: clamp(28px, 5vw, 112px); align-items: center; align-content: center; min-height: 100%; width: 100%; max-width: var(--lx-board-max); margin-inline: auto; padding: var(--lx-pad) clamp(24px, 5vw, 112px); }
 @media (min-width: 1100px) { .lb-void { grid-template-columns: minmax(0, 30em) minmax(0, 1fr); } }
 .lb-void .lx-empty { padding: 0; }
 .lb-void .lx-empty-t { font-size: clamp(20px, 1.5vw, 28px); font-weight: 600; letter-spacing: .01em; line-height: 1.35; }
 .lb-ghost { position: relative; display: none; padding: 0; overflow: hidden; pointer-events: none; user-select: none; }
 @media (min-width: 1100px) { .lb-ghost { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 8fr); min-height: clamp(320px, 44vh, 560px); } }
-.lb-ghost-list { padding: 18px 14px; border-right: 1px solid var(--lx-line); display: grid; gap: 4px; align-content: start; }
+.lb-ghost-list { padding: 18px 14px; border-right: 1px solid var(--lx-line); display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; gap: 4px; align-content: start; }
 .lb-ghost-list > .lx-eyebrow { padding: 0 12px 8px; }
 .lb-ghost-list .lx-row { padding: 9px 12px; }
 .lb-ghost-detail { padding: 22px clamp(18px, 2vw, 32px); display: grid; gap: 16px; align-content: start; background: color-mix(in srgb, var(--lx-bg-3) 30%, transparent); }
 .lb-ghost-line { height: 8px; border-radius: 4px; background: color-mix(in srgb, var(--lx-ink) 9%, transparent); }
+/* 見本の幅が足りないときは、一覧だけにする（2 つ並べると字が隣へはみ出す） */
+@container lbvoid (max-width: 1180px) { .lb-ghost { grid-template-columns: minmax(0, 1fr); } .lb-ghost-list { border-right: 0; } .lb-ghost-detail { display: none; } }
 .lb-ghost::after { content: ""; position: absolute; inset: 55% 0 0; background: linear-gradient(180deg, transparent, var(--lx-bg-2)); }
 
 /* 短い端末（ログの末尾・コミットの記録）。墨の面に等幅の字 */
