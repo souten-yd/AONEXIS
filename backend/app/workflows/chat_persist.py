@@ -2721,9 +2721,16 @@ def _pending_deep_plan(conv_id: str, assistant_id: str, *, owner_user_id: int | 
         current = rows[idx]
         if not job_id or current.role != "assistant" or current.status != "generating" or current.job_id != job_id:
             return None
-        for row in reversed(rows[:idx]):
-            if row.role == "assistant":
-                return rpc.pending_from_meta(row.meta_json) if row.status == "completed" else None
+        others = [row for row in rows if row.role == "assistant" and row.id != current.id]
+        # created_at が同じ応答は DB の並びに依存して先後を決めない。確実な直前の応答が無ければ再開しない。
+        if any(row.created_at == current.created_at for row in others):
+            return None
+        previous = [row for row in others if row.created_at < current.created_at]
+        if previous:
+            nearest = previous[-1]
+            if len(previous) > 1 and previous[-2].created_at == nearest.created_at:
+                return None
+            return rpc.pending_from_meta(nearest.meta_json) if nearest.status == "completed" else None
     return None
 
 

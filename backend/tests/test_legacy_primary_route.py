@@ -67,7 +67,7 @@ def fake_dependencies(monkeypatch):
     monkeypatch.setattr(deep_research, "run_deep_research", inspect)
     monkeypatch.setattr(cr, "_llm", llm_mock)
     monkeypatch.setattr(cr, "_web_results", web_mock)
-    monkeypatch.setattr(cr, "_page_text", web.read)
+    monkeypatch.setattr(cr, "_page_acquisition", web.read)
     monkeypatch.setattr(external_search, "search", omitted)
     async def knowledge_mock(query, *_args, **_kw):
         return [{"title": "fixture", "url": "", "source": "Knowledge", "kind": "document", "snippet": query + " fixture passage."}]
@@ -416,3 +416,29 @@ def test_old_pending_uses_selected_backend_without_inference(window, stale_style
     assert set(f.resolved) == set(f.started) == {window}
     assert f.queries and r["budget"]["level"] == "standard" and r["budget"]["shape"] == "graph"
     assert ("primary_intent" in r) is expected
+
+
+@pytest.mark.parametrize("case", ["current_tie", "previous_tie", "previous_neutral", "old_tie"])
+def test_pending_ambiguous_order_is_not_a_random_choice(pending_store, case):
+    from datetime import timedelta
+    from app.models import ChatMessage
+
+    with pending_store.begin() as s:
+        prior = s.get(ChatMessage, "plan1")
+        current = s.get(ChatMessage, "reply1")
+        if case == "current_tie":
+            stamp = current.created_at
+        elif case == "previous_tie":
+            stamp = prior.created_at
+        elif case == "previous_neutral":
+            stamp = prior.created_at + timedelta(milliseconds=500)
+        else:
+            stamp = prior.created_at - timedelta(seconds=1)
+        # Same created_at cannot establish order, irrespective of UUID sort.
+        s.add(ChatMessage(id="zz_tie", conversation_id="conv1", role="assistant", status="completed",
+                          content="synthetic", created_at=stamp, meta_json="{}"))
+        if case == "old_tie":
+            s.add(ChatMessage(id="zz_other", conversation_id="conv1", role="assistant", status="completed",
+                              content="synthetic", created_at=stamp, meta_json="{}"))
+    pending = cp._pending_deep_plan("conv1", "reply1", owner_user_id=1, job_id="job1")
+    assert (pending["query"] if pending else None) == (QUESTION if case == "old_tie" else None)
