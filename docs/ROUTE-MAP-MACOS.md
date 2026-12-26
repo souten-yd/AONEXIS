@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 228 本（地図の 218 本と、Mac だけの 10 本）
-- 分類: 同じ 177・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 142・コードを読んだだけ 7・通らない 0
+- 線: 229 本（地図の 219 本と、Mac だけの 10 本）
+- 分類: 同じ 178・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 142・コードを読んだだけ 8・通らない 0
 
 ## 守りが弱い線
 
@@ -117,7 +117,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（177 本）
+## 同じ（178 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -151,6 +151,7 @@ flowchart LR
 | `llm-gw-assistant` | AI アシスタント（チャット） → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 実際に動かした | 会話を作って送り、偽の LLM の返事が会話に入ることを見た | 2026-12-23 |
 | `llm-gw-workflows` | Workflow エンジン・Project Lab → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 実際に動かした | LLM のノードを持つ Workflow を流し、偽の LLM の返事がファイルに書かれた | 2026-12-23 |
 | `llm-gw-news` | ニュース機能 → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_news_rag_llm（48 件）・test_news_hub_link（11 件・飛ばし 2） | 2026-12-23 |
+| `llm-gw-alerts` | Add-on（外部アプリ） → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `llm-gw-api` | 利用者（ブラウザ・iPhone） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 実際に動かした | 127.0.0.1 の偽の推論サーバーを Mac のノードとして登録し、ゲートウェイの要求がノードの鍵つきで届いて返事が戻った。印も鍵も無い要求は断った | 2026-12-23 |
 | `llm-internal-features` | ナレッジ・特許・規格 → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_knowledge_essence（15 件）・test_patent_judge（5 件）・test_runtime_provider（19 件） | 2026-12-23 |
 | `llm-visual-review` | backend（FastAPI） → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | 試験が通った | 試験 test_visual_review（21 件） | 2026-12-23 |

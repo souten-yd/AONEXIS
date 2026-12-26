@@ -461,7 +461,12 @@ def update_health(addon_id: str, report: AddonHealthReport, *, failed: bool = Fa
         failures = (previous.consecutive_failures if previous else 0) + 1 if failed else 0
         healthy = (previous.consecutive_healthy if previous else 0) + 1 if report.status == AddonHealthState.HEALTHY else 0
         _observations[addon_id] = HealthObservation(report, time.time(), failures, healthy)
-        if previous is None or previous.report != report:
+        # 正常なときの message（預かり物の報告）は画面に出さない。変わっても拡張機能の一覧は読み直させない
+        shown = report.model_copy(update={"message": ""}) if report.status == AddonHealthState.HEALTHY else report
+        before = previous.report if previous else None
+        if before is not None and before.status == AddonHealthState.HEALTHY:
+            before = before.model_copy(update={"message": ""})
+        if before != shown:
             _bump_revision()
         return status(addon_id)
 
