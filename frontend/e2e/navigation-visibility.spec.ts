@@ -65,7 +65,7 @@ for (const width of [1280, 320]) {
     // 検索（Ctrl K）からは隠した項目も開ける
     await page.keyboard.press("Control+k");
     await page.getByLabel("コマンド検索").fill("Patent");
-    await expect(page.getByText("Open Patent")).toBeVisible();
+    await expect(page.getByRole("option", { name: /^Patent/ })).toBeVisible();
     await page.keyboard.press("Escape");
 
     await page.getByRole("button", { name: "すべて表示に戻す" }).click();

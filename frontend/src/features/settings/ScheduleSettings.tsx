@@ -6,6 +6,7 @@ import { api } from "../../api/client";
 import { useAiTasks } from "../../api/aiTasks";
 import { useNewsSettings, useSaveNewsSettings, type NewsRuntimeSettings } from "../../api/news";
 import { getSpeechUpdates } from "../../api/speech";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useAuth, useToasts } from "../../stores";
 import { QuietHours, type NotificationView } from "../alerts/QuietHours";
 import { AppAutoUpdate } from "./AppAutoUpdate";
@@ -23,11 +24,12 @@ const pct = (hhmm: string) => (minutes(hhmm) / 1440) * 100;
 /** 1 日の帯。止まる時間は帯、始まる時刻は印。見た目は見取り図で、読み上げには文を渡す。 */
 function DayBand({ spans, points }: { spans: Span[]; points: Point[] }) {
   const rows = [...spans.map((s) => s.label), ...points.map((p) => p.label)];
+  const pc = useMediaQuery("(min-width: 1100px)");
   const text = [...spans.map((s) => `${s.label}は ${s.start} から ${s.end} まで`), ...points.map((p) => `${p.label}は ${p.time}`)].join("、");
   return (
     <SettingsCard title="1 日の流れ" testId="schedule-band" description="時刻はサーバーの時計です。切にしたものは出ません。">
       <p className="sr-only" data-testid="schedule-band-text">{text || "時刻を決めた予定はありません。"}</p>
-      {rows.length === 0 ? <p className={settingsHintClass} aria-hidden>時刻を決めた予定はありません。</p> : (
+      {rows.length === 0 ? <p className={settingsHintClass} aria-hidden>時刻を決めた予定はありません。</p> : pc ? <DayChart spans={spans} points={points} /> : (
         <div aria-hidden className="space-y-1.5 text-[11px]">
           {spans.map((s) => (
             <div key={s.label} className="flex items-center gap-2">
@@ -52,6 +54,46 @@ function DayBand({ spans, points }: { spans: Span[]; points: Point[] }) {
         </div>
       )}
     </SettingsCard>
+  );
+}
+
+const hhmm = (m: number) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
+
+/** PC の 1 日の帯: 夜と昼の地の上に、止まる時間は帯・始まる時刻は印・いまの時刻は縦の線。名前は行ごとに左へ置き、重なっても読める。
+ *  見取り図なので読み上げには渡さない（文は DayBand の sr-only）。いまの時刻はこの端末の時計で、開いたときの位置のまま（動かし続けない）。 */
+function DayChart({ spans, points }: { spans: Span[]; points: Point[] }) {
+  const [now] = useState(() => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); });
+  const next = [...points.map((p) => ({ label: p.label, time: p.time, verb: "" })), ...spans.map((s) => ({ label: s.label, time: s.start, verb: "が始まる" }))]
+    .map((e) => ({ ...e, wait: (minutes(e.time) - now + 1440) % 1440 })).sort((a, b) => a.wait - b.wait)[0];
+  return (
+    <div aria-hidden className="st-day" data-testid="schedule-chart">
+      {next && <p className="st-day-next"><span className="lx-eyebrow">次</span><b className="num">{next.time}</b>{next.label}{next.verb}
+        <small>{next.wait < 60 ? `あと ${next.wait} 分` : `あと ${Math.floor(next.wait / 60)} 時間 ${next.wait % 60} 分`}</small></p>}
+      <div className="st-day-chart" style={{ "--now": now / 1440 } as React.CSSProperties}>
+        <div className="st-day-axis"><span />{[0, 3, 6, 9, 12, 15, 18, 21, 24].map((h) => <i key={h} className="num" style={{ "--x": h / 24 } as React.CSSProperties}>{h}</i>)}<span /></div>
+        {spans.map((s) => (
+          <div key={s.label} className="st-day-row" data-kind="span">
+            <span className="n">{s.label}</span>
+            <span className="t">
+              {/* 日をまたぐ時間帯は 2 本に分ける */}
+              {(minutes(s.start) <= minutes(s.end) ? [[s.start, s.end]] : [[s.start, "24:00"], ["00:00", s.end]]).map(([a, b]) => (
+                <i key={a} className="bar" style={{ "--a": pct(a) / 100, "--b": pct(b) / 100 } as React.CSSProperties} />
+              ))}
+            </span>
+            <span className="v num">{s.start}–{s.end}</span>
+          </div>
+        ))}
+        {points.map((p) => (
+          <div key={p.label} className="st-day-row" data-kind="point">
+            <span className="n">{p.label}</span>
+            <span className="t"><i className="dot" style={{ "--a": pct(p.time) / 100 } as React.CSSProperties} /></span>
+            <span className="v num">{p.time}</span>
+          </div>
+        ))}
+        <div className="st-day-now"><span /><span className="t"><i><b className="num">いま {hhmm(now)}</b></i></span><span /></div>
+      </div>
+      <p className="st-day-key"><span data-k="span">止まる時間</span><span data-k="point">始まる時刻</span><span data-k="night">夜（18〜6 時）</span></p>
+    </div>
   );
 }
 
@@ -104,7 +146,7 @@ function NewsSchedule() {
 }
 
 /** 帯に出す時刻。それぞれの行と同じ読み取りで、権限の無い物は読まない。 */
-function useBand(manage: boolean, notify: boolean) {
+export function useBand(manage: boolean, notify: boolean) {
   const news = useNewsSettings().data?.settings;
   const paused = useAiTasks().data?.paused ?? false;
   const feature = useQuery({ queryKey: ["feature-auto-update"], queryFn: () => api<{ enabled: boolean; time: string }>("/features/auto-update"), enabled: manage }).data;

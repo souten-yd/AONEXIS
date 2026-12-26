@@ -1,9 +1,11 @@
 /* Models の PC の盤（pages/Models.tsx・1100px〜）。主役は「いま載っている」、下に棚、脇に「いまの様子」。色・線は styles/lux.css の変数だけ。 */
 .md { width: 100%; max-width: var(--lx-board-max); margin-inline: auto; padding: var(--lx-pad); }
 .md:not([data-tab="llm"]) { max-width: 60rem; }
-.md-llm { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 420px); gap: var(--lx-gap); align-items: start; margin-top: 6px; }
+/* 脇は下まで: 列の境の線は盤の地に引く（脇の箱は上に貼りついたまま・線だけが下まで届く）。盤の高さは舞台いっぱい */
+.md-llm { --md-side: clamp(300px, 24vw, 420px); display: grid; grid-template-columns: minmax(0, 1fr) var(--md-side); gap: var(--lx-gap); align-items: start; margin-top: 6px;
+  min-height: calc(100dvh - 190px); background: linear-gradient(var(--lx-line), var(--lx-line)) no-repeat calc(100% - var(--md-side) - var(--lx-gap) / 2) 0 / 1px 100%; }
 .md-main { display: grid; gap: var(--lx-gap); min-width: 0; }
-.md-side { display: grid; gap: 14px; min-width: 0; border-left: 1px solid var(--lx-line); padding-left: var(--lx-gap); position: sticky; top: 12px; }
+.md-side { display: grid; gap: 14px; min-width: 0; padding-left: calc(var(--lx-gap) / 2); position: sticky; top: 12px; }
 .md-side [data-models-status] { margin: 0; align-items: flex-start; }
 .md-h { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; } .md-h h2 { margin: 0; }
 .md-none { font-size: var(--lx-fs-body); line-height: 1.7; color: var(--lx-ink-2); padding: 6px 0 4px; }
@@ -22,3 +24,15 @@
 .md-shelf > li .cd-icon-button > span { display: none; }
 .md-shelf > li:is(:hover, :focus-within) .cd-icon-button > span { display: inline; }
 @media (min-width: 2000px) { .md { max-width: 2440px; } .md-shelf { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); } }
+
+/* 広い幅: 載っているモデルを横に並べ、主役の盤を広く使う（行の上の線は、1 段目だけ箱の外へ逃がして隠す） */
+@media (min-width: 1700px) {
+  .md-now-l { grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); column-gap: 36px; overflow: hidden; }
+  .md .md-now-l > li, .md .md-now-l > li:first-child { border-top: 1px solid var(--lx-line); margin-top: -1px; padding-block: 16px; }
+  .md-now-l > li > div > button > p:first-child { font-size: 21px; }
+}
+/* 空の姿: 脇は上の 1 行へ、空の姿は舞台の真ん中に置く */
+.md-llm[data-empty] { grid-template-columns: minmax(0, 1fr); background: none; align-content: start; }
+.md-llm[data-empty] .md-side { order: -1; position: static; padding-left: 0; display: flex; justify-content: flex-end; align-items: center; gap: 18px; }
+.md-llm[data-empty] .md-main { min-height: calc(100dvh - 330px); place-content: center; }
+.md-llm[data-empty] .lx-empty { width: min(100%, 600px); }

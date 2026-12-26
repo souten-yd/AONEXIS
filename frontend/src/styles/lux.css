@@ -1,10 +1,11 @@
+/* 写しの元: AONEXIS の frontend/src/styles/lux.css。直すときは AONEXIS 側で直し、このファイルを 1 字も変えずに姉妹アプリ（Noesis）へ写す。アプリだけの物（zinc の染め直し・殻・Ctrl+K）は lux-aonexis.css など各アプリの側に書く。 */
 /* ===========================================================================
    Lux — PC（幅 768px〜）の土台。docs/design-lux-desktop.md が使い方の正本。
    方向は「墨紺の計器盤」: 冷たい墨の面・温かい白の文字・真鍮の細い線・宝石のアクセント。
    - 携帯（〜767px）には効かせない。変数（--lx-*）は全幅で読めるが、携帯ではいまの zinc の値を指す。
-   - 生の Tailwind（zinc）で書かれた画面も、下の「zinc の染め直し」でそのまま同じ調子になる。
+   - 生の Tailwind（zinc）で書かれた画面も、各アプリの側の「zinc の染め直し」でそのまま同じ調子になる。
    - ぼかし・常時の動きは使わない。奥行きは面の段・細い線・静止したグラデーション・短い影。
-   - 姉妹アプリ（Noesis）へは、このファイルをそのまま写す（Tailwind の構文は使っていない）。
+   - このファイルは共通の部分（変数・画面の型・部品・計器）だけ。Tailwind の構文も、アプリの名前のついた変数も使わない。
    =========================================================================== */
 
 /* ---- 1. 変数（全幅で読める。携帯ではいまの見た目の値） ---- */
@@ -60,79 +61,7 @@
   --lx-shadow-2: inset 0 1px 0 rgba(255, 255, 255, .04), 0 18px 36px -26px rgba(0, 0, 0, .9);
 }
 
-/* ---- 2. zinc の染め直し（PC だけ）。明るい側は和紙、暗い側は墨紺。OLED 黒（data-oled）は詳細度で勝つのでそのまま効く ---- */
-@media (min-width: 768px) {
-  :root:not(.dark) {
-    --color-zinc-50: #f8f6f1; --color-zinc-100: #f0ede6; --color-zinc-200: #e3dfd5; --color-zinc-300: #cdc8bb;
-    --color-zinc-400: #878379; --color-zinc-500: #6c685f; --color-zinc-600: #54514a; --color-zinc-700: #3c3a35;
-    --color-zinc-800: #282724; --color-zinc-900: #1b1a18; --color-zinc-950: #11100f;
-    --lx-bg-0: #ebe7de;
-  }
-  :root.dark {
-    --color-zinc-50: #f7f6f2; --color-zinc-100: #ecebe6; --color-zinc-200: #dcdad3; --color-zinc-300: #c3c1b9;
-    --color-zinc-400: #a5a39b; --color-zinc-500: #918f88; --color-zinc-600: #5d6066; --color-zinc-700: #30343b;
-    --color-zinc-800: #22262c; --color-zinc-900: #16191d; --color-zinc-950: #0e1013;
-  }
-  /* ホームなどの --cd-* も同じ面と線へ */
-  :root { --cd-bg: var(--lx-bg-1); --cd-surface: var(--lx-bg-2); --cd-surface-2: var(--lx-bg-3); --cd-line: var(--lx-line); --cd-ink: var(--lx-ink); --cd-ink-2: var(--lx-ink-2); --cd-ink-3: var(--lx-ink-3); }
-  body { -webkit-font-smoothing: antialiased; }
-}
-
-/* ---- 3. 殻（サイドバー＋舞台） ---- */
-@media (min-width: 768px) {
-  .lx-shell { background: var(--lx-bg-0); }
-  /* 舞台: 画面の中身は、殻の上に置いた 1 枚の板。角と細い線と短い影で浮かせる */
-  .lx-stage { margin: 8px 8px 8px 0; border: 1px solid var(--lx-line); border-radius: var(--lx-r-stage); background: var(--lx-bg-1); box-shadow: var(--lx-shadow-2); overflow: hidden; }
-  .lx-stage[data-fullscreen="true"] { margin: 0; border: 0; border-radius: 0; box-shadow: none; }
-  .lx-stage > [data-shell-topbar] { border-bottom-color: var(--lx-line); }
-
-  .lx-rail { width: 248px; transition: width var(--lx-t2) var(--lx-ease); }
-  .lx-rail[data-collapsed="true"] { width: 64px; }
-  :root[data-motion="reduce"] .lx-rail { transition: none; }
-  .lx-rail .lx-wordmark { font-size: 13px; font-weight: 650; letter-spacing: .2em; color: var(--lx-ink); }
-  .lx-rail .lx-search { min-height: 36px; border-radius: var(--lx-r-ctl); border: 1px solid var(--lx-line); background: color-mix(in srgb, var(--lx-bg-2) 55%, transparent); color: var(--lx-ink-3); font-size: 13px; gap: 10px; padding-inline: 10px; transition: border-color var(--lx-t1), color var(--lx-t1); }
-  .lx-rail .lx-search:hover { border-color: var(--lx-line-2); color: var(--lx-ink-2); }
-  .lx-rail .lx-search kbd, .lx-kbd { border: 1px solid var(--lx-line-2); border-radius: 5px; padding: 0 5px; font: 500 10px/16px inherit; color: var(--lx-ink-3); background: transparent; font-family: inherit; }
-
-  /* まとまりの名前（押すと畳める）。真鍮の小さな字 */
-  .lx-rail .lx-nav-h { display: flex; width: 100%; align-items: center; gap: 6px; padding: 18px 10px 6px; font-size: 10.5px; font-weight: 600; letter-spacing: .16em; color: var(--lx-ink-3); text-align: left; }
-  .lx-rail .lx-nav-h[data-primary] { color: var(--lx-metal); }
-  .lx-rail button.lx-nav-h { cursor: pointer; border-radius: 6px; }
-  .lx-rail button.lx-nav-h:hover { color: var(--lx-ink-2); }
-  .lx-rail .lx-nav-h svg { margin-left: auto; font-size: 12px; opacity: 0; transition: opacity var(--lx-t1), transform var(--lx-t2) var(--lx-ease); }
-  .lx-rail .lx-nav-h:is(:hover, :focus-visible, [aria-expanded="false"]) svg { opacity: .8; }
-  .lx-rail .lx-nav-h[aria-expanded="false"] svg { transform: rotate(-90deg); }
-
-  /* 行: よく使う物（data-primary）は大きく明るく、残りは小さく静かに */
-  .lx-rail .lx-nav-row { position: relative; min-height: 32px; border-radius: var(--lx-r-ctl); padding-inline: 10px; gap: 11px; font-size: 13px; color: var(--lx-ink-2); background: transparent; box-shadow: none; transition: background var(--lx-t1), color var(--lx-t1); }
-  .lx-rail .lx-nav-row > svg { font-size: 16px; color: var(--lx-ink-3); transition: color var(--lx-t1); }
-  .lx-rail .lx-nav-row:hover { background: color-mix(in srgb, var(--lx-ink) 6%, transparent); color: var(--lx-ink); }
-  .lx-rail .lx-nav-row:hover > svg { color: var(--lx-ink-2); }
-  .lx-rail [data-primary] .lx-nav-row { min-height: 38px; font-size: 13.5px; font-weight: 500; color: var(--lx-ink); }
-  .lx-rail [data-primary] .lx-nav-row > svg { font-size: 18px; color: var(--lx-ink-2); }
-  .lx-rail .lx-nav-row[aria-current="page"] { background: var(--lx-bg-2); color: var(--lx-ink); font-weight: 600; box-shadow: 0 0 0 1px var(--lx-line), var(--lx-shadow-1); }
-  .lx-rail .lx-nav-row[aria-current="page"] > svg { color: var(--lx-accent); }
-  /* いまいる所の指針（殻の左端に出る細い棒） */
-  .lx-rail .lx-nav-row[aria-current="page"]::before { content: ""; position: absolute; left: -12px; top: 9px; bottom: 9px; width: 3px; border-radius: 0 3px 3px 0; background: var(--lx-accent); }
-  /* 畳んだ姿: 40px の升目に図柄だけ */
-  .lx-rail[data-collapsed="true"] .lx-nav-row { width: 40px; min-height: 40px; padding: 0; justify-content: center; margin-inline: auto; }
-  .lx-rail[data-collapsed="true"] .lx-nav-row > svg, .lx-rail[data-collapsed="true"] [data-primary] .lx-nav-row > svg { font-size: 18px; }
-  .lx-rail[data-collapsed="true"] .lx-nav-row[aria-current="page"] { background: var(--lx-accent-soft); box-shadow: none; }
-  .lx-rail[data-collapsed="true"] .lx-nav-row[aria-current="page"]::before { left: -12px; }
-  .lx-rail .lx-nav-sep { width: 18px; margin: 10px auto; border-top: 1px solid var(--lx-line-2); }
-
-  /* 機械の脈（サイドバーの下）と利用者 */
-  .lx-rail .lx-pulse { display: flex; align-items: center; gap: 8px; margin: 0 2px; padding: 8px 10px; border-radius: var(--lx-r-ctl); font-size: 11px; color: var(--lx-ink-3); font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; }
-  .lx-rail .lx-pulse:hover { background: color-mix(in srgb, var(--lx-ink) 6%, transparent); color: var(--lx-ink-2); }
-  .lx-rail .lx-pulse b { font-weight: 600; color: var(--lx-ink-2); }
-  .lx-rail .lx-pulse i { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--lx-ink-3); }
-  .lx-rail .lx-pulse i[data-tone="ok"] { background: var(--lx-ok); } .lx-rail .lx-pulse i[data-tone="busy"] { background: var(--lx-accent); } .lx-rail .lx-pulse i[data-tone="warn"] { background: var(--lx-warn); }
-  .lx-rail[data-collapsed="true"] .lx-pulse { justify-content: center; padding: 8px 0; margin: 0; }
-  .lx-rail .lx-foot { border-top: 1px solid var(--lx-line); }
-  .lx-rail .lx-avatar { background: transparent; color: var(--lx-ink); box-shadow: inset 0 0 0 1.5px var(--lx-accent); font-size: 11px; }
-}
-
-/* ---- 4. 画面の型 ---- */
+/* ---- 2. 画面の型 ---- */
 /* 入るときの短い動き（1 回だけ・transform と opacity） */
 @keyframes lx-enter { from { opacity: 0; transform: translateY(6px); } }
 .lx-enter { animation: lx-enter var(--lx-t3) var(--lx-ease) both; animation-delay: calc(var(--i, 0) * 40ms); }
@@ -161,7 +90,7 @@
   .lx-split > .lx-split-detail > * { max-width: 1120px; margin-inline: auto; }
 }
 
-/* ---- 5. 部品（どの幅でも崩れない。見た目の差は変数が持つ） ---- */
+/* ---- 3. 部品（どの幅でも崩れない。見た目の差は変数が持つ） ---- */
 /* 盤: 面を持つのは主役と、まとまった道具だけ */
 .lx-panel { background: var(--lx-bg-2); border: 1px solid var(--lx-line); border-radius: var(--lx-r-panel); box-shadow: var(--lx-shadow-1); padding: clamp(16px, 1.25vw, 24px); min-width: 0; position: relative; }
 .lx-panel[data-hero] { background: linear-gradient(180deg, color-mix(in srgb, var(--lx-bg-3) 55%, var(--lx-bg-2)), var(--lx-bg-2) 62%); box-shadow: var(--lx-shadow-2); }
@@ -237,37 +166,23 @@
   .lx-seg { background: color-mix(in srgb, var(--lx-ink) 6%, transparent); border-radius: 10px; padding: 3px; gap: 2px; box-shadow: inset 0 0 0 1px var(--lx-line); }
   .lx-seg > button { border-radius: 7px; min-height: 30px; font-size: 12.5px; letter-spacing: .02em; padding-inline: 14px; transition: color var(--lx-t1), background var(--lx-t1); }
   .lx-seg > button[aria-pressed="true"] { background: var(--lx-bg-2); color: var(--lx-ink); box-shadow: 0 0 0 1px var(--lx-line), 0 1px 2px rgba(0, 0, 0, .18); }
+  /* 切り替えがリンクのとき（URL を持つ面の切り替え）も同じ姿。選んでいる駒は aria-current="page" */
+  .lx-seg > a { border-radius: 7px; min-height: 30px; font-size: 12.5px; letter-spacing: .02em; padding-inline: 14px; transition: color var(--lx-t1), background var(--lx-t1); }
+  .lx-seg > a[aria-current="page"] { background: var(--lx-bg-2); color: var(--lx-ink); box-shadow: 0 0 0 1px var(--lx-line), 0 1px 2px rgba(0, 0, 0, .18); }
 }
 
-/* ---- Ctrl+K の手触り（PC だけ）: 板がすっと降りてくる・選んだ行の印が行から行へ滑る。全面のぼかしは使わない ---- */
-.lx-pal-glide, .lx-pal-foot { display: none; }
-@media (min-width: 768px) {
-  .lx-pal-back { backdrop-filter: none; background: color-mix(in srgb, #05070a 58%, transparent); animation: lx-fade var(--lx-t2) ease-out both; }
-  .lx-pal { width: min(640px, 92vw); border: 1px solid var(--lx-line-2); border-radius: var(--lx-r-panel); box-shadow: var(--lx-shadow-2), 0 30px 80px -20px rgb(0 0 0 / .55); background: var(--lx-bg-3);
-    animation: lx-pal-in var(--lx-t3) var(--lx-ease) both; transform-origin: 50% 0; }
-  .lx-pal input { font-size: 15px; padding-block: 16px; }
-  .lx-pal-list { max-height: 420px; padding-block: 6px; }
-  .lx-pal-row { height: 40px; padding-block: 0; position: relative; background: none !important; color: var(--lx-ink-2); transition: color var(--lx-t1); }
-  [aria-selected="true"] > .lx-pal-row { color: var(--lx-ink); }
-  .lx-pal-glide { display: block; position: absolute; left: 6px; right: 6px; top: 6px; height: 40px; border-radius: 9px; background: var(--lx-accent-soft); box-shadow: inset 2px 0 0 var(--lx-accent);
-    transform: translateY(calc(var(--i, 0) * 40px)); transition: transform var(--lx-t1) var(--lx-ease); pointer-events: none; }
-  .lx-pal-foot { display: flex; align-items: center; gap: 6px; padding: 9px 16px; border-top: 1px solid var(--lx-line); font-size: 11px; color: var(--lx-ink-3); }
-  .lx-pal-foot { gap: 18px; letter-spacing: .04em; } .lx-pal-foot span { display: inline-flex; align-items: center; gap: 5px; }
-  :root[data-motion="reduce"] :is(.lx-pal, .lx-pal-back) { animation: none; } :root[data-motion="reduce"] .lx-pal-glide { transition: none; }
-}
-@keyframes lx-fade { from { opacity: 0; } }
-@keyframes lx-pal-in { from { opacity: 0; transform: translateY(-10px) scale(.985); } }
-@media (min-width: 768px) { .lx-btn, .lx-rail .lx-nav-row { transition: transform var(--lx-t1) var(--lx-ease), background-color var(--lx-t1), color var(--lx-t1), border-color var(--lx-t1); } .lx-btn:active, .lx-rail .lx-nav-row:active { transform: scale(.975); } }
+/* 押したときの沈み（PC だけ） */
+@media (min-width: 768px) { .lx-btn { transition: transform var(--lx-t1) var(--lx-ease), background-color var(--lx-t1), color var(--lx-t1), border-color var(--lx-t1); } .lx-btn:active { transform: scale(.975); } }
 
-/* ---- 6. 計器（components/lux/Gauge.tsx）: 弧の計器・細い線・コアの棒・区切りのある棒 ---- */
+/* ---- 4. 計器（components/lux/Gauge.tsx）: 弧の計器・細い線・コアの棒・区切りのある棒 ---- */
 .lx-gauge { position: relative; width: 100%; max-width: 220px; aspect-ratio: 1; display: grid; place-items: center; --g: var(--lx-accent); }
-.lx-gauge[data-tone="ram"] { --g: var(--cd-ram); } .lx-gauge[data-tone="ok"] { --g: var(--lx-ok); } .lx-gauge[data-tone="metal"] { --g: var(--lx-metal); }
+.lx-gauge[data-tone="ram"] { --g: var(--cd-ram, var(--lx-accent)); } .lx-gauge[data-tone="ok"] { --g: var(--lx-ok); } .lx-gauge[data-tone="metal"] { --g: var(--lx-metal); }
 .lx-gauge[data-hot] { --g: var(--lx-warn); }
 .lx-gauge svg { position: absolute; inset: 0; width: 100%; height: 100%; fill: none; overflow: visible; }
 .lx-gauge .k { stroke: var(--lx-ink-3); stroke-width: 2.4; stroke-dasharray: .9 4.5; opacity: .5; }
 .lx-gauge .t { stroke: color-mix(in srgb, var(--lx-ink) 9%, transparent); stroke-width: 5; stroke-dasharray: 75 25; stroke-linecap: round; }
 .lx-gauge .v { stroke: var(--g); stroke-width: 5; stroke-linecap: round; stroke-dasharray: var(--v, 0) 100; transition: stroke-dasharray 700ms var(--lx-ease), stroke var(--lx-t2); }
-.lx-gauge .in { stroke-width: 3; } .lx-gauge .v.in { stroke: var(--cd-ram); }
+.lx-gauge .in { stroke-width: 3; } .lx-gauge .v.in { stroke: var(--cd-ram, var(--lx-accent)); }
 .lx-gauge-c { position: relative; display: grid; justify-items: center; gap: 2px; text-align: center; line-height: 1; }
 .lx-gauge-c b { font-size: clamp(30px, 2.6vw, 46px); font-weight: 300; letter-spacing: -.03em; color: var(--lx-ink); font-variant-numeric: tabular-nums; }
 .lx-gauge-c b small { font-size: .36em; font-weight: 500; letter-spacing: 0; margin-left: 2px; color: var(--lx-ink-2); }
@@ -275,16 +190,16 @@
 .lx-gauge-c em { font-style: normal; font-size: 11px; color: var(--lx-ink-3); font-variant-numeric: tabular-nums; margin-top: 4px; }
 :root[data-motion="reduce"] .lx-gauge .v { transition: none; }
 .lx-trace { display: block; width: 100%; height: 44px; overflow: hidden; color: var(--lx-accent); }
-.lx-trace[data-tone="ram"] { color: var(--cd-ram); } .lx-trace[data-tone="ok"] { color: var(--lx-ok); } .lx-trace[data-tone="metal"] { color: var(--lx-metal); }
+.lx-trace[data-tone="ram"] { color: var(--cd-ram, var(--lx-accent)); } .lx-trace[data-tone="ok"] { color: var(--lx-ok); } .lx-trace[data-tone="metal"] { color: var(--lx-metal); }
 .lx-trace .l { fill: none; stroke: currentColor; stroke-width: 1.4; vector-effect: non-scaling-stroke; } .lx-trace .a { fill: currentColor; opacity: .1; stroke: none; }
 .lx-cores { display: flex; align-items: flex-end; gap: 3px; height: 36px; }
 .lx-cores i { flex: 1; max-width: 12px; height: 100%; border-radius: 2px; background: color-mix(in srgb, var(--lx-accent) 72%, transparent); transform-origin: bottom; transform: scaleY(var(--p, .03)); transition: transform 600ms linear; }
 .lx-cores i[data-hot] { background: var(--lx-warn); }
 /* 区切りのある棒（内訳）: 子の i に --w（0〜1）と data-tone */
 .lx-parts { display: flex; height: 6px; border-radius: 3px; overflow: hidden; background: color-mix(in srgb, var(--lx-ink) 9%, transparent); gap: 1px; }
-.lx-parts i { flex: 0 0 calc(var(--w, 0) * 100%); background: var(--lx-accent); } .lx-parts i[data-tone="ram"] { background: var(--cd-ram); } .lx-parts i[data-tone="metal"] { background: var(--lx-metal); } .lx-parts i[data-tone="dim"] { background: color-mix(in srgb, var(--lx-ink) 26%, transparent); }
-.lx-bar[data-tone="warn"] > i { background: var(--lx-warn); } .lx-bar[data-tone="err"] > i { background: var(--lx-err); } .lx-bar[data-tone="ok"] > i { background: var(--lx-ok); } .lx-bar[data-tone="ram"] > i { background: var(--cd-ram); }
+.lx-parts i { flex: 0 0 calc(var(--w, 0) * 100%); background: var(--lx-accent); } .lx-parts i[data-tone="ram"] { background: var(--cd-ram, var(--lx-accent)); } .lx-parts i[data-tone="metal"] { background: var(--lx-metal); } .lx-parts i[data-tone="dim"] { background: color-mix(in srgb, var(--lx-ink) 26%, transparent); }
+.lx-bar[data-tone="warn"] > i { background: var(--lx-warn); } .lx-bar[data-tone="err"] > i { background: var(--lx-err); } .lx-bar[data-tone="ok"] > i { background: var(--lx-ok); } .lx-bar[data-tone="ram"] > i { background: var(--cd-ram, var(--lx-accent)); }
 /* 凡例の点 */
 .lx-key { display: inline-flex; align-items: center; gap: 6px; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); white-space: nowrap; }
-.lx-key::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--lx-accent); } .lx-key[data-tone="ram"]::before { background: var(--cd-ram); } .lx-key[data-tone="metal"]::before { background: var(--lx-metal); } .lx-key[data-tone="dim"]::before { background: color-mix(in srgb, var(--lx-ink) 26%, transparent); }
+.lx-key::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--lx-accent); } .lx-key[data-tone="ram"]::before { background: var(--cd-ram, var(--lx-accent)); } .lx-key[data-tone="metal"]::before { background: var(--lx-metal); } .lx-key[data-tone="dim"]::before { background: color-mix(in srgb, var(--lx-ink) 26%, transparent); }
 .lx-key[data-tone="ok"]::before { background: var(--lx-ok); } .lx-key[data-tone="warn"]::before { background: var(--lx-warn); } .lx-key[data-tone="err"]::before { background: var(--lx-err); }
