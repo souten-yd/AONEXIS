@@ -22,10 +22,10 @@ const input = "w-full rounded-xl border border-zinc-300 bg-white px-3 py-2 text-
 const btn = "min-h-10 rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
 
 /** 鍵ではない設定（調査の動かし方。前の名前は「調べる量」）。前は「調査」の鍵の並びに混ざっていたが、調査の話なので
- *  「機能ごとの AI › 調査」へ移した（2026-12-04）。保存先と API（/settings/keys/research:limits）は同じ。 */
+ *  「AI の使い方 › 調査」へ移した（2026-12-04）。保存先と API（/settings/keys/research:limits）は同じ。 */
 const RESEARCH_LIMITS = "research:limits";
 
-/** 「機能ごとの AI › 調査」に出す、調査の動かし方の枠。 */
+/** 「AI の使い方 › 調査」に出す、調査の動かし方の枠。 */
 export function ResearchLimitsCard() {
   const { data } = useQuery({ queryKey: ["settings-keys"], queryFn: () => api<KeysState>("/settings/keys") });
   const item = data?.keys.find((k) => k.id === RESEARCH_LIMITS);

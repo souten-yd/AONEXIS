@@ -150,7 +150,7 @@ export function NoesisLinkCard() {
               ))}
             </ul>
           )}
-          {routes && verifiedLinks.length > 1 && <p className="text-[11px] text-zinc-500" data-testid="hub-routes-note">読みは近い写しを先に使い、遅れ・遅さ・届かないときだけ正本へ回します。書く・仕事を借りる・同期は正本へ。ヘッジ {routes.counters.hedges} 回・次の候補へ回した {routes.counters.fallbacks} 回。</p>}
+          {routes && verifiedLinks.length > 1 && <p className="text-[11px] text-zinc-500" data-testid="hub-routes-note">読みは近い写しを先に使い、遅れ・遅さ・届かないときだけ正本へ回します。書く・仕事を借りる・同期は正本へ。2 台へ同時に聞いた {routes.counters.hedges} 回・次の候補へ回した {routes.counters.fallbacks} 回。</p>}
           {canEdit && <div className="flex flex-wrap gap-2"><button type="button" className={ghost} data-testid="hub-add-link" onClick={() => setAdding((v) => !v)}>{adding ? "足すのをやめる" : "2 台目の Noesis を足す"}</button>
             <button type="button" className={ghost} disabled={refreshRoles.isPending} onClick={() => refreshRoles.mutate(undefined, { onError: fail })}>役割を読み直す</button></div>}
           {canEdit && <div className="flex flex-wrap items-center gap-2">
