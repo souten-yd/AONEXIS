@@ -1,4 +1,5 @@
 import { lazy, Suspense, useState } from "react";
+import { TerminalEmpty, TerminalSide } from "../features/terminal/TerminalSide";
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -149,7 +150,7 @@ export default function TerminalPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
+    <div className="tm-root mx-auto max-w-3xl p-4 md:p-6">
       {terminalLabV2 && <div role="status" className="mb-4 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300">
         Terminal V2 Labです。このtabで新規作成した検証sessionだけをV2で開き、既存sessionは常に安定版で開きます。
       </div>}
@@ -175,13 +176,19 @@ export default function TerminalPage() {
         </p>
       )}
 
+      {/* PC（1360px〜）: 左に一覧、右に「端末の今」。枠だけ（端末の画面には触らない） */}
+      <div className="tm-desk">
+      <div className="tm-main">
       {isLoading ? (
         <Skeleton className="h-24" />
-      ) : !data || visibleSessions.length === 0 ? (
+      ) : !data || visibleSessions.length === 0 ? (<>
+        <TerminalEmpty onNew={create} label="セッションを開始" />
+        <div className="tm-old-empty">
         <EmptyState actions={<button onClick={create} className={primaryButtonClass}>セッションを開始</button>}>
           アクティブなセッションはありません
         </EmptyState>
-      ) : (
+        </div>
+      </>) : (
         <ul className="grid gap-2">
           {ordered.map((s, index) => (
             <li
@@ -266,6 +273,10 @@ export default function TerminalPage() {
           ))}
         </ul>
       )}
+      </div>
+      <TerminalSide total={visibleSessions.length} running={visibleSessions.filter((s) => s.alive && s.workload === "running").length}
+        persistent={visibleSessions.filter((s) => s.persistent).length} tmux={!!data?.tmux} />
+      </div>
 
       {killing && (
         <ConfirmDialog
