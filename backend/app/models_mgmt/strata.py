@@ -23,6 +23,7 @@ from app.web_collector import egress, github_api
 RELEASE_REPO = "Niko1221/Strata"
 INSTALLER_URL = "https://github.com/Niko1221/Strata/releases/latest/download/install.sh"
 LATEST_API = "https://api.github.com/repos/Niko1221/Strata/releases/latest"
+ENGINE_BACKEND = "STRATA_ENGINE_BACKEND"
 _INSTALLER_HOSTS = egress.GITHUB_DOWNLOAD   # github.com から配布の CDN（githubusercontent.com）へ移る
 
 
@@ -60,6 +61,21 @@ def _env() -> dict[str, str]:
         "STRATA_HOME": str(home / ".strata"),
         "PATH": str(home / ".local" / "bin") + os.pathsep + env.get("PATH", "/usr/bin:/bin"),
     })
+    return env
+
+
+def launch_env() -> dict[str, str]:
+    """モデルの起動と目録の読み取りに使う環境。AMD の GPU だけの PC では、エンジンの種類（hip）を先に渡す。
+
+    渡さないと Strata は目録の行ごとに rocminfo を呼び直す。続けて呼ぶと 1 回約 1 秒かかり（ROCm が GPU を閉じて開き直す）、
+    100 行の目録で 100 秒を超えて、目録の読み取り（90 秒）と要求時の起動（420 秒）が時間切れになる。渡すと 2〜6 秒
+    （2026-12-26 本番の R9700・Strata 0.2.42 と 0.2.44 で実測）。
+    導入と更新には渡さない（Strata は「利用者が選んだ」と扱い、GPU を替えたときの確認を飛ばす）。"""
+    from app.models_mgmt import strata_catalog
+
+    env = _env()
+    if strata_catalog.gpu_vendors() == {strata_catalog.AMD_VENDOR}:
+        env.setdefault(ENGINE_BACKEND, "hip")
     return env
 
 

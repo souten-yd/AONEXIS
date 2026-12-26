@@ -82,7 +82,7 @@ def test_a_32gb_mac_lists_only_what_metal_runs_and_what_fits(mac):
 
 def test_a_larger_mac_gets_more_and_an_older_macos_gets_less(mac):
     mac.ram = 128 * GIB
-    assert shown("glimmer")["bf16"] == "fits" and shown("nemochonk")
+    assert shown("glimmer")["bf16"] == "fits" and set(shown("nemochonk")) == {"ultra", "compact"}     # GSQ-RCO は Mac で動く裏づけが無い
     mac.major = 26
     assert shown("nemochonk") == {} and shown("glimmer")          # NemoChonk の Metal は macOS 27 から
 

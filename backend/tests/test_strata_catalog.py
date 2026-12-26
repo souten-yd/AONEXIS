@@ -191,3 +191,26 @@ def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkey
     assert {q["id"] for q in rows["inkling-2-mini"]["quantizations"]} == {
         "sq-20", "sq-15", "sq-10", "ud-q4_k_xl", "gsq-rco-iq3_s"}
     assert "q4_k_m_mtp_q8_0" not in {q["id"] for q in rows["hy4-flash"]["quantizations"]}
+
+
+def test_mistral_5_nano_gsq_rows_match_upstream_and_need_the_new_strata(monkeypatch):
+    """目的: Mistral 5 Nano（NemoChonk）の GSQ-RCO の 5 種が上流の大きさで並び、古い Strata では登録の前に「どの版から使えるか」が出ること。
+    作り手は Mistral AI（以前は NVIDIA と書いていた）。
+
+    根拠: 2026-12-26 利用者「推論PC側でこれ入れて」（Strata v0.2.44 × Mistral 5 Nano の図）。大きさは上流の nemochonk_family.py の
+    GSQRCO_FILES（byte）、取得 = 本体 + 画像の部品 1,742,110,720 + 下書き 1,075,544,064。
+    対象: file:backend/app/models_mgmt/strata_catalog.py
+    """
+    from app.models_mgmt import strata_live
+
+    files = {"iq3_s": 39_965_122_144, "iq3_xxs": 37_009_231_456, "iq2_s": 34_051_706_464, "iq2_xs": 31_086_095_968, "iq2_xxs": 28_141_301_344}
+    monkeypatch.setattr(strata_live, "control_version", lambda: (0, 1, 96))
+    for bits, size in files.items():
+        quant = f"gsq-rco-{bits}"
+        row = strata_catalog.get_quant("nemochonk", quant)
+        assert abs(row.memory_gib - size / 1e9) < 0.1 and abs(row.download_gib - (size + 1_742_110_720 + 1_075_544_064) / 1e9) < 0.1
+        assert strata_catalog.is_valid("nemochonk", quant) and not strata_catalog.unusable("nemochonk", quant)
+    monkeypatch.setattr(strata_live, "control_version", lambda: (0, 1, 94))
+    assert "v0.2.44" in strata_catalog.unusable("nemochonk", "gsq-rco-iq3_s")
+    assert not strata_catalog.unusable("nemochonk", "compact")              # 前からある 2 種は止めない
+    assert "Mistral AI" in strata_catalog.get("nemochonk").name and "NVIDIA" not in strata_catalog.get("nemochonk").name
