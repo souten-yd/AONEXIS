@@ -442,3 +442,110 @@ def test_pending_ambiguous_order_is_not_a_random_choice(pending_store, case):
                               content="synthetic", created_at=stamp, meta_json="{}"))
     pending = cp._pending_deep_plan("conv1", "reply1", owner_user_id=1, job_id="job1")
     assert (pending["query"] if pending else None) == (QUESTION if case == "old_tie" else None)
+
+
+_real_page_acquisition = cr._page_acquisition
+
+
+@pytest.mark.parametrize("window", ["searxng", "rustxng"])
+@pytest.mark.parametrize("delivery", ["redirect", "versioned_pdf", "blocked", "short"])
+def test_primary_plan_to_real_collector_internal_receipt(window, delivery, selected_window, monkeypatch):
+    import httpx
+
+    from app.web_collector import data_api, egress, fetch, robots
+    from app.workflows import research_gather as rg
+
+    f = selected_window
+    f.selected["window"] = window
+    gathers, opened, checked = [], [], []
+    pdf = delivery == "versioned_pdf"
+    entry = "https://arxiv.org/pdf/2601.01234v2" if pdf else "https://source.test/v1"
+    final = "https://archive.test/body?receipt-only=transient" if delivery == "redirect" else entry
+    text = "short passage" if delivery == "short" else (
+        "This is a synthetic observation. It is not proof of the report's claims or a publisher edition. " * 12).strip()
+    raw = b"%PDF-synthetic bytes" if pdf else text.encode("utf-8")
+    f.deps.web.urls = lambda _query: [entry]
+
+    class Observe(rg.Gatherer):
+        async def __aenter__(self):
+            gathers.append(self)
+            return await super().__aenter__()
+
+    async def no_data_api(*_args, **_kw):
+        return None
+
+    async def check(url, **_kw):
+        checked.append(url)
+        return delivery != "blocked", "fixture site denied"
+
+    def transport(request):
+        url = str(request.url)
+        opened.append(url)
+        if delivery == "redirect" and url == entry:
+            return httpx.Response(302, headers={"Location": final}, request=request)
+        assert url == final
+        return httpx.Response(200, headers={"Content-Type": "application/pdf" if pdf else "text/plain; charset=utf-8"},
+                              content=raw, request=request)
+
+    async def pdf_mock(content, limit, layout):
+        assert content == raw
+        return text[:limit], "fixture_pdf"
+
+    monkeypatch.setattr(rg, "Gatherer", Observe)
+    monkeypatch.setattr(cr, "_page_acquisition", _real_page_acquisition)
+    monkeypatch.setattr(data_api, "fetch", no_data_api)
+    monkeypatch.setattr(robots, "check", check)
+    monkeypatch.setattr(fetch, "_pdf_text", pdf_mock)
+    monkeypatch.setattr(egress, "guarded_client", lambda **_kw: httpx.AsyncClient(transport=httpx.MockTransport(transport)))
+    monkeypatch.setattr(research_keys, "flag", lambda _name: True)
+
+    traces = {}
+    for style in ("", "primary"):
+        before = len(f.queries), len(opened), len(checked), len(f.deps.llm.calls)
+        initial = chat({**PARAMS, "mode": "deep", "level": "standard", "shape": "auto", "deep_style": style})
+        pending = pending_from(initial)
+        assert len(f.queries) == before[0] and len(opened) == before[1]
+        result = chat({**PARAMS, "mode": "auto", "deep_pending": pending, "deep_reply": "続けて"})
+        gather = gathers[-1]
+        source, = [s for s in gather.sources if s["url"] == entry]
+        receipt, = gather._fetch_attempts[source["key"]]
+        assert receipt.requested_url == entry
+        if delivery == "blocked":
+            assert receipt.status == "robots_denied" and receipt.final_url is None and not receipt.http_observations
+            assert len(opened) == before[1]
+        else:
+            assert receipt.status == "success" and receipt.final_url == final
+            assert receipt.acquisition_path == "http"
+            assert receipt.entity_sha256 == hashlib.sha256(raw).hexdigest()
+            assert receipt.extraction_sha256 == hashlib.sha256(text.encode()).hexdigest()
+            assert receipt.chars == len(text)
+        if delivery in ("blocked", "short"):
+            assert not gather._admitted_bodies and not gather.texts
+        else:
+            assert gather._admitted_bodies[source["key"]] == receipt and gather.texts[source["key"]] == text
+        if pdf:
+            assert receipt.versioned_delivery.identifier == "2601.01234" and receipt.versioned_delivery.version == 2
+        else:
+            assert receipt.versioned_delivery is None
+        r = result["meta"]["research"]
+        assert ("primary_intent" in r) is bool(style)
+        if style:
+            assert r["primary_intent"] == {"status": "unverified"}
+            assert "一次資料が根拠になっているかは未確認" in result["content"]
+        # None of the receipt-only transport metadata is visible in report, progress,
+        # prompts or source metadata; existing public source URLs still are.
+        serialized = repr(result) + repr(f.deps.llm.calls[before[3]:])
+        for secret in (receipt.extraction_sha256, receipt.entity_sha256, "receipt-only=transient"):
+            if secret:
+                assert secret not in serialized
+        assert "versioned_delivery" not in serialized
+        traces[style] = (sorted(f.queries[before[0]:]), opened[before[1]:], checked[before[2]:],
+                         len(f.deps.llm.calls) - before[3], r["budget"], r["search_calls"], r["stop"])
+        f.deps.web.queries.clear()
+    assert traces["primary"] == traces[""]
+    before = len(f.queries), len(opened), len(checked)
+    with confidential_scope():
+        locked = chat({**PARAMS, "mode": "auto", "deep_pending": pending, "deep_reply": "続けて",
+                       "code_project_path": "/synthetic"})
+    assert (len(f.queries), len(opened), len(checked)) == before
+    assert "primary_intent" not in locked["meta"]["research"]
