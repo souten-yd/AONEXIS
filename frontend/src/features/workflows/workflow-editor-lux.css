@@ -1,0 +1,7 @@
+/* Workflows の編集画面の PC（1360px〜）の見た目だけ。キャンバスの操作・並びのロジックには触らない。
+   小さな地図を暗い面に合わせ、「ノードを追加」のボタンと重ならない位置へ寄せる。 */
+@media (min-width: 1360px) {
+  .react-flow__panel.react-flow__minimap { right: 68px; bottom: 9px; border-radius: var(--lx-r-ctl, 10px); overflow: hidden; border: 1px solid var(--lx-line, rgb(0 0 0 / .12)); box-shadow: var(--lx-shadow-1, none); }
+  .dark .react-flow { --xy-minimap-background-color: var(--lx-bg-1, #12151b); --xy-minimap-mask-background-color-props: rgb(255 255 255 / .06); }
+  .dark .react-flow__minimap-node { opacity: .9; }
+}
