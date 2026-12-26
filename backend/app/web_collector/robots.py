@@ -117,7 +117,7 @@ def _matches(pattern: str, path: str) -> bool:
     return not end or (path.endswith(rest[-1]) and len(path) - len(rest[-1]) >= at)
 
 
-_FIELD = re.compile(r"(?:(user[- ]?agent)|(dis{1,2}al{1,2}ow|diasllow|disallaw)|(allow)|(crawl[- ]delay))(?:\s*:|\s)\s*(.*)", re.I)
+_FIELD = re.compile(r"(?:(user[- ]?agent)|(dis{1,2}al{1,2}ow|diasllow|disallaw)|(allow)|(crawl[- ]delay)|(request[- ]rate)|(visit[- ]time))(?:\s*:|\s)\s*(.*)", re.I)
 SITE_WIDE = frozenset({"sitemap", "sitemaps", "site-map", "host"})       # サイト全体の項目。組を区切らない
 
 
@@ -126,7 +126,7 @@ def fields(text: str) -> Iterator[tuple[str, str]]:
     for raw in text.removeprefix("\ufeff").splitlines():
         line = raw.split("#", 1)[0].strip()
         if match := _FIELD.fullmatch(line):
-            yield next(key for key, hit in zip(("user-agent", "disallow", "allow", "crawl-delay"), match.groups()) if hit), match[5]
+            yield next(key for key, hit in zip(("user-agent", "disallow", "allow", "crawl-delay", "request-rate", "visit-time"), match.groups()) if hit), match[7]
         elif ":" in line:
             key, value = line.split(":", 1)
             yield key.strip().casefold(), value.strip()
@@ -153,7 +153,7 @@ def _mine(text: str, agent: str) -> list[tuple[str, str]]:
             reading_agents = True
         elif key not in SITE_WIDE:
             reading_agents = False
-            if value:                    # 空の Disallow は何も禁じない
+            if value or key in {"crawl-delay", "request-rate", "visit-time"}:  # 空の Disallow は何も禁じない。時刻・間隔は空でも検査する
                 rules.append((key, value))
     if agents or rules:
         groups.append((agents, rules))
@@ -181,14 +181,16 @@ def allowed(text: str, path: str, agent: str = AGENT) -> bool:
     return _allows(_mine(text, agent), path)
 
 
-def _delay(key: str, value: str) -> float:
-    """求められている間隔（秒）。`Crawl-delay: 5` と、`Request-rate: 1/2m`（回数 / 時間）。読めない値は 0。"""
+def _delay(key: str, value: str) -> float | None:
+    """求められている間隔（秒）。非標準の時間制約を安全に読めないときは None。無関係な項目は 0。"""
+    if key == "visit-time":
+        return None  # 時間帯に従った巡回は未対応。無制限と解釈しない。
     if key == "request-rate":
-        m = re.fullmatch(r"(\d{1,6})\s*/\s*(\d{1,6})\s*([smh]?)(?:\s.*)?", value.lower())
-        return int(m[2]) * {"m": 60, "h": 3600}.get(m[3], 1) / int(m[1]) if m and int(m[1]) else 0.0
-    if key != "crawl-delay" or not re.fullmatch(r"\d{1,6}(?:\.\d{1,6})?", value):
+        m = re.fullmatch(r"(\d{1,6})\s*/\s*(\d{1,6})\s*([smh]?)", value.lower())
+        return int(m[2]) * {"m": 60, "h": 3600}.get(m[3], 1) / int(m[1]) if m and int(m[1]) and int(m[2]) else None
+    if key != "crawl-delay":
         return 0.0
-    return float(value)
+    return float(value) if re.fullmatch(r"\d{1,6}(?:\.\d{1,6})?", value) else None
 
 
 def _known(origin: str) -> _Hit | None:
@@ -324,13 +326,17 @@ async def verdict(url: str, *, policy: egress.Policy | None = None, timeout: flo
         why = down or f"robots.txt を確かめられませんでした（{f'HTTP {status}' if status else 'つながりません'}）"
         return Verdict(may, "unknown", why, FORCED_DELAY_S if may else 0.0, mode, fetched=fetched)
     rules = _mine(body, agent)
-    delay = max((_delay(k, v) for k, v in rules), default=0.0)
+    timing = [(k, _delay(k, v)) for k, v in rules]
+    delay = max((d for _, d in timing if d is not None), default=0.0)
+    unknown_timing = next((k for k, d in timing if d is None), None)
     sitemaps = tuple(v for k, v in fields(body) if k in ("sitemap", "sitemaps", "site-map") and v)[:20]
     why = ""
     if not _allows(rules, path_of(url)):
         why = f"robots.txt が {(urlsplit(url).path or '/')[:200]} の取得を断っています"
     elif any(k == "content-signal" and re.search(r"\bai-input\s*=\s*no\b", v, re.I) for k, v in rules):
         why = "robots.txt が、AI に読ませることを断っています（Content-Signal: ai-input=no）"
+    elif unknown_timing is not None:
+        why = f"robots.txt の時間制約（{unknown_timing}）を確かめられないため巡回しません"
     elif delay > MAX_DELAY_S:
         why = f"robots.txt が {delay:g} 秒おきの取得を求めています（長すぎるので巡回しません）"
     if not why:

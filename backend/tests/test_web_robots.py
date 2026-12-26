@@ -83,6 +83,33 @@ def test_delay_rate_and_sitemaps():
     assert ask("https://a.test/x", body="Sitemap: https://a.test/s.xml\nUser-agent: *\nDisallow: /y").sitemaps == ("https://a.test/s.xml",)
 
 
+@pytest.mark.parametrize("directive", [
+    "Visit-time: 0600-0800", "Request-rate: 1/5 0600-0800", "Crawl-delay: -5",
+    "Request-rate: 0/5", "Request-rate: 1/0", "Crawl-delay: abc",
+    "Crawl-delay:", "Visit-time:", "Request-rate: 1/3w",
+])
+def test_unsupported_crawl_timing_is_not_unrestricted(directive):
+    body = "User-agent: *\n" + directive
+    seen = ask("https://a.test/x", body=body)
+    assert not seen.allowed and seen.robots == "denied" and "時間制約" in seen.reason
+    # 1 ページずつの読み取りは既存方針のまま。
+    assert read("https://a.test/x", body=body)
+
+
+def test_crawl_timing_uses_selected_groups_and_site_mode_only():
+    body = "User-agent: *\nCrawl-delay: 8\nUser-agent: OtherBot\nDisallow: /\nUser-agent: *\nVisit-time: 0600-0800"
+    assert not ask("https://a.test/x", body=body).allowed
+    assert ask("https://b.test/x", body=body + "\nUser-agent: ControlDeck-WebCollector\nCrawl-delay: 2").delay == 2
+    robots.set_read_disallowed(True)
+    assert not ask("https://a.test/x", body=body).allowed
+    site_policy.set_mode("a.test", "allow", by="u")
+    seen = ask("https://a.test/x", body=body)
+    assert seen.allowed and seen.robots == "denied" and seen.reason and seen.delay >= robots.FORCED_DELAY_S
+    site_policy.set_mode("a.test", "deny", by="u")
+    calls: list = []
+    assert not ask("https://a.test/x", body=body, calls=calls).allowed and calls == []
+
+
 def test_wildcards_do_not_get_slow():
     """相手の書いた規則で遅くならない（正規表現なら指数・多項式に遅くなる形）。"""
     import time
