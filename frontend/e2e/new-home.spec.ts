@@ -7,7 +7,7 @@
 // 根拠: docs/design-home-redesign.md 2・3・4・5.3・6・7 章（利用者の決定 2026-12-01）。API は要約とメトリクスを模擬（実体と開いて 1 分の間の呼び出しは home-summary-calls.spec.ts（新旧どちらの画面も））。
 //   画面写真: SHOTS_DIR を指定すると、見本 docs/ui-mock-home/shots と同じ組をそこへ撮る（コミットしない）。
 import { expect, test, type Page } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 import { attentionItems, mockNewHome, presetNewHome } from "./support/new-home-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
@@ -86,7 +86,8 @@ for (const [w, h] of SIZES) for (const scheme of ["light", "dark"] as const) for
     await expect(page.getByTestId("home-digest")).toBeVisible();
     await expect(page.getByTestId("home-lead")).toBeVisible();
     await expect(page.getByTestId("home-rows")).toBeVisible();
-    await expect(page.getByTestId("home-system").getByTestId("home-month-cost")).toContainText("1,120");   // 今月の電気代は既定で出す（2026-12-01 利用者「月の累計費用を出して」）
+    if (await serverIsMac(page)) await expect(page.getByTestId("home-month-cost")).toHaveCount(0);   // Mac は電力を読めないので、電気代を出さない（ほかの確認は同じ）
+    else await expect(page.getByTestId("home-system").getByTestId("home-month-cost")).toContainText("1,120");   // 今月の電気代は既定で出す（2026-12-01 利用者「月の累計費用を出して」）
     await expect(page.getByTestId("home-system").getByTestId("home-net-speed")).toContainText("↓");   // 通信の速さは既定で出す（2026-12-01 利用者「ダウンロードスピードとかも出して」）
     await expect(page.getByTestId("home-ai-month-cost")).toHaveCount(expert ? 1 : 0);   // 外部 AI の今月の費用はエキスパートだけ
     if (expert) {   // GPU の補足はまとまりごとの行に分ける（2026-12-02 iPhone で「LLM 今日」だけが次の行へ落ちて崩れて見えた）
@@ -288,7 +289,9 @@ test("新しいホーム: 要対応は普段の表示でも × で閉じられ�
     expect(await clipped(page)).toEqual([]);
     expect(await underButtons(page)).toEqual([]);
   }
-  await page.getByRole("button", { name: /を閉じる/ }).click();
+  // 指で押せる広さ（見た目の 28px の外、上 6px・右 8px を押しても閉じる）
+  const x = (await page.getByRole("button", { name: /を閉じる/ }).boundingBox())!;
+  await page.mouse.click(x.x + x.width + 8, x.y - 6);
   await expect.poll(() => sent).toEqual([{ key: "skill:sg-abc:1" }]);
 });
 
