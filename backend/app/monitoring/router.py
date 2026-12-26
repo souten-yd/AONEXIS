@@ -326,6 +326,9 @@ def metrics_history(
                     "vram_percent": _vram_pct(s),
                     "net_rx_bps": s["io"]["net_rx_bps"],
                     "net_tx_bps": s["io"]["net_tx_bps"],
+                    # 残している平均には無い 2 つ（ホームの「流れ」が、開いた直後の線に使う）
+                    "disk_bps": s["io"].get("disk_read_bps", 0) + s["io"].get("disk_write_bps", 0),
+                    "power_watts": _power_watts(s),
                 }
             )
         samples.reverse()
@@ -364,6 +367,14 @@ def _stored(db, model, since: datetime, until: datetime | None = None) -> list[d
         }
         for r in db.execute(query).scalars()
     ]
+
+
+def _power_watts(s: dict) -> float | None:
+    """電源の出力の実測。読めないときは見積り。"""
+    power = s.get("power") or {}
+    if power.get("available") and power.get("output_power_w") is not None:
+        return power["output_power_w"]
+    return power.get("total_watts_estimated")
 
 
 def _vram_pct(s: dict) -> float | None:

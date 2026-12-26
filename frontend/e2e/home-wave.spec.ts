@@ -78,3 +78,20 @@ test("ホームの線: 起動し直した直後も、1 分平均が左の側を�
   expect(middle).toBeGreaterThan(8);
   expect(middle).toBeLessThan(16);      // 1 分ごとの点が 1 分の間隔で並ぶ（生の値に押されて詰まらない）
 });
+
+test("ホームの流れ: 開いた直後から、4 つの線が左の端まで埋まる", async ({ page, context }) => {
+  // 根拠: 2026-12-26 の目視。横の位置を時刻で決めたら、開いてから 4 分のあいだ、線が右の端の数点だけになった
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await open(page, (now) => Array.from({ length: 150 }, (_, i) => ({ ...sample(now - (150 - i) * 2000), gpu_percent: 30, net_rx_bps: 1000, disk_bps: 500, power_watts: 90 })));
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  const lines = page.getByTestId("home-flow").locator(".hm-spark .line");
+  await expect(lines).toHaveCount(4);
+  const xs = () => lines.evaluateAll((els) => els.map((el) => [...(el.getAttribute("d") ?? "").matchAll(/[ML]([-\d.]+) /g)].map((m) => Number(m[1]))));
+  await expect.poll(async () => Math.max(...(await xs()).map((x) => x[0] ?? 100))).toBeLessThan(3);
+  for (const x of await xs()) {
+    expect(x[x.length - 1]).toBe(100);
+    expect(x.length).toBeGreaterThan(80);
+    expect(Math.max(...x.slice(1).map((v, i) => v - x[i])), "途中に穴が無い").toBeLessThan(5);
+  }
+});

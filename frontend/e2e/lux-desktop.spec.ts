@@ -99,6 +99,8 @@ test("Home の流れ: 電力を読めない機械では「メモリ」、読め�
     await page.setViewportSize({ width: 1920, height: 1080 });
     await presetNewHome(page, { theme: "dark", motion: "calm", celebrate: false });
     await mockNewHome(page, { attention: [] }, { everyMs: 500, make });
+    // 開く前の分も同じ機械の物にする（試験を流す PC の実測を混ぜない）
+    await page.route("**/api/v1/system/metrics/history**", (route) => route.fulfill({ json: { resolution: "raw", samples: Array.from({ length: 60 }, (_, i) => ({ timestamp: new Date(Date.now() - (62 - i) * 2000).toISOString(), cpu_percent: 5, memory_percent: 40, gpu_percent: 3, vram_percent: 0, net_rx_bps: 0, net_tx_bps: 0, disk_bps: 0, power_watts: shown === "電力" ? 90 : null })) } }));
     await page.goto("/");
     await page.waitForTimeout(3000);
     await expect(flow.locator("svg.hm-spark"), name).toHaveCount(4);

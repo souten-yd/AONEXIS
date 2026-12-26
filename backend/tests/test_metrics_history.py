@@ -110,7 +110,8 @@ def test_metrics_history_keeps_raw_resolution_for_full_day(admin_client, monkeyp
         "cpu": {"percent": 12},
         "memory": {"percent": 34},
         "gpu": None,
-        "io": {"net_rx_bps": 56, "net_tx_bps": 78},
+        "io": {"net_rx_bps": 56, "net_tx_bps": 78, "disk_read_bps": 9, "disk_write_bps": 1},
+        "power": {"available": True, "output_power_w": 61.5, "total_watts_estimated": 80},
     }
     monkeypatch.setattr(router.collector, "history", [sample])
 
@@ -127,9 +128,16 @@ def test_metrics_history_keeps_raw_resolution_for_full_day(admin_client, monkeyp
                 "vram_percent": None,
                 "net_rx_bps": 56,
                 "net_tx_bps": 78,
+                "disk_bps": 10,
+                "power_watts": 61.5,
             }
         ],
     }
+    # 電源の実測が読めない機械では見積り、それも無ければ空（0 W とは言わない）
+    sample["power"] = {"available": False, "output_power_w": None, "total_watts_estimated": 80}
+    assert admin_client.get("/api/v1/system/metrics/history?minutes=1440").json()["samples"][0]["power_watts"] == 80
+    sample["power"] = None
+    assert admin_client.get("/api/v1/system/metrics/history?minutes=1440").json()["samples"][0]["power_watts"] is None
 
 
 def test_metrics_history_fills_the_part_before_a_restart_with_minutes(admin_client, monkeypatch):
