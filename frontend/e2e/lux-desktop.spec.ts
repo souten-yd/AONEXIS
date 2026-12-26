@@ -88,6 +88,27 @@ test("Home: 携帯では包みが消え、次の一手・目盛りは出ない�
   await shot(page, "home-390-dark");
 });
 
+test("Home の流れ: 電力を読めない機械では「メモリ」、読める機械では「電力」（1 回読めないだけでは替えない）", async ({ page, context }) => {
+  // 2026-12-26: Mac では電力を読めず、「電力 — W」と平らな線が残っていた
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const flow = page.getByTestId("home-flow");
+  const without = () => { const s = snapshot(); return { ...s, power: { ...s.power, available: false, output_power_w: null, total_watts_estimated: null } } as unknown as ReturnType<typeof snapshot>; };
+  for (const [name, make, shown, hidden] of [["読めない", without, "メモリ", "電力"], ["途中で 1 回だけ読めない", (i: number) => (i === 2 ? without() : snapshot()), "電力", "メモリ"]] as const) {
+    await page.unrouteAll({ behavior: "ignoreErrors" });
+    await page.setViewportSize({ width: 1920, height: 1080 });
+    await presetNewHome(page, { theme: "dark", motion: "calm", celebrate: false });
+    await mockNewHome(page, { attention: [] }, { everyMs: 500, make });
+    await page.goto("/");
+    await page.waitForTimeout(3000);
+    await expect(flow.locator("svg.hm-spark"), name).toHaveCount(4);
+    await expect(flow.getByText(shown, { exact: true }), name).toBeVisible();
+    await expect(flow.getByText(hidden, { exact: true }), name).toHaveCount(0);
+    if (shown === "メモリ") await expect(flow).toContainText("52 / 128 GB");
+    expect(await noOverflow(page)).toBe(true);
+  }
+});
+
 test("Ctrl+K: 選んだ行の印が行から行へ動き、Esc で閉じる（PC）。広い Home には流れの区画が出る", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
