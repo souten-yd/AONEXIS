@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 export interface ExecutionNodeRun {
   id: number;
@@ -61,10 +61,13 @@ export function ExecutionNodeRuns({
   statusClass: Record<string, string>;
 }) {
   const [selectedId, setSelectedId] = useState<number | null>(runs[0]?.id ?? null);
-  useEffect(() => {
-    if (selectedId === null || !runs.some((run) => run.id === selectedId)) setSelectedId(runs[0]?.id ?? null);
-  }, [runs, selectedId]);
+  // 仮の一覧から本物の一覧へ替わると番号も替わるので、選んだノードを名前で引き継ぐ
+  const selectedNode = useRef<string | null>(null);
   const selected = runs.find((run) => run.id === selectedId) ?? null;
+  useEffect(() => {
+    if (selected) selectedNode.current = selected.node_id;
+    else setSelectedId((runs.find((run) => run.node_id === selectedNode.current) ?? runs[0])?.id ?? null);
+  }, [runs, selected]);
   const timeline = useMemo(() => {
     const points = runs.flatMap((run) => [Date.parse(run.started_at ?? ""), Date.parse(run.finished_at ?? run.started_at ?? "")]).filter(Number.isFinite);
     const start = points.length ? Math.min(...points) : 0;

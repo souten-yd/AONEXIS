@@ -2323,7 +2323,8 @@ function ExecutionsSheet({ workflowId, onClose }: { workflowId: number; onClose:
           </div>
           {detail.error && <p className="rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-950/40 dark:text-red-400">{detail.error}</p>}
           <ExecutionNodeRuns runs={nodeRuns ?? Object.entries(detail.context).map(([node_id, row], index) => ({
-            id: index, node_id, node_type: "", status: row.status, outputs: row.output,
+            // 仮の番号は負にする。本物の番号（1〜）と重なると、読み込みの間に選んだノードが別のノードに替わる
+            id: -1 - index, node_id, node_type: "", status: row.status, outputs: row.output,
             resolved_inputs: {}, error: { message: row.error }, logs: [], artifacts: [],
             started_at: null, finished_at: null, elapsed_ms: null, attempt: 0, retry_count: 0,
             token_usage: {}, input_size: 0, output_size: 0, cache_source: "",
