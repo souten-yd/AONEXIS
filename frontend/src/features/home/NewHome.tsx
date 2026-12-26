@@ -12,6 +12,7 @@ import { ActivityCard } from "./ActivityCard";
 import { AttentionCard } from "./AttentionCard";
 import { GpuCard } from "./GpuCard";
 import { NewsCard } from "./NewsCard";
+import { NextCard } from "./NextCard";
 import { StatusBand } from "./StatusBand";
 import { SystemCard } from "./SystemCard";
 import { usePauseWhenHidden } from "./useHomeLive";
@@ -40,11 +41,12 @@ export default function NewHomePage() {
       <PageHeader title="Home" className="mb-0" actions={<><LiveState /><ExpertSwitch /></>} />
       <div className="hm-home" data-state={state === "loading" ? "idle" : state} data-testid="home-grid">
         <StatusBand state={state as "attention" | "ok" | "idle" | "loading"} />
-        <GpuCard />
-        <SystemCard />
+        {/* 機械の今（GPU とシステム）は、PC では 1 枚の主役の盤にまとめる。それより狭い幅では包みは消え（display: contents）、前と同じ 2 枚のカード */}
+        <div className="hm-deck" data-testid="home-deck"><GpuCard /><SystemCard /></div>
         <AttentionCard />
         <NewsCard />
         <ActivityCard />
+        <NextCard />
       </div>
     </div>
   );

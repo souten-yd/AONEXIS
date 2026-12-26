@@ -25,6 +25,8 @@ import { TrashSheet } from "../features/knowledge/library/DeleteDocs";
 import { Library } from "../features/knowledge/library/Library";
 import { LibraryDocument } from "../features/knowledge/library/LibraryDocument";
 import { TranslateQueue, useTranslateQueue } from "../features/knowledge/TranslateQueue";
+import { KnowledgeOverview } from "../features/knowledge/KnowledgeOverview";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import type { LibraryCategory } from "../api/knowledge";
 import { parseMaterials } from "../api/materialKinds";
 
@@ -76,31 +78,43 @@ export default function KnowledgePage() {
   // ニュース（分野 news）は Noesis の取得が自動で管理する置き場なので出さない（2026-12-05 利用者「私が消せないように一覧に表示しないで」）
   const shown = (cols ?? []).filter((c) => c.shard !== "news");
 
-  return (
-    <div className={`mx-auto p-4 md:p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>
-      <PageHeader title="Knowledge" actions={<ExpertSwitch />} />
-      {!docRef && (
-        <SegmentedTabs className="mx-auto mb-4 max-w-3xl" value={tab} onChange={setTab} ariaLabel="Knowledge の入口"
-          tabs={([["find", "探す"], ["collections", "資料"], ["add", "入れる"], ...(queue.data?.items.length ? [["translate", `翻訳 ${queue.data.items.length}`]] : [])]) as unknown as readonly (readonly [Tab, string])[]} />
-      )}
-
+  // PC の姿（docs/design-lux-desktop.md）: 「探す」は作業の机（中央に探す列・脇に書庫の今）、「資料」は一覧＋詳細（幅 1360px〜）。それより狭い幅は前のまま。
+  const pc = useMediaQuery("(min-width: 1360px)");
+  const split = pc && tab === "collections";
+  const browse = (c: LibraryCategory) => patch({ tab: "collections", cat: writeCategories([c]), doc: null, view: null });
+  useEffect(() => {      // 一覧＋詳細では、Esc で詳細を閉じる（入力中・シートが開いている間は何もしない）
+    if (!split || !docRef) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector(".cd-overlay") || (e.target instanceof HTMLElement && e.target.closest("input, textarea, select, [contenteditable]"))) return;
+      patch({ doc: null });
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [split, docRef]);
+  const tabs = (!docRef || split) && (
+    <SegmentedTabs className={`lx-seg ${pc ? "w-fit min-w-80" : "mx-auto mb-4 max-w-3xl"}`} value={tab} onChange={setTab} ariaLabel="Knowledge の入口"
+      tabs={([["find", "探す"], ["collections", "資料"], ["add", "入れる"], ...(queue.data?.items.length ? [["translate", `翻訳 ${queue.data.items.length}`]] : [])]) as unknown as readonly (readonly [Tab, string])[]} />
+  );
+  const library = (
+    <Library categories={categories} onCategories={(c) => patch({ cat: writeCategories(c) }, true)} currentRef={split ? docRef : null}
+      onSearchAll={(q) => patch({ tab: null, q, kind: null, cat: null })}
+      onOpen={(ref) => patch({ doc: ref })} onManage={() => setTab("add")} />
+  );
+  const document_ = docRef && <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />;
+  const body = (
+    <>
       {tab === "translate" ? (
         <TranslateQueue onOpen={(ref) => patch({ tab: "collections", doc: ref })} />
       ) : tab === "find" ? (
-        <SearchHome onBrowse={(c) => patch({ tab: "collections", cat: writeCategories([c]), doc: null, view: null })} />
-      ) : docRef ? (
-        <LibraryDocument key={docRef} docRef={docRef} onBack={() => patch({ doc: null })} onOpen={(ref) => patch({ doc: ref })} />
-      ) : tab === "collections" ? (
-        <Library categories={categories} onCategories={(c) => patch({ cat: writeCategories(c) }, true)}
-          onSearchAll={(q) => patch({ tab: null, q, kind: null, cat: null })}
-          onOpen={(ref) => patch({ doc: ref })} onManage={() => setTab("add")} />
-      ) : null}
+        <SearchHome onBrowse={browse} />
+      ) : docRef ? document_ : tab === "collections" ? library : null}
 
       {manage && (
         <AddHome canEdit={can("workflows.edit")} collections={managed.filter((c) => c.category !== "conversation")}
           onOpenCollection={(name) => { setAddTo(name); }} onCreate={() => setCreating(true)}
           onCollect={(url) => { setCollect((c) => ({ url, n: (c?.n ?? 0) + 1 })); document.getElementById("web-collect")?.scrollIntoView({ block: "start", behavior: "smooth" }); }}
-          onBrowse={(c) => patch({ tab: "collections", cat: writeCategories([c]), doc: null, view: null })} />
+          onBrowse={browse} />
       )}
       {manage && <WebCollect preset={collect} />}
       {manage && (
@@ -123,6 +137,34 @@ export default function KnowledgePage() {
           )}
         </section>
       )}
+    </>
+  );
+
+  return (
+    <div data-testid="knowledge-page" data-layout={split ? "split" : pc && tab === "find" ? "desk" : "column"}
+      className={pc ? (split ? "flex h-full min-h-0 flex-col" : "") : `mx-auto p-4 md:p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>
+      <PageHeader title="Knowledge" actions={<ExpertSwitch />} />
+      {pc ? (
+        <>
+          {/* 入口の切り替えは、画面の上の細い帯に左寄せで置く（どの入口でも同じ位置） */}
+          {tabs && <div className="flex shrink-0 items-center border-b border-zinc-200/70 px-[var(--lx-pad)] py-2.5 dark:border-white/[0.07]">{tabs}</div>}
+          {split ? (
+            <div className="lx-split flex-1" data-testid="knowledge-split">
+              <div className="lx-split-list">{library}</div>
+              <div className="lx-split-detail" data-testid="knowledge-detail">
+                {document_ || <KnowledgeOverview variant="detail" onBrowse={(c) => patch({ cat: writeCategories([c]) }, true)} onOpen={(ref) => patch({ doc: ref })} onAdd={() => setTab("add")} />}
+              </div>
+            </div>
+          ) : tab === "find" ? (
+            <div className="lx-desk" data-side="">
+              <div className="lx-desk-main !max-w-[49rem]">{body}</div>
+              <aside className="lx-desk-side" aria-label="書庫の今"><KnowledgeOverview variant="side" onBrowse={browse} onAdd={() => setTab("add")} /></aside>
+            </div>
+          ) : (
+            <div className={`mx-auto p-6 ${tab === "collections" ? "max-w-6xl" : "max-w-3xl"}`}>{body}</div>
+          )}
+        </>
+      ) : <>{tabs}{body}</>}
 
       {addTo && <CollectionSheet name={addTo} initialTab="add" onClose={() => setAddTo(null)} />}
       {trashOpen && <TrashSheet onClose={() => { setTrashOpen(false); qc.invalidateQueries({ queryKey: ["knowledge"] }); }} />}

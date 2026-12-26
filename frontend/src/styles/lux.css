@@ -187,6 +187,7 @@
 .lx-stat > .v { font-size: 22px; font-weight: 500; letter-spacing: -.01em; line-height: 1.15; color: var(--lx-ink); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .lx-stat > .v small { font-size: .5em; font-weight: 500; letter-spacing: .02em; color: var(--lx-ink-3); margin-left: 2px; }
 .lx-stat[data-size="lg"] > .v { font-size: var(--lx-fs-display); font-weight: 300; letter-spacing: -.03em; line-height: 1; }
+.lx-stat[data-size="lg"] > .v small { font-size: .3em; letter-spacing: .04em; margin-left: 8px; }
 .lx-stat > .s { font-size: var(--lx-fs-micro); color: var(--lx-ink-3); font-variant-numeric: tabular-nums; }
 
 /* 札: 状態・種類・守りの印。色だけで伝えない（必ず言葉） */

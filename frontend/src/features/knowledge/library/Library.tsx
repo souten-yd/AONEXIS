@@ -32,17 +32,17 @@ const PER_PAGE = 50;
 const selectClass = "min-h-11 min-w-0 rounded-xl border border-zinc-300 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 const EMPTY_FILTERS = { section: "", assignee: "", year: "", publisher: "", status: "" };
 const COLUMNS: Record<LibraryCategory, string> = {
-  patent: "md:grid-cols-[10.5rem_minmax(0,1fr)_11rem_6rem]",
-  standard: "md:grid-cols-[13rem_minmax(0,1fr)_5rem_5.5rem]",
-  paper: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
-  book: "md:grid-cols-[minmax(0,1fr)_12rem_5rem_4.5rem]",
-  general: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
-  research: "md:grid-cols-[minmax(0,1fr)_9rem_6rem]",
-  lecture: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
-  code_ref: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
-  benchmark: "md:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  patent: "@2xl:grid-cols-[10.5rem_minmax(0,1fr)_11rem_6rem]",
+  standard: "@2xl:grid-cols-[13rem_minmax(0,1fr)_5rem_5.5rem]",
+  paper: "@2xl:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  book: "@2xl:grid-cols-[minmax(0,1fr)_12rem_5rem_4.5rem]",
+  general: "@2xl:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  research: "@2xl:grid-cols-[minmax(0,1fr)_9rem_6rem]",
+  lecture: "@2xl:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  code_ref: "@2xl:grid-cols-[minmax(0,1fr)_10rem_6rem]",
+  benchmark: "@2xl:grid-cols-[minmax(0,1fr)_10rem_6rem]",
 };
-const MIXED_COLUMNS = "md:grid-cols-[13rem_minmax(0,1fr)_10rem_6rem]";   // 複数の種類を選んだとき（種類の札・題名・出どころ・日付）
+const MIXED_COLUMNS = "@2xl:grid-cols-[13rem_minmax(0,1fr)_10rem_6rem]";   // 複数の種類を選んだとき（種類の札・題名・出どころ・日付）
 const MIXED_HEAD = ["種類・番号", "題名・要約", "置き場所・出どころ", "日付"];
 const HEAD: Record<LibraryCategory, string[]> = {
   patent: ["公報番号", "題名・要約", "出願人", "公開日"],
@@ -73,7 +73,9 @@ function useDebounced<T>(value: T, ms: number): T {
   return out;
 }
 
-export function Library({ categories, onCategories, onOpen, onManage, onSearchAll, fixed = false, actions, emptyText }: {
+export function Library({ categories, onCategories, onOpen, onManage, onSearchAll, fixed = false, actions, emptyText, currentRef = null }: {
+  /** 右に開いている資料（PC の一覧＋詳細）。その行に印を付ける */
+  currentRef?: string | null;
   /** 選んでいる種類（空＝資料の全部） */
   categories: LibraryCategory[];
   onCategories: (categories: LibraryCategory[]) => void;
@@ -233,13 +235,13 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
           onBroad={() => setBroad(true)} onClear={() => setFilters(EMPTY_FILTERS)} onCategories={onCategories} onManage={onManage}
           onAddStandard={addStandard ? () => setAdding(true) : undefined} onAddBook={addBook ? () => setAddingBook(true) : undefined} />
       ) : (
-        <div className={`overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm transition-opacity dark:border-zinc-800 dark:bg-zinc-900 ${isFetching ? "opacity-70" : ""}`}>
-          <div aria-hidden className={`hidden gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium text-zinc-500 md:grid dark:border-zinc-800 dark:bg-zinc-900/60 ${single ? COLUMNS[single] : MIXED_COLUMNS}`}>
+        <div className={`@container overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm transition-opacity dark:border-zinc-800 dark:bg-zinc-900 ${isFetching ? "opacity-70" : ""}`}>
+          <div aria-hidden className={`hidden gap-3 border-b border-zinc-200 bg-zinc-50 px-4 py-2 text-[11px] font-medium text-zinc-500 @2xl:grid dark:border-zinc-800 dark:bg-zinc-900/60 ${single ? COLUMNS[single] : MIXED_COLUMNS}`}>
             {(single ? HEAD[single] : MIXED_HEAD).map((h) => <span key={h}>{h}</span>)}
           </div>
           <ul data-testid="library-list" className="divide-y divide-zinc-100 dark:divide-zinc-800">
             {data.items.map((item) => (
-              <li key={item.ref} className="flex items-stretch [content-visibility:auto] [contain-intrinsic-size:auto_5rem]">
+              <li key={item.ref} data-current={item.ref === currentRef ? "" : undefined} className="relative flex items-stretch [content-visibility:auto] [contain-intrinsic-size:auto_5rem] data-[current]:bg-accent-500/[0.07] data-[current]:before:absolute data-[current]:before:inset-y-2.5 data-[current]:before:left-0 data-[current]:before:w-[3px] data-[current]:before:rounded-r data-[current]:before:bg-accent-500">
                 {selecting && item.origin === "noesis" && <span aria-hidden className="w-11 shrink-0" />}
                 {selecting && item.origin !== "noesis" && (
                   <label className="grid w-11 shrink-0 cursor-pointer place-items-center">
@@ -247,8 +249,8 @@ export function Library({ categories, onCategories, onOpen, onManage, onSearchAl
                       aria-label={`選ぶ: ${item.number} ${item.title_ja || item.title}`.trim()} />
                   </label>
                 )}
-                <button type="button" {...pressProps(item)} aria-label={`${item.number} ${item.title_ja || item.title}`.trim()}
-                  className={`grid min-w-0 flex-1 w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 md:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${single ? COLUMNS[single] : MIXED_COLUMNS}`}>
+                <button type="button" {...pressProps(item)} aria-current={item.ref === currentRef ? "true" : undefined} aria-label={`${item.number} ${item.title_ja || item.title}`.trim()}
+                  className={`grid min-w-0 flex-1 w-full grid-cols-1 gap-x-3 gap-y-1 px-4 py-3 text-left hover:bg-zinc-50 focus-visible:bg-zinc-50 @2xl:items-start dark:hover:bg-zinc-800/50 dark:focus-visible:bg-zinc-800/50 ${single ? COLUMNS[single] : MIXED_COLUMNS}`}>
                   {single ? <Row item={item} q={q} expert={expert} place={place} /> : <MixedRow item={item} q={q} expert={expert} place={place} />}
                 </button>
               </li>
@@ -407,11 +409,11 @@ function MixedRow({ item, q, expert, place }: { item: LibraryItem; q: string; ex
       <span className="flex min-w-0 items-center gap-2">
         <CategoryBadge category={item.category} />
         <span className="num min-w-0 font-mono text-xs text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{item.number}</span>
-        <span className="num ml-auto shrink-0 text-xs text-zinc-500 md:hidden">{date}</span>
+        <span className="num ml-auto shrink-0 text-xs text-zinc-500 @2xl:hidden">{date}</span>
       </span>
       {item.origin === "noesis" ? <NoesisBody item={item} q={q} /> : <Body item={item} q={q} />}
       <span className="min-w-0 truncate text-xs text-zinc-500">{item.origin === "noesis" ? item.source || dash : expert ? item.collection : item.source && item.source !== item.title ? item.source : place[item.collection] ?? item.collection}</span>
-      <span className="num hidden text-xs text-zinc-500 md:block">{date || dash}</span>
+      <span className="num hidden text-xs text-zinc-500 @2xl:block">{date || dash}</span>
     </>
   );
 }
@@ -433,13 +435,13 @@ function Row({ item, q, expert, place }: { item: LibraryItem; q: string; expert:
         <span className="flex min-w-0 items-center gap-2">
           <SectionBadge section={item.section} />
           <span className="num min-w-0 font-mono text-xs text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{item.number || "番号なし"}</span>
-          <span className="num ml-auto shrink-0 text-xs text-zinc-500 md:hidden">{item.date}</span>
+          <span className="num ml-auto shrink-0 text-xs text-zinc-500 @2xl:hidden">{item.date}</span>
         </span>
         <Body item={item} q={q} />
-        <span className="min-w-0 truncate text-xs text-zinc-600 md:whitespace-normal md:[overflow-wrap:anywhere] dark:text-zinc-400">
-          {item.assignees?.length ? <>{item.assignees[0]}{item.assignees.length > 1 && <span className="text-zinc-400"> ほか {item.assignees.length - 1}</span>}</> : <span className="hidden md:inline">{dash}</span>}
+        <span className="min-w-0 truncate text-xs text-zinc-600 @2xl:whitespace-normal @2xl:[overflow-wrap:anywhere] dark:text-zinc-400">
+          {item.assignees?.length ? <>{item.assignees[0]}{item.assignees.length > 1 && <span className="text-zinc-400"> ほか {item.assignees.length - 1}</span>}</> : <span className="hidden @2xl:inline">{dash}</span>}
         </span>
-        <span className="num hidden text-xs text-zinc-500 md:block">{item.date || dash}</span>
+        <span className="num hidden text-xs text-zinc-500 @2xl:block">{item.date || dash}</span>
       </>
     );
   }
@@ -449,13 +451,13 @@ function Row({ item, q, expert, place }: { item: LibraryItem; q: string; expert:
         <span className="flex min-w-0 items-center gap-2">
           {item.publisher && <span className="shrink-0 rounded-md bg-sky-100 px-1.5 py-0.5 text-[11px] font-bold text-sky-800 dark:bg-sky-500/20 dark:text-sky-200">{item.publisher}</span>}
           <span className="num min-w-0 font-mono text-xs text-zinc-700 [overflow-wrap:anywhere] dark:text-zinc-200">{item.number || "番号なし"}</span>
-          <span className="ml-auto flex shrink-0 items-center gap-2 md:hidden">
+          <span className="ml-auto flex shrink-0 items-center gap-2 @2xl:hidden">
             {item.revision && <span className="num text-xs text-zinc-500">版 {item.revision}</span>}<StatusBadge status={item.status} />
           </span>
         </span>
         <Body item={item} q={q} />
-        <span className="num hidden text-xs text-zinc-600 md:block dark:text-zinc-400">{item.revision || dash}</span>
-        <span className="hidden md:block"><StatusBadge status={item.status} /></span>
+        <span className="num hidden text-xs text-zinc-600 @2xl:block dark:text-zinc-400">{item.revision || dash}</span>
+        <span className="hidden @2xl:block"><StatusBadge status={item.status} /></span>
       </>
     );
   }
@@ -464,7 +466,7 @@ function Row({ item, q, expert, place }: { item: LibraryItem; q: string; expert:
     return (
       <>
         <Body item={item} q={q} />
-        <span className="min-w-0 truncate text-xs text-zinc-600 md:whitespace-normal md:[overflow-wrap:anywhere] dark:text-zinc-400">{by || <span className="hidden md:inline">{dash}</span>}</span>
+        <span className="min-w-0 truncate text-xs text-zinc-600 @2xl:whitespace-normal @2xl:[overflow-wrap:anywhere] dark:text-zinc-400">{by || <span className="hidden @2xl:inline">{dash}</span>}</span>
         <span className="num text-xs text-zinc-500">{item.year ?? dash}</span>
         <span className="num text-xs text-zinc-500">{item.chapters ? `${item.chapters} 章` : dash}</span>
       </>
@@ -483,7 +485,7 @@ function Row({ item, q, expert, place }: { item: LibraryItem; q: string; expert:
   return (
     <>
       <Body item={item} q={q} />
-      <span className="min-w-0 truncate text-xs text-zinc-500">{expert ? item.collection : item.source && item.source !== item.title ? item.source : <span className="hidden md:inline">{place[item.collection] ?? item.collection}</span>}</span>
+      <span className="min-w-0 truncate text-xs text-zinc-500">{expert ? item.collection : item.source && item.source !== item.title ? item.source : <span className="hidden @2xl:inline">{place[item.collection] ?? item.collection}</span>}</span>
       <span className="num text-xs text-zinc-500">{added}</span>
     </>
   );

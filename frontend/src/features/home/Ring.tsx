@@ -10,6 +10,8 @@ export function Ring({ gpu, vram, children }: { gpu: number | null; vram: number
     <div className="hm-ring-wrap" data-testid="home-ring">
       <span className="hm-halo" aria-hidden />
       <svg className="hm-ring" style={{ "--flow": `${Math.round(metricsFlowMs())}ms` } as CSSProperties} viewBox="0 0 120 120" role="img" aria-label={`GPU 使用率 ${gpu == null ? "なし" : `${Math.round(g)}%`}・VRAM ${vram == null ? "なし" : `${Math.round(v)}%`}`}>
+        {/* 目盛り（PC の盤だけ出す・静止）: 60 本 */}
+        <circle className="hm-tick" cx="60" cy="60" r="58.6" pathLength="120" aria-hidden />
         <circle className="hm-trk" cx="60" cy="60" r="52" />
         <circle className="hm-arc hm-a-gpu" cx="60" cy="60" r="52" pathLength="100" style={{ "--v": g.toFixed(1) } as CSSProperties} />
         <circle className="hm-trk" cx="60" cy="60" r="41" />
