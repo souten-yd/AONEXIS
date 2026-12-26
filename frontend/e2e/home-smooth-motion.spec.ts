@@ -27,7 +27,7 @@ async function sample(page: Page, ms: number): Promise<{ count: Series; arc: Ser
     const tick = (now: number) => {
       const t = now - t0;
       count.push({ t, v: parseFloat(cnt.textContent ?? "0") });
-      arc.push({ t, v: parseFloat(getComputedStyle(a).strokeDashoffset) });
+      arc.push({ t, v: parseFloat(getComputedStyle(a).strokeDashoffset.replace("calc(", "")) });      // 移り終わりの 1 コマだけ「calc(80px)」の形で返ることがある
       spark.push({ t, v: new DOMMatrixReadOnly(getComputedStyle(g).transform).m41 });
       if (t < dur) requestAnimationFrame(tick); else resolve({ count, arc, spark });
     };

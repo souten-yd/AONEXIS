@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6658 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6659 テスト（目的の未記入 7 ファイル）
 - E2E: 245 spec、681 テスト
 
 ## backend（backend/tests）
@@ -2891,6 +2891,7 @@
 - `test_unassigned_and_duplicate_api_are_reported`
 - `test_stale_known_gap_and_stale_patterns_fail`
 - `test_a_known_gap_does_not_fail_when_it_still_applies`
+- `test_private_addon_on_the_owners_pc_is_not_a_drift`
 - `test_every_group_is_known_and_features_are_unique`
 - `test_screens_come_from_the_route_table_with_navigation_names`
 - `test_feature_map_api_requires_admin_and_matches_the_data`
@@ -11341,7 +11342,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 798・試験 7339・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
+- 試験ファイル 798・試験 7340・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
 - 対象が消えた試験（統廃合の候補）: 211 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11570,7 +11571,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 13 | 28 |
+| `features-registry` | 13 | 29 |
 | `files` | 5 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |

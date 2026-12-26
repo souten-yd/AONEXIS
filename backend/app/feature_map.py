@@ -402,7 +402,9 @@ def collect_screens() -> list[dict]:
 def collect_registry() -> list[str]:
     from app.features.registry import FEATURES as REGISTRY
 
-    return sorted(REGISTRY)
+    # 持ち主の PC にだけ現れる非公開の拡張機能（private_catalog.py）は数えない。公開のこの地図に名前を書けないので、
+    # 数えると持ち主の画面でだけ「機能マップにずれ」と出る
+    return sorted(name for name, spec in REGISTRY.items() if not spec.get("private_repo"))
 
 
 def _test_features(text: str) -> dict[str, int]:

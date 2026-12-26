@@ -182,7 +182,10 @@ for (const width of [1280, 320]) {
       await expect(page).toHaveURL(/v=features/);
       await expect(page.getByTestId("feature-overview")).toBeVisible({ timeout: 30_000 });
       expect(Number(await page.getByTestId("feature-total").innerText())).toBeGreaterThan(20);
-      await expect(page.getByTestId("feature-ok")).toBeVisible();                              // どの API・画面も機能に属している
+      // どの API・画面・ファイルも機能に属している。落ちたときに「何が」外れているかを先に出す（画面の印だけでは直せない）
+      const drift = (await (await page.request.get("/api/v1/feature-map")).json()) as { problems: { target: string; check: string; detail: string; known: boolean }[] };
+      expect(drift.problems.filter((p) => !p.known)).toEqual([]);
+      await expect(page.getByTestId("feature-ok")).toBeVisible();
       await noOverflow(page, width);
       await page.waitForTimeout(400);
       await shot("features");
