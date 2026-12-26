@@ -1,5 +1,6 @@
 """Legacy primary research intent travels through chat/plan without changing the budget or providers."""
 import asyncio
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -29,7 +30,9 @@ PARAMS = {"base_url": "http://127.0.0.1:19999", "model": "fixture", "deep_source
 @pytest.fixture
 def fake_dependencies(monkeypatch):
     """Actual chat/router/engine, synthetic LLM/search and suppressed runtime transitions."""
-    llm, web = FakeLlm(gaps=[]), FakeWeb(count=1)
+    llm = FakeLlm(gaps=[])
+    # The synthetic URL is keyed by query, not by completion order of concurrent tasks.
+    web = FakeWeb(count=1, urls=lambda query: [f"https://{hashlib.sha256(query.encode()).hexdigest()[:16]}.test/"])
     calls = []
 
     async def llm_mock(messages, *_args, max_tokens, response_format=None, **_kwargs):
@@ -114,7 +117,7 @@ def test_chat_flag_only_same_shape_budget_calls_and_queries(fake_dependencies):
     assert "primary_intent" not in control["meta"]["research"]
     assert primary["meta"]["research"]["primary_intent"] == {"status": "unverified"}
     assert f.calls[-1][1] is True and f.calls[-1][3] == budgets
-    assert f.web.queries == web and len(f.web.pages) == pages and len(f.llm.calls) == model_count
+    assert sorted(f.web.queries) == sorted(web) and len(f.web.pages) == pages and len(f.llm.calls) == model_count
     for key in ("search_calls", "llm", "stop", "coverage", "citation_metrics", "budget"):
         assert primary["meta"]["research"][key] == control["meta"]["research"][key]
     notice, text = primary["content"].split("\n\n", 1)
@@ -123,7 +126,7 @@ def test_chat_flag_only_same_shape_budget_calls_and_queries(fake_dependencies):
     def drop_ref(report):
         return re.sub(r"\[R\d+\]", "[R]", report)
 
-    assert drop_ref(text) == drop_ref(control["content"])
+    assert sorted(drop_ref(text).splitlines()) == sorted(drop_ref(control["content"]).splitlines())
 
 
 @pytest.mark.parametrize("mode,level,expected", [
@@ -310,7 +313,7 @@ def test_primary_route_both_search_windows(window, selected_window, monkeypatch)
         assert r["budget"]["level"] == "standard" and r["budget"]["shape"] == "table"
         assert {s["source"] for s in result["meta"]["sources"]} == ({"RustXNG"} if window == "rustxng" else {"web"})
         assert set(f.resolved[n_resolved:]) == set(f.started[n_started:]) == {window}
-        measured[style] = (f.queries[n_queries:], r["search_calls"], r["budget"], r["stop"],
+        measured[style] = (sorted(f.queries[n_queries:]), r["search_calls"], r["budget"], r["stop"],
                            len(f.deps.web.pages) - n_pages, len(f.deps.llm.calls) - n_llm)
         f.deps.web.queries.clear()
         f.deps.web.pages.clear()
