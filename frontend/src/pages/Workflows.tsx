@@ -8,7 +8,7 @@ import { IconBookOpen, IconDots, IconPlay, IconPlus } from "../components/icons"
 import { DEFAULT_DEFINITION } from "../features/workflows/nodeTypes";
 import { PageHeader } from "../components/PageHeader";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { usePc } from "../features/lux/kit";
+import { usePc } from "../features/lux/pc";
 
 const WorkflowEditor = lazy(() => import("../features/workflows/WorkflowEditor"));
 const SampleBook = lazy(() => import("../features/workflows/SampleBook"));

@@ -21,7 +21,7 @@ import { AddAppSheet } from "../features/apps/AddAppSheet";
 import type { ManagedApp } from "../types";
 import { PageHeader } from "../components/PageHeader";
 import { appFacts, canRunSystemdAction, formatStartedAt } from "../features/apps/appView";
-import { usePc } from "../features/lux/kit";
+import { usePc } from "../features/lux/pc";
 
 /** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
 const AppsDesk = lazy(() => import("../features/apps/AppsDesk"));

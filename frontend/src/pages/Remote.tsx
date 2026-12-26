@@ -6,14 +6,15 @@ import { BottomSheet, ConfirmDialog, EmptyState, IconButton, Skeleton } from "..
 import { IconPlus, IconTrash } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { useMeta } from "../api/hooks";
-import { Link, useSearchParams } from "react-router-dom";
+import { useSearchParams } from "react-router-dom";
 import { PROTO_LABEL, type Connection, type RemoteStatus } from "../features/remote/remoteTypes";
-import { usePc } from "../features/lux/kit";
+import { usePc } from "../features/lux/pc";
 
 
 const RemoteViewer = lazy(() => import("../features/remote/RemoteViewer"));
 /** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
 const RemoteDesk = lazy(() => import("../features/remote/RemoteDesk"));
+const RemoteOff = lazy(() => import("../features/remote/RemoteOff"));
 
 /** 設定でオフのとき（meta の enabled_features に "remote-desktop" が無い）は、画面の中身を出さない。 */
 export default function RemotePage() {
@@ -21,17 +22,7 @@ export default function RemotePage() {
   const pc = usePc();
   if (isLoading) return <div className="p-6 text-sm text-zinc-400">読み込み中...</div>;
   if (!(meta?.enabled_features ?? []).includes("remote-desktop")) {
-    if (pc) return (
-      <div className="lb-void" data-testid="remote-disabled">
-        <PageHeader title="Remote Desktop" />
-        <div className="lx-empty lx-enter">
-          <p className="lx-empty-t">リモートデスクトップは切ってあります</p>
-          <p role="status" data-remote-disabled className="lx-empty-d">リモートデスクトップは無効です（設定で有効にできます）</p>
-          <div className="lx-empty-acts"><Link className="lx-btn" data-primary="" to="/settings/machine">設定を開く</Link></div>
-          <ul className="lx-empty-can"><li>この PC の画面を、ブラウザからそのまま操作</li><li>ほかの機械へ RDP・VNC・SSH でつなぐ</li><li>切っている間は、この PC のリモートデスクトップのサーバーも止まります</li></ul>
-        </div>
-      </div>
-    );
+    if (pc) return <Suspense fallback={null}><RemoteOff /></Suspense>;
     return (
       <div className="mx-auto max-w-3xl p-4 md:p-6">
         <PageHeader title="Remote Desktop" />

@@ -2,7 +2,7 @@ import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { DEFAULT_PREFS, relativeTime, useNewsItems, useNewsPrefs, useReader, useReaderAction, type NewsItem, type ReaderBlock, type ReaderPage } from "../api/news";
 import { ArticleLink } from "../features/news/ArticleLink";
-import { usePc } from "../features/lux/kit";
+import { usePc } from "../features/lux/pc";
 import "../features/news/news-desk.css";
 import { newsRootProps } from "../features/news/newsTheme";
 import "../styles/news.css";

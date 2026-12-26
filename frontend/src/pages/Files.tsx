@@ -11,7 +11,7 @@ import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
 import { UrlSaveDialog, UrlSaveList } from "../features/files/UrlSaves";
 
 import { ARCHIVE_EXT, FilePreview, TEXT_EXT, isPreviewable, type Entry, type Preset } from "../features/files/fileView";
-import { usePc } from "../features/lux/kit";
+import { usePc } from "../features/lux/pc";
 
 const TextEditor = lazy(() => import("../features/files/TextEditor"));
 /** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */

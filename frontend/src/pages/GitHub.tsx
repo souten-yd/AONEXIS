@@ -8,7 +8,7 @@ import { BottomSheet, ConfirmDialog, EmptyState, IconButton, Skeleton, primaryBu
 import { IconPlus, IconTrash } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { timeAgo, type LogEntry, type Repo } from "../features/github/repo";
-import { usePc } from "../features/lux/kit";
+import { usePc } from "../features/lux/pc";
 
 /** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
 const GitHubDesk = lazy(() => import("../features/github/GitHubDesk"));

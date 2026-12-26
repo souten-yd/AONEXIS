@@ -8,7 +8,7 @@ import { useAuth, useToasts } from "../stores";
 import { CheckResultView, SiteAdder } from "../features/news/NewsSourceTools";
 import { FeedMaker } from "../features/news/FeedMaker";
 import { PresetPanel } from "../features/news/NewsPresetPanel";
-import { usePc } from "../features/lux/kit";
+import { usePc } from "../features/lux/pc";
 import "../features/news/news-desk.css";
 import { INTERVAL_CHOICES, STATE_LABEL, failRate, intervalLabel, stateOf, type SourceState } from "../features/news/sourceUtil";
 

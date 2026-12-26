@@ -2,12 +2,10 @@
  *  PC（幅 1360px〜）の姿でだけ使う。携帯と 1360px 未満は、各画面の前の並びのまま。 */
 import { useEffect, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { IconChevronRight } from "../../components/icons";
 import "./kit.css";
 
-/** 一覧＋詳細・机の PC の姿に切り替える幅（docs/design-lux-desktop.md 6 章）。 */
-export const usePc = () => useMediaQuery("(min-width: 1360px)");
+export { usePc } from "./pc";
 
 /** Esc で詳細を閉じる（入力中・シートが開いている間は何もしない）。 */
 export function useEscape(active: boolean, onEscape: () => void) {
