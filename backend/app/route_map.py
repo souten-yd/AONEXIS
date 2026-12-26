@@ -1226,7 +1226,7 @@ ROUTES: tuple[Route, ...] = (
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
     Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）", ("auth",),
           _o("models_mgmt/node_ops.py"), "notify", kinds=("node_alert",)),
-    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。管理者へ）", ("auth",),
+    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
           _o("addons/health.py"), "notify", "文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない", kinds=("addon_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),

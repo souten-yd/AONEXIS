@@ -595,7 +595,7 @@ flowchart LR
 | `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | `approval` | `backend/app/news/digest.py` |  |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） | 通知の入口（notify_event） | notify | モデルの読み込みの失敗（管理者） | `auth` | `backend/app/models_mgmt/gateway.py` |  |
 | `notify-node` | backend（FastAPI） | 通知の入口（notify_event） | notify | 推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ） | `auth` | `backend/app/models_mgmt/node_ops.py` |  |
-| `notify-addon` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。管理者へ） | `auth` | `backend/app/addons/health.py` | 文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない |
+| `notify-addon` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら明けてもまだ続いているときに届ける。管理者へ） | `auth` | `backend/app/addons/health.py` | 文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない |
 | `notify-update` | backend（FastAPI） | 通知の入口（notify_event） | notify | 本番の更新の完了・失敗・承認待ち | `approval` | `backend/app/maintenance/auto_update.py` |  |
 | `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | `approval` | `backend/app/alerts/engine.py` |  |
 | `notify-noesis-watch` | Noesis | 通知の入口（notify_event） | notify | Noesis の見張りの新しい変化・食い違い（1 日 1 回・件数だけの 1 行。物の名前を載せない・LLM なし） | `confidential` `no_secrets` | `backend/app/knowledge/noesis_watch.py` | 見張りの一覧と好みはローカルだけ（案 H）。通知の文は件数だけ〔Web Push は Apple・Google の中継を通る〕。名前を含む中身は手元の noesis-watch.json〔0600〕と管理権限の GET /api/news/hub/watch だけ。同じ項目は 1 度だけ・新しい項目が 0 なら送らない |
