@@ -48,7 +48,12 @@ def test_default_url_autodetects_registered_app(client, name):
     try:
         _reset_cache()
         assert searxng.default_url_sync(window) == "http://127.0.0.1:8890"
-        assert asyncio.run(searxng.resolve_url("", window)) == "http://127.0.0.1:8890"
+        if name == "RustXNG":
+            # RustXNG config binds its fixed port; a stale manager entry is not an alternate origin.
+            with pytest.raises(ValueError, match="管理接続先"):
+                asyncio.run(searxng.resolve_url("", window))
+        else:
+            assert asyncio.run(searxng.resolve_url("", window)) == "http://127.0.0.1:8890"
         # TTL キャッシュが効く（DB を消しても直後は同じ値）
         assert searxng.default_url_sync(window) == "http://127.0.0.1:8890"
         assert searxng.default_url_sync(other) == other.default_url

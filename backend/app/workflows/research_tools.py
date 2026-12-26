@@ -776,7 +776,10 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         from app.workflows import searxng
 
         # 未指定なら登録済みローカルインスタンスを自動検出。停止していれば自動起動を試みる
-        window = await asyncio.to_thread(searxng.window_for, searxng_url)
+        try:
+            window = await asyncio.to_thread(searxng.window_for, searxng_url)
+        except ValueError as exc:
+            raise SearchEngineError("検索の接続先が不正です") from exc
         rust = window is searxng.RUSTXNG
         if rust:
             from app.features import rustxng
@@ -784,7 +787,10 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                 raise SearchEngineError("RustXNG の設定反映が未確認です。設定を再適用してください")
         if rust and engines:
             raise SearchEngineError("RustXNG では検索エンジンを名指しできません。名指しを消すか、検索の窓口を SearXNG にしてください")
-        base = await searxng.resolve_url(searxng_url, window)
+        try:
+            base = await searxng.resolve_url(searxng_url, window)
+        except ValueError as exc:
+            raise SearchEngineError(f"{window.label} の管理接続先が不正です") from exc
         await searxng.ensure_running(base, window)
         params: dict = {"q": query, "format": "json"}
         if categories:
@@ -805,12 +811,18 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
             params["pageno"] = pageno
         # 宛先の検査: 同じ機械の SearXNG（自動で見つけた既定・loopback の URL）は LAN・ループバックを許す方針、
         # それ以外の URL（公開インスタンス・ノードの設定）は公開のアドレスと管理者が許した LAN だけ。メタデータは常に断る
+        from dataclasses import replace
         policy = egress.PRIVATE_OK_POLICY if searxng._is_local(base) else egress.configured_lan_policy()
+        if rust:
+            port = urlsplit(base).port
+            policy = replace(policy, fixed_target=("127.0.0.1", port), ports=frozenset({port}))
+        else:
+            policy = replace(policy, deny_loopback_ports=await asyncio.to_thread(searxng.rust_reserved_ports))
         if rust and not await rustxng.admit_dispatch():
             raise SearchEngineError("RustXNG の設定反映が未確認です。設定を再適用してください")
         try:
             async with httpx.AsyncClient(transport=egress.guarded_transport(policy), trust_env=False, timeout=30,
-                                         follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
+                                         follow_redirects=not rust, headers={"User-Agent": "ControlDeck/1.0"}) as client:
                 r = await client.get(base + "/search", params=params)
         except httpx.HTTPError as e:
             # 替えるのは、そこに誰も居ないとき（ConnectError）だけ。時間切れや途中の切断は、動いている SearXNG の故障
@@ -821,6 +833,8 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
                 return []
             found = await _duck_search(query, limit, period=str(params.get("time_range", ""))[:1])
             return [{**item, "source": SWITCHED} for item in found]
+        if rust and 300 <= r.status_code < 400:
+            raise SearchEngineError("RustXNG のリダイレクトを拒否しました")
         if r.status_code >= 400:
             raise SearchEngineError(f"{window.label} エラー {r.status_code}（JSON 出力が有効か確認してください）")
         rows = r.json().get("results", [])

@@ -339,6 +339,7 @@ HITS = [{"title": "題", "url": "https://example.com/a", "content": "要約", "i
 def window(home, serve, monkeypatch):
     """窓口に RustXNG を選び、手元のサーバーを RustXNG に見立てる。"""
     server = serve({"/healthz": (200, b"OK"), "/search": (200, json.dumps({"results": HITS}).encode())})
+    monkeypatch.setattr(rustxng, "PORT", urlsplit(server.url).port)
     monkeypatch.setattr(searxng.RUSTXNG, "url_cache", (time.time() + 3600, server.url))
     monkeypatch.setattr(searxng, "registered", lambda which=searxng.SEARXNG: which is searxng.RUSTXNG)
     rustxng.save({"window": "rustxng"})

@@ -17,12 +17,13 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import ipaddress
 import os
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlsplit
 
 import httpx
 from app.http_tls import shared_ssl_context
@@ -76,10 +77,39 @@ def window_for(url: str | None) -> Window:
     explicit = (url or "").strip().rstrip("/")
     if not explicit:
         return chosen()
-    if not _is_local(explicit):
-        return SEARXNG
-    port = urlparse(default_url_sync(RUSTXNG)).port
-    return RUSTXNG if urlparse(explicit).netloc.endswith(f":{port}") and registered(RUSTXNG) else SEARXNG
+    # Explicit aliases cannot enter the SearXNG path if they name the reserved
+    # managed port. DNS aliases are separately rejected by guarded transport.
+    parsed = urlsplit(explicit)
+    if _is_loopback(explicit) and parsed.port in rust_reserved_ports():
+        return RUSTXNG
+    return SEARXNG
+
+
+def rust_reserved_ports() -> frozenset[int]:
+    from app.features import rustxng
+
+    # The configured bind port stays reserved even after registration removal
+    # or provider selection changes: those do not prove the old listener has
+    # stopped. The ordinary SearXNG port (8888) is not this fixed port.
+    ports = {rustxng.PORT}
+    try:
+        if registered(RUSTXNG) or chosen() is RUSTXNG:
+            port = urlsplit(default_url_sync(RUSTXNG)).port
+            if port is not None:
+                ports.add(port)
+    except Exception:
+        pass  # A registration read failure cannot unreserve the fixed port.
+    return frozenset(ports)
+
+
+def rust_origin_sync() -> str:
+    from app.features import rustxng
+
+    canonical = f"http://127.0.0.1:{rustxng.PORT}"
+    # A stale registration must not redirect a managed query to another app.
+    if default_url_sync(RUSTXNG) != canonical:
+        raise ValueError("RustXNG の管理接続先が一致しません")
+    return canonical
 
 
 def _registered_port(window: Window) -> int | None:
@@ -117,6 +147,16 @@ def default_url_sync(window: Window = SEARXNG) -> str:
 async def resolve_url(url: str | None, window: Window = SEARXNG) -> str:
     """URL 未指定なら自動検出したローカル既定インスタンスを使う。"""
     explicit = (url or "").strip().rstrip("/")
+    if window is RUSTXNG:
+        origin = await asyncio.to_thread(rust_origin_sync)
+        if explicit:
+            parsed = urlsplit(explicit)
+            if (parsed.scheme != "http" or parsed.username is not None or parsed.password is not None
+                    or parsed.hostname not in ("127.0.0.1", "localhost", "::1")
+                    or parsed.port != urlsplit(origin).port
+                    or parsed.path not in ("", "/") or parsed.query or parsed.fragment):
+                raise ValueError("RustXNG の接続先は管理されたループバック URL のみです")
+        return origin
     if explicit:
         return explicit
     return await asyncio.to_thread(default_url_sync, window)
@@ -138,13 +178,23 @@ def registered(window: Window = SEARXNG) -> bool:
 
 
 def _is_local(url: str) -> bool:
+    return (urlparse(url).hostname or "") in ("127.0.0.1", "localhost", "::1")
+
+
+def _is_loopback(url: str) -> bool:
     host = urlparse(url).hostname or ""
-    return host in ("127.0.0.1", "localhost", "::1")
+    if host == "localhost":
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+        return ip.is_loopback or bool(isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped and ip.ipv4_mapped.is_loopback)
+    except ValueError:
+        return False
 
 
 async def _alive(url: str) -> bool:
     try:
-        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=2) as client:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=2, trust_env=False, follow_redirects=False) as client:
             r = await client.get(url + "/healthz")
         return r.status_code < 500
     except httpx.HTTPError:
@@ -236,6 +286,11 @@ async def ensure_running(url: str, window: Window = SEARXNG) -> None:
         return
     if window is RUSTXNG:
         from app.features import rustxng
+        try:
+            if url != await asyncio.to_thread(rust_origin_sync):
+                return
+        except ValueError:
+            return
         if await asyncio.to_thread(rustxng.pending):
             return
     window.last_used = time.time()
@@ -270,7 +325,13 @@ def _managed_status(window: Window) -> dict:
 async def restart(window: Window) -> str | None:
     """Restart the provider. RustXNG additionally verifies manager state."""
     async with window.start_lock:
-        url = await asyncio.to_thread(default_url_sync, window)
+        if window is RUSTXNG:
+            try:
+                url = await asyncio.to_thread(rust_origin_sync)
+            except ValueError:
+                return "RustXNG の管理接続先が一致しません"
+        else:
+            url = await asyncio.to_thread(default_url_sync, window)
         running = await _alive(url)
         previous = await asyncio.to_thread(_managed_status, window) if window is RUSTXNG else {}
         if error := await asyncio.to_thread(_stop_registered_app, window):
@@ -306,7 +367,13 @@ async def _idle_check_once(now: float | None = None, window: Window = SEARXNG) -
     場合は、初回チェック時刻を起点にアイドル猶予を仕切り直す。
     """
     current = now or time.time()
-    url = await asyncio.to_thread(default_url_sync, window)
+    if window is RUSTXNG:
+        try:
+            url = await asyncio.to_thread(rust_origin_sync)
+        except ValueError:
+            return False  # Unknown/stale manager origin: do not probe a different app.
+    else:
+        url = await asyncio.to_thread(default_url_sync, window)
     if not await _alive(url):  # 稼働していない
         window.started_by_us = False
         return False

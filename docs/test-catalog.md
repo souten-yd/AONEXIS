@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6645 テスト（目的の未記入 7 ファイル）
+- backend: 556 ファイル、6661 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -653,6 +653,15 @@
 - `test_exact_number_stays_first`
 - `test_fulltext_only_does_not_call_the_reranker`
 - `test_noesis_is_asked_while_the_local_search_runs` — Noesis の答えを待つ時間を、手元の検索の時間に重ねる。番号は手元の資料の続きから振る。
+
+### backend/tests/test_astra_rust_gate_review.py
+
+目的: Synthetic negative-control proof for gate review. No real provider or connection.
+
+- `test_clear_fsync_and_recreation_failure_blocks_until_recovery`
+- `test_selected_rust_connect_failure_rechecks_current_selection`
+- `test_cancelled_apply_waits_for_marker_clear_before_next_apply`
+- `test_warmup_admitted_before_apply_rechecks_marker_inside_start_lock`
 
 ### backend/tests/test_atlas_modern.py
 
@@ -7795,6 +7804,28 @@
 - `test_the_name_reaches_the_sources_of_a_report` — 目的: 出典の一覧に、実際に使った窓口の名前が出ること。対象: run_search_tool・research_intent。評価: RustXNG の結果だけに名前が付き、ほかは web。
 - `test_warmup_starts_the_chosen_window` — 目的: 先読みの起動が、選んだ窓口に向くこと。評価: 返る URL と、起動を頼んだ窓口。
 
+### backend/tests/test_rustxng_apply_gate.py
+
+目的: Synthetic actual settings/engine flow. No provider process or socket.
+
+- `test_apply_gate`
+- `test_pending_does_not_switch_default_searxng`
+- `test_dispatch_waits_for_transition_and_fails_if_apply_fails`
+
+### backend/tests/test_rustxng_fixed_origin.py
+
+目的: Narrow managed RustXNG endpoint regression; mocked HTTP only.
+
+- `test_fixed_origin_canonicalizes_only_accepted_loopback_aliases`
+- `test_invalid_managed_url_never_health_or_query`
+- `test_redirect_is_error_not_a_second_request`
+- `test_stale_registration_and_default_other_provider`
+- `test_guarded_resolution_exact_target_and_loopback_alias_deny`
+- `test_health_check_ignores_environment_proxy_and_redirect`
+- `test_reserved_port_does_not_disappear_when_registration_and_selection_removed`
+- `test_stale_managed_warmup_reports_conflict_not_internal_error`
+- `test_guard_against_stale_idle_url_probe`
+
 ### backend/tests/test_samplebook_chat.py
 
 目的: サンプルブック API と Chat アシスタント API のテスト。
@@ -11263,7 +11294,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7286・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 796・試験 7302・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 428）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11487,11 +11518,11 @@
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 59 |
-| `auth-access` | 16 | 67 |
+| `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 13 | 28 |
+| `features-registry` | 13 | 31 |
 | `files` | 4 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
@@ -11515,8 +11546,8 @@
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 3 | 16 |
-| `workflows` | 35 | 87 |
+| `web-egress` | 3 | 19 |
+| `workflows` | 35 | 90 |
 
 試験の無い機能: `memory`
 

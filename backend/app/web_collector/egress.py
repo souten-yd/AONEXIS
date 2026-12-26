@@ -71,6 +71,10 @@ class Policy:
     # LAN とループバックも通す（利用者・管理者が登録した LAN の機器・同じ機械のアプリへの接続用: ハブ・ヘルスチェック）。
     # リンクローカル（169.254.169.254 のクラウドのメタデータ）・未指定・マルチキャストは通さない。ポートは問わない。
     private_ok: bool = False
+    # 専用サービスへの固定接続。指定ホスト・ポート以外は DNS の前に拒否する。
+    fixed_target: tuple[str, int] | None = None
+    # 管理 RustXNG の固定ポートへの別経路（ループバック DNS alias/redirect）を防ぐ。
+    deny_loopback_ports: frozenset[int] = frozenset()
 
 
 DEFAULT_POLICY = Policy()
@@ -111,6 +115,9 @@ def _prepare(host: str, port: int, policy: Policy) -> str:
     """解決の前の共通の検査（オフライン・ポート）。名前は [] を外して返す。"""
     from app.security.offline import ensure_external_allowed
 
+    host = host.strip("[]")
+    if policy.fixed_target is not None and (host, port) != policy.fixed_target:
+        raise EgressRejected("固定接続先以外には接続しません")
     if not policy.private_ok:   # private_ok は解決の後、公開のアドレスが混ざるときだけ止める（_judge）。同じ機械・LAN は外部ではない
         ensure_external_allowed(f"接続 {host}:{port}")  # オフライン調査（アシスタントの調査の中だけ）。名前解決の前に止める
     if port not in policy.ports and not (policy.lan_any_port and (policy.allow_hosts or policy.allow_networks or policy.private_ok)):
@@ -122,6 +129,13 @@ def _judge(host: str, port: int, addresses: list[str], policy: Policy) -> list[s
     """解決したアドレスの検査（共通）。**すべて**が公開か、許した LAN の宛先でなければ拒否（混ぜて返す DNS への備え）。"""
     if not addresses:
         raise EgressRejected(f"名前を解決できません: {host}")
+    if policy.fixed_target is not None and addresses != [policy.fixed_target[0]]:
+        raise EgressRejected("固定接続先のアドレスが一致しません")
+    if port in policy.deny_loopback_ports:
+        for address in addresses:
+            ip = ipaddress.ip_address(address.split("%", 1)[0])
+            if ip.is_loopback or (isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped and ip.ipv4_mapped.is_loopback):
+                raise EgressRejected("管理検索窓口には専用の接続経路を使ってください")
     allowed = [ipaddress.ip_network(n, strict=False) for n in policy.allow_networks]
     listed_host = host.lower() in policy.allow_hosts
 

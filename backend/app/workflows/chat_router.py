@@ -160,7 +160,10 @@ async def searxng_warmup(user: User = Depends(require_permission("workflows.run"
     from app.workflows import searxng
 
     window = await asyncio.to_thread(searxng.chosen)
-    url = await searxng.resolve_url("", window)
+    try:
+        url = await searxng.resolve_url("", window)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="検索の管理接続先が一致しません") from exc
     asyncio.get_event_loop().create_task(searxng.ensure_running(url, window))
     return {"ok": True, "url": url}
 
