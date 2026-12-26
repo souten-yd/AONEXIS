@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6645 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6650 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -6315,7 +6315,7 @@
 
 ### backend/tests/test_private_addon_catalog.py
 
-目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
+目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。鍵束がロックされて gh が返らなくても、一覧は待たされず、別のアカウントのトークンで見えることも無い。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
 
 - `test_only_the_owner_sees_it`
 - `test_anything_doubtful_stays_hidden`
@@ -6323,6 +6323,11 @@
 - `test_an_installed_one_stays_after_logging_out`
 - `test_release_files_come_through_the_login_and_stay_bounded`
 - `test_the_list_and_the_install_door_agree`
+- `test_a_locked_keyring_does_not_hold_up_the_list` — 2026-12-26、鍵束がロックされた PC で gh が解錠を待ち続け、オプション機能の一覧が毎回 30 秒返らなかった。
+- `test_a_locked_keyring_never_shows_it_to_someone_else`
+- `test_changing_the_account_looks_again`
+- `test_no_answer_at_all_is_reported_without_asking_again`
+- `test_only_a_silent_gh_counts_as_a_locked_keyring` — gh が無い・断られたは「返らない」に数えない（数えると、gh を入れた直後も休んだままになる）。
 
 ### backend/tests/test_project_lab.py
 
@@ -11263,7 +11268,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7286・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 793・試験 7291・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
