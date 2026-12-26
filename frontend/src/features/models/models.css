@@ -1,0 +1,24 @@
+/* Models の PC の盤（pages/Models.tsx・1100px〜）。主役は「いま載っている」、下に棚、脇に「いまの様子」。色・線は styles/lux.css の変数だけ。 */
+.md { width: 100%; max-width: var(--lx-board-max); margin-inline: auto; padding: var(--lx-pad); }
+.md:not([data-tab="llm"]) { max-width: 60rem; }
+.md-llm { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 24vw, 420px); gap: var(--lx-gap); align-items: start; margin-top: 6px; }
+.md-main { display: grid; gap: var(--lx-gap); min-width: 0; }
+.md-side { display: grid; gap: 14px; min-width: 0; border-left: 1px solid var(--lx-line); padding-left: var(--lx-gap); position: sticky; top: 12px; }
+.md-side [data-models-status] { margin: 0; align-items: flex-start; }
+.md-h { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; } .md-h h2 { margin: 0; }
+.md-none { font-size: var(--lx-fs-body); line-height: 1.7; color: var(--lx-ink-2); padding: 6px 0 4px; }
+/* いま載っている: 面なしの大きな行（主役の盤の中） */
+.md-now-l { display: grid; }
+.md .md-now-l > li { border: 0; border-top: 1px solid var(--lx-line); border-radius: 0; background: none; box-shadow: none; padding: 12px 0 12px 2px; }
+.md .md-now-l > li:first-child { border-top: 0; }
+.md-now-l > li > div > button > p:first-child { font-size: 19px; font-weight: 600; line-height: 1.4; letter-spacing: .01em; }
+.md-now-l > li > div > button > p.num { font-size: 12.5px; margin-top: 4px; }
+.md-now-l > li > div { gap: 16px; }
+/* 棚: 札の格子 */
+.md-shelf { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 10px; }
+.md .md-shelf > li { border: 1px solid var(--lx-line); border-radius: var(--lx-r-ctl); background: color-mix(in srgb, var(--lx-bg-2) 50%, transparent); box-shadow: none; padding: 8px 8px 8px 14px; transition: border-color var(--lx-t1), background-color var(--lx-t1); }
+.md .md-shelf > li:hover { border-color: var(--lx-line-2); background: var(--lx-bg-2); }
+/* 棚の「ロード」は、行に触れたときだけ文字を出す（常に出すのは記号だけ） */
+.md-shelf > li .cd-icon-button > span { display: none; }
+.md-shelf > li:is(:hover, :focus-within) .cd-icon-button > span { display: inline; }
+@media (min-width: 2000px) { .md { max-width: 2440px; } .md-shelf { grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); } }

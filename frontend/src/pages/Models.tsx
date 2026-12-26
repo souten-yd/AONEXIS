@@ -15,6 +15,8 @@ import { BottomSheet, ConfirmDialog, DropdownMenu, EmptyState, IconButton, Segme
 import { FilePicker } from "../components/FilePicker";
 import { IconDots, IconFolder, IconPlay, IconPlus, IconSettings, IconStop } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import "../features/models/models.css";
 import { ModelLibraryPanel } from "../features/models/ModelLibraryPanel";
 import { DOWNLOAD_KINDS, DownloadsPanel } from "../features/models/DownloadsPanel";
 import { ThinkingControl } from "../features/models/ThinkingControl";
@@ -296,6 +298,7 @@ export default function ModelsPage() {
   const [reordering, setReordering] = useState(false);
   const [swapConfirm, setSwapConfirm] = useState<{ id: string; running: string } | null>(null);
   const expert = useExpert();
+  const pc = useMediaQuery("(min-width: 1100px)");      // PC は棚の盤（features/models/models.css）。それより狭い幅は前と同じ縦の並び
   const nodeOnly = useNodeOnlyAliases();
 
   const { data: runtimeEnv } = useQuery({ queryKey: ["runtime-environment"], queryFn: () => api<RuntimeEnvironment>("/models/runtime-environment") });
@@ -458,8 +461,152 @@ export default function ModelsPage() {
       setActing(null);
     }
   };
+  // 一覧の 1 行（携帯の縦の並びと、PC の「いま載っている」「棚」で同じ行を使う）
+  const renderRow = (m: Model) => {
+    const id = m.id ?? m.name;
+    const runtime = m.runtime;
+    const isLlama = runtime === "llama.cpp";
+    const endpoint = isLlama ? endpoints?.find((e) => e.aliases.includes(id)) : undefined;
+    // 同じエンドポイントを共有する行は、ロードすると同居モデルが止まることを明示する。
+    const shared = endpoint && endpoint.aliases.length > 1;
+    const openDetail = () => {
+      if (runtime === "strata") setStrataDetail(id);
+      else if (runtime === "radiance") setRadianceDetail(id);
+      else if (runtime === "sly-radiance") setSlyDetail(id);
+      else if (runtime === "mlx") setMlxDetail(id);
+      else if (runtime === "splash") setSplashDetail(true);
+      else if (runtime === "maya-s" && id === "maya-s") setMayaDetail(true);
+      else if (runtime === "maya-s") setMayaModel({ alias: id, title: m.display_name || id,
+        update: m.update_available && m.setup_id && m.folder ? { gb: m.update_gb ?? 0, setupId: m.setup_id, folder: m.folder } : undefined });
+      else if (isLlama) setLlamaDetail(id);
+    };
+    return (
+    <li key={id} className={`rounded-2xl border bg-white py-2 pl-3.5 pr-2 shadow-sm transition-colors dark:bg-zinc-900 sm:pl-4 ${m.loaded
+      ? "border-emerald-300/70 dark:border-emerald-800/70"
+      : "border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700"}`}>
+      <div className="flex items-center gap-2 sm:gap-3">
+        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${m.loaded ? "bg-emerald-500 ring-4 ring-emerald-500/15" : "bg-zinc-300 dark:bg-zinc-600"}`} title={m.loaded ? "ロード中" : "未ロード"} />
+        <button onClick={openDetail}
+          aria-label={`${id}の個別設定を開く`}
+          className="min-h-11 min-w-0 flex-1 py-0.5 text-left">
+          {/* 名前は 1 行をまるごと使う。札（共有・新しい版・VISION）は、入り切らなければ次の行へ回る（携帯で名前が数文字に縮んでいた） */}
+          <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-semibold leading-5">
+            <span className="min-w-0 max-w-full truncate" title={`ゲートウェイでの名前: ${id}`}>{m.display_name || id}</span>
+            {/* どのランタイムが載せるモデルかを一覧で見分けられるようにする。 */}
+            {shared && (
+              <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+                :{endpoint!.port} 共有
+              </span>
+            )}
+            {nodeOnly.includes(id) && (
+              <span title="この PC では動かさない（別の機械のノードだけで使う）" data-node-only-badge
+                className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
+                別の機械だけ
+              </span>
+            )}
+            {m.weights_missing && (
+              <span data-weights-missing-badge title={m.weights_reason}
+                className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800 dark:bg-red-950/60 dark:text-red-300">
+                {m.weights_state === "unreachable" ? "ディスクが見えない" : "重みが無い"}
+              </span>
+            )}
+            {m.update_available && (
+              <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
+                新しい版あり
+              </span>
+            )}
+            {m.ablate_on && (
+              <span title="拒否の除去が入（モデルの既定）" data-ablate-badge
+                className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
+                拒否除去
+              </span>
+            )}
+            {m.vision_enabled && (
+              <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
+                VISION
+              </span>
+            )}
+          </p>
+          {m.weights_missing && (
+            <p data-weights-missing-reason className="mt-0.5 text-xs leading-4 text-red-600 dark:text-red-400">{m.weights_reason}</p>
+          )}
+          <p className="num mt-0.5 line-clamp-2 text-xs leading-4 text-zinc-500 sm:truncate">
+            {/* どのランタイムでも「ランタイム · 量子化 · サイズ」の順にそろえる。 */}
+            {[runtime === "llama.cpp" && m.backend_label ? `llama.cpp（${m.backend_label.replace(/（.*?）|\(.*?\)/g, "").trim()}）` : runtime ? RUNTIME_LABEL[runtime] : "",
+               m.quantization, m.size ? gb(m.size) : "",
+               m.loaded && m.vram ? `VRAM ${gb(m.vram)}` : ""].filter(Boolean).map(nowrap).join(" · ")}
+          </p>
+          {runtime === "splash" && !m.locked && <p className="mt-0.5 text-[11px] text-zinc-500">
+            {m.loaded ? "止めても、次に使うと起動します" : "次に使うと起動します"}</p>}
+        </button>
+        {can("workflows.edit") && (
+          <>
+            {/* 携帯は記号だけ、広い画面は記号＋文字（Apps の起動・停止と同じ形）。 */}
+            {m.weights_missing ? (
+              // 重みが無いものは載せられない。ロードの代わりに、登録を消す入口を出す（ディスクが見えないだけのときは出さない）
+              m.weights_state !== "unreachable" && (
+                <button data-weights-missing-delete onClick={() => setLocalDeleting({ alias: id, runtime: runtime ?? "llama.cpp" })}
+                  className="cd-icon-button flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-300">
+                  登録を消す
+                </button>
+              )
+            ) : (() => {
+              const label = acting === id ? (m.loaded ? "停止中..." : "ロード中...") : (m.loaded ? "アンロード" : "ロード");
+              return (
+                <button disabled={acting === id || m.locked} aria-label={label} title={label}
+                  onClick={() => act(id, m.loaded ? "unload" : "load", shared ? endpoint!.running_alias : "", runtime)}
+                  className={`cd-icon-button relative flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 sm:px-3.5 ${m.loaded
+                    ? "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
+                    : "bg-accent-50 text-accent-700 hover:bg-accent-100 dark:bg-accent-600/15 dark:text-accent-300 dark:hover:bg-accent-600/25"}`}>
+                  {m.loaded ? <IconStop className="text-sm" /> : <IconPlay className="text-sm" />}
+                  <span className="hidden sm:inline">{label}</span>
+                </button>
+              );
+            })()}
+            {runtime === "maya-s" ? (
+              <DropdownMenu ariaLabel={`${id}の操作`} trigger={<IconDots />}
+                items={[{ label: "個別設定", onSelect: openDetail },
+                  ...(m.update_available && id !== "maya-s"
+                    ? [{ label: `更新（ダウンロード ${m.update_gb ?? 0} GB）`, onSelect: openDetail }] : []),
+                  { label: "削除", danger: true, separated: true,
+                    onSelect: () => setLocalDeleting({ alias: id, runtime }) }]} />
+            ) : runtime ? (
+              <DropdownMenu
+                ariaLabel={`${m.name}の操作`}
+                trigger={<IconDots />}
+                items={[
+                  { label: "個別設定", onSelect: openDetail },
+                  // 優先度（同じランタイム内の並び）。一覧の小さな矢印をやめてメニューへ。
+                  ...(isLlama && !reordering && all.filter((item) => item.runtime === runtime).length > 1
+                    ? [{ label: "上へ移動", onSelect: () => move(m, -1) }, { label: "下へ移動", onSelect: () => move(m, 1) }] : []),
+                  // 複製はエンドポイント共有が前提の機能なので llama.cpp だけ。
+                  ...(isLlama ? [{ label: "複製", onSelect: () => setDuplicating(id) }] : []),
+                  ...(m.fixed ? [] : [{ label: "削除", danger: true, separated: true,
+                    onSelect: () => setLocalDeleting({ alias: id, runtime }) }]),
+                ]}
+              />
+            ) : null}
+          </>
+        )}
+      </div>
+    </li>
+    );
+  };
+  const statusRow = (
+      <div className="mb-2 flex items-center justify-between gap-3 px-0.5" data-models-status>
+        <p className="min-w-0 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+          既定のランタイム: <span className="font-medium text-zinc-700 dark:text-zinc-200">{`${RUNTIME_LABEL[selectedRuntime] ?? selectedRuntime}${selectedRuntime === "llama.cpp" && runtimeEnv?.policy.selected_backend
+              ? ` / ${BACKEND_LABEL[runtimeEnv.policy.selected_backend] ?? runtimeEnv.policy.selected_backend}` : ""}`}</span>
+          {expert && "。登録したモデルはすべてゲートウェイの同じアドレスで使えます。"}
+        </p>
+        {/* 細かい設定（従来の登録・数値の調整など）を開く切り替え。Nexarch・Settings と同じ値。 */}
+        <ExpertSwitch />
+      </div>
+  );
+  const all = models ?? [];
+  const loadedRows = all.filter((m) => m.loaded), shelfRows = all.filter((m) => !m.loaded);
   return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
+    <div className={pc ? "md" : "mx-auto max-w-3xl p-4 md:p-6"} data-testid="models-page" data-layout={pc ? "board" : "column"} data-tab={tab}>
       <PageHeader title="Models" actions={can("workflows.edit") && <>
           <IconButton label="LLM 共通設定" onClick={() => setSettingsOpen(true)}><IconSettings /></IconButton>
           {/* ローカルのモデルを足す操作。外部（フロンティア）のタブでは使わない。 */}
@@ -474,7 +621,7 @@ export default function ModelsPage() {
           外部は送信先が違うので、ローカルのモデルとは混ぜずに別のタブにする。 */}
       {/* 5 つあるので、スマホでは文字を切らずに横へ送る（2026-12-05 利用者「文字が潰れている」: LLM / V…・RunP… と切れていた） */}
       <SegmentedTabs
-        className="mb-3"
+        className={pc ? "lx-seg mb-3 w-fit min-w-[34rem]" : "mb-3"}
         scroll
         ariaLabel="モデルの種類"
         value={tab}
@@ -482,163 +629,58 @@ export default function ModelsPage() {
         tabs={[["llm", "LLM / VLM"], ["embed", "Embed / Reranker", "Embed"], ["speech", "TTS / ASR"],
           ...(can("settings.manage") ? [["frontier", "Frontier"], ["runpod", "RunPod"]] as const : [])] as const}
       />
-      {tab === "llm" && (
-      <div className="mb-2 flex items-center justify-between gap-3 px-0.5" data-models-status>
-        <p className="min-w-0 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-          既定のランタイム: <span className="font-medium text-zinc-700 dark:text-zinc-200">{`${RUNTIME_LABEL[selectedRuntime] ?? selectedRuntime}${selectedRuntime === "llama.cpp" && runtimeEnv?.policy.selected_backend
-              ? ` / ${BACKEND_LABEL[runtimeEnv.policy.selected_backend] ?? runtimeEnv.policy.selected_backend}` : ""}`}</span>
-          {expert && "。登録したモデルはすべてゲートウェイの同じアドレスで使えます。"}
-        </p>
-        {/* 細かい設定（従来の登録・数値の調整など）を開く切り替え。Nexarch・Settings と同じ値。 */}
-        <ExpertSwitch />
-      </div>
-      )}
+      {tab === "llm" && !pc && statusRow}
 
       {/* 待ちがあるときだけ出る。ゲートウェイの状態なので、ランタイムの接続の状態に関係なく出す */}
+      {!(pc && tab === "llm") && <>
       {tab === "llm" && <SwapQueueNotice />}
       <ActiveModelJobs tab={tab} />
       {tab === "llm" && <div className="mb-3"><CapacityWidget /></div>}
+      </>}
       {tab === "embed" && <EmbedRerankPanel />}
       {tab === "speech" && <SpeechEnginesPanel />}
       {tab === "frontier" && can("settings.manage") && <FrontierModelsGroup />}
       {tab === "runpod" && can("settings.manage") && <RunpodCatalogPanel />}
-      {tab === "llm" && (<>
+      {tab === "llm" && pc && (
+        <div className="md-llm" data-testid="models-board">
+          <div className="md-main">
+            {isLoading ? <Skeleton className="h-24" /> : all.length === 0 ? (
+              <div className="lx-empty" data-testid="models-empty">
+                <span className="lx-empty-mark"><IconPlus /></span>
+                <p className="lx-empty-t">モデルの棚は空です</p>
+                <p className="lx-empty-d">まだモデルがありません。右上の「＋」から登録できます。</p>
+                <ul className="lx-empty-can"><li>登録したモデルは、ゲートウェイの同じアドレスで使えます</li><li>呼ばれたときに自動で載り、使わなければ降ります</li><li>棚から選んで、手で載せ替えることもできます</li></ul>
+              </div>
+            ) : (<>
+              <section className="lx-panel md-now lx-enter" data-hero aria-labelledby="md-now-h" data-testid="models-now">
+                <header className="md-h"><h2 id="md-now-h" className="lx-eyebrow">いま載っている</h2><span className="lx-tag num" data-tone={loadedRows.length ? "ok" : undefined}>{loadedRows.length}</span></header>
+                {loadedRows.length ? <ul className="md-now-l">{loadedRows.map(renderRow)}</ul>
+                  : <p className="md-none">載っているモデルはありません。棚から選ぶと載ります（呼ばれたときも自動で載ります）。</p>}
+              </section>
+              {shelfRows.length > 0 && (
+                <section className="lx-section lx-enter" aria-labelledby="md-shelf-h" data-testid="models-shelf" style={{ "--i": 1 } as React.CSSProperties}>
+                  <header className="lx-section-h"><h2 id="md-shelf-h">棚</h2><span className="lx-section-x num">{shelfRows.length} 個</span></header>
+                  <ul className="md-shelf">{shelfRows.map(renderRow)}</ul>
+                </section>
+              )}
+            </>)}
+          </div>
+          <aside className="md-side" aria-label="いまの様子">
+            {statusRow}
+            <SwapQueueNotice />
+            <ActiveModelJobs tab={tab} />
+            <CapacityWidget />
+          </aside>
+        </div>
+      )}
+      {tab === "llm" && !pc && (<>
       {isLoading ? (
         <Skeleton className="h-24" />
       ) : !models || models.length === 0 ? (
         <EmptyState>まだモデルがありません。右上の「＋」から登録できます。</EmptyState>
       ) : (
         <ul className="space-y-2">
-          {models.map((m) => {
-            const id = m.id ?? m.name;
-            const runtime = m.runtime;
-            const isLlama = runtime === "llama.cpp";
-            const endpoint = isLlama ? endpoints?.find((e) => e.aliases.includes(id)) : undefined;
-            // 同じエンドポイントを共有する行は、ロードすると同居モデルが止まることを明示する。
-            const shared = endpoint && endpoint.aliases.length > 1;
-            const openDetail = () => {
-              if (runtime === "strata") setStrataDetail(id);
-              else if (runtime === "radiance") setRadianceDetail(id);
-              else if (runtime === "sly-radiance") setSlyDetail(id);
-              else if (runtime === "mlx") setMlxDetail(id);
-              else if (runtime === "splash") setSplashDetail(true);
-              else if (runtime === "maya-s" && id === "maya-s") setMayaDetail(true);
-              else if (runtime === "maya-s") setMayaModel({ alias: id, title: m.display_name || id,
-                update: m.update_available && m.setup_id && m.folder ? { gb: m.update_gb ?? 0, setupId: m.setup_id, folder: m.folder } : undefined });
-              else if (isLlama) setLlamaDetail(id);
-            };
-            return (
-            <li key={id} className={`rounded-2xl border bg-white py-2 pl-3.5 pr-2 shadow-sm transition-colors dark:bg-zinc-900 sm:pl-4 ${m.loaded
-              ? "border-emerald-300/70 dark:border-emerald-800/70"
-              : "border-zinc-200 hover:border-zinc-300 dark:border-zinc-800 dark:hover:border-zinc-700"}`}>
-              <div className="flex items-center gap-2 sm:gap-3">
-                <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${m.loaded ? "bg-emerald-500 ring-4 ring-emerald-500/15" : "bg-zinc-300 dark:bg-zinc-600"}`} title={m.loaded ? "ロード中" : "未ロード"} />
-                <button onClick={openDetail}
-                  aria-label={`${id}の個別設定を開く`}
-                  className="min-h-11 min-w-0 flex-1 py-0.5 text-left">
-                  {/* 名前は 1 行をまるごと使う。札（共有・新しい版・VISION）は、入り切らなければ次の行へ回る（携帯で名前が数文字に縮んでいた） */}
-                  <p className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-sm font-semibold leading-5">
-                    <span className="min-w-0 max-w-full truncate" title={`ゲートウェイでの名前: ${id}`}>{m.display_name || id}</span>
-                    {/* どのランタイムが載せるモデルかを一覧で見分けられるようにする。 */}
-                    {shared && (
-                      <span className="shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] font-normal text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-                        :{endpoint!.port} 共有
-                      </span>
-                    )}
-                    {nodeOnly.includes(id) && (
-                      <span title="この PC では動かさない（別の機械のノードだけで使う）" data-node-only-badge
-                        className="shrink-0 rounded bg-sky-100 px-1.5 py-0.5 text-[11px] font-semibold text-sky-800 dark:bg-sky-950/60 dark:text-sky-300">
-                        別の機械だけ
-                      </span>
-                    )}
-                    {m.weights_missing && (
-                      <span data-weights-missing-badge title={m.weights_reason}
-                        className="shrink-0 rounded bg-red-100 px-1.5 py-0.5 text-[11px] font-semibold text-red-800 dark:bg-red-950/60 dark:text-red-300">
-                        {m.weights_state === "unreachable" ? "ディスクが見えない" : "重みが無い"}
-                      </span>
-                    )}
-                    {m.update_available && (
-                      <span className="shrink-0 rounded bg-amber-100 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:bg-amber-950/60 dark:text-amber-300">
-                        新しい版あり
-                      </span>
-                    )}
-                    {m.ablate_on && (
-                      <span title="拒否の除去が入（モデルの既定）" data-ablate-badge
-                        className="shrink-0 rounded bg-indigo-100 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-800 dark:bg-indigo-950/60 dark:text-indigo-300">
-                        拒否除去
-                      </span>
-                    )}
-                    {m.vision_enabled && (
-                      <span className="shrink-0 rounded bg-violet-100 px-1.5 py-0.5 text-[11px] font-semibold tracking-wide text-violet-700 dark:bg-violet-950/60 dark:text-violet-300">
-                        VISION
-                      </span>
-                    )}
-                  </p>
-                  {m.weights_missing && (
-                    <p data-weights-missing-reason className="mt-0.5 text-xs leading-4 text-red-600 dark:text-red-400">{m.weights_reason}</p>
-                  )}
-                  <p className="num mt-0.5 line-clamp-2 text-xs leading-4 text-zinc-500 sm:truncate">
-                    {/* どのランタイムでも「ランタイム · 量子化 · サイズ」の順にそろえる。 */}
-                    {[runtime === "llama.cpp" && m.backend_label ? `llama.cpp（${m.backend_label.replace(/（.*?）|\(.*?\)/g, "").trim()}）` : runtime ? RUNTIME_LABEL[runtime] : "",
-                       m.quantization, m.size ? gb(m.size) : "",
-                       m.loaded && m.vram ? `VRAM ${gb(m.vram)}` : ""].filter(Boolean).map(nowrap).join(" · ")}
-                  </p>
-                  {runtime === "splash" && !m.locked && <p className="mt-0.5 text-[11px] text-zinc-500">
-                    {m.loaded ? "止めても、次に使うと起動します" : "次に使うと起動します"}</p>}
-                </button>
-                {can("workflows.edit") && (
-                  <>
-                    {/* 携帯は記号だけ、広い画面は記号＋文字（Apps の起動・停止と同じ形）。 */}
-                    {m.weights_missing ? (
-                      // 重みが無いものは載せられない。ロードの代わりに、登録を消す入口を出す（ディスクが見えないだけのときは出さない）
-                      m.weights_state !== "unreachable" && (
-                        <button data-weights-missing-delete onClick={() => setLocalDeleting({ alias: id, runtime: runtime ?? "llama.cpp" })}
-                          className="cd-icon-button flex h-10 min-w-10 shrink-0 items-center justify-center rounded-full bg-red-50 px-3 text-xs font-semibold text-red-700 hover:bg-red-100 dark:bg-red-950/40 dark:text-red-300">
-                          登録を消す
-                        </button>
-                      )
-                    ) : (() => {
-                      const label = acting === id ? (m.loaded ? "停止中..." : "ロード中...") : (m.loaded ? "アンロード" : "ロード");
-                      return (
-                        <button disabled={acting === id || m.locked} aria-label={label} title={label}
-                          onClick={() => act(id, m.loaded ? "unload" : "load", shared ? endpoint!.running_alias : "", runtime)}
-                          className={`cd-icon-button relative flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 sm:px-3.5 ${m.loaded
-                            ? "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
-                            : "bg-accent-50 text-accent-700 hover:bg-accent-100 dark:bg-accent-600/15 dark:text-accent-300 dark:hover:bg-accent-600/25"}`}>
-                          {m.loaded ? <IconStop className="text-sm" /> : <IconPlay className="text-sm" />}
-                          <span className="hidden sm:inline">{label}</span>
-                        </button>
-                      );
-                    })()}
-                    {runtime === "maya-s" ? (
-                      <DropdownMenu ariaLabel={`${id}の操作`} trigger={<IconDots />}
-                        items={[{ label: "個別設定", onSelect: openDetail },
-                          ...(m.update_available && id !== "maya-s"
-                            ? [{ label: `更新（ダウンロード ${m.update_gb ?? 0} GB）`, onSelect: openDetail }] : []),
-                          { label: "削除", danger: true, separated: true,
-                            onSelect: () => setLocalDeleting({ alias: id, runtime }) }]} />
-                    ) : runtime ? (
-                      <DropdownMenu
-                        ariaLabel={`${m.name}の操作`}
-                        trigger={<IconDots />}
-                        items={[
-                          { label: "個別設定", onSelect: openDetail },
-                          // 優先度（同じランタイム内の並び）。一覧の小さな矢印をやめてメニューへ。
-                          ...(isLlama && !reordering && models.filter((item) => item.runtime === runtime).length > 1
-                            ? [{ label: "上へ移動", onSelect: () => move(m, -1) }, { label: "下へ移動", onSelect: () => move(m, 1) }] : []),
-                          // 複製はエンドポイント共有が前提の機能なので llama.cpp だけ。
-                          ...(isLlama ? [{ label: "複製", onSelect: () => setDuplicating(id) }] : []),
-                          ...(m.fixed ? [] : [{ label: "削除", danger: true, separated: true,
-                            onSelect: () => setLocalDeleting({ alias: id, runtime }) }]),
-                        ]}
-                      />
-                    ) : null}
-                  </>
-                )}
-              </div>
-            </li>
-            );
-          })}
+          {models.map(renderRow)}
         </ul>
       )}
       {/* 外部の API モデル。秘密値と外部送信を扱うので、設定を管理できる人にだけ出す。 */}

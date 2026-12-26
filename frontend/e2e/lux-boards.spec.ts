@@ -3,9 +3,11 @@
 //     それより狭い幅は前と同じ縦の並び。横にはみ出さない。
 //   - Diagnostics: 幅 1100px〜 は、自己診断の注意と異常を上に大きく出し、正常は数だけにして畳む（開けば全部読める）。
 //     本体の再起動は時間の帯の印で見せる。記録の無い区画は 1 行に縮める（題は残す）。
+//   - Models: 幅 1100px〜 の LLM は、主役が「いま載っている」、下に棚（札の格子）、脇に「いまの様子」。
+//     行の操作は前と同じ（主操作 1 個＋メニュー）。それより狭い幅は前と同じ縦の並び。空の棚は破線の箱にしない。
 // 根拠: 2026-12-26 利用者「PC 版の画面を特別に大刷新して、大画面を活かした構成にし、ラグジュアリーに楽しく、使いやすい UI/UX に」。
 //   値は検証用インスタンスの実物。画面写真（SHOTS_DIR を指定したときだけ）ではホスト名を架空の名に差し替える。
-// 対象: file:frontend/src/features/diagnostics/DiagnosticsBoard.tsx, file:frontend/src/pages/Diagnostics.tsx, file:frontend/src/features/system/SystemBoard.tsx, file:frontend/src/components/lux/Gauge.tsx, file:frontend/src/pages/System.tsx
+// 対象: file:frontend/src/pages/Models.tsx, file:frontend/src/features/models/models.css, file:frontend/src/features/diagnostics/DiagnosticsBoard.tsx, file:frontend/src/pages/Diagnostics.tsx, file:frontend/src/features/system/SystemBoard.tsx, file:frontend/src/components/lux/Gauge.tsx, file:frontend/src/pages/System.tsx
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
@@ -123,3 +125,83 @@ for (const [w, h, theme] of [[1440, 900, "light"], [2560, 1440, "dark"]] as cons
     await shot(page, `diagnostics-${w}-${theme}`);
   });
 }
+
+/** モデルが沢山入った姿: エンジンごとの一覧を固定の値で返す（実物の環境に、入っているエンジンを足す） */
+const GBY = 1024 ** 3;
+const fullShelf = async (page: Page) => {
+  const m = (id: string, gbytes: number, loaded: boolean, details: Record<string, unknown> = {}) => ({ id, name: id, size_bytes: gbytes * GBY, loaded, details });
+  const shelf: Record<string, unknown[]> = {
+    "llama.cpp": [
+      m("example-coder-32b", 19.8, true, { quantization: "Q4_K_M", backend_label: "Vulkan", display_name: "Example Coder 32B", vision_enabled: false, port: 18101 }),
+      m("example-vision-12b", 8.1, false, { quantization: "Q5_K_M", backend_label: "Vulkan", vision_enabled: true }),
+      m("example-small-4b", 2.9, false, { quantization: "Q8_0", backend_label: "Vulkan" }),
+      m("example-reason-70b", 41.5, false, { quantization: "IQ3_S", backend_label: "Vulkan", update_available: true }),
+      m("example-chat-14b", 9.4, false, { quantization: "Q4_K_S", backend_label: "Vulkan" }),
+      m("example-translate-8b", 5.2, false, { quantization: "Q6_K", backend_label: "Vulkan" }),
+    ],
+    strata: [m("example-strata-27b", 15.6, true, { quantization: "UD-IQ4_XS", display_name: "Example Strata 27B" }), m("example-strata-9b", 6.3, false, { quantization: "UD-Q4_K_XL" })],
+    radiance: [m("example-radiance-27b", 17.2, false, { quantization: "RAD" }), m("example-lost-weights", 0, false, { quantization: "RAD", weights_missing: true, weights_state: "missing", weights_reason: "重みのファイルがありません。登録を消すか、ファイルを戻してください" })],
+  };
+  await page.route(/\/api\/v1\/models\/runtime-environment/, async (route) => {
+    try {
+      const res = await route.fetch(); const body = await res.json();
+      for (const runtime of ["strata", "radiance"]) if (!body.runtimes.some((r: { runtime: string }) => r.runtime === runtime))
+        body.runtimes.push({ id: runtime, runtime, backend: "", label: runtime, available: true, installed: true, selected: false });
+      await route.fulfill({ response: res, json: body });
+    } catch { /* 試験の終わりに届いた応答 */ }
+  });
+  const ep = (id: string, alias: string, port: number, more: Record<string, unknown>) => ({ id, label: alias, port, running_alias: alias, available: true, slots: 4, busy: 0, ctx_total: 131072, ctx_used: 0, ctx_free: 131072, usable: 120000,
+    deferred: 0, accepting: true, tokens_per_second: 0, tokens_per_second_single: 0, phase: "idle", prefill_tokens_per_second: 0, prefilling: 0, prompt_tokens: 0, prompt_tokens_done: 0, ...more });
+  await page.route(/\/api\/v1\/models\/llama\/capacity/, (route) => route.fulfill({ json: { endpoints: [
+    ep("main", "example-coder-32b", 18101, { busy: 2, ctx_used: 38000, ctx_free: 93072, tokens_per_second: 74.2, tokens_per_second_single: 41.5, phase: "generate" }),
+    ep("strata", "example-strata-27b", 18102, { slots: 1, runtime: "strata", timed_by_controldeck: true, ctx_total: 262144, usable: 262144, ctx_active: 12400 }),
+  ] } }));
+  await page.route(/\/api\/v1\/models\/providers\/([^/]+)\/models$/, (route) => {
+    const runtime = decodeURIComponent(route.request().url().match(/providers\/([^/]+)\/models/)![1]);
+    return route.fulfill({ json: shelf[runtime] ?? [] });
+  });
+};
+
+for (const [w, h, theme] of [[1440, 900, "dark"], [1920, 1080, "light"], [2560, 1440, "dark"]] as const) {
+  test(`Models の盤 ${w}x${h} ${theme}: いま載っているが主役・棚は札の格子・操作は 1 個＋メニュー`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    await fullShelf(page);
+    await open(page, "/models", w, h, theme);
+    await expect(page.getByTestId("models-page")).toHaveAttribute("data-layout", "board");
+    const now = page.getByTestId("models-now"), shelf = page.getByTestId("models-shelf");
+    await expect(now.getByRole("listitem")).toHaveCount(2);
+    await expect(now).toContainText("Example Coder 32B");
+    await expect(shelf.getByRole("listitem")).toHaveCount(8);
+    // 載っている物は棚より上。棚は横に 2 列以上
+    const top = async (l: ReturnType<Page["getByTestId"]>) => (await l.boundingBox())!.y;
+    expect(await top(now)).toBeLessThan(await top(shelf));
+    const xs = await shelf.getByRole("listitem").evaluateAll((els) => new Set(els.map((el) => Math.round(el.getBoundingClientRect().left))).size);
+    expect(xs).toBeGreaterThanOrEqual(2);
+    // 行ごとの操作は主操作 1 個＋メニュー（常に出ているボタンは 2 個まで）
+    const buttons = await shelf.getByRole("listitem").first().getByRole("button").count();
+    expect(buttons).toBeLessThanOrEqual(3);   // 名前（個別設定を開く）・ロード・メニュー
+    await expect(shelf.getByRole("button", { name: "ロード", exact: true })).toHaveCount(7);
+    await expect(shelf.locator("[data-weights-missing-badge]")).toHaveText("重みが無い");   // 要対応の印は棚でも出る
+    await expect(page.getByRole("complementary", { name: "いまの様子" })).toContainText("既定のランタイム");
+    expect(await noOverflow(page)).toBe(true);
+    await page.waitForTimeout(500);
+    await shot(page, `models-${w}-${theme}`);
+  });
+}
+
+test("Models: 空の棚は次の一手つきの空の姿（PC）。1100px より狭い幅は前と同じ縦の並び", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await page.route(/\/api\/v1\/models\/providers\/([^/]+)\/models$/, (route) => route.fulfill({ json: [] }));
+  await open(page, "/models", 1440, 900, "dark");
+  await expect(page.getByTestId("models-empty")).toContainText("まだモデルがありません");
+  await shot(page, "models-1440-dark-empty");
+  await page.unrouteAll({ behavior: "ignoreErrors" });
+  await fullShelf(page);
+  await open(page, "/models", 390, 844, "dark");
+  await expect(page.getByTestId("models-page")).toHaveAttribute("data-layout", "column");
+  await expect(page.getByTestId("models-board")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "ロード", exact: true })).toHaveCount(7);
+  expect(await noOverflow(page)).toBe(true);
+});
