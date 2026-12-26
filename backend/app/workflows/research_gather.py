@@ -19,11 +19,11 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
+from app.workflows.research_fetch import Attempt, Fetch, Page
 from app.workflows.research_source_quality import registrable
 from app.workflows.research_sources import OWN, Ask, SearchFrom
 
 logger = logging.getLogger("control_deck.deep_research")
-Fetch = Callable[[str, int], Awaitable[str]]
 
 SEARCH_S = 8.0             # 検索 1 本を待つ秒
 OWN_S = 60.0               # 手元の資料の検索 1 本を待つ秒（埋め込みのモデルの冷えた起動・大きいコード。ほかに聞く相手がいない）
@@ -68,6 +68,14 @@ class _Job:
 
 
 @dataclass
+class _Read:
+    attempts: list[Attempt] = field(default_factory=list)
+    text: str = ""
+    body: Attempt | None = None
+    error: Exception | None = None
+
+
+@dataclass
 class Gatherer:
     """1 本の調査の間、使い回す。使い方:
 
@@ -95,6 +103,8 @@ class Gatherer:
     searches: list[dict] = field(default_factory=list)
     limits: list[str] = field(default_factory=list)
     rounds: list[Round] = field(default_factory=list)
+    _fetch_attempts: dict[str, list[Attempt]] = field(default_factory=dict, repr=False)
+    _admitted_bodies: dict[str, Attempt] = field(default_factory=dict, repr=False)
     _jobs: dict[asyncio.Task, _Job] = field(default_factory=dict)
     _tried: set[str] = field(default_factory=set)
     _domains: Counter = field(default_factory=Counter)      # 本文を読んだ・読んでいるドメイン
@@ -186,12 +196,21 @@ class Gatherer:
                     rnd.new += self.add(task.result() or [], job.ask, rnd.number)
                 return
             source = self.by_key[job.key]
+            read = _Read() if error else task.result()
+            if read.attempts:
+                self._fetch_attempts[job.key] = read.attempts
+            if read.error is not None:
+                error = _reason(read.error)
             if error:
                 self.limits.append(f"本文取得「{source['url'][:120]}」: {error}")
-            text = "" if error else str(task.result() or "")
+            text = "" if error else read.text
             if len(text) >= PAGE_CHARS and len(text) > len(source["snippet"]):
                 source["snippet"] = text[:SNIPPET_CHARS]
                 self.texts[job.key] = text
+                if read.body is not None:
+                    self._admitted_bodies[job.key] = read.body
+                if source["kind"] == "paper":
+                    source["fulltext_from"] = "open_access"  # acquisition path, not an edition or original claim
                 rnd.pages += 1
                 got += job.round == rnd.number
                 domains.add(_domain(source["url"]))
@@ -319,23 +338,33 @@ class Gatherer:
         found = [s for s in self.by_key.values() if s["kind"] == "paper" and s["key"] not in self._tried and (_targets(s) or (self.resolve and _doi(s)))]
         return sorted(found, key=lambda s: (not _targets(s), -s["round"], s["rank"]))
 
-    async def _read(self, source: dict) -> str:
+    async def _read(self, source: dict) -> _Read:
         """本文。論文は、取れなければ次の版へ（出版元の壁は回避しない）。"""
-        last: Exception | None = None
+        read = _Read()
         urls = _targets(source)
         if not urls and self.resolve:
             urls = [u for u in await self.resolve(_doi(source)) if u.startswith(("http://", "https://"))][:3]
         for url in urls:
             try:
-                if text := await self.fetch(url, FETCH_CHARS):
-                    if source["kind"] == "paper":
-                        source["fulltext_from"] = "open_access"
-                    return text
+                result = await self.fetch(url, FETCH_CHARS)
+                if isinstance(result, Page):
+                    read.attempts.append(result.attempt)
+                    if result.error is not None:
+                        read.error = result.error
+                    if result.text:
+                        read.text, read.body, read.error = result.text, result.attempt, None
+                        break
+                elif result:
+                    # Legacy string callbacks remain usable without asserting fetch identity.
+                    read.attempts.append(Attempt(url, "unverified_text", chars=len(result)))
+                    read.text, read.error = result, None
+                    break
+                else:
+                    read.attempts.append(Attempt(url, "unavailable"))
             except Exception as exc:  # noqa: BLE001  次の版へ。全部だめなら最後の失敗を返す
-                last = exc
-        if last is not None:
-            raise last
-        return ""
+                read.attempts.append(Attempt(url, type(exc).__name__))
+                read.error = exc
+        return read
 
 
 def key_of(source: dict) -> str:

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6645 テスト（目的の未記入 7 ファイル）
+- backend: 555 ファイル、6665 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -3956,6 +3956,25 @@
 - `test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec`
 - `test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof` — 守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。
 
+### backend/tests/test_legacy_primary_route.py
+
+目的: Legacy primary research intent travels through chat/plan without changing the budget or providers.
+
+- `test_chat_flag_only_same_shape_budget_calls_and_queries`
+- `test_mode_mapping_does_not_promote_stale_non_deep_style`
+- `test_auto_routed_to_deep_does_not_adopt_stale_primary`
+- `test_confirm_edit_go_and_cancel_use_server_owned_marker`
+- `test_legacy_pending_and_explicit_override`
+- `test_locals_and_locked_plan_or_resume_keep_safe_route`
+- `test_protected_collection_route_preserves_local_requirement`
+- `test_workflow_and_mcp_do_not_infer_primary`
+- `test_primary_route_both_search_windows`
+- `test_owner_bound_pending_context`
+- `test_pending_authoritative_lookup_then_resume`
+- `test_old_pending_uses_selected_backend_without_inference`
+- `test_pending_ambiguous_order_is_not_a_random_choice`
+- `test_primary_plan_to_real_collector_internal_receipt`
+
 ### backend/tests/test_live_stats.py
 
 目的: Prefill / generation timing for engines without llama.cpp-style metrics.
@@ -6764,6 +6783,17 @@
 - `test_builtin_catalog_defines_both_xrdp_units` — `./deck.sh service` が書く一覧に xrdp と sesman が入る。
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
+
+### backend/tests/test_research_acquisition_receipt.py
+
+目的: Synthetic real route→collector→Gatherer regression, transport and LLM mocked.
+
+- `test_alternate_fetch_is_not_a_publisher_edition_receipt`
+- `test_real_site_deny_and_robots_before_redirect_body`
+- `test_data_api_extraction_is_not_an_http_entity_receipt`
+- `test_html_extraction_paths_do_not_mix_browser_and_static_hash`
+- `test_blocked_actual_http_response_records_only_headers_not_body_proof`
+- `test_explicit_authority_version_delivery_not_metadata_edition`
 
 ### backend/tests/test_research_arrange.py
 
@@ -11263,7 +11293,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7286・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 795・試験 7306・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11515,8 +11545,8 @@
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 3 | 16 |
-| `workflows` | 35 | 87 |
+| `web-egress` | 3 | 17 |
+| `workflows` | 35 | 88 |
 
 試験の無い機能: `memory`
 
