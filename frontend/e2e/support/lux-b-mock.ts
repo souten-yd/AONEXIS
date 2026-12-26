@@ -114,3 +114,44 @@ export async function mockRunner(page: Page) {
   })));
   await page.route(/\/api\/v1\/workflow-runner\/1\/runs/, (route) => route.fulfill(json([3, 2, 1].map((id) => ({ id, status: id === 2 ? "FAILED" : "SUCCEEDED", trigger_type: "manual", started_at: `2026-12-2${3 + id}T07:00:00Z`, finished_at: `2026-12-2${3 + id}T07:00:40Z` })))));
 }
+
+// ---- News（読む画面・取得先の管理）----
+const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000).toISOString().replace(/\.\d+Z$/, "Z");
+
+/** 読む画面（/news/read/1）: 見出しつきの訳し終えた記事。一覧（新着）は support/news-mock.ts の mockNews を先に呼んでおく。 */
+export async function mockReader(page: Page) {
+  const para = (src: string, ja: string) => ({ t: "p", src, ja });
+  const blocks = [
+    para("A new Qwen model was released today with GGUF builds available from day one.", "Qwen の新しいモデルが今日公開され、GGUF 版も初日から配られています。量子化の済んだ版がそろっているので、手元の機械ですぐ試せます。"),
+    { t: "h", level: 2, src: "What changed", ja: "何が変わったか" },
+    para("The context window grew and the tokenizer was revised.", "文脈の長さが伸び、トークナイザーが見直されました。長い資料をそのまま読ませても、途中で話がずれにくくなっています。"),
+    { t: "ul", src: "Longer context\nFaster decoding\nSmaller memory", ja: "文脈が長い\n復号が速い\nメモリが小さい" },
+    { t: "h", level: 2, src: "Running locally", ja: "手元で動かす" },
+    para("llama.cpp works out of the box; other runtimes follow.", "llama.cpp ではそのまま動きます。ほかのランタイムも順に対応する見込みです。"),
+    { t: "code", src: "llama-server -m qwen-new-q4.gguf -c 32768" },
+    { t: "h", level: 2, src: "Benchmarks", ja: "測った値" },
+    para("Early numbers show a modest but consistent gain.", "初めの数字では、控えめながら一貫した伸びが出ています。量子化による落ち込みも小さく、同じメモリで 1 段上の大きさを選べます。"),
+    { t: "q", src: "Measure on your own workload.", ja: "自分の仕事で測ること。" },
+  ];
+  await page.route(/\/api\/v1\/news\/items\/1\/reader$/, (route) => route.fulfill({ json: {
+    item: { id: 1, title: "Qwen の新しいモデルが公開、GGUF 版の配布も同時に始まる", source: "ITmedia NEWS", kind: "news", published_at: ago(0.6), url: "https://example.com/qwen", image_url: null },
+    status: "ready", working: false, phase: "", excerpt: "", blocks, summary: "Qwen の新しいモデルが公開された。\nGGUF 版が初日から配られ、llama.cpp でそのまま動く。\n同じメモリで 1 段上の大きさを選べる。",
+    progress: { done: 9, total: 9 }, remaining: 0, domain: "example.com", source_url: "https://example.com/qwen", lang: "en", error: "", llm_error: "", model: "",
+  } }));
+}
+
+/** 取得先の管理（/news/sources）: 正常・失敗中・止まっている・無効が混ざった一覧。 */
+export async function mockNewsSources(page: Page, count = 14) {
+  const names = ["公式ブログ", "リリースの更新", "研究の速報", "フォーラムの話題", "ハードの記事", "開発ツールの更新", "特許の公報"];
+  const items = Array.from({ length: count }, (_, i) => {
+    const kind = i % 3 === 1 ? "github" : "rss"; const bad = i === 2; const old = i === 5; const off = i === 9;
+    return {
+      key: `${kind}:src-${i}`, kind, value: kind === "github" ? `example/repo-${i}` : `https://site-${i}.example/feed.xml`, name: `${names[i % names.length]} ${i + 1}`, format: kind, domain: kind === "github" ? "github.com" : `site-${i}.example`,
+      enabled: !off, interval: i % 4 === 0 ? 30 : 0, groups: [i % 2 ? "gh-llm" : "ai-official"], last_at: off ? "" : ago(0.2 + i * 0.3), last_ok_at: off ? "" : old ? ago(24 * 20) : ago(0.2 + i * 0.3),
+      last_ok: off ? null : !bad, last_error: bad ? "HTTP 403" : "", last_count: bad ? 0 : 12, last_status: bad ? 403 : 200, last_skipped: "",
+      week: off ? [null, null, null, null, null, null, null] : bad ? [100, 80, 40, 0, 0, 0, 0] : [100, 100, 90, 100, 100, 100, 100], total: 40 + i * 37,
+    };
+  });
+  await page.route(/\/api\/v1\/news\/sources\/manage$/, (r) => r.fulfill({ json: { items, groups: [{ id: "ai-official", label: "AI・公式", hint: "", count: 7 }, { id: "gh-llm", label: "GitHub・LLM推論", hint: "", count: 7 }],
+    default_interval: 30, reddit_key: true, limit: 500, interval_range: [5, 10080], running: false, formats: { rss: "RSS/Atom", github: "GitHub" } } }));
+}

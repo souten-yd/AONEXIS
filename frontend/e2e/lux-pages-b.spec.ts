@@ -8,7 +8,9 @@
 // 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { demoLogLines, mockApps, mockFiles, mockGitHub, mockRemote, mockRunner, mockWorkflows } from "./support/lux-b-mock";
+import { demoLogLines, mockApps, mockFiles, mockGitHub, mockNewsSources, mockReader, mockRemote, mockRunner, mockWorkflows } from "./support/lux-b-mock";
+import { mockNews } from "./support/news-mock";
+import { mockNoesis } from "./support/news-noesis-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
@@ -276,4 +278,100 @@ test("WorkflowRunner: 広い画面は 入力・実行と出力・契約 の 3 �
   await expect(page.getByTestId("runner-result")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /実行/ }).first()).toBeVisible();
   await shot(page, "runner-1440");
+});
+
+test("News: 1360px〜 の今日は紙面＋脇の列（見出しが上・脇にまとめ）。デザインを変えても崩れない。1280px は前のまま", async ({ page }) => {
+  await mockNews(page, { design: "broadcast" });
+  await mockNoesis(page, "ok");
+  for (const [w, h] of SIZES) {
+    await pc(page, w, h);
+    await page.goto("/news");
+    await expect(page.getByTestId("news-shell")).toHaveAttribute("data-layout", "desk");
+    const desk = page.getByTestId("news-today-desk");
+    await expect(desk.getByTestId("news-root")).toBeVisible();
+    const side = page.getByTestId("news-today-side");
+    await expect(side.getByTestId("noesis-pulse")).toBeVisible();      // 変化の 1 行（要対応の印）は脇に常に出る
+    await expect(side.getByTestId("noesis-fields")).toBeVisible();
+    // 紙面の見出しが、最初の画面の上半分に入っている（まとめに押し下げられない）
+    const top = await desk.getByTestId("news-root").locator("h2, h3, .nw-head").first().evaluate((el) => el.getBoundingClientRect().top);
+    expect(top, `${w}: 見出しの位置`).toBeLessThan(h / 2);
+    // 紙面と脇で幅を使い切る（中央に細く寄せない）
+    const used = await desk.evaluate((el) => el.getBoundingClientRect().width / window.innerWidth);
+    expect(used, `${w}: 幅`).toBeGreaterThan(0.6);
+    expect(await noOverflow(page)).toBe(true);
+    await shot(page, `news-${w}-today`);
+  }
+  await page.goto("/news?tab=latest");
+  await expect(page.locator(".nw-grid")).toBeVisible();
+  const cols = await page.locator(".nw-grid").evaluate((el) => getComputedStyle(el).gridTemplateColumns.split(" ").length);
+  expect(cols, "2560: 新着は列が増える").toBeGreaterThanOrEqual(4);
+  await shot(page, "news-2560-latest");
+  await page.goto("/news?tab=topics");
+  await expect(page.getByTestId("news-shell")).toHaveAttribute("data-tab", "topics");
+  expect(await noOverflow(page)).toBe(true);
+  await shot(page, "news-2560-topics");
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto("/news");
+  await expect(page.getByTestId("news-shell")).toHaveAttribute("data-layout", "stack");
+  await expect(page.getByTestId("news-today-desk")).toHaveCount(0);
+  await expect(page.getByTestId("noesis-pulse")).toBeVisible();
+});
+
+for (const design of ["newspaper", "magazine", "finance", "text"]) test(`News: デザイン ${design} でも 1920px の紙面＋脇が崩れない`, async ({ page }) => {
+  await mockNews(page, { design });
+  await mockNoesis(page, "ok");
+  await pc(page, 1920, 1080, design === "magazine" ? "light" : "dark");
+  await page.goto("/news");
+  await expect(page.getByTestId("news-root")).toHaveAttribute("data-design", design);      // 選んだデザインはそのまま
+  await expect(page.getByTestId("news-today-side").getByTestId("noesis-pulse")).toBeVisible();
+  expect(await noOverflow(page)).toBe(true);
+  await shot(page, `news-1920-${design}`);
+});
+
+test("News の読む画面: 1360px〜 は本文の読む幅を守り、脇に出どころと近い記事。1700px〜 は左に目次", async ({ page }) => {
+  await mockNews(page, {});
+  await mockReader(page);
+  for (const [w, h] of SIZES) {
+    await pc(page, w, h, w === 1440 ? "light" : "dark");
+    await page.goto("/news/read/1");
+    await expect(page.getByTestId("reader-desk")).toBeVisible();
+    await expect(page.getByTestId("reader-title")).toContainText("Qwen");
+    const width = await page.getByTestId("reader").evaluate((el) => el.getBoundingClientRect().width / parseFloat(getComputedStyle(el).fontSize));
+    expect(width, `${w}: 読む幅`).toBeLessThanOrEqual(47);
+    const side = page.getByTestId("reader-side");
+    await expect(side.getByTestId("reader-source")).toContainText("ITmedia NEWS");
+    await expect(side.getByTestId("reader-source")).toContainText("example.com");
+    await expect(side.locator("a.nrd-link").first()).toBeVisible();      // 近い記事（同じ話題・同じ出どころ・ほかの新着のどれか）
+    if (w >= 1700) await expect(page.getByTestId("reader-toc")).toContainText("手元で動かす"); else await expect(page.getByTestId("reader-toc")).toBeHidden();
+    await expect(page.getByTestId("reader-open-original")).toHaveCount(1);
+    expect(await noOverflow(page)).toBe(true);
+    await shot(page, `news-${w}-read`);
+  }
+  await page.getByTestId("reader-toc").getByRole("button", { name: "測った値" }).click();
+  await expect(page.locator("#nr-h-7")).toBeInViewport();
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId("reader-desk")).toHaveCount(0);
+  await expect(page.getByTestId("reader")).toBeVisible();
+});
+
+test("News の取得先の管理: 1360px〜 は幅を使い、状態の数字を押して絞れる", async ({ page }) => {
+  await mockNewsSources(page);
+  for (const [w, h] of SIZES) {
+    await pc(page, w, h);
+    await page.goto("/news/sources");
+    await expect(page.getByTestId("news-sources-page")).toHaveAttribute("data-layout", "wide");
+    await expect(page.getByTestId("news-src-row")).toHaveCount(14);
+    expect(await noOverflow(page)).toBe(true);
+    await shot(page, `news-${w}-sources`);
+  }
+  const stats = page.getByTestId("news-sources-stats");
+  await stats.getByRole("button", { name: /失敗中/ }).click();
+  await expect(page.getByTestId("news-src-row")).toHaveCount(1);
+  await expect(page.getByTestId("news-src-status")).toHaveValue("failing");      // 前からの絞り込み（select）と同じ状態を動かす
+  await stats.getByRole("button", { name: /すべて/ }).click();
+  await expect(page.getByTestId("news-src-row")).toHaveCount(14);
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId("news-sources-stats")).toHaveCount(0);
+  await expect(page.getByTestId("news-sources-summary")).toContainText("全 14 件");
 });
