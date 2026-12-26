@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6650 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6657 テスト（目的の未記入 7 ファイル）
 - E2E: 245 spec、681 テスト
 
 ## backend（backend/tests）
@@ -236,7 +236,7 @@
 
 ### backend/tests/test_addon_health.py
 
-目的: 目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。 評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。お休み中の異常は、明けてもまだ続いているときに 1 度だけ届ける。 対象: feature:addons, file:backend/app/addons
+目的: 目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。 評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。お休み中の異常は、明けてもまだ続いているときに 1 度だけ届ける。役目が止まった異常は、お休み中でも起こすかを AI に聞き、答えられない・長引くときは起こす。 対象: feature:addons, file:backend/app/addons
 
 - `test_health_failure_threshold_and_unavailable_recovery`
 - `test_degraded_requires_two_healthy_checks_to_clear`
@@ -244,6 +244,10 @@
 - `test_health_poll_skips_disabled_addons`
 - `test_lasting_trouble_is_told_once_and_leaves_home_when_healed` — 3 分続いた異常だけを 1 度知らせる。準備待ち（モデルの未導入など）と一瞬の切断では鳴らさない。
 - `test_trouble_at_night_is_told_in_the_morning_unless_healed` — 目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
+- `test_at_night_the_ai_decides_whether_to_wake` — 目的: 夜に役目が止まったとき、AI の答えどおりに、起こす・10 分後に聞き直すこと。治れば聞かないこと。
+- `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
+- `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
+- `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
 
 ### backend/tests/test_addon_navigation_icon.py
 
@@ -7749,6 +7753,7 @@
 - `test_catalog_files_endpoint_lists_only_the_selected_quantization` — 目的: GGUF の量子化行のファイル一覧がサブフォルダの分割全片だけを返すこと。
 - `test_new_registration_rejects_outside_paths_even_with_wide_files_config` — 目的: 新規登録 API が Files の許可ルートを広く設定しても 2 ルート外を断ること。
 - `test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows` — 目的: Strata の手の表（本体を読めないとき）が 0.2.34 の上流に合い、動かない行（DeepSeek V4.1 の古い量子化・Inkling の提供終了の 9 種・
+- `test_live_strata_rows_offer_new_builds_and_hide_unknown_uncensored_ones` — 目的: 本体の目録を読めたとき、手の表にある新しい量子化は登録でき、手の表に無い無検閲（作り手を確かめていない物）は出ないこと。
 - `test_uncensored_catalog_rows_come_only_from_whitelisted_makers` — 目的: 2026-12-19 に白名単へ足した SC117・OpenUncensored の行が出る。白名単の外・名前の似た別人の行は出ない。
 
 ### backend/tests/test_runtime_policy.py
@@ -8420,6 +8425,7 @@
 - `test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule` — 目的: Qwen4 の GGUF の行が上流の表の全部（Unsloth の UD-*・ISTA の K 量子・UkisAI の Swift）にそろい、
 - `test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable` — 目的: SC117 の無検閲 GSQ-RCO は 2026-12-19 に白名単へ入ったので出る。白名単の外へ戻す（作り手が外れる）と画面にも登録にも出ない。
 - `test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid` — 目的: 0.2.13 までの DeepSeek V4.1 の量子化は登録できない（0.2.40 の 1214 版は出る）。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
+- `test_mistral_5_nano_gsq_rows_match_upstream_and_need_the_new_strata` — 目的: Mistral 5 Nano（NemoChonk）の GSQ-RCO の 5 種が上流の大きさで並び、古い Strata では登録の前に「どの版から使えるか」が出ること。
 
 ### backend/tests/test_strata_gateway.py
 
@@ -8449,6 +8455,7 @@
 - `test_stop_still_fails_when_the_process_remains`
 - `test_start_records_stage_timings_and_launch_log_lines` — 起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。
 - `test_linux_start_and_stop_keep_the_same_systemd_unit` — 目的: 起動の仕組みを platforms へ移しても、Linux の unit の名前・設定・止め方が前と同じこと。根拠: 本番の推論 PC は Linux で動く。
+- `test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines` — 目的: AMD の GPU だけの PC では、起動・状態・本体の目録の読み取りに GPU の種類（hip）を渡し、
 
 ### backend/tests/test_strata_mac.py
 
@@ -11333,7 +11340,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 798・試験 7331・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 798・試験 7338・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
 - 対象が消えた試験（統廃合の候補）: 211 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
