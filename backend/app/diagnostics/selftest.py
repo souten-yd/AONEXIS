@@ -535,6 +535,16 @@ def _strata_provenance():
     return True, f"有効な {len(rows)} 件のうち、証明を取れない登録はありません"
 
 
+def _strata_catalog():
+    """Strata 本体の目録の読み取りが失敗したままでないか（読み直さず、直近の結果だけを見る）。
+    失敗すると画面は手の表へ戻り、同じ原因（GPU の道具の応答の遅さ）でモデルの起動も時間切れになりうる。"""
+    from app.models_mgmt import strata_live
+
+    if problem := strata_live.last_problem():
+        return "warn", f"Strata 本体の目録を読めず、AONEXIS の手の表を使っています（{problem}）。GPU の道具（rocminfo・nvidia-smi）の応答と、Strata の導入の状態を見てください"
+    return True, "直近の読み取りに失敗はありません"
+
+
 def _gpu_admission():
     """GPU の受け入れが永久に通らない形（見積りが総量を超える・CPU だけのモデルの予約が GPU を塞ぐ・残った lease）になっていないか。"""
     from app.models_mgmt import resource_provider
@@ -613,6 +623,17 @@ def _web_crawls():
     return True, f"巡回 {h['total']} 件・くり返し {h['repeating']} 件{note}"
 
 
+def _gh_login():
+    """gh がトークンを返さないまま（鍵束がロックされている）になっていないか。直近の結果だけを見て、gh は動かさない。
+    2026-12-26、解錠を待つ gh のために、オプション機能の一覧が開くたびに 30 秒返らなかった。"""
+    from app.features import private_catalog
+
+    if problem := private_catalog.keyring_problem():
+        return "warn", (f"この PC の鍵束（GNOME Keyring など）がロックされていて、gh が GitHub のログインをすぐに返しません。{problem}。"
+                        "PC の画面でログインして鍵束を開けると直ります（非公開の Add-on の確認だけに使います）")
+    return True, "直近の問い合わせで、返らなかったものはありません"
+
+
 def _github_rate():
     """GitHub の API の上限（認証なし 1 時間 60 回）。残りが少ない・使い切って古い返事で凌いだ・使い切って失敗した、を出す。記録を読むだけ（外へ問い合わせない）。
     2026-12-19、更新の確認（本体・Add-on・ランタイム・音声）が同じ 60 回を使い切り、一斉に失敗した。"""
@@ -680,8 +701,8 @@ CHECKS = [("マルウェア検査", _malware_scan), ("データベース", _data
           ("孤立した生成中の発言", _orphan_generating),
           ("止まったように見える Job", _stalled_jobs), ("Add-on の預かり物", _addon_staged),
           ("音声入力", _voice_input),
-          ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate),
-          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Web から集める", _web_crawls), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("表の値の検査", _compare_guard), ("つながりの図の検査と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
+          ("音声合成", _speech_output), ("音声モデルの更新", _speech_updates), ("GitHub の問い合わせの上限", _github_rate), ("GitHub のログイン（gh）", _gh_login),
+          ("会話の資料の再ランク", _chat_rerank), ("検索の速さ", _search_health), ("Web から集める", _web_crawls), ("Noesis の PC の写し", _noesis_replica), ("Noesis のつなぎ先", _noesis_links), ("調査の保存と紐付け", _research_store), ("表の値の検査", _compare_guard), ("つながりの図の検査と予算", _dig_guard), ("試験の残りのプロセス", _test_leftovers), ("守りの伏せ", _guard_redactions), ("生成の証明（Strata）", _strata_provenance), ("Strata の目録", _strata_catalog), ("GPU の受け入れ", _gpu_admission), ("推論ノード", _inference_nodes)]
 
 
 _latest: dict | None = None

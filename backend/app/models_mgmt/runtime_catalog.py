@@ -259,6 +259,8 @@ _STRATA_SOURCES: dict[tuple[str, str], tuple[str, str]] = {
     ("glimmer", "int4-q4_k"): ("https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF", _STRATA_CHECKED_0240),
     **{("nemochonk", q): ("https://huggingface.co/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata", _STRATA_CHECKED_0240)
        for q in ("ultra", "compact")},
+    **{("nemochonk", f"gsq-rco-{q}"): ("https://huggingface.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF", "2026-12-26")
+       for q in ("iq3_s", "iq3_xxs", "iq2_s", "iq2_xs", "iq2_xxs")},
     **{("deepseek41", f"gsq-rco-{q}"): ("https://huggingface.co/ISTA-DASLab/DeepSeek-V4.1-Flash-1214-GSQ-RCO-GGUF", _STRATA_CHECKED_0240)
        for q in ("iq1_s", "iq1_m", "iq2_xxs")},
 }
@@ -278,7 +280,8 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
                       "Unsloth の UD-*・ISTA-DASLab の GSQ-RCO と K 量子（0.2.32〜）・UkisAI の Swift 版"),
     "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
     "glimmer": ("Muse Glimmer 1.5", "Meta の 30B（MoE ではない）。画像も読む・思考は切れない。DFlash-2 の下書きつき。Strata 0.2.38〜"),
-    "nemochonk": ("NemoChonk Nano", "NVIDIA の 95B（有効 7B）MoE の Preview。画像も読む（Mac は文章だけ）。Strata 0.2.35〜"),
+    "nemochonk": ("Mistral 5 Nano", "Mistral AI の 95B（有効 7B）MoE（NemoChonk-Nano-95B-A7B-Preview）。画像も読む（Mac は文章だけ）。"
+                  "ISTA-DASLab の GSQ-RCO は Strata 0.2.44〜"),
     "deepseek41": ("DeepSeek-V4.1-Flash-1214", "DeepSeek の MoE の 1214 版。ダウンロードは 224GB から（110.6GB の表は SSD から読む）。Strata 0.2.40〜"),
 }
 # Strata の verdict の "disk" は「ディスクの空きが足りない」で、メモリの判定ではない（メモリは mem_verdict）。
@@ -496,7 +499,7 @@ def _strata_need(family: str, quant: str, ram: float | None, vram: float | None)
 
 def _strata_entries() -> list[Entry]:
     """Strata 本体の目録（読めなければ手の表）＋第三者の無検閲版。"""
-    from app.models_mgmt import model_fit, strata_catalog, strata_live
+    from app.models_mgmt import model_fit, strata_catalog, strata_live, uncensored_whitelist
 
     nvidia = strata_catalog.has_nvidia_gpu()
     ram, vram = strata_catalog.machine_gib()
@@ -521,6 +524,8 @@ def _strata_entries() -> list[Entry]:
             tags = tuple(t for t, on in (("画像も読む", row.get("images")), ("試験的", row.get("experimental"))) if on)
             fit_value, disk_short = _strata_row_fit(row)
             known_row = strata_catalog.get_quant(family, quant)
+            if known_row is None and uncensored_whitelist.looks_uncensored(f"{quant} {row.get('about')} {row.get('credit')}"):
+                continue                                    # 手の表に無い無検閲は、作り手を白名単で確かめるまで出さない
             # 入れてある行は本体が download_gb=0 を返す。手の表に値があればそれを使う（無ければ「未確認」のまま）。
             download = float(row.get("download_gb") or 0) or (known_row.download_gib if known_row else None) or None
             entry = Entry(

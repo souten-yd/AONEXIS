@@ -8,6 +8,24 @@
 - **真っ暗な画面**: iOS の WebKit は、固定表示（`position: fixed`）の層の中の iframe に後から入った「`overflow: auto` なのに中身がはみ出さない箱」を描かない。iOS 27.3 の Safari で、小さな試験ページでも再現した。長い画面は出るので、短い知らせだけの画面で気づいた。拡張機能の frame を出す間だけ、画面の土台（`#root`）を `absolute` で同じ場所に置く。キーボードが出ている間は、今までどおり `cd-keyboard-fit` が `fixed` に戻す。
 - 試験: `tests/test_chat_persist.py::test_reconnected_stream_restores_records_sent_only_once`（直す前のコードでは 5 件とも落ちる）、`e2e/assistant-resume-sources.spec.ts`、`e2e/addon-fullscreen.spec.ts`（土台の置き方と位置）。描画の不具合は Chrome では起きないので、iOS 27.3 のシミュレーターの Safari で、直す前は空白・直した後は 3 回とも表示されることを見た。
 
+## 2026-12-26 [共通] オプション機能の一覧が 30 秒返らないのを直す（fix/gh-keyring-wait）
+
+- **原因**: 非公開の Add-on の確認で `gh auth token --user` を呼ぶ。PC の鍵束（GNOME Keyring）がロックされていると、gh は解錠を待って返らず、上限の 30 秒まで毎回待っていた。
+- **直し**（`features/private_catalog.py`）: 画面が待つのを 2 秒までにし、返らなければ今選ばれているアカウントのトークンで代える。gh は止めずに裏で待たせ（同じ尋ね方は 1 つずつ）、遅れて届いた答えは 10 分使い回す（ロックされた PC では 60 秒後に届いた）。所有者のものかは、これまでどおり GitHub に尋ねて確かめる（別のアカウントなら何も出ない）。トークンが変われば、目録の使い回しをやめて確かめ直す。
+- **診断**: 自己診断に「GitHub のログイン（gh）」を足した。鍵束を開けるのは利用者（PC の画面でログインする）。
+- **gh を途中で止めない**: gh 2.108 から、期限の近いトークンは入れ替えてから返る。短い時間で止めると、古い物が無効・新しい物が保存前のままになり、ログインし直しが要る（公式の `gh auth token` の説明。Mac の検証で見つかった）。箱の GitHub の中継（`maintenance/github_bridge.py`・10 秒）も同じ直し。
+- 試験: `test_private_addon_catalog.py`・`test_assistant_github.py`
+## 2026-12-26 [共通][Linux] Mistral 5 Nano の GSQ-RCO を Strata で使えるようにし、AMD の PC で Strata の起動と目録を速くする（feat/strata-0244-nemochonk）
+
+利用者「推論PC側でこれ入れて」（Strata v0.2.44 × Mistral 5 Nano・64K の性能の図）。
+
+- **目録**: Mistral 5 Nano（NemoChonk-Nano-95B-A7B）に ISTA-DASLab の GSQ-RCO 5 種（IQ3_S・IQ3_XXS・IQ2_S・IQ2_XS・IQ2_XXS）を足した。Strata 0.2.44 から使える。古い版では、登録の前に「更新すると使えます」と出る。Mac は動く裏づけが無いので出さない。
+- **作り手の誤り**: 「NVIDIA の NemoChonk」と書いていたのを、Mistral AI の Mistral 5 Nano に直した。
+- **起動と目録の読み取りが遅い**: AMD の GPU だけの PC では、Strata に GPU の種類（hip）を先に渡す。渡さないと Strata が目録の行ごとに `rocminfo` を呼び直す。続けて呼ぶと 1 回約 1 秒かかるので、`strata launch --plan` は 100 秒でも終わらず、本体の目録の読み取りは 90 秒で時間切れになっていた（前の版 0.2.42 でも同じ）。渡すと 5.6 秒と 1.8 秒。
+- **無検閲の決まり**: 本体の目録にあって手の表に無い無検閲の量子化は、作り手を確かめるまで画面に出さない（0.2.44 で白名単の外の作り手の行が増えた）。
+- **診断**: 自己診断に「Strata の目録」を足した。
+- 試験: `test_strata_catalog.py`・`test_strata_gateway.py`・`test_strata_mac.py`・`test_runtime_catalog.py`
+
 ## 2026-12-26 [共通][Mac] 読めないプロセスが 1 つあると、プロセスの一覧の全部が止まるのを直す（fix/mac-process-scan）
 
 - **起きたこと**: Mac の全試験で、終わりかけのプロセスの引数を読んだ psutil（7.2.2）が `SystemError` を投げた。手元で再現すると、プロセスを止め続けながらの走査 9,703 回で 2 回。`psutil.process_iter(attrs)` はこの例外を受けないので、一覧の全体が止まる

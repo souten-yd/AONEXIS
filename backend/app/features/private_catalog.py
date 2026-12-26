@@ -9,10 +9,12 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import subprocess
+import threading
 import time
 from pathlib import Path
 from typing import IO, Any, Literal
@@ -31,7 +33,13 @@ TTL = 600.0
 RAW = "application/vnd.github.raw+json"
 BINARY = "application/octet-stream"
 logger = logging.getLogger("control_deck.features")
-_found: tuple[float, dict[str, dict]] | None = None
+# 鍵束（GNOME Keyring など）がロックされていると、gh は解錠を待って返らない。画面が待つのは短くし、gh は止めずに裏で待たせる:
+# gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（`gh auth token --help`、2.108）
+KEYRING_WAIT = 2.0      # 返るときは 0.1 秒ほど。画面の最初の表示がこの分だけ遅れるので長くしない
+LATE_TTL = 600.0        # 遅れて届いたトークンを使い回す長さ（ロックされた鍵束では、尋ね直すたびに 60 秒ほどかかる）
+_asking: dict[tuple[str, ...], _Ask] = {}      # 尋ね方ごとに、同時に 1 つだけ
+_asking_lock = threading.Lock()
+_found: tuple[float, str, dict[str, dict]] | None = None      # (確かめた時刻, 使ったトークンの指紋, 目録)
 
 
 class PrivateCatalogError(RuntimeError):
@@ -63,7 +71,7 @@ class Entry(BaseModel):
         }
 
 
-def _gh(args: list[str], *, token: str = "", stdout: IO[bytes] | int = subprocess.PIPE, timeout: float = 30) -> bytes:
+def _gh(args: list[str], *, token: str = "", stdout: IO[bytes] | int = subprocess.PIPE, timeout: float | None = 30) -> bytes:
     environment = {**os.environ, "GH_PROMPT_DISABLED": "1", "NO_COLOR": "1"}
     if token:
         environment["GH_TOKEN"] = token
@@ -77,12 +85,63 @@ def _gh(args: list[str], *, token: str = "", stdout: IO[bytes] | int = subproces
     return result.stdout or b""
 
 
+class _Ask:
+    """gh への 1 回の問い合わせ。返るまで裏で待つ。"""
+
+    def __init__(self, user: tuple[str, ...]) -> None:
+        self.user, self.token, self.started = user, "", time.monotonic()
+        self.finished, self.done = 0.0, threading.Event()
+        threading.Thread(target=self._run, name="gh-token", daemon=True).start()
+
+    def _run(self) -> None:
+        try:
+            self.token = _gh(["auth", "token", "--hostname", "github.com", *self.user], timeout=None).decode().strip()
+        except (PrivateCatalogError, UnicodeError):
+            pass      # gh が無い・断られた・読めない。どれも「ログインが無い」と同じ扱い
+        finally:
+            self.finished = time.monotonic()
+            self.done.set()
+
+    def late(self) -> bool:
+        return (self.finished or time.monotonic()) - self.started >= KEYRING_WAIT
+
+    def usable(self) -> bool:
+        """待っている途中か、遅れて届いたばかりか。ふだん（すぐ返る）は毎回尋ね直す。"""
+        return not self.done.is_set() or bool(self.token) and self.late() and time.monotonic() - self.finished < LATE_TTL
+
+
+def _ask_token(*user: str) -> str | None:
+    """gh にトークンを尋ねる。無ければ空、KEYRING_WAIT のうちに返らなければ None（gh は止めない）。"""
+    with _asking_lock:
+        ask = _asking.get(user)
+        if fresh := ask is None or not ask.usable():
+            ask = _asking[user] = _Ask(user)
+    if ask.done.wait(max(0.0, ask.started + KEYRING_WAIT - time.monotonic())):
+        return ask.token
+    if fresh:
+        logger.warning("gh がトークンを返しません。鍵束がロックされているようです")
+    return None
+
+
 def _token() -> str:
-    """gh に登録された所有者のトークン（今選ばれているアカウントが別でもよい）。通信はしない。"""
-    try:
-        return _gh(["auth", "token", "--hostname", "github.com", "--user", OWNER]).decode().strip()
-    except PrivateCatalogError:
+    """gh に登録された所有者のトークン（今選ばれているアカウントが別でもよい）。通信はしない。
+
+    鍵束が返らないときだけ、今選ばれているアカウントのトークン（gh の設定に書かれていれば鍵束を通らない）で代える。
+    所有者のものかは _discover が GitHub に尋ねて確かめるので、別のアカウントなら何も出ない。"""
+    token = _ask_token("--user", OWNER)
+    return token if token is not None else _ask_token() or ""
+
+
+def keyring_problem() -> str:
+    """鍵束がロックされて、gh がすぐに返らないか（自己診断のため。gh は動かさない）。"""
+    named, active = _asking.get(("--user", OWNER)), _asking.get(())
+    if named is None or not named.usable() or not named.late():
         return ""
+    if named.done.is_set():
+        return f"返るまで {named.finished - named.started:.0f} 秒かかりました"
+    if active is not None and active.late() and not active.done.is_set():
+        return "GitHub のログインを確かめられません"
+    return "今選ばれている GitHub のアカウントで代えています"
 
 
 def _api(path: str, *, accept: str = "application/vnd.github+json", token: str = "", **options: Any) -> bytes:
@@ -112,21 +171,22 @@ def _discover(token: str) -> dict[str, dict]:
 
 
 def visible() -> dict[str, dict]:
-    """導入してよい非公開の Add-on。ログインは毎回、目録は TTL ごとに確かめる。分からなければ出さない。"""
+    """導入してよい非公開の Add-on。ログインは毎回、目録は TTL ごと（トークンが変わればすぐ）に確かめる。分からなければ出さない。"""
     global _found
     token = _token()
     if not token:
         _found = None
         return {}
     now = time.monotonic()
-    if _found is None or now - _found[0] >= TTL:
+    mark = hashlib.sha256(token.encode()).hexdigest()
+    if _found is None or now - _found[0] >= TTL or _found[1] != mark:
         try:
-            _found = (now, _discover(token))
+            _found = (now, mark, _discover(token))
         except (PrivateCatalogError, ValueError, AttributeError, RuntimeError) as exc:
             logger.warning("非公開の Add-on を確かめられません（%s）", type(exc).__name__)
             _found = None
             return {}
-    return _found[1]
+    return _found[2]
 
 
 def installed() -> dict[str, dict]:

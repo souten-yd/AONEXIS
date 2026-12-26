@@ -1,4 +1,4 @@
-"""Strata 0.2.40 までの系列・量子化の目録（唯一の情報源）。
+"""Strata 0.2.44 までの系列・量子化の目録（唯一の情報源）。
 
 表示名・大きさ・メモリの目安・エンジン・思考・GPU の制限をここだけに持ち、
 gateway・router・表示名・HF 検索・画面（API 経由）はここから読む。
@@ -24,9 +24,12 @@ README の v0.2.29 と docs/QWEN4_35B.md 14 節（2026-12-12 に確認）。
 - Mistral は Strata の系列に無い（上流の converter に変換の部品があるだけ）。Maya の Mistral 5 Nano は maya_probe.py。
 
 2026-12-23 に 0.2.35〜0.2.40 へ合わせた（出典は上流の v0.2.40 の terminal/strata_control/*_family.py・*_fit.py・mac_fit.py と data/*-sources.json）:
-- Muse Glimmer 1.5 30B（0.2.38〜）・NemoChonk Nano（0.2.35〜）・DeepSeek-V4.1-Flash-1214（0.2.39〜。公開の取得が直った 0.2.40 から出す）を足した。
+- Muse Glimmer 1.5 30B（0.2.38〜）・Mistral 5 Nano（NemoChonk・0.2.35〜）・DeepSeek-V4.1-Flash-1214（0.2.39〜。公開の取得が直った 0.2.40 から出す）を足した。
   DeepSeek は 0.2.13 までの別のファイルの系列と id が同じなので、古い量子化の id は消した。
 - Qwen4 に AtomicChat の無検閲 8 種（0.2.37〜・NVIDIA だけ）、GSQ-RCO-Q2_K_XL（NVIDIA・AMD・Intel Arc）、Abiray の無検閲（白名単の外）を足した。
+2026-12-26 に Mistral 5 Nano（NemoChonk）を 0.2.44 へ合わせた: ISTA-DASLab の GSQ-RCO 5 種を足し、作り手の誤り（NVIDIA → Mistral AI）を直した。
+無検閲の CHiPS（作り手が白名単の外）は載せない。
+
 - `metal_gb` は、Mac（GPU と RAM が同じ）で GPU に置く量。None は上流の Metal のエンジンが読まない量子化で、Mac では出さない。
 
 GPU と RAM が別の PC の「載るか」は RAM + VRAM の合計とメモリの目安（RAM+VRAM）だけを比べる軽い判定。
@@ -43,6 +46,7 @@ from app.platforms import host
 
 GIB = 1024 ** 3
 NVIDIA_VENDOR = "0x10de"
+AMD_VENDOR = "0x1002"
 
 FITS = "fits"
 TIGHT = "tight"
@@ -171,6 +175,20 @@ _GLIMMER = (
     _glimmer("ud-q5_k_xl", 21.8), _glimmer("ud-q6_k_xl", 26.2), _glimmer("q8_0", 29.6), _glimmer("bf16", 55.7),
 )
 
+
+def _nemo_gsq(bits: str, file_gb: float) -> Quantization:
+    """ISTA-DASLab の GSQ-RCO（GGUF・0.2.44〜）。取得 = 本体 + 画像の部品 1.74GB + 下書き（DMTP5）1.08GB。
+    Mac で動くかは上流に記述が無いので metal_gb を入れない（Mac には出さない）。"""
+    return _q(f"gsq-rco-{bits}", round(file_gb + 2.8, 1), file_gb, since=("0.1.96", "v0.2.44"))
+
+
+# Mistral 5 Nano（NemoChonk-Nano-95B-A7B・専用エンジン）。大きさは nemochonk_family.py の FILES・GSQRCO_FILES。
+# 元のモデルと比べた質は、上流の表で IQ3_S 99.9%・IQ3_XXS 99.8%・IQ2_S 98.7%・IQ2_XS 95.0%・IQ2_XXS 95.8%。
+_NEMOCHONK = (
+    _nemo_gsq("iq3_s", 40.0), _nemo_gsq("iq3_xxs", 37.0), _nemo_gsq("iq2_s", 34.1), _nemo_gsq("iq2_xs", 31.1), _nemo_gsq("iq2_xxs", 28.1),
+    Quantization("ultra", "Ultra", 53.6, 50.7, metal_gb=52.5), Quantization("compact", "Compact", 41.0, 38.2, metal_gb=40.0),
+)
+
 _FAMILIES: tuple[Family, ...] = (
     Family("qwen", "Qwen3.8-Flash-Next（ISTA-DASLab GSQ-RCO・推奨）", "Qwen3.8-Flash-Next",
            "qwen", True, _QWEN),
@@ -215,9 +233,9 @@ _FAMILIES: tuple[Family, ...] = (
            "思考は切れない（「使わない」は low になる）。文脈は 1M まで。画像の部品と下書き（DFlash-2）も一緒に取得する",
            since=("0.1.90", "v0.2.38"), deepest="xhigh", kv=("auto", "q4_0", "fp16"), drafting=("auto", "dflash2", "off"), picture_gb=2.1),
     # ダウンロードは本体 + 画像の部品 + 下書き（nemochonk_family.py）。Mac は macOS 27 からで、画像は読まない。
-    Family("nemochonk", "NVIDIA NemoChonk Nano 95B-A7B（Preview）", "NemoChonk Nano",
-           "other", True, (Quantization("ultra", "Ultra", 53.6, 50.7, metal_gb=52.5), Quantization("compact", "Compact", 41.0, 38.2, metal_gb=40.0)),
-           "思考は low・high・max の 3 段（medium は high になる）。同時に答えるのは 1 件。文脈は 1M まで",
+    Family("nemochonk", "Mistral 5 Nano（Mistral AI NemoChonk-Nano-95B-A7B・Preview）", "Mistral 5 Nano",
+           "other", True, _NEMOCHONK,
+           "推奨は GSQ-RCO の IQ3_S。思考は low・high・max の 3 段（medium は high になる）。同時に答えるのは 1 件。文脈は 1M まで",
            since=("0.1.85", "v0.2.35"), metal_macos=27, deepest="max", kv=("auto", "q4_0"), drafting=("auto", "mtp", "off")),
     # Strata 0.2.25 の inclusionAI Ling-3.2-Air（専用エンジン strata-ling32・画像も読む・ビルドは 1 つ）。
     Family("ling-3.2-air", "inclusionAI Ling-3.2-Air", "Ling-3.2-Air",
@@ -321,19 +339,24 @@ def short_name(family_id: str) -> str:
     return item.short_name if item else family_id
 
 
+def gpu_vendors() -> set[str]:
+    """この PC の GPU の作り手（sysfs の PCI の番号）。読めない OS・箱の中では空。"""
+    found = set()
+    for device in Path("/sys/class/drm").glob("card[0-9]*/device"):
+        try:
+            found.add((device / "vendor").read_text(encoding="ascii").strip().lower())
+        except OSError:
+            continue
+    return found
+
+
 def has_nvidia_gpu() -> bool:
     """安価に NVIDIA の有無を判定する。sysfs の vendor を優先し、無ければ nvidia-smi を見る。
 
     monitoring.gpu.detect_provider() は起動のたびに外部 CLI を呼んでログを残すので、目録の
     表示判定には使わない（AMD の sysfs vendor と同じ読み方をした既存コードに合わせる）。
     """
-    for device in sorted(Path("/sys/class/drm").glob("card[0-9]*/device")):
-        try:
-            if (device / "vendor").read_text(encoding="ascii").strip().lower() == NVIDIA_VENDOR:
-                return True
-        except OSError:
-            continue
-    return shutil.which("nvidia-smi") is not None
+    return NVIDIA_VENDOR in gpu_vendors() or shutil.which("nvidia-smi") is not None
 
 
 def _quant_blocked_by_whitelist(quant: Quantization) -> bool:
