@@ -22,6 +22,8 @@ import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
 import { WorkspaceLab } from "../features/workflows/WorkspaceLab";
 import { WS_STATES, WorkspaceBadge, WorkspaceResultCard, ago, type WorkspaceProgressItem } from "../features/workflows/DevWorkspace";
 import { LS_CONV } from "../features/workflows/workspaceTargets";
+import { LabNoFiles, LabOverview, LabSide } from "../features/projectlab/LabDesk";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 
 type SheetKind = "projects" | "files" | "info" | "runs" | null;
 /** Project Lab の表示: プロジェクト（CodeDEV）か作業場（AONEXIS 本体の複製の箱）か。一覧は 1 つ（2026-11-28） */
@@ -113,6 +115,7 @@ export default function ProjectLabPage() {
   const [labView, setLabView] = useState<LabView>("projects");
   const [wsName, setWsName] = useState<string | null>(null);
   const navigate = useNavigate();
+  const desk = useMediaQuery("(min-width: 1360px)");
   const { data: appMeta } = useMeta();
   const workspacesAvailable = !!appMeta?.enabled_features?.includes("opencode-v2") && can("terminal.use");
   const wsProgressQuery = useQuery({
@@ -242,7 +245,7 @@ export default function ProjectLabPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950">
+    <div className="pl-root flex h-full min-h-0 flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950">
       <header className="flex h-12 shrink-0 items-center gap-2 px-2 md:px-3">
         <div className="relative min-w-0 max-w-[60%]">
           <button
@@ -347,8 +350,8 @@ export default function ProjectLabPage() {
 
       {labView === "projects" && detail && <CastBand project={detail.id} summary={castSummary.data} />}
 
-      <div className="flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3">
-        <aside className="hidden w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex">
+      <div className="pl-body flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3" data-empty={labView === "projects" && !projectsQuery.isLoading && !projectsQuery.error && projects.length === 0}>
+        <aside className="pl-list hidden w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex">
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {labView === "projects" ? (
               <>
@@ -399,7 +402,7 @@ export default function ProjectLabPage() {
         </aside>
 
         {labView === "workspaces" ? (
-          <section className="relative min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <section className="pl-stage relative min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <WorkspaceStage
               item={currentWs}
               loading={wsProgressQuery.isLoading}
@@ -408,8 +411,9 @@ export default function ProjectLabPage() {
             />
           </section>
         ) : (
-          <section className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <section className="pl-stage relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <Stage
+              desk={desk}
               projectRoot={projectRoot}
               projects={projects}
               loading={projectsQuery.isLoading || (projectId !== null && detailQuery.isLoading)}
@@ -444,6 +448,12 @@ export default function ProjectLabPage() {
               />
             )}
           </section>
+        )}
+        {/* PC（1360px〜）: このプロジェクトの今。いまある値を読むだけ（実行・停止には触らない） */}
+        {desk && labView === "projects" && !projectsQuery.isLoading && (
+          <LabSide detail={detail} runs={runs} activeRun={activeRun}
+            castTo={detail && can("project_lab.view") ? `/project-lab/${encodeURIComponent(detail.id)}/cast` : undefined}
+            onOpenRun={(id) => { setOpenRun(id); setSheet("runs"); }} onRuns={() => setSheet("runs")} onInfo={() => setSheet("info")} />
         )}
       </div>
 
@@ -694,8 +704,9 @@ function FileRow({ artifact, selected, onSelect }: { artifact: ProjectLabArtifac
 
 function Stage({
   projects, loading, error, detail, artifact, sourceMode, reloadToken, fit, externalAllowed,
-  onAllowExternal, projectRoot,
+  onAllowExternal, projectRoot, desk,
 }: {
+  desk: boolean;
   projects: ProjectLabSummary[];
   loading: boolean;
   error: unknown;
@@ -717,6 +728,7 @@ function Stage({
     );
   }
   if (projects.length === 0) {
+    if (desk) return <LabOverview projectRoot={projectRoot} />;
     return (
       <Centered>
         <p className="text-base font-semibold">プロジェクトがありません</p>
@@ -725,6 +737,7 @@ function Stage({
     );
   }
   if (!detail || !artifact) {
+    if (desk) return <LabNoFiles castTo={detail ? `/project-lab/${encodeURIComponent(detail.id)}/cast` : undefined} />;
     return (
       <Centered>
         {detail && (
