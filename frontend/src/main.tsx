@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./styles/index.css";
+import "./styles/lux.css";
 // 動きの強さ（<html data-motion>）を最初の描画の前に決める
 import "./lib/motion";
 import { StatusBarStrip } from "./layouts/shell";
