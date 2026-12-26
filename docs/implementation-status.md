@@ -1,5 +1,13 @@
 # 実装状況
 
+## 2026-12-26 [共通] iPhone で開いたときの 2 つの不具合を直す: 引用元が出ない・拡張機能の画面が真っ暗（fix/chat-sources-on-resume）
+
+どちらもサーバーは正しく動いていて、画面の側の不具合だった。サーバーの OS によらず、iPhone で開くと起きる。
+
+- **引用元**: 引用元の一覧は、調べ終わったときに 1 度だけ流れる。その間に iPhone が眠ると、つなぎ直しで送る「今までの内容」（snapshot）に引用元が無く、本文の `[R1][R4]` だけが残った（保存は 4 件とも正しく、開き直せば出ていた）。snapshot を作る所を `_snapshot_of` の 1 つにまとめ、引用元を載せた。OpenCode の回答の道具・許可・予定も同じ理由で落ちるので、一緒に載せた。別の回へ差し替わった発言の分は、今までどおり載せない。
+- **真っ暗な画面**: iOS の WebKit は、固定表示（`position: fixed`）の層の中の iframe に後から入った「`overflow: auto` なのに中身がはみ出さない箱」を描かない。iOS 27.3 の Safari で、小さな試験ページでも再現した。長い画面は出るので、短い知らせだけの画面で気づいた。拡張機能の frame を出す間だけ、画面の土台（`#root`）を `absolute` で同じ場所に置く。キーボードが出ている間は、今までどおり `cd-keyboard-fit` が `fixed` に戻す。
+- 試験: `tests/test_chat_persist.py::test_reconnected_stream_restores_records_sent_only_once`（直す前のコードでは 5 件とも落ちる）、`e2e/assistant-resume-sources.spec.ts`、`e2e/addon-fullscreen.spec.ts`（土台の置き方と位置）。描画の不具合は Chrome では起きないので、iOS 27.3 のシミュレーターの Safari で、直す前は空白・直した後は 3 回とも表示されることを見た。
+
 ## 2026-12-26 [共通] オプション機能の一覧が 30 秒返らないのを直す（fix/gh-keyring-wait）
 
 - **原因**: 非公開の Add-on の確認で `gh auth token --user` を呼ぶ。PC の鍵束（GNOME Keyring）がロックされていると、gh は解錠を待って返らず、上限の 30 秒まで毎回待っていた。

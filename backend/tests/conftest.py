@@ -292,7 +292,7 @@ def _no_real_private_catalog():
     yield
     private_catalog._gh, private_catalog._found = original, None
     private_catalog._asking.clear()
-    for key in registry._private_features:
+    for key in set(registry.FEATURES) - registry._PUBLIC_FEATURES:      # 途中で見えなくなった物も、FEATURES には残っている
         registry.FEATURES.pop(key, None)
     registry.KNOWN_FEATURES = registry.KNOWN_FEATURES - registry._private_features
     registry._private_features = set()
