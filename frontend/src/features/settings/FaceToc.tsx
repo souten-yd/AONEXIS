@@ -1,7 +1,7 @@
 /** 設定の面の目次（PC の広い幅だけ。pages/Settings.tsx の右の列）。
  *  面の中身は部品ごとに作りが違うので、目次は描かれたカードの題（h3）から作る。遅れて届くカードも拾い、見ている所に印を付ける。
  *  目次は案内だけで、値は持たない。見た目は settings.css の .st-toc。 */
-import { useEffect, useState, type RefObject } from "react";
+import { useEffect, useRef, useState, type RefObject } from "react";
 
 interface Entry { el: HTMLElement; text: string }
 
@@ -14,6 +14,8 @@ const collect = (root: HTMLElement): Entry[] => [...root.querySelectorAll<HTMLEl
 export function FaceToc({ root, face }: { root: RefObject<HTMLElement>; face: string }) {
   const [items, setItems] = useState<Entry[]>([]);
   const [current, setCurrent] = useState(0);
+  // 目次で選んだ枠は、自分で画面を送るまで「見ている所」のままにする（面の終わりの枠は上まで届かないので、位置だけでは決まらない）
+  const pinned = useRef<HTMLElement | null>(null);
   useEffect(() => {
     const el = root.current;
     if (!el) return;
@@ -22,6 +24,8 @@ export function FaceToc({ root, face }: { root: RefObject<HTMLElement>; face: st
     const mark = () => {
       let at = 0;
       list.forEach((e, i) => { if (e.el.getBoundingClientRect().top < 150) at = i; });
+      const pin = list.findIndex((e) => e.el === pinned.current);
+      if (pin >= 0) at = pin;
       setCurrent(at);
     };
     const refresh = () => {
@@ -35,9 +39,14 @@ export function FaceToc({ root, face }: { root: RefObject<HTMLElement>; face: st
     const seen = new MutationObserver(queue);
     seen.observe(el, { childList: true, subtree: true });
     document.addEventListener("scroll", queue, { capture: true, passive: true });
-    return () => { seen.disconnect(); document.removeEventListener("scroll", queue, { capture: true }); if (frame) cancelAnimationFrame(frame); };
+    const release = () => { pinned.current = null; };
+    for (const type of ["wheel", "touchmove", "keydown"] as const) window.addEventListener(type, release, { passive: true });
+    return () => { seen.disconnect(); document.removeEventListener("scroll", queue, { capture: true });
+      for (const type of ["wheel", "touchmove", "keydown"] as const) window.removeEventListener(type, release); if (frame) cancelAnimationFrame(frame); };
   }, [root, face]);
   const go = (e: Entry) => {
+    pinned.current = e.el;
+    setCurrent(items.indexOf(e));
     const calm = document.documentElement.dataset.motion === "reduce" || window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     (e.el.closest<HTMLElement>("section") ?? e.el).scrollIntoView({ block: "start", behavior: calm ? "auto" : "smooth" });
   };

@@ -88,9 +88,9 @@
 .so-row { display: grid; grid-template-columns: minmax(0, 11rem) minmax(0, 1fr) auto; align-items: center; gap: 14px; min-height: 46px; padding: 8px 6px; margin-inline: -6px; border-radius: 8px; color: var(--lx-ink-3); transition: background-color var(--lx-t1); }
 .so-row:hover { background: color-mix(in srgb, var(--lx-ink) 5%, transparent); }
 .so-row .k { font-size: var(--lx-fs-small); color: var(--lx-ink-2); }
-.so-row .v { font-size: var(--lx-fs-body); color: var(--lx-ink); text-align: right; min-width: 0; overflow-wrap: anywhere; }
-.so-row .v small { margin-left: 10px; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); }
-.so-row .v[data-tone]::before { content: ""; display: inline-block; width: 7px; height: 7px; margin-right: 8px; border-radius: 50%; background: var(--lx-ok); vertical-align: 1px; }
+.so-row .v { display: flex; justify-content: flex-end; align-items: baseline; gap: 8px; font-size: var(--lx-fs-body); color: var(--lx-ink); text-align: right; min-width: 0; overflow-wrap: anywhere; }
+.so-row .v small { margin-left: 2px; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); }
+.so-row .v[data-tone]::before { content: ""; flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--lx-ok); translate: 0 -1px; }
 .so-row .v[data-tone="warn"]::before { border-radius: 2px; rotate: 45deg; background: var(--lx-warn); }
 .so-wait { padding: 12px 0; font-size: var(--lx-fs-small); color: var(--lx-ink-3); }
 
@@ -100,7 +100,8 @@
 .st-uhead > span:first-child { padding-left: 60px; }
 .st-utable { margin: 0; padding: 0; list-style: none; }
 .st-urow + .st-urow { border-top: 1px solid var(--lx-line); }
-.st-urow-main { padding: 6px 0; min-height: 60px; }
+.st-urow-main { padding: 6px 0; min-height: 60px; align-items: start; }
+.st-urow-main > :is(.st-urow-auto, .st-urow-place, .st-urow-more) { margin-top: 9px; }
 /* スイッチを行の頭へ（入切 → 名前 → …の順に目が動く）。部品は縦の並びと同じ SwitchRow */
 .st .st-urow-power > label { flex-direction: row-reverse; justify-content: flex-end; gap: 14px; padding-block: 6px; }
 .st-urow:not([data-on]) .st-urow-power > label > span { color: var(--lx-ink-3); }
