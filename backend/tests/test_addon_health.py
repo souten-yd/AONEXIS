@@ -325,14 +325,14 @@ def test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long(night):
     asyncio.run(scenario())
 
 
-def test_the_cloud_is_asked_first_only_when_allowed(night):
-    """目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。"""
+def test_cloud_is_held_until_health_payload_and_caller_are_proven(night):
+    """目的: 自由記述の健康報告は外部送信の許可があってもローカルのみで判断すること。"""
     async def scenario():
         rows = [{"id": "cloud:x/a:free"}, {"id": "cloud:x/b"}]
         night.monkeypatch.setattr(night.cloud, "models_for", lambda caller: rows if caller == "alerts" else [])
         for _ in range(3):
             await night.look("service_not_running", "止まりました", 100)
-        assert [model for model, _ in night.asked] == ["cloud:x/b", "auto"]
+        assert [model for model, _ in night.asked] == ["auto"]
     asyncio.run(scenario())
 
 

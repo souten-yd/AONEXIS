@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6649 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6653 テスト（目的の未記入 8 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -246,7 +246,7 @@
 - `test_trouble_at_night_is_told_in_the_morning_unless_healed` — 目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
 - `test_at_night_the_ai_decides_whether_to_wake` — 目的: 夜に役目が止まったとき、AI の答えどおりに、起こす・10 分後に聞き直すこと。治れば聞かないこと。
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
-- `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
+- `test_cloud_is_held_until_health_payload_and_caller_are_proven` — 目的: 自由記述の健康報告は外部送信の許可があってもローカルのみで判断すること。
 - `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
 
 ### backend/tests/test_addon_navigation_icon.py
@@ -657,6 +657,15 @@
 - `test_exact_number_stays_first`
 - `test_fulltext_only_does_not_call_the_reranker`
 - `test_noesis_is_asked_while_the_local_search_runs` — Noesis の答えを待つ時間を、手元の検索の時間に重ねる。番号は手元の資料の続きから振る。
+
+### backend/tests/test_astra_night_boundary.py
+
+目的: **未記入**
+
+- `test_health_message_only_local_when_no_proven_external_schema`
+- `test_gateway_header_cannot_use_alerts_permission_for_arbitrary_payload`
+- `test_existing_cloud_caller_permission_is_unchanged`
+- `test_local_runtime_request_still_confidential_and_has_no_tools`
 
 ### backend/tests/test_atlas_modern.py
 
@@ -11267,7 +11276,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7290・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 794・試験 7294・目的の未記入 4（ラベル無しの従来の説明 192・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11485,13 +11494,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 29 | 22 |
+| `addons` | 29 | 23 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 14 |
+| `alerts` | 2 | 15 |
 | `app-studio` | 4 | 1 |
 | `apps` | 8 | 5 |
 | `assistant` | 7 | 59 |
-| `auth-access` | 16 | 67 |
+| `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
@@ -11503,8 +11512,8 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 136 |
-| `news` | 2 | 35 |
+| `models` | 22 | 137 |
+| `news` | 2 | 36 |
 | `nexarch` | 7 | 47 |
 | `opencode` | 3 | 34 |
 | `patents` | 1 | 9 |

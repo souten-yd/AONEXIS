@@ -955,6 +955,10 @@ async def _cloud_chat(request: Request, payload: dict):
     """外部のフロンティアモデルへ転送する（docs/PLAN-frontier-models.md）。GPU の受け入れ制御は通らない。"""
     from app.models_mgmt import cloud
 
+    # The public/shared gateway client header is not a caller identity. An
+    # arbitrary request must not inherit the new alerts-only permission.
+    if request.headers.get(CLIENT_HEADER) == "alerts":
+        raise HTTPException(status_code=403, detail="夜の異常判断は安全な外部送信経路の確認までローカルのみです")
     refuse_confidential_cloud(request, str(payload.get("model") or ""))
     # 最後の関所: 機密の印が無くても、本文が守るデータの写しなら断る（どの道から来た要求でも）
     await content_guard.refuse_protected_content(request, payload)
