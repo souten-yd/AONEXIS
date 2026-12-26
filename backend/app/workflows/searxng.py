@@ -234,10 +234,16 @@ async def ensure_running(url: str, window: Window = SEARXNG) -> None:
     """
     if not _is_local(url):
         return
+    if window is RUSTXNG:
+        from app.features import rustxng
+        if await asyncio.to_thread(rustxng.pending):
+            return
     window.last_used = time.time()
     if await _alive(url):
         return
     async with window.start_lock:
+        if window is RUSTXNG and await asyncio.to_thread(rustxng.pending):
+            return  # A failed apply may have marked the provider while waiting.
         if await _alive(url):  # ロック待ちの間に起動済み
             return
         error = await asyncio.to_thread(_start_registered_app, window)
@@ -249,14 +255,31 @@ async def ensure_running(url: str, window: Window = SEARXNG) -> None:
         await _wait_alive(url)
 
 
+def _managed_status(window: Window) -> dict:
+    """Read only the registered manager identity, never arbitrary port owners."""
+    from app.applications import systemd as sd
+    from app.database import SessionLocal
+
+    with SessionLocal() as db:
+        app = _find_app(db, window)
+        if app is None or not app.systemd_unit_name:
+            return {}
+        return sd.query_status(app.systemd_unit_name)
+
+
 async def restart(window: Window) -> str | None:
-    """設定を変えた後に呼ぶ。動いていれば起動し直し、止まっていれば止まったままにする。失敗理由 or None を返す。
-    起動の途中でまだ応答しない物も前の設定を持っているので、応答の有無によらず一度止める。"""
+    """Restart the provider. RustXNG additionally verifies manager state."""
     async with window.start_lock:
         url = await asyncio.to_thread(default_url_sync, window)
         running = await _alive(url)
+        previous = await asyncio.to_thread(_managed_status, window) if window is RUSTXNG else {}
         if error := await asyncio.to_thread(_stop_registered_app, window):
             return error
+        if window is RUSTXNG:
+            stopped = await asyncio.to_thread(_managed_status, window)
+            if (await _alive(url) or stopped.get("status") not in ("STOPPED", "FAILED")
+                    or stopped.get("pid")):
+                return "RustXNG の停止を確認できません"
         window.started_by_us = False
         if not running:
             return None
@@ -265,6 +288,13 @@ async def restart(window: Window) -> str | None:
         window.started_by_us = True
         window.last_used = time.time()
         await _wait_alive(url)
+        if window is RUSTXNG:
+            current = await asyncio.to_thread(_managed_status, window)
+            if (not await _alive(url) or current.get("status") != "RUNNING"
+                    or not current.get("pid") or not current.get("started_at")
+                    or (current["pid"], current["started_at"]) ==
+                       (previous.get("pid"), previous.get("started_at"))):
+                return "RustXNG の新しい管理プロセスを確認できません"
         return None
 
 

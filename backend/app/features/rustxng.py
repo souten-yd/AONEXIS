@@ -16,6 +16,8 @@ from app.features import registry, search_kinds
 
 FEATURE = "rustxng"
 PORT = 29483
+_apply_lock = asyncio.Lock()
+_uncertain_pending = False  # in-process fail-closed if marker storage cannot be confirmed
 # 入にしたときだけ使う検索元（RustXNG の設定の名前）。DuckDuckGo・Brave・Yandex・Qwant は、サイトの側が自動の問い合わせを断っているので入れない
 PAGE_ENGINES = ("yahoo japan", "bing", "mojeek")
 
@@ -56,25 +58,118 @@ def write_config() -> None:
     os.replace(temp, path)
 
 
+def _pending_path() -> Path:
+    return registry._state_path().with_name("rustxng-apply.pending")
+
+
+def pending() -> bool:
+    # A failed or interrupted settings change cannot authorize a previously
+    # running process. Unknown marker state is treated as blocked.
+    if _uncertain_pending:
+        return True
+    try:
+        _pending_path().stat()
+        return True
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+
+
+def _sync_pending_directory(path: Path) -> None:
+    # If the platform/filesystem cannot persist the marker, fail closed.
+    fd = os.open(path.parent, os.O_RDONLY | getattr(os, "O_DIRECTORY", 0))
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+async def admit_dispatch() -> bool:
+    """Linearize future RustXNG search admission against the settings change.
+    An already admitted request may finish; this does not cancel it.
+    """
+    async with _apply_lock:
+        return not await asyncio.to_thread(pending)
+
+
+def _mark_pending() -> None:
+    global _uncertain_pending
+    _uncertain_pending = True
+    path = _pending_path()
+    with path.open("w", encoding="utf-8") as stream:
+        stream.write("RustXNG configuration not yet applied\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+    _sync_pending_directory(path)
+    _uncertain_pending = False  # durable marker itself now blocks admission
+
+
+def _clear_pending() -> None:
+    global _uncertain_pending
+    _uncertain_pending = True
+    path = _pending_path()
+    path.unlink(missing_ok=True)
+    try:
+        _sync_pending_directory(path)
+    except OSError:
+        # Do not claim successful application if the remove cannot be
+        # persisted. Recreate the fail-closed marker if possible.
+        _mark_pending()
+        raise
+    _uncertain_pending = False
+
+
+async def _settled(operation):
+    """Never release the settings lock while an authorized mutation is still running.
+
+    asyncio.to_thread cannot cancel the worker. Reap it (and consume its
+    exception) before reporting cancellation; a concurrent reapply must not
+    race the previous marker/config/process operation.
+    """
+    task = asyncio.ensure_future(operation)
+    cancelled = None
+    while not task.done():
+        try:
+            await asyncio.wait([task])
+        except asyncio.CancelledError as exc:
+            cancelled = exc
+    if cancelled is not None:
+        if not task.cancelled():
+            task.exception()
+        raise cancelled
+    return task.result()
+
+
 async def apply(patch: dict) -> dict:
-    """設定を保存し、画面を読むかを変えたら TOML を書き直して、動いている RustXNG を起動し直す。"""
+    """Persist a gate before changing an installed provider's configuration."""
     from app.workflows import searxng
 
-    installed = await asyncio.to_thread(registry.executable, FEATURE) is not None
-    if patch.get("window") == FEATURE and not installed:
-        raise registry.FeatureError("先に RustXNG を導入してください")
-    saved = await asyncio.to_thread(save, patch)
-    if "read_pages" in patch and installed:
-        failed = None
-        try:
-            await asyncio.to_thread(write_config)
-        except OSError as exc:
-            failed = f"RustXNG の設定を書けません: {exc}"
-        # 書けなかったときも、前の設定で動いている物は止める（起動の直前にもう一度書くので、書けないままなら止まったまま残る）
-        failed = await searxng.restart(searxng.RUSTXNG) or failed
-        if failed:
-            raise registry.FeatureError(f"設定は保存しましたが、RustXNG に反映できませんでした（{failed}）")
-    return saved
+    async with _apply_lock:
+        installed = await asyncio.to_thread(registry.executable, FEATURE) is not None
+        if patch.get("window") == FEATURE and not installed:
+            raise registry.FeatureError("先に RustXNG を導入してください")
+        change = "read_pages" in patch and installed
+        if change:
+            try:
+                await _settled(asyncio.to_thread(_mark_pending))
+            except OSError as exc:
+                raise registry.FeatureError("RustXNG の設定更新を開始できません") from exc
+        saved = await _settled(asyncio.to_thread(save, patch))
+        if change:
+            failed = None
+            try:
+                await _settled(asyncio.to_thread(write_config))
+            except OSError as exc:
+                failed = f"RustXNG の設定を書けません: {exc}"
+            failed = await _settled(searxng.restart(searxng.RUSTXNG)) or failed
+            if failed:
+                raise registry.FeatureError(f"設定は保存しましたが、RustXNG に反映できませんでした（{failed}）")
+            try:
+                await _settled(asyncio.to_thread(_clear_pending))
+            except OSError as exc:
+                raise registry.FeatureError("RustXNG の設定確認に失敗しました") from exc
+        return saved
 
 
 def register() -> None:

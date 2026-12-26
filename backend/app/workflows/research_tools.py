@@ -778,6 +778,10 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         # 未指定なら登録済みローカルインスタンスを自動検出。停止していれば自動起動を試みる
         window = await asyncio.to_thread(searxng.window_for, searxng_url)
         rust = window is searxng.RUSTXNG
+        if rust:
+            from app.features import rustxng
+            if not await rustxng.admit_dispatch():
+                raise SearchEngineError("RustXNG の設定反映が未確認です。設定を再適用してください")
         if rust and engines:
             raise SearchEngineError("RustXNG では検索エンジンを名指しできません。名指しを消すか、検索の窓口を SearXNG にしてください")
         base = await searxng.resolve_url(searxng_url, window)
@@ -802,13 +806,15 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
         # 宛先の検査: 同じ機械の SearXNG（自動で見つけた既定・loopback の URL）は LAN・ループバックを許す方針、
         # それ以外の URL（公開インスタンス・ノードの設定）は公開のアドレスと管理者が許した LAN だけ。メタデータは常に断る
         policy = egress.PRIVATE_OK_POLICY if searxng._is_local(base) else egress.configured_lan_policy()
+        if rust and not await rustxng.admit_dispatch():
+            raise SearchEngineError("RustXNG の設定反映が未確認です。設定を再適用してください")
         try:
             async with httpx.AsyncClient(transport=egress.guarded_transport(policy), trust_env=False, timeout=30,
                                          follow_redirects=True, headers={"User-Agent": "ControlDeck/1.0"}) as client:
                 r = await client.get(base + "/search", params=params)
         except httpx.HTTPError as e:
             # 替えるのは、そこに誰も居ないとき（ConnectError）だけ。時間切れや途中の切断は、動いている SearXNG の故障
-            if (not isinstance(e, httpx.ConnectError) or searxng_url or engines or categories == "images"
+            if (rust or not isinstance(e, httpx.ConnectError) or searxng_url or engines or categories == "images"
                     or not await _without_searxng()):
                 raise SearchEngineError(f"{window.label} 取得失敗: {e}")
             if pageno > 1:           # duckduckgo の HTML は 1 ページ目だけ使う
