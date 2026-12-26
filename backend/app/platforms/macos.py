@@ -251,6 +251,22 @@ class MacPlatform(HostPlatform):
             return None
         return Memory(ram.total, ram.available, swap.total, swap.free)
 
+    def memory_breakdown(self) -> dict[str, Any] | None:
+        """使っている量を、割合と同じ「総量 − 使える残り」で数える。
+
+        psutil の used は、Mac では圧縮した分などを含まない（active + wired だけ）。割合は使える残りから出すので、
+        「74%」の横に「10 / 32 GB」と出ていた（2026-12-26）。キャッシュの内訳は出さない。
+        """
+        import psutil
+
+        try:
+            ram = psutil.virtual_memory()
+        except (OSError, RuntimeError):
+            return None
+        used = ram.total - ram.available
+        return {"total": ram.total, "used": used, "percent": round(100 * used / ram.total, 1), "used_by_programs": used,
+                "mapped_files": None, "idle_cache": None, "reserved": 0}
+
     def private_memory(self) -> int | None:
         import psutil
 
