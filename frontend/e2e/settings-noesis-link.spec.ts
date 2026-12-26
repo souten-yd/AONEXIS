@@ -48,6 +48,9 @@ for (const width of [1280, 320]) {
       return route.fulfill({ json: status });
     });
     await page.route(/\/api\/v1\/news\/hub\/secret$/, (route) => { secrets += 1; status = { ...status, secret: { sent_at: "2026-11-25T01:03:00Z", error: "" } }; return route.fulfill({ json: status }); });
+    const main = { id: "n-pc", platform: "linux", role: "primary", url: "http://127.0.0.1:8790", epoch: 1, cluster_id: "c1", version: "0.2.37", remote_latest: 1, reachable: true, probed_at: "", probe_error: "", gateway_key: true };
+    const ai = { paused: false, route: "aonexis", aonexis: { base_url: "http://127.0.0.1:8765", model: "auto", key_set: true }, openrouter: { model: "x/free", key_set: true }, tasks: [], today: null };
+    await page.route(/\/api\/v1\/news\/hub\/ai$/, (route) => route.fulfill({ json: { mode: "", main, links: [main], two_primaries: false, ai, error: "" } }));
     await page.goto("/settings/news?tab=hub");
     const card = page.getByRole("region", { name: "Noesis とつなぐ" });
     await expect(card.getByTestId("hub-effective")).toContainText("この PC が自分で集めています");      // 既定はローカル
@@ -79,12 +82,16 @@ for (const width of [1280, 320]) {
     await card.getByTestId("fold-news-hub-diag").locator("summary").click();      // 診断は畳んである
     await expect(card.getByTestId("hub-diag-cursor")).toHaveText("12 / 12");
     await expect(card.getByTestId("hub-diag-jobs")).toContainText("成功 3・失敗 1");
-    await card.getByTestId("hub-send-secret").click();
-    await expect(card.getByTestId("hub-secret-note")).toContainText("最後に渡した時刻");
+    // 鍵を渡すボタンは「AI の使い方」の Noesis の欄の 1 つだけ
+    await expect(card.getByTestId("hub-send-secret")).toHaveCount(0);
+    await page.goto("/settings/aitasks");
+    await page.getByTestId("hub-send-secret").click();
+    await expect(page.getByTestId("noesis-openrouter-key")).toContainText("最後に渡した時刻");
     expect(secrets).toBe(1);
     expect(await page.content()).not.toContain("sk-or");       // 鍵の値は画面に出ない
+    await page.goto("/settings/news?tab=hub");
     await card.getByTestId("fold-news-hub-detail").locator("summary").click();      // 詳しい設定は畳んである
-    await expect(card.getByTestId("hub-jobs-switch-note").getByRole("link", { name: "AI を使う作業" })).toHaveAttribute("href", "/settings/aitasks");      // 入切は 1 か所に集めた
+    await expect(card.getByTestId("hub-jobs-switch-note").getByRole("link", { name: "AI の使い方" })).toHaveAttribute("href", "/settings/aitasks");      // 入切は 1 か所に集めた
     // 検索の語の拡張: RAG はオン・Web 調査と特許はオフが既定（測定の結果）。320px でも切れない
     await expect(card.getByTestId("hub-expand-settings")).toBeVisible();
     await expect(card.getByRole("checkbox", { name: /^知識（RAG）の検索/ })).toBeChecked();
@@ -163,7 +170,7 @@ for (const width of [1280, 320]) {
     await expect(card.getByTestId("hub-links")).toContainText("正本より 3 件遅れ");
     await expect(card.getByTestId("hub-links")).toContainText("書く先");
     await expect(card.getByTestId("hub-links")).toContainText("読む既定");
-    await expect(card.getByTestId("hub-routes-note")).toContainText("ヘッジ 1 回");
+    await expect(card.getByTestId("hub-routes-note")).toContainText("2 台へ同時に聞いた 1 回");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     await card.scrollIntoViewIfNeeded();
     await page.waitForTimeout(6000);

@@ -71,14 +71,16 @@ test("ニュース: 画像の無い記事は大きな箱でなく細いアクセ
   }
 });
 
-test("ニュース: 設定でホームに出す記事の数を変えると表示が変わる", async ({ page, context }) => {
+// 「ホームに出す記事の数」は読み手の無い設定だったので欄を消した（2026-12-26）。保存の形は変えず、ほかの欄の保存で値を落とさない。
+test("ニュース: 効かない「ホームに出す記事の数」は出さず、ほかの欄を保存しても値は残る", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
   await page.setViewportSize({ width: 1280, height: 900 });
   const { saved } = await mock(page, { digestDay: 0, homeItems: 3 });
   await establishSession(page, context);
   await page.goto("/settings/news?tab=display");
-  const input = page.getByLabel("ホームに出す記事の数");
-  await input.fill("7");
+  await expect(page.getByRole("checkbox", { name: /数字の区画を出す/ })).toBeVisible();
+  await expect(page.getByLabel("ホームに出す記事の数")).toHaveCount(0);
+  await page.getByRole("checkbox", { name: /数字の区画を出す/ }).click();
   await expect.poll(() => saved.length).toBeGreaterThan(0);
-  expect((saved[saved.length - 1] as { display: { home_items: number } }).display.home_items).toBe(7);
+  expect((saved[saved.length - 1] as { display: { home_items: number } }).display.home_items).toBe(3);
 });

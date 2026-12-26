@@ -13,7 +13,7 @@ import { knowledgeApi, type QualityTier } from "../../api/knowledge";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { JobProgress } from "./JobProgress";
 import { UploadQueue } from "./UploadQueue";
-import { QualityTierPicker, useQualityTiers } from "./QualityTierPicker";
+import { QualityDefault, QualityTierPicker } from "./QualityTierPicker";
 import { ExclusiveOption } from "./ExclusiveOption";
 import type { Defaults, RagConfig } from "./collections";
 
@@ -428,24 +428,6 @@ function SettingsForm({ name, config, defaults, onDone }: { name: string; config
       <button onClick={() => save.mutate()} disabled={save.isPending} className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
         {save.isPending ? "保存中..." : "設定を保存"}
       </button>
-    </div>
-  );
-}
-
-/** PDF の取り込み品質の既定（全コレクション共通。取り込み・作り直しのときに選び直せる）。 */
-function QualityDefault() {
-  const show = useToasts((s) => s.show);
-  const qc = useQueryClient();
-  const { data } = useQualityTiers();
-  const set = useMutation({
-    mutationFn: (v: string) => knowledgeApi.setIngestQuality(v),
-    onSuccess: () => { show("PDF の取り込み品質の既定を保存しました"); qc.invalidateQueries({ queryKey: ["knowledge-ingest-quality"] }); },
-    onError: (e) => show(e instanceof Error ? e.message : "保存に失敗しました", "error"),
-  });
-  if (!data) return null;
-  return (
-    <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-testid="quality-default">
-      <QualityTierPicker legend="PDF の取り込み品質の既定（全コレクション共通）" value={data.default} onChange={(v) => set.mutate(v)} />
     </div>
   );
 }

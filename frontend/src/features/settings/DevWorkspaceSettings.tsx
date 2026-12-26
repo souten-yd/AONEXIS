@@ -1,4 +1,4 @@
-/** 設定 → 機能ごとの AI → 開発（OpenCode）。役割とモデルはまとめて保存し、スイッチは変更した項目だけを送る。 */
+/** 設定 → AI の使い方 → 開発（OpenCode）。役割とモデルはまとめて保存し、スイッチは変更した項目だけを送る。 */
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { api } from "../../api/client";

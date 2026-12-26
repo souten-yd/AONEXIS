@@ -1,13 +1,14 @@
-/** Models の「TTS / ASR」タブの更新。新しい版の確認・更新と、自動更新の設定。
+/** Models の「TTS / ASR」タブの更新。新しい版の確認と更新。自動更新の入切と時刻は 設定 › 自動の予定（SpeechAutoUpdate）。
  *
  * 2026-12-18 利用者「Models にある ASR と TTS の更新機能と自動更新機能を追加して」。判断と更新はサーバー
  * （backend/app/speech/updates.py）。普段は「更新を確認」「自動更新」と、新しい版があるときの「更新」だけを出し、
  * 部品ごとの版・大きさ・元に戻す・前回の結果はエキスパートで開く。 */
 import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import {
-  checkSpeechUpdates, getSpeechUpdates, rollbackSpeechUpdate, runSpeechUpdates, saveSpeechAutoUpdate,
+  checkSpeechUpdates, getSpeechUpdates, rollbackSpeechUpdate, runSpeechUpdates,
   type SpeechUpdates,
 } from "../../api/speech";
 import { useExpert } from "../../components/ExpertSwitch";
@@ -27,12 +28,10 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
   const [jobId, setJobId] = useState<string | null>(null);
   const [checking, setChecking] = useState(false);
   const [confirming, setConfirming] = useState(false);
-  const [time, setTime] = useState("");
   const { data } = useQuery({
     queryKey: ["speech-updates"], queryFn: getSpeechUpdates,
     refetchInterval: (q) => (jobId || q.state.data?.auto.running ? 2000 : 60_000),
   });
-  useEffect(() => { if (data && !time) setTime(data.auto.time); }, [data, time]);
   const { data: job } = useQuery({
     queryKey: ["speech-update-job", jobId],
     queryFn: () => api<{ status: string; error: string; progress?: { status?: string } }>(`/jobs/${jobId}`),
@@ -73,13 +72,6 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
     try { setJobId((await runSpeechUpdates()).job_id); }
     catch (e) { show(e instanceof Error ? e.message : "更新を始められませんでした", "error"); }
   };
-  const auto = async (patch: { enabled?: boolean; time?: string }) => {
-    try {
-      const next = await saveSpeechAutoUpdate(patch);
-      set(next);
-      show(next.auto.enabled ? `毎日 ${next.auto.time} から、使われていないときに自動で更新します` : "自動更新を止めました");
-    } catch (e) { show(e instanceof Error ? e.message : "保存できませんでした", "error"); }
-  };
   const rollback = async (id: string) => {
     try { set(await rollbackSpeechUpdate(id)); show("前の版へ戻しました"); }
     catch (e) { show(e instanceof Error ? e.message : "戻せませんでした", "error"); }
@@ -105,11 +97,9 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
               <button type="button" disabled={running} onClick={() => setConfirming(true)}
                 className={`${btn} bg-accent-600 text-white hover:bg-accent-700`}>{running ? "更新中…" : `更新（${mb(bytes)}）`}</button>
             )}
-            <label className="flex min-h-10 items-center gap-2 text-xs font-medium">
-              <input type="checkbox" className="h-5 w-5 accent-current" checked={data.auto.enabled}
-                onChange={(e) => void auto({ enabled: e.target.checked })} aria-label="音声モデルを自動で更新する" />
-              自動更新
-            </label>
+            <Link to="/settings/schedule" data-testid="speech-update-summary" className="flex min-h-10 flex-wrap items-center gap-x-1.5 text-xs font-medium">
+              自動更新: {data.auto.enabled ? `${data.auto.time} から` : "切"}<span className="text-accent-700 dark:text-accent-300">変える ›</span>
+            </Link>
           </>
         )}
       </div>
@@ -134,14 +124,6 @@ export function SpeechUpdatesBar({ canManage }: { canManage: boolean }) {
       )}
       {expert && (
         <div className="mt-3 space-y-2 border-t border-zinc-100 pt-3 text-[11px] text-zinc-500 dark:border-zinc-800" data-speech-updates-expert>
-          {canManage && (
-            <label className="flex flex-wrap items-center gap-1.5">
-              自動更新の時刻（サーバーの時計。使われている間は待つ）
-              <input type="time" value={time} aria-label="自動更新の時刻" onChange={(e) => setTime(e.target.value)}
-                onBlur={() => { if (time && time !== data.auto.time) void auto({ time }); }}
-                className="min-h-10 rounded-lg border border-zinc-200 bg-white px-2 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
-            </label>
-          )}
           <ul className="space-y-1">
             {data.components.filter((c) => c.installed).map((c) => (
               <li key={c.id} className="flex flex-wrap items-center gap-x-2">

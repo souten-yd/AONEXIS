@@ -1,5 +1,6 @@
 import { useNoesisMain, useSaveNoesisAi, useSetNoesisMain, type NoesisAiPatch, type NoesisBrief, type NoesisRoute } from "../../api/aiTasks";
-import { useLlmOptions, useSendHubSecret } from "../../api/news";
+import { Link } from "react-router-dom";
+import { useLlmOptions, useNoesisLink, useSendHubSecret } from "../../api/news";
 import { useAuth, useToasts } from "../../stores";
 import { SettingRow, SettingRows, SettingsCard, SwitchRow, settingsHintClass, settingsSelectClass } from "../settings/primitives";
 import { ghost } from "./settingsUi";
@@ -13,7 +14,23 @@ const ROUTES: { id: NoesisRoute; title: string; hint: string }[] = [
 const MACHINE: Record<string, string> = { linux: "Linux", qnap: "QNAP" };
 const PREFIX = "cloud:openrouter/";
 const nameOf = (l: NoesisBrief) => `${MACHINE[l.platform] ?? (l.platform || "Noesis")}（${l.url.replace(/^https?:\/\//, "")}）`;
+const when = (value: string) => new Date(value).toLocaleString("ja-JP", { hour12: false });
 const amber = "rounded-lg border border-amber-600/40 bg-amber-500/10 p-2.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200";
+
+/** ニュースの面に出す、Noesis の AI のいまの値と行き先（変える場所は「AI の使い方 › 入り切り」の 1 つ）。 */
+export function NoesisAiSummary() {
+  const q = useNoesisMain();
+  const { main, ai } = q.data ?? { main: null, ai: null };
+  if (!main) return null;
+  return (
+    <SettingsCard title="メインの Noesis の AI" testId="noesis-ai-summary">
+      <Link to="/settings/aitasks" className="flex min-h-11 flex-wrap items-center gap-x-2 text-sm">
+        <span className="min-w-0 flex-1 basis-48 break-words">{nameOf(main)}{ai && `・${ai.paused ? "AI は切" : ROUTES.find((r) => r.id === ai.route)?.title ?? ""}`}</span>
+        <span className="text-xs text-accent-700 dark:text-accent-300">AI の使い方で変える ›</span>
+      </Link>
+    </SettingsCard>
+  );
+}
 
 /** メインの Noesis（AONEXIS の LLM を使える 1 台）と、その AI の行き先・モデル・作業の入切。値の置き場は Noesis の側で、ここから読み書きする。押したらその場で保存する。 */
 export function NoesisMainCard() {
@@ -21,13 +38,18 @@ export function NoesisMainCard() {
   const save = useSaveNoesisAi();
   const setMain = useSetNoesisMain();
   const sendKey = useSendHubSecret();
+  const hub = useNoesisLink().data;
   const options = useLlmOptions().data;
   const toast = useToasts((s) => s.show);
   const canEdit = useAuth((s) => s.can)("settings.manage");
   const title = "メインの Noesis の AI";
   if (!q.data) return q.isError ? <SettingsCard title={title}><p role="alert" className="text-sm">読み込めませんでした。<button type="button" className={`${ghost} ml-2`} onClick={() => void q.refetch()}>もう一度試す</button></p></SettingsCard> : null;
   const { main, links, ai, mode, error, two_primaries: two } = q.data;
-  if (!main) return null;      // つないでいなければ、下の「つなぐ」だけを見せる
+  if (!main) return (      // つないでいないときも、何があるかは 1 行で出す
+    <SettingsCard title={title} testId="noesis-main">
+      <Link to="/settings/news?tab=hub" data-testid="noesis-connect" className="flex min-h-11 items-center text-sm text-accent-700 underline-offset-2 hover:underline dark:text-accent-300">Noesis とつなぐと使えます ›</Link>
+    </SettingsCard>
+  );
   const busy = !canEdit || save.isPending || setMain.isPending;
   const fail = (e: unknown) => toast(e instanceof Error ? e.message : "できませんでした", "error");
   const put = (patch: NoesisAiPatch) => save.mutate(patch, { onError: fail, onSuccess: (r) => { if (r.warnings?.length) toast(`ほかの Noesis（${r.warnings.length} 台）へは配れませんでした: ${r.warnings[0].error}`, "error"); } });
@@ -62,9 +84,18 @@ export function NoesisMainCard() {
           {usesHere && !(main.gateway_key && ai.aonexis.key_set) && <div role="status" data-testid="noesis-key-missing" className={`${amber} flex flex-wrap items-center gap-2`}>
             <span className="min-w-0 flex-1 basis-48">この Noesis へ、AONEXIS を使うための鍵がまだ渡っていません。</span>
             <button type="button" className={ghost} disabled={busy} onClick={() => put({ route: ai.route })}>鍵を渡す</button></div>}
-          {usesCloud && !ai.openrouter.key_set && <div role="status" data-testid="noesis-openrouter-missing" className={`${amber} flex flex-wrap items-center gap-2`}>
-            <span className="min-w-0 flex-1 basis-48">この Noesis に OpenRouter の鍵が入っていません。</span>
-            <button type="button" className={ghost} disabled={busy || sendKey.isPending} onClick={() => sendKey.mutate(undefined, { onSuccess: () => { toast("OpenRouter の鍵を渡しました", "success"); void q.refetch(); }, onError: fail })}>AONEXIS の鍵を渡す</button></div>}
+          {/* OpenRouter の鍵を渡すボタンは、この 1 つだけ（要るときは目立たせ、入っていれば渡し直し） */}
+          <div role="status" data-testid={usesCloud && !ai.openrouter.key_set ? "noesis-openrouter-missing" : "noesis-openrouter-key"}
+            className={usesCloud && !ai.openrouter.key_set ? `${amber} flex flex-wrap items-center gap-2` : "flex flex-wrap items-center gap-2"}>
+            <span className={`min-w-0 flex-1 basis-48 ${usesCloud && !ai.openrouter.key_set ? "" : settingsHintClass}`}>
+              {ai.openrouter.key_set ? "この Noesis に OpenRouter の鍵が入っています。" : "この Noesis に OpenRouter の鍵が入っていません。"}
+              {hub && !hub.openrouter_key && " AONEXIS に鍵が無いので、先に API キーで入れてください。"}
+              {hub?.secret.sent_at && ` 最後に渡した時刻: ${when(hub.secret.sent_at)}`}
+              {hub?.secret.error && <span className="text-red-600"> 失敗: {hub.secret.error}</span>}
+            </span>
+            <button type="button" className={ghost} data-testid="hub-send-secret" disabled={busy || sendKey.isPending || hub?.openrouter_key === false} onClick={() => sendKey.mutate(undefined, { onSuccess: () => { toast("OpenRouter の鍵を渡しました", "success"); void q.refetch(); }, onError: fail })}>{ai.openrouter.key_set ? "鍵を渡し直す" : "AONEXIS の鍵を渡す"}</button>
+          </div>
+          <p className={settingsHintClass} data-testid="hub-secret-note">鍵は押したときだけ、Noesis の公開鍵で封じて送ります（LAN の中でも平文では流しません。値は画面にもログにも出しません）。</p>
           <div className="grid gap-3 sm:grid-cols-2">
             {usesHere && <label className="block text-xs text-zinc-500 dark:text-zinc-400">AONEXIS のモデル
               <select data-testid="noesis-aonexis-model" value={ai.aonexis.model} disabled={busy} onChange={(e) => put({ aonexis_model: e.target.value })} className={`${settingsSelectClass} mt-1 w-full text-zinc-900 dark:text-zinc-100`}>

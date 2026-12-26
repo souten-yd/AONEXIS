@@ -26,6 +26,7 @@ import { CpuFanSettings } from "../features/settings/CpuFanSettings";
 import { GpuSettings } from "../features/settings/GpuSettings";
 import { RecommendedSkills } from "../features/settings/RecommendedSkills";
 import { FeatureAutoUpdate } from "../features/settings/FeatureAutoUpdate";
+import { AppAutoUpdateSummary, versionName, type ControlDeckUpdateStatus } from "../features/settings/AppAutoUpdate";
 import { ExperienceSettings } from "../features/settings/ExperienceSettings";
 import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
@@ -42,21 +43,28 @@ import { ServerModeSettings } from "../features/settings/ServerModeSettings";
 import { RemoteDesktopSettings } from "../features/settings/RemoteDesktopSettings";
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
-import { UsagePlacementSettings } from "../features/settings/UsagePlacementSettings";
+import { MachinesCard } from "../features/settings/UsagePlacementSettings";
+import { UsageRows } from "../features/settings/UsageRows";
 import { AiTasksSettings } from "../features/settings/AiTasksSettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
-import { CloudComputeGuide, LibraryGuide, LocalComputeGuide, ModelsGuide, TeamGuide } from "../features/settings/AiGuides";
 import { GuardSettings, useSettingsAttention } from "../features/settings/GuardSettings";
 import {
   MOVED_FACES, SETTINGS_CATEGORIES, SETTINGS_GROUPS, categoryMatch, facesOf, placeLabel, resolvePlace, searchSettings,
   type FaceId, type IconName, type SearchHit, type SettingsCategory, type SettingsFace,
 } from "../features/settings/registry";
-import { AttentionMark, ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass, switchClass } from "../features/settings/primitives";
+import { AttentionMark, ChoiceButtons, ExpertBadge, RelatedLinks, SettingRow, SettingRows, SettingsCard, SwitchRow, settingsCardClass, settingsSelectClass } from "../features/settings/primitives";
 
 const AccessManagement = lazy(() => import("../features/auth/AccessManagement"));
+// 重い部品は、その面を開いたときだけ読む（Models・Knowledge・Nexarch の画面と同じ部品）。
+const ThisPcModels = lazy(() => import("../features/settings/ThisPcModels"));
+const LibrarySettings = lazy(() => import("../features/settings/LibrarySettings"));
+const ScheduleSettings = lazy(() => import("../features/settings/ScheduleSettings").then((m) => ({ default: m.ScheduleSettings })));
+const NexarchDefaultsPanel = lazy(() => import("../features/commander/NexarchDefaultsPanel"));
+const CloudProviders = lazy(() => import("../features/models/FrontierModelsPanel").then((m) => ({ default: m.FrontierModelsGroup })));
+const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}>{children}</Suspense>;
 
 interface SessionInfo {
   id: number;
@@ -140,7 +148,9 @@ function SettingsLayout() {
   const [query, setQuery] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
   const mac = useIsMac();
-  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can) && !(mac && def.id === "gpu"));   // Mac には調整できる GPU・ファンが無い
+  // Mac には調整できる GPU・ファンが無いので、その 2 面は出さない（サーバーモードと画面は残る）。
+  const shownFaces = (def: SettingsCategory) => facesOf(def, can).filter((f) => !(mac && (f.id === "gpu" || f.id === "hardware")));
+  const visible = SETTINGS_CATEGORIES.filter((def) => def.allowed(can) && (!def.faces || shownFaces(def).length > 0));
   // 旧リンク（/settings?extension=...）は拡張機能のカテゴリへ。まとめた・移したカテゴリの旧 URL は、移した先へ。
   // 2026-12-20: 拡張機能・スキルは「機能と拡張」の中の面になった。前の ?tab=… もその面を開く。
   const oldTab = section === "features" ? searchParams.get("tab") : null;
@@ -148,7 +158,7 @@ function SettingsLayout() {
   const place = resolvePlace(raw, can) ?? (visible[0] ? { category: visible[0], face: facesOf(visible[0], can)[0] ?? null } : null);
   const shown = place?.category;
   const face = place?.face ?? null;
-  const faces = shown ? facesOf(shown, can) : [];
+  const faces = shown ? shownFaces(shown) : [];
   const faceId: FaceId | undefined = face?.id ?? shown?.id;
   const hits = searchSettings(query, can);
   const results = visible.map((def) => ({ def, ...categoryMatch(def, query, hits) })).filter((r) => r.hit);
@@ -199,7 +209,7 @@ function SettingsLayout() {
                   if (e.key === "Escape") setQuery("");
                   if (e.key !== "Enter") return;
                   if (hits[0]) openHit(hits[0]);
-                  else if (results[0]) { setQuery(""); navigate(`/settings/${results[0].def.id}`); }
+                  else if (results[0]) { setQuery(""); navigate(`/settings/${shownFaces(results[0].def)[0]?.id ?? results[0].def.id}`); }
                 }}
                 className="min-h-11 w-full rounded-xl border border-zinc-200 bg-white pl-9 pr-10 text-sm dark:border-zinc-700 dark:bg-zinc-900 [&::-webkit-search-cancel-button]:hidden" />
             </label>
@@ -224,7 +234,7 @@ function SettingsLayout() {
                   </li>
                 )}
                 <li className="shrink-0">
-                  <Link to={`/settings/${def.id}`} onClick={() => setQuery("")} aria-current={active ? "page" : undefined} title={def.summary}
+                  <Link to={`/settings/${shownFaces(def)[0]?.id ?? def.id}`} onClick={() => setQuery("")} aria-current={active ? "page" : undefined} title={def.summary}
                     className={`flex min-h-11 items-center gap-2 rounded-full border px-3.5 text-sm transition-colors md:gap-3 md:rounded-xl md:border-0 md:px-3 md:py-1.5 ${active
                       ? "border-accent-500/50 bg-accent-50 text-accent-700 dark:border-accent-500/40 dark:bg-accent-600/15 dark:text-accent-300"
                       : "border-zinc-200 bg-white hover:bg-zinc-100 dark:border-zinc-700 dark:bg-zinc-900 dark:hover:bg-zinc-800/70 md:bg-transparent md:dark:bg-transparent"}`}>
@@ -257,14 +267,14 @@ function SettingsLayout() {
             </header>
             <div className="space-y-6">
               {faces.length > 1 && <FaceTabs category={shown} faces={faces} active={faceId!} attention={attention} />}
-              {faces.length > 1 && face && (shown.group === "ai" || shown.id === "features") && (
+              {faces.length > 1 && face && (
                 <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400" data-face-summary>
-                  {face.summary}{moved && <span data-face-was>（前の名前: {moved.was}）</span>}
+                  {face.summary}{moved && !moved.quiet && <span data-face-was>（前の名前: {moved.was}）</span>}
                 </p>
               )}
               {cameByOldUrl && moved && (
                 <p role="status" data-settings-moved className="rounded-xl border border-dashed border-accent-500/50 bg-accent-50/60 px-3 py-2 text-xs leading-relaxed text-accent-800 dark:bg-accent-600/10 dark:text-accent-200">
-                  「{moved.was}」は「{placeLabel(shown, face)}」へ移りました。{raw === "memory" || raw === "assistant" ? "Deep Research の上限は「調査」、開発の設定は「開発（OpenCode）」にあります。" : ""}
+                  「{moved.was}」は「{placeLabel(shown, face)}」へ移りました。{raw === "memory" || raw === "assistant" ? "Deep Research の上限は「調査」、開発の設定は「開発」にあります。" : ""}
                 </p>
               )}
               <SettingsFaceBody id={faceId!} from={raw ?? ""} />
@@ -356,46 +366,15 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "companion": return <CompanionSettings />;
     case "appearance": return <AppearanceAndOperation focusOperation={from === "experience"} />;
     case "news": return <NewsSettings />;
-    case "aitasks": return <AiTasksSettings />;
-    // 機能と拡張（2026-12-20 に 4 つの面へ分けた: 導入する物／この PC の動き／拡張機能／スキル）
-    case "features": return <>
-      <AddonsSection />
-      <RelatedLinks title="前はここにあった設定" items={[
-        { label: "サーバーモード・画面表示・リモートデスクトップ", where: "この PC の動き", to: "/settings/machine" },
-      ]} />
-    </>;
-    case "machine": return <>
-      <ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings />
-      <RelatedLinks items={[
-        { label: "GPU をアドオンへ譲る・モデルの自動停止", where: "Models › LLM 共通設定", to: "/models?settings=1" },
-        ...(!mac && (can("settings.manage") || can("workflows.edit")) ? [{ label: "GPU のクロック・電力・ファン", where: "GPU とファン", to: "/settings/gpu" }] : []),
-      ]} />
-    </>;
+    // 機能と拡張（2026-12-20 に面へ分けた: 導入する物／拡張機能／スキル）
+    case "features": return <AddonsSection />;
     case "extensions": return <ExtensionsSection />;
     case "skills": return <RecommendedSkills />;
 
-    // AI › モデル
-    case "models": return <>
-      <ModelsGuide />
-      <RelatedLinks items={[
-        { label: "どこで動かすか（この PC・別の機械・外部の GPU・クラウド）", where: "計算の場所", to: "/settings/compute" },
-        ...(can("settings.manage") ? [{ label: "モデルを動かすエンジンの導入・更新", where: "機能と拡張", to: "/settings/features?kind=runtime" }] : []),
-      ]} />
-    </>;
-
-    // AI › 計算の場所
-    case "compute": return <LocalComputeGuide />;
-    // カードの中身（推論の機械）は InferenceNodesSettings が持つ。ここは置き場所だけ。
-    case "nodes": return <InferenceNodesSettings />;
-    case "placement": return <UsagePlacementSettings />;
-    case "modelshare": return <ModelShareSettings />;
-    case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
-    case "cloud": return <CloudComputeGuide />;
-
-    case "keys": return <KeysSettings />;
-
-    // AI › 機能ごとの AI
+    // AI の使い方。各面の頭に、その作業の入・切と機械（「入り切り」と同じ行）
+    case "aitasks": return <AiTasksSettings />;
     case "usage": return <>
+      <UsageRows ids={["assistant"]} />
       <AssistantPolicySettings part="chat" />
       <div className="space-y-4" data-memory-section>
         <div>
@@ -405,11 +384,12 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
         <MemorySettings />
       </div>
       <RelatedLinks items={[
-        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "モデル", to: "/settings/models" },
+        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "AI を動かす場所 › この PC", to: "/settings/models" },
         ...(can("settings.manage") ? [{ label: "クラウドの AI に送ってよいか", where: "守りと費用", to: "/settings/guard" }] : []),
       ]} />
     </>;
     case "research": return <>
+      <UsageRows ids={["research"]} />
       <AssistantPolicySettings part="research" />
       {can("settings.manage") && <ResearchLimitsCard />}
       <WebReadingSettings />
@@ -418,26 +398,67 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
         { label: "Deep Research 用のコンテキストの長さ（モデルごと）", where: "Models", to: "/models" },
       ]} />
     </>;
-    case "library": return <LibraryGuide />;
+    case "library": return <><UsageRows ids={["research"]} /><Lazy><LibrarySettings /></Lazy></>;
     case "dev": return <>
+      <UsageRows ids={["opencode", "subagent"]} />
       <DevWorkspaceSettings />
       <RelatedLinks items={[
         ...(can("settings.manage") ? [{ label: "OpenCode と開発の道具の導入・更新", where: "オプション機能", to: "/settings/features?kind=opencode" }] : []),
         ...(can("settings.manage") ? [{ label: "開発で使う鍵（OpenCode Zen）", where: "API キー", to: "/settings/keys" }] : []),
       ]} />
     </>;
-    case "team": return <TeamGuide />;
+    case "team": return <>
+      <UsageRows ids={["nexarch"]} />
+      <Lazy><NexarchDefaultsPanel /></Lazy>
+      <RelatedLinks items={[
+        { label: "チームごとの設定・コンソール", where: "Nexarch", to: "/commander" },
+        ...(can("settings.manage") ? [{ label: "外部の GPU（RunPod）の鍵と上限", where: "AI を動かす場所 › 外部の GPU", to: "/settings/runpod" }] : []),
+      ]} />
+    </>;
+
+    // AI を動かす場所
+    case "models": return <>
+      <Lazy><ThisPcModels /></Lazy>
+      <RelatedLinks items={[
+        ...(can("settings.manage") ? [{ label: "GPU の性能・電力・静音", where: "静かさと電力", to: "/settings/gpu" }] : []),
+        ...(can("settings.manage") ? [{ label: "モデルを動かすエンジンの導入・更新", where: "機能と拡張", to: "/settings/features?kind=runtime" }] : []),
+      ]} />
+    </>;
+    // カードの中身（推論の機械）は InferenceNodesSettings が持つ。作業ごとにどれを使うかは「入り切り」。
+    case "nodes": return <><InferenceNodesSettings /><MachinesCard /></>;
+    case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
+    case "cloud": return <>
+      <Lazy><CloudProviders /></Lazy>
+      <RelatedLinks items={[
+        { label: "送ってよい機能と費用の上限", where: "守りと費用", to: "/settings/guard" },
+        { label: "鍵の一覧", where: "API キー", to: "/settings/keys" },
+      ]} />
+    </>;
+    case "modelshare": return <ModelShareSettings />;
 
     case "guard": return <GuardSettings />;
+    case "keys": return <KeysSettings />;
 
-    // GPU の設定（性能と電力）とファン（温度）は同じ機械の話なので 1 つのカテゴリの 2 つの面（2026-11-29）。
+    case "news": return <NewsSettings />;
+
+    // 静かさと電力
     case "gpu":
     case "hardware": if (mac) return <p className={`${card} text-sm text-zinc-500`}>Mac のファンと GPU は macOS が自動で調整します。ここで変えられる項目はありません。</p>;
-      return id === "gpu" ? <GpuSettings /> : <>
-      <FanControlSettings />
-      {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
-      <CpuFanSettings />
+      return id === "gpu" ? <>
+        <GpuSettings />
+        <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この PC", to: "/settings/models" }]} />
+      </> : <>
+        <FanControlSettings />
+        {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
+        <CpuFanSettings />
+      </>;
+    case "machine": return <>
+      <ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings />
+      <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この PC", to: "/settings/models" }]} />
     </>;
+
+    // 予定と通知
+    case "schedule": return <Lazy><ScheduleSettings /></Lazy>;
     case "notifications": return <AlertsSettings />;
     case "users": return <Suspense fallback={<Skeleton className="h-40 rounded-2xl" />}><AccessManagement /></Suspense>;
     case "system": return <>
@@ -445,9 +466,6 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       {can("settings.manage") && <BackupSection />}
       {can("audit.view") && expert && <AuditSection />}
       {can("audit.view") && <ExpertHint items={["監査ログ（だれが・いつ・何をしたか）"]} />}
-      <RelatedLinks items={[
-        ...(can("settings.manage") ? [{ label: "オプション機能の自動更新", where: "機能と拡張", to: "/settings/features" }] : []),
-      ]} />
     </>;
   }
 }
@@ -486,10 +504,10 @@ function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean })
     <NavigationVisibilitySettings />
     {/* 切り分け用の目印は開発の道具。付いているとき（挙動が普段と違う＝要対応）は、エキスパートでなくても出す。 */}
     {(expert || flagsOn) && <DebugFlagsSettings />}
-    <ExpertHint items={flagsOn ? [] : ["切り分け用の目印"]} />
+    <ExpertHint items={flagsOn ? [] : ["不具合の切り分けの目印"]} />
     <RelatedLinks items={[
       { label: "ニュースの見た目（デザイン・文字の大きさ・テロップ）", where: "ニュースと Noesis", to: "/settings/news?tab=display" },
-      ...(can("settings.manage") ? [{ label: "Home に出す CPU ファン", where: "GPU とファン › ファンと温度", to: "/settings/hardware" }] : []),
+      ...(can("settings.manage") ? [{ label: "Home に出す CPU ファン", where: "静かさと電力 › ファンと温度", to: "/settings/hardware" }] : []),
     ]} />
   </>;
 }
@@ -499,7 +517,7 @@ function DebugFlagsSettings() {
   const [, bump] = useState(0);
   const on = [marqueeCss() && "テロップを CSS の @keyframes で動かす（?marquee=css）", marqueeDebug() && "テロップの下に動きの計測を出す（?marquee=debug）", liveOff() && "ホームの取り直しとメトリクスの描き直しを止める（?live=off）"].filter(Boolean) as string[];
   return (
-    <SettingsCard testId="debug-flags" title="切り分け用の目印" badge={on.length ? undefined : <ExpertBadge />}
+    <SettingsCard testId="debug-flags" title="不具合の切り分けの目印" badge={on.length ? undefined : <ExpertBadge />}
       description={on.length ? "いま付いています: " + on.join(" / ") : "付いていません。URL の末尾に ?marquee=css（テロップを CSS で動かす）や ?live=off（ホームの定期の更新を止める）を付けて開くと、この端末に覚えます。"}>
       {on.length > 0 && (
         <button type="button" className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700"
@@ -832,28 +850,10 @@ function AuditSection() {
 
 
 
-interface ControlDeckUpdateStatus {
-  channel: "main";
-  current_sha: string;
-  remote_sha: string;
-  update_available: boolean;
-  can_update: boolean;
-  release_tag?: string;
-  /** いまの版の Release 名（Release のコミットでなければ空） */
-  current_release_tag?: string;
-  error: string;
-  job?: { phase?: string; step?: string; error?: string; old_sha?: string; new_sha?: string };
-}
-
-/** Release の名前を短く（ControlDeck_v0.96 → v0.96）。名前が無ければコミットの短い形 */
-const versionName = (tag: string | undefined, sha: string | undefined) =>
-  tag ? tag.replace(/^ControlDeck_/, "") : sha ? `コミット ${sha.slice(0, 7)}` : "不明";
 const PHASE_LABELS: Record<string, string> = { scheduled: "開始待ち", running: "更新中", succeeded: "完了", failed: "失敗" };
 const STEP_LABELS: Record<string, string> = {
   fetch: "取得", waiting_for_chat: "会話・OpenCodeの完了待ち", build: "準備・ビルド", restart: "再起動・確認",
 };
-
-interface AutoUpdateSettings { enabled: boolean; idle_minutes: number; check_interval_minutes: number; force: boolean; busy: string[]; gave_up?: string; stopped?: string; last_check?: { at: number; note: string } | null }
 
 /** 正式 Release は、使われていない時間に自動で適用する（L1、docs/POLICY-autonomous-development.md）。
  * 手動の「本体を更新」も残す。自動で適用した結果は通知先へ届き、履歴（UpdateHistoryList）と次に開いた画面の知らせにも出る。 */
@@ -868,21 +868,6 @@ function ControlDeckUpdateSection() {
     refetchInterval: (q) => ["scheduled", "running"].includes(q.state.data?.job?.phase ?? "") ? 10000 : 300000,
     retry: false,
   });
-  const auto = useQuery({
-    queryKey: ["control-deck-auto-update"],
-    queryFn: () => api<AutoUpdateSettings>("/system/control-deck-update/auto"),
-    refetchInterval: 60000,
-    retry: false,
-  });
-  const saveAuto = async (patch: Partial<AutoUpdateSettings>) => {
-    try {
-      await api("/system/control-deck-update/auto", { method: "PUT", json: patch });
-      void qc.invalidateQueries({ queryKey: ["control-deck-auto-update"] });
-      show(patch.enabled === false ? "自動適用を止めました。更新は手動で行います" : "保存しました");
-    } catch (error) {
-      show(error instanceof Error ? error.message : "保存できませんでした", "error");
-    }
-  };
   const apply = async () => {
     if (!data?.remote_sha || starting) return;
     setStarting(true);
@@ -905,54 +890,7 @@ function ControlDeckUpdateSection() {
         公式GitHubの正式Releaseへ更新します。未コミット変更がある場合は中止します。
         会話・OpenCodeの作業が終わってから準備を始めます。ビルド後にWebサービスを再起動し、異常なら自動で前の版へ戻します。
       </p>
-      {auto.data && (
-        <div className="mt-3 space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-800/40">
-          <label className="flex min-h-11 items-center justify-between gap-3">
-            <span className="text-xs">使われていない時間に自動で適用する
-              <span className="block text-[11px] text-zinc-500">LLM の推論・OpenCode のセッション・Job・Add-on の生成が無い状態が続いたら適用します。結果は下の履歴と、次に開いた画面の知らせに出ます</span>
-            </span>
-            <input type="checkbox" checked={auto.data.enabled} onChange={(e) => void saveAuto({ enabled: e.target.checked })}
-              aria-label="自動で適用する" className={switchClass} />
-          </label>
-          {auto.data.enabled && (
-            <label className="flex min-h-11 items-center justify-between gap-3">
-              <span className="text-xs">使われているときでも更新する
-                <span className="block text-[11px] text-zinc-500">新しい Release を見つけたら、待たずにすぐ適用します。走っている AI チーム・Job・OpenCode は再起動で中断されます</span>
-              </span>
-              <input type="checkbox" checked={auto.data.force} onChange={(e) => void saveAuto({ force: e.target.checked })}
-                aria-label="使われているときでも更新する" data-auto-update-force className={switchClass} />
-            </label>
-          )}
-          {auto.data.enabled && !auto.data.force && (
-            <label className="block text-xs">使われていない時間がこれだけ続いたら
-              <select value={auto.data.idle_minutes} onChange={(e) => void saveAuto({ idle_minutes: Number(e.target.value) })}
-                className="mt-1 min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900">
-                {[5, 10, 30, 60, 120].map((m) => <option key={m} value={m}>{m} 分</option>)}
-              </select>
-            </label>
-          )}
-          {auto.data.enabled && auto.data.stopped && <p className="text-[11px] text-amber-600" data-auto-update-stopped>{auto.data.stopped}</p>}
-          {auto.data.enabled && !auto.data.stopped && (
-            <p className="text-[11px] text-zinc-500" data-auto-update-last>
-              {auto.data.last_check
-                ? `最後に確かめた時刻: ${new Date(auto.data.last_check.at * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}（${auto.data.last_check.note}）`
-                : "起動してから、まだ確かめていません"}
-            </p>
-          )}
-          {auto.data.enabled && !auto.data.stopped && (
-            <p className="text-[11px] text-zinc-500" data-auto-update-wait>
-              {auto.data.gave_up && auto.data.gave_up === data?.remote_sha
-                ? `${versionName(data.release_tag, data.remote_sha)} は続けて失敗したため、自動では更新しません。次の Release から再開します。「本体を更新」で今すぐ試せます`
-                : auto.data.force
-                ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認し、見つけたらすぐ適用します`
-                : !data?.update_available
-                ? `新しい Release は ${auto.data.check_interval_minutes} 分ごとに確認します。見つけたら、使われていない状態が ${auto.data.idle_minutes} 分続いた時点で適用します`
-                : auto.data.busy.length ? `${versionName(data.release_tag, data.remote_sha)} の適用を待っています: ${auto.data.busy.join("、")}`
-                : `${versionName(data.release_tag, data.remote_sha)} は、使われていない状態が ${auto.data.idle_minutes} 分続けば適用します`}
-            </p>
-          )}
-        </div>
-      )}
+      <AppAutoUpdateSummary />
       <div className="mt-3 space-y-1 text-xs text-zinc-500">
         {/* 2026-11-20 利用者「数値の羅列で、何から何へ更新するのか分からない」: Release の名前で出す。
             コミットは名前が取れないときと、確かめたい人のために小さく添える */}
@@ -1030,7 +968,7 @@ function useFeatureAttention(enabled: boolean): string[] {
 function featureSettingsLink(addon: AddonState): { label: string; to: string } | null {
   if (!addon.installed) return null;
   if (addon.id === "news-imagegen") return { label: "ニュースの設定", to: "/settings/news?tab=store" };
-  if (addon.id === "news-cpu-llm") return { label: "AI を使う作業", to: "/settings/aitasks" };
+  if (addon.id === "news-cpu-llm") return { label: "AI の使い方", to: "/settings/aitasks" };
   if (["claude-code", "codex-cli", "gemini-cli"].includes(addon.id)) return { label: "AI チームの設定", to: "/settings/team" };
   if (addon.category === "runtime") return { label: "Models の LLM 共通設定", to: "/models?settings=1" };
   if (addon.category === "speech") return { label: "Models の TTS / ASR", to: "/models?tab=speech" };

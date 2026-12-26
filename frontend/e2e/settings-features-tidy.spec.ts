@@ -2,9 +2,9 @@ import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 import { presetExpert } from "./support/expert";
 
-/** 設定「機能と拡張」の整理（4 つの面・絞り込み・前の URL・検索）。
+/** 設定「機能と拡張」の整理（3 つの面・絞り込み・前の URL・検索）。
  *
- *  目的: 機能と拡張が「オプション機能／この PC の動き／拡張機能／スキル」の 4 つの面に分かれ、
+ *  目的: 機能と拡張が「オプション機能／拡張機能／スキル」の 3 つの面に分かれ（この PC の動きは 2026-12-26 に「静かさと電力」の「サーバーモードと画面」へ）、
  *        前の URL（?tab=skills・?tab=extensions・#feature-<id>）と設定の検索から、移した項目へ行けること。
  *        オプション機能の一覧は、状態と分類の札で絞れ、札に状態が言葉で出ること。
  *  評価: 面の並び・面ごとの中身・前の URL の行き先・絞り込み後に残る分類の見出し・検索結果の場所の表示。
@@ -18,20 +18,19 @@ test.beforeEach(async ({ page, context }) => {
 });
 
 for (const width of [1280, 320]) {
-  test(`機能と拡張: 4 つの面と前の URL（${width}px）`, async ({ page }) => {
+  test(`機能と拡張: 3 つの面と前の URL（${width}px）`, async ({ page }) => {
     await page.setViewportSize({ width, height: 800 });
     await page.goto("/settings/features");
     const faces = page.locator("[data-settings-faces]");
-    await expect(faces.getByRole("link")).toHaveText(["オプション機能", "この PC の動き", "拡張機能", "スキル"]);
+    await expect(faces.getByRole("link")).toHaveText(["オプション機能", "拡張機能", "スキル"]);
     await expect(page.getByRole("heading", { name: "オプション機能" })).toHaveCount(1);
-    // サーバーモードなどは「この PC の動き」へ移した。前の場所には案内だけ残す
+    // サーバーモードなどは「静かさと電力」の面。前の URL はそこへ着く
     await expect(page.locator("[data-server-mode]")).toHaveCount(0);
-    await page.locator("[data-related-link]", { hasText: "サーバーモード" }).click();
-    await expect(page).toHaveURL(/\/settings\/machine$/);
+    await page.goto("/settings/machine");
     await expect(page.locator("[data-server-mode]")).toBeVisible();
     await expect(page.getByRole("heading", { name: /^画面表示/ })).toBeVisible();
     await expect(page.getByRole("heading", { name: "リモートデスクトップ" })).toBeVisible();
-    await expect(faces.getByRole("link", { name: "この PC の動き" })).toHaveAttribute("aria-current", "page");
+    await expect(faces.getByRole("link", { name: "サーバーモードと画面" })).toHaveAttribute("aria-current", "page");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
 
     // 前の URL は新しい面を開く
@@ -78,7 +77,7 @@ test("機能と拡張: 設定の検索で、移した項目と分類へ行ける
   const results = page.getByTestId("settings-search-results");
   await search.fill("サーバーモード");
   const server = results.locator("[data-search-hit]", { hasText: "サーバーモード（RAM を空ける）" });
-  await expect(server.locator("[data-search-where]")).toHaveText("この PC の管理 › 機能と拡張 › この PC の動き");
+  await expect(server.locator("[data-search-where]")).toHaveText("この PC › 静かさと電力 › サーバーモードと画面");
   await server.click();
   await expect(page).toHaveURL(/\/settings\/machine$/);
   await expect(page.locator("[data-server-mode]")).toBeVisible();
