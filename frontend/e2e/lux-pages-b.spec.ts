@@ -8,7 +8,7 @@
 // 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { demoLogLines, mockApps, mockGitHub, mockRemote } from "./support/lux-b-mock";
+import { demoLogLines, mockApps, mockFiles, mockGitHub, mockRemote } from "./support/lux-b-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
@@ -174,4 +174,51 @@ test("Logs: 左にアプリ・右にログ（選ばないときはログの今�
   await page.setViewportSize({ width: 1280, height: 800 });
   await expect(page.getByLabel("アプリを選択")).toHaveValue("1");
   await expect(page.getByTestId("logs-page")).toHaveCount(0);
+});
+
+test("Files: 一覧＋下見（選ばないときはこのフォルダ・選ぶと右に下見・並べ替え・フォルダは 1 回で入る）。空のフォルダ。1280px は前のまま", async ({ page }) => {
+  await mockFiles(page);
+  await pc(page, 1920, 1080);
+  await page.goto("/files?path=/mock");
+  await expect(page.getByTestId("files-page")).toHaveAttribute("data-layout", "split");
+  const list = page.getByTestId("files-list");
+  await expect(list.locator("[data-file-row]")).toHaveCount(14);
+  await expect(page.getByTestId("files-overview")).toContainText("フォルダ 3 · ファイル 11");
+  await expect(page.getByRole("button", { name: "ファイルをアップロード", exact: true })).toBeVisible();
+  expect(await fills(page, "files-detail")).toBeGreaterThan(0.55);
+  await shot(page, "files-1920-overview");
+  // 並べ替え: フォルダは常に先、サイズの大きい順
+  await page.getByRole("button", { name: "サイズで並べ替え" }).click();
+  await expect(list.locator("[data-file-row]").nth(3)).toContainText("clip.mp4");
+  await page.getByRole("button", { name: "名前で並べ替え" }).click();
+  // テキスト: 右に中身。主操作は編集
+  await list.getByText("README.md", { exact: true }).click();
+  await expect(page).toHaveURL(/sel=README\.md/);
+  const pane = page.getByTestId("file-pane");
+  await expect(pane.getByLabel("README.md の中身")).toContainText("見本のプロジェクト");
+  await expect(pane.getByRole("button", { name: "編集" })).toBeVisible();
+  await shot(page, "files-1920-text");
+  // 画像: 幅が広いほど下見が大きい
+  await list.getByText("diagram.svg", { exact: true }).click();
+  const img = pane.getByRole("img", { name: "diagram.svg" });
+  await expect(img).toBeVisible();
+  const widths: number[] = [];
+  for (const [w, h] of SIZES) { await page.setViewportSize({ width: w, height: h }); await page.waitForTimeout(200); widths.push((await img.boundingBox())!.width); expect(await noOverflow(page)).toBe(true); await shot(page, `files-${w}-image`); }
+  expect(widths[2], "2560 では下見が大きくなる").toBeGreaterThan(widths[0] * 1.4);
+  await pane.getByRole("button", { name: "diagram.svg の操作" }).click();
+  await expect(page.getByRole("menuitem", { name: "Move to Trash" })).toBeVisible();     // 消すのはメニューの中
+  await page.keyboard.press("Escape");
+  await page.keyboard.press("Escape");
+  await expect(page).not.toHaveURL(/sel=/);
+  // フォルダは 1 回で入る。空のフォルダは次の一手
+  await pc(page, 1440, 900, "light");
+  await list.getByText("project", { exact: true }).click();
+  await expect(page).toHaveURL(/path=%2Fmock%2Fproject/);
+  await expect(page.getByTestId("files-overview").getByText("「project」はまだ空です")).toBeVisible();
+  await expect(page.getByText("空のフォルダです")).toBeVisible();
+  await page.reload();
+  await shot(page, "files-1440-light-empty");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByTestId("files-page")).toHaveCount(0);
+  await expect(page.getByText("空のフォルダです")).toBeVisible();
 });

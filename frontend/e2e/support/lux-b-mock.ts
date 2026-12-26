@@ -67,3 +67,22 @@ export async function mockRemote(page: Page, connections: unknown[] = demoConnec
   await page.route(/\/api\/v1\/remote\/connections$/, (route) => (route.request().method() === "GET" ? route.fulfill(json(connections)) : route.fallback()));
   await page.route(/\/api\/v1\/remote\/status$/, (route) => route.fulfill(json({ guacd_available: true, guacd_install: "sudo apt install guacd", self_connection_configured: true, self_connection_available: true, self_connection_protocol: "rdp", self_connection_port: 3389, recovery_hint: null, ...status })));
 }
+
+const T0 = 1798250000;
+const file = (name: string, size: number, ago: number, over: Record<string, unknown> = {}) => ({ name, path: `/mock/${name}`, is_dir: false, is_symlink: false, size, mtime: T0 - ago * 3600, hidden: false, ...over });
+export const demoFiles = () => [
+  file("project", 0, 2, { is_dir: true }), file("資料", 0, 30, { is_dir: true }), file("archive", 0, 400, { is_dir: true }),
+  file("README.md", 2140, 1), file("設計メモ.md", 8300, 5), file("config.yaml", 640, 50), file("main.py", 4200, 3), file("report.pdf", 482000, 20),
+  file("diagram.svg", 9200, 8), file("photo.png", 1840000, 70), file("voice.mp3", 3200000, 90), file("clip.mp4", 28400000, 120), file("bundle.zip", 12800000, 200), file("data.bin", 640000, 300),
+];
+const README = ["# 見本のプロジェクト", "", "これは画面の確認のための見本です。", "", "## 使い方", "", "1. フォルダを開く", "2. ファイルを選ぶと、右に下見が出ます", "3. 2 回押すと開きます", "",
+  "```python", "def main() -> None:", "    print(\"hello\")", "```", "", ...Array.from({ length: 30 }, (_, i) => `- 項目 ${i + 1}: 見本の行です`)].join("\n");
+const SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 400"><rect width="640" height="400" fill="#1b2430"/><g fill="none" stroke="#cdb98f" stroke-width="2"><rect x="60" y="70" width="160" height="90" rx="10"/><rect x="420" y="70" width="160" height="90" rx="10"/><rect x="240" y="250" width="160" height="90" rx="10"/><path d="M220 115h200M140 160l160 90M500 160l-160 90"/></g><g fill="#ecebe6" font-family="sans-serif" font-size="18" text-anchor="middle"><text x="140" y="122">入口</text><text x="500" y="122">処理</text><text x="320" y="302">保存</text></g></svg>`;
+/** Files の画面の模擬。置き場は /mock だけ（本物のフォルダは読まない）。 */
+export async function mockFiles(page: Page, entries: unknown[] = demoFiles()) {
+  await page.route(/\/api\/v1\/files\/presets$/, (route) => route.fulfill(json([{ id: "mock", label: "見本の置き場", path: "/mock" }, { id: "mock2", label: "資料", path: "/mock/資料" }])));
+  await page.route(/\/api\/v1\/files\/list\?/, (route) => { const path = new URL(route.request().url()).searchParams.get("path") ?? "/mock"; return route.fulfill(json({ path, entries: path === "/mock" ? entries : [] })); });
+  await page.route(/\/api\/v1\/files\/text\?/, (route) => route.fulfill(json({ content: README })));
+  await page.route(/\/api\/v1\/files\/preview\?/, (route) => route.fulfill({ status: 200, contentType: "image/svg+xml", body: SVG }));
+  await page.route(/\/api\/v1\/files\/url-saves/, (route) => route.fulfill(json([])));
+}
