@@ -26,9 +26,10 @@ import psutil
 _NAME = re.compile(r"(cdapp-[A-Za-z0-9@_.-]+|control-deck-model-share)\.service")
 _LAUNCHCTL = os.environ.get("CONTROL_DECK_LAUNCHCTL") or "/bin/launchctl"       # 変えるのは試験と、登録する仕事も隔離する Mac だけ
 
-# $1 状態の置き場  $2 数える秒数  $3 上限（0 なら数えない）  $4 起動前の処理  $5… 本体
+# $1 状態の置き場  $2 数える秒数  $3 上限（0 なら数えない）  $4 作業フォルダ  $5 起動前の処理  $6… 本体
+# 作業フォルダへは、数えた後にここで移る。launchd の WorkingDirectory に任せると、無いときに sh の前で失敗し、回数を数えられず 10 秒ごとに続く。
 _GUARD = r"""
-state="$1" window="$2" burst="$3" before="$4"; shift 4
+state="$1" window="$2" burst="$3" cwd="$4" before="$5"; shift 5
 now=$(/bin/date +%s)
 if [ "$burst" -gt 0 ]; then
   recent=$( { [ -f "$state/starts" ] && /usr/bin/awk -v t="$((now - window))" '$1 > t' "$state/starts"; } || true)
@@ -36,6 +37,7 @@ if [ "$burst" -gt 0 ]; then
   if [ "$count" -ge "$burst" ]; then : > "$state/failed"; echo "続けて起動に失敗したため、起動し直すのをやめました" >&2; exit 0; fi
   { [ -z "$recent" ] || printf '%s\n' "$recent"; echo "$now"; } > "$state/starts"
 fi
+if [ -n "$cwd" ]; then cd -- "$cwd" || { echo "作業フォルダがありません: $cwd" >&2; exit 1; }; fi
 if [ -n "$before" ]; then /bin/sh -c "$before" || exit 1; fi
 exec "$@"
 """
@@ -138,7 +140,7 @@ def parse(content: str) -> dict:
 def plist(label: str, unit: dict, state: Path) -> dict:
     on_failure = unit["restart"] == "on-failure"
     before = " && ".join(shlex.join(item) for item in unit["before"])
-    guard = [str(state), str(unit["interval"]), str(unit["burst"] if on_failure else 0), before]
+    guard = [str(state), str(unit["interval"]), str(unit["burst"] if on_failure else 0), unit["cwd"] or "", before]
     data: dict = {
         "Label": label, "RunAtLoad": True, "ProcessType": "Interactive", "ExitTimeOut": unit["stop"],
         "ProgramArguments": ["/bin/sh", "-c", _GUARD, label, *guard, *unit["argv"]],
@@ -146,7 +148,7 @@ def plist(label: str, unit: dict, state: Path) -> dict:
         # always / on-success は launchd の形に合わせる。no は起動し直さない
         "KeepAlive": {"on-failure": {"SuccessfulExit": False}, "always": True, "on-success": {"SuccessfulExit": True}}.get(unit["restart"], False),
     }
-    for key, value in (("WorkingDirectory", unit["cwd"]), ("StandardOutPath", unit["stdout"]), ("StandardErrorPath", unit["stderr"])):
+    for key, value in (("StandardOutPath", unit["stdout"]), ("StandardErrorPath", unit["stderr"])):
         if value:
             data[key] = value
     return data

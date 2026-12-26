@@ -49,6 +49,11 @@ def _isolated(tmp_path, monkeypatch):
     monkeypatch.setattr(home_notice, "_path", lambda: tmp_path / "dismissed.json")
     monkeypatch.setattr(approvals, "list_all", lambda **kw: [])
     monkeypatch.setattr(self_update, "_saved_state", lambda: {})
+    # session の `client`（lifespan）の常駐が、1 分ごとに要約の回数も抜き取る。試験の最中に走ると、数えた分が消えて揺れた
+    # （2026-12-26 Mac の全試験で 1 回）。試験は自分で作った LoadRecorder で取り出すので、常駐の flush だけを空にする（test_llm_trace と同じ）。
+    from app.diagnostics import load as load_history
+
+    monkeypatch.setattr(load_history.recorder, "flush", lambda *args, **kwargs: 0)
     yield
     summary.reset()
 
