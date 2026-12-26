@@ -16,6 +16,7 @@ import { PageHeader } from "../components/PageHeader";
 import { ConsoleRow, ConsoleTile } from "../features/commander/ConsoleTile";
 import { TeamView } from "../features/commander/TeamView";
 import { ControlRoom } from "../features/commander/ControlRoom";
+import { ConsoleEmpty, ConsoleSide } from "../features/commander/ConsoleSide";
 import { setNexarchRoom, useNexarchRoom } from "../features/commander/roomFlag";
 import { NexarchSettings } from "../features/commander/NexarchSettings";
 import { NewConsoleSheet } from "../features/commander/NewConsoleSheet";
@@ -203,7 +204,7 @@ export default function CommanderPage() {
     menuItems.push({ label: "すべてのコンソールを閉じる", danger: true, separated: true, onSelect: () => setBulkClosing(true) });
   }
   return (
-    <div className="mx-auto max-w-7xl p-4 md:p-6">
+    <div className="nx-root mx-auto max-w-7xl p-4 md:p-6">
       <PageHeader title="Nexarch" actions={<>
         {room && (
           <button type="button" data-nexarch-settings-open aria-label="Nexarch の設定" title="Nexarch の設定（全体の既定）" aria-pressed={settingsOpen}
@@ -224,7 +225,7 @@ export default function CommanderPage() {
         )}
       </>} />
 
-      <p className="mb-1 text-[11px] font-semibold tracking-[0.18em] text-accent-600 dark:text-accent-400">AI COMMAND SYSTEM</p>
+      <p className="nx-eyebrow mb-1 text-[11px] font-semibold tracking-[0.18em] text-accent-600 dark:text-accent-400">AI COMMAND SYSTEM</p>
       <p className="mb-2 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
         {room && section === "team"
           ? "AI のチームに一文で頼み、全チームの要対応・進み具合を 1 つの画面で見て、その場で答えます。"
@@ -241,7 +242,7 @@ export default function CommanderPage() {
           tabs={[["consoles", "コンソール"], ["team", room ? "管制室" : "チーム"]] as const}
           value={section}
           onChange={chooseSection}
-          className="max-w-xs"
+          className="max-w-xs lx-seg"
         />
         {section === "team" && <ExpertSwitch />}
       </div>
@@ -250,7 +251,8 @@ export default function CommanderPage() {
           ? <ControlRoom consoles={items} cliName={cliName} onOpenConsole={setExpanded}
               onHandoff={(teamId, taskId) => setHandoffFor({ teamId, taskId })} onOpenAccounts={() => setAccountsSheet(true)} />
           : <TeamView consoles={items} cliName={cliName} onOpenConsole={setExpanded} />
-      ) : (<>
+      ) : (<div className="nx-desk">
+      <div className="nx-main">
       {items.length > 0 && (
         <div className="mb-2 flex items-center justify-between gap-2">
           <span className="text-xs tabular-nums text-zinc-500 dark:text-zinc-400">{items.length} 個</span>
@@ -260,14 +262,18 @@ export default function CommanderPage() {
 
       {isLoading ? (
         <Skeleton className="h-24" />
-      ) : items.length === 0 ? (
+      ) : items.length === 0 ? (<>
+        {/* PC（1360px〜）は次の一手とできることを出す。狭い幅は前の姿 */}
+        <ConsoleEmpty onNew={() => setNewSheet(true)} />
+        <div className="nx-old-empty">
         <EmptyState actions={
           <button onClick={() => setNewSheet(true)} className="rounded-xl bg-accent-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-accent-700">コンソールを開く</button>
         }>
           コンソールはありません
         </EmptyState>
-      ) : view === "tiles" ? (
-        <ul className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+        </div>
+      </>) : view === "tiles" ? (
+        <ul className="nx-tiles grid gap-3 md:grid-cols-2 xl:grid-cols-3">
           {items.map((item) => (
             <ConsoleTile
               key={item.id}
@@ -281,7 +287,7 @@ export default function CommanderPage() {
           ))}
         </ul>
       ) : (
-        <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
+        <ul className="nx-tiles grid gap-2 md:grid-cols-2 xl:grid-cols-3">
           {items.map((item) => (
             <ConsoleRow
               key={item.id}
@@ -296,7 +302,11 @@ export default function CommanderPage() {
         </ul>
       )}
       <RunpodSection onSettings={() => setRunpodSheet(true)} />
-      </>)}
+      </div>
+      <ConsoleSide items={items} cliName={cliName} teams={teamList?.length ?? 0}
+        stuck={items.flatMap((item) => { const s = stuckOf(item.id); return s ? [{ id: item.id, title: s.title }] : []; })}
+        onOpen={setExpanded} onNew={() => setNewSheet(true)} onTeams={() => chooseSection("team")} />
+      </div>)}
       </>)}
 
       {closing && (
