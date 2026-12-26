@@ -122,7 +122,7 @@ export function AssistantSide({ isNew, secret, externalName, modelPill, modeLabe
         <div className="lx-section-h"><h2>動かし方</h2>
           <button type="button" className="lx-section-x lx-more" onClick={onOpenSettings} aria-expanded={settingsOpen}>変える<IconChevronRight /></button></div>
         <dl className="lx-dl ad-dl">
-          <dt><IconChip aria-hidden />モデル</dt><dd title={modelPill}>{modelPill || "自動"}</dd>
+          <dt><IconChip aria-hidden />モデル</dt><dd>{modelPill || "自動"}</dd>
           <dt><IconSparkle aria-hidden />進め方</dt><dd>{modeLabel}<small>{modeHint}</small></dd>
         </dl>
       </section>
