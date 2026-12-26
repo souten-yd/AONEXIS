@@ -1,5 +1,5 @@
 """目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。
-評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。
+評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。鍵束がロックされて gh が返らなくても、一覧は待たされず、別のアカウントのトークンで見えることも無い。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。
 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py
 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
 """
@@ -130,3 +130,79 @@ def test_the_list_and_the_install_door_agree(gh, admin_client):
     gh.token = "t0ken"
     listed = {item["id"]: item for item in admin_client.get("/api/v1/features").json()}
     assert listed["hidden-deck"]["installed"] is False and "t0ken" not in json.dumps(listed)
+
+
+def _locked_keyring(gh, monkeypatch, *, active):
+    """鍵束がロックされた PC。名指しで尋ねると返らず、名指ししなければ gh の設定の値（active）が返る。"""
+    asked = []
+
+    def run(args, *, token="", stdout=None, timeout=30):
+        if args[:2] == ["auth", "token"]:
+            asked.append(("--user" in args, timeout))
+            if "--user" in args or active is None:
+                raise pc.GhTimeout("返りません")
+            return active.encode() + b"\n"
+        return gh(args, token=token, stdout=stdout, timeout=timeout)
+
+    monkeypatch.setattr(pc, "_gh", run)
+    return asked
+
+
+def test_a_locked_keyring_does_not_hold_up_the_list(gh, monkeypatch):
+    """2026-12-26、鍵束がロックされた PC で gh が解錠を待ち続け、オプション機能の一覧が毎回 30 秒返らなかった。"""
+    asked = _locked_keyring(gh, monkeypatch, active="t0ken")
+    registry.sync_private()
+    assert "hidden-deck" in registry.KNOWN_FEATURES, "今選ばれているアカウントが所有者なら出る"
+    assert all(wait <= 5 for _, wait in asked)
+    registry.sync_private()
+    assert [named for named, _ in asked] == [True, False, False], "返らない尋ね方は、しばらく繰り返さない"
+    assert "代えて" in pc.keyring_problem()
+
+
+def test_a_locked_keyring_never_shows_it_to_someone_else(gh, monkeypatch):
+    gh.login = "someone"
+    _locked_keyring(gh, monkeypatch, active="t0ken")
+    registry.sync_private()
+    assert "hidden-deck" not in registry.KNOWN_FEATURES
+
+
+def test_changing_the_account_looks_again(gh, monkeypatch):
+    _locked_keyring(gh, monkeypatch, active="t0ken")
+    registry.sync_private()
+    assert "hidden-deck" in registry.KNOWN_FEATURES
+    # 目録の使い回しの間に、別のアカウントへ切り替わった
+    gh.login, gh.token = "someone", "other"
+    _locked_keyring(gh, monkeypatch, active="other")
+    registry.sync_private()
+    assert "hidden-deck" not in registry.KNOWN_FEATURES
+
+
+def test_no_answer_at_all_is_reported_without_asking_again(gh, monkeypatch):
+    asked = _locked_keyring(gh, monkeypatch, active=None)
+    assert pc.visible() == {} and pc.visible() == {}
+    assert len(asked) == 2 and "確かめられません" in pc.keyring_problem()
+    from app.diagnostics import selftest
+
+    level, text = selftest._gh_login()
+    assert level == "warn" and "鍵束" in text and "t0ken" not in text
+    pc._stuck.clear()
+    assert selftest._gh_login()[0] is True
+
+
+def test_only_a_silent_gh_counts_as_a_locked_keyring(monkeypatch):
+    """gh が無い・断られたは「返らない」に数えない（数えると、gh を入れた直後も休んだままになる）。"""
+    import importlib.util
+
+    spec = importlib.util.find_spec("app.features.private_catalog")
+    real = importlib.util.module_from_spec(spec)      # conftest が _gh を止めているので、別に読み込んだ本物で確かめる
+    spec.loader.exec_module(real)
+
+    def fail(error):
+        def run(*args, **kwargs):
+            raise error
+        monkeypatch.setattr(real.subprocess, "run", run)
+
+    fail(FileNotFoundError("gh"))
+    assert real._token() == "" and real.keyring_problem() == ""
+    fail(real.subprocess.TimeoutExpired("gh", 5))
+    assert real._token() == "" and "確かめられません" in real.keyring_problem()
