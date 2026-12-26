@@ -1,0 +1,47 @@
+/* App Studio の PC の姿（幅 1360px〜。pages/Applications.tsx が useMediaQuery で出し分ける）。
+   左＝ワークフローの一覧・中＝書き出しの机（主役は選んだワークフローの盤）・右＝「書き出す」と使い方。 */
+@media (min-width: 1360px) {
+  .as-root { background: transparent; }
+  .as-list { flex: none; width: clamp(264px, 18vw, 340px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-right: 1px solid var(--lx-line); padding: 20px 12px; display: grid; gap: 2px; align-content: start; }
+  .as-list > .lx-eyebrow { display: flex; justify-content: space-between; padding: 0 12px 10px; } .as-list > .lx-eyebrow span { color: var(--lx-ink-3); letter-spacing: 0; }
+  .as-row { cursor: pointer; } .as-row b { display: block; font-size: 13.5px; font-weight: 550; } .as-row small { display: block; margin-top: 2px; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); }
+  .as-main { flex: 1; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+  .as-main-in { max-width: clamp(1040px, 52vw, 1280px); margin-inline: auto; padding: var(--lx-pad) clamp(24px, 2.6vw, 56px) 48px; }
+  .as-main-in > * + * { margin-top: 18px; }
+  .as-main-in .as-hero { position: relative; padding: clamp(20px, 1.6vw, 30px); border-color: var(--lx-line); border-radius: var(--lx-r-panel); background: linear-gradient(180deg, color-mix(in srgb, var(--lx-bg-3) 55%, var(--lx-bg-2)), var(--lx-bg-2) 62%); box-shadow: var(--lx-shadow-2); }
+  .as-main-in .as-hero::before { content: ""; position: absolute; inset: -1px 18% auto; height: 1px; background: linear-gradient(90deg, transparent, var(--lx-metal), transparent); opacity: .55; pointer-events: none; }
+  .as-main-in .as-hero h2 { font-size: var(--lx-fs-h1); font-weight: 600; letter-spacing: .01em; }
+  .as-main-in > section > h3 { padding: 6px 0 10px; font-size: var(--lx-fs-micro); letter-spacing: .16em; color: var(--lx-metal); }
+
+  .as-side { flex: none; width: clamp(300px, 22vw, 400px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--lx-line); padding: 20px clamp(16px, 1.3vw, 26px) 28px; }
+  .as-side > * + * { margin-top: 26px; }
+  .as-export { display: grid; gap: 6px; }
+  .as-export-name { font-size: 16px; font-weight: 600; color: var(--lx-ink); overflow-wrap: anywhere; }
+  .as-export-d { font-size: var(--lx-fs-small); line-height: 1.7; color: var(--lx-ink-2); }
+  .as-export-acts { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+  .as-export-acts [data-testid="studio-export"] { flex: 1; justify-content: center; height: 40px; font-size: 13px; border-radius: var(--lx-r-ctl); letter-spacing: .04em; transition: transform var(--lx-t1) var(--lx-ease), background var(--lx-t1); }
+  .as-export-acts [data-testid="studio-export"]:active:not(:disabled) { transform: scale(.98); }
+  .as-guide > div:last-child { padding: 0; font-size: var(--lx-fs-small); line-height: 1.75; }
+  .as-guide pre { background: var(--lx-bg-3); border-radius: 10px; }
+
+  /* 空の姿: 左に次の一手、右に流れと形式 */
+  .as-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(40px, 6vw, 140px); align-items: center; min-height: 100%; max-width: 1480px; margin-inline: auto; padding: 40px clamp(36px, 5vw, 110px) 8vh; }
+  .as-overview .lx-empty { padding: 0; max-width: 36em; gap: 12px; }
+  .as-overview-t { font-size: clamp(26px, 2.1vw, 40px); font-weight: 300; letter-spacing: .02em; white-space: nowrap; }
+  .as-overview .lx-empty-d, .as-overview .lx-empty-can { font-size: clamp(13.5px, .78vw, 15.5px); }
+  .as-overview .lx-empty-can { gap: 9px; padding-top: 18px; margin-top: 12px; }
+  .as-overview .lx-btn svg { font-size: 15px; }
+  .as-overview-right { display: grid; gap: clamp(28px, 4vh, 48px); max-width: 34em; }
+  .as-steps { display: grid; margin: 6px 0 0; padding: 0; list-style: none; }
+  .as-steps li { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 20px; padding-bottom: clamp(20px, 3.4vh, 40px); }
+  .as-steps li:last-child { padding-bottom: 0; }
+  .as-steps li:not(:last-child)::before { content: ""; position: absolute; left: 21.5px; top: 46px; bottom: 2px; width: 1px; background: linear-gradient(var(--lx-line-2), var(--lx-line)); }
+  .as-step-n { grid-row: span 2; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 15px; font-weight: 300; color: var(--lx-metal); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lx-metal) 45%, transparent); transition: color var(--lx-t1), box-shadow var(--lx-t1), background var(--lx-t1); }
+  .as-steps li:hover .as-step-n { color: var(--lx-accent-ink); background: var(--lx-accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lx-accent) 50%, transparent); }
+  .as-steps b { align-self: end; font-size: clamp(17px, 1.05vw, 21px); font-weight: 500; letter-spacing: .04em; color: var(--lx-ink); }
+  .as-steps small { font-size: var(--lx-fs-body); line-height: 1.6; color: var(--lx-ink-3); }
+  .as-formats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin: 0; }
+  .as-formats dt { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: 600; color: var(--lx-ink); }
+  .as-formats dd { margin: 4px 0 0; font-size: var(--lx-fs-small); line-height: 1.65; color: var(--lx-ink-2); } .as-formats dd span { display: block; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); }
+  .as-root[data-empty="true"] .as-side { width: clamp(280px, 19vw, 360px); }
+}

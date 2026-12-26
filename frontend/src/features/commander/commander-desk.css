@@ -1,0 +1,41 @@
+/* Nexarch の PC の姿（幅 1360px〜）。1360px 未満と携帯には効かせない（脇の列と新しい空の姿は出ない）。
+   コンソール: 左にタイル（端末の大きさの計算には触らない。並べる枠だけ）、右に「コンソールの今」（面を持たない）。
+   管制室: 一覧の列を幅に合わせて広げる。 */
+.nx-side, .nx-empty { display: none; }
+@media (min-width: 1360px) {
+  .nx-root { max-width: var(--lx-board-max); padding: calc(var(--lx-pad) * .7) var(--lx-pad) var(--lx-pad); }
+  .nx-root .nx-eyebrow { color: var(--lx-metal); letter-spacing: .2em; }
+  .nx-desk { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 20vw, 360px); gap: clamp(24px, 2.2vw, 48px); align-items: start; }
+  .nx-main { min-width: 0; }
+  .nx-side { display: block; position: sticky; top: 16px; min-width: 0; border-left: 1px solid var(--lx-line); padding-left: clamp(20px, 1.8vw, 36px); }
+  .nx-side > .lx-section + .lx-section { margin-top: 26px; }
+  .nx-now { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: end; }
+  .nx-now .lx-dl { gap: 6px 14px; justify-content: end; }
+  .nx-now dt { display: inline-flex; align-items: center; gap: 7px; } .nx-now dt svg { font-size: 12px; color: var(--lx-lock); }
+  .nx-now dt i { width: 6px; height: 6px; border-radius: 50%; background: var(--lx-ink-3); }
+  .nx-now dt i[data-tone="accent"] { background: var(--lx-accent); } .nx-now dt i[data-tone="ok"] { background: var(--lx-ok); }
+  .nx-now dt i[data-tone="warn"] { background: var(--lx-warn); } .nx-now dt i[data-tone="err"] { background: var(--lx-err); }
+  .nx-now dd { text-align: right; font-weight: 600; }
+  .nx-list, .nx-bars { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+  .nx-list { margin-inline: -12px; }
+  .nx-list .lx-row { display: grid; gap: 4px; cursor: pointer; }
+  .nx-list .lx-row b { font-size: 13px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .nx-list .lx-row small, .nx-next small { font-size: var(--lx-fs-micro); color: var(--lx-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; display: block; }
+  .nx-list .lx-tag { width: fit-content; } .nx-list .lx-tag svg { font-size: 11px; }
+  .nx-bars li { display: grid; grid-template-columns: minmax(0, 8.5em) minmax(0, 1fr) 2ch; gap: 12px; align-items: center; min-height: 28px; font-size: var(--lx-fs-small); color: var(--lx-ink-2); }
+  .nx-bars li > span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .nx-bars .num { text-align: right; color: var(--lx-ink); }
+  .nx-next { display: grid; gap: 2px; margin-inline: -12px; }
+  .nx-next .lx-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 12px; align-items: center; cursor: pointer; }
+  .nx-next .lx-row > svg:first-child { font-size: 16px; color: var(--lx-metal); } .nx-next .lx-row > svg:last-child { font-size: 13px; color: var(--lx-ink-3); transition: transform var(--lx-t1) var(--lx-ease); }
+  .nx-next .lx-row:hover > svg:last-child { transform: translateX(2px); }
+  .nx-next b { display: block; font-size: 13.5px; font-weight: 600; }
+
+  .nx-old-empty { display: none; }
+  .nx-empty { display: grid; max-width: 44em; padding-top: clamp(24px, 10vh, 130px); }
+  .nx-empty .lx-empty-t { font-size: 22px; font-weight: 500; letter-spacing: .02em; }
+  .nx-empty .lx-empty-can { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px 28px; }
+  /* タイルの枠: 盤の角と線にそろえる（中の端末には触らない） */
+  .nx-tiles { gap: clamp(12px, 1vw, 20px); grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+  /* 管制室: 一覧の列を広げる */
+  .nx-root [data-room-layout="split"] > .grid { grid-template-columns: clamp(320px, 25vw, 460px) minmax(0, 1fr); gap: var(--lx-gap); }
+}

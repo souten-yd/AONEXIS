@@ -1,0 +1,64 @@
+/* Project Lab の PC の姿（幅 1360px〜）。1360px 未満と携帯には何も効かせない。
+   左＝プロジェクトとファイルの一覧（面なし）・中＝主役の舞台（プレビュー）・右＝このプロジェクトの今（面なし）。 */
+.pl-side { display: none; }
+@media (min-width: 1360px) {
+  .pl-root { background: transparent; }
+  .pl-root > header { padding-inline: calc(var(--lx-pad) * .6); border-bottom: 1px solid var(--lx-line); height: 52px; }
+  .pl-root > [data-testid="cast-band"] { margin: 12px calc(var(--lx-pad) * .6) 0; }
+  .pl-body { gap: 0; padding: 0; }
+  .pl-body > .pl-list { width: clamp(272px, 18vw, 344px); border: 0; border-right: 1px solid var(--lx-line); border-radius: 0; background: transparent; }
+  .pl-body > .pl-list > div { padding: 14px 12px; }
+  .pl-list button[aria-current="true"] { position: relative; background: var(--lx-bg-2); color: var(--lx-ink); box-shadow: 0 0 0 1px var(--lx-line), var(--lx-shadow-1); }
+  .pl-list button[aria-current="true"]::before { content: ""; position: absolute; left: 0; top: 10px; bottom: 10px; width: 3px; border-radius: 0 3px 3px 0; background: var(--lx-accent); }
+  .pl-list p { letter-spacing: .16em; color: var(--lx-metal); }
+  .pl-body > .pl-stage { margin: 16px; border-radius: var(--lx-r-panel); border-color: var(--lx-line); background: var(--lx-bg-2); box-shadow: var(--lx-shadow-2); }
+  .pl-body > .pl-stage::before { content: ""; position: absolute; z-index: 2; inset: -1px 18% auto; height: 1px; background: linear-gradient(90deg, transparent, var(--lx-metal), transparent); opacity: .55; pointer-events: none; }
+  /* プロジェクトが無い: 一覧を畳み、舞台は面を外して全幅のまとめに */
+  .pl-body[data-empty="true"] > .pl-list { display: none; }
+  .pl-body[data-empty="true"] > .pl-stage { margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; overflow-y: auto; }
+  .pl-body[data-empty="true"] > .pl-stage::before { display: none; }
+
+  .pl-side { display: block; flex: none; width: clamp(288px, 20vw, 380px); min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--lx-line); padding: 20px clamp(16px, 1.3vw, 26px) 28px; }
+  .pl-side > .lx-section + .lx-section { margin-top: 26px; }
+  .pl-side .lx-section-h { margin-bottom: 10px; }
+  .pl-side button.lx-more { cursor: pointer; }
+  .pl-side-name { font-size: 17px; font-weight: 600; letter-spacing: .01em; color: var(--lx-ink); overflow-wrap: anywhere; }
+  .pl-side-desc { margin-top: 4px; font-size: var(--lx-fs-small); line-height: 1.7; color: var(--lx-ink-2); }
+  .pl-tags { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 10px; }
+  .pl-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--lx-line); }
+  .pl-stats .lx-stat > .v { font-size: 24px; font-weight: 400; }
+  .pl-dl { margin-top: 14px; }
+  .pl-diag { display: flex; gap: 8px; align-items: baseline; margin-top: 10px; font-size: var(--lx-fs-small); line-height: 1.6; color: var(--lx-ink-2); }
+  .pl-can { border-top: 0; padding-top: 0; margin-top: 0; line-height: 1.6; }
+  .pl-none { display: flex; gap: 8px; font-size: var(--lx-fs-small); line-height: 1.7; color: var(--lx-ink-3); } .pl-none svg { flex: none; margin-top: 3px; font-size: 13px; color: var(--lx-metal); }
+  .pl-runs, .pl-next { display: grid; gap: 2px; margin: 0 -10px; padding: 0; list-style: none; }
+  .pl-run { display: grid; grid-template-columns: 8px minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 8px 10px; cursor: pointer; }
+  .pl-run > i { width: 7px; height: 7px; border-radius: 50%; background: var(--lx-ink-3); }
+  .pl-run[data-tone="ok"] > i { background: var(--lx-ok); } .pl-run[data-tone="err"] > i { background: var(--lx-err); } .pl-run[data-tone="warn"] > i { background: var(--lx-warn); }
+  .pl-run[data-tone="accent"] > i { background: var(--lx-accent); box-shadow: 0 0 0 3px var(--lx-accent-soft); }
+  .pl-run b { display: block; font-size: 12.5px; font-weight: 550; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .pl-run small { display: block; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); }
+  .pl-next-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 9px 10px; cursor: pointer; }
+  .pl-next-row > svg:first-child { font-size: 16px; color: var(--lx-metal); }
+  .pl-next-row > svg:last-child { font-size: 12px; color: var(--lx-ink-3); transition: transform var(--lx-t1) var(--lx-ease); } .pl-next-row:hover > svg:last-child { transform: translateX(2px); }
+  .pl-next-row b { display: block; font-size: 13px; font-weight: 550; } .pl-next-row small { display: block; font-size: var(--lx-fs-micro); color: var(--lx-ink-3); }
+
+  /* まとめ（プロジェクトが無い）: 左に次の一手、右に流れ。盤の最大幅で止める */
+  .pl-overview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(40px, 6vw, 140px); align-items: center; min-height: 100%; max-width: 1560px; margin-inline: auto; padding: 40px clamp(36px, 5vw, 110px) 8vh; }
+  .pl-overview .lx-empty { padding: 0; max-width: 36em; gap: 12px; }
+  .pl-overview .pl-overview-t { font-size: clamp(26px, 2.1vw, 40px); font-weight: 300; letter-spacing: .02em; white-space: nowrap; }
+  .pl-overview .lx-empty-d, .pl-overview .lx-empty-can { font-size: clamp(13.5px, .78vw, 15.5px); }
+  .pl-overview .lx-empty-can { gap: 9px; padding-top: 18px; margin-top: 12px; }
+  .pl-overview .lx-empty-d { overflow-wrap: anywhere; }
+  .pl-overview .lx-btn svg { font-size: 15px; }
+  .pl-overview-flow { max-width: 34em; }
+  .pl-steps { position: relative; display: grid; gap: 0; margin: 6px 0 0; padding: 0; list-style: none; }
+  .pl-steps li { position: relative; display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 20px; padding-bottom: clamp(26px, 4.6vh, 56px); }
+  .pl-steps li:last-child { padding-bottom: 0; }
+  .pl-steps li:not(:last-child)::before { content: ""; position: absolute; left: 21.5px; top: 46px; bottom: 2px; width: 1px; background: linear-gradient(var(--lx-line-2), var(--lx-line)); }
+  .pl-step-n { grid-row: span 2; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; font-size: 15px; font-weight: 300; color: var(--lx-metal); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lx-metal) 45%, transparent); transition: color var(--lx-t1), box-shadow var(--lx-t1), background var(--lx-t1); }
+  .pl-steps li:hover .pl-step-n { color: var(--lx-accent-ink); background: var(--lx-accent-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lx-accent) 50%, transparent); }
+  .pl-steps b { align-self: end; font-size: clamp(17px, 1.05vw, 21px); font-weight: 500; letter-spacing: .04em; color: var(--lx-ink); }
+  .pl-steps small { font-size: var(--lx-fs-body); line-height: 1.6; color: var(--lx-ink-3); }
+  .pl-nofiles { display: grid; place-items: center; height: 100%; padding: 32px; }
+}

@@ -36,6 +36,7 @@ import { RestoreDialog, restoreCode, type RestoreChoice } from "./RestoreDialog"
 import { WS_NEW, WS_PREFIX, WorkspaceBar, selectedWorkspace, workspaceModelPill, workspaceValue, type DevWorkspace, type WorkspaceProgressItem } from "./DevWorkspace";
 import { RunCommandContext, RunCommandSheet, type RunCommandRequest } from "./RunCommandSheet";
 import { clearAskFromUrl, readAsk } from "./askParam";
+import { AssistantSide, AssistantWelcome } from "./AssistantDesk";
 import { LS_CONV, targetInfo, type CapabilityId, type DevTargetState } from "./workspaceTargets";
 import { writeClipboard } from "../../lib/clipboard";
 import {
@@ -2389,7 +2390,12 @@ export default function AssistantChat() {
           <TodoFloat todos={latestAssistant?.todos} tools={latestAssistant?.tools} agent={latestAssistant?.agent}
             active={busy || Boolean(latestAssistant?.todos?.some((t) => t.status !== "completed" && t.status !== "cancelled"))} />
           {messages.length === 0 && (
-            <div data-assistant-empty className="mx-auto max-w-md pt-[12vh] text-center">
+            <div data-assistant-empty className="ad-empty mx-auto max-w-md pt-[12vh] text-center">
+              {/* PC（1360px〜）: あいさつ・試せること・続きから。押しても送らない（入力欄に書き出しを入れるだけ） */}
+              <AssistantWelcome name={assistantName} secret={secret} canCode={opencodeAvailable && !protectedView} recent={conversations ?? []}
+                onOpen={(id) => void pickConversation(id)}
+                onStarter={(text) => { setInput(text); window.setTimeout(() => { const el = composerRef.current; el?.focus({ preventScroll: true }); el?.setSelectionRange?.(text.length, text.length); }, 30); }} />
+              <div className="ad-old-empty">
               <p aria-hidden className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-accent-50 text-2xl text-accent-600 dark:bg-accent-600/15 dark:text-accent-300">{modeChoice === "auto" ? "✦" : currentMode.icon}</p>
               <p className="mt-4 text-xl font-semibold tracking-tight">{assistantName}</p>
               <p className="mt-1.5 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
@@ -2401,6 +2407,7 @@ export default function AssistantChat() {
                   「URL を入力すると本文を要約してナレッジに登録するフロー」
                 </p>
               )}
+              </div>
             </div>
           )}
           <div className="mx-auto max-w-3xl space-y-5">
@@ -2816,6 +2823,11 @@ export default function AssistantChat() {
           </div>
         </div>
       </div>
+      {/* PC（1360px〜）: 文脈の列。いまある値を読むだけ（送受信には触らない） */}
+      <AssistantSide isNew={messages.length === 0} secret={secret}
+        externalName={externalSelected ? externalSelected.label.replace(/^外部｜/, "").split(" / ")[0] : ""}
+        modelPill={headerPill} modeLabel={modeChoice === "auto" ? `自動（いまは ${currentMode.label}）` : currentMode.label} modeHint={currentMode.short}
+        messages={messages} settingsOpen={showSettings} onOpenSettings={() => setShowSettings(true)} onLock={() => setLockSheet(true)} />
     </section>
     </ConversationLockContext.Provider>
     </DiffAskContext.Provider>
