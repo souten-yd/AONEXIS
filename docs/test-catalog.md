@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6637 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6638 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -7785,6 +7785,7 @@
 - `test_only_administrators_can_change_it` — 目的: 規約に関わる設定を、管理者だけが変えられること。評価: ほかの役割は 403。知らない項目・真偽でない値・未導入の窓口は 422 で、設定は変わらない。断った変更も監査に残る。
 - `test_the_chosen_window_answers_and_is_named` — 目的: 選んだ窓口へ、SearXNG と同じ形で聞き、出典に実際の名前が付くこと。対象: engine_search・画像の検索。評価: 届いた問い合わせと結果。
 - `test_the_off_setting_cannot_be_bypassed_from_a_search` — 目的: 画面を読まない設定を、検索元の名指し（engines・検索の語の !bing）で素通りさせないこと。
+- `test_a_site_filter_keeps_only_that_site` — 目的: site: で場所を絞る検索（官公庁の資料・特許の番号探し・掲示板）に、頼んでいない場所の結果を混ぜないこと。
 - `test_a_failure_names_the_window_and_does_not_switch` — 目的: RustXNG を選んだ Mac で、つながらないときに検索の語を黙って DuckDuckGo へ送らず、失敗に実際の窓口の名前が出ること。
 - `test_the_name_reaches_the_sources_of_a_report` — 目的: 出典の一覧に、実際に使った窓口の名前が出ること。対象: run_search_tool・research_intent。評価: RustXNG の結果だけに名前が付き、ほかは web。
 - `test_warmup_starts_the_chosen_window` — 目的: 先読みの起動が、選んだ窓口に向くこと。評価: 返る URL と、起動を頼んだ窓口。
@@ -11255,7 +11256,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7278・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
+- 試験ファイル 793・試験 7279・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 209 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

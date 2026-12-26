@@ -746,6 +746,18 @@ async def web_room(engine: str, searxng_url: str = "") -> tuple[int, int] | None
 
 
 _BANG = re.compile(r"(?<!\S)!+(?=\S)")      # 検索の語の頭の !（SearXNG と同じ形の、検索元の名指し）
+_SITE = re.compile(r"(?<!\S)site:(\S+)", re.IGNORECASE)
+
+
+def _on_sites(url: str, sites: list[str]) -> bool:
+    """url が、site: で頼まれた場所（ホストか、ホスト/パスの頭）のどれかにあるか。"""
+    at = urlsplit(url)
+    host = (at.hostname or "").lower()
+    for site in sites:
+        name, _, path = site.lower().removeprefix("*.").partition("/")
+        if (host == name or host.endswith("." + name)) and at.path.lower().startswith("/" + path):
+            return True
+    return False
 
 
 async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str = "", categories: str = "",
@@ -775,6 +787,12 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
             params["categories"] = categories
         if rust:      # 検索の語の !bing などは、既定で無効の検索元も動かす。画面を読まない設定を素通りさせないため、頭の ! を外す（engines は上で断っている）
             params["q"] = _BANG.sub("", query)
+            # site: は読まれず、ただの語として探される（2026-12-26 v1.4.1 の実物で確認）。外して探し、頼まれた場所の結果だけを残す
+            only = _SITE.findall(params["q"])
+            if only and not (rest := " ".join(_SITE.sub(" ", params["q"]).split())):
+                raise SearchEngineError("RustXNG では、サイトの指定だけでは探せません。探す言葉を足してください")
+            if only:
+                params["q"] = rest
         if engines:         # 検索エンジンを名指しする（SearXNG の engines。既定で無効のものも指せる。categories より優先される）
             params["engines"] = engines
         if time_range in ("day", "week", "month", "year"):
@@ -799,7 +817,10 @@ async def engine_search(engine: str, query: str, limit: int, *, searxng_url: str
             return [{**item, "source": SWITCHED} for item in found]
         if r.status_code >= 400:
             raise SearchEngineError(f"{window.label} エラー {r.status_code}（JSON 出力が有効か確認してください）")
-        for it in r.json().get("results", [])[:limit]:
+        rows = r.json().get("results", [])
+        if rust and only:
+            rows = [it for it in rows if _on_sites(str(it.get("url") or ""), only)]
+        for it in rows[:limit]:
             item = {"title": it.get("title", ""), "url": it.get("url", ""), "snippet": (it.get("content", "") or "")[:500]}
             if retain_image_metadata and categories == "images":
                 if isinstance(it.get("img_src"), str):

@@ -31,7 +31,7 @@ export function RustxngSettings({ value }: { value: RustxngState }) {
         </SettingRow>
         <div className="py-3 last:pb-0">
           <SwitchRow label="検索サイトの結果の画面も読む" ariaLabel="検索サイトの結果の画面も読む" checked={value.read_pages} disabled={save.isPending}
-            hint="切（既定）は公開 API だけで探し、日本語の一般の Web 検索はほとんど見つかりません（2026-12-25 に mwmbl と wiby の公開 API を日本語の問い 4 つで試し、どれも 0 件）。"
+            hint="切（既定）は公開 API だけで探します。日本語の問いで見つかるのは、ほぼ Wikipedia だけです（2026-12-26 に v1.4.1 の実物で確認）。"
             onChange={(read_pages) => save.mutate({ read_pages })} />
           <p className={`mt-1 ${settingsHintClass}`}>
             入にすると Yahoo! JAPAN・Bing・Mojeek の結果の画面も読みます。結果の画面の自動取得を規約で禁じている、または許可の要るサイトが含まれます。入にする前に規約を確かめてください:{" "}

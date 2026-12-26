@@ -36,7 +36,7 @@ for (const width of [320, 1280]) {
     const pages = panel.getByLabel("検索サイトの結果の画面も読む");
     await expect(pages).not.toBeChecked();
     await expect(panel.getByRole("button", { name: "SearXNG（既定）" })).toHaveAttribute("aria-pressed", "true");
-    await expect(panel).toContainText("日本語の一般の Web 検索はほとんど見つかりません");
+    await expect(panel).toContainText("日本語の問いで見つかるのは、ほぼ Wikipedia だけです");
     await expect(panel).toContainText("規約で禁じている、または許可の要るサイト");
     await expect(panel.getByRole("link", { name: "Yahoo! JAPAN" })).toHaveAttribute("href", /support\.yahoo-net\.jp/);
     await card.scrollIntoViewIfNeeded();

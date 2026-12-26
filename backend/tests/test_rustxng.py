@@ -359,6 +359,26 @@ def test_the_off_setting_cannot_be_bypassed_from_a_search(window):
         {"q": "bing  g important println! a!b", "format": "json", "categories": "general,science,news"}, {"q": "yjp 天気", "format": "json"}]
 
 
+def test_a_site_filter_keeps_only_that_site(window):
+    """目的: site: で場所を絞る検索（官公庁の資料・特許の番号探し・掲示板）に、頼んでいない場所の結果を混ぜないこと。
+    根拠: RustXNG v1.4.1 の実物は site: を読まず、「site:python.org asyncio」に別のサイトの「Site」の項目を返した（2026-12-26）。
+    評価: site: は送らず、そのホスト（下のホストを含む）と道にある結果だけを、件数の上限より先に選ぶ。似た名前のホストは入れない。無ければ 0 件。"""
+    urls = ["https://example.com/a", "https://notgo.jp/a", "https://www.mhlw.go.jp/x", "https://go.jp.example.com/", "https://GO.jp/y",
+            "https://patents.google.com/patent/JP1", "https://patents.google.com/advanced", "https://example.org/", "mailto:a@go.jp"]
+    window.answers["/search"] = (200, json.dumps({"results": [{"title": "題", "url": url} for url in urls]}).encode())
+
+    def found(query):
+        return [hit["url"] for hit in search(query)]
+
+    assert found("帯状疱疹 site:go.jp") == ["https://www.mhlw.go.jp/x", "https://GO.jp/y"]
+    assert found("site:patents.google.com/patent 電池 正極") == ["https://patents.google.com/patent/JP1"]
+    assert found("site:example.net 電池") == []
+    assert len(found("website:go.jp とは")) == 5          # 語の途中は、場所の指定ではない
+    with pytest.raises(research_tools.SearchEngineError, match="探す言葉"):
+        search("site:go.jp")
+    assert [query["q"] for _, query in window.asked] == ["帯状疱疹", "電池 正極", "電池", "website:go.jp とは"]
+
+
 @pytest.mark.parametrize("case", ["down", "http-500"])
 def test_a_failure_names_the_window_and_does_not_switch(window, monkeypatch, case):
     """目的: RustXNG を選んだ Mac で、つながらないときに検索の語を黙って DuckDuckGo へ送らず、失敗に実際の窓口の名前が出ること。
