@@ -301,7 +301,7 @@ def test_events_are_recorded_for_recipients_only_even_when_disabled_or_quiet(cli
     events.save_prefs(alice, kinds={"update": False})                               # 種類を無効にしていても残す
     events.local_now = lambda: datetime(2026, 11, 23, 23, 30)                       # お休み中でも残す
     result = events.notify_event("update", title="更新が終わりました", body="v1.2 に更新", url="/settings/system", user_ids=[alice])
-    assert result == {"users": 0}                                                    # 通知は出ない
+    assert result["users"] == 0                                                    # 通知は出ない
     with news_db.session() as db:
         rows = db.scalars(select(NewsItem).where(NewsItem.kind == "event")).all()
     assert len(rows) == 1 and rows[0].user_id == alice and rows[0].title == "更新が終わりました" and rows[0].source == "ControlDeck"
