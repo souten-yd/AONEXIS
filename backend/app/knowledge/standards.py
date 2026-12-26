@@ -58,9 +58,12 @@ async def register(*, designation: str, title: str, edition: str = "", status: s
         raise store.KnowledgeError("不正な状態です")
     own = _own(designation, edition)
     await asyncio.to_thread(ensure_collection)
-    admission = await asyncio.to_thread(intake.admit, COLLECTION, _license_input(
+    admit_pdf = (lambda *a: intake.admit_for_assets(*a, job=job)) if pdf_path else intake.admit
+    admission = await asyncio.to_thread(admit_pdf, COLLECTION, _license_input(
         designation, instrument, permission_ref=permission_ref, reviewer=reviewer, reviewed_on=reviewed_on,
         storage=granted_storage, ai_use=granted_ai_use, distribution=distribution))
+    if pdf_path and job is not None:
+        await asyncio.to_thread(intake.verify_asset_stage, admission, job=job)
     store_fulltext = admission.store_fulltext
     meta = {"standard": {"designation": designation, "title": title, "edition": own[0].edition, "status": status,
                          "note": note[:2000]}, **(extra_meta or {})}

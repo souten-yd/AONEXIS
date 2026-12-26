@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import io
 import time
 import zipfile
 from pathlib import Path
@@ -199,7 +200,7 @@ class _Text:
         return re.sub(r"\n\s*\n+", "\n\n", text).strip(), self.heading
 
 
-def read_epub(path: Path, *, max_bytes: int = 200 * 1024 * 1024) -> dict:
+def read_epub(path: Path | io.BytesIO, *, max_bytes: int = 200 * 1024 * 1024) -> dict:
     """EPUB を読む。戻り {metadata{title,authors,publisher,year,isbn,language}, chapters[{title, href, text}]}。
     zip 爆弾を避けるため、展開後の合計に上限（max_bytes）。暗号化（DRM）された EPUB は読めない。"""
     with zipfile.ZipFile(path) as z:

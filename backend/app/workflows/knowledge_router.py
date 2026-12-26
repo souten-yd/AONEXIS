@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+from urllib.parse import urlsplit
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -190,24 +192,54 @@ async def restore_collection(
     return out
 
 
-async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job) -> tuple[dict, str]:
-    """PDF の URL を、文字だけでなく原本を取り、端末から送った PDF と同じ取り込み（pdf-jobs の runner）へ渡す。"""
-    from app.knowledge import ingest_resume, store as kstore, upload
+async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job, scope, authorized) -> tuple[dict, str]:
+    """One live URL job, sealed download and exact current collection admission."""
+    from app.knowledge import ingest_resume, intake, store as kstore, upload, url_origin
     from app.web_collector import save
 
+    def verify():
+        intake.verify_processing_scope(scope, job=job, request_user_id=user.id)
+
+    aliases = ()
+
+    def final_origin(final):
+        nonlocal aliases
+        verify()
+        url_origin.reject_legacy(name, authorized.requested, final)
+        aliases = url_origin.legacy_identities(name, authorized.requested, final)
+
+    def seal(upload_id, path):
+        verify()
+        digest = url_origin.file_digest(path)
+        verify()
+        return url_origin.seal_resume(authorized, upload_id=upload_id, scope=scope, job=job, source_sha=digest, aliases=aliases)
+
+    got = None
     try:
-        got = await upload.save_url(body.url, user.id)
-    except save.SaveError as exc:
-        raise rag.RagError(str(exc)) from exc
-    params = ingest_resume.pdf_params(collection=name, path=Path(got["name"]), upload_id=got["upload_id"], user_id=user.id, title=body.source,
-                                      describe_figures=True, quality=None, exclusive=False, url=body.url)      # 出典は利用者の渡した URL（移動先は期限つきの鍵を含むことがある）
-    try:
-        return await ingest_resume.pdf_runner(params)(job), body.source or body.url
+        if job is None or job.kind != ingest_resume.KIND_URL or job.owner_user_id != user.id:
+            raise kstore.KnowledgeError("取り込み元と実行する利用者が一致しません")
+        await asyncio.to_thread(verify)
+        await asyncio.to_thread(url_origin.reject_legacy, name, authorized.requested)
+        await asyncio.to_thread(verify)
+        got = await upload.save_url(authorized.requested, user.id, check_origin=final_origin, seal_origin=seal)
+        await asyncio.to_thread(verify)
+        params = ingest_resume.pdf_params(collection=name, path=Path(got["name"]), upload_id=got["upload_id"], user_id=user.id,
+                                          title=authorized.origin.url, describe_figures=True, quality=None, exclusive=False,
+                                          url_origin=got["url_origin"])
+        return await ingest_resume.pdf_runner(params, processing_scope=scope)(job), authorized.origin.url
     except kstore.KnowledgeError as exc:
-        raise rag.RagError(str(exc)) from exc
+        raise rag.RagError(str(exc)) from None
+    except save.SaveError:
+        raise rag.RagError("PDF の取得に失敗しました。") from None
+    except Exception:
+        raise rag.RagError("PDF の取り込みに失敗しました。") from None
+    finally:
+        # URL job is not registered resumable. No durable URL or reusable upload remains.
+        if got is not None:
+            await asyncio.to_thread(upload.discard, got["upload_id"])
 
 
-async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda message, done: None, job=None) -> tuple[dict, str]:
+async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda message, done: None, job=None, preflight=None) -> tuple[dict, str]:
     """URL・端末から送ったファイル・サーバーのファイル・貼り付けた文を読んで取り込む（その場の口とジョブの口が同じ 1 つを使う）。
 
     本文と出典の決め方・ファイルを読む場所（裏のスレッド）・送ったファイルの後始末を、ここだけに持つ。返すのは取り込みの結果と出典。
@@ -215,19 +247,50 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
     text, source, origin = body.text, body.source, {}
     if body.url:
         progress("URLを取得中", 0)
-        from app.knowledge import store as kstore
+        from app.knowledge import ingest_resume, intake, store as kstore, url_origin
         from app.workflows import scrape_tools as st
+
+        try:
+            authorized = url_origin.authorize(body.url, name, user.id)
+            if job is not None and job.kind != ingest_resume.KIND_URL:
+                raise kstore.KnowledgeError("取り込み元と実行する利用者が一致しません")
+            if preflight is not None:
+                await asyncio.to_thread(intake.verify_processing_scope, preflight, request_user_id=user.id)
+            scope = await asyncio.to_thread(intake.capture_processing_scope, name, job=job, request_user_id=user.id)
+            if preflight is not None and (preflight.scope != scope.scope or preflight.stamp != scope.stamp
+                                          or preflight.actor[2:] != scope.actor[2:]):
+                raise kstore.KnowledgeError("取り込み先または利用者の状態が変わりました")
+        except (kstore.KnowledgeError, ValueError) as exc:
+            raise rag.RagError(str(exc)) from None
 
         # PDF は原本ごと取り込む。時間がかかるので Job のときだけ。全部の入れ替え・外部の埋め込みのキー・分類の辞書は、
         # PDF の取り込みに無い形なので、文字だけの道のまま
         ref = await asyncio.to_thread(kstore.find_collection, name)
         original = job is not None and not (body.reset or body.api_key or ref is not None and ref.kind == "classification")
         # 本文だけ（メニュー・フッターを除く、見出し・表は Markdown）。取得は Web 収集エンジンの安全な取得
-        page = await st.fetch_document(body.url, stop_at_pdf=original)
+        try:
+            await asyncio.to_thread(intake.verify_processing_scope, scope, job=job, request_user_id=user.id)
+            page = await st.fetch_document(authorized.requested, stop_at_pdf=original)
+        except st.SiteRefused as exc:
+            raise st.SiteRefused(f"https://{exc.host}/" if re.fullmatch(r"[A-Za-z0-9.:-]+", exc.host) else authorized.origin.url, "サイトが取得を拒否しました。") from None
+        except st.ScrapeError:
+            raise rag.RagError("URL の取得に失敗しました。") from None
+        except kstore.KnowledgeError as exc:
+            raise rag.RagError(str(exc)) from None
+        try:
+            await asyncio.to_thread(intake.verify_processing_scope, scope, job=job, request_user_id=user.id)
+        except kstore.KnowledgeError as exc:
+            raise rag.RagError(str(exc)) from exc
         if page is None:
-            return await _ingest_url_pdf(name, body, user, job)
+            return await _ingest_url_pdf(name, body, user, job, scope, authorized)
         text, title, final = page
-        source, origin = source or final, {"title": source or title, "url": final, "ext_id": f"web:{final}"}      # 同じページは置き換える
+        try:
+            await asyncio.to_thread(url_origin.reject_legacy, name, authorized.requested, final)
+            await asyncio.to_thread(intake.verify_processing_scope, scope, job=job, request_user_id=user.id)
+        except (ValueError, kstore.KnowledgeError) as exc:
+            raise rag.RagError(str(exc)) from None
+        source = authorized.origin.url
+        origin = {**authorized.origin.fields(), "title": source, "legacy_url_identities": url_origin.legacy_identities(name, authorized.requested, final)}
     elif body.upload_id:
         progress("ファイルを読み込み中", 0)
         from app.knowledge import upload
@@ -246,7 +309,12 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
     if not text.strip():
         raise rag.RagError("取り込むテキストがありません")
     progress("チャンク分割・埋め込み中", 1)
-    return await _ingest(name, text, source, body.api_key, body.reset, "markdown" if body.url else None, **origin), source
+    try:
+        return await _ingest(name, text, source, body.api_key, body.reset, "markdown" if body.url else None, **origin), source
+    except Exception:
+        if body.url:
+            raise rag.RagError("URL の取り込みに失敗しました。") from None
+        raise
 
 
 @router.post("/collections/{name}/documents", status_code=201)
@@ -267,9 +335,15 @@ async def add_document(
     except st.SiteRefused as e:
         raise HTTPException(status_code=409, detail=e.detail) from e
     except (rag.RagError, st.ScrapeError) as e:
-        raise HTTPException(status_code=422, detail=str(e)) from e
+        raise HTTPException(status_code=422, detail=str(e)) from None
     except (FileAccessError, OSError) as e:
+        if body.url:
+            raise HTTPException(status_code=422, detail="URL の取り込みに失敗しました。") from None
         raise HTTPException(status_code=422, detail=f"ファイル読み込み失敗: {e}") from e
+    except Exception:
+        if body.url:
+            raise HTTPException(status_code=422, detail="URL の取り込みに失敗しました。") from None
+        raise
     audit.record(db, "knowledge.add_doc", user=user, resource_type="knowledge", resource_id=name, request=request, metadata={"source": source})
     return out
 
@@ -303,11 +377,30 @@ async def ingest_job(
         raise HTTPException(status_code=422, detail="取り込むテキスト・URL・ファイルのいずれかを指定してください")
     if body.upload_id:
         _read_upload(body.upload_id, user)   # 無い・他人の・種類違いは、ジョブを作る前に断る
+    preflight = None
+    authorized = None
     if body.url:
-        await refuse_closed_site(body.url, one_page=True)
+        from app.knowledge import intake, store as kstore, url_origin
+
+        try:
+            authorized = url_origin.authorize(body.url, name, user.id)
+            preflight = await asyncio.to_thread(intake.capture_processing_scope, name, request_user_id=user.id)
+            await refuse_closed_site(authorized.requested, one_page=True)
+            await asyncio.to_thread(intake.verify_processing_scope, preflight, request_user_id=user.id)
+        except (kstore.KnowledgeError, ValueError) as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        except HTTPException as exc:
+            if exc.status_code == 409:
+                raise HTTPException(status_code=409, detail={"code": "robots_denied", "host": urlsplit(authorized.origin.url).hostname, "message": "サイトが取得を拒否しました。"}) from None
+            raise HTTPException(status_code=exc.status_code, detail="URL の取得を開始できません。") from None
 
     async def run(job: jobs.Job) -> dict:
-        out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3), job)
+        try:
+            out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3), job, preflight=preflight)
+        except Exception:
+            if body.url:
+                raise rag.RagError("URL の取り込みに失敗しました。") from None
+            raise
         job.set_progress("完了", 3, 3)
         return out
 
@@ -315,7 +408,7 @@ async def ingest_job(
                       idempotency_key=request.headers.get("idempotency-key"))
     audit.record(db, "knowledge.add_doc", user=user, resource_type="knowledge",
                  resource_id=name, request=request,
-                 metadata={"job_id": job.id, "source": body.source or body.url or body.path})
+                 metadata={"job_id": job.id, "source": authorized.origin.url if body.url else body.source or body.path})
     return {"job_id": job.id}
 
 

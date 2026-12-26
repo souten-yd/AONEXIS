@@ -19,6 +19,7 @@ import unicodedata
 import uuid
 import zipfile
 from pathlib import Path
+from collections.abc import Callable
 
 logger = logging.getLogger("control_deck.knowledge")
 
@@ -115,11 +116,14 @@ def _check_content(path: Path, kind: str) -> None:
                 raise UploadError("テキストではないようです（バイナリが含まれています）")
 
 
-def _keep(folder: Path, user_id: int, name: str, kind: str) -> None:
-    (folder / _META).write_text(json.dumps({"user_id": user_id, "name": name, "kind": kind}, ensure_ascii=False), encoding="utf-8")
+def _keep(folder: Path, user_id: int, name: str, kind: str, *, url_origin=None) -> None:
+    meta = {"user_id": user_id, "name": name, "kind": kind}
+    if url_origin is not None:
+        meta["url_origin"] = url_origin
+    (folder / _META).write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
 
 
-async def save_url(url: str, user_id: int) -> dict:
+async def save_url(url: str, user_id: int, *, check_origin: Callable[[str], None] | None = None, seal_origin=None) -> dict:
     """公開の URL の PDF の原本を、同じ置き場へ取る。戻り値は save と同じ形。
     取得は Web 収集の共通の保存（robots.txt の関所・各段の検査・上限）。止まった理由は save.SaveError のまま上げる。"""
     import asyncio
@@ -135,11 +139,20 @@ async def save_url(url: str, user_id: int) -> dict:
                 saved = await web_save.save_url(url, folder, max_bytes=max_bytes(), kinds={".pdf"})
         except TimeoutError as exc:
             raise web_save.SaveError(f"PDF の取得が {URL_DEADLINE_S / 60:g} 分で終わらないため、やめました。端末へ保存してから、ファイルとして入れてください", "timeout") from exc
-        _keep(folder, user_id, saved.path.name, "pdf")
+        name = saved.path.name
+        if check_origin is not None:
+            # Final redirect identity remains transient; rejection clears the
+            # upload. No URL-derived filename in the durable upload metadata.
+            await asyncio.to_thread(check_origin, saved.url)
+            safe = folder / "document.pdf"
+            saved.path.replace(safe)
+            name = safe.name
+        envelope = await asyncio.to_thread(seal_origin, upload_id, folder / name) if seal_origin is not None else None
+        _keep(folder, user_id, name, "pdf", url_origin=envelope)
     except BaseException:
         shutil.rmtree(folder, ignore_errors=True)
         raise
-    return {"upload_id": upload_id, "name": saved.path.name, "bytes": saved.size, "kind": "pdf"}
+    return {"upload_id": upload_id, "name": name, "bytes": saved.size, "kind": "pdf", **({"url_origin": envelope} if envelope is not None else {})}
 
 
 async def save(file, filename: str, user_id: int) -> dict:
@@ -174,7 +187,7 @@ async def save(file, filename: str, user_id: int) -> dict:
     return {"upload_id": upload_id, "name": name, "bytes": size, "kind": kind}
 
 
-def resolve(upload_id: str, user_id: int, *, kinds: tuple[str, ...]) -> Path:
+def resolve(upload_id: str, user_id: int, *, kinds: tuple[str, ...], url_origin=None) -> Path:
     """アップロード ID から保存したファイルのパスを返す。ほかの利用者のもの・種類違いは断る。"""
     folder = _dir(upload_id)
     try:
@@ -185,9 +198,15 @@ def resolve(upload_id: str, user_id: int, *, kinds: tuple[str, ...]) -> Path:
         raise UploadError("アップロードが見つかりません（もう一度ファイルを選んでください）", 404)
     if meta.get("kind") not in kinds:
         raise UploadError("この取り込みには使えない種類のファイルです")
+    if ("url_origin" in meta and url_origin is None) or meta.get("url_origin") != url_origin:
+        raise UploadError("URL の取り込み元を確認できません")
     path = folder / meta["name"]
     if not path.is_file():
         raise UploadError("アップロードが見つかりません（もう一度ファイルを選んでください）", 404)
+    if url_origin is not None:
+        from app.knowledge.url_origin import file_digest
+        if path.name != "document.pdf" or file_digest(path) != url_origin["sha256"]:
+            raise UploadError("URL の原本が変わりました")
     return path
 
 

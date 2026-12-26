@@ -19,6 +19,10 @@ from __future__ import annotations
 
 import contextvars
 import copy
+import fcntl
+import hashlib
+import os
+import time
 import json
 import logging
 from contextlib import contextmanager
@@ -104,6 +108,67 @@ def override_path() -> Path:
     from app.config import data_dir
 
     return data_dir() / "knowledge" / "access_rules.json"
+
+
+def _asset_policy_stamp(fd: int) -> tuple[bytes, str]:
+    os.lseek(fd, 0, os.SEEK_SET)
+    epoch = os.read(fd, 33)
+    if len(epoch) != 16:
+        raise store.KnowledgeError("資料の規則の版を確認できません")
+    path = override_path()
+    try:
+        with path.open("rb") as f:
+            raw = f.read(1024 * 1024 + 1)
+            stat = os.fstat(f.fileno())
+        if len(raw) > 1024 * 1024:
+            raise store.KnowledgeError("資料の規則が大きすぎます")
+        signature = f"{stat.st_dev}:{stat.st_ino}:{stat.st_mtime_ns}:{stat.st_ctime_ns}:{hashlib.sha256(raw).hexdigest()}"
+    except FileNotFoundError:
+        signature = "default"
+    return epoch, signature
+
+
+@contextmanager
+def asset_policy_scope(*, change: bool = False):
+    """Serialize opted-in asset publication with the application's rule writers.
+
+    External file editors and whole storage restores are not part of this lock.
+    """
+    path = override_path().with_suffix(".asset-epoch")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    try:
+        deadline = time.monotonic() + 2.0
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise store.KnowledgeError("資料の規則を確認中です")
+                time.sleep(0.02)
+        if change or os.fstat(fd).st_size == 0:
+            os.lseek(fd, 0, os.SEEK_SET)
+            if os.write(fd, os.urandom(16)) != 16:
+                raise store.KnowledgeError("資料の規則の版を更新できません")
+            os.ftruncate(fd, 16)
+            os.fsync(fd)   # Invalidate before mutation, also if the writer then fails.
+        yield lambda: _asset_policy_stamp(fd)
+    finally:
+        os.close(fd)
+
+
+def asset_policy_snapshot() -> tuple[bytes, str]:
+    with asset_policy_scope() as stamp:
+        return stamp()
+
+
+def verify_asset_policy(stamp: tuple[bytes, str], held: tuple[bytes, str]) -> None:
+    if stamp != held:
+        raise store.KnowledgeError("資料の規則が変わったため、原本・図表を登録しません")
+    reload()
+    if problems():
+        raise store.KnowledgeError("資料の規則を確認できません")
 
 
 def validate(raw: Mapping | None) -> tuple[dict, list[str]]:
@@ -367,6 +432,11 @@ def set_rules_for_test(table: dict | None) -> None:
 
 
 def save_override(table: dict, *, db=None, user=None) -> list[str]:
+    with asset_policy_scope(change=True):
+        return _save_override(table, db=db, user=user)
+
+
+def _save_override(table: dict, *, db=None, user=None) -> list[str]:
     """管理者の上書きを保存する。検査し、変えたことを監査に残す（中身ではなく変わった項目だけ）。"""
     clean, found = validate(table)
     before = rules()
@@ -474,6 +544,11 @@ def save_table(body: Mapping, *, db=None, user=None, confirm_license: bool = Fal
 
 
 def reset_override(*, db=None, user=None) -> dict:
+    with asset_policy_scope(change=True):
+        return _reset_override(db=db, user=user)
+
+
+def _reset_override(*, db=None, user=None) -> dict:
     """上書きを消して既定の表へ戻す（これも AI 利用不可を緩める変更になりうるが、既定へ戻すのは常に安全側）。"""
     before = rules()
     path = override_path()

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6645 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6655 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -3641,6 +3641,7 @@
 - `test_confidential_collection_keeps_rows_confidential_unless_allowed` — 機密のコレクションへの取り込みは、行の public で機密を下げない（allow_public=True を明示したときだけ公開）。
 - `test_standards_shard_is_refused_for_bulk_import_and_export` — 規格の分野のコレクションは一括で出し入れしない（購入した規格はライセンスの判定を通る PDF の取り込みだけ）。
 - `test_csv_field_limit_is_not_restored_mid_import` — 1 セルの上限はモジュールで一度だけ上げ、取り込みのあとも下げない（同時の取り込みの途中で戻さない）。
+- `test_url_origin_durable_list_export_and_query_identity`
 
 ### backend/tests/test_knowledge_collection_groups.py
 
@@ -3856,6 +3857,19 @@
 - `test_path_and_upload_id_are_exclusive_and_other_users_or_kinds_are_refused`
 - `test_text_upload_feeds_ingest_jobs_source_and_is_discarded`
 - `test_upload_is_audited`
+
+### backend/tests/test_knowledge_url_origin.py
+
+目的: Synthetic metadata tests: real handler and intake store, transport mocked.
+
+- `test_direct_url_route_metadata_and_legacy`
+- `test_scope_bound_resume_and_legacy_reject`
+- `test_job_reject_before_create_and_sanitizes_denial`
+- `test_dedup_collection_scope_and_concurrent_same_identity`
+- `test_job_error_does_not_expose_fetch_exception`
+- `test_pdf_fallback_actual_route_and_scoped_upload`
+- `test_actual_text_admission_and_embedding_diagnostic_do_not_record_redirect`
+- `test_alias_added_between_early_check_and_actual_store_is_rejected_before_reset`
 
 ### backend/tests/test_lab_mcp_tools.py
 
@@ -8922,6 +8936,7 @@
 - `test_the_chat_tool_explains_what_it_cannot_save` — 目的: 断られた・扱えない種類・大きすぎる・壊れた PDF のどれも、理由の文としてモデルへ返り（例外で会話を止めない）、何も残さないこと。
 - `test_the_chat_tool_is_offered_only_with_the_web_tools` — 目的: save_file が read_page と同じ条件の一覧に並び、同じ条件の枝でだけ動くこと（秘密の会話では渡さない）。
 - `test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original` — 目的: Knowledge の URL 取り込みで、URL が PDF なら原本ごと既にある PDF の取り込みへ渡り、済めば一時の写しが消えること。
+- `test_knowledge_credential_url_is_rejected_before_fetch`
 
 ### backend/tests/test_usage_placement.py
 
@@ -11263,7 +11278,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7286・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 425）
+- 試験ファイル 794・試験 7296・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 426）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11491,11 +11506,11 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 13 | 28 |
+| `features-registry` | 13 | 29 |
 | `files` | 4 | 7 |
 | `github` | 0 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 28 | 73 |
+| `knowledge` | 28 | 74 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 2 | 0 |
 | `memory` | 0 | 0 |
@@ -11515,7 +11530,7 @@
 | `speech` | 1 | 9 |
 | `system` | 5 | 13 |
 | `terminal` | 9 | 11 |
-| `web-egress` | 3 | 16 |
+| `web-egress` | 3 | 17 |
 | `workflows` | 35 | 87 |
 
 試験の無い機能: `memory`

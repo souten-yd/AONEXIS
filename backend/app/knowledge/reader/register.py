@@ -11,36 +11,49 @@ from pathlib import Path
 from app.knowledge import intake, store
 
 
-def admit_for(collection: str, kind: str, *, license_hint: str = "") -> intake.Admission:
+def admit_for(collection: str, kind: str, *, license_hint: str = "", for_assets: bool = False, job=None) -> intake.Admission:
+    def admitted(**kwargs):
+        if for_assets:
+            return intake.admit_for_assets(collection, job=job, **kwargs)
+        return intake.admit(collection, **kwargs)
     if kind == "paper":
         known = bool(license_hint)
-        return intake.admit(collection, kind="paper", public=known, ai_use=None if known else "local_only")
+        return admitted(kind="paper", public=known, ai_use=None if known else "local_only")
     if kind == "book":
-        return intake.admit(collection, kind="book")
-    return intake.admit(collection, kind="document")
+        return admitted(kind="book")
+    return admitted(kind="document")
 
 
 async def ingest_file(collection: str, path: Path, *, title: str = "", describe_figures: bool = True, job=None,
-                      license_hint: str | None = None, quality: str | None = None, admission=None, **origin) -> dict:
+                      license_hint: str | None = None, quality: str | None = None, admission=None, processing_scope=None, **origin) -> dict:
     """資料集の種類（paper・book）で入口と読み取りの profile を決めて取り込む。それ以外は従来の PDF の取り込み。
     origin: 取ってきた所（source・url）と置き換えの名前（ext_id）。端末から送ったファイルには無い。"""
     from app.knowledge import ingest
     from app.knowledge.reader import paper
 
+    scope = processing_scope or await asyncio.to_thread(intake.capture_processing_scope, collection, job=job)
+    await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
     ref = await asyncio.to_thread(store.require_collection, collection)
+
+    async def admitted(kind, **kwargs):
+        await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+        result = await asyncio.to_thread(admit_for, collection, kind, for_assets=True, job=job, **kwargs)
+        await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+        return result
     if path.suffix.lower() == ".epub":
         if ref.kind != "book":
             raise store.KnowledgeError("EPUB は種類が「本」の資料集へ取り込んでください")
-        return await _with_front(ref, await ingest.ingest_epub(collection, path, title=title, admission=await asyncio.to_thread(admit_for, collection, "book"), job=job), job)
+        return await _with_front(ref, await ingest.ingest_epub(collection, path, title=title, admission=await admitted("book"), job=job), job)
     if ref.kind == "paper":
         hint = license_hint if license_hint is not None else await asyncio.to_thread(_license_hint, path)
-        adm = await asyncio.to_thread(admit_for, collection, "paper", license_hint=hint)
+        adm = await admitted("paper", license_hint=hint)
         return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="paper",
                                        profile="paper", job=job, quality=quality, **origin)
     if ref.kind == "book":
-        adm = await asyncio.to_thread(admit_for, collection, "book")
+        adm = await admitted("book")
         return await _with_front(ref, await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="book",
                                                               profile="book", job=job, quality=quality, **origin), job)
+    admission = admission or await admitted("document")
     return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=admission, job=job, quality=quality,
                                    **origin)
 

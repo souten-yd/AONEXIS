@@ -102,6 +102,8 @@ async def _embed(chunks: list[store.NewChunk], collection: str) -> tuple[str, bo
     cfg = await asyncio.to_thread(rag.get_config, collection)
     try:
         vectors = await rag._embed_batched([c.text for c in chunks], cfg, "")
+    except store.KnowledgeError:
+        raise
     except Exception as exc:  # noqa: BLE001 - 埋め込みが止まっていても全文検索で使える
         logger.warning("埋め込みを使えないため全文検索だけで登録します: %s", exc)
         return cfg["embed_model"], False
@@ -133,25 +135,34 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                      kind: str = "document", allow_public: bool = False,
                      ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False,
                      layout: bool = True, vlm_tables: bool | None = None, profile: str | None = None,
-                     quality: str | None = None, source: str = "", url: str = "") -> dict:
+                     quality: str | None = None, source: str = "", url: str = "", expected_source_sha: str = "", legacy_url_identities: tuple[str, ...] = ()) -> dict:
     """quality: 取り込み品質の段（fast・standard・high・max。reader/tiers.py）。None なら設定の既定。source・url: 原本を取った所（出典）。"""
     tier = reader_tiers.resolve(quality)
     vlm_counter = pdf_ingest.start_vlm_counter()
     # 書き込みの判定は入口（intake）だけ。本文の保存・AI 利用はその結果に従う
     admission = admission or await asyncio.to_thread(
-        lambda: intake.admit(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
-                             allow_public=allow_public))
+        lambda: intake.admit_for_assets(collection, license_input, kind=kind, sensitivity=sensitivity, ai_use=ai_use,
+                             allow_public=allow_public, job=job))
+    if admission.collection != collection:
+        raise store.KnowledgeError("取り込み先の資料集が変わりました")
+    stage_check = lambda: intake.verify_asset_stage(admission, job=job)
+    await asyncio.to_thread(stage_check)
     store_fulltext = admission.store_fulltext
     _progress(job, "PDF を読んでいます", 0, 5, stage="text")
     data = await asyncio.to_thread(Path(path).read_bytes)
     sha = hashlib.sha256(data).hexdigest()
+    if expected_source_sha and sha != expected_source_sha:
+        raise store.KnowledgeError("URL の原本が変わりました")
     ckpt = data_dir() / "tmp" / "pdf-ingest" / sha[:24]       # 塊ごとの途中結果（再開用。取り込みが済んだら消す）
     stage_meta: dict = {}
     t_text = time.monotonic()
     extracted = await pdf_ingest.extract(
-        Path(path), checkpoint_dir=ckpt,
+        Path(path), checkpoint_dir=ckpt if store_fulltext else None, images=store_fulltext, stage_check=stage_check,
         on_chunk=lambda done, total: _progress(job, f"PDF を読んでいます（{done}/{total} ページ）", 0, 5,
                                            stage="text", page=done, pages=total))
+    await asyncio.to_thread(stage_check)
+    if extracted.sha256 != sha:
+        raise store.KnowledgeError("原本が取り込み時の文書と一致しません")
     for notice in extracted.notices:
         logger.warning("%s: %s", Path(path).name, notice)
     ref = await asyncio.to_thread(store.require_collection, collection)
@@ -164,13 +175,16 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     if store_fulltext:
         _progress(job, "図・表のページを画像にしています", 1, 5, stage="layout")
         for page in extracted.figure_pages:
+            await asyncio.to_thread(stage_check)
             png = await pdf_ingest.render_page(Path(path), page)
             if png:
                 figures.append((page, png))
         if describe_figures and admission.embed_allowed and tier.vlm_scope != "none":
             for i, (page, png) in enumerate(figures):
+                await asyncio.to_thread(stage_check)
                 _progress(job, f"図表を読み取っています（{i + 1}/{len(figures)}）", 2, 5, stage="graphs")
-                text = await pdf_ingest.describe_page(png, job)
+                with pdf_ingest.processing_guard(stage_check):
+                    text = await pdf_ingest.describe_page(png, job)
                 if text:
                     described[page] = text
     layout_result, figure_shas = None, {}
@@ -180,7 +194,10 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     if store_fulltext and layout:
         _progress(job, "文章・表・図の位置を取り出しています", 2, 5, stage="layout", page=0, pages=extracted.page_count)
         t_layout = time.monotonic()
-        layout_result, figure_shas = await _extract_layout(Path(path), ref.shard, extracted, ckpt, use_vlm, job, tier=tier, store_fulltext=store_fulltext)
+        await asyncio.to_thread(stage_check)
+        with pdf_ingest.processing_guard(stage_check):
+            layout_result, figure_shas = await _extract_layout(Path(path), ref.shard, extracted, ckpt, use_vlm, job, tier=tier, store_fulltext=store_fulltext, stage_check=stage_check)
+        await asyncio.to_thread(stage_check)
         _record_layout(stage_meta, layout_result, time.monotonic() - t_layout)
         stage_meta.setdefault("reader", {"stages": {}})["quality"] = tier.name
         stage_meta["reader"]["vlm_calls"] = vlm_counter["n"]
@@ -188,6 +205,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     fields: dict = {}
     if store_fulltext and body and prof.fields is not None:
         t_prof = time.monotonic()
+        await asyncio.to_thread(stage_check)
         fields = await prof.fields(Path(path), body, extracted)
         reader_core.record(stage_meta, reader_core.StageRecord("profile", reader_core.STAGE_VERSIONS["profile"], seconds=time.monotonic() - t_prof), prof.name)
     if not title and fields.get("title"):
@@ -219,28 +237,34 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     meta.update({"reader": stage_meta.get("reader")} if stage_meta.get("reader") else {})
     model, embedded = "", False
     if admission.embed_allowed:
+        await asyncio.to_thread(stage_check)
         _progress(job, "埋め込みを作っています", 3, 5, stage="index")
-        model, embedded = await _embed(chunks, collection)
+        with pdf_ingest.processing_guard(stage_check):
+            model, embedded = await _embed(chunks, collection)
     _progress(job, "保存しています", 4, 5, stage="index")
     info = {"page_count": extracted.page_count, "ocr_pages": [p.number for p in extracted.pages if p.method == "ocr"],
             "figure_pages": [p for p, _ in figures], "figures_described": sorted(described),
             "embedded": embedded, "source_sha256": extracted.sha256, "fulltext_stored": store_fulltext,
             "layout": layout_result.stats if layout_result is not None else None,
             "chunks": extracted.chunks, "notices": extracted.notices}
-    result = await asyncio.to_thread(
-        intake.write, admission, chunks, source=source or Path(path).name, url=url, title=title or Path(path).stem,
+    result, receipt = await asyncio.to_thread(
+        intake.write_for_assets, admission, chunks, job=job, source=source or Path(path).name, url=url, title=title or Path(path).stem,
         ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
-        meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force,
+        meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force, legacy_url_identities=legacy_url_identities,
         stages=stages.describe("pdf", prof.chunker, **_split_params(clauses)))
     if result.get("unchanged"):
-        shutil.rmtree(ckpt, ignore_errors=True)
+        if store_fulltext:
+            shutil.rmtree(ckpt, ignore_errors=True)
         _progress(job, "同じ PDF が登録済みです", 5, 5)
         return {**result, "pdf": info}
     if store_fulltext:
-        await asyncio.to_thread(_save_assets, ref.shard, result["doc_id"], data, extracted, figures, described)
+        receipt = _require_asset_source(receipt, sha)
+        await asyncio.to_thread(_save_assets, receipt, data, extracted, figures, described)
         if layout_result is not None:
-            await asyncio.to_thread(docview.save_layout, ref.shard, result["doc_id"], layout_result, figure_shas)
-    shutil.rmtree(ckpt, ignore_errors=True)
+            await asyncio.to_thread(docview.save_layout, receipt.shard, receipt.doc_id, layout_result, figure_shas,
+                                    receipt=receipt)
+    if store_fulltext:
+        shutil.rmtree(ckpt, ignore_errors=True)
     _progress(job, "完了", 5, 5)
     return {**result, "pdf": info}
 
@@ -259,11 +283,16 @@ def _chunk_json(directory: Path, name: str, payload: dict | None = None):
     return None
 
 
-async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm: bool, job=None, *, tier=None, store_fulltext: bool = True):
+async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm: bool, job=None, *, tier=None, store_fulltext: bool = True, stage_check=None):
     """文章・表・図の構造の取り出し。塊（pdf_ingest.CHUNK_PAGES ページ）ごとに取り出し、図は塊ごとに blob へ置いて
     メモリに溜めない。塊ごとの結果は ckpt に書き、止まっても済んだ塊から再開できる。
     use_vlm: 読めない表を画像→VLM で読み直す（AI 利用が allowed の文書だけ。呼ぶ側が判定済み）。
     部品が無い・失敗したときは従来の取り込みだけで続ける（落とさない）。戻り値は (Result | None, 図 id -> blob sha256)。"""
+    check = stage_check or (lambda: None)
+    def put_checked(data):
+        check()
+        return store.put_blob(shard, data, "image/webp", role="figure")
+    await asyncio.to_thread(check)
     if not docextract.available():
         logger.warning("pypdfium2・pdfplumber・Pillow が無いため、表・図の構造の取り出しを飛ばします")
         return None, {}
@@ -281,15 +310,17 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
     budget = int(env_budget) if env_budget else (tier.budget if tier.name != "standard" else pdf_tables.DEFAULT_BUDGET)
     try:
         for index, (first, last) in enumerate(ranges, 1):
+            await asyncio.to_thread(check)
             _progress(job, f"表・図を取り出しています（塊 {index}/{len(ranges)}・p.{first}-{last}）", 2, 5,
                       stage="layout", page=first - 1, pages=extracted.page_count)
+            await asyncio.to_thread(check)
             saved = await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json")
             if saved is None:
                 result = await asyncio.to_thread(docextract.extract, path, first=first, last=last,
                                                  table_base=tables, finalize=False)
                 chunk_shas, chunk_bytes = {}, 0
                 for fid, data in result.figures.items():
-                    chunk_shas[fid] = await asyncio.to_thread(store.put_blob, shard, data, "image/webp", role="figure")
+                    chunk_shas[fid] = await asyncio.to_thread(put_checked, data)
                     chunk_bytes += len(data)
                 stat = {"asked": 0, "tables": 0, "pages": [], "cells": 0, "unconfirmed": 0, "model": "", "skipped": 0,
                         "unavailable": False}
@@ -297,6 +328,7 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                 # グラフ: 文字層の図の見出し＋配置の両方で探し、較正＋ベクター／画素で数値化（VLM は軸・曲線の意味だけ。予算は表と合算）
                 _progress(job, f"グラフを数値化しています（p.{first}-{last}）", 2, 5, stage="graphs",
                           page=first - 1, pages=extracted.page_count)
+                await asyncio.to_thread(check)
                 gstat = await reader_graph.refine_graphs(path, result.layout["pages"], texts, vlm_ok=use_vlm,
                                                          budget=max(left, 0) if use_vlm else 0, job=job,
                                                          votes=tier.graph_votes)
@@ -305,23 +337,27 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
                 # 表: 方法（layout・text_grid・vlm）を点数で選ぶ。VLM は渡してよい文書で、他の方法が基準に届かないときだけ（読んだ VLM の分類も残る）
                 _progress(job, f"表を確かめています（p.{first}-{last}）", 2, 5, stage="tables",
                           page=first - 1, pages=extracted.page_count)
+                await asyncio.to_thread(check)
                 stat = await pdf_tables.refine_pages(path, result.layout["pages"], texts, budget=max(left - gstat["asked"], 0), job=job, vlm_ok=use_vlm, tier=tier,
                                                  concurrency=reader_exclusive.concurrency())
                 stat["asked"] += gstat["asked"]
                 if tier.full_page and use_vlm:
                     # 最高: ページ全体も VLM で読み、機械が落とした表・グラフを拾い、文字層との欠落率を出す（reader/tiers.py）
+                    await asyncio.to_thread(check)
                     fstat = await reader_tiers.full_page_pass(path, result.layout["pages"], texts, budget=max(left - stat["asked"], 0), job=job)
                     stat["asked"] += fstat["asked"]
                     stat["full"] = fstat
                 # 断念した図表（どの方法も届かない・VLM を使えない）は枠の画像で残す。本文を保存できない文書は画像も置かない
+                await asyncio.to_thread(check)
                 kept = await reader_giveup.keep_images(path, result.layout["pages"], gstat.get("giveups") or [],
-                                                       lambda data: store.put_blob(shard, data, "image/webp", role="figure"), store_fulltext)
+                                                       put_checked, store_fulltext, stage_check=check)
                 chunk_shas.update(kept["images"])
                 stat["giveup_images"] = {k: kept[k] for k in ("tables", "graphs", "reasons")}
                 stat["graph"] = gstat
                 stat["classified"] = cstat
                 saved = {"pages": result.layout["pages"], "shas": chunk_shas, "bytes": chunk_bytes,
                          "tables": result.stats["tables"], "vlm": stat}
+                await asyncio.to_thread(check)
                 await asyncio.to_thread(_chunk_json, ckpt, f"layout-{first:06d}-{last:06d}.json", saved)
             pages += saved["pages"]
             _progress(job, f"表・図を取り出しました（p.{last}/{extracted.page_count}）", 2, 5, stage="tables",
@@ -349,6 +385,8 @@ async def _extract_layout(path: Path, shard: str, extracted, ckpt: Path, use_vlm
             vlm["model"] = saved["vlm"].get("model") or vlm["model"]
             vlm["unavailable"] = vlm["unavailable"] or saved["vlm"].get("unavailable", False)
         layout_doc = docextract.finalize_layout(pages, extracted.page_count)
+    except store.KnowledgeError:
+        raise
     except Exception as exc:  # noqa: BLE001 - 構造が取れなくても文章の取り込みは成功させる
         logger.warning("構造の取り出しに失敗しました（文章だけで登録します）: %s", exc)
         return None, {}
@@ -396,7 +434,16 @@ def _light_image(png: bytes) -> tuple[bytes, str]:
     return png, "image/png"
 
 
-def _save_assets(shard: str, doc_id: int, data: bytes, extracted, figures, described) -> None:
+def _require_asset_source(receipt: store.AssetIncarnation | None, source_sha: str) -> store.AssetIncarnation:
+    if receipt is None or receipt.source_sha != source_sha:
+        raise store.KnowledgeError("原本が取り込み時の文書と一致しません")
+    return receipt
+
+
+def _save_assets(receipt: store.AssetIncarnation, data: bytes, extracted, figures, described) -> None:
+    shard, doc_id = receipt.shard, receipt.doc_id
+    with store.asset_publication(receipt):
+        pass  # Preflight before placing source/figure blobs; final CAS still required.
     assets = [(store.put_blob(shard, data, "application/pdf", role="original"), "original", 0, {})]
     for page, png in figures:
         blob, mime = _light_image(png)
@@ -405,8 +452,7 @@ def _save_assets(shard: str, doc_id: int, data: bytes, extracted, figures, descr
         blob, mime = _light_image(image["png"])
         assets.append((store.put_blob(shard, blob, mime, role="figure"), "figure", i,
                        {"page": image["page"], "source": "pdf_embedded"}))
-    conn = store.connect(shard)
-    try:
+    with store.asset_publication(receipt) as conn:
         conn.executemany("INSERT INTO document_assets(doc_id, sha256, role, ord, meta) VALUES(?,?,?,?,?)",
                          [(doc_id, sha, role, ord_, json.dumps(meta)) for sha, role, ord_, meta in assets])
         conn.executemany(
@@ -414,9 +460,6 @@ def _save_assets(shard: str, doc_id: int, data: bytes, extracted, figures, descr
             "VALUES(?,?,?,?,?,?,strftime('%s','now'))",
             [(doc_id, f"figure_description:p{page}", "model_inference", "unreviewed", text, extracted.sha256)
              for page, text in described.items()])
-        conn.commit()
-    finally:
-        conn.close()
 
 
 _CLASS_LINE = re.compile(r"^\s*([A-HＡ-Ｈ][0-9０-９]{2}[A-ZＡ-Ｚ](?:\s*[0-9０-９]{1,4}\s*/\s*[0-9０-９]{1,6})?|[0-9A-ZＡ-Ｚ][0-9A-Za-z./@-]{1,20})\s*[\t ]\s*(\S.*)$")
@@ -469,12 +512,17 @@ async def ingest_epub(collection: str, path: Path, *, title: str = "", admission
     扱いは入口の方針（admission。既定は reader/register.py が本として渡す）に従う。図・表の VLM はなし（文字だけ）。"""
     from app.knowledge.reader import book
 
-    admission = admission or await asyncio.to_thread(lambda: intake.admit(collection, kind="book"))
+    admission = admission or await asyncio.to_thread(lambda: intake.admit_for_assets(collection, kind="book", job=job))
+    if admission.collection != collection:
+        raise store.KnowledgeError("取り込み先の資料集が変わりました")
+    stage_check = lambda: intake.verify_asset_stage(admission, job=job)
+    await asyncio.to_thread(stage_check)
     _progress(job, "EPUB を読んでいます", 0, 3)
     data = await asyncio.to_thread(Path(path).read_bytes)
     sha = hashlib.sha256(data).hexdigest()
     t0 = time.monotonic()
-    parsed = await asyncio.to_thread(book.read_epub, Path(path))
+    parsed = await asyncio.to_thread(book.read_epub, io.BytesIO(data))
+    await asyncio.to_thread(stage_check)
     md = parsed["metadata"]
     store_fulltext = admission.store_fulltext
     chunks: list[store.NewChunk] = []
@@ -496,24 +544,26 @@ async def ingest_epub(collection: str, path: Path, *, title: str = "", admission
               "isbn": md["isbn"], "toc": [{"title": c["title"], "href": c["href"], "level": 1} for c in parsed["chapters"]], "_from": {"all": "epub_metadata"}}
     model, embedded = "", False
     if admission.embed_allowed:
+        await asyncio.to_thread(stage_check)
         _progress(job, "埋め込みを作っています", 1, 3)
-        model, embedded = await _embed(chunks, collection)
+        with pdf_ingest.processing_guard(stage_check):
+            model, embedded = await _embed(chunks, collection)
     _progress(job, "保存しています", 2, 3)
-    result = await asyncio.to_thread(
-        intake.write, admission, chunks, source=Path(path).name, title=title or md["title"] or Path(path).stem, ext_id=f"epub:{sha}", sha256=sha,
+    result, receipt = await asyncio.to_thread(
+        intake.write_for_assets, admission, chunks, job=job, source=Path(path).name, title=title or md["title"] or Path(path).stem, ext_id=f"epub:{sha}", sha256=sha,
         body="\n\n".join(body_parts) if store_fulltext else None, meta={**(meta or {}), "book": fields, "reader": stage_meta["reader"],
                                                                       "epub": {"chapters": len(parsed["chapters"]), "embedded": embedded}},
         model=model, force=force, stages=stages.describe("epub", "chapter", size=1200))
     if store_fulltext and not result.get("unchanged"):
+        receipt = _require_asset_source(receipt, sha)
+
         def save() -> None:
-            blob = store.put_blob(admission.shard, data, "application/epub+zip", role="original")
-            conn = store.connect(admission.shard)
-            try:
+            with store.asset_publication(receipt):
+                pass
+            blob = store.put_blob(receipt.shard, data, "application/epub+zip", role="original")
+            with store.asset_publication(receipt) as conn:
                 conn.execute("INSERT INTO document_assets(doc_id, sha256, role, ord, meta) VALUES(?,?,?,?,?)",
-                             (result["doc_id"], blob, "original", 0, "{}"))
-                conn.commit()
-            finally:
-                conn.close()
+                             (receipt.doc_id, blob, "original", 0, "{}"))
 
         await asyncio.to_thread(save)
     _progress(job, "完了", 3, 3)
