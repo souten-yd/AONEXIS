@@ -97,3 +97,13 @@
   .nsd { max-width: 2360px; }
   .nsd-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
+/* 空の姿（PC）: 次の一手と、できること */
+@media (min-width: 1360px) {
+  .nn[data-layout="desk"] .nw-empty:has(.nwd-empty) { padding: clamp(40px, 7vh, 96px) clamp(24px, 4vw, 72px); text-align: left; align-items: flex-start; }
+  .nn[data-layout="desk"] .nw-empty:has(.nwd-empty) > p { font-family: var(--nw-head-font); font-size: 1.9rem; font-weight: var(--nw-head-weight, 700); margin: 0 0 14px; }
+  .nwd-empty { margin-top: 22px; display: grid; gap: 16px; max-width: 46em; color: var(--nw-muted); font-size: .9rem; line-height: 1.8; }
+  .nwd-empty p { margin: 0; }
+  .nwd-empty-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .nwd-empty-acts a { color: var(--nw-fg); text-decoration: none; }
+  .nwd-empty ul { margin: 0; padding: 14px 0 0 1.2em; border-top: 1px solid var(--nw-line); list-style: disc; display: grid; gap: 4px; font-size: .84rem; }
+}
