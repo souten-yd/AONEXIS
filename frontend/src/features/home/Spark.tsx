@@ -4,17 +4,17 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 import { prefersReducedMotion } from "../../lib/motion";
 import { metricsFlowMs } from "./flow";
 
-export function Spark({ values, tone, flowKey, label }: { values: number[]; tone: "cpu" | "ram"; flowKey: string; label: string }) {
+export function Spark({ values, tone, flowKey, label, max = 100 }: { values: number[]; tone: "cpu" | "ram" | "gpu" | "pow" | "net" | "disk"; flowKey: string; label: string; /** 縦の上端の値（既定 100。割合でない値はここで合わせる） */ max?: number }) {
   const g = useRef<SVGGElement>(null);
   const seen = useRef<string | null>(null);
   const anim = useRef<Animation | null>(null);
   const { line, area, step } = useMemo(() => {
     const n = Math.max(2, values.length);
     const stepX = 100 / (n - 1);
-    const pts = values.map((v, i) => [i * stepX, 28 - (Math.max(0, Math.min(100, v)) / 100) * 25] as const);
+    const pts = values.map((v, i) => [i * stepX, 28 - (Math.max(0, Math.min(max, v)) / max) * 25] as const);
     const d = pts.map(([x, y], i) => `${i ? "L" : "M"}${x.toFixed(2)} ${y.toFixed(2)}`).join("");
     return { line: d, area: d ? `${d}L100 30L0 30Z` : "", step: stepX };
-  }, [values]);
+  }, [values, max]);
   useLayoutEffect(() => {
     const el = g.current;
     const first = seen.current === null;

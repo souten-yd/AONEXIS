@@ -8,6 +8,7 @@ import { initialRuntimeValues, RuntimeField, RuntimeOutputView, type RuntimeOutp
 import { ApprovalResponseFields, missingRequiredFormFields, type ApprovalFormSchema } from "../features/workflows/ApprovalResponseFields";
 import type { TriggerInputDef } from "../features/workflows/nodeTypes";
 import { useToasts } from "../stores";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 interface RunnerDetail {
   id: number;
   name: string;
@@ -43,11 +44,12 @@ export default function WorkflowRunnerPage() {
   const [params] = useSearchParams();
   const navigate = useNavigate();
   const selectedId = Number(params.get("workflow") || 0) || null;
+  const pc = useMediaQuery("(min-width: 1360px)");      // PC は外枠の盤を外し、カードを画面に直に置く（盤の中にカード、の入れ子をほどく）
   if (!selectedId) return <Navigate to="/workflows" replace />;
 
   return (
-    <div className="mx-auto flex h-full min-h-0 max-w-[1180px] overflow-hidden md:p-4">
-      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-900/50 md:rounded-2xl md:border md:border-zinc-200 md:dark:border-zinc-800">
+    <div className="mx-auto flex h-full min-h-0 max-w-[1180px] overflow-hidden md:p-4" style={pc ? { maxWidth: "none", padding: 0 } : undefined}>
+      <main className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-zinc-50 dark:bg-zinc-900/50 md:rounded-2xl md:border md:border-zinc-200 md:dark:border-zinc-800" style={pc ? { border: 0, borderRadius: 0, background: "transparent" } : undefined}>
         <RunnerWorkspace workflowId={selectedId} onBack={() => navigate("/workflows")} />
       </main>
     </div>
@@ -93,6 +95,8 @@ function RunnerWorkspace({ workflowId, onBack }: { workflowId: number; onBack: (
   };
   const missing = fields.filter((field) => field.required && (values[field.key] === "" || values[field.key] == null || (Array.isArray(values[field.key]) && (values[field.key] as unknown[]).length === 0)));
 
+  const wide = useMediaQuery("(min-width: 1700px)");
+  const executionCard = execution ? <ExecutionCard execution={execution} onApproval={(approvalId, approve, response) => void action("approval", { approval_id: approvalId, approve, response })} /> : null;
   /* 題名・戻る・停止は殻の上の行へ出す（アプリ名と画面の見出しが二重にならない）。 */
   const back = <button onClick={onBack} aria-label="Back to Workflows" className="-ml-1 grid h-11 w-11 shrink-0 place-items-center rounded-xl text-xl text-zinc-600 hover:bg-zinc-200/60 dark:text-zinc-300 dark:hover:bg-zinc-800"><IconChevronLeft /></button>;
   if (isLoading) return <><PageHeader title="Workflows" leading={back} /><div className="grid h-full place-items-center text-sm text-zinc-400">読み込み中…</div></>;
@@ -104,8 +108,8 @@ function RunnerWorkspace({ workflowId, onBack }: { workflowId: number; onBack: (
       actions={execution && ACTIVE.has(execution.status) && <button onClick={() => void action("cancel")} aria-label="実行を停止" className="flex min-h-10 items-center gap-2 rounded-full border border-zinc-300 px-3 text-xs dark:border-zinc-700"><IconStop className="h-4 w-4" />停止</button>}
     />
     <div className="min-h-0 flex-1 overflow-y-auto p-3 pb-[max(1rem,env(safe-area-inset-bottom))] md:p-5">
-      <p className="mx-auto mb-3 max-w-5xl px-1 text-[11px] text-zinc-500">公開版 v{detail.version} · {new Date(detail.published_at).toLocaleString("ja-JP")}</p>
-      <div className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,.8fr)]">
+      <p className="mx-auto mb-3 max-w-5xl px-1 text-[11px] text-zinc-500 min-[1360px]:max-w-none">公開版 v{detail.version} · {new Date(detail.published_at).toLocaleString("ja-JP")}</p>
+      <div data-testid="runner-desk" data-cols={wide ? 3 : undefined} className="mx-auto grid max-w-5xl gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(300px,.8fr)] min-[1360px]:max-w-none min-[1360px]:gap-5" style={wide ? { gridTemplateColumns: "minmax(340px, 520px) minmax(0, 1fr) minmax(320px, 460px)", minHeight: "calc(100% - 28px)", gridTemplateRows: "minmax(0, 1fr)" } : undefined}>
         <div className="space-y-4">
           {detail.description && <p className="rounded-2xl bg-white p-4 text-sm leading-relaxed text-zinc-600 shadow-sm dark:bg-zinc-950 dark:text-zinc-300">{detail.description}</p>}
           <section className="rounded-2xl bg-white p-4 shadow-sm dark:bg-zinc-950"><h3 className="text-sm font-semibold">入力</h3><div className="mt-3 space-y-4">{fields.length ? fields.map((field) => <RuntimeField key={field.key} input={field} value={values[field.key]} onChange={(value) => setValues((current) => ({ ...current, [field.key]: value }))} />) : <p className="text-xs text-zinc-400">入力なしで実行できます。</p>}</div>
@@ -113,8 +117,21 @@ function RunnerWorkspace({ workflowId, onBack }: { workflowId: number; onBack: (
             {missing.length > 0 && <p className="mt-2 text-[11px] text-red-500">必須入力: {missing.map((field) => field.label || field.key).join("、")}</p>}
           </section>
           {error && <p role="alert" className="rounded-2xl bg-red-50 p-4 text-sm text-red-600 dark:bg-red-950/30 dark:text-red-300">{error}</p>}
-          {execution && <ExecutionCard execution={execution} onApproval={(approvalId, approve, response) => void action("approval", { approval_id: approvalId, approve, response })} />}
+          {!wide && executionCard}
         </div>
+        {/* 広い画面（1700px〜）: 実行と出力を真ん中の列に出す。まだ実行していないときも空にしない（何が出るかを書く）。 */}
+        {wide && (
+          <div className="flex flex-col gap-4" data-testid="runner-result">
+            {executionCard ?? (
+              <section className="lx-empty flex-1 rounded-2xl bg-white px-5 shadow-sm dark:bg-zinc-950" style={{ maxWidth: "none", padding: "clamp(20px, 2vw, 36px)", display: "flex", flexDirection: "column", justifyContent: "center", minHeight: 320 }}>
+                <p className="lx-eyebrow">実行と出力</p>
+                <p className="lx-empty-t">実行すると、ここに進み具合と出力が出ます</p>
+                <p className="lx-empty-d">左で入力を入れて実行してください。右の「最近の実行」から、前の結果と入力を呼び戻せます。</p>
+                <ul className="lx-empty-can">{(expected.length ? expected.map((o) => `${o.title || o.name}（${o.type}）`) : ["このアプリは、決まった出力を宣言していません"]).map((line) => <li key={line}>{line}</li>)}</ul>
+              </section>
+            )}
+          </div>
+        )}
         <aside className="space-y-4">
           <section className="rounded-2xl bg-white p-4 shadow-sm dark:bg-zinc-950"><h3 className="text-sm font-semibold">このアプリの契約</h3>{detail.side_effects.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{detail.side_effects.map((item) => <span key={item} className="rounded-full bg-amber-50 px-2 py-1 text-[10px] font-medium text-amber-700 dark:bg-amber-950/40 dark:text-amber-300">{EFFECT_LABEL[item] || item}</span>)}</div>}<div className="mt-3 space-y-2">{expected.length ? expected.map((item) => <div key={item.name} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800"><div className="flex gap-2"><strong className="min-w-0 flex-1 text-xs">{item.title || item.name}</strong><code className="text-[10px] text-zinc-400">{item.type}</code></div>{item.description && <p className="mt-1 text-[10px] text-zinc-400">{item.description}</p>}</div>) : <p className="text-xs text-zinc-400">出力契約はありません。</p>}</div></section>
           <section className="rounded-2xl bg-white p-4 shadow-sm dark:bg-zinc-950"><h3 className="text-sm font-semibold">最近の実行</h3><div className="mt-2 space-y-1">{runs.length ? runs.map((item) => <div key={item.id} className="flex items-center gap-2 rounded-xl px-2 py-2 hover:bg-zinc-50 dark:hover:bg-zinc-900"><button onClick={() => void loadRun(item.id)} className="min-h-11 min-w-0 flex-1 text-left"><span className="block text-xs font-medium">#{item.id} · {statusLabel(item.status)}</span><span className="text-[10px] text-zinc-400">{new Date(item.started_at).toLocaleString("ja-JP")}</span></button><button onClick={() => void loadRun(item.id, true)} className="min-h-11 rounded-lg px-2 text-[10px] text-accent-600">入力を再利用</button></div>) : <p className="py-3 text-xs text-zinc-400">実行履歴はありません。</p>}</div></section>

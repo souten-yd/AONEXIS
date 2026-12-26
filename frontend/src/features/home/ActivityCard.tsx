@@ -54,7 +54,7 @@ export function ActivityCard() {
   return (
     <HomeCard title="動いているもの" titleId="h-act" to="/apps" moreLabel="Apps" index={4} className="hm-act" testId="home-activity">
       <ul className="hm-jobs" ref={list} data-testid="home-jobs">
-        {visible.length === 0 && <li className="hm-empty">動いている仕事はありません</li>}
+        {visible.length === 0 && <li className="hm-empty">動いている仕事はありません<span className="hm-blank-x">画像・音・調査などの仕事と、外部の AI の呼び出しが、進み具合つきでここに並びます。</span></li>}
         {visible.map((r) => (
           <li key={r.key} className={`hm-job ${r.kind} ${r.hide ? "hm-opt-h" : ""}`} data-testid="home-job">
             <span className={`hm-j-ico ${r.kind === "done" ? "ok" : ""}`}><HomeIcon name={r.icon} /></span>

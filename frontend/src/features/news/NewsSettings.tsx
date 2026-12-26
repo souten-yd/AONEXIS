@@ -3,11 +3,11 @@ import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } 
 import { Toggle } from "../models/formControls";
 import { ConfirmDialog } from "../../components/ui";
 import { IconChevronRight } from "../../components/icons";
-import { DEFAULT_PREFS, LEGACY_DESIGNS, useNewsChannels, useNewsPrefs, useSaveChannels, useSavePrefs, type ChannelsConfig, type NewsChannel, type NewsDesign, type NewsDisplay, type NewsPrefs, type NewsTaste } from "../../api/news";
+import { DEFAULT_PREFS, LEGACY_DESIGNS, useNewsChannels, useNoesisLink, useNewsPrefs, useSaveChannels, useSavePrefs, type ChannelsConfig, type NewsChannel, type NewsDesign, type NewsDisplay, type NewsPrefs, type NewsTaste } from "../../api/news";
 import { useAuth, useToasts } from "../../stores";
 import { NewsSourcesSettings } from "./NewsSourcesSettings";
 import { NewsRuntimeCards } from "./NewsRuntimeSettings";
-import { NoesisMainCard } from "./NoesisMainCard";
+import { NoesisAiSummary } from "./NoesisMainCard";
 import { NoesisLinkCard } from "./NoesisLinkSettings";
 import { NoesisReplicaCard } from "./NoesisReplicaCard";
 import { Card, DirtyContext, DirtyReporter, field, ghost, primary } from "./settingsUi";
@@ -194,9 +194,6 @@ function PrefsCards() {
             <button type="button" onClick={() => display({ accent: "" })} disabled={!d.accent} className={ghost}>デザインの色に戻す</button>
           </div>
         </div>
-        <label className="block text-xs text-zinc-500">ホームに出す記事の数（1〜10）
-          <input type="number" aria-label="ホームに出す記事の数" min={1} max={10} value={d.home_items ?? 5}
-            onChange={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 1 && n <= 10) display({ home_items: n }); }} className={`${field} mt-1 w-32`} /></label>
         <div className="grid gap-2 sm:grid-cols-2">
           <Toggle label="画像を出す" value={d.images} onChange={(v) => display({ images: v })} />
           <Toggle label="ON AIR（モニター）を出す" value={d.onair} onChange={(v) => display({ onair: v })} />
@@ -251,30 +248,38 @@ function ArchiveCard() {
   );
 }
 
-const TABS = [["basic", "記事"], ["sources", "取得先"], ["display", "表示と好み"], ["store", "ためる・画像"], ["hub", "Noesis"]] as const;
-type NewsTab = typeof TABS[number][0];
+type NewsTab = "basic" | "sources" | "display" | "store" | "hub" | "spare";
+// 並びは「いま記事がどこから来ているか」で変える。Noesis から受け取る間、AONEXIS 側の取得先・分野・間隔・まとめは予備にまとめる。
+const LOCAL_TABS: [NewsTab, string][] = [["basic", "記事"], ["sources", "取得先"], ["display", "表示と好み"], ["store", "ためる・画像"], ["hub", "Noesis"]];
+const HUB_TABS: [NewsTab, string][] = [["hub", "Noesis とのつなぎ"], ["display", "表示と好み"], ["store", "ためる・画像"], ["spare", "予備（Noesis が止まったとき）"]];
 
-/** 設定 → ニュース。節ごとのタブで 1 つだけ出す（縦に長くしない）。タブは URL の ?tab= に残す。
+/** 設定 → ニュースと Noesis。節ごとのタブで 1 つだけ出す（縦に長くしない）。タブは URL の ?tab= に残す。
  *  未保存の変更があるタブから移るときは、画面の中の確認を出す（入力を黙って失わない）。 */
 export function NewsSettings() {
   const [searchParams, setSearchParams] = useSearchParams();
+  const link = useNoesisLink();
   const requested = searchParams.get("tab");
-  const tab: NewsTab = TABS.find(([id]) => id === (requested === "image" ? "store" : requested))?.[0] ?? "basic";
+  const hub = link.data?.effective_source === "hub";
+  const tabs = hub ? HUB_TABS : LOCAL_TABS;
+  // 前の URL（?tab=basic・sources・image）は、いまの並びで同じ中身のあるタブへ
+  const wanted = requested === "image" ? "store" : hub && (requested === "basic" || requested === "sources") ? "spare" : !hub && requested === "spare" ? "basic" : requested;
+  const tab: NewsTab = tabs.find(([id]) => id === wanted)?.[0] ?? tabs[0][0];
   const [dirtyIds, setDirtyIds] = useState<Record<string, boolean>>({});
   const [pending, setPending] = useState<NewsTab | null>(null);
   const report = useCallback((id: string, dirty: boolean) => setDirtyIds((prev) => prev[id] === dirty || (!dirty && !(id in prev)) ? prev : { ...prev, [id]: dirty }), []);
   const dirty = Object.values(dirtyIds).some(Boolean);
   const go = (id: NewsTab) => setSearchParams((prev) => {
     const next = new URLSearchParams(prev);
-    if (id === "basic") next.delete("tab"); else next.set("tab", id);
+    if (id === tabs[0][0]) next.delete("tab"); else next.set("tab", id);
     return next;
   });
   const setTab = (id: NewsTab) => { if (id === tab) return; if (dirty) setPending(id); else go(id); };
-  if (requested === "llm") return <Navigate to="/settings/aitasks" replace />;      // LLM のタブは「AI を使う作業」へ移した（2026-12-23）。古いリンクを切らない
+  if (requested === "llm") return <Navigate to="/settings/aitasks" replace />;      // LLM のタブは「AI の使い方」へ移した（2026-12-23）。古いリンクを切らない
+  if (link.isLoading) return <p role="status" className="text-xs text-zinc-500">読み込んでいます…</p>;
   return (
     <DirtyContext.Provider value={report}>
-      <div role="tablist" aria-label="ニュースの設定" data-news-tabs className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0">
-        {TABS.map(([id, name]) => (
+      <div role="tablist" aria-label="ニュースの設定" data-news-tabs data-news-source={hub ? "hub" : "local"} className="-mx-4 flex gap-1.5 overflow-x-auto overscroll-x-contain px-4 pb-1 [scrollbar-width:none] md:mx-0 md:flex-wrap md:px-0">
+        {tabs.map(([id, name]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             className={`min-h-11 shrink-0 whitespace-nowrap rounded-full border px-3.5 text-sm ${tab === id
               ? "border-accent-500/50 bg-accent-50 font-medium text-accent-700 dark:border-accent-500/40 dark:bg-accent-600/15 dark:text-accent-300"
@@ -285,7 +290,13 @@ export function NewsSettings() {
       </div>
       {tab === "basic" && <><ChannelsCard /><NewsRuntimeCards part="update" /></>}
       {tab === "sources" && <NewsSourcesSettings />}
-      {tab === "hub" && <><NoesisMainCard /><NoesisLinkCard /><NoesisReplicaCard /></>}
+      {tab === "spare" && <>
+        <p data-testid="news-spare-note" className="rounded-xl border border-dashed border-zinc-300 px-3 py-2 text-xs leading-relaxed text-zinc-500 dark:border-zinc-700 dark:text-zinc-400">
+          いまは Noesis から受け取っています。ここは、Noesis が答えず AONEXIS が自分で集めるときに使う設定です（まとめの重点は、いまも使います）。
+        </p>
+        <ChannelsCard /><NewsRuntimeCards part="update" /><NewsSourcesSettings />
+      </>}
+      {tab === "hub" && <><NoesisAiSummary /><NoesisLinkCard /><NoesisReplicaCard /></>}
       {tab === "display" && <PrefsCards />}
       {tab === "store" && <><NewsRuntimeCards part="rag" /><NewsRuntimeCards part="imagegen" /><ArchiveCard /></>}
       {pending && <ConfirmDialog title="保存していない変更があります" message="このまま移ると、入力した内容は消えます。戻って保存しますか？" confirmLabel="保存せずに移る" danger={false}

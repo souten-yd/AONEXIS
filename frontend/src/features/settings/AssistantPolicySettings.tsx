@@ -1,4 +1,4 @@
-/** Settings →「機能ごとの AI」の「チャットと記憶」（名前・会話の自動圧縮）と「調査」（Deep Research の上限・モデルごとに入れる量）。
+/** Settings →「AI の使い方」の「チャットと記憶」（名前・会話の自動圧縮）と「調査」（Deep Research の上限・モデルごとに入れる量）。
  *
  * 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して…大きく改修して」。
  * これらは Models の「LLM 共通設定」にあったが、モデルの動かし方（ランタイム・GPU）ではなく AI アシスタントの
@@ -168,7 +168,7 @@ export function AssistantPolicySettings({ part }: { part: "chat" | "research" })
       {!canEdit && <p className={settingsHintClass}>この設定を変えるには、ワークフローを編集できる権限が要ります。</p>}
 
       {modified && (
-        <div className="sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-white/95 px-3 pt-3 shadow-lg backdrop-blur pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-zinc-700 dark:bg-zinc-900/95">
+        <div data-save-bar className="st-savebar sticky bottom-0 z-10 flex flex-wrap items-center gap-2 rounded-2xl border border-zinc-200 bg-white/95 px-3 pt-3 shadow-lg backdrop-blur pb-[max(0.75rem,env(safe-area-inset-bottom))] dark:border-zinc-700 dark:bg-zinc-900/95">
           <p className="min-w-0 flex-1 basis-full text-xs text-amber-700 dark:text-amber-300 sm:basis-auto">保存していない変更があります。</p>
           <button type="button" onClick={() => setDraft(null)} disabled={save.isPending}
             className="min-h-11 flex-1 rounded-xl border border-zinc-300 px-4 text-sm font-medium hover:bg-zinc-50 disabled:opacity-40 dark:border-zinc-700 dark:hover:bg-zinc-800 sm:flex-none">元に戻す</button>

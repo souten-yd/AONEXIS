@@ -1,0 +1,24 @@
+/* 拡張機能の枠（状態ページ・読み込み中・使えないとき）の PC の姿（幅 1360px〜）。埋め込みの画面そのものには効かせない。1360px 未満と携帯は前のまま。 */
+@media (min-width: 1360px) {
+  /* 読み込み中: 舞台の中央に静かに */
+  .ah-loading { height: 100%; display: grid; place-items: center; font-size: var(--lx-fs-body); color: var(--lx-ink-3); letter-spacing: .04em; }
+  /* 使えないとき: 破線や箱にせず、題・理由・次の一手 */
+  .ah-missing { max-width: 44em; margin: 0; padding: clamp(40px, 12vh, 150px) var(--lx-pad) var(--lx-pad) clamp(40px, 9vw, 220px); }
+  .ah-missing > section { border: 0; background: transparent; padding: 0; position: relative; }
+  .ah-missing > section::before { content: ""; display: block; width: 44px; height: 44px; margin-bottom: 18px; border-radius: 12px; box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--lx-metal) 40%, transparent); background: color-mix(in srgb, var(--lx-metal) 7%, transparent); }
+  .ah-missing h2 { font-size: 22px; font-weight: 500; letter-spacing: .02em; }
+  .ah-missing p { font-size: var(--lx-fs-body); line-height: 1.8; color: var(--lx-ink-2); }
+  .ah-missing button { min-height: 36px; border-radius: var(--lx-r-ctl); font-size: 13px; }
+  /* 状態ページ: 左に主役の盤（状態とセットアップ）、右に利用可能な機能（面なし） */
+  .ah-status { max-width: var(--lx-board-max); padding: var(--lx-pad); display: grid; grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr); gap: var(--lx-gap) clamp(28px, 3vw, 64px); align-items: start; }
+  .ah-status > * { margin-block: 0 !important; min-width: 0; }
+  .ah-status > p { grid-column: 1 / -1; }
+  .ah-status > .ah-main { position: relative; border-radius: var(--lx-r-panel); border-color: var(--lx-line); padding: clamp(20px, 1.6vw, 32px); box-shadow: var(--lx-shadow-2);
+    background: linear-gradient(180deg, color-mix(in srgb, var(--lx-bg-3) 55%, var(--lx-bg-2)), var(--lx-bg-2) 62%); }
+  .ah-status > .ah-main::before { content: ""; position: absolute; inset: -1px 18% auto; height: 1px; background: linear-gradient(90deg, transparent, var(--lx-metal), transparent); opacity: .55; pointer-events: none; }
+  .ah-status > .ah-side { border: 0; background: transparent; padding: 0; }
+  .ah-status > .ah-side > h2 { display: flex; align-items: center; gap: 12px; font-size: var(--lx-fs-micro); font-weight: 600; letter-spacing: .16em; color: var(--lx-metal); }
+  .ah-status > .ah-side > h2::after { content: ""; flex: 1; border-top: 1px solid var(--lx-line); }
+  .ah-status > .ah-side > div > div { background: transparent; border-radius: 0; padding: 10px 0; border-bottom: 1px solid var(--lx-line); }
+  .ah-status > .ah-side > div { grid-template-columns: minmax(0, 1fr); gap: 0; }
+}

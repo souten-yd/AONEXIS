@@ -41,8 +41,9 @@ function ParallelDefaultsSheet({ values, onSave, onClose }: {
   );
 }
 
+/** onBack を渡さなければ、戻るの見出し無しで画面の中に置く（設定 › AI の使い方 › AI チーム）。 */
 export function NexarchSettings({ expert, onBack, open }: {
-  expert: boolean; onBack: () => void;
+  expert: boolean; onBack?: () => void;
   open: { accounts: () => void; runpod: () => void; resume: () => void; restore: () => void; teamDefaults: () => void };
 }) {
   const qc = useQueryClient();
@@ -71,18 +72,18 @@ export function NexarchSettings({ expert, onBack, open }: {
 
   return (
     <div data-nexarch-settings>
-      <div className="mb-3 flex min-w-0 items-center gap-2">
-        <button type="button" data-settings-back onClick={onBack} aria-label="戻る" title="戻る"
-          className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
-          <IconChevronLeft />
-        </button>
-        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">Nexarch の設定</h2>
-      </div>
+      {onBack && <div className="mb-3 flex min-w-0 items-center gap-2">
+          <button type="button" data-settings-back onClick={onBack} aria-label="戻る" title="戻る"
+            className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
+            <IconChevronLeft />
+          </button>
+          <h2 className="min-w-0 flex-1 truncate text-base font-semibold">Nexarch の設定</h2>
+        </div>}
       <p className="mb-3 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
         ここで決めた値が、新しいチームの既定になります。例外のチームだけ、チームの「設定」で変えられます。
       </p>
       {!data ? <Skeleton className="h-40" /> : (
-        <div className="grid min-w-0 items-start gap-x-4 xl:grid-cols-2">
+        <div className={`grid min-w-0 items-start gap-x-4 ${onBack ? "xl:grid-cols-2" : ""}`}>
           <div className="min-w-0">
             <SettingGroup id="way" title="進め方（全体の既定）" hint={LIVE_HINT}>
               <SettingRow id="autonomy" title="聞かずに最善で進める" help="切にすると、判断が要るたびに質問して待ちます。">

@@ -8,6 +8,7 @@
  *        画像の読み取りだけが保存される回帰を実際に実行して通す。 */
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
+import { withRuntimes } from "./support/runtimeEnv";
 
 const ALIAS = "maya-deepseek-xs";
 
@@ -21,7 +22,7 @@ function settings(available: boolean, vision: "on" | "off") {
 async function mock(page: Page, available: boolean, state: { put?: Record<string, unknown> }) {
   await page.route("**/api/v1/models/runtime-environment", async (route) => {
     const response = await route.fetch();
-    const env = await response.json();
+    const env = withRuntimes(await response.json(), "maya-s");
     env.policy = { ...env.policy, selected_runtime: "maya-s" };
     await route.fulfill({ response, json: env });
   });

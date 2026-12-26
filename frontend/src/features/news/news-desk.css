@@ -1,0 +1,109 @@
+/* News の PC 版（1360px〜）。紙面を広く使う: 今日は「紙面＋脇の列」、一覧は列を増やす、読む画面は読む幅＋脇の文脈。
+   色・書体・密度は News のテーマ（.nw[data-design]・data-density・data-cols）のまま。1360px 未満と携帯には何も足さない。 */
+@media (min-width: 1360px) {
+  .nn[data-layout="desk"] { max-width: var(--lx-board-max, 1840px); padding: 18px 28px 36px; }
+
+  /* 今日: 左に紙面、右に今日のまとめ（変化の 1 行・ダイジェスト・今週の流れ）。脇は紙面と一緒に流れず、そばに居る */
+  .nwd-today { display: grid; grid-template-columns: minmax(0, 1fr) clamp(300px, 22vw, 430px); gap: 0 28px; align-items: start; }
+  .nwd-main { min-width: 0; }
+  .nwd-side { container: nn / inline-size; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; align-content: start; position: sticky; top: 8px;
+    max-height: calc(var(--cd-app-height, 100dvh) - 96px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 2px 8px 22px; border-left: 1px solid var(--cd-line); }
+  .nwd-side:empty { display: none; }
+  .nwd-side .nn-sec, .nwd-side .nn-digest { margin: 0; }
+  .nwd-side .nn-fields { display: grid; grid-template-columns: minmax(0, 1fr); overflow: visible; margin: 0; padding: 0; }
+  .nwd-side .nn-field { flex: none; }
+
+  /* 一覧（新着・アーカイブ・検索）: 列数を選んでいないときは、幅に合わせて列を足す */
+  .nn[data-layout="desk"] .nw:not([data-cols="1"], [data-cols="2"], [data-cols="3"]) .nw-grid { grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); }
+  /* 話題・見張り: 1 列の長い一覧を段に */
+  .nn[data-layout="desk"] .nn-tp-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 28px; }
+  .nn[data-layout="desk"] .nn-tp-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 28px; align-items: start; }
+  .nn[data-layout="desk"] .nn-tp-groups .nn-tp-list { grid-template-columns: minmax(0, 1fr); }
+}
+@media (min-width: 1900px) {
+  .nn[data-layout="desk"] .nn-tp-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .nn[data-layout="desk"] .nn-tp-groups .nn-tp-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2px 24px; }
+  .nn[data-layout="desk"] .nn-watch { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+
+/* 読む画面: 真ん中に読む幅の本文、右に出どころと近い記事、左に目次（1700px〜・見出しのある記事）。 */
+@media (min-width: 1360px) {
+  .nwd-side .nn-h { flex-wrap: wrap; }
+  .nrd { display: grid; grid-template-columns: minmax(0, 44rem) minmax(280px, 380px); justify-content: center; gap: 0 48px; align-items: start; padding: 8px 28px 40px; }
+  .nrd > .nr { margin: 0; max-width: none; width: 100%; }
+  .nrd .nr-title { font-size: 2.1rem; line-height: 1.3; }
+  .nrd .nr-hero img { max-height: 22rem; }
+  .nrd-toc { display: none; }
+  .nrd-side, .nrd-toc { position: sticky; top: 12px; max-height: calc(var(--cd-app-height, 100dvh) - 110px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .nrd-side { display: grid; gap: 22px; align-content: start; padding-left: 24px; border-left: 1px solid var(--nw-line); min-width: 0; }
+  .nrd-sec { display: grid; gap: 8px; min-width: 0; }
+  .nrd-dl { margin: 0; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 14px; font-size: .82rem; }
+  .nrd-dl dt { color: var(--nw-muted); } .nrd-dl dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+  .nrd-topics { margin: 2px 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
+  .nrd-topics a { border: 1px solid var(--nw-line); border-radius: 999px; padding: 2px 10px; font-size: .75rem; color: inherit; text-decoration: none; transition: border-color 140ms; }
+  .nrd-topics a:hover { border-color: var(--nw-accent); }
+  .nrd-list { list-style: none; margin: 0; padding: 0; display: grid; }
+  .nrd-link { display: flex; align-items: flex-start; gap: 12px; padding: 9px 0; border-bottom: 1px solid var(--nw-line); color: inherit; text-decoration: none; transition: transform 160ms; }
+  .nrd-list li:last-child .nrd-link { border-bottom: 0; }
+  .nrd-link strong { font-size: .88rem; font-weight: 600; line-height: 1.45; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+  .nrd-text { display: grid; gap: 2px; min-width: 0; flex: 1; }
+  .nrd-text > span { font-size: .72rem; color: var(--nw-muted); }
+  .nrd-thumb { flex: none; width: 76px; height: 50px; object-fit: cover; border-radius: 8px; background: var(--nw-surface); }
+  .nrd-link:hover { transform: translateX(3px); } .nrd-link:hover strong { color: var(--nw-accent); }
+  .nrd-link:focus-visible, .nrd-toc button:focus-visible, .nrd-topics a:focus-visible { outline: 2px solid var(--nw-accent); outline-offset: 2px; }
+}
+@media (min-width: 1700px) {
+  .nrd { grid-template-columns: minmax(180px, 260px) minmax(0, 44rem) minmax(300px, 400px); }
+  .nrd-toc { display: block; }
+  .nrd-toc ol { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 2px; border-left: 1px solid var(--nw-line); }
+  .nrd-toc button { display: block; width: 100%; text-align: left; background: none; border: 0; padding: 5px 12px; font: inherit; font-size: .8rem; line-height: 1.45; color: var(--nw-muted); cursor: pointer; margin-left: -1px; border-left: 2px solid transparent; }
+  .nrd-toc li[data-level="3"] button, .nrd-toc li[data-level="4"] button { padding-left: 24px; }
+  .nrd-toc button:hover { color: var(--nw-fg); border-left-color: var(--nw-accent); }
+}
+:root[data-motion="reduce"] .nrd-link { transition: none; }
+
+/* 取得先の管理: 幅を使う。状態ごとの数字（押して絞る）、広い幅では一覧を 2 段に。 */
+@media (min-width: 1360px) {
+  .nsd { width: 100%; max-width: var(--lx-board-max, 1840px); margin-inline: auto; padding: var(--lx-pad, 28px); }
+  .nsd-stats { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+  .nsd-stats button { display: grid; gap: 2px; text-align: left; padding: 14px 16px; border-radius: var(--lx-r-panel, 14px); border: 1px solid var(--lx-line, #2a2f3a); background: var(--lx-bg-1, transparent); color: inherit; cursor: pointer; transition: transform 140ms, border-color 140ms; }
+  .nsd-stats button:hover { transform: translateY(-1px); border-color: var(--lx-line-2, var(--lx-ink-3, #777)); }
+  .nsd-stats button:active { transform: translateY(0); }
+  .nsd-stats button[aria-pressed="true"] { border-color: var(--lx-accent, #c9a86a); box-shadow: inset 0 0 0 1px var(--lx-accent, #c9a86a); }
+  .nsd-stats b { font-size: 1.7rem; line-height: 1.1; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
+  .nsd-stats span { font-size: .75rem; color: var(--lx-ink-2, #9aa0ab); }
+  .nsd-stats button[data-state="failing"]:not([data-zero="true"]) b { color: var(--lx-err, #e5484d); }
+  .nsd-stats button[data-state="stalled"]:not([data-zero="true"]) b { color: var(--lx-warn, #d9a441); }
+  .nsd-stats button[data-zero="true"] b { color: var(--lx-ink-3, #777); }
+  .nsd-stats button:focus-visible { outline: 2px solid var(--lx-accent, #c9a86a); outline-offset: 2px; }
+  .nsd-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; grid-template-columns: minmax(0, 1fr); align-items: start; }
+}
+@media (min-width: 1900px) { .nsd-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 16px; } }
+:root[data-motion="reduce"] .nsd-stats button { transition: none; }
+
+/* 放送局の見出し: PC では紙面の列が狭くなるので、字を抑えて 3〜4 行に収める */
+@media (min-width: 1360px) {
+  .nn[data-layout="desk"] .nw-onair-title { font-size: clamp(1.7rem, 2.25vw, 3.2rem); line-height: 1.18; }
+}
+/* 2000px〜: 左右を空けない。紙面を広げ、脇の列は 2 段に。読む画面は本文の幅のまま、近い記事を絵つきの 2 段に。 */
+@media (min-width: 2000px) {
+  .nn[data-layout="desk"] { max-width: 2360px; padding-inline: 40px; }
+  .nwd-today { grid-template-columns: minmax(0, 1fr) minmax(640px, 33%); gap: 0 36px; }
+  .nwd-side .nn-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; }
+  .nrd { grid-template-columns: minmax(220px, 300px) minmax(0, 44rem) minmax(560px, 760px); gap: 0 64px; }
+  .nrd-list { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 22px; }
+  .nrd-link { flex-direction: column; gap: 8px; border-bottom: 0; padding: 8px 0 12px; }
+  .nrd-thumb { width: 100%; height: auto; aspect-ratio: 16 / 9; border-radius: 10px; }
+  .nsd { max-width: 2360px; }
+  .nsd-list { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}
+/* 空の姿（PC）: 次の一手と、できること */
+@media (min-width: 1360px) {
+  .nn[data-layout="desk"] .nw-empty:has(.nwd-empty) { padding: clamp(40px, 7vh, 96px) clamp(24px, 4vw, 72px); text-align: left; align-items: flex-start; }
+  .nn[data-layout="desk"] .nw-empty:has(.nwd-empty) > p { font-family: var(--nw-head-font); font-size: 1.9rem; font-weight: var(--nw-head-weight, 700); margin: 0 0 14px; }
+  .nwd-empty { margin-top: 22px; display: grid; gap: 16px; max-width: 46em; color: var(--nw-muted); font-size: .9rem; line-height: 1.8; }
+  .nwd-empty p { margin: 0; }
+  .nwd-empty-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+  .nwd-empty-acts a { color: var(--nw-fg); text-decoration: none; }
+  .nwd-empty ul { margin: 0; padding: 14px 0 0 1.2em; border-top: 1px solid var(--nw-line); list-style: disc; display: grid; gap: 4px; font-size: .84rem; }
+}

@@ -1,4 +1,10 @@
 import { lazy, Suspense, useState } from "react";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+// PC（1360px〜）だけの脇の列と空の姿。最初に読む JS を増やさないよう、広い画面のときだけ後から読む
+const TerminalSideLazy = lazy(() => import("../features/terminal/TerminalSide").then((m) => ({ default: m.TerminalSide })));
+const TerminalEmptyLazy = lazy(() => import("../features/terminal/TerminalSide").then((m) => ({ default: m.TerminalEmpty })));
+function TerminalSide(props: React.ComponentProps<typeof TerminalSideLazy>) { return useMediaQuery("(min-width: 1360px)") ? <Suspense fallback={null}><TerminalSideLazy {...props} /></Suspense> : null; }
+function TerminalEmpty(props: React.ComponentProps<typeof TerminalEmptyLazy>) { return useMediaQuery("(min-width: 1360px)") ? <Suspense fallback={null}><TerminalEmptyLazy {...props} /></Suspense> : null; }
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
@@ -149,7 +155,7 @@ export default function TerminalPage() {
   }
 
   return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
+    <div className="tm-root mx-auto max-w-3xl p-4 md:p-6">
       {terminalLabV2 && <div role="status" className="mb-4 rounded-xl border border-sky-200 bg-sky-50 px-4 py-3 text-xs text-sky-800 dark:border-sky-900 dark:bg-sky-950/40 dark:text-sky-300">
         Terminal V2 Labです。このtabで新規作成した検証sessionだけをV2で開き、既存sessionは常に安定版で開きます。
       </div>}
@@ -175,13 +181,19 @@ export default function TerminalPage() {
         </p>
       )}
 
+      {/* PC（1360px〜）: 左に一覧、右に「端末の今」。枠だけ（端末の画面には触らない） */}
+      <div className="tm-desk">
+      <div className="tm-main">
       {isLoading ? (
         <Skeleton className="h-24" />
-      ) : !data || visibleSessions.length === 0 ? (
+      ) : !data || visibleSessions.length === 0 ? (<>
+        <TerminalEmpty onNew={create} label="セッションを開始" />
+        <div className="tm-old-empty">
         <EmptyState actions={<button onClick={create} className={primaryButtonClass}>セッションを開始</button>}>
           アクティブなセッションはありません
         </EmptyState>
-      ) : (
+        </div>
+      </>) : (
         <ul className="grid gap-2">
           {ordered.map((s, index) => (
             <li
@@ -266,6 +278,10 @@ export default function TerminalPage() {
           ))}
         </ul>
       )}
+      </div>
+      <TerminalSide total={visibleSessions.length} running={visibleSessions.filter((s) => s.alive && s.workload === "running").length}
+        persistent={visibleSessions.filter((s) => s.persistent).length} tmux={!!data?.tmux} />
+      </div>
 
       {killing && (
         <ConfirmDialog

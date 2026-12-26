@@ -8,6 +8,7 @@ import { IconGrid } from "../components/icons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
 import { AddonCompanion, EmbeddedAddonView } from "../features/addons/EmbeddedAddonView";
 import { useAuth, useToasts } from "../stores";
+import "../features/addons/addon-host.css";
 
 export default function AddonHostPage() {
   const { addonId = "", viewId = "", "*": nestedPath = "" } = useParams();
@@ -37,7 +38,7 @@ export default function AddonHostPage() {
     show(action.kind === "disable" ? "拡張機能を無効化しました" : "状態を再確認しました");
   };
 
-  if (isLoading) return <div className="p-6 text-sm text-zinc-400">拡張機能を確認しています…</div>;
+  if (isLoading) return <div className="ah-loading p-6 text-sm text-zinc-400" role="status">拡張機能を確認しています…</div>;
   if (!addon) return <MissingAddon addonId={addonId} />;
 
   const embedded = (data?.contributions.embedded_views ?? []).find((item) => item.addon_id === addonId && item.id === viewId);
@@ -48,9 +49,9 @@ export default function AddonHostPage() {
 
   const requested = search.get("command") || search.get("action");
   return (
-    <div className="mx-auto max-w-4xl space-y-5 p-4 md:p-6">
+    <div className="ah-status mx-auto max-w-4xl space-y-5 p-4 md:p-6" data-testid="addon-status">
       <PageHeader title={addon.name} description="AONEXISが描画する拡張機能の状態ページ" />
-      <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+      <section className="ah-main rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex items-start gap-3">
           <div className="grid h-11 w-11 shrink-0 place-items-center rounded-2xl bg-accent-50 text-accent-700 dark:bg-accent-600/15 dark:text-accent-300"><IconGrid /></div>
           <div className="min-w-0 flex-1">
@@ -76,7 +77,7 @@ export default function AddonHostPage() {
         </div>
       </section>
 
-      <section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
+      <section className="ah-side rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <h2 className="text-sm font-semibold text-zinc-500">利用可能な機能</h2>
         <div className="mt-3 grid gap-2 sm:grid-cols-2">
           {contributions.map((item) => <div key={`${item.kind}:${item.id}`} className="rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
@@ -92,5 +93,5 @@ export default function AddonHostPage() {
 
 function MissingAddon({ addonId }: { addonId: string }) {
   const navigate = useNavigate();
-  return <div className="mx-auto max-w-xl p-4 md:p-6"><section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"><h2 className="font-semibold">拡張機能を利用できません</h2><p className="mt-2 text-sm text-zinc-500">{addonId || "指定された拡張機能"} は無効、未登録、権限不足のいずれかです。</p><div className="mt-4 flex gap-2"><button onClick={() => navigate("/settings")} className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white">設定を開く</button><button onClick={() => navigate("/")} className="min-h-11 rounded-xl px-4 text-sm">ホームへ戻る</button></div></section></div>;
+  return <div className="ah-missing mx-auto max-w-xl p-4 md:p-6" data-testid="addon-missing"><section className="rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900"><h2 className="font-semibold">拡張機能を利用できません</h2><p className="mt-2 text-sm text-zinc-500">{addonId || "指定された拡張機能"} は無効、未登録、権限不足のいずれかです。</p><div className="mt-4 flex gap-2"><button onClick={() => navigate("/settings")} className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white">設定を開く</button><button onClick={() => navigate("/")} className="min-h-11 rounded-xl px-4 text-sm">ホームへ戻る</button></div></section></div>;
 }

@@ -425,6 +425,7 @@ async function sendWithAutoRouting(page: Page, { code, text, image = false }: { 
   await expect(shell.getByText(code ? "作りました" : "今日の献立の相談の回答")).toBeVisible();
   if (image) {
     await shell.locator('input[type="file"]').setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("x") });
+    await expect(shell.getByRole("button", { name: "shot.pngを取り消す" })).toBeVisible();      // 送り終わるまで待つ
   }
   await shell.locator("[data-assistant-input]").fill(text);
   const detected = await shell.locator("[data-mode-detected]").innerText();
@@ -753,12 +754,13 @@ test("drawer and settings are flat on a phone", async ({ page }) => {
   const categories = page.getByRole("navigation", { name: "設定のカテゴリ" });
   await expect(categories.getByRole("link", { name: "アカウント" })).toHaveAttribute("aria-current", "page");
   await expect(categories.getByRole("link", { name: "システム", exact: true })).toHaveCount(0);
-  const chip = categories.getByRole("link", { name: "更新とバックアップ" });
+  const chip = categories.getByRole("link", { name: "更新と管理" });
   await chip.scrollIntoViewIfNeeded();
   expect((await chip.boundingBox())!.height).toBeGreaterThanOrEqual(44);
   await chip.click();
   await expect(page).toHaveURL(/\/settings\/system$/);
-  await expect(page.getByRole("heading", { level: 2, name: "更新とバックアップ" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 2, name: "更新と管理" })).toBeVisible();
+  await expect(page.locator("[data-settings-faces]").getByRole("link", { name: "更新とバックアップ" })).toHaveAttribute("aria-current", "page");
   await expect(categories).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(320);
 });

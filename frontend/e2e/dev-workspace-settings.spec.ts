@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { presetExpert } from "./support/expert";
 import { establishSession, hasSession } from "./support/session";
 
-// 目的: 設定 → 機能ごとの AI → 開発（OpenCode）（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。
+// 目的: 設定 → AI の使い方 → 開発（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。
 // 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
 for (const width of [320, 1280]) {
   test(`dev workspace settings at ${width}px`, async ({ page, context }) => {
@@ -33,8 +33,8 @@ for (const width of [320, 1280]) {
     await page.getByTestId("settings-search-results").getByText("役割とモデル・子エージェント").click();
     await expect(page).toHaveURL(/settings\/dev$/);
     const section = page.locator("#dev-workspace");
-    await expect(page.getByRole("heading", { level: 2, name: "機能ごとの AI" })).toBeVisible();
-    await expect(page.getByRole("navigation", { name: "機能ごとの AI" }).getByRole("link", { name: "開発（OpenCode）" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByRole("heading", { level: 2, name: "AI の使い方" })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "AI の使い方" }).getByRole("link", { name: "開発" })).toHaveAttribute("aria-current", "page");
     await expect(section.getByRole("heading", { name: "作業場（AI が開発する場所）" })).toBeVisible();
     const build = page.getByLabel("② 作る 開発のモデル");
     await expect(build).toHaveValue("qwen-build");

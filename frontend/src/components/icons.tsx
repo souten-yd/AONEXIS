@@ -98,6 +98,27 @@ export const IconChip = (p: SVGProps<SVGSVGElement>) => (
     <path d="M9 3v2M13 3v2M9 19v2M13 19v2M3 9h2M3 13h2M19 9h2M19 13h2" />
   </Icon>
 );
+/** 腕時計（設定の「時計」） */
+export const IconWatch = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="5.5" />
+    <path d="M9.2 7.2 9.8 3h4.4l.6 4.2M9.2 16.8l.6 4.2h4.4l.6-4.2M12 9.6V12l1.6 1.2" />
+  </Icon>
+);
+/** ファン（設定の「静かさと電力」） */
+export const IconFan = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}>
+    <circle cx="12" cy="12" r="1.8" />
+    <path d="M12 9.8c0-3.2 1.6-5 3.4-5 1.5 0 2.4 1.2 2.4 2.4 0 1.9-2.6 2.6-5.8 2.6zM12 14.2c0 3.2-1.6 5-3.4 5-1.5 0-2.4-1.2-2.4-2.4 0-1.9 2.6-2.6 5.8-2.6zM9.8 12c-3.2 0-5-1.6-5-3.4 0-1.5 1.2-2.4 2.4-2.4 1.9 0 2.6 2.6 2.6 5.8zM14.2 12c3.2 0 5 1.6 5 3.4 0 1.5-1.2 2.4-2.4 2.4-1.9 0-2.6-2.6-2.6-5.8z" />
+  </Icon>
+);
+/** 新しい版へ（設定の「更新と管理」） */
+export const IconUpdate = (p: SVGProps<SVGSVGElement>) => (
+  <Icon {...p}>
+    <path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9M19.5 4.5V9H15" />
+    <path d="M12 15.5v-6m0 0-2.3 2.3M12 9.5l2.3 2.3" />
+  </Icon>
+);
 /** USB 機器（プロジェクトの箱へ渡す機器。＋のメニューと入力欄の札） */
 export const IconUsb = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}>
@@ -516,4 +537,8 @@ export const IconCheck = (p: SVGProps<SVGSVGElement>) => (
   <Icon {...p}>
     <path d="m5 12.5 4.5 4.5L19 7.5" />
   </Icon>
+);
+
+export const IconChevronDown = (p: SVGProps<SVGSVGElement>) => (
+  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round" width="1em" height="1em" aria-hidden {...p}><path d="M6 9l6 6 6-6" /></svg>
 );

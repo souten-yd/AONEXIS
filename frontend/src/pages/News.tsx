@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
+import { usePc } from "../features/lux/pc";
+import "../features/news/news-desk.css";
 import { useSwipe } from "../components/useSwipe";
 import { relativeTime, DEFAULT_PREFS, LEGACY_DESIGNS, useNewsAction, useNewsChannels, useNewsHome, useNewsItems, useNewsPrefs, useNewsSources, useRefreshNews, useSemanticSearch, type NewsDesign, type NewsItem, type NewsView } from "../api/news";
 import { noesisUsable, useNoesisStatus, useNoesisWatch } from "../api/newsNoesis";
@@ -31,6 +33,7 @@ export default function NewsPage() {
   const prefsQuery = useNewsPrefs();
   const prefs = prefsQuery.data ?? DEFAULT_PREFS;
   const [params, setParams] = useSearchParams();
+  const pc = usePc();
   const noesis = useNoesisStatus();
   const linked = noesisUsable(noesis.data);
   const wanted = params.get("tab");
@@ -44,7 +47,7 @@ export default function NewsPage() {
   const [draft, setDraft] = useState("");
   const [q, setQ] = useState("");
   const [date, setDate] = useState("");
-  const [topic, setTopic] = useState("");
+  const [topic, setTopic] = useState(() => params.get("topic") ?? "");      // 読む画面の脇の話題から来たとき（?topic=）
   const [starred, setStarred] = useState(false);
   const [paused, setPaused] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);   // 狭い幅では検索窓はふだん虫めがねだけ。押すと広がる
@@ -120,54 +123,8 @@ export default function NewsPage() {
   const tabs: Tab[] = linked ? ["home", "topics", "latest", "changes", "map", "archive"] : ["home", "latest", "archive"];
   const pickTab = (id: Tab) => { setTab(id); setDate(""); setStarred(false); setTopic(""); if (id === "home") setChannel(""); };
 
-  return (
-    <NoesisOpenContext.Provider value={noesisOpen}>
-    <div className="nn" data-testid="news-shell" data-noesis={noesis.data?.state ?? "loading"}>
-        <header className="nn-bar" data-search={searchOpen || draft ? "open" : "closed"} data-testid="news-bar">
-          <div className="nn-title">
-            <h1 className="sr-only">News</h1>
-            <NoesisChip status={noesis.data} />
-          </div>
-          <div className="nn-tools">
-            <button type="button" className="nn-icon" aria-label="取り直す" title="取り直す" onClick={runRefresh} disabled={refresh.isPending}>
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className={refresh.isPending ? "nn-spin" : undefined}><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
-            </button>
-            <button type="button" className="nn-icon nn-searchbtn" aria-label="検索を開く" title="検索" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}>
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-            </button>
-            <Link to="/news/sources" className="nn-icon" aria-label="取得先の管理" title="取得先の管理" data-testid="news-sources-link">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 11a9 9 0 0 1 9 9" /><path d="M4 4a16 16 0 0 1 16 16" /><circle cx="5" cy="19" r="1" /></svg>
-            </Link>
-            <Link to="/settings/news" className="nn-icon" aria-label="設定" title="設定">
-              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
-            </Link>
-          </div>
-          <div className="nn-tabs" role="tablist" aria-label="表示">
-            {tabs.map((id) => (
-              <button key={id} type="button" role="tab" aria-selected={tab === id} aria-pressed={tab === id} onClick={() => pickTab(id)}>
-                {TAB_LABEL[id]}{id === "changes" && conflicts > 0 && <span className="nn-pip" aria-label={`食い違い ${conflicts} 組`}>{conflicts}</span>}
-              </button>
-            ))}
-          </div>
-          <div className="nn-search">
-            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden style={{ flex: "none", color: "var(--cd-ink-3)" }}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
-            <input type="search" aria-label="アーカイブ全体を検索" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={semantic ? "意味で探す" : mode === "noesis" ? "Noesis を探す" : "アーカイブ全体を検索"} />
-            <div role="group" aria-label="検索のしかた" className="nn-seg">
-              <button type="button" aria-pressed={mode === "text"} onClick={() => setMode("text")}>全文</button>
-              <button type="button" aria-pressed={semantic} aria-label="意味で探す" onClick={() => setMode("semantic")} title="意味の近さで探します（取り込んだ記事。ニュースのデータベースから消えた古い記事も出ます）">意味</button>
-              {linked && <button type="button" aria-pressed={mode === "noesis"} aria-label="Noesis を探す" onClick={() => setMode("noesis")} title="Noesis の記事・物・出来事を探します（AI アシスタントの noesis_search と同じ道）">Noesis</button>}
-            </div>
-            <button type="button" className="nn-x" aria-label="検索を閉じる" onClick={() => { setSearchOpen(false); setDraft(""); }}>×</button>
-          </div>
-        </header>
-        <NoesisBand status={noesis.data} showOff={false} />
-        {noesisSearch ? (
-          <section>
-            <div className="nn-h"><h2 style={{ fontSize: 15, color: "var(--cd-ink)" }}>{title}</h2></div>
-            <NoesisSearchResults q={q} status={noesis.data} />
-          </section>
-        ) : panel ? (tab === "changes" ? <ChangesPanel status={noesis.data} /> : tab === "topics" ? <TopicsPanel status={noesis.data} /> : <MapPanel status={noesis.data} focusId={focusThing} />) : (
-        <>
+  const side = (
+    <>
         {showHome && <TodayPanel part="pulse" status={noesis.data} onChanges={() => setTab("changes")} />}
         {showHome && (
           <div {...root} className={`${root.className} nn-legacy nn-digest`} data-testid="news-digest-root">
@@ -175,6 +132,9 @@ export default function NewsPage() {
           </div>
         )}
         {showHome && <TodayPanel part="week" status={noesis.data} onChanges={() => setTab("changes")} />}
+    </>
+  );
+  const paper = (
       <div {...root} className={`${root.className} nn-legacy`} data-testid="news-root" data-news-root>
         {notes.length > 0 && (
           <details className="nw-note">
@@ -188,9 +148,25 @@ export default function NewsPage() {
           home.isLoading ? <div className="nw-skel" aria-busy="true" aria-label="読み込み中" style={{ minHeight: 320 }} /> : home.isError || !home.data ? (
             <p role="alert" className="nw-note">放送を読み込めませんでした。</p>
           ) : home.data.sections.every((s) => s.items.length === 0) && !home.data.onair ? (
-            <div className="nw-empty">
+            <div className="nw-empty" data-testid="news-empty">
               <p>まだ記事がありません。</p>
               <button type="button" className="nw-btn on" onClick={runRefresh} disabled={refresh.isPending}>今すぐ取得する</button>
+              {pc && (
+                /* PC の空の姿: 次の一手と、ここでできること */
+                <div className="nwd-empty">
+                  <p>取得先（RSS・GitHub の Release・フォーラムなど）から記事を集め、チャンネルごとの紙面にします。最初の取得には少し時間がかかります。</p>
+                  <div className="nwd-empty-acts">
+                    <Link to="/news/sources" className="nw-btn">取得先を選ぶ</Link>
+                    <Link to="/settings/news" className="nw-btn">デザインと取るタイミング</Link>
+                    {!linked && <Link to="/settings/news?tab=hub" className="nw-btn">Noesis とつなぐ</Link>}
+                  </div>
+                  <ul>
+                    <li>トップの見出し・いま／今日／今週の紙面（デザインは 5 種）</li>
+                    <li>英語の記事は、要約と訳をつけて中で読めます</li>
+                    <li>全文・意味での検索、日付ごとのアーカイブ、保存</li>
+                  </ul>
+                </div>
+              )}
             </div>
           ) : design !== "broadcast" ? (
             <DesignHome design={design} home={home.data} prefs={prefs} onTopic={pickTopic} onOpen={(id) => act.mutate({ id, action: "open" })} onChannel={pickChannel} onArchive={() => pickTab("archive")} />
@@ -248,6 +224,63 @@ export default function NewsPage() {
         )}
         {sources.data?.last.finished && <p className="nw-muted" style={{ fontSize: ".7rem", marginTop: 20 }}>最後に取得: {relativeTime(sources.data.last.finished)}</p>}
       </div>
+  );
+
+  return (
+    <NoesisOpenContext.Provider value={noesisOpen}>
+    <div className="nn" data-testid="news-shell" data-layout={pc ? "desk" : "stack"} data-tab={noesisSearch ? "search" : tab} data-noesis={noesis.data?.state ?? "loading"}>
+        <header className="nn-bar" data-search={searchOpen || draft ? "open" : "closed"} data-testid="news-bar">
+          <div className="nn-title">
+            <h1 className="sr-only">News</h1>
+            <NoesisChip status={noesis.data} />
+          </div>
+          <div className="nn-tools">
+            <button type="button" className="nn-icon" aria-label="取り直す" title="取り直す" onClick={runRefresh} disabled={refresh.isPending}>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className={refresh.isPending ? "nn-spin" : undefined}><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
+            </button>
+            <button type="button" className="nn-icon nn-searchbtn" aria-label="検索を開く" title="検索" aria-expanded={searchOpen} onClick={() => setSearchOpen(true)}>
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+            </button>
+            <Link to="/news/sources" className="nn-icon" aria-label="取得先の管理" title="取得先の管理" data-testid="news-sources-link">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><path d="M4 11a9 9 0 0 1 9 9" /><path d="M4 4a16 16 0 0 1 16 16" /><circle cx="5" cy="19" r="1" /></svg>
+            </Link>
+            <Link to="/settings/news" className="nn-icon" aria-label="設定" title="設定">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" /></svg>
+            </Link>
+          </div>
+          <div className="nn-tabs" role="tablist" aria-label="表示">
+            {tabs.map((id) => (
+              <button key={id} type="button" role="tab" aria-selected={tab === id} aria-pressed={tab === id} onClick={() => pickTab(id)}>
+                {TAB_LABEL[id]}{id === "changes" && conflicts > 0 && <span className="nn-pip" aria-label={`食い違い ${conflicts} 組`}>{conflicts}</span>}
+              </button>
+            ))}
+          </div>
+          <div className="nn-search">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden style={{ flex: "none", color: "var(--cd-ink-3)" }}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>
+            <input type="search" aria-label="アーカイブ全体を検索" value={draft} onChange={(e) => setDraft(e.target.value)} placeholder={semantic ? "意味で探す" : mode === "noesis" ? "Noesis を探す" : "アーカイブ全体を検索"} />
+            <div role="group" aria-label="検索のしかた" className="nn-seg">
+              <button type="button" aria-pressed={mode === "text"} onClick={() => setMode("text")}>全文</button>
+              <button type="button" aria-pressed={semantic} aria-label="意味で探す" onClick={() => setMode("semantic")} title="意味の近さで探します（取り込んだ記事。ニュースのデータベースから消えた古い記事も出ます）">意味</button>
+              {linked && <button type="button" aria-pressed={mode === "noesis"} aria-label="Noesis を探す" onClick={() => setMode("noesis")} title="Noesis の記事・物・出来事を探します（AI アシスタントの noesis_search と同じ道）">Noesis</button>}
+            </div>
+            <button type="button" className="nn-x" aria-label="検索を閉じる" onClick={() => { setSearchOpen(false); setDraft(""); }}>×</button>
+          </div>
+        </header>
+        <NoesisBand status={noesis.data} showOff={false} />
+        {noesisSearch ? (
+          <section>
+            <div className="nn-h"><h2 style={{ fontSize: 15, color: "var(--cd-ink)" }}>{title}</h2></div>
+            <NoesisSearchResults q={q} status={noesis.data} />
+          </section>
+        ) : panel ? (tab === "changes" ? <ChangesPanel status={noesis.data} /> : tab === "topics" ? <TopicsPanel status={noesis.data} /> : <MapPanel status={noesis.data} focusId={focusThing} />) : (
+        <>
+        {pc && showHome ? (
+          /* PC（1360px〜）の今日: 左に紙面（選んだデザインの家）、右の脇に変化の 1 行・ダイジェスト・今週の流れ */
+          <div className="nwd-today" data-testid="news-today-desk">
+            <div className="nwd-main">{paper}</div>
+            <aside className="nwd-side" aria-label="今日のまとめ" data-testid="news-today-side">{side}</aside>
+          </div>
+        ) : <>{side}{paper}</>}
         {/* つないでいないときの案内は下に 1 行（上に後から差し込むと、読み込みの後で画面がずれる） */}
         {showHome && noesis.data?.state === "off" && <div style={{ marginTop: 12 }}><NoesisBand status={noesis.data} showOff /></div>}
         </>

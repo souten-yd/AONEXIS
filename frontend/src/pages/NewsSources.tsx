@@ -8,6 +8,8 @@ import { useAuth, useToasts } from "../stores";
 import { CheckResultView, SiteAdder } from "../features/news/NewsSourceTools";
 import { FeedMaker } from "../features/news/FeedMaker";
 import { PresetPanel } from "../features/news/NewsPresetPanel";
+import { usePc } from "../features/lux/pc";
+import "../features/news/news-desk.css";
 import { INTERVAL_CHOICES, STATE_LABEL, failRate, intervalLabel, stateOf, type SourceState } from "../features/news/sourceUtil";
 
 /** 取得先の管理（/news/sources）。ニュースの取得先（RSS・Atom・一覧の巡回・GitHub・Steam・arXiv・Reddit など）の一覧・実績・通信確認・有効/無効・間隔・追加と削除。
@@ -105,6 +107,7 @@ function Detail({ s, canEdit, def, groupName, onToggle, onInterval, onDelete }: 
 
 export default function NewsSourcesPage() {
   const { data } = useManageList();
+  const pc = usePc();
   const cfg = useNewsSources();
   const save = useSaveNewsSources();
   const { bulk, add } = useManageMutations();
@@ -160,7 +163,7 @@ export default function NewsSourcesPage() {
   const busy = bulk.isPending || add.isPending || save.isPending;
   const allPicked = rows.length > 0 && rows.every((s) => picked.has(s.key));
   return (
-    <div className="mx-auto max-w-6xl space-y-4 p-4" data-testid="news-sources-page">
+    <div className={pc ? "nsd space-y-4" : "mx-auto max-w-6xl space-y-4 p-4"} data-testid="news-sources-page" data-layout={pc ? "wide" : "stack"}>
       <header className="flex flex-wrap items-center justify-between gap-2">
         <div>
           <Link to="/news" className="text-xs text-zinc-500 underline">← ニュースへ戻る</Link>
@@ -172,6 +175,17 @@ export default function NewsSourcesPage() {
         全 {items.length} 件 · 正常 {counts.ok} · 失敗中 {counts.failing} · 止まっている {counts.stalled} · 無効 {counts.disabled} · 未取得 {counts.waiting}。
         間隔は取得先ごとに決められます（既定 {intervalLabel(data.default_interval)}）。{!data.reddit_key && " Reddit は API キー（設定 → API キー）が無いので取得しません。"}
       </p>
+      {pc && (
+        /* PC: 状態ごとの件数を数字で。押すと、その状態だけに絞る（もう一度押すと外す） */
+        <div className="nsd-stats" role="group" aria-label="状態で絞る" data-testid="news-sources-stats">
+          <button type="button" aria-pressed={tab === "list" && status === ""} onClick={() => { setTab("list"); setStatus(""); }}><b>{items.length}</b><span>すべて</span></button>
+          {(["ok", "failing", "stalled", "disabled", "waiting"] as const).map((k) => (
+            <button key={k} type="button" data-state={k} data-zero={counts[k] === 0} aria-pressed={tab === "list" && status === k} onClick={() => { setTab("list"); setStatus(status === k ? "" : k); }}>
+              <b>{counts[k]}</b><span>{STATE_LABEL[k]}</span>
+            </button>
+          ))}
+        </div>
+      )}
       <div role="tablist" aria-label="表示" className="flex gap-1.5">
         {([["list", "取得先の一覧"], ["add", "追加・目録"]] as const).map(([id, label]) => (
           <button key={id} type="button" role="tab" aria-selected={tab === id} onClick={() => setTab(id)} data-testid={`news-tab-${id}`}
@@ -203,7 +217,7 @@ export default function NewsSourcesPage() {
             </div>
           )}
           <p className="text-[11px] text-zinc-400">{rows.length} 件を表示</p>
-          <ul className="space-y-2" data-testid="news-src-list">
+          <ul className={pc ? "nsd-list" : "space-y-2"} data-testid="news-src-list">
             {rows.map((s) => {
               const st = stateOf(s, now);
               const c = checks[s.key];

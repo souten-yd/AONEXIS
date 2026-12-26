@@ -21,7 +21,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("button", { name: "機械を追加" }).click();
     await page.getByRole("switch", { name: "エキスパート" }).first().click();
     const secret = `node-key-${width}-zzzz`;
-    await page.getByLabel("名前").fill(`E2E-${width}`);
+    await page.getByLabel("名前", { exact: true }).fill(`E2E-${width}`);
     await page.getByLabel("宛先（OpenAI 互換）").fill(`http://127.0.0.1:${59000 + (width % 100)}/v1`);
     await page.getByLabel("鍵（Bearer）").fill(secret);
     await page.getByRole("button", { name: "登録して確かめる" }).click();
@@ -57,7 +57,7 @@ for (const width of [1280, 320]) {
     await page.getByRole("switch", { name: "エキスパート" }).first().click();
     await page.getByRole("button", { name: "機械を追加" }).click();
     const name = `WoL-${width}`;
-    await page.getByLabel("名前").fill(name);
+    await page.getByLabel("名前", { exact: true }).fill(name);
     await page.getByLabel("宛先（OpenAI 互換）").fill(`http://127.0.0.1:${58000 + (width % 100)}/v1`);
     await page.getByLabel("鍵（Bearer）").fill("k-wol");
     await page.getByLabel("起こし方").selectOption("wol");

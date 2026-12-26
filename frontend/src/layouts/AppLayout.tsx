@@ -12,6 +12,7 @@ import { useKeyboardViewportFit } from "../hooks/useKeyboardViewportFit";
 import { useUxPrefs } from "../stores/uxPrefs";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 import {
+  IconChevronDown,
   IconDots,
   IconLogout,
   IconMenu,
@@ -250,10 +251,12 @@ export default function AppLayout() {
     setDrawerOpen(false);
     setActionOpen(true);
   };
-  const navPanel = (compact: boolean, onToggle: () => void, toggleLabel: string, expanded: boolean, twoColumn = false) => (
+  const navPanel = (compact: boolean, onToggle: () => void, toggleLabel: string, expanded: boolean, twoColumn = false, rail = false) => (
     <NavPanel
       compact={compact}
       twoColumn={twoColumn}
+      rail={rail}
+      pulse={rail && can("system.view") && !enrollmentPending}
       appName={appName}
       sections={sections}
       userName={user?.display_name ?? ""}
@@ -268,20 +271,18 @@ export default function AppLayout() {
 
   return (
     <ShellContext.Provider value={{ openNav: () => setDrawerOpen(true), navOpen: drawerOpen, extras, headerSlot: ownsTopBar ? null : headerSlot, registerHeader, fullScreen, setFullScreen }}>
-    <div className="flex h-full overflow-hidden">
+    <div className="lx-shell flex h-full overflow-hidden">
       {/* PC: 折りたためるサイドバー（☰ で開閉。状態は端末に覚える） */}
       <aside
         data-shell-sidebar
         data-collapsed={collapsed}
-        className={`hidden shrink-0 border-r border-zinc-200/80 bg-zinc-100/60 transition-[width] duration-200 ease-out motion-reduce:transition-none dark:border-zinc-800/80 dark:bg-zinc-900/60 md:block ${
-          collapsed ? "w-[60px]" : "w-64"
-        }`}
+        className="lx-rail hidden shrink-0 md:block"
       >
-        {navPanel(collapsed, toggleSidebar, collapsed ? "サイドバーを開く" : "サイドバーを閉じる", !collapsed)}
+        {navPanel(collapsed, toggleSidebar, collapsed ? "サイドバーを開く" : "サイドバーを閉じる", !collapsed, false, true)}
       </aside>
 
       {/* メイン */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div className="lx-stage flex min-w-0 flex-1 flex-col" data-fullscreen={fullScreen}>
         {!ownsTopBar && (
           <header data-shell-topbar className={SHELL_TOPBAR_CLASS}>
             <div className="flex h-14 items-center gap-1 px-3 md:px-5">
@@ -418,10 +419,13 @@ export default function AppLayout() {
 
 /** メニューの中身。PC のサイドバーと携帯のドロワーで同じものを使う。
  *  compact は PC で折りたたんだ状態（アイコンだけの細い列）。 */
-function NavPanel({ compact, twoColumn = false, appName, sections, userName, toggleLabel, toggleExpanded, onToggle, onSearch, onAccount }: {
+function NavPanel({ compact, twoColumn = false, rail = false, pulse = false, appName, sections, userName, toggleLabel, toggleExpanded, onToggle, onSearch, onAccount }: {
   compact: boolean;
   /** 携帯のドロワー: 項目を 2 列に並べ、スクロールせずに見渡せるようにする */
   twoColumn?: boolean;
+  /** PC のサイドバー（携帯のドロワーではない）。まとまりを畳める・機械の脈を出す。見た目は styles/lux-aonexis.css の .lx-rail */
+  rail?: boolean;
+  pulse?: boolean;
   appName: string;
   sections: NavSection[];
   userName: string;
@@ -431,7 +435,15 @@ function NavPanel({ compact, twoColumn = false, appName, sections, userName, tog
   onSearch: () => void;
   onAccount: () => void;
 }) {
-  const rowBase = `flex min-h-11 items-center rounded-xl text-sm transition-colors md:min-h-9 ${
+  const [folded, toggleFold] = useFoldedSections();
+  const { pathname } = useLocation();
+  const navRef = useRef<HTMLElement | null>(null);
+  // PC のサイドバー: いまいる所の行が見える位置にあるようにする（項目が多く、下へ流れているとき）
+  useEffect(() => {
+    if (!rail) return;
+    navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.scrollIntoView({ block: "nearest" });
+  }, [rail, pathname, compact]);
+  const rowBase = `lx-nav-row flex min-h-11 items-center rounded-xl text-sm transition-colors md:min-h-9 ${
     compact ? "w-11 justify-center" : twoColumn ? "w-full gap-2 px-2.5" : "w-full gap-3 px-3"
   }`;
   const rowIdle = "text-zinc-600 hover:bg-zinc-200/60 hover:text-zinc-900 dark:text-zinc-400 dark:hover:bg-zinc-800/80 dark:hover:text-zinc-100";
@@ -454,7 +466,7 @@ function NavPanel({ compact, twoColumn = false, appName, sections, userName, tog
           {!compact && (
             <>
               <Logo size={24} className="shrink-0" />
-              <span className="min-w-0 flex-1 truncate text-[15px] font-semibold tracking-tight">{appName}</span>
+              <span className={`min-w-0 flex-1 truncate ${rail ? "lx-wordmark pl-1 uppercase" : "text-[15px] font-semibold tracking-tight"}`}>{appName}</span>
             </>
           )}
         </div>
@@ -468,9 +480,10 @@ function NavPanel({ compact, twoColumn = false, appName, sections, userName, tog
           title="検索・コマンド（Ctrl K）"
           className={compact
             ? `${rowBase} ${rowIdle}`
+            : rail ? "lx-search flex w-full items-center"
             : "flex min-h-11 w-full items-center gap-3 rounded-xl border border-zinc-200 bg-white px-3 text-sm text-zinc-500 transition-colors hover:border-zinc-300 hover:text-zinc-700 dark:border-zinc-800 dark:bg-zinc-950/60 dark:text-zinc-400 dark:hover:border-zinc-700 dark:hover:text-zinc-200 md:min-h-10"}
         >
-          <IconSearch className="shrink-0 text-lg" />
+          <IconSearch className={`shrink-0 ${rail && !compact ? "text-base" : "text-lg"}`} />
           {!compact && (
             <>
               <span className="min-w-0 flex-1 truncate text-left">検索・コマンド</span>
@@ -483,17 +496,27 @@ function NavPanel({ compact, twoColumn = false, appName, sections, userName, tog
       </div>
 
       <nav
+        ref={navRef}
         aria-label="メインナビゲーション"
         className={`min-h-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-contain pb-3 ${compact ? "px-2" : "px-3"}`}
       >
-        {sections.map((section, index) => (
-          <div key={section.id} role="group" aria-label={section.label} data-nav-section={section.id}>
+        {sections.map((section, index) => {
+          const primary = section.id === "pinned";
+          /* 畳めるのは PC の広げたサイドバーの、よく使う以外のまとまり。畳んでも、いまいる所の行だけは残す。 */
+          const foldable = rail && !compact && !primary;
+          const isFolded = foldable && folded.includes(section.id);
+          const here = (to: string) => (to === "/" ? pathname === "/" : pathname === to || pathname.startsWith(`${to}/`));
+          const entries = isFolded ? section.entries.filter((entry) => !entry.external && here(entry.to)) : section.entries;
+          return (
+          <div key={section.id} role="group" aria-label={section.label} data-nav-section={section.id} data-primary={primary ? "" : undefined}>
             {compact
-              ? index > 0 && <div aria-hidden className="mx-2 my-2 border-t border-zinc-200 dark:border-zinc-800" />
-              : <p className="px-3 pb-1 pt-4 text-[11px] font-medium tracking-wide text-zinc-600 dark:text-zinc-400">{section.label}</p>}
+              ? index > 0 && <div aria-hidden className={rail ? "lx-nav-sep" : "mx-2 my-2 border-t border-zinc-200 dark:border-zinc-800"} />
+              : foldable
+                ? <button type="button" className="lx-nav-h" aria-expanded={!isFolded} title={isFolded ? `${section.label}を開く` : `${section.label}を畳む`} onClick={() => toggleFold(section.id)}>{section.label}<IconChevronDown /></button>
+                : <p className={rail ? "lx-nav-h" : "px-3 pb-1 pt-4 text-[11px] font-medium tracking-wide text-zinc-600 dark:text-zinc-400"} data-primary={primary ? "" : undefined}>{section.label}</p>}
             {compact && index === 0 && <div className="h-1" />}
             <ul className={twoColumn ? "grid grid-cols-2 gap-x-1 gap-y-0.5" : "space-y-0.5"}>
-              {section.entries.map((entry) => {
+              {entries.map((entry) => {
                 const Ico = entry.icon;
                 const inner = (
                   <>
@@ -531,11 +554,13 @@ function NavPanel({ compact, twoColumn = false, appName, sections, userName, tog
               })}
             </ul>
           </div>
-        ))}
+          );
+        })}
       </nav>
+      {pulse && <RailPulse compact={compact} />}
 
       {/* 利用者。サインアウトと電源はここから。 */}
-      <div className={`safe-bottom shrink-0 border-t border-zinc-200/80 dark:border-zinc-800/80 ${compact ? "px-2" : "px-3"}`}>
+      <div className={`lx-foot safe-bottom shrink-0 border-t border-zinc-200/80 dark:border-zinc-800/80 ${compact ? "px-2" : "px-3"}`}>
         <button
           type="button"
           onClick={onAccount}
@@ -546,7 +571,7 @@ function NavPanel({ compact, twoColumn = false, appName, sections, userName, tog
             compact ? "w-11 justify-center" : "w-full gap-3 px-2"
           }`}
         >
-          <span aria-hidden className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-accent-600 text-xs font-semibold uppercase text-white">
+          <span aria-hidden className={`grid h-8 w-8 shrink-0 place-items-center rounded-full text-xs font-semibold uppercase ${rail ? "lx-avatar" : "bg-accent-600 text-white"}`}>
             {(userName.trim()[0] ?? "?")}
           </span>
           {!compact && (
@@ -558,6 +583,48 @@ function NavPanel({ compact, twoColumn = false, appName, sections, userName, tog
         </button>
       </div>
     </div>
+  );
+}
+
+const FOLD_KEY = "cd-nav-folded";
+/** 畳んだまとまり（PC のサイドバー）。この端末に覚える。 */
+function useFoldedSections(): [string[], (id: string) => void] {
+  const [folded, setFolded] = useState<string[]>(() => {
+    try {
+      const value = JSON.parse(localStorage.getItem(FOLD_KEY) ?? "[]");
+      return Array.isArray(value) ? value.filter((v) => typeof v === "string") : [];
+    } catch {
+      return [];
+    }
+  });
+  const toggle = (id: string) => setFolded((prev) => {
+    const next = prev.includes(id) ? prev.filter((v) => v !== id) : [...prev, id];
+    try { localStorage.setItem(FOLD_KEY, JSON.stringify(next)); } catch { /* 保存できなくても、この場の開閉は効く */ }
+    return next;
+  });
+  return [folded, toggle];
+}
+
+/** 機械の脈: サイドバーの下に、GPU の使用率・温度・消費電力を 1 行で（どの画面にいても機械の今が分かる）。
+ *  値は殻がすでに受けているメトリクスの流れだけ（新しい取得は無い）。押すと System へ。 */
+function RailPulse({ compact }: { compact: boolean }) {
+  const gpu = useMetrics((s) => s.latest?.gpu);
+  const power = useMetrics((s) => s.latest?.power);
+  const live = useMetrics((s) => s.status === "live");
+  const pct = gpu?.utilization_percent;
+  const watts = power ? (power.available && power.output_power_w != null ? power.output_power_w : power.total_watts_estimated) : null;
+  const tone = !live ? "warn" : pct != null && pct >= 15 ? "busy" : "ok";
+  // 読めない値は区切りごと出さない（Mac は温度と電力が読めない）
+  const rest = [gpu?.temperature_c != null ? `${Math.round(gpu.temperature_c)}°C` : null, watts != null ? `${Math.round(watts)} W` : null].filter(Boolean).join(" · ");
+  const text = [pct != null ? `GPU ${Math.round(pct)}%` : "", rest].filter(Boolean).join(" · ");
+  const label = live ? `機械の今: ${text || "計測なし"}` : "機械の今: 接続中";
+  return (
+    <NavLink to="/system" className="lx-pulse shrink-0" title={label} aria-label={label} data-rail-pulse>
+      <i data-tone={tone} />
+      {!compact && (live
+        ? <span>{pct != null && <b>GPU {Math.round(pct)}%</b>}{rest && (pct != null ? ` · ${rest}` : rest)}{!text && "計測なし"}</span>
+        : <span>接続中</span>)}
+    </NavLink>
   );
 }
 

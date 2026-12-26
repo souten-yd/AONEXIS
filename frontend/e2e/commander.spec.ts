@@ -849,7 +849,7 @@ test("設定: AI の CLI（Nexarch）の分類に 3 つの CLI が出る（320px
   await page.setViewportSize({ width: 320, height: 900 });
   await establishSession(page, context);
   await page.goto("/settings/features");
-  await expect(page.getByText("AI の CLI（Nexarch）", { exact: false }).first()).toBeVisible();
+  await expect(page.getByText("AI の CLI（Nexarch）", { exact: false }).first()).toBeVisible({ timeout: 20_000 });      // 初回だけ GitHub への確認が乗る
   for (const id of ["claude-code", "codex-cli", "gemini-cli"]) {
     await expect(page.locator(`#feature-${id}`)).toBeVisible();
   }
