@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6653 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6658 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -236,7 +236,7 @@
 
 ### backend/tests/test_addon_health.py
 
-目的: 目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。 評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。お休み中の異常は、明けてもまだ続いているときに 1 度だけ届ける。 対象: feature:addons, file:backend/app/addons
+目的: 目的: Add-on の健康確認が、失敗の閾値・復帰・リダイレクト・過大な応答・未承認の origin を扱い間違えないこと。 評価: 失敗が閾値を超えると利用不可になり、復帰する。degraded は健全 2 回で解ける。無効な Add-on は確認しない。リダイレクト・過大な応答・未承認の origin は失敗にする。異常が続いたときだけ 1 度知らせ、ホームに出し、治れば消える。準備待ちは知らせない。お休み中の異常は、明けてもまだ続いているときに 1 度だけ届ける。役目が止まった異常は、お休み中でも起こすかを AI に聞き、答えられない・長引くときは起こす。 対象: feature:addons, file:backend/app/addons
 
 - `test_health_failure_threshold_and_unavailable_recovery`
 - `test_degraded_requires_two_healthy_checks_to_clear`
@@ -244,6 +244,10 @@
 - `test_health_poll_skips_disabled_addons`
 - `test_lasting_trouble_is_told_once_and_leaves_home_when_healed` — 3 分続いた異常だけを 1 度知らせる。準備待ち（モデルの未導入など）と一瞬の切断では鳴らさない。
 - `test_trouble_at_night_is_told_in_the_morning_unless_healed` — 目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
+- `test_at_night_the_ai_decides_whether_to_wake` — 目的: 夜に役目が止まったとき、AI の答えどおりに、起こす・10 分後に聞き直すこと。治れば聞かないこと。
+- `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
+- `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
+- `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
 
 ### backend/tests/test_addon_navigation_icon.py
 
@@ -606,6 +610,7 @@
 - `test_github_skill_and_link`
 - `test_nexarch_closed_team`
 - `test_workflow_api_for_admin_only`
+- `test_a_slow_gh_is_left_to_finish` — gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。
 
 ### backend/tests/test_assistant_image_sources.py
 
@@ -6327,7 +6332,7 @@
 - `test_a_locked_keyring_never_shows_it_to_someone_else`
 - `test_changing_the_account_looks_again`
 - `test_no_answer_at_all_is_reported_without_asking_again`
-- `test_only_a_silent_gh_counts_as_a_locked_keyring` — gh が無い・断られたは「返らない」に数えない（数えると、gh を入れた直後も休んだままになる）。
+- `test_a_slow_gh_is_left_to_finish` — gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。
 
 ### backend/tests/test_project_lab.py
 
@@ -11271,7 +11276,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 793・試験 7294・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
+- 試験ファイル 793・試験 7299・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 423）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

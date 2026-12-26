@@ -6,6 +6,9 @@
 from __future__ import annotations
 
 import json
+import threading
+import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -132,77 +135,86 @@ def test_the_list_and_the_install_door_agree(gh, admin_client):
     assert listed["hidden-deck"]["installed"] is False and "t0ken" not in json.dumps(listed)
 
 
-def _locked_keyring(gh, monkeypatch, *, active):
-    """鍵束がロックされた PC。名指しで尋ねると返らず、名指ししなければ gh の設定の値（active）が返る。"""
-    asked = []
+@pytest.fixture
+def locked(gh, monkeypatch):
+    """鍵束がロックされた PC。名指しで尋ねると返らず、名指ししなければ gh の設定の値（locked.active）が返る。"""
+    state = SimpleNamespace(active="t0ken", asked=[], opened=threading.Event())
 
     def run(args, *, token="", stdout=None, timeout=30):
         if args[:2] == ["auth", "token"]:
-            asked.append(("--user" in args, timeout))
-            if "--user" in args or active is None:
-                raise pc.GhTimeout("返りません")
-            return active.encode() + b"\n"
+            state.asked.append(("--user" in args, timeout))
+            if "--user" in args or state.active is None:
+                state.opened.wait(20)
+            return (state.active or gh.token).encode() + b"\n"
         return gh(args, token=token, stdout=stdout, timeout=timeout)
 
     monkeypatch.setattr(pc, "_gh", run)
-    return asked
+    monkeypatch.setattr(pc, "KEYRING_WAIT", 0.5)
+    yield state
+    state.opened.set()
 
 
-def test_a_locked_keyring_does_not_hold_up_the_list(gh, monkeypatch):
+def test_a_locked_keyring_does_not_hold_up_the_list(locked, monkeypatch):
     """2026-12-26、鍵束がロックされた PC で gh が解錠を待ち続け、オプション機能の一覧が毎回 30 秒返らなかった。"""
-    asked = _locked_keyring(gh, monkeypatch, active="t0ken")
     registry.sync_private()
     assert "hidden-deck" in registry.KNOWN_FEATURES, "今選ばれているアカウントが所有者なら出る"
-    assert all(wait <= 2 for _, wait in asked)
+    started = time.monotonic()
     registry.sync_private()
-    assert [named for named, _ in asked] == [True, False, False], "返らない尋ね方は、しばらく繰り返さない"
+    assert time.monotonic() - started < 0.4, "返らないと分かった後は、待たない"
+    assert [named for named, _ in locked.asked] == [True, False, False], "待たせている間は、同じ尋ね方を重ねない"
     assert "代えて" in pc.keyring_problem()
+    assert all(limit is None for _, limit in locked.asked), "トークンの入れ替えの途中で止めると、ログインを失う"
+    # 遅れて返った答えは、しばらく使い回す（尋ね直すと、また待たされる）
+    locked.opened.set()
+    assert pc._asking[("--user", pc.OWNER)].done.wait(5)
+    assert pc._token() == "t0ken" and len(locked.asked) == 3 and "秒かかりました" in pc.keyring_problem()
+    monkeypatch.setattr(pc, "LATE_TTL", 0)
+    assert pc.keyring_problem() == "" and pc._token() == "t0ken" and len(locked.asked) == 4, "期限が来たら尋ね直す"
+    assert pc.keyring_problem() == ""
 
 
-def test_a_locked_keyring_never_shows_it_to_someone_else(gh, monkeypatch):
+def test_a_locked_keyring_never_shows_it_to_someone_else(gh, locked):
     gh.login = "someone"
-    _locked_keyring(gh, monkeypatch, active="t0ken")
     registry.sync_private()
     assert "hidden-deck" not in registry.KNOWN_FEATURES
 
 
-def test_changing_the_account_looks_again(gh, monkeypatch):
-    _locked_keyring(gh, monkeypatch, active="t0ken")
+def test_changing_the_account_looks_again(gh, locked):
     registry.sync_private()
     assert "hidden-deck" in registry.KNOWN_FEATURES
     # 目録の使い回しの間に、別のアカウントへ切り替わった
-    gh.login, gh.token = "someone", "other"
-    _locked_keyring(gh, monkeypatch, active="other")
+    gh.login, gh.token, locked.active = "someone", "other", "other"
     registry.sync_private()
     assert "hidden-deck" not in registry.KNOWN_FEATURES
 
 
-def test_no_answer_at_all_is_reported_without_asking_again(gh, monkeypatch):
-    asked = _locked_keyring(gh, monkeypatch, active=None)
+def test_no_answer_at_all_is_reported_without_asking_again(locked):
+    locked.active = None
     assert pc.visible() == {} and pc.visible() == {}
-    assert len(asked) == 2 and "確かめられません" in pc.keyring_problem()
+    assert len(locked.asked) == 2 and "確かめられません" in pc.keyring_problem()
     from app.diagnostics import selftest
 
     level, text = selftest._gh_login()
     assert level == "warn" and "鍵束" in text and "t0ken" not in text
-    pc._stuck.clear()
+    pc._asking.clear()
     assert selftest._gh_login()[0] is True
 
 
-def test_only_a_silent_gh_counts_as_a_locked_keyring(monkeypatch):
-    """gh が無い・断られたは「返らない」に数えない（数えると、gh を入れた直後も休んだままになる）。"""
+def test_a_slow_gh_is_left_to_finish(tmp_path, monkeypatch):
+    """gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。
+    画面は待たせずに、gh は最後まで動かす。gh が無いだけのときは「返らない」に数えない。"""
     import importlib.util
 
     spec = importlib.util.find_spec("app.features.private_catalog")
     real = importlib.util.module_from_spec(spec)      # conftest が _gh を止めているので、別に読み込んだ本物で確かめる
     spec.loader.exec_module(real)
-
-    def fail(error):
-        def run(*args, **kwargs):
-            raise error
-        monkeypatch.setattr(real.subprocess, "run", run)
-
-    fail(FileNotFoundError("gh"))
+    monkeypatch.setenv("PATH", str(tmp_path), prepend=False)
     assert real._token() == "" and real.keyring_problem() == ""
-    fail(real.subprocess.TimeoutExpired("gh", 5))
-    assert real._token() == "" and "確かめられません" in real.keyring_problem()
+
+    fake = tmp_path / "gh"
+    fake.write_text(f"#!/bin/sh\necho start >> {tmp_path}/log\n/bin/sleep 1.5\necho saved >> {tmp_path}/log\necho new-token\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(real, "KEYRING_WAIT", 0.3)
+    assert real._ask_token() is None and real._ask_token() is None
+    assert real._asking[()].done.wait(10) and real._ask_token() == "new-token"
+    assert (tmp_path / "log").read_text().split() == ["start", "saved"], "途中で止めず、重ねて動かさない"

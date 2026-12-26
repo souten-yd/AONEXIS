@@ -629,7 +629,7 @@ def _gh_login():
     from app.features import private_catalog
 
     if problem := private_catalog.keyring_problem():
-        return "warn", (f"この PC の鍵束（GNOME Keyring など）がロックされていて、gh が GitHub のログインを返しません。{problem}。"
+        return "warn", (f"この PC の鍵束（GNOME Keyring など）がロックされていて、gh が GitHub のログインをすぐに返しません。{problem}。"
                         "PC の画面でログインして鍵束を開けると直ります（非公開の Add-on の確認だけに使います）")
     return True, "直近の問い合わせで、返らなかったものはありません"
 
