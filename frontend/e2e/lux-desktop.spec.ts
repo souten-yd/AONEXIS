@@ -154,7 +154,7 @@ test("Knowledge: 1360px〜 は一覧＋詳細（選ばないときは書庫の�
   await expect(page).toHaveURL(/doc=/);
   await expect(list.getByRole("button").first(), "一覧は残り、選んだ行に印").toHaveAttribute("aria-current", "true");
   await expect(overview).toHaveCount(0);
-  await expect(page.getByTestId("knowledge-detail").getByRole("button", { name: /一覧|戻る/ }).first()).toBeVisible();
+  await expect(page.getByTestId("knowledge-detail").getByRole("button", { name: "閉じる", exact: true })).toBeVisible();   // 2 列のときは「一覧へ」でなく「閉じる」
   expect(await noOverflow(page)).toBe(true);
   await page.waitForTimeout(600);
   await shot(page, "knowledge-1920-split-doc");
