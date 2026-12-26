@@ -8,7 +8,7 @@
 // 対象: file:frontend/src/features/lux/kit.tsx, feature:apps, feature:files, feature:github, feature:logs, feature:remote, feature:workflows, feature:news
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
-import { mockApps, mockGitHub, mockRemote } from "./support/lux-b-mock";
+import { demoLogLines, mockApps, mockGitHub, mockRemote } from "./support/lux-b-mock";
 
 const SHOTS = process.env.SHOTS_DIR;
 const shot = async (page: Page, name: string) => { if (SHOTS) { await page.waitForTimeout(450); await page.screenshot({ path: `${SHOTS}/${name}.jpg`, type: "jpeg", quality: 84 }); } };
@@ -148,4 +148,30 @@ test("Remote: 一覧＋詳細（選ばないときはリモートの今・要対
   await page.goto("/remote");
   await expect(page.getByTestId("remote-empty").getByRole("button", { name: "接続を追加" })).toBeVisible();
   await shot(page, "remote-1920-empty");
+});
+
+test("Logs: 左にアプリ・右にログ（選ばないときはログの今・重さで絞れる・ログソースは残る）。1280px は前のまま", async ({ page }) => {
+  await mockApps(page);
+  await page.routeWebSocket(/\/apps\/\d+\/logs\/stream/, (ws) => { ws.send(JSON.stringify({ type: "initial", lines: demoLogLines() })); });
+  await pc(page, 1920, 1080);
+  await page.goto("/logs");
+  await expect(page.getByTestId("logs-page")).toHaveAttribute("data-layout", "split");
+  await expect(page.getByTestId("logs-overview")).toContainText("3件のアプリが、いま書いています");
+  await expect(page.getByTestId("logs-apps").getByRole("button")).toHaveCount(5);      // リンクだけのアプリは出さない
+  expect(await fills(page, "logs-detail")).toBeGreaterThan(0.55);
+  await shot(page, "logs-1920-overview");
+  await page.getByTestId("logs-apps").getByRole("button", { name: /見本の Web サーバー/ }).click();
+  await expect(page).toHaveURL(/app=1/);
+  const log = page.getByRole("log", { name: "アプリログ" });
+  await expect(log).toContainText("server started");
+  await expect(page.getByLabel("ログソース")).toHaveValue("stdout");
+  for (const [w, h] of SIZES) { await page.setViewportSize({ width: w, height: h }); expect(await noOverflow(page)).toBe(true); await shot(page, `logs-${w}-stream`); }
+  await page.getByRole("button", { name: /^エラー/ }).click();
+  await expect(log).toContainText("upstream timeout");
+  await expect(log).not.toContainText("server started");
+  await expect(page.getByTestId("logs-detail")).toContainText("40 行");
+  await shot(page, "logs-2560-errors");
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await expect(page.getByLabel("アプリを選択")).toHaveValue("1");
+  await expect(page.getByTestId("logs-page")).toHaveCount(0);
 });
