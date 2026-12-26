@@ -109,6 +109,7 @@ def test_ordinary_pdf_upload_keeps_ordinary_identity(env,monkeypatch,tmp_path):
     params=ingest_resume.pdf_params(collection="fixture-old",path=path,upload_id=uid,user_id=user.id,
                                     title="Synthetic ordinary",describe_figures=False,quality=None,exclusive=False)
     assert "url_origin" not in params
+    ingest_resume._bind_pdf_resume(params,job,None)
     result=asyncio.run(ingest_resume.pdf_runner(params)(job))
     assert result["pdf"]["source_sha256"]
     rows=store.list_documents("fixture-old")

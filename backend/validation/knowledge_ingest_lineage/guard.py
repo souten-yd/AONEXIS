@@ -193,7 +193,7 @@ finally:
     Path.read_text = _read_text
 
 files = [str(HERE / name) for name in (
-    "test_asset_lineage.py", "test_url_lineage.py", "test_prework.py", "test_origin_scope.py",
+    "test_asset_lineage.py", "test_url_lineage.py", "test_prework.py", "test_origin_scope.py", "test_pdf_resume_scope.py",
 )]
 files += [
     "tests/test_knowledge_url_origin.py",

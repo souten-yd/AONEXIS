@@ -43,7 +43,7 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
     if path.suffix.lower() == ".epub":
         if ref.kind != "book":
             raise store.KnowledgeError("EPUB は種類が「本」の資料集へ取り込んでください")
-        return await _with_front(ref, await ingest.ingest_epub(collection, path, title=title, admission=await admitted("book"), job=job), job)
+        return await _with_front(ref, await ingest.ingest_epub(collection, path, title=title, admission=await admitted("book"), job=job, expected_source_sha=origin.get("expected_source_sha", "")), job)
     if ref.kind == "paper":
         hint = license_hint if license_hint is not None else await asyncio.to_thread(_license_hint, path)
         adm = await admitted("paper", license_hint=hint)

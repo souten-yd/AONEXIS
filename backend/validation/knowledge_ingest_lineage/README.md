@@ -24,7 +24,7 @@ only intended source data.
 
 ## Scope and isolation
 
-- Four validation modules exercise actual application intake/storage, policy and
+- Five validation modules exercise actual application intake/storage, policy and
   current DB-backed actor paths against synthetic bytes, local fixture SQLite
   databases and temporary file trees. They cover delayed original/layout
   publication and replacement, policy/scope/cancellation/owner changes, prior
@@ -34,7 +34,9 @@ only intended source data.
 - All network transport, PDF decoder/model calls and job progress callbacks
   on these paths are inert synthetic boundaries. EPUB runs the existing ZIP
   parser on generated test bytes. The public origin fixture uses reserved
-  `.invalid` names and never contacts them; no real model or job is launched.
+  `.invalid` names and never contacts them; no real model or live job is launched. The new resume fixtures exercise an
+  actual in-process Job queue and SQLite records in the disposable workspace;
+  restart is logical (memory and relevant caches cleared), not an OS process restart.
 - Existing isolated product tests are also selected explicitly:
   `test_knowledge_url_origin.py`, `test_knowledge_store.py`, one pure EPUB
   parser test in `test_reader_harness.py`, `test_policy_sheet.py`, and
@@ -65,12 +67,30 @@ only intended source data.
 - The URL entry's `rag.ingest_url` job is not registered as resumable.
   The sealed URL handoff requires the same active job, actor/scope and
   current upload proof; a missing URL origin or runtime scope fails closed.
-  The ordinary PDF job remains a separate existing path and can recreate
-  current authority after restart. It does **not** persist the complete
-  prior actor/collection/source incarnation needed for an immutable resume
-  proof. This harness does not exercise the ordinary startup resume suite
-  (which has real app fixtures and time-unbounded async waits) and does not
-  claim to repair it.
+  The ordinary PDF/EPUB candidate captures a collection incarnation, policy
+  epoch and current authenticated account fingerprint before queuing, plus
+  the SHA-256 of the selected source. The core Job service binds these
+  parameters and other inputs to the original Job ID with a local HMAC,
+  then checks the predecessor's persisted owner, kind and interrupted
+  status and original seal before binding a successor. Current scope and
+  source SHA are rechecked before register. Legacy unsigned resumes and
+  forged records intentionally fail closed; the user must select the
+  original again. Ordinary stale source/scope failures retain their upload
+  until normal cleanup; they do not publish a document. The fixture verifies
+  both automatic and manual restart paths, queued changes and valid non-URL
+  PDF/EPUB identity. The ordinary backend's startup resume tests and actual
+  PDF decoder are not run by this harness.
+- The standard-registration resume path is intentionally NOT changed.
+  The new binder does not provide atomic consumption of the old record
+  and creation of its successor; restored or copied records after a crash,
+  replay during restart windows, simultaneous ownership of one upload,
+  expiry/manual-resume retention and cleanup authorization remain separate
+  lifecycle gates. Legacy records are closed by startup's existing error
+  handling; the staged upload may be swept later under existing policy.
+  There is no new expiry policy and no migration of unauthenticated records.
+- File digest checks do not guarantee immutable paths across every PDF
+  renderer/layout/profile invocation. Source/asset snapshot semantics and
+  full ordinary regression/CI remain required before release.
 - The current main-user DB authorization and Knowledge shard transaction
   are not a common atomic transaction. Role/owner ABA, in-flight
   fetch/decode/model/blob writes, external file changes, whole-store restore,

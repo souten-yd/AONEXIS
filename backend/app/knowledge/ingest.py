@@ -152,7 +152,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
     data = await asyncio.to_thread(Path(path).read_bytes)
     sha = hashlib.sha256(data).hexdigest()
     if expected_source_sha and sha != expected_source_sha:
-        raise store.KnowledgeError("URL の原本が変わりました")
+        raise store.KnowledgeError("取り込む原本が変わりました")
     ckpt = data_dir() / "tmp" / "pdf-ingest" / sha[:24]       # 塊ごとの途中結果（再開用。取り込みが済んだら消す）
     stage_meta: dict = {}
     t_text = time.monotonic()
@@ -507,7 +507,7 @@ async def ingest_text(collection: str, text: str, *, title: str = "", source: st
 
 
 async def ingest_epub(collection: str, path: Path, *, title: str = "", admission: intake.Admission | None = None,
-                      meta: dict | None = None, job=None, force: bool = False) -> dict:
+                      meta: dict | None = None, job=None, force: bool = False, expected_source_sha: str = "") -> dict:
     """EPUB を取り込む（標準ライブラリの zipfile＋HTML の文字抜き。reader/book.py）。章（spine の文書）ごとに断片を分け、章の題を locator に持つ。
     扱いは入口の方針（admission。既定は reader/register.py が本として渡す）に従う。図・表の VLM はなし（文字だけ）。"""
     from app.knowledge.reader import book
@@ -520,6 +520,8 @@ async def ingest_epub(collection: str, path: Path, *, title: str = "", admission
     _progress(job, "EPUB を読んでいます", 0, 3)
     data = await asyncio.to_thread(Path(path).read_bytes)
     sha = hashlib.sha256(data).hexdigest()
+    if expected_source_sha and sha != expected_source_sha:
+        raise store.KnowledgeError("取り込む原本が変わりました")
     t0 = time.monotonic()
     parsed = await asyncio.to_thread(book.read_epub, io.BytesIO(data))
     await asyncio.to_thread(stage_check)
