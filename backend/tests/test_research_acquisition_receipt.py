@@ -215,3 +215,62 @@ def test_explicit_authority_version_delivery_not_metadata_edition(monkeypatch, t
     assert (delivery.version if delivery else None) == expected
     if expected:
         assert delivery.authority == "arxiv.org" and delivery.identifier == "1706.03762"
+
+
+@pytest.mark.parametrize("first_chars,usable", [(10, True), (350, True), (10, False), (600, True)])
+def test_paper_short_success_does_not_hide_later_body(monkeypatch, first_chars, usable):
+    """Native route, real collector/acquisition receipts: no extra search or target budget."""
+    acquire = cr._page_acquisition
+    stub(monkeypatch)
+    monkeypatch.setattr(cr, "_page_acquisition", acquire)
+    answered_by(monkeypatch, FakeLlm(outline={"kinds": ["academic"]}, verdict=lambda claim: "N"))
+    pay_no_attention_to_vectors(monkeypatch)
+    addresses = [f"https://archive.test/{i}" for i in range(4)]
+    opened, gathers = [], []
+    class Observe(rg.Gatherer):
+        async def __aenter__(self):
+            gathers.append(self)
+            return await super().__aenter__()
+    monkeypatch.setattr(rg, "Gatherer", Observe)
+    def transport(request):
+        url = str(request.url)
+        opened.append(url)
+        if url == addresses[0]:
+            return httpx.Response(200, content=b"a"*first_chars, headers={"Content-Type":"text/plain"})
+        if url == addresses[1]:
+            return httpx.Response(503, text="synthetic unavailable")
+        if url == addresses[2]:
+            return httpx.Response(200, content=b"b"*(1000 if usable else 20), headers={"Content-Type":"text/plain"})
+        raise AssertionError("Fourth target must never be contacted")
+    async def check(*a, **kw): return True, ""
+    async def no_api(*a, **kw): return None
+    async def search(provider, query, limit, **kwargs):
+        return [{"title":"Synthetic evidence research", "url":"https://publisher.test/paper", "snippet":"x"*400,
+                 "meta":{"oa_urls":addresses,"doi":"10.5555/synthetic"}}]
+    monkeypatch.setattr(egress,"guarded_client",lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(transport)))
+    monkeypatch.setattr(robots,"check",check)
+    monkeypatch.setattr(data_api,"fetch",no_api)
+    monkeypatch.setattr(cr.ext,"search",search)
+    result = asyncio.run(cr._deep_search(cr.SearchBody(
+        query="Synthetic evidence research", mode="deep", base_url="http://127.0.0.1:9/v1", model="synthetic",
+        source_types=["academic"], level="thorough", max_rounds=1, max_search_calls=1,
+        plan_override=dict(objective="Synthetic evidence research", sub_questions=["evidence one", "evidence two"],
+                           search_queries=["evidence alpha", "evidence beta"], source_types=["academic"]),
+    )))
+    gather, = gathers
+    source, = gather.sources
+    key = source["key"]
+    expect_first = first_chars > 400
+    assert opened == addresses[:(1 if expect_first else 3)]
+    assert len(gather._fetch_attempts[key]) == len(opened)
+    assert len(gather.searches) <= 1
+    assert gather.rounds[0].pages == int(usable)
+    if usable:
+        b = (b"a"*first_chars) if expect_first else (b"b"*1000)
+        receipt=gather._admitted_bodies[key]
+        assert receipt.requested_url == addresses[0 if expect_first else 2]
+        assert receipt.entity_sha256 == hashlib.sha256(b).hexdigest()
+        assert gather.texts[key] == b.decode()
+    else:
+        assert key not in gather._admitted_bodies and key not in gather.texts
+        assert source.get("fulltext_from") is None

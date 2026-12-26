@@ -344,6 +344,10 @@ class Gatherer:
         urls = _targets(source)
         if not urls and self.resolve:
             urls = [u for u in await self.resolve(_doi(source)) if u.startswith(("http://", "https://"))][:3]
+        # A nonempty landing page is not necessarily an admissible paper body.
+        # Continue within the existing three-target cap until there is a text
+        # collect() could actually adopt. Retain an earlier short success if
+        # no alternate succeeds, rather than misreporting its fetch as failed.
         for url in urls:
             try:
                 result = await self.fetch(url, FETCH_CHARS)
@@ -351,19 +355,23 @@ class Gatherer:
                     read.attempts.append(result.attempt)
                     if result.error is not None:
                         read.error = result.error
-                    if result.text:
+                    if result.text and len(result.text) > len(read.text):
                         read.text, read.body, read.error = result.text, result.attempt, None
-                        break
                 elif result:
                     # Legacy string callbacks remain usable without asserting fetch identity.
                     read.attempts.append(Attempt(url, "unverified_text", chars=len(result)))
-                    read.text, read.error = result, None
-                    break
+                    if len(result) > len(read.text):
+                        read.text, read.body, read.error = result, None, None
                 else:
                     read.attempts.append(Attempt(url, "unavailable"))
             except Exception as exc:  # noqa: BLE001  次の版へ。全部だめなら最後の失敗を返す
                 read.attempts.append(Attempt(url, type(exc).__name__))
                 read.error = exc
+            if read.text and (source["kind"] != "paper" or
+                              (len(read.text) >= PAGE_CHARS and len(read.text) > len(source["snippet"]))):
+                break
+        if read.text:
+            read.error = None
         return read
 
 

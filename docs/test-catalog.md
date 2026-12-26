@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 555 ファイル、6665 テスト（目的の未記入 7 ファイル）
+- backend: 555 ファイル、6666 テスト（目的の未記入 7 ファイル）
 - E2E: 240 spec、641 テスト
 
 ## backend（backend/tests）
@@ -6794,6 +6794,7 @@
 - `test_html_extraction_paths_do_not_mix_browser_and_static_hash`
 - `test_blocked_actual_http_response_records_only_headers_not_body_proof`
 - `test_explicit_authority_version_delivery_not_metadata_edition`
+- `test_paper_short_success_does_not_hide_later_body` — Native route, real collector/acquisition receipts: no extra search or target budget.
 
 ### backend/tests/test_research_arrange.py
 
@@ -11293,7 +11294,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 795・試験 7306・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 427）
+- 試験ファイル 795・試験 7307・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 427）
 - 対象が消えた試験（統廃合の候補）: 210 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
