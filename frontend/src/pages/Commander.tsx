@@ -16,7 +16,11 @@ import { PageHeader } from "../components/PageHeader";
 import { ConsoleRow, ConsoleTile } from "../features/commander/ConsoleTile";
 import { TeamView } from "../features/commander/TeamView";
 import { ControlRoom } from "../features/commander/ControlRoom";
-import { ConsoleEmpty, ConsoleSide } from "../features/commander/ConsoleSide";
+// PC（1360px〜）だけの脇の列と空の姿。最初に読む JS を増やさないよう、広い画面のときだけ後から読む
+const ConsoleSideLazy = lazy(() => import("../features/commander/ConsoleSide").then((m) => ({ default: m.ConsoleSide })));
+const ConsoleEmptyLazy = lazy(() => import("../features/commander/ConsoleSide").then((m) => ({ default: m.ConsoleEmpty })));
+function ConsoleSide(props: React.ComponentProps<typeof ConsoleSideLazy>) { return useMediaQuery("(min-width: 1360px)") ? <Suspense fallback={null}><ConsoleSideLazy {...props} /></Suspense> : null; }
+function ConsoleEmpty(props: React.ComponentProps<typeof ConsoleEmptyLazy>) { return useMediaQuery("(min-width: 1360px)") ? <Suspense fallback={null}><ConsoleEmptyLazy {...props} /></Suspense> : null; }
 import { setNexarchRoom, useNexarchRoom } from "../features/commander/roomFlag";
 import { NexarchSettings } from "../features/commander/NexarchSettings";
 import { NewConsoleSheet } from "../features/commander/NewConsoleSheet";

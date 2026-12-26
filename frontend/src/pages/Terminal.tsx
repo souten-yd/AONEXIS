@@ -1,5 +1,10 @@
 import { lazy, Suspense, useState } from "react";
-import { TerminalEmpty, TerminalSide } from "../features/terminal/TerminalSide";
+import { useMediaQuery } from "../hooks/useMediaQuery";
+// PC（1360px〜）だけの脇の列と空の姿。最初に読む JS を増やさないよう、広い画面のときだけ後から読む
+const TerminalSideLazy = lazy(() => import("../features/terminal/TerminalSide").then((m) => ({ default: m.TerminalSide })));
+const TerminalEmptyLazy = lazy(() => import("../features/terminal/TerminalSide").then((m) => ({ default: m.TerminalEmpty })));
+function TerminalSide(props: React.ComponentProps<typeof TerminalSideLazy>) { return useMediaQuery("(min-width: 1360px)") ? <Suspense fallback={null}><TerminalSideLazy {...props} /></Suspense> : null; }
+function TerminalEmpty(props: React.ComponentProps<typeof TerminalEmptyLazy>) { return useMediaQuery("(min-width: 1360px)") ? <Suspense fallback={null}><TerminalEmptyLazy {...props} /></Suspense> : null; }
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../api/client";
