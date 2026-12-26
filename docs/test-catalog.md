@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6663 テスト（目的の未記入 7 ファイル）
+- backend: 553 ファイル、6664 テスト（目的の未記入 7 ファイル）
 - E2E: 247 spec、688 テスト
 
 ## backend（backend/tests）
@@ -4646,6 +4646,7 @@
 
 - `test_mapped_model_files_count_as_used_but_idle_cache_does_not`
 - `test_falls_back_to_psutil_when_meminfo_is_unreadable`
+- `test_mac_amount_and_percent_use_the_same_count` — 目的: Mac で、メモリの量と割合が同じ数え方（総量 − 使える残り）になること。
 
 ### backend/tests/test_metrics_history.py
 
@@ -11363,8 +11364,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 800・試験 7351・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 420）
-- 対象が消えた試験（統廃合の候補）: 214 件
+- 試験ファイル 800・試験 7352・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 419）
+- 対象が消えた試験（統廃合の候補）: 216 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11443,6 +11444,8 @@
   - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
   - `backend/tests/test_macos_self_update.py`: `macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）

@@ -44,3 +44,20 @@ def test_falls_back_to_psutil_when_meminfo_is_unreadable(monkeypatch, tmp_path):
     monkeypatch.setattr(collector, "host", linux.LinuxPlatform())
     result = collector.net_memory(SimpleNamespace(total=10, used=5, percent=1.0))
     assert result["used"] == 5 and result["percent"] == 1.0 and result["mapped_files"] is None
+
+
+def test_mac_amount_and_percent_use_the_same_count(monkeypatch):
+    """目的: Mac で、メモリの量と割合が同じ数え方（総量 − 使える残り）になること。
+    根拠: 2026-12-26 Mac のホームで「74%」の横に「10 / 32 GB」と出ていた（psutil の used は、Mac では圧縮した分などを含まない）。
+    対象: feature:monitoring, file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。"""
+    import psutil
+
+    from app.monitoring import collector
+    from app.platforms import macos
+
+    ram = SimpleNamespace(total=32 * 2**30, available=8 * 2**30, used=10 * 2**30, percent=75.0)
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: ram)
+    monkeypatch.setattr(collector, "host", macos.MacPlatform())
+    result = collector.net_memory(ram)
+    assert result["used"] == result["used_by_programs"] == 24 * 2**30
+    assert result["percent"] == 75.0 == 100 * result["used"] / result["total"]

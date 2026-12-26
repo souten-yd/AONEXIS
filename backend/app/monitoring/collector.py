@@ -35,7 +35,7 @@ def net_memory(mem) -> dict[str, Any]:
     """
     detail = host.memory_breakdown()
     if detail:
-        return {**detail, "used_by_programs": mem.used}
+        return {"used_by_programs": mem.used, **detail}
     return {"total": mem.total, "used": mem.used, "percent": mem.percent, "used_by_programs": mem.used,
             "mapped_files": None, "idle_cache": None, "reserved": 0}
 
