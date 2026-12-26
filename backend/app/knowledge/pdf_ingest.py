@@ -23,6 +23,7 @@ import time
 import shutil
 import tempfile
 from dataclasses import dataclass, field
+from contextlib import contextmanager
 from pathlib import Path
 
 from app.config import data_dir
@@ -102,11 +103,13 @@ def chunk_ranges(total: int, size: int | None = None) -> list[tuple[int, int]]:
 
 async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None, ocr_limit: int | None = None,
                   images: bool = True, chunk_pages: int | None = None, on_chunk=None,
-                  checkpoint_dir: Path | None = None) -> Extracted:
+                  checkpoint_dir: Path | None = None, stage_check=None) -> Extracted:
     """PDF から文字を取り出す（PDF の読みはここだけ。知識の取り込み・チャットの添付・Web 調査が共通で使う）。
 
     max_pages: 先頭の何ページまで読むか（超えても失敗にせず打ち切る。チャット・Web 用）。ocr_limit: OCR をかける最大ページ数。
     images: 埋め込み画像・図表ページの検出（知識の取り込みだけ。文字だけ欲しい経路は False で速くする）。"""
+    check = stage_check or (lambda: None)
+    await asyncio.to_thread(check)
     data = await asyncio.to_thread(path.read_bytes)
     if len(data) > MAX_PDF_BYTES:
         raise PdfError("PDF は 100MiB 以内にしてください")
@@ -135,16 +138,19 @@ async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None,
     sha = hashlib.sha256(data).hexdigest()
     del data
     for first, last in ranges:
+        await asyncio.to_thread(check)
         cached = _load_chunk(checkpoint_dir, first, last)
         if cached is not None:
             chunk = [Page(n, t, m) for n, t, m in cached]
         else:
             chunk = await _extract_chunk(path, first, last, ocr=ocr, ocr_limit=ocr_limit, tmp_root=tmp_root)
+            await asyncio.to_thread(check)
             _save_chunk(checkpoint_dir, first, last, chunk)
         for page in chunk:
             page.has_images = page.number in image_pages
         pages.extend(chunk)
         if images and len(embedded) < MAX_EMBEDDED_IMAGES:
+            await asyncio.to_thread(check)
             with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
                 embedded += (await _embedded_images(path, Path(tmp), first, last))[: MAX_EMBEDDED_IMAGES - len(embedded)]
         if time.monotonic() - started > WARN_SECONDS and not any("時間" in n for n in notices):
@@ -309,6 +315,18 @@ FIGURE_PROMPT = (
     "読めない・確信がないものは推測と書き、無い値を作らないこと。図表が無ければ「図表なし」とだけ書く。")
 
 
+_PROCESSING_GUARD = contextvars.ContextVar("pdf_processing_guard", default=None)
+
+
+@contextmanager
+def processing_guard(check):
+    token = _PROCESSING_GUARD.set(check)
+    try:
+        yield
+    finally:
+        _PROCESSING_GUARD.reset(token)
+
+
 _VLM_COUNTER: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vlm_counter", default=None)
 
 
@@ -344,11 +362,16 @@ async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048, 
             capabilities.insert(0, "vision.table")
     url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
     for capability in capabilities:
+        check = _PROCESSING_GUARD.get()
+        if check is not None:
+            await asyncio.to_thread(check)
         try:
             target = await resolve_ai_target(capability)
             await asyncio.to_thread(require_local_target, target)
         except (AITargetUnavailable, OSError):
             continue
+        if check is not None:
+            await asyncio.to_thread(check)
         counter = _VLM_COUNTER.get()
         if counter is not None:
             counter["n"] += 1

@@ -754,7 +754,7 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
     pdfs, texts = [], []
 
     async def ingest_file(collection, path, **kw):
-        pdfs.append((collection, path.name, path.read_bytes(), kw["title"], kw["url"]))
+        pdfs.append((collection, path.name, path.read_bytes(), kw["title"], kw["url"], kw["ext_id"]))
         return {"doc_id": 1, "added_chunks": 3}
 
     async def ingest_text(name, text, source, *_a, **_kw):
@@ -776,10 +776,22 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
         raise AssertionError("終わりません")
     done = ingest("/get?id=1")
     assert done.status == "succeeded" and done.result["added_chunks"] == 3, done.error
-    assert pdfs == [("c", "spec.pdf", PDF, "", site + "/get?id=1")] and texts == []      # 出典は渡した URL（移動先の鍵は残さない）
+    assert pdfs == [("c", "document.pdf", PDF, site + "/", site + "/", __import__("app.knowledge.url_origin", fromlist=["authorize"]).authorize(site + "/get?id=1", "c", 0).origin.ext_id)] and texts == []      # 出典は渡した URL（移動先の鍵は残さない）
     Files.hits.clear()
     assert ingest("/page").status == "succeeded" and "本文です" in texts[0][0] and len(pdfs) == 1
     assert Files.hits == ["/page"]            # 普通のページは 1 回だけ取る（PDF かどうかを見るために、2 回取りに行かない）
     refused = admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + "/no/a.pdf", "source": ""}, headers=CSRF_HEADERS)
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "robots_denied"       # 断られたサイトは、始める前に（画面が設定を変える道を出せる形で）返す
     assert not upload.root().exists() or left(upload.root()) == []
+
+
+def test_knowledge_credential_url_is_rejected_before_fetch(admin_client, site, monkeypatch):
+    from app.workflows import rag
+    monkeypatch.setattr(rag, "collection_exists", lambda name: True)
+    for route in ("documents", "ingest-jobs"):
+        for suffix in ("/doc?token=SECRET", "/doc?api_key=SECRET"):
+            Files.hits.clear()
+            response = admin_client.post(f"/api/v1/knowledge/collections/c/{route}",
+                                         json={"url": site + suffix}, headers=CSRF_HEADERS)
+            assert response.status_code == 422
+            assert "SECRET" not in response.text and Files.hits == []

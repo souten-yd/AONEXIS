@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 
 from app.knowledge import standards_license as sl
 from app.knowledge import store
@@ -76,6 +76,15 @@ KIND_AI_USE_DEFAULT: dict[str, str] = {"book": "local_only", "idea": "local_only
 
 
 @dataclass(frozen=True)
+class _AssetAdmission:
+    scope: tuple[str, int, bytes]
+    stamp: tuple[bytes, str]
+    arguments: str
+    fingerprint: str
+    actor: tuple | None
+
+
+@dataclass(frozen=True)
 class Admission:
     """入口の判定の結果（方針）。write だけがこれを受け取って DB へ書く。後の段は値を読むだけ。"""
     collection: str
@@ -88,6 +97,7 @@ class Admission:
     sensitivity: str | None = None
     policy: dict | None = None
     use: dict | None = None            # 資料の区分の表（行ごとの設定）が決めた使い道（access_gate.use_for。取得の処理の入切）
+    asset_witness: _AssetAdmission | None = field(default=None, repr=False, compare=False)
 
     @property
     def embed_allowed(self) -> bool:
@@ -190,7 +200,8 @@ def _decide_sensitivity(ref: store.CollectionRef, kind: str, requested: str | No
 
 def admit(collection: str, license_input: LicenseInput | None = None, *, kind: str = "document",
           sensitivity: str | None = None, ai_use: str | None = None, allow_public: bool = False,
-          public: bool = False, bibliography_only: bool = False, patent_idea: bool = False) -> Admission:
+          public: bool = False, bibliography_only: bool = False, patent_idea: bool = False,
+          _ref: store.CollectionRef | None = None) -> Admission:
     """書き込んでよいかと、区分・保存・AI 利用の範囲（方針）を決める（同期。スレッドで呼んでもよい）。
 
     kind: 種類（KIND_RULES）。sensitivity / ai_use: 利用者・呼び出し元の指定（規則で上書きされうる）。
@@ -202,7 +213,9 @@ def admit(collection: str, license_input: LicenseInput | None = None, *, kind: s
         raise store.KnowledgeError(f"不明な種類: {kind}")
     if ai_use is not None and ai_use not in store.AI_USE:
         raise store.KnowledgeError(f"不正な ai_use: {ai_use}")
-    ref = store.require_collection(collection)
+    ref = _ref or store.require_collection(collection)
+    if ref.name != collection:
+        raise store.KnowledgeError("取り込み先の資料集が変わりました")
     meta: dict = {}
     decision: dict | None = None
     store_fulltext = True
@@ -299,6 +312,194 @@ def write(admission: Admission, chunks: list[store.NewChunk], *, meta: dict | No
     except Exception:  # noqa: BLE001 - 索引の更新の失敗で取り込みを失敗にしない
         pass
     return out
+
+
+def _asset_admission_fingerprint(admission: Admission) -> str:
+    values = dict(vars(admission))
+    values.pop("asset_witness")
+    return json.dumps(values, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+
+
+def _asset_actor(job, collection: str, collection_kind: str, *, request_user_id: int | None = None) -> tuple | None:
+    """Use a Host-owned active Job, not a caller-supplied owner parameter."""
+    from app.knowledge.collection_groups import conversation_id_of
+
+    conversation_id = conversation_id_of(collection)
+    private_scope = bool(conversation_id or collection_kind == "conversation")
+    if job is None and request_user_id is None:
+        if private_scope:
+            raise store.KnowledgeError("会話の資料集の持ち主を確認できません")
+        return None   # Existing trusted in-process/CLI caller, not a public request.
+    from app.jobs import service as jobs
+    from app.database import SessionLocal
+    from app.models import Conversation, User
+    from app.security.deps import user_permissions
+    from app.auth.policy import totp_required_for
+
+    kind = job.kind if job is not None else "request"
+    permission = ("settings.manage" if kind in ("knowledge.rebuild", "knowledge.reader_refresh")
+                  else "workflows.edit")
+    if job is not None and (kind not in ("knowledge.pdf", "knowledge.standard", "knowledge.rebuild", "knowledge.reader_refresh", "rag.ingest_url")
+            or not job.owner_user_id or jobs.get(job.id) is not job or job.status != "running"
+            or job.cancel_requested or job.pause_requested
+            or (request_user_id is not None and job.owner_user_id != request_user_id)):
+        raise store.KnowledgeError("取り込みを実行する利用者を確認できません")
+    with SessionLocal() as db:
+        user = db.get(User, job.owner_user_id if job is not None else request_user_id)
+        if (user is None or not user.is_active or permission not in user_permissions(user)
+                or (totp_required_for(user) and not user.totp_enabled)):
+            raise store.KnowledgeError("取り込みを実行する権限がありません")
+        scope = None
+        if private_scope:
+            conv = db.get(Conversation, conversation_id) if conversation_id else None
+            if conv is None or conv.owner_user_id != user.id:
+                raise store.KnowledgeError("会話の資料集の持ち主を確認できません")
+            scope = (conv.id, conv.owner_user_id, conv.created_at)
+        return (job.id if job is not None else None, kind, user.id, user.role_id, user.created_at, user.updated_at,
+                tuple(sorted(user_permissions(user))), scope)
+
+
+def _verify_late_asset_actor(actor: tuple | None, collection: str, collection_kind: str) -> None:
+    from app.jobs import service as jobs
+
+    job = jobs.get(actor[0]) if actor is not None else None
+    if (actor is not None and job is None) or _asset_actor(job, collection, collection_kind) != actor:
+        raise store.KnowledgeError("取り込みを実行する利用者の状態が変わりました")
+
+
+@dataclass(frozen=True)
+class ProcessingScope:
+    collection: str
+    scope: tuple[str, int, bytes]
+    stamp: tuple[bytes, str]
+    actor: tuple | None
+
+
+def capture_processing_scope(collection: str, *, job=None, request_user_id=None) -> ProcessingScope:
+    """Revalidate the authenticated origin before URL discovery or pre-admission work."""
+    from app.knowledge import access_gate
+
+    ref = store.require_collection(collection)
+    actor = _asset_actor(job, ref.name, ref.kind, request_user_id=request_user_id)
+    with access_gate.asset_policy_scope() as stamp:
+        current = stamp()
+        access_gate.verify_asset_policy(current, current)
+        ref, generation = store.capture_asset_collection(collection)
+        if _asset_actor(job, ref.name, ref.kind, request_user_id=request_user_id) != actor:
+            raise store.KnowledgeError("取り込みを実行する利用者の状態が変わりました")
+        return ProcessingScope(ref.name, (ref.shard, ref.id, generation), current, actor)
+
+
+def _validate_processing_scope(scope: ProcessingScope, stamp, *, job=None, request_user_id=None) -> store.CollectionRef:
+    from app.knowledge import access_gate
+
+    access_gate.verify_asset_policy(scope.stamp, stamp)
+    ref = store.require_collection(scope.collection)
+    conn = store.connect(ref.shard)
+    try:
+        ref = store._verify_admitted_collection(conn, ref, scope.scope)
+    finally:
+        conn.close()
+    if _asset_actor(job, ref.name, ref.kind, request_user_id=request_user_id) != scope.actor:
+        raise store.KnowledgeError("取り込みを実行する利用者の状態が変わりました")
+    return ref
+
+
+def verify_processing_scope(scope: ProcessingScope, *, job=None, request_user_id=None) -> None:
+    from app.knowledge import access_gate
+
+    with access_gate.asset_policy_scope() as stamp:
+        _validate_processing_scope(scope, stamp(), job=job, request_user_id=request_user_id)
+
+
+def verify_asset_stage(admission: Admission, *, job=None) -> None:
+    """Check the same admission before starting delayed work; no lock spans an await."""
+    from app.knowledge import access_gate
+
+    witness = admission.asset_witness
+    if not admission.store_fulltext and witness is None and job is None:
+        ref = store.require_collection(admission.collection)
+        _asset_actor(job, ref.name, ref.kind)
+        return
+    if witness is None or witness.fingerprint != _asset_admission_fingerprint(admission):
+        raise store.KnowledgeError("取り込み前の許可を確認できません")
+    scope = ProcessingScope(admission.collection, witness.scope, witness.stamp, witness.actor)
+    with access_gate.asset_policy_scope() as stamp:
+        ref = _validate_processing_scope(scope, stamp(), job=job)
+        _verify_asset_decision(admission, ref)
+
+
+def _verify_asset_decision(admission: Admission, ref: store.CollectionRef) -> None:
+    from app.knowledge import access_gate
+
+    witness = admission.asset_witness
+    args = json.loads(witness.arguments)
+    license_input = LicenseInput(**args["license"]) if args["license"] is not None else None
+    fresh = admit(admission.collection, license_input, _ref=ref, **args["kwargs"])
+    if _asset_admission_fingerprint(fresh) != witness.fingerprint:
+        raise store.KnowledgeError("現在の資料の規則では本文を登録できません")
+    if admission.store_fulltext:
+        doc = {"shard": fresh.shard, "collection": fresh.collection, "collection_kind": ref.kind,
+               "collection_sensitivity": ref.sensitivity, "meta": fresh.meta,
+               "ai_use": fresh.ai_use, "sensitivity": fresh.sensitivity}
+        if not (access_gate.processing_of(doc)["store_fulltext"]
+                and access_gate.decide(doc, tier="human", locked=False, purpose="store").visible):
+            raise store.KnowledgeError("現在の資料の規則では本文を登録できません")
+
+
+def admit_for_assets(collection: str, license_input: LicenseInput | None = None, *, job=None, **kwargs) -> Admission:
+    """Pin the decision before delayed PDF/EPUB extraction; never upgrade a declined body."""
+    from app.knowledge import access_gate
+
+    preliminary = store.require_collection(collection)
+    actor = _asset_actor(job, preliminary.name, preliminary.kind)
+    preview = admit(collection, license_input, **kwargs)
+    if not preview.store_fulltext and job is None:
+        return preview   # Metadata-only keeps its existing no-asset flow.
+    arguments = json.dumps({"kwargs": kwargs, "license": asdict(license_input) if license_input else None},
+                           ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    with access_gate.asset_policy_scope() as current_stamp:
+        stamp = current_stamp()
+        access_gate.verify_asset_policy(stamp, stamp)
+        ref, generation = store.capture_asset_collection(collection)
+        current = admit(collection, license_input, _ref=ref, **kwargs)
+        if _asset_admission_fingerprint(current) != _asset_admission_fingerprint(preview):
+            raise store.KnowledgeError("取り込み前の資料の規則が変わったため、登録しません")
+        if _asset_actor(job, ref.name, ref.kind) != actor:
+            raise store.KnowledgeError("取り込みを実行する利用者の状態が変わりました")
+        if not current.store_fulltext and job is None:
+            return current
+        witness = _AssetAdmission((ref.shard, ref.id, generation), stamp, arguments,
+                                  _asset_admission_fingerprint(current), actor)
+        return replace(current, asset_witness=witness)
+
+
+def write_for_assets(admission: Admission, chunks: list[store.NewChunk], *, job=None, **kwargs) -> tuple[dict, store.AssetIncarnation | None]:
+    """Body, chunks, vectors and FTS are guarded before the first persistent write."""
+    from app.knowledge import access_gate
+
+    if not admission.store_fulltext:
+        if job is not None:
+            verify_asset_stage(admission, job=job)
+        else:
+            ref = store.require_collection(admission.collection)
+            _asset_actor(job, ref.name, ref.kind)
+        return write(admission, chunks, **kwargs), None
+    witness = admission.asset_witness
+    if witness is None or witness.fingerprint != _asset_admission_fingerprint(admission):
+        raise store.KnowledgeError("取り込み前の許可を確認できません")
+    with access_gate.asset_policy_scope() as current_stamp:
+        def validate(ref: store.CollectionRef) -> None:
+            access_gate.verify_asset_policy(witness.stamp, current_stamp())
+            if _asset_actor(job, ref.name, ref.kind) != witness.actor:
+                raise store.KnowledgeError("取り込みを実行する利用者の状態が変わりました")
+            _verify_asset_decision(admission, ref)
+        validate(store.require_collection(admission.collection))
+        if any(c.vector is not None for c in chunks) and not admission.embed_allowed:
+            raise store.KnowledgeError("現在の資料の規則では埋め込みを登録できません")
+        result = write(admission, chunks, _asset_receipt=True, _asset_rule_stamp=witness.stamp,
+                       _asset_collection_scope=witness.scope, _asset_validate=validate, _asset_actor_witness=witness.actor, **kwargs)
+    return result, result.pop("_asset_incarnation", None)
 
 
 def intake(collection: str, chunks: list[store.NewChunk], *, license_input: LicenseInput | None = None,

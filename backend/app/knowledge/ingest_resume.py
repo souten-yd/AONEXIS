@@ -38,41 +38,56 @@ def _source_path(params: dict[str, Any], kinds: tuple[str, ...], key_path: str, 
     path = str(params.get(key_path) or "")
     if not path:
         raise ValueError("取り込むファイルの記録がありません")
+    if Path(path).resolve().is_relative_to(upload.root().resolve()):
+        raise ValueError("一時アップロードは元の取り込み情報が必要です")
     if not Path(path).is_file():
         raise ValueError("取り込むファイルが見つかりません")
     return Path(path)
 
 
 def pdf_params(*, collection: str, path: Path, upload_id: str, user_id: int, title: str, describe_figures: bool,
-               quality: str | None, exclusive: bool, url: str = "") -> dict[str, Any]:
+               quality: str | None, exclusive: bool, url_origin=None) -> dict[str, Any]:
     return {"collection": collection, "path": "" if upload_id else str(path), "upload_id": upload_id, "user_id": int(user_id),
             "name": path.name, "title": title, "describe_figures": bool(describe_figures), "quality": quality,
-            "exclusive": bool(exclusive), **({"url": url} if url else {})}
+            "exclusive": bool(exclusive), **({"url_origin": url_origin} if url_origin is not None else {})}
 
 
-def pdf_runner(params: dict[str, Any]) -> Runner:
+def _verify_source_owner(job: jobs.Job, params: dict[str, Any], kind: str) -> None:
+    owner = params.get("user_id")
+    if (not isinstance(owner, int) or isinstance(owner, bool) or owner <= 0
+            or job.owner_user_id != owner or job.kind != kind):
+        raise ValueError("取り込み元と実行する利用者が一致しません")
+
+
+def pdf_runner(params: dict[str, Any], *, processing_scope=None) -> Runner:
     """本・PDF（collections/{name}/pdf-jobs と books/pdf-jobs）の取り込み。最初の実行も再開も同じ runner。"""
     from app.knowledge import upload
 
     collection = str(params.get("collection") or "")
     if not collection:
         raise ValueError("取り込み先の資料集の記録がありません")
-    path = _source_path(params, ("pdf", "epub"), "path", "upload_id")
     upload_id = str(params.get("upload_id") or "")
     title = str(params.get("title") or "")
     describe_figures = bool(params.get("describe_figures", True))
     quality = params.get("quality") if isinstance(params.get("quality"), str) else None
     exclusive_flag = bool(params.get("exclusive"))
-    url = str(params.get("url") or "")          # URL から取った物だけ（出典に残し、同じ URL は置き換える）
-    origin = {"source": url, "url": url, "ext_id": f"web:{url}"} if url else {}
-
     async def run(job: jobs.Job) -> dict:
+        from app.knowledge import intake, url_origin
+        origin = url_origin.resume_origin(params, scope=processing_scope, job=job)
+        _verify_source_owner(job, params, KIND_URL if origin else KIND_PDF)
         from app.knowledge.reader import exclusive, register
+
+        scope = processing_scope or await asyncio.to_thread(intake.capture_processing_scope, collection, job=job)
+        await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+        if origin:
+            path = await asyncio.to_thread(upload.resolve, upload_id, job.owner_user_id, kinds=("pdf",), url_origin=params["url_origin"])
+        else:
+            path = _source_path(params, ("pdf", "epub"), "path", "upload_id")
 
         try:
             # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
             async with exclusive.hold(exclusive_flag):
-                return await register.ingest_file(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality, **origin)
+                return await register.ingest_file(collection, path, title=origin.get("url", title), describe_figures=describe_figures, job=job, quality=quality, processing_scope=scope, **origin)
         finally:
             if upload_id and not _keep_upload(job):
                 await asyncio.to_thread(upload.discard, upload_id)   # 原本は取り込みが blob へ残す。一時の写しは終わったときだけ消す
@@ -96,6 +111,7 @@ def standard_runner(params: dict[str, Any]) -> Runner:
         fields[key] = str(fields.get(key) or "")
 
     async def run(job: jobs.Job) -> dict:
+        _verify_source_owner(job, params, KIND_STANDARD)
         try:
             return await standards.register(text="", pdf_path=str(path), job=job, **fields)
         finally:
