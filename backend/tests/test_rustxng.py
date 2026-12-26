@@ -218,19 +218,30 @@ def service(home, monkeypatch):
 
     class State:
         alive, stop_error, start_error = True, None, None
+        pid, started = 101, "old"
 
     async def alive(url):
         return State.alive
 
     def stop(window):
         calls.append("stop")
+        if State.stop_error is None:
+            State.alive = False
         return State.stop_error
 
     def start(window):
         window.prepare()
         calls.append(("start", [e["name"] for e in config(home).get("engines", [])]))
+        if State.start_error is None:
+            State.alive = True
+            State.pid += 1
+            State.started = "new"
         return State.start_error
 
+    def manager(window):
+        return ({"status":"RUNNING","pid":State.pid,"started_at":State.started}
+                if State.alive else {"status":"STOPPED","pid":None,"started_at":None})
+    monkeypatch.setattr(searxng, "_managed_status", manager)
     monkeypatch.setattr(searxng, "_alive", alive)
     monkeypatch.setattr(searxng, "_stop_registered_app", stop)
     monkeypatch.setattr(searxng, "_start_registered_app", start)
@@ -272,6 +283,7 @@ def test_a_failed_restart_is_reported_and_never_keeps_the_old_config_running(adm
     r = admin_client.put("/api/v1/features/rustxng/settings", json={"read_pages": False}, headers=CSRF_HEADERS)
     assert r.status_code == 422 and "busy" in r.json()["detail"]
     assert rustxng.settings()["read_pages"] is False and service.calls == ["stop"]
+    assert rustxng.pending()
 
 
 def test_it_does_not_start_when_the_config_cannot_be_written(client, home, monkeypatch):
