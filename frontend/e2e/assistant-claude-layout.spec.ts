@@ -425,6 +425,7 @@ async function sendWithAutoRouting(page: Page, { code, text, image = false }: { 
   await expect(shell.getByText(code ? "作りました" : "今日の献立の相談の回答")).toBeVisible();
   if (image) {
     await shell.locator('input[type="file"]').setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("x") });
+    await expect(shell.getByRole("button", { name: "shot.pngを取り消す" })).toBeVisible();      // 送り終わるまで待つ
   }
   await shell.locator("[data-assistant-input]").fill(text);
   const detected = await shell.locator("[data-mode-detected]").innerText();

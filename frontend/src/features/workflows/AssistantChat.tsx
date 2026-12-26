@@ -978,7 +978,13 @@ export default function AssistantChat() {
 
   /** 📎添付アップロード。画像→保存（送信時にVLMへ）、文書/PDF→会話コレクションへ即RAG登録。 */
   // FileList は選択欄と連動していて、選択欄を空にすると中身も消える。呼ぶ側で File[] に写してから渡す。
+  // 会話を作る間と、ファイルとファイルの間は、一覧にまだ「送信中」が無い。その間に送ると添付が抜けるので、始めから終わりまでを数える。
+  const attachingRef = useRef(0);
   const attachFiles = async (files: File[]) => {
+    attachingRef.current += 1;
+    try { await attachEach(files); } finally { attachingRef.current -= 1; }
+  };
+  const attachEach = async (files: File[]) => {
     if (privacyPending || lockBusy || files.length === 0) return;
     let cid: string;
     try {
@@ -1328,7 +1334,7 @@ export default function AssistantChat() {
     const selectedDocuments = readyDocuments.map((a) => a.id);
     const selectedMedia = [...readyImages.map((a) => a.id), ...selectedDocuments];
     const selectedCodeAttachments = [...readyArchives.map((a) => a.id), ...selectedMedia];
-    if (attachments.some((a) => a.status === "uploading")) {
+    if (attachingRef.current > 0 || attachments.some((a) => a.status === "uploading")) {
       show("添付のアップロードが終わってから送信してください", "error");
       return;
     }
