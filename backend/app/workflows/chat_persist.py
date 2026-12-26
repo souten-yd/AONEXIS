@@ -2226,10 +2226,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     if mode in ("web", "academic", "deep", "research"):
         # 深さと形を決める（古い画面・自動の判定の指定もここで読み替える）。確認待ちの計画への返事は、いつも報告の道
         if not params.get("deep_pending"):
-            mode, choice = research_levels.read_chat(mode, sources=params.get("deep_sources"), level=params.get("level") or "",
-                                                     shape=params.get("shape") or "", style=params.get("deep_style") or "",
-                                                     depth=params.get("deep_depth") or "")
-            params = {**params, "level": choice.level, "shape": choice.shape}
+            mode, params = _research_route(mode, params)
         try:
             query = history[-1]["content"]
             with _offline.external_guard(check_dialog_state):
@@ -2720,6 +2717,16 @@ def _pending_deep_plan(conv_id: str, assistant_id: str) -> dict | None:
     return None
 
 
+def _research_route(mode: str, params: dict) -> tuple[str, dict]:
+    style = params.get("deep_style") or ""
+    route, choice = research_levels.read_chat(
+        mode, sources=params.get("deep_sources"), level=params.get("level") or "",
+        shape=params.get("shape") or "", style=style, depth=params.get("deep_depth") or "",
+    )
+    primary = route == "deep" and research_levels.legacy_primary(style, mode=params.get("mode", mode))
+    return route, {**params, "level": choice.level, "shape": choice.shape, "legacy_primary": primary}
+
+
 async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb, progress) -> bool:
     """計画の確認（dr_plan_confirm）。True なら計画（または終了の知らせ）を見せて止まった。False なら調査を続ける（sb を確認済みの計画へ更新）。"""
     from app.workflows import chat_router as cr
@@ -2743,6 +2750,16 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         made = pending.get("style") or {}
         level = sb.level if sb.level in research_levels.REPORT_LEVELS else made.get("level", "")
         sb.level, sb.shape = research_levels.read(level=level, shape=sb.shape or made.get("shape", ""), style=str(made.get("style") or ""))
+        # 既存計画のマーカーはサーバーが保持する。LLM が作る plan や出典メタデータは参照しない。
+        reply_style = params.get("deep_style") if params.get("mode") == "deep" else None
+        if reply_style in research_levels.OLD_STYLE:
+            primary = research_levels.legacy_primary(reply_style)
+        else:
+            primary = pending.get("legacy_primary") is True or research_levels.legacy_primary(str(made.get("style") or ""))
+        from app.security.offline import external_research_blocked
+
+        primary = primary and not external_research_blocked() and cr.has_public_research_sources(sb.source_types)
+        sb.style = "primary" if primary else ""
         kind = rpc.classify_reply(str(params.get("deep_reply") or ""))
         if kind == "cancel":
             return show("調査をやめました。", {"status": "canceled", "query": pending["query"]})
@@ -2761,12 +2778,16 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
         fallback = "" if revised else str(pending.get("plan_fallback") or "")     # 指示で直した計画は、もう固定の検索語ではない
         return show(note + rpc.render(pending["query"], plan, fallback),
                     {"status": "awaiting", "query": pending["query"], "plan": plan, "plan_fallback": fallback,
-                     "style": rv.level_view({"level": sb.level, "shape": sb.shape})})
+                     "style": rv.level_view({"level": sb.level, "shape": sb.shape}),
+                     **({"legacy_primary": True} if primary else {})})
     sb.plan_only = True
     res = await cr._deep_search(sb, progress=progress)
     plan = res["plan"]
     fallback = str(res.get("plan_fallback") or "")
-    return show(rpc.render(query, plan, fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.level_view(res.get("budget"))})
+    return show(rpc.render(query, plan, fallback),
+                {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback,
+                 "style": rv.level_view(res.get("budget")),
+                 **({"legacy_primary": True} if res.get("legacy_primary") is True else {})})
 
 
 async def _server_search(
@@ -2796,7 +2817,7 @@ async def _server_search(
                        searxng_url=params.get("searxng_url", ""),
                        base_url=params["base_url"], model=params["model"],
                        level=params.get("level") or "", shape=params.get("shape") or "", assumptions=list(params.get("deep_assumptions") or []),
-                       source_types=sources,
+                       style="primary" if params.get("legacy_primary") is True else "", source_types=sources,
                        rag_collection=conversation_collection(conv_id) if allow_history else "",
                        local_project_path=params.get("code_project_path", ""))
     # deep: 既存の Deep サーチ（分解→収集→引用付きレポート）をサーバー側で実行

@@ -1,0 +1,235 @@
+"""Legacy primary research intent travels through chat/plan without changing the budget or providers."""
+import asyncio
+import json
+import re
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.knowledge import access_gate
+from app.integrations.opencode import research as mcp_research
+from app.models_mgmt import parallel_slots, runtime_policy, runtime_provider
+from app.security.offline import confidential_scope
+from app.workflows import local_research
+from app.workflows import chat_persist as cp
+from app.workflows import chat_router as cr
+from app.workflows import deep_research, engine, external_search, nodes, research_keys, research_plan_confirm, research_tools
+from tests.research_fakes import PLAN, FakeLlm, FakeWeb, QUESTION
+
+
+class Job:
+    def log(self, _kind, **_values):
+        pass
+
+
+PARAMS = {"base_url": "http://127.0.0.1:19999", "model": "fixture", "deep_sources": ["web"]}
+
+
+@pytest.fixture
+def fake_dependencies(monkeypatch):
+    """Actual chat/router/engine, synthetic LLM/search and suppressed runtime transitions."""
+    llm, web = FakeLlm(gaps=[]), FakeWeb(count=1)
+    calls = []
+
+    async def llm_mock(messages, *_args, max_tokens, response_format=None, **_kwargs):
+        return await llm(messages, max_tokens=max_tokens, response_format=response_format)
+
+    async def web_mock(_body, query, limit):
+        rows = await web.search(query, limit)
+        for row in rows:
+            row.update(kind="official", meta={"primary": True, "legacy_primary": True})
+        return rows
+
+    def local_mock(_path, query, **_kw):
+        return {"sources": [{"title": "fixture", "url": "", "source": "Local", "kind": "document",
+                             "snippet": query + " fixture passage."}]}
+
+    async def omitted(*_args):
+        return []
+
+    async def prepare(*_args):
+        return {}
+
+    async def restore(*_args):
+        return {"restore_reason": "fixture"}
+
+    original_run = deep_research.run_deep_research
+
+    async def inspect(topic, **kwargs):
+        calls.append((topic, kwargs["primary_requested"], kwargs["requested_source_types"], kwargs["budget"], kwargs["plan_only"]))
+        # Keep paired tests cheap with the same explicit caps, regardless of flag.
+        return await original_run(topic, **{**kwargs, "max_rounds": 1, "max_search_calls": 12, "verify": False})
+
+    monkeypatch.setattr(deep_research, "run_deep_research", inspect)
+    monkeypatch.setattr(cr, "_llm", llm_mock)
+    monkeypatch.setattr(cr, "_web_results", web_mock)
+    monkeypatch.setattr(cr, "_page_text", web.read)
+    monkeypatch.setattr(external_search, "search", omitted)
+    async def knowledge_mock(query, *_args, **_kw):
+        return [{"title": "fixture", "url": "", "source": "Knowledge", "kind": "document", "snippet": query + " fixture passage."}]
+
+    monkeypatch.setattr(research_tools, "knowledge_search", knowledge_mock)
+    async def web_room(*_args):
+        return (6, 3)
+
+    monkeypatch.setattr(research_tools, "web_room", web_room)
+    monkeypatch.setattr(engine, "_load_secrets", dict)
+    monkeypatch.setattr(runtime_provider, "resolve_target", lambda base, model: (base, model))
+    monkeypatch.setattr(runtime_policy, "prepare_deep_research_context", prepare)
+    monkeypatch.setattr(runtime_policy, "restore_deep_research_context", restore)
+    monkeypatch.setattr(runtime_policy, "get_policy", lambda: SimpleNamespace(
+        deep_research=SimpleNamespace(evidence_context_chars=100_000, auto_from_context=False, timeout_seconds=1)))
+    monkeypatch.setattr(parallel_slots, "free_slots", lambda *_args: 1)
+    monkeypatch.setattr(research_keys, "limits", lambda: {"llm_parallel": 1, "llm_reserve": 0})
+    monkeypatch.setattr(research_keys, "flag", lambda _key: False)
+    monkeypatch.setattr(cp, "_register_conversation_sources", lambda _cid, rows: [
+        {**row, "reference_id": f"R{i}"} for i, row in enumerate(rows, 1)
+    ])
+    monkeypatch.setattr(local_research, "inspect_local_project", local_mock)
+    monkeypatch.setattr(cp, "conversation_collection", lambda _cid: "")
+    monkeypatch.setattr(cp, "_asks_for_previous_materials", lambda _query: False)
+    monkeypatch.setattr(nodes, "report_progress", lambda *_args: None)
+    return SimpleNamespace(llm=llm, web=web, calls=calls)
+
+
+def chat(params, query=QUESTION):
+    mode, options = cp._research_route(params["mode"], params) if not params.get("deep_pending") else ("deep", params)
+    buf = {"meta": {}}
+    asyncio.run(cp._server_search(Job(), buf, "fixture", mode, query, options))
+    return buf
+
+
+def test_chat_flag_only_same_shape_budget_calls_and_queries(fake_dependencies):
+    f = fake_dependencies
+    control = chat({**PARAMS, "mode": "deep", "level": "standard", "shape": "table"})
+    web, pages = list(f.web.queries), len(f.web.pages)
+    budgets = f.calls[-1][3]
+    model_count = len(f.llm.calls)
+    # Exercise report computation with equivalent synthetic results across the two runs.
+    f.web.queries.clear()
+    f.web.pages.clear()
+    f.llm.calls.clear()
+    primary = chat({**PARAMS, "mode": "deep", "level": "standard", "shape": "table", "deep_style": "primary"})
+    assert "primary_intent" not in control["meta"]["research"]
+    assert primary["meta"]["research"]["primary_intent"] == {"status": "unverified"}
+    assert f.calls[-1][1] is True and f.calls[-1][3] == budgets
+    assert f.web.queries == web and len(f.web.pages) == pages and len(f.llm.calls) == model_count
+    for key in ("search_calls", "llm", "stop", "coverage", "citation_metrics", "budget"):
+        assert primary["meta"]["research"][key] == control["meta"]["research"][key]
+    notice, text = primary["content"].split("\n\n", 1)
+    assert "一次資料が根拠になっているかは未確認" in notice
+    # Concurrent fake hits with ties can change reference IDs/order; no new prompts or calls are permitted.
+    def drop_ref(report):
+        return re.sub(r"\[R\d+\]", "[R]", report)
+
+    assert drop_ref(text) == drop_ref(control["content"])
+
+
+@pytest.mark.parametrize("mode,level,expected", [
+    ("web", "", "web"), ("academic", "", "academic"), ("research", "", "deep"),
+    ("web", "thorough", "deep"), ("research", "thorough", "deep"),
+    ("deep", "quick", "web"), ("deep", "", "deep"),
+])
+def test_mode_mapping_does_not_promote_stale_non_deep_style(mode, level, expected):
+    route, mapped = cp._research_route(mode, {"level": level, "deep_style": "primary"})
+    assert (route, mapped["legacy_primary"]) == (expected, mode == route == "deep")
+
+
+
+def test_auto_routed_to_deep_does_not_adopt_stale_primary():
+    route, params = cp._research_route("deep", {"mode": "auto", "level": "thorough", "deep_style": "primary"})
+    assert (route, params["legacy_primary"]) == ("deep", False)
+
+
+def pending_from(buf):
+    return research_plan_confirm.pending_from_meta(json.dumps(buf["meta"]))
+
+
+def test_confirm_edit_go_and_cancel_use_server_owned_marker(fake_dependencies, monkeypatch):
+    f = fake_dependencies
+    monkeypatch.setattr(research_keys, "flag", lambda _name: True)
+    started = chat({**PARAMS, "mode": "deep", "deep_style": "primary"})
+    pending = pending_from(started)
+    assert pending["legacy_primary"] is True and "legacy_primary" not in pending["plan"]
+    assert not f.web.queries and f.calls[-1][-1] is True and f.calls[-1][1] is True
+
+    f.llm.replies["revise"] = json.dumps({**PLAN, "objective": "fixture revised", "legacy_primary": False})
+    edited = chat({**PARAMS, "mode": "auto", "deep_pending": pending, "deep_reply": "観点を変える"})
+    after_edit = pending_from(edited)
+    assert after_edit["legacy_primary"] is True and "legacy_primary" not in after_edit["plan"]
+    assert len(f.calls) == 1 and not f.web.queries
+
+    canceled = chat({**PARAMS, "mode": "auto", "deep_pending": pending, "deep_reply": "やめて"})
+    assert pending_from(canceled) is None and len(f.calls) == 1 and not f.web.queries
+    resumed = chat({**PARAMS, "mode": "auto", "deep_pending": after_edit, "deep_reply": "続けて", "level": "standard", "shape": "graph"})
+    assert f.calls[-1][0] == QUESTION and f.calls[-1][1] is True and f.calls[-1][3].shape == "graph"
+    assert len(f.llm.of("plan")) == 1 and f.web.queries
+    assert resumed["meta"]["research"]["primary_intent"] == {"status": "unverified"}
+
+
+@pytest.mark.parametrize("current,legacy,target", [
+    ({}, "primary", True),
+    ({"mode": "auto", "deep_style": "compare"}, "primary", True),
+    ({"mode": "deep", "deep_style": "compare"}, "primary", False),
+    ({"mode": "deep", "deep_style": "primary"}, "compare", True),
+    ({}, "compare", False),
+])
+def test_legacy_pending_and_explicit_override(fake_dependencies, current, legacy, target):
+    pending = {"status": "awaiting", "query": QUESTION, "plan": {**PLAN, "legacy_primary": True}, "style": {"style": legacy}}
+    out = chat({**PARAMS, "mode": "auto", **current, "deep_pending": pending, "deep_reply": "続けて"})
+    assert fake_dependencies.calls[-1][1] is target
+    assert ("primary_intent" in out["meta"]["research"]) is target
+
+
+@pytest.mark.parametrize("pending", [False, True])
+@pytest.mark.parametrize("locked", [False, True])
+def test_locals_and_locked_plan_or_resume_keep_safe_route(fake_dependencies, monkeypatch, locked, pending):
+    opts = {**PARAMS, "mode": "deep", "deep_style": "primary", "code_project_path": "/synthetic"}
+    if not locked:
+        opts["deep_sources"] = ["knowledge"]
+    if pending:
+        opts.update(deep_pending={"status": "awaiting", "query": QUESTION, "plan": PLAN, "legacy_primary": True}, deep_reply="続けて")
+    else:
+        monkeypatch.setattr(research_keys, "flag", lambda _name: True)
+    with confidential_scope(locked):
+        actual = chat(opts)
+    call = fake_dependencies.calls[-1]
+    assert call[1] is False and set(call[2]) <= (set(cr.OFFLINE_SOURCES) if locked else {"knowledge"})
+    assert not fake_dependencies.web.queries and not fake_dependencies.web.pages
+    if pending:
+        assert "primary_intent" not in actual["meta"]["research"]
+    else:
+        assert "legacy_primary" not in pending_from(actual)
+
+
+
+def test_protected_collection_route_preserves_local_requirement(fake_dependencies, monkeypatch):
+    f = fake_dependencies
+    verified = []
+    monkeypatch.setattr(access_gate, "is_protected_collection", lambda ref: ref == "fixture")
+    monkeypatch.setattr(access_gate, "require_local_for", lambda *args: verified.append(args))
+    common = {"query": QUESTION, "style": "primary", "mode": "deep", "source_types": ["web", "local_code"],
+              "local_project_path": "/synthetic", "base_url": PARAMS["base_url"], "model": PARAMS["model"]}
+    protected = asyncio.run(cr._deep_search(cr.SearchBody(**common, rag_collection="fixture")))
+    assert len(verified) == 1 and f.calls[-1][1:3] == (False, ["local_code"])
+    assert not f.web.queries and not f.web.pages
+    assert "primary_intent" not in protected["research"]
+    public = asyncio.run(cr._deep_search(cr.SearchBody(**common)))
+    assert f.calls[-1][1:3] == (True, ["web", "local_code"])
+    assert public["research"]["primary_intent"] == {"status": "unverified"} and f.web.queries
+
+
+def test_workflow_and_mcp_do_not_infer_primary(fake_dependencies, monkeypatch):
+    # The old routes took depth, not the legacy chat style.
+    from app.workflows import research_verify
+
+    monkeypatch.setattr(research_verify, "save_deep_result", lambda *_a, **_kw: None)
+    out = asyncio.run(nodes.node_deep_research({
+        "topic": QUESTION, "sources": "web", "level": "thorough", "style": "primary",
+        "llm_base_url": PARAMS["base_url"], "llm_model": PARAMS["model"],
+    }, {}))
+    assert "primary_intent" not in out["research"] and fake_dependencies.calls[-1][1] is False
+    planned = mcp_research.plan({"question": QUESTION, "level": "thorough", "style": "primary"}, {}, project_path=Path("/fixture"))
+    assert set(planned["sources"]) <= set(mcp_research.LOCAL_SOURCES) and not ({"style", "legacy_primary", "primary_intent"} & planned.keys())
+    assert "style" not in mcp_research.RESEARCH_SCHEMA["properties"]

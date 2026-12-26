@@ -181,6 +181,13 @@ async def _deep_search(body: SearchBody, progress=None) -> dict:
     return await _deep_search_impl(body, progress)
 
 
+PUBLIC_RESEARCH_SOURCES = frozenset(("web", "academic", "github", "direct", "patent", "market"))
+
+
+def has_public_research_sources(sources: list[str] | None) -> bool:
+    return sources is None or bool(PUBLIC_RESEARCH_SOURCES.intersection(sources))
+
+
 async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     """反復型Deep Research。検索実装とruntimeを共通engineへ注入する。
 
@@ -191,8 +198,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     from app.workflows import deep_research, research_tools
     from app.workflows.engine import _load_secrets
 
-    public_types = {"web", "academic", "github", "direct", "patent", "market"}
-    allowed_types = public_types | {"rag", "knowledge", "local_code"}
+    allowed_types = PUBLIC_RESEARCH_SOURCES | {"rag", "knowledge", "local_code"}
     requested_sources = (["web", "academic", "github", "direct"] if body.source_types is None
                          else [value for value in body.source_types if value in allowed_types])
     if not requested_sources:
@@ -200,7 +206,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     if external_research_blocked():
         # 空を検索エンジンへ渡して、モデルの選んだ情報源に戻さない。
         requested_sources = [value for value in requested_sources if value in OFFLINE_SOURCES] or list(OFFLINE_SOURCES)
-    allow_public_sources = bool(public_types.intersection(requested_sources))
+    allow_public_sources = has_public_research_sources(requested_sources)
 
     settings = runtime_policy.get_policy().deep_research
     secrets = await asyncio.to_thread(_load_secrets)
@@ -295,6 +301,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             budget=research_budget.choose(choice.level, choice.shape, local=local), max_rounds=body.max_rounds, max_search_calls=body.max_search_calls,
             plan_only=body.plan_only, plan_override=body.plan_override, plan_fallback=body.plan_fallback, assumptions=body.assumptions,
             max_evidence_chars=evidence_chars, requested_source_types=requested_sources, llm_parallel=llm_parallel,
+            primary_requested=not local and research_levels.legacy_primary(body.style),
             compare_allowed=not local and "web" in requested_sources, resolve_oa=ext.oa_lookup if "academic" in requested_sources else None,
             search_notes=search_notes, web_room=None if local or "web" not in requested_sources else await research_tools.web_room(body.engine, body.searxng_url),
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）

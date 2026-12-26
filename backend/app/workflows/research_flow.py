@@ -81,7 +81,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
               plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True,
-              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None, resolve_oa: Any = None) -> dict:
+              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None, resolve_oa: Any = None,
+              primary_requested: bool = False) -> dict:
     """引数と戻り値の意味は deep_research.run_deep_research と同じ。flow は量（research_budget）で、呼び出し側が明示した数を反映した物。"""
     from app.workflows import deep_research as dr
     from app.workflows.research_source_quality import apply_quality, mark_single_source
@@ -119,7 +120,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     emit("plan_ready", f"{len(outline.aspects)}個の観点を計画", details=plan.model_dump())
     if plan_only:      # 計画の確認: ここで止めて計画を返す。続きは plan_override で再開する
         return {"mode": "deep_plan", "plan": plan.model_dump(), "plan_fallback": plan_fallback, "sources": [], "budget": budget_record,
-                "llm": {"calls": meter.calls, "by_role": meter.roles}}
+                "llm": {"calls": meter.calls, "by_role": meter.roles},
+                **({"legacy_primary": True} if primary_requested else {})}
 
     # ---- 集める・見つける ----
     found: list[rdis.Discovery] = []
@@ -219,6 +221,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     report, single = mark_single_source(report, selected)
     report = rshape.place(report, table or picture)
     report = _notices(report, clock.hit or shape_clock.hit, flow, metrics, plan, plan_fallback, len(web), len(web_failed))
+    if primary_requested:
+        report = "> 一次資料の優先指定は引き継ぎました。観点ごとに一次資料が根拠になっているかは未確認です。\n\n" + report
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {
@@ -232,6 +236,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             "discovery": {"words": [vars(w) for w in words], "rounds": [d.record() for d in found]},
             "gather": [dataclasses.asdict(r) for r in gather.rounds],
             "intent": {"adopted": plan.intent} if plan.intent else None, "compare": compare_record, "dig": dig_record, "budget": budget_record,
+            # 意図の記録だけ。公式 URL・種別などで一次資料の到達を認定しない。
+            **({"primary_intent": {"status": "unverified"}} if primary_requested else {}),
             "stop": {"reason": stop}, "llm": {"calls": meter.calls, "max_concurrent": meter.most, "parallel": llm_parallel, "by_role": meter.roles},
             "stage_log": meter.stages[:120], "elapsed_s": round(time.monotonic() - started, 1),
         },
