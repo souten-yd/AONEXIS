@@ -306,6 +306,8 @@ def stopped() -> str:
     """設定が「入」でも、この起動では自動の更新が動かない理由。動くなら空。"""
     from app.config import updates_itself
 
+    if os.environ.get("CONTROL_DECK_NO_MACHINE_TASKS") == "1":
+        return "常駐処理を停止した起動のため、自動では更新しません"
     return "" if updates_itself() else "検証用に隔離した起動のため、自動では更新しません"
 
 

@@ -33,13 +33,13 @@ from app.models_mgmt import model_limits
 from app.security import keystore
 
 PREFIX = "cloud:"
-CALLERS = ("opencode", "assistant", "workflows", "news", "api")
+CALLERS = ("opencode", "assistant", "workflows", "news", "alerts", "api")
 
 
 _audit_log = logging.getLogger("control_deck.audit")
 
 CALLER_LABELS = {"opencode": "OpenCode", "assistant": "AI アシスタント", "workflows": "Workflow",
-                 "news": "ニュース（公開情報だけ）", "api": "ゲートウェイを直接使う外部クライアント"}
+                 "news": "ニュース（公開情報だけ）", "alerts": "夜の異常の判断（止まった拡張機能の状態の文だけ）", "api": "ゲートウェイを直接使う外部クライアント"}
 
 # OpenAI 互換の API。base_url は固定（任意の送信先へキーを渡さない）。custom だけ利用者が指定する。
 PROVIDERS: dict[str, dict[str, Any]] = {

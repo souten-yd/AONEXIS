@@ -32,6 +32,16 @@ test("notification kinds and quiet hours are saved and shown", async ({ page, co
   await expect(page.locator("[data-quiet-start]")).toHaveValue("23:30");
   await expect(page.locator("[data-quiet-state]")).toBeVisible();
 
+  // お休み中の緊急: 既定は AI が判断。選び直すと残る
+  const urgent = page.locator("[data-quiet-urgent]");
+  await expect(urgent).toHaveValue("judge");
+  for (const choice of ["never", "always", "judge"]) {
+    const saved = page.waitForResponse((r) => r.url().endsWith("/notification-settings") && r.request().method() === "PUT");
+    await urgent.selectOption(choice);
+    await saved;
+    await expect(urgent).toHaveValue(choice);
+  }
+
   // 今の状態: 24 時間ぶんの範囲にして、お休み中の表示を確かめる
   await page.locator("[data-quiet-start]").fill("00:00");
   await page.locator("[data-quiet-end]").fill("23:59");
