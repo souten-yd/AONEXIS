@@ -8,11 +8,16 @@ import { addonLabel, invokeAddonCommand, type EffectiveAddons } from "../api/add
 import { addonStateMessage } from "../features/addons/AddonStatus";
 import { ApiError } from "../api/client";
 import { canAccessNavigationItem, NAVIGATION } from "../navigation";
+import { SETTINGS_CATEGORIES, facesOf, placeLabel } from "../features/settings/registry";
 
 interface Command {
   id: string;
   label: string;
   hint?: string;
+  /** 右に小さく出す分類。画面へ行く物は「開く」、設定の面は「設定」、それ以外は「操作」。 */
+  kind: "開く" | "操作" | "設定";
+  /** 見せないが検索に当てる語（前の名前「Open …」など）。 */
+  alias?: string;
   run: () => void;
 }
 
@@ -43,16 +48,18 @@ export function CommandPalette({
     const enabledFeatures = new Set(meta?.enabled_features ?? []);
     const list: Command[] = NAVIGATION
       .filter((item) => (!item.feature || enabledFeatures.has(item.feature)) && canAccessNavigationItem(item, can))
-      .map((item) => ({ id: `nav-${item.to}`, label: `Open ${item.label}`, run: () => navigate(item.to) }));
+      .map((item) => ({ id: `nav-${item.to}`, label: item.label, kind: "開く", alias: `Open ${item.label}`, run: () => navigate(item.to) }));
     for (const plugin of meta?.plugin_navigation ?? []) {
       if (can(plugin.permission))
-        list.push({ id: `plugin-${plugin.id}`, label: `Open ${plugin.label}`, run: () => window.open(plugin.url, "_blank", "noopener,noreferrer") });
+        list.push({ id: `plugin-${plugin.id}`, label: plugin.label, kind: "開く", alias: `Open ${plugin.label}`, run: () => window.open(plugin.url, "_blank", "noopener,noreferrer") });
     }
     for (const contribution of effectiveAddons?.contributions.navigation ?? []) {
       const addon = effectiveAddons?.addons.find((item) => item.id === contribution.addon_id);
       list.push({
         id: `addon-navigation-${contribution.addon_id}-${contribution.id}`,
-        label: `Open ${addonLabel(contribution.label)}`,
+        label: addonLabel(contribution.label),
+        kind: "開く",
+        alias: `Open ${addonLabel(contribution.label)}`,
         hint: addon && addon.state !== "healthy" ? addonStateMessage(addon.state) : "拡張機能",
         run: () => navigate(contribution.route || `/x/${contribution.addon_id}/${contribution.id}`),
       });
@@ -62,6 +69,7 @@ export function CommandPalette({
         id: `addon-command-${contribution.addon_id}-${contribution.id}`,
         label: addonLabel(contribution.label),
         hint: "拡張機能のコマンド",
+        kind: "操作",
         // 宣言された endpoint を実行する。以前は存在しない view へ遷移していた。
         run: () => {
           void invokeAddonCommand(contribution.addon_id, contribution.id, "commands")
@@ -74,30 +82,41 @@ export function CommandPalette({
       });
     }
     if (can("apps.edit"))
-      list.push({ id: "app-add", label: "Add App", run: () => navigate("/apps?add=1") });
+      list.push({ id: "app-add", label: "Add App", kind: "操作", run: () => navigate("/apps?add=1") });
     for (const app of apps ?? []) {
       const running = app.runtime.status === "RUNNING";
       list.push({
         id: `app-${app.id}`,
         label: `${app.name} Logs`,
+        kind: "開く",
         run: () => navigate(`/logs?app=${app.id}`),
       });
       if (running && can("apps.stop"))
         list.push({
           id: `stop-${app.id}`,
           label: `Stop ${app.name}`,
+          kind: "操作",
           run: () => action.mutate({ id: app.id, action: "stop" }),
         });
       if (!running && can("apps.start"))
         list.push({
           id: `start-${app.id}`,
           label: `Start ${app.name}`,
+          kind: "操作",
           run: () => action.mutate({ id: app.id, action: "start" }),
         });
     }
     if (can("power.manage")) {
-      list.push({ id: "power-reboot", label: "Restart PC", hint: "Confirmation required", run: () => onPower("reboot") });
-      list.push({ id: "power-shutdown", label: "Shut Down PC", hint: "Confirmation required", run: () => onPower("shutdown") });
+      list.push({ id: "power-reboot", label: "Restart PC", kind: "操作", hint: "Confirmation required", run: () => onPower("reboot") });
+      list.push({ id: "power-shutdown", label: "Shut Down PC", kind: "操作", hint: "Confirmation required", run: () => onPower("shutdown") });
+    }
+    /* 設定の面へ直に行く。場所と名前は設定の地図（registry.ts）から。権限の無い面は並べない。 */
+    for (const category of SETTINGS_CATEGORIES) {
+      if (!category.allowed(can)) continue;
+      const faces = facesOf(category, can);
+      if (faces.length === 0) list.push({ id: `settings-${category.id}`, label: category.label, kind: "設定", alias: `設定 Settings ${category.summary}`, run: () => navigate(`/settings/${category.id}`) });
+      for (const face of faces)
+        list.push({ id: `settings-${face.id}`, label: placeLabel(category, face), kind: "設定", alias: `設定 Settings ${face.summary}`, run: () => navigate(`/settings/${face.id}`) });
     }
     return list;
   }, [apps, can, navigate, action, onPower, meta?.enabled_features, meta?.plugin_navigation, effectiveAddons]);
@@ -105,7 +124,7 @@ export function CommandPalette({
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
     if (!q) return commands.slice(0, 10);
-    return commands.filter((c) => c.label.toLowerCase().includes(q)).slice(0, 10);
+    return commands.filter((c) => `${c.label}\n${c.alias ?? ""}\n${c.kind}`.toLowerCase().includes(q)).slice(0, 10);
   }, [commands, query]);
 
   const run = (cmd: Command) => {
@@ -146,7 +165,7 @@ export function CommandPalette({
           />
         </div>
         <ul role="listbox" className="lx-pal-list relative max-h-72 overflow-y-auto py-1">
-          {/* PC だけ: 選んだ行の印が、行から行へ滑る（styles/lux.css）。携帯では出さない */}
+          {/* PC だけ: 選んだ行の印が、行から行へ滑る（styles/lux-aonexis.css）。携帯では出さない */}
           {filtered.length > 0 && <li aria-hidden className="lx-pal-glide" style={{ "--i": selected } as React.CSSProperties} />}
           {filtered.map((c, i) => (
             <li key={c.id} role="option" aria-selected={i === selected}>
@@ -157,8 +176,9 @@ export function CommandPalette({
                   i === selected ? "bg-accent-50 dark:bg-accent-600/15" : ""
                 }`}
               >
-                {c.label}
-                {c.hint && <span className="ml-auto text-xs text-zinc-400">{c.hint}</span>}
+                <span className="min-w-0 flex-1 truncate">{c.label}</span>
+                {c.hint && <span className="shrink-0 pl-3 text-xs text-zinc-400">{c.hint}</span>}
+                <span className="lx-pal-kind shrink-0 pl-3 text-xs text-zinc-400" data-kind={c.kind}>{c.kind}</span>
               </button>
             </li>
           ))}

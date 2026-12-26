@@ -642,7 +642,7 @@ export default function ModelsPage() {
       {tab === "frontier" && can("settings.manage") && <FrontierModelsGroup />}
       {tab === "runpod" && can("settings.manage") && <RunpodCatalogPanel />}
       {tab === "llm" && pc && (
-        <div className="md-llm" data-testid="models-board">
+        <div className="md-llm" data-testid="models-board" data-empty={!isLoading && all.length === 0 ? "" : undefined}>
           <div className="md-main">
             {isLoading ? <Skeleton className="h-24" /> : all.length === 0 ? (
               <div className="lx-empty" data-testid="models-empty">

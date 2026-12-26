@@ -423,7 +423,7 @@ function NavPanel({ compact, twoColumn = false, rail = false, pulse = false, app
   compact: boolean;
   /** 携帯のドロワー: 項目を 2 列に並べ、スクロールせずに見渡せるようにする */
   twoColumn?: boolean;
-  /** PC のサイドバー（携帯のドロワーではない）。まとまりを畳める・機械の脈を出す。見た目は styles/lux.css の .lx-rail */
+  /** PC のサイドバー（携帯のドロワーではない）。まとまりを畳める・機械の脈を出す。見た目は styles/lux-aonexis.css の .lx-rail */
   rail?: boolean;
   pulse?: boolean;
   appName: string;
