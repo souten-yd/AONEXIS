@@ -51,7 +51,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     const started = await open(page);
     const pick = page.getByLabel("動かす機械", { exact: true });
     await expect(pick).toHaveValue("");
-    await expect(pick.locator("option")).toHaveText(["仕事の配り方のとおり", "この機械（司令塔）", "推論 PC（寝ています。起こしてから始めます）"]);      // 許可の無い機械は並べない
+    await expect(pick.locator("option")).toHaveText(["この機械（司令塔）", "推論 PC（寝ています。起こしてから始めます）"]);      // 許可の無い機械は並べない
     await pick.selectOption("pc");
     await expect(page.getByText("作ったファイルは、このプロジェクトには入りません。")).toBeVisible();
     expect((await pick.boundingBox())!.height).toBeGreaterThanOrEqual(44);

@@ -112,10 +112,11 @@ async def run(project: Path, units: list[Unit], *, prepare=(), kind="run", machi
 7. 結果: 仕事ごとの機械・秒・終了コード・記録の場所と、全体の「かかった時間・1 台でやったときの見込み」。
 
 ### 入口
-- `./deck.sh work machines` / `./deck.sh work run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…]` / `./deck.sh work run -- <コマンド>`（ほかに `--with`・`--timeout`・`--fail-fast`・`--json`。分けた 1 つだけは `backend.3`）。別のプロセスで動くので、画面の Jobs には出ない（`./deck.sh work status` で見る）。端末の Claude Code・Codex からも使える。結果は 1 行ずつ、最後に落ちた物の終わりの行。終了コードは、全部通れば 0。
+- `./deck.sh work machines` / `./deck.sh work run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…]` / `./deck.sh work run -- <コマンド>`（ほかに `--with`・`--timeout`・`--fail-fast`・`--json`。分けた 1 つだけは `backend.3`）。別のプロセスで動くので Job にはならないが、記録から読んで、ホームの「動いているもの」に出す（管理者だけ）。端末の Claude Code・Codex からも使える。結果は 1 行ずつ、最後に落ちた物の終わりの行。終了コードは、全部通れば 0。
 - エージェントの道具 `work_run`・`work_status`（会話・Nexarch のリーダー）。`work_run` の引数は `commands`（コマンドの並び）か `jobs`（`work.json` の仕事の名前）のどちらかと、`cwd`・`on`・`spread`・`timeout`・`changes`（変えたファイルを受け取るか）。
 - Nexarch の確認のコマンド: チームの「試験をする機械」の選び。種類 `check` の配り方に従う。自動のとき、ほかの機械で道具や部品が足りずに動かせなかった確認は、この機械で動かし直す。
 - ワークフローのノード「コマンドを機械で動かす」（`work.run`）。
+- Project Lab の「実行」（`project_lab/far_runs.py`）: 機械を選んだときと、「頼まれたコマンド」を 1 台に決めてあるときだけ、ほかの機械で動かす。作ったファイルは相手の写しに残るので、自動では送らない。待ち受けるサーバー・監視・環境変数・プロジェクトの中の実行環境を使う物は、理由を出してこの機械で動かす。
 - 会話・管制室・Jobs には、今と同じ Job として出る（機械の名前と、終わった数/全部の数）。
 
 ## 3. 代理（ControlDeckNode）

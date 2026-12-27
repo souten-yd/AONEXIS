@@ -91,16 +91,14 @@ def test_a_profile_runs_in_its_folder_and_a_failure_keeps_the_exit_code(lab, awa
     assert (row["status"], row["exitCode"], row["error"]) == ("FAILED", 1, "") and away.calls[0][1][0].cwd == "web"
 
 
-def test_without_a_choice_it_follows_the_placement(lab, away, project):  # noqa: F811
-    """評価: 配り方が推論 PC を選べばそこへ、この機械を選ぶか支度が無ければ今までの経路へ。"""
+def test_without_a_choice_it_follows_the_placement(lab, away):  # noqa: F811
+    """評価: 配り方が自動なら、今までどおりこの機械（作ったファイルが相手の写しに残るので、頼まれずに送らない）。推論 PC と決めてあれば、そこへ。"""
+    away.machines = ["pc"]
+    assert lab("a.py").status_code == 409 and lab.here == ["file:a.py"]
+    store.put("run", Setting(mode="fixed", machines=["pc"]))
     assert _end(lab.client, lab("a.py").json()["id"])["machine"] == "推論 PC"
     away.machines = [LOCAL_ID]
-    assert lab("a.py").status_code == 409 and lab.here == ["file:a.py"]
-    away.machines = ["pc"]
-    (project / ".controldeck" / "work.json").unlink()                         # 支度の無いプロジェクトの写しには部品が無い
     assert lab("a.py").status_code == 409 and len(lab.here) == 2
-    store.put("run", Setting(mode="fixed", machines=["pc"]))                  # 決めてあれば、支度が無くてもそこへ
-    assert _end(lab.client, lab("a.py").json()["id"])["machine"] == "推論 PC"
     away.machines = []
     refused = lab("a.py")
     assert refused.status_code == 409 and "使える機械がありません" in refused.json()["detail"] and len(lab.here) == 2

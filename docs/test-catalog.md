@@ -6729,7 +6729,7 @@
 
 - `test_a_file_runs_on_the_chosen_machine_and_answers_in_the_same_record`
 - `test_a_profile_runs_in_its_folder_and_a_failure_keeps_the_exit_code`
-- `test_without_a_choice_it_follows_the_placement` — 評価: 配り方が推論 PC を選べばそこへ、この機械を選ぶか支度が無ければ今までの経路へ。
+- `test_without_a_choice_it_follows_the_placement` — 評価: 配り方が自動なら、今までどおりこの機械（作ったファイルが相手の写しに残るので、頼まれずに送らない）。推論 PC と決めてあれば、そこへ。
 - `test_what_only_runs_here_says_why`
 - `test_a_folder_without_git_stays_here`
 - `test_it_shows_the_stage_and_can_be_stopped` — 評価: 相手を起こしている間はその文が出力に出て、止めると Job も止まる。

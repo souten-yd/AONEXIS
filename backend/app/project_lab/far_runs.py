@@ -59,21 +59,21 @@ def stays_here(project_id: str) -> dict[str, str]:
     return {key: reason for key, profile in targets if (reason := stays(project, profile))}
 
 
-async def _goes(project: Path, ask: uses.Ask) -> str:
-    """行き先の機械の名前。この機械なら空。機械を選んでいなければ、頼まれたコマンドの配り方に従う。"""
+async def _goes(ask: uses.Ask) -> str:
+    """行き先の機械の名前。この機械なら空。機械を選んでいなければ、頼まれたコマンドの配り方で決めた機械（自動なら、この機械。作ったファイルが写しに残るので、頼まれずに送らない）。"""
     on, setting = await uses._named(ask.on), pick.setting_of("run")  # noqa: SLF001
-    if on is None and (setting.machines == [LOCAL_ID] if setting.mode == "fixed" else uses.held(uses.place(project)[0]) is None):
-        return ""          # 自動のときに配るのは、支度（.controldeck/work.json）のあるプロジェクトだけ（確認の uses.check と同じ。写しには部品が入らないため）
+    if on is None and (setting.mode == "auto" or setting.machines == [LOCAL_ID]):
+        return ""
     choice, rows = await pick.pick("run", on=on)
     if choice.machines:
         return "" if choice.machines[0] == LOCAL_ID else rows[choice.machines[0]]["name"]
-    if on is None and (setting.mode == "auto" or LOCAL_ID in setting.machines):
+    if on is None and LOCAL_ID in setting.machines:
         return ""
     raise WorkError(choice.why)
 
 
 async def _begin(project: Path, ask: uses.Ask, owner: int | None) -> str:
-    name = await _goes(project, ask)
+    name = await _goes(ask)
     return f"{MARK}{uses.start(project, ask, owner=owner).id}:{name}"[:128] if name else ""
 
 
