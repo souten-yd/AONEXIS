@@ -1,6 +1,6 @@
 """目的: 会話の道具 machine_files が、許可のある機械のファイルだけを、見る・読む・探す・今のプロジェクトへ写すこと。使えない人には道具ごと出ないこと。
 評価: 本物の相手の口（test_desk_copy の 2 台の役）へ頼み、答え・監査・道具の一覧を見る。
-対象: feature:addons, file:backend/app/addons/machine_tools.py, file:backend/app/addons/agent_mcp.py, file:backend/app/files/tree.py,
+対象: feature:one-desk, feature:addons, file:backend/app/addons/machine_tools.py, file:backend/app/addons/agent_mcp.py, file:backend/app/files/tree.py,
   api:GET /api/v1/llm/v1/lend/desk/look
 根拠: docs/one-desk.md「エージェントの道具 machine_files。手元の会話・ワークフロー・コードの作業から、相手のデータを読む。読むだけで、書く道具は作らない」。
 """

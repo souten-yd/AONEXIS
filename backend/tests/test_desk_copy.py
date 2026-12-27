@@ -2,9 +2,10 @@
   切れても続きから届き、やめたら・失敗したら途中の物を残さないこと。
 評価: 手元の側と相手の側の、本物の両方を 1 つの本体で動かす。間に置いた中継（127.0.0.1 の HTTP）で、切る・壊す・止める・寝かせる。
   Job の結果・置かれた物・監査・下の名前の残り・預かりの残りを見る。
-対象: feature:addons, feature:files, file:backend/app/addons/desk_copy.py, file:backend/app/addons/desk_tree.py, file:backend/app/addons/desk_copy_router.py,
+対象: feature:one-desk, feature:addons, feature:files, file:backend/app/addons/desk_copy.py, file:backend/app/addons/desk_tree.py, file:backend/app/addons/desk_copy_router.py,
   file:backend/app/addons/lending.py, api:POST /api/v1/at/transfers, api:GET /api/v1/llm/v1/lend/desk/tree, api:POST /api/v1/llm/v1/lend/desk/tree,
-  api:DELETE /api/v1/llm/v1/lend/desk/tree, api:GET /api/v1/llm/v1/lend/desk/look
+  api:DELETE /api/v1/llm/v1/lend/desk/tree, api:GET /api/v1/llm/v1/lend/desk/look,
+  file:backend/app/workflows/chat_attachments.py, api:POST /api/v1/chat/conversations/{conv_id}/attachments/from-machine
 根拠: 2026-12-28 利用者「推論PCで開発して、データを推論PCから読み出したり、推論PCのプロジェクトを読み出したり保存したり、シームレスに」。
   同じ観点の試験は無い（./deck.sh test-catalog で確認。test_addon_lending の預かりは Add-on に渡す資料、test_files_tree は tar の部品だけ）。
 """
@@ -465,3 +466,52 @@ def test_a_restart_resumes_the_copy_and_leftovers_are_swept(two):
 
 async def _made(desk_copy, params):
     return desk_copy.jobs.create(desk_copy.KIND, desk_copy._title(params), desk_copy._runner(params), owner_user_id=1, resume=params)
+
+
+def test_a_file_on_the_other_machine_can_be_attached_to_a_chat(two, monkeypatch):
+    """目的: 会話の添付に、相手のファイルを選べる。手元へ写してから、ふつうの添付と同じ決まり（種類・大きさ）で扱い、途中の物は残さない。"""
+    import io
+    import zipfile
+
+    from app.config import data_dir
+    from app.security import deps
+    from app.workflows import chat_attachments, chat_persist
+
+    kept = []
+
+    async def register(conv_id, text, source, **_kwargs):
+        kept.append((source, text))
+        return {"added_chunks": 1}
+
+    monkeypatch.setattr(chat_persist, "register_chat_document", register)
+    conv = two.client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS, json={"title": "t"}).json()["id"]
+
+    def attach(path, machine="pc", conv_id=conv):
+        return two.client.post(f"/api/v1/chat/conversations/{conv_id}/attachments/from-machine", headers=CSRF_HEADERS, json={"machine": machine, "path": str(path)})
+
+    (two.there / "メモ.md").write_text("研究のメモ")
+    (two.there / "図.png").write_bytes(b"\x89PNG")
+    with zipfile.ZipFile(two.there / "data.zip", "w") as packed:
+        packed.writestr("a.txt", "a")
+    text, image, archive = (attach(two.there / name) for name in ("メモ.md", "図.png", "data.zip"))
+    assert [answer.status_code for answer in (text, image, archive)] == [201, 201, 201], text.text + image.text + archive.text
+    assert text.json()["name"] == "メモ.md" and kept == [("メモ.md", "研究のメモ")]
+    assert image.json()["kind"] == "image" and chat_attachments._attachment_root(conv).joinpath(image.json()["id"]).read_bytes() == b"\x89PNG"
+    assert archive.json()["kind"] == "archive" and archive.json()["files"] == 1
+    assert audits("machine_files")[-1][2] == {"action": "attach", "path": str(two.there / "data.zip"), "via": "chat"}
+
+    monkeypatch.setattr(chat_attachments, "MAX_ATTACHMENT_BYTES", 1024)
+    (two.there / "big.csv").write_text("1" * 1025)
+    (two.there / "folder").mkdir()
+    (two.there / "x.exe").write_bytes(b"\0")
+    big, folder, kind = attach(two.there / "big.csv"), attach(two.there / "folder"), attach(two.there / "x.exe")
+    assert (big.status_code, folder.status_code, kind.status_code) == (403, 403, 415) and "大きすぎます" in big.text and "フォルダは選べません" in folder.text
+    assert attach(two.there / "nothing").status_code == 404 and attach("/etc/passwd").status_code == 403
+    assert attach(two.there / "メモ.md", machine="nothing").status_code == 409
+    asked = []
+    two.relay.on = lambda method, path: asked.append(path)
+    assert attach(two.there / "メモ.md", conv_id="nothing").status_code == 404 and not asked        # 会話が無ければ、取りにも行かない
+    with monkeypatch.context() as patch:
+        patch.setattr(deps, "user_permissions", lambda _user: {"workflows.run", "files.view"})
+        assert attach(two.there / "メモ.md").status_code == 403
+    assert not list((data_dir() / "tmp").glob("attach-*"))
