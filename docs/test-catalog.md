@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6671 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6673 テスト（目的の未記入 7 ファイル）
 - E2E: 248 spec、691 テスト
 
 ## backend（backend/tests）
@@ -2836,6 +2836,7 @@
 - `test_waits_while_in_use`
 - `test_updates_only_managed_healthy_features_and_keeps_going`
 - `test_api_routes_are_not_taken_by_feature_actions` — /features/auto-update は /{feature_id}/{action} に取られない（固定のパスを先に置く）。
+- `test_an_isolated_copy_updates_features_only_when_chosen` — 目的: 隔離したまま使い続ける本体でも、更新を許した起動ならオプション機能の自動更新が動く。検証用の起動では動かない。
 
 ### backend/tests/test_feature_boot_restore.py
 
@@ -2850,6 +2851,7 @@
 - `test_health_failure_is_not_misreported_as_repaired`
 - `test_invalid_installed_entrypoint_is_never_started`
 - `test_one_failed_feature_does_not_block_others`
+- `test_the_services_only_restore_touches_nothing_else` — 目的: 隔離したまま使い続ける本体の起動でも、有効な機能のサービスを起こす。ほかの復元（統合済みの機能の片付け・作業場）はしない。
 
 ### backend/tests/test_feature_categories.py
 
@@ -11384,8 +11386,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 802・試験 7362・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 419）
-- 対象が消えた試験（統廃合の候補）: 216 件
+- 試験ファイル 802・試験 7364・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 418）
+- 対象が消えた試験（統廃合の候補）: 218 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11419,6 +11421,8 @@
   - `backend/tests/test_deep_research.py`: `local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
+  - `backend/tests/test_feature_auto_update.py`: `feature_auto_update_loop。評価: 更新を許した起動と本番だけが、時刻の判断まで進む。`（ファイルが無い）
+  - `backend/tests/test_feature_boot_restore.py`: `restore_feature_services。評価: 有効なサービスを 1 度だけ起こし、片付けを呼ばない。切ってあれば起こさない。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
@@ -11641,7 +11645,7 @@
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 6 | 13 |
-| `terminal` | 10 | 10 |
+| `terminal` | 10 | 9 |
 | `web-egress` | 3 | 16 |
 | `workflows` | 36 | 87 |
 

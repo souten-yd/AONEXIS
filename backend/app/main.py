@@ -129,7 +129,7 @@ async def lifespan(app: FastAPI):
     from app.models_mgmt.resource_provider import provider as llama_resource_provider
     from app.resources.addon_provider import provider as addon_residency_provider
     from app.models_mgmt.thinking import migrate_shared_reasoning
-    from app.features.registry import restore_enabled_services
+    from app.features.registry import restore_enabled_services, restore_feature_services
 
     # httpx の SSL コンテキストは作るのが重い。loop の外で先に作って使い回す。
     from app.http_tls import shared_ssl_context
@@ -221,6 +221,10 @@ async def lifespan(app: FastAPI):
         # 正式 Release を、使われていない時間に自動適用する（L1、docs/POLICY-autonomous-development.md）。
         # 機械全体に効く常駐とは別に決める: 隔離したまま使い続ける本体でも、更新だけを使えるようにしてあれば動かす。
         tasks.append(asyncio.create_task(auto_update_loop()))
+        # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
+        tasks.append(asyncio.create_task(feature_auto_update_loop()))
+        if not machine_wide:       # 全部の復元は下で起こす。隔離したまま使い続ける本体では、導入済みの機能のサービスだけを起こし直す
+            tasks.append(asyncio.create_task(asyncio.to_thread(restore_feature_services)))
     if machine_wide:
         tasks += [
             asyncio.create_task(asyncio.to_thread(restore_enabled_services)),
@@ -232,8 +236,6 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(llama_idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.autostart()),
-            # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
-            asyncio.create_task(feature_auto_update_loop()),
             asyncio.create_task(speech_auto_update_loop()),
             # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）。
             asyncio.create_task(project_run_watch_loop()),
