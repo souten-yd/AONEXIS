@@ -28,11 +28,13 @@ PATCH_MAX = 256 * 1024 ** 2
 MEMORY_FLOOR_GB = 4                       # needs.memory_gb は見込みなので、止める上限はその 2 倍か、これの大きい方
 
 
-async def run_unit(source: Path, commit: str, unit: Unit, prepare: list[Prepare], *, folder: Path,
+async def run_unit(source: Path, commit: str, unit: Unit, prepare: list[Prepare], *, folder: Path, local_only: bool = False,
                    on_state: Callable[[str, str], None] | None = None) -> Result:
     """source（bare でもよい）の commit に対して unit を動かし、folder に log.txt・changes.patch・collect/… を残す。
 
-    on_state は (preparing か running, 画面に出す一言) を、呼んだ側の event loop の上で受ける。取り消すと、箱の中の全部を止めてから CancelledError で抜ける。"""
+    on_state は (preparing か running, 画面に出す一言) を、呼んだ側の event loop の上で受ける。取り消すと、箱の中の全部を止めてから CancelledError で抜ける。
+    local_only（守る資料のプロジェクト）では、部品の配布元へも通信させない。支度は、前に作った覚えがある物だけを使う。
+    """
     say = on_state or (lambda _state, _detail: None)
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     log, place, used, code, began = container.Log(folder / "log.txt"), None, [], None, 0.0
@@ -46,12 +48,14 @@ async def run_unit(source: Path, commit: str, unit: Unit, prepare: list[Prepare]
             raise Refused("work_needs", "この仕事は、別の OS の機械で動かす物です")
         if missing := [name for name in unit.needs.tools if name not in tools]:
             raise Refused("work_needs", f"この機械の箱に無い道具が要ります: {'・'.join(missing)}")
+        if local_only and unit.network != "none":
+            raise Refused("work_protected", "守る資料のプロジェクトなので、外への通信が要る仕事は動かしません")
         place = await surely(asyncio.to_thread(container.Place))
         objects = await surely(asyncio.to_thread(container.objects_of, source))
         await surely(asyncio.to_thread(container.checkout, source, commit, place.tree, objects))
         overlays, path = [], []
         for prep in prepare:
-            made = await supplies.ready(prep, place.tree, source=source, commit=commit, objects=objects, log=log,
+            made = await supplies.ready(prep, place.tree, source=source, commit=commit, objects=objects, log=log, local_only=local_only,
                                         on_wait=lambda text=prep.command: say("preparing", f"支度をしています（{text[:80]}）"))
             used.append(made)
             shown = await surely(asyncio.to_thread(supplies.show, made, prep, place.tree))

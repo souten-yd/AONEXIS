@@ -410,3 +410,20 @@ def test_the_gate_for_packages_lists_only_where_packages_come_from():
     hosts = egress_proxy.PROFILES["packages"]
     assert {"registry.npmjs.org", "pypi.org", "files.pythonhosted.org"} <= hosts
     assert not any("*" in name or "github" in name or name.startswith("upload.") for name in hosts)
+
+
+def test_a_protected_project_never_reaches_the_package_hosts(repo, tmp_path, bare_hands):
+    """目的: 守る資料のプロジェクト（local_only）の仕事が、部品の配布元へも通信しないこと。
+    評価: 通信の要る仕事と、部品を取りに行く支度は work_protected で断り、何も動かさない。前に作った支度があれば、それを使って動く。
+    対象: box.run_unit・prepare.ready の local_only。根拠: 部品の配布元への要求にも、作業場所の中身を乗せられる。"""
+    commit, fetch = git(repo, "rev-parse", "HEAD"), DEPS.model_copy(update={"network": "packages"})
+
+    def go(name, unit, supplies, local_only):
+        return asyncio.run(box.run_unit(repo, commit, unit, supplies, folder=tmp_path / name, local_only=local_only))
+
+    use = Unit(id="u", name="n", command="true")
+    assert go("a", use.model_copy(update={"network": "packages"}), [], True).code == "work_protected"
+    refused = go("b", use, [fetch], True)
+    assert (refused.state, refused.code) == ("error", "work_protected") and "部品を取りに行く支度" in refused.message and not bare_hands
+    assert go("c", use, [fetch], False).state == "passed" and go("d", use, [fetch], True).state == "passed"
+    assert len(bare_hands) == 3                    # 支度 1 回と、仕事 2 回

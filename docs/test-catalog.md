@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 566 ファイル、6904 テスト（目的の未記入 7 ファイル）
+- backend: 566 ファイル、6905 テスト（目的の未記入 7 ファイル）
 - E2E: 253 spec、703 テスト
 
 ## backend（backend/tests）
@@ -9536,6 +9536,7 @@
 - `test_old_supplies_go_first_and_used_ones_stay`
 - `test_leftovers_of_a_dead_server_are_swept`
 - `test_the_gate_for_packages_lists_only_where_packages_come_from`
+- `test_a_protected_project_never_reaches_the_package_hosts` — 目的: 守る資料のプロジェクト（local_only）の仕事が、部品の配布元へも通信しないこと。
 
 ### backend/tests/test_workflow_artifacts.py
 
@@ -11714,8 +11715,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 819・試験 7607・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 309 件
+- 試験ファイル 819・試験 7608・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 310 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12006,6 +12007,7 @@
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
   - `backend/tests/test_work_box.py`: `file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py`（ファイルが無い）
+  - `backend/tests/test_work_box.py`: `box.run_unit・prepare.ready の local_only。根拠: 部品の配布元への要求にも、作業場所の中身を乗せられる。`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
