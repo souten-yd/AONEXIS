@@ -154,3 +154,28 @@ def test_an_isolated_copy_updates_features_only_when_chosen(monkeypatch, isolate
     with contextlib.suppress(asyncio.CancelledError):
         asyncio.run(auto_update.feature_auto_update_loop())
     assert bool(ticks) is runs
+
+
+@pytest.mark.parametrize("published,updated,status", [("0.1.8", [], "current"), ("0.1.9", ["resident"], "updated"), (None, [], "failed")])
+def test_a_resident_addon_is_not_restarted_for_the_same_version(monkeypatch, env, published, updated, status):
+    """常駐する拡張（release-bundle）は、公開されている版が変わった時だけ入れ直す。
+
+    目的: 同じ版を毎日取り直して、動いているサービスを止めないこと。確かめられない時も触らないこと。
+    根拠: 2026-12-27、Mac で最新の版の拡張が自動更新のたびに起動し直していた。Linux でも毎日、版の同じ3つが起動し直していた。
+    """
+    from app.features import registry, release_bundle
+
+    def metadata(_spec):
+        if published is None:
+            raise release_bundle.ReleaseBundleError("release metadata could not be loaded")
+        name = f"resident-{published}-linux-x86_64.tar.gz"
+        return {"tag_name": f"v{published}", "assets": [{"name": name}, {"name": name + ".sha256"}]}
+
+    monkeypatch.setitem(registry.FEATURES, "resident", {"kind": "release-bundle", "addon_id": "resident", "artifact_name": "resident-{version}-{platform}-{arch}.tar.gz"})
+    monkeypatch.setattr(release_bundle, "host_platform", lambda: ("linux", "x86_64"))
+    monkeypatch.setattr(release_bundle, "_metadata", metadata)
+    called: list[str] = []
+    monkeypatch.setattr(registry, "update", lambda feature_id: called.append(feature_id) or {"version": published})
+    item = {"id": "resident", "name": "常駐", "kind": "release-bundle", "installed": True, "managed": True, "version": "0.1.8"}
+    result = asyncio.run(auto_update._update_one(item))
+    assert (called, result["status"], result["before"]) == (updated, status, "0.1.8")

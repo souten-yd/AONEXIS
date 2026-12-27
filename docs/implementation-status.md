@@ -9,6 +9,14 @@
 - **試験どうしの干渉**: `test_testharness.py` の孤児の試験は、`-m pytest` の形のプロセスを作っていた。並んで流れる別の試験ファイルが本物の掃除を動かすと、先に止められて落ちた。この試験だけが知る形に替えた。
 - **片付けだけが落ちる試験**: pytest は試験の段ごとに全 logger の一覧を写さずに回す。その間に裏の thread が部品を読み込むと `dictionary changed size during iteration` で落ちた。`conftest.py` で、回す時に写しを渡す（`test_new_loggers_during_a_test_step_do_not_break_pytest`）。
 
+## 2026-12-27 [共通] オプション機能の自動更新が、同じ版の拡張を毎日入れ直して止めていたのを直す（fix/auto-update-same-version）
+
+署名つきの束で入れる拡張（release-bundle）は、自動更新のたびに最新の束を取り直し、版が同じでもサービスを起動し直していた。常駐する拡張が毎日1回止まり、束の大きさだけ通信も使っていた。
+
+- 公開されている版だけを先に見て（`release_bundle.published_version`）、入っている版と同じなら何もしない。設定の「今すぐ更新」（まとめて更新）も同じ。
+- 1つずつ「導入」「更新」を押した時は、今までどおり同じ版でも入れ直す（壊れたサービスを直す手段として残す）。
+- 試験: `test_feature_auto_update.py`（同じ版・新しい版・版を確かめられない時）。直す前は、同じ版と確かめられない時の2件が不合格。
+
 ## 2026-12-27 [共通][Mac] 終わった見張りが Python ごと落とすのを直し、試験の漏れと Mac の画面の試験を直す（fix/one-addon-stream）
 
 - **CI の segfault（12/26 から原因不明だった件）**: `watchdog._loop_ticker` が、20 秒の時限 dump を loop の終わりに外していなかった。残った dump が別の処理の最中に動き、Python ごと落ちた。終わる時に外す。詳細は `docs/ISSUES.md`。
