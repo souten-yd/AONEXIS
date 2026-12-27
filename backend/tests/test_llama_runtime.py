@@ -919,3 +919,23 @@ def test_live_kv_setting_contract():
     assert LlamaInstanceBody(kv_placement="ram").model_dump()["kv_placement"] == "ram"
     with pytest.raises(ValueError):
         LlamaInstanceBody(kv_placement="ssd")
+
+
+def test_a_runtime_that_cannot_run_the_settings_says_why(client, admin_client, monkeypatch, tmp_path):
+    """目的: 入っている llama.cpp が古くて設定を使えないとき、モデルの登録・保存の画面に理由が出る。
+    評価: 登録も保存も 409 で、理由の文がそのまま返る（以前は中身の無い 500 で、直し方が分からなかった）。
+    対象: POST・PUT /models/llama/instances の RuntimeError。
+    根拠: 2026-12-28 に、2 台の実機の試しで見つけた。"""
+    from app.models_mgmt import llama
+
+    def refuse(alias, patch):
+        raise RuntimeError("ランタイムを更新してください")
+
+    monkeypatch.setattr(llama, "save_instance", refuse)
+    monkeypatch.setattr(llama, "get_instance", lambda alias: {"alias": alias, "model_path": str(tmp_path / "m.gguf"), "port": 18080})
+    monkeypatch.setattr("app.models_mgmt.router._llama_instance_patch", lambda body, existing=None: {"alias": "m", "model_path": str(tmp_path / "m.gguf")})
+    headers = {"X-Requested-With": "ControlDeck"}
+    body = {"alias": "m", "model_path": str(tmp_path / "m.gguf")}
+    for answer in (admin_client.post("/api/v1/models/llama/instances", json=body, headers=headers),
+                   admin_client.put("/api/v1/models/llama/instances/m", json=body, headers=headers)):
+        assert (answer.status_code, answer.json()["detail"]) == (409, "ランタイムを更新してください")

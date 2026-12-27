@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7144 テスト（目的の未記入 7 ファイル）
+- backend: 583 ファイル、7145 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、729 テスト
 
 ## backend（backend/tests）
@@ -4346,6 +4346,7 @@
 - `test_live_kv_placement_rejects_cpu_only_vram`
 - `test_live_kv_placement_checks_exact_installed_flag`
 - `test_live_kv_setting_contract`
+- `test_a_runtime_that_cannot_run_the_settings_says_why` — 目的: 入っている llama.cpp が古くて設定を使えないとき、モデルの登録・保存の画面に理由が出る。
 
 ### backend/tests/test_llama_threads_aux.py
 
@@ -12090,8 +12091,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7873・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 349 件
+- 試験ファイル 841・試験 7874・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12187,6 +12188,7 @@
   - `backend/tests/test_link_offer.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
+  - `backend/tests/test_llama_runtime.py`: `POST・PUT /models/llama/instances の RuntimeError。`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
