@@ -72,7 +72,7 @@ def redirect_target(current: str, response) -> str | None:
 @dataclass(frozen=True)
 class Policy:
     ports: frozenset[int] = ALLOWED_PORTS
-    # 試験だけで使う: 名前 → 返すアドレス（実際の DNS を引かない）と、公開とみなす範囲（ローカルの試験サーバー）
+    # 名前 → 返すアドレス（DNS を引かない。only_policy と試験が使う）と、公開でなくても通す範囲
     resolver_override: dict[str, list[str]] = field(default_factory=dict)
     allow_networks: tuple[str, ...] = ()
     # 管理者が設定で許した LAN の宛先（lan_policy）。名前は解決した先が LAN（プライベート・CGNAT）のときだけ通す
@@ -82,6 +82,8 @@ class Policy:
     # LAN とループバックも通す（利用者・管理者が登録した LAN の機器・同じ機械のアプリへの接続用: ハブ・ヘルスチェック）。
     # リンクローカル（169.254.169.254 のクラウドのメタデータ）・未指定・マルチキャストは通さない。ポートは問わない。
     private_ok: bool = False
+    # allow_networks に書いた宛先のほかへは、公開のアドレスでも出ない（only_policy）
+    only: bool = False
 
 
 DEFAULT_POLICY = Policy()
@@ -149,7 +151,9 @@ def _judge(host: str, port: int, addresses: list[str], policy: Policy) -> list[s
 
         ensure_external_allowed(f"接続 {host}:{port}")
 
-    bad = [a for a in addresses if not is_public(a) and not listed(a)]
+    bad = [a for a in addresses if not listed(a) and (policy.only or not is_public(a))]
+    if bad and policy.only:
+        raise EgressRejected(f"つないだ機械のほかへは接続しません（{host}）")
     if bad:
         raise EgressRejected(f"内部のアドレスへは接続しません（{host} → {bad[0]}）")
     if port not in policy.ports and not all(listed(a) for a in addresses):   # ポートを広げるのは許した LAN の宛先だけ
@@ -212,6 +216,13 @@ def lan_policy(entries: Iterable[str]) -> Policy:
             continue   # 許せるのは LAN の範囲の中だけ（0.0.0.0/0・公開・ループバック・メタデータの 169.254.169.254 は設定しても通さない）
         networks.append(str(net))
     return Policy(allow_networks=tuple(networks), allow_hosts=frozenset(hosts), lan_any_port=bool(networks or hosts))
+
+
+def only_policy(host: str, port: int, addresses: Iterable[str]) -> Policy:
+    """管理者が選んだ 1 台の、その番号だけへ出る方針（6 桁でつないだ機械）。名前は引き直さず、決めた住所へつなぐので、
+    名前の向き先を後から変えられても、ほかの機械へは行かない。"""
+    chosen = tuple(addresses)
+    return Policy(ports=frozenset({port}), resolver_override={host: list(chosen)}, allow_networks=chosen, only=True)
 
 
 STAGGER_S = 0.25   # 次の IP を試すまでの間（RFC 8305 の推奨値）

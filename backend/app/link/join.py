@@ -5,20 +5,22 @@
 途中で失敗したら、こちらの登録を元へ戻し、相手にはやめると伝える。伝わらなくても、相手の仮の許可と鍵は 2 分で消える。
 
 番号と鍵が見える道（家の LAN の平文）へは送らない。相手も断るが、送ってからでは遅い。
+設定（egress.lan_allowed_hosts）は要らない。管理者が選んだ 1 つの住所だけを、登録が持つ。
 """
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import logging
 import secrets
 import socket
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 
 from app.addons import remote
+from app.link import offer
 from app.link.offer import SCHEMA
 from app.models_mgmt import node_pair, nodes
 from app.models_mgmt.node_pair import PairError
@@ -39,52 +41,78 @@ def _lookup(name: str) -> list[str]:
         return []
 
 
-async def _root(text: str) -> tuple[str, bool]:
-    """宛先の書き方（住所・名前・https の URL）から、(相手の AONEXIS の根の URL, 番号を送ってよい道か)。"""
-    text = str(text or "").strip()
-    if text.lower().startswith("https://"):
-        return node_pair.check_url(text.rstrip("/")), True
-    host, port = node_pair.parse_host(text, PORT)
+async def _place(text: str, address: str = "") -> tuple[str, list[str]]:
+    """宛先の書き方（住所・名前・https の URL）から、(相手の AONEXIS の根の URL, つなぐ住所)。番号の見える道なら PairError。
+    許すのは、ここで決めた住所だけで、登録が持つ（nodes.link_addresses）。設定は書き換えない。この機械の中（loopback）は、許しが要らないので空。"""
+    text = str(text or "").strip().rstrip("/")
     try:
-        ipaddress.ip_address(host)
-    except ValueError:                       # Tailscale の相手の名前なら、住所にして登録する（名前の向き先は、あとで変えられる）
-        if host != "localhost":
-            host = next((ip for ip in await asyncio.to_thread(_lookup, host) if nodes.in_tailnet(ip)), host)
-    root = node_pair.check_url(f"http://{f'[{host}]' if ':' in host else host}:{port}")
-    return root, nodes.secure_transport({"base_url": root})
+        if text.lower().startswith("https://"):
+            root, host = text, (urlsplit(text).hostname or "").lower()
+            if not address and host.endswith(".ts.net"):         # Tailscale の名前は、引けない機械でも、Tailscale が住所を知っている
+                address = next((peer["ip"] for peer in (await node_pair.tailscale_peers())[0] if peer.get("dns") == host), "")
+        else:
+            host, port = node_pair.parse_host(text, PORT)
+            if not (nodes._is_loopback(host) or nodes.in_tailnet(host)):  # noqa: SLF001 - Tailscale の相手の名前なら、住所にして登録する
+                host = next((ip for ip in await asyncio.to_thread(_lookup, host) if nodes.in_tailnet(ip)), host)
+            root = f"http://{f'[{host}]' if ':' in host else host}:{port}"
+            if not nodes.secure_transport({"base_url": root}):
+                raise PairError(422, "link_insecure", INSECURE)
+        addresses = [] if nodes._is_loopback(host) else await asyncio.to_thread(nodes.link_addresses, root, address)  # noqa: SLF001
+        return nodes.validate_base_url(root, addresses), addresses
+    except ValueError as exc:
+        raise PairError(422, "bad_address", f"この住所へはつなげません（{exc}）") from exc
 
 
-def _base(root: str) -> str:
-    return nodes.normalize_url(root + nodes.AONEXIS_LLM)
+def _base(root: str, addresses: list[str]) -> str:
+    return nodes.normalize_url(root + nodes.AONEXIS_LLM, addresses)
 
 
-def _through_agent(root: str) -> dict | None:
+def _known(base: str, instance: str) -> dict | None:
+    """もう登録してある、同じ AONEXIS（住所を変えてつなぎ直したときも、2 台目にしない）。"""
+    return nodes.node_for_url(base) or next((n for n in nodes.list_nodes() if instance and n.get("instance") == instance), None)
+
+
+def _through_agent(root: str, addresses: list[str]) -> dict | None:
     """同じ機械を、もう代理でつないであるか。"""
-    host = urlsplit(root).hostname or ""
-    return None if nodes._is_loopback(host) else next(  # noqa: SLF001
-        (n for n in nodes.list_nodes() if urlsplit(n["base_url"]).hostname == host and (n.get("pair_client_id") or urlsplit(n["base_url"]).port == node_pair.PAIR_PORT)), None)
+    hosts = {urlsplit(root).hostname or "", *addresses}
+    return None if not addresses else next(
+        (n for n in nodes.list_nodes() if urlsplit(n["base_url"]).hostname in hosts and (n.get("pair_client_id") or urlsplit(n["base_url"]).port == node_pair.PAIR_PORT)), None)
 
 
-async def look(text: str, label: str = "") -> tuple[dict | None, str]:
+async def ask(root: str, addresses: list[str]) -> tuple[int, Any]:
+    """`GET /link/info`。(状態, 本文)。答えなければ (0, None)。"""
+    try:
+        async with nodes.http_client({"linked": addresses}, root, timeout=node_pair.INFO_TIMEOUT) as client:
+            response = await client.get(f"{root}/api/v1/link/info", headers=HEADERS)
+        return response.status_code, response.json()
+    except (httpx.HTTPError, egress.EgressRejected, ValueError, OSError):
+        return 0, None
+
+
+async def look(text: str, label: str = "", address: str = "") -> tuple[dict | None, str]:
     """1 台に、名前と窓の様子を聞く。(見つかった機械, 使えない理由)。AONEXIS が答えなければ、どちらも空。"""
     try:
-        root, private = await _root(text)
-        async with nodes.http_client({}, root, timeout=node_pair.INFO_TIMEOUT) as client:
-            response = await client.get(f"{root}/api/v1/link/info", headers=HEADERS)
-        body = response.json()
+        root, addresses = await _place(text, address)
     except PairError as exc:
         return None, exc.message
-    except (httpx.HTTPError, egress.EgressRejected, ValueError, OSError):
-        return None, ""
-    if isinstance(body, dict) and _refusal(body)[0] == "link_insecure":
+    status, body = await ask(root, addresses)
+    if _refusal(body)[0] == "link_insecure":
         return None, f"AONEXIS は見つかりましたが、つなげません。{INSECURE}"
-    if not private or response.status_code != 200 or not isinstance(body, dict) or body.get("schema") != SCHEMA:
+    if status != 200 or not isinstance(body, dict) or body.get("schema") != SCHEMA:
         return None, ""
-    agent = _through_agent(root)
+    agent, instance = _through_agent(root, addresses), str(body.get("instance") or "")[:64]
     return {"via": "aonexis", "host": text, "label": label, "name": str(body.get("name") or label or text)[:60],
             "kind": str(body.get("os") or "linux")[:20], "profile": "", "version": str(body.get("version") or "")[:30],
-            "pairing_open": body.get("open") is True, "registered": agent is not None,
-            "registered_as": agent["name"] if agent else "", "relink": nodes.node_for_url(_base(root)) is not None}, ""
+            "pairing_open": body.get("open") is True, "registered": agent is not None, "registered_as": agent["name"] if agent else "",
+            "relink": _known(_base(root, addresses), instance) is not None, "instance": instance}, ""
+
+
+def once(rows: Iterable[dict]) -> list[dict]:
+    """同じ AONEXIS が、住所と https の名前の両方で答えたら、1 行にする。"""
+    kept: dict[str, dict] = {}
+    for row in rows:
+        kept.setdefault(row["instance"] or row["host"], row)
+    return list(kept.values())
 
 
 def _refusal(body: Any) -> tuple[str, str]:
@@ -93,11 +121,11 @@ def _refusal(body: Any) -> tuple[str, str]:
     return str(detail.get("code") or "")[:64], str(detail.get("message") or "")[:300]
 
 
-async def _pair(root: str, code: str) -> dict[str, Any]:
-    """番号を送り、この機械だけの鍵と許可をもらう。"""
-    body = {"code": code, "name": remote.own_name()[:60], "instance_id": await asyncio.to_thread(remote._instance_id)}  # noqa: SLF001
+async def _pair(root: str, addresses: list[str], code: str, back: bool) -> dict[str, Any]:
+    """番号を送り、この機械だけの鍵と許可をもらう。back は、続けて、こちらの機械も相手から使えるようにするか（link/back.py）。"""
+    body = {"code": code, "name": remote.own_name()[:60], "instance_id": await asyncio.to_thread(remote._instance_id), "back": back}  # noqa: SLF001
     try:
-        async with nodes.http_client({}, root, timeout=TIMEOUT) as client:
+        async with nodes.http_client({"linked": addresses}, root, timeout=TIMEOUT) as client:
             response = await client.post(f"{root}/api/v1/link/pair", json=body, headers=HEADERS)
     except (httpx.HTTPError, egress.EgressRejected, OSError) as exc:
         raise PairError(502, "unreachable", f"相手の機械へ接続できませんでした（{exc.__class__.__name__}）") from exc
@@ -112,25 +140,26 @@ async def _pair(root: str, code: str) -> dict[str, Any]:
         raise PairError(response.status_code if response.status_code in (403, 409, 429) else 502, why or "refused",
                         message or f"相手の機械が断りました（{response.status_code}）")
     if not (isinstance(given, dict) and given.get("schema") == SCHEMA
-            and all(isinstance(given.get(key), str) and 16 <= len(given[key]) <= 512 for key in ("api_key", "secret", "borrower_id"))):
+            and all(isinstance(given.get(key), str) and 16 <= len(given[key]) <= 512 for key in ("api_key", "secret", "borrower_id", "instance_id"))):
         raise PairError(502, "bad_answer", "相手の機械の答えの形が正しくありません")
     return given
 
 
-def _register(base: str, given: dict[str, Any], before: dict | None, username: str) -> dict:
-    """自分の機械として登録する。同じ宛先を手で登録してあれば、名前や使い方を残して入れ直す。"""
+def _register(base: str, addresses: list[str], given: dict[str, Any], before: dict | None, username: str) -> dict:
+    """自分の機械として登録する。同じ機械が登録してあれば、名前や使い方を残して入れ直す。"""
     network = node_pair.sanitize_network(given.get("network"))
     power, summary, filled = node_pair.plan_power(network)
     kind = given.get("os") if given.get("os") in nodes.KINDS else "linux"
+    ours = {"linked": addresses, "instance": offer.instance_of(given["instance_id"])}
     agent_power, pair_auto = network and network["power"], {**summary, "fields": ["name", "base_url", "kind", "trust", "lend", *filled]}
     if before is None:
         name = node_pair._unique_name(str(given.get("name") or urlsplit(base).hostname)[:60])  # noqa: SLF001
         taken = {n["id"] for n in nodes.list_nodes()}
         slug = node_pair._slug(name)  # noqa: SLF001
         return nodes.create(name=name, base_url=base, api_key=given["api_key"], kind=kind, trust="home_lan", trust_ack=True, username=username,
-                            power=power, agent_power=agent_power, pair_auto=pair_auto,
+                            power=power, agent_power=agent_power, pair_auto=pair_auto, **ours,
                             node_id=f"{slug}-{secrets.token_hex(2)}" if slug in {*taken, nodes.LOCAL_ID} else slug)
-    patch: dict[str, Any] = {"api_key": given["api_key"], "kind": kind, "trust": "home_lan", "trust_ack": True, "enabled": True}
+    patch: dict[str, Any] = {"base_url": base, **ours, "api_key": given["api_key"], "kind": kind, "trust": "home_lan", "trust_ack": True, "enabled": True}
     if power["wake"] == "wol":               # 前から決めてある起こし方（家のハブなど）は変えず、宛先だけを新しくする
         chosen = nodes.can_wake(before.get("power") or {})
         patch["power"] = {key: power[key] for key in ("mac_address", "broadcast", "wake_port", *(() if chosen else ("wake",)))}
@@ -162,31 +191,34 @@ async def _settle(node: dict, given: dict[str, Any]) -> dict[str, Any]:
     return response.json()
 
 
-async def link(text: str, code: str, *, username: str = "") -> dict:
-    """番号でつなぎ、登録した機械を返す。失敗したら、どちらの機械にも残さない。"""
-    root, private = await _root(text)
-    if not private:
-        raise PairError(422, "link_insecure", INSECURE)
-    if agent := await asyncio.to_thread(_through_agent, root):
+async def link(text: str, code: str, *, username: str = "", back: bool = False) -> tuple[dict, str]:
+    """番号でつなぎ、(登録した機械, 相手の見分け) を返す。失敗したら、どちらの機械にも残さない。"""
+    root, addresses = await _place(text)
+    if agent := await asyncio.to_thread(_through_agent, root, addresses):
         raise PairError(409, "already_registered", f"この機械は、もう代理でつながっています（{agent['name']}）")
-    base = _base(root)
-    before = await asyncio.to_thread(nodes.node_for_url, base)
+    given = await _pair(root, addresses, code, back)
+    return await enter(root, addresses, given, username), given["instance_id"]
+
+
+async def enter(root: str, addresses: list[str], given: dict[str, Any], username: str) -> dict:
+    """もらった鍵と許可で、相手を自分の機械として登録し、終えたと知らせる。途中で失敗したら、どちらの機械にも残さない。"""
+    base = _base(root, addresses)
+    before = await asyncio.to_thread(_known, base, offer.instance_of(given["instance_id"]))
     lent = await asyncio.to_thread(remote.permission, before) if before else {}
-    given = await _pair(root, code)
     node: dict | None = None
     try:
-        node = await asyncio.to_thread(_register, base, given, before, username)
+        node = await asyncio.to_thread(_register, base, addresses, given, before, username)
         await asyncio.to_thread(remote.adopt, node, given["borrower_id"], given["secret"])
         await asyncio.to_thread(remote.note, node, await _settle(node, given))
     except BaseException as exc:
-        await asyncio.shield(_undo(base, given, node, before, lent))
+        await asyncio.shield(_undo({"base_url": base, "linked": addresses}, given, node, before, lent))
         if isinstance(exc, (nodes.NodeError, remote.RemoteError)):
             raise PairError(422, "register_failed", str(exc)) from exc
         raise
     return node
 
 
-async def _undo(base: str, given: dict[str, Any], node: dict | None, before: dict | None, lent: dict[str, Any]) -> None:
+async def _undo(place: dict, given: dict[str, Any], node: dict | None, before: dict | None, lent: dict[str, Any]) -> None:
     def ours() -> None:
         if before is not None:
             nodes.put_back(before)
@@ -198,6 +230,6 @@ async def _undo(base: str, given: dict[str, Any], node: dict | None, before: dic
         await asyncio.to_thread(ours)
     finally:
         try:
-            await _tell({"base_url": base}, given, "DELETE")
+            await _tell(place, given, "DELETE")
         except (httpx.HTTPError, egress.EgressRejected, OSError) as exc:
             logger.warning("つなぐのをやめたことを、相手に伝えられません（相手の仮の許可は 2 分で消えます）: %s", exc.__class__.__name__)

@@ -493,11 +493,16 @@ ROUTES: tuple[Route, ...] = (
           "受けるのは、この機械の中・Tailscale の住所・https だけ（平文の LAN は理由つきで断る。住所は kernel が教える物で見て、中継の見出しは信じない）。相手の住所ごとに 1 分 10 回まで。"
           "窓が閉じている間に分かるのは、名前・OS・版と、閉じていることだけ。鍵と秘密の値は保存せず、ハッシュだけを持つ（compare_digest）。許可は 2 分の仮の物で、相手が登録を終えて（PUT /llm/v1/lend/borrowers/me）初めて本物になる。許可を取り消せば鍵も使えない"),
     Route("link-join", "backend", "inference_nodes", "egress",
-          "ほかの AONEXIS へ 6 桁でつなぐ: Tailscale の相手と手で足した宛先の 8765 で探し（GET /link/info）、番号を送って（POST /link/pair）、機械の登録・貸し借りの許可・起こし方までを 1 回で入れる（画面の「機械を追加」）",
+          "ほかの AONEXIS へ 6 桁でつなぐ: Tailscale の相手（8765 と、https の名前）と手で足した宛先で探し（GET /link/info）、番号を送って（POST /link/pair）、機械の登録・貸し借りの許可・起こし方までを 1 回で入れる（画面の「機械を追加」）",
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("link/join.py", "models_mgmt/node_pair.py", "models_mgmt/nodes.py", "models_mgmt/nodes_api.py", "addons/remote.py"), "ui",
-          "settings.manage で、自分の機械として扱う同意（trust_ack）が要る。宛先は nodes.validate_base_url で検査し、通信は nodes.http_client。平文の LAN へは番号を送る前に断る。鍵と秘密の値は暗号化して保存し、応答・ログ・監査へ出さない。"
+          "settings.manage で、自分の機械として扱う同意（trust_ack）が要る。宛先は、選んだ 1 つの住所だけを登録に持たせ（nodes.link_addresses。Tailscale と https だけ）、通信はその住所と番号のほかへ出さない（egress.only_policy）。設定 egress.lan_allowed_hosts は使わず、広げない。平文の LAN へは番号を送る前に断る。鍵と秘密の値は暗号化して保存し、応答・ログ・監査へ出さない。"
           "途中で失敗したら、登録と許可を元へ戻し、相手にもやめると伝える（DELETE /llm/v1/lend/borrowers/me）"),
+    Route("link-back", "inference_nodes", "backend", "gateway",
+          "6 桁でつないだ相手が、自分の機械もこちらから使ってよいと言う（POST /llm/v1/lend/back）。いまつないだ機械だと確かめて、自分の機械として登録する（両方向。docs/connect-machines.md）",
+          ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
+          _o("link/router.py", "link/back.py", "link/join.py", "link/offer.py", "models_mgmt/nodes.py"), "ui",
+          "鍵と秘密の値は Add-on を貸す口と同じ。番号を使った相手から、2 分の間に 1 回だけ。見に行く候補は 3 つまでで、Tailscale の住所だけ（名前は引かない）。GET /link/info の instance が合わなければ、鍵を送らず、理由も分けて言わない"),
     Route("power-lend", "inference_nodes", "host_systemd", "gateway",
           "つないだ司令塔に、この機械を眠らせる・電源を切るのを任せる（POST /llm/v1/lend/power）", ("auth", "approval", "audit"),
           _o("link/router.py", "power/lent.py", "addons/lending.py", "models_mgmt/node_status.py"), "ui",
