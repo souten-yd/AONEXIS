@@ -79,13 +79,13 @@ def tick(now: float | None = None) -> list[dict]:
     # 板の排他（teams._lock）の外で先に取る。持ったままだと板の API がその間止まる。
     with teams._lock:
         has_doing = any(task.get("status") == "doing" and task.get("assignee") and not _headless(t, task)
-                        for t in teams._load() for task in t.get("tasks", []))
+                        for t in teams.here(teams._load()) for task in t.get("tasks", []))
     if not has_doing:
         return events
     rows = {str(r["id"]): r for r in consoles.list_consoles()}
     with teams._lock:
         all_teams = teams._load()
-        watched = [(t, task) for t in all_teams for task in t.get("tasks", [])
+        watched = [(t, task) for t in teams.here(all_teams) for task in t.get("tasks", [])
                    if task.get("status") == "doing" and task.get("assignee") and not _headless(t, task)]
         if not watched:
             return events

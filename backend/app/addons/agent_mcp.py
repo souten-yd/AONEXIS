@@ -431,8 +431,7 @@ def _status_of(team: dict) -> dict:
 
 def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], permissions: set[str]) -> dict:
     """同期の処理（下書きを作る・状態・結果・伝える）。呼び出し側が to_thread へ出す。"""
-    from app.commander import leader_mcp, team_leader, team_roles, teams
-    from app.project_lab import team_view
+    from app.commander import team_leader, teams
 
     project_id = claims.get("project_id")
     if not _nexarch_tools(project_id, permissions, orchestrator=is_orchestrator(claims)):
@@ -486,12 +485,26 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         recent = [brief(t) for t in rows[:10] if t["id"] not in {m["team_id"] for m in mine}]
         return {"in_this_conversation": mine, "recent": recent}
     team = _team_for(arguments.get("team_id"), claims)
-    if name in (NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL):
-        if worker_scope(claims):    # チームの担い手は自分のチームの設定を触れない（チームリーダーの道具で足りる）
-            raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
-        if name == NEXARCH_SETTINGS_TOOL:
-            return _nexarch_settings(team, arguments, trusted=is_orchestrator(claims))
-        return _nexarch_roles(team, arguments, trusted=is_orchestrator(claims))
+    if name in (NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL) and worker_scope(claims):
+        # チームの担い手は自分のチームの設定を触れない（チームリーダーの道具で足りる）
+        raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
+    if teams.is_remote(team):       # ほかの機械で動いているチーム: 同じ道具を、動いている機械で行う
+        from app.commander import remote_teams
+
+        if remote_teams.goes_there(name, arguments):
+            return remote_teams.tool(team, name, arguments, trusted=is_orchestrator(claims))
+    return team_tool(team, name, arguments, trusted=is_orchestrator(claims))
+
+
+def team_tool(team: dict, name: str, arguments: dict[str, Any], *, trusted: bool) -> dict:
+    """1 つのチームへの道具。会話・司令塔のほか、ほかの機械から任されたチームへの操作（commander/lent_teams.py）も同じ物を通る。"""
+    from app.commander import leader_mcp, team_leader, teams
+    from app.project_lab import team_view
+
+    if name == NEXARCH_SETTINGS_TOOL:
+        return _nexarch_settings(team, arguments, trusted=trusted)
+    if name == NEXARCH_ROLES_TOOL:
+        return _nexarch_roles(team, arguments, trusted=trusted)
     if name == NEXARCH_CONTROL_TOOL:
         if set(arguments) != {"team_id", "action"} or arguments.get("action") not in ("stop", "resume"):
             raise HTTPException(status_code=422, detail="action は stop か resume です")

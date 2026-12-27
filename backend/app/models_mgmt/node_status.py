@@ -99,7 +99,7 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _people):
+    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _people):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
@@ -145,6 +145,13 @@ def _lent_results() -> list[str]:
 
     count = lending.awaiting()
     return [f"受け取り待ちの成果物 {count} 件"] if count else []
+
+
+def _lent_teams() -> list[str]:
+    """ほかの機械から任された Nexarch のチーム（動いている間と、質問を待つ 30 分）。"""
+    from app.commander import lent_teams
+
+    return lent_teams.in_use()
 
 
 def _people() -> list[str]:

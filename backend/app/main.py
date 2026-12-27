@@ -125,6 +125,7 @@ async def lifespan(app: FastAPI):
     from app.applications.health import health_check_loop
     from app.addons.health import health_loop as addon_health_loop
     from app.addons.lending import sweep_loop as addon_lending_sweep_loop
+    from app.commander.lent_teams import sweep_loop as lent_teams_sweep_loop
     from app.resources.broker import broker as resource_broker
     from app.resources.devices import refresh_loop as resource_device_refresh_loop
     from app.models_mgmt.resource_provider import provider as llama_resource_provider
@@ -212,6 +213,7 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(addon_health_loop()),
         # ほかの機械へ貸した Add-on: 再起動で止まった貸し出しを締め、期限の切れた資料と渡す箱を消す（貸していなければ何もしない）
         asyncio.create_task(addon_lending_sweep_loop()),
+        asyncio.create_task(lent_teams_sweep_loop()),   # ほかの機械から任されたチームの、済んだ作業場所を消す
         asyncio.create_task(addon_residency_provider.refresh_loop()),
         asyncio.create_task(resource_broker.reaper_loop()),
         # 登録した推論ノード（別の機械）を 30 秒ごとに確かめる（登録が無ければ何もしない）
@@ -462,6 +464,7 @@ from app.skills.router import router as skills_router  # noqa: E402
 from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
 from app.plugins.router import router as plugins_router  # noqa: E402
 from app.addons.router import router as addons_router  # noqa: E402
+from app.commander.lent_teams_router import router as lent_teams_router  # noqa: E402
 from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
 from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
 from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
@@ -549,6 +552,7 @@ app.include_router(feature_map_router, prefix=API)
 app.include_router(skills_router, prefix=API)
 app.include_router(plugins_router, prefix=API)
 app.include_router(addons_router, prefix=API)
+app.include_router(lent_teams_router, prefix=API)
 app.include_router(addon_inbox_router, prefix=API)
 app.include_router(addon_borrow_router, prefix=API)
 app.include_router(addon_lending_router, prefix=API)
