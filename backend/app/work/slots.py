@@ -11,8 +11,10 @@ from app.work.units import Needs
 
 GB = 1024 ** 3
 SETTLE_SECONDS = 60                       # 始めたばかりの仕事は、まだ使っていないメモリも数える
+LOAD_SECONDS = 60                         # 1 分の load に、終わった仕事の分が残っている長さ
 _LOCK = threading.Lock()
 _held: dict[str, tuple[Needs, float]] = {}
+_were: list[tuple[float, int]] = []       # (仕事が 1 つ終わった時刻, そのとき動いていた数)
 
 
 def cores() -> int:
@@ -33,14 +35,17 @@ def load() -> float:
 
 
 def _room(needs: Needs, share: float) -> int:
-    if load() > cores():                  # もう手一杯。今ある分だけを続ける
-        return 0
     free, total = memory()
     now = time.monotonic()
     coming = sum(held.memory_gb for held, since in _held.values() if now - since < SETTLE_SECONDS)
     by_memory = int((free - max(2.0, total / 10) - coming) / needs.memory_gb)
     by_cores = int((cores() * share - sum(held.cores for held, _since in _held.values())) / needs.cores)
-    return max(0, min(by_memory, by_cores if _held else max(1, by_cores)))       # 何も動いていなければ、cores の見込みが大きい仕事も 1 つは動かす
+    if not _held:
+        by_cores = max(1, by_cores)       # cores の見込みが大きい仕事も、1 つは動かす
+    if load() > cores():
+        # 手一杯なので、増やさない。load は遅れて下がるので、さっきまで動いていた数までは入れ替えてよい（終わるたびに減らすと、空いているのに止まる）
+        by_cores = min(by_cores, max([1, *(count for at, count in _were if now - at < LOAD_SECONDS)]) - len(_held))
+    return max(0, min(by_memory, by_cores))
 
 
 def count(needs: Needs | None = None, *, share: float = 1.0) -> dict[str, int]:
@@ -61,4 +66,7 @@ def take(needs: Needs, *, share: float = 1.0) -> str:
 
 def give_back(ticket: str) -> None:
     with _LOCK:
-        _held.pop(ticket, None)
+        if ticket in _held:
+            now = time.monotonic()
+            _were[:] = [(at, count) for at, count in _were if now - at < LOAD_SECONDS] + [(now, len(_held))]
+            del _held[ticket]

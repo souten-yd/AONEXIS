@@ -93,6 +93,47 @@ def launchctl(*args: str, timeout: float = 10) -> tuple[int, str]:
     return done.returncode, (done.stdout or done.stderr).strip()
 
 
+def registered() -> list[tuple[int | None, str, str]] | None:
+    """利用者の登録の (動いていれば pid, 前回の終了コード, 名前)。読めなければ None。
+    launchctl list は、隔離（sandbox）の中で動く本体からは失敗する（2026-12-28 実測）ので使わない。"""
+    code, out = launchctl("print", f"gui/{os.getuid()}")
+    rows = re.findall(r"^\t\t\s*(\d+)\s+(\S+)\s+(\S+)$", out, re.MULTILINE)
+    return [(int(pid) or None, status, label) for pid, status, label in rows] if code == 0 else None
+
+
+_CLEAN_SIGNALS = ("1", "2", "13", "15")      # systemd が正常な終わりとみなす合図（HUP・INT・PIPE・TERM）
+
+
+def describe(out: str) -> dict[str, str]:
+    """launchctl print の答えを systemd の語にする。空なら、動いていない。"""
+    values = {"ActiveState": "inactive", "SubState": "dead", "MainPID": "0", "ExecMainStatus": "0", "NRestarts": "0", "ActiveEnterTimestamp": ""}
+    found = dict(re.findall(r"^\t(pid|runs|state|last exit code|last terminating signal) = (.+)$", out, re.MULTILINE))
+    pid, runs = found.get("pid", ""), found.get("runs", "")
+    values["NRestarts"] = str(max(0, int(runs) - 1)) if runs.isdigit() else "0"
+    ended = re.match(r"\d+", found.get("last exit code", ""))
+    killed = re.search(r": (\d+)$", found.get("last terminating signal", ""))
+    if ended:
+        values["ExecMainStatus"] = ended.group(0)
+    elif killed and killed.group(1) not in _CLEAN_SIGNALS:
+        values["ExecMainStatus"] = killed.group(1)
+    if pid.isdigit():
+        values.update(ActiveState="active", SubState="running", MainPID=pid)
+        try:
+            values["ActiveEnterTimestamp"] = time.strftime("%a %Y-%m-%d %H:%M:%S %Z", time.localtime(psutil.Process(int(pid)).create_time()))
+        except (psutil.Error, OSError):
+            pass
+    elif found.get("state") in ("spawn scheduled", "waiting"):
+        values.update(ActiveState="activating", SubState="auto-restart" if values["NRestarts"] != "0" or values["ExecMainStatus"] != "0" else "start")
+    elif values["ExecMainStatus"] != "0":
+        values.update(ActiveState="failed", SubState="failed")
+    return values
+
+
+def outputs(out: str) -> list[Path]:
+    """launchctl print の答えにある、標準出力と標準エラーの行き先。"""
+    return [Path(item) for item in dict.fromkeys(re.findall(r"^\tstd(?:out|err) path = (.+)$", out, re.MULTILINE)) if item != "/dev/null"]
+
+
 def _value(text: str) -> str:
     """systemd の %% と $$ を元に戻す。ほかの % の置き換えは使っていないので、あれば断る。"""
     plain = text.replace("%%", "\0")
@@ -306,26 +347,48 @@ class Units:
 
     def show(self, name: str) -> dict[str, str]:
         out = self._print(name)
-        known = (self.directory / name).is_file()
-        values = {"ActiveState": "inactive", "SubState": "dead", "MainPID": "0", "ExecMainStatus": "0", "NRestarts": "0",
-                  "LoadState": "loaded" if known or out is not None else "not-found",
-                  "UnitFileState": "enabled" if self._agent(name).is_file() else "disabled"}
-        if (self._state(name) / "failed").is_file():
+        values = describe(out or "")
+        if values["ActiveState"] != "active" and (self._state(name) / "failed").is_file():
             values.update(ActiveState="failed", SubState="failed")
-        if out is None:
-            return values
-        found = {key: re.search(rf"^\t{key} = (.+)$", out, re.MULTILINE) for key in ("pid", "runs", "state", "last exit code")}
-        text = {key: match.group(1).strip() if match else "" for key, match in found.items()}
-        values["NRestarts"] = str(max(0, int(text["runs"]) - 1)) if text["runs"].isdigit() else "0"
-        ended = re.match(r"\d+", text["last exit code"])
-        values["ExecMainStatus"] = ended.group(0) if ended else "0"
-        if text["pid"].isdigit():
-            values.update(ActiveState="active", SubState="running", MainPID=text["pid"])
-        elif values["ActiveState"] != "failed" and text["state"] in ("spawn scheduled", "waiting"):
-            values.update(ActiveState="activating", SubState="auto-restart" if values["NRestarts"] != "0" or values["ExecMainStatus"] != "0" else "start")
-        elif values["ExecMainStatus"] != "0":
-            values.update(ActiveState="failed", SubState="failed")
-        return values
+        return {**values, "LoadState": "loaded" if out is not None or (self.directory / name).is_file() else "not-found",
+                "UnitFileState": "enabled" if self._agent(name).is_file() else "disabled"}
+
+    def names(self) -> list[str]:
+        """動いている・自動起動が入・諦めたままの常駐（systemctl list-units に当たる。止めてあるだけの物は出ない）。"""
+        prefix = self.label("")
+        labels = [label for _, _, label in registered() or ()] + [item.stem for item in self.agents.glob(f"{prefix}*.plist")]
+        gave_up = [item.parent.name for item in (self.directory / "state").glob("*/failed")]
+        return sorted({f"{name}.service" for name in [label.removeprefix(prefix) for label in labels if label.startswith(prefix)] + gave_up})
+
+    def logs(self, name: str) -> list[Path]:
+        """最後に起動したときの、標準出力と標準エラーの行き先。"""
+        try:
+            data = plistlib.loads((self._state(name) / "launchd.plist").read_bytes())
+        except (OSError, ValueError, plistlib.InvalidFileException):
+            return []
+        return [Path(data[key]) for key in ("StandardOutPath", "StandardErrorPath") if data.get(key)]
+
+    def crashes(self, since: float) -> list[dict]:
+        """異常に終わった常駐。launchd は終わった時刻を残さないので、諦めた印の時刻か、起動し直された今のプロセスの始まりで言う。"""
+        found = []
+        for name in self.names():
+            values, gave_up = self.show(name), self._state(name) / "failed"
+            try:
+                if values["ActiveState"] == "failed" and gave_up.is_file():
+                    at, message = gave_up.stat().st_mtime, "続けて起動に失敗したため、起動し直すのをやめました"
+                elif values["ActiveState"] == "failed":
+                    at = (self._state(name) / "launchd.plist").stat().st_mtime
+                    message = f"異常に終わりました（{values['ExecMainStatus']}。時刻は最後に起動した時）"
+                elif values["MainPID"] != "0" and values["NRestarts"] != "0" and values["ExecMainStatus"] != "0":
+                    at = psutil.Process(int(values["MainPID"])).create_time()
+                    message = f"異常に終わり（{values['ExecMainStatus']}）、起動し直しました（計 {values['NRestarts']} 回）"
+                else:
+                    continue
+            except (psutil.Error, OSError):
+                continue
+            if at >= since:
+                found.append({"ts": at, "unit": name, "kind": "failed", "message": message})
+        return found
 
     def command(self, *args: str) -> tuple[int, str, str]:
         """systemctl と同じ引数を受ける。(終了コード, 標準出力, 標準エラー)。"""

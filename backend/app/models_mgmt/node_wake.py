@@ -187,6 +187,24 @@ def backing_off(node_id: str) -> bool:
     return time.monotonic() < _failed_until.get(node_id, 0.0)
 
 
+def wakes_on_use(node: dict) -> bool:
+    """使おうとしたら自動で起こす機械か（自動で起こす設定が入で、直前に失敗していない）。"""
+    return bool(nodes.normalize_power(None, node.get("power"))["auto_wake"]) and not backing_off(node["id"])
+
+
+def seconds_text(node: dict) -> str:
+    """起きるまでの目安。前に起こした時の秒数があればそれ、無ければ待つ上限。"""
+    seen = int(node.get("wake_seconds") or 0)
+    return f"約 {seen} 秒" if seen else f"最大 {nodes.normalize_power(None, node.get('power'))['wake_timeout_s']} 秒"
+
+
+def sleep_note(node: dict) -> str:
+    """眠っている機械のモデルに添える一言。"""
+    if wakes_on_use(node) or is_waking(node["id"]):
+        return f"眠っています。使うと起こします（{seconds_text(node)}）"
+    return "眠っています。起こせませんでした（しばらくして、もう一度試します）" if backing_off(node["id"]) else "眠っています。自動で起こす設定が切です（設定 → モデル → 別の機械 で起こせます）"
+
+
 async def _alive(node: dict) -> bool:
     """機械そのものが動いているか（代理より先に OS のネットワークが上がる）。"""
     return await nodes.machine_alive(node, ALIVE_TIMEOUT_S)
@@ -290,6 +308,8 @@ async def _run(node: dict) -> dict:
             _failed_until[node_id] = time.monotonic() + FAIL_BACKOFF_S
         else:
             _failed_until.pop(node_id, None)
+            if result["method"] != "none":
+                nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」に使う
         _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
         from app.models_mgmt import node_board
 

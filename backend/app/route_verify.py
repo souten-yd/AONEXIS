@@ -110,6 +110,7 @@ ALLOWED_EGRESS: dict[str, str] = {
     "backend/app/models_mgmt/gateway.py": "宛先は登録済みのランタイムとミラーの上流（利用者の設定）。外部モデルは cloud.py の経路",
     "backend/app/models_mgmt/gateway_infer.py": "宛先は管理下の埋め込み・reranker のランタイム（127.0.0.1 のポート。登録の instance から決める）だけ。ノードへは node_router の http_client",
     "backend/app/integrations/opencode/chat_server.py": "宛先は 127.0.0.1 の OpenCode serve・ゲートウェイ（trust_env=False）",
+    "backend/app/integrations/opencode/oneshot.py": "宛先は 127.0.0.1（箱の中で自分が起こした OpenCode の窓口が待ち受けたかの確認）だけ",
     "backend/app/integrations/opencode/addon_mcp_bridge.py": "宛先は本体の MCP（loopback。橋は箱の外のホストで動く）",
     "backend/app/addons/ops_tools.py": "宛先は 127.0.0.1（本体・Noesis の health。URL は引数で渡せない固定のパス）だけ",
     "backend/app/addons/health.py": "宛先は loopback か addons.allowed_origins（利用者が許した origin）だけ（approved_health_url）",

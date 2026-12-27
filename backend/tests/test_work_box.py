@@ -202,6 +202,8 @@ def test_a_supply_that_fails_or_makes_nothing_is_an_error(repo, tmp_path, real_b
     assert (result.state, result.code) == ("error", "work_prepare") and "終了コード 4" in result.message and "理由" in result.tail
     empty = run(repo, tmp_path / "b", "true", [Prepare(command="true", keep=["deps"], network="none")])
     assert (empty.state, empty.code) == ("error", "work_prepare") and "deps" in empty.message
+    whole = run(repo, tmp_path / "c", "true", [Prepare(command="true", keep=["."], network="none")])
+    assert (whole.state, whole.code) == ("error", "work_prepare")
     assert not list(container.root("prepare").glob("*.part"))
 
 
@@ -283,6 +285,7 @@ def test_a_huge_log_keeps_its_head_and_its_end(tmp_path, monkeypatch):
 
 def test_slots_count_cores_memory_and_load(monkeypatch):
     monkeypatch.setattr(slots, "_held", {})
+    monkeypatch.setattr(slots, "_were", [])
     monkeypatch.setattr(slots, "cores", lambda: 8)
     monkeypatch.setattr(slots, "load", lambda: 1.0)
     monkeypatch.setattr(slots, "memory", lambda: (20.0, 32.0))
@@ -293,9 +296,33 @@ def test_slots_count_cores_memory_and_load(monkeypatch):
     assert not slots.take(Needs(cores=3)) and (second := slots.take(Needs(cores=2)))
     slots.give_back(first)
     slots.give_back(second)
+    slots.give_back(second)
     assert slots.count()["busy"] == 0
-    monkeypatch.setattr(slots, "load", lambda: 9.0)
-    assert slots.count()["total"] == 0 and not slots.take(Needs())
+
+
+def test_a_busy_machine_replaces_but_does_not_add(monkeypatch):
+    """load が cores を超えていても、終わった分は入れ替えられる（load は遅れて下がるので、減らす一方だと空いているのに止まる。
+    2026-12-28、2 つの AONEXIS を本物でつないだとき、1 秒の仕事 20 個に 40 秒かかった）。"""
+    now = {"load": 1.0}
+    monkeypatch.setattr(slots, "_held", {})
+    monkeypatch.setattr(slots, "_were", [])
+    monkeypatch.setattr(slots, "cores", lambda: 8)
+    monkeypatch.setattr(slots, "load", lambda: now["load"])
+    monkeypatch.setattr(slots, "memory", lambda: (60.0, 64.0))
+    now["load"] = 9.0
+    only = slots.take(Needs())
+    assert only and not slots.take(Needs()) and slots.count() == {"total": 1, "busy": 1}      # ほかの仕事で混んでいるときは、1 つだけ
+    now["load"] = 1.0
+    more = [slots.take(Needs()) for _ in range(3)]
+    now["load"] = 9.0
+    assert all(more) and not slots.take(Needs())
+    slots.give_back(only)
+    slots.give_back(more[0])
+    assert slots.take(Needs()) and slots.take(Needs()) and not slots.take(Needs())
+    monkeypatch.setattr(slots, "_were", [])
+    slots.give_back(next(iter(slots._held)))
+    monkeypatch.setattr(slots, "LOAD_SECONDS", 0)
+    assert not slots.take(Needs())                                 # 1 分たっても混んだままなら、増やさない
 
 
 # ---------------------------------------------------------------- 支度の覚え（箱の代わりに、その場で動かす）

@@ -176,14 +176,15 @@ class Link:
 
     async def patiently(self, method: str, path: str, *, say: Callable[[str], None] | None = None,
                         through_busy: bool = False, **request: Any) -> dict[str, Any]:
-        """通信が切れても、RECONNECT_S までは待ち直す。through_busy は、始めた後の一時的な「使用中」も待つ。"""
+        """通信が切れても、RECONNECT_S までは待ち直す。through_busy は、始めた後の一時的な「使用中」も待つ
+        （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。"""
         lost_at: float | None = None
         delay = RETRY_S
         while True:
             try:
                 return await self.call(method, path, **request)
             except RemoteError as exc:
-                if not exc.transient and not (through_busy and exc.code == "lender_busy"):
+                if not exc.transient and not (through_busy and exc.code == "lender_busy" and exc.data.get("reason") not in PLAYING):
                     raise
                 now = time.monotonic()
                 lost_at = lost_at or now
@@ -247,12 +248,15 @@ class Link:
         return RemoteError(code, str(data.get("message") or f"{self.name} が断りました")[:300], response.status_code, data=data)
 
 
+PLAYING = ("gaming", "streaming")
+
+
 def busy_error(name: str, reason: str) -> RemoteError:
     if reason == "server_down":            # 代理だけが答えた。後ろの AONEXIS は、再起動の途中なら戻ってくる
         return RemoteError("lender_unreachable", f"{name} の AONEXIS が動いていません", 503, transient=True)
     said = {"gaming": "ゲーム中", "streaming": "配信中", "manual": "使わない設定", "power": "電源の操作中", "loading": "モデルを読み込み中",
             "slow": "応答が遅い", "busy": "", "node_busy": ""}.get(reason, reason)
-    return RemoteError("lender_busy", f"{name} は使用中です{f'（{said}）' if said else ''}。空いてからもう一度頼んでください", 409)
+    return RemoteError("lender_busy", f"{name} は使用中です{f'（{said}）' if said else ''}。空いてからもう一度頼んでください", 409, data={"reason": reason})
 
 
 def not_allowed(node: dict, row: dict[str, Any]) -> RemoteError:

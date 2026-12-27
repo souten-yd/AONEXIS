@@ -531,7 +531,7 @@ def test_attached_images_are_given_to_opencode_when_its_model_reads_images(admin
     folder = cp._attachment_dir(conv_id)
     folder.mkdir(parents=True, exist_ok=True)
     (folder / image_id).write_bytes(b"\x89PNG\r\n\x1a\nfake")
-    monkeypatch.setattr(gateway, "target_sees_images", lambda base, model: (True, "qwen-flash-next"))
+    monkeypatch.setattr(gateway, "target_sees_images", lambda base, model, *_: (True, "qwen-flash-next"))
     r = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/send", headers=CSRF_HEADERS,
                           json={"content": "この画面を直して", "mode": "code", "model": "test", "code_project": "demo",
                                 "attachments": [image_id]})
@@ -540,14 +540,14 @@ def test_attached_images_are_given_to_opencode_when_its_model_reads_images(admin
     assert final["content"] == "見ました。" and final["meta"]["images"] == 1
     assert got[-1] == [{"uri": "data:image/png;base64,iVBORw0KGgpmYWtl", "name": image_id}]
     # 読めないモデル: 送る前に知らせる。送信待ちに入れるときも同じ
-    monkeypatch.setattr(gateway, "target_sees_images", lambda base, model: (False, "Maya DS-XS"))
+    monkeypatch.setattr(gateway, "target_sees_images", lambda base, model, *_: (False, "Maya DS-XS"))
     for path, extra in [("send", {}), ("queue", {"hold": True})]:
         bad = admin_client.post(f"/api/v1/chat/conversations/{conv_id}/{path}", headers=CSRF_HEADERS,
                                 json={"content": "見て", "mode": "code", "model": "test", "code_project": "demo",
                                       "attachments": [image_id], **extra})
         assert bad.status_code == 422 and "Maya DS-XS" in bad.json()["detail"] and "画像を読めません" in bad.json()["detail"]
     # 分からない（外部のモデルなど）ときは送ってみる
-    monkeypatch.setattr(gateway, "target_sees_images", lambda base, model: (None, "x"))
+    monkeypatch.setattr(gateway, "target_sees_images", lambda base, model, *_: (None, "x"))
     assert cp.opencode_image_problem() == ""
 
 

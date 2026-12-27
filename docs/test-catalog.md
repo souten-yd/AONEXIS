@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 568 ファイル、6911 テスト（目的の未記入 7 ファイル）
-- E2E: 253 spec、702 テスト
+- backend: 570 ファイル、6958 テスト（目的の未記入 7 ファイル）
+- E2E: 253 spec、703 テスト
 
 ## backend（backend/tests）
 
@@ -124,6 +124,7 @@
 - `test_sleeping_machine_is_woken_and_used` — 目的: 寝ている機械は、使ったときだけ起こして、起きたら続けること。
 - `test_machine_that_cannot_wake_gives_the_reason` — 目的: 起こす設定が無い・起こしても起きないとき、待ち続けずに理由を出すこと。続けて頼まれても、毎回待たせないこと。
 - `test_busy_machine_answers_at_once` — 目的: ゲーム中などの使用中の機械では、待たずに理由を返すこと。
+- `test_a_game_on_the_lender_stops_the_lent_run_at_once` — 目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消し、GPU を空けること。
 - `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
 - `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
@@ -1513,6 +1514,7 @@
 - `test_resume_message_console_then_global_then_default` — 送る文言: コンソールの設定 → 全体の設定 → 既定「続けてください」。空で上の段へ戻す。
 - `test_time_only_reset_still_sends_after_the_reset_passes` — 目的: 「resets 2:50am」は、戻る時刻＋猶予を過ぎた見回りで送る（翌日へ延ばさない）。
 - `test_plain_terminal_cli_is_watched_too` — 目的: Nexarch のコンソールでない普通のターミナルで動く Claude・Codex も、上限から自動で再開する。
+- `test_cli_under_a_shell_is_found_on_this_machine` — 目的: 普通のターミナルのシェルの下で動く CLI を、Linux でも Mac でも見つけること。
 - `test_resume_dialog_is_answered_with_enter_only` — 目的: Claude の「Resume this conversation?」の確認が出ていたら、貼り付けずに Enter だけで「1. Resume」を選ぶ。
 - `test_keys_leave_tmux_copy_mode_first` — 目的: ペインがコピーモード（画面をさかのぼって読む）なら、送る前に抜ける。抜けないと送ったキーを
 
@@ -4565,6 +4567,26 @@
 - `test_processes_are_found_by_their_arguments`
 - `test_extract_worker_starts_and_is_stopped_when_it_uses_too_much` — macOS は RLIMIT_AS を下げられず、子が 1 つも起動しなかった。上限を付けられない OS では親が見張る。
 
+### backend/tests/test_macos_ops_tools.py
+
+目的: Mac で、本番の操作の道具（control_deck.ops_*）と診断が、launchd の常駐・ログ・メモリ不足の記録を読んで操作できること。 目的: systemctl・journalctl・ss の無い Mac でも、一覧・様子・ログ・起動・停止・再起動が Linux と同じ道具・同じ語で使えること。 根拠: 2026-12-28 利用者「MACで色々な機能が使えないが一通りつかえるようにして」。道具が systemctl などを直に呼んでいた。 対象: addons/ops_tools.py・diagnostics/journal.py と、その下の platforms（macos・launchd_units・launchd_web・macos_logs）・server.log_config。 評価: 読み替えはどの OS でも確かめる。実際の launchd は macOS でだけ、一時フォルダの印が付いた常駐を作って動かし、必ず片付ける。 Linux で打つ命令が変わらないことは test_ops_tools.py。
+
+- `test_a_real_service_is_listed_read_restarted_and_stopped` — 目的: 道具の側から、常駐の一覧・様子・ログ・再起動・停止・起動が通しで効くこと。
+- `test_a_real_service_that_gave_up_is_a_problem_and_a_crash` — 目的: 起動に失敗し続けて諦めた常駐が、道具の一覧と診断の「常駐の異常終了」に出ること。
+- `test_a_surviving_agent_run_is_found_and_stopped` — 目的: 本体が起動し直した後も残った OpenCode の実行を、Mac でも見つけて止められること。
+- `test_open_ports_are_read_with_their_reach` — 目的: 開いているポートと、機械の外から届くかを読めること。評価: 自分で開いた 2 つの口が loopback と all で出る。対象: MacPlatform.listening。
+- `test_launchd_states_become_the_same_words` — 目的: launchctl print の答えが systemd の語になること。評価: 動作中・起動し直し・異常終了・正常終了・合図での停止。対象: describe・outputs。
+- `test_registrations_are_read_from_the_domain` — 目的: 登録の一覧から pid・終了コード・名前を読み、読めないときに「異常なし」と言わないこと。
+- `test_registrations_can_be_read_even_inside_a_sandbox` — 目的・根拠: 上の試験と同じ。評価: この試験は隔離の中（one.sh・本番の写し）でも外でも流れ、どちらでも登録が読める。
+- `test_the_web_service_is_shown_under_its_registered_name` — 目的: 本体は、登録の名前を変えた導入でも同じ unit 名で見え、再起動は 3 秒後に自分から行うこと。
+- `test_operations_that_cannot_work_here_say_why` — 目的: 隔離した環境や開発ツールの無い Mac で、操作が「失敗しました」だけで終わらず理由を返すこと。評価: 409 と理由。
+- `test_one_time_jobs_are_shown_with_their_output` — 目的: 箱の中継などの 1 回きりの処理（cd-*）も、動いている間と失敗した後に一覧へ出て、出力を読めること。
+- `test_log_files_are_read_by_time_and_weight` — 目的: 時刻と重さを行の中から読み、期間の外の行を出さず、確かでない行には断り書きが付くこと。
+- `test_times_with_a_zone_are_understood` — 目的: 時刻の書き方が違う道具のログも期間で絞れること。評価: Z・+09:00・ミリ秒・括弧つきが同じ時刻、時刻でない行は None。対象: macos_logs._at。
+- `test_every_line_of_the_web_log_has_a_time_where_there_is_no_journal` — 目的: 本体のログのアクセスの行にも時刻が付くこと（Linux は journal が付けるので変えない）。
+- `test_processes_stopped_for_memory_are_read_from_the_system_reports` — 目的: Mac で、メモリ不足で止められたプロセスが診断に出ること。読めないときに「なし」と言わないこと。
+- `test_the_report_says_when_memory_records_cannot_be_read` — 目的・根拠: 上の試験と同じ。評価: 読めないときだけ「記録を読めません」、読めて 0 件なら「なし」。対象: 診断レポートの OOM の節。
+
 ### backend/tests/test_macos_self_update.py
 
 目的: Mac（launchd）での本体の更新・前の版へ戻す。 目的: 画面の「本体を更新」が Mac でも最後まで進み、どこで失敗しても元の版の本体が動いている状態で終わること。別の名前の本体には触れないこと。 根拠: 2026-12-22、Mac では更新の確認だけができて適用が始まらなかった（systemctl・systemd-run・.venv を直に呼んでいた）。 対象: feature:self-update, file:backend/app/platforms/launchd_web.py, file:deploy/macos/install.sh, file:deploy/macos/run-web.sh, file:scripts/backup.sh 評価: launchctl は偽物（登録と pid を覚えるだけ）で、残った登録・pid・git の位置・状態の記録を見る。本物の launchd での通しは実機で別に確かめる。
@@ -5554,6 +5576,7 @@
 - `test_external_and_odd_urls_are_rejected`
 - `test_lan_only_when_admin_allowed`
 - `test_normalize_url_goes_through_the_same_check`
+- `test_only_the_gateway_path_of_another_aonexis_is_accepted` — 目的: 推論 PC の AONEXIS のゲートウェイを直に登録できる。評価: その道だけを通し、ほかの道・外の宛先は今までどおり断る。
 
 ### backend/tests/test_node_cache.py
 
@@ -6151,7 +6174,7 @@
 
 ### backend/tests/test_ops_tools.py
 
-目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 - 第 2 段（2026-11-30）: 読むだけの箱（capability `ops_read`。クラウドの CLI の既定）には操作の道具が出ず・呼べない（中継と agent_mcp の両方）。 ログとジョブの題は守る資料の照合（content_guard）を通し、照合できないときは返さない。薄い操作（unit・Add-on の更新・ランタイム・ジョブ）は 既存の関所を呼ぶだけで、止める系は dry_run と confirmed_by_user が要る。戻した版の保留は自動更新が最新へ上げ直すのを止め、新しい Release か手動の更新で解ける。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。
+目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 - 第 2 段（2026-11-30）: 読むだけの箱（capability `ops_read`。クラウドの CLI の既定）には操作の道具が出ず・呼べない（中継と agent_mcp の両方）。 ログとジョブの題は守る資料の照合（content_guard）を通し、照合できないときは返さない。薄い操作（unit・Add-on の更新・ランタイム・ジョブ）は 既存の関所を呼ぶだけで、止める系は dry_run と confirmed_by_user が要る。戻した版の保留は自動更新が最新へ上げ直すのを止め、新しい Release か手動の更新で解ける。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。OS の窓口は Linux のものに替える（Mac の窓口は test_macos_ops_tools.py）。
 
 - `test_tools_listed_only_for_ops_box_and_settings_manage`
 - `test_call_is_refused_without_permission_as_if_missing`
@@ -6160,6 +6183,7 @@
 - `test_restart_refuses_units_outside_the_allowlist`
 - `test_logs_refuse_units_outside_managed_set`
 - `test_restart_of_other_unit_runs_systemctl_and_audits`
+- `test_status_and_logs_ask_systemd_the_same_way` — 目的: 常駐・ポート・ログの読み取りを OS の窓口へ移しても、Linux で打つ命令と答えの形が変わらないこと。
 - `test_restart_web_is_delayed_and_refused_during_an_update`
 - `test_mutating_tools_require_a_reason_and_failures_are_audited`
 - `test_logs_redact_secrets_and_bound_output`
@@ -6380,6 +6404,38 @@
 - `test_symlink_escape_rejected`
 - `test_prefix_sibling_rejected`
 - `test_secret_masking`
+
+### backend/tests/test_pc_llm_from_mac.py
+
+目的: 司令塔（Mac）の会話・コード・Nexarch・調査を、推論 PC の AONEXIS の LLM で動かすときの決まり。 目的: (1) 眠っている PC のモデルが一覧に残り（起こせる機械だけ）、使うと起こす。「自動」は眠っている機械を起こさない (2) PC のゲートウェイの一覧に混ざる auto・外部（cloud:・RunPod）・ほかの機械の物を、その PC が持つモデルと取り違えない。 司令塔からの中継は、相手の先の外部モデルへ出ない印と、用途・優先度・資料の区分を運ぶ (3) PC のモデルの文脈の長さと画像を読めるかが司令塔へ伝わり、眠っている間・再起動の後も残る (4) PC で動かす用途のために、この機械の LLM を読み込まない (5) 会話で名指ししたモデルを、黙って別のモデルへ替えない 根拠: 2026-12-28 利用者「Mac で開始した AI アシスタントの作業も、推論 PC の LLM を利用したい」。docs/design-three-machines.md。 対象: feature:ai-gateway, api:GET /api/v1/workflows/model-choices, api:POST /api/v1/llm/v1/chat/completions, file:backend/app/models_mgmt/nodes.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/node_status.py 評価: 模擬の AONEXIS（一覧・/node・中継の見出しの記録）を別のポートに立て、実際の httpx で中継する。
+
+- `test_sleeping_pc_stays_in_the_lists_but_auto_does_not_pick_it` — 目的: 眠っている PC のモデルが一覧から消えない。評価: 会話・ゲートウェイの一覧に状態つきで残り、「自動」は選ばない。
+- `test_pc_that_cannot_be_woken_leaves_the_lists` — 目的: 起こせない・外れている機械の物は今までどおり出さない。評価: 起こす設定が無い機械・切にした機械で一覧が空。
+- `test_first_failure_is_not_a_gap` — 目的: 応答が途切れた直後（まだ「眠っている」と決まっていない間）も一覧に残り、頼めば起こす。評価: 1 回目の失敗のあとに要求を出す。
+- `test_placement_wakes_the_pc_before_falling_back` — 目的: 用途の割り当てが PC を指していれば、眠っていても起こして使う。起きなければこの機械へ。評価: 起こす手段を差し替えて行き先を見る。
+- `test_wait_message_names_the_machine_being_woken` — 目的: 起こしている間、会話に「推論 PC を起こしています」と出る。評価: 起こしている印を立てて段を読む。
+- `test_only_models_of_that_pc_are_remembered` — 目的: PC の先の外部モデル・ほかの機械の物・埋め込みを、PC の会話のモデルと取り違えない。評価: 混ざった一覧を読ませる。
+- `test_agent_list_is_not_trusted_while_aonexis_is_silent` — 目的: 代理だけが生きていて、後ろの AONEXIS が応えない間、代理が覚えていた一覧（外部の印が落ちている）を「PC の物」と数えない。
+- `test_agent_in_front_of_aonexis_hides_the_marks` — 目的: 代理（印を落とした一覧を返す）を挟んでも取り違えない。評価: 印の無い一覧と /status を返させ、/node を正とするかを見る。
+- `test_relay_carries_protection_usage_and_priority` — 目的: 手元の機械への中継に、外部へ出さない印と用途・優先度・資料の区分が載る。外の機械へは内部の見出しを送らない。評価: 届いた見出しを見る。
+- `test_relayed_request_stays_on_this_machine` — 目的: ほかの機械から回ってきた依頼を、さらに別の機械へ回さない・別のモデルに替えない。評価: 中継の印つきで、割り当て・無い名前・外部モデルを頼む。
+- `test_window_and_vision_follow_the_pc_model` — 目的: 会話の圧縮・OpenCode の上限・画像の可否が、PC のモデルの値で決まる。評価: PC を止めて状態を消した後も同じ値を返す。
+- `test_window_follows_the_placement` — 目的: 用途の割り当てで行き先が変わる時も、行き先のモデルの窓で決まる。評価: この機械の広い窓と PC の狭い窓を比べる。
+- `test_gateway_tells_window_and_vision` — 目的: 貸す側の一覧に、1 要求で使える窓と画像の可否が出る。評価: 並列で窓を分ける設定で割った値になる。
+- `test_warming_does_not_load_the_local_model` — 目的: PC で動かす用途の下ごしらえで、この機械の LLM を読み込まない。評価: 割り当て・PC だけのモデルの両方で、起こす処理が呼ばれない。
+- `test_small_generations_follow_the_family` — 目的: 題名・要約・記憶・特許などの小さな生成も、会話の割り当てに従って PC へ行く。評価: それぞれの module の名で行き先を解く。
+- `test_memory_and_secret_chats_use_the_pc_not_the_local_model` — 目的: 記憶の取り出し・鍵の会話が、手元の PC のモデルを「外部」とみなしてこの機械の LLM へ替えない。外部の機械が割り当てに入れば手元に数えない。
+- `test_server_side_work_uses_the_research_row` — 目的: 知識・特許などサーバー内の処理が、Add-on ではなく調査の割り当てに従う。評価: 用途の決め方だけを見る。
+- `test_chat_tools_work_on_the_pc_model_when_it_says_so` — 目的: PC のモデルの会話でも、Mac の道具（Web 検索・知識・スキル）を渡す。評価: 申告がある物だけ渡す。
+- `test_picture_goes_to_a_machine_that_can_read_it` — 目的: 割り当て先のモデルが画像を読めない時、画像つきの依頼はこの機械へ回す。評価: 本文に画像がある時と無い時で行き先を比べる。
+- `test_code_and_nexarch_offer_the_pc_models` — 目的: コードと Nexarch でも、手元の PC のモデルを選べる（どの機械で動くか分かる・外部と取り違えない）。評価: 一覧と、会話のサーバーの作り直しの判定を見る。
+- `test_choices_say_which_machine_runs` — 目的: 会話のモデルの選択に、どの機械で動くかが出る。評価: 割り当ての前後で、PC のモデル・この機械のモデル・自動の一言を見る。
+- `test_auto_does_not_claim_a_placement_that_is_not_set` — 目的: 割り当てをしていないのに「用途の割り当てで動きます」と出さない。評価: この機械に LLM が無く「自動」が PC のモデルになる形で、割り当ての前と後の一言を比べる。
+- `test_named_pc_model_is_not_replaced` — 目的: 会話で選んだ PC のモデルが、用途の割り当てや機械の切り離しで黙って替わらない。評価: 割り当てと違う名前・切にした機械の名前で頼む。
+- `test_lost_connection_wakes_once_when_nothing_else_is_left` — 目的: 送り始める前に、相手が眠っていたと分かった時は、起こして 1 回だけ送り直す。評価: 確認の後に止めた機械へ頼む。
+- `test_auto_follows_the_placement_even_without_a_local_model` — 目的: この機械に登録したモデルが無くても、「自動」が用途の割り当てに従う。評価: 「自動」が先に別の機械のモデル名へ読み替わる形で、行き先と順番を見る。
+- `test_code_turn_uses_the_node_model_the_conversation_uses` — 目的: この機械に LLM が無く、ノードのモデルで会話しているコードの回が、そのモデルで動く。評価: 選んだ印（explicit）が無い送り方と、OpenCode の既定の有無で比べる。
+- `test_interrupted_answer_is_an_error_not_a_finished_one` — 目的: 流し始めた後に別の機械が切れたら、「中断」と理由で終わる。評価: 途中までの文の後に中断の印が来る流れを読む。
 
 ### backend/tests/test_pdf_all_pages.py
 
@@ -9512,6 +9568,7 @@
 - `test_the_collect_pattern`
 - `test_a_huge_log_keeps_its_head_and_its_end`
 - `test_slots_count_cores_memory_and_load`
+- `test_a_busy_machine_replaces_but_does_not_add` — load が cores を超えていても、終わった分は入れ替えられる（load は遅れて下がるので、減らす一方だと空いているのに止まる。
 - `test_the_same_key_is_made_once_even_when_asked_together`
 - `test_a_failure_is_told_to_everyone_who_waited`
 - `test_old_supplies_go_first_and_used_ones_stay`
@@ -11378,6 +11435,7 @@
 
 - 用途ごとの割り当て: 簡易の選択・順番と条件の編集・機械の状態（${label}）
 - 用途ごとの割り当て: ふだん（エキスパートでない）は主な用途だけで、順番の編集は出ない
+- まとめて機械を選ぶ: 一度で推論 PC へ・一度で戻す（${label}）
 
 ### frontend/e2e/settings-ux-shots.spec.ts
 
@@ -11730,8 +11788,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 821・試験 7613・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 290 件
+- 試験ファイル 823・試験 7661・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 329 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11748,6 +11806,7 @@
   - `backend/tests/test_addon_borrowing.py`: `node_wake.wake。根拠: 約束の「健康」「実行」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.ready。根拠: タスク「起こす設定が無い・起きないときは理由を出して失敗」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote._refused（nodes.is_busy_error）・health。根拠: タスク「使用中（busy）なら待たずに理由を返す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently（PLAYING）・remote_run.invoke の取り消し。根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.start・_Watch.key。根拠: 約束の key。`（ファイルが無い）
@@ -11784,6 +11843,7 @@
   - `backend/tests/test_chat_space.py`: `api:/api/v1/patents`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/chat`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_cloud_models.py`: `file:backend/app/models_mgmt/gateway.py。評価: loopback と、この機械に割り当てられた住所の、自分の口だけ True。別の口・別の機械・利用者名つき・https・似た名前は False。`（ファイルが無い）
+  - `backend/tests/test_commander_resume.py`: `commander/resume._cli_of と platforms の descendant_args（Linux は /proc、Mac は psutil）。`（ファイルが無い）
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
@@ -11833,7 +11893,7 @@
   - `backend/tests/test_macos_ai.py`: `pick_loaded_model。評価: 載っていれば名前、止まっていれば NoModelLoaded。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `storage.filesystem・mount_of。評価: OS の答え（書き方によらない）をそのまま使い、まだ無い場所は親で聞く。FUSE も通信先とみなす。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.mount_of。評価: 本物の一時フォルダで、大文字にした書き方・リンク越しでも同じ答え。無い場所は None。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `storage_cli._service_active。評価: Mac は常駐の状態、常駐の口が無い OS は systemctl の答え。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `storage_cli._service_active。評価: Mac は常駐の状態と、本体の番号で待ち受けているか（名前を変えた導入）。Linux は systemctl の答え。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service。評価: 登録が無い（113）は止まっている、それ以外の失敗は分からない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service_run。評価: 最初から読めないときも、止めた後に読めなくなったときも失敗。読めて止まっていれば成功。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `judge_by_size・judge_by_total・gpu_memory_limit。評価: 32GB の Mac で 17GB は載る・40GB は載らない。Linux の判断は変わらない。`（ファイルが無い）
@@ -11849,6 +11909,13 @@
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: 起動したプロセスそのものが osascript になり、止めれば残らない。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: どちらの順でも同じ日本語が出る（文字だけ・位置つきの両方）。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `addons/ops_tools.py・diagnostics/journal.py と、その下の platforms（macos・launchd_units・launchd_web・macos_logs）・server.log_config。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `ops_tools の restart・unit_stop・unit_start・_managed_units・_unit_state・_log_rows。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `integrations/opencode/recovery.py の _states・_command と mac_tool の systemctl。根拠: 2026-12-28 の洗い出しで、本物では確かめていなかった。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `launchd_web.show・logs`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `ops_tools.restart。根拠: 名前は install.sh の --name で変えられる。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `ops_tools._loaded_unit・git_state。根拠: git は開発ツールが無いと取得を勧める窓をサーバの画面に出す。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `MacPlatform.memory_kills・journal.oom_kills・summary・report。根拠: Mac でも journalctl -k を起動しようとし、黙って「なし」になっていた。`（ファイルが無い）
   - `backend/tests/test_macos_self_update.py`: `macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。`（ファイルが無い）
   - `backend/tests/test_macos_sensors.py`: `app/platforms/macos_smc.py`（ファイルが無い）
   - `backend/tests/test_macos_sensors.py`: `app/platforms/macos.py`（ファイルが無い）
@@ -11881,6 +11948,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_base_url_guard.py`: `nodes.normalize_url。根拠: 道の付いた宛先を全部断っていて、画面が案内する base_url をそのまま登録できなかった（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
@@ -11890,6 +11958,35 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
   - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
+  - `backend/tests/test_ops_tools.py`: `ops_tools の _managed_units・_unit_state・_listening_ports・_log_rows と platforms/linux.py。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models・gateway_models・model_choice.groups。根拠: 使うと起こせるのに、消えると選べない。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models。根拠: 選んでも動かない物を並べない。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.plan_with_wake。根拠: 眠った直後の 1 分は、消えて 503 になっていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.plan_with_wake。根拠: 「優先」でも起こさずこの機械の LLM を読み込んでいた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_wait.current。根拠: 手元のモデルの段（プリフィル中）を出していた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.probe。根拠: 守る資料が、手元と思い込んだ PC の先の外部モデルへ出る。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.probe。根拠: 2 台と代理の通しで、PC の先の外部モデルが手元の物として並んだ（守る依頼の行き先に入る）。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.probe。根拠: 代理は cloud: だけを外し、auto・RunPod・ほかの機械の物が混ざる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router._relay。根拠: 鍵のほかは何も載っておらず、相手の PC が外部モデルへ回しても止まらなかった。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `gateway._gateway_chat。根拠: 2 台が互いを登録すると、依頼が往復し続ける。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `compaction.window_for・opencode provider._model_limits・gateway.target_sees_images。根拠: 分からないと圧縮されず、溢れてから断られる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.destination・compaction.window_for。根拠: 広い方で決めると、PC で溢れる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `gateway_models・node_status.models_section。根拠: ctx（代理の約束の名前）を返していなかった。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `local_llm.ensure_ready_by_base_url。根拠: コードの回のたびに OpenCode の設定のモデル（auto）を手元で起こしていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `gateway.resolve_internal_target・usage_placement（親子）。根拠: 1 つでも漏れると、Mac の LLM が読み込まれる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `offline.local_target・caller_tier.tier_of_target・chat_local。根拠: PC のモデルで会話するたびに、記憶の取り出しが Mac の LLM を読み込んでいた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `addon_runtime.ai._usage_of。根拠: 全部 addon に数えられ、「調査を PC で」と決めても Mac の LLM で動いていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `chat_tools.available・node_router.tools_ready。根拠: ゲートウェイを通る会話は、道具が全部切れていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.dispatch・gateway.target_sees_images。根拠: 一式を PC へ向けると、書類の画像の読み取りまで読めないモデルへ行く。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `child_models.choices・commander.models・provider.offered_models・chat_server.stale。根拠: Nexarch の一覧に無く、コードでは「外部」と出ていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_choice.place_hint。根拠: 全部「ローカル」と出て、PC で動くのか Mac で動くのか分からなかった。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_choice.place_hint。根拠: 「自動」の行き先だけを見ていて、利用者がしていない設定のせいに見えた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router._plan_placed・gateway.resolve_instance。根拠: 無い名前は、黙ってこの機械の既定のモデルになっていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.dispatch。根拠: 確認の間隔（30 秒）の間に眠ると、起こさず 503 になっていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router._plan_placed（asked）・gateway.resolve_internal_target。根拠: 読み替えた名前が「名指し」に見えて割り当てを飛び越え、推論 PC ではない機械で動いた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_choice.conversation_model・resolve_code_model・provider のモデルの一覧。根拠: 既定の「自動」で送り、転送先が無いと 404 で失敗した（1 回だけの実行は通る）。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `runtime_provider._stream_lines・node_router._error_chunk。根拠: 中断の印を読み飛ばし、途中までの返事が「完了」になっていた。`（ファイルが無い）
   - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
@@ -12028,16 +12125,16 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 26 |
+| `addons` | 35 | 27 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
-| `apps` | 9 | 5 |
+| `apps` | 9 | 6 |
 | `assistant` | 7 | 61 |
 | `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 17 |
+| `diagnostics` | 3 | 18 |
 | `distributed-work` | 3 | 2 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
@@ -12047,16 +12144,16 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 136 |
+| `models` | 22 | 137 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 52 |
-| `opencode` | 3 | 35 |
+| `opencode` | 3 | 37 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 23 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 119 |
+| `self-update` | 7 | 120 |
 | `settings` | 2 | 24 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

@@ -177,6 +177,15 @@ run_dev_tool() {
   exec "$py" -m "$@"
 }
 
+# 導入してある AONEXIS の Python と設定を使う。Linux はこの置き場の .venv、Mac は install.sh の導入先（OS の python3 は古い。ここでは作らない）
+ensure_installed() {
+  check_root
+  if [ "$(uname -s)" != Darwin ]; then check_python; ensure_venv; return; fi
+  . "$REPO_ROOT/scripts/lib_paths.sh"
+  [ -x "$VENV/bin/python" ] || die "AONEXIS の導入先が見つかりません: ${CONTROL_DECK_ROOT}（別の場所なら CONTROL_DECK_ROOT で指定してください）"
+  [ -f "$CONFIG" ] || die "設定がありません: $CONFIG"
+}
+
 load_database_env() {
   [ -e "$DATABASE_ENV" ] || return 0
   local database_url
@@ -1026,7 +1035,7 @@ cmd_knowledge_rebuild() {
 }
 
 cmd_knowledge_storage() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.storage_cli "$@"
 }

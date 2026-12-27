@@ -31,7 +31,7 @@ interface Proc { name: string; rss_gb: number; unit: string }
 interface Summary {
   generated_at: number;
   selftest: { overall: Status; checks: Check[] };
-  journal: { hours: number; restarts: Restart[]; unit_failures: UnitFailure[]; oom_kills: Oom[] };
+  journal: { hours: number; restarts: Restart[]; unit_failures: UnitFailure[]; oom_kills: Oom[]; oom_readable?: false };
   errors: ErrorRow[];
   loop_stalls: Stall[];
   route_stats: RouteStat[];
@@ -237,7 +237,7 @@ export default function DiagnosticsPage() {
                   </li>
                 ))}
               </ul>
-            ) : <Empty text="ありません" />}
+            ) : <Empty text={data.journal.oom_readable === false ? "この機械では記録を読めません" : "ありません"} />}
             {data.memory_low.length > 0 && (
               <p className="mt-2 text-[11px] text-amber-600 dark:text-amber-400">空きメモリが少なかった時刻: {data.memory_low.slice(-3).map((m) => `${when(m.ts)}（${m.available_gb} GiB）`).join("、")}</p>
             )}

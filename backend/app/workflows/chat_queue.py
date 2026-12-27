@@ -194,7 +194,7 @@ async def add_queue(conv_id: str, body: QueueBody, user: User = Depends(require_
     if body.mode not in {"auto", "chat", "web", "academic", "deep", "research", "code"}:
         raise HTTPException(status_code=422, detail="未対応のチャットモードです")
     if body.mode == "code" and any(_ATTACHMENT_ID_RE.fullmatch(str(a)) for a in body.attachments):
-        problem = await asyncio.to_thread(cp.opencode_image_problem)   # 送るときではなく、入れたときに知らせる
+        problem = await asyncio.to_thread(cp.opencode_image_problem, body.code_model or body.model, body.model_explicit)   # 送るときではなく、入れたときに知らせる
         if problem:
             raise HTTPException(status_code=422, detail=problem)
     if len(_queued(db, conv_id, ("queued", "failed"))) >= QUEUE_LIMIT:

@@ -59,13 +59,17 @@ def gpu_section() -> dict:
 
 def _model_row(item: dict) -> dict:
     role = str(item.get("role") or "llm")
-    kind = "vlm" if role == "llm" and item.get("mmproj_path") else KIND_BY_ROLE.get(role, role)
-    ctx = item.get("ctx_size")
+    from app.models_mgmt import compaction, gateway, runtime_provider
+
+    sees = role == "llm" and gateway.instance_sees_images(item)
+    kind = "vlm" if sees else KIND_BY_ROLE.get(role, role)
+    ctx = compaction.window_of(item) or None         # 1 要求で使える窓（並列で分ける設定なら割った後）
     dim = item.get("embedding_dim") or item.get("dimensions")
     return {"id": str(item.get("alias") or ""), "kind": kind, "loaded": bool(item.get("loaded")),
-            "context_length": int(ctx) if isinstance(ctx, (int, float)) and not isinstance(ctx, bool) else None,
+            "context_length": ctx,
             "embedding_dim": int(dim) if kind == "embedding" and isinstance(dim, (int, float)) and not isinstance(dim, bool) else None,
-            "runtime": str(item.get("runtime") or "")}
+            "runtime": str(item.get("runtime") or ""),
+            **({"vision": sees, "tools": runtime_provider.tools_of(str(item.get("runtime") or ""))} if role == "llm" else {})}
 
 
 def models_section() -> list[dict]:
@@ -73,10 +77,28 @@ def models_section() -> list[dict]:
 
     try:
         # 重みのファイルが無い登録は、他の機械へ「使えるモデル」として知らせない
-        return [_model_row(i) for i in local_llm.list_instances() if i.get("alias") and weights.usable(i)]
+        rows = [_model_row(i) for i in local_llm.list_instances() if i.get("alias") and weights.usable(i)]
+        return rows + _inside_nodes({r["id"] for r in rows})
     except Exception:  # noqa: BLE001 - 設定の破損で口を落とさない
         logger.warning("モデルの一覧が読めません", exc_info=True)
         return []
+
+
+def _inside_nodes(known: set[str]) -> list[dict]:
+    """この機械の中で動く、loopback に登録した実行環境（Splash など）のモデル。別の機械（ノード）の物は載せない。"""
+    from app.models_mgmt import nodes
+
+    out: dict[str, dict] = {}
+    for node in nodes.list_nodes():
+        if not (nodes.on_this_machine(node) and nodes.is_hand(node) and nodes.is_available(node)):
+            continue
+        for model in node.get("models") or []:
+            fact = nodes.fact_of(node, model)
+            if model not in known:
+                out.setdefault(model, {"id": model, "kind": "vlm" if fact.get("vision") else "chat", "loaded": nodes.has_loaded(node, model),
+                                       "context_length": fact.get("ctx"), "embedding_dim": None, "runtime": "node",
+                                       "vision": bool(fact.get("vision")), "tools": bool(fact.get("tools"))})
+    return list(out.values())
 
 
 def slots_section(items: list[dict]) -> dict:

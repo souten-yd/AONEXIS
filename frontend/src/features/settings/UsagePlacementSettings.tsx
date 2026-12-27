@@ -14,7 +14,7 @@ type Mode = "auto" | "local" | "prefer" | "only" | "custom";
 interface Candidate { node: string; model: string; when: string[] }
 interface Placement { mode: Mode; node: string; model: string; chain: Candidate[]; last: string; effective_from?: string }
 export interface PlacementUsage { id: string; parent: string; label: string; description: string; expert: boolean; group: string; placement: Placement }
-interface NodeChoice { id: string; name: string; kind: string; hand: boolean; status: string; models: string[] }
+interface NodeChoice { id: string; name: string; kind: string; hand: boolean; status: string; models: string[]; loaded?: string[]; note?: string }
 interface Ledger { id: string; name: string; kind: string; status: string; game: boolean; busy_reason: string; slots_total: number; slots_busy: number; models: string[]; age_s: number | null; fresh: boolean; last_error: string; ema_ms: number | null; source?: string }
 interface Listing { usages: PlacementUsage[]; nodes: NodeChoice[]; ledger: Ledger[]; conditions: { id: string; label: string }[]; lasts: string[] }
 
@@ -25,6 +25,56 @@ const smallBtn = "min-h-11 min-w-11 rounded-xl border border-zinc-300 px-3 text-
 
 export function usePlacement(enabled = true) {
   return useQuery({ queryKey: KEY, queryFn: () => api<Listing>("/models/usage-placement"), refetchInterval: 15000, enabled });
+}
+
+/** まとめて選ぶときに書く用途。コード・子エージェント・調査は「親に従う」へ戻し、会話の機械と一緒に動かす。 */
+const TOGETHER = ["assistant", "nexarch"];
+const FOLLOWERS = ["opencode", "subagent", "research"];
+
+/** 会話・コード・Nexarch・調査を、一度でまとめて 1 つの機械へ向ける。下の「作業ごと」の割り当てへ書くだけで、別の設定は持たない。 */
+export function QuickPlacementCard({ data }: { data: Listing }) {
+  const qc = useQueryClient();
+  const show = useToasts((s) => s.show);
+  const of = (id: string) => data.usages.find((u) => u.id === id)?.placement;
+  const save = useMutation({
+    mutationFn: async ({ node, model }: { node: string; model: string }) => {
+      const put = (id: string, body: Record<string, unknown>) => api(`/models/usage-placement/${encodeURIComponent(id)}`, { method: "PUT", json: body });
+      for (const id of TOGETHER) await put(id, node ? { mode: "prefer", node, model } : { mode: "auto", node: "", model: "" });
+      for (const id of FOLLOWERS) if (of(id)?.mode !== "auto") await put(id, { mode: "auto", node: "", model: "" });
+    },
+    onSuccess: () => show("まとめて切り替えました"),
+    onError: (e) => show(e instanceof Error ? `途中で止まりました: ${e.message}` : "保存できませんでした", "error"),
+    onSettled: () => { void qc.invalidateQueries({ queryKey: KEY }); void qc.invalidateQueries({ queryKey: ["model-choices"] }); },
+  });
+  const hands = data.nodes.filter((n) => n.hand && n.models.length > 0);
+  if (hands.length === 0) return null;
+  const main = of("assistant");
+  const same = FOLLOWERS.every((id) => (of(id)?.mode ?? "auto") === "auto")
+    && TOGETHER.every((id) => { const p = of(id); return p?.mode === main?.mode && p?.node === main?.node && p?.model === main?.model; });
+  const value = same && main?.mode === "auto" ? "local" : same && main?.mode === "prefer" ? main.node : "";
+  const node = hands.find((n) => n.id === value);
+  const best = (n: NodeChoice) => n.loaded?.find((m) => n.models.includes(m)) ?? n.models[0];
+  return (
+    <SettingsCard title="まとめて機械を選ぶ" testId="quick-placement"
+      description="AI アシスタント（会話・コード・調査）と Nexarch を、選んだ機械の LLM で動かします。使えないときはこの機械で動きます。道具とファイルはこの機械のままです。">
+      <div className="flex flex-wrap items-center gap-2">
+        <select aria-label="まとめて動かす機械" className={settingsSelectClass} value={value} disabled={save.isPending}
+          onChange={(e) => { const n = hands.find((x) => x.id === e.target.value); save.mutate({ node: n?.id ?? "", model: n ? best(n) : "" }); }}>
+          {value === "" && <option value="">作業ごとに違います（下の表）</option>}
+          <option value="local">この機械（自動）</option>
+          {hands.map((n) => <option key={n.id} value={n.id}>{label(n)}</option>)}
+        </select>
+        {node && (
+          <select aria-label="まとめて使うモデル" className={settingsSelectClass} value={main?.model ?? ""} disabled={save.isPending}
+            onChange={(e) => save.mutate({ node: node.id, model: e.target.value })}>
+            <option value="">依頼のモデルのまま</option>
+            {node.models.map((m) => <option key={m} value={m}>{m}{node.loaded?.includes(m) ? "（読み込み済み）" : ""}</option>)}
+          </select>
+        )}
+      </div>
+      {node && <p className={`mt-2 ${settingsHintClass}`} data-testid="quick-placement-status">{label(node)}: {node.note || (STATUS_LABEL[node.status] ?? node.status)}</p>}
+    </SettingsCard>
+  );
 }
 
 /** 作業 1 つの「動かす機械」。選んだらその場で保存する。 */

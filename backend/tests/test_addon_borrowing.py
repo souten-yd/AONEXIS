@@ -120,7 +120,7 @@ class Lender:
                 return self._hang_up(request)
         if self.busy == "unnoticed" and path != "/v1/models":       # 代理が、後ろの AONEXIS が止まったとまだ決めていない間の断り方
             return self._json(request, 503, {"error": {"message": "使えません", "type": "node_busy", "code": None}, "status": {"busy": False, "reason": None}})
-        if self.busy and path != "/v1/models":
+        if self.busy and path != "/v1/models" and not path.endswith("/cancel"):       # 代理は、ゲーム中でも取り消しだけは通す
             return self._json(request, 503, {"error": {"code": "node_busy", "reason": self.busy}, "busy": True, "reason": self.busy})
         with self.lock:
             answer = self._route(request.command, path, parse_qs(parts.query), content, request)
@@ -591,6 +591,30 @@ def test_busy_machine_answers_at_once(world):
     world.call(nodes.probe, nodes.get("pc"))
     health = world.health()
     assert health["status"] == "degraded" and "ゲーム中" in health["message"]
+
+
+def test_a_game_on_the_lender_stops_the_lent_run_at_once(world, monkeypatch):
+    """目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消し、GPU を空けること。
+    評価: 動いている途中でゲーム中になると、待ち直しの上限（ここでは 60 秒）を待たずに lender_busy で終わり、貸す側の仕事は取り消されている。
+    対象: remote.Link.patiently（PLAYING）・remote_run.invoke の取り消し。根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。"""
+    from app.addons import remote
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 60)
+    world.borrow()
+    world.lender.hold = True
+    route = world.lender._route
+
+    def then_a_game(method, path, *rest):
+        answer = route(method, path, *rest)
+        if (method, path) == ("POST", "/runs"):
+            world.lender.busy = "gaming"
+        return answer
+
+    monkeypatch.setattr(world.lender, "_route", then_a_game)
+    began = time.monotonic()
+    failed = world.tool(prompt="a")["error"]
+    assert failed.code == "lender_busy" and "ゲーム中" in str(failed) and time.monotonic() - began < 20
+    assert len(world.lender.runs) == 1 and len(world.lender.calls("POST", r"/runs/[^/]+/cancel")) == 1
 
 
 @pytest.mark.parametrize("refusal", ["unnoticed", "server_down"])

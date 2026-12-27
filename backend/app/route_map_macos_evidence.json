@@ -310,7 +310,7 @@
    "problems": []
   },
   "mcp-diagnostics": {
-   "date": "2026-12-23",
+   "date": "2026-12-28",
    "guards": [],
    "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
    "level": "ran",
@@ -331,7 +331,7 @@
    "problems": []
   },
   "mcp-ops": {
-   "date": "2026-12-23",
+   "date": "2026-12-28",
    "guards": [
     {
      "how": "token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った",
@@ -1024,9 +1024,9 @@
    "skipped": 0
   },
   "test_commander_resume": {
-   "date": "2026-12-23",
+   "date": "2026-12-28",
    "failed": [],
-   "passed": 11,
+   "passed": 12,
    "skipped": 0
   },
   "test_commander_status": {
@@ -1186,7 +1186,7 @@
    "skipped": 0
   },
   "test_diagnostics": {
-   "date": "2026-12-23",
+   "date": "2026-12-28",
    "failed": [],
    "passed": 10,
    "skipped": 0
@@ -1399,6 +1399,12 @@
    "date": "2026-12-23",
    "failed": [],
    "passed": 46,
+   "skipped": 0
+  },
+  "test_macos_ops_tools": {
+   "date": "2026-12-28",
+   "failed": [],
+   "passed": 21,
    "skipped": 0
   },
   "test_macos_self_update": {
@@ -1618,9 +1624,9 @@
    "skipped": 0
   },
   "test_ops_tools": {
-   "date": "2026-12-23",
+   "date": "2026-12-28",
    "failed": [],
-   "passed": 76,
+   "passed": 77,
    "skipped": 0
   },
   "test_passkeys": {

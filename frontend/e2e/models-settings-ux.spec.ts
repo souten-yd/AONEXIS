@@ -58,7 +58,10 @@ test("Settings: カテゴリは 3 つのまとまりで並び、まとめる前�
   // 移した設定は、元の場所から辿れる
   await page.goto("/settings/appearance");
   await expect(page.getByTestId("cpu-fan-settings")).toHaveCount(0);
-  await expect(page.locator("[data-related-link]", { hasText: "Home に出す CPU ファン" })).toHaveAttribute("href", "/settings/hardware");
+  const fan = page.locator("[data-related-link]", { hasText: "Home に出す CPU ファン" });
+  await expect(page.locator("[data-related-link]", { hasText: "ニュースの見た目" })).toBeVisible();
+  if (await serverIsMac(page)) await expect(fan).toHaveCount(0);          // ファンの設定が無いので、行き先の無いリンクを出さない
+  else await expect(fan).toHaveAttribute("href", "/settings/hardware");
 
   // 検索は、項目の置き場所まで出す
   const search = page.getByRole("searchbox", { name: "設定を検索" });

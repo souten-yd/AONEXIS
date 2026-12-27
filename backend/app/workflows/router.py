@@ -89,8 +89,9 @@ async def build_model_choices(secret: bool = False) -> dict:
         local = [m for m, t in zip(local, tiers) if t == caller_tier.LOCAL]
     target = await asyncio.to_thread(_auto_target, labels) if gate else None
     base = str((gate or {}).get("base_url") or gateway.base_url())
+    places = await asyncio.to_thread(lambda: {m: model_choice.place_hint(m, labels) for m in local})
     result = model_choice.groups(local_models=local, labels=labels, auto_name=(target or {}).get("name", ""),
-                                 gateway_base=base, secret=secret, zen_ok=bool(zen.configured()) and not secret)
+                                 gateway_base=base, secret=secret, zen_ok=bool(zen.configured()) and not secret, places=places)
     result["default_model"] = "" if secret else await asyncio.to_thread(model_choice.default_model)
     result["secret"] = secret
     if secret:
@@ -130,7 +131,7 @@ def _model_labels() -> dict[str, str]:
     from app.models_mgmt import display_names, local_llm, model_names, nodes
 
     # 手元のノードのモデルは「配布元/名前-GGUF:量子化」の形が多いので、会話の一覧では名前と量子化だけにする
-    out = {m: m.rsplit("/", 1)[-1].replace("-GGUF", "").replace(":", " ") for m in nodes.hand_models()}
+    out = {m: m.rsplit("/", 1)[-1].replace("-GGUF", "").replace(":", " ") for m in nodes.hand_models(asleep=True)}
     for item in local_llm.list_instances():
         alias, runtime = str(item.get("alias") or ""), str(item.get("runtime") or "llama.cpp")
         name = display_names.get(runtime, alias)

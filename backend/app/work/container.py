@@ -301,6 +301,8 @@ def _compose(place: Place, job: Job) -> list[str]:
     if job.packages:
         command, more, ports = _through_gate(place, command, env)
         readonly += more
+    else:                                                         # つながらないのを待たずに、すぐ失敗させる
+        env.update(npm_config_offline="true", PIP_NO_INDEX="1", UV_OFFLINE="1", CARGO_NET_OFFLINE="true")
     try:
         argv = sandbox.container_argv(command, workdir=workdir, writable=[], readonly=readonly, overlays=list(job.overlays), env={**env, **(job.env or {})},
                                       name=_name(place.id), network="none", binds=[(place.tree, ROOM), (place.tmp, Path("/tmp"))], ports=ports)

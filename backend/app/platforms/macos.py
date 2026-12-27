@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ctypes
 import functools
+import json
 import logging
 import mimetypes
 import os
@@ -28,6 +29,7 @@ from typing import Any
 
 from app.platforms import launchd_web, macos_smc as smc
 from app.platforms.base import HostPlatform, Memory, processes
+from app.platforms.launchd_units import registered
 
 
 # macOS の Python が知らない種類（Linux は /etc/mime.types で知っている）。Project Lab の 3D の表示に要る
@@ -35,6 +37,9 @@ mimetypes.add_type("model/gltf-binary", ".glb")
 mimetypes.add_type("model/gltf+json", ".gltf")
 
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,30}")
+WEB_SERVICE = "control-deck-web.service"         # 本体。登録の名前（com.controldeck.<名前>）は install.sh で変えられる
+JETSAM = Path("/Library/Logs/DiagnosticReports")
+MEMORY_REASONS = ("vm-", "zone-map-", "low-swap", "sustained-memory")      # XNU の memorystatus の理由のうち、機械全体のメモリ不足
 
 
 def _run(*argv: str, timeout: float = 5.0) -> tuple[int, str]:
@@ -373,16 +378,19 @@ class MacPlatform(HostPlatform):
         argv = ["service", *args]
         if not user:
             return subprocess.CompletedProcess(argv, 1, "", "macOS では機械全体の常駐は扱いません")
-        if args[0] in ("start", "restart", "stop", "kill") and _isolated():
-            return subprocess.CompletedProcess(argv, 1, "", "AONEXIS が隔離した環境で動いているため、起動・停止できません")
+        if args[0] in ("start", "restart", "stop", "kill") and (problem := self.service_problem()):
+            return subprocess.CompletedProcess(argv, 1, "", problem)
         try:
             return subprocess.CompletedProcess(argv, *self._units().command(*args))
         except (OSError, ValueError) as exc:
             return subprocess.CompletedProcess(argv, 1, "", str(exc))
 
+    def service_problem(self) -> str:
+        return "AONEXIS が隔離した環境で動いているため、起動・停止できません" if _isolated() else ""
+
     def launch_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path, timeout: int, left: str) -> tuple[int, str]:
-        if _isolated():
-            return 1, "AONEXIS が隔離した環境で動いているため、起動・停止できません"
+        if problem := self.service_problem():
+            return 1, problem
         return self._units().hold(name, argv, env=env, log=log, timeout=timeout, left=left)
 
     def service_alive(self, name: str, left: str) -> bool:
@@ -394,6 +402,78 @@ class MacPlatform(HostPlatform):
     def end_service(self, name: str, left: str) -> None:
         if not _isolated():
             self._units().release(name, left)
+
+    # ---- 常駐を見る。本体は launchd_web、アプリやモデルは launchd_units、1 回きりの処理（中継など）は mac_supervisor が持つ ----
+    stop_steps = "メニューバーの AONEXIS で「止める」"
+
+    @staticmethod
+    def _transients():
+        from app.config import data_dir
+        from app.platforms.mac_supervisor import Store
+
+        return Store(data_dir().resolve() / "services" / "running")
+
+    def unit_names(self) -> list[str]:
+        from app.platforms import mac_tool
+
+        store = self._transients()
+        running = [name for name in store.recent_units() if mac_tool._show(store, name)["ActiveState"] != "inactive"]
+        return sorted({*self._units().names(), *(f"{name}.service" for name in running)})
+
+    def unit_state(self, unit: str) -> dict[str, str]:
+        from app.platforms import mac_tool
+
+        if unit == WEB_SERVICE:
+            return launchd_web.show()
+        state, store = self._units().show(unit), self._transients()
+        name = unit.removesuffix(".service")
+        if state["LoadState"] == "loaded" or not store.known(name):
+            return state
+        return {**mac_tool._show(store, name), "NRestarts": "0", "ActiveEnterTimestamp": ""}
+
+    def unit_log(self, unit: str, *, minutes: int, lines: int, priority: str = "") -> tuple[list[str], str]:
+        from app.platforms import macos_logs
+
+        if unit == WEB_SERVICE:
+            paths = launchd_web.logs()
+        else:
+            store, name = self._transients(), unit.removesuffix(".service")
+            paths = self._units().logs(unit) or ([store.path(name, ".log")] if store.known(name) else [])
+        return macos_logs.read(paths, minutes=minutes, lines=lines, priority=priority)
+
+    def unit_crashes(self, since: float) -> list[dict[str, Any]]:
+        return self._units().crashes(since)
+
+    def memory_kills(self, since: float) -> list[dict[str, Any]] | None:
+        """OS が残す JetsamEvent の記録から読む（管理者の組の利用者だけが読める）。自分の上限を超えて止められた物は数えない。"""
+        try:
+            names = [name for name in os.listdir(JETSAM) if name.startswith("JetsamEvent-") and name.endswith(".ips")]
+        except OSError:
+            return None
+        found = []
+        for name in sorted(names):
+            try:
+                path = JETSAM / name
+                if path.stat().st_mtime < since:
+                    continue
+                head, _, body = path.read_text(encoding="utf-8", errors="replace").partition("\n")
+                at = datetime.strptime(json.loads(head)["timestamp"], "%Y-%m-%d %H:%M:%S.%f %z").timestamp()
+                report = json.loads(body)
+                page = report["memoryStatus"]["pageSize"]
+                found += [{"ts": at, "pid": item["pid"], "process": item["name"], "anon_rss_gb": round(item["rpages"] * page / 2**30, 2),
+                           "shmem_rss_gb": 0.0, "unit": ""}
+                          for item in report["processes"] if str(item.get("reason", "")).startswith(MEMORY_REASONS) and at >= since]
+            except (OSError, ValueError, KeyError, TypeError):
+                continue
+        return found
+
+    def listening(self) -> list[tuple[str, int]]:
+        """ほかの利用者の待受は見えない（netstat も、AONEXIS の Python から起動すると空を返す。macOS 27.3 で確認。2026-12-28）。
+        同じ番号が 2 つあれば、機械の外から届く方を後に並べる。"""
+        import psutil
+
+        return sorted(((c.laddr.ip, c.laddr.port) for _, c in self._own_links() if c.status == psutil.CONN_LISTEN),
+                      key=lambda item: item[0] not in ("127.0.0.1", "::1"))
 
     def login_service(self, name: str) -> dict[str, Any]:
         domain, label, plist = _agent(name)
@@ -525,7 +605,7 @@ class MacPlatform(HostPlatform):
         return False, ("この Mac の画面で許可が要ります（システム設定 › プライバシーとセキュリティ › オートメーション で、System Events を入にする）"
                        if code == -1 or "-1743" in out else out.strip())
 
-    def reload_web(self) -> tuple[bool, str]:
+    def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         """自分に終了の合図を送る。登録（KeepAlive）が起動し直す。登録されていなければ、止まったままになるので断る。"""
         from app.maintenance import shutdown
 
@@ -536,7 +616,7 @@ class MacPlatform(HostPlatform):
             shutdown.start_exit_guard(30 + shutdown.EXIT_GUARD_SECONDS, force=True)     # 終わりきらないと、起動し直されない
             os.kill(os.getpid(), signal.SIGTERM)
 
-        timer = threading.Timer(1.0, stop)
+        timer = threading.Timer(float(delay), stop)
         timer.daemon = True
         timer.start()
         return True, ""
@@ -579,19 +659,17 @@ class MacPlatform(HostPlatform):
         self._units().timer_cancel(name)
 
     @staticmethod
-    def _agents() -> list[tuple[int | None, str, str]]:
-        """AONEXIS の登録の (pid, 前回の終了コード, 名前)。"""
-        code, out = _run("/bin/launchctl", "list")
-        rows = [line.split("\t") for line in out.splitlines()] if code == 0 else []
-        return [(int(row[0]) if row[0].isdigit() else None, row[1], row[2]) for row in rows
-                if len(row) == 3 and row[2].startswith("com.controldeck.")]
+    def _agents() -> list[tuple[int | None, str, str]] | None:
+        """AONEXIS の登録の (pid, 前回の終了コード, 名前)。読めなければ None。"""
+        rows = registered()
+        return None if rows is None else [row for row in rows if row[2].startswith("com.controldeck.")]
 
     def service_pids(self) -> dict[int, str]:
         import psutil
 
         names = {pid: (re.sub(r"^com\.controldeck\.unit\.[0-9a-f]+\.", "", label) if label.startswith("com.controldeck.unit.")
                        else label.replace("com.controldeck.", "control-deck-", 1)) + ".service"
-                 for pid, _, label in self._agents() if pid is not None}
+                 for pid, _, label in self._agents() or () if pid is not None}
         parents = psutil._ppid_map() if names else {}
         for start in parents:
             seen, pid = [], start
@@ -666,9 +744,11 @@ class MacPlatform(HostPlatform):
                     pass
 
     def failed_services(self) -> list[str] | None:
-        units = self._units()
+        units, agents = self._units(), self._agents()
+        if agents is None:
+            return None
         failed = [path.stem for path in sorted(units.directory.glob("cdapp-*.service")) if units.show(path.name)["ActiveState"] == "failed"]
-        return failed + [label for pid, status, label in self._agents()
+        return failed + [label for pid, status, label in agents
                          if pid is None and not label.startswith("com.controldeck.unit.") and status.isdigit() and status != "0"]
 
     needs_box = True
