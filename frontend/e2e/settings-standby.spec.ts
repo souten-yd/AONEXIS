@@ -46,7 +46,8 @@ for (const width of [1280, 320]) {
 
     const me = await (await request.get(`${API}/me`, { headers: call })).json();
     const head = { id: "e2e", files: 0, bytes: 1234, made_at: NOW, version: me.version, schema: me.schema, key: me.peer_key, epoch: 1, name: "司令塔" };
-    expect((await request.post(`${API}/copies`, { data: Buffer.from(`${JSON.stringify(head)}\n`), headers: call })).status()).toBe(202);
+    expect((await request.put(`${API}/manifest`, { data: Buffer.from(`${JSON.stringify(head)}\n`), headers: call })).ok()).toBe(true);
+    expect((await request.post(`${API}/copies`, { headers: call })).status()).toBe(202);
     await request.get(`${API}/copies/e2e?wait=10`, { headers: call });
     await request.post(`${API}/copies/e2e/finish`, { headers: call });
     expect((await (await request.get(`${API}/copies/e2e?wait=10`, { headers: call })).json()).state).toBe("ready");
