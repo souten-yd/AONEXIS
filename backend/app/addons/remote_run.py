@@ -161,27 +161,32 @@ async def _send(link: Link, value: dict[str, Any], watch: _Watch) -> str:
     except (OSError, grants.GrantError) as exc:
         raise RemoteError("grant_unavailable", f"渡す資料を読めません: {exc}", 403) from exc
     try:
-        answer = await link.patiently("POST", "/uploads", json={"name": value["name"], "size": size, "sha256": digest}, say=watch.say)
-        upload_id, received, stuck = opaque(answer.get("upload_id")), _count(answer.get("received")), 0
-        while received < size:
-            watch.say("資料を送っています", received, size)
-            chunk = await asyncio.to_thread(os.pread, fd, min(CHUNK, size - received), received)
-            if not chunk:
-                raise RemoteError("grant_unavailable", "渡す資料が、送っている間に変わりました", 409)
-            before = received
-            try:
-                answer = await link.patiently("PUT", f"/uploads/{upload_id}", params={"offset": received}, content=chunk, say=watch.say)
-                received = _count(answer.get("received"))
-            except RemoteError as exc:
-                if exc.code != "upload_offset":
-                    raise
-                received = _count(exc.data.get("received"))       # 届いていたのに返事だけ失われた。貸す側の長さから続ける
-            stuck = 0 if received > before else stuck + 1
-            if stuck > 3 or received > size:
-                raise RemoteError("upload_failed", f"{link.name} へ資料を送れませんでした")
-        return upload_id
+        return await upload(link, fd, str(value["name"]), size, digest, watch.say)
     finally:
         os.close(fd)
+
+
+async def upload(link: Link, fd: int, name: str, size: int, digest: str, say: Callable[..., None]) -> str:
+    """開いたファイルを 1 つ送り、upload の id を返す（Nexarch のチームの束も同じ道で送る。commander/remote_teams.py）。"""
+    answer = await link.patiently("POST", "/uploads", json={"name": name, "size": size, "sha256": digest}, say=say)
+    upload_id, received, stuck = opaque(answer.get("upload_id")), _count(answer.get("received")), 0
+    while received < size:
+        say("資料を送っています", received, size)
+        chunk = await asyncio.to_thread(os.pread, fd, min(CHUNK, size - received), received)
+        if not chunk:
+            raise RemoteError("grant_unavailable", "渡す資料が、送っている間に変わりました", 409)
+        before = received
+        try:
+            answer = await link.patiently("PUT", f"/uploads/{upload_id}", params={"offset": received}, content=chunk, say=say)
+            received = _count(answer.get("received"))
+        except RemoteError as exc:
+            if exc.code != "upload_offset":
+                raise
+            received = _count(exc.data.get("received"))       # 届いていたのに返事だけ失われた。貸す側の長さから続ける
+        stuck = 0 if received > before else stuck + 1
+        if stuck > 3 or received > size:
+            raise RemoteError("upload_failed", f"{link.name} へ資料を送れませんでした")
+    return upload_id
 
 
 def _count(value: object) -> int:
@@ -387,7 +392,7 @@ async def _receive_file(link: Link, entry: dict[str, Any], raw: dict[str, Any]) 
         return                                 # もう受け取っている（知らせだけが届かなかった）
     part = await asyncio.to_thread(_part, entry["run"], item["id"])
     await asyncio.to_thread(lambda: grants.ensure_vacant(grants.resolved_grant(destination), item["name"]))
-    await _download(link, f"/runs/{entry['run']}/files/{item['id']}", part, item["size"])
+    await download(link, f"/runs/{entry['run']}/files/{item['id']}", part, item["size"])
     if await asyncio.to_thread(grants.file_sha256, part) != item["sha256"]:
         await asyncio.to_thread(part.unlink)
         raise RemoteError("checksum_mismatch", "受け取った中身が壊れていました（SHA-256 が違います）")
@@ -395,7 +400,7 @@ async def _receive_file(link: Link, entry: dict[str, Any], raw: dict[str, Any]) 
                             content_type=item["content_type"], asset_id=item["asset_id"])
 
 
-async def _download(link: Link, path: str, part: Path, size: int) -> None:
+async def download(link: Link, path: str, part: Path, size: int) -> None:
     """part の続きから size まで読む。切れたら、最後に進んでから RECONNECT_S までつなぎ直す。"""
     fd = await asyncio.to_thread(os.open, part, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:

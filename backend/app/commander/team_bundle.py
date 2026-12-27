@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import posixpath
 import re
@@ -24,6 +25,8 @@ from app.commander import team_attachments, team_git
 from app.commander.team_git import GitError
 from app.config import data_dir
 from app.security import git_guard
+
+logger = logging.getLogger(__name__)
 
 BUNDLE_MAX = 1024 ** 3                    # 束 1 つ（渡せる資料 1 つの上限と同じ）
 TREE_MAX = 8 * 1024 ** 3                  # 取り出したときの合計
@@ -64,15 +67,16 @@ def valid_commit(value: object) -> bool:
 
 
 def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, given: bytes | None = None, stream=None,
-         when: str = "", ok: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
-    """git を 1 回（shell なし）。(終了コード, 標準出力)。ok に無い終了コードと、動かせなかったときは GitError。"""
+         when: str = "", over: Path | None = None, ok: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
+    """git を 1 回（shell なし）。(終了コード, 標準出力)。ok に無い終了コードと、動かせなかったときは GitError。over は、cwd を作業場所として見る空のリポジトリ。"""
     env = {**git_guard.environment(team_git._env()), "GIT_OPTIONAL_LOCKS": "0", "GIT_LITERAL_PATHSPECS": "1",
            "GIT_LFS_SKIP_SMUDGE": "1"}  # noqa: SLF001
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     if when:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
-    before = ("-c", "commit.gpgsign=false", "-c", "core.quotepath=off", "-c", "core.splitIndex=false", *((f"--git-dir={cwd}",) if bare else ()))
+    before = ("-c", "commit.gpgsign=false", "-c", "core.quotepath=off", "-c", "core.splitIndex=false", *((f"--git-dir={cwd}",) if bare else ()),
+              *((f"--git-dir={over}", f"--work-tree={cwd}") if over else ()))
     try:
         source = {"stdin": stream} if stream is not None else {"input": given or b""}
         done = subprocess.run(git_guard.command(cwd, *args, before=before), cwd=cwd, env=env, capture_output=True,  # noqa: S603
@@ -217,13 +221,29 @@ def _uses_lfs(path: Path) -> bool:
         return False
 
 
+def check_folder(workdir: Path) -> None:
+    """git でないフォルダを git にする前に、鍵・秘密らしいファイルが無いかを見る（最初のコミットへ入ると、履歴に残る）。"""
+    try:
+        if git_guard.find(workdir) is not None:
+            return
+    except git_guard.UnsafeRepository as exc:
+        raise GitError(str(exc)) from exc
+    with _scratch() as folder:
+        _git(folder, "init", "--quiet", "--bare", str(folder / "empty.git"))
+        names = _rows(_git(workdir, "ls-files", "--others", "--exclude-standard", "-z", over=folder / "empty.git")[1])
+    _refuse_secrets(names)
+
+
+def _refuse_secrets(names: Iterable[str]) -> None:
+    if secrets := [git_guard.shown(name) for name in names if _secret(name)]:
+        raise GitError(f"鍵・秘密らしいファイルがあるため送りません（.gitignore へ足すか、作業場所の外へ移してください）: {_named(secrets)}")
+
+
 def check_contents(workdir: Path | str, commit: str, *, local_only: bool) -> None:
     """送る中身に、鍵・秘密らしい名前のファイルと、守る資料が無いか。あれば名前を出して GitError（判定は、チームへ資料を渡すときと同じ）。"""
     path = Path(workdir).resolve()
     now = {name: oid for _mode, oid, _size, name in _tree(path, commit)}
-    secrets = [name for name in now if _secret(name)]
-    if secrets:
-        raise GitError(f"鍵・秘密らしいファイルがあるため送りません（.gitignore へ足すか、作業場所の外へ移してください）: {_named(secrets)}")
+    _refuse_secrets(now)
     past = {line.partition(" ")[2] for line in _line(path, "rev-list", "--objects", commit).split("\n")}
     if secrets := sorted(name for name in past if name and _secret(name)):
         raise GitError(f"過去のコミットに、鍵・秘密らしいファイルがあるため送りません: {_named([git_guard.shown(name) for name in secrets])}")
@@ -357,10 +377,13 @@ def receive(workdir: Path | str, team_id: str, bundle: Path, *, ref: str, head: 
 
 
 def forget(workdir: Path | str, team_id: str) -> None:
-    """任せたときの姿の印を外す（中身は git が後で片付ける）。"""
+    """任せたときの姿の印を外す（中身は git が後で片付ける）。片付けなので、外せなくても例外は出さない。"""
     path = Path(workdir)
-    if path.is_dir() and head_of(path, base_ref(team_id)):
-        _git(path, "update-ref", "-d", base_ref(team_id))
+    try:
+        if path.is_dir() and git_guard.find(path) is not None and head_of(path, base_ref(team_id)):
+            _git(path, "update-ref", "-d", base_ref(team_id))
+    except (GitError, git_guard.UnsafeRepository) as exc:
+        logger.warning("任せたときの姿の印を外せませんでした team=%s: %s", team_id, exc)
 
 
 # ---------------------------------------------------------------- 貸す側の置き場
