@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 578 ファイル、7042 テスト（目的の未記入 7 ファイル）
-- E2E: 256 spec、720 テスト
+- backend: 580 ファイル、7061 テスト（目的の未記入 7 ファイル）
+- E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
 
@@ -858,7 +858,7 @@
 
 ### backend/tests/test_auto_spread.py
 
-目的: 「自動」の LLM の依頼を、空いている手元の機械へも分けること（models_mgmt/auto_spread.py）。 目的: (1) この機械のモデルが空いていればこの機械。埋まっているか読み込んでいなければ、起きている手元の機械の読み込み済みのモデルへ (2) 会話や作業の続きは、同じ機械へ。並んで動く別の作業は、別の機械へ分かれる (3) 名指し・手で決めた割り当て・「1 台で」・ほかの機械から回ってきた依頼は、分けない (4) 外の機械・寝ている機械・依頼の収まらないモデル・道具や画像を扱えないモデルへは回さない (5) アプリの中の会話や下ごしらえも同じに分かれ、守る資料の会話が「外部」と取り違えられない 根拠: 2026-12-28 利用者「一通りの機能を柔軟に分散して効率よく実行したい。自動で分散する方法と、手動で設定できる方法を持って」。docs/distributed-work.md。 対象: file:backend/app/models_mgmt/auto_spread.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/node_router.py, api:POST /api/v1/llm/v1/chat/completions 評価: 模擬の推論 PC（本物の HTTP）と、この機械の LLM の空きを切り替える作り物で、行き先を見る。
+目的: 「自動」の LLM の依頼を、空いている手元の機械へも分けること（models_mgmt/auto_spread.py）。 目的: (1) この機械のモデルが空いていればこの機械。埋まっているか読み込んでいなければ、起きている手元の機械の読み込み済みのモデルへ (2) 会話や作業の続きは、同じ機械へ。並んで動く別の作業は、別の機械へ分かれる (3) 名指し・手で決めた割り当て・「1 台で」・ほかの機械から回ってきた依頼は、分けない (4) 外の機械・寝ている機械・依頼の収まらないモデル・道具や画像を扱えないモデルへは回さない (5) アプリの中の会話や下ごしらえも同じに分かれ、守る資料の会話が「外部」と取り違えられない (6) 埋まっているかは、作り物でない本物の数え方で、どのスレッドからも分かる。同時に来た依頼も 1 台に固まらない 根拠: 2026-12-28 利用者「一通りの機能を柔軟に分散して効率よく実行したい。自動で分散する方法と、手動で設定できる方法を持って」。docs/distributed-work.md。 対象: file:backend/app/models_mgmt/auto_spread.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/node_router.py, api:POST /api/v1/llm/v1/chat/completions 評価: 模擬の推論 PC（本物の HTTP）と、この機械の LLM の空きを切り替える作り物で、行き先を見る。
 
 - `test_a_free_machine_here_comes_first_and_a_full_one_spreads`
 - `test_the_next_turn_goes_to_the_same_machine` — 並んだ 2 つの作業が、この機械と推論 PC に分かれ、続きの依頼で行き来しない（読み込んだ文脈を捨てない）。
@@ -867,6 +867,10 @@
 - `test_a_machine_outside_is_never_used`
 - `test_requests_really_go_there_and_stay_when_relayed` — 評価: ゲートウェイへの本物の要求が推論 PC の読み込み済みのモデルで答え、ほかの機械から回ってきた依頼は送り返さない。
 - `test_calls_inside_the_app_spread_and_stay_in_hand`
+- `test_a_generation_in_the_app_counts_as_busy` — 評価: アプリの中の会話が 1 つ動いている間、次の依頼は推論 PC へ。終われば、この機械へ戻る。並ばせる設定が切でも同じ。
+- `test_requests_at_the_same_moment_do_not_pile_up` — 評価: 動き始める前の依頼も埋まっていると見る。枠 1 のこの機械と枠 2 の推論 PC へ、同時に 4 つ来たら 1・2 に分かれ、4 つ目はここで待つ。
+- `test_parallel_work_counts_the_other_machine` — 評価: 調査などが同時に流す本数は、「自動」ならこの機械の枠と推論 PC の空き枠の合計。名指し・1 台で・この機械だけなら、この機械の枠だけ。
+- `test_choosing_a_machine_by_hand_also_wakes_it` — 評価: 用途に機械を選ぶと、その機械の「寝ていたら自動で起こす」も入る。後から切ったら、選び直すまで切のまま。
 
 ### backend/tests/test_auto_update.py
 
@@ -1104,6 +1108,15 @@
 - `test_patentbuddy_privacy_boundary_is_guarded`
 - `test_glob_semantics`
 - `test_bad_policy_is_rejected`
+
+### backend/tests/test_chat_answered_by.py
+
+目的: 会話の返事を、どの機械のどのモデルが作ったか。待っている間は、どの機械の何を待っているか。 目的: (1) 「自動」の依頼が別の機械へ回ったとき、返事にその機械とモデルが残る。この機械・クラウドと取り違えない (2) 分からない事は書かない（クラウド・外の URL・ミラーの上流）。ファイルの場所は出さない (3) 別の機械の順番待ちを「モデルを起動中」と言わない 評価: 模擬の推論 PC（本物の HTTP）へ回した応答の見出しと、決まった応答を返す通信で、残る記録と待ちの文を見る。 対象: file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/model_wait.py, file:backend/app/workflows/chat_persist.py, file:backend/app/main.py, api:POST /api/v1/llm/v1/chat/completions 根拠: 2026-12-28 の評価。推論 PC が答えていても見出しは Mac のモデル名のままで、推論 PC の順番待ちが「モデルを起動中」と出た。docs/distributed-work.md。
+
+- `test_the_gateway_names_the_machine_that_answered`
+- `test_a_reply_keeps_only_what_the_answer_says`
+- `test_a_mirror_does_not_guess` — 評価: ミラーの上流は、この機械にも名前の分かる機械にも数えない。
+- `test_waiting_for_the_other_machine_is_not_called_starting`
 
 ### backend/tests/test_chat_asr.py
 
@@ -4584,6 +4597,7 @@
 - `test_browser_is_found_outside_the_path`
 - `test_processes_are_found_by_their_arguments`
 - `test_extract_worker_starts_and_is_stopped_when_it_uses_too_much` — macOS は RLIMIT_AS を下げられず、子が 1 つも起動しなかった。上限を付けられない OS では親が見張る。
+- `test_deck_commands_use_the_installed_python` — 目的: `./deck.sh admin`・`passwd`・`knowledge` などが、macOS 付属の古い Python を見て止まらず、入れてある Python と設定で動くこと。
 
 ### backend/tests/test_macos_ops_tools.py
 
@@ -6519,7 +6533,7 @@
 - `test_long_jobs_go_first_and_unknown_ones_stay_in_order` — 長い仕事を先に出す（終わりが揃う）。長さを知らない仕事は、頼まれた順のまま、知っている物の平均の所へ。
 - `test_faster_machines_take_more` — 空いた枠が次を取るので、3 倍速い機械が 3 倍近く取る。送る秒の記録も見込みに入る。
 - `test_jobs_only_one_machine_can_run_do_not_stop_the_rest` — Mac でしか動かない仕事が混ざっていても、並べて全部を動かせる。1 台でと言われたら、できないと答える。
-- `test_settings_and_seconds_are_small_private_files` — 設定と前の秒は data の下の 0600 の JSON。秒は同じ組を置き換え、500 件まで。知らない形の設定は自動として読む。
+- `test_settings_and_seconds_are_small_private_files` — 設定と前の秒は data の下の 0600 の JSON。秒は同じ組を置き換え、2000 件まで。知らない形の設定は自動として読む。
 - `test_overview_and_preview` — 種類ごとの設定・いまの行き先・使えない理由が 1 回で分かり、preview は頼まずに行き先だけを返す。
 - `test_changing_the_setting_needs_the_right_and_is_recorded` — 手で決めた設定が残って答えに出る。登録に無い機械・空の選びは断る。監査に残り、権限の無い人は変えられない。
 - `test_llm_says_where_it_really_runs` — この機械にモデルが 1 つも無ければ「今頼むと この機械」と言わず、モデルのある機械か、使えない理由を出す。前の設定「チャットの主の機械」は、値がある人にだけ見せる。
@@ -6714,6 +6728,17 @@
 - `test_archive_has_single_root_and_records_exclusions`
 - `test_export_plan_endpoint_lists_what_will_be_dropped`
 - `test_archive_endpoint_returns_a_zip_without_secrets`
+
+### backend/tests/test_project_lab_far_runs.py
+
+目的: Project Lab の「実行」を、ほかの機械で動かす（配る本体は偽物。test_work_uses.py と同じ）。 目的: 機械を選ぶと、そこで動いた答え（状態・終了コード・出力・機械の名前）が今までの実行の記録に入り、止められること。 選ばないときは仕事の配り方に従い、支度の無いプロジェクトと、相手で動かすのに向かない物は、今までどおりこの機械で動くこと。 評価: 実行の API を呼び、配る本体へ渡った頼みと、返る記録・ログ・監査を見る。この機械の経路は、始めたことだけを記録する偽物に替える。 対象: feature:project-lab, file:backend/app/project_lab/far_runs.py, file:backend/app/project_lab/runs.py, api:POST /api/v1/project-lab/projects/{project_id}/runs, api:POST /api/v1/project-lab/projects/{project_id}/file-runs 根拠: 2026-12-28 の評価「Project Lab の『実行』に機械の選択が無い」。docs/distributed-work.md の「入口」。同じ観点の試験は無い（./deck.sh test-catalog で確認）。
+
+- `test_a_file_runs_on_the_chosen_machine_and_answers_in_the_same_record`
+- `test_a_profile_runs_in_its_folder_and_a_failure_keeps_the_exit_code`
+- `test_without_a_choice_it_follows_the_placement` — 評価: 配り方が自動なら、今までどおりこの機械（作ったファイルが相手の写しに残るので、頼まれずに送らない）。推論 PC と決めてあれば、そこへ。
+- `test_what_only_runs_here_says_why`
+- `test_a_folder_without_git_stays_here`
+- `test_it_shows_the_stage_and_can_be_stopped` — 評価: 相手を起こしている間はその文が出力に出て、止めると Job も止まる。
 
 ### backend/tests/test_project_lab_live_config.py
 
@@ -9012,6 +9037,7 @@
 - `test_asks_for_a_place_first` — 目的: 作業場所が決まっていなければ、選んでから頼むよう案内し、何も作らないこと。
 - `test_protected_conversation_uses_only_the_local_model` — 目的: 守る会話では、手元の LLM だけで下書きを作り、チームも手元の LLM だけの物にすること。
 - `test_needs_the_same_permission_as_the_tool` — 目的: 端末の権限が無い人は、この道でもチームの下書きを作れないこと。
+- `test_the_place_of_the_card_says_what_it_waits_for` — 目的: 下書きを待つ間、相手の機械を起こしているなら、そう出す。評価: 待ちの段を順に返させ、流れた文を見る。
 - `test_where_opencode_runs` — 目的: 箱が要る機械で箱を作れないときだけ、会話の LLM の道に切り替わること（OpenCode が動く機械は今までどおり）。
 
 ### backend/tests/test_team_git_keeps_work.py
@@ -9672,6 +9698,7 @@
 - `test_a_huge_log_keeps_its_head_and_its_end`
 - `test_slots_count_cores_memory_and_load`
 - `test_a_busy_machine_replaces_but_does_not_add` — load が cores を超えていても、終わった分は入れ替えられる（load は遅れて下がるので、減らす一方だと空いているのに止まる。
+- `test_a_machine_that_just_finished_is_not_busy` — 目的: 前の仕事が終わったばかりの機械を、混んでいると見て外さないこと。評価: 1 分の load は高いままでも、使われている cores が少なければ空きと見る。
 - `test_the_same_key_is_made_once_even_when_asked_together`
 - `test_a_failure_is_told_to_everyone_who_waited`
 - `test_old_supplies_go_first_and_used_ones_stay`
@@ -9699,6 +9726,7 @@
 目的: コマンドの実行を機械へ配る、頼む側（作業場所を送る・枠の空いた機械が次を取る・落ちたらやり直す・止める・結果を受け取る）。 目的: 1 本の頼みで、この機械とほかの機械を一緒に使って早く終わり、どれかの機械が落ちても残りの機械で最後まで終わること。止めたら全部の機械で止まること。 評価: 約束（docs/distributed-work.md の「貸す側の口」）どおりに答える偽の貸す側（127.0.0.1 の HTTP。2 台まで）と、偽の箱（この機械の分）へ、本物の通信・git の束で頼む。 仕事の長さと答えはコマンドの文字で決める（"ok 0.1" = 0.1 秒で通る）。届いた要求・機械ごとの数・残った記録を見る。 対象: feature:distributed-work, file:backend/app/work/run.py, file:backend/app/work/remote.py, file:backend/app/work/source.py, file:backend/app/placement/machines.py 根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。貸す側と箱の中身は test_work_box などが見る）。
 
 - `test_one_queue_and_the_faster_machine_takes_more` — 目的: 1 本の列から、枠の空いた機械が次を取ること。評価: 同じ枠の数（2 つずつ）で、仕事が 8 倍速く終わる機械が、少なくとも 1.5 倍多く取る（頼む・受け取る手間の分は縮む）。作業場所は 1 回だけ送る。
+- `test_work_that_is_slow_here_waits_for_the_other_machine` — 目的: 並べたとき、この機械では遅い仕事を抱えて最後まで待たせないこと。
 - `test_alone_on_this_machine_sends_nothing` — 目的: 「この機械だけ」と「自動で 1 台で足りる」ときは、ほかの機械へ何も送らないこと。評価: 仕事の口への要求が 0。対象: run.run。
 - `test_the_second_time_only_the_difference_is_sent` — 目的: 同じプロジェクトの 2 回目は、足りない分だけを送ること。評価: 変えていなければ送らず、少し変えたら小さな束。相手が前の中身を失っていたら、全部を送り直す。
 - `test_the_difference_is_accepted_by_the_real_receiver` — 目的: 差分だけの束（team_bundle.pack_change）を、受ける側の確かめ（accept）がそのまま入れられること。前の中身が無ければ断ること。
@@ -9717,6 +9745,7 @@
 - `test_names_from_the_other_machine_are_not_trusted` — 相手が返したファイルの名前で、記録の置き場の外へ書かせない。中身の違う物も受け取らない。
 - `test_a_machine_without_the_permission_is_shown_and_skipped` — 目的: コマンドの許可が無い・箱が使えない機械は、理由つきで一覧に出て、仕事は行かないこと。対象: machines._ask。
 - `test_progress_goes_to_the_job` — 目的: Job を渡すと、機械の名前と終わった数が進み具合に出ること。守る会話の Job なら、印が無くても手元だけになること。対象: run(job=…)。
+- `test_work_without_a_job_is_seen_only_while_its_process_lives` — 目的: 端末から頼んだ仕事（Job が無い）を、動いている間だけ、何を・どの機械で・いくつ終わったかまで、ほかのプロセスから見られること。
 
 ### backend/tests/test_work_uses.py
 
@@ -10200,7 +10229,8 @@
 
 目的: 目的: 会話の始まりの段（モデルを起動中・順番待ち（何を待っているか）・読み込み中（プリフィル））が、段ごとに 別の文言で出て、320px でも横にあふれないこと。 根拠: 2026-11-29 利用者「モデルをロードしていなくて会話を始めると『プリフィル中』と表示されるが、実際はモデルの ロード中だったり、状態がおかしい」。一律で「プリフィル中」と出していた。
 
-- start of a chat shows ${item.phase} as its own stage (${width}px)
+- start of a chat shows ${item.phase} (${item.expect}) as its own stage (${width}px)
+- a reply names the machine and model that answered (${width}px)
 
 ### frontend/e2e/assistant-offline-research.spec.ts
 
@@ -10335,6 +10365,7 @@
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
 - ほかの機械へ任せたチームのカード（${width}px）
 - 相手が許可すると、＋に AI チームの入口が出る（${width}px）
+- 下書きの場所と札の速さ・切断・現在形（${width}px）
 - OpenCode の動かない機械で AI チームに頼む（${width}px）
 
 ### frontend/e2e/assistant-technical-diagrams-japanese.spec.ts
@@ -11335,6 +11366,14 @@
 - SonicForge が無いとき: 声の段のボタンを出さず案内を出す。MediaForge が無いと立ち絵も同様（${width}px）
 - 見た目: エキスパートの切と入・ダークとライト・押す物は 44px 以上（${width}px）
 
+### frontend/e2e/project-lab-machine.spec.ts
+
+目的: 目的: Project Lab の「実行」で動かす機械を選べて、動かしている機械の名前が実行の記録に出ること。 この機械でしか動かせない物は理由が読め、使える機械がこの機械だけなら、選択を出さず今までと同じ見た目のままであること。 評価: API（/placement・/project-lab）を差し替えた状態を実画面で見て、送る本文を確かめる。1280px と 320px で横にはみ出さない。 対象: file:frontend/src/features/projectlab/RunMachine.tsx, file:frontend/src/pages/ProjectLab.tsx 根拠: 2026-12-28 の評価「Project Lab の『実行』に機械の選択が無い（この機械で走るだけ）」。docs/distributed-work.md「入口」。 */
+
+- 実行する機械を選ぶ（${width}px）
+- この機械でしか動かせない物は理由を出す（${width}px）
+- 使える機械がこの機械だけなら、今までと同じ（${width}px）
+
 ### frontend/e2e/project-lab-rename.spec.ts
 
 目的: 目的: Project Lab のプロジェクト情報で、表示名をその場で書き換えられる（✏️ 名前を変える）。 自動で作られた作業場所には「どこから作られたか」の小さな印（Nexarch・チーム・AI アシスタント）が出る。 根拠: 2026-11-27 利用者「作業場所は既定の作業場所に自動で名前を振ってもらって、後で書き換えられるようにし、 そこを Project Lab からも見られればよくないか？」。API は模擬する。320・1280 で横にはみ出さない。
@@ -11831,6 +11870,7 @@
 
 - ワークフローの部品で、コマンドと動かす機械を決めて保存できる
 - 会話の札に、動いている間も終わった後も、機械と数が出る
+- ホームで、頼まれて動いている物と、借りた拡張機能の機械・切断が分かる
 - ホームの「動いているもの」に、機械と数と進みが出る
 
 ### frontend/e2e/workflow-business-event.spec.ts
@@ -11944,8 +11984,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 834・試験 7762・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 344 件
+- 試験ファイル 837・試験 7787・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11968,7 +12008,8 @@
   - `backend/tests/test_addon_borrowing.py`: `remote._refused（nodes.is_busy_error）・health。根拠: タスク「使用中（busy）なら待たずに理由を返す」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently（PLAYING）・remote_run.invoke の取り消し。根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。`（ファイルが無い）
-  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._Watch。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。2026-12-28 の評価の指摘 6（機械の名前が無く、切れても「実行中」）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.start・_Watch.key。根拠: 約束の key。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.cancel`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `jobs.cancel。根拠: 約束の「取り消しは貸す側へも伝える」。`（ファイルが無い）
@@ -12254,6 +12295,7 @@
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `chat_persist._team_draft_turn・team_machines.overview。根拠: 調整役の追加の依頼（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `team_draft.write・save。根拠: 2026-11-29 の評価（直すたびに下書きが増えた）。`（ファイルが無い）
+  - `backend/tests/test_team_draft.py`: `chat_persist._say_drafting。根拠: 2026-12-28 の評価。約 19 秒、何も出ないままだった。`（ファイルが無い）
   - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
@@ -12265,6 +12307,7 @@
   - `backend/tests/test_work_box.py`: `container.drive・container.placed・box.run_unit・prepare.sweep。根拠: 2026-12-27 利用者「書き換えが多いルートは外部接続の SSD を使うこと」。`（ファイルが無い）
   - `backend/tests/test_work_cli.py`: `plan.Split.without・glob の並び。根拠: Mac の箱では、空きポートで待つ試験を動かせない。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `run.run・Borrowed。根拠: 約束の「枠の空いた機械が次を取りに行く」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `run._Run._next。根拠: 2026-12-28 の実機で、2 台に並べた方が推論 PC だけより遅かった（この機械で 230 秒・推論 PC で 70 秒の組を、この機械に渡した）。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Borrowed.send・source.Source。根拠: 約束の「同じ project の 2 回目は足りないコミットだけ」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。`（ファイルが無い）
@@ -12306,7 +12349,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
-| `distributed-work` | 4 | 3 |
+| `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 32 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -12315,13 +12358,13 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 141 |
+| `models` | 22 | 142 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 6 | 23 |
+| `project-lab` | 7 | 24 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 121 |
@@ -12333,7 +12376,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
-| `workflows` | 36 | 89 |
+| `workflows` | 36 | 90 |
 
 試験の無い機能: `memory`
 

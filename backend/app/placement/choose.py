@@ -57,8 +57,8 @@ def slots(machine: Mapping[str, Any], needs: Needs) -> tuple[int, int]:
     most = max(1, int(cores * float(machine.get("share") or 1) / needs.cores)) if needs.cores <= cores else 0
     memory = float((machine.get("memory_free_gb") if machine["awake"] else machine.get("memory_total_gb")) or 0)
     free = max(0, min(most - busy, int((memory - reserve_gb(machine)) / needs.memory_gb)))
-    if machine["awake"] and float(machine.get("load") or 0) > cores:       # ほかの仕事で混んでいる。1 つも動いていなければ、1 つだけ動かす
-        free = min(free, 0 if busy else 1)
+    if machine["awake"] and float(machine.get("load") or 0) > cores:       # 混んでいる。増やさず、その機械が入れ替えてよいと答えた数まで。1 つも動いていなければ、1 つだけ動かす
+        free = min(free, max(0 if busy else 1, int((machine.get("slots") or {}).get("total") or 0) - busy))
     return busy + free, free
 
 

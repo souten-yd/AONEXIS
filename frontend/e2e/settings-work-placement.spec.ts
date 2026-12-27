@@ -130,9 +130,9 @@ for (const width of [1280, 320]) {
       await check.getByRole("button", { name: /^動かし方/ }).click();
       await check.getByRole("button", { name: "並べて" }).click();
       await expect.poll(() => state.puts.at(-1)?.body.spread).toBe("many");
-      await check.getByLabel("この機械 も使う").click();
+      await check.getByLabel("この機械も使う").click();
       await expect.poll(() => state.puts.at(-1)?.body.machines).toEqual(["pc", "local"]);
-      await expect(check.getByLabel("この機械 も使う")).toBeChecked();
+      await expect(check.getByLabel("この機械も使う")).toBeChecked();
       await check.getByLabel("試験・確認のコマンドで、寝ている機械を起こす").click();
       await expect.poll(() => state.puts.at(-1)?.body.wake).toBe(false);
       await expect(check.getByRole("button", { name: /^動かし方/ })).toContainText("並べて・寝ている機械は起こさない");

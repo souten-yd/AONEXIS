@@ -1,4 +1,4 @@
-/** Settings › AI を動かす場所 ›「モデルの共有」: この機械 のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する（2026-12-19）。
+/** Settings › AI を動かす場所 ›「モデルの共有」: この機械のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する（2026-12-19）。
  *  普段は入・切・今の状態と URL・フォルダごとの公開／非公開。公開するフォルダの追加・除外・接続元・ポート番号はエキスパートで開く。
  *  公開は認証なし（接続元で絞る）。新しく置いたフォルダは何もしなくても公開される。 */
 import { useEffect, useState } from "react";
@@ -49,10 +49,10 @@ export function ModelShareSettings() {
   return (
     <div className="space-y-4" data-testid="model-share">
       <SettingsCard title="モデルの共有"
-        description="この機械 のモデルのフォルダを、家の LAN と Tailscale の中だけに、読み取り専用で公開します。ゲーム用 PC などがここからモデルを借ります。認証はなく、許した接続元だけが読めます。">
+        description="この機械のモデルのフォルダを、家の LAN と Tailscale の中だけに、読み取り専用で公開します。ゲーム用 PC などがここからモデルを借ります。認証はなく、許した接続元だけが読めます。">
         <SettingRows>
           <SwitchRow label="他の機械へ公開する" checked={status.active} disabled={update.isPending}
-            hint={status.unit_installed ? undefined : "起動の設定が未導入です。この機械 で ./deck.sh model-share install を実行してください"}
+            hint={status.unit_installed ? undefined : "起動の設定が未導入です。この機械で ./deck.sh model-share install を実行してください"}
             onChange={(v) => update.mutate({ enabled: v }, { onSuccess: () => show(v ? "公開を始めました" : "公開をやめました") })}
             ariaLabel="モデルの共有" data-testid="model-share-switch" />
           <SettingRow label="今の状態">

@@ -20,7 +20,7 @@ import pytest
 from app.commander import accounts, lent_teams, team_bundle, team_copy, team_leader, teams
 from app.platforms import host
 from tests.conftest import CSRF_HEADERS
-from tests.test_addon_lending import ADMIN, Borrower, audits, refused
+from tests.test_addon_lending import ADMIN, Borrower, audits, lent_rows, refused
 from tests.test_commander_team_t3a import _clean_store, env, get_team  # noqa: F401 - fixture
 from tests.test_commander_team_t3b import _clean_settings_and_models  # noqa: F401 - fixture
 from tests.test_commander_team_t3c import _default_fake, install_fake, real_threads, server, wait_until  # noqa: F401 - fixture
@@ -205,6 +205,7 @@ def test_revoking_stops_the_teams_but_keeps_the_work(lender, env, server, real_t
     mac = lender()
     team = mac.begin(work).json()["team"]
     wait_until(lambda: env.calls("claude"))
+    assert admin_client.get(ADMIN).json()["borrowers"][0]["active_runs"] == 1 and lent_rows(admin_client) == [(get_team(team)["name"], f"{mac.name} から · チーム")]
     assert admin_client.delete(f"{ADMIN}/{mac.id}", headers=CSRF_HEADERS).status_code == 200
     wait_until(lambda: get_team(team)["leader_run"]["status"] == "stopped")
     assert mac.call("GET", f"/teams/{team}").status_code in (401, 403)

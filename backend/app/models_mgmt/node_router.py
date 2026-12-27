@@ -29,7 +29,7 @@ from fastapi import HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
-from app.models_mgmt import node_cache, node_only, nodes
+from app.models_mgmt import node_cache, node_only, nodes, swap_scheduler
 
 logger = logging.getLogger("control_deck.models.node_router")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -719,6 +719,7 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
     client = nodes.http_client(node, base, timeout=timeout)
     timing = _Timing(node)
     st.inflight += 1
+    swap_scheduler.arrived(node["id"])
     st.last_used = time.monotonic()
     handed_over = False
     if managed and node.get("pod_id"):
@@ -869,6 +870,7 @@ async def _relay_raw(node: dict, path: str, *, json_body: Any = None, data: dict
     started = time.monotonic()
     client = nodes.http_client(node, base, timeout=httpx.Timeout(600, connect=10))
     st.inflight += 1
+    swap_scheduler.arrived(node["id"])
     st.last_used = time.monotonic()
     try:
         try:

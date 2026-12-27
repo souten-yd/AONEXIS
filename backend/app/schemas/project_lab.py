@@ -141,6 +141,7 @@ class ProjectRunCreate(BaseModel):
 
     profile_id: str = Field(min_length=1, max_length=64)
     timeout_seconds: int = Field(default=600, ge=1, le=3600)
+    on: str = Field(default="", max_length=100)          # 動かす機械の id。空は仕事の配り方のとおり、local はこの機械
 
 
 class ProjectLabSettingsBody(BaseModel):
@@ -159,6 +160,7 @@ class ProjectFileRunCreate(BaseModel):
 
     path: str = Field(min_length=1, max_length=512)
     timeout_seconds: int = Field(default=300, ge=1, le=3600)
+    on: str = Field(default="", max_length=100)          # 動かす機械（上と同じ）
 
 
 class ProjectPublishBody(BaseModel):

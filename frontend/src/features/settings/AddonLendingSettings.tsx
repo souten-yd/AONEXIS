@@ -133,7 +133,7 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
       )}
       {removing && (
         <ConfirmDialog title="貸し出しを取り消しますか" confirmLabel="取り消す" cancelLabel="やめる" busy={act.isPending}
-          message={`${row.name} は、この機械を使えなくなります。${row.active_runs > 0 ? `実行中の ${row.active_runs} 件も止まります。` : ""}${row.teams ? "任されて動いているチームも止まります。" : ""}${row.work ? "任されて動いているコマンドも止まります。" : ""}まだ受け取っていない成果物も消えます。`}
+          message={`${row.name} は、この機械を使えなくなります。${row.active_runs > 0 ? `任されて動いている ${row.active_runs} 件も止まります。` : ""}まだ受け取っていない成果物も消えます。`}
           onConfirm={() => act.mutate({ run: () => removeBorrower(row.id), done: "取り消しました" }, { onSettled: () => setRemoving(false) })} onClose={() => setRemoving(false)} />
       )}
     </li>

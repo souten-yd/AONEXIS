@@ -28,7 +28,7 @@ from app.placement import machines
 from app.security import keystore
 from app.work import box, container, prepare as supplies, slots
 from app.work.container import surely
-from app.work.units import Prepare, Result, Unit
+from app.work.units import Prepare, Result, Unit, titled
 
 logger = logging.getLogger("control_deck.work")
 
@@ -226,7 +226,7 @@ async def start(session: Session, body: NewRun) -> dict[str, Any]:
         if not tree["ready"]:
             raise LendError(409, "tree_not_ready", "作業場所がまだ届いていません")
         await asyncio.to_thread(lending._need_free, 0)  # noqa: SLF001
-        known = _begin(session, body, tree)
+        known = _begin(session, body, tree, await asyncio.to_thread(slots.load))
     return await asyncio.to_thread(_view, known)
 
 
@@ -234,13 +234,13 @@ def _by_key(borrower_id: str, key: str) -> dict[str, Any] | None:
     return next((run for run in _mine(borrower_id) if run["key"] == key), None)
 
 
-def _begin(session: Session, body: NewRun, tree: dict[str, Any]) -> dict[str, Any]:
+def _begin(session: Session, body: NewRun, tree: dict[str, Any], now_load: float) -> dict[str, Any]:
     """枠を取り、記録を書いて走らせる。event loop の上で途中に待ちを挟まないので、同じ key が同時に届いても 1 つしか始まらない。"""
     if (known := _by_key(session.id, body.key)) is not None:
         return known
     if not any(row["id"] == session.id and row["work"] for row in lending._borrowers()):  # noqa: SLF001
         raise LendError(403, "lend_not_allowed", "確かめている間に、許可が取り消されました")
-    ticket = "" if jobs.is_shutting_down() else slots.take(body.unit.needs)
+    ticket = "" if jobs.is_shutting_down() else slots.take(body.unit.needs, now_load=now_load)
     if not ticket:
         raise LendError(409, "work_full", "この機械は、いま手一杯です", retry_after=RETRY_AFTER)
     run = {"id": uuid.uuid4().hex, "borrower": session.id, "key": body.key, "tree": tree["id"], "project": tree["name"], "name": body.unit.name,
@@ -364,6 +364,16 @@ def received(session: Session, run_id: str) -> dict[str, Any]:
         _write(run, received=True)
         container.remove(_place(run) / "out")
     return {"ok": True}
+
+
+def going() -> list[dict[str, Any]]:
+    """任されて動いている仕事。小分けの仕事は数秒ごとに入れ替わるので、借りる側とプロジェクトごとに 1 行。"""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    with _LOCK:
+        for run in sorted((run for run in _records().values() if run["state"] in RUNNING), key=lambda run: run["created_at"]):
+            groups.setdefault((run["borrower"], run["project"]), []).append(run)
+    return [{"id": f"{borrower}:{project}", "borrower": borrower, "what": f"コマンド（{project}）", "title": titled([run["name"] for run in runs]),
+             "count": len(runs), "since": runs[0]["created_at"]} for (borrower, project), runs in groups.items()]
 
 
 def in_use(now: float | None = None) -> list[str]:

@@ -16,7 +16,7 @@ export default function ThisPcModels() {
   const startup = env?.startup_models?.find((m) => m.runtime === env.policy.selected_runtime);
   const local = nodes?.local;
   return <>
-    <SettingsCard title="この機械 のモデル" testId="models-guide"
+    <SettingsCard title="この機械のモデル" testId="models-guide"
       description={`${env?.gpu ? `GPU: ${env.gpu}。` : ""}モデルの登録・ロード・個別の設定（コンテキストの長さ・思考の深さ）は Models の画面で行います。`}>
       <SettingRows>
         <GuideRow label="会話と画像を読むモデル" hint="LLM / VLM。チャット・調査・開発・ニュースの要約が使います"

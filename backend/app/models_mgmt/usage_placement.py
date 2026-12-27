@@ -262,12 +262,22 @@ def set_chain(usage: str, chain: list, last: str) -> dict:
     row = _clean_chain(chain, last)
     current = nodes.raw_setting(_SETTING)
     usages = dict(current.get("usages") or {}) if isinstance(current.get("usages"), dict) else {}
+    _wake_when_used(row["chain"], {item.get("node") for item in (usages.get(usage) or {}).get("chain") or []})
     if not row["chain"] and row["last"] == "auto":
         usages.pop(usage, None)
     else:
         usages[usage] = row
     nodes.put_raw_setting(_SETTING, {"usages": usages} if usages else None)
     return {**row, "mode": mode_of(row)}
+
+
+def _wake_when_used(chain: list[dict], before: set[str]) -> None:
+    """新しく選んだ機械は、寝ていたら起こして使う（選んだのに、寝ていると失敗する形にしない）。後から機械の設定で切れる。"""
+    for item in chain:
+        node = nodes.get(item["node"])
+        if node is None or item["node"] in before or item["when"] or not nodes.can_wake(nodes.view(node)["power"]):
+            continue
+        nodes.update(item["node"], {"power": {"auto_wake": True}})
 
 
 def set_placement(usage: str, mode: str, node_id: str = "", model: str = "") -> dict:

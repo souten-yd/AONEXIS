@@ -24,7 +24,7 @@ from app.commander import team_bundle
 from app.models_mgmt import node_status
 from app.work import container, lent, prepare, slots
 from tests.conftest import CSRF_HEADERS
-from tests.test_addon_lending import ADMIN, Borrower, audits, refused
+from tests.test_addon_lending import ADMIN, Borrower, audits, lent_rows, refused
 from tests.test_team_bundle import git, work  # noqa: F401 - fixture
 
 PROJECT = {"id": "ab" * 16, "name": "ひみつの企画"}
@@ -174,12 +174,13 @@ def test_work_is_a_separate_permission_and_losing_it_leaves_nothing(lender, bare
     tree = mac.ready(work)
     run = mac.ask_run(tree, "sleep 60").json()
     assert lent.in_use() == ["任された仕事 1 件"]
+    assert admin_client.get(ADMIN).json()["borrowers"][0]["active_runs"] == 1 and lent_rows(admin_client) == [("試験 1/2", "司令塔 から · コマンド（ひみつの企画）")]
     page = admin_client.put(f"{ADMIN}/{mac.id}", json={"teams": True}, headers=CSRF_HEADERS).json()        # コマンドだけを切る
     assert [(row["teams"], row["work"]) for row in page["borrowers"]] == [(True, False)]
     for method, path in (("GET", "/work/machine"), ("GET", "/work/runs"), ("GET", f"/work/runs/{run['run']}"), ("POST", f"/work/runs/{run['run']}/cancel")):
         refused(mac.call(method, path), 403, "lend_not_allowed")
     refused(mac.ask_run(tree, "true"), 403, "lend_not_allowed")
-    assert lent.in_use() == [] and left(mac.id) == [] and slots._held == {}  # noqa: SLF001
+    assert lent.in_use() == [] and left(mac.id) == [] and slots._held == {} and lent_rows(admin_client) == []  # noqa: SLF001
     assert audits("work.lend.run")[-1][2]["state"] == "canceled"
     rows = json.loads((lending.grants.lending_root() / "borrowers.json").read_text())
     for row in rows["borrowers"]:

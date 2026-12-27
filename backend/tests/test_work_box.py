@@ -17,6 +17,7 @@ import shlex
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -323,6 +324,20 @@ def test_a_busy_machine_replaces_but_does_not_add(monkeypatch):
     slots.give_back(next(iter(slots._held)))
     monkeypatch.setattr(slots, "LOAD_SECONDS", 0)
     assert not slots.take(Needs())                                 # 1 分たっても混んだままなら、増やさない
+
+
+def test_a_machine_that_just_finished_is_not_busy(monkeypatch):
+    """目的: 前の仕事が終わったばかりの機械を、混んでいると見て外さないこと。評価: 1 分の load は高いままでも、使われている cores が少なければ空きと見る。
+    根拠: 2026-12-28、全試験を続けて配ると、2 回目の「自動」が空いている機械を使わなかった（116 秒で済むのに 163 秒かかった）。対象: file:backend/app/work/slots.py"""
+    idle = {"now": 90.0}
+    monkeypatch.setattr(slots, "cores", lambda: 8)
+    monkeypatch.setattr(slots.os, "getloadavg", lambda: (20.0, 9.0, 5.0))
+    monkeypatch.setattr(slots.psutil, "cpu_times_percent", lambda interval: SimpleNamespace(idle=idle["now"]))
+    assert slots.load() < 1
+    idle["now"] = 5.0
+    assert slots.load() == 20.0
+    monkeypatch.setattr(slots.os, "getloadavg", lambda: (3.0, 9.0, 5.0))
+    assert slots.load() == 3.0
 
 
 # ---------------------------------------------------------------- 支度の覚え（箱の代わりに、その場で動かす）

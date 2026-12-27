@@ -21,8 +21,11 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ProjectRun, ProjectRunArtifact
+from app.models_mgmt.nodes import LOCAL_ID
 from app.platforms import host
-from app.project_lab import live_paths, service
+from app.project_lab import far_runs, live_paths, service
+from app.work import uses
+from app.work.run import WorkError
 
 logger = logging.getLogger("control_deck.project_lab.runs")
 
@@ -149,6 +152,46 @@ def _command_with_runtime(command: list[str], *, web_port: int | None) -> list[s
     return [item.replace("{port}", str(web_port)).replace("{host}", "127.0.0.1") for item in command]
 
 
+def _claim(db: Session, project_id: str) -> None:
+    """新しい実行を始められるか（全部で 3 つまで・同じ project は 1 つずつ）。"""
+    for row in db.execute(select(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES))).scalars().all():
+        refresh_run(db, row)
+    active = db.execute(select(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES))).scalars().all()
+    if len(active) >= MAX_CONCURRENT_RUNS:
+        raise ProjectRunError("Project Labの同時実行上限に達しています")
+    if any(row.project_id == project_id for row in active):
+        raise ProjectRunError("同じprojectの実行が既に進行中です")
+
+
+def _launch_far(
+    db: Session, *, project: Path, project_id: str, project_name: str, profile_id: str, profile_type: str,
+    command: list[str], cwd: Path, timeout_seconds: int, created_by: int | None, on: str, profile=None,
+) -> ProjectRun | None:
+    """ほかの機械で始める（far_runs.py）。この機械で動かすなら None。on は動かす機械（空は仕事の配り方のとおり）。"""
+    if on in uses.HERE:
+        return None
+    if reason := far_runs.stays(project, profile):
+        if on:
+            raise ProjectRunError(reason)
+        return None
+    if not ALLOWED_EXECUTABLE.fullmatch(command[0]):
+        return None                     # この機械の経路が、理由を付けて断る
+    _claim(db, project_id)
+    try:
+        unit_name = far_runs.begin(project, command, cwd, on=on, timeout=timeout_seconds, owner=created_by)
+    except WorkError as exc:
+        raise ProjectRunError(str(exc)) from exc
+    if not unit_name:
+        return None
+    row = ProjectRun(
+        project_id=project_id, project_name=project_name, profile_id=profile_id, profile_type=profile_type, status="RUNNING", unit_name=unit_name,
+        command_json=json.dumps(command, ensure_ascii=False), working_directory=str(cwd), timeout_seconds=timeout_seconds, created_by=created_by,
+    )
+    db.add(row)
+    db.commit()
+    return row
+
+
 def _launch(
     db: Session, *, project: Path, project_id: str, project_name: str, profile_id: str,
     profile_type: str, command: list[str], executable: str, cwd: Path, environment: dict[str, str],
@@ -162,14 +205,7 @@ def _launch(
     from app.maintenance.cli_box import protected_paths
 
     systemd_run, _, _ = _systemd_tools()
-    for row in db.execute(select(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES))).scalars().all():
-        refresh_run(db, row)
-    active = db.execute(select(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES))).scalars().all()
-    if len(active) >= MAX_CONCURRENT_RUNS:
-        raise ProjectRunError("Project Labの同時実行上限に達しています")
-    if any(row.project_id == project_id for row in active):
-        raise ProjectRunError("同じprojectの実行が既に進行中です")
-
+    _claim(db, project_id)
     snapshot = _artifact_snapshot(project, manifest)
     row = ProjectRun(
         project_id=project_id, project_name=project_name, profile_id=profile_id,
@@ -238,7 +274,7 @@ def _launch(
 
 
 def start_run(
-    db: Session, *, project_id: str, profile_id: str, timeout_seconds: int, created_by: int | None,
+    db: Session, *, project_id: str, profile_id: str, timeout_seconds: int, created_by: int | None, on: str = LOCAL_ID,
 ) -> ProjectRun:
     project = service.resolve_project(project_id)
     manifest = service.load_manifest(project)
@@ -254,6 +290,11 @@ def start_run(
     cwd = (project / profile.cwd).resolve()
     if not cwd.is_dir() or not _inside(cwd, project):
         raise ProjectRunError("profile cwdがproject外か、存在しません")
+    if far := _launch_far(
+        db, project=project, project_id=project_id, project_name=manifest.name, profile_id=profile.id, profile_type=profile.type,
+        command=profile.command, cwd=cwd, timeout_seconds=timeout_seconds, created_by=created_by, on=on, profile=profile,
+    ):
+        return far
     web_port = _allocate_web_port(db) if profile.type == "web" else None
     command = _command_with_runtime(profile.command, web_port=web_port)
     executable = _resolve_executable(command[0], cwd, project)
@@ -271,7 +312,7 @@ def start_run(
 
 
 def start_file_run(
-    db: Session, *, project_id: str, artifact_path: str, timeout_seconds: int, created_by: int | None,
+    db: Session, *, project_id: str, artifact_path: str, timeout_seconds: int, created_by: int | None, on: str = LOCAL_ID,
 ) -> ProjectRun:
     """manifestなしでも、project内のPython／JavaScript fileを1本だけ隔離実行する。"""
     project = service.resolve_project(project_id)
@@ -284,14 +325,14 @@ def start_file_run(
         raise ProjectRunError("実行fileがproject外です")
     manifest, _ = service._read_manifest(project)
     command = [runtime, f"./{path.name}"]
-    executable = _resolve_executable(runtime, cwd, project)
-    return _launch(
-        db, project=project, project_id=project_id,
-        project_name=manifest.name if manifest else project.name,
-        profile_id=f"file:{path.name}"[:64], profile_type="file", command=command,
-        executable=executable, cwd=cwd, environment={}, timeout_seconds=timeout_seconds,
-        web_port=None, created_by=created_by, manifest=manifest,
-    )
+    common: dict[str, Any] = {
+        "project": project, "project_id": project_id, "project_name": manifest.name if manifest else project.name,
+        "profile_id": f"file:{path.name}"[:64], "profile_type": "file", "command": command, "cwd": cwd,
+        "timeout_seconds": timeout_seconds, "created_by": created_by,
+    }
+    if far := _launch_far(db, **common, on=on):
+        return far
+    return _launch(db, **common, executable=_resolve_executable(runtime, cwd, project), environment={}, web_port=None, manifest=manifest)
 
 
 def _show(unit_name: str) -> dict[str, str] | None:
@@ -366,6 +407,13 @@ def _record_artifacts(db: Session, row: ProjectRun) -> None:
 
 def refresh_run(db: Session, row: ProjectRun) -> ProjectRun:
     if row.status in TERMINAL_STATES:
+        return row
+    if far_runs.is_far(row):
+        if far_runs.settle(row):
+            row.error_redacted = service.redact_text(row.error_redacted)
+            row.finished_at = datetime.now(timezone.utc)
+            db.commit()
+            _announce_finished(row)
         return row
     state = _show(row.unit_name)
     if state is None or state.get("LoadState") == "not-found":
@@ -460,6 +508,11 @@ def cancel_run(db: Session, row: ProjectRun) -> ProjectRun:
     refresh_run(db, row)
     if row.status not in RUNNING_STATES:
         raise ProjectRunError("この実行は既に終了しています")
+    if far_runs.is_far(row):
+        far_runs.stop(row)
+        row.status, row.result, row.finished_at = "CANCELED", "canceled", datetime.now(timezone.utc)
+        db.commit()
+        return row
     _, systemctl, _ = _systemd_tools()
     result = subprocess.run(
         [systemctl, "--user", "stop", f"{row.unit_name}.service"],
@@ -476,6 +529,8 @@ def cancel_run(db: Session, row: ProjectRun) -> ProjectRun:
 
 
 def run_logs(row: ProjectRun) -> str:
+    if far_runs.is_far(row):
+        return service.redact_text(far_runs.logs(row))
     _, _, journalctl = _systemd_tools()
     result = subprocess.run(
         [journalctl, "--user", "--unit", f"{row.unit_name}.service", "--output=cat", "--no-pager", "--lines=2000"],
@@ -497,7 +552,7 @@ def run_out(db: Session, row: ProjectRun, *, include_logs: bool = False) -> dict
         "id": row.id, "projectId": row.project_id, "projectName": row.project_name,
         "profileId": row.profile_id, "profileType": row.profile_type, "status": row.status,
         "command": json.loads(row.command_json or "[]"), "environmentNames": json.loads(row.environment_names_json or "[]"),
-        "workingDirectory": row.working_directory, "timeoutSeconds": row.timeout_seconds,
+        "workingDirectory": row.working_directory, "machine": far_runs.machine(row), "timeoutSeconds": row.timeout_seconds,
         "previewUrl": preview_base(row) if row.profile_type == "web" else None,
         "previewReady": web_preview_ready(row) if row.profile_type == "web" else False,
         "result": row.result, "exitCode": row.exit_code, "error": row.error_redacted,

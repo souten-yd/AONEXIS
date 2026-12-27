@@ -33,7 +33,7 @@ logger = logging.getLogger("control_deck.addons.remote")
 
 KINDS = frozenset({"agent_tools", "workflow_executors", "commands", "context_actions"})
 CHUNK = 4 * 1024 * 1024
-POLL_WAIT_S = 25
+POLL_WAIT_S = remote.WATCH_S
 TICK_S = 5.0
 CANCEL_WAIT_S = 3.0
 RETRY_EVERY_S = 300.0          # 受け取れなかった物を、相手が起きている間に取り直す最初の間隔（続けて失敗したら倍に延ばす）
@@ -65,7 +65,8 @@ def _job_of(subject: str) -> str:
 class _Watch:
     """頼んだ側の Job。自分の Job（job:<id>）には段を書き、委任（delegated:…:<id>）は取り消されたかを見るだけ。"""
 
-    def __init__(self, subject: str) -> None:
+    def __init__(self, subject: str, machine: str = "") -> None:
+        self.machine = machine                 # 頼んだ機械の名前（Job に出す）
         self._writes = subject.startswith("job:")
         self.job_id = _job_of(subject)
         self.job = jobs.get(self.job_id) if self.job_id else None
@@ -87,7 +88,7 @@ class _Watch:
         if self.job.status not in ("queued", "running"):
             raise RemoteError("canceled", "Job が取り消されました", 409)
         if self._writes and self.job.resource_broker is None:
-            self.job.set_progress(*self._shown)
+            self.job.set_progress(*self._shown, machine=self.machine, lost=self._shown[0] == remote.cut(self.machine))
 
     def log(self, message: str, code: str) -> None:
         """理由を Job に残す。書ける Job が無ければ、符号だけをサーバーのログへ（ファイルの名前や Add-on の文は書かない）。"""
@@ -219,7 +220,7 @@ class _Run:
             self._show()
             self._take(await self.link.patiently(
                 "GET", f"/runs/{self.view['run_id']}", params={"after": self.view.get("revision", 0), "wait": POLL_WAIT_S},
-                through_busy=True, say=self.watch.say))
+                timeout=remote.WATCH_TIMEOUT, through_busy=True, say=self.watch.say))
         return self.view
 
     def _take(self, view: dict[str, Any]) -> None:
@@ -269,7 +270,7 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
     node = await remote.lender(machine)
     if payload.get("context", {}).get("type", "file") != "file":
         raise RemoteError("invalid_context", f"{node['name']} の Add-on には、この機械の project・workflow・job を渡せません", 422)
-    watch = _Watch(subject)
+    watch = _Watch(subject, str(node["name"]))
     held = await asyncio.to_thread(_load_grants, addon_id, refs, subject=subject, actor_user_id=actor_user_id, grant_ids=grant_ids)
     local_only = (local_only or watch.local_only or offline.in_confidential_scope()
                   or any(value.get("local_only") for value in held.values()))

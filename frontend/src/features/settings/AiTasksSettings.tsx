@@ -29,7 +29,7 @@ export function AiTasksSettings() {
         <SwitchRow label={paused ? "まとめて止めています" : "動かしています"} hint="切にすると、予定や取得のあとに自動で動く作業（ニュース・翻訳）と、Noesis が AONEXIS の AI を使うことを止めます。会話など、あなたが頼んだことは止まりません。個別の入・切は覚えています。"
           ariaLabel="自動で動く作業" checked={!paused} disabled={!canEdit || save.isPending} onChange={(on) => save.mutate({ paused: !on }, { onError: (e) => toast(e instanceof Error ? e.message : "保存できませんでした", "error") })} data-testid="ai-auto-power" />
       </SettingsCard>
-      <SettingsCard title="作業ごとの入・切と機械" description="切にした作業は、この機械 の AI も OpenRouter などの外の AI も使いません。「動かす機械」を押すと、変える画面（仕事の配り方）が開きます。">
+      <SettingsCard title="作業ごとの入・切と機械" description="切にした作業は、この機械の AI も OpenRouter などの外の AI も使いません。「動かす機械」を押すと、変える画面（仕事の配り方）が開きます。">
         {table && <div className="st-uhead" aria-hidden><span>作業</span><span>自動の作業とモデル</span><span>動かす機械</span><span /></div>}
         <ul className={table ? "st-utable" : "divide-y divide-zinc-100 dark:divide-zinc-800"} data-testid="ai-usage-list" data-layout={table ? "table" : "column"}>{shown.map((u) => <UsageItem key={u.id} usage={u} paused={paused} table={table} />)}</ul>
         {placement && placement.nodes.length === 0 && <p className={`mt-3 ${settingsHintClass}`}>別の機械がまだ登録されていません。登録すると、機械を選べます（AI を動かす場所 › 別の機械）。</p>}

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import heapq
 import logging
 import os
 import re
@@ -64,6 +65,7 @@ class Row:
     tries: int = 0
     result: Result = field(default_factory=lambda: Result(state="canceled"))
     lost: set[str] = field(default_factory=set)          # この仕事の途中で落ちた機械
+    since: float = 0                     # いまの機械に渡した時刻（monotonic）
 
     @property
     def done(self) -> bool:
@@ -93,6 +95,7 @@ class Report:
     seconds: float = 0
     alone_seconds: float = 0                               # 1 台だけで動かしたときの見込み
     ended: bool = False
+    job_id: str = ""                                       # この頼みを見せている Job（無ければ、画面は記録から見せる）
 
     @property
     def state(self) -> str:
@@ -105,7 +108,7 @@ class Report:
         return self.state == "passed"
 
     def view(self) -> dict[str, Any]:
-        return {"id": self.id, "kind": self.kind, "project": self.project, "folder": str(self.folder), "pid": os.getpid(), "state": self.state, "spread": self.spread, "why": self.why,
+        return {"id": self.id, "kind": self.kind, "project": self.project, "folder": str(self.folder), "pid": os.getpid(), "job_id": self.job_id, "state": self.state, "spread": self.spread, "why": self.why,
                 "done": sum(row.done for row in self.rows), "total": len(self.rows), "started_at": self.started_at, "seconds": round(self.seconds, 1),
                 "alone_seconds": round(self.alone_seconds, 1), "machines": list(self.machines.values()), "refused": self.refused, "left_out": self.left_out,
                 "units": [row.view() for row in self.rows]}
@@ -115,12 +118,12 @@ OnChange = Callable[[Report], None]
 
 
 async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), kind: str = "run", machines: Sequence[str] | None = None,
-              spread: str | None = None, local_only: bool = False, fail_fast: bool = False, on_change: OnChange | None = None, job: Any = None) -> Report:
+              spread: str | None = None, local_only: bool = False, fail_fast: bool = False, on_change: OnChange | None = None, job: Any = None, job_id: str = "") -> Report:
     """units を配って動かし、全部終わったら結果を返す。始められなければ WorkError。
 
     - prepare: 全部の仕事の支度か、仕事の id → 支度。
     - machines・spread: この 1 回だけ変える機械（優先の順。この機械は "local"。空の並びなら自動）と並べ方（auto・one・many）。無ければ kind の配り方に従う。
-    - on_change: 変わるたびに今の Report を渡す（すぐ返る関数）。job: 進み具合を書く Job。
+    - on_change: 変わるたびに今の Report を渡す（すぐ返る関数）。job: 進み具合を書く Job。job_id: on_change で進み具合を見せている Job。
     - やめるときは、この coroutine を取り消す（動いている全部の機械へ伝わる）。
     """
     if not units:
@@ -138,7 +141,7 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
     try:
         refusal, past = await asyncio.gather(asyncio.to_thread(source.refusal, local_only=local_only), asyncio.to_thread(store.past, source.id))
         choice, rows = await pick.pick(kind, units, on=machines, spread=spread, local_only=local_only, unsendable=refusal, past=past, fresh=True)
-        report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out,
+        report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out, job_id=job_id or str(getattr(job, "id", "")),
                         refused=[{"machine": one, "name": rows[one]["name"] if one in rows else one, "reason": why} for one, why in choice.refused.items()])
         if not choice.machines:
             raise WorkError(choice.why)
@@ -163,6 +166,9 @@ class _Place:
         self.most, self.full_until = 0, 0.0          # 枠が埋まっていると言われたときに動いていた数と、次に試す時刻
         self.borrowed: Borrowed | None = None
 
+    def ready(self) -> bool:
+        return self.alive and (self.here or self.borrowed is not None)
+
     def held(self) -> bool:
         """枠が埋まっていると言われたばかりか。"""
         return time.monotonic() < self.full_until and len(self.running) >= self.most
@@ -183,6 +189,7 @@ class _Run:
         rows = {row.unit.id: row for row in report.rows}
         self.supplies = {unit: "".join(one.model_dump_json() for one in self._prepares(row.unit)) for unit, row in rows.items()}      # 同じ支度の仕事を見分ける印
         self.queue = [rows[unit.id] for unit in choose.in_order([row.unit for row in report.rows], past)]
+        self.past, self.lengths = past, {}
         self.places: dict[str, _Place] = {}
         self.standby = list(choice.standby)
         self.tasks: set[asyncio.Task] = set()
@@ -220,7 +227,7 @@ class _Run:
     async def _next_change(self) -> None:
         """何か変わるまで待つ。枠が埋まっていると言われた・この機械が混んでいるときだけ、少し待って見直す。"""
         waits = [place.full_until - time.monotonic() for place in self.places.values() if place.alive and place.full_until > time.monotonic()]
-        waits += [BUSY_S for place in self.places.values() if place.here and place.alive and self.queue]
+        waits += [BUSY_S] if self.queue else []            # 見込みより長くかかっている機械を待ち続けない
         with contextlib.suppress(TimeoutError):
             await asyncio.wait_for(self.changed.wait(), max(0.05, min(waits)) if waits else None)
 
@@ -319,16 +326,47 @@ class _Run:
 
     def _fill(self, place: _Place) -> None:
         """空いている枠の分だけ、列から仕事を取る。"""
-        while place.alive and (place.here or place.borrowed is not None) and self.queue and not place.held():
-            running = [row.unit.needs for row in place.running.values()]
-            row = next((row for row in self.queue if choose.fits(place.machine, running, row.unit.needs) and self._may(place, row)), None)
+        while place.ready() and self.queue and not place.held():
+            row = self._next(place)
             if row is None:
                 return
             self.queue.remove(row)
+            row.since = time.monotonic()
             row.state, row.machine, row.tries = "preparing", place.id, row.tries + 1
             place.running[row.unit.id] = row
             self._spawn(self._perform(place, row))
             self.changed.set()
+
+    def _next(self, place: _Place) -> Row | None:
+        """place が次に取る仕事。空くのを待ってでもほかの機械で動かす方が早く終わる物は、そちらに残す
+        （列の順に、いちばん早く終わる機械へ割り当ててみて、いま始められる物を取る）。"""
+        running = [row.unit.needs for row in place.running.values()]
+        free = {one.id: self._frees(one) for one in self._alive()}
+        for row in self.queue:
+            able = [one for one in free if self._may(self.places[one], row)]
+            if place.id not in able:
+                continue
+            best = min(able, key=lambda one: free[one][0] + self._length(row, one))
+            if best == place.id and choose.fits(place.machine, running, row.unit.needs):
+                return row
+            heapq.heappush(free[best], heapq.heappop(free[best]) + self._length(row, best))
+        return None
+
+    def _frees(self, place: _Place) -> list[float]:
+        """枠ごとの、空くまでの秒（起こしている・作業場所を送っている機械は、その残り）。見込みより長くかかっている物は、その分だけまだかかると見る。"""
+        now, units = time.monotonic(), [row.unit for row in self.report.rows if self._able(place, row)]
+        left = [max(self._length(row, place.id) - (now - row.since), (now - row.since) / 4) for row in place.running.values()]
+        count = max(1, choose.slots({**place.machine, "load": 0}, choose.heaviest(place.machine, units))[1]) if units else 1
+        opens = 0.0 if place.ready() else max(choose.starts_in(place.machine, self.past) - (now - self.began), (now - self.began) / 4)
+        found = left + [max(opens, place.full_until - now)] * (count - len(left))
+        heapq.heapify(found)
+        return found
+
+    def _length(self, row: Row, machine: str) -> float:
+        key = (row.unit.name, machine)
+        if key not in self.lengths:
+            self.lengths[key] = choose.expected(*key, self.past) or choose.UNKNOWN_S
+        return self.lengths[key]
 
     async def _perform(self, place: _Place, row: Row) -> None:
         def on_state(state: str, _detail: str = "") -> None:
@@ -473,9 +511,36 @@ def saved(run_id: str = "") -> list[dict[str, Any]]:
     found = []
     for path in runs_dir().glob(f"{run_id if re.fullmatch('w[0-9a-f]{8}', run_id) else 'w*' if not run_id else '-'}/report.json"):
         view = keystore.read_json(path)
-        if view.get("state") == "running" and not psutil.pid_exists(int(view.get("pid") or 0)):
+        if view.get("state") == "running" and not _carried(view):
             view["state"] = "lost"
         found.append(view)
+    return sorted(found, key=lambda view: -float(view.get("started_at") or 0))
+
+
+def _carried(view: dict[str, Any]) -> bool:
+    """記録を書いていたプロセスが、まだいるか。同じ番号の別のプロセス（頼みより後に始まった物）は数えない。"""
+    try:
+        return psutil.Process(int(view.get("pid") or 0)).create_time() <= float(view.get("started_at") or 0) + 5
+    except (psutil.Error, ValueError):
+        return False
+
+
+_over: set[str] = set()                # もう終わったと分かった回（読み直さない）
+
+
+def going() -> list[dict[str, Any]]:
+    """いま動いている回のうち、Job で見せていない物（端末から呼んだ ./deck.sh work・チームの確認・ワークフロー）。
+
+    どのプロセスが動かしていても、記録から分かる。ホームが数秒ごとに読むので、終わった回は 1 度しか読まない。"""
+    held = {path.parent.name: path for path in runs_dir().glob("w*/report.json")}
+    _over.intersection_update(held)
+    found = []
+    for run_id in held.keys() - _over:
+        view = keystore.read_json(held[run_id])
+        if view.get("state") != "running" or view.get("job_id") or not _carried(view):
+            _over.add(run_id)
+        else:
+            found.append(view)
     return sorted(found, key=lambda view: -float(view.get("started_at") or 0))
 
 

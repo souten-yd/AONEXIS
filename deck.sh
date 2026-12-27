@@ -512,21 +512,21 @@ cmd_status() {
 
 cmd_admin() {
   [ $# -ge 1 ] || die "使用方法: ./deck.sh admin <ユーザー名>"
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.cli create-admin "$1"
 }
 
 cmd_passwd() {
   [ $# -ge 1 ] || die "使用方法: ./deck.sh passwd <ユーザー名>"
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.cli reset-password "$1"
 }
 
 cmd_reset_totp() {
   [ $# -ge 1 ] || die "使用方法: ./deck.sh reset-totp <ユーザー名>|--all"
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.cli reset-totp "$1"
 }
@@ -789,7 +789,7 @@ cmd_sandbox() {
 }
 
 cmd_approval() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.maintenance.approvals "$@"
 }
@@ -1007,7 +1007,7 @@ cmd_knowledge() {
     search) shift ;;
     *) echo "使い方: ./deck.sh knowledge search \"<問い>\" [--field 欄] [--collection 名] [--limit N] [--consumer cloud|local|human] [--json]" >&2; exit 2 ;;
   esac
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.search_cli "$@"
 }
@@ -1017,19 +1017,19 @@ cmd_atlas() {
     backfill|status) ;;
     *) echo "使い方: ./deck.sh atlas backfill [--collection 名[,名]] [--kind book] [--dry-run]  |  ./deck.sh atlas status [--json]" >&2; exit 2 ;;
   esac
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.atlas_cli "$@"
 }
 
 cmd_knowledge_migrate() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.migrate "$@"
 }
 
 cmd_knowledge_rebuild() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.rebuild "$@"
 }
@@ -1042,37 +1042,37 @@ cmd_knowledge_storage() {
 
 cmd_opencode_cleanup() {
   # 使い終わった Nexarch の OpenCode 設定フォルダ（期限の短い MCP の鍵入り）を消す。動いている実行の物は残す。--dry-run / --all-stale
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.integrations.opencode.provider "$@"
 }
 
 cmd_knowledge_chat_autosave() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.chat_autosave_cleanup "$@"
 }
 
 cmd_knowledge_import() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.bulk_cli import "$@"
 }
 
 cmd_knowledge_export() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.knowledge.bulk_cli export "$@"
 }
 
 cmd_wiki_concepts() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec nice -n 19 "$VENV/bin/python" -m app.knowledge.wiki_dump "$@"
 }
 
 cmd_change_class() {
-  check_root; check_python; ensure_venv
+  ensure_installed
   cd "$REPO_ROOT/backend"
   exec "$VENV/bin/python" -m app.maintenance.change_policy "$@"
 }
@@ -1275,7 +1275,7 @@ cmd_ext() {
   [ "$action" = "lint" ] || die "ext操作は lint のみ対応しています"
   local manifest_path
   manifest_path="$(realpath -e -- "$2")" || die "manifestが見つかりません: $2"
-  check_root; check_python; ensure_venv
+  ensure_installed
   (cd "$REPO_ROOT/backend" && "$VENV/bin/python" -m app.addons.cli lint "$manifest_path")
 }
 

@@ -1281,10 +1281,23 @@ def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
     return head + (note.format(omitted) if omitted else "") + "\n\n".join(kept), len(kept)
 
 
+def _answered(request, asked: str) -> dict:
+    """返事を作った機械とモデル（応答にある事実だけ。provider が控えた物）。away は別の機械、auto はモデルを「自動」で頼んだ回。"""
+    from app.models_mgmt import nodes
+
+    away = request.answered_by != nodes.LOCAL_ID
+    node = nodes.get(request.answered_by) if away else None
+    return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
+            "away": away, "auto": asked in ("", "auto")}
+
+
 async def _stream_round(provider, runtime_request, request_id: str, buf: dict, stats: dict, job, maybe_ckpt,
-                        emit_stats, base_url: str):
+                        emit_stats, base_url: str, asked: str = ""):
     """生成 1 回分を流し、思考・本文を buf とジョブへ書き、統計を更新する。道具の呼び出しはそのまま上へ返す。"""
     async for chunk in provider.stream_chat(runtime_request, request_id=request_id):
+        if runtime_request.answered_by and (answered := _answered(runtime_request, asked)) != buf["meta"].get("answered"):
+            buf["meta"]["answered"] = answered
+            job.log("answered", **answered)
         if chunk.type == "usage":
             usage = chunk.usage or {}
             if usage.get("prompt_tokens"):
@@ -2424,7 +2437,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         async def watch_wait_phase() -> None:
             last_seen = None
             while not stats["start"]:
-                state = await model_wait.current(base_url, model)
+                state = await model_wait.current(base_url, model, messages)
                 if stats["start"]:
                     break
                 if (state["phase"], state["detail"]) != last_seen:
@@ -2513,7 +2526,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 guarded_payload = bool(selected_attachment_ids or historical_materials or knowledge_tool is not None)
                 with _offline.external_guard(check_dialog_state if guarded_payload else None):
                     async for chunk in _stream_round(provider, runtime_request_for(messages, with_tools), request_id,
-                                                     buf, stats, job, maybe_ckpt, emit_stats, base_url):
+                                                     buf, stats, job, maybe_ckpt, emit_stats, base_url, str(params.get("chat_model") or "")):
                         if chunk.type == "tool_call":
                             calls = chunk.tool_calls
                         elif chunk.type == "content":
@@ -2798,6 +2811,23 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
     return show(rpc.render(query, plan, fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.level_view(res.get("budget"))})
 
 
+DRAFTING = "下書きを作っています"
+
+
+async def _say_drafting(job: jobs.Job, base_url: str, model: str) -> None:
+    """下書きの生成を待つ間、いまの段を札の場所へ出す（機械を起こしている・モデルを読み込んでいる・順番待ちなら、そう書く）。"""
+    from app.models_mgmt import model_wait
+
+    said = ""
+    while True:
+        state = await model_wait.current(base_url, model)
+        label = f"{DRAFTING}。{state['detail']}" if state["phase"] in ("loading", "queued") else DRAFTING
+        if label != said:
+            said = label
+            job.log("progress", phase="team_draft", label=label, iteration=0, details={})
+        await asyncio.sleep(model_wait.WAIT_POLL_SECONDS)
+
+
 async def _team_draft_turn(job: jobs.Job, buf: dict, conv_id: str, assistant_id: str, history: list[dict], params: dict) -> None:
     """依頼書の下書きを 1 つ作り（か書き直し）、返事を buf へ置く。作業場所が決まっていなければ、作らずに選んでもらう。"""
     from app.integrations.opencode import chat_server
@@ -2815,11 +2845,15 @@ async def _team_draft_turn(job: jobs.Job, buf: dict, conv_id: str, assistant_id:
     if not name and not path:
         answer = team_draft.CHOOSE_PLACE
     else:
-        job.log("progress", phase="team_draft", label="会話から依頼書の下書きを作っています", iteration=0, details={})
+        job.log("progress", phase="team_draft", label=DRAFTING, iteration=0, details={})
         folder = await chat_server.resolve_project(name, path)
         buf["meta"]["project_path"] = str(folder)              # 次の発言・開き直したときも、同じ作業場所で続ける
-        fields = await team_draft.write(history, params["base_url"], params["model"], current=await asyncio.to_thread(team_draft.current_draft, conv_id),
-                                        teams_note=await asyncio.to_thread(team_waiting_note, conv_id))
+        saying = asyncio.create_task(_say_drafting(job, params["base_url"], params["model"]))
+        try:
+            fields = await team_draft.write(history, params["base_url"], params["model"], current=await asyncio.to_thread(team_draft.current_draft, conv_id),
+                                            teams_note=await asyncio.to_thread(team_waiting_note, conv_id))
+        finally:
+            saying.cancel()
         if fields is None:
             answer = team_draft.BROKEN
         elif not fields["goal"]:
@@ -3788,6 +3822,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
                     await websocket.send_text(json.dumps({"type": "sources", "sources": ev.get("sources", [])}, ensure_ascii=False))
                 elif ev.get("message") == "memory":   # 答えに使った記憶（件数と ID だけ。本文は流さない）
                     await websocket.send_text(json.dumps({"type": "memory", "count": ev.get("count", 0), "ids": ev.get("ids", [])}))
+                elif ev.get("message") == "answered":   # 返事を作っている機械とモデル
+                    await websocket.send_text(json.dumps({"type": "answered", **{k: ev.get(k) for k in ("machine", "model", "away", "auto")}}, ensure_ascii=False))
                 elif ev.get("message") == "tool":
                     await websocket.send_text(json.dumps({"type": "tool", "tool": ev.get("tool", {})}, ensure_ascii=False))
                 elif ev.get("message") == "permission":

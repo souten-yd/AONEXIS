@@ -86,7 +86,7 @@ def _llm_reason(view: dict[str, Any] | None) -> str:
         return "登録が消えています"
     if view["status"] in ("up", "unknown", "cooldown") or view["status"] == "asleep" and view["power"]["auto_wake"]:
         return "" if view["models"] else "モデルがありません"
-    return {"busy": "使用中です", "asleep": "寝ています（自動で起こす設定が切です）", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
+    return {"busy": "使用中です", "asleep": "寝ています。自動で起こす設定が切です（別の機械の設定で入れられます）", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
 
 
 def _llm_here() -> str:

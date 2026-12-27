@@ -391,6 +391,8 @@ async def csrf_protect(request: Request, call_next):
         if standby_role.refuses(request.method, request.url.path):
             return JSONResponse(status_code=423, content={"detail": "司令塔へ戻している途中なので、いまは書き込めません。数分待ってください"})
     response = await call_next(request)
+    if answered := getattr(request.state, "node_chosen", ""):      # 会話の返事に、答えた機械を書くため（node_router.dispatch が入れる）
+        response.headers[ANSWERED_BY] = answered
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     # appview / Project Lab成果物は認証済み同一origin iframeで表示するためDENYにしない。
     project_artifact = request.url.path.startswith(f"{API}/project-lab/projects/") and "/artifacts/" in request.url.path
@@ -473,6 +475,7 @@ from app.speech.router import router as speech_router  # noqa: E402
 from app.companion.router import router as companion_router  # noqa: E402
 from app.jobs.router import router as jobs_router  # noqa: E402
 from app.models_mgmt.gateway import router as llm_gateway_router
+from app.models_mgmt.runtime_provider import ANSWERED_BY
 from app.models_mgmt.router import router as models_router  # noqa: E402
 from app.models_mgmt.nodes_api import router as inference_nodes_router  # noqa: E402
 from app.model_share.api import router as model_share_router  # noqa: E402

@@ -1258,8 +1258,7 @@ def _local_busy(instances: list[dict]) -> int:
     try:
         from app.models_mgmt import swap_scheduler
 
-        running = swap_scheduler.get_scheduler()._running  # noqa: SLF001
-        return sum(int(running.get(str(i["alias"]), 0)) for i in instances)
+        return sum(swap_scheduler.busy(str(i["alias"])) for i in instances)
     except Exception:  # noqa: BLE001 - 読めなくても一覧は返す
         return 0
 

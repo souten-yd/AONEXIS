@@ -13,13 +13,14 @@ from typing import Any, Literal, NamedTuple, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
+from app.addons.remote import cut
 from app.jobs import service as jobs
 from app.models_mgmt.nodes import LOCAL_ID
 from app.placement import machines, pick
 from app.security import git_guard, offline
 from app.work import plan, run
 from app.work.run import OnChange, Report, WorkError
-from app.work.units import COMMAND_MAX, Inside, Prepare, Unit
+from app.work.units import COMMAND_MAX, Inside, Prepare, Unit, titled
 
 logger = logging.getLogger(__name__)
 T = TypeVar("T")
@@ -59,8 +60,7 @@ class Ask(BaseModel):
 
     @property
     def title(self) -> str:
-        first, *more = self.commands or self.jobs
-        return " ".join(first.split())[:80] + (f" ほか {len(more)} 件" if more else "")
+        return titled(self.commands or self.jobs)
 
     def record(self) -> dict[str, Any]:
         """監査に残す物。"""
@@ -117,10 +117,27 @@ def shown(report: Report) -> dict[str, Any]:
 
 def progress(report: Report) -> tuple[str, int, int, str]:
     """(今していること, 終わった数, 全部の数, 動かしている機械の名前)。Job と、ワークフローの進み具合に出す。"""
-    places = [one for one in report.machines.values() if one["state"] != "lost"]
+    said, names = _places(list(report.machines.values()))
+    return said, sum(row.done for row in report.rows), len(report.rows), names
+
+
+def going() -> list[dict[str, Any]]:
+    """Job になっていない、いま動いている頼みを、Job と同じ形で（ホームの「動いているもの」に並べる）。"""
+    rows = []
+    for view in run.going():
+        said, names = _places(view["machines"])
+        rows.append({"id": view["id"], "kind": KIND, "title": titled([unit["name"] for unit in view["units"]]), "status": "running", "error": "", "created_at": view["started_at"],
+                     "finished_at": None, "progress": {"status": said, "completed": view["done"], "total": view["total"], "machines": names}})
+    return rows
+
+
+def _places(machines: Sequence[dict[str, Any]]) -> tuple[str, str]:
+    """(今していること, 動かしている機械の名前)。"""
+    places = [one for one in machines if one["state"] != "lost"]
     names = "・".join(one["name"] for one in places)
-    waiting = next((f"{one['name']}: {one['said']}" for one in places if one["state"] == "opening" and one["said"]), "")
-    return waiting or f"{names} で動かしています", sum(row.done for row in report.rows), len(report.rows), names
+    waiting = next((one["said"] if one["said"] == cut(one["name"]) else f"{one['name']}: {one['said']}" for one in places
+                    if one["said"] and (one["state"] == "opening" or one["said"] == cut(one["name"]))), "")
+    return waiting or f"{names} で動かしています", names
 
 
 def _patches(report: Report) -> str:
@@ -192,10 +209,10 @@ def _wanted(folder: Path, ask: Ask) -> tuple[Path, list[Unit], dict[str, list[Pr
     return top, units, _supplies(kept, units)
 
 
-async def perform(folder: Path, ask: Ask, *, local_only: bool = False, on_change: OnChange | None = None) -> Report:
+async def perform(folder: Path, ask: Ask, *, local_only: bool = False, on_change: OnChange | None = None, job_id: str = "") -> Report:
     """頼みを配って動かし、終わるまで待つ。始められなければ WorkError。"""
     top, units, supplies = await asyncio.to_thread(_wanted, folder, ask)
-    return await run.run(top, units, prepare=supplies, machines=await _named(ask.on), spread=ask.spread or None, local_only=local_only, on_change=on_change)
+    return await run.run(top, units, prepare=supplies, machines=await _named(ask.on), spread=ask.spread or None, local_only=local_only, on_change=on_change, job_id=job_id)
 
 
 def start(folder: Path, ask: Ask, *, owner: int | None, local_only: bool = False, caller: str = "") -> jobs.Job:
@@ -207,7 +224,7 @@ def start(folder: Path, ask: Ask, *, owner: int | None, local_only: bool = False
             said, done, total, names = progress(report)
             job.set_progress(said, done, total, machines=names)
 
-        report = await perform(folder, ask, local_only=local_only, on_change=tell)
+        report = await perform(folder, ask, local_only=local_only, on_change=tell, job_id=job.id)
         job.result = await asyncio.to_thread(shown, report)
         if not report.passed:
             raise WorkError(f"{len(report.rows)} 件のうち {job.result['failed']} 件が通りませんでした")
