@@ -47,11 +47,11 @@ def accept(session: Session, action: str) -> None:
     from app.models_mgmt import node_status
 
     if not session.power:
-        raise LendError(403, "power_not_lent", "この機械の電源は任されていません。相手の画面の「貸す物を変える」で選べます")
+        raise LendError(403, "power_not_lent", "この機械の電源は任されていません（この機械の設定の「貸す物を変える」で選べます）")
     ability, label = ACTIONS[action]
     if (answer := abilities()[ability]) != "yes":
-        raise LendError(409, "power_not_allowed", f"相手の機械が、AONEXIS に「{label}」を許していません（OS の答え: {answer}）。"
-                                                  "相手の機械での設定は docs/connect-machines.md にあります")
+        raise LendError(409, "power_not_allowed", f"この機械の OS が、AONEXIS に「{label}」を許していません（OS の答え: {answer}）。"
+                                                  "許し方は docs/connect-machines.md にあります")
     if reasons := node_status.in_use():
         raise LendError(409, "in_use", f"使用中なので止めません（{'・'.join(reasons)[:200]}）", reasons=reasons[:8])
 

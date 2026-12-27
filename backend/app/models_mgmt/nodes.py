@@ -914,6 +914,9 @@ async def probe(node: dict) -> dict:
             if n_status == 200 and isinstance(n_body, dict) and n_body.get("schema"):
                 own = parse_status(n_body)
                 parsed = {**parsed, **own, "info": {**(own.get("info") or {}), **(parsed.get("info") or {})}}
+                able = n_body.get("power")
+                if isinstance(able, dict) and "can_poweroff" in able and not parsed["info"].get("agent_version"):       # 相手の OS の設定は、あとで変わる
+                    remember(node["id"], "agent_power", {"can_reboot": False, **{key: able.get(key) is True for key in ("can_suspend", "can_poweroff")}})
             elif (parsed.get("info") or {}).get("upstream") == "controldeck":
                 # 代理だけが応えている（後ろが重い・止まった直後）。代理の一覧には外部の印が無いので、前に確かめたモデルのままにする
                 kept = [str(m) for m in (get(node["id"]) or node).get("models") or []]
@@ -1226,14 +1229,16 @@ def view(node: dict) -> dict:
 
 
 def _remote_view(node: dict, st: State) -> dict:
-    """遠隔の操作ができるか（ペア済み・代理）。画面は paired と agent が真のときだけ電源・更新・診断を出す。"""
+    """遠隔の操作ができるか（ペア済み・代理）。画面は paired と agent が真のときだけ更新・診断を出す。電源は lent_power でも出す。"""
     from app.models_mgmt import node_ops
 
     ok, why = node_ops.paired(node)
     info = st.info or {}
+    lent = node_ops.lent_power(node)
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
+            "lent_power": lent,                  # 代理は無いが、電源だけは任せてくれた AONEXIS
             "alerts": len(node_ops.recent_alerts(node["id"])), "idle_wait": node_ops.idle_wait(node["id"]),
-            "reports_use": info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
+            "reports_use": lent or info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
             "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 

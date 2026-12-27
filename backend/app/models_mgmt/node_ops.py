@@ -8,6 +8,7 @@ WOL や、電源操作、terminal からの API サーバアプリの開発や�
   載せる・外す・出来事。任意のシェルを動かす口は代理にも、ここにも無い（開発でシェルが要るときは利用者が自分で用意する SSH を使う）。
 - 出来事（代理の /control/events）は健康確認のたびに拾い（メインサーバーから代理へ。代理がメインサーバーへ出られなくても届く）、
   掲示板（node_board・送り箱）と通知（node_alert）へ出す。代理の出来事はディスクに残るので、メインサーバーが止まっていても後で拾える。
+- 代理の無い AONEXIS で、電源を任せてくれた機械（6 桁でつないだ）には、電源だけを貸し借りの口で頼む（lent_power）。
 - 使われていないノードを自動で眠らせる・電源を切る（power.idle_action・idle_suspend_min。既定は切。起こせるノードだけ）。
   相手が AONEXIS の機械なら、止める前に「いま使われている理由」を本体に聞き、あれば待つ（in_use）。
 """
@@ -55,6 +56,13 @@ class OpsError(Exception):
     def __init__(self, status: int, message: str, code: str = "") -> None:
         super().__init__(message)
         self.status, self.message, self.code = status, message, code
+
+
+def lent_power(node: dict) -> bool:
+    """代理の無い AONEXIS で、6 桁でつないだときに電源を任せてくれた機械か（許可は貸し借りの `power`。docs/connect-machines.md）。"""
+    from app.addons import remote
+
+    return nodes.is_hand(node) and (remote.permission(node).get("allows") or {}).get("power") is True and not is_agent(node)
 
 
 def paired(node: dict) -> tuple[bool, str]:
@@ -120,13 +128,30 @@ def _check(status: int, body: Any, ok=(200, 202)) -> dict:
 async def power(node: dict, action: str, force: bool = False) -> dict:
     if action not in POWER_ACTIONS:
         raise OpsError(400, "action は suspend・poweroff・reboot のどれかです", "bad_action")
-    body = _check(*await call(node, "POST", "/control/power", json_body={"action": action, "force": bool(force)}))
+    if await asyncio.to_thread(lent_power, node):
+        body = await _ask_lender(node, action)
+    else:
+        body = _check(*await call(node, "POST", "/control/power", json_body={"action": action, "force": bool(force)}))
     _audit_log.warning("audit action=inference_node.power node=%s power=%s force=%s result=accepted", node["id"], action, bool(force))
     from app.models_mgmt import node_board
 
     node_board.emit(node, f"power_{action}", {"force": bool(force)})
     _idle_since.pop(node["id"], None)
     return body
+
+
+async def _ask_lender(node: dict, action: str) -> dict:
+    """相手の AONEXIS に頼む（power/lent.py）。使用中・OS が許していないなら、相手の言う理由で断られる。押し切る方法は無い。"""
+    from app.addons import remote
+    from app.placement.machines import theirs
+
+    if action == "reboot":
+        raise OpsError(400, "この機械に頼めるのは、眠らせる・電源を切るだけです", "bad_action")
+    try:
+        async with remote.Link(node) as link:
+            return await link.call("POST", "/power", json={"action": action})
+    except remote.RemoteError as exc:
+        raise OpsError(exc.status, theirs(node, exc), exc.code) from exc
 
 
 async def diag(node: dict) -> dict:
@@ -285,15 +310,23 @@ async def in_use(node: dict, action: str) -> list[str]:
     st = nodes.state(node["id"])
     if (st.fetch or {}).get("running"):
         return ["モデルの取得中"]
-    if (st.info or {}).get("upstream") == "controldeck":
-        status, body = await call(node, "GET", "/v1/node", timeout=IDLE_ASK_TIMEOUT_S)
+    direct = await asyncio.to_thread(lent_power, node)
+    if direct or (st.info or {}).get("upstream") == "controldeck":
+        status, body = await _own_words(node) if direct else await call(node, "GET", "/v1/node", timeout=IDLE_ASK_TIMEOUT_S)
         reasons = body.get("in_use") if status == 200 and isinstance(body, dict) else None
         return [str(r)[:200] for r in reasons][:8] if isinstance(reasons, list) else ["使用中かを確かめられません（相手の AONEXIS が古いか、応答しません）"]
     return ["使用中かを知らせてこない機械なので、電源は自動で切りません（眠らせる方は選べます）"] if action == "poweroff" else []
 
 
+async def _own_words(node: dict) -> tuple[int, Any]:
+    base = nodes.normalize_url(node["base_url"])
+    async with nodes.http_client(node, base) as client:
+        return (await nodes._get(client, f"{base}/node", nodes.auth_headers(node), IDLE_ASK_TIMEOUT_S))[:2]  # noqa: SLF001
+
+
 def idle_watched() -> list[dict]:
-    """自動で止めてよいかを見張るノード: power.idle_action が眠らせる・電源を切る・起こせる（wol・homehub）・ペア済み・代理・起きていて busy でない・推論なし。
+    """自動で止めてよいかを見張るノード: power.idle_action が眠らせる・電源を切る・起こせる（wol・homehub）・ペア済みの代理か、
+    電源を任せてくれた AONEXIS・起きていて busy でない・推論なし。
     外れたノードは、数えていた時間と画面の理由を消す（起きてから・使い終わってから数え直す）。"""
     out = []
     for node in nodes.list_nodes():
@@ -301,7 +334,8 @@ def idle_watched() -> list[dict]:
             power = nodes.normalize_power(None, node.get("power"))
         except nodes.NodeError:                             # 保存した値が検査に通らない機械は見張らない（ほかの機械は続ける）
             continue
-        watched = node.get("enabled", True) and power["can_suspend"] and nodes.can_wake(power) and paired(node)[0] and is_agent(node)
+        watched = node.get("enabled", True) and power["can_suspend"] and nodes.can_wake(power) and (
+            is_agent(node) and paired(node)[0] or lent_power(node))
         if watched:
             view = nodes.view(node)
             watched = view["status"] == "up" and not nodes.state(node["id"]).inflight and not view["slots_busy"]

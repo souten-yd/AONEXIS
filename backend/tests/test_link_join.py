@@ -301,3 +301,60 @@ def test_a_machine_connected_through_an_agent_is_not_added_twice(pc, monkeypatch
     nodes.create(name="ゲーム PC", base_url="https://100.64.0.5:8791/v1", api_key="agent-key", tls_fingerprint="ab" * 32, pair_client_id="c-1")
     said = denied(pc.client.post(f"{API}/pair/link", json={"host": "100.64.0.5", "code": CODE, "trust_ack": True}, headers=CSRF_HEADERS), 409, "already_registered")
     assert "ゲーム PC" in said and pc.seen == []
+
+
+# ---------------------------------------------------------------- 電源（代理の無い相手に頼む）
+def power(pc, action: str):
+    return pc.client.post(f"{API}/{nodes.list_nodes()[0]['id']}/power", json={"action": action}, headers=CSRF_HEADERS)
+
+
+def test_the_power_of_a_connected_machine_can_be_asked_for(pc):
+    """代理が無くても、電源を任せてくれた相手には頼める。断りは相手の理由のまま、相手の名前で出す。再起動は頼めない。"""
+    body = press(pc).json()
+    assert body["remote"]["lent_power"] is True and body["remote"]["agent"] is False and body["remote"]["reports_use"] is True
+    assert power(pc, "suspend").status_code == 202
+    assert [one[2] for one in pc.seen if one[1] == "/llm/v1/lend/power"] == [{"action": "suspend"}]
+    assert power(pc, "reboot").status_code == 400
+    pc.answer["POST", "/llm/v1/lend/power"] = [(409, {"detail": {"code": "power_not_allowed", "message": "この機械の OS が許していません"}})]
+    refused = power(pc, "poweroff")
+    assert (refused.status_code, refused.json()["detail"]) == (409, "推論 PCの OS が許していません")
+    assert "/control/power" not in str(pc.seen)
+
+
+def test_the_abilities_follow_the_other_machine(pc):
+    """相手の機械で OS の許可を足したら、つなぎ直さずに使えるようになる。"""
+    assert press(pc).json()["agent_power"]["can_poweroff"] is False
+    pc.node["power"]["can_poweroff"] = True
+    asyncio.run(nodes.probe(nodes.list_nodes()[0]))
+    assert nodes.list_nodes()[0]["agent_power"] == {"can_suspend": True, "can_poweroff": True, "can_reboot": False}
+
+
+def test_without_the_permission_the_power_is_not_offered(pc):
+    allowed = pc.usual("GET", "/llm/v1/lend/borrowers/me")[1]
+    pc.answer["PUT", "/llm/v1/lend/borrowers/me"] = [(200, {**allowed, "power": False})]
+    assert press(pc).json()["remote"]["lent_power"] is False
+    assert power(pc, "suspend").status_code == 404                       # 代理でも、任せてくれた相手でもない
+    assert "/llm/v1/lend/power" not in str(pc.seen)
+
+
+def test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not(pc, monkeypatch):
+    """自動で眠らせる: 使われている間は理由を出して待ち、空いて決めた時間がたったら頼む。任されていない機械・外の機械は見張らない。"""
+    press(pc)
+    node_id = nodes.list_nodes()[0]["id"]
+    nodes.update(node_id, {"power": {"idle_action": "suspend", "idle_suspend_min": 1}})
+    assert [n["id"] for n in node_ops.idle_watched()] == [node_id]
+    clock = [1000.0]
+    monkeypatch.setattr(node_ops.time, "monotonic", lambda: clock[0])
+    nodes.state(node_id).last_used = 0.0
+
+    def tick(seconds: float) -> int:
+        clock[0] += seconds
+        asyncio.run(node_ops.idle_tick())
+        return len([one for one in pc.seen if one[1] == "/llm/v1/lend/power"])
+
+    pc.node["in_use"] = ["Job を実行中 1 件"]
+    assert tick(120) == 0 and node_ops.idle_wait(node_id) == ["Job を実行中 1 件"]
+    pc.node["in_use"] = []
+    assert tick(30) == 0 and tick(29) == 0 and tick(32) == 1
+    nodes.update(node_id, {"trust": "external"})
+    assert node_ops.idle_watched() == []

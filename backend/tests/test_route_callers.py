@@ -72,6 +72,8 @@ UNCALLED = {
     "PUT /knowledge/ingest/tuning": "画面なし: 取り込みの並列数の調整（画面を作らないと決めて文書に書いた）",
     "GET /knowledge/patent-fields": "画面なし: 特許の分野の表",
     "POST /knowledge/patent-fields": "画面なし: 特許の分野の付け直し",
+    "GET /link/info": "外: ほかの機械の AONEXIS が、つなぐ前に名前と窓の様子を見る（link/join.py。docs/connect-machines.md）",
+    "POST /link/pair": "外: ほかの機械の AONEXIS が、画面に出た 6 桁を送る（同上）",
     "GET /models/hf/settings": "画面なし: Hugging Face の鍵の有無",
     "PUT /models/hf/settings": "画面なし: Hugging Face の鍵を入れる唯一の口",
     "GET /models/strata/start-timings": "画面なし: 起動の時間の記録（docs/ISSUES.md）",
