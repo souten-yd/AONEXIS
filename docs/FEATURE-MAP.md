@@ -6,7 +6,7 @@
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
 - 機能: 38 件、画面: 31 本、API: 1172 本、ファイル: 1312 件、資料: 135 件、オプション機能: 32 件、ルートマップのルート: 237 本
-- どの機能にも属さない: API 0・画面 0・ファイル 1・オプション機能 0（資料 29・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 29・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -56,7 +56,7 @@
 | 控えと交代（`standby`） | - | 15 | 14 | 4 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 42 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 51 | 52 | 0 | 9 | 44 |
-| 仕事の配り方（`distributed-work`） | - | 3 | 24 | 7 | 0 | 1 | 5 |
+| 仕事の配り方（`distributed-work`） | - | 3 | 25 | 7 | 0 | 1 | 5 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 16 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 35 | 0 | 28 | 0 | 1 |
@@ -400,7 +400,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。仕事（LLM・Add-on・Nexarch のチーム・コマンド）をどの機械で動かすかと、コマンドの実行をほかの機械へ配る・並べる
 
 - API（3 本）: `/placement`（1）、`/placement/preview`（1）、`/placement/{kind}`（1）
-- ファイル（24 件）: `backend/app/addons/`（1）、`backend/app/placement/`（7）、`backend/app/work/`（14）、`frontend/src/api/`（1）、`frontend/src/features/settings/`（1）
+- ファイル（25 件）: `backend/app/`（1）、`backend/app/addons/`（1）、`backend/app/placement/`（7）、`backend/app/work/`（14）、`frontend/src/api/`（1）、`frontend/src/features/settings/`（1）
 - 試験（backend 7 件）: `test_auto_spread.py`、`test_lent_work.py`、`test_placement.py`、`test_work_box.py`、`test_work_cli.py`、`test_work_run.py`、`test_work_uses.py`
 - 資料: `docs/distributed-work.md`
 - ルートマップ（5 本）: `work-run`、`ui-placement`、`work-lend`、`work-box`、`mcp-work`

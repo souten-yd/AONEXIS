@@ -270,6 +270,20 @@ def test_account_names_are_hidden_and_come_back(env, monkeypatch):  # noqa: F811
     assert mine["result"]["landable"] and not mine["result"]["can_land"] and mine["result"]["team_branch"] == "nexarch/t11111111"
 
 
+def test_no_place_of_the_lender_is_named(env, monkeypatch):  # noqa: F811
+    """目的: 担い手の出力に混ざった、貸す側のほかの場所の名前（隣のプロジェクト・導入先・データのディスク）が、借りる側へ出ないこと。
+    評価: 設定にある場所の道は丸ごと伏せ、作業場所の中の道・どの機械にもある道・名前の似た別の場所は残す。
+    対象: team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。"""
+    from app import config
+
+    work = env.tmp / "root"
+    monkeypatch.setattr(config.get_config().files, "mount_roots", ["/data1tb", "/"])
+    monkeypatch.setattr(config.get_config().files, "allowed_roots", [str(env.tmp)])
+    shown = team_copy.hide([f"{work}/src/a.py:3", f"{env.tmp}/ひみつの隣/x", "/data1tb/other/.venv/bin/python -m x", f"{config.REPO_ROOT}/backend", "/usr/bin/git", "/data1tbx"],
+                           {"id": KEY, "workdir": str(work)})
+    assert shown == ["（作業場所）/src/a.py:3", "（貸す側の場所）", "（貸す側の場所） -m x", "（貸す側の場所）", "/usr/bin/git", "/data1tbx"]
+
+
 def test_simultaneous_requests_make_one_team(lender, env, server, real_threads, work):  # noqa: F811
     install_fake(env, {"claude": "call('finish', summary='ok', outcome='done')\nclaude_result('ok')\n"})
     mac = lender()

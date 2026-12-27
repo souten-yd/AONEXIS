@@ -60,14 +60,14 @@ RULES: tuple[Rule, ...] = (
     *_rules("aside", "知識の置き場（この機械の道が入っている。無ければ data の中を使う）", "knowledge-storage.json"),
     # ---- 写さない: 機械ごと
     *_rules("own", "控えと交代の記録と写し", "standby", "standby.json", "secret-previous.key"),
-    *_rules("own", "機械ごとの鍵・つないだ機械・貸し借りの許可と箱", "addon-token.key", "llm-gateway.json", "nodes.json", "placement.json", "addon-borrow.json", "addon-lending", "addon-inbox", "addon-grants", "addon-staged"),
+    *_rules("own", "機械ごとの鍵・つないだ機械・貸し借りの許可と箱", "addon-token.key", "llm-gateway.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json", "addon-lending", "addon-inbox", "addon-grants", "addon-staged"),
     *_rules("own", "Add-on の登録と記録（どの機械が動かすかは Add-on が決める。2 台で同じ仕事をしない）", "addons", "feature-data", "features", "plugins"),
     *_rules("own", "モデルとランタイムの設定・測った値", "llama-runtime.json", "llm-tasks.json", "llm-gpu-measured.json", "llm-last-seen.json", "model-*.json", "model-share", "resource-load-profiles.json",
             "retrieval-settings.json", "embed-dims.json", "speech-engines.json", "integrations/opencode/*", "models", "runtimes", "archives", "tools"),
     *_rules("own", "ファン・電源・電気代・画面・常駐・端末", "amd-fan-*", "companion/diag", "companion/usb-*.json", "cpu-fan.json", "gpu-tuning.json", "power-schedule.json", "electricity-llm.json", "server-mode.json", "remote_desktop.json", "services",
             "terminal-automation", "terminal-tmux.conf", "scripts"),
     *_rules("own", "Nexarch のチーム・ログイン・開発の作業場（動かしている機械の端末と結び付いている）", "ai-commander/*", "approvals", "gate-code", "sandboxes", "workspaces"),
-    *_rules("own", "途中の仕事（動かしていた機械でだけ続けられる）", "jobs", "chat_resume", "project-lab/live", "knowledge/uploads", "knowledge/imports", "uploads", "knowledge/knowledge-snap-*"),
+    *_rules("own", "途中の仕事（動かしていた機械でだけ続けられる）", "jobs", "work", "chat_resume", "project-lab/live", "knowledge/uploads", "knowledge/imports", "uploads", "knowledge/knowledge-snap-*"),
     *_rules("own", "更新の控え・ログ・診断・一時の物・取り直せる物", "devdata-seeded.json", "updates", "backups", "migration-backups", ".control-deck.db.migration.lock", "logs", "news/*.log", "diagnostics", "security", "trash", "tmp", "cache",
             "noesis-replica", "ocw-ocr", "knowledge/backups", "knowledge/README.txt", "knowledge/.controldeck-knowledge"),
 )
