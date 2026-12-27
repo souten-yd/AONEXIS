@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 578 ファイル、7042 テスト（目的の未記入 7 ファイル）
+- backend: 578 ファイル、7043 テスト（目的の未記入 7 ファイル）
 - E2E: 256 spec、715 テスト
 
 ## backend（backend/tests）
@@ -9671,6 +9671,7 @@
 - `test_a_huge_log_keeps_its_head_and_its_end`
 - `test_slots_count_cores_memory_and_load`
 - `test_a_busy_machine_replaces_but_does_not_add` — load が cores を超えていても、終わった分は入れ替えられる（load は遅れて下がるので、減らす一方だと空いているのに止まる。
+- `test_a_machine_that_just_finished_is_not_busy` — 目的: 前の仕事が終わったばかりの機械を、混んでいると見て外さないこと。評価: 1 分の load は高いままでも、使われている cores が少なければ空きと見る。
 - `test_the_same_key_is_made_once_even_when_asked_together`
 - `test_a_failure_is_told_to_everyone_who_waited`
 - `test_old_supplies_go_first_and_used_ones_stay`
@@ -11939,7 +11940,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 834・試験 7757・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
+- 試験ファイル 834・試験 7758・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 340 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

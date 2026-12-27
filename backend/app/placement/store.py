@@ -17,7 +17,7 @@ from app.models_mgmt.nodes import LOCAL_ID
 from app.security import keystore
 
 KINDS = {"check": "試験・確認のコマンド", "run": "頼まれたコマンド", "team": "Nexarch のチーム"}
-SECONDS_KEPT = 500
+SECONDS_KEPT = 2000
 SEND = "@send"                     # 作業場所を用意するまでの秒を、仕事と同じ記録に残すときの名前
 Past = dict[tuple[str, str], float]          # (仕事の名前, 機械) → 直近の秒
 

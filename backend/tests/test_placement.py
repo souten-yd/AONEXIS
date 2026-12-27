@@ -100,8 +100,9 @@ def test_a_chosen_machine_is_never_swapped_silently():
     (machine(share=0.5), Needs(), 4, 4),                                        # 司令塔は半分まで
     (machine(memory_free_gb=8.2), Needs(memory_gb=2), 2, 2),                    # 予備（全体の 1 割）を残す
     (machine(slots={"total": 8, "busy": 6}), Needs(), 8, 2),
-    (machine(load=9), Needs(), 1, 1),                                           # ほかの仕事で混んでいても、1 つは動かす
-    (machine(load=9, slots={"total": 8, "busy": 3}), Needs(), 3, 0),            # 動いている分だけを続ける
+    (machine(load=9, slots={"total": 0, "busy": 0}), Needs(), 1, 1),            # ほかの仕事で混んでいても、1 つは動かす
+    (machine(load=9, slots={"total": 3, "busy": 3}), Needs(), 3, 0),            # 動いている分だけを続ける
+    (machine(load=9, slots={"total": 5, "busy": 3}), Needs(), 5, 2),            # いま終わった分は、入れ替えてよい（その機械の答えに従う）
     (machine("pc", **ASLEEP), Needs(), 8, 8),                                   # 寝ている間は、全体のメモリで見積もる
     (machine(cores=2), Needs(cores=4), 0, 0),
 ])
@@ -136,15 +137,15 @@ def test_jobs_only_one_machine_can_run_do_not_stop_the_rest():
 # ---- 設定と記録 ----
 
 def test_settings_and_seconds_are_small_private_files(monkeypatch, tmp_path):
-    """設定と前の秒は data の下の 0600 の JSON。秒は同じ組を置き換え、500 件まで。知らない形の設定は自動として読む。"""
+    """設定と前の秒は data の下の 0600 の JSON。秒は同じ組を置き換え、2000 件まで。知らない形の設定は自動として読む。"""
     monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
     store.put("check", Setting(mode="fixed", machines=["pc", "local", "pc"], spread="many"))
     assert store.get("check").machines == ["pc", "local"] and store.get("run") == Setting()
     store.remember("p", [("a", "pc", 3.14159), ("a", "local", 5)])
     store.remember("p", [("a", "pc", 2)])
     assert store.past("p") == {("a", "local"): 5, ("a", "pc"): 2} and store.past("q") == {}
-    store.remember("q", [(f"n{n}", "pc", n) for n in range(600)])
-    assert len(store.past("q")) == 500 and store.past("p") == {}
+    store.remember("q", [(f"n{n}", "pc", n) for n in range(2100)])
+    assert len(store.past("q")) == 2000 and store.past("p") == {}
     assert store.local_share() == 0.5
     for name in ("placement.json", "work-seconds.json"):
         assert stat.S_IMODE((tmp_path / name).stat().st_mode) == 0o600
