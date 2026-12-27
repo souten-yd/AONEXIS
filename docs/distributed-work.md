@@ -36,7 +36,7 @@
 
 ### 選び方（`placement/choose.py`。通信も時計も持たない関数）
 1. 使えない機械を外す: 許可が無い・必要な物が無い（os・tools・メモリ）・守る資料なのに手元でない・寝ていて起こせない。外した理由は必ず返す。
-2. 残りを「最初の 1 つが始まるまでの見込み」で並べる: 空き枠が無ければ待つ時間、寝ていれば起こす時間（`wake_s`）、送る量の時間。同じなら、前に同じ仕事が速かった機械（下の記録）。
+2. 残りを「全部が終わるまでの見込み」で比べる: 空き枠が無ければ待つ時間、寝ていれば起こす時間（`wake_s`）、送る時間、前に同じ仕事にかかった秒（下の記録）。1 台で頼んだときも、並べたときも、同じ見込みで選ぶ。1 台を選んだ後に混んでも、ほかへは移らずに空くのを待つ。
 3. 並べるときは、先に全部を割り振らない。仕事を 1 本の列に置き、**枠の空いた機械が次を取りに行く**（速い機械が自然に多く取る）。長い仕事から先に出す。長さは前の記録、無ければ頼まれた順。
 4. 枠の数 = `min(floor(cores / 仕事の cores), floor((空きメモリ − 予備) / 仕事の memory_gb))`。1 分の load が cores を超えている間は増やさない（直近 1 分に動いていた数までは入れ替え、何も動いていなければ 1 つは動かす）。司令塔は画面の応答を守るため、cores の半分まで（`placement.json` の `local_share` で変えられる）。
 - 記録: `(プロジェクト, 仕事の名前, 機械) → 直近の秒` を 500 件まで。
@@ -74,7 +74,8 @@
 ```
 { "prepare": [ … ], "jobs": { "backend": { "command": "python -m pytest -q {files}", "cwd": "backend", "split": {"glob": "tests/test_*.py", "size": 12}, "needs": {…} }, "frontend": {…} } }
 ```
-  `{files}` は split で分けたファイル（cwd からの道）に置き換わる。無ければ、分けない 1 つの仕事。
+  `{files}` は split で分けたファイル（cwd からの道）に置き換わる。無ければ、分けない 1 つの仕事。支度に `name`、仕事に `uses`（要る支度の名前。無ければ全部）を書ける。`split.glob` は並びでも書け、`without` は、その名前の仕事が受け持つファイルを除く。
+- AONEXIS 自身の決まりは、どの機械でも動く `backend` と、Linux の箱だけで動く `backend-linux`（空きポートで偽の相手を立てる・箱を起こす試験）に分けてある。Mac の箱は、決まった番号でしか待ち受けられないため。**そういう試験を足したら `backend-linux` の一覧へ足す**。どちらの箱でも動かない物（本物の箱・Chrome・外の名前解決・この機械のプロセスを見る物）は `--deselect` で名指しし、機械の上でそのまま流す。
 
 ### 貸す側の口（`/api/v1/llm/v1/lend/work…`。見出しの秘密の値・失敗の形は `addon-lending.md` と同じ）
 借りる側の許可に `work`（既定は切）を足す。画面には「この機械の計算の力で、頼まれたコマンドを箱の中で動かします」と出す。`GET /lend/borrowers/me`・`GET /lend/addons` の応答に `work: true|false` を足す。許可が無ければ 403 `lend_not_allowed`。
@@ -99,18 +100,18 @@
 
 ### 頼む側（`app/work/run.py`）
 ```
-async def run(project: Path, units: list[Unit], *, prepare=(), kind="run", machines=None, spread=None, local_only=False, on_change=None, job=None) -> Report
+async def run(project: Path, units: list[Unit], *, prepare=(), kind="run", machines=None, spread=None, local_only=False, fail_fast=False, on_change=None, job=None) -> Report
 ```
 1. 作業場所の今の姿（未コミットの変更も）を 1 つのコミットにする（`team_bundle.snapshot`）。git でないフォルダ・送ってはいけない物（鍵・守る資料）があれば、この機械だけで動かすか、名前を出して止める。
 2. `placement` で候補を決め、寝ている機械は使うと決まってから起こす。起きるのを待つ間も、起きている機械は先に進む。
-3. 機械ごとに、束を 1 回だけ送る。同じ project の 2 回目は足りないコミットだけ。
+3. 機械ごとに、束を 1 回だけ送る。送るのは履歴なしの 1 コミットで、同じ project の 2 回目からは、前に送った物との差分だけ。`prepare` は、全部の仕事に同じ並びか、仕事の id → 支度。`machines=[]` は、その 1 回だけ自動。
 4. 列から取って動かす。**この機械の分も、同じ箱・同じ部品（`work/box.py`）で動かす**。
-5. 機械が落ちた・切れた（3 分つながらない）ら、その機械の仕事を列へ戻し、別の機械で動かす。1 つの仕事は 2 回まで。コマンドが失敗しただけのときは、やり直さない。
+5. 機械が落ちた・切れた（ほかにも機械があれば 1 分、無ければ 3 分つながらない）ら、その機械の仕事を列へ戻し、別の機械で動かす。1 つの仕事は 2 回まで。コマンドが失敗しただけのときは、やり直さない。
 6. 途中で残りを止める（`fail_fast`）・取り消しは、動いている全部の機械へ伝える。
 7. 結果: 仕事ごとの機械・秒・終了コード・記録の場所と、全体の「かかった時間・1 台でやったときの見込み」。
 
 ### 入口
-- `./deck.sh work machines` / `./deck.sh work run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…]` / `./deck.sh work run -- <コマンド>`。端末の Claude Code・Codex からも使える。結果は 1 行ずつ、最後に落ちた物の終わりの行。終了コードは、全部通れば 0。
+- `./deck.sh work machines` / `./deck.sh work run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…]` / `./deck.sh work run -- <コマンド>`（ほかに `--with`・`--timeout`・`--fail-fast`・`--json`。分けた 1 つだけは `backend.3`）。別のプロセスで動くので、画面の Jobs には出ない（`./deck.sh work status` で見る）。端末の Claude Code・Codex からも使える。結果は 1 行ずつ、最後に落ちた物の終わりの行。終了コードは、全部通れば 0。
 - エージェントの道具 `work_run`・`work_status`（会話・Nexarch のリーダー）。`work_run` の引数は `commands`（コマンドの並び）か `jobs`（`work.json` の仕事の名前）のどちらかと、`cwd`・`on`・`spread`・`timeout`・`changes`（変えたファイルを受け取るか）。
 - Nexarch の確認のコマンド: チームの「試験をする機械」の選び。種類 `check` の配り方に従う。自動のとき、ほかの機械で道具や部品が足りずに動かせなかった確認は、この機械で動かし直す。
 - ワークフローのノード「コマンドを機械で動かす」（`work.run`）。

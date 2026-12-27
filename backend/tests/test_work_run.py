@@ -230,6 +230,7 @@ def farm(admin_client, mocks, monkeypatch, tmp_path):  # noqa: F811
     monkeypatch.setattr(node_wake, "_send_udp", lambda *_args: pytest.fail("起こすつもりの無い所で、合図を送った"))
     monkeypatch.setattr(remote, "RETRY_S", 0.02)
     monkeypatch.setattr(remote, "RECONNECT_S", 0.3)
+    monkeypatch.setattr(run, "LOST_S", 0.3)
     monkeypatch.setattr(work_remote, "WAIT_S", 0)
     yield held
     for lender in held.lenders.values():

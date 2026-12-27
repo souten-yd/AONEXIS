@@ -330,7 +330,7 @@ class Job:
 def _compose(place: Place, job: Job) -> list[str]:
     tools, dirs = _own_tools()
     env = {"PATH": ":".join([*job.path, *dirs, sandbox.tool_path()]), "HOME": "/tmp/home", "LANG": os.environ.get("LANG", "C.UTF-8"),
-           "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_TERMINAL_PROMPT": "0", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
+           "GIT_TERMINAL_PROMPT": "0", "PIP_DISABLE_PIP_VERSION_CHECK": "1",
            "npm_config_audit": "false", "npm_config_fund": "false", "npm_config_update_notifier": "false"}
     workdir, command = ROOM / job.cwd, list(job.command)
     if "/" in command[0]:                                         # .venv/bin/python など。探し方が箱の道具ごとに違うので、先に決める

@@ -37,6 +37,7 @@ VARIABLE_PATHS = {
     "/chat/conversations/{conv_id}/opencode/": "frontend/src/features/workflows/OpenCodeChanges.tsx",
     "/knowledge/translate-queue": "frontend/src/api/knowledge.ts",
     "/news/items/{item_id}/reader/": "frontend/src/api/news.ts",
+    "/standby/": "frontend/src/api/standby.ts",
 }
 
 # 頭がこれの入口は、丸ごと外との約束（相手はこのリポジトリの外）

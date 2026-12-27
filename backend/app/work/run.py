@@ -40,6 +40,7 @@ TRIES = 2                          # 1 つの仕事を動かしてみる回数�
 KEEP_RUNS = 50                     # 記録を残す回数
 KEEP_S = 14 * 86400
 SAVE_S = 1.0
+LOST_S = 60.0                      # ほかにも機械があるとき、切れた機械を待つ長さ（AONEXIS の更新・再起動は待てる長さ）
 BUSY_S = 2.0                       # この機械が混んでいるときに、見直す間隔
 # 仕事ではなく機械の側の失敗。別の機械でやり直す
 AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_protected", "work_needs", "work_source"})
@@ -243,6 +244,8 @@ class _Run:
             async with Borrowed(node, self.report.id, self.source, local_only=self.local_only, say=say) as borrowed:
                 while not self._wanted(place):         # ほかの機械だけで足りている間は、起こさない・送らない
                     await self._turn()
+                if len(self.choice.machines) + len(self.choice.standby) > 1:
+                    borrowed.link.reconnect_s = LOST_S
                 asleep = not place.machine["awake"]
                 await lenders.ready(borrowed.link, say)
                 if asleep:

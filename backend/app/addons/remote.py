@@ -141,6 +141,7 @@ class Link:
     def __init__(self, node: dict, *, asking: bool = False) -> None:
         self.node = node
         self.name = str(node["name"])
+        self.reconnect_s: float | None = None        # 切れてから待ち直す長さ（None なら RECONNECT_S）
         self._asking = asking          # 最初に頼むときだけ、秘密の値がまだ無い
         self._sealed = self._secret = ""
         self._client: httpx.AsyncClient | None = None
@@ -204,7 +205,7 @@ class Link:
                     raise
                 now = time.monotonic()
                 lost_at = lost_at or now
-                if now - lost_at >= RECONNECT_S:
+                if now - lost_at >= (self.reconnect_s or RECONNECT_S):
                     raise RemoteError("lender_lost", f"{self.name} との通信が切れたまま戻りません（{exc}）") from exc
             if say is not None:
                 say("つなぎ直しています")

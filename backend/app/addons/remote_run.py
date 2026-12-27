@@ -421,7 +421,7 @@ async def download(link: Link, path: str, part: Path, size: int) -> None:
                         await asyncio.to_thread(os.pwrite, fd, chunk, offset)
                         offset, moved, delay = offset + len(chunk), time.monotonic(), remote.RETRY_S
             except httpx.HTTPError as exc:
-                if time.monotonic() - moved >= remote.RECONNECT_S:
+                if time.monotonic() - moved >= (link.reconnect_s or remote.RECONNECT_S):
                     raise RemoteError("lender_lost", f"{link.name} との通信が切れたまま戻りません") from exc
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 5.0)
