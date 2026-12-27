@@ -9052,7 +9052,7 @@
 - `test_a_slow_check_does_not_kill_the_process` — 確認が返らないだけで落とさない。この loop が動けている＝生きている。
 - `test_an_unhealthy_answer_still_stops_the_ping` — 本当に駄目なときは従来どおり黙り、systemd の再起動へ委ねる。
 - `test_the_loop_ticker_arms_a_c_level_dump` — GIL を握ったまま止まっても止まった場所が残る（2026-12-18 に 2 回、stack なしで落とされた）。
-- `test_the_c_level_dump_is_disarmed_when_the_loop_ends` — 目的: loop が終わった後に、時限 dump が動かない。
+- `test_the_c_level_dump_is_disarmed_when_the_loop_ends` — 目的: loop が終わる時に、時限 dump を外す。
 
 ### backend/tests/test_web_browser.py
 
