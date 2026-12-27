@@ -332,7 +332,8 @@ def test_a_cut_line_is_shown_and_continues_after_a_restart(board, monkeypatch):
 def test_the_card_recovers_as_soon_as_the_line_is_back(board, monkeypatch):
     """目的: 線が戻ったら、相手に変化が無くても、すぐ「つながりません」を消すこと。
     評価: 変わるまで 4 秒待つ相手で、切って戻す → 2 秒以内に lost が消える。
-    対象: remote_teams._follow。根拠: 2026-12-28 実機で、代理が戻ってから消えるまで 27 秒かかった。"""
+    対象: backend/app/commander/remote_teams.py
+    根拠: 2026-12-28 実機で、代理が戻ってから消えるまで 27 秒かかった。"""
     team = board.draft()
     board.start(team)
     board.running(team)

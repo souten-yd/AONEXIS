@@ -231,7 +231,8 @@ def test_reasons_when_the_leader_cannot_run(lender, env, monkeypatch, work):  # 
 def test_the_mark_of_the_relay_does_not_decide_protection(lender, env, server, work):  # noqa: F811
     """目的: 代理を通しても、守らないチームは Claude・Codex で動き、守るかどうかを言わない頼みは断ること。
     評価: 代理の機密の印つきで、local_only が偽なら始まって偽のまま・真なら真（ここではローカルのリーダーが無いので断る）・省くと 422。
-    対象: lent_teams_router.start_team・lent_teams.NewTeam。根拠: 2026-12-28 実機。代理は全部の依頼に印を付けるので、印で守ると 1 つも始まらなかった。"""
+    対象: backend/app/commander/lent_teams_router.py
+    根拠: 2026-12-28 実機。代理は全部の依頼に印を付けるので、印で守ると 1 つも始まらなかった。"""
     mac = lender()
     refused(mac.begin(work, local_only=None), 422, "invalid_request")
     refused(mac.begin(work, local_only=True), 409, "team_not_ready")
