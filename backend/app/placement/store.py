@@ -1,6 +1,6 @@
 """配り方の設定（data/placement.json）と、前に同じ仕事にかかった秒の記録（data/work-seconds.json）。
 
-設定は仕事の種類ごとに 1 つ。無い種類は自動。`addon:<id>` と `llm` は、それぞれの今の設定が正本なので、ここには持たない（router.py が渡す）。
+設定は仕事の種類ごとに 1 つ。無い種類は自動。`addon:<id>` と `llm` は、それぞれの今の設定が正本なので、ここには持たない（`llm` は「混んだら分けるか」だけを持つ。router.py が渡す）。
 """
 from __future__ import annotations
 

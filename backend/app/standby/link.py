@@ -1,0 +1,513 @@
+"""司令塔の側。控えにする機械へ許可を頼み、写しを送り、戻すときは中身を取りに行く。向きはいつもこちらから。
+
+通信は貸し借りと同じ部品（addons/remote.Link）。復号の鍵と写しは、守られた道（証明書のピン留め・VPN・この機械の中）でだけ送る。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import re
+import time
+from collections.abc import AsyncIterator, Callable
+from datetime import datetime
+from typing import Any
+
+from app.addons import remote
+from app.addons.lending import LendError as StandbyError
+from app.addons.remote import RemoteError
+from app.models_mgmt import nodes
+from app.security import crypto, keystore
+from app.standby import incoming, peer, restart, role, same_version, snapshot, swap
+from app.standby.snapshot import BLOCK, Changed, Snapshot
+
+logger = logging.getLogger("control_deck.standby")
+
+TICK_SECONDS = 20
+LOOK_EVERY = 60                         # 起きている控えの役を確かめる間隔
+START_WAIT = 15                         # 起動の直後、相手に役を聞く時間の上限
+AFTER_WORK_GAP = 10 * 60                # 仕事が終わるたびに写す間隔の下限
+RETRY_AFTER = 5 * 60                    # 失敗した後、次に自分から試すまで
+POLL = 20                               # 1 回の問い合わせで待つ秒数
+WAIT_LIMIT = 30 * 60                    # 相手の確かめ（SHA-256・quick_check）を待つ上限
+ROUNDS = 5                              # 写している間に元が変わったとき、作り直す回数
+MISSING = 2000                          # 1 回に聞く足りない塊の数
+
+_busy = asyncio.Lock()
+_work: dict[str, Any] = {}              # いま・最後の様子 {state, message, at}
+_back: dict[str, Any] = {}              # 戻す支度の様子
+_seen: dict[str, Any] = {}              # 控えの最後の答え（役・版・写し）と時刻
+_asked = 0.0                            # 最後に自分から写そうとした時刻
+_was_busy = False
+_after_work = False
+
+
+class StandbyLink(remote.Link):
+    prefix, header, refused = "/lend/standby", peer.HEADER, "standby_not_approved"
+
+    def record(self) -> dict[str, Any]:
+        return _peer() or {}
+
+    def forget(self) -> None:
+        row = _peer()
+        if row and row.get("secret") == self._sealed:
+            role.update(peer={**row, "secret": "", "code": "", "state": "revoked"})
+
+    def not_allowed(self, row: dict[str, Any]) -> RemoteError:
+        return RemoteError("standby_not_approved", f"{self.name} の側で、控えの許可がありません。もう一度頼んでください", 409)
+
+
+def _peer() -> dict[str, Any] | None:
+    """控えにした（頼んだ）機械。この機械が控えの側なら None。"""
+    row = role.load()["peer"]
+    return row if row and row.get("node") else None
+
+
+def _node() -> dict[str, Any]:
+    row = _peer()
+    node = nodes.get(row["node"]) if row else None
+    if row is None or node is None or node.get("created_at") != row.get("node_created_at"):
+        raise StandbyError(404, "no_standby", "控えにする機械を、まだ決めていません")
+    _need_safe(node)
+    return node
+
+
+def _need_safe(node: dict[str, Any]) -> None:
+    if not nodes.is_hand(node) or not nodes.secure_transport(node):
+        raise StandbyError(409, "unsafe_route", f"{node['name']} への道が暗号化されていないので、写しを送れません。設定の「別の機械」で、証明書のピン留めか VPN を使ってください")
+
+
+# ---------------------------------------------------------------- 許可
+async def request(node_id: str) -> None:
+    """控えになってほしいと頼む。両方の画面に同じ 6 桁が出る。"""
+    node = nodes.get(node_id)
+    if node is None or node.get("provider"):
+        raise StandbyError(404, "node_unknown", "その機械は登録されていません")
+    await asyncio.to_thread(_need_safe, node)
+    if role.load()["role"] != "active" or (role.load()["peer"] or {}).get("permit_id"):
+        raise StandbyError(409, "not_active", "この機械は控えなので、ほかの機械を控えにはできません")
+    async with StandbyLink(node, asking=True) as link:
+        body = await link.call("POST", "/ask", json={"name": remote.own_name(), "instance_id": role.instance_id()})
+    secret, code = body.get("secret"), str(body.get("code") or "")
+    if not isinstance(secret, str) or not 16 <= len(secret) <= 512 or not re.fullmatch(r"\d{6}", code):
+        raise RemoteError("lender_invalid_response", f"{node['name']} の答えの形が違います")
+    role.update(peer={"node": node_id, "name": node["name"], "node_created_at": node.get("created_at"), "secret": keystore.seal(secret),
+                      "code": code, "state": "pending", "expires_at": time.time() + float(body.get("expires_in") or 600)},
+                last_copy=None, shared_until=None)
+    _seen.clear()
+
+
+def forget() -> None:
+    """控えをやめる（この機械の側の記録だけ。相手に残る許可は、相手の画面で消す）。"""
+    if role.load()["role"] != "active":
+        raise StandbyError(409, "not_active", "いまは相手が表です。先に、こちらを表に戻してください")
+    role.update(peer=None, last_copy=None, shared_until=None)
+    _seen.clear()
+    _work.clear()
+
+
+# ---------------------------------------------------------------- 役を見くらべる
+async def compare(link: StandbyLink) -> dict[str, Any]:
+    """控えの役と写しを聞き、epoch の大きい方を表にする。"""
+    theirs = await link.call("GET", "/me")
+    row = _peer() or {}
+    if theirs.get("state") != "approved":
+        return theirs
+    if row.get("state") != "approved":
+        role.update(peer={**row, "state": "approved", "code": ""})
+    mine = role.load()
+    epoch = int(theirs.get("epoch") or 0)
+    if theirs.get("role") == "active" and mine["role"] == "active":
+        if epoch > mine["epoch"]:
+            role.update(role="standby")
+            logger.warning("%s が表になっています（epoch %d）。この機械は控えになります", link.name, epoch)
+        elif epoch < mine["epoch"]:
+            theirs = {**theirs, **await link.call("POST", "/yield", json={"epoch": mine["epoch"]})}
+    if theirs.get("frozen") and _back.get("state") != "running":      # 戻す途中でこの機械が止まった。相手の書き込みを再開する
+        await link.call("POST", "/freeze", json={"on": False})
+    _seen.update({key: theirs.get(key) for key in ("role", "epoch", "name", "version", "schema", "copy", "busy")}, at=time.time())
+    return theirs
+
+
+async def _reach(link: StandbyLink, say: Callable[[str], None]) -> dict[str, Any]:
+    """つながるまで。寝ていれば起こす。"""
+    try:
+        return await compare(link)
+    except RemoteError as exc:
+        if not exc.transient:
+            raise
+        await remote.rouse(link.node, str(exc), say)
+    until = time.monotonic() + 90
+    while True:                                            # 起きた直後は、代理だけが先に答える
+        try:
+            return await compare(link)
+        except RemoteError as exc:
+            if not exc.transient or time.monotonic() > until:
+                raise
+        await asyncio.sleep(3)
+
+
+async def look() -> dict[str, Any]:
+    """起こさずに 1 回だけ聞く。"""
+    async with StandbyLink(await asyncio.to_thread(_node)) as link:
+        return await compare(link)
+
+
+# ---------------------------------------------------------------- 写す
+def _say(message: str, state: str = "running") -> None:
+    _work.update(state=state, message=message, at=time.time())
+
+
+def sending() -> bool:
+    return _busy.locked()
+
+
+async def copy_now() -> dict[str, Any]:
+    """いまの中身を控えへ写す。寝ていれば起こす。"""
+    global _asked
+    _asked = time.time()
+    if _busy.locked():
+        raise StandbyError(409, "copying", "もう写しています")
+    async with _busy:
+        try:
+            done = await _copy()
+            _say("写しました", "done")
+            return done
+        except (StandbyError, RemoteError) as exc:
+            _say(str(exc), "failed")
+            raise
+        except Exception as exc:
+            logger.exception("控えへ写せません")
+            _say(f"控えへ写せません（{type(exc).__name__}）", "failed")
+            raise
+
+
+async def _copy() -> dict[str, Any]:
+    _say("つないでいます")
+    node = await asyncio.to_thread(_node)
+    async with StandbyLink(node) as link:
+        theirs = await _reach(link, _say)
+        if theirs.get("state") != "approved":
+            raise StandbyError(409, "standby_pending", f"{node['name']} の画面で、まだ許可されていません")
+        if role.load()["role"] != "active" or theirs.get("role") != "standby":
+            raise StandbyError(409, "not_active", f"いまは {node['name']} が表なので、写しは送りません")
+        if not await asyncio.to_thread(same_version, theirs):
+            raise StandbyError(409, "version_mismatch", f"{node['name']} の AONEXIS と版が違うので写せません。同じ版に更新してください")
+        key = await asyncio.to_thread(crypto.current_key)
+        if theirs.get("peer_key") != crypto.key_id(key):
+            await link.call("PUT", "/key", json={"key": key.decode()})
+        with Snapshot() as made:
+            for turn in range(ROUNDS):
+                _say("写しを作っています")
+                try:
+                    await asyncio.to_thread(made.build)
+                    return await _send(link, made)
+                except Changed as exc:
+                    logger.info("写している間に変わったので、作り直します（%d 回目）: %s", turn + 1, exc)
+                except RemoteError as exc:
+                    if exc.code != "copy_unknown":         # 相手が起動し直した。届いていた分は残っているので、続きから送る
+                        raise
+    raise StandbyError(409, "too_busy", "書き込みが続いていて、写しがまとまりません。しばらくしてから試します")
+
+
+async def _send(link: StandbyLink, made: Snapshot) -> dict[str, Any]:
+    async def lines() -> AsyncIterator[bytes]:
+        buffer = bytearray()
+        for line in made.lines():
+            buffer += line
+            if len(buffer) >= BLOCK:
+                yield bytes(buffer)
+                buffer.clear()
+        yield bytes(buffer)
+
+    _say("控えが、手元にある分を見くらべています")
+    copy_id = made.id
+    await link.send("POST", "/copies", content=lines())
+    sent = 0
+    until = time.monotonic() + WAIT_LIMIT
+    while True:
+        state = await link.patiently("GET", f"/copies/{copy_id}", params={"wait": POLL, "limit": MISSING})
+        if state["state"] == "failed":
+            raise StandbyError(409, "copy_failed", f"{link.name}: {state['error']}")
+        if state["state"] == "ready":
+            break
+        if state["state"] == "receiving":
+            wanted = [bytes.fromhex(block) for block in state["missing"]]
+            for group in made.groups(wanted):
+                data = await asyncio.to_thread(made.pack, group)
+                left = (await link.patiently("POST", f"/copies/{copy_id}/blocks", content=data))["left"]
+                sent += len(data)
+                _say(f"送っています（{sent / 1e6:,.0f} MB・残り {left / 1e6:,.0f} MB）")
+                until = time.monotonic() + WAIT_LIMIT
+            if not wanted:
+                await link.patiently("POST", f"/copies/{copy_id}/finish")
+                _say("控えが、中身を確かめています")
+        if time.monotonic() > until:
+            raise StandbyError(504, "copy_timeout", f"{link.name} の確かめが終わりません")
+    done = {"id": state["copy"], "at": time.time(), "made_at": made.made_at, "bytes": made.bytes, "files": len(made.items), "sent": sent}
+    role.update(last_copy=done, shared_until=made.made_at)
+    logger.info("控えへ写しました files=%d bytes=%d sent=%d", done["files"], done["bytes"], sent)
+    return done
+
+
+# ---------------------------------------------------------------- こちらを表に戻す
+async def take_back(user_id: int, *, force: bool = False) -> None:
+    """控え（いまの表）の中身を取りに行き、この機械を表に戻す。force は、相手の作業中の仕事を待たない。"""
+    if _back.get("state") == "running":
+        raise StandbyError(409, "switching", "もう戻している途中です")
+    node = await asyncio.to_thread(_node)
+    if role.load()["role"] != "standby":
+        raise StandbyError(409, "already_active", "この機械は、もう表です")
+    _back.clear()
+    _back.update(state="running", message="つないでいます")
+    _tasks.add(task := asyncio.create_task(_take_back(node, user_id, force)))
+    task.add_done_callback(_tasks.discard)
+
+
+_tasks: set[asyncio.Task[None]] = set()
+
+
+def _back_say(message: str) -> None:
+    _back.update(state="running", message=message)
+
+
+async def _take_back(node: dict[str, Any], user_id: int, force: bool) -> None:
+    try:
+        async with _busy, StandbyLink(node) as link:
+            theirs = await _reach(link, _back_say)
+            await asyncio.to_thread(_can_return, node, theirs)
+            try:
+                frozen = await _quiet(link, force)
+                copy = await _fetch(link)
+                await _finish_return(link, copy, max(int(theirs["epoch"]), role.load()["epoch"]) + 1, frozen, user_id)
+            except BaseException:
+                with contextlib.suppress(RemoteError):
+                    await link.call("POST", "/freeze", json={"on": False})
+                raise
+    except (StandbyError, RemoteError) as exc:
+        _back.update(state="failed", message=str(exc))
+    except asyncio.CancelledError:
+        _back.update(state="failed", message="AONEXIS が止まったので、やめました")
+        raise
+    except Exception as exc:  # noqa: BLE001 - 理由を画面へ出す。この機械も相手も、いまのデータのまま
+        logger.exception("表に戻せません")
+        _back.update(state="failed", message=f"表に戻せません（{type(exc).__name__}）")
+
+
+def _can_return(node: dict[str, Any], theirs: dict[str, Any]) -> None:
+    name = node["name"]
+    if theirs.get("state") != "approved" or theirs.get("role") != "active" and int(theirs.get("epoch") or 0) <= role.load()["epoch"]:
+        raise StandbyError(409, "nothing_newer", f"{name} は表になっていません")
+    if not same_version(theirs):
+        raise StandbyError(409, "version_mismatch", f"{name} の AONEXIS と版が違うので戻せません。同じ版に更新してください")
+    if theirs.get("key") != crypto.key_id(crypto.current_key()):
+        raise StandbyError(409, "key_missing", f"{name} の中身を開く鍵が、この機械の鍵と違います")
+
+
+async def _quiet(link: StandbyLink, force: bool) -> str:
+    """相手の書き込みを止め、始まっている仕事が終わるのを待つ。止めた回の印を返す。"""
+    until = time.monotonic() + role.FREEZE_SECONDS / 2
+    while True:
+        state = await link.call("POST", "/freeze", json={"on": True})
+        if force or not state.get("busy"):
+            return str(state["frozen"])
+        if time.monotonic() > until:
+            raise StandbyError(409, "standby_busy", f"{link.name} の仕事が終わりません（{'・'.join(map(str, state['busy']))[:120]}）。待たずに戻すこともできます", busy=state["busy"])
+        _back_say(f"{link.name} の仕事が終わるのを待っています（{'・'.join(map(str, state['busy']))[:80]}）")
+        await asyncio.sleep(3)
+
+
+async def _fetch(link: StandbyLink) -> incoming.Copy:
+    for _ in range(ROUNDS):
+        _back_say(f"{link.name} が写しを作っています")
+        made = await link.call("POST", "/snapshots")
+        until = time.monotonic() + WAIT_LIMIT
+        while made["state"] == "preparing" and time.monotonic() < until:
+            made = await link.patiently("GET", f"/snapshots/{made['id']}", params={"wait": POLL})
+        if made["state"] != "ready":
+            raise StandbyError(409, "copy_failed", f"{link.name}: {made.get('error') or '写しの元を作れません'}")
+        listing = (await link.patiently("GET", f"/snapshots/{made['id']}/items", once=link.send)).content
+
+        async def whole() -> AsyncIterator[bytes]:
+            yield listing
+
+        head, items = await incoming.read_manifest(whole())
+        if not await asyncio.to_thread(same_version, head):
+            raise StandbyError(409, "version_mismatch", f"{link.name} の AONEXIS と版が違うので戻せません。同じ版に更新してください")
+        _back_say("手元にある分と見くらべています")
+        copy = incoming.begin(head, items)
+        try:
+            return await _receive(link, made["id"], copy)
+        except RemoteError as exc:
+            if exc.code != "snapshot_changed":
+                raise
+        finally:
+            copy.stop()
+    raise StandbyError(409, "too_busy", f"{link.name} の書き込みが続いていて、写しがまとまりません")
+
+
+async def _receive(link: StandbyLink, snapshot_id: str, copy: incoming.Incoming) -> incoming.Copy:
+    while True:
+        await copy.settled(3600)
+        if copy.state == "failed":
+            raise StandbyError(409, "copy_failed", copy.error)
+        if copy.state == "ready" and copy.copy is not None:
+            return copy.copy
+        wanted = await asyncio.to_thread(copy.missing, snapshot.PACK // BLOCK)
+        if not wanted:
+            _back_say("受け取った中身を確かめています")
+            incoming.finish(copy.id)
+            continue
+        response = await link.patiently("POST", f"/snapshots/{snapshot_id}/blocks", once=link.send, json={"blocks": [block.hex() for block in wanted]})
+        left = await asyncio.to_thread(copy.put, response.content)
+        _back_say(f"受け取っています（{copy.received / 1e6:,.0f} MB・残り {left / 1e6:,.0f} MB）")
+
+
+async def _finish_return(link: StandbyLink, copy: incoming.Copy, epoch: int, frozen: str, user_id: int) -> None:
+    loop = asyncio.get_running_loop()
+
+    def commit() -> None:
+        # ここで相手は控えに戻る。この直後に落ちたら両方が控えになるが、中身は相手に残っているので、もう一度押せば戻る
+        asyncio.run_coroutine_threadsafe(link.call("POST", "/yield", json={"epoch": epoch, "frozen": frozen}), loop).result(60)
+
+    thread = restart.begin(_back, lambda say: swap.prepare(copy, epoch=epoch, say=say, actor=user_id, move=True), commit)
+    beat = 0.0
+    while thread.is_alive():
+        if time.monotonic() - beat > 60:                   # 支度の間も、相手の書き込み止めの期限を延ばす
+            beat = time.monotonic()
+            with contextlib.suppress(RemoteError):
+                await link.call("POST", "/freeze", json={"on": True})
+        await asyncio.sleep(0.2)
+    if _back.get("state") == "failed":
+        raise StandbyError(409, "switch_failed", _back["message"])
+
+
+# ---------------------------------------------------------------- 予定
+def settings(values: dict[str, Any]) -> dict[str, Any]:
+    role.update(settings={**role.settings(), **values})
+    return role.settings()
+
+
+def _last_copy() -> float:
+    return float((role.load()["last_copy"] or {}).get("at") or 0)
+
+
+def sending_to(node_id: str) -> bool:
+    return _busy.locked() and (_peer() or {}).get("node") == node_id
+
+
+def before_sleep(node_id: str) -> bool:
+    """眠らせる前の 1 回を始めたら True（終わるまで眠らせない）。写せなくても、眠るのは止めない。"""
+    row = _peer()
+    if (row is None or row["node"] != node_id or row.get("state") != "approved" or not role.settings()["before_sleep"] or not role.is_active()
+            or time.time() - max(_last_copy(), _asked) < AFTER_WORK_GAP):
+        return False
+    start("眠らせる前")
+    return True
+
+
+def start(why: str) -> None:
+    async def run() -> None:
+        with contextlib.suppress(StandbyError, RemoteError):    # 理由は _work に残る
+            logger.info("控えへ写します（%s）", why)
+            await copy_now()
+
+    global _asked
+    _asked = time.time()
+    _tasks.add(task := asyncio.create_task(run()))
+    task.add_done_callback(_tasks.discard)
+
+
+def _due(now: float, awake: bool) -> str:
+    """いま自分から写す理由（無ければ空）。"""
+    global _after_work
+    rules, last = role.settings(), _last_copy()
+    if now - _asked < RETRY_AFTER:
+        return ""
+    if rules["daily"]:
+        hour, minute = map(int, rules["daily"].split(":"))
+        wanted = datetime.fromtimestamp(now).replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
+        if last < wanted <= now < wanted + 3600:
+            return "決めた時刻"                             # 寝ていれば起こす
+    if not awake:
+        return ""
+    if rules["interval_min"] and now - last >= rules["interval_min"] * 60:
+        return "決めた間隔"
+    if rules["after_work"] and _after_work and now - last >= AFTER_WORK_GAP:
+        _after_work = False
+        return "仕事が終わった"
+    return ""
+
+
+async def loop() -> None:
+    """控えの様子を見て、決まりのとおりに写す。控えを決めていなければ何もしない。"""
+    global _was_busy, _after_work
+    from app.maintenance.auto_update import job_reasons
+
+    looked = 0.0
+    try:
+        await asyncio.to_thread(snapshot.sweep)
+        if _peer():
+            async with asyncio.timeout(START_WAIT):
+                await look()
+                looked = time.monotonic()
+    except (TimeoutError, StandbyError, RemoteError) as exc:
+        logger.info("起動の直後に、控えの役を聞けませんでした: %s", exc)
+    finally:
+        role.hold(False)
+    while True:
+        await asyncio.sleep(TICK_SECONDS)
+        try:
+            row = _peer()
+            if row is None or _busy.locked() or row.get("state") == "revoked":
+                continue
+            awake = nodes.state(row["node"]).healthy is True
+            if awake and time.monotonic() - looked >= LOOK_EVERY:
+                looked = time.monotonic()
+                await look()
+            now_busy = bool(await asyncio.to_thread(job_reasons))
+            if _was_busy and not now_busy:
+                _after_work = True
+            _was_busy = now_busy
+            if role.is_active() and (_peer() or {}).get("state") == "approved" and (why := _due(time.time(), awake)):
+                start(why)
+        except (StandbyError, RemoteError) as exc:
+            logger.info("控えの様子を聞けません: %s", exc)
+        except Exception:  # noqa: BLE001 - 常駐を落とさない
+            logger.exception("控えの見張りに失敗しました")
+
+
+def on_startup() -> None:
+    """常駐の仕事を起こす前に 1 回。控えがいるなら、相手の役を聞き終わるまで表だけの仕事を待たせる。"""
+    if _peer() and role.load()["role"] == "active":
+        role.hold(True)
+
+
+# ---------------------------------------------------------------- 様子（画面）
+def candidates() -> list[dict[str, Any]]:
+    """控えにできる機械（AONEXIS が動いている機械）。使えない理由も返す。"""
+    found = []
+    for node in nodes.list_nodes():
+        if node.get("provider") or not node.get("enabled", True):
+            continue
+        reason = ""
+        try:
+            _need_safe(node)
+        except StandbyError as exc:
+            reason = str(exc)
+        found.append({"id": node["id"], "name": node["name"], "reason": reason})
+    return found
+
+
+def overview() -> dict[str, Any]:
+    row = _peer()
+    return {"peer": {key: row.get(key) for key in ("node", "name", "state", "code", "expires_at")} if row else None,
+            "seen": dict(_seen), "work": dict(_work), "back": dict(_back), "sending": sending(), "last_copy": role.load()["last_copy"], "settings": role.settings(),
+            "candidates": candidates()}
+
+
+def reset_for_tests() -> None:
+    global _asked, _was_busy, _after_work, _busy
+    _asked, _was_busy, _after_work, _busy = 0.0, False, False, asyncio.Lock()
+    for held in (_work, _back, _seen):
+        held.clear()

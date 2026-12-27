@@ -4,7 +4,7 @@
  * UI の決まり（2026-11-27 利用者）: 不要な表示は隠し、必要ならエキスパートで開く。エキスパートが切のときは
  * モデル・考えるレベル・役割の詳細（数・プライマリ／セカンダリ）・チームリーダーの任命を出さない（既定の値で動く）。
  * 毎回使う「目標」「引き継ぎ先を選ぶ」と、危険・要対応（引き継ぎ先なし・上限）は切でも出す。 */
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { ExpertSwitch, setExpert, useExpert } from "../../components/ExpertSwitch";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -13,6 +13,7 @@ import {
 } from "../../api/commander";
 import { api } from "../../api/client";
 import { FilePicker } from "../../components/FilePicker";
+import { FarTeamContext, MachineSelect, useMachineChoice } from "./TeamMachine";
 import { BottomSheet, primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { MaterialAttach } from "./TeamMaterials";
@@ -95,12 +96,15 @@ function ModelChoiceSelect({
 }
 
 export function EndpointPicker({
-  value, onChange, expert, withKind = true, idPrefix = "ep", leaderOnly = false,
+  value, onChange, expert: expertUser, withKind = true, idPrefix = "ep", leaderOnly = false,
 }: {
   value: Endpoint; onChange: (value: Endpoint) => void; expert: boolean; withKind?: boolean; idPrefix?: string;
   /** チームリーダーの選択: OpenCode は箱の外で動くので選択肢から外す（箱へ移せるまで）。 */
   leaderOnly?: boolean;
 }) {
+  // ほかの機械で動くチームは、その機械で選べる物だけを並べる（直接の指定は、この機械の一覧なので出さない）
+  const far = useContext(FarTeamContext);
+  const expert = expertUser && !far;
   const accounts = useQuery({
     queryKey: ["commander-accounts", value.cli], queryFn: () => fetchAccounts(value.cli), enabled: expert,
   });
@@ -108,7 +112,7 @@ export function EndpointPicker({
     queryKey: ["commander-models", value.cli, value.account], queryFn: () => fetchModels(value.cli, value.account),
     staleTime: 5 * 60_000, enabled: expert,
   });
-  const choices = useQuery({ queryKey: ["commander-model-choices"], queryFn: fetchModelChoices, staleTime: 5 * 60_000 });
+  const choices = useQuery({ queryKey: ["commander-model-choices", far], queryFn: () => fetchModelChoices(far), staleTime: 5 * 60_000 });
   const info = models.data;
   const chosen = info?.models.find((m) => m.id === value.model);
   const efforts = chosen && chosen.efforts.length ? chosen.efforts : info?.efforts ?? [];
@@ -538,10 +542,11 @@ export function AutoTeamSheet({ expert, onClose, onCreated, pickWorkdir = expert
   const [picking, setPicking] = useState(false);
   const [busy, setBusy] = useState(false);
   const { data } = useQuery({ queryKey: ["commander-settings"], queryFn: fetchCommanderSettings });
+  const machine = useMachineChoice(false);
   const submit = async () => {
     setBusy(true);
     try {
-      const team = await createAutoTeam(goal.trim(), workdir, "", paths);
+      const team = await createAutoTeam(goal.trim(), workdir, "", paths, machine.value);
       onCreated(team.id);
       show("チームリーダーに頼みました");
       onClose();
@@ -570,6 +575,7 @@ export function AutoTeamSheet({ expert, onClose, onCreated, pickWorkdir = expert
           </p>
         </div>
       )}
+      <div className="mt-3"><MachineSelect all={machine.all} value={machine.value} onChange={machine.choose} disabled={busy} /></div>
       <button type="button" disabled={!goal.trim() || busy} onClick={() => void submit()} className={`mt-4 w-full ${primaryButtonClass}`}>チームを作る</button>
       {picking && (
         <FilePicker mode="dir" title="作業場所を選択" initialPath={workdir || undefined} source={WORKDIR_SOURCE}

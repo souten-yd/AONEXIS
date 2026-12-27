@@ -211,7 +211,8 @@ def stays_in_hand(model: str) -> bool:
     placed = [n for n in (nodes.get(c["node"]) for c in resolve(current_usage())["chain"]) if n is not None]
     if not all(nodes.is_hand(n) for n in placed):
         return False
-    return nodes.hand_serves(model) if nodes.has_remote_alias(model) else bool(placed)
+    # 「自動」は、割り当てが無ければ、この機械か手元の機械（auto_spread）で動く
+    return nodes.hand_serves(model) if nodes.has_remote_alias(model) else bool(placed) or model == "auto"
 
 
 class usage_scope:

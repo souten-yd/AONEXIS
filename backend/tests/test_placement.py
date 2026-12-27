@@ -232,6 +232,10 @@ def test_llm_is_only_a_window_to_the_usage_placement(admin_client, rows):
     assert put(admin_client, "llm", mode="auto").status_code == 200
     assert usage_placement.resolve("other")["chain"] == []
     assert not (store.data_dir() / "placement.json").exists()
+    # 自動のときの「混んだら、ほかの機械も使うか」だけは、ここが持つ
+    assert kinds(admin_client)["llm"]["setting"]["spread"] == "auto" and kinds(admin_client)["llm"]["spreads"] == ["auto", "one"]
+    assert put(admin_client, "llm", mode="auto", spread="one").status_code == 200 and store.get("llm").spread == "one"
+    assert "順番を待ちます" in kinds(admin_client)["llm"]["now"]["why"]
 
 
 def test_team_follows_the_setting_of_nexarch(admin_client, rows, monkeypatch):

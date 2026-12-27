@@ -427,3 +427,39 @@ def test_a_protected_project_never_reaches_the_package_hosts(repo, tmp_path, bar
     assert (refused.state, refused.code) == ("error", "work_protected") and "部品を取りに行く支度" in refused.message and not bare_hands
     assert go("c", use, [fetch], False).state == "passed" and go("d", use, [fetch], True).state == "passed"
     assert len(bare_hands) == 3                    # 支度 1 回と、仕事 2 回
+
+
+def test_the_copy_and_the_supplies_go_to_the_chosen_external_drive(repo, tmp_path, monkeypatch, bare_hands):
+    """目的: 書き換えの多い箱の写しと支度が、選んである外付けへ行き、本体の SSD を減らさないこと。
+    評価: 外付けを選ぶと、動いている箱の場所と支度の置き場が外付けになる。守る資料・抜けた外付け・リンクを置けない外付けでは内蔵。どこにも写しは残らず、掃除は両方を見る。
+    対象: container.drive・container.placed・box.run_unit・prepare.sweep。根拠: 2026-12-27 利用者「書き換えが多いルートは外部接続の SSD を使うこと」。"""
+    from app import external_drive
+    from app.addons import inbox
+
+    ssd, there = tmp_path / "SSD", True
+    ssd.mkdir()
+    monkeypatch.setattr(inbox, "_root", lambda: tmp_path / "inbox")
+    monkeypatch.setattr(external_drive, "mounted", lambda _drive: there)
+    monkeypatch.setattr(type(host), "external_drives", lambda self: [{"path": str(ssd), "name": "SSD"}])
+    inbox.save_settings({"external": str(ssd)})
+    commit, use = git(repo, "rev-parse", "HEAD"), Unit(id="u", name="n", command="pwd")
+
+    def where(name: str, **more) -> Path:
+        result = asyncio.run(box.run_unit(repo, commit, use, [DEPS], folder=tmp_path / name, **more))
+        assert result.state == "passed", result
+        return Path(result.tail.strip().splitlines()[-1]).parents[2]
+
+    outside = where("a")
+    assert outside.parent == (ssd / "AONEXIS").resolve() and [path.name for path in outside.iterdir()] and list((outside / "prepare").glob("*/about.json"))
+    assert where("b", local_only=True) == container.root()
+    there = False
+    assert where("c") == container.root()
+    there = True
+    with monkeypatch.context() as patch:
+        patch.setattr(external_drive, "on_drive", lambda _drive, call, *args, **_: (_ for _ in ()).throw(OSError("リンクを置けない")) if call is os.symlink else call(*args))
+        assert where("d") == container.root()
+    assert not list((outside / "box").iterdir()) and not list(container.root("box").iterdir())
+    for about in (outside / "prepare").glob("*/about.json"):
+        os.utime(about, (0, 0))
+    prepare.sweep()                                                # 30 日使っていない物は、外付けの側でも消える
+    assert not list((outside / "prepare").glob("*/about.json")) and list(container.root("prepare").glob("*/about.json"))

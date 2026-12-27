@@ -1,0 +1,132 @@
+"""「自動」の依頼を、空いている手元の機械へも分ける（docs/distributed-work.md。2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」）。
+
+用途の割り当ても名指しも無い依頼だけが対象。この機械のモデルが読み込み済みで空いていれば、この機械で動かす。埋まっているか、まだ読み込んでいなければ、
+起きている手元の機械の、読み込み済みで空いているモデルへ回す（寝ている機械は起こさない。外の機械・依頼が収まらないモデルへは回さない）。
+同じ会話や同じ作業の続きは、前と同じ機械へ送る（読み込んだ文脈を使い回すため）。並べて動く子エージェントは、枠の数だけ別々の機械へ分かれる。
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import threading
+import time
+from collections import OrderedDict
+from typing import Any
+
+from app.models_mgmt import node_router, nodes
+from app.models_mgmt.node_router import Candidate
+
+THREADS, THREAD_SECONDS = 500, 30 * 60
+ANSWER_TOKENS = 4096                    # 依頼が上限を言わないときに、返事のために空けておく長さ
+
+_threads: OrderedDict[str, tuple[float, str]] = OrderedDict()          # 続きの印 → (時刻, 機械)
+_lock = threading.Lock()
+
+
+def enabled() -> bool:
+    from app.placement import store
+
+    return store.get("llm").spread != "one"
+
+
+def _thread(payload: dict) -> str:
+    """会話や作業の続きの印: 初めの指示と最初の利用者の文（続きの依頼でも変わらない）。"""
+    messages = [m for m in payload.get("messages") or [] if isinstance(m, dict)]
+    first = next((n for n, m in enumerate(messages) if m.get("role") == "user"), len(messages) - 1)
+    head = json.dumps(messages[:first + 1], ensure_ascii=False, sort_keys=True, default=str)
+    return hashlib.sha256(head.encode("utf-8", "replace")).hexdigest() if messages else ""
+
+
+def _was(thread: str) -> str:
+    with _lock:
+        at, machine = _threads.get(thread, (0.0, ""))
+        return machine if time.monotonic() - at < THREAD_SECONDS else ""
+
+
+def _remember(thread: str, machine: str) -> None:
+    if not thread:
+        return
+    with _lock:
+        _threads[thread] = (time.monotonic(), machine)
+        _threads.move_to_end(thread)
+        while len(_threads) > THREADS:
+            _threads.popitem(last=False)
+
+
+def _room(payload: dict) -> int:
+    """この依頼が収まるのに要る文脈の長さの見込み（多めに見る）。"""
+    from app.workflows import chat_compaction
+
+    asked = payload.get("max_completion_tokens") or payload.get("max_tokens")
+    tools = len(json.dumps(payload.get("tools") or [], ensure_ascii=False, default=str)) // 3
+    said = sum(chat_compaction.estimate_tokens(m) for m in payload.get("messages") or [] if isinstance(m, dict))
+    return int(1.3 * (said + tools)) + (asked if isinstance(asked, int) and asked > 0 else ANSWER_TOKENS)
+
+
+def _here(payload: dict, plan: list[Candidate] | None) -> Candidate | None:
+    """この機械で動く見込みの候補。この機械で動くと決まっていなければ None。"""
+    from app.models_mgmt import gateway
+
+    if plan is None:
+        instance = gateway.resolve_instance(str(payload.get("model") or ""))
+        return node_router._local_candidate(str(instance["alias"]))  # noqa: SLF001
+    if plan and all(c.node is not None and nodes.on_this_machine(c.node) for c in plan):          # この機械の中の、別の実行環境（Splash など）
+        return plan[0]
+    return None
+
+
+def _elsewhere(payload: dict) -> list[Candidate]:
+    """回してよい、手元の機械のモデル（1 台に 1 つ）。空いていて速い順。"""
+    found, room = [], _room(payload)
+    for node in nodes.list_nodes():
+        if node.get("provider") or not nodes.is_hand(node) or nodes.on_this_machine(node) or not nodes.is_available(node):
+            continue
+        for model in node.get("models") or []:
+            cand, fact = node_router._remote_candidate(node, model), nodes.fact_of(node, model)  # noqa: SLF001
+            if not cand.loaded or cand.free <= 0 or cand.switching or int(fact.get("ctx") or 0) < room:
+                continue
+            if payload.get("tools") and not fact.get("tools") or node_router._has_images(payload) and not fact.get("vision"):  # noqa: SLF001
+                continue
+            cand.model, cand.spare = model, True
+            found.append(cand)
+            break
+    return sorted(found, key=lambda c: (-c.free, c.latency_ms))
+
+
+def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> list[Candidate] | None:
+    """振り分けの結果が「この機械」だった自動の依頼を、必要なら手元の別の機械へ。変えないときは plan のまま返す。"""
+    from fastapi import HTTPException
+
+    from app.models_mgmt import usage_placement
+
+    if asked not in ("", "auto") or not nodes.list_nodes() or not enabled():
+        return plan
+    placed = usage_placement.resolve(usage or "other")
+    if placed["chain"] or placed["last"] != "auto":
+        return plan                     # 手で決めてある
+    try:
+        local = _here(payload, plan)
+    except HTTPException:
+        return plan
+    if local is None:
+        return plan
+    others, thread = _elsewhere(payload), _thread(payload)
+    before, ready = _was(thread), local.loaded and local.free > 0
+    chosen = next((c for c in others if c.id == before), None)
+    if chosen is None and not ready and others:
+        chosen = others[0]
+    _remember(thread, chosen.id if chosen else nodes.LOCAL_ID)
+    if chosen is None:
+        return plan
+    back = plan or [Candidate(nodes.LOCAL_ID, None, local.loaded, local.free, 0.0, False, local.switch_cost_ms, True)]
+    return [chosen, *(c for c in others if c is not chosen), *back]
+
+
+def crowded(model: str, usage: str) -> bool:
+    """内部の生成（この機械のモデルを直に呼ぶ）を、ゲートウェイの振り分けへ回すべきか: 自動の依頼で、この機械が埋まっているか、まだ読み込んでいない。"""
+    return bool(widen({"model": model, "messages": []}, None, asked=model, usage=usage))
+
+
+def reset() -> None:
+    with _lock:
+        _threads.clear()

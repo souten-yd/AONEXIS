@@ -295,9 +295,9 @@ def test_the_same_request_twice_makes_one_team(board, when):
     assert keys == [team, team] and board.lender.team["key"] == team
 
 
-def test_a_cut_line_is_shown_and_continues_after_a_restart(board):
+def test_a_cut_line_is_shown_and_continues_after_a_restart(board, monkeypatch):
     """目的: 通信が切れてもチームは動き続け、札に「つながりません」と出し、戻ったら・起動し直しても続きから写すこと。
-    評価: 切る → lost が出て、板の記録は「実行中」のまま。AONEXIS を起動し直し（板だけから）、線を戻すと、切れている間の変更が届く。起動時の回収は触らない。
+    評価: 切る → lost が出て、板の記録は「実行中」のまま。押した操作はすぐ理由つきで断る。AONEXIS を起動し直し（板だけから）、線を戻すと、切れている間の変更が届く。起動時の回収は触らない。
     対象: remote_teams.watch_loop。根拠: 約束の 7・8。"""
     from app.commander import team_dispatch, team_runner, team_watch
 
@@ -307,8 +307,15 @@ def test_a_cut_line_is_shown_and_continues_after_a_restart(board):
     board.world.lender.down = True
     board.until(team, lambda t: remote_teams.view(t)["lost"])
     assert get_team(team)["leader_run"]["status"] == "running"
+    monkeypatch.setattr("app.addons.remote.RECONNECT_S", 30.0)
+    monkeypatch.setattr(remote_teams, "PRESS_S", 0.2)
+    async def still_up(_node):               # 切れた直後の健康確認は、まだ起きている扱い（何度か続けて外れるまで変えない）
+        nodes.state("pc").healthy = True
+
+    monkeypatch.setattr(nodes, "probe", still_up)
+    pressed = time.monotonic()
     refused = board.post(f"{team}/leader/note", text="伝えて")
-    assert refused.status_code in (502, 503), refused.text
+    assert refused.status_code == 503 and "もう一度押してください" in refused.text and time.monotonic() - pressed < 5, refused.text   # 押した人を 3 分待たせない
     board.reboot()
     assert team_leader.recover_interrupted()["leaders"] == 0
     team_runner.recover_interrupted()

@@ -1,6 +1,5 @@
-# Python（ディレクトリの .venv と、worktree の symlink .venv（ルートのみ）を無視する）
-.venv/
-/.venv
+# Python（ディレクトリの .venv と、symlink の .venv を無視する）
+.venv
 venv/
 # 作業場所の覚え（仕事の決まり work.json だけは、プロジェクトの一部として残す）
 .controldeck/*

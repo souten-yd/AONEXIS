@@ -91,15 +91,18 @@ def _llm_reason(view: dict[str, Any] | None) -> str:
 
 def _llm(rows: list[dict[str, Any]]) -> dict[str, Any]:
     setting = _llm_setting(usage_placement.resolve(LLM_USAGE))
+    if setting["mode"] == "auto":          # 決めた機械では、並び順がそのまま使い方になる
+        setting["spread"] = "one" if store.get("llm").spread == "one" else "auto"
     views = {node["id"]: nodes.view(node) for node in nodes.list_nodes() if not node.get("provider")}
     reasons = {one: "" if one == LOCAL_ID else _llm_reason(views.get(one)) for one in [*(row["id"] for row in rows), *setting["machines"]]}
     named = [usage["label"] for usage in usage_placement.USAGES if usage["id"] != LLM_USAGE and usage_placement.resolve(usage["id"])["from"] == usage["id"]]
     if setting["mode"] == "auto":
-        able, why = [LOCAL_ID], "この機械を先に使い、使えないときは空いている機械へ回します"
+        able = [LOCAL_ID]
+        why = "この機械で動かし、埋まっていれば順番を待ちます" if setting["spread"] == "one" else "この機械を先に使い、埋まっていれば、起きていて空いている機械へ回します"
     else:
         able = [one for one in setting["machines"] if not reasons[one]]
         why = "選んだ順に、使える機械で動かします" if able else "選んだ機械が使えません"
-    return {"kind": "llm", "label": "会話・コード・調査などの AI", "modes": ["auto", "fixed"], "setting": setting,
+    return {"kind": "llm", "label": "会話・コード・調査などの AI", "modes": ["auto", "fixed"], "spreads": ["auto", "one"], "setting": setting,
             "now": {"machines": able, "why": why + (f"（用途ごとの指定あり: {'・'.join(named)}）" if named else "")},
             "choices": [{"machine": row["id"], "ok": not reasons[row["id"]], "reason": reasons[row["id"]]} for row in rows]}
 
@@ -139,6 +142,8 @@ def _put_llm(setting: Setting) -> None:
         raise _refuse("AI では、この機械は最後に並べてください（この機械を先に使うのは「自動」です）")
     last = "auto" if setting.mode == "auto" else "local" if LOCAL_ID in setting.machines else "wait"
     try:
+        if setting.mode == "auto" and (setting.spread == "one") != (store.get("llm").spread == "one"):
+            store.put("llm", Setting(spread="one" if setting.spread == "one" else "auto"))
         usage_placement.set_chain(LLM_USAGE, [held.get(one, {"node": one, "model": "", "when": []}) for one in order], last)
     except usage_placement.PlacementError as exc:
         raise _refuse(str(exc)) from exc
@@ -153,7 +158,7 @@ async def _put_addon(addon_id: str, setting: Setting) -> None:
             await remote.use(addon_id, machine)
         elif await asyncio.to_thread(registry.machine_of, addon_id):
             if addon_id not in await asyncio.to_thread(registry.installed_ids):        # 戻す先が無いと、登録ごと消えてしまう
-                raise _refuse("この機械には入っていません。借りるのをやめるときは、拡張機能の設定から行ってください", 409)
+                raise _refuse("この機械には入っていません。借りるのをやめるときは、設定の「仕事の配り方」から行ってください", 409)
             await asyncio.to_thread(registry.return_home, addon_id)
     except remote.RemoteError as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)}) from exc

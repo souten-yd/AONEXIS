@@ -10,6 +10,7 @@ import hashlib
 import json
 import os
 import re
+import sys
 from pathlib import Path
 
 from app.commander import accounts, team_defaults, teams
@@ -55,16 +56,26 @@ def _walk(value: object, text) -> object:
     return value
 
 
+def _places() -> list[str]:
+    """この機械の、借りる側に名前を見せない場所。"""
+    from app import config
+
+    conf = config.get_config()
+    named = (config.data_dir(), Path.home(), config.codedev_dir(), config.REPO_ROOT, config.install_root(), sys.prefix, conf.git_apps_dir,
+             *conf.files.allowed_roots, *conf.files.mount_roots)
+    places = [os.path.abspath(os.path.expanduser(str(place))) for place in named if place]
+    return [place for place in places if place not in ("/", "/usr", "/tmp", "/etc", "/opt", "/var", "/private")]       # どの機械にもある名前
+
+
 def hide(value: object, team: dict) -> object:
     """貸す側の道とアカウントの名前を伏せる。"""
-    from app.config import data_dir
 
     def forms(*raw: str) -> str:
         return "|".join(re.escape(p) for p in sorted({f for path in raw if path for f in (path, os.path.realpath(path))}, key=len, reverse=True)) or r"(?!)"
 
     # 作業場所と保管は、その中の道を残す（どのファイルの話か分かるように）。ほかの場所は、途中で切れた道も含めて丸ごと伏せる
     paths = re.compile(rf"(?P<out>{forms(str(teams.outputs_dir(str(team['id']))))})|(?P<work>{forms(str(team.get('workdir') or ''))})(?![\w.-])"
-                       rf"|(?:{forms(str(data_dir()), str(Path.home()))})[^\s\"'`、。）)」]*")
+                       rf"|(?:{forms(*_places())})(?![\w.-])[^\s\"'`、。）)」]*")
     known = {name: alias for alias, name in _names().items()}
     names = re.compile(r"(?<=[（(:・])(?:" + "|".join(map(re.escape, known)) + r")(?=[）):・])") if known else None
 

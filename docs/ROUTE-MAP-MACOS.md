@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 240 本（地図の 230 本と、Mac だけの 10 本）
-- 分類: 同じ 187・置き換え 29・作業中 0・Mac には無い 14・Mac だけ 10
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 141・コードを読んだだけ 20・通らない 0
+- 線: 247 本（地図の 237 本と、Mac だけの 10 本）
+- 分類: 同じ 194・置き換え 29・作業中 0・Mac には無い 14・Mac だけ 10
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 141・コードを読んだだけ 27・通らない 0
 
 ## 守りが弱い線
 
@@ -45,6 +45,7 @@
 | `mcp-diagnostics` | 実際に動かした | 本体が再起動した理由は分からない（起動した時刻だけを出す） |
 | `mcp-ops` | 試験が通った | ほかの利用者（システムなど）が開いたポートは見えない。ログの重さは行の中の語（ERROR など）で見分け、回した後の古いログ（.gz）は読まない |
 | `dev-test-run` | 試験が通った | 残り物の掃除と結果の仕分けは /proc を読む作りで動かない（その試験は Mac では飛ばす） |
+| `nx-team-lent` | コードを読んだだけ | 本体が隔離の中で動いているとき（常駐の起動の仕方）は箱を作れず、チームを受けられない。理由を返す |
 | `nx-automation-inject` | 実際に動かした | 本体が止まっている間は予約が走らない（「逃したら後で実行」なら、次に起動したときに走る） |
 | `ext-private-addon` | コードを読んだだけ | 目録の platforms に macos-arm64 を書いた Add-on だけ。ほかは「Linux 用だけが公開されています」と断る |
 | `sbx-lean-check` | 実際に動かした | Mac 用の Lean を AONEXIS から導入できないので、普通は「Lean が入っていません」で止まる |
@@ -121,7 +122,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（187 本）
+## 同じ（194 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -171,6 +172,9 @@ flowchart LR
 | `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → Add-on（外部アプリ） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `work-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `addon-lending-admin` | 画面（frontend / React） → Add-on（外部アプリ） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `standby-send` | backend（FastAPI） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `standby-receive` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `standby-admin` | 画面（frontend / React） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `project-lab-cast-llm` | Workflow エンジン・Project Lab → Add-on 用 AI ゲートウェイ（ローカル専用） | - | Linux と同じ | 試験が通った | 試験 test_project_lab_cast（40 件） | 2026-12-23 |
 | `llm-addon-ai-runtime` | Add-on 用 AI ゲートウェイ（ローカル専用） → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_addon_runtime_ai（60 件）・test_splash_runtime（11 件） | 2026-12-23 |
 | `llm-direct-local` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） → ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance。内部の直結の宛先） | - | Linux と同じ | 試験が通った | 試験 test_llm_admission（12 件）・test_confidential_local_only（13 件）・test_chat_local（5 件） | 2026-12-23 |
@@ -247,6 +251,10 @@ flowchart LR
 | `nx-team-leader-research-knowledge` | MCP の橋（stdio） → ナレッジ・特許・規格 | - | Linux と同じ | 実際に動かした | 偽の Claude のリーダーが箱の中から、中継ごしに計画を書き、登録資料を調べ、偽の Codex へ仕事を振って待ち、終わりにした。リーダーは作業フォルダへ書けなかった | 2026-12-23 |
 | `nx-team-worktree-merge` | backend（FastAPI） → 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | - | Linux と同じ | 試験が通った | 試験 test_commander_team_t3c（41 件） | 2026-12-23 |
 | `nx-team-assistant-request` | AONEXIS の MCP サーバー → チームの板（teams.json） | - | Linux と同じ | 試験が通った | 試験 test_assistant_nexarch_tasks（8 件） | 2026-12-23 |
+| `nx-team-remote` | backend（FastAPI） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `nx-team-lent` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `nx-team-machines` | 画面（frontend / React） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `nx-team-draft-llm` | Workflow エンジン・Project Lab → LLM ゲートウェイ（/api/v1/llm/v1） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `nx-team-conversation-card` | 画面（frontend / React） → backend（FastAPI） | - | Linux と同じ | 試験が通った | 試験 test_commander_team_summary（7 件） | 2026-12-23 |
 | `nx-team-models` | CLI アカウントのフォルダ（ログインの鍵が入る） → backend（FastAPI） | - | Linux と同じ | 試験が通った | 試験 test_commander_team_t3b（44 件） | 2026-12-23 |
 | `nx-team-role-console` | backend（FastAPI） → Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | - | Linux と同じ | 試験が通った | 試験 test_commander_team_roles_flex（9 件） | 2026-12-23 |

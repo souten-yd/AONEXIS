@@ -208,12 +208,18 @@ def _make_room() -> None:
         if shutil.disk_usage(folder).free > FREE_MARGIN:
             return
         _drop(folder)
-    if shutil.disk_usage(container.root()).free < FREE_MARGIN:
+    if shutil.disk_usage(container.root("prepare")).free < FREE_MARGIN:
         raise Refused("work_prepare", "この機械の空き容量が足りないので、支度を作れません")
 
 
 def sweep() -> None:
-    """30 日使っていない物と、合計が 20 GB を超えた分を、古い順に消す。"""
+    """30 日使っていない物と、合計が 20 GB を超えた分を、内蔵と外付けのそれぞれで、古い順に消す。"""
+    for on in {None, container.drive(False)}:
+        with container.placed(on):
+            _sweep()
+
+
+def _sweep() -> None:
     rows = _rows()
     total = sum(size for _at, size, _folder in rows)
     for at, size, folder in rows:

@@ -183,3 +183,35 @@ for (const [label, width, height] of [["320", 320, 800], ["1280", 1280, 1000]] a
     await noOverflow(page);
   });
 }
+
+for (const width of [320, 1280]) {
+  // 目的: チームを動かす機械の既定を選べ、頼むときに 1 回だけ変えられること。ほかに任せられる機械が無ければ、欄を出さないこと。
+  // 評価: ① 設定に欄が出て、選ぶと PUT が飛ぶ ② 管制室の「頼む」は既定の機械で頼み、1 回だけ変えられる ③ 登録が無ければどちらにも出ない ④ はみ出さない。
+  // 対象: file:frontend/src/features/commander/TeamMachine.tsx, api:PUT /api/v1/commander/settings/team-machine。根拠: docs/remote-teams.md「動かす機械」。
+  test(`チームを動かす機械の既定（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: 900 });
+    await establishSession(page, context);
+    const world = makeWorld();
+    await mockRoom(page, world);
+    await page.goto("/commander?view=team");
+    await expect(page.locator("[data-room-ask]")).toBeVisible();
+    await expect(page.locator("[data-team-machine]")).toHaveCount(0);                 // ③ 今と同じ見た目
+    world.machines = { default: "", here: { ready: true, reason: "", closed_reason: "" }, recommended: "", opencode: true,
+      machines: [{ id: "pc", name: "推論 PC", ready: true, reason: "", closed_reason: "", asleep: true, busy: false }] };
+    await page.reload();
+    await page.locator("[data-nexarch-settings-open]").click();
+    await setting(page, "machine").getByLabel("チームを動かす機械").selectOption("pc");
+    await expect.poll(() => world.calls).toContain("PUT settings/team-machine pc");
+    await noOverflow(page);
+    await page.screenshot({ path: `test-results/team-machine-settings-${width}.png` });
+    await page.locator("[data-settings-back]").click();
+    const ask = page.locator("[data-room-ask]");
+    await expect(ask.getByLabel("動かす機械")).toHaveValue("pc");
+    await noOverflow(page);
+    await page.screenshot({ path: `test-results/team-machine-ask-${width}.png` });
+    await ask.getByLabel("チームリーダーに頼む").fill("入荷の検品の画面を作る");
+    await ask.locator("[data-room-ask-submit]").click();
+    await expect.poll(() => world.calls).toContain("任せた機械 pc");
+  });
+}

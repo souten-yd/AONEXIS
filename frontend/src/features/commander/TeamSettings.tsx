@@ -109,9 +109,11 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
   // 全体の既定と、このチームだけ変えた項目（段 3）。古い backend（overrides が無い）では印を出さない
   const { data: defaults } = useQuery({ queryKey: TEAM_DEFAULT_VALUES_KEY, queryFn: fetchTeamDefaultValues, staleTime: 30_000 });
   const overrides = team.overrides;
+  // ほかの機械で動くチーム: 守りと作業場所の決まりは頼んだときの物で、後から変えられない。手のメンバー・この機械だけの設定も出さない
+  const far = Boolean(team.machine);
   /** 設定の行の下の 1 行: 既定どおり／このチームだけ（既定へ戻す）。次に頼むときから効く項目は、その予告も。 */
   const inherit = (keys: (keyof TeamDefaultValues | "roles")[], text?: (v: TeamDefaultValues) => string): ReactNode => {
-    if (!overrides || !defaults) return null;
+    if (!overrides || !defaults || far) return null;
     const own = keys.filter((k) => overrides.includes(k));
     if (own.length > 0) {
       return (
@@ -157,7 +159,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
         </SettingRow>
       </SettingGroup>
 
-      <SettingGroup id="guard" title="守り">
+      {!far && <SettingGroup id="guard" title="守り">
         <SettingRow id="local_only" inherit={inherit(["local_only"], (v) => onOff(v.local_only))} title="閉じたチーム" help="ローカル LLM 以外の担い手・外部のモデル・Web の調査を使いません。外へ出したくない仕事に。">
           <Switch label="閉じたチーム" checked={Boolean(team.local_only)} disabled={busy}
             onChange={(v) => (v ? void set({ local_only: true }, "閉じたチームにしました（ローカル LLM 以外と Web を使いません）") : setConfirmOpen(true))} />
@@ -183,7 +185,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           <Switch label="git が無い作業場所は git init する" checked={team.git_init !== false} disabled={busy}
             onChange={(v) => void set({ git_init: v }, "git の設定を変えました")} />
         </SettingRow>
-      </SettingGroup>
+      </SettingGroup>}
 
       <SettingGroup id="notify" title="通知">
         <SettingRow id="notify" inherit={inherit(["notify"])} title="このチームの通知" help="質問・完了・止まったときに知らせます。"
@@ -205,7 +207,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           <SettingRow id="roles" inherit={inherit(["roles"])} title="役割（自動の振り分け）" help="仕事の種類ごとに、どの担い手へ振るか。" note={`${(team.roles ?? []).length} 個`}>
             <button type="button" onClick={open.roles} className={editButton}>編集</button>
           </SettingRow>
-          <SettingRow id="members" title="メンバー" help="コンソール・ヘッドレスを手で加えます（役割から自動で呼ぶなら不要）。" note={manual ? `${manual} 人` : "手動のメンバーなし"}>
+          {!far && <><SettingRow id="members" title="メンバー" help="コンソール・ヘッドレスを手で加えます（役割から自動で呼ぶなら不要）。" note={manual ? `${manual} 人` : "手動のメンバーなし"}>
             <button type="button" onClick={open.members} className={editButton}>選ぶ</button>
           </SettingRow>
           <SettingRow id="runpod" title="RunPod の API サーバー" help="GPU を使う間だけ起こして担い手にします。使われなくなると止めます。"
@@ -218,7 +220,7 @@ export function TeamSettings({ team, expert, onChanged, open, onClosed }: {
           <SettingRow id="reset_before_dispatch" title="送る前に会話をリセット" help="コンソールの担い手へ仕事を送る前に、前の会話を消します。">
             <Switch label="送る前に会話をリセット" checked={team.reset_before_dispatch !== false} disabled={busy}
               onChange={(v) => void set({ reset_before_dispatch: v }, v ? "送る前に会話をリセットします" : "送る前の会話のリセットをやめました")} />
-          </SettingRow>
+          </SettingRow></>}
         </SettingGroup>
 
         <SettingGroup id="limits" title="上限と並列" hint="エキスパート">

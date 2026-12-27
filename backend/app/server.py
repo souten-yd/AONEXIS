@@ -15,6 +15,7 @@ from uvicorn.config import LOGGING_CONFIG
 from app.config import get_config
 from app.platforms import host as platform_host
 from app.maintenance import memory_guard, signal_origin
+from app.standby import swap
 
 # 停止の合図を受けてから、残っている接続を切って落ちるまでの上限（秒）。
 #
@@ -47,6 +48,7 @@ def main() -> None:
     # かった thread に配送されて素通りする。
     signal_origin.install()
     platform_host.extend_path()      # Mac の常駐から Homebrew の道具（tmux など）を見えるようにする
+    swap.at_startup()                # 控えとの入れ替えの途中なら、DB を開く前に、決まった方へ最後まで進める
     cfg = get_config()
     host = os.environ.get("CONTROL_DECK_HOST") or cfg.server.host
     port = int(os.environ.get("CONTROL_DECK_PORT") or cfg.server.port)

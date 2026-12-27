@@ -31,7 +31,7 @@ const room = (state: string, extra: Json = {}): Json => ({
   request: "", started_at: 0, finished_at: 0, tokens: 0, cost_usd: 0, ...extra,
 });
 
-export interface RoomWorld { full: Json[]; rooms: Record<string, Json>; calls: string[]; defaults: Json }
+export interface RoomWorld { full: Json[]; rooms: Record<string, Json>; calls: string[]; defaults: Json; machines?: Json }
 /** チームの設定の組み込みの既定（backend の team_defaults.BUILTIN と同じ）。 */
 export const BUILTIN: Json = {
   autonomy: "high", web_research: true, auto_resume: true, notify: true, local_only: false, git_init: true,
@@ -148,6 +148,15 @@ export async function mockRoom(page: Page, world: RoomWorld, options: { money?: 
       }
       return route.fulfill({ json: { ...view(), reached } });
     }
+    if (path === "team-machines") {
+      return route.fulfill({ json: world.machines ?? { default: "", here: { ready: true, reason: "", closed_reason: "" }, machines: [], recommended: "", opencode: true } });
+    }
+    if (path === "settings/team-machine") {
+      const { machine } = request.postDataJSON() as { machine: string };
+      world.calls.push(`PUT ${path} ${machine}`);
+      world.machines = { ...world.machines, default: machine, recommended: machine };
+      return route.fulfill({ json: {} });
+    }
     if (path === "model-choices") return route.fulfill({ json: { note: "", choices: [] } });
     if (path === "settings") return route.fulfill({ json: { resume_message: "", default_resume_message: "", default_leader: null, default_roles: [], team_root: "/data1tb/CodeDEV", auto_restore: true } });
     if (method === "PUT" && /^teams\/[^/]+(\/notify)?$/.test(path)) {
@@ -197,6 +206,8 @@ export async function mockRoom(page: Page, world: RoomWorld, options: { money?: 
         return route.fulfill({ json: team });
       }
       if (path === "teams/auto") {
+        const machine = (request.postDataJSON() as Json).machine;
+        if (machine) world.calls.push(`任せた機械 ${machine}`);
         const made = base("t0cc00001", "入荷の検品の画面", { leader_run: { status: "running", endpoint: "Claude Code", n: 1, started_at: Math.floor(Date.now() / 1000) },
           requests: [{ at: T0, text: (request.postDataJSON() as Json).goal }] });
         world.full.push(made);

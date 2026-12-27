@@ -26,6 +26,8 @@
 - `spread=one`: 1 台を選んで全部そこで。`many`: 分けられる仕事を候補の全部へ。`auto`: 仕事が 2 つ以上あり、送る手間より並べる得が大きいときだけ並べる。
 - `wake`: 寝ている機械を起こして使ってよいか（既定はよい）。
 - `addon:<id>`・`llm` は、それぞれの今の設定が正本。placement は読み書きの窓口で、写しを持たない。
+- `llm` の自動: 1 つの依頼は分けられないので、**依頼ごと**に分ける（`models_mgmt/auto_spread.py`）。この機械のモデルが読み込み済みで空いていればこの機械。埋まっているか、まだ読み込んでいなければ、起きている手元の機械の読み込み済みのモデルへ（寝ている機械は起こさない）。会話や作業の続きは同じ機械へ送り、読み込んだ文脈を捨てない。`spread: one` なら、この機械だけで順番を待つ。名指し・用途ごとの割り当て・機械を決めたときは、これまでどおりその決まりだけに従う。
+- 試験・確認のコマンド（`check`）の機械は、チームごとではなく、この設定 1 つに従う。自動で配るのは `.controldeck/work.json` のあるプロジェクトだけ。コマンドは別々の写しで動くので、前のコマンドが作ったファイルは見えない。
 
 ### 機械の姿（`placement/machines.py`）
 `{id, name, here, os: "linux"|"mac", arch, awake, wakeable, wake_s, cores, load, memory_free_gb, memory_total_gb, slots: {total, busy}, tools: {python: "3.12.x", node: "26.x", …}, allows: {work, teams, addons: […]}, hand, reason}`
@@ -66,6 +68,7 @@
 "prepare": [ {"command": "npm ci", "cwd": "frontend", "key": ["frontend/package-lock.json"], "keep": ["frontend/node_modules"], "network": "packages", "timeout": 900} ]
 ```
 - 覚えの鍵 = sha256（command・cwd・env・keep・network・`key` のファイルの中身・元のリポジトリの場所・os・arch・tools の版）。同じなら作り直さず、`keep` を Mac は APFS の clone、Linux は読み取り専用に書き込みを重ねて見せる。
+- 箱の写しと支度は、受け取り箱の設定で選んだ外付けに置く（書き換えが多く、作り直せるため）。守る資料・外付けが見えない・リンクを置けない形式（exFAT など）のときは内蔵。送られてきた作業場所と結果は、いつも内蔵。
 - 覚えは機械ごとに 20 GB・30 日まで、古い順に消す。同じ鍵を同時に作らない（後から来た仕事は待つ）。
 - 支度と仕事の決まりは、プロジェクトの `.controldeck/work.json` に置ける:
 ```
@@ -108,8 +111,8 @@ async def run(project: Path, units: list[Unit], *, prepare=(), kind="run", machi
 
 ### 入口
 - `./deck.sh work machines` / `./deck.sh work run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…]` / `./deck.sh work run -- <コマンド>`。端末の Claude Code・Codex からも使える。結果は 1 行ずつ、最後に落ちた物の終わりの行。終了コードは、全部通れば 0。
-- エージェントの道具 `work_run`・`work_status`（会話・Nexarch のリーダー）。
-- Nexarch の確認のコマンド: チームの「試験をする機械」の選び。種類 `check` の配り方に従う。
+- エージェントの道具 `work_run`・`work_status`（会話・Nexarch のリーダー）。`work_run` の引数は `commands`（コマンドの並び）か `jobs`（`work.json` の仕事の名前）のどちらかと、`cwd`・`on`・`spread`・`timeout`・`changes`（変えたファイルを受け取るか）。
+- Nexarch の確認のコマンド: チームの「試験をする機械」の選び。種類 `check` の配り方に従う。自動のとき、ほかの機械で道具や部品が足りずに動かせなかった確認は、この機械で動かし直す。
 - ワークフローのノード「コマンドを機械で動かす」（`work.run`）。
 - 会話・管制室・Jobs には、今と同じ Job として出る（機械の名前と、終わった数/全部の数）。
 

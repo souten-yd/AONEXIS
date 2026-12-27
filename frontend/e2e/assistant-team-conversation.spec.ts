@@ -41,7 +41,7 @@ const STOPPED = { ...base, id: "t0000000f", name: "夜の集計", created_at: 4,
   state: "attention", leader_status: "failed", attention: [{ kind: "stopped", status: "failed", text: "担い手が全部上限です" }] }) };
 const OTHER = { ...DONE, id: "t0000000d", name: "別の会話", room: { ...DONE.room, conversation_id: "zz" } };
 
-async function openAssistant(page: Page, opts: { codeTeam?: boolean } = {}) {
+async function openAssistant(page: Page, opts: { codeTeam?: boolean; machines?: Record<string, unknown>; teams?: Record<string, unknown>[]; plain?: boolean } = {}) {
   const calls: { url: string; body: unknown }[] = [];
   const sent: string[] = [];
   await page.route(/\/api\/v1\/meta$/, async (route) => {
@@ -53,7 +53,8 @@ async function openAssistant(page: Page, opts: { codeTeam?: boolean } = {}) {
   await page.route(/\/api\/v1\/opencode\/workspaces$/, (route) => route.fulfill({ json: { workspaces: [{
     name: NAME, source: "controldeck", source_label: "AONEXIS 本体", origin: "", branch: `sandbox/${NAME}`,
     dirty: false, unpushed: 0, created_at: 1, last_used: Date.now() / 1000 - 60, repo_path: REPO }] } }));
-  await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: { root: "/CodeDEV", projects: [] } }));
+  await page.route(/\/api\/v1\/opencode\/projects$/, (route) => route.fulfill({ json: {
+    root: "/CodeDEV", projects: opts.plain ? [{ name: "zaiko", path: "/CodeDEV/zaiko", git: true }] : [] } }));
   await page.route(/\/api\/v1\/chat\/opencode\/permission-mode$/, (route) => route.fulfill({ json: { mode: "auto" } }));
   await page.route(/\/api\/v1\/chat\/conversations\/tc1\/messages$/, (route) => {
     if (route.request().method() === "POST") {
@@ -62,7 +63,7 @@ async function openAssistant(page: Page, opts: { codeTeam?: boolean } = {}) {
     }
     return route.fulfill({ json: {
       conversation: { id: "tc1", title: "チームに頼む", code_team: opts.codeTeam ?? false },
-      messages: [msg("u1", "user", "ログインを作りたい"), msg("a1", "assistant", "依頼書の下書きを作りました。", { mode: "code", project_path: REPO, agent: "build" })],
+      messages: [msg("u1", "user", "ログインを作りたい"), msg("a1", "assistant", "依頼書の下書きを作りました。", opts.plain ? { mode: "chat" } : { mode: "code", project_path: REPO, agent: "build" })],
     } });
   });
   await page.route(/\/api\/v1\/chat\/conversations\/tc1\/send$/, (route) => {
@@ -71,7 +72,9 @@ async function openAssistant(page: Page, opts: { codeTeam?: boolean } = {}) {
   });
   await page.route(/\/api\/v1\/chat\/conversations\/tc1\/queue$/, (route) =>
     route.fulfill({ json: { items: [], generating_message_id: null, held: false } }));
-  const board = { teams: [DRAFT, RUNNING, DONE, STUCK, STOPPED, OTHER] as Record<string, unknown>[] };
+  await page.route(/\/api\/v1\/commander\/team-machines$/, (route) => route.fulfill({ json: opts.machines ?? {
+    default: "", here: { ready: true, reason: "", closed_reason: "" }, machines: [], recommended: "", opencode: true } }));
+  const board = { teams: opts.teams ?? [DRAFT, RUNNING, DONE, STUCK, STOPPED, OTHER] as Record<string, unknown>[] };
   await page.route(/\/api\/v1\/commander\/teams\?summary=true$/, (route) => route.fulfill({ json: board }));
   await page.route(/\/api\/v1\/commander\/teams\/attention$/, (route) => route.fulfill({ json: {
     teams: 2, items: [{ team_id: "t0000000b", name: "検索を速くする", kind: "question", count: 1, conversation_id: "tc1" },
@@ -81,7 +84,7 @@ async function openAssistant(page: Page, opts: { codeTeam?: boolean } = {}) {
     calls.push({ url: `conversation:${route.request().method()}`, body: route.request().postDataJSON() });
     return route.fulfill({ json: { id: "tc1", title: "チームに頼む", code_team: true } });
   });
-  await page.route(/\/api\/v1\/commander\/teams\/t\w+\/(draft\/start|draft|questions\/q1\/answer|leader\/land|leader\/resume|close|tasks\/\d+\/(redo|drop))$/, (route) => {
+  await page.route(/\/api\/v1\/commander\/teams\/t\w+\/(draft\/start|draft|questions\/q1\/answer|leader\/land|leader\/resume|leader\/run|leader\/note|close|tasks\/\d+\/(redo|drop))$/, (route) => {
     calls.push({ url: route.request().url().replace(/^.*\/teams\//, ""), body: route.request().postDataJSON() });
     return route.fulfill({ json: { ok: true } });
   });
@@ -268,3 +271,104 @@ test("会話を開いている間の新しい質問で知らせて札を開く�
   await expect(card.locator("[data-conversation-team-body]")).toBeVisible();
   await expect(card).toContainText("索引はどれにしますか");
 });
+
+// ---- ほかの機械（推論 PC）で動くチーム ----
+const PC = { id: "pc", name: "推論 PC", ready: true, reason: "", closed_reason: "ローカル LLM のチームリーダーがいません", asleep: true, busy: false };
+/** この機械にはチームリーダーになれる CLI が無い（全体が隔離の中で動く Mac）。 */
+const MACHINES = { default: "", here: { ready: false, reason: "チームリーダーになれる CLI がありません", closed_reason: "チームリーダーになれる CLI がありません" },
+  machines: [PC, { ...PC, id: "far", name: "借りた機械", ready: false, reason: "手元の機械として扱われていないため、作業場所を渡せません", closed_reason: "手元の機械ではありません" }],
+  recommended: "pc", opencode: false };
+const remote = (extra: Record<string, unknown>) => ({ machine: "pc", name: "推論 PC", step: "running", uncommitted: false, left_out: [], problem: "", seen: Date.now() / 1000,
+  closed: false, lost: "", ...extra });
+
+for (const width of [320, 1280]) {
+  // 目的: 下書きを、選んだ機械へ任せられること。任せた後の段（送っている量・つながらない・受け取れない変更）が、会話のカードで分かること。
+  // 評価: 使えない機械は理由つきで選べない。おすすめの機械が選ばれていて、そのまま任せると machine が付く。OpenCode の無い機械では、伝言・続きの依頼を
+  //       会話の LLM を通さずカードから直接送る。横にはみ出さない。
+  // 対象: file:frontend/src/features/workflows/ConversationTeams.tsx, file:frontend/src/features/commander/TeamMachine.tsx。根拠: docs/remote-teams.md。
+  test(`ほかの機械へ任せたチームのカード（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E 資格情報がありません");
+    await page.setViewportSize({ width, height: 900 });
+    await establishSession(page, context);
+    const sending = { ...RUNNING, room: { ...RUNNING.room, attention: [], state: "running", progress: { done: 0, total: 0 } },
+      machine: "pc", remote: remote({ step: "sending", said: "資料を送っています", done: 12_000_000, total: 40_000_000 }) };
+    const lost = { ...sending, id: "t0000000g", name: "切れたチーム", remote: remote({ lost: "応答がありません", seen: Date.now() / 1000 - 300 }) };
+    const landed = { ...DONE, machine: "pc", remote: remote({ uncommitted: true, left_out: [".env", "models/big.bin"], problem: "変更を受け取れませんでした: submodule が含まれています" }) };
+    const back = { ...DRAFT, room: { ...DRAFT.room, draft_error: "推論 PC の Claude にログインしていません", draft_machine: "pc" } };
+    const { calls } = await openAssistant(page, { codeTeam: true, machines: MACHINES, teams: [back, sending, lost, landed] });
+    const card = (id: string) => page.locator(`[data-conversation-team="${id}"]`);
+    await expect(card("t0000000a").locator("[data-team-quick-start]")).toHaveText("この内容で任せる（推論 PC）");
+    await expect(card("t0000000a").locator("[data-team-last]")).toHaveText("推論 PC の Claude にログインしていません");
+    await expect(card("t0000000b").locator("[data-team-last]")).toHaveText("推論 PC: 資料を送っています 12/40 MB");
+    await expect(card("t0000000g").locator("[data-team-chip]")).toHaveText("つながりません");
+    await expect(card("t0000000g").locator("[data-team-last]")).toHaveText("推論 PC とつながりません（最後に見たのは 5 分前）");
+
+    const draft = card("t0000000a");
+    await draft.locator("[data-conversation-team-toggle]").click();
+    const select = draft.getByLabel("動かす機械");
+    await expect(select).toHaveValue("pc");
+    await expect(select.locator('option[value=""]')).toBeDisabled();
+    await expect(select.locator('option[value="far"]')).toBeDisabled();
+    await expect(draft.locator("[data-team-machine-problem]")).toHaveCount(2);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    const right = await page.locator("[data-conversation-team]").evaluateAll((els) => Math.max(...els.map((e) => e.getBoundingClientRect().right)));
+    expect(right).toBeLessThanOrEqual(width);                                          // 親が隠すので、はみ出しは札の右端で見る
+    await page.screenshot({ path: `test-results/team-remote-draft-${width}.png` });
+    await draft.locator("[data-team-draft-start]").click();
+    await expect.poll(() => calls.find((c) => c.url.endsWith("draft/start"))?.body).toEqual({ text: "", machine: "pc" });
+    await draft.locator("[data-conversation-team-toggle]").click();
+
+    const done = card("t0000000c");
+    await done.locator("[data-conversation-team-toggle]").click();
+    await expect(done.locator("[data-team-remote]")).toContainText("推論 PC で動かしました");
+    await expect(done.locator("[data-team-remote-problem]")).toContainText("submodule");
+    await expect(done.locator("[data-team-remote]")).toContainText("渡していない物: .env・models/big.bin");
+    await expect(done.locator("[data-team-more]")).toHaveCount(0);
+    await done.locator("[data-team-tell]").click();
+    await done.getByLabel("直してほしいこと").fill("余白を広げて");
+    await page.screenshot({ path: `test-results/team-remote-done-${width}.png` });
+    await done.getByRole("button", { name: "頼む", exact: true }).click();
+    await expect.poll(() => calls.find((c) => c.url.endsWith("leader/run"))?.body).toEqual({ goal: "余白を広げて" });
+    await done.locator("[data-conversation-team-toggle]").click();
+    const cut = card("t0000000g");
+    await cut.locator("[data-conversation-team-toggle]").click();
+    await cut.locator("[data-team-tell]").click();
+    await cut.getByLabel("チームリーダーに伝える").fill("急がなくてよい");
+    await cut.getByRole("button", { name: "伝える", exact: true }).last().click();
+    await expect.poll(() => calls.find((c) => c.url.endsWith("leader/note"))?.body).toEqual({ text: "急がなくてよい" });
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/team-remote-lost-${width}.png` });
+  });
+
+  // 目的: OpenCode を動かせない機械でも、＋の Nexarch を入れて作業場所を選び、依頼書の下書きを頼めること。
+  // 評価: 送る発言は mode が chat のまま code_team と作業場所が付く（行き先の判定は挟まない）。作業場所が無ければ送らずに案内する。
+  // 対象: file:frontend/src/features/workflows/AssistantChat.tsx, api:GET /api/v1/commander/team-machines。根拠: 司令塔では OpenCode 用の箱を作れない（docs/remote-teams.md）。
+  test(`OpenCode の動かない機械で AI チームに頼む（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E 資格情報がありません");
+    await page.setViewportSize({ width, height: 900 });
+    await establishSession(page, context);
+    const bodies: Record<string, unknown>[] = [];
+    let routed = 0;
+    page.on("request", (req) => {
+      if (/\/chat\/conversations\/tc1\/send$/.test(req.url())) bodies.push(req.postDataJSON() as Record<string, unknown>);
+      if (/\/chat\/route$/.test(req.url())) routed += 1;
+    });
+    await openAssistant(page, { machines: MACHINES, teams: [], plain: true });
+    await page.getByRole("button", { name: "添付・機能・権限" }).click();
+    await page.locator('[data-plus-toggle="nexarch"]').click();
+    await expect(page.locator('[data-composer-pill="nexarch"]')).toBeVisible();
+    const place = page.getByLabel("チームの作業場所（プロジェクト）");
+    await expect(place).toBeVisible();
+    await expect(place.locator("option", { hasText: "作業場" })).toHaveCount(0);        // 箱の作業場は、この機械では使えない
+    await page.locator("textarea").last().fill("一覧に色を付けたい");
+    await page.locator("textarea").last().press("Enter");
+    await expect(page.getByText("作業場所（プロジェクト）を、入力欄の上で選んでから")).toBeVisible();
+    expect(bodies).toHaveLength(0);
+    await place.selectOption("zaiko");
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/team-draft-by-chat-${width}.png` });
+    await page.locator("textarea").last().press("Enter");
+    await expect.poll(() => bodies.at(-1)).toMatchObject({ mode: "chat", code_team: true, code_project: "zaiko", code_project_path: "" });
+    expect(routed).toBe(0);
+  });
+}

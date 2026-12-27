@@ -172,7 +172,7 @@ function Settings() {
             onChange={(next) => { if (next === "project") setChoosing(true); else save.mutate({ place: next }); }} />
           {place === "project" && <ProjectSelect value={data.project_id} onChange={(id) => id && save.mutate({ place: "project", project_id: id })} />}
         </SettingRow>
-        <SettingRow label="一時フォルダの場所" htmlFor="inbox-drive" hint={<>外付けにすると、本体の SSD への書き込みが減ります。守る資料の物は、いつも内蔵に置きます。{data.drive_note}</>}>
+        <SettingRow label="一時フォルダの場所" htmlFor="inbox-drive" hint={<>外付けにすると、本体の SSD への書き込みが減ります。この機械で動かす試験やコマンドの作業場所も、ここに置きます。守る資料の物は、いつも内蔵です。{data.drive_note}</>}>
           <select id="inbox-drive" value={data.external} disabled={save.isPending} onChange={(event) => save.mutate({ external: event.target.value })} className={settingsSelectClass}>
             <option value="">内蔵</option>
             {data.drives.map((drive) => <option key={drive.path} value={drive.path}>外付け: {drive.name}{drive.free !== null && `（空き ${formatBytes(drive.free)}）`}</option>)}

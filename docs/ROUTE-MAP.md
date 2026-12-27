@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 230 本、ノード: 59 個
+- ルート: 237 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1628 件: 合格 1628・既知の不合格 0・新しい不合格 0
+- 検査 1703 件: 合格 1703・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 35 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 614 | 0 | 0 |
+| `guard` | 646 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
 | `macos` | 61 | 0 | 0 |
 | `mcp_tool_exists` | 73 | 0 | 0 |
 | `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 771 | 0 | 0 |
+| `owner_exists` | 814 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -45,7 +45,7 @@
 
 ## 領域ごとのルート
 
-### 利用者・画面・API（34 本）
+### 利用者・画面・API（37 本）
 
 ```mermaid
 flowchart LR
@@ -96,6 +96,9 @@ flowchart LR
   inference_nodes -->|"addon-lending (gateway)"| addons
   inference_nodes -->|"work-lend (gateway)"| backend
   frontend -->|"addon-lending-admin (api)"| addons
+  backend -->|"standby-send (egress)"| inference_nodes
+  inference_nodes -->|"standby-receive (gateway)"| backend
+  frontend -->|"standby-admin (api)"| backend
   workflows -->|"project-lab-cast-llm (api)"| ai_gateway
   test_harness -->|"dev-test-ledger-read (file)"| backend
   frontend -->|"sys-server-mode (subprocess)"| host_systemd
@@ -134,6 +137,9 @@ flowchart LR
 | `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | Add-on（外部アプリ） | gateway | Add-on をほかの機械へ貸す: 許可した別の AONEXIS が、この機械の Add-on の目録・schema を読み、資料を小分けで送り、実行を頼み、様子と成果物を受け取る（/llm/v1/lend/…。約束は docs/addon-lending.md） | `auth` `approval` `audit` `path_check` `no_secrets` `local_only` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/models_mgmt/gateway.py` | ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Lend。ハッシュだけ保存・compare_digest）が要る。使えるのは管理者が貸すと決めた Add-on だけで、許可した管理者のいまの権限で動く（無効になれば止まる）。実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない） |
 | `work-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | gateway | ほかの機械からコマンドの実行を任される: 許可した別の AONEXIS が、作業場所の姿を束で送り、仕事を頼み、様子・記録・差分・できた物を受け取る（/llm/v1/lend/work…。約束は docs/distributed-work.md） | `auth` `approval` `audit` `path_check` `no_secrets` | `backend/app/work/lent_router.py`<br>`backend/app/work/lent.py`<br>`backend/app/addons/lending.py`<br>`backend/app/commander/team_bundle.py`<br>`backend/app/placement/machines.py` | 鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「コマンドの実行」（work。既定は切）を選んだ相手だけ。束は確かめてから、相手・プロジェクトごとの控え（data/work/lent。0700）へ入れる。同時に動かす数は、この機械が自分の空きから決める。結果は受け取りの知らせか 3 日、作業場所は使われなくなって 7 日で消す。許可を切ると、動いている仕事を止め、控えも消す。監査は work.lend.run（コマンドと出力は残さない） |
 | `addon-lending-admin` | 画面（frontend / React） | Add-on（外部アプリ） | api | ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）を許可・変更・取り消す | `auth` `approval` `audit` `no_secrets` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py` | settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ |
+| `standby-send` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | 控え（ミラー）へ写す・表に戻す: 司令塔が、会話・知識・Workflow・Project Lab の写しを控えの AONEXIS へ送り、戻すときは中身を取りに行く（{ノードの base_url}/lend/standby/…。約束は docs/design-standby.md） | `approval` `audit` `ssrf_guard` `no_secrets` `path_check` | `backend/app/standby/link.py`<br>`backend/app/standby/snapshot.py`<br>`backend/app/standby/manifest.py`<br>`backend/app/standby/swap.py`<br>`backend/app/standby/restart.py`<br>`backend/app/addons/remote.py`<br>`backend/app/models_mgmt/nodes.py` | 向きはいつも司令塔から。相手の人が 6 桁の番号を見くらべて許可した 1 台だけへ、手元の機械（nodes.is_hand）で、暗号化した道（証明書のピン留め・VPN・この機械の中）のときだけ送る。写す物の一覧は standby/manifest.py の 1 か所で、Add-on の記録・つないだ機械・許可は写さない。復号の鍵は写しと別に 1 回だけ送り、ログ・監査・画面に出さない。DB は一貫した写しを作り、1 MiB ずつの SHA-256 で変わった塊だけを 4 MiB ずつ送る。版が違う間は写さない。控えを決めていなければ何も動かない |
+| `standby-receive` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | gateway | 控え（ミラー）の側: 許可した司令塔から写しを受け取り、2 世代を data/standby に置く。戻すときは書き込みを止めて中身を渡す（/llm/v1/lend/standby/…） | `auth` `approval` `audit` `path_check` `no_secrets` | `backend/app/standby/router.py`<br>`backend/app/standby/peer.py`<br>`backend/app/standby/incoming.py`<br>`backend/app/standby/snapshot.py`<br>`backend/app/standby/role.py`<br>`backend/app/security/permits.py`<br>`backend/app/models_mgmt/gateway.py` | ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Standby。ハッシュだけ保存・compare_digest）が要る。許可した管理者が無効になれば止まる。届いた道は写す物の一覧に当たる物だけで、外へ出る道は断る。全部の SHA-256 と quick_check が合うまで「使える写し」にしない。受け取った鍵は data/standby/peer.key（0600）に置き、交代まで使わない。書き込みを止めた回の印が途中で切れていたら、表を渡さない |
+| `standby-admin` | 画面（frontend / React） | backend（FastAPI） | api | 控えと交代の設定（Settings の「別の機械」→「控えと交代」）。控えを決める・許可する・写す時の決まり・いま写す・こちらを表にする・表に戻す・取り残された会話の取り込み・退けたデータの削除（/api/v1/standby） | `auth` `approval` `audit` `no_secrets` | `backend/app/standby/router.py`<br>`backend/app/standby/peer.py`<br>`backend/app/standby/link.py`<br>`backend/app/standby/leftover.py`<br>`backend/app/standby/swap.py`<br>`backend/app/standby/restart.py` | settings.manage だけ（画面の上の知らせ /standby/banner はログインした人）。交代は人が押す。入れ替えは次の起動の最初に行い、どこで止まっても元のままか全部かの 1 つに決まる。元のデータは人が消すまで残す。取り込みは自分の会話だけで、上書きしない |
 | `project-lab-cast-llm` | Workflow エンジン・Project Lab | Add-on 用 AI ゲートウェイ（ローカル専用） | api | Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る | `local_only` `loopback` `audit` | `backend/app/project_lab/cast_exec.py`<br>`backend/app/project_lab/cast_flow.py` | text.generate は ai_gateway.resolve_ai_target → require_local_target → ai._complete_with_host_admission（local_only=True）。VLM は knowledge/pdf_ingest.vlm_ask の 1 口。クラウド・Claude へは出ない。LLM が使えないときは規則の文へ戻る（画面に「規則」と出る）。使ったモデル名は state.json に残す |
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、AONEXIS 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
@@ -377,7 +383,7 @@ flowchart LR
 | `mcp-addon-tools` | AONEXIS の MCP サーバー | Add-on（外部アプリ） | mcp | Add-on が宣言した道具（動的）。名前は Add-on ごと | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py` |  |
 | `skills-serve-mcp` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AONEXIS の MCP サーバー | mcp | 箱の外の CLI（Gemini・Grok など）へ、MCP の道具 skill_list・skill_load・skill_read で同じ 3 段を出す（段 6。範囲に mcp があるスキルだけ。相手のモデルが分からないのでクラウド扱い） | `auth` `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/addons/agent_mcp.py` | 台本は出さない・手元のフォルダのスキルは出さない・本文は守る資料の関所を通す（assistant と同じ skills/serve.py）。監査 skill.use |
 
-### Nexarch（AI Commander・チーム）（42 本）
+### Nexarch（AI Commander・チーム）（46 本）
 
 ```mermaid
 flowchart LR
@@ -395,6 +401,9 @@ flowchart LR
   board["チームの板（teams.json）"]
   web["公開インターネット（Web・学術・フォーラム）"]
   knowledge["ナレッジ・特許・規格"]
+  inference_nodes["推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"]
+  workflows["Workflow エンジン・Project Lab"]
+  gateway["LLM ゲートウェイ（/api/v1/llm/v1）"]
   cli_accounts["CLI アカウントのフォルダ（ログインの鍵が入る）"]
   codedev["CodeDEV（作業場所の置き場。Project Lab・OpenCode・Nexarch が共有）"]
   terminal["Terminal（tmux・PTY）"]
@@ -428,6 +437,10 @@ flowchart LR
   backend -->|"nx-team-box-outputs (file)"| workdir
   backend -->|"nx-team-box-inputs (file)"| workdir
   mcp -->|"nx-team-assistant-request (mcp)"| board
+  backend -->|"nx-team-remote (egress)"| inference_nodes
+  inference_nodes -->|"nx-team-lent (gateway)"| backend
+  frontend -->|"nx-team-machines (api)"| backend
+  workflows -->|"nx-team-draft-llm (gateway)"| gateway
   frontend -->|"nx-team-conversation-card (api)"| backend
   cli_accounts -->|"nx-team-models (file)"| backend
   backend -->|"nx-team-role-console (tmux)"| console
@@ -474,6 +487,10 @@ flowchart LR
 | `nx-team-box-outputs` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | file | チームに結び付く全部の箱（書く役・review・explore・リーダー）の HOME にだけできた成果物（Codex の generated_images と担い手が明示した出力のフォルダ）を、箱を消す前にチームの保管（data/ai-commander/team-outputs/<チーム id>/）へ写す。保管は後の担い手の箱へ /team-outputs として読むだけで見せ（書ける役でも書けない）、結果に一覧を載せる（blocked でも summary に道と一覧）。Project Lab のチームの画面から一覧と取り出し（GET /project-lab/projects/{id}/team/output） | `path_check` `no_secrets` | `backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/sandbox.py`<br>`backend/app/commander/team_runner.py`<br>`backend/app/commander/teams.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/project_lab/team_view.py` | 写すのは成果物の場所だけ（ログインの写し・HOME の他は写さない・明示のフォルダは絶対パス・..・ログインや鍵の置き場を拒む）・シンボリックリンクは写さない・上限つき（512MB・500 件）・箱への見せ方は読み取り専用の bind・取り出しは保管の一覧にあるファイルだけ・チームを消すとき保管も消す |
 | `nx-team-box-inputs` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | file | 司令塔の依頼（nexarch_team_request）の inputs（ホスト上のファイル・フォルダの絶対パス）を、チームの保管（data/ai-commander/team-inputs/<チーム id>/）へ読み取り専用で写し、全部の担い手・リーダーの箱へ /team-inputs として読むだけで見せる（作業場所・worktree には置かない＝Git に入らない）。依頼文に一覧を足す。許す場所は作業場所の許可の範囲と data の chat-uploads・addon-outputs・team-outputs・knowledge/blobs だけ | `auth` `path_check` `no_secrets` | `backend/app/commander/team_attachments.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/addons/agent_mcp.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py` | 鍵・.ssh・.config・秘密の置き場（files の拒否の表・cli_box の守る場所）と data のその他は断る・リンクはたどらず写さない・鍵の名前の実体と .git は写さない・上限 200MB・1000 ファイル・20 件。守る資料（knowledge の原本のうち intake の方針が protected）は local_only のチーム（ローカル LLM だけ）にだけ渡す・分からない原本は守る側・local_only は添付後に外せない。区分の無い私物は通る。箱への見せ方は読み取り専用の bind・チームを消すとき保管も消す |
 | `nx-team-assistant-request` | AONEXIS の MCP サーバー | チームの板（teams.json） | mcp | AI アシスタントの会話の OpenCode から、その作業場所で依頼書の下書きのチームを作る（走らせない・利用者が会話のカードで確かめて始める）・状態・結果と 1 ファイルの差分・伝言/質問への回答/終わったチームへの追加の依頼（CT1・2026-11-29） | `auth` `path_check` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/project_lab/team_view.py`<br>`backend/app/commander/team_actions.py`<br>`backend/app/commander/team_roles.py`<br>`backend/app/commander/teams.py`<br>`backend/app/commander/team_summary.py` | 保存先は会話の作業場所そのまま（新しいフォルダを作らない）。チームに会話の番号（origin）を残す（鍵の実行 → 発言の job_id → 会話）。この利用者が作ったチームだけ。回答と追加の依頼は利用者が会話でそう言ったときだけ（道具の説明）。仕事ごとの操作（やり直し・取り下げ・確認の直し・担い手を替える・止める）は nexarch_team_task が既存の処理を呼ぶ。取り込み・チームを閉じるは nexarch_team_finish: confirmed_by_user なしでは内容を返すだけで何も変えない。状態を変える道具は監査に残る。設定（2026-12-20）: nexarch_team_settings（自走度・並列と上限・通知・local_only・data_class など・リーダーのモデル・メンバー）と nexarch_team_roles（役割の担い手）は画面と同じ関数（teams.update_team・set_leader・set_members・team_roles.change_roles）を呼び、会話の鍵は confirmed_by_user の 2 段（無ければ検証して「今の値→新しい値」を返すだけ）。守りの検査（OpenCode をリーダーにしない・守る資料を付けたチームの local_only・RunPod の区分・読むだけの役を書ける役にしない）は同じ関数が効く。チームの担い手の鍵は 404。runpod の費用の設定は画面だけ。会話の LLM へは、その会話のチームの待っている件数と種類（team_summary.conversation_brief・attention の 5 種だけ）を回ごとに差す。司令塔の鍵だけ: 依頼の roles（役ごとの担い手の上書き）・確認なしの設定と役割の変更 |
+| `nx-team-remote` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | この機械の会話で作った依頼書を、ほかの機械（登録したノード）の Nexarch に任せる: 作業場所の今の姿の束と添えた資料を送り、様子・質問・変更の束・成果物を受け取る（約束は docs/remote-teams.md） | `approval` `audit` `local_only` `confidential` `ssrf_guard` `no_secrets` `path_check` | `backend/app/commander/remote_teams.py`<br>`backend/app/commander/team_machines.py`<br>`backend/app/commander/team_bundle.py`<br>`backend/app/commander/team_attachments.py`<br>`backend/app/commander/team_copy.py`<br>`backend/app/commander/router.py`<br>`backend/app/addons/remote.py`<br>`backend/app/addons/remote_run.py`<br>`backend/app/models_mgmt/nodes.py`<br>`backend/app/models_mgmt/node_wake.py` | 送り先は、利用者が登録し、相手がチームを任せる許可（teams）をした手元の機械（nodes.is_hand）だけ。宛先は {ノードの base_url}/lend/… で、通信は addon-borrow と同じ Link。押すまで何も送らない。鍵・設定・秘密の置き場と守る資料があれば、名前を出して始めない（team_attachments と同じ判定）。守る会話のチームは local_only で頼む。利用者のブランチ・index・作業中のファイル・stash は変えない。受け取る束は信じない: 大きさの上限・verify・fsck・決まった 1 つの ref（nexarch/<チーム>）だけ・.git という名前・外を指すリンク・submodule は断る・フックと持ち込まれた設定は使わない。元のブランチへの取り込みは、この機械の team_git.land |
+| `nx-team-lent` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | gateway | ほかの機械から Nexarch のチームを受ける: 許可した別の AONEXIS が、選べる担い手を読み、束を送ってチームを始め、様子を待ち、道具（伝言・止める・仕事・役割・設定・閉じる）を動かし、変更の束と成果物を受け取る（/llm/v1/lend/teams…） | `auth` `approval` `audit` `path_check` `no_secrets` `local_only` | `backend/app/commander/lent_teams_router.py`<br>`backend/app/commander/lent_teams.py`<br>`backend/app/commander/team_bundle.py`<br>`backend/app/commander/team_copy.py`<br>`backend/app/commander/team_leader.py`<br>`backend/app/addons/lending.py`<br>`backend/app/models_mgmt/gateway.py` | 鍵と秘密の値は addon-lending と同じ。Add-on とは別の許可（teams・既定は切）が要り、持ち主は許可した管理者（いまの権限で動く）。場所はチームの置き場の .lent/ の下にこちらが決め、相手から道は受けない。動かせるのは自分が頼んだチームだけ・取り込み（land）は受けない・守りの設定は外から変えられない・リーダーと担い手は箱の中だけ。道・アカウントの名前・箱の情報は返さない（team_copy）。許可を取り消すと止める。片付けは受け取りの知らせか 14 日。監査は team.lend.*（依頼の文と差分は残さない） |
+| `nx-team-machines` | 画面（frontend / React） | backend（FastAPI） | api | チームを動かす機械（この機械・ほかの機械）の一覧と勧め（GET /commander/team-machines）・既定（PUT /commander/settings/team-machine）・依頼書の札で 1 回ごとの選択（machine）・下書きに付けるプロジェクト（GET /commander/team-projects） | `auth` `audit` | `backend/app/commander/router.py`<br>`backend/app/commander/team_machines.py`<br>`backend/app/commander/settings.py` | terminal.use が要る。ほかの機械が登録・許可されていなければ、選ぶ所を出さない。様子の確認では起こさない |
+| `nx-team-draft-llm` | Workflow エンジン・Project Lab | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | OpenCode の箱を作れない機械で、会話の LLM の 1 回の生成（道具なし・JSON の形を指定・壊れていたら 1 回だけ頼み直す）から、Nexarch への依頼書の下書きを作る | `auth` `local_only` `confidential` | `backend/app/workflows/team_draft.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/commander/team_leader.py` | 読むのは会話の文だけ（ファイルは読まない・コマンドは動かさない）。下書きは create_draft_for_assistant の 1 本で作り、利用者が札で確かめて始めるまで走らない。守る会話は会話と同じ関所でローカルの LLM だけ。OpenCode が使える機械では通らない |
 | `nx-team-conversation-card` | 画面（frontend / React） | backend（FastAPI） | api | 会話のカード（ConversationTeams）と上の行の判断待ちの印（WaitingTeams）。読み取りは一覧の要約（GET /commander/teams?summary=true・ETag で 304）と GET /commander/teams/attention。操作は Nexarch の画面と同じ API（答える・伝える・止める・再開・取り込む・閉じる・仕事のやり直しと取り下げ）で、道具と同じ関数を呼ぶ。人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）だけを会話に出す | `auth` `audit` | `backend/app/commander/router.py`<br>`backend/app/commander/team_summary.py`<br>`backend/app/commander/team_actions.py`<br>`backend/app/commander/team_leader.py` | 正本は data/ai-commander/teams.json の 1 つ（画面・道具・リーダーが同じ関数）。取り直しは待ちがあれば 8 秒・無ければ 20 秒。SSE は使わない。進行の行・担い手の報告・引き継ぎは会話へ流さず、カードの最新の 1 行と「Nexarch で開く」に留める |
 | `nx-team-models` | CLI アカウントのフォルダ（ログインの鍵が入る） | backend（FastAPI） | file | 担い手のモデルと考えるレベルの一覧: codex の models_cache.json（slug と考えるレベルだけ）・ゲートウェイのモデルの一覧・claude は固定の別名。5 分覚える。画面には 1 つの形（ローカル・opencode・openrouter・claude・codex の group と endpoint）で返す（/model-choices・brief B） | `auth` `no_secrets` | `backend/app/commander/models.py`<br>`backend/app/commander/router.py` | auth.json など鍵のファイルは読まない・返さない。外へは何も取りに行かない |
 | `nx-team-role-console` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 役割の担い手が画面ありのとき、Nexarch のコンソールを自動で開く（チームの作業場所・役割のモデルと考えるレベルの引数つき） | `audit` `path_check` | `backend/app/commander/team_roles.py`<br>`backend/app/commander/consoles.py` | 実行ファイル名は CLIS の表だけ・モデルと考えるレベルは英数と ._:/#- だけに検証。開ける数は役割の数まで |

@@ -22,7 +22,8 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable
+from collections.abc import Awaitable, Iterator
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeVar
@@ -91,8 +92,39 @@ async def surely(work: Awaitable[T]) -> T:
 
 # ---------------------------------------------------------------- 置き場
 
+_drive: ContextVar[Path | None] = ContextVar("work_drive", default=None)       # この仕事の箱の写しと支度を置く外付けのフォルダ。None なら内蔵
+
+
+def drive(local_only: bool) -> Path | None:
+    """箱の写しと支度は、書き換えが多く作り直せるので、選んである外付けへ。守る資料・リンクを置けない外付け（exFAT など）のときは内蔵（None）。"""
+    from app import external_drive
+    from app.addons import inbox
+
+    # 同じ外付けを使う、別の data（検証用）の物と混ぜない
+    folder = inbox.scratch(f"work-{hashlib.sha256(str(data_dir().resolve()).encode()).hexdigest()[:8]}", local_only=local_only)
+    link = folder / f".link-{secrets.token_hex(5)}" if folder else None
+    try:
+        if link:
+            external_drive.on_drive(str(folder), os.symlink, ".", link)
+            external_drive.on_drive(str(folder), link.unlink)
+    except OSError:
+        return None
+    return folder
+
+
+@contextlib.contextmanager
+def placed(on: Path | None) -> Iterator[None]:
+    """この中の箱の写しと支度を、on（drive の答え）に置く。"""
+    token = _drive.set(on)
+    try:
+        yield
+    finally:
+        _drive.reset(token)
+
+
 def root(*parts: str) -> Path:
-    path = data_dir().resolve().joinpath("work", *parts)          # 実際の場所（箱の守りも、支度の中の道の書き換えも、これと見くらべる）
+    on = _drive.get() if parts and parts[0] in ("box", "prepare") else None
+    path = on.resolve().joinpath(*parts) if on else data_dir().resolve().joinpath("work", *parts)          # 実際の場所（箱の守りも、支度の中の道の書き換えも、これと見くらべる）
     path.mkdir(parents=True, exist_ok=True, mode=0o700)
     return path
 
@@ -150,7 +182,13 @@ def sweep_once() -> None:
 
 
 def sweep() -> None:
-    """落ちた AONEXIS が残した箱と置き場を片付ける。"""
+    """落ちた AONEXIS が残した箱と置き場を、内蔵と外付けの両方で片付ける。"""
+    for on in {None, drive(False)}:
+        with placed(on):
+            _sweep_boxes()
+
+
+def _sweep_boxes() -> None:
     for folder in root("box").iterdir():
         with contextlib.suppress(OSError):
             if time.time() - folder.stat().st_mtime < 60:         # 作っている途中（錠を取る前）

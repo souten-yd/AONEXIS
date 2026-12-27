@@ -614,7 +614,8 @@ class SendBody(BaseModel):
     # OpenCode のエージェント: build（作る・直す）／plan（計画だけ。編集もコマンドの変更もしない）
     code_agent: Literal["build", "plan"] = "build"
     # Nexarch（AI チーム）に任せる（CT1・2026-11-29。＋の Nexarch のトグル）。この回は自分で書き換えず、依頼書の
-    # 下書き（nexarch_team_request）とチームの状態・結果・伝言の道具で、利用者とチームの間をつなぐ
+    # 下書き（nexarch_team_request）とチームの状態・結果・伝言の道具で、利用者とチームの間をつなぐ。
+    # mode が code でなければ、OpenCode を動かせない機械の回: 会話の LLM が 1 回で依頼書の下書きだけを作る（team_draft.py）
     code_team: bool = False
     # 特許の案件に結び付いた会話（Patent の画面から開いたとき）。立てると、この会話から作る記憶は必ず protected
     patent_case_id: int | None = Field(default=None, ge=1)
@@ -2201,6 +2202,21 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if (current.confidential_at is not None) != _offline.in_confidential_scope():
                 raise HTTPException(status_code=409, detail="会話の機密状態が変わりました。もう一度送ってください")
 
+    # Nexarch への依頼書の下書きだけを作る回（OpenCode を動かせない機械。team_draft.py）
+    if params.get("team_draft"):
+        try:
+            with _offline.external_guard(check_dialog_state):
+                await _team_draft_turn(job, buf, conv_id, assistant_id, original_history, params)
+            await asyncio.to_thread(checkpoint, True, "completed")
+        except asyncio.CancelledError:
+            await asyncio.to_thread(checkpoint, True, *jobs.chat_cancel_outcome(job))
+            raise
+        except Exception as e:
+            await asyncio.to_thread(checkpoint, True, "failed", str(getattr(e, "detail", "") or e) or type(e).__name__)
+            raise
+        await asyncio.to_thread(_maybe_title, conv_id)
+        return {"assistant_message_id": assistant_id}
+
     # APIからautoが直接送られた場合もサーバー側で判定する。UIが先にroute APIで判定した
     # 場合は、検証済みplanを再利用して余分なLLM呼び出しを避ける。
     plan_data = params.get("plan")
@@ -2782,6 +2798,41 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
     return show(rpc.render(query, plan, fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.level_view(res.get("budget"))})
 
 
+async def _team_draft_turn(job: jobs.Job, buf: dict, conv_id: str, assistant_id: str, history: list[dict], params: dict) -> None:
+    """依頼書の下書きを 1 つ作り（か書き直し）、返事を buf へ置く。作業場所が決まっていなければ、作らずに選んでもらう。"""
+    from app.integrations.opencode import chat_server
+    from app.security import offline
+    from app.workflows import team_draft
+
+    def previous() -> tuple[str, str]:
+        with SessionLocal() as db:
+            return _last_code_project(db, conv_id)
+
+    name, path = str(params.get("code_project") or ""), str(params.get("code_project_path") or "")
+    if not name and not path:
+        name, path = await asyncio.to_thread(previous)
+    buf["meta"] = {"mode": "chat"}
+    if not name and not path:
+        answer = team_draft.CHOOSE_PLACE
+    else:
+        job.log("progress", phase="team_draft", label="会話から依頼書の下書きを作っています", iteration=0, details={})
+        folder = await chat_server.resolve_project(name, path)
+        buf["meta"]["project_path"] = str(folder)              # 次の発言・開き直したときも、同じ作業場所で続ける
+        fields = await team_draft.write(history, params["base_url"], params["model"], current=await asyncio.to_thread(team_draft.current_draft, conv_id),
+                                        teams_note=await asyncio.to_thread(team_waiting_note, conv_id))
+        if fields is None:
+            answer = team_draft.BROKEN
+        elif not fields["goal"]:
+            answer = fields["reply"]
+        else:
+            team = await asyncio.to_thread(team_draft.save, fields, str(folder), owner_user_id=int(job.owner_user_id or 0), conversation_id=conv_id,
+                                           closed=offline.in_confidential_scope() or _is_confidential_conv(conv_id))
+            buf["meta"]["team_draft"] = team["id"]
+            answer = team_draft.said(fields, team)
+    buf["content"] = answer
+    job.log("delta", delta=answer)
+
+
 async def _server_search(
     job: jobs.Job, buf: dict, conv_id: str, mode: str, query: str, params: dict,
     checkpoint_fn=None, recent: str = "",
@@ -3262,6 +3313,12 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     allowed_modes = {"auto", "chat", "web", "academic", "deep", "research", "code"}
     if body.mode not in allowed_modes:
         raise HTTPException(status_code=422, detail="未対応のチャットモードです")
+    if body.code_team and body.mode != "code":
+        from app.security.deps import user_permissions
+
+        owner = db.get(User, owner_user_id) if owner_user_id else None
+        if owner is None or "terminal.use" not in user_permissions(owner):      # OpenCode の道具（agent_mcp._nexarch_tools）と同じ条件
+            raise HTTPException(status_code=403, detail="AI チームに頼む権限（terminal.use）がありません")
     if conv.confidential_at is not None:
         # 秘密の会話: OpenCode（ネットワークありの箱）へは流さない。外部のモデルを選んでいてもローカルで答える
         from app.security import offline
@@ -3375,9 +3432,9 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["research_papers"] = True
     if body.agent_choice:
         user_meta["agent_choice"] = body.agent_choice
-    if body.code_team and body.mode == "code":
+    if body.code_team:
         user_meta["code_team"] = True
-    if body.mode == "code" and bool(conv.code_team) != bool(body.code_team) and not reuse:
+    if (body.mode == "code" or body.code_team) and bool(conv.code_team) != bool(body.code_team) and not reuse:
         conv.code_team = bool(body.code_team)   # ＋の Nexarch の入切は会話に持つ（別の端末でも同じ）
     if body.model_choice:
         user_meta["model_choice"] = body.model_choice
@@ -3487,6 +3544,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "code_research_depth": body.code_research_depth,
               "code_agent": body.code_agent if body.mode == "code" else "build",
               "code_team": bool(body.code_team and body.mode == "code"),
+              "team_draft": bool(body.code_team and body.mode != "code"),
               "plan": body.plan.model_dump() if body.plan is not None else None,
               # 再起動からの再開の印（chat_resume.py）。回の途中の保存で meta へ残す
               "resume_marker": (resume or {}).get("marker") if (resume or {}).get("reuse") else None}

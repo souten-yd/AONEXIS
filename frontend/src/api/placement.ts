@@ -22,6 +22,8 @@ export interface PlacementKind {
   kind: string; label: string; setting: PlacementSetting;
   /** 選べる決め方。Add-on は 1 台に決める（"fixed" だけ）。 */
   modes: PlacementSetting["mode"][];
+  /** 選べる台数の決め方。無ければ全部。 */
+  spreads?: Spread[];
   now: { machines: string[]; why: string };
   choices: { machine: string; ok: boolean; reason: string }[];
 }

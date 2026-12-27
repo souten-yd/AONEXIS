@@ -25,6 +25,7 @@ from urllib.parse import quote
 import httpx
 import pytest
 
+from app import external_drive
 from app.addons import inbox
 from app.jobs import service as jobs
 from app.platforms import host
@@ -76,7 +77,7 @@ def box(monkeypatch, tmp_path):
     monkeypatch.setattr(inbox, "_root", lambda: tmp_path / "inbox")
     monkeypatch.setattr(inbox, "WAIT_MAX_S", 0)
     monkeypatch.setattr(inbox, "RESERVE", 0)
-    monkeypatch.setattr(inbox, "_stuck", {})
+    monkeypatch.setattr(external_drive, "_stuck", {})
     projects = tmp_path / "projects"
     (projects / "demo").mkdir(parents=True)
     monkeypatch.setattr(project_lab, "project_root", projects.resolve)
@@ -96,7 +97,7 @@ def drive(monkeypatch, tmp_path):
             state.wait.wait(20)
         return root.is_dir()
 
-    monkeypatch.setattr(inbox, "_mounted", mounted)
+    monkeypatch.setattr(external_drive, "mounted", mounted)
     monkeypatch.setattr(type(host), "external_drives", lambda self: [{"path": state.path, "name": "SSD"}])
     inbox.save_settings({"external": state.path})
     yield state
@@ -248,8 +249,8 @@ def test_a_missing_drive_falls_back_and_new_items_return_to_it(box, drive):
 def test_a_frozen_drive_stops_neither_the_server_nor_the_transfer(box, drive, monkeypatch):
     """目的: 外付けの読み書きが返って来なくても（macOS の許可待ち）、短く見切って内蔵で受け、その間もほかの応答を止めないこと。
     評価: event loop が止まった最長の時間、かかった時間、2 回目は待たないこと。 対象: receive・listing。 根拠: 依頼の「確かめは短く打ち切る」「event loop を止めない」。"""
-    monkeypatch.setattr(inbox, "PROBE_S", 0.4)
-    monkeypatch.setattr(inbox._on_drive, "__kwdefaults__", {"wait": 0.4})  # noqa: SLF001
+    monkeypatch.setattr(external_drive, "PROBE_S", 0.4)
+    monkeypatch.setattr(external_drive.on_drive, "__kwdefaults__", {"wait": 0.4})
     drive.wait = threading.Event()
 
     async def scenario():
@@ -267,7 +268,7 @@ def test_a_frozen_drive_stops_neither_the_server_nor_the_transfer(box, drive, mo
     began = time.monotonic()
     assert inbox.listing(None)["notice"] and time.monotonic() - began < 0.3
     drive.wait.set()
-    inbox._stuck[drive.path].join(5)  # noqa: SLF001
+    external_drive._stuck[drive.path].join(5)  # noqa: SLF001
     drive.wait = None
     assert inbox.listing(None)["notice"] == ""
 

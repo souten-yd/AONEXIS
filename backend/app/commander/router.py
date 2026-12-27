@@ -792,6 +792,15 @@ async def team_machine_choices(user: User = Depends(require_permission("terminal
     return await team_machines.overview()
 
 
+@router.get("/team-projects")
+def team_projects(user: User = Depends(require_permission("terminal.use"))):
+    """会話からチームに頼むときに選ぶ作業場所（OpenCode の選択欄と同じ一覧。OpenCode を入れていない機械でも読める）。"""
+    del user
+    from app.integrations.opencode import provider
+
+    return {"root": str(provider.codedev_root().resolve()), "projects": provider.list_projects()}
+
+
 class _TeamMachine(BaseModel):
     machine: str = Field(default="", max_length=64)       # ノードの id。空ならこの機械
 

@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import threading
@@ -129,6 +130,11 @@ def test_whole_life_of_a_lent_team(lender, env, server, real_threads, work, tmp_
     raw = json.dumps(done, ensure_ascii=False)
     assert str(env.tmp) not in raw and str(Path.home()) not in raw and "workdir" not in done["state"] and "outputs_dir" not in raw
     assert done["state"]["result"]["summary"].startswith("できました （作業場所）")
+    # 成果物は、大きさと SHA-256 つきで一覧に出て、そのまま取れる
+    (teams.outputs_dir(team) / "見本.svg").write_text("<svg/>")
+    [row] = [r for r in mac.call("GET", f"/teams/{team}").json()["outputs"] if r["path"] == "見本.svg"]
+    file = mac.call("GET", f"/teams/{team}/files/{row['file']}")
+    assert file.text == "<svg/>" and row["size"] == 6 and row["sha256"] == file.headers["X-Content-SHA256"] == hashlib.sha256(b"<svg/>").hexdigest()
     # 束を受け取り、手元のブランチへ入れる
     made = mac.call("POST", f"/teams/{team}/bundle", json={"have": mac.snap.commit}).json()
     assert made["head"] == done["head"]
@@ -262,6 +268,20 @@ def test_account_names_are_hidden_and_come_back(env, monkeypatch):  # noqa: F811
                            "tasks": "壊れた形", "result": {"summary": "ok", "outcome": "done", "finished_at": 5, "can_land": True}}, theirs=KEY)
     assert mine["timeline"][0]["text"] == "nexarch/t11111111 を作った" and mine["notify"] is True and mine["local_only"] is True and "tasks" not in mine
     assert mine["result"]["landable"] and not mine["result"]["can_land"] and mine["result"]["team_branch"] == "nexarch/t11111111"
+
+
+def test_no_place_of_the_lender_is_named(env, monkeypatch):  # noqa: F811
+    """目的: 担い手の出力に混ざった、貸す側のほかの場所の名前（隣のプロジェクト・導入先・データのディスク）が、借りる側へ出ないこと。
+    評価: 設定にある場所の道は丸ごと伏せ、作業場所の中の道・どの機械にもある道・名前の似た別の場所は残す。
+    対象: team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。"""
+    from app import config
+
+    work = env.tmp / "root"
+    monkeypatch.setattr(config.get_config().files, "mount_roots", ["/data1tb", "/"])
+    monkeypatch.setattr(config.get_config().files, "allowed_roots", [str(env.tmp)])
+    shown = team_copy.hide([f"{work}/src/a.py:3", f"{env.tmp}/ひみつの隣/x", "/data1tb/other/.venv/bin/python -m x", f"{config.REPO_ROOT}/backend", "/usr/bin/git", "/data1tbx"],
+                           {"id": KEY, "workdir": str(work)})
+    assert shown == ["（作業場所）/src/a.py:3", "（貸す側の場所）", "（貸す側の場所） -m x", "（貸す側の場所）", "/usr/bin/git", "/data1tbx"]
 
 
 def test_simultaneous_requests_make_one_team(lender, env, server, real_threads, work):  # noqa: F811
