@@ -9537,7 +9537,7 @@
 - `test_secrets_and_protected_work_stay_here` — 目的: 鍵らしいファイルのある作業場所・守る資料の仕事が、送ってよい機械より外へ出ないこと。
 - `test_names_from_the_other_machine_are_not_trusted` — 相手が返したファイルの名前で、記録の置き場の外へ書かせない。中身の違う物も受け取らない。
 - `test_a_machine_without_the_permission_is_shown_and_skipped` — 目的: コマンドの許可が無い・箱が使えない機械は、理由つきで一覧に出て、仕事は行かないこと。対象: machines._ask。
-- `test_as_a_job` — 目的: Job として頼むと、機械の名前と終わった数が進み具合に出て、結果が Job に残ること。落ちた仕事があれば Job も失敗。対象: run.submit。
+- `test_progress_goes_to_the_job` — 目的: Job を渡すと、機械の名前と終わった数が進み具合に出ること。守る会話の Job なら、印が無くても手元だけになること。対象: run(job=…)。
 
 ### backend/tests/test_workflow_artifacts.py
 

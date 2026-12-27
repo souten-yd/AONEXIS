@@ -149,20 +149,6 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
         await asyncio.to_thread(source.close)
 
 
-def submit(title: str, project: Path, units: Sequence[Unit], *, owner_user_id: int | None = None, **options: Any) -> Any:
-    """run() を Job（kind は work.run）として始める。Job の結果は Report の view()。通らなかった仕事があれば、Job も失敗にする。"""
-    from app.jobs import service as jobs
-
-    async def runner(job: Any) -> dict[str, Any]:
-        report = await run(project, units, job=job, **options)
-        if not report.passed:
-            bad = [row.unit.name for row in report.rows if row.state != "passed"]
-            raise WorkError(f"{len(report.rows)} 個のうち {len(bad)} 個が通りませんでした（{'・'.join(bad[:5])}{' ほか' if len(bad) > 5 else ''}。記録 {report.id}）")
-        return report.view()
-
-    return jobs.create("work.run", title, runner, owner_user_id)
-
-
 class _Place:
     """仕事を動かしている機械 1 台。"""
 

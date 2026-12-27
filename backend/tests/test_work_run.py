@@ -515,20 +515,12 @@ def test_a_machine_without_the_permission_is_shown_and_skipped(farm):
     assert not pc.calls("GET", "/work/machine")
 
 
-def test_as_a_job(farm):
-    """目的: Job として頼むと、機械の名前と終わった数が進み具合に出て、結果が Job に残ること。落ちた仕事があれば Job も失敗。対象: run.submit。"""
-    from app.jobs import service as jobs
-    from app.work import run
-
-    farm.add("pc")
-
-    async def go(command):
-        job = run.submit("試験", farm.project, units(4, command), spread="many")
-        while jobs.get(job.id).status in ("queued", "running"):
-            await asyncio.sleep(0.01)
-        return job
-
-    done = farm.client.portal.call(go, "ok")
-    assert (done.status, done.kind, done.result["state"], done.progress["completed"], done.progress["total"]) == ("succeeded", "work.run", "passed", 4, 4)
-    failed = farm.client.portal.call(go, "bad")
-    assert failed.status == "failed" and "4 個のうち 4 個が通りませんでした" in str(failed.error)
+def test_progress_goes_to_the_job(farm):
+    """目的: Job を渡すと、機械の名前と終わった数が進み具合に出ること。守る会話の Job なら、印が無くても手元だけになること。対象: run(job=…)。"""
+    farm.add("far", trust="external")
+    seen = []
+    job = SimpleNamespace(local_only=False, set_progress=lambda *row: seen.append(row))
+    assert farm.run(units(8), spread="many", job=job).passed
+    assert seen[-1] == ("この機械・far で動かしています", 8, 8) and seen[0][1] == 0
+    job.local_only = True
+    assert set(by_machine(farm.run(units(8), spread="many", job=job))) == {"local"}
