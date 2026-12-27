@@ -65,13 +65,13 @@ export function useWakeMachine(id: string) {
 }
 
 /** 今の画面の機械の名前と様子。様子が分かるまでは、使える物として開く（寝ていれば、すぐ断りが返る）。 */
-export function useMachineView(id?: string): { machine: Machine; name: string; view: MachineView | undefined; ready: boolean; missing: boolean } {
+export function useMachineView(id?: string): { machine: Machine; name: string; view: MachineView | undefined; ready: boolean; missing: boolean; checking: boolean } {
   const current = useMachine();
   const machine = id === undefined ? current : machineOf(id);
   const { all, checking } = useMachines();
   const view = all.find((item) => item.id === machine.id);
   const missing = !machine.here && !checking && !view;
-  return { machine, view, missing, name: machine.here ? HERE_NAME : view?.name || machine.id, ready: machine.here || (!missing && (!view || view.state === "ready")) };
+  return { machine, view, missing, checking: !machine.here && checking, name: machine.here ? HERE_NAME : view?.name || machine.id, ready: machine.here || (!missing && (!view || view.state === "ready")) };
 }
 
 /** 同じ問い合わせを、機械ごとの控えで並べて見る（一覧に手元と相手の物を並べる所だけが使う）。 */

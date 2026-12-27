@@ -2,7 +2,8 @@
 // 一覧は自分の作業場だけ。作る（AONEXIS 本体 / CodeDEV の git のプロジェクト）・消す（確認つき）。
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../../api/client";
+import { ApiError } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
 import { badgeText, targetInfo } from "./workspaceTargets";
@@ -142,6 +143,7 @@ const PRIMARY = "min-h-11 shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-mediu
  * （未確認→確認してから取り込む・不合格→直させる・合格→取り込む）。「それでも取り込む」は
  * エキスパート（細かい表示）の中で、管理者だけ。 */
 export function WorkspaceResultCard({ workspace, busy }: { workspace: DevWorkspace; busy: boolean }) {
+  const { api } = useMachine();
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const can = useAuth((s) => s.can);
@@ -491,6 +493,7 @@ export function WorkspaceBar({
   onCreated: (name: string) => void;
   onDeleted: (name: string) => void;
 }) {
+  const { api } = useMachine();
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [working, setWorking] = useState(false);

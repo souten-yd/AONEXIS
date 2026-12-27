@@ -1,7 +1,6 @@
 /** 機械の名前の札・切り替え・使えないときの案内。手元だけのときは、どれも何も出さない。 */
 import { Link, useNavigate } from "react-router-dom";
-import { MACHINES_KEY, useMachine } from "../../api/machine";
-import { shellClient } from "../../api/queryClient";
+import { refreshMachines, useMachine } from "../../api/machine";
 import { primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { HERE_NAME, useMachines, useMachineView, useWakeMachine, type MachineView } from "./machines";
 import { recall, type SeenRow } from "./seen";
@@ -48,7 +47,7 @@ export function MachineNotice({ seen, label = "最後に見た一覧" }: { seen?
         {asleep && view?.can_wake && <WakeButton id={machine.id} className={primaryButtonClass} />}
         {view?.state === "not_allowed" && <Link to="/settings/placement" className={primaryButtonClass}>許可を頼む</Link>}
         {(missing || view?.state === "unreachable" || view?.state === "old_version") && <button type="button" className={secondaryButtonClass}
-          onClick={() => void shellClient.invalidateQueries({ queryKey: MACHINES_KEY })}>もう一度確かめる</button>}
+          onClick={() => void refreshMachines()}>もう一度確かめる</button>}
       </div>
     </section>
     {last && last.rows.length > 0 && <section aria-label={label} className="opacity-60">
@@ -65,6 +64,12 @@ function SeenRows({ rows }: { rows: SeenRow[] }) {
       {row.detail && <span className="max-w-[45%] shrink-0 truncate text-xs text-zinc-500">{row.detail}</span>}
     </li>)}
   </ul>;
+}
+
+/** 動かした web の画面は、その機械でだけ開ける（中継する口が無い）。 */
+export function WebAway() {
+  const { name } = useMachineView();
+  return <p data-testid="web-away" className="my-2 text-xs text-zinc-500 dark:text-zinc-400">動いている画面は、{name} の AONEXIS で開けます。</p>;
 }
 
 /** 開く機械の選択（端末など、機械ごとに画面を分ける所）。 */

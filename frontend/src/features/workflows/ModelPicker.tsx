@@ -3,7 +3,7 @@
  *  細かい値（モデルの名前・コンテキスト）はエキスパートのときだけ出す。使えない経路のものは並べない（サーバーが絞る）。
  *  2026-11-27 利用者「Models のフロンティアから、AI アシスタントなどでも他のモデルとローカル LLM を選べるように」。 */
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { useExpert } from "../commander/TeamRoles";
 
 export interface ModelChoice {
@@ -24,6 +24,7 @@ export interface ModelChoices {
 export const MODEL_CHOICES_KEY = "model-choices";
 
 export function useModelChoices(enabled: boolean, conversationId: string | null, secret: boolean) {
+  const { api } = useMachine();
   return useQuery({
     queryKey: [MODEL_CHOICES_KEY, conversationId ?? "", secret],
     queryFn: () => api<ModelChoices>(`/workflows/model-choices?secret=${secret ? "true" : "false"}${conversationId ? `&conversation=${encodeURIComponent(conversationId)}` : ""}`),

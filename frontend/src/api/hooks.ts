@@ -4,16 +4,18 @@ import {
   useQueryClient,
 } from "@tanstack/react-query";
 import { api } from "./client";
+import { shellClient } from "./queryClient";
 import { liveInterval } from "../lib/debugFlags";
 import type { HostInfo, ManagedApp, Meta, MetricsSnapshot, UserInfo } from "../types";
 import { useToasts } from "../stores";
 
+/** 手元の AONEXIS の情報。ほかの機械の物を開いている画面でも、手元の控えを読む。 */
 export function useMeta() {
   return useQuery({
     queryKey: ["meta"],
     queryFn: () => api<Meta>("/meta"),
     staleTime: Infinity,
-  });
+  }, shellClient);
 }
 
 /** サーバーが Mac か。Linux だけの仕組み（systemd・ファン・サーバーモードなど）を出さないために使う。 */
@@ -27,7 +29,7 @@ export function useMe(enabled = true) {
     queryFn: () => api<UserInfo>("/auth/me"),
     retry: false,
     enabled,
-  });
+  }, shellClient);
 }
 
 export function useApps() {

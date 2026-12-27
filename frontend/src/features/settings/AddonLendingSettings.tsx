@@ -17,7 +17,7 @@ const plain = `${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-8
 const main = `${btn} bg-accent-600 text-white hover:bg-accent-700`;
 
 type Addons = AddonLending["addons"];
-const nothing = (things: LentThings) => things.addons.length === 0 && !things.teams && !things.work;
+const nothing = (things: LentThings) => things.addons.length === 0 && !things.teams && !things.work && !things.desk;
 
 /** 頼みと許可の操作。どれも新しい一覧が返るので、そのまま画面へ反映する。 */
 function useLendingAction() {
@@ -76,13 +76,16 @@ function LendChoice({ addons, chosen, onChange }: { addons: Addons; chosen: Lent
         <SwitchRow label="コマンドの実行も任せられるようにする" ariaLabel="コマンドの実行も任せられるようにする"
           hint="この機械の計算の力で、頼まれたコマンドを箱の中で動かします"
           checked={chosen.work} onChange={(work) => onChange({ ...chosen, work })} />
+        <SwitchRow label="この機械のファイル・プロジェクト・会話を、そのまま使わせる" ariaLabel="この機械のファイル・プロジェクト・会話を、そのまま使わせる"
+          hint="強い許可です。相手は、許した置き場のファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます。設定と、鍵をかけた会話は見えません"
+          checked={chosen.desk} onChange={(desk) => onChange({ ...chosen, desk })} />
       </div>
     </div>
   );
 }
 
 function PendingRow({ row, addons }: { row: LendRequest; addons: Addons }) {
-  const [chosen, setChosen] = useState<LentThings>({ addons: [], teams: false, work: false });
+  const [chosen, setChosen] = useState<LentThings>({ addons: [], teams: false, work: false, desk: false });
   const act = useLendingAction();
   return (
     <li className="rounded-xl border border-amber-500/50 p-3" data-testid="lend-request">
@@ -108,7 +111,7 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
   const act = useLendingAction();
   const [editing, setEditing] = useState<LentThings | null>(null);
   const [removing, setRemoving] = useState(false);
-  const names = [...row.addons.map((id) => addons.find((addon) => addon.id === id)?.name ?? id), ...(row.teams ? ["Nexarch のチーム"] : []), ...(row.work ? ["コマンドの実行"] : [])].join("・");
+  const names = [...row.addons.map((id) => addons.find((addon) => addon.id === id)?.name ?? id), ...(row.teams ? ["Nexarch のチーム"] : []), ...(row.work ? ["コマンドの実行"] : []), ...(row.desk ? ["ファイル・プロジェクト・会話"] : [])].join("・");
   return (
     <li className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-testid="addon-borrower">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -120,7 +123,7 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
           {!row.owner_ok && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">許可した管理者が無効になったため、貸し出しは止まっています。取り消して、相手の機械から頼み直してください。</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={plain} aria-expanded={editing !== null} onClick={() => setEditing(editing ? null : { addons: row.addons, teams: row.teams, work: row.work })}>{editing ? "閉じる" : "貸す物を変える"}</button>
+          <button type="button" className={plain} aria-expanded={editing !== null} onClick={() => setEditing(editing ? null : { addons: row.addons, teams: row.teams, work: row.work, desk: !!row.desk })}>{editing ? "閉じる" : "貸す物を変える"}</button>
           <button type="button" className={plain} onClick={() => setRemoving(true)}>取り消す</button>
         </div>
       </div>

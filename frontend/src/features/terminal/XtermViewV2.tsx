@@ -367,6 +367,7 @@ export default function XtermViewV2({
         if (generation !== connectionGeneration) return;
         inputController.connectionChanged();
         if (disposed) return;
+        machine.closed(event.code);
         if (event.code === 4404) { setState("CLOSED"); return; }
         setState("RECONNECTING");
         retryTimer = window.setTimeout(connect, retryDelay);

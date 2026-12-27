@@ -4,7 +4,7 @@
  * Claude Code のように 1 行ずつ出す。携帯で押しやすいよう、押せる所は高さ 44px（h-11）以上にする。 */
 import { createContext, useContext, useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { WORK_JOB_KIND, workProgressText, type AgentToolJob, type WorkProgress } from "../../api/addonTools";
 import type { ChildActivity, ChildStep } from "./openCodeToolMerge";
 import { WorkIcon, WorkOpIcon, workRole, WorkRoleBadge } from "./workKinds";
@@ -252,6 +252,7 @@ const workRows = (answer: WorkAnswer) => [workLine(answer), ...(answer.units ?? 
 
 /** 動いている間の 1 行。道具の答えは終わるまで来ないので、同じ頼みの Job から読む。 */
 function WorkLive({ tool }: { tool: OpenCodeTool }) {
+  const { api } = useMachine();
   const { data } = useQuery({ queryKey: ["jobs", WORK_JOB_KIND], refetchInterval: 2000,
     queryFn: () => api<(AgentToolJob & { progress?: WorkProgress })[]>(`/jobs?kind=${WORK_JOB_KIND}&limit=5`) });
   const first = String(workAsked(tool)[0] ?? "").trim().split(/\s+/).join(" ").slice(0, 80);

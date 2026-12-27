@@ -10,7 +10,7 @@ export interface PlacementMachine {
   slots: { total: number; busy: number } | null;
   tools: Record<string, string>;
   /** その機械が、この機械に許していること（相手の画面で選ぶ）。 */
-  allows: { work: boolean; teams: boolean; addons: string[] };
+  allows: { work: boolean; teams: boolean; addons: string[]; desk?: boolean };
   hand: boolean;
   /** 相手の許可。lapsed は、待っているうちに番号の期限が過ぎた。 */
   permission?: "none" | "pending" | "lapsed" | "approved" | "revoked";

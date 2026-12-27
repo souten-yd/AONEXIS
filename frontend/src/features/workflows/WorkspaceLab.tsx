@@ -3,7 +3,9 @@
 // iframe は Project Lab の preview と同じ sandbox（allow-same-origin なし）。AONEXIS の API・Cookie には触れない。
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../../api/client";
+import { ApiError } from "../../api/client";
+import { useMachine } from "../../api/machine";
+import { WebAway } from "../machines/MachineParts";
 import { IconPlay, IconStop } from "../../components/icons";
 import { useToasts } from "../../stores";
 
@@ -14,6 +16,7 @@ type LabState = {
 const PLACEHOLDER = "npm run dev -- --host {host} --port {port} --base {base}";
 
 export function WorkspaceLab({ name }: { name: string }) {
+  const { api, here } = useMachine();
   const base = `/opencode/workspaces/${encodeURIComponent(name)}/lab`;
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
@@ -47,7 +50,7 @@ export function WorkspaceLab({ name }: { name: string }) {
   const listening = Boolean(data?.listening);
   const status = running ? (listening ? "動いています（待ち受け中）" : "起動を待っています…") : "止まっています";
   const tone = running ? (listening ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400") : "text-zinc-500 dark:text-zinc-400";
-  const previewUrl = running && listening ? data?.preview_url : null;
+  const previewUrl = here && running && listening ? data?.preview_url : null;
 
   return (
     <div data-testid="workspace-lab" className="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">
@@ -87,6 +90,7 @@ export function WorkspaceLab({ name }: { name: string }) {
           </a>
         )}
       </div>
+      {!here && running && listening && <WebAway />}
       {previewUrl && (
         <iframe
           title="作業場の preview" src={previewUrl} sandbox="allow-scripts allow-forms"

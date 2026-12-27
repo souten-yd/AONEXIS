@@ -3,7 +3,7 @@
  * 2026-11-18 利用者の依頼（OpenCode の機能のうち、AI アシスタントで使えない便利なものを出す）。
  * 何を変えたかを回答のすぐ下で確かめ、最新の回答なら取り消せる。 */
 import { useContext, useState } from "react";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { DiffAskContext, DiffAskForm, ReviewButton, askRowProps, unifiedLineNumbers, type AskTarget } from "./DiffAsk";
 
@@ -28,6 +28,7 @@ function patchLines(patch: string): string[] {
 export function OpenCodeChanges({ conversationId, messageId, changes, reverted, canRevert, onReverted }: {
   conversationId: string; messageId: string; changes: CodeChange[]; reverted?: boolean; canRevert: boolean; onReverted: () => void;
 }) {
+  const { api } = useMachine();
   const [open, setOpen] = useState(false);
   const [details, setDetails] = useState<ChangeDetail[] | null>(null);
   const [error, setError] = useState("");

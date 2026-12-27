@@ -17,6 +17,8 @@ export interface Machine {
   /** `<img>`・ダウンロード・下見の枠に渡す URL。相手が返した `/api/v1/…` の URL も、そのまま渡せる。 */
   url(path: string): string;
   ws(path: string): string;
+  /** WebSocket が閉じたとき。相手につなげなくなったのなら、機械の様子を読み直す。 */
+  closed(code: number): void;
   upload(path: string, form: FormData, onProgress: (ratio: number) => void): ReturnType<typeof uploadWithProgress>;
   /** localStorage の鍵。手元は今までと同じ名前。 */
   key(name: string): string;
@@ -26,9 +28,9 @@ export interface Machine {
 
 const ROOT = "/api/v1";
 /** 相手の機械で動く道（それ以外は、いつも手元）。 */
-const DESK = ["files", "project-lab", "project-view", "chat", "opencode", "jobs", "terminals", "gitrepos", "git-repos"];
+const DESK = ["files", "project-lab", "chat", "opencode", "jobs", "terminals", "gitrepos", "git-repos"];
 /** 会話を始めるのに要る、読むだけの道（相手のモデルの一覧）。 */
-const DESK_READ = ["workflows/model-choices", "workflows/llm-endpoints"];
+const DESK_READ = ["workflows/model-choices"];
 const ID = /^[a-z0-9][a-z0-9_-]{0,30}$/;
 
 export const validMachine = (id: string) => ID.test(id);
@@ -51,6 +53,7 @@ const HOME: Machine = {
   api: (path, options) => requestJson(ROOT, path, options),
   url: (path) => (path.startsWith(`${ROOT}/`) ? path : `${ROOT}${path}`),
   ws: (path) => wsUrl(path),
+  closed: () => undefined,
   upload: (path, form, onProgress) => uploadWithProgress(`${ROOT}${path}`, form, onProgress),
   key: (name) => name,
   link: (to) => to,
@@ -58,13 +61,17 @@ const HOME: Machine = {
 export const HERE = HOME;
 
 /** 相手の様子が変わったことを示す失敗。機械の一覧を読み直して、画面の案内を出す。 */
-const STATE_CODES = new Set(["machine_asleep", "desk_version", "desk_not_allowed", "not_allowed", "machine_unreachable", "unreachable"]);
+const STATE_CODES = new Set(["machine_asleep", "machine_unreachable", "machine_missing", "desk_version", "desk_not_allowed", "lend_not_allowed"]);
 export const machineProblem = (error: unknown): string => {
   const code = error instanceof ApiError ? (error.detail as { code?: unknown } | undefined)?.code : undefined;
   return typeof code === "string" && STATE_CODES.has(code) ? code : "";
 };
 
+/** 相手につなげない・許可が消えたときの、WebSocket の閉じる番号。 */
+const LOST = new Set([4503, 4403]);
+
 export const MACHINES_KEY = ["at"];
+export const refreshMachines = () => shellClient.invalidateQueries({ queryKey: MACHINES_KEY });
 
 function remote(id: string): Machine {
   const base = `${ROOT}/at/${id}`;
@@ -79,12 +86,13 @@ function remote(id: string): Machine {
       try {
         return await requestJson(base, path(raw), options);
       } catch (error) {
-        if (machineProblem(error)) void shellClient.invalidateQueries({ queryKey: MACHINES_KEY });
+        if (machineProblem(error)) void refreshMachines();
         throw error;
       }
     },
     url: (raw) => `${base}${path(raw)}`,
     ws: (raw) => wsUrl(path(raw), base),
+    closed: (code) => { if (LOST.has(code)) void refreshMachines(); },
     upload: async (raw, form, onProgress) => uploadWithProgress(`${base}${path(raw)}`, form, onProgress),
     key: (name) => `${name}@${id}`,
     link: (to) => {

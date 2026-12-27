@@ -2,7 +2,7 @@
  *  付けない / 読むだけ（状態・ログ・履歴など） / 読む + 操作（再起動・更新・戻しなど）。
  *  強制は backend（中継・agent_mcp）が行う。箱の中の AI は変えられない。見た目の仕上げは Claude が後で行う。 */
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { useAuth, useToasts } from "../../stores";
 
 export type OpsLevel = "none" | "read" | "write";
@@ -13,6 +13,7 @@ const OPTIONS: { id: OpsLevel; label: string }[] = [
 ];
 
 export function WorkspaceOps({ name, level, hasTools }: { name: string; level: OpsLevel; hasTools: boolean }) {
+  const { api, here } = useMachine();
   const can = useAuth((s) => s.can);
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
@@ -21,7 +22,7 @@ export function WorkspaceOps({ name, level, hasTools }: { name: string; level: O
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ["opencode-workspaces"] }); show("本番の道具の段階を保存しました（次に箱を使うときから）"); },
     onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
   });
-  if (!can("settings.manage") || !hasTools) return null;
+  if (!here || !can("settings.manage") || !hasTools) return null;
   return (
     <label data-testid="workspace-ops" className="flex min-h-11 min-w-0 flex-wrap items-center gap-2">
       <span className="shrink-0">本番の道具</span>

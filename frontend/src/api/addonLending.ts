@@ -3,8 +3,9 @@ import { api } from "./client";
 /** この機械の Add-on を借りたいという頼み（許可を待っている間だけ）。 */
 export interface LendRequest { id: string; name: string; code: string; expires_in: number }
 
-/** 相手に貸す物。Nexarch のチーム（docs/remote-teams.md）とコマンドの実行（docs/distributed-work.md）は、Add-on とは別に選ぶ。 */
-export interface LentThings { addons: string[]; teams: boolean; work: boolean }
+/** 相手に貸す物。Nexarch のチーム（docs/remote-teams.md）・コマンドの実行（docs/distributed-work.md）・
+ *  この機械のファイル・プロジェクト・会話（desk。docs/one-desk.md）は、Add-on とは別に選ぶ。 */
+export interface LentThings { addons: string[]; teams: boolean; work: boolean; desk: boolean }
 
 /** 許可した相手。 */
 export interface AddonBorrower extends LentThings {

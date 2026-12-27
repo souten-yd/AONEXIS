@@ -13,7 +13,7 @@ export interface BorrowMachine {
   /** 許可が無いときの短い理由（許可を待っています・取り消されています…）。 */
   why?: string;
   /** Add-on のほかに任されていること。相手の版が古ければ、その項目が無い。 */
-  allows?: { teams?: boolean; work?: boolean };
+  allows?: { teams?: boolean; work?: boolean; desk?: boolean };
   lender: { name?: string; version?: string };
 }
 

@@ -4,6 +4,7 @@
  *  どちらも 1360px 未満では出ない（assistant-desk.css）。 */
 import { useMemo } from "react";
 import { IconBook, IconChat, IconChevronRight, IconChip, IconFile, IconLock, IconLockOpen, IconSearch, IconSparkle, IconTerminal } from "../../components/icons";
+import { MachineTag } from "../machines/MachineParts";
 import type { ConversationSummary } from "./ConversationHistory";
 import type { Msg, SourceItem } from "./chatState";
 import "./assistant-desk.css";
@@ -30,7 +31,7 @@ const STARTERS: Starter[] = [
 
 export function AssistantWelcome({ name, secret, canCode, recent, onOpen, onStarter }: {
   name: string; secret: boolean; canCode: boolean; recent: ConversationSummary[];
-  onOpen: (id: string) => void; onStarter: (text: string) => void;
+  onOpen: (conversation: ConversationSummary) => void; onStarter: (text: string) => void;
 }) {
   const starters = STARTERS.filter((s) => (!s.outside || !secret) && (!s.code || canCode)).slice(0, 4);
   const rows = recent.filter((c) => !c.archived).slice(0, 4);
@@ -62,9 +63,10 @@ export function AssistantWelcome({ name, secret, canCode, recent, onOpen, onStar
           {rows.length ? (
             <ul className="ad-recent">
               {rows.map((c) => (
-                <li key={c.id}>
-                  <button type="button" className="lx-row ad-recent-row" onClick={() => onOpen(c.id)}>
+                <li key={`${c.on ?? ""}:${c.id}`}>
+                  <button type="button" className="lx-row ad-recent-row" onClick={() => onOpen(c)}>
                     <span className="truncate">{c.title}</span>
+                    {c.on && <MachineTag id={c.on} />}
                     {c.confidential && <span className="lx-tag" data-tone="lock"><IconLock />秘密</span>}
                     <time>{ago(c.updated_at)}</time>
                   </button>
@@ -80,7 +82,8 @@ export function AssistantWelcome({ name, secret, canCode, recent, onOpen, onStar
   );
 }
 
-export function AssistantSide({ isNew, secret, externalName, modelPill, modeLabel, modeHint, messages, onOpenSettings, onLock, settingsOpen }: {
+export function AssistantSide({ isNew, secret, away = "", externalName, modelPill, modeLabel, modeHint, messages, onOpenSettings, onLock, settingsOpen }: {
+  /** 会話を置いている、ほかの機械の名前（手元なら空） */ away?: string;
   isNew: boolean; secret: boolean; externalName: string; modelPill: string; modeLabel: string; modeHint: string;
   messages: Msg[]; onOpenSettings: () => void; onLock: () => void; settingsOpen: boolean;
 }) {
@@ -108,12 +111,12 @@ export function AssistantSide({ isNew, secret, externalName, modelPill, modeLabe
         ) : externalName ? (
           <div className="ad-guard" data-tone="warn">
             <IconLockOpen aria-hidden /><div><b>外部の AI へ送ります</b><p>会話・添付・検索や道具の結果が {externalName} へ送られます。</p>
-              <button type="button" className="lx-more" onClick={onLock}>この会話を秘密にする<IconChevronRight /></button></div>
+              {!away && <button type="button" className="lx-more" onClick={onLock}>この会話を秘密にする<IconChevronRight /></button>}</div>
           </div>
         ) : (
           <div className="ad-guard">
-            <IconLockOpen aria-hidden /><div><b>この機械のモデルで答えます</b><p>Web の検索や調査を使うと、検索の言葉は外へ出ます。</p>
-              <button type="button" className="lx-more" onClick={onLock}>この会話を秘密にする<IconChevronRight /></button></div>
+            <IconLockOpen aria-hidden /><div><b>{away || "この機械"}のモデルで答えます</b><p>{away ? `会話とファイルは ${away} に置かれます。` : "Web の検索や調査を使うと、検索の言葉は外へ出ます。"}</p>
+              {!away && <button type="button" className="lx-more" onClick={onLock}>この会話を秘密にする<IconChevronRight /></button>}</div>
           </div>
         )}
       </section>
@@ -134,7 +137,7 @@ export function AssistantSide({ isNew, secret, externalName, modelPill, modeLabe
             <li>画像・PDF・圧縮ファイルを添えて聞けます（＋ から）</li>
             <li>答えの出典は、この列にまとまります</li>
             <li>声で話す・読み上げる（＋ → 会話モード）</li>
-            <li>鍵をかけると、外へ出さずに続けられます</li>
+            {!away && <li>鍵をかけると、外へ出さずに続けられます</li>}
           </ul>
           <p className="ad-keys"><kbd className="lx-kbd">Enter</kbd>送る<kbd className="lx-kbd">Shift</kbd><kbd className="lx-kbd">Enter</kbd>改行<kbd className="lx-kbd">Ctrl K</kbd>どこへでも</p>
         </section>

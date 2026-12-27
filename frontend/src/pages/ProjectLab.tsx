@@ -17,7 +17,7 @@ import {
 import { CodeViewer } from "../features/projectlab/CodeViewer";
 import { RunMachine } from "../features/projectlab/RunMachine";
 import { CreatedByBadge, ProjectGroups } from "../features/projectlab/ProjectGroups";
-import { MachineNotice, MachineTag } from "../features/machines/MachineParts";
+import { MachineNotice, MachineTag, WebAway } from "../features/machines/MachineParts";
 import { useMachines, useMachineView } from "../features/machines/machines";
 import { BottomSheet, ConfirmDialog, Popover, Skeleton } from "../components/ui";
 import { IconDots, IconDownload, IconPlay, IconRestart, IconSearch, IconStop, IconX } from "../components/icons";
@@ -1780,7 +1780,7 @@ function RunsSheet({
 }) {
   const projectLabApi = useProjectLab();
   const queryClient = useQueryClient();
-  const { url } = useMachine();
+  const { here } = useMachine();
   const show = useToasts((state) => state.show);
   const current = runs.find((run) => run.id === openRun) ?? runs[0] ?? null;
   const active = current !== null && ACTIVE_STATES.includes(current.status);
@@ -1839,8 +1839,8 @@ function RunsSheet({
           </div>
           <p className="mb-2 break-all font-mono text-[10px] text-zinc-400">{current.command.join(" ")}</p>
           {current.error && <p className="mb-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{current.error}</p>}
-          {current.profileType === "web" && current.previewReady && current.previewUrl && (
-            <iframe title="Web preview" src={url(current.previewUrl)} sandbox="allow-scripts allow-forms" className="mb-2 h-64 w-full rounded-xl border border-zinc-200 bg-white dark:border-zinc-700" />
+          {current.profileType === "web" && current.previewReady && current.previewUrl && (!here ? <WebAway /> :
+            <iframe title="Web preview" src={current.previewUrl} sandbox="allow-scripts allow-forms" className="mb-2 h-64 w-full rounded-xl border border-zinc-200 bg-white dark:border-zinc-700" />
           )}
           <pre className="max-h-[46dvh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-100">
             {logs.isLoading ? "ログを読み込み中..." : logs.data?.logs || "出力はありません"}

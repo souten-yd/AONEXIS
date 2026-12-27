@@ -3,7 +3,7 @@ import { Loader } from "../../components/Loader";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { IconSpeaker, IconSpeakerOff } from "../../components/icons";
 import { NODE_TYPES } from "./nodeTypes";
 import { ROLE_LABELS, type RoleKey } from "../opencode/RolesPanel";
@@ -305,6 +305,7 @@ function CodeTimeline({ msg, textEnd, onAnswer }: {
 
 /** OpenCode の役割ごとに実際に使われるモデル（既存の role_info。設定 → オプション機能で変える）。開いたときだけ読む。 */
 export function RoleModels() {
+  const { api } = useMachine();
   const [open, setOpen] = useState(false);
   const { data } = useQuery({
     queryKey: ["opencode-role-info"],

@@ -1,15 +1,14 @@
 /** AssistantChat の外の補助（型・保存・アップロード）。発言の部品（ChatMessage）と本体の両方から使う。 */
+import type { Machine } from "../../api/machine";
 import type { CiteSource } from "../knowledge/citations";
 import type { AssistantMode as Mode } from "./assistantMode";
 import type { CodeChange } from "./OpenCodeChanges";
 import type { OpenCodeTodo } from "./TodoFloat";
 import type { OpenCodePermission, OpenCodeTool, PermissionMode } from "./OpenCodeActivity";
 
-export { uploadWithProgress } from "../../api/client";
-
 /** 添付した画像を返す URL（送った発言の中に出す）。 */
-export const attachmentUrl = (convId: string, id: string) =>
-  `/api/v1/chat/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(id)}`;
+export const attachmentUrl = (machine: Machine, convId: string, id: string) =>
+  machine.url(`/chat/conversations/${encodeURIComponent(convId)}/attachments/${encodeURIComponent(id)}`);
 
 export interface SourceItem { reference_id?: string; title: string; url: string; snippet?: string; excerpt?: string; excerpt_preview?: string; source?: string; kind?: string; protected_doc?: boolean }
 
@@ -117,13 +116,13 @@ export interface PersistMsg {
 export type ReplyImageSource = "capture" | "web" | "mediaforge";
 export type ReplyImage = { id: string; source: ReplyImageSource; url: string; referenceId?: string };
 
-export function replyImages(convId: string, messageId: string, items: unknown): ReplyImage[] | undefined {
+export function replyImages(machine: Machine, convId: string, messageId: string, items: unknown): ReplyImage[] | undefined {
   if (!Array.isArray(items) || !/^[0-9a-f]{16}$/.test(convId)) return undefined;
   return items.slice(0, 4).filter((item) => item && typeof item.id === "string" && /^[0-9a-f]{64}$/.test(item.id)
     && ["capture", "web", "mediaforge"].includes(item.source)).map((item) => ({
       id: item.id, source: item.source,
       referenceId: typeof item.reference_id === "string" && /^R[0-9A-Z]{1,12}$/.test(item.reference_id) ? item.reference_id : undefined,
-      url: `/api/v1/chat/conversations/${convId}/messages/${encodeURIComponent(messageId)}/images/${item.id}`,
+      url: machine.url(`/chat/conversations/${convId}/messages/${encodeURIComponent(messageId)}/images/${item.id}`),
     }));
 }
 
@@ -230,13 +229,13 @@ export function settledStatus(status: unknown): string {
 }
 
 /** DB の発言を画面の形へ。 */
-export function restoreMessage(convId: string, m: PersistMsg): Msg {
+export function restoreMessage(machine: Machine, convId: string, m: PersistMsg): Msg {
   return {
     role: m.role,
     content: m.content,
-    images: m.meta?.attachments?.map((a) => attachmentUrl(convId, a)),
+    images: m.meta?.attachments?.map((a) => attachmentUrl(machine, convId, a)),
     outputImages: m.role === "assistant" && m.status === "completed"
-      ? replyImages(convId, m.id, m.meta?.output_images) : undefined,
+      ? replyImages(machine, convId, m.id, m.meta?.output_images) : undefined,
     archives: m.meta?.archives?.map((a) => a.name),
     tools: m.meta?.tools,
     todos: m.meta?.todos,
@@ -288,9 +287,10 @@ export function readHistoryCollapsed(): boolean {
   }
 }
 
-export function loadSettings() {
+/** 接続先とモデルの選択。機械ごとに別（手元の接続先を、相手の会話へ送らない）。 */
+export function loadSettings(machine: Machine) {
   try {
-    return JSON.parse(localStorage.getItem(LS_KEY) || "{}");
+    return JSON.parse(localStorage.getItem(machine.key(LS_KEY)) || "{}");
   } catch {
     return {};
   }

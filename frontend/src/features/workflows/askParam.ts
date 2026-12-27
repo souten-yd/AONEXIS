@@ -14,10 +14,25 @@ export function readAsk(search: string): string {
   return sanitizeAsk(new URLSearchParams(search).get(ASK_PARAM));
 }
 
-/** 読んだあと URL から ask を消す（再読み込みで二重に入れない）。履歴は積まず、ほかの引数・state は残す。 */
+/** ?project=<名前>: そのプロジェクトを作業場所に選んで、新しいコードの会話を始める。空なら新規作成。無ければ null。 */
+export const PROJECT_PARAM = "project";
+export const readProject = (search: string): string | null => new URLSearchParams(search).get(PROJECT_PARAM);
+
+/** 読んだあと URL から消す（再読み込みで二重に入れない）。履歴は積まず、ほかの引数・state は残す。 */
 export function clearAskFromUrl(): void {
   const url = new URL(window.location.href);
-  if (!url.searchParams.has(ASK_PARAM)) return;
+  if (![ASK_PARAM, PROJECT_PARAM].some((name) => url.searchParams.has(name))) return;
   url.searchParams.delete(ASK_PARAM);
+  url.searchParams.delete(PROJECT_PARAM);
+  window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+/** 読み直したときに同じ会話が開くように、URL の会話の id を今の会話へ合わせる。手元では、URL に id があるときだけ。 */
+export function keepConversationInUrl(id: string, here: boolean): void {
+  const url = new URL(window.location.href);
+  const now = url.searchParams.get("conversation");
+  if (now === (id || null) || (here && now === null)) return;
+  if (id) url.searchParams.set("conversation", id);
+  else url.searchParams.delete("conversation");
   window.history.replaceState(window.history.state, "", `${url.pathname}${url.search}${url.hash}`);
 }

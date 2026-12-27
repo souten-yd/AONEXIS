@@ -763,6 +763,7 @@ export default function XtermView({
         replayFinalizeToken += 1;
         resizeBarrier.resetConnection(connectionGeneration);
         if (disposed) return;
+        machine.closed(ev.code);
         if (ev.code === 4404) {
           // セッション自体が存在しない（終了済み）→ 再接続しない
           setStatus("gone");
@@ -773,7 +774,7 @@ export default function XtermView({
           // 認証・Origin で断られている。何度繋ぎ直しても同じなので止める。
           // 止めないと「再接続」と「接続中」が交互に出続けて、待っても進まない。
           setStatus("gone");
-          writeQueue.enqueueWrite("\r\n\x1b[90m[ログインが切れました。画面を再読み込みしてください]\x1b[0m\r\n");
+          writeQueue.enqueueWrite(`\r\n\x1b[90m[${machine.here ? "ログインが切れました。画面を再読み込みしてください" : "この機械を使う許可がありません"}]\x1b[0m\r\n`);
           return;
         }
         // 切断からhistory_reset到着までにもcursor/rendererがDOMを更新し得る。

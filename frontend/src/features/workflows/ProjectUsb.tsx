@@ -9,7 +9,7 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { BottomSheet } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
 
@@ -38,6 +38,7 @@ export function hasUsbError(text: string): boolean {
 }
 
 function useDevices(enabled: boolean) {
+  const { api } = useMachine();
   return useQuery({
     queryKey: ["opencode-usb-devices"], enabled, staleTime: 5_000, refetchInterval: 15_000,
     queryFn: () => api<DevicesResponse>("/opencode/devices"),
@@ -45,6 +46,7 @@ function useDevices(enabled: boolean) {
 }
 
 function UsbSheet({ project, data, onClose }: { project: string; data?: DevicesResponse; onClose: () => void }) {
+  const { api } = useMachine();
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const key = ["opencode-project-usb", project];
@@ -165,6 +167,7 @@ export type UsbControl = {
 };
 
 export function useProjectUsb(project: string): { control: UsbControl | null; sheet: ReactNode } {
+  const { api } = useMachine();
   const allowed = useAuth((s) => s.can)("settings.manage");
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);

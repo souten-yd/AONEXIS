@@ -6,9 +6,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { IconCompose, IconSearch, IconX } from "../../components/icons";
+import { MachineTag } from "../machines/MachineParts";
+import { HERE_NAME } from "../machines/machines";
 import { WorkspaceStateMark, type WorkspaceProgress } from "./DevWorkspace";
 
-export interface ConversationSummary { id: string; title: string; updated_at: string; archived?: boolean; confidential?: boolean }
+export interface ConversationSummary {
+  id: string; title: string; updated_at: string; archived?: boolean; confidential?: boolean;
+  /** 置いてある機械の id（空は手元）。ほかの機械の会話と並べたときだけ付く。無ければ、今の画面の機械 */
+  on?: string;
+}
 
 export const HISTORY_GROUPS = ["今日", "昨日", "過去7日間", "それ以前"] as const;
 export type HistoryGroup = (typeof HISTORY_GROUPS)[number];
@@ -16,12 +22,14 @@ export type HistoryGroup = (typeof HISTORY_GROUPS)[number];
 const DAY = 86_400_000;
 const startOfDay = (date: Date) => new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
 
+/** サーバーの時刻はタイムゾーン無しの UTC（SQLite）。付いていなければ UTC として読む。読めなければ 0。 */
+export const historyTime = (updatedAt: string): number =>
+  Date.parse(updatedAt.endsWith("Z") || /[+-]\d\d:\d\d$/.test(updatedAt) ? updatedAt : `${updatedAt}Z`) || 0;
+
 /** 更新日時から、どのまとまりに入るかを決める（利用者の端末の暦日で数える）。 */
 export function historyGroupOf(updatedAt: string, now: Date = new Date()): HistoryGroup {
-  // サーバーの時刻はタイムゾーン無しの UTC（SQLite）。付いていなければ UTC として読む
-  const iso = updatedAt.endsWith("Z") || /[+-]\d\d:\d\d$/.test(updatedAt) ? updatedAt : `${updatedAt}Z`;
-  const time = Date.parse(iso);
-  if (Number.isNaN(time)) return "それ以前";
+  const time = historyTime(updatedAt);
+  if (!time) return "それ以前";
   const days = Math.round((startOfDay(now) - startOfDay(new Date(time))) / DAY);
   if (days <= 0) return "今日";
   if (days === 1) return "昨日";
@@ -51,11 +59,15 @@ export function IconHistoryPanel({ className = "" }: { className?: string }) {
 interface HistoryProps {
   conversations: ConversationSummary[] | undefined;
   currentId: string;
+  /** 今の画面の機械の id（空は手元） */
+  currentOn?: string;
   /** 回答の生成中は会話を切り替えられない。 */
   busy: boolean;
-  onOpen: (id: string) => void;
+  onOpen: (conversation: ConversationSummary) => void;
   onNew: () => void;
-  onRename: (id: string, title: string) => Promise<void> | void;
+  /** ほかの機械の会話を開いているとき: 手元で新しい会話を始める */
+  onNewHere?: () => void;
+  onRename: (conversation: ConversationSummary, title: string) => Promise<void> | void;
   onDelete: (conversation: ConversationSummary) => void;
   /** 右へスワイプ: アーカイブ（archived=false で戻す） */
   onArchive?: (conversation: ConversationSummary, archived: boolean) => void;
@@ -66,10 +78,12 @@ interface HistoryProps {
   onShowArchived?: (show: boolean) => void;
   /** 作業場を使う OpenCode の会話の状態（会話の id から。無ければ印を出さない） */
   workspaceStates?: Record<string, WorkspaceProgress>;
+  /** 今は読めない機械の会話（一覧の後ろに出す） */
+  away?: ReactNode;
 }
 
 /** 履歴の中身（列とシートで共通）。 */
-export function ConversationHistory({ conversations, currentId, busy, onOpen, onNew, onRename, onDelete, onArchive,
+export function ConversationHistory({ conversations, currentId, currentOn = "", away, busy, onOpen, onNew, onNewHere, onRename, onDelete, onArchive,
   onSwipeDelete, archivedConversations, onShowArchived, workspaceStates, header }: HistoryProps & { header: ReactNode }) {
   const [query, setQuery] = useState("");
   const [showArchived, setShowArchived] = useState(false);
@@ -84,6 +98,9 @@ export function ConversationHistory({ conversations, currentId, busy, onOpen, on
     return q ? list.filter((conversation) => conversation.title.toLocaleLowerCase("ja").includes(q)) : list;
   }, [conversations, query]);
   const groups = useMemo(() => groupConversations(filtered), [filtered]);
+  const onOf = (conversation: ConversationSummary) => conversation.on ?? currentOn;
+  const isCurrent = (conversation: ConversationSummary) => conversation.id === currentId && onOf(conversation) === currentOn;
+  const keyOf = (conversation: ConversationSummary) => `${onOf(conversation)}:${conversation.id}`;
   return (
     <div data-assistant-history className="flex h-full min-h-0 w-full min-w-0 flex-col">
       {header}
@@ -97,6 +114,9 @@ export function ConversationHistory({ conversations, currentId, busy, onOpen, on
           <IconCompose className="shrink-0 text-lg" />
           新しいチャット
         </button>
+        {onNewHere && <button type="button" onClick={onNewHere} className="min-h-11 w-full rounded-xl border border-zinc-300 px-3.5 text-left text-sm font-medium dark:border-zinc-700">
+          {HERE_NAME}で新しいチャット
+        </button>}
         <label className="relative block">
           <span className="sr-only">会話を検索</span>
           <IconSearch className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
@@ -122,23 +142,23 @@ export function ConversationHistory({ conversations, currentId, busy, onOpen, on
             <ul className="space-y-0.5">
               {group.items.map((conversation) => (
                 <SwipeRow
-                  key={conversation.id}
+                  key={keyOf(conversation)}
                   label={conversation.title}
-                  disabled={renamingId === conversation.id || (busy && conversation.id === currentId)}
+                  disabled={renamingId === keyOf(conversation) || (busy && isCurrent(conversation))}
                   right={onArchive ? { label: "アーカイブ", tone: "archive", onCommit: () => onArchive(conversation, true) } : undefined}
                   left={onSwipeDelete ? { label: "削除", tone: "delete", onCommit: () => onSwipeDelete(conversation) } : undefined}
                 >
                   <HistoryRow
                     conversation={conversation}
                     mark={workspaceStates?.[conversation.id]}
-                    active={conversation.id === currentId}
+                    active={isCurrent(conversation)}
                     busy={busy}
-                    renaming={renamingId === conversation.id}
-                    onOpen={() => onOpen(conversation.id)}
-                    onStartRename={() => setRenamingId(conversation.id)}
+                    renaming={renamingId === keyOf(conversation)}
+                    onOpen={() => onOpen(conversation)}
+                    onStartRename={() => setRenamingId(keyOf(conversation))}
                     onRename={async (title) => {
                       setRenamingId(null);
-                      if (title && title !== conversation.title) await onRename(conversation.id, title);
+                      if (title && title !== conversation.title) await onRename(conversation, title);
                     }}
                     onDelete={() => onDelete(conversation)}
                     onArchive={onArchive ? () => onArchive(conversation, true) : undefined}
@@ -148,6 +168,7 @@ export function ConversationHistory({ conversations, currentId, busy, onOpen, on
             </ul>
           </section>
         ))}
+        {away}
         {onArchive && (
           <div className="mt-3 border-t border-zinc-200 pt-2 dark:border-zinc-800">
             <button type="button" onClick={toggleArchived} aria-expanded={showArchived}
@@ -164,7 +185,7 @@ export function ConversationHistory({ conversations, currentId, busy, onOpen, on
                     right={{ label: "戻す", tone: "archive", onCommit: () => onArchive(conversation, false) }}
                     left={onSwipeDelete ? { label: "削除", tone: "delete", onCommit: () => onSwipeDelete(conversation) } : undefined}>
                     <div className="flex min-w-0 items-center rounded-xl hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70">
-                      <button type="button" onClick={() => onOpen(conversation.id)} disabled={busy}
+                      <button type="button" onClick={() => onOpen(conversation)} disabled={busy}
                         className="min-h-11 min-w-0 flex-1 truncate rounded-xl px-3 text-left text-sm text-zinc-500 disabled:opacity-50">
                         {conversation.title}
                       </button>
@@ -285,6 +306,7 @@ function HistoryRow({ conversation, mark, active, busy, renaming, onOpen, onStar
   return (
     <div
       data-history-row={conversation.id}
+      data-machine={conversation.on || undefined}
       className={`group flex min-w-0 items-center rounded-xl transition-colors ${active
         ? "bg-white shadow-sm ring-1 ring-zinc-200/80 dark:bg-zinc-800 dark:ring-zinc-700/60"
         : "hover:bg-zinc-200/60 dark:hover:bg-zinc-800/70"}`}
@@ -300,6 +322,7 @@ function HistoryRow({ conversation, mark, active, busy, renaming, onOpen, onStar
       >
         {conversation.title}
       </button>
+      {conversation.on && <MachineTag id={conversation.on} className="mx-1" />}
       {mark && <WorkspaceStateMark progress={mark} />}
       <RowMenu
         label={`「${conversation.title}」の操作`}
