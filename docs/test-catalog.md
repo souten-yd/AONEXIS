@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 581 ファイル、7103 テスト（目的の未記入 7 ファイル）
+- backend: 581 ファイル、7104 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -2383,6 +2383,7 @@
 - `test_a_talk_that_gets_locked_stops_flowing` — 流している間に会話へ鍵がかかったら、次の 1 つから流さない。
 - `test_a_lost_line_closes_the_inner_socket` — 手元が「閉じる」を言えずに消えても（電源・通信が切れた）、中の WebSocket を残さない。
 - `test_a_revocation_between_the_checks_is_not_missed` — 許可を確かめた後、流れを数え始める前に取り消しても、中の API は呼ばれない。
+- `test_a_disabled_administrator_ends_the_permission` — 許可した管理者が無効になったら、次の頼みを断り、開いている WebSocket も切る。
 - `test_a_socket_belongs_to_its_borrower`
 - `test_anything_that_may_run_is_boxed` — HTML・SVG・XML・分からない種類は、相手が何と言っても、この画面の生まれでは動かない。
 - `test_plain_kinds_are_left_alone`
@@ -12031,7 +12032,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 838・試験 7829・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 838・試験 7830・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

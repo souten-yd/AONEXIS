@@ -57,6 +57,7 @@ def served(client):
 @pytest.fixture()
 def two(served, admin_client, monkeypatch, tmp_path):
     """手元と相手（どちらもこのアプリ）。desk を許可したところから始まる。"""
+    from app.addon_runtime import grants
     from app.addons import at, desk, lending, registry, remote
     from app.config import get_config
     from app.models_mgmt import node_wake, nodes
@@ -64,7 +65,7 @@ def two(served, admin_client, monkeypatch, tmp_path):
     async def quiet(*_args, **_kw):
         return None
 
-    for module in (registry, remote):
+    for module in (registry, remote, grants):
         monkeypatch.setattr(module, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(nodes, "probe_all", quiet)
     monkeypatch.setattr(node_wake, "_send_udp", lambda *_args: pytest.fail("勝手に起こした"))
@@ -517,6 +518,36 @@ def test_a_revocation_between_the_checks_is_not_missed(two, monkeypatch):
     two.allow(desk=True)
     with two.http.stream("POST", f"{LEND}/sockets", json={"path": "terminals/x1/connect"}, headers=two.lend()) as r:
         assert json.loads("".join(r.iter_lines())) == {"close": 4403, "reason": "lend_not_allowed"}
+
+
+def test_a_disabled_administrator_ends_the_permission(two, monkeypatch, tmp_path):
+    """許可した管理者が無効になったら、次の頼みを断り、開いている WebSocket も切る。"""
+    from app.addons import desk
+    from app.database import SessionLocal
+    from app.models import User
+
+    monkeypatch.setattr(desk, "_app", echo)
+    kept = tmp_path / "addon-lending/borrowers.json"
+
+    def disable() -> None:
+        rows = json.loads(kept.read_text())
+        with SessionLocal() as db:
+            admin = db.get(User, rows["borrowers"][0]["approved_by"])
+            gone = User(username=f"gone-{uuid.uuid4().hex[:6]}", display_name="x", password_hash="x", role_id=admin.role_id, is_active=False)
+            db.add(gone)
+            db.commit()
+            rows["borrowers"][0]["approved_by"] = gone.id
+        kept.write_text(json.dumps(rows))
+
+    async def cut() -> tuple[int, str]:
+        async with socket(two, "terminals/x1/connect") as ws:
+            await ws.send("a")
+            await ws.recv()
+            disable()
+            assert code(await asyncio.to_thread(two.ask, "GET", "files/roots")) == "desk_not_allowed"
+            return await closing(ws)
+
+    assert asyncio.run(cut()) == (4403, "lend_not_allowed")
 
 
 def test_a_socket_belongs_to_its_borrower(two, monkeypatch):
