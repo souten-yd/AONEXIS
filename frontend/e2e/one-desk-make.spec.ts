@@ -161,12 +161,22 @@ test("今のプロジェクトを、作業フォルダの選択から相手へ�
   await page.getByRole("dialog", { name: "「only-here」を 推論PC へ写す" }).getByRole("button", { name: "このフォルダへ写す" }).click();
   await expect.poll(() => desk.copies).toEqual([{ from: { machine: "local", path: "/CodeDEV/only-here" }, to: { machine: "pc", path: "/data/work" } }]);
   desk.jobs = [{ id: "c1", title: "only-here を推論PCへ写す", status: "succeeded", error: "", finished_at: Date.now() / 1000, progress: {}, result: { path: "/CodeDEV/only-here", machine: "pc" } }];
+  // 届いたら、その場から相手の Project Lab で開ける。両方の一覧をもう読んであっても、先頭のプロジェクトに替わらない
+  desk.pc.projects.push({ id: "only-here", name: "写した物" });
   await page.reload();
-  // 届いたら、その場から相手の Project Lab で開ける
   await page.locator("[data-assistant-plus]").waitFor();
-  await page.goto("/project-lab?project=only-here");
+  const inApp = (to: string) => page.evaluate((at) => { history.pushState({}, "", at); dispatchEvent(new PopStateEvent("popstate")); }, to);
+  await inApp("/project-lab");
+  await page.getByRole("button", { name: "app", exact: false }).first().click();
+  await expect(page.getByRole("dialog", { name: "プロジェクト" }).getByText("only-pc")).toBeVisible();        // 相手の一覧も読めた
+  await page.keyboard.press("Escape");
+  await inApp("/files");
+  await inApp("/project-lab?project=only-here");
+  await expect(page.locator("header button").filter({ hasText: "only-here" })).toBeVisible();
   await page.getByRole("button", { name: "プロジェクト情報" }).first().click();
-  await expect(page.getByRole("link", { name: "開く", exact: true }).first()).toHaveAttribute("href", /\/project-lab\?project=only-here&on=pc/);
+  await page.getByRole("dialog", { name: "プロジェクト情報" }).getByRole("link", { name: "開く", exact: true }).click();
+  await expect(page).toHaveURL(/\/project-lab\?project=only-here&on=pc/);
+  await expect(page.locator("header button").filter({ hasText: "写した物" })).toBeVisible();
 });
 
 test("OpenCode のページ: 作る場所に相手を選ぶと、相手に作り、そのまま相手の会話が開く", async ({ page }) => {

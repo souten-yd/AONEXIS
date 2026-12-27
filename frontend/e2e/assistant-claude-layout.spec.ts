@@ -296,7 +296,7 @@ for (const width of [1280, 320]) {
     await expect(modePill.locator("[data-pill-label]")).toHaveText("OpenCode");
     const permissionPill = shell.locator('[data-composer-pill="permission"]');
     await expect(permissionPill.locator("[data-pill-label]")).toHaveText("Auto");
-    await expect(shell.getByPlaceholder("プロジェクト名（例: my-app）")).toBeVisible();
+    await expect(shell.getByLabel("新しいプロジェクトの名前")).toHaveAttribute("placeholder", "名前（空なら自動）");   // 空でも送れる（2026-12-28。前は、名前が無いと送れなかった）
 
     for (const name of ["添付・機能・権限", "音声で入力", "送信"]) {
       const box = (await shell.getByRole("button", { name, exact: true }).boundingBox())!;

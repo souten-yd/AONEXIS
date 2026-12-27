@@ -4,7 +4,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { api } from "../../api/client";
 import { HERE as HOME, machineOf } from "../../api/machine";
-import { shellClient } from "../../api/queryClient";
+import { clientOf, shellClient } from "../../api/queryClient";
 import { FilePicker } from "../../components/FilePicker";
 import type { MenuItem } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
@@ -79,6 +79,10 @@ export function MachineCopies({ only, onDone }: { only?: string; onDone?: () => 
   useEffect(() => {
     const fresh = data.filter((item) => item.status === "succeeded" && !told.current.has(item.id));
     fresh.forEach((item) => told.current.add(item.id));
+    // 届いた先の一覧を読み直す（「開く」で、写した物がすぐ並ぶ）
+    for (const on of new Set(fresh.flatMap((item) => item.result?.machine ?? []))) {
+      for (const name of ["files", "project-lab", "opencode-projects"]) void clientOf(on === HERE ? "" : on).invalidateQueries({ queryKey: [name] });
+    }
     if (fresh.length > 0) onDone?.();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [data]);

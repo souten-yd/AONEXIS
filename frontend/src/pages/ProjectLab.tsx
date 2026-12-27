@@ -228,7 +228,8 @@ export default function ProjectLabPage() {
   const activeRun = runs.find((run) => ACTIVE_STATES.includes(run.status)) ?? null;
 
   useEffect(() => {
-    if (projectId === null && projects.length > 0) setProjectId(projects[0].id);
+    // リンクで開いた物（上の ?project=）が同じ回に決まっていれば、それを残す
+    if (projectId === null && projects.length > 0) setProjectId((current) => current ?? projects[0].id);
   }, [projects, projectId]);
   useEffect(() => {
     setArtifactPath(null);
