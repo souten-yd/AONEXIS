@@ -45,7 +45,7 @@
 ### 口（`/api/v1/placement`）
 | 口 | 中身 |
 |---|---|
-| `GET /placement` | `{machines: […], kinds: [{kind, label, setting, now: {machine(s), why}, choices: [{machine, ok, reason}]}]}` |
+| `GET /placement` | `{machines: […], kinds: [{kind, label, setting, now: {machine(s), why}, choices: [{machine, ok, reason}], old_main?}]}`。機械の `permission` は none・pending・lapsed（番号の期限切れ）・approved・revoked。許可を待っている間だけ、読むたびに相手へ聞き直す（4 秒に 1 回まで。寝ている機械へは聞かない）。`old_main` は前の設定「チャットの主の機械」が残っているときだけ |
 | `PUT /placement/{kind}` | 設定を変える（`settings.manage`・監査）。`addon:<id>` と `llm` は元の設定へ渡す |
 | `POST /placement/preview` `{kind, count, needs}` | 今頼んだらどこへ行くか（何も始めない） |
 

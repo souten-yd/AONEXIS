@@ -144,7 +144,7 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
         report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out, job_id=job_id or str(getattr(job, "id", "")),
                         refused=[{"machine": one, "name": rows[one]["name"] if one in rows else one, "reason": why} for one, why in choice.refused.items()])
         if not choice.machines:
-            raise WorkError(choice.why)
+            raise WorkError(f"{choice.why}。設定の「仕事の配り方」で直せます" if choice.refused else choice.why)
         await _Run(report, source, choice, rows, past, prepare, local_only=local_only, fail_fast=fail_fast, on_change=on_change, job=job).go()
         return report
     except WorkError:
