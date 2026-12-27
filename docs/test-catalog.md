@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 570 ファイル、6958 テスト（目的の未記入 7 ファイル）
-- E2E: 253 spec、703 テスト
+- backend: 571 ファイル、6972 テスト（目的の未記入 7 ファイル）
+- E2E: 255 spec、711 テスト
 
 ## backend（backend/tests）
 
@@ -9574,6 +9574,7 @@
 - `test_old_supplies_go_first_and_used_ones_stay`
 - `test_leftovers_of_a_dead_server_are_swept`
 - `test_the_gate_for_packages_lists_only_where_packages_come_from`
+- `test_a_protected_project_never_reaches_the_package_hosts` — 目的: 守る資料のプロジェクト（local_only）の仕事が、部品の配布元へも通信しないこと。
 
 ### backend/tests/test_work_cli.py
 
@@ -9592,7 +9593,7 @@
 
 目的: コマンドの実行を機械へ配る、頼む側（作業場所を送る・枠の空いた機械が次を取る・落ちたらやり直す・止める・結果を受け取る）。 目的: 1 本の頼みで、この機械とほかの機械を一緒に使って早く終わり、どれかの機械が落ちても残りの機械で最後まで終わること。止めたら全部の機械で止まること。 評価: 約束（docs/distributed-work.md の「貸す側の口」）どおりに答える偽の貸す側（127.0.0.1 の HTTP。2 台まで）と、偽の箱（この機械の分）へ、本物の通信・git の束で頼む。 仕事の長さと答えはコマンドの文字で決める（"ok 0.1" = 0.1 秒で通る）。届いた要求・機械ごとの数・残った記録を見る。 対象: feature:distributed-work, file:backend/app/work/run.py, file:backend/app/work/remote.py, file:backend/app/work/source.py, file:backend/app/placement/machines.py 根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。貸す側と箱の中身は test_work_box などが見る）。
 
-- `test_one_queue_and_the_faster_machine_takes_more` — 目的: 1 本の列から、枠の空いた機械が次を取ること。評価: 同じ枠の数（2 つずつ）で 4 倍速い機械が、少なくとも 2 倍多く取る。作業場所は 1 回だけ送る。
+- `test_one_queue_and_the_faster_machine_takes_more` — 目的: 1 本の列から、枠の空いた機械が次を取ること。評価: 同じ枠の数（2 つずつ）で、仕事が 8 倍速く終わる機械が、少なくとも 1.5 倍多く取る（頼む・受け取る手間の分は縮む）。作業場所は 1 回だけ送る。
 - `test_alone_on_this_machine_sends_nothing` — 目的: 「この機械だけ」と「自動で 1 台で足りる」ときは、ほかの機械へ何も送らないこと。評価: 仕事の口への要求が 0。対象: run.run。
 - `test_the_second_time_only_the_difference_is_sent` — 目的: 同じプロジェクトの 2 回目は、足りない分だけを送ること。評価: 変えていなければ送らず、少し変えたら小さな束。相手が前の中身を失っていたら、全部を送り直す。
 - `test_the_difference_is_accepted_by_the_real_receiver` — 目的: 差分だけの束（team_bundle.pack_change）を、受ける側の確かめ（accept）がそのまま入れられること。前の中身が無ければ断ること。
@@ -9600,6 +9601,7 @@
 - `test_work_of_a_dead_machine_moves_to_another` — 目的: 途中で落ちた機械の仕事が、別の機械で 1 回だけやり直され、全部終わること。評価: 3 つ目を受けた所で落とす。全部通り、落ちた機械は理由つきで外れる。
 - `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
 - `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
+- `test_protected_work_never_goes_out_for_parts` — 目的: 守る資料の仕事では、この機械で動かす分も部品の配布元へ通信しないこと。支度を前に作ってある機械があれば、そこで動くこと。
 - `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
 - `test_nothing_can_run_it` — 目的: どの機械でも動かせない仕事だけが、理由つきで終わること。対象: _settle・WorkError。
 - `test_canceling_reaches_every_machine` — 目的: 頼みを取り消すと、この機械の箱も相手の仕事も止まり、記録には取り消しと残ること。評価: 両方で動き始めてから取り消す。対象: run の取り消し・Borrowed.stop。
@@ -9610,6 +9612,23 @@
 - `test_names_from_the_other_machine_are_not_trusted` — 相手が返したファイルの名前で、記録の置き場の外へ書かせない。中身の違う物も受け取らない。
 - `test_a_machine_without_the_permission_is_shown_and_skipped` — 目的: コマンドの許可が無い・箱が使えない機械は、理由つきで一覧に出て、仕事は行かないこと。対象: machines._ask。
 - `test_progress_goes_to_the_job` — 目的: Job を渡すと、機械の名前と終わった数が進み具合に出ること。守る会話の Job なら、印が無くても手元だけになること。対象: run(job=…)。
+
+### backend/tests/test_work_uses.py
+
+目的: 機械へ配る仕組みの使う所: Nexarch の確認・会話とリーダーの道具・ワークフローのノード（配る本体は偽物）。 目的: 確認のコマンドは、配り方がほかの機械を選んだときだけそこで動き、それ以外は今までどおりであること（合否・誤りの分け方・残りを流さない決まりを変えない）。 道具とノードは、許可のある人の作業場所だけで動き、答えに機械の名前・終わった数・落ちた物の出力が入ること。 評価: 配る本体（work.run.run）を、コマンドの文字で答えを決める偽物に替え、頼んだ中身と、返った行・状態・Job・監査を見る。手元の確認は本物の小さなコマンドで、動いた跡のファイルを見る。 対象: feature:distributed-work, file:backend/app/work/uses.py, file:backend/app/addons/work_tools.py, file:backend/app/commander/team_checks.py, file:backend/app/commander/leader_mcp.py, file:backend/app/workflows/nodes.py 根拠: docs/distributed-work.md の「入口」。2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。同じ観点の試験は無い（./deck.sh test-catalog で確認）。
+
+- `test_checks_stay_here_as_before_unless_the_placement_picks_another_machine` — 目的: 配らない場面では、確認が今までどおりこの機械で順に動き、落ちたら残りを流さないこと。
+- `test_checks_run_on_the_chosen_machine_and_keep_the_shape_of_the_result` — 目的: ほかの機械で動いた確認が、手元で動いたときと同じ形（コマンド・場所・終了コード・秒・出力の終わり）に機械の名前を足して返ること。
+- `test_a_failure_that_smells_of_the_other_machine_is_confirmed_here_unless_the_machine_is_fixed` — 目的: 相手の機械に部品や道具が無いだけの失敗を、コードの不合格にしないこと。機械を決めてあるときは、黙ってこの機械で動かさないこと。
+- `test_a_worktree_uses_the_preparation_of_the_main_folder_and_a_broken_one_does_not_stop_checks` — 目的: 支度のファイルが git に入らないプロジェクトでも、チームの worktree の確認を配れること。支度の書き誤りで確認が止まらないこと。
+- `test_threads_hand_the_work_to_the_loop_of_the_backend` — 目的: 確認のスレッドから頼んでも、機械の覚えを持つ本体のループで動くこと。
+- `test_the_conversation_tool_runs_commands_and_answers_with_machines_and_counts` — 目的: 会話の道具で頼むと Job になり、答えに機械・終わった数・落ちた物の出力・差分が入り、持ち主だけが後から見られること。頼みは監査に残ること。
+- `test_named_jobs_and_folders_bring_only_the_preparation_they_need` — 目的: 決まりにある仕事の名前で頼むと、決まりどおりに小分けされ、フォルダを決めたコマンドは、そこに要る支度だけで動くこと。
+- `test_the_conversation_tool_refuses_what_it_should_not_run` — 目的: 権限の無い人・知らない引数・外の場所・無い機械を断り、理由が読めること。断った頼みは 1 つも動かないこと。
+- `test_a_team_worker_runs_only_in_its_own_folder_and_keeps_the_closed_mark` — 目的: チームの担い手は自分の仕事の作業場所だけで動かせ、守る資料のチームの印が配る先まで届くこと。
+- `test_the_leader_tool_runs_in_the_team_folder_and_sees_only_its_own_jobs` — 目的: リーダーがチームのブランチでコマンドを配れ、ほかのチームの頼みは見えないこと。確認の結果にも機械の名前が入ること。
+- `test_the_workflow_node_runs_each_line_and_reports_failures_as_chosen` — 目的: ノードが 1 行に 1 つのコマンドを配り、落ちたときは選んだとおり（値で返す・ここで失敗にする）になり、動かせないときは必ず失敗になること。
+- `test_the_workflow_node_is_declared_everywhere_and_closed_to_protected_data` — 目的: ノードが一覧・必須の検査・副作用・単体アプリの断りに載り、守るデータを読んだ後では動かないこと。
 
 ### backend/tests/test_workflow_artifacts.py
 
@@ -9832,9 +9851,9 @@
 
 ### frontend/e2e/addon-borrow.spec.ts
 
-目的: 目的: 設定の「ほかの機械の Add-on を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 借り物には機械の名前と様子が出て、この機械へ戻せること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
+目的: 目的: 「仕事の配り方」から開く「ほかの機械の Add-on を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, route:/settings/placement, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
 
-- 頼む → 番号 → 許可 → 使う → 戻す
+- 頼む → 番号 → 許可 → 使う → 機械を変える・やめる
 - 借り物の画面は案内になり、起こす・その機械で開くができる
 
 ### frontend/e2e/addon-fullscreen.spec.ts
@@ -11431,7 +11450,7 @@
 
 ### frontend/e2e/settings-usage-placement.spec.ts
 
-目的: 設定 › AI の使い方 ›「入り切り」の「動かす機械」（2026-12-21 の用途ごとの割り当て。12-26 に入・切と 1 枚にした）。 目的: (1) ふだんは主な用途ごとの選択だけが出て、機械の状態は「別の機械」の面にある (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる） (3) 前の URL（/settings/placement）で開ける (4) PC 幅と 320px で横にはみ出さない 評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。 対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/settings/UsageRows.tsx 根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
+目的: 設定 › AI を動かす場所 ›「仕事の配り方」の AI の行から開く、作業ごとの「動かす機械」（2026-12-21 の用途ごとの割り当て。12-28 に「仕事の配り方」へ移した）。 目的: (1) ふだんは主な用途ごとの選択だけが出て、機械の状態は「別の機械」の面にある (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる） (3) 前の URL（/settings/placement）で開ける (4) PC 幅と 320px で横にはみ出さない 評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。 対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/settings/WorkPlacementSettings.tsx 根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
 
 - 用途ごとの割り当て: 簡易の選択・順番と条件の編集・機械の状態（${label}）
 - 用途ごとの割り当て: ふだん（エキスパートでない）は主な用途だけで、順番の編集は出ない
@@ -11456,6 +11475,16 @@
 - Settings: 検索は項目に当たり、前の名前でも探せて、結果からその枠を開く
 - Settings: 守りと費用は 1 枚で見渡せ、要対応の印はエキスパートが切でも出る（${width}px）
 - Settings: 何も使っていないとき、守りと費用に要対応は出ない
+
+### frontend/e2e/settings-work-placement.spec.ts
+
+目的: 目的: 設定の「仕事の配り方」で、仕事の種類ごとに動かす場所（自動・この機械・別の機械）を選べ、選べない機械は理由が読め、 今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。AI の作業ごとの割り当てと、ほかの機械の Add-on を借りる手順がここから開き、同じ値を変える部品がほかの画面に無いこと。 評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。 対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/addons/BorrowedAddons.tsx 根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節 */
+
+- 機械が 1 台で使えない仕事があるとき、理由は 1 度だけ出て、名前も重ならない
+- 機械の様子と、今頼むとどこへ行くかが読め、選べない機械は理由つきで選べない
+- 場所・台数・起こすかを選ぶとその場で保存し、断られたら前の設定のまま理由が出る
+- AI の作業ごとの割り当てと、借りる手順はここから開き、ほかの画面には値と行き先だけがある
+- 仕事の配り方: 別の機械が無いときは、つなぐ所への案内が出る。エキスパートでは CPU と道具の版も出る
 
 ### frontend/e2e/skill-assets.spec.ts
 
@@ -11677,6 +11706,14 @@
 - 設定: 管理できない人には見えるだけで、変えられない。設定の検索から開ける
 - ファイル: すぐ終わった保存・順番待ち・途切れた保存（${width}px）
 
+### frontend/e2e/work-uses.spec.ts
+
+目的: 目的: 機械へ配ったコマンドが、ワークフロー・会話・ホームのどこで見ても、動かしている機械の名前と「終わった数 / 全部の数」で読め、 ワークフローの部品では動かす機械を選べて、選べない機械は理由が読めること。 評価: API（/placement・会話・/jobs・/home/summary）を差し替えた状態を実画面で見る。ワークフローの保存は本物へ書いて読み返す。1280px と 320px で横にはみ出さない。 対象: file:frontend/src/features/workflows/WorkflowEditor.tsx, file:frontend/src/features/workflows/OpenCodeActivity.tsx, file:frontend/src/features/home/ActivityCard.tsx 根拠: docs/distributed-work.md「入口」「会話・管制室・Jobs には、今と同じ Job として出る（機械の名前と、終わった数/全部の数）」 */
+
+- ワークフローの部品で、コマンドと動かす機械を決めて保存できる
+- 会話の札に、動いている間も終わった後も、機械と数が出る
+- ホームの「動いているもの」に、機械と数と進みが出る
+
 ### frontend/e2e/workflow-business-event.spec.ts
 
 目的: 目的: 業務イベントを永続的に発行し、受け取る側が型つきの payload を受けられる（エディタの設定を含む） 。 評価: トリガーにイベント名の欄（ルールの絞りは無い）、発行側にイベント名と payload の欄がある。公開し たフローの実行で受け手の文脈に payload の値が届く（デスクトップ・320px）。 対象: feature:workflows, route:ui-api-workflows
@@ -11788,8 +11825,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 823・試験 7661・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 329 件
+- 試験ファイル 826・試験 7683・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 333 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12096,11 +12133,14 @@
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
   - `backend/tests/test_work_box.py`: `file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py`（ファイルが無い）
+  - `backend/tests/test_work_box.py`: `box.run_unit・prepare.ready の local_only。根拠: 部品の配布元への要求にも、作業場所の中身を乗せられる。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `run.run・Borrowed。根拠: 約束の「枠の空いた機械が次を取りに行く」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Borrowed.send・source.Source。根拠: 約束の「同じ project の 2 回目は足りないコミットだけ」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `_here・UNABLE。根拠: 約束の「守る資料が入ったプロジェクトは…部品の配布元へも通信しない」。`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12118,6 +12158,7 @@
   - `frontend/e2e/settings-usage-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-work-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/web-crawl.spec.ts`: `feature:web-collector`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/web-crawl.spec.ts`: `api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか`（api の一覧に無い（消えた・改名した））
 
@@ -12130,12 +12171,12 @@
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 61 |
+| `assistant` | 7 | 62 |
 | `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
-| `distributed-work` | 3 | 2 |
+| `distributed-work` | 4 | 2 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -12154,14 +12195,14 @@
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 120 |
-| `settings` | 2 | 24 |
+| `settings` | 2 | 25 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
-| `workflows` | 36 | 87 |
+| `workflows` | 36 | 88 |
 
 試験の無い機能: `memory`
 

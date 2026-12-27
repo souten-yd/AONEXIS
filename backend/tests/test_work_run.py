@@ -155,8 +155,10 @@ class Farm:
             return await run.run(self.project, units, **options)
         return self.client.portal.call(go)
 
-    async def run_unit(self, _source, _commit, unit, prepare, *, folder, on_state=None):
+    async def run_unit(self, _source, _commit, unit, prepare, *, folder, local_only=False, on_state=None):
         """偽の箱。"""
+        if local_only and (unit.network != "none" or any(one.network != "none" for one in prepare)):         # 本物と同じ断り（前に作った支度は無い）
+            return Result(state="error", code="work_protected", message="守る資料のプロジェクトなので、部品を取りに行きません")
         self.boxes.append(unit.id)
         self.here_now += 1
         self.here_most = max(self.here_most, self.here_now)
@@ -240,14 +242,14 @@ def farm(admin_client, mocks, monkeypatch, tmp_path):  # noqa: F811
 # ---- 配る ----
 
 def test_one_queue_and_the_faster_machine_takes_more(farm):
-    """目的: 1 本の列から、枠の空いた機械が次を取ること。評価: 同じ枠の数（2 つずつ）で 4 倍速い機械が、少なくとも 2 倍多く取る。作業場所は 1 回だけ送る。
+    """目的: 1 本の列から、枠の空いた機械が次を取ること。評価: 同じ枠の数（2 つずつ）で、仕事が 8 倍速く終わる機械が、少なくとも 1.5 倍多く取る（頼む・受け取る手間の分は縮む）。作業場所は 1 回だけ送る。
     対象: run.run・Borrowed。根拠: 約束の「枠の空いた機械が次を取りに行く」。"""
     pc = farm.add("pc", cores=2)
-    farm.speed = 4.0
-    report = farm.run(units(30), spread="many")
+    farm.speed = 8.0
+    report = farm.run(units(30, "ok 0.1"), spread="many")
     assert report.passed and report.spread == "many" and report.state == "passed"
     counts = by_machine(report)
-    assert set(counts) == {"local", "pc"} and counts["pc"] >= 2 * counts["local"]
+    assert set(counts) == {"local", "pc"} and counts["pc"] >= 1.5 * counts["local"]
     assert farm.here_most == 2 and pc.most == 2
     assert len(pc.calls("POST", "/work/trees")) == len(pc.calls("POST", "/work/trees/t1/bundle")) == len(pc.calls("POST", "/uploads")) == 1
     assert not pc.calls("GET", r"/work/runs/r\d+")                     # 待つのは、まとめて 1 本
@@ -372,6 +374,21 @@ def test_only_failures_of_the_machine_are_retried(farm, command, state, code, tr
     report = farm.run([Unit(id="u0", name="a", command=command)], machines=["pc", "local"], spread="one", prepare=[NPM])
     row = report.rows[0]
     assert (row.state, row.result.code, row.tries, row.machine) == (state, code, tries, machine)
+
+
+def test_protected_work_never_goes_out_for_parts(farm):
+    """目的: 守る資料の仕事では、この機械で動かす分も部品の配布元へ通信しないこと。支度を前に作ってある機械があれば、そこで動くこと。
+    評価: この機械には支度の覚えが無く、相手にはある。支度の要る仕事は相手で通り、要らない仕事はこの機械でも動く。通信の要る仕事は、やり直さずに理由つきで終わる。
+    対象: _here・UNABLE。根拠: 約束の「守る資料が入ったプロジェクトは…部品の配布元へも通信しない」。"""
+    pc = farm.add("pc")
+    needy = [Unit(id=f"n{n}", name=f"n{n}", command="ok") for n in range(5)]
+    report = farm.run([*needy, *units(5)], machines=["local", "pc"], spread="many", local_only=True, prepare={one.id: [NPM] for one in needy})
+    rows = {row.unit.id: row for row in report.rows}
+    assert {rows[one.id].machine for one in needy} == {"pc"} and all(rows[one.id].state == "passed" for one in needy)
+    assert all(rows[f"u{n}"].state == "passed" for n in range(5)) and report.machines["local"]["state"] == "ready"
+    assert all(run["body"]["local_only"] is True for run in pc.units.values())
+    asks = farm.run(units(1, network="packages"), machines=["local", "pc"], spread="one", local_only=True).rows[0]
+    assert (asks.state, asks.result.code, asks.tries, asks.machine) == ("error", "work_protected", 1, "local")
 
 
 def test_a_broken_supply_only_stops_the_work_that_needs_it(farm):

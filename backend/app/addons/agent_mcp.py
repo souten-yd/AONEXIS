@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.addon_runtime import grants as runtime_grants
-from app.addons import execution, ops_tools, registry, tokens
+from app.addons import execution, ops_tools, registry, tokens, work_tools
 from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / route_verify が vars() で拾う
     OPS_ADDON_UPDATE_TOOL, OPS_ADDONS_TOOL, OPS_BACKUP_CREATE_TOOL, OPS_BACKUP_LIST_TOOL, OPS_CONFIG_READ_TOOL, OPS_GIT_TOOL,
     OPS_HEALTH_TOOL, OPS_HISTORY_TOOL, OPS_JOB_CANCEL_TOOL, OPS_JOBS_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_RESTART_TOOL,
@@ -59,6 +59,7 @@ _INPUT_CAPABILITIES = {"projects.pick", "files.pick"}
 CAST_IMPORT_TOOL, CAST_STATUS_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL = (
     cast_tools.IMPORT_TOOL, cast_tools.STATUS_TOOL, cast_tools.REQUEST_TOOL, cast_tools.LINES_TOOL)      # route_map・route_verify が *_TOOL を拾う
 CAST_TOOLS = cast_tools.TOOLS
+WORK_RUN_TOOL, WORK_STATUS_TOOL = work_tools.TOOLS      # 同じく、route_map・route_verify が拾う
 # 一覧から外した契約を取りに来るための道具。
 #
 # 一覧に全部の契約を載せると、使わない道具のぶんまで毎ターン払うことになる。
@@ -1452,7 +1453,7 @@ def worker_scope(claims: dict[str, Any] | None) -> dict | None:
 _WORKER_WRITE_TOOLS = frozenset({
     NEXARCH_REQUEST_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, LAB_RUN_START_TOOL, LAB_RUN_STOP_TOOL,
     PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL, NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL,
-    CAST_IMPORT_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL,
+    CAST_IMPORT_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL, WORK_RUN_TOOL, WORK_STATUS_TOOL,
 })
 
 
@@ -1750,6 +1751,8 @@ async def list_tools(
     if "settings.manage" in permissions and not readonly_worker:
         tools.extend(_runpod_tool_definitions())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
+    if not readonly_worker:
+        tools.extend(work_tools.definitions(permissions, worker=scope is not None))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions, orchestrator=is_orchestrator(claims)))
     tools.extend(_swarm_tools(scope))
     level = ops_level(request, permissions, claims)
@@ -1887,6 +1890,8 @@ async def call_tool(
         import asyncio as _asyncio
 
         return await _asyncio.to_thread(_run_lab_tool, body.name, body.arguments, user, permissions, db, request)
+    if body.name in work_tools.TOOLS:
+        return await work_tools.run(body.name, body.arguments, user=user, claims=claims, scope=scope, permissions=permissions, db=db, request=request)
     if body.name in RUNPOD_TOOLS:
         if "settings.manage" not in permissions:
             raise HTTPException(status_code=404, detail="runpod toolが見つかりません")

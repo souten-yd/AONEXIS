@@ -264,7 +264,7 @@ async def _execute(run: dict[str, Any], body: NewRun, tree: dict[str, Any], tick
 
     try:
         await asyncio.to_thread(_save_tree, tree)                 # 使った時刻
-        result = await box.run_unit(_store(tree), tree["base"], body.unit, body.prepare, folder=out, on_state=note)
+        result = await box.run_unit(_store(tree), tree["base"], body.unit, body.prepare, folder=out, local_only=body.local_only, on_state=note)
     except asyncio.CancelledError:
         result = Result(state="error", code="interrupted", message="貸す側が止まったため、中断しました") if jobs.is_shutting_down() else Result(state="canceled")
     except Exception:  # noqa: BLE001 - 思わぬ失敗でも、終わりを記録して枠を返す

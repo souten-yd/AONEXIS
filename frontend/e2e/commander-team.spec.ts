@@ -26,7 +26,7 @@ interface Task {
   created_at: number; updated_at: number; history: unknown[]; warnings: string[];
   assignee_state?: string; report_ready?: boolean; unverified?: boolean; stalled_at?: number; limited_at?: number;
   checks?: Check[]; attempts?: number;
-  checks_result?: { status: string; ran_at: number; results: { cmd: string; exit_code: number; seconds: number; tail: string }[]; message?: string };
+  checks_result?: { status: string; ran_at: number; results: { cmd: string; exit_code: number; seconds: number; tail: string; machine?: string }[]; message?: string };
   run?: Record<string, unknown>;
   runs?: Record<string, unknown>[];
   wait_until?: number;
@@ -464,7 +464,7 @@ for (const [label, width, height] of [["320", 320, 800], ["1280", 1280, 900]] as
         report: { summary: "作った", changed_files: [], tests: "ok", remaining: "なし" },
         checks_result: { status: "passed", ran_at: 1764000000, results: [
           { cmd: "pytest -q", exit_code: 0, seconds: 3.2, tail: "12 passed" },
-          { cmd: "npm test", exit_code: 0, seconds: 0.4, tail: "All checks passed!" }] } },
+          { cmd: "npm test", exit_code: 0, seconds: 0.4, tail: "All checks passed!", machine: "推論 PC" }] } },
       { status: "doing", title: "確認が落ちて再挑戦", checks: ["pytest -q"], attempts: 1,
         checks_result: { status: "failed", ran_at: 1764000000, results: [
           { cmd: "pytest -q", exit_code: 1, seconds: 2.5, tail: "FAILED tests/test_a.py::test_x - assert 1 == 2" }] } },
@@ -494,6 +494,7 @@ for (const [label, width, height] of [["320", 320, 800], ["1280", 1280, 900]] as
     await expect(detail.locator("[data-team-check-row]").first()).toContainText("終了 0");
     // 作業フォルダ付きの確認は、その場所を添えて見せる
     await expect(detail.locator("[data-team-check-row]").nth(1)).toContainText("npm test（web）");
+    await expect(detail.locator("[data-team-check-row]").nth(1)).toContainText("終了 0・推論 PC");   // 動いた機械（機械へ配った確認。古い結果には無い）
     await detail.locator("summary").first().click();
     await expect(detail.getByText("12 passed")).toBeVisible();
     await noOverflow(page);

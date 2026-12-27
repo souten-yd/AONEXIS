@@ -421,7 +421,8 @@ export const checkText = (c: CheckSpec): string => {
   return typeof c === "string" || "kind" in c || !c.cwd ? command : `${command}（${c.cwd}）`;
 };
 
-export interface CheckRow { cmd: string; exit_code: number; seconds: number; tail: string }
+/** machine は動いた機械の名前（古い結果には無い）。 */
+export interface CheckRow { cmd: string; exit_code: number; seconds: number; tail: string; machine?: string }
 export interface ChecksResult {
   status: "running" | "passed" | "failed" | "error";
   ran_at: number;

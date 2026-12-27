@@ -33,7 +33,7 @@ async function shot(page: Page, name: string) {
 }
 
 const AITASK_FACES = ["入り切り", "チャットと記憶", "調査", "資料", "開発", "AI チーム"];
-const MODEL_FACES = ["この PC", "別の機械", "外部の GPU", "クラウドの AI", "モデルの共有"];
+const MODEL_FACES = ["この PC", "別の機械", "仕事の配り方", "外部の GPU", "クラウドの AI", "モデルの共有"];
 
 test("Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
@@ -83,7 +83,7 @@ test("Settings: 11 のカテゴリと面で並び、面には案内でなく部�
 const OLD_URLS: [string, string, string | null][] = [
   ["account", "アカウント", null], ["companion", "時計", null], ["appearance", "表示と操作", null], ["experience", "表示と操作", null],
   ["news", "ニュースと Noesis", null], ["news?tab=display", "ニュースと Noesis", null],
-  ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI の使い方", "入り切り"],
+  ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI を動かす場所", "仕事の配り方"],
   ["models", "AI を動かす場所", "この PC"], ["compute", "AI を動かす場所", "この PC"], ["nodes", "AI を動かす場所", "別の機械"],
   ["modelshare", "AI を動かす場所", "モデルの共有"], ["runpod", "AI を動かす場所", "外部の GPU"], ["cloud", "AI を動かす場所", "クラウドの AI"],
   ["frontier", "AI を動かす場所", "クラウドの AI"], ["keys", "鍵・守り・費用", "API キー"],
@@ -186,6 +186,8 @@ const NEEDS: Record<string, string[]> = {
     "作業ごとの AI の入・切（会話・開発・調査・ニュースなど）",
     "ニュースに使うモデル（まとめ・下ごしらえ・一言要約）",
     "メインの Noesis と、Noesis が使う AI（AONEXIS・OpenRouter）",
+    "仕事ごとに、どこで動かすか（自動・この機械・別の機械・何台で）",
+    "使える機械の様子（空き枠・メモリ・任せられること）",
     "作業ごとに動かす機械",
     "別の機械を登録する",
     "チャットの主の機械",

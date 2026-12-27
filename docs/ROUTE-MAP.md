@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 229 本、ノード: 59 個
+- ルート: 230 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1620 件: 合格 1620・既知の不合格 0・新しい不合格 0
+- 検査 1628 件: 合格 1628・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 35 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 611 | 0 | 0 |
+| `guard` | 614 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
 | `macos` | 61 | 0 | 0 |
-| `mcp_tool_exists` | 71 | 0 | 0 |
+| `mcp_tool_exists` | 73 | 0 | 0 |
 | `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 768 | 0 | 0 |
+| `owner_exists` | 771 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -322,7 +322,7 @@ flowchart LR
 | `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AI アシスタント（チャット） | api | AI アシスタントの会話で、モデルが skill_list（目録）・skill_load（本文）・skill_read（資料 1 つ）を呼ぶ（段 6。範囲に assistant があるスキルだけ） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/workflows/chat_tools.py`<br>`backend/app/workflows/chat_persist.py` | 台本（scripts/・実行ビット・#!・台本の拡張子）は目録の資料にも出さず skill_read でも読ませない。目録は件数＋最大 20 行。手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドのモデルへ返す本文・資料は content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できなければ断る）。本文・資料を返したときだけ監査 skill.use（担い手・会話・スキル・どの道具か）。道具を受け付けないモデルには出さない |
 | `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | Workflow エンジン・Project Lab | api | Workflow の LLM ノード（llm.chat）の設定「スキル」で選んだものの本文だけを system へ差し込む（段 6。範囲に workflow があるスキルだけ。目録・資料・台本は入れない） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/workflows/nodes.py` | 自動では選ばない（フローは再現できることが大事）。選んだものが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは黙って抜かずノードを止める。監査 skill.use |
 
-### AONEXIS の MCP の道具（17 本）
+### AONEXIS の MCP の道具（18 本）
 
 ```mermaid
 flowchart LR
@@ -338,6 +338,7 @@ flowchart LR
   skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   mcp_bridge -->|"mcp-transport (mcp)"| mcp
   mcp -->|"mcp-lab (mcp)"| workflows
+  mcp -->|"mcp-work (mcp)"| backend
   mcp -->|"mcp-report (mcp)"| backend
   mcp -->|"mcp-ui-check (mcp)"| backend
   mcp -->|"mcp-research (mcp)"| web
@@ -359,6 +360,7 @@ flowchart LR
 |---|---|---|---|---|---|---|---|
 | `mcp-transport` | MCP の橋（stdio） | AONEXIS の MCP サーバー | mcp | MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/tokens.py` |  |
 | `mcp-lab` | AONEXIS の MCP サーバー | Workflow エンジン・Project Lab | mcp | Project Lab の実行の開始・状態・ログ・停止 | `auth` `audit` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/project_lab/runs.py` |  |
+| `mcp-work` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | コマンドを、配り方に従ってこの機械かほかの機械で動かす（箱の中・作業場所の写し。work/uses.py → work/run.py） | `auth` `audit` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/work_tools.py`<br>`backend/app/work/uses.py` | 権限は project_lab.run。読み取りの担い手には出さない。チームの担い手は自分の仕事の作業場所だけ |
 | `mcp-report` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | 作業結果の報告 | `auth` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/reports.py` |  |
 | `mcp-ui-check` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | 画面の機械検査（LLM を使わない台本）。手元の URL を Chrome（headless）で幅 4 つ＋ダークに開いて撮影し、横はみ出し・小さい押せる要素・切れた文字・重なり・console・失敗した要求・alt・ダークのコントラストを一度に判定する。結果は上位 5 件の要約だけを返し、全件と画面写真は報告（kind ui_verify）へ | `auth` `audit` `loopback` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/ui_check.py`<br>`backend/app/integrations/opencode/reports.py` | 開けるのは localhost / 127.0.0.1 / [::1] だけ・AONEXIS 本体のポートは断り、ページが出す外への要求も遮る（ui_check.check_url・route）。LLM を呼ばない（新しい出口なし）。箱（podman の pod）の会話は自動で同じ pod の中で検査する（ui_check.run_in_pod。箱の開発サーバーは箱の 127.0.0.1 にある）。新しい経路は作らず、箱を作るときと同じ container_argv でpod に 1 回限りのコンテナを足すだけ: ネットワークは pod のまま（ホストへは中継のポートだけ。広げない）・書けるのは画面写真の置き場と作業用の場所だけ・読み取り専用で見せるのはこの検査のスクリプトと playwright 一式だけ・開けないのは本体のポートと中継の範囲（19100〜19899）・ページが出す外への要求は遮る。箱の中継（MCP_ALLOWED_TOOLS）にも載せ、開発の作業場（sandbox）の会話も同じ道で pod を見つける。重い処理ではないので子へ分けず主の会話に載せる（結果は数行） |
 | `mcp-research` | AONEXIS の MCP サーバー | 公開インターネット（Web・学術・フォーラム） | mcp | 調査（Web・学術・Deep・複合）の実行 | `auth` `confidential` `ssrf_guard` | `backend/app/addons/agent_mcp.py`<br>`backend/app/workflows/deep_research.py`<br>`backend/app/workflows/research_flow.py`<br>`backend/app/workflows/research_outline.py`<br>`backend/app/workflows/research_gather.py`<br>`backend/app/workflows/research_discover.py`<br>`backend/app/workflows/research_broad.py`<br>`backend/app/workflows/research_sentences.py`<br>`backend/app/workflows/research_match.py`<br>`backend/app/workflows/research_judge.py`<br>`backend/app/workflows/research_check.py`<br>`backend/app/workflows/research_verify.py`<br>`backend/app/workflows/research_numbers.py`<br>`backend/app/workflows/research_quality.py`<br>`backend/app/workflows/research_tools.py` | 外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep Research の流れは 1 本（2026-12-25。workflows/research_flow.py）: 計画 → 集める → 新しい言葉と足りない観点を見つける → もう一度集める → 書く → 確かめる。調べる量は深さ（しっかり・とことん）と結果の形（自動・表・つながりの図）の表 workflows/research_budget.py で決め、古い指定は workflows/research_levels.py が読み替える（設定では変えない）。検索 1 本ごとに台帳（BudgetLedger）から引き、明示した上限（max_search_calls・max_rounds）を超えない。設定 dr_plan_confirm（既定 切）は計画をチャットに見せ、続ける・直す・やめる（workflows/research_plan_confirm.py）。progress の段名と LLM の呼び出し数（research.stage_log・research.llm.by_role）を残す。書く（research_broad・research_sentences）: 資料を文に分けて番号を付け、書き手に文の番号まで指させる。観点は models_mgmt/parallel_slots.free_slots の本数で同時に書く。確かめる（research_check）: 書けた観点から照合する。数値は単位を揃えて決定論で再計算（比・dB・表皮深さ。research_verify・research_numbers）し、根拠の文だけで言い切れる主張は決まりで済ませ（research_match）、残りだけ LLM に短く聞く（research_judge）。支持されない文は本文から外し（LLM に書き直させない）、確かめていない文は件数を冒頭で知らせ、重大な誤りが残れば「要確認」で確定しない。時間は表の上限と設定 research:limits の verify_minutes の短い方。照合の段は検索を足さない。LLM は呼び出し元が渡したモデルだけ（新しい出口なし） |
@@ -751,6 +753,8 @@ flowchart LR
 | `control_deck.lab_run_status` | `mcp-lab` |
 | `control_deck.lab_run_logs` | `mcp-lab` |
 | `control_deck.lab_run_stop` | `mcp-lab` |
+| `control_deck.work_run` | `mcp-work` |
+| `control_deck.work_status` | `mcp-work` |
 | `control_deck.report` | `mcp-report` |
 | `control_deck.ui_check` | `mcp-ui-check` |
 | `control_deck.research` | `mcp-research` |

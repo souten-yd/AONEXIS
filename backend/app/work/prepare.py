@@ -60,7 +60,8 @@ def _key(prep: Prepare, tree: Path, scope: list[Path]) -> str:
     return hashlib.sha256(json.dumps(about, sort_keys=True).encode()).hexdigest()
 
 
-async def ready(prep: Prepare, tree: Path, *, source: Path, commit: str, objects: list[Path], log: container.Log, on_wait: Callable[[], None]) -> Made:
+async def ready(prep: Prepare, tree: Path, *, source: Path, commit: str, objects: list[Path], log: container.Log, on_wait: Callable[[], None],
+                local_only: bool = False) -> Made:
     """この支度の覚え。無ければ作る（on_wait は、作り始めるか、ほかが作るのを待ち始めるときに呼ぶ）。"""
     key = await surely(asyncio.to_thread(_key, prep, tree, objects))
     folder, began, told = container.root("prepare") / key, time.monotonic(), False
@@ -74,6 +75,8 @@ async def ready(prep: Prepare, tree: Path, *, source: Path, commit: str, objects
         finally:
             if held is not None:
                 os.close(held)
+        if local_only and prep.network != "none":
+            raise Refused("work_protected", f"守る資料のプロジェクトなので、部品を取りに行く支度（{prep.command[:80]}）はしません。この機械に前に作った支度も、まだありません")
         failed = _failed.get(key)
         if failed and failed[0] > began:
             raise Refused(failed[1].code, str(failed[1]), failed[1].tail)

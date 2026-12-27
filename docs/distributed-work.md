@@ -36,7 +36,7 @@
 1. 使えない機械を外す: 許可が無い・必要な物が無い（os・tools・メモリ）・守る資料なのに手元でない・寝ていて起こせない。外した理由は必ず返す。
 2. 残りを「最初の 1 つが始まるまでの見込み」で並べる: 空き枠が無ければ待つ時間、寝ていれば起こす時間（`wake_s`）、送る量の時間。同じなら、前に同じ仕事が速かった機械（下の記録）。
 3. 並べるときは、先に全部を割り振らない。仕事を 1 本の列に置き、**枠の空いた機械が次を取りに行く**（速い機械が自然に多く取る）。長い仕事から先に出す。長さは前の記録、無ければ頼まれた順。
-4. 枠の数 = `min(floor(cores / 仕事の cores), floor((空きメモリ − 予備) / 仕事の memory_gb))`。1 分の load が cores を超えている間は増やさない。司令塔は画面の応答を守るため、cores の半分まで（`placement.json` の `local_share` で変えられる）。
+4. 枠の数 = `min(floor(cores / 仕事の cores), floor((空きメモリ − 予備) / 仕事の memory_gb))`。1 分の load が cores を超えている間は増やさない（直近 1 分に動いていた数までは入れ替え、何も動いていなければ 1 つは動かす）。司令塔は画面の応答を守るため、cores の半分まで（`placement.json` の `local_share` で変えられる）。
 - 記録: `(プロジェクト, 仕事の名前, 機械) → 直近の秒` を 500 件まで。
 
 ### 口（`/api/v1/placement`）
@@ -65,7 +65,7 @@
 ```
 "prepare": [ {"command": "npm ci", "cwd": "frontend", "key": ["frontend/package-lock.json"], "keep": ["frontend/node_modules"], "network": "packages", "timeout": 900} ]
 ```
-- 覚えの鍵 = sha256（command・cwd・`key` のファイルの中身・os・arch・tools の版）。同じなら作り直さず、`keep` を写し（APFS の clone・Linux は reflink、だめなら hardlink ではなく普通の写し）か読み取り専用の重ねで見せる。
+- 覚えの鍵 = sha256（command・cwd・env・keep・network・`key` のファイルの中身・元のリポジトリの場所・os・arch・tools の版）。同じなら作り直さず、`keep` を Mac は APFS の clone、Linux は読み取り専用に書き込みを重ねて見せる。
 - 覚えは機械ごとに 20 GB・30 日まで、古い順に消す。同じ鍵を同時に作らない（後から来た仕事は待つ）。
 - 支度と仕事の決まりは、プロジェクトの `.controldeck/work.json` に置ける:
 ```
@@ -87,7 +87,8 @@
 | `POST /lend/work/runs/{run}/cancel` | 止める（子のプロセスごと） |
 | `GET /lend/work/runs/{run}/files/{file}` | 全部の記録（`log.txt`）・`changes.patch`・collect の物。`Range`・`X-Content-SHA256` は asset と同じ |
 | `POST /lend/work/runs/{run}/received` | 受け取った（片付けてよい） |
-- `failed` = コマンドが 0 以外で終わった（答え）。`error` = 動かせなかった（箱・支度・時間切れ・再起動での中断。`code` で分ける: `work_box`・`work_prepare`・`work_timeout`・`interrupted`）。
+- `failed` = コマンドが 0 以外で終わった（答え）。`error` = 動かせなかった（箱・支度・時間切れ・再起動での中断。`code` で分ける: `work_box`・`work_needs`（OS か道具が合わない）・`work_source`（写しを作れない）・`work_prepare`・`work_protected`・`work_timeout`・`interrupted`）。passed・failed でも、拾いきれなかった物などの断り書きがあれば `error` の `code` を空にして添える。
+- 断り方: 404 `tree_not_found`・`run_not_found`・`file_not_found`、409 `tree_not_ready`・`bundle_incomplete`・`run_not_finished`、410 `already_received`、422 `bundle_refused`。trees の `key` は英数字 64 字まで。様子の `detail` は支度中の一言。一覧は `{revision, runs}` で、受け取っていない物の全部（`after` は空でもよい）。
 - 作業場所は run ごとの使い捨て（`tree` から `git worktree` ではなく、objects を共有した clone）。終わったら消す。tree は最後に使ってから 7 日。
 - 動いている間は `in_use` に出す（自動で眠らせない）。GPU は渡さない。
 - 1 台で同時に動かす数は、貸す側が自分の機械の姿で決める（借りる側の数え間違いで溢れない）。
@@ -119,7 +120,7 @@ async def run(project: Path, units: list[Unit], *, prepare=(), kind="run", machi
 ## 4. 守ること
 - 箱の外でコマンドを動かさない。箱が作れなければ断る（この機械でも、相手でも）。
 - 許可は 3 つ（Add-on・チーム・コマンド）を別々に選ぶ。取り消したら、動いている物を止める。
-- 守る資料が入ったプロジェクトは `local_only`。手元とみなす機械（`nodes.is_hand`）だけ。
+- 守る資料が入ったプロジェクトは `local_only`。手元とみなす機械（`nodes.is_hand`）だけで、部品の配布元へも通信しない（`work_protected`。前に作った支度の覚えは使う）。
 - 相手から来た物（束・ファイル・文字）は信じない: 大きさの上限・道の確かめ・制御文字を除く。
 - 応答を守る: 数える・送る・束を作るのはスレッドで。配る処理は、仕事が無い間は何も動かさない（常駐のループを足さない）。
 

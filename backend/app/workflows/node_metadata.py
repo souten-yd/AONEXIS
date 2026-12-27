@@ -14,7 +14,7 @@ SIDE_EFFECTS: dict[str, str] = {
     # プロセス・管理対象の状態を変える
     "app.start": "process", "app.stop": "process", "app.restart": "process",
     "cmd.ssh": "process", "cmd.git": "process", "cmd.cpp_build": "process",
-    "cmd.python": "process", "net.wol": "external", "flow.call": "process", "flow.map": "process", "control.try": "process",
+    "cmd.python": "process", "work.run": "process", "net.wol": "external", "flow.call": "process", "flow.map": "process", "control.try": "process",
     "event.emit": "process", "control.rate_limit": "write", "control.circuit_breaker": "write",
     # 永続データ/ファイルを変更し得る
     "file.write": "write", "file.op": "write", "http.download": "write",
@@ -47,7 +47,7 @@ CAPABILITIES: dict[str, list[str]] = {
     "db.query": ["database"], "cmd.ssh": ["network", "process.exec"],
     "cmd.git": ["filesystem.write", "process.exec"],
     "cmd.cpp_build": ["filesystem.write", "process.exec"],
-    "cmd.python": ["process.exec"], "net.wol": ["network"],
+    "cmd.python": ["process.exec"], "work.run": ["process.exec", "network"], "net.wol": ["network"],
     "flow.call": ["workflow.call"],
     "flow.map": ["workflow.call"],
     "control.try": ["workflow.call"],
@@ -108,6 +108,7 @@ OUTPUT_SCHEMAS: dict[str, dict[str, str]] = {
     "cmd.git": {"stdout": "string", "stderr": "string", "exit_code": "integer"},
     "cmd.cpp_build": {"stdout": "string", "stderr": "string", "exit_code": "integer"},
     "cmd.python": {"stdout": "string", "stderr": "string", "exit_code": "integer"},
+    "work.run": {"ok": "boolean", "state": "string", "output": "string", "exit_code": "integer", "machines": "string", "done": "integer", "total": "integer", "failed": "integer", "seconds": "number", "units": "array"},
     "db.query": {"rows": "array", "row_count": "integer", "affected": "integer"},
     "signal.display": {"signal": "string", "value": "any"},
     "output.render": {"name": "string", "type": "string", "renderer": "string", "value": "any"},
@@ -128,7 +129,7 @@ _INTEGER_KEYS = {
     "max_calls", "batch_size", "failure_threshold", "min_context", "min_free_vram_mb",
 }
 _NUMBER_KEYS = {"seconds", "timeout", "startup_timeout", "retry_wait", "node_timeout", "approval_timeout_seconds", "form_timeout_seconds", "window_seconds", "max_wait_seconds", "recovery_seconds"}
-_BOOLEAN_KEYS = {"multiple", "full_page", "hyde", "multi_query", "recursive", "auto_load", "allow_unavailable"}
+_BOOLEAN_KEYS = {"multiple", "full_page", "hyde", "multi_query", "recursive", "auto_load", "allow_unavailable", "stop_on_failure"}
 _ARRAY_KEYS = {"inputs", "extractors", "sources"}
 
 RECOMMENDED_CONFIG: dict[str, Any] = {
@@ -228,10 +229,11 @@ PRIMARY_OUTPUTS: dict[str, str] = {
     "http.request": "body", "web.scrape": "url", "web.browser": "content",
     "db.query": "rows", "output.render": "value", "flow.return": "value",
     "flow.note": "note", "test.assert": "passed", "flow.call": "result", "flow.map": "results", "control.try": "result",
-    "code.agent": "output", "ai.utility": "results", "ai.route": "base_url",
+    "code.agent": "output", "work.run": "output", "ai.utility": "results", "ai.route": "base_url",
 }
 
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
+    "work.run": [{"title": "試験を 2 つに分けて並べる", "config": {"cwd": "/home/user/app", "commands": "python -m pytest -q tests/unit\npython -m pytest -q tests/api", "spread": "many"}}],
     "condition.if": [{"title": "HTTP成功時だけ続行", "config": {"left": "{{http.ok}}", "op": "eq", "right": "true"}}],
     "llm.chat": [{"title": "上流テキストを要約", "config": {"prompt": "次を簡潔に要約してください。\n\n{{input.content}}", "response_format": "text"}}],
     "data.filter": [{"title": "score 0.8以上の上位10件", "config": {"input": "{{search.results}}", "field": "score", "operator": "gte", "value": 0.8, "sort_by": "score", "sort_order": "desc", "limit": 10}}],
@@ -255,6 +257,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
 }
 
 QUICK_STARTS: dict[str, str] = {
+    "work.run": "cwd に git のフォルダ、commands に動かすコマンドを 1 行に 1 つ書きます。動かす機械は「設定 › 仕事の配り方」に従い、ここで変えることもできます。落ちたときの続きは {{ID.ok}} の条件分岐へ。",
     "output.render": "valueへ上流変数を挿入し、用途に合うrendererを選びます。nameはフロー内で一意にします。",
     "flow.return": "終端へ置き、valueへ返す値を挿入します。後続ノードは接続できません。",
     "flow.error": "停止理由と機械判定用codeを設定します。回復処理が必要なら失敗時設定をerror branchへ変更します。",
@@ -354,7 +357,7 @@ def node_catalog() -> list[dict[str, Any]]:
                 "examples": EXAMPLES.get(node_type, ([{"title": "推奨初期構成", "config": initial_config}] if initial_config else [])),
             },
             "security": {
-                "allowed_in_generated_app": node_type not in {"cmd.python", "cmd.ssh", "code.agent"},
+                "allowed_in_generated_app": node_type not in {"cmd.python", "cmd.ssh", "code.agent", "work.run"},
                 "requires_secret_reference": False,
             },
             "supports": {
@@ -362,7 +365,7 @@ def node_catalog() -> list[dict[str, Any]]:
                     "trigger", "control.loop", "human.approval", "human.form", "control.delay", "control.try", "flow.map", "control.rate_limit", "control.circuit_breaker", "flow.error", "test.assert",
                 ),
                 "cancel": True,
-                "progress": node_type in {"control.loop", "flow.map", "data.transform", "data.filter", "data.aggregate", "file.glob", "ai.utility", "llm.chat"},
+                "progress": node_type in {"control.loop", "flow.map", "data.transform", "data.filter", "data.aggregate", "file.glob", "ai.utility", "llm.chat", "work.run"},
                 "dry_run": True,
             },
         }

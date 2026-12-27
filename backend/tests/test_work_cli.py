@@ -83,8 +83,8 @@ def test_our_own_plan_covers_every_backend_test():
     for made in held.prepare:
         assert all((REPO / name).is_file() for name in made.key) and made.network == "packages"
     assert all(len(supplies[unit.id]) == 1 for unit in units)
-    ignored = subprocess.run(["git", "check-ignore", "-q", ".controldeck/work.json"], cwd=REPO).returncode
-    assert ignored == 1                                                # 決まりは、プロジェクトの一部として残る
+    if (REPO / ".git").exists():                                       # 決まりは、プロジェクトの一部として残る
+        assert subprocess.run(["git", "check-ignore", "-q", ".controldeck/work.json"], cwd=REPO).returncode == 1
 
 
 # ---- CLI ----

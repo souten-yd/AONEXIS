@@ -61,6 +61,9 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 - 検査の失敗で起動を止めない（既定の表で動く）
         logger.warning("守る資料の規則の表の検査に失敗しました")
 
+    from app.work import uses as work_uses
+
+    work_uses.hold_loop()             # 確認のスレッドなどから、配る仕組みをこのループで動かすため
     data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
     data_perms.harden(data_dir())     # 初回に作られた DB もここで直す

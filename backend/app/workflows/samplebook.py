@@ -374,6 +374,36 @@ SAMPLES: list[dict] = [
         },
     },
     {
+        "id": "distributed-tests",
+        "title": "試験を機械へ配って、合否を知らせる",
+        "icon": "🖧",
+        "category": "運用自動化",
+        "desc": "プロジェクトの試験をいくつかに分け、この機械と推論 PC などへ配って並べて流し、合格と不合格で結果を出し分けます。",
+        "usage": (
+            "時間のかかる試験を分けて、空いている機械で同時に流す形です。\n\n"
+            "■ 事前準備\n"
+            "- 「コマンドを機械で動かす」の作業ディレクトリを、git のプロジェクトへ変える\n"
+            "- 試験に部品（venv・node_modules）が要るなら、プロジェクトの .controldeck/work.json に支度を書く\n"
+            "- ほかの機械も使うなら、設定 › 仕事の配り方 で許可と行き先を確かめる（この機械だけでも動きます）\n\n"
+            "■ ポイント\n"
+            "- コマンドは 1 行に 1 つ。それぞれ別の写しで動くので、元のファイルは変わりません\n"
+            "- {{tests.machines}} に動いた機械の名前、{{tests.output}} に落ちた試験の出力の終わりが入ります"
+        ),
+        "definition": {
+            "nodes": [
+                _n("trigger", "trigger", "開始", {"mode": "manual"}, 60),
+                _n("tests", "work.run", "試験を配る", {"cwd": "/home/user/app", "spread": "auto",
+                    "commands": "python -m pytest -q tests/unit\npython -m pytest -q tests/api\npython -m pytest -q tests/ui"}, 340),
+                _n("passed", "condition.if", "全部通ったか", {"left": "{{tests.ok}}", "op": "eq", "right": "true"}, 620),
+                _n("good", "output.render", "合格", {"name": "result", "title": "試験の結果", "renderer": "status",
+                    "value": "合格: {{tests.done}} 件（{{tests.machines}}・{{tests.seconds}} 秒）"}, 900, 80),
+                _n("bad", "output.render", "不合格", {"name": "failure", "title": "落ちた試験", "renderer": "code",
+                    "value": "{{tests.total}} 件のうち {{tests.failed}} 件が不合格\n{{tests.output}}"}, 900, 260),
+            ],
+            "edges": [_e("trigger", "tests"), _e("tests", "passed"), _e("passed", "good", "true"), _e("passed", "bad", "false")],
+        },
+    },
+    {
         "id": "order-analysis",
         "title": "受注データ分析 — 抽出・集計・型付きダッシュボード",
         "icon": "📊",

@@ -42,7 +42,8 @@ KEEP_S = 14 * 86400
 SAVE_S = 1.0
 BUSY_S = 2.0                       # この機械が混んでいるときに、見直す間隔
 # 仕事ではなく機械の側の失敗。別の機械でやり直す
-AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_needs", "work_source"})
+AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_protected", "work_needs", "work_source"})
+UNABLE = frozenset({"work_prepare", "work_protected"})          # その機械では、同じ支度の仕事を動かせない
 # 相手ではなく、頼んだ中身への断り。ほかの機械でも同じ答えになる
 REFUSED = frozenset({"invalid_request", "body_too_large"})
 
@@ -337,7 +338,7 @@ class _Run:
             await asyncio.to_thread(_empty, folder)
             place.shown["said"] = "" if place.alive else place.shown["said"]
             if place.here:
-                result = await _here(place, self.source, row.unit, prepare, folder, on_state)
+                result = await _here(place, self.source, row.unit, prepare, folder, on_state, local_only=self.local_only)
             else:
                 assert place.borrowed is not None
                 result = await place.borrowed.run(row.unit, prepare, row.tries, folder, on_state)
@@ -357,12 +358,12 @@ class _Run:
         else:
             if result.state == "canceled":         # こちらは頼んでいない。相手の都合で止まった
                 result = Result(state="error", seconds=result.seconds, tail=result.tail, code="interrupted", message=result.message or "相手の側で止められました")
-            if result.state != "error" or result.code not in AGAIN:
+            if result.state != "error" or result.code not in AGAIN or self.local_only and row.unit.network != "none":      # 守る資料では、通信の要る仕事はどこでも断られる
                 self._ended(place, row, result)
                 return
             if result.code == "work_box":
                 self._lose(place, result.message or "箱を作れません")
-            elif result.code == "work_prepare":
+            elif result.code in UNABLE:
                 place.unable.add(self.supplies[row.unit.id])
             self._again(place, row, result)
 
@@ -444,14 +445,14 @@ class _Run:
         _save(self.report.folder, self.report.view())
 
 
-async def _here(place: _Place, source: Source, unit: Unit, prepare: list[Prepare], folder: Path, on_state: Callable[..., None]) -> Result:
+async def _here(place: _Place, source: Source, unit: Unit, prepare: list[Prepare], folder: Path, on_state: Callable[..., None], *, local_only: bool) -> Result:
     """この機械の箱で動かす。枠は、貸している仕事と同じ所で数える。"""
     from app.work import box, slots
 
     if not (ticket := await asyncio.to_thread(slots.take, unit.needs, share=float(place.machine["share"]))):
         raise Full(BUSY_S)
     try:
-        result = await box.run_unit(source.path, source.commit, unit, prepare, folder=folder, on_state=on_state)
+        result = await box.run_unit(source.path, source.commit, unit, prepare, folder=folder, local_only=local_only, on_state=on_state)
     finally:
         slots.give_back(ticket)
     result.tail, result.message = plain(result.tail), plain(result.message, 500)

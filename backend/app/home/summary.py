@@ -309,11 +309,12 @@ async def _attention(user: User | None) -> list[dict]:
 async def _jobs(user: User | None) -> dict:
     from app.jobs import router as jobs_router
 
-    items = await jobs_router.listing(AGENT_TOOL_KIND_PREFIX, 20, user.id)
+    items = sorted([row for kind in HOME_JOB_KINDS for row in await jobs_router.listing(kind, 20, user.id)], key=lambda row: row.get("created_at") or 0, reverse=True)[:20]
     return {"items": items, "running": sum(1 for j in items if j.get("status") in ("queued", "running"))}
 
 
 AGENT_TOOL_KIND_PREFIX = "addon.agent_tool."   # frontend/src/api/addonTools.ts と同じ
+HOME_JOB_KINDS = (AGENT_TOOL_KIND_PREFIX, "work.run")      # Add-on の道具と、機械へ配ったコマンド（work/uses.py の KIND）
 
 
 async def _cloud(user: User | None) -> dict:

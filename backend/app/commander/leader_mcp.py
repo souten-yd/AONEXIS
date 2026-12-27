@@ -7,7 +7,7 @@
   token は実行（チームリーダーの 1 回の起動）ごと・チームに縛る・期限つき（8 時間）。token の subject は `nexarch-team:<team>:<n>`、
   n は何回目の起動か。チームのチームリーダーの実行が走っていて n が今のものでなければ断る（再開後に古い token は使えない）。
   loopback からだけ受ける。別のチームは触れない（token のチームだけ）。
-- 道具: team_status・write_plan・research・delegate・wait・read_result・run_checks・integrate・ask_user・wait_answer・report・finish。
+- 道具: team_status・write_plan・research・delegate・wait・read_result・run_checks・work_run・work_status・integrate・ask_user・wait_answer・report・finish。
   引数は厳密に検証（知らない引数は断る・長さの上限・段は 4 つだけ）。結果の大きさにも上限。
 - 担い手は段（tier: explore・implement・review・hard）で振る。どの endpoint を使うかはコード（役割の chain＝T3a/T3b の自動の振り分け）が決める。
   段に endpoint が無ければチームリーダー自身の endpoint。implement と hard は git の worktree＋ブランチで書き、explore と review は
@@ -995,9 +995,9 @@ def tool_run_checks(team_id: str, args: dict) -> dict:
         commands = pin_lean_checks(commands, _review_cwd(team, ensure_git(team_id)))
     from app.commander import team_checks
 
-    result = team_checks.run_commands(cwd, commands)
+    result = team_checks.run_commands(cwd, commands, local_only=bool(team.get("local_only")))
     summary = {"status": result["status"], "dropped": dropped,
-               "results": [{"cmd": r["cmd"], "exit_code": r["exit_code"], "seconds": r["seconds"], "tail": _cut(r["tail"], 800)}
+               "results": [{"cmd": r["cmd"], "exit_code": r["exit_code"], "seconds": r["seconds"], "machine": r["machine"], "tail": _cut(r["tail"], 800)}
                            for r in result.get("results", [])]}
     if result.get("message"):
         summary["message"] = result["message"]
@@ -1011,6 +1011,49 @@ def tool_run_checks(team_id: str, args: dict) -> dict:
 
     _mutate(team_id, save)
     return summary
+
+
+def tool_work_run(team_id: str, args: dict) -> dict:
+    """コマンドを機械へ配って動かす（合否は決めない。確かめるのは run_checks）。箱の中・作業場所の写しで動くので、チームのファイルは変わらない。"""
+    from app.work import uses
+    from app.work.run import WorkError
+
+    _strict(args, {"where", "wait_s", *uses.ARGUMENTS}, set())
+    wait, where, team = _int(args, "wait_s", 0, WAIT_MAX, 120), args.get("where", "team"), _read(team_id)
+    folder = Path(_review_cwd(team, ensure_git(team_id)) if where == "team" else str(_find(team, where).get("cwd") or _workdir(team)))
+    try:
+        ask = uses.asked({key: value for key, value in args.items() if key in uses.ARGUMENTS})
+    except WorkError as exc:
+        raise ToolError(str(exc)) from exc
+    owner, caller = int(team.get("owner_user_id") or 0) or None, f"nexarch-team:{team_id}"
+
+    async def go() -> dict:
+        job = uses.start(folder, ask, owner=owner, local_only=bool(team.get("local_only")), caller=caller)
+        await asyncio.to_thread(_audit_work, team_id, job.id, ask)
+        return await uses.follow(job.id, owner=owner, caller=caller, wait=wait)
+
+    _mutate(team_id, lambda t: add_timeline(t, "checks", f"機械で動かしています: {ask.title}"))
+    return uses.on_loop(go())
+
+
+def tool_work_status(team_id: str, args: dict) -> dict:
+    from app.work import uses
+
+    _strict(args, {"job_id", "wait_s"}, {"job_id"})
+    job_id, wait = _str(args, "job_id", 32), _int(args, "wait_s", 0, WAIT_MAX, 120)
+    try:
+        return uses.on_loop(uses.follow(job_id, owner=None, caller=f"nexarch-team:{team_id}", wait=wait))
+    except LookupError:
+        raise ToolError("その頼みは見つかりません（このチームの物でないか、再起動で消えました）", 404) from None
+
+
+def _audit_work(team_id: str, job_id: str, ask) -> None:
+    from app.audit import service as audit
+    from app.database import SessionLocal
+
+    with SessionLocal() as db:
+        audit.record(db, "work.run", username="nexarch", resource_type="job", resource_id=job_id,
+                     metadata={"where": team_id, "via": "leader_mcp", **ask.record()})
 
 
 def tool_fix_checks(team_id: str, args: dict) -> dict:
@@ -1049,7 +1092,7 @@ def tool_fix_checks(team_id: str, args: dict) -> dict:
     out = {"run_id": str(task_id), "dropped": dropped, "status": task.get("status"), "checks": (result or {}).get("status") or ""}
     failed = next((r for r in (result or {}).get("results", []) if r.get("exit_code") != 0), None)
     if failed:
-        out["failed"] = {"cmd": failed["cmd"], "exit_code": failed["exit_code"], "tail": _cut(failed.get("tail"), 800),
+        out["failed"] = {"cmd": failed["cmd"], "exit_code": failed["exit_code"], "machine": failed.get("machine", ""), "tail": _cut(failed.get("tail"), 800),
                          "kind": (result or {}).get("kind") or ""}
     return out
 
@@ -1317,7 +1360,8 @@ def tool_update_roles(team_id: str, args: dict) -> dict:
 
 TOOLS = {
     "team_status": tool_team_status, "write_plan": tool_write_plan, "research": tool_research, "delegate": tool_delegate,
-    "wait": tool_wait, "read_result": tool_read_result, "run_checks": tool_run_checks, "fix_checks": tool_fix_checks, "integrate": tool_integrate,
+    "wait": tool_wait, "read_result": tool_read_result, "run_checks": tool_run_checks, "fix_checks": tool_fix_checks,
+    "work_run": tool_work_run, "work_status": tool_work_status, "integrate": tool_integrate,
     "ask_user": tool_ask_user, "wait_answer": tool_wait_answer, "report": tool_report, "finish": tool_finish,
     "drop_task": tool_drop_task, "update_roles": tool_update_roles, "lean_spec": tool_lean_spec, "lean_check": tool_lean_check,
 }
@@ -1339,6 +1383,8 @@ _RUN_IDS = {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxIte
 
 
 def tool_defs() -> list[dict]:
+    from app.work import uses
+
     def tool(name: str, description: str, properties: dict, required: list[str] | None = None) -> dict:
         return {"name": name, "description": description,
                 "inputSchema": {**_OBJ, "properties": properties, **({"required": required} if required else {})}}
@@ -1392,13 +1438,19 @@ def tool_defs() -> list[dict]:
              {"run_id": {"type": "string"}, "what": {"type": "string", "enum": ["diff", "output_tail", "files", "report_text"]}}, ["run_id", "what"]),
         tool("run_checks", "確認のコマンドを流す。where=run_id（その仕事の worktree）か \"team\"（チームのブランチ全体）。commands を省くと、run_id なら仕事の checks、"
              "team なら計画の全項目の checks。1 行・パイプや && なしの形だけ流し、捨てたものは dropped に返す。返り値は status（passed・failed・error）と"
-             "コマンドごとの終了コード・秒数・出力の末尾。",
+             "コマンドごとの終了コード・秒数・動いた機械・出力の末尾。",
              {"where": {"type": "string"}, "commands": {"type": "array", "items": _CHECK_ITEM}}, ["where"]),
         tool("fix_checks", "確認のコマンドを直して、その場で確かめ直す。仕事が確認のコマンドの誤り（blocked_reason=check_command_error）・"
                            "同じ失敗の繰り返し（same_failure）で止まったとき・確認待ちのときに使う（担い手のコードは触らない）。checks は新しい確認のコマンド"
                            "（1 行・パイプや && なし。deck.sh test の引数は backend/ を付けない）。返り値は確認の合否と、落ちたコマンドの終了コード・出力の末尾・kind"
                            "（command_error=確認の誤り / code=コードの不合格）。コードの不合格なら担い手へ自動で再挑戦させる。",
              {"run_id": {"type": "string"}, "checks": {"type": "array", "items": _CHECK_ITEM, "minItems": 1}}, ["run_id", "checks"]),
+        tool("work_run", "コマンド（たくさんの試験・組み立て・調べ物）を、この機械やほかの機械へ配って動かす。合否にはしない（合否は run_checks）。"
+                         "where は \"team\"（既定。チームのブランチ）か run_id（その仕事の worktree）。外への通信なしの箱・作業場所の写しで動き、チームのファイルは変わらない。"
+                         "wait_s までに終われば結果（state・仕事ごとの機械・終了コード・出力の末尾）、まだなら job_id と進み具合を返す。",
+             {"where": {"type": "string"}, **uses.ARGUMENTS, "wait_s": uses.WAIT}, []),
+        tool("work_status", "work_run の進み具合（動いている機械・終わった数）か結果。wait_s まで終わりを待つ。",
+             {"job_id": {"type": "string", "maxLength": 32}, "wait_s": uses.WAIT}, ["job_id"]),
         tool("lean_spec", "【検証の段】Lean 4 の仕様（定理の主張）のファイルを書いて固定する（リーダーだけが書く。担い手は書き換えられない）。"
                           "path は Spec.lean のような作業フォルダの中の相対パス（大文字で始まる名前）。text は `def foo_spec : Prop := ∀ …` の形の命題の定義"
                           "（sorry・axiom・#eval などは不可・import は Init・Std だけ）。チームのブランチへコミットして spec_sha256 を返す。"

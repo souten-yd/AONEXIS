@@ -2,13 +2,15 @@
  *  モデルは、この PC でも別の機械（ゲーム PC・Mac mini など）でも使える。作業ごとに、どの機械で動かすか・だめなら次はどこか・どんな状況のときだけかを選ぶ。
  *  ふだんは 1 つの選択（自動・この PC だけ・機械を優先・機械だけ）。エキスパートで、候補の順番・条件・最後の手段を編集する。
  *  判断はゲートウェイ 1 か所（呼び手は用途を名乗るだけ）。守る資料・鍵の会話は手元の機械だけ（外部の機械では断る）。
- *  置き場所は、入り切りと同じ行（AI の使い方。UsageRows.tsx）と、機械の状態（AI を動かす場所 › 別の機械）。 */
+ *  変える場所は「仕事の配り方」の AI の行から開く一覧だけ（UsagePlacementList）。入り切りの行（UsageRows.tsx）には、今の値と行き先を出す（UsageMachine）。
+ *  機械の状態は「AI を動かす場所 › 別の機械」。 */
 import { useState } from "react";
+import { Link, useLocation } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useExpert } from "../../components/ExpertSwitch";
 import { useToasts } from "../../stores";
-import { ExpertBadge, SettingsCard, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
+import { ExpertBadge, FoldButton, SettingsCard, foldBodyClass, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 type Mode = "auto" | "local" | "prefer" | "only" | "custom";
 interface Candidate { node: string; model: string; when: string[] }
@@ -19,6 +21,8 @@ interface Ledger { id: string; name: string; kind: string; status: string; game:
 interface Listing { usages: PlacementUsage[]; nodes: NodeChoice[]; ledger: Ledger[]; conditions: { id: string; label: string }[]; lasts: string[] }
 
 const KEY = ["models", "usage-placement"];
+/** どの作業の指定も無いときの場所。「仕事の配り方」の AI の行がこれを変える。 */
+const DEFAULT_USAGE = "other";
 const LAST_LABEL: Record<string, string> = { auto: "今の動き（この PC を優先し、だめなら別の機械）", local: "この PC", wait: "待つ（あとで再試行・この PC へは回さない）", refuse: "断る（待たない）" };
 const label = (n: NodeChoice) => `${n.name}${n.kind === "mac" ? "（Mac）" : ""}`;
 const smallBtn = "min-h-11 min-w-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700";
@@ -27,6 +31,7 @@ export function usePlacement(enabled = true) {
   return useQuery({ queryKey: KEY, queryFn: () => api<Listing>("/models/usage-placement"), refetchInterval: 15000, enabled });
 }
 
+<<<<<<< HEAD
 /** まとめて選ぶときに書く用途。コード・子エージェント・調査は「親に従う」へ戻し、会話の機械と一緒に動かす。 */
 const TOGETHER = ["assistant", "nexarch"];
 const FOLLOWERS = ["opencode", "subagent", "research"];
@@ -74,11 +79,49 @@ export function QuickPlacementCard({ data }: { data: Listing }) {
       </div>
       {node && <p className={`mt-2 ${settingsHintClass}`} data-testid="quick-placement-status">{label(node)}: {node.note || (STATUS_LABEL[node.status] ?? node.status)}</p>}
     </SettingsCard>
+=======
+/** 「仕事の配り方」の AI の行から開く、作業ごとの一覧。入り切り・検索から、これを目当てに来たときは開いておく。 */
+export function UsagePlacementList() {
+  const { data } = usePlacement();
+  const expert = useExpert();
+  const sent = /usage-(row|placement)/.test((useLocation().state as { anchor?: string } | null)?.anchor ?? "");
+  const [open, setOpen] = useState(sent);
+  if (!data) return null;
+  const set = data.usages.filter((u) => u.id !== DEFAULT_USAGE && u.placement.mode !== "auto");
+  const shown = data.usages.filter((u) => u.id !== DEFAULT_USAGE && (expert || !u.expert || u.placement.mode !== "auto" || sent));
+  return (
+    <div className="mt-1" data-testid="usage-placement">
+      <FoldButton open={open} onToggle={() => setOpen((v) => !v)} label="作業ごとに変える" value={set.length > 0 ? `${set.length} 件を指定中` : "指定なし"} />
+      {open && (
+        <div className={foldBodyClass}>
+          <p className={settingsHintClass}>ここで決めた作業は、上の選び方より先に使います。「だけ」にした機械が使えないとき（ゲーム中・寝ている・モデルが無い）は、この PC へ回さず、理由を出して待ちます。</p>
+          <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
+            {shown.map((u) => <li key={u.id} className="py-3 last:pb-0"><p className="text-sm">{u.label}</p>{expert && <p className={settingsHintClass}>{u.description}</p>}<PlacementControl usage={u} data={data} /></li>)}
+          </ul>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** 入り切りの行に出す、今の「動かす機械」と、変える場所への行き先。 */
+export function UsageMachine({ usage: u, data }: { usage: PlacementUsage; data: Listing }) {
+  const { mode, node, effective_from: from } = u.placement;
+  const name = data.nodes.find((n) => n.id === node)?.name ?? "登録の消えた機械";
+  const text = mode === "auto" ? (from && from !== u.id ? "親に従う" : "自動") : mode === "local" ? "この PC だけ" : mode === "prefer" ? `${name} を優先` : mode === "only" ? `${name} だけ` : "順番と条件を指定";
+  return (
+    <Link to="/settings/placement" state={{ anchor: `[data-usage-row='${u.id}']` }} data-usage-machine={u.id} aria-label={`${u.label}を動かす機械: ${text}。変える`}
+      className="-mx-1 flex min-h-11 max-w-full items-center gap-2 rounded-lg px-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800/70">
+      <span className="st-uplace-k shrink-0 text-zinc-500 dark:text-zinc-400">動かす機械</span>
+      <span className="min-w-0 break-words font-medium text-zinc-700 dark:text-zinc-200">{text}</span>
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-zinc-400" aria-hidden><path d="m9 6 6 6-6 6" /></svg>
+    </Link>
+>>>>>>> feat/work-uses
   );
 }
 
 /** 作業 1 つの「動かす機械」。選んだらその場で保存する。 */
-export function PlacementControl({ usage: u, data }: { usage: PlacementUsage; data: Listing }) {
+function PlacementControl({ usage: u, data }: { usage: PlacementUsage; data: Listing }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const expert = useExpert();
