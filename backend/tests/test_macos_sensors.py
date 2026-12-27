@@ -1,8 +1,8 @@
-"""Mac の温度とファンの読み取り（platforms/smc.py）と、Linux の読み方を変えないこと（monitoring/collector.py）。
+"""Mac の温度とファンの読み取り（platforms/macos_smc.py）と、Linux の読み方を変えないこと（monitoring/collector.py）。
 
 目的: Mac では本体のセンサーの値を出し、Linux では今までどおり hwmon の値を出すこと。読めない機械で監視を止めないこと。
 評価: センサーの部品の代わりの口を渡し、出る値・送った命令・読めない時の動きを見る。Mac では本物も 1 回読む。
-対象: app/platforms/smc.py、app/platforms/macos.py、app/monitoring/collector.py。
+対象: app/platforms/macos_smc.py、app/platforms/macos.py、app/monitoring/collector.py。
 根拠: 2026-12-27 利用者「MACの温度取得と、MACのファン速度とか見れないか？」「Linux側の取得を壊さないようにMACだとMAC用の適切な値に修正して」。
 """
 from __future__ import annotations
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 import pytest
 
 from app.monitoring import collector
-from app.platforms import macos, smc
+from app.platforms import macos, macos_smc as smc
 
 
 def number(value: float) -> bytes:

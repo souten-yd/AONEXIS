@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.platforms import launchd_web, smc
+from app.platforms import launchd_web, macos_smc as smc
 from app.platforms.base import HostPlatform, Memory, processes
 
 

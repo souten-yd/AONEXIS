@@ -4,11 +4,11 @@
 
 Mac では温度を出さず、「管理者の権限が要るため読めません」と書いていた。実際は、本体のセンサーの部品（AppleSMC）を権限なしで読める（利用者「MACの温度取得と、MACのファン速度とか見れないか？」）。
 
-- `platforms/smc.py`（読むだけ。書き込みの命令は持たない）。CPU は `Tp`・`Te`、GPU は `Tg` のセンサーの一番熱い所、ファンは `F<n>Ac` の一番速い物。対応は、Mac mini の M6 で CPU と GPU へ別々に負荷をかけて確かめた（CPU の全コアで `Tp` が平均 32 → 65°C、Gemma の生成で `Tg` が 39 → 48.5°C）。1 回 5 ミリ秒ほど。
+- `platforms/macos_smc.py`（読むだけ。書き込みの命令は持たない）。CPU は `Tp`・`Te`、GPU は `Tg` のセンサーの一番熱い所、ファンは `F<n>Ac` の一番速い物。対応は、Mac mini の M6 で CPU と GPU へ別々に負荷をかけて確かめた（CPU の全コアで `Tp` が平均 32 → 65°C、Gemma の生成で `Tg` が 39 → 48.5°C）。1 回 5 ミリ秒ほど。
 - OS の窓口に `cpu_sensors()` を足した。None の OS（Linux）は、今までと同じ `psutil` と `read_cpu_fan()`。Linux の値の選び方は変えていない。
 - Home は値があれば出す作りだったので、そのまま出る。System は Mac で隠していた温度を出し、ファンを足した。
 - 出していない物: 消費電力（センサーはあるが、電気代の計算に使える値かを確かめていない）、SSD の温度、Intel の Mac。M6 のほかの機種では確かめていない。
-- 試験: `tests/test_mac_sensors.py`。画面の試験 `models-settings-ux.spec.ts` は、ファンの設定が無い Mac でも流せるようにした。
+- 試験: `tests/test_macos_sensors.py`。画面の試験 `models-settings-ux.spec.ts` は、ファンの設定が無い Mac でも流せるようにした。
 
 ## 2026-12-27 [共通][Mac] Mac の手元の LLM でも、鍵の会話と生成の証明が取れるようにする
 

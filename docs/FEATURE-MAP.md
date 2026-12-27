@@ -50,7 +50,7 @@
 | Logs（`logs`） | `/logs` | 4 | 5 | 1 | 3 | 0 | 0 |
 | Files（`files`） | `/files` | 27 | 11 | 7 | 4 | 0 | 3 |
 | Remote（`remote`） | `/remote` | 11 | 22 | 5 | 2 | 0 | 1 |
-| System（`system`） | `/system` | 5 | 11 | 18 | 0 | 0 | 1 |
+| System（`system`） | `/system` | 5 | 11 | 18 | 1 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 121 | 0 | 10 | 25 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 39 | 0 | 1 | 12 |
@@ -335,7 +335,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/system`（`frontend/src/pages/System.tsx`）
 - API（5 本）: `/system/disk`（1）、`/system/metrics`（1）、`/system/network`（1）、`/system/overview`（1）、`/system/processes`（1）
 - ファイル（11 件）: `backend/app/monitoring/`（5）、`frontend/src/features/settings/`（1）、`frontend/src/features/system/`（3）、`frontend/src/hooks/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 18 件）: `test_cpu_fan.py`、`test_disk_monitoring.py`、`test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_log.py`、`test_fan_pid.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_gpu_monitoring.py`、`test_gpu_tuning.py`、`test_mac_sensors.py`、`test_memory_net_usage.py`、`test_metrics_history.py`、`test_metrics_stream.py`、`test_node_status.py`、`test_platforms.py`、`test_resource_devices.py`
+- 試験（backend 18 件）: `test_cpu_fan.py`、`test_disk_monitoring.py`、`test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_log.py`、`test_fan_pid.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_gpu_monitoring.py`、`test_gpu_tuning.py`、`test_macos_sensors.py`、`test_memory_net_usage.py`、`test_metrics_history.py`、`test_metrics_stream.py`、`test_node_status.py`、`test_platforms.py`、`test_resource_devices.py`
+- E2E（1 件）: `system-sensors.spec.ts`
 - ルートマップ（1 本）: `ui-api-monitor`
 
 ### ファン・GPU 調整・電源（`hardware-tuning`）

@@ -26,6 +26,8 @@ for (const [label, width, height] of [["pc-1440", 1440, 900], ["phone-390", 390,
     if (now.cpu.temperature_c != null) await expect(tile).toContainText(/\d+°C/);
     await expect(tile.locator(".hm-fan")).toHaveCount(now.cpu.fan_rpm != null ? 1 : 0);
     expect(await fits()).toBe(true);
+    await tile.scrollIntoViewIfNeeded();
+    await expect(page.getByTestId("home-system")).toHaveCSS("opacity", "1");
     await page.screenshot({ path: info.outputPath(`home-${label}.png`) });
 
     await page.goto("/system");
