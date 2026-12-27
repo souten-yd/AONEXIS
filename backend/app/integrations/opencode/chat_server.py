@@ -916,6 +916,14 @@ async def revert_turn(server: Server, session_id: str, message_id: str) -> None:
         raise
 
 
+def retry_reason(data: dict) -> str:
+    """OpenCode がやり直す理由の 1 行（待ちの行に出す）。モデルを載せられない理由は、狭い画面でも読めるよう先頭に置く。"""
+    error = data.get("error") if isinstance(data.get("error"), dict) else {}
+    lines = str(error.get("message") or "").strip().splitlines()
+    reason = lines[0].split("を載せられませんでした: ", 1)[-1].strip()[:160] if lines else ""
+    return f"{reason}（再試行を待っています）" if reason else "再試行を待っています"
+
+
 async def run_turn(server: Server, session_id: str, text: str, *,
                    on_text: Callable[[str], Awaitable[None]],
                    on_reasoning: Callable[[str], Awaitable[None]],
@@ -1227,7 +1235,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
             elif kind == "session.step.started":
                 await status("prefill", "読み込み中（プリフィル）", force=True)
             elif kind == "session.retry.scheduled":
-                await status("retry", "再試行を待っています", force=True)
+                await status("retry", retry_reason(data), force=True)
             elif kind == "session.text.delta":
                 if needs_break:
                     needs_break = False

@@ -109,6 +109,11 @@ def status(alias: str) -> dict:
     return out
 
 
+def why(alias: str, otherwise: str) -> str:
+    """起動できなかった理由。メモリー不足などを書き留めてあればそれを、無ければ otherwise を返す（会話・API・通知の文に使う）。"""
+    return status(alias).get("vram_problem") or otherwise
+
+
 def clear_problem(alias: str) -> None:
     _problems.pop(alias, None)
 

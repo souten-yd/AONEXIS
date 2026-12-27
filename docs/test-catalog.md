@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7067 テスト（目的の未記入 7 ファイル）
+- backend: 580 ファイル、7071 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -4308,6 +4308,7 @@
 - `test_provider_complete_and_stream_go_through_the_admission` — runtime_provider の complete・stream_chat が、1 回の生成ぜんぶを入れ物で包む（起動・準備・推論）。
 - `test_addon_ai_gateway_uses_the_same_container_only_when_enabled` — Add-on 用 AI ゲートウェイ（特許・ナレッジも通る）。切は今までの借り受けだけ（調停役の順番には並ばない）、入は入れ物ぜんぶ。
 - `test_addon_ai_gateway_refuses_after_the_wait_limit_when_enabled`
+- `test_a_model_that_could_not_start_says_the_recorded_reason` — 目的: 載せ替えの起動が断られたとき、呼んだ側（会話・外からの API）へ、書き留めた理由を返す。
 
 ### backend/tests/test_llm_chokepoint.py
 
@@ -5941,6 +5942,7 @@
 - `test_run_turn_switches_to_the_plan_agent`
 - `test_switch_agent_is_checked_by_reading_the_session_back` — v2 は知らない名前でも 204 を返す（実測）。読み直して切り替わっていなければ止める（レビュー指摘）。
 - `test_run_turn_waits_for_a_background_subagent_and_keeps_the_follow_up` — 裏のレビュー: 親のターンが一度終わっても聞き続け、子が終わった後の親の続き（結果）を受け取る（2026-11-18 本番）。
+- `test_a_retry_says_why` — 目的: OpenCode がやり直しを待つ間、その理由を待ちの行に出す。
 - `test_the_follow_up_window_starts_when_the_parent_turn_ends` — 子が先に終わり親がその後も動いていても、親の終わりから続きを待つ（レビュー指摘）。
 - `test_a_failed_parent_stops_background_children`
 - `test_switching_agent_also_switches_the_session_model_to_the_role` — 役割ごとのモデル: プランへ切り替えたら計画のモデル、ビルドへ戻したら開発のモデルへ、セッションのモデルも切り替える。
@@ -6910,6 +6912,7 @@
 - `test_short_of_room_frees_then_starts`
 - `test_waits_until_vram_returns_and_shows_it_while_waiting`
 - `test_times_out_without_starting_and_names_the_holder`
+- `test_the_shortage_is_the_reason_until_there_is_room` — 目的: 起動できなかった理由に、書き留めたメモリー不足を出す。空きができた後の別の失敗には、前の理由を出さない。
 - `test_oom_on_start_retries_once_then_succeeds`
 - `test_oom_twice_gives_up_after_one_retry_and_records_it`
 - `test_old_oom_in_the_log_is_not_a_reason_to_retry`
@@ -8133,6 +8136,7 @@
 - `test_chat_job_cancel_notifies_runtime_before_generic_cancel`
 - `test_local_only_transport_ignores_proxy_and_never_follows_redirect` — A redirect cannot forward a confidential request to another destination.
 - `test_managed_chat_tokenizer_is_guarded_before_post`
+- `test_a_model_that_could_not_start_says_the_recorded_reason` — 目的: 起動できなかったとき、書き留めた理由（メモリー不足と空きの量）を会話へ出す。書き留めが無ければ今までの文。
 
 ### backend/tests/test_rustxng.py
 
@@ -11990,7 +11994,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7793・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 837・試験 7797・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
