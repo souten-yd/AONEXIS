@@ -2,7 +2,7 @@
  *  直前に終わったもの 1 件・稼働中アプリの札（失敗は赤枠）。進み率が API に無いジョブは、経過時間と光の棒で出す。 */
 import { useMemo, useRef } from "react";
 import { selectApps, selectCloud, selectJobs, useHomeSummary, type HomeSummary } from "../../api/homeSummary";
-import { splitAgentToolKind, type AgentToolJob } from "../../api/addonTools";
+import { splitAgentToolKind, workProgressText, WORK_JOB_KIND, type AgentToolJob, type WorkProgress } from "../../api/addonTools";
 import { useExpert } from "../../components/ExpertSwitch";
 import { formatUptime } from "../../lib/format";
 import { Count } from "./Count";
@@ -10,7 +10,9 @@ import { HomeIcon, type HomeIconName } from "./icons";
 import { Dots, Eq, HomeCard, StatusDot, type DotTone } from "./parts";
 import { useFitCount } from "./useHomeLive";
 
-type Job = AgentToolJob & { progress?: { completed?: number | null; total?: number | null } };
+type Job = AgentToolJob & { progress?: WorkProgress };
+/** 仕事の名前と、その下の 1 行の頭（Add-on の名前か、動かしている機械と「終わった数 / 全部の数」）。 */
+const jobText = (j: Job) => { const { addon, tool } = splitAgentToolKind(j.kind); return j.kind === WORK_JOB_KIND ? { title: j.title, sub: workProgressText(j.progress) } : { title: tool || j.title, sub: addon }; };
 const iconOf = (kind: string): HomeIconName => (/image|picture|3d|trellis|画像/i.test(kind) ? "image" : /music|audio|sonic|sound|voice/i.test(kind) ? "music" : "bolt");
 const ago = (t: number) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "たった今" : s < 3600 ? `${Math.round(s / 60)} 分前` : `${Math.floor(s / 3600)} 時間前`; };
 
@@ -31,19 +33,19 @@ export function ActivityCard() {
     const items = (jobs?.items ?? []) as Job[];
     for (const j of items) {
       if (j.status !== "running" && j.status !== "queued") continue;
-      const { addon, tool } = splitAgentToolKind(j.kind);
+      const { title, sub } = jobText(j);
       const total = j.progress?.total, done = j.progress?.completed;
       const pct = total && done != null ? Math.round((done / total) * 100) : null;
       const elapsed = j.created_at ? formatUptime(Date.now() / 1000 - j.created_at) : "";
-      out.push({ key: `job:${j.id}`, kind: j.status === "queued" ? "wait" : "run", icon: iconOf(j.kind), title: tool || j.title, sub: `${addon}${j.status === "queued" ? " · 順番待ち" : elapsed ? ` · 経過 ${elapsed}` : ""}`, pct });
+      out.push({ key: `job:${j.id}`, kind: j.status === "queued" ? "wait" : "run", icon: iconOf(j.kind), title, sub: `${sub}${j.status === "queued" ? " · 順番待ち" : elapsed ? ` · 経過 ${elapsed}` : ""}`, pct });
     }
     for (const [i, c] of (cloud?.running ?? []).entries()) {
       out.push({ key: `cloud:${i}:${c.model}`, kind: "run", icon: "cloud", title: c.caller_label || c.caller, sub: `${c.provider} · ${c.phase === "waiting" ? "応答待ち" : `${c.tokens.toLocaleString()} tok`}`, eq: c.phase === "generate" });
     }
     const last = items.find((j) => j.status === "succeeded" || j.status === "failed");
     if (last) {
-      const { addon, tool } = splitAgentToolKind(last.kind);
-      out.push({ key: `last:${last.id}`, kind: last.status === "failed" ? "fail" : "done", icon: last.status === "failed" ? "alert" : "check", title: tool || last.title, sub: `${addon}${last.finished_at ? ` · ${ago(last.finished_at)}` : ""}`, hide: true });
+      const { title, sub } = jobText(last);
+      out.push({ key: `last:${last.id}`, kind: last.status === "failed" ? "fail" : "done", icon: last.status === "failed" ? "alert" : "check", title, sub: `${sub}${last.finished_at ? ` · ${ago(last.finished_at)}` : ""}`, hide: true });
     }
     return out;
   }, [jobs, cloud]);

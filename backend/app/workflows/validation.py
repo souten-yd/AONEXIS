@@ -60,6 +60,7 @@ REQUIRED_KEYS: dict[str, list[str]] = {
     "cmd.git": ["subcommand", "cwd"],
     "cmd.cpp_build": ["cwd"],
     "cmd.python": ["code"],
+    "work.run": ["commands", "cwd"],
     "notify.webhook": ["url", "message"],
     "db.query": ["query"],
     "data.transform": ["operation", "input"],

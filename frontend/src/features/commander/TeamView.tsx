@@ -1002,7 +1002,7 @@ function TaskSheet({
                       {row ? (row.exit_code === 0 ? "✓" : "✗") : "・"}
                     </span>
                     <code className="min-w-0 break-all font-mono">{text}</code>
-                    {row && <span className="num shrink-0 text-zinc-500">終了 {row.exit_code}</span>}
+                    {row && <span className="num max-w-[45%] shrink-0 break-words text-zinc-500">終了 {row.exit_code}{row.machine && `・${row.machine}`}</span>}
                   </p>
                   {row && row.tail && (
                     <details className="ml-4 mt-0.5">

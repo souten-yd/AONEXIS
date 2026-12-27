@@ -54,6 +54,7 @@ import { WorkflowOutline } from "./WorkflowOutline";
 import { ProjectIntelligencePanel } from "./ProjectIntelligencePanel";
 import { collapseGraph, groupPosition, type WorkflowGroup } from "./largeFlow";
 import { ShellMenuButton } from "../../layouts/shell";
+import { useWorkPlacement } from "../../api/placement";
 
 interface DefNode {
   id: string;
@@ -2022,6 +2023,24 @@ function SkillsField({ inputId, value, disabled, onChange }: { inputId?: string;
   );
 }
 
+/** 動かす機械の選択（設定に従う・この機械・登録した機械）。選べない機械は理由つき。値は機械の id。 */
+function MachineField({ inputId, label, value, disabled, className, onChange }: { inputId?: string; label: string; value: string; disabled: boolean; className: string; onChange: (v: unknown) => void }) {
+  const { data } = useWorkPlacement();
+  const run = data?.kinds.find((k) => k.kind === "run");
+  const choices = data?.machines.map((m) => ({ id: m.id, name: m.here ? `この機械（${m.name}）` : m.name, reason: run?.choices.find((c) => c.machine === m.id)?.reason ?? "" })) ?? [];
+  const reason = choices.find((c) => c.id === value)?.reason;
+  return (
+    <>
+      <select id={inputId} aria-label={label} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} className={className}>
+        <option value="">設定に従う</option>
+        {choices.map((c) => <option key={c.id} value={c.id} disabled={c.reason !== "" && c.id !== value}>{c.name}{c.reason && `（選べません: ${c.reason}）`}</option>)}
+        {value && data && !choices.some((c) => c.id === value) && <option value={value}>{value}（登録がありません）</option>}
+      </select>
+      {reason && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">いまは動かせません: {reason}</p>}
+    </>
+  );
+}
+
 function ConfigInput({
   inputId, field, value, disabled, apps, workflows, scrapeUrl, onChange,
 }: {
@@ -2045,6 +2064,9 @@ function ConfigInput({
         {workflows?.map((w) => <option key={w.id} value={w.id}>{w.name}</option>)}
       </select>
     );
+  }
+  if (field.type === "machine") {
+    return <MachineField inputId={inputId} label={field.label} value={String(value ?? "")} disabled={disabled} className={cls} onChange={onChange} />;
   }
   if (field.type === "skills") {
     return <SkillsField inputId={inputId} value={value} disabled={disabled} onChange={onChange} />;
