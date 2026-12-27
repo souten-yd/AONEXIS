@@ -4722,7 +4722,7 @@
 - `test_model_that_never_fits_does_not_unload_others` — 登録した後で文脈やモデルが変わり載らなくなっても、ほかのモデルを降ろしに行かず、理由を残す。
 - `test_server_starts_with_key_and_answers_by_alias` — 起動した偽のサーバーが別名で準備完了になり、鍵の無い要求は断られ、鍵が引数にも指示書にも出ないこと。
 - `test_the_shared_opening_is_kept_in_memory_and_never_on_disk` — 目的: 会話の続きで同じ前置きを読み直さないことと、会話の中身を MLX がディスクへ書かないこと。
-- `test_code_that_comes_with_a_model_does_not_run` — 目的: 取得したモデルのフォルダに Python が付いていても、AONEXIS の権限で動かないこと。
+- `test_only_installed_code_runs_in_the_server` — 目的: 取得したモデルに Python が付いていても、AONEXIS の権限で動かないこと。
 - `test_key_goes_only_to_our_server` — MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。
 - `test_only_text_and_own_images_pass` — 通すのは文章と、要求の中に入った画像だけ。ほかの種類・場所の指定・壊れた base64 は断る。
 - `test_extra_fields_of_a_part_are_dropped` — 通す部品も、決めた欄だけに作り直す（知らない欄にほかの場所が書いてあっても届かない）。元の要求は書き換えない。
@@ -11489,7 +11489,7 @@
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `vram_gate.wait_for_room・mlx.start_bytes。評価: 実測と同じ数字で通り、重み＋計算用 1 GiB に足りなければ数字つきで断る。 機械に載るかの判断（required_bytes）は、文脈いっぱいの分を含んだまま。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
-  - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx_serve.py。評価: 入口から、モデルのフォルダ（リンク越し）と、transformers が写す先（HF_HOME）の ファイルを読み込ませ、どちらも断られて跡が残らない。ふつうの部品の読み込みは通る。`（ファイルが無い）
+  - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx_serve.py。評価: 入口から読み込ませ、venv に入れた部品は動く。モデルのフォルダ（リンク越し）・transformers が 写す先・無関係なフォルダ・別の書き方・中の名前を偽った .pyc・.so は断られ、跡が残らない。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）

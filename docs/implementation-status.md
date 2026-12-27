@@ -2,11 +2,12 @@
 
 ## 2026-12-27 [Mac] MLX のモデルに付いてきた Python を動かさない
 
-`mlx_serve.py` は「モデルに同梱の Python は動かさない」と書いていたが、`MLX_TRUST_REMOTE_CODE` を切るだけでは守れていなかった。mlx-vlm 0.8.6 の Gemma 4 などの部品は、同梱のコードを既定で許して transformers へ渡す。無害な偽のモデルで、付けたコードが動く事を確かめた。
+`mlx_serve.py` は「モデルに同梱の Python は動かさない」と書いていたが、守れない部品があった。mlx-vlm 0.8.6 のサーバーは `trust_remote_code` を切って渡すが、inkling の部品は許し直す。無害な偽のモデルで、付けたコードが動く事を確かめた。
 
-- モデルのフォルダと、transformers が写す先（`HF_HOME`）のファイルから来たコードは、入口で足した audit hook が断る。モデルは読み込めず、理由が記録に出る。
+- サーバーの process で動かせるコードを、Python 本体と MLX の venv に入れた物だけにした（入口で足した audit hook）。モデルは読み込めず、理由が記録に出る。
+- 最初は「モデルのフォルダと transformers が写す先を断る」形で作ったが、別の担当の評価で、設定に絶対パスや同じ場所の別の書き方（大文字と小文字・`/System/Volumes/Data`）を書くと抜けると分かった。許す場所を並べる形に替えた。
 - 目録の MLX のモデル 13 個は、固定した版のどれにも Python もその指定も無い（HF の一覧と設定で確かめた）。起動できなくなる物は無い。
-- 試験: `test_code_that_comes_with_a_model_does_not_run`（モデルのフォルダ・写す先の 2 通り。直す前は 2 件とも不合格）。
+- 試験: `test_only_installed_code_runs_in_the_server`（入れた部品は動く。モデルのフォルダ・写す先・無関係なフォルダ・別の書き方・中の名前を偽った `.pyc`・`.so` は断る）。
 
 ## 2026-12-27 [共通] ジョブの行が古い状態で上書きされるのを直す（fix/job-row-order）
 
