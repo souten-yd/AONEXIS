@@ -17,6 +17,7 @@
 """
 import asyncio
 import json
+import os
 import subprocess
 import types
 
@@ -209,6 +210,7 @@ def test_restart_web_is_delayed_and_refused_during_an_update(ops, monkeypatch):
     assert ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "control-deck-web.service", "reason": "試験のため"}).status_code == 409
     assert not any(argv[0] == "systemd-run" for argv in seen)
     monkeypatch.setattr(self_update, "_saved_state", lambda: {})
+    monkeypatch.setattr(LinuxPlatform, "web_active", lambda _self, _run: True)
     body = ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "control-deck-web.service", "reason": "試験のため"}).json()
     assert body["scheduled"] is True
     delayed = next(argv for argv in seen if argv[0] == "systemd-run")
@@ -833,7 +835,7 @@ def test_hold_is_optional_and_a_manual_update_clears_it(hold_env, monkeypatch):
     monkeypatch.setattr(self_update, "status", lambda *a, **k: {"error": "", "can_update": True, "remote_sha": "b" * 40, "update_available": True,
                                                                  "release_tag": "ControlDeck_v0.224"})
     monkeypatch.setattr(self_update, "host", LinuxPlatform())
-    monkeypatch.setattr(self_update, "_cmd", lambda *a, **k: "active")
+    monkeypatch.setattr(self_update, "_cmd", lambda *a, **k: str(os.getpid()))
     monkeypatch.setattr(self_update, "_write_state", lambda state: None)
     self_update.start("b" * 40)
     assert auto_update.get_hold() is None, "利用者・道具の明示の更新は保留を解く"
