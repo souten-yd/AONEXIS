@@ -33,7 +33,7 @@ MAX_WAIT_SECONDS = 25.0
 LOOK_SECONDS = 1.5
 CALLS_KEPT = 30
 # 借りる側が変えられる設定。守り（local_only・箱の関所・区分）は頼むときに決まり、後から弱められない
-SETTINGS = tuple(k for k in team_copy.SETTINGS if k not in ("local_only", "opencode_egress", "data_class", "git_init"))
+SETTINGS = team_copy.REQUESTED
 _locks: dict[str, threading.Lock] = {}
 _locks_lock = threading.Lock()
 _hashes: dict[tuple[str, int, int], str] = {}

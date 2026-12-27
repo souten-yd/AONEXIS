@@ -650,6 +650,10 @@ def outputs_text(team_id: str, rows: list[dict] | None = None) -> str:
 
 
 def delete_team(team_id: str) -> dict:
+    if is_remote(_find_team(load_all(), team_id)):
+        from app.commander import remote_teams
+
+        remote_teams.before_delete(_find_team(load_all(), team_id))      # 動いている機械で先に閉じる（伝えられなければ消さない）
     with _lock:
         teams = _load()
         team = _find_team(teams, team_id)
@@ -671,6 +675,9 @@ def delete_team(team_id: str) -> dict:
         pass
     from app.commander import team_attachments
     team_attachments.remove(team_id)
+    if is_remote(team):
+        from app.commander import team_bundle
+        team_bundle.forget(str(team.get("workdir") or ""), team_id)
     if (team.get("git") or {}).get("enabled") and team.get("workdir"):
         try:  # worktree とブランチを片付ける（T3c）
             from app.commander import team_git
@@ -1371,4 +1378,9 @@ def list_teams() -> list[dict]:
                     "swarm_view": team_swarm.view(team) if team.get("swarm") else None,
                     "workdir": team.get("workdir", ""),
                     "workdir_folder": team.get("workdir_folder", ""), "workdir_name": team.get("workdir_name", "")})
+        if is_remote(team):       # 担い手の決まりは、動いている機械のもの。途中の段・通信の様子は記録から
+            from app.commander import remote_teams
+
+            row = team.get("remote") or {}
+            out[-1] |= {"remote": remote_teams.view(team), "leader_effective": row.get("leader_effective"), "leader_notice": row.get("leader_notice", "")}
     return out
