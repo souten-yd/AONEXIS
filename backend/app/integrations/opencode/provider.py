@@ -1748,6 +1748,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
                         "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
                         # モデル一覧の取得（models.opencode.ai・models.dev）は許可リスト外で毎回断られ、記録が汚れる（2026-12-02 実機）。同梱の一覧で足りる
                         "OPENCODE_DISABLE_MODELS_FETCH": "1"})
+    if host.shared_loopback and "--standalone" in command:     # 箱の中でつなげる番号が決まっている OS。専用のサーバーをその番号で起こす
+        command = [sys.executable, "-I", str(Path(__file__).with_name("oneshot.py").resolve()), *command]
     argv = sandbox.container_argv(command, workdir=project, writable=writable, readonly=readonly_paths, pod=pod,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,

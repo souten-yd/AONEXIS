@@ -42,6 +42,10 @@ def is_enabled(feature_id: str) -> bool:
 
 def opencode_enabled() -> bool:
     return False
+
+
+def follow_switch(feature_id: str, apply) -> None:      # 書き出したアプリでは、機能の入・切は変わらない
+    apply(False)
 '''
 OFFLINE_STUB = '''"""配布アプリには「秘密の会話」のスコープが無い（本体の app/security/offline.py の代わり）。"""
 

@@ -70,14 +70,20 @@ NODE_CATALOG: list[dict] = [
     {"type": "ai.route", "desc": "稼働中runtime・model・VRAMを評価し、後続LLMへ実行経路を返す", "keys": ["candidates", "strategy", "min_context", "min_free_vram_mb", "allow_unavailable"]},
 ]
 
-from app.features.registry import opencode_enabled as _opencode_enabled
+from app.features.registry import follow_switch as _follow_switch
 
-if _opencode_enabled():
-    NODE_CATALOG.append({
-        "type": "code.agent",
-        "desc": "OpenCode coding agent。operation(analyze/implement/fix/test/review)、project_path、instruction",
-        "keys": ["operation", "project_path", "instruction", "base_url", "model"],
-    })
+_CODE_AGENT = {
+    "type": "code.agent",
+    "desc": "OpenCode coding agent。operation(analyze/implement/fix/test/review)、project_path、instruction",
+    "keys": ["operation", "project_path", "instruction", "base_url", "model"],
+}
+
+
+def _code_agent(enabled: bool) -> None:
+    NODE_CATALOG[:] = [n for n in NODE_CATALOG if n is not _CODE_AGENT] + ([_CODE_AGENT] if enabled else [])
+
+
+_follow_switch("opencode-v2", _code_agent)
 
 
 def catalog_prompt() -> str:

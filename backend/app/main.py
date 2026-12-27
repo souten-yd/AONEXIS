@@ -456,7 +456,7 @@ from app.model_share.api import router as model_share_router  # noqa: E402
 from app.models_mgmt.runpod_api import router as runpod_router  # noqa: E402
 from app.features.router import router as features_router  # noqa: E402
 from app.skills.router import router as skills_router  # noqa: E402
-from app.features.registry import is_enabled as feature_enabled, opencode_enabled  # noqa: E402
+from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
 from app.plugins.router import router as plugins_router  # noqa: E402
 from app.addons.router import router as addons_router  # noqa: E402
 from app.addons.proxy import router as addon_frame_router  # noqa: E402
@@ -545,13 +545,27 @@ app.include_router(plugins_router, prefix=API)
 app.include_router(addons_router, prefix=API)
 app.include_router(resources_router, prefix=API)
 app.include_router(addon_runtime_router, prefix=API)
-if opencode_enabled():
-    from app.addons.agent_mcp import router as addon_agent_mcp_router
-    from app.integrations.opencode.router import router as opencode_router
+_opencode_routes: list = []
 
-    app.include_router(addon_agent_mcp_router, prefix=API)
 
-    app.include_router(opencode_router, prefix=API)
+def _opencode(enabled: bool) -> None:
+    """OpenCode の口を付け外しする。使わない間は読み込まない（約 11 MB）。画面で有効にしたら、起動し直さずに使える。"""
+    routes = app.router.routes
+    routes[:] = [route for route in routes if route not in _opencode_routes]
+    _opencode_routes.clear()
+    if enabled:
+        from app.addons.agent_mcp import router as addon_agent_mcp_router
+        from app.integrations.opencode.router import router as opencode_router
+
+        rest = list(routes)
+        app.include_router(addon_agent_mcp_router, prefix=API)
+        app.include_router(opencode_router, prefix=API)
+        _opencode_routes.extend(routes[len(rest):])
+        routes[:] = [*_opencode_routes, *rest]       # 後ろに付けると、画面の配信（どの path でも受ける）が先に答える
+    app.openapi_schema = None
+
+
+follow_switch("opencode-v2", _opencode)
 
 
 @app.get("/api/v1/meta")

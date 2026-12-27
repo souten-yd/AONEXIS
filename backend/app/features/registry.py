@@ -7,6 +7,7 @@ import os
 import shutil
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -403,10 +404,12 @@ def _read_state() -> dict:
 
 def _write_state(state: dict) -> None:
     path = _state_path()
+    before = _read_state()
     temp = path.with_suffix(".tmp")
     temp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(temp, path)
     invalidate_feature_cache()   # 変えた直後に古い一覧を返さない
+    _tell_switch(before, state)
 
 
 def _known(feature_id: str) -> str:
@@ -1014,6 +1017,22 @@ OPENCODE_FEATURES = ("opencode-v2",)
 
 def opencode_enabled() -> bool:
     return any(is_enabled(feature_id) for feature_id in OPENCODE_FEATURES)
+
+
+_switched: list[tuple[str, Callable[[bool], None]]] = []
+
+
+def follow_switch(feature_id: str, apply: Callable[[bool], None]) -> None:
+    """いまの入・切で apply を 1 回呼び、画面で入・切を変えたときにも呼ぶ（起動し直さずに付け外しするため）。"""
+    _switched.append((feature_id, apply))
+    apply(is_enabled(feature_id))
+
+
+def _tell_switch(before: dict, after: dict) -> None:
+    for feature_id, apply in _switched:
+        was, now = (bool((state.get(feature_id) or {}).get("enabled")) for state in (before, after))
+        if was != now:
+            apply(now)
 
 
 def _npm_install(feature_id: str, package: str) -> subprocess.CompletedProcess[str]:
