@@ -120,7 +120,7 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-48">
           <p className="break-words text-sm font-medium">{row.name}</p>
-          <p className={`mt-0.5 break-words ${settingsHintClass}`}>貸している物: {lentNames(row, addons)}</p>
+          <p className={`mt-0.5 break-words ${settingsHintClass}`}>貸している物: {lentNames(row, addons) || "モデルだけ"}</p>
           <p className={settingsHintClass}>最後に使った時: {agoText(row.last_used_at)}{row.active_runs > 0 ? `・いま ${row.active_runs} 件を実行中` : ""}</p>
           {expert && <p className={settingsHintClass}>許可した人: {row.approved_by || "（いない利用者）"}・{new Date(row.approved_at * 1000).toLocaleString("ja-JP")}</p>}
           {!row.owner_ok && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">許可した管理者が無効になったため、貸し出しは止まっています。取り消して、相手の機械から頼み直してください。</p>}

@@ -194,7 +194,7 @@ class Link:
             if not self._secret:
                 raise self.not_allowed(row)
         try:
-            self._base = nodes.normalize_url(self.node["base_url"]) + self.prefix
+            self._base = nodes.base_of(self.node) + self.prefix
         except ValueError as exc:
             raise RemoteError("lender_address", f"{self.name} の住所が使えません: {exc}", 409) from exc
         self._headers = {"Accept": "application/json", **nodes.auth_headers(self.node)}
@@ -614,7 +614,7 @@ def screen_url(node: dict, addon_id: str) -> str:
     if info.get("kind") != "controldeck" or info.get("agent_version"):
         return ""
     try:
-        return f"{nodes.normalize_url(node['base_url']).removesuffix('/v1')}/x/{addon_id}"
+        return f"{nodes.base_of(node).removesuffix('/v1')}/x/{addon_id}"
     except ValueError:
         return ""
 

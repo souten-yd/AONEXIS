@@ -1,25 +1,31 @@
 /** 「機械を追加」の続き: 選んだ機械が AONEXIS のとき、相手の画面に出た 6 桁でつなぐ（docs/connect-machines.md）。
- *  1 回押すと、機械の登録・自分の機械としての扱い・貸し借りの許可・起こし方までが入る。鍵はこの画面に来ない。 */
+ *  1 回押すと、機械の登録・自分の機械としての扱い・貸し借りの許可・起こし方までが、両方向に入る。鍵はこの画面に来ない。 */
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import type { LentThings } from "../../api/addonLending";
 import { type InferenceNode, type PairFound, nodesKey } from "../../api/inferenceNodes";
-import { linkMachine } from "../../api/link";
+import { type LinkedNode, linkMachine } from "../../api/link";
+import { LendChoice, NOTHING, lentNames, nothing, useLending } from "./AddonLendingSettings";
 import { PairHubWake } from "./NodePairing";
 import { refusedPower } from "./NodeRemote";
 import { PowerLimit } from "./NodeWake";
-import { RelatedLinks, settingsHintClass, settingsInputClass } from "./primitives";
+import { RelatedLinks, SwitchRow, settingsHintClass, settingsInputClass } from "./primitives";
 
 const btn = "min-h-11 rounded-xl px-4 text-sm font-medium disabled:opacity-40";
 const primary = `${btn} bg-accent-600 text-white`;
 const ghost = `${btn} bg-zinc-100 dark:bg-zinc-800`;
 
-export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLinked: (node: InferenceNode) => void; onBack: () => void }) {
+export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLinked: (node: LinkedNode, lent: string) => void; onBack: () => void }) {
   const qc = useQueryClient();
   const [code, setCode] = useState("");
+  const [both, setBoth] = useState(true);
+  const [things, setThings] = useState<LentThings>(NOTHING);
+  const addons = useLending()?.addons ?? [];
+  const lent = ["モデル", ...(nothing(things) ? [] : [lentNames(things, addons)])].join("・");
   const input = useRef<HTMLInputElement>(null);
   const join = useMutation({
-    mutationFn: () => linkMachine(target.host, code),
-    onSuccess: (node) => { void qc.invalidateQueries({ queryKey: nodesKey }); onLinked(node); },
+    mutationFn: () => linkMachine(target.host, code, both ? things : null),
+    onSuccess: (node) => { void qc.invalidateQueries({ queryKey: nodesKey }); onLinked(node, lent); },
     onError: () => { setCode(""); input.current?.focus(); },
   });
   useEffect(() => input.current?.focus(), []);
@@ -36,7 +42,17 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
           value={code} disabled={join.isPending} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
           className={`${settingsInputClass} mt-1 block w-full max-w-60 text-center font-mono text-2xl tracking-[0.35em] tabular-nums`} />
       </label>
-      <p className={settingsHintClass}>つなぐと「自分の機械」として扱い、鍵をかけた会話などの守る資料も渡せる相手になります。</p>
+      <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid="link-both">
+        <SwitchRow label={`こちらの機械も、${target.name} から使えるようにする`} ariaLabel="こちらの機械も使えるようにする" hint={both ? `使わせる物: ${lent}` : "あとから使えるようにするには、もう一度つなぎます"}
+          checked={both} onChange={setBoth} disabled={join.isPending} />
+        {both && (
+          <details className="mt-1">
+            <summary className="flex min-h-11 cursor-pointer items-center text-sm text-accent-700 dark:text-accent-400">使わせる物を足す</summary>
+            <LendChoice addons={addons} chosen={things} onChange={setThings} />
+          </details>
+        )}
+      </div>
+      <p className={settingsHintClass}>つなぐと{both ? "、お互いを" : ""}「自分の機械」として扱い、鍵をかけた会話などの守る資料も渡せる相手になります。</p>
       {target.relink && <p className={settingsHintClass}>手で登録してある同じ機械の、鍵と許可を入れ直します。名前と使い方の設定は残ります。</p>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={primary} disabled={code.length !== 6 || join.isPending}>{join.isPending ? "つないでいます…" : "自分の機械としてつなぐ"}</button>
@@ -46,7 +62,7 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
   );
 }
 
-export function LinkDone({ node, onNode, onClose }: { node: InferenceNode; onNode: (n: InferenceNode) => void; onClose: () => void }) {
+export function LinkDone({ node, lent, onNode, onClose }: { node: LinkedNode; lent: string; onNode: (n: InferenceNode) => void; onClose: () => void }) {
   const wol = node.power.wake === "wol";
   return (
     <div className="space-y-3" data-testid="link-joined">
@@ -54,6 +70,11 @@ export function LinkDone({ node, onNode, onClose }: { node: InferenceNode; onNod
       <p className={settingsHintClass}>
         モデル {node.models.length} 個が使えます。{wol ? "眠っているときは、Wake-on-LAN で起こせます。" : node.power.wake === "none" && node.pair_auto?.wake_reason_text}
       </p>
+      {node.back?.state === "linked" && <p className="break-words text-sm" data-testid="link-back">{node.name} からも、この機械の{lent}を使えます。<span className={`block ${settingsHintClass}`}>変える・取り消すのは「ほかの機械へ貸す」です。</span></p>}
+      {node.back?.state === "failed" && (
+        <p role="status" className="break-words rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300" data-testid="link-back-failed">
+          <b className="block text-sm">{node.name} からこちらは使えません</b>{node.back.message}</p>
+      )}
       {refusedPower(node) && <PowerLimit node={node} />}
       {!wol && <PairHubWake node={node} onNode={onNode} />}
       <RelatedLinks title="次にすること" items={[{ label: `会話やほかの仕事を ${node.name} で動かす`, where: "仕事の配り方", to: "/settings/placement" }]} />

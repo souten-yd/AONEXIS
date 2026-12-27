@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
 import { type InferenceNode, type PairFound, type PairStarted, confirmPair, discoverPair, fetchNodes, infoPair, nodesKey, patchNode, startPair } from "../../api/inferenceNodes";
+import type { LinkedNode } from "../../api/link";
 import { LinkDone, LinkJoin } from "./LinkJoin";
 import { powerDevices } from "./NodeWake";
 import { SettingRows, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
@@ -26,7 +27,8 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [started, setStarted] = useState<PairStarted | null>(null);
-  const [done, setDone] = useState<InferenceNode | null>(null);
+  const [done, setDone] = useState<LinkedNode | null>(null);
+  const [lent, setLent] = useState("");                     // 逆向きに使わせた物（AONEXIS どうしのとき）
   const codeRef = useRef<HTMLInputElement>(null);
   const message = (e: unknown) => (e instanceof Error ? e.message : "操作できませんでした");
 
@@ -133,7 +135,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
       )}
 
       {step === "code" && target && direct && (
-        <LinkJoin target={target} onBack={() => setStep("find")} onLinked={(n) => { setDone(n); setStep("done"); }} />
+        <LinkJoin target={target} onBack={() => setStep("find")} onLinked={(n, things) => { setDone(n); setLent(things); setStep("done"); }} />
       )}
       {step === "code" && target && !direct && (
         <div className="space-y-3" data-testid="pair-code-step">
@@ -170,7 +172,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
         </div>
       )}
 
-      {step === "done" && done && direct && <LinkDone node={done} onNode={(n) => { setDone(n); void qc.invalidateQueries({ queryKey: nodesKey }); }} onClose={onDone} />}
+      {step === "done" && done && direct && <LinkDone node={done} lent={lent} onNode={(n) => { setDone({ ...n, back: done.back }); void qc.invalidateQueries({ queryKey: nodesKey }); }} onClose={onDone} />}
       {step === "done" && done && !direct && <PairDone node={done} ownBusy={own.isPending} onOwn={(v) => own.mutate(v)} onClose={onDone} onNode={(n) => { setDone({ ...n, homehub_suggest: done.homehub_suggest }); qc.invalidateQueries({ queryKey: nodesKey }); }} />}
     </div>
   );

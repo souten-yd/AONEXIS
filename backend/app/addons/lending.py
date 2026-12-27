@@ -296,6 +296,16 @@ async def settle(secret: str) -> dict[str, Any]:
     return row
 
 
+def held(borrower_id: str) -> bool:
+    """渡した許可を、相手が確定したか。まだなら、いま消す（遅れて届いた確定で、知らないうちに本物にならない）。"""
+    with _LOCK:
+        rows = _borrowers()
+        row = next((row for row in rows if row["id"] == borrower_id), None)
+        if row is not None and row.get("trial_until"):
+            _save_borrowers([one for one in rows if one is not row])
+        return row is not None and not row.get("trial_until")
+
+
 async def leave(secret: str) -> None:
     """借りる側がやめた（つなぐ途中の失敗など）。許可と、この相手だけの鍵を捨てる。"""
     row = await asyncio.to_thread(_who, secret)
