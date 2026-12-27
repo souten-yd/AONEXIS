@@ -1,6 +1,6 @@
 """控え（ミラー）と交代の口。中身は peer.py（控えの側）・link.py（司令塔の側）・leftover.py。
 
-- router: 司令塔が控えに対して使う口（/api/v1/llm/v1/standby/…）。ゲートウェイの鍵に加えて、見出し X-Control-Deck-Standby の秘密の値を見る。
+- router: 司令塔が控えに対して使う口（/api/v1/llm/v1/lend/standby/…）。ゲートウェイの鍵に加えて、見出し X-Control-Deck-Standby の秘密の値を見る。
 - admin_router: 両方の機械の管理者の画面（/api/v1/standby）。settings.manage・監査つき。/standby/banner だけは、ログインした人の全員に答える。
 """
 from __future__ import annotations
