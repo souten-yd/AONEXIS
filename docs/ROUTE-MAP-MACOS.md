@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 229 本（地図の 219 本と、Mac だけの 10 本）
-- 分類: 同じ 178・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 142・コードを読んだだけ 8・通らない 0
+- 線: 231 本（地図の 221 本と、Mac だけの 10 本）
+- 分類: 同じ 180・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 141・コードを読んだだけ 11・通らない 0
 
 ## 守りが弱い線
 
@@ -116,7 +116,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（178 本）
+## 同じ（180 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -157,6 +157,8 @@ flowchart LR
 | `llm-addon-ai` | Add-on（外部アプリ） → Add-on 用 AI ゲートウェイ（ローカル専用） | - | Linux と同じ | 試験が通った | 試験 test_addon_runtime_ai（60 件）・test_addon_retrieval_ai（6 件）・test_generation_provenance（12 件） | 2026-12-23 |
 | `project-lab-cast-addons` | Workflow エンジン・Project Lab → Add-on（外部アプリ） | - | Linux と同じ | 試験が通った | 試験 test_project_lab_cast（40 件） | 2026-12-23 |
 | `addon-delegation` | Add-on（外部アプリ） → Add-on（外部アプリ） | - | Linux と同じ | 試験が通った | 試験 test_addon_delegation（34 件） | 2026-12-23 |
+| `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → Add-on（外部アプリ） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `addon-lending-admin` | 画面（frontend / React） → Add-on（外部アプリ） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `project-lab-cast-llm` | Workflow エンジン・Project Lab → Add-on 用 AI ゲートウェイ（ローカル専用） | - | Linux と同じ | 試験が通った | 試験 test_project_lab_cast（40 件） | 2026-12-23 |
 | `llm-addon-ai-runtime` | Add-on 用 AI ゲートウェイ（ローカル専用） → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_addon_runtime_ai（60 件）・test_splash_runtime（11 件） | 2026-12-23 |
 | `llm-direct-local` | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） → ローカルの LLM ランタイム全部（llama.cpp・Strata・Maya・Radiance・Sly-Radiance。内部の直結の宛先） | - | Linux と同じ | 試験が通った | 試験 test_llm_admission（12 件）・test_confidential_local_only（13 件）・test_chat_local（5 件） | 2026-12-23 |
@@ -283,7 +285,7 @@ flowchart LR
 | `notify-media` | Add-on（外部アプリ） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_addon_execution（35 件） | 2026-12-23 |
 | `notify-news` | ニュース機能 → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_news_rag_llm（48 件） | 2026-12-23 |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_local_llm_gateway（9 件） | 2026-12-23 |
-| `notify-node` | backend（FastAPI） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_node_ops（16 件） | 2026-12-23 |
+| `notify-node` | backend（FastAPI） → 通知の入口（notify_event） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `notify-addon` | Add-on（外部アプリ） → 通知の入口（notify_event） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `notify-alert` | backend（FastAPI） → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_alerts（14 件） | 2026-12-23 |
 | `notify-noesis-watch` | Noesis → 通知の入口（notify_event） | - | Linux と同じ | 試験が通った | 試験 test_noesis_watch（7 件） | 2026-12-23 |

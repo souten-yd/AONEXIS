@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 556 ファイル、6716 テスト（目的の未記入 7 ファイル）
-- E2E: 250 spec、696 テスト
+- backend: 557 ファイル、6745 テスト（目的の未記入 7 ファイル）
+- E2E: 251 spec、697 テスト
 
 ## backend（backend/tests）
 
@@ -248,6 +248,40 @@
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
 - `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
 - `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
+
+### backend/tests/test_addon_lending.py
+
+目的: 目的: Add-on をほかの機械へ貸す側（docs/addon-lending.md）が、許可した相手の・許可した Add-on の・頼まれた 1 回ぶんだけを動かし、成果物を欠けずに渡すこと。 評価: 許可なし・取り消し後・違う秘密・貸していない Add-on・別の借り手の物は断る。資料は小分けで届き SHA-256 が合う物だけを使う。頼みの中の id は貸す側の物に置き換わる。 同じ key は 1 度しか始まらない。進み具合・取り消し・再起動・Range の続き・受け取り・3 日の掃除が約束どおり動き、頼まれた中身は監査に残らない。 対象: feature:addons, file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py, file:backend/app/addon_runtime/grants.py 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/design-three-machines.md の段 3。
+
+- `test_nothing_is_lent_before_the_administrator_compares_the_number`
+- `test_a_wrong_or_missing_secret_is_refused_everywhere`
+- `test_pending_requests_are_few_and_short_lived`
+- `test_the_same_machine_connecting_again_replaces_its_old_permission`
+- `test_only_lent_addons_can_be_seen_and_used`
+- `test_the_page_needs_the_administrator`
+- `test_uploads_arrive_in_pieces_and_must_match`
+- `test_an_upload_name_is_only_a_file_name`
+- `test_old_uploads_make_room_and_the_rest_is_refused`
+- `test_a_run_reads_the_upload_writes_the_box_and_hands_the_result_over`
+- `test_the_box_is_closed_after_the_run_and_never_opens_other_places`
+- `test_what_a_local_run_would_refuse_is_refused_here_too`
+- `test_file_actions_commands_and_workflow_nodes_can_be_lent`
+- `test_progress_flows_and_cancel_reaches_the_addon_side`
+- `test_the_same_key_starts_once_even_when_it_arrives_twice`
+- `test_the_addons_reason_comes_back_without_its_private_text`
+- `test_an_unhealthy_addon_says_why`
+- `test_protected_material_is_marked_all_the_way`
+- `test_assets_are_only_the_ones_in_the_answers_and_can_be_resumed`
+- `test_an_asset_over_the_limit_leaves_nothing_behind`
+- `test_revoking_stops_the_run_and_removes_everything`
+- `test_taking_one_addon_back_stops_only_its_runs`
+- `test_lending_stops_when_the_administrator_is_disabled`
+- `test_teams_are_a_separate_permission_that_is_off_unless_chosen`
+- `test_losing_the_team_permission_calls_the_registered_cleanup`
+- `test_an_addon_taken_back_while_checking_does_not_start`
+- `test_ready_uploads_gives_only_complete_files_of_the_same_borrower`
+- `test_after_a_restart_running_work_is_interrupted_and_results_remain`
+- `test_three_days_later_nothing_is_left`
 
 ### backend/tests/test_addon_navigation_icon.py
 
@@ -10978,6 +11012,12 @@
 - server mode: setup note, confirm with warning, switch, cleanup (${label}, ${scheme})
 - server mode: Home RAM tile shows the mark
 
+### frontend/e2e/settings-addon-lending.spec.ts
+
+目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md と docs/remote-teams.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
+
+- Settings: Add-on をほかの機械へ貸す（${width}px）
+
 ### frontend/e2e/settings-ai-tasks.spec.ts
 
 目的: 設定 › AI を使う作業。入切を 1 枚で変える・ニュースのモデルをその場で選ぶ・メインの Noesis と行き先（AONEXIS／OpenRouter）を選ぶ。 対象: AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。 根拠: 2026-12-23 利用者「LLM を使う作業については入り切りをまとめて設定できるように」「複数の Noesis があってもメインの Noesis のみ」「OpenRouter の LLM も選べるように」。 撮影は test-results/settings-ai-tasks-*.png。 */
@@ -11454,7 +11494,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 806・試験 7412・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 試験ファイル 808・試験 7442・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 228 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11690,7 +11730,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 31 | 23 |
+| `addons` | 32 | 23 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 2 |
@@ -11718,7 +11758,7 @@
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 117 |
-| `settings` | 2 | 23 |
+| `settings` | 2 | 24 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |

@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 219 本、ノード: 59 個
+- ルート: 221 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1525 件: 合格 1525・既知の不合格 0・新しい不合格 0
+- 検査 1543 件: 合格 1543・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 34 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 569 | 0 | 0 |
+| `guard` | 579 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
 | `macos` | 58 | 0 | 0 |
 | `mcp_tool_exists` | 71 | 0 | 0 |
 | `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 719 | 0 | 0 |
+| `owner_exists` | 727 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -45,7 +45,7 @@
 
 ## 領域ごとのルート
 
-### 利用者・画面・API（25 本）
+### 利用者・画面・API（27 本）
 
 ```mermaid
 flowchart LR
@@ -61,6 +61,7 @@ flowchart LR
   secret_store["鍵の保存（暗号化・0600）"]
   terminal["Terminal（tmux・PTY）"]
   addons["Add-on（外部アプリ）"]
+  inference_nodes["推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"]
   ai_gateway["Add-on 用 AI ゲートウェイ（ローカル専用）"]
   test_harness["テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"]
   host_systemd["systemd・Podman・ホストの CLI"]
@@ -86,6 +87,8 @@ flowchart LR
   frontend -->|"ui-terminal-ws (api)"| terminal
   workflows -->|"project-lab-cast-addons (api)"| addons
   addons -->|"addon-delegation (api)"| addons
+  inference_nodes -->|"addon-lending (gateway)"| addons
+  frontend -->|"addon-lending-admin (api)"| addons
   workflows -->|"project-lab-cast-llm (api)"| ai_gateway
   test_harness -->|"dev-test-ledger-read (file)"| backend
   frontend -->|"sys-server-mode (subprocess)"| host_systemd
@@ -115,6 +118,8 @@ flowchart LR
 | `ui-terminal-ws` | 画面（frontend / React） | Terminal（tmux・PTY） | api | Terminal の入出力（WebSocket・スクロール履歴・添付） | `auth` `audit` | `backend/app/terminals/router.py`<br>`backend/app/terminals/stream.py` |  |
 | `project-lab-cast-addons` | Workflow エンジン・Project Lab | Add-on（外部アプリ） | api | Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除・全台詞の作り直し（sonic.voice.cast synth を 20 行ずつ・ASR の関門）・保管した見本の音からの登録し直し sonic.voice.create clone。要確認の行を人が聞いて「これでよい」にする accept は Add-on を呼ばず報告 lines-report.json だけを書き換える。見本は読み取り grant で渡す。全員の台詞のまとめての操作は人ごとに同じ列へ積み、今の音の ASR 評価は sonic.transcribe・取り込んだ声（版 0）は sonic.voice.list で名前から探すだけで声は作り直さない）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する | `auth` `audit` `path_check` | `backend/app/project_lab/cast_exec.py`<br>`backend/app/project_lab/cast_flow.py`<br>`backend/app/project_lab/cast_router.py`<br>`backend/app/project_lab/cast_store.py`<br>`backend/app/project_lab/cast_presets.py`<br>`backend/app/project_lab/cast_bulk.py`<br>`backend/app/addons/execution.py` | 作業列は 1 本（GPU は 1 枚・声と画像を同時に回さない）。権限は project_lab.run と workflows.run。保存先はプロジェクトの中だけ（realpath 検査）。ゲームの素材へは書かない。出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ） |
 | `addon-delegation` | Add-on（外部アプリ） | Add-on（外部アプリ） | api | Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す | `auth` `approval` `audit` `local_only` | `backend/app/addon_runtime/delegate.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py`<br>`backend/app/addons/schema.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/addon_runtime/files.py` | POST /addon-runtime/{caller}/delegate/{target}/{kind}/{contribution}。呼べるのは、呼ぶ側の manifest の delegations に宣言があり、管理者が許可し（approved_delegations）、相手が有効で、Job の持ち主の利用者にその機能の権限があるときだけ。主体は Job の持ち主の利用者。呼ぶ側の Job（実行中・同じ Add-on・持ち主が有効）が要る。委譲は 1 段だけ（資格と Job の delegated_by の印。更新・Job 作成でも引き継ぐ）。分あたり 30 回。local_only の Job（または呼び出しの宣言）は X-Control-Deck-Local-Only と資格の印で相手へ渡り、相手の作る Job・AI の要求でも手元の LLM だけになる（外せない）。監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す。成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）。Job に閉じた入力の預かり: PUT /addon-runtime/{caller}/jobs/{job_id}/staged（Job の資格 job:<id> を持つ本人だけ。音声 wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。先頭バイトで種類を確かめる）は read grant（30 分か Job の終わり）を返す。委譲の grant_ids に入れると相手向けの写し（同じ Job だけ・10 分）になり、入力の中の元の id は写しの id へ置き換わる。相手は既存の GET /addon-runtime/{target}/grants/{id}/content で読む。別の Job・別の Add-on・Job の終了後は読めず、実体は終了・期限・起動時の掃除で消える。監査は addon.runtime.staged.put/delegate/delete/purge（中身なし） |
+| `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | Add-on（外部アプリ） | gateway | Add-on をほかの機械へ貸す: 許可した別の AONEXIS が、この機械の Add-on の目録・schema を読み、資料を小分けで送り、実行を頼み、様子と成果物を受け取る（/llm/v1/lend/…。約束は docs/addon-lending.md） | `auth` `approval` `audit` `path_check` `no_secrets` `local_only` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/models_mgmt/gateway.py` | ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Lend。ハッシュだけ保存・compare_digest）が要る。使えるのは管理者が貸すと決めた Add-on だけで、許可した管理者のいまの権限で動く（無効になれば止まる）。実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない） |
+| `addon-lending-admin` | 画面（frontend / React） | Add-on（外部アプリ） | api | ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）を許可・変更・取り消す | `auth` `approval` `audit` `no_secrets` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py` | settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チームの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ |
 | `project-lab-cast-llm` | Workflow エンジン・Project Lab | Add-on 用 AI ゲートウェイ（ローカル専用） | api | Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る | `local_only` `loopback` `audit` | `backend/app/project_lab/cast_exec.py`<br>`backend/app/project_lab/cast_flow.py` | text.generate は ai_gateway.resolve_ai_target → require_local_target → ai._complete_with_host_admission（local_only=True）。VLM は knowledge/pdf_ingest.vlm_ask の 1 口。クラウド・Claude へは出ない。LLM が使えないときは規則の文へ戻る（画面に「規則」と出る）。使ったモデル名は state.json に残す |
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、AONEXIS 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
@@ -596,7 +601,7 @@ flowchart LR
 | `notify-media` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 画像・音楽・3D の生成の完了・失敗 | `approval` | `backend/app/addons/execution.py` |  |
 | `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | `approval` | `backend/app/news/digest.py` |  |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） | 通知の入口（notify_event） | notify | モデルの読み込みの失敗（管理者） | `auth` | `backend/app/models_mgmt/gateway.py` |  |
-| `notify-node` | backend（FastAPI） | 通知の入口（notify_event） | notify | 推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ） | `auth` | `backend/app/models_mgmt/node_ops.py` |  |
+| `notify-node` | backend（FastAPI） | 通知の入口（notify_event） | notify | 推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み | `auth` | `backend/app/models_mgmt/node_ops.py`<br>`backend/app/addons/lending.py` |  |
 | `notify-addon` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ） | `auth` | `backend/app/addons/health.py` | 文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない |
 | `notify-update` | backend（FastAPI） | 通知の入口（notify_event） | notify | 本番の更新の完了・失敗・承認待ち | `approval` | `backend/app/maintenance/auto_update.py` |  |
 | `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | `approval` | `backend/app/alerts/engine.py` |  |

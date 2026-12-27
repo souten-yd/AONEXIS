@@ -22,7 +22,7 @@ export function fetchPercent(f?: { bytes_done?: number | null; bytes_total?: num
   return Math.max(0, Math.min(100, Math.floor(((f.bytes_done ?? 0) / f.bytes_total) * 100)));
 }
 
-const agoText = (t?: number | null) => {
+export const agoText = (t?: number | null) => {
   if (!t) return "未使用";
   const s = Math.max(0, Date.now() / 1000 - t);
   return s < 3600 ? `${Math.max(1, Math.round(s / 60))} 分前` : s < 172800 ? `${Math.round(s / 3600)} 時間前` : `${Math.round(s / 86400)} 日前`;
