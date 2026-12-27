@@ -52,6 +52,20 @@ def test_jobs_are_split_and_get_only_their_supplies(tmp_path):
         plan.units(tmp_path, held, ["moon"])
 
 
+def test_files_for_another_machine_go_to_their_own_job(tmp_path):
+    """目的: 動かせる機械がちがうファイルを別の仕事へ分けても、どのファイルもちょうど 1 回動くこと。評価: without の相手が受け持つ 2 つだけが抜け、要る OS は別々。
+    対象: plan.Split.without・glob の並び。根拠: Mac の箱では、空きポートで待つ試験を動かせない。"""
+    for name in "abcde":
+        (tmp_path / f"test_{name}.py").touch()
+    pytest_run = {"command": "pytest {files}"}
+    _write(tmp_path, {"jobs": {
+        "any": pytest_run | {"split": {"glob": "test_*.py", "size": 2, "without": "ports"}},
+        "ports": pytest_run | {"split": {"glob": ["test_b.py", "test_d*.py"]}, "needs": {"os": "linux"}}}})
+    units, _supplies = plan.units(tmp_path, plan.load(tmp_path))
+    assert [(unit.id, shlex.split(unit.command)[1:], unit.needs.os) for unit in units] == [
+        ("any.1", ["test_a.py", "test_c.py"], ""), ("any.2", ["test_e.py"], ""), ("ports.1", ["test_b.py", "test_d.py"], "linux")]
+
+
 @pytest.mark.parametrize(("value", "said"), [
     ("{", "を読めません"),
     ({"jobs": {"a": {"command": "x {files}"}}}, "両方を書いてください"),
@@ -63,6 +77,9 @@ def test_jobs_are_split_and_get_only_their_supplies(tmp_path):
     ({"jobs": {"a": {"command": "x", "env": {"LD_PRELOAD": "y"}}}}, "LD_PRELOAD は渡せません"),
     ({"jobs": {"a": {"command": "x {files}", "split": {"glob": "../*"}}}}, "cwd の中の型"),
     ({"jobs": {"a": {"command": "x {files}", "split": {"glob": "*.none"}}}}, "合うファイルがありません"),
+    ({"jobs": {"a": {"command": "x {files}", "split": {"glob": [".controldeck/*", "*.none"]}}}}, "合うファイルがありません: *.none"),
+    ({"jobs": {"a": {"command": "x {files}", "split": {"glob": "*", "without": "b"}}}}, "split のある、ほかの仕事"),
+    ({"jobs": {"a": {"command": "x {files}", "split": {"glob": "*", "without": "a"}}}}, "split のある、ほかの仕事"),
     ({}, "仕事（jobs）がありません"),
 ])
 def test_a_wrong_file_says_where_it_is_wrong(tmp_path, value, said):
@@ -74,17 +91,23 @@ def test_a_wrong_file_says_where_it_is_wrong(tmp_path, value, said):
 
 
 def test_our_own_plan_covers_every_backend_test():
-    """目的: AONEXIS 自身の決まりで、backend の試験の全部が 1 回ずつ動き、frontend と route-verify も入っていること。支度の鍵は、部品の一覧のファイル。"""
+    """目的: AONEXIS 自身の決まりで、backend の試験の全部が 1 回ずつ動き、frontend と route-verify も入っていること。支度の鍵は、部品の一覧のファイル。
+    根拠: backend-linux は、Mac の箱で実際に落ちたファイル（つなげるポートは 10 個だけ・箱の中で箱を起こせない）と、Linux の箱で Chrome を起こすファイル。
+    そのうち --deselect の物は、Linux の箱でも動かない（本物の箱・Chrome・外の名前を引く・この機械のプロセスを見る）ので、機械の上でそのまま流す。名前が変わったら、ここで気づく。"""
     held = plan.load(REPO)
     units, supplies = plan.units(REPO, held)
-    files = [word for unit in units if unit.id.startswith("backend.") for word in shlex.split(unit.command) if word.startswith("tests/")]
+    words = {unit.id: shlex.split(unit.command) for unit in units if unit.id.startswith("backend")}
+    apart = {word for line in words.values() for word in line if "::" in word}
+    files = [word for line in words.values() for word in line if word.startswith("tests/") and word not in apart]
+    assert all(f"def {name}(" in (REPO / "backend" / file).read_text(encoding="utf-8") for file, name in (one.split("::") for one in apart))
+    assert {unit.needs.os for unit in units if unit.id.startswith("backend-linux.")} == {"linux"} and not any(unit.needs.os for unit in units if unit.id.startswith("backend."))
     assert sorted(files) == sorted(f"tests/{path.name}" for path in (REPO / "backend/tests").glob("test_*.py")) and len(files) == len(set(files))
     assert {"types", "build", "route-verify"} <= {unit.id for unit in units}
     for made in held.prepare:
         assert all((REPO / name).is_file() for name in made.key) and made.network == "packages"
     assert all(len(supplies[unit.id]) == 1 for unit in units)
-    ignored = subprocess.run(["git", "check-ignore", "-q", ".controldeck/work.json"], cwd=REPO).returncode
-    assert ignored == 1                                                # 決まりは、プロジェクトの一部として残る
+    if (REPO / ".git").exists():                                       # 決まりは、プロジェクトの一部として残る
+        assert subprocess.run(["git", "check-ignore", "-q", ".controldeck/work.json"], cwd=REPO).returncode == 1
 
 
 # ---- CLI ----

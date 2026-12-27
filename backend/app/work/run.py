@@ -42,7 +42,8 @@ KEEP_S = 14 * 86400
 SAVE_S = 1.0
 BUSY_S = 2.0                       # この機械が混んでいるときに、見直す間隔
 # 仕事ではなく機械の側の失敗。別の機械でやり直す
-AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_needs", "work_source"})
+AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_protected", "work_needs", "work_source"})
+UNABLE = frozenset({"work_prepare", "work_protected"})          # その機械では、同じ支度の仕事を動かせない
 # 相手ではなく、頼んだ中身への断り。ほかの機械でも同じ答えになる
 REFUSED = frozenset({"invalid_request", "body_too_large"})
 
@@ -179,6 +180,7 @@ class _Run:
         self.report, self.source, self.choice, self.machines, self.prepare = report, source, choice, machines, prepare
         self.local_only, self.fail_fast, self.on_change, self.job = local_only, fail_fast, on_change, job
         rows = {row.unit.id: row for row in report.rows}
+        self.supplies = {unit: "".join(one.model_dump_json() for one in self._prepares(row.unit)) for unit, row in rows.items()}      # 同じ支度の仕事を見分ける印
         self.queue = [rows[unit.id] for unit in choose.in_order([row.unit for row in report.rows], past)]
         self.places: dict[str, _Place] = {}
         self.standby = list(choice.standby)
@@ -288,7 +290,7 @@ class _Run:
         return self._able(place, row) and (place.id not in row.lost or not any(other.id not in row.lost and self._able(other, row) for other in self._alive()))
 
     def _able(self, place: _Place, row: Row) -> bool:
-        return not choose.lacks(place.machine, row.unit.needs) and self._supplies(row.unit) not in place.unable
+        return not choose.lacks(place.machine, row.unit.needs) and self.supplies[row.unit.id] not in place.unable
 
     def _wanted(self, place: _Place) -> bool:
         return any(self._may(place, row) for row in self.queue)
@@ -306,7 +308,8 @@ class _Run:
         for row in list(self.queue):
             if not any(self._may(place, row) for place in self._alive()):
                 self.queue.remove(row)
-                whys = [f"{place.shown['name']}: {choose.lacks(place.machine, row.unit.needs) if place.alive else place.shown['said']}" for place in self.places.values()]
+                whys = [f"{place.shown['name']}: {(choose.lacks(place.machine, row.unit.needs) or '支度を作れませんでした') if place.alive else place.shown['said']}"
+                        for place in self.places.values()]
                 self._finish(row, row.result if row.tries else Result(state="error", code="no_machine", message=f"動かせる機械がありません（{'、'.join(whys)}）"))
 
     # ---- 仕事 ----
@@ -335,7 +338,7 @@ class _Run:
             await asyncio.to_thread(_empty, folder)
             place.shown["said"] = "" if place.alive else place.shown["said"]
             if place.here:
-                result = await _here(place, self.source, row.unit, prepare, folder, on_state)
+                result = await _here(place, self.source, row.unit, prepare, folder, on_state, local_only=self.local_only)
             else:
                 assert place.borrowed is not None
                 result = await place.borrowed.run(row.unit, prepare, row.tries, folder, on_state)
@@ -355,21 +358,17 @@ class _Run:
         else:
             if result.state == "canceled":         # こちらは頼んでいない。相手の都合で止まった
                 result = Result(state="error", seconds=result.seconds, tail=result.tail, code="interrupted", message=result.message or "相手の側で止められました")
-            if result.state != "error" or result.code not in AGAIN:
+            if result.state != "error" or result.code not in AGAIN or self.local_only and row.unit.network != "none":      # 守る資料では、通信の要る仕事はどこでも断られる
                 self._ended(place, row, result)
                 return
             if result.code == "work_box":
                 self._lose(place, result.message or "箱を作れません")
-            elif result.code == "work_prepare":
-                place.unable.add(self._supplies(row.unit))
+            elif result.code in UNABLE:
+                place.unable.add(self.supplies[row.unit.id])
             self._again(place, row, result)
 
     def _prepares(self, unit: Unit) -> list[Prepare]:
         return list(self.prepare.get(unit.id, ()) if isinstance(self.prepare, Mapping) else self.prepare)
-
-    def _supplies(self, unit: Unit) -> str:
-        """仕事に要る支度の印（同じ支度の仕事を見分ける）。要らなければ空。"""
-        return "".join(one.model_dump_json() for one in self._prepares(unit))
 
     def _again(self, place: _Place, row: Row, result: Result) -> None:
         """機械の側の失敗。別の機械でもう 1 回だけ動かす。行き先が無ければ、この結果で終わる。"""
@@ -446,14 +445,14 @@ class _Run:
         _save(self.report.folder, self.report.view())
 
 
-async def _here(place: _Place, source: Source, unit: Unit, prepare: list[Prepare], folder: Path, on_state: Callable[..., None]) -> Result:
+async def _here(place: _Place, source: Source, unit: Unit, prepare: list[Prepare], folder: Path, on_state: Callable[..., None], *, local_only: bool) -> Result:
     """この機械の箱で動かす。枠は、貸している仕事と同じ所で数える。"""
     from app.work import box, slots
 
     if not (ticket := await asyncio.to_thread(slots.take, unit.needs, share=float(place.machine["share"]))):
         raise Full(BUSY_S)
     try:
-        result = await box.run_unit(source.path, source.commit, unit, prepare, folder=folder, on_state=on_state)
+        result = await box.run_unit(source.path, source.commit, unit, prepare, folder=folder, local_only=local_only, on_state=on_state)
     finally:
         slots.give_back(ticket)
     result.tail, result.message = plain(result.tail), plain(result.message, 500)
