@@ -33,7 +33,7 @@ def runtime(monkeypatch, tmp_path):
         def exe(self): return str(binary)
         def uids(self): return SimpleNamespace(real=provenance.os.getuid())
         def net_connections(self, kind): return [SimpleNamespace(status='LISTEN', laddr=SimpleNamespace(ip='127.0.0.1', port=18080))]
-    monkeypatch.setattr(provenance.psutil, 'Process', lambda _: Process())
+    monkeypatch.setattr(provenance, 'psutil', SimpleNamespace(**{**vars(provenance.psutil), 'Process': lambda _: Process()}))      # 理由は test_unit_provenance
     return target, model, binary, instance, state, argv, Process
 
 

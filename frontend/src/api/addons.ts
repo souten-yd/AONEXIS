@@ -178,31 +178,48 @@ export function addonLabel(label: AddonLabel): string {
   return characters.length > 24 ? `${characters.slice(0, 23).join("")}…` : characters.join("") || "拡張機能";
 }
 
-export function useEffectiveAddons(stream = false) {
-  const queryClient = useQueryClient();
-  const query = useQuery({
+export function useEffectiveAddons() {
+  return useQuery({
     queryKey: ["addons-effective"],
     queryFn: () => api<EffectiveAddons>("/addons/effective"),
     staleTime: 30_000,
     refetchOnWindowFocus: true,
   });
+}
+
+/** 拡張機能が変わった知らせを受け続ける。土台の AppLayout だけが呼ぶ。
+ *  HTTP/1.1 のブラウザーは同じ相手へ6本までしかつながない。1画面で3本を開いていた時は、タブ2つで何も読めなくなった。
+ *  1画面に1本にし、隠れている間は閉じる。つなぎ直すと今の版がすぐ届くので、隠れていた間の変化も取りこぼさない。 */
+export function useAddonChanges() {
+  const queryClient = useQueryClient();
   useEffect(() => {
-    if (!stream) return;
-    const source = new EventSource("/api/v1/addons/effective/events");
-    source.addEventListener("addons.effective.changed", (event) => {
-      try {
-        const incoming = JSON.parse((event as MessageEvent<string>).data) as { etag?: string };
-        const current = queryClient.getQueryData<EffectiveAddons>(["addons-effective"]);
-        if (!current || current.etag !== incoming.etag) {
-          void queryClient.invalidateQueries({ queryKey: ["addons-effective"] });
+    let source: EventSource | undefined;
+    const close = () => {
+      source?.close();
+      source = undefined;
+    };
+    const follow = () => {
+      if (document.hidden) return close();
+      if (source) return;
+      source = new EventSource("/api/v1/addons/effective/events");
+      source.addEventListener("addons.effective.changed", (event) => {
+        try {
+          const incoming = JSON.parse((event as MessageEvent<string>).data) as { etag?: string };
+          const current = queryClient.getQueryData<EffectiveAddons>(["addons-effective"]);
+          if (current && current.etag === incoming.etag) return;
+        } catch {
+          // 読めない知らせでも、変わった事は分かる。
         }
-      } catch {
         void queryClient.invalidateQueries({ queryKey: ["addons-effective"] });
-      }
-    });
-    return () => source.close();
-  }, [queryClient, stream]);
-  return query;
+      });
+    };
+    follow();
+    document.addEventListener("visibilitychange", follow);
+    return () => {
+      document.removeEventListener("visibilitychange", follow);
+      close();
+    };
+  }, [queryClient]);
 }
 
 export function useInstalledAddons() {

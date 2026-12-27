@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6675 テスト（目的の未記入 7 ファイル）
-- E2E: 248 spec、691 テスト
+- backend: 554 ファイル、6676 テスト（目的の未記入 7 ファイル）
+- E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
 
@@ -9049,6 +9049,7 @@
 - `test_a_slow_check_does_not_kill_the_process` — 確認が返らないだけで落とさない。この loop が動けている＝生きている。
 - `test_an_unhealthy_answer_still_stops_the_ping` — 本当に駄目なときは従来どおり黙り、systemd の再起動へ委ねる。
 - `test_the_loop_ticker_arms_a_c_level_dump` — GIL を握ったまま止まっても止まった場所が残る（2026-12-18 に 2 回、stack なしで落とされた）。
+- `test_the_c_level_dump_is_disarmed_when_the_loop_ends` — 目的: loop が終わった後に、時限 dump が動かない。
 
 ### backend/tests/test_web_browser.py
 
@@ -9478,6 +9479,13 @@
 目的: Run against an isolated Vite dev server, never the installed API. navigator.language + languagechange are browser-input fixtures, not a claim that browser Settings were operated. The production React bridge is real.
 
 - embedded locale changes preserve the opaque frame at ${width}px
+
+### frontend/e2e/addon-one-stream.spec.ts
+
+目的: 目的: AONEXIS のタブを何枚開いても、画面が読み込める。拡張機能の変化の知らせが、ブラウザーの接続の枠を使い切らない。 評価: 知らせの接続は、どの画面でも1本。隠すと閉じ、戻すと1本に戻って、隠れていた間の変化を読み直す。4枚を同時に開いても、 最後の1枚が普通に読み込める（直す前は1枚で3本を開き、2枚で枠の6本を使い切った）。 対象: feature:addons 根拠: 2026-12-27 iPhone の模擬環境で、2枚目のタブの拡張機能が「8秒以内に応答がありませんでした」のまま開けなかった。
+
+- every page keeps one stream, and a hidden page keeps none
+- a fourth tab still loads
 
 ### frontend/e2e/addon-update.spec.ts
 
@@ -11388,7 +11396,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 802・試験 7366・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 試験ファイル 803・試験 7369・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 220 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11616,13 +11624,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 30 | 23 |
+| `addons` | 31 | 23 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 5 |
 | `assistant` | 7 | 61 |
-| `auth-access` | 16 | 67 |
+| `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
