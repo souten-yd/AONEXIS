@@ -6,13 +6,10 @@
 from __future__ import annotations
 
 import asyncio
-import os
 import platform
 import threading
 import time
 from typing import Any
-
-import psutil
 
 from app.addons import registry, remote
 from app.addons.remote import Link, RemoteError
@@ -21,6 +18,7 @@ from app.models_mgmt import node_wake, nodes
 from app.placement import store
 from app.platforms import host
 from app.security import keystore
+from app.work import container, slots
 
 FRESH_S = 30.0
 ASK_S = 8.0
@@ -33,16 +31,20 @@ _held: dict[str, tuple[float, dict[str, Any]]] = {}
 _asking: dict[str, asyncio.Lock] = {}
 
 
-def own() -> dict[str, Any]:
-    """この機械の姿（貸す側が答える形と同じ）。"""
-    memory = psutil.virtual_memory()
-    return {"os": host.node_kind, "arch": platform.machine(), "cores": os.cpu_count() or 1, "load": round(os.getloadavg()[0], 2),
-            "memory_free_gb": round(memory.available / 1024 ** 3, 2), "memory_total_gb": round(memory.total / 1024 ** 3, 2),
-            "slots": {"total": os.cpu_count() or 1, "busy": 0}, "tools": {}, "ready": False, "reason": "箱の部品がまだありません"}
+def own(*, share: float = 1.0) -> dict:
+    """この機械の姿。貸す側の答え（/lend/work/machine）も、司令塔が自分を数えるときも、これを使う。
+
+    share は、仕事に使ってよい cores の割合（司令塔は、画面の応答のために半分まで）。箱を 1 回起こして道具を調べるので、event loop の上では to_thread で呼ぶ。"""
+    tools, reason = container.examine()
+    free, total = slots.memory()
+    return {"os": host.node_kind, "arch": platform.machine(), "cores": slots.cores(), "load": round(slots.load(), 2),
+            "memory_free_gb": round(free, 1), "memory_total_gb": round(total, 1), "slots": slots.count(share=share), "tools": tools,
+            "ready": not reason, "reason": reason}
 
 
 async def here() -> dict[str, Any]:
-    mine, share, addons = await asyncio.gather(asyncio.to_thread(own), asyncio.to_thread(store.local_share), asyncio.to_thread(registry.installed_ids))
+    share, addons = await asyncio.gather(asyncio.to_thread(store.local_share), asyncio.to_thread(registry.installed_ids))
+    mine = await asyncio.to_thread(own, share=share)
     ready, reason = mine.pop("ready", True), str(mine.pop("reason", "") or "")
     return {**mine, "id": nodes.LOCAL_ID, "name": await asyncio.to_thread(nodes.self_name), "here": True, "awake": True, "wakeable": False, "wake_s": 0,
             "hand": True, "share": share, "allows": {"work": True, "teams": True, "addons": sorted(addons)},
