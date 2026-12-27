@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 556 ファイル、6716 テスト（目的の未記入 7 ファイル）
+- backend: 557 ファイル、6722 テスト（目的の未記入 7 ファイル）
 - E2E: 250 spec、696 テスト
 
 ## backend（backend/tests）
@@ -5886,6 +5886,7 @@
 - `test_update_rejects_external_only_install`
 - `test_update_job_endpoint_requires_managed_install`
 - `test_disabled_feature_has_no_router_or_workflow_node`
+- `test_switching_the_feature_works_without_a_restart` — 目的: 機能を画面で「有効」「無効」にしたら、AONEXIS を起動し直さずに、その場で口とノードが付け外しされること。
 - `test_opencode_provider_builds_array_argv_and_parses_json`
 - `test_opencode_provider_stops_transient_unit_when_cancelled`
 - `test_project_symlink_escape_is_rejected`
@@ -5903,6 +5904,16 @@
 - `test_strata_context_limits_reach_opencode`
 - `test_v2_project_environment_overrides_stale_systemd_pwd`
 - `test_opencode_compaction_follows_the_shared_setting` — 圧縮を切ると発火点を宣言しない（窓 - 返答）。auto も false になる。
+
+### backend/tests/test_opencode_oneshot.py
+
+目的: OpenCode の 1 回だけの実行を、箱に割り当てられた番号の窓口で動かす（integrations/opencode/oneshot.py）。 目的: つなげる番号が決まっている箱（Mac）でも `opencode run` が動くこと。 評価: 偽の opencode が受けた引数と、終了コード・合図・割り当てが無いときのふるまいを見る。 対象: oneshot.py と provider._run_argv。 根拠: 2026-12-27 の実機（2.6.7）。`run --standalone` は毎回ちがう番号を使い、箱の決まりに断られて EPERM で終わった。
+
+- `test_runs_against_its_own_server_on_the_given_port`
+- `test_without_a_given_port_it_runs_as_before`
+- `test_stopping_it_stops_the_server_too`
+- `test_a_server_that_dies_is_reported`
+- `test_only_the_shared_loopback_box_uses_it`
 
 ### backend/tests/test_opencode_recovery.py
 
@@ -11454,8 +11465,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 806・試験 7412・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 228 件
+- 試験ファイル 807・試験 7418・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 230 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11575,6 +11586,8 @@
   - `backend/tests/test_node_wake.py`: `nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。`（ファイルが無い）
   - `backend/tests/test_node_wake.py`: `egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。`（ファイルが無い）
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
+  - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
   - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
@@ -11711,13 +11724,13 @@
 | `models` | 22 | 135 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 48 |
-| `opencode` | 3 | 34 |
+| `opencode` | 3 | 35 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 22 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 117 |
+| `self-update` | 7 | 118 |
 | `settings` | 2 | 23 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
