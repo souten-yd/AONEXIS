@@ -263,6 +263,24 @@ def test_one_queue_and_the_faster_machine_takes_more(farm):
     assert (report.folder / "report.json").stat().st_mode & 0o777 == 0o600
 
 
+def test_work_that_is_slow_here_waits_for_the_other_machine(farm):
+    """目的: 並べたとき、この機械では遅い仕事を抱えて最後まで待たせないこと。
+    評価: この機械だけ 10 倍かかる仕事が 1 つと、同じ速さの仕事が 8 つ。前の記録があれば、遅い 1 つは推論 PC の枠が空くのを待って渡し、この機械はほかの仕事を取る。
+    対象: run._Run._next。根拠: 2026-12-28 の実機で、2 台に並べた方が推論 PC だけより遅かった（この機械で 230 秒・推論 PC で 70 秒の組を、この機械に渡した）。"""
+    from app.placement import store
+    from app.work.source import Source
+
+    farm.add("pc", cores=2)
+    slow = Unit(id="slow", name="遅い", command="ok 0.3")
+    rest = units(8, "ok 0.1")
+    source = Source(farm.project, "past")
+    store.remember(source.id, [(store.SEND, "pc", 0.1), ("遅い", "local", 3.0), ("遅い", "pc", 0.3), *((one.name, place, 0.1) for one in rest for place in ("local", "pc"))])
+    source.close()
+    report = farm.run([slow, *rest], spread="many")
+    rows = {row.unit.id: row.machine for row in report.rows}
+    assert report.passed and rows["slow"] == "pc" and set(rows.values()) == {"local", "pc"}
+
+
 def test_alone_on_this_machine_sends_nothing(farm):
     """目的: 「この機械だけ」と「自動で 1 台で足りる」ときは、ほかの機械へ何も送らないこと。評価: 仕事の口への要求が 0。対象: run.run。"""
     pc = farm.add("pc")
