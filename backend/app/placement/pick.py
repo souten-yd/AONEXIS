@@ -12,7 +12,7 @@ from app.placement.store import Past, Setting
 
 async def pick(kind: str, tasks: Sequence[Any] = (), *, on: Sequence[str] | None = None, spread: str | None = None, local_only: bool = False,
                unsendable: str = "", past: Past | None = None, fresh: bool = False) -> tuple[Choice, dict[str, dict[str, Any]]]:
-    """(選んだ結果, 機械の id → 姿)。on・spread は、この 1 回だけ変える機械（優先の順）と並べ方。"""
+    """(選んだ結果, 機械の id → 姿)。on・spread は、この 1 回だけ変える機械（優先の順。空の並びなら自動）と並べ方。"""
     rows = await machines.listing(fresh=fresh)
     if kind == "team":
         rows = await teams.with_reasons(rows, local_only=local_only)
@@ -26,4 +26,5 @@ def setting_of(kind: str) -> Setting:
 
 
 def changed(setting: Setting, on: Sequence[str] | None, spread: str | None) -> Setting:
-    return Setting(mode="fixed" if on else setting.mode, machines=list(on or setting.machines), spread=spread or setting.spread, wake=setting.wake)
+    mode = setting.mode if on is None else "fixed" if on else "auto"
+    return Setting(mode=mode, machines=list(setting.machines if on is None else on), spread=spread or setting.spread, wake=setting.wake)

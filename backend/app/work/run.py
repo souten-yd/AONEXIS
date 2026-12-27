@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import logging
+import os
+import re
 import shutil
 import time
 import uuid
@@ -27,7 +29,7 @@ from app.jsonfile import write_json
 from app.models_mgmt import nodes
 from app.models_mgmt.nodes import LOCAL_ID
 from app.placement import choose, machines as places, pick, store
-from app.security import offline
+from app.security import keystore, offline
 from app.work.remote import Borrowed, Full, plain
 from app.work.source import Source
 from app.work.units import UNITS_MAX, Prepare, Result, Unit
@@ -101,7 +103,7 @@ class Report:
         return self.state == "passed"
 
     def view(self) -> dict[str, Any]:
-        return {"id": self.id, "kind": self.kind, "project": self.project, "folder": str(self.folder), "state": self.state, "spread": self.spread, "why": self.why,
+        return {"id": self.id, "kind": self.kind, "project": self.project, "folder": str(self.folder), "pid": os.getpid(), "state": self.state, "spread": self.spread, "why": self.why,
                 "done": sum(row.done for row in self.rows), "total": len(self.rows), "started_at": self.started_at, "seconds": round(self.seconds, 1),
                 "alone_seconds": round(self.alone_seconds, 1), "machines": list(self.machines.values()), "refused": self.refused, "left_out": self.left_out,
                 "units": [row.view() for row in self.rows]}
@@ -115,7 +117,7 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
     """units を配って動かし、全部終わったら結果を返す。始められなければ WorkError。
 
     - prepare: 全部の仕事の支度か、仕事の id → 支度。
-    - machines・spread: この 1 回だけ変える機械（優先の順。この機械は "local"）と並べ方（auto・one・many）。無ければ kind の配り方に従う。
+    - machines・spread: この 1 回だけ変える機械（優先の順。この機械は "local"。空の並びなら自動）と並べ方（auto・one・many）。無ければ kind の配り方に従う。
     - on_change: 変わるたびに今の Report を渡す（すぐ返る関数）。job: 進み具合を書く Job。
     - やめるときは、この coroutine を取り消す（動いている全部の機械へ伝わる）。
     """
@@ -482,6 +484,17 @@ async def _here(place: _Place, source: Source, unit: Unit, prepare: list[Prepare
 
 def runs_dir() -> Path:
     return data_dir() / "work" / "runs"
+
+
+def saved(run_id: str = "") -> list[dict[str, Any]]:
+    """前の回の記録（新しい順。run_id があれば、その 1 つ）。動かしていたプロセスがもう無い物は、途中で切れた（state が lost）。"""
+    found = []
+    for path in runs_dir().glob(f"{run_id if re.fullmatch('w[0-9a-f]{8}', run_id) else 'w*' if not run_id else '-'}/report.json"):
+        view = keystore.read_json(path)
+        if view.get("state") == "running" and not psutil.pid_exists(int(view.get("pid") or 0)):
+            view["state"] = "lost"
+        found.append(view)
+    return sorted(found, key=lambda view: -float(view.get("started_at") or 0))
 
 
 def _folder(run_id: str) -> Path:

@@ -1,0 +1,48 @@
+{
+  "prepare": [
+    {
+      "name": "backend",
+      "command": "sh -c 'python3 -m venv .venv && .venv/bin/python -m pip install --quiet --prefer-binary -r requirements.txt'",
+      "cwd": "backend",
+      "key": ["backend/requirements.txt"],
+      "keep": ["backend/.venv"],
+      "timeout": 1800
+    },
+    {
+      "name": "frontend",
+      "command": "npm ci --ignore-scripts",
+      "cwd": "frontend",
+      "key": ["frontend/package.json", "frontend/package-lock.json"],
+      "keep": ["frontend/node_modules"],
+      "timeout": 1800
+    }
+  ],
+  "jobs": {
+    "backend": {
+      "command": "python -m pytest -q -p no:cacheprovider --tb=short {files}",
+      "cwd": "backend",
+      "uses": ["backend"],
+      "split": { "glob": "tests/test_*.py", "size": 12 },
+      "needs": { "cores": 1, "memory_gb": 2 },
+      "timeout": 1200
+    },
+    "types": {
+      "command": "tsc -b",
+      "cwd": "frontend",
+      "uses": ["frontend"],
+      "needs": { "tools": ["node"], "cores": 1, "memory_gb": 3 }
+    },
+    "build": {
+      "command": "vite build",
+      "cwd": "frontend",
+      "uses": ["frontend"],
+      "needs": { "tools": ["node"], "cores": 2, "memory_gb": 4 }
+    },
+    "route-verify": {
+      "command": "python -m app.route_verify",
+      "cwd": "backend",
+      "uses": ["backend"],
+      "needs": { "cores": 1, "memory_gb": 1.5 }
+    }
+  }
+}
