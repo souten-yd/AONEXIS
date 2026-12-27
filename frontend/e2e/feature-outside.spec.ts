@@ -37,6 +37,10 @@ for (const width of [320, 1280]) {
     await expect(card.getByRole("button")).toHaveCount(0);
     await expect(card.getByText("詳細と操作")).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({ path: `test-results/feature-outside-${width}-${colorScheme}.png` });
+    }
     await card.getByRole("link", { name: "拡張機能で管理" }).click();
     await expect(page).toHaveURL(/extension=sample-deck/);
     await expect(page.getByRole("button", { name: "manifest登録" })).toBeVisible();

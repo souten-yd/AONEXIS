@@ -1,5 +1,9 @@
 # 実装状況
 
+## 2026-12-27 [共通] 登録だけの Add-on を、オプション機能で未導入と見せない（fix/addon-own-service）
+
+利用者「導入されているはずなのに、ボタン出てるよ」。自前の常駐を拡張機能に登録して使っている Add-on に「導入」が出ていた。登録があれば「利用中」と「この画面の外で動かしています」を出し、操作は「拡張機能で管理」へ案内する。押すと配布の版が同じ口へ重なるので、導入・切り替え・更新・削除は API でも断る。経緯は `docs/ISSUES.md`。試験: `tests/test_outside_addon_feature.py`・`frontend/e2e/feature-outside.spec.ts`。
+
 ## 2026-12-27 [共通] Add-on が名乗れるアイコンに「門」を足す（feat/addon-icon-gate）
 
 利用者「アイコンが変」。フラスコを名乗った Add-on が、Project Lab と同じ形で並んでいた。Add-on の manifest で `icon: "gate"`（門と、中へ下りる階段）を名乗れるようにした。前の版の AONEXIS では、汎用の「差し込まれた機能」の形で出る。画面の試験は `navigation-visibility.spec.ts` の「Add-on が名乗るアイコンの形」（ローソク足の試験を広げた）。
