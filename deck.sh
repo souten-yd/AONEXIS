@@ -984,6 +984,13 @@ cmd_work() {
   run_dev_tool app.work.cli "$@"
 }
 
+# Add-on の道具を端末・Claude Code・Codex から使う（app/addons/cli.py）。ほかの機械で動く Add-on も同じ名前で使える
+cmd_addon() {
+  check_root
+  export AONEXIS_WORK_DIR="$PWD"
+  run_dev_tool app.addons.cli "$@"
+}
+
 cmd_pitfalls() {
   check_root
   run_dev_tool app.board.pitfalls "$@"
@@ -1304,6 +1311,7 @@ case "${1:-start}" in
   node-agent) shift; cmd_node_agent "$@" ;;
   node) shift; cmd_node "$@" ;;
   work) shift; cmd_work "$@" ;;
+  addon) shift; cmd_addon "$@" ;;
   model-share) shift; cmd_model_share "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   opencode-cleanup) shift; cmd_opencode_cleanup "$@" ;;

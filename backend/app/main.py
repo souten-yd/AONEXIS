@@ -490,6 +490,7 @@ from app.work.lent_router import router as lent_work_router  # noqa: E402
 from app.addons.desk import CutShort, router as desk_router  # noqa: E402
 from app.addons.at import router as at_router  # noqa: E402
 from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
+from app.addons.agent_mcp import router as addon_agent_mcp_router  # noqa: E402
 from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
 from app.addons.desk_tree import router as desk_tree_router  # noqa: E402
 from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
@@ -586,6 +587,7 @@ app.include_router(lent_teams_router, prefix=API)
 app.include_router(lent_work_router, prefix=API)
 app.include_router(addon_inbox_router, prefix=API)
 app.include_router(addon_borrow_router, prefix=API)
+app.include_router(addon_agent_mcp_router, prefix=API)
 app.include_router(desk_tree_router, prefix=API)
 app.include_router(addon_lending_router, prefix=API)
 app.include_router(addon_lending_admin_router, prefix=API)
@@ -608,11 +610,9 @@ def _opencode(enabled: bool) -> None:
     routes[:] = [route for route in routes if route not in _opencode_routes]
     _opencode_routes.clear()
     if enabled:
-        from app.addons.agent_mcp import router as addon_agent_mcp_router
         from app.integrations.opencode.router import router as opencode_router
 
         rest = list(routes)
-        app.include_router(addon_agent_mcp_router, prefix=API)
         app.include_router(opencode_router, prefix=API)
         _opencode_routes.extend(routes[len(rest):])
         routes[:] = [*_opencode_routes, *rest]       # 後ろに付けると、画面の配信（どの path でも受ける）が先に答える
