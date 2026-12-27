@@ -464,7 +464,7 @@ def _podman_pod(store: mac_supervisor.Store, verb: str, rest: list[str]) -> int:
     raise Refused(f"macOS では podman pod {verb} に未対応です")
 
 
-def _copy_tree(source: str, target: str) -> bool:
+def copy_tree(source: str, target: str) -> bool:
     """依存のフォルダを、中身を共有した写し（APFS の clone）で置く。書いても元は変わらない。置けなければ False。"""
     if os.path.lexists(target):
         return os.path.isdir(target) and not os.path.islink(target)
@@ -485,7 +485,7 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
         if flag == "--device":
             raise Refused("macOS では USB 機器を箱へ渡せません")
         if flag not in ("--pod", "--userns", "--network", "--shm-size", "--security-opt", "--name", "--tmpfs", "-v", "-e", "--env-file", "-w",
-                        "--rootfs", "-p", "--memory", "--memory-swap", "--pids-limit"):
+                        "--rootfs", "-p", "--memory", "--memory-swap", "--pids-limit", "--timeout", "--cap-drop"):
             raise Refused(f"macOS では {flag} に未対応です")
         value = value if joined else rest.pop(0)
         if flag == "--name":
@@ -504,6 +504,8 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
             limits["memory"] = _size(value.upper())
         elif flag == "--pids-limit":
             limits["tasks"] = int(value)
+        elif flag == "--timeout":
+            limits["seconds"] = int(value)
         elif flag == "-p":
             ports.append(_published(value))
         elif flag == "--tmpfs":
@@ -529,7 +531,7 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
             # 依存（node_modules）は箱の作業場の中の同じ位置に要る。箱の中から置き換えた場所へは作らない
             parent = os.path.realpath(os.path.dirname(target))
             inside = any(m == "rw" and seatbelt._inside(parent, os.path.realpath(s)) for s, _t, m in mounts)
-            if parent != os.path.dirname(target) or not inside or not _copy_tree(source, target):
+            if parent != os.path.dirname(target) or not inside or not copy_tree(source, target):
                 print(f"依存のフォルダを用意できませんでした: {target}", file=sys.stderr)
             continue
         elif source != target:
@@ -537,7 +539,7 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
             if os.path.basename(target) == os.path.basename(source) and not os.path.exists(os.path.dirname(target)):
                 renamed.setdefault(os.path.dirname(target), os.path.dirname(source))
         places += [(source, kind), *((p, "ro") for p in _python_home(source))]
-    command = [_rename(item, renamed) for item in rest]
+    command, workdir = [_rename(item, renamed) for item in rest], _rename(workdir, renamed)
     env = {key: _rename(value, renamed) for key, value in env.items()}
     if pod:
         about = store.read(_pod_name(pod))
@@ -604,7 +606,7 @@ def main(argv: list[str]) -> int:
         return TOOLS[argv[1]](tool, store, argv[2:])
     except (Refused, OSError, ValueError, RuntimeError) as exc:
         print(exc, file=sys.stderr)
-        return 1
+        return 125 if argv[1:3] == ["podman", "run"] else 1        # podman と同じ。箱を起こせなかったのか、中のコマンドが失敗したのかを見分けられる
 
 
 if __name__ == "__main__":
