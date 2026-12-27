@@ -788,7 +788,7 @@ def addon_owns(job: Job, addon_id: str) -> bool:
     return (
         job.external_addon_id == addon_id
         or job.kind.startswith(f"addon.runtime.{addon_id}")
-        or job.kind.startswith(f"addon.agent_tool.{addon_id}.")
+        or job.kind.startswith((f"addon.agent_tool.{addon_id}.", f"addon.lent.{addon_id}."))
     )
 
 

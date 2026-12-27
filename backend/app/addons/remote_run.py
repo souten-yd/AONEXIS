@@ -89,11 +89,12 @@ class _Watch:
         if self._writes and self.job.resource_broker is None:
             self.job.set_progress(*self._shown)
 
-    def log(self, message: str) -> None:
+    def log(self, message: str, code: str) -> None:
+        """理由を Job に残す。書ける Job が無ければ、符号だけをサーバーのログへ（ファイルの名前や Add-on の文は書かない）。"""
         if self.job is not None and self._writes:
             self.job.log(message)
         else:
-            logger.info("%s", message)
+            logger.info("借りた Add-on の実行か受け取りに失敗がありました code=%s", code)
 
 
 # ---- 渡す資料 ----
@@ -301,7 +302,7 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
     code = str(failure.get("code") or "")
     code = "canceled" if view["state"] == "canceled" else code if remote.CODE.fullmatch(code) else "upstream_error"
     if failure.get("message"):
-        watch.log(f"{node['name']}: {str(failure['message'])[:200]}")
+        watch.log(f"{node['name']}: {str(failure['message'])[:200]}", code)
     said = {"canceled": f"{node['name']} の側で取り消されました", "interrupted": f"{node['name']} の AONEXIS が再起動したため中断しました"}.get(code)
     raise RemoteError(code, said or f"拡張機能の実行に失敗しました（{code}）", data={"status": view["state"]}, upstream_job_id=view.get("job_id"))
 
@@ -352,7 +353,8 @@ async def _receive(link: Link, entry: dict[str, Any], watch: _Watch, why: dict[s
                     continue
                 except Exception as exc:  # noqa: BLE001 - 受け取りの失敗（置き場が無い・同名・切れた・壊れていた）で、できた仕事を失敗にしない
                     name = str(raw.get("name") if group == "files" else raw)[:80]
-                    watch.log(f"{link.name} から受け取れませんでした（{name}）: {exc or exc.__class__.__name__}")
+                    watch.log(f"{link.name} から受け取れませんでした（{name}）: {exc or exc.__class__.__name__}",
+                              getattr(exc, "code", "") or exc.__class__.__name__)
                     gone = isinstance(exc, httpx.HTTPError) or getattr(exc, "code", "") in ("lender_lost", "lend_not_approved", "asset_interrupted")
                     if why is not None:
                         why[str(raw.get("asset_id") if group == "files" else raw)] = exc

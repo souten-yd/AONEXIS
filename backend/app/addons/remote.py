@@ -227,8 +227,9 @@ class Link:
         except ValueError:
             body = None
         busy = nodes.is_busy_error(response.status_code, body, response.headers)
-        if busy:
-            return busy_error(self.name, busy)
+        status = body.get("status") if isinstance(body, dict) else None
+        if busy:                           # 使用中でない代理が断るのは、後ろの AONEXIS に届かず、まだ止まったと決めていない間（10 秒ほど）
+            return busy_error(self.name, "server_down" if isinstance(status, dict) and status.get("busy") is False else busy)
         detail = body.get("detail") if isinstance(body, dict) else None
         data = {**(body if isinstance(body, dict) else {}), **(detail if isinstance(detail, dict) else {})}
         code = str(data.get("code") or "")
@@ -247,7 +248,10 @@ class Link:
 
 
 def busy_error(name: str, reason: str) -> RemoteError:
-    said = {"gaming": "ゲーム中", "streaming": "配信中", "busy": "", "node_busy": ""}.get(reason, reason)
+    if reason == "server_down":            # 代理だけが答えた。後ろの AONEXIS は、再起動の途中なら戻ってくる
+        return RemoteError("lender_unreachable", f"{name} の AONEXIS が動いていません", 503, transient=True)
+    said = {"gaming": "ゲーム中", "streaming": "配信中", "manual": "使わない設定", "power": "電源の操作中", "loading": "モデルを読み込み中",
+            "slow": "応答が遅い", "busy": "", "node_busy": ""}.get(reason, reason)
     return RemoteError("lender_busy", f"{name} は使用中です{f'（{said}）' if said else ''}。空いてからもう一度頼んでください", 409)
 
 

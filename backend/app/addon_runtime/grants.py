@@ -124,6 +124,77 @@ def create(addon_id: str, owner_user_id: int, path: str, kind: str) -> dict[str,
     return public_metadata(value)
 
 
+# --- ほかの機械へ貸した実行（addons/lending.py）が使う資料と書き出し先。data/addon-lending/ の中だけを指せる。
+# 場所を決めるのは Host だけで、頼んだ側の文字列は path にならない。
+LENDING_DIR = "addon-lending"
+
+
+def lending_root() -> Path:
+    return _root(LENDING_DIR)
+
+
+def _lent_path(path: Path) -> Path:
+    """渡す箱・預かった資料の実体。lending_root() の中の、symlink を通らない場所だけ。"""
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise GrantError("grant対象を安全に解決できません") from exc
+    if resolved != path or lending_root() not in resolved.parents:
+        raise GrantError("grant対象を安全に解決できません")
+    return resolved
+
+
+def create_lent(addon_id: str, owner_user_id: int, path: Path, kind: str, *, job_id: str, name: str) -> str:
+    """貸した実行 1 回ぶんの grant。name は Add-on に見せるファイル名（置き場所の名前とは別）。grant の id を返す。"""
+    resolved = _lent_path(path)
+    if kind not in {"read", "export"} or not (resolved.is_file() if kind == "read" else resolved.is_dir()):
+        raise GrantError("grant kindが不正です")
+    info = resolved.stat()
+    grant_id = str(uuid.uuid4())
+    now = time.time()
+    _atomic_json(_root("addon-grants") / f"{grant_id}.json", {
+        "id": grant_id, "addon_id": addon_id, "owner_user_id": owner_user_id, "kind": kind,
+        "path": str(resolved), "name": name, "size": info.st_size if kind == "read" else None,
+        "device": info.st_dev, "inode": info.st_ino, "mtime_ns": info.st_mtime_ns,
+        "created_at": now, "expires_at": now + GRANT_TTL_SECONDS, "lent": True, "job_id": job_id,
+    })
+    return f"grant:{grant_id}"
+
+
+def purge_lent(job_id: str | None = None, *, kind: str | None = None) -> None:
+    """貸した実行の grant と、その委譲先向けの写しを消す。job_id なしなら期限の切れた物すべて。"""
+    now = time.time()
+    for meta_path in _root("addon-grants").glob("*.json"):
+        try:
+            value = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if not isinstance(value, dict) or not value.get("lent") or (kind is not None and value.get("kind") != kind):
+            continue
+        if value.get("job_id") == job_id or (job_id is None and float(value.get("expires_at", 0)) <= now):
+            meta_path.unlink(missing_ok=True)
+
+
+def committed_in(folder: Path, *, since: float) -> list[dict[str, Any]]:
+    """folder へ確定した書き出し（commit_output の記録）を、確定した順に返す。貸した実行から委譲された Add-on の書き出しも含む。"""
+    found: list[dict[str, Any]] = []
+    for meta_path in _root("addon-assets").glob("*.json"):
+        try:
+            if meta_path.stat().st_mtime < since:
+                continue
+            value = _read(meta_path)
+        except (OSError, GrantError):
+            continue
+        if Path(str(value.get("path", ""))).parent == folder:
+            found.append(value)
+    return sorted(found, key=lambda value: float(value.get("created_at", 0)))
+
+
+def forget_committed(asset_id: str) -> None:
+    """渡し終えて実体を消した書き出しの記録を消す。"""
+    (_root("addon-assets") / f"{_id(asset_id.removeprefix('asset:'))}.json").unlink(missing_ok=True)
+
+
 def _subject_user_id(principal: RuntimePrincipal) -> int:
     if principal.subject.startswith("job:"):
         job = jobs.get(principal.subject.removeprefix("job:"))
@@ -240,7 +311,7 @@ def resolved_grant(value: dict[str, Any]) -> Path:
     if value.get("staged"):
         return _staged_path(value)
     try:
-        resolved = files.resolve(value["path"])
+        resolved = _lent_path(Path(value["path"])) if value.get("lent") else files.resolve(value["path"])
         info = resolved.stat()
     except (FileNotFoundError, OSError, files.FileAccessError) as exc:
         raise GrantError("grant対象を安全に解決できません") from exc

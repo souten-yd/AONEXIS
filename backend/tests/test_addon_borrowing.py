@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import re
 import socket
 import threading
@@ -117,6 +118,8 @@ class Lender:
             self.cut.remove(when)
             if when[0] == "before":
                 return self._hang_up(request)
+        if self.busy == "unnoticed" and path != "/v1/models":       # 代理が、後ろの AONEXIS が止まったとまだ決めていない間の断り方
+            return self._json(request, 503, {"error": {"message": "使えません", "type": "node_busy", "code": None}, "status": {"busy": False, "reason": None}})
         if self.busy and path != "/v1/models":
             return self._json(request, 503, {"error": {"code": "node_busy", "reason": self.busy}, "busy": True, "reason": self.busy})
         with self.lock:
@@ -590,6 +593,39 @@ def test_busy_machine_answers_at_once(world):
     assert health["status"] == "degraded" and "ゲーム中" in health["message"]
 
 
+@pytest.mark.parametrize("refusal", ["unnoticed", "server_down"])
+def test_lender_restarting_behind_its_relay_is_not_busy(world, monkeypatch, refusal):
+    """目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
+    評価: 動かしている途中に、代理の断り（止まったと決める前の理由なし・決めた後の server_down）が続いても、戻れば同じ貸し出しのまま成功し「つなぎ直しています」が出る。止まったままなら、
+          新しい頼みはすぐ lender_unreachable で「動いていません」。様子は unavailable で、起こす合図は送らない。
+    対象: remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。"""
+    from app.addons import remote
+    from app.models_mgmt import nodes
+
+    world.borrow()
+    monkeypatch.setattr(remote, "RETRY_S", 0.05)
+    world.lender.steps = [{"phase": "generating"}] * 3
+    route = world.lender._route
+
+    def stops_once(method, path, *rest):
+        answer = route(method, path, *rest)
+        if (method, path) == ("POST", "/runs"):
+            world.lender.busy = refusal
+            threading.Timer(0.4, lambda: setattr(world.lender, "busy", "")).start()
+        return answer
+
+    monkeypatch.setattr(world.lender, "_route", stops_once)
+    done = world.tool(prompt="a")
+    assert done["output"]["ok"] is True and "つなぎ直しています" in done["seen"] and len(world.lender.runs) == 1
+
+    world.lender.busy = "server_down"
+    failed = world.tool(prompt="a")["error"]
+    assert failed.code == "lender_unreachable" and "動いていません" in str(failed) and len(world.lender.runs) == 1
+    world.call(nodes.probe, nodes.get("pc"))
+    health = world.health()
+    assert health["status"] == "unavailable" and "使用中" not in health["message"]
+
+
 def test_dropped_connection_resumes_and_gives_up_after_the_limit(world, monkeypatch):
     """目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
     評価: 様子を聞く途中で 3 回切れても 1 回の貸し出しのまま成功。ずっと切れていれば lender_lost で、段に「つなぎ直しています」が出る。
@@ -791,6 +827,29 @@ def test_failed_delivery_keeps_the_work_and_is_retried(world, monkeypatch):
     assert world.lender.runs["r1"]["received"]["files"] == ["f1", "f2"] and grants.asset_record(done["output"]["files"][1])
 
 
+def test_names_stay_out_of_the_server_log(world, caplog):
+    """目的: 書ける Job が無い呼び方（Workflow）で受け取りや実行に失敗しても、ファイルの名前と Add-on の文をサーバーのログへ書かないこと。
+    評価: 同名で置けない書き出しと、文つきの失敗を Workflow の subject で起こす。ログには符号だけが出る。
+    対象: remote_run._Watch.log。根拠: AGENTS.md「秘密をログに出さない」。2 台の通し（2026-12-28）で、同名の失敗が名前ごと出た。"""
+    from app.addons import execution
+
+    world.borrow()
+    (world.folder / "患者の絵.png").write_bytes(b"mine")
+    world.lender.files = [("患者の絵.png", b"theirs")]
+    caplog.set_level(logging.INFO)
+
+    def run(**payload):
+        return world.call(execution.invoke, "workflow_executors", "media-forge", "fake.generate", {"input": payload}, subject="workflow:7",
+                          actor_user_id=world.user_id)
+
+    assert run(output_grant=world.grant("export", world.folder))["files"]
+    world.lender.files, world.lender.error = [], {"code": "source_image_missing", "message": "患者の絵.png がありません"}
+    with pytest.raises(execution.AddonExecutionError) as failed:
+        run()
+    assert failed.value.code == "source_image_missing" and "code=source_image_missing" in caplog.text and "患者の絵" not in caplog.text
+    assert caplog.text.count("実行か受け取りに失敗がありました") == 2 and (world.folder / "患者の絵.png").read_bytes() == b"mine"
+
+
 def _until(done, seconds: float = 5.0) -> None:
     limit = time.monotonic() + seconds
     while not done():
@@ -941,6 +1000,37 @@ def test_polling_does_not_count_as_use(world):
     assert nodes.state("pc").last_used == before
     world.tool(prompt="a")
     assert nodes.state("pc").last_used > before
+
+
+def test_a_borrowed_addon_is_not_lent_on(world):
+    """目的: 借りている Add-on を、この機械からさらに貸さないこと（又貸しになり、持ち主の許可を越える）。
+    評価: 借りると、貸せる物の一覧・相手に見せる目録・貸せる物の許可から外れ、頼まれても断る。この機械へ戻すと、前の許可のまま貸せる。
+    対象: addons/lending.py の _session・_chosen・overview。根拠: リーダーの指示「借りた Add-on は、貸せる一覧と GET /lend/addons から外す」。"""
+    from app.addons import lending, registry
+    from app.addons.schema import parse_manifest
+
+    registry.install(parse_manifest(lent_manifest(version="0.1.0")))
+    lending.reset_for_tests()
+    asked = lending.ask("ゲーム PC", "c" * 32)
+    world.call(lending.approve, asked["borrower_id"], ["media-forge"], world.user_id)
+
+    def offered():
+        session = world.call(lending.open_session, asked["secret"])
+        return [item["id"] for item in lending.catalog(session)["addons"]], [item["id"] for item in lending.overview()["addons"]]
+
+    assert offered() == (["media-forge"], ["media-forge"])
+    world.borrow()
+    assert offered() == ([], [])
+    with pytest.raises(lending.LendError) as again:
+        world.call(lending.change, asked["borrower_id"], ["media-forge"])
+    assert again.value.code == "addon_not_found"
+    body = lending.RunRequest(addon="media-forge", kind="agent_tools", contribution="fake.generate", payload={"input": {}}, key="k")
+    with pytest.raises(lending.LendError) as run:
+        world.call(lending.start, world.call(lending.open_session, asked["secret"]), body)
+    assert run.value.code == "addon_not_lent" and world.lender.runs == {}
+    world.place("")
+    assert offered() == (["media-forge"], ["media-forge"])
+    lending.reset_for_tests()
 
 
 # ---- 画面と口 ----

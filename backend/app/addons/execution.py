@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import re
 import time
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import unquote, urlsplit
 
 import httpx
@@ -391,19 +393,12 @@ def _read_asset(path: Path, limit: int) -> bytes:
     return data
 
 
-async def fetch_asset(addon_id: str, path_template: str, asset_id: str, *, subject: str,
-                      actor_user_id: int | None = None, limit: int = 64 * 1024 * 1024) -> bytes:
-    """Add-on が作った asset の中身を受け取る（Project Lab「声と立ち絵」が rounds へ保存するための 1 本道）。
-
-    path_template は `/addon/v1/assets/{id}/content` のように `{id}` を 1 つ含む、Add-on 自身の読み出し口。
-    宛先は登録済みの runtime の origin だけ（_url が approved_health_url を通す）。大きさは limit で打ち切る。
-    ほかの機械から受け取った物は、受け取り箱から読む（貸す側が寝ていても、借りるのをやめた後でも開ける）。
-    """
+@asynccontextmanager
+async def _asset_stream(addon_id: str, path_template: str, asset_id: str, *, subject: str,
+                        actor_user_id: int | None) -> AsyncIterator[httpx.Response]:
+    """Add-on 自身の読み出し口を開く。宛先は登録済みの runtime の origin だけ（_url が approved_health_url を通す）。"""
     if not _ASSET_ID_PATTERN.fullmatch(asset_id) or "{id}" not in path_template:
         raise AddonExecutionError("asset の指定が不正です", code="invalid_asset", status_code=422)
-    kept = await _borrowed_asset(addon_id, asset_id, subject=subject, actor_user_id=actor_user_id)
-    if kept is not None:
-        return await asyncio.to_thread(_read_asset, kept, limit)
     try:
         async with _client(60.0) as client:
             async with client.stream(
@@ -413,17 +408,59 @@ async def fetch_asset(addon_id: str, path_template: str, asset_id: str, *, subje
                 if response.status_code != 200:
                     raise AddonExecutionError("asset を取り出せません", code="asset_unavailable",
                                               status_code=502)
-                chunks: list[bytes] = []
-                total = 0
-                async for chunk in response.aiter_bytes():
-                    total += len(chunk)
-                    if total > limit:
-                        raise AddonExecutionError("asset が大きすぎます", code="asset_too_large",
-                                                  status_code=502)
-                    chunks.append(chunk)
+                yield response
     except (httpx.HTTPError, registry.AddonRegistryError) as exc:
         raise AddonExecutionError("拡張機能serviceへ接続できません", code="upstream_unavailable") from exc
+
+
+async def fetch_asset(addon_id: str, path_template: str, asset_id: str, *, subject: str,
+                      actor_user_id: int | None = None, limit: int = 64 * 1024 * 1024) -> bytes:
+    """Add-on が作った asset の中身を受け取る（Project Lab「声と立ち絵」が rounds へ保存するための 1 本道）。
+
+    path_template は `/addon/v1/assets/{id}/content` のように `{id}` を 1 つ含む、Add-on 自身の読み出し口。
+    大きさは limit で打ち切る。ほかの機械から受け取った物は、この機械の写しを読む（貸す側が寝ていても、借りるのをやめた後でも開ける）。
+    """
+    if not _ASSET_ID_PATTERN.fullmatch(asset_id) or "{id}" not in path_template:
+        raise AddonExecutionError("asset の指定が不正です", code="invalid_asset", status_code=422)
+    kept = await _borrowed_asset(addon_id, asset_id, subject=subject, actor_user_id=actor_user_id)
+    if kept is not None:
+        return await asyncio.to_thread(_read_asset, kept, limit)
+    chunks: list[bytes] = []
+    total = 0
+    async with _asset_stream(addon_id, path_template, asset_id, subject=subject, actor_user_id=actor_user_id) as response:
+        async for chunk in response.aiter_bytes():
+            total += len(chunk)
+            if total > limit:
+                raise AddonExecutionError("asset が大きすぎます", code="asset_too_large", status_code=502)
+            chunks.append(chunk)
     return b"".join(chunks)
+
+
+async def save_asset(addon_id: str, path_template: str, asset_id: str, target: Path, *, subject: str,
+                     actor_user_id: int | None = None, limit: int) -> dict[str, Any]:
+    """asset の中身を target（まだ無い場所）へ流して写す。メモリに溜めない。大きさ・SHA-256・種類・Add-on が付けた名前を返す。"""
+    digest = hashlib.sha256()
+    total = 0
+
+    def write(stream: BinaryIO, chunk: bytes) -> None:
+        digest.update(chunk)
+        stream.write(chunk)
+
+    async with _asset_stream(addon_id, path_template, asset_id, subject=subject, actor_user_id=actor_user_id) as response:
+        descriptor = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                async for chunk in response.aiter_bytes(1024 * 1024):
+                    total += len(chunk)
+                    if total > limit:
+                        raise AddonExecutionError("asset が大きすぎます", code="asset_too_large", status_code=413)
+                    await asyncio.to_thread(write, stream, chunk)
+        except BaseException:
+            target.unlink(missing_ok=True)
+            raise
+        return {"size": total, "sha256": digest.hexdigest(),
+                "content_type": response.headers.get("content-type", ""),
+                "disposition": response.headers.get("content-disposition", "")}
 
 
 async def workflow_schemas(addon_id: str, contribution_id: str, *, permissions: set[str] | None = None) -> tuple[dict[str, Any], dict[str, Any]]:
