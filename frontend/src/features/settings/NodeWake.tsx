@@ -57,9 +57,9 @@ export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<
             </SettingRow>
           ) : <p className={settingsHintClass} data-testid="hub-not-connected">家のハブがつながっていません。上の「家のハブ（QnapHomeHub）」でつなぐと、機器を選べます。</p>}
           <SettingRow label="Wake-on-LAN も使うとき、先に試す方" htmlFor={`${idPrefix}-order`} hint="MAC アドレスも入れたときだけ両方を試します。先の方法は待ち時間の半分で見切って、もう一方へ進みます">
-            <select id={`${idPrefix}-order`} className={settingsSelectClass} value={value.wake_order ?? "homehub_first"} onChange={(e) => set({ wake_order: e.target.value as NodePower["wake_order"] })}>
-              <option value="homehub_first">家のハブを先に</option>
+            <select id={`${idPrefix}-order`} className={settingsSelectClass} value={value.wake_order ?? "wol_first"} onChange={(e) => set({ wake_order: e.target.value as NodePower["wake_order"] })}>
               <option value="wol_first">Wake-on-LAN を先に</option>
+              <option value="homehub_first">家のハブを先に</option>
             </select>
           </SettingRow>
         </>
@@ -90,6 +90,29 @@ export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<
   );
 }
 
+/** 使っていないとき（そのまま・眠らせる・電源を切る）と、待つ時間。起こせて、代理で電源を操作できる機械だけ。 */
+function IdleFields({ value, onChange, idPrefix }: { value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string }) {
+  const action = value.idle_action ?? (value.can_suspend ? "suspend" : "none");
+  return (
+    <SettingRows>
+      <SettingRow label="使っていないとき" htmlFor={`${idPrefix}-idle`} hint={action === "poweroff"
+        ? "切った状態から Wake-on-LAN で起こすには、機械の BIOS の設定も要ります。起こせることを先に確かめてください"
+        : "生成・端末の作業・常駐の Add-on など、使われている間は待ちます"}>
+        <select id={`${idPrefix}-idle`} className={settingsSelectClass} value={action} onChange={(e) => onChange({ ...value, idle_action: e.target.value as NodePower["idle_action"], can_suspend: e.target.value !== "none" })}>
+          <option value="none">そのままにする</option>
+          <option value="suspend">眠らせる（サスペンド）</option>
+          <option value="poweroff">電源を切る</option>
+        </select>
+      </SettingRow>
+      {action !== "none" && (
+        <SettingRow label="止めるまでの時間（分）" htmlFor={`${idPrefix}-idle-min`}>
+          <input id={`${idPrefix}-idle-min`} type="number" min={1} max={1440} className={settingsInputClass} value={value.idle_suspend_min ?? 20} onChange={(e) => onChange({ ...value, idle_suspend_min: Number(e.target.value) })} />
+        </SettingRow>
+      )}
+    </SettingRows>
+  );
+}
+
 /** 登録済みのノードの起こし方の設定（エキスパート）。保存は power だけを PATCH する。 */
 export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; onChanged: () => void; hub?: HubView }) {
   const show = useToasts((s) => s.show);
@@ -104,6 +127,8 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
   return (
     <div className="space-y-2" data-testid={`wake-settings-${node.id}`}>
       <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} />
+      {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && <IdleFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} />}
+      {!!node.remote?.idle_wait?.length && <p className={settingsHintClass} data-testid={`idle-wait-${node.id}`}>まだ止めません: {node.remote.idle_wait.join("・")}</p>}
       {dirty && <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={save.isPending} onClick={() => save.mutate()}>電源の設定を保存</button>}
       {node.power.wake === "wol" && <p className={settingsHintClass}>寝ている機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}
       {node.power.wake === "homehub" && <p className={settingsHintClass}>起きないときは、SwitchBot が押せたか・機械の電源が入ったかを確かめてください。電源ボタンは自動では押し直しません（2 回押すと起きかけた機械を切るおそれがあるため）。</p>}

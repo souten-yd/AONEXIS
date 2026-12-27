@@ -66,6 +66,8 @@ export interface NodeRemote {
   paired: boolean; reason: string; agent: boolean; agent_version: string; alerts: number;
   /** 代理が、この AONEXIS の鍵に付けた役割（primary・controller・user。手で登録した機械は空）。primary でなければ設定・モデル・電源・更新はできない。 */
   role?: string; client_id?: string; can_manage?: boolean; manage_reason?: string;
+  /** 使われていないときの自動の停止を、いま待っている理由。 */
+  idle_wait?: string[];
 }
 
 export interface NodeGpu {
@@ -82,6 +84,8 @@ export interface NodePower {
   /** none = 起こさない・wol = Wake-on-LAN・homehub = 家のハブ（QnapHomeHub）の SwitchBot が電源ボタンを押す（切った状態からも起こせる）。 */
   wake: "none" | "wol" | "homehub"; mac_address: string; broadcast: string; wake_port: number; wake_timeout_s: number; auto_wake: boolean;
   can_suspend: boolean; idle_suspend_min: number;
+  /** 使われていないとき: そのまま・眠らせる・電源を切る。古いサーバーは返さない（can_suspend だけ）。 */
+  idle_action?: "none" | "suspend" | "poweroff";
   /** homehub のときのハブの機器の id。mac_address もあれば両方を試す（wake_order の順）。 */
   homehub_device?: string; wake_order?: "homehub_first" | "wol_first";
 }

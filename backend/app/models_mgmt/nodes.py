@@ -318,6 +318,7 @@ _MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
 
 WAKE_METHODS = ("none", "wol", "homehub")
 WAKE_ORDERS = ("homehub_first", "wol_first")
+IDLE_ACTIONS = ("none", "suspend", "poweroff")      # 使わないとき: そのまま・眠らせる・電源を切る
 _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 
@@ -330,14 +331,21 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
     """電源の情報。wake=none/wol/homehub（起こす処理は node_wake.py）。
     wol = Wake-on-LAN（mac_address・broadcast（空 = ノードの /24 の broadcast）・wake_port（既定 9））。
     homehub = 家のハブ（QnapHomeHub）経由で SwitchBot が電源ボタンを押す（homehub_device = ハブの機器の id）。電源を切った状態からも起こせる。
-    homehub で mac_address もあれば、wake_order（homehub_first = 既定 / wol_first）の順で両方を試す。
+    homehub で mac_address もあれば、wake_order（wol_first = 既定 / homehub_first）の順で両方を試す。
     wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
-    can_suspend（使われていなければ自動で眠らせる。既定 false。眠らせる処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
+    idle_action（使われていないとき none / suspend / poweroff。既定 none。処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。
+    can_suspend は idle_action が none でない印（idle_action が無い頃の設定と版のため。true だけ来たら suspend と読む）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
     base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
-            "can_suspend": False, "idle_suspend_min": 20, "homehub_device": "", "wake_order": "homehub_first"}
+            "can_suspend": False, "idle_action": None, "idle_suspend_min": 20, "homehub_device": "", "wake_order": "wol_first"}
     base.update(current or {})
     if isinstance(value, dict):
         base.update({k: v for k, v in value.items() if k in base})
+        if "can_suspend" in value and value.get("idle_action") is None:        # 古い画面・道具は can_suspend だけを送る
+            base["idle_action"] = (base["idle_action"] if base["idle_action"] == "poweroff" else "suspend") if value["can_suspend"] else "none"
+    if base["idle_action"] is None:
+        base["idle_action"] = "suspend" if base["can_suspend"] else "none"
+    if base["idle_action"] not in IDLE_ACTIONS:
+        raise NodeError("power.idle_action は none・suspend・poweroff のどれかです")
     if base["wake"] not in WAKE_METHODS:
         raise NodeError("power.wake は none・wol・homehub のどれかです")
     mac = str(base["mac_address"] or "").strip()
@@ -368,7 +376,7 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
             "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
-            "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20),
+            "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20),
             "homehub_device": device, "wake_order": base["wake_order"]}
 
 
@@ -684,6 +692,8 @@ def parse_status(body: Any) -> dict:
                 body.pop("slots")
     if isinstance(body.get("node"), dict):
         out["info"] = {k: body["node"][k] for k in ("id", "name", "kind", "os", "version", "agent_version", "roles") if k in body["node"]}
+        if isinstance(body.get("upstream"), dict):
+            out["info"]["upstream"] = str(body["upstream"].get("mode") or "")      # controldeck = 後ろに AONEXIS がいる
     if "busy" in body:
         out["busy"] = bool(body.get("busy"))
         out["reason"] = str(body.get("reason") or "")
@@ -1116,7 +1126,7 @@ def _remote_view(node: dict, st: State) -> dict:
     ok, why = node_ops.paired(node)
     info = st.info or {}
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
-            "alerts": len(node_ops.recent_alerts(node["id"])),
+            "alerts": len(node_ops.recent_alerts(node["id"])), "idle_wait": node_ops.idle_wait(node["id"]),
             "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 
@@ -1142,8 +1152,8 @@ def local_view() -> dict:
     instances = local_llm.llm_instances()
     return {"id": LOCAL_ID, "name": self_name(), "kind": this_machine.node_kind, "trust": "local", "effective_trust": "local",
             "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120,
-                      "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20,
-                      "homehub_device": "", "wake_order": "homehub_first"},   # 司令塔が載っているので眠らせない（固定）
+                      "auto_wake": False, "can_suspend": False, "idle_action": "none", "idle_suspend_min": 20,
+                      "homehub_device": "", "wake_order": "wol_first"},   # 司令塔が載っているので眠らせない（固定）
             "models": [str(i["alias"]) for i in instances],
             "slots_total": sum(parallel_slots.slots_of(i) for i in instances if i.get("loaded")) or
             max([parallel_slots.slots_of(i) for i in instances] or [1]),

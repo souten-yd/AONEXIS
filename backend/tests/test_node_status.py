@@ -52,6 +52,32 @@ def test_build_shape_matches_node_agent_words(fake_machine):
     assert body["power"]["can_suspend"] is False and body["jobs"]["background"] == 2
 
 
+def test_in_use_names_what_would_be_lost_when_the_power_goes_off(monkeypatch):
+    """止める前に司令塔が読む理由。呼ばれて働く Add-on（GPU を借りる）は数えず、常駐する Add-on・端末の作業・SSH は数える。確かめられない物は止めない側へ倒す。"""
+    from types import SimpleNamespace
+
+    import psutil
+
+    from app.addons import registry
+    from app.maintenance import auto_update
+    from app.terminals.manager import manager
+
+    quiet = [{"program": "bash", "alive": True}, {"program": "vim", "alive": False}]
+    monkeypatch.setattr(auto_update, "busy_reasons", lambda: [])
+    monkeypatch.setattr(manager, "list_sessions", lambda: quiet)
+    monkeypatch.setattr(node_status, "_project_runs", lambda: [])
+    monkeypatch.setattr(psutil, "users", lambda: [SimpleNamespace(host=""), SimpleNamespace(host=":0"), SimpleNamespace(host=None)])
+    addon = lambda name, enabled, caps: {"name": name, "enabled": enabled, "host_capabilities": caps}  # noqa: E731
+    monkeypatch.setattr(registry, "list_addons", lambda: [addon("画像", True, ["resources.acquire"]), addon("止めてある", False, [])])
+    assert node_status.in_use() == []
+    monkeypatch.setattr(manager, "list_sessions", lambda: quiet + [{"program": "make", "alive": True}])
+    monkeypatch.setattr(registry, "list_addons", lambda: [addon("記録係", True, [])])
+    monkeypatch.setattr(psutil, "users", lambda: [SimpleNamespace(host="192.0.2.7")])
+    monkeypatch.setattr(node_status, "_project_runs", lambda: 1 / 0)
+    text = " / ".join(node_status.in_use())
+    assert all(word in text for word in ("make", "記録係", "SSH", "確かめられない"))
+
+
 def test_build_survives_missing_gpu_and_models(monkeypatch):
     from app.models_mgmt import local_llm
     from app.monitoring.collector import collector

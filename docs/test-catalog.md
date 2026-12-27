@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 556 ファイル、6694 テスト（目的の未記入 7 ファイル）
-- E2E: 250 spec、694 テスト
+- backend: 556 ファイル、6699 テスト（目的の未記入 7 ファイル）
+- E2E: 250 spec、695 テスト
 
 ## backend（backend/tests）
 
@@ -5455,6 +5455,9 @@
 - `test_board_disabled_without_noesis`
 - `test_task_candidates_protected_only_hand`
 - `test_idle_candidates_need_can_suspend_wol_and_idle`
+- `test_idle_action_reads_the_old_setting_too`
+- `test_idle_machine_running_aonexis_is_asked_before_it_is_turned_off` — 2026-12-27 利用者「終わってアイドル時間が増えると自動でシャットダウンかサスペンドするなど(選択)にしたい」。
+- `test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use`
 - `test_cli_calls_the_right_ops`
 - `test_api_power_and_audit`
 - `test_selftest_reports_node_alerts`
@@ -5492,6 +5495,7 @@
 目的: 目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。 根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。 GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。
 
 - `test_build_shape_matches_node_agent_words`
+- `test_in_use_names_what_would_be_lost_when_the_power_goes_off` — 止める前に司令塔が読む理由。呼ばれて働く Add-on（GPU を借りる）は数えず、常駐する Add-on・端末の作業・SSH は数える。確かめられない物は止めない側へ倒す。
 - `test_build_survives_missing_gpu_and_models`
 - `test_endpoint_requires_the_gateway_key`
 - `test_probe_reads_full_controldeck_node`
@@ -5508,7 +5512,7 @@
 - `test_destination_allows_only_lan`
 - `test_destination_refuses_outside_lan`
 - `test_registration_validates_mac_ip_port`
-- `test_default_broadcast_is_node_subnet`
+- `test_default_broadcast_is_node_subnet` — 2026-12-27 実測: 家の LAN が /22 のとき、/24 とみなした送り先（x.x.4.255）へは 1 本も届かず、自分の口の broadcast（x.x.7.255）へは全部届いた。
 - `test_wake_sends_once_and_waits_until_up`
 - `test_concurrent_wakes_become_one`
 - `test_gives_up_at_timeout_with_reason_and_backs_off`
@@ -5532,8 +5536,9 @@
 - `test_presses_once_and_waits_until_up`
 - `test_failure_does_not_press_again`
 - `test_hub_errors_during_press_are_failures_in_japanese`
-- `test_both_methods_default_homehub_first`
-- `test_wol_first_then_hub_pressed_once`
+- `test_homehub_first_does_not_send_wol_when_the_button_works`
+- `test_wol_first_is_the_default_then_hub_pressed_once` — 2026-12-27 利用者「WOLが使えればそれが優先で、次に…switchbot」。WoL は上限いっぱい待つ（起動の途中で電源ボタンを押すと切れるため）。
+- `test_button_is_not_pressed_while_the_machine_is_already_booting` — WoL で OS は起きたが代理がまだ、の間は押さない（押すと起きかけた機械が切れる）。口が接続を受けるか断れば、動いている。
 - `test_homehub_without_connection_is_refused`
 - `test_power_validation`
 - `test_suggest_prefers_name_match_and_power_devices`
@@ -11034,9 +11039,10 @@
 
 ### frontend/e2e/settings-node-remote.spec.ts
 
-目的: 目的: Settings →「推論の機械」で、ペア済みの代理（node-agent）のノードを画面から操作できること。 (a) 版と状態の印 (b) その他メニューの再起動は確認の後 POST /power {action:"reboot"} (c) 409 gaming は強行の確認から force:true で再送 (d) エキスパートで診断の要約 (e) ペア済みでないノードには操作が出ない。1280px と 320px で横にはみ出さない。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。 対象: route:/settings/nodes, file:frontend/src/features/settings/NodeRemote.tsx 根拠: 2026-12-19 利用者の依頼（ゲーム用 PC をメインサーバーの画面から操作したい） */
+目的: 目的: Settings →「推論の機械」で、ペア済みの代理（node-agent）のノードを画面から操作できること。 (a) 版と状態の印 (b) その他メニューの再起動は確認の後 POST /power {action:"reboot"} (c) 409 gaming は強行の確認から force:true で再送 (d) エキスパートで診断の要約・使っていないときの動き（そのまま・眠らせる・電源を切る） (e) ペア済みでないノードには操作が出ない。1280px と 320px で横にはみ出さない。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。 対象: route:/settings/nodes, file:frontend/src/features/settings/NodeRemote.tsx 根拠: 2026-12-19 利用者の依頼（ゲーム用 PC をメインサーバーの画面から操作したい） */
 
 - 印・電源メニュー・強行・未ペア
+- 使っていないときの動きを選んで保存・待っている理由
 - エキスパートで診断の要約・未ペアは理由
 
 ### frontend/e2e/settings-noesis-link.spec.ts
@@ -11430,7 +11436,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 806・試験 7388・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 試験ファイル 806・試験 7394・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 226 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -13,6 +13,8 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+from types import SimpleNamespace
 
 import pytest
 
@@ -93,7 +95,13 @@ def test_registration_validates_mac_ip_port(mocks):  # noqa: F811
     assert node["power"]["wake_port"] == 9 and node["power"]["wake_timeout_s"] == 120 and node["power"]["broadcast"] == ""
 
 
-def test_default_broadcast_is_node_subnet():
+def test_default_broadcast_is_node_subnet(monkeypatch):
+    """2026-12-27 実測: 家の LAN が /22 のとき、/24 とみなした送り先（x.x.4.255）へは 1 本も届かず、自分の口の broadcast（x.x.7.255）へは全部届いた。"""
+    row = lambda ip, mask: SimpleNamespace(family=socket.AF_INET, address=ip, netmask=mask)  # noqa: E731
+    monkeypatch.setattr(node_wake.psutil, "net_if_addrs", lambda: {
+        "lan": [SimpleNamespace(family=socket.AF_INET6, address="fe80::1", netmask=None), row("192.168.4.10", "255.255.252.0")], "vpn": [row("100.64.0.2", "255.255.255.255")]})
+    assert node_wake.default_broadcast("http://192.168.5.200:8791/v1") == "192.168.7.255"
+    assert node_wake.default_broadcast("https://100.64.0.5:8791/v1") == "255.255.255.255"      # Tailscale で登録した機械も LAN の中へ送る
     assert node_wake.default_broadcast("http://192.168.7.42:8080/v1") == "192.168.7.255"
     assert node_wake.default_broadcast("http://127.0.0.1:8080/v1") == ""        # loopback・名前は決められない
     assert node_wake.default_broadcast("https://mac-mini.tailnet:8080/v1") == ""

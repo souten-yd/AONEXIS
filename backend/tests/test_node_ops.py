@@ -35,6 +35,7 @@ class FakeAgent:
         self.seen: list[dict] = []
         self.power_mode = "ok"          # ok / gaming / streaming
         self.status = dict(CONTRACT["status"])
+        self.node_body: dict = {}       # 後ろの AONEXIS の /v1/node
         outer = self
 
         class H(BaseHTTPRequestHandler):
@@ -58,6 +59,8 @@ class FakeAgent:
                 p = self.path.split("?")[0]
                 if p == "/v1/models":
                     return self._send(200, {"object": "list", "data": [{"id": m} for m in outer.status["server"]["available"]]})
+                if p == "/v1/node":
+                    return self._send(200, outer.node_body)
                 if p == "/health":
                     return self._send(200, {"status": "ok", "busy": False})
                 if p == "/status":
@@ -323,6 +326,49 @@ def test_idle_candidates_need_can_suspend_wol_and_idle(agent):
     assert [n["id"] for n in node_ops.idle_candidates(now=10_061)] == ["pc"]
     nodes.state("pc").inflight = 1
     assert node_ops.idle_candidates(now=10_200) == []                        # 推論中は眠らせない
+
+
+@pytest.mark.parametrize(("value", "current", "action"), [
+    ({"can_suspend": True}, None, "suspend"),                                # 古い画面・道具は can_suspend だけを送る
+    ({"can_suspend": True}, {"idle_action": "poweroff"}, "poweroff"),
+    ({"can_suspend": False}, {"idle_action": "poweroff"}, "none"),
+    ({"idle_suspend_min": 5}, {"can_suspend": True}, "suspend"),             # 前の版が保存した設定
+    ({"idle_action": "poweroff"}, {"can_suspend": False}, "poweroff"),
+    (None, None, "none"),
+])
+def test_idle_action_reads_the_old_setting_too(value, current, action):
+    power = nodes.normalize_power(value, current)
+    assert power["idle_action"] == action and power["can_suspend"] is (action != "none")
+    with pytest.raises(nodes.NodeError):
+        nodes.normalize_power({"idle_action": "reboot"})
+
+
+def test_idle_machine_running_aonexis_is_asked_before_it_is_turned_off(agent):
+    """2026-12-27 利用者「終わってアイドル時間が増えると自動でシャットダウンかサスペンドするなど(選択)にしたい」。
+    生成や端末の作業が残っている間は止めず、理由を画面へ出す。答えが無いときも止めない。"""
+    a, node = agent
+    a.status = {**a.status, "upstream": {"mode": "controldeck", "healthy": True}}
+    nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "idle_action": "poweroff", "idle_suspend_min": 1}})
+    run(nodes.probe(nodes.get("pc")))
+    sent = lambda: [json.loads(r["body"])["action"] for r in a.seen if r["path"] == "/control/power"]  # noqa: E731
+
+    def tick():
+        node_ops._idle_since["pc"] = -1e6  # noqa: SLF001
+        run(node_ops.idle_tick())
+        return nodes.view(nodes.get("pc"))["remote"]["idle_wait"]
+
+    assert "確かめられません" in tick()[0] and sent() == []                    # 古い AONEXIS（答えに in_use が無い）
+    a.node_body = {"in_use": ["実行中の Job: 画像"]}
+    assert tick() == ["実行中の Job: 画像"] and sent() == []
+    assert node_ops.idle_candidates() == []                                  # 使い終わってから数え直す
+    a.node_body = {"in_use": []}
+    assert tick() == [] and sent() == ["poweroff"]
+
+
+def test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use(agent):
+    a, node = agent                                                          # 代理だけの機械（ゲーム用 PC）
+    run(nodes.probe(node))
+    assert run(node_ops.in_use(node, "suspend")) == [] and "電源は自動で切りません" in run(node_ops.in_use(node, "poweroff"))[0]
 
 
 # ---------------------------------------------------------------- ./deck.sh node

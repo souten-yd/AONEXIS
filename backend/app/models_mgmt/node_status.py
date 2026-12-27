@@ -86,6 +86,54 @@ def slots_section(items: list[dict]) -> dict:
         return {"total": 0, "in_use": 0}
 
 
+def in_use() -> list[str]:
+    """この機械を止めると困る理由（空なら眠らせても電源を切ってもよい）。司令塔が自動で止める前に読む（node_ops.idle_tick）。
+    更新の再起動を待つ理由（auto_update.busy_reasons: 推論・Job・Add-on の GPU）に、電源を切ると消える物を足す: 端末の作業・Project Lab の実行・SSH。
+    GPU を借りる Add-on は呼ばれたときだけ働くので数えない。借りない Add-on は常駐して働く物とみなし、有効な間は止めない。確かめられない物も理由にする。"""
+    from app.maintenance.auto_update import busy_reasons
+
+    reasons = busy_reasons()
+    for check in (_terminal_work, _project_runs, _resident_addons, _remote_logins):
+        try:
+            reasons += check()
+        except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
+            logger.warning("使用中かを確かめられません: %s", check.__name__, exc_info=True)
+            reasons.append("使用中かを確かめられない物がある")
+    return reasons
+
+
+def _terminal_work() -> list[str]:
+    from app.terminals.manager import IDLE_COMMANDS, manager
+
+    names = {str(s.get("program") or "") for s in manager.list_sessions() if s.get("alive", True)} - IDLE_COMMANDS - {""}
+    return [f"端末で動いている: {'・'.join(sorted(names)[:3])}"] if names else []
+
+
+def _project_runs() -> list[str]:
+    from sqlalchemy import func, select
+
+    from app.database import SessionLocal
+    from app.models import ProjectRun
+    from app.project_lab.runs import RUNNING_STATES
+
+    with SessionLocal() as db:
+        count = db.scalar(select(func.count()).select_from(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES)))
+    return [f"Project Lab の実行 {count} 件"] if count else []
+
+
+def _resident_addons() -> list[str]:
+    from app.addons import registry
+
+    names = [str(a["name"]) for a in registry.list_addons() if a["enabled"] and "resources.acquire" not in a.get("host_capabilities", [])]
+    return [f"常駐の Add-on: {'・'.join(names[:4])}"] if names else []
+
+
+def _remote_logins() -> list[str]:
+    import psutil
+
+    return ["SSH で使っている人がいる"] if any(u.host and not u.host.startswith((":", "localhost", "tmux")) for u in psutil.users()) else []
+
+
 def build(usage: dict | None = None) -> dict:
     """状態の本文。usage はゲートウェイの前景・背景の数（gateway._usage）。"""
     models = models_section()
@@ -104,6 +152,7 @@ def build(usage: dict | None = None) -> dict:
         "inflight": fg + bg,
         "jobs": {"foreground": fg, "background": bg, "last_foreground_at": usage.get("last_foreground_at")},
         "power": {"can_suspend": False, "wake": "none"},
+        "in_use": in_use(),
         "time": time.time(),
     }
 

@@ -8,7 +8,8 @@ WOL や、電源操作、terminal からの API サーバアプリの開発や�
   載せる・外す・出来事。任意のシェルを動かす口は代理にも、ここにも無い（開発でシェルが要るときは利用者が自分で用意する SSH を使う）。
 - 出来事（代理の /control/events）は健康確認のたびに拾い（メインサーバーから代理へ。代理がメインサーバーへ出られなくても届く）、
   掲示板（node_board・送り箱）と通知（node_alert）へ出す。代理の出来事はディスクに残るので、メインサーバーが止まっていても後で拾える。
-- 使われていないノードを自動で眠らせる（power.can_suspend・idle_suspend_min。既定は切。起こせる wake=wol のノードだけ）。
+- 使われていないノードを自動で眠らせる・電源を切る（power.idle_action・idle_suspend_min。既定は切。起こせるノードだけ）。
+  相手が AONEXIS の機械なら、止める前に「いま使われている理由」を本体に聞き、あれば待つ（in_use）。
 """
 from __future__ import annotations
 
@@ -45,6 +46,7 @@ ALERT_TEXT = {
 }
 _recent: dict[str, list[dict]] = {}          # ノードごとの最近の異常（診断・selftest 用。メモリだけ）
 _idle_since: dict[str, float] = {}
+_idle_wait: dict[str, list[str]] = {}        # 自動で止めるのを待っている理由（画面へ出す）
 
 
 class OpsError(Exception):
@@ -270,8 +272,23 @@ async def after_probe(node: dict, parsed: dict) -> None:
 
 
 # ---------------------------------------------------------------- 使われていないときの自動の眠り（既定は切）
+def idle_wait(node_id: str) -> list[str]:
+    """自動で止めるのを待っている理由（画面に出す。無ければ空）。"""
+    return list(_idle_wait.get(node_id) or [])
+
+
+async def in_use(node: dict, action: str) -> list[str]:
+    """相手の機械がいま使われている理由（空なら止めてよい）。後ろに AONEXIS がいる機械（upstream=controldeck）は、本体に聞く（node_status.in_use）。
+    代理だけの機械（ゲーム用 PC など）は、眠らせる前に代理が自分で断る（ゲーム中・配信中・推論中）。電源を切ると作業が消えるので、答えが無い機械では切らない。"""
+    if (nodes.state(node["id"]).info or {}).get("upstream") == "controldeck":
+        status, body = await call(node, "GET", "/v1/node")
+        reasons = body.get("in_use") if status == 200 and isinstance(body, dict) else None
+        return [str(r)[:200] for r in reasons][:8] if isinstance(reasons, list) else ["使用中かを確かめられません（相手の AONEXIS が古いか、応答しません）"]
+    return ["使用中かを知らせてこない機械なので、電源は自動で切りません（眠らせる方は選べます）"] if action == "poweroff" else []
+
+
 def idle_candidates(now: float | None = None) -> list[dict]:
-    """自動で眠らせてよいノード（純粋に近い判定。試験で使う）: power.can_suspend・起こせる（wol・homehub）・ペア済み・代理・起きていて busy でない・
+    """自動で止めてよいノード（純粋に近い判定。試験で使う）: power.idle_action が眠らせる・電源を切る・起こせる（wol・homehub）・ペア済み・代理・起きていて busy でない・
     推論なし・最後に使ってから idle_suspend_min 分。起きてから一度も使われていなければ、起きた（初めて見た）時刻から数える。"""
     now = time.monotonic() if now is None else now
     out = []
@@ -281,6 +298,7 @@ def idle_candidates(now: float | None = None) -> list[dict]:
         power = nodes.normalize_power(None, node.get("power"))
         if not power["can_suspend"] or not nodes.can_wake(power) or not paired(node)[0] or not is_agent(node):
             _idle_since.pop(node["id"], None)
+            _idle_wait.pop(node["id"], None)
             continue
         view = nodes.view(node)
         st = nodes.state(node["id"])
@@ -295,17 +313,26 @@ def idle_candidates(now: float | None = None) -> list[dict]:
 
 async def idle_tick() -> None:
     for node in idle_candidates():
+        action = nodes.normalize_power(None, node.get("power"))["idle_action"]
         try:
-            await power(node, "suspend", force=False)
-            logger.info("使われていないので眠らせました: %s", node["id"])
+            waiting = await in_use(node, action)
+            if waiting:                                     # 使われている間は止めない。使い終わってから数え直す
+                _idle_wait[node["id"]] = waiting
+                _idle_since[node["id"]] = time.monotonic()
+                continue
+            await power(node, action, force=False)
+            _idle_wait.pop(node["id"], None)
+            logger.info("使われていないので止めました（%s）: %s", action, node["id"])
         except OpsError as exc:
+            _idle_wait[node["id"]] = [exc.message[:200]]
             _idle_since[node["id"]] = time.monotonic()      # 断られたら（ゲーム中など）また idle_suspend_min 待つ
-            logger.info("自動の眠りを断られました（%s）: %s", node["id"], exc.message[:120])
+            logger.info("自動で止めるのを断られました（%s）: %s", node["id"], exc.message[:120])
 
 
 def reset() -> None:
     _recent.clear()
     _idle_since.clear()
+    _idle_wait.clear()
 
 
 def _json(obj: Any) -> str:
