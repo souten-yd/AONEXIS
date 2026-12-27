@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import threading
@@ -129,6 +130,11 @@ def test_whole_life_of_a_lent_team(lender, env, server, real_threads, work, tmp_
     raw = json.dumps(done, ensure_ascii=False)
     assert str(env.tmp) not in raw and str(Path.home()) not in raw and "workdir" not in done["state"] and "outputs_dir" not in raw
     assert done["state"]["result"]["summary"].startswith("できました （作業場所）")
+    # 成果物は、大きさと SHA-256 つきで一覧に出て、そのまま取れる
+    (teams.outputs_dir(team) / "見本.svg").write_text("<svg/>")
+    [row] = [r for r in mac.call("GET", f"/teams/{team}").json()["outputs"] if r["path"] == "見本.svg"]
+    file = mac.call("GET", f"/teams/{team}/files/{row['file']}")
+    assert file.text == "<svg/>" and row["size"] == 6 and row["sha256"] == file.headers["X-Content-SHA256"] == hashlib.sha256(b"<svg/>").hexdigest()
     # 束を受け取り、手元のブランチへ入れる
     made = mac.call("POST", f"/teams/{team}/bundle", json={"have": mac.snap.commit}).json()
     assert made["head"] == done["head"]
