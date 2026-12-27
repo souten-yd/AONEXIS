@@ -40,7 +40,6 @@
 | `ui-api-core` | 実際に動かした | Logs に systemd の journal は出ない（アプリの stdout・stderr は読める） |
 | `ui-api-monitor` | 実際に動かした | ファンの操作は使えない（macOS が受け持つ） |
 | `llm-visual-review` | 試験が通った | 作業場の箱の中では Chrome を動かせないので、箱の中で撮った絵は関門に渡せない |
-| `llm-direct-local` | 試験が通った | 鍵つきの会話は、手元の llama.cpp を本人確認できず断る（/proc を読む作り）。Splash は使える |
 | `mcp-ui-check` | 試験が通った | 箱の中の開発サーバーの画面は調べられない（箱で Chrome を安全に動かせないので断る）。箱の外の手元の URL は使える |
 | `nx-resume-inject` | 試験が通った | 普通の Terminal で動く AI の CLI は、親子の process を /proc で見る作りなので見つけられない |
 | `dev-test-run` | 試験が通った | 残り物の掃除と結果の仕分けは /proc を読む作りで動かない（その試験は Mac では飛ばす） |

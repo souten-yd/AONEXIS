@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6680 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6682 テスト（目的の未記入 7 ファイル）
 - E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
@@ -1024,6 +1024,7 @@
 - `test_wire_id_is_checked_against_the_actual_managed_instance`
 - `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
 - `test_podman_listener_must_be_in_the_exact_running_container`
+- `test_mlx_on_the_mac_is_proved_by_its_launchd_job` — 目的: Mac の MLX でも、登録した常駐そのものが 127.0.0.1 で待っている時だけ、鍵の会話に使うこと。
 - `test_unverified_manual_model_falls_back_to_managed_auto`
 - `test_auto_skips_ineligible_preferred_runtime`
 
@@ -8925,6 +8926,7 @@
 - `test_setting_change_is_refused`
 - `test_stopped_unit_is_refused`
 - `test_listener_outside_the_unit_is_refused`
+- `test_listener_on_every_address_is_refused`
 - `test_file_newer_than_the_unit_is_refused`
 - `test_missing_model_files_cannot_be_attested`
 
@@ -11400,8 +11402,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 803・試験 7373・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 221 件
+- 試験ファイル 803・試験 7375・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 222 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11412,6 +11414,7 @@
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_local.py`: `chat_local._binding_for / serving・platforms/macos.py。`（ファイルが無い）
   - `backend/tests/test_chat_space.py`: `api:/api/v1/knowledge`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/search`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/patents`（api の一覧に無い（消えた・改名した））

@@ -689,21 +689,47 @@ class MacPlatform(HostPlatform):
             return None
         return sum(_cpu_seconds(p.pid) for p in tree)
 
-    def client_pids(self, port: int) -> set[int | None]:
-        """全部の接続の一覧は管理者しか読めないので、自分のプロセスを 1 つずつ見る（約 350 件で 0.01 秒）。"""
+    @staticmethod
+    def _own_links() -> list[tuple[int, Any]]:
+        """自分のプロセスの TCP の口の (pid, 口)。全部の一覧は管理者しか読めないので、1 つずつ見る（約 350 件で 0.01 秒）。"""
         import psutil
 
-        found: set[int | None] = set()
+        found = []
         for proc in processes("uids"):
             if proc.info["uids"] is None or proc.info["uids"].real != os.getuid():
                 continue
             try:
-                links = proc.net_connections(kind="tcp")
+                found += [(proc.pid, link) for link in proc.net_connections(kind="tcp")]
             except (psutil.Error, OSError):
                 continue                # 見ている間に終わった
-            if any(c.status == psutil.CONN_ESTABLISHED and c.raddr and c.raddr.port == port for c in links):
-                found.add(proc.pid)
         return found
+
+    def client_pids(self, port: int) -> set[int | None]:
+        """ほかの利用者の接続は見えない。"""
+        import psutil
+
+        return {pid for pid, c in self._own_links() if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.raddr.port == port}
+
+    def listeners(self, port: int) -> list[tuple[str, int | None]]:
+        """ほかの利用者の待受は見えないので、持ち主を言い切れるのは 127.0.0.1 の口だけ（ほかは pid を None にする）。
+        127.0.0.1 の口を持つ者がいれば、同じ口はほかの誰も開けず、* で開いても 127.0.0.1 への接続は届かない
+        （macOS 27.3 で確認。2026-12-27）。逆に、* で待つ相手の 127.0.0.1 は、見えない誰かが持っていることがある。"""
+        import psutil
+
+        return [(c.laddr.ip, pid if c.laddr.ip == "127.0.0.1" else None) for pid, c in self._own_links()
+                if c.status == psutil.CONN_LISTEN and c.laddr.port == port]
+
+    def unit_pids(self, unit: str) -> list[int]:
+        """launchd がこの置き場の unit として動かしているプロセスと、その子孫。親が先に終わって離れたものは数えない。"""
+        import psutil
+
+        root = int(self._units().show(unit)["MainPID"])
+        if root <= 1:
+            return []
+        try:
+            return sorted([root, *(child.pid for child in psutil.Process(root).children(recursive=True))])
+        except psutil.Error:
+            return []
 
     def process_name_and_cwd(self, pid: int) -> tuple[str, str]:
         import psutil

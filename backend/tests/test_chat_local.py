@@ -1,12 +1,15 @@
 """目的: 管理済みモデルと実際の待受サービスが一致した場合だけ保護資料を使う。
 根拠: ループバックや登録先の名目だけでは、別サービスへの外送を防げない。
 """
+from pathlib import Path
 from types import SimpleNamespace
 
 import psutil
 
 from app.models_mgmt import local_llm, runtime_provider
 from app.models_mgmt import ai_gateway
+from app.platforms.linux import LinuxPlatform
+from app.platforms.macos import MacPlatform
 from app.security import chat_local
 
 
@@ -25,12 +28,13 @@ def test_wire_id_is_checked_against_the_actual_managed_instance(monkeypatch):
 
 
 def test_no_wildcard_port_or_other_unit_may_use_the_registered_listener(monkeypatch):
+    monkeypatch.setattr(chat_local, "host", LinuxPlatform())
     monkeypatch.setattr(chat_local, "_binding_for", lambda *a: chat_local._Binding("control-deck-qwen.service", None))
-    conn = SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(port=8151), pid=55)
-    monkeypatch.setattr(psutil, "net_connections", lambda *_: [conn])
-    monkeypatch.setattr(chat_local.Path, "read_text", lambda *_: "0::/user.slice/control-deck-qwen.service")
+    conn = SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(ip="127.0.0.1", port=8151), pid=55)
+    monkeypatch.setattr(psutil, "net_connections", lambda **_: [conn])
+    monkeypatch.setattr(Path, "read_text", lambda *_: "0::/user.slice/control-deck-qwen.service")
     assert chat_local.serving("http://127.0.0.1:8151", "strata")
-    monkeypatch.setattr(chat_local.Path, "read_text", lambda *_: "0::/user.slice/control-deck-qwen.service-fake")
+    monkeypatch.setattr(Path, "read_text", lambda *_: "0::/user.slice/control-deck-qwen.service-fake")
     assert not chat_local.serving("http://127.0.0.1:8151", "strata")
     conn.pid = None
     assert not chat_local.serving("http://127.0.0.1:8151", "strata")
@@ -45,12 +49,13 @@ def test_podman_listener_must_be_in_the_exact_running_container(monkeypatch):
     group = f"/user.slice/libpod-{cid}.scope/container"
     groups = {30: group, 40: f"/app.slice/{unit}", 55: group}
     reply = SimpleNamespace(stdout=f"{cid} 30 40 true\n")
-    conn = SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(port=8151), pid=55)
+    conn = SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(ip="127.0.0.1", port=8151), pid=55)
     listeners = [conn]
+    monkeypatch.setattr(chat_local, "host", LinuxPlatform())
     monkeypatch.setattr(chat_local, "_binding_for", lambda *_: binding)
     monkeypatch.setattr(chat_local, "_cgroup", groups.__getitem__)
     monkeypatch.setattr(container_runtime, "podman", lambda: "/usr/bin/podman")
-    monkeypatch.setattr(psutil, "net_connections", lambda *_: listeners)
+    monkeypatch.setattr(psutil, "net_connections", lambda **_: listeners)
 
     def inspect(args, **kwargs):
         assert args[1:3] == ["--remote=false", "inspect"]
@@ -72,6 +77,42 @@ def test_podman_listener_must_be_in_the_exact_running_container(monkeypatch):
     listeners.pop()
     reply.stdout = f"{cid} 30 40 false\n"
     assert not chat_local.serving(base, "example")
+
+
+def test_mlx_on_the_mac_is_proved_by_its_launchd_job(monkeypatch, tmp_path):
+    """目的: Mac の MLX でも、登録した常駐そのものが 127.0.0.1 で待っている時だけ、鍵の会話に使うこと。
+    根拠: 証明が Linux の cgroup だけだったので、Mac では Gemma が使えなかった。launchd の常駐とその子孫、自分のプロセスの待受で見る。
+    対象: chat_local._binding_for / serving・platforms/macos.py。
+    評価: 常駐の子が 127.0.0.1 で待てば通る。別のプロセス・* での待受・止まった常駐・待受なし・別の口は断る。"""
+    from app.models_mgmt import mlx
+
+    base, mac = "http://127.0.0.1:8100/v1", MacPlatform()
+    monkeypatch.setattr(local_llm, "list_instances", lambda **kw: [{"alias": "gemma", "runtime": "mlx", "port": 8100, "base_url": base}])
+    monkeypatch.setattr(ai_gateway, "require_local_target", lambda target: None)
+    monkeypatch.setattr(runtime_provider, "provider_for_base_url", lambda _: SimpleNamespace(kind="mlx"))
+    monkeypatch.setattr(chat_local, "host", mac)
+    assert chat_local._unit_for(base, "gemma") == mlx._unit("gemma")
+    link = SimpleNamespace(status=psutil.CONN_LISTEN, laddr=SimpleNamespace(ip="127.0.0.1", port=8100), raddr=())
+    links, main = [(55, link)], {"MainPID": "50"}
+    seen = []
+    monkeypatch.setattr(mac, "_own_links", lambda: links, raising=False)
+    monkeypatch.setattr(mac, "_units", lambda: SimpleNamespace(show=lambda name: seen.append(name) or main), raising=False)
+    monkeypatch.setattr(psutil, "Process", lambda pid: SimpleNamespace(children=lambda recursive: [SimpleNamespace(pid=55)] if pid == 50 else []))
+    assert chat_local.serving(base, "gemma") and set(seen) == {mlx._unit("gemma")}
+    links[:] = [(55, link), (77, link)]                 # 同じ口に、常駐の外のプロセスもいる
+    assert not chat_local.serving(base, "gemma")
+    links[:] = [(77, link)]
+    assert not chat_local.serving(base, "gemma")
+    links[:] = [(55, link)]
+    link.laddr = SimpleNamespace(ip="0.0.0.0", port=8100)
+    assert not chat_local.serving(base, "gemma")
+    link.laddr = SimpleNamespace(ip="127.0.0.1", port=8101)
+    assert not chat_local.serving(base, "gemma")
+    link.laddr = SimpleNamespace(ip="127.0.0.1", port=8100)
+    main["MainPID"] = "0"
+    assert not chat_local.serving(base, "gemma")
+    links.clear()
+    assert not chat_local.serving(base, "gemma")
 
 
 def test_unverified_manual_model_falls_back_to_managed_auto(monkeypatch):

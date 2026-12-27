@@ -1,5 +1,14 @@
 # 実装状況
 
+## 2026-12-27 [共通][Mac] Mac の手元の LLM でも、鍵の会話と生成の証明が取れるようにする
+
+「登録した常駐が、本当にその口で待っているか」の確認が Linux の cgroup だけだったので、Mac では Gemma（MLX）でも llama.cpp でも断っていた（漏れる側ではなく、使えない側に倒れていた）。
+
+- OS の窓口に `listeners(port)`・`unit_pids(unit)`・`in_unit(pid, unit)` を足した。Linux は今までと同じ systemd と cgroup、Mac は launchd の常駐とその子孫。`chat_local` と `unit_provenance` は窓口だけを使う。
+- Mac ではほかの利用者の待受が見えない。`127.0.0.1` の口を常駐自身が持つ時だけ認め、`*` で待つ形は断る（`127.0.0.1` の口が取られていれば、ほかの誰も開けず、`*` で重ねても届かない事を実測した）。
+- MLX を外していた理由（モデルに同梱のコード）は、直前の項の守りで塞いだ。会話の前置きの使い回しは、もともとメモリーの中だけ。
+- 試験: `test_mlx_on_the_mac_is_proved_by_its_launchd_job`、`test_unit_provenance.py` に MLX と `*` での待受。
+
 ## 2026-12-27 [Mac] MLX のモデルに付いてきた Python を動かさない
 
 `mlx_serve.py` は「モデルに同梱の Python は動かさない」と書いていたが、`MLX_TRUST_REMOTE_CODE` を切るだけでは守れていなかった。mlx-vlm 0.8.6 の Gemma 4 などの部品は、同梱のコードを既定で許して transformers へ渡す。無害な偽のモデルで、付けたコードが動く事を確かめた。
