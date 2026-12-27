@@ -421,6 +421,10 @@ class HostPlatform:
         """箱と一時ユニットの道具（systemd-run・systemctl・journalctl・podman）の場所。無ければ None。"""
         return shutil.which(name)
 
+    def clone_tree(self, source: Path, target: Path) -> bool:
+        """フォルダを、中身を共有した写し（書いても元は変わらない）で置く。できない OS・ディスクでは False。"""
+        return False
+
     def unit_binds(self, port: int) -> list[str]:
         """AONEXIS の番号で待つ一時の実行（中継・関所）に足す systemd-run の引数。箱の 127.0.0.1 がこの機械と同じ OS だけ。"""
         return []

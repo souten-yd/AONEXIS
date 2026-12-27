@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 564 ファイル、6873 テスト（目的の未記入 7 ファイル）
+- backend: 566 ファイル、6904 テスト（目的の未記入 7 ファイル）
 - E2E: 253 spec、703 テスト
 
 ## backend（backend/tests）
@@ -4080,6 +4080,21 @@
 - `test_inputs_travel_and_restart_resumes`
 - `test_account_names_are_hidden_and_come_back`
 - `test_simultaneous_requests_make_one_team`
+
+### backend/tests/test_lent_work.py
+
+目的: ほかの機械からコマンドの実行を任される側（app/work/lent.py と、その口）。 目的: 許可した相手の頼みだけを、送られた作業場所の姿に対して箱の中で動かし、結果を欠けずに渡す。相手の手違い・取り消し・再起動で、残り物も 2 度の実行も出さない。 評価: 借りる側の役から本物の口へ頼む。許可なし・許可を切った後は 403 で、控えも消える。束は確かめてから入り、2 回目は足りない分だけを求める。同じ key は同じ仕事。 枠が無ければ 409。様子はまとめて 1 本で待てる。取り消し・受け取り・3 日と 7 日の掃除・再起動の中断が約束どおり。監査に、コマンドと出力は残らない。 箱を使えない所では、箱の代わりにその場で動かす（箱そのものは test_work_box.py）。最後の 1 つだけは、使える所で本物の箱を通す。 対象: file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py 根拠: docs/distributed-work.md の「貸す側の口」（2026-12-28、利用者「開発を Mac から分散して実行できるように」）。
+
+- `test_a_unit_runs_on_what_was_sent_and_the_results_come_back`
+- `test_only_what_is_missing_is_asked_for_the_second_time`
+- `test_a_bundle_is_not_trusted`
+- `test_work_is_a_separate_permission_and_losing_it_leaves_nothing`
+- `test_the_same_key_is_the_same_run_and_slots_are_limited`
+- `test_many_runs_are_followed_with_one_request`
+- `test_a_restart_ends_what_was_running`
+- `test_old_results_and_places_are_swept`
+- `test_supplies_are_kept_apart_by_borrower` — 同じ支度でも、別の相手が作った物は使わない（支度は、key のほかのファイルにも左右されうる）。
+- `test_a_real_box_answers_through_the_gate`
 
 ### backend/tests/test_live_stats.py
 
@@ -9496,6 +9511,32 @@
 - `test_push_dry_run_batches_and_no_default_destination`
 - `test_stream_pages_stops_at_range_end`
 
+### backend/tests/test_work_box.py
+
+目的: 仕事 1 つを箱の中で動かす部品（app/work の box・container・prepare・slots）と、この機械の姿（placement/machines.own）。 目的: ほかの機械に頼まれたコマンドを、使い捨ての写しの中だけで動かし、結果（記録・差分・集めた物）を安全に返す。支度は 1 回だけ作って使い回す。 評価: 本物の箱（Linux は podman、Mac は sandbox-exec）で、書けるのが写しだけ・外へつながらない・時間切れと取り消しで中のプロセスが残らない・ リンクで外の物を拾わない・箱の中で .git を書き換えても差分の取り出しが騙されない・支度は同時に来ても 1 回だけ作り、仕事が書いても覚えが変わらないこと。 箱を使えない所（箱の中で流す試験など）では、箱の要る試験だけを理由つきで飛ばす。部品の取得（npm・pip）はせず、偽の支度のコマンドで確かめる。 対象: file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py 根拠: docs/distributed-work.md の 2 節（2026-12-28、利用者「開発を Mac から分散して実行できるように」）。
+
+- `test_the_box_writes_only_its_copy_and_reaches_nothing`
+- `test_a_failing_command_is_failed_and_a_bare_source_works`
+- `test_timeout_and_cancel_stop_everything_inside`
+- `test_changes_are_taken_without_trusting_the_git_inside` — 箱の中で .git の設定・index・フックを書き換えても、こちらでは実行も参照もしない。支度の物は差分に入らない。
+- `test_collect_never_follows_a_link_out`
+- `test_supplies_are_made_once_and_never_changed_by_a_unit`
+- `test_a_venv_made_as_a_supply_still_finds_its_own_place` — venv は中に自分の道を書く。別の写しへ見せても、入れた道具が（元の置き場でなく）その写しの中で動くこと。
+- `test_a_supply_that_fails_or_makes_nothing_is_an_error`
+- `test_packages_go_only_through_the_gate` — network: packages でも、箱からじかには出られない。関所は部品の配布元のほかを断り、仕事が終わると止まる。
+- `test_the_machine_tells_what_it_has`
+- `test_without_a_box_nothing_runs`
+- `test_a_unit_for_another_machine_is_refused`
+- `test_the_collect_pattern`
+- `test_a_huge_log_keeps_its_head_and_its_end`
+- `test_slots_count_cores_memory_and_load`
+- `test_a_busy_machine_replaces_but_does_not_add` — load が cores を超えていても、終わった分は入れ替えられる（load は遅れて下がるので、減らす一方だと空いているのに止まる。
+- `test_the_same_key_is_made_once_even_when_asked_together`
+- `test_a_failure_is_told_to_everyone_who_waited`
+- `test_old_supplies_go_first_and_used_ones_stay`
+- `test_leftovers_of_a_dead_server_are_swept`
+- `test_the_gate_for_packages_lists_only_where_packages_come_from`
+
 ### backend/tests/test_workflow_artifacts.py
 
 目的: 目的: ワークフローの大きな出力を成果物として退避し、取得・削除でき、脱出・改竄を拒むこと。 評価: 大きな出力は退避・ダウンロード・削除される。パスの脱出・symlink・チェックサム不一致を拒否。出力の硬い上限を守る。 対象: feature:workflows, file:backend/app/workflows
@@ -11192,7 +11233,7 @@
 
 ### frontend/e2e/settings-addon-lending.spec.ts
 
-目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md と docs/remote-teams.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
+目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム・コマンドの実行）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md・docs/remote-teams.md・docs/distributed-work.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
 
 - Settings: Add-on をほかの機械へ貸す（${width}px）
 
@@ -11673,8 +11714,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 817・試験 7576・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 307 件
+- 試験ファイル 819・試験 7607・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 309 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11758,6 +11799,7 @@
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -11963,6 +12005,7 @@
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
+  - `backend/tests/test_work_box.py`: `file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -11988,9 +12031,9 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 25 |
+| `addons` | 35 | 26 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 15 |
+| `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 61 |
@@ -11998,6 +12041,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
+| `distributed-work` | 0 | 2 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -12006,9 +12050,9 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 136 |
+| `models` | 22 | 137 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 50 |
+| `nexarch` | 7 | 51 |
 | `opencode` | 3 | 37 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |

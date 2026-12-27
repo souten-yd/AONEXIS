@@ -767,6 +767,11 @@ class MacPlatform(HostPlatform):
             return shutil.which(name)
         return _mac_tool(name)
 
+    def clone_tree(self, source: Path, target: Path) -> bool:
+        from app.platforms import mac_tool
+
+        return mac_tool.copy_tree(str(source), str(target))
+
     def unit_binds(self, port: int) -> list[str]:
         return [f"--property=SocketBindAllow=tcp:{port}"]
 
