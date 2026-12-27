@@ -64,6 +64,7 @@ AI へは MCP の道具 `control_deck.diagnostics` と「AI 用レポートを�
 | 本体の再起動と理由 | systemd の記録（watchdog / 終了処理の詰まり / OOM / 異常終了 / 更新 / 手動）。止める指示の後の watchdog は「終了処理の詰まり」 | watchdog に落とされた回数と理由が分からなかった。2026-11-17 の 5 回はすべて終了処理の詰まりだった |
 | 常駐の異常終了 | control-deck-* / cdapp-* / cd-* の Failed / OOM / Watchdog | 並べ替えのモデルが 2 日で 51 回落ちていたのに誰も気づかなかった |
 | OOM で強制終了されたプロセス | カーネルの OOM killer の記録（プロセス・RSS・unit） | 2026-11-16 Strata の OOM |
+| Mac での同じ 3 つ | journal の代わりに、再起動は本体が残した起動の時刻だけ（理由は分からない）、常駐の異常終了は launchd の状態（諦めた印・起動し直した回数と終了コード）、メモリ不足は OS の記録 `/Library/Logs/DiagnosticReports/JetsamEvent-*.ips` から（機械全体の不足だけ。記録を読めない利用者では「この機械では記録を読めません」と出す） | 2026-12-28 Mac でも `journalctl -k` を起動しようとし、黙って「なし」になっていた。隔離の中の本体では `launchctl list` も失敗し、異常の検査が空だった |
 
 ## 自己診断（`selftest.py`、押したときだけ）
 

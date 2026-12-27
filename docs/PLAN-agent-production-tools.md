@@ -30,9 +30,9 @@
 
 | 道具 | できること | 引数 | 危険度 | 秘密・守る資料 | 試験 | 段 |
 |---|---|---|---|---|---|---|
-| `ops_status` | 本体の版・管理下の unit（本体・Noesis・Add-on・ランタイム）の稼働・再起動回数・待ち受けポート・止まっている unit | なし | 読む | なし | 模擬の systemctl | 1 |
+| `ops_status` | 本体の版・管理下の unit（本体・Noesis・Add-on・ランタイム）の稼働・再起動回数・待ち受けポート（Mac は AONEXIS と同じ利用者の物だけ）・止まっている unit | なし | 読む | なし | 模擬の systemctl | 1 |
 | `ops_health` | 内部の健康確認（本体の health・meta・画面・Noesis の health。宛先は 127.0.0.1 の固定） | なし | 読む | なし | 宛先が引数で変えられない | 1 |
-| `ops_logs` | 管理下の unit の journal。期間・行数（≤500）・含む文字・重大度で絞る | unit・minutes・lines・contains・priority | 読む | redact・60KB 上限。許可外 unit は 403 | 秘密の伏せ・許可外 unit | 1 |
+| `ops_logs` | 管理下の unit の journal（Mac は常駐のログのファイル。時刻の無い行が混ざるときは `note` で断る）。期間・行数（≤500）・含む文字・重大度で絞る | unit・minutes・lines・contains・priority | 読む | redact・60KB 上限。許可外 unit は 403 | 秘密の伏せ・許可外 unit | 1 |
 | `ops_resources` | CPU 負荷・メモリ・ディスクの空き・GPU の VRAM | なし | 読む | なし | — | 1 |
 | `ops_history` | Release と更新・戻しの履歴（前後の版・成否・自動か手動か）。`check_latest` で最新の Release | limit・check_latest | 読む（check_latest は GitHub へ 1 回出る。egress 経由） | エラー文を redact | 秘密の伏せ | 1 |
 | `ops_git` | 本番の checkout の git の状態（ブランチ・HEAD・未コミット・origin との差・worktree）。読むだけ | なし | 読む | コミットの件名を redact | 読む動詞だけ（pull・checkout・reset を打たない） | 1 |

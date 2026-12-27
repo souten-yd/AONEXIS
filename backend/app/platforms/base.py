@@ -227,6 +227,10 @@ class HostPlatform:
         """常駐の操作（引数は systemctl と同じ。user=False は機械全体の常駐）。管理の仕組みが無ければ失敗の結果を返し、例外にしない。"""
         return subprocess.CompletedProcess(["service", *args], 1, "", f"{self.name} では常駐の操作に未対応です")
 
+    def service_problem(self) -> str:
+        """常駐を起こす・止めることが、この起動ではできない理由。できれば空。"""
+        return ""
+
     def launch_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path, timeout: int, left: str) -> tuple[int, str]:
         """argv を 1 回動かして終わりを待ち、argv が切り離して残したプロセスを name の常駐として本体から独立に生かす。
         left は残るプロセスの引数にだけある語。出力は log に足す。(終了コード, 起動の仕組みからの理由)。"""
@@ -242,6 +246,34 @@ class HostPlatform:
 
     def end_service(self, name: str, left: str) -> None:
         """launch_service で始めたものを、起動の途中でも残ったプロセスごと止める。"""
+
+    # ---- 常駐を見る（本番の操作の道具・診断）。起こす・止めるは service()。名前と値の語は、どの OS でも systemd と同じ ----
+    stop_steps = "./deck.sh stop"    # 本体の止め方（端末で使う道具の案内）
+
+    def unit_names(self) -> list[str]:
+        """管理の仕組みが今持っている常駐（.service）。止めてあるだけの物は出ないことがある。"""
+        return []
+
+    def unit_state(self, unit: str) -> dict[str, str]:
+        """常駐の様子。LoadState（無ければ not-found）・ActiveState・SubState・NRestarts・ActiveEnterTimestamp・MainPID。"""
+        return {"LoadState": "not-found", "ActiveState": "inactive", "SubState": "dead"}
+
+    def unit_log(self, unit: str, *, minutes: int, lines: int, priority: str = "") -> tuple[list[str], str]:
+        """常駐の記録の、新しい方から lines 行（古い順）と、読む人への断り書き。priority は err・warning・info（それより重い物を含む）。"""
+        return [], f"{self.name} では常駐の記録を読めません"
+
+    def unit_crashes(self, since: float) -> list[dict[str, Any]]:
+        """異常に終わった常駐（ts・unit・kind・message）。journal から読む OS では使わない（空）。"""
+        return []
+
+    def memory_kills(self, since: float) -> list[dict[str, Any]] | None:
+        """メモリ不足で OS が止めたプロセス（ts・pid・process・anon_rss_gb・shmem_rss_gb・unit）。記録を読めなければ None。
+        journal から読む OS では使わない。"""
+        return None
+
+    def listening(self) -> list[tuple[str, int]]:
+        """この機械で TCP を待ち受けている (アドレス, 番号)。Mac は AONEXIS と同じ利用者の物だけ。"""
+        return []
 
     # ---- 管理と情報（System・Files・電源・診断） ----
     has_systemd = True                       # 常駐・そのログ（journal）・時刻の予約・デスクトップの入切を systemd が受け持つ OS か
@@ -336,8 +368,8 @@ class HostPlatform:
         """機械の再起動（reboot）・シャットダウン（shutdown）。(成否, 理由)。"""
         return False, f"{self.name} では未対応です"
 
-    def reload_web(self) -> tuple[bool, str]:
-        """応答を返したあとに AONEXIS 自身を起動し直す。(成否, 理由)。"""
+    def reload_web(self, delay: int = 1) -> tuple[bool, str]:
+        """応答を返したあと（delay 秒後）に AONEXIS 自身を起動し直す。(成否, 理由)。"""
         return False, f"{self.name} では未対応です"
 
     def screen_on(self) -> bool | None:
@@ -411,3 +443,22 @@ class HostPlatform:
     def command_lines(self) -> list[str]:
         """動いているプロセスの引数（空白でつないだもの）。読めた分だけ。"""
         return []
+
+    def descendant_args(self, pid: int, depth: int) -> Iterator[list[str]]:
+        """pid の子孫の起動の引数。近い子から depth 段まで。読めないものは飛ばす。"""
+        import psutil
+
+        level = [pid]
+        for _ in range(depth):
+            below = []
+            for parent in level:
+                try:
+                    below += psutil.Process(parent).children()
+                except (psutil.Error, OSError, SystemError):
+                    continue
+            for child in below:
+                try:
+                    yield child.cmdline()
+                except (psutil.Error, OSError, SystemError):
+                    continue
+            level = [child.pid for child in below]
