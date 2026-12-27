@@ -243,6 +243,17 @@ def test_revoking_the_permission_also_stops_the_key(desk, monkeypatch):
     assert me(given).status_code == 401                                                # 共通の鍵を出していない機械でも、取り消しと分かる
 
 
+@pytest.mark.parametrize("start", "lnA-_")
+def test_the_common_key_is_never_taken_for_a_given_one(desk, monkeypatch, start):
+    """共通の鍵は「cdk-」と乱数。乱数がどの字で始まっても、相手だけの鍵とみなして断らない（2026-12-28 頭の字で見分けていて、64 回に 1 回は全部を断っていた）。"""
+    from app.models_mgmt import gateway
+
+    common = gateway.KEY_PREFIX + start + "x" * 42
+    monkeypatch.setattr(gateway, "get_api_key", lambda: common)
+    assert send("GET", "/api/v1/llm/v1/models", headers={"Authorization": f"Bearer {common}"}).status_code == 200
+    assert linked(desk)["api_key"].endswith(".link")
+
+
 def test_asking_again_keeps_the_key_that_was_given(desk):
     """6 桁でつないだ機械が、許可だけを頼み直しても（今ある「借りたい」）、渡してある鍵は使えるまま。"""
     given = linked(desk)

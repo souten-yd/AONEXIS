@@ -63,7 +63,7 @@ _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job 
 _upload_locks: dict[str, threading.Lock] = {}
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
 PERMITS = ("teams", "work", "power")                      # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
-LINK_KEY = "cdk-l"                                        # 6 桁でつないだ相手だけに渡す、ゲートウェイの鍵の頭
+LINK_KEY = ".link"                                        # 6 桁でつないだ相手だけに渡すゲートウェイの鍵の終わり（共通の鍵は「.」を含まないので、取り違えない）
 TRIAL_SECONDS = 120                                       # つなぐ相手が登録を終えるまでの、仮の許可の長さ
 _revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
 _sweepers: list[Callable[[], None]] = []                  # on_sweep で登録した掃除
@@ -267,7 +267,7 @@ def _replace(rows: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, 
 
 def link(name: str, instance_id: str, addons: list[str], permits: dict[str, bool], user_id: int) -> tuple[dict[str, Any], str, str]:
     """つなぐ相手を許可する。(行, 秘密の値, この相手だけのゲートウェイの鍵) を返す。相手が登録を終える（settle）まで、2 分の仮の許可。"""
-    key = LINK_KEY + secrets.token_urlsafe(32)
+    key = f"cdk-{secrets.token_urlsafe(32)}{LINK_KEY}"
     chosen = {"addons": [one for one in addons if one in lendable()], **{name: permits.get(name, False) for name in PERMITS}}
     row, secret = _permits.grant(name, instance_id, **chosen, key_hash=digest(key), approved_by=user_id, approved_at=time.time(),
                                  trial_until=time.time() + TRIAL_SECONDS)
@@ -304,7 +304,7 @@ async def leave(secret: str) -> None:
 
 def key_owner(key: str) -> dict[str, Any] | None:
     """6 桁でつないだ相手だけの鍵の持ち主。許可を取り消せば、鍵も使えなくなる。"""
-    return _permits.find("key_hash", key) if key.startswith(LINK_KEY) else None
+    return _permits.find("key_hash", key) if key.endswith(LINK_KEY) else None
 
 
 def key_works(key: str) -> bool:

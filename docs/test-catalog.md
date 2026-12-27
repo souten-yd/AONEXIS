@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 582 ファイル、7112 テスト（目的の未記入 7 ファイル）
+- backend: 582 ファイル、7113 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、729 テスト
 
 ## backend（backend/tests）
@@ -4168,6 +4168,7 @@
 - `test_nothing_remains_when_the_other_side_does_not_finish` — 相手が登録を終えたと言ってこなければ、2 分で許可も鍵も消える。やめると言ってくれば、すぐ消える。前からの許可はそのまま。
 - `test_connecting_again_replaces_the_old_permission_and_key`
 - `test_revoking_the_permission_also_stops_the_key`
+- `test_the_common_key_is_never_taken_for_a_given_one` — 共通の鍵は「cdk-」と乱数。乱数がどの字で始まっても、相手だけの鍵とみなして断らない（2026-12-28 頭の字で見分けていて、64 回に 1 回は全部を断っていた）。
 - `test_asking_again_keeps_the_key_that_was_given` — 6 桁でつないだ機械が、許可だけを頼み直しても（今ある「借りたい」）、渡してある鍵は使えるまま。
 - `test_the_key_stops_when_the_administrator_is_gone`
 - `test_this_machine_itself_is_refused`
@@ -12053,7 +12054,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7841・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 840・試験 7842・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 349 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

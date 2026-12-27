@@ -107,7 +107,7 @@ def _authorize(request: Request) -> None:
 
     if hub_main.link_of_key(hub_main.bearer_of(request)) is not None:
         return            # つないだ Noesis ごとの専用の鍵。使ってよいのがメインだけなのは _gate が見る
-    if (bearer := hub_main.bearer_of(request)).startswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
+    if (bearer := hub_main.bearer_of(request)).endswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
         if lending.key_owner(bearer) is not None:
             return        # 許可した管理者がまだ有効かは _gate が見る
         raise HTTPException(status_code=401, detail="この鍵のつながりは取り消されています")
@@ -128,7 +128,7 @@ async def _gate(request: Request, *, task: bool = True) -> None:
 
     await asyncio.to_thread(hub_main.refuse_other, request)
     bearer = hub_main.bearer_of(request)
-    if bearer.startswith(lending.LINK_KEY) and not await asyncio.to_thread(lending.key_works, bearer):
+    if bearer.endswith(lending.LINK_KEY) and not await asyncio.to_thread(lending.key_works, bearer):
         raise HTTPException(status_code=403, detail="この機械をつないだ管理者が無効になったため、使えません")
     reason = await asyncio.to_thread(llm_tasks.off_reason, usage_placement.usage_of_headers(request.headers)) if task else ""
     if reason:

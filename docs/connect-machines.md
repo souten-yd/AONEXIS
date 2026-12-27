@@ -49,7 +49,7 @@
 | `GET /api/v1/link/info` | `{schema: "aonexis-link/1", name, os, version, open}`。窓が閉じていても、これだけは答える |
 | `POST /api/v1/link/pair` `{code, name, instance_id}` | 番号が合えば `{…info, api_key, secret, borrower_id, network}` |
 
-- `api_key` は、この相手だけのゲートウェイの鍵（`cdk-l…`）。全体で共通の鍵は渡さない。`secret` は貸し借りの秘密の値で、許可の行はもう許可済み（`docs/addon-lending.md`。二つ目の許可の仕組みは無い）。鍵は許可の行に付くので、取り消すと両方が使えなくなる。
+- `api_key` は、この相手だけのゲートウェイの鍵（`cdk-….link`）。全体で共通の鍵は渡さない。`secret` は貸し借りの秘密の値で、許可の行はもう許可済み（`docs/addon-lending.md`。二つ目の許可の仕組みは無い）。鍵は許可の行に付くので、取り消すと両方が使えなくなる。
 - `network` は起こすのに要る値（有線の MAC・broadcast）と `can_suspend`・`can_poweroff`。形は代理の物と同じ（`node_pair.sanitize_network`）。
 - 使わせる物は `lending.PERMITS`（`teams`・`work`・`power`）と Add-on。
 

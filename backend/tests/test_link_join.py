@@ -24,7 +24,7 @@ from tests.conftest import CSRF_HEADERS
 from tests.test_addon_lending import audits
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
 
-CODE, KEY, SECRET = "482913", "cdk-l-only-for-this-machine", "secret-value-for-the-lend"
+CODE, KEY, SECRET = "482913", "cdk-only-for-this-machine.link", "secret-value-for-the-lend"
 API = "/api/v1/inference-nodes"
 NETWORK = {"interfaces": [{"name": "eth0", "mac": "aa:bb:cc:dd:ee:ff", "ipv4": "192.168.1.8", "broadcast": "192.168.1.255", "wired": True, "carrier": True}],
            "preferred_wake": {"interface": "eth0", "mac": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}, "wake_issue": "",
