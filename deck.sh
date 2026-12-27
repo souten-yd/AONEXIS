@@ -708,6 +708,8 @@ git_apps_dir: $work/apps
 terminal:
   max_sessions: 100
 YAML
+  # PC はデータディスクのマウント根から選べる。Mac にはその根が無いので、ファイルを選ぶ spec のために作業場所を許す
+  if [ "$(uname -s)" = Darwin ]; then printf 'files:\n  allowed_roots: ["%s"]\n' "$REPO_ROOT" >> "$work/config.yaml"; fi
   local password; password="$("$VENV/bin/python" -c 'import secrets; print(secrets.token_urlsafe(18))')"
   cleanup_e2e() {
     if [ -n "${E2E_PID:-}" ]; then kill "$E2E_PID" 2>/dev/null; wait "$E2E_PID" 2>/dev/null || true; fi
@@ -752,6 +754,7 @@ YAML
   local status=0
   (cd "$REPO_ROOT/frontend" && \
     CONTROL_DECK_E2E_FAKE_ADDON_URL="http://127.0.0.1:$fake_port" \
+    CONTROL_DECK_E2E_DATA_DIR="$work/data" \
     CONTROL_DECK_E2E_URL="http://127.0.0.1:$port" CONTROL_DECK_E2E_USER=e2e-admin CONTROL_DECK_E2E_PASSWORD="$password" \
     npx playwright test "$@") || status=$?
   if [ "$status" -ne 0 ]; then
