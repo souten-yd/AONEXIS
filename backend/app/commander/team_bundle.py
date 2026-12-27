@@ -66,7 +66,7 @@ def valid_commit(value: object) -> bool:
     return isinstance(value, str) and bool(_OID.fullmatch(value))
 
 
-def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, given: bytes | None = None, stream=None,
+def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, given: bytes | None = None, stream=None, out=None,
          when: str = "", over: Path | None = None, ok: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
     """git を 1 回（shell なし）。(終了コード, 標準出力)。ok に無い終了コードと、動かせなかったときは GitError。over は、cwd を作業場所として見る空のリポジトリ。"""
     env = {**git_guard.environment(team_git._env()), "GIT_OPTIONAL_LOCKS": "0", "GIT_LITERAL_PATHSPECS": "1",
@@ -79,7 +79,7 @@ def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, g
               *((f"--git-dir={over}", f"--work-tree={cwd}") if over else ()))
     try:
         source = {"stdin": stream} if stream is not None else {"input": given or b""}
-        done = subprocess.run(git_guard.command(cwd, *args, before=before), cwd=cwd, env=env, capture_output=True,  # noqa: S603
+        done = subprocess.run(git_guard.command(cwd, *args, before=before), cwd=cwd, env=env, stdout=out or subprocess.PIPE, stderr=subprocess.PIPE,  # noqa: S603
                               timeout=TIMEOUT, check=False, **source)
     except git_guard.UnsafeRepository as exc:
         raise GitError(str(exc)) from exc
@@ -89,7 +89,7 @@ def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, g
         raise GitError(f"git を実行できません: {exc.strerror or 'OSError'}") from exc
     if done.returncode not in ok:
         raise GitError(f"git {args[0]} に失敗しました: {git_guard.as_text(done.stderr).strip()[-300:] or f'終了コード {done.returncode}'}")
-    return done.returncode, done.stdout
+    return done.returncode, done.stdout or b""
 
 
 def _line(cwd: Path, *args: str, **options) -> str:
@@ -275,6 +275,23 @@ def _protected(path: Path, names: Iterable[str]) -> list[str]:
 def pack(repo: Path | str, ref: str, dest: Path, *, have: str = "", bare: bool = False) -> int:
     """ref までの束を dest へ書き、大きさを返す。have（相手が持っているコミット）があれば、そこからの足りない分だけ。"""
     _git(Path(repo), "bundle", "create", "--quiet", "--version=2", str(dest), ref, *([f"^{have}"] if have else []), bare=bare)
+    return _measured(dest)
+
+
+def pack_change(repo: Path | str, ref: str, dest: Path, *, have: str) -> int:
+    """履歴を持たないコミットどうし（snapshot の history=False）で、have から変わったファイルだけの束を書く。
+
+    `git bundle` は、つながっていないコミットの中身を差し引かない。同じ形の束を、差し引く方法（pack-objects の --shallow）で組み立てる。"""
+    path = Path(repo)
+    head = head_of(path, ref)
+    with dest.open("wb") as out:
+        out.write(SIGNATURE + f"-{have} \n{head} {ref}\n\n".encode())
+        out.flush()
+        _git(path, "pack-objects", "--quiet", "--revs", "--thin", "--shallow", "--delta-base-offset", "--stdout", given=f"{head}\n^{have}\n".encode(), out=out)
+    return _measured(dest)
+
+
+def _measured(dest: Path) -> int:
     size = dest.stat().st_size
     if size > BUNDLE_MAX:
         dest.unlink()

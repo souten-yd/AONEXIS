@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 559 ファイル、6798 テスト（目的の未記入 7 ファイル）
+- backend: 565 ファイル、6873 テスト（目的の未記入 7 ファイル）
 - E2E: 253 spec、702 テスト
 
 ## backend（backend/tests）
@@ -4065,6 +4065,20 @@
 - `test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec`
 - `test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof` — 守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。
 
+### backend/tests/test_lent_teams.py
+
+目的: ほかの機械から任された Nexarch のチーム（貸す側）の試験。 目的: 許可した相手の頼みだけを、この機械の決めた場所で・1 度だけ・手元のチームと同じ守りで動かし、変更と成果物を欠けずに渡すこと。 評価: 偽の CLI のチームリーダーを本物の橋渡しで動かし、始める → 質問 → 答える → 束 → 閉じる → 片付くまでを HTTP の口で通す。同じ key の二重の頼み・ 許可なし・別の借り手・取り消し・足りない束・リーダーの CLI が無い時の理由・守りを弱める設定・道とアカウントの名前が出ない事・14 日の片付け。 対象: file:backend/app/commander/lent_teams.py, file:backend/app/commander/lent_teams_router.py, file:backend/app/commander/team_copy.py 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」と docs/remote-teams.md。
+
+- `test_whole_life_of_a_lent_team`
+- `test_next_team_of_the_same_project_needs_only_the_difference`
+- `test_only_allowed_borrowers_and_only_their_own_teams`
+- `test_revoking_stops_the_teams_but_keeps_the_work`
+- `test_reasons_when_the_leader_cannot_run`
+- `test_protection_cannot_be_loosened_from_outside`
+- `test_inputs_travel_and_restart_resumes`
+- `test_account_names_are_hidden_and_come_back`
+- `test_simultaneous_requests_make_one_team`
+
 ### backend/tests/test_live_stats.py
 
 目的: Prefill / generation timing for engines without llama.cpp-style metrics.
@@ -5983,6 +5997,7 @@
 - `test_update_rejects_external_only_install`
 - `test_update_job_endpoint_requires_managed_install`
 - `test_disabled_feature_has_no_router_or_workflow_node`
+- `test_switching_the_feature_works_without_a_restart` — 目的: 機能を画面で「有効」「無効」にしたら、AONEXIS を起動し直さずに、その場で口とノードが付け外しされること。
 - `test_opencode_provider_builds_array_argv_and_parses_json`
 - `test_opencode_provider_stops_transient_unit_when_cancelled`
 - `test_project_symlink_escape_is_rejected`
@@ -6000,6 +6015,16 @@
 - `test_strata_context_limits_reach_opencode`
 - `test_v2_project_environment_overrides_stale_systemd_pwd`
 - `test_opencode_compaction_follows_the_shared_setting` — 圧縮を切ると発火点を宣言しない（窓 - 返答）。auto も false になる。
+
+### backend/tests/test_opencode_oneshot.py
+
+目的: OpenCode の 1 回だけの実行を、箱に割り当てられた番号の窓口で動かす（integrations/opencode/oneshot.py）。 目的: つなげる番号が決まっている箱（Mac）でも `opencode run` が動くこと。 評価: 偽の opencode が受けた引数と、終了コード・合図・割り当てが無いときのふるまいを見る。 対象: oneshot.py と provider._run_argv。 根拠: 2026-12-27 の実機（2.6.7）。`run --standalone` は毎回ちがう番号を使い、箱の決まりに断られて EPERM で終わった。
+
+- `test_runs_against_its_own_server_on_the_given_port`
+- `test_without_a_given_port_it_runs_as_before`
+- `test_stopping_it_stops_the_server_too`
+- `test_a_server_that_dies_is_reported`
+- `test_only_the_shared_loopback_box_uses_it`
 
 ### backend/tests/test_opencode_recovery.py
 
@@ -6392,6 +6417,23 @@
 - `test_no_unshared_ssl_client_left_in_backend`
 - `test_optimize_db_retries_then_skips_instead_of_failing`
 - `test_swapped_does_not_count_queue_wait`
+
+### backend/tests/test_placement.py
+
+目的: 仕事の配り方（どの機械で動かすかの選び方・設定・/api/v1/placement）。 目的: 自動なら、いちばん早く終わる見込みの機械（得があるときだけ並べる）が選ばれ、手で決めたら決めた機械だけで動くこと。外した機械には、必ず理由が出ること。 Add-on・LLM・Nexarch のチームは、今の設定がそのまま正本であること（写しを持たない）。 評価: 選び方は、機械の姿・設定・前の秒の表を渡して答えを見くらべる（通信も時計も使わない）。口は、機械の姿だけを差し替えて HTTP で読み書きし、元の設定・監査・ファイルを見る。 対象: feature:distributed-work, file:backend/app/placement/choose.py, file:backend/app/placement/store.py, file:backend/app/placement/pick.py, file:backend/app/placement/teams.py, file:backend/app/placement/router.py, api:GET /api/v1/placement, api:PUT /api/v1/placement/{kind}, api:POST /api/v1/placement/preview 根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_usage_placement は LLM の用途の割り当てそのもの、test_team_machines はチームの札の側）。
+
+- `test_unusable_machines_say_why` — 外した理由が、画面に出せる文で返る（使えるなら、理由は無い）。
+- `test_the_answer_follows_the_setting_and_the_expected_time` — 設定（自動・手で決める、1 台・並べる）と見込みの秒で、使う機械が決まる。
+- `test_a_chosen_machine_is_never_swapped_silently` — 手で決めた機械が使えなければ、ほかへ回さずに理由を返す。消えた登録も理由になる。
+- `test_slots_follow_cores_memory_and_load` — 枠 = min(cores / 仕事の cores, (空き − 予備) / 仕事のメモリ)。混んでいる間は増やさない。
+- `test_long_jobs_go_first_and_unknown_ones_stay_in_order` — 長い仕事を先に出す（終わりが揃う）。長さを知らない仕事は、頼まれた順のまま、知っている物の平均の所へ。
+- `test_faster_machines_take_more` — 空いた枠が次を取るので、3 倍速い機械が 3 倍近く取る。送る秒の記録も見込みに入る。
+- `test_jobs_only_one_machine_can_run_do_not_stop_the_rest` — Mac でしか動かない仕事が混ざっていても、並べて全部を動かせる。1 台でと言われたら、できないと答える。
+- `test_settings_and_seconds_are_small_private_files` — 設定と前の秒は data の下の 0600 の JSON。秒は同じ組を置き換え、500 件まで。知らない形の設定は自動として読む。
+- `test_overview_and_preview` — 種類ごとの設定・いまの行き先・使えない理由が 1 回で分かり、preview は頼まずに行き先だけを返す。
+- `test_changing_the_setting_needs_the_right_and_is_recorded` — 手で決めた設定が残って答えに出る。登録に無い機械・空の選びは断る。監査に残り、権限の無い人は変えられない。
+- `test_llm_is_only_a_window_to_the_usage_placement` — LLM の設定は、用途の割り当て（そのほか）がそのまま正本。並べ替えても、選んであるモデルは残る。
+- `test_team_follows_the_setting_of_nexarch` — チームの機械は Nexarch の設定が正本。ここで選べばそちらも変わり、そちらで変えればここにも出る。使えない理由は、チームの側の理由。
 
 ### backend/tests/test_platform_owners.py
 
@@ -6939,6 +6981,27 @@
 - `test_builtin_catalog_defines_both_xrdp_units` — `./deck.sh service` が書く一覧に xrdp と sesman が入る。
 - `test_helper_accepts_enable_disable_and_rejects_unknown` — 補助が enable/disable を受け付け、一覧に無い id・不正な action を断る（subprocess はモック）。
 - `test_isolated_instance_never_touches_the_machine_service` — 検証用インスタンスは機械の xrdp を操作しない。
+
+### backend/tests/test_remote_teams.py
+
+目的: ほかの機械で動かしている Nexarch のチーム（借りる側）の試験。 目的: 会話で作った依頼書を推論 PC へ任せ、進み具合・質問・変更を、手元のチームと同じ板・同じ操作で扱えること。通信が切れても、両側が起動し直しても、 2 度走らせず・取りこぼさず・利用者の作業場所を壊さないこと。 評価: 約束（docs/remote-teams.md）どおりに答える偽の貸す側（127.0.0.1 の HTTP。束の受け渡しは本物の git）へ、本物の通信の部品で頼み、板・手元の git・届いた要求を見る。 対象: file:backend/app/commander/remote_teams.py, file:backend/app/commander/team_machines.py, file:backend/app/commander/team_copy.py, api:GET /api/v1/commander/team-machines, api:PUT /api/v1/commander/settings/team-machine, api:POST /api/v1/commander/teams/{team_id}/draft/start 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」。任される側は test_lent_teams.py。
+
+- `test_from_draft_to_landed` — 目的: 下書きを任せると束が届き、質問・変更・成果物・取り込み・閉じて片付くまでが、手元のチームと同じ操作で通ること。
+- `test_wakes_a_sleeping_machine_and_shows_the_steps` — 目的: 寝ている機械を選んでも、起こしてから任せ、途中の段が札に出ること。
+- `test_the_same_request_twice_makes_one_team` — 目的: 頼んだ返事が届かなくても、2 つ目のチームを作らないこと。
+- `test_a_cut_line_is_shown_and_continues_after_a_restart` — 目的: 通信が切れてもチームは動き続け、札に「つながりません」と出し、戻ったら・起動し直しても続きから写すこと。
+- `test_restart_while_starting` — 目的: 始めている途中で AONEXIS を起動し直しても、2 つに増えず、下書きにも戻らず、続きから始まること。
+- `test_refusals_come_back_to_the_draft` — 目的: 任せられなかったら、直した文を残して下書きに戻り、理由が札に出ること。
+- `test_only_a_machine_at_hand_gets_the_folder` — 目的: 作業場所の中身を渡すのは、手元の機械だけ。許可が無い機械は、選ぶ所にも出さないこと。
+- `test_default_and_recommended_machine` — 目的: 既定の機械を選べ、この機械にリーダーになれる CLI が無い時は、動かせる機械を勧めること。
+- `test_revoked_or_forgotten_team_stops_here_too` — 目的: 相手が許可を取り消した・片付けたチームを、いつまでも「実行中」にしないこと。受け取った変更は残ること。
+- `test_stop_before_it_starts` — 目的: 送っている途中でも止められ、下書きに戻ること。
+- `test_bad_changes_and_outputs_are_refused` — 目的: 相手から来た物を信じず、作業場所の外・.git へ書かず、受け取れない変更は理由を出すこと。
+- `test_next_team_sends_only_the_difference` — 目的: 同じ作業場所から続けて任せるとき、全部を送り直さないこと。相手が前の物を失っていたら、初めから送り直すこと。
+- `test_folder_without_git` — 目的: git でない作業場所も任せられ、できた物がそのまま入ること。鍵がある時は、git にする前に断ること。
+- `test_board_and_settings_of_a_far_team` — 目的: 画面の操作のうち、動いている機械で行う物は届き、板を手で動かす物は理由つきで断ること。
+- `test_the_assistant_uses_the_same_tools` — 目的: 会話のアシスタントの道具が、チームがどちらで動いていても同じ名前・同じ形で使えること。
+- `test_mirror_keeps_the_board_readable` — 目的: 相手の版が違う・壊れた写しでも、手元の一覧が落ちないこと。守りは相手の返事で弱まらないこと。
 
 ### backend/tests/test_research_arrange.py
 
@@ -8758,6 +8821,25 @@
 - `test_exclusive_is_skipped_without_a_registered_table_vlm`
 - `test_render_in_a_process_pool_matches_the_thread_result`
 
+### backend/tests/test_team_bundle.py
+
+目的: チームの作業場所を git の束で渡す・受け取る部分の試験（docs/remote-teams.md）。 目的: ほかの機械へ任せるとき、利用者の作業場所を 1 つも変えずに今の姿を送り、戻ってきた束は信じない物として確かめてから入れる。 評価: 本物の git で、束を作る前後の status・HEAD・index の中身（バイトまで）・stash が同じこと。悪い束（別の ref・壊れた中身・.git・外へのリンク・ submodule・つながらない履歴・頭の改ざん）が、どれも本物のリポジトリに何も残さずに断られること。 対象: file:backend/app/commander/team_bundle.py 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」と docs/remote-teams.md の約束。
+
+- `test_snapshot_leaves_the_workspace_exactly_as_it_was`
+- `test_clean_workspace_sends_head_itself`
+- `test_untracked_things_that_cannot_travel_are_named_and_tracked_ones_stop`
+- `test_links_that_leave_the_workspace`
+- `test_halfway_merge_detached_and_shallow_are_refused`
+- `test_secrets_are_named_even_in_the_past`
+- `test_protected_documents_go_only_to_closed_teams`
+- `test_round_trip_then_only_the_missing_part`
+- `test_landing_brings_only_what_the_team_changed`
+- `test_landing_says_which_file_conflicts_and_changes_nothing`
+- `test_receive_never_drops_commits_added_here`
+- `test_bad_bundles_leave_nothing_behind`
+- `test_history_that_does_not_start_from_the_snapshot_is_refused`
+- `test_limits_and_hooks`
+
 ### backend/tests/test_team_git_keeps_work.py
 
 目的: チームの git: 状態を確かに読めないときは、担い手の成果を消さない・「変更なし」や「競合」と言い換えない。 目的: 途中で git を動かせなくなっても、未コミットのファイルと取り込んでいないコミットが残り、理由が利用者に届く。 根拠: 2026-12-23 の再評価。担い手が共有の .git/config に変換フィルタを足すと、git を動かさない断りが「git の普通の失敗」に読まれ、 片付け（release）が一覧を空とみなしてチームの置き場ごと消した。作り直しも「別のブランチを指している」と読み違えて消した。 対象: file:backend/app/commander/team_git.py, file:backend/app/commander/team_leader.py, file:backend/app/commander/teams.py 評価: 本物の git を、設定の断り・読み取りの時間切れ・git の故障・git が無い・.git の破損の 5 通りで止め、どの操作の後もファイルが残る。
@@ -9395,6 +9477,29 @@
 - `test_fold_and_legacy_lookup`
 - `test_push_dry_run_batches_and_no_default_destination`
 - `test_stream_pages_stops_at_range_end`
+
+### backend/tests/test_work_run.py
+
+目的: コマンドの実行を機械へ配る、頼む側（作業場所を送る・枠の空いた機械が次を取る・落ちたらやり直す・止める・結果を受け取る）。 目的: 1 本の頼みで、この機械とほかの機械を一緒に使って早く終わり、どれかの機械が落ちても残りの機械で最後まで終わること。止めたら全部の機械で止まること。 評価: 約束（docs/distributed-work.md の「貸す側の口」）どおりに答える偽の貸す側（127.0.0.1 の HTTP。2 台まで）と、偽の箱（この機械の分）へ、本物の通信・git の束で頼む。 仕事の長さと答えはコマンドの文字で決める（"ok 0.1" = 0.1 秒で通る）。届いた要求・機械ごとの数・残った記録を見る。 対象: feature:distributed-work, file:backend/app/work/run.py, file:backend/app/work/remote.py, file:backend/app/work/source.py, file:backend/app/placement/machines.py 根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。貸す側と箱の中身は test_work_box などが見る）。
+
+- `test_one_queue_and_the_faster_machine_takes_more` — 目的: 1 本の列から、枠の空いた機械が次を取ること。評価: 同じ枠の数（2 つずつ）で 4 倍速い機械が、少なくとも 2 倍多く取る。作業場所は 1 回だけ送る。
+- `test_alone_on_this_machine_sends_nothing` — 目的: 「この機械だけ」と「自動で 1 台で足りる」ときは、ほかの機械へ何も送らないこと。評価: 仕事の口への要求が 0。対象: run.run。
+- `test_the_second_time_only_the_difference_is_sent` — 目的: 同じプロジェクトの 2 回目は、足りない分だけを送ること。評価: 変えていなければ送らず、少し変えたら小さな束。相手が前の中身を失っていたら、全部を送り直す。
+- `test_the_difference_is_accepted_by_the_real_receiver` — 目的: 差分だけの束（team_bundle.pack_change）を、受ける側の確かめ（accept）がそのまま入れられること。前の中身が無ければ断ること。
+- `test_a_full_machine_is_asked_again_later` — 目的: 相手の枠が埋まっていたら、失敗にせず空くのを待つこと。評価: 姿では 4 枠、実際は 1 枠の相手で全部が通り、やり直しに数えない。対象: Full。
+- `test_work_of_a_dead_machine_moves_to_another` — 目的: 途中で落ちた機械の仕事が、別の機械で 1 回だけやり直され、全部終わること。評価: 3 つ目を受けた所で落とす。全部通り、落ちた機械は理由つきで外れる。
+- `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
+- `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
+- `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
+- `test_nothing_can_run_it` — 目的: どの機械でも動かせない仕事だけが、理由つきで終わること。対象: _settle・WorkError。
+- `test_canceling_reaches_every_machine` — 目的: 頼みを取り消すと、この機械の箱も相手の仕事も止まり、記録には取り消しと残ること。評価: 両方で動き始めてから取り消す。対象: run の取り消し・Borrowed.stop。
+- `test_fail_fast_stops_the_rest` — 目的: fail_fast なら、1 つ落ちた所で残りを全部の機械で止めること。対象: _finish。
+- `test_nothing_keeps_running_afterwards` — 目的: 終わったら、待つ通信もタスクも残らないこと（常駐のループを足さない）。評価: 終わった後の 0.3 秒に要求が 1 つも来ず、run のタスクが無い。
+- `test_a_sleeping_machine_is_woken_only_when_used` — 目的: 様子を見るだけ・起きている機械で足りるときは起こさず、使うと決めたら起こし、起きるまでの間も先に進むこと。
+- `test_secrets_and_protected_work_stay_here` — 目的: 鍵らしいファイルのある作業場所・守る資料の仕事が、送ってよい機械より外へ出ないこと。
+- `test_names_from_the_other_machine_are_not_trusted` — 相手が返したファイルの名前で、記録の置き場の外へ書かせない。中身の違う物も受け取らない。
+- `test_a_machine_without_the_permission_is_shown_and_skipped` — 目的: コマンドの許可が無い・箱が使えない機械は、理由つきで一覧に出て、仕事は行かないこと。対象: machines._ask。
+- `test_as_a_job` — 目的: Job として頼むと、機械の名前と終わった数が進み具合に出て、結果が Job に残ること。落ちた仕事があれば Job も失敗。対象: run.submit。
 
 ### backend/tests/test_workflow_artifacts.py
 
@@ -11572,8 +11677,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 812・試験 7500・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 266 件
+- 試験ファイル 818・試験 7575・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 288 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11729,12 +11834,30 @@
   - `backend/tests/test_node_wake.py`: `nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。`（ファイルが無い）
   - `backend/tests/test_node_wake.py`: `egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。`（ファイルが無い）
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
+  - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
   - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams.start・tool・watch_loop。根拠: docs/remote-teams.md の「借りる側の動き」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `team_machines.overview・remote_teams.view。根拠: 約束の「起こす → 送る → 頼む」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._ask。根拠: 約束の「同じ key は同じチームを返す」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams.watch_loop。根拠: 約束の 7・8。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._prepare・_begin。根拠: 約束の 7。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._back_to_draft・team_bundle.check_contents。根拠: 約束の 1・4。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `team_machines.overview・known。根拠: 約束の 4 と「許可」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `team_machines.overview・set_default。根拠: 約束の要点「既定は設定、札で 1 回ごとに変えられる」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._gone・before_delete。根拠: 約束の「許可を取り消したら、その相手のチームを止める」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams.tool・_still_wanted。根拠: 札の「止める」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._output_path・_receive_branch。根拠: 約束の 6。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._previous_base・_ask。根拠: 約束の「足りない分を送る」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._fast_forward・team_bundle.check_folder。根拠: 手元のチームの git の決まり。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `commander/router.py の _elsewhere・_only_here。根拠: 約束の 3（道具）。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `agent_mcp._run_nexarch・remote_teams.goes_there。根拠: 約束の「道具」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `team_copy.adopt。根拠: 約束の「写す欄」。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_broad.write・research_conclude.answers / proved・Checker.compose。評価: 「はい」と確かめた答えは、使った行の出典を全部付けて先頭に置く。それ以外は、使おうとした行をそのまま置く。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_conclude.prompt。評価: 聞かれた事が 1 度ずつ入る。聞かれた事が無い計画には足さない。頼み文は 450 字まで。`（ファイルが無い）
   - `backend/tests/test_research_arrange.py`: `research_conclude の answers・proved。評価: 取り違えと繰り返しは使わず、同じ物の別の名前・行に主語の無い値・正しい比較は使う。`（ファイルが無い）
@@ -11821,6 +11944,10 @@
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `run.run・Borrowed。根拠: 約束の「枠の空いた機械が次を取りに行く」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `Borrowed.send・source.Source。根拠: 約束の「同じ project の 2 回目は足りないコミットだけ」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `_lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
@@ -11846,9 +11973,9 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 23 |
+| `addons` | 35 | 25 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 14 |
+| `alerts` | 2 | 15 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 5 |
 | `assistant` | 7 | 61 |
@@ -11856,6 +11983,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
+| `distributed-work` | 2 | 0 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -11866,14 +11994,14 @@
 | `memory` | 0 | 0 |
 | `models` | 22 | 135 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 48 |
-| `opencode` | 3 | 34 |
+| `nexarch` | 7 | 51 |
+| `opencode` | 3 | 35 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 23 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 118 |
+| `self-update` | 7 | 119 |
 | `settings` | 2 | 24 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
