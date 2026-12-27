@@ -29,7 +29,7 @@ import { Logo } from "../components/Logo";
 import { useNavigationCandidates, type NavSection } from "../navigationEntries";
 import { useNavigationVisibility } from "../stores/navigationVisibility";
 import { useMobileNavigation } from "../stores/mobileNavigation";
-import { addonLabel, invokeAddonCommand, useEffectiveAddons } from "../api/addons";
+import { addonLabel, invokeAddonCommand, useAddonChanges, useEffectiveAddons } from "../api/addons";
 import { SHELL_TOPBAR_CLASS, ShellContext, ShellMenuButton, shellIconButtonClass } from "./shell";
 import { prefersReducedMotion } from "../lib/motion";
 
@@ -54,7 +54,8 @@ export default function AppLayout() {
   // Models の jobs/stream が切れているときも「再接続中」を出す（metrics が生きていても進捗は止まる）
   const streamStatus = metricsStatus !== "live" ? metricsStatus : jobsStatus === "reconnecting" ? "reconnecting" : "live";
   const { data: meta } = useMeta();
-  const { data: effectiveAddons } = useEffectiveAddons(true);
+  const { data: effectiveAddons } = useEffectiveAddons();
+  useAddonChanges();
   const addonById = new Map((effectiveAddons?.addons ?? []).map((addon) => [addon.id, addon]));
   const addonNavigation = effectiveAddons?.contributions.navigation ?? [];
   const addonQuickActions = effectiveAddons?.contributions.quick_actions ?? [];

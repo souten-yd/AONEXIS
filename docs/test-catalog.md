@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 554 ファイル、6671 テスト（目的の未記入 7 ファイル）
-- E2E: 248 spec、691 テスト
+- E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
 
@@ -9475,6 +9475,13 @@
 
 - embedded locale changes preserve the opaque frame at ${width}px
 
+### frontend/e2e/addon-one-stream.spec.ts
+
+目的: 目的: AONEXIS のタブを何枚開いても、画面が読み込める。拡張機能の変化の知らせが、ブラウザーの接続の枠を使い切らない。 評価: 知らせの接続は、どの画面でも1本。隠すと閉じ、戻すと1本に戻って、隠れていた間の変化を読み直す。4枚を同時に開いても、 最後の1枚が普通に読み込める（直す前は1枚で3本を開き、2枚で枠の6本を使い切った）。 対象: feature:addons 根拠: 2026-12-27 iPhone の模擬環境で、2枚目のタブの拡張機能が「8秒以内に応答がありませんでした」のまま開けなかった。
+
+- every page keeps one stream, and a hidden page keeps none
+- a fourth tab still loads
+
 ### frontend/e2e/addon-update.spec.ts
 
 目的: 目的: 設定の「オプション機能」から、導入済みの機能を更新できる。 評価: 新しい版があれば札の前に「更新する」、無ければ「詳細と操作」の中に「更新」が出る。押すと更新中の表示のあと、 版の変わり方（v1 から v2・すでに最新・失敗の理由）が知らせに出る。320px と 1280px で画面幅に収まる。 外部からは取得しない（一覧・更新の作業・その進みは見本の返事）。 対象: feature:addons, feature:features-registry 根拠: 前の試験は、無くした OpenCode v1 の札（#feature-opencode）を探し、npm から実際に取得していた（2026-12-26 に作り直し）。
@@ -11384,7 +11391,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 802・試験 7362・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 419）
+- 試験ファイル 803・試験 7364・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 419）
 - 対象が消えた試験（統廃合の候補）: 216 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11608,13 +11615,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 30 | 23 |
+| `addons` | 31 | 23 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 5 |
 | `assistant` | 7 | 61 |
-| `auth-access` | 16 | 67 |
+| `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |

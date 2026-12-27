@@ -35,7 +35,7 @@ export function useNavigationCandidates(): { sections: NavSection[]; visibleNav:
   const user = useAuth((s) => s.user);
   const can = useAuth((s) => s.can);
   const { data: meta } = useMeta();
-  const { data: effectiveAddons } = useEffectiveAddons(true);
+  const { data: effectiveAddons } = useEffectiveAddons();
   const addonById = new Map((effectiveAddons?.addons ?? []).map((addon) => [addon.id, addon]));
   const addonNavigation = effectiveAddons?.contributions.navigation ?? [];
   const enabledFeatures = new Set(meta?.enabled_features ?? []);

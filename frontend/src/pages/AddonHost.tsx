@@ -17,7 +17,7 @@ export default function AddonHostPage() {
   const can = useAuth((state) => state.can);
   const show = useToasts((state) => state.show);
   const queryClient = useQueryClient();
-  const { data, isLoading } = useEffectiveAddons(true);
+  const { data, isLoading } = useEffectiveAddons();
   const addon = data?.addons.find((item) => item.id === addonId);
   const contributions = useMemo(() => Object.entries(data?.contributions ?? {}).flatMap(([kind, values]) =>
     values.filter((value) => value.addon_id === addonId).map((value) => ({ kind, ...value }))), [addonId, data]);
