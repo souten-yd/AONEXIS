@@ -23,6 +23,7 @@
 #   ./deck.sh bench search [--entry …] [--type …] [--save 名前] [--compare 名前] [--gold FILE] [--list]  検索の評価の物差し。全部の検索の入口を同じ問い・同じ指標で測る（本番の実データを読むだけ・書かない。結果は ~/ControlDeck-評価/bench/）
 #   ./deck.sh node-agent package [--version X] [--dev] [--release [--notes F] [--dry-run]]  ノードの代理のパッケージ（tar.gz・SHA256SUMS・署名）を ControlDeckNode（別のリポジトリ。手元の写しは CONTROLDECK_NODE_REPO・既定 /data1tb/ControlDeck/ControlDeckNode）の dist/node-agent へ作る。--dev は開発用（版に dev の印・署名なし・dist/node-agent-dev）。--release は ControlDeckNode の Release v<版> へ添える（署名ありだけ）。ControlDeckNode の README.md
 #   ./deck.sh node list|<名前> status|diag|wake|suspend|poweroff|reboot [--force]|logs [--source S] [--lines N]|deploy [--version X] [--dev]|rollback|models [list|add|remove|load|unload] [--json]  ペア済みの推論ノード（代理）を遠隔で操作する（任意のシェルは無い。約束は ControlDeckNode の CONTRACT.md）
+#   ./deck.sh work machines | run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…] | run -- <コマンド> | status [id]  呼んだフォルダのプロジェクトの試験やコマンドを、この機械とほかの機械の箱へ配って動かす（仕事と支度は .controldeck/work.json。docs/distributed-work.md）
 #   ./deck.sh simbench list|show <id>|judge <id> <出力の JSON>|push [--dry-run]  シミュレーション検証用ベンチマークの一覧・表示・合否の判定（verified だけが合否に入る）・Noesis（分野 engineering）へ送る（何度送っても同じ・概念へ結ぶ。docs/PLAN-sim-knowledge.md）
 #   ./deck.sh devctx eval [--show]|show "<依頼>"  開発の文脈（依頼に近い第二の脳の知識・検証の基準）の物差し。tests/fixtures/dev_context_cases.json の問いで再現・精度・普通の依頼の空・時間を測る（本番を読むだけ）
 #   ./deck.sh simrefs list|push [--dry-run] [--repo owner/repo]  参照の実装の索引（選んだ箇所 backend/app/simbench/refs.yaml）を Noesis（分野 software・種類 code_ref）へ送る。写しは /data2tb/archives/sim-refs（読むだけ）
@@ -967,6 +968,13 @@ cmd_node() {
   run_dev_tool app.models_mgmt.node_cli "$@"
 }
 
+# 試験やコマンドを、この機械とほかの機械へ配って動かす（app/work/cli.py。約束は docs/distributed-work.md）
+cmd_work() {
+  check_root
+  export AONEXIS_WORK_DIR="$PWD"
+  run_dev_tool app.work.cli "$@"
+}
+
 cmd_pitfalls() {
   check_root
   run_dev_tool app.board.pitfalls "$@"
@@ -1286,6 +1294,7 @@ case "${1:-start}" in
   bench) shift; cmd_bench "$@" ;;
   node-agent) shift; cmd_node_agent "$@" ;;
   node) shift; cmd_node "$@" ;;
+  work) shift; cmd_work "$@" ;;
   model-share) shift; cmd_model_share "$@" ;;
   route-map) shift; cmd_route_map "$@" ;;
   opencode-cleanup) shift; cmd_opencode_cleanup "$@" ;;

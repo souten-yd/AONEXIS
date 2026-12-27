@@ -1,0 +1,195 @@
+"""仕事の配り方の口（/api/v1/placement。約束は docs/distributed-work.md の 1 節）。
+
+`check`・`run` の設定は store.py、`team` は Nexarch の設定と合わせて teams.py、`addon:<id>` は拡張機能の登録（addons/remote・registry）、`llm` は用途の割り当て（usage_placement の「そのほか」＝
+用途ごとの指定が無いときの既定）が正本。ここは同じ形に直して見せ、変更を元の設定へ渡すだけで、写しは持たない。
+"""
+from __future__ import annotations
+
+import asyncio
+from typing import Any
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.addons import registry, remote
+from app.audit import service as audit
+from app.commander.teams import TeamError
+from app.database import SessionLocal
+from app.models import User
+from app.models_mgmt import nodes, usage_placement
+from app.models_mgmt.nodes import LOCAL_ID
+from app.placement import choose, machines, pick, store, teams
+from app.placement.choose import Task
+from app.placement.store import KINDS, Setting
+from app.security.deps import require_permission
+from app.work.units import UNITS_MAX, Needs
+
+router = APIRouter(prefix="/placement", tags=["placement"])
+LLM_USAGE = "other"
+PLENTY = 64                        # 「たくさんあるとき」を見積もる仕事の数
+
+
+class PreviewBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    kind: str = Field(max_length=100)
+    count: int = Field(default=1, ge=1, le=UNITS_MAX)
+    needs: Needs = Needs()
+
+
+def _refuse(message: str, status: int = 422) -> HTTPException:
+    return HTTPException(status_code=status, detail=message)
+
+
+def _choices(rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
+    """機械ごとに、この種類で使えるか（いまの設定に関わらず）。"""
+    refused = choose.choose(rows, [Task()], Setting(), kind=kind).refused
+    return [{"machine": row["id"], "ok": row["id"] not in refused, "reason": refused.get(row["id"], "")} for row in rows]
+
+
+# ---- 種類ごとの見え方 ----
+
+def _stored(kind: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    setting, names = pick.setting_of(kind), {row["id"]: row["name"] for row in rows}
+    one = now = choose.choose(rows, [Task()], setting, kind=kind)
+    if kind != "team":                     # チームは 1 台で動く。コマンドは、数で変わる
+        now = choose.choose(rows, [Task()] * PLENTY, setting, kind=kind)
+    why = (one.why if now.machines == one.machines
+           else f"仕事が 1 つなら{names[one.machines[0]]}、たくさんあれば{'・'.join(names[machine] for machine in now.machines)}で動かします")
+    shown = setting.model_dump(exclude={"spread"} if kind == "team" else None)
+    return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why},
+            "choices": _choices(rows, kind)}
+
+
+def _addon(addon_id: str, name: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
+    machine, choices = registry.machine_of(addon_id) or LOCAL_ID, _choices(rows, f"addon:{addon_id}")
+    reason = next((row["reason"] for row in choices if row["machine"] == machine), "登録が消えています")
+    where = next((row["name"] for row in rows if row["id"] == machine), machine)
+    return {"kind": f"addon:{addon_id}", "label": name, "modes": ["fixed"], "setting": {"mode": "fixed", "machines": [machine]},
+            "now": {"machines": [] if reason else [machine], "why": reason or f"{where} で動かします"}, "choices": choices}
+
+
+def _addons(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return [_addon(item["id"], str(item.get("name") or item["id"]), rows) for item in registry.list_addons() if item.get("id")]
+
+
+def _llm_setting(row: dict[str, Any]) -> dict[str, Any]:
+    """割り当て（候補の順番と最後の手段）を、配り方の形へ。最後に「この機械」か「今の動き」が付くものは、この機械を最後に並べる。"""
+    chain = [item["node"] for item in row["chain"]]
+    if not chain and row["last"] == "auto":
+        return {"mode": "auto", "machines": []}
+    return {"mode": "fixed", "machines": [*dict.fromkeys(chain), *([LOCAL_ID] if row["last"] in ("auto", "local") else [])]}
+
+
+def _llm_reason(view: dict[str, Any] | None) -> str:
+    if view is None:
+        return "登録が消えています"
+    if view["status"] in ("up", "unknown", "cooldown") or view["status"] == "asleep" and view["power"]["auto_wake"]:
+        return "" if view["models"] else "モデルがありません"
+    return {"busy": "使用中です", "asleep": "寝ています（自動で起こす設定が切です）", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
+
+
+def _llm(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    setting = _llm_setting(usage_placement.resolve(LLM_USAGE))
+    views = {node["id"]: nodes.view(node) for node in nodes.list_nodes() if not node.get("provider")}
+    reasons = {one: "" if one == LOCAL_ID else _llm_reason(views.get(one)) for one in [*(row["id"] for row in rows), *setting["machines"]]}
+    named = [usage["label"] for usage in usage_placement.USAGES if usage["id"] != LLM_USAGE and usage_placement.resolve(usage["id"])["from"] == usage["id"]]
+    if setting["mode"] == "auto":
+        able, why = [LOCAL_ID], "この機械を先に使い、使えないときは空いている機械へ回します"
+    else:
+        able = [one for one in setting["machines"] if not reasons[one]]
+        why = "選んだ順に、使える機械で動かします" if able else "選んだ機械が使えません"
+    return {"kind": "llm", "label": "会話・コード・調査などの AI", "modes": ["auto", "fixed"], "setting": setting,
+            "now": {"machines": able, "why": why + (f"（用途ごとの指定あり: {'・'.join(named)}）" if named else "")},
+            "choices": [{"machine": row["id"], "ok": not reasons[row["id"]], "reason": reasons[row["id"]]} for row in rows]}
+
+
+@router.get("")
+async def overview(_user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    rows = await machines.listing()
+    leaders = await teams.with_reasons(rows)
+    kinds = await asyncio.to_thread(lambda: [_llm(rows), _stored("team", leaders), _stored("check", rows), _stored("run", rows), *_addons(rows)])
+    return {"machines": rows, "kinds": kinds}
+
+
+@router.post("/preview")
+async def preview(body: PreviewBody, _user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    """いま頼んだらどこへ行くか。何も始めず、寝ている機械も起こさない。"""
+    if body.kind.startswith("addon:") or body.kind == "llm":
+        rows = await machines.listing()
+        shown = await asyncio.to_thread(lambda: _llm(rows) if body.kind == "llm" else next((row for row in _addons(rows) if row["kind"] == body.kind), None))
+        if shown is None:
+            raise _refuse("その拡張機能は登録されていません", 404)
+        return {"machines": shown["now"]["machines"][:1], "spread": "one", "why": shown["now"]["why"], "seconds": None,
+                "refused": [{"machine": row["machine"], "reason": row["reason"]} for row in shown["choices"] if not row["ok"]]}
+    if body.kind not in KINDS:
+        raise _refuse("その種類の仕事はありません", 404)
+    choice, _rows = await pick.pick(body.kind, [Task(needs=body.needs)] * (1 if body.kind == "team" else body.count))
+    return {"machines": choice.machines, "spread": choice.spread, "why": choice.why, "seconds": round(choice.seconds) if choice.machines else None,
+            "refused": [{"machine": machine, "reason": reason} for machine, reason in choice.refused.items()]}
+
+
+# ---- 変える ----
+
+def _put_llm(setting: Setting) -> None:
+    usage = usage_placement.resolve(LLM_USAGE)
+    held = {item["node"]: item for item in reversed(usage["chain"])}           # 選んであるモデルと条件は、機械を並べ替えても残す
+    order = [one for one in setting.machines if one != LOCAL_ID] if setting.mode == "fixed" else []
+    if setting.mode == "fixed" and LOCAL_ID in setting.machines[:-1]:
+        raise _refuse("AI では、この機械は最後に並べてください（この機械を先に使うのは「自動」です）")
+    last = "auto" if setting.mode == "auto" else "local" if LOCAL_ID in setting.machines else "wait"
+    try:
+        usage_placement.set_chain(LLM_USAGE, [held.get(one, {"node": one, "model": "", "when": []}) for one in order], last)
+    except usage_placement.PlacementError as exc:
+        raise _refuse(str(exc)) from exc
+
+
+async def _put_addon(addon_id: str, setting: Setting) -> None:
+    if setting.mode != "fixed" or len(setting.machines) != 1:
+        raise _refuse("拡張機能は、動かす機械を 1 台選んでください")
+    machine = setting.machines[0]
+    try:
+        if machine != LOCAL_ID:
+            await remote.use(addon_id, machine)
+        elif await asyncio.to_thread(registry.machine_of, addon_id):
+            if addon_id not in await asyncio.to_thread(registry.installed_ids):        # 戻す先が無いと、登録ごと消えてしまう
+                raise _refuse("この機械には入っていません。借りるのをやめるときは、拡張機能の設定から行ってください", 409)
+            await asyncio.to_thread(registry.return_home, addon_id)
+    except remote.RemoteError as exc:
+        raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)}) from exc
+    except registry.AddonRegistryError as exc:
+        raise _refuse(str(exc), 409) from exc
+
+
+def _known(setting: Setting) -> None:
+    known = {LOCAL_ID, *(node["id"] for node in nodes.list_nodes() if not node.get("provider"))}
+    if missing := [one for one in setting.machines if one not in known]:
+        raise _refuse(f"登録されていない機械です: {missing[0][:64]}")
+
+
+@router.put("/{kind}")
+async def change(kind: str, body: Setting, request: Request, user: User = Depends(require_permission("settings.manage"))) -> dict[str, Any]:
+    """配り方を変える。`addon:<id>` と `llm` は、元の設定へ渡す。答えは、変えた後の GET と同じ。"""
+    await asyncio.to_thread(_known, body)
+    if kind.startswith("addon:"):
+        if kind.removeprefix("addon:") not in {item["id"] for item in await asyncio.to_thread(registry.list_addons)}:
+            raise _refuse("その拡張機能は登録されていません", 404)
+        await _put_addon(kind.removeprefix("addon:"), body)
+    elif kind == "llm":
+        await asyncio.to_thread(_put_llm, body)
+    elif kind == "team":
+        try:
+            await asyncio.to_thread(teams.change, body)
+        except TeamError as exc:
+            raise _refuse(str(exc), exc.status_code) from exc
+    elif kind in KINDS:
+        await asyncio.to_thread(store.put, kind, body)
+    else:
+        raise _refuse("その種類の仕事はありません", 404)
+    await asyncio.to_thread(_audited, kind, body, user, request)
+    return await overview(user)
+
+
+def _audited(kind: str, setting: Setting, user: User, request: Request) -> None:
+    with SessionLocal() as db:
+        audit.record(db, "placement.change", user=user, resource_type="placement", resource_id=kind, request=request, metadata=setting.model_dump())

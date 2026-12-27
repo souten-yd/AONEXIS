@@ -2,7 +2,9 @@
 .venv/
 /.venv
 venv/
-.controldeck/
+# 作業場所の覚え（仕事の決まり work.json だけは、プロジェクトの一部として残す）
+.controldeck/*
+!.controldeck/work.json
 __pycache__/
 *.pyc
 .pytest_cache/

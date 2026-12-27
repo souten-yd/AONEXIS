@@ -136,6 +136,8 @@ LINES: dict[str, Line] = {
     "ui-addon-inbox": _same("addon_inbox"),
     "addon-borrow": _same("addon_borrowing"),
     "ui-addon-borrow": _same("addon_borrowing"),
+    "work-run": _same("work_run"),
+    "ui-placement": _same("placement"),
     "addon-delegation": _same("addon_delegation"),
     "addon-lending": _same("addon_lending"),
     "addon-lending-admin": _same("addon_lending"),

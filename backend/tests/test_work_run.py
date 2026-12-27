@@ -1,0 +1,535 @@
+"""コマンドの実行を機械へ配る、頼む側（作業場所を送る・枠の空いた機械が次を取る・落ちたらやり直す・止める・結果を受け取る）。
+
+目的: 1 本の頼みで、この機械とほかの機械を一緒に使って早く終わり、どれかの機械が落ちても残りの機械で最後まで終わること。止めたら全部の機械で止まること。
+評価: 約束（docs/distributed-work.md の「貸す側の口」）どおりに答える偽の貸す側（127.0.0.1 の HTTP。2 台まで）と、偽の箱（この機械の分）へ、本物の通信・git の束で頼む。
+  仕事の長さと答えはコマンドの文字で決める（"ok 0.1" = 0.1 秒で通る）。届いた要求・機械ごとの数・残った記録を見る。
+対象: feature:distributed-work, file:backend/app/work/run.py, file:backend/app/work/remote.py, file:backend/app/work/source.py, file:backend/app/placement/machines.py
+根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。
+  同じ観点の試験は無い（./deck.sh test-catalog で確認。貸す側と箱の中身は test_work_box などが見る）。
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import subprocess
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+from app.work.units import Needs, Prepare, Result, Unit
+from tests.conftest import CSRF_HEADERS
+from tests.test_addon_borrowing import WAKE, Lender, _sha
+from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
+
+NPM = Prepare(command="npm ci", keep=["node_modules"])
+
+
+def answer(command: str, tried: int = 1) -> tuple[float, dict]:
+    """コマンドの文字から、(かかる秒, 結果)。"""
+    word, seconds = (command.split() + ["0.02"])[:2]
+    state = {"ok": "passed", "bad": "failed"}.get(word, "error")
+    code = "" if state != "error" else word if tried == 1 or not word.startswith("once_") else ""
+    if word.startswith("once_"):
+        state, code = ("error", word.removeprefix("once_")) if tried == 1 else ("passed", "")
+    return float(seconds), {"state": state, "exit_code": {"passed": 0, "failed": 1}.get(state), "code": code}
+
+
+class WorkLender(Lender):
+    """コマンドを任せられる偽の貸す側。cores の数だけ同時に動かし、越えたら work_full で断る。"""
+
+    def __init__(self, cores: int = 4) -> None:
+        super().__init__()
+        self.cores, self.work, self.ready, self.speed = cores, True, "", 1.0
+        self.trees: dict[str, dict] = {}
+        self.units: dict[str, dict] = {}
+        self.known = ""                                  # 前に受けた中身（have で答えるコミット）
+        self.most = 0
+        self.die_at = 0                                  # この数の仕事を受けたら落ちる
+        self.collected: list[tuple[str, bytes]] = [("log.txt", b"ok\n")]
+
+    def approve(self) -> None:
+        for row in self.borrowers.values():
+            row.update(state="approved", work=self.work, teams=False)
+
+    def _route(self, method, path, query, content, request):
+        if path == "/borrowers/me":
+            code, body = super()._route(method, path, query, content, request)
+            row = self.borrowers.get(request.headers.get("x-control-deck-lend", ""), {})
+            return code, {**body, "work": row.get("work", False), "teams": False}
+        if not path.startswith("/work/"):
+            return super()._route(method, path, query, content, request)
+        row = self.borrowers.get(request.headers.get("x-control-deck-lend", ""))
+        if row is None or not row.get("work"):
+            return self._no(403, "lend_not_allowed")
+        return self._work(method, path.removeprefix("/work"), query, json.loads(content) if content else {})
+
+    def _work(self, method: str, path: str, query: dict, body: dict) -> tuple:
+        if path == "/machine":
+            return 200, {"os": "linux", "arch": "x86_64", "cores": self.cores, "load": 0.1, "memory_free_gb": 60, "memory_total_gb": 64,
+                         "slots": {"total": self.cores, "busy": 0}, "tools": {"python": "3.12.3"}, "ready": not self.ready, "reason": self.ready}
+        if path == "/trees":
+            self.trees["t1"] = {**body, "ready": body["base"] == self.known}
+            return 200, {"tree": "t1", "ready": self.trees["t1"]["ready"], "have": self.known}
+        if path == "/trees/t1/bundle":
+            if self.trees["t1"].pop("refuse", False) or getattr(self, "forgot", False):
+                self.forgot = False
+                return self._no(409, "tree_base_missing")
+            self.known, self.trees["t1"]["ready"] = self.trees["t1"]["base"], True
+            return 200, {"ready": True}
+        if (method, path) == ("POST", "/runs"):
+            held = next((view for view in self.units.values() if view["body"]["key"] == body["key"]), None)
+            if held is None:
+                running = [view for view in self.units.values() if self._view(view)["state"] in ("preparing", "running")]
+                if len(running) >= self.cores:
+                    return self._no(409, "work_full", retry_after=0.05)
+                self.most = max(self.most, len(running) + 1)
+                seconds, result = answer(body["unit"]["command"], int(body["key"].rsplit(":", 1)[1]))
+                held = self.units[f"r{len(self.units) + 1}"] = {"run": f"r{len(self.units) + 1}", "body": body, "end": time.monotonic() + seconds * self.speed,
+                                                                "seconds": seconds * self.speed, "result": result, "canceled": False}
+                if self.die_at and len(self.units) >= self.die_at:
+                    self.down = True
+            return 202, self._view(held)
+        if path == "/runs":
+            deadline = time.monotonic() + 0.03
+            while time.monotonic() < deadline and all(self._view(view)["state"] == "running" for view in self.units.values()):
+                time.sleep(0.005)
+            return 200, {"revision": str(len(self.seen)), "runs": [self._view(view) for view in self.units.values() if not view.get("received")]}
+        _empty, _runs, run, *rest = path.split("/")
+        held = self.units[run]
+        if rest == ["cancel"]:
+            held["canceled"] = True
+        elif rest == ["received"]:
+            held["received"] = True
+        elif rest:
+            name, data = self.collected[int(rest[1][1:])]
+            return name, _sha(data), data
+        return 200, self._view(held)
+
+    def _view(self, held: dict) -> dict:
+        if held["canceled"]:
+            return {"run": held["run"], "state": "canceled", "files": []}
+        if time.monotonic() < held["end"]:
+            return {"run": held["run"], "state": "running", "files": []}
+        result = held["result"]
+        return {"run": held["run"], "state": result["state"], "exit_code": result["exit_code"], "seconds": held["seconds"], "tail": "\x1b[31m終わり\x1b[0m\x07",
+                "files": [{"id": f"f{n}", "name": name, "size": len(data), "sha256": _sha(data)} for n, (name, data) in enumerate(self.collected)],
+                "error": {"code": result["code"], "message": "動かせません"} if result["code"] else None}
+
+
+class Farm:
+    """頼む側の一式。この機械（偽の箱・4 コアの半分 = 2 枠）と、偽の貸す側。"""
+
+    def __init__(self, client, project: Path) -> None:
+        self.client, self.project, self.lenders = client, project, {}
+        self.boxes: list[str] = []
+        self.here_now = self.here_most = 0
+        self.stopped: list[str] = []
+        self.speed = 1.0
+
+    def add(self, name: str, *, cores: int = 4, power: dict | None = None, trust: str = "home_lan", work: bool = True) -> WorkLender:
+        from app.models_mgmt import nodes
+
+        lender = self.lenders[name] = WorkLender(cores)
+        lender.work = work
+        node = nodes.create(name=name, base_url=lender.url, api_key="gateway-key-1", trust=trust, trust_ack=trust == "home_lan", power=power, node_id=name)
+        self.client.portal.call(nodes.probe, node)
+        assert self.client.post(f"/api/v1/addon-borrow/machines/{name}/request", headers=CSRF_HEADERS).status_code == 200
+        lender.approve()
+        self.client.get(f"/api/v1/addon-borrow/machines/{name}")
+        self.client.portal.call(self.machines)
+        return lender
+
+    async def machines(self) -> dict:
+        from app.placement import machines
+
+        return {row["id"]: row for row in await machines.listing(fresh=True)}
+
+    def run(self, units, **options):
+        from app.work import run
+
+        async def go():
+            return await run.run(self.project, units, **options)
+        return self.client.portal.call(go)
+
+    async def run_unit(self, _source, _commit, unit, prepare, *, folder, on_state=None):
+        """偽の箱。"""
+        self.boxes.append(unit.id)
+        self.here_now += 1
+        self.here_most = max(self.here_most, self.here_now)
+        try:
+            on_state("preparing", "")
+            on_state("running", "")
+            seconds, result = answer(unit.command, self.boxes.count(unit.id))
+            await asyncio.sleep(seconds * self.speed)
+            (folder / "log.txt").write_text("ok\n")
+            return Result(**{**result, "seconds": seconds * self.speed, "files": ["log.txt"]})
+        except asyncio.CancelledError:
+            self.stopped.append(unit.id)
+            raise
+        finally:
+            self.here_now -= 1
+
+
+def units(count: int, command: str = "ok 0.05", **more) -> list[Unit]:
+    return [Unit(id=f"u{n}", name=f"試験 {n}", command=command, **more) for n in range(count)]
+
+
+def by_machine(report) -> dict[str, int]:
+    found: dict[str, int] = {}
+    for row in report.rows:
+        found[row.machine] = found.get(row.machine, 0) + 1
+    return found
+
+
+@pytest.fixture()
+def farm(admin_client, mocks, monkeypatch, tmp_path):  # noqa: F811
+    import app.work as work
+    from app.addons import registry, remote, remote_run
+    from app.models_mgmt import node_wake, nodes
+    from app.placement import machines, store
+    from app.work import remote as work_remote, run, source
+
+    async def quiet(*_args, **_kwargs):
+        return None
+
+    project = tmp_path / "project"
+    project.mkdir()
+    for args in (["init", "-q", "-b", "main"], ["config", "user.name", "t"], ["config", "user.email", "t@example.com"]):
+        subprocess.run(["git", *args], cwd=project, check=True)
+    (project / "a.txt").write_text("1\n")
+    subprocess.run(["git", "add", "."], cwd=project, check=True)
+    subprocess.run(["git", "commit", "-qm", "最初"], cwd=project, check=True)
+    (tmp_path / "data").mkdir()
+    for module in (registry, remote, machines, store, run, source):
+        monkeypatch.setattr(module, "data_dir", lambda: tmp_path / "data")
+    machines.reset_for_tests()
+    remote.reset_for_tests()
+    node_wake.reset()
+    held = Farm(admin_client, project)
+    tickets: list[str] = []
+
+    def take(_needs, *, share=1.0):
+        assert share == 0.5                                              # 司令塔は、画面の応答のために半分まで
+        tickets.append("x")
+        return "x" if len(tickets) <= 2 else tickets.pop() and ""
+
+    monkeypatch.setattr(work, "box", SimpleNamespace(run_unit=held.run_unit), raising=False)
+    monkeypatch.setattr(work, "slots", SimpleNamespace(take=take, give_back=lambda _ticket: tickets.pop()), raising=False)
+    monkeypatch.setattr(machines, "own", lambda **_more: {
+        "os": "mac", "arch": "arm64", "cores": 4, "load": 0.1, "memory_free_gb": 20, "memory_total_gb": 32, "slots": {"total": 4, "busy": 0},
+        "tools": {"python": "3.12.3", "node": "26.1"}, "ready": True, "reason": ""})
+    monkeypatch.setattr(run, "BUSY_S", 0.05)
+    monkeypatch.setattr(run._Place, "spare_gb", lambda _self: float("inf"))         # 試験の機械の混み具合に左右されない
+    monkeypatch.setattr(nodes, "probe_all", quiet)
+    monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.02)
+    monkeypatch.setattr(node_wake, "_send_udp", lambda *_args: pytest.fail("起こすつもりの無い所で、合図を送った"))
+    monkeypatch.setattr(remote, "RETRY_S", 0.02)
+    monkeypatch.setattr(remote, "RECONNECT_S", 0.3)
+    monkeypatch.setattr(work_remote, "WAIT_S", 0)
+    yield held
+    for lender in held.lenders.values():
+        lender.down = True
+        lender.close()
+    node_wake.reset()
+    machines.reset_for_tests()
+
+
+# ---- 配る ----
+
+def test_one_queue_and_the_faster_machine_takes_more(farm):
+    """目的: 1 本の列から、枠の空いた機械が次を取ること。評価: 同じ枠の数（2 つずつ）で 4 倍速い機械が、少なくとも 2 倍多く取る。作業場所は 1 回だけ送る。
+    対象: run.run・Borrowed。根拠: 約束の「枠の空いた機械が次を取りに行く」。"""
+    pc = farm.add("pc", cores=2)
+    farm.speed = 4.0
+    report = farm.run(units(30), spread="many")
+    assert report.passed and report.spread == "many" and report.state == "passed"
+    counts = by_machine(report)
+    assert set(counts) == {"local", "pc"} and counts["pc"] >= 2 * counts["local"]
+    assert farm.here_most == 2 and pc.most == 2
+    assert len(pc.calls("POST", "/work/trees")) == len(pc.calls("POST", "/work/trees/t1/bundle")) == len(pc.calls("POST", "/uploads")) == 1
+    assert not pc.calls("GET", r"/work/runs/r\d+")                     # 待つのは、まとめて 1 本
+    assert len(pc.calls("POST", r"/work/runs/r\d+/received")) == counts["pc"]
+    row = next(row for row in report.rows if row.machine == "pc")
+    assert row.result.tail == "終わり" and row.result.files == ["log.txt"]                    # 色と制御文字は落とす
+    assert (report.folder / row.unit.id / "log.txt").read_text() == "ok\n"
+    saved = json.loads((report.folder / "report.json").read_text())
+    assert (saved["state"], saved["done"], saved["total"]) == ("passed", 30, 30) and saved["alone_seconds"] > 0
+    assert (report.folder / "report.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_alone_on_this_machine_sends_nothing(farm):
+    """目的: 「この機械だけ」と「自動で 1 台で足りる」ときは、ほかの機械へ何も送らないこと。評価: 仕事の口への要求が 0。対象: run.run。"""
+    pc = farm.add("pc")
+    assert by_machine(farm.run(units(3), machines=["local"])) == {"local": 3}
+    from app.placement import store
+    from app.work import source
+
+    store.remember(source.project_id(farm.project), [(f"試験 {n}", machine, 0.1) for n in range(3) for machine in ("local", "pc")])
+    assert by_machine(farm.run(units(3))) == {"local": 3}
+    assert not pc.calls("POST", "/work/.*")
+
+
+def test_the_second_time_only_the_difference_is_sent(farm):
+    """目的: 同じプロジェクトの 2 回目は、足りない分だけを送ること。評価: 変えていなければ送らず、少し変えたら小さな束。相手が前の中身を失っていたら、全部を送り直す。
+    対象: Borrowed.send・source.Source。根拠: 約束の「同じ project の 2 回目は足りないコミットだけ」。"""
+    pc = farm.add("pc")
+    (farm.project / "big.bin").write_bytes(bytes(range(256)) * 400 + Path(__file__).read_bytes())
+    assert farm.run(units(1), machines=["pc"]).passed
+    assert farm.run(units(1), machines=["pc"]).passed
+    sizes = [json.loads(call["body"])["size"] for call in pc.calls("POST", "/uploads")]
+    assert len(sizes) == 1
+    (farm.project / "a.txt").write_text("2\n")
+    pc.forgot = True
+    assert farm.run(units(1), machines=["pc"]).passed
+    sizes = [json.loads(call["body"])["size"] for call in pc.calls("POST", "/uploads")]
+    assert len(sizes) == 3 and sizes[1] < sizes[0] / 2 <= sizes[2]
+    assert subprocess.run(["git", "for-each-ref", "refs/nexarch"], cwd=farm.project, capture_output=True, text=True).stdout == ""
+
+
+def test_the_difference_is_accepted_by_the_real_receiver(farm, tmp_path):
+    """目的: 差分だけの束（team_bundle.pack_change）を、受ける側の確かめ（accept）がそのまま入れられること。前の中身が無ければ断ること。
+    評価: 前の姿だけを持つ bare へ入れ、変えた後の姿を取り出して見くらべる。履歴の無い shallow の clone でも同じ姿なら同じコミット。対象: team_bundle.pack_change・snapshot(history=False)。"""
+    from app.commander import team_bundle
+
+    ref = team_bundle.base_ref("w1")
+    first = team_bundle.snapshot(farm.project, "w1", history=False)
+    assert team_bundle.snapshot(farm.project, "w1", history=False).commit == first.commit
+    whole, part = tmp_path / "whole", tmp_path / "part"
+    team_bundle.pack(farm.project, ref, whole)
+    (farm.project / "new.txt").write_text("新しい\n")
+    second = team_bundle.snapshot(farm.project, "w1", history=False)
+    team_bundle.pack_change(farm.project, ref, part, have=first.commit)
+    (farm.project / "out").symlink_to("/etc")                 # 外を指すリンクは、断らずに抜いて名前を残す
+    left = team_bundle.snapshot(farm.project, "w1", history=False)
+    assert left.commit == second.commit and "out" in " ".join(left.left_out)
+
+    bare = tmp_path / "bare.git"
+    subprocess.run(["git", "init", "-q", "--bare", str(bare)], check=True)
+    with pytest.raises(team_bundle.MissingBase):
+        team_bundle.accept(bare, part, ref=ref, head=second.commit, bare=True)
+    team_bundle.accept(bare, whole, ref=ref, head=first.commit, bare=True)
+    team_bundle.accept(bare, part, ref=ref, head=second.commit, bare=True)
+    shown = subprocess.run(["git", "--git-dir", str(bare), "show", f"{second.commit}:new.txt"], capture_output=True, text=True, check=True)
+    assert shown.stdout == "新しい\n"
+
+
+def test_a_full_machine_is_asked_again_later(farm):
+    """目的: 相手の枠が埋まっていたら、失敗にせず空くのを待つこと。評価: 姿では 4 枠、実際は 1 枠の相手で全部が通り、やり直しに数えない。対象: Full。"""
+    pc = farm.add("pc")
+    pc.cores = 1
+    keep, pc._work = pc._work, lambda method, path, *rest: (200, {**keep(method, path, *rest)[1], "cores": 4}) if path == "/machine" else keep(method, path, *rest)
+    report = farm.run(units(6), machines=["pc"])
+    assert report.passed and pc.most == 1 and {row.tries for row in report.rows} == {1}
+
+
+# ---- 失敗とやり直し ----
+
+def test_work_of_a_dead_machine_moves_to_another(farm):
+    """目的: 途中で落ちた機械の仕事が、別の機械で 1 回だけやり直され、全部終わること。評価: 3 つ目を受けた所で落とす。全部通り、落ちた機械は理由つきで外れる。
+    対象: _lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。"""
+    pc = farm.add("pc")
+    pc.die_at = 3
+    report = farm.run(units(12, "ok 0.1"), spread="many")
+    assert report.passed and by_machine(report) == {"local": 12} or by_machine(report)["local"] >= 9
+    moved = [row for row in report.rows if row.tries == 2]
+    assert moved and all(row.machine == "local" for row in moved)
+    lost = report.machines["pc"]
+    assert lost["state"] == "lost" and "通信が切れたまま" in lost["said"]
+
+
+def test_a_standby_machine_steps_in(farm):
+    """目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
+    対象: Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。"""
+    from app.placement import store
+    from app.placement.store import Setting
+
+    pc = farm.add("pc")
+    pc.die_at = 1
+    store.put("run", Setting(mode="fixed", machines=["pc"]))
+    alone = farm.run(units(1))
+    assert alone.state == "error" and alone.rows[0].result.code == "lender_lost" and farm.boxes == []
+    pc.down = False
+    pc.die_at = len(pc.units) + 1
+    report = farm.run(units(1), machines=["pc", "local"], spread="one")
+    assert report.passed and farm.boxes == ["u0"] and report.rows[0].tries == 2
+
+
+@pytest.mark.parametrize(("command", "state", "code", "tries", "machine"), [
+    ("bad", "failed", "", 1, "pc"),                            # コマンドの答え。やり直さない
+    ("work_timeout", "error", "work_timeout", 1, "pc"),
+    ("once_interrupted", "passed", "", 2, "local"),            # 相手の再起動。別の機械で
+    ("once_work_box", "passed", "", 2, "local"),
+    ("work_prepare", "error", "work_prepare", 2, "local"),     # どちらでも作れない支度。2 回で諦める
+])
+def test_only_failures_of_the_machine_are_retried(farm, command, state, code, tries, machine):
+    """コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。"""
+    farm.add("pc")
+    if command.startswith("once_"):
+        farm.boxes.append("u0")                                # この機械では、2 回目として通る
+    report = farm.run([Unit(id="u0", name="a", command=command)], machines=["pc", "local"], spread="one", prepare=[NPM])
+    row = report.rows[0]
+    assert (row.state, row.result.code, row.tries, row.machine) == (state, code, tries, machine)
+
+
+def test_a_broken_supply_only_stops_the_work_that_needs_it(farm):
+    """目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。"""
+    pc = farm.add("pc")
+    needy = [Unit(id=f"n{n}", name=f"n{n}", command="work_prepare") for n in range(6)]
+    report = farm.run([*needy, *units(4)], machines=["pc"], prepare={one.id: [NPM] for one in needy})
+    states = {row.unit.id: row.state for row in report.rows}
+    assert all(states[one.id] == "error" for one in needy) and all(states[f"u{n}"] == "passed" for n in range(4))
+    assert sum(run["body"]["unit"]["id"].startswith("n") for run in pc.units.values()) <= 4      # 同時に始めた分だけ
+    assert report.state == "error" and report.machines["pc"]["state"] == "ready"
+
+
+def test_nothing_can_run_it(farm):
+    """目的: どの機械でも動かせない仕事だけが、理由つきで終わること。対象: _settle・WorkError。"""
+    from app.work.run import WorkError
+
+    farm.add("pc")
+    with pytest.raises(WorkError, match="cargo がありません"):
+        farm.run(units(2, needs=Needs(tools=["cargo"])))
+    report = farm.run([*units(2), Unit(id="mac", name="mac", command="ok", needs=Needs(tools=["cargo"]))])
+    assert [row.state for row in report.rows] == ["passed", "passed", "error"] and "cargo がありません" in report.rows[2].result.message
+    (farm.project / "a.txt").unlink()
+    with pytest.raises(WorkError, match="動かす仕事がありません"):
+        farm.run([])
+
+
+# ---- 止める ----
+
+def test_canceling_reaches_every_machine(farm):
+    """目的: 頼みを取り消すと、この機械の箱も相手の仕事も止まり、記録には取り消しと残ること。評価: 両方で動き始めてから取り消す。対象: run の取り消し・Borrowed.stop。"""
+    from app.work import run
+
+    pc = farm.add("pc")
+
+    async def go():
+        held = []
+        task = asyncio.create_task(run.run(farm.project, units(12, "ok 30"), spread="many", on_change=lambda report: held.append(report)))
+        while not (farm.here_now and any(row.machine == "pc" and row.state == "running" for row in (held[-1].rows if held else []))):
+            await asyncio.sleep(0.01)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        return held[-1]
+
+    report = farm.client.portal.call(go)
+    assert report.state == "canceled" and {row.state for row in report.rows} == {"canceled"}
+    assert len(farm.stopped) == 2 and pc.units and all(run["canceled"] for run in pc.units.values())
+    assert json.loads((report.folder / "report.json").read_text())["state"] == "canceled"
+
+
+def test_fail_fast_stops_the_rest(farm):
+    """目的: fail_fast なら、1 つ落ちた所で残りを全部の機械で止めること。対象: _finish。"""
+    pc = farm.add("pc")
+    report = farm.run([Unit(id="bad", name="bad", command="bad 0.1"), *units(20, "ok 30")], spread="many", fail_fast=True)
+    states = {row.unit.id: row.state for row in report.rows}
+    assert report.state == "failed" and states.pop("bad") == "failed" and set(states.values()) == {"canceled"}
+    assert all(run["canceled"] or run["result"]["state"] == "failed" for run in pc.units.values())
+
+
+def test_nothing_keeps_running_afterwards(farm):
+    """目的: 終わったら、待つ通信もタスクも残らないこと（常駐のループを足さない）。評価: 終わった後の 0.3 秒に要求が 1 つも来ず、run のタスクが無い。"""
+    pc = farm.add("pc")
+    farm.run(units(4), spread="many")
+    count = len(pc.seen)
+
+    async def left():
+        await asyncio.sleep(0.3)
+        return [task.get_coro().__qualname__ for task in asyncio.all_tasks()]
+
+    names = farm.client.portal.call(left)
+    assert len(pc.seen) == count
+    assert not [name for name in names if re.match(r"_Run|Borrowed|_cancel", name)]
+
+
+# ---- 寝ている機械 ----
+
+def test_a_sleeping_machine_is_woken_only_when_used(farm, monkeypatch):
+    """目的: 様子を見るだけ・起きている機械で足りるときは起こさず、使うと決めたら起こし、起きるまでの間も先に進むこと。
+    評価: 寝かせてから、少ない仕事・たくさんの仕事を頼む。起こす合図の数と、起きる前に終わった仕事を見る。対象: machines.listing・_borrow・machines.woke。"""
+    from app.models_mgmt import node_wake, nodes
+
+    pc = farm.add("pc", power=WAKE)
+    pc.down = True
+    farm.client.portal.call(nodes.probe, nodes.get("pc"))
+    shown = farm.client.portal.call(farm.machines)["pc"]
+    assert (shown["awake"], shown["wakeable"], shown["cores"], shown["os"]) == (False, True, 4, "linux")        # 寝ている間は、最後に見た値
+    assert by_machine(farm.run(units(2))) == {"local": 2}
+    sent, before = [], []
+
+    def send(*args):
+        sent.append(args)
+        before.append(len(farm.boxes))
+        threading.Timer(0.3, lambda: setattr(pc, "down", False)).start()
+
+    monkeypatch.setattr(node_wake, "_send_udp", send)
+    farm.boxes.clear()
+    report = farm.run(units(40, "ok 0.1"), spread="many")
+    assert report.passed and sent and set(by_machine(report)) == {"local", "pc"}
+    first = min(run["end"] for run in pc.units.values())
+    assert first and len(farm.boxes) > 4                              # 起きるのを待つ間も、この機械は進んでいる
+    assert farm.client.portal.call(farm.machines)["pc"]["wake_s"] is not None
+
+
+# ---- 守る物 ----
+
+def test_secrets_and_protected_work_stay_here(farm):
+    """目的: 鍵らしいファイルのある作業場所・守る資料の仕事が、送ってよい機械より外へ出ないこと。
+    評価: .env があれば自動はこの機械だけ・相手を名指しすれば理由を出して断る。守る仕事は、手元でない機械へ行かない。対象: Source.refusal・choose。"""
+    from app.work.run import WorkError
+
+    far = farm.add("far", trust="external")
+    report = farm.run(units(20), local_only=True, spread="many")
+    assert set(by_machine(report)) == {"local"} and "手元の機械として扱われていない" in report.refused[0]["reason"]
+    (farm.project / ".env").write_text("TOKEN=x\n")
+    assert set(by_machine(farm.run(units(20), spread="many"))) == {"local"}
+    with pytest.raises(WorkError, match=r"\.env"):
+        farm.run(units(2), machines=["far"])
+    assert not far.calls("POST", "/work/.*") and not far.calls("POST", "/uploads")
+
+
+@pytest.mark.parametrize("name", ["../x", "/etc/x", "a/../../x", ".git/config"])
+def test_names_from_the_other_machine_are_not_trusted(farm, name):
+    """相手が返したファイルの名前で、記録の置き場の外へ書かせない。中身の違う物も受け取らない。"""
+    pc = farm.add("pc")
+    pc.collected = [(name, b"x")]
+    report = farm.run(units(1, changes=True), machines=["pc"])
+    assert report.state == "error" and report.rows[0].result.code == "lender_invalid_response"
+    assert [path.name for path in report.folder.rglob("*") if path.is_file()] == ["report.json"]
+
+
+def test_a_machine_without_the_permission_is_shown_and_skipped(farm):
+    """目的: コマンドの許可が無い・箱が使えない機械は、理由つきで一覧に出て、仕事は行かないこと。対象: machines._ask。"""
+    pc, game = farm.add("pc", work=False), farm.add("game")
+    game.ready = "箱の部品が入っていません"
+    shown = farm.client.portal.call(farm.machines)
+    assert shown["pc"]["allows"]["work"] is False and shown["game"]["reasons"] == {"work": "箱の部品が入っていません"}
+    report = farm.run(units(20), spread="many")
+    assert set(by_machine(report)) == {"local"}
+    assert {row["name"]: row["reason"] for row in report.refused} == {"pc": "コマンドを動かす許可がありません", "game": "箱の部品が入っていません"}
+    assert not pc.calls("GET", "/work/machine")
+
+
+def test_as_a_job(farm):
+    """目的: Job として頼むと、機械の名前と終わった数が進み具合に出て、結果が Job に残ること。落ちた仕事があれば Job も失敗。対象: run.submit。"""
+    from app.jobs import service as jobs
+    from app.work import run
+
+    farm.add("pc")
+
+    async def go(command):
+        job = run.submit("試験", farm.project, units(4, command), spread="many")
+        while jobs.get(job.id).status in ("queued", "running"):
+            await asyncio.sleep(0.01)
+        return job
+
+    done = farm.client.portal.call(go, "ok")
+    assert (done.status, done.kind, done.result["state"], done.progress["completed"], done.progress["total"]) == ("succeeded", "work.run", "passed", 4, 4)
+    failed = farm.client.portal.call(go, "bad")
+    assert failed.status == "failed" and "4 個のうち 4 個が通りませんでした" in str(failed.error)

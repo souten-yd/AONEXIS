@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import os
 import posixpath
 import re
@@ -24,6 +25,8 @@ from app.commander import team_attachments, team_git
 from app.commander.team_git import GitError
 from app.config import data_dir
 from app.security import git_guard
+
+logger = logging.getLogger(__name__)
 
 BUNDLE_MAX = 1024 ** 3                    # 束 1 つ（渡せる資料 1 つの上限と同じ）
 TREE_MAX = 8 * 1024 ** 3                  # 取り出したときの合計
@@ -63,19 +66,20 @@ def valid_commit(value: object) -> bool:
     return isinstance(value, str) and bool(_OID.fullmatch(value))
 
 
-def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, given: bytes | None = None, stream=None,
-         when: str = "", ok: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
-    """git を 1 回（shell なし）。(終了コード, 標準出力)。ok に無い終了コードと、動かせなかったときは GitError。"""
+def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, given: bytes | None = None, stream=None, out=None,
+         when: str = "", over: Path | None = None, ok: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
+    """git を 1 回（shell なし）。(終了コード, 標準出力)。ok に無い終了コードと、動かせなかったときは GitError。over は、cwd を作業場所として見る空のリポジトリ。"""
     env = {**git_guard.environment(team_git._env()), "GIT_OPTIONAL_LOCKS": "0", "GIT_LITERAL_PATHSPECS": "1",
            "GIT_LFS_SKIP_SMUDGE": "1"}  # noqa: SLF001
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
     if when:
         env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
-    before = ("-c", "commit.gpgsign=false", "-c", "core.quotepath=off", "-c", "core.splitIndex=false", *((f"--git-dir={cwd}",) if bare else ()))
+    before = ("-c", "commit.gpgsign=false", "-c", "core.quotepath=off", "-c", "core.splitIndex=false", *((f"--git-dir={cwd}",) if bare else ()),
+              *((f"--git-dir={over}", f"--work-tree={cwd}") if over else ()))
     try:
         source = {"stdin": stream} if stream is not None else {"input": given or b""}
-        done = subprocess.run(git_guard.command(cwd, *args, before=before), cwd=cwd, env=env, capture_output=True,  # noqa: S603
+        done = subprocess.run(git_guard.command(cwd, *args, before=before), cwd=cwd, env=env, stdout=out or subprocess.PIPE, stderr=subprocess.PIPE,  # noqa: S603
                               timeout=TIMEOUT, check=False, **source)
     except git_guard.UnsafeRepository as exc:
         raise GitError(str(exc)) from exc
@@ -85,7 +89,7 @@ def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, g
         raise GitError(f"git を実行できません: {exc.strerror or 'OSError'}") from exc
     if done.returncode not in ok:
         raise GitError(f"git {args[0]} に失敗しました: {git_guard.as_text(done.stderr).strip()[-300:] or f'終了コード {done.returncode}'}")
-    return done.returncode, done.stdout
+    return done.returncode, done.stdout or b""
 
 
 def _line(cwd: Path, *args: str, **options) -> str:
@@ -116,14 +120,14 @@ def _leaves(name: str, target: str) -> bool:
             or any(part.casefold() == ".git" for part in posixpath.normpath(target).split("/")))
 
 
-def _refused_names(cwd: Path, entries: Iterable[tuple[str, str, str]], **options) -> list[str]:
-    """(種類, 中身の id, 名前) の並びから、受け渡しできない物と理由。"""
-    bad, links = [], []
+def _refused_names(cwd: Path, entries: Iterable[tuple[str, str, str]], **options) -> dict[str, str]:
+    """(種類, 中身の id, 名前) の並びから、受け渡しできない物（名前 → 画面に出す名前と理由）。"""
+    bad, links = {}, []
     for mode, oid, name in entries:
         if any(part.casefold() == ".git" for part in name.split("/")):
-            bad.append(f"{name}（.git という名前）")
+            bad[name] = f"{name}（.git という名前）"
         elif mode == "160000":
-            bad.append(f"{name}（submodule）")
+            bad[name] = f"{name}（submodule）"
         elif mode == "120000":
             links.append((oid, name))
     if links:
@@ -135,8 +139,8 @@ def _refused_names(cwd: Path, entries: Iterable[tuple[str, str, str]], **options
             target = out[end + 1:end + 1 + size]
             at = end + 2 + size
             if size > LINK_MAX or _leaves(name, git_guard.as_text(target)):
-                bad.append(f"{name}（作業場所の外を指すリンク）")
-    return [git_guard.shown(item) for item in bad]
+                bad[name] = f"{name}（作業場所の外を指すリンク）"
+    return {name: git_guard.shown(why) for name, why in bad.items()}
 
 
 def _named(items: list[str]) -> str:
@@ -145,8 +149,11 @@ def _named(items: list[str]) -> str:
 
 # ---------------------------------------------------------------- 送る
 
-def snapshot(workdir: Path | str, team_id: str) -> Snapshot:
-    """作業場所の今の姿を 1 つのコミットにし、`refs/nexarch/<チーム>/base` へ置く。利用者のブランチ・index・ファイルは変えない。"""
+def snapshot(workdir: Path | str, team_id: str, *, history: bool = True) -> Snapshot:
+    """作業場所の今の姿を 1 つのコミットにし、`refs/nexarch/<チーム>/base` へ置く。利用者のブランチ・index・ファイルは変えない。
+
+    history が偽なら、親の無いコミットにする（コマンドを動かすだけなら、履歴は要らない。shallow や、ブランチの外でもよく、過去のコミットは送らない）。
+    取り込まないので、受け渡しできない物は断らずに抜いて、名前を left_out に残す。"""
     path = Path(workdir).resolve()
     try:
         repo = git_guard.find(path)
@@ -154,10 +161,10 @@ def snapshot(workdir: Path | str, team_id: str) -> Snapshot:
         raise GitError(str(exc)) from exc
     if repo is None or repo.top != path:
         raise GitError("作業場所が git の一番上のフォルダではないため、ほかの機械へ送れません")
-    if _line(path, "rev-parse", "--is-shallow-repository") == "true":
+    if history and _line(path, "rev-parse", "--is-shallow-repository") == "true":
         raise GitError("履歴の一部だけを取得したリポジトリ（shallow）は、ほかの機械へ送れません")
     branch = _line(path, "symbolic-ref", "--short", "-q", "HEAD", ok=(0, 1))
-    if not branch:
+    if history and not branch:
         raise GitError("HEAD が分離しています（ブランチへ戻してください）")
     head = _line(path, "rev-parse", "--verify", "HEAD^{commit}")
     with _scratch() as folder:
@@ -171,13 +178,18 @@ def snapshot(workdir: Path | str, team_id: str) -> Snapshot:
         if new:
             _git(path, "add", "--pathspec-from-file=-", "--pathspec-file-nul", index=index, given=os.fsencode("\0".join(new)))
         entries = [(line.split(" ")[0], line.split(" ")[1], line.partition("\t")[2]) for line in _rows(_git(path, "ls-files", "-s", "-z", index=index)[1])]
-        if bad := _refused_names(path, entries):
-            # 抜いて送ると、取り込むときに「消した」ことになる
-            raise GitError(f"ほかの機械へ送れない物が git に入っています: {_named(bad)}")
+        bad = _refused_names(path, entries)
+        if bad and history:                # 抜いて送ると、取り込むときに「消した」ことになる
+            raise GitError(f"ほかの機械へ送れない物が git に入っています: {_named(list(bad.values()))}")
+        if bad:                            # 返ってくるのは、抜いた姿からの差分だけ
+            _git(path, "rm", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul", index=index, given=os.fsencode("\0".join(bad)))
+            left_out += bad.values()
         tree = _line(path, "write-tree", index=index)
     uncommitted = tree != _line(path, "rev-parse", "HEAD^{tree}")
     commit = head
-    if uncommitted:                       # 日付は元のコミットに合わせる（同じ姿なら同じコミットになり、送り直さずに済む）
+    if not history:                       # 日付は決まった値（同じ姿なら同じコミットになり、送り直さずに済む）
+        commit = _line(path, "commit-tree", tree, "-m", "AONEXIS: 作業場所の姿", when="1000000000 +0000")
+    elif uncommitted:                     # 日付は元のコミットに合わせる（同じ姿なら同じコミットになり、送り直さずに済む）
         commit = _line(path, "commit-tree", tree, "-p", head, "-m", "Nexarch: 任せたときの作業場所の姿",
                        when=_line(path, "log", "-1", "--format=%cd", "--date=raw", head))
     _git(path, "update-ref", base_ref(team_id), commit)
@@ -209,13 +221,29 @@ def _uses_lfs(path: Path) -> bool:
         return False
 
 
+def check_folder(workdir: Path) -> None:
+    """git でないフォルダを git にする前に、鍵・秘密らしいファイルが無いかを見る（最初のコミットへ入ると、履歴に残る）。"""
+    try:
+        if git_guard.find(workdir) is not None:
+            return
+    except git_guard.UnsafeRepository as exc:
+        raise GitError(str(exc)) from exc
+    with _scratch() as folder:
+        _git(folder, "init", "--quiet", "--bare", str(folder / "empty.git"))
+        names = _rows(_git(workdir, "ls-files", "--others", "--exclude-standard", "-z", over=folder / "empty.git")[1])
+    _refuse_secrets(names)
+
+
+def _refuse_secrets(names: Iterable[str]) -> None:
+    if secrets := [git_guard.shown(name) for name in names if _secret(name)]:
+        raise GitError(f"鍵・秘密らしいファイルがあるため送りません（.gitignore へ足すか、作業場所の外へ移してください）: {_named(secrets)}")
+
+
 def check_contents(workdir: Path | str, commit: str, *, local_only: bool) -> None:
     """送る中身に、鍵・秘密らしい名前のファイルと、守る資料が無いか。あれば名前を出して GitError（判定は、チームへ資料を渡すときと同じ）。"""
     path = Path(workdir).resolve()
     now = {name: oid for _mode, oid, _size, name in _tree(path, commit)}
-    secrets = [name for name in now if _secret(name)]
-    if secrets:
-        raise GitError(f"鍵・秘密らしいファイルがあるため送りません（.gitignore へ足すか、作業場所の外へ移してください）: {_named(secrets)}")
+    _refuse_secrets(now)
     past = {line.partition(" ")[2] for line in _line(path, "rev-list", "--objects", commit).split("\n")}
     if secrets := sorted(name for name in past if name and _secret(name)):
         raise GitError(f"過去のコミットに、鍵・秘密らしいファイルがあるため送りません: {_named([git_guard.shown(name) for name in secrets])}")
@@ -247,6 +275,23 @@ def _protected(path: Path, names: Iterable[str]) -> list[str]:
 def pack(repo: Path | str, ref: str, dest: Path, *, have: str = "", bare: bool = False) -> int:
     """ref までの束を dest へ書き、大きさを返す。have（相手が持っているコミット）があれば、そこからの足りない分だけ。"""
     _git(Path(repo), "bundle", "create", "--quiet", "--version=2", str(dest), ref, *([f"^{have}"] if have else []), bare=bare)
+    return _measured(dest)
+
+
+def pack_change(repo: Path | str, ref: str, dest: Path, *, have: str) -> int:
+    """履歴を持たないコミットどうし（snapshot の history=False）で、have から変わったファイルだけの束を書く。
+
+    `git bundle` は、つながっていないコミットの中身を差し引かない。同じ形の束を、差し引く方法（pack-objects の --shallow）で組み立てる。"""
+    path = Path(repo)
+    head = head_of(path, ref)
+    with dest.open("wb") as out:
+        out.write(SIGNATURE + f"-{have} \n{head} {ref}\n\n".encode())
+        out.flush()
+        _git(path, "pack-objects", "--quiet", "--revs", "--thin", "--shallow", "--delta-base-offset", "--stdout", given=f"{head}\n^{have}\n".encode(), out=out)
+    return _measured(dest)
+
+
+def _measured(dest: Path) -> int:
     size = dest.stat().st_size
     if size > BUNDLE_MAX:
         dest.unlink()
@@ -326,7 +371,7 @@ def accept(repo: Path | str, bundle: Path, *, ref: str, head: str, bare: bool = 
         if len(rows) > FILES_MAX or sum(size for _mode, _oid, size, _name in rows) > TREE_MAX:
             raise GitError("束の中身が多すぎます")
         if bad := _refused_names(trial, ((mode, oid, name) for mode, oid, _size, name in rows), bare=True):
-            raise GitError(f"受け取れない物が入っています: {_named(bad)}")
+            raise GitError(f"受け取れない物が入っています: {_named(list(bad.values()))}")
     _unpack(repo, bundle, offset, bare=bare)
 
 
@@ -349,10 +394,13 @@ def receive(workdir: Path | str, team_id: str, bundle: Path, *, ref: str, head: 
 
 
 def forget(workdir: Path | str, team_id: str) -> None:
-    """任せたときの姿の印を外す（中身は git が後で片付ける）。"""
+    """任せたときの姿の印を外す（中身は git が後で片付ける）。片付けなので、外せなくても例外は出さない。"""
     path = Path(workdir)
-    if path.is_dir() and head_of(path, base_ref(team_id)):
-        _git(path, "update-ref", "-d", base_ref(team_id))
+    try:
+        if path.is_dir() and git_guard.find(path) is not None and head_of(path, base_ref(team_id)):
+            _git(path, "update-ref", "-d", base_ref(team_id))
+    except (GitError, git_guard.UnsafeRepository) as exc:
+        logger.warning("任せたときの姿の印を外せませんでした team=%s: %s", team_id, exc)
 
 
 # ---------------------------------------------------------------- 貸す側の置き場
