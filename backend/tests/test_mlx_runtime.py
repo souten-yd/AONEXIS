@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import importlib.machinery
 import json
 import subprocess
 import sys
@@ -212,31 +213,53 @@ def test_the_shared_opening_is_kept_in_memory_and_never_on_disk(server):
                for key, value in {"APC_ENABLED": "1", "APC_DISK_ENABLED": "0", "APC_MEMORY_MAX_GB": "2"}.items()), unit
 
 
-@pytest.mark.parametrize("place", ["model", "cache"])
-def test_code_that_comes_with_a_model_does_not_run(tmp_path, place):
-    """目的: 取得したモデルのフォルダに Python が付いていても、AONEXIS の権限で動かないこと。
-    根拠: mlx-vlm 0.8.6 の Gemma 4 などの部品は、同梱のコードを既定で許して transformers へ渡す。MLX_TRUST_REMOTE_CODE を
-    切るだけでは、偽のモデルに付けたコードが本当に動いた（2026-12-27）。
-    対象: models_mgmt/mlx_serve.py。評価: 入口から、モデルのフォルダ（リンク越し）と、transformers が写す先（HF_HOME）の
-    ファイルを読み込ませ、どちらも断られて跡が残らない。ふつうの部品の読み込みは通る。"""
-    folder, home, package = tmp_path / "model", tmp_path / "hf", tmp_path / "lib" / "mlx_vlm"
-    for path in (folder, home / "modules", package):
+@pytest.mark.parametrize("place", ["installed", "model", "cache", "elsewhere", "other spelling", "pyc", "so"])
+def test_only_installed_code_runs_in_the_server(tmp_path, place):
+    """目的: 取得したモデルに Python が付いていても、AONEXIS の権限で動かないこと。
+    根拠: mlx-vlm 0.8.6 の一部の部品（inkling）は、同梱のコードを許し直して transformers へ渡す。偽のモデルで本当に動いた。
+    モデルのフォルダを断るだけでは、設定に絶対パスや同じ場所の別の書き方を書くと抜けた（2026-12-27 の評価）。
+    対象: models_mgmt/mlx_serve.py。評価: 入口から読み込ませ、venv に入れた部品は動く。モデルのフォルダ（リンク越し）・transformers が
+    写す先・無関係なフォルダ・別の書き方・中の名前を偽った .pyc・.so は断られ、跡が残らない。"""
+    import py_compile
+
+    venv, folder, other = tmp_path / "venv", tmp_path / "model", tmp_path / "other"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, capture_output=True)
+    installed = next(venv.glob("lib/python*/site-packages"))
+    package, cache = installed / "mlx_vlm", tmp_path / "hf" / "modules"
+    for path in (folder, cache, package, other):
         path.mkdir(parents=True)
     (tmp_path / "served").symlink_to(folder, target_is_directory=True)
     (tmp_path / "key").write_text("k")
-    source = {"model": folder / "code.py", "cache": home / "modules" / "code.py"}[place]
-    source.write_text(f"import pathlib; pathlib.Path({str(tmp_path / 'ran')!r}).touch()")
+    body = f"import pathlib; pathlib.Path({str(tmp_path / 'ran')!r}).touch()"
+    source = {"installed": installed / "code_part.py", "cache": cache / "code.py", "elsewhere": other / "code.py"}.get(place, folder / "code.py")
+    source.write_text(body)
+    target = str(source)
+    if place == "model":
+        target = str(tmp_path / "served" / "code.py")
+    elif place == "other spelling":
+        swapped = str(source.parent).swapcase() + "/code.py"
+        target = swapped if Path(swapped).exists() else str(Path("/System/Volumes/Data") / target.lstrip("/"))
+        if not Path(target).exists():
+            pytest.skip("同じ場所の別の書き方が無いファイルシステム")
+    elif place == "pyc":
+        target = py_compile.compile(target, cfile=str(folder / "code.pyc"), dfile="<string>")
+    elif place == "so":
+        target = str(source.rename(folder / f"code{importlib.machinery.EXTENSION_SUFFIXES[0]}"))
     (package / "__init__.py").touch()
     (package / "server.py").write_text(
-        "import importlib.util, colorsys\n"
-        f"spec = importlib.util.spec_from_file_location('custom', {str(source)!r})\n"
-        "print('ordinary import ok', flush=True)\n"
+        "import importlib.util, colorsys, dataclasses\n"
+        "dataclasses.make_dataclass('Made', ['x'])(1); eval('1 + 1')\n"
+        f"spec = importlib.util.spec_from_file_location('code', {target!r})\n"
+        "print('ordinary code ok', flush=True)\n"
         "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n")
     entry = Path(mlx.__file__).with_name("mlx_serve.py")
-    done = subprocess.run([sys.executable, str(entry), str(tmp_path / "key"), "--model", "served"], cwd=tmp_path, timeout=60,
-                          env={"PATH": "/usr/bin:/bin", "HF_HOME": str(home), "PYTHONPATH": str(package.parent)}, capture_output=True, text=True)
-    assert "ordinary import ok" in done.stdout, done.stderr
-    assert done.returncode != 0 and "モデルに同梱の Python は動かしません" in done.stderr
+    done = subprocess.run([str(venv / "bin" / "python"), "-I", str(entry), str(tmp_path / "key"), "--model", "served"], cwd=tmp_path,
+                          env={"PATH": "/usr/bin:/bin", "HF_HOME": str(tmp_path / "hf")}, capture_output=True, text=True, timeout=60)
+    assert "ordinary code ok" in done.stdout, done.stderr
+    if place == "installed":
+        assert done.returncode == 0 and (tmp_path / "ran").exists(), done.stderr
+        return
+    assert done.returncode != 0 and "入れた部品ではない Python は動かしません" in done.stderr, done.stderr
     assert not (tmp_path / "ran").exists()
 
 

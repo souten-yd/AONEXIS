@@ -26,6 +26,9 @@ def _libc():
         return None
 
 
+CGROUPS = Path("/sys/fs/cgroup")
+
+
 def cgroup(pid: int) -> str:
     """プロセスの cgroup（v2）のパス。"""
     for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
@@ -207,7 +210,7 @@ class LinuxPlatform(HostPlatform):
         done = subprocess.run(["systemctl", "--user", "show", unit, "-p", "ActiveState", "-p", "ControlGroup"],
                               capture_output=True, text=True, timeout=15, check=False)
         values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
-        group, top = values.get("ControlGroup", ""), Path("/sys/fs/cgroup").resolve()
+        group, top = values.get("ControlGroup", ""), CGROUPS.resolve()
         if values.get("ActiveState") != "active" or not group.startswith("/"):
             return []
         root = (top / group.lstrip("/")).resolve()

@@ -66,7 +66,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 24 | 3 | 0 | 6 | 2 |
+| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 24 | 4 | 0 | 6 | 2 |
 | 外への取得（Web 収集）（`web-egress`） | - | 16 | 23 | 17 | 0 | 3 | 13 |
 
 ## 機能ごと
@@ -454,7 +454,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（2 本）: `/health`（1）、`/meta`（1）
 - ファイル（24 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/platforms/`（10）、`backend/app/schemas/`（4）
-- 試験（backend 3 件）: `test_addon_relay_tasks.py`、`test_macos_documents.py`、`test_platform_tools.py`
+- 試験（backend 4 件）: `test_addon_relay_tasks.py`、`test_macos_documents.py`、`test_platform_owners.py`、`test_platform_tools.py`
 - 資料: `docs/HANDOFF-ai-commander.md`、`docs/PLAN-integrated-knowledge.md`、`docs/architecture.md`、`docs/implementation-plan.md`、`docs/research-model-catalog-20261128.md`、`docs/research-models-settings-ux-20261129.md`
 - ルートマップ（2 本）: `ui-browser`、`ui-api-core`
 

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6682 テスト（目的の未記入 7 ファイル）
+- backend: 555 ファイル、6687 テスト（目的の未記入 7 ファイル）
 - E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
@@ -1024,7 +1024,7 @@
 - `test_wire_id_is_checked_against_the_actual_managed_instance`
 - `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
 - `test_podman_listener_must_be_in_the_exact_running_container`
-- `test_mlx_on_the_mac_is_proved_by_its_launchd_job` — 目的: Mac の MLX でも、登録した常駐そのものが 127.0.0.1 で待っている時だけ、鍵の会話に使うこと。
+- `test_a_mac_runtime_is_proved_by_its_launchd_job` — 目的: Mac の手元の LLM（MLX・llama.cpp）でも、登録した常駐そのものが 127.0.0.1 で待っている時だけ、鍵の会話に使うこと。
 - `test_unverified_manual_model_falls_back_to_managed_auto`
 - `test_auto_skips_ineligible_preferred_runtime`
 
@@ -4723,7 +4723,7 @@
 - `test_model_that_never_fits_does_not_unload_others` — 登録した後で文脈やモデルが変わり載らなくなっても、ほかのモデルを降ろしに行かず、理由を残す。
 - `test_server_starts_with_key_and_answers_by_alias` — 起動した偽のサーバーが別名で準備完了になり、鍵の無い要求は断られ、鍵が引数にも指示書にも出ないこと。
 - `test_the_shared_opening_is_kept_in_memory_and_never_on_disk` — 目的: 会話の続きで同じ前置きを読み直さないことと、会話の中身を MLX がディスクへ書かないこと。
-- `test_code_that_comes_with_a_model_does_not_run` — 目的: 取得したモデルのフォルダに Python が付いていても、AONEXIS の権限で動かないこと。
+- `test_only_installed_code_runs_in_the_server` — 目的: 取得したモデルに Python が付いていても、AONEXIS の権限で動かないこと。
 - `test_key_goes_only_to_our_server` — MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。
 - `test_only_text_and_own_images_pass` — 通すのは文章と、要求の中に入った画像だけ。ほかの種類・場所の指定・壊れた base64 は断る。
 - `test_extra_fields_of_a_part_are_dropped` — 通す部品も、決めた欄だけに作り直す（知らない欄にほかの場所が書いてあっても届かない）。元の要求は書き換えない。
@@ -6262,6 +6262,16 @@
 - `test_no_unshared_ssl_client_left_in_backend`
 - `test_optimize_db_retries_then_skips_instead_of_failing`
 - `test_swapped_does_not_count_queue_wait`
+
+### backend/tests/test_platform_owners.py
+
+目的: 待受の持ち主と、常駐の中のプロセスを答える OS の窓口（手元の LLM の証明の土台）。 目的: `listeners`・`unit_pids` が、本物の口とプロセスに対して正しく答え、言い切れない相手を「分からない」にすること。 根拠: 証明の側の試験はこの窓口を差し替えるので、窓口が常に空を返す壊れ方をしても合格していた（2026-12-27 の評価）。 そうなると、Linux では来歴の証明が、Mac では鍵の会話が全部断られる。 対象: platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。
+
+- `test_the_owner_of_a_loopback_listener_is_known`
+- `test_a_listener_on_every_address_has_no_certain_owner_on_the_mac`
+- `test_a_free_port_has_no_listener`
+- `test_a_launchd_job_holds_its_descendants`
+- `test_a_systemd_unit_holds_its_whole_cgroup`
 
 ### backend/tests/test_platform_tools.py
 
@@ -11402,8 +11412,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 803・試験 7375・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 222 件
+- 試験ファイル 804・試験 7380・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 223 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11492,7 +11502,7 @@
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `vram_gate.wait_for_room・mlx.start_bytes。評価: 実測と同じ数字で通り、重み＋計算用 1 GiB に足りなければ数字つきで断る。 機械に載るかの判断（required_bytes）は、文脈いっぱいの分を含んだまま。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
-  - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx_serve.py。評価: 入口から、モデルのフォルダ（リンク越し）と、transformers が写す先（HF_HOME）の ファイルを読み込ませ、どちらも断られて跡が残らない。ふつうの部品の読み込みは通る。`（ファイルが無い）
+  - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx_serve.py。評価: 入口から読み込ませ、venv に入れた部品は動く。モデルのフォルダ（リンク越し）・transformers が 写す先・無関係なフォルダ・別の書き方・中の名前を偽った .pyc・.so は断られ、跡が残らない。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）
@@ -11518,6 +11528,7 @@
   - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
@@ -11655,7 +11666,7 @@
 | `nexarch` | 7 | 48 |
 | `opencode` | 3 | 34 |
 | `patents` | 1 | 10 |
-| `platform-core` | 1 | 2 |
+| `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 22 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
