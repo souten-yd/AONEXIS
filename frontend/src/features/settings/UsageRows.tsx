@@ -1,13 +1,12 @@
-/** 作業（用途）1 つ分の行: 入・切、その下の自動の作業とモデル、動かす機械。
+/** 作業（用途）1 つ分の行: 入・切、その下の自動の作業とモデル、動かす機械（今の値だけ。変える場所は「仕事の配り方」）。
  *  「AI の使い方 › 入り切り」の一覧と、会話・調査・資料・開発・AI チームの面の頭で、同じ行を使う（2026-12-26）。押したらその場で保存する。 */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useAiTasks, useSaveAiTasks, type AiTasksPatch, type AiUsage } from "../../api/aiTasks";
 import { useLlmOptions, useNewsSettings } from "../../api/news";
-import { useExpert } from "../../components/ExpertSwitch";
 import { useAuth, useToasts } from "../../stores";
 import { ModelNote, ModelSelect } from "../news/ModelSelect";
-import { PlacementControl, usePlacement } from "./UsagePlacementSettings";
+import { UsageMachine, usePlacement } from "./UsagePlacementSettings";
 import { SettingsCard, SwitchRow, settingsHintClass } from "./primitives";
 
 function useUsageEditor() {
@@ -34,12 +33,9 @@ export function UsageItem({ usage: u, paused, table = false }: { usage: AiUsage;
   const { put, busy } = useUsageEditor();
   const options = useLlmOptions().data;
   const cpu = useNewsSettings().data?.cpu_llm;
-  const expert = useExpert();
   const canEdit = useAuth((s) => s.can)("settings.manage");
   const placement = usePlacement(canEdit).data;
   const own = placement?.usages.find((p) => p.id === u.id);
-  // Add-on ごとの指定は「Add-on（全部）」の下に並べる（機械の指定だけがある）。
-  const children = u.id === "addon" ? (placement?.usages.filter((p) => p.parent === "addon") ?? []) : [];
   const power = <SwitchRow label={<span className="font-medium">{u.label}</span>} hint={u.enabled ? u.description : "切にしています。使おうとすると、理由を出して断ります"} ariaLabel={u.label} checked={u.enabled} disabled={busy} onChange={(on) => put({ usages: { [u.id]: on } })} data-testid={`ai-usage-switch-${u.id}`} />;
   const tasks = u.tasks.length > 0 && u.enabled && (
     <ul className={`mt-1 space-y-1 ${paused ? "opacity-60" : ""}`}>
@@ -57,15 +53,11 @@ export function UsageItem({ usage: u, paused, table = false }: { usage: AiUsage;
       })}
     </ul>
   );
-  const place = placement && own && (u.enabled || own.placement.mode !== "auto") && <PlacementControl usage={own} data={placement} />;
-  const shownChildren = placement ? children.filter((c) => expert || !c.expert || c.placement.mode !== "auto") : [];
-  const childRows = placement && shownChildren.map((c) => (
-    <div key={c.id} className="mt-3"><p className="text-sm">{c.label}</p><PlacementControl usage={c} data={placement} /></div>
-  ));
+  const place = placement && own && (u.enabled || own.placement.mode !== "auto") && <UsageMachine usage={own} data={placement} />;
   if (table) {
     const on = u.tasks.filter((t) => t.enabled);
     const models = [...new Set(on.map((t) => t.model).filter(Boolean))];
-    const more = !!tasks || shownChildren.length > 0;
+    const more = !!tasks;
     return (
       <li className="st-urow" data-testid={`ai-usage-${u.id}`} data-on={u.enabled ? "" : undefined} data-open={open ? "" : undefined}>
         <div className="st-urow-main">
@@ -81,7 +73,7 @@ export function UsageItem({ usage: u, paused, table = false }: { usage: AiUsage;
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden><path d="m6 9 6 6 6-6" /></svg>
           </button> : <span />}
         </div>
-        {open && more && <div className="st-urow-detail lx-enter">{tasks}{childRows}</div>}
+        {open && more && <div className="st-urow-detail lx-enter">{tasks}</div>}
       </li>
     );
   }
@@ -91,7 +83,6 @@ export function UsageItem({ usage: u, paused, table = false }: { usage: AiUsage;
       <div className="border-l-2 border-zinc-200 pl-3 dark:border-zinc-700">
         {tasks}
         {place}
-        {childRows}
       </div>
     </li>
   );

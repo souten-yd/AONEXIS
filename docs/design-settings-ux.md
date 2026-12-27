@@ -29,7 +29,7 @@ Settings（1100px〜 は、選んでいないとき「今の様子」）
 │   └─ 時計                  /settings/companion
 ├─ AI とニュース
 │   ├─ AI の使い方           入り切り aitasks・チャットと記憶 usage・調査 research・資料 library・開発 dev・AI チーム team
-│   ├─ AI を動かす場所       この PC models・別の機械 nodes・外部の GPU runpod・クラウドの AI cloud・モデルの共有 modelshare
+│   ├─ AI を動かす場所       この PC models・別の機械 nodes・仕事の配り方 placement・外部の GPU runpod・クラウドの AI cloud・モデルの共有 modelshare
 │   ├─ 鍵・守り・費用        守りと費用 guard・API キー keys
 │   └─ ニュースと Noesis     /settings/news
 └─ この PC
@@ -40,7 +40,8 @@ Settings（1100px〜 は、選んでいないとき「今の様子」）
 ```
 
 - **自動の予定**（新しい面）: 決まった時刻に動くもの・止まるもの（自動の更新・まとめ・お休み）を 1 日の帯で見て、そこで変える。前は通知・ニュース・機能・更新に分かれていた。行ごとの権限は前と同じ。
-- **前の URL**: `/settings/compute` → この PC（models）、`/settings/placement` → 入り切り（aitasks）。4 章の表の URL も今までどおり開く。
+- **前の URL**: `/settings/compute` → この PC（models）、`/settings/placement` は 2026-12-28 から「仕事の配り方」（その前は入り切りへ渡していた）。4 章の表の URL も今までどおり開く。
+- **仕事の配り方**（2026-12-28。約束は `docs/distributed-work.md`）: どの機械で動かすかを変える所は、この面だけ。上に機械の様子と任せられること、下に種類ごとの行（AI・Add-on・AI チーム・試験と確認・コマンド）。作業ごとの AI の割り当てと、ほかの機械の Add-on を借りる手順は、ここの行から開く。入り切りの「動かす機械」と拡張機能の行には、今の値とここへの行き先だけを出す。
 - **PC の姿**（入口「今の様子」・右の目次・入り切りの表）は `docs/design-lux-desktop.md` の 4.4。携帯は横の札のまま。
 - **採らなかった案**: 機能ごと（ニュース・資料・開発）に大分類を立てる案は、GPU や鍵のように複数の機能にまたがる物の置き場が決まらない。全部を 1 枚に並べて検索だけで探す案は、名前を知らない人が探せない。
 

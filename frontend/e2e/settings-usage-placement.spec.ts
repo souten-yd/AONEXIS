@@ -3,12 +3,12 @@ import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 import { presetExpert } from "./support/expert";
 
-/** 設定 › AI の使い方 ›「入り切り」の「動かす機械」（2026-12-21 の用途ごとの割り当て。12-26 に入・切と 1 枚にした）。
+/** 設定 › AI を動かす場所 ›「仕事の配り方」の AI の行から開く、作業ごとの「動かす機械」（2026-12-21 の用途ごとの割り当て。12-28 に「仕事の配り方」へ移した）。
  *  目的: (1) ふだんは主な用途ごとの選択だけが出て、機械の状態は「別の機械」の面にある (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる）
  *        (3) 前の URL（/settings/placement）で開ける (4) PC 幅と 320px で横にはみ出さない
  *  評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。
  *  対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx,
- *        file:frontend/src/features/settings/UsageRows.tsx
+ *        file:frontend/src/features/settings/WorkPlacementSettings.tsx
  *  根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
 
 const shotDir = process.env.USAGE_SHOT_DIR ?? "";
@@ -37,6 +37,16 @@ const listing = {
   lasts: ["auto", "local", "wait", "refuse"],
 };
 
+const placement = { machines: [], kinds: [{ kind: "llm", modes: ["auto", "fixed"], label: "AI のモデル", setting: { mode: "auto", machines: [] }, now: { machines: [], why: "" }, choices: [] }] };
+/** 「仕事の配り方」を開き、AI の行の「作業ごとに変える」を広げる。 */
+async function openUsages(page: Page) {
+  await page.route("**/api/v1/placement", (route) => route.fulfill({ json: placement }));
+  await page.goto("/settings/placement");
+  const card = page.getByTestId("usage-placement");
+  await card.getByRole("button", { name: /^作業ごとに変える/ }).click();
+  return card;
+}
+
 for (const [label, width] of [["pc", 1280], ["320", 320]] as const) {
   test(`用途ごとの割り当て: 簡易の選択・順番と条件の編集・機械の状態（${label}）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
@@ -48,9 +58,7 @@ for (const [label, width] of [["pc", 1280], ["320", 320]] as const) {
       if (route.request().method() === "PUT") { saved.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); }
       return route.fulfill({ json: listing });
     });
-    await page.goto("/settings/placement");
-    const card = page.getByTestId("ai-tasks");
-    await expect(card).toBeVisible();
+    const card = await openUsages(page);
     await expect(card.locator("[data-usage-row='research'] select").first()).toHaveValue("prefer:game");
     await expect(card.locator("[data-usage-row='subagent']")).toBeVisible();
     // 順番と条件を開いて編集する
@@ -80,8 +88,8 @@ test("用途ごとの割り当て: ふだん（エキスパートでない）は
   await presetExpert(page, false);
   await establishSession(page, context);
   await page.route("**/api/v1/models/usage-placement**", (route) => route.fulfill({ json: listing }));
-  await page.goto("/settings/placement");
-  await expect(page.getByTestId("ai-tasks")).toBeVisible();
+  const card = await openUsages(page);
+  await expect(card.locator("[data-usage-row='assistant']")).toBeVisible();
   await expect(page.locator("[data-usage-row='workflow']")).toHaveCount(0);
   await expect(page.locator("[data-chain-toggle]")).toHaveCount(0);
   expect(await overflow(page)).toBeLessThanOrEqual(1);
