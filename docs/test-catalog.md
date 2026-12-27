@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 563 ファイル、6855 テスト（目的の未記入 7 ファイル）
-- E2E: 253 spec、703 テスト
+- backend: 568 ファイル、6899 テスト（目的の未記入 7 ファイル）
+- E2E: 254 spec、705 テスト
 
 ## backend（backend/tests）
 
@@ -8636,6 +8636,75 @@
 - `test_every_snapshot_is_well_formed`
 - `test_no_snapshot_allows_ai_by_default`
 
+### backend/tests/test_standby_copy.py
+
+目的: 目的: 控えへの写し（standby/snapshot.py が作り、standby/incoming.py が受ける）が、中身を 1 バイトも違えず、変わった分だけを送り、途中で切れても続きから進むこと。 評価: 2 回目は変わった塊だけを頼む。同じファイルは前の世代と同じ実体を指す。止まった後は残りだけを頼む。書き込み中の SQLite も一貫した写しになる。写している間に変わったファイルは作り直す。 壊れた塊・壊れた DB・一覧に無い道は受けない。全部を確かめるまで「使える写し」にならない。残すのは 2 世代。 対象: feature:standby, file:backend/app/standby/snapshot.py, file:backend/app/standby/incoming.py 根拠: 2026-12-28 の依頼「途中で切れても続きから。全部の SHA-256 と quick_check が合ってから使える写しにする。2 世代残す」。docs/design-standby.md。
+
+- `test_first_copy_is_exact_and_the_next_sends_only_changes` — 初めは全部、2 回目は変わった塊だけ。変わらないファイルは前の世代と同じ実体。3 回目で一番古い世代が消える。
+- `test_unchanged_databases_are_not_copied_again` — 変わっていない DB は、写しも作らない（毎回 GB 単位を書かない）。頼まれたときだけ作る。
+- `test_an_interrupted_copy_continues_from_what_arrived` — 受ける側が落ちても、届いた塊は残り、次は残りだけを頼む。途中の写しは「使える写し」に出ない。
+- `test_blocks_already_on_this_machine_are_used` — 同じ道の同じ中身がこの機械にあれば、頼まない（戻すとき、司令塔の元の中身を使う）。
+- `test_a_file_that_changes_while_sending_is_copied_aside` — 書き込みが続くファイルは、目録と違うことに気づいて作り直し、次は手元へ写した物を送る。
+- `test_a_database_being_written_gives_a_consistent_copy` — 書きかけ（-wal）のある DB も、確定した所までの一貫した写しになる。
+- `test_broken_contents_never_become_a_usable_copy` — 壊れた塊は受けない。届いた後で壊れたファイル・壊れた DB は、確かめで見つけて使わない。
+- `test_a_manifest_outside_the_rules_is_refused` — 目録の形が違う・写す物の一覧に無い道は、置く前に断る。
+- `test_a_cut_manifest_is_refused` — 途中で切れた目録は、足りないと分かって断る（ファイルが消えたのと取り違えない）。
+- `test_a_full_disk_stops_before_writing` — 空きが足りなければ、送る前に理由を出す。前の写しは残る。
+- `test_names_that_differ_only_in_case_keep_one` — 大文字と小文字を区別しないディスク（Mac）では、片方だけを置き、写せなかった数に数える。
+- `test_time_of_receipt_decides_the_newest` — 同じ秒に 2 つ届いても、後から届いた方を新しい写しとして使う。
+
+### backend/tests/test_standby_leftover.py
+
+目的: 目的: 入れ替えで退けた古い DB から、写せていなかった会話だけを見つけ、選んだ物を、いまの会話を変えずに取り込むこと（standby/leftover.py）。 評価: 写した後に作った会話（new）と、足した発言のある会話（more）だけが出る。写せていた物・ほかの利用者の物は出ない。取り込むと new は同じ番号、more は別の会話になり、秘密の印・添付・文献が付いてくる。 2 回取り込んでも増えない。途中だった発言は「中断」になる。 対象: feature:standby, file:backend/app/standby/leftover.py 根拠: 2026-12-28 の依頼「取り残された会話の一覧と取り込み」。docs/design-standby.md の「戻す」。
+
+- `test_only_what_was_left_behind_is_listed_and_taken` — 一覧 → 選ぶ → 取り込む。いまの会話は変わらず、もう一度押しても増えない。
+- `test_unknown_or_removed_data_is_refused` — 外の道や、もう無いデータの名前は断る。消すと一覧からも無くなる。
+
+### backend/tests/test_standby_manifest.py
+
+目的: 目的: 控えへ写す物・写さない物の一覧（standby/manifest.py）に、data の下へ書くコードの全部が載っていること。載っていない物は、交代したとき黙って失われる。 評価: 本体のコードから data_dir() / "…" の道を全部集め、一覧に無い道が 1 つも無い。守る物（鍵・つないだ機械・Add-on の記録）は写さない側にある。相手から届いた道で外へ出られない。作り直せる物は送らない。 対象: feature:standby, file:backend/app/standby/manifest.py 根拠: 2026-12-28 利用者「推論PCはAoNexisのミラーとして稼働させて、主要機能をMACの代わりに代替できるようにしたい」。docs/design-standby.md。
+
+- `test_every_place_under_data_has_a_rule` — data の下に新しい物を足したら、写すか写さないかを manifest.py に書くまで、この試験が落ちる。
+- `test_rules_choose_the_right_side` — 鍵・許可・つないだ機械・Add-on の記録は機械ごと。会話・知識・Project Lab は写す。
+- `test_paths_from_the_other_machine_stay_inside` — 相手が送ってきた道は、写す物の行に当たり、外へ出ない物だけを受ける。
+- `test_sources_skip_links_and_rebuilt_folders` — リンクの先・作り直せるフォルダ・途中のファイルは送らない。-wal は本体の写しに含まれるので並べない。
+
+### backend/tests/test_standby_roles.py
+
+目的: 目的: 控えにする許可・役・止める物・予定（standby/peer.py・role.py・link.py・router.py）が、決めた相手にだけ、決めた時にだけ働くこと。控えを決めていない人の動きは何も変わらないこと。 評価: 設定が無ければ表のままで、何も止まらず、記録のファイルも作らない。許可が無い・取り消した・許可した人が管理者でなくなった相手は断る。鍵は 1 回だけ受け取り、応答・監査に出ない。 控えの間は表だけの仕事が止まり、戻ると始まる。書き込み止めは、ログインと相手の口を通し、期限で解ける。途中で解けた引き渡しは断る。写す時刻・間隔・眠らせる前の決まりを守る。平文の道へは送らない。 対象: feature:standby, file:backend/app/standby/peer.py, file:backend/app/standby/role.py, file:backend/app/standby/link.py, file:backend/app/standby/router.py, file:backend/app/security/permits.py 根拠: 2026-12-28 の依頼「既定は今までどおり active で、設定しなければ何も変わらない事（これが一番大事）」。docs/design-standby.md。
+
+- `test_without_a_standby_nothing_changes` — 控えを決めていない機械: 表のまま・書き込みを断らない・眠らせる判断に足さない・画面を開いても記録を作らない。
+- `test_only_active_runs_as_before_when_not_configured` — 包んだ常駐の仕事は、すぐ始まり、終わりと例外をそのまま返し、止めると止まる。
+- `test_work_stops_while_standby_and_starts_again` — 控えになると表だけの仕事が止まり、表に戻ると始めから動く。起動の直後は、相手の役を聞き終わるまで待つ。
+- `test_writes_are_refused_only_while_returning` — 戻している間だけ書き込みを断る。読むこと・ログイン・相手の口は通す。期限が来れば、自分で解く。
+- `test_rows_of_another_machine_are_not_run` — よその機械の DB を引き継いだ間は、登録したアプリと端末の予約（番号がこの機械の物ではない）を動かさない。
+- `test_permission_is_asked_compared_and_given` — 頼む → 同じ 6 桁 → 許可 → 控えになる。許可の前は何も渡さない。
+- `test_revoked_or_ownerless_permission_is_refused` — 取り消した・許可した人が管理者でなくなった相手は、すぐ断る。やめると表に戻り、預かった鍵と写しは消える。
+- `test_a_second_commander_replaces_the_first` — 相手は 1 台だけ。新しく許可すると、前の相手の許可は消える。
+- `test_permission_screens_need_a_manager` — 画面の口は、管理者でなければ使えない。上の知らせは、ログインした人に見せる。
+- `test_the_key_is_taken_once_and_never_shown` — 鍵は 1 回だけ・0600。応答・監査・ログ・断りの文に中身が出ない。交代まで、この機械の鍵は変わらない。
+- `test_copies_are_taken_only_as_a_standby_of_the_same_version` — 版が違う・鍵をまだ受け取っていない・表になっている間は、理由を返して受けない。
+- `test_hand_over_needs_the_same_unbroken_freeze` — 表を渡すのは、書き込みを止めたままのときだけ。途中で解けていたら（書き込みがあり得る）断る。epoch の小さい相手には渡さない。
+- `test_after_handing_over_it_can_lead_again_with_its_own_data` — 渡した直後に司令塔がまた止まったら、古い写しではなく、いまのデータのまま表に戻れる。新しい写しが来た後は、写しを使う。
+- `test_the_leading_standby_is_not_put_to_sleep` — 代わりに表になっている間と、写しを受けている間は、眠らせない理由を返す。控えのときは返さない。
+- `test_plain_routes_are_refused` — 証明書のピン留めも VPN も無い道へは、頼みも鍵も写しも送らない。
+- `test_schedule_follows_the_rules` — 間隔・仕事の終わり・決めた時刻。寝ている機械を起こすのは、決めた時刻だけ。続けて失敗しない。
+- `test_before_sleep_copies_once_and_then_lets_it_sleep` — 眠らせる前に 1 回だけ写し始める。写せなくても、次は眠らせる。切っていれば何もしない。
+- `test_the_commander_waits_for_the_standby_at_startup` — 控えがいる司令塔は、起動の直後、相手の役を聞き終わるまで表だけの仕事を始めない。聞けなければ、時間で始める。
+- `test_settings_reject_wrong_times` — 時刻と間隔は、形の合う物だけを受ける。書かなかった項目は変えない。
+
+### backend/tests/test_standby_swap.py
+
+目的: 目的: 交代・戻すの入れ替え（standby/swap.py）が、どこで止まっても、次の起動で「元のまま」か「全部入れ替わった」のどちらか 1 つに決まること。 評価: 支度の途中・名前の変更の 1 つ 1 つ・初めての起動の途中・元へ戻す途中の全部で止め、起動し直した後の中身を、元か新しい方と 1 バイトずつ比べる。書きかけ（-wal）を失わない。 鍵は次の鍵へ替わり、前の鍵で封じた機械ごとの設定も開ける。作り直せるフォルダは新しい Project Lab へ引き継ぐ。 対象: feature:standby, file:backend/app/standby/swap.py, file:backend/app/security/crypto.py 根拠: 2026-12-28 の依頼「どの手順の間で落ちても、起動時に元へ戻るか先へ進むかが 1 通りに決まる事」。docs/design-standby.md の「交代」。
+
+- `test_swap_puts_the_copy_in_place_and_keeps_the_old_data` — 最後まで進めば写しの中身になり、元の物は残り、機械ごとの物は変わらない。
+- `test_unarmed_preparation_is_thrown_away` — 押し切る前に止まったら、起動し直しても元のまま。支度の残りは消える。
+- `test_every_stop_while_placing_goes_forward` — 置いている途中のどこで止まっても、起動し直せば全部が入れ替わる。
+- `test_every_stop_while_returning_goes_back` — 初めての起動が終わる前に止まったら元へ戻る。戻す途中のどこで止まっても、元の中身と 1 バイトも違わない。
+- `test_a_failure_to_move_returns_to_the_old_data` — ファイルを動かせない（空きが無い・権限）ときは、その場で元へ戻して起動する。
+- `test_a_broken_copy_is_refused_before_anything_moves` — 写しが壊れている・鍵が合わないときは、いまのデータに触る前に断る。
+- `test_many_stops_in_a_row_still_return_to_the_old_data` — 置いている途中で 2 回落ち、初めての起動でも落ちたとき。書きかけ（-wal）が残っていても、元の中身へ戻る。
+
 ### backend/tests/test_strata_catalog.py
 
 目的: Strata の目録が 1 か所に集約され、画面・API・登録のすべてが同じ値を見ることを守る。 確かめること: 全系列に量子化がある・id が重ならない・未知の系列を Pydantic が弾く・ NVIDIA 限定の行を NVIDIA の無い PC で出さない・「載るか」の計算・API の形（同期 endpoint）。 根拠: 2026-11-26 の指示書 M1。以前は目録が gateway・router・model_names・frontend に 二重・三重にあり、0.2.22 の全系列を登録画面に出せなかった。AGENTS.md「テストは目的と根拠を 書いてから足す」の決まりで、足す前に `./deck.sh test-catalog` で同じ観点を探した。
@@ -11291,6 +11360,13 @@
 
 - 機能と拡張: 検索と収集（${width}px）
 
+### frontend/e2e/settings-standby.spec.ts
+
+目的: Settings →「別の機械」→「控えと交代」: 控えの側（番号を見くらべて許可 → 写しが届く → 表にする前の確かめ → やめる）と、司令塔の側（写した時刻・決まり・戻す・取り残された会話）。 根拠: 2026-12-28 利用者「推論PCはAoNexisのミラーとして稼働させて、主要機能をMACの代わりに代替できるようにしたい」。docs/design-standby.md。 控えの側は本物の口で試す（司令塔の役はこの試験が務める）。司令塔の側は 2 台要るので、口の答えを作って画面だけを見る。2 台の通しは lend-test/standby.py が見る。 */
+
+- Settings: 控えになる・表にする（${width}px）
+- Settings: 司令塔の側の控えと交代（${width}px）
+
 ### frontend/e2e/settings-usage-placement.spec.ts
 
 目的: 設定 › AI の使い方 ›「入り切り」の「動かす機械」（2026-12-21 の用途ごとの割り当て。12-26 に入・切と 1 枚にした）。 目的: (1) ふだんは主な用途ごとの選択だけが出て、機械の状態は「別の機械」の面にある (2) エキスパートで順番・条件・最後の手段を編集して保存できる（保存の本文を確かめる） (3) 前の URL（/settings/placement）で開ける (4) PC 幅と 320px で横にはみ出さない 評価: API（/models/usage-placement）を差し替えた状態を実画面で見る。USAGE_SHOT_DIR があれば写しを残す。 対象: route:/settings/placement, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/settings/UsageRows.tsx 根拠: docs/implementation-status.md「用途ごとの割り当て」。外部へは何も取りに行かない。 */
@@ -11650,7 +11726,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 816・試験 7558・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 試験ファイル 822・試験 7604・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 418）
 - 対象が消えた試験（統廃合の候補）: 297 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11955,13 +12031,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 24 |
+| `addons` | 35 | 25 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 15 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 5 |
 | `assistant` | 7 | 61 |
-| `auth-access` | 16 | 68 |
+| `auth-access` | 16 | 69 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
@@ -11973,7 +12049,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 136 |
+| `models` | 22 | 137 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 50 |
 | `opencode` | 3 | 36 |
@@ -11982,11 +12058,12 @@
 | `project-lab` | 6 | 23 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 119 |
-| `settings` | 2 | 24 |
+| `self-update` | 7 | 120 |
+| `settings` | 2 | 25 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
+| `standby` | 5 | 0 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |

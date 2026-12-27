@@ -6,6 +6,7 @@ import { useIsMac, useMeta } from "../api/hooks";
 import { useAuth, useMetrics, useToasts } from "../stores";
 import { useLiveStats } from "../lib/liveStats";
 import { LiveOffBanner } from "../components/LiveOffBanner";
+import { StandbyBanner } from "../features/standby/StandbyBanner";
 import { useMetricsStream } from "../hooks/useMetricsStream";
 import { useNavSwipe } from "../hooks/useNavSwipe";
 import { useKeyboardViewportFit } from "../hooks/useKeyboardViewportFit";
@@ -319,6 +320,7 @@ export default function AppLayout() {
         )}
 
         <LiveOffBanner />
+        <StandbyBanner />
 
         {/* overflow-x-hidden: リロード直後等に幅超過要素があってもページ全体を横に広げない */}
         {/* 下端の Safe Area（ホームバー）に中身が潜らないよう余白を取る。AI アシスタントは

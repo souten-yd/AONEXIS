@@ -17,7 +17,6 @@ import logging
 import mimetypes
 import os
 import re
-import secrets
 import shutil
 import threading
 import time
@@ -37,12 +36,11 @@ from app.addons.schema import CONTRIBUTION_ID_PATTERN, PLUGIN_ID_PATTERN
 from app.jobs import service as jobs
 from app.jsonfile import write_json
 from app.security import keystore
+from app.security.permits import PENDING_SECONDS, Permits, TooMany, manager
 
 logger = logging.getLogger("control_deck.addon_lending")
 
 TERMINAL = ("succeeded", "failed", "canceled")
-PENDING_SECONDS = 10 * 60
-MAX_PENDING = 5
 CHUNK_LIMIT = 4 * 1024 * 1024
 UPLOAD_TOTAL_LIMIT = 8 * 1024 ** 3
 UPLOAD_COUNT_LIMIT = 200
@@ -58,7 +56,6 @@ _GRANT = re.compile(r"grant:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 _ASSET = re.compile(r"asset_[A-Za-z0-9._:-]{1,128}")
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*")
 
-_LOCK = threading.RLock()
 _runs: dict[str, dict[str, Any]] = {}                     # 貸し出しの記録。書くときは必ず run.json へも書く
 _runs_root: Path | None = None
 _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job の一覧から先に消えても、答えを受け取り終えるまで持つ
@@ -140,14 +137,10 @@ def _audit(action: str, *, borrower: str, addon: str = "", result: str = "succes
 
 
 # ---------------------------------------------------------------- 借り手と許可
-def _borrowers() -> list[dict[str, Any]]:
-    rows = keystore.read_json(grants.lending_root() / "borrowers.json").get("borrowers") or []
-    oldest = time.time() - PENDING_SECONDS
-    return [row for row in rows if row["state"] == "approved" or row["created_at"] > oldest]
-
-
-def _save_borrowers(rows: list[dict[str, Any]]) -> None:
-    write_json(grants.lending_root() / "borrowers.json", {"borrowers": rows}, indent=None)
+_permits = Permits(lambda: grants.lending_root() / "borrowers.json")
+_LOCK = _permits.lock
+_borrowers = _permits.rows
+_save_borrowers = _permits.save
 
 
 def _borrower(rows: list[dict[str, Any]], borrower_id: str) -> dict[str, Any]:
@@ -159,40 +152,23 @@ def _borrower(rows: list[dict[str, Any]], borrower_id: str) -> dict[str, Any]:
 
 def ask(name: str, instance_id: str) -> dict[str, Any]:
     """借りたいという頼みを待ちの行にする。秘密の値を返すのはここだけ。"""
-    secret = secrets.token_urlsafe(32)
-    with _LOCK:
-        rows = [row for row in _borrowers() if row["state"] == "approved" or row["instance_id"] != instance_id]
-        codes = {row["code"] for row in rows if row["state"] == "pending"}
-        if len(codes) >= MAX_PENDING:
-            raise LendError(429, "too_many_pending", "許可を待っている頼みが多すぎます。貸す側の画面で片づけてください")
-        while (code := f"{secrets.randbelow(10 ** 6):06d}") in codes:
-            pass
-        row = {"id": uuid.uuid4().hex, "name": name, "instance_id": instance_id, "code": code, "state": "pending",
-               "secret_hash": hashlib.sha256(secret.encode()).hexdigest(), "created_at": time.time(),
-               "addons": [], "teams": False}
-        _save_borrowers([*rows, row])
+    try:
+        row, secret = _permits.ask(name, instance_id, addons=[], teams=False)
+    except TooMany:
+        raise LendError(429, "too_many_pending", "許可を待っている頼みが多すぎます。貸す側の画面で片づけてください") from None
     _audit("addon.lend.request", borrower=row["id"], name=name)
     from app.alerts.events import notify_event
 
     notify_event("node_alert", title="ほかの機械から、借りたいという頼みが届きました", body=f"{name}。番号を見くらべて許可してください",
                  url="/settings/nodes", tag="addon-lend-request", permission="settings.manage", cooldown=60)
-    return {"borrower_id": row["id"], "secret": secret, "code": code, "state": "pending", "expires_in": PENDING_SECONDS}
+    return {"borrower_id": row["id"], "secret": secret, "code": row["code"], "state": "pending", "expires_in": PENDING_SECONDS}
 
 
 def _who(secret: str) -> dict[str, Any]:
-    digest = hashlib.sha256(secret.encode()).hexdigest()
-    found = None
-    with _LOCK:
-        rows = _borrowers()
-        for row in rows:
-            if secrets.compare_digest(row["secret_hash"], digest):
-                found = row
-        if not secret or found is None:
-            raise LendError(403, "lend_not_approved", "この機械への貸し出しは許可されていません")
-        if found["state"] == "approved" and time.time() - (found.get("last_used_at") or 0) > 60:
-            found["last_used_at"] = time.time()
-            _save_borrowers(rows)
-    return found
+    row = _permits.who(secret)
+    if row is None:
+        raise LendError(403, "lend_not_approved", "この機械への貸し出しは許可されていません")
+    return row
 
 
 def me(secret: str) -> dict[str, Any]:
@@ -204,14 +180,8 @@ def me(secret: str) -> dict[str, Any]:
 
 def _owner(row: dict[str, Any]) -> tuple[int, set[str]]:
     """許可した管理者の、いまの権限。無効になった・管理者でなくなったら貸さない。"""
-    from app.database import SessionLocal
-    from app.models import User
-    from app.security.deps import user_permissions
-
-    with SessionLocal() as db:
-        user = db.get(User, row["approved_by"])
-        permissions = user_permissions(user) if user is not None and user.is_active else set()
-    if "settings.manage" not in permissions:
+    permissions = manager(row["approved_by"])
+    if not permissions:
         raise LendError(403, "lend_owner_unavailable", "許可した管理者が無効になったため、貸し出しを止めています")
     return row["approved_by"], permissions
 
