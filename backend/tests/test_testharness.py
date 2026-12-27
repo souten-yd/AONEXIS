@@ -201,11 +201,14 @@ def test_sweep_keeps_live_run_alive_parent_and_non_test_shapes():
     assert not sweep.classify(make_proc("python -m pytest", cwd=gone, pid=4242), None, POLICY, own_pids=frozenset({4242})).kill
 
 
+ORPHAN = f"orphan-probe-{os.getpid()}"     # `-m pytest` の形にすると、並んで流れる別の試験ファイルの掃除（cli の run）が先に止める
+
+
 def _orphan(cwd: Path, tag: str) -> int:
-    """親を失った（systemd へ引き取られた）試験の形のプロセスを作る。"""
+    """親を失った（systemd へ引き取られた）、この試験だけが知る形のプロセスを作る。"""
     launcher = textwrap.dedent(f'''
         import subprocess, sys
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "-m", "pytest", "{tag}"], cwd={str(cwd)!r},
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "{ORPHAN}", "{tag}"], cwd={str(cwd)!r},
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(p.pid)
     ''')
@@ -227,7 +230,7 @@ def test_sweep_kills_real_orphan_whose_workdir_vanished_and_keeps_the_one_with_a
             pytest.skip("孤児が systemd に引き取られない環境")
         shutil.rmtree(gone)
         store = Store(tmp_path / "store")
-        isolated = config.Policy(scope_prefix="thunit-orph-", tmp_prefix=POLICY.tmp_prefix, env_path_keys=POLICY.env_path_keys, shapes=POLICY.shapes,
+        isolated = config.Policy(scope_prefix="thunit-orph-", tmp_prefix=POLICY.tmp_prefix, env_path_keys=POLICY.env_path_keys, shapes=({"name": "probe", "match": ORPHAN},),
                                  protect=tuple(p for p in POLICY.protect if p not in Path(sys.executable).parts))      # 本番の venv を借りて流しても成り立つように
         result = sweep.sweep(store, isolated, grace=2, base_tmp=tmp_path / "none", only_pids=frozenset({victim, bystander}), log=lambda _l: None)
         assert [e.pid for e in result.entries] == [victim]

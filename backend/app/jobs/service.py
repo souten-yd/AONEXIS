@@ -127,6 +127,8 @@ class Job:
     # 自動更新の安全網だけが使う（chat.completion が登録する。生きている間だけ・DB へは出さない）
     stall_probe: Any = field(default=None, repr=False)
     stall_interrupt: Any = field(default=None, repr=False)
+    # DB の行への書き込みを1つずつにする（別々の thread で重なると、先に写した古い状態が後から届く）
+    db_lock: threading.Lock = field(default_factory=threading.Lock, repr=False)
     changed: asyncio.Event = field(default_factory=asyncio.Event, repr=False)
 
     def last_activity_at(self) -> float:
@@ -318,6 +320,12 @@ async def _flush_resource_progress(job: Job, delay: float) -> None:
 
 
 def _db_write(job: Job, finished: bool = False) -> None:
+    """Job の今の状態を行へ書く。同じ Job の書き込みは順番に流すので、最後に終わる物が必ず最新の状態を書く。"""
+    with job.db_lock:
+        _write_row(job, finished)
+
+
+def _write_row(job: Job, finished: bool) -> None:
     if finished:
         # Job に閉じた預かり物（Add-on が預けた音声など）を、Job の終わりで消す
         from app.addon_runtime import grants as _runtime_grants
