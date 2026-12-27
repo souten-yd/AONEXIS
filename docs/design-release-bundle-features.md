@@ -122,6 +122,16 @@ version selection signal; a failed provision never changes `current`.
 
 ## Removal and ownership
 
+### Services run outside the Host
+
+An Add-on that runs as its own service and is only registered with the Add-on
+registry has no `current` directory. The Feature list reports it as installed
+(`managed: false`, `outside: <addon id>`) from the registry record and its last
+health observation. Install, enable, disable, update and uninstall are refused
+there, because they would place a second copy on the same port or drop the
+owner's registration; the Extensions screen manages it. A broken `current` link
+still belongs to the Host and can be repaired by reinstalling.
+
 ### Boot restoration
 
 The Host restores installed, enabled release-bundle services once during startup,
