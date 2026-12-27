@@ -319,7 +319,8 @@ _thread = 0
 def hold_loop() -> None:
     """起動のとき、backend のループを覚える。配る仕組みは機械の様子の覚えとその鍵をこのループの上で持つので、別のループでは動かせない。"""
     global _loop, _thread
-    _loop, _thread = asyncio.get_running_loop(), threading.get_ident()
+    if _loop is None or not _loop.is_running():               # 試験は 2 つ目の画面を中で起こして閉じる。先に動いているほうを覚えたままにする
+        _loop, _thread = asyncio.get_running_loop(), threading.get_ident()
 
 
 def on_loop(work: Coroutine[Any, Any, T]) -> T:

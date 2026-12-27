@@ -104,6 +104,22 @@ def away(tmp_path, monkeypatch):
     store.put("check", Setting())
 
 
+def test_a_second_start_inside_does_not_take_the_loop_away(client):
+    """評価: 動いている backend の中で別の起動が始まって終わっても、スレッドからの頼みは、動いているループへ届く。
+    根拠: 2026-12-28 後から閉じたほうを覚えていて、配った仕事が「取り消し」になった（組を分けて流したときだけ落ちた）。"""
+    from fastapi.testclient import TestClient
+
+    from app.main import app
+
+    async def where():
+        return asyncio.get_running_loop()
+
+    before = uses.on_loop(where())
+    with TestClient(app):
+        pass
+    assert before.is_running() and uses.on_loop(where()) is before
+
+
 HERE = "sh -c 'echo x >> ran.txt'"          # 手元で動いたら跡が残る
 
 

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7066 テスト（目的の未記入 7 ファイル）
+- backend: 580 ファイル、7067 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -9756,6 +9756,7 @@
 
 目的: 機械へ配る仕組みの使う所: Nexarch の確認・会話とリーダーの道具・ワークフローのノード（配る本体は偽物）。 目的: 確認のコマンドは、配り方がほかの機械を選んだときだけそこで動き、それ以外は今までどおりであること（合否・誤りの分け方・残りを流さない決まりを変えない）。 道具とノードは、許可のある人の作業場所だけで動き、答えに機械の名前・終わった数・落ちた物の出力が入ること。 評価: 配る本体（work.run.run）を、コマンドの文字で答えを決める偽物に替え、頼んだ中身と、返った行・状態・Job・監査を見る。手元の確認は本物の小さなコマンドで、動いた跡のファイルを見る。 対象: feature:distributed-work, file:backend/app/work/uses.py, file:backend/app/addons/work_tools.py, file:backend/app/commander/team_checks.py, file:backend/app/commander/leader_mcp.py, file:backend/app/workflows/nodes.py 根拠: docs/distributed-work.md の「入口」。2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。同じ観点の試験は無い（./deck.sh test-catalog で確認）。
 
+- `test_a_second_start_inside_does_not_take_the_loop_away` — 評価: 動いている backend の中で別の起動が始まって終わっても、スレッドからの頼みは、動いているループへ届く。
 - `test_checks_stay_here_as_before_unless_the_placement_picks_another_machine` — 目的: 配らない場面では、確認が今までどおりこの機械で順に動き、落ちたら残りを流さないこと。
 - `test_checks_run_on_the_chosen_machine_and_keep_the_shape_of_the_result` — 目的: ほかの機械で動いた確認が、手元で動いたときと同じ形（コマンド・場所・終了コード・秒・出力の終わり）に機械の名前を足して返ること。
 - `test_a_failure_that_smells_of_the_other_machine_is_confirmed_here_unless_the_machine_is_fixed` — 目的: 相手の機械に部品や道具が無いだけの失敗を、コードの不合格にしないこと。機械を決めてあるときは、黙ってこの機械で動かさないこと。
@@ -11989,7 +11990,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7792・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 837・試験 7793・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
