@@ -8,9 +8,12 @@ import { establishSession, hasSession } from "./support/session";
 const phases = [
   { phase: "loading", detail: "モデルを起動中", expect: "モデルを起動中" },
   { phase: "queued", detail: "順番待ち（maya-glm-m の起動の終わりを待っています）", expect: "maya-glm-m の起動の終わりを待っています" },
+  { phase: "queued", detail: "メモリーの空きを待っています（空き 約 11 GiB・必要 15.5 GiB）", expect: "メモリーの空きを待っています（空き 約 11 GiB" },
   { phase: "loading", detail: "推論 PC を起こしています（約 40 秒）", expect: "推論 PC を起こしています" },
   { phase: "waiting", detail: "推論 PC の応答を待っています", expect: "推論 PC の応答を待っています" },
   { phase: "prefill", detail: "読み込み中（プリフィル）", expect: "読み込み中（プリフィル）" },
+  // 2026-12-28 Mac の予行: メモリー不足のとき「再試行待ち」としか出ず、理由が分からなかった
+  { phase: "retry", detail: "メモリーが足りません（空き 11.0 GiB・必要 15.5 GiB）。ほかのアプリを閉じるか、動いているモデルを止めてください（再試行を待っています）", expect: "メモリーが足りません（空き 11.0 GiB・必要 15.5 GiB）" },
 ];
 
 for (const width of [320, 1280]) {

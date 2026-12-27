@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
-from app.models_mgmt import llm_trace
+from app.models_mgmt import llm_trace, vram_gate
 
 logger = logging.getLogger("control_deck.llm_admission")
 
@@ -83,7 +83,7 @@ async def admit(
                     logger.warning("モデルの起動に失敗したため 503 を返します: model=%s", alias)
                     raise (ready_error() if ready_error is not None else HTTPException(
                         status_code=503,
-                        detail=f"モデル {alias} の起動に失敗しました",
+                        detail=vram_gate.why(alias, f"モデル {alias} の起動に失敗しました"),
                         headers={"Retry-After": "5"},
                     ))
             except (Exception, asyncio.CancelledError):
@@ -187,7 +187,7 @@ async def internal(base_url: str, *, pre_admitted: bool = False) -> AsyncIterato
     try:
         admission = await admit(
             alias, _Detached(), loaded=loaded, wait_limit=float(policy.internal_admission_max_wait_sec),
-            ready_error=lambda: RuntimeProviderError(f"モデル {alias} の起動に失敗しました"))
+            ready_error=lambda: RuntimeProviderError(vram_gate.why(alias, f"モデル {alias} の起動に失敗しました")))
     except TimeoutError:
         llm_trace.count_admit("refused")
         raise RuntimeProviderError(

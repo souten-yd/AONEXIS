@@ -478,7 +478,7 @@ class _Run:
             report.seconds = time.monotonic() - self.began
         if self.job is not None:
             done, names = sum(row.done for row in report.rows), "・".join(place["name"] for place in report.machines.values() if place["state"] != "lost")
-            said = next((f"{place['name']}: {place['said']}" for place in report.machines.values() if place["state"] == "opening" and place["said"]), "")
+            said = next((f"{place['name']}: {place['said']}" for place in report.machines.values() if not report.ended and place["state"] == "opening" and place["said"]), "")
             self.job.set_progress(said or f"{names} で動かしています", done, len(report.rows))
         if self.on_change is not None:
             self.on_change(report)

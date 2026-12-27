@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.config import data_dir
-from app.models_mgmt import content_guard, llm_trace, weights
+from app.models_mgmt import content_guard, llm_trace, vram_gate, weights
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -823,7 +823,7 @@ def _announce_load_failed(alias: str) -> None:
         announce_weights_missing(alias, item)     # 重みが無いのは「起動の失敗」ではない
         return
 
-    notify_event("model_error", title="モデルを起動できませんでした", body=f"{alias} の読み込みに失敗しました",
+    notify_event("model_error", title="モデルを起動できませんでした", body=f"{alias}: " + vram_gate.why(alias, "読み込みに失敗しました"),
                  url="/models", tag=f"model-error-{alias}", permission="settings.manage", cooldown=600)
 
 
@@ -846,7 +846,7 @@ async def _swap_load(alias: str, request=None) -> None:
             await _release_gateway_lease(adapter, lease_id, renew)
     if not ready:
         _announce_load_failed(alias)
-        raise SwapLoadError("モデルの起動に失敗しました（起動の操作が通らなかったか、時間内に応答しませんでした）")
+        raise SwapLoadError(vram_gate.why(alias, "モデルの起動に失敗しました（起動の操作が通らなかったか、時間内に応答しませんでした）"))
 
 
 @router.get("/v1/models")
@@ -950,7 +950,7 @@ async def gateway_load_model(model: str, request: Request):
             if not ready:
                 logger.warning("モデルの起動に失敗したため 503 を返します（/load）: model=%s", alias)
                 _announce_load_failed(alias)
-                raise HTTPException(status_code=503, detail=f"モデル {alias} の起動に失敗しました",
+                raise HTTPException(status_code=503, detail=vram_gate.why(alias, f"モデル {alias} の起動に失敗しました"),
                                     headers={"Retry-After": "10"})
     finally:
         ticket.release()

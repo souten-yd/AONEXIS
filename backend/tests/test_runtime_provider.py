@@ -276,3 +276,27 @@ def test_managed_chat_tokenizer_is_guarded_before_post(monkeypatch, runtime, end
     assert len(sent) == int(scenario == "verified")
     if scenario != "port_changed":
         assert checked and set(checked) == {(base, model)}
+
+
+@pytest.mark.parametrize("kind", ["radiance", "mlx", "strata"])
+def test_a_model_that_could_not_start_says_the_recorded_reason(monkeypatch, kind):
+    """目的: 起動できなかったとき、書き留めた理由（メモリー不足と空きの量）を会話へ出す。書き留めが無ければ今までの文。
+    根拠: 2026-12-28 Mac の予行で、理由が記録だけに残り、会話には「未登録・未起動」としか出なかった。"""
+    from app.models_mgmt import mlx, radiance, strata_gateway, vram_gate
+
+    provider, module = {"radiance": (rp.RadianceRuntimeProvider, radiance), "mlx": (rp.MlxRuntimeProvider, mlx),
+                        "strata": (rp.StrataRuntimeProvider, strata_gateway)}[kind]
+
+    async def refuse(alias, **_kwargs):
+        return False
+
+    monkeypatch.setattr(rp.LlmRuntimeProvider, "_prepare", lambda self, request: _async_none())
+    monkeypatch.setattr(module, "list_instances", lambda: [{"alias": "q", "port": 8100}])
+    monkeypatch.setattr(module, "ensure_ready", refuse)
+    monkeypatch.setattr(vram_gate, "_problems", {})
+    request = rp.RuntimeChatRequest(base_url="http://127.0.0.1:8100/v1", model="q", messages=[])
+    with pytest.raises(rp.RuntimeProviderError, match="未登録・未起動"):
+        asyncio.run(provider()._prepare(request))
+    vram_gate.record_problem("q", "メモリーが足りません（空き 10.7 GiB・必要 15.5 GiB）")
+    with pytest.raises(rp.RuntimeProviderError, match="メモリーが足りません（空き 10.7 GiB"):
+        asyncio.run(provider()._prepare(request))

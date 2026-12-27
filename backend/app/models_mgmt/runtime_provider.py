@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from app.http_tls import shared_ssl_context
+from app.models_mgmt import vram_gate
 from app.models_mgmt.thinking import template_arguments_ok
 
 logger = logging.getLogger(__name__)
@@ -743,7 +744,8 @@ class LlamaCppRuntimeProvider(OpenAICompatibleRuntimeProvider):
         finally:
             model_turn.give_back(only_mine=True)
         if not ok:
-            raise RuntimeProviderError("llama.cppの自動起動またはモデル読み込みに失敗しました")
+            raise RuntimeProviderError(vram_gate.why(
+                str(target["alias"]) if target is not None else "", "llama.cppの自動起動またはモデル読み込みに失敗しました"))
         # KVプールの空きを待ってから投げる。
         # 共有KV(kv_unified)では総量が尽きると llama.cpp は待たずに 500 を返し、
         # しかも実行中の他リクエストごと巻き込んで失敗させる。先に空くのを待つ。
@@ -796,7 +798,8 @@ class StrataRuntimeProvider(OpenAICompatibleRuntimeProvider):
         if instance is None or not await strata_gateway.ensure_ready(
             str(instance["alias"]), timeout_seconds=420
         ):
-            raise RuntimeProviderError("Strataモデルが未登録・未起動、または読み込みに失敗しました")
+            raise RuntimeProviderError(vram_gate.why(
+                str((instance or {}).get("alias") or ""), "Strataモデルが未登録・未起動、または読み込みに失敗しました"))
 
     def _payload(self, request: RuntimeChatRequest, *, stream: bool) -> dict[str, Any]:
         payload = super()._payload(request, stream=stream)
@@ -876,7 +879,8 @@ class RadianceRuntimeProvider(OpenAICompatibleRuntimeProvider):
         instance = next(
             (item for item in await asyncio.to_thread(module.list_instances) if item["port"] == port), None)
         if instance is None or not await module.ensure_ready(str(instance["alias"])):
-            raise RuntimeProviderError(f"{self.label}モデルが未登録・未起動、または読み込みに失敗しました")
+            raise RuntimeProviderError(vram_gate.why(
+                str((instance or {}).get("alias") or ""), f"{self.label}モデルが未登録・未起動、または読み込みに失敗しました"))
         await _verify_managed_listener(request, port=port)
         kwargs = {"expected_port": port} if request.managed_chat else {}
         counted = await module.prompt_room(str(instance["alias"]), request.messages, **kwargs)

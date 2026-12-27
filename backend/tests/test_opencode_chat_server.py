@@ -792,6 +792,33 @@ def test_run_turn_waits_for_a_background_subagent_and_keeps_the_follow_up(monkey
     assert "background" in [s["phase"] for s in states] or any("裏のエージェント" in s["detail"] for s in states)
 
 
+@pytest.mark.parametrize("error,shown", [
+    ({"type": "api", "message": "モデル gemma を載せられませんでした: メモリーが足りません（空き 10.7 GiB・必要 15.5 GiB）\n詳細"},
+     "メモリーが足りません（空き 10.7 GiB・必要 15.5 GiB）（再試行を待っています）"),
+    ({"message": "Too Many Requests"}, "Too Many Requests（再試行を待っています）"),
+    ({"message": "  "}, "再試行を待っています"), (None, "再試行を待っています"), ("壊れた形", "再試行を待っています")])
+def test_a_retry_says_why(monkeypatch, tmp_path, error, shown):
+    """目的: OpenCode がやり直しを待つ間、その理由を待ちの行に出す。
+    根拠: 2026-12-28 Mac の予行で、メモリー不足のとき 5 分たっても「再試行待ち」としか分からなかった。"""
+    from app.integrations.opencode import chat_server
+
+    sid, states = "ses_parent", []
+    _fake_events(monkeypatch, [
+        {"type": "session.execution.started", "data": {"sessionID": sid}},
+        {"type": "session.retry.scheduled", "data": {"sessionID": sid, "attempt": 1, "at": 0, "error": error}},
+        {"type": "session.execution.succeeded", "data": {"sessionID": sid}}], [])
+
+    async def keep(state):
+        states.append(state)
+
+    async def noop(_):
+        return None
+
+    asyncio.run(chat_server.run_turn(_server(tmp_path), sid, "直して", on_text=noop, on_reasoning=noop, on_tool=noop,
+                                     on_permission=noop, on_status=keep))
+    assert [state["detail"] for state in states if state["phase"] == "retry"] == [shown]
+
+
 def _background_case(sequence_tail, monkeypatch, tmp_path, active=None):
     from app.integrations.opencode import chat_server
 

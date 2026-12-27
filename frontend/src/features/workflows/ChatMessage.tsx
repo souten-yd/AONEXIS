@@ -79,7 +79,7 @@ export function GenStatsBadge({ stats, busy }: {
   const done = stats.phase === "done" || !busy;
   // 答えが始まるまでは「どの機械で・何を待っているか」が要点なので、バックエンドの文言（推論 PC を起こしています・順番待ち（…））をそのまま出す。
   const label = done ? "完了" : stats.phase === "tool" && stats.detail ? `${stats.detail} を実行中`
-    : ["loading", "queued", "waiting", "prefill"].includes(stats.phase) && stats.detail ? stats.detail : PHASE_LABEL[stats.phase] ?? "生成中";
+    : ["loading", "queued", "waiting", "prefill", "retry"].includes(stats.phase) && stats.detail ? stats.detail : PHASE_LABEL[stats.phase] ?? "生成中";
   const dot = done ? "bg-zinc-400" : stats.phase === "thinking" ? "animate-pulse bg-violet-500"
     : ["loading", "queued", "waiting", "prefill", "retry"].includes(stats.phase) ? "animate-pulse bg-amber-500" : "animate-pulse bg-emerald-500";
   // コンテキストの使用量の分子。OpenCode は used_tokens（直近 step の入力＋その後の生成）を送る:
