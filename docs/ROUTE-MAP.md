@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 227 本、ノード: 59 個
+- ルート: 229 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1599 件: 合格 1598・既知の不合格 0・新しい不合格 1
+- 検査 1618 件: 合格 1617・既知の不合格 0・新しい不合格 1
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -19,13 +19,13 @@
 | `egress_internal_only` | 34 | 0 | 0 |
 | `egress_outside_map` | 0 | 0 | 1 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 603 | 0 | 0 |
+| `guard` | 611 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
-| `macos` | 58 | 0 | 0 |
+| `macos` | 59 | 0 | 0 |
 | `mcp_tool_exists` | 71 | 0 | 0 |
 | `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 758 | 0 | 0 |
+| `owner_exists` | 768 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -46,7 +46,7 @@
 
 ## 領域ごとのルート
 
-### 利用者・画面・API（33 本）
+### 利用者・画面・API（34 本）
 
 ```mermaid
 flowchart LR
@@ -95,6 +95,7 @@ flowchart LR
   frontend -->|"ui-placement (api)"| backend
   addons -->|"addon-delegation (api)"| addons
   inference_nodes -->|"addon-lending (gateway)"| addons
+  inference_nodes -->|"work-lend (gateway)"| backend
   frontend -->|"addon-lending-admin (api)"| addons
   workflows -->|"project-lab-cast-llm (api)"| ai_gateway
   test_harness -->|"dev-test-ledger-read (file)"| backend
@@ -132,7 +133,8 @@ flowchart LR
 | `ui-placement` | 画面（frontend / React） | backend（FastAPI） | api | 仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement） | `auth` `audit` `no_secrets` | `backend/app/placement/router.py`<br>`backend/app/placement/store.py`<br>`backend/app/placement/pick.py`<br>`backend/app/placement/teams.py` | 見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。様子を見るだけでは、寝ている機械を起こさない |
 | `addon-delegation` | Add-on（外部アプリ） | Add-on（外部アプリ） | api | Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す | `auth` `approval` `audit` `local_only` | `backend/app/addon_runtime/delegate.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py`<br>`backend/app/addons/schema.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/addon_runtime/files.py` | POST /addon-runtime/{caller}/delegate/{target}/{kind}/{contribution}。呼べるのは、呼ぶ側の manifest の delegations に宣言があり、管理者が許可し（approved_delegations）、相手が有効で、Job の持ち主の利用者にその機能の権限があるときだけ。主体は Job の持ち主の利用者。呼ぶ側の Job（実行中・同じ Add-on・持ち主が有効）が要る。委譲は 1 段だけ（資格と Job の delegated_by の印。更新・Job 作成でも引き継ぐ）。分あたり 30 回。local_only の Job（または呼び出しの宣言）は X-Control-Deck-Local-Only と資格の印で相手へ渡り、相手の作る Job・AI の要求でも手元の LLM だけになる（外せない）。監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す。成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）。Job に閉じた入力の預かり: PUT /addon-runtime/{caller}/jobs/{job_id}/staged（Job の資格 job:<id> を持つ本人だけ。音声 wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。先頭バイトで種類を確かめる）は read grant（30 分か Job の終わり）を返す。委譲の grant_ids に入れると相手向けの写し（同じ Job だけ・10 分）になり、入力の中の元の id は写しの id へ置き換わる。相手は既存の GET /addon-runtime/{target}/grants/{id}/content で読む。別の Job・別の Add-on・Job の終了後は読めず、実体は終了・期限・起動時の掃除で消える。監査は addon.runtime.staged.put/delegate/delete/purge（中身なし） |
 | `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | Add-on（外部アプリ） | gateway | Add-on をほかの機械へ貸す: 許可した別の AONEXIS が、この機械の Add-on の目録・schema を読み、資料を小分けで送り、実行を頼み、様子と成果物を受け取る（/llm/v1/lend/…。約束は docs/addon-lending.md） | `auth` `approval` `audit` `path_check` `no_secrets` `local_only` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/models_mgmt/gateway.py` | ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Lend。ハッシュだけ保存・compare_digest）が要る。使えるのは管理者が貸すと決めた Add-on だけで、許可した管理者のいまの権限で動く（無効になれば止まる）。実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない） |
-| `addon-lending-admin` | 画面（frontend / React） | Add-on（外部アプリ） | api | ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）を許可・変更・取り消す | `auth` `approval` `audit` `no_secrets` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py` | settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チームの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ |
+| `work-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | gateway | ほかの機械からコマンドの実行を任される: 許可した別の AONEXIS が、作業場所の姿を束で送り、仕事を頼み、様子・記録・差分・できた物を受け取る（/llm/v1/lend/work…。約束は docs/distributed-work.md） | `auth` `approval` `audit` `path_check` `no_secrets` | `backend/app/work/lent_router.py`<br>`backend/app/work/lent.py`<br>`backend/app/addons/lending.py`<br>`backend/app/commander/team_bundle.py`<br>`backend/app/placement/machines.py` | 鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「コマンドの実行」（work。既定は切）を選んだ相手だけ。束は確かめてから、相手・プロジェクトごとの控え（data/work/lent。0700）へ入れる。同時に動かす数は、この機械が自分の空きから決める。結果は受け取りの知らせか 3 日、作業場所は使われなくなって 7 日で消す。許可を切ると、動いている仕事を止め、控えも消す。監査は work.lend.run（コマンドと出力は残さない） |
+| `addon-lending-admin` | 画面（frontend / React） | Add-on（外部アプリ） | api | ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）を許可・変更・取り消す | `auth` `approval` `audit` `no_secrets` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py` | settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ |
 | `project-lab-cast-llm` | Workflow エンジン・Project Lab | Add-on 用 AI ゲートウェイ（ローカル専用） | api | Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る | `local_only` `loopback` `audit` | `backend/app/project_lab/cast_exec.py`<br>`backend/app/project_lab/cast_flow.py` | text.generate は ai_gateway.resolve_ai_target → require_local_target → ai._complete_with_host_admission（local_only=True）。VLM は knowledge/pdf_ingest.vlm_ask の 1 口。クラウド・Claude へは出ない。LLM が使えないときは規則の文へ戻る（画面に「規則」と出る）。使ったモデル名は state.json に残す |
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、AONEXIS 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
@@ -456,7 +458,7 @@ flowchart LR
 | `nx-team-run` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | チームのタスクをヘッドレスの CLI（claude・codex・opencode）で 1 回実行し、JSON の行から進み具合・報告・使用量・上限を板へ（LLM なし） | `audit` `path_check` `no_secrets` | `backend/app/commander/team_runner.py` | shell なし・最小の環境（PATH・HOME・LANG など）＋アカウントの設定フォルダ・出力は一時ファイル（上限 50MB）・2 時間で打ち切り・止められる。本文・出力はログに出さない。監査ログは担当・CLI・終了コード・時間・上限かだけ |
 | `nx-team-zen` | 鍵の保存（暗号化・0600） | OpenCode（serve・実行） | file | AI チームの担い手が OpenCode（Zen・Go）のモデル（opencode-go/glm-5.3 など）のとき、Zen の鍵を OpenCode へ渡し、OpenCode が opencode.ai へ直接つなぐ | `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/integrations/opencode/zen.py` | ゲートウェイを通らない（外部へ直結。外向きの関所はチームごとに入・切できる＝チームの opencode_egress・全体の設定 pod_egress_gate は切のまま。入なら opencode.ai だけ）。鍵は箱なら 0600 の --env-file（使い終わったら消す）、ホストなら子の環境変数だけ。argv・ログに出さない。コンソール（TUI）では断る（鍵を渡す道が無い）。2026-11-28 本番で GLM をチームに当てようとして欠けが分かった |
 | `nx-team-box` | backend（FastAPI） | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | subprocess | Nexarch の担い手・チームリーダーの Claude・Codex は、ネットワークの無い podman の箱で動かす（作業場の写しだけ・ログインの写しだけ・依存は読み取り専用・API キーなし）。箱を切る設定は無い（箱の外で使うならターミナルから開く） | `path_check` `no_secrets` `loopback` | `backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/box_forward.py`<br>`backend/app/commander/team_runner.py` | 箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、AONEXIS へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。ログインは .credentials.json・auth.json などの定額のログインだけを実行ごとの HOME へ写し、更新されたら元へ書き戻す。読み取りの担い手は作業場を読み取り専用でつなぐ |
-| `box-egress` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | relay | 箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する | `audit` `no_secrets` `loopback` | `backend/app/maintenance/egress_proxy.py`<br>`backend/app/maintenance/cli_box.py` | 443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。計測・エラー送信の宛先は許可しない（箱の環境で出させない）。スキルごとの許可（grants.egress。設計書 9 章）は、そのスキルを渡した実行専用の proxy にだけ足す（全体の PROFILES は変えない・既定は何も足さない） |
+| `box-egress` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | relay | 箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai、配る仕事の支度: npm・PyPI・crates.io・Go の部品の配布元）と照らし、許可外は 403 で断って記録する | `audit` `no_secrets` `loopback` | `backend/app/maintenance/egress_proxy.py`<br>`backend/app/maintenance/cli_box.py` | 443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。計測・エラー送信の宛先は許可しない（箱の環境で出させない）。スキルごとの許可（grants.egress。設計書 9 章）は、そのスキルを渡した実行専用の proxy にだけ足す（全体の PROFILES は変えない・既定は何も足さない） |
 | `box-relay-cli` | CLI の箱（Nexarch の Claude・Codex。ネットワークなし） | AONEXIS の MCP サーバー | relay | 箱の Claude・Codex が AONEXIS の道具・チームリーダーの口を呼ぶ道（実行ごとの中継を Unix ソケットで）。本物の token は箱の外の中継だけが持つ。ops の道具は作業場に ops を付けたときだけ（既存の仕組み） | `auth` `approval` `no_secrets` `loopback` | `backend/app/maintenance/sandbox_gateway.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/commander/team_runner.py` | 担い手は MCP_ALLOWED_TOOLS だけ、リーダーはリーダーの口だけ（それ以外のパスは 403）。箱から来た Authorization は捨てる |
 | `nx-team-git` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 上限で止まった担当の作業フォルダの変更（git status --short・git diff --stat）を引き継ぎの本文のために読む | `path_check` `no_secrets` | `backend/app/commander/team_runner.py`<br>`backend/app/commander/team_dispatch.py` | shell なし・引数は固定・15 秒・読むだけ。git が無い・リポジトリでなければ省く |
 | `nx-team-handoff-inject` | backend（FastAPI） | Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | tmux | 上限で止まったタスクを次の候補（画面のコンソール）へ、引き継ぎの文を付けて送り直す。待ちのタスクを空いた担当へ自動で送る（配り手） | `audit` | `backend/app/commander/team_dispatch.py`<br>`backend/app/commander/teams.py` | 同時に走らせる数・担い手ごとに 1 つ・担当ファイルの重なり・ローカルの同時の数の決まりの範囲だけ |
@@ -623,12 +625,13 @@ flowchart LR
 | `notify-webpush` | 通知の入口（notify_event） | Web Push（Apple・Google の push service） | egress | Web Push（RFC 8291 暗号化・VAPID）。利用者ごとの設定・お休みモードを通ってから | `approval` `ssrf_guard` `no_secrets` | `backend/app/alerts/events.py`<br>`backend/app/alerts/webpush.py` | 送り先は既知の push service だけ。通知の文は Apple・Google の中継を通るので短く、秘密を載せない |
 | `notify-channels` | backend（FastAPI） | Discord・Slack・メール | egress | 通知チャンネル（Discord・Slack・メール）への送信 | `approval` `no_secrets` `ssrf_guard` | `backend/app/alerts/notify.py`<br>`backend/app/alerts/router.py` | 送り先の URL・認証は暗号化して保存（保存は alerts/router.py）。Webhook の出口は egress.guarded_client: 内部のアドレス（ループバック・LAN・メタデータ）へは出ず、LAN の機器へ送るときだけ管理者が設定 egress.lan_allowed_hosts に書く。リダイレクトは辿らない。秘密の会話のスコープでは止まる |
 
-### 箱（開発用の作業場）とホストの中継（20 本）
+### 箱（開発用の作業場）とホストの中継（21 本）
 
 ```mermaid
 flowchart LR
-  frontend["画面（frontend / React）"]
   backend["backend（FastAPI）"]
+  workdir["作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中）"]
+  frontend["画面（frontend / React）"]
   news_hub["Noesis"]
   egress_proxy["外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"]
   skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
@@ -642,6 +645,7 @@ flowchart LR
   sandbox_relay["箱の中継（sandbox_gateway）"]
   mcp["AONEXIS の MCP サーバー"]
   host_usb["ホストの USB 機器（/sys と /dev）と usbmuxd のソケット"]
+  backend -->|"work-box (subprocess)"| workdir
   frontend -->|"sbx-ops-level (api)"| backend
   backend -->|"skills-ledger (api)"| news_hub
   egress_proxy -->|"skills-watch-egress (file)"| skill_store
@@ -666,6 +670,7 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
+| `work-box` | backend（FastAPI） | 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | subprocess | 配る仕事と支度を、コミットの使い捨ての写しの中で動かす（この機械で動かすときも、ほかの機械から任されたときも同じ） | `path_check` `no_secrets` `loopback` | `backend/app/work/box.py`<br>`backend/app/work/container.py`<br>`backend/app/work/prepare.py`<br>`backend/app/work/slots.py`<br>`backend/app/maintenance/sandbox.py` | Linux は rootless podman、macOS は sandbox-exec。書けるのは写しと箱の /tmp だけで、data・ホーム・元のリポジトリは見えないか読むだけ。通信は無し。network: packages のときだけ、部品の配布元の許可リスト（egress_proxy の packages）を、その箱のために起こした関所で通す。時間・メモリ・プロセスの上限つき。終わった後の写しは信じず、差分は箱から見えない git で取り、拾う物はリンクを辿らない。箱が使えない機械では動かさない |
 | `sbx-ops-level` | 画面（frontend / React） | backend（FastAPI） | api | 作業場の本番の道具の段階（付けない・読むだけ・読む + 操作）を管理者が切り替える | `auth` `audit` `approval` | `backend/app/integrations/opencode/router.py`<br>`backend/app/maintenance/workspaces.py`<br>`backend/app/maintenance/sandbox.py` | settings.manage だけ（監査 opencode.workspace.ops）。箱の中の AI は呼べない。変えると古い設定の中継を止め、次の利用で今の段階で起こし直す |
 | `skills-ledger` | backend（FastAPI） | Noesis | api | スキルの台帳（段 3）: 導入・出どころ・検査の要約・許可・停止スイッチの記録の読み書きを Noesis の台帳へ向ける（フラグ ledger.mode。既定は今の state.json）。使った記録は送り箱経由で板の skill_use へ | `auth` `no_secrets` `audit` | `backend/app/skills/ledger.py`<br>`backend/app/skills/registry.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/skills/router.py`<br>`backend/app/board/outbox.py` | news/hub_link.call の 1 本（新しい経路なし）。変えた分だけを rev の比較つきで書く・届かない間の読みは最後の写しで続け、書き換えはファイルを動かす前に断る。停止スイッチと無効化だけは手元に先に効かせて後で写す（守りを弱めない）。検査・許可・配り・外への通信の許可リストの強制は手元に残る。隔離の置き場の所見の全文は Noesis へ送らない。移行は dry-run が既定・switch で退避（消さない）・finalize で消す |
 | `skills-watch-egress` | 外向きの許可リスト proxy（egress_proxy。CLI の種類ごと） | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | file | 箱が断った宛先（egress/denied.jsonl）と、その実行に渡していたスキルを結んで記録する（段 7。専用の proxy の実行は run で、共有の proxy は実行の間の時刻で）。診断の「スキル」欄・ホームの要対応へ出す | `audit` `no_secrets` | `backend/app/skills/watch.py`<br>`backend/app/maintenance/cli_box.py`<br>`backend/app/maintenance/egress_proxy.py` | 宛先は host だけ記録（本文は見ない）。同じ種類・同じスキルは 1 行にまとめ、既読にできる。監査 skill.block。実行は止めない（止めるのは無効・全部止めるスイッチ） |

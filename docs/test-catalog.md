@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 567 ファイル、6901 テスト（目的の未記入 7 ファイル）
+- backend: 568 ファイル、6911 テスト（目的の未記入 7 ファイル）
 - E2E: 253 spec、702 テスト
 
 ## backend（backend/tests）
@@ -4078,6 +4078,21 @@
 - `test_inputs_travel_and_restart_resumes`
 - `test_account_names_are_hidden_and_come_back`
 - `test_simultaneous_requests_make_one_team`
+
+### backend/tests/test_lent_work.py
+
+目的: ほかの機械からコマンドの実行を任される側（app/work/lent.py と、その口）。 目的: 許可した相手の頼みだけを、送られた作業場所の姿に対して箱の中で動かし、結果を欠けずに渡す。相手の手違い・取り消し・再起動で、残り物も 2 度の実行も出さない。 評価: 借りる側の役から本物の口へ頼む。許可なし・許可を切った後は 403 で、控えも消える。束は確かめてから入り、2 回目は足りない分だけを求める。同じ key は同じ仕事。 枠が無ければ 409。様子はまとめて 1 本で待てる。取り消し・受け取り・3 日と 7 日の掃除・再起動の中断が約束どおり。監査に、コマンドと出力は残らない。 箱を使えない所では、箱の代わりにその場で動かす（箱そのものは test_work_box.py）。最後の 1 つだけは、使える所で本物の箱を通す。 対象: file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py 根拠: docs/distributed-work.md の「貸す側の口」（2026-12-28、利用者「開発を Mac から分散して実行できるように」）。
+
+- `test_a_unit_runs_on_what_was_sent_and_the_results_come_back`
+- `test_only_what_is_missing_is_asked_for_the_second_time`
+- `test_a_bundle_is_not_trusted`
+- `test_work_is_a_separate_permission_and_losing_it_leaves_nothing`
+- `test_the_same_key_is_the_same_run_and_slots_are_limited`
+- `test_many_runs_are_followed_with_one_request`
+- `test_a_restart_ends_what_was_running`
+- `test_old_results_and_places_are_swept`
+- `test_supplies_are_kept_apart_by_borrower` — 同じ支度でも、別の相手が作った物は使わない（支度は、key のほかのファイルにも左右されうる）。
+- `test_a_real_box_answers_through_the_gate`
 
 ### backend/tests/test_live_stats.py
 
@@ -11235,7 +11250,7 @@
 
 ### frontend/e2e/settings-addon-lending.spec.ts
 
-目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md と docs/remote-teams.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
+目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム・コマンドの実行）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md・docs/remote-teams.md・docs/distributed-work.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
 
 - Settings: Add-on をほかの機械へ貸す（${width}px）
 
@@ -11715,8 +11730,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 820・試験 7603・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 289 件
+- 試験ファイル 821・試験 7613・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 290 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11798,6 +11813,7 @@
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -12012,9 +12028,9 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 25 |
+| `addons` | 35 | 26 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 15 |
+| `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 5 |
 | `assistant` | 7 | 61 |
@@ -12022,7 +12038,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `distributed-work` | 3 | 1 |
+| `distributed-work` | 3 | 2 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -12031,9 +12047,9 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 135 |
+| `models` | 22 | 136 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 51 |
+| `nexarch` | 7 | 52 |
 | `opencode` | 3 | 35 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |

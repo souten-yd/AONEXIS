@@ -99,7 +99,7 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _people):
+    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _people):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
@@ -152,6 +152,13 @@ def _lent_teams() -> list[str]:
     from app.commander import lent_teams
 
     return lent_teams.in_use()
+
+
+def _lent_work() -> list[str]:
+    """ほかの機械から任された仕事（動いている間と、受け取りを待つ 10 分）。"""
+    from app.work import lent
+
+    return lent.in_use()
 
 
 def _people() -> list[str]:
