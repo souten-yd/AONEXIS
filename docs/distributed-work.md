@@ -110,8 +110,8 @@ async def run(project: Path, units: list[Unit], *, prepare=(), kind="run", machi
 
 ### 入口
 - `./deck.sh work machines` / `./deck.sh work run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…]` / `./deck.sh work run -- <コマンド>`。端末の Claude Code・Codex からも使える。結果は 1 行ずつ、最後に落ちた物の終わりの行。終了コードは、全部通れば 0。
-- エージェントの道具 `work_run`・`work_status`（会話・Nexarch のリーダー）。
-- Nexarch の確認のコマンド: チームの「試験をする機械」の選び。種類 `check` の配り方に従う。
+- エージェントの道具 `work_run`・`work_status`（会話・Nexarch のリーダー）。`work_run` の引数は `commands`（コマンドの並び）か `jobs`（`work.json` の仕事の名前）のどちらかと、`cwd`・`on`・`spread`・`timeout`・`changes`（変えたファイルを受け取るか）。
+- Nexarch の確認のコマンド: チームの「試験をする機械」の選び。種類 `check` の配り方に従う。自動のとき、ほかの機械で道具や部品が足りずに動かせなかった確認は、この機械で動かし直す。
 - ワークフローのノード「コマンドを機械で動かす」（`work.run`）。
 - 会話・管制室・Jobs には、今と同じ Job として出る（機械の名前と、終わった数/全部の数）。
 
