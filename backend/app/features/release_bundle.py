@@ -723,8 +723,8 @@ def uninstall(feature_id: str, spec: dict[str, Any]) -> None:
     systemd.stop(_unit_name(feature_id))
     systemd.remove_unit(_unit_name(feature_id))
     try:
-        addon_registry.set_enabled(str(spec["addon_id"]), False)
-        addon_registry.uninstall(str(spec["addon_id"]))
+        addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
+        addon_registry.uninstall(str(spec["addon_id"]), local=True)      # ほかの機械から借りている分は残す
     except addon_registry.AddonRegistryError:
         pass
     (root / "current").unlink(missing_ok=True)

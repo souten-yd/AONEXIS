@@ -9,11 +9,13 @@ import { IconDots, IconFile, IconTrash, IconUpload } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
 import { UrlSaveDialog, UrlSaveList } from "../features/files/UrlSaves";
+import { InboxBar } from "../features/files/Inbox";
 
 import { ARCHIVE_EXT, FilePreview, TEXT_EXT, isPreviewable, type Entry, type Preset } from "../features/files/fileView";
 import { usePc } from "../features/lux/pc";
 
 const TextEditor = lazy(() => import("../features/files/TextEditor"));
+const InboxSheet = lazy(() => import("../features/files/InboxSheet"));
 /** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
 const FilesDesk = lazy(() => import("../features/files/FilesDesk"));
 
@@ -54,6 +56,9 @@ export default function FilesPage() {
   const [archiveDialog, setArchiveDialog] = useState<{ kind: "create" | "extract"; entry: Entry } | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [urlSaveOpen, setUrlSaveOpen] = useState(false);
+  /** 受け取り箱は URL で開く（?inbox=1・?inbox=settings。設定の検索と通知から直接開ける）。 */
+  const inbox = params.get("inbox");
+  const setInbox = (value: string | null) => setParams((prev) => { const next = new URLSearchParams(prev); if (value) next.set("inbox", value); else next.delete("inbox"); return next; }, { replace: true });
   const [uploading, setUploading] = useState<{ name: string; received: number; total: number } | null>(null);
   const [dialog, setDialog] = useState<
     | { kind: "mkdir" }
@@ -260,6 +265,7 @@ export default function FilesPage() {
                   { label: "プロジェクトを展開して配置", onSelect: () => projectInputRef.current?.click() },
                 ]
               : []),
+            { label: "受け取った物", onSelect: () => setInbox("1") },
             { label: "Trash", onSelect: () => setTrashOpen(true) },
             { label: "Refresh", onSelect: refresh },
           ]}
@@ -277,7 +283,18 @@ export default function FilesPage() {
           </div>
         </div>
       );
+  /** 一覧の上に出す、届いている物（ほかの機械の成果物と、URL から保存中の物）。 */
+  const arrivals = (<>
+      <InboxBar onOpen={() => setInbox("1")} />
+      {can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
+  </>);
   const dialogs = (<>
+      {inbox && (
+        <Suspense fallback={null}>
+          <InboxSheet settings={inbox === "settings"} onTab={(settings) => setInbox(settings ? "settings" : "1")} onClose={() => setInbox(null)}
+            onFilesChanged={() => qc.invalidateQueries({ queryKey: ["files"] })} />
+        </Suspense>
+      )}
       {can("files.edit") && (
         <>
           <input
@@ -438,7 +455,7 @@ export default function FilesPage() {
             setPath={setPath} entryItems={entryItems} pageMenu={pageMenu} uploadBar={uploadBar} canEdit={can("files.edit")}
             onUpload={() => fileInputRef.current?.click()} onNewFolder={() => setDialog({ kind: "mkdir" })} onUrlSave={() => setUrlSaveOpen(true)}
             onEdit={(e) => setEditing(e.path)} onFullPreview={setPreviewing}
-            urlSaves={can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />} />
+            arrivals={arrivals} />
         </Suspense>
         {dialogs}
       </div>
@@ -500,7 +517,7 @@ export default function FilesPage() {
 
       {uploadBar}
 
-      {can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
+      {arrivals}
 
       {/* 一覧 */}
       <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">

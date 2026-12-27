@@ -22,8 +22,8 @@ def check(entry: SkillEntry) -> dict[str, object]:
         declared = {item["id"] for item in current.get("contributions", {}).get("agent_tools", [])}
         if not set(requirement.tool_ids) <= declared:
             return {"state": "unavailable", "message": "必要なAgent toolが不足しています。Add-onを更新してください。"}
-        if not requirement.capability_path:
-            # 健全性の問い合わせは無し。有効で使える（effective）contribution が揃っているかだけを見る
+        if not requirement.capability_path or current.get("machine"):
+            # 健全性の問い合わせは無し（ほかの機械から借りている物は、中の口へは届かないので貸す側の様子で見る）。有効で使える（effective）contribution が揃っているかだけを見る
             from app.security.permissions import ALL_PERMISSIONS
 
             effective = addons.effective_for_permissions(set(ALL_PERMISSIONS)).get("contributions", {})

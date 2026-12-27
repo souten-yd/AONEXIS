@@ -92,6 +92,8 @@ class Job:
     owner_user_id: int | None = None
     # Live authenticated MCP caller correlation, not part of persisted or public job results.
     mcp_subject: str | None = None
+    # Project Lab の project から頼まれた Job なら、その id（ほかの機械から受け取った成果物の置き先に使う）。生きている間だけ・DB へは出さない。
+    project_id: str | None = field(default=None, repr=False)
     idempotency_key: str | None = None
     # 再起動後に続きから作り直せる Job か（resume= 付きで作られた Job）。
     resumable: bool = False
@@ -786,7 +788,7 @@ def addon_owns(job: Job, addon_id: str) -> bool:
     return (
         job.external_addon_id == addon_id
         or job.kind.startswith(f"addon.runtime.{addon_id}")
-        or job.kind.startswith(f"addon.agent_tool.{addon_id}.")
+        or job.kind.startswith((f"addon.agent_tool.{addon_id}.", f"addon.lent.{addon_id}."))
     )
 
 
