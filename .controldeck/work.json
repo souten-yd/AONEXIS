@@ -22,7 +22,7 @@
       "command": "python -m pytest -q -p no:cacheprovider --tb=short {files}",
       "cwd": "backend",
       "uses": ["backend"],
-      "split": { "glob": "tests/test_*.py", "size": 12, "without": "backend-linux" },
+      "split": { "glob": "tests/test_*.py", "size": 6, "without": "backend-linux" },
       "needs": { "cores": 1, "memory_gb": 2 },
       "timeout": 1200
     },
@@ -31,7 +31,7 @@
       "cwd": "backend",
       "uses": ["backend"],
       "split": {
-        "size": 8,
+        "size": 4,
         "glob": [
           "tests/test_addon_borrowing.py",
           "tests/test_app_health.py",
