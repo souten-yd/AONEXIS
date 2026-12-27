@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6671 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6675 テスト（目的の未記入 7 ファイル）
 - E2E: 248 spec、691 テスト
 
 ## backend（backend/tests）
@@ -2836,6 +2836,7 @@
 - `test_waits_while_in_use`
 - `test_updates_only_managed_healthy_features_and_keeps_going`
 - `test_api_routes_are_not_taken_by_feature_actions` — /features/auto-update は /{feature_id}/{action} に取られない（固定のパスを先に置く）。
+- `test_an_isolated_copy_updates_features_only_when_chosen` — 目的: 隔離したまま使い続ける本体でも、更新を許した起動ならオプション機能の自動更新が動く。検証用の起動では動かない。
 
 ### backend/tests/test_feature_boot_restore.py
 
@@ -2850,6 +2851,7 @@
 - `test_health_failure_is_not_misreported_as_repaired`
 - `test_invalid_installed_entrypoint_is_never_started`
 - `test_one_failed_feature_does_not_block_others`
+- `test_the_services_only_restore_touches_nothing_else` — 目的: 隔離したまま使い続ける本体の起動でも、有効な機能のサービスを起こす。ほかの復元（統合済みの機能の片付け・作業場）はしない。
 
 ### backend/tests/test_feature_categories.py
 
@@ -3989,6 +3991,7 @@
 - `test_auto_restart_loop_is_reported_as_failed` — 起動失敗の再試行ループを「起動中」と見せない。
 - `test_loading_model_is_still_reported_as_starting` — 通常の読み込み中（再試行ループではない）は従来どおり起動中として扱う。
 - `test_throughput_is_measured_from_the_cumulative_counter` — 全slot合算の tok/s は累計トークンの差分から出す。
+- `test_a_real_client_in_another_process_is_noticed` — 目的: 別のプロセスが本当につないでいる間だけ、使用中と答える。
 
 ### backend/tests/test_llama_kv_capacity.py
 
@@ -4713,6 +4716,7 @@
 
 - `test_registration_checks_name_port_and_memory` — 別名・ポート・文脈・同時の数の外れ、MLX 形式でないフォルダ、この Mac に載らない重みを断り、断った物を登録に残さない。
 - `test_memory_need_counts_context_and_parallel_answers` — 会話の記憶は、全体を見る層が文脈の長さ、窓の層が窓の長さだけ持つ。小さいときは共通の余白（3 GiB）が下限。
+- `test_an_idle_model_can_come_back_while_other_apps_hold_memory` — 目的: 使っていない間に手放したモデルが、空きが少し減っていても読み直せる。重みも載らない時は断る。
 - `test_model_that_never_fits_does_not_unload_others` — 登録した後で文脈やモデルが変わり載らなくなっても、ほかのモデルを降ろしに行かず、理由を残す。
 - `test_server_starts_with_key_and_answers_by_alias` — 起動した偽のサーバーが別名で準備完了になり、鍵の無い要求は断られ、鍵が引数にも指示書にも出ないこと。
 - `test_the_shared_opening_is_kept_in_memory_and_never_on_disk` — 目的: 会話の続きで同じ前置きを読み直さないことと、会話の中身を MLX がディスクへ書かないこと。
@@ -11384,8 +11388,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 802・試験 7362・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 419）
-- 対象が消えた試験（統廃合の候補）: 216 件
+- 試験ファイル 802・試験 7366・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 220 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11419,6 +11423,8 @@
   - `backend/tests/test_deep_research.py`: `local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
+  - `backend/tests/test_feature_auto_update.py`: `feature_auto_update_loop。評価: 更新を許した起動と本番だけが、時刻の判断まで進む。`（ファイルが無い）
+  - `backend/tests/test_feature_boot_restore.py`: `restore_feature_services。評価: 有効なサービスを 1 度だけ起こし、片付けを呼ばない。切ってあれば起こさない。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
@@ -11428,6 +11434,7 @@
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
@@ -11468,6 +11475,7 @@
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
+  - `backend/tests/test_mlx_runtime.py`: `vram_gate.wait_for_room・mlx.start_bytes。評価: 実測と同じ数字で通り、重み＋計算用 1 GiB に足りなければ数字つきで断る。 機械に載るかの判断（required_bytes）は、文脈いっぱいの分を含んだまま。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
@@ -11641,7 +11649,7 @@
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 6 | 13 |
-| `terminal` | 10 | 10 |
+| `terminal` | 10 | 9 |
 | `web-egress` | 3 | 16 |
 | `workflows` | 36 | 87 |
 

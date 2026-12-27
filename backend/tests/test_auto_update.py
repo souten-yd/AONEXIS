@@ -334,11 +334,24 @@ async def loop():
     print("LOOP", flush=True)
 
 auto_update.auto_update_loop = loop
+from app.features import auto_update as features, registry
+
+async def feature_loop():
+    print("FEATURES", flush=True)
+
+features.feature_auto_update_loop = feature_loop
+registry.restore_feature_services = lambda: print("RESTORE", flush=True)
+from app.models_mgmt import large_model_lifecycle, llama
+
+async def idle_loop():
+    print("IDLE", flush=True)
+
+llama.idle_unload_loop = large_model_lifecycle.idle_unload_loop = idle_loop
 from app.main import app
 
 async def main():
     async with app.router.lifespan_context(app):
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.2)
     print("DONE", flush=True)
 
 asyncio.run(main())
@@ -366,7 +379,8 @@ def test_the_startup_runs_the_loop_only_where_updates_are_allowed(tmp_path):
         for case, child in started.items():
             out, err = child.communicate(timeout=120)
             assert child.returncode == 0 and "DONE" in out, f"{case} {child.returncode} {out[-200:]!r} {err[-2000:]}"
-            assert ("LOOP" in out) is cases[case], case
+            # 本体の更新・オプション機能の更新・導入済みの機能の起こし直し・使っていないモデルの解放は、同じ条件でそろって始まる
+            assert [out.count(word) for word in ("LOOP", "FEATURES", "RESTORE", "IDLE")] == ([1, 1, 1, 2] if cases[case] else [0] * 4), (case, out)
     finally:
         for child in started.values():
             with contextlib.suppress(ProcessLookupError, PermissionError):      # 途中で止めたときも、起動の処理が始めた子を残さない

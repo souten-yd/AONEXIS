@@ -11,7 +11,8 @@
 - 1 つが失敗しても残りは続ける。結果は保存して設定画面に出し、通知先へも送る
 - 「今すぐ更新」は時刻を待たずに同じ処理を Job で走らせる
 
-検証用インスタンス（CONTROL_DECK_ISOLATED）では自動では動かない。
+検証用インスタンス（CONTROL_DECK_ISOLATED）では自動では動かない。隔離したまま更新だけを使う起動
+（CONTROL_DECK_ISOLATED_UPDATE=1）では、本体の自動更新と同じく動く。
 """
 from __future__ import annotations
 
@@ -210,9 +211,9 @@ async def tick(now: datetime) -> bool:
 
 
 async def feature_auto_update_loop() -> None:
-    from app.config import isolated
+    from app.config import updates_itself
 
-    if isolated():
+    if not updates_itself():
         return
     while True:
         await asyncio.sleep(60)

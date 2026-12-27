@@ -246,8 +246,17 @@ def need_bytes(weights: int, kv: int) -> int:
     return weights + max(vram_margin_mib() * 1024 ** 2, kv + 1024 ** 3)
 
 
+def start_bytes(cfg: dict) -> int:
+    """起動した時に空いていてほしいメモリー: 重み＋計算用 1 GiB。KV は会話が伸びた分だけ後から確保される
+    （2026-12-27 の実測: 重み 14.5 GiB・文脈 65,536 の登録が、起動後は 15 GB。文脈いっぱいの分まで求めると、
+    空き 17 GiB でも断り、手放したモデルを読み直せなかった）。機械に載るかは、文脈いっぱいの required_bytes で別に見る。"""
+    from app.models_mgmt import llm_adapters
+
+    return llm_adapters.gpu_footprint({**cfg, "runtime": RUNTIME}) + 1024 ** 3
+
+
 def required_bytes(cfg: dict) -> int:
-    """登録 1 件の起動に要るメモリー。"""
+    """登録 1 件が、文脈いっぱいまで使った時に要るメモリー。"""
     from app.models_mgmt import llm_adapters
 
     kv = kv_bytes(_config(Path(str(cfg.get("model_path") or ""))), int(cfg.get("context") or 0)) * int(cfg.get("max_num_seqs") or 1)

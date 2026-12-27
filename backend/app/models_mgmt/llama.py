@@ -1995,17 +1995,13 @@ def _has_connected_clients(port: int) -> bool:
         # server 側の socket（laddr.port == port）の pid は常に llama 自身なので、
         # そこからは誰が繋いでいるか分からない。client 側（raddr.port == port）を
         # 見る。そちらの pid が接続元である。
-        for connection in psutil.net_connections(kind="tcp"):
-            if (connection.status == psutil.CONN_ESTABLISHED and connection.raddr
-                    and connection.raddr.port == port and connection.pid not in mine):
-                # pid が読めない接続は外部として扱う。読めないことを「自分の
-                # ものだ」と解釈すると、他人が使っている model を降ろしてしまう。
-                return True
-    except (OSError, RuntimeError, PermissionError):
-        return False
+        from app.platforms import host
+
+        # pid が読めない接続は外部として扱う。読めないことを「自分の
+        # ものだ」と解釈すると、他人が使っている model を降ろしてしまう。
+        return bool(host.client_pids(port) - mine)
     except Exception:  # noqa: BLE001 - 監視の失敗でunloadを止めない
         return False
-    return False
 
 
 def _opencode_session_uses(port: int, *, window_seconds: float, require_attached: bool = False) -> bool:

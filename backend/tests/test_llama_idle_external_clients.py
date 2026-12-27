@@ -44,6 +44,9 @@ def test_connected_client_blocks_idle_unload(monkeypatch):
             return [Connection()]
 
     monkeypatch.setitem(__import__("sys").modules, "psutil", FakePsutil)
+    from app.platforms.linux import LinuxPlatform
+
+    monkeypatch.setattr("app.platforms.host", LinuxPlatform())      # 一覧をまとめて読む OS の読み方。Mac は下の本物の接続で確かめる
     assert llama._has_connected_clients(8090) is True
     assert llama._has_connected_clients(8091) is False
 
@@ -270,3 +273,31 @@ def test_throughput_is_measured_from_the_cumulative_counter(monkeypatch):
     # サーバー再起動で大きく巻き戻ったら基準を取り直す
     clock["now"] = 118.0
     assert llama._throughput(9999, 5.0) == 0.0
+
+
+def test_a_real_client_in_another_process_is_noticed():
+    """目的: 別のプロセスが本当につないでいる間だけ、使用中と答える。
+    根拠: 2026-12-27 Mac では接続の一覧を読めず（管理者だけ）、失敗を「誰もいない」と扱っていた。使っている最中のモデルを止めるおそれがあった。
+    対象: _has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。"""
+    import socket
+    import subprocess
+    import sys
+    import time
+
+    from app.models_mgmt import llama
+
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        assert llama._has_connected_clients(port) is False
+        child = subprocess.Popen(
+            [sys.executable, "-c", f"import os,socket,sys\nif os.fork(): os._exit(0)\ns=socket.create_connection(('127.0.0.1',{port}))\ns.recv(1)"])
+        child.wait(timeout=20)            # 残るのは孫（自分の子孫ではない、外の利用者と同じ形）
+        link, _ = server.accept()
+        try:
+            assert llama._has_connected_clients(port) is True
+        finally:
+            link.close()                  # 相手の recv が終わり、孫も終わる
+        until = time.monotonic() + 10
+        while llama._has_connected_clients(port) and time.monotonic() < until:
+            time.sleep(0.05)
+        assert llama._has_connected_clients(port) is False
