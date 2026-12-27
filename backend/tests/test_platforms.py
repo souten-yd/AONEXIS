@@ -65,6 +65,25 @@ def test_the_terminal_uses_the_shell_of_the_os():
     assert TerminalConfig(shell="/bin/sh").shell == "/bin/sh"
 
 
+@pytest.mark.parametrize("rows,used", [
+    ("Type=wayland\nClass=user\nState=active\nRemote=no\nIdleHint=no\nLockedHint=no", True),
+    ("Type=wayland\nClass=user\nState=active\nRemote=no\nIdleHint=yes\nLockedHint=no", False),       # しばらく触っていない
+    ("Type=x11\nClass=user\nState=active\nRemote=no\nIdleHint=no\nLockedHint=yes", False),           # ロックして離れた
+    ("Type=wayland\nClass=greeter\nState=active\nRemote=no\nIdleHint=no\nLockedHint=no", False),     # ログインの画面
+    ("Type=tty\nClass=user\nState=active\nRemote=yes\nIdleHint=no\nLockedHint=no", False),           # SSH は別に数える
+])
+def test_linux_knows_whether_someone_is_at_the_screen(monkeypatch, rows, used):
+    from types import SimpleNamespace
+
+    from app.platforms import linux
+
+    def loginctl(argv, **_kw):
+        return SimpleNamespace(stdout="2 1000 someone seat0 tty2\n5 1000 someone - -\n" if argv[1] == "list-sessions" else f"Type=tty\nClass=user\n\n{rows}\n")
+
+    monkeypatch.setattr(linux.subprocess, "run", loginctl)
+    assert linux.LinuxPlatform().desktop_in_use() is used and HostPlatform().desktop_in_use() is False
+
+
 def test_shell_idle_requires_a_live_shell_without_children(monkeypatch):
     from types import SimpleNamespace
 

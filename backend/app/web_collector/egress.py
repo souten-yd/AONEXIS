@@ -242,7 +242,7 @@ class GuardedBackend(httpcore.AsyncNetworkBackend):
                     running.add(asyncio.create_task(self._inner.connect_tcp(
                         address, port, timeout=timeout, local_address=local_address, socket_options=socket_options)))
                 elif not running:
-                    raise httpcore.ConnectError(str(last) if last else "接続できません")
+                    raise httpcore.ConnectError(str(last) if last else "接続できません") from last
                 done, _ = await asyncio.wait(running, timeout=None if address is None else STAGGER_S,
                                              return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
@@ -316,7 +316,7 @@ class GuardedSyncBackend(httpcore.NetworkBackend):
                                                socket_options=socket_options)
             except (httpcore.ConnectError, httpcore.ConnectTimeout, OSError) as exc:
                 last = exc
-        raise httpcore.ConnectError(str(last) if last else "接続できません")
+        raise httpcore.ConnectError(str(last) if last else "接続できません") from last
 
     def connect_unix_socket(self, *args, **kwargs):
         raise EgressRejected("UNIX ソケットへは接続しません")

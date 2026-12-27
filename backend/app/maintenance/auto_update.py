@@ -149,19 +149,22 @@ def _span(seconds: float) -> str:
     return f"{minutes // 60} 時間 {minutes % 60} 分" if minutes >= 60 else f"{minutes} 分"
 
 
-def job_reasons() -> list[str]:
+def job_reasons(*, titles: bool = True) -> list[str]:
     """動いている・順番待ちの Job があるか（強制の更新でも待つ理由。2026-12-04）。
 
     強制（force）は「LLM の推論中・OpenCode が開いている」などの使用中を待たない設定だが、Job は別。
     取り込み・取得・生成の Job は再起動で途中が消える（再開できる種類でも、途中の 1 手分は失われる）。
     利用者が手で押した更新ではなく自動で再起動する以上、Job が動いている間は必ず待つ。
     理由には Job の名前・経過・最後の動きからの時間を添える（画面の「待っている理由」で何が止めているか分かるように）。
+    題名には会話の書き出しや文書の名前が入るので、ほかの機械へ渡すときは titles=False（件数だけ）。
     """
     try:
         from app.jobs import service as jobs
 
         now = time.time()
         waiting = [job for job in list(jobs._jobs.values()) if job.status in ("queued", "running")]
+        if waiting and not titles:
+            return [f"実行中の Job {len(waiting)} 件"]
         if waiting:
             shown = "・".join(
                 f"{job.title}（{_span(now - job.created_at)}・最後の動き {_span(now - job.last_activity_at())}前）"
@@ -216,8 +219,8 @@ async def reap_stalled_chat_jobs(now: float | None = None) -> list[str]:
     return closed
 
 
-def busy_reasons() -> list[str]:
-    """いま本番が使われている理由。空なら使われていない。"""
+def busy_reasons(*, titles: bool = True) -> list[str]:
+    """いま本番が使われている理由。空なら使われていない。titles=False なら Job の題名を入れない。"""
     reasons: list[str] = []
     try:
         from app.models_mgmt.resource_provider import provider
@@ -229,7 +232,7 @@ def busy_reasons() -> list[str]:
             reasons.append("Add-on へ GPU を貸出中")
     except Exception:  # noqa: BLE001 - 判定できないものは使用中とみなす
         reasons.append("LLM の状態を確認できない")
-    reasons.extend(job_reasons())
+    reasons.extend(job_reasons(titles=titles))
     try:
         from app.terminals.manager import manager as terminals
 

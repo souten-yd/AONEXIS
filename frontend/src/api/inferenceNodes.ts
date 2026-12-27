@@ -68,6 +68,8 @@ export interface NodeRemote {
   role?: string; client_id?: string; can_manage?: boolean; manage_reason?: string;
   /** 使われていないときの自動の停止を、いま待っている理由。 */
   idle_wait?: string[];
+  /** 使用中かを知らせてくる機械（後ろに AONEXIS がいる）。そうでなければ、自動で電源を切る方は選べない。 */
+  reports_use?: boolean;
 }
 
 export interface NodeGpu {

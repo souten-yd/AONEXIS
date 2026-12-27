@@ -344,6 +344,8 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
             base["idle_action"] = (base["idle_action"] if base["idle_action"] == "poweroff" else "suspend") if value["can_suspend"] else "none"
     if base["idle_action"] is None:
         base["idle_action"] = "suspend" if base["can_suspend"] else "none"
+    if base["idle_action"] not in IDLE_ACTIONS and not (isinstance(value, dict) and value.get("idle_action")):
+        base["idle_action"] = "none"           # 保存済みの知らない値（新しい版から戻したとき）。止めない側へ倒す
     if base["idle_action"] not in IDLE_ACTIONS:
         raise NodeError("power.idle_action は none・suspend・poweroff のどれかです")
     if base["wake"] not in WAKE_METHODS:
@@ -376,7 +378,7 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
             "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
-            "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20),
+            "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"] or 20, 1, 1440, 20),
             "homehub_device": device, "wake_order": base["wake_order"]}
 
 
@@ -774,6 +776,29 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+def _tcp_backend(host: str) -> httpcore.AsyncNetworkBackend:
+    """ノードへの TCP の口。この機械の loopback はそのまま、ほかは egress の検査つき（設定 egress.lan_allowed_hosts の宛先だけ）。"""
+    from app.config import get_config
+    from app.web_collector import egress
+
+    return httpcore.AnyIOBackend() if _is_loopback(host) else egress.GuardedBackend(egress.lan_policy(get_config().egress.lan_allowed_hosts))
+
+
+async def machine_alive(node: dict, timeout: float) -> bool:
+    """機械そのものが動いているか。TCP だけを見る（つながった・接続を断られた（RST）なら OS は動いている。TLS・鍵・代理の様子は問わない）。"""
+    try:
+        parts = urlsplit(normalize_url(node["base_url"]))
+        host = (parts.hostname or "").lower()
+        stream = await _tcp_backend(host).connect_tcp(host, parts.port or (443 if parts.scheme == "https" else 80), timeout=timeout)
+    except (httpcore.NetworkError, httpcore.TimeoutException, OSError, ValueError) as exc:
+        cause: BaseException | None = exc
+        while cause is not None and not isinstance(cause, ConnectionRefusedError):
+            cause = cause.__cause__ or cause.__context__
+        return cause is not None
+    await stream.aclose()
+    return True
+
+
 def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
     """ノードへの通信に使うクライアント。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
     管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
@@ -791,13 +816,12 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
     loopback = _is_loopback(host)
     fingerprint = str(node.get("tls_fingerprint") or "")
     if fingerprint and parts.scheme == "https":
-        inner = httpcore.AnyIOBackend() if loopback else egress.GuardedBackend(egress.lan_policy(get_config().egress.lan_allowed_hosts))
         context = ssl.create_default_context()
         context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
         transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
         transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない（egress.guarded_transport と同じ）
             ssl_context=context, max_connections=10, http1=True, http2=False, retries=0,
-            network_backend=_PinnedBackend(inner, fingerprint))
+            network_backend=_PinnedBackend(_tcp_backend(host), fingerprint))
         return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, trust_env=False)
     if loopback:
         from app.http_tls import shared_ssl_context
@@ -1002,12 +1026,12 @@ async def health_loop() -> None:
             await probe_all()          # 起動の直後にも 1 回（CA の検証済みの印はメモリだけなので）
             from app.models_mgmt import node_ops
 
-            await node_ops.idle_tick()  # 使われていないノードを眠らせる（power.can_suspend のノードだけ。既定は切）
-            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+            await node_ops.idle_tick()  # 使われていないノードを止める（power.idle_action のノードだけ。既定はそのまま）
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - 確認の不調で本体を落とさない
             logger.exception("推論ノードの健康確認に失敗しました")
+        await asyncio.sleep(PROBE_INTERVAL_SECONDS)        # 失敗しても必ず待つ（待たずに回り続けない）
 
 
 # ---- 手元の判定（守る資料）。登録のあるノードだけを見る ----
@@ -1127,6 +1151,7 @@ def _remote_view(node: dict, st: State) -> dict:
     info = st.info or {}
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
             "alerts": len(node_ops.recent_alerts(node["id"])), "idle_wait": node_ops.idle_wait(node["id"]),
+            "reports_use": info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
             "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 

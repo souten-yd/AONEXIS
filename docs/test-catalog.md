@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 556 ファイル、6699 テスト（目的の未記入 7 ファイル）
-- E2E: 250 spec、695 テスト
+- backend: 556 ファイル、6713 テスト（目的の未記入 7 ファイル）
+- E2E: 250 spec、696 テスト
 
 ## backend（backend/tests）
 
@@ -5454,9 +5454,13 @@
 - `test_board_post_only_fixed_events_and_no_secrets`
 - `test_board_disabled_without_noesis`
 - `test_task_candidates_protected_only_hand`
-- `test_idle_candidates_need_can_suspend_wol_and_idle`
+- `test_only_a_wakeable_paired_agent_is_watched`
 - `test_idle_action_reads_the_old_setting_too`
-- `test_idle_machine_running_aonexis_is_asked_before_it_is_turned_off` — 2026-12-27 利用者「終わってアイドル時間が増えると自動でシャットダウンかサスペンドするなど(選択)にしたい」。
+- `test_the_machine_is_stopped_only_after_it_has_been_unused_for_the_whole_time` — 2026-12-27 利用者「終わってアイドル時間が増えると自動でシャットダウンかサスペンドするなど(選択)にしたい」。
+- `test_the_machine_is_left_alone_when_its_use_is_unknown_or_it_is_fetching`
+- `test_the_reason_disappears_when_the_machine_goes_to_sleep`
+- `test_one_silent_machine_does_not_hold_up_the_health_check` — 使用中かを聞く相手が返事をしなくても、上限で切り上げる（ほかの機械の健康確認が遅れない）。
+- `test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_machine` — 新しい版が保存した知らない動きは「そのまま」と読む。見張りが失敗しても、健康確認は間をあけて続く（待たずに回り続けない）。
 - `test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use`
 - `test_cli_calls_the_right_ops`
 - `test_api_power_and_audit`
@@ -5495,7 +5499,10 @@
 目的: 目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。 根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。 GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。
 
 - `test_build_shape_matches_node_agent_words`
-- `test_in_use_names_what_would_be_lost_when_the_power_goes_off` — 止める前に司令塔が読む理由。呼ばれて働く Add-on（GPU を借りる）は数えず、常駐する Add-on・端末の作業・SSH は数える。確かめられない物は止めない側へ倒す。
+- `test_a_quiet_machine_may_be_stopped` — 呼ばれて働く Add-on（GPU を借りる）・動かせない Add-on・待っているだけのシェル・画面に入ったまま触っていない人は数えない。
+- `test_work_that_would_be_lost_is_counted`
+- `test_what_cannot_be_checked_keeps_the_machine_running`
+- `test_the_words_of_a_chat_do_not_leave_the_machine` — Job の題名には会話の書き出しや文書名が入る。鍵を持つほかの機械と、司令塔の閲覧だけの利用者には、件数だけを見せる。
 - `test_build_survives_missing_gpu_and_models`
 - `test_endpoint_requires_the_gateway_key`
 - `test_probe_reads_full_controldeck_node`
@@ -5513,6 +5520,9 @@
 - `test_destination_refuses_outside_lan`
 - `test_registration_validates_mac_ip_port`
 - `test_default_broadcast_is_node_subnet` — 2026-12-27 実測: 家の LAN が /22 のとき、/24 とみなした送り先（x.x.4.255）へは 1 本も届かず、自分の口の broadcast（x.x.7.255）へは全部届いた。
+- `test_default_broadcast_prefers_the_narrowest_network` — VPN の広い範囲（10.0.0.0/8）と家の LAN の両方に合う住所は、家の LAN の broadcast へ送る。
+- `test_machine_is_alive_when_its_port_answers_or_refuses` — 電源ボタンを押してよいかの判断。接続を断る（代理がまだ）・つながるが TLS が返らない（代理が固まっている）は動いている。LAN の住所でも同じに読めること
+- `test_machine_is_not_alive_when_nothing_answers`
 - `test_wake_sends_once_and_waits_until_up`
 - `test_concurrent_wakes_become_one`
 - `test_gives_up_at_timeout_with_reason_and_backs_off`
@@ -5538,7 +5548,10 @@
 - `test_hub_errors_during_press_are_failures_in_japanese`
 - `test_homehub_first_does_not_send_wol_when_the_button_works`
 - `test_wol_first_is_the_default_then_hub_pressed_once` — 2026-12-27 利用者「WOLが使えればそれが優先で、次に…switchbot」。WoL は上限いっぱい待つ（起動の途中で電源ボタンを押すと切れるため）。
-- `test_button_is_not_pressed_while_the_machine_is_already_booting` — WoL で OS は起きたが代理がまだ、の間は押さない（押すと起きかけた機械が切れる）。口が接続を受けるか断れば、動いている。
+- `test_button_is_not_pressed_while_the_machine_is_running` — OS は起きているが代理が応答しない間（起きかけ・代理だけが止まっている）は、順番の設定によらず押さない（押すと切れる）。
+- `test_button_is_not_pressed_while_someone_is_playing` — 代理が「ゲーム中」と答える機械は動いている。待たずに理由を返す。
+- `test_the_other_way_is_tried_when_one_cannot_be_sent` — Wake-on-LAN を送れない（経路が無い・OS が断る）なら家のハブへ、ハブに届かないなら Wake-on-LAN へ進む。
+- `test_wol_is_tried_when_the_hub_does_not_answer`
 - `test_homehub_without_connection_is_refused`
 - `test_power_validation`
 - `test_suggest_prefers_name_match_and_power_devices`
@@ -6309,6 +6322,7 @@
 - `test_services_report_failure_where_there_is_no_manager`
 - `test_linux_runs_systemctl_without_a_shell`
 - `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
+- `test_linux_knows_whether_someone_is_at_the_screen`
 - `test_shell_idle_requires_a_live_shell_without_children`
 - `test_one_unreadable_process_does_not_hide_the_others` — 目的: 読めないプロセスが 1 つあっても、プロセスの一覧（監視・負荷の記録・RAM の内訳・引数での検索）が残りを出す。
 
@@ -11043,6 +11057,7 @@
 
 - 印・電源メニュー・強行・未ペア
 - 使っていないときの動きを選んで保存・待っている理由
+- 使用中かを知らせてこない機械では、電源を切る方を選べない・代理の無い機械には欄を出さない
 - エキスパートで診断の要約・未ペアは理由
 
 ### frontend/e2e/settings-noesis-link.spec.ts
@@ -11436,7 +11451,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 806・試験 7394・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 試験ファイル 806・試験 7409・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 226 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11680,7 +11695,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 15 | 29 |
+| `features-registry` | 15 | 30 |
 | `files` | 5 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
@@ -11697,14 +11712,14 @@
 | `project-lab` | 6 | 22 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 116 |
+| `self-update` | 7 | 117 |
 | `settings` | 2 | 23 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
-| `web-egress` | 3 | 16 |
+| `web-egress` | 3 | 17 |
 | `workflows` | 36 | 87 |
 
 試験の無い機能: `memory`

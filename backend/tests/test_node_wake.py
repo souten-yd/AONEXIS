@@ -16,6 +16,7 @@ import asyncio
 import socket
 from types import SimpleNamespace
 
+import httpcore
 import pytest
 
 from app.models_mgmt import node_router, node_wake, nodes
@@ -109,6 +110,48 @@ def test_default_broadcast_is_node_subnet(monkeypatch):
     assert node_wake.target_of(node)[2:] == ("192.168.7.255", 9)
     with pytest.raises(node_wake.WakeError):                                      # 送る直前にも検査する（保存の値が改ざんされても外へ出ない）
         node_wake.target_of({**node, "power": {**node["power"], "broadcast": "8.8.8.8"}})
+
+
+def test_default_broadcast_prefers_the_narrowest_network(monkeypatch):
+    """VPN の広い範囲（10.0.0.0/8）と家の LAN の両方に合う住所は、家の LAN の broadcast へ送る。"""
+    row = lambda ip, mask: SimpleNamespace(family=socket.AF_INET, address=ip, netmask=mask)  # noqa: E731
+    monkeypatch.setattr(node_wake.psutil, "net_if_addrs", lambda: {"vpn": [row("10.200.0.2", "255.0.0.0")], "lan": [row("10.0.4.10", "255.255.252.0")]})
+    assert node_wake.default_broadcast("http://10.0.5.20:8791/v1") == "10.0.7.255"
+
+
+def _on_lan(monkeypatch):
+    """LAN の住所のノードを、本物の egress の検査の口で通し、行き先だけこの機械にする。"""
+    from app.config import get_config
+    from app.web_collector import egress
+
+    async def here(host, port, policy=None):
+        return ["127.0.0.1"]
+
+    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["10.77.0.0/24"])
+    monkeypatch.setattr(egress, "resolve_public", here)
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "10.77.0.5"])
+def test_machine_is_alive_when_its_port_answers_or_refuses(monkeypatch, host, scheme):
+    """電源ボタンを押してよいかの判断。接続を断る（代理がまだ）・つながるが TLS が返らない（代理が固まっている）は動いている。LAN の住所でも同じに読めること
+    （検査の口が元の例外をつながず、LAN の機械だけ「寝ている」と読んで押していた。2026-12-27 の評価で発見）。"""
+    _on_lan(monkeypatch)
+    sock = socket.create_server(("127.0.0.1", 0))                                 # つながるが何も返さない
+    node = {"id": "x", "base_url": f"{scheme}://{host}:{sock.getsockname()[1]}/v1", "tls_fingerprint": "a" * 64 if scheme == "https" else ""}
+    assert asyncio.run(node_wake._alive(node)) is True                            # noqa: SLF001
+    sock.close()                                                                  # 閉じた口は接続を断る
+    assert asyncio.run(node_wake._alive(node)) is True                            # noqa: SLF001
+
+
+@pytest.mark.parametrize("error", [httpcore.ConnectTimeout("時間切れ"), httpcore.ConnectError("No route to host")])
+def test_machine_is_not_alive_when_nothing_answers(monkeypatch, error):
+    class Silent:
+        async def connect_tcp(self, *a, **kw):
+            raise error
+
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Silent())
+    assert asyncio.run(node_wake._alive({"id": "x", "base_url": "http://127.0.0.1:9/v1"})) is False      # noqa: SLF001
 
 
 def test_wake_sends_once_and_waits_until_up(mocks, monkeypatch):  # noqa: F811

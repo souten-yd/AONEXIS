@@ -27,7 +27,6 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
-import httpx
 import psutil
 
 from app.models_mgmt import nodes
@@ -102,9 +101,9 @@ def default_broadcast(base_url: str) -> str:
         return ""
     if ip in TAILNET:
         return str(LIMITED_BROADCAST)
-    for net in _own_networks():
-        if ip in net:
-            return str(net.broadcast_address)
+    own = [net for net in _own_networks() if ip in net]
+    if own:                                          # いくつも合うときは一番狭い網（VPN の広い範囲より、家の LAN を選ぶ）
+        return str(max(own, key=lambda net: net.prefixlen).broadcast_address)
     return str(ipaddress.ip_network(f"{ip}/24", strict=False).broadcast_address)
 
 
@@ -189,23 +188,8 @@ def backing_off(node_id: str) -> bool:
 
 
 async def _alive(node: dict) -> bool:
-    """機械そのものが動いているか（代理より先に OS のネットワークが上がる）。つながった・接続を断られた（RST）なら動いている。"""
-    try:
-        base = nodes.normalize_url(node["base_url"])
-        async with nodes.http_client(node, base, timeout=ALIVE_TIMEOUT_S) as client:
-            await client.get(f"{base}/models")
-    except (httpx.ConnectTimeout, ValueError):
-        return False
-    except httpx.ConnectError as exc:
-        cause: BaseException | None = exc
-        while cause is not None:
-            if isinstance(cause, ConnectionRefusedError) or nodes.PIN_MISMATCH in str(cause):
-                return True
-            cause = cause.__cause__ or cause.__context__
-        return False
-    except httpx.HTTPError:
-        return True                                  # つながった後の失敗（応答が遅い・途中で切れた）
-    return True
+    """機械そのものが動いているか（代理より先に OS のネットワークが上がる）。"""
+    return await nodes.machine_alive(node, ALIVE_TIMEOUT_S)
 
 
 async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *, resend: bool) -> float | None:
@@ -220,8 +204,11 @@ async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *,
         if now >= deadline:
             return None
         if resend and now - last_send >= RESEND_INTERVAL_S:
-            await send(node)
-            last_send = time.monotonic()
+            last_send = now
+            try:
+                await send(node)
+            except OSError as exc:                   # 送り直しの失敗。前の合図で起きてくるかもしれないので待ち続ける
+                logger.info("Wake-on-LAN を送り直せませんでした（%s）: %s", node_id, exc)
 
 
 async def _run(node: dict) -> dict:
@@ -240,8 +227,11 @@ async def _run(node: dict) -> dict:
                 if probed.get("ok"):         # すでに応答している機械の電源ボタンは押さない（眠る・切れるため）
                     result.update(ok=True, waited_s=round(time.monotonic() - started, 1), method="none")
                     break
-                if index and await _alive(node):     # WoL で起きかけている。押すと切れるので待つだけにする
-                    waited = await _wait_up(node_id, node, deadline, started, resend=False)
+                if probed.get("busy"):
+                    result.update(error=f"機械は動いていて、いまは使えません（{probed.get('reason') or '使用中'}）。電源ボタンは押していません")
+                    break
+                if await _alive(node):       # 起きかけている・代理だけが止まっている。押すと切れるので待つだけにする
+                    waited = await _wait_up(node_id, node, max(deadline, started + timeout), started, resend=False)
                     if waited is None:
                         result.update(error="機械は動いていますが、代理が応答しません。電源ボタンは押していません", waited_s=round(time.monotonic() - started, 1))
                     else:
@@ -250,12 +240,24 @@ async def _run(node: dict) -> dict:
                 from app.models_mgmt import homehub
 
                 result["method"] = "homehub"
-                await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
+                try:
+                    await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
+                except homehub.HubError as exc:
+                    if last:
+                        raise
+                    logger.warning("家のハブで起こせないので、次の方法を試します（%s）: %s", node_id, exc.message)
+                    continue
                 _audit_log.warning("audit action=inference_node.wake node=%s method=homehub device=%s result=sent", node_id, power["homehub_device"])
                 waited = await _wait_up(node_id, node, deadline, started, resend=False)
             else:
                 result["method"] = "wol"
-                info = await send(node)
+                try:
+                    info = await send(node)
+                except OSError as exc:
+                    if last:
+                        raise
+                    logger.warning("Wake-on-LAN を送れないので、次の方法を試します（%s）: %s", node_id, exc)
+                    continue
                 _audit_log.warning("audit action=inference_node.wake node=%s method=wol dest=%s port=%s result=sent", node_id, info["dest"], info["port"])
                 waited = await _wait_up(node_id, node, deadline, started, resend=True)
             if waited is not None:

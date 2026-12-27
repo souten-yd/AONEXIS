@@ -67,22 +67,37 @@ for (const width of [1280, 320]) {
 
     test("使っていないときの動きを選んで保存・待っている理由", async ({ page }) => {
       await presetExpert(page, true);
-      const waiting = { ...state, nodes: state.nodes.map((n) => (n.id === "game" ? { ...n, remote: { ...n.remote, idle_wait: ["実行中の Job: 画像（3 分）"] } } : n)) };
+      const waiting = { ...state, nodes: state.nodes.map((n) => (n.id === "game" ? { ...n, remote: { ...n.remote, idle_wait: ["実行中の Job 1 件"], reports_use: true } } : n)) };
       await page.route("**/api/v1/inference-nodes", (r) => (r.request().method() === "GET" ? r.fulfill({ json: waiting }) : r.fallback()));
       let saved: { power?: Record<string, unknown> } = {};
       await page.route("**/api/v1/inference-nodes/game", async (r) => { saved = r.request().postDataJSON(); await r.fulfill({ json: waiting.nodes[0] }); });
       await page.goto("/settings/nodes");
       const box = page.getByTestId("wake-settings-game");
       await expect(box.getByLabel("使っていないとき")).toHaveValue("suspend");                    // 前の版の設定（can_suspend だけ）も読める
-      await expect(page.getByTestId("idle-wait-game")).toContainText("実行中の Job: 画像");
+      await expect(page.getByTestId("idle-wait-game")).toContainText("実行中の Job 1 件");
       await expect(page.getByTestId("wake-settings-plain").getByLabel("使っていないとき")).toHaveCount(0);   // 電源を操作できない機械には出さない
       await box.getByLabel("使っていないとき").selectOption({ label: "電源を切る" });
       await expect(box).toContainText("BIOS の設定も要ります");
+      await box.getByLabel("止めるまでの時間（分）").fill("");                                     // 空のまま離れると既定へ戻る（1 分で切れる設定にしない）
+      await box.getByLabel("止めるまでの時間（分）").blur();
+      await expect(box.getByLabel("止めるまでの時間（分）")).toHaveValue("20");
       await box.getByLabel("止めるまでの時間（分）").fill("45");
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await box.screenshot({ path: `test-results/node-idle-${width}.png` });
       await box.getByRole("button", { name: "電源の設定を保存" }).click();
       await expect.poll(() => saved.power).toMatchObject({ idle_action: "poweroff", can_suspend: true, idle_suspend_min: 45 });
+    });
+
+    test("使用中かを知らせてこない機械では、電源を切る方を選べない・代理の無い機械には欄を出さない", async ({ page }) => {
+      await presetExpert(page, true);
+      const bare = { ...state, nodes: state.nodes.map((n) => (n.id === "plain" ? { ...n, power: { ...power, can_suspend: false }, remote: { ...n.remote, paired: true, reason: "", agent: false } } : n)) };
+      await page.route("**/api/v1/inference-nodes", (r) => (r.request().method() === "GET" ? r.fulfill({ json: bare }) : r.fallback()));
+      await page.goto("/settings/nodes");
+      const box = page.getByTestId("wake-settings-game");
+      await expect(box.getByRole("option", { name: "電源を切る" })).toBeDisabled();
+      await expect(box).toContainText("電源を切る方は選べません");
+      await expect(page.getByTestId("wake-settings-plain")).toBeVisible();
+      await expect(page.getByTestId("wake-settings-plain").getByLabel("使っていないとき")).toHaveCount(0);
     });
 
     test("エキスパートで診断の要約・未ペアは理由", async ({ page }) => {

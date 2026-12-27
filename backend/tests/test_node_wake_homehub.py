@@ -245,9 +245,12 @@ def test_wol_first_is_the_default_then_hub_pressed_once(mocks, hub, monkeypatch)
     assert result["waited_s"] >= 1.0
 
 
-def test_button_is_not_pressed_while_the_machine_is_already_booting(mocks, hub, monkeypatch):  # noqa: F811
-    """WoL で OS は起きたが代理がまだ、の間は押さない（押すと起きかけた機械が切れる）。口が接続を受けるか断れば、動いている。"""
-    power = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}
+BOTH = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "10.0.0.255"}
+
+
+@pytest.mark.parametrize("power", [BOTH, HUBPOWER, {**BOTH, "wake_order": "homehub_first"}], ids=["wol_first", "hub_only", "hub_first"])
+def test_button_is_not_pressed_while_the_machine_is_running(mocks, hub, monkeypatch, power):  # noqa: F811
+    """OS は起きているが代理が応答しない間（起きかけ・代理だけが止まっている）は、順番の設定によらず押さない（押すと切れる）。"""
     node, _, _ = _sleeping(mocks, power)
     h = hub()
     _connect(h)
@@ -256,6 +259,44 @@ def test_button_is_not_pressed_while_the_machine_is_already_booting(mocks, hub, 
     monkeypatch.setattr(node_wake, "_alive", ALIVE)          # 本物で確かめる（閉じた口は接続を断る = OS は動いている）
     result = asyncio.run(node_wake.wake(node))
     assert result["ok"] is False and "電源ボタンは押していません" in result["error"] and h.posts() == []
+
+
+def test_button_is_not_pressed_while_someone_is_playing(mocks, hub, monkeypatch):  # noqa: F811
+    """代理が「ゲーム中」と答える機械は動いている。待たずに理由を返す。"""
+    node, _, _ = _sleeping(mocks, HUBPOWER)
+    h = hub()
+    _connect(h)
+
+    async def playing(_node):
+        return {"ok": False, "busy": True, "reason": "ゲーム中"}
+
+    monkeypatch.setattr(nodes, "probe", playing)
+    result = asyncio.run(node_wake.wake(node))
+    assert "ゲーム中" in result["error"] and result["waited_s"] < 5 and h.posts() == []
+
+
+def test_the_other_way_is_tried_when_one_cannot_be_sent(mocks, hub, monkeypatch):  # noqa: F811
+    """Wake-on-LAN を送れない（経路が無い・OS が断る）なら家のハブへ、ハブに届かないなら Wake-on-LAN へ進む。"""
+    node, revive, _ = _sleeping(mocks, BOTH)
+    h = hub(on_power=lambda: revive())
+    _connect(h)
+
+    def no_route(*_a):
+        raise OSError(65, "No route to host")
+
+    monkeypatch.setattr(node_wake, "_send_udp", no_route)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] and result["method"] == "homehub" and len(h.posts()) == 1
+
+
+def test_wol_is_tried_when_the_hub_does_not_answer(mocks, hub, monkeypatch):  # noqa: F811
+    node, revive, _ = _sleeping(mocks, {**BOTH, "wake_order": "homehub_first"})
+    h = hub()
+    _connect(h)
+    h.power_status = 500
+    sender = Sender(monkeypatch, revive)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] and result["method"] == "wol" and len(sender.sent) == 1
 
 
 def test_homehub_without_connection_is_refused(mocks):  # noqa: F811

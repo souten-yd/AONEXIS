@@ -312,20 +312,43 @@ def test_task_candidates_protected_only_hand(mocks):  # noqa: F811
 
 
 # ---------------------------------------------------------------- 自動の眠り
-def test_idle_candidates_need_can_suspend_wol_and_idle(agent):
+AONEXIS = {"upstream": {"mode": "controldeck", "healthy": True}}
+
+
+@pytest.fixture()
+def clock(monkeypatch):
+    """見張りの時計（node_ops は _contract_day の偽の time を使う）。進めるのは試験だけ。"""
+    now = {"t": 100_000.0}
+    monkeypatch.setattr(node_ops.time, "monotonic", lambda: now["t"])
+    return now
+
+
+def _idle_setup(a, action="poweroff", minutes=20, **status):
+    a.status = {**a.status, **status}
+    nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "idle_action": action, "idle_suspend_min": minutes}})
+    run(nodes.probe(nodes.get("pc")))
+    nodes.state("pc").last_used = 0.0
+
+
+def _powers(a):
+    return [json.loads(r["body"])["action"] for r in a.seen if r["path"] == "/control/power"]
+
+
+def _wait_text():
+    return nodes.view(nodes.get("pc"))["remote"]["idle_wait"]
+
+
+def test_only_a_wakeable_paired_agent_is_watched(agent):
     a, node = agent
     run(nodes.probe(node))
-    assert node_ops.is_agent(node)
-    assert node_ops.idle_candidates(now=10_000) == []                        # can_suspend が切（既定）
+    watched = lambda: [n["id"] for n in node_ops.idle_watched()]  # noqa: E731
+    assert node_ops.is_agent(node) and watched() == []                       # 使っていないときの動きの既定は「そのまま」
     nodes.update("pc", {"power": {"can_suspend": True, "idle_suspend_min": 1}})
-    assert node_ops.idle_candidates(now=10_000) == []                        # 起こせない（wol でない）
+    assert watched() == []                                                   # 起こせない（wol でない）
     nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff"}})
-    run(nodes.probe(nodes.get("pc")))
-    node_ops._idle_since.clear()  # noqa: SLF001
-    assert node_ops.idle_candidates(now=10_000) == []                        # 初めて見た時刻から数える
-    assert [n["id"] for n in node_ops.idle_candidates(now=10_061)] == ["pc"]
+    assert watched() == ["pc"]
     nodes.state("pc").inflight = 1
-    assert node_ops.idle_candidates(now=10_200) == []                        # 推論中は眠らせない
+    assert watched() == []                                                   # 推論中は止めない
 
 
 @pytest.mark.parametrize(("value", "current", "action"), [
@@ -343,26 +366,97 @@ def test_idle_action_reads_the_old_setting_too(value, current, action):
         nodes.normalize_power({"idle_action": "reboot"})
 
 
-def test_idle_machine_running_aonexis_is_asked_before_it_is_turned_off(agent):
+def test_the_machine_is_stopped_only_after_it_has_been_unused_for_the_whole_time(agent, clock):
     """2026-12-27 利用者「終わってアイドル時間が増えると自動でシャットダウンかサスペンドするなど(選択)にしたい」。
-    生成や端末の作業が残っている間は止めず、理由を画面へ出す。答えが無いときも止めない。"""
-    a, node = agent
-    a.status = {**a.status, "upstream": {"mode": "controldeck", "healthy": True}}
-    nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "idle_action": "poweroff", "idle_suspend_min": 1}})
-    run(nodes.probe(nodes.get("pc")))
-    sent = lambda: [json.loads(r["body"])["action"] for r in a.seen if r["path"] == "/control/power"]  # noqa: E731
-
-    def tick():
-        node_ops._idle_since["pc"] = -1e6  # noqa: SLF001
+    20 分たった瞬間だけ聞くと、19 分 50 秒まで生成していた機械を切ってしまう。使い終わってから 20 分を数える。"""
+    a, _ = agent
+    _idle_setup(a, **AONEXIS)
+    a.node_body = {"in_use": ["実行中の Job 1 件"]}
+    stopped_at = None
+    for second in range(0, 45 * 60, 30):
+        clock["t"] = 100_000.0 + second
+        if second >= 19 * 60 + 30:
+            a.node_body = {"in_use": []}
         run(node_ops.idle_tick())
-        return nodes.view(nodes.get("pc"))["remote"]["idle_wait"]
+        if second == 600:
+            assert _wait_text() == ["実行中の Job 1 件"]                       # 待っている理由を画面へ出す
+        if second == 21 * 60:
+            assert _wait_text() == [] and _powers(a) == []                   # 用が済めば理由は消える
+        if _powers(a):
+            stopped_at = second
+            break
+    assert _powers(a) == ["poweroff"] and 19 * 60 + 20 * 60 <= stopped_at <= 19 * 60 + 30 + 20 * 60
 
-    assert "確かめられません" in tick()[0] and sent() == []                    # 古い AONEXIS（答えに in_use が無い）
-    a.node_body = {"in_use": ["実行中の Job: 画像"]}
-    assert tick() == ["実行中の Job: 画像"] and sent() == []
-    assert node_ops.idle_candidates() == []                                  # 使い終わってから数え直す
+
+def test_the_machine_is_left_alone_when_its_use_is_unknown_or_it_is_fetching(agent, clock):
+    a, _ = agent
+    _idle_setup(a, minutes=1, **AONEXIS)
+
+    def later():
+        clock["t"] += 90
+        run(node_ops.idle_tick())
+        return _wait_text()
+
+    assert "確かめられません" in later()[0]                                    # 古い AONEXIS（答えに in_use が無い）
     a.node_body = {"in_use": []}
-    assert tick() == [] and sent() == ["poweroff"]
+    a.status = {**a.status, "fetch": {"running": True, "state": "fetching", "target": "big.gguf"}}
+    run(nodes.probe(nodes.get("pc")))
+    assert later() == ["モデルの取得中"] and _powers(a) == []
+    a.status = {**a.status, "fetch": None}
+    run(nodes.probe(nodes.get("pc")))
+    later()
+    assert later() == [] and _powers(a) == ["poweroff"]
+
+
+def test_the_reason_disappears_when_the_machine_goes_to_sleep(agent, clock):
+    a, _ = agent
+    _idle_setup(a, **AONEXIS)
+    a.node_body = {"in_use": ["実行中の Job 1 件"]}
+    run(node_ops.idle_tick())
+    assert _wait_text()
+    nodes.report_failure(nodes.get("pc"), "応答がありません")
+    nodes.state("pc").healthy = False
+    run(node_ops.idle_tick())
+    assert _wait_text() == []
+
+
+def test_one_silent_machine_does_not_hold_up_the_health_check(agent, clock, monkeypatch):
+    """使用中かを聞く相手が返事をしなくても、上限で切り上げる（ほかの機械の健康確認が遅れない）。"""
+    import socket
+    import time
+
+    a, _ = agent
+    _idle_setup(a, **AONEXIS)
+    monkeypatch.setattr(node_ops, "IDLE_ASK_TIMEOUT_S", 0.3)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        sock.listen(5)
+        monkeypatch.setattr(node_ops, "_root", lambda n: f"http://127.0.0.1:{sock.getsockname()[1]}")
+        started = time.monotonic()
+        run(node_ops.idle_tick())
+    assert time.monotonic() - started < 3 and "届きません" in _wait_text()[0]
+
+
+def test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_machine(agent, monkeypatch):
+    """新しい版が保存した知らない動きは「そのまま」と読む。見張りが失敗しても、健康確認は間をあけて続く（待たずに回り続けない）。"""
+    assert nodes.normalize_power(None, {"idle_action": "hibernate"})["idle_action"] == "none"
+    assert nodes.normalize_power({"idle_suspend_min": 0})["idle_suspend_min"] == 20      # 空の欄（0）を 1 分にしない
+    rounds = []
+
+    async def broken():
+        rounds.append(1)
+        raise RuntimeError("壊れた設定")
+
+    monkeypatch.setattr(node_ops, "idle_tick", broken)
+    monkeypatch.setattr(nodes, "PROBE_INTERVAL_SECONDS", 0.2)
+
+    async def watch():
+        task = asyncio.create_task(nodes.health_loop())
+        await asyncio.sleep(0.7)
+        task.cancel()
+
+    run(watch())
+    assert 1 <= len(rounds) <= 4
 
 
 def test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use(agent):
