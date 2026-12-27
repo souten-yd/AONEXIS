@@ -844,6 +844,7 @@ def _transport(parts: Any, fingerprint: str) -> httpx.AsyncBaseTransport:
     """1 台への束。住所・証明書のピン・許した宛先のどれかが変われば、別の束になる（前の検査で通った接続を使い回さない）。"""
     from app.config import get_config
     from app.http_tls import shared_ssl_context
+    from app.web_collector import egress
 
     host = (parts.hostname or "").lower()
     pinned = fingerprint if parts.scheme == "https" else ""
@@ -855,11 +856,7 @@ def _transport(parts: Any, fingerprint: str) -> httpx.AsyncBaseTransport:
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # CA を読まない
             context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
             network = _PinnedBackend(network, pinned)
-        transport = httpx.AsyncHTTPTransport(verify=context, trust_env=False, retries=0)
-        transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない（egress.guarded_transport と同じ）
-            ssl_context=context, max_connections=MAX_CONNECTIONS, keepalive_expiry=KEEP_CONNECTION_S, http1=True, http2=False, retries=0,
-            network_backend=network)
-        held[key] = transport
+        held[key] = egress.guarded_transport(ssl_context=context, backend=network, connections=MAX_CONNECTIONS, keep_s=KEEP_CONNECTION_S)
     return held[key]
 
 

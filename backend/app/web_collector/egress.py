@@ -283,14 +283,16 @@ def down_reason(url: str, exc: Exception) -> str:
     return f"サイトにつながりません（{host}）"
 
 
-def guarded_transport(policy: Policy = DEFAULT_POLICY, *, ssl_context: Any = None, backend: Any = None, wrap: Any = None) -> httpx.AsyncHTTPTransport:
+def guarded_transport(policy: Policy = DEFAULT_POLICY, *, ssl_context: Any = None, backend: Any = None, wrap: Any = None,
+                      connections: int = 10, keep_s: float | None = None) -> httpx.AsyncHTTPTransport:
     """検査つきの transport。ssl_context・backend・wrap は、自己署名の代理へつなぐ呼び出し側（node_pair）が握手の証明書を取るためのもの。
-    backend を渡さなければ GuardedBackend（検査済みの IP へ固定）。wrap は backend を包む関数。"""
+    backend を渡さなければ GuardedBackend（検査済みの IP へ固定）。wrap は backend を包む関数。
+    connections と keep_s は、同時の接続の数と、使い終わった接続を残す秒（None は相手が閉じるまで）。"""
     context = ssl_context or httpx.create_ssl_context(trust_env=False)
     transport = httpx.AsyncHTTPTransport(verify=context, trust_env=False, retries=0)        # 渡さないと、下で替える pool のために CA をもう 1 度読む
     network = backend or GuardedBackend(policy)
     transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない
-        ssl_context=context, max_connections=10, http1=True, http2=False,
+        ssl_context=context, max_connections=connections, keepalive_expiry=keep_s, http1=True, http2=False,
         retries=0, network_backend=wrap(network) if wrap else network)
     return transport
 

@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -489,9 +490,12 @@ def test_requests_to_one_machine_share_connections(monkeypatch, selfsigned):
     made = []
 
     async def answer(reader, writer):
-        made.append(1)
-        while await reader.readuntil(b"\r\n\r\n"):
-            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+        asked = 0
+        with contextlib.suppress(asyncio.IncompleteReadError, OSError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                asked += 1
+                made.extend([1] if asked == 1 else [])
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 
     async def go():
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
