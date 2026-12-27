@@ -121,13 +121,19 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _people):
+    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _standby, _people):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
             logger.warning("使用中かを確かめられません: %s", check.__name__, exc_info=True)
             reasons.append("使用中かを確かめられない物がある")
     return reasons
+
+
+def _standby() -> list[str]:
+    from app.standby import peer
+
+    return peer.in_use()
 
 
 def _terminal_work() -> list[str]:

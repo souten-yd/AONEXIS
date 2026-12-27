@@ -41,6 +41,11 @@ def head_revision() -> str:
     return head
 
 
+def knows(revision: str) -> bool:
+    """この版が知っている revision か（知らないものは、もっと新しい版の DB）。"""
+    return any(script.revision == revision for script in ScriptDirectory.from_config(_alembic_config()).walk_revisions())
+
+
 def _sqlite_path() -> Path | None:
     if engine.url.get_backend_name() != "sqlite":
         return None

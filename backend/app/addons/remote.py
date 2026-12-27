@@ -17,7 +17,7 @@ import socket
 import threading
 import time
 import uuid
-from collections.abc import AsyncIterator, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
@@ -125,7 +125,18 @@ def purge(machine: str) -> None:
 # ---- 通信 ----
 
 class Link:
-    """貸す側 1 台への通信。`async with` の間、接続を使い回す。"""
+    """貸す側 1 台への通信。`async with` の間、接続を使い回す。控え（standby/link.py）は、道・見出し・許可の記録だけを替えて使う。"""
+
+    prefix, header, refused = "/lend", SECRET_HEADER, "lend_not_approved"
+
+    def record(self) -> dict[str, Any]:
+        return permission(self.node)
+
+    def forget(self) -> None:
+        _revoked(self.node, self._sealed)
+
+    def not_allowed(self, row: dict[str, Any]) -> RemoteError:
+        return not_allowed(self.node, row)
 
     def __init__(self, node: dict, *, asking: bool = False) -> None:
         self.node = node
@@ -136,18 +147,18 @@ class Link:
 
     async def __aenter__(self) -> "Link":
         if not self._asking:
-            row = await asyncio.to_thread(permission, self.node)
+            row = await asyncio.to_thread(self.record)
             self._sealed = str(row.get("secret") or "")
             self._secret = await asyncio.to_thread(keystore.unseal, self._sealed)
             if not self._secret:
-                raise not_allowed(self.node, row)
+                raise self.not_allowed(row)
         try:
-            self._base = nodes.normalize_url(self.node["base_url"]) + "/lend"
+            self._base = nodes.normalize_url(self.node["base_url"]) + self.prefix
         except ValueError as exc:
             raise RemoteError("lender_address", f"{self.name} の住所が使えません: {exc}", 409) from exc
         self._headers = {"Accept": "application/json", **nodes.auth_headers(self.node)}
         if self._secret:
-            self._headers[SECRET_HEADER] = self._secret
+            self._headers[self.header] = self._secret
         self._client = nodes.http_client(self.node, self._base, timeout=TIMEOUT)
         return self
 
@@ -155,8 +166,8 @@ class Link:
         if self._client is not None:
             await self._client.aclose()
 
-    async def call(self, method: str, path: str, **request: Any) -> dict[str, Any]:
-        """1 回だけ頼む。答えは JSON の object。"""
+    async def send(self, method: str, path: str, **request: Any) -> httpx.Response:
+        """1 回だけ頼む。断られた・切れたら RemoteError。"""
         assert self._client is not None
         try:
             response = await self._client.request(method, self._base + path, headers=self._headers, **request)
@@ -164,6 +175,11 @@ class Link:
             raise self._lost(exc) from exc
         if response.status_code >= 300:
             raise await self._refused(response)
+        return response
+
+    async def call(self, method: str, path: str, **request: Any) -> dict[str, Any]:
+        """1 回だけ頼む。答えは JSON の object。"""
+        response = await self.send(method, path, **request)
         if len(response.content) > JSON_LIMIT:
             raise RemoteError("response_too_large", f"{self.name} の答えが大きすぎます")
         try:
@@ -175,14 +191,14 @@ class Link:
         return value
 
     async def patiently(self, method: str, path: str, *, say: Callable[[str], None] | None = None,
-                        through_busy: bool = False, **request: Any) -> dict[str, Any]:
+                        through_busy: bool = False, once: Callable[..., Awaitable[Any]] | None = None, **request: Any) -> Any:
         """通信が切れても、RECONNECT_S までは待ち直す。through_busy は、始めた後の一時的な「使用中」も待つ
-        （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。"""
+        （ゲーム・配信は待たない。貸した仕事が GPU を使い続けないよう、すぐ取り消しへ進む）。once は 1 回分の頼み方（既定は call）。"""
         lost_at: float | None = None
         delay = RETRY_S
         while True:
             try:
-                return await self.call(method, path, **request)
+                return await (once or self.call)(method, path, **request)
             except RemoteError as exc:
                 if not exc.transient and not (through_busy and exc.code == "lender_busy" and exc.data.get("reason") not in PLAYING):
                     raise
@@ -234,9 +250,9 @@ class Link:
         detail = body.get("detail") if isinstance(body, dict) else None
         data = {**(body if isinstance(body, dict) else {}), **(detail if isinstance(detail, dict) else {})}
         code = str(data.get("code") or "")
-        if code == "lend_not_approved" and self._secret:
-            await asyncio.to_thread(_revoked, self.node, self._sealed)
-            return not_allowed(self.node, {"state": "revoked"})
+        if code == self.refused and self._secret:
+            await asyncio.to_thread(self.forget)
+            return self.not_allowed({"state": "revoked"})
         if response.status_code in TRANSIENT_STATUS and not code:
             return RemoteError("lender_unreachable", f"{self.name} の AONEXIS が応答しません（{response.status_code}）", transient=True)
         if response.status_code == 404 and not code:
@@ -278,6 +294,24 @@ async def lender(machine: str) -> dict:
     return node
 
 
+async def rouse(node: dict, reason: str, say: Callable[[str], None]) -> None:
+    """応答しない機械を、寝ていれば起こす。使用中・起こせないなら理由を上げる。"""
+    await nodes.probe(node)
+    state = nodes.state(node["id"])
+    if state.busy:
+        raise busy_error(node["name"], state.busy_reason)
+    if not state.healthy:
+        if not nodes.can_wake(nodes.normalize_power(None, node.get("power"))):
+            raise RemoteError("lender_unreachable", f"{reason}。寝ているなら起こしてください（この機械から起こす設定はありません）", 503)
+        if node_wake.backing_off(node["id"]):
+            raise RemoteError("lender_wake_failed", f"{node['name']} をさっき起こせませんでした: {node_wake.last_result(node['id']).get('error', '')}", 503)
+        say("起こしています")
+        result = await node_wake.wake(node)
+        if not result["ok"]:
+            raise RemoteError("lender_wake_failed", f"{node['name']} を起こせませんでした: {result['error']}", 503)
+        _catalogs.pop(node["id"], None)
+
+
 async def ready(link: Link, say: Callable[[str], None]) -> None:
     """頼める状態にする。寝ていれば起こして待つ。使用中なら待たずに理由を返す。"""
     node = link.node
@@ -287,21 +321,7 @@ async def ready(link: Link, say: Callable[[str], None]) -> None:
     except RemoteError as exc:
         if not exc.transient:
             raise
-        reason = str(exc)
-    await nodes.probe(node)
-    state = nodes.state(node["id"])
-    if state.busy:
-        raise busy_error(link.name, state.busy_reason)
-    if not state.healthy:
-        if not nodes.can_wake(nodes.normalize_power(None, node.get("power"))):
-            raise RemoteError("lender_unreachable", f"{reason}。寝ているなら起こしてください（この機械から起こす設定はありません）", 503)
-        if node_wake.backing_off(node["id"]):
-            raise RemoteError("lender_wake_failed", f"{link.name} をさっき起こせませんでした: {node_wake.last_result(node['id']).get('error', '')}", 503)
-        say("起こしています")
-        result = await node_wake.wake(node)
-        if not result["ok"]:
-            raise RemoteError("lender_wake_failed", f"{link.name} を起こせませんでした: {result['error']}", 503)
-        _catalogs.pop(node["id"], None)
+        await rouse(node, str(exc), say)
     # 起きた直後は、代理だけが先に答える。後ろの AONEXIS が答えるまで待つ
     await _confirm(link, say)
     try:
@@ -323,7 +343,7 @@ async def _confirm(link: Link, say: Callable[[str], None] | None = None) -> None
 
 # ---- 許可 ----
 
-def _own_name() -> str:
+def own_name() -> str:
     name = nodes.self_name()
     return socket.gethostname() if name == nodes.DEFAULT_SELF_NAME else name
 
@@ -342,7 +362,7 @@ async def request_permission(machine: str) -> dict[str, Any]:
             if held["permission"] == "approved" or float(row.get("expires_at") or 0) > time.time():
                 return held
     async with Link(node, asking=True) as link:
-        body = await link.call("POST", "/borrowers", json={"name": _own_name(), "instance_id": await asyncio.to_thread(_instance_id)})
+        body = await link.call("POST", "/borrowers", json={"name": own_name(), "instance_id": await asyncio.to_thread(_instance_id)})
     secret, code = body.get("secret"), str(body.get("code") or "")
     if not isinstance(secret, str) or not 16 <= len(secret) <= 512 or not re.fullmatch(r"\d{6}", code):
         raise RemoteError("lender_invalid_response", f"{node['name']} の答えの形が違います")

@@ -164,6 +164,8 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "maintenance/**", _B + "database/**", _F + "features/approvals/**", _F + "features/settings/UpdateHistory.tsx"],
        docs=["development-release-policy.md", "POLICY-autonomous-development.md", "runbook-service-hangs.md", "feature-boot-restore-*.md", "ROADMAP.md",
              "implementation-status.md", "requirements.md", "ISSUES.md", "test-catalog.md", "design-test-harness.md"]),
+    _f("standby", "控えと交代", "system", "もう 1 台の AONEXIS を控え（ミラー）にして写しを送り、止まったら交代し、直ったら戻す",
+       api=["/standby"], code=[_B + "standby/**", _F + "features/standby/**", _F + "api/standby.ts"], docs=["design-standby.md"]),
     _f("features-registry", "オプション機能の導入", "system", "オプション機能（CLI・ランタイム・ライブラリ）の導入・更新・自動更新と、Job 基盤",
        api=["/features", "/jobs"], code=[_B + "features/**", _B + "jobs/**", _F + "features/settings/FeatureAutoUpdate.tsx"],
        docs=["design-release-bundle-features.md"], addons=["system-zstd", "system-gh"]),
