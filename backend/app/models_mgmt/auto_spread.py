@@ -13,7 +13,7 @@ import time
 from collections import OrderedDict
 from typing import Any
 
-from app.models_mgmt import node_router, nodes
+from app.models_mgmt import node_router, nodes, swap_scheduler
 from app.models_mgmt.node_router import Candidate
 
 THREADS, THREAD_SECONDS = 500, 30 * 60
@@ -41,6 +41,11 @@ def _was(thread: str) -> str:
     with _lock:
         at, machine = _threads.get(thread, (0.0, ""))
         return machine if time.monotonic() - at < THREAD_SECONDS else ""
+
+
+def _free(cand: Candidate) -> int:
+    """空き枠。行き先を決めたばかりで、まだ使用中の数に入っていない依頼の分も引く。"""
+    return cand.free - swap_scheduler.expected(cand.id)
 
 
 def _remember(thread: str, machine: str) -> None:
@@ -83,27 +88,38 @@ def _elsewhere(payload: dict) -> list[Candidate]:
             continue
         for model in node.get("models") or []:
             cand, fact = node_router._remote_candidate(node, model), nodes.fact_of(node, model)  # noqa: SLF001
-            if not cand.loaded or cand.free <= 0 or cand.switching or int(fact.get("ctx") or 0) < room:
+            if not cand.loaded or _free(cand) <= 0 or cand.switching or int(fact.get("ctx") or 0) < room:
                 continue
             if payload.get("tools") and not fact.get("tools") or node_router._has_images(payload) and not fact.get("vision"):  # noqa: SLF001
                 continue
             cand.model, cand.spare = model, True
             found.append(cand)
             break
-    return sorted(found, key=lambda c: (-c.free, c.latency_ms))
+    return sorted(found, key=lambda c: (-_free(c), c.latency_ms))
 
 
-def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> list[Candidate] | None:
-    """振り分けの結果が「この機械」だった自動の依頼を、必要なら手元の別の機械へ。変えないときは plan のまま返す。"""
-    from fastapi import HTTPException
-
+def _open(asked: str, usage: str) -> bool:
+    """分けてよい依頼か: 名指しでなく、用途の割り当ても無く、「1 台で」でもない。"""
     from app.models_mgmt import usage_placement
 
     if asked not in ("", "auto") or not nodes.list_nodes() or not enabled():
-        return plan
+        return False
     placed = usage_placement.resolve(usage or "other")
-    if placed["chain"] or placed["last"] != "auto":
-        return plan                     # 手で決めてある
+    return not placed["chain"] and placed["last"] == "auto"
+
+
+def spare(model: str, usage: str) -> int:
+    """「自動」の仕事を並べるとき、この機械のほかに使える空き枠の数（調査の観点ごとの要約など、同時に流す本数を決めるため）。"""
+    return sum(max(0, _free(cand)) for cand in _elsewhere({"messages": []})) if _open(model, usage) else 0
+
+
+def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str, sends: bool = True) -> list[Candidate] | None:
+    """振り分けの結果が「この機械」だった自動の依頼を、必要なら手元の別の機械へ。変えないときは plan のまま返す。
+    sends=False は、ほかの機械への行き先をもう一度決め直す依頼（行き先を数えるのは、送るときの 1 回だけ）。"""
+    from fastapi import HTTPException
+
+    if not _open(asked, usage):
+        return plan
     try:
         local = _here(payload, plan)
     except HTTPException:
@@ -111,11 +127,14 @@ def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str
     if local is None:
         return plan
     others, thread = _elsewhere(payload), _thread(payload)
-    before, ready = _was(thread), local.loaded and local.free > 0
+    before, ready = _was(thread), local.loaded and _free(local) > 0
     chosen = next((c for c in others if c.id == before), None)
     if chosen is None and not ready and others:
         chosen = others[0]
-    _remember(thread, chosen.id if chosen else nodes.LOCAL_ID)
+    place = chosen.id if chosen else nodes.LOCAL_ID
+    _remember(thread, place)
+    if chosen is None or sends:
+        swap_scheduler.expect(place)
     if chosen is None:
         return plan
     back = plan or [Candidate(nodes.LOCAL_ID, None, local.loaded, local.free, 0.0, False, local.switch_cost_ms, True)]
@@ -124,9 +143,10 @@ def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str
 
 def crowded(model: str, usage: str) -> bool:
     """内部の生成（この機械のモデルを直に呼ぶ）を、ゲートウェイの振り分けへ回すべきか: 自動の依頼で、この機械が埋まっているか、まだ読み込んでいない。"""
-    return bool(widen({"model": model, "messages": []}, None, asked=model, usage=usage))
+    return bool(widen({"model": model, "messages": []}, None, asked=model, usage=usage, sends=False))
 
 
 def reset() -> None:
     with _lock:
         _threads.clear()
+    swap_scheduler.forget_expected()
