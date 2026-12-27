@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 247 本（地図の 237 本と、Mac だけの 10 本）
-- 分類: 同じ 194・置き換え 29・作業中 0・Mac には無い 14・Mac だけ 10
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 141・コードを読んだだけ 27・通らない 0
+- 線: 251 本（地図の 241 本と、Mac だけの 10 本）
+- 分類: 同じ 197・置き換え 30・作業中 0・Mac には無い 14・Mac だけ 10
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 141・コードを読んだだけ 31・通らない 0
 
 ## 守りが弱い線
 
@@ -58,6 +58,8 @@ flowchart LR
   frontend["画面（frontend / React）"]
   backend["backend（FastAPI）"]
   workdir["作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中）"]
+  inference_nodes["推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"]
+  host_systemd["systemd・Podman・ホストの CLI"]
   gateway["LLM ゲートウェイ（/api/v1/llm/v1）"]
   llama["llama.cpp"]
   model_files["モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体）"]
@@ -65,7 +67,6 @@ flowchart LR
   opencode["OpenCode（serve・実行）"]
   mcp["AONEXIS の MCP サーバー"]
   workflows["Workflow エンジン・Project Lab"]
-  host_systemd["systemd・Podman・ホストの CLI"]
   cli_box["CLI の箱（Nexarch の Claude・Codex。ネットワークなし）"]
   egress_proxy["外向きの許可リスト proxy（egress_proxy。CLI の種類ごと）"]
   test_harness["テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"]
@@ -84,6 +85,7 @@ flowchart LR
   frontend -->|"ui-api-core"| backend
   frontend -->|"ui-api-monitor"| backend
   backend -->|"work-box"| workdir
+  inference_nodes -->|"power-lend"| host_systemd
   gateway -->|"llm-local-llama"| llama
   frontend -->|"model-share-settings"| model_files
   assistant -->|"asst-opencode-serve"| opencode
@@ -122,7 +124,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（194 本）
+## 同じ（197 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -172,6 +174,9 @@ flowchart LR
 | `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → Add-on（外部アプリ） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `work-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `addon-lending-admin` | 画面（frontend / React） → Add-on（外部アプリ） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `link-window` | 画面（frontend / React） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `link-pair` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `link-join` | backend（FastAPI） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `standby-send` | backend（FastAPI） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `standby-receive` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `standby-admin` | 画面（frontend / React） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
@@ -321,13 +326,14 @@ flowchart LR
 | `sec-mcp-token` | backend（FastAPI） → MCP の橋（stdio） | - | Linux と同じ | 実際に動かした | token なし・壊れた token を断り、利用者に結びついた token で道具の一覧・診断・知識の検索を使えた。本番の操作の道具は見せず、呼んでも断った | 2026-12-23 |
 | `sec-cli-login` | CLI アカウントのフォルダ（ログインの鍵が入る） → Nexarch のコンソール（Claude・Codex・OpenCode の CLI） | - | Linux と同じ | 試験が通った | 試験 test_commander_accounts（19 件） | 2026-12-23 |
 
-## 置き換え（29 本）
+## 置き換え（30 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
 | `ui-api-core` | 画面（frontend / React） → backend（FastAPI） | Apps の起動・停止は launchd（com.controldeck.unit.*）。Files の拒否の場所は、大文字小文字と濁点の書き方をそろえて比べ、Mac の鍵束・ログイン時に動く場所・ブラウザやメールの中身も加える<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | ログインなしは断り、ログインして画面・要約・監査・地図を読み、ファイルの作成・複製・改名・読み取りをした | 2026-12-23 |
 | `ui-api-monitor` | 画面（frontend / React） → backend（FastAPI） | CPU・メモリ・GPU・温度は psutil と ioreg から読む。電源の予約と、診断の常駐サービスは launchd から<br>`backend/app/platforms/macos.py` | Linux と同じ | 実際に動かした | 機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た | 2026-12-23 |
 | `work-box` | backend（FastAPI） → 作業フォルダ（Nexarch の担当の作業場所。/data1tb・/data2tb の中） | 写しと箱の /tmp だけに書ける箱。別の名前（/aonexis-work）でつなぐ仕組みは無いので、実際の場所を伝え、支度の venv の中の道も書き直す<br>`backend/app/platforms/mac_tool.py` | Linux より弱い | コードを読んだだけ | - | - |
+| `power-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） → systemd・Podman・ホストの CLI | 眠らせるのは pmset、電源を切るのは System Events（初回だけ、この Mac の画面で許可が要る）<br>`backend/app/platforms/macos.py` | Linux と同じ | コードを読んだだけ | - | - |
 | `llm-local-llama` | LLM ゲートウェイ（/api/v1/llm/v1） → llama.cpp | systemd の unit の代わりに launchd で llama-server（Metal）を起動・停止する<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 試験が通った | 試験 test_llama_runtime（50 件）・test_local_llm_gateway（9 件） | 2026-12-23 |
 | `model-share-settings` | 画面（frontend / React） → モデルのフォルダ（/data2tb/LLM・/data1tb/LLM など。読み取り専用で共有。重みの実体） | 入・切は launchd の起動・停止。指示書は、入にするときに本体が書く。設定の画面は同じ<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | モデルの共有を入にすると launchd で起動して一覧を返し、切にすると止まることを見た | 2026-12-23 |
 | `asst-opencode-serve` | AI アシスタント（チャット） → OpenCode（serve・実行） | OpenCode の会話のサーバーを sandbox-exec の箱で起こす。箱が作れないときは、箱なしで動かさずに断る<br>`backend/app/integrations/opencode/chat_server.py` | Linux より弱い | 実際に動かした | 偽の `opencode serve` を箱で起こし、会話の返事が画面側へ流れた。箱からは中継の 1 つの口だけで道具とモデルに届き、許していない口は 403、AONEXIS と LLM の直の口・秘密・ほかのプロジェクトは断られた。止めると箱も中継も消えた。外（インターネット）へは直に出られる作りのまま（Linux と同じ） | 2026-12-23 |

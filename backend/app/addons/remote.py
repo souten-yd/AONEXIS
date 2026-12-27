@@ -299,6 +299,12 @@ class Link:
         if response.status_code == 404 and not code:
             return RemoteError("lend_unsupported", f"{self.name} の AONEXIS は Add-on を貸せません。更新してください", 409)
         if response.status_code == 401:
+            from app.addons.lending import LINK_KEY
+
+            if nodes.api_key_of(self.node).startswith(LINK_KEY):          # 6 桁でつないだ相手だけの鍵。相手の画面で、許可と一緒に取り消された
+                if self._secret:
+                    await asyncio.to_thread(_revoked, self.node, self._sealed)
+                return RemoteError("lender_key", f"{self.name} の画面で、つながりが取り消されています。設定「別の機械」の「機械を追加」から、もう一度つないでください", 409)
             return RemoteError("lender_key", f"{self.name} の鍵が違います。別の機械の登録を確かめてください", 409)
         if not CODE.fullmatch(code):
             return RemoteError("lender_error", f"{self.name} が断りました（{response.status_code}）")

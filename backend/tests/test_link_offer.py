@@ -227,7 +227,9 @@ def test_connecting_again_replaces_the_old_permission_and_key(desk):
     assert sorted(row["name"] for row in desk.client.get(ADMIN).json()["borrowers"]) == ["別の機械", "司令塔"]
 
 
-def test_revoking_the_permission_also_stops_the_key(desk):
+def test_revoking_the_permission_also_stops_the_key(desk, monkeypatch):
+    from app.models_mgmt import gateway
+
     given = linked(desk)
     [row] = desk.client.get(ADMIN).json()["borrowers"]
     desk.client.delete(f"{ADMIN}/{row['id']}", headers=CSRF_HEADERS)
@@ -237,6 +239,8 @@ def test_revoking_the_permission_also_stops_the_key(desk):
     for method, path in (("GET", "/models"), ("GET", "/node"), ("POST", "/chat/completions")):
         assert send(method, f"/api/v1/llm/v1{path}", headers=key, **({"json": {}} if method == "POST" else {})).status_code == 401, path
     assert send("GET", "/api/v1/llm/v1/models", headers={"Authorization": f"Bearer {desk.key}"}).status_code == 200      # 共通の鍵は別
+    monkeypatch.setattr(gateway, "get_api_key", lambda: None)
+    assert me(given).status_code == 401                                                # 共通の鍵を出していない機械でも、取り消しと分かる
 
 
 def test_asking_again_keeps_the_key_that_was_given(desk):

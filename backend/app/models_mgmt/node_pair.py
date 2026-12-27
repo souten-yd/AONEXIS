@@ -14,8 +14,8 @@ import asyncio
 import hashlib
 import ipaddress
 import logging
+import os
 import secrets
-import shutil
 import ssl
 import time
 from typing import Any
@@ -24,6 +24,7 @@ import httpcore
 import httpx
 
 from app.models_mgmt import nodes
+from app.platforms import host as platform
 
 logger = logging.getLogger("control_deck.models.node_pair")
 
@@ -157,12 +158,13 @@ def check_url(url: str) -> str:
 
 async def tailscale_peers() -> tuple[list[dict], str]:
     """`tailscale status --json` のオンラインの相手（[{ip, name, os}]）と状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。"""
-    exe = shutil.which("tailscale")
+    exe = platform.tool("tailscale")
     if not exe:
         return [], "missing"
     try:
         proc = await asyncio.create_subprocess_exec(exe, "status", "--json", stdin=asyncio.subprocess.DEVNULL,
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                    env={**os.environ, "TAILSCALE_BE_CLI": "1"})      # Mac のアプリの中の命令が、画面を開かずに答える
     except OSError:
         return [], "error"
     try:

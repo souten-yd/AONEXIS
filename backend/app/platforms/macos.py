@@ -133,6 +133,9 @@ def _list_own_ports(folder: Path) -> None:
         _ports_lock.release()
 
 
+APP_TOOLS = {"tailscale": "/Applications/Tailscale.app/Contents/MacOS/Tailscale"}
+
+
 def _mac_tool(name: str) -> str | None:
     """mac_tool.py を呼ぶ小さな台本の場所。状態の置き場（データの中）と Python を台本に書いておく。"""
     from app.config import data_dir
@@ -774,9 +777,10 @@ class MacPlatform(HostPlatform):
     def tool(self, name: str) -> str | None:
         from app.platforms import mac_tool
 
-        if name not in mac_tool.TOOLS:
-            return shutil.which(name)
-        return _mac_tool(name)
+        if name in mac_tool.TOOLS:
+            return _mac_tool(name)
+        bundled = APP_TOOLS.get(name)            # アプリ版は、命令を PATH に置かない
+        return shutil.which(name) or (bundled if bundled and os.access(bundled, os.X_OK) else None)
 
     def clone_tree(self, source: Path, target: Path) -> bool:
         from app.platforms import mac_tool

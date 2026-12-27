@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7073 テスト（目的の未記入 7 ファイル）
-- E2E: 257 spec、726 テスト
+- backend: 582 ファイル、7112 テスト（目的の未記入 7 ファイル）
+- E2E: 258 spec、729 テスト
 
 ## backend（backend/tests）
 
@@ -4129,6 +4129,54 @@
 - `test_supplies_are_kept_apart_by_borrower` — 同じ支度でも、別の相手が作った物は使わない（支度は、key のほかのファイルにも左右されうる）。
 - `test_a_real_box_answers_through_the_gate`
 
+### backend/tests/test_link_join.py
+
+目的: 6 桁で AONEXIS どうしをつなぐ、つなぐ側（docs/connect-machines.md）。 目的: 相手の画面に出た番号を 1 回入れるだけで、機械の登録（自分の機械）・貸し借りの許可・起こし方まで済むこと。前に手で登録した同じ宛先は入れ直しになること。 途中のどこで失敗しても、こちらの登録と許可が元のままで、相手にもやめると伝わること。番号の見える道へは、送る前に断ること。 評価: 約束どおりに答える偽の相手（127.0.0.1 の HTTP。形は test_link_offer が本物で確かめる物と同じ）へ、本物の通信路で送り、届いた要求・登録・許可の記録・監査を見る。 実機・tailscale・電源には触れない。2 台の本物どうしは ~/ControlDeck/lend-test/link.py（この機械だけの試し）で確かめる。 対象: feature:inference-nodes, file:backend/app/link/join.py, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/node_ops.py, file:backend/app/models_mgmt/nodes_api.py, api:POST /api/v1/inference-nodes/pair/link, api:POST /api/v1/inference-nodes/pair/discover 根拠: 2026-12-28 利用者「2 台を結ぶ最初の一歩が難しい」。同じ観点の試験は無い（test_node_pair は代理との 6 桁、test_addon_borrowing は許可をもらった後）。
+
+- `test_one_number_does_everything` — 番号 1 つで、自分の機械としての登録・許可・起こし方・モデルの一覧まで済む。鍵・番号・秘密の値は、答えにも監査にも出ない。
+- `test_the_machine_is_shown_with_the_agents` — 「機械を追加」の一覧に、AONEXIS だけの機械も出る。入れ直しになる物は、それと分かる。
+- `test_a_peer_is_looked_for_on_both_ports` — Tailscale の相手は、代理（8791）と AONEXIS（8765）の両方を見る。名前で足した宛先は、Tailscale の住所にしてつなぐ。
+- `test_the_number_is_never_sent_over_a_path_that_can_be_read` — 平文の LAN へは、番号を送る前に断る（相手が断っても、送った番号は見えてしまう）。許していない宛先へも送らない。
+- `test_the_user_must_agree_and_be_an_administrator`
+- `test_the_other_machine_can_refuse` — 相手の断りは、そのままの理由で出す。こちらには何も残さず、鍵ももらっていないので、やめるとも言わない。
+- `test_a_failure_on_the_way_leaves_nothing` — 登録した後の確かめで失敗したら、登録も許可も消し、相手にもやめると伝える。
+- `test_a_short_cut_is_tried_again`
+- `test_a_failure_to_register_is_told_to_the_other_side`
+- `test_stopping_on_the_way_leaves_nothing` — 待っている途中で取り消されても（本体の停止など）、半端な登録を残さない。
+- `test_being_revoked_on_the_other_side_is_told_with_the_way_back` — 相手の画面で取り消されると、鍵も効かない（401）。許可は無くなったことにし、つなぎ直し方を言う。
+- `test_a_machine_typed_in_by_hand_is_connected_again` — 手で登録した同じ宛先は、名前・枠・家のハブの設定を残して、鍵・区分・許可を入れ直す。2 つ目の登録は作らない。
+- `test_a_failed_reconnection_restores_the_old_registration`
+- `test_a_machine_connected_through_an_agent_is_not_added_twice`
+- `test_the_power_of_a_connected_machine_can_be_asked_for` — 代理が無くても、電源を任せてくれた相手には頼める。断りは相手の理由のまま、相手の名前で出す。再起動は頼めない。
+- `test_the_abilities_follow_the_other_machine` — 相手の機械で OS の許可を足したら、つなぎ直さずに使えるようになる。
+- `test_without_the_permission_the_power_is_not_offered`
+- `test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not` — 自動で眠らせる: 使われている間は理由を出して待ち、空いて決めた時間がたったら頼む。任されていない機械・外の機械は見張らない。
+
+### backend/tests/test_link_offer.py
+
+目的: 6 桁で AONEXIS どうしをつなぐ、つながせる側（docs/connect-machines.md）。 目的: 鍵の無い相手に開く 2 つの口（/link/info・/link/pair）が、番号と鍵の見えない道から、正しい番号を 1 回だけ受け、 この相手だけの鍵と許可を渡し、許可を取り消せば鍵も使えなくなること。相手が登録を終えなければ、許可も鍵も残らないこと。 評価: 平文の LAN・偽の見出し・番号違い・使い回し・期限切れ・連打・管理者でない人・無効になった管理者を、どれも断る。番号・鍵・秘密の値は 監査と記録のファイルに現れない。uvicorn と同じ ProxyHeadersMiddleware で包んだ本体へ、接続元の住所を決めて送る。 対象: feature:inference-nodes, file:backend/app/link/offer.py, file:backend/app/link/router.py, file:backend/app/security/permits.py, file:backend/app/addons/lending.py, api:GET /api/v1/link/info, api:POST /api/v1/link/pair, api:GET /api/v1/link/window, api:POST /api/v1/link/window, api:DELETE /api/v1/link/window, api:PUT /api/v1/llm/v1/lend/borrowers/me, api:DELETE /api/v1/llm/v1/lend/borrowers/me 根拠: 2026-12-28 利用者「2 台を結ぶ最初の一歩が難しい」。相手の画面で「つなぐ」を押し、出た 6 桁を手元に入れるだけにする。 同じ観点の試験は無い（test_node_pair は代理との 6 桁、test_addon_lending は頼んでから許可する形）。
+
+- `test_the_number_shown_here_connects_the_other_machine_once` — 番号を出す → 相手が入れる → 登録を終えたと言ってくる、で初めてつながる。渡した物で、貸し借りの口がそのまま使える。
+- `test_only_the_chosen_things_are_lent`
+- `test_a_path_where_the_number_can_be_seen_is_refused` — 落ちるべき道では、正しい番号でも、名前を聞くだけでも断る。番号は減らず、窓も開いたまま。
+- `test_a_private_path_is_accepted`
+- `test_five_wrong_numbers_close_the_window`
+- `test_the_window_ends_after_ten_minutes`
+- `test_hammering_is_stopped_even_while_the_window_is_closed` — 窓が閉じていても、同じ相手からの連打は止める。止めている間は、正しい番号でも通さない。監査も増やさない。
+- `test_the_request_must_have_the_agreed_shape`
+- `test_only_an_administrator_can_show_the_number`
+- `test_nothing_remains_when_the_other_side_does_not_finish` — 相手が登録を終えたと言ってこなければ、2 分で許可も鍵も消える。やめると言ってくれば、すぐ消える。前からの許可はそのまま。
+- `test_connecting_again_replaces_the_old_permission_and_key`
+- `test_revoking_the_permission_also_stops_the_key`
+- `test_asking_again_keeps_the_key_that_was_given` — 6 桁でつないだ機械が、許可だけを頼み直しても（今ある「借りたい」）、渡してある鍵は使えるまま。
+- `test_the_key_stops_when_the_administrator_is_gone`
+- `test_this_machine_itself_is_refused`
+- `test_the_machine_sleeps_only_when_lent_allowed_and_unused`
+- `test_a_copy_for_checking_never_touches_the_power` — この Mac で並べて動かす検証用の本体（CONTROL_DECK_ISOLATED=1）は、頼まれても機械を止めない。
+- `test_the_values_needed_to_wake_it_are_handed_over` — 有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は渡さない。
+- `test_linux_reports_the_wired_ports_and_what_logind_allows`
+- `test_a_mac_reports_its_wired_ports`
+
 ### backend/tests/test_live_stats.py
 
 目的: Prefill / generation timing for engines without llama.cpp-style metrics.
@@ -5659,6 +5707,7 @@
 
 - `test_short_fingerprint_is_first_8_bytes`
 - `test_discover_finds_agent_and_skips_disallowed`
+- `test_a_mac_finds_the_command_inside_the_app` — Mac のアプリ版は、命令を PATH に置かない。それでも相手を探せる（2026-12-28 この Mac で見つからなかった）。
 - `test_tailscale_missing_returns_empty`
 - `test_tailscale_reads_online_ipv4_only`
 - `test_pair_success_registers_pinned_node_and_confirms`
@@ -11546,6 +11595,14 @@
 
 - Settings: API キー（${width}px）
 
+### frontend/e2e/settings-link.spec.ts
+
+目的: AONEXIS どうしを 6 桁でつなぐ（docs/connect-machines.md）。 根拠: 2026-12-28 利用者「2 台を結ぶ最初の一歩を、つなぐを押す → 出た 6 桁を入れる、だけにしたい」。 つながせる側は本物の口で確かめ（つなぐ相手の役はこの試験が務める）、つなぐ側は宛先が要るので page.route の見本で画面を見る。 */
+
+- Settings: ほかの AONEXIS につながせる（${width}px）
+- Settings: 機械を追加で AONEXIS を選び、6 桁でつなぐ（${width}px）
+- Settings: 代理の無い AONEXIS の電源（${width}px）
+
 ### frontend/e2e/settings-news-cpu-llm.spec.ts
 
 目的: 設定 → ニュースの「下ごしらえの使うモデル」（既定は CPU の Gemma 4 E2B）と、機能と拡張の「ニュースの下ごしらえ（CPU の LLM）」。API は page.route で模擬する（モデルは取得しない）。 根拠: 2026-11-24 利用者「基本的に CPU で動かした Gemma の小を使う。生成クオリティの問題なかったということなので、それを既定に設定する」。 撮影は test-results/settings-news-cpu-llm-{320,1280}.png・settings-news-cpu-llm-feature-{320,1280}.png。 */
@@ -11996,8 +12053,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7799・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 347 件
+- 試験ファイル 840・試験 7841・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 349 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12089,6 +12146,8 @@
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
+  - `backend/tests/test_link_join.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_link_offer.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -12351,13 +12410,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 29 |
+| `addons` | 35 | 31 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
-| `auth-access` | 16 | 71 |
+| `auth-access` | 16 | 72 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
@@ -12365,12 +12424,12 @@
 | `features-registry` | 15 | 32 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 5 |
+| `hardware-tuning` | 1 | 6 |
 | `knowledge` | 29 | 74 |
-| `llm-gateway` | 7 | 11 |
+| `llm-gateway` | 7 | 13 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 142 |
+| `models` | 22 | 144 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
@@ -12380,7 +12439,7 @@
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 122 |
-| `settings` | 2 | 26 |
+| `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |

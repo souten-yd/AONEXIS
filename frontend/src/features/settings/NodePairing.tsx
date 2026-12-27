@@ -99,8 +99,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
           {data && data.found.length === 0 && !discover.isPending && (
             <p className={settingsHintClass} role="status" data-testid="pair-none">
               見つかりませんでした。相手の機械の電源と、AONEXIS か代理が動いているかを確かめて、下に宛先を足してください。
-              {data.tailscale === "missing" && " この機械には tailscale がありません（宛先を足してください）。"}
-              {data.skipped.length > 0 && ` 許可されていない宛先: ${data.skipped.map((s) => s.host).join("、")}（設定 egress.lan_allowed_hosts に LAN・Tailscale の範囲を書きます）。`}
+              {data.tailscale === "missing" && " この機械には tailscale がありません。"}
             </p>
           )}
           {data && data.found.length > 0 && (
@@ -119,6 +118,10 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
               ))}
             </ul>
           )}
+          {!discover.isPending && [...new Set(data?.skipped.map((s) => s.reason))].map((reason) => (
+            <p key={reason} className="break-words rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300" data-testid="pair-skipped">
+              {data!.skipped.filter((s) => s.reason === reason).map((s) => s.host).join("、")}: {reason}</p>
+          ))}
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-0 flex-1 basis-48 text-xs text-zinc-500">見つからないとき: 宛先を足す
               <input aria-label="宛先を足す" className={`${settingsInputClass} mt-1`} value={extra} placeholder="100.64.0.5 または pc.local" autoComplete="off"

@@ -269,6 +269,21 @@ def test_stopping_on_the_way_leaves_nothing(pc, monkeypatch):
     assert nodes.list_nodes() == [] and pc.did("DELETE") == ["/llm/v1/lend/borrowers/me"]
 
 
+def test_being_revoked_on_the_other_side_is_told_with_the_way_back(pc):
+    """相手の画面で取り消されると、鍵も効かない（401）。許可は無くなったことにし、つなぎ直し方を言う。"""
+    node = nodes.get(press(pc).json()["id"])
+    pc.answer[("GET", "/llm/v1/lend/borrowers/me")] = [(401, {"detail": {"code": "gateway_key_refused", "message": "この鍵のつながりは取り消されています"}})]
+
+    async def ask():
+        async with remote.Link(node) as line:
+            await line.call("GET", "/borrowers/me")
+
+    with pytest.raises(remote.RemoteError, match="「機械を追加」から、もう一度つないで"):
+        asyncio.run(ask())
+    assert remote.permission(node)["state"] == "revoked" and not remote.permission(node)["secret"]
+    assert press(pc).status_code == 200 and remote.permission(nodes.get(node["id"]))["state"] == "approved"            # つなぎ直せば、元どおり
+
+
 def by_hand(pc, **more) -> dict:
     node = nodes.create(name="わたしの PC", base_url=pc.base, api_key="typed-by-hand", trust="external", slots=3, node_id="mine", **more)
     remote._set_permission(node, state="approved", secret="old", borrower_id="old", node_created_at=node["created_at"], allows={"teams": True}, code="")

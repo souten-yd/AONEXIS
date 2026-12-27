@@ -107,8 +107,10 @@ def _authorize(request: Request) -> None:
 
     if hub_main.link_of_key(hub_main.bearer_of(request)) is not None:
         return            # つないだ Noesis ごとの専用の鍵。使ってよいのがメインだけなのは _gate が見る
-    if lending.key_owner(hub_main.bearer_of(request)) is not None:
-        return            # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）。許可した管理者がまだ有効かは _gate が見る
+    if (bearer := hub_main.bearer_of(request)).startswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
+        if lending.key_owner(bearer) is not None:
+            return        # 許可した管理者がまだ有効かは _gate が見る
+        raise HTTPException(status_code=401, detail="この鍵のつながりは取り消されています")
     expected = get_api_key()
     if not expected:
         raise HTTPException(status_code=503, detail="ゲートウェイのAPIキーが未発行です")

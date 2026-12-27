@@ -426,7 +426,7 @@ class HostPlatform:
     box_python = "/usr/bin/python3"  # 箱の中で使える、標準ライブラリだけの Python
 
     def tool(self, name: str) -> str | None:
-        """箱と一時ユニットの道具（systemd-run・systemctl・journalctl・podman）の場所。無ければ None。"""
+        """OS で置き場や形の違う道具（systemd-run・systemctl・journalctl・podman・tailscale）の場所。無ければ None。"""
         return shutil.which(name)
 
     def clone_tree(self, source: Path, target: Path) -> bool:

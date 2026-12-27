@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 237 本、ノード: 59 個
+- ルート: 241 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1705 件: 合格 1705・既知の不合格 0・新しい不合格 0
+- 検査 1741 件: 合格 1741・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 35 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 646 | 0 | 0 |
+| `guard` | 662 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
-| `macos` | 61 | 0 | 0 |
+| `macos` | 62 | 0 | 0 |
 | `mcp_tool_exists` | 73 | 0 | 0 |
 | `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 816 | 0 | 0 |
+| `owner_exists` | 835 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -45,7 +45,7 @@
 
 ## 領域ごとのルート
 
-### 利用者・画面・API（37 本）
+### 利用者・画面・API（41 本）
 
 ```mermaid
 flowchart LR
@@ -62,9 +62,9 @@ flowchart LR
   terminal["Terminal（tmux・PTY）"]
   addons["Add-on（外部アプリ）"]
   inference_nodes["推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い）"]
+  host_systemd["systemd・Podman・ホストの CLI"]
   ai_gateway["Add-on 用 AI ゲートウェイ（ローカル専用）"]
   test_harness["テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests）"]
-  host_systemd["systemd・Podman・ホストの CLI"]
   user -->|"ui-browser (api)"| frontend
   frontend -->|"ui-api-core (api)"| backend
   frontend -->|"ui-api-route-maps (api)"| backend
@@ -96,6 +96,10 @@ flowchart LR
   inference_nodes -->|"addon-lending (gateway)"| addons
   inference_nodes -->|"work-lend (gateway)"| backend
   frontend -->|"addon-lending-admin (api)"| addons
+  frontend -->|"link-window (api)"| backend
+  inference_nodes -->|"link-pair (api)"| backend
+  backend -->|"link-join (egress)"| inference_nodes
+  inference_nodes -->|"power-lend (gateway)"| host_systemd
   backend -->|"standby-send (egress)"| inference_nodes
   inference_nodes -->|"standby-receive (gateway)"| backend
   frontend -->|"standby-admin (api)"| backend
@@ -136,7 +140,11 @@ flowchart LR
 | `addon-delegation` | Add-on（外部アプリ） | Add-on（外部アプリ） | api | Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す | `auth` `approval` `audit` `local_only` | `backend/app/addon_runtime/delegate.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py`<br>`backend/app/addons/schema.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/addon_runtime/files.py` | POST /addon-runtime/{caller}/delegate/{target}/{kind}/{contribution}。呼べるのは、呼ぶ側の manifest の delegations に宣言があり、管理者が許可し（approved_delegations）、相手が有効で、Job の持ち主の利用者にその機能の権限があるときだけ。主体は Job の持ち主の利用者。呼ぶ側の Job（実行中・同じ Add-on・持ち主が有効）が要る。委譲は 1 段だけ（資格と Job の delegated_by の印。更新・Job 作成でも引き継ぐ）。分あたり 30 回。local_only の Job（または呼び出しの宣言）は X-Control-Deck-Local-Only と資格の印で相手へ渡り、相手の作る Job・AI の要求でも手元の LLM だけになる（外せない）。監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す。成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）。Job に閉じた入力の預かり: PUT /addon-runtime/{caller}/jobs/{job_id}/staged（Job の資格 job:<id> を持つ本人だけ。音声 wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。先頭バイトで種類を確かめる）は read grant（30 分か Job の終わり）を返す。委譲の grant_ids に入れると相手向けの写し（同じ Job だけ・10 分）になり、入力の中の元の id は写しの id へ置き換わる。相手は既存の GET /addon-runtime/{target}/grants/{id}/content で読む。別の Job・別の Add-on・Job の終了後は読めず、実体は終了・期限・起動時の掃除で消える。監査は addon.runtime.staged.put/delegate/delete/purge（中身なし） |
 | `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | Add-on（外部アプリ） | gateway | Add-on をほかの機械へ貸す: 許可した別の AONEXIS が、この機械の Add-on の目録・schema を読み、資料を小分けで送り、実行を頼み、様子と成果物を受け取る（/llm/v1/lend/…。約束は docs/addon-lending.md） | `auth` `approval` `audit` `path_check` `no_secrets` `local_only` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/models_mgmt/gateway.py` | ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Lend。ハッシュだけ保存・compare_digest）が要る。使えるのは管理者が貸すと決めた Add-on だけで、許可した管理者のいまの権限で動く（無効になれば止まる）。実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない） |
 | `work-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | gateway | ほかの機械からコマンドの実行を任される: 許可した別の AONEXIS が、作業場所の姿を束で送り、仕事を頼み、様子・記録・差分・できた物を受け取る（/llm/v1/lend/work…。約束は docs/distributed-work.md） | `auth` `approval` `audit` `path_check` `no_secrets` | `backend/app/work/lent_router.py`<br>`backend/app/work/lent.py`<br>`backend/app/addons/lending.py`<br>`backend/app/commander/team_bundle.py`<br>`backend/app/placement/machines.py` | 鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「コマンドの実行」（work。既定は切）を選んだ相手だけ。束は確かめてから、相手・プロジェクトごとの控え（data/work/lent。0700）へ入れる。同時に動かす数は、この機械が自分の空きから決める。結果は受け取りの知らせか 3 日、作業場所は使われなくなって 7 日で消す。許可を切ると、動いている仕事を止め、控えも消す。監査は work.lend.run（コマンドと出力は残さない） |
-| `addon-lending-admin` | 画面（frontend / React） | Add-on（外部アプリ） | api | ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）を許可・変更・取り消す | `auth` `approval` `audit` `no_secrets` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py` | settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ |
+| `addon-lending-admin` | 画面（frontend / React） | Add-on（外部アプリ） | api | ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）・「電源」（power。既定は切。docs/connect-machines.md）を許可・変更・取り消す | `auth` `approval` `audit` `no_secrets` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py` | settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ |
+| `link-window` | 画面（frontend / React） | backend（FastAPI） | api | ほかの AONEXIS につながせる（Settings の「別の機械」）: 使わせる物を選んで 6 桁の番号を 10 分だけ出す・やめる・つながったかを見る（/api/v1/link/window。約束は docs/connect-machines.md） | `auth` `approval` `audit` `no_secrets` | `backend/app/link/router.py`<br>`backend/app/link/offer.py`<br>`backend/app/addons/lending.py` | settings.manage だけ。番号を返すのは、出した本人にだけ。窓はメモリに 1 つで、1 回きり・10 分・間違い 5 回で閉じる。番号は監査・ログに残さない |
+| `link-pair` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | api | ほかの AONEXIS が、画面に出た 6 桁でつなぐ（鍵なしで受けるのは GET /api/v1/link/info と POST /api/v1/link/pair だけ）。渡すのは、その相手だけのゲートウェイの鍵・貸し借りの許可・起こすのに要る値 | `approval` `audit` `no_secrets` `loopback` | `backend/app/link/router.py`<br>`backend/app/link/offer.py`<br>`backend/app/addons/lending.py`<br>`backend/app/security/permits.py`<br>`backend/app/security/localhost.py`<br>`backend/app/security/rate_limit.py`<br>`backend/app/power/lent.py` | 受けるのは、この機械の中・Tailscale の住所・https だけ（平文の LAN は理由つきで断る。住所は kernel が教える物で見て、中継の見出しは信じない）。相手の住所ごとに 1 分 10 回まで。窓が閉じている間に分かるのは、名前・OS・版と、閉じていることだけ。鍵と秘密の値は保存せず、ハッシュだけを持つ（compare_digest）。許可は 2 分の仮の物で、相手が登録を終えて（PUT /llm/v1/lend/borrowers/me）初めて本物になる。許可を取り消せば鍵も使えない |
+| `link-join` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | ほかの AONEXIS へ 6 桁でつなぐ: Tailscale の相手と手で足した宛先の 8765 で探し（GET /link/info）、番号を送って（POST /link/pair）、機械の登録・貸し借りの許可・起こし方までを 1 回で入れる（画面の「機械を追加」） | `auth` `approval` `audit` `ssrf_guard` `no_secrets` | `backend/app/link/join.py`<br>`backend/app/models_mgmt/node_pair.py`<br>`backend/app/models_mgmt/nodes.py`<br>`backend/app/models_mgmt/nodes_api.py`<br>`backend/app/addons/remote.py` | settings.manage で、自分の機械として扱う同意（trust_ack）が要る。宛先は nodes.validate_base_url で検査し、通信は nodes.http_client。平文の LAN へは番号を送る前に断る。鍵と秘密の値は暗号化して保存し、応答・ログ・監査へ出さない。途中で失敗したら、登録と許可を元へ戻し、相手にもやめると伝える（DELETE /llm/v1/lend/borrowers/me） |
+| `power-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | systemd・Podman・ホストの CLI | gateway | つないだ司令塔に、この機械を眠らせる・電源を切るのを任せる（POST /llm/v1/lend/power） | `auth` `approval` `audit` | `backend/app/link/router.py`<br>`backend/app/power/lent.py`<br>`backend/app/addons/lending.py`<br>`backend/app/models_mgmt/node_status.py` | 鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「電源」（power。既定は切）を選んだ相手だけ。だれかが使っている間（node_status.in_use）と、OS がこの AONEXIS に許していない操作は断る。sudo は使わず、権限も広げない。押し切る指定は無い |
 | `standby-send` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | 控え（ミラー）へ写す・表に戻す: 司令塔が、会話・知識・Workflow・Project Lab の写しを控えの AONEXIS へ送り、戻すときは中身を取りに行く（{ノードの base_url}/lend/standby/…。約束は docs/design-standby.md） | `approval` `audit` `ssrf_guard` `no_secrets` `path_check` | `backend/app/standby/link.py`<br>`backend/app/standby/snapshot.py`<br>`backend/app/standby/manifest.py`<br>`backend/app/standby/swap.py`<br>`backend/app/standby/restart.py`<br>`backend/app/addons/remote.py`<br>`backend/app/models_mgmt/nodes.py` | 向きはいつも司令塔から。相手の人が 6 桁の番号を見くらべて許可した 1 台だけへ、手元の機械（nodes.is_hand）で、暗号化した道（証明書のピン留め・VPN・この機械の中）のときだけ送る。写す物の一覧は standby/manifest.py の 1 か所で、Add-on の記録・つないだ機械・許可は写さない。復号の鍵は写しと別に 1 回だけ送り、ログ・監査・画面に出さない。DB は一貫した写しを作り、1 MiB ずつの SHA-256 で変わった塊だけを 4 MiB ずつ送る。版が違う間は写さない。控えを決めていなければ何も動かない |
 | `standby-receive` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | gateway | 控え（ミラー）の側: 許可した司令塔から写しを受け取り、2 世代を data/standby に置く。戻すときは書き込みを止めて中身を渡す（/llm/v1/lend/standby/…） | `auth` `approval` `audit` `path_check` `no_secrets` | `backend/app/standby/router.py`<br>`backend/app/standby/peer.py`<br>`backend/app/standby/incoming.py`<br>`backend/app/standby/snapshot.py`<br>`backend/app/standby/role.py`<br>`backend/app/security/permits.py`<br>`backend/app/models_mgmt/gateway.py` | ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Standby。ハッシュだけ保存・compare_digest）が要る。許可した管理者が無効になれば止まる。届いた道は写す物の一覧に当たる物だけで、外へ出る道は断る。全部の SHA-256 と quick_check が合うまで「使える写し」にしない。受け取った鍵は data/standby/peer.key（0600）に置き、交代まで使わない。書き込みを止めた回の印が途中で切れていたら、表を渡さない |
 | `standby-admin` | 画面（frontend / React） | backend（FastAPI） | api | 控えと交代の設定（Settings の「別の機械」→「控えと交代」）。控えを決める・許可する・写す時の決まり・いま写す・こちらを表にする・表に戻す・取り残された会話の取り込み・退けたデータの削除（/api/v1/standby） | `auth` `approval` `audit` `no_secrets` | `backend/app/standby/router.py`<br>`backend/app/standby/peer.py`<br>`backend/app/standby/link.py`<br>`backend/app/standby/leftover.py`<br>`backend/app/standby/swap.py`<br>`backend/app/standby/restart.py` | settings.manage だけ（画面の上の知らせ /standby/banner はログインした人）。交代は人が押す。入れ替えは次の起動の最初に行い、どこで止まっても元のままか全部かの 1 つに決まる。元のデータは人が消すまで残す。取り込みは自分の会話だけで、上書きしない |

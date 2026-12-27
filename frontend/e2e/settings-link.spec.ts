@@ -36,6 +36,7 @@ for (const width of WIDTHS) {
     await expect(code).toHaveText(/^\d{6}$/);
     await expect(card.getByText("あと 10 分")).toBeVisible();
     await shot("code"); await fits();
+    await page.emulateMedia({ colorScheme: "dark" }); await shot("code-dark"); await page.emulateMedia({ colorScheme: "light" });
     const first = (await code.textContent())!;
     await card.getByRole("button", { name: "やめる" }).click();
     await expect(code).toHaveCount(0);
@@ -87,8 +88,9 @@ for (const width of WIDTHS) {
     await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
     const found = { via: "aonexis", host: "100.64.0.5", label: "pc", name: "推論 PC", kind: "linux", profile: "", version: "0.468.0", pairing_open: false, registered: false, registered_as: "", relink: false };
     let asked: unknown = null; const sent: unknown[] = [];
-    await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({ tailscale: "ok", tried: 3, skipped: [], found: [
-      found, { ...found, host: "100.64.0.7", name: "ゲーム PC", registered: true, registered_as: "ゲーム PC" }, { ...found, host: "100.64.0.9", name: "前からの PC", relink: true }] })));
+    await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({ tailscale: "ok", tried: 3, found: [
+      found, { ...found, host: "100.64.0.7", name: "ゲーム PC", registered: true, registered_as: "ゲーム PC" }, { ...found, host: "100.64.0.9", name: "前からの PC", relink: true }],
+      skipped: [{ host: "192.168.1.8", reason: "AONEXIS は見つかりましたが、つなげません。この道は暗号化されていないため、番号と鍵が見えてしまいます" }] })));
     await page.route("**/api/v1/inference-nodes/pair/info", (r) => { asked = r.request().postDataJSON(); return r.fulfill(body({ found: { ...found, pairing_open: true } })); });
     await page.route("**/api/v1/inference-nodes/pair/link", (r) => {
       sent.push(r.request().postDataJSON());
@@ -104,6 +106,7 @@ for (const width of WIDTHS) {
     await expect(list.getByRole("button", { name: /ゲーム PC/ })).toBeDisabled();                         // 代理でつないである機械は、二重に登録しない
     await expect(list.getByText("登録済み（代理でつながっています: ゲーム PC）")).toBeVisible();
     await expect(list.getByText("手で登録済み。相手で「つなぐ」を押すと、入れ直せます")).toBeVisible();
+    await expect(page.getByTestId("pair-skipped")).toHaveText(/^192\.168\.1\.8: AONEXIS は見つかりましたが、つなげません/);    // 見つかった機械があっても、つなげない理由は出す
     await page.getByTestId("inference-node-form").screenshot({ path: `test-results/link-join-list-${width}.png` }); await fits();
     await list.getByRole("button", { name: /推論 PC/ }).click();
     await expect(page.getByText("指紋を見比べる")).toHaveCount(0);                                       // AONEXIS どうしに、指紋の段は無い
@@ -115,6 +118,9 @@ for (const width of WIDTHS) {
     await join.getByLabel("つなぐ番号").fill("123456");
     expect(sent).toHaveLength(0);                                                                      // 番号を入れただけでは、つながない（ボタンが同意になる）
     await page.getByTestId("inference-node-form").screenshot({ path: `test-results/link-join-code-${width}.png` }); await fits();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.getByTestId("inference-node-form").screenshot({ path: `test-results/link-join-code-dark-${width}.png` });
+    await page.emulateMedia({ colorScheme: "light" });
     await submit.click();
     await expect(join.getByTestId("link-error")).toHaveText("番号が違います");
     await expect(join.getByLabel("つなぐ番号")).toHaveValue("");
