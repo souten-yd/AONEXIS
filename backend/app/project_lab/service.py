@@ -46,7 +46,7 @@ ARTIFACT_KINDS = {
     ".html": "html", ".htm": "html", ".png": "image", ".jpg": "image", ".jpeg": "image",
     ".webp": "image", ".gif": "image", ".svg": "image", ".csv": "table", ".tsv": "table",
     ".json": "json", ".md": "markdown", ".markdown": "markdown", ".pdf": "pdf",
-    ".mp3": "audio", ".wav": "audio", ".ogg": "audio", ".mp4": "video", ".webm": "video",
+    ".mp3": "audio", ".wav": "audio", ".ogg": "audio", ".flac": "audio", ".m4a": "audio", ".mp4": "video", ".webm": "video",
     ".log": "log", ".txt": "text", ".text": "text",
     **{suffix: "code" for suffix in CODE_LANGUAGES},
 }
@@ -55,7 +55,7 @@ STATIC_RESOURCE_TYPES = {
     ".woff", ".woff2", ".ttf", ".otf", ".eot", ".ico", ".map", ".webmanifest",
     ".wasm", ".bin", ".data",
     ".glb", ".gltf", ".obj", ".mtl", ".fbx", ".stl", ".ply", ".hdr", ".exr", ".ktx2", ".basis",
-    ".avif", ".bmp", ".apng", ".m4a", ".flac", ".aac", ".m4v", ".mov", ".vtt", ".srt",
+    ".avif", ".bmp", ".apng", ".aac", ".m4v", ".mov", ".vtt", ".srt",
 }
 # Pythonのmimetypesが知らない拡張子だけを補う（moduleやWASMはMIMEが違うと読み込めない）。
 EXTRA_MEDIA_TYPES = {
