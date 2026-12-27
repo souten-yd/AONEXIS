@@ -115,7 +115,7 @@ class TeamLender:
 
     def _now(self, query: dict) -> dict:
         if query.get("after") == [str(self.revision)]:
-            time.sleep(0.03)
+            time.sleep(max(0.03, float((query.get("wait") or ["0"])[0])))          # 変わるまで待つ
         return {"team": THEIRS, "revision": str(self.revision), "head": self.head, "state": self.state,
                 "outputs": [{"file": _file_id(key), "path": key, "size": len(data), "sha256": hashlib.sha256(data).hexdigest()} for key, data in self.outputs.items()]}
 
@@ -329,6 +329,23 @@ def test_a_cut_line_is_shown_and_continues_after_a_restart(board, monkeypatch):
     assert remote_teams.view(done)["lost"] == "" and git(board.work, "show", f"nexarch/{team}:late.txt") == "late\n"
 
 
+def test_the_card_recovers_as_soon_as_the_line_is_back(board, monkeypatch):
+    """目的: 線が戻ったら、相手に変化が無くても、すぐ「つながりません」を消すこと。
+    評価: 変わるまで 4 秒待つ相手で、切って戻す → 2 秒以内に lost が消える。
+    対象: backend/app/commander/remote_teams.py
+    根拠: 2026-12-28 実機で、代理が戻ってから消えるまで 27 秒かかった。"""
+    team = board.draft()
+    board.start(team)
+    board.running(team)
+    board.world.lender.down = True
+    board.until(team, lambda t: remote_teams.view(t)["lost"])
+    monkeypatch.setattr(remote_teams, "WAIT_S", 4)
+    board.world.lender.down = False
+    back = time.monotonic()
+    board.until(team, lambda t: not remote_teams.view(t)["lost"])
+    assert time.monotonic() - back < 2
+
+
 def test_restart_while_starting(board):
     """目的: 始めている途中で AONEXIS を起動し直しても、2 つに増えず、下書きにも戻らず、続きから始まること。
     評価: 線を切ったまま任せ、束の姿を決めた所で起動し直し、線を戻す。
@@ -463,13 +480,15 @@ def test_bad_changes_and_outputs_are_refused(board):
     team = board.draft()
     board.start(team)
     board.running(team)
-    board.lender.outputs |= {"../out.txt": b"x", "a/../../b": b"x", ".hidden/x": b"x", "ok.txt": b"ok"}
+    board.lender.outputs |= {"../out.txt": b"x", "a/../../b": b"x", ".hidden/x": b"x", "task1-ab/.codex/auth.json": b"x", "task1-ab/.codex/generated_images/.x": b"x",
+                             "task1-ab/.codex/generated_images/絵.png": b"png", "ok.txt": b"ok"}
     (board.lender.dest / "evil").symlink_to("/etc/passwd")
     board.lender.commit("x.txt", "x\n")
     now = board.until(team, lambda t: t["remote"].get("problem"))
     assert "evil" in now["remote"]["problem"] and not (now.get("git") or {}).get("enabled") and "nexarch/" not in git(board.work, "branch", "--list")
     board.until(team, lambda t: (teams.outputs_dir(team) / "ok.txt").is_file())
-    assert [p.name for p in teams.outputs_dir(team).rglob("*") if p.is_file()] == ["ok.txt"]
+    board.until(team, lambda t: (teams.outputs_dir(team) / "task1-ab/.codex/generated_images/絵.png").is_file())        # 箱の中で作った画像の決まった場所（2026-12-28 実機）
+    assert sorted(p.name for p in teams.outputs_dir(team).rglob("*") if p.is_file()) == ["ok.txt", "絵.png"]
     git(board.lender.dest, "checkout", "-q", "-B", f"nexarch/{THEIRS}", board.lender.team["base"])
     head = board.lender.commit("y.txt", "y\n")
     fine = board.until(team, lambda t: (t.get("git") or {}).get("head") == head)

@@ -24,6 +24,7 @@ from app.addons import remote, remote_run
 from app.addons.remote import Link, RemoteError
 from app.commander import leader_mcp, team_attachments, team_bundle, team_copy, team_git, team_leader, team_runner, teams
 from app.config import data_dir
+from app.maintenance import cli_box
 from app.models_mgmt import nodes
 
 logger = logging.getLogger(__name__)
@@ -331,7 +332,8 @@ def _gone(team_id: str, reason: str) -> None:
 async def _follow(team_id: str, link: Link) -> None:
     while (team := await asyncio.to_thread(_read, team_id)) is not None:
         row = team["remote"]
-        state = await link.call("GET", f"/teams/{row['team']}", params={"after": str(row.get("revision") or ""), "wait": WAIT_S})
+        wait = 0 if _live.get(team_id, {}).get("lost") else WAIT_S          # 切れた後は、変わるのを待たずに聞く（戻ったのに「つながりません」を出し続けない）
+        state = await link.call("GET", f"/teams/{row['team']}", params={"after": str(row.get("revision") or ""), "wait": wait})
         for key in ("lost", "tries"):
             _live.get(team_id, {}).pop(key, None)
         await _take(team_id, link, state)
@@ -396,7 +398,10 @@ def _output_path(root: Path, raw: object) -> Path | None:
     if not isinstance(raw, str) or not raw or len(raw.encode()) > 1000 or "\\" in raw or not raw.isprintable():
         return None
     parts = PurePosixPath(raw).parts
-    if any(p in ("/", "..") or p.startswith(".") or len(p.encode()) > 255 for p in parts) or len(parts) > 20:
+    # 隠しフォルダは、貸す側の箱が画像を写す決まった場所（<仕事>/.codex/generated_images/…）だけ
+    made = next((d for d in cli_box.OUTPUT_DIRS if "/".join(parts[1:]).startswith(d + "/")), "")
+    names = parts[1 + len(made.split("/")):] if made else parts
+    if any(p in ("/", "..") or len(p.encode()) > 255 for p in parts) or parts[0].startswith(".") or any(p.startswith(".") for p in names) or len(parts) > 20:
         return None
     path = root.joinpath(*parts)
     return path if not any(p.is_symlink() for p in (path, *path.parents) if root in p.parents or p == root) else None

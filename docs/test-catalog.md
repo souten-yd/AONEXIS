@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 578 ファイル、7032 テスト（目的の未記入 7 ファイル）
+- backend: 578 ファイル、7034 テスト（目的の未記入 7 ファイル）
 - E2E: 256 spec、715 テスト
 
 ## backend（backend/tests）
@@ -4088,6 +4088,7 @@
 - `test_only_allowed_borrowers_and_only_their_own_teams`
 - `test_revoking_stops_the_teams_but_keeps_the_work`
 - `test_reasons_when_the_leader_cannot_run`
+- `test_the_mark_of_the_relay_does_not_decide_protection` — 目的: 代理を通しても、守らないチームは Claude・Codex で動き、守るかどうかを言わない頼みは断ること。
 - `test_protection_cannot_be_loosened_from_outside`
 - `test_inputs_travel_and_restart_resumes`
 - `test_account_names_are_hidden_and_come_back`
@@ -7075,6 +7076,7 @@
 - `test_wakes_a_sleeping_machine_and_shows_the_steps` — 目的: 寝ている機械を選んでも、起こしてから任せ、途中の段が札に出ること。
 - `test_the_same_request_twice_makes_one_team` — 目的: 頼んだ返事が届かなくても、2 つ目のチームを作らないこと。
 - `test_a_cut_line_is_shown_and_continues_after_a_restart` — 目的: 通信が切れてもチームは動き続け、札に「つながりません」と出し、戻ったら・起動し直しても続きから写すこと。
+- `test_the_card_recovers_as_soon_as_the_line_is_back` — 目的: 線が戻ったら、相手に変化が無くても、すぐ「つながりません」を消すこと。
 - `test_restart_while_starting` — 目的: 始めている途中で AONEXIS を起動し直しても、2 つに増えず、下書きにも戻らず、続きから始まること。
 - `test_refusals_come_back_to_the_draft` — 目的: 任せられなかったら、直した文を残して下書きに戻り、理由が札に出ること。
 - `test_only_a_machine_at_hand_gets_the_folder` — 目的: 作業場所の中身を渡すのは、手元の機械だけ。許可が無い機械は、選ぶ所にも出さないこと。
@@ -11929,7 +11931,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 834・試験 7747・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
+- 試験ファイル 834・試験 7749・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 337 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
