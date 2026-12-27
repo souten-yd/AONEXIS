@@ -192,7 +192,7 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
                 <div role="group" aria-label={`${k.label}に一緒に使う機械`}>
                   <p className="text-sm">一緒に使う機械</p>
                   {others.map((c) => (
-                    <SwitchRow key={c.machine} label={name(c.machine)} ariaLabel={`${name(c.machine)} も使う`} checked={set.machines.includes(c.machine)} disabled={!canEdit || save.isPending}
+                    <SwitchRow key={c.machine} label={name(c.machine)} ariaLabel={`${name(c.machine)} も使う`.replace("この機械 ", "この機械")} checked={set.machines.includes(c.machine)} disabled={!canEdit || save.isPending}
                       onChange={(on) => put({ machines: on ? [...set.machines, c.machine] : set.machines.filter((id) => id !== c.machine) })} />
                   ))}
                 </div>

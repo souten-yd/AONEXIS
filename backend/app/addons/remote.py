@@ -43,6 +43,7 @@ HEALTH_TIMEOUT_S = 10.0        # 様子の確認で、ほかの Add-on の確認
 CATALOG_TTL_S = 10.0           # 様子の確認（Add-on ごとに 15 秒おき）を、機械ごとに 1 回の問い合わせへまとめる
 WAITING_S, LAPSED_S = 3.0, 30.0        # 許可を待っている間・番号の期限が過ぎた後に、相手へ聞き直す間
 WAITING_ASK_S = 4.0            # その 1 回にかけてよい長さ
+WAITING_LOOK_S = 0.5           # 読む口がその答えを待つ長さ（遅い相手の答えは、次に読んだときに効く）
 JSON_LIMIT = 8 * 1024 * 1024
 MAX_SCHEMAS = 256
 TRANSIENT_STATUS = frozenset({502, 503, 504})
@@ -53,6 +54,7 @@ _LOCK = threading.RLock()
 _catalogs: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
 _catalog_locks: dict[str, asyncio.Lock] = {}
 _waited: dict[str, float] = {}         # 許可を待っている機械へ、最後に聞いた時刻
+_asks: set[asyncio.Task] = set()       # 答えを待っている問い合わせ
 
 
 class RemoteError(Exception):
@@ -113,7 +115,7 @@ def note(node: dict, me: dict[str, Any]) -> dict[str, Any]:
                               "allows": {key: approved and me[key] is True for key in ("teams", "work") if key in me}}
     if isinstance(me.get("lender"), dict):
         values["lender"] = {key: str(me["lender"].get(key) or "")[:80] for key in ("name", "version")}
-    return _set_permission(node, **values) if row and any(row.get(key) != value for key, value in values.items()) else row
+    return _set_permission(node, **values, noted_at=time.time()) if row and any(row.get(key) != value for key, value in values.items()) else row
 
 
 def _revoked(node: dict, sealed: str) -> None:
@@ -433,16 +435,21 @@ async def refresh_waiting() -> bool:
         (node, row) for node in nodes.list_nodes() if not node.get("provider") and node.get("enabled", True)
         and (row := permission(node)).get("state") == "pending" and nodes.view(node)["status"] in ("up", "unknown", "cooldown")])
 
-    async def ask(node: dict, row: dict[str, Any]) -> bool:
-        late, now = lapsed(row), time.monotonic()
-        if now - _waited.get(node["id"], -LAPSED_S) >= (LAPSED_S if late else WAITING_S):
-            _waited[node["id"]] = now
-            with contextlib.suppress(RemoteError, TimeoutError):
-                async with asyncio.timeout(WAITING_ASK_S), Link(node) as link:
-                    await _confirm(link)
-        return not late and (await asyncio.to_thread(permission, node)).get("state") == "pending"
+    async def ask(node: dict) -> None:
+        with contextlib.suppress(RemoteError, TimeoutError):
+            async with asyncio.timeout(WAITING_ASK_S), Link(node) as link:
+                await _confirm(link)
 
-    return any(await asyncio.gather(*(ask(node, row) for node, row in asked)))
+    now, sent = time.monotonic(), []
+    for node, row in asked:
+        if now - _waited.get(node["id"], -LAPSED_S) >= (LAPSED_S if lapsed(row) else WAITING_S):
+            _waited[node["id"]] = now
+            sent.append(task := asyncio.create_task(ask(node)))
+            _asks.add(task)
+            task.add_done_callback(_asks.discard)
+    if sent:
+        await asyncio.wait(sent, timeout=WAITING_LOOK_S)
+    return await asyncio.to_thread(lambda: any(not lapsed(row) and permission(node).get("state") == "pending" for node, row in asked))
 
 
 # ---- 目録 ----

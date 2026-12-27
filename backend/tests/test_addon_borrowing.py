@@ -518,6 +518,9 @@ def test_an_approval_takes_effect_without_the_sheet(world, monkeypatch, tmp_path
     assert world.client.get("/api/v1/addon-borrow/machines/pc").json()["allows"] == {"teams": False, "work": True}
     assert placed()["allows"] == {"work": True, "teams": False, "addons": ["media-forge"]}
 
+    before = len(world.lender.calls("GET", "/teams/choices"))           # チームだけやめられた間、読むたびに相手へ聞かない
+    assert teams() == teams() == (False, []) and len(world.lender.calls("GET", "/teams/choices")) <= before + 1
+
     world.lender.borrowers.clear()
     view = world.client.get("/api/v1/addon-borrow/machines/pc")
     assert view.status_code == 409 and placed()["reason"] == "許可が取り消されています" and teams() == (False, [])

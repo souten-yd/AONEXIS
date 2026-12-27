@@ -44,7 +44,7 @@ def helper_slots(slots: int) -> int:
 
 def resolve_instance(base_url: str, model: str) -> dict | None:
     """宛先（ポート）かモデルの別名からローカルのモデル設定を探す。見つからなければ None。"""
-    from app.models_mgmt import local_llm, nodes
+    from app.models_mgmt import gateway, local_llm, node_router, nodes, usage_placement
 
     try:
         node = nodes._node_for_url(base_url) if base_url else None  # noqa: SLF001 - 同じ package の部品
@@ -56,6 +56,11 @@ def resolve_instance(base_url: str, model: str) -> dict | None:
             item = local_llm.instance_for_port(port)
             if item is not None:
                 return item
+        if model in ("", "auto") and gateway.is_gateway_url(base_url):          # 「自動」で行き先がまだ決まっていない: 行くはずの機械か、この機械の既定のモデル
+            found = node_router.destination(model, usage_placement.current_usage())
+            if found is not None:
+                return {"alias": found[1], "runtime": "llama.cpp", "n_parallel": nodes.slots_total(found[0]), "node_id": found[0]["id"]}
+            return gateway.resolve_instance(gateway.settle_auto(model))
         item = local_llm.find(model) if model else None
         if item is None and model and nodes.has_remote_alias(model):
             # ゲートウェイ宛の、別の機械のノードだけが持つモデル: そのノードの枠の合計（空きの多い方へ振られる）

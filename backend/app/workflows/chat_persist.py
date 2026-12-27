@@ -1285,8 +1285,8 @@ def _answered(request, asked: str) -> dict:
     """返事を作った機械とモデル（応答にある事実だけ。provider が控えた物）。away は別の機械、auto はモデルを「自動」で頼んだ回。"""
     from app.models_mgmt import nodes
 
-    away = request.answered_by != nodes.LOCAL_ID
-    node = nodes.get(request.answered_by) if away else None
+    node = nodes.get(request.answered_by) if request.answered_by != nodes.LOCAL_ID else None
+    away = request.answered_by != nodes.LOCAL_ID and not (node and nodes.on_this_machine(node))         # この機械の中の、別の実行環境は「別の機械」ではない
     return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
             "away": away, "auto": asked in ("", "auto")}
 
@@ -3545,12 +3545,12 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
                      *, resume: dict | None = None) -> dict:
 
     from app.models_mgmt.runtime_policy import get_policy, model_output_tokens
-    from app.models_mgmt.runtime_provider import resolve_target
+    from app.models_mgmt.runtime_provider import sending_target
 
     # ゲートウェイ宛なら実エンドポイントへ解決してからjobへ渡す。以降のcontext上限・
     # thinking・容量待ちはすべてモデル個別設定を引くため、解決済みの値が要る。
     chat_model = body.code_model or body.model     # OpenCode へ渡す会話のモデル（実エンドポイントへ解決する前の名前）
-    body.base_url, body.model = resolve_target(body.base_url, body.model)
+    body.base_url, body.model = sending_target(body.base_url, body.model)
     # Capture protection along with the queued copy of history. A later lookup may only add protection.
     submitted_confidential = await asyncio.to_thread(_is_confidential_conv, conv_id)
     handoff_ids = history[0].pop("_handoff_snapshot", []) if history else []

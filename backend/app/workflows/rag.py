@@ -621,9 +621,9 @@ def _require_local_llm(collections, base_url: str, model: str) -> None:
 async def _llm_complete(prompt: str, base_url: str, model: str, api_key: str, temperature: float = 0.3) -> str:
     from app.models_mgmt import gateway, llama
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
-    from app.models_mgmt.runtime_provider import resolve_target
+    from app.models_mgmt.runtime_provider import sending_target
 
-    base_url, model = resolve_target(base_url, model)
+    base_url, model = sending_target(base_url, model)
     # 解決先が停止中なら起動を待つ（ゲートウェイ経由と同じオンデマンド起動）。
     await llama.ensure_ready_by_base_url(base_url)
     try:

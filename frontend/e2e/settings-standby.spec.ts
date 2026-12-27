@@ -4,7 +4,7 @@ import { establishSession, hasSession } from "./support/session";
 /** Settings →「別の機械」→「控えと交代」: 控えの側（番号を見くらべて許可 → 写しが届く → 表にする前の確かめ → やめる）と、司令塔の側（写した時刻・決まり・戻す・取り残された会話）。
  *  根拠: 2026-12-28 利用者「推論PCはAoNexisのミラーとして稼働させて、主要機能をMACの代わりに代替できるようにしたい」。docs/design-standby.md。
  *  控えの側は本物の口で試す（司令塔の役はこの試験が務める）。司令塔の側は 2 台要るので、口の答えを作って画面だけを見る。2 台の通しは lend-test/standby.py が見る。 */
-const API = "/api/v1/llm/v1/standby";
+const API = "/api/v1/llm/v1/lend/standby";
 const HOST = { "X-Requested-With": "ControlDeck" };
 const NOW = Math.floor(Date.now() / 1000);
 

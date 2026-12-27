@@ -113,28 +113,34 @@ def spare(model: str, usage: str) -> int:
     return sum(max(0, _free(cand)) for cand in _elsewhere({"messages": []})) if _open(model, usage) else 0
 
 
-def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str, sends: bool = True) -> list[Candidate] | None:
-    """振り分けの結果が「この機械」だった自動の依頼を、必要なら手元の別の機械へ。変えないときは plan のまま返す。
-    sends=False は、ほかの機械への行き先をもう一度決め直す依頼（行き先を数えるのは、送るときの 1 回だけ）。"""
+def _choose(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> tuple[Candidate, list[Candidate], Candidate | None] | None:
+    """(この機械の候補, 回してよい機械, 回す先。この機械で動かすなら None)。分ける話でなければ None。何も覚えず、何も数えない。"""
     from fastapi import HTTPException
 
     if not _open(asked, usage):
-        return plan
+        return None
     try:
         local = _here(payload, plan)
     except HTTPException:
-        return plan
+        return None
     if local is None:
-        return plan
-    others, thread = _elsewhere(payload), _thread(payload)
-    before, ready = _was(thread), local.loaded and _free(local) > 0
+        return None
+    others, before = _elsewhere(payload), _was(_thread(payload))
     chosen = next((c for c in others if c.id == before), None)
-    if chosen is None and not ready and others:
+    if chosen is None and others and not (local.loaded and _free(local) > 0):
         chosen = others[0]
+    return local, others, chosen
+
+
+def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> list[Candidate] | None:
+    """これから送る依頼について、振り分けの結果が「この機械」だった自動の依頼を、必要なら手元の別の機械へ。変えないときは plan のまま返す。"""
+    found = _choose(payload, plan, asked=asked, usage=usage)
+    if found is None:
+        return plan
+    local, others, chosen = found
     place = chosen.id if chosen else nodes.LOCAL_ID
-    _remember(thread, place)
-    if chosen is None or sends:
-        swap_scheduler.expect(place)
+    _remember(_thread(payload), place)
+    swap_scheduler.expect(place)
     if chosen is None:
         return plan
     back = plan or [Candidate(nodes.LOCAL_ID, None, local.loaded, local.free, 0.0, False, local.switch_cost_ms, True)]
@@ -142,8 +148,16 @@ def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str
 
 
 def crowded(model: str, usage: str) -> bool:
-    """内部の生成（この機械のモデルを直に呼ぶ）を、ゲートウェイの振り分けへ回すべきか: 自動の依頼で、この機械が埋まっているか、まだ読み込んでいない。"""
-    return bool(widen({"model": model, "messages": []}, None, asked=model, usage=usage, sends=False))
+    """内部の生成（この機械のモデルを直に呼ぶ）を、ゲートウェイの振り分けへ回すべきか: 自動の依頼で、この機械が埋まっているか、まだ読み込んでいない。
+    見るだけ（待ちの表示や「手元のモデルか」の確かめからも呼ばれる）。"""
+    found = _choose({"model": model, "messages": []}, None, asked=model, usage=usage)
+    return found is not None and found[2] is not None
+
+
+def stays(model: str, usage: str) -> None:
+    """自動の依頼を、これからこの機械のモデルへ直に送る。使用中の数に入るまでの間、行き先に数える（同時に来た依頼が固まらないように）。"""
+    if _open(model, usage):
+        swap_scheduler.expect(nodes.LOCAL_ID)
 
 
 def reset() -> None:

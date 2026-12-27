@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import threading
 from collections.abc import Coroutine, Sequence
@@ -125,9 +126,11 @@ def going() -> list[dict[str, Any]]:
     """Job になっていない、いま動いている頼みを、Job と同じ形で（ホームの「動いているもの」に並べる）。"""
     rows = []
     for view in run.going():
-        said, names = _places(view["machines"])
-        rows.append({"id": view["id"], "kind": KIND, "title": titled([unit["name"] for unit in view["units"]]), "status": "running", "error": "", "created_at": view["started_at"],
-                     "finished_at": None, "progress": {"status": said, "completed": view["done"], "total": view["total"], "machines": names}})
+        with contextlib.suppress(KeyError, TypeError, IndexError):          # 形の壊れた記録 1 つで、ほかの物まで消さない
+            said, names = _places(view["machines"])
+            rows.append({"id": view["id"], "kind": KIND, "title": titled([unit["name"] for unit in view["units"]]), "status": "running", "error": "",
+                         "created_at": view["started_at"], "finished_at": None,
+                         "progress": {"status": said, "completed": view["done"], "total": view["total"], "machines": names}})
     return rows
 
 

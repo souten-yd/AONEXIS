@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7061 テスト（目的の未記入 7 ファイル）
+- backend: 580 ファイル、7064 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -869,6 +869,7 @@
 - `test_calls_inside_the_app_spread_and_stay_in_hand`
 - `test_a_generation_in_the_app_counts_as_busy` — 評価: アプリの中の会話が 1 つ動いている間、次の依頼は推論 PC へ。終われば、この機械へ戻る。並ばせる設定が切でも同じ。
 - `test_requests_at_the_same_moment_do_not_pile_up` — 評価: 動き始める前の依頼も埋まっていると見る。枠 1 のこの機械と枠 2 の推論 PC へ、同時に 4 つ来たら 1・2 に分かれ、4 つ目はここで待つ。
+- `test_looking_does_not_count` — 評価: 待ちの表示や「手元のモデルか」の確かめが何度読んでも、行き先には数えない。本当に送る所だけが数える。
 - `test_parallel_work_counts_the_other_machine` — 評価: 調査などが同時に流す本数は、「自動」ならこの機械の枠と推論 PC の空き枠の合計。名指し・1 台で・この機械だけなら、この機械の枠だけ。
 - `test_choosing_a_machine_by_hand_also_wakes_it` — 評価: 用途に機械を選ぶと、その機械の「寝ていたら自動で起こす」も入る。後から切ったら、選び直すまで切のまま。
 
@@ -1115,6 +1116,7 @@
 
 - `test_the_gateway_names_the_machine_that_answered`
 - `test_a_reply_keeps_only_what_the_answer_says`
+- `test_another_runtime_on_this_machine_is_here` — 評価: この機械の中の別の実行環境（loopback に登録した物）が答えても、「別の機械」とは出さない。
 - `test_a_mirror_does_not_guess` — 評価: ミラーの上流は、この機械にも名前の分かる機械にも数えない。
 - `test_waiting_for_the_other_machine_is_not_called_starting`
 
@@ -9731,6 +9733,7 @@
 - `test_the_second_time_only_the_difference_is_sent` — 目的: 同じプロジェクトの 2 回目は、足りない分だけを送ること。評価: 変えていなければ送らず、少し変えたら小さな束。相手が前の中身を失っていたら、全部を送り直す。
 - `test_the_difference_is_accepted_by_the_real_receiver` — 目的: 差分だけの束（team_bundle.pack_change）を、受ける側の確かめ（accept）がそのまま入れられること。前の中身が無ければ断ること。
 - `test_a_full_machine_is_asked_again_later` — 目的: 相手の枠が埋まっていたら、失敗にせず空くのを待つこと。評価: 姿では 4 枠、実際は 1 枠の相手で全部が通り、やり直しに数えない。対象: Full。
+- `test_a_machine_that_stays_full_does_not_hold_the_work` — 評価: 前の記録では早い機械が手一杯のままなら、遅くても空いている機械が残りを動かす。
 - `test_work_of_a_dead_machine_moves_to_another` — 目的: 途中で落ちた機械の仕事が、別の機械で 1 回だけやり直され、全部終わること。評価: 3 つ目を受けた所で落とす。全部通り、落ちた機械は理由つきで外れる。
 - `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
 - `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
@@ -11984,7 +11987,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7787・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 837・試験 7790・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

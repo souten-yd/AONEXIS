@@ -164,6 +164,7 @@ class _Place:
         self.unable: set[str] = set()                # この機械では作れなかった支度
         self.alive = True
         self.most, self.full_until = 0, 0.0          # 枠が埋まっていると言われたときに動いていた数と、次に試す時刻
+        self.full_since: float | None = None         # 続けて断られ始めた時刻
         self.borrowed: Borrowed | None = None
 
     def ready(self) -> bool:
@@ -174,9 +175,21 @@ class _Place:
         return time.monotonic() < self.full_until and len(self.running) >= self.most
 
     def full(self, seconds: float) -> None:
-        self.most, self.full_until = len(self.running), time.monotonic() + min(max(seconds, 0.5), 60)
+        now = time.monotonic()
+        self.most, self.full_until = len(self.running), now + min(max(seconds, 0.5), 60)
+        self.full_since = self.full_since or now
         if not self.running:                         # 1 つも動かせていないときだけ、待っている訳を見せる
             self.shown["said"] = "ほかの仕事で混んでいるので、空くのを待っています"
+
+    def started(self, row: Row) -> None:
+        """row を始められた。断られたときより多く動いていれば、もう埋まっていない。"""
+        if sum(one is row or one.state == "running" for one in self.running.values()) > self.most:
+            self.full_since = None
+
+    def opens_in(self) -> float:
+        """埋まっている枠が空くまでの見込みの秒。断られ続けた長さだけ、まだ続くと見る（空いている機械を、いつまでも待たせない）。"""
+        now = time.monotonic()
+        return 0.0 if self.full_since is None else max(self.full_until - now, now - self.full_since)
 
 
 class _Run:
@@ -358,7 +371,7 @@ class _Run:
         left = [max(self._length(row, place.id) - (now - row.since), (now - row.since) / 4) for row in place.running.values()]
         count = max(1, choose.slots({**place.machine, "load": 0}, choose.heaviest(place.machine, units))[1]) if units else 1
         opens = 0.0 if place.ready() else max(choose.starts_in(place.machine, self.past) - (now - self.began), (now - self.began) / 4)
-        found = left + [max(opens, place.full_until - now)] * (count - len(left))
+        found = left + [max(opens, place.opens_in())] * (count - len(left))
         heapq.heapify(found)
         return found
 
@@ -372,6 +385,8 @@ class _Run:
         def on_state(state: str, _detail: str = "") -> None:
             if state in ("preparing", "running") and not row.done and row.state != state:
                 row.state = state
+                if state == "running":
+                    place.started(row)
                 self.changed.set()
 
         folder, prepare = self.report.folder / row.unit.id, self._prepares(row.unit)
@@ -431,6 +446,7 @@ class _Run:
         self.changed.set()
 
     def _ended(self, place: _Place, row: Row, result: Result) -> None:
+        place.started(row)
         place.running.pop(row.unit.id, None)
         place.shown["done"] += 1
         place.shown["seconds"] = round(place.shown["seconds"] + result.seconds, 1)
@@ -520,8 +536,9 @@ def saved(run_id: str = "") -> list[dict[str, Any]]:
 def _carried(view: dict[str, Any]) -> bool:
     """記録を書いていたプロセスが、まだいるか。同じ番号の別のプロセス（頼みより後に始まった物）は数えない。"""
     try:
-        return psutil.Process(int(view.get("pid") or 0)).create_time() <= float(view.get("started_at") or 0) + 5
-    except (psutil.Error, ValueError):
+        pid = int(view["pid"])
+        return pid > 0 and psutil.Process(pid).create_time() <= float(view["started_at"]) + 5
+    except (psutil.Error, KeyError, TypeError, ValueError):
         return False
 
 

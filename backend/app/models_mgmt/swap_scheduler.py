@@ -776,18 +776,21 @@ def get_scheduler() -> SwapScheduler:
     return scheduler
 
 
+_count_lock = threading.Lock()          # 生成は、別のスレッドの event loop からも来る
 _direct: dict[str, int] = {}          # 調停を通らない生成（アプリの中の会話など。設定 internal_admission が切）の数
 
 
 @contextmanager
 def direct(alias: str) -> Iterator[None]:
     """調停を通らない生成も、使用中の枠に数える。並ばせはしない。"""
-    _direct[alias] = _direct.get(alias, 0) + 1
+    with _count_lock:
+        _direct[alias] = _direct.get(alias, 0) + 1
     arrived(HERE)
     try:
         yield
     finally:
-        _direct[alias] -= 1
+        with _count_lock:
+            _direct[alias] -= 1
 
 
 def busy(alias: str) -> int:
@@ -799,23 +802,22 @@ def busy(alias: str) -> int:
 # 行き先を決めてから、使用中の数に入るまでの依頼（models_mgmt/auto_spread.py）。同時に来た依頼が、同じ空きを見て 1 台に固まらないように数える。
 HERE, EXPECT_S = "local", 2.0
 _expected: deque[tuple[float, str]] = deque(maxlen=200)          # (時刻, 機械の id)
-_expected_lock = threading.Lock()
 
 
 def expect(machine: str) -> None:
-    with _expected_lock:
+    with _count_lock:
         _expected.append((time.monotonic(), machine))
 
 
 def expected(machine: str) -> int:
-    with _expected_lock:
+    with _count_lock:
         while _expected and time.monotonic() - _expected[0][0] > EXPECT_S:          # 途中でやめた依頼を、いつまでも数えない
             _expected.popleft()
         return sum(1 for _at, one in _expected if one == machine)
 
 
 def arrived(machine: str) -> None:
-    with _expected_lock:
+    with _count_lock:
         for item in _expected:
             if item[1] == machine:
                 _expected.remove(item)
@@ -823,7 +825,7 @@ def arrived(machine: str) -> None:
 
 
 def forget_expected() -> None:
-    with _expected_lock:
+    with _count_lock:
         _expected.clear()
 
 

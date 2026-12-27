@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -54,6 +55,14 @@ def test_a_reply_keeps_only_what_the_answer_says(pair, monkeypatch, base, model,
 
     asyncio.run(read())
     assert (chat_persist._answered(request, model) if request.answered_by else None) == expected
+
+
+def test_another_runtime_on_this_machine_is_here(monkeypatch):
+    """評価: この機械の中の別の実行環境（loopback に登録した物）が答えても、「別の機械」とは出さない。"""
+    monkeypatch.setattr(nodes, "get", lambda node_id: {"id": node_id, "name": "Splash", "base_url": "http://127.0.0.1:9/v1"})
+    monkeypatch.setattr(nodes, "on_this_machine", lambda node: True)
+    answered = chat_persist._answered(SimpleNamespace(answered_by="splash", answered_model="m"), "auto")
+    assert answered == {"machine": nodes.self_name(), "model": "m", "away": False, "auto": True}
 
 
 def test_a_mirror_does_not_guess(monkeypatch):

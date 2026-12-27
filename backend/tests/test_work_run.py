@@ -348,6 +348,28 @@ def test_a_full_machine_is_asked_again_later(farm):
 
 # ---- 失敗とやり直し ----
 
+@pytest.mark.parametrize("full", ["pc", "local"])
+def test_a_machine_that_stays_full_does_not_hold_the_work(farm, monkeypatch, full):
+    """評価: 前の記録では早い機械が手一杯のままなら、遅くても空いている機械が残りを動かす。
+    根拠: 2026-12-28 の評価（断られるたびに「あと 2 秒で空く」と見て、空いている機械が 1 つも取らなかった）。"""
+    import app.work as work
+    from app.placement import store
+    from app.work.source import Source
+
+    pc, jobs, free = farm.add("pc", cores=2), units(3), "local" if full == "pc" else "pc"
+    normal = pc._work
+    if full == "pc":
+        monkeypatch.setattr(pc, "_work", lambda method, path, query, body: pc._no(409, "work_full", retry_after=2)
+                            if (method, path) == ("POST", "/runs") else normal(method, path, query, body))
+    else:
+        monkeypatch.setattr(work, "slots", SimpleNamespace(take=lambda *_a, **_k: "", give_back=lambda _ticket: None), raising=False)
+    source = Source(farm.project, "past")
+    store.remember(source.id, [("@send", "pc", 0.1), *((unit.name, full, 0.5) for unit in jobs), *((unit.name, free, 2.0) for unit in jobs)])
+    source.close()
+    report = farm.run(jobs, spread="many")
+    assert report.passed and by_machine(report) == {free: 3}
+
+
 def test_work_of_a_dead_machine_moves_to_another(farm):
     """目的: 途中で落ちた機械の仕事が、別の機械で 1 回だけやり直され、全部終わること。評価: 3 つ目を受けた所で落とす。全部通り、落ちた機械は理由つきで外れる。
     対象: _lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。"""
@@ -581,7 +603,7 @@ def test_work_without_a_job_is_seen_only_while_its_process_lives(farm):
              "machines": [{"id": "pc", "name": "推論 PC", "state": "ready", "said": "", "done": 1, "seconds": 3}]}
     with subprocess.Popen(["/bin/sleep", "30"]) as other:
         for run_id, change in {"w0000000a": {"pid": other.pid}, "w0000000b": {"pid": 2 ** 22 + 1}, "w0000000c": {"pid": os.getpid(), "started_at": 1.0},
-                               "w0000000d": {"pid": other.pid, "job_id": "j1"}}.items():
+                               "w0000000d": {"pid": other.pid, "job_id": "j1"}, "w0000000e": {"pid": other.pid, "units": None}, "w0000000f": {"pid": {}}}.items():          # 後の 2 つは、形の壊れた記録
             (run.runs_dir() / run_id).mkdir(parents=True)
             (run.runs_dir() / run_id / "report.json").write_text(json.dumps({"id": run_id, **shown, **change}))
         assert [(row["id"], row["title"], row["progress"]) for row in uses.going()] == [

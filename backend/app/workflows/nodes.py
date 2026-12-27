@@ -1188,7 +1188,7 @@ async def _with_skills(system: str, config: dict, base_url: str, model: str) -> 
 
 async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_lifecycle import RuntimeStartupError, ensure_chat_model_ready
-    from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
+    from app.models_mgmt.runtime_provider import response_format_candidates, sending_target
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
     base_url = render_template(str(config.get("base_url", default_llm_url())), ctx).strip().rstrip("/")
@@ -1197,7 +1197,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
         raise NodeError("LLM runtime routeが不正です", code="LLM_ROUTE_INVALID", retryable=False)
     # ゲートウェイ宛は実エンドポイントへ解決する。以降のGPUプロファイル・起動待ち・
     # 直接HTTP呼び出しはいずれも実ポート前提のため。
-    base_url, model = resolve_target(base_url, model)
+    base_url, model = sending_target(base_url, model)
     if ctx_protected(ctx):
         # このフローは守るデータ（規格・自分のアイデア）を読んでいる。プロンプトに入りうるので、ローカルの LLM だけ
         from app.knowledge import protection

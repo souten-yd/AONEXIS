@@ -17,7 +17,7 @@ import asyncio
 
 import pytest
 
-from app.models_mgmt import auto_spread, gateway, llm_admission, local_llm, node_router, nodes, parallel_slots, swap_scheduler, usage_placement
+from app.models_mgmt import auto_spread, gateway, llm_admission, local_llm, node_router, nodes, parallel_slots, runtime_provider, swap_scheduler, usage_placement
 from app.placement import store
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture（登録と状態の片付け）
 from tests.test_pc_llm_from_mac import _here, _join, _send, _sleep, no_local_models, peers  # noqa: F401 - fixture
@@ -173,10 +173,24 @@ def test_requests_at_the_same_moment_do_not_pile_up(really):
     assert [found[0].id if found else "local" for found in first] == ["local", "pc", "pc", "local"]
 
 
-def test_parallel_work_counts_the_other_machine(really, monkeypatch):
-    """評価: 調査などが同時に流す本数は、「自動」ならこの機械の枠と推論 PC の空き枠の合計。名指し・1 台で・この機械だけなら、この機械の枠だけ。"""
+def test_looking_does_not_count(really):
+    """評価: 待ちの表示や「手元のモデルか」の確かめが何度読んでも、行き先には数えない。本当に送る所だけが数える。
+    根拠: 2026-12-28 の評価（表示を読むたびに 1 件と数え、空いているのに推論 PC へ回った）。"""
     base = gateway.base_url()
-    monkeypatch.setattr(parallel_slots, "resolve_instance", lambda *_a: really)
+    for _ in range(5):
+        assert not auto_spread.crowded("auto", "assistant") and not gateway.is_gateway_url(runtime_provider.resolve_target(base, "auto")[0])
+    assert swap_scheduler.expected(nodes.LOCAL_ID) == 0
+    assert not gateway.is_gateway_url(runtime_provider.sending_target(base, "auto")[0]) and swap_scheduler.expected(nodes.LOCAL_ID) == 1
+    assert auto_spread.crowded("auto", "assistant") and runtime_provider.sending_target(base, "auto") == (base, "auto")          # 2 つ目は、もう埋まっている
+    runtime_provider.sending_target(base, "mac-main")
+    assert swap_scheduler.expected(nodes.LOCAL_ID) == 1                                                                         # 名指しは数えない
+
+
+def test_parallel_work_counts_the_other_machine(really, monkeypatch):
+    """評価: 調査などが同時に流す本数は、「自動」ならこの機械の枠と推論 PC の空き枠の合計。名指し・1 台で・この機械だけなら、この機械の枠だけ。
+    宛先がまだ「自動」のまま（この機械が混んでいる）でも同じに数える。根拠: 2026-12-28 の評価（宛先からモデルを引けず、いちばん効いてほしいときに 1 本ずつだった）。"""
+    base = gateway.base_url()
+    assert parallel_slots.resolve_instance(base, "auto")["alias"] == really["alias"] and parallel_slots.background_parallel(base, "auto") == 3
     assert parallel_slots.free_slots(base, "auto") == 3 and parallel_slots.free_slots(base, "auto", override=2) == 2
     assert parallel_slots.free_slots(base, "mac-main") == 1 and parallel_slots.free_slots(really["base_url"], "auto") == 1
     store.put("llm", store.Setting(spread="one"))

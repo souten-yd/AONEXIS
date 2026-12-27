@@ -974,9 +974,19 @@ def resolve_target(base_url: str, model: str) -> tuple[str, str]:
     return gateway.resolve_internal_target(base_url, model)
 
 
+def sending_target(base_url: str, model: str) -> tuple[str, str]:
+    """resolve_target と同じ。すぐ後に本当に送る所が使い、「自動」でこの機械に決まった依頼を行き先に数える。"""
+    from app.models_mgmt import auto_spread, gateway, usage_placement
+
+    found = resolve_target(base_url, model)
+    if gateway.is_gateway_url(base_url) and not gateway.is_gateway_url(found[0]):
+        auto_spread.stays(model, usage_placement.current_usage())
+    return found
+
+
 def provider_for_request(request: RuntimeChatRequest) -> LlmRuntimeProvider:
     """requestの接続先を解決したうえでproviderを選ぶ。requestも解決後の値へ揃える。"""
-    request.base_url, request.model = resolve_target(request.base_url, request.model)
+    request.base_url, request.model = sending_target(request.base_url, request.model)
     return provider_for_base_url(request.base_url)
 
 

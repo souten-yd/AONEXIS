@@ -62,8 +62,9 @@ async def _view(node: dict, held: dict[str, Any]) -> dict[str, Any] | None:
     status = nodes.view(node)["status"]
     row = held if held.get("node_created_at") == node.get("created_at") else {}
     asleep = status not in ("up", "unknown", "cooldown", "busy")
-    gained = not row.get("allowed") and (remote.permission(node).get("allows") or {}).get("teams")          # 許可されたばかり。前の答えの覚えを待たない
-    if not asleep and (gained or time.time() - float(row.get("at") or 0) > FRESH_S):
+    at = float(row.get("at") or 0)
+    changed = float(remote.permission(node).get("noted_at") or 0) > at          # 許可が変わった後は、前の答えの覚えを使わない
+    if not asleep and (changed or time.time() - at > FRESH_S):
         answer = await _ask(node)
         row, asleep = answer or row, answer is None and status != "busy"
     if not row.get("allowed"):
