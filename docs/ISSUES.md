@@ -28,10 +28,10 @@
 - 対処　`./deck.sh e2e` が不合格で終わり、サーバーに例外があれば、`frontend/test-results/server-errors.log` へ残す。次に起きたら、その例外から直す。
 - 担当　Claude。
 
-## [未対応] CI の backend の試験が、終わり近くで Python ごと落ちることがある（根本・2026-12-26）
-- 経緯　12/26 に 2 回、`python -m pytest` が終了コード 139（segfault）で落ちた（run 51897616254・51922142728）。試験の不合格ではない。別々の枝で起き、同じ日の別の回は合格している。
-- 状況　2 回とも `test_workflow_dry_run` の `test_node_metadata_guided_configuration_is_safe_and_consistent` か、その次の試験の所で落ちた（件数の数え上げによる。並行の書き込みの試験 `test_concurrent_cache_set_keeps_one_valid_entry` の直後）。CI は Python 3.11。本番と手元は 3.12 で、手元の全試験では起きていない。stack が残らず、原因は特定できていない。
-- 対処　CI に core の採り口を足した。次に起きたら「Show native stack after a crash」に stack が出るので、そこから直す。落ちた回は流し直して合否を決める。
+## [解決] CI の backend の試験が、終わり近くで Python ごと落ちることがある（根本・2026-12-27）
+- 経緯　12/26 に 2 回、12/27 に 1 回、`python -m pytest` が終了コード 139（segfault）で落ちた（run 51897616254・51922142728・52055692524）。試験の不合格ではない。
+- 状況　3 回目で core の stack が残り、落ちた所は `faulthandler_thread` → `dump_frame` だった。`watchdog._loop_ticker` が毎秒かけ直す 20 秒の時限 dump を、loop が終わる時に外していなかった。試験では loop が何度も始まって終わるので、残った dump が 20 秒後の別の試験の最中に動き、GIL を取らずに実行中の frame を読んで落ちた。
+- 対処　loop が終わる時に時限 dump を外す。試験 `test_the_c_level_dump_is_disarmed_when_the_loop_ends`（直す前は不合格）。loop が本当に 20 秒止まった時の書き出しは今までどおり残る。その時の書き出し自体が落ちる見込みは残っている。
 - 担当　Claude。
 
 ## [未対応] 時計の配布物の試験が、時刻の刻みをまたぐと落ちる（2026-12-24）
