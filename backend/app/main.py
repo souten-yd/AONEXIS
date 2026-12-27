@@ -489,6 +489,7 @@ from app.commander.lent_teams_router import router as lent_teams_router  # noqa:
 from app.work.lent_router import router as lent_work_router  # noqa: E402
 from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
 from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
+from app.addons.desk_copy_router import lend_router as desk_tree_router, router as desk_copy_router  # noqa: E402
 from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
 from app.placement.router import router as placement_router  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
@@ -581,6 +582,8 @@ app.include_router(lent_teams_router, prefix=API)
 app.include_router(lent_work_router, prefix=API)
 app.include_router(addon_inbox_router, prefix=API)
 app.include_router(addon_borrow_router, prefix=API)
+app.include_router(desk_tree_router, prefix=API)
+app.include_router(desk_copy_router, prefix=API)          # /at/transfers。/at/{機械}/{道} より前に置く
 app.include_router(addon_lending_router, prefix=API)
 app.include_router(addon_lending_admin_router, prefix=API)
 app.include_router(placement_router, prefix=API)

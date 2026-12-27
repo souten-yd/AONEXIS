@@ -14,9 +14,10 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from starlette.requests import ClientDisconnect
 
 from app.addon_runtime.grants import MAX_TRANSFER_BYTES
 from app.addons import lending
@@ -43,6 +44,8 @@ class LendRoute(APIRoute):
                 return await handle(request)
             except AddonExecutionError as exc:
                 return JSONResponse({"detail": exc.public_detail()}, exc.status_code)
+            except ClientDisconnect:                      # 送っている途中で切れた（やめた・つなぎ直す）。受け取る人はもういない
+                return Response(status_code=499)
             except (RequestValidationError, ValidationError) as exc:
                 places = "・".join(".".join(str(part) for part in error["loc"]) for error in exc.errors()[:5])
                 return JSONResponse({"detail": {"code": "invalid_request", "message": f"頼みの形が違います（{places[:200]}）"}}, 422)
@@ -96,7 +99,7 @@ class BorrowerRequest(Strict):
 
 class UploadRequest(Strict):
     name: str = Field(min_length=1, max_length=255)
-    size: int = Field(ge=0, le=MAX_TRANSFER_BYTES)
+    size: int = Field(ge=0, le=lending.UPLOAD_TOTAL_LIMIT)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -129,6 +132,8 @@ async def lent_schema(addon: str, session: Borrower, path: Annotated[str, Query(
 @router.post("/uploads", status_code=201)
 async def create_upload(request: Request, session: Borrower) -> dict[str, Any]:
     body = UploadRequest.model_validate_json(await _read(request, 16 * 1024))
+    if body.size > MAX_TRANSFER_BYTES and not session.desk:          # 大きい物は、機械の間の写し（docs/one-desk.md）だけ
+        raise LendError(413, "upload_too_large", f"1 つに送れるのは {MAX_TRANSFER_BYTES // 1024 ** 3} GiB までです")
     return await asyncio.to_thread(lending.add_upload, session, body.name, body.size, body.sha256)
 
 
@@ -186,16 +191,17 @@ Manager = Annotated[User, Depends(require_permission("settings.manage"))]
 
 
 class LendBody(Strict):
-    """貸す物の全部（変えるときも、残す物を含めて送る）。teams と work はこの機械でコマンドを動かす許可なので、書かなければ切。"""
+    """貸す物の全部（変えるときも、残す物を含めて送る）。teams・work・desk はこの機械でコマンドを動かせる許可なので、書かなければ切。"""
     addons: list[str] = Field(default_factory=list, max_length=100)
     teams: bool = False
     work: bool = False
+    desk: bool = False
 
 
 def _record(action: str, user: User, request: Request, row: dict[str, Any]) -> None:
     with SessionLocal() as db:
         audit.record(db, action, user=user, resource_type="addon_borrower", resource_id=row["id"], request=request,
-                     metadata={"name": row["name"], "addons": row["addons"], "teams": row["teams"], "work": row["work"]})
+                     metadata={"name": row["name"], "addons": row["addons"], **{name: row[name] for name in lending.PERMITS}})
 
 
 @admin_router.get("")
@@ -205,14 +211,14 @@ def lending_overview(user: Manager) -> dict[str, Any]:
 
 @admin_router.post("/{borrower_id}/approve")
 async def approve_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.approve(borrower_id, body.addons, user.id, teams=body.teams, work=body.work)
+    row = await lending.approve(borrower_id, body.addons, user.id, teams=body.teams, work=body.work, desk=body.desk)
     await asyncio.to_thread(_record, "addon.lend.approve", user, request, row)
     return await asyncio.to_thread(lending.overview)
 
 
 @admin_router.put("/{borrower_id}")
 async def change_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.change(borrower_id, body.addons, teams=body.teams, work=body.work)
+    row = await lending.change(borrower_id, body.addons, teams=body.teams, work=body.work, desk=body.desk)
     await asyncio.to_thread(_record, "addon.lend.change", user, request, row)
     return await asyncio.to_thread(lending.overview)
 

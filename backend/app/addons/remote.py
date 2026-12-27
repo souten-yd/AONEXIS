@@ -112,7 +112,7 @@ def note(node: dict, me: dict[str, Any]) -> dict[str, Any]:
     """`/borrowers/me` の答えを記録へ写す（どの画面・どの仕事が聞いても、許可はここで有効になる）。答えは、いまの記録。"""
     row, approved = permission(node), me.get("state") == "approved"
     values: dict[str, Any] = {"state": "approved" if approved else "pending", **({"code": ""} if approved else {}),
-                              "allows": {key: approved and me[key] is True for key in ("teams", "work") if key in me}}
+                              "allows": {key: approved and me[key] is True for key in ("teams", "work", "desk") if key in me}}
     if isinstance(me.get("lender"), dict):
         values["lender"] = {key: str(me["lender"].get(key) or "")[:80] for key in ("name", "version")}
     return _set_permission(node, **values, noted_at=time.time()) if row and any(row.get(key) != value for key, value in values.items()) else row
@@ -285,6 +285,23 @@ class Link:
         if not CODE.fullmatch(code):
             return RemoteError("lender_error", f"{self.name} が断りました（{response.status_code}）")
         return RemoteError(code, str(data.get("message") or f"{self.name} が断りました")[:300], response.status_code, data=data)
+
+
+class Reconnect:
+    """fetch で受け取っている間に切れたとき、最後に進んでから RECONNECT_S までは、間を空けてつなぎ直す。"""
+
+    def __init__(self, link: Link) -> None:
+        self._link = link
+        self.moved()
+
+    def moved(self) -> None:
+        self._at, self._delay = time.monotonic(), RETRY_S
+
+    async def again(self, exc: Exception) -> None:
+        if time.monotonic() - self._at >= (self._link.reconnect_s or RECONNECT_S):
+            raise RemoteError("lender_lost", f"{self._link.name} との通信が切れたまま戻りません") from exc
+        await asyncio.sleep(self._delay)
+        self._delay = min(self._delay * 2, 5.0)
 
 
 PLAYING = ("gaming", "streaming")
