@@ -294,6 +294,21 @@ class HostPlatform:
         return {c.pid for c in psutil.net_connections(kind="tcp")
                 if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.raddr.port == port}
 
+    def listeners(self, port: int) -> list[tuple[str, int | None]]:
+        """port を TCP で待ち受けているもの全部の (アドレス, pid)。pid が読めない相手は None。"""
+        import psutil
+
+        return [(c.laddr.ip, c.pid) for c in psutil.net_connections(kind="tcp")
+                if c.status == psutil.CONN_LISTEN and c.laddr.port == port]
+
+    def unit_pids(self, unit: str) -> list[int]:
+        """動いている常駐 unit の中の全プロセス。動いていない・確かめられないなら空。"""
+        return []
+
+    def in_unit(self, pid: int, unit: str) -> bool:
+        """pid が、動いている常駐 unit の中のプロセスか。"""
+        return pid in self.unit_pids(unit)
+
     def rss(self, pid: int) -> int:
         """プロセスが使っている RAM（バイト）。読めなければ 0。"""
         import psutil

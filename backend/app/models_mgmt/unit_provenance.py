@@ -1,13 +1,13 @@
-"""Provenance for Host-managed local runtimes that run as one systemd user unit per model.
+"""Provenance for Host-managed local runtimes that run as one unit of the OS service manager per model.
 
 Maya-S, Radiance and Sly-Radiance start their engine in a systemd user unit (a process, or a podman
-container) bound to 127.0.0.1. Unlike llama.cpp and Strata they do not expose a parsable argv of one
+container), and MLX in a launchd job on macOS, bound to 127.0.0.1. Unlike llama.cpp and Strata they do not expose a parsable argv of one
 engine process we can compare path-for-path, so the proof is weaker than the Strata/llama one and
 says so through its own revision_kind (UNIT_REVISION_KIND):
 
 - configured: the registration (an allow-list of its settings) and the metadata of the model files
   (the registered file, or the files directly inside the registered folder; the drafter) as digest.
-- capture: the unit is active; every process in its cgroup belongs to us; one of them owns the
+- capture: the unit is active; every process in it (cgroup, or launchd job and descendants) belongs to us; one of them owns the
   loopback LISTEN socket on the registered port; no model file changed after the unit's oldest
   process started; the registration and the process set are unchanged across the inspection.
 
@@ -16,7 +16,6 @@ Read-only; never starts or stops anything. No path, PID or alias is returned to 
 from __future__ import annotations
 
 import os
-import subprocess
 from pathlib import Path
 
 import psutil
@@ -24,9 +23,10 @@ import psutil
 from app.models_mgmt import local_llm
 from app.models_mgmt.ai_gateway import AITarget, AITargetUnavailable, require_local_target
 from app.models_mgmt.generation_provenance import ConfiguredIdentity, _digest, _file
+from app.platforms import host
 
 UNIT_REVISION_KIND = 'host_unit_file_metadata_v1'
-UNIT_RUNTIMES = (local_llm.MAYA_S, local_llm.RADIANCE, local_llm.SLY_RADIANCE)
+UNIT_RUNTIMES = (local_llm.MAYA_S, local_llm.RADIANCE, local_llm.SLY_RADIANCE, local_llm.MLX)
 _SETTINGS = ('alias', 'runtime', 'port', 'base_url', 'model_path', 'drafter_path', 'context', 'ctx_size', 'n_parallel',
              'max_num_seqs', 'kv_cache', 'quantization', 'speculative_tokens', 'prefix_cache', 'gpu_memory_utilization',
              'engine_settings', 'vision', 'family', 'model', 'folder', 'setup_id', 'reasoning_effort')
@@ -73,36 +73,23 @@ def configured(target: AITarget) -> ConfiguredIdentity:
     return ConfiguredIdentity(_digest([UNIT_REVISION_KIND, ordered, settings]), ordered, target.model, item['port'])
 
 
-def _unit_state(unit: str) -> tuple[str, str]:
-    result = subprocess.run(['systemctl', '--user', 'show', unit, '-p', 'ActiveState', '-p', 'ControlGroup'],
-                            capture_output=True, text=True, timeout=15, check=False)
-    values = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
-    return values.get('ActiveState', ''), values.get('ControlGroup', '')
-
-
 def _unit_pids(unit: str) -> list[int]:
-    state, group = _unit_state(unit)
-    if state != 'active' or not group.startswith('/'):
+    pids = host.unit_pids(unit)
+    if not pids:
         raise AITargetUnavailable('local generation unit is not running')
-    root = (Path('/sys/fs/cgroup') / group.lstrip('/')).resolve()
-    if not root.is_relative_to(Path('/sys/fs/cgroup').resolve()):
-        raise AITargetUnavailable('local generation unit group is invalid')
-    pids: set[int] = set()
-    for procs in [root / 'cgroup.procs', *root.rglob('cgroup.procs')]:
-        pids.update(int(line) for line in procs.read_text().split())
-    return sorted(pids)
+    return pids
 
 
 def _owns_endpoint(pids: set[int], port: int) -> bool:
     """The loopback LISTEN socket on `port` belongs to a process of the unit, or to a descendant of one
     (a rootless podman container's engine is a child of the unit's conmon, in its own cgroup scope)."""
-    for conn in psutil.net_connections(kind='tcp'):
-        if conn.status != psutil.CONN_LISTEN or conn.laddr.ip != '127.0.0.1' or conn.laddr.port != port or not conn.pid:
+    for address, pid in host.listeners(port):
+        if address != '127.0.0.1' or not pid:
             continue
-        process = psutil.Process(conn.pid)
+        process = psutil.Process(pid)
         if process.uids().real != os.getuid():
             continue
-        if conn.pid in pids or any(parent.pid in pids for parent in process.parents()):
+        if pid in pids or any(parent.pid in pids for parent in process.parents()):
             return True
     return False
 

@@ -26,6 +26,17 @@ def _libc():
         return None
 
 
+CGROUPS = Path("/sys/fs/cgroup")
+
+
+def cgroup(pid: int) -> str:
+    """プロセスの cgroup（v2）のパス。"""
+    for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+        if line.startswith("0::"):
+            return line[3:]
+    return ""
+
+
 class LinuxPlatform(HostPlatform):
     name = "linux"
 
@@ -194,6 +205,21 @@ class LinuxPlatform(HostPlatform):
             except OSError:
                 continue
         return pids
+
+    def unit_pids(self, unit: str) -> list[int]:
+        done = subprocess.run(["systemctl", "--user", "show", unit, "-p", "ActiveState", "-p", "ControlGroup"],
+                              capture_output=True, text=True, timeout=15, check=False)
+        values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+        group, top = values.get("ControlGroup", ""), CGROUPS.resolve()
+        if values.get("ActiveState") != "active" or not group.startswith("/"):
+            return []
+        root = (top / group.lstrip("/")).resolve()
+        if not root.is_relative_to(top):
+            return []
+        return sorted({int(line) for procs in [root / "cgroup.procs", *root.rglob("cgroup.procs")] for line in procs.read_text().split()})
+
+    def in_unit(self, pid: int, unit: str) -> bool:
+        return unit in cgroup(pid).split("/")
 
     def rss(self, pid: int) -> int:
         try:

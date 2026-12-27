@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6680 テスト（目的の未記入 7 ファイル）
+- backend: 555 ファイル、6687 テスト（目的の未記入 7 ファイル）
 - E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
@@ -1024,6 +1024,7 @@
 - `test_wire_id_is_checked_against_the_actual_managed_instance`
 - `test_no_wildcard_port_or_other_unit_may_use_the_registered_listener`
 - `test_podman_listener_must_be_in_the_exact_running_container`
+- `test_a_mac_runtime_is_proved_by_its_launchd_job` — 目的: Mac の手元の LLM（MLX・llama.cpp）でも、登録した常駐そのものが 127.0.0.1 で待っている時だけ、鍵の会話に使うこと。
 - `test_unverified_manual_model_falls_back_to_managed_auto`
 - `test_auto_skips_ineligible_preferred_runtime`
 
@@ -6262,6 +6263,16 @@
 - `test_optimize_db_retries_then_skips_instead_of_failing`
 - `test_swapped_does_not_count_queue_wait`
 
+### backend/tests/test_platform_owners.py
+
+目的: 待受の持ち主と、常駐の中のプロセスを答える OS の窓口（手元の LLM の証明の土台）。 目的: `listeners`・`unit_pids` が、本物の口とプロセスに対して正しく答え、言い切れない相手を「分からない」にすること。 根拠: 証明の側の試験はこの窓口を差し替えるので、窓口が常に空を返す壊れ方をしても合格していた（2026-12-27 の評価）。 そうなると、Linux では来歴の証明が、Mac では鍵の会話が全部断られる。 対象: platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。
+
+- `test_the_owner_of_a_loopback_listener_is_known`
+- `test_a_listener_on_every_address_has_no_certain_owner_on_the_mac`
+- `test_a_free_port_has_no_listener`
+- `test_a_launchd_job_holds_its_descendants`
+- `test_a_systemd_unit_holds_its_whole_cgroup`
+
 ### backend/tests/test_platform_tools.py
 
 目的: 目的: Mac で Homebrew に入れた道具（tmux など）を常駐の AONEXIS から使え、足りない道具の案内が OS に合うこと。 根拠: 2026-12-21 利用者「MACはhomebrewなので、Terminalの表示を見直して。あと導入コードも違う。今Tmuxインストールしたけど使えない状態になってるので確認して」。 launchd の常駐の PATH は /usr/bin:/bin:/usr/sbin:/sbin だけで /opt/homebrew/bin の tmux が見えず、画面は apt の命令を案内していた。 対象: platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。 評価: Mac は Homebrew の置き場をある物だけ PATH の後ろに足す（OS の道具を先に使う・二重に足さない）。案内は Mac が brew、Linux が apt。
@@ -8925,6 +8936,7 @@
 - `test_setting_change_is_refused`
 - `test_stopped_unit_is_refused`
 - `test_listener_outside_the_unit_is_refused`
+- `test_listener_on_every_address_is_refused`
 - `test_file_newer_than_the_unit_is_refused`
 - `test_missing_model_files_cannot_be_attested`
 
@@ -11400,8 +11412,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 803・試験 7373・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 221 件
+- 試験ファイル 804・試験 7380・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 223 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11412,6 +11424,7 @@
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_local.py`: `chat_local._binding_for / serving・platforms/macos.py。`（ファイルが無い）
   - `backend/tests/test_chat_space.py`: `api:/api/v1/knowledge`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/search`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/patents`（api の一覧に無い（消えた・改名した））
@@ -11515,6 +11528,7 @@
   - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
@@ -11652,7 +11666,7 @@
 | `nexarch` | 7 | 48 |
 | `opencode` | 3 | 34 |
 | `patents` | 1 | 10 |
-| `platform-core` | 1 | 2 |
+| `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 22 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
