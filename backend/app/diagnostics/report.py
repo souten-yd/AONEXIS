@@ -311,7 +311,7 @@ def to_markdown(data: dict) -> str:
             for r in j["restarts"] if r["cause"] not in ("更新", "手動・通常の再起動", journal.NO_CAUSE)][-10:] + [""]
     out += ["## OOM で強制終了されたプロセス", ""]
     out += [f"- {_fmt(o['ts'])} {o['process']}（{o['unit']}）anon {o['anon_rss_gb']} GiB / shmem {o['shmem_rss_gb']} GiB"
-            for o in j["oom_kills"]] or ["- なし"]
+            for o in j["oom_kills"]] or ["- なし" if j.get("oom_readable", True) else "- この機械では記録を読めません"]
     out += ["", "## 管理下の常駐の異常終了", ""]
     real = [f for f in j["unit_failures"] if f["kind"] in ("failed", "oom", "watchdog") and not f.get("requested_stop")]
     fails = Counter((f["unit"], f["kind"]) for f in real)

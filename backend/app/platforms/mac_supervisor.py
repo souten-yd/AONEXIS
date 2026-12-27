@@ -61,6 +61,23 @@ class Store:
         temporary.chmod(0o600)
         os.replace(temporary, path)
 
+    def known(self, name: str) -> bool:
+        """名前が正しく、状態か出力が残っているか。"""
+        return bool(NAME.fullmatch(name)) and (self.path(name).is_file() or self.path(name, ".log").is_file())
+
+    def recent_units(self) -> list[str]:
+        """この Mac が起動してから動かした一時の処理。その前の物は、Mac の再起動で止まっただけなので数えない（systemd では消える）。"""
+        import psutil
+
+        found = []
+        for name in self.names():
+            try:
+                if (self.read(name) or {}).get("kind") == "unit" and self.path(name).stat().st_mtime >= psutil.boot_time():
+                    found.append(name)
+            except OSError:
+                continue                 # 見ている間に終わった
+        return found
+
     def names(self) -> list[str]:
         return sorted(p.stem for p in self.directory.glob("[!.]*.json"))
 

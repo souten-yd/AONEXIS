@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 563 ファイル、6855 テスト（目的の未記入 7 ファイル）
+- backend: 564 ファイル、6872 テスト（目的の未記入 7 ファイル）
 - E2E: 253 spec、703 テスト
 
 ## backend（backend/tests）
@@ -1513,6 +1513,7 @@
 - `test_resume_message_console_then_global_then_default` — 送る文言: コンソールの設定 → 全体の設定 → 既定「続けてください」。空で上の段へ戻す。
 - `test_time_only_reset_still_sends_after_the_reset_passes` — 目的: 「resets 2:50am」は、戻る時刻＋猶予を過ぎた見回りで送る（翌日へ延ばさない）。
 - `test_plain_terminal_cli_is_watched_too` — 目的: Nexarch のコンソールでない普通のターミナルで動く Claude・Codex も、上限から自動で再開する。
+- `test_cli_under_a_shell_is_found_on_this_machine` — 目的: 普通のターミナルのシェルの下で動く CLI を、Linux でも Mac でも見つけること。
 - `test_resume_dialog_is_answered_with_enter_only` — 目的: Claude の「Resume this conversation?」の確認が出ていたら、貼り付けずに Enter だけで「1. Resume」を選ぶ。
 - `test_keys_leave_tmux_copy_mode_first` — 目的: ペインがコピーモード（画面をさかのぼって読む）なら、送る前に抜ける。抜けないと送ったキーを
 
@@ -4550,6 +4551,26 @@
 - `test_processes_are_found_by_their_arguments`
 - `test_extract_worker_starts_and_is_stopped_when_it_uses_too_much` — macOS は RLIMIT_AS を下げられず、子が 1 つも起動しなかった。上限を付けられない OS では親が見張る。
 
+### backend/tests/test_macos_ops_tools.py
+
+目的: Mac で、本番の操作の道具（control_deck.ops_*）と診断が、launchd の常駐・ログ・メモリ不足の記録を読んで操作できること。 目的: systemctl・journalctl・ss の無い Mac でも、一覧・様子・ログ・起動・停止・再起動が Linux と同じ道具・同じ語で使えること。 根拠: 2026-12-28 利用者「MACで色々な機能が使えないが一通りつかえるようにして」。道具が systemctl などを直に呼んでいた。 対象: addons/ops_tools.py・diagnostics/journal.py と、その下の platforms（macos・launchd_units・launchd_web・macos_logs）・server.log_config。 評価: 読み替えはどの OS でも確かめる。実際の launchd は macOS でだけ、一時フォルダの印が付いた常駐を作って動かし、必ず片付ける。 Linux で打つ命令が変わらないことは test_ops_tools.py。
+
+- `test_a_real_service_is_listed_read_restarted_and_stopped` — 目的: 道具の側から、常駐の一覧・様子・ログ・再起動・停止・起動が通しで効くこと。
+- `test_a_real_service_that_gave_up_is_a_problem_and_a_crash` — 目的: 起動に失敗し続けて諦めた常駐が、道具の一覧と診断の「常駐の異常終了」に出ること。
+- `test_a_surviving_agent_run_is_found_and_stopped` — 目的: 本体が起動し直した後も残った OpenCode の実行を、Mac でも見つけて止められること。
+- `test_open_ports_are_read_with_their_reach` — 目的: 開いているポートと、機械の外から届くかを読めること。評価: 自分で開いた 2 つの口が loopback と all で出る。対象: MacPlatform.listening。
+- `test_launchd_states_become_the_same_words` — 目的: launchctl print の答えが systemd の語になること。評価: 動作中・起動し直し・異常終了・正常終了・合図での停止。対象: describe・outputs。
+- `test_registrations_are_read_from_the_domain` — 目的: 登録の一覧から pid・終了コード・名前を読み、読めないときに「異常なし」と言わないこと。
+- `test_registrations_can_be_read_even_inside_a_sandbox` — 目的・根拠: 上の試験と同じ。評価: この試験は隔離の中（one.sh・本番の写し）でも外でも流れ、どちらでも登録が読める。
+- `test_the_web_service_is_shown_under_its_registered_name` — 目的: 本体は、登録の名前を変えた導入でも同じ unit 名で見え、再起動は 3 秒後に自分から行うこと。
+- `test_operations_that_cannot_work_here_say_why` — 目的: 隔離した環境や開発ツールの無い Mac で、操作が「失敗しました」だけで終わらず理由を返すこと。評価: 409 と理由。
+- `test_one_time_jobs_are_shown_with_their_output` — 目的: 箱の中継などの 1 回きりの処理（cd-*）も、動いている間と失敗した後に一覧へ出て、出力を読めること。
+- `test_log_files_are_read_by_time_and_weight` — 目的: 時刻と重さを行の中から読み、期間の外の行を出さず、確かでない行には断り書きが付くこと。
+- `test_times_with_a_zone_are_understood` — 目的: 時刻の書き方が違う道具のログも期間で絞れること。評価: Z・+09:00・ミリ秒・括弧つきが同じ時刻、時刻でない行は None。対象: macos_logs._at。
+- `test_every_line_of_the_web_log_has_a_time_where_there_is_no_journal` — 目的: 本体のログのアクセスの行にも時刻が付くこと（Linux は journal が付けるので変えない）。
+- `test_processes_stopped_for_memory_are_read_from_the_system_reports` — 目的: Mac で、メモリ不足で止められたプロセスが診断に出ること。読めないときに「なし」と言わないこと。
+- `test_the_report_says_when_memory_records_cannot_be_read` — 目的・根拠: 上の試験と同じ。評価: 読めないときだけ「記録を読めません」、読めて 0 件なら「なし」。対象: 診断レポートの OOM の節。
+
 ### backend/tests/test_macos_self_update.py
 
 目的: Mac（launchd）での本体の更新・前の版へ戻す。 目的: 画面の「本体を更新」が Mac でも最後まで進み、どこで失敗しても元の版の本体が動いている状態で終わること。別の名前の本体には触れないこと。 根拠: 2026-12-22、Mac では更新の確認だけができて適用が始まらなかった（systemctl・systemd-run・.venv を直に呼んでいた）。 対象: feature:self-update, file:backend/app/platforms/launchd_web.py, file:deploy/macos/install.sh, file:deploy/macos/run-web.sh, file:scripts/backup.sh 評価: launchctl は偽物（登録と pid を覚えるだけ）で、残った登録・pid・git の位置・状態の記録を見る。本物の launchd での通しは実機で別に確かめる。
@@ -6137,7 +6158,7 @@
 
 ### backend/tests/test_ops_tools.py
 
-目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 - 第 2 段（2026-11-30）: 読むだけの箱（capability `ops_read`。クラウドの CLI の既定）には操作の道具が出ず・呼べない（中継と agent_mcp の両方）。 ログとジョブの題は守る資料の照合（content_guard）を通し、照合できないときは返さない。薄い操作（unit・Add-on の更新・ランタイム・ジョブ）は 既存の関所を呼ぶだけで、止める系は dry_run と confirmed_by_user が要る。戻した版の保留は自動更新が最新へ上げ直すのを止め、新しい Release か手動の更新で解ける。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。
+目的: 本番の操作の道具（control_deck.ops_*。addons/ops_tools.py）の許可・断り・秘密の伏せ・更新と戻しの失敗時の復元。 目的（何を守るか）: - 許可の無い箱・権限の無い利用者・AI チームの担い手からは、一覧に出ず呼べない（404。有無を教えない）。 - 許可外の unit（sshd・更新ジョブ・箱の中継）は再起動もログの閲覧もできない。 - ログ・履歴の出力に鍵・トークンが出ない。 - 本体の更新・戻しは dry_run で何も始めない。戻しが途中で失敗したら元の版へ自動で戻る（模擬）。DB の移行を含む範囲は戻さない。 - 操作は成否とも監査（ops.tool）に残り、reason が要る。 - 箱の中継は ops の箱にだけ ops の道具を通す（OPS_TOOLS は ops_tools の集合と同じ）。 - 第 2 段（2026-11-30）: 読むだけの箱（capability `ops_read`。クラウドの CLI の既定）には操作の道具が出ず・呼べない（中継と agent_mcp の両方）。 ログとジョブの題は守る資料の照合（content_guard）を通し、照合できないときは返さない。薄い操作（unit・Add-on の更新・ランタイム・ジョブ）は 既存の関所を呼ぶだけで、止める系は dry_run と confirmed_by_user が要る。戻した版の保留は自動更新が最新へ上げ直すのを止め、新しい Release か手動の更新で解ける。 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。 本番の systemctl・self_update は呼ばない（すべて模擬）。OS の窓口は Linux のものに替える（Mac の窓口は test_macos_ops_tools.py）。
 
 - `test_tools_listed_only_for_ops_box_and_settings_manage`
 - `test_call_is_refused_without_permission_as_if_missing`
@@ -6146,6 +6167,7 @@
 - `test_restart_refuses_units_outside_the_allowlist`
 - `test_logs_refuse_units_outside_managed_set`
 - `test_restart_of_other_unit_runs_systemctl_and_audits`
+- `test_status_and_logs_ask_systemd_the_same_way` — 目的: 常駐・ポート・ログの読み取りを OS の窓口へ移しても、Linux で打つ命令と答えの形が変わらないこと。
 - `test_restart_web_is_delayed_and_refused_during_an_update`
 - `test_mutating_tools_require_a_reason_and_failures_are_audited`
 - `test_logs_redact_secrets_and_bound_output`
@@ -11650,8 +11672,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 816・試験 7558・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 297 件
+- 試験ファイル 817・試験 7575・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 306 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11704,6 +11726,7 @@
   - `backend/tests/test_chat_space.py`: `api:/api/v1/patents`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/chat`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_cloud_models.py`: `file:backend/app/models_mgmt/gateway.py。評価: loopback と、この機械に割り当てられた住所の、自分の口だけ True。別の口・別の機械・利用者名つき・https・似た名前は False。`（ファイルが無い）
+  - `backend/tests/test_commander_resume.py`: `commander/resume._cli_of と platforms の descendant_args（Linux は /proc、Mac は psutil）。`（ファイルが無い）
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:GET /commander/settings/team-default-values`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_commander_team_defaults.py`: `api:PUT /commander/teams/{team_id}`（api の一覧に無い（消えた・改名した））
@@ -11752,7 +11775,7 @@
   - `backend/tests/test_macos_ai.py`: `pick_loaded_model。評価: 載っていれば名前、止まっていれば NoModelLoaded。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `storage.filesystem・mount_of。評価: OS の答え（書き方によらない）をそのまま使い、まだ無い場所は親で聞く。FUSE も通信先とみなす。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.mount_of。評価: 本物の一時フォルダで、大文字にした書き方・リンク越しでも同じ答え。無い場所は None。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `storage_cli._service_active。評価: Mac は常駐の状態、常駐の口が無い OS は systemctl の答え。`（ファイルが無い）
+  - `backend/tests/test_macos_ai.py`: `storage_cli._service_active。評価: Mac は常駐の状態と、本体の番号で待ち受けているか（名前を変えた導入）。Linux は systemctl の答え。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service。評価: 登録が無い（113）は止まっている、それ以外の失敗は分からない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service_run。評価: 最初から読めないときも、止めた後に読めなくなったときも失敗。読めて止まっていれば成功。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `judge_by_size・judge_by_total・gpu_memory_limit。評価: 32GB の Mac で 17GB は載る・40GB は載らない。Linux の判断は変わらない。`（ファイルが無い）
@@ -11768,6 +11791,13 @@
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: 起動したプロセスそのものが osascript になり、止めれば残らない。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: どちらの順でも同じ日本語が出る（文字だけ・位置つきの両方）。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `addons/ops_tools.py・diagnostics/journal.py と、その下の platforms（macos・launchd_units・launchd_web・macos_logs）・server.log_config。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `ops_tools の restart・unit_stop・unit_start・_managed_units・_unit_state・_log_rows。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `integrations/opencode/recovery.py の _states・_command と mac_tool の systemctl。根拠: 2026-12-28 の洗い出しで、本物では確かめていなかった。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `launchd_web.show・logs`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `ops_tools.restart。根拠: 名前は install.sh の --name で変えられる。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `ops_tools._loaded_unit・git_state。根拠: git は開発ツールが無いと取得を勧める窓をサーバの画面に出す。`（ファイルが無い）
+  - `backend/tests/test_macos_ops_tools.py`: `MacPlatform.memory_kills・journal.oom_kills・summary・report。根拠: Mac でも journalctl -k を起動しようとし、黙って「なし」になっていた。`（ファイルが無い）
   - `backend/tests/test_macos_self_update.py`: `macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。`（ファイルが無い）
   - `backend/tests/test_macos_sensors.py`: `app/platforms/macos_smc.py`（ファイルが無い）
   - `backend/tests/test_macos_sensors.py`: `app/platforms/macos.py`（ファイルが無い）
@@ -11810,6 +11840,7 @@
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
   - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
+  - `backend/tests/test_ops_tools.py`: `ops_tools の _managed_units・_unit_state・_listening_ports・_log_rows と platforms/linux.py。`（ファイルが無い）
   - `backend/tests/test_pc_llm_from_mac.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models・gateway_models・model_choice.groups。根拠: 使うと起こせるのに、消えると選べない。`（ファイルが無い）
   - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models。根拠: 選んでも動かない物を並べない。`（ファイルが無い）
@@ -11955,16 +11986,16 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 24 |
+| `addons` | 35 | 25 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 15 |
 | `app-studio` | 4 | 2 |
-| `apps` | 9 | 5 |
+| `apps` | 9 | 6 |
 | `assistant` | 7 | 61 |
 | `auth-access` | 16 | 68 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 17 |
+| `diagnostics` | 3 | 18 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -11976,13 +12007,13 @@
 | `models` | 22 | 136 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 50 |
-| `opencode` | 3 | 36 |
+| `opencode` | 3 | 37 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 23 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 119 |
+| `self-update` | 7 | 120 |
 | `settings` | 2 | 24 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

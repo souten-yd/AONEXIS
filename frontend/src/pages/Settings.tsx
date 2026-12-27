@@ -515,6 +515,7 @@ function AccountSection() {
 function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean }) {
   const expert = useExpert();
   const can = useAuth((s) => s.can);
+  const mac = useIsMac();      // ファンの設定が無い
   const operationRef = useRef<HTMLDivElement>(null);
   // 前の「操作性」のリンクで来たときは、操作の枠までスクロールして見せる。
   useEffect(() => { if (focusOperation) operationRef.current?.scrollIntoView({ block: "start" }); }, [focusOperation]);
@@ -531,7 +532,7 @@ function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean })
     <ExpertHint items={flagsOn ? [] : ["不具合の切り分けの目印"]} />
     <RelatedLinks items={[
       { label: "ニュースの見た目（デザイン・文字の大きさ・テロップ）", where: "ニュースと Noesis", to: "/settings/news?tab=display" },
-      ...(can("settings.manage") ? [{ label: "Home に出す CPU ファン", where: "静かさと電力 › ファンと温度", to: "/settings/hardware" }] : []),
+      ...(can("settings.manage") && !mac ? [{ label: "Home に出す CPU ファン", where: "静かさと電力 › ファンと温度", to: "/settings/hardware" }] : []),
     ]} />
   </>;
 }
