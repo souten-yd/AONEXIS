@@ -114,7 +114,7 @@ for (const width of [320, 1280]) {
     } }));
     await page.route(/\/api\/v1\/chat\/conversations\/g1\/queue$/, (route) => route.fulfill({ json: { items: [], generating_message_id: "a", held: false } }));
     await page.routeWebSocket(/\/chat\/messages\/a\/stream/, (ws) => {
-      ws.send(JSON.stringify({ type: "stats", phase: "prefill", detail: "プロンプトを読み込んでいます", tok_per_sec: 0, gen_tokens: 0 }));
+      ws.send(JSON.stringify({ type: "stats", phase: "prefill", detail: "読み込み中（プリフィル）", tok_per_sec: 0, gen_tokens: 0 }));
     });
     await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "g1"));
     await page.goto("/assistant");

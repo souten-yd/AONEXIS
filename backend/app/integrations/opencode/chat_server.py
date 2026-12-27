@@ -1225,7 +1225,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 needs_break = resumed
                 await status("waiting", "モデルの応答を待っています", force=True)
             elif kind == "session.step.started":
-                await status("prefill", "プロンプトを読み込んでいます", force=True)
+                await status("prefill", "読み込み中（プリフィル）", force=True)
             elif kind == "session.retry.scheduled":
                 await status("retry", "再試行を待っています", force=True)
             elif kind == "session.text.delta":
