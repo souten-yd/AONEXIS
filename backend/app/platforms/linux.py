@@ -189,6 +189,16 @@ class LinuxPlatform(HostPlatform):
             pass
         return super().os_name()
 
+    def external_drives(self) -> list[dict[str, str]]:
+        """デスクトップが自動でつなぐ場所（/media・/run/media）、手でつなぐ場所（/mnt）、設定のデータディスク（files.mount_roots）。"""
+        import psutil
+
+        from app.config import get_config
+
+        roots = set(get_config().files.mount_roots)
+        return [{"path": part.mountpoint, "name": Path(part.mountpoint).name} for part in psutil.disk_partitions()        # 通信の共有は入らない
+                if "ro" not in part.opts.split(",") and (part.mountpoint in roots or part.mountpoint.startswith(("/media/", "/run/media/", "/mnt/")))]
+
     def rename_noreplace(self, source: str, destination: str) -> None:
         libc = ctypes.CDLL(None, use_errno=True)
         renameat2 = getattr(libc, "renameat2", None)

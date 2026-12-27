@@ -191,6 +191,12 @@ def _sweep_opencode_configs() -> dict:
     return {"removed": result["removed"], "kept": result["kept"]}
 
 
+def _sweep_addon_inbox() -> dict:
+    from app.addons import inbox
+
+    return inbox.sweep()
+
+
 TASKS = {
     "rotate_app_logs": _rotate_app_logs,
     "purge_sessions": _purge_sessions,
@@ -201,6 +207,7 @@ TASKS = {
     "check_disk": _check_disk,
     "sweep_cli_boxes": _sweep_cli_boxes,
     "sweep_opencode_configs": _sweep_opencode_configs,
+    "sweep_addon_inbox": _sweep_addon_inbox,
 }
 
 

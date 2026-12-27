@@ -384,6 +384,16 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "project_lab/cast_presets.py", "project_lab/cast_bulk.py", "addons/execution.py"), "ui",
           "作業列は 1 本（GPU は 1 枚・声と画像を同時に回さない）。権限は project_lab.run と workflows.run。保存先はプロジェクトの中だけ（realpath 検査）。ゲームの素材へは書かない。"
           "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ）"),
+    Route("addon-inbox", "addons", "backend", "file",
+          "ほかの機械の Add-on が作った成果物を、この機械の受け取り箱へ写す。置き先は設定（頼んだ場所に合わせる・一時フォルダ・Project Lab のプロジェクトの assets）",
+          ("local_only", "path_check"),
+          _o("addons/inbox.py", "platforms/base.py", "platforms/macos.py", "platforms/linux.py", "project_lab/service.py"), "ui",
+          "通信はしない（中身は呼ぶ側が渡す応答から読む）。.part へ書いて、切れたら続きから、大きさと SHA-256 が合ってから本当の名前にする。一時フォルダは data/addon-inbox/files か、設定で選んだ外付けの AONEXIS/received。"
+          "外付けは使う前に毎回書けるかを短く確かめ、抜けた・固まった・足りないときは内蔵へ切り替える。守る資料の物は、外付けにも Project Lab にも自動では置かない。"
+          "掃除（日数・大きさ。既定 14 日・20 GB）は、自分の記録（data/addon-inbox/records。0600）にある一時フォルダの物だけを消す"),
+    Route("ui-addon-inbox", "frontend", "backend", "api", "受け取った成果物の一覧・中身（Range つき）・残す・Project Lab へ移す・消す・置き場の設定（/api/v1/addon-inbox）", ("auth", "audit"),
+          _o("addons/inbox_router.py", "addons/inbox.py"), "ui",
+          "自分の物だけ（管理者は全部）。画面の中で開くのは画像・音・動画だけで、HTML や SVG などは添付にする。見るのは files.view、残すと移すは files.edit（移すは project_lab.view も）、消すは files.delete、設定は settings.manage"),
     Route("addon-delegation", "addons", "addons", "api",
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",

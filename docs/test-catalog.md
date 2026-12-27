@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 556 ファイル、6716 テスト（目的の未記入 7 ファイル）
-- E2E: 250 spec、696 テスト
+- backend: 557 ファイル、6741 テスト（目的の未記入 7 ファイル）
+- E2E: 251 spec、699 テスト
 
 ## backend（backend/tests）
 
@@ -248,6 +248,36 @@
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
 - `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
 - `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
+
+### backend/tests/test_addon_inbox.py
+
+目的: 受け取り箱: ほかの機械の Add-on が作った成果物（asset）を、この機械に写して持つ。 目的: - 通信が切れても続きから受け、大きさと SHA-256 が合った物だけに本当の名前を付ける。同じ物は 1 回だけ取る。書きかけを完成品に見せない。 - 置き場は設定に従い、外付けが抜ける・固まる・書けないときは内蔵へ自分で切り替えて、受け取りも画面も止めない。守る資料は内蔵だけ。 - 掃除は古い順で、残す印の物と、自分の記録に無い物は消さない。別の人の物は見えず、HTML などは画面の中で開かない。 根拠: 2026-12-27 利用者「AONEXIS には、MAC 側に成果物が渡るようにして。推論 PC で生成した場合は一時フォルダに移動するとか Project Lab フォルダに移動するとか」 「MAC 本体の寿命を向上させるため、書き換えが多いルートは外部接続の SSD を使うこと」。約束は docs/addon-lending.md の「受け取り」。 対象: feature:addons, api:GET /api/v1/addon-inbox, api:GET /api/v1/addon-inbox/settings, api:PUT /api/v1/addon-inbox/settings, api:GET /api/v1/addon-inbox/{item_id}/content, api:PUT /api/v1/addon-inbox/{item_id}/keep, api:POST /api/v1/addon-inbox/{item_id}/project, api:DELETE /api/v1/addon-inbox/{item_id}, api:POST /api/v1/addons/agent-mcp/call, file:backend/app/addons/inbox.py, file:backend/app/addons/inbox_router.py 評価: 貸す側は httpx の作り物（約束どおりの見出しと Range）。外付けは一時フォルダで代え、抜けた・固まったは確かめる関数を替えて起こす。残った物は、隠しファイルまで数える。
+
+- `test_a_cut_transfer_continues_from_where_it_stopped` — 目的: 途中で 2 回切れても、届いた所の続きから頼み、元と同じ中身になること。次に頼まれたら、もう取りに行かないこと。
+- `test_a_lender_that_restarts_from_the_head_is_written_from_the_head` — 目的: 続きを頼んでも相手が 200 で頭から返したら、書き足さずに頭から書き直すこと。 評価: 中身が 1 回分だけであること。
+- `test_a_body_that_differs_from_its_claim_is_never_shown` — 目的: SHA-256 か大きさが合わない物は、1 回だけ取り直し、それでも違えば何も残さずに断ること。
+- `test_a_lender_that_stays_away_is_given_up_and_continued_next_time` — 目的: 切れたままの相手は、決めた回数で諦め、次に頼まれたら、届いていた所の続きから受けること。 評価: 頼んだ回数と、次の位置。
+- `test_only_a_passing_failure_is_tried_again` — 目的: 無い・断られたはすぐ止め、混雑や停止（5xx）だけ間をあけて頼み直すこと。 評価: 誤りの種類と回数。 対象: receive。 根拠: 約束の「通信」。
+- `test_the_same_asset_asked_twice_at_once_is_fetched_once` — 目的: 同じ物を同時に 2 か所から頼んでも、取りに行くのは 1 回で、同じ物を返すこと。
+- `test_a_cancelled_transfer_is_continued_by_the_next_request` — 目的: 途中で取り消しても書きかけが見えず、次に頼んだ人が続きから受け取れること。前が守る資料なら、続きも守る資料のままであること。
+- `test_a_name_from_the_other_machine_is_only_a_file_name` — 目的: 相手の言う名前で、フォルダの外へ出ない・隠れない・長すぎない・拡張子が付くこと。 評価: できた名前と、置いたフォルダ。
+- `test_the_same_name_gets_a_number` — 目的: 別の物が同じ名前でも、上書きしないこと。 評価: 両方の中身。 対象: receive の名前。 根拠: 依頼の「重なりを直す」。
+- `test_too_little_space_is_refused_before_writing` — 目的: 空きが足りないときは、中身を書き始める前に、大きさと空きを言って断ること。 評価: 文、残った物。 対象: receive。 根拠: 依頼の「空きが足りないときは始める前に断る」。
+- `test_a_missing_drive_falls_back_and_new_items_return_to_it` — 目的: 外付けが抜けたら、内蔵で受けて画面に理由を出し、戻ったら新しい物から外付けへ置くこと。前の物も見つかり、抜けている間も一覧から消えないこと。
+- `test_a_frozen_drive_stops_neither_the_server_nor_the_transfer` — 目的: 外付けの読み書きが返って来なくても（macOS の許可待ち）、短く見切って内蔵で受け、その間もほかの応答を止めないこと。
+- `test_a_drive_lost_in_the_middle_is_replaced_by_the_internal_disk` — 目的: 書いている途中で外付けが抜けても、内蔵で頭から受け直し、頼んだ人へ正しい物を返すこと。 評価: 置いた場所と中身、頼んだ位置。
+- `test_a_full_drive_is_replaced_by_the_internal_disk` — 目的: 外付けの空きだけが足りないときは、断らずに内蔵で受けること。 評価: 置いた場所、外付けに残った物。 対象: receive。 根拠: 依頼の 3。
+- `test_protected_material_stays_inside` — 目的: 守る資料の成果物は、外付けにも、設定で選んだ Project Lab にも自動では置かないこと。前に外付けへ置いた物が守る資料になったら、外付けから消すこと。
+- `test_a_folder_that_leads_out_of_the_drive_is_not_used` — 目的: 外付けの置き場が別の場所を指すリンクなら、そこへは書かず内蔵へ置くこと。 評価: 置いた場所と、リンクの先。 対象: receive。 根拠: AGENTS.md の Path の検査。
+- `test_the_place_follows_the_setting` — 目的: 既定では、Project Lab から頼んだ物はそのプロジェクトの assets へ、ほかは一時フォルダへ置くこと。選んだプロジェクトへ置く設定、無くなったプロジェクトでは一時フォルダに残ること。
+- `test_a_tool_called_from_a_project_marks_its_job` — 目的: Project Lab のプロジェクトで動く AI が Add-on の道具を呼ぶと、その Job にプロジェクトが付き、結果を待つ時にはもう分かること（置き先を決める手がかり）。
+- `test_moving_to_a_project_keeps_what_is_there` — 目的: Project Lab へ移すとき、同じ名前があれば番号を付け、一時フォルダからは無くなり、もう受け取った物として見つかること。一覧に出ない名前は直すこと。
+- `test_sweeping_removes_only_its_own_old_items` — 目的: 日数を過ぎた物と、大きさの上限を超えた分を古い順に消し、残す印の物・受け取ったばかりの物・記録に無い物・Project Lab へ移した物は消さないこと。
+- `test_sweeping_a_half_received_item_waits_a_day` — 目的: 途中で止まった書きかけは、1 日は続きのために残し、過ぎたら消すこと。 評価: 残ったファイル。 対象: sweep。 根拠: 書きかけを溜めないため。
+- `test_another_persons_items_are_not_visible` — 目的: 一覧・中身・残す・移す・消すのどれでも、別の人の物は「無い」と答え、管理者には全員の物が見えること。同じ物を別の人が頼んだら、自分の分を持つこと。
+- `test_media_is_seekable_and_pages_are_only_saved` — 目的: 画像・音・動画は途中からも読めて画面の中で開け、HTML と SVG は保存だけになること。機械の中の場所を画面へ出さないこと。
+- `test_settings_moves_and_removals_are_recorded` — 目的: 設定・移す・消すが監査に残り、つないでいない場所や範囲の外の値は断ること。Project Lab へ移した物を一覧から外しても、プロジェクトの物は残ること。
+- `test_only_connected_writable_external_disks_can_be_chosen` — 目的: 選べる外付けは、今つながっている、読むだけでない、別に足したディスクだけであること（起動ディスク・復旧用・開いた .dmg・ほかの場所は出さない）。
 
 ### backend/tests/test_addon_navigation_icon.py
 
@@ -9524,6 +9554,14 @@
 
 - an Add-on with its own top bar gets the whole phone screen and a way back
 
+### frontend/e2e/addon-inbox.spec.ts
+
+目的: 目的: ほかの機械で作った成果物が、ファイル画面の一覧の上から見つかり、画像と音をその場で見られ、残す・Project Lab へ移す・消すができること。 外付けが見えないときに理由が出て、見えない物は開けないと分かること。置き場の設定が、設定の検索から直接開けて変えられること。何も無いときは場所を取らないこと。 320px・1280px・1440px とも横にはみ出さず、押す所が切れないこと。 根拠: 2026-12-27 利用者「AONEXIS には、MAC 側に成果物が渡るようにして。推論 PC で生成した場合は一時フォルダに移動するとか Project Lab フォルダに移動するとか」 「書き換えが多いルートは外部接続の SSD を使うこと」。 対象: feature:addons, feature:files, route:/files, api:GET /api/v1/addon-inbox, api:PUT /api/v1/addon-inbox/settings, api:POST /api/v1/addon-inbox/{item_id}/project, api:DELETE /api/v1/addon-inbox/{item_id} 評価: 物は page.route で模擬する（受け取りと置き場の本物は backend/tests/test_addon_inbox.py）。何も無い時と設定の読み取りは、試験用サーバーの本物で見る。
+
+- ファイル: 受け取った物を見る・残す・移す・消す（${width}px）
+- ファイル: 受け取った物の置き場の設定（${width}px）
+- ファイル: 何も受け取っていなければ、場所を取らず、メニューからは開ける
+
 ### frontend/e2e/addon-locale.spec.ts
 
 目的: Run against an isolated Vite dev server, never the installed API. navigator.language + languagechange are browser-input fixtures, not a claim that browser Settings were operated. The production React bridge is real.
@@ -11454,13 +11492,17 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 806・試験 7412・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 228 件
+- 試験ファイル 808・試験 7440・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 233 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「相手が 200 で頭から返したら書き直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「回数と間をあける上限つき」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
@@ -11667,6 +11709,7 @@
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
+  - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11690,7 +11733,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 31 | 23 |
+| `addons` | 33 | 23 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 2 |
@@ -11700,8 +11743,8 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 15 | 30 |
-| `files` | 5 | 7 |
+| `features-registry` | 15 | 31 |
+| `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 29 | 74 |
@@ -11714,10 +11757,10 @@
 | `opencode` | 3 | 34 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 6 | 22 |
+| `project-lab` | 6 | 23 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 117 |
+| `self-update` | 7 | 118 |
 | `settings` | 2 | 23 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

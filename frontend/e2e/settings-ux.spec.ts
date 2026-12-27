@@ -122,7 +122,7 @@ test("Settings: 目録の全項目が、実在する面と枠を指す", async (
   const faces = SETTINGS_CATEGORIES.flatMap((c) => c.faces?.map((f) => f.id) ?? [c.id]);
   for (const item of SETTINGS_ITEMS) {
     if (item.face) expect(faces, item.label).toContain(item.face);
-    else expect(item.to, item.label).toMatch(/^\/(models|knowledge|commander|patents|settings\/(news|features)\?)/);
+    else expect(item.to, item.label).toMatch(/^\/(models|knowledge|commander|patents|files\?inbox=|settings\/(news|features)\?)/);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, true);
@@ -179,6 +179,7 @@ const NEEDS: Record<string, string[]> = {
     "AI チームのアカウント・自動で戻す・再開の文言"
   ],
   "settings.manage": [
+    "受け取った物の置き場（ほかの機械で作った成果物・外付けの SSD・自動で消す日数）",
     "自動で動く AI の作業をまとめて止める",
     "作業ごとの AI の入・切（会話・開発・調査・ニュースなど）",
     "ニュースに使うモデル（まとめ・下ごしらえ・一言要約）",

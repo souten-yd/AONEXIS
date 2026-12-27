@@ -132,6 +132,8 @@ LINES: dict[str, Line] = {
     "llm-visual-review": _same("visual_review", gap="作業場の箱の中では Chrome を動かせないので、箱の中で撮った絵は関門に渡せない"),
     "llm-addon-ai": _same("addon_runtime_ai", "addon_retrieval_ai", "generation_provenance"),
     "project-lab-cast-addons": _same("project_lab_cast"),
+    "addon-inbox": _same("addon_inbox"),
+    "ui-addon-inbox": _same("addon_inbox"),
     "addon-delegation": _same("addon_delegation"),
     "project-lab-cast-llm": _same("project_lab_cast"),
     "llm-addon-ai-runtime": _same("addon_runtime_ai", "splash_runtime"),

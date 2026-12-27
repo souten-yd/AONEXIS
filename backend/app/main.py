@@ -459,6 +459,7 @@ from app.skills.router import router as skills_router  # noqa: E402
 from app.features.registry import is_enabled as feature_enabled, opencode_enabled  # noqa: E402
 from app.plugins.router import router as plugins_router  # noqa: E402
 from app.addons.router import router as addons_router  # noqa: E402
+from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
 from app.addons.proxy import router as addon_frame_router  # noqa: E402
 from app.resources.router import router as resources_router  # noqa: E402
 from app.addon_runtime.router import router as addon_runtime_router  # noqa: E402
@@ -543,6 +544,7 @@ app.include_router(feature_map_router, prefix=API)
 app.include_router(skills_router, prefix=API)
 app.include_router(plugins_router, prefix=API)
 app.include_router(addons_router, prefix=API)
+app.include_router(addon_inbox_router, prefix=API)
 app.include_router(resources_router, prefix=API)
 app.include_router(addon_runtime_router, prefix=API)
 if opencode_enabled():
