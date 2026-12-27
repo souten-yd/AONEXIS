@@ -689,6 +689,22 @@ class MacPlatform(HostPlatform):
             return None
         return sum(_cpu_seconds(p.pid) for p in tree)
 
+    def client_pids(self, port: int) -> set[int | None]:
+        """全部の接続の一覧は管理者しか読めないので、自分のプロセスを 1 つずつ見る（約 350 件で 0.01 秒）。"""
+        import psutil
+
+        found: set[int | None] = set()
+        for proc in processes("uids"):
+            if proc.info["uids"] is None or proc.info["uids"].real != os.getuid():
+                continue
+            try:
+                links = proc.net_connections(kind="tcp")
+            except (psutil.Error, OSError):
+                continue                # 見ている間に終わった
+            if any(c.status == psutil.CONN_ESTABLISHED and c.raddr and c.raddr.port == port for c in links):
+                found.add(proc.pid)
+        return found
+
     def process_name_and_cwd(self, pid: int) -> tuple[str, str]:
         import psutil
 

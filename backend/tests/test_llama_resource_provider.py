@@ -7,6 +7,8 @@ from __future__ import annotations
 import asyncio
 import time
 
+import pytest
+
 from app.models_mgmt import llama
 from app.models_mgmt.resource_provider import LocalLlmCapacityProvider
 from app.models_mgmt.runtime_policy import RuntimePolicy
@@ -203,58 +205,40 @@ def test_widening_the_role_filter_does_not_bypass_the_other_guards():
 
 def test_our_own_connection_does_not_pin_the_model(monkeypatch):
     import os
+    from types import SimpleNamespace
 
     from app.models_mgmt import llama
 
-    class Connection:
-        def __init__(self, pid, raddr_port):
-            self.status = "ESTABLISHED"
-            self.laddr = type("A", (), {"port": 40000})()
-            self.raddr = type("A", (), {"port": raddr_port})()
-            self.pid = pid
+    def connected(*pids):
+        monkeypatch.setattr("app.platforms.host", SimpleNamespace(client_pids=lambda port: set(pids) if port == 8097 else set()))
+        return llama._has_connected_clients(8097)
 
-    class FakePsutil:
-        CONN_ESTABLISHED = "ESTABLISHED"
-
-        class Error(Exception):
-            pass
-
-        @staticmethod
-        def net_connections(kind):
-            return FakePsutil.connections
-
-        class Process:
-            def __init__(self, *a):
-                pass
-
-            def children(self, recursive=False):
-                return []
-
-    monkeypatch.setitem(__import__("sys").modules, "psutil", FakePsutil)
-
-    FakePsutil.connections = [Connection(os.getpid(), 8097)]
-    assert llama._has_connected_clients(8097) is False, "自分の接続で降ろせなくなっている"
-
-    FakePsutil.connections = [Connection(os.getpid() + 99999, 8097)]
-    assert llama._has_connected_clients(8097) is True, "外部 client を守れていない"
-
+    assert connected(os.getpid()) is False, "自分の接続で降ろせなくなっている"
+    assert connected(os.getpid() + 99999) is True, "外部 client を守れていない"
     # pid が読めない接続は外部として扱う。読めないことを「自分のものだ」と
     # 解釈すると、他人が使っている model を降ろしてしまう。
-    FakePsutil.connections = [Connection(None, 8097)]
-    assert llama._has_connected_clients(8097) is True
+    assert connected(os.getpid(), None) is True
 
 
-def test_the_server_side_socket_is_not_what_gets_inspected(monkeypatch):
+@pytest.mark.parametrize("name", ["linux", "macos"])
+def test_the_server_side_socket_is_not_what_gets_inspected(monkeypatch, name):
     """laddr.port == port の socket の pid は常に llama 自身で、誰が繋いで
-    いるかを何も語らない。見るのは client 側（raddr.port == port）である。"""
-    source = (
-        __import__("pathlib").Path(__file__).parents[1]
-        / "app" / "models_mgmt" / "llama.py"
-    ).read_text(encoding="utf-8")
-    guard = source[source.index("def _has_connected_clients"):]
-    guard = guard[:guard.index("\ndef ")]
-    assert "connection.raddr" in guard and "connection.raddr.port == port" in guard
-    assert "connection.laddr.port == port" not in guard
+    いるかを何も語らない。見るのは client 側（raddr.port == port）である。両 OS の読み方で同じ答えになる。"""
+    import os
+    from types import SimpleNamespace
+
+    from app.platforms import linux, macos
+
+    def link(pid, mine, peer, status="ESTABLISHED"):
+        return SimpleNamespace(pid=pid, status=status, laddr=SimpleNamespace(port=mine), raddr=SimpleNamespace(port=peer) if peer else None)
+
+    links = [link(501, 8097, 40000), link(502, 40000, 8097), link(503, 40001, 8097, "TIME_WAIT"), link(501, 8097, None, "LISTEN")]
+    monkeypatch.setattr("psutil.net_connections", lambda kind: links)
+    monkeypatch.setattr(macos, "processes", lambda *_attrs: [
+        SimpleNamespace(pid=pid, info={"uids": SimpleNamespace(real=os.getuid())},
+                        net_connections=lambda kind, pid=pid: [item for item in links if item.pid == pid]) for pid in (501, 502, 503)])
+    host = linux.LinuxPlatform() if name == "linux" else macos.MacPlatform()
+    assert host.client_pids(8097) == {502}
 
 
 def test_disk_streamed_moe_reservation_is_not_full_gguf_size(monkeypatch, tmp_path):

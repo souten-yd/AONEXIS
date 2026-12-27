@@ -1397,9 +1397,6 @@ def restore_enabled_services() -> None:
     before services start. Add-on enabled state is authoritative; never enable an
     opted-out Add-on or re-grant permissions here.
     """
-    from app.addons import registry as addon_registry
-    from app.features import release_bundle
-
     sync_private(look=False)
     retire_removed_features()
     try:
@@ -1434,7 +1431,15 @@ def restore_enabled_services() -> None:
             logger.exception("開発の作業場の起動時の立て直し（index.lock・中断の記録・未保存の保存）に失敗しました")
 
     threading.Thread(target=restore_workspaces, name="workspace-restore", daemon=True).start()
+    restore_feature_services()
 
+
+def restore_feature_services() -> None:
+    """導入済みで有効な機能のサービスだけを起こす（取得・再導入・許可の付け直しはしない）。"""
+    from app.addons import registry as addon_registry
+    from app.features import release_bundle
+
+    sync_private(look=False)
     for feature_id, spec in list(FEATURES.items()):
         if spec["kind"] != "release-bundle" or host_support.unsupported(feature_id):
             continue

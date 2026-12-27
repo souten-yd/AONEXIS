@@ -15,7 +15,7 @@
 | Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 53 | 100 | 20 | 4 | 7 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 1 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 86 | 36 | 16 | 11 | 1 | 9 |
-| Terminal（`terminal`） | `/terminal` | 22 | 28 | 9 | 11 | 3 | 5 |
+| Terminal（`terminal`） | `/terminal` | 22 | 28 | 8 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 56 | 55 | 43 | 12 | 3 | 46 |
 | OpenCode（`opencode`） | - | 49 | 24 | 33 | 3 | 6 | 27 |
 | GitHub（`github`） | `/github` | 9 | 6 | 4 | 1 | 0 | 1 |
@@ -115,7 +115,7 @@
 - 画面: `/terminal`（`frontend/src/pages/Terminal.tsx`）
 - API（22 本）: `/terminal-automation/preview`（1）、`/terminal-automation/runs`（3）、`/terminal-automation/schedules`（5）、`/terminal-automation/snippets`（4）、`/terminals`（2）、`/terminals/attachments`（2）、`/terminals/run`（4）、`/terminals/{session_id}`（1）
 - ファイル（28 件）: `backend/app/terminals/`（11）、`frontend/src/api/`（1）、`frontend/src/features/terminal/`（7）、`frontend/src/features/terminal/controllers/`（7）、`frontend/src/features/terminal/v2/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 9 件）: `test_auto_update.py`、`test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_resume.py`、`test_terminal_attachments.py`、`test_terminal_automation.py`、`test_terminal_automation_clock.py`、`test_terminal_run.py`、`test_terminals.py`
+- 試験（backend 8 件）: `test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_resume.py`、`test_terminal_attachments.py`、`test_terminal_automation.py`、`test_terminal_automation_clock.py`、`test_terminal_run.py`、`test_terminals.py`
 - E2E（11 件）: `background-return.spec.ts`、`mobile-reconnect.spec.ts`、`opencode-scroll.spec.ts`、`terminal-attachment.spec.ts`、`terminal-automation.spec.ts`、`terminal-copy.spec.ts`、`terminal-ime.spec.ts`、`terminal-input.spec.ts`、`terminal-scrollback.spec.ts`、`terminal-session-overview.spec.ts`、`terminal-v2-lab.spec.ts`
 - 資料: `docs/design-terminal-mobile-history.md`、`docs/design-terminal-v2.md`、`docs/terminal-scrollback-20261013.md`
 - ルートマップ（5 本）: `ui-terminal-ws`、`asst-run-inline`、`nx-console-read`、`nx-console-lock`、`nx-automation-inject`

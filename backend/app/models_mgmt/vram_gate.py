@@ -93,7 +93,7 @@ def required_bytes(runtime: str, cfg: dict, total: int | None) -> int:
     if runtime == "mlx":
         from app.models_mgmt import mlx
 
-        return mlx.required_bytes(cfg)
+        return mlx.start_bytes(cfg)
     headroom = max(int(cfg.get("gpu_headroom_mib") or 0), vram_margin_mib()) * 1024 * 1024
     return _path_bytes(Path(str(cfg.get("model_path") or ""))) + headroom
 
