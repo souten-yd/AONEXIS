@@ -16,7 +16,7 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
 
 from app.addon_runtime.grants import MAX_TRANSFER_BYTES
 from app.addons import lending
@@ -74,7 +74,7 @@ async def _read(request: Request, limit: int) -> bytes:
     async for chunk in request.stream():
         body += chunk
         if len(body) > limit:
-            raise LendError(413, "body_too_large", f"1 回に送れるのは {limit // 1024 ** 2} MiB までです")
+            raise LendError(413, "body_too_large", f"1 回に送れるのは {limit // 1024} KiB までです")
     return bytes(body)
 
 
@@ -114,6 +114,19 @@ async def ask_to_borrow(request: Request) -> dict[str, Any]:
 @router.get("/borrowers/me")
 def who_am_i(secret: Secret = "") -> dict[str, Any]:
     return lending.me(secret)
+
+
+@router.put("/borrowers/me")
+async def settle_link(secret: Secret = "") -> dict[str, Any]:
+    """6 桁でつないだ相手が、登録を終えた（仮の許可を本物にする）。"""
+    await lending.settle(secret)
+    return await asyncio.to_thread(lending.me, secret)
+
+
+@router.delete("/borrowers/me", status_code=204)
+async def leave_lender(secret: Secret = "") -> None:
+    """借りる側がやめる。許可と、この相手だけの鍵を捨てる。"""
+    await lending.leave(secret)
 
 
 @router.get("/addons")
@@ -185,17 +198,18 @@ admin_router = APIRouter(prefix="/addon-lending", tags=["addon-lending"], route_
 Manager = Annotated[User, Depends(require_permission("settings.manage"))]
 
 
-class LendBody(Strict):
-    """貸す物の全部（変えるときも、残す物を含めて送る）。teams と work はこの機械でコマンドを動かす許可なので、書かなければ切。"""
+class _Lent(Strict):
+    """貸す物の全部（変えるときも、残す物を含めて送る）。lending.PERMITS はどれも、書かなければ切。"""
     addons: list[str] = Field(default_factory=list, max_length=100)
-    teams: bool = False
-    work: bool = False
+
+
+LendBody = create_model("LendBody", __base__=_Lent, **{name: (bool, False) for name in lending.PERMITS})
 
 
 def _record(action: str, user: User, request: Request, row: dict[str, Any]) -> None:
     with SessionLocal() as db:
         audit.record(db, action, user=user, resource_type="addon_borrower", resource_id=row["id"], request=request,
-                     metadata={"name": row["name"], "addons": row["addons"], "teams": row["teams"], "work": row["work"]})
+                     metadata={"name": row["name"], "addons": row["addons"], **{name: row[name] for name in lending.PERMITS}})
 
 
 @admin_router.get("")
@@ -205,14 +219,14 @@ def lending_overview(user: Manager) -> dict[str, Any]:
 
 @admin_router.post("/{borrower_id}/approve")
 async def approve_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.approve(borrower_id, body.addons, user.id, teams=body.teams, work=body.work)
+    row = await lending.approve(borrower_id, user_id=user.id, **body.model_dump())
     await asyncio.to_thread(_record, "addon.lend.approve", user, request, row)
     return await asyncio.to_thread(lending.overview)
 
 
 @admin_router.put("/{borrower_id}")
 async def change_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.change(borrower_id, body.addons, teams=body.teams, work=body.work)
+    row = await lending.change(borrower_id, **body.model_dump())
     await asyncio.to_thread(_record, "addon.lend.change", user, request, row)
     return await asyncio.to_thread(lending.overview)
 

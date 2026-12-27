@@ -599,11 +599,22 @@ class MacPlatform(HostPlatform):
         """OS の「再起動」「システム終了」と同じ（開いているアプリに終了を頼む）。初回だけ、この Mac の画面で許可が要る。"""
         if immediate:
             return False, "Mac では、停止を待たない再起動・シャットダウンはできません"
+        if action == "suspend":
+            code, out = _run("/usr/bin/pmset", "sleepnow", timeout=15)
+            return code == 0, "" if code == 0 else out.strip()
         code, out = _run("/usr/bin/osascript", "-e", f'tell application "System Events" to {"restart" if action == "reboot" else "shut down"}', timeout=15)
         if code == 0:
             return True, ""
         return False, ("この Mac の画面で許可が要ります（システム設定 › プライバシーとセキュリティ › オートメーション で、System Events を入にする）"
                        if code == -1 or "-1743" in out else out.strip())
+
+    def power_abilities(self) -> dict[str, str]:
+        return {"can_suspend": "yes", "can_poweroff": "yes"}         # 電源を切る方は、初回だけこの Mac の画面で許可が要る（power）
+
+    def wired_ports(self) -> dict[str, str]:
+        ports = re.findall(r"Hardware Port: (.+)\nDevice: (\S+)", _run("/usr/sbin/networksetup", "-listallhardwareports")[1])
+        wakes = re.search(r"^\s*womp\s+1\b", _run("/usr/bin/pmset", "-g")[1], re.M)       # 「ネットワークアクセスによってスリープを解除」
+        return {device: "" if wakes else "wakeup_disabled" for name, device in ports if re.search(r"Ethernet|LAN", name)}
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         """自分に終了の合図を送る。登録（KeepAlive）が起動し直す。登録されていなければ、止まったままになるので断る。"""

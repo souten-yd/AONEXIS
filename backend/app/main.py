@@ -492,6 +492,7 @@ from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
 from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
 from app.placement.router import router as placement_router  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
+from app.link.router import admin_router as link_admin_router, power_router as lent_power_router, router as link_router  # noqa: E402
 from app.standby.router import admin_router as standby_admin_router, router as standby_router  # noqa: E402
 from app.addons.proxy import router as addon_frame_router  # noqa: E402
 from app.resources.router import router as resources_router  # noqa: E402
@@ -583,6 +584,9 @@ app.include_router(addon_inbox_router, prefix=API)
 app.include_router(addon_borrow_router, prefix=API)
 app.include_router(addon_lending_router, prefix=API)
 app.include_router(addon_lending_admin_router, prefix=API)
+app.include_router(link_router, prefix=API)
+app.include_router(link_admin_router, prefix=API)
+app.include_router(lent_power_router, prefix=API)
 app.include_router(placement_router, prefix=API)
 app.include_router(standby_router, prefix=API)
 app.include_router(standby_admin_router, prefix=API)

@@ -102,10 +102,13 @@ def _authorize(request: Request) -> None:
     # tailnet や LAN から届いたものは従来どおり鍵を見る。
     if is_loopback(request):
         return
+    from app.addons import lending
     from app.news import hub_main
 
     if hub_main.link_of_key(hub_main.bearer_of(request)) is not None:
         return            # つないだ Noesis ごとの専用の鍵。使ってよいのがメインだけなのは _gate が見る
+    if lending.key_owner(hub_main.bearer_of(request)) is not None:
+        return            # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）。許可した管理者がまだ有効かは _gate が見る
     expected = get_api_key()
     if not expected:
         raise HTTPException(status_code=503, detail="ゲートウェイのAPIキーが未発行です")
@@ -117,10 +120,14 @@ def _authorize(request: Request) -> None:
 
 async def _gate(request: Request, *, task: bool = True) -> None:
     """LLM の口の関所: メインでない Noesis を断る・切にした用途を断る（task=False は埋め込みなど、用途の切では止めない部品）。"""
+    from app.addons import lending
     from app.models_mgmt import llm_tasks, usage_placement
     from app.news import hub_main
 
     await asyncio.to_thread(hub_main.refuse_other, request)
+    bearer = hub_main.bearer_of(request)
+    if bearer.startswith(lending.LINK_KEY) and not await asyncio.to_thread(lending.key_works, bearer):
+        raise HTTPException(status_code=403, detail="この機械をつないだ管理者が無効になったため、使えません")
     reason = await asyncio.to_thread(llm_tasks.off_reason, usage_placement.usage_of_headers(request.headers)) if task else ""
     if reason:
         raise HTTPException(status_code=403, detail=reason)

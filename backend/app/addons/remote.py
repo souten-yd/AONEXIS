@@ -108,11 +108,29 @@ def _set_permission(node: dict, **values: Any) -> dict[str, Any]:
     return update(change)
 
 
+def adopt(node: dict, borrower_id: str, secret: str) -> None:
+    """もう許可された秘密の値を記録する（link/join.py。番号を入れてつないだとき）。中身（貸してくれる物）は note が写す。"""
+    _set_permission(node, borrower_id=opaque(borrower_id), secret=keystore.seal(secret), code="", state="approved", expires_at=0,
+                    node_created_at=node.get("created_at"), lender={}, allows={}, denied=False)
+    _catalogs.pop(node["id"], None)
+
+
+def put_back(node: dict, row: dict[str, Any]) -> None:
+    """許可の記録を、前の物（無ければ空）へ戻す。"""
+    def change(raw: dict[str, Any]) -> None:
+        raw.setdefault("machines", {}).pop(node["id"], None)
+        if row:
+            raw["machines"][node["id"]] = row
+    update(change)
+
+
 def note(node: dict, me: dict[str, Any]) -> dict[str, Any]:
     """`/borrowers/me` の答えを記録へ写す（どの画面・どの仕事が聞いても、許可はここで有効になる）。答えは、いまの記録。"""
+    from app.addons.lending import PERMITS
+
     row, approved = permission(node), me.get("state") == "approved"
     values: dict[str, Any] = {"state": "approved" if approved else "pending", **({"code": ""} if approved else {}),
-                              "allows": {key: approved and me[key] is True for key in ("teams", "work") if key in me}}
+                              "allows": {key: approved and me[key] is True for key in PERMITS if key in me}}
     if isinstance(me.get("lender"), dict):
         values["lender"] = {key: str(me["lender"].get(key) or "")[:80] for key in ("name", "version")}
     return _set_permission(node, **values, noted_at=time.time()) if row and any(row.get(key) != value for key, value in values.items()) else row

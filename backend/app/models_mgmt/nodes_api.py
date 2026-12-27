@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -87,12 +88,20 @@ class PairDiscover(BaseModel):
 class PairInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
     host: str = Field(min_length=1, max_length=200)
+    via: Literal["agent", "aonexis"] = "agent"
 
 
 class PairStart(BaseModel):
     model_config = ConfigDict(extra="forbid")
     host: str = Field(min_length=1, max_length=200)
     code: str = Field(min_length=6, max_length=6, pattern=r"^[0-9]{6}$", repr=False)
+
+
+class PairLink(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    host: str = Field(min_length=1, max_length=200)
+    code: str = Field(pattern=r"^[0-9]{6}$", repr=False)
+    trust_ack: Literal[True]          # 自分の機械として扱い、守る資料も渡せる相手にすることに同意した
 
 
 class PairConfirm(BaseModel):
@@ -172,11 +181,39 @@ async def pair_discover(body: PairDiscover, user: User = MANAGE):
     return await node_pair.discover(body.hosts)
 
 
+@router.post("/pair/link")
+async def pair_link(body: PairLink, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
+    """相手の AONEXIS の画面に出た 6 桁でつなぐ。登録・貸し借りの許可・起こし方までを 1 回で入れる（link/join.py）。番号・鍵は監査に残さない。"""
+    from app.link import join
+
+    try:
+        node = await join.link(body.host, body.code, username=user.username)
+    except node_pair.PairError as exc:
+        audit.record(db, "inference_node.link", user=user, resource_type="inference_node", result="denied", request=request,
+                     metadata={"host": body.host[:80], "code": exc.code})
+        raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Pair-Code": exc.code}) from exc
+    audit.record(db, "inference_node.link", user=user, resource_type="inference_node", resource_id=node["id"], request=request,
+                 metadata={"base_url": node["base_url"], "kind": node["kind"], "trust": node["trust"],
+                           "wake": (node.get("pair_auto") or {}).get("wake", "none")})
+    return await _joined(node)
+
+
+async def _joined(node: dict) -> dict:
+    """つないだ直後に 1 回確かめて、画面へ返す形（モデルの一覧と状態。家のハブの機器のうち、起こすのに使えそうな物）。"""
+    await nodes.probe(node)
+    out = nodes.view(nodes.get(node["id"]) or node)
+    hub = homehub.view()           # 「SwitchBot で起こす」の初期値にする機器（機械の名前に似た物。無ければ空）
+    out["homehub_suggest"] = homehub.suggest(out["name"], hub["devices"]) if hub["connected"] else ""
+    return out
+
+
 @router.post("/pair/info")
 async def pair_info(body: PairInfo, user: User = MANAGE):
     """1 台の窓の状態を読み直す（「つなぐ」が開いたかを画面が数秒おきに見る）。読むだけ。"""
+    from app.link import join
+
     try:
-        found = await node_pair.info_one(body.host)
+        found = (await join.look(body.host))[0] if body.via == "aonexis" else await node_pair.info_one(body.host)
     except node_pair.PairError as exc:
         raise HTTPException(status_code=exc.status, detail=exc.message, headers={"X-Pair-Code": exc.code}) from exc
     return {"found": found}
@@ -213,13 +250,9 @@ async def pair_confirm(body: PairConfirm, request: Request, db: Session = Depend
                  metadata={"base_url": node["base_url"], "kind": node["kind"], "on_demand": node["on_demand"],
                            "auto_filled": list((node.get("pair_auto") or {}).get("fields") or []),
                            "wake": (node.get("pair_auto") or {}).get("wake", "none")})      # 項目の名前だけ（MAC の値は残さない）
-    await nodes.probe(node)
     if node_ops.paired(node)[0] and nodes.can_manage(node):
         await node_cache.push_share_url(node)       # モデルの共有の住所を渡す（失敗しても登録は成立。画面の「住所を送り直す」で再試行）
-    out = nodes.view(nodes.get(node["id"]) or node)
-    hub = homehub.view()           # つないだ直後の画面で「SwitchBot で起こす」の初期値にする機器（機械の名前に似た物。無ければ空）
-    out["homehub_suggest"] = homehub.suggest(out["name"], hub["devices"]) if hub["connected"] else ""
-    return out
+    return await _joined(node)
 
 
 @router.post("", status_code=201)

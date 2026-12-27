@@ -266,8 +266,11 @@ def secure_transport(node: dict) -> bool:
         return bool(node.get("tls_fingerprint")) or state(str(node.get("id") or "")).ca_verified
     if _is_loopback(host):
         return True
-    if str(node.get("tunnel") or "") == "wireguard":
-        return True
+    return str(node.get("tunnel") or "") == "wireguard" or in_tailnet(host)
+
+
+def in_tailnet(host: str) -> bool:
+    """Tailscale の住所か（名前は、引いてから聞く）。"""
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
@@ -525,6 +528,14 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         out = dict(node)
     _states.pop(node_id, None) if "base_url" in changed else None
     return out, changed
+
+
+def put_back(entry: dict) -> None:
+    """変える前の記録へ、丸ごと戻す（つなぎ直しが途中で失敗したとき）。"""
+    with _lock:
+        data = _load()
+        data["nodes"] = [dict(entry) if n["id"] == entry["id"] else n for n in data["nodes"]]
+        _save(data)
 
 
 def delete(node_id: str) -> None:
