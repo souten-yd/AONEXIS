@@ -1,5 +1,16 @@
 # 実装状況
 
+## 2026-12-28 [共通] 借りた Add-on を OpenCode・Claude・Codex・端末から使う。機械の間を 1 つの束でつなぎ、速くする
+
+約束と実測は `docs/addon-lending.md`「どこから使えるか」「速さ」。
+
+- **使える所**: MediaForge・SonicForge を入れていない機械でも、ほかの機械にあれば同じ名前の道具として並ぶ。`./deck.sh addon list / show / run / mcp`（`addons/tool_cli.py`）を足した。道具の口（`agent-mcp`）は、OpenCode を入れていなくても開く。答えに、届いたファイルの場所（`received`）が入る。
+- **束**（`nodes.http_client`）: モデル・Add-on・ファイル・画面の通信が、機械ごとに同じ接続を使い回す。検査（出口・証明書のピン）は、つなぐたびのまま。
+- **まとめ送り**（`remote_run.upload`・`lending.put_upload`）: 3 つ先まで返事を待たずに送る。
+- **縮め直しをやめる**（`security/compression.py`）: 縮まないファイルまで gzip にかけ、同じ機械の中でも 42 MB/秒 で頭打ちだった。外して 4,100 MB/秒。JSON と画面の圧縮は段 9 → 5（大きさはほぼ同じで、時間は 1/2〜1/4）。
+- 試験: `test_addon_tool_cli.py`、`test_addon_lending.py`・`test_addon_borrowing.py`（まとめ送り）、`test_inference_nodes.py`（束）、`test_compression.py`。
+- 未確認: 本物の MediaForge・SonicForge、本物の Claude Code・Codex からの登録、代理（ControlDeckNode）ごしの速さ。
+
 ## 2026-12-28 [共通] AONEXIS どうしを、6 桁の番号だけでつなぐ
 
 相手の画面の「つなぐ」で出た 6 桁を、手元の「機械を追加」に入れるだけで、登録・貸し借りの許可・起こし方までが、両方向に済む。代理（ControlDeckNode）も、設定ファイルの手直しも要らない（約束は `docs/connect-machines.md`）。

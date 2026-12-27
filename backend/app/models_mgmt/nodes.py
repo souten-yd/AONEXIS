@@ -34,6 +34,7 @@ import ssl
 import threading
 import time
 import uuid
+import weakref
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit
@@ -875,11 +876,30 @@ async def machine_alive(node: dict, timeout: float) -> bool:
     return True
 
 
+# 機械ごとの接続の束。貸し借り・モデル・ファイル・画面のどれで頼んでも、続けて使う間は同じ接続を通る（つなぎ直しは、暗号化した
+# 通信ほど遅い）。残すのは 4 秒だけ: 相手が先に閉じる（uvicorn は 5 秒）前に手放し、寝た機械へ古い接続で頼んで待たされない。
+KEEP_CONNECTION_S = 4.0
+MAX_CONNECTIONS = 100
+_transports: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, httpx.AsyncBaseTransport]] = weakref.WeakKeyDictionary()
+
+
+class _Shared(httpx.AsyncBaseTransport):
+    """束を借りる。閉じても束は残る（使い終わった接続は、上の時間で束が閉じる）。"""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport) -> None:
+        self._transport = transport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._transport.handle_async_request(request)
+
+
 def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
-    """ノードへの通信に使うクライアント。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
+    """ノードへの通信に使うクライアント。接続は機械ごとの束から借りる。この機械の loopback はそのまま、ほかは egress の検査つきで、
     6 桁でつないだ機械の住所か、管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
     https でピン留め（tls_fingerprint）があるノードは、CA の検証の代わりに接続のたびに相手の証明書の sha256 を照らす（自己署名の代理用）。
     ピン留めが無い https は CA の検証（従来どおり）。"""
+    from app.config import get_config
+    from app.http_tls import shared_ssl_context
     from app.web_collector import egress
 
     if node.get("provider"):
@@ -887,19 +907,19 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
 
         return runpod.node_client(timeout)
     parts = urlsplit(base_url)
-    fingerprint = str(node.get("tls_fingerprint") or "")
-    if fingerprint and parts.scheme == "https":
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # CA を読まない（1 回 2 ms。画面の 1 操作ごとに作る）
-        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
-        transport = httpx.AsyncHTTPTransport(verify=context, trust_env=False, retries=0)
-        transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない（egress.guarded_transport と同じ）
-            ssl_context=context, max_connections=10, http1=True, http2=False, retries=0,
-            network_backend=_PinnedBackend(_tcp_backend(node, base_url), fingerprint))
-        return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, trust_env=False)
-    if _is_loopback((parts.hostname or "").lower()):
-        from app.http_tls import shared_ssl_context
-        return httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, trust_env=False, follow_redirects=False)
-    return egress.guarded_client(timeout=timeout, policy=_policy(node, base_url))
+    host = (parts.hostname or "").lower()
+    pinned = str(node.get("tls_fingerprint") or "") if parts.scheme == "https" else ""
+    # 住所・証明書のピン・許した宛先のどれかが変われば、別の束になる（前の検査で通った接続を使い回さない）
+    key = (parts.scheme, host, parts.port, pinned, tuple(node.get("linked") or ()), tuple(get_config().egress.lan_allowed_hosts))
+    held = _transports.setdefault(asyncio.get_running_loop(), {})
+    if key not in held:
+        context, network = shared_ssl_context(), _tcp_backend(node, base_url)
+        if pinned:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # CA を読まない
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
+            network = _PinnedBackend(network, pinned)
+        held[key] = egress.guarded_transport(ssl_context=context, backend=network, connections=MAX_CONNECTIONS, keep_s=KEEP_CONNECTION_S)
+    return httpx.AsyncClient(transport=_Shared(held[key]), timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 def note_connect_error(node: dict, exc: Exception) -> str:
