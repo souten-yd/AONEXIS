@@ -18,6 +18,8 @@ LISTS = ("tasks", "timeline", "questions", "requests", "roles", "members", "lead
 DICTS = ("leader_run", "plan", "result", "leader", "limits", "last_team_checks")
 # 利用者が画面・会話から変える設定。通知は借りる側の利用者の物なので写さない
 SETTINGS = ("brief", "reset_before_dispatch", "auto_run", "opencode_egress", "data_class", *(k for k in team_defaults.KEYS if k != "notify"))
+# そのうち、借りる側が決められる物。守り（local_only・箱の関所・区分）は頼むときに決まり、後から弱められない
+REQUESTED = tuple(k for k in SETTINGS if k not in ("local_only", "opencode_egress", "data_class", "git_init"))
 _LEADER_RUN = ("status", "n", "started_at", "ended_at", "endpoint", "tasks", "reason", "dropped", "goal", "resumes", "finish", "model_label", "notice")
 _LEADER_RUNS = ("status", "started_at", "ended_at", "endpoint", "model_label", "seconds", "usage", "reason")
 _RESULT = ("summary", "outcome", "finished_at", "checks", "changes", "changes_error", "remaining", "usage", "can_land", "cleared_notes")

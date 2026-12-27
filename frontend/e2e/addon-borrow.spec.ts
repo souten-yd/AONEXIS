@@ -1,18 +1,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
-/** 目的: 設定の「ほかの機械の Add-on を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。
- *        借り物には機械の名前と様子が出て、この機械へ戻せること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。
+/** 目的: 「仕事の配り方」から開く「ほかの機械の Add-on を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。
+ *        借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。
  *  評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。
- *  対象: route:/settings/extensions, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx
+ *  対象: route:/settings/extensions, route:/settings/placement, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx
  *  根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
 const machine = { id: "pc", name: "推論 PC", status: "up", busy_reason: "", can_wake: true, hand: true, permission: "none", code: "", expires_at: null as number | null, lender: {} };
 const addon = { api_version: "2", id: "media-forge", name: "Media Forge", version: "1.0.0", publisher: "Example", installed: true, enabled: true, machine: "pc", state: "healthy",
   host_capabilities: [], granted_capabilities: [], warnings: [], health: { status: "healthy", contract_version: "2.0", message: "推論 PC で動いています", contributions: {}, setup: [] }, health_checked_at: 1 };
 
 async function fake(page: Page) {
-  const state = { machine: { ...machine }, placed: "", asked: 0, checks: 0, wakes: 0, puts: [] as unknown[], screen: "" };
-  await page.route("**/api/v1/addon-borrow", (r) => r.fulfill({ json: { machines: [state.machine], borrowed: state.placed ? [{ id: "media-forge", machine: "pc", installed_here: true }] : [] } }));
+  const state = { machine: { ...machine }, placed: "", asked: 0, checks: 0, wakes: 0, puts: [] as unknown[], screen: "", here: true };
+  await page.route("**/api/v1/addon-borrow", (r) => r.fulfill({ json: { machines: [state.machine], borrowed: state.placed ? [{ id: "media-forge", machine: "pc", installed_here: state.here }] : [] } }));
   await page.route("**/api/v1/addon-borrow/machines/pc/request", (r) => {
     state.asked += 1;
     state.machine = { ...state.machine, permission: "pending", code: "123456", expires_at: Date.now() / 1000 + 600 };
@@ -30,6 +30,7 @@ async function fake(page: Page) {
     state.placed = body.machine;
     return r.fulfill({ json: addon });
   });
+  await page.route("**/api/v1/placement", (r) => r.fulfill({ json: { machines: [], kinds: [] } }));
   await page.route("**/api/v1/inference-nodes/pc/wake", (r) => { state.wakes += 1; state.machine = { ...state.machine, status: "waking" }; return r.fulfill({ status: 202, json: {} }); });
   await page.route("**/api/v1/addons", (r) => (r.request().method() === "GET" ? r.fulfill({ json: state.placed ? [addon] : [] }) : r.fallback()));
   await page.route("**/api/v1/addons/effective", (r) => r.fulfill({ json: { revision: 1, etag: "x", addons: [addon],
@@ -47,9 +48,11 @@ for (const width of [1280, 320]) {
       await establishSession(page, context);
     });
 
-    test("頼む → 番号 → 許可 → 使う → 戻す", async ({ page }, info) => {
+    test("頼む → 番号 → 許可 → 使う → 機械を変える・やめる", async ({ page }, info) => {
       const state = await fake(page);
       await page.goto("/settings/extensions");
+      await page.getByRole("link", { name: "ほかの機械の Add-on を使う・動かす機械を変える" }).click();
+      await expect(page).toHaveURL(/\/settings\/placement$/);
       await page.getByRole("button", { name: "ほかの機械の Add-on を使う" }).click();
       const sheet = page.getByRole("dialog", { name: "ほかの機械の Add-on を使う" });
       await sheet.getByRole("button", { name: /推論 PC/ }).click();
@@ -64,6 +67,7 @@ for (const width of [1280, 320]) {
       expect(state.asked).toBe(1);
       await sheet.getByRole("button", { name: "閉じる" }).click();
 
+      await page.goto("/settings/extensions");
       const row = page.getByTestId("borrowed-machine");
       await expect(row).toContainText("推論 PC で動きます");
       await expect(row).toContainText("起きている");
@@ -72,9 +76,13 @@ for (const width of [1280, 320]) {
       await expect(row).toContainText("取り消された");
       await page.screenshot({ path: info.outputPath("row.png") });
       await noOverflow(page);
-      await expect(page.getByRole("button", { name: "削除" })).toHaveCount(0);                       // 借り物は消さずに戻す
-      await page.getByRole("button", { name: "この機械へ戻す" }).click();
-      await page.getByRole("alertdialog").getByRole("button", { name: "この機械へ戻す" }).click();
+      await expect(page.getByRole("button", { name: "削除" })).toHaveCount(0);                       // 借り物は消さない
+      await page.getByRole("link", { name: "動かす機械を変える", exact: true }).click();              // この機械にもあれば、選ぶ所は 1 か所
+      await expect(page).toHaveURL(/\/settings\/placement$/);
+      state.here = false;
+      await page.goto("/settings/extensions");
+      await page.getByRole("button", { name: "使うのをやめる" }).click();
+      await page.getByRole("alertdialog").getByRole("button", { name: "やめる", exact: true }).click();
       await expect.poll(() => state.puts.length).toBe(2);
       expect(state.puts[1]).toEqual({ machine: "" });
       await expect(row).toHaveCount(0);

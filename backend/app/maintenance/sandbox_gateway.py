@@ -61,7 +61,7 @@ KEEPALIVE_SECONDS = 30 * 60
 # 箱から呼べる ControlDeck の道具。これ以外（診断・ナレッジ・Add-on の道具など）は 403。
 MCP_ALLOWED_TOOLS = frozenset({
     "control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
-    "control_deck.lab_run_logs", "control_deck.lab_run_stop",
+    "control_deck.lab_run_logs", "control_deck.lab_run_stop", "control_deck.work_run", "control_deck.work_status",
     "control_deck.report", "control_deck.research", "control_deck.ui_check",
 })
 # 本番の操作の道具（capability `ops` の箱にだけ中継が通す。addons/ops_tools.py の OPS_TOOLS と同じ集合を試験が確かめる）

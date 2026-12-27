@@ -61,6 +61,9 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 - 検査の失敗で起動を止めない（既定の表で動く）
         logger.warning("守る資料の規則の表の検査に失敗しました")
 
+    from app.work import uses as work_uses
+
+    work_uses.hold_loop()             # 確認のスレッドなどから、配る仕組みをこのループで動かすため
     data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
     data_perms.harden(data_dir())     # 初回に作られた DB もここで直す
@@ -126,6 +129,7 @@ async def lifespan(app: FastAPI):
     from app.addons.health import health_loop as addon_health_loop
     from app.addons.lending import sweep_loop as addon_lending_sweep_loop
     from app.commander.lent_teams import sweep_loop as lent_teams_sweep_loop
+    from app.commander.remote_teams import watch_loop as remote_teams_watch_loop
     from app.resources.broker import broker as resource_broker
     from app.resources.devices import refresh_loop as resource_device_refresh_loop
     from app.models_mgmt.resource_provider import provider as llama_resource_provider
@@ -214,6 +218,7 @@ async def lifespan(app: FastAPI):
         # ほかの機械へ貸した Add-on: 再起動で止まった貸し出しを締め、期限の切れた資料と渡す箱を消す（貸していなければ何もしない）
         asyncio.create_task(addon_lending_sweep_loop()),
         asyncio.create_task(lent_teams_sweep_loop()),   # ほかの機械から任されたチームの、済んだ作業場所を消す
+        asyncio.create_task(remote_teams_watch_loop()),   # ほかの機械で動いているチームの様子・変更を受け取る
         asyncio.create_task(addon_residency_provider.refresh_loop()),
         asyncio.create_task(resource_broker.reaper_loop()),
         # 登録した推論ノード（別の機械）を 30 秒ごとに確かめる（登録が無ければ何もしない）
@@ -469,6 +474,7 @@ from app.work.lent_router import router as lent_work_router  # noqa: E402
 from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
 from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
 from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
+from app.placement.router import router as placement_router  # noqa: E402
 from app.addons.proxy import router as addon_frame_router  # noqa: E402
 from app.resources.router import router as resources_router  # noqa: E402
 from app.addon_runtime.router import router as addon_runtime_router  # noqa: E402
@@ -559,6 +565,7 @@ app.include_router(addon_inbox_router, prefix=API)
 app.include_router(addon_borrow_router, prefix=API)
 app.include_router(addon_lending_router, prefix=API)
 app.include_router(addon_lending_admin_router, prefix=API)
+app.include_router(placement_router, prefix=API)
 app.include_router(resources_router, prefix=API)
 app.include_router(addon_runtime_router, prefix=API)
 _opencode_routes: list = []

@@ -13,7 +13,7 @@
 export type Can = (permission: string) => boolean;
 export type GroupId = "personal" | "ai" | "system";
 export type CategoryId = "account" | "appearance" | "companion" | "aitasks" | "models" | "guard" | "news" | "gpu" | "notifications" | "features" | "system";
-export type FaceId = CategoryId | "usage" | "research" | "library" | "dev" | "team" | "nodes" | "runpod" | "cloud" | "modelshare" | "keys"
+export type FaceId = CategoryId | "usage" | "research" | "library" | "dev" | "team" | "nodes" | "placement" | "runpod" | "cloud" | "modelshare" | "keys"
   | "hardware" | "machine" | "schedule" | "extensions" | "skills" | "users";
 export type IconName = "switches" | "user" | "palette" | "news" | "sparkle" | "chip" | "key" | "chat" | "shield" | "bell" | "fan" | "plugin" | "users" | "update" | "watch";
 
@@ -60,25 +60,26 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     keywords: ["コンパニオン", "StopWatch", "CoreS3", "M5Stack", "腕時計", "時計", "機器", "組み付け", "USB", "ランチャー", "ChaosWatch", "ChaosHead", "SplashBox", "ファームウェア"],
     allowed: runs },
 
-  { id: "aitasks", group: "ai", label: "AI の使い方", summary: "作業ごとの AI の入・切と動かす機械、会話・調査・資料・開発・AI チームの使い方", icon: "switches",
+  { id: "aitasks", group: "ai", label: "AI の使い方", summary: "作業ごとの AI の入・切とモデル、会話・調査・資料・開発・AI チームの使い方", icon: "switches",
     keywords: ["入り切り", "入切", "オン", "オフ", "止める", "まとめて", "自動", "作業", "機械", "割り当て", "ニュース", "日刊", "週刊", "下ごしらえ", "一言要約", "Noesis", "メイン", "翻訳",
       "AI アシスタント", "AI の記憶", "記憶", "メモリ", "名前", "圧縮", "Deep Research", "調査", "根拠", "Knowledge", "資料", "取り込み", "品質", "開発", "OpenCode", "役割", "隔離", "権限", "Nexarch", "AI チーム", "チームリーダー", "担い手", "LLM"],
     allowed: manageOrRuns,
     faces: [
-      { id: "aitasks", label: "入り切り", summary: "作業ごとの AI の入・切・モデル・動かす機械を 1 枚で。", allowed: manage },
+      { id: "aitasks", label: "入り切り", summary: "作業ごとの AI の入・切とモデル。動かす機械も見渡せます。", allowed: manage },
       { id: "usage", label: "チャットと記憶", summary: "アシスタントの名前・長い会話の自動圧縮・会話をまたぐ記憶", allowed: runs },
       { id: "research", label: "調査", summary: "Deep Research が集める根拠の量・かけてよい時間・読み取りの決まり", allowed: runs },
       { id: "library", label: "資料", summary: "資料（Knowledge）の取り込みの品質・翻訳の待ち・調査の自動保存", allowed: runs },
       { id: "dev", label: "開発", summary: "OpenCode と AI アシスタントでの開発に使う設定です。", allowed: manageOrRuns },
       { id: "team", label: "AI チーム", summary: "新しいチームの既定（進め方・守り・担い手・上限）と、アカウント", allowed: runs },
     ] },
-  { id: "models", group: "ai", label: "AI を動かす場所", summary: "この PC のモデルと動かし方・別の機械・外部の GPU・クラウドの AI・モデルの共有", icon: "chip",
+  { id: "models", group: "ai", label: "AI を動かす場所", summary: "この PC のモデルと動かし方・別の機械・仕事の配り方・外部の GPU・クラウドの AI・モデルの共有", icon: "chip",
     keywords: ["モデル", "LLM", "VLM", "Embed", "Reranker", "埋め込み", "並べ替え", "TTS", "ASR", "声", "音声", "ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "コンテキスト", "思考", "量子化", "自動で止める", "アンロード",
-      "計算", "場所", "GPU", "推論", "機械", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "RunPod", "ランポッド", "Pod", "Serverless", "クラウド", "Frontier", "フロンティア", "OpenRouter", "ゲートウェイ", "VRAM", "モデルの共有"],
+      "計算", "場所", "GPU", "推論", "機械", "配り方", "分散", "並列", "割り当て", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "RunPod", "ランポッド", "Pod", "Serverless", "クラウド", "Frontier", "フロンティア", "OpenRouter", "ゲートウェイ", "VRAM", "モデルの共有"],
     allowed: manageOrRuns,
     faces: [
       { id: "models", label: "この PC", summary: "この PC のモデルと、起動と停止・GPU の譲り方の決まりです。", allowed: manageOrRuns },
       { id: "nodes", label: "別の機械", summary: "AI の仕事を振り分けられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・チャットの主の機械", allowed: manage },
+      { id: "placement", label: "仕事の配り方", summary: "AI・画像と音楽・AI チーム・試験・コマンドを、どの機械で動かすか。自動か、自分で決めるか", allowed: manage },
       { id: "runpod", label: "外部の GPU", summary: "RunPod の API キー・1 日の上限・使わない Pod の自動停止", allowed: manage },
       { id: "cloud", label: "クラウドの AI", summary: "OpenRouter など、外の会社の AI のプロバイダ・モデル・上限・送ってよい機能", allowed: manage },
       { id: "modelshare", label: "モデルの共有", summary: "この PC のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する", allowed: manage },
@@ -129,8 +130,8 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
 
 /** 前の URL → いまの面。古いリンク・ブックマークを切らない（面の id が今も同じものは、ここに書かなくても開ける）。
  *  2026-11-29: 操作性 → 表示と操作。2026-12-04: AI の記憶／AI アシスタント → チャットと記憶。
- *  2026-12-26: 計算の場所 → AI を動かす場所の「この PC」、用途ごとの割り当て → AI の使い方の「入り切り」。 */
-export const FACE_ALIASES: Record<string, FaceId> = { experience: "appearance", assistant: "usage", memory: "usage", chat: "usage", knowledge: "library", nexarch: "team", opencode: "dev", frontier: "cloud", privacy: "guard", cost: "guard", compute: "models", placement: "aitasks" };
+ *  2026-12-26: 計算の場所 → AI を動かす場所の「この PC」。2026-12-28: 用途ごとの割り当て（placement）→ 同じ URL の「仕事の配り方」。 */
+export const FACE_ALIASES: Record<string, FaceId> = { experience: "appearance", assistant: "usage", memory: "usage", chat: "usage", knowledge: "library", nexarch: "team", opencode: "dev", frontier: "cloud", privacy: "guard", cost: "guard", compute: "models" };
 
 /** 名前か場所が変わった面。前の URL で来た人に「ここへ移りました」と 1 行で知らせる。quiet は面の説明の「前の名前」を出さない。 */
 export const MOVED_FACES: Partial<Record<FaceId, { was: string; wasPath: string[]; quiet?: boolean }>> = {
@@ -139,7 +140,6 @@ export const MOVED_FACES: Partial<Record<FaceId, { was: string; wasPath: string[
   runpod: { was: "外部の GPU（RunPod）", wasPath: ["runpod"] },
   dev: { was: "開発（作業場）", wasPath: ["dev"] },
   models: { was: "計算の場所", wasPath: ["compute"], quiet: true },
-  aitasks: { was: "用途ごとの割り当て", wasPath: ["placement"], quiet: true },
 };
 
 export interface ResolvedPlace { category: SettingsCategory; face: SettingsFace | null }
@@ -211,7 +211,6 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "作業ごとの AI の入・切（会話・開発・調査・ニュースなど）", face: "aitasks", anchor: "[data-testid='ai-tasks']", was: "AI を使う作業", keywords: ["入り切り", "入切", "OpenCode", "Nexarch", "Knowledge", "Add-on", "ワークフロー", "翻訳"] },
   { label: "ニュースに使うモデル（まとめ・下ごしらえ・一言要約）", face: "aitasks", anchor: "[data-testid='ai-usage-news']", was: "ニュース › LLM", keywords: ["LLM", "OpenRouter", "無料のモデル", "日刊", "下ごしらえ", "一言要約"] },
   { label: "メインの Noesis と、Noesis が使う AI（AONEXIS・OpenRouter）", face: "aitasks", anchor: "[data-testid='noesis-main']", was: "AI を使う作業", keywords: ["Noesis", "メイン", "正本", "OpenRouter", "行き先", "モデル", "鍵を渡す"] },
-  { label: "作業ごとに動かす機械", face: "aitasks", anchor: "[data-testid='ai-tasks']", was: "計算の場所 › 用途ごとの割り当て", keywords: ["用途", "割り当て", "ゲーム用 PC", "この PC だけ", "優先", "だけ", "TaleForge", "Nexarch", "OpenCode", "Add-on", "作業ごと", "振り分け"] },
 
   // AI の使い方 › ほかの面
   { label: "アシスタントの名前", face: "usage", was: "AI アシスタント・機能ごとの AI", keywords: ["表示名", "呼び名"] },
@@ -247,6 +246,10 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "機械の状態・この機械の名前", face: "nodes", anchor: "[data-testid='machine-ledger']", was: "計算の場所 › 用途ごとの割り当て", keywords: ["台帳", "枠", "応答", "名前"] },
   { label: "この機械の Add-on・チームをほかの機械へ貸す（許可・貸す物・取り消し）", face: "nodes", anchor: "[data-testid='addon-lending']", keywords: ["貸す", "借りる", "Add-on", "アドオン", "MediaForge", "SonicForge", "Nexarch", "チーム", "司令塔", "確認の番号", "許可"] },
   { label: "直近の振り分け", face: "nodes", expert: true, was: "計算の場所", keywords: ["振り分け", "履歴"] },
+  { label: "仕事ごとに、どこで動かすか（自動・この機械・別の機械・何台で）", face: "placement", anchor: "[data-testid='placement-kinds']", keywords: ["配り方", "分散", "並列", "並べて", "1 台で", "自動", "推論 PC", "試験", "確認", "コマンド", "Nexarch", "チーム", "寝ている機械を起こす"] },
+  { label: "使える機械の様子（空き枠・メモリ・任せられること）", face: "placement", anchor: "[data-testid='placement-machines']", keywords: ["空き", "負荷", "メモリ", "許可", "起きている"] },
+  { label: "作業ごとに動かす機械", face: "placement", anchor: "[data-testid='usage-placement']", was: "入り切り・用途ごとの割り当て", keywords: ["用途", "割り当て", "ゲーム用 PC", "この PC だけ", "優先", "だけ", "TaleForge", "Nexarch", "OpenCode", "Add-on", "作業ごと", "振り分け"] },
+  { label: "ほかの機械の Add-on を使う", face: "placement", anchor: "[data-testid='placement-kinds']", was: "機能と拡張 › 拡張機能", keywords: ["借りる", "推論 PC", "別の機械", "許可", "番号", "MediaForge", "SonicForge"] },
   { label: "RunPod のお任せ・全部止める", face: "runpod", anchor: "[data-testid='runpod-summary']", was: "計算の場所", keywords: ["RunPod", "お任せ", "緊急停止"] },
   { label: "RunPod の 1 日の上限・自動停止", face: "runpod", anchor: "[data-testid='runpod-settings']", was: "計算の場所", keywords: ["上限", "ドル", "自動停止", "Pod", "冷えた起動"] },
   { label: "RunPod の Pod・endpoint を手動で作る・消す", face: "runpod", anchor: "[data-testid='runpod-manual']", expert: true, was: "計算の場所", keywords: ["Serverless", "vLLM", "手動"] },
@@ -301,7 +304,6 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "その他の道具（ニュースの画像生成・下ごしらえ・アプリビルド・OS のパッケージ）の導入", to: "/settings/features?kind=tools", screen: "機能と拡張 › オプション機能 › 道具", keywords: ["ニュースの画像生成", "下ごしらえ", "CPU の LLM", "アプリビルド", "単一バイナリ", "PyInstaller", "gh", "zstd", "マザーボードのファン"] },
   { label: "スキル（追加・更新）", face: "skills", was: "機能と拡張 › オプション機能のタブ", keywords: ["スキル", "推奨", "SKILL.md"] },
   { label: "受け取った物の置き場（ほかの機械で作った成果物・外付けの SSD・自動で消す日数）", to: "/files?inbox=settings", screen: "Files › 受け取った物", allowed: manage, keywords: ["受け取り箱", "成果物", "推論 PC", "外付け", "SSD", "一時フォルダ", "Add-on", "掃除"] },
-  { label: "ほかの機械の Add-on を使う", face: "extensions", keywords: ["借りる", "推論 PC", "別の機械", "許可", "番号"] },
   { label: "拡張機能", face: "extensions", was: "機能と拡張 › オプション機能のタブ", keywords: ["拡張", "manifest", "権限", "Add-on"] },
 
   // 更新と管理

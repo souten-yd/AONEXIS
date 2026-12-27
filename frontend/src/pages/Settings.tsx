@@ -32,7 +32,7 @@ import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
-import { BorrowSheet, BorrowedMachine, ReturnButton } from "../features/addons/BorrowedAddons";
+import { BorrowedMachine, StopBorrowing } from "../features/addons/BorrowedAddons";
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconPower, IconSearch, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX, IconFan, IconUpdate, IconWatch } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
 import { WebReadingSettings } from "../features/settings/WebReadingSettings";
@@ -46,6 +46,7 @@ import { RustxngSettings, type RustxngState } from "../features/settings/Rustxng
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
 import { MachinesCard } from "../features/settings/UsagePlacementSettings";
+import { WorkPlacementSettings } from "../features/settings/WorkPlacementSettings";
 import { UsageRows } from "../features/settings/UsageRows";
 import { AiTasksSettings } from "../features/settings/AiTasksSettings";
 import { AddonLendingSettings, LendRequests } from "../features/settings/AddonLendingSettings";
@@ -448,8 +449,9 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
         ...(can("settings.manage") ? [{ label: "モデルを動かすエンジンの導入・更新", where: "機能と拡張", to: "/settings/features?kind=runtime" }] : []),
       ]} />
     </>;
-    // カードの中身（推論の機械）は InferenceNodesSettings が持つ。作業ごとにどれを使うかは「入り切り」。
+    // カードの中身（推論の機械）は InferenceNodesSettings が持つ。仕事ごとにどれを使うかは「仕事の配り方」。
     case "nodes": return <><LendRequests /><InferenceNodesSettings /><AddonLendingSettings /><MachinesCard /></>;
+    case "placement": return <WorkPlacementSettings />;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "cloud": return <>
       <Lazy><CloudProviders /></Lazy>
@@ -1237,7 +1239,6 @@ function ExtensionsSection() {
   const [searchParams] = useSearchParams();
   const [manifestText, setManifestText] = useState(EXTENSION_EXAMPLE);
   const [showInstall, setShowInstall] = useState(false);
-  const [borrowing, setBorrowing] = useState(false);
   const [removing, setRemoving] = useState<{ id: string; api: "v1" | "v2" } | null>(null);
   const [reviewing, setReviewing] = useState<InstalledAddon | null>(null);
   const [reviewDelegations, setReviewDelegations] = useState<string[]>([]);
@@ -1332,8 +1333,8 @@ function ExtensionsSection() {
         <div><h2 className="text-sm font-semibold">拡張機能</h2><p className="mt-1 text-xs text-zinc-400">別プロセスのサービスを、検証済みmanifestと明示した権限で接続します。従来形式も同じ一覧で管理します。</p></div>
         <button onClick={() => setShowInstall((value) => !value)} className="shrink-0 rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-700">manifest登録</button>
       </div>
-      <button type="button" onClick={() => setBorrowing(true)} className="mb-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 text-left text-sm font-medium hover:bg-zinc-100 dark:bg-zinc-950 dark:hover:bg-zinc-800">ほかの機械の Add-on を使う<IconChevronRight className="h-4 w-4 shrink-0 text-zinc-400" /></button>
-      {borrowing && <BorrowSheet onClose={() => setBorrowing(false)} />}
+      <Link to="/settings/placement" state={{ anchor: "[data-testid='placement-kinds']" }} className="mb-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 text-sm font-medium hover:bg-zinc-100 dark:bg-zinc-950 dark:hover:bg-zinc-800">
+        <span className="min-w-0">ほかの機械の Add-on を使う・動かす機械を変える</span><IconChevronRight className="h-4 w-4 shrink-0 text-zinc-400" /></Link>
       {showInstall && <div className="mb-3 space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
         <label className="block text-xs font-medium">control-deck-addon.json（api_version 1/2）</label>
         <textarea aria-label="Extension manifest JSON" value={manifestText} onChange={(event) => setManifestText(event.target.value)} spellCheck={false}
@@ -1348,7 +1349,7 @@ function ExtensionsSection() {
             <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
               <button onClick={() => setSelected(extension.id)} className="rounded-xl px-3 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">詳細</button>
               {extension.enabled ? <button onClick={() => void actV2(extension, "disable")} className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-medium dark:bg-zinc-800">無効化</button> : <button onClick={() => openReview(extension)} disabled={extension.state === "incompatible"} className="rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40">有効化</button>}
-              {extension.machine ? <ReturnButton id={extension.id} name={extension.name} /> : <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>}
+              {extension.machine ? <StopBorrowing id={extension.id} name={extension.name} /> : <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>}
             </div>
           </div>
         </div>)}

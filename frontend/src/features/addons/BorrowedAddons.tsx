@@ -1,9 +1,10 @@
-/** ほかの機械の Add-on を借りる画面（docs/addon-lending.md）: 設定の「ほかの機械の Add-on を使う」、一覧の札、借り物の画面の代わりの案内。 */
+/** ほかの機械の Add-on を借りる画面（docs/addon-lending.md）: 「仕事の配り方」から開く借りる手順、一覧の札、借り物の画面の代わりの案内。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { borrowOverview, borrowedScreen, checkBorrow, forgetBorrow, placeAddon, requestBorrow, type BorrowMachine } from "../../api/addonBorrow";
 import { wakeNode } from "../../api/inferenceNodes";
+import { placementKey } from "../../api/placement";
 import type { EffectiveAddon } from "../../api/addons";
 import { BottomSheet, ConfirmDialog } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
@@ -52,7 +53,7 @@ function usePlace() {
     mutationFn: ({ id, machine }: { id: string; machine: string; done: string }) => placeAddon(id, machine),
     onSuccess: (_result, { done }) => show(done),
     onError: (error) => show(reason(error, "動かす機械を変えられませんでした"), "error"),
-    onSettled: () => Promise.all([OVERVIEW, ["addons"], ["addons-effective"]].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
+    onSettled: () => Promise.all([OVERVIEW, placementKey, ["addons"], ["addons-effective"]].map((queryKey) => queryClient.invalidateQueries({ queryKey }))),
   });
 }
 
@@ -66,24 +67,24 @@ export function BorrowedMachine({ machineId }: { machineId: string }) {
   </span>;
 }
 
-/** 借りている行の操作: この機械にも入っていれば戻す、無ければ使うのをやめる。 */
-export function ReturnButton({ id, name }: { id: string; name: string }) {
+/** 借りている行の操作。この機械にも入っていれば、どちらで動かすかを選ぶ面（仕事の配り方）へ。無ければ使うのをやめる。 */
+export function StopBorrowing({ id, name }: { id: string; name: string }) {
   const { data } = useBorrowOverview(true);
   const [asking, setAsking] = useState(false);
   const place = usePlace();
-  const here = data?.borrowed.find((item) => item.id === id)?.installed_here ?? false;
+  if (!data) return null;
+  if (data.borrowed.find((item) => item.id === id)?.installed_here) return <Link to="/settings/placement" state={{ anchor: `[data-placement-kind='addon:${id}']` }}
+    className="flex min-h-11 items-center rounded-xl px-3 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">動かす機械を変える</Link>;
   return <>
-    <button type="button" disabled={!data || place.isPending} onClick={() => setAsking(true)} className="rounded-xl px-3 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-zinc-800">
-      {here ? "この機械へ戻す" : "使うのをやめる"}</button>
-    {asking && <ConfirmDialog title={here ? `${name} をこの機械で動かしますか？` : `${name} を使うのをやめますか？`} danger={!here}
-      message={here ? "この機械に入っている方を、前の設定のまま使います。受け取り済みの物は残ります。" : "この機械の一覧から消えます。貸している機械の中身と、受け取り済みの物は消えません。"}
-      confirmLabel={here ? "この機械へ戻す" : "やめる"} onClose={() => setAsking(false)}
-      onConfirm={() => { setAsking(false); place.mutate({ id, machine: "", done: here ? "この機械で動かします" : "使うのをやめました" }); }} />}
+    <button type="button" disabled={place.isPending} onClick={() => setAsking(true)} className="rounded-xl px-3 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 disabled:opacity-40 dark:text-zinc-300 dark:hover:bg-zinc-800">使うのをやめる</button>
+    {asking && <ConfirmDialog title={`${name} を使うのをやめますか？`} message="この機械の一覧から消えます。貸している機械の中身と、受け取り済みの物は消えません。" confirmLabel="やめる" onClose={() => setAsking(false)}
+      onConfirm={() => { setAsking(false); place.mutate({ id, machine: "", done: "使うのをやめました" }); }} />}
   </>;
 }
 
-export function BorrowSheet({ onClose }: { onClose: () => void }) {
-  const [chosen, setChosen] = useState("");
+/** 借りる手順（機械を選ぶ → 許可を頼む → 使う物を選ぶ）。「仕事の配り方」から開く。machineId があれば、その機械から始める。 */
+export function BorrowSheet({ machineId = "", onClose }: { machineId?: string; onClose: () => void }) {
+  const [chosen, setChosen] = useState(machineId);
   const navigate = useNavigate();
   const { data, isError, error } = useBorrowOverview(true, 4_000);
   const machine = data?.machines.find((item) => item.id === chosen);
@@ -168,7 +169,7 @@ export function BorrowedGuide({ addon, viewId }: { addon: EffectiveAddon; viewId
     <div className="mt-4 flex flex-wrap gap-2">
       {data?.screen_url && <a href={`${data.screen_url}/${encodeURIComponent(viewId)}`} target="_blank" rel="noopener noreferrer" className={`${primary} inline-flex items-center`}>{name} で開く</a>}
       {sleeping && can("settings.manage") && <button type="button" className={data.screen_url ? quiet : primary} disabled={wake.isPending} onClick={() => wake.mutate(data.machine, { onSettled: () => queryClient.invalidateQueries({ queryKey: key }) })}>起こす</button>}
-      {can("settings.manage") && <button type="button" className={quiet} onClick={() => navigate(`/settings?extension=${encodeURIComponent(addon.id)}`)}>動かす機械・詳細を開く</button>}
+      {can("settings.manage") && <button type="button" className={quiet} onClick={() => navigate("/settings/placement", { state: { anchor: `[data-placement-kind='addon:${addon.id}']` } })}>動かす機械を変える</button>}
     </div>
   </section></div>;
 }

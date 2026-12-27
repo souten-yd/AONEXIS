@@ -84,15 +84,15 @@ export function SwitchRow({ label, hint, checked, onChange, disabled, ariaLabel,
   );
 }
 
-/** 少ない選択肢を横に並べる（選んでいるものは aria-pressed）。 */
-export function ChoiceButtons<T extends string>({ options, value, onChange, ariaLabel }: {
-  options: ReadonlyArray<readonly [T, string]>; value: T; onChange: (value: T) => void; ariaLabel: string;
+/** 少ない選択肢を横に並べる（選んでいるものは aria-pressed）。選択肢の 3 つ目は選べない理由（理由は、呼び出し側が近くにも文で出す）。 */
+export function ChoiceButtons<T extends string>({ options, value, onChange, ariaLabel, disabled }: {
+  options: ReadonlyArray<readonly [T, string, string?]>; value: T; onChange: (value: T) => void; ariaLabel: string; disabled?: boolean;
 }) {
   return (
     <div role="group" aria-label={ariaLabel} className="st-choice flex max-w-full flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
-      {options.map(([id, label]) => (
-        <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id}
-          className={`min-h-11 flex-auto rounded-lg px-3 text-sm font-medium transition-colors ${value === id
+      {options.map(([id, label, refused]) => (
+        <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id} disabled={disabled || refused !== undefined} title={refused}
+          className={`min-h-11 max-w-full flex-auto break-words rounded-lg px-3 text-sm font-medium transition-colors ${refused !== undefined ? "cursor-not-allowed opacity-45" : ""} ${value === id
             ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-950 dark:text-zinc-50"
             : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-50"}`}>
           {label}
@@ -101,6 +101,17 @@ export function ChoiceButtons<T extends string>({ options, value, onChange, aria
     </div>
   );
 }
+
+/** 折りたたみの見出し。閉じていても、今の値（value）が読める。 */
+export function FoldButton({ open, onToggle, label, value }: { open: boolean; onToggle: () => void; label: string; value: string }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className="flex min-h-11 max-w-full items-center gap-1.5 text-left text-xs font-medium text-accent-700 dark:text-accent-300">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></svg>
+      <span className="min-w-0">{label}<span className="font-normal text-zinc-500 dark:text-zinc-400">: {value}</span></span>
+    </button>
+  );
+}
+export const foldBodyClass = "mt-1 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950/60";
 
 /** ほかの画面・カテゴリにある設定への案内（同じことを 2 か所で設定させないため、片方はここで案内だけにする）。 */
 export function RelatedLinks({ title = "関連する設定", items }: { title?: string; items: { label: string; where: string; to: string }[] }) {

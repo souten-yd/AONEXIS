@@ -37,6 +37,7 @@ NON_PORTABLE_REASONS: dict[str, str] = {
     "cmd.ssh": "SSH実行はAONEXISの資格情報管理が必要です",
     "cmd.git": "Git操作はAONEXISのリポジトリ管理が必要です",
     "cmd.cpp_build": "C++ビルドはAONEXISのビルド基盤が必要です",
+    "work.run": "機械へ配って動かすにはAONEXISの箱と機械の登録が必要です",
     "code.agent": "OpenCodeアドオンはAONEXIS上でだけ動作します",
     "app.start": "アプリ操作はAONEXISのsystemd管理が必要です",
     "app.stop": "アプリ操作はAONEXISのsystemd管理が必要です",

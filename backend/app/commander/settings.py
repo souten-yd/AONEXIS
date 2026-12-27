@@ -133,6 +133,19 @@ def set_team_defaults(leader: object = _UNSET, roles: list[dict] | None = None, 
     return get()
 
 
+def team_machine() -> str:
+    """チームを動かす既定の機械（ノードの id）。空ならこの機械。"""
+    value = _read().get("team_machine")
+    return value if isinstance(value, str) else ""
+
+
+def set_team_machine(machine: str) -> dict:
+    data = _read()
+    data["team_machine"] = machine
+    _write(data)
+    return get()
+
+
 def get() -> dict:
     return {"resume_message": resume_message(), "default_resume_message": DEFAULT_RESUME_MESSAGE,
             "default_leader": default_leader(), "default_roles": default_roles(), "team_root": team_root(),

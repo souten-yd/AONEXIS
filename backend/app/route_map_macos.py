@@ -136,6 +136,8 @@ LINES: dict[str, Line] = {
     "ui-addon-inbox": _same("addon_inbox"),
     "addon-borrow": _same("addon_borrowing"),
     "ui-addon-borrow": _same("addon_borrowing"),
+    "work-run": _same("work_run"),
+    "ui-placement": _same("placement"),
     "addon-delegation": _same("addon_delegation"),
     "addon-lending": _same("addon_lending"),
     "work-lend": _same("lent_work"),
@@ -190,6 +192,7 @@ LINES: dict[str, Line] = {
     # ---- MCP
     "mcp-transport": _same("addon_agent_mcp"),
     "mcp-lab": _box("Project Lab の実行を sandbox-exec の箱で動かす。プロジェクトの中だけに書ける", "lab_mcp_tools", "project_lab", owner="backend/app/project_lab/runs.py", marker="host.unit_hides", guard_note="CPU の上限（Linux は 200%）は効かない。"),
+    "mcp-work": _same("work_uses"),
     "mcp-report": _same("opencode_dev_tools"),
     "mcp-ui-check": _same("ui_check", gap="箱の中の開発サーバーの画面は調べられない（箱で Chrome を安全に動かせないので断る）。箱の外の手元の URL は使える"),
     "mcp-research": _same("deep_research", "research_flow", "research_verify"),
