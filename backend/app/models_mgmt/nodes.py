@@ -658,11 +658,13 @@ def report_success(node: dict, ms: float, status: int = 200) -> None:
 
 
 def _merge_v1_context(model_info: list | None, v1_data: list) -> list | None:
-    """/v1/models の各項目の ctx（代理の約束の名前）を model_info の context_length へ読み替える（読み替えはここだけ）。
+    """/v1/models の各項目の ctx（代理の約束の名前。素の llama-server なら meta.n_ctx）を model_info の context_length へ読み替える（読み替えはここだけ）。
     /status の models が context_length を持てばそれが先。0・欠けは「分からない」のまま入れない。"""
     ctx_by_id: dict[str, int] = {}
     for item in v1_data:
-        ctx = item.get("ctx") if isinstance(item, dict) else None
+        if not isinstance(item, dict):
+            continue
+        ctx = item.get("ctx") or (item["meta"].get("n_ctx") if isinstance(item.get("meta"), dict) else None)          # meta.n_ctx は llama-server の答え（枠 1 つの長さ）
         if item.get("id") and isinstance(ctx, (int, float)) and not isinstance(ctx, bool) and ctx > 0:
             ctx_by_id[str(item["id"])] = int(ctx)
     if not ctx_by_id:

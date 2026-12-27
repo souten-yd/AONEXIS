@@ -263,3 +263,5 @@ def test_merge_v1_context_prefers_status_value():
     assert nodes._merge_v1_context([{"id": "a", "context_length": 4096}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 4096}]
     assert nodes._merge_v1_context([{"id": "a", "context_length": None}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 999}]
     assert nodes._merge_v1_context(None, [{"id": "a"}, {"id": "b", "ctx": True}, {"id": "c", "ctx": 0}]) is None
+    # 素の llama-server（AONEXIS も代理も無い機械）。これが分からないと、「自動」の依頼をその機械へ回せない
+    assert nodes._merge_v1_context(None, [{"id": "a", "meta": {"n_ctx": 32768, "n_ctx_train": 1048576}}, {"id": "b", "meta": None}, "x"]) == [{"id": "a", "context_length": 32768}]
