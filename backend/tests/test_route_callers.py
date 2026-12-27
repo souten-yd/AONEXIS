@@ -61,7 +61,6 @@ UNCALLED = {
     "POST /addons/{addon_id}/agent-tools/{contribution_id}/invoke": "外: Add-on の道具の実行（契約）",
     "DELETE /apps/{app_id}/icon": "画面なし: 登録したアイコンを外す唯一の口（画面は差し替えだけ）",
     "PUT /companion/apps/{app_id}/data": "外: 機器のアプリの作り手がデータを置く",
-    "GET /at": "画面なし: ほかの機械を手元の画面で使う口の一覧。画面（docs/one-desk.md の分担の「い」）が呼ぶようになったら消す",
     "GET /companion/saves": "画面なし: 機器のセーブの控えの一覧（書くのは機器の口）",
     "GET /companion/saves/{app}/{rev}": "画面なし: 控えの中身",
     "POST /companion/saves/{app}/{rev}/restore": "画面なし: 控えへ戻す唯一の口",
