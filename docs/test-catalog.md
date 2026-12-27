@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7145 テスト（目的の未記入 7 ファイル）
+- backend: 583 ファイル、7147 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、729 テスト
 
 ## backend（backend/tests）
@@ -4347,6 +4347,7 @@
 - `test_live_kv_placement_checks_exact_installed_flag`
 - `test_live_kv_setting_contract`
 - `test_a_runtime_that_cannot_run_the_settings_says_why` — 目的: 入っている llama.cpp が古くて設定を使えないとき、モデルの登録・保存の画面に理由が出る。
+- `test_a_started_model_is_used_as_soon_as_it_answers` — 目的: 起こしたモデルが答え始めたら、見張りの残りを待たずに使う。ただし、別のプログラムの答えを取り違えない。
 
 ### backend/tests/test_llama_threads_aux.py
 
@@ -7861,6 +7862,7 @@
 - `test_waiting_owner_cancel_preserves_active_lease_for_ttl_fail_safe`
 - `test_oom_profile_enforces_cooldown_and_raised_reservation_floor`
 - `test_release_request_marks_the_holder_without_taking_the_device_away` — LLM は broker の許可なく載る。抱えている相手へ伝える手段が要る。
+- `test_loading_a_model_does_not_wait_for_its_own_request` — 目的: モデルを起こすきっかけになった依頼が、自分の席を「返して」と待って起動を遅らせない。
 - `test_release_request_leaves_other_devices_alone`
 - `test_a_waiting_request_is_not_cut_off_by_the_clock` — 待っている要求を時計で打ち切らない。打ち切るのは頼んだ側が居なくなったとき。
 - `test_oom_floor_above_device_total_is_ignored_and_expires` — 目的: OOM から学んだ下限が機器の総量を超えたら使わない（重みが載るなら一度は載せる既定の道へ戻す）。期限（6 時間）を過ぎた学びも使わない。
@@ -12091,8 +12093,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7874・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 350 件
+- 試験ファイル 841・試験 7876・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 353 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12189,6 +12191,7 @@
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llama_runtime.py`: `POST・PUT /models/llama/instances の RuntimeError。`（ファイルが無い）
+  - `backend/tests/test_llama_runtime.py`: `llama.start_instance の起動直後の見張り。`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
@@ -12385,6 +12388,8 @@
   - `backend/tests/test_research_topic.py`: `complete_outline。評価: 仮の名前は検索語に替わり、別々の観点のまま残る。会社の名前の一部（「NTT社」「B2B」）は変えない。`（ファイルが無い）
   - `backend/tests/test_research_topic.py`: `complete_outline。評価: いま・現在を聞く問いだけ、日本語の 1 本目に年が付く。年がもう書いてあれば足さず、「今後」「今回」は数えない。`（ファイルが無い）
   - `backend/tests/test_research_topic.py`: `answers_asked・in_own_words。評価: 聞かれている事の英語の観点だけが選ばれる。日本語で引いた観点・使った検索語・英語の問いでは何も出さない。`（ファイルが無い）
+  - `backend/tests/test_resource_broker.py`: `_reclaim_gpu_before_load`（ファイルが無い）
+  - `backend/tests/test_resource_broker.py`: `ResourceBroker.request_release の keep。`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/main.py（全 router）`（ファイルが無い）
   - `backend/tests/test_route_callers.py`: `file:backend/app/feature_map.py（collect_api）`（ファイルが無い）
   - `backend/tests/test_route_map_macos.py`: `app/route_map_macos.py・app/route_verify.check_macos・app/route_map_api.build・docs/ROUTE-MAP-MACOS.md。`（ファイルが無い）

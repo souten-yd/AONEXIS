@@ -939,3 +939,42 @@ def test_a_runtime_that_cannot_run_the_settings_says_why(client, admin_client, m
     for answer in (admin_client.post("/api/v1/models/llama/instances", json=body, headers=headers),
                    admin_client.put("/api/v1/models/llama/instances/m", json=body, headers=headers)):
         assert (answer.status_code, answer.json()["detail"]) == (409, "ランタイムを更新してください")
+
+
+def test_a_started_model_is_used_as_soon_as_it_answers(monkeypatch, tmp_path):
+    """目的: 起こしたモデルが答え始めたら、見張りの残りを待たずに使う。ただし、別のプログラムの答えを取り違えない。
+    評価: すぐ答えるモデルは 1 秒もかからず「起動できた」になる。起こす前から同じ口で別のプログラムが答えているときは、答えを当てにせず、起動の失敗を返す。
+    対象: llama.start_instance の起動直後の見張り。
+    根拠: 2026-12-28 の実機の試し。1 秒で使えるモデルでも、いつも 3 秒待っていた。"""
+    from app.applications import systemd as sd
+    from app.models_mgmt import llama, runtime_policy
+
+    model = tmp_path / "m.gguf"
+    model.write_bytes(b"GGUF")
+    monkeypatch.setattr(llama, "is_installed", lambda: True)
+    monkeypatch.setattr(llama, "get_instance", lambda alias=None: {"alias": "m", "model_path": str(model), "port": 18081})
+    monkeypatch.setattr(llama, "mark_used_by_base_url", lambda url: None)
+    monkeypatch.setattr(llama, "_unit_content", lambda alias: "")
+    monkeypatch.setattr(llama, "_log_tail", lambda alias: "bind: address already in use")
+    monkeypatch.setattr(runtime_policy, "ensure_gpu_profile", lambda force=False: None)
+    for name in ("write_unit", "reset_failed", "set_enabled", "stop"):
+        monkeypatch.setattr(sd, name, lambda *args, **kwargs: (True, ""))
+    slept: list[float] = []
+    monkeypatch.setattr(llama.time, "sleep", slept.append)
+    unit = {"status": "STOPPED"}
+    monkeypatch.setattr(sd, "query_status", lambda name: dict(unit))
+
+    def start(name):
+        unit["status"] = "RUNNING"
+        return True, ""
+
+    monkeypatch.setattr(sd, "start", start)
+    monkeypatch.setattr(llama, "_answers", lambda port: unit["status"] == "RUNNING")
+    assert llama.start_instance("m") == (True, "")
+    assert sum(slept) < 1
+
+    unit["status"] = "STOPPED"
+    monkeypatch.setattr(sd, "start", lambda name: (True, ""))          # 口が取れず、すぐ終わる
+    monkeypatch.setattr(llama, "_answers", lambda port: True)
+    ok, why = llama.start_instance("m")
+    assert not ok and "address already in use" in why

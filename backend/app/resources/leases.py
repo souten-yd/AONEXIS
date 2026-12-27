@@ -73,16 +73,19 @@ class LeaseTable:
         lease.state = state
         return self._copy(lease)
 
-    def request_release(self, device_id: str) -> list[LeaseStatus]:
+    def request_release(self, device_id: str, *, keep: str | None = None) -> list[LeaseStatus]:
         """その device の lease に「返してほしい」と印を付ける。
 
         取り上げはしない。lease を持っている側が、次の区切りで返すかどうかを
         決める。生成の途中で取り上げると、待ち時間を減らすために入れたものが
         作りかけを捨てる仕組みになってしまう。
+
+        `keep` は、これから載せるモデル自身の residency_key。そのモデルの答えを待っている
+        依頼の席なので、返してもらう相手に入れない。
         """
         marked: list[LeaseStatus] = []
         for lease in self._leases.values():
-            if lease.device_id != device_id:
+            if lease.device_id != device_id or (keep and lease.residency_key == keep):
                 continue
             if lease.state not in {LeaseState.GRANTED, LeaseState.ACTIVE}:
                 continue

@@ -248,7 +248,7 @@ class ResourceBroker:
             await self._bump()
             return result
 
-    async def request_release(self, device_id: str, *, reason: str) -> int:
+    async def request_release(self, device_id: str, *, reason: str, keep: str | None = None) -> int:
         """その device を他が要ることを、lease を持っている側へ伝える。
 
         provider の step_aside と対になる。step_aside は「broker が持ち主でない
@@ -259,11 +259,12 @@ class ResourceBroker:
         求めないので、add-on が仕事を終えた後も場所を抱えていると、そこへ
         重ねて載ることになる。抱えている側にそれを伝える手段が要る。
 
+        `keep` は、頼む側が載せるモデルの residency_key。その席には頼まない。
         返り値は印を付けた lease の数。
         """
         async with self._lock:
             self._release_wanted[device_id] = self._clock()
-            marked = self.leases.request_release(device_id)
+            marked = self.leases.request_release(device_id, keep=keep)
             for lease in marked:
                 self.telemetry.record(
                     "lease.release_requested",
