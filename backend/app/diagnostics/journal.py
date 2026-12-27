@@ -58,7 +58,10 @@ def _unit_from_memcg(memcg: str) -> str:
     return parts[-1].replace("\\x2d", "-") if parts else memcg
 
 
-def oom_kills(since: float) -> list[dict]:
+def oom_kills(since: float) -> list[dict] | None:
+    """メモリ不足で OS が止めたプロセス。journal の無い OS は窓口に聞く（読めなければ None）。"""
+    if not host.has_systemd:
+        return host.memory_kills(since)
     rows = _journal(["-k", "-g", "Out of memory: Killed process|oom-kill:"], since)
     out: list[dict] = []
     memcg = ""
@@ -91,7 +94,7 @@ def unit_events(since: float) -> dict:
     if not host.has_systemd:       # 本体が残した起動の記録だけを出す（止まった理由は分からない）
         starts = store.read(since=since, kinds={"process_start"}, limit=None)
         return {"restarts": [{"ts": event["ts"], "stopped_at": None, "cause": NO_CAUSE, "details": []}
-                             for event in reversed(starts)], "failures": []}
+                             for event in reversed(starts)], "failures": host.unit_crashes(since)}
     rows = _journal(["--user", "SYSLOG_IDENTIFIER=systemd"], since)
     restarts: list[dict] = []
     failures: list[dict] = []
@@ -158,11 +161,15 @@ def _cause(reasons: list[str]) -> str:
     return "手動・通常の再起動"
 
 
+def _result(hours: float, units: dict, kills: list[dict] | None) -> dict:
+    """oom_readable: false は「OOM が無い」のではなく、この機械では記録を読めない、の印。"""
+    return {"hours": hours, "restarts": units["restarts"], "unit_failures": units["failures"], "oom_kills": kills or [],
+            **({"oom_readable": False} if kills is None else {})}
+
+
 def summary(hours: float = 72.0) -> dict:
     since = time.time() - hours * 3600
-    units = unit_events(since)
-    return {"hours": hours, "restarts": units["restarts"], "unit_failures": units["failures"],
-            "oom_kills": oom_kills(since)}
+    return _result(hours, unit_events(since), oom_kills(since))
 
 
 _cache: dict[float, tuple[float, dict]] = {}
@@ -178,7 +185,7 @@ def _parallel_summary(hours: float) -> dict:
         oom = pool.submit(oom_kills, since)
         units = unit_events(since)    # 中で forced_exits も読む
         kills = oom.result()
-    return {"hours": hours, "restarts": units["restarts"], "unit_failures": units["failures"], "oom_kills": kills}
+    return _result(hours, units, kills)
 
 
 def _refresh(hours: float, done: threading.Event) -> None:

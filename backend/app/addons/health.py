@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.addons import night_judge, registry
+from app.addons import night_judge, registry, remote
 from app.addons.contract import AddonHealthState, AddonReasonCode
 from app.addons.schema import AddonHealthReport
 from app.config import get_config
@@ -70,6 +70,8 @@ def _failure_report(unavailable: bool) -> AddonHealthReport:
 
 async def fetch_health(addon_id: str, client: httpx.AsyncClient | None = None) -> AddonHealthReport:
     current = await asyncio.to_thread(registry.status, addon_id)
+    if current["machine"]:
+        return await remote.health(addon_id, current["machine"])
     url = approved_health_url(current["runtime"]["base_url"], current["runtime"]["health_path"])
     owns_client = client is None
     if client is None:
@@ -199,7 +201,10 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
         else:
             _healthy_streaks[addon_id] = 0
     result = await asyncio.to_thread(registry.update_health, addon_id, fetched, failed=failed)
-    await asyncio.to_thread(_watch, current, fetched)
+    if current["machine"]:
+        _trouble.pop(addon_id, None)       # 借りている物の異常は、動いている機械の側が知らせる
+    else:
+        await asyncio.to_thread(_watch, current, fetched)
     _judge_when_due(addon_id)
     failures = _failure_counts.get(addon_id, 0)
     interval = min(MAX_BACKOFF_SECONDS, POLL_INTERVAL_SECONDS * (2 ** max(0, failures - 1))) if failed else POLL_INTERVAL_SECONDS

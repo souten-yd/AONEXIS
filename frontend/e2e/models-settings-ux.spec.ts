@@ -6,7 +6,7 @@ import { mockModelsWorld } from "./support/modelsMock";
 /** Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。
  *
  *  目的:
- *   - Settings のカテゴリが 3 つのまとまり（自分／AI とニュース／この PC）で並び、まとめる前の URL
+ *   - Settings のカテゴリが 3 つのまとまり（自分／AI とニュース／この機械）で並び、まとめる前の URL
  *     （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。
  *     （カテゴリの並びと名前は 2026-12-26 に組み替えた。その受け入れは settings-ux.spec.ts。）
  *   - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定
@@ -31,7 +31,7 @@ test("Settings: カテゴリは 3 つのまとまりで並び、まとめる前�
   await page.goto("/settings");
   const nav = page.getByRole("navigation", { name: "設定のカテゴリ" });
   await expect(nav.locator("[data-settings-group]")).toHaveCount(3);
-  for (const label of ["自分", "AI とニュース", "この PC"]) await expect(nav.getByText(label, { exact: true })).toBeVisible();
+  for (const label of ["自分", "AI とニュース", "この機械"]) await expect(nav.getByText(label, { exact: true })).toBeVisible();
 
   // 前の「操作性」→ 表示と操作の中の「操作性」
   await page.goto("/settings/experience");
@@ -58,12 +58,15 @@ test("Settings: カテゴリは 3 つのまとまりで並び、まとめる前�
   // 移した設定は、元の場所から辿れる
   await page.goto("/settings/appearance");
   await expect(page.getByTestId("cpu-fan-settings")).toHaveCount(0);
-  await expect(page.locator("[data-related-link]", { hasText: "Home に出す CPU ファン" })).toHaveAttribute("href", "/settings/hardware");
+  const fan = page.locator("[data-related-link]", { hasText: "Home に出す CPU ファン" });
+  await expect(page.locator("[data-related-link]", { hasText: "ニュースの見た目" })).toBeVisible();
+  if (await serverIsMac(page)) await expect(fan).toHaveCount(0);          // ファンの設定が無いので、行き先の無いリンクを出さない
+  else await expect(fan).toHaveAttribute("href", "/settings/hardware");
 
   // 検索は、項目の置き場所まで出す
   const search = page.getByRole("searchbox", { name: "設定を検索" });
   await search.fill("VRAM マージン");
-  await expect(page.getByTestId("settings-search-results").locator("[data-search-hit]", { hasText: "VRAM マージン" })).toContainText("AI を動かす場所 › この PC");
+  await expect(page.getByTestId("settings-search-results").locator("[data-search-hit]", { hasText: "VRAM マージン" })).toContainText("AI を動かす場所 › この機械");
   await search.fill("フリック");
   await expect(nav.getByRole("link", { name: /表示と操作/ })).toBeVisible();
 });

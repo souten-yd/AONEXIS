@@ -4,6 +4,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 
 import psutil
 import pytest
@@ -53,6 +54,26 @@ def test_linux_runs_systemctl_without_a_shell(monkeypatch, user, prefix):
     linux.LinuxPlatform().service("stop", "x.service", user=user, timeout=40)
     assert seen["argv"] == [*prefix, "stop", "x.service"]
     assert seen["timeout"] == 40 and not seen.get("shell")
+
+
+def test_only_the_resident_process_can_restart_the_web_service(monkeypatch):
+    """目的: 同じ機械で別に起こした本体（検証用・控えの試し）が、名前だけを頼りに本番の常駐を再起動しないこと。
+    評価: 常駐の主プロセスが自分の pid のときだけ、再起動できる常駐とみなす。違えば systemd-run を呼ばずに理由を返す。
+    対象: LinuxPlatform.web_active / reload_web。根拠: 2026-12-28、実機の試験で検証用の本体が本番の本体を再起動した。"""
+    from app.platforms.linux import LinuxPlatform
+
+    calls = []
+    main_pid = ["4242"]
+
+    def run(argv, **_kw):
+        calls.append(argv[0])
+        return SimpleNamespace(returncode=0, stdout=main_pid[0] + "\n", stderr="")
+
+    monkeypatch.setattr("app.platforms.linux.subprocess.run", run)
+    box = LinuxPlatform()
+    assert not box.web_active(lambda argv, **_kw: main_pid[0]) and box.reload_web()[0] is False and calls == ["systemctl"]
+    main_pid[0] = str(os.getpid())
+    assert box.web_active(lambda argv, **_kw: main_pid[0]) and box.reload_web() == (True, "") and calls[-1] == "systemd-run"
 
 
 def test_the_terminal_uses_the_shell_of_the_os():

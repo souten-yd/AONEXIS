@@ -146,7 +146,8 @@ def summarize(team: dict, usage: dict | None = None) -> dict:
         "cost_usd": float(usage.get("cost_usd") or 0),
         "conversation_id": conversation_id(team), "last": latest_activity(team),
         "summary": _short(result.get("summary"), 400), "can_land": bool(result.get("can_land")),
-        "draft": str(draft.get("text") or "")[:20000] if draft else "",
+        "draft": str(draft.get("text") or "")[:20000] if draft else "", "draft_error": str(draft.get("error") or "") if draft else "",
+        "draft_machine": str(draft.get("machine") or "") if draft else "", "local_only": bool(team.get("local_only")),
     }
 
 

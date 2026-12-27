@@ -117,6 +117,9 @@ class RuntimeChatRequest:
     ablate: bool | None = None
     # 記録用（llm_trace）。_prepare（起動・載せ替えの待ち）にかかった ms。provider が入れる。呼び出し側は触らない
     prepared_ms: float = 0.0
+    # 記録用。答えた機械の id（この機械は local）と、答えたモデル。応答にある事実だけを provider が入れ、分からなければ空のまま
+    answered_by: str = ""
+    answered_model: str = ""
 
 
 @dataclass(slots=True)
@@ -416,6 +419,21 @@ def _request_headers(request: RuntimeChatRequest) -> dict[str, str]:
             **gateway.confidential_headers(request.base_url, request.confidential or request.local_only)}
 
 
+ANSWERED_BY = "X-Control-Deck-Node"      # ゲートウェイの応答の見出し: 別の機械が答えたときの、その id（main.py が付ける）
+
+
+def _note_answer(request: RuntimeChatRequest, response: httpx.Response) -> None:
+    """答えた機械とモデルを控える。クラウド・外の URL・ミラーの上流など、こちらから見えない相手は空のまま（推測しない）。"""
+    from app.models_mgmt import gateway, nodes
+
+    if str(request.model).startswith("cloud:") or gateway.upstream_base():
+        return
+    if gateway.is_gateway_url(request.base_url):
+        request.answered_by = response.headers.get(ANSWERED_BY) or nodes.LOCAL_ID      # モデルは応答の中の名前を使う
+    elif _timing_target(request.base_url)[1]:
+        request.answered_by, request.answered_model = nodes.LOCAL_ID, request.model
+
+
 def _http_error(request: RuntimeChatRequest, status_code: int, body: bytes | str = b"") -> RuntimeProviderError:
     """ゲートウェイが返した理由（外部送信が未許可・上限額など）は利用者へそのまま伝える。"""
     from app.models_mgmt import gateway
@@ -641,6 +659,7 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
                     if payload.get("tools") and response.status_code in (400, 404, 422, 501):
                         raise ToolsUnsupported(f"LLM HTTPエラー {response.status_code}")
                     raise _http_error(request, response.status_code, body)
+                _note_answer(request, response)
                 # 道具の呼び出しは断片（index ごとの name / arguments）で流れてくるので、つなげてから返す
                 calls: dict[int, dict[str, Any]] = {}
                 async for line in response.aiter_lines():
@@ -655,6 +674,12 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
                         item = json.loads(data)
                     except (json.JSONDecodeError, TypeError):
                         continue
+                    if isinstance(item, dict) and isinstance(item.get("error"), dict):
+                        # 流し始めた後の失敗（別の機械が途中で切れた・外部の上限など）。読み飛ばすと、途中までの文が「完了」になる
+                        fields = upstream_error_fields(item)
+                        raise RuntimeProviderError(fields.get("message") or "LLM の返事が途中で止まりました", upstream=fields or None)
+                    if request.answered_by and not request.answered_model and (said := str(item.get("model") or "")) != "auto" and not said.startswith("/"):
+                        request.answered_model = said[:120]      # 名前だけ（ファイルの場所は出さない）
                     usage = item.get("usage")
                     try:
                         delta = item["choices"][0]["delta"]
@@ -949,13 +974,28 @@ def resolve_target(base_url: str, model: str) -> tuple[str, str]:
     return gateway.resolve_internal_target(base_url, model)
 
 
+def sending_target(base_url: str, model: str) -> tuple[str, str]:
+    """resolve_target と同じ。すぐ後に本当に送る所が使い、「自動」でこの機械に決まった依頼を行き先に数える。"""
+    from app.models_mgmt import auto_spread, gateway, usage_placement
+
+    found = resolve_target(base_url, model)
+    if gateway.is_gateway_url(base_url) and not gateway.is_gateway_url(found[0]):
+        auto_spread.stays(model, usage_placement.current_usage())
+    return found
+
+
 def provider_for_request(request: RuntimeChatRequest) -> LlmRuntimeProvider:
     """requestの接続先を解決したうえでproviderを選ぶ。requestも解決後の値へ揃える。"""
-    request.base_url, request.model = resolve_target(request.base_url, request.model)
+    request.base_url, request.model = sending_target(request.base_url, request.model)
     return provider_for_base_url(request.base_url)
 
 
 _ALL_PROVIDERS = (_LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _MLX, _OPENAI)
+
+
+def tools_of(runtime: str) -> bool:
+    """この実行環境のモデルに、会話で道具を渡してよいか（実機で確かめた物だけ）。別の機械へも申告する。"""
+    return any(p.kind == runtime and p.tools_verified for p in _ALL_PROVIDERS)
 
 
 def active_request_count() -> int:

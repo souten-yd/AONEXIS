@@ -5,13 +5,17 @@
 """
 from __future__ import annotations
 
+import copy
 import os
+from typing import Any
 
 import uvicorn
+from uvicorn.config import LOGGING_CONFIG
 
 from app.config import get_config
 from app.platforms import host as platform_host
 from app.maintenance import memory_guard, signal_origin
+from app.standby import swap
 
 # 停止の合図を受けてから、残っている接続を切って落ちるまでの上限（秒）。
 #
@@ -27,6 +31,15 @@ from app.maintenance import memory_guard, signal_origin
 GRACEFUL_SHUTDOWN_SECONDS = 30
 
 
+def log_config() -> dict[str, Any]:
+    """uvicorn の行の書き方。journal が時刻を付けない OS（ログはファイル）では、行に時刻を入れる。無いと、いつの行か分からず期間で読めない。"""
+    config = copy.deepcopy(LOGGING_CONFIG)
+    if not platform_host.has_systemd:
+        for item in config["formatters"].values():
+            item["fmt"] = f"%(asctime)s {item['fmt']}"
+    return config
+
+
 def main() -> None:
     # glibc の arena の数は、thread を作る前に絞る（本番は MALLOC_ARENA_MAX を持たず、thread ごとに arena が膨らんでいた）
     memory_guard.limit_arenas()
@@ -35,10 +48,11 @@ def main() -> None:
     # かった thread に配送されて素通りする。
     signal_origin.install()
     platform_host.extend_path()      # Mac の常駐から Homebrew の道具（tmux など）を見えるようにする
+    swap.at_startup()                # 控えとの入れ替えの途中なら、DB を開く前に、決まった方へ最後まで進める
     cfg = get_config()
     host = os.environ.get("CONTROL_DECK_HOST") or cfg.server.host
     port = int(os.environ.get("CONTROL_DECK_PORT") or cfg.server.port)
-    uvicorn.run("app.main:app", host=host, port=port, log_level="info",
+    uvicorn.run("app.main:app", host=host, port=port, log_level="info", log_config=log_config(),
                 timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS)
 
 

@@ -9,7 +9,7 @@ import { SETTINGS_CATEGORIES, SETTINGS_ITEMS, searchSettings } from "../src/feat
  *
  *  目的:
  *   - 左の一覧が 11 カテゴリで並び、AI の使い方（入り切り／チャットと記憶／調査／資料／開発／AI チーム）と
- *     AI を動かす場所（この PC／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。
+ *     AI を動かす場所（この機械／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。
  *   - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。
  *   - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。
  *   - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。
@@ -33,7 +33,7 @@ async function shot(page: Page, name: string) {
 }
 
 const AITASK_FACES = ["入り切り", "チャットと記憶", "調査", "資料", "開発", "AI チーム"];
-const MODEL_FACES = ["この PC", "別の機械", "外部の GPU", "クラウドの AI", "モデルの共有"];
+const MODEL_FACES = ["この機械", "別の機械", "仕事の配り方", "外部の GPU", "クラウドの AI", "モデルの共有"];
 
 test("Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）", async ({ page, context }) => {
   test.skip(!hasSession(), "ログイン情報がありません");
@@ -83,8 +83,8 @@ test("Settings: 11 のカテゴリと面で並び、面には案内でなく部�
 const OLD_URLS: [string, string, string | null][] = [
   ["account", "アカウント", null], ["companion", "時計", null], ["appearance", "表示と操作", null], ["experience", "表示と操作", null],
   ["news", "ニュースと Noesis", null], ["news?tab=display", "ニュースと Noesis", null],
-  ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI の使い方", "入り切り"],
-  ["models", "AI を動かす場所", "この PC"], ["compute", "AI を動かす場所", "この PC"], ["nodes", "AI を動かす場所", "別の機械"],
+  ["aitasks", "AI の使い方", "入り切り"], ["placement", "AI を動かす場所", "仕事の配り方"],
+  ["models", "AI を動かす場所", "この機械"], ["compute", "AI を動かす場所", "この機械"], ["nodes", "AI を動かす場所", "別の機械"],
   ["modelshare", "AI を動かす場所", "モデルの共有"], ["runpod", "AI を動かす場所", "外部の GPU"], ["cloud", "AI を動かす場所", "クラウドの AI"],
   ["frontier", "AI を動かす場所", "クラウドの AI"], ["keys", "鍵・守り・費用", "API キー"],
   ["usage", "AI の使い方", "チャットと記憶"], ["assistant", "AI の使い方", "チャットと記憶"], ["memory", "AI の使い方", "チャットと記憶"], ["chat", "AI の使い方", "チャットと記憶"],
@@ -122,7 +122,7 @@ test("Settings: 目録の全項目が、実在する面と枠を指す", async (
   const faces = SETTINGS_CATEGORIES.flatMap((c) => c.faces?.map((f) => f.id) ?? [c.id]);
   for (const item of SETTINGS_ITEMS) {
     if (item.face) expect(faces, item.label).toContain(item.face);
-    else expect(item.to, item.label).toMatch(/^\/(models|knowledge|commander|patents|settings\/(news|features)\?)/);
+    else expect(item.to, item.label).toMatch(/^\/(models|knowledge|commander|patents|files\?inbox=|settings\/(news|features)\?)/);
   }
   await page.setViewportSize({ width: 1280, height: 900 });
   await presetExpert(page, true);
@@ -179,13 +179,20 @@ const NEEDS: Record<string, string[]> = {
     "AI チームのアカウント・自動で戻す・再開の文言"
   ],
   "settings.manage": [
+    "受け取った物の置き場（ほかの機械で作った成果物・外付けの SSD・自動で消す日数）",
+    "ほかの機械を使う（許可を頼む・Add-on を選ぶ）",
+    "この機械の Add-on・チームをほかの機械へ貸す（許可・貸す物・取り消し）",
     "自動で動く AI の作業をまとめて止める",
     "作業ごとの AI の入・切（会話・開発・調査・ニュースなど）",
     "ニュースに使うモデル（まとめ・下ごしらえ・一言要約）",
     "メインの Noesis と、Noesis が使う AI（AONEXIS・OpenRouter）",
+    "仕事ごとに、どこで動かすか（自動・この機械・別の機械・何台で）",
+    "会話をどの機械で動かすか",
+    "使える機械の様子（枠の空き・メモリ・任せられること）",
     "作業ごとに動かす機械",
     "別の機械を登録する",
-    "チャットの主の機械",
+    "別の機械を起こす・眠らせる・電源を切る（Wake-on-LAN・使っていないとき）",
+    "控えと交代（写しを置く・こちらを表にする・戻す・取り残された会話）",
     "機械の状態・この機械の名前",
     "直近の振り分け",
     "RunPod のお任せ・全部止める",
@@ -236,7 +243,7 @@ const NEEDS: Record<string, string[]> = {
     "既定のランタイム・起動するモデル",
     "使っていないモデルを自動で止める",
     "モデルの保存場所・載せ替え・VRAM マージン",
-    "この PC の GPU をアドオンへ譲る（画像・音楽の生成）"
+    "この機械の GPU をアドオンへ譲る（画像・音楽の生成）"
   ],
   "settings.manage | workflows.edit": [
     "GPU のクロック・電圧・電力・静音"
@@ -357,11 +364,26 @@ test("Settings: 検索は項目に当たり、前の名前でも探せて、結�
   await expect(page.getByRole("switch", { name: "エキスパート" })).toHaveAttribute("aria-checked", "true");
   await expect(page.getByRole("heading", { name: "監査ログ" })).toBeVisible();
 
-  // 前は Models の画面にだけあった設定も、「この PC」の面で開く
+  // 別の機械の電源は、どの言い方で探しても届き、開くとその機械の所（無ければ、つなぐ所の案内）まで送る
+  const powerItem = "別の機械を起こす・眠らせる・電源を切る";
+  for (const word of ["シャットダウン", "サスペンド", "スリープ", "眠らせる", "電源", "WOL", "起こす", "Wake"]) {
+    await search.fill(word);
+    await expect(results.locator("[data-search-hit]", { hasText: powerItem }), word).toBeVisible();
+  }
+  await results.locator("[data-search-hit]", { hasText: powerItem }).click();
+  await expect(page).toHaveURL(/\/settings\/nodes$/);
+  await expect(page.locator("[data-node-power]").first()).toBeInViewport();
+  // 会話の機械を決める所は 1 か所。前の名前で探しても、仕事の配り方の会話の行へ届く
+  await search.fill("チャットの主の機械");
+  await results.locator("[data-search-hit]", { hasText: "会話をどの機械で動かすか" }).click();
+  await expect(page).toHaveURL(/\/settings\/placement$/);
+  await expect(page.locator("[data-placement-kind='llm']")).toBeInViewport();
+
+  // 前は Models の画面にだけあった設定も、「この機械」の面で開く
   await search.fill("自動アンロード");
   const unload = results.locator("[data-search-hit]", { hasText: "使っていないモデルを自動で止める" });
   await expect(unload).toContainText("前の名前: アイドル時に自動アンロード");
-  await expect(unload.locator("[data-search-where]")).toHaveText("AI とニュース › AI を動かす場所 › この PC");
+  await expect(unload.locator("[data-search-where]")).toHaveText("AI とニュース › AI を動かす場所 › この機械");
   await unload.click();
   await expect(page).toHaveURL(/\/settings\/models$/);
   await expect(page.getByTestId("llm-common").getByText("使っていないモデルを自動で止める")).toBeVisible();
@@ -434,7 +456,7 @@ for (const width of [1280, 390, 320]) {
     await page.goto("/settings/models");
     const faces = page.getByRole("navigation", { name: "AI を動かす場所" });
     await expect(faces.getByRole("link", { name: /外部の GPU/ }).locator("[data-attention-dot]")).toHaveCount(1);
-    await expect(faces.getByRole("link", { name: "この PC" }).locator("[data-attention-dot]")).toHaveCount(0);
+    await expect(faces.getByRole("link", { name: "この機械" }).locator("[data-attention-dot]")).toHaveCount(0);
     expect(await overflow(page)).toBeLessThanOrEqual(0);
     // 携帯では、後ろの面を直接開いても選んでいる面が見える
     await page.goto("/settings/team");

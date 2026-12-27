@@ -1,6 +1,8 @@
 """No network or repository changes from read-only self-update preflight."""
 from pathlib import Path
 
+import os
+
 import pytest
 
 from app.maintenance import self_update
@@ -167,7 +169,7 @@ def test_linux_runs_the_same_commands_as_before(monkeypatch, tmp_path, action):
     monkeypatch.setattr(self_update, '_history_path', lambda: tmp_path / 'history.json')
     monkeypatch.setattr(self_update, '_hold_latest', lambda _: None)
     monkeypatch.setattr(self_update, 'status', lambda: {"error": "", "can_update": True, "remote_sha": sha, "update_available": True})
-    monkeypatch.setattr(self_update, '_cmd', lambda argv, **kw: commands.append((argv, kw)) or "active")
+    monkeypatch.setattr(self_update, '_cmd', lambda argv, **kw: commands.append((argv, kw)) or str(os.getpid()))
     monkeypatch.setenv('CONTROL_DECK_CONFIG', str(tmp_path / 'config.yaml'))
     if action == "update":
         self_update.start(sha, automatic=True)
@@ -179,7 +181,7 @@ def test_linux_runs_the_same_commands_as_before(monkeypatch, tmp_path, action):
                                else ("control-deck-rollback-", "--rollback", "Explicit ControlDeck rollback"))
     service = "control-deck-web.service"
     assert commands == [
-        (["systemctl", "--user", "is-active", service], {"check": False}),
+        (["systemctl", "--user", "show", "-p", "MainPID", "--value", service], {"check": False}),
         (["systemd-run", "--user", "--collect", "--unit", unit + sha[:12], "--working-directory", str(tmp_path / "backend"),
           f"--setenv=CONTROL_DECK_CONFIG={(tmp_path / 'config.yaml').resolve()}", "--description", description,
           str(tmp_path / ".venv" / "bin" / "python"), "-m", "app.maintenance.self_update", flag, sha],

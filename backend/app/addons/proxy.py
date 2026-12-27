@@ -12,7 +12,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session, joinedload
 
-from app.addons import bridge, health, registry, tokens
+from app.addons import bridge, health, registry, remote, tokens
 from app.websocket_tasks import run_websocket_tasks
 from app.auth.policy import totp_required_for
 from app.database import SessionLocal, get_db
@@ -219,6 +219,8 @@ def _authorized_runtime(addon_id: str, permissions: set[str]) -> str:
         raise HTTPException(status_code=404, detail="拡張機能が登録されていません") from exc
     if not current["enabled"]:
         raise HTTPException(status_code=409, detail="拡張機能は無効です")
+    if current["machine"]:
+        raise HTTPException(status_code=409, detail=remote.screen_refusal(addon_id))
     effective = registry.effective_for_permissions(permissions)
     views = effective.get("contributions", {}).get("embedded_views", [])
     if not any(item["addon_id"] == addon_id for item in views):

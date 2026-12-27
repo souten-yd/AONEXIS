@@ -76,8 +76,11 @@ def window_of(instance: dict) -> int:
     return context
 
 
-def window_for(base_url: str, model: str) -> int:
-    """The per-request window of the managed model behind base_url (0 if unknown)."""
+def window_for(base_url: str, model: str, usage: str = "") -> int:
+    """The per-request window of the managed model behind base_url (0 if unknown).
+
+    A request that another machine will answer (its own model, or the usage placement) uses that machine's window.
+    """
     from urllib.parse import urlsplit
 
     if model.startswith("cloud:"):
@@ -86,9 +89,11 @@ def window_for(base_url: str, model: str) -> int:
         pid, _, mid = model.removeprefix("cloud:").partition("/")
         return cloud.context_length(pid, mid) or 0
 
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import gateway, local_llm, node_router, nodes
 
     try:
+        if gateway.is_gateway_url(base_url) and (found := node_router.destination(model, usage)):
+            return int(nodes.fact_of(*found).get("ctx") or 0)
         port = urlsplit(base_url).port
         rows = local_llm.llm_instances()
     except Exception:  # noqa: BLE001 - unknown window = no compaction, never a failed chat

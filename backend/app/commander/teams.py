@@ -262,6 +262,22 @@ def _find_team(teams: list[dict], team_id: str) -> dict:
     raise TeamError("チームが見つかりません", 404)
 
 
+def is_remote(team: dict) -> bool:
+    """ほかの機械で動かしているチーム（板にあるのは写し。動かす処理は remote_teams だけが触る。docs/remote-teams.md）。"""
+    return bool(team.get("machine"))
+
+
+def here(teams: list[dict]) -> list[dict]:
+    """この機械で動かすチームだけ。配り手・見張り・起動時の回収が使う。"""
+    return [team for team in teams if not is_remote(team)]
+
+
+def refuse_remote(team: dict) -> None:
+    if is_remote(team):
+        name = str((team.get("remote") or {}).get("name") or "ほかの機械")
+        raise TeamError(f"このチームは「{name}」で動いているので、この操作はできません", 409)
+
+
 def _find_task(team: dict, task_id: int) -> dict:
     for task in team.get("tasks", []):
         if task.get("id") == task_id:
@@ -634,6 +650,10 @@ def outputs_text(team_id: str, rows: list[dict] | None = None) -> str:
 
 
 def delete_team(team_id: str) -> dict:
+    if is_remote(_find_team(load_all(), team_id)):
+        from app.commander import remote_teams
+
+        remote_teams.before_delete(_find_team(load_all(), team_id))      # 動いている機械で先に閉じる（伝えられなければ消さない）
     with _lock:
         teams = _load()
         team = _find_team(teams, team_id)
@@ -655,6 +675,9 @@ def delete_team(team_id: str) -> dict:
         pass
     from app.commander import team_attachments
     team_attachments.remove(team_id)
+    if is_remote(team):
+        from app.commander import team_bundle
+        team_bundle.forget(str(team.get("workdir") or ""), team_id)
     if (team.get("git") or {}).get("enabled") and team.get("workdir"):
         try:  # worktree とブランチを片付ける（T3c）
             from app.commander import team_git
@@ -1355,4 +1378,9 @@ def list_teams() -> list[dict]:
                     "swarm_view": team_swarm.view(team) if team.get("swarm") else None,
                     "workdir": team.get("workdir", ""),
                     "workdir_folder": team.get("workdir_folder", ""), "workdir_name": team.get("workdir_name", "")})
+        if is_remote(team):       # 担い手の決まりは、動いている機械のもの。途中の段・通信の様子は記録から
+            from app.commander import remote_teams
+
+            row = team.get("remote") or {}
+            out[-1] |= {"remote": remote_teams.view(team), "leader_effective": row.get("leader_effective"), "leader_notice": row.get("leader_notice", "")}
     return out

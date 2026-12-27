@@ -96,6 +96,10 @@ async def _context_max(base_url: str, model: str) -> int | None:
                 return int(slots[0].get("n_ctx") or 0) or None
     except Exception:
         return None
+    from app.models_mgmt import compaction, gateway
+
+    if gateway.is_gateway_url(base_url):          # 別の機械のモデル
+        return await asyncio.to_thread(compaction.window_for, base_url, model, "assistant") or None
     return None
 
 
@@ -610,7 +614,8 @@ class SendBody(BaseModel):
     # OpenCode のエージェント: build（作る・直す）／plan（計画だけ。編集もコマンドの変更もしない）
     code_agent: Literal["build", "plan"] = "build"
     # Nexarch（AI チーム）に任せる（CT1・2026-11-29。＋の Nexarch のトグル）。この回は自分で書き換えず、依頼書の
-    # 下書き（nexarch_team_request）とチームの状態・結果・伝言の道具で、利用者とチームの間をつなぐ
+    # 下書き（nexarch_team_request）とチームの状態・結果・伝言の道具で、利用者とチームの間をつなぐ。
+    # mode が code でなければ、OpenCode を動かせない機械の回: 会話の LLM が 1 回で依頼書の下書きだけを作る（team_draft.py）
     code_team: bool = False
     # 特許の案件に結び付いた会話（Patent の画面から開いたとき）。立てると、この会話から作る記憶は必ず protected
     patent_case_id: int | None = Field(default=None, ge=1)
@@ -1054,7 +1059,7 @@ async def _route_plan(body: RouteBody, brief, user) -> dict:
     from app.models_mgmt.runtime_provider import provider_for_base_url, resolve_target
 
     base_url, model = resolve_target(body.base_url, body.model)
-    if getattr(provider_for_base_url(base_url), "tools_verified", False) and chat_tools.supported(base_url, model):
+    if chat_tools.available(provider_for_base_url(base_url), base_url, model):
         immediate = rule_plan(body.content)
         if immediate is not None:
             return immediate.model_dump()
@@ -1276,10 +1281,23 @@ def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
     return head + (note.format(omitted) if omitted else "") + "\n\n".join(kept), len(kept)
 
 
+def _answered(request, asked: str) -> dict:
+    """返事を作った機械とモデル（応答にある事実だけ。provider が控えた物）。away は別の機械、auto はモデルを「自動」で頼んだ回。"""
+    from app.models_mgmt import nodes
+
+    node = nodes.get(request.answered_by) if request.answered_by != nodes.LOCAL_ID else None
+    away = request.answered_by != nodes.LOCAL_ID and not (node and nodes.on_this_machine(node))         # この機械の中の、別の実行環境は「別の機械」ではない
+    return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
+            "away": away, "auto": asked in ("", "auto")}
+
+
 async def _stream_round(provider, runtime_request, request_id: str, buf: dict, stats: dict, job, maybe_ckpt,
-                        emit_stats, base_url: str):
+                        emit_stats, base_url: str, asked: str = ""):
     """生成 1 回分を流し、思考・本文を buf とジョブへ書き、統計を更新する。道具の呼び出しはそのまま上へ返す。"""
     async for chunk in provider.stream_chat(runtime_request, request_id=request_id):
+        if runtime_request.answered_by and (answered := _answered(runtime_request, asked)) != buf["meta"].get("answered"):
+            buf["meta"]["answered"] = answered
+            job.log("answered", **answered)
         if chunk.type == "usage":
             usage = chunk.usage or {}
             if usage.get("prompt_tokens"):
@@ -1411,6 +1429,9 @@ def _autosave_chat_research(conv_id: str, assistant_id: str, **result):
 async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                         history: list[dict], params: dict) -> dict:
     """会話の 1 回の実行。秘密の会話なら、中の外部への通信は通信の直前で止まる（security/offline.py）。"""
+    from app.models_mgmt import usage_placement
+
+    usage_placement.assume("assistant")          # 別の thread で解く行き先（区分・実行元の確認）も、会話の割り当てで見る
     from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
     def finish_if_pending(status: str, error: str) -> None:
@@ -1785,12 +1806,19 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                                         params.get("code_project_path", ""))
             from app.integrations.opencode import provider as opencode_provider
             from app.models_mgmt import local_llm
+            from app.integrations.opencode import model_choice
+            from app.security import caller_tier
 
             # LLM（llama.cpp 等）は ondemand の仕組みを通らないので、先に起こしておく
             settings = await asyncio.to_thread(opencode_provider.get_settings)
             await on_status({"phase": "loading", "detail": "モデルを準備しています"})
             await check_code_owner()
-            await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=str(settings.get("model") or ""))
+            # 会話で選んだモデルがあればそれを使う回なので、設定のモデルは起こさない（外部のモデルは起こす物が無い）
+            chosen_model = await asyncio.to_thread(lambda: model_choice.conversation_model(
+                str(params.get("chat_model") or params.get("model") or ""), explicit=bool(params.get("model_explicit"))))
+            local_model = chosen_model if chosen_model and not caller_tier.outside_model(chosen_model) else str(settings.get("model") or "")
+            if not chosen_model or chosen_model == local_model:
+                await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=local_model, usage="opencode")
             job.log("progress", phase="opencode", label="OpenCode を準備しています", iteration=0, details={})
             await check_code_owner()
             from app.models_mgmt import cloud
@@ -1830,7 +1858,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # 前回の OpenCode の回答より後のチャット・調査を、今回の依頼の前に付けて渡す
             from app.models_mgmt import context_budget
 
-            budget = context_budget.for_model(str(settings["base_url"]), str(settings.get("model") or ""))
+            budget = await asyncio.to_thread(context_budget.for_model, str(settings["base_url"]), local_model)
             # 調べる回は、引き継ぎと調べた結果で上限を半分ずつ使う（合わせて上限を超えない）
             handoff_limit = budget.handoff_chars // 2 if params.get("code_research") else budget.handoff_chars
             await check_code_owner()
@@ -1846,7 +1874,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 from app.models_mgmt.runtime_provider import resolve_target
 
                 # ゲートウェイ宛なら実エンドポイントへ（鍵の要らない直の口で調査の LLM を呼ぶ）
-                code_base, code_model = resolve_target(str(settings["base_url"]), str(settings.get("model") or params["model"]))
+                code_base, code_model = resolve_target(str(settings["base_url"]), local_model or params["model"])
                 research_params = {**params, "base_url": code_base, "model": code_model}
                 research_note = await _research_for_code(job, buf, conv_id, query, research_params,
                                                          budget.handoff_chars // 2, before_access=require_code_owner)
@@ -2187,6 +2215,21 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             if (current.confidential_at is not None) != _offline.in_confidential_scope():
                 raise HTTPException(status_code=409, detail="会話の機密状態が変わりました。もう一度送ってください")
 
+    # Nexarch への依頼書の下書きだけを作る回（OpenCode を動かせない機械。team_draft.py）
+    if params.get("team_draft"):
+        try:
+            with _offline.external_guard(check_dialog_state):
+                await _team_draft_turn(job, buf, conv_id, assistant_id, original_history, params)
+            await asyncio.to_thread(checkpoint, True, "completed")
+        except asyncio.CancelledError:
+            await asyncio.to_thread(checkpoint, True, *jobs.chat_cancel_outcome(job))
+            raise
+        except Exception as e:
+            await asyncio.to_thread(checkpoint, True, "failed", str(getattr(e, "detail", "") or e) or type(e).__name__)
+            raise
+        await asyncio.to_thread(_maybe_title, conv_id)
+        return {"assistant_message_id": assistant_id}
+
     # APIからautoが直接送られた場合もサーバー側で判定する。UIが先にroute APIで判定した
     # 場合は、検証済みplanを再利用して余分なLLM呼び出しを避ける。
     plan_data = params.get("plan")
@@ -2271,7 +2314,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 from app.models_mgmt import context_budget
 
                 budget = context_budget.for_model(base_url, model)
-                if getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
+                if chat_tools.available(provider, base_url, model):
                     material_tool = {"collection": collection, "top_k": budget.rag_top_k, "max_chars": budget.rag_chars,
                                      "said": said}
                     note = chat_tools.materials_note(await asyncio.to_thread(rag.collection_size_chars, collection))
@@ -2394,7 +2437,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         async def watch_wait_phase() -> None:
             last_seen = None
             while not stats["start"]:
-                state = await model_wait.current(base_url, model)
+                state = await model_wait.current(base_url, model, messages)
                 if stats["start"]:
                     break
                 if (state["phase"], state["detail"]) != last_seen:
@@ -2410,7 +2453,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         rounds = 0
         # 機能の選択が「自動」なら、Web 検索もモデルが要ると判断したときに呼ぶ（送信前の機能の判定を省く）
         web_tool = (mode == "chat" and str(params.get("mode_choice") or "") == "auto"
-                    and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model))
+                    and chat_tools.available(provider, base_url, model))
         # 添付・音声・過去資料を参照した通常会話はOpenCodeへ自動委譲しない。
         # 添付をOpenCodeに送る場合は、利用者がOpenCodeを明示して選ぶ。
         code_target = (await asyncio.to_thread(_opencode_hand_off_target, conv_id, params)
@@ -2419,8 +2462,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                        and not _offline.external_research_blocked() else None)   # 秘密の会話は OpenCode へ任せない
         hand_off: dict | None = None
         media_enabled = (mode == "chat" and job.owner_user_id is not None
-                         and getattr(provider, "tools_verified", False)
-                         and chat_tools.supported(base_url, model)
+                         and chat_tools.available(provider, base_url, model)
                          and assistant_image_sources.image_generation_requested(user_query)
                          and not _offline.external_research_blocked())
         media_attempted = False
@@ -2433,7 +2475,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
         # ナレッジ（資料・特許・規格）の横断検索。ローカルの管理モデルなら機密も、cloud なら公開・許諾済みだけ
         knowledge_tool = None
-        if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
+        if mode == "chat" and chat_tools.available(provider, base_url, model):
             from app.security import caller_tier
             from app.knowledge import store as kstore
             from app.models_mgmt import context_budget
@@ -2456,7 +2498,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         *messages[1:]]
         # スキル（専門の手順書）の目録・本文・資料の 3 段。範囲に AI アシスタントがあるスキルがあるときだけ道具を出す
         skill_tool = None
-        if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
+        if mode == "chat" and chat_tools.available(provider, base_url, model):
             from app.knowledge import context as kcontext_s
 
             if await asyncio.to_thread(chat_tools.skills_offered, True):
@@ -2484,7 +2526,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 guarded_payload = bool(selected_attachment_ids or historical_materials or knowledge_tool is not None)
                 with _offline.external_guard(check_dialog_state if guarded_payload else None):
                     async for chunk in _stream_round(provider, runtime_request_for(messages, with_tools), request_id,
-                                                     buf, stats, job, maybe_ckpt, emit_stats, base_url):
+                                                     buf, stats, job, maybe_ckpt, emit_stats, base_url, str(params.get("chat_model") or "")):
                         if chunk.type == "tool_call":
                             calls = chunk.tool_calls
                         elif chunk.type == "content":
@@ -2767,6 +2809,62 @@ async def _deep_plan_step(job: jobs.Job, buf: dict, query: str, params: dict, sb
     plan = res["plan"]
     fallback = str(res.get("plan_fallback") or "")
     return show(rpc.render(query, plan, fallback), {"status": "awaiting", "query": query, "plan": plan, "plan_fallback": fallback, "style": rv.level_view(res.get("budget"))})
+
+
+DRAFTING = "下書きを作っています"
+
+
+async def _say_drafting(job: jobs.Job, base_url: str, model: str) -> None:
+    """下書きの生成を待つ間、いまの段を札の場所へ出す（機械を起こしている・モデルを読み込んでいる・順番待ちなら、そう書く）。"""
+    from app.models_mgmt import model_wait
+
+    said = ""
+    while True:
+        state = await model_wait.current(base_url, model)
+        label = f"{DRAFTING}。{state['detail']}" if state["phase"] in ("loading", "queued") else DRAFTING
+        if label != said:
+            said = label
+            job.log("progress", phase="team_draft", label=label, iteration=0, details={})
+        await asyncio.sleep(model_wait.WAIT_POLL_SECONDS)
+
+
+async def _team_draft_turn(job: jobs.Job, buf: dict, conv_id: str, assistant_id: str, history: list[dict], params: dict) -> None:
+    """依頼書の下書きを 1 つ作り（か書き直し）、返事を buf へ置く。作業場所が決まっていなければ、作らずに選んでもらう。"""
+    from app.integrations.opencode import chat_server
+    from app.security import offline
+    from app.workflows import team_draft
+
+    def previous() -> tuple[str, str]:
+        with SessionLocal() as db:
+            return _last_code_project(db, conv_id)
+
+    name, path = str(params.get("code_project") or ""), str(params.get("code_project_path") or "")
+    if not name and not path:
+        name, path = await asyncio.to_thread(previous)
+    buf["meta"] = {"mode": "chat"}
+    if not name and not path:
+        answer = team_draft.CHOOSE_PLACE
+    else:
+        job.log("progress", phase="team_draft", label=DRAFTING, iteration=0, details={})
+        folder = await chat_server.resolve_project(name, path)
+        buf["meta"]["project_path"] = str(folder)              # 次の発言・開き直したときも、同じ作業場所で続ける
+        saying = asyncio.create_task(_say_drafting(job, params["base_url"], params["model"]))
+        try:
+            fields = await team_draft.write(history, params["base_url"], params["model"], current=await asyncio.to_thread(team_draft.current_draft, conv_id),
+                                            teams_note=await asyncio.to_thread(team_waiting_note, conv_id))
+        finally:
+            saying.cancel()
+        if fields is None:
+            answer = team_draft.BROKEN
+        elif not fields["goal"]:
+            answer = fields["reply"]
+        else:
+            team = await asyncio.to_thread(team_draft.save, fields, str(folder), owner_user_id=int(job.owner_user_id or 0), conversation_id=conv_id,
+                                           closed=offline.in_confidential_scope() or _is_confidential_conv(conv_id))
+            buf["meta"]["team_draft"] = team["id"]
+            answer = team_draft.said(fields, team)
+    buf["content"] = answer
+    job.log("delta", delta=answer)
 
 
 async def _server_search(
@@ -3122,15 +3220,16 @@ def _image_files(conv_id: str, ids: list, *, before_access=None) -> list[dict]:
     return files
 
 
-def opencode_image_problem() -> str:
+def opencode_image_problem(chat_model: str = "", explicit: bool = False) -> str:
     """OpenCode のモデルが画像を読めなければ、その理由（読めるか分からなければ空。送ってみる）。
 
     2026-11-20 利用者「OpenCode にそのまま渡すのがいい。VLM が使えないものはモデルの判定で分かるので、使えませんと示して」。"""
-    from app.integrations.opencode import provider as opencode_provider
+    from app.integrations.opencode import model_choice, provider as opencode_provider
     from app.models_mgmt import gateway
 
     settings = opencode_provider.get_settings()
-    sees, name = gateway.target_sees_images(str(settings.get("base_url") or ""), str(settings.get("model") or ""))
+    model = model_choice.conversation_model(chat_model, explicit=explicit) or str(settings.get("model") or "")
+    sees, name = gateway.target_sees_images(str(settings.get("base_url") or ""), model, "opencode")
     if sees is False:
         return (f"OpenCode のモデル（{name}）は画像を読めません。画像を読めるモデルに切り替えるか、"
                 "＋から Chat を選んでください")
@@ -3248,6 +3347,12 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     allowed_modes = {"auto", "chat", "web", "academic", "deep", "research", "code"}
     if body.mode not in allowed_modes:
         raise HTTPException(status_code=422, detail="未対応のチャットモードです")
+    if body.code_team and body.mode != "code":
+        from app.security.deps import user_permissions
+
+        owner = db.get(User, owner_user_id) if owner_user_id else None
+        if owner is None or "terminal.use" not in user_permissions(owner):      # OpenCode の道具（agent_mcp._nexarch_tools）と同じ条件
+            raise HTTPException(status_code=403, detail="AI チームに頼む権限（terminal.use）がありません")
     if conv.confidential_at is not None:
         # 秘密の会話: OpenCode（ネットワークありの箱）へは流さない。外部のモデルを選んでいてもローカルで答える
         from app.security import offline
@@ -3347,7 +3452,7 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     archive_rows = await asyncio.to_thread(_sent_archives, conv_id, list(body.attachments))
     sent_archives = [row["id"] for row in archive_rows]
     if sent_images and body.mode == "code":
-        problem = await asyncio.to_thread(opencode_image_problem)
+        problem = await asyncio.to_thread(opencode_image_problem, body.code_model or body.model, body.model_explicit)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
     if sent_archives and body.mode != "code":
@@ -3361,9 +3466,9 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["research_papers"] = True
     if body.agent_choice:
         user_meta["agent_choice"] = body.agent_choice
-    if body.code_team and body.mode == "code":
+    if body.code_team:
         user_meta["code_team"] = True
-    if body.mode == "code" and bool(conv.code_team) != bool(body.code_team) and not reuse:
+    if (body.mode == "code" or body.code_team) and bool(conv.code_team) != bool(body.code_team) and not reuse:
         conv.code_team = bool(body.code_team)   # ＋の Nexarch の入切は会話に持つ（別の端末でも同じ）
     if body.model_choice:
         user_meta["model_choice"] = body.model_choice
@@ -3440,12 +3545,12 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
                      *, resume: dict | None = None) -> dict:
 
     from app.models_mgmt.runtime_policy import get_policy, model_output_tokens
-    from app.models_mgmt.runtime_provider import resolve_target
+    from app.models_mgmt.runtime_provider import sending_target
 
     # ゲートウェイ宛なら実エンドポイントへ解決してからjobへ渡す。以降のcontext上限・
     # thinking・容量待ちはすべてモデル個別設定を引くため、解決済みの値が要る。
     chat_model = body.code_model or body.model     # OpenCode へ渡す会話のモデル（実エンドポイントへ解決する前の名前）
-    body.base_url, body.model = resolve_target(body.base_url, body.model)
+    body.base_url, body.model = sending_target(body.base_url, body.model)
     # Capture protection along with the queued copy of history. A later lookup may only add protection.
     submitted_confidential = await asyncio.to_thread(_is_confidential_conv, conv_id)
     handoff_ids = history[0].pop("_handoff_snapshot", []) if history else []
@@ -3473,6 +3578,7 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
               "code_research_depth": body.code_research_depth,
               "code_agent": body.code_agent if body.mode == "code" else "build",
               "code_team": bool(body.code_team and body.mode == "code"),
+              "team_draft": bool(body.code_team and body.mode != "code"),
               "plan": body.plan.model_dump() if body.plan is not None else None,
               # 再起動からの再開の印（chat_resume.py）。回の途中の保存で meta へ残す
               "resume_marker": (resume or {}).get("marker") if (resume or {}).get("reuse") else None}
@@ -3716,6 +3822,8 @@ async def stream_message(websocket: WebSocket, message_id: str):
                     await websocket.send_text(json.dumps({"type": "sources", "sources": ev.get("sources", [])}, ensure_ascii=False))
                 elif ev.get("message") == "memory":   # 答えに使った記憶（件数と ID だけ。本文は流さない）
                     await websocket.send_text(json.dumps({"type": "memory", "count": ev.get("count", 0), "ids": ev.get("ids", [])}))
+                elif ev.get("message") == "answered":   # 返事を作っている機械とモデル
+                    await websocket.send_text(json.dumps({"type": "answered", **{k: ev.get(k) for k in ("machine", "model", "away", "auto")}}, ensure_ascii=False))
                 elif ev.get("message") == "tool":
                     await websocket.send_text(json.dumps({"type": "tool", "tool": ev.get("tool", {})}, ensure_ascii=False))
                 elif ev.get("message") == "permission":

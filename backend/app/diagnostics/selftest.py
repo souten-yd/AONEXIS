@@ -61,7 +61,7 @@ def _event_loop():
 def _failed_units():
     units = host.failed_services()
     if units is None:
-        return "warn", "systemctl を実行できません"
+        return "warn", "常駐の状態を読めません"
     return (not units) or "warn", ("失敗した unit なし" if not units else "失敗: " + ", ".join(units[:8]))
 
 
@@ -482,6 +482,8 @@ def _test_leftovers():
     本番の Noesis-linux は対象外。片付けは設定 → サーバーモードの「片付ける」（利用者の判断）。"""
     from app.server_mode import leftovers
 
+    if not host.has_systemd:
+        return True, "この機械では調べません（片付けはサーバーモードの機能で、Linux だけ）"
     s = leftovers.summary()
     if not s["count"]:
         return True, "試験の残りのプロセスなし"

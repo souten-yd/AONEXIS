@@ -224,7 +224,7 @@ def test_probe_reads_full_controldeck_node(fresh_nodes):
     assert view["gpu"]["vram_free_mb"] == 900 and view["loaded"] == ["chat-a"]
     assert view["slots_total"] == 4 and view["slots_busy"] == 1
     assert view["info"]["os"] == "linux" and view["model_info"][0]["context_length"] == 4096
-    assert sorted(view["models"]) == ["chat-a", "embed-a"]            # 置いてあるモデルも「持っている」
+    assert view["models"] == ["chat-a"]            # 埋め込みの役は会話のモデルに数えない（役の一覧は infer_models が持つ）
 
 
 def test_probe_still_reads_node_agent_shape(fresh_nodes):
@@ -263,3 +263,5 @@ def test_merge_v1_context_prefers_status_value():
     assert nodes._merge_v1_context([{"id": "a", "context_length": 4096}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 4096}]
     assert nodes._merge_v1_context([{"id": "a", "context_length": None}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 999}]
     assert nodes._merge_v1_context(None, [{"id": "a"}, {"id": "b", "ctx": True}, {"id": "c", "ctx": 0}]) is None
+    # 素の llama-server（AONEXIS も代理も無い機械）。これが分からないと、「自動」の依頼をその機械へ回せない
+    assert nodes._merge_v1_context(None, [{"id": "a", "meta": {"n_ctx": 32768, "n_ctx_train": 1048576}}, {"id": "b", "meta": None}, "x"]) == [{"id": "a", "context_length": 32768}]

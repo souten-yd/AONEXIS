@@ -43,7 +43,7 @@ _WRITE_ONLY_RELATIVE = (
 # data ディレクトリの鍵・秘密の保存庫
 _DATA_SECRET_NAMES = (
     "secret.key", "addon-token.key", "grd-tls.key", "grd-tls.crt", "control-deck.db", "control-deck.db-wal", "control-deck.db-shm",
-    "cloud-providers.json", "llm-gateway.json", "opencode-zen.json",
+    "cloud-providers.json", "llm-gateway.json", "opencode-zen.json", "secret-previous.key", "standby", "standby.json",
 )
 # data の中で、data を含むルート（ホームなど）から開いてよい所。秘密・守る資料・動くもの（起動の指示書・実行環境）が入らない、
 # 大きな成果物とモデルの置き場だけ。ここに無い所は断るので、新しい秘密の置き場を足しても、そのままでは読めない

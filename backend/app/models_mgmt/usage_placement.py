@@ -175,14 +175,14 @@ def noesis_name(headers: Any) -> str:
     return "explicit" if named else "background"
 
 
-def current_usage() -> str:
-    """ControlDeck 内部の呼び出し元の用途（addon_scope → 呼び出しの階層）。"""
+def current_usage(*, skip: tuple[str, ...] = ()) -> str:
+    """ControlDeck 内部の呼び出し元の用途（addon_scope → 呼び出しの階層）。skip は、呼び出し元に数えない部品の module。"""
     scoped = _scope.get()
     if scoped:
         return scoped
     from app.models_mgmt import llm_trace
 
-    return _FEATURE_TO_USAGE.get(llm_trace.infer_caller(default="other"), "other")
+    return _FEATURE_TO_USAGE.get(llm_trace.infer_caller(default="", skip=skip), "") or _assumed.get() or "other"
 
 
 def header_for_current() -> dict[str, str]:
@@ -197,6 +197,22 @@ def header_for_current() -> dict[str, str]:
 import contextvars  # noqa: E402
 
 _scope: contextvars.ContextVar[str] = contextvars.ContextVar("llm_usage_scope", default="")
+# 階層から分からないときの用途。別の thread（to_thread）や新しい task へ移ると、呼び出しの階層は途切れるが、この印は写される
+_assumed: contextvars.ContextVar[str] = contextvars.ContextVar("llm_usage_assumed", default="")
+
+
+def assume(usage: str) -> None:
+    """この task（会話の Job・要求）の用途の既定を決める。階層から分かる用途（調査・記憶など）はそちらが先。"""
+    _assumed.set(usage)
+
+
+def stays_in_hand(model: str) -> bool:
+    """自分のゲートウェイへ送るこの名前が、必ず手元（この機械と、手元と確かめた機械）で動くか。割り当てに外部の機械が 1 つでもあれば False。"""
+    placed = [n for n in (nodes.get(c["node"]) for c in resolve(current_usage())["chain"]) if n is not None]
+    if not all(nodes.is_hand(n) for n in placed):
+        return False
+    # 「自動」は、割り当てが無ければ、この機械か手元の機械（auto_spread）で動く
+    return nodes.hand_serves(model) if nodes.has_remote_alias(model) else bool(placed) or model == "auto"
 
 
 class usage_scope:
@@ -246,12 +262,22 @@ def set_chain(usage: str, chain: list, last: str) -> dict:
     row = _clean_chain(chain, last)
     current = nodes.raw_setting(_SETTING)
     usages = dict(current.get("usages") or {}) if isinstance(current.get("usages"), dict) else {}
+    _wake_when_used(row["chain"], {item.get("node") for item in (usages.get(usage) or {}).get("chain") or []})
     if not row["chain"] and row["last"] == "auto":
         usages.pop(usage, None)
     else:
         usages[usage] = row
     nodes.put_raw_setting(_SETTING, {"usages": usages} if usages else None)
     return {**row, "mode": mode_of(row)}
+
+
+def _wake_when_used(chain: list[dict], before: set[str]) -> None:
+    """新しく選んだ機械は、寝ていたら起こして使う（選んだのに、寝ていると失敗する形にしない）。後から機械の設定で切れる。"""
+    for item in chain:
+        node = nodes.get(item["node"])
+        if node is None or item["node"] in before or item["when"] or not nodes.can_wake(nodes.view(node)["power"]):
+            continue
+        nodes.update(item["node"], {"power": {"auto_wake": True}})
 
 
 def set_placement(usage: str, mode: str, node_id: str = "", model: str = "") -> dict:
@@ -276,6 +302,12 @@ def listing() -> dict:
     except Exception:  # noqa: BLE001 - Add-on の一覧が読めなくても表は出す
         addons = []
 
+    def sleep_note(node_id: str) -> str:
+        from app.models_mgmt import node_wake
+
+        node = nodes.get(node_id)
+        return node_wake.sleep_note(node) if node and nodes.is_wakeable(node) else ""
+
     def row_of(key: str) -> dict:
         row = rows.get(key) or {"chain": [], "last": "auto"}
         effective = resolve(key)
@@ -289,7 +321,8 @@ def listing() -> dict:
         usages.append({"id": key, "parent": "addon", "label": f"Add-on: {addon['name']}", "description": "この Add-on だけの指定（空なら「Add-on（全部）」に従う）",
                        "expert": True, "group": "addon", "placement": row_of(key)})
     ledger = machine_ledger.snapshot()
-    choices = [{"id": e["id"], "name": e["name"], "kind": e["kind"], "hand": e["hand"], "status": e["status"], "models": e["models"]}
+    choices = [{"id": e["id"], "name": e["name"], "kind": e["kind"], "hand": e["hand"], "status": e["status"], "models": e["models"],
+                "loaded": e.get("loaded") or [], "note": sleep_note(e["id"])}
                for e in ledger if e["id"] != nodes.LOCAL_ID]
     return {"usages": usages, "nodes": choices, "ledger": ledger,
             "conditions": [{"id": k, "label": v[0]} for k, v in machine_ledger.CONDITIONS.items()], "lasts": list(LASTS)}

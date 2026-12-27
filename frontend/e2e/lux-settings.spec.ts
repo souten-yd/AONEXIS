@@ -118,7 +118,7 @@ for (const [w, h, theme, expert] of [[1920, 1080, "dark", false], [2560, 1440, "
     const power = page.getByTestId("ai-usage-switch-news");
     await expect(power).toBeVisible();
     // 入切と「動かす機械」は横に並ぶ（同じ高さ）
-    const place = row.locator("[data-usage-row='news'] select").first();
+    const place = row.locator("[data-usage-machine='news']");
     if (await place.count()) {
       const a = (await power.boundingBox())!, b = (await place.boundingBox())!;
       expect(Math.abs((a.y + a.height / 2) - (b.y + b.height / 2))).toBeLessThan(24);

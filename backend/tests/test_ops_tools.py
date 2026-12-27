@@ -13,11 +13,13 @@
 
 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」。本番の操作を道具で渡す以上、
 許可の外し忘れ・unit の取り違え・秘密の漏れ・更新の失敗が、そのまま本番の事故になる。
-本番の systemctl・self_update は呼ばない（すべて模擬）。
+本番の systemctl・self_update は呼ばない（すべて模擬）。OS の窓口は Linux のものに替える（Mac の窓口は test_macos_ops_tools.py）。
 """
 import asyncio
 import json
+import os
 import subprocess
+import types
 
 import httpx
 import pytest
@@ -29,6 +31,7 @@ from app.addons import agent_mcp, ops_tools
 from app.database import SessionLocal, get_db
 from app.maintenance import sandbox, sandbox_gateway as gw, self_update, workspaces
 from app.models import AuditLog, Role, User
+from app.platforms import linux
 from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
 
@@ -100,6 +103,8 @@ def _fake_run(monkeypatch, stdout="", returncode=0, record=None):
         return subprocess.CompletedProcess(argv, returncode, stdout, "")
 
     monkeypatch.setattr(ops_tools, "_run", run)
+    monkeypatch.setattr(ops_tools, "host", LinuxPlatform())
+    monkeypatch.setattr(linux, "subprocess", types.SimpleNamespace(**{**vars(subprocess), "run": run}))
 
 
 # ---------------------------------------------------------------- 許可
@@ -167,6 +172,37 @@ def test_restart_of_other_unit_runs_systemctl_and_audits(ops, monkeypatch):
     assert json.loads(rows[0].metadata_json or "{}")["unit"] == "noesis.service"
 
 
+def test_status_and_logs_ask_systemd_the_same_way(ops, monkeypatch):
+    """目的: 常駐・ポート・ログの読み取りを OS の窓口へ移しても、Linux で打つ命令と答えの形が変わらないこと。
+    評価: 一覧・様子・ポート・ログの命令の引数と、答えの値。
+    対象: ops_tools の _managed_units・_unit_state・_listening_ports・_log_rows と platforms/linux.py。
+    根拠: 2026-12-28 利用者「MACで色々な機能が使えない」への対応で窓口へ移した。Linux の動きは変えない約束。
+    """
+    replies = {"show": "LoadState=loaded\nActiveState=active\nSubState=running\nNRestarts=2\nActiveEnterTimestamp=Mon 2026-12-28 01:02:03 JST\nMainPID=7",
+               "list-units": "cdapp-demo.service loaded active running x\nsshd.service loaded active running x\ncd-box-gateway.service loaded active running x\n\n",
+               "-ltnH": "LISTEN 0 128 0.0.0.0:8080 0.0.0.0:*\nLISTEN 0 128 127.0.0.1:9000 0.0.0.0:*\nLISTEN 0 128 [::1]:9000 [::]:*\nLISTEN 0 128 *:9100 *:*"}
+    seen = []
+
+    def run(argv, **kw):
+        seen.append(list(argv))
+        return subprocess.CompletedProcess(argv, 0, next((text for key, text in replies.items() if key in argv), "2026-12-28T01:02:03+0900 host x: line"), "")
+
+    _fake_run(monkeypatch)
+    monkeypatch.setattr(linux.subprocess, "run", run)
+    assert ops_tools._managed_units() == ["cd-box-gateway.service", "cdapp-demo.service", "control-deck-web.service", "noesis.service"]
+    assert ops_tools._unit_state("noesis.service") == {"unit": "noesis.service", "load": "loaded", "active": "active", "sub": "running", "restarts": 2,
+                                                       "since": "Mon 2026-12-28 01:02:03 JST", "pid": 7}
+    assert ops_tools._listening_ports() == [{"port": 8080, "scope": "all"}, {"port": 9000, "scope": "loopback"}, {"port": 9100, "scope": "all"}]
+    body = ops.call(ops_tools.OPS_LOGS_TOOL, {"unit": "noesis.service", "minutes": 5, "priority": "err"}).json()
+    assert set(body) == {"unit", "minutes", "lines", "truncated", "protected_lines_hidden", "log"}, "Linux の答えの形は変えない"
+    assert seen == [
+        ["systemctl", "--user", "list-units", "--all", "--no-legend", "--plain", "--type=service"],
+        ["systemctl", "--user", "show", "noesis.service", "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
+         "-p", "NRestarts", "-p", "ActiveEnterTimestamp", "-p", "MainPID"],
+        ["ss", "-ltnH"],
+        ["journalctl", "--user", "-u", "noesis.service", "--since", "-5min", "-n", "500", "--no-pager", "-o", "short-iso", "-p", "err"]]
+
+
 def test_restart_web_is_delayed_and_refused_during_an_update(ops, monkeypatch):
     seen = []
     _fake_run(monkeypatch, "LoadState=loaded", record=seen)
@@ -174,6 +210,7 @@ def test_restart_web_is_delayed_and_refused_during_an_update(ops, monkeypatch):
     assert ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "control-deck-web.service", "reason": "試験のため"}).status_code == 409
     assert not any(argv[0] == "systemd-run" for argv in seen)
     monkeypatch.setattr(self_update, "_saved_state", lambda: {})
+    monkeypatch.setattr(LinuxPlatform, "web_active", lambda _self, _run: True)
     body = ops.call(ops_tools.OPS_RESTART_TOOL, {"unit": "control-deck-web.service", "reason": "試験のため"}).json()
     assert body["scheduled"] is True
     delayed = next(argv for argv in seen if argv[0] == "systemd-run")
@@ -798,7 +835,7 @@ def test_hold_is_optional_and_a_manual_update_clears_it(hold_env, monkeypatch):
     monkeypatch.setattr(self_update, "status", lambda *a, **k: {"error": "", "can_update": True, "remote_sha": "b" * 40, "update_available": True,
                                                                  "release_tag": "ControlDeck_v0.224"})
     monkeypatch.setattr(self_update, "host", LinuxPlatform())
-    monkeypatch.setattr(self_update, "_cmd", lambda *a, **k: "active")
+    monkeypatch.setattr(self_update, "_cmd", lambda *a, **k: str(os.getpid()))
     monkeypatch.setattr(self_update, "_write_state", lambda state: None)
     self_update.start("b" * 40)
     assert auto_update.get_hold() is None, "利用者・道具の明示の更新は保留を解く"

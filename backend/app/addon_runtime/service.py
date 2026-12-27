@@ -46,9 +46,9 @@ async def host_job_control(principal: RuntimePrincipal, job_id: str) -> dict:
         return host_job(principal, job_id, active_only=False).to_dict()
     job = await jobs.get_any(job_id)
     runtime_kind = f"addon.runtime.{principal.addon_id}"
-    agent_prefix = f"addon.agent_tool.{principal.addon_id}."
+    called = (f"addon.agent_tool.{principal.addon_id}.", f"addon.lent.{principal.addon_id}.")
     if job is None or not (
-        job["kind"] == runtime_kind or job["kind"].startswith(agent_prefix)
+        job["kind"] == runtime_kind or job["kind"].startswith(called)
     ):
         raise HTTPException(status_code=404, detail="Add-on Host Jobが見つかりません")
     if principal.subject.startswith("job:"):

@@ -44,7 +44,7 @@ def helper_slots(slots: int) -> int:
 
 def resolve_instance(base_url: str, model: str) -> dict | None:
     """宛先（ポート）かモデルの別名からローカルのモデル設定を探す。見つからなければ None。"""
-    from app.models_mgmt import local_llm, nodes
+    from app.models_mgmt import gateway, local_llm, node_router, nodes, usage_placement
 
     try:
         node = nodes._node_for_url(base_url) if base_url else None  # noqa: SLF001 - 同じ package の部品
@@ -56,6 +56,11 @@ def resolve_instance(base_url: str, model: str) -> dict | None:
             item = local_llm.instance_for_port(port)
             if item is not None:
                 return item
+        if model in ("", "auto") and gateway.is_gateway_url(base_url):          # 「自動」で行き先がまだ決まっていない: 行くはずの機械か、この機械の既定のモデル
+            found = node_router.destination(model, usage_placement.current_usage())
+            if found is not None:
+                return {"alias": found[1], "runtime": "llama.cpp", "n_parallel": nodes.slots_total(found[0]), "node_id": found[0]["id"]}
+            return gateway.resolve_instance(gateway.settle_auto(model))
         item = local_llm.find(model) if model else None
         if item is None and model and nodes.has_remote_alias(model):
             # ゲートウェイ宛の、別の機械のノードだけが持つモデル: そのノードの枠の合計（空きの多い方へ振られる）
@@ -79,6 +84,17 @@ def is_local(base_url: str) -> bool:
     return nodes.is_hand_url(base_url)     # 手元のノード（自分の機械）もローカルとして数える
 
 
+def _spare(base_url: str, model: str) -> int:
+    """「自動」のとき、手元のほかの機械で空いている枠（models_mgmt/auto_spread.py が依頼ごとに回す）。読めなければ 0。"""
+    from app.models_mgmt import auto_spread, gateway, usage_placement
+
+    try:
+        return auto_spread.spare(model, usage_placement.current_usage()) if gateway.is_gateway_url(base_url) else 0
+    except Exception:  # noqa: BLE001 - 見積もれなくても、この機械の枠で進む
+        logger.debug("ほかの機械の空き枠を読めませんでした", exc_info=True)
+        return 0
+
+
 def background_parallel(base_url: str, model: str, override: int = 0) -> int:
     """調査で LLM を呼ぶ処理（観点ごとの要約・判定）を同時に何本流すか。override は設定の値（0 は自動）。"""
     item = resolve_instance(base_url, model)
@@ -86,10 +102,10 @@ def background_parallel(base_url: str, model: str, override: int = 0) -> int:
         if override > 0 and not is_local(base_url):
             return min(MAX_HELPERS, override)
         return 1 if is_local(base_url) or not base_url else EXTERNAL_DEFAULT
-    slots = slots_of(item)
+    slots, spare = slots_of(item), _spare(base_url, model)
     if override > 0:
-        return max(1, min(override, slots, MAX_HELPERS))
-    return helper_slots(slots)
+        return max(1, min(override, slots + spare, MAX_HELPERS))
+    return min(MAX_HELPERS, helper_slots(slots) + spare)
 
 
 def free_slots(base_url: str, model: str, override: int = 0, reserve: int = 0) -> int:
@@ -103,7 +119,7 @@ def free_slots(base_url: str, model: str, override: int = 0, reserve: int = 0) -
         if override > 0 and not is_local(base_url):
             return min(MAX_HELPERS, override)
         return 1 if is_local(base_url) or not base_url else EXTERNAL_DEFAULT
-    slots = min(MAX_HELPERS, slots_of(item))
+    slots = min(MAX_HELPERS, slots_of(item) + _spare(base_url, model))
     if override > 0:
         slots = min(slots, override)
     try:

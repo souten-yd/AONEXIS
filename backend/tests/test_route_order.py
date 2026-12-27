@@ -14,6 +14,7 @@ router（OpenCode・Add-on の MCP。付いていない環境でも並べて見�
 """
 from __future__ import annotations
 
+import functools
 import re
 
 from tests.routes_of import routes_of
@@ -96,8 +97,13 @@ def test_no_broad_route_steals_a_narrower_one():
     routes = _routes()
     words = sorted({seg for r in routes for seg in r.path.split("/") if seg and "{" not in seg})
 
-    def hit(r, path, method):
-        return method in (r.methods or set()) and r.path_regex.match(path) is not None
+    def hit(r, path):
+        return r.path_regex.match(path) is not None
+
+    @functools.cache
+    def near(method, depth):
+        """その要求に合いうる口（並び順のまま）。値の {x} は「/」を含まないので、「/」の数が違う口は {x:path} のほかは合わない。"""
+        return [r for r in routes if method in (r.methods or set()) and (":path}" in r.path or r.path.count("/") == depth)]
 
     stolen, overlaps = set(), set()
     for r in routes:
@@ -116,9 +122,9 @@ def test_no_broad_route_steals_a_narrower_one():
                 samples.add("".join(out))
         for method in (r.methods or set()) - {"HEAD"}:
             for path in samples:
-                if not hit(r, path, method):
+                if not hit(r, path):
                     continue
-                first = next(o for o in routes if hit(o, path, method))
+                first = next(o for o in near(method, path.count("/")) if hit(o, path))
                 if first is not r and _literals(first.path) == _literals(r.path):
                     overlaps.add((method, r.path, first.path))
                 if first is not r and _literals(first.path) < _literals(r.path):

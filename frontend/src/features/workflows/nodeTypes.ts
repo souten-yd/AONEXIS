@@ -4,7 +4,7 @@ import { RESEARCH_LEVELS, RESEARCH_SHAPES } from "../../api/researchStyles.gener
 export interface FieldDef {
   key: string;
   label: string;
-  type: "text" | "number" | "select" | "textarea" | "app" | "code" | "inputs" | "extractors" | "workflow" | "checkbox" | "skills";
+  type: "text" | "number" | "select" | "textarea" | "app" | "code" | "inputs" | "extractors" | "workflow" | "checkbox" | "skills" | "machine";
   options?: { value: string; label: string }[];
   placeholder?: string;
   hint?: string;
@@ -965,6 +965,23 @@ export const NODE_TYPES: Record<string, NodeTypeDef> = {
     ],
     outputs: [{ key: "stdout", label: "標準出力" }, { key: "stderr", label: "標準エラー" }, { key: "exit_code", label: "終了コード" }, { key: "ok", label: "成功か" }],
   },
+  "work.run": {
+    label: "コマンドを機械で動かす",
+    category: "コマンド",
+    color: "#0891b2",
+    icon: "🖧",
+    desc: "この機械や、推論 PC などのほかの機械で動かす",
+    fields: [
+      { key: "cwd", label: "作業ディレクトリ", type: "text", placeholder: "/home/user/app", hint: "git のフォルダ（許可ルート配下のみ）。中身の写しで動くので、元のファイルは変わりません" },
+      { key: "commands", label: "コマンド（1 行に 1 つ）", type: "textarea", placeholder: "python -m pytest -q tests/unit\npython -m pytest -q tests/api", hint: "複数の行は並べて動きます。前の行が作ったファイルは見えません。パイプ・&& は使えません" },
+      { key: "machine", label: "動かす機械", type: "machine", hint: "「設定に従う」は、設定 › 仕事の配り方 の「頼まれたコマンド」の選び方です" },
+      { key: "spread", label: "何台で動かすか", type: "select", options: [{ value: "", label: "設定に従う" }, { value: "one", label: "1 台で" }, { value: "many", label: "使える機械へ並べて" }] },
+      { key: "timeout", label: "1 つの最長の時間（秒）", type: "number", placeholder: "900" },
+      { key: "stop_on_failure", label: "落ちたら、ここで失敗にする", type: "checkbox", hint: "無効なら先へ進みます。{{ID.ok}} で分けられます" },
+    ],
+    outputs: [{ key: "ok", label: "全部通ったか" }, { key: "output", label: "出力の終わり（落ちた物を先に）" }, { key: "exit_code", label: "終了コード" }, { key: "machines", label: "動いた機械" },
+      { key: "done", label: "終わった数" }, { key: "total", label: "全部の数" }, { key: "failed", label: "落ちた数" }, { key: "seconds", label: "かかった秒" }, { key: "units", label: "コマンドごとの結果" }],
+  },
 
   // ---- チャット ----
   "output.render": {
@@ -1289,6 +1306,8 @@ export const NODE_DOCS: Record<string, string> = {
   "cmd.git": "clone/pull/commit など Git 操作。許可ルート配下のリポジトリのみ。引数は省略せずに書いた決まった物だけ、リポジトリの中のフックと、別のプログラムを起こす設定は動かしません（動かさなかったフックの名前は「お知らせ」に出ます）。定期 pull → ビルド → 通知の CI 風フローに。",
   "cmd.cpp_build": "CMake / Make でビルドを実行。Git 操作と組み合わせて更新→ビルド→結果通知を自動化。",
   "cmd.python": "Python コードを実行します（セキュリティ設定 security.allow_arbitrary_commands の許可が必要）。標準ノードで足りない加工処理の最終手段。",
+  "work.run":
+    "試験・ビルドなどのコマンドを、この機械や、設定でつないだほかの機械（推論 PC など）で動かします。\n\n■ 使い方\n作業ディレクトリに git のプロジェクトを、コマンドに 1 行 1 つで書きます。何行もあれば、空いている機械へ並べて配ります。行き先は 設定 › 仕事の配り方 で決め、このノードだけ変えることもできます。\n\n■ ヒント\nどのコマンドも、作業場所の写しで、外への通信なしに動きます。venv・node_modules が要る試験は、プロジェクトの .controldeck/work.json に支度を書いてください。",
   "notify.webhook":
     "Discord / Slack / 汎用 JSON の Webhook へ通知します。\n\n■ 使い方\n形式を選んで URL を設定、メッセージにテンプレートで結果を埋め込みます。フローの「完了報告」や条件分岐の true 側の警報として最後に置くのが定番。",
   "flow.return": "ワークフローの終端から型付き結果を明示的に返します。後続ノードは接続できません。Runner、API、履歴で同じ出力形式になります。",

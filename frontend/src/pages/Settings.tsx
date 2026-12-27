@@ -32,6 +32,7 @@ import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
+import { BorrowedMachine, StopBorrowing } from "../features/addons/BorrowedAddons";
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconPower, IconSearch, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX, IconFan, IconUpdate, IconWatch } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
 import { WebReadingSettings } from "../features/settings/WebReadingSettings";
@@ -45,8 +46,11 @@ import { RustxngSettings, type RustxngState } from "../features/settings/Rustxng
 import { AssistantPolicySettings } from "../features/settings/AssistantPolicySettings";
 import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/ExpertSwitch";
 import { MachinesCard } from "../features/settings/UsagePlacementSettings";
+import { WorkPlacementSettings } from "../features/settings/WorkPlacementSettings";
 import { UsageRows } from "../features/settings/UsageRows";
 import { AiTasksSettings } from "../features/settings/AiTasksSettings";
+import { AddonLendingSettings, LendRequests } from "../features/settings/AddonLendingSettings";
+import { StandbyRequests, StandbySettings } from "../features/standby/StandbySettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
@@ -406,7 +410,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
         <MemorySettings />
       </div>
       <RelatedLinks items={[
-        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "AI を動かす場所 › この PC", to: "/settings/models" },
+        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "AI を動かす場所 › この機械", to: "/settings/models" },
         ...(can("settings.manage") ? [{ label: "クラウドの AI に送ってよいか", where: "守りと費用", to: "/settings/guard" }] : []),
       ]} />
     </>;
@@ -446,8 +450,9 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
         ...(can("settings.manage") ? [{ label: "モデルを動かすエンジンの導入・更新", where: "機能と拡張", to: "/settings/features?kind=runtime" }] : []),
       ]} />
     </>;
-    // カードの中身（推論の機械）は InferenceNodesSettings が持つ。作業ごとにどれを使うかは「入り切り」。
-    case "nodes": return <><InferenceNodesSettings /><MachinesCard /></>;
+    // カードの中身（推論の機械）は InferenceNodesSettings が持つ。仕事ごとにどれを使うかは「仕事の配り方」。
+    case "nodes": return <><StandbyRequests /><LendRequests /><InferenceNodesSettings /><StandbySettings /><AddonLendingSettings /><MachinesCard /></>;
+    case "placement": return <WorkPlacementSettings />;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "cloud": return <>
       <Lazy><CloudProviders /></Lazy>
@@ -468,7 +473,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "hardware": if (mac) return <p className={`${card} text-sm text-zinc-500`}>Mac のファンと GPU は macOS が自動で調整します。ここで変えられる項目はありません。</p>;
       return id === "gpu" ? <>
         <GpuSettings />
-        <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この PC", to: "/settings/models" }]} />
+        <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この機械", to: "/settings/models" }]} />
       </> : <>
         <FanControlSettings />
         {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
@@ -476,7 +481,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       </>;
     case "machine": return <>
       <ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings />
-      <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この PC", to: "/settings/models" }]} />
+      <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この機械", to: "/settings/models" }]} />
     </>;
 
     // 予定と通知
@@ -513,6 +518,7 @@ function AccountSection() {
 function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean }) {
   const expert = useExpert();
   const can = useAuth((s) => s.can);
+  const mac = useIsMac();      // ファンの設定が無い
   const operationRef = useRef<HTMLDivElement>(null);
   // 前の「操作性」のリンクで来たときは、操作の枠までスクロールして見せる。
   useEffect(() => { if (focusOperation) operationRef.current?.scrollIntoView({ block: "start" }); }, [focusOperation]);
@@ -529,7 +535,7 @@ function AppearanceAndOperation({ focusOperation }: { focusOperation: boolean })
     <ExpertHint items={flagsOn ? [] : ["不具合の切り分けの目印"]} />
     <RelatedLinks items={[
       { label: "ニュースの見た目（デザイン・文字の大きさ・テロップ）", where: "ニュースと Noesis", to: "/settings/news?tab=display" },
-      ...(can("settings.manage") ? [{ label: "Home に出す CPU ファン", where: "静かさと電力 › ファンと温度", to: "/settings/hardware" }] : []),
+      ...(can("settings.manage") && !mac ? [{ label: "Home に出す CPU ファン", where: "静かさと電力 › ファンと温度", to: "/settings/hardware" }] : []),
     ]} />
   </>;
 }
@@ -1328,6 +1334,8 @@ function ExtensionsSection() {
         <div><h2 className="text-sm font-semibold">拡張機能</h2><p className="mt-1 text-xs text-zinc-400">別プロセスのサービスを、検証済みmanifestと明示した権限で接続します。従来形式も同じ一覧で管理します。</p></div>
         <button onClick={() => setShowInstall((value) => !value)} className="shrink-0 rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-700">manifest登録</button>
       </div>
+      <Link to="/settings/placement" state={{ anchor: "[data-testid='placement-kinds']" }} className="mb-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 text-sm font-medium hover:bg-zinc-100 dark:bg-zinc-950 dark:hover:bg-zinc-800">
+        <span className="min-w-0">ほかの機械の Add-on を使う・動かす機械を変える</span><IconChevronRight className="h-4 w-4 shrink-0 text-zinc-400" /></Link>
       {showInstall && <div className="mb-3 space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
         <label className="block text-xs font-medium">control-deck-addon.json（api_version 1/2）</label>
         <textarea aria-label="Extension manifest JSON" value={manifestText} onChange={(event) => setManifestText(event.target.value)} spellCheck={false}
@@ -1338,11 +1346,11 @@ function ExtensionsSection() {
         {(extensions ?? []).map((extension) => <div key={`v2-${extension.id}`} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`h-2.5 w-2.5 rounded-full ${extension.enabled ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-600"}`} />
-            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p title={extension.name} className="min-w-0 truncate text-sm font-semibold">{extension.name}<span className="num ml-2 text-[10px] font-normal text-zinc-400">v{extension.version}</span></p><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-semibold text-zinc-500 dark:bg-zinc-800">SERVICE</span><AddonStatusChip state={extension.state} /></div><p className="mt-1 truncate text-[11px] text-zinc-400">{extension.health?.message || addonStateMessage(extension.state)}</p></div>
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p title={extension.name} className="min-w-0 truncate text-sm font-semibold">{extension.name}<span className="num ml-2 text-[10px] font-normal text-zinc-400">v{extension.version}</span></p><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-semibold text-zinc-500 dark:bg-zinc-800">SERVICE</span><AddonStatusChip state={extension.state} /></div><p className="mt-1 truncate text-[11px] text-zinc-400">{extension.health?.message || addonStateMessage(extension.state)}</p>{extension.machine && <BorrowedMachine machineId={extension.machine} />}</div>
             <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
               <button onClick={() => setSelected(extension.id)} className="rounded-xl px-3 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">詳細</button>
               {extension.enabled ? <button onClick={() => void actV2(extension, "disable")} className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-medium dark:bg-zinc-800">無効化</button> : <button onClick={() => openReview(extension)} disabled={extension.state === "incompatible"} className="rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40">有効化</button>}
-              <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>
+              {extension.machine ? <StopBorrowing id={extension.id} name={extension.name} /> : <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>}
             </div>
           </div>
         </div>)}

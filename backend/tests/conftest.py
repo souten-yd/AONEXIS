@@ -238,6 +238,18 @@ def _notify_at_noon():
 
 
 @pytest.fixture(autouse=True)
+def _platform_as_it_was():
+    """platforms.host に差し替えた値を、次の試験へ持ち越さない。class の値を instance で差し替えると、monkeypatch は戻すときに
+    instance へ書くので、後の試験が class を差し替えても効かなくなる（2026-12-28、全試験で 2 件落ちた）。monkeypatch は使わない（上と同じ理由）。"""
+    from app.platforms import host
+
+    before = dict(vars(host))
+    yield
+    vars(host).clear()
+    vars(host).update(before)
+
+
+@pytest.fixture(autouse=True)
 def _not_a_planned_update_restart(request):
     """「直前の再起動は本体の更新か」を既定で「いいえ」にする（前の試験が作った updates/backup-* で変わらないように）。
     判定そのものを確かめる試験は印 planned_restart_real を付ける。
@@ -401,12 +413,13 @@ def pytest_configure(config):
 @pytest.fixture(autouse=True)
 def _reset_shutdown_state():
     """終了の印を試験ごとに戻す。lifespan を閉じた試験（TestClient）が印を立てたままだと、後の試験の
-    チーム通知（team_watch.send）やリーダーの wait が「終了中」と見て何もしなくなる（2026-11-29）。"""
-    from app.maintenance import shutdown
+    チーム通知（team_watch.send）やリーダーの wait が「終了中」と見て何もしなくなる（2026-11-29）。
+    Job の側の印も戻す（残ると、ほかの機械から任された仕事を「手一杯」と断る。2026-12-28 CI で 9 件）。"""
+    from app.jobs import service as jobs
 
-    shutdown.reset()
+    jobs.begin_startup()
     yield
-    shutdown.reset()
+    jobs.begin_startup()
 
 
 class _FakeBoxRun:

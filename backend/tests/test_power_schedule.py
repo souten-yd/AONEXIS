@@ -2,6 +2,7 @@
 評価: 即時の電源操作は固定 argv。予約は永続化され、取り逃した動作を再実行しない。TOTP の再認証で不正な符号を拒否。安全確認は件数だけ返しセッションの詳細を出さない。worker は失敗を記録。platform の再読み込みは利用者 unit に予約される。
 対象: feature:hardware-tuning, file:backend/app/power
 """
+import os
 from datetime import datetime, timezone
 from types import SimpleNamespace
 
@@ -72,7 +73,7 @@ def test_platform_reload_is_scheduled_as_user_systemd_unit(admin_client, monkeyp
     calls = []
     monkeypatch.setattr(router, "host", LinuxPlatform())
     monkeypatch.setattr("app.platforms.linux.subprocess.run", lambda argv, **kwargs: (
-        calls.append((argv, kwargs)) or SimpleNamespace(returncode=0, stdout="", stderr="")
+        calls.append((argv, kwargs)) or SimpleNamespace(returncode=0, stdout=str(os.getpid()), stderr="")       # 常駐の主プロセスは自分
     ))
     response = admin_client.post("/api/v1/system/platform/reload", headers=CSRF_HEADERS)
     assert response.status_code == 202, response.text

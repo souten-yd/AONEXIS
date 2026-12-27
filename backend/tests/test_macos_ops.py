@@ -487,3 +487,22 @@ def test_extract_worker_starts_and_is_stopped_when_it_uses_too_much(tmp_path, mo
     started = time.monotonic()
     asyncio.run(drive())
     assert time.monotonic() - started < 15
+
+
+@mac_only
+@pytest.mark.parametrize("command", [["reset-totp", "--all"], ["knowledge", "search", "確認"]])
+def test_deck_commands_use_the_installed_python(tmp_path, command):
+    """目的: `./deck.sh admin`・`passwd`・`knowledge` などが、macOS 付属の古い Python を見て止まらず、入れてある Python と設定で動くこと。
+    評価: 使い捨ての導入先（CONTROL_DECK_ROOT）で本物の deck.sh を動かし、そこの DB にだけ触って終わる。
+    根拠: 2026-12-28 の見直しで、Mac では管理者の作成とパスワードの変更ができなかった。対象: file:deck.sh"""
+    repo = Path(__file__).resolve().parents[2]
+    (tmp_path / "config").mkdir()
+    (tmp_path / "config/config.yaml").write_text(f"data_dir: {tmp_path / 'data'}\n", encoding="utf-8")
+    (tmp_path / "config/config.yaml").chmod(0o600)
+    (tmp_path / "venv/bin").mkdir(parents=True)
+    (tmp_path / "venv/bin/python").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    (tmp_path / "venv/bin/python").chmod(0o755)
+    env = {"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "LANG": "ja_JP.UTF-8", "TMPDIR": str(tmp_path), "CONTROL_DECK_ROOT": str(tmp_path)}
+    done = subprocess.run([str(repo / "deck.sh"), *command], env=env, capture_output=True, text=True, timeout=90, check=False)
+    assert done.returncode == 0, done.stdout + done.stderr
+    assert any((tmp_path / "data").iterdir())

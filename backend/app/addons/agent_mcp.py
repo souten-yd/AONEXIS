@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.addon_runtime import grants as runtime_grants
-from app.addons import execution, ops_tools, registry, tokens
+from app.addons import execution, ops_tools, registry, tokens, work_tools
 from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / route_verify が vars() で拾う
     OPS_ADDON_UPDATE_TOOL, OPS_ADDONS_TOOL, OPS_BACKUP_CREATE_TOOL, OPS_BACKUP_LIST_TOOL, OPS_CONFIG_READ_TOOL, OPS_GIT_TOOL,
     OPS_HEALTH_TOOL, OPS_HISTORY_TOOL, OPS_JOB_CANCEL_TOOL, OPS_JOBS_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_RESTART_TOOL,
@@ -59,6 +59,7 @@ _INPUT_CAPABILITIES = {"projects.pick", "files.pick"}
 CAST_IMPORT_TOOL, CAST_STATUS_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL = (
     cast_tools.IMPORT_TOOL, cast_tools.STATUS_TOOL, cast_tools.REQUEST_TOOL, cast_tools.LINES_TOOL)      # route_map・route_verify が *_TOOL を拾う
 CAST_TOOLS = cast_tools.TOOLS
+WORK_RUN_TOOL, WORK_STATUS_TOOL = work_tools.TOOLS      # 同じく、route_map・route_verify が拾う
 # 一覧から外した契約を取りに来るための道具。
 #
 # 一覧に全部の契約を載せると、使わない道具のぶんまで毎ターン払うことになる。
@@ -431,8 +432,7 @@ def _status_of(team: dict) -> dict:
 
 def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], permissions: set[str]) -> dict:
     """同期の処理（下書きを作る・状態・結果・伝える）。呼び出し側が to_thread へ出す。"""
-    from app.commander import leader_mcp, team_leader, team_roles, teams
-    from app.project_lab import team_view
+    from app.commander import team_leader, teams
 
     project_id = claims.get("project_id")
     if not _nexarch_tools(project_id, permissions, orchestrator=is_orchestrator(claims)):
@@ -486,12 +486,26 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         recent = [brief(t) for t in rows[:10] if t["id"] not in {m["team_id"] for m in mine}]
         return {"in_this_conversation": mine, "recent": recent}
     team = _team_for(arguments.get("team_id"), claims)
-    if name in (NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL):
-        if worker_scope(claims):    # チームの担い手は自分のチームの設定を触れない（チームリーダーの道具で足りる）
-            raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
-        if name == NEXARCH_SETTINGS_TOOL:
-            return _nexarch_settings(team, arguments, trusted=is_orchestrator(claims))
-        return _nexarch_roles(team, arguments, trusted=is_orchestrator(claims))
+    if name in (NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL) and worker_scope(claims):
+        # チームの担い手は自分のチームの設定を触れない（チームリーダーの道具で足りる）
+        raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
+    if teams.is_remote(team):       # ほかの機械で動いているチーム: 同じ道具を、動いている機械で行う
+        from app.commander import remote_teams
+
+        if remote_teams.goes_there(name, arguments):
+            return remote_teams.tool(team, name, arguments, trusted=is_orchestrator(claims))
+    return team_tool(team, name, arguments, trusted=is_orchestrator(claims))
+
+
+def team_tool(team: dict, name: str, arguments: dict[str, Any], *, trusted: bool) -> dict:
+    """1 つのチームへの道具。会話・司令塔のほか、ほかの機械から任されたチームへの操作（commander/lent_teams.py）も同じ物を通る。"""
+    from app.commander import leader_mcp, team_leader, teams
+    from app.project_lab import team_view
+
+    if name == NEXARCH_SETTINGS_TOOL:
+        return _nexarch_settings(team, arguments, trusted=trusted)
+    if name == NEXARCH_ROLES_TOOL:
+        return _nexarch_roles(team, arguments, trusted=trusted)
     if name == NEXARCH_CONTROL_TOOL:
         if set(arguments) != {"team_id", "action"} or arguments.get("action") not in ("stop", "resume"):
             raise HTTPException(status_code=422, detail="action は stop か resume です")
@@ -1439,7 +1453,7 @@ def worker_scope(claims: dict[str, Any] | None) -> dict | None:
 _WORKER_WRITE_TOOLS = frozenset({
     NEXARCH_REQUEST_TOOL, NEXARCH_TASK_TOOL, NEXARCH_FINISH_TOOL, LAB_RUN_START_TOOL, LAB_RUN_STOP_TOOL,
     PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL, NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL,
-    CAST_IMPORT_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL,
+    CAST_IMPORT_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL, WORK_RUN_TOOL, WORK_STATUS_TOOL,
 })
 
 
@@ -1668,7 +1682,7 @@ def _resolve_project_directory(project_id: str, relative_directory: object) -> P
 # token が指している今の project の中に限られ、必要な権限も明示発行と同じものを見る。
 # つまり agent が自分で control_deck.project_output_grant を呼べば得られるものと同じで、
 # 省けるのは手順だけである。置き先を選びたいときは今までどおり明示的に呼べばよい。
-AUTO_OUTPUT_DIRECTORY = "assets"
+AUTO_OUTPUT_DIRECTORY = project_lab.OUTPUT_DIRECTORY
 
 
 def _auto_output_grant(
@@ -1682,17 +1696,9 @@ def _auto_output_grant(
     if not isinstance(project_id, str) or addon_id not in _eligible_output_addons(permissions):
         return None
     try:
-        project = project_lab.resolve_project(project_id)
-    except project_lab.ProjectLabError:
-        return None
-    directory = project / AUTO_OUTPUT_DIRECTORY
-    try:
-        # 置き先が無ければ作る。掘るのは project 直下の1段だけで、既にあれば触らない。
-        directory.mkdir(exist_ok=True)
-        if not directory.is_dir() or not directory.resolve().is_relative_to(project):
-            return None
+        directory = project_lab.output_directory(project_lab.resolve_project(project_id))
         grant = runtime_grants.create(addon_id, user.id, str(directory), "export")
-    except (OSError, runtime_grants.GrantError):
+    except (OSError, project_lab.ProjectLabError, runtime_grants.GrantError):
         return None
     # 公開用の metadata は grant_id を返す（内部の id ではない）。
     value = grant.get("grant_id")
@@ -1745,6 +1751,8 @@ async def list_tools(
     if "settings.manage" in permissions and not readonly_worker:
         tools.extend(_runpod_tool_definitions())
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
+    if not readonly_worker:
+        tools.extend(work_tools.definitions(permissions, worker=scope is not None))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions, orchestrator=is_orchestrator(claims)))
     tools.extend(_swarm_tools(scope))
     level = ops_level(request, permissions, claims)
@@ -1882,6 +1890,8 @@ async def call_tool(
         import asyncio as _asyncio
 
         return await _asyncio.to_thread(_run_lab_tool, body.name, body.arguments, user, permissions, db, request)
+    if body.name in work_tools.TOOLS:
+        return await work_tools.run(body.name, body.arguments, user=user, claims=claims, scope=scope, permissions=permissions, db=db, request=request)
     if body.name in RUNPOD_TOOLS:
         if "settings.manage" not in permissions:
             raise HTTPException(status_code=404, detail="runpod toolが見つかりません")
@@ -2014,6 +2024,7 @@ async def call_tool(
             owner_user_id=user.id,
             permissions=permissions,
         )
+        job.project_id = claims.get("project_id")
         if addon_id == "media-forge" and contribution_id == "media.generate":
             job.mcp_subject = claims.get("sub")
         result = await execution.wait_agent_tool_job(job)

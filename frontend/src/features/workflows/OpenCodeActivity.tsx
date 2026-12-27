@@ -3,6 +3,9 @@
  * OpenCode v2 のサーバー（opencode serve）から流れてくる道具の実行と許可の問い合わせを、
  * Claude Code のように 1 行ずつ出す。携帯で押しやすいよう、押せる所は高さ 44px（h-11）以上にする。 */
 import { createContext, useContext, useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
+import { api } from "../../api/client";
+import { WORK_JOB_KIND, workProgressText, type AgentToolJob, type WorkProgress } from "../../api/addonTools";
 import type { ChildActivity, ChildStep } from "./openCodeToolMerge";
 import { WorkIcon, WorkOpIcon, workRole, WorkRoleBadge } from "./workKinds";
 export { mergeTool } from "./openCodeToolMerge";
@@ -221,9 +224,46 @@ const TOOL_LABEL: Record<string, string> = {
   websearch: "Search", subagent: "Task", task: "Task", execute: "MCP", skill: "Skill", question: "Ask",
 };
 
+/** 機械へ配ったコマンドの道具（control_deck.work_run・work_status）。名前の前に MCP サーバーの名前が付く。まとめて呼ぶ道具（execute）は、書いた中身で見分ける。 */
+const workTool = (tool: OpenCodeTool) => /control_deck_work_(run|status)\b/.test(tool.name === "execute" ? String(tool.input?.code ?? "") : tool.name);
+/** 頼んだコマンドか、決まりにある仕事の名前。 */
+const workAsked = (tool: OpenCodeTool): unknown[] => [tool.input?.commands, tool.input?.jobs].find((one) => Array.isArray(one) && one.length > 0) as unknown[] ?? [];
+const WORK_STATE: Record<string, string> = { passed: "全部通りました", failed: "落ちた物があります", error: "動かせませんでした", canceled: "止めました", running: "動いています", queued: "順番を待っています" };
+interface WorkAnswer { state: string; now?: string; reason?: string; done?: number; total?: number; seconds?: number; machines?: { name: string; done: number }[];
+  units?: { command: string; state: string; machine?: string; exit_code?: number | null; output?: string; reason?: string }[] }
+
+/** 答え（1 行の JSON。長いときは橋が後ろの行に断りを足す）。読めなければ null。 */
+export function workAnswer(output: string): WorkAnswer | null {
+  try {
+    const answer = JSON.parse(output.split("\n")[0]) as WorkAnswer | null;
+    return answer?.state ? answer : null;
+  } catch { return null; }
+}
+/** 「8 / 8 · 落ちた物があります（42 秒） · 推論 PC 5・この機械 3」。 */
+function workLine(answer: WorkAnswer): string {
+  const places = (answer.machines ?? []).filter((m) => m.done > 0);
+  const names = places.map((m) => (places.length > 1 ? `${m.name} ${m.done}` : m.name)).join("・");
+  const state = (WORK_STATE[answer.state] ?? answer.state) + (answer.seconds ? `（${Math.round(answer.seconds)} 秒）` : "");
+  return [answer.total ? `${answer.done ?? 0} / ${answer.total}` : "", answer.now ?? state, names || answer.reason].filter(Boolean).join(" · ");
+}
+/** 開いたときの、まとめの 1 行と、コマンドごとの結果（落ちた物が先）。 */
+const workRows = (answer: WorkAnswer) => [workLine(answer), ...(answer.units ?? []).map((u) =>
+  `${u.state === "passed" ? "✓" : "✕"} ${u.command}（${[u.machine, u.exit_code != null && `終了 ${u.exit_code}`, u.reason].filter(Boolean).join("・")}）${u.output ? `\n${u.output.trim()}` : ""}`)].join("\n\n");
+
+/** 動いている間の 1 行。道具の答えは終わるまで来ないので、同じ頼みの Job から読む。 */
+function WorkLive({ tool }: { tool: OpenCodeTool }) {
+  const { data } = useQuery({ queryKey: ["jobs", WORK_JOB_KIND], refetchInterval: 2000,
+    queryFn: () => api<(AgentToolJob & { progress?: WorkProgress })[]>(`/jobs?kind=${WORK_JOB_KIND}&limit=5`) });
+  const first = String(workAsked(tool)[0] ?? "").trim().split(/\s+/).join(" ").slice(0, 80);
+  const job = data?.find((j) => ["running", "queued"].includes(j.status) && (tool.input?.job_id ? j.id === tool.input.job_id : j.title.startsWith(first)));
+  return <>{job ? workProgressText(job.progress) : "実行中…"}</>;
+}
+
 /** 道具の入力を 1 行にまとめる（コマンド・ファイル・検索語）。 */
 export function toolSummary(tool: OpenCodeTool): string {
   const input = tool.input ?? {};
+  const asked = workTool(tool) ? workAsked(tool) : [];
+  if (asked.length) return `${asked[0]}${asked.length > 1 ? ` ほか ${asked.length - 1} 件` : ""}`;
   for (const key of ["command", "filePath", "path", "pattern", "url", "query", "description", "prompt"]) {
     const value = input[key];
     if (typeof value === "string" && value.trim()) return value.trim().split("\n")[0];
@@ -251,11 +291,12 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
   const [open, setOpen] = useState(false);
   const summary = toolSummary(tool);
   const running = tool.status === "running";
-  const failed = tool.status === "failed";
   const output = (tool.output ?? "").trim();
+  const work = workTool(tool) ? workAnswer(output) : null;
+  const failed = tool.status === "failed" || work?.state === "failed" || work?.state === "error";
   // 子エージェントの行は、下の名札に状態の言葉（動作中）が出るので「実行中…」を重ねない
-  const preview = output ? output.split("\n")[0] : running && !isSubagent(tool) ? "実行中…" : "";
-  const more = output ? output.split("\n").length - 1 : 0;
+  const preview = work ? workLine(work) : (output ? output.split("\n")[0] : running && !isSubagent(tool) ? workTool(tool) ? <WorkLive tool={tool} /> : "実行中…" : "");
+  const more = output && !work ? output.split("\n").length - 1 : 0;
   return (
     <div className="min-w-0">
       <button type="button" onClick={() => setOpen((v) => !v)} aria-expanded={open}
@@ -267,7 +308,7 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
           </span>
           <WorkOpIcon tool={tool.name} />
           <span className={`min-w-0 flex-1 ${open ? "whitespace-pre-wrap break-all" : "flex"}`}>
-            <span className="shrink-0 font-bold text-zinc-900 dark:text-zinc-50">{TOOL_LABEL[tool.name] ?? tool.name}</span>
+            <span className="shrink-0 font-bold text-zinc-900 dark:text-zinc-50">{workTool(tool) ? "機械で実行" : TOOL_LABEL[tool.name] ?? tool.name}</span>
             {summary && (open ? (
               <span className="text-zinc-700 dark:text-zinc-200">({summary})</span>
             ) : (
@@ -299,8 +340,8 @@ export function ToolRow({ tool }: { tool: OpenCodeTool }) {
           )}
           <div className="flex min-w-0 gap-2">
           <span aria-hidden className="shrink-0 text-zinc-400 dark:text-zinc-500">⎿</span>
-          <pre className={`max-h-60 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all border-l border-zinc-200 pl-2.5 dark:border-zinc-700/80 ${failed ? "text-red-600 dark:text-red-400" : "text-zinc-600 dark:text-zinc-400"}`}>
-            {output || (running ? "実行中…" : "（出力なし）")}
+          <pre className={`max-h-60 min-w-0 flex-1 overflow-auto whitespace-pre-wrap break-all border-l border-zinc-200 pl-2.5 dark:border-zinc-700/80 ${failed && !work ? "text-red-600 dark:text-red-400" : "text-zinc-600 dark:text-zinc-400"}`}>
+            {(work ? workRows(work) : output) || (running ? "実行中…" : "（出力なし）")}
           </pre>
           </div>
         </div>

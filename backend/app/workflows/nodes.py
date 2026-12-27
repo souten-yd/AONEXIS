@@ -1188,7 +1188,7 @@ async def _with_skills(system: str, config: dict, base_url: str, model: str) -> 
 
 async def node_llm(config: dict, ctx: dict) -> dict:
     from app.models_mgmt.runtime_lifecycle import RuntimeStartupError, ensure_chat_model_ready
-    from app.models_mgmt.runtime_provider import resolve_target, response_format_candidates
+    from app.models_mgmt.runtime_provider import response_format_candidates, sending_target
     from app.models_mgmt.runtime_policy import ensure_gpu_profile
 
     base_url = render_template(str(config.get("base_url", default_llm_url())), ctx).strip().rstrip("/")
@@ -1197,7 +1197,7 @@ async def node_llm(config: dict, ctx: dict) -> dict:
         raise NodeError("LLM runtime routeが不正です", code="LLM_ROUTE_INVALID", retryable=False)
     # ゲートウェイ宛は実エンドポイントへ解決する。以降のGPUプロファイル・起動待ち・
     # 直接HTTP呼び出しはいずれも実ポート前提のため。
-    base_url, model = resolve_target(base_url, model)
+    base_url, model = sending_target(base_url, model)
     if ctx_protected(ctx):
         # このフローは守るデータ（規格・自分のアイデア）を読んでいる。プロンプトに入りうるので、ローカルの LLM だけ
         from app.knowledge import protection
@@ -2162,6 +2162,37 @@ async def node_python_exec(config: dict, ctx: dict) -> dict:
     return await _run_command([sys.executable, "-I", "-c", code], cwd, timeout, input_text=stdin_text)
 
 
+async def node_work_run(config: dict, ctx: dict) -> dict:
+    """コマンド（1 行に 1 つ）を、配り方に従って機械で動かす。箱の中・作業場所の写しで動き、元のファイルは変わらない。
+
+    コマンドが落ちたら ok=false（stop_on_failure なら、ここで失敗にする）。動かせなかったときは、いつも失敗にする。"""
+    from app.work import uses
+    from app.work.run import WorkError
+
+    folder = _resolve_cwd(config, ctx)
+    if folder is None:
+        raise NodeError("作業ディレクトリ（git のフォルダ）を指定してください", code="WORK_NOT_STARTED", retryable=False)
+    written = str(config.get("commands", ""))
+    if re.search(r"\{\{\s*secrets\.", written):
+        raise NodeError("コマンドへ鍵（secrets）は渡せません。記録と、動かす機械に残るためです", code="WORK_NOT_STARTED", retryable=False)
+    commands = [line.strip() for line in render_template(written, ctx).splitlines() if line.strip()]
+    try:
+        ask = uses.asked({"commands": commands, "on": render_template(str(config.get("machine") or ""), ctx).strip(), "spread": str(config.get("spread") or ""),
+                          "timeout": int(float(config.get("timeout") or 900))})
+        out = await asyncio.to_thread(uses.shown, await uses.perform(Path(folder), ask, on_change=lambda report: report_progress(*uses.progress(report)[:3])))
+    except (WorkError, ValueError) as exc:
+        raise NodeError(str(exc), code="WORK_NOT_STARTED", retryable=False) from exc
+    first = out["units"][0]
+    out = {**out, "ok": out["state"] == "passed", "machines": "・".join(one["name"] for one in out["machines"] if one["done"]), "exit_code": first["exit_code"],
+           "output": first["output"]}
+    if out["state"] in ("error", "canceled"):
+        raise NodeError(f"動かせませんでした: {first.get('reason') or first['command']}", code="WORK_NOT_RUN", details=out)
+    if not out["ok"] and config.get("stop_on_failure") in (True, "true"):
+        raise NodeError(f"{out['total']} 件のうち {out['failed']} 件が通りませんでした（{first['command'][:120]}: 終了コード {first['exit_code']}）",
+                        code="WORK_FAILED", retryable=False, details=out)
+    return out
+
+
 # ---- RAG（埋め込み + SQLite ベクトルストア） ----
 
 
@@ -2600,6 +2631,7 @@ NODE_EXECUTORS = {
     "cmd.git": node_git,
     "cmd.cpp_build": node_cpp_build,
     "cmd.python": node_python_exec,
+    "work.run": node_work_run,
     "web.browser": node_browser,
     "rag.build": node_rag_build,
     "rag.query": node_rag_query,
@@ -2628,6 +2660,7 @@ NODE_TIMEOUTS = {
     "cmd.git": 620,
     "cmd.cpp_build": 1820,
     "cmd.python": 620,
+    "work.run": 6 * 3600 + 600,
     "web.browser": 190,
     "rag.build": 620,
     "rag.query": 320,

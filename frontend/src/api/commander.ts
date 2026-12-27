@@ -225,8 +225,9 @@ export interface ModelChoices {
   choices: ModelChoice[];
   note?: string;
 }
-export async function fetchModelChoices(): Promise<ModelChoices> {
-  return api<ModelChoices>("/commander/model-choices");
+/** team: ほかの機械で動くチームの id（その機械で選べる物を返す）。 */
+export async function fetchModelChoices(team = ""): Promise<ModelChoices> {
+  return api<ModelChoices>(`/commander/model-choices${team ? `?team=${encodeURIComponent(team)}` : ""}`);
 }
 export const MODEL_GROUP_LABEL: Record<string, string> = {
   local: "ローカル", opencode: "OpenCode（無料・Go）", openrouter: "OpenRouter",
@@ -421,7 +422,8 @@ export const checkText = (c: CheckSpec): string => {
   return typeof c === "string" || "kind" in c || !c.cwd ? command : `${command}（${c.cwd}）`;
 };
 
-export interface CheckRow { cmd: string; exit_code: number; seconds: number; tail: string }
+/** machine は動いた機械の名前（古い結果には無い）。 */
+export interface CheckRow { cmd: string; exit_code: number; seconds: number; tail: string; machine?: string }
 export interface ChecksResult {
   status: "running" | "passed" | "failed" | "error";
   ran_at: number;
@@ -546,6 +548,37 @@ export interface TeamRoom {
   can_land: boolean;
   /** 依頼書の下書きの本文（下書きのときだけ。無ければ空）。 */
   draft: string;
+  /** 任せたのに始められず下書きへ戻った理由と、任せようとした機械。 */
+  draft_error?: string;
+  draft_machine?: string;
+  local_only?: boolean;
+}
+
+/** チームを動かせる機械（docs/remote-teams.md）。closed_reason は手元の LLM だけのチームのとき。 */
+interface MachineState { ready: boolean; reason: string; closed_reason: string }
+export interface TeamMachines {
+  /** 設定で決めた機械（空はこの機械）。 */
+  default: string;
+  here: MachineState;
+  machines: (MachineState & { id: string; name: string; asleep: boolean; busy: boolean })[];
+  /** 最初に選んでおく機械（空はこの機械）。 */
+  recommended: string;
+  /** この機械の会話で OpenCode が動くか。動かなければ、依頼書の下書きは会話の LLM が作る。 */
+  opencode: boolean;
+  /** 許可を頼んで、相手の返事を待っている機械がある。 */
+  waiting?: boolean;
+}
+export const TEAM_MACHINES_KEY = ["commander-team-machines"] as const;
+export async function fetchTeamMachines(): Promise<TeamMachines> {
+  return api<TeamMachines>("/commander/team-machines");
+}
+export async function putTeamMachine(machine: string): Promise<void> {
+  await api("/commander/settings/team-machine", { method: "PUT", json: { machine } });
+}
+/** ほかの機械で動いているチームの様子。step が running になるまでは said（と送った量）を見せる。 */
+export interface RemoteTeam {
+  machine: string; name: string; step: string; said?: string; done?: number | null; total?: number | null;
+  uncommitted: boolean; left_out: string[]; problem: string; seen: number; closed: boolean; lost: string;
 }
 
 export interface Team {
@@ -556,6 +589,9 @@ export interface Team {
   overrides?: string[];
   /** 要約（?summary=true）のときだけ付く。 */
   room?: TeamRoom;
+  /** 動かしている機械（この機械なら無い）。 */
+  machine?: string;
+  remote?: RemoteTeam | null;
   members: TeamMember[];
   tasks: TeamTask[];
   /** 見張りの通知（既定オン）。 */
@@ -667,8 +703,8 @@ export async function createTeam(name: string): Promise<Team> {
   return api<Team>("/commander/teams", { method: "POST", json: { name } });
 }
 /** 目標からチームを作る（チームリーダーが計画する。結果は一覧の leader_run で見る）。workdir が空なら新しい自動の作業場所。 */
-export async function createAutoTeam(goal: string, workdir = "", name = "", inputPaths: string[] = []): Promise<Team> {
-  return api<Team>("/commander/teams/auto", { method: "POST", json: { goal, workdir, name, ...(inputPaths.length ? { input_paths: inputPaths } : {}) } });
+export async function createAutoTeam(goal: string, workdir = "", name = "", inputPaths: string[] = [], machine = ""): Promise<Team> {
+  return api<Team>("/commander/teams/auto", { method: "POST", json: { goal, workdir, name, ...(inputPaths.length ? { input_paths: inputPaths } : {}), ...(machine ? { machine } : {}) } });
 }
 /** 既存のチームのチームリーダーに一文を頼む（計画を作って板へ足す。結果は一覧の leader_run で見る）。 */
 export async function askLeader(id: string, goal: string, inputPaths: string[] = []): Promise<Team> {
@@ -680,9 +716,9 @@ export async function answerLeaderQuestion(id: string, questionId: string, answe
 export async function resumeLeader(id: string): Promise<Team> {
   return api<Team>(`${teamUrl(id)}/leader/resume`, { method: "POST" });
 }
-/** 会話から作った依頼書の下書きを始める（直した文があればそれで）。 */
-export async function startTeamDraft(id: string, text = ""): Promise<Team> {
-  return api<Team>(`${teamUrl(id)}/draft/start`, { method: "POST", json: { text } });
+/** 会話から作った依頼書の下書きを始める（直した文があればそれで）。machine は動かす機械（空はこの機械）。 */
+export async function startTeamDraft(id: string, text = "", machine = ""): Promise<Team> {
+  return api<Team>(`${teamUrl(id)}/draft/start`, { method: "POST", json: { text, ...(machine ? { machine } : {}) } });
 }
 /** 依頼書の下書きのまま、やめる（走っていないチームを消す）。 */
 export async function discardTeamDraft(id: string): Promise<void> {

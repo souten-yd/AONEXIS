@@ -8,11 +8,12 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  fetchCommanderSettings, fetchTeamDefaultValues, putTeamDefaultValues, TEAM_DEFAULT_VALUES_KEY, type TeamDefaultValues,
+  fetchCommanderSettings, fetchTeamDefaultValues, putTeamDefaultValues, putTeamMachine, TEAM_DEFAULT_VALUES_KEY, TEAM_MACHINES_KEY, type TeamDefaultValues,
 } from "../../api/commander";
 import { BottomSheet, ConfirmDialog, primaryButtonClass, secondaryButtonClass, Skeleton } from "../../components/ui";
 import { IconChevronLeft } from "../../components/icons";
 import { useToasts } from "../../stores";
+import { MachineSelect, useTeamMachines } from "./TeamMachine";
 import { endpointText } from "./TeamRoles";
 import { SettingGroup, SettingRow, SwarmLimitsSheet, swarmLimitsText, Switch } from "./TeamSettings";
 
@@ -69,6 +70,16 @@ export function NexarchSettings({ expert, onBack, open }: {
     }
   };
   const set = (values: Partial<TeamDefaultValues>) => { void put(values).catch(() => undefined); };
+  const machines = useTeamMachines();
+  const setMachine = async (id: string) => {
+    setBusy(true);
+    try {
+      await putTeamMachine(id);
+      await qc.invalidateQueries({ queryKey: TEAM_MACHINES_KEY });
+      show("動かす機械の既定を変えました（次に頼むときから効きます）");
+    } catch (e) { show(e instanceof Error ? e.message : "変えられませんでした", "error"); }
+    setBusy(false);
+  };
 
   return (
     <div data-nexarch-settings>
@@ -117,6 +128,14 @@ export function NexarchSettings({ expert, onBack, open }: {
                 note={`チームリーダー: ${endpointText(settings?.default_leader)}`}>
                 <button type="button" onClick={open.teamDefaults} className={editButton}>変える</button>
               </SettingRow>
+              {Boolean(machines?.machines.length) && (
+                <li data-setting="machine" className="py-2">
+                  <MachineSelect all={machines} value={machines!.default} onChange={(id) => void setMachine(id)} label="チームを動かす機械" disabled={busy} />
+                  <p className="mt-0.5 break-words text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    ほかの機械に任せると、作業場所の中身を丸ごと渡し、変更だけを受け取ります。頼むときに 1 回ごとに変えられます。
+                  </p>
+                </li>
+              )}
               {expert && (
                 <SettingRow id="on_limit" title="上限で止まったら別の担い手へ引き継ぐ" help="切にすると、回復を待ちます。">
                   <Switch label="上限で止まったら別の担い手へ引き継ぐ" checked={data.values.on_limit !== "wait"} disabled={busy} onChange={(v) => set({ on_limit: v ? "handoff" : "wait" })} />

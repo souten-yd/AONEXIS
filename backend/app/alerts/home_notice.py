@@ -129,6 +129,17 @@ def _collect(db: Session, user: User | None, can, app_states: list[dict] | None 
                                   "to": "/?approvals=1", "at": _ts(rec.get("created_at"))})
         except Exception:  # noqa: BLE001
             logger.debug("承認待ちを読めません", exc_info=True)
+        # 4-2) ほかの機械からの頼み（許可する・断る・番号の期限が切れると消える）。押すと、番号を見くらべて許可する所が開く
+        try:
+            from app.addons import lending
+            from app.standby import peer
+
+            for key, permits, what in (("lend", lending._permits, "使いたい"), ("standby", peer.permits, "控えにしたい")):  # noqa: SLF001
+                items.extend({"key": f"{key}:{row['id']}", "level": "attention", "title": f"{_short(row['name'], 60)} が、この機械を{what}と頼んでいます",
+                              "message": "両方の画面の番号を見くらべて、許可するかを決めてください", "to": "/settings/nodes", "at": _ts(row["created_at"])}
+                             for row in permits.rows() if row["state"] == "pending")
+        except Exception:  # noqa: BLE001
+            logger.debug("ほかの機械からの頼みを読めません", exc_info=True)
         # 5) 試験の失敗（この変更で新しく落ちた・期限切れの隔離・3 日動かない失敗）。台帳を読むだけ（15 秒の使い回し）。
         #    ホームに出すかは端末ごとの設定（設定 → 表示と操作）で、画面側が `tests:` の行を外す
         try:

@@ -20,6 +20,7 @@ import subprocess
 import sys
 from pathlib import Path
 
+from app.config import get_config
 from app.knowledge import backup, storage
 from app.platforms import host
 
@@ -31,13 +32,12 @@ def _print(obj) -> None:
 def _service_active() -> bool:
     if host.has_login_services:
         state = host.login_service("web")
-        return bool(state["running"] or state["unknown"])      # 読めないときに DB を移すと壊れるので、動いているとみなす
+        # 読めないときに DB を移すと壊れるので、動いているとみなす。名前を変えて導入した本体は、待ち受けている番号で分かる
+        return bool(state["running"] or state["unknown"] or get_config().server.port in {port for _, port in host.listening()})
     try:
-        result = subprocess.run(["systemctl", "--user", "is-active", "control-deck-web.service"],
-                                capture_output=True, text=True, timeout=10, check=False)
+        return host.service("is-active", "control-deck-web.service", timeout=10).stdout.strip() == "active"
     except (OSError, subprocess.SubprocessError):
         return False
-    return result.stdout.strip() == "active"
 
 
 def overview() -> dict:
@@ -115,7 +115,7 @@ def main(argv: list[str]) -> int:
             _print(backup.relocate_blobs(dry_run=not args.apply, keep_source=args.keep_source))
         elif args.cmd == "move-db":
             if _service_active() and not args.force:
-                raise storage.StorageError("AONEXIS が動いています。止めてから実行してください（./deck.sh stop）")
+                raise storage.StorageError(f"AONEXIS が動いています。止めてから実行してください（{host.stop_steps}）")
             _print(backup.move_db(args.shard, args.target))
     except (storage.StorageError, backup.BackupError) as exc:
         print(f"エラー: {exc}", file=sys.stderr)

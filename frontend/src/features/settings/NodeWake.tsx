@@ -90,6 +90,16 @@ export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<
   );
 }
 
+/** 眠らせる・電源を切るが、どこにあるか。使えない機械なら、その理由（1 行）。 */
+export function PowerLimit({ node }: { node: InferenceNode }) {
+  const r = node.remote;
+  const why = !r?.paired ? "眠らせる・電源を切るは、使えません。6 桁の番号でつないだ機械だけの操作です（「機械を追加」からつなぎ直すと使えます）。起こすのは、下の「起こし方」を選ぶと使えます。"
+    : r.can_manage === false ? `眠らせる・電源を切るは、使えません。${r.manage_reason || `${node.name} の主の司令塔ではありません`}。`
+    : !r.agent ? `眠らせる・電源を切るは、いまは使えません。${node.name} の代理（node-agent）が応答していません。`
+    : `いま眠らせる・再起動・電源を切るは、${node.name} の名前の横の「⋯」にあります。${(node.power.wake ?? "none") === "none" ? "使っていないときに自動で止めるには、先に「起こし方」を選んでください。" : ""}`;
+  return <p className={settingsHintClass} data-testid={`power-limit-${node.id}`}>{why}</p>;
+}
+
 const idleAction = (power: Partial<NodePower>) => power.idle_action ?? (power.can_suspend ? "suspend" : "none");
 
 /** 使っていないとき（そのまま・眠らせる・電源を切る）と、待つ時間。起こせて、代理で電源を操作できる機械だけ。 */
@@ -158,8 +168,8 @@ export function HomeHubSettings({ hub, onChanged }: { hub?: HubView; onChanged: 
   return (
     <div className="space-y-2" data-testid="homehub-settings">
       <SettingRows>
-        <SettingRow label="ハブの宛先" htmlFor="hub-url" hint="QnapHomeHub の LAN の住所（例 http://192.168.68.57:8787）。設定 egress.lan_allowed_hosts に書いた宛先だけ受けます">
-          <input id="hub-url" className={settingsInputClass} value={url || hub?.base_url || ""} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.68.57:8787" />
+        <SettingRow label="ハブの宛先" htmlFor="hub-url" hint="QnapHomeHub の LAN の住所（例 http://192.168.1.57:8787）。設定 egress.lan_allowed_hosts に書いた宛先だけ受けます">
+          <input id="hub-url" className={settingsInputClass} value={url || hub?.base_url || ""} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.57:8787" />
         </SettingRow>
         <SettingRow label="ハブの鍵（hh_…）" htmlFor="hub-key" hint="QnapHomeHub の管理画面で、機器と操作（power）を絞って作った鍵です。暗号化して保存し、画面には出しません">
           <input id="hub-key" type="password" autoComplete="off" className={settingsInputClass} value={key} onChange={(e) => setKey(e.target.value)} placeholder={hub?.has_key ? "（保存済み）" : "hh_…"} />

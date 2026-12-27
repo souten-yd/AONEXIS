@@ -242,7 +242,7 @@ def test_release_bundle_status_uses_live_service_health(monkeypatch, tmp_path):
         {"name": "Fake", "kind": "release-bundle", "route_gated": False, "summary": "Fake", **spec()},
     )
     monkeypatch.setattr(registry, "KNOWN_FEATURES", {*registry.KNOWN_FEATURES, "fake-addon"})
-    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _addon_id: {"enabled": True})
+    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _addon_id, **_: {"enabled": True})
     monkeypatch.setattr(release_bundle, "health", lambda *_args: (False, "service is stopped"))
     state = registry.status("fake-addon")
     assert state["installed"] is True
@@ -265,10 +265,10 @@ def test_release_bundle_enable_disable_controls_addon_registry(monkeypatch, tmp_
     monkeypatch.setattr(release_bundle, "health", lambda *_args: (True, ""))
     enabled = False
 
-    def addon_status(_addon_id):
+    def addon_status(_addon_id, **_):
         return {"enabled": enabled}
 
-    def set_enabled(_addon_id, value, grants=None):
+    def set_enabled(_addon_id, value, grants=None, **_):
         nonlocal enabled
         enabled = value
         return addon_status(_addon_id)

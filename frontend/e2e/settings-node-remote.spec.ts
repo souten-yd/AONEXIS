@@ -65,6 +65,21 @@ for (const width of [1280, 320]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
     });
 
+    test("電源の節には、どこで眠らせるか・使えない機械はその理由が 1 行で出る", async ({ page }) => {
+      await presetExpert(page, true);
+      const reasons = { ...state, nodes: [...state.nodes, { ...base, id: "other", name: "人の機械", status: "up", remote: { paired: true, reason: "", agent: true, agent_version: "0.5.1", alerts: 0, can_manage: false, manage_reason: "ほかの司令塔が管理しています" } },
+        { ...base, id: "quiet", name: "静かな機械", status: "up", remote: { paired: true, reason: "", agent: false, agent_version: "", alerts: 0 } }] };
+      await page.route("**/api/v1/inference-nodes", (r) => (r.request().method() === "GET" ? r.fulfill({ json: reasons }) : r.fallback()));
+      await page.goto("/settings/nodes");
+      await expect(page.getByTestId("power-limit-game")).toContainText("ゲーム用 PC の名前の横の「⋯」にあります");
+      await expect(page.getByTestId("power-limit-plain")).toContainText("6 桁の番号でつないだ機械だけの操作です");
+      await expect(page.getByTestId("power-limit-other")).toContainText("ほかの司令塔が管理しています");
+      await expect(page.getByTestId("power-limit-quiet")).toContainText("静かな機械 の代理（node-agent）が応答していません");
+      await expect(page.getByLabel("チャットの主の機械")).toHaveCount(0);      // 会話の機械を決める所は「仕事の配り方」だけ
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+      await page.screenshot({ path: `test-results/node-power-${width}.png`, fullPage: true });
+    });
+
     test("使っていないときの動きを選んで保存・待っている理由", async ({ page }) => {
       await presetExpert(page, true);
       const waiting = { ...state, nodes: state.nodes.map((n) => (n.id === "game" ? { ...n, remote: { ...n.remote, idle_wait: ["実行中の Job 1 件"], reports_use: true } } : n)) };

@@ -320,6 +320,10 @@ async def _idle_one(node: dict) -> None:
     node_id, setting = node["id"], nodes.normalize_power(None, node.get("power"))
     action = setting["idle_action"]
     try:
+        from app.standby import link as standby_link
+
+        if standby_link.sending_to(node_id):               # 控えへ写している間は、使っていない時間を数え直さずに待つ
+            return
         waiting = await in_use(node, action)
         now = time.monotonic()
         if waiting:
@@ -329,6 +333,8 @@ async def _idle_one(node: dict) -> None:
         if now - max(nodes.state(node_id).last_used, _idle_since.setdefault(node_id, now)) < setting["idle_suspend_min"] * 60:
             return
         _idle_refused.pop(node_id, None)
+        if standby_link.before_sleep(node_id):             # 眠らせる前に、控えへ 1 回写す（失敗しても、次は眠らせる）
+            return
         try:
             await power(node, action, force=False)
         except OpsError as exc:                             # 断られた（ゲーム中・代理の設定で切ってある など）。次に試すまで画面に残す

@@ -7,8 +7,9 @@
   （shlex.split した引数列。パイプや && は使えない）。環境変数は PATH・HOME・LANG だけ。
 - 作業フォルダは Terminal の実体のパス（manager.session_cwd）を commander.workdir.resolve_dir で検証してから使う。
   分からない・検証に通らなければ実行せず `error`（「実行できませんでした」）。
-- 結果は task["checks_result"] = {status: running|passed|failed|error, ran_at, results: [{cmd, exit_code, seconds, tail}]}。
-  落ちたコマンドで止める（残りは実行しない）。
+- 結果は task["checks_result"] = {status: running|passed|failed|error, ran_at, results: [{cmd, exit_code, seconds, tail, machine}]}。
+  落ちたコマンドで止める（残りは実行しない）。machine は動いた機械の名前。
+- 動かす機械は「仕事の配り方」の「試験・確認」に従う（_run_away。docs/distributed-work.md）。ほかの機械では箱の中・作業場所の写しで動く。
 - 落ちたら（failed）担当へ自動でもう一度送る（リセットしない＝前の文脈を使う）。2 回まで。
   それでも落ちれば status を blocked にして通知（種類 blocked）。T3 で別のモデルへの付け替えを足す前提。
 - 失敗は「コードの不合格」と「確認のコマンドの誤り」に分ける（classify_failure）。誤り（pytest の終了コード 4・5・127 など）は
@@ -214,58 +215,75 @@ def run_checks(team_id: str, task_id: int) -> dict:
         result = {"status": "error", "ran_at": teams._now(), "results": [],
                   "message": "実行できませんでした（作業フォルダが分からない・許可の外）"}
     else:
-        rows: list[dict] = []
-        for entry in commands:
-            if _is_lean(entry):
-                rows.append(_run_lean(entry, cwd))
-                if rows[-1]["exit_code"] != 0:
-                    break
-                continue
-            command, where = _resolve_check(entry, cwd)
-            if where is None:
-                rows.append({"cmd": command, "cwd": str((entry or {}).get("cwd") or "") if isinstance(entry, dict) else "",
-                             "exit_code": 127, "seconds": 0.0,
-                             "tail": f"実行できませんでした（cwd が作業フォルダの外か、ありません: {str((entry or {}).get('cwd') or '')[:120]}）"})
-            else:
-                row = _run_one(command, where)
-                if isinstance(entry, dict) and entry.get("cwd"):
-                    row["cwd"] = str(entry["cwd"])
-                rows.append(row)
-            if rows[-1]["exit_code"] != 0:
-                break  # 落ちたら残りは実行しない（直してからまとめてやり直す）
-        ok = len(rows) == len(commands) and all(r["exit_code"] == 0 for r in rows)
-        result = {"status": "passed" if ok else "failed", "ran_at": teams._now(), "results": rows}
+        result = _run_all(cwd, commands, local_only=bool(team.get("local_only")))
     _finish(team_id, task_id, result)
     return result
 
 
-def run_commands(cwd: str, commands: list) -> dict:
+def run_commands(cwd: str, commands: list, *, local_only: bool = False) -> dict:
     """任意のコマンド列を cwd（検証する）で順に実行して結果を返す（同期。leader の run_checks が使う）。
     落ちたら残りは実行しない。{command, cwd} の形も受け付ける（cwd は cwd の中の相対パス・realpath 検証）。"""
     try:
         path = workdir.resolve_dir(cwd)
     except (OSError, ValueError):
         return {"status": "error", "ran_at": teams._now(), "results": [], "message": "実行できませんでした（作業フォルダが分からない・許可の外）"}
-    rows: list[dict] = []
-    for entry in commands:
-        if _is_lean(entry):
-            rows.append(_run_lean(entry, path))
-            if rows[-1]["exit_code"] != 0:
-                break
-            continue
-        command, where = _resolve_check(entry, path)
-        if where is None:
-            rows.append({"cmd": command, "exit_code": 127, "seconds": 0.0,
-                         "tail": f"実行できませんでした（cwd が作業フォルダの外か、ありません: {str((entry or {}).get('cwd') or '')[:120]}）"})
-        else:
-            row = _run_one(command, where)
-            if isinstance(entry, dict) and entry.get("cwd"):
-                row["cwd"] = str(entry["cwd"])
-            rows.append(row)
-        if rows[-1]["exit_code"] != 0:
-            break
+    return _run_all(path, commands, local_only=local_only)
+
+
+# 相手の機械・箱に無い物が理由らしい失敗。コードの不合格とは言い切れない
+_FOREIGN_RE = re.compile(r"ModuleNotFoundError|Cannot find (module|package)|No such file or directory|Read-only file system|Operation not permitted"
+                         r"|name resolution|getaddrinfo|ENOTFOUND|EAI_AGAIN|Network is unreachable|Could not resolve host", re.I)
+
+
+def _run_away(base: Path, commands: list, *, local_only: bool) -> dict | None:
+    """配り方（仕事の配り方 › 試験・確認）がほかの機械を選んだら、そこで動かした結果。None なら、この機械で今までどおり動かす。
+
+    この機械でも動かしてよい配り方で、落ちた理由が相手の機械に無い物らしければ、合否にせずこの機械で確かめ直す（直せない誤りで担い手を再挑戦させない）。"""
+    if any(_is_lean(entry) for entry in commands):
+        return None
+    from app.work import uses
+
+    found = [_resolve_check(entry, base) for entry in commands]
+    if any(where is None for _command, where in found):
+        return None
+    away = uses.check(base, [(command, os.path.relpath(where, base)) for command, where in found], local_only=local_only, timeout=CHECK_TIMEOUT)
+    if away is None:
+        return None
+    failed = next((row for row in away.rows if row["exit_code"] != 0), None)
+    if away.here_too and (away.message or failed and (classify_failure(failed) == "command" or _FOREIGN_RE.search(failed["tail"]))):
+        return None
+    rows = [{**row, "tail": _tail(row["tail"])} for row in away.rows]
+    if away.message:
+        return {"status": "error", "ran_at": teams._now(), "results": rows, "message": f"実行できませんでした（{away.message}）"}
+    return _verdict(rows, commands)
+
+
+def _verdict(rows: list[dict], commands: list) -> dict:
     ok = len(rows) == len(commands) and all(r["exit_code"] == 0 for r in rows)
     return {"status": "passed" if ok else "failed", "ran_at": teams._now(), "results": rows}
+
+
+def _run_all(base: Path, commands: list, *, local_only: bool) -> dict:
+    """確認を順に動かす。落ちたら残りは実行しない（直してからまとめてやり直す）。"""
+    if (away := _run_away(base, commands, local_only=local_only)) is not None:
+        return away
+    from app.models_mgmt.nodes import self_name
+
+    rows: list[dict] = []
+    for entry in commands:
+        inside = str(entry.get("cwd") or "") if isinstance(entry, dict) else ""
+        if _is_lean(entry):
+            row = _run_lean(entry, base)
+        else:
+            command, where = _resolve_check(entry, base)
+            row = _run_one(command, where) if where is not None else {
+                "cmd": command, "exit_code": 127, "seconds": 0.0, "tail": f"実行できませんでした（cwd が作業フォルダの外か、ありません: {inside[:120]}）"}
+            if inside:
+                row["cwd"] = inside
+        rows.append({**row, "machine": self_name()})
+        if row["exit_code"] != 0:
+            break
+    return _verdict(rows, commands)
 
 
 def _audit(team_id: str, task_id: int, result: dict) -> None:

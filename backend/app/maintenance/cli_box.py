@@ -524,9 +524,7 @@ class Run:
             name=self.name, network="none", binds=[(self.tmp, Path("/tmp"))],            # /tmp は実行ごと（他の作業場の下書きを見せない）
             ro_binds=ro_binds, ports=[self.egress_port, self.relay_port] if host.shared_loopback else (),
             hide=provider._sibling_projects(self.cwd))  # noqa: SLF001
-        host_env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "LANG", "DBUS_SESSION_BUS_ADDRESS")
-                    if os.environ.get(k)}
-        return argv, host_env, self.cleanup
+        return argv, sandbox.host_env(), self.cleanup
 
     def rescue_outputs(self) -> int:
         """箱の HOME の成果物（Codex の generated_images など）を keep_to へ写す（箱ごと消えるので、消す前に）。写した数を返す。
@@ -559,7 +557,7 @@ class Run:
 
     def cleanup(self) -> None:
         podman = host.tool("podman") or "podman"
-        subprocess.run([podman, "rm", "-f", "-t", "2", self.name], capture_output=True, timeout=60, check=False)
+        subprocess.run([podman, "rm", "-f", "-t", "2", self.name], capture_output=True, timeout=60, env=sandbox.host_env(), check=False)
         if self.source is not None:
             write_back_login(self.cli_id, self.source, self.config_dir)
         if self.github:

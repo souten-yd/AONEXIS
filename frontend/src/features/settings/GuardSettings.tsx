@@ -106,7 +106,7 @@ export function GuardSettings() {
       <div className="mt-2">
         <SettingRows>
           <GuideRow label="守る資料を扱える別の機械" hint="自分の機械として登録し、鍵と暗号化した通信がそろった機械だけです"
-            value={nodes ? (trusted.length ? trusted.map((n) => n.name).join("・") : "この PC だけ") : undefined}
+            value={nodes ? (trusted.length ? trusted.map((n) => n.name).join("・") : "この機械だけ") : undefined}
             where="AI を動かす場所 › 別の機械" to="/settings/nodes" />
           {others.length > 0 && <GuideRow label="外部扱いの機械" hint="守る資料の仕事は振りません" value={`${others.length} 台`} where="AI を動かす場所 › 別の機械" to="/settings/nodes" />}
           <GuideRow label="会話をまたぐ記憶・秘密の会話" hint="覚えてよいこと・外の AI に渡さない記憶" where="AI の使い方 › チャットと記憶" to="/settings/usage" />

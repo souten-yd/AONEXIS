@@ -385,7 +385,7 @@ def test_the_port_list_covers_the_server_and_registered_apps(admin_client, monke
 
     monkeypatch.setattr(local_llm, "endpoint_ports", lambda: {28081})
     monkeypatch.setattr(nodes, "list_nodes", lambda: [{"base_url": "http://127.0.0.1:28082/v1"}, {"base_url": "http://192.0.2.1:28083/v1"}])
-    monkeypatch.setattr(registry, "manifests", lambda: [(SimpleNamespace(runtime=SimpleNamespace(base_url="http://127.0.0.1:28085")), ())])
+    monkeypatch.setattr(registry, "manifests", lambda **_kw: [(SimpleNamespace(runtime=SimpleNamespace(base_url="http://127.0.0.1:28085")), ())])
     with SessionLocal() as db:
         row = ManagedApplication(name="own-ports", application_type="web", web_port=28084)
         db.add(row)

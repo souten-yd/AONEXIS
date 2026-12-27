@@ -60,6 +60,8 @@ export interface EffectiveAddon {
   state: AddonStateName;
   /** 更新で新しく要求され、まだ許可していない host 機能。 */
   pending_capabilities?: string[];
+  /** 動かす機械（ノードの id）。空・無しなら、この機械。 */
+  machine?: string;
   health: AddonHealth | null;
 }
 
@@ -89,6 +91,8 @@ export interface InstalledAddon {
   publisher?: string;
   installed: boolean;
   enabled: boolean;
+  /** 動かす機械（ノードの id）。空・無しなら、この機械。 */
+  machine?: string;
   state: AddonStateName;
   requested_capabilities?: string[];
   host_capabilities?: string[];
