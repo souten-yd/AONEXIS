@@ -214,17 +214,35 @@ def test_round_trip_then_only_the_missing_part(work, tmp_path):
 
 
 def test_landing_brings_only_what_the_team_changed(work, tmp_path):
-    (work / "a.txt").write_text("mine\n")
+    (work / "a.txt").write_text("one\ntwo\nthree\nfour\nfive\nmine\n")
     snap = team_bundle.snapshot(work, TEAM)
     lender = Lender(tmp_path, work)
     lender.take(snap)
-    head = lender.commit(lambda d: (d / "made.txt").write_text("made\n"))
+    head = lender.commit(lambda d: (d / "a.txt").write_text("ONE\ntwo\nthree\nfour\nfive\nmine\n"))
     _receive(work, lender.back(snap.commit), snap, head)
-    info = {"enabled": True, "base_branch": "main", "team_branch": f"nexarch/{TEAM}"}
+    info = {"enabled": True, "base_branch": "main", "team_branch": f"nexarch/{TEAM}", "base_commit": snap.commit}
+    counted = team_git.team_numstat(info, str(work))
+    assert (counted["files"], counted["added"], counted["removed"]) == (["a.txt"], 1, 1)       # 利用者の未コミットの変更は数えない
     assert "未コミット" in team_git.land(str(work), info)["message"]                    # 今までと同じ確かめ
+    (work / "a.txt").write_text("one\ntwo\nthree\nfour\nfive\nchanged later\n")           # 任せた後に自分でも直した
     git(work, "commit", "-qam", "mine")
     assert team_git.land(str(work), info)["ok"]
-    assert (work / "made.txt").read_text() == "made\n" and (work / "a.txt").read_text() == "mine\n"
+    assert (work / "a.txt").read_text() == "ONE\ntwo\nthree\nfour\nfive\nchanged later\n"
+    assert git(work, "status", "--porcelain") == "" and git(work, "merge-base", "--is-ancestor", head, "HEAD") == ""
+
+
+def test_landing_says_which_file_conflicts_and_changes_nothing(work, tmp_path):
+    snap = team_bundle.snapshot(work, TEAM)
+    lender = Lender(tmp_path, work)
+    lender.take(snap)
+    head = lender.commit(lambda d: (d / "a.txt").write_text("team\n"))
+    _receive(work, lender.back(snap.commit), snap, head)
+    (work / "a.txt").write_text("mine\n")
+    git(work, "commit", "-qam", "mine")
+    before = git(work, "rev-parse", "HEAD")
+    done = team_git.land(str(work), {"enabled": True, "base_branch": "main", "team_branch": f"nexarch/{TEAM}", "base_commit": snap.commit})
+    assert not done["ok"] and "a.txt" in done["message"]
+    assert git(work, "rev-parse", "HEAD") == before and (work / "a.txt").read_text() == "mine\n" and git(work, "status", "--porcelain") == ""
 
 
 def test_receive_never_drops_commits_added_here(work, tmp_path):

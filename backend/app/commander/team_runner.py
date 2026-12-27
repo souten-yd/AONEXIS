@@ -1397,7 +1397,7 @@ def recover_interrupted() -> int:
     count = 0
     with teams._lock:
         all_teams = teams._load()
-        for team in all_teams:
+        for team in teams.here(all_teams):
             for task in team.get("tasks", []):
                 run = task.get("run")
                 if not (isinstance(run, dict) and run.get("status") == "running"):

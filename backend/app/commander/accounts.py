@@ -522,7 +522,7 @@ def in_use_counts(cli_id: str) -> dict[str, dict[str, int]]:
     try:
         from app.commander import teams
 
-        for team in teams._load():
+        for team in teams.here(teams._load()):
             for member in team.get("members", []):
                 if member.get("cli") == cli_id:
                     bump(str(member.get("account") or ""), "team_slots")

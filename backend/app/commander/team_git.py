@@ -343,9 +343,8 @@ def _exclude(path: Path) -> None:
         logger.warning("worktree の除外を書けませんでした")
 
 
-def ensure_repo(workdir: str, team_id: str, *, git_init: bool = True) -> dict:
-    """チームの git の状態（作る）。冪等。返す dict: enabled・origin_was_git・base_branch・team_branch・team_wt・reason。"""
-    path = Path(workdir).resolve()
+def base_repo(path: Path, *, git_init: bool = True) -> dict:
+    """作業場所を、ブランチのある git にする（git でなければ init する）。できなければ reason（base_branch は空）。"""
     info = {"enabled": False, "origin_was_git": False, "base_branch": "", "team_branch": "", "team_wt": "", "reason": ""}
     top = _toplevel(path)
     if top is not None and top != path:
@@ -363,12 +362,19 @@ def ensure_repo(workdir: str, team_id: str, *, git_init: bool = True) -> dict:
         if not info["origin_was_git"]:
             _ok(path, "add", "-A")
         _ok(path, "commit", "-q", "--allow-empty", "-m", "Nexarch: 初期状態")
-    _exclude(path)
-    branch = _head(path)[1]
-    if not branch:
+    info["base_branch"] = _head(path)[1]
+    if not info["base_branch"]:
         info["reason"] = "HEAD が分離しています（ブランチへ戻してください）"
+    return info
+
+
+def ensure_repo(workdir: str, team_id: str, *, git_init: bool = True) -> dict:
+    """チームの git の状態（作る）。冪等。返す dict: enabled・origin_was_git・base_branch・team_branch・team_wt・reason。"""
+    path = Path(workdir).resolve()
+    info = base_repo(path, git_init=git_init)
+    if not info["base_branch"]:
         return info
-    info["base_branch"] = branch
+    _exclude(path)
     team_branch = branch_name(team_id)
     info["team_branch"] = team_branch
     team_wt = _ensure_worktree(path, team_root(path, team_id) / "team", team_branch, "HEAD")
@@ -511,9 +517,14 @@ def numstat(info: dict, branch: str) -> dict:
     return {"files": files[:100], "added": added, "removed": removed}
 
 
-def team_numstat(info: dict) -> dict:
+def since(info: dict) -> str:
+    """チームの変更を数える元。ほかの機械へ任せたチームは、任せた時の姿（利用者の未コミットの変更を、チームの変更と数えない）。"""
+    return str(info.get("base_commit") or info.get("base_branch") or "")
+
+
+def team_numstat(info: dict, cwd: str = "") -> dict:
     """チームのブランチ全体（元のブランチからの）の変更ファイルと行数。"""
-    files, added, removed = _count(info["team_wt"], f"{info['base_branch']}...{info['team_branch']}")
+    files, added, removed = _count(cwd or info["team_wt"], f"{since(info)}...{info['team_branch']}")
     return {"files": files[:200], "count": len(files), "added": added, "removed": removed}
 
 
@@ -532,7 +543,19 @@ def _land(path: Path, info: dict) -> dict:
         return {"ok": False, "message": f"作業場所が元のブランチ（{info['base_branch']}）にありません"}
     if read(path, "status", "--porcelain").strip():
         return {"ok": False, "message": "作業場所に未コミットの変更があります（コミットか退避をしてから取り込んでください）"}
-    code, out = run(path, "merge", "--no-ff", "-m", f"Nexarch: {info['team_branch']} を取り込み", info["team_branch"])
+    message = f"Nexarch: {info['team_branch']} を取り込み"
+    if info.get("base_commit"):
+        # 任せた時の姿からの変更だけを入れる。未コミットのまま任せた変更は、後で直しても捨てても、利用者の今の姿が正しい
+        code, out = run(path, "merge-tree", "--write-tree", "--name-only", f"--merge-base={info['base_commit']}", "HEAD", info["team_branch"])
+        tree, _, rest = out.partition("\n")
+        if code == 1:
+            names = rest.split("\n\n")[0].split("\n")
+            return {"ok": False, "message": f"取り込めませんでした。次のファイルが競合しました: {', '.join(git_guard.shown(n) for n in names[:10] if n)}"}
+        if code == 0:
+            done = _ok(path, "commit-tree", tree, "-p", "HEAD", "-p", info["team_branch"], "-m", message).strip()
+            _ok(path, "merge", "--ff-only", done)
+            return {"ok": True, "message": "取り込みました"}
+    code, out = run(path, "merge", "--no-ff", "-m", message, info["team_branch"])
     if code != 0:
         try:
             files = _conflicts(path)
