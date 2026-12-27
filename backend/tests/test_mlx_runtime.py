@@ -212,6 +212,34 @@ def test_the_shared_opening_is_kept_in_memory_and_never_on_disk(server):
                for key, value in {"APC_ENABLED": "1", "APC_DISK_ENABLED": "0", "APC_MEMORY_MAX_GB": "2"}.items()), unit
 
 
+@pytest.mark.parametrize("place", ["model", "cache"])
+def test_code_that_comes_with_a_model_does_not_run(tmp_path, place):
+    """目的: 取得したモデルのフォルダに Python が付いていても、AONEXIS の権限で動かないこと。
+    根拠: mlx-vlm 0.8.6 の Gemma 4 などの部品は、同梱のコードを既定で許して transformers へ渡す。MLX_TRUST_REMOTE_CODE を
+    切るだけでは、偽のモデルに付けたコードが本当に動いた（2026-12-27）。
+    対象: models_mgmt/mlx_serve.py。評価: 入口から、モデルのフォルダ（リンク越し）と、transformers が写す先（HF_HOME）の
+    ファイルを読み込ませ、どちらも断られて跡が残らない。ふつうの部品の読み込みは通る。"""
+    folder, home, package = tmp_path / "model", tmp_path / "hf", tmp_path / "lib" / "mlx_vlm"
+    for path in (folder, home / "modules", package):
+        path.mkdir(parents=True)
+    (tmp_path / "served").symlink_to(folder, target_is_directory=True)
+    (tmp_path / "key").write_text("k")
+    source = {"model": folder / "code.py", "cache": home / "modules" / "code.py"}[place]
+    source.write_text(f"import pathlib; pathlib.Path({str(tmp_path / 'ran')!r}).touch()")
+    (package / "__init__.py").touch()
+    (package / "server.py").write_text(
+        "import importlib.util, colorsys\n"
+        f"spec = importlib.util.spec_from_file_location('custom', {str(source)!r})\n"
+        "print('ordinary import ok', flush=True)\n"
+        "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n")
+    entry = Path(mlx.__file__).with_name("mlx_serve.py")
+    done = subprocess.run([sys.executable, str(entry), str(tmp_path / "key"), "--model", "served"], cwd=tmp_path, timeout=60,
+                          env={"PATH": "/usr/bin:/bin", "HF_HOME": str(home), "PYTHONPATH": str(package.parent)}, capture_output=True, text=True)
+    assert "ordinary import ok" in done.stdout, done.stderr
+    assert done.returncode != 0 and "モデルに同梱の Python は動かしません" in done.stderr
+    assert not (tmp_path / "ran").exists()
+
+
 def test_key_goes_only_to_our_server(managed):
     """MLX の鍵を、登録した 127.0.0.1 の口にだけ付ける。よその機械・別の口には付けず、呼び手の鍵を MLX へ渡さない。"""
     model, _ = managed
