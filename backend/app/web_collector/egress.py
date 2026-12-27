@@ -19,6 +19,8 @@ from urllib.parse import urljoin, urlsplit
 import httpcore
 import httpx
 
+from app.http_tls import shared_ssl_context
+
 ALLOWED_PORTS = frozenset({80, 443})
 _CGNAT = ipaddress.ip_network("100.64.0.0/10")
 _BENCHMARK = ipaddress.ip_network("198.18.0.0/15")
@@ -286,7 +288,7 @@ def down_reason(url: str, exc: Exception) -> str:
 def guarded_transport(policy: Policy = DEFAULT_POLICY, *, ssl_context: Any = None, backend: Any = None, wrap: Any = None) -> httpx.AsyncHTTPTransport:
     """検査つきの transport。ssl_context・backend・wrap は、自己署名の代理へつなぐ呼び出し側（node_pair）が握手の証明書を取るためのもの。
     backend を渡さなければ GuardedBackend（検査済みの IP へ固定）。wrap は backend を包む関数。"""
-    transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
+    transport = httpx.AsyncHTTPTransport(verify=shared_ssl_context(), trust_env=False, retries=0)        # この pool は下で替える。CA を読み直さない
     network = backend or GuardedBackend(policy)
     transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない
         ssl_context=ssl_context or httpx.create_ssl_context(trust_env=False), max_connections=10, http1=True, http2=False,

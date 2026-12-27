@@ -71,6 +71,9 @@ Cookie セッションのため、状態変更メソッド（POST/PATCH/PUT/DELE
 `/addon-runtime/`（Add-on の短い鍵）、`/companion/device/`（機器の鍵）、`/addons/agent-mcp/`（Bearer があり Cookie が無いときだけ）。
 管理者の Cookie が付いていても、鍵が無ければこれらの入口は断る。
 
+ほかの機械の画面からこの機械の API を使わせる口（`/llm/v1/lend/desk`。`docs/one-desk.md`）は、鍵と許可を確かめた後、同じプロセスのアプリを ASGI の scope の印 `aonexis.acting`
+（`security/deps.py` の `Acting`）で「許可した管理者」として呼ぶ。印は scope にだけあり、見出し・query・Cookie からは作れない。中へ渡す見出しは `addons/desk.py` の `PASSED` だけで、Cookie・鍵は渡さない。
+
 ## WebSocket
 
 接続時に (1) セッション Cookie 検証 (2) Origin ヘッダー検証（許可オリジンのみ）

@@ -360,7 +360,7 @@ def _artifact_response(
     if request is not None and _unchanged(request, response):
         # no-cache は「毎回問い合わせる」であって「毎回受け取り直す」ではない。
         # 判定を返さないと、画像や音を開くたびに全量が流れる。
-        return Response(status_code=304, headers=dict(response.headers))
+        return Response(status_code=304, headers={k: v for k, v in response.headers.items() if k != "content-length"})      # 長さを残すと、本文が足りないと uvicorn が失敗にする
     return response
 
 

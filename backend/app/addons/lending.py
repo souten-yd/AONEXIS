@@ -61,7 +61,7 @@ _runs_root: Path | None = None
 _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job の一覧から先に消えても、答えを受け取り終えるまで持つ
 _upload_locks: dict[str, threading.Lock] = {}
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
-PERMITS = ("teams", "work")                               # Add-on のほかに、別に選んで許すこと（どれも既定は切）
+PERMITS = ("teams", "work", "desk")                       # Add-on のほかに、別に選んで許すこと（どれも既定は切）
 _revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
 _sweepers: list[Callable[[], None]] = []                  # on_sweep で登録した掃除
 
@@ -96,6 +96,7 @@ class Session:
     addons: frozenset[str]
     teams: bool                                           # Nexarch のチームも任せてよいか（docs/remote-teams.md）
     work: bool                                            # コマンドも箱の中で動かしてよいか（docs/distributed-work.md）
+    desk: bool                                            # この機械のファイル・プロジェクト・会話をそのまま使わせてよいか（docs/one-desk.md）
     owner_user_id: int
     permissions: set[str]
 
@@ -201,7 +202,7 @@ def _session(row: dict[str, Any]) -> Session:
         raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
     owner_user_id, permissions = _owner(row)
     addons = frozenset(row["addons"]) - set(registry.borrowed())        # この機械がほかから借りている物は、又貸ししない
-    return Session(row["id"], row["name"], addons, row["teams"], row["work"], owner_user_id, permissions)
+    return Session(row["id"], row["name"], addons, row["teams"], row["work"], row["desk"], owner_user_id, permissions)
 
 
 async def open_session(secret: str) -> Session:
@@ -228,8 +229,8 @@ def _chosen(addons: list[str], permits: dict[str, bool]) -> dict[str, Any]:
     return {"addons": chosen, **permits}
 
 
-async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: bool = False, work: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work})
+async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: bool = False, work: bool = False, desk: bool = False) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work, "desk": desk})
 
     def save() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with _LOCK:
@@ -248,8 +249,8 @@ async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: b
     return row
 
 
-async def change(borrower_id: str, addons: list[str], *, teams: bool = False, work: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work})
+async def change(borrower_id: str, addons: list[str], *, teams: bool = False, work: bool = False, desk: bool = False) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work, "desk": desk})
 
     def save() -> tuple[dict[str, Any], list[str]]:
         with _LOCK:
@@ -283,7 +284,7 @@ async def revoke(borrower_id: str) -> dict[str, Any]:
 
 
 def on_revoke(callback: Callable[[str], Awaitable[None]], permit: str = "teams") -> None:
-    """チームやコマンドを任せる許可（PERMITS の 1 つ）が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
+    """チーム・コマンド・画面の許可（PERMITS の 1 つ）が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
 
     呼ぶのは、許可の取り消し・同じ機械のつなぎ直し（前の id）・その許可を切ったとき・許可した管理者が無効になったとき。
     最後の場合は、相手が来るたびと 5 分ごとに呼ぶので、何度呼ばれてもよい形にする。

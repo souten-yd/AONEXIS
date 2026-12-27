@@ -141,6 +141,8 @@ LINES: dict[str, Line] = {
     "addon-delegation": _same("addon_delegation"),
     "addon-lending": _same("addon_lending"),
     "work-lend": _same("lent_work"),
+    "desk-lend": _same("desk"),
+    "desk-far": _same("desk"),
     "work-box": _box("写しと箱の /tmp だけに書ける箱。別の名前（/aonexis-work）でつなぐ仕組みは無いので、実際の場所を伝え、支度の venv の中の道も書き直す", "work_box", marker="renamed[target] = source",
                      guard_note="支度は、読み取り専用で重ねる代わりに、中身を共有した写し（APFS の clone）で渡す。"),
     "addon-lending-admin": _same("addon_lending"),
