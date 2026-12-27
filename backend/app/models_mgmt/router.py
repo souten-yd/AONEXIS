@@ -577,6 +577,8 @@ def llama_create_instance(
         result = llama.save_instance(alias, patch)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:          # 入っている llama.cpp が古い・設定の組み合わせが動かないなど。理由を画面へ返す
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit.record(db, "llama.instance_create", user=user, resource_type="model", resource_id=alias,
                  request=request, metadata={"port": patch.get("port", 8080)})
     return result
@@ -596,6 +598,8 @@ def llama_update_instance(
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
+    except RuntimeError as exc:          # 入っている llama.cpp が古い・設定の組み合わせが動かないなど。理由を画面へ返す
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit.record(db, "llama.instance_save", user=user, resource_type="model", resource_id=alias,
                  request=request)
     return result

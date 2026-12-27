@@ -27,6 +27,8 @@ OPEN = (
     (f"{API}/auth/login/passkey/options", {200, 400, 404, 422}, "パスキーのログインの始まり"),
     (f"{API}/auth/login/passkey/verify", {400, 401, 422}, "パスキーのログインそのもの"),
     (f"{API}/companion/device/pair", {403}, "機器の組み付け。画面で出した 6 桁の番号が要り、回数の制限がある"),
+    (f"{API}/link/info", {403}, "つなぐ前の AONEXIS が見る名前・OS・版と、窓が開いているか。暗号化されていない道からは断る（test_link_offer）"),
+    (f"{API}/link/pair", {403}, "AONEXIS どうしの組み付け。画面で出した 6 桁の番号が要り、回数の制限がある。暗号化されていない道からは断る（test_link_offer）"),
     (f"{API}/addon-runtime/token/introspect", {200}, "鍵が有効かだけ。無効なら active は false（下で確かめる）"),
 )
 # Cookie ではなく、別の鍵で守る入口。鍵が無い・違うときは必ず断る。

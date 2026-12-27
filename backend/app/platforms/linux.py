@@ -27,6 +27,7 @@ def _libc():
 
 
 CGROUPS = Path("/sys/fs/cgroup")
+NET_CLASS = Path("/sys/class/net")
 
 
 def cgroup(pid: int) -> str:
@@ -275,9 +276,29 @@ class LinuxPlatform(HostPlatform):
             return 0
 
     def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
-        command = "reboot" if action == "reboot" else "poweroff"
+        command = action if action in ("reboot", "suspend") else "poweroff"
         argv = ["systemctl", "--force", command] if immediate else ["systemctl", command]
         return self._ran(argv, 15)
+
+    def power_abilities(self) -> dict[str, str]:
+        def ask(method: str) -> str:             # 答えの形は s "yes"
+            said = self._read(["busctl", "--system", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                               "org.freedesktop.login1.Manager", method]).split('"')
+            return said[1] if len(said) >= 3 else "unknown"
+
+        return {"can_suspend": ask("CanSuspend"), "can_poweroff": ask("CanPowerOff")}
+
+    def wired_ports(self) -> dict[str, str]:
+        found = {}
+        for port in sorted(NET_CLASS.glob("*")):
+            if not (port / "device").exists() or (port / "wireless").exists() or (port / "phy80211").exists():       # 仮想の口・Wi-Fi
+                continue
+            try:
+                wakeup = (port / "device/power/wakeup").read_text().strip()
+            except OSError:
+                wakeup = ""
+            found[port.name] = {"enabled": "", "disabled": "wakeup_disabled"}.get(wakeup, "unknown")
+        return found
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         if not self.web_active(lambda argv, **_: self._read(argv)):

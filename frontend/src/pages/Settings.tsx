@@ -52,6 +52,7 @@ import { AiTasksSettings } from "../features/settings/AiTasksSettings";
 import { AddonLendingSettings, LendRequests } from "../features/settings/AddonLendingSettings";
 import { StandbyRequests, StandbySettings } from "../features/standby/StandbySettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
+import { LinkOffer } from "../features/settings/LinkOffer";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
@@ -451,7 +452,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       ]} />
     </>;
     // カードの中身（推論の機械）は InferenceNodesSettings が持つ。仕事ごとにどれを使うかは「仕事の配り方」。
-    case "nodes": return <><StandbyRequests /><LendRequests /><InferenceNodesSettings /><StandbySettings /><AddonLendingSettings /><MachinesCard /></>;
+    case "nodes": return <><StandbyRequests /><LendRequests /><InferenceNodesSettings /><LinkOffer /><StandbySettings /><AddonLendingSettings /><MachinesCard /></>;
     case "placement": return <WorkPlacementSettings />;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "cloud": return <>

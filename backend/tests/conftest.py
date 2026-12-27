@@ -129,6 +129,7 @@ if sys.platform == "darwin":
         return _macos_run(*argv, timeout=timeout)
 
     _macos._run = _refuse_power
+    _macos.APP_TOOLS.clear()                  # この Mac の本物の Tailscale を読みに行かない
     # PDF と OCR の試験は同梱の道具で流す（本番の PATH と同じく最後に足す）。Homebrew は足さない（隔離していない tmux が見えてしまう）
     os.environ["PATH"] += os.pathsep + _macos.MacPlatform.tool_dirs[-1]
     os.environ["AONEXIS_PYTHON"] = sys.executable

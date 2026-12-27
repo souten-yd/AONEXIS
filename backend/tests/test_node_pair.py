@@ -14,6 +14,7 @@ import asyncio
 import datetime
 import hashlib
 import json
+import shutil
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -145,8 +146,22 @@ def test_discover_finds_agent_and_skips_disallowed(agent, monkeypatch):
     assert agent.paths() == [("GET", "/pair/info")]
 
 
+def test_a_mac_finds_the_command_inside_the_app(monkeypatch, tmp_path):
+    """Mac のアプリ版は、命令を PATH に置かない。それでも相手を探せる（2026-12-28 この Mac で見つからなかった）。"""
+    from app.platforms import macos
+
+    app = tmp_path / "Tailscale"
+    app.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setitem(macos.APP_TOOLS, "tailscale", str(app))
+    assert macos.MacPlatform().tool("tailscale") is None                # 動かせない物は使わない
+    app.chmod(0o755)
+    assert macos.MacPlatform().tool("tailscale") == str(app)
+    assert macos.MacPlatform().tool("git") is None
+
+
 def test_tailscale_missing_returns_empty(monkeypatch):
-    monkeypatch.setattr(node_pair.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     assert run(node_pair.tailscale_peers()) == ([], "missing")
 
 
@@ -156,7 +171,7 @@ def test_tailscale_reads_online_ipv4_only(monkeypatch, tmp_path):
         "a": {"HostName": "pc", "Online": True, "TailscaleIPs": ["fd7a::1", "100.64.0.5"], "OS": "linux"},
         "b": {"HostName": "off", "Online": False, "TailscaleIPs": ["100.64.0.6"]}}}) + "\nEOF\n")
     fake.chmod(0o755)
-    monkeypatch.setattr(node_pair.shutil, "which", lambda name: str(fake))
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake))
     peers, state = run(node_pair.tailscale_peers())
     assert state == "ok" and peers == [{"ip": "100.64.0.5", "name": "pc", "os": "linux"}]
 

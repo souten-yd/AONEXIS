@@ -1679,15 +1679,22 @@ def start_instance(alias: str | None = None) -> tuple[bool, str]:
     # この関数は「設定を適用して起動する」意図で呼ばれるので、稼働中は作り直すのが正しい。
     # 単なる起動保証（ensure_ready）は health 済みなら手前で返るため、無駄な再起動にはならない。
     active = sd.query_status(name).get("status") in ("RUNNING", "STARTING")
+    port = int(inst.get("port") or 8080)
+    taken = not active and _answers(port)          # 別のプログラムが同じ口で答えている。下の「答えたら起動できた」に使わない
     ok, err = sd.restart(name) if active else sd.start(name)
     if not ok:
         return ok, err
     # Type=simple は起動成功が即返るため、引数エラー等の即時クラッシュを検知できない。
     # 短時間監視し、クラッシュ（FAILED / 終了 / 自動再起動）を検出したらログ末尾を添えて
     # 失敗として返す。ExecStartPre 実行中（STARTING）は待つ。
+    # モデルを読み終えて答えたら、それ以上は見張らない（小さなモデルは 1 秒ほどで使えるのに、いつも 3 秒待っていた）。
     stable = 0
     for _ in range(10):
-        time.sleep(1)
+        for _ in range(4):
+            time.sleep(0.25)
+            if not taken and _answers(port):
+                _set_active_alias(endpoint_id, alias)
+                return True, ""
         state = sd.query_status(name)
         crashed = state.get("status") in ("FAILED", "STOPPED") or state.get("sub_state") == "auto-restart"
         if crashed:
@@ -1702,6 +1709,14 @@ def start_instance(alias: str | None = None) -> tuple[bool, str]:
             stable = 0
     _set_active_alias(endpoint_id, alias)
     return True, ""
+
+
+def _answers(port: int) -> bool:
+    """この口が、モデルを読み終えた llama-server として答えるか（/health が 200）。"""
+    try:
+        return httpx.get(f"http://127.0.0.1:{port}/health", timeout=1, trust_env=False).status_code == 200
+    except httpx.HTTPError:
+        return False
 
 
 def _set_active_alias(endpoint_id: str, alias: str) -> None:
@@ -1803,8 +1818,12 @@ def find_role_instance(role: str) -> dict | None:
 _GPU_RECLAIM_WAIT_SEC = 5.0
 
 
-async def _reclaim_gpu_before_load(alias: str) -> None:
-    """LLM を載せる前に、GPU を抱えている add-on へ返却を頼む。"""
+async def _reclaim_gpu_before_load(alias: str, own: str = "") -> None:
+    """LLM を載せる前に、GPU を抱えている add-on へ返却を頼む。
+
+    own はこのモデルの residency_key。載せるきっかけになった依頼は、先に自分の席（lease）を取ってから来る。
+    それを相手に数えると、自分が返すのを自分で待ち、起動のたびに上限の 5 秒を使い切る（2026-12-28 実測）。
+    """
     import asyncio
 
     try:
@@ -1812,13 +1831,13 @@ async def _reclaim_gpu_before_load(alias: str) -> None:
     except Exception:  # noqa: BLE001 - broker が無い構成でも読み込みは進める
         return
     try:
-        marked = await resource_broker.request_release("gpu0", reason=f"llm_load:{alias}")
+        marked = await resource_broker.request_release("gpu0", reason=f"llm_load:{alias}", keep=own)
         if not marked:
             return
         loop = asyncio.get_running_loop()
         deadline = loop.time() + _GPU_RECLAIM_WAIT_SEC
         while loop.time() < deadline:
-            if not [item for item in resource_broker.leases.current() if item.device_id == "gpu0"]:
+            if not [item for item in resource_broker.leases.current() if item.device_id == "gpu0" and item.residency_key != own]:
                 return
             await asyncio.sleep(0.1)
         logger.info("llama %s: GPU を抱えている lease が %.1fs で返らなかった", alias, _GPU_RECLAIM_WAIT_SEC)
@@ -1875,7 +1894,7 @@ async def _bring_up(alias: str, inst: dict, timeout_seconds: int) -> bool:
     # 待つのは短くする。返すかどうかは相手の区切り次第で、生成の最中なら返って
     # こない。そこで待ち続けると、chat が生成の終わりまで止まる。返らなければ
     # 従来どおり載せに行く（今までと同じ振る舞い）。
-    await _reclaim_gpu_before_load(alias)
+    await _reclaim_gpu_before_load(alias, residency_key(inst))
     started_at = loop.time()
     listen_at: float | None = None
     start_task = asyncio.create_task(asyncio.to_thread(start_instance, alias))
@@ -1916,7 +1935,7 @@ async def _bring_up(alias: str, inst: dict, timeout_seconds: int) -> bool:
             except Exception:  # noqa: BLE001 - 戻せなくても読み込みは成立している
                 logger.exception("prompt state restore failed for %s", alias)
             return True
-        await asyncio.sleep(2)
+        await asyncio.sleep(0.5)
     logger.warning("llama instance %s のモデル読込が時間内に完了しませんでした", alias)
     return False
 

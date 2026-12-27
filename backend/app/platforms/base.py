@@ -372,8 +372,16 @@ class HostPlatform:
         resource.setrlimit(resource.RLIMIT_AS, (size, size))
 
     def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
-        """機械の再起動（reboot）・シャットダウン（shutdown）。(成否, 理由)。"""
+        """機械の再起動（reboot）・シャットダウン（shutdown）・眠らせる（suspend）。(成否, 理由)。"""
         return False, f"{self.name} では未対応です"
+
+    def power_abilities(self) -> dict[str, str]:
+        """AONEXIS がいまの権限のまま、この機械を眠らせられるか・電源を切れるか（yes・no・challenge＝人の認証が要る・unknown）。"""
+        return {"can_suspend": "no", "can_poweroff": "no"}
+
+    def wired_ports(self) -> dict[str, str]:
+        """有線の口の名前と、眠っている間に起こせない理由（node_pair.WAKE_REASONS の名前。空なら Wake-on-LAN で起こせる見込み）。"""
+        return {}
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         """応答を返したあと（delay 秒後）に AONEXIS 自身を起動し直す。(成否, 理由)。"""
@@ -418,7 +426,7 @@ class HostPlatform:
     box_python = "/usr/bin/python3"  # 箱の中で使える、標準ライブラリだけの Python
 
     def tool(self, name: str) -> str | None:
-        """箱と一時ユニットの道具（systemd-run・systemctl・journalctl・podman）の場所。無ければ None。"""
+        """OS で置き場や形の違う道具（systemd-run・systemctl・journalctl・podman・tailscale）の場所。無ければ None。"""
         return shutil.which(name)
 
     def clone_tree(self, source: Path, target: Path) -> bool:
