@@ -147,7 +147,7 @@ const components = {
   ol: ({ children }) => <ol className="my-1.5 list-decimal space-y-0.5 pl-5">{children}</ol>,
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
   a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer" className="break-all text-accent-600 underline dark:text-accent-400">{children}</a>
+    <a href={/^[/\\]{2}/.test(href ?? "") ? undefined : href || undefined} target="_blank" rel="noopener noreferrer" className="break-all text-accent-600 underline dark:text-accent-400">{children}</a>
   ),
   blockquote: ({ children }) => (
     <blockquote className="my-2 border-l-2 border-zinc-300 pl-3 text-zinc-600 dark:border-zinc-600 dark:text-zinc-300">{children}</blockquote>

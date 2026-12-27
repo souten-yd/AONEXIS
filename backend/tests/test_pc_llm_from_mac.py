@@ -489,6 +489,31 @@ def test_choices_say_which_machine_runs(peers, monkeypatch):
     assert listed["pc-small"]["hint"] == "推論 PC・外へ出ません・無料"
 
 
+def test_choices_name_the_machine_and_leave_out_what_cannot_run(peers, monkeypatch):
+    """目的: 一覧の 1 つずつに、動く機械の名前が付く。選んでも動かない物は選べない。評価: PC の物・この機械の物の machine と、PC が眠っていて
+    自動で起こさない設定のときの off・「自動」の有無を見る。対象: model_choice.place_of・build_model_choices。
+    根拠: 2026-12-28 利用者「推論 PC で作ったプロジェクトの開発に、Mac の推論の力を当てたい」。どの機械の AI かが名前で分からず、
+    動く物が無い間の「自動」は 404 になっていた。"""
+    import asyncio
+
+    from app.workflows.router import build_model_choices
+
+    peer = peers()
+    _join(peer, power={**AUTO_WAKE, "auto_wake": False})
+    whole = asyncio.run(build_model_choices(False))
+    assert whole["machine"] == nodes.DEFAULT_SELF_NAME and whole["auto"] == "pc-main"
+    listed = _choices()
+    assert (listed["auto"]["machine"], listed["pc-main"]["machine"]) == ("推論 PC", "推論 PC") and "off" not in listed["pc-main"]
+    _sleep(peer)
+    _sleep(peer)
+    listed = _choices()
+    assert listed["pc-main"].get("off") is True and "自動で起こす設定が切" in listed["pc-main"]["hint"], "理由を添えて、選べなくする"
+    assert "auto" not in listed
+    _here(monkeypatch)
+    listed = _choices()
+    assert listed["mac-main"]["machine"] == "" and "off" not in listed["mac-main"] and listed["auto"]["machine"] == ""
+
+
 # ---- (5) 名指ししたモデルを替えない ----
 
 def test_auto_does_not_claim_a_placement_that_is_not_set(peers):

@@ -3,6 +3,7 @@
  * 2026-11-18 利用者の依頼（OpenCode の機能のうち、AI アシスタントで使えない便利なものを出す）。
  * 何を変えたかを回答のすぐ下で確かめ、最新の回答なら取り消せる。 */
 import { useContext, useState } from "react";
+import { Link } from "react-router-dom";
 import { useMachine } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { DiffAskContext, DiffAskForm, ReviewButton, askRowProps, unifiedLineNumbers, type AskTarget } from "./DiffAsk";
@@ -25,8 +26,8 @@ function patchLines(patch: string): string[] {
   return start >= 0 ? lines.slice(start) : lines;
 }
 
-export function OpenCodeChanges({ conversationId, messageId, changes, reverted, canRevert, onReverted }: {
-  conversationId: string; messageId: string; changes: CodeChange[]; reverted?: boolean; canRevert: boolean; onReverted: () => void;
+export function OpenCodeChanges({ conversationId, messageId, changes, reverted, canRevert, labLink, onReverted }: {
+  conversationId: string; messageId: string; changes: CodeChange[]; reverted?: boolean; canRevert: boolean; labLink?: string; onReverted: () => void;
 }) {
   const { api } = useMachine();
   const [open, setOpen] = useState(false);
@@ -69,8 +70,9 @@ export function OpenCodeChanges({ conversationId, messageId, changes, reverted, 
   };
   return (
     <section data-code-changes className="min-w-0 overflow-hidden rounded-xl border border-zinc-200 bg-white text-xs dark:border-zinc-800 dark:bg-zinc-900">
+      <div className="flex min-w-0">
       <button type="button" onClick={() => void toggle()} aria-expanded={open}
-        className="flex min-h-11 w-full min-w-0 items-center gap-2 px-3 text-left hover:bg-zinc-50 focus:outline-none focus-visible:bg-zinc-100 dark:hover:bg-white/[0.04] dark:focus-visible:bg-white/[0.06]">
+        className="flex min-h-11 min-w-0 flex-1 items-center gap-2 px-3 text-left hover:bg-zinc-50 focus:outline-none focus-visible:bg-zinc-100 dark:hover:bg-white/[0.04] dark:focus-visible:bg-white/[0.06]">
         <span aria-hidden className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}>▸</span>
         <span className="min-w-0 flex-1 truncate font-medium text-zinc-800 dark:text-zinc-100">
           {reverted ? "取り消した変更" : "変更"} {changes.length} ファイル
@@ -78,6 +80,9 @@ export function OpenCodeChanges({ conversationId, messageId, changes, reverted, 
         <span className="shrink-0 font-mono tabular-nums text-emerald-700 dark:text-emerald-300">+{added}</span>
         <span className="shrink-0 font-mono tabular-nums text-red-700 dark:text-red-300">−{removed}</span>
       </button>
+      {/* 直した物を、すぐ動かして確かめる */}
+      {labLink && <Link to={labLink} data-code-lab className="flex min-h-11 shrink-0 items-center border-l border-zinc-200 px-3 font-medium text-accent-700 hover:bg-zinc-50 dark:border-zinc-800 dark:text-accent-400 dark:hover:bg-white/[0.04]">動かす</Link>}
+      </div>
       {open && (
         <div className="border-t border-zinc-100 dark:border-zinc-800">
           {error && <p role="alert" className="px-3 py-2 text-red-600 dark:text-red-400">{error}</p>}

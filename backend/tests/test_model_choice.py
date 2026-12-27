@@ -111,6 +111,38 @@ def test_agent_switch_keeps_the_chosen_model_for_roles_that_follow_the_session(t
     assert chat_server._agent_model_ref(server, "plan") == {"providerID": "controldeck", "id": "auto"}
 
 
+def test_project_remembers_the_model_that_was_chosen(admin_client, monkeypatch, tmp_path):
+    """目的: 選んで使ったモデルが、そのプロジェクトで次も初めの値になる（別の端末・別の機械の画面からでも同じ）。
+    評価: 選んで頼んだ回の後に、プロジェクトの一覧の model を見る。選んでいない回では変わらず、消したプロジェクトの記録は残らない。
+    対象: project_model・GET /opencode/projects。根拠: 2026-12-28 利用者「推論 PC で作ったプロジェクトの開発に、Mac の推論の力を当てたい」。
+    新しい会話のたびに、同じ AI を選び直していた。"""
+    from app.integrations.opencode import project_model, provider, router
+
+    root = tmp_path / "CodeDEV"
+    (root / "app").mkdir(parents=True)
+    monkeypatch.setattr(provider, "codedev_root", lambda: root)
+    monkeypatch.setattr(project_model, "_store", lambda: tmp_path / "data" / "project-models.json")
+    remembered = lambda: next(p["model"] for p in router.list_projects(user=None)["projects"] if p["name"] == "app")  # noqa: E731
+    assert remembered() == ""
+    _fake(monkeypatch, tmp_path, _ok, chain=["opencode-go/glm-5.3"])
+    _box(monkeypatch)
+    used = root / "app"
+    seen = []
+    real = project_model.remember
+    monkeypatch.setattr(project_model, "remember", lambda project, model: (seen.append(model), real(used, model)))
+    conv_id = _new_conversation(admin_client)
+    _wait_done(admin_client, conv_id, _send_code(admin_client, conv_id))
+    assert seen == [] and remembered() == "", "選んでいない回は覚えない"
+    _wait_done(admin_client, conv_id, _send_code(admin_client, conv_id, model_explicit=True, model_choice="auto", code_model="opencode-go/glm-5.3"))
+    assert seen == ["opencode-go/glm-5.3"] and remembered() == "opencode-go/glm-5.3"
+    gone = root / "gone"
+    gone.mkdir()
+    real(gone, "x")
+    gone.rmdir()
+    real(used, "qwen")
+    assert project_model.load() == {str(used.resolve()): "qwen"}
+
+
 # ---- 解決の決まり ----
 
 def test_resolve_rules():

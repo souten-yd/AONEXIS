@@ -36,6 +36,12 @@ const ID = /^[a-z0-9][a-z0-9_-]{0,30}$/;
 
 export const validMachine = (id: string) => ID.test(id);
 
+/** 答えの中の「よその住所」（出典・公開した先・PR）。別の画面で開いてよいのは http(s) だけ。`javascript:`・`//…`・道だけの物は空。
+ *  相手の機械が返した住所は、これか viewUrl() を通してから使う（`/api/v1/…` は machine.url()）。 */
+export const webUrl = (raw: unknown): string => (typeof raw === "string" && /^https?:\/\/[^\s/\\]/i.test(raw) ? raw : "");
+/** 答えの中の、動かしている Web アプリの下見。手元が鍵で中継する `/project-view/…` だけ（docs/one-desk.md）。ほかは空。 */
+export const viewUrl = (raw: unknown): string => (typeof raw === "string" && /^\/project-view\/[rw]\/[\w-][\w.-]*\/[\w-]+\/$/.test(raw) ? raw : "");
+
 /** 道の中の `..` で別の口や別の機械へ出ないように、解いた形で調べる。 */
 function onDesk(path: string): boolean {
   const clean = path.split(/[?#]/, 1)[0].replace(/^\/+/, "");

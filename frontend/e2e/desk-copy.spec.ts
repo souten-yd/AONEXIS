@@ -25,6 +25,7 @@ class Desk {
       const url = new URL(route.request().url());
       const [, machine, what] = /\/at\/(\w+)\/files\/(\w+)/.exec(url.pathname)!;
       const path = url.searchParams.get("path") ?? "";
+      if (what === "presets") return route.fulfill({ json: [{ id: "far", label: "far", path: "/far" }] });        // Files の置き場の選択に並ぶ
       this.asked.push(`${machine} ${what} ${path}`.trim());
       if (what === "roots") return route.fulfill({ json: ["/far"] });
       return route.fulfill({ json: { path, entries: path === "/far" ? [entry("/far/data", true), entry("/far/readme.md")] : [entry(`${path}/${LONG}`), entry(`${path}/図.png`)] } });

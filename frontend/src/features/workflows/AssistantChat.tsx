@@ -20,7 +20,9 @@ import { IconChip, IconConversation, IconFolder, IconLock, IconLockOpen, IconMic
 import { IconCommander } from "../../navigation";
 import { SHELL_TOPBAR_CLASS, ShellMenuButton, useShell } from "../../layouts/shell";
 import { FilePicker } from "../../components/FilePicker";
+import { MachineCopies, useMachineCopy } from "../desk/MachineCopy";
 import { useMachineFile, type MachineFile } from "../desk/MachinePicker";
+import { MakePlaceSelect, lastPlace, makePlaceBox, rememberPlace, useMakePlaces, type MakePlace } from "../machines/MakePlace";
 import { detectAssistantMode, oldChoice, researchLevelOf, researchMode, resolveConversationPrefs, SEARCH_MODES, updateConversationPrefs, validChoice, wantsResearch, type AssistantMode as Mode, type AssistantModeChoice, type ConversationPrefs, type ResearchDepth } from "./assistantMode";
 import { useAssistantAsr } from "./useAssistantAsr";
 import { useAssistantTts } from "./useAssistantTts";
@@ -56,7 +58,7 @@ import {
   type AssistantPlan, type BuildState, type GenData, type GenStats, type Msg, type PersistMsg,
 } from "./chatState";
 import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatMessage";
-import { ModelPicker, defaultChoiceId, findChoice, useModelChoices } from "./ModelPicker";
+import { ModelPicker, ModelSelect, choiceName, defaultChoiceId, findChoice, ownMachine, useModelChoices } from "./ModelPicker";
 import { UsbHint, useProjectUsb } from "./ProjectUsb";
 import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
 import { canRunTeams, useTeamMachines } from "../commander/TeamMachine";
@@ -78,6 +80,8 @@ const ARCHIVE_RE = /\.(zip|7z|rar|tar|tgz|tbz2|txz|tar\.gz|tar\.bz2|tar\.xz)$/i;
 const ARCHIVE_MAX_BYTES = 200 * 1024 * 1024;
 /** 作業場所の選択で、ほかの機械のプロジェクトを表す値（機械の id と名前。名前が空なら新規作成） */
 const AWAY_PREFIX = "at:";
+/** 作業フォルダの選択の「〇〇 へ写す」。 */
+const COPY_PROJECT = "__copy__";
 
 interface MemoryFlags { no_use: boolean; no_save: boolean }
 const NO_MEMORY_FLAGS: MemoryFlags = { no_use: false, no_save: false };
@@ -128,8 +132,8 @@ export default function AssistantChat() {
   const [messages, setMessages] = useState<Msg[]>([]); // 会話本文は DB から復元
   const [askText] = useState(() => readAsk(window.location.search));      // ?ask=<問い>: 新しい会話の入力欄に置く（送らない）
   const [askProject] = useState(() => readProject(window.location.search));   // ?project=<名前>: そのプロジェクトで新しい会話を始める
-  const draft = (useLocation().state as { draft?: string } | null)?.draft;     // 機械を替える前に書いていた文
-  const [input, setInput] = useState(askText || draft || "");
+  const carried = useLocation().state as { draft?: string; newName?: string } | null;     // 機械を替える前に書いていた文と、新しい名前
+  const [input, setInput] = useState(askText || carried?.draft || "");
   // PC（1360px〜）の机（脇の文脈の列・新しい会話の姿）を出すか。狭い幅では DOM に置かない
   const deskWide = useMediaQuery("(min-width: 1360px)");
   const [busy, setBusy] = useState(false);
@@ -167,7 +171,7 @@ export default function AssistantChat() {
   const [wsSource, setWsSource] = useState("controldeck");
   const [wsTarget, setWsTarget] = useState("");                       // 空は元から決める（本体なら controldeck）
   const [wsCaps, setWsCaps] = useState<string[] | null>(null);        // null は開発対象の既定
-  const [codeNewName, setCodeNewName] = useState("");
+  const [codeNewName, setCodeNewName] = useState(carried?.newName ?? "");
   const [codeFolderPath, setCodeFolderPath] = useState("");
   const [codePicker, setCodePicker] = useState(false);
   // 📎添付: 画像は次の送信でVLMへ、文書はアップロード時に会話コレクションへRAG登録済み
@@ -231,7 +235,11 @@ export default function AssistantChat() {
   const canFlow = here && can("workflows.edit");
   // 作業場所に選べる、ほかの機械のプロジェクト。この機械で OpenCode を使えなくても、相手があれば選べる
   const elsewhere = useProjectsElsewhere(can("terminal.use") && !protectedView, opencodeHere);
-  const codeOnlyAway = !opencodeAvailable && elsewhere.length > 0;
+  const makePlaces = useMakePlaces(opencodeHere);
+  const places = can("terminal.use") && !protectedView ? makePlaces : [];
+  const codeOnlyAway = !opencodeAvailable && places.some((item) => item.id !== machine.id && item.state !== "off");
+  // 作る場所に選んだ、寝ている機械。起きたら、そこへ移る
+  const [sleeping, setSleeping] = useState("");
   const canCode = opencodeAvailable || codeOnlyAway;
   // 覚えていた機能が今は使えない（OpenCode を無効にした・権限が無い）ときは、選択を消さずに自動で動かす
   const modeChoice: AssistantModeChoice = (protectedView && (storedChoice === "gen" || storedChoice === "run"))
@@ -464,9 +472,16 @@ export default function AssistantChat() {
   const autoName = (answered?.auto && [answered.away && answered.machine, findChoice(choices, answered.model)?.name ?? answered.model].filter(Boolean).join(" · "))
     || autoTarget?.name;
   const modelPill = activeModel === "auto" && autoName ? `auto（${autoName}）` : activeModel;
-  const modelExplicit = secret || modelPicked || messages.some((m) => m.role === "user");
+  const modelSettled = secret || modelPicked || messages.some((m) => m.role === "user");
   const defaultChoice = defaultChoiceId(choices);
-  const codeEffective = protectedView ? activeModel : codeModel || (modelExplicit ? model : defaultChoice);
+  // まだ選んでいない新しい会話では、そのプロジェクトで前に使ったモデルから始める（今は動かない物なら、使わない）
+  const before = modelSettled || protectedView || effectiveMode !== "code" ? undefined
+    : findChoice(choices, codeProjects?.projects.find((p) => p.name === codeProject)?.model ?? "");
+  const projectModel = before?.code && !before.off ? before.id : "";
+  const modelExplicit = modelSettled || !!projectModel;
+  const codeEffective = protectedView ? activeModel : codeModel || (modelSettled ? model : projectModel || defaultChoice);
+  /** 「〇〇 の AI」に分けて出すときの、この画面の機械の名前（分けないときは null） */
+  const own = protectedView ? null : ownMachine(choices, here ? "" : machineName);
   const codeNoticeRef = useRef("");
   useEffect(() => {
     // OpenCode に切り替えたとき、いまのモデルが OpenCode で使えなければ、Models の既定へ置き換えて 1 行出す
@@ -792,6 +807,8 @@ export default function AssistantChat() {
     setResolvedDecision(null);
     returnChoiceRef.current = null;
     setCodeProject("__new__");   // 作業フォルダも会話ごと
+    placeSettled.current = false;
+    setSleeping("");
     setCodeNewName("");
     setCodeFolderPath("");
   };
@@ -1019,7 +1036,7 @@ export default function AssistantChat() {
   useEffect(() => {      // ?ask= と ?project= を読んだら URL から消す（再読み込みで二重に入れない）。入力欄へ戻して送らずに待つ
     if (!askText && askProject === null) return;
     clearAskFromUrl();
-    if (draft) window.history.replaceState({ ...window.history.state, usr: null }, "");
+    if (carried) window.history.replaceState({ ...window.history.state, usr: null }, "");
     if (askProject !== null) setModeChoice("code");
     window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 50);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1483,8 +1500,12 @@ export default function AssistantChat() {
     const codeProjectName = codeProject === "__new__" ? codeNewName.trim() : codeProject === "__folder__" || isWorkspaceValue ? "" : codeProject;
     // 作業場は作業ツリーのパスで送る（サーバーが箱の中で OpenCode を動かす。持ち主だけ）
     const codeFolder = workspace ? workspace.repo_path : codeProject === "__folder__" ? codeFolderPath.trim() : "";
+    if (selectedMode === "code" && newHere && sleepingPlace) {
+      show(`${sleepingPlace.name} は寝ています。「起こして作る」を押してください`, "error");
+      return;
+    }
     if (selectedMode === "code" && codeOnlyAway) {
-      show("この機械では OpenCode を使えません。作業場所に、ほかの機械のプロジェクトを選んでください", "error");
+      show(`${machineName} では OpenCode を使えません。作る場所か、プロジェクトを選んでください`, "error");
       return;
     }
     if (selectedMode === "code" && codeProject === WS_NEW) {
@@ -1504,8 +1525,8 @@ export default function AssistantChat() {
       show("チームが仕事をする作業場所（プロジェクト）を、入力欄の上で選んでから送ってください", "error");
       return;
     }
-    if (selectedMode === "code" && !codeProjectName && !codeFolder && !messages.some((m) => m.projectPath)) {
-      show("OpenCodeのプロジェクトを指定してください（新規名の入力・既存の選択・📁フォルダ）", "error");
+    if (own !== null && choices && (selectedMode === "code" ? codeEffective || activeModel : activeModel) === "auto" && !findChoice(choices, "auto")) {
+      show(choices.groups.some((group) => group.models.length) ? "使う AI を選んでください" : `${machineName} から使える AI がありません`, "error");
       return;
     }
     // 発言に記録するのは利用者の選択（1 回だけの調査や「このプランで作る」の送り先ではない）
@@ -1613,7 +1634,7 @@ export default function AssistantChat() {
         // 進捗・結果をこのチャットへストリームする（Codex/Claude風）。
         // 同じ会話では前回のopencodeセッションを自動継続する。
         const cid = await ensureConversation();
-        const res = await api<{ assistant_message_id: string; job_id?: string; user_message_id?: string }>(`/chat/conversations/${cid}/send`, {
+        const res = await api<{ assistant_message_id: string; job_id?: string; user_message_id?: string; code_project?: string }>(`/chat/conversations/${cid}/send`, {
           method: "POST",
           json: { content: text, mode: "code", base_url: activeBase, model: activeModel, code_project: codeProjectName, code_project_path: codeFolder,
             // 画像は OpenCode の発言に添付する（OpenCode のモデルが画像を読めなければサーバーが 422 で知らせる）
@@ -1626,18 +1647,23 @@ export default function AssistantChat() {
         qc.invalidateQueries({ queryKey: ["opencode-projects"] });
         qc.invalidateQueries({ queryKey: ["chat-conversations"] });
         // 新規作成したプロジェクトを以後の既定として維持する（機能の選択は変えない）
-        if (codeProject === "__new__" && codeProjectName) {
-          setCodeProject(codeProjectName);
+        const madeName = codeProjectName || (!codeFolder && res.code_project) || "";     // 名前を付けずに頼むと、サーバーが付ける
+        if (codeProject === "__new__" && madeName) {
+          setCodeProject(madeName);
           setCodeNewName("");
         }
+        // 次の回も、この回と同じモデルで続ける（プロジェクトの前のモデル・Models の既定で始めたとき）
+        if (!codeModel && !modelSettled && codeEffective && codeEffective !== model) setCodeModel(codeEffective);
         if (res.user_message_id) {
           updateConversationPrefs(cid, {}, res.user_message_id);   // この送信より後の選択を正とする
           setMessages((prev) => prev.map((m) => (m === userMsg ? { ...m, messageId: res.user_message_id } : m)));
         }
         ownRepliesRef.current.add(res.assistant_message_id);
         append({ role: "assistant", content: "", streaming: true, messageId: res.assistant_message_id,
-          persistStatus: "generating", jobId: res.job_id ?? null, answeredBy: "code", agent });
+          persistStatus: "generating", jobId: res.job_id ?? null, answeredBy: "code", agent,
+          projectPath: madeName && codeProjects ? `${codeProjects.root.replace(/\/+$/, "")}/${madeName}` : undefined });
         await streamMessage(res.assistant_message_id);
+        qc.invalidateQueries({ queryKey: ["opencode-projects"] });     // この回で使ったモデルを、次の初めの値にする
       } else if (selectedMode === "gen") {
         // 利用者の追補指定により、自動判定した生成は確認を挟まず、そのまま
         // サーバージョブで生成・登録・動作確認・自動修正へ進める。
@@ -2099,9 +2125,10 @@ export default function AssistantChat() {
   // OpenCode のときの札: 会話のモデルと別のモデル（既定・OpenCode 専用）ならその名前。同じなら会話の札のまま。
   // 何も決まっていない（選んでおらず既定も無い）ときだけ、作業場の順番の札
   const codePill = codeEffective && codeEffective !== model ? findChoice(choices, codeEffective)?.name : undefined;
-  const headerPill = !protectedView && effectiveMode === "code"
+  const chosenModel = effectiveMode === "code" ? (chosenWorkspace ? "" : codeEffective || model) : model;
+  const headerPill = choiceName(choices, own, chosenModel) ?? (!protectedView && effectiveMode === "code"
     ? (codePill || (codeEffective ? modelPill : workspaceModelPill(chosenWorkspace)) || modelPill)
-    : modelPill;
+    : modelPill);
   const devTarget: DevTargetState | null = effectiveMode !== "code" ? null
     : codeProject === WS_NEW ? {
       mode: "create", target: wsEffectiveTarget,
@@ -2210,16 +2237,62 @@ export default function AssistantChat() {
   // 返事の中のコマンドを Terminal で実行する（2026-11-27 依頼・管理者だけ。
   // 場所はその会話の作業場か、選んでいなければホーム）
   const runWorkspace = selectedWorkspace(codeProject, workspaces);
-  /** 作業場所の選択。ほかの機械のプロジェクトを選ぶと、その機械で新しい会話を始める（会話もファイルもその機械に置く）。 */
-  const choosePlace = (value: string) => {
-    if (!value.startsWith(AWAY_PREFIX)) return setCodeProject(value);
+  /** ほかの機械で、新しいコードの会話を始める（会話もファイルもその機械に置く）。書いた文と新しい名前は持っていく。 */
+  const copy = useMachineCopy(machine.id, true);
+  /** Project Lab に出るプロジェクト（作業場などは出ない）なら、開く道。 */
+  const labLinkOf = (path?: string) => {
+    const name = can("project_lab.view") && path ? codeProjects?.projects.find((p) => p.path === path || `${codeProjects.root.replace(/\/+$/, "")}/${p.name}` === path)?.name : undefined;
+    return name && machine.link(`/project-lab?project=${encodeURIComponent(name)}`);
+  };
+  const goPlace = (on: string, project = "") => {
     if (attachments.length || attachingRef.current > 0) {
       show("添付は、ほかの機械へ持っていけません。外してから選んでください", "error");
-      return;
+      return false;
     }
-    const [on, ...name] = value.slice(AWAY_PREFIX.length).split(":");
-    navigate(machineOf(on).link(`/assistant?project=${encodeURIComponent(name.join(":"))}`), { state: { draft: input } });
+    navigate(machineOf(on).link(`/assistant?project=${encodeURIComponent(project)}`), { state: { draft: input, newName: project ? "" : codeNewName } });
+    return true;
   };
+  const chooseProject = (value: string) => {
+    if (value === COPY_PROJECT) return copy.open({ name: codeProject, path: codeProjects?.projects.find((p) => p.name === codeProject)?.path ?? "" });
+    setSleeping("");
+    if (!value.startsWith(AWAY_PREFIX)) return setCodeProject(value);
+    const [on, ...name] = value.slice(AWAY_PREFIX.length).split(":");
+    goPlace(on, name.join(":"));
+  };
+  const choosePlace = (place: MakePlace) => {
+    if (place.id === machine.id || place.state === "asleep") setSleeping(place.id === machine.id ? "" : place.id);
+    else if (!goPlace(place.id)) return;
+    rememberPlace(place.id);
+  };
+  // 作る場所の初めの値は、前に選んだ場所。この機械で作れないときは、作れる機械。OpenCode を選んだときに 1 回だけ決める
+  const placeSettled = useRef(askProject !== null);
+  const newHere = codeProject === "__new__" && messages.length === 0 && !convId;
+  useEffect(() => {
+    if (placeSettled.current || storedChoice !== "code" || !here || !newHere || !appMeta || places.length < 2) return;
+    const last = places.find((item) => item.id === lastPlace() && item.state !== "off");
+    const first = last ?? places.find((item) => item.state === "ready") ?? places.find((item) => item.state === "checking") ?? places.find((item) => item.state === "asleep");
+    if (first?.state === "checking") return;
+    placeSettled.current = true;
+    if (!first?.id) return;
+    if (first.state === "asleep") setSleeping(first.id);
+    else if (!attachments.length) goPlace(first.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storedChoice, here, newHere, appMeta, places]);
+  const sleepingPlace = sleeping ? places.find((item) => item.id === sleeping) : undefined;
+  useEffect(() => {
+    if (!sleeping || !newHere || sleepingPlace?.state !== "ready") return;
+    setSleeping("");
+    goPlace(sleeping);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sleepingPlace?.state]);
+  // コードの作業では、作る場所と使う AI を入力欄のすぐ上で選ぶ（使える機械が手元だけなら、どちらも出さない）
+  const showPlace = effectiveMode === "code" && newHere && places.length > 1;
+  const aiSelect = effectiveMode === "code" && places.length > 1 && !chosenWorkspace && codeProject !== WS_NEW && !codeOnlyAway && choices && (
+    choices.groups.some((group) => group.models.length) ? <label data-code-ai className={makePlaceBox}>
+      <span className="shrink-0 text-[11px] text-zinc-500 dark:text-zinc-400">AI</span>
+      <ModelSelect choices={choices} own={own ?? choices.machine ?? "この機械"} value={codeEffective || model} onPick={pickModel} mode="code" label="使う AI"
+        className="min-h-11 min-w-0 flex-1 truncate bg-transparent pr-1 dark:bg-zinc-900" />
+    </label> : <p role="status" className="flex min-h-11 min-w-0 flex-1 items-center text-xs text-zinc-500">使える AI がありません</p>);
   const runPlaceValue = runWorkspace?.repo_path ?? null;
   const runPlaceLabel = runWorkspace ? `作業場 ${runWorkspace.name}` : "ホーム";
   // 「ターミナルで開く」: 画面内で走らせたセッションの続きを手で行う（同じセッションの Terminal へ移る）
@@ -2370,11 +2443,13 @@ export default function AssistantChat() {
               <span className="mb-1 block text-xs text-zinc-500">LLM モデル</span>
               {protectedView ? (
                 secretGroups.some((group) => group.models.length) && choices
-                  ? <ModelPicker choices={{ ...choices, groups: secretGroups }} value={activeModel} onPick={pickModel} mode="chat" />
+                  ? <ModelPicker own={null} choices={{ ...choices, groups: secretGroups }} value={activeModel} onPick={pickModel} mode="chat" />
                   : <p role="status" className="text-sm">{activeModel === "auto" ? "Auto" : activeModel}（ローカル限定）</p>
               ) : choices && choices.groups.length ? (
-                <ModelPicker choices={choices} value={effectiveMode === "code" ? codeEffective || model : model}
+                <ModelPicker choices={choices} own={own} value={effectiveMode === "code" ? codeEffective || model : model}
                   onPick={pickModel} mode={effectiveMode === "code" ? "code" : "chat"} />
+              ) : !here ? (
+                <p role="status" className="py-1.5 text-sm">{choices ? `${machineName} から使える AI がありません` : "AI の一覧を読んでいます…"}</p>
               ) : modelOptions.length ? (
                 <select
                   value={`${baseUrl}|${model}`}
@@ -2406,7 +2481,7 @@ export default function AssistantChat() {
                 </select>
               ) : (
                 <div className="flex min-w-0 gap-1.5">
-                  {here && <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8765/api/v1/llm/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />}
+                  <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8765/api/v1/llm/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                   <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="llama3.2" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                 </div>
               )}
@@ -2576,6 +2651,7 @@ export default function AssistantChat() {
                 msg={m}
                 conversationId={convId}
                 canRevertChanges={!busy && !!m.messageId && m.messageId === latestCodeTurnId}
+                labLink={labLinkOf(m.projectPath)}
                 onChangesReverted={(id) => {
                   setMessages((prev) => prev.map((x) => (x.messageId === id ? { ...x, reverted: true } : x)));
                   show("この回の変更を取り消しました");
@@ -2648,20 +2724,21 @@ export default function AssistantChat() {
               ))}
             </select>
           )}
-          {(effectiveMode === "code" || draftsTeam(modeChoice)) && (
+          {(effectiveMode === "code" || draftsTeam(modeChoice)) && (<>
             <div className="mb-2 flex min-w-0 gap-1.5">
               <select
                 aria-label={effectiveMode === "code" ? "作業フォルダ（OpenCode のプロジェクト）" : "チームの作業場所（プロジェクト）"}
                 value={codeProject}
-                onChange={(e) => choosePlace(e.target.value)}
+                onChange={(e) => chooseProject(e.target.value)}
                 className={`min-h-11 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${codeProject === "__new__" && !codeOnlyAway ? "w-32 shrink-0" : "min-w-0 flex-1"}`}
               >
-                {codeOnlyAway && <option value="__new__">作業場所を選んでください</option>}
-                {!codeOnlyAway && <>
                 {/* 入口は「➕ 新規作成」のすぐ下（2026-11-22 利用者の決定。選択欄の外に別のボタンは作らない）。
                     CodeDEV は残るプロジェクト、作業場は一時の写しで寿命が違うので optgroup で分ける */}
                 <option value="__new__">➕ 新規作成</option>
+                {!codeOnlyAway && <>
                 {effectiveMode === "code" && <option value={WS_NEW}>🧪 ＋ 新しい作業場（AONEXIS を直す・試す）</option>}
+                {/* 今のプロジェクトの場所を後から替える（元は残す） */}
+                {effectiveMode === "code" && usbProject && copy.label && <option value={COPY_PROJECT}>📤 {usbProject} を{copy.label}</option>}
                 <optgroup label={here ? "CodeDEV のプロジェクト" : `${machineName} のプロジェクト`}>
                   {(codeProjects?.projects ?? []).map((p) => (
                     <option key={p.name} value={p.name}>📚 {p.name}</option>
@@ -2675,9 +2752,8 @@ export default function AssistantChat() {
                 </optgroup>}
                 </>}
                 {/* ほかの機械のプロジェクト。選ぶと、その機械で新しい会話を始める */}
-                {effectiveMode === "code" && elsewhere.map((place) => (
+                {effectiveMode === "code" && elsewhere.filter((place) => place.projects.length).map((place) => (
                   <optgroup key={place.on} label={`${place.name} のプロジェクト`}>
-                    <option value={`${AWAY_PREFIX}${place.on}:`}>➕ 新規作成（{place.name}）</option>
                     {place.projects.map((p) => <option key={p.name} value={`${AWAY_PREFIX}${place.on}:${p.name}`}>📚 {p.name}（{place.name}）</option>)}
                   </optgroup>
                 ))}
@@ -2686,10 +2762,12 @@ export default function AssistantChat() {
                 <input
                   value={codeNewName}
                   onChange={(e) => setCodeNewName(e.target.value)}
-                  placeholder="プロジェクト名（例: my-app）"
+                  aria-label="新しいプロジェクトの名前"
+                  placeholder={draftsTeam(modeChoice) ? "プロジェクト名（例: my-app）" : "名前（空なら自動）"}
                   className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 font-mono text-sm dark:border-zinc-700 dark:bg-zinc-900"
                 />
               )}
+              {!showPlace && aiSelect}
               {!codeOnlyAway && <button
                 type="button"
                 onClick={() => setCodePicker(true)}
@@ -2698,7 +2776,13 @@ export default function AssistantChat() {
                 className="grid w-10 shrink-0 place-items-center rounded-lg border border-zinc-300 text-base dark:border-zinc-700"
               >📁</button>}
             </div>
-          )}
+            {showPlace && <div data-make-place className="mb-2 flex min-w-0 gap-1.5">
+              <MakePlaceSelect places={places} value={sleepingPlace?.id ?? machine.id} onPick={choosePlace} />
+              {sleepingPlace ? <WakeButton key={sleepingPlace.id} id={sleepingPlace.id} label="起こして作る"
+                className="min-h-11 shrink-0 rounded-lg bg-accent-600 px-3 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-60" /> : aiSelect}
+            </div>}
+            {effectiveMode === "code" && usbProject && copy.label && <MachineCopies only={usbProject} />}
+          </>)}
           {effectiveMode === "code" && (codeProject.startsWith(WS_PREFIX) || codeProject === WS_NEW) && (
             <WorkspaceBar
               value={codeProject}
@@ -2883,6 +2967,7 @@ export default function AssistantChat() {
                 usb={projectUsb.control}
               />
               {projectUsb.sheet}
+              {copy.sheet}
               {machineFile.sheet}
               <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
                 {modeChoice === "auto" ? (
@@ -2995,7 +3080,7 @@ export default function AssistantChat() {
         </div>
       </div>
       {/* PC（1360px〜）: 文脈の列。いまある値を読むだけ（送受信には触らない） */}
-      {deskWide && <AssistantSide isNew={messages.length === 0} secret={secret} away={here ? "" : machineName}
+      {deskWide && <AssistantSide isNew={messages.length === 0} secret={secret} away={here ? "" : machineName} brain={findChoice(choices, chosenModel)?.machine ?? ""}
         externalName={externalSelected ? externalSelected.label.replace(/^外部｜/, "").split(" / ")[0] : ""}
         modelPill={headerPill} modeLabel={modeChoice === "auto" ? `自動（いまは ${currentMode.label}）` : currentMode.label} modeHint={currentMode.short}
         messages={messages} settingsOpen={showSettings} onOpenSettings={() => setShowSettings(true)} onLock={() => setLockSheet(true)} />}

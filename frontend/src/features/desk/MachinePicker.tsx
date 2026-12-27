@@ -2,12 +2,15 @@
 import { useState } from "react";
 import { machineOf } from "../../api/machine";
 import { FilePicker } from "../../components/FilePicker";
+import { Skeleton } from "../../components/ui";
 import { WakeButton } from "../machines/MachineParts";
 import { useWakeMachine } from "../machines/machines";
-import { useOtherMachines, type OtherMachine, type Place } from "./machines";
+import { useOtherMachines, useProjectRoot, type OtherMachine, type Place } from "./machines";
 
-export function MachinePicker({ mode, title, confirmLabel, onPick, onClose }: {
+export function MachinePicker({ mode, project = false, title, confirmLabel, onPick, onClose }: {
   mode: "file" | "dir";
+  /** プロジェクトの置き場から始める */
+  project?: boolean;
   title: (machine: OtherMachine) => string;
   confirmLabel?: string;
   onPick: (place: Place, machine: OtherMachine) => void;
@@ -17,21 +20,22 @@ export function MachinePicker({ mode, title, confirmLabel, onPick, onClose }: {
   const [chosen, setChosen] = useState("");
   const machine = machines.find((item) => item.id === chosen) ?? machines.find((item) => item.state === "ready") ?? machines[0];
   const { waking } = useWakeMachine(machine?.id ?? "");
+  const ready = machine?.state === "ready";
+  const root = useProjectRoot(machine?.id ?? "", project && ready);
   if (!machine) return null;
-  const ready = machine.state === "ready";
   const last = `desk-last:${mode}:${machine.id}`;          // 前に選んだフォルダから始める
   return (
-    <FilePicker key={`${machine.id}:${ready}`} mode={mode} title={title(machine)} confirmLabel={confirmLabel} onClose={onClose}
+    <FilePicker key={`${machine.id}:${ready}:${root ?? "…"}`} mode={mode} title={title(machine)} confirmLabel={confirmLabel} onClose={onClose}
       machine={machineOf(machine.id)}
-      initialPath={localStorage.getItem(last) ?? undefined}
-      onSelect={(path) => { localStorage.setItem(last, mode === "dir" ? path : path.slice(0, path.lastIndexOf("/")) || "/"); onPick({ machine: machine.id, path }, machine); }}
+      initialPath={root || (localStorage.getItem(last) ?? undefined)}
+      onSelect={(path) => { if (!project) localStorage.setItem(last, mode === "dir" ? path : path.slice(0, path.lastIndexOf("/")) || "/"); onPick({ machine: machine.id, path }, machine); }}
       top={machines.length > 1 && (
         <select aria-label="機械" value={machine.id} onChange={(event) => setChosen(event.target.value)}
           className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-base dark:border-zinc-700 dark:bg-zinc-950 sm:text-sm">
           {machines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         </select>
       )}
-      blocked={!ready && (
+      blocked={ready ? root === undefined && <Skeleton className="m-4 h-24" /> : (
         <div className="px-4 py-8 text-center text-sm text-zinc-600 dark:text-zinc-300">
           <p role="status">{waking ? `${machine.name} を起こしています。1〜2 分かかることがあります。` : machine.message || `${machine.name} は、いま使えません`}</p>
           {machine.can_wake && !waking && <WakeButton id={machine.id} className="mt-4 min-h-11 rounded-xl bg-accent-600 px-5 text-sm font-medium text-white hover:bg-accent-700" onWake={() => setChosen(machine.id)} />}

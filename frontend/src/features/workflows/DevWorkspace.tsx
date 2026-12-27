@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
-import { useMachine } from "../../api/machine";
+import { useMachine, webUrl } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
 import { badgeText, targetInfo } from "./workspaceTargets";
@@ -440,7 +440,7 @@ export function WorkspaceResultCard({ workspace, busy }: { workspace: DevWorkspa
             <div data-testid="workspace-adopted" className="flex min-w-0 flex-wrap items-center gap-2 text-emerald-700 dark:text-emerald-400">
               <p className="min-w-0 flex-1 break-all">
                 {adopted.kind === "pr"
-                  ? <>PR を作りました。<a href={adopted.pr_url} target="_blank" rel="noreferrer" className="underline">{adopted.pr_url}</a>{info?.merged ? "（マージ済み）" : " で確認してマージします。"}</>
+                  ? <>PR を作りました。<a href={webUrl(adopted.pr_url) || undefined} target="_blank" rel="noreferrer" className="underline">{adopted.pr_url}</a>{info?.merged ? "（マージ済み）" : " で確認してマージします。"}</>
                   : <>元のリポジトリに ws/{name} のブランチとして取り込みました。</>}
               </p>
               {adopted.kind === "pr" && can("settings.manage") && (

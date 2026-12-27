@@ -141,9 +141,12 @@ def _zen_configured() -> bool:
 
 @router.get("/projects")
 def list_projects(user: User = Depends(require_permission("workflows.run"))):
-    """CodeDEV（~/CodeDEV）配下の管理プロジェクト一覧。"""
+    """CodeDEV（~/CodeDEV）配下の管理プロジェクト一覧。model は、そのプロジェクトで最後に選んで使ったモデル（無ければ空）。"""
+    from app.integrations.opencode import project_model
+
     # 解決したパスで返す（発言に記録した project_path は解決済み。比べて会話の作業フォルダを戻す）
-    return {"root": str(opencode.codedev_root().resolve()), "projects": opencode.list_projects()}
+    root, models = opencode.codedev_root().resolve(), project_model.load()
+    return {"root": str(root), "projects": [{**item, "model": models.get(str(root / item["name"]), "")} for item in opencode.list_projects()]}
 
 
 class ProjectBody(BaseModel):

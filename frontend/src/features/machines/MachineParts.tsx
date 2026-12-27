@@ -24,9 +24,9 @@ export function MachineTag({ id, className = "" }: { id?: string; className?: st
 }
 
 /** 「起こして開く」。起きたら、開いている画面がひとりでに中身を読む。 */
-export function WakeButton({ id, className = secondaryButtonClass, onWake }: { id: string; className?: string; onWake?: () => void }) {
+export function WakeButton({ id, className = secondaryButtonClass, label = "起こして開く", onWake }: { id: string; className?: string; label?: string; onWake?: () => void }) {
   const { waking, wake } = useWakeMachine(id);
-  return <button type="button" disabled={waking} className={className} onClick={() => { wake(); onWake?.(); }}>{waking ? "起こしています…" : "起こして開く"}</button>;
+  return <button type="button" disabled={waking} className={className} onClick={() => { wake(); onWake?.(); }}>{waking ? "起こしています…" : label}</button>;
 }
 
 /** 今の機械が使えないときの案内と、最後に見た一覧。 */

@@ -129,27 +129,43 @@ def resolve_code_model(chat_model: str, *, explicit: bool, secret: bool, zen_ok:
     return Choice()
 
 
-def place_hint(model: str, labels: dict[str, str]) -> str:
-    """手元のモデルの一言: 会話（用途 assistant）で選ぶと、どの機械で動くか。この機械で動くなら空。"""
+@dataclass
+class Place:
+    """手元のモデルが、会話（用途 assistant）でどの機械で動くか。"""
+    machine: str = ""       # 動く機械の名前（この機械なら空）
+    hint: str = ""          # 一言（この機械なら空）
+    off: bool = False       # 眠っていて、選んでも起きない（一覧では、理由を添えて選べなくする）
+
+
+def place_of(model: str, labels: dict[str, str]) -> Place:
     from app.models_mgmt import node_router, node_wake, nodes, usage_placement
 
     found = node_router.destination(model, "assistant")
-    if found is None or (found[1] != model and not usage_placement.resolve("assistant")["chain"]):
-        return ""                # 後ろは、割り当てが無く「自動」が別の機械のモデルになっている形（一覧の「今は X」で分かる）
+    if found is None:
+        return Place()
     node, name = found
     machine = node.get("name") or node["id"]
-    note = "" if nodes.is_available(node) else node_wake.sleep_note(node) if nodes.is_wakeable(node) else "いまは使えません"
+    if name != model and not usage_placement.resolve("assistant")["chain"]:
+        return Place(machine)    # 割り当てが無く「自動」が別の機械のモデルになっている形（一覧の「今は X」で分かる）
+    awake, wakeable = nodes.is_available(node), nodes.is_wakeable(node)
+    note = "" if awake else node_wake.sleep_note(node) if wakeable else "いまは使えません"
+    off = not awake and not (wakeable and (node_wake.wakes_on_use(node) or node_wake.is_waking(node["id"]) or node_wake.backing_off(node["id"])))
     if name != model:         # 用途の割り当てが、ほかの機械のモデルを指している
-        return f"用途の割り当てで、{machine} の {labels.get(name, name)} で動きます" + (f"・{note}" if note else "")
-    return f"{machine}・" + (note or "外へ出ません・無料")
+        return Place(machine, f"用途の割り当てで、{machine} の {labels.get(name, name)} で動きます" + (f"・{note}" if note else ""), off)
+    return Place(machine, f"{machine}・" + (note or "外へ出ません・無料"), off)
+
+
+def place_hint(model: str, labels: dict[str, str]) -> str:
+    return place_of(model, labels).hint
 
 
 def groups(*, local_models: list[str], labels: dict[str, str], auto_name: str, gateway_base: str,
-           secret: bool, zen_ok: bool, llm_ok: bool = True, places: dict[str, str] | None = None) -> dict:
+           secret: bool, zen_ok: bool, llm_ok: bool = True, places: dict[str, Place] | None = None) -> dict:
     """画面向けの一覧。使えないものは並べない（外部は許可したものだけ・秘密の会話はローカルだけ）。
 
     各モデル: id（会話のモデル）・name・hint（一言）・external・chat（ふつうのチャットで使える）・
-    code（OpenCode で使える）・detail（エキスパートだけに出す細かい値）。
+    code（OpenCode で使える）・detail（エキスパートだけに出す細かい値）。手元の物には machine（動く機械の名前。
+    この機械なら空）、眠っていて選んでも起きない物には off。
     """
     out: dict[str, list[dict]] = {key: [] for key, _ in GROUPS}
     for model in local_models:
@@ -157,8 +173,9 @@ def groups(*, local_models: list[str], labels: dict[str, str], auto_name: str, g
             name, hint = "自動", f"Models で選んだ実行環境に任せる{f'（今は {auto_name}）' if auto_name else ''}"
         else:
             name, hint = labels.get(model, model), "ローカル・外へ出ません・無料"
-        hint = (places or {}).get(model) or hint
-        out["local"].append({"id": model, "name": name, "hint": hint, "external": False, "chat": True,
+        place = (places or {}).get(model) or Place()
+        out["local"].append({"id": model, "name": name, "hint": place.hint or hint, "external": False, "chat": True,
+                             "machine": place.machine, **({"off": True} if place.off else {}),
                              "code": not code_usable(model, secret=secret, zen_ok=zen_ok, llm_ok=llm_ok),
                              "detail": model if name != model else ""})
     if not secret:

@@ -5,7 +5,7 @@ import { CastBand } from "../features/projectlab/cast/CastBand";
 import { MachineCopies, useMachineCopy } from "../features/desk/MachineCopy";
 import { useCastSummary } from "../features/projectlab/cast/castSummary";
 import { useAuth } from "../stores";
-import { useMachine } from "../api/machine";
+import { useMachine, viewUrl, webUrl } from "../api/machine";
 import { useMeta } from "../api/hooks";
 import {
   useProjectLab,
@@ -169,7 +169,7 @@ export default function ProjectLabPage() {
   });
   const detail = detailQuery.data;
   // 「声と立ち絵」の帯（見出しの下）。人物が 0 人・権限なし・作業場の表示のときは出さない
-  const copy = useMachineCopy();
+  const copy = useMachineCopy(place.id, true);
   const castSummary = useCastSummary(ready && labView === "projects" && can("project_lab.view") ? (detail?.id ?? "") : "");
   // チームの作業場所なら見出しに「AI チーム」の札（押すと情報の枠の「AI チームの成果」）
   const teamQuery = useQuery({
@@ -1236,7 +1236,6 @@ function InfoPanel({
           </span>
         </span>
       </label>}
-      {/* 機械の間の写し（features/desk/）は、ここに 1 行足す */}
       <TeamSection projectId={detail.id} />
       {canExport && <ExportSection projectId={detail.id} />}
       {canPublish && <PublishSection projectId={detail.id} />}
@@ -1516,14 +1515,14 @@ function PublishedAddress({
         >
           {copied ? "コピーしました" : "URLをコピー"}
         </button>
-        <a
-          href={state.url}
+        {webUrl(state.url) && <a
+          href={webUrl(state.url)}
           target="_blank"
           rel="noreferrer noopener"
           className="flex min-h-9 items-center rounded-xl bg-zinc-100 px-3 text-xs font-semibold hover:bg-zinc-200 dark:bg-zinc-800 dark:hover:bg-zinc-700"
         >
           開く
-        </a>
+        </a>}
         {/*
           出し直しに設定を選ばせない。初回に選ぶのは「どこへ、どこまで見せるか」
           であって、同じ場所への出し直しでそれは変わらない。毎回選ばせると、
@@ -1849,9 +1848,9 @@ function RunsSheet({
           </div>
           <p className="mb-2 break-all font-mono text-[10px] text-zinc-400">{current.command.join(" ")}</p>
           {current.error && <p className="mb-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{current.error}</p>}
-          {current.profileType === "web" && current.previewReady && current.previewUrl && (
+          {current.profileType === "web" && current.previewReady && viewUrl(current.previewUrl) && (
             // 相手の画面も、答えの道のまま開く（手元が渡した鍵で中継する。docs/one-desk.md）
-            <iframe title="Web preview" src={current.previewUrl} sandbox="allow-scripts allow-forms" className="mb-2 h-64 w-full rounded-xl border border-zinc-200 bg-white dark:border-zinc-700" />
+            <iframe title="Web preview" src={viewUrl(current.previewUrl)} sandbox="allow-scripts allow-forms" className="mb-2 h-64 w-full rounded-xl border border-zinc-200 bg-white dark:border-zinc-700" />
           )}
           <pre className="max-h-[46dvh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-100">
             {logs.isLoading ? "ログを読み込み中..." : logs.data?.logs || "出力はありません"}

@@ -1,5 +1,5 @@
 /** AssistantChat の外の補助（型・保存・アップロード）。発言の部品（ChatMessage）と本体の両方から使う。 */
-import type { Machine } from "../../api/machine";
+import { webUrl, type Machine } from "../../api/machine";
 import type { CiteSource } from "../knowledge/citations";
 import type { AssistantMode as Mode } from "./assistantMode";
 import type { CodeChange } from "./OpenCodeChanges";
@@ -28,7 +28,7 @@ export function knowledgeReplySources(items: unknown): SourceItem[] {
 /** 参照文献 → 出典の印の小窓の出典（本文の [R12] から引く）。 */
 export function sourcesToCite(sources: SourceItem[] | undefined): CiteSource[] {
   return (sources ?? []).map((s, i) => ({ s, n: i + 1 })).filter(({ s }) => s.reference_id).map(({ s, n }): CiteSource => {
-    const url = s.url || "";
+    const url = webUrl(s.url);
     const kind: CiteSource["kind"] = s.kind === "paper" ? "paper" : /patents\.google|j-platpat|patentscope|freepatents/i.test(url) ? "patent"
       : /standard|iso\.org|jisc\.go\.jp|iec\.ch/i.test(url) ? "standard" : s.kind === "news" ? "news" : url ? "web" : "doc";
     return { id: s.reference_id!, n, title: s.title, kind, url: url || undefined, numericIndex: !/^D[1-9][0-9]{0,2}$/.test(s.reference_id!),

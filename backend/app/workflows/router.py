@@ -70,7 +70,7 @@ async def model_choices(secret: bool = False, conversation: str = "",
 async def build_model_choices(secret: bool = False) -> dict:
     """モデルの札の一覧の本体（画面の model-choices とコンパニオン機器の選べる一覧が共有する 1 本）。"""
     from app.integrations.opencode import model_choice, zen
-    from app.models_mgmt import gateway
+    from app.models_mgmt import gateway, nodes
     from app.models_mgmt.providers import list_providers
 
     endpoints = await list_providers(include_unavailable=False, exclude_port=get_server_port(), include_gateway=True)
@@ -89,11 +89,15 @@ async def build_model_choices(secret: bool = False) -> dict:
         local = [m for m, t in zip(local, tiers) if t == caller_tier.LOCAL]
     target = await asyncio.to_thread(_auto_target, labels) if gate else None
     base = str((gate or {}).get("base_url") or gateway.base_url())
-    places = await asyncio.to_thread(lambda: {m: model_choice.place_hint(m, labels) for m in local})
+    places = await asyncio.to_thread(lambda: {m: model_choice.place_of(m, labels) for m in local})
+    if target is None and gateway.AUTO_MODEL in local and not places[gateway.AUTO_MODEL].machine and not gateway.upstream_base():
+        local.remove(gateway.AUTO_MODEL)      # 動くモデルが無い（ほかの機械が眠っているなど）間の「自動」は、選んでも 404 になる
     result = model_choice.groups(local_models=local, labels=labels, auto_name=(target or {}).get("name", ""),
                                  gateway_base=base, secret=secret, zen_ok=bool(zen.configured()) and not secret, places=places)
     result["default_model"] = "" if secret else await asyncio.to_thread(model_choice.default_model)
     result["secret"] = secret
+    result["machine"] = await asyncio.to_thread(nodes.self_name)
+    result["auto"] = (target or {}).get("name", "")
     if secret:
         from app.security import offline
 

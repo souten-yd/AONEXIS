@@ -5,7 +5,7 @@
  *  根拠: 2026-12-28 利用者「推論 PC で開発し、1 台のように見えるように」。約束は docs/one-desk.md。 */
 import { readdirSync, readFileSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { Desk } from "./support/desk";
+import { Desk, message } from "./support/desk";
 import { establishSession, hasSession } from "./support/session";
 
 const fits = async (page: Page) => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
@@ -196,7 +196,7 @@ test("AI アシスタント: 相手のプロジェクトを選ぶと、文を持
   const changes = [{ file: "main.py", additions: 1, deletions: 0, status: "modified" }];
   desk.say("pc", { type: "changes", changes });
   desk.finish("pc", "作っています", { changes });
-  await page.locator("[data-code-changes] > button").click();
+  await page.locator("[data-code-changes] button").first().click();
   await expect.poll(() => desk.log.some((call) => call.on === "pc" && call.path.endsWith("/opencode/changes"))).toBe(true);
   await page.locator("[data-code-revert]").click();
   await page.getByRole("alertdialog").getByRole("button", { name: "取り消す" }).click();
@@ -389,4 +389,65 @@ test("画面の部品は、対象の道の宛先を api/machine.ts だけで決�
   const shared = [...files("src/features/files"), ...files("src/features/projectlab"), ...files("src/features/terminal"), "src/features/workflows/AssistantChat.tsx",
     ...["Files", "ProjectLab", "Terminal", "Assistant"].map((name) => `src/pages/${name}.tsx`)].filter((file) => !/\/Inbox/.test(file));
   expect(shared.filter((file) => /import \{[^}]*\bapi\b(?! as hereApi)[^}]*\} from "[./]+api\/client"/.test(readFileSync(file, "utf8")))).toEqual([]);
+});
+
+test("相手が javascript: や // の住所を返しても、押せる物にも、読み込む物にもならない", async ({ page, context }) => {
+  // 相手の答えの住所は、手元の下見の道（/project-view/…）か http(s) だけを使う（api/machine.ts の viewUrl・webUrl）。2026-12-28 独立レビューの指摘
+  const run = "javascript:window.top.__hit=1;parent.__hit=1;window.__hit=1//";
+  const bad = [run, "//evil.example/x", "/\\evil.example/x", "https://evil.example/frame", "/api/v1/files/download?path=/etc/hosts", "/project-view/r/../../api/v1/auth/me/", "data:text/html,<script>parent.__hit=1</script>"];
+  const asked: string[] = [];
+  await context.route(/evil\.example/, (route) => { asked.push(route.request().url()); return route.fulfill({ contentType: "text/html", body: "届いた" }); });
+  let pages = 0;
+  context.on("page", () => { pages += 1; });
+  const desk = new Desk();
+  // 住所の付いた会話（出典・本文の中のリンク）
+  const sources = [...bad.slice(0, 3), "https://good.example/a"].map((url, i) => ({ title: `出典${i + 1}`, url, source: "web", reference_id: `R${i + 1}` }));
+  desk.pc.chats[0].messages[1] = message("a-pc", "assistant", `答え [R1][R2] [字1](${"javascript:window.__hit=1"}) [字2](//evil.example/x) [字3](https://good.example/b)`, { meta: { sources } });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await desk.install(page);
+  /** 画面のどこにも、使ってはいけない住所が無いこと。 */
+  const clean = async () => {
+    const used = await page.evaluate(() => [...document.querySelectorAll("a[href],[src],form[action],object[data]")].flatMap((one) => ["href", "src", "action", "data"].map((name) => one.getAttribute(name) ?? "")).filter(Boolean));
+    expect(used.filter((one) => /^\s*(javascript|data:text)/i.test(one) || /^[/\\]{2}/.test(one) || /evil\.example|\/etc\/hosts|\.\./.test(one))).toEqual([]);
+    expect(await page.evaluate(() => (window as unknown as { __hit?: number }).__hit ?? 0)).toBe(0);
+    expect([asked, pages]).toEqual([[], 0]);
+  };
+  await page.goto("/assistant?conversation=aaaaaaaaaaaaaaaa&on=pc");
+  await expect(page.getByText("字1")).toBeVisible();
+  await expect(page.getByRole("link", { name: "字3" })).toHaveAttribute("href", "https://good.example/b");
+  for (const word of ["字1", "字2"]) await page.getByText(word, { exact: true }).click();
+  await page.getByRole("button", { name: "出典 R1", exact: true }).click();                 // 本文の印の小窓
+  await expect(page.getByTestId("cite-card").getByText("出典1")).toBeVisible();
+  await expect(page.getByTestId("cite-card").getByRole("button", { name: /開く/ })).toHaveCount(0);
+  await clean();
+  await page.keyboard.press("Escape");
+  await page.getByText(/参照文献/).click();                                                  // 返事の下の一覧と、脇の列
+  await expect(page.getByRole("link", { name: /出典4/ })).toHaveCount(2);
+  for (const name of ["出典1", "出典2", "出典3"]) {
+    await expect(page.getByText(name, { exact: true })).toHaveCount(2);
+    for (const one of await page.getByText(name, { exact: true }).all()) await one.click();
+  }
+  await clean();
+
+  // 動かしている Web アプリの下見と、公開した先
+  const project = { projectId: "app", directory: ".", candidates: [{ directory: ".", hasIndex: true }], hasIndex: true, fileCount: 1, totalBytes: 10, excluded: [], excludedTruncated: false, github: { available: true, loggedIn: true, account: "me" } };
+  let published = "";
+  await page.route(/\/at\/pc\/project-lab\/projects\/app\/publish-plan/, (route) => route.fulfill({ json: { ...project, current: { repository: "me/app", visibility: "public", branch: "gh-pages", directory: ".", url: published, fileCount: 1, excludedCount: 0 } } }));
+  for (const address of bad) {
+    published = address;
+    desk.pc.runs = [{ id: 1, projectId: "app", projectName: "app", profileId: "main", profileType: "web", status: "RUNNING", command: ["npm", "run", "dev"], environmentNames: [], timeoutSeconds: 600, result: "", exitCode: null, error: "",
+      startedAt: "2026-12-28T06:00:00+00:00", finishedAt: null, elapsedMs: 10, previewUrl: address, previewReady: true, artifacts: [] }];
+    await page.goto("/project-lab?project=app&on=pc");
+    await page.getByRole("button", { name: "実行ログ" }).first().click();
+    await expect(page.getByText("npm run dev", { exact: true })).toBeVisible();
+    await expect(page.locator('iframe[title="Web preview"]')).toHaveCount(0);
+    await clean();
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "プロジェクト情報" }).first().click();
+    await page.getByRole("button", { name: "公開の設定" }).click();
+    await expect(page.getByText(address, { exact: true })).toBeVisible();                          // 住所の字は、そのまま読める
+    const open = page.getByRole("link", { name: "開く", exact: true });
+    if (address.startsWith("https://")) await expect(open).toHaveAttribute("rel", /noopener/);      // http(s) は、別の画面として開く物だけ
+    else { await expect(open).toHaveCount(0); await clean(); }
+  }
 });

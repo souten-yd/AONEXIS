@@ -233,7 +233,7 @@ export default function FilesPage() {
     );
   }
 
-  const copy = useMachineCopy();
+  const copy = useMachineCopy(machine.id);
   // 行のメニュー（狭い幅の一覧と PC の机が共に使う）
   const entryItems = (e: Entry) => [
                     ...(!e.is_dir

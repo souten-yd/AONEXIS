@@ -4,7 +4,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError } from "../../api/client";
-import { useMachine } from "../../api/machine";
+import { useMachine, viewUrl } from "../../api/machine";
 import { IconPlay, IconStop } from "../../components/icons";
 import { useToasts } from "../../stores";
 
@@ -50,7 +50,7 @@ export function WorkspaceLab({ name }: { name: string }) {
   const status = running ? (listening ? "動いています（待ち受け中）" : "起動を待っています…") : "止まっています";
   const tone = running ? (listening ? "text-emerald-600 dark:text-emerald-400" : "text-amber-600 dark:text-amber-400") : "text-zinc-500 dark:text-zinc-400";
   // 相手の画面も、答えの道のまま開く（手元が渡した鍵で中継する。docs/one-desk.md）
-  const previewUrl = running && listening ? data?.preview_url : null;
+  const previewUrl = running && listening ? viewUrl(data?.preview_url) : "";
 
   return (
     <div data-testid="workspace-lab" className="mt-3 border-t border-zinc-200 pt-3 dark:border-zinc-800">

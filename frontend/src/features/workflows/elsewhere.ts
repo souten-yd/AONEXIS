@@ -6,7 +6,7 @@ import { HERE_NAME, useMachines, useOnMachines, type MachineView } from "../mach
 import { remember } from "../machines/seen";
 import { historyTime, type ConversationSummary } from "./ConversationHistory";
 
-export interface CodeProjects { root: string; projects: { name: string; path: string; git: boolean }[] }
+export interface CodeProjects { root: string; projects: { name: string; path: string; git: boolean; /** 前に選んで使ったモデル */ model?: string }[] }
 
 /** 会話の一覧を読む。相手の物は、寝ている間に薄く出せるように題名を覚える。 */
 export async function readChats(machine: Machine): Promise<ConversationSummary[]> {

@@ -30,7 +30,10 @@ export const message = (id: string, role: "user" | "assistant", content: string,
 
 class Box {
   files = new Map<string, string>();
-  projects: { id: string; name: string }[] = [];
+  projects: { id: string; name: string; model?: string }[] = [];
+  /** 手元のほかの機械の AI（名前つきで一覧に並ぶ） */
+  models: { id: string; name: string; machine: string; hint: string; off?: boolean }[] = [];
+  code = true;
   chats: Chat[] = [];
   runs: Record<string, unknown>[] = [];
   terminals: Record<string, unknown>[] = [];
@@ -50,6 +53,9 @@ export class Desk {
   wakes = 0;
   /** 次の答えを止めておく（切り替えの途中を作る）。道の一部 → 開ける約束。 */
   holds: { match: RegExp; until: Promise<void> }[] = [];
+  /** 機械の間の写しの頼み（結果は jobs に置く） */
+  readonly copies: { from: { machine: string; path: string }; to: { machine: string; path: string } }[] = [];
+  jobs: Record<string, unknown>[] = [];
   /** 端末の線（つないだ順） */
   readonly shells: WebSocketRoute[] = [];
   private seq = 0;
@@ -86,9 +92,15 @@ export class Desk {
     await page.route(/\/api\/v1\/meta$/, async (route) => {
       const response = await route.fetch();
       const meta = await response.json();
-      return route.fulfill({ response, json: { ...meta, enabled_features: [...new Set([...(meta.enabled_features ?? []), "opencode-v2"])] } });
+      const features = new Set<string>([...(meta.enabled_features ?? []), "opencode-v2"]);
+      if (!this.here.code) features.delete("opencode-v2");
+      return route.fulfill({ response, json: { ...meta, enabled_features: [...features] } });
     });
     await page.route(/\/api\/v1\/at$/, (route) => route.fulfill({ json: this.machines }));
+    await page.route(/\/api\/v1\/at\/transfers$/, (route) => {
+      this.copies.push(route.request().postDataJSON());
+      return route.fulfill({ status: 202, json: { id: "copy" } });
+    });
     await page.route(/\/api\/v1\/inference-nodes\/pc\/wake$/, (route) => { this.wakes += 1; return route.fulfill({ json: { id: "pc" } }); });
     await page.route(/\/api\/v1\/commander\//, (route) => route.fulfill({ json: /teams\/attention/.test(route.request().url()) ? { items: [], total: 0 } : /team-machines/.test(route.request().url()) ? {} : { teams: [], items: [] } }));
     await page.route(/\/api\/v1\/workflows\/llm-endpoints$/, (route) => route.fulfill({ json: [{ base_url: "http://here.invalid/v1", models: ["auto"], managed: true, selected: true }] }));
@@ -186,19 +198,21 @@ export class Desk {
       artifacts: [{ path: "main.py", name: "main.py", kind: "code", mimeType: "text/x-python", size: 20, modifiedAt: "2026-12-28T06:00:00+00:00", previewText: `print("${mark}")`, structuredPreview: null, runnable: true }] }; }
     if ((hit = is("DELETE", /^\/project-lab\/projects\/([^/]+)$/))) { const id = hit[1]; const p = project(id); box.projects = box.projects.filter((one) => one.id !== id); return { ok: true, id, name: p?.name ?? id }; }
     // ---- opencode・jobs・terminals
-    if (is("GET", /^\/opencode\/status$/)) return { feature: { enabled: true } };
-    if (is("GET", /^\/opencode\/projects$/)) return { root: "/CodeDEV", projects: box.projects.map((p) => ({ name: p.id, path: `/CodeDEV/${p.id}`, git: true })) };
+    if (is("GET", /^\/opencode\/status$/)) return { feature: { enabled: box.code } };
+    if (is("GET", /^\/opencode\/projects$/)) return { root: "/CodeDEV", projects: box.projects.map((p) => ({ name: p.id, path: `/CodeDEV/${p.id}`, git: true, model: p.model ?? "" })) };
+    if (is("POST", /^\/opencode\/projects$/)) { const id = String(body.name); if (!project(id)) box.projects.unshift({ id, name: id }); return { name: id, path: `/CodeDEV/${id}`, created: true, git: true }; }
     if (is("GET", /^\/opencode\/projects\/[^/]+\/usb$/)) return { mode: "off", devices: [] };
     if (is("GET", /^\/opencode\/devices$/)) return { devices: [] };
     if (is("GET", /^\/opencode\/workspaces(\/progress)?$/)) return { workspaces: [], active: 0 };
     if (is("GET", /^\/opencode\/workflow$/)) return {};
-    if (is("GET", /^\/jobs$/)) return [];
+    if (is("GET", /^\/jobs$/)) return query.get("kind") === "files.machine_copy" ? this.jobs : [];
     if (is("POST", /^\/jobs\/[^/]+\/cancel$/)) return { ok: true };
     if (is("GET", /^\/terminals$/)) return { tmux: true, sessions: box.terminals };
     if (is("POST", /^\/terminals$/)) { const id = `t${++this.seq}`; box.terminals.push({ id, name: `端末 ${id}`, created_at: 1_798_000_000, attached: false, persistent: true, program: "zsh", cwd: "/data", pid: 1, activity_at: 1_798_000_000, alive: true, workload: "idle", engine: "v1" }); return { id }; }
     if ((hit = is("DELETE", /^\/terminals\/([^/]+)$/))) { const id = hit[1]; box.terminals = box.terminals.filter((one) => one.id !== id); return { ok: true }; }
     // ---- chat
-    if (is("GET", /^\/workflows\/model-choices$/)) return { base_url: `http://${mark}.invalid/v1`, groups: [{ id: "local", label: "ローカル", models: [{ id: "auto", name: "自動", hint: "おまかせ", external: false, chat: true, code: true, detail: "" }] }], default_model: "", secret: query.get("secret") === "true" };
+    if (is("GET", /^\/workflows\/model-choices$/)) return { base_url: `http://${mark}.invalid/v1`, groups: [{ id: "local", label: "ローカル", models: [{ id: "auto", name: "自動", hint: "おまかせ", external: false, chat: true, code: true, detail: "" },
+      ...box.models.map((m) => ({ ...m, external: false, chat: true, code: true, detail: "" }))] }], default_model: "", secret: query.get("secret") === "true", machine: "この機械", auto: "" };
     if (is("GET", /^\/chat\/opencode\/permission-mode$/)) return { mode: "auto" };
     if (is("GET", /^\/chat\/auto-resume$/)) return { enabled: true };
     if (is("POST", /^\/chat\/route$/)) return { mode: "chat", reason: "", steps: [], max_iterations: 1, decided_by: "rule" };
@@ -216,7 +230,10 @@ export class Desk {
       const id = `r${++this.seq}-${mark}`; const job = `job-${id}`;
       one.title = String(body.content).slice(0, 20); one.updated_at = now();
       one.messages.push(message(`q${id}`, "user", String(body.content)), message(id, "assistant", "", { status: "generating", job_id: job, meta: { mode: body.mode, ...(body.code_project ? { project_path: `/CodeDEV/${body.code_project}` } : {}) } }));
-      return { assistant_message_id: id, user_message_id: `q${id}`, job_id: job };
+      const made = body.mode === "code" ? String(body.code_project || "chat-auto") : "";                // 名前が無ければ、サーバーが付ける
+      if (made && !project(made)) box.projects.unshift({ id: made, name: made });
+      if (made && body.model_explicit) project(made)!.model = String(body.code_model || body.model);
+      return { assistant_message_id: id, user_message_id: `q${id}`, job_id: job, ...(made ? { code_project: made } : {}) };
     }
     if (is("GET", /^\/chat\/conversations\/[^/]+\/opencode\/changes$/)) return { files: [{ file: "main.py", additions: 1, deletions: 0, status: "modified", patch: `@@ -1 +1,2 @@\n+${mark}` }] };
     if (is("POST", /^\/chat\/conversations\/[^/]+\/opencode\/(permission|revert)$/)) return { ok: true };

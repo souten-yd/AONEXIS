@@ -3,6 +3,7 @@
  *  - AssistantWelcome: 新しい会話の姿。時刻のあいさつ・続きから・試せること（押すと入力欄に書き出しが入るだけ。送らない）。
  *  どちらも 1360px 未満では出ない（assistant-desk.css）。 */
 import { useMemo } from "react";
+import { webUrl } from "../../api/machine";
 import { IconBook, IconChat, IconChevronRight, IconChip, IconFile, IconLock, IconLockOpen, IconSearch, IconSparkle, IconTerminal } from "../../components/icons";
 import { MachineTag } from "../machines/MachineParts";
 import type { ConversationSummary } from "./ConversationHistory";
@@ -10,7 +11,7 @@ import type { Msg, SourceItem } from "./chatState";
 import "./assistant-desk.css";
 
 const hello = (h: number) => (h < 5 ? "遅くまでおつかれさまです" : h < 11 ? "おはようございます" : h < 18 ? "こんにちは" : "こんばんは");
-const isWeb = (url: string) => /^https?:\/\//.test(url);
+const isWeb = (url: string) => !!webUrl(url);
 const host = (url: string) => { try { return new URL(url).hostname.replace(/^www\./, ""); } catch { return ""; } };
 
 function ago(updatedAt: string): string {
@@ -82,8 +83,9 @@ export function AssistantWelcome({ name, secret, canCode, recent, onOpen, onStar
   );
 }
 
-export function AssistantSide({ isNew, secret, away = "", externalName, modelPill, modeLabel, modeHint, messages, onOpenSettings, onLock, settingsOpen }: {
+export function AssistantSide({ isNew, secret, away = "", brain = "", externalName, modelPill, modeLabel, modeHint, messages, onOpenSettings, onLock, settingsOpen }: {
   /** 会話を置いている、ほかの機械の名前（手元なら空） */ away?: string;
+  /** 答えるモデルのある機械の名前（会話を置いている機械なら空） */ brain?: string;
   isNew: boolean; secret: boolean; externalName: string; modelPill: string; modeLabel: string; modeHint: string;
   messages: Msg[]; onOpenSettings: () => void; onLock: () => void; settingsOpen: boolean;
 }) {
@@ -115,7 +117,7 @@ export function AssistantSide({ isNew, secret, away = "", externalName, modelPil
           </div>
         ) : (
           <div className="ad-guard">
-            <IconLockOpen aria-hidden /><div><b>{away ? `${away} ` : "この機械"}のモデルで答えます</b><p>{away ? `会話とファイルは ${away} に置かれます。` : "Web の検索や調査を使うと、検索の言葉は外へ出ます。"}</p>
+            <IconLockOpen aria-hidden /><div><b>{brain || away ? `${brain || away} ` : "この機械"}のモデルで答えます</b><p>{away ? `会話とファイルは ${away} に置かれます。` : "Web の検索や調査を使うと、検索の言葉は外へ出ます。"}</p>
               {!away && <button type="button" className="lx-more" onClick={onLock}>この会話を秘密にする<IconChevronRight /></button>}</div>
           </div>
         )}

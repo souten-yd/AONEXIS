@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -1806,9 +1807,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                                         params.get("code_project_path", ""))
             from app.integrations.opencode import provider as opencode_provider
             from app.models_mgmt import local_llm
-            from app.integrations.opencode import model_choice
+            from app.integrations.opencode import model_choice, project_model
             from app.security import caller_tier
 
+            if params.get("model_explicit") and not automatic_handoff:
+                # 次にこのプロジェクトで会話を始めるときの、初めのモデル（覚えられなくても、頼みは続ける）
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(project_model.remember, project, str(params.get("chat_model") or params.get("model") or ""))
             # LLM（llama.cpp 等）は ondemand の仕組みを通らないので、先に起こしておく
             settings = await asyncio.to_thread(opencode_provider.get_settings)
             await on_status({"phase": "loading", "detail": "モデルを準備しています"})
@@ -3641,7 +3646,8 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
     # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
     db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
     db.commit()
-    return {"user_message_id": user_message_id, "assistant_message_id": assistant_id, "job_id": job.id, "status": "generating"}
+    return {"user_message_id": user_message_id, "assistant_message_id": assistant_id, "job_id": job.id, "status": "generating",
+            **({"code_project": body.code_project} if body.mode == "code" and body.code_project else {})}      # 名前を付けずに頼んだときの、自動で作った作業場所
 
 
 async def _remember_turn(conv_id: str, assistant_id: str, user_id: int | None, user_text: str, params: dict) -> None:

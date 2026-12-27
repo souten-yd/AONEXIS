@@ -3,7 +3,7 @@ import { Loader } from "../../components/Loader";
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useMachine } from "../../api/machine";
+import { useMachine, webUrl } from "../../api/machine";
 import { IconSpeaker, IconSpeakerOff } from "../../components/icons";
 import { NODE_TYPES } from "./nodeTypes";
 import { ROLE_LABELS, type RoleKey } from "../opencode/RolesPanel";
@@ -363,11 +363,14 @@ export function MessageBubble({
   resendDisabled = false,
   conversationId = "",
   canRevertChanges = false,
+  labLink,
   onChangesReverted,
 }: {
   conversationId?: string;
   /** 最新の OpenCode の回で、作業が止まっているときだけ */
   canRevertChanges?: boolean;
+  /** 変えたプロジェクトを Project Lab で開く道 */
+  labLink?: string;
   onChangesReverted?: (messageId: string) => void;
   /** 失敗・中断した回答をやり直す（直前の自分の発言を送り直す）。生成中は渡さない。 */
   onRetry?: () => void;
@@ -585,7 +588,7 @@ export function MessageBubble({
         {!msg.streaming && msg.messageId && <MessageMedia media={msg.media} />}
         {!msg.streaming && msg.messageId && conversationId && (msg.changes?.length ?? 0) > 0 && (
           <OpenCodeChanges conversationId={conversationId} messageId={msg.messageId} changes={msg.changes!} reverted={msg.reverted}
-            canRevert={canRevertChanges} onReverted={() => onChangesReverted?.(msg.messageId!)} />
+            canRevert={canRevertChanges} labLink={labLink} onReverted={() => onChangesReverted?.(msg.messageId!)} />
         )}
 
         {!msg.streaming && msg.deepPlan?.status === "awaiting" && onPlanReply && (
@@ -612,7 +615,7 @@ export function MessageBubble({
                     </span>
                   )}
                   <span className="min-w-0 flex-1 truncate">
-                    {s.source === "Knowledge" && s.reference_id?.startsWith("D") ? <KnowledgeSourceTitle source={s} /> : s.url ? (
+                    {s.source === "Knowledge" && s.reference_id?.startsWith("D") ? <KnowledgeSourceTitle source={s} /> : webUrl(s.url) ? (
                       <a href={s.url} target="_blank" rel="noreferrer" className="text-accent-600 hover:underline dark:text-accent-400">
                         {s.title || s.url}
                       </a>

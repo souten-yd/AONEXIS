@@ -121,8 +121,16 @@ for (const width of [320, 1280]) {
       await expect.poll(() => sent.length).toBeGreaterThan(1);
       expect(sent[1]).toMatchObject({ mode: "code", model: "qwen", code_model: "opencode-go/glm-5.3" });
 
-      // OpenCode で使えない（チャット専用の）モデルを選ぶと、1 行出して Models の既定（GLM-5.3）へ
+      // OpenCode で使えない（チャット専用の）モデルは、OpenCode の間は並ばない（選べるのに動かない物を出さない。2026-12-28）
+      await expect(shell.locator('[data-model-picker] [data-model-option="opencode-go/glm-5.3"]')).toHaveCount(1);
+      await expect(shell.locator('[data-model-picker] [data-model-option="cloud:anthropic/c"]')).toHaveCount(0);
+
+      // ふつうの会話で選んでから OpenCode に替えると、1 行出して Models の既定（GLM-5.3）へ
+      await page.goto("/assistant");
+      await shell.locator("[data-model-pill]").click();
       await shell.locator("[data-model-picker] select").selectOption("cloud:anthropic/c");
+      await shell.locator("[data-assistant-plus]").click();
+      await page.getByRole("menu", { name: "添付・機能・権限" }).locator('[data-mode-option="code"]').click();
       await expect(page.getByText("OpenCode ではcが使えないのでGLM-5.3にします")).toBeVisible();
       await expect(shell.locator("[data-model-pill]")).toContainText("GLM-5.3");
     });
