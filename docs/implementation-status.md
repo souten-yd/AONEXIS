@@ -15,12 +15,14 @@
 
 - **写す**（`addons/desk_copy.py`・`addons/desk_tree.py`・`files/tree.py`、`POST /api/v1/at/transfers`）: Files の行のメニューと Project Lab の情報の面から、入れ先のフォルダを選んで写す。元は残し、同じ名前があれば番号を付ける。切れても、再起動しても続きから。やめた・失敗したときは、両方の機械の途中の物を消す。
 - **写さない物**: リンク・特別なファイル・見せない場所・守る資料（ナレッジの置き場）・写す先で作れない名前。写さなかった物は、結果に名前と理由が出る。
+- **作り直せる部品**: Project Lab の「写す」は、初めは node_modules・.venv などを送る側で除き、何を除いたかを結果に出す（選ぶ面の入り切りで全部を写せる）。Files の写しは、頼まれた物をそのまま写す。
+- **設定で data の外へ移した置き場を、Files の全部の口で隠す**（`files/service.py` の `_moved_places`）: ナレッジの保存先（`knowledge-storage.json`。変えたらすぐ効く）・`CONTROL_DECK_DB_URL` で移した本体の DB・`CLAUDE_CONFIG_DIR`・`CODEX_HOME`・`GH_CONFIG_DIR`・`XDG_CONFIG_HOME` で移したログイン。前は、保存先を許可ルートの中へ移すと、守る資料の原本が Files から読めた。許可ルートそのものを保存先にしたときは、置き場の物だけを隠す。CLI の箱・コンソールの作業フォルダ・チームに渡す資料も同じ表で断る。
 - **添付**: 会話の＋に「<機械> のファイル」。手元へ写してから、ふつうの添付と同じに扱う。
 - **道具 `machine_files`**: コードの作業から、ほかの機械のファイルを見る・読む・探す・今のプロジェクトへ写す。相手へは書かない。使える機械が無ければ出さない。
 - 使える機械が無いとき、画面には何も増えない。寝ている機械は、押したときだけ起こす。
 - 測った値（1 台の Mac の中に 2 つ起こし、本物の代理を通した）: 200 MB の 1 個が 0.7 秒（相手 → 手元）と 1.7 秒（手元 → 相手）、2,000 個のフォルダが 0.6 秒と 0.7 秒。
 - 写している途中で許可を取り消すと、その場で止まり、送りかけも残らない（2 台の確かめで 0.1〜1.3 秒）。
-- 試験: `test_desk_copy.py`・`test_files_tree.py`・`test_machine_tools.py`、画面は `desk-copy.spec.ts`。
+- 試験: `test_desk_copy.py`・`test_files_tree.py`・`test_files_moved_stores.py`・`test_machine_tools.py`、画面は `desk-copy.spec.ts`。
 - 未確認: 本物の 2 台（Mac と推論 PC）の間・本物の LLM が道具を使う会話。
 
 ## 2026-12-28 [共通] ほかの機械のファイル・プロジェクト・会話を、手元の画面で使う口（サーバーの側。約束は `docs/one-desk.md`）

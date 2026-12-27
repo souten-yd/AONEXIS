@@ -13,7 +13,7 @@ interface Source { path: string; name: string }
 interface Transfer {
   id: string; title: string; status: string; error: string; finished_at: number | null;
   progress?: { status?: string; completed?: number; total?: number };
-  result?: { path: string; skipped?: { path: string; why: string }[]; skipped_count?: number } | null;
+  result?: { path: string; skipped?: { path: string; why: string }[]; skipped_count?: number; rebuilt?: string[] } | null;
 }
 
 const key = ["machine-copies"];
@@ -23,25 +23,33 @@ const closed = new Set<string>();           // 閉じた結果
 /** 出さない行: 自分で止めた物と、再起動のあと別の行で続いている物。 */
 const gone = (item: Transfer) => item.status === "canceled" || (item.status === "interrupted" && item.error.includes("続きから再開しました"));
 
-/** 写し始める入口。machine は、写す元の物がある機械。使える相手がいなければ label は空で、items も空。 */
-export function useMachineCopy(machine: string = HERE) {
+/** 写し始める入口。machine は、写す元の物がある機械。使える相手がいなければ label は空で、items も空。project なら、作り直せる部品を初めは除く。 */
+export function useMachineCopy(machine: string = HERE, project = false) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const others = useOtherMachines();
   const [from, setFrom] = useState<Source | null>(null);
+  const [whole, setWhole] = useState(false);
+  const open = (source: Source) => { setWhole(false); setFrom(source); };
   const start = useMutation({
-    mutationFn: ({ source, to }: { source: Source; to: Place }) => api("/at/transfers", { method: "POST", json: { from: { machine, path: source.path }, to } }),
+    mutationFn: ({ source, to }: { source: Source; to: Place }) => api("/at/transfers", { method: "POST", json: { from: { machine, path: source.path }, to, ...(project && !whole && { skip_rebuilt: true }) } }),
     onSuccess: (_, { source }) => { show(`「${source.name}」を写し始めました`); void qc.invalidateQueries({ queryKey: key }); },
     onError: (error) => show(error instanceof Error ? error.message : "写せませんでした", "error"),
   });
   const pick = (to: Place) => { if (from) start.mutate({ source: from, to }); setFrom(null); };
   const label = others.length === 0 ? "" : machine !== HERE ? "この機械へ写す" : others.length === 1 ? `${others[0].name} へ写す` : "ほかの機械へ写す";
+  const parts = project && (
+    <label className="flex min-h-11 cursor-pointer items-center gap-3 text-sm">
+      <input type="checkbox" checked={whole} onChange={(event) => setWhole(event.target.checked)} className="h-5 w-5 shrink-0 accent-accent-600" />
+      作り直せる部品（node_modules・.venv など）も写す
+    </label>
+  );
   return {
-    label, open: setFrom,
-    items: (entry: Source): MenuItem[] => (label ? [{ label, onSelect: () => setFrom(entry) }] : []),
+    label, open,
+    items: (entry: Source): MenuItem[] => (label ? [{ label, onSelect: () => open(entry) }] : []),
     sheet: from && (machine === HERE
-      ? <MachinePicker mode="dir" title={(to) => `「${from.name}」を ${to.name} へ写す`} confirmLabel="このフォルダへ写す" onPick={pick} onClose={() => setFrom(null)} />
-      : <FilePicker mode="dir" title={`「${from.name}」をこの機械へ写す`} confirmLabel="このフォルダへ写す" onSelect={(path) => pick({ machine: HERE, path })} onClose={() => setFrom(null)} />),
+      ? <MachinePicker mode="dir" title={(to) => `「${from.name}」を ${to.name} へ写す`} confirmLabel="このフォルダへ写す" top={parts} onPick={pick} onClose={() => setFrom(null)} />
+      : <FilePicker mode="dir" title={`「${from.name}」をこの機械へ写す`} confirmLabel="このフォルダへ写す" top={parts} onSelect={(path) => pick({ machine: HERE, path })} onClose={() => setFrom(null)} />),
   };
 }
 
@@ -90,6 +98,7 @@ export function MachineCopies({ only, onDone }: { only?: string; onDone?: () => 
                 )}
               </> : item.status === "succeeded" ? <>
                 <p className="mt-0.5 break-all text-zinc-500 dark:text-zinc-400">写しました: {item.result?.path}</p>
+                {(item.result?.rebuilt?.length ?? 0) > 0 && <p className="mt-0.5 break-all text-zinc-500 dark:text-zinc-400">{item.result?.rebuilt?.join("・")} は入れていません。写した先で作り直せます</p>}
                 {left > 0 && (
                   <details className="mt-0.5 text-amber-700 dark:text-amber-300">
                     <summary className="cursor-pointer py-1">写さなかった物が {left.toLocaleString()} 個あります</summary>

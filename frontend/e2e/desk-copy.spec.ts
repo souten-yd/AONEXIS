@@ -158,12 +158,29 @@ for (const width of [320, 1280]) {
     await page.goto("/project-lab");
     await page.getByRole("button", { name: "プロジェクト情報" }).click();
     const info = page.getByRole("dialog", { name: "プロジェクト情報" });
-    await info.getByRole("button", { name: "推論 PC へ写す" }).click();
-    await page.getByRole("button", { name: "このフォルダへ写す" }).click();
-    await expect.poll(() => desk.sent).toEqual([{ from: { machine: "local", path: "/CodeDEV/app" }, to: { machine: "pc", path: "/far" } }]);
+    const sheet = page.getByRole("dialog", { name: /推論 PC へ写す/ }), all = sheet.getByRole("checkbox", { name: /作り直せる部品.*も写す/ });
+    const start = info.getByRole("button", { name: "推論 PC へ写す" }), send = sheet.getByRole("button", { name: "このフォルダへ写す" });
+    const ends = { from: { machine: "local", path: "/CodeDEV/app" }, to: { machine: "pc", path: "/far" } };
+    await start.click();
+    await expect(all).not.toBeChecked();                                          // 初めは、作り直せる部品を除く
+    await expect(sheet.getByRole("button", { name: "data" })).toBeVisible();
+    await page.screenshot({ path: `test-results/desk-copy-lab-pick-${width}.png` });
+    expect(await inside(page, /推論 PC へ写す/)).toBe(0);
+    await send.click();
+    await expect.poll(() => desk.sent).toEqual([{ ...ends, skip_rebuilt: true }]);
+    await start.click();
+    await all.check();
+    await send.click();
+    await expect.poll(() => desk.sent.slice(1)).toEqual([ends]);
+    await start.click();
+    await expect(all).not.toBeChecked();                                          // 前の選び方は残さない
+    await sheet.getByRole("button", { name: "閉じる" }).click();
     await expect(info).toBeVisible();
     desk.jobs = [{ ...desk.jobs[0], title: "app を推論 PCへ写す" }, { ...desk.jobs[0], id: "j2", title: "application を推論 PCへ写す" }];
     await expect(copies(page).getByRole("listitem")).toHaveCount(1);              // このプロジェクトの写しだけ
+    desk.finish({ status: "succeeded", result: { path: "/far/app", skipped: [], skipped_count: 0, rebuilt: ["node_modules", ".venv"] } });
+    await expect(copies(page)).toContainText("node_modules・.venv は入れていません。写した先で作り直せます");
+    await expect(copies(page)).not.toContainText("写さなかった物");
     await page.screenshot({ path: `test-results/desk-copy-lab-${width}.png` });
     expect(await overflow(page)).toBeLessThanOrEqual(0);
   });

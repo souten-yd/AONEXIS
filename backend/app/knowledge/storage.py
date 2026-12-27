@@ -19,6 +19,7 @@ QNAP など別のアプリが読む場合は、バックアップの世代（SQL
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -128,10 +129,9 @@ def load() -> dict:
     cfg = default_config()
     if mtime >= 0:
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError) as exc:
+            cfg = _merge(cfg, json.loads(path.read_text(encoding="utf-8")))
+        except (OSError, ValueError, AttributeError, TypeError) as exc:
             raise StorageError(f"保存先の設定を読めません: {exc}") from exc
-        cfg = _merge(cfg, raw)
     # 既定の保存先のパスは常に data_dir/knowledge（設定ファイルで変えさせない）
     cfg["targets"][LOCAL]["path"] = str(local_root())
     with _lock:
@@ -370,3 +370,18 @@ def blob_dir(name: str, *, require: bool = True) -> Path:
 
 def backup_targets() -> list[str]:
     return list(load()["backup"]["targets"])
+
+
+def moved_roots() -> list[Path]:
+    """足した保存先の道（``local`` は data の中なので入れない）。Files が見せない場所に使う。"""
+    paths = [Path(str(target.get("path") or "")) for name, target in load()["targets"].items() if name != LOCAL]
+    return [path for path in paths if path.is_absolute()]
+
+
+def belongings(root: Path) -> list[Path]:
+    """保存先に置いた物。ほかの物も入る場所（許可ルートそのものなど）を保存先にしたときは、これだけを隠す。"""
+    databases = tuple(f"{shard}.sqlite3" for shard in SHARDS)
+    names = {MARKER, "graphs", "blobs", "backups", *(name + side for name in databases for side in ("", "-wal", "-shm", "-journal"))}
+    with contextlib.suppress(OSError):
+        names.update(name for name in os.listdir(root) if name.casefold().startswith(databases))       # 分野を移したあとに残る古い DB
+    return [root / name for name in sorted(names)]

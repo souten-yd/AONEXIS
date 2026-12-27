@@ -5,6 +5,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import shutil
@@ -45,6 +46,8 @@ _DATA_SECRET_NAMES = (
     "secret.key", "addon-token.key", "grd-tls.key", "grd-tls.crt", "control-deck.db", "control-deck.db-wal", "control-deck.db-shm",
     "cloud-providers.json", "llm-gateway.json", "opencode-zen.json", "secret-previous.key", "standby", "standby.json",
 )
+# 上のうち、環境変数で場所を変えられるもの（変数, その中の名前）。本体と CLI は、変えた先を読む
+_SECRET_BY_ENV = (("CLAUDE_CONFIG_DIR", ""), ("CODEX_HOME", ""), ("GH_CONFIG_DIR", ""), ("XDG_CONFIG_HOME", "gh"))
 # data の中で、data を含むルート（ホームなど）から開いてよい所。秘密・守る資料・動くもの（起動の指示書・実行環境）が入らない、
 # 大きな成果物とモデルの置き場だけ。ここに無い所は断るので、新しい秘密の置き場を足しても、そのままでは読めない
 _DATA_OPEN = ("models", "archives", "workflow-artifacts", "ai-commander/team-outputs")
@@ -98,11 +101,30 @@ def _in_data_dir_unlisted(target: Path) -> bool:
     return not (explicit and any(_same_or_within(target, data / name) for name in _DATA_OPEN))
 
 
+def _moved_places() -> list[Path]:
+    """設定で、いつもの場所の外へ移した守る資料と秘密の、いまの置き場。"""
+    from app.knowledge import storage
+    from app.standby.manifest import main_db
+
+    places = [Path(os.environ[name]) / inside for name, inside in _SECRET_BY_ENV if os.environ.get(name)]
+    with contextlib.suppress(ValueError):               # SQLite ではない DB は、ファイルで持たない
+        places += [Path(f"{main_db()}{side}") for side in ("", "-wal", "-shm", "-journal")]
+    try:
+        stores = storage.moved_roots()
+    except (storage.StorageError, OSError) as exc:
+        raise FileAccessError("ナレッジの保存先の設定を読めないので、見せてよい場所を決められません") from exc
+    users = [*allowed_roots(), *(normalize(str(place)) for place in (Path.home(), codedev_dir(), data_dir()))] if stores else []
+    for store in stores:                                # 利用者の物も入る場所を、丸ごと保存先にしていたら、置き場の物だけを隠す
+        shared = any(_same_or_within(root, normalize(str(store))) for root in users)
+        places += storage.belongings(store) if shared else [store]
+    return [place for place in places if place.is_absolute()]
+
+
 def _deny_roots(*, write: bool = False) -> list[Path]:
     """拒否する場所（実体解決済み）。write=True なら書き込みだけの拒否も含む。"""
     home = Path.home()
     names = _SECRET_RELATIVE + host.private_paths + (_WRITE_ONLY_RELATIVE if write else ())
-    roots = [home / name for name in names] + [data_dir() / name for name in _DATA_SECRET_NAMES]
+    roots = [home / name for name in names] + [data_dir() / name for name in _DATA_SECRET_NAMES] + _moved_places()
     if write:
         roots += [data_dir().parent / name for name in _CHECKOUT_WRITE_ONLY] + host.write_protected(data_dir())
     # 拒否の場所自体が symlink でも、リンク先も拒否する
@@ -143,7 +165,7 @@ def _own_programs() -> list[Path]:
 
 def _own_deny_roots(*, write: bool = False) -> list[Path]:
     """Files だけの拒否の場所。_deny_roots に、動いている本体の秘密を足す（箱に見せる場所の検査は _deny_roots を使う）。"""
-    roots = [REPO_ROOT / "backups"]             # バックアップは DB と鍵を含む
+    roots = [REPO_ROOT / "backups", data_dir() / "knowledge"]       # DB と鍵のバックアップ・守る資料（data の中を許可ルートにしていても）
     config = config_path()
     for folder in {REPO_ROOT / "config", *([config.parent] if config is not None else [])}:
         roots += [folder / "database.env", *_database_envs(folder)]             # DB の合言葉。まだ無くても、作らせない

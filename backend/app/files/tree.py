@@ -1,9 +1,9 @@
 """ファイルかフォルダ 1 つを、丸ごと渡す・受け取る形（機械の間の写し。約束は docs/one-desk.md）。
 
 渡す側（Pack）は、どこにも書き出さずに、決まった並びの tar として読ませる。中身が同じなら、どこから読んでも同じ続きになるので、切れても続きから送れる。
-  1 つ目の card.json が案内（名前・数・大きさ・入れなかった物）、続きの data が中身（フォルダなら data/…）。
+  1 つ目の card.json が案内（名前・数・大きさ・入れなかった物・除いた部品）、続きの data が中身（フォルダなら data/…）。
 受け取る側（receive）は、入れ先の中の下の名前のフォルダへ広げ、案内と数が合ってから、上書きせずに本当の名前にする。
-読む所・書く所は、どちらも Files の決まり（service.py）を通し、ナレッジ（守る資料）の置き場は断る。
+読む所・書く所は、どちらも Files の決まり（service.py）を通す。
 """
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from typing import Any, Protocol
 from app.files import archives
 from app.files import service as files
 from app.platforms import host
-from app.security.paths import normalize
+from app.standby.manifest import REBUILT, rebuilt
 
 BOX = ".aonexis-copy-"                 # 写している途中の、下の名前の頭
 CARD, DATA = "card.json", "data"
@@ -35,8 +35,9 @@ CARD_LIMIT = 1024 * 1024
 HEAD_LIMIT = 8 * 1024 * 1024           # 項目の見出し 1 つのために読む長さ
 READ = 1024 * 1024
 KEEP_SKIPPED = 50                      # 入れなかった物のうち、名前まで残す数（残りは数だけ）
+KEEP_REBUILT = 20                      # 案内に出す、除いた部品の名前の数
 FIND_SECONDS, FIND_FILE_LIMIT = 10.0, 4 * 1024 * 1024
-FIND_SKIP = frozenset({".git", ".hg", ".svn", "node_modules", ".venv", "venv", "__pycache__", ".next", ".cache"})
+FIND_SKIP = REBUILT | {".git", ".hg", ".svn", ".cache"}
 _UNUSABLE = (errno.ENAMETOOLONG, errno.EILSEQ, errno.EINVAL)
 
 
@@ -79,28 +80,12 @@ class Skipped:
 
 # ---- 場所 ----
 
-def _not_kept(place: Path, *, whole: bool) -> Path:
-    """ナレッジの置き場なら断る（data の外へ移してあることがあり、Files の決まりだけでは見えない）。whole なら、中に含むときも。"""
-    from app.knowledge import storage
-
-    for target in storage.load()["targets"].values():
-        root = normalize(str(target["path"]))
-        if files._same_or_within(place, root) or whole and files._same_or_within(root, place):  # noqa: SLF001
-            raise TreeError("ナレッジ（守る資料）の置き場は、ほかの機械へ写せません")
-    return place
-
-
-def source(path: str) -> Path:
-    """写す元。見せない場所を中に含むフォルダも断る。"""
-    return _not_kept(files.resolve_tree(path), whole=True)
-
-
 def destination(path: str) -> Path:
     """入れ先のフォルダ。"""
     folder = files.resolve(path, write=True)
     if not folder.is_dir():
         raise NotADirectoryError(f"フォルダではありません: {path}")
-    return _not_kept(folder, whole=False)
+    return folder
 
 
 # ---- 渡す側 ----
@@ -136,19 +121,21 @@ def _unsendable(name: str) -> str:
 
 
 class Pack:
-    """渡す物 1 つ。read(長さ, 位置) で、size バイトの tar として読む。使い終わったら close。"""
+    """渡す物 1 つ。read(長さ, 位置) で、size バイトの tar として読む。使い終わったら close。skip_rebuilt なら、作り直せる部品のフォルダは中を見ずに除く。"""
 
-    def __init__(self, path: str) -> None:
-        top = source(path)
+    def __init__(self, path: str, *, skip_rebuilt: bool = False) -> None:
+        top = files.resolve_tree(path)
         self.folder = top.is_dir()
         self._held: tuple[int, int] = (-1, -1)         # いま開いている項目と fd
         self._reading, self._over = threading.Lock(), False
         self._skipped = Skipped()
+        self._skip_rebuilt = skip_rebuilt
+        self._rebuilt: dict[str, None] = {}            # 除いたフォルダの名前（重ねない）
         self._items = self._scan(top)
         self.bytes = sum(item.size for item in self._items)
         folders = sum(item.is_dir for item in self._items)
         self.card = {"name": self._portable(top.name) or "files", "folder": self.folder, "files": len(self._items) - folders, "folders": folders,
-                     "bytes": self.bytes, **self._skipped.view()}
+                     "bytes": self.bytes, **self._skipped.view(), "rebuilt": list(self._rebuilt)[:KEEP_REBUILT]}
         card = json.dumps(self.card, ensure_ascii=False).encode()
         front = _head(CARD, size=len(card)) + card
         self._front = front.ljust(_whole(len(front)), b"\0")
@@ -179,6 +166,9 @@ class Pack:
                 is_dir = stat.S_ISDIR(info.st_mode)
                 if not is_dir and not stat.S_ISREG(info.st_mode):
                     self._skipped.add(rel, "リンクです" if stat.S_ISLNK(info.st_mode) else "ふつうのファイルではありません")
+                    continue
+                if rel and is_dir and self._skip_rebuilt and rebuilt(path, os.path.basename(rel)):
+                    self._rebuilt[self._portable(os.path.basename(rel))] = None
                     continue
                 if not os.access(path, os.R_OK | (os.X_OK if is_dir else 0)):
                     raise PermissionError(errno.EACCES, path)
@@ -377,12 +367,13 @@ def _read_card(tar: tarfile.TarFile) -> dict[str, Any]:
     raw = json.loads(tar.extractfile(member).read())
     if not isinstance(raw, dict):
         raise TreeError("届いた物の形が違います")
-    name, counts = raw.get("name"), [raw.get(key) for key in ("files", "folders", "bytes")]
+    name, counts, left = raw.get("name"), [raw.get(key) for key in ("files", "folders", "bytes")], raw.get("rebuilt")
     if (not isinstance(name, str) or not name or name in (".", "..") or "/" in name or _unsendable(name)
             or any(type(count) is not int or count < 0 for count in counts)):
         raise TreeError("届いた物の形が違います")
     return {"name": name, "folder": raw.get("folder") is True, "files": counts[0], "folders": counts[1], "bytes": counts[2],
-            "skipped": raw.get("skipped"), "skipped_count": raw.get("skipped_count")}
+            "skipped": raw.get("skipped"), "skipped_count": raw.get("skipped_count"),
+            "rebuilt": [row[:255] for row in left[:KEEP_REBUILT] if isinstance(row, str) and not _unsendable(row)] if isinstance(left, list) else []}
 
 
 def box_in(folder: Path, token: str) -> Path:
@@ -432,7 +423,7 @@ def look(path: str, offset: int, limit: int) -> dict[str, Any]:
     """フォルダなら中の一覧（offset 個目から limit 個）、ファイルなら文字（offset バイト目から limit バイトまで。行の途中で切らない）。path が空なら、ふだん開く置き場。"""
     if not path:
         return {"places": [{"label": row["label"], "path": row["path"]} for row in files.presets()]}
-    place = _not_kept(files.resolve(path), whole=False)
+    place = files.resolve(path)
     if place.is_dir():
         rows = files.list_dir(str(place))["entries"]
         return {"path": str(place), "total": len(rows), "next": offset + limit if offset + limit < len(rows) else None, "entries": [
@@ -466,11 +457,8 @@ def _encoding(head: bytes) -> str:
 def find(path: str, text: str, *, limit: int = 50) -> dict[str, Any]:
     """名前か中身に text を含むファイル（大文字と小文字は区別しない）。見せない場所・リンク・部品のフォルダは見ない。時間が来たら、そこまでを返す。"""
     top = files.resolve(path)
-    _not_kept(top, whole=False)
-    from app.knowledge import storage
-
     same = files._fold if host.folds_case else str  # noqa: SLF001
-    hidden = {same(place) for place in [*files.denied_inside(top), *(normalize(str(row["path"])) for row in storage.load()["targets"].values())]}
+    hidden = {same(place) for place in files.denied_inside(top)}
     wanted, until, found, cut = text.casefold(), time.monotonic() + FIND_SECONDS, [], False
     for current, folders, names in os.walk(top, followlinks=False):
         folders[:] = sorted(name for name in folders if name not in FIND_SKIP and same(os.path.join(current, name)) not in hidden)
