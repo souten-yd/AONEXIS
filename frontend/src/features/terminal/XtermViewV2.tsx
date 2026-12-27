@@ -4,7 +4,8 @@ import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { wsUrl } from "../../api/client";
+import { useMachine } from "../../api/machine";
+import { MachineTag } from "../machines/MachineParts";
 import { IconSettings, IconX } from "../../components/icons";
 import { createUuid } from "../../lib/clientId";
 import { useToasts } from "../../stores";
@@ -78,6 +79,7 @@ export default function XtermViewV2({
   onAutomation?: () => void;
   onExit: () => void;
 }) {
+  const machine = useMachine();
   const rootRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement>(null);
   const helperRef = useRef<HTMLDivElement>(null);
@@ -310,7 +312,7 @@ export default function XtermViewV2({
         connectionGeneration: String(generation), attachMode, lastSequence: String(lastSequence),
         engine: "v2",
       });
-      ws = new WebSocket(wsUrl(`/terminals/${sessionId}/connect?${query}`));
+      ws = new WebSocket(machine.ws(`/terminals/${sessionId}/connect?${query}`));
       ws.binaryType = "arraybuffer";
       ws.onopen = () => {
         if (generation !== connectionGeneration) return;
@@ -619,6 +621,7 @@ export default function XtermViewV2({
           {sessions.map((session) => <option key={session.id} value={session.id}>{session.program || session.name} · {session.cwd || `#${session.id}`}</option>)}
         </select>
         <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[10px]">
+          <MachineTag />
           <span aria-live="polite" className={`inline-flex shrink-0 items-center gap-1 ${state === "LIVE" ? "text-emerald-600 dark:text-emerald-400" : state === "CLOSED" ? "text-red-500" : "text-zinc-400"}`}><span className={`h-1.5 w-1.5 rounded-full ${state === "LIVE" ? "bg-emerald-500" : state === "CLOSED" ? "bg-red-500" : "animate-pulse bg-amber-500"}`} />{state === "LIVE" ? "Live" : state === "CLOSED" ? "Exited" : state === "RECONNECTING" ? "Reconnecting" : "Connecting"}</span>
           <span className={current?.workload === "running" ? "shrink-0 text-blue-500" : "shrink-0 text-zinc-400"}>{current?.workload === "running" ? `Foreground ${current.program}` : "Shell ready"}</span>
           <code className="min-w-0 truncate text-zinc-400">{current?.cwd || "N/A"}</code>

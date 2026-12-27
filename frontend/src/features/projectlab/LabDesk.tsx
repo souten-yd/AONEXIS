@@ -5,6 +5,7 @@
  *  1360px 未満では、呼び出し側が前の姿（fallback）を出す。 */
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
+import { useMachine } from "../../api/machine";
 import type { ProjectLabDetail, ProjectLabRun } from "../../api/projectLab";
 import { IconChevronRight, IconFlask, IconFolder, IconMic, IconPlay, IconSparkle } from "../../components/icons";
 import "./projectlab-desk.css";
@@ -40,6 +41,7 @@ function Steps() {
 }
 
 export function LabOverview({ projectRoot }: { projectRoot: string }) {
+  const { link } = useMachine();
   return (
     <div className="pl-overview" data-testid="lab-overview">
       <div className="lx-empty lx-enter">
@@ -48,8 +50,8 @@ export function LabOverview({ projectRoot }: { projectRoot: string }) {
         <p className="lx-empty-t pl-overview-t">プロジェクトがありません</p>
         <p className="lx-empty-d">{projectRoot} 直下にフォルダを置くと自動で検出します。実行はボタンを押したときだけ行われます。</p>
         <div className="lx-empty-acts">
-          <Link className="lx-btn" data-primary="" to="/assistant"><IconSparkle />AI アシスタントで作る</Link>
-          <Link className="lx-btn" to="/files"><IconFolder />Files で置き場を開く</Link>
+          <Link className="lx-btn" data-primary="" to={link("/assistant")}><IconSparkle />AI アシスタントで作る</Link>
+          <Link className="lx-btn" to={link("/files")}><IconFolder />Files で置き場を開く</Link>
         </div>
         <ul className="lx-empty-can">
           <li>作った物を、その場で見て確かめられます（HTML は隔離した枠の中で動きます）</li>
@@ -66,7 +68,11 @@ export function LabOverview({ projectRoot }: { projectRoot: string }) {
   );
 }
 
-export function LabNoFiles({ castTo, children }: { castTo?: string; children?: ReactNode }) {
+/** AI アシスタントを、同じ機械のそのプロジェクトを作業フォルダにした新しい会話で開く道。 */
+const continueIn = (project: string) => `/assistant?project=${encodeURIComponent(project)}`;
+
+export function LabNoFiles({ castTo, project, children }: { castTo?: string; project?: string; children?: ReactNode }) {
+  const { link } = useMachine();
   return (
     <div className="pl-nofiles">
       <div className="lx-empty lx-enter" data-center="">
@@ -74,7 +80,7 @@ export function LabNoFiles({ castTo, children }: { castTo?: string; children?: R
         <p className="lx-empty-t">表示できるファイルがありません</p>
         <p className="lx-empty-d">HTML・画像・CSV・JSON・Markdown・PDF・音声・動画・Python・JavaScript・CSS などを検出します。</p>
         <div className="lx-empty-acts">
-          <Link className="lx-btn" data-primary="" to="/assistant"><IconSparkle />AI アシスタントで作る</Link>
+          <Link className="lx-btn" data-primary="" to={link(project ? continueIn(project) : "/assistant")}><IconSparkle />AI アシスタントで作る</Link>
           {castTo && <Link className="lx-btn" to={castTo}><IconMic />声と立ち絵</Link>}
         </div>
         {children}
@@ -87,6 +93,7 @@ export function LabSide({ detail, runs, activeRun, castTo, onOpenRun, onRuns, on
   detail: ProjectLabDetail | undefined; runs: ProjectLabRun[]; activeRun: ProjectLabRun | null; castTo?: string;
   onOpenRun: (id: number) => void; onRuns: () => void; onInfo: () => void;
 }) {
+  const { link } = useMachine();
   if (!detail) {
     return (
       <aside className="pl-side" data-testid="lab-side" aria-label="Project Lab でできること">
@@ -153,7 +160,7 @@ export function LabSide({ detail, runs, activeRun, castTo, onOpenRun, onRuns, on
         <div className="lx-section-h"><h2>次の一手</h2></div>
         <ul className="pl-next">
           {castTo && <li><Link to={castTo} className="lx-row pl-next-row"><IconMic aria-hidden /><span><b>声と立ち絵</b><small>人物・台詞・声を作る</small></span><IconChevronRight aria-hidden /></Link></li>}
-          <li><Link to="/assistant" className="lx-row pl-next-row"><IconSparkle aria-hidden /><span><b>AI アシスタントで続きを作る</b><small>作業フォルダにこのプロジェクトを選ぶ</small></span><IconChevronRight aria-hidden /></Link></li>
+          <li><Link to={link(continueIn(detail.id))} className="lx-row pl-next-row"><IconSparkle aria-hidden /><span><b>AI アシスタントで続きを作る</b><small>このプロジェクトを作業フォルダにして始める</small></span><IconChevronRight aria-hidden /></Link></li>
           <li><button type="button" onClick={onInfo} className="lx-row pl-next-row"><IconFolder aria-hidden /><span><b>書き出す・公開する</b><small>ZIP・家の中のアドレス・名前の変更</small></span><IconChevronRight aria-hidden /></button></li>
         </ul>
       </section>

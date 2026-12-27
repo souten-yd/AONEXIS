@@ -1,5 +1,6 @@
 /** Terminal の一覧の脇の列と空の姿（PC・幅 1360px〜 だけ。terminal-desk.css）。一覧の値を数えて出すだけで、端末の中身・大きさの計算には触らない。 */
 import { IconPlus, IconTerminal } from "../../components/icons";
+import { useMachineView } from "../machines/machines";
 import "./terminal-desk.css";
 
 export function TerminalSide({ total, running, persistent, tmux }: { total: number; running: number; persistent: number; tmux: boolean }) {
@@ -29,11 +30,12 @@ export function TerminalSide({ total, running, persistent, tmux }: { total: numb
 }
 
 export function TerminalEmpty({ onNew, label }: { onNew: () => void; label: string }) {
+  const { machine, name } = useMachineView();
   return (
     <div className="tm-empty lx-empty lx-enter" data-testid="terminal-empty">
       <span className="lx-empty-mark"><IconTerminal /></span>
       <p className="lx-empty-t">開いているセッションはありません</p>
-      <p className="lx-empty-d">この PC のシェルを、ブラウザから開きます。始めたセッションは、画面を閉じても動き続けます。</p>
+      <p className="lx-empty-d">{machine.here ? "この PC" : name} のシェルを、ブラウザから開きます。始めたセッションは、画面を閉じても動き続けます。</p>
       <div className="lx-empty-acts"><button type="button" className="lx-btn" data-primary="" onClick={onNew}><IconPlus aria-hidden />{label}</button></div>
     </div>
   );

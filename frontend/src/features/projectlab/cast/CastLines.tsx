@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { castApi, type CastPersonView, type LineRow } from "../../../api/projectCast";
+import { useCastApi, type CastPersonView, type LineRow } from "../../../api/projectCast";
 import { ErrorLine, More, PlayButton, inputClass, secondaryButtonClass } from "./castParts";
 
 /** 聞こえた文の、誤読の所（「正→聞」の正の部分）を太字にする。 */
@@ -18,6 +18,7 @@ function Heard({ row }: { row: LineRow }) {
 function Row({ project, row, busy, onReread, onAccept, onUndo }: {
   project: string; row: LineRow; busy: boolean; onReread?: () => void; onAccept?: () => void; onUndo?: () => void;
 }) {
+  const castApi = useCastApi();
   return (
     <li className="flex items-start gap-2" data-testid="line-row">
       {row.file ? <PlayButton src={castApi.fileUrl(project, row.file)} label="この行を聞く" /> : <span className="h-11 w-11 shrink-0" />}
@@ -47,6 +48,7 @@ function Row({ project, row, busy, onReread, onAccept, onUndo }: {
 export function LinesBody({ project, view, busy, run }: {
   project: string; view: CastPersonView; busy: boolean; run: (fn: () => Promise<unknown>) => void;
 }) {
+  const castApi = useCastApi();
   const id = view.person.id;
   const summary = view.lines_summary;
   const [readings, setReadings] = useState("");

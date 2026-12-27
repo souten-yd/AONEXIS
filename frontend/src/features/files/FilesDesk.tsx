@@ -3,16 +3,19 @@
  *  選んでいないときは「このフォルダ」（数・種類の内訳・最近変わった物・次の一手）。フォルダは 1 回押すと入る。ファイルは 1 回で下見、2 回で開く（編集・大きな下見）。 */
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { formatBytes } from "../../lib/format";
 import { DropdownMenu, Skeleton, type MenuItem } from "../../components/ui";
 import { IconDots, IconDownload, IconFile, IconFolder, IconPlus, IconUpload } from "../../components/icons";
 import { ContextActionsMenu } from "../addons/ContextActionsMenu";
 import { Meter, NextList, SectionH, useEscape } from "../lux/kit";
+import { PlaceSelect } from "./PlaceSelect";
 import { ARCHIVE_EXT, AUDIO_EXT, FilePreview, IMAGE_EXT, PDF_EXT, TEXT_EXT, VIDEO_EXT, isPreviewable, type Entry, type Preset } from "./fileView";
 import "./files-desk.css";
 
 export interface FilesDeskProps {
+  /** 今の機械が使えないときの案内（使えるときは null）。 */
+  away: ReactNode;
   path: string;
   presets: Preset[];
   activePreset?: Preset;
@@ -69,12 +72,7 @@ export default function FilesDesk(p: FilesDeskProps) {
   return (
     <>
       <div className="lb-band">
-        {p.presets.length > 1 && (
-          <select value={p.activePreset?.path ?? p.path} onChange={(e) => setPath(e.target.value)} aria-label="置き場を選択" className="fd-select">
-            {p.presets.map((preset) => <option key={preset.path} value={preset.path}>{preset.label}</option>)}
-            {!p.activePreset && <option value={p.path}>{p.path}</option>}
-          </select>
-        )}
+        <PlaceSelect presets={p.presets} activePreset={p.activePreset} path={p.path} setPath={setPath} className="fd-select" />
         <nav aria-label="パス" className="lb-grow fd-crumbs">
           {p.crumbs.map((c, i) => (
             <span key={c.path} className="contents">
@@ -83,12 +81,12 @@ export default function FilesDesk(p: FilesDeskProps) {
             </span>
           ))}
         </nav>
-        <span className="lb-count"><b>{entries.length.toLocaleString()}</b> 項目</span>
+        {!p.away && <><span className="lb-count"><b>{entries.length.toLocaleString()}</b> 項目</span>
         {p.canEdit && <button type="button" className="lx-btn" data-primary="" onClick={p.onUpload} aria-label="ファイルをアップロード"><IconUpload />アップロード</button>}
-        {p.pageMenu}
+        {p.pageMenu}</>}
       </div>
       <div className="fd-extra empty:hidden">{p.uploadBar}{p.arrivals}</div>
-      <div className="lx-split flex-1">
+      {p.away ? <div className="min-h-0 flex-1 overflow-y-auto"><div className="max-w-2xl py-4">{p.away}</div></div> : <div className="lx-split flex-1">
         <div className="lx-split-list" data-testid="files-list">
           <div className="fd-head">{head("name", "名前", "fd-c-name")}{head("size", "サイズ", "fd-c-size")}{head("mtime", "更新", "fd-c-time")}<span className="fd-c-menu" /></div>
           {p.loading ? <div className="grid gap-2 py-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}</div>
@@ -117,7 +115,7 @@ export default function FilesDesk(p: FilesDeskProps) {
         <div className="lx-split-detail" data-testid="files-detail">
           {selected ? <FilePane key={selected.path} e={selected} {...p} /> : <FolderOverview {...p} />}
         </div>
-      </div>
+      </div>}
     </>
   );
 }
@@ -180,6 +178,7 @@ function FolderOverview({ entries, crumbs, canEdit, loading, onSelect, setPath, 
 }
 
 function FilePane({ e, canEdit, entryItems, onEdit, onFullPreview, onSelect }: FilesDeskProps & { e: Entry }) {
+  const { api, url } = useMachine();
   const isText = TEXT_EXT.test(e.name);
   const media = isPreviewable(e.name);
   const text = useQuery({
@@ -187,7 +186,7 @@ function FilePane({ e, canEdit, entryItems, onEdit, onFullPreview, onSelect }: F
     queryFn: () => api<{ content: string }>(`/files/text?path=${encodeURIComponent(e.path)}`),
     enabled: isText && e.size <= 400_000, retry: false, staleTime: 30_000,
   });
-  const download = `/api/v1/files/download?path=${encodeURIComponent(e.path)}`;
+  const download = url(`/files/download?path=${encodeURIComponent(e.path)}`);
   const lines = text.data?.content.split("\n") ?? [];
   return (
     <article className="lb-pane lb-wide fd-pane lx-enter" aria-label={`${e.name} の下見`} data-testid="file-pane">

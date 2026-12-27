@@ -4,7 +4,7 @@
  * 作成は files API（パスの検証・監査つき、権限 files.edit）。 */
 import { useEffect, useState } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../api/client";
+import { useMachine } from "../api/machine";
 import { IconChevronLeft, IconFile, IconFolder, IconX } from "./icons";
 
 interface Entry {
@@ -42,6 +42,7 @@ export function FilePicker({
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
+  const { api } = useMachine();
   const [roots, setRoots] = useState<string[]>([]);
   const [path, setPath] = useState<string | null>(null); // null = ルート一覧
   const [entries, setEntries] = useState<Entry[]>([]);

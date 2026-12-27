@@ -7,7 +7,8 @@ import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { api, wsUrl } from "../../api/client";
+import { useMachine } from "../../api/machine";
+import { MachineTag } from "../machines/MachineParts";
 import { createUuid } from "../../lib/clientId";
 import { discardSocket, looksAlive, looksDead } from "../../lib/liveConnection";
 import { useToasts } from "../../stores";
@@ -86,6 +87,7 @@ export default function XtermView({
   /** タイルなど小さい箱へ収める表示。全画面の固定レイアウト・ヘッダー・portal を外す。 */
   embedded?: boolean;
 }) {
+  const machine = useMachine();
   const hostRef = useRef<HTMLDivElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const headerRef = useRef<HTMLDivElement>(null);
@@ -601,7 +603,7 @@ export default function XtermView({
         engine: "v1",
       });
       const ws = new WebSocket(
-        wsUrl(`/terminals/${sessionId}/connect?${query.toString()}`),
+        machine.ws(`/terminals/${sessionId}/connect?${query.toString()}`),
       );
       ws.binaryType = "arraybuffer";
       wsRef.current = ws;
@@ -1442,7 +1444,7 @@ export default function XtermView({
     try {
       const body = new FormData();
       body.append("file", file);
-      const stored = await api<{ path: string }>("/terminals/attachments", { method: "POST", body });
+      const stored = await machine.api<{ path: string }>("/terminals/attachments", { method: "POST", body });
       sendSeq(stored.path);
       show("画像を送りました。パスを入力しました");
     } catch (error) {
@@ -1571,6 +1573,7 @@ export default function XtermView({
             ))}
           </select>
           <div className="mt-0.5 flex min-w-0 items-center gap-2 text-[10px]">
+            <MachineTag />
             <span aria-live="polite" className={`inline-flex shrink-0 items-center gap-1 ${status === "open" ? "text-emerald-600 dark:text-emerald-400" : status === "gone" ? "text-red-500" : "text-zinc-400"}`}>
               <span className={`h-1.5 w-1.5 rounded-full ${status === "open" ? "bg-emerald-500" : status === "gone" ? "bg-red-500" : "bg-amber-500 motion-safe:animate-pulse"}`} />
               {status === "open" ? "Live" : status === "closed" ? "Reconnecting" : status === "gone" ? "Exited" : "Connecting"}

@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { castApi, type BulkAction, type CastOverview, type CastPersonView, type CastSummary, type PresetSonicState, type VoicePreset } from "../../../api/projectCast";
+import { useCastApi, type BulkAction, type CastOverview, type CastPersonView, type CastSummary, type PresetSonicState, type VoicePreset } from "../../../api/projectCast";
 import { ExpertSwitch, useExpert } from "../../../components/ExpertSwitch";
 import { BottomSheet } from "../../../components/ui";
 import { useToasts } from "../../../stores";
@@ -19,6 +19,7 @@ const SONIC_LABEL: Record<PresetSonicState, string> = {
 function PresetsBox({ project, presets, canRun, show, onChanged }: {
   project: string; presets: VoicePreset[]; canRun: boolean; show: Show; onChanged: () => void;
 }) {
+  const castApi = useCastApi();
   const opened = true;
   const status = useQuery({ queryKey: ["project-cast-presets-status", project], queryFn: () => castApi.presetStatus(project), enabled: opened && canRun });
   const again = useMutation({
@@ -57,6 +58,7 @@ function PresetsBox({ project, presets, canRun, show, onChanged }: {
 }
 
 export function ImportBox({ project, onDone, show }: { project: string; onDone: () => void; show: Show }) {
+  const castApi = useCastApi();
   const [path, setPath] = useState("");
   const candidates = useQuery({ queryKey: ["project-cast-import", project], queryFn: () => castApi.importCandidates(project) });
   const items = candidates.data?.items ?? [];
@@ -87,6 +89,7 @@ export function ImportBox({ project, onDone, show }: { project: string; onDone: 
 }
 
 export function NewPersonBox({ project, show, onCreated }: { project: string; show: Show; onCreated: (id: string) => void }) {
+  const castApi = useCastApi();
   const [f, setF] = useState({ id: "", name: "", gender: "", age: "", role: "", personality: "", look: "", speech_style: "", profile: "" });
   const set = (key: keyof typeof f) => (e: { target: { value: string } }) => setF((cur) => ({ ...cur, [key]: e.target.value }));
   const mutation = useMutation({
@@ -114,6 +117,7 @@ export function NewPersonBox({ project, show, onCreated }: { project: string; sh
 }
 
 function ModelSetting({ project, show }: { project: string; show: Show }) {
+  const castApi = useCastApi();
   const query = useQuery({ queryKey: ["project-cast", project, "settings"], queryFn: () => castApi.settings(project) });
   const [model, setModel] = useState<string | null>(null);
   const mutation = useMutation({
@@ -133,6 +137,7 @@ function ModelSetting({ project, show }: { project: string; show: Show }) {
 
 /** 声を SonicForge から取り込む（声がまだ無い人をまとめて。版 0・声は作り直さない）。 */
 function VoiceImport({ project, people, show, onChanged }: { project: string; people: CastPersonView[]; show: Show; onChanged: () => void }) {
+  const castApi = useCastApi();
   const settings = useQuery({ queryKey: ["project-cast", project, "settings"], queryFn: () => castApi.settings(project) });
   const [prefix, setPrefix] = useState<string | null>(null);
   const value = prefix ?? settings.data?.voice_prefix ?? "";
@@ -168,6 +173,7 @@ function QueuePanel({ data }: { data: CastOverview | undefined }) {
 }
 
 function AutoLinesSwitch({ project, show }: { project: string; show: Show }) {
+  const castApi = useCastApi();
   const query = useQuery({ queryKey: ["project-cast", project, "settings"], queryFn: () => castApi.settings(project) });
   const mutation = useMutation({
     mutationFn: (value: boolean) => castApi.saveSettings(project, { auto_lines_after_adopt: value }),

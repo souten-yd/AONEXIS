@@ -4,10 +4,10 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CastBand } from "../features/projectlab/cast/CastBand";
 import { useCastSummary } from "../features/projectlab/cast/castSummary";
 import { useAuth } from "../stores";
-import { api } from "../api/client";
+import { useMachine } from "../api/machine";
 import { useMeta } from "../api/hooks";
 import {
-  projectLabApi,
+  useProjectLab,
   type ProjectLabArtifact,
   type ProjectLabDetail,
   type ProjectLabRun,
@@ -16,6 +16,9 @@ import {
 } from "../api/projectLab";
 import { CodeViewer } from "../features/projectlab/CodeViewer";
 import { RunMachine } from "../features/projectlab/RunMachine";
+import { CreatedByBadge, ProjectGroups } from "../features/projectlab/ProjectGroups";
+import { MachineNotice, MachineTag } from "../features/machines/MachineParts";
+import { useMachines, useMachineView } from "../features/machines/machines";
 import { BottomSheet, ConfirmDialog, Popover, Skeleton } from "../components/ui";
 import { IconDots, IconDownload, IconPlay, IconRestart, IconSearch, IconStop, IconX } from "../components/icons";
 import { useToasts } from "../stores";
@@ -83,9 +86,15 @@ function pickDefaultArtifact(artifacts: ProjectLabArtifact[]): ProjectLabArtifac
 }
 
 export default function ProjectLabPage() {
+  const projectLabApi = useProjectLab();
   const show = useToasts((state) => state.show);
   const queryClient = useQueryClient();
   const can = useAuth((state) => state.can);
+  // プロジェクトを置いている機械（下の machine は、手元のプロジェクトの「動かす機械」）
+  const place = useMachine();
+  const { api, here } = place;
+  const { name: placeName, ready } = useMachineView();
+  const { others } = useMachines();
   const [projectId, setProjectId] = useState<string | null>(null);
   const [artifactPath, setArtifactPath] = useState<string | null>(null);
   const [sheet, setSheet] = useState<SheetKind>(null);
@@ -108,8 +117,14 @@ export default function ProjectLabPage() {
       setOpenRun(linkedRun);
       setSheet("runs");
     }
-    setSearchParams({}, { replace: true });
-  }, [searchParams, setSearchParams]);
+    // ほかの機械のプロジェクトは URL に残す（開き直しても、共有しても、同じ所が開く）
+    if (here) setSearchParams({}, { replace: true });
+    else if (searchParams.has("run")) setSearchParams({ on: place.id, project: linkedProject }, { replace: true });
+  }, [searchParams, setSearchParams, here, place]);
+  const openProject = (id: string) => {
+    if (here) setProjectId(id);
+    else setSearchParams({ on: place.id, project: id }, { replace: true });
+  };
   // 取り消せない操作なので、確認を挟む。対象は選択中のプロジェクト。
   const [deleting, setDeleting] = useState<{ id: string; name: string } | null>(null);
   // 一覧の切り替え: プロジェクト（残る）｜作業場（一時の写し）。作業場は OpenCode が使える人にだけ見せる
@@ -118,12 +133,14 @@ export default function ProjectLabPage() {
   const navigate = useNavigate();
   const desk = useMediaQuery("(min-width: 1360px)");
   const { data: appMeta } = useMeta();
-  const workspacesAvailable = !!appMeta?.enabled_features?.includes("opencode-v2") && can("terminal.use");
+  // 相手の機能の有無は手元では分からないので、読めた物だけ出す
+  const workspacesAvailable = (!here || !!appMeta?.enabled_features?.includes("opencode-v2")) && can("terminal.use") && ready;
   const wsProgressQuery = useQuery({
     queryKey: ["opencode-workspaces-progress"],
     queryFn: () => api<{ workspaces: WorkspaceProgressItem[]; active: number }>("/opencode/workspaces/progress"),
     // タブの印（動いている作業場の数）はプロジェクトを見ている間にも出すので、タブに関係なく 1 回は読む
     enabled: workspacesAvailable,
+    retry: here ? 1 : false,
     staleTime: 10_000,
     // 見張るのは作業場のタブを見ていて動いているものがあるときだけ（プロジェクトを見ている間は読まない）
     refetchInterval: (query) => (labView === "workspaces" && (query.state.data?.active ?? 0) > 0 ? 10_000 : false),
@@ -138,26 +155,26 @@ export default function ProjectLabPage() {
   }, [labView, wsItems, wsName]);
   /** AI アシスタントのその会話へ（AssistantChat は localStorage の会話 ID から始まる） */
   const openWsConversation = (conversationId: string) => {
-    localStorage.setItem(LS_CONV, conversationId);
-    navigate("/assistant");
+    localStorage.setItem(place.key(LS_CONV), conversationId);
+    navigate(place.link(here ? "/assistant" : `/assistant?conversation=${encodeURIComponent(conversationId)}`));
   };
 
-  const projectsQuery = useQuery({ queryKey: ["project-lab"], queryFn: projectLabApi.list });
+  const projectsQuery = useQuery({ queryKey: ["project-lab"], queryFn: projectLabApi.list, enabled: ready });
   const projects = useMemo(() => projectsQuery.data ?? [], [projectsQuery.data]);
   const detailQuery = useQuery({
     queryKey: ["project-lab", projectId],
     queryFn: () => projectLabApi.detail(projectId as string),
-    enabled: projectId !== null,
+    enabled: ready && projectId !== null,
   });
   const detail = detailQuery.data;
   // 「声と立ち絵」の帯（見出しの下）。人物が 0 人・権限なし・作業場の表示のときは出さない
-  const castSummary = useCastSummary(labView === "projects" && can("project_lab.view") ? (detail?.id ?? "") : "");
+  const castSummary = useCastSummary(ready && labView === "projects" && can("project_lab.view") ? (detail?.id ?? "") : "");
   // チームの作業場所なら見出しに「AI チーム」の札（押すと情報の枠の「AI チームの成果」）
   const teamQuery = useQuery({
     queryKey: ["project-lab-team", detail?.id], queryFn: () => projectLabApi.team(detail?.id ?? ""),
-    enabled: !!detail?.id, refetchInterval: 15_000,
+    enabled: ready && !!detail?.id, refetchInterval: 15_000,
   });
-  const settingsQuery = useQuery({ queryKey: ["project-lab-settings"], queryFn: projectLabApi.settings });
+  const settingsQuery = useQuery({ queryKey: ["project-lab-settings"], queryFn: projectLabApi.settings, enabled: ready });
   const allowExternalAlways = settingsQuery.data?.allow_external_preview === true;
   // 置き場は設定で変わるので、案内文はサーバーが返す実際のパスを出す。
   const projectRoot = settingsQuery.data?.project_root ?? "プロジェクトフォルダ";
@@ -171,6 +188,8 @@ export default function ProjectLabPage() {
     onError: (error) => show(error instanceof Error ? error.message : "設定を保存できません", "error"),
   });
 
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const deleteProject = useMutation({
     mutationFn: (id: string) => projectLabApi.remove(id),
     onSuccess: async (result) => {
@@ -179,9 +198,10 @@ export default function ProjectLabPage() {
       if (projectId === result.id) {
         setProjectId(null);
         setArtifactPath(null);
+        if (!here && alive.current) setSearchParams({ on: place.id }, { replace: true });
       }
       await queryClient.invalidateQueries({ queryKey: ["project-lab"] });
-      show(`${result.name} を削除しました`);
+      show(`${here ? "" : `${placeName} の `}${result.name} を削除しました`);
     },
     onError: (error) => show(error instanceof Error ? error.message : "削除できません", "error"),
   });
@@ -198,7 +218,7 @@ export default function ProjectLabPage() {
   const runsQuery = useQuery({
     queryKey: ["project-lab-runs", projectId],
     queryFn: () => projectLabApi.runs(projectId as string),
-    enabled: projectId !== null,
+    enabled: ready && projectId !== null,
     refetchInterval: (query) =>
       (query.state.data ?? []).some((run) => ACTIVE_STATES.includes(run.status)) ? 1500 : false,
   });
@@ -262,6 +282,7 @@ export default function ProjectLabPage() {
             <span className="min-w-0 truncate text-sm font-semibold">
               {labView === "workspaces" ? (currentWs?.name ?? "作業場") : (detail?.name ?? "Project Lab")}
             </span>
+            <MachineTag />
             <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" className={`shrink-0 text-zinc-400 transition-transform ${sheet === "projects" ? "rotate-180" : ""}`} aria-hidden>
               <path d="m6 9 6 6 6-6" />
             </svg>
@@ -271,22 +292,8 @@ export default function ProjectLabPage() {
             {/* 1 つの一覧（2026-11-28 利用者「プロジェクトと作業場を分ける必要ある？ControlDeck の改修以外は同じ所で良い」）:
                 プロジェクト（CodeDEV。AI チーム・AI アシスタントの作業場所もここ）。作業場（箱）は AONEXIS 本体の改修
                 （本体の複製とミラー）のときだけなので、あるときだけ下に小見出しを付けて並べる。 */}
-            <p className="px-2.5 pb-1 pt-1.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">プロジェクト</p>
-            {projects.map((project) => (
-              <ProjectRow
-                key={project.id}
-                project={project}
-                selected={labView === "projects" && project.id === projectId}
-                onSelect={() => {
-                  setLabView("projects");
-                  setProjectId(project.id);
-                  setSheet(null);
-                }}
-              />
-            ))}
-            {projects.length === 0 && (
-              <p className="px-2.5 py-4 text-xs leading-relaxed text-zinc-500">{projectRoot} にフォルダを置くと自動で表示されます。</p>
-            )}
+            <ProjectGroups projects={projects} loading={false} selected={labView === "projects" ? projectId : null} empty={`${projectRoot} にフォルダを置くと自動で表示されます。`}
+              onSelect={(id) => { setLabView("projects"); openProject(id); setSheet(null); }} onLeave={() => setSheet(null)} />
             {workspacesAvailable && wsItems.length > 0 && (
               <>
                 <p className="mt-2 border-t border-zinc-100 px-2.5 pb-1 pt-2.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400 dark:border-zinc-800">
@@ -346,7 +353,7 @@ export default function ProjectLabPage() {
                   canRename={can("project_lab.run")}
                   onRename={(name) => renameProject.mutateAsync({ id: detail.id, name }).then(() => undefined, () => undefined)}
                   onDelete={() => setDeleting({ id: detail.id, name: detail.name })}
-                  castStart={castSummary.data?.people === 0 ? () => { setSheet(null); navigate(`/project-lab/${encodeURIComponent(detail.id)}/cast`); } : undefined}
+                  castStart={castSummary.data?.people === 0 ? () => { setSheet(null); navigate(place.link(`/project-lab/${encodeURIComponent(detail.id)}/cast`)); } : undefined}
                 />
               )}
             </Popover>
@@ -356,16 +363,12 @@ export default function ProjectLabPage() {
 
       {labView === "projects" && detail && <CastBand project={detail.id} summary={castSummary.data} />}
 
-      <div className="pl-body flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3" data-empty={labView === "projects" && !projectsQuery.isLoading && !projectsQuery.error && projects.length === 0}>
+      <div className="pl-body flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3" data-empty={here && !others.length && labView === "projects" && !projectsQuery.isLoading && !projectsQuery.error && projects.length === 0}>
         <aside className="pl-list hidden w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex">
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {labView === "projects" ? (
               <>
-                <p className="px-2 pb-1 pt-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">プロジェクト</p>
-                {projectsQuery.isLoading && <Skeleton className="mx-2 h-14 rounded-xl" />}
-                {projects.map((project) => (
-                  <ProjectRow key={project.id} project={project} selected={project.id === projectId} onSelect={() => setProjectId(project.id)} />
-                ))}
+                <ProjectGroups projects={projects} loading={projectsQuery.isLoading} selected={projectId} onSelect={openProject} />
                 {projects.length > 0 && (
                   <>
                     <p className="px-2 pb-1 pt-3 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">ファイル</p>
@@ -407,7 +410,9 @@ export default function ProjectLabPage() {
           </div>
         </aside>
 
-        {labView === "workspaces" ? (
+        {!ready ? (
+          <section className="pl-stage min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl"><MachineNotice seen="projects" label="最後に見たプロジェクト" /></section>
+        ) : labView === "workspaces" ? (
           <section className="pl-stage relative min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <WorkspaceStage
               item={currentWs}
@@ -452,15 +457,15 @@ export default function ProjectLabPage() {
                 onMachine={setMachine}
                 onRuns={() => setSheet("runs")}
                 onInfo={() => setSheet("info")}
-                onCast={() => navigate(`/project-lab/${encodeURIComponent(detail.id)}/cast`)}
+                onCast={() => navigate(place.link(`/project-lab/${encodeURIComponent(detail.id)}/cast`))}
               />
             )}
           </section>
         )}
         {/* PC（1360px〜）: このプロジェクトの今。いまある値を読むだけ（実行・停止には触らない） */}
-        {desk && labView === "projects" && !projectsQuery.isLoading && (
+        {desk && ready && labView === "projects" && !projectsQuery.isLoading && (
           <LabSide detail={detail} runs={runs} activeRun={activeRun}
-            castTo={detail && can("project_lab.view") ? `/project-lab/${encodeURIComponent(detail.id)}/cast` : undefined}
+            castTo={detail && can("project_lab.view") ? place.link(`/project-lab/${encodeURIComponent(detail.id)}/cast`) : undefined}
             onOpenRun={(id) => { setOpenRun(id); setSheet("runs"); }} onRuns={() => setSheet("runs")} onInfo={() => setSheet("info")} />
         )}
       </div>
@@ -482,7 +487,7 @@ export default function ProjectLabPage() {
       {deleting && (
         <ConfirmDialog
           title="プロジェクトを削除"
-          message={`${deleting.name} をフォルダごと削除します。元に戻せません。`}
+          message={`${here ? "" : `${placeName} の `}${deleting.name} をフォルダごと削除します。元に戻せません。`}
           confirmLabel="削除する"
           busy={deleteProject.isPending}
           onConfirm={() => deleteProject.mutate(deleting.id)}
@@ -493,17 +498,6 @@ export default function ProjectLabPage() {
   );
 }
 
-
-const CREATED_BY_LABELS: Record<string, string> = { nexarch: "Nexarch", team: "チーム", chat: "AI アシスタント" };
-
-/** どこから作られた作業場所かの小さな印 */
-function CreatedByBadge({ createdBy }: { createdBy: string }) {
-  return (
-    <span data-testid="created-by" className="inline-block shrink-0 rounded bg-zinc-100 px-1.5 py-0.5 text-[10px] font-medium text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-      {CREATED_BY_LABELS[createdBy] ?? createdBy}
-    </span>
-  );
-}
 
 /** 表示名をその場で書き換える（フォルダ名は変わらない） */
 function ProjectNameEditor({ name, canRename, onRename }: { name: string; canRename: boolean; onRename: (name: string) => Promise<void> }) {
@@ -549,34 +543,6 @@ function ProjectNameEditor({ name, canRename, onRename }: { name: string; canRen
       <button type="submit" disabled={!trimmed || saving} className="h-9 shrink-0 rounded-lg bg-accent-600 px-3 text-xs font-semibold text-white disabled:opacity-40">保存</button>
       <button type="button" onClick={() => setEditing(false)} className="h-9 shrink-0 rounded-lg px-2 text-xs text-zinc-500">取消</button>
     </form>
-  );
-}
-
-function ProjectRow({ project, selected, onSelect }: { project: ProjectLabSummary; selected: boolean; onSelect: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onSelect}
-      aria-current={selected}
-      className={`mb-1 flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left transition ${
-        selected ? "bg-accent-50 text-accent-900 dark:bg-accent-500/15 dark:text-accent-200" : "hover:bg-zinc-100 dark:hover:bg-zinc-800"
-      }`}
-    >
-      <span className={`grid h-9 w-9 shrink-0 place-items-center rounded-lg text-xs font-bold ${selected ? "bg-accent-600 text-white" : "bg-zinc-100 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400"}`}>
-        {project.name.slice(0, 1).toUpperCase()}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-sm font-medium">{project.name}</span>
-          {project.createdBy && <CreatedByBadge createdBy={project.createdBy} />}
-        </span>
-        <span className="num block truncate text-[11px] text-zinc-400">
-          {project.artifactCount} files
-          {project.git ? ` · ${project.git.branch}${project.git.dirty ? " *" : ""}` : ""}
-          {project.technologies.length ? ` · ${project.technologies.slice(0, 3).join(" ")}` : ""}
-        </span>
-      </span>
-    </button>
   );
 }
 
@@ -727,6 +693,7 @@ function Stage({
   onAllowExternal: () => void;
   projectRoot: string;
 }) {
+  const { link } = useMachine();
   if (loading) return <div className="grid h-full place-items-center"><Skeleton className="h-24 w-48 rounded-2xl" /></div>;
   if (error) {
     return (
@@ -745,11 +712,11 @@ function Stage({
     );
   }
   if (!detail || !artifact) {
-    if (desk) return <LabNoFiles castTo={detail ? `/project-lab/${encodeURIComponent(detail.id)}/cast` : undefined} />;
+    if (desk) return <LabNoFiles castTo={detail ? link(`/project-lab/${encodeURIComponent(detail.id)}/cast`) : undefined} project={detail?.id} />;
     return (
       <Centered>
         {detail && (
-          <Link to={`/project-lab/${encodeURIComponent(detail.id)}/cast`} className="mb-3 inline-flex min-h-11 items-center rounded-xl border border-zinc-300 px-4 text-sm font-medium dark:border-zinc-700">声と立ち絵</Link>
+          <Link to={link(`/project-lab/${encodeURIComponent(detail.id)}/cast`)} className="mb-3 inline-flex min-h-11 items-center rounded-xl border border-zinc-300 px-4 text-sm font-medium dark:border-zinc-700">声と立ち絵</Link>
         )}
         <p className="text-base font-semibold">表示できるファイルがありません</p>
         <p className="mt-1.5 text-sm text-zinc-500">HTML・画像・CSV・JSON・Markdown・PDF・音声・動画・Python・JavaScript・CSS などを検出します。</p>
@@ -810,6 +777,7 @@ function ArtifactView({
   externalAllowed: boolean;
   onAllowExternal: () => void;
 }) {
+  const projectLabApi = useProjectLab();
   const url = projectLabApi.artifactUrl(detail.id, artifact.path, { external: externalAllowed });
   const asText = sourceMode || TEXTUAL.includes(artifact.kind);
   const preview = useQuery({
@@ -935,6 +903,7 @@ function Dock({
   onInfo: () => void;
   onCast: () => void;
 }) {
+  const projectLabApi = useProjectLab();
   const [menuOpen, setMenuOpen] = useState(false);
   // プレビュー中のアプリ自身が画面下部にボタンを置くことがあるため、ドックは畳める。
   const [collapsed, setCollapsed] = useState(false);
@@ -1200,6 +1169,7 @@ function InfoPanel({
       <ProjectNameEditor key={detail.id} name={detail.name} canRename={canRename} onRename={onRename} />
       {detail.createdBy && <p className="mt-1"><CreatedByBadge createdBy={detail.createdBy} /></p>}
       <p className="mt-0.5 break-all font-mono text-[11px] text-zinc-400">{detail.path}</p>
+      <MachineTag className="mt-1" />
       {detail.description && <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{detail.description}</p>}
       {castStart && <button type="button" onClick={castStart} className="mt-2 min-h-11 w-full rounded-xl border border-zinc-300 px-3 text-sm font-medium dark:border-zinc-700">声と立ち絵を始める</button>}
       <dl className="mt-3 grid grid-cols-2 gap-2">
@@ -1255,6 +1225,7 @@ function InfoPanel({
           </span>
         </span>
       </label>
+      {/* 機械の間の写し（features/desk/）は、ここに 1 行足す */}
       <TeamSection projectId={detail.id} />
       {canExport && <ExportSection projectId={detail.id} />}
       {canPublish && <PublishSection projectId={detail.id} />}
@@ -1297,6 +1268,8 @@ const TASK_STATUS: Record<string, string> = {
  *  チームの成果は作業場所の中の別のブランチ（nexarch/<チーム>）にあり、プロジェクトのファイル（元のブランチ）には出ない。
  *  2026-11-28 利用者「プロジェクトラボでチームの成果物を見れるようにしてほしい」。読むだけ。 */
 export function TeamSection({ projectId }: { projectId: string }) {
+  const projectLabApi = useProjectLab();
+  const { here } = useMachine();
   const [file, setFile] = useState<string | null>(null);
   const { data } = useQuery({ queryKey: ["project-lab-team", projectId], queryFn: () => projectLabApi.team(projectId),
     refetchInterval: 15_000 });
@@ -1313,9 +1286,9 @@ export function TeamSection({ projectId }: { projectId: string }) {
         <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] dark:bg-zinc-800">
           {team.landed ? "取り込み済み" : TEAM_STATUS[team.leader_status] ?? (team.leader_status || "未開始")}
         </span>
-        <a href={`/commander?team=${encodeURIComponent(team.id)}`} className="text-[11px] font-medium text-accent-600 underline dark:text-accent-400">
+        {here && <a href={`/commander?team=${encodeURIComponent(team.id)}`} className="text-[11px] font-medium text-accent-600 underline dark:text-accent-400">
           Nexarch で開く
-        </a>
+        </a>}
       </div>
       {team.summary && <p className="mt-1.5 whitespace-pre-wrap text-[11px] leading-relaxed text-zinc-500">{team.summary}</p>}
       {team.team_branch && (
@@ -1387,6 +1360,7 @@ export function TeamSection({ projectId }: { projectId: string }) {
 }
 
 function ExportSection({ projectId }: { projectId: string }) {
+  const projectLabApi = useProjectLab();
   const [open, setOpen] = useState(false);
   const [showExcluded, setShowExcluded] = useState(false);
   const plan = useQuery({
@@ -1590,6 +1564,7 @@ function PublishedAddress({
  * の2つは省かない。
  */
 function PublishSection({ projectId }: { projectId: string }) {
+  const projectLabApi = useProjectLab();
   const [open, setOpen] = useState(false);
   const [directory, setDirectory] = useState<string | undefined>(undefined);
   const [repository, setRepository] = useState(() => defaultRepositoryName(projectId));
@@ -1803,7 +1778,9 @@ function RunsSheet({
   onOpenRun: (id: number | null) => void;
   onClose: () => void;
 }) {
+  const projectLabApi = useProjectLab();
   const queryClient = useQueryClient();
+  const { url } = useMachine();
   const show = useToasts((state) => state.show);
   const current = runs.find((run) => run.id === openRun) ?? runs[0] ?? null;
   const active = current !== null && ACTIVE_STATES.includes(current.status);
@@ -1863,7 +1840,7 @@ function RunsSheet({
           <p className="mb-2 break-all font-mono text-[10px] text-zinc-400">{current.command.join(" ")}</p>
           {current.error && <p className="mb-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/30 dark:text-red-300">{current.error}</p>}
           {current.profileType === "web" && current.previewReady && current.previewUrl && (
-            <iframe title="Web preview" src={current.previewUrl} sandbox="allow-scripts allow-forms" className="mb-2 h-64 w-full rounded-xl border border-zinc-200 bg-white dark:border-zinc-700" />
+            <iframe title="Web preview" src={url(current.previewUrl)} sandbox="allow-scripts allow-forms" className="mb-2 h-64 w-full rounded-xl border border-zinc-200 bg-white dark:border-zinc-700" />
           )}
           <pre className="max-h-[46dvh] overflow-auto whitespace-pre-wrap break-words rounded-xl bg-zinc-950 p-3 font-mono text-[11px] leading-relaxed text-zinc-100">
             {logs.isLoading ? "ログを読み込み中..." : logs.data?.logs || "出力はありません"}

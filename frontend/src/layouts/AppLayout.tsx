@@ -33,6 +33,7 @@ import { useMobileNavigation } from "../stores/mobileNavigation";
 import { addonLabel, invokeAddonCommand, useAddonChanges, useEffectiveAddons } from "../api/addons";
 import { SHELL_TOPBAR_CLASS, ShellContext, ShellMenuButton, shellIconButtonClass } from "./shell";
 import { prefersReducedMotion } from "../lib/motion";
+import { forgetMachines } from "../features/machines/seen";
 
 const SIDEBAR_KEY = "cd-sidebar";
 
@@ -239,6 +240,7 @@ export default function AppLayout() {
     try {
       await api("/auth/logout", { method: "POST" });
     } finally {
+      forgetMachines();
       useAuth.getState().setUser(null);
       navigate("/login");
     }

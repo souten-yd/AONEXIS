@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
-import { api } from "../api/client";
+import { useMachine, type Machine } from "../api/machine";
 import { useAuth, useToasts } from "../stores";
 import { formatBytes } from "../lib/format";
 import { BottomSheet, DropdownMenu, Skeleton } from "../components/ui";
@@ -10,8 +10,12 @@ import { PageHeader } from "../components/PageHeader";
 import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
 import { UrlSaveDialog, UrlSaveList } from "../features/files/UrlSaves";
 import { InboxBar } from "../features/files/Inbox";
+import { PlaceSelect, placesQuery } from "../features/files/PlaceSelect";
+import { MachineNotice, MachineTag } from "../features/machines/MachineParts";
+import { useMachines, useMachineView } from "../features/machines/machines";
+import { remember } from "../features/machines/seen";
 
-import { ARCHIVE_EXT, FilePreview, TEXT_EXT, isPreviewable, type Entry, type Preset } from "../features/files/fileView";
+import { ARCHIVE_EXT, FilePreview, TEXT_EXT, isPreviewable, type Entry } from "../features/files/fileView";
 import { usePc } from "../features/lux/pc";
 
 const TextEditor = lazy(() => import("../features/files/TextEditor"));
@@ -47,6 +51,15 @@ export default function FilesPage() {
   const can = useAuth((s) => s.can);
   const show = useToasts((s) => s.show);
   const qc = useQueryClient();
+  // 送る先は、この画面を開いた機械に固定（途中で別の機械へ切り替えても、続きの要求はここへ行く）
+  const machine = useMachine();
+  const { api, url, here } = machine;
+  const { name: machineName, ready } = useMachineView();
+  const { others } = useMachines();
+  /** 知らせの文に添える機械の名前（手元では付けない）。 */
+  const at = (particle: string) => (here ? "" : `${machineName} ${particle} `);
+  const alive = useRef(true);
+  useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [params, setParams] = useSearchParams();
   const pc = usePc();
   const [showHidden, setShowHidden] = useState(false);
@@ -73,15 +86,11 @@ export default function FilesPage() {
   const projectInputRef = useRef<HTMLInputElement>(null);
   const uploadAbort = useRef<AbortController | null>(null);
 
-  const { data: presets } = useQuery({
-    queryKey: ["file-presets"],
-    queryFn: () => api<Preset[]>("/files/presets"),
-    staleTime: 60_000,
-    retry: false,
-  });
+  const { data: presets } = useQuery({ ...placesQuery(machine), enabled: ready });
 
   const path = params.get("path") || presets?.[0]?.path || "";
-  const setPath = (p: string) => setParams({ path: p });
+  // 閉じた後（別の機械へ切り替えた後）に終わった作業が、今の画面を動かさない
+  const setPath = (p: string) => { if (alive.current) setParams({ ...(!here && { on: machine.id }), path: p }); };
 
   // プリセット外（パス直指定で来た場所）でも選択とパンくずが壊れないようにする。
   const activePreset = useMemo(() => {
@@ -94,8 +103,12 @@ export default function FilesPage() {
   const { data: listing, isLoading, error } = useQuery({
     queryKey: ["files", path],
     queryFn: () => api<{ path: string; entries: Entry[] }>(`/files/list?path=${encodeURIComponent(path)}`),
-    enabled: path !== "",
+    enabled: ready && path !== "",
   });
+  useEffect(() => {
+    remember(machine.id, `files:${path}`, listing, (list) => list.entries.filter((e) => !e.hidden)
+      .map((e) => ({ id: e.path, name: e.name, folder: e.is_dir, detail: e.is_dir ? "" : formatBytes(e.size) })));
+  }, [machine.id, path, listing]);
 
   const { data: trash = [], refetch: refreshTrash } = useQuery({
     queryKey: ["file-trash"],
@@ -106,7 +119,7 @@ export default function FilesPage() {
   useEffect(() => {
     if (params.get("upload") === "1") {
       fileInputRef.current?.click();
-      setParams({ path });
+      setPath(path);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
@@ -126,17 +139,17 @@ export default function FilesPage() {
       const progress = (received: number) => setUploading({ name: file.name, received, total: file.size });
       try {
         progress(0);
-        await apiUpload(path, file, false, progress, controller.signal);
-        show(`${file.name} をアップロードしました`);
+        await apiUpload(machine, path, file, false, progress, controller.signal);
+        show(`${at("へ")}${file.name} をアップロードしました`);
       } catch (e) {
         if (controller.signal.aborted) {
           show(`${file.name} のアップロードを中止しました`);
           continue;
         }
-        if (e instanceof Error && e.message.includes("既に存在") && confirm(`${file.name} は既に存在します。上書きしますか？`)) {
+        if (e instanceof Error && e.message.includes("既に存在") && confirm(`${at("の")}${file.name} は既に存在します。上書きしますか？`)) {
           try {
-            await apiUpload(path, file, true, progress, controller.signal);
-            show(`${file.name} を上書きしました`);
+            await apiUpload(machine, path, file, true, progress, controller.signal);
+            show(`${at("の")}${file.name} を上書きしました`);
           } catch (e2) {
             show(e2 instanceof Error ? e2.message : "アップロード失敗", "error");
           }
@@ -164,7 +177,7 @@ export default function FilesPage() {
     try {
       setUploading({ name: file.name, received: 0, total: file.size });
       archive = await apiUpload(
-        path, file, true,
+        machine, path, file, true,
         (received) => setUploading({ name: file.name, received, total: file.size }),
         controller.signal, stagingName(file),
       );
@@ -173,7 +186,7 @@ export default function FilesPage() {
       });
       setImporting({ archive, sourceName: file.name, inspection });
     } catch (e) {
-      if (archive) await discardStaged(archive);
+      if (archive) await discardStaged(machine, archive);
       show(
         controller.signal.aborted
           ? `${file.name} のアップロードを中止しました`
@@ -211,16 +224,18 @@ export default function FilesPage() {
     return (
       <div className="grid h-full place-items-center p-8 text-center text-sm text-zinc-400">
         <div>
-          <p>ファイルアクセスが設定されていません。</p>
+          {(others.length > 0 || !here) && <PlaceSelect presets={presets} path="" setPath={setPath} className="" wide={`mb-4 ${WIDE_PLACE}`} />}
+          <p>{at("の")}ファイルアクセスが設定されていません。</p>
           <p className="mt-1">config.yaml の files.allowed_roots に許可ディレクトリを追加してください。</p>
         </div>
       </div>
     );
   }
 
+  // 行のメニュー（狭い幅の一覧と PC の机が共に使う）。機械の間の写し（features/desk/）は、ここに 1 行足す
   const entryItems = (e: Entry) => [
                     ...(!e.is_dir
-                      ? [{ label: "Download", onSelect: () => window.open(`/api/v1/files/download?path=${encodeURIComponent(e.path)}`, "_blank") }]
+                      ? [{ label: "Download", onSelect: () => window.open(url(`/files/download?path=${encodeURIComponent(e.path)}`), "_blank") }]
                       : []),
                     ...(!e.is_dir && isPreviewable(e.name)
                       ? [{ label: "Preview", onSelect: () => setPreviewing(e) }]
@@ -244,7 +259,7 @@ export default function FilesPage() {
                       ? [{ label: "Move to Trash", onSelect: async () => {
                           try {
                             await api(`/files?path=${encodeURIComponent(e.path)}`, { method: "DELETE" });
-                            show("ごみ箱に移動しました");
+                            show(`${at("の")}ごみ箱に移動しました`);
                             refresh();
                           } catch (err) {
                             show(err instanceof Error ? err.message : "移動に失敗しました", "error");
@@ -265,7 +280,7 @@ export default function FilesPage() {
                   { label: "プロジェクトを展開して配置", onSelect: () => projectInputRef.current?.click() },
                 ]
               : []),
-            { label: "受け取った物", onSelect: () => setInbox("1") },
+            ...(here ? [{ label: "受け取った物", onSelect: () => setInbox("1") }] : []),
             { label: "Trash", onSelect: () => setTrashOpen(true) },
             { label: "Refresh", onSelect: refresh },
           ]}
@@ -285,11 +300,11 @@ export default function FilesPage() {
       );
   /** 一覧の上に出す、届いている物（ほかの機械の成果物と、URL から保存中の物）。 */
   const arrivals = (<>
-      <InboxBar onOpen={() => setInbox("1")} />
-      {can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
+      {here && <InboxBar onOpen={() => setInbox("1")} />}
+      {can("files.edit") && ready && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
   </>);
   const dialogs = (<>
-      {inbox && (
+      {inbox && here && (
         <Suspense fallback={null}>
           <InboxSheet settings={inbox === "settings"} onTab={(settings) => setInbox(settings ? "settings" : "1")} onClose={() => setInbox(null)}
             onFilesChanged={() => qc.invalidateQueries({ queryKey: ["files"] })} />
@@ -353,7 +368,7 @@ export default function FilesPage() {
           onClose={async () => {
             const staged = importing.archive;
             setImporting(null);
-            await discardStaged(staged);
+            await discardStaged(machine, staged);
             refresh();
           }}
           onDone={(placed) => {
@@ -364,13 +379,13 @@ export default function FilesPage() {
         />
       )}
       {trashOpen && (
-        <BottomSheet title="ごみ箱" onClose={() => setTrashOpen(false)}>
+        <BottomSheet title="ごみ箱" onClose={() => setTrashOpen(false)} headerActions={<MachineTag />}>
           <div className="mb-3 flex items-center justify-between gap-3 text-xs text-zinc-500">
             <span>保持期間または容量上限を超えると古い項目から削除されます</span>
             {trash.length > 0 && can("files.delete") && (
               <button className="shrink-0 rounded-lg px-2 py-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30"
                 onClick={async () => {
-                  if (!confirm("ごみ箱を空にしますか？この操作は取り消せません。")) return;
+                  if (!confirm(`${at("の")}ごみ箱を空にしますか？この操作は取り消せません。`)) return;
                   await api("/files/trash", { method: "DELETE" });
                   await refreshTrash();
                   show("ごみ箱を空にしました");
@@ -388,7 +403,7 @@ export default function FilesPage() {
                   </div>
                   {can("files.delete") && <DropdownMenu ariaLabel={`${item.name} trash actions`} trigger={<IconDots />} items={[
                     { label: "Restore", onSelect: async () => { try { await api(`/files/trash/${item.id}/restore`, { method: "POST" }); await refreshTrash(); refresh(); show("復元しました"); } catch (e) { show(e instanceof Error ? e.message : "復元失敗", "error"); } } },
-                    { label: "Delete Permanently", danger: true, onSelect: async () => { if (!confirm("完全に削除しますか？")) return; await api(`/files/trash/${item.id}`, { method: "DELETE" }); await refreshTrash(); show("完全に削除しました"); } },
+                    { label: "Delete Permanently", danger: true, onSelect: async () => { if (!confirm(`${at("から")}完全に削除しますか？`)) return; await api(`/files/trash/${item.id}`, { method: "DELETE" }); await refreshTrash(); show("完全に削除しました"); } },
                   ]} />}
                 </li>
               ))}
@@ -399,6 +414,7 @@ export default function FilesPage() {
       {detail && (
         <BottomSheet title={detail.name} onClose={() => setDetail(null)}>
           <dl className="space-y-2 text-sm">
+            {!here && <InfoRow k="機械" v={machineName} />}
             <InfoRow k="パス" v={detail.path} />
             <InfoRow k="種類" v={detail.is_dir ? "フォルダ" : "ファイル"} />
             {!detail.is_dir && <InfoRow k="サイズ" v={formatBytes(detail.size)} />}
@@ -413,15 +429,16 @@ export default function FilesPage() {
           wide
           stable
           sideOnDesktop
-          headerActions={
+          headerActions={<>
+            <MachineTag />
             <a
-              href={`/api/v1/files/download?path=${encodeURIComponent(previewing.path)}`}
+              href={url(`/files/download?path=${encodeURIComponent(previewing.path)}`)}
               aria-label={`${previewing.name} をダウンロード`}
               className="rounded-lg px-3 py-2 text-xs font-medium text-accent-600 hover:bg-accent-50 dark:hover:bg-accent-950/30"
             >
               Download
             </a>
-          }
+          </>}
         >
           <FilePreview entry={previewing} />
         </BottomSheet>
@@ -449,7 +466,7 @@ export default function FilesPage() {
       <div className="flex h-full min-h-0 flex-col" data-testid="files-page" data-layout="split" {...dropHandlers}>
         <PageHeader title="Files" />
         <Suspense fallback={null}>
-          <FilesDesk path={path} presets={presets ?? []} activePreset={activePreset} crumbs={crumbs} entries={entries} loading={isLoading} error={error instanceof Error ? error.message : error ? "読み込みに失敗しました" : null}
+          <FilesDesk away={ready ? null : <MachineNotice seen={`files:${path}`} />} path={path} presets={presets ?? []} activePreset={activePreset} crumbs={crumbs} entries={entries} loading={isLoading} error={error instanceof Error ? error.message : error ? "読み込みに失敗しました" : null}
             selected={entries.find((e) => e.name === params.get("sel")) ?? null}
             onSelect={(e) => setParams((prev) => { const next = new URLSearchParams(prev); next.set("path", path); if (e) next.set("sel", e.name); else next.delete("sel"); return next; }, { replace: true })}
             setPath={setPath} entryItems={entryItems} pageMenu={pageMenu} uploadBar={uploadBar} canEdit={can("files.edit")}
@@ -472,22 +489,12 @@ export default function FilesPage() {
       }}
     >
       <PageHeader title="Files" />
+      {(others.length > 0 || !here) && <PlaceSelect presets={presets ?? []} activePreset={activePreset} path={path} setPath={setPath} className="" wide={`mb-2 shrink-0 ${WIDE_PLACE}`} />}
       {/* パンくず + 操作 */}
       <div className="mb-3 flex items-center gap-2">
         <nav aria-label="パス" className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-sm">
-          {presets && presets.length > 1 && (
-            <select
-              value={activePreset?.path ?? path}
-              onChange={(e) => setPath(e.target.value)}
-              className="mr-2 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900"
-              aria-label="置き場を選択"
-            >
-              {presets.map((preset) => (
-                <option key={preset.path} value={preset.path}>{preset.label}</option>
-              ))}
-              {!activePreset && <option value={path}>{path}</option>}
-            </select>
-          )}
+          {others.length === 0 && here && <PlaceSelect presets={presets ?? []} activePreset={activePreset} path={path} setPath={setPath}
+            className="mr-2 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900" />}
           {crumbs.map((c, i) => (
             <span key={c.path}>
               {i > 0 && <span className="mx-1 text-zinc-300 dark:text-zinc-700">/</span>}
@@ -502,7 +509,7 @@ export default function FilesPage() {
             </span>
           ))}
         </nav>
-        {can("files.edit") && (
+        {can("files.edit") && ready && (
           <button
             onClick={() => fileInputRef.current?.click()}
             aria-label="ファイルをアップロード"
@@ -512,7 +519,7 @@ export default function FilesPage() {
             <IconUpload />
           </button>
         )}
-        {pageMenu}
+        {ready && pageMenu}
       </div>
 
       {uploadBar}
@@ -520,6 +527,7 @@ export default function FilesPage() {
       {arrivals}
 
       {/* 一覧 */}
+      {!ready ? <div className="min-h-0 flex-1 overflow-y-auto"><MachineNotice seen={`files:${path}`} /></div> : (
       <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
         {isLoading ? (
           <div className="space-y-2 p-4">
@@ -560,11 +568,14 @@ export default function FilesPage() {
           </ul>
         )}
       </div>
+      )}
 
       {dialogs}
     </div>
   );
 }
+
+const WIDE_PLACE = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
 
 function archiveBaseName(name: string) {
   return name.replace(/\.(?:tar\.gz|tgz|zip)$/i, "") || "archive";
@@ -582,6 +593,7 @@ function ArchiveDialog({
   onDone: () => void;
 }) {
   const show = useToasts((state) => state.show);
+  const { api } = useMachine();
   const [format, setFormat] = useState<"zip" | "tar.gz">("zip");
   const [destination, setDestination] = useState(
     dialog.kind === "create"
@@ -645,8 +657,8 @@ function ArchiveDialog({
 }
 
 /** 取り込み用に置いたアーカイブを消す。失敗しても本処理は止めない。 */
-async function discardStaged(archive: string) {
-  await api(`/files?path=${encodeURIComponent(archive)}&permanent=true`, { method: "DELETE" })
+async function discardStaged(machine: Machine, archive: string) {
+  await machine.api(`/files?path=${encodeURIComponent(archive)}&permanent=true`, { method: "DELETE" })
     .catch(() => undefined);
 }
 
@@ -666,6 +678,8 @@ function ImportProjectDialog({
   onDone: (placedPath: string) => void;
 }) {
   const show = useToasts((state) => state.show);
+  const machine = useMachine();
+  const { api } = machine;
   const root = inspection.single_root;
   const [folder, setFolder] = useState(root ?? archiveBaseName(sourceName));
   const [stripRoot, setStripRoot] = useState(root !== null);
@@ -691,7 +705,7 @@ function ImportProjectDialog({
           return;
         }
       } else {
-        await discardStaged(archive);
+        await discardStaged(machine, archive);
       }
       show(`${folder.trim()} に配置しました（${inspection.entries.toLocaleString()} 項目）`);
       onDone(destination);
@@ -747,11 +761,12 @@ function ImportProjectDialog({
 }
 
 async function apiUpload(
-  directory: string, file: File, overwrite = false,
+  machine: Machine, directory: string, file: File, overwrite = false,
   onProgress: (received: number) => void, signal: AbortSignal,
   filename = file.name,
 ): Promise<string> {
-  const resumeKey = `cd-upload:${directory}:${filename}:${file.size}:${file.lastModified}`;
+  const { api } = machine;
+  const resumeKey = machine.key(`cd-upload:${directory}:${filename}:${file.size}:${file.lastModified}`);
   let uploadId = localStorage.getItem(resumeKey);
   let received = 0;
   if (uploadId) {
@@ -812,6 +827,7 @@ function PathDialog({
   onDone: () => void;
 }) {
   const show = useToasts((s) => s.show);
+  const { api } = useMachine();
   const [value, setValue] = useState(
     dialog.kind === "mkdir" ? "" : dialog.kind === "rename" ? dialog.entry.name : currentPath,
   );

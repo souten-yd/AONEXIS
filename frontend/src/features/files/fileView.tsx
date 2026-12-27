@@ -1,4 +1,6 @@
 /** Files の画面（携帯・1360px 未満の一覧と、PC の机）が共に使う型・種類の判定・下見。 */
+import { useMachine } from "../../api/machine";
+
 export interface Entry {
   name: string;
   path: string;
@@ -28,7 +30,7 @@ export function isPreviewable(name: string) {
 }
 
 export function FilePreview({ entry }: { entry: Entry }) {
-  const source = `/api/v1/files/preview?path=${encodeURIComponent(entry.path)}`;
+  const source = useMachine().url(`/files/preview?path=${encodeURIComponent(entry.path)}`);
   if (PDF_EXT.test(entry.name)) {
     return <iframe title={`${entry.name} PDF preview`} src={source} sandbox="" className="h-full min-h-[60dvh] w-full rounded-lg border border-zinc-200 bg-white dark:border-zinc-700" />;
   }

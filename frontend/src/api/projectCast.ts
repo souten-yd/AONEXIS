@@ -1,4 +1,4 @@
-import { api } from "./client";
+import { HERE, useMachine, type Machine } from "./machine";
 
 /** Project Lab「声と立ち絵」（backend/app/project_lab/cast_*.py）。docs/project-lab-cast.md */
 export type CastStatus = "idle" | "draft" | "submitted" | "working" | "review" | "done";
@@ -167,61 +167,70 @@ export interface NewPersonInput {
 
 const base = (project: string) => `/project-lab/projects/${encodeURIComponent(project)}/cast`;
 const person = (project: string, id: string) => `${base(project)}/people/${encodeURIComponent(id)}`;
-const post = <T = CastPersonView>(path: string, json: unknown = {}) => api<T>(path, { method: "POST", json });
-const put = <T = CastPersonView>(path: string, json: unknown) => api<T>(path, { method: "PUT", json });
 
-export const castApi = {
-  overview: (project: string) => api<CastOverview>(base(project)),
-  person: (project: string, id: string) => api<CastPersonView>(person(project, id)),
-  // 作り直しは同じ名前のファイルへ上書きするので、v（採用の時刻・asset_id など）を付けて古い絵・音を出さない（2026-12-09）
-  fileUrl: (project: string, path: string, v?: string | number | null) =>
-    `/api/v1${base(project)}/file?path=${encodeURIComponent(path)}${v ? `&v=${encodeURIComponent(String(v))}` : ""}`,
-  importCandidates: (project: string) => api<{ items: { path: string; people: number }[] }>(`${base(project)}/import-candidates`),
-  importCast: (project: string, path: string) => post<{ imported: number }>(`${base(project)}/import`, { path }),
-  newPerson: (project: string, body: NewPersonInput) => post<CastPerson>(`${base(project)}/people`, body),
-  editPerson: (project: string, id: string, body: Partial<Pick<CastPerson, "caption" | "ref_text" | "look" | "profile" | "name">>) =>
-    put(person(project, id), body),
-  presetStatus: (project: string) => api<{ ok: boolean; reason?: string; status: Record<string, PresetSonicState> }>(`${base(project)}/presets/sonic-status`),
-  lines: (project: string, id: string) => api<LinesReport>(`${person(project, id)}/lines`),
-  linesRebuild: (project: string, id: string, body: { only?: string[]; readings?: string[] } = {}) => post(`${person(project, id)}/lines/rebuild`, body),
-  allLines: (project: string) => api<AllLines>(`${base(project)}/lines/overview`),
-  bulkPlan: (project: string, action: BulkAction, ids: string[] | null = null) => post<BulkPlan>(`${base(project)}/lines/bulk/plan`, { action, ids }),
-  bulkStart: (project: string, action: BulkAction, ids: string[] | null = null) => post<BulkPlan>(`${base(project)}/lines/bulk`, { action, ids }),
-  bulkCancel: (project: string) => post<{ stopped: number }>(`${base(project)}/lines/bulk/cancel`),
-  importVoices: (project: string, ids: string[] | null, prefix: string) => post<VoiceImportResult>(`${base(project)}/voices/import`, { ids, prefix }),
-  linesAccept: (project: string, id: string, stem: string) => post(`${person(project, id)}/lines/${encodeURIComponent(stem)}/accept`),
-  linesAcceptUndo: (project: string, id: string, stem: string) => post(`${person(project, id)}/lines/${encodeURIComponent(stem)}/accept/undo`),
-  linesCancel: (project: string, id: string) => post(`${person(project, id)}/lines/cancel`),
-  reregister: (project: string, id: string) => post(`${person(project, id)}/voice/reregister`),
-  summary: (project: string) => api<CastSummary>(`${base(project)}/summary`),
-  settings: (project: string) => api<CastSettings>(`${base(project)}/settings`),
-  saveSettings: (project: string, body: Partial<Pick<CastSettings, "llm_model" | "auto_lines_after_adopt">>) => put<CastSettings>(`${base(project)}/settings`, body),
-  saveRequest: (project: string, id: string, body: { fix: CastFix; gender?: string; age?: number | null; note: string; image_prompt: string }) =>
-    put(`${person(project, id)}/request`, body),
-  submit: (project: string, id: string) => post(`${person(project, id)}/submit`),
-  cancel: (project: string, id: string) => post(`${person(project, id)}/cancel`),
-  retry: (project: string, id: string, target: "voice" | "image" | "describe" | "lines") => post(`${person(project, id)}/retry`, { target }),
-  voice: {
-    pick: (p: string, id: string, index: number) => post(`${person(p, id)}/voice/pick`, { index }),
-    star: (p: string, id: string, index: number) => post(`${person(p, id)}/voice/star`, { index }),
-    other: (p: string, id: string) => post(`${person(p, id)}/voice/other`),
-    redo: (p: string, id: string, note: string) => post(`${person(p, id)}/voice/redo`, { note }),
-    adopt: (p: string, id: string) => post(`${person(p, id)}/voice/adopt`),
-    retrial: (p: string, id: string, mode: "punctuation" | "readings", readings?: string[]) =>
-      post(`${person(p, id)}/voice/retrial`, { mode, readings }),
-    caption: (p: string, id: string, caption: string) => put(`${person(p, id)}/voice/caption`, { caption }),
-  },
-  image: {
-    pick: (p: string, id: string, index: number) => post(`${person(p, id)}/image/pick`, { index }),
-    star: (p: string, id: string, index: number) => post(`${person(p, id)}/image/star`, { index }),
-    other: (p: string, id: string) => post(`${person(p, id)}/image/other`),
-    redo: (p: string, id: string, note: string, prompt?: string) => post(`${person(p, id)}/image/redo`, { note, prompt }),
-    adopt: (p: string, id: string) => post(`${person(p, id)}/image/adopt`),
-    prompt: (p: string, id: string, prompt: string) => put(`${person(p, id)}/image/prompt`, { prompt }),
-  },
-  describe: {
-    save: (p: string, id: string, caption: string, ref_text: string) => put(`${person(p, id)}/describe`, { caption, ref_text }),
-    redo: (p: string, id: string) => post(`${person(p, id)}/describe/redo`),
-    confirm: (p: string, id: string) => post(`${person(p, id)}/describe/confirm`),
-  },
+/** その機械の「声と立ち絵」。 */
+const castOn = ({ api, url }: Machine) => {
+  const post = <T = CastPersonView>(path: string, json: unknown = {}) => api<T>(path, { method: "POST", json });
+  const put = <T = CastPersonView>(path: string, json: unknown) => api<T>(path, { method: "PUT", json });
+  return {
+    overview: (project: string) => api<CastOverview>(base(project)),
+    person: (project: string, id: string) => api<CastPersonView>(person(project, id)),
+    // 作り直しは同じ名前のファイルへ上書きするので、v（採用の時刻・asset_id など）を付けて古い絵・音を出さない（2026-12-09）
+    fileUrl: (project: string, path: string, v?: string | number | null) =>
+      url(`${base(project)}/file?path=${encodeURIComponent(path)}${v ? `&v=${encodeURIComponent(String(v))}` : ""}`),
+    importCandidates: (project: string) => api<{ items: { path: string; people: number }[] }>(`${base(project)}/import-candidates`),
+    importCast: (project: string, path: string) => post<{ imported: number }>(`${base(project)}/import`, { path }),
+    newPerson: (project: string, body: NewPersonInput) => post<CastPerson>(`${base(project)}/people`, body),
+    editPerson: (project: string, id: string, body: Partial<Pick<CastPerson, "caption" | "ref_text" | "look" | "profile" | "name">>) =>
+      put(person(project, id), body),
+    presetStatus: (project: string) => api<{ ok: boolean; reason?: string; status: Record<string, PresetSonicState> }>(`${base(project)}/presets/sonic-status`),
+    lines: (project: string, id: string) => api<LinesReport>(`${person(project, id)}/lines`),
+    linesRebuild: (project: string, id: string, body: { only?: string[]; readings?: string[] } = {}) => post(`${person(project, id)}/lines/rebuild`, body),
+    allLines: (project: string) => api<AllLines>(`${base(project)}/lines/overview`),
+    bulkPlan: (project: string, action: BulkAction, ids: string[] | null = null) => post<BulkPlan>(`${base(project)}/lines/bulk/plan`, { action, ids }),
+    bulkStart: (project: string, action: BulkAction, ids: string[] | null = null) => post<BulkPlan>(`${base(project)}/lines/bulk`, { action, ids }),
+    bulkCancel: (project: string) => post<{ stopped: number }>(`${base(project)}/lines/bulk/cancel`),
+    importVoices: (project: string, ids: string[] | null, prefix: string) => post<VoiceImportResult>(`${base(project)}/voices/import`, { ids, prefix }),
+    linesAccept: (project: string, id: string, stem: string) => post(`${person(project, id)}/lines/${encodeURIComponent(stem)}/accept`),
+    linesAcceptUndo: (project: string, id: string, stem: string) => post(`${person(project, id)}/lines/${encodeURIComponent(stem)}/accept/undo`),
+    linesCancel: (project: string, id: string) => post(`${person(project, id)}/lines/cancel`),
+    reregister: (project: string, id: string) => post(`${person(project, id)}/voice/reregister`),
+    summary: (project: string) => api<CastSummary>(`${base(project)}/summary`),
+    settings: (project: string) => api<CastSettings>(`${base(project)}/settings`),
+    saveSettings: (project: string, body: Partial<Pick<CastSettings, "llm_model" | "auto_lines_after_adopt">>) => put<CastSettings>(`${base(project)}/settings`, body),
+    saveRequest: (project: string, id: string, body: { fix: CastFix; gender?: string; age?: number | null; note: string; image_prompt: string }) =>
+      put(`${person(project, id)}/request`, body),
+    submit: (project: string, id: string) => post(`${person(project, id)}/submit`),
+    cancel: (project: string, id: string) => post(`${person(project, id)}/cancel`),
+    retry: (project: string, id: string, target: "voice" | "image" | "describe" | "lines") => post(`${person(project, id)}/retry`, { target }),
+    voice: {
+      pick: (p: string, id: string, index: number) => post(`${person(p, id)}/voice/pick`, { index }),
+      star: (p: string, id: string, index: number) => post(`${person(p, id)}/voice/star`, { index }),
+      other: (p: string, id: string) => post(`${person(p, id)}/voice/other`),
+      redo: (p: string, id: string, note: string) => post(`${person(p, id)}/voice/redo`, { note }),
+      adopt: (p: string, id: string) => post(`${person(p, id)}/voice/adopt`),
+      retrial: (p: string, id: string, mode: "punctuation" | "readings", readings?: string[]) =>
+        post(`${person(p, id)}/voice/retrial`, { mode, readings }),
+      caption: (p: string, id: string, caption: string) => put(`${person(p, id)}/voice/caption`, { caption }),
+    },
+    image: {
+      pick: (p: string, id: string, index: number) => post(`${person(p, id)}/image/pick`, { index }),
+      star: (p: string, id: string, index: number) => post(`${person(p, id)}/image/star`, { index }),
+      other: (p: string, id: string) => post(`${person(p, id)}/image/other`),
+      redo: (p: string, id: string, note: string, prompt?: string) => post(`${person(p, id)}/image/redo`, { note, prompt }),
+      adopt: (p: string, id: string) => post(`${person(p, id)}/image/adopt`),
+      prompt: (p: string, id: string, prompt: string) => put(`${person(p, id)}/image/prompt`, { prompt }),
+    },
+    describe: {
+      save: (p: string, id: string, caption: string, ref_text: string) => put(`${person(p, id)}/describe`, { caption, ref_text }),
+      redo: (p: string, id: string) => post(`${person(p, id)}/describe/redo`),
+      confirm: (p: string, id: string) => post(`${person(p, id)}/describe/confirm`),
+    },
+  };
 };
+
+const made = new Map<string, ReturnType<typeof castOn>>();
+const castFor = (machine: Machine) => made.get(machine.id) ?? made.set(machine.id, castOn(machine)).get(machine.id)!;
+/** 手元の物（設定・モデルの画面）。Project Lab の中では useCastApi() を使う。 */
+export const castApi = castFor(HERE);
+export const useCastApi = () => castFor(useMachine());

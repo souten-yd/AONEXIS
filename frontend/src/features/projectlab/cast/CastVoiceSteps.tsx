@@ -1,4 +1,4 @@
-import { castApi, type CastFix, type CastPersonView } from "../../../api/projectCast";
+import { useCastApi, type CastFix, type CastPersonView } from "../../../api/projectCast";
 import { ByBadge, More, PlayButton, inputClass, secondaryButtonClass } from "./castParts";
 import { useState } from "react";
 
@@ -31,6 +31,7 @@ export function initialDraft(view: CastPersonView, fix?: CastFix): Draft {
 
 /** ①聞く: 今の声の見本と台詞 3〜4 行（▶ 1 つずつ）。 */
 export function VoiceHear({ project, view }: StepCtx) {
+  const castApi = useCastApi();
   const sample = view.current.voice?.sample || view.preset?.sample || view.display_voice;
   const lines = (view.current.voice?.lines ?? view.preset?.lines ?? view.lines.map((l) => ({ text: l.text, file: l.audio }))).filter((l) => l.file).slice(0, 4);
   if (!sample && lines.length === 0) return <p className="text-sm text-zinc-500">まだ声がありません。「声を直す」から作ります。</p>;
@@ -107,6 +108,7 @@ function violationText(v: string): string {
 export function VoiceCandidates({ project, view, busy, expert, run, picked, onPick, redoOpen, note, onNote }: StepCtx & {
   picked: number | null; onPick: (i: number) => void; redoOpen: boolean; note: string; onNote: (v: string) => void;
 }) {
+  const castApi = useCastApi();
   const voice = view.flow.voice;
   if (!voice) return null;
   return (
@@ -158,6 +160,7 @@ export function RedoNote({ note, onNote }: { note: string; onNote: (v: string) =
 
 /** ④試す: 試した声で台詞 4 行（▶ + 文 + 合格／不合格の印）。 */
 export function VoiceTrial({ project, view, busy, expert, run, redoOpen, note, onNote }: StepCtx & { redoOpen: boolean; note: string; onNote: (v: string) => void }) {
+  const castApi = useCastApi();
   const trial = view.flow.voice?.trial;
   const id = view.person.id;
   const [readings, setReadings] = useState((view.flow.voice?.readings ?? []).join(" "));
@@ -205,6 +208,7 @@ export function VoiceAdopted({ view }: StepCtx) {
 
 /** エキスパート: 声の説明文（直せます）。 */
 export function CaptionEditor({ project, view, busy, run }: StepCtx) {
+  const castApi = useCastApi();
   const voice = view.flow.voice;
   const [caption, setCaption] = useState<string | null>(null);
   if (!voice?.caption_used) return null;

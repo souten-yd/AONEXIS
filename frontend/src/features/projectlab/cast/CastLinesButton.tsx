@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { castApi, type BulkAction, type CastSummary } from "../../../api/projectCast";
+import { useCastApi, type BulkAction, type CastSummary } from "../../../api/projectCast";
 import { BottomSheet } from "../../../components/ui";
 import { useToasts } from "../../../stores";
 import { AddonNotice, More, bigPrimaryClass, secondaryButtonClass } from "./castParts";
@@ -15,6 +15,7 @@ const WHY_HEAD: Record<string, string> = { stale: "声を変えた人", missing:
 export function LinesButton({ project, summary, canRun, onOpen, onChanged }: {
   project: string; summary: CastSummary | undefined; canRun: boolean; onOpen: (action: BulkAction) => void; onChanged: () => void;
 }) {
+  const castApi = useCastApi();
   const show = useToasts((s) => s.show);
   const [stopping, setStopping] = useState(false);
   const cancel = useMutation({
@@ -60,6 +61,7 @@ export function LinesButton({ project, summary, canRun, onOpen, onChanged }: {
 export function BulkSheet({ project, action, firstTime, allIds, onClose, onStarted }: {
   project: string; action: BulkAction; firstTime: boolean; allIds: string[]; onClose: () => void; onStarted: () => void;
 }) {
+  const castApi = useCastApi();
   const show = useToasts((s) => s.show);
   const ids = action === "rebuild" ? allIds : null;
   const plan = useQuery({ queryKey: ["project-cast-plan", project, action], queryFn: () => castApi.bulkPlan(project, action, ids), gcTime: 0, staleTime: 0 });

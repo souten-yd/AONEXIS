@@ -1,4 +1,4 @@
-import { api } from "./client";
+import { HERE, useMachine, type Machine } from "./machine";
 
 export interface ProjectLabArtifact {
   path: string;
@@ -135,9 +135,9 @@ export interface ProjectLabTeam {
   files_error?: string;
 }
 
-export const projectLabApi = {
+const labOn = ({ api, url }: Machine) => ({
   teamOutputUrl: (id: string, path: string) =>
-    `/api/v1/project-lab/projects/${encodeURIComponent(id)}/team/output?path=${encodeURIComponent(path)}`,
+    url(`/project-lab/projects/${encodeURIComponent(id)}/team/output?path=${encodeURIComponent(path)}`),
   team: (id: string) => api<{ team: ProjectLabTeam | null }>(`/project-lab/projects/${encodeURIComponent(id)}/team`),
   teamDiff: (id: string, path: string) => api<{ path: string; diff: string; truncated: boolean }>(
     `/project-lab/projects/${encodeURIComponent(id)}/team/diff?path=${encodeURIComponent(path)}`),
@@ -169,14 +169,14 @@ export const projectLabApi = {
   ),
   artifactUrl: (id: string, path: string, options: { download?: boolean; external?: boolean } = {}) => {
     const query = [options.download ? "download=true" : "", options.external ? "external=true" : ""].filter(Boolean).join("&");
-    return `/api/v1/project-lab/projects/${encodeURIComponent(id)}/artifacts/${path.split("/").map(encodeURIComponent).join("/")}${query ? `?${query}` : ""}`;
+    return url(`/project-lab/projects/${encodeURIComponent(id)}/artifacts/${path.split("/").map(encodeURIComponent).join("/")}${query ? `?${query}` : ""}`);
   },
   /** ZIPに何が入り、何が落ちるか。ダウンロードの前に見せるためのもの。 */
   exportPlan: (id: string) => api<ProjectLabExportPlan>(
     `/project-lab/projects/${encodeURIComponent(id)}/export-plan`,
   ),
   /** ZIP本体。ブラウザに直接取りに行かせるので URL だけ返す。 */
-  archiveUrl: (id: string) => `/api/v1/project-lab/projects/${encodeURIComponent(id)}/archive`,
+  archiveUrl: (id: string) => url(`/project-lab/projects/${encodeURIComponent(id)}/archive`),
   /** 公開の下見。directory を変えると候補ごとの内訳が返る。 */
   publishPlan: (id: string, directory?: string) => api<ProjectLabPublishPlan>(
     `/project-lab/projects/${encodeURIComponent(id)}/publish-plan${
@@ -204,6 +204,12 @@ export const projectLabApi = {
   /** tokenをパスに含めるので、HTMLからの相対参照にもそのまま引き継がれる。 */
   previewUrl: (token: string, path: string, options: { external?: boolean } = {}) => {
     const query = options.external ? "?external=true" : "";
-    return `/api/v1/project-lab/preview/${encodeURIComponent(token)}/${path.split("/").map(encodeURIComponent).join("/")}${query}`;
+    return url(`/project-lab/preview/${encodeURIComponent(token)}/${path.split("/").map(encodeURIComponent).join("/")}${query}`);
   },
-};
+});
+
+const made = new Map<string, ReturnType<typeof labOn>>();
+export const projectLabOn = (machine: Machine) => made.get(machine.id) ?? made.set(machine.id, labOn(machine)).get(machine.id)!;
+/** 手元の物。Project Lab の画面の中では useProjectLab() を使う。 */
+export const projectLabApi = projectLabOn(HERE);
+export const useProjectLab = () => projectLabOn(useMachine());

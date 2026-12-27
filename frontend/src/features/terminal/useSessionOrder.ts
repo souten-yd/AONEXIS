@@ -1,19 +1,20 @@
 import { useCallback, useEffect, useState } from "react";
+import { useMachine } from "../../api/machine";
 
 const STORAGE_KEY = "control-deck:terminal-session-order";
 
-function readStored(): string[] {
+function readStored(key: string): string[] {
   try {
-    const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || "[]");
+    const raw = JSON.parse(localStorage.getItem(key) || "[]");
     return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === "string") : [];
   } catch {
     return [];
   }
 }
 
-function writeStored(order: string[]): void {
+function writeStored(key: string, order: string[]): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(order));
+    localStorage.setItem(key, JSON.stringify(order));
   } catch {
     /* 並び順は保存できなくても使える */
   }
@@ -29,7 +30,8 @@ export function useSessionOrder<T extends { id: string }>(sessions: T[]): {
   ordered: T[];
   move: (id: string, to: number) => void;
 } {
-  const [order, setOrder] = useState<string[]>(readStored);
+  const key = useMachine().key(STORAGE_KEY);
+  const [order, setOrder] = useState<string[]>(() => readStored(key));
   const present = sessions.map((session) => session.id);
   const signature = present.join(" ");
 
@@ -40,7 +42,7 @@ export function useSessionOrder<T extends { id: string }>(sessions: T[]): {
       const added = ids.filter((id) => !kept.includes(id));
       const next = [...kept, ...added];
       if (next.length === current.length && next.every((id, index) => id === current[index])) return current;
-      writeStored(next);
+      writeStored(key, next);
       return next;
     });
     // 顔ぶれが変わったときだけ整える。毎 render で走らせると更新が止まらない。
@@ -60,7 +62,7 @@ export function useSessionOrder<T extends { id: string }>(sessions: T[]): {
       const next = [...current];
       next.splice(from, 1);
       next.splice(bounded, 0, id);
-      writeStored(next);
+      writeStored(key, next);
       return next;
     });
   }, []);

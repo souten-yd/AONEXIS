@@ -1,4 +1,6 @@
-/** API クライアント。CSRF ヘッダー付与と 401 ハンドリングを一元化する。 */
+/** API クライアント。CSRF ヘッダー付与と 401 ハンドリングを一元化する。
+ *  ここの api()・wsUrl()・uploadFile() は、いつも手元（この画面を出している AONEXIS）へ行く。
+ *  Files・Project Lab・AI アシスタント・端末は、ほかの機械でも動くので、api/machine.ts の useMachine() を使う。 */
 
 export class ApiError extends Error {
   status: number;
@@ -15,10 +17,12 @@ export function setUnauthorizedHandler(fn: () => void) {
   onUnauthorized = fn;
 }
 
-export async function api<T = unknown>(
-  path: string,
-  options: RequestInit & { json?: unknown } = {},
-): Promise<T> {
+export type ApiOptions = RequestInit & { json?: unknown };
+
+export const api = <T = unknown>(path: string, options: ApiOptions = {}): Promise<T> => requestJson<T>("/api/v1", path, options);
+
+/** api() の本体。base は宛先（手元は /api/v1、ほかの機械は /api/v1/at/<機械>）。画面からは api() か useMachine().api() を使う。 */
+export async function requestJson<T = unknown>(base: string, path: string, options: ApiOptions = {}): Promise<T> {
   const { json, ...init } = options;
   const headers: Record<string, string> = {
     "X-Requested-With": "ControlDeck",
@@ -28,7 +32,7 @@ export async function api<T = unknown>(
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(json);
   }
-  const res = await fetch(`/api/v1${path}`, {
+  const res = await fetch(`${base}${path}`, {
     credentials: "same-origin",
     ...init,
     headers,
@@ -62,7 +66,8 @@ export async function api<T = unknown>(
       /* JSON でないレスポンス */
     }
     // ログイン系以外の 401 はセッション失効としてグローバル処理する
-    if (res.status === 401 && !path.startsWith("/auth/login")) {
+    // （ほかの機械から返った 401 は code が付く。手元のログインは切れていない）
+    if (res.status === 401 && !path.startsWith("/auth/login") && !(responseDetail as { code?: unknown } | undefined)?.code) {
       onUnauthorized?.();
     }
     throw new ApiError(res.status, detail, responseDetail);
@@ -113,7 +118,7 @@ export async function uploadFile<T>(path: string, file: File, onProgress: (ratio
   throw new Error(`アップロードに失敗しました（エラー ${res.status}）`);
 }
 
-export function wsUrl(path: string): string {
+export function wsUrl(path: string, base = "/api/v1"): string {
   const proto = location.protocol === "https:" ? "wss:" : "ws:";
-  return `${proto}//${location.host}/api/v1${path}`;
+  return `${proto}//${location.host}${base}${path}`;
 }

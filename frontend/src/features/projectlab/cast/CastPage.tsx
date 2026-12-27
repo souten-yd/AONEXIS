@@ -1,7 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
-import { castApi, type BulkAction } from "../../../api/projectCast";
+import { useCastApi, type BulkAction } from "../../../api/projectCast";
+import { useMachine } from "../../../api/machine";
+import { MachineNotice, MachineTag } from "../../machines/MachineParts";
+import { useMachineView } from "../../machines/machines";
 import { useCastSummary } from "./castSummary";
 import { useAuth } from "../../../stores";
 import { Skeleton } from "../../../components/ui";
@@ -14,6 +17,7 @@ import { cardState, sortPeople, type CastFilter } from "./castState";
 import { useToasts } from "../../../stores";
 
 export default function CastPage() {
+  const castApi = useCastApi();
   const { project = "", person: personId } = useParams<{ project: string; person?: string }>();
   const navigate = useNavigate();
   const show = useToasts((s) => s.show);
@@ -25,10 +29,12 @@ export default function CastPage() {
   const [query, setQuery] = useState("");
   const [bulk, setBulk] = useState<BulkAction | null>(null);
   const [other, setOther] = useState(false);
-  const summaryQuery = useCastSummary(project);
+  const { link } = useMachine();
+  const { ready } = useMachineView();
+  const summaryQuery = useCastSummary(ready ? project : "");
   const summary = summaryQuery.data;
   // 一覧（人物ごとの詳しい状態）は重い。ふだんの読み直しは軽い要約で行い、要約が変わったときだけ取り直す。
-  const overview = useQuery({ queryKey: ["project-cast", project], queryFn: () => castApi.overview(project), enabled: !!project, staleTime: 60_000 });
+  const overview = useQuery({ queryKey: ["project-cast", project], queryFn: () => castApi.overview(project), enabled: ready && !!project, staleTime: 60_000 });
   const signature = summary ? JSON.stringify([summary.people, summary.review, summary.errors, summary.working, summary.lines]) : "";
   useEffect(() => {
     if (signature) void queryClient.invalidateQueries({ queryKey: ["project-cast", project], exact: true });
@@ -43,8 +49,8 @@ export default function CastPage() {
   const changed = () => { void queryClient.invalidateQueries({ queryKey: ["project-cast", project] }); };
   const projectName = summary?.project_name ?? project;
   const crumbs = [
-    { label: "Project Lab", to: "/project-lab" },
-    { label: projectName, to: `/project-lab?project=${encodeURIComponent(project)}` },
+    { label: "Project Lab", to: link("/project-lab") },
+    { label: projectName, to: link(`/project-lab?project=${encodeURIComponent(project)}`) },
     personId ? { label: "声と立ち絵", to: `${base}${search}` } : { label: "声と立ち絵" },
     ...(personId ? [{ label: selected?.person.name ?? personId }] : []),
   ];
@@ -54,15 +60,16 @@ export default function CastPage() {
     const after = [...order.slice(at + 1), ...order.slice(0, Math.max(at, 0))];
     return (after.find((p) => cardState(p).needsAction) ?? after[0])?.person.id;
   };
-  const noPeople = !overview.isLoading && people.length === 0;
+  const noPeople = ready && !overview.isLoading && people.length === 0;
 
+  if (!ready) return <div className="mx-auto max-w-2xl space-y-3 p-3"><Breadcrumb items={crumbs} /><MachineNotice /></div>;
   return (
     <div className="mx-auto flex h-full min-h-0 w-full max-w-7xl flex-col gap-2 p-3">
       <header className={`${selected ? "hidden lg:block" : ""}`}>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0">
             <Breadcrumb items={crumbs} />
-            <h1 className="px-1.5 text-lg font-semibold">声と立ち絵</h1>
+            <h1 className="flex items-center gap-2 px-1.5 text-lg font-semibold">声と立ち絵<MachineTag /></h1>
           </div>
           <button type="button" className={`${textButtonClass} shrink-0 border border-zinc-300 dark:border-zinc-700`} onClick={() => setOther(true)} aria-haspopup="dialog">その他</button>
         </div>
