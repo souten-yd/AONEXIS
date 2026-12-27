@@ -7,6 +7,7 @@
 - 同じジョブの書き込みを1つずつ流す（`Job.db_lock`）。状態は順番が来てから写すので、最後に終わる書き込みが必ず最新になる。別のジョブどうしは待たない。
 - 試験: `test_a_late_row_write_does_not_overwrite_the_final_state`（直す前は不合格）。
 - **試験どうしの干渉**: `test_testharness.py` の孤児の試験は、`-m pytest` の形のプロセスを作っていた。並んで流れる別の試験ファイルが本物の掃除を動かすと、先に止められて落ちた。この試験だけが知る形に替えた。
+- **片付けだけが落ちる試験**: pytest は試験の段ごとに全 logger の一覧を写さずに回す。その間に裏の thread が部品を読み込むと `dictionary changed size during iteration` で落ちた。`conftest.py` で、回す時に写しを渡す（`test_new_loggers_during_a_test_step_do_not_break_pytest`）。
 
 ## 2026-12-27 [共通][Mac] 終わった見張りが Python ごと落とすのを直し、試験の漏れと Mac の画面の試験を直す（fix/one-addon-stream）
 

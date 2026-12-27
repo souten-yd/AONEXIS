@@ -442,3 +442,35 @@ def test_run_without_results_never_ends_with_a_passing_verdict(tmp_path, capsys)
     code = cli.main(["--config", str(repo / "testharness.toml"), "run", "--suite", "s", "--timeout", "2"])
     out = capsys.readouterr().out
     assert code == 1 and out.strip().splitlines()[-1].startswith("判定: 不合格"), out
+
+
+def test_new_loggers_during_a_test_step_do_not_break_pytest():
+    """目的: 試験の準備・片付けに入る瞬間に、アプリの裏の thread が部品を読み込んで（新しい logger を作って）も落ちないこと。
+
+    対象: file:backend/tests/conftest.py
+    根拠: 2026-12-27 Linux の全試験で、合格した試験の片付けだけが `dictionary changed size during iteration` になった。
+    pytest（_pytest/logging.py の catching_logs）が、全 logger の一覧を写さずに回していた。"""
+    import logging
+
+    from _pytest.logging import LogCaptureHandler, catching_logs
+
+    table, stop, made = logging.Logger.manager.loggerDict, threading.Event(), []
+
+    def importer():
+        while not stop.is_set() and len(made) < 20_000:
+            made.append(f"cd-new-logger-{len(made)}")
+            logging.getLogger(made[-1])
+
+    before, thread = sys.getswitchinterval(), threading.Thread(target=importer)
+    sys.setswitchinterval(1e-6)
+    thread.start()
+    try:
+        while thread.is_alive():
+            with catching_logs(LogCaptureHandler()):
+                pass
+    finally:
+        stop.set()
+        thread.join()
+        sys.setswitchinterval(before)
+        for name in made:
+            table.pop(name, None)
