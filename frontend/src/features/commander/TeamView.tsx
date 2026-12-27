@@ -28,6 +28,7 @@ import {
 import { LeaderAsk, LeaderTimeline } from "./LeaderTimeline";
 import { TeamMission } from "./TeamMission";
 import { TeamDetail } from "./TeamDetail";
+import { FarTeamContext, RemoteNote } from "./TeamMachine";
 import { SwarmChips, SwarmPanel } from "./TeamSwarm";
 import { WorkRoleChip } from "../workflows/workKinds";
 
@@ -252,7 +253,7 @@ export function TeamView({
   const legacyMenu = [
             ...(team.origin?.conversation_id ? [{ label: "依頼した会話を開く",
               onSelect: () => navigate(`/assistant?conversation=${encodeURIComponent(team.origin?.conversation_id ?? "")}`) }] : []),
-            ...(expert ? [{ label: "メンバーを選ぶ", onSelect: () => setMembersSheet(true) }] : []),
+            ...(expert && !team.machine ? [{ label: "メンバーを選ぶ", onSelect: () => setMembersSheet(true) }] : []),
             {
               label: team.notify === false ? "通知: オフ（オンにする）" : "通知: オン（オフにする）",
               onSelect: () => void toggleNotify(),
@@ -269,14 +270,14 @@ export function TeamView({
                 label: team.web_research === false ? "Web の調査: 禁止（許可にする）" : "Web の調査: 許可（禁止にする）",
                 onSelect: () => void toggleField({ web_research: team.web_research === false }, "Web の調査の設定を変えました"),
               },
-              {
+              ...(team.machine ? [] : [{
                 label: team.git_init === false ? "git が無い作業場所: 作らない（git init するにする）" : "git が無い作業場所: git init する（作らないにする）",
                 onSelect: () => void toggleField({ git_init: team.git_init === false }, "git の設定を変えました"),
               },
               {
                 label: team.local_only ? "閉じたチーム（ローカル LLM 以外と Web を使わない）: オン（オフにする）" : "閉じたチーム（ローカル LLM 以外と Web を使わない）: オフ（オンにする）",
                 onSelect: () => void toggleField({ local_only: !team.local_only }, team.local_only ? "閉じたチームをやめました" : "閉じたチームにしました（ローカル LLM 以外と Web を使いません）"),
-              },
+              }]),
               {
                 label: team.auto_resume === false ? "再起動の後の自動再開: オフ（オンにする）" : "再起動の後の自動再開: オン（オフにする）",
                 onSelect: () => void toggleField({ auto_resume: team.auto_resume === false }, team.auto_resume === false ? "再起動の後に自動で再開します" : "再起動の後に自動で再開しません"),
@@ -291,12 +292,12 @@ export function TeamView({
                 label: team.on_limit === "wait" ? "上限で止まったら: 回復を待つ（引き継ぐにする）" : "上限で止まったら: 別の担い手へ引き継ぐ（回復を待つにする）",
                 onSelect: () => void toggleOnLimit(),
               },
-              { label: "候補の順番", onSelect: () => setFallbackSheet(true) },
+              ...(team.machine ? [] : [{ label: "候補の順番", onSelect: () => setFallbackSheet(true) }]),
               { label: "同時並列の設定", onSelect: () => setParallelSheet(true) },
-              {
+              ...(team.machine ? [] : [{
                 label: team.reset_before_dispatch === false ? "送る前に会話をリセット: オフ（オンにする）" : "送る前に会話をリセット: オン（オフにする）",
                 onSelect: () => void toggleReset(),
-              },
+              }]),
             ] : []),
             { label: "チームを作る", onSelect: () => setNewTeamSheet(true) },
             { label: "このチームを削除", danger: true, separated: true, onSelect: () => setDeletingTeam(true) },
@@ -349,7 +350,7 @@ export function TeamView({
         {team.members.filter((m) => !m.auto).length === 0 ? (
           <p className="rounded-2xl border border-dashed border-zinc-300 p-3 text-xs text-zinc-500 dark:border-zinc-700">
             手動のメンバーはいません（役割から自動で呼び出します）。
-            <button type="button" onClick={() => setMembersSheet(true)} className="ml-1 font-semibold text-accent-600 underline dark:text-accent-400">メンバーを選ぶ</button>
+            {!team.machine && <button type="button" onClick={() => setMembersSheet(true)} className="ml-1 font-semibold text-accent-600 underline dark:text-accent-400">メンバーを選ぶ</button>}
           </p>
         ) : (
           <ul className="grid gap-2 md:grid-cols-2 xl:grid-cols-3">
@@ -535,16 +536,19 @@ export function TeamView({
 
   if (embedded) {
     return (
+      <FarTeamContext.Provider value={team.machine ? team.id : ""}>
       <TeamDetail
         team={team} expert={expert} onBack={onBack} onChanged={refresh}
         mission={mission} place={place} draftNote={draftNote} board={board} sheets={sheets} leaderDriven={leaderDriven}
         open={{ brief: () => setBriefSheet(true), leader: () => setLeaderSheet(true), roles: () => setRolesSheet(true), members: () => setMembersSheet(true),
           fallback: () => setFallbackSheet(true), parallel: () => setParallelSheet(true), task: () => setTaskSheet(true), remove: () => setDeletingTeam(true), handoff: setHandoffTask }}
       />
+      </FarTeamContext.Provider>
     );
   }
 
   return (
+    <FarTeamContext.Provider value={team.machine ? team.id : ""}>
     <div data-team-view>
       <LeaderAsk team={team} onAsked={(id) => { setSelected(id); refresh(); }} />
       <div className="mb-3 flex min-w-0 items-center gap-2">
@@ -565,8 +569,9 @@ export function TeamView({
           trigger={<IconDots />}
           items={legacyMenu}
         />
-        {expert && <IconButton variant="primary" label="＋ タスク" onClick={() => setTaskSheet(true)}><IconPlus /></IconButton>}
+        {expert && !team.machine && <IconButton variant="primary" label="＋ タスク" onClick={() => setTaskSheet(true)}><IconPlus /></IconButton>}
       </div>
+      <RemoteNote team={team} className="mb-3" />
       {mission}
       {place}
       {draftNote}
@@ -574,6 +579,7 @@ export function TeamView({
       {board}
       {sheets}
     </div>
+    </FarTeamContext.Provider>
   );
 }
 
@@ -937,9 +943,10 @@ function TaskSheet({
   const pass = () => run(() => updateTask(team.id, task.id, { status: "done" }), "合格にしました");
   const closed = task.assignee_state === "closed";
   const running = task.run?.status === "running";
-  const canDispatch = Boolean(task.assignee) && !closed && task.status !== "done" && !running;
+  const far = Boolean(team.machine);   // ほかの機械のチーム: 板を手で動かす操作は出さない（止める・引き継ぐ・チームリーダーへ頼むだけ）
+  const canDispatch = !far && Boolean(task.assignee) && !closed && task.status !== "done" && !running;
   const headlessAssignee = isHeadless(team.members.find((m) => memberKey(m) === task.assignee));
-  const canCollect = Boolean(task.assignee) && !closed && !headlessAssignee && (task.status === "doing" || task.status === "review");
+  const canCollect = !far && Boolean(task.assignee) && !closed && !headlessAssignee && (task.status === "doing" || task.status === "review");
   const role = task.assignee ? roleOf(task.assignee) : undefined;
   const assigneeState = task.assignee_state;
 
@@ -973,9 +980,9 @@ function TaskSheet({
       {expert && <section data-team-checks-panel className="mt-3 rounded-xl border border-zinc-200 p-2.5 text-sm dark:border-zinc-700">
         <div className="flex items-center justify-between gap-2">
           <p className="text-xs font-semibold text-zinc-500">確認のコマンド</p>
-          <button type="button" onClick={() => setEditChecks((v) => !v)} aria-expanded={editChecks} className="text-xs font-semibold text-accent-600 underline dark:text-accent-400">
+          {!far && <button type="button" onClick={() => setEditChecks((v) => !v)} aria-expanded={editChecks} className="text-xs font-semibold text-accent-600 underline dark:text-accent-400">
             {editChecks ? "編集をやめる" : "編集"}
-          </button>
+          </button>}
         </div>
         {editChecks ? (
           <>
@@ -1019,11 +1026,13 @@ function TaskSheet({
         {task.checks_result?.status === "running" && <p className="mt-1 text-xs text-blue-600 dark:text-blue-400">実行中です…</p>}
       </section>}
 
-      <label className={fieldLabel} htmlFor="detail-assignee">担当</label>
-      <AssigneeSelect
-        id="detail-assignee" team={team} value={task.assignee} consoleName={consoleName}
-        onChange={(sid) => void run(() => updateTask(team.id, task.id, { assignee: sid }), "担当を変えました")}
-      />
+      {far ? <p className={fieldLabel}>担当: {task.assignee ? consoleName(task.assignee) : "まだ決まっていません"}</p> : (<>
+        <label className={fieldLabel} htmlFor="detail-assignee">担当</label>
+        <AssigneeSelect
+          id="detail-assignee" team={team} value={task.assignee} consoleName={consoleName}
+          onChange={(sid) => void run(() => updateTask(team.id, task.id, { assignee: sid }), "担当を変えました")}
+        />
+      </>)}
       {task.assignee && (
         <p className="mt-1 flex flex-wrap items-center gap-x-2 text-[11px]">
           <span className="text-zinc-500">{role ? ROLE_LABEL[role] : "メンバー外"}</span>
@@ -1089,7 +1098,7 @@ function TaskSheet({
       )}
 
       <div className="sheet-actions sticky bottom-0 -mx-5 mt-4 flex flex-wrap gap-2 border-t border-zinc-200 bg-white px-5 py-3 dark:border-zinc-800 dark:bg-zinc-900">
-        {task.status === "review" && (
+        {!far && task.status === "review" && (
           <button type="button" disabled={busy} onClick={() => (task.unverified ? setConfirmPass(true) : void pass())}
             className={primary === "pass" ? primaryButtonClass : secondaryButtonClass}>合格</button>
         )}
@@ -1108,12 +1117,12 @@ function TaskSheet({
           <button type="button" disabled={busy} onClick={() => void run(() => stopTask(team.id, task.id), "止めています")}
             className={secondaryButtonClass}>止める</button>
         )}
-        {(task.status === "review" || task.status === "doing") && (
+        {!far && (task.status === "review" || task.status === "doing") && (
           <button type="button" disabled={busy} onClick={() => void run(() => updateTask(team.id, task.id, { status: "rejected" }), "差し戻しました")}
             className={secondaryButtonClass}>差し戻し</button>
         )}
-        {expert && <button type="button" onClick={() => setManual((v) => !v)} aria-expanded={manual} className={secondaryButtonClass}>報告を手で入力</button>}
-        <button type="button" onClick={() => setConfirmDelete(true)} className={`${secondaryButtonClass} text-red-600 dark:text-red-400`}>削除</button>
+        {expert && !far && <button type="button" onClick={() => setManual((v) => !v)} aria-expanded={manual} className={secondaryButtonClass}>報告を手で入力</button>}
+        {!far && <button type="button" onClick={() => setConfirmDelete(true)} className={`${secondaryButtonClass} text-red-600 dark:text-red-400`}>削除</button>}
       </div>
 
       {manual && (

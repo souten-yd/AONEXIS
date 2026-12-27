@@ -17,12 +17,13 @@ import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  answerLeaderQuestion, closeTeam, discardTeamDraft, dropTask, fetchTeamsSummary, landTeam, noteLeader, redoTask,
+  answerLeaderQuestion, askLeader, closeTeam, discardTeamDraft, dropTask, fetchTeamsSummary, landTeam, noteLeader, redoTask,
   resumeLeader, startTeamDraft, stopLeader, type RoomAttention, type Team,
 } from "../../api/commander";
 import { primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { IconCommander } from "../../navigation";
+import { MachineSelect, RemoteNote, remoteLine, useMachineChoice } from "../commander/TeamMachine";
 import { TeamWorkChip } from "./workKinds";
 
 /** 取り直しの間隔（ミリ秒）。待ちがあるとき 8 秒・無いとき 20 秒（要約は ETag で変わらなければ 304）。 */
@@ -51,8 +52,10 @@ function waitSignature(team: Team): string {
   return attentionOf(team).map((a) => `${a.kind}:${"id" in a ? a.id : "task" in a ? a.task : ""}`).sort().join(",");
 }
 
-export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
+export function ConversationTeams({ conversationId, talks = true, onAsk, onDraftInput }: {
   conversationId: string;
+  /** 会話のアシスタントがチームの道具を使えるか。使えない機械（OpenCode が動かない）では、頼みごともカードから直接送る */
+  talks?: boolean;
   /** 会話へそのまま送る（説明を頼む） */
   onAsk: (text: string) => void;
   /** 入力欄に下書きを入れる（利用者が続きを書いて送る） */
@@ -108,14 +111,14 @@ export function ConversationTeams({ conversationId, onAsk, onDraftInput }: {
   const shown = [...all.filter((t) => attentionOf(t).length), ...all.filter((t) => !attentionOf(t).length)];
   const hidden = done.length - shownDone.length - needing.length;
   return (
-    <div data-conversation-teams className="mb-2 grid gap-2">
+    <div data-conversation-teams className="mb-2 grid grid-cols-[minmax(0,1fr)] gap-2">
       {hidden > 0 && (
         <button type="button" onClick={() => setShowAll(true)} className="justify-self-start text-xs font-medium text-zinc-500 underline">
           この会話のチーム ほか {hidden} 件
         </button>
       )}
       {shown.map((team) => (
-        <TeamCard key={team.id} team={team} onAsk={onAsk} onDraftInput={onDraftInput} openAt={opened[team.id] ?? 0} />
+        <TeamCard key={team.id} team={team} talks={talks} onAsk={onAsk} onDraftInput={onDraftInput} openAt={opened[team.id] ?? 0} />
       ))}
     </div>
   );
@@ -139,6 +142,7 @@ function chipOf(team: Team): { text: string; tone: string } {
   const stuck = waits.filter((a) => a.kind === "stuck").length;
   if (stuck) return { text: `仕事の停止 ${stuck}`, tone: amber };
   if (waits.some((a) => a.kind === "land")) return { text: "取り込み待ち", tone: amber };
+  if (team.remote?.lost && phase === "running") return { text: "つながりません", tone: amber };
   if (phase === "running") {
     const { done, total } = team.room?.progress ?? { done: 0, total: 0 };
     return { text: total ? `進行中 ${done}/${total}` : "進行中", tone: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-100" };
@@ -153,11 +157,13 @@ function chipOf(team: Team): { text: string; tone: string } {
 function secondLine(team: Team): string {
   const first = ORDER.map((k) => attentionOf(team).find((a) => a.kind === k)).find(Boolean);
   if (first && first.kind !== "draft" && "text" in first && first.text) return first.text;
+  if (first?.kind === "draft" && team.room?.draft_error) return team.room.draft_error;
+  if (team.remote && phaseOf(team) === "running" && (team.remote.lost || team.remote.step !== "running")) return remoteLine(team);
   return team.room?.last || team.room?.summary || "";
 }
 
-function TeamCard({ team, onAsk, onDraftInput, openAt = 0 }: {
-  team: Team; onAsk: (text: string) => void; onDraftInput: (text: string) => void;
+function TeamCard({ team, talks, onAsk, onDraftInput, openAt = 0 }: {
+  team: Team; talks: boolean; onAsk: (text: string) => void; onDraftInput: (text: string) => void;
   /** 新しい待ち・終わりで開いた時刻（変わったら開く） */
   openAt?: number;
 }) {
@@ -183,7 +189,7 @@ function TeamCard({ team, onAsk, onDraftInput, openAt = 0 }: {
         {!open && line && <span data-team-last className="mt-0.5 block truncate text-xs text-zinc-500 dark:text-zinc-400">{line}</span>}
       </button>
       {!open && <QuickActions team={team} />}
-      {open && <div className="px-3 pb-3"><TeamBody team={team} onAsk={onAsk} onDraftInput={onDraftInput} /></div>}
+      {open && <div className="px-3 pb-3"><TeamBody team={team} talks={talks} onAsk={onAsk} onDraftInput={onDraftInput} /></div>}
     </section>
   );
 }
@@ -195,6 +201,7 @@ function QuickActions({ team }: { team: Team }) {
   const [busy, setBusy] = useState(false);
   const q = pendingOf(team).find((x) => x.options.length > 0 && x.options.length <= 4);
   const isDraft = phaseOf(team) === "draft";
+  const machine = useMachineChoice(Boolean(team.room?.local_only), team.room?.draft_machine);
   if (!q && !isDraft) return null;
   const run = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true);
@@ -209,13 +216,13 @@ function QuickActions({ team }: { team: Team }) {
       ))}
       {isDraft && (
         <button type="button" disabled={busy} className={primaryButtonClass} data-team-quick-start
-          onClick={() => void run(() => startTeamDraft(team.id, ""), "AI チームに任せました")}>この内容で任せる</button>
+          onClick={() => void run(() => startTeamDraft(team.id, "", machine.value), "AI チームに任せました")}>この内容で任せる{machine.name && `（${machine.name}）`}</button>
       )}
     </div>
   );
 }
 
-function TeamBody({ team, onAsk, onDraftInput }: { team: Team; onAsk: (text: string) => void; onDraftInput: (text: string) => void }) {
+function TeamBody({ team, talks, onAsk, onDraftInput }: { team: Team; talks: boolean; onAsk: (text: string) => void; onDraftInput: (text: string) => void }) {
   const phase = phaseOf(team);
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
@@ -229,6 +236,7 @@ function TeamBody({ team, onAsk, onDraftInput }: { team: Team; onAsk: (text: str
   };
   const teamLink = `/commander?view=team&team=${encodeURIComponent(team.id)}`;
   const label = `チーム「${team.name}」（${team.id}）`;
+  const [noting, setNoting] = useState(false);
   if (phase === "draft") return <DraftCard team={team} busy={busy} act={act} />;
   const room = team.room;
   const waits = attentionOf(team);
@@ -236,7 +244,6 @@ function TeamBody({ team, onAsk, onDraftInput }: { team: Team; onAsk: (text: str
   const stopped = waits.find((a) => a.kind === "stopped");
   const stuck = waits.filter((a): a is Extract<RoomAttention, { kind: "stuck" }> => a.kind === "stuck");
   const land = waits.find((a): a is Extract<RoomAttention, { kind: "land" }> => a.kind === "land");
-  const [noting, setNoting] = useState(false);
   const canResume = phase !== "running" && ["failed", "blocked", "stopped"].includes(status);
   return (
     <div data-conversation-team-body>
@@ -245,6 +252,7 @@ function TeamBody({ team, onAsk, onDraftInput }: { team: Team; onAsk: (text: str
           ? <>進めています{room?.progress.total ? `・仕事 ${room.progress.done}/${room.progress.total} 済み` : ""}{room?.last ? `・${room.last}` : ""}</>
           : OUTCOME[status] ?? "止まっています"}
       </p>
+      <RemoteNote team={team} className="mt-1" />
       {phase === "finished" && room?.summary && (
         <p className="mt-1.5 line-clamp-4 whitespace-pre-wrap break-words text-xs text-zinc-700 dark:text-zinc-200">{room.summary}</p>
       )}
@@ -268,14 +276,15 @@ function TeamBody({ team, onAsk, onDraftInput }: { team: Team; onAsk: (text: str
             {!room?.landed && <CloseButton team={team} />}
           </>
         )}
-        <MoreMenu items={phase === "running"
+        {!talks ? <button type="button" className={`${LINK} ${HIT}`} data-team-tell onClick={() => setNoting(true)}>{phase === "running" ? "伝える" : "直してほしいこと"}</button>
+        : <MoreMenu items={phase === "running"
           ? [{ label: "進み具合を説明して", run: () => onAsk(`${label}の進み具合を説明してください。`) },
              { label: "チームリーダーに伝える", run: () => setNoting(true) }]
           : [{ label: "変更を説明して", run: () => onAsk(`${label}の結果と、何を変えたか（変更したファイルと要点）を説明してください。`) },
-             { label: "直してほしいこと", run: () => onDraftInput(`${label}に、続けて直してほしいこと: `) }]} />
+             { label: "直してほしいこと", run: () => onDraftInput(`${label}に、続けて直してほしいこと: `) }]} />}
         <Link to={teamLink} className={`${LINK} ${HIT} ml-auto`}>Nexarch で開く</Link>
       </div>
-      {noting && phase === "running" && <NoteInput team={team} onClose={() => setNoting(false)} />}
+      {noting && (phase === "running" || !talks) && <NoteInput team={team} request={phase !== "running"} onClose={() => setNoting(false)} />}
     </div>
   );
 }
@@ -398,11 +407,16 @@ function DraftCard({ team, busy, act }: { team: Team; busy: boolean; act: (fn: (
   const [editing, setEditing] = useState(false);
   const [text, setText] = useState(original);
   const edited = text.trim() !== original.trim();
+  const closed = Boolean(team.room?.local_only);
+  const machine = useMachineChoice(closed, team.room?.draft_machine);
   return (
     <div data-conversation-team-body>
       <p className="text-xs text-zinc-600 dark:text-zinc-300">
         この会話から AI アシスタントが書きました。読んで直してから任せてください。押すまでチームは動きません。
       </p>
+      {team.room?.draft_error && (
+        <p data-team-draft-error className="mt-2 whitespace-pre-wrap break-words rounded-lg bg-amber-50 p-2 text-xs text-amber-900 dark:bg-amber-950/40 dark:text-amber-100">始められませんでした: {team.room.draft_error}</p>
+      )}
       {editing ? (
         <>
           <label htmlFor={`draft-${team.id}`} className="sr-only">依頼書</label>
@@ -417,13 +431,14 @@ function DraftCard({ team, busy, act }: { team: Team; busy: boolean; act: (fn: (
             : <p key={i} className="whitespace-pre-wrap">{line || " "}</p>)}
         </div>
       )}
+      <div className="mt-2"><MachineSelect all={machine.all} value={machine.value} onChange={machine.choose} closed={closed} disabled={busy} /></div>
       <div className="mt-2 flex flex-wrap items-center justify-end gap-2">
         <button type="button" disabled={busy} className="mr-auto min-h-11 text-xs font-semibold text-zinc-600 underline dark:text-zinc-300"
           onClick={() => setEditing((v) => !v)}>{editing ? "直し終える" : "直す"}</button>
         <button type="button" disabled={busy} className={secondaryButtonClass}
           onClick={() => void act(() => discardTeamDraft(team.id), "依頼をやめました")}>やめる</button>
         <button type="button" disabled={busy || !text.trim()} className={primaryButtonClass} data-team-draft-start
-          onClick={() => void act(() => startTeamDraft(team.id, edited ? text : ""), "AI チームに任せました")}>この内容で任せる</button>
+          onClick={() => void act(() => startTeamDraft(team.id, edited ? text : "", machine.value), "AI チームに任せました")}>この内容で任せる</button>
       </div>
     </div>
   );
@@ -466,23 +481,31 @@ function QuestionRow({ team, questionId, question, options }: { team: Team; ques
   );
 }
 
-function NoteInput({ team, onClose }: { team: Team; onClose: () => void }) {
+/** 走っているチームリーダーへの伝言。request: 終わったチームへの続きの依頼（同じ作業場所で、続きから始まる）。 */
+function NoteInput({ team, request = false, onClose }: { team: Team; request?: boolean; onClose: () => void }) {
+  const qc = useQueryClient();
   const show = useToasts((s) => s.show);
+  const title = request ? "直してほしいこと" : "チームリーダーに伝える";
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const send = async () => {
     if (!text.trim()) return;
     setBusy(true);
-    try { await noteLeader(team.id, text.trim()); show("チームリーダーへ伝えました"); setText(""); onClose(); }
+    try {
+      await (request ? askLeader(team.id, text.trim()) : noteLeader(team.id, text.trim()));
+      show(request ? "チームに頼みました" : "チームリーダーへ伝えました");
+      void qc.invalidateQueries({ queryKey: ["commander-teams"] });
+      setText(""); onClose();
+    }
     catch (e) { show(e instanceof Error ? e.message : "伝えられませんでした", "error"); } finally { setBusy(false); }
   };
   return (
     <div className="mt-1 flex w-full gap-1.5" data-conversation-team-note>
-      <label htmlFor={`note-${team.id}`} className="sr-only">チームリーダーに伝える</label>
+      <label htmlFor={`note-${team.id}`} className="sr-only">{title}</label>
       <input id={`note-${team.id}`} value={text} onChange={(e) => setText(e.target.value)} maxLength={4000} autoFocus
         placeholder="指示・直してほしい点" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-xs dark:border-zinc-600 dark:bg-zinc-950"
         onKeyDown={(e) => { if (e.key === "Enter" && !e.nativeEvent.isComposing) void send(); }} />
-      <button type="button" disabled={busy || !text.trim()} onClick={() => void send()} className={primaryButtonClass}>伝える</button>
+      <button type="button" disabled={busy || !text.trim()} onClick={() => void send()} className={primaryButtonClass}>{request ? "頼む" : "伝える"}</button>
       <button type="button" onClick={onClose} className={secondaryButtonClass}>やめる</button>
     </div>
   );

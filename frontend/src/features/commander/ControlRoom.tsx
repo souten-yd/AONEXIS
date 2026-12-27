@@ -22,6 +22,7 @@ import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useToasts } from "../../stores";
 import { MaterialAttach } from "./TeamMaterials";
 import { AutoTeamSheet, useExpert } from "./TeamRoles";
+import { MachineSelect, remoteLine, useMachineChoice } from "./TeamMachine";
 import { TeamView } from "./TeamView";
 import "./team-motion.css";
 
@@ -64,10 +65,11 @@ function RoomAsk({ onAsked }: { onAsked: (id: string) => void }) {
   const [paths, setPaths] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [workdirSheet, setWorkdirSheet] = useState(false);
+  const machine = useMachineChoice(false);
   const submit = async () => {
     setBusy(true);
     try {
-      const made = await createAutoTeam(text.trim(), "", "", paths);
+      const made = await createAutoTeam(text.trim(), "", "", paths, machine.value);
       setText("");
       setPaths([]);
       onAsked(made.id);
@@ -93,6 +95,7 @@ function RoomAsk({ onAsked }: { onAsked: (id: string) => void }) {
           作業場所を選んで頼む
         </button>
       </div>
+      <MachineSelect all={machine.all} value={machine.value} onChange={machine.choose} disabled={busy} />
       {workdirSheet && (
         <AutoTeamSheet expert={expert} pickWorkdir initialGoal={text} onClose={() => setWorkdirSheet(false)}
           onCreated={(id) => { setText(""); setPaths([]); onAsked(id); }} />
@@ -335,6 +338,7 @@ function RunningRow({ team, selected, onOpen, expert }: { team: Team; selected: 
             <span data-room-bar className="block h-full rounded-full bg-accent-500 transition-all" style={{ width: `${pct}%` }} />
           </span>
         )}
+        {team.remote && <span data-room-remote className="mt-1.5 block truncate text-[11px] text-zinc-500 dark:text-zinc-400">{remoteLine(team)}</span>}
         {!idle && (room.active > 0 || elapsed || room.cost_usd > 0 || (expert && room.tokens > 0)) && (
           <span className="mt-1.5 flex min-w-0 flex-wrap gap-x-3 text-[11px] text-zinc-500 dark:text-zinc-400">
             {room.active > 0 && <span><span className="num">{room.active}</span> 人が作業中</span>}
