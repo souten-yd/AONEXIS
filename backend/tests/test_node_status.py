@@ -65,7 +65,7 @@ def quiet(monkeypatch):
     from app.terminals.manager import manager
 
     state = SimpleNamespace(terminals=[{"program": "bash", "alive": True, "pid": 11}, {"program": "vim", "alive": False, "pid": 12}], busy_shells=set(), addons=[
-        {"name": "画像", "enabled": True, "host_capabilities": ["resources.acquire"]}, {"name": "止めてある", "enabled": False, "host_capabilities": []},
+        {"name": "画像", "enabled": True, "host_capabilities": ["resources.acquire"]}, {"name": "物語", "enabled": True, "host_capabilities": ["jobs.write", "files.export"]}, {"name": "止めてある", "enabled": False, "host_capabilities": []},
         {"name": "動かせない", "enabled": True, "state": "incompatible"}],
         users=[SimpleNamespace(host=""), SimpleNamespace(host=":0"), SimpleNamespace(host=None)], processes=["sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"], desktop=False)
     monkeypatch.setattr(jobs, "_jobs", {})
@@ -82,14 +82,14 @@ def quiet(monkeypatch):
 
 
 def test_a_quiet_machine_may_be_stopped(quiet):
-    """呼ばれて働く Add-on（GPU を借りる）・動かせない Add-on・待っているだけのシェル・画面に入ったまま触っていない人は数えない。"""
+    """呼ばれて働く Add-on（GPU を借りる・成果物を書き出す）・動かせない Add-on・待っているだけのシェル・画面に入ったまま触っていない人は数えない。"""
     assert node_status.in_use() == []
 
 
 @pytest.mark.parametrize("change,word", [
     ({"terminals": [{"program": "make", "alive": True, "pid": 11}]}, "端末で動いている作業 1 件"),
     ({"busy_shells": {11}}, "端末で動いている作業 1 件"),                                  # シェルのスクリプトは表示が bash のまま
-    ({"addons": [{"name": "記録係", "enabled": True, "host_capabilities": []}]}, "記録係"),
+    ({"addons": [{"name": "記録係", "enabled": True, "host_capabilities": ["jobs.write", "ai.inference"]}]}, "記録係"),
     ({"processes": ["sshd: someone@pts/0"]}, "SSH"),
     ({"processes": ["sshd-session: someone@notty"]}, "SSH"),                              # 端末を持たない rsync・エディタの接続
     ({"desktop": True}, "画面で使っている人"),

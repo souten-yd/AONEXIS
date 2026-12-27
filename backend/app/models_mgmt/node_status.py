@@ -20,6 +20,7 @@ logger = logging.getLogger("control_deck.node_status")
 SCHEMA = "controldeck-node/1"      # node-agent と同じ。形の違い（フルか代理か）は node.kind と roles で分ける
 KIND_BY_ROLE = {"llm": "chat", "embedding": "embedding", "reranker": "rerank", "asr": "asr", "tts": "tts"}
 MB = 1024 * 1024
+ON_CALL_CAPABILITIES = {"resources.acquire", "files.export"}
 _SSH_SESSION = re.compile(r"sshd(-session)?: \S+@")        # つながっている間だけある、利用者ごとの sshd
 
 
@@ -93,7 +94,7 @@ def slots_section(items: list[dict]) -> dict:
 def in_use() -> list[str]:
     """この機械を止めると困る理由（空なら眠らせても電源を切ってもよい）。司令塔が止める前に読む（node_ops.idle_tick）。
     更新の再起動を待つ理由（auto_update.busy_reasons: 推論・Job・Add-on の GPU）に、電源を切ると消える物を足す: 端末の作業・Project Lab の実行・SSH・画面の前の人。
-    GPU を借りる Add-on は呼ばれたときだけ働くので数えない。借りない Add-on は常駐して働く物とみなし、有効な間は止めない。確かめられない物も理由にする。
+    頼まれて働く Add-on は数えない。ほかの Add-on は常駐して働く物とみなし、有効な間は止めない（_resident_addons）。確かめられない物も理由にする。
     ほかの機械へ渡るので、種類と件数だけにする（会話の書き出し・文書名・打ったコマンドは入れない）。止める Add-on を選べるよう、Add-on の名前だけは入れる。"""
     from app.maintenance.auto_update import busy_reasons
 
@@ -129,10 +130,11 @@ def _project_runs() -> list[str]:
 
 
 def _resident_addons() -> list[str]:
+    """呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。"""
     from app.addons import registry
 
     names = [str(a["name"]) for a in registry.list_addons()
-             if a["enabled"] and a.get("state") != "incompatible" and "resources.acquire" not in a.get("host_capabilities", [])]
+             if a["enabled"] and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
     return [f"常駐の Add-on: {'・'.join(names[:4])}"] if names else []
 
 
