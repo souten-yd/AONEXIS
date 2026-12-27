@@ -780,6 +780,43 @@ def _require_host(feature_id: str) -> None:
         raise FeatureError(f"{FEATURES[feature_id]['name']}: {note}")
 
 
+def _outside_addon(feature_id: str) -> str:
+    """この画面の外で動かし、登録だけしてある Add-on の id。無ければ空。
+
+    自前の常駐を拡張機能として登録した Add-on は、ここの置き場（current）を持たない。未導入と数えると
+    「導入」が出て、押せば別の版が同じ口へ重なって入る。current があれば（壊れていても）ここで導入した物なので、
+    再導入で直せるように外とは数えない。"""
+    from app.addons import registry as addon_registry
+
+    spec = FEATURES[feature_id]
+    if spec["kind"] != "release-bundle" or (_features_root() / feature_id / "current").is_symlink():
+        return ""
+    addon_id = str(spec["addon_id"])
+    return addon_id if addon_id in addon_registry.installed_ids() else ""
+
+
+def _refuse_outside(feature_id: str) -> None:
+    """外で動かしている物は、ここから導入・切り替え・削除しない（登録の版や権限を黙って書き換えない）。"""
+    if _outside_addon(feature_id):
+        raise FeatureError(f"{FEATURES[feature_id]['name']}はこの画面の外で動かしています。"
+                           "切り替えと登録の解除は「機能と拡張」の「拡張機能」から行ってください")
+
+
+def _outside_status(addon_id: str) -> tuple[str, bool, str, bool]:
+    """外で動かしている Add-on の（版・動いているか・理由・有効か）。登録の記録と直近の観測だけを読む。"""
+    from app.addons import registry as addon_registry
+
+    try:
+        found = addon_registry.status(addon_id)
+    except addon_registry.AddonRegistryError as exc:
+        return "", False, str(exc), False
+    health = found.get("health") or {}
+    # 起動の直後はまだ観測が無い。壊れているとは言わない
+    broken = health.get("status") == "unavailable"
+    error = str(health.get("message") or "サービスに接続できません") if broken else ""
+    return str(found.get("version", "")), not broken, error, bool(found["enabled"])
+
+
 def _status(feature_id: str) -> dict:
     spec = FEATURES[_known(feature_id)]
     if spec["kind"] == "cpu-llm":
@@ -806,6 +843,7 @@ def _status(feature_id: str) -> dict:
     healthy = False
     error = ""
     release_enabled: bool | None = None
+    outside = _outside_addon(feature_id)
     if spec["kind"] == "release-bundle":
         from app.features import release_bundle
         from app.addons import registry as addon_registry
@@ -821,6 +859,9 @@ def _status(feature_id: str) -> dict:
                 release_enabled = bool(addon_registry.status(str(spec["addon_id"]))["enabled"])
             except addon_registry.AddonRegistryError:
                 release_enabled = False
+        elif outside:
+            installed = True
+            version, healthy, error, release_enabled = _outside_status(outside)
     elif spec["kind"] in NPM_MODULE_KINDS and binary is not None:
         try:
             meta = json.loads(binary.read_text(encoding="utf-8"))
@@ -903,6 +944,7 @@ def _status(feature_id: str) -> dict:
         "error": error,
         "executable": str(binary) if binary else "",
         "pinned": str(spec.get("pinned", "")),       # 固定している版。空なら固定していない
+        **({"outside": outside} if outside else {}),  # この画面の外で動かしている Add-on の id
         **({"model_tiers": _imagegen_tiers()} if spec.get("models") else {}),
         **({"rustxng": _rustxng_settings()} if feature_id == "rustxng" else {}),
     }
@@ -1048,6 +1090,7 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
             build_tools: str | None = None) -> dict:
     name = FEATURES[_known(feature_id)]["name"]
     _require_host(feature_id)
+    _refuse_outside(feature_id)
     if FEATURES[feature_id]["kind"] == "android-sdk":
         from app.features import android_sdk
 
@@ -1277,6 +1320,7 @@ def enable(feature_id: str) -> dict:
     current = status(feature_id)
     if note := host_support.unsupported(feature_id):
         raise FeatureError(f"{FEATURES[feature_id]['name']}: {note}")
+    _refuse_outside(feature_id)
     if FEATURES[feature_id]["kind"] == "box-playwright":
         return _set_box_playwright(True)
     if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk", "lean-toolchain"):
@@ -1409,7 +1453,7 @@ def restore_enabled_services() -> None:
 
 
 def disable(feature_id: str) -> dict:
-    _known(feature_id)
+    _refuse_outside(_known(feature_id))
     if FEATURES[feature_id]["kind"] == "box-playwright":
         return _set_box_playwright(False)
     if FEATURES[feature_id]["kind"] in ("gpu-runtime", "speech-engine", "cpu-llm", "android-sdk", "lean-toolchain"):

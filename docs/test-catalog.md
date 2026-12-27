@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 553 ファイル、6664 テスト（目的の未記入 7 ファイル）
-- E2E: 247 spec、689 テスト
+- backend: 554 ファイル、6671 テスト（目的の未記入 7 ファイル）
+- E2E: 248 spec、691 テスト
 
 ## backend（backend/tests）
 
@@ -6034,6 +6034,18 @@
 - `test_notes_cannot_say_no_change_when_there_is_one`
 - `test_no_two_files_differ_only_in_letter_case` — 大文字小文字だけが違う名前を作らない。macOS の標準のディスクは区別せず、RuntimeSettings.tsx と runtimeSettings.ts の
 
+### backend/tests/test_outside_addon_feature.py
+
+目的: 目的: この画面の外で動かし、登録だけしてある Add-on を「未導入」と見せず、「導入」で別の版を重ねないこと。 評価: 登録があり current が無いと、導入済み・管理外・登録の版と有効の状態で出る。観測がまだ無い間は壊れたと言わず、つながらないときは理由が出る。導入・有効化・無効化・削除・更新は断られ、取得も登録の変更も起きない。ここで導入した物（壊れた current も含む）と、登録の無い物は今までどおり。 対象: feature:features-registry, file:backend/app/features/registry.py, api:GET /api/v1/features 根拠: 2026-12-27 利用者「Linuxで導入されているはずなのに、ボタン出てるよ」
+
+- `test_a_registered_service_counts_as_installed`
+- `test_a_service_that_answers_is_not_broken`
+- `test_a_silent_service_says_why`
+- `test_a_switched_off_one_stays_installed`
+- `test_nothing_is_changed_from_here`
+- `test_one_installed_here_can_still_be_repaired`
+- `test_an_unregistered_one_still_offers_install`
+
 ### backend/tests/test_parallel_slots.py
 
 目的: ローカル LLM の並列のスロット数から調査の同時実行数を決める部分のテスト（LLM・GPU・通信はすべてモック）。 目的: ランタイムの種類・設定の上書き・読めないときの安全側の値を固定し、調査で LLM を呼ぶ処理がスロット由来の本数を超えず、LLM を使わないページ読み取りはスロットに縛られないことを守る。 根拠: 2026-11-23 利用者「並列数が 5 並列なら、1 並列でメインの会話を継続して、あとの 4 並列で調査の要約など。並列数は事前に設定した ものを読み取って。並列 1 の場合は従来通り」。2026-11-15 の実測: Radiance・llama.cpp は並列で伸び、Strata は伸びず、Maya-S は並列で起動しない。
@@ -10047,6 +10059,13 @@
 
 - restored ${feature.id} settings and library (${width}px)
 
+### frontend/e2e/feature-outside.spec.ts
+
+目的: 目的: この画面の外で動かし、登録だけしてある Add-on に「導入」を出さず、管理する場所（拡張機能）へ案内する。 評価: 札が「利用中」になり、導入・無効化・アンインストールのボタンが無い。「拡張機能で管理」でその Add-on の面へ移る。 つながらないときは「要対応」と理由、無効のときは「切」が出る。320px と 1280px で画面幅に収まる。 一覧は見本の返事（本物の Add-on には触らない）。 対象: feature:addons, feature:features-registry, file:frontend/src/pages/Settings.tsx 根拠: 2026-12-27 利用者「導入されているはずなのに、ボタン出てるよ」。
+
+- オプション機能: 外で動かしている Add-on は導入済みに見える（${width}px）
+- オプション機能: 外で動かしている Add-on の不調と無効が分かる
+
 ### frontend/e2e/file-archive-preview.spec.ts
 
 目的: 目的: Files 画面で書庫の作成と、PDF・音声・動画のプレビューが、幅ごとの画面で安全に動く。 評価: zip・tar.gz の書庫を作る操作が API に届く。PDF はダイアログで表示され位置が収まる。音 声・動画のプレビューが開く。 対象: feature:files, api:POST /api/v1/files/archive
@@ -11365,7 +11384,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 800・試験 7353・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 419）
+- 試験ファイル 802・試験 7362・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 419）
 - 対象が消えた試験（統廃合の候補）: 216 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11589,7 +11608,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 29 | 22 |
+| `addons` | 30 | 23 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 2 |
@@ -11599,7 +11618,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 13 | 29 |
+| `features-registry` | 15 | 29 |
 | `files` | 5 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |

@@ -989,6 +989,7 @@ function useFeatureAttention(enabled: boolean): string[] {
 /** その機能の個別の設定が置いてある画面（札から 1 回で開く）。設定が札の中（詳細と操作）だけの機能は null。 */
 function featureSettingsLink(addon: AddonState): { label: string; to: string } | null {
   if (!addon.installed) return null;
+  if (addon.outside) return { label: "拡張機能で管理", to: `/settings?extension=${encodeURIComponent(addon.outside)}` };
   if (addon.id === "news-imagegen") return { label: "ニュースの設定", to: "/settings/news?tab=store" };
   if (addon.id === "news-cpu-llm") return { label: "AI の使い方", to: "/settings/aitasks" };
   if (["claude-code", "codex-cli", "gemini-cli"].includes(addon.id)) return { label: "AI チームの設定", to: "/settings/team" };
@@ -1010,6 +1011,8 @@ interface AddonState {
   error: string; executable: string; preview?: boolean;
   /** 依存する別アドオンのid。未導入なら導入ボタンを止めて順序を案内する。 */
   requires?: string; requires_installed?: boolean;
+  /** この画面の外で動かし、登録だけしてある Add-on の id。導入・切り替え・削除は「拡張機能」の面で行う。 */
+  outside?: string;
   /** 配布元リポジトリ。GPUランタイムだけ持つ。 */
   repo?: string;
   /** GPUランタイムの構成（バックエンド / ROCmトラック / ホスト環境との整合）。 */
@@ -1675,6 +1678,8 @@ function AddonsSection() {
   const hostNote = (addon: AddonState) => addon.host_note || (!addon.installed ? releases?.[addon.id]?.note : undefined);
   const statusLine = (addon: AddonState) =>
     addon.host_note && !addon.available ? addon.summary
+      : addon.outside && addon.error ? addon.error
+      : addon.outside && !addon.enabled ? "登録済み（無効）— 「拡張機能」で有効にできます"
       : addon.installed && addon.error ? `修復が必要: ${addon.error}`
       : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「OpenCode の設定」で開発ワークフローを確認）"
       : addon.enabled ? addon.summary
@@ -1685,6 +1690,8 @@ function AddonsSection() {
       : addon.kind === "pip" || addon.kind === "python-lib" ? "python3が見つかりません" : "npmが見つかりません。Node.jsの導入が必要です";
   /** その時に必要な操作だけを1つ前に出す。残りは「詳細」に入れる。 */
   const primary = (addon: AddonState) => {
+    // 外で動かしている物は、ここでは操作しない（右下の「拡張機能で管理」から）
+    if (addon.outside) return null;
     // 導入・更新できないものは理由だけを出す（入っている物の有効化は残す）
     if (hostNote(addon) && !(addon.available && addon.installed && addon.route_gated && !addon.enabled)) return null;
     if (addon.kind === "system-packages") {
@@ -1931,7 +1938,15 @@ function AddonsSection() {
                       <p className="mt-2 break-all rounded-lg bg-zinc-100 px-2 py-1.5 font-mono text-[11px] text-zinc-700 dark:bg-zinc-800 dark:text-zinc-300">{addon.install_command}</p>
                     )}
                     {addon.installed && addon.rustxng && <RustxngSettings value={addon.rustxng} />}
-                    {addon.installed && (
+                    {addon.outside && settingsLink && (
+                      <div className="mt-2 flex min-h-10 flex-wrap items-center justify-between gap-x-3 text-xs text-zinc-500" data-feature-outside={addon.outside}>
+                        この画面の外で動かしています
+                        <Link to={settingsLink.to} className="flex min-h-10 items-center gap-1 font-medium text-accent-600 hover:underline dark:text-accent-400">
+                          {settingsLink.label}<IconChevronRight className="shrink-0" />
+                        </Link>
+                      </div>
+                    )}
+                    {addon.installed && !addon.outside && (
                       <div className="relative">
                       {/* その機能の設定が別の画面にあるときの入口（PC は「詳細と操作」の行の右、携帯はその上の 1 行）。 */}
                       {settingsLink && (
