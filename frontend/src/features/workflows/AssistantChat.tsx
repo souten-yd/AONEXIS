@@ -14,10 +14,11 @@ import { Link, useNavigate } from "react-router-dom";
 import { api, wsUrl } from "../../api/client";
 import { useMeta } from "../../api/hooks";
 import { useAuth, useToasts } from "../../stores";
-import { IconChip, IconConversation, IconLock, IconLockOpen, IconMic, IconSparkle, IconSearch, IconSend, IconSpeaker, IconStop, IconTerminal } from "../../components/icons";
+import { IconChip, IconConversation, IconFolder, IconLock, IconLockOpen, IconMic, IconSparkle, IconSearch, IconSend, IconSpeaker, IconStop, IconTerminal } from "../../components/icons";
 import { IconCommander } from "../../navigation";
 import { SHELL_TOPBAR_CLASS, ShellMenuButton, useShell } from "../../layouts/shell";
 import { FilePicker } from "../../components/FilePicker";
+import { useMachineFile, type MachineFile } from "../desk/MachinePicker";
 import { detectAssistantMode, oldChoice, researchLevelOf, researchMode, resolveConversationPrefs, SEARCH_MODES, updateConversationPrefs, validChoice, wantsResearch, type AssistantMode as Mode, type AssistantModeChoice, type ConversationPrefs, type ResearchDepth } from "./assistantMode";
 import { useAssistantAsr } from "./useAssistantAsr";
 import { useAssistantTts } from "./useAssistantTts";
@@ -1000,11 +1001,11 @@ export default function AssistantChat() {
   // FileList は選択欄と連動していて、選択欄を空にすると中身も消える。呼ぶ側で File[] に写してから渡す。
   // 会話を作る間と、ファイルとファイルの間は、一覧にまだ「送信中」が無い。その間に送ると添付が抜けるので、始めから終わりまでを数える。
   const attachingRef = useRef(0);
-  const attachFiles = async (files: File[]) => {
+  const attachFiles = async (files: (File | MachineFile)[]) => {
     attachingRef.current += 1;
     try { await attachEach(files); } finally { attachingRef.current -= 1; }
   };
-  const attachEach = async (files: File[]) => {
+  const attachEach = async (files: (File | MachineFile)[]) => {
     if (privacyPending || lockBusy || files.length === 0) return;
     let cid: string;
     try {
@@ -1028,17 +1029,19 @@ export default function AssistantChat() {
       }
       // 貼り付けた画像は名前が「image.png」だけになりがち。時刻で見分けられるようにする。
       const name = isImage && /^image\.\w+$/.test(file.name) ? `貼り付け ${new Date().toLocaleTimeString()}.${file.name.split(".").pop()}` : file.name;
-      const preview = isImage ? URL.createObjectURL(file) : undefined;
-      setAttachments((prev) => [...prev, { id: tempId, name, kind: isImage ? "image" : isArchive ? "archive" : "document", status: "uploading", preview, progress: 0, size: file.size }]);
+      const preview = isImage && file instanceof File ? URL.createObjectURL(file) : undefined;
+      setAttachments((prev) => [...prev, { id: tempId, name, kind: isImage ? "image" : isArchive ? "archive" : "document", status: "uploading", preview, progress: file instanceof File ? 0 : 1, size: file.size }]);
       try {
         const form = new FormData();
-        form.append("file", file, name);
-        const response = await uploadWithProgress(`/api/v1/chat/conversations/${cid}/attachments`, form, (ratio) => {
+        if (file instanceof File) form.append("file", file, name);
+        const response = !(file instanceof File)
+          ? { ok: true, status: 201, body: await api(`/chat/conversations/${cid}/attachments/from-machine`, { method: "POST", json: { machine: file.machine, path: file.path } }) }
+          : await uploadWithProgress(`/api/v1/chat/conversations/${cid}/attachments`, form, (ratio) => {
           setAttachments((prev) => prev.map((a) => (a.id === tempId ? { ...a, progress: ratio } : a)));
         });
         if (!response.ok) throw new Error((response.body as { detail?: string } | null)?.detail ?? `アップロード失敗 (${response.status})`);
         const data = response.body as { kind: "image" | "document" | "archive"; id: string; name: string; chunks?: number; files?: number; note?: string };
-        setAttachments((prev) => prev.map((a) => (a.id === tempId ? { id: data.id, name: data.name, kind: data.kind, status: "ready", preview: a.preview, files: data.files } : a)));
+        setAttachments((prev) => prev.map((a) => (a.id === tempId ? { id: data.id, name: data.name, kind: data.kind, status: "ready", preview: a.preview ?? (data.kind === "image" ? attachmentUrl(cid, data.id) : undefined), files: data.files } : a)));
         if (data.kind === "document") show(data.note || `「${data.name}」を会話の資料として登録しました（${data.chunks ?? 0}チャンク）`);
         if (data.kind === "archive") {
           // 圧縮ファイルは OpenCode がプロジェクトへ展開して使う（2026-11-18 利用者の依頼）
@@ -1054,6 +1057,8 @@ export default function AssistantChat() {
       }
     }
   };
+
+  const machineFile = useMachineFile((file) => void attachFiles([file]));
 
   // ---- 会話の分岐・編集・削除 ----
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -2055,6 +2060,7 @@ export default function AssistantChat() {
       },
     });
   }
+  if (machineFile.label) plusActions.push({ id: "machine-file", icon: <IconFolder />, label: machineFile.label, hint: "この機械へ写してから添付します", disabled: busy, onSelect: machineFile.open });
   // ＋の Nexarch（AI チームに任せる）のトグル（CT1・2026-11-29 利用者「＋の中に Nexarch のボタンをトグルのアイコンボタン
   // として、AI チームの入口に」）。入れると OpenCode のモードにし、この会話の依頼は AI チームへの依頼書の下書きになる。
   const plusToggles: PlusToggle[] = canTeam ? [{
@@ -2759,6 +2765,7 @@ export default function AssistantChat() {
                 usb={projectUsb.control}
               />
               {projectUsb.sheet}
+              {machineFile.sheet}
               <div className="flex min-w-0 flex-1 items-center gap-1 overflow-hidden">
                 {modeChoice === "auto" ? (
                   <span data-mode-detected aria-live="polite" className="min-w-0 truncate px-1 text-xs text-zinc-500 dark:text-zinc-400">

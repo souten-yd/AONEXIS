@@ -20,11 +20,14 @@ import anyio
 import httpx
 from fastapi import APIRouter, Depends, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from pydantic import BaseModel, Field
+from sqlalchemy.orm import Session
 from starlette.types import Receive, Scope, Send
 
-from app.addons import desk, remote
+from app.addons import desk, desk_copy, remote
 from app.addons.remote import RemoteError
-from app.database import SessionLocal
+from app.audit import service as audit
+from app.database import SessionLocal, get_db
 from app.models import User
 from app.models_mgmt import node_status, nodes
 from app.security.deps import authenticate_websocket, require_permission
@@ -95,27 +98,31 @@ def _version() -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- 使える機械
+async def _trouble(node: dict) -> RemoteError | None:
+    """いま使えない理由。使えるなら None。"""
+    if error := await asyncio.to_thread(_away, node):
+        return error
+    try:
+        async with asyncio.timeout(ASK_S), remote.Link(node) as link:
+            row = await asyncio.to_thread(remote.note, node, await link.call("GET", "/borrowers/me"))
+    except TimeoutError:
+        return RemoteError("machine_unreachable", f"{node['name']} の答えが遅すぎます", 503)
+    except RemoteError as exc:
+        return await _said(node, exc)
+    if row.get("state") != "approved":
+        return await _said(node, remote.not_allowed(node, row))
+    if (row.get("lender") or {}).get("version") != node_status.lender_name()["version"]:
+        return RemoteError("desk_version", f"{node['name']} と版が違います。両方が自動で更新されるまで待ってください", 409)
+    if not row["allows"].get("desk"):
+        return RemoteError("desk_not_allowed", f"{node['name']} の画面で、ファイル・プロジェクト・会話を使う許可をしてください", 403)
+    return None
+
+
 async def _look(node: dict) -> dict[str, Any] | None:
     """画面に並べる 1 台。頼んだことの無い機械は出さない。"""
-    row = await asyncio.to_thread(remote.permission, node)
-    if not row:
+    if not await asyncio.to_thread(remote.permission, node):
         return None
-    error = await asyncio.to_thread(_away, node)
-    if error is None:
-        try:
-            async with asyncio.timeout(ASK_S), remote.Link(node) as link:
-                row = await asyncio.to_thread(remote.note, node, await link.call("GET", "/borrowers/me"))
-        except TimeoutError:
-            error = RemoteError("machine_unreachable", f"{node['name']} の答えが遅すぎます", 503)
-        except RemoteError as exc:
-            error = await _said(node, exc)
-        else:
-            if row.get("state") != "approved":
-                error = await _said(node, remote.not_allowed(node, row))
-            elif (row.get("lender") or {}).get("version") != node_status.lender_name()["version"]:
-                error = RemoteError("desk_version", f"{node['name']} と版が違います。両方が自動で更新されるまで待ってください", 409)
-            elif not row["allows"].get("desk"):
-                error = RemoteError("desk_not_allowed", f"{node['name']} の画面で、ファイル・プロジェクト・会話を使う許可をしてください", 403)
+    error = await _trouble(node)
     state = {"machine_asleep": "asleep", "desk_not_allowed": "not_allowed", "desk_version": "old_version"}.get(error.code, "unreachable") if error else "ready"
     return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or "")}
 
@@ -276,7 +283,33 @@ async def machines(user: Manager) -> list[dict[str, Any]]:
     return [row for row in await asyncio.gather(*map(_look, rows)) if row]
 
 
-# 機械の間の写し（POST /at/transfers）は、下の {machine} の口より前に足す
+class Place(BaseModel):
+    machine: str = Field(max_length=64)                    # ノードの id。手元は local
+    path: str = Field(min_length=1, max_length=4096)
+
+
+class TransferBody(BaseModel):
+    source: Place = Field(alias="from")
+    to: Place                                              # path は入れ先のフォルダ
+
+
+@router.post("/transfers", status_code=202)                # 下の {machine} の口より前に置く
+async def start_transfer(body: TransferBody, request: Request, user: Manager, db: Annotated[Session, Depends(get_db)]) -> dict[str, Any]:
+    """機械の間の写しを始める。進み具合・取り消しは Job。"""
+    ends = {"from": body.source.model_dump(), "to": body.to.model_dump()}
+    machine = body.source.machine if body.to.machine == desk_copy.HERE else body.to.machine
+
+    async def note(result: str, **more: str) -> None:
+        await asyncio.to_thread(audit.record, db, "files.machine_copy", user=user, resource_type="inference_node", resource_id=machine, result=result,
+                                request=request, metadata={**ends, **more})
+
+    try:
+        job = await desk_copy.start((body.source.machine, body.source.path), (body.to.machine, body.to.path), user.id)
+    except (RemoteError, OSError) as exc:
+        await note("failure", result_code=getattr(exc, "code", "path_refused"))
+        raise desk_copy.refusal(exc) from exc
+    await note("success", job_id=job.id)
+    return job.to_dict()
 
 
 async def _answer(machine: str, path: str, request: Request) -> Response:

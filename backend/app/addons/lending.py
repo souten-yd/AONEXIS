@@ -595,6 +595,17 @@ def ready_uploads(borrower_id: str, uploads: dict[str, str]) -> dict[str, tuple[
     return ready
 
 
+def drop_uploads(borrower_id: str, name: str) -> list[str]:
+    """name で始まる名前の預かりを捨てる（使い終わった・送るのをやめた）。答えは、捨てた id。"""
+    mine = [meta for meta in _upload_metas(borrower_id) if meta["name"].startswith(name)]
+    for meta in mine:
+        with _LOCK:
+            lock = _upload_locks.setdefault(meta["id"], threading.Lock())
+        with lock:                               # 届いた続きを書いている最中なら、書き終わってから（後から記録だけが戻らないように）
+            _drop_upload(meta)
+    return [meta["id"] for meta in mine]
+
+
 # ---------------------------------------------------------------- 貸し出しの記録
 def _records() -> dict[str, dict[str, Any]]:
     """貸し出しの記録（_LOCK の中で使う）。最初の 1 回だけディスクから読む。"""

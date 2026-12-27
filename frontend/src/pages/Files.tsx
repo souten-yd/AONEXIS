@@ -10,6 +10,7 @@ import { PageHeader } from "../components/PageHeader";
 import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
 import { UrlSaveDialog, UrlSaveList } from "../features/files/UrlSaves";
 import { InboxBar } from "../features/files/Inbox";
+import { MachineCopies, useMachineCopy } from "../features/desk/MachineCopy";
 
 import { ARCHIVE_EXT, FilePreview, TEXT_EXT, isPreviewable, type Entry, type Preset } from "../features/files/fileView";
 import { usePc } from "../features/lux/pc";
@@ -218,6 +219,7 @@ export default function FilesPage() {
     );
   }
 
+  const copy = useMachineCopy();
   const entryItems = (e: Entry) => [
                     ...(!e.is_dir
                       ? [{ label: "Download", onSelect: () => window.open(`/api/v1/files/download?path=${encodeURIComponent(e.path)}`, "_blank") }]
@@ -239,6 +241,7 @@ export default function FilesPage() {
                           { label: "Move", onSelect: () => setDialog({ kind: "move", entry: e }) },
                         ]
                       : []),
+                    ...copy.items(e),
                     { label: "Info", onSelect: () => setDetail(e) },
                     ...(can("files.delete")
                       ? [{ label: "Move to Trash", onSelect: async () => {
@@ -287,8 +290,10 @@ export default function FilesPage() {
   const arrivals = (<>
       <InboxBar onOpen={() => setInbox("1")} />
       {can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
+      <MachineCopies onDone={() => qc.invalidateQueries({ queryKey: ["files"] })} />
   </>);
   const dialogs = (<>
+      {copy.sheet}
       {inbox && (
         <Suspense fallback={null}>
           <InboxSheet settings={inbox === "settings"} onTab={(settings) => setInbox(settings ? "settings" : "1")} onClose={() => setInbox(null)}

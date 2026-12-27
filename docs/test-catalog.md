@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7147 テスト（目的の未記入 7 ファイル）
-- E2E: 258 spec、729 テスト
+- backend: 586 ファイル、7191 テスト（目的の未記入 7 ファイル）
+- E2E: 259 spec、734 テスト
 
 ## backend（backend/tests）
 
@@ -2395,6 +2395,30 @@
 - `test_a_running_apps_socket_opens_with_the_given_key` — 開発サーバーの書き換えの知らせ（HMR）と live.js の口も、鍵だけで相手までつながる。
 - `test_changes_are_written_with_the_borrowers_name` — 変更は、借り手の名前つきで相手の監査に残る。読むだけの物と、上げる途中の 1 回ずつは残さない。
 
+### backend/tests/test_desk_copy.py
+
+目的: 目的: ほかの機械との間のファイルとフォルダの写し（docs/one-desk.md「機械の間の写し」）が、許可した相手とだけ、置き場の決まりの中で動き、 切れても続きから届き、やめたら・失敗したら途中の物を残さないこと。 評価: 手元の側と相手の側の、本物の両方を 1 つの本体で動かす。間に置いた中継（127.0.0.1 の HTTP）で、切る・壊す・止める・寝かせる。 Job の結果・置かれた物・監査・下の名前の残り・預かりの残りを見る。 対象: feature:one-desk, feature:addons, feature:files, file:backend/app/addons/desk_copy.py, file:backend/app/addons/desk_tree.py, file:backend/app/addons/at.py, file:backend/app/addons/lending.py, api:POST /api/v1/at/transfers, api:GET /api/v1/llm/v1/lend/desk/tree, api:POST /api/v1/llm/v1/lend/desk/tree, api:DELETE /api/v1/llm/v1/lend/desk/tree, api:GET /api/v1/llm/v1/lend/desk/look, file:backend/app/workflows/chat_attachments.py, api:POST /api/v1/chat/conversations/{conv_id}/attachments/from-machine 根拠: 2026-12-28 利用者「推論PCで開発して、データを推論PCから読み出したり、推論PCのプロジェクトを読み出したり保存したり、シームレスに」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_addon_lending の預かりは Add-on に渡す資料、test_files_tree は tar の部品だけ）。
+
+- `test_a_folder_goes_both_ways_and_the_source_stays` — 相手 → 手元 → 相手。同じ名前には番号が付き、元は残り、だれが何を写したかが両方の監査に残る。
+- `test_one_file_and_what_was_left_out`
+- `test_a_cut_line_continues_from_where_it_was` — 途中で切れても、届いた区切りから続け、終わりまで届く。送る側は、返事だけが失われても二重に広げない。
+- `test_damaged_content_is_never_put_in_place`
+- `test_a_line_that_stays_cut_fails_and_leaves_nothing`
+- `test_a_source_that_changes_after_a_cut_is_not_mixed` — 切れた後に元が変わっていたら、前半と後半をつながずに、理由を出して失敗する。
+- `test_canceling_stops_both_sides_and_cleans_up` — 受け取りの途中・送っている途中・相手が広げている途中のどこでやめても、どちらの機械にも途中の物が残らない。
+- `test_dropping_waits_for_a_piece_that_is_being_written` — 書いている最中に捨てると、書き終わりの記録だけが後から戻った（2026-12-28、2 台の確かめで 800 MB の取り消しの後に見つけた）。
+- `test_without_the_permission_nothing_is_read_or_written` — ファイルを使う許可は、ほかの許可とは別。無ければ相手の口が断り、手元も始める前に理由を出す。
+- `test_revoking_cuts_a_copy_that_is_under_way`
+- `test_revoking_while_sending_stops_at_once_and_leaves_nothing` — 送っている途中で許可が切れたら、終わりまで送り続けず（2 台の確かめで 800 MB を送り切っていた）、理由を出して止まり、相手に送りかけを残さない。
+- `test_the_flow_keeps_the_other_machine_awake_and_is_cut_when_revoked` — 流している間は、相手を眠らせない理由に出る。許可を取り消すと、次の頼みを待たずに、いま開いている流れが切れる。
+- `test_only_an_administrator_can_start_a_copy`
+- `test_what_cannot_work_is_refused_before_it_starts` — 寝ている・版が違う・場所が違うは、Job を作らずに理由を返す。寝ている機械は起こさない（fixture が、起こせば失敗にする）。
+- `test_the_other_side_keeps_its_own_file_rules` — 相手の置き場の外・見せない場所は、相手が断る。手元の Job は、その理由で失敗する。
+- `test_no_room_on_the_receiving_side`
+- `test_a_restart_resumes_the_copy_and_leftovers_are_swept` — 手元が落ちた後は、同じ引数で始め直せる。相手が落ちて残った広げかけは、掃除が消す。
+- `test_the_copy_is_known_to_the_app_when_it_starts` — 起動しただけで、続きから始められる Job に登録されている（使うときまで読み込まないと、再起動の後に続かない。2026-12-28、2 台の確かめで見つけた）。
+- `test_a_file_on_the_other_machine_can_be_attached_to_a_chat` — 目的: 会話の添付に、相手のファイルを選べる。手元へ写してから、ふつうの添付と同じ決まり（種類・大きさ）で扱い、途中の物は残さない。
+
 ### backend/tests/test_dev_check.py
 
 目的: 開発の関門 `./deck.sh dev-check`（app.maintenance.dev_check）の各検査。 目的: 検査ごとに「見つけるべきものを見つけ、問題の無い差分は通す」ことを確かめる（判定は文字列・辞書だけで決まる関数なので git・pytest・npm を呼ばずに確かめられる）。最後に、小さな git リポジトリで差分の収集と終了の判定を通しで確かめる。 根拠: 開発の作業場 1 段目（2026-11-21）。箱の OpenCode（ローカル LLM・GLM）が Opus の監査に頼らず開発するために、Opus の監査で 見つかった機械的な問題（目録の説明の消失・依存や venv の取得・状態記録の未更新・作者の不定）を、完了の前に自分で検出させる。 秘密や shell=True の見本は、この検査自身に引っかからないよう実行時に組み立てる。
@@ -3147,6 +3171,30 @@
 - `test_every_place_trusted_for_gh_cannot_be_written` — git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。
 - `test_an_archive_cannot_make_a_denied_place` — まだ無い拒否の場所を、書庫の展開で作れない。
 - `test_the_home_folder_is_never_the_install_folder` — ホームの直下の仮想環境と、利用者自身の env.sh があっても、ホームを本体の導入先とみなさない。
+
+### backend/tests/test_files_tree.py
+
+目的: 目的: ファイルかフォルダ 1 つを丸ごと渡す・受け取る部品（files/tree.py）が、同じ中身を届け、見せない場所・リンク・外を指す道を通さず、 途中で切れた物を本当の名前で置かないこと。 評価: 本物のフォルダを Pack で読み、receive で置いて、中身・日時・実行の印を見くらべる。届く側の試験は、tarfile で作った偽の中身を渡す。 どの断りでも、入れ先に下の名前の物が残っていないことを見る。 対象: feature:files, file:backend/app/files/tree.py, file:backend/app/web_collector/save.py 根拠: 2026-12-28 利用者「推論PCのデータを読み出し・保存し、シームレスにつながっているように」。約束は docs/one-desk.md「機械の間の写し」。
+
+- `test_a_folder_arrives_as_it_was` — 中身・日時・実行の印・空のフォルダが、そのまま届く。元は残る。
+- `test_it_reads_the_same_from_any_position` — どこから・どの長さで読んでも同じ続きになる（切れても続きから送れる）。ふつうの tar としても読める。
+- `test_the_same_name_gets_a_number_instead_of_overwriting`
+- `test_links_and_special_files_are_left_out_and_reported`
+- `test_unreadable_files_are_reported_not_silently_lost`
+- `test_hidden_places_are_neither_sent_nor_written` — Files が断る場所は、名指しでも、中に含むフォルダでも渡さない。書けない名前では置かない。
+- `test_the_knowledge_store_is_never_copied` — ナレッジ（守る資料）の置き場は、data の外へ移してあっても渡さず、入れ先にもしない。探すときも見ない。
+- `test_paths_that_leave_the_box_and_links_are_refused`
+- `test_the_name_in_the_card_is_only_a_name`
+- `test_a_cut_or_padded_stream_never_gets_the_real_name`
+- `test_a_header_that_lies_about_its_length_does_not_fill_the_memory`
+- `test_size_count_and_free_space_are_checked_before_writing`
+- `test_one_file_only_for_an_attachment`
+- `test_a_file_that_changed_while_reading_stops_the_copy`
+- `test_closing_while_another_thread_reads_neither_waits_nor_leaks` — やめたとき、読んでいる途中の fd を横から閉じない（番号が使い回され、別のファイルを閉じ得る）。待たずに戻り、読み終えた所で閉じる。
+- `test_names_that_become_the_same_here_are_reported` — Linux では別の名前の物（大文字と小文字・濁点の書き方）が、区別しない機械では重なる。先の物を残し、後の物は飛ばしたと残す。
+- `test_a_name_this_machine_cannot_hold_is_skipped`
+- `test_the_mac_sends_names_as_they_are_typed`
+- `test_find_looks_in_names_and_text_and_stops`
 
 ### backend/tests/test_flow_app.py
 
@@ -4603,6 +4651,17 @@
 - `test_dev_ports_never_include_a_port_aonexis_uses` — 目的: 利用者が AONEXIS に決めた番号が、箱へ割り当てる範囲（20000 番台）にあっても、箱へ渡さない。持ち主の無くなった組は戻る。
 - `test_a_box_without_internet_receives_no_udp` — 目的: 外へ出ない箱は、番号を選んでも・替え続けても、UDP を受け取れない。TCP の開発サーバーへは箱の中からつながる。
 - `test_a_pod_made_before_the_update_still_takes_boxes` — 更新の前に作った pod の状態には listen が無い。箱を足しても落ちない。
+
+### backend/tests/test_machine_tools.py
+
+目的: 目的: 会話の道具 machine_files が、許可のある機械のファイルだけを、見る・読む・探す・今のプロジェクトへ写すこと。使えない人には道具ごと出ないこと。 評価: 本物の相手の口（test_desk_copy の 2 台の役）へ頼み、答え・監査・道具の一覧を見る。 対象: feature:one-desk, feature:addons, file:backend/app/addons/machine_tools.py, file:backend/app/addons/agent_mcp.py, file:backend/app/files/tree.py, api:GET /api/v1/llm/v1/lend/desk/look 根拠: docs/one-desk.md「エージェントの道具 machine_files。手元の会話・ワークフロー・コードの作業から、相手のデータを読む。読むだけで、書く道具は作らない」。
+
+- `test_the_tool_appears_only_when_a_machine_can_be_used` — 目的: 使える機械が無い・管理者でない・Nexarch の担い手には、一覧にも出ず、呼んでも断る（出す文脈を増やさない）。
+- `test_list_read_and_search`
+- `test_long_lines_and_old_japanese_files_are_readable` — 目的: 改行の無い長い物も、字の途中で壊れずに続きが読め、Shift_JIS の CSV も読めて探せる。
+- `test_places_that_are_hidden_there_stay_hidden`
+- `test_copy_goes_into_the_project_and_nowhere_else`
+- `test_wrong_arguments_and_a_sleeping_machine`
 
 ### backend/tests/test_macos_ai.py
 
@@ -10657,6 +10716,16 @@
 
 - picks the reading voice per companion device without overflow
 
+### frontend/e2e/desk-copy.spec.ts
+
+目的: 目的: 使える機械があるときだけ、Files の行のメニューと Project Lab の情報の面に「推論 PC へ写す」、会話の＋に「推論 PC のファイル」が出ること。 入れ先・ファイルを相手の一覧から選べ、頼みがその機械・その道で送られ、進み・結果・写さなかった物・断りの文が読めて、中止できること。 寝ている機械は、理由と「起こして開く」が出て、勝手に起こさず、起きたら一覧が開くこと。320px と 1280px・明暗で、はみ出さないこと。 根拠: docs/one-desk.md「機械の間の写し」「機械が 1 台だけのときは、何も増やさない」。2026-12-28 利用者「推論PCのデータを読み出したり…シームレスで」。 対象: feature:one-desk, feature:files, route:/files, route:/project-lab, route:/assistant, api:POST /api/v1/at/transfers, api:POST /api/v1/chat/conversations/{conv_id}/attachments/from-machine 評価: 相手の機械と Job は page.route で模擬する（写しと添付の本物は backend/tests/test_desk_copy.py）。
+
+- Files の行から、ほかの機械のフォルダを選んで写す（${width}px）
+- 使える機械が無ければ、何も増やさない。断りは文で読める
+- 寝ている機械は、押したときだけ起こす。2 台あれば選べる
+- Project Lab の情報の面から、プロジェクトを写す（${width}px）
+- 会話の＋から、ほかの機械のファイルを添える（${width}px）
+
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
 目的: 目的: 設定 → AI の使い方 → 開発（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
@@ -12093,8 +12162,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7876・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 353 件
+- 試験ファイル 845・試験 7925・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 356 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12430,6 +12499,9 @@
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/project-lab`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12454,36 +12526,36 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 32 |
+| `addons` | 37 | 32 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 62 |
+| `assistant` | 7 | 63 |
 | `auth-access` | 16 | 72 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 32 |
-| `files` | 6 | 7 |
+| `files` | 9 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 29 | 74 |
+| `knowledge` | 29 | 75 |
 | `llm-gateway` | 7 | 13 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 144 |
+| `models` | 22 | 145 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
-| `one-desk` | 1 | 0 |
+| `one-desk` | 4 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 7 | 24 |
+| `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 122 |
+| `self-update` | 7 | 123 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

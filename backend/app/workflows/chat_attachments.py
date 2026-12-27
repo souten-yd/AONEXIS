@@ -8,14 +8,20 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import mimetypes
 import re
+import shutil
+import tempfile
 import uuid
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
+from starlette.datastructures import Headers
 
+from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import Conversation, User
 from app.security.deps import require_permission
@@ -134,8 +140,6 @@ def _attachment_dir(conv_id: str):
 
 def _remove_attachments(conv_id: str) -> None:
     """会話を消したら、添付した画像も消す（残すと会話が無いのにディスクに残り続ける）。"""
-    import shutil
-
     try:
         root = _attachment_root(conv_id)
     except HTTPException:
@@ -348,6 +352,12 @@ def _remove_document(conv_id: str, doc_id: str) -> None:
             rag.delete_document(collection, item["id"])
 
 
+def _own_conversation(conv_id: str, user: User, db: Session) -> None:
+    conv = db.get(Conversation, conv_id)
+    if conv is None or (conv.owner_user_id is not None and conv.owner_user_id != user.id):
+        raise HTTPException(status_code=404, detail="会話が見つかりません")
+
+
 @router.post("/conversations/{conv_id}/attachments", status_code=201)
 async def upload_attachment(
     conv_id: str,
@@ -356,9 +366,7 @@ async def upload_attachment(
     db: Session = Depends(get_db),
 ):
     """📎添付: 画像は保存してVLM入力に、コード/文書/PDFは会話コレクションへRAG登録する。"""
-    conv = db.get(Conversation, conv_id)
-    if conv is None or (conv.owner_user_id is not None and conv.owner_user_id != user.id):
-        raise HTTPException(status_code=404, detail="会話が見つかりません")
+    _own_conversation(conv_id, user, db)
     from app.workflows import archive_import
 
     if archive_import.suffix_of(file.filename or ""):
@@ -383,15 +391,46 @@ async def upload_attachment(
     return await _save_text(conv_id, name, data)
 
 
+class MachineFile(BaseModel):
+    machine: str = Field(max_length=64)
+    path: str = Field(min_length=1, max_length=4096)
+
+
+@router.post("/conversations/{conv_id}/attachments/from-machine", status_code=201)
+async def attach_from_machine(conv_id: str, body: MachineFile, request: Request, _run: User = Depends(require_permission("workflows.run")),
+                              user: User = Depends(require_permission("settings.manage")), db: Session = Depends(get_db)):
+    """ほかの機械のファイルを手元へ写してから、上の添付と同じに扱う。"""
+    from app.addons import desk_copy
+    from app.addons.remote import RemoteError
+    from app.config import data_dir
+    from app.workflows import archive_import
+
+    _own_conversation(conv_id, user, db)
+    limit = archive_import.MAX_ARCHIVE_BYTES if archive_import.suffix_of(body.path) else MAX_ATTACHMENT_BYTES
+    base = data_dir() / "tmp"
+    base.mkdir(parents=True, exist_ok=True)
+    box, result = Path(tempfile.mkdtemp(prefix="attach-", dir=base)), "failure"
+    try:
+        file, name = await desk_copy.take_file(body.machine, body.path, box, limit)
+        with file.open("rb") as opened:
+            kept = await upload_attachment(conv_id, UploadFile(opened, filename=name, headers=Headers({"content-type": mimetypes.guess_type(name)[0] or ""})), user, db)
+        result = "success"
+        return kept
+    except (RemoteError, OSError) as exc:
+        raise desk_copy.refusal(exc) from exc
+    finally:
+        await asyncio.to_thread(shutil.rmtree, box, True)
+        await asyncio.to_thread(audit.record, db, "machine_files", user=user, resource_type="inference_node", resource_id=body.machine, result=result, request=request,
+                                metadata={"action": "attach", "path": body.path, "via": "chat"})
+
+
 @router.delete("/conversations/{conv_id}/attachments/{attachment_id}", status_code=204)
 async def delete_archive_attachment(
     conv_id: str, attachment_id: str,
     user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db),
 ):
     """送る前に取り消した圧縮ファイル・PDF を消す（画面の ×）。"""
-    conv = db.get(Conversation, conv_id)
-    if conv is None or (conv.owner_user_id is not None and conv.owner_user_id != user.id):
-        raise HTTPException(status_code=404, detail="会話が見つかりません")
+    _own_conversation(conv_id, user, db)
     if re.fullmatch(r"[0-9a-f]{16}", attachment_id):
         await asyncio.to_thread(_remove_document, conv_id, attachment_id)
         return

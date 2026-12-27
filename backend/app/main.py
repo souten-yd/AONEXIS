@@ -491,6 +491,7 @@ from app.addons.desk import CutShort, router as desk_router  # noqa: E402
 from app.addons.at import router as at_router  # noqa: E402
 from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
 from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
+from app.addons.desk_tree import router as desk_tree_router  # noqa: E402
 from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
 from app.placement.router import router as placement_router  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
@@ -585,6 +586,7 @@ app.include_router(lent_teams_router, prefix=API)
 app.include_router(lent_work_router, prefix=API)
 app.include_router(addon_inbox_router, prefix=API)
 app.include_router(addon_borrow_router, prefix=API)
+app.include_router(desk_tree_router, prefix=API)
 app.include_router(addon_lending_router, prefix=API)
 app.include_router(addon_lending_admin_router, prefix=API)
 app.include_router(link_router, prefix=API)
