@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 578 ファイル、7041 テスト（目的の未記入 7 ファイル）
+- backend: 578 ファイル、7042 テスト（目的の未記入 7 ファイル）
 - E2E: 256 spec、715 テスト
 
 ## backend（backend/tests）
@@ -4584,6 +4584,7 @@
 - `test_browser_is_found_outside_the_path`
 - `test_processes_are_found_by_their_arguments`
 - `test_extract_worker_starts_and_is_stopped_when_it_uses_too_much` — macOS は RLIMIT_AS を下げられず、子が 1 つも起動しなかった。上限を付けられない OS では親が見張る。
+- `test_deck_commands_use_the_installed_python` — 目的: `./deck.sh admin`・`passwd`・`knowledge` などが、macOS 付属の古い Python を見て止まらず、入れてある Python と設定で動くこと。
 
 ### backend/tests/test_macos_ops_tools.py
 
@@ -11938,7 +11939,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 834・試験 7756・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
+- 試験ファイル 834・試験 7757・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 340 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
