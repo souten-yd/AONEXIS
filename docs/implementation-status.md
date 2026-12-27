@@ -9,6 +9,7 @@
 - **使っていないとき**: `power.idle_action`（そのまま・眠らせる・電源を切る。既定はそのまま）。設定 → 推論の機械 → エキスパートで選ぶ。前の版の `can_suspend` も読み、戻しても効く。
 - **使われている間は止めない**: 後ろに AONEXIS がいる機械（代理の `upstream.mode=controldeck`）は、止める前に `GET /v1/node` の `in_use` を読む。推論・Job・GPU を借りている Add-on・常駐の Add-on・端末の作業・Project Lab の実行・SSH があれば待ち、理由を画面へ出す。答えが無い・古い版なら止めない。使っているかを知らせてこない機械（ゲーム PC）では、電源は自動で切らない（眠らせるのは今までどおり代理がゲーム中・配信中を断る）。
 - 代理（ControlDeckNode）の変更は要らない。
+- **[Mac] 本体のメモリ**（利用者「メモリもMACでOOMを起こさないために削減するが、応答性は犠牲にしない」）: 起動の環境に `MallocLargeCache=0` を足した。macOS の malloc は、使い終わった大きな領域を次のために抱える。実データの写しで読み取りの入口 167 個を 4 周し、操作の後 591 → 365 MB、最大 772 → 542 MB、応答の合計 4,680 → 4,665 ms、中央 3.0 → 2.9 ms。さらに切り詰める `MallocSpaceEfficient=1` は 25 MB しか減らず、応答の中央が 4.4 ms に延びるので採らない。
 - 試験: `test_node_wake.py`・`test_node_wake_homehub.py`・`test_node_ops.py`・`test_node_status.py`、画面は `settings-node-remote.spec.ts`。
 - 未確認: 実機を Wake-on-LAN で起こす・眠らせる・切るのは、まだ 1 度もしていない（BIOS と権限の設定が要る）。
 
