@@ -223,6 +223,9 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(auto_update_loop()))
         # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
         tasks.append(asyncio.create_task(feature_auto_update_loop()))
+        # 使っていないモデルを、決めた時間で手放す（設定 → モデル）。止めるのは、この本体が登録したモデルだけ。
+        tasks.append(asyncio.create_task(llama_idle_unload_loop()))
+        tasks.append(asyncio.create_task(large_model_lifecycle.idle_unload_loop()))
         if not machine_wide:       # 全部の復元は下で起こす。隔離したまま使い続ける本体では、導入済みの機能のサービスだけを起こし直す
             tasks.append(asyncio.create_task(asyncio.to_thread(restore_feature_services)))
     if machine_wide:
@@ -233,8 +236,6 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(asyncio.to_thread(server_mode_service.reconcile)),
             asyncio.create_task(maintenance_loop()),
             asyncio.create_task(alert_loop()),
-            asyncio.create_task(llama_idle_unload_loop()),
-            asyncio.create_task(large_model_lifecycle.idle_unload_loop()),
             asyncio.create_task(large_model_lifecycle.autostart()),
             asyncio.create_task(speech_auto_update_loop()),
             # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）。

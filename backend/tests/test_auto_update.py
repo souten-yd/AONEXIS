@@ -341,6 +341,12 @@ async def feature_loop():
 
 features.feature_auto_update_loop = feature_loop
 registry.restore_feature_services = lambda: print("RESTORE", flush=True)
+from app.models_mgmt import large_model_lifecycle, llama
+
+async def idle_loop():
+    print("IDLE", flush=True)
+
+llama.idle_unload_loop = large_model_lifecycle.idle_unload_loop = idle_loop
 from app.main import app
 
 async def main():
@@ -373,8 +379,8 @@ def test_the_startup_runs_the_loop_only_where_updates_are_allowed(tmp_path):
         for case, child in started.items():
             out, err = child.communicate(timeout=120)
             assert child.returncode == 0 and "DONE" in out, f"{case} {child.returncode} {out[-200:]!r} {err[-2000:]}"
-            # 本体の更新・オプション機能の更新・導入済みの機能の起こし直しは、同じ条件でそろって始まる
-            assert [word in out for word in ("LOOP", "FEATURES", "RESTORE")] == [cases[case]] * 3, (case, out)
+            # 本体の更新・オプション機能の更新・導入済みの機能の起こし直し・使っていないモデルの解放は、同じ条件でそろって始まる
+            assert [out.count(word) for word in ("LOOP", "FEATURES", "RESTORE", "IDLE")] == ([1, 1, 1, 2] if cases[case] else [0] * 4), (case, out)
     finally:
         for child in started.values():
             with contextlib.suppress(ProcessLookupError, PermissionError):      # 途中で止めたときも、起動の処理が始めた子を残さない

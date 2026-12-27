@@ -287,6 +287,13 @@ class HostPlatform:
         """起動の引数に text を含むプロセス。"""
         return [proc.pid for proc in processes("cmdline") if any(text in item for item in proc.info["cmdline"] or ())]
 
+    def client_pids(self, port: int) -> set[int | None]:
+        """この機械の中から port へ TCP でつないでいるプロセス。読めない相手は None。"""
+        import psutil
+
+        return {c.pid for c in psutil.net_connections(kind="tcp")
+                if c.status == psutil.CONN_ESTABLISHED and c.raddr and c.raddr.port == port}
+
     def rss(self, pid: int) -> int:
         """プロセスが使っている RAM（バイト）。読めなければ 0。"""
         import psutil

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6673 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6674 テスト（目的の未記入 7 ファイル）
 - E2E: 248 spec、691 テスト
 
 ## backend（backend/tests）
@@ -3991,6 +3991,7 @@
 - `test_auto_restart_loop_is_reported_as_failed` — 起動失敗の再試行ループを「起動中」と見せない。
 - `test_loading_model_is_still_reported_as_starting` — 通常の読み込み中（再試行ループではない）は従来どおり起動中として扱う。
 - `test_throughput_is_measured_from_the_cumulative_counter` — 全slot合算の tok/s は累計トークンの差分から出す。
+- `test_a_real_client_in_another_process_is_noticed` — 目的: 別のプロセスが本当につないでいる間だけ、使用中と答える。
 
 ### backend/tests/test_llama_kv_capacity.py
 
@@ -11386,8 +11387,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 802・試験 7364・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 418）
-- 対象が消えた試験（統廃合の候補）: 218 件
+- 試験ファイル 802・試験 7365・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 219 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11432,6 +11433,7 @@
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
