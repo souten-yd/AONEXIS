@@ -241,8 +241,12 @@ class _Run:
         """何か変わるまで待つ。枠が埋まっていると言われた・この機械が混んでいるときだけ、少し待って見直す。"""
         waits = [place.full_until - time.monotonic() for place in self.places.values() if place.alive and place.full_until > time.monotonic()]
         waits += [BUSY_S] if self.queue else []            # 見込みより長くかかっている機械を待ち続けない
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self.changed.wait(), max(0.05, min(waits)) if waits else None)
+        await self._changes(max(0.05, min(waits)) if waits else None)
+
+    async def _changes(self, seconds: float | None) -> None:
+        with contextlib.suppress(TimeoutError):            # wait_for は使わない（Python 3.11 では、ちょうど変わった瞬間の取り消しを飲み込み、片付けが終わらない）
+            async with asyncio.timeout(seconds):
+                await self.changed.wait()
 
     # ---- 機械 ----
 
@@ -293,8 +297,7 @@ class _Run:
     async def _turn(self) -> None:
         """次に何か変わるまで（変わらなくても、ときどき戻る）。"""
         await asyncio.sleep(0)
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(self.changed.wait(), 5.0)
+        await self._changes(5.0)
         await asyncio.sleep(0.02)
 
     def _lose(self, place: _Place, reason: str) -> None:

@@ -295,7 +295,8 @@ async def _pause(team_id: str) -> None:
     event = _wake.setdefault(team_id, asyncio.Event())
     event.clear()
     try:
-        await asyncio.wait_for(event.wait(), min(RETRY_MAX_S, RETRY_S * 2 ** min(live["tries"] - 1, 6)))
+        async with asyncio.timeout(min(RETRY_MAX_S, RETRY_S * 2 ** min(live["tries"] - 1, 6))):      # wait_for は、Python 3.11 で取り消しを飲み込むことがある
+            await event.wait()
     except TimeoutError:
         pass
 

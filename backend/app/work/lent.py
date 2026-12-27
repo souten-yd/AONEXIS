@@ -300,7 +300,8 @@ async def _changed(before: asyncio.Event, deadline: float) -> bool:
     if left <= 0 or jobs.is_shutting_down():
         return False
     try:
-        await asyncio.wait_for(before.wait(), left)
+        async with asyncio.timeout(left):
+            await before.wait()
     except TimeoutError:
         pass
     return True

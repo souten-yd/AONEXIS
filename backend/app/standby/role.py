@@ -126,7 +126,8 @@ async def _until(active: bool) -> None:
     try:
         while await asyncio.to_thread(is_active) is not active:
             with contextlib.suppress(TimeoutError):        # 書き込み止めの期限切れだけは知らせが来ない
-                await asyncio.wait_for(entry[1].wait(), 5 if frozen() else None)
+                async with asyncio.timeout(5 if frozen() else None):       # wait_for は、Python 3.11 で取り消しを飲み込むことがある
+                    await entry[1].wait()
             entry[1].clear()
     finally:
         _waiting.discard(entry)
