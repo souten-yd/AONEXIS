@@ -1,5 +1,18 @@
 # 実装状況
 
+## 2026-12-27 [共通] Add-on をほかの機械へ貸す側
+
+3 台の構成（`docs/design-three-machines.md`）の段 3。推論 PC で動く MediaForge・SonicForge を、司令塔の AONEXIS から使うための、貸す側の口。通信の約束は `docs/addon-lending.md`。
+
+- **許可**: 相手が頼むと、設定 → 別の機械 の先頭に 6 桁の番号が出て、管理者へ通知が行く。番号を見くらべ、貸す Add-on を選んで許可する。取り消す・貸す物を減らす・許可した管理者が無効になると、動いている貸し出しも止まる。
+- **実行**: `addons/lending.py`。host の Job（`addon.lent.<addon>.<contribution>`。持ち主は許可した管理者）の中から、手元と同じ `execution.invoke` を呼ぶ。進み具合・GPU の順番待ち・委譲は手元の実行と同じ道を通る。Add-on の側は変えていない。同時に動くのは 3 件までで、会話の枠を 1 つ残す。
+- **資料と成果物**: `data/addon-lending/` の中だけを使う（`grants.create_lent`）。資料は 4 MiB ずつ届き、SHA-256 が合う物だけを使う（1 件 1 GiB・合計 8 GiB・200 件まで）。Add-on 自身の asset は、取りに来たときに渡す箱へ流して写す（2 GiB まで。メモリに溜めない）。続きから取れる。
+- **片づけ**: 受け取りの知らせか 3 日で消す。受け取り待ちがある間（6 時間まで）は、`GET /v1/node` の `in_use` に件数を出し、自動で止まらない。再起動で止まった貸し出しは `interrupted` にする（やり直さない）。
+- **チームの許可**: 相手ごとに `teams`（既定は切）を Add-on とは別に選ぶ（`docs/remote-teams.md`）。ここにあるのは許可の入切と、許可が無くなったときの片づけの登録（`lending.on_revoke`）だけ。チームを頼む口はまだ無い。
+- **断ること**: 資料として渡されていない grant、host path、相手の機械の Project・Workflow・Job を指す操作（この機械では別の物を指すため）。
+- 試験: `test_addon_lending.py`、画面は `settings-addon-lending.spec.ts`。
+- 未確認: 2 台の実機のつなぎ（代理を通した送受信）と、本物の MediaForge・SonicForge での貸し出し。
+
 ## 2026-12-27 [共通] 別の機械を起こす合図が届かない家があったのを直し、使わないときに眠らせるか電源を切るかを選べるようにする
 
 司令塔を Mac、推論 PC を API サーバー兼 AONEXIS の控え、ゲーム PC を API サーバーにする構成（`docs/design-three-machines.md`）の最初の段。

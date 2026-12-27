@@ -41,7 +41,8 @@ async def reconcile_terminal(
         if principal.subject != f"job:{host_job_id}":
             caller = host_job(principal, principal.subject.removeprefix("job:"))
             caller_kind_valid = (caller.kind == f"addon.runtime.{principal.addon_id}"
-                                 or caller.kind.startswith(f"addon.agent_tool.{principal.addon_id}."))
+                                 or caller.kind.startswith((f"addon.agent_tool.{principal.addon_id}.",
+                                                            f"addon.lent.{principal.addon_id}.")))
             if principal.actor_user_id != owner or caller.owner_user_id != owner or not caller_kind_valid:
                 raise HTTPException(status_code=403, detail="終端照合のactor scopeが一致しません")
     else:
