@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 564 ファイル、6872 テスト（目的の未記入 7 ファイル）
+- backend: 564 ファイル、6873 テスト（目的の未記入 7 ファイル）
 - E2E: 253 spec、703 テスト
 
 ## backend（backend/tests）
@@ -124,6 +124,7 @@
 - `test_sleeping_machine_is_woken_and_used` — 目的: 寝ている機械は、使ったときだけ起こして、起きたら続けること。
 - `test_machine_that_cannot_wake_gives_the_reason` — 目的: 起こす設定が無い・起こしても起きないとき、待ち続けずに理由を出すこと。続けて頼まれても、毎回待たせないこと。
 - `test_busy_machine_answers_at_once` — 目的: ゲーム中などの使用中の機械では、待たずに理由を返すこと。
+- `test_a_game_on_the_lender_stops_the_lent_run_at_once` — 目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消し、GPU を空けること。
 - `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
 - `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
@@ -11672,8 +11673,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 817・試験 7575・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 306 件
+- 試験ファイル 817・試験 7576・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 307 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11690,6 +11691,7 @@
   - `backend/tests/test_addon_borrowing.py`: `node_wake.wake。根拠: 約束の「健康」「実行」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.ready。根拠: タスク「起こす設定が無い・起きないときは理由を出して失敗」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote._refused（nodes.is_busy_error）・health。根拠: タスク「使用中（busy）なら待たずに理由を返す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently（PLAYING）・remote_run.invoke の取り消し。根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.start・_Watch.key。根拠: 約束の key。`（ファイルが無い）
