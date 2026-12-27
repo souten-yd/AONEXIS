@@ -13,7 +13,6 @@ from pydantic import Field
 
 from app.addons.lending_router import JSON_LIMIT, Borrower, LendRoute, Strict, _content, _gateway_key, _read
 from app.commander import lent_teams
-from app.models_mgmt.gateway import is_confidential_request
 
 router = APIRouter(prefix="/llm/v1/lend/teams", tags=["addon-lending"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
 
@@ -30,8 +29,8 @@ def team_choices(session: Borrower) -> dict[str, Any]:
 @router.post("", status_code=201)
 async def start_team(request: Request, response: Response, session: Borrower) -> dict[str, Any]:
     body = lent_teams.NewTeam.model_validate_json(await _read(request, JSON_LIMIT))
-    if is_confidential_request(request):            # 代理が付ける印は、本文の local_only が偽でも下ろせない
-        body.local_only = True
+    # 代理（ControlDeckNode）は中継する依頼の全部に機密の印を付けるので、印では守るチームか分からない（全部がローカル LLM だけになり、1 つも始まらない）。
+    # 守るかどうかは、中身を見た借りる側が本文の local_only で必ず言う（省けば断る）
     made, new = await asyncio.to_thread(lent_teams.start, session, body)
     response.status_code = 201 if new else 200
     return made

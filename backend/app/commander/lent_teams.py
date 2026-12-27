@@ -66,7 +66,7 @@ class NewTeam(_Strict):
     leader: dict[str, Any] | None = None
     roles: list[dict[str, Any]] | None = Field(default=None, max_length=50)
     settings: dict[str, Any] = Field(default_factory=dict)
-    local_only: bool = False
+    local_only: bool                                                    # 守る会話・守る資料のチームか。借りる側が必ず言う（代理の機密の印では分からない）
     data_class: str = Field(default="", max_length=10)
 
 

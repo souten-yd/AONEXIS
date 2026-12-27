@@ -43,6 +43,10 @@ claude_result('ok')
 
 
 class TeamBorrower(Borrower):
+    def call(self, method: str, path: str, **kw):
+        kw["headers"] = {"X-Control-Deck-Confidential": "1", **(kw.get("headers") or {})}      # 本物の代理は、中継する依頼の全部に付ける
+        return super().call(method, path, **kw)
+
     def begin(self, work: Path, *, key: str = KEY, have: str = "", **more):
         snap = team_bundle.snapshot(work, key)
         self.snap = snap
@@ -51,9 +55,10 @@ class TeamBorrower(Borrower):
             out = work.parent / "send.bundle"
             team_bundle.pack(work, team_bundle.base_ref(key), out, have=have)
             bundle = self.send("work.bundle", out.read_bytes())
-        return self.call("POST", "/teams", json={
+        body = {
             "key": key, "name": "色を付ける", "text": "## 目的\n色を付ける", "project": {"id": "ab" * 16, "name": "ひみつの企画"},
-            "bundle": bundle, "base": snap.commit, "branch": snap.branch, **more})
+            "bundle": bundle, "base": snap.commit, "branch": snap.branch, "local_only": False, **more}
+        return self.call("POST", "/teams", json={k: v for k, v in body.items() if v is not None})
 
     def tool(self, team: str, name: str, key: str = "", **arguments):
         return self.call("POST", f"/teams/{team}/tool", json={"name": f"control_deck.nexarch_team_{name}", "arguments": arguments, "key": key or str(time.time_ns())})
@@ -223,6 +228,17 @@ def test_reasons_when_the_leader_cannot_run(lender, env, monkeypatch, work):  # 
     assert not teams.load_all() and not [p for p in (env.tmp / "root").rglob(KEY)]
 
 
+def test_the_mark_of_the_relay_does_not_decide_protection(lender, env, server, work):  # noqa: F811
+    """目的: 代理を通しても、守らないチームは Claude・Codex で動き、守るかどうかを言わない頼みは断ること。
+    評価: 代理の機密の印つきで、local_only が偽なら始まって偽のまま・真なら真（ここではローカルのリーダーが無いので断る）・省くと 422。
+    対象: lent_teams_router.start_team・lent_teams.NewTeam。根拠: 2026-12-28 実機。代理は全部の依頼に印を付けるので、印で守ると 1 つも始まらなかった。"""
+    mac = lender()
+    refused(mac.begin(work, local_only=None), 422, "invalid_request")
+    refused(mac.begin(work, local_only=True), 409, "team_not_ready")
+    team = mac.begin(work).json()["team"]
+    assert get_team(team).get("local_only") is not True
+
+
 def test_protection_cannot_be_loosened_from_outside(lender, env, server, work):  # noqa: F811
     mac = lender()
     for more in ({"settings": {"opencode_egress": "off"}}, {"settings": {"local_only": False}}, {"leader": {"kind": "console", "cli": "claude"}},
@@ -277,7 +293,7 @@ def test_simultaneous_requests_make_one_team(lender, env, server, real_threads, 
     out = work.parent / "one.bundle"
     team_bundle.pack(work, team_bundle.base_ref(KEY), out)
     upload = mac.send("b", out.read_bytes())
-    body = {"key": KEY, "name": "班", "text": "頼む", "project": {"id": "cd" * 16, "name": "p"}, "bundle": upload, "base": snap.commit, "branch": "main"}
+    body = {"key": KEY, "name": "班", "text": "頼む", "project": {"id": "cd" * 16, "name": "p"}, "bundle": upload, "base": snap.commit, "branch": "main", "local_only": False}
     codes: list[int] = []
     threads = [threading.Thread(target=lambda: codes.append(mac.call("POST", "/teams", json=body).status_code)) for _ in range(4)]
     for thread in threads:
