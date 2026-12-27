@@ -238,6 +238,18 @@ def _notify_at_noon():
 
 
 @pytest.fixture(autouse=True)
+def _platform_as_it_was():
+    """platforms.host に差し替えた値を、次の試験へ持ち越さない。class の値を instance で差し替えると、monkeypatch は戻すときに
+    instance へ書くので、後の試験が class を差し替えても効かなくなる（2026-12-28、全試験で 2 件落ちた）。monkeypatch は使わない（上と同じ理由）。"""
+    from app.platforms import host
+
+    before = dict(vars(host))
+    yield
+    vars(host).clear()
+    vars(host).update(before)
+
+
+@pytest.fixture(autouse=True)
 def _not_a_planned_update_restart(request):
     """「直前の再起動は本体の更新か」を既定で「いいえ」にする（前の試験が作った updates/backup-* で変わらないように）。
     判定そのものを確かめる試験は印 planned_restart_real を付ける。
