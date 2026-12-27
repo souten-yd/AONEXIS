@@ -221,6 +221,11 @@ def _select_for_target(
     return version, artifact, checksum
 
 
+def published_version(spec: dict[str, Any]) -> str:
+    """いま公開されている版。束は取得しない。"""
+    return _select_release(spec, _metadata(spec))[0]
+
+
 def _signed_assets(
     spec: dict[str, Any], metadata: dict[str, Any], artifact_name: str
 ) -> dict[str, dict[str, Any]] | None:

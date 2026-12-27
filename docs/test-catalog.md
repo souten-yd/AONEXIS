@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6676 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6677 テスト（目的の未記入 7 ファイル）
 - E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
@@ -2837,6 +2837,7 @@
 - `test_updates_only_managed_healthy_features_and_keeps_going`
 - `test_api_routes_are_not_taken_by_feature_actions` — /features/auto-update は /{feature_id}/{action} に取られない（固定のパスを先に置く）。
 - `test_an_isolated_copy_updates_features_only_when_chosen` — 目的: 隔離したまま使い続ける本体でも、更新を許した起動ならオプション機能の自動更新が動く。検証用の起動では動かない。
+- `test_a_resident_addon_is_not_restarted_for_the_same_version` — 常駐する拡張（release-bundle）は、公開されている版が変わった時だけ入れ直す。
 
 ### backend/tests/test_feature_boot_restore.py
 
@@ -9049,7 +9050,7 @@
 - `test_a_slow_check_does_not_kill_the_process` — 確認が返らないだけで落とさない。この loop が動けている＝生きている。
 - `test_an_unhealthy_answer_still_stops_the_ping` — 本当に駄目なときは従来どおり黙り、systemd の再起動へ委ねる。
 - `test_the_loop_ticker_arms_a_c_level_dump` — GIL を握ったまま止まっても止まった場所が残る（2026-12-18 に 2 回、stack なしで落とされた）。
-- `test_the_c_level_dump_is_disarmed_when_the_loop_ends` — 目的: loop が終わった後に、時限 dump が動かない。
+- `test_the_c_level_dump_is_disarmed_when_the_loop_ends` — 目的: loop が終わる時に、時限 dump を外す。
 
 ### backend/tests/test_web_browser.py
 
@@ -11396,7 +11397,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 803・試験 7369・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 417）
+- 試験ファイル 803・試験 7370・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 220 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
