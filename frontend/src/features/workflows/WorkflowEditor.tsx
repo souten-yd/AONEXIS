@@ -54,7 +54,7 @@ import { WorkflowOutline } from "./WorkflowOutline";
 import { ProjectIntelligencePanel } from "./ProjectIntelligencePanel";
 import { collapseGraph, groupPosition, type WorkflowGroup } from "./largeFlow";
 import { ShellMenuButton } from "../../layouts/shell";
-import { useWorkPlacement } from "../../api/placement";
+import { machineLabel, useWorkPlacement } from "../../api/placement";
 
 interface DefNode {
   id: string;
@@ -2027,7 +2027,7 @@ function SkillsField({ inputId, value, disabled, onChange }: { inputId?: string;
 function MachineField({ inputId, label, value, disabled, className, onChange }: { inputId?: string; label: string; value: string; disabled: boolean; className: string; onChange: (v: unknown) => void }) {
   const { data } = useWorkPlacement();
   const run = data?.kinds.find((k) => k.kind === "run");
-  const choices = data?.machines.map((m) => ({ id: m.id, name: m.here ? `この機械（${m.name}）` : m.name, reason: run?.choices.find((c) => c.machine === m.id)?.reason ?? "" })) ?? [];
+  const choices = data?.machines.map((m) => ({ id: m.id, name: machineLabel(m), reason: run?.choices.find((c) => c.machine === m.id)?.reason ?? "" })) ?? [];
   const reason = choices.find((c) => c.id === value)?.reason;
   return (
     <>

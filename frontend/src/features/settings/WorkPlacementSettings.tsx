@@ -4,7 +4,7 @@
  *  同じ値を変える部品を、ほかの画面には置かない（値と、ここへの行き先だけを出す）。 */
 import { useState } from "react";
 import { Link } from "react-router-dom";
-import { useWorkPlacement, useSavePlacement, type PlacementKind, type PlacementMachine, type PlacementSetting, type Spread } from "../../api/placement";
+import { machineLabel, useWorkPlacement, useSavePlacement, type PlacementKind, type PlacementMachine, type PlacementSetting, type Spread } from "../../api/placement";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useAuth } from "../../stores";
 import { BorrowSheet } from "../addons/BorrowedAddons";
@@ -92,7 +92,7 @@ function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; k
       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
         <span className="flex min-w-0 items-center gap-2 text-sm font-semibold">
           <span aria-hidden className={`h-2 w-2 shrink-0 rounded-full ${m.awake ? "bg-emerald-500" : m.wakeable ? "border-2 border-zinc-400" : "bg-zinc-300 dark:bg-zinc-600"}`} />
-          <span className="min-w-0 break-words">{m.here ? `この機械（${m.name}）` : m.name}</span>
+          <span className="min-w-0 break-words">{machineLabel(m)}</span>
         </span>
         <span className={settingsHintClass}>{state}</span>
       </div>
@@ -114,7 +114,7 @@ function KindRow({ kind: k, machines, canEdit, onBorrow }: { kind: PlacementKind
   const name = (id: string) => { const m = machines.find((x) => x.id === id); return m ? machineName(m) : "登録の消えた機械"; };
   const put = (patch: Partial<PlacementSetting>) => save.mutate({ ...set, ...patch });
   const chosen = set.mode === "fixed" ? set.machines[0] ?? "" : "auto";
-  const refused = k.choices.filter((c) => !c.ok);
+  const refused = k.now.machines.length || k.setting.mode === "fixed" ? k.choices.filter((c) => !c.ok) : [];      // 1 台も使えない自動では、「今頼むと」の行が全部の理由を言う
   const options: [string, string, string?][] = [...(k.modes.includes("auto") ? [["auto", "自動"] as [string, string]] : []), ...k.choices.map((c): [string, string, string?] => [c.machine, name(c.machine), c.ok ? undefined : c.reason])];
   const lost = chosen !== "auto" && !k.choices.some((c) => c.machine === chosen);
   const others = set.mode === "fixed" ? k.choices.filter((c) => c.ok && c.machine !== chosen) : [];
@@ -133,7 +133,7 @@ function KindRow({ kind: k, machines, canEdit, onBorrow }: { kind: PlacementKind
       <p className="mt-2 text-xs leading-relaxed" data-placement-now>
         <span className="text-zinc-500 dark:text-zinc-400">今頼むと </span>
         {now ? <><b className="font-semibold text-accent-800 dark:text-accent-200">{now}</b>{k.now.why && <span className="text-zinc-500 dark:text-zinc-400">（{k.now.why}）</span>}</>
-          : <span className="text-amber-800 dark:text-amber-300">動かせません{k.now.why && `（${k.now.why}）`}</span>}
+          : <span className="text-amber-800 dark:text-amber-300">動かせません{k.now.why && `: ${k.now.why}`}</span>}
       </p>
       {lost && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">選んでいた機械の登録がありません。選び直してください。</p>}
       {refused.length > 0 && <ul className={`mt-1 ${settingsHintClass}`} data-placement-refused>{refused.map((c) => <li key={c.machine}>「{name(c.machine)}」は選べません: {c.reason}</li>)}</ul>}

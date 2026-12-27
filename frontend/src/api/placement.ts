@@ -43,3 +43,6 @@ export function useSavePlacement(kind: string) {
       .map((queryKey) => client.invalidateQueries({ queryKey }))),
   });
 }
+
+/** 機械の一覧に出す名前。この機械は「この機械（付けた名前）」（名前を付けていなければ「この機械」だけ）。 */
+export const machineLabel = (m: PlacementMachine) => (m.here && m.name !== "この機械" ? `この機械（${m.name}）` : m.name);

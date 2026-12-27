@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 569 ファイル、6923 テスト（目的の未記入 7 ファイル）
-- E2E: 255 spec、709 テスト
+- E2E: 255 spec、710 テスト
 
 ## backend（backend/tests）
 
@@ -11420,6 +11420,7 @@
 
 目的: 目的: 設定の「仕事の配り方」で、仕事の種類ごとに動かす場所（自動・この機械・別の機械）を選べ、選べない機械は理由が読め、 今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。AI の作業ごとの割り当てと、ほかの機械の Add-on を借りる手順がここから開き、同じ値を変える部品がほかの画面に無いこと。 評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。 対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/addons/BorrowedAddons.tsx 根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節 */
 
+- 機械が 1 台で使えない仕事があるとき、理由は 1 度だけ出て、名前も重ならない
 - 機械の様子と、今頼むとどこへ行くかが読め、選べない機械は理由つきで選べない
 - 場所・台数・起こすかを選ぶとその場で保存し、断られたら前の設定のまま理由が出る
 - AI の作業ごとの割り当てと、借りる手順はここから開き、ほかの画面には値と行き先だけがある
@@ -11764,7 +11765,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 824・試験 7632・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 試験ファイル 824・試験 7633・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 292 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

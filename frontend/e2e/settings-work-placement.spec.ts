@@ -75,6 +75,19 @@ for (const width of [1280, 320]) {
       expect(low).toEqual([]);
     };
 
+    test("機械が 1 台で使えない仕事があるとき、理由は 1 度だけ出て、名前も重ならない", async ({ page }) => {
+      const state = await fake(page);
+      const reason = "チームリーダーになる Claude Code が入っていません";
+      state.machines = [{ ...machines[0], name: "この機械" }];
+      state.kinds = [{ ...start()[2], now: { machines: [], why: `使える機械がありません（この機械: ${reason}）` }, choices: [{ machine: "local", ok: false, reason }] }];
+      await page.goto("/settings/placement");
+      const team = page.locator('[data-placement-kind="team"]');
+      await expect(team.locator("[data-placement-now]")).toHaveText(`今頼むと 動かせません: 使える機械がありません（この機械: ${reason}）`);
+      await expect(team.getByText(reason)).toHaveCount(1);
+      await expect(page.locator('[data-placement-machine="local"]')).toContainText("この機械");
+      await expect(page.locator('[data-placement-machine="local"]')).not.toContainText("この機械（");
+    });
+
     test("機械の様子と、今頼むとどこへ行くかが読め、選べない機械は理由つきで選べない", async ({ page }, info) => {
       await fake(page);
       await page.goto("/settings/placement");
