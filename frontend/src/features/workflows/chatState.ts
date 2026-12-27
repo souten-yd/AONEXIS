@@ -110,6 +110,7 @@ export interface PersistMsg {
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
     output_images?: { id: string; source: ReplyImageSource; reference_id?: string }[];
+    answered?: Answered;
     memory?: { count: number; ids: number[] }; memory_created?: { created: number; pending: number } };
 }
 
@@ -152,6 +153,7 @@ export interface Msg {
   /** OpenCode: 道具の実行と許可の問い合わせ */
   tools?: OpenCodeTool[];
   todos?: OpenCodeTodo[];
+  answered?: Answered;
   /** 回答した機能（"code" = OpenCode）。保存した発言から */
   answeredBy?: string;
   /** オフライン調査（外部へ調査しない）で答えた。外部の検索・取得はしていない */
@@ -198,6 +200,9 @@ export interface Msg {
   compaction?: CompactionNote;
 }
 
+/** 返事を作った機械とモデル（応答にある事実だけ）。away は別の機械、auto はモデルを「自動」で頼んだ回。 */
+export interface Answered { machine: string; model: string; away: boolean; auto: boolean }
+
 export interface CompactionNote { tokens_before?: number; tokens_after?: number; threshold?: number; folded_messages?: number }
 
 /** 回答が最後まで出なかった終わり方。ジョブの状態（succeeded など）と発言の状態の両方を受ける。 */
@@ -243,6 +248,7 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     media: m.meta?.media,
     permissions: m.meta?.permissions,
     answeredBy: m.meta?.mode,
+    answered: m.meta?.answered,
     confidentialAnswer: m.meta?.confidential,
     autoConfidential: m.meta?.auto_confidential || undefined,
     protectedHidden: m.meta?.protected_hidden || undefined,

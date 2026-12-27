@@ -41,7 +41,7 @@ const STOPPED = { ...base, id: "t0000000f", name: "夜の集計", created_at: 4,
   state: "attention", leader_status: "failed", attention: [{ kind: "stopped", status: "failed", text: "担い手が全部上限です" }] }) };
 const OTHER = { ...DONE, id: "t0000000d", name: "別の会話", room: { ...DONE.room, conversation_id: "zz" } };
 
-async function openAssistant(page: Page, opts: { codeTeam?: boolean; machines?: Record<string, unknown>; teams?: Record<string, unknown>[]; plain?: boolean } = {}) {
+async function openAssistant(page: Page, opts: { codeTeam?: boolean; machines?: Record<string, unknown>; teams?: Record<string, unknown>[]; plain?: boolean; more?: Record<string, unknown>[] } = {}) {
   const calls: { url: string; body: unknown }[] = [];
   const sent: string[] = [];
   await page.route(/\/api\/v1\/meta$/, async (route) => {
@@ -63,7 +63,7 @@ async function openAssistant(page: Page, opts: { codeTeam?: boolean; machines?: 
     }
     return route.fulfill({ json: {
       conversation: { id: "tc1", title: "チームに頼む", code_team: opts.codeTeam ?? false },
-      messages: [msg("u1", "user", "ログインを作りたい"), msg("a1", "assistant", "依頼書の下書きを作りました。", opts.plain ? { mode: "chat" } : { mode: "code", project_path: REPO, agent: "build" })],
+      messages: [msg("u1", "user", "ログインを作りたい"), msg("a1", "assistant", "依頼書の下書きを作りました。", opts.plain ? { mode: "chat" } : { mode: "code", project_path: REPO, agent: "build" }), ...(opts.more ?? [])],
     } });
   });
   await page.route(/\/api\/v1\/chat\/conversations\/tc1\/send$/, (route) => {
@@ -338,6 +338,53 @@ for (const width of [320, 1280]) {
     await expect.poll(() => calls.find((c) => c.url.endsWith("leader/note"))?.body).toEqual({ text: "急がなくてよい" });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/team-remote-lost-${width}.png` });
+  });
+
+  // 目的: 下書きができるまで札の場所に様子が出て、できたら待たずに札になること。任せた後は、札を閉じたままでも、切れた事が数秒〜十数秒で分かり、
+  //       動いている間は現在形で書くこと。
+  // 評価: 生成の流れ（下書き中 → 起こしている → 終わり）と一覧の答えを順に差し替え、札が出るまで・切断が出るまでの時間に上限を置いて見る。
+  // 対象: file:frontend/src/features/workflows/ConversationTeams.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/commander/TeamMachine.tsx
+  // 根拠: 2026-12-28 の評価。札は次の取り直し（20 秒おき）まで出ず（約 19 秒）、閉じた札には切断が 37 秒たっても出ず、動いている最中に「動かしました」と出た。
+  test(`下書きの場所と札の速さ・切断・現在形（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E 資格情報がありません");
+    await page.setViewportSize({ width, height: 900 });
+    await establishSession(page, context);
+    let say: (body: Record<string, unknown>) => void = () => undefined;
+    await page.routeWebSocket(/\/chat\/messages\/a2\/stream/, (ws) => { say = (body) => ws.send(JSON.stringify(body)); });
+    const { board } = await openAssistant(page, { codeTeam: true, plain: true, machines: MACHINES, teams: [],
+      more: [msg("u2", "user", "一覧に色を付けたい"), { ...msg("a2", "assistant", ""), status: "generating", job_id: "j2" }] });
+    const drafting = page.locator("[data-team-drafting]"), cards = page.locator("[data-conversation-team]");
+    await expect(drafting).toHaveCount(0);
+    await expect.poll(async () => { say({ type: "progress", phase: "team_draft", label: "下書きを作っています", iteration: 0, details: {} }); return drafting.count(); }).toBe(1);
+    await expect(drafting).toHaveText(/下書きを作っています$/);
+    say({ type: "progress", phase: "team_draft", label: "下書きを作っています。推論 PC を起こしています（約 40 秒）", iteration: 0, details: {} });
+    await expect(drafting).toContainText("推論 PC を起こしています（約 40 秒）");
+    await expect(page.getByText("調査（実行中）")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/team-drafting-${width}.png` });
+
+    board.teams = [DRAFT];
+    say({ type: "delta", content: "入力欄の上のカードで読んで直し、「この内容で任せる」を押すと始まります。" });
+    say({ type: "done", status: "succeeded", error: "", conversation_id: "tc1", reply_completed: true });
+    await expect(cards).toHaveCount(1, { timeout: 4_000 });
+    await expect(drafting).toHaveCount(0);
+
+    const far = (extra: Record<string, unknown>) => ({ ...RUNNING, id: DRAFT.id, name: DRAFT.name, machine: "pc", remote: remote(extra),
+      room: { ...RUNNING.room, attention: [], state: "running", last: "" } });
+    board.teams = [far({ step: "sending", said: "起こしています" })];
+    await cards.first().locator("[data-team-quick-start]").click();
+    await expect(cards.first().locator("[data-team-last]")).toHaveText("推論 PC: 起こしています", { timeout: 4_000 });
+    board.teams = [far({ step: "sending", said: "推論 PC とつながりません（つなぎ直しています）" })];
+    await expect(cards.first().locator("[data-team-last]")).toHaveText("推論 PC とつながりません（つなぎ直しています）", { timeout: 5_000 });
+    board.teams = [far({})];
+    await expect(cards.first().locator("[data-team-last]")).toHaveCount(0, { timeout: 5_000 });
+    board.teams = [far({ lost: "応答がありません" })];
+    await expect(cards.first().locator("[data-team-chip]")).toHaveText("つながりません", { timeout: 8_000 });
+    await expect(cards.first().locator("[data-conversation-team-toggle]")).toHaveAttribute("aria-expanded", "false");
+    await page.screenshot({ path: `test-results/team-lost-closed-${width}.png` });
+    board.teams = [far({})];
+    await cards.first().locator("[data-conversation-team-toggle]").click();
+    await expect(cards.first().locator("[data-team-remote]")).toHaveText("推論 PC で動いています", { timeout: 8_000 });
   });
 
   // 目的: OpenCode を動かせない機械でも、＋の Nexarch を入れて作業場所を選び、依頼書の下書きを頼めること。

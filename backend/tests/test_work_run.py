@@ -560,3 +560,33 @@ def test_progress_goes_to_the_job(farm):
     assert seen[-1] == ("この機械・far で動かしています", 8, 8) and seen[0][1] == 0
     job.local_only = True
     assert set(by_machine(farm.run(units(8), spread="many", job=job))) == {"local"}
+
+
+def test_work_without_a_job_is_seen_only_while_its_process_lives(farm):
+    """目的: 端末から頼んだ仕事（Job が無い）を、動いている間だけ、何を・どの機械で・いくつ終わったかまで、ほかのプロセスから見られること。
+    評価: 本物の回を動かしながら読む。別のプロセス・落ちたプロセス・番号だけ同じ新しいプロセス・Job が見せている回の記録を置き、最初の 1 つだけが出る。
+    対象: file:backend/app/work/run.py, file:backend/app/work/uses.py
+    根拠: 2026-12-28 の評価の指摘 6（./deck.sh work の 38 秒の間、Home に何も出なかった）。"""
+    import os
+
+    from app.work import run, uses
+
+    farm.add("pc")
+    seen = []
+    assert farm.run(units(6, "ok 0.3"), machines=["pc"], on_change=lambda _report: seen.extend(uses.going())).passed
+    assert (seen[-1]["title"], seen[-1]["kind"], seen[-1]["status"]) == ("試験 0 ほか 5 件", "work.run", "running")
+    assert seen[-1]["progress"]["total"] == 6 and seen[-1]["progress"]["machines"] == "pc" and uses.going() == []
+
+    shown = {"kind": "run", "state": "running", "done": 1, "total": 2, "started_at": time.time(), "units": [{"name": "backend.1"}, {"name": "backend.2"}],
+             "machines": [{"id": "pc", "name": "推論 PC", "state": "ready", "said": "", "done": 1, "seconds": 3}]}
+    with subprocess.Popen(["/bin/sleep", "30"]) as other:
+        for run_id, change in {"w0000000a": {"pid": other.pid}, "w0000000b": {"pid": 2 ** 22 + 1}, "w0000000c": {"pid": os.getpid(), "started_at": 1.0},
+                               "w0000000d": {"pid": other.pid, "job_id": "j1"}}.items():
+            (run.runs_dir() / run_id).mkdir(parents=True)
+            (run.runs_dir() / run_id / "report.json").write_text(json.dumps({"id": run_id, **shown, **change}))
+        assert [(row["id"], row["title"], row["progress"]) for row in uses.going()] == [
+            ("w0000000a", "backend.1 ほか 1 件", {"status": "推論 PC で動かしています", "completed": 1, "total": 2, "machines": "推論 PC"})]
+        assert {view["id"]: view["state"] for view in run.saved()}["w0000000c"] == "lost"
+        other.kill()
+        other.wait()
+        assert uses.going() == []

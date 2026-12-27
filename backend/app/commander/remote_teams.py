@@ -29,7 +29,7 @@ from app.models_mgmt import nodes
 
 logger = logging.getLogger(__name__)
 
-WAIT_S = 25
+WAIT_S = remote.WATCH_S
 GAP_S = 2.0                      # 続けて変わるときに、板を書き直す間隔
 CHECK_S = 15.0
 RETRY_S, RETRY_MAX_S = 2.0, 30.0
@@ -333,7 +333,7 @@ async def _follow(team_id: str, link: Link) -> None:
     while (team := await asyncio.to_thread(_read, team_id)) is not None:
         row = team["remote"]
         wait = 0 if _live.get(team_id, {}).get("lost") else WAIT_S          # 切れた後は、変わるのを待たずに聞く（戻ったのに「つながりません」を出し続けない）
-        state = await link.call("GET", f"/teams/{row['team']}", params={"after": str(row.get("revision") or ""), "wait": wait})
+        state = await link.call("GET", f"/teams/{row['team']}", params={"after": str(row.get("revision") or ""), "wait": wait}, timeout=remote.WATCH_TIMEOUT)
         for key in ("lost", "tries"):
             _live.get(team_id, {}).pop(key, None)
         await _take(team_id, link, state)

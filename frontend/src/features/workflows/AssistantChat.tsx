@@ -426,7 +426,11 @@ export default function AssistantChat() {
   const activeModel = protectedView ? (isSecretLocal ? secretSelection : "auto") : model;
   const activeBase = protectedView ? secretBase ?? "" : baseUrl;
   const autoTarget = endpoints?.find((ep) => ep.base_url === activeBase)?.auto_resolves_to ?? null;
-  const modelPill = activeModel === "auto" && autoTarget ? `auto（${autoTarget.name}）` : activeModel;
+  // 「自動」の行き先: 最後の返事を作った機械とモデル（応答にある事実）。まだ無ければ、この機械で使う見込みのモデル
+  const answered = [...messages].reverse().find((m) => m.role === "assistant" && m.answered)?.answered;
+  const autoName = (answered?.auto && [answered.away && answered.machine, findChoice(choices, answered.model)?.name ?? answered.model].filter(Boolean).join(" · "))
+    || autoTarget?.name;
+  const modelPill = activeModel === "auto" && autoName ? `auto（${autoName}）` : activeModel;
   const modelExplicit = secret || modelPicked || messages.some((m) => m.role === "user");
   const defaultChoice = defaultChoiceId(choices);
   const codeEffective = protectedView ? activeModel : codeModel || (modelExplicit ? model : defaultChoice);
@@ -576,6 +580,7 @@ export default function AssistantChat() {
               ? list.map((p) => (p.id === item.id ? { ...p, ...item } : p)) : [...list, item] };
           });
           else if (d.type === "memory") patchMsg((m) => ({ ...m, memoryUsed: { count: Number(d.count) || 0, ids: Array.isArray(d.ids) ? d.ids.map(Number) : [] } }));
+          else if (d.type === "answered") patchMsg((m) => ({ ...m, answered: { machine: d.machine, model: d.model, away: Boolean(d.away), auto: Boolean(d.auto) } }));
           else if (d.type === "auto_confidential") {
             // 守るデータを読んで、会話が自動でロックされた。知らせを回答に出し、鍵の印とモデルの一覧（ローカルだけ）もすぐそろえる
             patchMsg((m) => ({ ...m, autoConfidential: String(d.notice ?? "") || "守るデータ（規格・自分のアイデア）を読みました。" }));
@@ -590,6 +595,8 @@ export default function AssistantChat() {
           else if (d.type === "done") {
             receivedDone = true;
             flush();
+            // この回で作った下書きの札を、次の取り直し（20 秒おき）まで待たせない
+            if (streamConversationId === convIdRef.current) void qc.invalidateQueries({ queryKey: ["commander-teams", "summary"] });
             patchMsg((m) => ({
               ...m, streaming: false, persistStatus: settledStatus(d.status),
               diagramReplyCompleted: m.role === "assistant" && d.reply_completed === true,
@@ -1987,6 +1994,8 @@ export default function AssistantChat() {
   // プランは OpenCode を使う場面でだけ効く（チャット・調査では関係ない）
   const planActive = !protectedView && opencodeAvailable && codeAgent === "plan";
   const latestAssistant = [...messages].reverse().find((m) => m.role === "assistant");
+  const latestStep = latestAssistant?.streaming ? latestAssistant.progress?.[latestAssistant.progress.length - 1] : undefined;
+  const drafting = latestStep?.phase === "team_draft" ? latestStep.label : "";
   const latestCodeTurnId = [...messages].reverse().find((m) => m.role === "assistant" && m.answeredBy === "code" && m.messageId)?.messageId;
   const canSteer = busy && Boolean(latestAssistant?.streaming && latestAssistant.messageId && latestAssistant.answeredBy === "code");
   // 前回の OpenCode の回答より後に、チャット・調査の発言があるか（引き継ぐものがあるか）
@@ -2589,7 +2598,7 @@ export default function AssistantChat() {
               onClose={() => setCodePicker(false)}
             />
           )}
-          {convId && <ConversationTeams conversationId={convId} talks={!draftsByChat}
+          {convId && <ConversationTeams conversationId={convId} drafting={drafting} talks={!draftsByChat}
             onAsk={(text) => { if (!busy) void send(text); else { setInput(text); composerRef.current?.focus({ preventScroll: true }); } }}
             onDraftInput={(text) => { setInput(text); window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 30); }} />}
           {convId && <QueuedRequests items={queueItems} held={Boolean(queue?.held)} removed={removedQueue}

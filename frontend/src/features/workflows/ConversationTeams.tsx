@@ -10,7 +10,8 @@
  *    進行の行・担い手の報告・引き継ぎは流さず、カードの最新の 1 行と「Nexarch で開く」に留める。
  *  - 操作は AI アシスタントの道具と同じ能力: 答える・伝える・止める・再開・やり直す/外す・取り込む・閉じる。
  *    取り込む・閉じるは道具と同じ 2 段の確認。どれも Nexarch の画面と同じ API（同じ関数）で、正本は teams.json。
- *  - 読み取りは一覧の要約（ETag・304）。待ちがあるときは短め、無いときは長めの間隔で取り直す。SSE は使わない。
+ *  - 読み取りは一覧の要約（ETag・304）。動いている・待ちがあるときは短め、無いときは長めの間隔で取り直す。SSE は使わない。
+ *  - 下書きを作っている間は、札が出る場所に「下書きを作っています」を出す（返事が「上のカード」と言う前から、場所が分かる）。
  *  計画は docs/PLAN-nexarch-team.md「2026-11-29 会話からチームへ」「2026-12-20 AI アシスタントで全ての制御」。
  */
 import { useEffect, useRef, useState } from "react";
@@ -26,7 +27,10 @@ import { IconCommander } from "../../navigation";
 import { MachineSelect, RemoteNote, remoteLine, useMachineChoice } from "../commander/TeamMachine";
 import { TeamWorkChip } from "./workKinds";
 
-/** 取り直しの間隔（ミリ秒）。待ちがあるとき 8 秒・無いとき 20 秒（要約は ETag で変わらなければ 304）。 */
+/** 取り直しの間隔（ミリ秒）。ほかの機械へ渡している・起こしている間は 2 秒、そこで動いている間は 5 秒（切れた事に気づくため）、
+ *  待ちがあるとき 8 秒、無いとき 20 秒（要約は ETag で変わらなければ 304）。 */
+const POLL_STARTING_MS = 2_000;
+const POLL_FAR_MS = 5_000;
 export const POLL_WAITING_MS = 8_000;
 export const POLL_QUIET_MS = 20_000;
 
@@ -42,6 +46,11 @@ function phaseOf(team: Team): Phase {
   return "idle";
 }
 
+function pollOf(team: Team): number {
+  if (team.remote && phaseOf(team) === "running") return team.remote.step === "running" ? POLL_FAR_MS : POLL_STARTING_MS;
+  return attentionOf(team).length ? POLL_WAITING_MS : POLL_QUIET_MS;
+}
+
 const OUTCOME: Record<string, string> = {
   done: "終わりました", blocked: "止まりました（続けられません）", failed: "失敗しました", stopped: "止めました",
 };
@@ -52,8 +61,10 @@ function waitSignature(team: Team): string {
   return attentionOf(team).map((a) => `${a.kind}:${"id" in a ? a.id : "task" in a ? a.task : ""}`).sort().join(",");
 }
 
-export function ConversationTeams({ conversationId, talks = true, onAsk, onDraftInput }: {
+export function ConversationTeams({ conversationId, drafting = "", talks = true, onAsk, onDraftInput }: {
   conversationId: string;
+  /** 下書きを作っている間の様子（作っていなければ空） */
+  drafting?: string;
   /** 会話のアシスタントがチームの道具を使えるか。使えない機械（OpenCode が動かない）では、頼みごともカードから直接送る */
   talks?: boolean;
   /** 会話へそのまま送る（説明を頼む） */
@@ -64,8 +75,7 @@ export function ConversationTeams({ conversationId, talks = true, onAsk, onDraft
   const { data } = useQuery({
     queryKey: ["commander-teams", "summary"], queryFn: fetchTeamsSummary, retry: false, enabled: Boolean(conversationId),
     refetchIntervalInBackground: false,
-    refetchInterval: (query) => ((query.state.data ?? []).some((t) => t.room?.conversation_id === conversationId && attentionOf(t).length)
-      ? POLL_WAITING_MS : POLL_QUIET_MS),
+    refetchInterval: (query) => Math.min(POLL_QUIET_MS, ...(query.state.data ?? []).filter((t) => t.room?.conversation_id === conversationId).map(pollOf)),
   });
   const [showAll, setShowAll] = useState(false);
   const show = useToasts((s) => s.show);
@@ -99,7 +109,7 @@ export function ConversationTeams({ conversationId, talks = true, onAsk, onDraft
     // signature が変わったときだけ（mine は毎回新しい配列）
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [signature]);
-  if (!mine.length) return null;
+  if (!mine.length && !drafting) return null;
   // 下書き・走っているものは必ず出す。終わったものは最新の 1 件だけ（ほかは「ほか N 件」）
   const live = mine.filter((t) => ["draft", "running"].includes(phaseOf(t)));
   const done = mine.filter((t) => !["draft", "running"].includes(phaseOf(t)));
@@ -120,6 +130,13 @@ export function ConversationTeams({ conversationId, talks = true, onAsk, onDraft
       {shown.map((team) => (
         <TeamCard key={team.id} team={team} talks={talks} onAsk={onAsk} onDraftInput={onDraftInput} openAt={opened[team.id] ?? 0} />
       ))}
+      {drafting && (
+        <p data-team-drafting role="status" className="flex min-h-11 items-center gap-2 rounded-2xl border border-accent-300 bg-white px-3 py-2 text-sm shadow-sm dark:border-accent-700 dark:bg-zinc-900">
+          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-accent-500" aria-hidden />
+          <TeamWorkChip icon={<IconCommander />} />
+          <span className="min-w-0 flex-1 break-words">{drafting}</span>
+        </p>
+      )}
     </div>
   );
 }
@@ -135,6 +152,7 @@ function chipOf(team: Team): { text: string; tone: string } {
   const waits = attentionOf(team);
   const amber = "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-100";
   const red = "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200";
+  if (team.remote?.lost && phase === "running") return { text: "つながりません", tone: amber };
   if (phase === "draft") return { text: "確認待ち", tone: "bg-accent-100 text-accent-800 dark:bg-accent-950/60 dark:text-accent-200" };
   const pending = pendingOf(team).length;
   if (pending) return { text: `質問 ${pending}`, tone: amber };
@@ -142,7 +160,6 @@ function chipOf(team: Team): { text: string; tone: string } {
   const stuck = waits.filter((a) => a.kind === "stuck").length;
   if (stuck) return { text: `仕事の停止 ${stuck}`, tone: amber };
   if (waits.some((a) => a.kind === "land")) return { text: "取り込み待ち", tone: amber };
-  if (team.remote?.lost && phase === "running") return { text: "つながりません", tone: amber };
   if (phase === "running") {
     const { done, total } = team.room?.progress ?? { done: 0, total: 0 };
     return { text: total ? `進行中 ${done}/${total}` : "進行中", tone: "bg-sky-100 text-sky-900 dark:bg-sky-950/60 dark:text-sky-100" };
@@ -153,12 +170,12 @@ function chipOf(team: Team): { text: string; tone: string } {
     : { text: "止まった", tone: red };
 }
 
-/** たたんだカードの 2 行目: いま一番知りたい 1 行（待ちの内容 → 最新の動き → 結果の要約）。 */
+/** たたんだカードの 2 行目: いま一番知りたい 1 行（つながらない・渡している途中 → 待ちの内容 → 最新の動き → 結果の要約）。 */
 function secondLine(team: Team): string {
+  if (team.remote && phaseOf(team) === "running" && (team.remote.lost || team.remote.step !== "running")) return remoteLine(team);
   const first = ORDER.map((k) => attentionOf(team).find((a) => a.kind === k)).find(Boolean);
   if (first && first.kind !== "draft" && "text" in first && first.text) return first.text;
   if (first?.kind === "draft" && team.room?.draft_error) return team.room.draft_error;
-  if (team.remote && phaseOf(team) === "running" && (team.remote.lost || team.remote.step !== "running")) return remoteLine(team);
   return team.room?.last || team.room?.summary || "";
 }
 

@@ -28,7 +28,7 @@ from app.placement import machines
 from app.security import keystore
 from app.work import box, container, prepare as supplies, slots
 from app.work.container import surely
-from app.work.units import Prepare, Result, Unit
+from app.work.units import Prepare, Result, Unit, titled
 
 logger = logging.getLogger("control_deck.work")
 
@@ -364,6 +364,16 @@ def received(session: Session, run_id: str) -> dict[str, Any]:
         _write(run, received=True)
         container.remove(_place(run) / "out")
     return {"ok": True}
+
+
+def going() -> list[dict[str, Any]]:
+    """任されて動いている仕事。小分けの仕事は数秒ごとに入れ替わるので、借りる側とプロジェクトごとに 1 行。"""
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {}
+    with _LOCK:
+        for run in sorted((run for run in _records().values() if run["state"] in RUNNING), key=lambda run: run["created_at"]):
+            groups.setdefault((run["borrower"], run["project"]), []).append(run)
+    return [{"id": f"{borrower}:{project}", "borrower": borrower, "what": f"コマンド（{project}）", "title": titled([run["name"] for run in runs]),
+             "count": len(runs), "since": runs[0]["created_at"]} for (borrower, project), runs in groups.items()]
 
 
 def in_use(now: float | None = None) -> list[str]:

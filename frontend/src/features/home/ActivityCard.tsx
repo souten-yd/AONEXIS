@@ -2,7 +2,7 @@
  *  直前に終わったもの 1 件・稼働中アプリの札（失敗は赤枠）。進み率が API に無いジョブは、経過時間と光の棒で出す。 */
 import { useMemo, useRef } from "react";
 import { selectApps, selectCloud, selectJobs, useHomeSummary, type HomeSummary } from "../../api/homeSummary";
-import { splitAgentToolKind, workProgressText, WORK_JOB_KIND, type AgentToolJob, type WorkProgress } from "../../api/addonTools";
+import { LENT_KIND, splitAgentToolKind, workProgressText, WORK_JOB_KIND, type AgentToolJob, type BorrowedProgress, type WorkProgress } from "../../api/addonTools";
 import { useExpert } from "../../components/ExpertSwitch";
 import { formatUptime } from "../../lib/format";
 import { Count } from "./Count";
@@ -10,16 +10,21 @@ import { HomeIcon, type HomeIconName } from "./icons";
 import { Dots, Eq, HomeCard, StatusDot, type DotTone } from "./parts";
 import { useFitCount } from "./useHomeLive";
 
-type Job = AgentToolJob & { progress?: WorkProgress };
-/** 仕事の名前と、その下の 1 行の頭（Add-on の名前か、動かしている機械と「終わった数 / 全部の数」）。 */
-const jobText = (j: Job) => { const { addon, tool } = splitAgentToolKind(j.kind); return j.kind === WORK_JOB_KIND ? { title: j.title, sub: workProgressText(j.progress) } : { title: tool || j.title, sub: addon }; };
+type Job = AgentToolJob & { progress?: WorkProgress & BorrowedProgress };
+/** 仕事の名前と、その下の 1 行の頭（Add-on の名前と借りている機械か、動かしている機械と「終わった数 / 全部の数」か、頼んできた機械）。 */
+const jobText = (j: Job) => {
+  if (j.kind === WORK_JOB_KIND) return { title: j.title, sub: workProgressText(j.progress) };
+  if (j.kind === LENT_KIND) return { title: j.title, sub: j.progress?.status ?? "" };
+  const { addon, tool } = splitAgentToolKind(j.kind);
+  return { title: tool || j.title, sub: [addon, j.progress?.machine].filter(Boolean).join(" · ") };
+};
 const iconOf = (kind: string): HomeIconName => (/image|picture|3d|trellis|画像/i.test(kind) ? "image" : /music|audio|sonic|sound|voice/i.test(kind) ? "music" : "bolt");
 const ago = (t: number) => { const s = Math.max(0, Date.now() / 1000 - t); return s < 60 ? "たった今" : s < 3600 ? `${Math.round(s / 60)} 分前` : `${Math.floor(s / 3600)} 時間前`; };
 
 const selectAddons = (s: HomeSummary) => s.sections.addons;
 const addonTone = (state: string): DotTone => (state === "healthy" ? "ok" : state === "enabling" || state === "setup_required" || state === "degraded" || state === "installed_disabled" ? "wait" : "err");
 
-interface Row { key: string; kind: "run" | "wait" | "done" | "fail"; icon: HomeIconName; title: string; sub: string; pct?: number | null; eq?: boolean; hide?: boolean }
+interface Row { key: string; kind: "run" | "wait" | "done" | "fail"; icon: HomeIconName; title: string; sub: string; pct?: number | null; eq?: boolean; hide?: boolean; lost?: boolean }
 
 export function ActivityCard() {
   const expert = useExpert();
@@ -37,7 +42,9 @@ export function ActivityCard() {
       const total = j.progress?.total, done = j.progress?.completed;
       const pct = total && done != null ? Math.round((done / total) * 100) : null;
       const elapsed = j.created_at ? formatUptime(Date.now() / 1000 - j.created_at) : "";
-      out.push({ key: `job:${j.id}`, kind: j.status === "queued" ? "wait" : "run", icon: iconOf(j.kind), title, sub: `${sub}${j.status === "queued" ? " · 順番待ち" : elapsed ? ` · 経過 ${elapsed}` : ""}`, pct });
+      const lost = j.status === "running" && j.progress?.lost;
+      out.push({ key: `job:${j.id}`, kind: lost || j.status === "queued" ? "wait" : "run", icon: iconOf(j.kind), title, pct, lost,
+        sub: lost ? j.progress?.status ?? "" : `${sub}${j.status === "queued" ? " · 順番待ち" : elapsed ? ` · 経過 ${elapsed}` : ""}` });
     }
     for (const [i, c] of (cloud?.running ?? []).entries()) {
       out.push({ key: `cloud:${i}:${c.model}`, kind: "run", icon: "cloud", title: c.caller_label || c.caller, sub: `${c.provider} · ${c.phase === "waiting" ? "応答待ち" : `${c.tokens.toLocaleString()} tok`}`, eq: c.phase === "generate" });
@@ -63,7 +70,7 @@ export function ActivityCard() {
             <div className="hm-j-t"><b title={r.title}>{r.title}</b><span title={r.sub}>{r.sub}</span></div>
             {r.kind === "run" && !r.eq ? <div className="hm-j-bar"><i className={r.pct == null ? "ind" : ""} style={r.pct == null ? undefined : ({ "--p": (r.pct / 100).toFixed(3) } as React.CSSProperties)} /></div>
               : r.eq ? <Eq small /> : r.kind === "wait" ? <Dots /> : <span />}
-            <span className="num hm-j-p">{r.kind === "run" ? (r.eq ? "生成中" : r.pct != null ? <><Count value={r.pct} />%</> : "実行中") : r.kind === "wait" ? "待機" : r.kind === "fail" ? "失敗" : "完了"}</span>
+            <span className="num hm-j-p">{r.kind === "run" ? (r.eq ? "生成中" : r.pct != null ? <><Count value={r.pct} />%</> : "実行中") : r.kind === "wait" ? (r.lost ? "切断中" : "待機") : r.kind === "fail" ? "失敗" : "完了"}</span>
           </li>
         ))}
       </ul>
