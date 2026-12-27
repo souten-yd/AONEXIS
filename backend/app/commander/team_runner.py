@@ -210,6 +210,7 @@ def _secret_env_file(values: dict[str, str]) -> Path:
 
 LEADER_MCP_NAME = "nexarch_team"
 LEADER_TIMEOUT = 6 * 60 * 60
+NO_BOX = "箱（podman）が使えないので、Claude・Codex を安全に動かせません"
 # チームリーダーの許す道具: Nexarch の MCP と読むだけ（書かせない・shell なし）
 LEADER_TOOLS = f"mcp__{LEADER_MCP_NAME}__*,Read,Glob,Grep"
 # 読み取りの担い手（explore・review）の許す道具: 読むのと git の読み取りだけ
@@ -346,7 +347,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     except (FileNotFoundError, ValueError) as exc:
         raise LaunchError(str(exc)) from exc
     if not host.tool("podman"):
-        raise LaunchError("箱（podman）が使えないので、Claude・Codex を安全に動かせません")
+        raise LaunchError(NO_BOX)
     # 2026-11-30: Claude・Codex は箱（ネットワークの無い podman。外へは許可した宛先だけ・守る資料と秘密は見えない）で動かす。
     # 箱の外で動かす道は無い（ターミナルから開けば箱の外。maintenance/cli_box.py）。
     from app.maintenance import cli_box

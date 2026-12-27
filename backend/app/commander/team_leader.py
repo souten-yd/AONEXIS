@@ -26,8 +26,9 @@ import shlex
 import threading
 import time
 
-from app.commander import leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
+from app.commander import accounts, leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
 from app.config import get_config
+from app.platforms import host
 from app.security.permissions import ALL_PERMISSIONS
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,21 @@ def _chain(team: dict) -> list[dict]:
             keys.add(team_roles.endpoint_key(ep))
             out.append(ep)
     return out
+
+
+def unavailable(team: dict) -> str:
+    """このチームのチームリーダーを、この機械で動かせない理由（空なら動かせる）。CLI が入っていて、ログインしているかを見る。"""
+    chain = _chain(team)
+    if team.get("local_only"):
+        chain = [ep for ep in chain if not teams.endpoint_local_problem(ep)]
+        if not chain:
+            return "守る会話・守る資料のチームはローカル LLM だけで動かしますが、ローカル LLM のチームリーダーがいません"
+    if not host.tool("podman"):
+        return team_runner.NO_BOX
+    if any(accounts.can_open(str(ep.get("cli")), str(ep.get("account") or accounts.DEFAULT_ACCOUNT)) for ep in chain):
+        return ""
+    names = "・".join(dict.fromkeys(accounts.CLIS[str(ep["cli"])].name for ep in chain if ep.get("cli") in accounts.CLIS))
+    return f"チームリーダーになる {names} が入っていないか、ログインしていません"
 
 
 def _begin(team_id: str, goal: str, *, resume: bool, ep: dict, carry: dict | None = None) -> int:

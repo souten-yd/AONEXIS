@@ -653,6 +653,7 @@ class MacPlatform(HostPlatform):
                          if pid is None and not label.startswith("com.controldeck.unit.") and status.isdigit() and status != "0"]
 
     needs_box = True
+    keychain_logins = True
     shared_loopback = True
     unit_timers = False
 

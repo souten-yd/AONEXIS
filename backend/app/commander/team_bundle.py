@@ -64,12 +64,14 @@ def valid_commit(value: object) -> bool:
 
 
 def _git(cwd: Path, *args: str, bare: bool = False, index: Path | None = None, given: bytes | None = None, stream=None,
-         ok: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
+         when: str = "", ok: tuple[int, ...] = (0,)) -> tuple[int, bytes]:
     """git を 1 回（shell なし）。(終了コード, 標準出力)。ok に無い終了コードと、動かせなかったときは GitError。"""
     env = {**git_guard.environment(team_git._env()), "GIT_OPTIONAL_LOCKS": "0", "GIT_LITERAL_PATHSPECS": "1",
            "GIT_LFS_SKIP_SMUDGE": "1"}  # noqa: SLF001
     if index is not None:
         env["GIT_INDEX_FILE"] = str(index)
+    if when:
+        env["GIT_AUTHOR_DATE"] = env["GIT_COMMITTER_DATE"] = when
     before = ("-c", "commit.gpgsign=false", "-c", "core.quotepath=off", "-c", "core.splitIndex=false", *((f"--git-dir={cwd}",) if bare else ()))
     try:
         source = {"stdin": stream} if stream is not None else {"input": given or b""}
@@ -174,7 +176,10 @@ def snapshot(workdir: Path | str, team_id: str) -> Snapshot:
             raise GitError(f"ほかの機械へ送れない物が git に入っています: {_named(bad)}")
         tree = _line(path, "write-tree", index=index)
     uncommitted = tree != _line(path, "rev-parse", "HEAD^{tree}")
-    commit = _line(path, "commit-tree", tree, "-p", head, "-m", "Nexarch: 任せたときの作業場所の姿") if uncommitted else head
+    commit = head
+    if uncommitted:                       # 日付は元のコミットに合わせる（同じ姿なら同じコミットになり、送り直さずに済む）
+        commit = _line(path, "commit-tree", tree, "-p", head, "-m", "Nexarch: 任せたときの作業場所の姿",
+                       when=_line(path, "log", "-1", "--format=%cd", "--date=raw", head))
     _git(path, "update-ref", base_ref(team_id), commit)
     if _uses_lfs(path):
         left_out.append("Git LFS の実体（目印のファイルだけを送ります）")

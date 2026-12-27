@@ -106,6 +106,7 @@ def test_snapshot_leaves_the_workspace_exactly_as_it_was(work):
     assert sorted(names) == [".gitignore", "a.txt", "new 日本語.txt"]             # 無視・生成物は入らず、消した物は消えている
     assert git(work, "show", f"{snap.commit}:a.txt") == "staged and edited\n"
     assert git(work, "rev-parse", f"{snap.commit}^") == git(work, "rev-parse", "HEAD")
+    assert team_bundle.snapshot(work, TEAM).commit == snap.commit                    # 同じ姿なら同じコミット
 
 
 def test_clean_workspace_sends_head_itself(work):
@@ -281,7 +282,7 @@ def test_bad_bundles_leave_nothing_behind(work, tmp_path):
     before = {str(p) for p in (work / ".git").rglob("*")}
 
     def refused(expect: str, bundle: Path, head: str = good) -> None:
-        with pytest.raises(GitError, match=expect):
+        with pytest.raises(GitError, match=expect or None):
             _receive(work, bundle, snap, head)
         assert {str(p) for p in (work / ".git").rglob("*")} == before, expect            # 中身も ref も増えない
 
