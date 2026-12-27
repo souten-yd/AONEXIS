@@ -281,6 +281,28 @@ test("端末: 開く機械を選べて、開く・閉じるはその機械へ行
   await fits(page);
 });
 
+test("端末: つなぎ直しても同じ断りは、理由を出して止まる。届かないだけなら、つなぎ直す", async ({ page }) => {
+  const desk = await open(page, "/terminal?on=pc");
+  const lines = () => desk.log.filter((call) => call.method === "WS").length;
+  await page.getByRole("button", { name: /セッションを開始/ }).click();
+  await expect.poll(lines).toBe(1);
+  await desk.shells[0].close({ code: 4503, reason: "machine_unreachable" });
+  await expect.poll(lines, { timeout: 8000 }).toBe(2);
+  await desk.shells[1].close({ code: 4403, reason: "lend_not_allowed" });
+  await expect(page.getByText("Exited")).toBeVisible();
+  await page.waitForTimeout(2500);
+  expect(lines()).toBe(2);
+  expect(desk.wakes).toBe(0);
+});
+
+test("端末: 相手へ 1 回で送れない画像は、送る前に断る", async ({ page }) => {
+  const desk = await open(page, "/terminal?on=pc");
+  await page.getByRole("button", { name: /セッションを開始/ }).click();
+  await page.locator('input[type="file"]').first().setInputFiles({ name: "大きい.png", mimeType: "image/png", buffer: Buffer.alloc(8 * 1024 * 1024) });
+  await expect(page.getByText("8 MiB まで")).toBeVisible();
+  expect(desk.writes("pc")).toEqual(["POST /terminals"]);
+});
+
 test("寝ている機械の会話: 覚えた題名を薄く並べ、押すまで起こさない", async ({ page }) => {
   const desk = await open(page, "/assistant", undefined, 1280, 800);
   const list = page.locator("[data-assistant-history-sidebar]");

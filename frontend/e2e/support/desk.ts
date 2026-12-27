@@ -50,6 +50,8 @@ export class Desk {
   wakes = 0;
   /** 次の答えを止めておく（切り替えの途中を作る）。道の一部 → 開ける約束。 */
   holds: { match: RegExp; until: Promise<void> }[] = [];
+  /** 端末の線（つないだ順） */
+  readonly shells: WebSocketRoute[] = [];
   private seq = 0;
   private readonly routes = allowed();
 
@@ -97,7 +99,7 @@ export class Desk {
       const on = at ? "pc" : "";
       this.log.push({ on, method: "WS", path: `/${path}`, body: null, raw: "" });
       const id = /chat\/messages\/([^/]+)\/stream/.exec(path)?.[1];
-      if (id) this.box(on).streams.set(id, socket);
+      if (id) this.box(on).streams.set(id, socket); else this.shells.push(socket);
     });
   }
 

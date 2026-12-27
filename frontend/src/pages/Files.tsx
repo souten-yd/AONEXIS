@@ -140,7 +140,7 @@ export default function FilesPage() {
       try {
         progress(0);
         await apiUpload(machine, path, file, false, progress, controller.signal);
-        show(`${at("へ")}${file.name} をアップロードしました`);
+        show(`${at("へ ")}${file.name} をアップロードしました`);
       } catch (e) {
         if (controller.signal.aborted) {
           show(`${file.name} のアップロードを中止しました`);

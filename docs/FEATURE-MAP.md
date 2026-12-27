@@ -6,7 +6,7 @@
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
 - 機能: 39 件、画面: 31 本、API: 1188 本、ファイル: 1326 件、資料: 136 件、オプション機能: 32 件、ルートマップのルート: 239 本
-- どの機能にも属さない: API 0・画面 0・ファイル 6・オプション機能 0（資料 29・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 29・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -57,7 +57,7 @@
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 42 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 51 | 54 | 0 | 9 | 46 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 8 | 0 | 1 | 5 |
-| ほかの機械を手元の画面で使う（`one-desk`） | - | 7 | 2 | 0 | 0 | 1 | 2 |
+| ほかの機械を手元の画面で使う（`one-desk`） | - | 7 | 8 | 0 | 0 | 1 | 2 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 16 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 35 | 0 | 28 | 0 | 1 |
@@ -411,7 +411,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使う（相手の画面の API を、許可した道だけ通す）
 
 - API（7 本）: `/at`（1）、`/at/{machine}`（6）
-- ファイル（2 件）: `backend/app/addons/`（2）
+- ファイル（8 件）: `backend/app/addons/`（2）、`frontend/src/api/`（2）、`frontend/src/features/machines/`（4）
 - 資料: `docs/one-desk.md`
 - ルートマップ（2 本）: `desk-far`、`desk-lend`
 
