@@ -87,19 +87,43 @@ def _on_machine(model: str, messages: list[dict]) -> dict | None:
     return _there(node)
 
 
+def _alias_at(base_url: str) -> str:
+    """ゲートウェイを通さず、この機械のモデルへ直に送る会話の、モデルの登録名。こちらのモデルでなければ空。"""
+    from urllib.parse import urlsplit
+
+    from app.models_mgmt import nodes, swap_scheduler
+
+    where = urlsplit(str(base_url or ""))
+    if not where.port or not nodes._is_loopback(where.hostname or ""):  # noqa: SLF001
+        return ""
+    return next((name for name, info in swap_scheduler.default_snapshot().models.items() if info.port == where.port), "")
+
+
+def _short_of_room(room: dict) -> dict:
+    """メモリー（VRAM）が空くのを待っている段。空かなければ、起動せずに理由を返す（vram_gate）。
+    空きは 1 GiB きざみ（細かく揺れるたびに行が変わると、画面の秒数が数え直しになる）。"""
+    free, need = (int(room.get(key) or 0) / 2 ** 30 for key in ("free_bytes", "need_bytes"))
+    return {"phase": "queued", "detail": f"{room['message']}（空き 約 {free:.0f} GiB・必要 {need:.1f} GiB）"}
+
+
 async def current(base_url: str, model: str, messages: list[dict] | None = None) -> dict:
     """いまの段。messages は送る発言（「自動」の依頼がどの機械へ行ったかを知るため）。調べられなければ、実態の分からない「応答待ち」ではなく安全側の prefill にはしない。"""
-    from app.models_mgmt import gateway, swap_scheduler
+    from app.models_mgmt import gateway, swap_scheduler, vram_gate
 
-    if not gateway.is_gateway_url(base_url):
-        from app.security.offline import is_local_endpoint
-        return classify(None, local=bool(is_local_endpoint(base_url, model)), loaded=None)
     if str(model or "").startswith("cloud:"):
         return classify(None, local=False, loaded=None)
     try:
-        if remote := await asyncio.to_thread(_on_machine, model, messages or []):
+        if not gateway.is_gateway_url(base_url):
+            from app.security.offline import is_local_endpoint
+            alias = await asyncio.to_thread(_alias_at, base_url)
+            if not alias:
+                return classify(None, local=bool(is_local_endpoint(base_url, model)), loaded=None)
+        elif remote := await asyncio.to_thread(_on_machine, model, messages or []):
             return remote
-        alias = str((await asyncio.to_thread(gateway.resolve_instance, model))["alias"])
+        else:
+            alias = str((await asyncio.to_thread(gateway.resolve_instance, model))["alias"])
+        if room := vram_gate.status(alias).get("vram_wait"):
+            return _short_of_room(room)
         loaded, starting = await asyncio.to_thread(_loaded_state, alias)
         wait = swap_scheduler.get_scheduler().wait_state(alias)
     except Exception:  # noqa: BLE001 - 表示のための調べものが会話を止めない

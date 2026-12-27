@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7071 テスト（目的の未記入 7 ファイル）
+- backend: 580 ファイル、7073 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -5200,6 +5200,8 @@
 - `test_waiting_for_another_start_names_the_model_being_waited_for`
 - `test_external_model_is_not_called_prefill` — クラウドなどこちらで段が見えないモデルは、プリフィルと言わず応答待ち。
 - `test_scheduler_reports_why_a_request_is_waiting`
+- `test_a_chat_shows_loading_and_the_wait_for_memory` — 目的: モデルへ直に送る会話でも、ゲートウェイ越しでも、載っていない間はプリフィルと言わず、メモリーの空き待ちは空きと必要の量を出す。
+- `test_an_address_that_is_not_ours_keeps_the_old_wording` — 目的: 登録に無い宛先（別の機械・自分で立てたサーバー）は、これまでどおりの段にする。
 
 ### backend/tests/test_models_local_register.py
 
@@ -11994,7 +11996,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7797・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 837・試験 7799・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

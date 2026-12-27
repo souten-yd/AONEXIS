@@ -8,6 +8,7 @@ import { establishSession, hasSession } from "./support/session";
 const phases = [
   { phase: "loading", detail: "モデルを起動中", expect: "モデルを起動中" },
   { phase: "queued", detail: "順番待ち（maya-glm-m の起動の終わりを待っています）", expect: "maya-glm-m の起動の終わりを待っています" },
+  { phase: "queued", detail: "メモリーの空きを待っています（空き 約 11 GiB・必要 15.5 GiB）", expect: "メモリーの空きを待っています（空き 約 11 GiB" },
   { phase: "loading", detail: "推論 PC を起こしています（約 40 秒）", expect: "推論 PC を起こしています" },
   { phase: "waiting", detail: "推論 PC の応答を待っています", expect: "推論 PC の応答を待っています" },
   { phase: "prefill", detail: "読み込み中（プリフィル）", expect: "読み込み中（プリフィル）" },

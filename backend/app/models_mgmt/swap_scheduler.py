@@ -96,6 +96,7 @@ class ModelInfo:
     recently_unloaded: bool = False
     starting: bool = False  # 起動の途中（Job・プロセス・unit が動いているが、まだ応答できない）
     weights_missing: bool = False  # 重みのファイルが無い（載せ替え・先読みの対象にしない。weights.usable と同じ）
+    port: int = 0  # この機械で待ち受ける口（直に送る会話の宛先から、登録名を引く）
 
 
 @dataclass(frozen=True)
@@ -210,7 +211,7 @@ def default_snapshot() -> Snapshot:
                 parallel = 1
         models[alias] = ModelInfo(alias, runtime, role, loaded, parallel, str(item.get("model_path") or ""),
                                   warm, cold, unloaded, starting,
-                                  weights_missing=not weights.usable(item))
+                                  weights_missing=not weights.usable(item), port=int(item.get("port") or 0))
     snap = Snapshot(models, large)
     _snapshot_cache = (now, snap)
     return snap
