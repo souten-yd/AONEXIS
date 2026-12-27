@@ -640,7 +640,7 @@ def test_lender_restarting_behind_its_relay_is_not_busy(world, monkeypatch, refu
 
     monkeypatch.setattr(world.lender, "_route", stops_once)
     done = world.tool(prompt="a")
-    assert done["output"]["ok"] is True and "つなぎ直しています" in done["seen"] and len(world.lender.runs) == 1
+    assert done["output"]["ok"] is True and "推論 PC とつながりません（つなぎ直しています）" in done["seen"] and len(world.lender.runs) == 1
 
     world.lender.busy = "server_down"
     failed = world.tool(prompt="a")["error"]
@@ -653,15 +653,21 @@ def test_lender_restarting_behind_its_relay_is_not_busy(world, monkeypatch, refu
 def test_dropped_connection_resumes_and_gives_up_after_the_limit(world, monkeypatch):
     """目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
     評価: 様子を聞く途中で 3 回切れても 1 回の貸し出しのまま成功。ずっと切れていれば lender_lost で、段に「つなぎ直しています」が出る。
-    対象: remote.Link.patiently。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。"""
+      Job の進み具合には、機械の名前と、いま切れているかの印が入る（ホームが出す）。
+    対象: remote.Link.patiently, remote_run._Watch。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。2026-12-28 の評価の指摘 6（機械の名前が無く、切れても「実行中」）。"""
     from app.addons import remote
+    from app.jobs import service as jobs
 
     assert remote.RECONNECT_S == 180.0
     world.borrow()
     world.lender.steps = [{"phase": "generating"}]
     world.lender.cut = [("before", "GET", "/runs/r1"), ("after", "GET", "/runs/r1"), ("before", "GET", "/runs/r1")]
+    shown = []
+    keep = jobs.Job.set_progress
+    monkeypatch.setattr(jobs.Job, "set_progress", lambda self, *row, **more: (shown.append(more), keep(self, *row, **more))[1])
     done = world.tool(prompt="a")
-    assert done["output"]["ok"] is True and "つなぎ直しています" in done["seen"] and len(world.lender.runs) == 1
+    assert {row["machine"] for row in shown} == {"推論 PC"} and {row["lost"] for row in shown} == {True, False}
+    assert done["output"]["ok"] is True and "推論 PC とつながりません（つなぎ直しています）" in done["seen"] and len(world.lender.runs) == 1
 
     monkeypatch.setattr(remote, "RECONNECT_S", 0.3)
     world.lender.hold = True

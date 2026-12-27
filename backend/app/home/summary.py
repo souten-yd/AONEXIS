@@ -310,7 +310,18 @@ async def _jobs(user: User | None) -> dict:
     from app.jobs import router as jobs_router
 
     items = sorted([row for kind in HOME_JOB_KINDS for row in await jobs_router.listing(kind, 20, user.id)], key=lambda row: row.get("created_at") or 0, reverse=True)[:20]
+    if "settings.manage" in user_permissions(user):          # だれの Job でもない物は、管理者にだけ見せる
+        items = [*await asyncio.to_thread(_not_jobs), *items]
     return {"items": items, "running": sum(1 for j in items if j.get("status") in ("queued", "running"))}
+
+
+def _not_jobs() -> list[dict]:
+    """この人の Job ではない、いま動いている仕事を Job と同じ形で: 端末やチームが機械へ配ったコマンドと、ほかの機械から頼まれた物。"""
+    from app.addons import lending
+    from app.work import uses
+
+    return [*uses.going(), *({"id": f"lent:{row['id']}", "kind": "lent", "title": row["title"], "status": "running", "error": "", "created_at": row["since"], "finished_at": None,
+                              "progress": {"status": f"{row['name']} から · {row['what']}", "completed": None, "total": None}} for row in lending.going())]
 
 
 AGENT_TOOL_KIND_PREFIX = "addon.agent_tool."   # frontend/src/api/addonTools.ts と同じ

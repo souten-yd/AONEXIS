@@ -90,6 +90,30 @@ for (const width of [1280, 320]) {
       await page.screenshot({ path: info.outputPath("chat.png") });
     });
 
+    test("ホームで、頼まれて動いている物と、借りた拡張機能の機械・切断が分かる", async ({ page }, info) => {
+      await presetNewHome(page, { motion: "calm" });
+      await mockNewHome(page);
+      const job = (id: string, kind: string, title: string, progress: Record<string, unknown>) => ({ ...running, id, kind, title, progress });
+      const cut = "推論 PC とつながりません（つなぎ直しています）";
+      await page.route(/\/api\/v1\/home\/summary$/, (r) => {
+        const body = summaryBody();
+        body.sections.jobs.items = [job("lent:1", "lent", "pytest -q", { status: "司令塔 から · コマンド（app）", completed: null, total: null }),
+          job("m1", "addon.agent_tool.media-forge.make_image", "画像", { status: "作っています", machine: "推論 PC", lost: false }),
+          job("m2", "addon.agent_tool.media-forge.make_video", "動画", { status: cut, machine: "推論 PC", lost: true })] as never;
+        return r.fulfill({ json: body });
+      });
+      await page.goto("/");
+      const rows = page.getByTestId("home-job");
+      await expect(rows.filter({ hasText: "pytest -q" })).toContainText("司令塔 から · コマンド（app） · 経過");
+      await expect(rows.filter({ hasText: "推論 PC · 経過" })).toContainText("media-forge · 推論 PC · 経過");
+      const lost = rows.filter({ hasText: cut });
+      await expect(lost).toContainText("切断中");
+      await expect(lost).not.toContainText("実行中");
+      await lost.scrollIntoViewIfNeeded();
+      await fits(page);
+      await page.screenshot({ path: info.outputPath("home-machines.png") });
+    });
+
     test("ホームの「動いているもの」に、機械と数と進みが出る", async ({ page }, info) => {
       await presetNewHome(page, { motion: "calm" });
       await mockNewHome(page);

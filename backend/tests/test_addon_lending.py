@@ -83,6 +83,15 @@ class FakeAddon:
         return httpx.Response(200, json={"answer": "できました"})
 
 
+def lent_rows(client) -> list[tuple[str, str]]:
+    """管理者のホームの「動いているもの」に出る、頼まれて動いている物の (題, 下の行)。"""
+    from app.home import summary
+
+    summary.reset()
+    items = client.get("/api/v1/home/summary").json()["sections"]["jobs"]["items"]
+    return [(row["title"], row["progress"]["status"]) for row in items if row["kind"] == "lent"]
+
+
 class Borrower:
     """借りる側の役。ゲートウェイの鍵と、頼んだときに受け取った秘密の値を持つ。"""
 
@@ -552,8 +561,9 @@ def test_revoking_stops_the_run_and_removes_everything(lender):
     run = borrower.start({"mode": "hold"}).json()
     borrower.until(run, lambda view: view["phase"] == "generating")
     assert lender.client.get(ADMIN).json()["borrowers"][0]["active_runs"] == 1
+    assert lent_rows(lender.client) == [("fake.generate", f"{borrower.name} から · fake-addon")]
     assert lender.client.delete(f"{ADMIN}/{borrower.id}", headers=CSRF_HEADERS).json()["borrowers"] == []
-    assert jobs.get(run["job_id"]).status == "canceled"
+    assert jobs.get(run["job_id"]).status == "canceled" and lent_rows(lender.client) == []
     refused(borrower.call("GET", f"/runs/{run['run_id']}"), 403, "lend_not_approved")
     assert not list(lender.data.glob("uploads/*")) and not list(lender.data.glob("runs/*"))
     assert audits("addon.lend.revoke")[-1][0] == borrower.id

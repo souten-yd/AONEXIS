@@ -23,7 +23,7 @@ from app.work.units import Inside, Prepare, Result, Unit
 
 logger = logging.getLogger(__name__)
 
-WAIT_S = 25
+WAIT_S = remote.WATCH_S
 TAIL_MAX = 8 * 1024
 FILES_MAX = 10_000
 FILES_TOTAL_MAX = 1024 ** 3 + 256 * 1024 ** 2        # collect の上限に、記録と差分の分を足した大きさ
@@ -144,7 +144,8 @@ class Borrowed:
         try:
             while self._waiting:
                 asked = list(self._waiting)        # 答えを待つ間に頼んだ物は、次の回で
-                answer = await self.link.patiently("GET", "/work/runs", params={"after": after, "wait": WAIT_S}, through_busy=True, say=self.say)
+                answer = await self.link.patiently("GET", "/work/runs", params={"after": after, "wait": WAIT_S}, timeout=remote.WATCH_TIMEOUT, through_busy=True, say=self.say)
+                self.say("")                       # 通じている（切れていた間の文を消す）
                 after = str(answer.get("revision") if answer.get("revision") is not None else "")
                 views = {str(view.get("run")): self._checked(view) for view in answer.get("runs") or [] if isinstance(view, dict)}
                 for run in asked:

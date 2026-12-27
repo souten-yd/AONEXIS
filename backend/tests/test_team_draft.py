@@ -7,6 +7,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from pathlib import Path
@@ -200,6 +201,33 @@ def test_needs_the_same_permission_as_the_tool(admin_client, model, place, monke
     body = {"content": "任せて", "mode": "chat", "code_project": "one", "base_url": LOCAL, "model": "local-default"}
     assert admin_client.post(f"{CHAT}/{conversation}/send", json={**body, "code_team": True}, headers=CSRF_HEADERS).status_code == 403
     assert admin_client.get("/api/v1/commander/team-projects").status_code == 403
+
+
+def test_the_place_of_the_card_says_what_it_waits_for(monkeypatch):
+    """目的: 下書きを待つ間、相手の機械を起こしているなら、そう出す。評価: 待ちの段を順に返させ、流れた文を見る。
+    対象: chat_persist._say_drafting。根拠: 2026-12-28 の評価。約 19 秒、何も出ないままだった。"""
+    from app.models_mgmt import model_wait
+
+    states = [("prefill", "読み込み中（プリフィル）"), ("loading", "推論 PC を起こしています（約 40 秒）"), ("loading", "推論 PC を起こしています（約 40 秒）"), ("waiting", "応答待ち")]
+
+    async def current(base_url, name):
+        if not states:
+            raise asyncio.CancelledError
+        phase, detail = states.pop(0)
+        return {"phase": phase, "detail": detail}
+
+    class Job:
+        said: list[str] = []
+
+        def log(self, message, *, phase, label, **_):
+            assert (message, phase) == ("progress", "team_draft")
+            self.said.append(label)
+
+    monkeypatch.setattr(model_wait, "current", current)
+    monkeypatch.setattr(model_wait, "WAIT_POLL_SECONDS", 0)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(chat_persist._say_drafting(Job(), LOCAL, "auto"))
+    assert Job.said == ["下書きを作っています", "下書きを作っています。推論 PC を起こしています（約 40 秒）", "下書きを作っています"]
 
 
 def test_where_opencode_runs(monkeypatch):

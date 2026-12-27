@@ -408,7 +408,7 @@ ROUTES: tuple[Route, ...] = (
     Route("work-run", "backend", "inference_nodes", "egress",
           "コマンド（試験・確認・頼まれた実行）を、この機械と、登録したノードの AONEXIS（コマンドを任せる許可のある物）へ配る。作業場所の姿を束で 1 回送り、枠の空いた機械が次の仕事を取り、記録・差分・できた物を受け取る（約束は docs/distributed-work.md）",
           ("approval", "local_only", "confidential", "ssrf_guard", "no_secrets", "path_check"),
-          _o("work/run.py", "work/remote.py", "work/source.py", "placement/choose.py", "placement/machines.py", "placement/pick.py", "addons/remote.py", "addons/remote_run.py", "commander/team_bundle.py", "models_mgmt/nodes.py"), "ui",
+          _o("work/run.py", "work/remote.py", "work/source.py", "work/uses.py", "project_lab/far_runs.py", "placement/choose.py", "placement/machines.py", "placement/pick.py", "addons/remote.py", "addons/remote_run.py", "commander/team_bundle.py", "models_mgmt/nodes.py"), "ui",
           "宛先は {ノードの base_url}/lend/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。鍵らしいファイル・守る資料が入った作業場所は送らず、この機械だけで動かす。守る資料の仕事は手元の機械（nodes.is_hand）だけ。"
           "寝ている機械は、使うと決まってから起こす。返ってきた物は、名前・大きさ・SHA-256 を確かめて data/work/runs へ置く（作業場所へは書かない）。機械が落ちたときだけ、別の機械で 1 回やり直す"),
     Route("ui-placement", "frontend", "backend", "api",

@@ -4,6 +4,7 @@ from __future__ import annotations
 import posixpath
 import re
 import shlex
+from collections.abc import Sequence
 from typing import Annotated, Literal
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field
@@ -84,6 +85,11 @@ class Unit(_Strict):
     collect: list[Inside] = Field(default_factory=list, max_length=32)
     changes: bool = False
     network: Network = "none"
+
+
+def titled(names: Sequence[str]) -> str:
+    """まとめて頼んだ仕事の題（最初の名前と、残りの数）。"""
+    return " ".join(names[0].split())[:80] + (f" ほか {len(names) - 1} 件" if len(names) > 1 else "")
 
 
 class Result(BaseModel):

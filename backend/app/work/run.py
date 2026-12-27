@@ -93,6 +93,7 @@ class Report:
     seconds: float = 0
     alone_seconds: float = 0                               # 1 台だけで動かしたときの見込み
     ended: bool = False
+    job_id: str = ""                                       # この頼みを見せている Job（無ければ、画面は記録から見せる）
 
     @property
     def state(self) -> str:
@@ -105,7 +106,7 @@ class Report:
         return self.state == "passed"
 
     def view(self) -> dict[str, Any]:
-        return {"id": self.id, "kind": self.kind, "project": self.project, "folder": str(self.folder), "pid": os.getpid(), "state": self.state, "spread": self.spread, "why": self.why,
+        return {"id": self.id, "kind": self.kind, "project": self.project, "folder": str(self.folder), "pid": os.getpid(), "job_id": self.job_id, "state": self.state, "spread": self.spread, "why": self.why,
                 "done": sum(row.done for row in self.rows), "total": len(self.rows), "started_at": self.started_at, "seconds": round(self.seconds, 1),
                 "alone_seconds": round(self.alone_seconds, 1), "machines": list(self.machines.values()), "refused": self.refused, "left_out": self.left_out,
                 "units": [row.view() for row in self.rows]}
@@ -115,12 +116,12 @@ OnChange = Callable[[Report], None]
 
 
 async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), kind: str = "run", machines: Sequence[str] | None = None,
-              spread: str | None = None, local_only: bool = False, fail_fast: bool = False, on_change: OnChange | None = None, job: Any = None) -> Report:
+              spread: str | None = None, local_only: bool = False, fail_fast: bool = False, on_change: OnChange | None = None, job: Any = None, job_id: str = "") -> Report:
     """units を配って動かし、全部終わったら結果を返す。始められなければ WorkError。
 
     - prepare: 全部の仕事の支度か、仕事の id → 支度。
     - machines・spread: この 1 回だけ変える機械（優先の順。この機械は "local"。空の並びなら自動）と並べ方（auto・one・many）。無ければ kind の配り方に従う。
-    - on_change: 変わるたびに今の Report を渡す（すぐ返る関数）。job: 進み具合を書く Job。
+    - on_change: 変わるたびに今の Report を渡す（すぐ返る関数）。job: 進み具合を書く Job。job_id: on_change で進み具合を見せている Job。
     - やめるときは、この coroutine を取り消す（動いている全部の機械へ伝わる）。
     """
     if not units:
@@ -138,7 +139,7 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
     try:
         refusal, past = await asyncio.gather(asyncio.to_thread(source.refusal, local_only=local_only), asyncio.to_thread(store.past, source.id))
         choice, rows = await pick.pick(kind, units, on=machines, spread=spread, local_only=local_only, unsendable=refusal, past=past, fresh=True)
-        report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out,
+        report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out, job_id=job_id or str(getattr(job, "id", "")),
                         refused=[{"machine": one, "name": rows[one]["name"] if one in rows else one, "reason": why} for one, why in choice.refused.items()])
         if not choice.machines:
             raise WorkError(choice.why)
@@ -473,9 +474,36 @@ def saved(run_id: str = "") -> list[dict[str, Any]]:
     found = []
     for path in runs_dir().glob(f"{run_id if re.fullmatch('w[0-9a-f]{8}', run_id) else 'w*' if not run_id else '-'}/report.json"):
         view = keystore.read_json(path)
-        if view.get("state") == "running" and not psutil.pid_exists(int(view.get("pid") or 0)):
+        if view.get("state") == "running" and not _carried(view):
             view["state"] = "lost"
         found.append(view)
+    return sorted(found, key=lambda view: -float(view.get("started_at") or 0))
+
+
+def _carried(view: dict[str, Any]) -> bool:
+    """記録を書いていたプロセスが、まだいるか。同じ番号の別のプロセス（頼みより後に始まった物）は数えない。"""
+    try:
+        return psutil.Process(int(view.get("pid") or 0)).create_time() <= float(view.get("started_at") or 0) + 5
+    except (psutil.Error, ValueError):
+        return False
+
+
+_over: set[str] = set()                # もう終わったと分かった回（読み直さない）
+
+
+def going() -> list[dict[str, Any]]:
+    """いま動いている回のうち、Job で見せていない物（端末から呼んだ ./deck.sh work・チームの確認・ワークフロー）。
+
+    どのプロセスが動かしていても、記録から分かる。ホームが数秒ごとに読むので、終わった回は 1 度しか読まない。"""
+    held = {path.parent.name: path for path in runs_dir().glob("w*/report.json")}
+    _over.intersection_update(held)
+    found = []
+    for run_id in held.keys() - _over:
+        view = keystore.read_json(held[run_id])
+        if view.get("state") != "running" or view.get("job_id") or not _carried(view):
+            _over.add(run_id)
+        else:
+            found.append(view)
     return sorted(found, key=lambda view: -float(view.get("started_at") or 0))
 
 

@@ -403,6 +403,12 @@ async def sweep_loop() -> None:
         await asyncio.sleep(3600)
 
 
+def going() -> list[dict[str, Any]]:
+    """任されて動いているチーム。"""
+    return [{"id": team["id"], "borrower": team["lent_to"], "what": "チーム", "title": str(team.get("name") or ""), "count": 1,
+             "since": float(team["lent"].get("at") or 0)} for team in filter(_running, _lent())]
+
+
 def in_use(now: float | None = None) -> list[str]:
     """この機械を眠らせると困る理由。答えを待つだけのチームは、聞いてから 30 分だけ数える（起きれば続きから動く）。"""
     now, running, asking = time.time() if now is None else now, 0, 0

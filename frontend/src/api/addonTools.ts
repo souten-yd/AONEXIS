@@ -25,6 +25,11 @@ export const listAgentToolJobs = (limit = 20) =>
 export const WORK_JOB_KIND = "work.run";
 export interface WorkProgress { status?: string; completed?: number | null; total?: number | null; machines?: string }
 
+/** ほかの機械から頼まれて、この機械で動いている物（ホームの要約だけに入る。progress.status に「だれから · 何を」）。 */
+export const LENT_KIND = "lent";
+/** 借りている Add-on の Job の進み具合。machine は動かしている機械、lost はつながらない間（status に理由）。 */
+export interface BorrowedProgress { machine?: string; lost?: boolean; status?: string }
+
 /** 「3 / 8 · 推論 PC・この機械」（狭い画面で切れても数が残る順）。起こしている間などは、その様子を先に出す。 */
 export function workProgressText(progress: WorkProgress | undefined): string {
   const count = progress?.total ? `${progress.completed ?? 0} / ${progress.total}` : "";

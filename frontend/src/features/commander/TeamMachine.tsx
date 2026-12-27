@@ -72,14 +72,14 @@ export function remoteLine(team: Team, now = Date.now() / 1000): string {
   }
   if (r.step === "running") return `${r.name} で動いています`;
   const size = r.done != null && r.total && r.total > 1_000_000 ? ` ${mb(r.done)}/${mb(r.total)} MB` : "";
-  return `${r.name}: ${r.said || "用意しています"}${size}`;
+  return `${r.said?.startsWith(r.name) ? "" : `${r.name}: `}${r.said || "用意しています"}${size}`;
 }
 
 /** 機械の様子と、利用者に知らせること（受け取れなかった変更・渡さなかった物）。この機械のチームなら何も出さない。 */
 export function RemoteNote({ team, className = "" }: { team: Team; className?: string }) {
   const r = team.remote;
   if (!r) return null;
-  const done = team.leader_run?.status !== "running" && r.step === "running" && !r.lost;
+  const done = (team.leader_run?.status ?? team.room?.leader_status) !== "running" && r.step === "running" && !r.lost;
   return (
     <div data-team-remote={r.machine} className={`min-w-0 break-words text-xs text-zinc-600 dark:text-zinc-300 ${className}`}>
       <p className={r.lost ? "font-semibold text-amber-800 dark:text-amber-300" : ""}>{done ? `${r.name} で動かしました` : remoteLine(team)}</p>

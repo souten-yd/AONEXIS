@@ -37,6 +37,8 @@ SECRET_HEADER = "X-Control-Deck-Lend"
 TIMEOUT = httpx.Timeout(60.0, connect=5.0)
 RECONNECT_S = 180.0            # 通信が切れても、最後に通じてからこれだけは待ち直す
 RETRY_S = 1.0                  # つなぎ直しの最初の間（だんだん延ばして 5 秒まで）
+WATCH_S = 6                    # 様子が変わるのを待ってもらう長さ（貸す側の上限は 25 秒）。黙って切れた線に、この倍の時間で気づく
+WATCH_TIMEOUT = httpx.Timeout(2 * WATCH_S, connect=5.0)
 HEALTH_TIMEOUT_S = 10.0        # 様子の確認で、ほかの Add-on の確認まで待たせない
 CATALOG_TTL_S = 10.0           # 様子の確認（Add-on ごとに 15 秒おき）を、機械ごとに 1 回の問い合わせへまとめる
 JSON_LIMIT = 8 * 1024 * 1024
@@ -124,6 +126,11 @@ def purge(machine: str) -> None:
 
 # ---- 通信 ----
 
+def cut(name: str) -> str:
+    """通信が切れて、つなぎ直している間の文（どの画面でも同じ）。"""
+    return f"{name} とつながりません（つなぎ直しています）"
+
+
 class Link:
     """貸す側 1 台への通信。`async with` の間、接続を使い回す。控え（standby/link.py）は、道・見出し・許可の記録だけを替えて使う。"""
 
@@ -208,7 +215,7 @@ class Link:
                 if now - lost_at >= (self.reconnect_s or RECONNECT_S):
                     raise RemoteError("lender_lost", f"{self.name} との通信が切れたまま戻りません（{exc}）") from exc
             if say is not None:
-                say("つなぎ直しています")
+                say(cut(self.name))
             await asyncio.sleep(delay)
             delay = min(delay * 2, 5.0)
 
@@ -316,6 +323,7 @@ async def rouse(node: dict, reason: str, say: Callable[[str], None]) -> None:
 async def ready(link: Link, say: Callable[[str], None]) -> None:
     """頼める状態にする。寝ていれば起こして待つ。使用中なら待たずに理由を返す。"""
     node = link.node
+    say("つないでいます")
     try:
         await _confirm(link)
         return

@@ -13,12 +13,13 @@ from __future__ import annotations
 import asyncio
 
 WAIT_POLL_SECONDS = 1.0
+WAITING = {"phase": "waiting", "detail": "モデルの応答を待っています"}
 
 
 def classify(wait: dict | None, *, local: bool, loaded: bool | None, starting: bool = False) -> dict:
     """段の判定（副作用なし）。wait は SwapScheduler.wait_state、loaded は載っているか（不明は None）。"""
     if not local:
-        return {"phase": "waiting", "detail": "モデルの応答を待っています"}
+        return dict(WAITING)
     if wait:
         kind = wait.get("kind")
         names = "・".join(wait.get("waiting_for") or [])
@@ -43,24 +44,51 @@ def _loaded_state(alias: str) -> tuple[bool | None, bool]:
     return info.loaded, info.starting
 
 
-def _on_machine(model: str) -> dict | None:
-    """別の機械で動く依頼の段（機械を起こしている・モデルを読み込んでいる・読み込み中）。この機械で動くなら None。"""
+def _spread(model: str, messages: list[dict]) -> dict | None:
+    """「自動」で空いている手元の機械へ分けた依頼の段。この機械で動くなら None。"""
+    from app.models_mgmt import auto_spread, nodes, usage_placement
+
+    if model not in ("", "auto"):
+        return None
+    chosen = auto_spread._was(auto_spread._thread({"messages": messages}))  # noqa: SLF001 - 決めた行き先を読むだけ
+    if chosen in ("", nodes.LOCAL_ID):
+        return dict(WAITING) if auto_spread.crowded(model, usage_placement.current_usage()) else None      # これから決まる
+    node = nodes.get(chosen)
+    if node is None or not nodes.is_available(node):
+        return None
+    return _there(node)
+
+
+def _there(node: dict) -> dict:
+    """読み込み済みの別の機械で待っている依頼の段。枠が埋まっていると、順番待ちか読み込み中かはこちらから見えない。"""
+    from app.models_mgmt import nodes
+
+    machine = node.get("name") or node["id"]
+    if nodes.state(node["id"]).inflight > nodes.slots_total(node):
+        return {"phase": "queued", "detail": f"{machine} の順番待ち（ほかの生成の終わりを待っています）"}
+    if nodes.slots_busy(node) >= nodes.slots_total(node):
+        return {"phase": "waiting", "detail": f"{machine} の応答を待っています"}
+    return {"phase": "prefill", "detail": f"{machine} で読み込み中（プリフィル）"}
+
+
+def _on_machine(model: str, messages: list[dict]) -> dict | None:
+    """別の機械で動く依頼の段（機械を起こしている・モデルを読み込んでいる・順番待ち・読み込み中）。この機械で動くなら None。"""
     from app.models_mgmt import node_router, node_wake, nodes
 
     found = node_router.destination(model)
     if found is None:
-        return None
+        return _spread(model, messages)
     node, name = found
     machine = node.get("name") or node["id"]
     if node_wake.is_waking(node["id"]) or not nodes.is_available(node):
         return {"phase": "loading", "detail": f"{machine} を起こしています（{node_wake.seconds_text(node)}）"}
     if not nodes.has_loaded(node, name):
         return {"phase": "loading", "detail": f"{machine} でモデルを読み込んでいます"}
-    return {"phase": "prefill", "detail": f"{machine} で読み込み中（プリフィル）"}
+    return _there(node)
 
 
-async def current(base_url: str, model: str) -> dict:
-    """いまの段。調べられなければ、実態の分からない「応答待ち」ではなく安全側の prefill にはしない。"""
+async def current(base_url: str, model: str, messages: list[dict] | None = None) -> dict:
+    """いまの段。messages は送る発言（「自動」の依頼がどの機械へ行ったかを知るため）。調べられなければ、実態の分からない「応答待ち」ではなく安全側の prefill にはしない。"""
     from app.models_mgmt import gateway, swap_scheduler
 
     if not gateway.is_gateway_url(base_url):
@@ -69,11 +97,11 @@ async def current(base_url: str, model: str) -> dict:
     if str(model or "").startswith("cloud:"):
         return classify(None, local=False, loaded=None)
     try:
-        if remote := await asyncio.to_thread(_on_machine, model):
+        if remote := await asyncio.to_thread(_on_machine, model, messages or []):
             return remote
         alias = str((await asyncio.to_thread(gateway.resolve_instance, model))["alias"])
         loaded, starting = await asyncio.to_thread(_loaded_state, alias)
         wait = swap_scheduler.get_scheduler().wait_state(alias)
     except Exception:  # noqa: BLE001 - 表示のための調べものが会話を止めない
-        return {"phase": "waiting", "detail": "モデルの応答を待っています"}
+        return dict(WAITING)
     return classify(wait, local=True, loaded=loaded, starting=starting)

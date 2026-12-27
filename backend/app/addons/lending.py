@@ -323,15 +323,24 @@ async def _forget(row: dict[str, Any]) -> None:
     await asyncio.to_thread(remove)
 
 
+def going() -> list[dict[str, Any]]:
+    """ほかの機械から頼まれて、いま動いている物の全部（Add-on・コマンド・チーム）。許可の一覧の件数と、ホームの「動いているもの」が使う。"""
+    from app.commander import lent_teams
+    from app.work import lent
+
+    with _LOCK:
+        names = {row["id"]: row["name"] for row in _borrowers()}
+        runs = [{"id": run["id"], "borrower": run["borrower_id"], "what": run["addon"], "title": run["contribution"], "count": 1, "since": run["created_at"]}
+                for run in _records().values() if run["state"] not in TERMINAL]
+    return [{**row, "name": names[row["borrower"]]} for row in [*runs, *lent.going(), *lent_teams.going()] if row["borrower"] in names]
+
+
 def overview() -> dict[str, Any]:
     """管理者の画面。秘密の値もハッシュも出さない。"""
     from app.database import SessionLocal
     from app.models import User
 
-    now = time.time()
-    with _LOCK:
-        rows = _borrowers()
-        runs = list(_records().values())
+    now, rows, running = time.time(), _borrowers(), going()
     pending, approved = [], []
     with SessionLocal() as db:
         for row in rows:
@@ -349,7 +358,7 @@ def overview() -> dict[str, Any]:
                 "id": row["id"], "name": row["name"], "addons": row["addons"], **_allowed(row), "approved_at": row["approved_at"],
                 "approved_by": user.username if user is not None else "", "owner_ok": working,
                 "last_used_at": row.get("last_used_at"),
-                "active_runs": sum(1 for run in runs if run["borrower_id"] == row["id"] and run["state"] not in TERMINAL),
+                "active_runs": sum(one["count"] for one in running if one["borrower"] == row["id"]),
             })
     return {"pending": pending, "borrowers": approved, "addons": [
         {"id": item["id"], "name": item["name"], "enabled": bool(item["enabled"])}
