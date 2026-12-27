@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 import shutil
@@ -141,6 +142,17 @@ from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 
 CSRF_HEADERS = {"X-Requested-With": "ControlDeck"}
+
+
+class _LoggerTable(dict):
+    """全 logger の一覧。pytest は試験の段ごとにこれを写さずに回すので、その間にアプリの裏の thread が部品を
+    読み込む（logger が増える）と、合格した試験が片付けだけ落ちた（2026-12-27）。回す時に写しを渡す。"""
+
+    def values(self):
+        return list(super().values())
+
+
+logging.Logger.manager.loggerDict = _LoggerTable(logging.Logger.manager.loggerDict)
 
 
 @pytest.fixture

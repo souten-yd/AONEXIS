@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 554 ファイル、6677 テスト（目的の未記入 7 ファイル）
+- backend: 554 ファイル、6679 テスト（目的の未記入 7 ファイル）
 - E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
@@ -3514,6 +3514,7 @@
 - `test_resource_job_oom_is_normalized_profiled_and_not_retried`
 - `test_two_exclusive_resource_jobs_execute_serially`
 - `test_jobs_api_hides_other_owners_and_streams_snapshot`
+- `test_a_late_row_write_does_not_overwrite_the_final_state` — 目的: 先に始まった DB への書き込みが遅れても、後から書いた終わりの状態を古い状態で上書きしないこと。
 - `test_resumable_job_saves_only_resume_params_privately` — 目的: 再開できる Job の作成で、再開に要る引数だけを 0600 の JSON に残すこと。
 - `test_finished_resumable_job_forgets_record` — 目的: 成功・失敗で終わった Job の再開用の記録を消すこと。
 - `test_canceled_resumable_job_is_not_resumed` — 目的: 利用者が止めた Job の記録は消し、再起動の後に勝手に再開しないこと。
@@ -8771,6 +8772,7 @@
 - `test_catalog_readers_accept_docstring_comment_and_sidecar` — 目的: 試験の目録（目的・評価・対象）を docstring・JS のコメント・横の *.test.toml のどれからも読める（T3 の準備）。
 - `test_own_tmpdir_false_keeps_the_callers_tmpdir` — 目的: suite の own_tmpdir=false で TMPDIR を実行ごとの長い置き場へ差し替えない（Unix ソケットの経路が 100 字を超える MediaForge の試験のため）。
 - `test_run_without_results_never_ends_with_a_passing_verdict` — 目的: 結果の無い実行（収集の失敗など）の最後の行が「判定: 合格」にならない。
+- `test_new_loggers_during_a_test_step_do_not_break_pytest` — 目的: 試験の準備・片付けに入る瞬間に、アプリの裏の thread が部品を読み込んで（新しい logger を作って）も落ちないこと。
 
 ### backend/tests/test_testharness_affected.py
 
@@ -11397,7 +11399,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 803・試験 7370・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 417）
+- 試験ファイル 803・試験 7372・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 220 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
