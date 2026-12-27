@@ -863,6 +863,23 @@ def blob_info(sha256: str) -> tuple[str, sqlite3.Row] | None:
     return None
 
 
+def known_blobs(digests: set[str]) -> set[str]:
+    """digests のうち、知識の原本として持っている物（たくさんのファイルをまとめて見くらべる）。"""
+    found: set[str] = set()
+    rows = sorted(digests)
+    for shard in SHARDS if rows else ():
+        if not shard_path(shard).exists():
+            continue
+        conn = connect(shard)
+        try:
+            for at in range(0, len(rows), 500):
+                part = rows[at:at + 500]
+                found.update(row["sha256"] for row in conn.execute(f"SELECT sha256 FROM blobs WHERE sha256 IN ({','.join('?' * len(part))})", part))
+        finally:
+            conn.close()
+    return found
+
+
 def blob_path(sha256: str) -> Path:
     """読み出し用のパス。記録された保存先が使えなければバックアップ先の写しを探す。"""
     info = blob_info(sha256)
