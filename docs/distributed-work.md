@@ -26,6 +26,8 @@
 - `spread=one`: 1 台を選んで全部そこで。`many`: 分けられる仕事を候補の全部へ。`auto`: 仕事が 2 つ以上あり、送る手間より並べる得が大きいときだけ並べる。
 - `wake`: 寝ている機械を起こして使ってよいか（既定はよい）。
 - `addon:<id>`・`llm` は、それぞれの今の設定が正本。placement は読み書きの窓口で、写しを持たない。
+- `llm` の自動: 1 つの依頼は分けられないので、**依頼ごと**に分ける（`models_mgmt/auto_spread.py`）。この機械のモデルが読み込み済みで空いていればこの機械。埋まっているか、まだ読み込んでいなければ、起きている手元の機械の読み込み済みのモデルへ（寝ている機械は起こさない）。会話や作業の続きは同じ機械へ送り、読み込んだ文脈を捨てない。`spread: one` なら、この機械だけで順番を待つ。名指し・用途ごとの割り当て・機械を決めたときは、これまでどおりその決まりだけに従う。
+- 試験・確認のコマンド（`check`）の機械は、チームごとではなく、この設定 1 つに従う。自動で配るのは `.controldeck/work.json` のあるプロジェクトだけ。コマンドは別々の写しで動くので、前のコマンドが作ったファイルは見えない。
 
 ### 機械の姿（`placement/machines.py`）
 `{id, name, here, os: "linux"|"mac", arch, awake, wakeable, wake_s, cores, load, memory_free_gb, memory_total_gb, slots: {total, busy}, tools: {python: "3.12.x", node: "26.x", …}, allows: {work, teams, addons: […]}, hand, reason}`

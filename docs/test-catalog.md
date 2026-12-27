@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 571 ファイル、6971 テスト（目的の未記入 7 ファイル）
+- backend: 572 ファイル、6978 テスト（目的の未記入 7 ファイル）
 - E2E: 255 spec、710 テスト
 
 ## backend（backend/tests）
@@ -852,6 +852,18 @@
 - `test_nexarch_new_workspace_refused_when_codedev_outside_roots`
 - `test_chat_workspace_per_conversation` — 会話ごとに別の作業場所。作った後は _last_code_project が同じ場所を返す（次のターンで使い回す）。
 - `test_chat_workspace_is_created_even_when_default_project_path_is_set` — OpenCode の設定の既定の作業場所があっても、AI アシスタントの会話は会話ごとの作業場所を作る（使い回さない）。
+
+### backend/tests/test_auto_spread.py
+
+目的: 「自動」の LLM の依頼を、空いている手元の機械へも分けること（models_mgmt/auto_spread.py）。 目的: (1) この機械のモデルが空いていればこの機械。埋まっているか読み込んでいなければ、起きている手元の機械の読み込み済みのモデルへ (2) 会話や作業の続きは、同じ機械へ。並んで動く別の作業は、別の機械へ分かれる (3) 名指し・手で決めた割り当て・「1 台で」・ほかの機械から回ってきた依頼は、分けない (4) 外の機械・寝ている機械・依頼の収まらないモデル・道具や画像を扱えないモデルへは回さない (5) アプリの中の会話や下ごしらえも同じに分かれ、守る資料の会話が「外部」と取り違えられない 根拠: 2026-12-28 利用者「一通りの機能を柔軟に分散して効率よく実行したい。自動で分散する方法と、手動で設定できる方法を持って」。docs/distributed-work.md。 対象: file:backend/app/models_mgmt/auto_spread.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/node_router.py, api:POST /api/v1/llm/v1/chat/completions 評価: 模擬の推論 PC（本物の HTTP）と、この機械の LLM の空きを切り替える作り物で、行き先を見る。
+
+- `test_a_free_machine_here_comes_first_and_a_full_one_spreads`
+- `test_the_next_turn_goes_to_the_same_machine` — 並んだ 2 つの作業が、この機械と推論 PC に分かれ、続きの依頼で行き来しない（読み込んだ文脈を捨てない）。
+- `test_what_was_decided_by_hand_is_never_spread`
+- `test_only_a_machine_that_can_answer_is_used`
+- `test_a_machine_outside_is_never_used`
+- `test_requests_really_go_there_and_stay_when_relayed` — 評価: ゲートウェイへの本物の要求が推論 PC の読み込み済みのモデルで答え、ほかの機械から回ってきた依頼は送り返さない。
+- `test_calls_inside_the_app_spread_and_stay_in_hand`
 
 ### backend/tests/test_auto_update.py
 
@@ -11823,7 +11835,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 826・試験 7681・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 415）
+- 試験ファイル 827・試験 7688・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 332 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12173,7 +12185,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
-| `distributed-work` | 4 | 2 |
+| `distributed-work` | 4 | 3 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -12182,7 +12194,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 137 |
+| `models` | 22 | 138 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 52 |
 | `opencode` | 3 | 37 |

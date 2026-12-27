@@ -60,6 +60,7 @@ class Candidate:
     hand: bool
     model: str = ""          # 用途の割り当てが決めたモデル（そのノードでの名前）。空なら依頼のモデルのまま
     wait: bool = False       # 枠が埋まっていたら空くまで待つ（用途が「その機械だけ」のとき）
+    spare: bool = False      # 空いていれば使うだけの機械（auto_spread）。だめなら起こさずに次へ
 
 
 def intent_of(request: Request) -> str:
@@ -588,7 +589,7 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
         except _Retry:
             _record(model=model, skipped=cand.id, confidential=confidential)
             # 健康確認の間に眠っていた機械: 割り当てた機械か、ほかに候補が無いときだけ、1 回起こして送り直す
-            if cand.id not in woken and (cand.model or not queue) and nodes.is_wakeable(cand.node):
+            if cand.id not in woken and not cand.spare and (cand.model or not queue) and nodes.is_wakeable(cand.node):
                 woken.add(cand.id)
                 await nodes.probe(cand.node)
                 if nodes.is_available(cand.node) or (nodes.is_wakeable(cand.node) and await wake_asleep(model, [cand.node], confidential=confidential)):

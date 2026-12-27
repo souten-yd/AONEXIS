@@ -380,11 +380,15 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
 
     if usage_placement.has_active() and usage_placement.wants_nodes(usage_placement.current_usage()):
         return base, model      # 用途の割り当てが機械（ノード）を先に・だけにする: ゲートウェイ（node_router）の振り分けに任せる
-    model = settle_auto(model)
+    named, model = model, settle_auto(model)
     if model and ((inference_nodes.has_remote_alias(model) and not _local_has(model)) or node_only.is_on(model)):
         # 別の機械のノードだけが持つモデル: この機械の実インスタンスは無い。ゲートウェイ自身へ送り、振り分け（node_router）に任せる
         return base, model
     instance = resolve_instance(model)
+    from app.models_mgmt import auto_spread
+
+    if auto_spread.crowded(named, usage_placement.current_usage()):
+        return base, "auto"      # この機械が埋まっている間の「自動」は、空いている手元の機械へ（選ぶのは node_router の入口）
     from app.models_mgmt import llm_adapters
 
     adapter = llm_adapters.get(str(instance.get("runtime")))
@@ -1251,9 +1255,7 @@ async def _gateway_chat(request: Request):
         payload["model"] = settled
     # 推論ノード（登録した別の機械）へ振る（models_mgmt/node_router.py）。先頭の候補がこの機械なら従来の経路へ進む。
     # 守る資料の要求は手元のノードだけ。全部落ちていればクラウドへ逃がさず 503。
-    from app.models_mgmt import node_router
-
-    from app.models_mgmt import runpod_auto
+    from app.models_mgmt import auto_spread, node_router, runpod_auto
 
     confidential = is_confidential_request(request)
     data_class = runpod_auto.class_of(request.headers)        # 要求が名乗る資料の区分（付けない経路は「分からない」）
@@ -1269,6 +1271,8 @@ async def _gateway_chat(request: Request):
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
     plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
                                             here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
+    if not node_router.is_relayed(request):
+        plan = await asyncio.to_thread(auto_spread.widen, payload, plan, asked=asked, usage=usage)      # 「自動」は、空いている手元の機械へも分ける
     plan = await node_router.guard_external(request, payload, plan)
     if plan is not None:
         node_response = await node_router.dispatch(request, payload, plan, confidential=confidential, usage=usage)

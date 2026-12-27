@@ -25,6 +25,11 @@ const SPREAD_HINTS: Record<Spread, string> = {
   one: "1 台を選び、全部をそこで動かします。",
   many: "使える機械の全部で同時に動かします。空いた機械から次を取ります。",
 };
+/** AI は 1 つの依頼を分けられないので、分けるのは依頼ごと。 */
+const LLM_SPREAD_HINTS: Partial<Record<Spread, string>> = {
+  auto: "この機械の AI が埋まっているか、まだ読み込んでいないときは、起きている機械の読み込み済みの AI も使います。会話の続きは同じ機械で動かします。",
+  one: "この機械だけで動かし、埋まっていれば順番を待ちます。",
+};
 const isAddon = (kind: string) => kind.startsWith("addon:");
 
 export function WorkPlacementSettings() {
@@ -148,8 +153,8 @@ function KindRow({ kind: k, machines, canEdit, onBorrow }: { kind: PlacementKind
             <div className={`${foldBodyClass} space-y-3`}>
               {set.spread !== undefined && (
                 <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
-                  <div className="min-w-0 flex-1 basis-40"><p className="text-sm">何台で動かすか</p><p className={settingsHintClass}>{SPREAD_HINTS[set.spread]}</p></div>
-                  <ChoiceButtons ariaLabel={`${k.label}を何台で動かすか`} value={set.spread} options={SPREADS} disabled={!canEdit || save.isPending} onChange={(spread) => put({ spread })} />
+                  <div className="min-w-0 flex-1 basis-40"><p className="text-sm">何台で動かすか</p><p className={settingsHintClass}>{(k.kind === "llm" && LLM_SPREAD_HINTS[set.spread]) || SPREAD_HINTS[set.spread]}</p></div>
+                  <ChoiceButtons ariaLabel={`${k.label}を何台で動かすか`} value={set.spread} options={k.spreads ? SPREADS.filter(([id]) => k.spreads!.includes(id)) : SPREADS} disabled={!canEdit || save.isPending} onChange={(spread) => put({ spread })} />
                 </div>
               )}
               {set.spread !== undefined && set.spread !== "one" && others.length > 0 && (
