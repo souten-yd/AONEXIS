@@ -56,9 +56,9 @@ def world(request, monkeypatch, tmp_path):
             raise AITargetUnavailable('local generation unit is not running')
         return list(state['pids'])
     monkeypatch.setattr(up, '_unit_pids', unit_pids)
-    monkeypatch.setattr(up.psutil, 'Process', Process)
-    monkeypatch.setattr(up.psutil, 'net_connections', lambda kind: [SimpleNamespace(
-        status=up.psutil.CONN_LISTEN, laddr=SimpleNamespace(ip='127.0.0.1', port=PORT), pid=state['listen_pid'])])
+    # psutil そのものは替えない。替えている間に別の thread が一覧を読むと、psutil が偽物を覚えて後の試験まで残る
+    monkeypatch.setattr(up, 'psutil', SimpleNamespace(**{**vars(up.psutil), 'Process': Process, 'net_connections': lambda kind: [SimpleNamespace(
+        status=up.psutil.CONN_LISTEN, laddr=SimpleNamespace(ip='127.0.0.1', port=PORT), pid=state['listen_pid'])]}))
     return SimpleNamespace(target=AITarget(item['base_url'], 'pick', True), item=item, model=model, state=state, procs=procs)
 
 
