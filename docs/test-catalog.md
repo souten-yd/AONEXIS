@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 567 ファイル、6905 テスト（目的の未記入 7 ファイル）
+- backend: 569 ファイル、6923 テスト（目的の未記入 7 ファイル）
 - E2E: 255 spec、709 テスト
 
 ## backend（backend/tests）
@@ -4078,6 +4078,21 @@
 - `test_inputs_travel_and_restart_resumes`
 - `test_account_names_are_hidden_and_come_back`
 - `test_simultaneous_requests_make_one_team`
+
+### backend/tests/test_lent_work.py
+
+目的: ほかの機械からコマンドの実行を任される側（app/work/lent.py と、その口）。 目的: 許可した相手の頼みだけを、送られた作業場所の姿に対して箱の中で動かし、結果を欠けずに渡す。相手の手違い・取り消し・再起動で、残り物も 2 度の実行も出さない。 評価: 借りる側の役から本物の口へ頼む。許可なし・許可を切った後は 403 で、控えも消える。束は確かめてから入り、2 回目は足りない分だけを求める。同じ key は同じ仕事。 枠が無ければ 409。様子はまとめて 1 本で待てる。取り消し・受け取り・3 日と 7 日の掃除・再起動の中断が約束どおり。監査に、コマンドと出力は残らない。 箱を使えない所では、箱の代わりにその場で動かす（箱そのものは test_work_box.py）。最後の 1 つだけは、使える所で本物の箱を通す。 対象: file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py 根拠: docs/distributed-work.md の「貸す側の口」（2026-12-28、利用者「開発を Mac から分散して実行できるように」）。
+
+- `test_a_unit_runs_on_what_was_sent_and_the_results_come_back`
+- `test_only_what_is_missing_is_asked_for_the_second_time`
+- `test_a_bundle_is_not_trusted`
+- `test_work_is_a_separate_permission_and_losing_it_leaves_nothing`
+- `test_the_same_key_is_the_same_run_and_slots_are_limited`
+- `test_many_runs_are_followed_with_one_request`
+- `test_a_restart_ends_what_was_running`
+- `test_old_results_and_places_are_swept`
+- `test_supplies_are_kept_apart_by_borrower` — 同じ支度でも、別の相手が作った物は使わない（支度は、key のほかのファイルにも左右されうる）。
+- `test_a_real_box_answers_through_the_gate`
 
 ### backend/tests/test_live_stats.py
 
@@ -9503,6 +9518,19 @@
 - `test_leftovers_of_a_dead_server_are_swept`
 - `test_the_gate_for_packages_lists_only_where_packages_come_from`
 
+### backend/tests/test_work_cli.py
+
+目的: `./deck.sh work`（端末から、試験やコマンドを機械へ配る）と、プロジェクトの仕事の決まり（.controldeck/work.json）。 目的: 端末の利用者・Claude Code・Codex が、1 行で試験を配って動かし、終了コードと最後の行だけで良し悪しと原因が分かること。AONEXIS 自身の試験も、同じ決まりで配れること。 評価: 決まりのファイルの良い形・悪い形の表。CLI の main を、偽の箱と偽の貸す側（test_work_run の farm）で動かし、終了コード・出た行・記録を見る。本物の deck.sh は 1 回だけ通す。 対象: feature:distributed-work, file:backend/app/work/plan.py, file:backend/app/work/cli.py, file:.controldeck/work.json, file:deck.sh 根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。約束は docs/distributed-work.md の「支度」と「入口」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。配る処理そのものは test_work_run）。
+
+- `test_jobs_are_split_and_get_only_their_supplies` — 目的: split がファイルを過不足なく分け、仕事ごとに要る支度だけが付くこと。評価: 7 ファイルを 3 つずつ。空白の入った名前も 1 つの引数のまま。
+- `test_a_wrong_file_says_where_it_is_wrong` — 書き間違いは、動かす前に、場所と理由を出して断る。
+- `test_our_own_plan_covers_every_backend_test` — 目的: AONEXIS 自身の決まりで、backend の試験の全部が 1 回ずつ動き、frontend と route-verify も入っていること。支度の鍵は、部品の一覧のファイル。
+- `test_run_prints_one_line_each_and_the_end_of_failures` — 目的: 仕事 1 つに 1 行、最後に落ちた物の終わりの行。全部通れば 0、落ちれば 1。評価: 通る物と落ちる物を、相手の機械で動かす。
+- `test_a_command_after_two_dashes` — 目的: -- の後のコマンドを、呼んだフォルダと同じ場所で 1 つだけ動かすこと。引数の空白・記号は、そのまま 1 つの引数で届く。
+- `test_wrong_requests_end_with_2` — 頼み方の誤りは、何も動かさずに理由を出して 2 で終わる。
+- `test_machines_shows_what_each_can_do` — 目的: どの機械に何があり、使えない機械はなぜかが、1 台 1 行で分かること。
+- `test_deck_sh_passes_the_calling_folder` — 目的: deck.sh は backend へ移ってから動くので、呼んだフォルダが別に渡ること。評価: git でないフォルダから本物の deck.sh を呼び、そのフォルダの名前で断られる。
+
 ### backend/tests/test_work_run.py
 
 目的: コマンドの実行を機械へ配る、頼む側（作業場所を送る・枠の空いた機械が次を取る・落ちたらやり直す・止める・結果を受け取る）。 目的: 1 本の頼みで、この機械とほかの機械を一緒に使って早く終わり、どれかの機械が落ちても残りの機械で最後まで終わること。止めたら全部の機械で止まること。 評価: 約束（docs/distributed-work.md の「貸す側の口」）どおりに答える偽の貸す側（127.0.0.1 の HTTP。2 台まで）と、偽の箱（この機械の分）へ、本物の通信・git の束で頼む。 仕事の長さと答えはコマンドの文字で決める（"ok 0.1" = 0.1 秒で通る）。届いた要求・機械ごとの数・残った記録を見る。 対象: feature:distributed-work, file:backend/app/work/run.py, file:backend/app/work/remote.py, file:backend/app/work/source.py, file:backend/app/placement/machines.py 根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。貸す側と箱の中身は test_work_box などが見る）。
@@ -9524,7 +9552,7 @@
 - `test_secrets_and_protected_work_stay_here` — 目的: 鍵らしいファイルのある作業場所・守る資料の仕事が、送ってよい機械より外へ出ないこと。
 - `test_names_from_the_other_machine_are_not_trusted` — 相手が返したファイルの名前で、記録の置き場の外へ書かせない。中身の違う物も受け取らない。
 - `test_a_machine_without_the_permission_is_shown_and_skipped` — 目的: コマンドの許可が無い・箱が使えない機械は、理由つきで一覧に出て、仕事は行かないこと。対象: machines._ask。
-- `test_as_a_job` — 目的: Job として頼むと、機械の名前と終わった数が進み具合に出て、結果が Job に残ること。落ちた仕事があれば Job も失敗。対象: run.submit。
+- `test_progress_goes_to_the_job` — 目的: Job を渡すと、機械の名前と終わった数が進み具合に出ること。守る会話の Job なら、印が無くても手元だけになること。対象: run(job=…)。
 
 ### backend/tests/test_work_uses.py
 
@@ -11239,7 +11267,7 @@
 
 ### frontend/e2e/settings-addon-lending.spec.ts
 
-目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md と docs/remote-teams.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
+目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム・コマンドの実行）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md・docs/remote-teams.md・docs/distributed-work.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
 
 - Settings: Add-on をほかの機械へ貸す（${width}px）
 
@@ -11736,8 +11764,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 822・試験 7614・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 291 件
+- 試験ファイル 824・試験 7632・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 292 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11819,6 +11847,7 @@
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
   - `backend/tests/test_llama_mac_update.py`: `POST /models/llama/install-jobs`（ファイルが無い）
   - `backend/tests/test_llm_tasks.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -12035,9 +12064,9 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 25 |
+| `addons` | 35 | 26 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 15 |
+| `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 5 |
 | `assistant` | 7 | 62 |
@@ -12045,7 +12074,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `distributed-work` | 3 | 1 |
+| `distributed-work` | 4 | 2 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
@@ -12054,9 +12083,9 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 135 |
+| `models` | 22 | 136 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 51 |
+| `nexarch` | 7 | 52 |
 | `opencode` | 3 | 35 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |

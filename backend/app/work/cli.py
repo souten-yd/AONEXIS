@@ -93,7 +93,7 @@ async def machines(as_json: bool) -> int:
         about = [f"{row['cores']:g} コア" if row["cores"] else "", f"メモリ {row['memory_total_gb']:.0f} GB" if row["memory_total_gb"] else "",
                  "" if reason or asleep else "同時に {1} 個".format(*choose.slots(row, Needs()))]
         state = "使えません" if reason else "寝ています（使うときに起こします）" if asleep else "使えます"
-        _say(f"{row['name']}{'（この機械）' if row['here'] else ''}  {row['id']}  {row['os'] or '?'}  {'・'.join(filter(None, about))}  {state}{f'（{reason}）' if reason else ''}")
+        _say(f"{row['name']}{'（この機械）' if row['here'] and row['name'] != 'この機械' else ''}  {row['id']}  {row['os'] or '?'}  {'・'.join(filter(None, about))}  {state}{f'（{reason}）' if reason else ''}")
         if row["tools"]:
             _say(f"    {' '.join(f'{name} {version}' for name, version in sorted(row['tools'].items()))}")
     for kind in ("check", "run"):

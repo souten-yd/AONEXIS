@@ -218,5 +218,7 @@ async def _cancel(node: dict, asked: list[dict[str, Any]]) -> None:
             for item in asked:                     # 始めた返事を受け取る前にやめたときは、同じ key で聞き直して id を知る
                 run = item["run"] or opaque((await link.patiently("POST", "/work/runs", json=item["body"])).get("run"))
                 await link.patiently("POST", f"/work/runs/{run}/cancel", through_busy=True)
+                with contextlib.suppress(RemoteError):     # 結果は要らない。すぐ片付けて、眠ってよい
+                    await link.call("POST", f"/work/runs/{run}/received")
     except RemoteError as exc:
         logger.warning("仕事の取り消しを伝えられません node=%s code=%s", node["id"], exc.code)

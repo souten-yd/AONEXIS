@@ -21,7 +21,7 @@ from app.commander.team_git import GitError
 from app.platforms import host
 from app.work import container, prepare as supplies
 from app.work.container import Refused, surely
-from app.work.units import Prepare, Result, Unit
+from app.work.units import Prepare, Result, Unit, _inside
 
 COLLECT_MAX, COLLECT_FILES = 1024 ** 3, 5_000
 PATCH_MAX = 256 * 1024 ** 2
@@ -38,6 +38,7 @@ async def run_unit(source: Path, commit: str, unit: Unit, prepare: list[Prepare]
     log, place, used, code, began = container.Log(folder / "log.txt"), None, [], None, 0.0
     try:
         say("preparing", "")
+        await surely(asyncio.to_thread(container.sweep_once))
         tools, reason = await surely(asyncio.to_thread(container.examine))
         if reason:
             raise Refused("work_box", reason)
@@ -132,8 +133,8 @@ def _changes(commit: str, objects: list[Path], place: container.Place, keep: lis
 def _collect(patterns: list[str], tree: Path, keep: list[str], out: Path) -> tuple[list[str], str]:
     """型に合うファイルだけを写す。リンクは、ファイルもフォルダも辿らない。"""
     wanted, names, total = re.compile("|".join(map(_pattern, patterns))), [], 0
-    for name in _walk(tree, set(keep)):
-        if not wanted.fullmatch(name) or not name.isprintable():
+    for name in filter(wanted.fullmatch, _walk(tree, set(keep))):
+        if not _usable(name):
             continue
         try:
             fd = os.open(tree / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
@@ -157,11 +158,19 @@ def _collect(patterns: list[str], tree: Path, keep: list[str], out: Path) -> tup
     return names, ""
 
 
+def _usable(name: str) -> bool:
+    """受け取る側の確かめ（units の道の決まり）を通る名前か。通らない物が 1 つあると、答えの全部が断られる。"""
+    try:
+        return name.isprintable() and len(name) < 1000 and _inside(name) == name
+    except ValueError:
+        return False
+
+
 def _walk(tree: Path, skip: set[str]) -> Iterator[str]:
     """tree の中のファイルの名前（.git と支度を除く。リンクのフォルダへは入らない）。"""
     for base, folders, files in os.walk(tree):
         inside = "" if Path(base) == tree else f"{Path(base).relative_to(tree).as_posix()}/"
-        folders[:] = sorted(name for name in folders if f"{inside}{name}" not in skip | {".git"})
+        folders[:] = sorted(name for name in folders if name != ".git" and f"{inside}{name}" not in skip)
         yield from (f"{inside}{name}" for name in sorted(files))
 
 

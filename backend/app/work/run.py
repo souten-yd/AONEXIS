@@ -149,20 +149,6 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
         await asyncio.to_thread(source.close)
 
 
-def submit(title: str, project: Path, units: Sequence[Unit], *, owner_user_id: int | None = None, **options: Any) -> Any:
-    """run() を Job（kind は work.run）として始める。Job の結果は Report の view()。通らなかった仕事があれば、Job も失敗にする。"""
-    from app.jobs import service as jobs
-
-    async def runner(job: Any) -> dict[str, Any]:
-        report = await run(project, units, job=job, **options)
-        if not report.passed:
-            bad = [row.unit.name for row in report.rows if row.state != "passed"]
-            raise WorkError(f"{len(report.rows)} 個のうち {len(bad)} 個が通りませんでした（{'・'.join(bad[:5])}{' ほか' if len(bad) > 5 else ''}。記録 {report.id}）")
-        return report.view()
-
-    return jobs.create("work.run", title, runner, owner_user_id)
-
-
 class _Place:
     """仕事を動かしている機械 1 台。"""
 
@@ -181,14 +167,8 @@ class _Place:
 
     def full(self, seconds: float) -> None:
         self.most, self.full_until = len(self.running), time.monotonic() + min(max(seconds, 0.5), 60)
-
-    def spare_gb(self) -> float:
-        """始めてよい仕事の大きさ。この機械だけは、いまの混み具合も見る（混んでいる間は増やさない）。"""
-        if not self.here or not self.running:
-            return float("inf")
-        if psutil.getloadavg()[0] > self.machine["cores"]:
-            return 0.0
-        return psutil.virtual_memory().available / 1024 ** 3 - choose.reserve_gb(self.machine)
+        if not self.running:                         # 1 つも動かせていないときだけ、待っている訳を見せる
+            self.shown["said"] = "ほかの仕事で混んでいるので、空くのを待っています"
 
 
 class _Run:
@@ -334,9 +314,8 @@ class _Run:
     def _fill(self, place: _Place) -> None:
         """空いている枠の分だけ、列から仕事を取る。"""
         while place.alive and (place.here or place.borrowed is not None) and self.queue and not place.held():
-            spare, running = place.spare_gb(), [row.unit.needs for row in place.running.values()]
-            row = next((row for row in self.queue if row.unit.needs.memory_gb <= spare and choose.fits(place.machine, running, row.unit.needs)
-                        and self._may(place, row)), None)
+            running = [row.unit.needs for row in place.running.values()]
+            row = next((row for row in self.queue if choose.fits(place.machine, running, row.unit.needs) and self._may(place, row)), None)
             if row is None:
                 return
             self.queue.remove(row)
@@ -354,6 +333,7 @@ class _Run:
         folder, prepare = self.report.folder / row.unit.id, self._prepares(row.unit)
         try:
             await asyncio.to_thread(_empty, folder)
+            place.shown["said"] = "" if place.alive else place.shown["said"]
             if place.here:
                 result = await _here(place, self.source, row.unit, prepare, folder, on_state)
             else:

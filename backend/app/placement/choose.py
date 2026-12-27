@@ -197,7 +197,10 @@ def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting:
     if not first and setting.spread == "one" and together < float("inf"):
         return _nowhere("1 台で全部を動かせる機械がありません", refused, setting, names)
     first = first or order[0]
-    why = ("使える機械はここだけです" if len(order) == 1 else "選んだ順で、最初に使える機械です" if setting.mode == "fixed" else "いちばん早く終わる見込みの機械です")
+    if setting.mode == "fixed":
+        why = "選んだ機械です" if first == setting.machines[0] else "選んだ順で、最初に使える機械です"
+    else:
+        why = "使える機械はここだけです" if len(order) == 1 else "いちばん早く終わる見込みの機械です"
     return Choice([first], "one", why, refused, [one for one in order if one != first], alone[first])
 
 

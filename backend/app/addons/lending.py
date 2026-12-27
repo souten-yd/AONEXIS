@@ -64,7 +64,9 @@ _runs_root: Path | None = None
 _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job の一覧から先に消えても、答えを受け取り終えるまで持つ
 _upload_locks: dict[str, threading.Lock] = {}
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
-_revoked: list[Callable[[str], Awaitable[None]]] = []     # on_revoke で登録した片づけ
+PERMITS = ("teams", "work")                               # Add-on のほかに、別に選んで許すこと（どれも既定は切）
+_revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
+_sweepers: list[Callable[[], None]] = []                  # on_sweep で登録した掃除
 
 
 class LendError(AddonExecutionError):
@@ -96,6 +98,7 @@ class Session:
     name: str
     addons: frozenset[str]
     teams: bool                                           # Nexarch のチームも任せてよいか（docs/remote-teams.md）
+    work: bool                                            # コマンドも箱の中で動かしてよいか（docs/distributed-work.md）
     owner_user_id: int
     permissions: set[str]
 
@@ -143,7 +146,7 @@ def _audit(action: str, *, borrower: str, addon: str = "", result: str = "succes
 def _borrowers() -> list[dict[str, Any]]:
     rows = keystore.read_json(grants.lending_root() / "borrowers.json").get("borrowers") or []
     oldest = time.time() - PENDING_SECONDS
-    return [row for row in rows if row["state"] == "approved" or row["created_at"] > oldest]
+    return [{**dict.fromkeys(PERMITS, False), **row} for row in rows if row["state"] == "approved" or row["created_at"] > oldest]
 
 
 def _save_borrowers(rows: list[dict[str, Any]]) -> None:
@@ -169,7 +172,7 @@ def ask(name: str, instance_id: str) -> dict[str, Any]:
             pass
         row = {"id": uuid.uuid4().hex, "name": name, "instance_id": instance_id, "code": code, "state": "pending",
                "secret_hash": hashlib.sha256(secret.encode()).hexdigest(), "created_at": time.time(),
-               "addons": [], "teams": False}
+               "addons": [], **dict.fromkeys(PERMITS, False)}
         _save_borrowers([*rows, row])
     _audit("addon.lend.request", borrower=row["id"], name=name)
     from app.alerts.events import notify_event
@@ -199,7 +202,11 @@ def me(secret: str) -> dict[str, Any]:
     from app.models_mgmt.node_status import lender_name
 
     row = _who(secret)
-    return {"state": row["state"], "code": row["code"], "addons": row["addons"], "teams": row["teams"], "lender": lender_name()}
+    return {"state": row["state"], "code": row["code"], "addons": row["addons"], **_permits(row), "lender": lender_name()}
+
+
+def _permits(row: dict[str, Any]) -> dict[str, bool]:
+    return {name: row[name] for name in PERMITS}
 
 
 def _owner(row: dict[str, Any]) -> tuple[int, set[str]]:
@@ -221,7 +228,7 @@ def _session(row: dict[str, Any]) -> Session:
         raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
     owner_user_id, permissions = _owner(row)
     addons = frozenset(row["addons"]) - set(registry.borrowed())        # この機械がほかから借りている物は、又貸ししない
-    return Session(row["id"], row["name"], addons, row["teams"], owner_user_id, permissions)
+    return Session(row["id"], row["name"], addons, row["teams"], row["work"], owner_user_id, permissions)
 
 
 async def open_session(secret: str) -> Session:
@@ -239,17 +246,17 @@ def _need_lent(session: Session, addon: str) -> None:
         raise LendError(403, "addon_not_lent", "この Add-on は貸し出されていません")
 
 
-def _chosen(addons: list[str], teams: bool) -> dict[str, Any]:
-    if not addons and not teams:
+def _chosen(addons: list[str], permits: dict[str, bool]) -> dict[str, Any]:
+    if not addons and not any(permits.values()):
         raise LendError(422, "nothing_to_lend", "貸す物を 1 つ以上選んでください")
     chosen = list(dict.fromkeys(addons))
     if not set(chosen) <= registry.installed_ids() - set(registry.borrowed()):
         raise LendError(422, "addon_not_found", "貸す Add-on を、入っている物から選んでください")
-    return {"addons": chosen, "teams": teams}
+    return {"addons": chosen, **permits}
 
 
-async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, teams)
+async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: bool = False, work: bool = False) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work})
 
     def save() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with _LOCK:
@@ -268,24 +275,23 @@ async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: b
     return row
 
 
-async def change(borrower_id: str, addons: list[str], *, teams: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, teams)
+async def change(borrower_id: str, addons: list[str], *, teams: bool = False, work: bool = False) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work})
 
-    def save() -> tuple[dict[str, Any], bool]:
+    def save() -> tuple[dict[str, Any], list[str]]:
         with _LOCK:
             rows = _borrowers()
             row = _borrower(rows, borrower_id)
             if row["state"] != "approved":
                 raise LendError(409, "lend_not_approved", "まだ許可していません")
-            ended = row["teams"] and not teams
+            ended = [name for name in PERMITS if row[name] and not chosen[name]]
             row.update(chosen)
             _save_borrowers(rows)
         return row, ended
 
     row, ended = await asyncio.to_thread(save)
     await _stop(borrower_id, keep=set(row["addons"]))
-    if ended:
-        await _end_teams(borrower_id)
+    await _end(borrower_id, ended)
     return row
 
 
@@ -303,17 +309,22 @@ async def revoke(borrower_id: str) -> dict[str, Any]:
     return row
 
 
-def on_revoke(callback: Callable[[str], Awaitable[None]]) -> None:
-    """チームを任せる許可が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
+def on_revoke(callback: Callable[[str], Awaitable[None]], permit: str = "teams") -> None:
+    """チームやコマンドを任せる許可（PERMITS の 1 つ）が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
 
-    呼ぶのは、許可の取り消し・同じ機械のつなぎ直し（前の id）・teams を切ったとき・許可した管理者が無効になったとき。
+    呼ぶのは、許可の取り消し・同じ機械のつなぎ直し（前の id）・その許可を切ったとき・許可した管理者が無効になったとき。
     最後の場合は、相手が来るたびと 5 分ごとに呼ぶので、何度呼ばれてもよい形にする。
     """
-    _revoked.append(callback)
+    _revoked.append((permit, callback))
 
 
-async def _end_teams(borrower_id: str) -> None:
-    for callback in _revoked:
+def on_sweep(callback: Callable[[], None]) -> None:
+    """5 分ごとの掃除（貸している相手がいる間だけ）で、いっしょに呼ぶ物を登録する。スレッドの中で呼ぶ。"""
+    _sweepers.append(callback)
+
+
+async def _end(borrower_id: str, permits: list[str]) -> None:
+    for callback in [callback for permit, callback in _revoked if permit in permits]:
         try:
             await callback(borrower_id)
         except Exception:  # noqa: BLE001 - 1 つの失敗で、許可の取り消しと残りの片づけを止めない
@@ -323,8 +334,7 @@ async def _end_teams(borrower_id: str) -> None:
 async def _halt(row: dict[str, Any]) -> None:
     """この借り手の、動いている物を全部止める。"""
     await _stop(row["id"])
-    if row["teams"]:
-        await _end_teams(row["id"])
+    await _end(row["id"], [name for name in PERMITS if row[name]])
 
 
 async def _forget(row: dict[str, Any]) -> None:
@@ -363,7 +373,7 @@ def overview() -> dict[str, Any]:
             except LendError:
                 working = False
             approved.append({
-                "id": row["id"], "name": row["name"], "addons": row["addons"], "teams": row["teams"], "approved_at": row["approved_at"],
+                "id": row["id"], "name": row["name"], "addons": row["addons"], **_permits(row), "approved_at": row["approved_at"],
                 "approved_by": user.username if user is not None else "", "owner_ok": working,
                 "last_used_at": row.get("last_used_at"),
                 "active_runs": sum(1 for run in runs if run["borrower_id"] == row["id"] and run["state"] not in TERMINAL),
@@ -392,7 +402,7 @@ def catalog(session: Session) -> dict[str, Any]:
         body = manifest.model_dump(mode="json")
         result.append({"id": manifest.id, "name": manifest.name, "version": body["version"], "state": current["state"],
                        "manifest": body, "health": current["health"], "schema_paths": _schema_paths(body)})
-    return {"revision": registry.revision(), "addons": result, "teams": session.teams}
+    return {"revision": registry.revision(), "addons": result, "teams": session.teams, "work": session.work}
 
 
 async def schema(session: Session, addon: str, path: str) -> dict[str, Any]:
@@ -1026,6 +1036,11 @@ async def sweep() -> None:
             except LendError:
                 await _halt(row)
     await asyncio.to_thread(_sweep_files)
+    for callback in _sweepers:
+        try:
+            await asyncio.to_thread(callback)
+        except Exception:  # noqa: BLE001 - 1 つの失敗で、残りの掃除を止めない
+            logger.exception("貸し出しの掃除に失敗しました")
 
 
 def _sweep_files() -> None:
