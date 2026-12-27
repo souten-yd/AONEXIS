@@ -179,6 +179,7 @@ class _Run:
         self.report, self.source, self.choice, self.machines, self.prepare = report, source, choice, machines, prepare
         self.local_only, self.fail_fast, self.on_change, self.job = local_only, fail_fast, on_change, job
         rows = {row.unit.id: row for row in report.rows}
+        self.supplies = {unit: "".join(one.model_dump_json() for one in self._prepares(row.unit)) for unit, row in rows.items()}      # 同じ支度の仕事を見分ける印
         self.queue = [rows[unit.id] for unit in choose.in_order([row.unit for row in report.rows], past)]
         self.places: dict[str, _Place] = {}
         self.standby = list(choice.standby)
@@ -288,7 +289,7 @@ class _Run:
         return self._able(place, row) and (place.id not in row.lost or not any(other.id not in row.lost and self._able(other, row) for other in self._alive()))
 
     def _able(self, place: _Place, row: Row) -> bool:
-        return not choose.lacks(place.machine, row.unit.needs) and self._supplies(row.unit) not in place.unable
+        return not choose.lacks(place.machine, row.unit.needs) and self.supplies[row.unit.id] not in place.unable
 
     def _wanted(self, place: _Place) -> bool:
         return any(self._may(place, row) for row in self.queue)
@@ -306,7 +307,8 @@ class _Run:
         for row in list(self.queue):
             if not any(self._may(place, row) for place in self._alive()):
                 self.queue.remove(row)
-                whys = [f"{place.shown['name']}: {choose.lacks(place.machine, row.unit.needs) if place.alive else place.shown['said']}" for place in self.places.values()]
+                whys = [f"{place.shown['name']}: {(choose.lacks(place.machine, row.unit.needs) or '支度を作れませんでした') if place.alive else place.shown['said']}"
+                        for place in self.places.values()]
                 self._finish(row, row.result if row.tries else Result(state="error", code="no_machine", message=f"動かせる機械がありません（{'、'.join(whys)}）"))
 
     # ---- 仕事 ----
@@ -361,15 +363,11 @@ class _Run:
             if result.code == "work_box":
                 self._lose(place, result.message or "箱を作れません")
             elif result.code == "work_prepare":
-                place.unable.add(self._supplies(row.unit))
+                place.unable.add(self.supplies[row.unit.id])
             self._again(place, row, result)
 
     def _prepares(self, unit: Unit) -> list[Prepare]:
         return list(self.prepare.get(unit.id, ()) if isinstance(self.prepare, Mapping) else self.prepare)
-
-    def _supplies(self, unit: Unit) -> str:
-        """仕事に要る支度の印（同じ支度の仕事を見分ける）。要らなければ空。"""
-        return "".join(one.model_dump_json() for one in self._prepares(unit))
 
     def _again(self, place: _Place, row: Row, result: Result) -> None:
         """機械の側の失敗。別の機械でもう 1 回だけ動かす。行き先が無ければ、この結果で終わる。"""
