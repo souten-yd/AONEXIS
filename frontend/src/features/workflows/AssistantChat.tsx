@@ -2647,7 +2647,7 @@ export default function AssistantChat() {
                 aria-label={effectiveMode === "code" ? "作業フォルダ（OpenCode のプロジェクト）" : "チームの作業場所（プロジェクト）"}
                 value={codeProject}
                 onChange={(e) => choosePlace(e.target.value)}
-                className={`rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${codeProject === "__new__" && !codeOnlyAway ? "w-32 shrink-0" : "min-w-0 flex-1"}`}
+                className={`min-h-11 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${codeProject === "__new__" && !codeOnlyAway ? "w-32 shrink-0" : "min-w-0 flex-1"}`}
               >
                 {codeOnlyAway && <option value="__new__">作業場所を選んでください</option>}
                 {!codeOnlyAway && <>

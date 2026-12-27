@@ -115,7 +115,7 @@ export function AssistantSide({ isNew, secret, away = "", externalName, modelPil
           </div>
         ) : (
           <div className="ad-guard">
-            <IconLockOpen aria-hidden /><div><b>{away || "この機械"}のモデルで答えます</b><p>{away ? `会話とファイルは ${away} に置かれます。` : "Web の検索や調査を使うと、検索の言葉は外へ出ます。"}</p>
+            <IconLockOpen aria-hidden /><div><b>{away ? `${away} ` : "この機械"}のモデルで答えます</b><p>{away ? `会話とファイルは ${away} に置かれます。` : "Web の検索や調査を使うと、検索の言葉は外へ出ます。"}</p>
               {!away && <button type="button" className="lx-more" onClick={onLock}>この会話を秘密にする<IconChevronRight /></button>}</div>
           </div>
         )}

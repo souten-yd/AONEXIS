@@ -57,7 +57,7 @@ export default function FilesPage() {
   const { name: machineName, ready } = useMachineView();
   const { others } = useMachines();
   /** 知らせの文に添える機械の名前（手元では付けない）。 */
-  const at = (particle: string) => (here ? "" : `${machineName} ${particle} `);
+  const at = (particle: string) => (here ? "" : `${machineName} ${particle}`);
   const alive = useRef(true);
   useEffect(() => { alive.current = true; return () => { alive.current = false; }; }, []);
   const [params, setParams] = useSearchParams();

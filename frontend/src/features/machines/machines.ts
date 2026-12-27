@@ -24,7 +24,7 @@ const wakingNow = (since: number | undefined) => !!since && Date.now() - since <
 
 /** 手元のほかに使える機械。手元で相手の物を使えるのは管理者だけなので、ほかの利用者では聞かない。 */
 export function useMachines() {
-  const admin = useAuth((s) => s.user?.role === "admin");
+  const admin = useAuth((s) => s.can("settings.manage"));
   const since = useWaking((s) => s.since);
   const { data, isPending } = useQuery({
     queryKey: MACHINES_KEY,
@@ -77,7 +77,7 @@ export function useMachineView(id?: string): { machine: Machine; name: string; v
 /** 同じ問い合わせを、機械ごとの控えで並べて見る（一覧に手元と相手の物を並べる所だけが使う）。 */
 export function useOnMachines<T>(ids: string[], options: (machine: Machine) => QueryObserverOptions<T>): { id: string; result: QueryObserverResult<T> }[] {
   const [, redraw] = useReducer((n: number) => n + 1, 0);
-  const signature = ids.join(" ");
+  const signature = JSON.stringify(ids);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const observers = useMemo(() => ids.map((id) => new QueryObserver<T>(clientOf(id), options(machineOf(id)))), [signature]);
   useEffect(() => {

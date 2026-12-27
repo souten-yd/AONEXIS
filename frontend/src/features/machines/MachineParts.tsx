@@ -35,7 +35,7 @@ export function MachineNotice({ seen, label = "最後に見た一覧" }: { seen?
   const { waking } = useWakeMachine(machine.id);
   const last = seen ? recall(machine.id, seen) : null;
   const asleep = view?.state === "asleep";
-  const title = missing ? "この機械は使えません" : `${name} は${waking && asleep ? "起きるところです" : asleep ? "寝ています" : view?.state === "not_allowed" ? "許可がありません" : view?.state === "old_version" ? "版が違います" : "応答しません"}`;
+  const title = missing ? "選んだ機械は使えません" : view?.state === "not_allowed" ? `${name} を使う許可がありません` : `${name} は${waking && asleep ? "起きるところです" : asleep ? "寝ています" : view?.state === "old_version" ? "版が違います" : "応答しません"}`;
   const help = missing ? "登録が消えたか、使う権限がありません。"
     : waking && asleep ? "1 分ほどかかることがあります。起きたら、このまま開きます。"
       : view?.message || (asleep && !view?.can_wake ? "その機械の電源を入れてください。" : HELP[view?.state ?? "unreachable"]);
@@ -64,12 +64,6 @@ function SeenRows({ rows }: { rows: SeenRow[] }) {
       {row.detail && <span className="max-w-[45%] shrink-0 truncate text-xs text-zinc-500">{row.detail}</span>}
     </li>)}
   </ul>;
-}
-
-/** 動かした web の画面は、その機械でだけ開ける（中継する口が無い）。 */
-export function WebAway() {
-  const { name } = useMachineView();
-  return <p data-testid="web-away" className="my-2 text-xs text-zinc-500 dark:text-zinc-400">動いている画面は、{name} の AONEXIS で開けます。</p>;
 }
 
 /** 開く機械の選択（端末など、機械ごとに画面を分ける所）。 */
