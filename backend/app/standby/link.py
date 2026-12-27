@@ -43,7 +43,7 @@ _after_work = False
 
 
 class StandbyLink(remote.Link):
-    prefix, header, refused = "/standby", peer.HEADER, "standby_not_approved"
+    prefix, header, refused = "/lend/standby", peer.HEADER, "standby_not_approved"
 
     def record(self) -> dict[str, Any]:
         return _peer() or {}

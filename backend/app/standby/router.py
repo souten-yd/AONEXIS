@@ -23,7 +23,7 @@ from app.security.deps import get_current_user, require_permission
 from app.standby import facts, incoming, leftover, link, manifest, peer, role, snapshot, swap
 from app.standby.snapshot import BLOCK, Changed
 
-router = APIRouter(prefix="/llm/v1/standby", tags=["standby"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
+router = APIRouter(prefix="/llm/v1/lend/standby", tags=["standby"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
 Secret = Annotated[str, Header(alias=peer.HEADER, max_length=200)]
 
 

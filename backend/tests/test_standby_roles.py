@@ -21,7 +21,7 @@ from app.security import crypto
 from app.standby import incoming, link, peer, restart, role, swap
 from tests.conftest import CSRF_HEADERS
 
-BASE, ADMIN = "/api/v1/llm/v1/standby", "/api/v1/standby"
+BASE, ADMIN = "/api/v1/llm/v1/lend/standby", "/api/v1/standby"
 
 
 @pytest.fixture(autouse=True)
@@ -154,7 +154,7 @@ def test_writes_are_refused_only_while_returning(admin_client, monkeypatch):
     role.freeze(True)
     assert admin_client.post("/api/v1/chat/conversations", json={}, headers=CSRF_HEADERS).status_code == 423
     assert admin_client.get("/api/v1/chat/conversations").status_code == 200 and admin_client.get(f"{ADMIN}/banner").json()["frozen"]
-    assert not role.refuses("POST", "/api/v1/auth/login") and not role.refuses("POST", "/api/v1/llm/v1/standby/yield") and role.refuses("DELETE", "/api/v1/files")
+    assert not role.refuses("POST", "/api/v1/auth/login") and not role.refuses("POST", "/api/v1/llm/v1/lend/standby/yield") and role.refuses("DELETE", "/api/v1/files")
     now = time.monotonic()
     monkeypatch.setattr(role.time, "monotonic", lambda: now + role.FREEZE_SECONDS + 1)
     assert not role.frozen() and role.is_active()

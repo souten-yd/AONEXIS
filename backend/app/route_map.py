@@ -453,13 +453,13 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "approval", "audit", "no_secrets"), _o("addons/lending_router.py", "addons/lending.py"), "ui",
           "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
     Route("standby-send", "backend", "inference_nodes", "egress",
-          "控え（ミラー）へ写す・表に戻す: 司令塔が、会話・知識・Workflow・Project Lab の写しを控えの AONEXIS へ送り、戻すときは中身を取りに行く（{ノードの base_url}/standby/…。約束は docs/design-standby.md）",
+          "控え（ミラー）へ写す・表に戻す: 司令塔が、会話・知識・Workflow・Project Lab の写しを控えの AONEXIS へ送り、戻すときは中身を取りに行く（{ノードの base_url}/lend/standby/…。約束は docs/design-standby.md）",
           ("approval", "audit", "ssrf_guard", "no_secrets", "path_check"),
           _o("standby/link.py", "standby/snapshot.py", "standby/manifest.py", "standby/swap.py", "standby/restart.py", "addons/remote.py", "models_mgmt/nodes.py"), "ui",
           "向きはいつも司令塔から。相手の人が 6 桁の番号を見くらべて許可した 1 台だけへ、手元の機械（nodes.is_hand）で、暗号化した道（証明書のピン留め・VPN・この機械の中）のときだけ送る。写す物の一覧は standby/manifest.py の 1 か所で、Add-on の記録・つないだ機械・許可は写さない。"
           "復号の鍵は写しと別に 1 回だけ送り、ログ・監査・画面に出さない。DB は一貫した写しを作り、1 MiB ずつの SHA-256 で変わった塊だけを 4 MiB ずつ送る。版が違う間は写さない。控えを決めていなければ何も動かない"),
     Route("standby-receive", "inference_nodes", "backend", "gateway",
-          "控え（ミラー）の側: 許可した司令塔から写しを受け取り、2 世代を data/standby に置く。戻すときは書き込みを止めて中身を渡す（/llm/v1/standby/…）",
+          "控え（ミラー）の側: 許可した司令塔から写しを受け取り、2 世代を data/standby に置く。戻すときは書き込みを止めて中身を渡す（/llm/v1/lend/standby/…）",
           ("auth", "approval", "audit", "path_check", "no_secrets"),
           _o("standby/router.py", "standby/peer.py", "standby/incoming.py", "standby/snapshot.py", "standby/role.py", "security/permits.py", "models_mgmt/gateway.py"), "ui",
           "ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Standby。ハッシュだけ保存・compare_digest）が要る。許可した管理者が無効になれば止まる。届いた道は写す物の一覧に当たる物だけで、外へ出る道は断る。"
