@@ -31,7 +31,7 @@ def installed(monkeypatch, tmp_path):
     monkeypatch.setattr(registry, "KNOWN_FEATURES", {"fake-addon"})
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
     addon = {"enabled": True, "granted_capabilities": ["theme.read"]}
-    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id: dict(addon))
+    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id, **_: dict(addon))
     state = {"status": "STOPPED"}
     monkeypatch.setattr(release_bundle.systemd, "query_status", lambda _name: dict(state))
     monkeypatch.setattr(release_bundle, "health", lambda *_args: (
@@ -135,7 +135,7 @@ def test_one_failed_feature_does_not_block_others(monkeypatch, caplog):
         for name in ["broken", "working"]
     })
     monkeypatch.setattr(release_bundle, "current", lambda _id: (object(), Path("/unused")))
-    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id: {"enabled": True})
+    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id, **_: {"enabled": True})
     calls = []
 
     def restore(name, _spec):

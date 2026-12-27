@@ -23,7 +23,7 @@ def outside(monkeypatch, tmp_path):
     found = {"version": "9.8.7", "enabled": True, "health": None}
     addon_id = registry.FEATURES[FEATURE]["addon_id"]
     monkeypatch.setattr(addon_registry, "installed_ids", lambda: {addon_id} if found else set())
-    monkeypatch.setattr(addon_registry, "status", lambda _id: dict(found))
+    monkeypatch.setattr(addon_registry, "status", lambda _id, **_: dict(found))
     return found
 
 

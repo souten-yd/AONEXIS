@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 231 本（地図の 221 本と、Mac だけの 10 本）
-- 分類: 同じ 180・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 142・コードを読んだだけ 10・通らない 0
+- 線: 233 本（地図の 223 本と、Mac だけの 10 本）
+- 分類: 同じ 182・置き換え 26・作業中 1・Mac には無い 14・Mac だけ 10
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 142・コードを読んだだけ 12・通らない 0
 
 ## 守りが弱い線
 
@@ -116,7 +116,7 @@ flowchart LR
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
-## 同じ（180 本）
+## 同じ（182 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -158,6 +158,8 @@ flowchart LR
 | `project-lab-cast-addons` | Workflow エンジン・Project Lab → Add-on（外部アプリ） | - | Linux と同じ | 試験が通った | 試験 test_project_lab_cast（40 件） | 2026-12-23 |
 | `addon-inbox` | Add-on（外部アプリ） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `ui-addon-inbox` | 画面（frontend / React） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `addon-borrow` | Add-on（外部アプリ） → 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | - | Linux と同じ | コードを読んだだけ | - | - |
+| `ui-addon-borrow` | 画面（frontend / React） → backend（FastAPI） | - | Linux と同じ | コードを読んだだけ | - | - |
 | `addon-delegation` | Add-on（外部アプリ） → Add-on（外部アプリ） | - | Linux と同じ | 試験が通った | 試験 test_addon_delegation（34 件） | 2026-12-23 |
 | `project-lab-cast-llm` | Workflow エンジン・Project Lab → Add-on 用 AI ゲートウェイ（ローカル専用） | - | Linux と同じ | 試験が通った | 試験 test_project_lab_cast（40 件） | 2026-12-23 |
 | `llm-addon-ai-runtime` | Add-on 用 AI ゲートウェイ（ローカル専用） → 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | - | Linux と同じ | 試験が通った | 試験 test_addon_runtime_ai（60 件）・test_splash_runtime（11 件） | 2026-12-23 |

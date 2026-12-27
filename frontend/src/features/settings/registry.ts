@@ -300,6 +300,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "その他の道具（ニュースの画像生成・下ごしらえ・アプリビルド・OS のパッケージ）の導入", to: "/settings/features?kind=tools", screen: "機能と拡張 › オプション機能 › 道具", keywords: ["ニュースの画像生成", "下ごしらえ", "CPU の LLM", "アプリビルド", "単一バイナリ", "PyInstaller", "gh", "zstd", "マザーボードのファン"] },
   { label: "スキル（追加・更新）", face: "skills", was: "機能と拡張 › オプション機能のタブ", keywords: ["スキル", "推奨", "SKILL.md"] },
   { label: "受け取った物の置き場（ほかの機械で作った成果物・外付けの SSD・自動で消す日数）", to: "/files?inbox=settings", screen: "Files › 受け取った物", allowed: manage, keywords: ["受け取り箱", "成果物", "推論 PC", "外付け", "SSD", "一時フォルダ", "Add-on", "掃除"] },
+  { label: "ほかの機械の Add-on を使う", face: "extensions", keywords: ["借りる", "推論 PC", "別の機械", "許可", "番号"] },
   { label: "拡張機能", face: "extensions", was: "機能と拡張 › オプション機能のタブ", keywords: ["拡張", "manifest", "権限", "Add-on"] },
 
   // 更新と管理

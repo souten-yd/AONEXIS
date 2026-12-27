@@ -807,7 +807,7 @@ def _outside_status(addon_id: str) -> tuple[str, bool, str, bool]:
     from app.addons import registry as addon_registry
 
     try:
-        found = addon_registry.status(addon_id)
+        found = addon_registry.status(addon_id, local=True)
     except addon_registry.AddonRegistryError as exc:
         return "", False, str(exc), False
     health = found.get("health") or {}
@@ -856,7 +856,7 @@ def _status(feature_id: str) -> dict:
         healthy, error = release_bundle.health(feature_id, selected[0]) if selected else (False, "")
         if selected:
             try:
-                release_enabled = bool(addon_registry.status(str(spec["addon_id"]))["enabled"])
+                release_enabled = bool(addon_registry.status(str(spec["addon_id"]), local=True)["enabled"])
             except addon_registry.AddonRegistryError:
                 release_enabled = False
         elif outside:
@@ -1349,7 +1349,7 @@ def enable(feature_id: str) -> dict:
         try:
             # Repairing an already enabled service must preserve its capability grants.
             if not current["requested_enabled"]:
-                addon_registry.set_enabled(str(FEATURES[feature_id]["addon_id"]), True)
+                addon_registry.set_enabled(str(FEATURES[feature_id]["addon_id"]), True, local=True)
         except addon_registry.AddonRegistryError as exc:
             raise FeatureError(str(exc)) from exc
     # 外部PATHの実体を有効化した場合は install を通らないので、ここでも整える。
@@ -1446,7 +1446,7 @@ def restore_feature_services() -> None:
         try:
             if release_bundle.current(feature_id) is None:
                 continue
-            if not addon_registry.status(str(spec["addon_id"]))["enabled"]:
+            if not addon_registry.status(str(spec["addon_id"]), local=True)["enabled"]:
                 continue
             release_bundle.ensure_running(feature_id, spec)
             logger.info("有効なfeatureのサービスを起動確認しました: %s", feature_id)
@@ -1470,7 +1470,7 @@ def disable(feature_id: str) -> dict:
         from app.addons import registry as addon_registry
 
         try:
-            addon_registry.set_enabled(str(FEATURES[feature_id]["addon_id"]), False)
+            addon_registry.set_enabled(str(FEATURES[feature_id]["addon_id"]), False, local=True)
         except addon_registry.AddonRegistryError as exc:
             raise FeatureError(str(exc)) from exc
     return status(feature_id)
