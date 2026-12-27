@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 565 ファイル、6873 テスト（目的の未記入 7 ファイル）
+- backend: 567 ファイル、6901 テスト（目的の未記入 7 ファイル）
 - E2E: 253 spec、702 テスト
 
 ## backend（backend/tests）
@@ -9478,6 +9478,44 @@
 - `test_push_dry_run_batches_and_no_default_destination`
 - `test_stream_pages_stops_at_range_end`
 
+### backend/tests/test_work_box.py
+
+目的: 仕事 1 つを箱の中で動かす部品（app/work の box・container・prepare・slots）と、この機械の姿（placement/machines.own）。 目的: ほかの機械に頼まれたコマンドを、使い捨ての写しの中だけで動かし、結果（記録・差分・集めた物）を安全に返す。支度は 1 回だけ作って使い回す。 評価: 本物の箱（Linux は podman、Mac は sandbox-exec）で、書けるのが写しだけ・外へつながらない・時間切れと取り消しで中のプロセスが残らない・ リンクで外の物を拾わない・箱の中で .git を書き換えても差分の取り出しが騙されない・支度は同時に来ても 1 回だけ作り、仕事が書いても覚えが変わらないこと。 箱を使えない所（箱の中で流す試験など）では、箱の要る試験だけを理由つきで飛ばす。部品の取得（npm・pip）はせず、偽の支度のコマンドで確かめる。 対象: file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py 根拠: docs/distributed-work.md の 2 節（2026-12-28、利用者「開発を Mac から分散して実行できるように」）。
+
+- `test_the_box_writes_only_its_copy_and_reaches_nothing`
+- `test_a_failing_command_is_failed_and_a_bare_source_works`
+- `test_timeout_and_cancel_stop_everything_inside`
+- `test_changes_are_taken_without_trusting_the_git_inside` — 箱の中で .git の設定・index・フックを書き換えても、こちらでは実行も参照もしない。支度の物は差分に入らない。
+- `test_collect_never_follows_a_link_out`
+- `test_supplies_are_made_once_and_never_changed_by_a_unit`
+- `test_a_venv_made_as_a_supply_still_finds_its_own_place` — venv は中に自分の道を書く。別の写しへ見せても、入れた道具が（元の置き場でなく）その写しの中で動くこと。
+- `test_a_supply_that_fails_or_makes_nothing_is_an_error`
+- `test_packages_go_only_through_the_gate` — network: packages でも、箱からじかには出られない。関所は部品の配布元のほかを断り、仕事が終わると止まる。
+- `test_the_machine_tells_what_it_has`
+- `test_without_a_box_nothing_runs`
+- `test_a_unit_for_another_machine_is_refused`
+- `test_the_collect_pattern`
+- `test_a_huge_log_keeps_its_head_and_its_end`
+- `test_slots_count_cores_memory_and_load`
+- `test_the_same_key_is_made_once_even_when_asked_together`
+- `test_a_failure_is_told_to_everyone_who_waited`
+- `test_old_supplies_go_first_and_used_ones_stay`
+- `test_leftovers_of_a_dead_server_are_swept`
+- `test_the_gate_for_packages_lists_only_where_packages_come_from`
+
+### backend/tests/test_work_cli.py
+
+目的: `./deck.sh work`（端末から、試験やコマンドを機械へ配る）と、プロジェクトの仕事の決まり（.controldeck/work.json）。 目的: 端末の利用者・Claude Code・Codex が、1 行で試験を配って動かし、終了コードと最後の行だけで良し悪しと原因が分かること。AONEXIS 自身の試験も、同じ決まりで配れること。 評価: 決まりのファイルの良い形・悪い形の表。CLI の main を、偽の箱と偽の貸す側（test_work_run の farm）で動かし、終了コード・出た行・記録を見る。本物の deck.sh は 1 回だけ通す。 対象: feature:distributed-work, file:backend/app/work/plan.py, file:backend/app/work/cli.py, file:.controldeck/work.json, file:deck.sh 根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。約束は docs/distributed-work.md の「支度」と「入口」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。配る処理そのものは test_work_run）。
+
+- `test_jobs_are_split_and_get_only_their_supplies` — 目的: split がファイルを過不足なく分け、仕事ごとに要る支度だけが付くこと。評価: 7 ファイルを 3 つずつ。空白の入った名前も 1 つの引数のまま。
+- `test_a_wrong_file_says_where_it_is_wrong` — 書き間違いは、動かす前に、場所と理由を出して断る。
+- `test_our_own_plan_covers_every_backend_test` — 目的: AONEXIS 自身の決まりで、backend の試験の全部が 1 回ずつ動き、frontend と route-verify も入っていること。支度の鍵は、部品の一覧のファイル。
+- `test_run_prints_one_line_each_and_the_end_of_failures` — 目的: 仕事 1 つに 1 行、最後に落ちた物の終わりの行。全部通れば 0、落ちれば 1。評価: 通る物と落ちる物を、相手の機械で動かす。
+- `test_a_command_after_two_dashes` — 目的: -- の後のコマンドを、呼んだフォルダと同じ場所で 1 つだけ動かすこと。引数の空白・記号は、そのまま 1 つの引数で届く。
+- `test_wrong_requests_end_with_2` — 頼み方の誤りは、何も動かさずに理由を出して 2 で終わる。
+- `test_machines_shows_what_each_can_do` — 目的: どの機械に何があり、使えない機械はなぜかが、1 台 1 行で分かること。
+- `test_deck_sh_passes_the_calling_folder` — 目的: deck.sh は backend へ移ってから動くので、呼んだフォルダが別に渡ること。評価: git でないフォルダから本物の deck.sh を呼び、そのフォルダの名前で断られる。
+
 ### backend/tests/test_work_run.py
 
 目的: コマンドの実行を機械へ配る、頼む側（作業場所を送る・枠の空いた機械が次を取る・落ちたらやり直す・止める・結果を受け取る）。 目的: 1 本の頼みで、この機械とほかの機械を一緒に使って早く終わり、どれかの機械が落ちても残りの機械で最後まで終わること。止めたら全部の機械で止まること。 評価: 約束（docs/distributed-work.md の「貸す側の口」）どおりに答える偽の貸す側（127.0.0.1 の HTTP。2 台まで）と、偽の箱（この機械の分）へ、本物の通信・git の束で頼む。 仕事の長さと答えはコマンドの文字で決める（"ok 0.1" = 0.1 秒で通る）。届いた要求・機械ごとの数・残った記録を見る。 対象: feature:distributed-work, file:backend/app/work/run.py, file:backend/app/work/remote.py, file:backend/app/work/source.py, file:backend/app/placement/machines.py 根拠: 2026-12-28 利用者「MACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。貸す側と箱の中身は test_work_box などが見る）。
@@ -11677,8 +11715,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 818・試験 7575・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 288 件
+- 試験ファイル 820・試験 7603・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 289 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11944,6 +11982,7 @@
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
+  - `backend/tests/test_work_box.py`: `file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `run.run・Borrowed。根拠: 約束の「枠の空いた機械が次を取りに行く」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Borrowed.send・source.Source。根拠: 約束の「同じ project の 2 回目は足りないコミットだけ」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。`（ファイルが無い）
@@ -11983,7 +12022,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `distributed-work` | 2 | 0 |
+| `distributed-work` | 3 | 1 |
 | `features-registry` | 15 | 31 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |

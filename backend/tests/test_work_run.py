@@ -223,7 +223,6 @@ def farm(admin_client, mocks, monkeypatch, tmp_path):  # noqa: F811
         "os": "mac", "arch": "arm64", "cores": 4, "load": 0.1, "memory_free_gb": 20, "memory_total_gb": 32, "slots": {"total": 4, "busy": 0},
         "tools": {"python": "3.12.3", "node": "26.1"}, "ready": True, "reason": ""})
     monkeypatch.setattr(run, "BUSY_S", 0.05)
-    monkeypatch.setattr(run._Place, "spare_gb", lambda _self: float("inf"))         # 試験の機械の混み具合に左右されない
     monkeypatch.setattr(nodes, "probe_all", quiet)
     monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.02)
     monkeypatch.setattr(node_wake, "_send_udp", lambda *_args: pytest.fail("起こすつもりの無い所で、合図を送った"))
