@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 586 ファイル、7191 テスト（目的の未記入 7 ファイル）
+- backend: 587 ファイル、7202 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、734 テスト
 
 ## backend（backend/tests）
@@ -2401,6 +2401,7 @@
 
 - `test_a_folder_goes_both_ways_and_the_source_stays` — 相手 → 手元 → 相手。同じ名前には番号が付き、元は残り、だれが何を写したかが両方の監査に残る。
 - `test_one_file_and_what_was_left_out`
+- `test_rebuildable_parts_stay_behind_when_asked` — 目的: skip_rebuilt なら、どちら向きでも node_modules などを送らず、除いた物を結果と記録に出す。言わなければ全部を写す（Files の写し）。
 - `test_a_cut_line_continues_from_where_it_was` — 途中で切れても、届いた区切りから続け、終わりまで届く。送る側は、返事だけが失われても二重に広げない。
 - `test_damaged_content_is_never_put_in_place`
 - `test_a_line_that_stays_cut_fails_and_leaves_nothing`
@@ -3172,6 +3173,19 @@
 - `test_an_archive_cannot_make_a_denied_place` — まだ無い拒否の場所を、書庫の展開で作れない。
 - `test_the_home_folder_is_never_the_install_folder` — ホームの直下の仮想環境と、利用者自身の env.sh があっても、ホームを本体の導入先とみなさない。
 
+### backend/tests/test_files_moved_stores.py
+
+目的: 目的: 設定で data の外へ移した守る資料と秘密（ナレッジの保存先・本体の DB・CLI のログイン）を、Files の全部の口が見せず、書かないこと。 設定が変わったら、起動し直さなくても効くこと。置き場を正しく使う側（ナレッジ）と、隣の物は、今までどおり使えること。 評価: 本物の設定（knowledge-storage.json と環境変数）で置き場を移し、読む・書く・消す・写す・固める・探すの口を 1 つずつ呼んで、断りと、中身がそのままなことを見る。 対象: feature:files, file:backend/app/files/service.py, file:backend/app/knowledge/storage.py 根拠: 2026-12-28 の「機械の間の写し」の評価。ナレッジの置き場を許可ルートの中へ移すと、守る資料の原本が Files から読めた。
+
+- `test_no_mouth_of_files_reaches_the_moved_store` — 目的: 移した先の中・そのもの・それを含むフォルダを、どの口でも扱えない。評価: 全部の口を呼び、終わりに原本がナレッジから読めることも見る。
+- `test_other_ways_to_write_the_path_are_closed_too` — 目的: `..`・リンク・大文字小文字の違う道でも届かない。
+- `test_a_link_as_the_store_hides_the_real_place` — 目的: 保存先に選んだあとでリンクに替えても（別のディスクへ引っ越したとき）、リンクの先が見えない。
+- `test_a_change_of_the_setting_works_at_once` — 目的: 起動し直さなくても、足した時から隠れ、外した時から見える。評価: 別のプロセス（deck.sh）が書いたのと同じに、ファイルだけを置き換える。
+- `test_a_shared_place_hides_only_what_belongs_to_the_store` — 目的: 許可ルートそのもの（NAS のマウント先など）を保存先にしたときは、置き場の物だけを隠し、隣の物は使える。
+- `test_a_broken_setting_shows_nothing_and_says_why` — 目的: 保存先の設定を読めず、どこを隠すか分からないときは、見せない。評価: 口の答えが 403 で、理由が読める。
+- `test_the_main_database_and_logins_moved_by_the_environment` — 目的: 環境変数で data・ホームの外へ移した本体の DB と、Claude・Codex・gh のログインも見せない。
+- `test_the_box_and_the_teams_do_not_get_the_moved_store` — 目的: 同じ表を使う所（クラウドの CLI の箱・コンソールの作業フォルダ・チームに渡す資料）も、移した先を断る。
+
 ### backend/tests/test_files_tree.py
 
 目的: 目的: ファイルかフォルダ 1 つを丸ごと渡す・受け取る部品（files/tree.py）が、同じ中身を届け、見せない場所・リンク・外を指す道を通さず、 途中で切れた物を本当の名前で置かないこと。 評価: 本物のフォルダを Pack で読み、receive で置いて、中身・日時・実行の印を見くらべる。届く側の試験は、tarfile で作った偽の中身を渡す。 どの断りでも、入れ先に下の名前の物が残っていないことを見る。 対象: feature:files, file:backend/app/files/tree.py, file:backend/app/web_collector/save.py 根拠: 2026-12-28 利用者「推論PCのデータを読み出し・保存し、シームレスにつながっているように」。約束は docs/one-desk.md「機械の間の写し」。
@@ -3182,7 +3196,9 @@
 - `test_links_and_special_files_are_left_out_and_reported`
 - `test_unreadable_files_are_reported_not_silently_lost`
 - `test_hidden_places_are_neither_sent_nor_written` — Files が断る場所は、名指しでも、中に含むフォルダでも渡さない。書けない名前では置かない。
-- `test_the_knowledge_store_is_never_copied` — ナレッジ（守る資料）の置き場は、data の外へ移してあっても渡さず、入れ先にもしない。探すときも見ない。
+- `test_rebuildable_parts_are_left_out_without_being_read` — 目的: 除くと言われたら、作り直せる部品のフォルダは、送る側で中を一覧も開きもせずに除き、何を除いたかを伝える。
+- `test_the_chosen_folder_itself_is_always_sent` — 目的: 選んだフォルダそのものの名前が node_modules でも、空にはしない。
+- `test_the_list_of_left_out_parts_is_not_trusted` — 目的: 届いた案内の「除いた部品」は、文字の名前だけを、決まった数まで受ける。
 - `test_paths_that_leave_the_box_and_links_are_refused`
 - `test_the_name_in_the_card_is_only_a_name`
 - `test_a_cut_or_padded_stream_never_gets_the_real_name`
@@ -12162,7 +12178,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 845・試験 7925・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 846・試験 7936・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 356 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12538,7 +12554,7 @@
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 32 |
-| `files` | 9 | 7 |
+| `files` | 10 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
 | `knowledge` | 29 | 75 |
@@ -12547,7 +12563,7 @@
 | `memory` | 0 | 0 |
 | `models` | 22 | 145 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 53 |
+| `nexarch` | 7 | 54 |
 | `one-desk` | 4 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
@@ -12555,7 +12571,7 @@
 | `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 123 |
+| `self-update` | 7 | 124 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
