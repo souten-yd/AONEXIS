@@ -119,7 +119,9 @@ def who_am_i(secret: Secret = "") -> dict[str, Any]:
 @router.put("/borrowers/me")
 async def settle_link(secret: Secret = "") -> dict[str, Any]:
     """6 桁でつないだ相手が、登録を終えた（仮の許可を本物にする）。"""
-    await lending.settle(secret)
+    from app.link import offer
+
+    offer.settled((await lending.settle(secret))["id"])
     return await asyncio.to_thread(lending.me, secret)
 
 

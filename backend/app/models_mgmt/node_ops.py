@@ -58,11 +58,11 @@ class OpsError(Exception):
         self.status, self.message, self.code = status, message, code
 
 
-def lent_power(node: dict) -> bool:
-    """代理の無い AONEXIS で、6 桁でつないだときに電源を任せてくれた機械か（許可は貸し借りの `power`。docs/connect-machines.md）。"""
+def lent_power(node: dict) -> bool | None:
+    """代理の無い AONEXIS が、電源を任せてくれたか（許可は貸し借りの `power`。docs/connect-machines.md）。貸し借りをしていない機械は None。"""
     from app.addons import remote
 
-    return nodes.is_hand(node) and (remote.permission(node).get("allows") or {}).get("power") is True and not is_agent(node)
+    return (remote.permission(node).get("allows") or {}).get("power") if nodes.is_hand(node) and not is_agent(node) else None
 
 
 def paired(node: dict) -> tuple[bool, str]:

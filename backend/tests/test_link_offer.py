@@ -155,6 +155,8 @@ def test_the_window_ends_after_ten_minutes(desk, monkeypatch):
     monkeypatch.setattr(offer.time, "monotonic", lambda: now + 601)
     refused(pair(code), 409, "window_closed")
     assert desk.window()["state"] == "expired" and send("GET", INFO).json()["open"] is False
+    monkeypatch.setattr(offer.time, "monotonic", lambda: now + 1201)
+    assert desk.window()["state"] == "closed"                                           # 済んだ結果は、しばらくしたら出さない
 
 
 def test_hammering_is_stopped_even_while_the_window_is_closed(desk):
@@ -229,6 +231,7 @@ def test_revoking_the_permission_also_stops_the_key(desk):
     given = linked(desk)
     [row] = desk.client.get(ADMIN).json()["borrowers"]
     desk.client.delete(f"{ADMIN}/{row['id']}", headers=CSRF_HEADERS)
+    assert desk.window()["state"] == "closed"                                           # 管理者が自分で取り消したのを、つなぐ失敗とは言わない
     key = {"Authorization": f"Bearer {given['api_key']}"}
     assert me(given).status_code == 401
     for method, path in (("GET", "/models"), ("GET", "/node"), ("POST", "/chat/completions")):

@@ -1,10 +1,12 @@
 /** 設定 → 別の機械 →「機械を追加」: 押したらすぐ探す → 機械を選ぶ → 6 桁 → 指紋を見比べる → 完了（2026-12-19 利用者「機械を選んで 6 桁だけ。必要な情報は全部自動で」）。
+ *  相手が AONEXIS なら、6 桁から先は LinkJoin（指紋は無い）。
  *  宛先・鍵・証明書のピン・種類・名前・電源（Wake-on-LAN の MAC など）は backend が代理の応答から自動で入れ、完了の画面に短く出す。手入力は上のエキスパートの中。
  *  お手本は Noesis の「AONEXIS とつなぐ」。新しい鍵は backend のメモリに保留で持ち、この画面には来ない。 */
 import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
 import { type InferenceNode, type PairFound, type PairStarted, confirmPair, discoverPair, fetchNodes, infoPair, nodesKey, patchNode, startPair } from "../../api/inferenceNodes";
+import { LinkDone, LinkJoin } from "./LinkJoin";
 import { powerDevices } from "./NodeWake";
 import { SettingRows, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
@@ -51,10 +53,10 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
   });
   // 窓が閉じている機械を選んだら、数秒おきに読み直して、開いたら表示を変える
   useQuery({
-    queryKey: ["pair-info", target?.host], enabled: step === "code" && !!target && !target.pairing_open && !start.isPending,
+    queryKey: ["pair-info", target?.host, target?.via], enabled: step === "code" && !!target && !target.pairing_open && !start.isPending,
     refetchInterval: 3000, retry: false,
     queryFn: async () => {
-      const r = await infoPair(target!.host);
+      const r = await infoPair(target!);
       if (r.found?.pairing_open) setTarget((t) => (t ? { ...t, ...r.found!, pairing_open: true } : t));
       return r;
     },
@@ -76,12 +78,14 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
     discover.mutate(next);
   };
   const data = discover.data;
+  const direct = target?.via === "aonexis";
+  const steps: [Step, string][] = [["find", "機械を選ぶ"], ["code", "6 桁"], ...(target && !direct ? [["compare", "指紋を見比べる"] as [Step, string]] : []), ["done", "完了"]];
 
   return (
     <div className="space-y-3" data-testid="node-pairing">
       <ol className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-zinc-500" aria-label="つなぐ手順">
-        {[["find", "1 機械を選ぶ"], ["code", "2 6 桁"], ["compare", "3 指紋を見比べる"], ["done", "4 完了"]].map(([id, label]) => (
-          <li key={id} className={step === id ? "font-semibold text-accent-700 dark:text-accent-400" : ""} aria-current={step === id ? "step" : undefined}>{label}</li>
+        {steps.map(([id, label], i) => (
+          <li key={id} className={step === id ? "font-semibold text-accent-700 dark:text-accent-400" : ""} aria-current={step === id ? "step" : undefined}>{i + 1} {label}</li>
         ))}
       </ol>
       {error && <p role="alert" className="rounded-xl bg-red-500/10 p-2.5 text-xs text-red-700 dark:text-red-300" data-testid="pair-error">{error}</p>}
@@ -94,7 +98,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
           </div>
           {data && data.found.length === 0 && !discover.isPending && (
             <p className={settingsHintClass} role="status" data-testid="pair-none">
-              見つかりませんでした。相手の機械の電源・「つなぐ」の窓・ポート 8791 を確かめてください。
+              見つかりませんでした。相手の機械の電源と、AONEXIS か代理が動いているかを確かめて、下に宛先を足してください。
               {data.tailscale === "missing" && " この機械には tailscale がありません（宛先を足してください）。"}
               {data.skipped.length > 0 && ` 許可されていない宛先: ${data.skipped.map((s) => s.host).join("、")}（設定 egress.lan_allowed_hosts に LAN・Tailscale の範囲を書きます）。`}
             </p>
@@ -102,13 +106,13 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
           {data && data.found.length > 0 && (
             <ul className="space-y-2" data-testid="pair-found">
               {data.found.map((f) => (
-                <li key={f.host}>
+                <li key={`${f.via}-${f.host}`}>
                   <button type="button" disabled={f.registered} onClick={() => pick(f)}
                     className="block min-h-11 w-full rounded-xl border border-zinc-200 p-3 text-left text-sm hover:border-accent-600 disabled:opacity-50 dark:border-zinc-700">
-                    <span className="block font-semibold">{f.name} <span className="font-normal text-zinc-500">{f.kind === "mac" ? "Mac" : "Linux"}{f.version && `・v${f.version}`}</span></span>
+                    <span className="block font-semibold">{f.name} <span className="font-normal text-zinc-500">{f.kind === "mac" ? "Mac" : "Linux"}・{f.via === "aonexis" ? "AONEXIS" : "代理"}{f.version && ` v${f.version}`}</span></span>
                     <span className="block break-all font-mono text-xs text-zinc-500">{f.host}</span>
                     <span className={`block text-xs ${f.registered ? "text-zinc-500" : f.pairing_open ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}`}>
-                      {f.registered ? "登録済み（入れ直しはエキスパートで）" : f.pairing_open ? "「つなぐ」を押して待っています" : "相手で「つなぐ」を押してください"}
+                      {f.registered ? (f.registered_as ? `登録済み（代理でつながっています: ${f.registered_as}）` : "登録済み（入れ直しはエキスパートで）") : f.relink && !f.pairing_open ? "手で登録済み。相手で「つなぐ」を押すと、入れ直せます" : f.pairing_open ? "「つなぐ」を押して待っています" : "相手で「つなぐ」を押してください"}
                     </span>
                   </button>
                 </li>
@@ -125,7 +129,10 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
         </div>
       )}
 
-      {step === "code" && target && (
+      {step === "code" && target && direct && (
+        <LinkJoin target={target} onBack={() => setStep("find")} onLinked={(n) => { setDone(n); setStep("done"); }} />
+      )}
+      {step === "code" && target && !direct && (
         <div className="space-y-3" data-testid="pair-code-step">
           <p className="text-sm"><b>{target.name}</b> <span className="break-all font-mono text-xs text-zinc-500">{target.host}</span></p>
           {target.pairing_open
@@ -160,7 +167,8 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
         </div>
       )}
 
-      {step === "done" && done && <PairDone node={done} ownBusy={own.isPending} onOwn={(v) => own.mutate(v)} onClose={onDone} onNode={(n) => { setDone({ ...n, homehub_suggest: done.homehub_suggest }); qc.invalidateQueries({ queryKey: nodesKey }); }} />}
+      {step === "done" && done && direct && <LinkDone node={done} onNode={(n) => { setDone(n); void qc.invalidateQueries({ queryKey: nodesKey }); }} onClose={onDone} />}
+      {step === "done" && done && !direct && <PairDone node={done} ownBusy={own.isPending} onOwn={(v) => own.mutate(v)} onClose={onDone} onNode={(n) => { setDone({ ...n, homehub_suggest: done.homehub_suggest }); qc.invalidateQueries({ queryKey: nodesKey }); }} />}
     </div>
   );
 }
@@ -168,7 +176,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
 const KIND_LABEL: Record<string, string> = { linux: "Linux", mac: "Mac" };
 
 /** ハブがつながっていれば「SwitchBot で起こす」の選択（機械の名前に似た機器が初期値）。つながっていなければ案内だけ。 */
-function PairHubWake({ node, onNode }: { node: InferenceNode; onNode: (n: InferenceNode) => void }) {
+export function PairHubWake({ node, onNode }: { node: InferenceNode; onNode: (n: InferenceNode) => void }) {
   const show = useToasts((s) => s.show);
   const { data } = useQuery({ queryKey: nodesKey, queryFn: fetchNodes });
   const hub = data?.homehub;

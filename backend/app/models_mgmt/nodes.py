@@ -1236,9 +1236,9 @@ def _remote_view(node: dict, st: State) -> dict:
     info = st.info or {}
     lent = node_ops.lent_power(node)
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
-            "lent_power": lent,                  # 代理は無いが、電源だけは任せてくれた AONEXIS
+            "lent_power": lent,                  # 代理の無い AONEXIS が、電源を任せてくれたか（貸し借りをしていなければ None）
             "alerts": len(node_ops.recent_alerts(node["id"])), "idle_wait": node_ops.idle_wait(node["id"]),
-            "reports_use": lent or info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
+            "reports_use": bool(lent) or info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
             "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 

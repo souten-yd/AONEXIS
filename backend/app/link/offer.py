@@ -27,7 +27,7 @@ WINDOW_SECONDS = 600
 MAX_WRONG = 5
 
 _lock = threading.Lock()
-_window: dict[str, Any] = {}           # code・expires・user_id・addons・permits・wrong。使った後は borrower（許可の行の id）と name
+_window: dict[str, Any] = {}           # code・expires・user_id・addons・permits・wrong。使った後は borrower（許可の行の id）・name・linked
 
 
 def safe_path(request: Request) -> bool:
@@ -47,11 +47,13 @@ def about() -> dict[str, Any]:
 
 
 def _state() -> str:
-    if not _window:
+    if not _window or _window["expires"] + WINDOW_SECONDS < time.monotonic():         # 済んだ結果は、いつまでも出さない
         return "closed"
     if _window.get("borrower"):
-        row = next((row for row in lending._borrowers() if row["id"] == _window["borrower"]), None)  # noqa: SLF001 - 許可の行は lending が持つ
-        return "failed" if row is None else "joining" if row.get("trial_until") else "linked"
+        held = any(row["id"] == _window["borrower"] for row in lending._borrowers())  # noqa: SLF001 - 許可の行は lending が持つ
+        if _window.get("linked"):
+            return "linked" if held else "closed"                                     # つながった後に、管理者が取り消した
+        return "joining" if held else "failed"
     return "wrong" if _window["wrong"] >= MAX_WRONG else "open" if _window["expires"] > time.monotonic() else "expired"
 
 
@@ -81,6 +83,13 @@ def view(user_id: int) -> dict[str, Any]:
         code = _window["code"] if state == "open" and _window["user_id"] == user_id else ""
         return {"state": state, "code": code, "name": _window.get("name", ""),
                 "expires_in": max(0, int(_window["expires"] - time.monotonic())) if state == "open" else 0}
+
+
+def settled(borrower_id: str) -> None:
+    """渡した許可を、相手が確定した（登録を終えた）。"""
+    with _lock:
+        if _window.get("borrower") == borrower_id:
+            _window["linked"] = True
 
 
 def pair(code: str, name: str, instance_id: str) -> dict[str, Any]:

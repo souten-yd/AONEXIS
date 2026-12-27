@@ -70,6 +70,8 @@ export interface NodeRemote {
   idle_wait?: string[];
   /** 使用中かを知らせてくる機械（後ろに AONEXIS がいる）。そうでなければ、自動で電源を切る方は選べない。 */
   reports_use?: boolean;
+  /** 代理の無い AONEXIS が、電源（眠らせる・切る）を任せてくれたか（docs/connect-machines.md）。貸し借りをしていない機械は null。 */
+  lent_power?: boolean | null;
 }
 
 export interface NodeGpu {
@@ -222,12 +224,16 @@ export const pushNodeShareUrl = (id: string) => api<{ ok: boolean; share_url: st
 // ---- 6 桁でつなぐ（2026-12-19 約束 controldeck-node-pair/1）。新しい鍵は backend のメモリに保留で持ち、画面へは来ない。 ----
 export interface PairFound {
   host: string; label: string; name: string; kind: string; profile: string; version: string; pairing_open: boolean; registered: boolean;
+  /** 答えた相手: 代理（無ければこれ）か、AONEXIS そのもの（api/link.ts でつなぐ）。 */
+  via?: "agent" | "aonexis";
+  /** via が aonexis のとき: 代理でつながっているならその名前・同じ宛先を手で登録してあるか（入れ直しになる）。 */
+  registered_as?: string; relink?: boolean;
 }
 export interface PairDiscovery { found: PairFound[]; skipped: { host: string; reason: string }[]; tailscale: "ok" | "missing" | "error"; tried: number }
 export interface PairStarted { pending_id: string; fingerprint: string; name: string; kind: string; profile: string; version: string; role: string; expires_in: number; network_reported?: boolean }
 export const discoverPair = (hosts: string[]) => api<PairDiscovery>("/inference-nodes/pair/discover", { method: "POST", json: { hosts } });
 /** 1 台の窓の状態を読み直す（開いたかを数秒おきに見る）。見つからなければ found は null。 */
-export const infoPair = (host: string) => api<{ found: PairFound | null }>("/inference-nodes/pair/info", { method: "POST", json: { host } });
+export const infoPair = ({ host, via }: PairFound) => api<{ found: PairFound | null }>("/inference-nodes/pair/info", { method: "POST", json: { host, via } });
 export const startPair = (host: string, code: string) => api<PairStarted>("/inference-nodes/pair/start", { method: "POST", json: { host, code } });
 export const confirmPair = (pending_id: string, match: boolean) =>
   api<InferenceNode | { cancelled: true }>("/inference-nodes/pair/confirm", { method: "POST", json: { pending_id, match } });
