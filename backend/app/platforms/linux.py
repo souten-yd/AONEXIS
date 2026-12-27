@@ -46,6 +46,21 @@ class LinuxPlatform(HostPlatform):
         except OSError:
             return False
 
+    def desktop_in_use(self) -> bool:
+        def ask(*args: str) -> str:
+            return subprocess.run(["loginctl", *args], capture_output=True, text=True, timeout=3, env={**os.environ, "LC_ALL": "C"}).stdout
+
+        try:
+            ids = [line.split()[0] for line in ask("list-sessions", "--no-legend").splitlines() if line.strip()]
+        except FileNotFoundError:            # systemd の無い環境（コンテナなど）。画面も無い
+            return False
+        if not ids:
+            return False
+        blocks = ask("show-session", *ids, "-p", "Type", "-p", "Class", "-p", "State", "-p", "Remote", "-p", "IdleHint", "-p", "LockedHint").split("\n\n")
+        rows = [dict(line.split("=", 1) for line in block.splitlines() if "=" in line) for block in blocks]
+        return any(r.get("Type") in ("x11", "wayland") and r.get("Class") == "user" and r.get("State") == "active" and r.get("Remote") == "no"
+                   and r.get("IdleHint") != "yes" and r.get("LockedHint") != "yes" for r in rows)
+
     def supports_strata(self) -> bool:
         return platform.machine().lower() in ("x86_64", "amd64")
 

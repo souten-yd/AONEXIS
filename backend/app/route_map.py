@@ -359,7 +359,7 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-gw-api", "user", "gateway", "gateway", "ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い）",
           ("auth", "approval", "audit", "confidential"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
           "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: AONEXIS は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
-          "GET /v1/node はノードの自己紹介と状態（機械・OS・版・役割・モデルの種類と読み込み済み・コンテキスト長・GPU の名前と VRAM と温度・空き枠・仕事の数・電源。本文・鍵は流れない・同じ鍵で守る・node-agent の /status と同じ語。司令塔の健康確認 nodes.probe が読む）。"
+          "GET /v1/node はノードの自己紹介と状態（機械・OS・版・役割・モデルの種類と読み込み済み・コンテキスト長・GPU の名前と VRAM と温度・空き枠・仕事の数・電源・使われている理由（種類と件数。Job の題名と打ったコマンドは入れない）。本文・鍵は流れない・同じ鍵で守る・node-agent の /status と同じ語。司令塔の健康確認 nodes.probe が読む）。"
           "使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別", callers=("api",)),
     Route("llm-internal-features", "knowledge", "runtime_provider", "gateway", "特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由）",
           ("confidential", "local_only", "audit"),
@@ -514,7 +514,7 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
           ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",
-          "送り先は家の LAN（プライベートの IPv4 の broadcast・既定はノードの /24）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
+          "送り先は家の LAN（プライベートの IPv4 の broadcast・既定は同じ LAN につながる自分の口の値。Tailscale の住所のノードは 255.255.255.255）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
           "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
     Route("llm-node-homehub", "backend", "home_hub", "egress",
@@ -523,7 +523,7 @@ ROUTES: tuple[Route, ...] = (
           "宛先は nodes.validate_base_url（loopback か egress.lan_allowed_hosts の LAN・Tailscale）で保存の前に検査し、通信は nodes.http_client（egress.guarded_client・リダイレクトは辿らない）。"
           "鍵（hh_…）は暗号化して data/nodes.json の settings へ保存し、返さない・監査・ログに出さない。送る操作は power だけ（forceOff・長押し・on・off・press は送らない）。"
           "押す前に機械が応答しないことを確かめ（応答していれば押さない）、押すのは 1 回だけ（起きなくても押し直さない。失敗として出来事と通知に出す）。"
-          "WoL と両方あるときの順は power.wake_order（既定 homehub が先）。自動の起こし（power.auto_wake）の既定は切のまま。眠らせる・切るはハブを使わず代理の機能"),
+          "WoL と両方あるときの順は power.wake_order（既定は WoL が先。上限いっぱい待ってから押す）。押す前に機械の口へ TCP でつなぎ、OS が動いていれば押さない（nodes.machine_alive）。自動の起こし（power.auto_wake）の既定は切のまま。眠らせる・切るはハブを使わず代理の機能"),
     Route("llm-node-registry", "frontend", "inference_nodes", "api",
           "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「別の機械」）",
           ("auth", "audit", "no_secrets", "ssrf_guard"), _o("models_mgmt/nodes_api.py", "models_mgmt/nodes.py"), "llm",

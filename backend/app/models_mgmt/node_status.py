@@ -8,15 +8,20 @@ from __future__ import annotations
 
 import logging
 import platform
+import re
 import socket
 import time
 from typing import Any
+
+from app.platforms import host
 
 logger = logging.getLogger("control_deck.node_status")
 
 SCHEMA = "controldeck-node/1"      # node-agent と同じ。形の違い（フルか代理か）は node.kind と roles で分ける
 KIND_BY_ROLE = {"llm": "chat", "embedding": "embedding", "reranker": "rerank", "asr": "asr", "tts": "tts"}
 MB = 1024 * 1024
+ON_CALL_CAPABILITIES = {"resources.acquire", "files.export"}
+_SSH_SESSION = re.compile(r"sshd(-session)?: \S+@")        # つながっている間だけある、利用者ごとの sshd
 
 
 def _num(value: Any) -> float | None:
@@ -86,6 +91,63 @@ def slots_section(items: list[dict]) -> dict:
         return {"total": 0, "in_use": 0}
 
 
+def in_use() -> list[str]:
+    """この機械を止めると困る理由（空なら眠らせても電源を切ってもよい）。司令塔が止める前に読む（node_ops.idle_tick）。
+    更新の再起動を待つ理由（auto_update.busy_reasons: 推論・Job・Add-on の GPU）に、電源を切ると消える物を足す: 端末の作業・Project Lab の実行・SSH・画面の前の人。
+    頼まれて働く Add-on は数えない。ほかの Add-on は常駐して働く物とみなし、有効な間は止めない（_resident_addons）。確かめられない物も理由にする。
+    ほかの機械へ渡るので、種類と件数だけにする（会話の書き出し・文書名・打ったコマンドは入れない）。止める Add-on を選べるよう、Add-on の名前だけは入れる。"""
+    from app.maintenance.auto_update import busy_reasons
+
+    reasons = busy_reasons(titles=False)
+    for check in (_terminal_work, _project_runs, _resident_addons, _people):
+        try:
+            reasons += check()
+        except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
+            logger.warning("使用中かを確かめられません: %s", check.__name__, exc_info=True)
+            reasons.append("使用中かを確かめられない物がある")
+    return reasons
+
+
+def _terminal_work() -> list[str]:
+    """端末で動いている作業。シェルのスクリプトは tmux の表示が「bash」のままなので、シェルに子のプロセスがいるかも見る。"""
+    from app.terminals.manager import IDLE_COMMANDS, manager
+
+    count = sum(1 for s in manager.list_sessions()
+                if s.get("alive", True) and (str(s.get("program") or "") not in IDLE_COMMANDS or not host.shell_idle(int(s.get("pid") or 0))))
+    return [f"端末で動いている作業 {count} 件"] if count else []
+
+
+def _project_runs() -> list[str]:
+    from sqlalchemy import func, select
+
+    from app.database import SessionLocal
+    from app.models import ProjectRun
+    from app.project_lab.runs import RUNNING_STATES
+
+    with SessionLocal() as db:
+        count = db.scalar(select(func.count()).select_from(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES)))
+    return [f"Project Lab の実行 {count} 件"] if count else []
+
+
+def _resident_addons() -> list[str]:
+    """呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。"""
+    from app.addons import registry
+
+    names = [str(a["name"]) for a in registry.list_addons()
+             if a["enabled"] and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
+    return [f"常駐の Add-on: {'・'.join(names[:4])}"] if names else []
+
+
+def _people() -> list[str]:
+    """SSH（端末を持たない rsync・エディタの接続は、接続ごとの sshd の名前で分かる）と、この機械の画面の前の人。"""
+    import psutil
+
+    remote = any(u.host and not u.host.startswith((":", "localhost", "tmux")) for u in psutil.users()) or any(
+        _SSH_SESSION.match(" ".join(p.info["cmdline"] or [])) for p in psutil.process_iter(["cmdline"]))
+    return (["SSH で使っている人がいる"] if remote else []) + (
+        ["この機械の画面で使っている人がいる（画面をロックすれば数えません）"] if host.desktop_in_use() else [])
+
+
 def build(usage: dict | None = None) -> dict:
     """状態の本文。usage はゲートウェイの前景・背景の数（gateway._usage）。"""
     models = models_section()
@@ -104,6 +166,7 @@ def build(usage: dict | None = None) -> dict:
         "inflight": fg + bg,
         "jobs": {"foreground": fg, "background": bg, "last_foreground_at": usage.get("last_foreground_at")},
         "power": {"can_suspend": False, "wake": "none"},
+        "in_use": in_use(),
         "time": time.time(),
     }
 

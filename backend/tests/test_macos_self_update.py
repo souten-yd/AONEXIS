@@ -418,6 +418,7 @@ def test_the_launcher_hands_over_the_service_name_and_the_place(tmp_path):
     out = subprocess.run([str(REPO / "deploy/macos/run-web.sh"), str(tmp_path / "root")], capture_output=True, text=True, timeout=30, check=True,
                          env={"HOME": str(tmp_path), "PATH": "/usr/bin:/bin", "XPC_SERVICE_NAME": WEB, "SECRET_TOKEN": "x"}).stdout.splitlines()
     assert f"CONTROL_DECK_SERVICE={WEB}" in out and f"CONTROL_DECK_ROOT={tmp_path / 'root'}" in out
+    assert "MallocLargeCache=0" in out                       # 使い終わった大きな領域をすぐ OS へ返す
     assert not [line for line in out if line.startswith(("SECRET_TOKEN", "XPC_"))]
 
 

@@ -2,7 +2,8 @@
 
 - マジックパケット（FF×6 ＋ MAC×16 = 102 バイト）を UDP のブロードキャストで 1 本送る。標準ライブラリだけ（外部の道具は使わない）。
 - 宛先（broadcast）は **家の LAN（プライベートの範囲）だけ**。公開 IP・loopback・multicast・未指定は断る（外のネットワークへは送らない）。
-  既定はノードの宛先（IP）の /24 の broadcast。宛先が名前（IP でない）のときは broadcast を明示してもらう。
+  既定は、ノードの宛先（IP）と同じ LAN につながる自分の口の broadcast。宛先が Tailscale の住所なら 255.255.255.255（LAN の中だけ）。
+  宛先が名前（IP でない）のときは broadcast を明示してもらう。
 - 送った後は、ノードの健康確認（nodes.probe = /v1/models と /health）が通るまで待つ。上限（power.wake_timeout_s）を過ぎたら理由つきで失敗。
   待つ間にパケットを一定間隔で送り直す（取りこぼし対策）。
 - 同じノードを同時に何度も起こさない（実行中の 1 本へ合流）。失敗した直後は自動の起こしを一定時間やめる（要求のたびに待たせない）。手動は常に可。
@@ -13,7 +14,8 @@
 - **押す前に、機械が応答しないことを確かめる**（応答したら押さない。動いている機械の電源ボタンを押すと、眠ったり切れたりする）。
 - **押すのは 1 回だけ**。起きなくても押し直さない（2 回押すと、起きかけた機械を切るおそれ）。失敗として出来事と通知に出す。
 - 長押し・forceOff はどこからも使わない。眠らせる・切るは代理の機能（ハブは起こすときだけ）。
-- mac_address もあるときは両方を試す。順は power.wake_order（既定 homehub_first）。先の方法は待ち時間の半分で見切って次へ進む。
+- mac_address もあるときは両方を試す。順は power.wake_order（既定 wol_first）。ハブが先なら、待ち時間の半分で見切って WoL へ進む。
+  WoL が先なら、上限いっぱい待ってからハブへ進む（合わせて最大で上限の 2 倍）。起きかけの機械の電源ボタンを押さないため。
 """
 from __future__ import annotations
 
@@ -25,6 +27,8 @@ import time
 from typing import Any
 from urllib.parse import urlsplit
 
+import psutil
+
 from app.models_mgmt import nodes
 
 _audit_log = logging.getLogger("control_deck.audit")
@@ -34,6 +38,8 @@ POLL_INTERVAL_S = 3.0          # 起きたかの確認の間隔
 RESEND_INTERVAL_S = 20.0       # パケットを送り直す間隔
 FAIL_BACKOFF_S = 300.0         # 失敗の後、自動の起こしを控える時間
 LIMITED_BROADCAST = ipaddress.IPv4Address("255.255.255.255")
+TAILNET = ipaddress.ip_network("100.64.0.0/10")      # Tailscale の住所。broadcast が無い
+ALIVE_TIMEOUT_S = 2.0
 
 
 class WakeError(ValueError):
@@ -68,8 +74,24 @@ def allowed_endpoint(address: str) -> ipaddress.IPv4Address:
     return ip
 
 
+def _own_networks() -> list[ipaddress.IPv4Network]:
+    """この機械の口がつながっている IPv4 のネットワーク（1 台だけの /31・/32 は除く）。"""
+    out = []
+    for rows in psutil.net_if_addrs().values():
+        for row in rows:
+            if row.family == socket.AF_INET and row.netmask:
+                try:
+                    net = ipaddress.ip_network(f"{row.address}/{row.netmask}", strict=False)
+                except ValueError:
+                    continue
+                if net.prefixlen < 31:
+                    out.append(net)
+    return out
+
+
 def default_broadcast(base_url: str) -> str:
-    """ノードの宛先（IP）の /24 の broadcast。名前の宛先・loopback は決められない（空を返す）。"""
+    """ノードの宛先（IP）へ届く broadcast。同じ LAN につながる自分の口の値を使う（家の LAN が /24 とは限らない。/22 で /24 の値へ送ると 1 本も届かない）。
+    Tailscale の住所なら 255.255.255.255。自分がつながっていない LAN は /24 とみなす。名前の宛先・loopback は決められない（空を返す）。"""
     host = urlsplit(str(base_url or "")).hostname or ""
     try:
         ip = ipaddress.ip_address(host)
@@ -77,6 +99,11 @@ def default_broadcast(base_url: str) -> str:
         return ""
     if ip.version != 4 or ip.is_loopback:
         return ""
+    if ip in TAILNET:
+        return str(LIMITED_BROADCAST)
+    own = [net for net in _own_networks() if ip in net]
+    if own:                                          # いくつも合うときは一番狭い網（VPN の広い範囲より、家の LAN を選ぶ）
+        return str(max(own, key=lambda net: net.prefixlen).broadcast_address)
     return str(ipaddress.ip_network(f"{ip}/24", strict=False).broadcast_address)
 
 
@@ -160,6 +187,11 @@ def backing_off(node_id: str) -> bool:
     return time.monotonic() < _failed_until.get(node_id, 0.0)
 
 
+async def _alive(node: dict) -> bool:
+    """機械そのものが動いているか（代理より先に OS のネットワークが上がる）。"""
+    return await nodes.machine_alive(node, ALIVE_TIMEOUT_S)
+
+
 async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *, resend: bool) -> float | None:
     """起きる（健康確認が通る）まで deadline まで待つ。起きたら待った秒数、起きなければ None。resend が真なら WoL のパケットを送り直す。"""
     last_send = time.monotonic()
@@ -172,8 +204,11 @@ async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *,
         if now >= deadline:
             return None
         if resend and now - last_send >= RESEND_INTERVAL_S:
-            await send(node)
-            last_send = time.monotonic()
+            last_send = now
+            try:
+                await send(node)
+            except OSError as exc:                   # 送り直しの失敗。前の合図で起きてくるかもしれないので待ち続ける
+                logger.info("Wake-on-LAN を送り直せませんでした（%s）: %s", node_id, exc)
 
 
 async def _run(node: dict) -> dict:
@@ -186,21 +221,43 @@ async def _run(node: dict) -> dict:
         order = methods_of(node)
         for index, method in enumerate(order):
             last = index == len(order) - 1
-            deadline = started + (timeout if last else timeout / 2)
+            deadline = time.monotonic() + timeout if order[0] == "wol" else started + (timeout if last else timeout / 2)
             if method == "homehub":
                 probed = await nodes.probe(nodes.get(node_id) or node)
                 if probed.get("ok"):         # すでに応答している機械の電源ボタンは押さない（眠る・切れるため）
                     result.update(ok=True, waited_s=round(time.monotonic() - started, 1), method="none")
                     break
+                if probed.get("busy"):
+                    result.update(error=f"機械は動いていて、いまは使えません（{probed.get('reason') or '使用中'}）。電源ボタンは押していません")
+                    break
+                if await _alive(node):       # 起きかけている・代理だけが止まっている。押すと切れるので待つだけにする
+                    waited = await _wait_up(node_id, node, max(deadline, started + timeout), started, resend=False)
+                    if waited is None:
+                        result.update(error="機械は動いていますが、代理が応答しません。電源ボタンは押していません", waited_s=round(time.monotonic() - started, 1))
+                    else:
+                        result.update(ok=True, waited_s=waited)
+                    break
                 from app.models_mgmt import homehub
 
                 result["method"] = "homehub"
-                await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
+                try:
+                    await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
+                except homehub.HubError as exc:
+                    if last:
+                        raise
+                    logger.warning("家のハブで起こせないので、次の方法を試します（%s）: %s", node_id, exc.message)
+                    continue
                 _audit_log.warning("audit action=inference_node.wake node=%s method=homehub device=%s result=sent", node_id, power["homehub_device"])
                 waited = await _wait_up(node_id, node, deadline, started, resend=False)
             else:
                 result["method"] = "wol"
-                info = await send(node)
+                try:
+                    info = await send(node)
+                except OSError as exc:
+                    if last:
+                        raise
+                    logger.warning("Wake-on-LAN を送れないので、次の方法を試します（%s）: %s", node_id, exc)
+                    continue
                 _audit_log.warning("audit action=inference_node.wake node=%s method=wol dest=%s port=%s result=sent", node_id, info["dest"], info["port"])
                 waited = await _wait_up(node_id, node, deadline, started, resend=True)
             if waited is not None:
@@ -212,7 +269,7 @@ async def _run(node: dict) -> dict:
                     hint = "SwitchBot が押せたか・機械の電源が入ったかを確かめてください。電源ボタンは押し直しません（2 回押すと起きかけた機械を切るおそれがあるため）"
                 else:
                     hint = "BIOS・OS の Wake-on-LAN の設定と MAC・送り先を確かめてください"
-                result.update(error=f"{int(timeout)} 秒待ちましたが、応答しませんでした（{hint}）", waited_s=elapsed)
+                result.update(error=f"{int(elapsed)} 秒待ちましたが、応答しませんでした（{hint}）", waited_s=elapsed)
     except WakeError as exc:
         result["error"] = str(exc)
     except Exception as exc:  # noqa: BLE001 - ハブの失敗（HubError）・パケットの失敗。鍵の値は含まれない

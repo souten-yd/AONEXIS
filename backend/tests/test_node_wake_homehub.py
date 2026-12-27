@@ -81,8 +81,15 @@ class FakeHub:
         self.server.server_close()
 
 
+ALIVE = node_wake._alive  # noqa: SLF001
+
+
 @pytest.fixture(autouse=True)
 def fast(monkeypatch):
+    async def asleep(_node):                                  # 試験の「寝ている機械」は同じ機械の閉じた口なので、接続を断って返してしまう
+        return False
+
+    monkeypatch.setattr(node_wake, "_alive", asleep)
     monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.05)
     monkeypatch.setattr(node_wake, "RESEND_INTERVAL_S", 600.0)
     homehub.disconnect()
@@ -215,8 +222,8 @@ def test_hub_errors_during_press_are_failures_in_japanese(mocks, hub):  # noqa: 
     assert KEY not in json.dumps(result)
 
 
-def test_both_methods_default_homehub_first(mocks, hub, monkeypatch):  # noqa: F811
-    power = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}
+def test_homehub_first_does_not_send_wol_when_the_button_works(mocks, hub, monkeypatch):  # noqa: F811
+    power = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255", "wake_order": "homehub_first"}
     node, revive, _ = _sleeping(mocks, power)
     h = hub(on_power=lambda: revive())
     _connect(h)
@@ -225,8 +232,9 @@ def test_both_methods_default_homehub_first(mocks, hub, monkeypatch):  # noqa: F
     assert result["ok"] and result["method"] == "homehub" and len(h.posts()) == 1 and sender.sent == []   # 先が起こせれば後は試さない
 
 
-def test_wol_first_then_hub_pressed_once(mocks, hub, monkeypatch):  # noqa: F811
-    power = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255", "wake_order": "wol_first"}
+def test_wol_first_is_the_default_then_hub_pressed_once(mocks, hub, monkeypatch):  # noqa: F811
+    """2026-12-27 利用者「WOLが使えればそれが優先で、次に…switchbot」。WoL は上限いっぱい待つ（起動の途中で電源ボタンを押すと切れるため）。"""
+    power = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}
     node, revive, _ = _sleeping(mocks, power)
     h = hub(on_power=lambda: revive())
     _connect(h)
@@ -234,6 +242,61 @@ def test_wol_first_then_hub_pressed_once(mocks, hub, monkeypatch):  # noqa: F811
     _short_timeout(monkeypatch, 1.0)
     result = asyncio.run(node_wake.wake(node))
     assert result["ok"] and result["method"] == "homehub" and len(sender.sent) >= 1 and len(h.posts()) == 1
+    assert result["waited_s"] >= 1.0
+
+
+BOTH = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "10.0.0.255"}
+
+
+@pytest.mark.parametrize("power", [BOTH, HUBPOWER, {**BOTH, "wake_order": "homehub_first"}], ids=["wol_first", "hub_only", "hub_first"])
+def test_button_is_not_pressed_while_the_machine_is_running(mocks, hub, monkeypatch, power):  # noqa: F811
+    """OS は起きているが代理が応答しない間（起きかけ・代理だけが止まっている）は、順番の設定によらず押さない（押すと切れる）。"""
+    node, _, _ = _sleeping(mocks, power)
+    h = hub()
+    _connect(h)
+    Sender(monkeypatch)
+    _short_timeout(monkeypatch, 0.5)
+    monkeypatch.setattr(node_wake, "_alive", ALIVE)          # 本物で確かめる（閉じた口は接続を断る = OS は動いている）
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is False and "電源ボタンは押していません" in result["error"] and h.posts() == []
+
+
+def test_button_is_not_pressed_while_someone_is_playing(mocks, hub, monkeypatch):  # noqa: F811
+    """代理が「ゲーム中」と答える機械は動いている。待たずに理由を返す。"""
+    node, _, _ = _sleeping(mocks, HUBPOWER)
+    h = hub()
+    _connect(h)
+
+    async def playing(_node):
+        return {"ok": False, "busy": True, "reason": "ゲーム中"}
+
+    monkeypatch.setattr(nodes, "probe", playing)
+    result = asyncio.run(node_wake.wake(node))
+    assert "ゲーム中" in result["error"] and result["waited_s"] < 5 and h.posts() == []
+
+
+def test_the_other_way_is_tried_when_one_cannot_be_sent(mocks, hub, monkeypatch):  # noqa: F811
+    """Wake-on-LAN を送れない（経路が無い・OS が断る）なら家のハブへ、ハブに届かないなら Wake-on-LAN へ進む。"""
+    node, revive, _ = _sleeping(mocks, BOTH)
+    h = hub(on_power=lambda: revive())
+    _connect(h)
+
+    def no_route(*_a):
+        raise OSError(65, "No route to host")
+
+    monkeypatch.setattr(node_wake, "_send_udp", no_route)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] and result["method"] == "homehub" and len(h.posts()) == 1
+
+
+def test_wol_is_tried_when_the_hub_does_not_answer(mocks, hub, monkeypatch):  # noqa: F811
+    node, revive, _ = _sleeping(mocks, {**BOTH, "wake_order": "homehub_first"})
+    h = hub()
+    _connect(h)
+    h.power_status = 500
+    sender = Sender(monkeypatch, revive)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] and result["method"] == "wol" and len(sender.sent) == 1
 
 
 def test_homehub_without_connection_is_refused(mocks):  # noqa: F811
@@ -248,7 +311,7 @@ def test_power_validation():
         nodes.normalize_power({"wake": "homehub"})                               # 機器が要る
     with pytest.raises(nodes.NodeError):
         nodes.normalize_power({"wake": "homehub", "homehub_device": "../x"})
-    assert nodes.normalize_power({"wake": "homehub", "homehub_device": "SteamMachine"})["wake_order"] == "homehub_first"
+    assert nodes.normalize_power({"wake": "homehub", "homehub_device": "SteamMachine"})["wake_order"] == "wol_first"
     assert nodes.normalize_power(None)["auto_wake"] is False                      # 自動の起こしの既定は切のまま
 
 

@@ -318,6 +318,7 @@ _MAC_RE = re.compile(r"^([0-9a-f]{2}[:-]){5}[0-9a-f]{2}$", re.I)
 
 WAKE_METHODS = ("none", "wol", "homehub")
 WAKE_ORDERS = ("homehub_first", "wol_first")
+IDLE_ACTIONS = ("none", "suspend", "poweroff")      # 使わないとき: そのまま・眠らせる・電源を切る
 _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 
@@ -330,14 +331,23 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
     """電源の情報。wake=none/wol/homehub（起こす処理は node_wake.py）。
     wol = Wake-on-LAN（mac_address・broadcast（空 = ノードの /24 の broadcast）・wake_port（既定 9））。
     homehub = 家のハブ（QnapHomeHub）経由で SwitchBot が電源ボタンを押す（homehub_device = ハブの機器の id）。電源を切った状態からも起こせる。
-    homehub で mac_address もあれば、wake_order（homehub_first = 既定 / wol_first）の順で両方を試す。
+    homehub で mac_address もあれば、wake_order（wol_first = 既定 / homehub_first）の順で両方を試す。
     wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
-    can_suspend（使われていなければ自動で眠らせる。既定 false。眠らせる処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
+    idle_action（使われていないとき none / suspend / poweroff。既定 none。処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。
+    can_suspend は idle_action が none でない印（idle_action が無い頃の設定と版のため。true だけ来たら suspend と読む）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
     base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
-            "can_suspend": False, "idle_suspend_min": 20, "homehub_device": "", "wake_order": "homehub_first"}
+            "can_suspend": False, "idle_action": None, "idle_suspend_min": 20, "homehub_device": "", "wake_order": "wol_first"}
     base.update(current or {})
     if isinstance(value, dict):
         base.update({k: v for k, v in value.items() if k in base})
+        if "can_suspend" in value and value.get("idle_action") is None:        # 古い画面・道具は can_suspend だけを送る
+            base["idle_action"] = (base["idle_action"] if base["idle_action"] == "poweroff" else "suspend") if value["can_suspend"] else "none"
+    if base["idle_action"] is None:
+        base["idle_action"] = "suspend" if base["can_suspend"] else "none"
+    if base["idle_action"] not in IDLE_ACTIONS and not (isinstance(value, dict) and value.get("idle_action")):
+        base["idle_action"] = "none"           # 保存済みの知らない値（新しい版から戻したとき）。止めない側へ倒す
+    if base["idle_action"] not in IDLE_ACTIONS:
+        raise NodeError("power.idle_action は none・suspend・poweroff のどれかです")
     if base["wake"] not in WAKE_METHODS:
         raise NodeError("power.wake は none・wol・homehub のどれかです")
     mac = str(base["mac_address"] or "").strip()
@@ -368,7 +378,7 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
             "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
-            "can_suspend": bool(base["can_suspend"]), "idle_suspend_min": _bounded_int(base["idle_suspend_min"], 1, 1440, 20),
+            "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"] or 20, 1, 1440, 20),
             "homehub_device": device, "wake_order": base["wake_order"]}
 
 
@@ -684,6 +694,8 @@ def parse_status(body: Any) -> dict:
                 body.pop("slots")
     if isinstance(body.get("node"), dict):
         out["info"] = {k: body["node"][k] for k in ("id", "name", "kind", "os", "version", "agent_version", "roles") if k in body["node"]}
+        if isinstance(body.get("upstream"), dict):
+            out["info"]["upstream"] = str(body["upstream"].get("mode") or "")      # controldeck = 後ろに AONEXIS がいる
     if "busy" in body:
         out["busy"] = bool(body.get("busy"))
         out["reason"] = str(body.get("reason") or "")
@@ -764,6 +776,31 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
+def _tcp_backend(host: str) -> httpcore.AsyncNetworkBackend:
+    """ノードへの TCP の口。この機械の loopback はそのまま、ほかは egress の検査つき（設定 egress.lan_allowed_hosts の宛先だけ）。"""
+    from app.config import get_config
+    from app.web_collector import egress
+
+    return httpcore.AnyIOBackend() if _is_loopback(host) else egress.GuardedBackend(egress.lan_policy(get_config().egress.lan_allowed_hosts))
+
+
+async def machine_alive(node: dict, timeout: float) -> bool:
+    """機械そのものが動いているか。TCP だけを見る（つながった・接続を断られた（RST）なら OS は動いている。TLS・鍵・代理の様子は問わない）。
+    宛先が許されていないときは確かめようが無いので、EgressRejected をそのまま上げる（電源ボタンを押さない側へ倒す）。"""
+    from app.web_collector import egress
+
+    try:
+        parts = urlsplit(normalize_url(node["base_url"]))
+        host = (parts.hostname or "").lower()
+        stream = await _tcp_backend(host).connect_tcp(host, parts.port or (443 if parts.scheme == "https" else 80), timeout=timeout)
+    except egress.NameNotFound:                             # 寝ると名前（.local など）ごと消える機械
+        return False
+    except (httpcore.NetworkError, httpcore.TimeoutException, OSError, ValueError) as exc:
+        return egress.refused(exc)
+    await stream.aclose()
+    return True
+
+
 def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
     """ノードへの通信に使うクライアント。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
     管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
@@ -781,13 +818,12 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
     loopback = _is_loopback(host)
     fingerprint = str(node.get("tls_fingerprint") or "")
     if fingerprint and parts.scheme == "https":
-        inner = httpcore.AnyIOBackend() if loopback else egress.GuardedBackend(egress.lan_policy(get_config().egress.lan_allowed_hosts))
         context = ssl.create_default_context()
         context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
         transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
         transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない（egress.guarded_transport と同じ）
             ssl_context=context, max_connections=10, http1=True, http2=False, retries=0,
-            network_backend=_PinnedBackend(inner, fingerprint))
+            network_backend=_PinnedBackend(_tcp_backend(host), fingerprint))
         return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, trust_env=False)
     if loopback:
         from app.http_tls import shared_ssl_context
@@ -805,10 +841,17 @@ def note_connect_error(node: dict, exc: Exception) -> str:
     return exc.__class__.__name__
 
 
+NOT_SENT = "つなげません: "
+
+
 async def _get(client: httpx.AsyncClient, url: str, headers: dict, timeout: float) -> tuple[int, Any, float]:
+    from app.web_collector import egress
+
     started = time.monotonic()
     try:
         response = await client.get(url, headers=headers, timeout=timeout)
+    except egress.EgressRejected as exc:                    # 名前を引けない・許していない宛先。理由を健康確認の結果に残す
+        return 0, f"{NOT_SENT}{exc}", (time.monotonic() - started) * 1000
     except httpx.HTTPError as exc:
         return 0, PIN_MISMATCH if PIN_MISMATCH in str(exc) else str(exc.__class__.__name__), (time.monotonic() - started) * 1000
     try:
@@ -899,7 +942,7 @@ async def probe(node: dict) -> dict:
     if m_status == 0 and m_body == PIN_MISMATCH:
         _audit_log.warning("audit action=inference_node.tls_mismatch node=%s result=denied", node["id"])
     error = "証明書が違う" if m_body == PIN_MISMATCH and m_status == 0 else "鍵が受け付けられません" if m_status in (401, 403) else (
-        "応答がありません" if m_status == 0 else f"/v1/models が HTTP {m_status} を返しました")
+        m_body if m_status == 0 and str(m_body).startswith(NOT_SENT) else "応答がありません" if m_status == 0 else f"/v1/models が HTTP {m_status} を返しました")
     st.stat.observe(m_ms, 0, count_slow=False)
     report_failure(node, error)
     result["error"] = error
@@ -992,12 +1035,12 @@ async def health_loop() -> None:
             await probe_all()          # 起動の直後にも 1 回（CA の検証済みの印はメモリだけなので）
             from app.models_mgmt import node_ops
 
-            await node_ops.idle_tick()  # 使われていないノードを眠らせる（power.can_suspend のノードだけ。既定は切）
-            await asyncio.sleep(PROBE_INTERVAL_SECONDS)
+            await node_ops.idle_tick()  # 使われていないノードを止める（power.idle_action のノードだけ。既定はそのまま）
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - 確認の不調で本体を落とさない
             logger.exception("推論ノードの健康確認に失敗しました")
+        await asyncio.sleep(PROBE_INTERVAL_SECONDS)        # 失敗しても必ず待つ（待たずに回り続けない）
 
 
 # ---- 手元の判定（守る資料）。登録のあるノードだけを見る ----
@@ -1116,7 +1159,8 @@ def _remote_view(node: dict, st: State) -> dict:
     ok, why = node_ops.paired(node)
     info = st.info or {}
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
-            "alerts": len(node_ops.recent_alerts(node["id"])),
+            "alerts": len(node_ops.recent_alerts(node["id"])), "idle_wait": node_ops.idle_wait(node["id"]),
+            "reports_use": info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
             "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 
@@ -1142,8 +1186,8 @@ def local_view() -> dict:
     instances = local_llm.llm_instances()
     return {"id": LOCAL_ID, "name": self_name(), "kind": this_machine.node_kind, "trust": "local", "effective_trust": "local",
             "power": {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120,
-                      "auto_wake": False, "can_suspend": False, "idle_suspend_min": 20,
-                      "homehub_device": "", "wake_order": "homehub_first"},   # 司令塔が載っているので眠らせない（固定）
+                      "auto_wake": False, "can_suspend": False, "idle_action": "none", "idle_suspend_min": 20,
+                      "homehub_device": "", "wake_order": "wol_first"},   # 司令塔が載っているので眠らせない（固定）
             "models": [str(i["alias"]) for i in instances],
             "slots_total": sum(parallel_slots.slots_of(i) for i in instances if i.get("loaded")) or
             max([parallel_slots.slots_of(i) for i in instances] or [1]),

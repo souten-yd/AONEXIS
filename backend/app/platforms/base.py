@@ -61,6 +61,10 @@ class HostPlatform:
         """シェルに子プロセスがいないと確認できた場合だけ True。"""
         return False
 
+    def desktop_in_use(self) -> bool:
+        """この機械の画面の前で人が使っているか（ログイン中で、ロックも、しばらく触っていない印も無い）。分からない OS では False。"""
+        return False
+
     def supports_irodori(self) -> bool:
         return False
 
