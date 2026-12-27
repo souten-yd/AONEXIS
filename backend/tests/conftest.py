@@ -413,12 +413,13 @@ def pytest_configure(config):
 @pytest.fixture(autouse=True)
 def _reset_shutdown_state():
     """終了の印を試験ごとに戻す。lifespan を閉じた試験（TestClient）が印を立てたままだと、後の試験の
-    チーム通知（team_watch.send）やリーダーの wait が「終了中」と見て何もしなくなる（2026-11-29）。"""
-    from app.maintenance import shutdown
+    チーム通知（team_watch.send）やリーダーの wait が「終了中」と見て何もしなくなる（2026-11-29）。
+    Job の側の印も戻す（残ると、ほかの機械から任された仕事を「手一杯」と断る。2026-12-28 CI で 9 件）。"""
+    from app.jobs import service as jobs
 
-    shutdown.reset()
+    jobs.begin_startup()
     yield
-    shutdown.reset()
+    jobs.begin_startup()
 
 
 class _FakeBoxRun:

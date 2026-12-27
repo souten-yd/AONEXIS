@@ -43,10 +43,11 @@ def kept(admin_client):
     with closing(sqlite3.connect(folder / "control-deck.db")) as db:
         stamp = LATER.strftime("%Y-%m-%d %H:%M:%S.%f")
         db.execute("CREATE TEMP TABLE one AS SELECT * FROM users LIMIT 1")
-        db.execute("UPDATE one SET id = 999, username = 'someone'")
+        other = db.execute("SELECT max(id) + 1 FROM users").fetchone()[0]          # 同じ DB に、ほかの試験の利用者も居る
+        db.execute("UPDATE one SET id = ?, username = 'kept-someone'", (other,))
         db.execute("INSERT INTO users SELECT * FROM one")
         db.execute("UPDATE conversations SET updated_at = ? WHERE id = 'same'", (stamp,))
-        for name, who, secret in (("lost", owner, stamp), ("others", 999, None)):
+        for name, who, secret in (("lost", owner, stamp), ("others", other, None)):
             db.execute("INSERT INTO conversations (id, title, owner_user_id, created_at, updated_at, confidential_at, code_team) VALUES (?, ?, ?, ?, ?, ?, 0)", (name, name, who, stamp, stamp, secret))
         for number, (conversation, status) in enumerate((("same", "completed"), ("lost", "completed"), ("lost", "generating"), ("others", "completed"))):
             db.execute("INSERT INTO chat_messages (id, conversation_id, role, content, thinking, status, job_id, model, error, meta_json, created_at, updated_at) "
