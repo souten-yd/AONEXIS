@@ -153,7 +153,7 @@ async def _put_addon(addon_id: str, setting: Setting) -> None:
             await remote.use(addon_id, machine)
         elif await asyncio.to_thread(registry.machine_of, addon_id):
             if addon_id not in await asyncio.to_thread(registry.installed_ids):        # 戻す先が無いと、登録ごと消えてしまう
-                raise _refuse("この機械には入っていません。借りるのをやめるときは、拡張機能の設定から行ってください", 409)
+                raise _refuse("この機械には入っていません。借りるのをやめるときは、設定の「仕事の配り方」から行ってください", 409)
             await asyncio.to_thread(registry.return_home, addon_id)
     except remote.RemoteError as exc:
         raise HTTPException(status_code=exc.status, detail={"code": exc.code, "message": str(exc)}) from exc

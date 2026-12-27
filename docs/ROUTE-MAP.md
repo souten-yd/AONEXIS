@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 227 本、ノード: 59 個
+- ルート: 230 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1597 件: 合格 1597・既知の不合格 0・新しい不合格 0
+- 検査 1628 件: 合格 1628・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 35 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 602 | 0 | 0 |
+| `guard` | 614 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
 | `macos` | 61 | 0 | 0 |
-| `mcp_tool_exists` | 71 | 0 | 0 |
+| `mcp_tool_exists` | 73 | 0 | 0 |
 | `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 754 | 0 | 0 |
+| `owner_exists` | 771 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -45,7 +45,7 @@
 
 ## 領域ごとのルート
 
-### 利用者・画面・API（32 本）
+### 利用者・画面・API（34 本）
 
 ```mermaid
 flowchart LR
@@ -90,6 +90,8 @@ flowchart LR
   frontend -->|"ui-addon-inbox (api)"| backend
   addons -->|"addon-borrow (egress)"| inference_nodes
   frontend -->|"ui-addon-borrow (api)"| backend
+  backend -->|"work-run (egress)"| inference_nodes
+  frontend -->|"ui-placement (api)"| backend
   addons -->|"addon-delegation (api)"| addons
   inference_nodes -->|"addon-lending (gateway)"| addons
   inference_nodes -->|"work-lend (gateway)"| backend
@@ -126,6 +128,8 @@ flowchart LR
 | `ui-addon-inbox` | 画面（frontend / React） | backend（FastAPI） | api | 受け取った成果物の一覧・中身（Range つき）・残す・Project Lab へ移す・消す・置き場の設定（/api/v1/addon-inbox） | `auth` `audit` | `backend/app/addons/inbox_router.py`<br>`backend/app/addons/inbox.py` | 自分の物だけ（管理者は全部）。画面の中で開くのは画像・音・動画だけで、HTML や SVG などは添付にする。見るのは files.view、残すと移すは files.edit（移すは project_lab.view も）、消すは files.delete、設定は settings.manage |
 | `addon-borrow` | Add-on（外部アプリ） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | ほかの機械（登録したノード）の AONEXIS が貸す Add-on を、この機械の Add-on と同じ入口（会話・Workflow・Project Lab・MCP）から使う。頼みと資料を送り、様子を待ち、できた物を受け取る（約束は docs/addon-lending.md） | `approval` `audit` `local_only` `confidential` `content_fingerprint` `ssrf_guard` `no_secrets` `path_check` | `backend/app/addons/remote.py`<br>`backend/app/addons/remote_run.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/borrow_api.py`<br>`backend/app/addons/registry.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/models_mgmt/nodes.py`<br>`backend/app/models_mgmt/node_wake.py` | 宛先は {ノードの base_url}/lend/… だけで、通信は nodes.http_client（出口の検査と証明書のピン留め）。相手の人が番号を見くらべて許可し、借りる側も settings.manage の人が選んだ物だけが動く。秘密の値は暗号化して data/addon-borrow.json（0600）。守る資料と、入力の中のファイル（grant）を送るのは手元の機械（nodes.is_hand）だけ。手元でない機械へは、本文も指紋と照らしてから送る。grant の持ち主・期限・Add-on の確かめは grants.load のまま。寝ていれば使うときだけ起こす（様子の確認では起こさない）。書き出した物は途中の名前 → SHA-256 → 上書きせずに頼んだフォルダへ、Add-on 自身の asset は受け取り箱〔addon-inbox〕へ。許可が無い・起きない・使用中は理由を出して失敗し、この機械の Add-on へ黙って切り替えない |
 | `ui-addon-borrow` | 画面（frontend / React） | backend（FastAPI） | api | ほかの機械の Add-on を使う設定（借りたいと頼む・6 桁の番号・許可の確認・動かす機械を選ぶ・この機械へ戻す）と、借り物の画面の代わりの案内（/api/v1/addon-borrow） | `auth` `audit` `no_secrets` | `backend/app/addons/borrow_api.py`<br>`backend/app/addons/remote.py` | settings.manage だけ（案内の GET /addons/{id} はログインした人）。秘密の値は返さない。案内の住所は、AONEXIS をじかに登録したノードの住所からだけ作り、分からなければ出さない |
+| `work-run` | backend（FastAPI） | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | egress | コマンド（試験・確認・頼まれた実行）を、この機械と、登録したノードの AONEXIS（コマンドを任せる許可のある物）へ配る。作業場所の姿を束で 1 回送り、枠の空いた機械が次の仕事を取り、記録・差分・できた物を受け取る（約束は docs/distributed-work.md） | `approval` `local_only` `confidential` `ssrf_guard` `no_secrets` `path_check` | `backend/app/work/run.py`<br>`backend/app/work/remote.py`<br>`backend/app/work/source.py`<br>`backend/app/placement/choose.py`<br>`backend/app/placement/machines.py`<br>`backend/app/placement/pick.py`<br>`backend/app/addons/remote.py`<br>`backend/app/addons/remote_run.py`<br>`backend/app/commander/team_bundle.py`<br>`backend/app/models_mgmt/nodes.py` | 宛先は {ノードの base_url}/lend/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。鍵らしいファイル・守る資料が入った作業場所は送らず、この機械だけで動かす。守る資料の仕事は手元の機械（nodes.is_hand）だけ。寝ている機械は、使うと決まってから起こす。返ってきた物は、名前・大きさ・SHA-256 を確かめて data/work/runs へ置く（作業場所へは書かない）。機械が落ちたときだけ、別の機械で 1 回やり直す |
+| `ui-placement` | 画面（frontend / React） | backend（FastAPI） | api | 仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement） | `auth` `audit` `no_secrets` | `backend/app/placement/router.py`<br>`backend/app/placement/store.py`<br>`backend/app/placement/pick.py`<br>`backend/app/placement/teams.py` | 見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。様子を見るだけでは、寝ている機械を起こさない |
 | `addon-delegation` | Add-on（外部アプリ） | Add-on（外部アプリ） | api | Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す | `auth` `approval` `audit` `local_only` | `backend/app/addon_runtime/delegate.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addons/registry.py`<br>`backend/app/addons/schema.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/addon_runtime/files.py` | POST /addon-runtime/{caller}/delegate/{target}/{kind}/{contribution}。呼べるのは、呼ぶ側の manifest の delegations に宣言があり、管理者が許可し（approved_delegations）、相手が有効で、Job の持ち主の利用者にその機能の権限があるときだけ。主体は Job の持ち主の利用者。呼ぶ側の Job（実行中・同じ Add-on・持ち主が有効）が要る。委譲は 1 段だけ（資格と Job の delegated_by の印。更新・Job 作成でも引き継ぐ）。分あたり 30 回。local_only の Job（または呼び出しの宣言）は X-Control-Deck-Local-Only と資格の印で相手へ渡り、相手の作る Job・AI の要求でも手元の LLM だけになる（外せない）。監査は addon.delegate（呼ぶ側）と addon.delegated_in（相手）に残す。成果物の受け取り: GET /addon-runtime/{caller}/delegate/{target}/assets/{asset_id}/content?job_id=（同じ Job の委譲の結果に現れた asset だけ。Host が execution.ASSET_CONTENT_PATHS の口から取って返す。64 MiB まで。監査 addon.delegate.asset）。Job に閉じた入力の預かり: PUT /addon-runtime/{caller}/jobs/{job_id}/staged（Job の資格 job:<id> を持つ本人だけ。音声 wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。先頭バイトで種類を確かめる）は read grant（30 分か Job の終わり）を返す。委譲の grant_ids に入れると相手向けの写し（同じ Job だけ・10 分）になり、入力の中の元の id は写しの id へ置き換わる。相手は既存の GET /addon-runtime/{target}/grants/{id}/content で読む。別の Job・別の Add-on・Job の終了後は読めず、実体は終了・期限・起動時の掃除で消える。監査は addon.runtime.staged.put/delegate/delete/purge（中身なし） |
 | `addon-lending` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | Add-on（外部アプリ） | gateway | Add-on をほかの機械へ貸す: 許可した別の AONEXIS が、この機械の Add-on の目録・schema を読み、資料を小分けで送り、実行を頼み、様子と成果物を受け取る（/llm/v1/lend/…。約束は docs/addon-lending.md） | `auth` `approval` `audit` `path_check` `no_secrets` `local_only` | `backend/app/addons/lending_router.py`<br>`backend/app/addons/lending.py`<br>`backend/app/addons/execution.py`<br>`backend/app/addon_runtime/grants.py`<br>`backend/app/models_mgmt/gateway.py` | ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Lend。ハッシュだけ保存・compare_digest）が要る。使えるのは管理者が貸すと決めた Add-on だけで、許可した管理者のいまの権限で動く（無効になれば止まる）。実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない） |
 | `work-lend` | 推論ノード（登録した別の機械。Mac mini・ゲーム用 PC など。OpenAI 互換の /v1。home_lan は手元・external は外と同じ扱い） | backend（FastAPI） | gateway | ほかの機械からコマンドの実行を任される: 許可した別の AONEXIS が、作業場所の姿を束で送り、仕事を頼み、様子・記録・差分・できた物を受け取る（/llm/v1/lend/work…。約束は docs/distributed-work.md） | `auth` `approval` `audit` `path_check` `no_secrets` | `backend/app/work/lent_router.py`<br>`backend/app/work/lent.py`<br>`backend/app/addons/lending.py`<br>`backend/app/commander/team_bundle.py`<br>`backend/app/placement/machines.py` | 鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「コマンドの実行」（work。既定は切）を選んだ相手だけ。束は確かめてから、相手・プロジェクトごとの控え（data/work/lent。0700）へ入れる。同時に動かす数は、この機械が自分の空きから決める。結果は受け取りの知らせか 3 日、作業場所は使われなくなって 7 日で消す。許可を切ると、動いている仕事を止め、控えも消す。監査は work.lend.run（コマンドと出力は残さない） |
@@ -318,7 +322,7 @@ flowchart LR
 | `skills-serve-assistant` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | AI アシスタント（チャット） | api | AI アシスタントの会話で、モデルが skill_list（目録）・skill_load（本文）・skill_read（資料 1 つ）を呼ぶ（段 6。範囲に assistant があるスキルだけ） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/skills/delivery.py`<br>`backend/app/workflows/chat_tools.py`<br>`backend/app/workflows/chat_persist.py` | 台本（scripts/・実行ビット・#!・台本の拡張子）は目録の資料にも出さず skill_read でも読ませない。目録は件数＋最大 20 行。手元のフォルダから入れたスキルはクラウドのモデルへ出さない（ローカルのモデルだけ）。クラウドのモデルへ返す本文・資料は content_guard（守る資料の指紋）へ通し、写しがあれば断る（照合できなければ断る）。本文・資料を返したときだけ監査 skill.use（担い手・会話・スキル・どの道具か）。道具を受け付けないモデルには出さない |
 | `skills-serve-workflow` | 導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered） | Workflow エンジン・Project Lab | api | Workflow の LLM ノード（llm.chat）の設定「スキル」で選んだものの本文だけを system へ差し込む（段 6。範囲に workflow があるスキルだけ。目録・資料・台本は入れない） | `path_check` `audit` `local_only` `content_fingerprint` | `backend/app/skills/serve.py`<br>`backend/app/workflows/nodes.py` | 自動では選ばない（フローは再現できることが大事）。選んだものが使えない・クラウドのモデルへ渡せない・守る資料の写しを含むときは黙って抜かずノードを止める。監査 skill.use |
 
-### AONEXIS の MCP の道具（17 本）
+### AONEXIS の MCP の道具（18 本）
 
 ```mermaid
 flowchart LR
@@ -334,6 +338,7 @@ flowchart LR
   skill_store["導入したスキルの置き場（data/skills/versions と、台本を除いた写し delivered）"]
   mcp_bridge -->|"mcp-transport (mcp)"| mcp
   mcp -->|"mcp-lab (mcp)"| workflows
+  mcp -->|"mcp-work (mcp)"| backend
   mcp -->|"mcp-report (mcp)"| backend
   mcp -->|"mcp-ui-check (mcp)"| backend
   mcp -->|"mcp-research (mcp)"| web
@@ -355,6 +360,7 @@ flowchart LR
 |---|---|---|---|---|---|---|---|
 | `mcp-transport` | MCP の橋（stdio） | AONEXIS の MCP サーバー | mcp | MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/tokens.py` |  |
 | `mcp-lab` | AONEXIS の MCP サーバー | Workflow エンジン・Project Lab | mcp | Project Lab の実行の開始・状態・ログ・停止 | `auth` `audit` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/project_lab/runs.py` |  |
+| `mcp-work` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | コマンドを、配り方に従ってこの機械かほかの機械で動かす（箱の中・作業場所の写し。work/uses.py → work/run.py） | `auth` `audit` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/work_tools.py`<br>`backend/app/work/uses.py` | 権限は project_lab.run。読み取りの担い手には出さない。チームの担い手は自分の仕事の作業場所だけ |
 | `mcp-report` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | 作業結果の報告 | `auth` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/reports.py` |  |
 | `mcp-ui-check` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | 画面の機械検査（LLM を使わない台本）。手元の URL を Chrome（headless）で幅 4 つ＋ダークに開いて撮影し、横はみ出し・小さい押せる要素・切れた文字・重なり・console・失敗した要求・alt・ダークのコントラストを一度に判定する。結果は上位 5 件の要約だけを返し、全件と画面写真は報告（kind ui_verify）へ | `auth` `audit` `loopback` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/integrations/opencode/ui_check.py`<br>`backend/app/integrations/opencode/reports.py` | 開けるのは localhost / 127.0.0.1 / [::1] だけ・AONEXIS 本体のポートは断り、ページが出す外への要求も遮る（ui_check.check_url・route）。LLM を呼ばない（新しい出口なし）。箱（podman の pod）の会話は自動で同じ pod の中で検査する（ui_check.run_in_pod。箱の開発サーバーは箱の 127.0.0.1 にある）。新しい経路は作らず、箱を作るときと同じ container_argv でpod に 1 回限りのコンテナを足すだけ: ネットワークは pod のまま（ホストへは中継のポートだけ。広げない）・書けるのは画面写真の置き場と作業用の場所だけ・読み取り専用で見せるのはこの検査のスクリプトと playwright 一式だけ・開けないのは本体のポートと中継の範囲（19100〜19899）・ページが出す外への要求は遮る。箱の中継（MCP_ALLOWED_TOOLS）にも載せ、開発の作業場（sandbox）の会話も同じ道で pod を見つける。重い処理ではないので子へ分けず主の会話に載せる（結果は数行） |
 | `mcp-research` | AONEXIS の MCP サーバー | 公開インターネット（Web・学術・フォーラム） | mcp | 調査（Web・学術・Deep・複合）の実行 | `auth` `confidential` `ssrf_guard` | `backend/app/addons/agent_mcp.py`<br>`backend/app/workflows/deep_research.py`<br>`backend/app/workflows/research_flow.py`<br>`backend/app/workflows/research_outline.py`<br>`backend/app/workflows/research_gather.py`<br>`backend/app/workflows/research_discover.py`<br>`backend/app/workflows/research_broad.py`<br>`backend/app/workflows/research_sentences.py`<br>`backend/app/workflows/research_match.py`<br>`backend/app/workflows/research_judge.py`<br>`backend/app/workflows/research_check.py`<br>`backend/app/workflows/research_verify.py`<br>`backend/app/workflows/research_numbers.py`<br>`backend/app/workflows/research_quality.py`<br>`backend/app/workflows/research_tools.py` | 外部へ出る調査。秘密の会話・オフライン指定では出口で止まる。Deep Research の流れは 1 本（2026-12-25。workflows/research_flow.py）: 計画 → 集める → 新しい言葉と足りない観点を見つける → もう一度集める → 書く → 確かめる。調べる量は深さ（しっかり・とことん）と結果の形（自動・表・つながりの図）の表 workflows/research_budget.py で決め、古い指定は workflows/research_levels.py が読み替える（設定では変えない）。検索 1 本ごとに台帳（BudgetLedger）から引き、明示した上限（max_search_calls・max_rounds）を超えない。設定 dr_plan_confirm（既定 切）は計画をチャットに見せ、続ける・直す・やめる（workflows/research_plan_confirm.py）。progress の段名と LLM の呼び出し数（research.stage_log・research.llm.by_role）を残す。書く（research_broad・research_sentences）: 資料を文に分けて番号を付け、書き手に文の番号まで指させる。観点は models_mgmt/parallel_slots.free_slots の本数で同時に書く。確かめる（research_check）: 書けた観点から照合する。数値は単位を揃えて決定論で再計算（比・dB・表皮深さ。research_verify・research_numbers）し、根拠の文だけで言い切れる主張は決まりで済ませ（research_match）、残りだけ LLM に短く聞く（research_judge）。支持されない文は本文から外し（LLM に書き直させない）、確かめていない文は件数を冒頭で知らせ、重大な誤りが残れば「要確認」で確定しない。時間は表の上限と設定 research:limits の verify_minutes の短い方。照合の段は検索を足さない。LLM は呼び出し元が渡したモデルだけ（新しい出口なし） |
@@ -747,6 +753,8 @@ flowchart LR
 | `control_deck.lab_run_status` | `mcp-lab` |
 | `control_deck.lab_run_logs` | `mcp-lab` |
 | `control_deck.lab_run_stop` | `mcp-lab` |
+| `control_deck.work_run` | `mcp-work` |
+| `control_deck.work_status` | `mcp-work` |
 | `control_deck.report` | `mcp-report` |
 | `control_deck.ui_check` | `mcp-ui-check` |
 | `control_deck.research` | `mcp-research` |

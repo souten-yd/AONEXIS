@@ -31,55 +31,6 @@ export function usePlacement(enabled = true) {
   return useQuery({ queryKey: KEY, queryFn: () => api<Listing>("/models/usage-placement"), refetchInterval: 15000, enabled });
 }
 
-<<<<<<< HEAD
-/** まとめて選ぶときに書く用途。コード・子エージェント・調査は「親に従う」へ戻し、会話の機械と一緒に動かす。 */
-const TOGETHER = ["assistant", "nexarch"];
-const FOLLOWERS = ["opencode", "subagent", "research"];
-
-/** 会話・コード・Nexarch・調査を、一度でまとめて 1 つの機械へ向ける。下の「作業ごと」の割り当てへ書くだけで、別の設定は持たない。 */
-export function QuickPlacementCard({ data }: { data: Listing }) {
-  const qc = useQueryClient();
-  const show = useToasts((s) => s.show);
-  const of = (id: string) => data.usages.find((u) => u.id === id)?.placement;
-  const save = useMutation({
-    mutationFn: async ({ node, model }: { node: string; model: string }) => {
-      const put = (id: string, body: Record<string, unknown>) => api(`/models/usage-placement/${encodeURIComponent(id)}`, { method: "PUT", json: body });
-      for (const id of TOGETHER) await put(id, node ? { mode: "prefer", node, model } : { mode: "auto", node: "", model: "" });
-      for (const id of FOLLOWERS) if (of(id)?.mode !== "auto") await put(id, { mode: "auto", node: "", model: "" });
-    },
-    onSuccess: () => show("まとめて切り替えました"),
-    onError: (e) => show(e instanceof Error ? `途中で止まりました: ${e.message}` : "保存できませんでした", "error"),
-    onSettled: () => { void qc.invalidateQueries({ queryKey: KEY }); void qc.invalidateQueries({ queryKey: ["model-choices"] }); },
-  });
-  const hands = data.nodes.filter((n) => n.hand && n.models.length > 0);
-  if (hands.length === 0) return null;
-  const main = of("assistant");
-  const same = FOLLOWERS.every((id) => (of(id)?.mode ?? "auto") === "auto")
-    && TOGETHER.every((id) => { const p = of(id); return p?.mode === main?.mode && p?.node === main?.node && p?.model === main?.model; });
-  const value = same && main?.mode === "auto" ? "local" : same && main?.mode === "prefer" ? main.node : "";
-  const node = hands.find((n) => n.id === value);
-  const best = (n: NodeChoice) => n.loaded?.find((m) => n.models.includes(m)) ?? n.models[0];
-  return (
-    <SettingsCard title="まとめて機械を選ぶ" testId="quick-placement"
-      description="AI アシスタント（会話・コード・調査）と Nexarch を、選んだ機械の LLM で動かします。使えないときはこの機械で動きます。道具とファイルはこの機械のままです。">
-      <div className="flex flex-wrap items-center gap-2">
-        <select aria-label="まとめて動かす機械" className={settingsSelectClass} value={value} disabled={save.isPending}
-          onChange={(e) => { const n = hands.find((x) => x.id === e.target.value); save.mutate({ node: n?.id ?? "", model: n ? best(n) : "" }); }}>
-          {value === "" && <option value="">作業ごとに違います（下の表）</option>}
-          <option value="local">この機械（自動）</option>
-          {hands.map((n) => <option key={n.id} value={n.id}>{label(n)}</option>)}
-        </select>
-        {node && (
-          <select aria-label="まとめて使うモデル" className={settingsSelectClass} value={main?.model ?? ""} disabled={save.isPending}
-            onChange={(e) => save.mutate({ node: node.id, model: e.target.value })}>
-            <option value="">依頼のモデルのまま</option>
-            {node.models.map((m) => <option key={m} value={m}>{m}{node.loaded?.includes(m) ? "（読み込み済み）" : ""}</option>)}
-          </select>
-        )}
-      </div>
-      {node && <p className={`mt-2 ${settingsHintClass}`} data-testid="quick-placement-status">{label(node)}: {node.note || (STATUS_LABEL[node.status] ?? node.status)}</p>}
-    </SettingsCard>
-=======
 /** 「仕事の配り方」の AI の行から開く、作業ごとの一覧。入り切り・検索から、これを目当てに来たときは開いておく。 */
 export function UsagePlacementList() {
   const { data } = usePlacement();
@@ -116,7 +67,6 @@ export function UsageMachine({ usage: u, data }: { usage: PlacementUsage; data: 
       <span className="min-w-0 break-words font-medium text-zinc-700 dark:text-zinc-200">{text}</span>
       <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" className="shrink-0 text-zinc-400" aria-hidden><path d="m9 6 6 6-6 6" /></svg>
     </Link>
->>>>>>> feat/work-uses
   );
 }
 

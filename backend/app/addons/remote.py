@@ -264,15 +264,15 @@ def not_allowed(node: dict, row: dict[str, Any]) -> RemoteError:
     if row.get("state") == "pending":
         return RemoteError("lend_pending", f"{name} の許可を待っています（番号 {row.get('code', '')}）", 409)
     if row.get("state") == "revoked":
-        return RemoteError("lend_not_approved", f"{name} の許可が取り消されたか、時間切れです。拡張機能の設定から、もう一度頼んでください", 409)
-    return RemoteError("lend_not_requested", f"{name} の許可がありません。拡張機能の設定から頼んでください", 409)
+        return RemoteError("lend_not_approved", f"{name} の許可が取り消されたか、時間切れです。設定の「仕事の配り方」から、もう一度頼んでください", 409)
+    return RemoteError("lend_not_requested", f"{name} の許可がありません。設定の「仕事の配り方」から頼んでください", 409)
 
 
 async def lender(machine: str) -> dict:
     """貸す側のノード。登録が消えていたら、この機械で代わりに動かさず、理由を出す。"""
     node = await asyncio.to_thread(nodes.get, machine)
     if node is None or node.get("provider"):
-        raise RemoteError("lender_missing", "借りている機械の登録が消えています。別の機械を登録し直すか、拡張機能の設定で借りるのをやめてください", 409)
+        raise RemoteError("lender_missing", "借りている機械の登録が消えています。別の機械を登録し直すか、設定の「仕事の配り方」で借りるのをやめてください", 409)
     if not node.get("enabled", True):
         raise RemoteError("lender_disabled", f"{node['name']} の登録が無効です", 409)
     return node
