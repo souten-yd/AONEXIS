@@ -96,6 +96,10 @@ async def _context_max(base_url: str, model: str) -> int | None:
                 return int(slots[0].get("n_ctx") or 0) or None
     except Exception:
         return None
+    from app.models_mgmt import compaction, gateway
+
+    if gateway.is_gateway_url(base_url):          # 別の機械のモデル
+        return await asyncio.to_thread(compaction.window_for, base_url, model, "assistant") or None
     return None
 
 
@@ -1054,7 +1058,7 @@ async def _route_plan(body: RouteBody, brief, user) -> dict:
     from app.models_mgmt.runtime_provider import provider_for_base_url, resolve_target
 
     base_url, model = resolve_target(body.base_url, body.model)
-    if getattr(provider_for_base_url(base_url), "tools_verified", False) and chat_tools.supported(base_url, model):
+    if chat_tools.available(provider_for_base_url(base_url), base_url, model):
         immediate = rule_plan(body.content)
         if immediate is not None:
             return immediate.model_dump()
@@ -1411,6 +1415,9 @@ def _autosave_chat_research(conv_id: str, assistant_id: str, **result):
 async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
                         history: list[dict], params: dict) -> dict:
     """会話の 1 回の実行。秘密の会話なら、中の外部への通信は通信の直前で止まる（security/offline.py）。"""
+    from app.models_mgmt import usage_placement
+
+    usage_placement.assume("assistant")          # 別の thread で解く行き先（区分・実行元の確認）も、会話の割り当てで見る
     from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
     def finish_if_pending(status: str, error: str) -> None:
@@ -1785,12 +1792,19 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                                         params.get("code_project_path", ""))
             from app.integrations.opencode import provider as opencode_provider
             from app.models_mgmt import local_llm
+            from app.integrations.opencode import model_choice
+            from app.security import caller_tier
 
             # LLM（llama.cpp 等）は ondemand の仕組みを通らないので、先に起こしておく
             settings = await asyncio.to_thread(opencode_provider.get_settings)
             await on_status({"phase": "loading", "detail": "モデルを準備しています"})
             await check_code_owner()
-            await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=str(settings.get("model") or ""))
+            # 会話で選んだモデルがあればそれを使う回なので、設定のモデルは起こさない（外部のモデルは起こす物が無い）
+            chosen_model = await asyncio.to_thread(lambda: model_choice.conversation_model(
+                str(params.get("chat_model") or params.get("model") or ""), explicit=bool(params.get("model_explicit"))))
+            local_model = chosen_model if chosen_model and not caller_tier.outside_model(chosen_model) else str(settings.get("model") or "")
+            if not chosen_model or chosen_model == local_model:
+                await local_llm.ensure_ready_by_base_url(str(settings["base_url"]), model=local_model, usage="opencode")
             job.log("progress", phase="opencode", label="OpenCode を準備しています", iteration=0, details={})
             await check_code_owner()
             from app.models_mgmt import cloud
@@ -1830,7 +1844,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # 前回の OpenCode の回答より後のチャット・調査を、今回の依頼の前に付けて渡す
             from app.models_mgmt import context_budget
 
-            budget = context_budget.for_model(str(settings["base_url"]), str(settings.get("model") or ""))
+            budget = await asyncio.to_thread(context_budget.for_model, str(settings["base_url"]), local_model)
             # 調べる回は、引き継ぎと調べた結果で上限を半分ずつ使う（合わせて上限を超えない）
             handoff_limit = budget.handoff_chars // 2 if params.get("code_research") else budget.handoff_chars
             await check_code_owner()
@@ -1846,7 +1860,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 from app.models_mgmt.runtime_provider import resolve_target
 
                 # ゲートウェイ宛なら実エンドポイントへ（鍵の要らない直の口で調査の LLM を呼ぶ）
-                code_base, code_model = resolve_target(str(settings["base_url"]), str(settings.get("model") or params["model"]))
+                code_base, code_model = resolve_target(str(settings["base_url"]), local_model or params["model"])
                 research_params = {**params, "base_url": code_base, "model": code_model}
                 research_note = await _research_for_code(job, buf, conv_id, query, research_params,
                                                          budget.handoff_chars // 2, before_access=require_code_owner)
@@ -2271,7 +2285,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 from app.models_mgmt import context_budget
 
                 budget = context_budget.for_model(base_url, model)
-                if getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
+                if chat_tools.available(provider, base_url, model):
                     material_tool = {"collection": collection, "top_k": budget.rag_top_k, "max_chars": budget.rag_chars,
                                      "said": said}
                     note = chat_tools.materials_note(await asyncio.to_thread(rag.collection_size_chars, collection))
@@ -2410,7 +2424,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         rounds = 0
         # 機能の選択が「自動」なら、Web 検索もモデルが要ると判断したときに呼ぶ（送信前の機能の判定を省く）
         web_tool = (mode == "chat" and str(params.get("mode_choice") or "") == "auto"
-                    and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model))
+                    and chat_tools.available(provider, base_url, model))
         # 添付・音声・過去資料を参照した通常会話はOpenCodeへ自動委譲しない。
         # 添付をOpenCodeに送る場合は、利用者がOpenCodeを明示して選ぶ。
         code_target = (await asyncio.to_thread(_opencode_hand_off_target, conv_id, params)
@@ -2419,8 +2433,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                        and not _offline.external_research_blocked() else None)   # 秘密の会話は OpenCode へ任せない
         hand_off: dict | None = None
         media_enabled = (mode == "chat" and job.owner_user_id is not None
-                         and getattr(provider, "tools_verified", False)
-                         and chat_tools.supported(base_url, model)
+                         and chat_tools.available(provider, base_url, model)
                          and assistant_image_sources.image_generation_requested(user_query)
                          and not _offline.external_research_blocked())
         media_attempted = False
@@ -2433,7 +2446,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
         # ナレッジ（資料・特許・規格）の横断検索。ローカルの管理モデルなら機密も、cloud なら公開・許諾済みだけ
         knowledge_tool = None
-        if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
+        if mode == "chat" and chat_tools.available(provider, base_url, model):
             from app.security import caller_tier
             from app.knowledge import store as kstore
             from app.models_mgmt import context_budget
@@ -2456,7 +2469,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                         *messages[1:]]
         # スキル（専門の手順書）の目録・本文・資料の 3 段。範囲に AI アシスタントがあるスキルがあるときだけ道具を出す
         skill_tool = None
-        if mode == "chat" and getattr(provider, "tools_verified", False) and chat_tools.supported(base_url, model):
+        if mode == "chat" and chat_tools.available(provider, base_url, model):
             from app.knowledge import context as kcontext_s
 
             if await asyncio.to_thread(chat_tools.skills_offered, True):
@@ -3122,15 +3135,16 @@ def _image_files(conv_id: str, ids: list, *, before_access=None) -> list[dict]:
     return files
 
 
-def opencode_image_problem() -> str:
+def opencode_image_problem(chat_model: str = "", explicit: bool = False) -> str:
     """OpenCode のモデルが画像を読めなければ、その理由（読めるか分からなければ空。送ってみる）。
 
     2026-11-20 利用者「OpenCode にそのまま渡すのがいい。VLM が使えないものはモデルの判定で分かるので、使えませんと示して」。"""
-    from app.integrations.opencode import provider as opencode_provider
+    from app.integrations.opencode import model_choice, provider as opencode_provider
     from app.models_mgmt import gateway
 
     settings = opencode_provider.get_settings()
-    sees, name = gateway.target_sees_images(str(settings.get("base_url") or ""), str(settings.get("model") or ""))
+    model = model_choice.conversation_model(chat_model, explicit=explicit) or str(settings.get("model") or "")
+    sees, name = gateway.target_sees_images(str(settings.get("base_url") or ""), model, "opencode")
     if sees is False:
         return (f"OpenCode のモデル（{name}）は画像を読めません。画像を読めるモデルに切り替えるか、"
                 "＋から Chat を選んでください")
@@ -3347,7 +3361,7 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
     archive_rows = await asyncio.to_thread(_sent_archives, conv_id, list(body.attachments))
     sent_archives = [row["id"] for row in archive_rows]
     if sent_images and body.mode == "code":
-        problem = await asyncio.to_thread(opencode_image_problem)
+        problem = await asyncio.to_thread(opencode_image_problem, body.code_model or body.model, body.model_explicit)
         if problem:
             raise HTTPException(status_code=422, detail=problem)
     if sent_archives and body.mode != "code":

@@ -222,6 +222,16 @@ def _addon_usage(request: Request) -> str:
     return f"addon:{addon_id}" if addon_id else "addon"
 
 
+def _usage_of(request: Request) -> str:
+    """この部品を通る生成の用途。Add-on からの要求は addon:<id>、知識・特許・Project Lab などサーバー内の処理は呼び出し元の用途（調査など）。"""
+    from app.models_mgmt import usage_placement
+
+    if (getattr(request, "path_params", None) or {}).get("addon_id"):
+        return _addon_usage(request)
+    usage = usage_placement.current_usage(skip=(__name__,))
+    return usage if usage != "other" else "addon"
+
+
 def _refuse_when_off(request: Request) -> None:
     """用途の入切（models_mgmt/llm_tasks）。Add-on の AI を切っていれば 403。"""
     from app.models_mgmt import llm_tasks
@@ -242,12 +252,13 @@ async def _complete_via_nodes(target, runtime_request: RuntimeChatRequest, reque
         request.state = types.SimpleNamespace()     # Job・サーバー内の処理が渡す代わりの request は、接続を見る口しか持たない
     confidential = bool(runtime_request.local_only or runtime_request.confidential)
     payload = provider_for_base_url(llm_gateway.base_url())._payload(runtime_request, stream=False)  # noqa: SLF001 - ゲートウェイ宛と同じ本文の形
-    payload["model"] = target.model
-    plan = await node_router.plan_with_wake(target.model, "batch", confidential, "", usage=_addon_usage(request))
+    payload["model"] = await asyncio.to_thread(llm_gateway.settle_auto, target.model)
+    usage = _usage_of(request)
+    plan = await node_router.plan_with_wake(payload["model"], "batch", confidential, "", usage=usage, asked=target.model)
     plan = await node_router.guard_external(request, payload, plan)
     if plan is None and allow_local:
         return None             # 用途の割り当てにノードが関わらない: 従来どおりこの PC
-    response = await node_router.dispatch(request, payload, plan or [], confidential=confidential)
+    response = await node_router.dispatch(request, payload, plan or [], confidential=confidential, usage=usage)
     if response is None:        # 用途の割り当て「優先」で、先頭の機械が使えず、この PC の番になった
         if allow_local:
             return None
@@ -278,7 +289,7 @@ async def _complete_with_host_admission(
     from app.models_mgmt import usage_placement
 
     forced = node_only.via_nodes(target.model)
-    if forced or usage_placement.wants_nodes(_addon_usage(request)):
+    if forced or usage_placement.wants_nodes(_usage_of(request)):
         placed = await _complete_via_nodes(target, runtime_request, request, allow_local=not forced)
         if placed is not None:
             return placed
@@ -378,7 +389,7 @@ async def _stream_with_host_admission(
     from app.models_mgmt import usage_placement
 
     forced = node_only.via_nodes(target.model)
-    if forced or usage_placement.wants_nodes(_addon_usage(request)):
+    if forced or usage_placement.wants_nodes(_usage_of(request)):
         # 別の機械のノードへは 1 回の応答として受け、1 つの塊で返す（ノードのストリームを中継する道は Add-on 用 AI には無い）
         placed = await _complete_via_nodes(target, runtime_request, request, allow_local=not forced)
         if placed is not None:

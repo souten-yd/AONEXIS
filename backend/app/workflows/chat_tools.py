@@ -236,6 +236,13 @@ def supported(base_url: str, model: str) -> bool:
     return (base_url, model) not in _unsupported
 
 
+def available(provider, base_url: str, model: str) -> bool:
+    """会話で道具を渡してよいか: 道具を確かめたランタイムで動き、断られたことが無い。別の機械で動くときは、その機械の申告で決める。"""
+    from app.models_mgmt import node_router
+
+    return (getattr(provider, "tools_verified", False) or node_router.tools_ready(base_url, model)) and supported(base_url, model)
+
+
 def mark_unsupported(base_url: str, model: str) -> None:
     _unsupported.add((base_url, model))
     logger.info("道具を受け付けないモデルとして覚えます: %s %s", base_url, model)
