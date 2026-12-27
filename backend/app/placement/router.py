@@ -16,7 +16,7 @@ from app.audit import service as audit
 from app.commander.teams import TeamError
 from app.database import SessionLocal
 from app.models import User
-from app.models_mgmt import nodes, usage_placement
+from app.models_mgmt import gateway, local_llm, nodes, usage_placement
 from app.models_mgmt.nodes import LOCAL_ID
 from app.placement import choose, machines, pick, store, teams
 from app.placement.choose import Task
@@ -89,20 +89,39 @@ def _llm_reason(view: dict[str, Any] | None) -> str:
     return {"busy": "使用中です", "asleep": "寝ています（自動で起こす設定が切です）", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
 
 
+def _llm_here() -> str:
+    """この機械で AI を動かせない理由。モデル（Splash など、この機械の中の実行環境の物も）が 1 つも無いとき。"""
+    own = local_llm.llm_instances() or [node for node in nodes.list_nodes() if node.get("enabled", True) and node.get("models") and nodes.on_this_machine(node)]
+    return "" if own else "AI のモデルが入っていません"
+
+
+def _llm_auto(views: dict[str, dict[str, Any]], reasons: dict[str, str]) -> list[str]:
+    """「自動」で、いま頼むと動く機械。この機械にモデルが無いときの行き先は、ゲートウェイの読み替え（settle_auto）と同じ。"""
+    if not reasons[LOCAL_ID]:
+        return [LOCAL_ID]
+    model = gateway.settle_auto(gateway.AUTO_MODEL)
+    return next(([one] for one, view in views.items() if model in view["models"] and one in reasons and not reasons[one]), [])
+
+
 def _llm(rows: list[dict[str, Any]]) -> dict[str, Any]:
     setting = _llm_setting(usage_placement.resolve(LLM_USAGE))
     if setting["mode"] == "auto":          # 決めた機械では、並び順がそのまま使い方になる
         setting["spread"] = "one" if store.get("llm").spread == "one" else "auto"
     views = {node["id"]: nodes.view(node) for node in nodes.list_nodes() if not node.get("provider")}
-    reasons = {one: "" if one == LOCAL_ID else _llm_reason(views.get(one)) for one in [*(row["id"] for row in rows), *setting["machines"]]}
+    reasons = {one: _llm_here() if one == LOCAL_ID else _llm_reason(views.get(one)) for one in [*(row["id"] for row in rows), *setting["machines"]]}
     named = [usage["label"] for usage in usage_placement.USAGES if usage["id"] != LLM_USAGE and usage_placement.resolve(usage["id"])["from"] == usage["id"]]
     if setting["mode"] == "auto":
-        able = [LOCAL_ID]
-        why = "この機械で動かし、埋まっていれば順番を待ちます" if setting["spread"] == "one" else "この機械を先に使い、埋まっていれば、起きていて空いている機械へ回します"
+        able = _llm_auto(views, reasons)
+        if able != [LOCAL_ID]:
+            why = "この機械に AI のモデルが無いので、モデルのある機械で動かします" if able else "いま使える AI のモデルがありません。この機械に入れるか、モデルのある機械を起こしてください"
+        else:
+            why = "この機械で動かし、埋まっていれば順番を待ちます" if setting["spread"] == "one" else "この機械を先に使い、埋まっていれば、起きていて空いている機械へ回します"
     else:
         able = [one for one in setting["machines"] if not reasons[one]]
         why = "選んだ順に、使える機械で動かします" if able else "選んだ機械が使えません"
+    main = nodes.settings()["chat_main_node"]          # 前の設定「チャットの主の機械」。まだ値がある人にだけ見せる（変える口は PUT /inference-nodes/settings のまま）
     return {"kind": "llm", "label": "会話・コード・調査などの AI", "modes": ["auto", "fixed"], "spreads": ["auto", "one"], "setting": setting,
+            **({"old_main": main} if main else {}),
             "now": {"machines": able, "why": why + (f"（用途ごとの指定あり: {'・'.join(named)}）" if named else "")},
             "choices": [{"machine": row["id"], "ok": not reasons[row["id"]], "reason": reasons[row["id"]]} for row in rows]}
 

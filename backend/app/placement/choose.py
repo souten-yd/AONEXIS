@@ -22,6 +22,7 @@ WORTH_S = 3.0
 GROUPS = {"check": "work", "run": "work", "team": "teams"}
 OS_NAMES = {"linux": "Linux", "mac": "Mac"}
 DENIED = {"work": "コマンドを動かす許可がありません", "teams": "チームを任せる許可がありません", "addons": "この拡張機能を貸していません"}
+NOT_HERE = "この拡張機能は、この機械に入っていません"
 
 
 class Task(NamedTuple):
@@ -66,7 +67,7 @@ def _refusal(machine: Mapping[str, Any], kind: str, tasks: Sequence[Any], settin
     if setting.mode == "fixed" and machine["id"] not in setting.machines:
         return "選んだ機械だけで動かす設定です"
     if not (kind.partition(":")[2] in (allows.get("addons") or []) if where == "addons" else allows.get(where)):
-        return str(machine.get("reason") or (machine.get("reasons") or {}).get(where) or DENIED[where])
+        return str(machine.get("reason") or (machine.get("reasons") or {}).get(where) or (NOT_HERE if machine["here"] and where == "addons" else DENIED[where]))
     if reason := machine.get("reason") or (machine.get("reasons") or {}).get(where):
         return str(reason)
     if local_only and not machine["hand"]:

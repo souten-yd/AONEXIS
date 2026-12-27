@@ -7,7 +7,9 @@ import { useQuery } from "@tanstack/react-query";
 import { fetchTeamMachines, TEAM_MACHINES_KEY, type Team, type TeamMachines } from "../../api/commander";
 
 export function useTeamMachines(enabled = true): TeamMachines | undefined {
-  const { data } = useQuery({ queryKey: TEAM_MACHINES_KEY, queryFn: fetchTeamMachines, enabled, staleTime: 30_000, retry: false });
+  // 許可を待つ間だけ短い間で読み直す（許可されると、入口がひとりでに出る）。ほかの画面から戻ったときは、古ければ読み直す
+  const { data } = useQuery({ queryKey: TEAM_MACHINES_KEY, queryFn: fetchTeamMachines, enabled, staleTime: 30_000, retry: false,
+    refetchInterval: (q) => (q.state.data?.waiting ? 4_000 : false), refetchOnWindowFocus: (q) => (q.state.data?.waiting ? "always" : true) });
   return data?.machines ? data : undefined;
 }
 

@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
 
 export interface InboxItem {
-  id: string; addon_id: string; name: string; size: number; content_type: string; created_at: number;
+  id: string; addon_id: string; addon_name?: string; name: string; size: number; content_type: string; created_at: number;
   keep: boolean; local_only: boolean; project_id: string; where: "internal" | "external" | "project"; viewable: boolean; available: boolean;
 }
 interface InboxPage { items: InboxItem[]; count: number; temp_bytes: number; keep_days: number; max_gb: number; notice: string }

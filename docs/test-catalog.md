@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 578 ファイル、7036 テスト（目的の未記入 7 ファイル）
-- E2E: 256 spec、715 テスト
+- backend: 578 ファイル、7042 テスト（目的の未記入 7 ファイル）
+- E2E: 256 spec、720 テスト
 
 ## backend（backend/tests）
 
@@ -118,6 +118,7 @@
 - `test_request_approve_and_choose` — 目的: 借りたいと頼み、同じ番号を見くらべて許可されたら、選んだ Add-on だけがこの機械の一覧に載ること。
 - `test_local_copy_survives_borrowing_and_updates` — 目的: 同じ Add-on がこの機械にも入っているとき、動かす機械を行き来でき、更新の登録でも選んだ機械が変わらないこと。
 - `test_pending_and_revoked_permission_say_why` — 目的: 許可が無い・取り消されたとき、理由を出して止まり、もう一度許可されれば登録し直さずに続けられること。
+- `test_an_approval_takes_effect_without_the_sheet` — 目的: 頼んだ面を閉じていても、相手が許可すればチームの入口と「仕事の配り方」に出ること。待っていない間・寝ている機械へは聞かないこと。
 - `test_removed_machine_is_never_replaced_silently` — 目的: 機械の登録を消したら秘密の値を捨て、借りている Add-on は理由つきで使えなくなること。
 - `test_run_shows_the_lenders_steps` — 目的: 借りている Add-on の答えが今までの形で返り、Job に貸す側の段と進み具合が出続けること。
 - `test_workflow_and_delegation_use_the_same_road` — 目的: Workflow・委任・コマンドも、呼ぶ側を変えずに同じ道で借り物を使えること。約束に無い種類と、この機械の物を指す文脈は断ること。
@@ -136,6 +137,7 @@
 - `test_failed_delivery_keeps_the_work_and_is_retried` — 目的: 受け取りに失敗しても、できた仕事は失敗にせず、理由を Job に残し、後で取り直すこと。壊れた物・同名のある物は置かないこと。
 - `test_names_stay_out_of_the_server_log` — 目的: 書ける Job が無い呼び方（Workflow）で受け取りや実行に失敗しても、ファイルの名前と Add-on の文をサーバーのログへ書かないこと。
 - `test_assets_open_while_the_lender_sleeps` — 目的: Add-on 自身の asset は受け取り箱に届き、貸す側が寝ていても、借りるのをやめた後でも開けること。届いていない物は起こして取りに行くこと。
+- `test_received_assets_have_names_people_can_read` — 目的: 相手がファイル名を付けていない物（id のまま）は、答えの中の題名、それも無ければ道具の題名と日時で届き、一覧には Add-on の名前が出ること。
 - `test_asset_failures_and_cancel_follow_the_inbox` — 目的: 受け取り箱が断った理由がそのまま利用者へ届き、Job を取り消したら受け取りも止まり、頼んだ Project の物はそのプロジェクトへ行くこと。
 - `test_schema_and_tools_are_readable_while_asleep_and_follow_updates` — 目的: 貸す側が寝ていても道具の一覧と入力の形が読め、起きて版が変わっていれば読み直すこと。
 - `test_health_follows_the_lender_without_alarms` — 目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
@@ -295,6 +297,7 @@
 - `test_the_same_asset_asked_twice_at_once_is_fetched_once` — 目的: 同じ物を同時に 2 か所から頼んでも、取りに行くのは 1 回で、同じ物を返すこと。
 - `test_a_cancelled_transfer_is_continued_by_the_next_request` — 目的: 途中で取り消しても書きかけが見えず、次に頼んだ人が続きから受け取れること。前が守る資料なら、続きも守る資料のままであること。
 - `test_a_name_from_the_other_machine_is_only_a_file_name` — 目的: 相手の言う名前で、フォルダの外へ出ない・隠れない・長すぎない・拡張子が付くこと。 評価: できた名前と、置いたフォルダ。
+- `test_a_nameless_asset_gets_the_title` — 目的: 相手の付けた名前が id のままなら、頼んだ側の付けた題名で置くこと。人の付けた名前は変えないこと。拡張子は中身どおり。
 - `test_the_same_name_gets_a_number` — 目的: 別の物が同じ名前でも、上書きしないこと。 評価: 両方の中身。 対象: receive の名前。 根拠: 依頼の「重なりを直す」。
 - `test_too_little_space_is_refused_before_writing` — 目的: 空きが足りないときは、中身を書き始める前に、大きさと空きを言って断ること。 評価: 文、残った物。 対象: receive。 根拠: 依頼の「空きが足りないときは始める前に断る」。
 - `test_a_missing_drive_falls_back_and_new_items_return_to_it` — 目的: 外付けが抜けたら、内蔵で受けて画面に理由を出し、戻ったら新しい物から外付けへ置くこと。前の物も見つかり、抜けている間も一覧から消えないこと。
@@ -3440,6 +3443,7 @@
 - `test_same_level_newer_first`
 - `test_update_failure_shown_and_cleared_by_next_success`
 - `test_dismiss_hides_and_cleans_after_resolution`
+- `test_requests_from_other_machines_need_an_answer` — 目的: ほかの機械からの「使いたい」「控えにしたい」は要対応に出て、許可の画面へ行け、答えると消えること。
 
 ### backend/tests/test_home_summary.py
 
@@ -6509,6 +6513,7 @@
 
 - `test_unusable_machines_say_why` — 外した理由が、画面に出せる文で返る（使えるなら、理由は無い）。
 - `test_the_answer_follows_the_setting_and_the_expected_time` — 設定（自動・手で決める、1 台・並べる）と見込みの秒で、使う機械が決まる。
+- `test_this_machine_says_not_installed_instead_of_not_lent` — この機械に入っていない拡張機能は、「貸していません」でなく「入っていません」と言う（2026-12-28 の使い勝手の評価）。
 - `test_a_chosen_machine_is_never_swapped_silently` — 手で決めた機械が使えなければ、ほかへ回さずに理由を返す。消えた登録も理由になる。
 - `test_slots_follow_cores_memory_and_load` — 枠 = min(cores / 仕事の cores, (空き − 予備) / 仕事のメモリ)。混んでいる間は増やさない。
 - `test_long_jobs_go_first_and_unknown_ones_stay_in_order` — 長い仕事を先に出す（終わりが揃う）。長さを知らない仕事は、頼まれた順のまま、知っている物の平均の所へ。
@@ -6517,6 +6522,7 @@
 - `test_settings_and_seconds_are_small_private_files` — 設定と前の秒は data の下の 0600 の JSON。秒は同じ組を置き換え、500 件まで。知らない形の設定は自動として読む。
 - `test_overview_and_preview` — 種類ごとの設定・いまの行き先・使えない理由が 1 回で分かり、preview は頼まずに行き先だけを返す。
 - `test_changing_the_setting_needs_the_right_and_is_recorded` — 手で決めた設定が残って答えに出る。登録に無い機械・空の選びは断る。監査に残り、権限の無い人は変えられない。
+- `test_llm_says_where_it_really_runs` — この機械にモデルが 1 つも無ければ「今頼むと この機械」と言わず、モデルのある機械か、使えない理由を出す。前の設定「チャットの主の機械」は、値がある人にだけ見せる。
 - `test_llm_is_only_a_window_to_the_usage_placement` — LLM の設定は、用途の割り当て（そのほか）がそのまま正本。並べ替えても、選んであるモデルは残る。
 - `test_team_follows_the_setting_of_nexarch` — チームの機械は Nexarch の設定が正本。ここで選べばそちらも変わり、そちらで変えればここにも出る。使えない理由は、チームの側の理由。
 
@@ -9950,9 +9956,10 @@
 
 ### frontend/e2e/addon-borrow.spec.ts
 
-目的: 目的: 「仕事の配り方」から開く「ほかの機械の Add-on を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, route:/settings/placement, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
+目的: 目的: 「仕事の配り方」から開く「ほかの機械を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 相手のどの画面で許可するかが番号と一緒に出て、取り消された・期限が切れたときは、理由と頼み直すボタンが同じ面に出ること。 借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, route:/settings/placement, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
 
 - 頼む → 番号 → 許可 → 使う → 機械を変える・やめる
+- 取り消された・期限が切れたときは、理由と頼み直すボタンが同じ面にあり、頼み直すと番号が出る
 - 借り物の画面は案内になり、起こす・その機械で開くができる
 
 ### frontend/e2e/addon-fullscreen.spec.ts
@@ -10327,6 +10334,7 @@
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
 - ほかの機械へ任せたチームのカード（${width}px）
+- 相手が許可すると、＋に AI チームの入口が出る（${width}px）
 - OpenCode の動かない機械で AI チームに頼む（${width}px）
 
 ### frontend/e2e/assistant-technical-diagrams-japanese.spec.ts
@@ -11021,7 +11029,7 @@
 
 ### frontend/e2e/models-settings-ux.spec.ts
 
-目的: Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。 目的: - Settings のカテゴリが 3 つのまとまり（自分／AI とニュース／この PC）で並び、まとめる前の URL （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。 （カテゴリの並びと名前は 2026-12-26 に組み替えた。その受け入れは settings-ux.spec.ts。） - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定 （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。 - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、 AI アシスタントの設定（名前・会話の自動圧縮・Deep Research）は Settings →「AI の使い方 › チャットと記憶」の 1 か所にあり、 共通設定からはそこへ案内すること。保存は、それぞれの画面が持つ項目だけを送ること（互いに古い値で上書きしない）。 - 320px ではみ出さず、選んでいるカテゴリの札が見えること。写しを 320/1280px・ライト/ダーク・エキスパート切/入で残すこと。 根拠: 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、 大きく改修して」。決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 棚卸しと対応表は docs/research-models-settings-ux-20261129.md。 API は page.route で差し替え（support/modelsMock）、外部へは何も取りに行かない。 */
+目的: Models と Settings の作り直し（情報の並び・普段とエキスパートの分け方・重複の解消）の受け入れ E2E。 目的: - Settings のカテゴリが 3 つのまとまり（自分／AI とニュース／この機械）で並び、まとめる前の URL （/settings/experience・/settings/hardware・/settings/memory）がまとめた先の該当する所を開くこと。 （カテゴリの並びと名前は 2026-12-26 に組み替えた。その受け入れは settings-ux.spec.ts。） - エキスパートの切り替えが Settings と Models の両方にあり、1 つの値であること。切のときは細かい設定 （監査ログ・VRAM マージン・Deep Research の上限など）を出さず、隠していることを 1 行で知らせ、その場で開けること。 - Models の「LLM 共通設定」が、普段は 3 枠（既定のランタイム・起動と停止・GPU の譲り方）だけで、 AI アシスタントの設定（名前・会話の自動圧縮・Deep Research）は Settings →「AI の使い方 › チャットと記憶」の 1 か所にあり、 共通設定からはそこへ案内すること。保存は、それぞれの画面が持つ項目だけを送ること（互いに古い値で上書きしない）。 - 320px ではみ出さず、選んでいるカテゴリの札が見えること。写しを 320/1280px・ライト/ダーク・エキスパート切/入で残すこと。 根拠: 2026-11-29 利用者「Models と Settings の全項目の重複や見やすさを確認して、見やすい UI/UX と使いやすさを追求して、 大きく改修して」。決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 棚卸しと対応表は docs/research-models-settings-ux-20261129.md。 API は page.route で差し替え（support/modelsMock）、外部へは何も取りに行かない。 */
 
 - Settings: カテゴリは 3 つのまとまりで並び、まとめる前の URL はまとめた先を開く（1280px）
 - Settings: 320px ではみ出さず、後ろの方のカテゴリを直接開いても選んでいる札が見える
@@ -11513,6 +11521,7 @@
 目的: 目的: Settings →「推論の機械」で、ペア済みの代理（node-agent）のノードを画面から操作できること。 (a) 版と状態の印 (b) その他メニューの再起動は確認の後 POST /power {action:"reboot"} (c) 409 gaming は強行の確認から force:true で再送 (d) エキスパートで診断の要約・使っていないときの動き（そのまま・眠らせる・電源を切る） (e) ペア済みでないノードには操作が出ない。1280px と 320px で横にはみ出さない。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。 対象: route:/settings/nodes, file:frontend/src/features/settings/NodeRemote.tsx 根拠: 2026-12-19 利用者の依頼（ゲーム用 PC をメインサーバーの画面から操作したい） */
 
 - 印・電源メニュー・強行・未ペア
+- 電源の節には、どこで眠らせるか・使えない機械はその理由が 1 行で出る
 - 使っていないときの動きを選んで保存・待っている理由
 - 使用中かを知らせてこない機械では、電源を切る方を選べない・代理の無い機械には欄を出さない
 - エキスパートで診断の要約・未ペアは理由
@@ -11572,7 +11581,7 @@
 
 ### frontend/e2e/settings-ux.spec.ts
 
-目的: Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。 目的: - 左の一覧が 11 カテゴリで並び、AI の使い方（入り切り／チャットと記憶／調査／資料／開発／AI チーム）と AI を動かす場所（この PC／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。 - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。 - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 1280px・390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を 整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
+目的: Settings の分類（2026-12-26 の組み替え: 3 まとまり 11 カテゴリ）・名前・検索・前の URL・要対応の印の受け入れ E2E。 目的: - 左の一覧が 11 カテゴリで並び、AI の使い方（入り切り／チャットと記憶／調査／資料／開発／AI チーム）と AI を動かす場所（この機械／別の機械／外部の GPU／クラウドの AI／モデルの共有）が面で切り替わり、面に部品そのものがあること。 - 前の URL が全部、正しい面に着き、名前が変わった面は前の名前を知らせること。 - 検索の目録の全項目が、実在する面と枠を指し、項目ごとに必要な権限が組み替えの前と同じであること。 - 検索が項目に当たり（前の名前でも）、結果に置き場所を出し、開くとその面の枠まで送ること。エキスパートの項目は開くと入になること。 - 守りと費用が、外への送信・守る資料・費用の上限を 1 枚で見せ、要対応（上限なし・RunPod が止まった）を 左の一覧・面の切り替え・面の先頭に、エキスパートが切でも出すこと。値は見るだけで、変える場所へのリンクであること。 - 1280px・390px・320px ではみ出さないこと。 評価: 上の表示・遷移・属性を実画面で確かめる（守りと費用・要対応は API を差し替えて状態を作る）。権限と目録は地図を直接読む。 対象: route:/settings, file:frontend/src/pages/Settings.tsx, file:frontend/src/features/settings/registry.ts, file:frontend/src/features/settings/GuardSettings.tsx, file:frontend/src/features/settings/ScheduleSettings.tsx 根拠: 2026-12-04 利用者「Settings の中身や AI 項目の名前や設定も改めて刷新して」、2026-12-26 利用者「設定の統廃合。分類や表示を 整理整頓して、関連する設定を散りばめずに集めて」。設計は docs/design-settings-ux.md。 決まりは AGENTS.md「UI ルール」（不要な表示は隠しエキスパートで開く・要対応の印は常に出す）。 外部へは何も取りに行かない。SETTINGS_SHOT_DIR があれば写しを残す。 */
 
 - Settings: 11 のカテゴリと面で並び、面には案内でなく部品がある（1280px）
 - Settings: 前の URL が全部、正しい面に着く
@@ -11586,12 +11595,14 @@
 
 ### frontend/e2e/settings-work-placement.spec.ts
 
-目的: 目的: 設定の「仕事の配り方」で、仕事の種類ごとに動かす場所（自動・この機械・別の機械）を選べ、選べない機械は理由が読め、 今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。AI の作業ごとの割り当てと、ほかの機械の Add-on を借りる手順がここから開き、同じ値を変える部品がほかの画面に無いこと。 評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。 対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/addons/BorrowedAddons.tsx 根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節 */
+目的: 目的: 設定の「仕事の配り方」で、仕事の種類ごとに動かす場所（自動・この機械・別の機械）を選べ、選べない機械は理由が読め、 今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。許可が無い・待っている・取り消された機械は、 その行と「選べません」の横から、頼む面をその場で開けること。前の設定「チャットの主の機械」が残る人には、何に効くかと外す所が出ること。AI の作業ごとの割り当てと、ほかの機械の Add-on を借りる手順がここから開き、同じ値を変える部品がほかの画面に無いこと。 評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。 対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/addons/BorrowedAddons.tsx 根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節 */
 
 - 機械が 1 台で使えない仕事があるとき、理由は 1 度だけ出て、名前も重ならない
 - 機械の様子と、今頼むとどこへ行くかが読め、選べない機械は理由つきで選べない
 - 場所・台数・起こすかを選ぶとその場で保存し、断られたら前の設定のまま理由が出る
 - AI の作業ごとの割り当てと、借りる手順はここから開き、ほかの画面には値と行き先だけがある
+- 待っている・取り消された機械は、行に様子とボタンが出て、許可されるとひとりでに変わる
+- 前の「チャットの主の機械」が残る人には、何に効くかが出て、その場で外せる
 - 仕事の配り方: 別の機械が無いときは、つなぐ所への案内が出る。エキスパートでは CPU と道具の版も出る
 
 ### frontend/e2e/skill-assets.spec.ts
@@ -11933,8 +11944,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 834・試験 7751・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 339 件
+- 試験ファイル 834・試験 7762・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 344 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11944,6 +11955,10 @@
   - `backend/tests/test_addon_borrowing.py`: `remote.request_permission・check_permission・use。根拠: 約束の「許可」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `registry.install・borrow・return_home・set_enabled(local)・uninstall(local)。根拠: タスク「registry.install の更新で消えないこと」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote._refused・_revoked・health。根拠: タスク「許可が取り消されたときの扱い」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.refresh_waiting・note・lacking`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `team_machines.overview`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `placement/machines._node`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `api:GET /api/v1/commander/team-machines。`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_addon_borrowing.py`: `nodes.delete → remote.purge・remote.lender。根拠: タスク「機械の登録を消したときの扱い」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.invoke・remote_run.invoke。根拠: 約束の「始める」「様子」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.execute_workflow_node・invoke_command・invoke_delegated・invoke_context_action。根拠: タスク「分岐を作らない」。`（ファイルが無い）
@@ -12014,6 +12029,7 @@
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_home_notice.py`: `home_notice._collect、addons/lending・standby/peer の許可の表。`（ファイルが無い）
   - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
@@ -12280,13 +12296,13 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 28 |
+| `addons` | 35 | 29 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
-| `auth-access` | 16 | 70 |
+| `auth-access` | 16 | 71 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
@@ -12299,7 +12315,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 140 |
+| `models` | 22 | 141 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
@@ -12313,7 +12329,7 @@
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 5 | 0 |
+| `standby` | 5 | 1 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |

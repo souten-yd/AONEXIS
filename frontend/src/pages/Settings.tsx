@@ -410,7 +410,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
         <MemorySettings />
       </div>
       <RelatedLinks items={[
-        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "AI を動かす場所 › この PC", to: "/settings/models" },
+        { label: "使うモデル・コンテキストの長さ・思考の深さ", where: "AI を動かす場所 › この機械", to: "/settings/models" },
         ...(can("settings.manage") ? [{ label: "クラウドの AI に送ってよいか", where: "守りと費用", to: "/settings/guard" }] : []),
       ]} />
     </>;
@@ -473,7 +473,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "hardware": if (mac) return <p className={`${card} text-sm text-zinc-500`}>Mac のファンと GPU は macOS が自動で調整します。ここで変えられる項目はありません。</p>;
       return id === "gpu" ? <>
         <GpuSettings />
-        <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この PC", to: "/settings/models" }]} />
+        <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この機械", to: "/settings/models" }]} />
       </> : <>
         <FanControlSettings />
         {/* Home に出す CPU ファンの選択。前は「表示」にあったが、ファンの話なのでここへ移した（表示からは案内だけ）。 */}
@@ -481,7 +481,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       </>;
     case "machine": return <>
       <ServerModeSettings /><DisplaySettings /><RemoteDesktopSettings />
-      <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この PC", to: "/settings/models" }]} />
+      <RelatedLinks items={[{ label: "使っていないモデルを自動で止める・Add-on への GPU の譲り方", where: "AI を動かす場所 › この機械", to: "/settings/models" }]} />
     </>;
 
     // 予定と通知

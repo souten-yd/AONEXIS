@@ -210,6 +210,18 @@ def test_a_name_from_the_other_machine_is_only_a_file_name(box, raw, kind, saved
     assert take(Lender(b"x", raw, kind))["path"] == str(box / "files" / saved)
 
 
+@pytest.mark.parametrize("raw, kind, called, saved", [
+    ("asset_1.png", "image/png", "夕焼け", "夕焼け.png"), ("", "audio/wav", "効果音 2026-12-28 14時05分", "効果音 2026-12-28 14時05分.wav"),
+    ("0f3a9c1e-7b2d-4c55-9e10-aabbccddeeff.webp", "image/webp", "夜/街.webp", "夜／街.webp"), ("asset_1.png", "image/png", "題 v1.5", "題 v1.5.png"),
+    ("夜の街.png", "image/png", "別の題", "夜の街.png"), ("asset_1.bin", "application/octet-stream", "まとめ", "まとめ.bin"), ("asset_1.png", "image/png", " . ", "asset_1.png")])
+def test_a_nameless_asset_gets_the_title(box, raw, kind, called, saved):
+    """目的: 相手の付けた名前が id のままなら、頼んだ側の付けた題名で置くこと。人の付けた名前は変えないこと。拡張子は中身どおり。
+    評価: できた名前。 対象: receive の called。 根拠: 2026-12-28 の使い勝手の評価（受け取った物の名前が asset_… のまま）。"""
+    got = asyncio.run(inbox.receive(addon_id="media-forge", asset_id="asset_1", owner_user_id=1, job_id="", local_only=False,
+                                    fetch=Lender(b"x", raw, kind).fetch, called=called))
+    assert got["path"] == str(box / "files" / saved)
+
+
 def test_the_same_name_gets_a_number(box):
     """目的: 別の物が同じ名前でも、上書きしないこと。 評価: 両方の中身。 対象: receive の名前。 根拠: 依頼の「重なりを直す」。"""
     first, second = take(Lender(b"one", "a.png"), "asset_1"), take(Lender(b"two", "a.png"), "asset_2")

@@ -41,7 +41,7 @@ export interface SettingsCategory {
 export const SETTINGS_GROUPS: { id: GroupId; label: string }[] = [
   { id: "personal", label: "自分" },
   { id: "ai", label: "AI とニュース" },
-  { id: "system", label: "この PC" },
+  { id: "system", label: "この機械" },
 ];
 
 const manage: SettingsFace["allowed"] = (can) => can("settings.manage");
@@ -72,17 +72,17 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
       { id: "dev", label: "開発", summary: "OpenCode と AI アシスタントでの開発に使う設定です。", allowed: manageOrRuns },
       { id: "team", label: "AI チーム", summary: "新しいチームの既定（進め方・守り・担い手・上限）と、アカウント", allowed: runs },
     ] },
-  { id: "models", group: "ai", label: "AI を動かす場所", summary: "この PC のモデルと動かし方・別の機械・仕事の配り方・外部の GPU・クラウドの AI・モデルの共有", icon: "chip",
+  { id: "models", group: "ai", label: "AI を動かす場所", summary: "この機械のモデルと動かし方・別の機械・仕事の配り方・外部の GPU・クラウドの AI・モデルの共有", icon: "chip",
     keywords: ["モデル", "LLM", "VLM", "Embed", "Reranker", "埋め込み", "並べ替え", "TTS", "ASR", "声", "音声", "ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "コンテキスト", "思考", "量子化", "自動で止める", "アンロード",
       "計算", "場所", "GPU", "推論", "機械", "配り方", "分散", "並列", "割り当て", "ノード", "Mac", "ゲーム用 PC", "SteamOS", "振り分け", "LAN", "Tailscale", "WireGuard", "RunPod", "ランポッド", "Pod", "Serverless", "クラウド", "Frontier", "フロンティア", "OpenRouter", "ゲートウェイ", "VRAM", "モデルの共有"],
     allowed: manageOrRuns,
     faces: [
-      { id: "models", label: "この PC", summary: "この PC のモデルと、起動と停止・GPU の譲り方の決まりです。", allowed: manageOrRuns },
-      { id: "nodes", label: "別の機械", summary: "AI の仕事を振り分けられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・チャットの主の機械", allowed: manage },
+      { id: "models", label: "この機械", summary: "この機械のモデルと、起動と停止・GPU の譲り方の決まりです。", allowed: manageOrRuns },
+      { id: "nodes", label: "別の機械", summary: "仕事を任せられる別の機械（Mac mini・ゲーム用 PC など）の登録・状態・電源と、ほかの機械へ貸す許可", allowed: manage },
       { id: "placement", label: "仕事の配り方", summary: "AI・画像と音楽・AI チーム・試験・コマンドを、どの機械で動かすか。自動か、自分で決めるか", allowed: manage },
       { id: "runpod", label: "外部の GPU", summary: "RunPod の API キー・1 日の上限・使わない Pod の自動停止", allowed: manage },
       { id: "cloud", label: "クラウドの AI", summary: "OpenRouter など、外の会社の AI のプロバイダ・モデル・上限・送ってよい機能", allowed: manage },
-      { id: "modelshare", label: "モデルの共有", summary: "この PC のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する", allowed: manage },
+      { id: "modelshare", label: "モデルの共有", summary: "この機械のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する", allowed: manage },
     ] },
   { id: "guard", group: "ai", label: "鍵・守り・費用", summary: "外の AI へ何を送ってよいか・守る資料・費用の上限と、外のサービスの鍵", icon: "shield",
     keywords: ["守り", "守る資料", "資料の区分", "判定シート", "規格", "未公開", "機密", "秘密", "プライバシー", "外部への送信", "送ってよい", "学習", "ZDR", "費用", "上限", "ドル", "予算", "残高", "月の上限", "1 日の上限",
@@ -102,7 +102,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
     faces: [
       { id: "gpu", label: "性能と電力", summary: "発熱を抑えるクロック・電圧、電力・静音", allowed: gpuTuning },
       { id: "hardware", label: "ファンと温度", summary: "ファンの制御・温度の上限・Home に出す CPU ファン", allowed: manage },
-      { id: "machine", label: "サーバーモードと画面", summary: "この PC そのものの入・切です。サーバーモード（RAM を空ける）・画面表示・リモートデスクトップ。", allowed: manage },
+      { id: "machine", label: "サーバーモードと画面", summary: "この機械そのものの入・切です。サーバーモード（RAM を空ける）・画面表示・リモートデスクトップ。", allowed: manage },
     ] },
   { id: "notifications", group: "system", label: "予定と通知", summary: "決まった時刻に動くもの（自動の更新・まとめ・お休み）と、通知", icon: "bell",
     keywords: ["予定", "時刻", "自動", "自動更新", "日刊", "週刊", "取得しない時間帯", "夜", "お休み", "通知", "アラート", "Discord", "Slack", "メール", "Webhook", "CPU"], allowed: everyone,
@@ -130,7 +130,7 @@ export const SETTINGS_CATEGORIES: SettingsCategory[] = [
 
 /** 前の URL → いまの面。古いリンク・ブックマークを切らない（面の id が今も同じものは、ここに書かなくても開ける）。
  *  2026-11-29: 操作性 → 表示と操作。2026-12-04: AI の記憶／AI アシスタント → チャットと記憶。
- *  2026-12-26: 計算の場所 → AI を動かす場所の「この PC」。2026-12-28: 用途ごとの割り当て（placement）→ 同じ URL の「仕事の配り方」。 */
+ *  2026-12-26: 計算の場所 → AI を動かす場所の「この機械」（2026-12-28 までの名前は「この PC」）。2026-12-28: 用途ごとの割り当て（placement）→ 同じ URL の「仕事の配り方」。 */
 export const FACE_ALIASES: Record<string, FaceId> = { experience: "appearance", assistant: "usage", memory: "usage", chat: "usage", knowledge: "library", nexarch: "team", opencode: "dev", frontier: "cloud", privacy: "guard", cost: "guard", compute: "models" };
 
 /** 名前か場所が変わった面。前の URL で来た人に「ここへ移りました」と 1 行で知らせる。quiet は面の説明の「前の名前」を出さない。 */
@@ -240,17 +240,19 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "既定のランタイム・起動するモデル", face: "models", anchor: "[data-testid='llm-common']", was: "Models › LLM 共通設定", keywords: ["ランタイム", "llama.cpp", "Strata", "Radiance", "Maya", "既定"] },
   { label: "使っていないモデルを自動で止める", face: "models", anchor: "[data-testid='llm-common']", was: "アイドル時に自動アンロード・Models › LLM 共通設定", keywords: ["アイドル", "自動アンロード", "自動停止"] },
   { label: "モデルの保存場所・載せ替え・VRAM マージン", face: "models", anchor: "[data-testid='llm-common']", expert: true, was: "Models › LLM 共通設定", keywords: ["保存場所", "載せ替え", "VRAM マージン", "同時にロード", "排他"] },
-  { label: "この PC の GPU をアドオンへ譲る（画像・音楽の生成）", face: "models", anchor: "[data-testid='llm-common']", was: "Add-on への GPU の譲り方・Models › LLM 共通設定", keywords: ["譲り方", "MediaForge", "SonicForge", "貸す"] },
-  { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "Wake-on-LAN", "起こす", "6 桁", "ペアリング", "つなぐ"] },
-  { label: "チャットの主の機械", face: "nodes", was: "計算の場所", keywords: ["主の機械", "優先"] },
+  { label: "この機械の GPU をアドオンへ譲る（画像・音楽の生成）", face: "models", anchor: "[data-testid='llm-common']", was: "Add-on への GPU の譲り方・Models › LLM 共通設定", keywords: ["譲り方", "MediaForge", "SonicForge", "貸す"] },
+  { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "6 桁", "ペアリング", "つなぐ"] },
+  { label: "別の機械を起こす・眠らせる・電源を切る（Wake-on-LAN・使っていないとき）", face: "nodes", anchor: "[data-node-power]", expert: true,
+    keywords: ["電源", "シャットダウン", "サスペンド", "スリープ", "寝かせる", "再起動", "WOL", "Wake on LAN", "起こし方", "自動で止める", "SwitchBot", "家のハブ", "推論 PC", "ゲーム用 PC"] },
   { label: "機械の状態・この機械の名前", face: "nodes", anchor: "[data-testid='machine-ledger']", was: "計算の場所 › 用途ごとの割り当て", keywords: ["台帳", "枠", "応答", "名前"] },
   { label: "この機械の Add-on・チームをほかの機械へ貸す（許可・貸す物・取り消し）", face: "nodes", anchor: "[data-testid='addon-lending']", keywords: ["貸す", "借りる", "Add-on", "アドオン", "MediaForge", "SonicForge", "Nexarch", "チーム", "司令塔", "確認の番号", "許可"] },
   { label: "控えと交代（写しを置く・こちらを表にする・戻す・取り残された会話）", face: "nodes", anchor: "[data-testid='standby']", keywords: ["控え", "ミラー", "交代", "写し", "バックアップ", "司令塔", "引き継ぐ", "取り残された会話", "複製"] },
   { label: "直近の振り分け", face: "nodes", expert: true, was: "計算の場所", keywords: ["振り分け", "履歴"] },
   { label: "仕事ごとに、どこで動かすか（自動・この機械・別の機械・何台で）", face: "placement", anchor: "[data-testid='placement-kinds']", keywords: ["配り方", "分散", "並列", "並べて", "1 台で", "自動", "推論 PC", "試験", "確認", "コマンド", "Nexarch", "チーム", "寝ている機械を起こす"] },
-  { label: "使える機械の様子（空き枠・メモリ・任せられること）", face: "placement", anchor: "[data-testid='placement-machines']", keywords: ["空き", "負荷", "メモリ", "許可", "起きている"] },
-  { label: "作業ごとに動かす機械", face: "placement", anchor: "[data-testid='usage-placement']", was: "入り切り・用途ごとの割り当て", keywords: ["用途", "割り当て", "ゲーム用 PC", "この PC だけ", "優先", "だけ", "TaleForge", "Nexarch", "OpenCode", "Add-on", "作業ごと", "振り分け"] },
-  { label: "ほかの機械の Add-on を使う", face: "placement", anchor: "[data-testid='placement-kinds']", was: "機能と拡張 › 拡張機能", keywords: ["借りる", "推論 PC", "別の機械", "許可", "番号", "MediaForge", "SonicForge"] },
+  { label: "会話をどの機械で動かすか", face: "placement", anchor: "[data-placement-kind='llm']", was: "チャットの主の機械", keywords: ["主の機械", "優先", "チャット", "AI"] },
+  { label: "使える機械の様子（枠の空き・メモリ・任せられること）", face: "placement", anchor: "[data-testid='placement-machines']", keywords: ["空き", "負荷", "メモリ", "許可", "起きている"] },
+  { label: "作業ごとに動かす機械", face: "placement", anchor: "[data-testid='usage-placement']", was: "入り切り・用途ごとの割り当て", keywords: ["用途", "割り当て", "ゲーム用 PC", "この機械だけ", "この PC だけ", "優先", "だけ", "TaleForge", "Nexarch", "OpenCode", "Add-on", "作業ごと", "振り分け"] },
+  { label: "ほかの機械を使う（許可を頼む・Add-on を選ぶ）", face: "placement", anchor: "[data-testid='placement-machines']", was: "ほかの機械の Add-on を使う", keywords: ["借りる", "推論 PC", "別の機械", "許可", "番号", "頼み直す", "チーム", "コマンド", "MediaForge", "SonicForge"] },
   { label: "RunPod のお任せ・全部止める", face: "runpod", anchor: "[data-testid='runpod-summary']", was: "計算の場所", keywords: ["RunPod", "お任せ", "緊急停止"] },
   { label: "RunPod の 1 日の上限・自動停止", face: "runpod", anchor: "[data-testid='runpod-settings']", was: "計算の場所", keywords: ["上限", "ドル", "自動停止", "Pod", "冷えた起動"] },
   { label: "RunPod の Pod・endpoint を手動で作る・消す", face: "runpod", anchor: "[data-testid='runpod-manual']", expert: true, was: "計算の場所", keywords: ["Serverless", "vLLM", "手動"] },

@@ -62,7 +62,8 @@ async def _view(node: dict, held: dict[str, Any]) -> dict[str, Any] | None:
     status = nodes.view(node)["status"]
     row = held if held.get("node_created_at") == node.get("created_at") else {}
     asleep = status not in ("up", "unknown", "cooldown", "busy")
-    if not asleep and time.time() - float(row.get("at") or 0) > FRESH_S:
+    gained = not row.get("allowed") and (remote.permission(node).get("allows") or {}).get("teams")          # 許可されたばかり。前の答えの覚えを待たない
+    if not asleep and (gained or time.time() - float(row.get("at") or 0) > FRESH_S):
         answer = await _ask(node)
         row, asleep = answer or row, answer is None and status != "busy"
     if not row.get("allowed"):
@@ -91,7 +92,8 @@ def _here() -> dict[str, Any]:
 
 
 async def overview() -> dict[str, Any]:
-    """選べる機械と既定。recommended は最初に選んでおく機械（空ならこの機械）。"""
+    """選べる機械と既定。recommended は最初に選んでおく機械（空ならこの機械）。waiting は、許可を頼んで待っている間（画面は、その間だけ短い間で読み直す）。"""
+    waiting = await remote.refresh_waiting()
     permitted, held, here = await asyncio.gather(asyncio.to_thread(_permitted), asyncio.to_thread(_held), asyncio.to_thread(_here))
     machines = [row for row in await asyncio.gather(*(_view(node, held.get(node["id"], {})) for node in permitted)) if row]
     able = {row["id"] for row in machines if row["ready"]}
@@ -100,7 +102,7 @@ async def overview() -> dict[str, Any]:
     # 決めた機械が使えればそれ。この機械にリーダーになれる CLI が無ければ、動かせる機械を勧める
     recommended = chosen if chosen in able else first if not here["ready"] else ""
     return {"default": chosen, "here": here, "machines": machines, "recommended": recommended,
-            "opencode": await asyncio.to_thread(_opencode_runs)}
+            "opencode": await asyncio.to_thread(_opencode_runs), "waiting": waiting}
 
 
 def known(machine: str) -> dict[str, Any]:

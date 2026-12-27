@@ -3,7 +3,8 @@ import { establishSession, hasSession } from "./support/session";
 import { presetExpert } from "./support/expert";
 
 /** 目的: 設定の「仕事の配り方」で、仕事の種類ごとに動かす場所（自動・この機械・別の機械）を選べ、選べない機械は理由が読め、
- *        今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。AI の作業ごとの割り当てと、ほかの機械の
+ *        今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。許可が無い・待っている・取り消された機械は、
+ *        その行と「選べません」の横から、頼む面をその場で開けること。前の設定「チャットの主の機械」が残る人には、何に効くかと外す所が出ること。AI の作業ごとの割り当てと、ほかの機械の
  *        Add-on を借りる手順がここから開き、同じ値を変える部品がほかの画面に無いこと。
  *  評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。
  *  対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx,
@@ -12,20 +13,20 @@ import { presetExpert } from "./support/expert";
 
 const machines = [
   { id: "local", name: "司令塔", here: true, os: "mac", arch: "arm64", awake: true, wakeable: false, wake_s: null, cores: 10, load: 2.14, memory_free_gb: 18.4, memory_total_gb: 64,
-    slots: { total: 5, busy: 1 }, tools: { python: "3.12.8", node: "26.15.1" }, allows: { work: true, teams: true, addons: [] }, hand: true, reason: "" },
+    slots: { total: 5, busy: 1 }, tools: { python: "3.12.8", node: "26.15.1" }, allows: { work: true, teams: true, addons: [] }, hand: true, permission: "approved", reason: "" },
   { id: "pc", name: "推論 PC", here: false, os: "linux", arch: "x86_64", awake: false, wakeable: true, wake_s: 24.6, cores: 32, load: null, memory_free_gb: null, memory_total_gb: 128,
-    slots: null, tools: { python: "3.12.3", node: "26.15.1" }, allows: { work: true, teams: true, addons: ["media-forge"] }, hand: true, reason: "" },
+    slots: null, tools: { python: "3.12.3", node: "26.15.1" }, allows: { work: true, teams: true, addons: ["media-forge"] }, hand: true, permission: "approved", reason: "" },
   { id: "game", name: "ゲーム PC", here: false, os: "linux", arch: "x86_64", awake: true, wakeable: true, wake_s: 30, cores: 16, load: 0.4, memory_free_gb: 9.1, memory_total_gb: 32,
-    slots: null, tools: {}, allows: { work: false, teams: false, addons: [] }, hand: true, reason: "AONEXIS が入っていないので、AI の会話だけに使えます" },
+    slots: null, tools: {}, allows: { work: false, teams: false, addons: [] }, hand: true, permission: "none", reason: "まだ許可をもらっていません" },
 ];
-const no = { machine: "game", ok: false, reason: "コマンドを動かす許可がありません" };
+const no = { machine: "game", ok: false, reason: "まだ許可をもらっていません" };
 const here = { machine: "local", ok: true, reason: "" }, pc = { machine: "pc", ok: true, reason: "" };
 const auto = { mode: "auto", machines: [] as string[], spread: "auto", wake: true };
 const both = ["auto", "fixed"];
 const start = () => [
   { kind: "llm", modes: both, label: "会話・コード・調査などの AI", setting: { mode: "auto", machines: [] as string[] }, now: { machines: ["local"], why: "この機械で動いています" }, choices: [here, pc, { ...no, ok: true, reason: "" }] },
-  { kind: "addon:media-forge", modes: ["fixed"], label: "Media Forge", setting: { mode: "fixed", machines: ["pc"] }, now: { machines: ["pc"], why: "起こしてから始めます" }, choices: [{ machine: "local", ok: false, reason: "この機械には入っていません" }, pc] },
-  { kind: "team", modes: both, label: "Nexarch のチーム", setting: { mode: "auto", machines: [] as string[], wake: true }, now: { machines: ["local"], why: "空き枠があり、すぐ始められます" }, choices: [here, pc, { ...no, reason: "チームを任せる許可がありません" }] },
+  { kind: "addon:media-forge", modes: ["fixed"], label: "Media Forge", setting: { mode: "fixed", machines: ["pc"] }, now: { machines: ["pc"], why: "起こしてから始めます" }, choices: [{ machine: "local", ok: false, reason: "この拡張機能は、この機械に入っていません" }, pc] },
+  { kind: "team", modes: both, label: "Nexarch のチーム", setting: { mode: "auto", machines: [] as string[], wake: true }, now: { machines: ["local"], why: "空き枠があり、すぐ始められます" }, choices: [here, pc, no] },
   { kind: "check", modes: both, label: "試験・確認のコマンド", setting: { ...auto }, now: { machines: ["local", "pc"], why: "並べた方が速く終わります" }, choices: [here, pc, no] },
   { kind: "run", modes: both, label: "頼まれたコマンド", setting: { ...auto }, now: { machines: ["local"], why: "空き枠があり、すぐ始められます" }, choices: [here, pc, no] },
 ];
@@ -41,7 +42,7 @@ const usages = {
 };
 
 async function fake(page: Page) {
-  const state = { machines, kinds: start(), puts: [] as { kind: string; body: Record<string, unknown> }[], refuse: "" };
+  const state = { machines: machines as (typeof machines[number])[], kinds: start() as (ReturnType<typeof start>[number] & { old_main?: string })[], dropped: 0, puts: [] as { kind: string; body: Record<string, unknown> }[], refuse: "" };
   await page.route("**/api/v1/placement", (r) => r.fulfill({ json: { machines: state.machines, kinds: state.kinds } }));
   await page.route("**/api/v1/placement/*", (r) => {
     const kind = decodeURIComponent(new URL(r.request().url()).pathname.split("/").pop()!);
@@ -53,6 +54,7 @@ async function fake(page: Page) {
     if (body.mode === "fixed") row.now = { machines: body.machines as string[], why: "この機械に決めています" };
     return r.fulfill({ json: { machines: state.machines, kinds: state.kinds } });
   });
+  await page.route("**/api/v1/inference-nodes/settings", (r) => { state.dropped += 1; state.kinds.forEach((k) => { k.old_main = ""; }); return r.fulfill({ json: { chat_main_node: "" } }); });
   await page.route("**/api/v1/models/usage-placement**", (r) => r.fulfill({ json: usages }));
   await page.route("**/api/v1/addon-borrow", (r) => r.fulfill({ json: { borrowed: [], machines: [
     { id: "pc", name: "推論 PC", status: "asleep", busy_reason: "", can_wake: true, hand: true, permission: "approved", code: "", expires_at: null, lender: {} },
@@ -86,20 +88,30 @@ for (const width of [1280, 320]) {
       await expect(team.getByText(reason)).toHaveCount(1);
       await expect(page.locator('[data-placement-machine="local"]')).toContainText("この機械");
       await expect(page.locator('[data-placement-machine="local"]')).not.toContainText("この機械（");
+      await expect(team.locator("[data-placement-refused]")).toHaveCount(0);
+
+      state.machines = [state.machines[0], machines[2]];                 // 許可の無い機械があれば、理由は繰り返さず、頼むボタンだけが出る
+      state.kinds[0].choices.push(no);
+      await page.reload();
+      await expect(team.locator("[data-placement-refused]")).toHaveText("「ゲーム PC」に任せるには:許可を頼む");
+      await expect(team.getByText(reason)).toHaveCount(1);
     });
 
     test("機械の様子と、今頼むとどこへ行くかが読め、選べない機械は理由つきで選べない", async ({ page }, info) => {
       await fake(page);
       await page.goto("/settings/placement");
       const pcRow = page.locator("[data-placement-machine='pc']"), gameRow = page.locator("[data-placement-machine='game']");
-      await expect(page.locator("[data-placement-machine='local']")).toContainText("空き枠 4 / 5");
+      await expect(page.locator("[data-placement-machine='local']")).toContainText("枠の空き 4 / 5");
       await expect(pcRow).toContainText("寝ている（使うときに起こします・約 25 秒）");
       await expect(pcRow).toContainText("任せられること: コマンドと試験・AI チーム・Media Forge");
-      await expect(gameRow).toContainText("AI の会話だけに使えます");
+      await expect(gameRow).toContainText("まだ許可をもらっていません");
+      await expect(gameRow.getByRole("button", { name: "許可を頼む" })).toBeVisible();
       const check = page.locator("[data-placement-kind='check']");
       await expect(check.locator("[data-placement-now]")).toHaveText("今頼むと この機械・推論 PC（並べた方が速く終わります）");
-      await expect(check.getByRole("button", { name: "ゲーム PC" })).toBeDisabled();
-      await expect(check.locator("[data-placement-refused]")).toHaveText("「ゲーム PC」は選べません: コマンドを動かす許可がありません");
+      await expect(check.getByRole("button", { name: "ゲーム PC", exact: true })).toBeDisabled();
+      await expect(check.locator("[data-placement-refused]")).toHaveText("「ゲーム PC」は選べません: まだ許可をもらっていません許可を頼む");
+      const here = page.locator("[data-placement-kind='addon:media-forge']");
+      await expect(here.locator("[data-placement-refused]")).toHaveText("「この機械」は選べません: この拡張機能は、この機械に入っていません");      // 許可の話ではないので、頼むボタンは無い
       await expect(page.locator("[data-placement-kind='addon:media-forge']").getByRole("button", { name: "自動" })).toHaveCount(0);   // Add-on は 1 台に決める
       await expect(page.getByText("x86_64")).toHaveCount(0);                                           // 細かい値はエキスパートだけ
       await tidy(page);
@@ -150,11 +162,48 @@ for (const width of [1280, 320]) {
       await tidy(page);
       await page.getByTestId("work-placement").screenshot({ path: info.outputPath("usage.png") });
 
-      await page.locator("[data-placement-machine='game']").getByRole("button", { name: "任せてよいか、許可を頼む" }).click();
-      const sheet = page.getByRole("dialog", { name: "ほかの機械の Add-on を使う" });
+      await page.locator("[data-placement-machine='game']").getByRole("button", { name: "許可を頼む" }).click();
+      const sheet = page.getByRole("dialog", { name: "ほかの機械を使う" });
+      await expect(sheet.getByTestId("borrow-machine")).toContainText("ゲーム PC");
+      await sheet.getByRole("button", { name: "閉じる" }).click();
+      await page.locator("[data-placement-kind='check']").getByRole("button", { name: "ゲーム PC: 許可を頼む" }).click();      // 「選べません」の横からも同じ面
       await expect(sheet.getByTestId("borrow-machine")).toContainText("ゲーム PC");
       await sheet.getByRole("button", { name: "閉じる" }).click();
       expect(state.puts).toEqual([]);
+    });
+
+    test("待っている・取り消された機械は、行に様子とボタンが出て、許可されるとひとりでに変わる", async ({ page }, info) => {
+      const state = await fake(page);
+      const game = (over: Partial<typeof machines[number]>) => { state.machines = [machines[0], machines[1], { ...machines[2], ...over }]; };
+      game({ permission: "revoked", reason: "許可が取り消されています", allows: { work: true, teams: true, addons: [] } });      // 前に任せていた値が残っていても
+      await page.goto("/settings/placement");
+      const row = page.locator("[data-placement-machine='game']");
+      await expect(row).toContainText("許可が取り消されています");
+      await expect(row.getByRole("button", { name: "もう一度頼む" })).toBeVisible();
+      await expect(page.locator("[data-placement-kind='team']").getByRole("button", { name: "ゲーム PC: もう一度頼む" })).toBeVisible();
+      await tidy(page);
+      await page.getByTestId("placement-machines").screenshot({ path: info.outputPath("revoked.png") });
+      game({ permission: "pending", reason: "許可を待っています" });
+      await page.reload();
+      await expect(row).toContainText("許可を待っています");
+      await expect(row.getByRole("button", { name: "番号を見る" })).toBeVisible();
+      game({ permission: "approved", reason: "", allows: { work: true, teams: false, addons: [] } });
+      await expect(row).toContainText("任せられること: コマンドと試験", { timeout: 10_000 });          // 待つ間は短い間で読み直す
+      await expect(row.getByRole("button", { name: "任せられることを見る・増やす" })).toBeVisible();
+      await tidy(page);
+    });
+
+    test("前の「チャットの主の機械」が残る人には、何に効くかが出て、その場で外せる", async ({ page }, info) => {
+      const state = await fake(page);
+      state.kinds[0].old_main = "pc";
+      await page.goto("/settings/placement");
+      const old = page.locator("[data-placement-kind='llm']").getByTestId("old-chat-main");
+      await expect(old).toContainText("前の設定「チャットの主の機械: 推論 PC」が残っています");
+      await tidy(page);
+      await page.locator("[data-placement-kind='llm']").screenshot({ path: info.outputPath("old-main.png") });
+      await old.getByRole("button", { name: "この指定を外す" }).click();
+      await expect(old).toHaveCount(0);
+      expect(state.dropped).toBe(1);
     });
   });
 }

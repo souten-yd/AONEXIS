@@ -1,6 +1,6 @@
 /** 作業（用途）ごとに「どの機械で動かすか」の部品（2026-12-21。設計: ~/ControlDeck-評価/計算の場所-設計-20261221.md）。
- *  モデルは、この PC でも別の機械（ゲーム PC・Mac mini など）でも使える。作業ごとに、どの機械で動かすか・だめなら次はどこか・どんな状況のときだけかを選ぶ。
- *  ふだんは 1 つの選択（自動・この PC だけ・機械を優先・機械だけ）。エキスパートで、候補の順番・条件・最後の手段を編集する。
+ *  モデルは、この機械 でも別の機械（ゲーム PC・Mac mini など）でも使える。作業ごとに、どの機械で動かすか・だめなら次はどこか・どんな状況のときだけかを選ぶ。
+ *  ふだんは 1 つの選択（自動・この機械 だけ・機械を優先・機械だけ）。エキスパートで、候補の順番・条件・最後の手段を編集する。
  *  判断はゲートウェイ 1 か所（呼び手は用途を名乗るだけ）。守る資料・鍵の会話は手元の機械だけ（外部の機械では断る）。
  *  変える場所は「仕事の配り方」の AI の行から開く一覧だけ（UsagePlacementList）。入り切りの行（UsageRows.tsx）には、今の値と行き先を出す（UsageMachine）。
  *  機械の状態は「AI を動かす場所 › 別の機械」。 */
@@ -23,7 +23,7 @@ interface Listing { usages: PlacementUsage[]; nodes: NodeChoice[]; ledger: Ledge
 const KEY = ["models", "usage-placement"];
 /** どの作業の指定も無いときの場所。「仕事の配り方」の AI の行がこれを変える。 */
 const DEFAULT_USAGE = "other";
-const LAST_LABEL: Record<string, string> = { auto: "今の動き（この PC を優先し、だめなら別の機械）", local: "この PC", wait: "待つ（あとで再試行・この PC へは回さない）", refuse: "断る（待たない）" };
+const LAST_LABEL: Record<string, string> = { auto: "今の動き（この機械 を優先し、だめなら別の機械）", local: "この機械", wait: "待つ（あとで再試行・この機械 へは回さない）", refuse: "断る（待たない）" };
 const label = (n: NodeChoice) => `${n.name}${n.kind === "mac" ? "（Mac）" : ""}`;
 const smallBtn = "min-h-11 min-w-11 rounded-xl border border-zinc-300 px-3 text-sm disabled:opacity-40 dark:border-zinc-700";
 
@@ -45,7 +45,7 @@ export function UsagePlacementList() {
       <FoldButton open={open} onToggle={() => setOpen((v) => !v)} label="作業ごとに変える" value={set.length > 0 ? `${set.length} 件を指定中` : "指定なし"} />
       {open && (
         <div className={foldBodyClass}>
-          <p className={settingsHintClass}>ここで決めた作業は、上の選び方より先に使います。「だけ」にした機械が使えないとき（ゲーム中・寝ている・モデルが無い）は、この PC へ回さず、理由を出して待ちます。</p>
+          <p className={settingsHintClass}>ここで決めた作業は、上の選び方より先に使います。「だけ」にした機械が使えないとき（ゲーム中・寝ている・モデルが無い）は、この機械 へ回さず、理由を出して待ちます。</p>
           <ul className="divide-y divide-zinc-200 dark:divide-zinc-800">
             {shown.map((u) => <li key={u.id} className="py-3 last:pb-0"><p className="text-sm">{u.label}</p>{expert && <p className={settingsHintClass}>{u.description}</p>}<PlacementControl usage={u} data={data} /></li>)}
           </ul>
@@ -59,7 +59,7 @@ export function UsagePlacementList() {
 export function UsageMachine({ usage: u, data }: { usage: PlacementUsage; data: Listing }) {
   const { mode, node, effective_from: from } = u.placement;
   const name = data.nodes.find((n) => n.id === node)?.name ?? "登録の消えた機械";
-  const text = mode === "auto" ? (from && from !== u.id ? "親に従う" : "自動") : mode === "local" ? "この PC だけ" : mode === "prefer" ? `${name} を優先` : mode === "only" ? `${name} だけ` : "順番と条件を指定";
+  const text = mode === "auto" ? (from && from !== u.id ? "親に従う" : "自動") : mode === "local" ? "この機械 だけ" : mode === "prefer" ? `${name} を優先` : mode === "only" ? `${name} だけ` : "順番と条件を指定";
   return (
     <Link to="/settings/placement" state={{ anchor: `[data-usage-row='${u.id}']` }} data-usage-machine={u.id} aria-label={`${u.label}を動かす機械: ${text}。変える`}
       className="-mx-1 flex min-h-11 max-w-full items-center gap-2 rounded-lg px-1 text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800/70">
@@ -95,9 +95,9 @@ function PlacementControl({ usage: u, data }: { usage: PlacementUsage; data: Lis
         <label htmlFor={`up-${u.id}`} className="min-w-0 flex-1 basis-24 text-xs text-zinc-500 dark:text-zinc-400">動かす機械</label>
         <select id={`up-${u.id}`} aria-label={`${u.label}の場所`} className={settingsSelectClass} value={value} disabled={save.isPending}
           onChange={(e) => change(e.target.value)}>
-          <option value="auto">{inherited ? "親に従う" : "自動（この PC を優先）"}</option>
-          <option value="local">この PC だけ</option>
-          {data.nodes.map((n) => <option key={`p${n.id}`} value={`prefer:${n.id}`}>{label(n)} を優先（だめならこの PC）</option>)}
+          <option value="auto">{inherited ? "親に従う" : "自動（この機械 を優先）"}</option>
+          <option value="local">この機械 だけ</option>
+          {data.nodes.map((n) => <option key={`p${n.id}`} value={`prefer:${n.id}`}>{label(n)} を優先（だめならこの機械）</option>)}
           {data.nodes.map((n) => <option key={`o${n.id}`} value={`only:${n.id}`}>{label(n)} だけ</option>)}
           {p.mode === "custom" && <option value="custom">細かい設定（下で編集）</option>}
         </select>
@@ -202,7 +202,7 @@ function MachineList({ data, expert }: { data: Listing; expert: boolean }) {
           <li key={m.id} className="rounded-xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-ledger-row={m.id}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="font-medium">{m.name}{m.kind === "mac" ? "（Mac）" : ""}</span>
-              <span className={settingsHintClass}>{STATUS_LABEL[m.status] ?? m.status}{m.game ? `・${m.busy_reason}` : ""}・枠 {m.slots_busy}/{m.slots_total}{m.id !== "local" && !m.fresh ? "・値が古い" : ""}</span>
+              <span className={settingsHintClass}>{STATUS_LABEL[m.status] ?? m.status}{m.game ? `・${m.busy_reason}` : ""}・枠の空き {Math.max(0, m.slots_total - m.slots_busy)} / {m.slots_total}{m.id !== "local" && !m.fresh ? "・値が古い" : ""}</span>
             </div>
             {expert && (
               <p className={`mt-1 ${settingsHintClass}`}>

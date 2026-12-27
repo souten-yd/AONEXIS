@@ -565,6 +565,8 @@ export interface TeamMachines {
   recommended: string;
   /** この機械の会話で OpenCode が動くか。動かなければ、依頼書の下書きは会話の LLM が作る。 */
   opencode: boolean;
+  /** 許可を頼んで、相手の返事を待っている機械がある。 */
+  waiting?: boolean;
 }
 export const TEAM_MACHINES_KEY = ["commander-team-machines"] as const;
 export async function fetchTeamMachines(): Promise<TeamMachines> {

@@ -340,6 +340,28 @@ for (const width of [320, 1280]) {
     await page.screenshot({ path: `test-results/team-remote-lost-${width}.png` });
   });
 
+  // 目的: 会話を開いたまま、相手の機械で許可されると、＋に AI チームの入口がひとりでに出ること。
+  // 評価: 許可を待つ間だけ読み直す（waiting が偽になった後は増えない）。読み込み直しも、設定の面を開くことも要らない。
+  // 対象: file:frontend/src/features/commander/TeamMachine.tsx, api:GET /api/v1/commander/team-machines。根拠: 2026-12-28 の評価（30 秒待っても出なかった）。
+  test(`相手が許可すると、＋に AI チームの入口が出る（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E 資格情報がありません");
+    await page.setViewportSize({ width, height: 900 });
+    await establishSession(page, context);
+    let asked = 0;
+    page.on("request", (req) => { if (/\/commander\/team-machines$/.test(req.url())) asked += 1; });
+    const opts: Parameters<typeof openAssistant>[1] = { machines: { ...MACHINES, machines: [], recommended: "", waiting: true }, teams: [], plain: true };
+    await openAssistant(page, opts);
+    const plus = page.getByRole("button", { name: "添付・機能・権限" });
+    await plus.click();
+    await expect(page.getByRole("menu", { name: "添付・機能・権限" })).toBeVisible();
+    await expect(page.locator('[data-plus-toggle="nexarch"]')).toHaveCount(0);
+    opts!.machines = { ...MACHINES, waiting: false };
+    await expect(page.locator('[data-plus-toggle="nexarch"]')).toBeVisible({ timeout: 8_000 });
+    const settled = asked;
+    await page.waitForTimeout(5_000);
+    expect(asked).toBe(settled);
+  });
+
   // 目的: OpenCode を動かせない機械でも、＋の Nexarch を入れて作業場所を選び、依頼書の下書きを頼めること。
   // 評価: 送る発言は mode が chat のまま code_team と作業場所が付く（行き先の判定は挟まない）。作業場所が無ければ送らずに案内する。
   // 対象: file:frontend/src/features/workflows/AssistantChat.tsx, api:GET /api/v1/commander/team-machines。根拠: 司令塔では OpenCode 用の箱を作れない（docs/remote-teams.md）。

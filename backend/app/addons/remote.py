@@ -39,6 +39,8 @@ RECONNECT_S = 180.0            # 通信が切れても、最後に通じてか�
 RETRY_S = 1.0                  # つなぎ直しの最初の間（だんだん延ばして 5 秒まで）
 HEALTH_TIMEOUT_S = 10.0        # 様子の確認で、ほかの Add-on の確認まで待たせない
 CATALOG_TTL_S = 10.0           # 様子の確認（Add-on ごとに 15 秒おき）を、機械ごとに 1 回の問い合わせへまとめる
+WAITING_S, LAPSED_S = 3.0, 30.0        # 許可を待っている間・番号の期限が過ぎた後に、相手へ聞き直す間
+WAITING_ASK_S = 4.0            # その 1 回にかけてよい長さ
 JSON_LIMIT = 8 * 1024 * 1024
 MAX_SCHEMAS = 256
 TRANSIENT_STATUS = frozenset({502, 503, 504})
@@ -48,6 +50,7 @@ _OPAQUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,199}")
 _LOCK = threading.RLock()
 _catalogs: dict[str, tuple[float, dict[str, dict[str, Any]]]] = {}
 _catalog_locks: dict[str, asyncio.Lock] = {}
+_waited: dict[str, float] = {}         # 許可を待っている機械へ、最後に聞いた時刻
 
 
 class RemoteError(Exception):
@@ -101,12 +104,22 @@ def _set_permission(node: dict, **values: Any) -> dict[str, Any]:
     return update(change)
 
 
+def note(node: dict, me: dict[str, Any]) -> dict[str, Any]:
+    """`/borrowers/me` の答えを記録へ写す（どの画面・どの仕事が聞いても、許可はここで有効になる）。答えは、いまの記録。"""
+    row, approved = permission(node), me.get("state") == "approved"
+    values: dict[str, Any] = {"state": "approved" if approved else "pending", **({"code": ""} if approved else {}),
+                              "allows": {key: approved and me[key] is True for key in ("teams", "work") if key in me}}
+    if isinstance(me.get("lender"), dict):
+        values["lender"] = {key: str(me["lender"].get(key) or "")[:80] for key in ("name", "version")}
+    return _set_permission(node, **values) if row and any(row.get(key) != value for key, value in values.items()) else row
+
+
 def _revoked(node: dict, sealed: str) -> None:
     """許可が取り消された（知らないと言われた）。秘密の値は捨てる。登録は残し、もう一度許可されれば続きから使える。"""
     def change(raw: dict[str, Any]) -> None:
         row = raw.get("machines", {}).get(node["id"], {})
         if row.get("secret") == sealed:              # 断られている間に頼み直した、新しい許可は消さない
-            row.update(state="revoked", secret="", code="")
+            row.update(state="revoked", secret="", code="", allows={}, denied=row.get("state") == "pending")
     logger.warning("Add-on を借りる許可がありません node=%s", node["id"])
     _catalogs.pop(node["id"], None)
     update(change)
@@ -253,7 +266,7 @@ class Link:
         code = str(data.get("code") or "")
         if code == self.refused and self._secret:
             await asyncio.to_thread(self.forget)
-            return self.not_allowed({"state": "revoked"})
+            return self.not_allowed({**await asyncio.to_thread(self.record), "state": "revoked"})
         if response.status_code in TRANSIENT_STATUS and not code:
             return RemoteError("lender_unreachable", f"{self.name} の AONEXIS が応答しません（{response.status_code}）", transient=True)
         if response.status_code == 404 and not code:
@@ -276,12 +289,32 @@ def busy_error(name: str, reason: str) -> RemoteError:
     return RemoteError("lender_busy", f"{name} は使用中です{f'（{said}）' if said else ''}。空いてからもう一度頼んでください", 409, data={"reason": reason})
 
 
-def not_allowed(node: dict, row: dict[str, Any]) -> RemoteError:
-    name = node["name"]
+def lapsed(row: dict[str, Any]) -> bool:
+    """待っている許可の、番号の期限が過ぎたか。"""
+    return row.get("state") == "pending" and float(row.get("expires_at") or 0) <= time.time()
+
+
+def standing(row: dict[str, Any]) -> str:
+    """画面へ返す許可の様子（none・pending・lapsed・approved・revoked）。"""
+    return "lapsed" if lapsed(row) else row.get("state") or "none"
+
+
+def lacking(row: dict[str, Any]) -> str:
+    """許可が無いことの短い言い方（「仕事の配り方」の行。頼むボタンが横にある）。許可されていれば空。"""
     if row.get("state") == "pending":
-        return RemoteError("lend_pending", f"{name} の許可を待っています（番号 {row.get('code', '')}）", 409)
+        return "番号の期限が切れました" if lapsed(row) else "許可を待っています"
     if row.get("state") == "revoked":
-        return RemoteError("lend_not_approved", f"{name} の許可が取り消されたか、時間切れです。設定の「仕事の配り方」から、もう一度頼んでください", 409)
+        return "許可を頼みましたが、断られたか、番号の期限が切れました" if row.get("denied") else "許可が取り消されています"
+    return "" if row.get("state") == "approved" else "まだ許可をもらっていません"
+
+
+def not_allowed(node: dict, row: dict[str, Any]) -> RemoteError:
+    """許可が無いので頼めない（設定の外にも出る文なので、行き先まで書く）。"""
+    name, state = node["name"], row.get("state")
+    if state == "pending":
+        return RemoteError("lend_pending", f"{name} の許可を待っています（番号 {row.get('code', '')}）", 409)
+    if state == "revoked":
+        return RemoteError("lend_not_approved", f"{name}: {lacking(row)}。設定の「仕事の配り方」から、もう一度頼んでください", 409)
     return RemoteError("lend_not_requested", f"{name} の許可がありません。設定の「仕事の配り方」から頼んでください", 409)
 
 
@@ -334,11 +367,8 @@ async def ready(link: Link, say: Callable[[str], None]) -> None:
 async def _confirm(link: Link, say: Callable[[str], None] | None = None) -> None:
     """通じて、許可されているか。say を渡したときは、通じるまで待ち直す。"""
     me = await (link.patiently("GET", "/borrowers/me", say=say) if say else link.call("GET", "/borrowers/me"))
-    row = await asyncio.to_thread(permission, link.node)
-    state = "approved" if me.get("state") == "approved" else "pending"
-    if row.get("state") != state:
-        row = await asyncio.to_thread(_set_permission, link.node, state=state, **({"code": ""} if state == "approved" else {}))
-    if state != "approved":
+    row = await asyncio.to_thread(note, link.node, me)
+    if me.get("state") != "approved":
         raise not_allowed(link.node, row)
 
 
@@ -360,7 +390,7 @@ async def request_permission(machine: str) -> dict[str, Any]:
     if row.get("state") in ("pending", "approved"):
         with contextlib.suppress(RemoteError):         # 断られた・時間切れなら、新しく頼む
             held = await check_permission(machine)
-            if held["permission"] == "approved" or float(row.get("expires_at") or 0) > time.time():
+            if held["permission"] == "approved" or not lapsed(row):
                 return held
     async with Link(node, asking=True) as link:
         body = await link.call("POST", "/borrowers", json={"name": own_name(), "instance_id": await asyncio.to_thread(_instance_id)})
@@ -371,7 +401,7 @@ async def request_permission(machine: str) -> dict[str, Any]:
     await asyncio.to_thread(
         _set_permission, node, borrower_id=opaque(body.get("borrower_id")), secret=await asyncio.to_thread(keystore.seal, secret),
         code=code, state="pending", expires_at=time.time() + (expires_in if isinstance(expires_in, (int, float)) else 600),
-        node_created_at=node.get("created_at"), lender={})
+        node_created_at=node.get("created_at"), lender={}, allows={}, denied=False)
     return await machine_view(node)
 
 
@@ -380,14 +410,31 @@ async def check_permission(machine: str) -> dict[str, Any]:
     node = await lender(machine)
     async with Link(node) as link:
         body = await link.call("GET", "/borrowers/me")
-    state = "approved" if body.get("state") == "approved" else "pending"
-    about = body.get("lender") if isinstance(body.get("lender"), dict) else {}
-    await asyncio.to_thread(_set_permission, node, state=state, **({"code": ""} if state == "approved" else {}),
-                            lender={key: str(about.get(key) or "")[:80] for key in ("name", "version")})
-    offered = await catalog(node, fresh=True) if state == "approved" else {}
+    await asyncio.to_thread(note, node, body)
+    offered = await catalog(node, fresh=True) if body.get("state") == "approved" else {}
     return {**await machine_view(node), "offered": [
         {"id": addon_id, "name": str(item.get("name") or addon_id)[:80], "version": str(item.get("version") or "")[:40],
          "state": str(item.get("state") or "")[:40]} for addon_id, item in sorted(offered.items())]}
+
+
+async def refresh_waiting() -> bool:
+    """許可を待っている機械へ、許可されたかを聞き直す。答えは、まだ待っているか（画面は、その間だけ短い間で読み直す）。
+
+    読む口（機械の一覧・チームの機械・仕事の配り方）が呼ぶ。待っていなければ何もせず、寝ている機械へは聞かない。"""
+    asked = await asyncio.to_thread(lambda: [
+        (node, row) for node in nodes.list_nodes() if not node.get("provider") and node.get("enabled", True)
+        and (row := permission(node)).get("state") == "pending" and nodes.view(node)["status"] in ("up", "unknown", "cooldown")])
+
+    async def ask(node: dict, row: dict[str, Any]) -> bool:
+        late, now = lapsed(row), time.monotonic()
+        if now - _waited.get(node["id"], -LAPSED_S) >= (LAPSED_S if late else WAITING_S):
+            _waited[node["id"]] = now
+            with contextlib.suppress(RemoteError, TimeoutError):
+                async with asyncio.timeout(WAITING_ASK_S), Link(node) as link:
+                    await _confirm(link)
+        return not late and (await asyncio.to_thread(permission, node)).get("state") == "pending"
+
+    return any(await asyncio.gather(*(ask(node, row) for node, row in asked)))
 
 
 # ---- 目録 ----
@@ -520,13 +567,14 @@ async def machine_view(node: dict) -> dict[str, Any]:
     row = await asyncio.to_thread(permission, node)
     view = nodes.view(node)
     return {"id": node["id"], "name": node["name"], "status": view["status"], "busy_reason": view["busy_reason"],
-            "can_wake": nodes.can_wake(view["power"]), "hand": nodes.is_hand(node), "permission": row.get("state", "none"),
+            "can_wake": nodes.can_wake(view["power"]), "hand": nodes.is_hand(node), "permission": standing(row),
             "code": row.get("code", ""), "expires_at": row.get("expires_at") if row.get("state") == "pending" else None,
-            "lender": row.get("lender") or {}}
+            "why": lacking(row), "allows": row.get("allows") or {}, "lender": row.get("lender") or {}}
 
 
 async def overview() -> dict[str, Any]:
     """借りられる機械と、いま借りている Add-on。"""
+    await refresh_waiting()
     machines = [await machine_view(node) for node in await asyncio.to_thread(nodes.list_nodes)
                 if not node.get("provider") and node.get("enabled", True)]
     borrowed, own = await asyncio.gather(asyncio.to_thread(registry.borrowed), asyncio.to_thread(registry.installed_ids))
@@ -557,3 +605,4 @@ def screen_refusal(addon_id: str) -> str:
 def reset_for_tests() -> None:
     _catalogs.clear()
     _catalog_locks.clear()
+    _waited.clear()

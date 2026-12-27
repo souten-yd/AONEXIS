@@ -69,6 +69,7 @@ class Lender:
         self.error: dict | None = None
         self.files: list[tuple[str, bytes]] = []        # 最初の書き出し先へ書く物（名前・中身）
         self.assets: dict[str, bytes] = {}
+        self.asset_name = "画像.png"
         self.lock = threading.RLock()
         outer = self
 
@@ -99,9 +100,10 @@ class Lender:
     def body(self, method: str, pattern: str) -> dict:
         return json.loads(self.calls(method, pattern)[-1]["body"])
 
-    def approve(self, *addons: str) -> None:
+    def approve(self, *addons: str, teams: bool | None = None, work: bool | None = None) -> None:
+        """teams・work を渡すと、チームとコマンドの許可も答える新しい版の貸す側になる。"""
         for row in self.borrowers.values():
-            row.update(state="approved", addons=list(addons))
+            row.update(state="approved", addons=list(addons), **{key: value for key, value in (("teams", teams), ("work", work)) if value is not None})
 
     # ---- 答える ----
     def handle(self, request: BaseHTTPRequestHandler) -> None:
@@ -166,7 +168,7 @@ class Lender:
             return 200, {"object": "list", "data": [{"id": "m"}]}
         if path == "/health":
             return 200, {"status": "ok", "busy": bool(self.busy), "reason": self.busy}
-        if not path.startswith(("/borrowers", "/addons", "/uploads", "/runs", "/assets")):
+        if not path.startswith(("/borrowers", "/addons", "/uploads", "/runs", "/assets", "/teams", "/work")):
             return 404, {"detail": "Not Found"}
         if request.headers.get("authorization") != f"Bearer {GATEWAY_KEY}":
             return 401, {"detail": "鍵が違います"}
@@ -179,9 +181,15 @@ class Lender:
         if me is None:
             return self._no(403, "lend_not_approved")
         if path == "/borrowers/me":
-            return 200, {"state": me["state"], "code": me["code"], "addons": me["addons"], "lender": {"name": "推論 PC", "version": "0.467.0"}}
+            return 200, {"state": me["state"], "code": me["code"], "addons": me["addons"], "lender": {"name": "推論 PC", "version": "0.467.0"},
+                         **{key: me[key] for key in ("teams", "work") if key in me}}
         if me["state"] != "approved":
             return self._no(403, "lend_pending")
+        if path == "/teams/choices":
+            return (200, {"allowed": True, "ready": True, "choices": []}) if me.get("teams") else self._no(403, "lend_not_allowed")
+        if path == "/work/machine":
+            return 200, {"os": "linux", "arch": "x86_64", "cores": 8, "load": 0.1, "memory_free_gb": 20, "memory_total_gb": 32,
+                         "slots": {"total": 8, "busy": 0}, "tools": {}, "ready": True}
         if path == "/addons":
             return 200, {"revision": 1, "addons": [
                 {"id": key, "name": value["name"], "version": value["version"], "state": "healthy", "manifest": value, "health": self.health,
@@ -207,7 +215,7 @@ class Lender:
             return 200, {"received": len(row["data"])}
         if path.startswith("/assets/"):
             data = self.assets.get(path.rsplit("/", 1)[1])
-            return ("画像.png", _sha(data), data) if data is not None else self._no(404, "asset_not_found")
+            return (self.asset_name, _sha(data), data) if data is not None else self._no(404, "asset_not_found")
         return self._run(method, path, query, content)
 
     def _run(self, method: str, path: str, query: dict, content: bytes) -> tuple:
@@ -467,6 +475,69 @@ def test_pending_and_revoked_permission_say_why(world):
     assert world.health()["status"] in ("healthy", "unavailable")                               # 2 回続いて正常と見なす
     world.health()
     assert world.tool(prompt="a")["output"]["ok"] is True
+
+
+def test_an_approval_takes_effect_without_the_sheet(world, monkeypatch, tmp_path):
+    """目的: 頼んだ面を閉じていても、相手が許可すればチームの入口と「仕事の配り方」に出ること。待っていない間・寝ている機械へは聞かないこと。
+    評価: 待っている間だけ waiting が立ち、続けて読んでも聞くのは 1 回。許可の後は両方に出て、許可を増やした時も 30 秒の覚えを待たない。
+      取り消しは理由に出て、頼み直して許可されると、すぐ使えるに戻る。
+    対象: remote.refresh_waiting・note・lacking、team_machines.overview、placement/machines._node、api:GET /api/v1/commander/team-machines。
+    根拠: 2026-12-28 の使い勝手の評価（面を閉じてから許可すると、入口が 30 秒待っても出ない。許可し直しても 22 秒「取り消された」のまま）。"""
+    from app.addons import remote
+    from app.commander import team_machines
+    from app.models_mgmt import node_wake, nodes
+    from app.placement import machines, store
+
+    for module in (machines, store, team_machines):
+        monkeypatch.setattr(module, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(machines, "own", lambda **_more: {"os": "mac", "cores": 8, "ready": True, "reason": ""})
+    machines.reset_for_tests()
+
+    def teams() -> tuple[bool, list[str]]:
+        body = world.client.get("/api/v1/commander/team-machines").json()
+        return body["waiting"], [row["id"] for row in body["machines"]]
+
+    def placed() -> dict:
+        return world.call(machines.listing)[1]
+
+    def asks() -> int:
+        return len(world.lender.calls("GET", "/borrowers/me"))
+
+    world.register(power=WAKE)
+    assert teams() == (False, []) and asks() == 0
+    assert (placed()["permission"], placed()["reason"]) == ("none", "まだ許可をもらっていません")
+    world.request()
+    assert teams() == (True, []) and placed()["reason"] == "許可を待っています" and asks() == 1
+    monkeypatch.setattr(remote, "WAITING_S", 0.0)
+    world.lender.approve(teams=True, work=False)
+    assert teams() == (False, ["pc"])
+    row = placed()
+    assert (row["permission"], row["reason"], row["allows"]) == ("approved", "", {"work": False, "teams": True, "addons": []})
+
+    world.lender.approve("media-forge", teams=False, work=True)       # 貸す側で、任せる事を変えた。面を開いて聞けば、配り方の覚えもすぐ替わる
+    assert world.client.get("/api/v1/addon-borrow/machines/pc").json()["allows"] == {"teams": False, "work": True}
+    assert placed()["allows"] == {"work": True, "teams": False, "addons": ["media-forge"]}
+
+    world.lender.borrowers.clear()
+    view = world.client.get("/api/v1/addon-borrow/machines/pc")
+    assert view.status_code == 409 and placed()["reason"] == "許可が取り消されています" and teams() == (False, [])
+    world.request()
+    world.lender.approve(teams=True, work=True)
+    assert teams() == (False, ["pc"]) and (placed()["reason"], placed()["allows"]["work"]) == ("", True)
+
+    world.lender.borrowers.clear()                                    # 頼んだ後に断られた・番号が切れた
+    world.client.get("/api/v1/addon-borrow/machines/pc")
+    world.request()
+    world.lender.borrowers.clear()
+    assert teams() == (False, []) and "断られたか、番号の期限が切れました" in placed()["reason"]
+    world.request()
+    while nodes.view(nodes.get("pc"))["status"] != "asleep":          # 続けて応答が無いと、寝ていると見なす
+        world.sleep()
+    before = len(world.lender.seen)
+    assert teams() == (False, []) and placed()["reason"] == "許可を待っています" and len(world.lender.seen) == before      # 寝ている機械へは聞かない
+    assert not node_wake.is_waking("pc")
+    remote.update(lambda raw: raw["machines"]["pc"].update(expires_at=time.time() - 1))
+    assert (placed()["permission"], placed()["reason"]) == ("lapsed", "番号の期限が切れました")
 
 
 def test_removed_machine_is_never_replaced_silently(world):
@@ -918,6 +989,25 @@ def test_assets_open_while_the_lender_sleeps(world, monkeypatch):
     assert world.lender.runs["r2"]["received"]["assets"] == ["asset_2"]
     world.place("")                                                # 借りるのをやめても、受け取った物は開ける
     assert fetch("asset_1") == picture
+
+
+def test_received_assets_have_names_people_can_read(world):
+    """目的: 相手がファイル名を付けていない物（id のまま）は、答えの中の題名、それも無ければ道具の題名と日時で届き、一覧には Add-on の名前が出ること。
+    評価: 受け取り箱の名前と addon_name。拡張子は中身の種類から付く。 対象: remote_run._names・_tool_title、inbox._file_name・view。
+    根拠: 2026-12-28 の使い勝手の評価（受け取った物が asset_…・media-forge のまま並ぶ）。"""
+    world.borrow()
+    world.lender.asset_name, world.lender.assets = "asset_1.png", {"asset_1": b"one"}
+    world.lender.output = {"results": [{"title": "夕焼けの海 v1.5", "image": {"id": "asset_1"}}]}
+    assert world.tool(prompt="a")["error"] is None
+    world.lender.asset_name, world.lender.assets, world.lender.output = "asset_2.png", {"asset_2": b"two"}, {"ok": True}
+    assert world.tool(prompt="b")["error"] is None
+    world.lender.asset_name, world.lender.assets = "港の朝.png", {"asset_3": b"three"}
+    assert world.tool(prompt="c")["error"] is None
+    items = world.client.get("/api/v1/addon-inbox").json()["items"]
+    names = [item["name"] for item in items]
+    assert names[0] == "港の朝.png" and names[2] == "夕焼けの海 v1.5.png", names
+    assert re.fullmatch(r"\S.* \d{4}-\d\d-\d\d \d\d時\d\d分\.png", names[1]) and "asset" not in names[1], names
+    assert {item["addon_name"] for item in items} == {"Media Forge"}
 
 
 def test_asset_failures_and_cancel_follow_the_inbox(world, monkeypatch, tmp_path):

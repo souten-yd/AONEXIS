@@ -1,14 +1,19 @@
 import { api } from "./client";
 import type { NodeStatus } from "./inferenceNodes";
 
-/** ほかの機械の Add-on を借りる口（docs/addon-lending.md）。秘密の値は返ってこない。 */
+/** ほかの機械を使う口（許可と、借りる Add-on。docs/addon-lending.md）。秘密の値は返ってこない。 */
 export interface BorrowMachine {
   id: string; name: string; status: NodeStatus; busy_reason: string; can_wake: boolean;
   /** 手元とみなす機械か。違えば、守る資料とファイルは渡せない。 */
   hand: boolean;
-  permission: "none" | "pending" | "approved" | "revoked";
+  /** lapsed は、待っているうちに番号の期限が過ぎた。 */
+  permission: "none" | "pending" | "lapsed" | "approved" | "revoked";
   /** 許可を待つ間だけの 6 桁。相手の画面の番号と見くらべる。 */
   code: string; expires_at: number | null;
+  /** 許可が無いときの短い理由（許可を待っています・取り消されています…）。 */
+  why?: string;
+  /** Add-on のほかに任されていること。相手の版が古ければ、その項目が無い。 */
+  allows?: { teams?: boolean; work?: boolean };
   lender: { name?: string; version?: string };
 }
 

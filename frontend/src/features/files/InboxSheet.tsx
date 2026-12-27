@@ -56,7 +56,7 @@ function Row({ item, keepDays, onMove, onRemove }: { item: InboxItem; keepDays: 
     <span className="min-w-0 flex-1">
       <span className="block truncate text-sm">{item.name}</span>
       <span className="num block text-xs text-zinc-500 dark:text-zinc-400">
-        {formatBytes(item.size)} · {item.addon_id} · {new Date(item.created_at * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+        {formatBytes(item.size)} · {item.addon_name || item.addon_id} · {new Date(item.created_at * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
       </span>
       <span className="block text-xs text-zinc-500 dark:text-zinc-400">
         {!item.available ? "外付けにあります（つなぐと開けます）" : item.where === "external" ? "外付け" : temp ? "内蔵" : `Project Lab: ${item.project_id}`}

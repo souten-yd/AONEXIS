@@ -402,7 +402,7 @@ ROUTES: tuple[Route, ...] = (
           "守る資料と、入力の中のファイル（grant）を送るのは手元の機械（nodes.is_hand）だけ。手元でない機械へは、本文も指紋と照らしてから送る。grant の持ち主・期限・Add-on の確かめは grants.load のまま。"
           "寝ていれば使うときだけ起こす（様子の確認では起こさない）。書き出した物は途中の名前 → SHA-256 → 上書きせずに頼んだフォルダへ、Add-on 自身の asset は受け取り箱〔addon-inbox〕へ。許可が無い・起きない・使用中は理由を出して失敗し、この機械の Add-on へ黙って切り替えない"),
     Route("ui-addon-borrow", "frontend", "backend", "api",
-          "ほかの機械の Add-on を使う設定（借りたいと頼む・6 桁の番号・許可の確認・動かす機械を選ぶ・この機械へ戻す）と、借り物の画面の代わりの案内（/api/v1/addon-borrow）", ("auth", "audit", "no_secrets"),
+          "ほかの機械を使う設定（許可を頼む・6 桁の番号・取り消されたら頼み直す・Add-on を動かす機械を選ぶ・この機械へ戻す）と、借り物の画面の代わりの案内（/api/v1/addon-borrow）", ("auth", "audit", "no_secrets"),
           _o("addons/borrow_api.py", "addons/remote.py"), "ui",
           "settings.manage だけ（案内の GET /addons/{id} はログインした人）。秘密の値は返さない。案内の住所は、AONEXIS をじかに登録したノードの住所からだけ作り、分からなければ出さない"),
     Route("work-run", "backend", "inference_nodes", "egress",

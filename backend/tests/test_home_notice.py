@@ -104,3 +104,27 @@ def test_dismiss_hides_and_cleans_after_resolution(admin_client):
     assert items[0]["key"] not in saved  # 解決した元の「閉じた」印は掃除される
     _resolve(first)
     assert admin_client.get(URL).json()["total"] == 0
+
+
+def test_requests_from_other_machines_need_an_answer(admin_client, tmp_path, monkeypatch):
+    """目的: ほかの機械からの「使いたい」「控えにしたい」は要対応に出て、許可の画面へ行け、答えると消えること。
+    評価: 待ちの行だけが、名前と行き先つきで出る。許可した後・10 分たった後は出ない。
+    対象: home_notice._collect、addons/lending・standby/peer の許可の表。
+    根拠: 2026-12-28 の使い勝手の評価（貸す側の Home でニュース欄にしか出ず、許可の画面へ行けない）。"""
+    from app.addons import lending
+    from app.security.permits import PENDING_SECONDS, Permits
+    from app.standby import peer
+
+    lend, standby = Permits(lambda: tmp_path / "borrowers.json"), Permits(lambda: tmp_path / "peers.json", "peers")
+    monkeypatch.setattr(lending, "_permits", lend)
+    monkeypatch.setattr(peer, "permits", standby)
+    first, _secret = lend.ask("司令塔", "one")
+    standby.ask("司令塔", "one")
+    items = admin_client.get(URL).json()["items"]
+    assert {(i["key"].split(":")[0], i["title"], i["to"], i["level"]) for i in items} == {
+        ("lend", "司令塔 が、この機械を使いたいと頼んでいます", "/settings/nodes", "attention"),
+        ("standby", "司令塔 が、この機械を控えにしたいと頼んでいます", "/settings/nodes", "attention")}
+    assert first["code"] not in str([i["title"] + i["message"] for i in items])          # 番号は、許可の画面で見くらべる
+    lend.save([{**row, "state": "approved"} for row in lend.rows()])
+    standby.save([{**row, "created_at": time.time() - PENDING_SECONDS - 1} for row in standby.rows()])
+    assert admin_client.get(URL).json() == {"items": [], "total": 0}

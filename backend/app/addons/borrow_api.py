@@ -1,4 +1,4 @@
-"""ほかの機械の Add-on を借りる口（拡張機能の設定「ほかの機械の Add-on を使う」）。中身は remote.py、約束は docs/addon-lending.md。"""
+"""ほかの機械の Add-on を借りる口（設定の「仕事の配り方」から開く「ほかの機械を使う」）。中身は remote.py、約束は docs/addon-lending.md。"""
 from __future__ import annotations
 
 import asyncio

@@ -90,6 +90,16 @@ export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<
   );
 }
 
+/** 眠らせる・電源を切るが、どこにあるか。使えない機械なら、その理由（1 行）。 */
+export function PowerLimit({ node }: { node: InferenceNode }) {
+  const r = node.remote;
+  const why = !r?.paired ? "眠らせる・電源を切るは、使えません。6 桁の番号でつないだ機械だけの操作です（「機械を追加」からつなぎ直すと使えます）。起こすのは、下の「起こし方」を選ぶと使えます。"
+    : r.can_manage === false ? `眠らせる・電源を切るは、使えません。${r.manage_reason || `${node.name} の主の司令塔ではありません`}。`
+    : !r.agent ? `眠らせる・電源を切るは、いまは使えません。${node.name} の代理（node-agent）が応答していません。`
+    : `いま眠らせる・再起動・電源を切るは、${node.name} の名前の横の「⋯」にあります。${(node.power.wake ?? "none") === "none" ? "使っていないときに自動で止めるには、先に「起こし方」を選んでください。" : ""}`;
+  return <p className={settingsHintClass} data-testid={`power-limit-${node.id}`}>{why}</p>;
+}
+
 const idleAction = (power: Partial<NodePower>) => power.idle_action ?? (power.can_suspend ? "suspend" : "none");
 
 /** 使っていないとき（そのまま・眠らせる・電源を切る）と、待つ時間。起こせて、代理で電源を操作できる機械だけ。 */

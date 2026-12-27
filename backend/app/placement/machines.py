@@ -47,7 +47,7 @@ async def here() -> dict[str, Any]:
     mine = await asyncio.to_thread(own, share=share)
     ready, reason = mine.pop("ready", True), str(mine.pop("reason", "") or "")
     return {**mine, "id": nodes.LOCAL_ID, "name": await asyncio.to_thread(nodes.self_name), "here": True, "awake": True, "wakeable": False, "wake_s": 0,
-            "hand": True, "share": share, "allows": {"work": True, "teams": True, "addons": sorted(addons)},
+            "hand": True, "permission": "approved", "share": share, "allows": {"work": True, "teams": True, "addons": sorted(addons)},
             "reason": "", "reasons": {} if ready else {"work": reason or "箱を作れません"}}
 
 
@@ -93,12 +93,18 @@ def _clean(body: dict[str, Any]) -> dict[str, Any]:
             "tools": {str(key)[:32]: str(value)[:64] for key, value in list(tools.items())[:64]} if isinstance(tools, dict) else {}}
 
 
+def theirs(node: dict, reason: object) -> str:
+    """相手の機械が言った理由。相手の言う「この機械」は相手の事なので、名前に替える。"""
+    return str(reason).replace("この機械", node["name"]).rstrip(" :：")[:300]
+
+
 async def _ask(node: dict) -> dict[str, Any]:
     """起きている機械に、許可と姿を聞く。通じなければ transient の RemoteError。"""
     async with Link(node) as link:
         me = await link.call("GET", "/borrowers/me")
+        row = await asyncio.to_thread(remote.note, node, me)
         if me.get("state") != "approved":
-            raise remote.not_allowed(node, await asyncio.to_thread(remote.permission, node))
+            raise RemoteError("lend_pending", remote.lacking(row), 409)
         allows = {"work": me.get("work") is True, "teams": me.get("teams") is True, "addons": [str(one)[:100] for one in me.get("addons") or []][:100]}
         reasons = {} if "work" in me else {"work": "AONEXIS が古いため、コマンドを任せられません。更新してください"}
         body: dict[str, Any] = {}
@@ -108,19 +114,18 @@ async def _ask(node: dict) -> dict[str, Any]:
             except RemoteError as exc:
                 if exc.transient:
                     raise
-                reasons["work"] = str(exc)
+                reasons["work"] = theirs(node, exc)
             else:
                 if body.get("ready") is not True:
-                    reasons["work"] = str(body.get("reason") or "箱を作れません")[:300]
+                    reasons["work"] = theirs(node, body.get("reason") or "箱を作れません")
     return {**(_clean(body) if body else {}), "allows": allows, "reasons": reasons}
 
 
 async def _look(node: dict) -> tuple[bool, str, dict[str, Any]]:
-    """(起きているか, 使えない理由, 聞けた値)。寝ている機械は起こさない。"""
-    permission = await asyncio.to_thread(remote.permission, node)
-    if not permission.get("secret"):
-        return True, str(remote.not_allowed(node, permission)), {}
+    """(起きているか, 使えない理由, 聞けた値)。寝ている機械は起こさない。許可が無いときの理由は、いつも許可の記録から出す（_node）。"""
     status = nodes.view(node)["status"]
+    if (await asyncio.to_thread(remote.permission, node)).get("state") != "approved":        # 待っている許可は、remote.refresh_waiting が聞く
+        return status not in ("asleep", "down"), "", {}
     if status == "busy":
         return True, str(remote.busy_error(node["name"], nodes.state(node["id"]).busy_reason)), {}
     if status not in ("up", "unknown", "cooldown"):
@@ -141,26 +146,30 @@ async def _look(node: dict) -> tuple[bool, str, dict[str, Any]]:
 async def _node(node: dict, fresh: bool) -> dict[str, Any]:
     async with _asking.setdefault(node["id"], asyncio.Lock()):
         at, held = _held.get(node["id"], (0.0, {}))
-        if fresh or not held or time.monotonic() - at > FRESH_S or held["created_at"] != node.get("created_at"):
+        permission = await asyncio.to_thread(remote.permission, node)
+        granted = (permission.get("state"), permission.get("allows"))                 # 許可が変わったら、覚えを使わずに聞き直す
+        if fresh or not held or time.monotonic() - at > FRESH_S or held["created_at"] != node.get("created_at") or held["granted"] != granted:
             awake, reason, values = await _look(node)
+            permission = await asyncio.to_thread(remote.permission, node)
             if values:
                 await asyncio.to_thread(_keep, node, {key: values[key] for key in _KEPT if key in values})
             held = {"created_at": node.get("created_at"), "awake": awake, "reason": reason, "live": {key: values.get(key) for key in _LIVE},
-                    "kept": await asyncio.to_thread(_seen, node)}
+                    "kept": await asyncio.to_thread(_seen, node), "granted": (permission.get("state"), permission.get("allows"))}
             _held[node["id"]] = (time.monotonic(), held)
-    kept, reason = held["kept"], held["reason"]
+    kept, reason = held["kept"], remote.lacking(permission) or held["reason"]
     if not reason and not kept.get("allows"):
         reason = "まだ様子を見たことがありません（起きている間に、この画面を 1 度開いてください）"
     return {"id": node["id"], "name": node["name"], "here": False, "os": kept.get("os") or node.get("kind") or "", "arch": kept.get("arch") or "",
             "awake": held["awake"], "wakeable": nodes.can_wake(nodes.normalize_power(None, node.get("power"))), "wake_s": kept.get("wake_s"),
             "cores": kept.get("cores"), "memory_total_gb": kept.get("memory_total_gb"), **held["live"], "tools": kept.get("tools") or {},
             "allows": kept.get("allows") or {"work": False, "teams": False, "addons": []}, "hand": nodes.is_hand(node),
-            "reason": reason, "reasons": kept.get("reasons") or {}}
+            "permission": remote.standing(permission), "reason": reason, "reasons": kept.get("reasons") or {}}
 
 
 async def listing(*, fresh: bool = False) -> list[dict[str, Any]]:
     """この機械（先頭）と、登録してある機械。fresh は、覚えを使わずに聞き直す。"""
     rows = [node for node in await asyncio.to_thread(nodes.list_nodes) if not node.get("provider") and node.get("enabled", True)]
+    await remote.refresh_waiting()
     return list(await asyncio.gather(here(), *(_node(node, fresh) for node in rows)))
 
 

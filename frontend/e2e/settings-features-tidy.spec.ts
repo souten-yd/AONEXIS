@@ -79,7 +79,7 @@ test("機能と拡張: 設定の検索で、移した項目と分類へ行ける
   const results = page.getByTestId("settings-search-results");
   await search.fill("サーバーモード");
   const server = results.locator("[data-search-hit]", { hasText: "サーバーモード（RAM を空ける）" });
-  await expect(server.locator("[data-search-where]")).toHaveText("この PC › 静かさと電力 › サーバーモードと画面");
+  await expect(server.locator("[data-search-where]")).toHaveText("この機械 › 静かさと電力 › サーバーモードと画面");
   await server.click();
   await expect(page).toHaveURL(/\/settings\/machine$/);
   await expect(page.locator("[data-server-mode]")).toBeVisible();

@@ -286,7 +286,7 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
                              "uploads": uploads, "exports": list(exports), "local_only": local_only})
             view = await run.follow()
             if view["state"] != "canceled":
-                await _collect(link, watch, view, addon_id=addon_id, owner_user_id=actor_user_id, local_only=local_only, exports=exports)
+                await _collect(link, watch, view, addon_id=addon_id, tool=(kind, contribution_id), owner_user_id=actor_user_id, local_only=local_only, exports=exports)
             return view
 
         def tick() -> None:
@@ -325,7 +325,34 @@ def _file_item(raw: dict[str, Any]) -> dict[str, Any]:
             "content_type": kind if _CONTENT_TYPE.fullmatch(kind) else "application/octet-stream"}
 
 
-async def _collect(link: Link, watch: _Watch, view: dict[str, Any], *, addon_id: str, owner_user_id: int | None,
+def _names(output: object, assets: list[str]) -> dict[str, str]:
+    """答えの中で、asset の id のいちばん近くに書いてある題名・ファイル名（無い物は入れない）。"""
+    found: dict[str, str] = {}
+    left: list[tuple[object, str]] = [(output, "")]
+    while left:
+        value, name = left.pop()
+        if isinstance(value, dict):
+            said = (value.get(key) for key in ("filename", "file_name", "title", "name", "label"))
+            name = next((one.strip() for one in said if isinstance(one, str) and one.strip() and one not in assets), name)
+            left += [(one, name) for one in value.values()]
+        elif isinstance(value, list):
+            left += [(one, name) for one in value]
+        elif isinstance(value, str) and name and value in assets:
+            found.setdefault(value, name[:200])
+    return found
+
+
+def _tool_title(addon_id: str, kind: str, contribution_id: str) -> str:
+    """使った道具の題名（画面の名前）。"""
+    try:
+        row = registry.status(addon_id)
+    except registry.AddonRegistryError:         # 動いている間に外された
+        return addon_id
+    label = next((item["label"] for item in (row.get("contributions") or {}).get(kind) or [] if item["id"] == contribution_id), "")
+    return str((label.get("ja") or label.get("en")) if isinstance(label, dict) else label) or str(row.get("name") or addon_id)
+
+
+async def _collect(link: Link, watch: _Watch, view: dict[str, Any], *, addon_id: str, tool: tuple[str, str], owner_user_id: int | None,
                    local_only: bool, exports: dict[str, dict[str, Any]]) -> None:
     """できた物を受け取る。受け取れなかった物は、理由を Job に残して控えておく。"""
     files = [item for item in view.get("files") or [] if isinstance(item, dict)]
@@ -337,6 +364,9 @@ async def _collect(link: Link, watch: _Watch, view: dict[str, Any], *, addon_id:
     entry = {"machine": link.node["id"], "node_created_at": link.node.get("created_at"), "addon": addon_id, "run": view["run_id"],
              "job_id": watch.job_id or None, "owner": owner_user_id, "local_only": local_only, "assets": assets, "at": time.time(),
              "files": [{**item, "destination": exports.get(str(item.get("export")))} for item in files]}
+    if assets:                                 # 相手がファイル名を付けていない物の名前（答えの中の題名。無ければ、道具の題名と日時）
+        plain = f"{await asyncio.to_thread(_tool_title, addon_id, *tool)} {time.strftime('%Y-%m-%d %H時%M分')}"
+        entry["names"] = {**dict.fromkeys(assets, plain), **_names(view.get("output"), assets)}
     left = await _receive(link, entry, watch)
     if left is not None:
         await asyncio.to_thread(_remember, left)
@@ -438,7 +468,7 @@ async def _receive_asset(link: Link, entry: dict[str, Any], asset_id: str) -> di
     """Add-on 自身の asset を受け取り箱へ写す。"""
     path = f"/assets/{entry['addon']}/{opaque(asset_id)}"
     return await inbox.receive(addon_id=entry["addon"], asset_id=asset_id, owner_user_id=entry["owner"], job_id=entry["job_id"] or "",
-                               local_only=entry["local_only"], fetch=lambda offset: link.fetch(path, offset))
+                               local_only=entry["local_only"], called=(entry.get("names") or {}).get(asset_id, ""), fetch=lambda offset: link.fetch(path, offset))
 
 
 # ---- 受け取れなかった物 ----

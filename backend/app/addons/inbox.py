@@ -63,6 +63,7 @@ DEFAULTS: dict[str, Any] = {"place": "auto", "project_id": "", "external": "", "
 _ID = re.compile(r"[0-9a-f]{24}-[0-9a-f]{8}")
 _IMAGES = {"image/png", "image/jpeg", "image/webp", "image/gif", "image/avif", "image/bmp"}
 _BUSY_STATUS = {408, 425, 429}
+_SUFFIXES = {"audio/wav": ".wav", "audio/flac": ".flac", "audio/ogg": ".ogg"}        # Python の表に無い・別の形になる物
 
 
 class InboxError(RuntimeError):
@@ -275,8 +276,9 @@ def find(addon_id: str, asset_id: str) -> dict[str, Any] | None:
 _receiving: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
 
-async def receive(*, addon_id: str, asset_id: str, owner_user_id: int | None, job_id: str, local_only: bool, fetch: Fetch) -> dict[str, Any]:
+async def receive(*, addon_id: str, asset_id: str, owner_user_id: int | None, job_id: str, local_only: bool, fetch: Fetch, called: str = "") -> dict[str, Any]:
     """asset を受け取り、{"path","name","size","sha256","content_type"} を返す。もう受け取っていれば fetch を呼ばない。
+    called は、相手がファイル名を付けていない（id のまま）ときに付ける名前（拡張子は中身の種類から付ける）。
 
     fetch が httpx の例外を上げる・5xx を返すときは、間をあけて続きから取り直す。それ以外の例外はそのまま上へ通す。
     受け取れなければ InboxError。途中まで届いた物は 1 日残し、次に頼まれたら続きから取る。"""
@@ -290,7 +292,7 @@ async def receive(*, addon_id: str, asset_id: str, owner_user_id: int | None, jo
             record = await _download({
                 "id": f"{key}-{uuid.uuid4().hex[:8]}", "addon_id": addon_id, "asset_id": asset_id, "owner_user_id": owner_user_id, "job_id": job_id,
                 "local_only": local_only, "keep": False, "state": "receiving", "created_at": time.time(), "place": "temp", "project_id": "",
-                "name": "", "size": None, "sha256": "", "content_type": "", "mtime_ns": 0}, key, fetch)
+                "name": "", "called": called, "size": None, "sha256": "", "content_type": "", "mtime_ns": 0}, key, fetch)
             record = await save._disk(_settle, record, job.project_id if job else None)  # noqa: SLF001
             try:
                 await asyncio.to_thread(sweep)
@@ -426,7 +428,7 @@ async def _fill(part: _Part, fetch: Fetch) -> None:
             await _io(part, part.room, head["size"])
             kind = head["content_type"].partition(";")[0].strip().lower()
             kind = kind if re.fullmatch(r"[\w.+-]+/[\w.+-]+", kind) else "application/octet-stream"
-            record.update(head, content_type=kind, name=_file_name(head["name"], record["asset_id"], kind))
+            record.update(head, content_type=kind, name=_file_name(head["name"], record["asset_id"], kind, record.get("called") or ""))
             await asyncio.to_thread(_save, record)
             await _io(part, part.create)
         held, cut = bytearray(), None
@@ -495,13 +497,22 @@ async def _download(first: dict[str, Any], key: str, fetch: Fetch) -> dict[str, 
 
 
 # ------------------------------------------------------------ 名前と置き先
-def _file_name(raw: str, asset_id: str, kind: str) -> str:
-    """相手の言う名前を、フォルダを含まない・長すぎない・拡張子のあるファイル名に直す。"""
+def _nameless(name: str, asset_id: str) -> bool:
+    """人が付けた名前でない（空・asset の id のまま・番号だけ）。"""
+    stem, own = (re.sub(r"[\s:_.-]", "", text.lower()) for text in (Path(name).stem, asset_id))
+    return not name or stem == own or re.fullmatch(r"(?:asset|file|output)?[0-9a-f]{16,}", stem) is not None
+
+
+def _file_name(raw: str, asset_id: str, kind: str, called: str = "") -> str:
+    """相手の言う名前（id のままなら called）を、フォルダを含まない・長すぎない・拡張子のあるファイル名に直す。"""
     from app.knowledge.upload import safe_name
 
-    name = safe_name(raw) or safe_name(asset_id.replace(":", "-")) or "asset"
+    name, suffix = safe_name(raw), _SUFFIXES.get(kind) or mimetypes.guess_extension(kind) or ""
+    if _nameless(name, asset_id) and (better := safe_name(called.replace("/", "／"))):
+        name = better if mimetypes.guess_type(better)[0] == kind else better + (suffix or Path(name).suffix)      # 題名の中の点は、拡張子とは限らない
+    name = name or safe_name(asset_id.replace(":", "-")) or "asset"
     if kind != "application/octet-stream" and not re.search("[A-Za-z]", Path(name).suffix):       # 「第1.5話」の .5 は拡張子でない
-        name += mimetypes.guess_extension(kind) or ""
+        name += suffix
     suffix = Path(name).suffix
     return name[: len(name) - len(suffix)].encode()[:180].decode(errors="ignore") + suffix      # 1 つの名前は 255 バイトまで（日本語は 1 字 3 バイト）
 
@@ -603,16 +614,20 @@ def file_of(record: dict[str, Any]) -> Path:
     return _path(record)
 
 
-def view(record: dict[str, Any], *, available: bool = True) -> dict[str, Any]:
-    """画面へ返す 1 件（機械の中の場所は出さない）。"""
+def view(record: dict[str, Any], *, available: bool = True, addons: dict[str, str] | None = None) -> dict[str, Any]:
+    """画面へ返す 1 件（機械の中の場所は出さない）。addons は拡張機能の id → 画面の名前。"""
     return {**{name: record[name] for name in ("id", "addon_id", "name", "size", "content_type", "created_at", "keep", "local_only", "project_id", "owner_user_id")},
+            "addon_name": (addons or {}).get(record["addon_id"]) or record["addon_id"],
             "where": "project" if record["place"] == "project" else "external" if record["drive"] else "internal",
             "viewable": viewable(record["content_type"]), "available": available}
 
 
 def listing(owner: int | None) -> dict[str, Any]:
     """受け取った物（新しい順）。無くなった物は出さない（記録は掃除が片付ける）。外付けが見えない間の物は、available を偽にして出す。"""
-    rows = [view(record, available=state == "ok") for record in _records()
+    from app.addons import registry
+
+    addons = {manifest.id: manifest.name for manifest, _warnings in registry.manifests()}
+    rows = [view(record, available=state == "ok", addons=addons) for record in _records()
             if record["state"] == "ready" and (owner is None or record["owner_user_id"] == owner) and (state := _state(record)) in ("ok", "away")]
     chosen = settings()
     return {"items": rows[:LIST_MAX], "count": len(rows), "temp_bytes": sum(row["size"] for row in rows if row["where"] != "project"),

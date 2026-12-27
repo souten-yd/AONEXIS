@@ -54,7 +54,7 @@ function AiRows({ manage }: { manage: boolean }) {
     <Row to="/settings/aitasks" testId="so-usages" label="AI を使う作業" tone={off.length ? "warn" : undefined}
       value={off.length ? `${off.length} 個を切にしています（${off.slice(0, 3).map((u) => u.label).join("・")}${off.length > 3 ? " ほか" : ""}）` : `${tasks.usages.length} 個とも入`} />
     {tasksOff.length > 0 && <Row to="/settings/aitasks" label="止めている自動の作業" tone="warn" value={tasksOff.slice(0, 3).map((t) => t.label).join("・") + (tasksOff.length > 3 ? " ほか" : "")} />}
-    {local && <Row to="/settings/models" label="この PC の枠" value={<span className="num">{local.slots_busy} / {local.slots_total} を使用中</span>} />}
+    {local && <Row to="/settings/models" label="この機械の枠の空き" value={<span className="num">{Math.max(0, local.slots_total - local.slots_busy)} / {local.slots_total}</span>} />}
     {noesis?.main && <Row to="/settings/aitasks" testId="so-noesis" label="メインの Noesis" tone={noesis.ai?.paused ? "warn" : undefined}
       value={`${MACHINE[noesis.main.platform] ?? "Noesis"}・${noesis.ai ? (noesis.ai.paused ? "AI は切" : ROUTES.find((r) => r.id === noesis.ai!.route)?.title ?? "") : "AI の設定は読めません"}`} />}
   </>;

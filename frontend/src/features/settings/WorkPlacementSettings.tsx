@@ -1,17 +1,20 @@
 /** 設定 › AI を動かす場所 ›「仕事の配り方」（2026-12-28。docs/distributed-work.md の 1 節）。
  *  上に機械（今の様子と、任せられること）、下に仕事の種類ごとの「どこで動かすか」。選んだらその場で保存する。
- *  AI のモデルの作業ごとの割り当て（UsagePlacementSettings）と、ほかの機械の Add-on を借りる画面（BorrowedAddons）は、ここから開く詳しい設定。
+ *  AI のモデルの作業ごとの割り当て（UsagePlacementSettings）と、ほかの機械に許可を頼む・Add-on を選ぶ面（BorrowedAddons）は、ここから開く詳しい設定。
  *  同じ値を変える部品を、ほかの画面には置かない（値と、ここへの行き先だけを出す）。 */
 import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { machineLabel, useWorkPlacement, useSavePlacement, type PlacementKind, type PlacementMachine, type PlacementSetting, type Spread } from "../../api/placement";
+import { setChatMain } from "../../api/inferenceNodes";
+import { machineLabel, placementKey, useWorkPlacement, useSavePlacement, type PlacementKind, type PlacementMachine, type PlacementSetting, type Spread } from "../../api/placement";
 import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useAuth } from "../../stores";
-import { BorrowSheet } from "../addons/BorrowedAddons";
+import { ASK, BorrowSheet } from "../addons/BorrowedAddons";
 import { UsagePlacementList } from "./UsagePlacementSettings";
 import { ChoiceButtons, FoldButton, RelatedLinks, SettingsCard, SwitchRow, foldBodyClass, settingsHintClass } from "./primitives";
 
 const quiet = "min-h-11 rounded-xl bg-zinc-100 px-4 text-sm font-medium hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800 dark:hover:bg-zinc-700";
+const ask = "inline-flex min-h-11 items-center rounded-lg px-1 text-left text-xs font-semibold text-accent-700 underline disabled:opacity-40 dark:text-accent-300";
 const HINTS: Record<string, string> = {
   llm: "文章を作る AI のモデル。作業ごとにも決められます",
   team: "AI チーム（Nexarch）に任せた開発を、丸ごと動かす機械",
@@ -31,6 +34,9 @@ const LLM_SPREAD_HINTS: Partial<Record<Spread, string>> = {
   one: "この機械だけで動かし、埋まっていれば順番を待ちます。",
 };
 const isAddon = (kind: string) => kind.startsWith("addon:");
+/** 相手が、この種類の仕事を許しているか（AI は、機械の登録だけで使えるので許可が要らない）。allows は、取り消された後も前の値が残ることがある。 */
+const permitted = (m: PlacementMachine, kind: string) => m.here || kind === "llm" || ((m.permission ?? "approved") === "approved"
+  && (isAddon(kind) ? m.allows.addons.includes(kind.slice("addon:".length)) : kind === "team" ? m.allows.teams : m.allows.work));
 
 export function WorkPlacementSettings() {
   const { data, isError, refetch } = useWorkPlacement();
@@ -56,7 +62,7 @@ export function WorkPlacementSettings() {
         description="「自動」は、早く始められる機械をその都度選びます。機械を決めたときは、使えなくてもほかの機械へは回さず、理由を出して止まります。">
         <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
           {kinds.map((k, i) => (
-            <KindRow key={k.kind} kind={k} machines={machines} canEdit={canEdit}
+            <KindRow key={k.kind} kind={k} machines={machines} canEdit={canEdit} onAsk={canEdit ? setBorrowing : undefined}
               onBorrow={canEdit && i === lastAddon ? () => setBorrowing("") : undefined} />
           ))}
           {lastAddon < 0 && (
@@ -84,13 +90,14 @@ function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; k
   const state = m.awake ? "起きている" : m.wakeable ? `寝ている（使うときに起こします${m.wake_s ? `・約 ${Math.round(m.wake_s)} 秒` : ""}）` : "つながりません";
   const free = m.slots ? Math.max(0, m.slots.total - m.slots.busy) : null;
   const facts = m.awake ? [
-    free !== null && <>空き枠 <b className="font-semibold">{free}</b> / {m.slots!.total}</>,
+    free !== null && <>枠の空き <b className="font-semibold">{free}</b> / {m.slots!.total}</>,
     m.load !== null && <>CPU の混み具合 {m.load.toFixed(1)}{m.cores ? ` / ${m.cores}` : ""}</>,
     m.memory_free_gb !== null && <>メモリの空き {gb(m.memory_free_gb)}{m.memory_total_gb ? ` / ${gb(m.memory_total_gb)}` : ""} GB</>,
   ].filter(Boolean) : [];
   const may = [m.allows.work && "コマンドと試験", m.allows.teams && "AI チーム",
     ...m.allows.addons.map((id) => kinds.find((k) => k.kind === `addon:${id}`)?.label ?? id)].filter(Boolean);
-  const troubles = [...new Set([m.reason, m.allows.work && m.reasons?.work, m.allows.teams && m.reasons?.teams].filter(Boolean))];
+  const permission = m.here ? "approved" : m.permission ?? (may.length ? "approved" : "none");
+  const troubles = permission === "approved" ? [...new Set([m.reason, m.allows.work && m.reasons?.work, m.allows.teams && m.reasons?.teams].filter(Boolean))] : [];
   const tools = Object.entries(m.tools).map(([name, version]) => `${name} ${version}`).join("・");
   return (
     <li className="py-3 first:pt-0 last:pb-0" data-placement-machine={m.id}>
@@ -102,16 +109,32 @@ function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; k
         <span className={settingsHintClass}>{state}</span>
       </div>
       {facts.length > 0 && <p className="num mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-zinc-600 dark:text-zinc-300">{facts.map((fact, i) => <span key={i}>{fact}</span>)}</p>}
-      {!m.here && <p className={`mt-1 ${settingsHintClass}`}>{may.length === 0 ? "任せられることは、まだありません"
-        : <>任せられること: {may.join("・")}{!(m.allows.work && m.allows.teams) && `（増やすときは、${m.name} の「設定 › 別の機械」で選びます）`}</>}</p>}
+      {!m.here && (permission === "approved"
+        ? <p className={`mt-1 ${settingsHintClass}`}>{may.length ? `任せられること: ${may.join("・")}` : "任せられることは、まだありません"}</p>
+        : <p className={`mt-1 text-xs ${["revoked", "lapsed"].includes(permission) ? "text-amber-800 dark:text-amber-300" : "text-zinc-500 dark:text-zinc-400"}`} data-placement-permission={permission}>{m.reason}</p>)}
       {troubles.map((reason) => <p key={String(reason)} className="mt-1 text-xs text-amber-800 dark:text-amber-300">{reason}</p>)}
-      {!m.here && may.length === 0 && onAsk && <button type="button" className={`${quiet} mt-2`} onClick={onAsk}>任せてよいか、許可を頼む</button>}
+      {!m.here && onAsk && (permission === "approved"
+        ? <button type="button" className={ask} onClick={onAsk}>{ASK.approved}</button>
+        : <button type="button" className={`${quiet} mt-2`} onClick={onAsk}>{ASK[permission]}</button>)}
       {expert && <p className={`mt-1 break-words ${settingsHintClass}`}>{[m.os === "mac" ? "macOS" : m.os === "linux" ? "Linux" : "", m.arch, m.cores ? `${m.cores} コア` : "", tools, m.hand ? "" : "手元とみなさない"].filter(Boolean).join("・")}</p>}
     </li>
   );
 }
 
-function KindRow({ kind: k, machines, canEdit, onBorrow }: { kind: PlacementKind; machines: PlacementMachine[]; canEdit: boolean; onBorrow?: () => void }) {
+/** 前の設定「チャットの主の機械」。値が残っている人にだけ、いま何に効くかと、外す所を出す（動きは、外すまで前のまま）。 */
+function OldMain({ name, canEdit }: { name: string; canEdit: boolean }) {
+  const client = useQueryClient();
+  const drop = useMutation({ mutationFn: () => setChatMain(""), onSettled: () => client.invalidateQueries({ queryKey: placementKey }) });
+  return (
+    <div className="mt-2 rounded-xl bg-zinc-50 p-3 text-xs leading-relaxed text-zinc-600 dark:bg-zinc-950 dark:text-zinc-300" data-testid="old-chat-main">
+      <p>前の設定「チャットの主の機械: {name}」が残っています。今は、同じ名前のモデルを何台かが持っているときに、どれを先に使うかにだけ効きます。会話をいつも同じ機械で動かすなら、上で機械を選んでください。</p>
+      {canEdit && <button type="button" className={ask} disabled={drop.isPending} onClick={() => drop.mutate()}>この指定を外す</button>}
+      {drop.isError && <p role="alert" className="text-red-700 dark:text-red-300">外せませんでした。{drop.error instanceof Error && drop.error.message}</p>}
+    </div>
+  );
+}
+
+function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: PlacementKind; machines: PlacementMachine[]; canEdit: boolean; onAsk?: (machine: string) => void; onBorrow?: () => void }) {
   const save = useSavePlacement(k.kind);
   const [open, setOpen] = useState(false);
   const expert = useExpert();
@@ -119,7 +142,11 @@ function KindRow({ kind: k, machines, canEdit, onBorrow }: { kind: PlacementKind
   const name = (id: string) => { const m = machines.find((x) => x.id === id); return m ? machineName(m) : "登録の消えた機械"; };
   const put = (patch: Partial<PlacementSetting>) => save.mutate({ ...set, ...patch });
   const chosen = set.mode === "fixed" ? set.machines[0] ?? "" : "auto";
-  const refused = k.now.machines.length || k.setting.mode === "fixed" ? k.choices.filter((c) => !c.ok) : [];      // 1 台も使えない自動では、「今頼むと」の行が全部の理由を言う
+  const told = !k.now.machines.length && k.setting.mode !== "fixed";      // 1 台も使えない自動では、「今頼むと」の行が全部の理由を言う（ここは、許可を頼むボタンだけ）
+  const refused = k.choices.filter((c) => !c.ok).map((c) => {
+    const m = machines.find((x) => x.id === c.machine);
+    return { ...c, fix: onAsk && m && !permitted(m, k.kind) ? ASK[m.permission && m.permission !== "approved" ? m.permission : "approved"] : "" };
+  }).filter((c) => !told || c.fix);
   const options: [string, string, string?][] = [...(k.modes.includes("auto") ? [["auto", "自動"] as [string, string]] : []), ...k.choices.map((c): [string, string, string?] => [c.machine, name(c.machine), c.ok ? undefined : c.reason])];
   const lost = chosen !== "auto" && !k.choices.some((c) => c.machine === chosen);
   const others = set.mode === "fixed" ? k.choices.filter((c) => c.ok && c.machine !== chosen) : [];
@@ -141,8 +168,12 @@ function KindRow({ kind: k, machines, canEdit, onBorrow }: { kind: PlacementKind
           : <span className="text-amber-800 dark:text-amber-300">動かせません{k.now.why && `: ${k.now.why}`}</span>}
       </p>
       {lost && <p className="mt-1 text-xs text-amber-800 dark:text-amber-300">選んでいた機械の登録がありません。選び直してください。</p>}
-      {refused.length > 0 && <ul className={`mt-1 ${settingsHintClass}`} data-placement-refused>{refused.map((c) => <li key={c.machine}>「{name(c.machine)}」は選べません: {c.reason}</li>)}</ul>}
+      {refused.length > 0 && <ul className={`mt-1 ${settingsHintClass}`} data-placement-refused>{refused.map((c) => (
+        <li key={c.machine} className="flex flex-wrap items-center gap-x-1"><span className="min-w-0">{told ? `「${name(c.machine)}」に任せるには:` : `「${name(c.machine)}」は選べません: ${c.reason}`}</span>
+          {c.fix && <button type="button" className={ask} onClick={() => onAsk!(c.machine)} aria-label={`${name(c.machine)}: ${c.fix}`}>{c.fix}</button>}</li>
+      ))}</ul>}
       {save.isError && <p role="alert" className="mt-2 rounded-xl bg-red-50 p-3 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">保存できませんでした。前の設定のままです。{save.error instanceof Error && save.error.message}</p>}
+      {k.old_main && <OldMain name={name(k.old_main)} canEdit={canEdit} />}
       {k.kind === "llm" && <UsagePlacementList />}
       {more && (
         <div className="mt-1">

@@ -12,6 +12,8 @@ export interface PlacementMachine {
   /** その機械が、この機械に許していること（相手の画面で選ぶ）。 */
   allows: { work: boolean; teams: boolean; addons: string[] };
   hand: boolean;
+  /** 相手の許可。lapsed は、待っているうちに番号の期限が過ぎた。 */
+  permission?: "none" | "pending" | "lapsed" | "approved" | "revoked";
   /** 今は使えない理由。空なら使える。reasons は種類（work・teams）ごと。 */
   reason: string; reasons?: Record<string, string>;
 }
@@ -26,13 +28,16 @@ export interface PlacementKind {
   spreads?: Spread[];
   now: { machines: string[]; why: string };
   choices: { machine: string; ok: boolean; reason: string }[];
+  /** AI だけ: 前の設定「チャットの主の機械」の値（残っている人にだけ入る）。 */
+  old_main?: string;
 }
 export interface Placement { machines: PlacementMachine[]; kinds: PlacementKind[] }
 
 export const placementKey = ["placement"] as const;
 
 export function useWorkPlacement() {
-  return useQuery({ queryKey: placementKey, queryFn: () => api<Placement>("/placement"), refetchInterval: 15_000 });
+  return useQuery({ queryKey: placementKey, queryFn: () => api<Placement>("/placement"),
+    refetchInterval: (q) => (q.state.data?.machines.some((m) => m.permission === "pending") ? 4_000 : 15_000) });      // 許可を待つ間だけ、短い間で
 }
 
 /** 1 つの種類の配り方を変える。Add-on と AI の割り当ても、サーバーが元の設定へ渡す。 */

@@ -1,4 +1,4 @@
-/** 設定 › AI を動かす場所 › この PC。モデルの棚（Models の画面）への入口と、どのモデルにも共通の動かし方。
+/** 設定 › AI を動かす場所 › この機械。モデルの棚（Models の画面）への入口と、どのモデルにも共通の動かし方。
  *  共通の動かし方は Models の「LLM 共通設定」のシートと同じ部品（features/models/LlmCommonSettings）。 */
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
@@ -16,7 +16,7 @@ export default function ThisPcModels() {
   const startup = env?.startup_models?.find((m) => m.runtime === env.policy.selected_runtime);
   const local = nodes?.local;
   return <>
-    <SettingsCard title="この PC のモデル" testId="models-guide"
+    <SettingsCard title="この機械 のモデル" testId="models-guide"
       description={`${env?.gpu ? `GPU: ${env.gpu}。` : ""}モデルの登録・ロード・個別の設定（コンテキストの長さ・思考の深さ）は Models の画面で行います。`}>
       <SettingRows>
         <GuideRow label="会話と画像を読むモデル" hint="LLM / VLM。チャット・調査・開発・ニュースの要約が使います"
@@ -24,7 +24,7 @@ export default function ThisPcModels() {
           attention={selected && !selected.available ? "使えません" : undefined} where="Models" to="/models" />
         <GuideRow label="検索に使うモデル" hint="埋め込み（資料を探す）と並べ替え（reranker）" where="Models › Embed / Reranker" to="/models?tab=embed" />
         <GuideRow label="声のモデル" hint="読み上げ（TTS）と聞き取り（ASR）・マイクの入力フィルター" where="Models › TTS / ASR" to="/models?tab=speech" />
-        {local && <GuideRow label="いまの状態" hint="同時に受けられる数と、いま使っている数" value={`${local.slots_busy} / ${local.slots_total} 枠を使用中`} where="Models" to="/models" />}
+        {local && <GuideRow label="いまの状態" hint="いま、あと何件を同時に受けられるか" value={`枠の空き ${Math.max(0, local.slots_total - local.slots_busy)} / ${local.slots_total}`} where="Models" to="/models" />}
       </SettingRows>
     </SettingsCard>
     {can("workflows.edit") && (

@@ -14,7 +14,7 @@ import stat
 
 import pytest
 
-from app.placement import choose, store
+from app.placement import choose, machines, store
 from app.placement.choose import SEND, Task
 from app.placement.store import Setting
 from app.work.units import Needs
@@ -85,6 +85,14 @@ def test_the_answer_follows_the_setting_and_the_expected_time(kind, machines, co
     found = choose.choose(machines, [Task(f"a{n}") for n in range(count)], setting, past=past)
     assert (found.machines, found.spread) == answer, kind
     assert found.why
+
+
+def test_this_machine_says_not_installed_instead_of_not_lent():
+    """この機械に入っていない拡張機能は、「貸していません」でなく「入っていません」と言う（2026-12-28 の使い勝手の評価）。"""
+    found = choose.choose([LOCAL, PC], [Task()], AUTO, kind="addon:sonic-forge")
+    assert found.refused == {"local": "この拡張機能は、この機械に入っていません", "pc": "この拡張機能を貸していません"}
+    # 相手が言った「この機械」は相手の事なので、名前に替えて出す
+    assert machines.theirs({"name": "推論 PC"}, "この機械では箱を起こせません: ") == "推論 PCでは箱を起こせません"
 
 
 def test_a_chosen_machine_is_never_swapped_silently():
@@ -219,10 +227,34 @@ def test_changing_the_setting_needs_the_right_and_is_recorded(admin_client, rows
     assert put(admin_client, "check", mode="auto").status_code == 401 and admin_client.get("/api/v1/placement").status_code == 401
 
 
-def test_llm_is_only_a_window_to_the_usage_placement(admin_client, rows):
-    """LLM の設定は、用途の割り当て（そのほか）がそのまま正本。並べ替えても、選んであるモデルは残る。"""
-    from app.models_mgmt import usage_placement
+def test_llm_says_where_it_really_runs(admin_client, rows, monkeypatch):
+    """この機械にモデルが 1 つも無ければ「今頼むと この機械」と言わず、モデルのある機械か、使えない理由を出す。前の設定「チャットの主の機械」は、値がある人にだけ見せる。"""
+    from app.models_mgmt import local_llm, nodes
 
+    monkeypatch.setattr(local_llm, "llm_instances", lambda **_more: [])
+    monkeypatch.setattr(nodes, "on_this_machine", lambda _node: False)          # 試験のノードは 127.0.0.1 に居る
+    monkeypatch.setattr(nodes, "hand_models", lambda **_more: [])
+    rows.pop()
+    shown = kinds(admin_client)["llm"]
+    assert shown["now"]["machines"] == [] and "使える AI のモデルがありません" in shown["now"]["why"] and "old_main" not in shown
+    assert shown["choices"][0] == {"machine": "local", "ok": False, "reason": "AI のモデルが入っていません"}
+
+    node = nodes.get("pc")
+    rows.append(machine("pc"))
+    monkeypatch.setattr(nodes, "hand_models", lambda **_more: ["model-a"])
+    monkeypatch.setattr(nodes, "view", lambda one: {"id": one["id"], "status": "up", "models": ["model-a"], "power": {"auto_wake": False}})
+    nodes.set_chat_main(node["id"])
+    shown = kinds(admin_client)["llm"]
+    assert shown["now"]["machines"] == ["pc"] and "モデルのある機械" in shown["now"]["why"] and shown["old_main"] == "pc"
+    monkeypatch.setattr(local_llm, "llm_instances", lambda **_more: [{"alias": "own"}])
+    assert kinds(admin_client)["llm"]["now"]["machines"] == ["local"]
+
+
+def test_llm_is_only_a_window_to_the_usage_placement(admin_client, rows, monkeypatch):
+    """LLM の設定は、用途の割り当て（そのほか）がそのまま正本。並べ替えても、選んであるモデルは残る。"""
+    from app.models_mgmt import local_llm, usage_placement
+
+    monkeypatch.setattr(local_llm, "llm_instances", lambda **_more: [{"alias": "own"}])
     usage_placement.set_chain("other", [{"node": "pc", "model": "", "when": []}], "auto")
     assert kinds(admin_client)["llm"]["setting"] == {"mode": "fixed", "machines": ["pc", "local"]}
     assert put(admin_client, "llm", mode="fixed", machines=["pc"]).status_code == 200
