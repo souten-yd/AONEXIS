@@ -24,7 +24,7 @@ from tests.test_addon_lending import ADMIN, BASE, audits, lender, refused  # noq
 
 INFO, PAIR, WINDOW = "/api/v1/link/info", "/api/v1/link/pair", "/api/v1/link/window"
 TAILNET, LAN, LOOPBACK = "100.64.0.9", "192.168.1.20", "127.0.0.1"
-EVERYTHING = {"addons": ["fake-addon", "other-addon"], "teams": True, "work": True, "power": True}
+EVERYTHING = {"addons": ["fake-addon", "other-addon"], "teams": True, "work": True, "desk": True, "power": True}
 
 
 def send(method: str, path: str, *, peer: str = TAILNET, base: str = "http://100.64.0.5:8765", headers: dict | None = None, **kw) -> httpx.Response:
@@ -91,7 +91,7 @@ def test_the_number_shown_here_connects_the_other_machine_once(desk):
     refused(pair(code), 409, "window_closed")                                             # 番号は 1 回きり
 
     body = me(given, "PUT").json()
-    assert (body["state"], sorted(body["addons"]), body["teams"], body["work"], body["power"]) == ("approved", ["fake-addon", "other-addon"], True, True, True)
+    assert (body["state"], sorted(body["addons"]), body["teams"], body["work"], body["desk"], body["power"]) == ("approved", ["fake-addon", "other-addon"], True, True, True, True)
     assert desk.window()["state"] == "linked"
     assert me(given, "PUT").status_code == 200                                             # 答えが途中で消えて、送り直されてもよい
     assert [row["id"] for row in me(given, path="/addons").json()["addons"]] == ["fake-addon", "other-addon"]
@@ -107,7 +107,7 @@ def test_the_number_shown_here_connects_the_other_machine_once(desk):
 def test_only_the_chosen_things_are_lent(desk):
     given = pair(desk.open_window(addons=["fake-addon"], work=True)).json()
     body = me(given, "PUT").json()
-    assert (body["addons"], body["teams"], body["work"], body["power"]) == (["fake-addon"], False, True, False)
+    assert (body["addons"], body["teams"], body["work"], body["desk"], body["power"]) == (["fake-addon"], False, True, False, False)
     refused(desk.client.post(WINDOW, json={"addons": ["nobody"]}, headers=CSRF_HEADERS), 422, "addon_not_found")
 
 

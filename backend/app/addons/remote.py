@@ -263,6 +263,23 @@ class Link:
         except egress.EgressRejected as exc:
             raise httpx.ConnectError(str(exc)) from exc
 
+    @contextlib.asynccontextmanager
+    async def through(self, method: str, path: str, *, mark: str, headers: dict[str, str], content: bytes | None, timeout: httpx.Timeout) -> AsyncIterator[httpx.Response]:
+        """相手の画面の API の答えを、溜めずに読む（docs/one-desk.md）。mark の見出しがある答えは、断りの番号でもそのまま渡す。無ければ、手前で断られた。"""
+        assert self._client is not None
+        request = self._client.build_request(method, self._base + path, headers={**self._headers, "Accept-Encoding": "identity", **headers}, content=content, timeout=timeout)
+        try:
+            response = await self._client.send(request, stream=True)
+        except (httpx.HTTPError, egress.EgressRejected) as exc:
+            raise self._lost(exc) from exc
+        try:
+            if mark not in response.headers:
+                await response.aread()
+                raise await self._refused(response)
+            yield response
+        finally:
+            await response.aclose()
+
     async def check(self, response: httpx.Response) -> None:
         """fetch の応答が中身でなければ、理由を上げる（一時的な失敗は httpx の失敗のまま）。"""
         if response.status_code not in (200, 206):

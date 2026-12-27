@@ -72,7 +72,7 @@ class Lender:
         self.base = f"http://{self.host}/api/v1/llm/v1"
 
     def usual(self, method: str, path: str):
-        me = {"state": "approved", "code": "", "addons": ["media-forge"], "teams": True, "work": True, "power": True, "lender": {"name": "pc", "version": "0.468.0"}}
+        me = {"state": "approved", "code": "", "addons": ["media-forge"], "teams": True, "work": True, "desk": True, "power": True, "lender": {"name": "pc", "version": "0.468.0"}}
         return {("GET", "/link/info"): (200, {"schema": "aonexis-link/1", "name": "推論 PC", "os": "linux", "version": "0.468.0", "open": True}),
                 ("POST", "/link/pair"): (200, self.given), ("PUT", "/llm/v1/lend/borrowers/me"): (200, me), ("GET", "/llm/v1/lend/borrowers/me"): (200, me),
                 ("DELETE", "/llm/v1/lend/borrowers/me"): (204, None), ("GET", "/llm/v1/models"): (200, {"object": "list", "data": [{"id": "big-model"}]}),
@@ -123,7 +123,7 @@ def test_one_number_does_everything(pc):
     [node] = nodes.list_nodes()
     assert nodes.api_key_of(node) == KEY
     row = remote.permission(node)
-    assert (row["state"], row["allows"]) == ("approved", {"teams": True, "work": True, "power": True}) and remote.keystore.unseal(row["secret"]) == SECRET
+    assert (row["state"], row["allows"]) == ("approved", {"teams": True, "work": True, "desk": True, "power": True}) and remote.keystore.unseal(row["secret"]) == SECRET
 
     [(_, _, sent, headers)] = [one for one in pc.seen if one[1] == "/link/pair"]
     assert sent == {"code": CODE, "name": sent["name"], "instance_id": remote._instance_id()} and sent["name"]

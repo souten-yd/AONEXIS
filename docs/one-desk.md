@@ -22,22 +22,29 @@
 ## 相手の口（`/api/v1/llm/v1/lend/desk/…`。代理の下でも通る形）
 | 口 | 中身 |
 |---|---|
-| `ANY /lend/desk/api/{道}` | 相手自身の `/api/v1/{道}` を、同じプロセスの中で呼ぶ。答えは流したまま返す（溜めない）。Range・ETag・206 も通す |
-| `POST /lend/desk/sockets` `{path, query}` | 相手自身の WebSocket を開く。答えは終わらない NDJSON。1 行目 `{"socket": id}`、続きは `{"t": 文字}`・`{"b": base64}`・`{"close": code, "reason": …}`。20 秒ごとに `{}`（生きている印） |
+| `ANY /lend/desk/api`＋見出し `X-Control-Deck-Desk-Path: {道}`（URL 符号化） | 相手自身の `/api/v1/{道}` を、同じプロセスの中で呼ぶ。query は URL のまま。答えは流したまま返す（溜めない）。Range・ETag・206 も通す |
+| `POST /lend/desk/sockets` `{path, query, protocols}` | 相手自身の WebSocket を開く。答えは終わらない NDJSON。1 行目 `{"socket": id, "protocol"?}`、続きは `{"t": 文字}`・`{"b": base64}`・`{"close": code, "reason": …}`。20 秒ごとに `{}`（生きている印） |
 | `POST /lend/desk/sockets/{id}` `{"frames": [{"t"}\|{"b"}\|{"close"}]}` | 手元から相手へ。順に渡す |
+- 道を URL に入れないのは、代理が `/v1/lend/` の下を、英数字の 5 区切りまでしか通さないため（日本語・空白・`%` の入る道や、深い道が 404 になる）。
+- どの頼みにも、手元の版を見出し `X-Control-Deck-Version` で付ける。違えば 409 `desk_version`。
+- 中の API が答えた物には、見出し `X-Control-Deck-Desk: 1` が付く（404 や 500 でも）。無い答えは、この口か手前の代理の断り。
+- 通す道は `addons/desk.py` の `ROUTES` の表が全部。画面が新しい道を使うときは、ここに 1 行足す。
 - 中へ呼ぶときの「だれか」は、ASGI の scope の `aonexis.acting`（利用者の id・借り手）で渡す。外からの要求では作れない。`get_current_user` と WebSocket の認証だけがこれを読む。
 - 代理の決まり: 本文は 8 MiB まで・`Content-Length` が要る・WebSocket は通らない。だから WebSocket は上の形にする。
 
 ## 手元の口
 | 口 | 中身 |
 |---|---|
-| `ANY /api/v1/at/{機械}/{道}` | 相手へ渡す。失敗は `{"detail": {"code", "message"}}` |
-| `WS /api/v1/at/{機械}/{道}` | 相手の sockets を開き、つなぐ |
+| `ANY /api/v1/at/{機械}/{道}` | 相手へ渡す。失敗は `{"detail": {"code", "message"}}`（下）。相手の API 自身の断りは、番号も中身もそのまま |
+| `WS /api/v1/at/{機械}/{道}` | 相手の sockets を開き、つなぐ。相手が閉じた番号はそのまま。つなげない・続けられないときは、受けてから 4503 で閉じ、reason に下の code を入れる。使っている間に許可が切れると 4403 `lend_not_allowed` |
 | `GET /api/v1/at` | 使える機械 `[{id, name, state: "ready"\|"asleep"\|"not_allowed"\|"old_version"\|"unreachable", can_wake, message}]`。相手が寝ているかを調べるために起こさない |
 | `POST /api/v1/at/transfers` `{from: {machine, path}, to: {machine, path}}` | 機械の間の写し（下）。202 で Job |
+- 失敗の code: `machine_asleep` 409・`desk_version` 409・`desk_not_allowed` 403・`desk_not_offered` 404・`desk_protected` 403（鍵つきの会話・守る資料）・`machine_unreachable` 503・`machine_missing` 404・`machine_redirect` 502・`body_too_large` 413（1 回 8 MiB まで）・`preview_expired` 404。
+- 途中で切れた答えは、切れたまま届く（長さの分からない書き出しなどが、途中までで「終わった」ことにならない）。
+- 下見の枠（sandbox）は Cookie を送れない。成果物の下見 `/api/v1/at/{機械}/project-lab/preview/{鍵}/…` と、動いている Web アプリの下見 `/project-view/r|w/…/{鍵}/…`（相手の答えの `previewUrl`・`preview_url` のまま、手元の同じ道で開く）は、手元がその機械から管理者へ渡した鍵だけを通す。鍵は手元のメモリに持つので、手元を起動し直したら、画面が実行の様子を読み直した時にまた開ける。
 - 寝ている機械は 409 `machine_asleep`（`can_wake`）。勝手に起こさない。画面が「起こして開く」を出し、押したら今ある起こす口を使う。
 - 版が違う機械は 409 `desk_version`。画面と API の形が合わないことがあるため。両方が自動で更新されるまで待つ文にする。
-- 相手の答えを信じない: `Set-Cookie` を落とす。見出しは許した物だけ通す。HTML・SVG・XML・分からない種類には、`Content-Security-Policy` に `sandbox` が無ければ足す。`X-Content-Type-Options: nosniff` を必ず付ける。別の宛先への転送は通さない（`/api/v1/` で始まる物は `/api/v1/at/<機械>/` に書き直す）。
+- 相手の答えを信じない: `Set-Cookie` を落とす。見出しは許した物だけ通す。HTML・SVG・XML・分からない種類は、必ず `sandbox` に入れる（`allow-same-origin` は残さない）。`X-Content-Type-Options: nosniff` を必ず付ける。別の宛先への転送は通さない（`/api/v1/` で始まる物は `/api/v1/at/<機械>/` に書き直す）。
 - 使っている間（流れが開いている・10 分以内に使った）は、相手を自動で眠らせない。
 
 ## 画面

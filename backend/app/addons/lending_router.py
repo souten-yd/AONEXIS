@@ -201,7 +201,7 @@ Manager = Annotated[User, Depends(require_permission("settings.manage"))]
 
 
 class _Lent(Strict):
-    """貸す物の全部（変えるときも、残す物を含めて送る）。lending.PERMITS はどれも、書かなければ切。"""
+    """貸す物の全部（変えるときも、残す物を含めて送る）。lending.PERMITS はどれも、この機械を動かせる許可なので、書かなければ切。"""
     addons: list[str] = Field(default_factory=list, max_length=100)
 
 

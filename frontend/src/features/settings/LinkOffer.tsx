@@ -5,7 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type LentThings, lendingKey } from "../../api/addonLending";
 import { type LinkWindow, closeLinkWindow, fetchLinkWindow, linkKey, openLinkWindow } from "../../api/link";
 import { useToasts } from "../../stores";
-import { LendChoice, NOTHING, lentNames, nothing, useLending } from "./AddonLendingSettings";
+import { LendChoice, NOTHING, PERMITS, lentNames, nothing, useLending } from "./AddonLendingSettings";
 import { AttentionMark, ChoiceButtons, SettingsCard, settingsHintClass } from "./primitives";
 
 const btn = "min-h-11 whitespace-nowrap rounded-xl px-4 text-sm font-medium disabled:opacity-40";
@@ -37,7 +37,7 @@ export function LinkOffer() {
   useEffect(() => { if (linked) void qc.invalidateQueries({ queryKey: lendingKey }); }, [linked, qc]);
   if (!view || !lending) return null;
 
-  const all: LentThings = { addons: lending.addons.map((addon) => addon.id), teams: true, work: true, power: true };
+  const all: LentThings = { addons: lending.addons.map((addon) => addon.id), teams: true, work: true, desk: true, power: true };
   const things = mode === "all" ? all : some;
   return (
     <SettingsCard title="ほかの AONEXIS につながせる" testId="link-offer"
@@ -67,6 +67,7 @@ export function LinkOffer() {
           <ChoiceButtons ariaLabel="使わせる物" value={mode} onChange={setMode} options={[["all", "自分の機械に全部使わせる"], ["some", "選んで使わせる"]]} />
           {mode === "some" && <LendChoice addons={lending.addons} chosen={some} onChange={setSome} />}
           <p className={`break-words ${settingsHintClass}`} data-testid="link-things">使わせる物: {["モデル", ...(nothing(things) ? [] : [lentNames(things, lending.addons)])].join("・")}</p>
+          {mode === "all" && <p className={`break-words ${settingsHintClass}`} data-testid="link-strong">{PERMITS.find(([key]) => key === "desk")![3]}。</p>}
           <button type="button" className={main} disabled={act.isPending} onClick={() => act.mutate(() => openLinkWindow(things))}>{act.isPending ? "番号を出しています…" : "つなぐ"}</button>
         </div>
       )}

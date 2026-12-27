@@ -21,9 +21,10 @@ type Addons = AddonLending["addons"];
 export const PERMITS = [
   ["teams", "Nexarch のチーム", "Nexarch のチームも任せられるようにする", "この機械の Claude・Codex のログインと計算の力を使い、頼まれた仕事のためにコマンドを動かします"],
   ["work", "コマンドの実行", "コマンドの実行も任せられるようにする", "この機械の計算の力で、頼まれたコマンドを箱の中で動かします"],
+  ["desk", "ファイル・プロジェクト・会話", "この機械のファイル・プロジェクト・会話を、そのまま使わせる", "強い許可です。相手は、許した置き場のファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます。設定と、鍵をかけた会話は見えません"],
   ["power", "電源", "電源も任せられるようにする", "使っていないときに、相手がこの機械を眠らせる・電源を切ることができます。だれかが使っている間は止めません"],
 ] as const;
-export const NOTHING: LentThings = { addons: [], teams: false, work: false, power: false };
+export const NOTHING: LentThings = { addons: [], teams: false, work: false, desk: false, power: false };
 export const nothing = (things: LentThings) => things.addons.length === 0 && !PERMITS.some(([key]) => things[key]);
 export const lentNames = (things: LentThings, addons: Addons) =>
   [...things.addons.map((id) => addons.find((addon) => addon.id === id)?.name ?? id), ...PERMITS.filter(([key]) => things[key]).map(([, name]) => name)].join("・");
@@ -125,7 +126,7 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
           {!row.owner_ok && <p className="mt-1 text-xs text-amber-700 dark:text-amber-300">許可した管理者が無効になったため、貸し出しは止まっています。取り消して、相手の機械から頼み直してください。</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" className={plain} aria-expanded={editing !== null} onClick={() => setEditing(editing ? null : { addons: row.addons, teams: row.teams, work: row.work, power: row.power })}>{editing ? "閉じる" : "貸す物を変える"}</button>
+          <button type="button" className={plain} aria-expanded={editing !== null} onClick={() => setEditing(editing ? null : { addons: row.addons, teams: row.teams, work: row.work, desk: row.desk, power: row.power })}>{editing ? "閉じる" : "貸す物を変える"}</button>
           <button type="button" className={plain} onClick={() => setRemoving(true)}>取り消す</button>
         </div>
       </div>

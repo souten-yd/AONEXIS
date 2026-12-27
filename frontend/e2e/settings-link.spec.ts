@@ -21,7 +21,8 @@ for (const width of WIDTHS) {
     const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
 
     await page.goto("/settings/nodes");
-    await expect(card.getByTestId("link-things")).toHaveText(/^使わせる物: モデル・.*Nexarch のチーム・コマンドの実行・.*電源$/);   // 既定は、自分の機械に全部
+    await expect(card.getByTestId("link-things")).toHaveText(/^使わせる物: モデル・.*Nexarch のチーム・コマンドの実行・ファイル・プロジェクト・会話・電源$/);   // 既定は、自分の機械に全部
+    await expect(card.getByTestId("link-strong")).toContainText("ファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます");   // 強い許可は、押す前に中身を見せる
     expect(await info()).toMatchObject({ schema: "aonexis-link/1", open: false });
     expect(Object.keys(await info()).sort()).toEqual(["name", "open", "os", "schema", "version"]);
     await shot("start"); await fits();
@@ -57,7 +58,7 @@ for (const width of WIDTHS) {
     await expect(page.getByText(given.secret)).toHaveCount(0);
 
     const row = page.getByTestId("addon-lending").getByTestId("addon-borrower").filter({ hasText: `司令塔${width}` });   // 今ある「ほかの機械へ貸す」に並ぶ
-    await expect(row.getByText(/^貸している物: .*コマンドの実行・.*電源$/)).toBeVisible();
+    await expect(row.getByText(/^貸している物: .*コマンドの実行・ファイル・プロジェクト・会話・電源$/)).toBeVisible();
     await row.getByRole("button", { name: "貸す物を変える" }).click();
     await expect(row.getByRole("checkbox", { name: "電源も任せられるようにする" })).toBeChecked();
     await row.getByRole("button", { name: "取り消す" }).click();

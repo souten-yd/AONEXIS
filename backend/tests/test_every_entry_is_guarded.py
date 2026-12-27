@@ -40,6 +40,7 @@ OTHER_KEYS = {
     f"{API}/addons/agent-mcp/": "司令塔・担い手の鍵",
     f"{API}/commander/leader-mcp/": "司令塔の鍵",
     f"{API}/project-lab/preview/": "道に入る短い鍵",
+    f"{API}/at/{{machine}}/project-lab/preview/": "道に入る短い鍵（ほかの機械の下見。この機械が渡した物だけ）",
     "/project-view/": "道に入る短い鍵（または Cookie）",
     "/addon-frame/": "Add-on の枠の短い鍵",
 }

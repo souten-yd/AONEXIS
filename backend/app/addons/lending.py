@@ -62,7 +62,7 @@ _runs_root: Path | None = None
 _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job の一覧から先に消えても、答えを受け取り終えるまで持つ
 _upload_locks: dict[str, threading.Lock] = {}
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
-PERMITS = ("teams", "work", "power")                      # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
+PERMITS = ("teams", "work", "desk", "power")              # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
 LINK_KEY = ".link"                                        # 6 桁でつないだ相手だけに渡すゲートウェイの鍵の終わり（共通の鍵は「.」を含まないので、取り違えない）
 TRIAL_SECONDS = 120                                       # つなぐ相手が登録を終えるまでの、仮の許可の長さ
 _revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
@@ -99,6 +99,7 @@ class Session:
     addons: frozenset[str]
     teams: bool                                           # Nexarch のチームも任せてよいか（docs/remote-teams.md）
     work: bool                                            # コマンドも箱の中で動かしてよいか（docs/distributed-work.md）
+    desk: bool                                            # この機械のファイル・プロジェクト・会話をそのまま使わせてよいか（docs/one-desk.md）
     power: bool                                           # この機械を眠らせる・電源を切ってよいか（docs/connect-machines.md）
     owner_user_id: int
     permissions: set[str]
@@ -348,7 +349,7 @@ async def revoke(borrower_id: str) -> dict[str, Any]:
 
 
 def on_revoke(callback: Callable[[str], Awaitable[None]], permit: str = "teams") -> None:
-    """チームやコマンドを任せる許可（PERMITS の 1 つ）が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
+    """チーム・コマンド・画面の許可（PERMITS の 1 つ）が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
 
     呼ぶのは、許可の取り消し・同じ機械のつなぎ直し（前の id）・その許可を切ったとき・許可した管理者が無効になったとき。
     最後の場合は、相手が来るたびと 5 分ごとに呼ぶので、何度呼ばれてもよい形にする。

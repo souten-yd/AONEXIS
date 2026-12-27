@@ -411,6 +411,13 @@ ROUTES: tuple[Route, ...] = (
           _o("work/run.py", "work/remote.py", "work/source.py", "work/uses.py", "project_lab/far_runs.py", "placement/choose.py", "placement/machines.py", "placement/pick.py", "addons/remote.py", "addons/remote_run.py", "commander/team_bundle.py", "models_mgmt/nodes.py"), "ui",
           "宛先は {ノードの base_url}/lend/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。鍵らしいファイル・守る資料が入った作業場所は送らず、この機械だけで動かす。守る資料の仕事は手元の機械（nodes.is_hand）だけ。"
           "寝ている機械は、使うと決まってから起こす。返ってきた物は、名前・大きさ・SHA-256 を確かめて data/work/runs へ置く（作業場所へは書かない）。機械が落ちたときだけ、別の機械で 1 回やり直す"),
+    Route("desk-far", "backend", "inference_nodes", "egress",
+          "ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面で使う: /api/v1/at/<機械>/<相手の道> を、相手の画面の API へ渡し、答えを流す（WebSocket も。約束は docs/one-desk.md）",
+          ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
+          _o("addons/at.py", "addons/desk.py", "addons/remote.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
+          "手元で使えるのは settings.manage だけ。宛先は {ノードの base_url}/lend/desk/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元の Cookie・鍵は送らない。監査は相手の側に残る。"
+          "相手の答えは信じない: 見出しは許した物だけ、HTML・SVG などは sandbox、別の宛先への転送は通さない。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
+          "寝ている機械は起こさず、理由を返す。版が違う機械とは使わない"),
     Route("ui-placement", "frontend", "backend", "api",
           "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
           _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py"), "ui",
@@ -443,15 +450,22 @@ ROUTES: tuple[Route, ...] = (
           _o("work/lent_router.py", "work/lent.py", "addons/lending.py", "commander/team_bundle.py", "placement/machines.py"), "ui",
           "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「コマンドの実行」（work。既定は切）を選んだ相手だけ。束は確かめてから、相手・プロジェクトごとの控え（data/work/lent。0700）へ入れる。"
           "同時に動かす数は、この機械が自分の空きから決める。結果は受け取りの知らせか 3 日、作業場所は使われなくなって 7 日で消す。許可を切ると、動いている仕事を止め、控えも消す。監査は work.lend.run（コマンドと出力は残さない）"),
+    Route("desk-lend", "inference_nodes", "backend", "gateway",
+          "ほかの機械の画面から、この機械のファイル・プロジェクト・会話・端末を使われる: 許可した別の AONEXIS が、この機械の画面の API を、書いてある道だけそのまま呼ぶ（/llm/v1/lend/desk…。約束は docs/one-desk.md）",
+          ("auth", "approval", "audit", "path_check", "no_secrets", "confidential"),
+          _o("addons/desk.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
+          "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「画面をそのまま使わせる」（desk。既定は切）を選んだ相手だけ。通す道は desk.ROUTES の表が全部で、設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデルは入れない。"
+          "同じプロセスのアプリを、許可した管理者として呼ぶ。だれとして動くかは scope の印だけで渡し、外からの要求では作れない。ファイルの置き場と見せない場所は、この機械の Files の決まりのまま。鍵つきの会話・守る資料のチームは、一覧から除き、id で呼ばれても断る。"
+          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。取り消すと、流れている答えと WebSocket も切る。使っている間と、その後 10 分は、自動で眠らない"),
     Route("work-box", "backend", "workdir", "subprocess",
           "配る仕事と支度を、コミットの使い捨ての写しの中で動かす（この機械で動かすときも、ほかの機械から任されたときも同じ）", ("path_check", "no_secrets", "loopback"),
           _o("work/box.py", "work/container.py", "work/prepare.py", "work/slots.py", "maintenance/sandbox.py"), "sandbox",
           "Linux は rootless podman、macOS は sandbox-exec。書けるのは写しと箱の /tmp だけで、data・ホーム・元のリポジトリは見えないか読むだけ。通信は無し。network: packages のときだけ、部品の配布元の許可リスト（egress_proxy の packages）を、"
           "その箱のために起こした関所で通す。時間・メモリ・プロセスの上限つき。終わった後の写しは信じず、差分は箱から見えない git で取り、拾う物はリンクを辿らない。箱が使えない機械では動かさない"),
     Route("addon-lending-admin", "frontend", "addons", "api",
-          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）・「電源」（power。既定は切。docs/connect-machines.md）を許可・変更・取り消す",
+          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）・「画面をそのまま使わせる」（desk。既定は切。docs/one-desk.md）・「電源」（power。既定は切。docs/connect-machines.md）を許可・変更・取り消す",
           ("auth", "approval", "audit", "no_secrets"), _o("addons/lending_router.py", "addons/lending.py"), "ui",
-          "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
+          "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンド・画面の許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
     Route("link-window", "frontend", "backend", "api",
           "ほかの AONEXIS につながせる（Settings の「別の機械」）: 使わせる物を選んで 6 桁の番号を 10 分だけ出す・やめる・つながったかを見る（/api/v1/link/window。約束は docs/connect-machines.md）",
           ("auth", "approval", "audit", "no_secrets"), _o("link/router.py", "link/offer.py", "addons/lending.py"), "ui",
