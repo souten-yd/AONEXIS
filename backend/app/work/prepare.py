@@ -106,7 +106,10 @@ async def _make(prep: Prepare, folder: Path, source: Path, commit: str, objects:
         if code != 0:
             why = f"{prep.timeout} 秒で終わりませんでした" if code is None else f"終了コード {code}"
             raise Refused("work_prepare", f"支度（{prep.command[:80]}）に失敗しました（{why}）", log.tail())
-        await surely(asyncio.to_thread(_store, prep, place, folder, time.monotonic() - began))
+        try:
+            await surely(asyncio.to_thread(_store, prep, place, folder, time.monotonic() - began))
+        except OSError as exc:
+            raise Refused("work_prepare", f"支度を置けませんでした（{exc.strerror}）") from exc
     finally:
         await surely(asyncio.to_thread(place.close))
     await surely(asyncio.to_thread(sweep))
@@ -115,8 +118,8 @@ async def _make(prep: Prepare, folder: Path, source: Path, commit: str, objects:
 def _inside(tree: Path, name: str) -> Path:
     """作業場所の中の道。途中のリンクで外へ出る物は断る。"""
     path = tree / name
-    if path.parent.resolve() != path.parent:
-        raise Refused("work_prepare", f"支度の keep の途中に、リンクがあります: {name}")
+    if path == tree or path.parent.resolve() != path.parent:
+        raise Refused("work_prepare", f"支度の keep には、作業場所の中のフォルダかファイルを書いてください（途中のリンクは使えません）: {name}")
     return path
 
 

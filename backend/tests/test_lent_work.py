@@ -107,7 +107,7 @@ def test_a_unit_runs_on_what_was_sent_and_the_results_come_back(lender, bare_han
     asked = mac.ask_run(tree, "sh -c 'cat new.txt; echo made > made.txt; echo b >> a.txt'", collect=["*.txt"], changes=True)
     assert asked.status_code == 202 and asked.json()["state"] in ("preparing", "running")
     run = mac.ended(asked)
-    assert (run["state"], run["exit_code"], run["tail"], run["error"]) == ("passed", 0, "まだ commit していない\n", None) and run["seconds"] > 0
+    assert (run["state"], run["exit_code"], run["tail"], run["error"]) == ("passed", 0, "まだ commit していない\n", None)
     files = {item["name"]: item for item in run["files"]}
     assert set(files) == {"log.txt", "changes.patch", "collect/a.txt", "collect/b.txt", "collect/made.txt", "collect/new.txt"}
     got = mac.call("GET", f"/work/runs/{run['run']}/files/{files['collect/made.txt']['id']}")

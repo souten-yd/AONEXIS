@@ -33,7 +33,7 @@ from app.work.units import Prepare, Result, Unit
 logger = logging.getLogger("control_deck.work")
 
 MAX_WAIT_SECONDS = 25.0
-RETRY_AFTER = 5                           # 枠が無いとき、次に聞いてもらうまでの秒
+RETRY_AFTER = 2                           # 枠が無いとき、次に聞いてもらうまでの秒
 KEEP_SECONDS = 3 * 86400                  # 受け取りの知らせが無い結果と、終わった仕事の記録を持つ長さ
 TREE_SECONDS = 7 * 86400                  # 使われない作業場所を持つ長さ
 AWAITING_SECONDS = 10 * 60                # 受け取り待ちを「使われている」と数える長さ（頼んだ側は、終わるとすぐ取りに来る）
@@ -271,8 +271,10 @@ async def _execute(run: dict[str, Any], body: NewRun, tree: dict[str, Any], tick
         logger.exception("任された仕事の用意か後始末に失敗しました")
     finally:
         slots.give_back(ticket)
-        await surely(asyncio.to_thread(_finish, run, out, result))
-        _ring()
+        try:
+            await surely(asyncio.to_thread(_finish, run, out, result))
+        finally:
+            _ring()
 
 
 def _finish(run: dict[str, Any], out: Path, result: Result) -> None:
