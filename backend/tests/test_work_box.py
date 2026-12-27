@@ -267,6 +267,18 @@ def test_a_cancel_while_the_place_is_being_made_leaves_nothing(repo, tmp_path, m
     assert making.is_set() and not list(container.root("box").iterdir())
 
 
+def test_the_box_tool_gets_the_runtime_folder(monkeypatch):
+    """評価: 常駐でない起動のされ方で XDG_RUNTIME_DIR が無くても、箱を起こす道具へは利用者の実行時の場所を渡す（在るときだけ。決めてあればそのまま）。
+    根拠: 2026-12-28 無い環境では箱が終わるたびに 20 秒待ち、CI の試験が 40 分の上限を超えた。"""
+    from app.maintenance import sandbox
+
+    monkeypatch.delenv("XDG_RUNTIME_DIR", raising=False)
+    monkeypatch.setattr(sandbox.os.path, "isdir", lambda path: str(path).startswith("/run/user/"))
+    assert sandbox.host_env()["XDG_RUNTIME_DIR"] == f"/run/user/{os.getuid()}"
+    monkeypatch.setenv("XDG_RUNTIME_DIR", "/here")
+    assert sandbox.host_env()["XDG_RUNTIME_DIR"] == "/here" and "TMPDIR" not in sandbox.host_env()
+
+
 def test_without_a_box_nothing_runs(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(container, "_probed", None)
     monkeypatch.setattr(type(host), "tool", lambda _self, name: None)

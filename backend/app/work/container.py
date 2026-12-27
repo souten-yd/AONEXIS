@@ -383,14 +383,10 @@ def _close_gate(place: Place) -> None:
 def _drop(place_id: str) -> None:
     """箱を止めて消す。無ければ何もしない。"""
     with contextlib.suppress(OSError, subprocess.SubprocessError):
-        subprocess.run([host.tool("podman") or "podman", "rm", "-f", "-t", "2", _name(place_id)], capture_output=True, timeout=60, check=False)
+        subprocess.run([host.tool("podman") or "podman", "rm", "-f", "-t", "2", _name(place_id)], capture_output=True, timeout=60, env=sandbox.host_env("TMPDIR"), check=False)
     if (cli_box.egress_dir() / f"run-{place_id}").is_dir():
         cli_box._stop_unit(cli_box.run_egress_unit(place_id))  # noqa: SLF001
         shutil.rmtree(cli_box.egress_dir() / f"run-{place_id}", ignore_errors=True)
-
-
-def _host_env() -> dict[str, str]:
-    return {k: os.environ[k] for k in ("PATH", "HOME", "TMPDIR", "XDG_RUNTIME_DIR", "LANG", "DBUS_SESSION_BUS_ADDRESS") if os.environ.get(k)}
 
 
 async def execute(place: Place, job: Job, log: Log) -> int | None:
@@ -400,7 +396,7 @@ async def execute(place: Place, job: Job, log: Log) -> int | None:
     try:
         argv = await surely(asyncio.to_thread(_compose, place, job))
         starting = asyncio.ensure_future(asyncio.create_subprocess_exec(
-            *argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=_host_env(), cwd="/", start_new_session=True))
+            *argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=sandbox.host_env("TMPDIR"), cwd="/", start_new_session=True))
         try:
             process = await asyncio.shield(starting)              # 起こしている途中の取り消しでも、起きた物を見失わない
             async with asyncio.timeout(job.timeout):
@@ -460,7 +456,7 @@ def _look() -> dict[str, str]:
     place = Place()
     try:
         argv = _compose(place, Job([host.box_python, "-I", "-c", _PROBE, json.dumps(TOOLS)], timeout=60))
-        done = subprocess.run(argv, capture_output=True, timeout=90, stdin=subprocess.DEVNULL, env=_host_env(), cwd="/", check=False)
+        done = subprocess.run(argv, capture_output=True, timeout=90, stdin=subprocess.DEVNULL, env=sandbox.host_env("TMPDIR"), cwd="/", check=False)
         return json.loads(done.stdout)
     except (OSError, ValueError, subprocess.SubprocessError) as exc:
         said = done.stderr.decode("utf-8", "replace").strip()[-200:] if "done" in locals() else type(exc).__name__

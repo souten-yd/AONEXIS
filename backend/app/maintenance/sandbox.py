@@ -515,6 +515,16 @@ def tool_path() -> str:
                      "/usr/local/sbin", "/usr/local/bin", "/usr/sbin", "/usr/bin"])
 
 
+def host_env(*more: str) -> dict[str, str]:
+    """箱を起こす道具（podman）へ渡す環境変数。XDG_RUNTIME_DIR が無い起動のされ方でも、利用者の実行時の場所を渡す
+    （無いと podman 4.9 は、箱が終わるたびに 20 秒待つ。2026-12-28 実測: 空の箱が 0.1 秒 → 20.2 秒）。"""
+    env = {name: os.environ[name] for name in ("PATH", "HOME", "XDG_RUNTIME_DIR", "LANG", "DBUS_SESSION_BUS_ADDRESS", *more) if os.environ.get(name)}
+    runtime = f"/run/user/{os.getuid()}"
+    if "XDG_RUNTIME_DIR" not in env and os.path.isdir(runtime):
+        env["XDG_RUNTIME_DIR"] = runtime
+    return env
+
+
 def container_argv(command: list[str], *, workdir: Path, writable: list[Path], readonly: list[Path] = (),
                    overlays: list[tuple[Path, Path]] = (), env: dict[str, str] | None = None,
                    interactive: bool = False, name: str = "", detach: bool = False,
