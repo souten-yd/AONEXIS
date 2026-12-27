@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 556 ファイル、6713 テスト（目的の未記入 7 ファイル）
+- backend: 556 ファイル、6716 テスト（目的の未記入 7 ファイル）
 - E2E: 250 spec、696 テスト
 
 ## backend（backend/tests）
@@ -5459,6 +5459,7 @@
 - `test_the_machine_is_stopped_only_after_it_has_been_unused_for_the_whole_time` — 2026-12-27 利用者「終わってアイドル時間が増えると自動でシャットダウンかサスペンドするなど(選択)にしたい」。
 - `test_the_machine_is_left_alone_when_its_use_is_unknown_or_it_is_fetching`
 - `test_the_reason_disappears_when_the_machine_goes_to_sleep`
+- `test_a_refusal_stays_on_the_screen_until_the_next_try` — 目的: 代理が止めるのを断った理由が、次の健康確認（30 秒後）で画面から消えないこと。
 - `test_one_silent_machine_does_not_hold_up_the_health_check` — 使用中かを聞く相手が返事をしなくても、上限で切り上げる（ほかの機械の健康確認が遅れない）。
 - `test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_machine` — 新しい版が保存した知らない動きは「そのまま」と読む。見張りが失敗しても、健康確認は間をあけて続く（待たずに回り続けない）。
 - `test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use`
@@ -5523,6 +5524,8 @@
 - `test_default_broadcast_prefers_the_narrowest_network` — VPN の広い範囲（10.0.0.0/8）と家の LAN の両方に合う住所は、家の LAN の broadcast へ送る。
 - `test_machine_is_alive_when_its_port_answers_or_refuses` — 電源ボタンを押してよいかの判断。接続を断る（代理がまだ）・つながるが TLS が返らない（代理が固まっている）は動いている。LAN の住所でも同じに読めること
 - `test_machine_is_not_alive_when_nothing_answers`
+- `test_a_name_that_vanished_means_asleep_but_a_forbidden_address_is_unknown` — 目的: 寝ると名前（.local など）ごと消える機械を起こせること。許していない宛先は確かめようが無いので、押さない側へ倒すこと。
+- `test_one_refusing_address_is_enough_to_be_alive` — 目的: 住所が 2 つある機械で、片方が接続を断ったら（OS は動いている）電源ボタンを押さないこと。評価: 断る住所が先でも後でも「動いている」。
 - `test_wake_sends_once_and_waits_until_up`
 - `test_concurrent_wakes_become_one`
 - `test_gives_up_at_timeout_with_reason_and_backs_off`
@@ -11451,8 +11454,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 806・試験 7409・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 226 件
+- 試験ファイル 806・試験 7412・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 228 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11569,6 +11572,8 @@
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake.py`: `nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。`（ファイルが無い）
+  - `backend/tests/test_node_wake.py`: `egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。`（ファイルが無い）
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
@@ -11703,7 +11708,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 136 |
+| `models` | 22 | 135 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 48 |
 | `opencode` | 3 | 34 |

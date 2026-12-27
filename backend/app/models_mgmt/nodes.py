@@ -785,16 +785,18 @@ def _tcp_backend(host: str) -> httpcore.AsyncNetworkBackend:
 
 
 async def machine_alive(node: dict, timeout: float) -> bool:
-    """機械そのものが動いているか。TCP だけを見る（つながった・接続を断られた（RST）なら OS は動いている。TLS・鍵・代理の様子は問わない）。"""
+    """機械そのものが動いているか。TCP だけを見る（つながった・接続を断られた（RST）なら OS は動いている。TLS・鍵・代理の様子は問わない）。
+    宛先が許されていないときは確かめようが無いので、EgressRejected をそのまま上げる（電源ボタンを押さない側へ倒す）。"""
+    from app.web_collector import egress
+
     try:
         parts = urlsplit(normalize_url(node["base_url"]))
         host = (parts.hostname or "").lower()
         stream = await _tcp_backend(host).connect_tcp(host, parts.port or (443 if parts.scheme == "https" else 80), timeout=timeout)
+    except egress.NameNotFound:                             # 寝ると名前（.local など）ごと消える機械
+        return False
     except (httpcore.NetworkError, httpcore.TimeoutException, OSError, ValueError) as exc:
-        cause: BaseException | None = exc
-        while cause is not None and not isinstance(cause, ConnectionRefusedError):
-            cause = cause.__cause__ or cause.__context__
-        return cause is not None
+        return egress.refused(exc)
     await stream.aclose()
     return True
 
@@ -839,10 +841,17 @@ def note_connect_error(node: dict, exc: Exception) -> str:
     return exc.__class__.__name__
 
 
+NOT_SENT = "つなげません: "
+
+
 async def _get(client: httpx.AsyncClient, url: str, headers: dict, timeout: float) -> tuple[int, Any, float]:
+    from app.web_collector import egress
+
     started = time.monotonic()
     try:
         response = await client.get(url, headers=headers, timeout=timeout)
+    except egress.EgressRejected as exc:                    # 名前を引けない・許していない宛先。理由を健康確認の結果に残す
+        return 0, f"{NOT_SENT}{exc}", (time.monotonic() - started) * 1000
     except httpx.HTTPError as exc:
         return 0, PIN_MISMATCH if PIN_MISMATCH in str(exc) else str(exc.__class__.__name__), (time.monotonic() - started) * 1000
     try:
@@ -933,7 +942,7 @@ async def probe(node: dict) -> dict:
     if m_status == 0 and m_body == PIN_MISMATCH:
         _audit_log.warning("audit action=inference_node.tls_mismatch node=%s result=denied", node["id"])
     error = "証明書が違う" if m_body == PIN_MISMATCH and m_status == 0 else "鍵が受け付けられません" if m_status in (401, 403) else (
-        "応答がありません" if m_status == 0 else f"/v1/models が HTTP {m_status} を返しました")
+        m_body if m_status == 0 and str(m_body).startswith(NOT_SENT) else "応答がありません" if m_status == 0 else f"/v1/models が HTTP {m_status} を返しました")
     st.stat.observe(m_ms, 0, count_slow=False)
     report_failure(node, error)
     result["error"] = error

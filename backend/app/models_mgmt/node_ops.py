@@ -48,6 +48,7 @@ ALERT_TEXT = {
 _recent: dict[str, list[dict]] = {}          # ノードごとの最近の異常（診断・selftest 用。メモリだけ）
 _idle_since: dict[str, float] = {}
 _idle_wait: dict[str, list[str]] = {}        # 自動で止めるのを待っている理由（画面へ出す）
+_idle_refused: dict[str, list[str]] = {}     # 前に止めようとして断られた理由（次に試すまで画面に残す）
 
 
 class OpsError(Exception):
@@ -274,8 +275,8 @@ async def after_probe(node: dict, parsed: dict) -> None:
 
 # ---------------------------------------------------------------- 使われていないときの自動の眠り（既定は切）
 def idle_wait(node_id: str) -> list[str]:
-    """自動で止めるのを待っている理由（画面に出す。無ければ空）。"""
-    return list(_idle_wait.get(node_id) or [])
+    """自動で止めるのを待っている理由。無ければ、前に止めようとして断られた理由（画面に出す。どちらも無ければ空）。"""
+    return list(_idle_wait.get(node_id) or _idle_refused.get(node_id) or [])
 
 
 async def in_use(node: dict, action: str) -> list[str]:
@@ -309,6 +310,7 @@ def idle_watched() -> list[dict]:
         else:
             _idle_since.pop(node["id"], None)
             _idle_wait.pop(node["id"], None)
+            _idle_refused.pop(node["id"], None)
     return out
 
 
@@ -326,10 +328,15 @@ async def _idle_one(node: dict) -> None:
         _idle_wait.pop(node_id, None)
         if now - max(nodes.state(node_id).last_used, _idle_since.setdefault(node_id, now)) < setting["idle_suspend_min"] * 60:
             return
-        await power(node, action, force=False)
+        _idle_refused.pop(node_id, None)
+        try:
+            await power(node, action, force=False)
+        except OpsError as exc:                             # 断られた（ゲーム中・代理の設定で切ってある など）。次に試すまで画面に残す
+            _idle_refused[node_id] = [exc.message[:200]]
+            raise
         _idle_since.pop(node_id, None)
         logger.info("使われていないので止めました（%s）: %s", action, node_id)
-    except OpsError as exc:                                 # 届かない・断られた（ゲーム中など）。また idle_suspend_min 待つ
+    except OpsError as exc:                                 # 届かない・断られた。また idle_suspend_min 待つ
         _idle_wait[node_id], _idle_since[node_id] = [exc.message[:200]], time.monotonic()
         logger.info("自動で止めるのを断られました（%s）: %s", node_id, exc.message[:120])
     except Exception:  # noqa: BLE001 - 1 台の失敗で、ほかの機械の見張りと健康確認を止めない
@@ -345,6 +352,7 @@ def reset() -> None:
     _recent.clear()
     _idle_since.clear()
     _idle_wait.clear()
+    _idle_refused.clear()
 
 
 def _json(obj: Any) -> str:

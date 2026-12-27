@@ -28,6 +28,17 @@ class EgressRejected(Exception):
     """安全のため接続しなかった（内部のアドレス・許可されないポート・解決できない名前・許可ホストの外）。"""
 
 
+class NameNotFound(EgressRejected):
+    """名前を引けなかった（決まりで断ったのではなく、相手がいないか寝ている）。"""
+
+
+def refused(exc: BaseException | None) -> bool:
+    """相手に接続を断られた失敗か（RST が返った = 相手の OS は動いている）。"""
+    while exc is not None and not isinstance(exc, ConnectionRefusedError):
+        exc = exc.__cause__ or exc.__context__
+    return exc is not None
+
+
 class EgressHttpError(OSError):
     """固定ホストの取得（pinned_get_sync）が 4xx・5xx を返した。以前の urlopen の HTTPError（OSError）と同じ扱いで捕まえられる。"""
 
@@ -159,7 +170,7 @@ async def resolve_public(host: str, port: int, policy: Policy = DEFAULT_POLICY) 
             try:
                 infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
             except socket.gaierror as exc:
-                raise EgressRejected(f"名前を解決できません: {host}") from exc
+                raise NameNotFound(f"名前を解決できません: {host}") from exc
             addresses = list(dict.fromkeys(info[4][0] for info in infos))
     return _judge(host, port, addresses, policy)
 
@@ -177,7 +188,7 @@ def resolve_public_sync(host: str, port: int, policy: Policy = DEFAULT_POLICY) -
             try:
                 infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
             except socket.gaierror as exc:
-                raise EgressRejected(f"名前を解決できません: {host}") from exc
+                raise NameNotFound(f"名前を解決できません: {host}") from exc
             addresses = list(dict.fromkeys(info[4][0] for info in infos))
     return _judge(host, port, addresses, policy)
 
@@ -247,11 +258,13 @@ class GuardedBackend(httpcore.AsyncNetworkBackend):
                                              return_when=asyncio.FIRST_COMPLETED)
                 for task in done:
                     running.discard(task)
-                    last = task.exception()
-                    if last is None:
+                    error = task.exception()
+                    if error is None:
                         return task.result()         # ここから先に await は無い（つながった物を受け取る前に取り消されない）
-                    if not isinstance(last, (httpcore.ConnectError, httpcore.ConnectTimeout, OSError)):
-                        raise last
+                    if not isinstance(error, (httpcore.ConnectError, httpcore.ConnectTimeout, OSError)):
+                        raise error
+                    if not refused(last):            # 住所が 2 つある機械: 1 つでも断られた（動いている）なら、その失敗を伝える
+                        last = error
         finally:
             _drop(running)
 

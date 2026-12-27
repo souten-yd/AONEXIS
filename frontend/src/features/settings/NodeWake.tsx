@@ -131,7 +131,7 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
   return (
     <div className="space-y-2" data-testid={`wake-settings-${node.id}`}>
       <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} />
-      {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && (node.remote.agent || idleAction(node.power) !== "none") && (
+      {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && (node.remote.agent || !!node.agent_power || idleAction(node.power) !== "none") && (
         <IdleFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} canPowerOff={!node.remote.agent || !!node.remote.reports_use} />)}
       {!!node.remote?.idle_wait?.length && <p className={settingsHintClass} data-testid={`idle-wait-${node.id}`}>まだ止めません: {node.remote.idle_wait.join("・")}</p>}
       {dirty && <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={save.isPending} onClick={() => save.mutate()}>電源の設定を保存</button>}

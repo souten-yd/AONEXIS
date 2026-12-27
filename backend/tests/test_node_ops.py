@@ -420,6 +420,27 @@ def test_the_reason_disappears_when_the_machine_goes_to_sleep(agent, clock):
     assert _wait_text() == []
 
 
+def test_a_refusal_stays_on_the_screen_until_the_next_try(agent, clock):
+    """目的: 代理が止めるのを断った理由が、次の健康確認（30 秒後）で画面から消えないこと。
+    評価: 断られた後の確認でも同じ理由が読め、断られなくなれば止まって消える。対象: node_ops._idle_one・idle_wait。
+    根拠: 2026-12-27 の評価。遠隔の電源を切ってある機械で、90 回の確認のうち 2 回しか理由が見えなかった。"""
+    a, _ = agent
+    _idle_setup(a, minutes=1, **AONEXIS)
+    a.node_body, a.power_mode = {"in_use": []}, "gaming"
+    run(node_ops.idle_tick())
+    clock["t"] += 90
+    run(node_ops.idle_tick())
+    refused = _wait_text()
+    assert refused
+    clock["t"] += 30
+    run(node_ops.idle_tick())
+    assert _wait_text() == refused
+    a.power_mode = "ok"
+    clock["t"] += 90
+    run(node_ops.idle_tick())
+    assert _wait_text() == [] and _powers(a)[-1] == "poweroff"
+
+
 def test_one_silent_machine_does_not_hold_up_the_health_check(agent, clock, monkeypatch):
     """使用中かを聞く相手が返事をしなくても、上限で切り上げる（ほかの機械の健康確認が遅れない）。"""
     import socket
