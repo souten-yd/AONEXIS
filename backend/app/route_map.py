@@ -427,10 +427,21 @@ ROUTES: tuple[Route, ...] = (
           "実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。"
           "渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。"
           "守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない）"),
+    Route("work-lend", "inference_nodes", "backend", "gateway",
+          "ほかの機械からコマンドの実行を任される: 許可した別の AONEXIS が、作業場所の姿を束で送り、仕事を頼み、様子・記録・差分・できた物を受け取る（/llm/v1/lend/work…。約束は docs/distributed-work.md）",
+          ("auth", "approval", "audit", "path_check", "no_secrets"),
+          _o("work/lent_router.py", "work/lent.py", "addons/lending.py", "commander/team_bundle.py", "placement/machines.py"), "ui",
+          "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「コマンドの実行」（work。既定は切）を選んだ相手だけ。束は確かめてから、相手・プロジェクトごとの控え（data/work/lent。0700）へ入れる。"
+          "同時に動かす数は、この機械が自分の空きから決める。結果は受け取りの知らせか 3 日、作業場所は使われなくなって 7 日で消す。許可を切ると、動いている仕事を止め、控えも消す。監査は work.lend.run（コマンドと出力は残さない）"),
+    Route("work-box", "backend", "workdir", "subprocess",
+          "配る仕事と支度を、コミットの使い捨ての写しの中で動かす（この機械で動かすときも、ほかの機械から任されたときも同じ）", ("path_check", "no_secrets", "loopback"),
+          _o("work/box.py", "work/container.py", "work/prepare.py", "work/slots.py", "maintenance/sandbox.py"), "sandbox",
+          "Linux は rootless podman、macOS は sandbox-exec。書けるのは写しと箱の /tmp だけで、data・ホーム・元のリポジトリは見えないか読むだけ。通信は無し。network: packages のときだけ、部品の配布元の許可リスト（egress_proxy の packages）を、"
+          "その箱のために起こした関所で通す。時間・メモリ・プロセスの上限つき。終わった後の写しは信じず、差分は箱から見えない git で取り、拾う物はリンクを辿らない。箱が使えない機械では動かさない"),
     Route("addon-lending-admin", "frontend", "addons", "api",
-          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）を許可・変更・取り消す",
+          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）を許可・変更・取り消す",
           ("auth", "approval", "audit", "no_secrets"), _o("addons/lending_router.py", "addons/lending.py"), "ui",
-          "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チームの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
+          "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
           "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
           ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
@@ -803,7 +814,7 @@ ROUTES: tuple[Route, ...] = (
           "箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、AONEXIS へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。"
           "ログインは .credentials.json・auth.json などの定額のログインだけを実行ごとの HOME へ写し、更新されたら元へ書き戻す。読み取りの担い手は作業場を読み取り専用でつなぐ"),
     Route("box-egress", "cli_box", "egress_proxy", "relay",
-          "箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する",
+          "箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai、配る仕事の支度: npm・PyPI・crates.io・Go の部品の配布元）と照らし、許可外は 403 で断って記録する",
           ("audit", "no_secrets", "loopback"), _o("maintenance/egress_proxy.py", "maintenance/cli_box.py"), "nexarch",
           "443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。"
           "計測・エラー送信の宛先は許可しない（箱の環境で出させない）。スキルごとの許可（grants.egress。設計書 9 章）は、そのスキルを渡した実行専用の proxy にだけ足す（全体の PROFILES は変えない・既定は何も足さない）"),

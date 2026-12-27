@@ -186,15 +186,16 @@ Manager = Annotated[User, Depends(require_permission("settings.manage"))]
 
 
 class LendBody(Strict):
-    """貸す物の全部（変えるときも、残す物を含めて送る）。teams はこの機械でコマンドを動かす許可なので、書かなければ切。"""
+    """貸す物の全部（変えるときも、残す物を含めて送る）。teams と work はこの機械でコマンドを動かす許可なので、書かなければ切。"""
     addons: list[str] = Field(default_factory=list, max_length=100)
     teams: bool = False
+    work: bool = False
 
 
 def _record(action: str, user: User, request: Request, row: dict[str, Any]) -> None:
     with SessionLocal() as db:
         audit.record(db, action, user=user, resource_type="addon_borrower", resource_id=row["id"], request=request,
-                     metadata={"name": row["name"], "addons": row["addons"], "teams": row["teams"]})
+                     metadata={"name": row["name"], "addons": row["addons"], "teams": row["teams"], "work": row["work"]})
 
 
 @admin_router.get("")
@@ -204,14 +205,14 @@ def lending_overview(user: Manager) -> dict[str, Any]:
 
 @admin_router.post("/{borrower_id}/approve")
 async def approve_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.approve(borrower_id, body.addons, user.id, teams=body.teams)
+    row = await lending.approve(borrower_id, body.addons, user.id, teams=body.teams, work=body.work)
     await asyncio.to_thread(_record, "addon.lend.approve", user, request, row)
     return await asyncio.to_thread(lending.overview)
 
 
 @admin_router.put("/{borrower_id}")
 async def change_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.change(borrower_id, body.addons, teams=body.teams)
+    row = await lending.change(borrower_id, body.addons, teams=body.teams, work=body.work)
     await asyncio.to_thread(_record, "addon.lend.change", user, request, row)
     return await asyncio.to_thread(lending.overview)
 

@@ -62,6 +62,7 @@ _ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)|\
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 _probing = threading.Lock()
 _probed: tuple[float, dict[str, str], str] | None = None       # (いつまで, 道具の版, 使えない理由)
+_swept = False
 T = TypeVar("T")
 
 
@@ -137,6 +138,15 @@ class Place:
 def _name(place_id: str) -> str:
     """箱の名前。別の data（検証用・試験）の箱と取り違えない印を入れる。"""
     return f"cd-work-{hashlib.sha256(str(root()).encode()).hexdigest()[:6]}-{place_id}"
+
+
+def sweep_once() -> None:
+    """このプロセスで初めて動かすときに 1 度だけ片付ける（貸していない機械には、定期の掃除が無い）。"""
+    global _swept
+    with _probing:
+        if not _swept:
+            _swept = True
+            sweep()
 
 
 def sweep() -> None:
@@ -379,8 +389,11 @@ async def _stop(place: Place, starting: asyncio.Future) -> None:
     except TimeoutError:
         with contextlib.suppress(ProcessLookupError):
             os.killpg(process.pid, 9)
-        await process.wait()
         await asyncio.to_thread(_drop, place.id)
+        try:
+            await asyncio.wait_for(process.wait(), 10)
+        except TimeoutError:              # 出力の口をつかんだままの物がある。待ち続けて、枠を返せなくなるよりよい
+            logger.error("箱を止めきれませんでした: %s", _name(place.id))
 
 
 # ---------------------------------------------------------------- この機械で使えるか
