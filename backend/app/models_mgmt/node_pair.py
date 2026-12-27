@@ -14,8 +14,8 @@ import asyncio
 import hashlib
 import ipaddress
 import logging
+import os
 import secrets
-import shutil
 import ssl
 import time
 from typing import Any
@@ -24,6 +24,7 @@ import httpcore
 import httpx
 
 from app.models_mgmt import nodes
+from app.platforms import host as platform
 
 logger = logging.getLogger("control_deck.models.node_pair")
 
@@ -115,12 +116,12 @@ def _client(host: str, seen: list[str], timeout: float) -> httpx.AsyncClient:
 
 # ---- 宛先 ----
 
-def parse_host(value: str) -> tuple[str, int]:
+def parse_host(value: str, port: int = PAIR_PORT) -> tuple[str, int]:
     """手で足した宛先（IP・名前・host:port）を (host, port) にする。パス・認証などは受けない。"""
     text = str(value or "").strip()
     if not text or len(text) > 200 or any(c in text for c in "/?#@ \t"):
         raise PairError(422, "bad_host", "宛先は IP アドレスか名前（例: 100.64.0.5 や pc.local。ポートを変えるときは :8791 の形）だけで書いてください")
-    host, port = text, PAIR_PORT
+    host = text
     if text.startswith("["):
         end = text.find("]")
         host, rest = text[1:end], text[end + 1:]
@@ -142,7 +143,10 @@ def _url(host: str, port: int) -> str:
 
 def check_destination(host: str, port: int) -> str:
     """宛先を検査して https の根の URL を返す（nodes.validate_base_url ＝ loopback か egress.lan_allowed_hosts の宛先だけ）。"""
-    url = _url(host, port)
+    return check_url(_url(host, port))
+
+
+def check_url(url: str) -> str:
     try:
         return nodes.validate_base_url(url)
     except ValueError as exc:
@@ -154,12 +158,13 @@ def check_destination(host: str, port: int) -> str:
 
 async def tailscale_peers() -> tuple[list[dict], str]:
     """`tailscale status --json` のオンラインの相手（[{ip, name, os}]）と状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。"""
-    exe = shutil.which("tailscale")
+    exe = platform.tool("tailscale")
     if not exe:
         return [], "missing"
     try:
         proc = await asyncio.create_subprocess_exec(exe, "status", "--json", stdin=asyncio.subprocess.DEVNULL,
-                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                                                    env={**os.environ, "TAILSCALE_BE_CLI": "1"})      # Mac のアプリの中の命令が、画面を開かずに答える
     except OSError:
         return [], "error"
     try:
@@ -209,38 +214,49 @@ async def _info(host: str, port: int, label: str) -> dict | None:
     if res.status_code != 200 or not isinstance(body, dict) or body.get("schema") != SCHEMA:
         return None
     existing = nodes.node_for_url(f"{_url(host, port)}/v1")
-    return {"host": host if port == PAIR_PORT else f"{host}:{port}", "label": label, "name": str(body.get("name") or label or host)[:60],
+    return {"via": "agent", "host": host if port == PAIR_PORT else f"{host}:{port}", "label": label, "name": str(body.get("name") or label or host)[:60],
             "kind": str(body.get("kind") or "linux")[:20], "profile": str(body.get("profile") or "")[:30],
             "version": str(body.get("version") or "")[:30], "pairing_open": bool(body.get("pairing_open")),
             "registered": existing is not None}
 
 
 async def discover(extra_hosts: list[str] | None = None) -> dict:
-    """探す。{found:[…], skipped:[{host, reason}], tailscale: ok|missing|error, tried: n}。宛先は検査を通ったものだけへ送る。"""
+    """探す。{found:[…], skipped:[{host, reason}], tailscale: ok|missing|error, tried: n}。宛先は検査を通ったものだけへ送る。
+    相手が AONEXIS だけの機械は link/join.py が、同じ宛先の 8765 で探す（found の via が aonexis）。"""
+    from app.link import join
+
     peers, ts_state = await tailscale_peers()
-    targets: list[tuple[str, int, str]] = [(p["ip"], PAIR_PORT, p["name"]) for p in peers]
+    targets: list[tuple[str, int, str, str]] = [(p["ip"], PAIR_PORT, p["name"], p["ip"]) for p in peers]
     skipped: list[dict] = []
-    for raw in (extra_hosts or [])[:MAX_HOSTS]:
+    extra = list(dict.fromkeys(str(raw).strip() for raw in extra_hosts or []))[:MAX_HOSTS]
+    ours = [(p["ip"], p["name"]) for p in peers[:MAX_HOSTS]] + [(raw, "") for raw in extra if raw not in {p["ip"] for p in peers}]
+    for raw in extra:
+        if raw.lower().startswith("https://"):          # この書き方は AONEXIS だけ
+            continue
         try:
             host, port = parse_host(raw)
         except PairError as exc:
-            skipped.append({"host": str(raw)[:80], "reason": exc.message})
+            skipped.append({"host": raw[:80], "reason": exc.message})
             continue
-        targets.append((host, port, ""))
+        targets.append((host, port, "", raw))
     checked: list[tuple[str, int, str]] = []
     seen_targets: set[tuple[str, int]] = set()
-    for host, port, label in targets[:MAX_HOSTS]:
+    for host, port, label, raw in targets[:MAX_HOSTS]:
         if (host, port) in seen_targets:
             continue
         seen_targets.add((host, port))
         try:
             check_destination(host, port)
         except PairError as exc:
-            skipped.append({"host": host, "reason": exc.message})
+            skipped.append({"host": raw[:80], "reason": exc.message})
             continue
         checked.append((host, port, label))
-    results = await asyncio.gather(*[_info(h, p, label) for h, p, label in checked])
-    return {"found": [r for r in results if r], "skipped": skipped, "tailscale": ts_state, "tried": len(checked)}
+    results, looked = await asyncio.gather(asyncio.gather(*[_info(h, p, label) for h, p, label in checked]),
+                                           asyncio.gather(*[join.look(text, label) for text, label in ours]))
+    known = {row["host"] for row in skipped}
+    skipped += [{"host": text[:80], "reason": why} for (text, _), (_, why) in zip(ours, looked) if why and text[:80] not in known]
+    return {"found": [r for r in [*results, *(found for found, _ in looked)] if r], "skipped": skipped, "tailscale": ts_state,
+            "tried": len(checked) + sum(text.lower().startswith("https://") for text, _ in ours)}
 
 
 # ---- つなぐ ----
@@ -442,10 +458,30 @@ def _unique_name(name: str) -> str:
     return f"{name}-{secrets.token_hex(2)}"
 
 
+def plan_power(network: dict | None) -> tuple[dict, dict, list[str]]:
+    """起こし方を決める。(登録に入れる power, 画面に出すまとめ（pair_auto）の電源の部分, 自動で入れた項目の名前)。
+    preferred_wake があれば wol（mac・送り先・既定ポート）。無い・検査に落ちるときは none と理由。"""
+    power: dict = {"wake": "none"}
+    reason, interface, filled = "", "", []
+    if network is None:
+        reason = "network_not_reported"
+    elif network["preferred_wake"]:
+        pw = network["preferred_wake"]
+        try:
+            power = nodes.normalize_power({"wake": "wol", "mac_address": pw["mac"], "broadcast": pw["broadcast"], "wake_port": 9})
+            interface, filled = pw["interface"], ["power.wake", "power.mac_address", "power.broadcast", "power.wake_port"]
+        except nodes.NodeError:
+            reason = "invalid"
+    else:
+        reason = network["wake_reason"] if network["wake_reason"] in WAKE_REASONS else ("no_interface" if not network["interfaces"] else _UNKNOWN)
+    return power, {"wake": power["wake"], "wake_interface": interface, "wake_reason": reason, "wake_reason_text": WAKE_REASONS.get(reason, ""),
+                   "network_reported": network is not None}, filled
+
+
 def plan_registration(item: dict) -> dict:
     """保留の内容（握手の応答）から、登録に入れる値を決める。入力は利用者に求めない。
     宛先: tailscale_ipv4（DHCP で変わらない）→ 相手の LAN の ipv4 → つないだ宛先。検査（nodes.validate_base_url ＝ egress）を通らないものは使わない。
-    電源: preferred_wake があれば wol（mac・送り先・既定ポート）。無い・検査に落ちるときは none と理由。能力（can_suspend など）は agent_power へ（自動で眠らせる power.can_suspend は既定の切のまま）。"""
+    電源: plan_power。能力（can_suspend など）は agent_power へ（自動で眠らせる power.can_suspend は既定の切のまま）。"""
     network = item.get("network")
     host, port = item["host"]
     base_url, auto = item["url"], ["name", "base_url", "kind", "on_demand", "tls_fingerprint"]
@@ -459,34 +495,20 @@ def plan_registration(item: dict) -> dict:
                     continue
             elif cand == host:
                 break
-    power: dict = {"wake": "none"}
-    reason, wake_info = "", {"interface": "", "mac_set": False}
-    if network is None:
-        reason = "network_not_reported"
-    elif network["preferred_wake"]:
-        pw = network["preferred_wake"]
-        candidate = {"wake": "wol", "mac_address": pw["mac"], "broadcast": pw["broadcast"], "wake_port": 9}
-        try:
-            power = nodes.normalize_power(candidate)
-            wake_info = {"interface": pw["interface"], "mac_set": True}
-            auto += ["power.wake", "power.mac_address", "power.broadcast", "power.wake_port"]
-        except nodes.NodeError:
-            power, reason = {"wake": "none"}, "invalid"
-    else:
-        reason = network["wake_reason"] if network["wake_reason"] in WAKE_REASONS else ("no_interface" if not network["interfaces"] else _UNKNOWN)
+    power, wake, filled = plan_power(network)
+    auto += filled
     agent_power = None
     if network:
         agent_power = dict(network["power"])
         auto.append("agent_power")
     kind = item["kind"] if item["kind"] in nodes.KINDS else ("mac" if item["profile"] in ("mac", "macos") else "linux")
-    summary = {"fields": auto, "wake": power["wake"], "wake_interface": wake_info["interface"], "wake_reason": reason,
-               "wake_reason_text": WAKE_REASONS.get(reason, ""), "network_reported": network is not None}
+    summary = {"fields": auto, **wake}
     return {"name": _unique_name(item["name"]), "base_url": base_url, "kind": kind, "on_demand": item["profile"] == "steamos",
             "power": power, "agent_power": agent_power, "summary": summary}
 
 
 async def info_one(host_text: str) -> dict | None:
-    """1 台だけの `GET /pair/info`（窓が開いたかを数秒おきに見直す用）。宛先の検査は探すときと同じ。"""
+    """1 台だけの `GET /pair/info`（代理の窓が開いたかを数秒おきに見直す用。AONEXIS は link/join.look）。宛先の検査は探すときと同じ。"""
     host, port = parse_host(host_text)
     check_destination(host, port)
     return await _info(host, port, "")

@@ -207,6 +207,8 @@ def _people() -> list[str]:
 
 def build(usage: dict | None = None) -> dict:
     """状態の本文。usage はゲートウェイの前景・背景の数（gateway._usage）。"""
+    from app.power import lent
+
     models = models_section()
     loaded = [m["id"] for m in models if m["loaded"]]
     kinds = sorted({m["kind"] for m in models}) or ["chat"]
@@ -222,7 +224,7 @@ def build(usage: dict | None = None) -> dict:
         "models": models,
         "inflight": fg + bg,
         "jobs": {"foreground": fg, "background": bg, "last_foreground_at": usage.get("last_foreground_at")},
-        "power": {"can_suspend": False, "wake": "none"},
+        "power": {**{name: answer == "yes" for name, answer in lent.abilities().items()}, "wake": "none"},
         "in_use": in_use(),
         "time": time.time(),
     }

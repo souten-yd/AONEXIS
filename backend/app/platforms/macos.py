@@ -133,6 +133,9 @@ def _list_own_ports(folder: Path) -> None:
         _ports_lock.release()
 
 
+APP_TOOLS = {"tailscale": "/Applications/Tailscale.app/Contents/MacOS/Tailscale"}
+
+
 def _mac_tool(name: str) -> str | None:
     """mac_tool.py を呼ぶ小さな台本の場所。状態の置き場（データの中）と Python を台本に書いておく。"""
     from app.config import data_dir
@@ -599,11 +602,22 @@ class MacPlatform(HostPlatform):
         """OS の「再起動」「システム終了」と同じ（開いているアプリに終了を頼む）。初回だけ、この Mac の画面で許可が要る。"""
         if immediate:
             return False, "Mac では、停止を待たない再起動・シャットダウンはできません"
+        if action == "suspend":
+            code, out = _run("/usr/bin/pmset", "sleepnow", timeout=15)
+            return code == 0, "" if code == 0 else out.strip()
         code, out = _run("/usr/bin/osascript", "-e", f'tell application "System Events" to {"restart" if action == "reboot" else "shut down"}', timeout=15)
         if code == 0:
             return True, ""
         return False, ("この Mac の画面で許可が要ります（システム設定 › プライバシーとセキュリティ › オートメーション で、System Events を入にする）"
                        if code == -1 or "-1743" in out else out.strip())
+
+    def power_abilities(self) -> dict[str, str]:
+        return {"can_suspend": "yes", "can_poweroff": "yes"}         # 電源を切る方は、初回だけこの Mac の画面で許可が要る（power）
+
+    def wired_ports(self) -> dict[str, str]:
+        ports = re.findall(r"Hardware Port: (.+)\nDevice: (\S+)", _run("/usr/sbin/networksetup", "-listallhardwareports")[1])
+        wakes = re.search(r"^\s*womp\s+1\b", _run("/usr/bin/pmset", "-g")[1], re.M)       # 「ネットワークアクセスによってスリープを解除」
+        return {device: "" if wakes else "wakeup_disabled" for name, device in ports if re.search(r"Ethernet|LAN", name)}
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         """自分に終了の合図を送る。登録（KeepAlive）が起動し直す。登録されていなければ、止まったままになるので断る。"""
@@ -763,9 +777,10 @@ class MacPlatform(HostPlatform):
     def tool(self, name: str) -> str | None:
         from app.platforms import mac_tool
 
-        if name not in mac_tool.TOOLS:
-            return shutil.which(name)
-        return _mac_tool(name)
+        if name in mac_tool.TOOLS:
+            return _mac_tool(name)
+        bundled = APP_TOOLS.get(name)            # アプリ版は、命令を PATH に置かない
+        return shutil.which(name) or (bundled if bundled and os.access(bundled, os.X_OK) else None)
 
     def clone_tree(self, source: Path, target: Path) -> bool:
         from app.platforms import mac_tool

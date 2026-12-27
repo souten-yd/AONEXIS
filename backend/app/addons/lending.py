@@ -17,6 +17,7 @@ import logging
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -36,7 +37,7 @@ from app.addons.schema import CONTRIBUTION_ID_PATTERN, PLUGIN_ID_PATTERN
 from app.jobs import service as jobs
 from app.jsonfile import write_json
 from app.security import keystore
-from app.security.permits import PENDING_SECONDS, Permits, TooMany, manager
+from app.security.permits import PENDING_SECONDS, Permits, TooMany, digest, manager
 
 logger = logging.getLogger("control_deck.addon_lending")
 
@@ -61,7 +62,9 @@ _runs_root: Path | None = None
 _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job の一覧から先に消えても、答えを受け取り終えるまで持つ
 _upload_locks: dict[str, threading.Lock] = {}
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
-PERMITS = ("teams", "work", "desk")                       # Add-on のほかに、別に選んで許すこと（どれも既定は切）
+PERMITS = ("teams", "work", "desk", "power")              # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
+LINK_KEY = ".link"                                        # 6 桁でつないだ相手だけに渡すゲートウェイの鍵の終わり（共通の鍵は「.」を含まないので、取り違えない）
+TRIAL_SECONDS = 120                                       # つなぐ相手が登録を終えるまでの、仮の許可の長さ
 _revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
 _sweepers: list[Callable[[], None]] = []                  # on_sweep で登録した掃除
 
@@ -97,6 +100,7 @@ class Session:
     teams: bool                                           # Nexarch のチームも任せてよいか（docs/remote-teams.md）
     work: bool                                            # コマンドも箱の中で動かしてよいか（docs/distributed-work.md）
     desk: bool                                            # この機械のファイル・プロジェクト・会話をそのまま使わせてよいか（docs/one-desk.md）
+    power: bool                                           # この機械を眠らせる・電源を切ってよいか（docs/connect-machines.md）
     owner_user_id: int
     permissions: set[str]
 
@@ -202,7 +206,7 @@ def _session(row: dict[str, Any]) -> Session:
         raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
     owner_user_id, permissions = _owner(row)
     addons = frozenset(row["addons"]) - set(registry.borrowed())        # この機械がほかから借りている物は、又貸ししない
-    return Session(row["id"], row["name"], addons, row["teams"], row["work"], row["desk"], owner_user_id, permissions)
+    return Session(id=row["id"], name=row["name"], addons=addons, **_allowed(row), owner_user_id=owner_user_id, permissions=permissions)
 
 
 async def open_session(secret: str) -> Session:
@@ -220,17 +224,21 @@ def _need_lent(session: Session, addon: str) -> None:
         raise LendError(403, "addon_not_lent", "この Add-on は貸し出されていません")
 
 
+def lendable() -> set[str]:
+    """貸せる Add-on（この機械に入っている物。ほかから借りている物は、又貸ししない）。"""
+    return registry.installed_ids() - set(registry.borrowed())
+
+
 def _chosen(addons: list[str], permits: dict[str, bool]) -> dict[str, Any]:
     if not addons and not any(permits.values()):
         raise LendError(422, "nothing_to_lend", "貸す物を 1 つ以上選んでください")
-    chosen = list(dict.fromkeys(addons))
-    if not set(chosen) <= registry.installed_ids() - set(registry.borrowed()):
+    if not set(addons) <= lendable():
         raise LendError(422, "addon_not_found", "貸す Add-on を、入っている物から選んでください")
-    return {"addons": chosen, **permits}
+    return {"addons": list(dict.fromkeys(addons)), **{name: permits.get(name, False) for name in PERMITS}}
 
 
-async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: bool = False, work: bool = False, desk: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work, "desk": desk})
+async def approve(borrower_id: str, addons: list[str], user_id: int, **permits: bool) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, permits)
 
     def save() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with _LOCK:
@@ -239,18 +247,75 @@ async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: b
             if row["state"] != "pending":
                 raise LendError(409, "already_approved", "もう許可されています")
             row.update(state="approved", **chosen, approved_by=user_id, approved_at=time.time())
-            older = [r for r in rows if r["instance_id"] == row["instance_id"] and r["id"] != borrower_id]
+            older = _replace(rows, row)
+            if kept := next((r["key_hash"] for r in older if r.get("key_hash")), ""):
+                row["key_hash"] = kept           # 6 桁でつないだ機械が、許可だけを頼み直した。渡してある鍵はそのまま使える
             _save_borrowers([r for r in rows if r not in older])
         return row, older
 
     row, older = await asyncio.to_thread(save)
-    for old in older:                            # 同じ機械がつなぎ直した。前の許可と貸し出しは残さない
+    for old in older:
         await _forget(old)
     return row
 
 
-async def change(borrower_id: str, addons: list[str], *, teams: bool = False, work: bool = False, desk: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work, "desk": desk})
+def _replace(rows: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, Any]]:
+    """同じ機械がつなぎ直した。残さない、前の許可の行。"""
+    return [r for r in rows if r["instance_id"] == row["instance_id"] and r["id"] != row["id"]]
+
+
+# ---- 6 桁でつなぐ（link/offer.py）。番号はこちらの画面に出し、相手に入れてもらうので、行は初めから許可済み ----
+
+def link(name: str, instance_id: str, addons: list[str], permits: dict[str, bool], user_id: int) -> tuple[dict[str, Any], str, str]:
+    """つなぐ相手を許可する。(行, 秘密の値, この相手だけのゲートウェイの鍵) を返す。相手が登録を終える（settle）まで、2 分の仮の許可。"""
+    key = f"cdk-{secrets.token_urlsafe(32)}{LINK_KEY}"
+    chosen = {"addons": [one for one in addons if one in lendable()], **{name: permits.get(name, False) for name in PERMITS}}
+    row, secret = _permits.grant(name, instance_id, **chosen, key_hash=digest(key), approved_by=user_id, approved_at=time.time(),
+                                 trial_until=time.time() + TRIAL_SECONDS)
+    return row, secret, key
+
+
+async def settle(secret: str) -> dict[str, Any]:
+    """つないだ相手が登録を終えた。仮の許可を本物にし、同じ機械の前の許可を片づける。同じ知らせが 2 度来てもよい。"""
+    def save() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        with _LOCK:
+            mine, rows = _who(secret), _borrowers()
+            row = _borrower(rows, mine["id"])
+            if row["state"] != "approved":
+                raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
+            settled = row.pop("trial_until", None) is not None
+            older = _replace(rows, row) if settled else []
+            if settled:
+                _save_borrowers([r for r in rows if r not in older])
+                _audit("addon.lend.linked", borrower=row["id"], name=row["name"])
+        return row, older
+
+    row, older = await asyncio.to_thread(save)
+    for old in older:
+        await _forget(old)
+    return row
+
+
+async def leave(secret: str) -> None:
+    """借りる側がやめた（つなぐ途中の失敗など）。許可と、この相手だけの鍵を捨てる。"""
+    row = await asyncio.to_thread(_who, secret)
+    await revoke(row["id"])
+    await asyncio.to_thread(_audit, "addon.lend.leave", borrower=row["id"], name=row["name"])
+
+
+def key_owner(key: str) -> dict[str, Any] | None:
+    """6 桁でつないだ相手だけの鍵の持ち主。許可を取り消せば、鍵も使えなくなる。"""
+    return _permits.find("key_hash", key) if key.endswith(LINK_KEY) else None
+
+
+def key_works(key: str) -> bool:
+    """この相手だけの鍵なら、つなぐのを許した管理者がまだ有効か（ほかの鍵は見ない）。"""
+    row = key_owner(key)
+    return row is None or bool(manager(row["approved_by"]))
+
+
+async def change(borrower_id: str, addons: list[str], **permits: bool) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, permits)
 
     def save() -> tuple[dict[str, Any], list[str]]:
         with _LOCK:
@@ -349,6 +414,8 @@ def overview() -> dict[str, Any]:
                 pending.append({"id": row["id"], "name": row["name"], "code": row["code"],
                                 "expires_in": max(0, int(row["created_at"] + PENDING_SECONDS - now))})
                 continue
+            if row.get("trial_until"):          # 6 桁でつないでいる途中
+                continue
             user = db.get(User, row["approved_by"])
             try:
                 _owner(row)
@@ -385,7 +452,7 @@ def catalog(session: Session) -> dict[str, Any]:
         body = manifest.model_dump(mode="json")
         result.append({"id": manifest.id, "name": manifest.name, "version": body["version"], "state": current["state"],
                        "manifest": body, "health": current["health"], "schema_paths": _schema_paths(body)})
-    return {"revision": registry.revision(), "addons": result, "teams": session.teams, "work": session.work}
+    return {"revision": registry.revision(), "addons": result, **{name: getattr(session, name) for name in PERMITS}}
 
 
 async def schema(session: Session, addon: str, path: str) -> dict[str, Any]:

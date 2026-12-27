@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
 import { type HubDevice, type HubView, type InferenceNode, type NodePower, connectHub, disconnectHub, patchNode, refreshHub, wakeNode } from "../../api/inferenceNodes";
+import { isRemoteReady, refusedPower } from "./NodeRemote";
 import { SettingRow, SettingRows, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "./primitives";
 
 const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium disabled:opacity-40";
@@ -92,28 +93,32 @@ export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<
 
 /** 眠らせる・電源を切るが、どこにあるか。使えない機械なら、その理由（1 行）。 */
 export function PowerLimit({ node }: { node: InferenceNode }) {
-  const r = node.remote;
-  const why = !r?.paired ? "眠らせる・電源を切るは、使えません。6 桁の番号でつないだ機械だけの操作です（「機械を追加」からつなぎ直すと使えます）。起こすのは、下の「起こし方」を選ぶと使えます。"
+  const r = node.remote, refused = refusedPower(node);
+  const why = r?.lent_power === false ? `眠らせる・電源を切るは、任されていません。${node.name} の画面の「ほかの機械へ貸す › 貸す物を変える」で、電源を選ぶと使えます。`
+    : refused ? `${node.name} の OS が、AONEXIS に${refused}を許していません。${node.kind === "mac" ? "その Mac の「システム設定 › プライバシーとセキュリティ › オートメーション」で許す" : "その機械の polkit で、AONEXIS を動かしている利用者に許す"}と使えます（手順は docs/connect-machines.md）。`
+    : !r?.paired ? "眠らせる・電源を切るは、使えません。6 桁の番号でつないだ機械だけの操作です（「機械を追加」からつなぎ直すと使えます）。起こすのは、下の「起こし方」を選ぶと使えます。"
     : r.can_manage === false ? `眠らせる・電源を切るは、使えません。${r.manage_reason || `${node.name} の主の司令塔ではありません`}。`
-    : !r.agent ? `眠らせる・電源を切るは、いまは使えません。${node.name} の代理（node-agent）が応答していません。`
-    : `いま眠らせる・再起動・電源を切るは、${node.name} の名前の横の「⋯」にあります。${(node.power.wake ?? "none") === "none" ? "使っていないときに自動で止めるには、先に「起こし方」を選んでください。" : ""}`;
+    : !r.agent && !r.lent_power ? `眠らせる・電源を切るは、いまは使えません。${node.name} の代理（node-agent）が応答していません。`
+    : `いま眠らせる・${r.lent_power ? "" : "再起動・"}電源を切るは、${node.name} の名前の横の「⋯」にあります。${(node.power.wake ?? "none") === "none" ? "使っていないときに自動で止めるには、先に「起こし方」を選んでください。" : ""}`;
   return <p className={settingsHintClass} data-testid={`power-limit-${node.id}`}>{why}</p>;
 }
 
 const idleAction = (power: Partial<NodePower>) => power.idle_action ?? (power.can_suspend ? "suspend" : "none");
 
 /** 使っていないとき（そのまま・眠らせる・電源を切る）と、待つ時間。起こせて、代理で電源を操作できる機械だけ。 */
-function IdleFields({ value, onChange, idPrefix, canPowerOff }: { value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string; canPowerOff: boolean }) {
+function IdleFields({ node, value, onChange, idPrefix }: { node: InferenceNode; value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string }) {
   const action = idleAction(value);
+  const reports = !node.remote?.agent || !!node.remote.reports_use;
+  const refused = refusedPower(node);            // 相手の OS が許していない操作（理由は PowerLimit が出す）
   return (
     <SettingRows>
       <SettingRow label="使っていないとき" htmlFor={`${idPrefix}-idle`} hint={action === "poweroff"
         ? "切った状態から Wake-on-LAN で起こすには、機械の BIOS の設定も要ります。起こせることを先に確かめてください"
-        : `生成・端末の作業・常駐の Add-on など、使われている間は待ちます${canPowerOff ? "" : "。この機械は使用中かを知らせてこないので、電源を切る方は選べません"}`}>
+        : `生成・端末の作業・常駐の Add-on など、使われている間は待ちます${reports ? "" : "。この機械は使用中かを知らせてこないので、電源を切る方は選べません"}`}>
         <select id={`${idPrefix}-idle`} className={settingsSelectClass} value={action} onChange={(e) => onChange({ ...value, idle_action: e.target.value as NodePower["idle_action"], can_suspend: e.target.value !== "none" })}>
           <option value="none">そのままにする</option>
-          <option value="suspend">眠らせる（サスペンド）</option>
-          <option value="poweroff" disabled={!canPowerOff && action !== "poweroff"}>電源を切る</option>
+          <option value="suspend" disabled={refused.includes("眠らせる") && action !== "suspend"}>眠らせる（サスペンド）</option>
+          <option value="poweroff" disabled={(!reports || refused.includes("電源を切る")) && action !== "poweroff"}>電源を切る</option>
         </select>
       </SettingRow>
       {action !== "none" && (
@@ -141,8 +146,8 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
   return (
     <div className="space-y-2" data-testid={`wake-settings-${node.id}`}>
       <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} />
-      {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && (node.remote.agent || !!node.agent_power || idleAction(node.power) !== "none") && (
-        <IdleFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} canPowerOff={!node.remote.agent || !!node.remote.reports_use} />)}
+      {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && (isRemoteReady(node) || !!node.agent_power || idleAction(node.power) !== "none") && (
+        <IdleFields node={node} value={value} onChange={setValue} idPrefix={`wake-${node.id}`} />)}
       {!!node.remote?.idle_wait?.length && <p className={settingsHintClass} data-testid={`idle-wait-${node.id}`}>まだ止めません: {node.remote.idle_wait.join("・")}</p>}
       {dirty && <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={save.isPending} onClick={() => save.mutate()}>電源の設定を保存</button>}
       {node.power.wake === "wol" && <p className={settingsHintClass}>寝ている機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}

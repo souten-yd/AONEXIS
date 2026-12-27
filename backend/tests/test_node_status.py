@@ -33,7 +33,10 @@ def fake_machine(monkeypatch):
     monkeypatch.setattr(collector, "latest", {"gpu": dict(GPU)}, raising=False)
 
 
-def test_build_shape_matches_node_agent_words(fake_machine):
+def test_build_shape_matches_node_agent_words(fake_machine, monkeypatch):
+    from app.power import lent
+
+    monkeypatch.setattr(lent.host, "power_abilities", lambda: {"can_suspend": "yes", "can_poweroff": "challenge"}, raising=False)
     body = node_status.build({"foreground": 1, "background": 2, "last_foreground_at": 5.0})
     assert body["schema"] == "controldeck-node/1"             # node-agent の SCHEMA と同じ
     assert {"node", "busy", "reason", "gpu", "server", "inflight"} <= set(body)
@@ -49,7 +52,7 @@ def test_build_shape_matches_node_agent_words(fake_machine):
     assert kinds["vlm-a"]["kind"] == "vlm" and kinds["embed-a"]["kind"] == "embedding" and kinds["embed-a"]["embedding_dim"] == 1024
     assert kinds["rank-a"]["kind"] == "rerank" and kinds["rank-a"]["embedding_dim"] is None
     assert {"chat", "embedding", "rerank", "vlm"} <= set(body["node"]["roles"]) and body["node"]["kind"] == "controldeck"
-    assert body["power"]["can_suspend"] is False and body["jobs"]["background"] == 2
+    assert body["power"] == {"can_suspend": True, "can_poweroff": False, "wake": "none"} and body["jobs"]["background"] == 2
 
 
 @pytest.fixture()

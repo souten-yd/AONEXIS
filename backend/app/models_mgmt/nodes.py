@@ -266,8 +266,11 @@ def secure_transport(node: dict) -> bool:
         return bool(node.get("tls_fingerprint")) or state(str(node.get("id") or "")).ca_verified
     if _is_loopback(host):
         return True
-    if str(node.get("tunnel") or "") == "wireguard":
-        return True
+    return str(node.get("tunnel") or "") == "wireguard" or in_tailnet(host)
+
+
+def in_tailnet(host: str) -> bool:
+    """Tailscale の住所か（名前は、引いてから聞く）。"""
     try:
         ip = ipaddress.ip_address(host)
     except ValueError:
@@ -525,6 +528,14 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         out = dict(node)
     _states.pop(node_id, None) if "base_url" in changed else None
     return out, changed
+
+
+def put_back(entry: dict) -> None:
+    """変える前の記録へ、丸ごと戻す（つなぎ直しが途中で失敗したとき）。"""
+    with _lock:
+        data = _load()
+        data["nodes"] = [dict(entry) if n["id"] == entry["id"] else n for n in data["nodes"]]
+        _save(data)
 
 
 def delete(node_id: str) -> None:
@@ -903,6 +914,9 @@ async def probe(node: dict) -> dict:
             if n_status == 200 and isinstance(n_body, dict) and n_body.get("schema"):
                 own = parse_status(n_body)
                 parsed = {**parsed, **own, "info": {**(own.get("info") or {}), **(parsed.get("info") or {})}}
+                able = n_body.get("power")
+                if isinstance(able, dict) and "can_poweroff" in able and not parsed["info"].get("agent_version"):       # 相手の OS の設定は、あとで変わる
+                    remember(node["id"], "agent_power", {"can_reboot": False, **{key: able.get(key) is True for key in ("can_suspend", "can_poweroff")}})
             elif (parsed.get("info") or {}).get("upstream") == "controldeck":
                 # 代理だけが応えている（後ろが重い・止まった直後）。代理の一覧には外部の印が無いので、前に確かめたモデルのままにする
                 kept = [str(m) for m in (get(node["id"]) or node).get("models") or []]
@@ -1215,14 +1229,16 @@ def view(node: dict) -> dict:
 
 
 def _remote_view(node: dict, st: State) -> dict:
-    """遠隔の操作ができるか（ペア済み・代理）。画面は paired と agent が真のときだけ電源・更新・診断を出す。"""
+    """遠隔の操作ができるか（ペア済み・代理）。画面は paired と agent が真のときだけ更新・診断を出す。電源は lent_power でも出す。"""
     from app.models_mgmt import node_ops
 
     ok, why = node_ops.paired(node)
     info = st.info or {}
+    lent = node_ops.lent_power(node)
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
+            "lent_power": lent,                  # 代理の無い AONEXIS が、電源を任せてくれたか（貸し借りをしていなければ None）
             "alerts": len(node_ops.recent_alerts(node["id"])), "idle_wait": node_ops.idle_wait(node["id"]),
-            "reports_use": info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
+            "reports_use": bool(lent) or info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
             "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}
 

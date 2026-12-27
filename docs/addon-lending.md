@@ -17,7 +17,8 @@
 3. それからの要求は、ゲートウェイの鍵に加えて秘密の値（見出し `X-Control-Deck-Lend`）が要る。貸す側はハッシュだけを持つ。同じ機械の中の別のプロセスも、これが無ければ使えない。
 - 貸し出しは許可した管理者の権限で動く（その人が無効になれば止まる）。貸す Add-on・許可はいつでも取り消せ、取り消すと動いている貸し出しも止まる。
 - 待ちの行は 10 分で消える。同時に 5 件まで。
-- Add-on とは別に選ぶ許可がある。どれも初めは切: `teams`（Nexarch のチーム。`remote-teams.md`）・`work`（コマンドの実行。`distributed-work.md`）・`desk`（この機械のファイル・プロジェクト・会話を、そのまま使わせる。`one-desk.md`）。許す・変える（`POST /addon-lending/{id}/approve`・`PUT /addon-lending/{id}`）の本文は `{addons, teams, work, desk}` で、書かなかった物は切になる。
+- Add-on とは別に選ぶ許可がある。どれも初めは切: `teams`（Nexarch のチーム。`remote-teams.md`）・`work`（コマンドの実行。`distributed-work.md`）・`desk`（この機械のファイル・プロジェクト・会話を、そのまま使わせる。`one-desk.md`）・`power`（眠らせる・電源を切る。`connect-machines.md`）。許す・変える（`POST /addon-lending/{id}/approve`・`PUT /addon-lending/{id}`）の本文は `{addons, teams, work, desk, power}` で、書かなかった物は切になる。
+- 6 桁でつないだ機械（`docs/connect-machines.md`）は、つないだ時に許可まで済んでいる。借りる側は、登録を終えたら `PUT /lend/borrowers/me`、やめたら `DELETE /lend/borrowers/me` で知らせる。
 
 ## 通信（すべてゲートウェイの下。`/api/v1/llm/v1/lend/…`）
 代理（ControlDeckNode）は本文を `/v1/lend/*` では 8 MiB まで（ほかは 64 MiB まで）メモリに溜めてから渡し、同時の中継は 128 本まで（超えると 503 `relay_full`。待てば通る）で、`Authorization` を捨てて同じ機械からの要求に直す。だから、大きい物は小分けで送り、許可は専用の見出しで見る。WebSocket は通らない。
