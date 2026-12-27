@@ -1,0 +1,129 @@
+# 仕事を機械へ配る（分散）
+
+2026-12-28 利用者「MACを司令塔として、各APIサーバー側のリソースを柔軟に利用して、今推論PCで行なっている開発と同様な開発をMACから分散コンピュティング的に効率的に並行や単体など自由に切り替えて柔軟に実行できるようにしたい」
+「一通りの機能を柔軟に分散して効率よく実行したい。自動で分散する方法と、手動で設定できる方法を持って」。
+
+## 要点
+- 仕事の種類ごとに「配り方」を 1 つ持つ。**自動**か、**手で決める**（この機械 / 決めた機械・1 台で / 並べて）。1 回ごとに変えることもできる。
+- 新しい登録簿・新しい通信の道は作らない。機械はノードの登録簿（`models_mgmt/nodes.py`）、LLM は用途の割り当て（`usage_placement`）、Add-on は `addon-lending.md`、Nexarch のチームは `remote-teams.md` のまま使い、足りない「コマンドの実行を配る」だけを足す。
+- 画面は 1 枚（設定 → 仕事の配り方）。どの種類が、どの機械で、なぜそこかを同じ形で見せる。
+- 向きはいつも司令塔 → 相手。相手は司令塔の住所も鍵も持たない。
+
+| 種類（kind） | 何を配るか | 実行する部品 |
+|---|---|---|
+| `llm` | 会話・コード・調査・ワークフローの LLM | 用途の割り当て（今ある物。ここでは読み書きの窓口だけ） |
+| `addon:<id>` | 画像・音声などの生成 | `addons/remote.py`（借りる） |
+| `team` | Nexarch のチームを丸ごと | `remote-teams.md` |
+| `check` | 試験・確認のコマンド | **この文書**（`app/work/`） |
+| `run` | ワークフロー・会話・`./deck.sh work` から頼むコマンド | **この文書**（`app/work/`） |
+
+## 1. 配り方（`app/placement/`）
+### 設定（`placement.json`。種類ごと。無ければ自動）
+```
+{ "check": { "mode": "auto" | "fixed", "machines": ["local", "<ノードの id>"], "spread": "auto" | "one" | "many", "wake": true } }
+```
+- `mode=auto`: 使える機械を全部候補にする。`fixed`: `machines` だけ（並び順 = 優先の順）。使えなければ、理由を出して待つか失敗にする。**黙って別の機械へ回さない**。
+- `spread=one`: 1 台を選んで全部そこで。`many`: 分けられる仕事を候補の全部へ。`auto`: 仕事が 2 つ以上あり、送る手間より並べる得が大きいときだけ並べる。
+- `wake`: 寝ている機械を起こして使ってよいか（既定はよい）。
+- `addon:<id>`・`llm` は、それぞれの今の設定が正本。placement は読み書きの窓口で、写しを持たない。
+
+### 機械の姿（`placement/machines.py`）
+`{id, name, here, os: "linux"|"mac", arch, awake, wakeable, wake_s, cores, load, memory_free_gb, memory_total_gb, slots: {total, busy}, tools: {python: "3.12.x", node: "26.x", …}, allows: {work, teams, addons: […]}, hand, reason}`
+- 相手の姿は `GET /lend/work/machine`（下）から。30 秒の覚え。寝ている間は、最後に見た os・cores・tools を使う。
+- この機械は自分で測る。数え方は貸す側と同じ関数。
+
+### 選び方（`placement/choose.py`。通信も時計も持たない関数）
+1. 使えない機械を外す: 許可が無い・必要な物が無い（os・tools・メモリ）・守る資料なのに手元でない・寝ていて起こせない。外した理由は必ず返す。
+2. 残りを「最初の 1 つが始まるまでの見込み」で並べる: 空き枠が無ければ待つ時間、寝ていれば起こす時間（`wake_s`）、送る量の時間。同じなら、前に同じ仕事が速かった機械（下の記録）。
+3. 並べるときは、先に全部を割り振らない。仕事を 1 本の列に置き、**枠の空いた機械が次を取りに行く**（速い機械が自然に多く取る）。長い仕事から先に出す。長さは前の記録、無ければ頼まれた順。
+4. 枠の数 = `min(floor(cores / 仕事の cores), floor((空きメモリ − 予備) / 仕事の memory_gb))`。1 分の load が cores を超えている間は増やさない。司令塔は画面の応答を守るため、cores の半分まで（`placement.json` の `local_share` で変えられる）。
+- 記録: `(プロジェクト, 仕事の名前, 機械) → 直近の秒` を 500 件まで。
+
+### 口（`/api/v1/placement`）
+| 口 | 中身 |
+|---|---|
+| `GET /placement` | `{machines: […], kinds: [{kind, label, setting, now: {machine(s), why}, choices: [{machine, ok, reason}]}]}` |
+| `PUT /placement/{kind}` | 設定を変える（`settings.manage`・監査）。`addon:<id>` と `llm` は元の設定へ渡す |
+| `POST /placement/preview` `{kind, count, needs}` | 今頼んだらどこへ行くか（何も始めない） |
+
+## 2. コマンドの実行を配る（`app/work/`）
+### 仕事 1 つ（unit）
+```
+{ "id": "a1", "name": "backend の試験 3/8", "command": "python -m pytest -q tests/test_a.py tests/test_b.py",
+  "cwd": "backend", "env": {"CI": "1"}, "timeout": 900,
+  "needs": {"os": "" | "linux" | "mac", "tools": ["node"], "cores": 1, "memory_gb": 1.5},
+  "collect": ["dist/**"], "changes": false, "network": "none" | "packages" }
+```
+- `command` は shlex で割った引数列として動かす（shell を通さない。パイプ・`&&` は使えない。今の確認のコマンドと同じ決まり）。
+- 動く場所は、いつも箱の中（`maintenance/sandbox.container_argv`）。書けるのは作業場所の写しと箱の `/tmp` だけ。**外への通信は無し**が既定。`packages` は部品の配布元だけ（`egress_proxy` の新しい profile）。箱が作れない機械では動かさない。
+- `env` は名前が `[A-Z][A-Z0-9_]*` で、`LD_`・`DYLD_`・`PATH`・`HOME`・`PYTHON…`・`NODE_OPTIONS`・`GIT_…` は断る。秘密は送らない。
+- `changes: true` なら、終わった後の作業場所の差分を `changes.patch`（`git diff --binary`）として返す。元の作業場所へは自動で当てない。
+- `collect` は作業場所の中だけ（リンクで外へ出る物は拾わない）。合計 1 GB まで。
+
+### 支度（prepare）
+試験には部品（`node_modules`・venv）が要る。相手の機械で 1 回だけ作り、使い回す。
+```
+"prepare": [ {"command": "npm ci", "cwd": "frontend", "key": ["frontend/package-lock.json"], "keep": ["frontend/node_modules"], "network": "packages", "timeout": 900} ]
+```
+- 覚えの鍵 = sha256（command・cwd・`key` のファイルの中身・os・arch・tools の版）。同じなら作り直さず、`keep` を写し（APFS の clone・Linux は reflink、だめなら hardlink ではなく普通の写し）か読み取り専用の重ねで見せる。
+- 覚えは機械ごとに 20 GB・30 日まで、古い順に消す。同じ鍵を同時に作らない（後から来た仕事は待つ）。
+- 支度と仕事の決まりは、プロジェクトの `.controldeck/work.json` に置ける:
+```
+{ "prepare": [ … ], "jobs": { "backend": { "command": "python -m pytest -q {files}", "cwd": "backend", "split": {"glob": "tests/test_*.py", "size": 12}, "needs": {…} }, "frontend": {…} } }
+```
+  `{files}` は split で分けたファイル（cwd からの道）に置き換わる。無ければ、分けない 1 つの仕事。
+
+### 貸す側の口（`/api/v1/llm/v1/lend/work…`。見出しの秘密の値・失敗の形は `addon-lending.md` と同じ）
+借りる側の許可に `work`（既定は切）を足す。画面には「この機械の計算の力で、頼まれたコマンドを箱の中で動かします」と出す。`GET /lend/borrowers/me`・`GET /lend/addons` の応答に `work: true|false` を足す。許可が無ければ 403 `lend_not_allowed`。
+
+| 口 | 中身 |
+|---|---|
+| `GET /lend/work/machine` | 1 節の機械の姿（自分の分。`id`・`name`・`here`・`awake` は無し）と `ready`・`reason`（箱が使えないなど） |
+| `POST /lend/work/trees` `{key, project: {id, name}, base, have}` | 作業場所を用意する。`base` のコミットをもう持っていれば 200 `{tree, ready: true}`。無ければ `{tree, ready: false, have: 持っているコミット か ""}` |
+| `POST /lend/work/trees/{tree}/bundle` `{upload_id}` | `/lend/uploads` で送った束を確かめて入れる（`team_bundle` の部品。束は信じない）。200 `{ready: true}` |
+| `POST /lend/work/runs` `{key, tree, unit, prepare, local_only}` | 仕事を 1 つ始める。202 `{run, state, …}`。同じ `key` は同じ run を返す。枠が無ければ 409 `work_full`（`retry_after`） |
+| `GET /lend/work/runs/{run}?after=&wait=` | `{run, revision, state: "preparing"|"running"|"passed"|"failed"|"error"|"canceled", exit_code, seconds, tail（最後の 8 KB）, files: [{id, name, size, sha256}], error: {code, message}}`。変わるまで最大 25 秒待つ |
+| `GET /lend/work/runs?after=&wait=` | 自分の動いている run をまとめて（たくさん並べるとき、待つ要求を 1 本で済ませる） |
+| `POST /lend/work/runs/{run}/cancel` | 止める（子のプロセスごと） |
+| `GET /lend/work/runs/{run}/files/{file}` | 全部の記録（`log.txt`）・`changes.patch`・collect の物。`Range`・`X-Content-SHA256` は asset と同じ |
+| `POST /lend/work/runs/{run}/received` | 受け取った（片付けてよい） |
+- `failed` = コマンドが 0 以外で終わった（答え）。`error` = 動かせなかった（箱・支度・時間切れ・再起動での中断。`code` で分ける: `work_box`・`work_prepare`・`work_timeout`・`interrupted`）。
+- 作業場所は run ごとの使い捨て（`tree` から `git worktree` ではなく、objects を共有した clone）。終わったら消す。tree は最後に使ってから 7 日。
+- 動いている間は `in_use` に出す（自動で眠らせない）。GPU は渡さない。
+- 1 台で同時に動かす数は、貸す側が自分の機械の姿で決める（借りる側の数え間違いで溢れない）。
+- 監査: 誰が・どのプロジェクトの・仕事の名前・結果。コマンドの出力は残さない。
+
+### 頼む側（`app/work/run.py`）
+```
+async def run(project: Path, units: list[Unit], *, prepare=(), kind="run", machines=None, spread=None, local_only=False, on_change=None, job=None) -> Report
+```
+1. 作業場所の今の姿（未コミットの変更も）を 1 つのコミットにする（`team_bundle.snapshot`）。git でないフォルダ・送ってはいけない物（鍵・守る資料）があれば、この機械だけで動かすか、名前を出して止める。
+2. `placement` で候補を決め、寝ている機械は使うと決まってから起こす。起きるのを待つ間も、起きている機械は先に進む。
+3. 機械ごとに、束を 1 回だけ送る。同じ project の 2 回目は足りないコミットだけ。
+4. 列から取って動かす。**この機械の分も、同じ箱・同じ部品（`work/box.py`）で動かす**。
+5. 機械が落ちた・切れた（3 分つながらない）ら、その機械の仕事を列へ戻し、別の機械で動かす。1 つの仕事は 2 回まで。コマンドが失敗しただけのときは、やり直さない。
+6. 途中で残りを止める（`fail_fast`）・取り消しは、動いている全部の機械へ伝える。
+7. 結果: 仕事ごとの機械・秒・終了コード・記録の場所と、全体の「かかった時間・1 台でやったときの見込み」。
+
+### 入口
+- `./deck.sh work machines` / `./deck.sh work run [--on auto|here|<機械>] [--spread one|many] [仕事の名前…]` / `./deck.sh work run -- <コマンド>`。端末の Claude Code・Codex からも使える。結果は 1 行ずつ、最後に落ちた物の終わりの行。終了コードは、全部通れば 0。
+- エージェントの道具 `work_run`・`work_status`（会話・Nexarch のリーダー）。
+- Nexarch の確認のコマンド: チームの「試験をする機械」の選び。種類 `check` の配り方に従う。
+- ワークフローのノード「コマンドを機械で動かす」（`work.run`）。
+- 会話・管制室・Jobs には、今と同じ Job として出る（機械の名前と、終わった数/全部の数）。
+
+## 3. 代理（ControlDeckNode）
+- `/v1/lend/*` はそのまま中継する。代理は、コマンドを動かす口を自分では持たない（代理の AGENTS.md の決まり）。だから、AONEXIS の入っていないゲーム PC は LLM だけを担う。
+- 上流へは HTTP/1.1 で話す（AONEXIS は 1.0 の要求を手元とみなさない）。
+
+## 4. 守ること
+- 箱の外でコマンドを動かさない。箱が作れなければ断る（この機械でも、相手でも）。
+- 許可は 3 つ（Add-on・チーム・コマンド）を別々に選ぶ。取り消したら、動いている物を止める。
+- 守る資料が入ったプロジェクトは `local_only`。手元とみなす機械（`nodes.is_hand`）だけ。
+- 相手から来た物（束・ファイル・文字）は信じない: 大きさの上限・道の確かめ・制御文字を除く。
+- 応答を守る: 数える・送る・束を作るのはスレッドで。配る処理は、仕事が無い間は何も動かさない（常駐のループを足さない）。
+
+## 5. まだしないこと
+- 動いている仕事を途中で別の機械へ移すこと。
+- 1 つの仕事を複数の機械にまたがらせること（モデルの分割など）。
+- GPU の要るコマンドを配ること。
