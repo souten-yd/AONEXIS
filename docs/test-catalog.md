@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 557 ファイル、6745 テスト（目的の未記入 7 ファイル）
-- E2E: 251 spec、697 テスト
+- backend: 559 ファイル、6798 テスト（目的の未記入 7 ファイル）
+- E2E: 253 spec、702 テスト
 
 ## backend（backend/tests）
 
@@ -110,6 +110,39 @@
 - `test_addon_api_rejects_csrf`
 - `test_effective_event_stream_emits_revision_and_user_specific_etag`
 - `test_effective_event_stream_ends_quickly_after_disconnect_without_parking_a_thread` — 切断された SSE はすぐ終わり、変化待ちでスレッドを占有しない。
+
+### backend/tests/test_addon_borrowing.py
+
+目的: ほかの機械の AONEXIS から Add-on を借りる側（登録・起こす・資料を送る・様子・取り消し・受け取り）。 目的: 推論 PC の MediaForge などを、司令塔の会話・Workflow・Project Lab から今までの入口のまま使え、成果物が手元に届くこと。 寝ている・使用中・取り消された・切れたときは、黙って別の機械へ回さず、理由を出して失敗すること。 評価: 約束（docs/addon-lending.md）どおりに答える偽の貸す側（127.0.0.1 の HTTP）へ、本物の nodes.http_client で頼む。届いた要求（道・見出し・本文）と、 こちらの答え・Job・登録・書き出し先・受け取りの知らせを見る。起こすパケットは送らない（node_wake._send_udp を差し替え、偽の貸す側を起こす）。 対象: feature:addons, feature:inference-nodes, file:backend/app/addons/remote.py, file:backend/app/addons/remote_run.py, file:backend/app/addons/borrow_api.py, file:backend/app/addons/registry.py, api:GET /api/v1/addon-borrow, api:POST /api/v1/addon-borrow/machines/{node_id}/request, api:GET /api/v1/addon-borrow/machines/{node_id}, api:DELETE /api/v1/addon-borrow/machines/{node_id}, api:PUT /api/v1/addon-borrow/addons/{addon_id}, api:GET /api/v1/addon-borrow/addons/{addon_id} 根拠: 2026-12-27 利用者「推論 PC の MediaForge・SonicForge を、司令塔の会話や Workflow・Project Lab から使い、できた物は司令塔で受け取る」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_addon_execution はこの機械の Add-on、test_node_ops は代理の操作）。
+
+- `test_request_approve_and_choose` — 目的: 借りたいと頼み、同じ番号を見くらべて許可されたら、選んだ Add-on だけがこの機械の一覧に載ること。
+- `test_local_copy_survives_borrowing_and_updates` — 目的: 同じ Add-on がこの機械にも入っているとき、動かす機械を行き来でき、更新の登録でも選んだ機械が変わらないこと。
+- `test_pending_and_revoked_permission_say_why` — 目的: 許可が無い・取り消されたとき、理由を出して止まり、もう一度許可されれば登録し直さずに続けられること。
+- `test_removed_machine_is_never_replaced_silently` — 目的: 機械の登録を消したら秘密の値を捨て、借りている Add-on は理由つきで使えなくなること。
+- `test_run_shows_the_lenders_steps` — 目的: 借りている Add-on の答えが今までの形で返り、Job に貸す側の段と進み具合が出続けること。
+- `test_workflow_and_delegation_use_the_same_road` — 目的: Workflow・委任・コマンドも、呼ぶ側を変えずに同じ道で借り物を使えること。約束に無い種類と、この機械の物を指す文脈は断ること。
+- `test_sleeping_machine_is_woken_and_used` — 目的: 寝ている機械は、使ったときだけ起こして、起きたら続けること。
+- `test_machine_that_cannot_wake_gives_the_reason` — 目的: 起こす設定が無い・起こしても起きないとき、待ち続けずに理由を出すこと。続けて頼まれても、毎回待たせないこと。
+- `test_busy_machine_answers_at_once` — 目的: ゲーム中などの使用中の機械では、待たずに理由を返すこと。
+- `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
+- `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
+- `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
+- `test_cancel_reaches_the_lender` — 目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
+- `test_files_are_sent_in_pieces_and_only_once` — 目的: 入力の中の grant（この機械の id）は中身を送って渡し、切れたら続きから、同じ中身は送り直さないこと。
+- `test_someone_elses_or_expired_file_is_never_sent` — 目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
+- `test_protected_material_goes_only_to_machines_at_hand` — 目的: 守る資料を扱う実行は、手元とみなす機械にだけ頼むこと。
+- `test_outputs_arrive_at_the_chosen_folder` — 目的: 書き出した物が、頼んだ書き出し先へ、途中で切れても続きから届き、答えの中の asset の id のまま使えること。
+- `test_failed_delivery_keeps_the_work_and_is_retried` — 目的: 受け取りに失敗しても、できた仕事は失敗にせず、理由を Job に残し、後で取り直すこと。壊れた物・同名のある物は置かないこと。
+- `test_names_stay_out_of_the_server_log` — 目的: 書ける Job が無い呼び方（Workflow）で受け取りや実行に失敗しても、ファイルの名前と Add-on の文をサーバーのログへ書かないこと。
+- `test_assets_open_while_the_lender_sleeps` — 目的: Add-on 自身の asset は受け取り箱に届き、貸す側が寝ていても、借りるのをやめた後でも開けること。届いていない物は起こして取りに行くこと。
+- `test_asset_failures_and_cancel_follow_the_inbox` — 目的: 受け取り箱が断った理由がそのまま利用者へ届き、Job を取り消したら受け取りも止まり、頼んだ Project の物はそのプロジェクトへ行くこと。
+- `test_schema_and_tools_are_readable_while_asleep_and_follow_updates` — 目的: 貸す側が寝ていても道具の一覧と入力の形が読め、起きて版が変わっていれば読み直すこと。
+- `test_health_follows_the_lender_without_alarms` — 目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
+- `test_polling_does_not_count_as_use` — 目的: 様子の確認は、寝ている機械を起こさず、起きている機械を「使っている」と数えないこと（使わなければ自動で眠れる）。
+- `test_a_borrowed_addon_is_not_lent_on` — 目的: 借りている Add-on を、この機械からさらに貸さないこと（又貸しになり、持ち主の許可を越える）。
+- `test_screens_point_to_the_machine` — 目的: 借り物の画面・機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。案内には機械の名前と様子が出ること。
+- `test_borrow_api_needs_settings_permission_and_is_audited` — 目的: 借りる設定は settings.manage だけが変えられ、監査に残り、秘密の値は出ないこと。
+- `test_this_machines_addon_is_untouched` — 目的: 借りていない Add-on は、今までどおりこの機械の runtime へ頼み、貸す側へは何も送らないこと。
 
 ### backend/tests/test_addon_bridge.py
 
@@ -248,6 +281,36 @@
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
 - `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
 - `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
+
+### backend/tests/test_addon_inbox.py
+
+目的: 受け取り箱: ほかの機械の Add-on が作った成果物（asset）を、この機械に写して持つ。 目的: - 通信が切れても続きから受け、大きさと SHA-256 が合った物だけに本当の名前を付ける。同じ物は 1 回だけ取る。書きかけを完成品に見せない。 - 置き場は設定に従い、外付けが抜ける・固まる・書けないときは内蔵へ自分で切り替えて、受け取りも画面も止めない。守る資料は内蔵だけ。 - 掃除は古い順で、残す印の物と、自分の記録に無い物は消さない。別の人の物は見えず、HTML などは画面の中で開かない。 根拠: 2026-12-27 利用者「AONEXIS には、MAC 側に成果物が渡るようにして。推論 PC で生成した場合は一時フォルダに移動するとか Project Lab フォルダに移動するとか」 「MAC 本体の寿命を向上させるため、書き換えが多いルートは外部接続の SSD を使うこと」。約束は docs/addon-lending.md の「受け取り」。 対象: feature:addons, api:GET /api/v1/addon-inbox, api:GET /api/v1/addon-inbox/settings, api:PUT /api/v1/addon-inbox/settings, api:GET /api/v1/addon-inbox/{item_id}/content, api:PUT /api/v1/addon-inbox/{item_id}/keep, api:POST /api/v1/addon-inbox/{item_id}/project, api:DELETE /api/v1/addon-inbox/{item_id}, api:POST /api/v1/addons/agent-mcp/call, file:backend/app/addons/inbox.py, file:backend/app/addons/inbox_router.py 評価: 貸す側は httpx の作り物（約束どおりの見出しと Range）。外付けは一時フォルダで代え、抜けた・固まったは確かめる関数を替えて起こす。残った物は、隠しファイルまで数える。
+
+- `test_a_cut_transfer_continues_from_where_it_stopped` — 目的: 途中で 2 回切れても、届いた所の続きから頼み、元と同じ中身になること。次に頼まれたら、もう取りに行かないこと。
+- `test_a_lender_that_restarts_from_the_head_is_written_from_the_head` — 目的: 続きを頼んでも相手が 200 で頭から返したら、書き足さずに頭から書き直すこと。 評価: 中身が 1 回分だけであること。
+- `test_a_body_that_differs_from_its_claim_is_never_shown` — 目的: SHA-256 か大きさが合わない物は、1 回だけ取り直し、それでも違えば何も残さずに断ること。
+- `test_a_lender_that_stays_away_is_given_up_and_continued_next_time` — 目的: 切れたままの相手は、決めた回数で諦め、次に頼まれたら、届いていた所の続きから受けること。 評価: 頼んだ回数と、次の位置。
+- `test_only_a_passing_failure_is_tried_again` — 目的: 無い・断られたはすぐ止め、混雑や停止（5xx）だけ間をあけて頼み直すこと。 評価: 誤りの種類と回数。 対象: receive。 根拠: 約束の「通信」。
+- `test_the_same_asset_asked_twice_at_once_is_fetched_once` — 目的: 同じ物を同時に 2 か所から頼んでも、取りに行くのは 1 回で、同じ物を返すこと。
+- `test_a_cancelled_transfer_is_continued_by_the_next_request` — 目的: 途中で取り消しても書きかけが見えず、次に頼んだ人が続きから受け取れること。前が守る資料なら、続きも守る資料のままであること。
+- `test_a_name_from_the_other_machine_is_only_a_file_name` — 目的: 相手の言う名前で、フォルダの外へ出ない・隠れない・長すぎない・拡張子が付くこと。 評価: できた名前と、置いたフォルダ。
+- `test_the_same_name_gets_a_number` — 目的: 別の物が同じ名前でも、上書きしないこと。 評価: 両方の中身。 対象: receive の名前。 根拠: 依頼の「重なりを直す」。
+- `test_too_little_space_is_refused_before_writing` — 目的: 空きが足りないときは、中身を書き始める前に、大きさと空きを言って断ること。 評価: 文、残った物。 対象: receive。 根拠: 依頼の「空きが足りないときは始める前に断る」。
+- `test_a_missing_drive_falls_back_and_new_items_return_to_it` — 目的: 外付けが抜けたら、内蔵で受けて画面に理由を出し、戻ったら新しい物から外付けへ置くこと。前の物も見つかり、抜けている間も一覧から消えないこと。
+- `test_a_frozen_drive_stops_neither_the_server_nor_the_transfer` — 目的: 外付けの読み書きが返って来なくても（macOS の許可待ち）、短く見切って内蔵で受け、その間もほかの応答を止めないこと。
+- `test_a_drive_lost_in_the_middle_is_replaced_by_the_internal_disk` — 目的: 書いている途中で外付けが抜けても、内蔵で頭から受け直し、頼んだ人へ正しい物を返すこと。 評価: 置いた場所と中身、頼んだ位置。
+- `test_a_full_drive_is_replaced_by_the_internal_disk` — 目的: 外付けの空きだけが足りないときは、断らずに内蔵で受けること。 評価: 置いた場所、外付けに残った物。 対象: receive。 根拠: 依頼の 3。
+- `test_protected_material_stays_inside` — 目的: 守る資料の成果物は、外付けにも、設定で選んだ Project Lab にも自動では置かないこと。前に外付けへ置いた物が守る資料になったら、外付けから消すこと。
+- `test_a_folder_that_leads_out_of_the_drive_is_not_used` — 目的: 外付けの置き場が別の場所を指すリンクなら、そこへは書かず内蔵へ置くこと。 評価: 置いた場所と、リンクの先。 対象: receive。 根拠: AGENTS.md の Path の検査。
+- `test_the_place_follows_the_setting` — 目的: 既定では、Project Lab から頼んだ物はそのプロジェクトの assets へ、ほかは一時フォルダへ置くこと。選んだプロジェクトへ置く設定、無くなったプロジェクトでは一時フォルダに残ること。
+- `test_a_tool_called_from_a_project_marks_its_job` — 目的: Project Lab のプロジェクトで動く AI が Add-on の道具を呼ぶと、その Job にプロジェクトが付き、結果を待つ時にはもう分かること（置き先を決める手がかり）。
+- `test_moving_to_a_project_keeps_what_is_there` — 目的: Project Lab へ移すとき、同じ名前があれば番号を付け、一時フォルダからは無くなり、もう受け取った物として見つかること。一覧に出ない名前は直すこと。
+- `test_sweeping_removes_only_its_own_old_items` — 目的: 日数を過ぎた物と、大きさの上限を超えた分を古い順に消し、残す印の物・受け取ったばかりの物・記録に無い物・Project Lab へ移した物は消さないこと。
+- `test_sweeping_a_half_received_item_waits_a_day` — 目的: 途中で止まった書きかけは、1 日は続きのために残し、過ぎたら消すこと。 評価: 残ったファイル。 対象: sweep。 根拠: 書きかけを溜めないため。
+- `test_another_persons_items_are_not_visible` — 目的: 一覧・中身・残す・移す・消すのどれでも、別の人の物は「無い」と答え、管理者には全員の物が見えること。同じ物を別の人が頼んだら、自分の分を持つこと。
+- `test_media_is_seekable_and_pages_are_only_saved` — 目的: 画像・音・動画は途中からも読めて画面の中で開け、HTML と SVG は保存だけになること。機械の中の場所を画面へ出さないこと。
+- `test_settings_moves_and_removals_are_recorded` — 目的: 設定・移す・消すが監査に残り、つないでいない場所や範囲の外の値は断ること。Project Lab へ移した物を一覧から外しても、プロジェクトの物は残ること。
+- `test_only_connected_writable_external_disks_can_be_chosen` — 目的: 選べる外付けは、今つながっている、読むだけでない、別に足したディスクだけであること（起動ディスク・復旧用・開いた .dmg・ほかの場所は出さない）。
 
 ### backend/tests/test_addon_lending.py
 
@@ -9552,11 +9615,26 @@
 
 - creates a custom role and manages a user at mobile and desktop widths
 
+### frontend/e2e/addon-borrow.spec.ts
+
+目的: 目的: 設定の「ほかの機械の Add-on を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 借り物には機械の名前と様子が出て、この機械へ戻せること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
+
+- 頼む → 番号 → 許可 → 使う → 戻す
+- 借り物の画面は案内になり、起こす・その機械で開くができる
+
 ### frontend/e2e/addon-fullscreen.spec.ts
 
 目的: 目的: 自分の上の行を持つ Add-on が、スマホの画面の端までを使え、それでも AONEXIS のメニューへ必ず戻れる。 評価: 合図の後に殻の上の行が消えて iframe が画面いっぱいになり、余白の px が Add-on へ 1 度だけ渡る。メニューの合図で ドロワーが開く。返す・処理中・画面を離れる・別の nonce の合図で、殻の上の行と余白が正しい側に戻る。 対象: feature:addons 根拠: 2026-12-23 利用者「無駄なエリアが多い。ホームボタンの表示エリアをもっとコンパクトに、全画面表示としたい」
 
 - an Add-on with its own top bar gets the whole phone screen and a way back
+
+### frontend/e2e/addon-inbox.spec.ts
+
+目的: 目的: ほかの機械で作った成果物が、ファイル画面の一覧の上から見つかり、画像と音をその場で見られ、残す・Project Lab へ移す・消すができること。 外付けが見えないときに理由が出て、見えない物は開けないと分かること。置き場の設定が、設定の検索から直接開けて変えられること。何も無いときは場所を取らないこと。 320px・1280px・1440px とも横にはみ出さず、押す所が切れないこと。 根拠: 2026-12-27 利用者「AONEXIS には、MAC 側に成果物が渡るようにして。推論 PC で生成した場合は一時フォルダに移動するとか Project Lab フォルダに移動するとか」 「書き換えが多いルートは外部接続の SSD を使うこと」。 対象: feature:addons, feature:files, route:/files, api:GET /api/v1/addon-inbox, api:PUT /api/v1/addon-inbox/settings, api:POST /api/v1/addon-inbox/{item_id}/project, api:DELETE /api/v1/addon-inbox/{item_id} 評価: 物は page.route で模擬する（受け取りと置き場の本物は backend/tests/test_addon_inbox.py）。何も無い時と設定の読み取りは、試験用サーバーの本物で見る。
+
+- ファイル: 受け取った物を見る・残す・移す・消す（${width}px）
+- ファイル: 受け取った物の置き場の設定（${width}px）
+- ファイル: 何も受け取っていなければ、場所を取らず、メニューからは開ける
 
 ### frontend/e2e/addon-locale.spec.ts
 
@@ -11494,13 +11572,49 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 808・試験 7442・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 228 件
+- 試験ファイル 812・試験 7500・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 266 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_addon_borrowing.py`: `remote.request_permission・check_permission・use。根拠: 約束の「許可」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `registry.install・borrow・return_home・set_enabled(local)・uninstall(local)。根拠: タスク「registry.install の更新で消えないこと」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote._refused・_revoked・health。根拠: タスク「許可が取り消されたときの扱い」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `nodes.delete → remote.purge・remote.lender。根拠: タスク「機械の登録を消したときの扱い」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.invoke・remote_run.invoke。根拠: 約束の「始める」「様子」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.execute_workflow_node・invoke_command・invoke_delegated・invoke_context_action。根拠: タスク「分岐を作らない」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.ready・health`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `node_wake.wake。根拠: 約束の「健康」「実行」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.ready。根拠: タスク「起こす設定が無い・起きないときは理由を出して失敗」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote._refused（nodes.is_busy_error）・health。根拠: タスク「使用中（busy）なら待たずに理由を返す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.start・_Watch.key。根拠: 約束の key。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.cancel`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `jobs.cancel。根拠: 約束の「取り消しは貸す側へも伝える」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._send。根拠: 約束の `/lend/uploads`。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._load_grants（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._guard（nodes.is_hand）。根拠: 約束の「守る資料」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._receive_file・grants.publish。根拠: 約束の「受け取り」1・2・6。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._collect・resume_waiting。根拠: 約束の「受け取り」1・2、タスク「受け取れた物だけを貸す側へ知らせる」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._Watch.log。根拠: AGENTS.md「秘密をログに出さない」。2 台の通し（2026-12-28）で、同名の失敗が名前ごと出た。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.fetch_asset・remote_run.asset・inbox。根拠: 約束の「受け取り」3。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._receive・asset・_ticking`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution._borrowed_asset（InboxError の読み替え）。根拠: 受け取り箱（addons/inbox.py）の約束。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.schema・registry.borrowed_schema・remote.catalog。根拠: 約束の「登録」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.health・health.recheck。根拠: 約束の「健康」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.health・remote_run.invoke（nodes.state().last_used）。根拠: タスク「起きている機械を眠らせない」を避ける。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `addons/lending.py の _session・_chosen・overview。根拠: リーダーの指示「借りた Add-on は、貸せる一覧と GET /lend/addons から外す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `addons/proxy.py・device_sessions.py・remote.where。根拠: タスク 5・6。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `addons/borrow_api.py。根拠: AGENTS.md「API ごとに認証と権限」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.invoke・schema・fetch_asset。根拠: タスク「この機械の Add-on の動きが今までと同じ」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「相手が 200 で頭から返したら書き直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「回数と間をあける上限つき」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
@@ -11707,6 +11821,8 @@
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
+  - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11730,7 +11846,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 32 | 23 |
+| `addons` | 35 | 23 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 14 |
 | `app-studio` | 4 | 2 |
@@ -11740,8 +11856,8 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 15 | 30 |
-| `files` | 5 | 7 |
+| `features-registry` | 15 | 31 |
+| `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 29 | 74 |
@@ -11754,10 +11870,10 @@
 | `opencode` | 3 | 34 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 6 | 22 |
+| `project-lab` | 6 | 23 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 117 |
+| `self-update` | 7 | 118 |
 | `settings` | 2 | 24 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

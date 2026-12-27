@@ -168,7 +168,7 @@ FEATURES: tuple[Feature, ...] = (
        api=["/features", "/jobs"], code=[_B + "features/**", _B + "jobs/**", _F + "features/settings/FeatureAutoUpdate.tsx"],
        docs=["design-release-bundle-features.md"], addons=["system-zstd", "system-gh"]),
     _f("addons", "Add-on", "system", "Add-on の実行環境・契約・Add-on 用の API・プラグイン",
-       api=["/addons", "/addon-lending", "/addon-runtime", "/addon-frame", "/plugins"],
+       api=["/addons", "/addon-borrow", "/addon-inbox", "/addon-lending", "/addon-runtime", "/addon-frame", "/plugins"],
        code=[_B + "addons/**", _B + "addon_runtime/**", _B + "plugins/**", _F + "features/addons/**", _F + "pages/AddonHost.tsx", _F + "api/addon*.ts"],
        docs=["addon-*.md", "design-addon-platform-v2.md", "plugin-sdk.md", "PLAN-agent-production-tools.md"], addons=["media-forge", "sonic-forge", "tale-forge"]),
     _f("diagnostics", "Diagnostics", "system", "不調の診断・負荷の履歴・自己診断", api=["/diagnostics"],

@@ -546,6 +546,9 @@ def delete(node_id: str) -> None:
                 data["settings"].pop("usage_placement", None)
         _save(data)
     _states.pop(node_id, None)
+    from app.addons import remote
+
+    remote.purge(node_id)          # Add-on を借りる許可（秘密の値）も捨てる
 
 
 def api_key_of(node: dict) -> str:

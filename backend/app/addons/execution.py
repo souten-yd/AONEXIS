@@ -17,7 +17,8 @@ from app.http_tls import shared_ssl_context
 from jsonschema import Draft202012Validator, SchemaError, ValidationError
 
 from app.addon_runtime import grants as runtime_grants
-from app.addons import health, registry, tokens
+from app.addons import health, inbox, registry, remote, remote_run, tokens
+from app.security import offline
 from app.security.permissions import ALL_PERMISSIONS
 
 SCHEMA_LIMIT_BYTES = 64 * 1024
@@ -151,7 +152,9 @@ def _find(kind: str, addon_id: str, contribution_id: str, permissions: set[str])
         if not current.get("enabled"):
             raise AddonExecutionError("拡張機能は無効です", code="addon_disabled", status_code=409)
         if declared:
-            raise AddonExecutionError("拡張機能の実行contributionは現在利用できません", code="contribution_unavailable", status_code=409)
+            # 借りている物は、許可・起こせないなどの理由がそのまま次の手になる
+            why = (current.get("health") or {}).get("message") if current.get("machine") else ""
+            raise AddonExecutionError(why or "拡張機能の実行contributionは現在利用できません", code="contribution_unavailable", status_code=409)
         raise AddonExecutionError("実行contributionが見つかりません", code="contribution_not_found", status_code=404)
     return item
 
@@ -212,11 +215,7 @@ def _decode_json(content: bytes, *, label: str, limit: int) -> dict[str, Any]:
     return value
 
 
-async def schema(addon_id: str, path: str, *, subject: str = "discovery") -> dict[str, Any]:
-    key = (registry.revision(), addon_id, path)
-    cached = _schema_cache.get(key)
-    if cached is not None:
-        return cached
+async def _fetch_schema(addon_id: str, path: str, subject: str) -> dict[str, Any]:
     try:
         async with _client(SCHEMA_TIMEOUT_SECONDS) as client:
             response = await client.get(_url(addon_id, path), headers=_headers(addon_id, subject))
@@ -224,7 +223,21 @@ async def schema(addon_id: str, path: str, *, subject: str = "discovery") -> dic
         raise AddonExecutionError("拡張機能のschemaを取得できません", code="schema_unavailable") from exc
     if response.status_code != 200:
         raise AddonExecutionError("拡張機能のschema取得に失敗しました", code="schema_unavailable")
-    value = _decode_json(response.content, label="schema response", limit=SCHEMA_LIMIT_BYTES)
+    return _decode_json(response.content, label="schema response", limit=SCHEMA_LIMIT_BYTES)
+
+
+async def schema(addon_id: str, path: str, *, subject: str = "discovery") -> dict[str, Any]:
+    key = (registry.revision(), addon_id, path)
+    cached = _schema_cache.get(key)
+    if cached is not None:
+        return cached
+    if await asyncio.to_thread(registry.machine_of, addon_id):
+        # 借りている Add-on は、借りるときに読んでおいた物（貸す側が寝ていても、道具の一覧と入力の形が出せる）
+        value = await asyncio.to_thread(registry.borrowed_schema, addon_id, path)
+        if value is None:
+            raise AddonExecutionError("拡張機能のschemaを取得できません", code="schema_unavailable")
+    else:
+        value = await _fetch_schema(addon_id, path, subject)
     try:
         Draft202012Validator.check_schema(value)
     except SchemaError as exc:
@@ -275,6 +288,18 @@ async def invoke(
     result = "success"
     status_code = 0
     try:
+        machine = await asyncio.to_thread(registry.machine_of, addon_id)
+        if machine:
+            output = await remote_run.invoke(
+                machine, kind, addon_id, contribution_id, payload, _delegated_grant_ids(payload),
+                subject=subject, actor_user_id=actor_user_id, grant_ids=grant_ids, local_only=local_only,
+            )
+            if len(json.dumps(output, ensure_ascii=False).encode()) > RESPONSE_LIMIT_BYTES:
+                raise AddonExecutionError("execution responseが上限を超えました", code="response_too_large")
+            # 動いている間に無効にされたら、できていても返さない（様子は途中で寝ることもあるので見ない）
+            if not (await asyncio.to_thread(registry.status, addon_id))["enabled"]:
+                raise AddonExecutionError("拡張機能は無効です", code="addon_disabled", status_code=409)
+            return output
         async with _client(max(1.0, min(timeout, EXECUTION_TIMEOUT_SECONDS))) as client:
             response = await client.post(
                 _url(addon_id, contribution["endpoint"]),
@@ -305,6 +330,10 @@ async def invoke(
     except asyncio.CancelledError:
         result = "canceled"
         raise
+    except remote.RemoteError as exc:
+        result = "canceled" if exc.code == "canceled" else "upstream_error"
+        raise AddonExecutionError(str(exc), code=exc.code, status_code=exc.status, upstream_job_id=exc.upstream_job_id,
+                                  upstream_status=exc.data.get("status")) from exc
     except (httpx.TimeoutException, httpx.NetworkError) as exc:
         result = "upstream_unavailable"
         raise AddonExecutionError("拡張機能serviceへ接続できません", code="upstream_unavailable") from exc
@@ -340,6 +369,30 @@ ASSET_CONTENT_PATHS = {
 }
 
 
+async def _borrowed_asset(addon_id: str, asset_id: str, *, subject: str, actor_user_id: int | None) -> Path | None:
+    """ほかの機械で作った物の、この機械での場所。この機械の Add-on の物なら None。"""
+    machine = await asyncio.to_thread(registry.machine_of, addon_id)
+    if not machine:
+        return None if asset_id.startswith("asset:") else await asyncio.to_thread(remote_run.kept, addon_id, asset_id, actor_user_id)
+    try:
+        return await remote_run.asset(machine, addon_id, asset_id, subject=subject, actor_user_id=actor_user_id)
+    except remote.RemoteError as exc:
+        raise AddonExecutionError(str(exc), code=exc.code, status_code=exc.status) from exc
+    except inbox.InboxError as exc:
+        raise AddonExecutionError(str(exc), code=exc.code, status_code=exc.status_code) from exc
+
+
+def _read_asset(path: Path, limit: int) -> bytes:
+    try:
+        with path.open("rb") as stream:
+            data = stream.read(limit + 1)
+    except OSError as exc:
+        raise AddonExecutionError("asset を取り出せません", code="asset_unavailable", status_code=502) from exc
+    if len(data) > limit:
+        raise AddonExecutionError("asset が大きすぎます", code="asset_too_large", status_code=502)
+    return data
+
+
 @asynccontextmanager
 async def _asset_stream(addon_id: str, path_template: str, asset_id: str, *, subject: str,
                         actor_user_id: int | None) -> AsyncIterator[httpx.Response]:
@@ -365,8 +418,13 @@ async def fetch_asset(addon_id: str, path_template: str, asset_id: str, *, subje
     """Add-on が作った asset の中身を受け取る（Project Lab「声と立ち絵」が rounds へ保存するための 1 本道）。
 
     path_template は `/addon/v1/assets/{id}/content` のように `{id}` を 1 つ含む、Add-on 自身の読み出し口。
-    大きさは limit で打ち切る。
+    大きさは limit で打ち切る。ほかの機械から受け取った物は、この機械の写しを読む（貸す側が寝ていても、借りるのをやめた後でも開ける）。
     """
+    if not _ASSET_ID_PATTERN.fullmatch(asset_id) or "{id}" not in path_template:
+        raise AddonExecutionError("asset の指定が不正です", code="invalid_asset", status_code=422)
+    kept = await _borrowed_asset(addon_id, asset_id, subject=subject, actor_user_id=actor_user_id)
+    if kept is not None:
+        return await asyncio.to_thread(_read_asset, kept, limit)
     chunks: list[bytes] = []
     total = 0
     async with _asset_stream(addon_id, path_template, asset_id, subject=subject, actor_user_id=actor_user_id) as response:
@@ -778,6 +836,7 @@ async def create_agent_tool_job(
     _reject_unscoped_host_paths(arguments)
     validate(tool_schema, arguments, label="agent tool input")
     grant_ids = tuple(_delegated_grant_ids(arguments))
+    confidential = offline.in_confidential_scope()      # 順番を待ってから動く Job は、呼んだ所の印（鍵の会話）を引き継げない
 
     activity = agent_tool_activity(contribution_id, arguments)
     generating = bool(activity and activity.split()[0] in ("Generating", "Editing"))
@@ -793,12 +852,13 @@ async def create_agent_tool_job(
     async def runner(job) -> dict[str, Any]:
         job.log("Add-on agent toolを実行しています")
         try:
-            output = await invoke(
-                "agent_tools", addon_id, contribution_id,
-                {"input": arguments, "correlation": {"job_id": job.id}},
-                subject=f"job:{job.id}", actor_user_id=owner_user_id,
-                grant_ids=grant_ids, permissions=permissions,
-            )
+            with offline.confidential_scope(confidential):
+                output = await invoke(
+                    "agent_tools", addon_id, contribution_id,
+                    {"input": arguments, "correlation": {"job_id": job.id}},
+                    subject=f"job:{job.id}", actor_user_id=owner_user_id,
+                    grant_ids=grant_ids, permissions=permissions,
+                )
         except AddonExecutionError as exc:
             exc.job_id = job.id
             # The existing Job service persists this result while keeping failed
@@ -860,8 +920,10 @@ async def wait_agent_tool_job(job: Any, *, timeout: float = EXECUTION_TIMEOUT_SE
         code = detail.get("code", job.error)
         if not isinstance(code, str) or not _UPSTREAM_CODE.fullmatch(code):
             code = "agent_tool_failed"
+        # 貸す側が寝ている・使用中などは、理由の文がそのまま次の手になる
+        said = str(detail.get("message") or "") if code.startswith("lend") else ""
         raise AddonExecutionError(
-            "Add-on agent tool Jobが失敗しました", code=code, status_code=502,
+            said or "Add-on agent tool Jobが失敗しました", code=code, status_code=502,
             job_id=job.id, upstream_job_id=detail.get("upstream_job_id"),
             upstream_status=detail.get("upstream_status"),
         )

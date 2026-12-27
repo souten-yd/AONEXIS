@@ -390,15 +390,53 @@ def commit_output(output_id: str, principal: RuntimePrincipal) -> dict[str, Any]
     value, meta_path, part = load_output(output_id, principal)
     if part.stat().st_size != value["size"]:
         raise GrantError("output uploadが完了していません")
-    expected = value.get("sha256")
-    if expected:
-        digest = hashlib.sha256()
-        with part.open("rb") as stream:
-            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                digest.update(chunk)
-        if digest.hexdigest() != expected:
-            raise GrantError("output checksumが一致しません")
-    destination_grant = load(value["grant_id"], principal, kind="export")
+    if value.get("sha256") and file_sha256(part) != value["sha256"]:
+        raise GrantError("output checksumが一致しません")
+    receipt = publish(part, load(value["grant_id"], principal, kind="export"), filename=value["filename"],
+                      job_id=value["job_id"], content_type=value["content_type"])
+    meta_path.unlink(missing_ok=True)
+    return receipt
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def output_part(name: str) -> Path:
+    """書き出しの途中のファイルの置き場（addon-outputs/）。"""
+    return _root("addon-outputs") / f"{name}.part"
+
+
+def asset_record(asset_id: str) -> dict[str, Any] | None:
+    """確定した書き出し（`asset:<uuid>`）の記録。無ければ None。"""
+    try:
+        return _read(_root("addon-assets") / f"{_id(asset_id.removeprefix('asset:'))}.json")
+    except GrantError:
+        return None
+
+
+def ensure_vacant(directory: Path, filename: str) -> None:
+    if os.path.lexists(directory / filename):
+        raise GrantError("同名のoutputがすでに存在します")
+
+
+def publish(
+    part: Path, destination_grant: dict[str, Any], *, filename: str, job_id: str | None, content_type: str,
+    asset_id: str | None = None,
+) -> dict[str, Any]:
+    """中身を確かめた途中のファイルを、書き出し先（export grant）へ上書きせずに置き、asset として記録する。
+
+    asset_id は、ほかの機械で確定した物を同じ id で受け取るとき（docs/addon-lending.md の「受け取り」）だけ渡す。"""
+    if Path(filename).name != filename or filename in {"", ".", ".."}:
+        raise GrantError("output filenameが不正です")
+    asset_id = _id(asset_id.removeprefix("asset:")) if asset_id else str(uuid.uuid4())
+    record_path = _root("addon-assets") / f"{asset_id}.json"
+    if record_path.exists():
+        raise GrantError("同じIDの成果物がすでにあります")
     destination_dir = resolved_grant(destination_grant)
     directory_fd = os.open(destination_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     local_name = f".control-deck-output-{uuid.uuid4().hex}.part"
@@ -407,7 +445,7 @@ def commit_output(output_id: str, principal: RuntimePrincipal) -> dict[str, Any]
         if directory_info.st_dev != destination_grant["device"] or directory_info.st_ino != destination_grant["inode"]:
             raise GrantError("export grant対象が選択後に変更されました")
         try:
-            os.stat(value["filename"], dir_fd=directory_fd, follow_symlinks=False)
+            os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
         except FileNotFoundError:
             pass
         else:
@@ -429,7 +467,7 @@ def commit_output(output_id: str, principal: RuntimePrincipal) -> dict[str, Any]
             # works when the grant is on another filesystem.
             os.link(
                 local_name,
-                value["filename"],
+                filename,
                 src_dir_fd=directory_fd,
                 dst_dir_fd=directory_fd,
                 follow_symlinks=False,
@@ -442,32 +480,30 @@ def commit_output(output_id: str, principal: RuntimePrincipal) -> dict[str, Any]
             except FileNotFoundError:
                 pass
             raise
-        info = os.stat(value["filename"], dir_fd=directory_fd, follow_symlinks=False)
+        info = os.stat(filename, dir_fd=directory_fd, follow_symlinks=False)
     finally:
         os.close(directory_fd)
     part.unlink(missing_ok=True)
-    destination = destination_dir / value["filename"]
-    asset_id = str(uuid.uuid4())
-    _atomic_json(_root("addon-assets") / f"{asset_id}.json", {
+    destination = destination_dir / filename
+    _atomic_json(record_path, {
         "id": asset_id,
-        "addon_id": principal.addon_id,
-        "owner_user_id": value["owner_user_id"],
-        "job_id": value["job_id"],
+        "addon_id": destination_grant["addon_id"],
+        "owner_user_id": destination_grant["owner_user_id"],
+        "job_id": job_id,
         "path": str(destination),
         "name": destination.name,
         "size": info.st_size,
-        "content_type": value["content_type"],
+        "content_type": content_type,
         "device": info.st_dev,
         "inode": info.st_ino,
         "created_at": time.time(),
     })
-    meta_path.unlink(missing_ok=True)
     return {
         "asset_id": f"asset:{asset_id}",
-        "job_id": value["job_id"],
+        "job_id": job_id,
         "name": destination.name,
         "size": info.st_size,
-        "content_type": value["content_type"],
+        "content_type": content_type,
     }
 
 

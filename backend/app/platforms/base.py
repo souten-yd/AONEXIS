@@ -275,6 +275,13 @@ class HostPlatform:
         """(物理ディスクの名前, SMART の状態 passed / failed / unknown)。OS の専用の口が無ければ None。"""
         return None
 
+    external_note = ""                       # 外付けのディスクを初めて使うとき、この機械の画面で利用者がする事（画面に出す文）
+
+    def external_drives(self) -> list[dict[str, str]]:
+        """書き換えの多い物を置く場所に選んでよい、別に足したディスク。[{path: ディスクの根, name: 名前}]。
+        今つながっていて、読むだけでない物。書けるかは、使う側が毎回確かめる。"""
+        return []
+
     def network_shown(self, name: str, ips: list[str]) -> bool:
         """画面のネットワークの一覧に出すか。"""
         return name != "lo"

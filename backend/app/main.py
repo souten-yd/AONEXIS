@@ -465,6 +465,8 @@ from app.features.registry import is_enabled as feature_enabled, opencode_enable
 from app.plugins.router import router as plugins_router  # noqa: E402
 from app.addons.router import router as addons_router  # noqa: E402
 from app.commander.lent_teams_router import router as lent_teams_router  # noqa: E402
+from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
+from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
 from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
 from app.addons.proxy import router as addon_frame_router  # noqa: E402
 from app.resources.router import router as resources_router  # noqa: E402
@@ -551,6 +553,8 @@ app.include_router(skills_router, prefix=API)
 app.include_router(plugins_router, prefix=API)
 app.include_router(addons_router, prefix=API)
 app.include_router(lent_teams_router, prefix=API)
+app.include_router(addon_inbox_router, prefix=API)
+app.include_router(addon_borrow_router, prefix=API)
 app.include_router(addon_lending_router, prefix=API)
 app.include_router(addon_lending_admin_router, prefix=API)
 app.include_router(resources_router, prefix=API)

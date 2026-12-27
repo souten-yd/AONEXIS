@@ -26,7 +26,8 @@ export interface FilesDeskProps {
   entryItems: (e: Entry) => MenuItem[];
   pageMenu: ReactNode;
   uploadBar: ReactNode;
-  urlSaves: ReactNode;
+  /** 届いている物（ほかの機械の成果物・URL から保存中の物）。 */
+  arrivals: ReactNode;
   canEdit: boolean;
   onUpload: () => void;
   onNewFolder: () => void;
@@ -86,7 +87,7 @@ export default function FilesDesk(p: FilesDeskProps) {
         {p.canEdit && <button type="button" className="lx-btn" data-primary="" onClick={p.onUpload} aria-label="ファイルをアップロード"><IconUpload />アップロード</button>}
         {p.pageMenu}
       </div>
-      <div className="fd-extra empty:hidden">{p.uploadBar}{p.urlSaves}</div>
+      <div className="fd-extra empty:hidden">{p.uploadBar}{p.arrivals}</div>
       <div className="lx-split flex-1">
         <div className="lx-split-list" data-testid="files-list">
           <div className="fd-head">{head("name", "名前", "fd-c-name")}{head("size", "サイズ", "fd-c-size")}{head("mtime", "更新", "fd-c-time")}<span className="fd-c-menu" /></div>

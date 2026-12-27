@@ -220,7 +220,8 @@ def _session(row: dict[str, Any]) -> Session:
     if row["state"] != "approved":
         raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
     owner_user_id, permissions = _owner(row)
-    return Session(row["id"], row["name"], frozenset(row["addons"]), row["teams"], owner_user_id, permissions)
+    addons = frozenset(row["addons"]) - set(registry.borrowed())        # この機械がほかから借りている物は、又貸ししない
+    return Session(row["id"], row["name"], addons, row["teams"], owner_user_id, permissions)
 
 
 async def open_session(secret: str) -> Session:
@@ -242,7 +243,7 @@ def _chosen(addons: list[str], teams: bool) -> dict[str, Any]:
     if not addons and not teams:
         raise LendError(422, "nothing_to_lend", "貸す物を 1 つ以上選んでください")
     chosen = list(dict.fromkeys(addons))
-    if not set(chosen) <= registry.installed_ids():
+    if not set(chosen) <= registry.installed_ids() - set(registry.borrowed()):
         raise LendError(422, "addon_not_found", "貸す Add-on を、入っている物から選んでください")
     return {"addons": chosen, "teams": teams}
 
@@ -369,7 +370,7 @@ def overview() -> dict[str, Any]:
             })
     return {"pending": pending, "borrowers": approved, "addons": [
         {"id": item["id"], "name": item["name"], "enabled": bool(item["enabled"])}
-        for item in registry.list_addons() if item["state"] != "incompatible"
+        for item in registry.list_addons() if item["state"] != "incompatible" and not item["machine"]
     ]}
 
 

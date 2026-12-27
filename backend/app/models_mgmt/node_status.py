@@ -130,11 +130,12 @@ def _project_runs() -> list[str]:
 
 
 def _resident_addons() -> list[str]:
-    """呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。"""
+    """呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。
+    ほかの機械から借りている物（machine）は、ここでは動いていない。"""
     from app.addons import registry
 
     names = [str(a["name"]) for a in registry.list_addons()
-             if a["enabled"] and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
+             if a["enabled"] and not a.get("machine") and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
     return [f"常駐の Add-on: {'・'.join(names[:4])}"] if names else []
 
 

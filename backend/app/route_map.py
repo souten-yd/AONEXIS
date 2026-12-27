@@ -383,7 +383,28 @@ ROUTES: tuple[Route, ...] = (
           "Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除・全台詞の作り直し（sonic.voice.cast synth を 20 行ずつ・ASR の関門）・保管した見本の音からの登録し直し sonic.voice.create clone。要確認の行を人が聞いて「これでよい」にする accept は Add-on を呼ばず報告 lines-report.json だけを書き換える。見本は読み取り grant で渡す。全員の台詞のまとめての操作は人ごとに同じ列へ積み、今の音の ASR 評価は sonic.transcribe・取り込んだ声（版 0）は sonic.voice.list で名前から探すだけで声は作り直さない）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する",
           ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "project_lab/cast_presets.py", "project_lab/cast_bulk.py", "addons/execution.py"), "ui",
           "作業列は 1 本（GPU は 1 枚・声と画像を同時に回さない）。権限は project_lab.run と workflows.run。保存先はプロジェクトの中だけ（realpath 検査）。ゲームの素材へは書かない。"
-          "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ）"),
+          "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ。ほかの機械で作った物は、受け取った写しから）"),
+    Route("addon-inbox", "addons", "backend", "file",
+          "ほかの機械の Add-on が作った成果物を、この機械の受け取り箱へ写す。置き先は設定（頼んだ場所に合わせる・一時フォルダ・Project Lab のプロジェクトの assets）",
+          ("local_only", "path_check"),
+          _o("addons/inbox.py", "platforms/base.py", "platforms/macos.py", "platforms/linux.py", "project_lab/service.py"), "ui",
+          "通信はしない（中身は呼ぶ側が渡す応答から読む）。.part へ書いて、切れたら続きから、大きさと SHA-256 が合ってから本当の名前にする。一時フォルダは data/addon-inbox/files か、設定で選んだ外付けの AONEXIS/received。"
+          "外付けは使う前に毎回書けるかを短く確かめ、抜けた・固まった・足りないときは内蔵へ切り替える。守る資料の物は、外付けにも Project Lab にも自動では置かない。"
+          "掃除（日数・大きさ。既定 14 日・20 GB）は、自分の記録（data/addon-inbox/records。0600）にある一時フォルダの物だけを消す"),
+    Route("ui-addon-inbox", "frontend", "backend", "api", "受け取った成果物の一覧・中身（Range つき）・残す・Project Lab へ移す・消す・置き場の設定（/api/v1/addon-inbox）", ("auth", "audit"),
+          _o("addons/inbox_router.py", "addons/inbox.py"), "ui",
+          "自分の物だけ（管理者は全部）。画面の中で開くのは画像・音・動画だけで、HTML や SVG などは添付にする。見るのは files.view、残すと移すは files.edit（移すは project_lab.view も）、消すは files.delete、設定は settings.manage"),
+    Route("addon-borrow", "addons", "inference_nodes", "egress",
+          "ほかの機械（登録したノード）の AONEXIS が貸す Add-on を、この機械の Add-on と同じ入口（会話・Workflow・Project Lab・MCP）から使う。頼みと資料を送り、様子を待ち、できた物を受け取る（約束は docs/addon-lending.md）",
+          ("approval", "audit", "local_only", "confidential", "content_fingerprint", "ssrf_guard", "no_secrets", "path_check"),
+          _o("addons/remote.py", "addons/remote_run.py", "addons/execution.py", "addons/borrow_api.py", "addons/registry.py", "addon_runtime/grants.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "ui",
+          "宛先は {ノードの base_url}/lend/… だけで、通信は nodes.http_client（出口の検査と証明書のピン留め）。相手の人が番号を見くらべて許可し、借りる側も settings.manage の人が選んだ物だけが動く。秘密の値は暗号化して data/addon-borrow.json（0600）。"
+          "守る資料と、入力の中のファイル（grant）を送るのは手元の機械（nodes.is_hand）だけ。手元でない機械へは、本文も指紋と照らしてから送る。grant の持ち主・期限・Add-on の確かめは grants.load のまま。"
+          "寝ていれば使うときだけ起こす（様子の確認では起こさない）。書き出した物は途中の名前 → SHA-256 → 上書きせずに頼んだフォルダへ、Add-on 自身の asset は受け取り箱〔addon-inbox〕へ。許可が無い・起きない・使用中は理由を出して失敗し、この機械の Add-on へ黙って切り替えない"),
+    Route("ui-addon-borrow", "frontend", "backend", "api",
+          "ほかの機械の Add-on を使う設定（借りたいと頼む・6 桁の番号・許可の確認・動かす機械を選ぶ・この機械へ戻す）と、借り物の画面の代わりの案内（/api/v1/addon-borrow）", ("auth", "audit", "no_secrets"),
+          _o("addons/borrow_api.py", "addons/remote.py"), "ui",
+          "settings.manage だけ（案内の GET /addons/{id} はログインした人）。秘密の値は返さない。案内の住所は、AONEXIS をじかに登録したノードの住所からだけ作り、分からなければ出さない"),
     Route("addon-delegation", "addons", "addons", "api",
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",

@@ -6,6 +6,7 @@ import { addonLabel, useEffectiveAddons, type AddonHealthAction } from "../api/a
 import { PageHeader } from "../components/PageHeader";
 import { IconGrid } from "../components/icons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
+import { BorrowedGuide } from "../features/addons/BorrowedAddons";
 import { AddonCompanion, EmbeddedAddonView } from "../features/addons/EmbeddedAddonView";
 import { useAuth, useToasts } from "../stores";
 import "../features/addons/addon-host.css";
@@ -43,6 +44,7 @@ export default function AddonHostPage() {
 
   const embedded = (data?.contributions.embedded_views ?? []).find((item) => item.addon_id === addonId && item.id === viewId);
   if (embedded) {
+    if (addon.machine) return <BorrowedGuide addon={addon} viewId={embedded.id} />;
     if (embedded.mobile === "companion" && window.matchMedia("(max-width: 767px)").matches) return <AddonCompanion addon={addon} />;
     return <EmbeddedAddonView key={`${addon.id}:${embedded.id}`} addon={addon} contribution={embedded} routePath={nestedPath ? `/${nestedPath}` : "/"} />;
   }

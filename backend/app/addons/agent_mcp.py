@@ -1681,7 +1681,7 @@ def _resolve_project_directory(project_id: str, relative_directory: object) -> P
 # token が指している今の project の中に限られ、必要な権限も明示発行と同じものを見る。
 # つまり agent が自分で control_deck.project_output_grant を呼べば得られるものと同じで、
 # 省けるのは手順だけである。置き先を選びたいときは今までどおり明示的に呼べばよい。
-AUTO_OUTPUT_DIRECTORY = "assets"
+AUTO_OUTPUT_DIRECTORY = project_lab.OUTPUT_DIRECTORY
 
 
 def _auto_output_grant(
@@ -1695,17 +1695,9 @@ def _auto_output_grant(
     if not isinstance(project_id, str) or addon_id not in _eligible_output_addons(permissions):
         return None
     try:
-        project = project_lab.resolve_project(project_id)
-    except project_lab.ProjectLabError:
-        return None
-    directory = project / AUTO_OUTPUT_DIRECTORY
-    try:
-        # 置き先が無ければ作る。掘るのは project 直下の1段だけで、既にあれば触らない。
-        directory.mkdir(exist_ok=True)
-        if not directory.is_dir() or not directory.resolve().is_relative_to(project):
-            return None
+        directory = project_lab.output_directory(project_lab.resolve_project(project_id))
         grant = runtime_grants.create(addon_id, user.id, str(directory), "export")
-    except (OSError, runtime_grants.GrantError):
+    except (OSError, project_lab.ProjectLabError, runtime_grants.GrantError):
         return None
     # 公開用の metadata は grant_id を返す（内部の id ではない）。
     value = grant.get("grant_id")
@@ -2027,6 +2019,7 @@ async def call_tool(
             owner_user_id=user.id,
             permissions=permissions,
         )
+        job.project_id = claims.get("project_id")
         if addon_id == "media-forge" and contribution_id == "media.generate":
             job.mcp_subject = claims.get("sub")
         result = await execution.wait_agent_tool_job(job)
