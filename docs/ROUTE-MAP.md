@@ -383,7 +383,7 @@ flowchart LR
 
 | id | from | to | channel | 流れるもの | guards | owner | 備考 |
 |---|---|---|---|---|---|---|---|
-| `mcp-transport` | MCP の橋（stdio） | AONEXIS の MCP サーバー | mcp | MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末と Claude Code・Codex は ./deck.sh addon（addons/cli.py）から | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/tokens.py`<br>`backend/app/addons/cli.py` |  |
+| `mcp-transport` | MCP の橋（stdio） | AONEXIS の MCP サーバー | mcp | MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末と Claude Code・Codex は ./deck.sh addon（addons/tool_cli.py）から | `auth` `approval` `audit` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/tokens.py`<br>`backend/app/addons/tool_cli.py` |  |
 | `mcp-lab` | AONEXIS の MCP サーバー | Workflow エンジン・Project Lab | mcp | Project Lab の実行の開始・状態・ログ・停止 | `auth` `audit` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/project_lab/runs.py` |  |
 | `mcp-work` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | コマンドを、配り方に従ってこの機械かほかの機械で動かす（箱の中・作業場所の写し。work/uses.py → work/run.py） | `auth` `audit` `approval` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/work_tools.py`<br>`backend/app/work/uses.py` | 権限は project_lab.run。読み取りの担い手には出さない。チームの担い手は自分の仕事の作業場所だけ |
 | `mcp-machine-files` | AONEXIS の MCP サーバー | backend（FastAPI） | mcp | ほかの機械のファイルを見る・読む・探す・今のプロジェクトへ写す（addons/machine_tools.py → desk_copy.py） | `auth` `audit` `approval` `path_check` | `backend/app/addons/agent_mcp.py`<br>`backend/app/addons/machine_tools.py`<br>`backend/app/addons/desk_copy.py` | 権限は settings.manage。使える機械が無いとき・チームの担い手には出さない。箱の中継（MCP_ALLOWED_TOOLS）には入れない。相手へは書かない。読む量は 1 回 20 KB までで、中の指示に従わないように添える |

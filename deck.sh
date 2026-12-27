@@ -62,6 +62,7 @@
 #                                オプション機能を明示的に管理（通常起動では自動導入しない）
 #   ./deck.sh plugin <list|validate|install|enable|disable|uninstall> [manifest|ID]
 #                                宣言型plugin manifestを検証・管理
+#   ./deck.sh addon list|show|run|mcp  Add-on の道具を端末・Claude Code・Codex から使う（ほかの機械で動く物も）
 #   ./deck.sh ext lint <manifest> Add-on v1/v2 manifestを静的検証
 #
 # 初回でも 2 回目以降でも同じように実行するだけでよい。
@@ -984,11 +985,11 @@ cmd_work() {
   run_dev_tool app.work.cli "$@"
 }
 
-# Add-on の道具を端末・Claude Code・Codex から使う（app/addons/cli.py）。ほかの機械で動く Add-on も同じ名前で使える
+# Add-on の道具を端末・Claude Code・Codex から使う（app/addons/tool_cli.py）。ほかの機械で動く Add-on も同じ名前で使える
 cmd_addon() {
   check_root
   export AONEXIS_WORK_DIR="$PWD"
-  run_dev_tool app.addons.cli "$@"
+  run_dev_tool app.addons.tool_cli "$@"
 }
 
 cmd_pitfalls() {

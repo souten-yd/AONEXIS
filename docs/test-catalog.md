@@ -159,15 +159,6 @@
 - `test_bridge_rate_limits_and_audits_without_message_body`
 - `test_bridge_requires_csrf_and_available_view`
 
-### backend/tests/test_addon_cli.py
-
-目的: 端末・Claude Code・Codex から Add-on の道具を使う口（./deck.sh addon）。 対象: file:backend/app/addons/cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh 根拠: 2026-12-28 利用者「（Mac に）インストールしていなくても推論PCにインストールしていれば…自由に使えること。例えば Mac の OpenCode や CLI からアクセスできるように」。
-
-- `test_a_tool_on_another_machine_is_listed_and_run_by_name` — 目的: 入れていない Add-on も、動く機械が分かる形で並び、同じ名前で使えて、届いたファイルの場所が返る。
-- `test_wrong_requests_say_why` — 目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。
-- `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
-- `test_the_tools_work_without_opencode` — 目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。
-
 ### backend/tests/test_addon_contract.py
 
 目的: 目的: Add-on の manifest 契約（v1 互換・v2・未知の項目・危険な URL）と ext-lint の検査が一貫していること。 評価: v1 の契約は互換のまま振り分けられる。v2 の契約範囲を守り、未知の実行契約・危険な URL を拒否する。表示だけの未知の項目は警告つきで無視。ext-lint は v2 を受け付け、不正・危険な manifest を拒否する。 対象: feature:addons, file:backend/app/addons/schema.py
@@ -547,6 +538,15 @@
 - `test_delete_by_owner`
 - `test_selftest_reports_leftovers`
 - `test_probe_for_the_route_is_refused_without_404` — Add-on が口の有無を確かめる方法を固定する（404 は「この ControlDeck に口が無い」の意味に使われる）。
+
+### backend/tests/test_addon_tool_cli.py
+
+目的: 端末・Claude Code・Codex から Add-on の道具を使う口（./deck.sh addon）。 対象: file:backend/app/addons/tool_cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh 根拠: 2026-12-28 利用者「（Mac に）インストールしていなくても推論PCにインストールしていれば…自由に使えること。例えば Mac の OpenCode や CLI からアクセスできるように」。
+
+- `test_a_tool_on_another_machine_is_listed_and_run_by_name` — 目的: 入れていない Add-on も、動く機械が分かる形で並び、同じ名前で使えて、届いたファイルの場所が返る。
+- `test_wrong_requests_say_why` — 目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。
+- `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
+- `test_the_tools_work_without_opencode` — 目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。
 
 ### backend/tests/test_agent_tool_activity_label.py
 

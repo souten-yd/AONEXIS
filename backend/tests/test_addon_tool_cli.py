@@ -1,6 +1,6 @@
 """端末・Claude Code・Codex から Add-on の道具を使う口（./deck.sh addon）。
 
-対象: file:backend/app/addons/cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh
+対象: file:backend/app/addons/tool_cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh
 根拠: 2026-12-28 利用者「（Mac に）インストールしていなくても推論PCにインストールしていれば…自由に使えること。例えば Mac の OpenCode や CLI からアクセスできるように」。
 """
 from __future__ import annotations
@@ -17,7 +17,7 @@ TOOL = {"name": "media.generate", "description": "MediaForge: 画像を作る\n�
 @pytest.fixture()
 def cli(admin_client, monkeypatch, tmp_path):
     """本体への通信だけを TestClient に替えた CLI。入っている Add-on は、推論 PC で動く media-forge 1 つ。"""
-    from app.addons import cli as module
+    from app.addons import tool_cli as module
     from app.addons import execution, inbox, registry
     from app.addons import agent_mcp
     from app.project_lab import service as project_lab
