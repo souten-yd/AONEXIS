@@ -86,7 +86,7 @@ export default function FilesDesk(p: FilesDeskProps) {
         {p.pageMenu}</>}
       </div>
       <div className="fd-extra empty:hidden">{p.uploadBar}{p.arrivals}</div>
-      {p.away ? <div className="min-h-0 flex-1 overflow-y-auto"><div className="max-w-2xl py-4">{p.away}</div></div> : <div className="lx-split flex-1">
+      {p.away ? <div className="min-h-0 flex-1 overflow-y-auto"><div className="max-w-2xl px-6 py-4">{p.away}</div></div> : <div className="lx-split flex-1">
         <div className="lx-split-list" data-testid="files-list">
           <div className="fd-head">{head("name", "名前", "fd-c-name")}{head("size", "サイズ", "fd-c-size")}{head("mtime", "更新", "fd-c-time")}<span className="fd-c-menu" /></div>
           {p.loading ? <div className="grid gap-2 py-2">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}</div>

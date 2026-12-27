@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 580 ファイル、7073 テスト（目的の未記入 7 ファイル）
-- E2E: 257 spec、726 テスト
+- E2E: 258 spec、743 テスト
 
 ## backend（backend/tests）
 
@@ -11275,6 +11275,28 @@
 
 - notification kinds and quiet hours are saved and shown
 
+### frontend/e2e/one-desk.spec.ts
+
+目的: 目的: ほかの機械（相手）のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使える。 別の機械へ切り替えた直後の削除・保存・送信は、必ずその機械へ行き、もう一方には 1 つも届かない。 評価: 2 台とも同じ道・同じ名前の中身で模擬し（support/desk.ts）、変える頼みがどちらへ届いたかを全部数える。混ざれば落ちる。 対象: file:frontend/src/api/machine.ts, file:frontend/src/features/machines/machines.ts, file:frontend/src/pages/Files.tsx, file:frontend/src/pages/ProjectLab.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/pages/Terminal.tsx 根拠: 2026-12-28 利用者「推論 PC で開発し、1 台のように見えるように」。約束は docs/one-desk.md。 */
+
+- Files: 切り替えた直後の保存と削除は、その機械だけへ行く
+- Files（PC の幅）: 消す先は、今開いている機械
+- Files: 名前の変更を開いたまま「戻る」で機械が替わったら、入力の面は閉じる
+- Files: 文を直して保存する先と、画像の URL は、開いた機械
+- Files: 送っている途中で切り替えても、残りの部分は始めた機械へ行く
+- Project Lab: 相手のプロジェクトの名前の変更と削除は、相手へ行く
+- Project Lab（PC の幅）: 実行・ログ・停止・下見・続きを作るが、開いたプロジェクトの機械で動く
+- AI アシスタント: 相手のプロジェクトを選ぶと、文を持ったまま相手で始まり、返事・許可・変更・停止も相手とやり取りする
+- AI アシスタント: 会話の一覧に両方が並び、行の操作はその会話の機械へ行く
+- AI アシスタント: 送った直後に切り替えても、返事の流れと添付は始めた機械のまま
+- 端末: 開く機械を選べて、開く・閉じるはその機械へ行く
+- 寝ている機械の会話: 覚えた題名を薄く並べ、押すまで起こさない
+- 寝ている機械: 起こすのは押したときだけ。最後に見た一覧を薄く出し、起きたらそのまま開く
+- 使えない機械（${state}）: 理由が出て、変える操作は出ない
+- 機械が手元だけのとき、何も増えない
+- 使えない機械の指定は、手元へ頼みを出さずに断る
+- 画面の部品は、対象の道の宛先を api/machine.ts だけで決める
+
 ### frontend/e2e/opencode-child-model.spec.ts
 
 目的: 目的: (1) 設定の「子エージェントのモデル」で、親と同じ・指定・自動を選べ、別の機械（登録ノード）のモデルが選べること。 (2) 裏の子がモデルの順番待ちのとき、カードに「止まっているかも」ではなく「モデルの順番待ち（同時 N・他に M 件）」と どの機械のモデルで動くかが出ること。320px で横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 本番。親と裏の子 2 つが同時 1 の Maya を取り合い、子が 99 分経っても終わらず「16 分動きなし」と出た。 利用者「別の推論 API PC を使って子の動作ができるようにしてほしい。例えば、この作業をゲーム用 PC に任せられるようにする」。 評価: 選択肢の中身・順番待ちの言葉・stalled が出ないこと・横あふれ 0。画面写真を目で見る。 対象: file:frontend/src/features/opencode/RolesPanel.tsx, file:frontend/src/features/workflows/OpenCodeActivity.tsx
@@ -11996,7 +12018,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7799・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 838・試験 7816・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12356,14 +12378,14 @@
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 62 |
+| `assistant` | 7 | 63 |
 | `auth-access` | 16 | 71 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 32 |
-| `files` | 6 | 7 |
+| `files` | 6 | 8 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 29 | 74 |

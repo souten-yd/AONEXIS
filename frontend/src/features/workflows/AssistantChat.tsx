@@ -447,8 +447,6 @@ export default function AssistantChat() {
 
   // モデルの一覧（種類ごとのまとまり）。OpenCode で使うモデルは、選んだモデル → Models の既定 → 従来の順番、の順
   const { data: choices } = useModelChoices(can("workflows.edit"), convId || null, protectedView);
-  // 相手の機械では、接続先は相手の答えのとおりにする（手元の接続先を送らない）
-  useEffect(() => { if (!here && choices?.base_url) setBaseUrl(choices.base_url); }, [here, choices?.base_url]);
   // 鍵つき一覧の管理下ローカルモデルだけを採用する。未取得・失敗時にも外部モデルを表示/送信しない。
   const secretGroups = (choices?.secret ? choices.groups : []).filter((group) => group.id === "local")
     .map((group) => ({ ...group, models: group.models.filter((item) => !item.external && item.chat) }));
@@ -459,7 +457,8 @@ export default function AssistantChat() {
     || (!choices?.secret && managedEndpoint?.models.includes(secretSelection)
       && !managedEndpoint.external_models?.some((item) => item.id === secretSelection));
   const activeModel = protectedView ? (isSecretLocal ? secretSelection : "auto") : model;
-  const activeBase = protectedView ? secretBase ?? "" : baseUrl;
+  // 相手の機械へは接続先を送らない（相手が自分の既定の接続先を使う。一覧が届く前にすぐ送っても、手元の接続先が混ざらない）
+  const activeBase = !here ? undefined : protectedView ? secretBase ?? "" : baseUrl;
   const autoTarget = endpoints?.find((ep) => ep.base_url === activeBase)?.auto_resolves_to ?? null;
   // 「自動」の行き先: 最後の返事を作った機械とモデル（応答にある事実）。まだ無ければ、この機械で使う見込みのモデル
   const answered = [...messages].reverse().find((m) => m.role === "assistant" && m.answered)?.answered;
@@ -2399,8 +2398,8 @@ export default function AssistantChat() {
                 </select>
               ) : (
                 <div className="flex min-w-0 gap-1.5">
-                  <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8765/api/v1/llm/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
-                  <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="llama3.2" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
+                  {here && <input value={baseUrl} onChange={(e) => setBaseUrl(e.target.value)} placeholder="http://127.0.0.1:8765/api/v1/llm/v1" className="min-w-0 w-1/2 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />}
+                  <input value={model} onChange={(e) => setModel(e.target.value)} placeholder="llama3.2" className="min-w-0 flex-1 rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-base dark:border-zinc-700 dark:bg-zinc-900 sm:text-sm" />
                 </div>
               )}
               {protectedView && (

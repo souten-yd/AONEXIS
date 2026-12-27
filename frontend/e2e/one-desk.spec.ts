@@ -151,7 +151,7 @@ test("Project Lab（PC の幅）: 実行・ログ・停止・下見・続きを�
   await expect.poll(() => desk.writes("pc").filter((call) => /runs$/.test(call)).length).toBe(1);
   await expect.poll(() => desk.log.some((call) => call.on === "pc" && call.path.endsWith("/logs"))).toBe(true);
   // 動いている Web の画面も、答えの道のまま、この画面の中で開く
-  await page.route(/\/project-view\//, (route) => route.fulfill({ contentType: "text/html", body: "<p>相手で動いています</p>" }));
+  await page.route(/\/project-view\//, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<p>相手で動いています</p>" }));
   Object.assign(desk.pc.runs[0], { profileType: "web", previewReady: true, previewUrl: "/project-view/r/1/key/" });
   await expect(page.frameLocator('iframe[title="Web preview"]').getByText("相手で動いています")).toBeVisible();
   await page.getByRole("button", { name: /停止/ }).first().click();
@@ -183,7 +183,8 @@ test("AI アシスタント: 相手のプロジェクトを選ぶと、文を持
   await expect.poll(() => desk.pc.streams.size).toBe(1);
   const sent = desk.log.find((call) => call.path.endsWith("/send"))!;
   expect(sent.on).toBe("pc");
-  expect(sent.body).toMatchObject({ content: "機能を足して", mode: "code", code_project: "only-pc", base_url: "http://pc.invalid/v1" });   // 手元の接続先を送らない
+  expect(sent.body).toMatchObject({ content: "機能を足して", mode: "code", code_project: "only-pc" });
+  expect(sent.body).not.toHaveProperty("base_url");                    // 手元の接続先を送らない（相手が自分の物を使う）
   const [reply] = [...desk.pc.streams.keys()];
   desk.say("pc", { type: "delta", content: "作っています" });
   desk.say("pc", { type: "permission", permission: { id: "p1", action: "bash", resources: ["npm test"], status: "pending" } });
