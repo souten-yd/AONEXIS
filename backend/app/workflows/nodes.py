@@ -2641,12 +2641,19 @@ NODE_TIMEOUTS = {
 }
 
 # Optional integrationはfeature有効時だけexecutorへ登録する。通常起動ではimportもしない。
-from app.features.registry import opencode_enabled as _opencode_enabled
+from app.features.registry import follow_switch as _follow_switch
 
-if _opencode_enabled():
+
+def _code_agent(enabled: bool) -> None:
+    if not enabled:
+        NODE_EXECUTORS.pop("code.agent", None)
+        return
     from app.integrations.opencode.node import node_code_agent
 
     NODE_EXECUTORS["code.agent"] = node_code_agent
     NODE_TIMEOUTS["code.agent"] = 3660
+
+
+_follow_switch("opencode-v2", _code_agent)
 
 DEFAULT_NODE_TIMEOUT = 120

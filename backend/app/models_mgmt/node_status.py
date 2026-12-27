@@ -59,13 +59,17 @@ def gpu_section() -> dict:
 
 def _model_row(item: dict) -> dict:
     role = str(item.get("role") or "llm")
-    kind = "vlm" if role == "llm" and item.get("mmproj_path") else KIND_BY_ROLE.get(role, role)
-    ctx = item.get("ctx_size")
+    from app.models_mgmt import compaction, gateway, runtime_provider
+
+    sees = role == "llm" and gateway.instance_sees_images(item)
+    kind = "vlm" if sees else KIND_BY_ROLE.get(role, role)
+    ctx = compaction.window_of(item) or None         # 1 要求で使える窓（並列で分ける設定なら割った後）
     dim = item.get("embedding_dim") or item.get("dimensions")
     return {"id": str(item.get("alias") or ""), "kind": kind, "loaded": bool(item.get("loaded")),
-            "context_length": int(ctx) if isinstance(ctx, (int, float)) and not isinstance(ctx, bool) else None,
+            "context_length": ctx,
             "embedding_dim": int(dim) if kind == "embedding" and isinstance(dim, (int, float)) and not isinstance(dim, bool) else None,
-            "runtime": str(item.get("runtime") or "")}
+            "runtime": str(item.get("runtime") or ""),
+            **({"vision": sees, "tools": runtime_provider.tools_of(str(item.get("runtime") or ""))} if role == "llm" else {})}
 
 
 def models_section() -> list[dict]:
@@ -73,10 +77,28 @@ def models_section() -> list[dict]:
 
     try:
         # 重みのファイルが無い登録は、他の機械へ「使えるモデル」として知らせない
-        return [_model_row(i) for i in local_llm.list_instances() if i.get("alias") and weights.usable(i)]
+        rows = [_model_row(i) for i in local_llm.list_instances() if i.get("alias") and weights.usable(i)]
+        return rows + _inside_nodes({r["id"] for r in rows})
     except Exception:  # noqa: BLE001 - 設定の破損で口を落とさない
         logger.warning("モデルの一覧が読めません", exc_info=True)
         return []
+
+
+def _inside_nodes(known: set[str]) -> list[dict]:
+    """この機械の中で動く、loopback に登録した実行環境（Splash など）のモデル。別の機械（ノード）の物は載せない。"""
+    from app.models_mgmt import nodes
+
+    out: dict[str, dict] = {}
+    for node in nodes.list_nodes():
+        if not (nodes.on_this_machine(node) and nodes.is_hand(node) and nodes.is_available(node)):
+            continue
+        for model in node.get("models") or []:
+            fact = nodes.fact_of(node, model)
+            if model not in known:
+                out.setdefault(model, {"id": model, "kind": "vlm" if fact.get("vision") else "chat", "loaded": nodes.has_loaded(node, model),
+                                       "context_length": fact.get("ctx"), "embedding_dim": None, "runtime": "node",
+                                       "vision": bool(fact.get("vision")), "tools": bool(fact.get("tools"))})
+    return list(out.values())
 
 
 def slots_section(items: list[dict]) -> dict:
@@ -99,7 +121,7 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _people):
+    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _people):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
@@ -130,12 +152,28 @@ def _project_runs() -> list[str]:
 
 
 def _resident_addons() -> list[str]:
-    """呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。"""
+    """呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。
+    ほかの機械から借りている物（machine）は、ここでは動いていない。"""
     from app.addons import registry
 
     names = [str(a["name"]) for a in registry.list_addons()
-             if a["enabled"] and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
+             if a["enabled"] and not a.get("machine") and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
     return [f"常駐の Add-on: {'・'.join(names[:4])}"] if names else []
+
+
+def _lent_results() -> list[str]:
+    """ほかの機械へ貸した Add-on の成果物で、まだ取りに来ていない物（終わってから 6 時間まで）。寝ると受け取れない。"""
+    from app.addons import lending
+
+    count = lending.awaiting()
+    return [f"受け取り待ちの成果物 {count} 件"] if count else []
+
+
+def _lent_teams() -> list[str]:
+    """ほかの機械から任された Nexarch のチーム（動いている間と、質問を待つ 30 分）。"""
+    from app.commander import lent_teams
+
+    return lent_teams.in_use()
 
 
 def _people() -> list[str]:
@@ -169,6 +207,11 @@ def build(usage: dict | None = None) -> dict:
         "in_use": in_use(),
         "time": time.time(),
     }
+
+
+def lender_name() -> dict:
+    """Add-on を貸す側としての名乗り（addons/lending.py）。node の欄と同じ値。"""
+    return {"name": socket.gethostname(), "version": _app_version()}
 
 
 def _app_version() -> str:

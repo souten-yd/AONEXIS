@@ -26,8 +26,9 @@ import shlex
 import threading
 import time
 
-from app.commander import leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
+from app.commander import accounts, leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
 from app.config import get_config
+from app.platforms import host
 from app.security.permissions import ALL_PERMISSIONS
 
 logger = logging.getLogger(__name__)
@@ -172,6 +173,21 @@ def _chain(team: dict) -> list[dict]:
             keys.add(team_roles.endpoint_key(ep))
             out.append(ep)
     return out
+
+
+def unavailable(team: dict) -> str:
+    """このチームのチームリーダーを、この機械で動かせない理由（空なら動かせる）。CLI が入っていて、ログインしているかを見る。"""
+    chain = _chain(team)
+    if team.get("local_only"):
+        chain = [ep for ep in chain if not teams.endpoint_local_problem(ep)]
+        if not chain:
+            return "守る会話・守る資料のチームはローカル LLM だけで動かしますが、ローカル LLM のチームリーダーがいません"
+    if not host.tool("podman"):
+        return team_runner.NO_BOX
+    if any(accounts.can_open(str(ep.get("cli")), str(ep.get("account") or accounts.DEFAULT_ACCOUNT)) for ep in chain):
+        return ""
+    names = "・".join(dict.fromkeys(accounts.CLIS[str(ep["cli"])].name for ep in chain if ep.get("cli") in accounts.CLIS))
+    return f"チームリーダーになる {names} が入っていないか、ログインしていません"
 
 
 def _begin(team_id: str, goal: str, *, resume: bool, ep: dict, carry: dict | None = None) -> int:
@@ -496,6 +512,7 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
     with teams._lock:  # noqa: SLF001
         all_teams = teams._load()  # noqa: SLF001
         team = teams._find_team(all_teams, team_id)  # noqa: SLF001
+        teams.refuse_remote(team)
         run = team.get("leader_run")
         if isinstance(run, dict) and run.get("status") == "running":
             raise teams.TeamError("チームリーダーは実行中です", 409)
@@ -676,8 +693,6 @@ def close(team_id: str, summary: str, *, landed: bool = False) -> dict:
     text = teams.clean_text(summary, "まとめ", teams.TEXT_MAX) or "完了にしました"
     # 走っているリーダー・担い手の実行は、閉じる前に止める（既存の stop と stop_run を使い回す）。
     # 2026-11-29 本番: 閉じても担い手の実行（箱の podman）が止まらず動き続け、手で止めた（docs/ISSUES.md）。
-    with teams._lock:  # noqa: SLF001
-        teams._find_team(teams._load(), team_id)  # noqa: SLF001
     stop(team_id)
     if not team_runner.stop_team_and_wait(team_id):
         raise teams.TeamError("走っている実行が止まりませんでした。少し待ってからもう一度閉じてください", 409)
@@ -708,7 +723,7 @@ def stop(team_id: str) -> bool:
 
     印（stop_requested）を先に板へ残す: 止めた直後に ControlDeck が再起動しても、自動の再開で
     利用者が止めたはずのものが動き出さないように（brief D・2026-11-28）。"""
-    teams._find_team(teams._load(), team_id)  # noqa: SLF001
+    teams.refuse_remote(teams._find_team(teams._load(), team_id))  # noqa: SLF001
 
     def mark(team: dict) -> None:
         if isinstance(team.get("leader_run"), dict):
@@ -780,7 +795,7 @@ def recover_interrupted() -> dict:
     planned_update = _planned_update_restart()
     with teams._lock:  # noqa: SLF001
         all_teams = teams._load()  # noqa: SLF001
-        for team in all_teams:
+        for team in teams.here(all_teams):
             run = team.get("leader_run")
             if not (isinstance(run, dict) and run.get("status") == "running") or team_runner.is_active(team["id"], 0):
                 continue
@@ -818,7 +833,7 @@ def recover_interrupted() -> dict:
         if out["leaders"]:
             teams._save(all_teams)  # noqa: SLF001
     # 再開は排他の外で（resume が板を読み書きし、実行のスレッドも始まる）
-    for team in teams._load():  # noqa: SLF001
+    for team in teams.here(teams._load()):  # noqa: SLF001
         run = team.get("leader_run") or {}
         if not run.pop("startup_pending", None):
             continue

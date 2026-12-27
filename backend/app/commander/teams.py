@@ -262,6 +262,22 @@ def _find_team(teams: list[dict], team_id: str) -> dict:
     raise TeamError("チームが見つかりません", 404)
 
 
+def is_remote(team: dict) -> bool:
+    """ほかの機械で動かしているチーム（板にあるのは写し。動かす処理は remote_teams だけが触る。docs/remote-teams.md）。"""
+    return bool(team.get("machine"))
+
+
+def here(teams: list[dict]) -> list[dict]:
+    """この機械で動かすチームだけ。配り手・見張り・起動時の回収が使う。"""
+    return [team for team in teams if not is_remote(team)]
+
+
+def refuse_remote(team: dict) -> None:
+    if is_remote(team):
+        name = str((team.get("remote") or {}).get("name") or "ほかの機械")
+        raise TeamError(f"このチームは「{name}」で動いているので、この操作はできません", 409)
+
+
 def _find_task(team: dict, task_id: int) -> dict:
     for task in team.get("tasks", []):
         if task.get("id") == task_id:

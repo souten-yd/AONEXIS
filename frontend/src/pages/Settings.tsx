@@ -32,6 +32,7 @@ import { UpdateHistoryList } from "../features/settings/UpdateHistory";
 import { OPENCODE_SETUP_KEYS, setupPending, useOpenCodeWorkflow } from "../features/opencode/FeatureSetup";
 import { addonLabel, delegationKey, useInstalledAddons, type AddonActivity, type InstalledAddon } from "../api/addons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
+import { BorrowSheet, BorrowedMachine, ReturnButton } from "../features/addons/BorrowedAddons";
 import { IconBell, IconChat, IconChevronRight, IconChip, IconKey, IconNews, IconPalette, IconPlugin, IconPower, IconSearch, IconShieldCheck, IconSparkle, IconUser, IconUsers, IconX, IconFan, IconUpdate, IconWatch } from "../components/icons";
 import { KeysSettings, ResearchLimitsCard } from "../features/settings/KeysSettings";
 import { WebReadingSettings } from "../features/settings/WebReadingSettings";
@@ -47,6 +48,7 @@ import { ExpertHint, ExpertSwitch, setExpert, useExpert } from "../components/Ex
 import { MachinesCard } from "../features/settings/UsagePlacementSettings";
 import { UsageRows } from "../features/settings/UsageRows";
 import { AiTasksSettings } from "../features/settings/AiTasksSettings";
+import { AddonLendingSettings, LendRequests } from "../features/settings/AddonLendingSettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
@@ -447,7 +449,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       ]} />
     </>;
     // カードの中身（推論の機械）は InferenceNodesSettings が持つ。作業ごとにどれを使うかは「入り切り」。
-    case "nodes": return <><InferenceNodesSettings /><MachinesCard /></>;
+    case "nodes": return <><LendRequests /><InferenceNodesSettings /><AddonLendingSettings /><MachinesCard /></>;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "cloud": return <>
       <Lazy><CloudProviders /></Lazy>
@@ -1234,6 +1236,7 @@ function ExtensionsSection() {
   const [searchParams] = useSearchParams();
   const [manifestText, setManifestText] = useState(EXTENSION_EXAMPLE);
   const [showInstall, setShowInstall] = useState(false);
+  const [borrowing, setBorrowing] = useState(false);
   const [removing, setRemoving] = useState<{ id: string; api: "v1" | "v2" } | null>(null);
   const [reviewing, setReviewing] = useState<InstalledAddon | null>(null);
   const [reviewDelegations, setReviewDelegations] = useState<string[]>([]);
@@ -1328,6 +1331,8 @@ function ExtensionsSection() {
         <div><h2 className="text-sm font-semibold">拡張機能</h2><p className="mt-1 text-xs text-zinc-400">別プロセスのサービスを、検証済みmanifestと明示した権限で接続します。従来形式も同じ一覧で管理します。</p></div>
         <button onClick={() => setShowInstall((value) => !value)} className="shrink-0 rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white hover:bg-accent-700">manifest登録</button>
       </div>
+      <button type="button" onClick={() => setBorrowing(true)} className="mb-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-xl bg-zinc-50 px-3 text-left text-sm font-medium hover:bg-zinc-100 dark:bg-zinc-950 dark:hover:bg-zinc-800">ほかの機械の Add-on を使う<IconChevronRight className="h-4 w-4 shrink-0 text-zinc-400" /></button>
+      {borrowing && <BorrowSheet onClose={() => setBorrowing(false)} />}
       {showInstall && <div className="mb-3 space-y-2 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950">
         <label className="block text-xs font-medium">control-deck-addon.json（api_version 1/2）</label>
         <textarea aria-label="Extension manifest JSON" value={manifestText} onChange={(event) => setManifestText(event.target.value)} spellCheck={false}
@@ -1338,11 +1343,11 @@ function ExtensionsSection() {
         {(extensions ?? []).map((extension) => <div key={`v2-${extension.id}`} className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
           <div className="flex flex-wrap items-center gap-2">
             <span className={`h-2.5 w-2.5 rounded-full ${extension.enabled ? "bg-emerald-500" : "bg-zinc-300 dark:bg-zinc-600"}`} />
-            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p title={extension.name} className="min-w-0 truncate text-sm font-semibold">{extension.name}<span className="num ml-2 text-[10px] font-normal text-zinc-400">v{extension.version}</span></p><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-semibold text-zinc-500 dark:bg-zinc-800">SERVICE</span><AddonStatusChip state={extension.state} /></div><p className="mt-1 truncate text-[11px] text-zinc-400">{extension.health?.message || addonStateMessage(extension.state)}</p></div>
+            <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p title={extension.name} className="min-w-0 truncate text-sm font-semibold">{extension.name}<span className="num ml-2 text-[10px] font-normal text-zinc-400">v{extension.version}</span></p><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-semibold text-zinc-500 dark:bg-zinc-800">SERVICE</span><AddonStatusChip state={extension.state} /></div><p className="mt-1 truncate text-[11px] text-zinc-400">{extension.health?.message || addonStateMessage(extension.state)}</p>{extension.machine && <BorrowedMachine machineId={extension.machine} />}</div>
             <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
               <button onClick={() => setSelected(extension.id)} className="rounded-xl px-3 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">詳細</button>
               {extension.enabled ? <button onClick={() => void actV2(extension, "disable")} className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-medium dark:bg-zinc-800">無効化</button> : <button onClick={() => openReview(extension)} disabled={extension.state === "incompatible"} className="rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40">有効化</button>}
-              <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>
+              {extension.machine ? <ReturnButton id={extension.id} name={extension.name} /> : <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>}
             </div>
           </div>
         </div>)}

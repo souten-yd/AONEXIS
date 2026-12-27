@@ -89,6 +89,8 @@ class Server:
     workspace: str = ""
     # 起こしたときの ControlDeck の版（コードのコミット）。本体が更新されたら、道具の一覧が古いので作り直す
     app_version: str = ""
+    # 起こしたときに選べた手元のモデルと、別の機械で動く物の窓（provider.offered_models）。あとから足した物は、作り直すまで選べない
+    models: list[str] | None = None
 
     @property
     def base(self) -> str:
@@ -156,10 +158,14 @@ def _busy(key: str) -> bool:
 
 
 def stale(server: Server) -> bool:
-    """本体が更新された後の古いサーバーか（道具の一覧が古い）。2026-11-29 の本番の評価: v0.208 で足した
+    """本体が更新された後の古いサーバーか（道具の一覧が古い）、起こした後に選べるモデルが増えたか。2026-11-29 の本番の評価: v0.208 で足した
     nexarch_team_control が、前から常駐していた会話の OpenCode に見えず、アシスタントがチームを止められなかった。"""
+    from app.integrations.opencode import provider
+
     current = app_version()
-    return bool(current) and server.app_version != current
+    if current and server.app_version != current:
+        return True
+    return server.models is not None and bool(set(provider.offered_models()) - set(server.models))
 
 
 def load(key: str) -> Server | None:
@@ -377,7 +383,8 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
     os.chmod(env_file, 0o600)
     server = Server(key=key, port=port, password=password, unit=f"cd-opencode-chat-{key}",
                     config=str(config), project=str(project), permission_file=str(permission_file),
-                    started_at=time.time(), last_used=time.time(), owner=owner_user_id, app_version=app_version())
+                    started_at=time.time(), last_used=time.time(), owner=owner_user_id, app_version=app_version(),
+                    models=provider.offered_models())
     set_mode(server, str(settings.get("chat_permission_mode") or "auto"))
     command = [str(binary), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
     command, launch_env = provider._launch(
@@ -469,7 +476,8 @@ def _start_workspace(box, owner_user_id: int | None, key: str, *, network: str =
     os.chmod(env_file, 0o600)
     server = Server(key=key, port=port, password=password, unit=f"cd-opencode-chat-{key}",
                     config=str(config_dir), project=str(box.repo), permission_file=str(permission_file),
-                    started_at=time.time(), last_used=time.time(), owner=owner_user_id, app_version=app_version(), workspace=box.name)
+                    started_at=time.time(), last_used=time.time(), owner=owner_user_id, app_version=app_version(), workspace=box.name,
+                    models=provider.offered_models())
     set_mode(server, str(provider.get_settings().get("chat_permission_mode") or "auto"))
     command = [str(binary), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
     try:
@@ -514,7 +522,7 @@ async def ensure(project: Path, owner_user_id: int | None, *, network: str = "ga
     async with lock:
         await asyncio.to_thread(reap_idle, keep=key)
         server = await asyncio.to_thread(load, key)
-        if (server is not None and stale(server) and time.time() - server.last_used > RECENT_USE_SECONDS
+        if (server is not None and await asyncio.to_thread(stale, server) and time.time() - server.last_used > RECENT_USE_SECONDS
                 and not await asyncio.to_thread(_busy, key)):
             # 版の違いだけで作り直すのは、回が無く、しばらく使われていないときだけ。回の途中・始まる直前
             # （ensure から run_turn の間は _busy にも見えない）で止めると、その回が Job ごと消えて発言が残る

@@ -52,3 +52,12 @@ def test_normalize_url_goes_through_the_same_check():
     assert nodes.normalize_url("http://127.0.0.1:8080") == "http://127.0.0.1:8080/v1"
     with pytest.raises(ValueError):
         nodes.normalize_url("https://evil.example.com/v1")
+
+
+def test_only_the_gateway_path_of_another_aonexis_is_accepted():
+    """目的: 推論 PC の AONEXIS のゲートウェイを直に登録できる。評価: その道だけを通し、ほかの道・外の宛先は今までどおり断る。
+    対象: nodes.normalize_url。根拠: 道の付いた宛先を全部断っていて、画面が案内する base_url をそのまま登録できなかった（2026-12-28）。"""
+    assert nodes.normalize_url("http://127.0.0.1:8765/api/v1/llm/v1") == nodes.normalize_url("http://127.0.0.1:8765/api/v1/llm/") == "http://127.0.0.1:8765/api/v1/llm/v1"
+    for bad in ("http://127.0.0.1:8765/api/v1", "http://127.0.0.1:8765/x/api/v1/llm/v1", "https://evil.example.com/api/v1/llm/v1", "http://127.0.0.1:8765/api/v1/llm/v1?x=1"):
+        with pytest.raises(ValueError):
+            nodes.normalize_url(bad)

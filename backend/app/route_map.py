@@ -383,7 +383,28 @@ ROUTES: tuple[Route, ...] = (
           "Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除・全台詞の作り直し（sonic.voice.cast synth を 20 行ずつ・ASR の関門）・保管した見本の音からの登録し直し sonic.voice.create clone。要確認の行を人が聞いて「これでよい」にする accept は Add-on を呼ばず報告 lines-report.json だけを書き換える。見本は読み取り grant で渡す。全員の台詞のまとめての操作は人ごとに同じ列へ積み、今の音の ASR 評価は sonic.transcribe・取り込んだ声（版 0）は sonic.voice.list で名前から探すだけで声は作り直さない）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する",
           ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "project_lab/cast_presets.py", "project_lab/cast_bulk.py", "addons/execution.py"), "ui",
           "作業列は 1 本（GPU は 1 枚・声と画像を同時に回さない）。権限は project_lab.run と workflows.run。保存先はプロジェクトの中だけ（realpath 検査）。ゲームの素材へは書かない。"
-          "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ）"),
+          "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ。ほかの機械で作った物は、受け取った写しから）"),
+    Route("addon-inbox", "addons", "backend", "file",
+          "ほかの機械の Add-on が作った成果物を、この機械の受け取り箱へ写す。置き先は設定（頼んだ場所に合わせる・一時フォルダ・Project Lab のプロジェクトの assets）",
+          ("local_only", "path_check"),
+          _o("addons/inbox.py", "platforms/base.py", "platforms/macos.py", "platforms/linux.py", "project_lab/service.py"), "ui",
+          "通信はしない（中身は呼ぶ側が渡す応答から読む）。.part へ書いて、切れたら続きから、大きさと SHA-256 が合ってから本当の名前にする。一時フォルダは data/addon-inbox/files か、設定で選んだ外付けの AONEXIS/received。"
+          "外付けは使う前に毎回書けるかを短く確かめ、抜けた・固まった・足りないときは内蔵へ切り替える。守る資料の物は、外付けにも Project Lab にも自動では置かない。"
+          "掃除（日数・大きさ。既定 14 日・20 GB）は、自分の記録（data/addon-inbox/records。0600）にある一時フォルダの物だけを消す"),
+    Route("ui-addon-inbox", "frontend", "backend", "api", "受け取った成果物の一覧・中身（Range つき）・残す・Project Lab へ移す・消す・置き場の設定（/api/v1/addon-inbox）", ("auth", "audit"),
+          _o("addons/inbox_router.py", "addons/inbox.py"), "ui",
+          "自分の物だけ（管理者は全部）。画面の中で開くのは画像・音・動画だけで、HTML や SVG などは添付にする。見るのは files.view、残すと移すは files.edit（移すは project_lab.view も）、消すは files.delete、設定は settings.manage"),
+    Route("addon-borrow", "addons", "inference_nodes", "egress",
+          "ほかの機械（登録したノード）の AONEXIS が貸す Add-on を、この機械の Add-on と同じ入口（会話・Workflow・Project Lab・MCP）から使う。頼みと資料を送り、様子を待ち、できた物を受け取る（約束は docs/addon-lending.md）",
+          ("approval", "audit", "local_only", "confidential", "content_fingerprint", "ssrf_guard", "no_secrets", "path_check"),
+          _o("addons/remote.py", "addons/remote_run.py", "addons/execution.py", "addons/borrow_api.py", "addons/registry.py", "addon_runtime/grants.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "ui",
+          "宛先は {ノードの base_url}/lend/… だけで、通信は nodes.http_client（出口の検査と証明書のピン留め）。相手の人が番号を見くらべて許可し、借りる側も settings.manage の人が選んだ物だけが動く。秘密の値は暗号化して data/addon-borrow.json（0600）。"
+          "守る資料と、入力の中のファイル（grant）を送るのは手元の機械（nodes.is_hand）だけ。手元でない機械へは、本文も指紋と照らしてから送る。grant の持ち主・期限・Add-on の確かめは grants.load のまま。"
+          "寝ていれば使うときだけ起こす（様子の確認では起こさない）。書き出した物は途中の名前 → SHA-256 → 上書きせずに頼んだフォルダへ、Add-on 自身の asset は受け取り箱〔addon-inbox〕へ。許可が無い・起きない・使用中は理由を出して失敗し、この機械の Add-on へ黙って切り替えない"),
+    Route("ui-addon-borrow", "frontend", "backend", "api",
+          "ほかの機械の Add-on を使う設定（借りたいと頼む・6 桁の番号・許可の確認・動かす機械を選ぶ・この機械へ戻す）と、借り物の画面の代わりの案内（/api/v1/addon-borrow）", ("auth", "audit", "no_secrets"),
+          _o("addons/borrow_api.py", "addons/remote.py"), "ui",
+          "settings.manage だけ（案内の GET /addons/{id} はログインした人）。秘密の値は返さない。案内の住所は、AONEXIS をじかに登録したノードの住所からだけ作り、分からなければ出さない"),
     Route("addon-delegation", "addons", "addons", "api",
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",
@@ -398,6 +419,18 @@ ROUTES: tuple[Route, ...] = (
           "Job に閉じた入力の預かり: PUT /addon-runtime/{caller}/jobs/{job_id}/staged（Job の資格 job:<id> を持つ本人だけ。音声 wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。先頭バイトで種類を確かめる）は read grant（30 分か Job の終わり）を返す。"
           "委譲の grant_ids に入れると相手向けの写し（同じ Job だけ・10 分）になり、入力の中の元の id は写しの id へ置き換わる。相手は既存の GET /addon-runtime/{target}/grants/{id}/content で読む。"
           "別の Job・別の Add-on・Job の終了後は読めず、実体は終了・期限・起動時の掃除で消える。監査は addon.runtime.staged.put/delegate/delete/purge（中身なし）"),
+    Route("addon-lending", "inference_nodes", "addons", "gateway",
+          "Add-on をほかの機械へ貸す: 許可した別の AONEXIS が、この機械の Add-on の目録・schema を読み、資料を小分けで送り、実行を頼み、様子と成果物を受け取る（/llm/v1/lend/…。約束は docs/addon-lending.md）",
+          ("auth", "approval", "audit", "path_check", "no_secrets", "local_only"),
+          _o("addons/lending_router.py", "addons/lending.py", "addons/execution.py", "addon_runtime/grants.py", "models_mgmt/gateway.py"), "ui",
+          "ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Lend。ハッシュだけ保存・compare_digest）が要る。使えるのは管理者が貸すと決めた Add-on だけで、許可した管理者のいまの権限で動く（無効になれば止まる）。"
+          "実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。"
+          "渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。"
+          "守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない）"),
+    Route("addon-lending-admin", "frontend", "addons", "api",
+          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）を許可・変更・取り消す",
+          ("auth", "approval", "audit", "no_secrets"), _o("addons/lending_router.py", "addons/lending.py"), "ui",
+          "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チームの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
           "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
           ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
@@ -474,7 +507,9 @@ ROUTES: tuple[Route, ...] = (
           "守る資料（機密の印）は手元（local・home_lan）のノードだけ。手元が全部落ちていてもクラウド・external へ逃がさず 503。失敗はストリーム開始前だけ次の候補へ、開始後は再送せず「中断」を返す。"
           "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ。"
           "用途の割り当て: 「機械だけ」は使えなければ待つか 503 + Retry-After（この PC へ落とさない）、「優先」は次の候補へ。外部の機械は鍵の会話・守る資料では「優先」なら飛ばし「だけ」なら 403。"
-          "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す"),
+          "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す。"
+          "眠っている機械は、用途の割り当てが指す時か名指しの時だけ起こす（「自動」では起こさない）。手元のノードへの中継には機密の印・用途・優先度・資料の区分と x-control-deck-relay を付け、"
+          "受けた側はその機械の中だけで動かす（外部モデル・別の機械へは回さず、無いモデルは 404）。外の機械へは鍵のほかは送らない"),
     Route("llm-gw-infer", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。"
           "OpenAI／Cohere・Jina 互換。司令塔が別の機械でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う）",
@@ -1229,8 +1264,8 @@ ROUTES: tuple[Route, ...] = (
     Route("notify-news", "news", "notify_core", "notify", "日刊・週刊のまとめ", ("approval",), _o("news/digest.py"), "notify", kinds=("news_digest",)),
     Route("notify-model", "gateway", "notify_core", "notify", "モデルの読み込みの失敗（管理者）", ("auth",),
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
-    Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）", ("auth",),
-          _o("models_mgmt/node_ops.py"), "notify", kinds=("node_alert",)),
+    Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み", ("auth",),
+          _o("models_mgmt/node_ops.py", "addons/lending.py"), "notify", kinds=("node_alert",)),
     Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
           _o("addons/health.py"), "notify", "文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない", kinds=("addon_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),

@@ -46,7 +46,7 @@ ARTIFACT_KINDS = {
     ".html": "html", ".htm": "html", ".png": "image", ".jpg": "image", ".jpeg": "image",
     ".webp": "image", ".gif": "image", ".svg": "image", ".csv": "table", ".tsv": "table",
     ".json": "json", ".md": "markdown", ".markdown": "markdown", ".pdf": "pdf",
-    ".mp3": "audio", ".wav": "audio", ".ogg": "audio", ".mp4": "video", ".webm": "video",
+    ".mp3": "audio", ".wav": "audio", ".ogg": "audio", ".flac": "audio", ".m4a": "audio", ".mp4": "video", ".webm": "video",
     ".log": "log", ".txt": "text", ".text": "text",
     **{suffix: "code" for suffix in CODE_LANGUAGES},
 }
@@ -55,7 +55,7 @@ STATIC_RESOURCE_TYPES = {
     ".woff", ".woff2", ".ttf", ".otf", ".eot", ".ico", ".map", ".webmanifest",
     ".wasm", ".bin", ".data",
     ".glb", ".gltf", ".obj", ".mtl", ".fbx", ".stl", ".ply", ".hdr", ".exr", ".ktx2", ".basis",
-    ".avif", ".bmp", ".apng", ".m4a", ".flac", ".aac", ".m4v", ".mov", ".vtt", ".srt",
+    ".avif", ".bmp", ".apng", ".aac", ".m4v", ".mov", ".vtt", ".srt",
 }
 # Pythonのmimetypesが知らない拡張子だけを補う（moduleやWASMはMIMEが違うと読み込めない）。
 EXTRA_MEDIA_TYPES = {
@@ -299,6 +299,26 @@ def _git_summary(project: Path) -> dict[str, Any] | None:
     return {"branch": branch, "dirty": dirty}
 
 
+def is_artifact_name(name: str) -> bool:
+    """この名前の file を、成果物の一覧に出すか。"""
+    return (name.lower() not in NON_ARTIFACT_NAMES and Path(name).suffix.lower() in ARTIFACT_KINDS
+            and not SENSITIVE_NAME.search(name))
+
+
+# Add-on が作った物を置く、プロジェクト直下のフォルダ
+OUTPUT_DIRECTORY = "assets"
+
+
+def output_directory(project: Path) -> Path:
+    """Add-on が作った物を置く所。無ければ作る（掘るのは直下の 1 段だけで、既にあれば触らない）。"""
+    directory = project / OUTPUT_DIRECTORY
+    directory.mkdir(exist_ok=True)
+    resolved = directory.resolve()
+    if not resolved.is_dir() or not _inside(resolved, project):
+        raise ProjectLabError("project外のフォルダには置けません")
+    return resolved
+
+
 def _artifact_candidates(project: Path, manifest: ProjectManifest | None) -> list[Path]:
     candidates: set[Path] = set()
     for current, directories, files in os.walk(project, followlinks=False):
@@ -309,7 +329,7 @@ def _artifact_candidates(project: Path, manifest: ProjectManifest | None) -> lis
             if len(candidates) >= MAX_ARTIFACTS:
                 break
             path = current_path / name
-            if path.name.lower() not in NON_ARTIFACT_NAMES and ARTIFACT_KINDS.get(path.suffix.lower()) and not SENSITIVE_NAME.search(path.name):
+            if is_artifact_name(name):
                 candidates.add(path)
     if manifest:
         for profile in manifest.profiles:
@@ -317,8 +337,7 @@ def _artifact_candidates(project: Path, manifest: ProjectManifest | None) -> lis
                 for path in itertools.islice(project.glob(pattern), MAX_ARTIFACTS):
                     if len(candidates) >= MAX_ARTIFACTS:
                         break
-                    if (path.is_file() and path.name.lower() not in NON_ARTIFACT_NAMES
-                            and ARTIFACT_KINDS.get(path.suffix.lower()) and not SENSITIVE_NAME.search(path.name)):
+                    if path.is_file() and is_artifact_name(path.name):
                         candidates.add(path)
     return sorted(candidates, key=lambda item: item.relative_to(project).as_posix())[:MAX_ARTIFACTS]
 

@@ -158,8 +158,8 @@ export function HomeHubSettings({ hub, onChanged }: { hub?: HubView; onChanged: 
   return (
     <div className="space-y-2" data-testid="homehub-settings">
       <SettingRows>
-        <SettingRow label="ハブの宛先" htmlFor="hub-url" hint="QnapHomeHub の LAN の住所（例 http://192.168.68.57:8787）。設定 egress.lan_allowed_hosts に書いた宛先だけ受けます">
-          <input id="hub-url" className={settingsInputClass} value={url || hub?.base_url || ""} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.68.57:8787" />
+        <SettingRow label="ハブの宛先" htmlFor="hub-url" hint="QnapHomeHub の LAN の住所（例 http://192.168.1.57:8787）。設定 egress.lan_allowed_hosts に書いた宛先だけ受けます">
+          <input id="hub-url" className={settingsInputClass} value={url || hub?.base_url || ""} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.57:8787" />
         </SettingRow>
         <SettingRow label="ハブの鍵（hh_…）" htmlFor="hub-key" hint="QnapHomeHub の管理画面で、機器と操作（power）を絞って作った鍵です。暗号化して保存し、画面には出しません">
           <input id="hub-key" type="password" autoComplete="off" className={settingsInputClass} value={key} onChange={(e) => setKey(e.target.value)} placeholder={hub?.has_key ? "（保存済み）" : "hh_…"} />

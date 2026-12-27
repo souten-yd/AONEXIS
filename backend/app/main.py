@@ -124,6 +124,8 @@ async def lifespan(app: FastAPI):
     from app.server_mode import service as server_mode_service
     from app.applications.health import health_check_loop
     from app.addons.health import health_loop as addon_health_loop
+    from app.addons.lending import sweep_loop as addon_lending_sweep_loop
+    from app.commander.lent_teams import sweep_loop as lent_teams_sweep_loop
     from app.resources.broker import broker as resource_broker
     from app.resources.devices import refresh_loop as resource_device_refresh_loop
     from app.models_mgmt.resource_provider import provider as llama_resource_provider
@@ -209,6 +211,9 @@ async def lifespan(app: FastAPI):
         asyncio.create_task(memory_guard.trim_loop()),   # glibc の空きを定期に OS へ返す（thread ごとの arena の肥大を抑える）
         asyncio.create_task(health_check_loop()),
         asyncio.create_task(addon_health_loop()),
+        # ほかの機械へ貸した Add-on: 再起動で止まった貸し出しを締め、期限の切れた資料と渡す箱を消す（貸していなければ何もしない）
+        asyncio.create_task(addon_lending_sweep_loop()),
+        asyncio.create_task(lent_teams_sweep_loop()),   # ほかの機械から任されたチームの、済んだ作業場所を消す
         asyncio.create_task(addon_residency_provider.refresh_loop()),
         asyncio.create_task(resource_broker.reaper_loop()),
         # 登録した推論ノード（別の機械）を 30 秒ごとに確かめる（登録が無ければ何もしない）
@@ -456,9 +461,13 @@ from app.model_share.api import router as model_share_router  # noqa: E402
 from app.models_mgmt.runpod_api import router as runpod_router  # noqa: E402
 from app.features.router import router as features_router  # noqa: E402
 from app.skills.router import router as skills_router  # noqa: E402
-from app.features.registry import is_enabled as feature_enabled, opencode_enabled  # noqa: E402
+from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
 from app.plugins.router import router as plugins_router  # noqa: E402
 from app.addons.router import router as addons_router  # noqa: E402
+from app.commander.lent_teams_router import router as lent_teams_router  # noqa: E402
+from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
+from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
+from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
 from app.addons.proxy import router as addon_frame_router  # noqa: E402
 from app.resources.router import router as resources_router  # noqa: E402
 from app.addon_runtime.router import router as addon_runtime_router  # noqa: E402
@@ -543,15 +552,34 @@ app.include_router(feature_map_router, prefix=API)
 app.include_router(skills_router, prefix=API)
 app.include_router(plugins_router, prefix=API)
 app.include_router(addons_router, prefix=API)
+app.include_router(lent_teams_router, prefix=API)
+app.include_router(addon_inbox_router, prefix=API)
+app.include_router(addon_borrow_router, prefix=API)
+app.include_router(addon_lending_router, prefix=API)
+app.include_router(addon_lending_admin_router, prefix=API)
 app.include_router(resources_router, prefix=API)
 app.include_router(addon_runtime_router, prefix=API)
-if opencode_enabled():
-    from app.addons.agent_mcp import router as addon_agent_mcp_router
-    from app.integrations.opencode.router import router as opencode_router
+_opencode_routes: list = []
 
-    app.include_router(addon_agent_mcp_router, prefix=API)
 
-    app.include_router(opencode_router, prefix=API)
+def _opencode(enabled: bool) -> None:
+    """OpenCode の口を付け外しする。使わない間は読み込まない（約 11 MB）。画面で有効にしたら、起動し直さずに使える。"""
+    routes = app.router.routes
+    routes[:] = [route for route in routes if route not in _opencode_routes]
+    _opencode_routes.clear()
+    if enabled:
+        from app.addons.agent_mcp import router as addon_agent_mcp_router
+        from app.integrations.opencode.router import router as opencode_router
+
+        rest = list(routes)
+        app.include_router(addon_agent_mcp_router, prefix=API)
+        app.include_router(opencode_router, prefix=API)
+        _opencode_routes.extend(routes[len(rest):])
+        routes[:] = [*_opencode_routes, *rest]       # 後ろに付けると、画面の配信（どの path でも受ける）が先に答える
+    app.openapi_schema = None
+
+
+follow_switch("opencode-v2", _opencode)
 
 
 @app.get("/api/v1/meta")

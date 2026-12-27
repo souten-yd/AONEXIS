@@ -160,8 +160,8 @@ def _gateway_candidate() -> dict | None:
     from app.models_mgmt import gateway, local_llm, nodes
 
     models = [str(i["alias"]) for i in local_llm.llm_instances()]
-    # 手元の別の機械（ノード）だけが持つモデルも、この機械のモデルの後ろに並べる（ゲートウェイがそのノードへ振る）。
-    models += [m for m in nodes.hand_models() if m not in models]
+    # 手元の別の機械（ノード）だけが持つモデルも、この機械のモデルの後ろに並べる（ゲートウェイがそのノードへ振る）。眠っていて起こせる物も残す。
+    models += [m for m in nodes.hand_models(asleep=True) if m not in models]
     external = _external_models()
     if not models and not external:
         return None

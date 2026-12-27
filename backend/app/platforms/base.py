@@ -275,6 +275,13 @@ class HostPlatform:
         """(物理ディスクの名前, SMART の状態 passed / failed / unknown)。OS の専用の口が無ければ None。"""
         return None
 
+    external_note = ""                       # 外付けのディスクを初めて使うとき、この機械の画面で利用者がする事（画面に出す文）
+
+    def external_drives(self) -> list[dict[str, str]]:
+        """書き換えの多い物を置く場所に選んでよい、別に足したディスク。[{path: ディスクの根, name: 名前}]。
+        今つながっていて、読むだけでない物。書けるかは、使う側が毎回確かめる。"""
+        return []
+
     def network_shown(self, name: str, ips: list[str]) -> bool:
         """画面のネットワークの一覧に出すか。"""
         return name != "lo"
@@ -372,6 +379,7 @@ class HostPlatform:
         None は、呼び出し側が systemd で囲う OS。"""
         return None
 
+    keychain_logins = False                  # Claude Code がログインを OS のキーチェーンに置き、ファイルでは分からない OS か
     needs_box = False                        # 箱が使えないとき、囲いなしで代わりに動かさず断る OS か
     shared_loopback = False          # 箱の 127.0.0.1 がこの機械と同じか（macOS の箱は通信の空間を分けられない）
     unit_timers = True               # 決まった時刻に動かす指示書（.timer）を扱えるか。扱えない OS では本体が時刻を見る

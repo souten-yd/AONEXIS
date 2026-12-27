@@ -45,6 +45,15 @@ def _run(*argv: str, timeout: float = 5.0) -> tuple[int, str]:
     return done.returncode, (done.stdout or done.stderr).decode("utf-8", "replace")
 
 
+def _disk_info(device: str) -> dict[str, Any]:
+    """diskutil が知っているディスクの情報（device は /dev の名前か、つないだ場所）。読めなければ空。"""
+    code, out = _run("/usr/sbin/diskutil", "info", "-plist", device, timeout=8)
+    try:
+        return plistlib.loads(out.encode()) if code == 0 else {}
+    except (plistlib.InvalidFileException, ValueError):
+        return {}
+
+
 def _isolated() -> bool:
     """このプロセスが、launchd へ登録できない隔離（sandbox）の中か。登録できないと、止めたものを起動し直せない。
 
@@ -474,12 +483,22 @@ class MacPlatform(HostPlatform):
     def disk_shown(self, mountpoint: str) -> bool:
         return mountpoint == "/" or (mountpoint.startswith("/Volumes/") and mountpoint != "/Volumes/Recovery")     # ほかは OS の内側のボリューム
 
+    external_note = "初めて使うときは、この Mac の画面に macOS の許可の確認が出ます。「許可」を押すまでは内蔵に置きます。"
+
+    def external_drives(self) -> list[dict[str, str]]:
+        import psutil
+
+        found = []
+        for part in psutil.disk_partitions():                   # 通信の共有は入らない
+            if not part.mountpoint.startswith("/Volumes/") or "ro" in part.opts.split(","):
+                continue
+            info = _disk_info(part.mountpoint)
+            if info.get("Internal") is False and info.get("BusProtocol") != "Disk Image":       # .dmg を開いた物は、すぐ消える
+                found.append({"path": part.mountpoint, "name": str(info.get("VolumeName") or Path(part.mountpoint).name)})
+        return found
+
     def disk_health(self, device: str) -> tuple[str, str] | None:
-        code, out = _run("/usr/sbin/diskutil", "info", "-plist", device, timeout=8)
-        try:
-            info = plistlib.loads(out.encode()) if code == 0 else {}
-        except (plistlib.InvalidFileException, ValueError):
-            info = {}
+        info = _disk_info(device)
         stores = [str(item.get("APFSPhysicalStore", "")) for item in info.get("APFSPhysicalStores", []) if isinstance(item, dict)]
         disk = re.match(r"disk\d+", (stores or [str(info.get("ParentWholeDisk", ""))])[0])
         if disk is None:
@@ -653,6 +672,7 @@ class MacPlatform(HostPlatform):
                          if pid is None and not label.startswith("com.controldeck.unit.") and status.isdigit() and status != "0"]
 
     needs_box = True
+    keychain_logins = True
     shared_loopback = True
     unit_timers = False
 

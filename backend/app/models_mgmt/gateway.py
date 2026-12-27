@@ -136,6 +136,8 @@ def base_url() -> str:
 # 撤去したランタイム（Ollama）の既定の宛先。古いワークフロー・会話の設定・保存済みの画面の値に残っていても、
 # ControlDeck 内部の生成ではゲートウェイ（Models で選んだランタイム）へ読み替える。
 RETIRED_LOCAL_PORTS = frozenset({11434})
+# 同じ頃の既定のモデル名。古い設定・ワークフロー・モデル名を省いた要求に残っている。登録が無ければ「自動」と同じに扱う
+RETIRED_DEFAULT_MODEL = "llama3.2"
 
 
 def is_retired_runtime_url(url: str) -> bool:
@@ -274,6 +276,14 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
     if model == AUTO_MODEL:
         model = ""
     match = next((i for i in instances if str(i.get("alias")) == model), None)
+    if match is None and model:
+        from app.models_mgmt import nodes as inference_nodes
+
+        # 別の機械のモデルの名指し。使えないからといって、黙ってこの機械の既定のモデルに替えない
+        owner = next((n for n in inference_nodes.list_nodes() if model in (n.get("models") or [])), None)
+        if owner is not None:
+            state = "切にしてある" if not owner.get("enabled", True) else "いまは使えない"
+            raise HTTPException(status_code=409, detail=f"モデル {model} は、{state}機械「{owner['name']}」の物です。機械を使えるようにするか、別のモデルを選んでください")
     if match is None:
         # Never choose a merely registered, never-activated Strata model by
         # default; it may require a massive first download requiring consent.
@@ -317,10 +327,12 @@ def settle_auto(model: str) -> str:
     """「自動」（未指定を含む）のとき、この機械に使えるモデルが無ければ、手元のノードのモデル名に読み替える。
 
     既定のランタイムが Splash なら、Splash のモデルを先に使う。それ以外で、この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
-    if model and model != AUTO_MODEL:
+    from app.models_mgmt import nodes as inference_nodes
+
+    if model and model != AUTO_MODEL and (model != RETIRED_DEFAULT_MODEL or inference_nodes.has_remote_alias(model)):
         return model
     if _selected_runtime() == "splash":
-        from app.models_mgmt import nodes as inference_nodes, splash
+        from app.models_mgmt import splash
 
         # 載せ替えなどで止まっていても、ここから起動できるなら Splash のまま（要求が node_router で起動する）
         item = splash.model()
@@ -330,8 +342,6 @@ def settle_auto(model: str) -> str:
         resolve_instance(model)
     except HTTPException as exc:
         if exc.status_code == 404:
-            from app.models_mgmt import nodes as inference_nodes
-
             return next(iter(inference_nodes.hand_models()), model)
     return model
 
@@ -366,11 +376,11 @@ def resolve_internal_target(base: str, model: str) -> tuple[str, str]:
 
     from app.models_mgmt import node_only
 
-    model = settle_auto(model)
     from app.models_mgmt import usage_placement
 
     if usage_placement.has_active() and usage_placement.wants_nodes(usage_placement.current_usage()):
         return base, model      # 用途の割り当てが機械（ノード）を先に・だけにする: ゲートウェイ（node_router）の振り分けに任せる
+    model = settle_auto(model)
     if model and ((inference_nodes.has_remote_alias(model) and not _local_has(model)) or node_only.is_on(model)):
         # 別の機械のノードだけが持つモデル: この機械の実インスタンスは無い。ゲートウェイ自身へ送り、振り分け（node_router）に任せる
         return base, model
@@ -395,13 +405,20 @@ def instance_sees_images(instance: dict) -> bool:
     return bool(instance.get("vision"))
 
 
-def target_sees_images(base: str, model: str) -> tuple[bool | None, str]:
+def target_sees_images(base: str, model: str, usage: str = "") -> tuple[bool | None, str]:
     """(base_url, model) の転送先が画像を読めるかと、その名前。外部のモデルなど分からなければ None。
 
     2026-11-20 利用者「VLM が使えないものはモデルの判定で分かるので、使えませんと示して」。"""
     if not is_gateway_url(base) or str(model or "").startswith("cloud:"):
         return None, str(model or "")
+    from app.models_mgmt import node_router, nodes as inference_nodes, usage_placement
+
     try:
+        found = node_router.destination(model, usage)
+        if found is not None:                # 別の機械で動く: そのモデルの申告（無ければ「分からない」）
+            sees = inference_nodes.fact_of(*found).get("vision")
+            if sees is not False or found[1] == model or usage_placement.resolve(usage or usage_placement.current_usage())["last"] != "auto":
+                return sees, found[1]        # 割り当て先が画像を読めない時は、振り分け（dispatch）が次の候補（この機械）へ回す
         instance = resolve_instance(model)
     except Exception:  # noqa: BLE001 - 登録が無いなどは「分からない」
         return None, str(model or "")
@@ -844,33 +861,42 @@ async def gateway_models(request: Request):
     upstream = upstream_base()
     if upstream:
         return await _relay_to_upstream(request, upstream, "GET", "/models")
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import compaction, local_llm, runtime_provider
 
     llms = await asyncio.to_thread(local_llm.llm_instances)
     from app.models_mgmt import nodes
 
     # autoを先頭に置く。クライアントが特定モデルを名指ししない限り、Models で選んだランタイムのモデルへ流れる。
     data = [{"id": AUTO_MODEL, "object": "model", "owned_by": "control-deck",
-             "runtime": "auto"}] if llms or await asyncio.to_thread(nodes.hand_models) else []
+             "runtime": "auto"}] if llms or await asyncio.to_thread(lambda: nodes.hand_models(asleep=True)) else []
     # vision（画像を読めるか。Models の「画像」と同じ判定）と loaded は互換性を壊さない追加項目。
     # 画面の見た目の関門（maintenance/visual_review.py）が、画像を読めるローカルのモデルを選ぶのに使う。
     data += [{"id": str(i["alias"]), "object": "model", "owned_by": "control-deck",
               "runtime": str(i.get("runtime") or ""), "vision": instance_sees_images(i),
-              "loaded": bool(i.get("loaded"))} for i in llms]
-    # 登録した推論ノードのモデル（この機械に同じ名前があれば重ねない）。外れているノードのものは出さない。
+              "loaded": bool(i.get("loaded")), "ctx": compaction.window_of(i),      # ctx（1 要求で使える窓）は代理と同じ約束の名前。0 は不明
+              "tools": runtime_provider.tools_of(str(i.get("runtime") or ""))} for i in llms]
+    # 登録した推論ノードのモデル（この機械に同じ名前があれば重ねない）。外れているノードのものは出さない（眠っていて起こせるものは state つきで残す）。
     from app.models_mgmt import nodes as inference_nodes
 
     seen = {str(i["alias"]) for i in llms}
     for node in await asyncio.to_thread(inference_nodes.list_nodes):
         managed = bool(node.get("provider"))
         # RunPod（外部の GPU）は上限の未設定・到達の間も一覧には並べる（ローカルと同じ並び。使えない理由は state に出す）
-        if not (inference_nodes.is_available(node) or (managed and node.get("enabled", True))):
+        available = inference_nodes.is_available(node)
+        asleep = not available and inference_nodes.is_wakeable(node)
+        if not (available or asleep or (managed and node.get("enabled", True))):
             continue
         for model_id in node.get("models") or []:
             if model_id not in seen:
                 seen.add(model_id)
+                fact = inference_nodes.fact_of(node, model_id)
                 row = {"id": model_id, "object": "model", "owned_by": node["id"], "runtime": f"node:{node['id']}",
-                       "vision": False, "loaded": inference_nodes.has_loaded(node, model_id), "node": node["id"]}
+                       "vision": bool(fact.get("vision")), "loaded": not asleep and inference_nodes.has_loaded(node, model_id),
+                       "ctx": int(fact.get("ctx") or 0), "tools": bool(fact.get("tools")), "node": node["id"]}
+                if asleep:
+                    row["state"] = "asleep"          # 使うと起こす
+                if inference_nodes.on_this_machine(node) and inference_nodes.is_hand(node):
+                    row["here"] = True               # この機械の中の実行環境。ここを登録した別の機械は、この機械の物とみなしてよい
                 if managed:
                     row.update(provider=node["provider"], external=True, on_demand=True,
                                state=inference_nodes.view(node)["status"])
@@ -1241,10 +1267,11 @@ async def _gateway_chat(request: Request):
     from app.models_mgmt import usage_placement
 
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
-    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage)
+    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
+                                            here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
     plan = await node_router.guard_external(request, payload, plan)
     if plan is not None:
-        node_response = await node_router.dispatch(request, payload, plan, confidential=confidential)
+        node_response = await node_router.dispatch(request, payload, plan, confidential=confidential, usage=usage)
         if node_response is not None:
             chain = llm_trace.current_chain()
             if chain is not None:

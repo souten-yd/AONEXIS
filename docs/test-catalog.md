@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 556 ファイル、6716 テスト（目的の未記入 7 ファイル）
-- E2E: 250 spec、696 テスト
+- backend: 563 ファイル、6855 テスト（目的の未記入 7 ファイル）
+- E2E: 253 spec、703 テスト
 
 ## backend（backend/tests）
 
@@ -110,6 +110,39 @@
 - `test_addon_api_rejects_csrf`
 - `test_effective_event_stream_emits_revision_and_user_specific_etag`
 - `test_effective_event_stream_ends_quickly_after_disconnect_without_parking_a_thread` — 切断された SSE はすぐ終わり、変化待ちでスレッドを占有しない。
+
+### backend/tests/test_addon_borrowing.py
+
+目的: ほかの機械の AONEXIS から Add-on を借りる側（登録・起こす・資料を送る・様子・取り消し・受け取り）。 目的: 推論 PC の MediaForge などを、司令塔の会話・Workflow・Project Lab から今までの入口のまま使え、成果物が手元に届くこと。 寝ている・使用中・取り消された・切れたときは、黙って別の機械へ回さず、理由を出して失敗すること。 評価: 約束（docs/addon-lending.md）どおりに答える偽の貸す側（127.0.0.1 の HTTP）へ、本物の nodes.http_client で頼む。届いた要求（道・見出し・本文）と、 こちらの答え・Job・登録・書き出し先・受け取りの知らせを見る。起こすパケットは送らない（node_wake._send_udp を差し替え、偽の貸す側を起こす）。 対象: feature:addons, feature:inference-nodes, file:backend/app/addons/remote.py, file:backend/app/addons/remote_run.py, file:backend/app/addons/borrow_api.py, file:backend/app/addons/registry.py, api:GET /api/v1/addon-borrow, api:POST /api/v1/addon-borrow/machines/{node_id}/request, api:GET /api/v1/addon-borrow/machines/{node_id}, api:DELETE /api/v1/addon-borrow/machines/{node_id}, api:PUT /api/v1/addon-borrow/addons/{addon_id}, api:GET /api/v1/addon-borrow/addons/{addon_id} 根拠: 2026-12-27 利用者「推論 PC の MediaForge・SonicForge を、司令塔の会話や Workflow・Project Lab から使い、できた物は司令塔で受け取る」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_addon_execution はこの機械の Add-on、test_node_ops は代理の操作）。
+
+- `test_request_approve_and_choose` — 目的: 借りたいと頼み、同じ番号を見くらべて許可されたら、選んだ Add-on だけがこの機械の一覧に載ること。
+- `test_local_copy_survives_borrowing_and_updates` — 目的: 同じ Add-on がこの機械にも入っているとき、動かす機械を行き来でき、更新の登録でも選んだ機械が変わらないこと。
+- `test_pending_and_revoked_permission_say_why` — 目的: 許可が無い・取り消されたとき、理由を出して止まり、もう一度許可されれば登録し直さずに続けられること。
+- `test_removed_machine_is_never_replaced_silently` — 目的: 機械の登録を消したら秘密の値を捨て、借りている Add-on は理由つきで使えなくなること。
+- `test_run_shows_the_lenders_steps` — 目的: 借りている Add-on の答えが今までの形で返り、Job に貸す側の段と進み具合が出続けること。
+- `test_workflow_and_delegation_use_the_same_road` — 目的: Workflow・委任・コマンドも、呼ぶ側を変えずに同じ道で借り物を使えること。約束に無い種類と、この機械の物を指す文脈は断ること。
+- `test_sleeping_machine_is_woken_and_used` — 目的: 寝ている機械は、使ったときだけ起こして、起きたら続けること。
+- `test_machine_that_cannot_wake_gives_the_reason` — 目的: 起こす設定が無い・起こしても起きないとき、待ち続けずに理由を出すこと。続けて頼まれても、毎回待たせないこと。
+- `test_busy_machine_answers_at_once` — 目的: ゲーム中などの使用中の機械では、待たずに理由を返すこと。
+- `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
+- `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
+- `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
+- `test_cancel_reaches_the_lender` — 目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
+- `test_files_are_sent_in_pieces_and_only_once` — 目的: 入力の中の grant（この機械の id）は中身を送って渡し、切れたら続きから、同じ中身は送り直さないこと。
+- `test_someone_elses_or_expired_file_is_never_sent` — 目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
+- `test_protected_material_goes_only_to_machines_at_hand` — 目的: 守る資料を扱う実行は、手元とみなす機械にだけ頼むこと。
+- `test_outputs_arrive_at_the_chosen_folder` — 目的: 書き出した物が、頼んだ書き出し先へ、途中で切れても続きから届き、答えの中の asset の id のまま使えること。
+- `test_failed_delivery_keeps_the_work_and_is_retried` — 目的: 受け取りに失敗しても、できた仕事は失敗にせず、理由を Job に残し、後で取り直すこと。壊れた物・同名のある物は置かないこと。
+- `test_names_stay_out_of_the_server_log` — 目的: 書ける Job が無い呼び方（Workflow）で受け取りや実行に失敗しても、ファイルの名前と Add-on の文をサーバーのログへ書かないこと。
+- `test_assets_open_while_the_lender_sleeps` — 目的: Add-on 自身の asset は受け取り箱に届き、貸す側が寝ていても、借りるのをやめた後でも開けること。届いていない物は起こして取りに行くこと。
+- `test_asset_failures_and_cancel_follow_the_inbox` — 目的: 受け取り箱が断った理由がそのまま利用者へ届き、Job を取り消したら受け取りも止まり、頼んだ Project の物はそのプロジェクトへ行くこと。
+- `test_schema_and_tools_are_readable_while_asleep_and_follow_updates` — 目的: 貸す側が寝ていても道具の一覧と入力の形が読め、起きて版が変わっていれば読み直すこと。
+- `test_health_follows_the_lender_without_alarms` — 目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
+- `test_polling_does_not_count_as_use` — 目的: 様子の確認は、寝ている機械を起こさず、起きている機械を「使っている」と数えないこと（使わなければ自動で眠れる）。
+- `test_a_borrowed_addon_is_not_lent_on` — 目的: 借りている Add-on を、この機械からさらに貸さないこと（又貸しになり、持ち主の許可を越える）。
+- `test_screens_point_to_the_machine` — 目的: 借り物の画面・機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。案内には機械の名前と様子が出ること。
+- `test_borrow_api_needs_settings_permission_and_is_audited` — 目的: 借りる設定は settings.manage だけが変えられ、監査に残り、秘密の値は出ないこと。
+- `test_this_machines_addon_is_untouched` — 目的: 借りていない Add-on は、今までどおりこの機械の runtime へ頼み、貸す側へは何も送らないこと。
 
 ### backend/tests/test_addon_bridge.py
 
@@ -248,6 +281,70 @@
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
 - `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
 - `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
+
+### backend/tests/test_addon_inbox.py
+
+目的: 受け取り箱: ほかの機械の Add-on が作った成果物（asset）を、この機械に写して持つ。 目的: - 通信が切れても続きから受け、大きさと SHA-256 が合った物だけに本当の名前を付ける。同じ物は 1 回だけ取る。書きかけを完成品に見せない。 - 置き場は設定に従い、外付けが抜ける・固まる・書けないときは内蔵へ自分で切り替えて、受け取りも画面も止めない。守る資料は内蔵だけ。 - 掃除は古い順で、残す印の物と、自分の記録に無い物は消さない。別の人の物は見えず、HTML などは画面の中で開かない。 根拠: 2026-12-27 利用者「AONEXIS には、MAC 側に成果物が渡るようにして。推論 PC で生成した場合は一時フォルダに移動するとか Project Lab フォルダに移動するとか」 「MAC 本体の寿命を向上させるため、書き換えが多いルートは外部接続の SSD を使うこと」。約束は docs/addon-lending.md の「受け取り」。 対象: feature:addons, api:GET /api/v1/addon-inbox, api:GET /api/v1/addon-inbox/settings, api:PUT /api/v1/addon-inbox/settings, api:GET /api/v1/addon-inbox/{item_id}/content, api:PUT /api/v1/addon-inbox/{item_id}/keep, api:POST /api/v1/addon-inbox/{item_id}/project, api:DELETE /api/v1/addon-inbox/{item_id}, api:POST /api/v1/addons/agent-mcp/call, file:backend/app/addons/inbox.py, file:backend/app/addons/inbox_router.py 評価: 貸す側は httpx の作り物（約束どおりの見出しと Range）。外付けは一時フォルダで代え、抜けた・固まったは確かめる関数を替えて起こす。残った物は、隠しファイルまで数える。
+
+- `test_a_cut_transfer_continues_from_where_it_stopped` — 目的: 途中で 2 回切れても、届いた所の続きから頼み、元と同じ中身になること。次に頼まれたら、もう取りに行かないこと。
+- `test_a_lender_that_restarts_from_the_head_is_written_from_the_head` — 目的: 続きを頼んでも相手が 200 で頭から返したら、書き足さずに頭から書き直すこと。 評価: 中身が 1 回分だけであること。
+- `test_a_body_that_differs_from_its_claim_is_never_shown` — 目的: SHA-256 か大きさが合わない物は、1 回だけ取り直し、それでも違えば何も残さずに断ること。
+- `test_a_lender_that_stays_away_is_given_up_and_continued_next_time` — 目的: 切れたままの相手は、決めた回数で諦め、次に頼まれたら、届いていた所の続きから受けること。 評価: 頼んだ回数と、次の位置。
+- `test_only_a_passing_failure_is_tried_again` — 目的: 無い・断られたはすぐ止め、混雑や停止（5xx）だけ間をあけて頼み直すこと。 評価: 誤りの種類と回数。 対象: receive。 根拠: 約束の「通信」。
+- `test_the_same_asset_asked_twice_at_once_is_fetched_once` — 目的: 同じ物を同時に 2 か所から頼んでも、取りに行くのは 1 回で、同じ物を返すこと。
+- `test_a_cancelled_transfer_is_continued_by_the_next_request` — 目的: 途中で取り消しても書きかけが見えず、次に頼んだ人が続きから受け取れること。前が守る資料なら、続きも守る資料のままであること。
+- `test_a_name_from_the_other_machine_is_only_a_file_name` — 目的: 相手の言う名前で、フォルダの外へ出ない・隠れない・長すぎない・拡張子が付くこと。 評価: できた名前と、置いたフォルダ。
+- `test_the_same_name_gets_a_number` — 目的: 別の物が同じ名前でも、上書きしないこと。 評価: 両方の中身。 対象: receive の名前。 根拠: 依頼の「重なりを直す」。
+- `test_too_little_space_is_refused_before_writing` — 目的: 空きが足りないときは、中身を書き始める前に、大きさと空きを言って断ること。 評価: 文、残った物。 対象: receive。 根拠: 依頼の「空きが足りないときは始める前に断る」。
+- `test_a_missing_drive_falls_back_and_new_items_return_to_it` — 目的: 外付けが抜けたら、内蔵で受けて画面に理由を出し、戻ったら新しい物から外付けへ置くこと。前の物も見つかり、抜けている間も一覧から消えないこと。
+- `test_a_frozen_drive_stops_neither_the_server_nor_the_transfer` — 目的: 外付けの読み書きが返って来なくても（macOS の許可待ち）、短く見切って内蔵で受け、その間もほかの応答を止めないこと。
+- `test_a_drive_lost_in_the_middle_is_replaced_by_the_internal_disk` — 目的: 書いている途中で外付けが抜けても、内蔵で頭から受け直し、頼んだ人へ正しい物を返すこと。 評価: 置いた場所と中身、頼んだ位置。
+- `test_a_full_drive_is_replaced_by_the_internal_disk` — 目的: 外付けの空きだけが足りないときは、断らずに内蔵で受けること。 評価: 置いた場所、外付けに残った物。 対象: receive。 根拠: 依頼の 3。
+- `test_protected_material_stays_inside` — 目的: 守る資料の成果物は、外付けにも、設定で選んだ Project Lab にも自動では置かないこと。前に外付けへ置いた物が守る資料になったら、外付けから消すこと。
+- `test_a_folder_that_leads_out_of_the_drive_is_not_used` — 目的: 外付けの置き場が別の場所を指すリンクなら、そこへは書かず内蔵へ置くこと。 評価: 置いた場所と、リンクの先。 対象: receive。 根拠: AGENTS.md の Path の検査。
+- `test_the_place_follows_the_setting` — 目的: 既定では、Project Lab から頼んだ物はそのプロジェクトの assets へ、ほかは一時フォルダへ置くこと。選んだプロジェクトへ置く設定、無くなったプロジェクトでは一時フォルダに残ること。
+- `test_a_tool_called_from_a_project_marks_its_job` — 目的: Project Lab のプロジェクトで動く AI が Add-on の道具を呼ぶと、その Job にプロジェクトが付き、結果を待つ時にはもう分かること（置き先を決める手がかり）。
+- `test_moving_to_a_project_keeps_what_is_there` — 目的: Project Lab へ移すとき、同じ名前があれば番号を付け、一時フォルダからは無くなり、もう受け取った物として見つかること。一覧に出ない名前は直すこと。
+- `test_sweeping_removes_only_its_own_old_items` — 目的: 日数を過ぎた物と、大きさの上限を超えた分を古い順に消し、残す印の物・受け取ったばかりの物・記録に無い物・Project Lab へ移した物は消さないこと。
+- `test_sweeping_a_half_received_item_waits_a_day` — 目的: 途中で止まった書きかけは、1 日は続きのために残し、過ぎたら消すこと。 評価: 残ったファイル。 対象: sweep。 根拠: 書きかけを溜めないため。
+- `test_another_persons_items_are_not_visible` — 目的: 一覧・中身・残す・移す・消すのどれでも、別の人の物は「無い」と答え、管理者には全員の物が見えること。同じ物を別の人が頼んだら、自分の分を持つこと。
+- `test_media_is_seekable_and_pages_are_only_saved` — 目的: 画像・音・動画は途中からも読めて画面の中で開け、HTML と SVG は保存だけになること。機械の中の場所を画面へ出さないこと。
+- `test_settings_moves_and_removals_are_recorded` — 目的: 設定・移す・消すが監査に残り、つないでいない場所や範囲の外の値は断ること。Project Lab へ移した物を一覧から外しても、プロジェクトの物は残ること。
+- `test_only_connected_writable_external_disks_can_be_chosen` — 目的: 選べる外付けは、今つながっている、読むだけでない、別に足したディスクだけであること（起動ディスク・復旧用・開いた .dmg・ほかの場所は出さない）。
+
+### backend/tests/test_addon_lending.py
+
+目的: 目的: Add-on をほかの機械へ貸す側（docs/addon-lending.md）が、許可した相手の・許可した Add-on の・頼まれた 1 回ぶんだけを動かし、成果物を欠けずに渡すこと。 評価: 許可なし・取り消し後・違う秘密・貸していない Add-on・別の借り手の物は断る。資料は小分けで届き SHA-256 が合う物だけを使う。頼みの中の id は貸す側の物に置き換わる。 同じ key は 1 度しか始まらない。進み具合・取り消し・再起動・Range の続き・受け取り・3 日の掃除が約束どおり動き、頼まれた中身は監査に残らない。 対象: feature:addons, file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py, file:backend/app/addon_runtime/grants.py 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/design-three-machines.md の段 3。
+
+- `test_nothing_is_lent_before_the_administrator_compares_the_number`
+- `test_a_wrong_or_missing_secret_is_refused_everywhere`
+- `test_pending_requests_are_few_and_short_lived`
+- `test_the_same_machine_connecting_again_replaces_its_old_permission`
+- `test_only_lent_addons_can_be_seen_and_used`
+- `test_the_page_needs_the_administrator`
+- `test_uploads_arrive_in_pieces_and_must_match`
+- `test_an_upload_name_is_only_a_file_name`
+- `test_old_uploads_make_room_and_the_rest_is_refused`
+- `test_a_run_reads_the_upload_writes_the_box_and_hands_the_result_over`
+- `test_the_box_is_closed_after_the_run_and_never_opens_other_places`
+- `test_what_a_local_run_would_refuse_is_refused_here_too`
+- `test_file_actions_commands_and_workflow_nodes_can_be_lent`
+- `test_progress_flows_and_cancel_reaches_the_addon_side`
+- `test_the_same_key_starts_once_even_when_it_arrives_twice`
+- `test_the_addons_reason_comes_back_without_its_private_text`
+- `test_an_unhealthy_addon_says_why`
+- `test_protected_material_is_marked_all_the_way`
+- `test_assets_are_only_the_ones_in_the_answers_and_can_be_resumed`
+- `test_an_asset_over_the_limit_leaves_nothing_behind`
+- `test_revoking_stops_the_run_and_removes_everything`
+- `test_taking_one_addon_back_stops_only_its_runs`
+- `test_lending_stops_when_the_administrator_is_disabled`
+- `test_teams_are_a_separate_permission_that_is_off_unless_chosen`
+- `test_losing_the_team_permission_calls_the_registered_cleanup`
+- `test_an_addon_taken_back_while_checking_does_not_start`
+- `test_ready_uploads_gives_only_complete_files_of_the_same_borrower`
+- `test_after_a_restart_running_work_is_interrupted_and_results_remain`
+- `test_three_days_later_nothing_is_left`
 
 ### backend/tests/test_addon_navigation_icon.py
 
@@ -3968,6 +4065,20 @@
 - `test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec`
 - `test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof` — 守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。
 
+### backend/tests/test_lent_teams.py
+
+目的: ほかの機械から任された Nexarch のチーム（貸す側）の試験。 目的: 許可した相手の頼みだけを、この機械の決めた場所で・1 度だけ・手元のチームと同じ守りで動かし、変更と成果物を欠けずに渡すこと。 評価: 偽の CLI のチームリーダーを本物の橋渡しで動かし、始める → 質問 → 答える → 束 → 閉じる → 片付くまでを HTTP の口で通す。同じ key の二重の頼み・ 許可なし・別の借り手・取り消し・足りない束・リーダーの CLI が無い時の理由・守りを弱める設定・道とアカウントの名前が出ない事・14 日の片付け。 対象: file:backend/app/commander/lent_teams.py, file:backend/app/commander/lent_teams_router.py, file:backend/app/commander/team_copy.py 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」と docs/remote-teams.md。
+
+- `test_whole_life_of_a_lent_team`
+- `test_next_team_of_the_same_project_needs_only_the_difference`
+- `test_only_allowed_borrowers_and_only_their_own_teams`
+- `test_revoking_stops_the_teams_but_keeps_the_work`
+- `test_reasons_when_the_leader_cannot_run`
+- `test_protection_cannot_be_loosened_from_outside`
+- `test_inputs_travel_and_restart_resumes`
+- `test_account_names_are_hidden_and_come_back`
+- `test_simultaneous_requests_make_one_team`
+
 ### backend/tests/test_live_stats.py
 
 目的: Prefill / generation timing for engines without llama.cpp-style metrics.
@@ -5428,6 +5539,7 @@
 - `test_external_and_odd_urls_are_rejected`
 - `test_lan_only_when_admin_allowed`
 - `test_normalize_url_goes_through_the_same_check`
+- `test_only_the_gateway_path_of_another_aonexis_is_accepted` — 目的: 推論 PC の AONEXIS のゲートウェイを直に登録できる。評価: その道だけを通し、ほかの道・外の宛先は今までどおり断る。
 
 ### backend/tests/test_node_cache.py
 
@@ -5886,6 +5998,7 @@
 - `test_update_rejects_external_only_install`
 - `test_update_job_endpoint_requires_managed_install`
 - `test_disabled_feature_has_no_router_or_workflow_node`
+- `test_switching_the_feature_works_without_a_restart` — 目的: 機能を画面で「有効」「無効」にしたら、AONEXIS を起動し直さずに、その場で口とノードが付け外しされること。
 - `test_opencode_provider_builds_array_argv_and_parses_json`
 - `test_opencode_provider_stops_transient_unit_when_cancelled`
 - `test_project_symlink_escape_is_rejected`
@@ -5903,6 +6016,16 @@
 - `test_strata_context_limits_reach_opencode`
 - `test_v2_project_environment_overrides_stale_systemd_pwd`
 - `test_opencode_compaction_follows_the_shared_setting` — 圧縮を切ると発火点を宣言しない（窓 - 返答）。auto も false になる。
+
+### backend/tests/test_opencode_oneshot.py
+
+目的: OpenCode の 1 回だけの実行を、箱に割り当てられた番号の窓口で動かす（integrations/opencode/oneshot.py）。 目的: つなげる番号が決まっている箱（Mac）でも `opencode run` が動くこと。 評価: 偽の opencode が受けた引数と、終了コード・合図・割り当てが無いときのふるまいを見る。 対象: oneshot.py と provider._run_argv。 根拠: 2026-12-27 の実機（2.6.7）。`run --standalone` は毎回ちがう番号を使い、箱の決まりに断られて EPERM で終わった。
+
+- `test_runs_against_its_own_server_on_the_given_port`
+- `test_without_a_given_port_it_runs_as_before`
+- `test_stopping_it_stops_the_server_too`
+- `test_a_server_that_dies_is_reported`
+- `test_only_the_shared_loopback_box_uses_it`
 
 ### backend/tests/test_opencode_recovery.py
 
@@ -6243,6 +6366,38 @@
 - `test_symlink_escape_rejected`
 - `test_prefix_sibling_rejected`
 - `test_secret_masking`
+
+### backend/tests/test_pc_llm_from_mac.py
+
+目的: 司令塔（Mac）の会話・コード・Nexarch・調査を、推論 PC の AONEXIS の LLM で動かすときの決まり。 目的: (1) 眠っている PC のモデルが一覧に残り（起こせる機械だけ）、使うと起こす。「自動」は眠っている機械を起こさない (2) PC のゲートウェイの一覧に混ざる auto・外部（cloud:・RunPod）・ほかの機械の物を、その PC が持つモデルと取り違えない。 司令塔からの中継は、相手の先の外部モデルへ出ない印と、用途・優先度・資料の区分を運ぶ (3) PC のモデルの文脈の長さと画像を読めるかが司令塔へ伝わり、眠っている間・再起動の後も残る (4) PC で動かす用途のために、この機械の LLM を読み込まない (5) 会話で名指ししたモデルを、黙って別のモデルへ替えない 根拠: 2026-12-28 利用者「Mac で開始した AI アシスタントの作業も、推論 PC の LLM を利用したい」。docs/design-three-machines.md。 対象: feature:ai-gateway, api:GET /api/v1/workflows/model-choices, api:POST /api/v1/llm/v1/chat/completions, file:backend/app/models_mgmt/nodes.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/node_status.py 評価: 模擬の AONEXIS（一覧・/node・中継の見出しの記録）を別のポートに立て、実際の httpx で中継する。
+
+- `test_sleeping_pc_stays_in_the_lists_but_auto_does_not_pick_it` — 目的: 眠っている PC のモデルが一覧から消えない。評価: 会話・ゲートウェイの一覧に状態つきで残り、「自動」は選ばない。
+- `test_pc_that_cannot_be_woken_leaves_the_lists` — 目的: 起こせない・外れている機械の物は今までどおり出さない。評価: 起こす設定が無い機械・切にした機械で一覧が空。
+- `test_first_failure_is_not_a_gap` — 目的: 応答が途切れた直後（まだ「眠っている」と決まっていない間）も一覧に残り、頼めば起こす。評価: 1 回目の失敗のあとに要求を出す。
+- `test_placement_wakes_the_pc_before_falling_back` — 目的: 用途の割り当てが PC を指していれば、眠っていても起こして使う。起きなければこの機械へ。評価: 起こす手段を差し替えて行き先を見る。
+- `test_wait_message_names_the_machine_being_woken` — 目的: 起こしている間、会話に「推論 PC を起こしています」と出る。評価: 起こしている印を立てて段を読む。
+- `test_only_models_of_that_pc_are_remembered` — 目的: PC の先の外部モデル・ほかの機械の物・埋め込みを、PC の会話のモデルと取り違えない。評価: 混ざった一覧を読ませる。
+- `test_agent_list_is_not_trusted_while_aonexis_is_silent` — 目的: 代理だけが生きていて、後ろの AONEXIS が応えない間、代理が覚えていた一覧（外部の印が落ちている）を「PC の物」と数えない。
+- `test_agent_in_front_of_aonexis_hides_the_marks` — 目的: 代理（印を落とした一覧を返す）を挟んでも取り違えない。評価: 印の無い一覧と /status を返させ、/node を正とするかを見る。
+- `test_relay_carries_protection_usage_and_priority` — 目的: 手元の機械への中継に、外部へ出さない印と用途・優先度・資料の区分が載る。外の機械へは内部の見出しを送らない。評価: 届いた見出しを見る。
+- `test_relayed_request_stays_on_this_machine` — 目的: ほかの機械から回ってきた依頼を、さらに別の機械へ回さない・別のモデルに替えない。評価: 中継の印つきで、割り当て・無い名前・外部モデルを頼む。
+- `test_window_and_vision_follow_the_pc_model` — 目的: 会話の圧縮・OpenCode の上限・画像の可否が、PC のモデルの値で決まる。評価: PC を止めて状態を消した後も同じ値を返す。
+- `test_window_follows_the_placement` — 目的: 用途の割り当てで行き先が変わる時も、行き先のモデルの窓で決まる。評価: この機械の広い窓と PC の狭い窓を比べる。
+- `test_gateway_tells_window_and_vision` — 目的: 貸す側の一覧に、1 要求で使える窓と画像の可否が出る。評価: 並列で窓を分ける設定で割った値になる。
+- `test_warming_does_not_load_the_local_model` — 目的: PC で動かす用途の下ごしらえで、この機械の LLM を読み込まない。評価: 割り当て・PC だけのモデルの両方で、起こす処理が呼ばれない。
+- `test_small_generations_follow_the_family` — 目的: 題名・要約・記憶・特許などの小さな生成も、会話の割り当てに従って PC へ行く。評価: それぞれの module の名で行き先を解く。
+- `test_memory_and_secret_chats_use_the_pc_not_the_local_model` — 目的: 記憶の取り出し・鍵の会話が、手元の PC のモデルを「外部」とみなしてこの機械の LLM へ替えない。外部の機械が割り当てに入れば手元に数えない。
+- `test_server_side_work_uses_the_research_row` — 目的: 知識・特許などサーバー内の処理が、Add-on ではなく調査の割り当てに従う。評価: 用途の決め方だけを見る。
+- `test_chat_tools_work_on_the_pc_model_when_it_says_so` — 目的: PC のモデルの会話でも、Mac の道具（Web 検索・知識・スキル）を渡す。評価: 申告がある物だけ渡す。
+- `test_picture_goes_to_a_machine_that_can_read_it` — 目的: 割り当て先のモデルが画像を読めない時、画像つきの依頼はこの機械へ回す。評価: 本文に画像がある時と無い時で行き先を比べる。
+- `test_code_and_nexarch_offer_the_pc_models` — 目的: コードと Nexarch でも、手元の PC のモデルを選べる（どの機械で動くか分かる・外部と取り違えない）。評価: 一覧と、会話のサーバーの作り直しの判定を見る。
+- `test_choices_say_which_machine_runs` — 目的: 会話のモデルの選択に、どの機械で動くかが出る。評価: 割り当ての前後で、PC のモデル・この機械のモデル・自動の一言を見る。
+- `test_auto_does_not_claim_a_placement_that_is_not_set` — 目的: 割り当てをしていないのに「用途の割り当てで動きます」と出さない。評価: この機械に LLM が無く「自動」が PC のモデルになる形で、割り当ての前と後の一言を比べる。
+- `test_named_pc_model_is_not_replaced` — 目的: 会話で選んだ PC のモデルが、用途の割り当てや機械の切り離しで黙って替わらない。評価: 割り当てと違う名前・切にした機械の名前で頼む。
+- `test_lost_connection_wakes_once_when_nothing_else_is_left` — 目的: 送り始める前に、相手が眠っていたと分かった時は、起こして 1 回だけ送り直す。評価: 確認の後に止めた機械へ頼む。
+- `test_auto_follows_the_placement_even_without_a_local_model` — 目的: この機械に登録したモデルが無くても、「自動」が用途の割り当てに従う。評価: 「自動」が先に別の機械のモデル名へ読み替わる形で、行き先と順番を見る。
+- `test_code_turn_uses_the_node_model_the_conversation_uses` — 目的: この機械に LLM が無く、ノードのモデルで会話しているコードの回が、そのモデルで動く。評価: 選んだ印（explicit）が無い送り方と、OpenCode の既定の有無で比べる。
+- `test_interrupted_answer_is_an_error_not_a_finished_one` — 目的: 流し始めた後に別の機械が切れたら、「中断」と理由で終わる。評価: 途中までの文の後に中断の印が来る流れを読む。
 
 ### backend/tests/test_pdf_all_pages.py
 
@@ -8661,6 +8816,25 @@
 - `test_exclusive_is_skipped_without_a_registered_table_vlm`
 - `test_render_in_a_process_pool_matches_the_thread_result`
 
+### backend/tests/test_team_bundle.py
+
+目的: チームの作業場所を git の束で渡す・受け取る部分の試験（docs/remote-teams.md）。 目的: ほかの機械へ任せるとき、利用者の作業場所を 1 つも変えずに今の姿を送り、戻ってきた束は信じない物として確かめてから入れる。 評価: 本物の git で、束を作る前後の status・HEAD・index の中身（バイトまで）・stash が同じこと。悪い束（別の ref・壊れた中身・.git・外へのリンク・ submodule・つながらない履歴・頭の改ざん）が、どれも本物のリポジトリに何も残さずに断られること。 対象: file:backend/app/commander/team_bundle.py 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」と docs/remote-teams.md の約束。
+
+- `test_snapshot_leaves_the_workspace_exactly_as_it_was`
+- `test_clean_workspace_sends_head_itself`
+- `test_untracked_things_that_cannot_travel_are_named_and_tracked_ones_stop`
+- `test_links_that_leave_the_workspace`
+- `test_halfway_merge_detached_and_shallow_are_refused`
+- `test_secrets_are_named_even_in_the_past`
+- `test_protected_documents_go_only_to_closed_teams`
+- `test_round_trip_then_only_the_missing_part`
+- `test_landing_brings_only_what_the_team_changed`
+- `test_landing_says_which_file_conflicts_and_changes_nothing`
+- `test_receive_never_drops_commits_added_here`
+- `test_bad_bundles_leave_nothing_behind`
+- `test_history_that_does_not_start_from_the_snapshot_is_refused`
+- `test_limits_and_hooks`
+
 ### backend/tests/test_team_git_keeps_work.py
 
 目的: チームの git: 状態を確かに読めないときは、担い手の成果を消さない・「変更なし」や「競合」と言い換えない。 目的: 途中で git を動かせなくなっても、未コミットのファイルと取り込んでいないコミットが残り、理由が利用者に届く。 根拠: 2026-12-23 の再評価。担い手が共有の .git/config に変換フィルタを足すと、git を動かさない断りが「git の普通の失敗」に読まれ、 片付け（release）が一覧を空とみなしてチームの置き場ごと消した。作り直しも「別のブランチを指している」と読み違えて消した。 対象: file:backend/app/commander/team_git.py, file:backend/app/commander/team_leader.py, file:backend/app/commander/teams.py 評価: 本物の git を、設定の断り・読み取りの時間切れ・git の故障・git が無い・.git の破損の 5 通りで止め、どの操作の後もファイルが残る。
@@ -9518,11 +9692,26 @@
 
 - creates a custom role and manages a user at mobile and desktop widths
 
+### frontend/e2e/addon-borrow.spec.ts
+
+目的: 目的: 設定の「ほかの機械の Add-on を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 借り物には機械の名前と様子が出て、この機械へ戻せること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
+
+- 頼む → 番号 → 許可 → 使う → 戻す
+- 借り物の画面は案内になり、起こす・その機械で開くができる
+
 ### frontend/e2e/addon-fullscreen.spec.ts
 
 目的: 目的: 自分の上の行を持つ Add-on が、スマホの画面の端までを使え、それでも AONEXIS のメニューへ必ず戻れる。 評価: 合図の後に殻の上の行が消えて iframe が画面いっぱいになり、余白の px が Add-on へ 1 度だけ渡る。メニューの合図で ドロワーが開く。返す・処理中・画面を離れる・別の nonce の合図で、殻の上の行と余白が正しい側に戻る。 対象: feature:addons 根拠: 2026-12-23 利用者「無駄なエリアが多い。ホームボタンの表示エリアをもっとコンパクトに、全画面表示としたい」
 
 - an Add-on with its own top bar gets the whole phone screen and a way back
+
+### frontend/e2e/addon-inbox.spec.ts
+
+目的: 目的: ほかの機械で作った成果物が、ファイル画面の一覧の上から見つかり、画像と音をその場で見られ、残す・Project Lab へ移す・消すができること。 外付けが見えないときに理由が出て、見えない物は開けないと分かること。置き場の設定が、設定の検索から直接開けて変えられること。何も無いときは場所を取らないこと。 320px・1280px・1440px とも横にはみ出さず、押す所が切れないこと。 根拠: 2026-12-27 利用者「AONEXIS には、MAC 側に成果物が渡るようにして。推論 PC で生成した場合は一時フォルダに移動するとか Project Lab フォルダに移動するとか」 「書き換えが多いルートは外部接続の SSD を使うこと」。 対象: feature:addons, feature:files, route:/files, api:GET /api/v1/addon-inbox, api:PUT /api/v1/addon-inbox/settings, api:POST /api/v1/addon-inbox/{item_id}/project, api:DELETE /api/v1/addon-inbox/{item_id} 評価: 物は page.route で模擬する（受け取りと置き場の本物は backend/tests/test_addon_inbox.py）。何も無い時と設定の読み取りは、試験用サーバーの本物で見る。
+
+- ファイル: 受け取った物を見る・残す・移す・消す（${width}px）
+- ファイル: 受け取った物の置き場の設定（${width}px）
+- ファイル: 何も受け取っていなければ、場所を取らず、メニューからは開ける
 
 ### frontend/e2e/addon-locale.spec.ts
 
@@ -10978,6 +11167,12 @@
 - server mode: setup note, confirm with warning, switch, cleanup (${label}, ${scheme})
 - server mode: Home RAM tile shows the mark
 
+### frontend/e2e/settings-addon-lending.spec.ts
+
+目的: Settings →「別の機械」→「ほかの機械へ貸す」: 頼みの番号が出て、貸す物（Add-on と、別の入切の Nexarch のチーム）を選んで許可・変更・取り消しができる。 根拠: 2026-12-27 利用者の 3 台の構成（推論 PC の Add-on を司令塔から使う）。docs/addon-lending.md と docs/remote-teams.md の「許可」。 借りる側の役はこの試験が務める（本物の口へ頼み、許可の前後で使えるかを確かめる）。秘密の値は画面に出ない。 */
+
+- Settings: Add-on をほかの機械へ貸す（${width}px）
+
 ### frontend/e2e/settings-ai-tasks.spec.ts
 
 目的: 設定 › AI を使う作業。入切を 1 枚で変える・ニュースのモデルをその場で選ぶ・メインの Noesis と行き先（AONEXIS／OpenRouter）を選ぶ。 対象: AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。 根拠: 2026-12-23 利用者「LLM を使う作業については入り切りをまとめて設定できるように」「複数の Noesis があってもメインの Noesis のみ」「OpenRouter の LLM も選べるように」。 撮影は test-results/settings-ai-tasks-*.png。 */
@@ -11102,6 +11297,7 @@
 
 - 用途ごとの割り当て: 簡易の選択・順番と条件の編集・機械の状態（${label}）
 - 用途ごとの割り当て: ふだん（エキスパートでない）は主な用途だけで、順番の編集は出ない
+- まとめて機械を選ぶ: 一度で推論 PC へ・一度で戻す（${label}）
 
 ### frontend/e2e/settings-ux-shots.spec.ts
 
@@ -11454,13 +11650,49 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 806・試験 7412・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 228 件
+- 試験ファイル 816・試験 7558・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 297 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:DELETE /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `research_tools.knowledge_search・unified_search.Params.exclude_protected。評価: 1 件も出ず、入れていないと知らせる。ほかの資料は出る。鍵のある会話では出て、知らせは付かない。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_addon_borrowing.py`: `remote.request_permission・check_permission・use。根拠: 約束の「許可」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `registry.install・borrow・return_home・set_enabled(local)・uninstall(local)。根拠: タスク「registry.install の更新で消えないこと」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote._refused・_revoked・health。根拠: タスク「許可が取り消されたときの扱い」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `nodes.delete → remote.purge・remote.lender。根拠: タスク「機械の登録を消したときの扱い」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.invoke・remote_run.invoke。根拠: 約束の「始める」「様子」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.execute_workflow_node・invoke_command・invoke_delegated・invoke_context_action。根拠: タスク「分岐を作らない」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.ready・health`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `node_wake.wake。根拠: 約束の「健康」「実行」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.ready。根拠: タスク「起こす設定が無い・起きないときは理由を出して失敗」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote._refused（nodes.is_busy_error）・health。根拠: タスク「使用中（busy）なら待たずに理由を返す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.start・_Watch.key。根拠: 約束の key。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.cancel`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `jobs.cancel。根拠: 約束の「取り消しは貸す側へも伝える」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._send。根拠: 約束の `/lend/uploads`。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._load_grants（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._guard（nodes.is_hand）。根拠: 約束の「守る資料」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._receive_file・grants.publish。根拠: 約束の「受け取り」1・2・6。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._collect・resume_waiting。根拠: 約束の「受け取り」1・2、タスク「受け取れた物だけを貸す側へ知らせる」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._Watch.log。根拠: AGENTS.md「秘密をログに出さない」。2 台の通し（2026-12-28）で、同名の失敗が名前ごと出た。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.fetch_asset・remote_run.asset・inbox。根拠: 約束の「受け取り」3。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run._receive・asset・_ticking`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution._borrowed_asset（InboxError の読み替え）。根拠: 受け取り箱（addons/inbox.py）の約束。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.schema・registry.borrowed_schema・remote.catalog。根拠: 約束の「登録」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.health・health.recheck。根拠: 約束の「健康」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.health・remote_run.invoke（nodes.state().last_used）。根拠: タスク「起きている機械を眠らせない」を避ける。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `addons/lending.py の _session・_chosen・overview。根拠: リーダーの指示「借りた Add-on は、貸せる一覧と GET /lend/addons から外す」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `addons/proxy.py・device_sessions.py・remote.where。根拠: タスク 5・6。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `addons/borrow_api.py。根拠: AGENTS.md「API ごとに認証と権限」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `execution.invoke・schema・fetch_asset。根拠: タスク「この機械の Add-on の動きが今までと同じ」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「相手が 200 で頭から返したら書き直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「回数と間をあける上限つき」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
+  - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
@@ -11568,6 +11800,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_base_url_guard.py`: `nodes.normalize_url。根拠: 道の付いた宛先を全部断っていて、画面が案内する base_url をそのまま登録できなかった（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_pair.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
@@ -11575,6 +11808,36 @@
   - `backend/tests/test_node_wake.py`: `nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。`（ファイルが無い）
   - `backend/tests/test_node_wake.py`: `egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。`（ファイルが無い）
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
+  - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models・gateway_models・model_choice.groups。根拠: 使うと起こせるのに、消えると選べない。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models。根拠: 選んでも動かない物を並べない。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.plan_with_wake。根拠: 眠った直後の 1 分は、消えて 503 になっていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.plan_with_wake。根拠: 「優先」でも起こさずこの機械の LLM を読み込んでいた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_wait.current。根拠: 手元のモデルの段（プリフィル中）を出していた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.probe。根拠: 守る資料が、手元と思い込んだ PC の先の外部モデルへ出る。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.probe。根拠: 2 台と代理の通しで、PC の先の外部モデルが手元の物として並んだ（守る依頼の行き先に入る）。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `nodes.probe。根拠: 代理は cloud: だけを外し、auto・RunPod・ほかの機械の物が混ざる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router._relay。根拠: 鍵のほかは何も載っておらず、相手の PC が外部モデルへ回しても止まらなかった。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `gateway._gateway_chat。根拠: 2 台が互いを登録すると、依頼が往復し続ける。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `compaction.window_for・opencode provider._model_limits・gateway.target_sees_images。根拠: 分からないと圧縮されず、溢れてから断られる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.destination・compaction.window_for。根拠: 広い方で決めると、PC で溢れる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `gateway_models・node_status.models_section。根拠: ctx（代理の約束の名前）を返していなかった。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `local_llm.ensure_ready_by_base_url。根拠: コードの回のたびに OpenCode の設定のモデル（auto）を手元で起こしていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `gateway.resolve_internal_target・usage_placement（親子）。根拠: 1 つでも漏れると、Mac の LLM が読み込まれる。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `offline.local_target・caller_tier.tier_of_target・chat_local。根拠: PC のモデルで会話するたびに、記憶の取り出しが Mac の LLM を読み込んでいた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `addon_runtime.ai._usage_of。根拠: 全部 addon に数えられ、「調査を PC で」と決めても Mac の LLM で動いていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `chat_tools.available・node_router.tools_ready。根拠: ゲートウェイを通る会話は、道具が全部切れていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.dispatch・gateway.target_sees_images。根拠: 一式を PC へ向けると、書類の画像の読み取りまで読めないモデルへ行く。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `child_models.choices・commander.models・provider.offered_models・chat_server.stale。根拠: Nexarch の一覧に無く、コードでは「外部」と出ていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_choice.place_hint。根拠: 全部「ローカル」と出て、PC で動くのか Mac で動くのか分からなかった。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_choice.place_hint。根拠: 「自動」の行き先だけを見ていて、利用者がしていない設定のせいに見えた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router._plan_placed・gateway.resolve_instance。根拠: 無い名前は、黙ってこの機械の既定のモデルになっていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router.dispatch。根拠: 確認の間隔（30 秒）の間に眠ると、起こさず 503 になっていた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `node_router._plan_placed（asked）・gateway.resolve_internal_target。根拠: 読み替えた名前が「名指し」に見えて割り当てを飛び越え、推論 PC ではない機械で動いた。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `model_choice.conversation_model・resolve_code_model・provider のモデルの一覧。根拠: 既定の「自動」で送り、転送先が無いと 404 で失敗した（1 回だけの実行は通る）。`（ファイルが無い）
+  - `backend/tests/test_pc_llm_from_mac.py`: `runtime_provider._stream_lines・node_router._error_chunk。根拠: 中断の印を読み飛ばし、途中までの返事が「完了」になっていた。`（ファイルが無い）
   - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
@@ -11667,6 +11930,8 @@
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
+  - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11690,9 +11955,9 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 31 | 23 |
+| `addons` | 35 | 24 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 14 |
+| `alerts` | 2 | 15 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 5 |
 | `assistant` | 7 | 61 |
@@ -11700,25 +11965,25 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 17 |
-| `features-registry` | 15 | 30 |
-| `files` | 5 | 7 |
+| `features-registry` | 15 | 31 |
+| `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 29 | 74 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 135 |
+| `models` | 22 | 136 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 48 |
-| `opencode` | 3 | 34 |
+| `nexarch` | 7 | 50 |
+| `opencode` | 3 | 36 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 6 | 22 |
+| `project-lab` | 6 | 23 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 117 |
-| `settings` | 2 | 23 |
+| `self-update` | 7 | 119 |
+| `settings` | 2 | 24 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |

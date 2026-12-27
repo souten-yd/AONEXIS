@@ -245,6 +245,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "Wake-on-LAN", "起こす", "6 桁", "ペアリング", "つなぐ"] },
   { label: "チャットの主の機械", face: "nodes", was: "計算の場所", keywords: ["主の機械", "優先"] },
   { label: "機械の状態・この機械の名前", face: "nodes", anchor: "[data-testid='machine-ledger']", was: "計算の場所 › 用途ごとの割り当て", keywords: ["台帳", "枠", "応答", "名前"] },
+  { label: "この機械の Add-on・チームをほかの機械へ貸す（許可・貸す物・取り消し）", face: "nodes", anchor: "[data-testid='addon-lending']", keywords: ["貸す", "借りる", "Add-on", "アドオン", "MediaForge", "SonicForge", "Nexarch", "チーム", "司令塔", "確認の番号", "許可"] },
   { label: "直近の振り分け", face: "nodes", expert: true, was: "計算の場所", keywords: ["振り分け", "履歴"] },
   { label: "RunPod のお任せ・全部止める", face: "runpod", anchor: "[data-testid='runpod-summary']", was: "計算の場所", keywords: ["RunPod", "お任せ", "緊急停止"] },
   { label: "RunPod の 1 日の上限・自動停止", face: "runpod", anchor: "[data-testid='runpod-settings']", was: "計算の場所", keywords: ["上限", "ドル", "自動停止", "Pod", "冷えた起動"] },
@@ -299,6 +300,8 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "検索と収集の道具（本文抽出・SearXNG・RustXNG・ブラウザ）の導入・更新", to: "/settings/features?kind=search", screen: "機能と拡張 › オプション機能 › 検索", keywords: ["resiliparse", "robots.txt", "SearXNG", "RustXNG", "検索の窓口", "検索サイトの結果の画面も読む", "Chrome", "Playwright のブラウザ", "Web 収集", "OCR", "tesseract"] },
   { label: "その他の道具（ニュースの画像生成・下ごしらえ・アプリビルド・OS のパッケージ）の導入", to: "/settings/features?kind=tools", screen: "機能と拡張 › オプション機能 › 道具", keywords: ["ニュースの画像生成", "下ごしらえ", "CPU の LLM", "アプリビルド", "単一バイナリ", "PyInstaller", "gh", "zstd", "マザーボードのファン"] },
   { label: "スキル（追加・更新）", face: "skills", was: "機能と拡張 › オプション機能のタブ", keywords: ["スキル", "推奨", "SKILL.md"] },
+  { label: "受け取った物の置き場（ほかの機械で作った成果物・外付けの SSD・自動で消す日数）", to: "/files?inbox=settings", screen: "Files › 受け取った物", allowed: manage, keywords: ["受け取り箱", "成果物", "推論 PC", "外付け", "SSD", "一時フォルダ", "Add-on", "掃除"] },
+  { label: "ほかの機械の Add-on を使う", face: "extensions", keywords: ["借りる", "推論 PC", "別の機械", "許可", "番号"] },
   { label: "拡張機能", face: "extensions", was: "機能と拡張 › オプション機能のタブ", keywords: ["拡張", "manifest", "権限", "Add-on"] },
 
   // 更新と管理

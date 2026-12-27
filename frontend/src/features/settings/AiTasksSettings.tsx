@@ -3,12 +3,12 @@ import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
 import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useAuth, useToasts } from "../../stores";
 import { NoesisMainCard } from "../news/NoesisMainCard";
-import { usePlacement } from "./UsagePlacementSettings";
+import { QuickPlacementCard, usePlacement } from "./UsagePlacementSettings";
 import { UsageItem } from "./UsageRows";
 import { RelatedLinks, SettingsCard, SwitchRow, settingsHintClass } from "./primitives";
 
 /** AI の使い方 › 入り切り。AONEXIS の AI を使う作業の入切・モデル・動かす機械を 1 枚で変える（2026-12-23・12-26 利用者）。
- *  上から: 自動の作業をまとめて止める → 用途ごとの行（UsageRows.tsx）→ メインの Noesis。押したらその場で保存する。 */
+ *  上から: 自動の作業をまとめて止める → 会話・コード・Nexarch・調査の機械をまとめて選ぶ（2026-12-28）→ 用途ごとの行（UsageRows.tsx）→ メインの Noesis。押したらその場で保存する。 */
 export function AiTasksSettings() {
   const q = useAiTasks();
   const save = useSaveAiTasks();
@@ -29,6 +29,7 @@ export function AiTasksSettings() {
         <SwitchRow label={paused ? "まとめて止めています" : "動かしています"} hint="切にすると、予定や取得のあとに自動で動く作業（ニュース・翻訳）と、Noesis が AONEXIS の AI を使うことを止めます。会話など、あなたが頼んだことは止まりません。個別の入・切は覚えています。"
           ariaLabel="自動で動く作業" checked={!paused} disabled={!canEdit || save.isPending} onChange={(on) => save.mutate({ paused: !on }, { onError: (e) => toast(e instanceof Error ? e.message : "保存できませんでした", "error") })} data-testid="ai-auto-power" />
       </SettingsCard>
+      {placement && canEdit && <QuickPlacementCard data={placement} />}
       <SettingsCard title="作業ごとの入・切と機械" description="切にした作業は、この PC の AI も OpenRouter などの外の AI も使いません。「動かす機械」を「だけ」にした機械が使えないとき（ゲーム中・眠っている・モデルが無い）は、この PC へ落とさず、理由つきで「あとで再試行」を返します。">
         {table && <div className="st-uhead" aria-hidden><span>作業</span><span>自動の作業とモデル</span><span>動かす機械</span><span /></div>}
         <ul className={table ? "st-utable" : "divide-y divide-zinc-100 dark:divide-zinc-800"} data-testid="ai-usage-list" data-layout={table ? "table" : "column"}>{shown.map((u) => <UsageItem key={u.id} usage={u} paused={paused} table={table} />)}</ul>

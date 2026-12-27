@@ -431,8 +431,7 @@ def _status_of(team: dict) -> dict:
 
 def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], permissions: set[str]) -> dict:
     """同期の処理（下書きを作る・状態・結果・伝える）。呼び出し側が to_thread へ出す。"""
-    from app.commander import leader_mcp, team_leader, team_roles, teams
-    from app.project_lab import team_view
+    from app.commander import team_leader, teams
 
     project_id = claims.get("project_id")
     if not _nexarch_tools(project_id, permissions, orchestrator=is_orchestrator(claims)):
@@ -486,12 +485,26 @@ def _run_nexarch(name: str, arguments: dict[str, Any], claims: dict[str, Any], p
         recent = [brief(t) for t in rows[:10] if t["id"] not in {m["team_id"] for m in mine}]
         return {"in_this_conversation": mine, "recent": recent}
     team = _team_for(arguments.get("team_id"), claims)
-    if name in (NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL):
-        if worker_scope(claims):    # チームの担い手は自分のチームの設定を触れない（チームリーダーの道具で足りる）
-            raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
-        if name == NEXARCH_SETTINGS_TOOL:
-            return _nexarch_settings(team, arguments, trusted=is_orchestrator(claims))
-        return _nexarch_roles(team, arguments, trusted=is_orchestrator(claims))
+    if name in (NEXARCH_ROLES_TOOL, NEXARCH_SETTINGS_TOOL) and worker_scope(claims):
+        # チームの担い手は自分のチームの設定を触れない（チームリーダーの道具で足りる）
+        raise HTTPException(status_code=404, detail="nexarch toolが見つかりません")
+    if teams.is_remote(team):       # ほかの機械で動いているチーム: 同じ道具を、動いている機械で行う
+        from app.commander import remote_teams
+
+        if remote_teams.goes_there(name, arguments):
+            return remote_teams.tool(team, name, arguments, trusted=is_orchestrator(claims))
+    return team_tool(team, name, arguments, trusted=is_orchestrator(claims))
+
+
+def team_tool(team: dict, name: str, arguments: dict[str, Any], *, trusted: bool) -> dict:
+    """1 つのチームへの道具。会話・司令塔のほか、ほかの機械から任されたチームへの操作（commander/lent_teams.py）も同じ物を通る。"""
+    from app.commander import leader_mcp, team_leader, teams
+    from app.project_lab import team_view
+
+    if name == NEXARCH_SETTINGS_TOOL:
+        return _nexarch_settings(team, arguments, trusted=trusted)
+    if name == NEXARCH_ROLES_TOOL:
+        return _nexarch_roles(team, arguments, trusted=trusted)
     if name == NEXARCH_CONTROL_TOOL:
         if set(arguments) != {"team_id", "action"} or arguments.get("action") not in ("stop", "resume"):
             raise HTTPException(status_code=422, detail="action は stop か resume です")
@@ -1668,7 +1681,7 @@ def _resolve_project_directory(project_id: str, relative_directory: object) -> P
 # token が指している今の project の中に限られ、必要な権限も明示発行と同じものを見る。
 # つまり agent が自分で control_deck.project_output_grant を呼べば得られるものと同じで、
 # 省けるのは手順だけである。置き先を選びたいときは今までどおり明示的に呼べばよい。
-AUTO_OUTPUT_DIRECTORY = "assets"
+AUTO_OUTPUT_DIRECTORY = project_lab.OUTPUT_DIRECTORY
 
 
 def _auto_output_grant(
@@ -1682,17 +1695,9 @@ def _auto_output_grant(
     if not isinstance(project_id, str) or addon_id not in _eligible_output_addons(permissions):
         return None
     try:
-        project = project_lab.resolve_project(project_id)
-    except project_lab.ProjectLabError:
-        return None
-    directory = project / AUTO_OUTPUT_DIRECTORY
-    try:
-        # 置き先が無ければ作る。掘るのは project 直下の1段だけで、既にあれば触らない。
-        directory.mkdir(exist_ok=True)
-        if not directory.is_dir() or not directory.resolve().is_relative_to(project):
-            return None
+        directory = project_lab.output_directory(project_lab.resolve_project(project_id))
         grant = runtime_grants.create(addon_id, user.id, str(directory), "export")
-    except (OSError, runtime_grants.GrantError):
+    except (OSError, project_lab.ProjectLabError, runtime_grants.GrantError):
         return None
     # 公開用の metadata は grant_id を返す（内部の id ではない）。
     value = grant.get("grant_id")
@@ -2014,6 +2019,7 @@ async def call_tool(
             owner_user_id=user.id,
             permissions=permissions,
         )
+        job.project_id = claims.get("project_id")
         if addon_id == "media-forge" and contribution_id == "media.generate":
             job.mcp_subject = claims.get("sub")
         result = await execution.wait_agent_tool_job(job)

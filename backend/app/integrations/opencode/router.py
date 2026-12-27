@@ -1181,7 +1181,7 @@ async def create_session(
     endpoint = (body.base_url or opencode.get_settings()["base_url"]).strip().rstrip("/")
     from app.models_mgmt import local_llm
 
-    warmup = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint, model=(body.model or str(opencode.get_settings().get("model") or "")).strip()))
+    warmup = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint, model=(body.model or str(opencode.get_settings().get("model") or "")).strip(), usage="opencode"))
     _llm_warmup_tasks.add(warmup)
     warmup.add_done_callback(_llm_warmup_tasks.discard)
 
@@ -1275,7 +1275,8 @@ def get_workflow(user: User = Depends(require_permission("workflows.run"))):
         "role_info": _role_info(settings, _roles_for_screen(settings)),
         # 選べるモデル（ゲートウェイの名前）。別のモデルへは要求に合わせて載せ替える。
         "models": [{"alias": str(item["alias"]), "runtime": str(item.get("runtime") or "")}
-                   for item in local_llm.llm_instances()],
+                   for item in local_llm.llm_instances()] + [{"alias": c["alias"], "runtime": c["machine"]}
+                                                             for c in child_models.choices() if c["kind"] == "node" and c["tier"] == "local"],
         # 子のモデルに選べる、別の機械（登録ノード）のモデル。手元（hand）でないものは秘密の会話では使われない
         "child_choices": child_models.choices(),
         # 役割に選べる外部モデル（OpenCode からの外部送信を許可したときだけ）。

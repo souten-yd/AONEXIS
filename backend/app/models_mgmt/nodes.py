@@ -208,13 +208,17 @@ def validate_base_url(value: str) -> str:
     raise ValueError("宛先は loopback か、設定 egress.lan_allowed_hosts に書いた LAN の宛先だけです")
 
 
+AONEXIS_LLM = "/api/v1/llm"        # 別の機械の AONEXIS のゲートウェイを直に登録するときの道。道が付いた宛先はこれだけ受ける
+
+
 def normalize_url(value: str) -> str:
     """OpenAI 互換の `/v1` の URL に揃えて返す。宛先は validate_base_url で検査する。"""
     text = str(value or "").strip().rstrip("/")
     if text.endswith("/v1"):
         text = text[:-3].rstrip("/")
-    root = validate_base_url(text)        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
-    return root.rstrip("/") + "/v1"
+    prefix = AONEXIS_LLM if text.endswith(AONEXIS_LLM) else ""
+    root = validate_base_url(text.removesuffix(prefix))        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
+    return root.rstrip("/") + prefix + "/v1"
 
 
 def _root(base_url: str) -> str:
@@ -463,6 +467,7 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
                 if any(n["base_url"] == url and n["id"] != node_id for n in data["nodes"]):
                     raise NodeError("同じ URL のノードが登録されています")
                 node["base_url"], node["models"], demote = url, [], True
+                node.pop("model_facts", None)
                 changed.append("base_url")
         if patch.get("clear_key"):
             node["key"], demote = "", True
@@ -546,6 +551,9 @@ def delete(node_id: str) -> None:
                 data["settings"].pop("usage_placement", None)
         _save(data)
     _states.pop(node_id, None)
+    from app.addons import remote
+
+    remote.purge(node_id)          # Add-on を借りる許可（秘密の値）も捨てる
 
 
 def api_key_of(node: dict) -> str:
@@ -880,16 +888,22 @@ async def probe(node: dict) -> dict:
             _get(client, base + "/models", headers, PROBE_TIMEOUT),
             _get(client, _root(base) + "/health", headers, HEALTH_TIMEOUT))
         parsed = parse_status(h_body) or parse_status(m_body)
+        kept: list[str] | None = None
         if (parsed.get("busy") is not None) and h_status:
             # ノードの代理は /status にも同じ形を返す（gpu・vram・slots を足すため）
             s_status, s_body, _ = await _get(client, _root(base) + "/status", headers, HEALTH_TIMEOUT)
             if s_status == 200:
                 parsed = {**parsed, **parse_status(s_body)}
-        elif m_status == 200 and parsed.get("busy") is None:
+        if m_status == 200 and not parsed.get("busy") and (parsed.get("busy") is None or (parsed.get("info") or {}).get("upstream") == "controldeck"):
+            # 代理の後ろが AONEXIS のとき（代理の一覧は、外部・ほかの機械の印を落として返す）もここで読む。
             # フルの ControlDeck のノードには /health が無い。ゲートウェイの自己紹介と状態の口（GET <base>/node）を読む（node-agent と同じ語）
             n_status, n_body, _ = await _get(client, base + "/node", headers, HEALTH_TIMEOUT)
             if n_status == 200 and isinstance(n_body, dict) and n_body.get("schema"):
-                parsed = {**parsed, **parse_status(n_body)}
+                own = parse_status(n_body)
+                parsed = {**parsed, **own, "info": {**(own.get("info") or {}), **(parsed.get("info") or {})}}
+            elif (parsed.get("info") or {}).get("upstream") == "controldeck":
+                # 代理だけが応えている（後ろが重い・止まった直後）。代理の一覧には外部の印が無いので、前に確かめたモデルのままにする
+                kept = [str(m) for m in (get(node["id"]) or node).get("models") or []]
         slots_total = 0
         if not parsed.get("busy") and m_status == 200 and not node.get("slots") and not parsed.get("slots") and parsed.get("slots_in_use") is None:
             sl_status, sl_body, _ = await _get(client, _root(base) + "/slots", headers, HEALTH_TIMEOUT)
@@ -908,7 +922,7 @@ async def probe(node: dict) -> dict:
         result.update(busy=True, reason=st.busy_reason)
         return result
     if m_status == 200 and isinstance(m_body, dict) and isinstance(m_body.get("data"), list):
-        ids = [str(item.get("id")) for item in m_body["data"] if isinstance(item, dict) and item.get("id")]
+        ids = _own_models(m_body["data"], parsed) if kept is None else kept
         if node.get("on_demand") and m_ms > SLOW_PROBE_MS:
             report_busy(node, "slow")          # 応答が遅すぎる（ゲーム中で GPU・CPU を取られている）ときは外す
             result.update(busy=True, reason="slow")
@@ -932,11 +946,12 @@ async def probe(node: dict) -> dict:
             st.fetch = parsed.get("fetch")
             st.switching = bool(parsed.get("busy_switching"))
             st.switch_cost_ms = float(parsed.get("switch_cost") or 0.0) * 1000.0
-        for extra in parsed.get("available") or []:
-            if extra not in ids:
-                ids.append(extra)               # 置いてある（まだ読み込んでいない）モデルも「持っている」
+        infer = await _probe_infer(node, base, headers)
+        ids = [m for m in ids if m not in infer]            # 埋め込み・音声の役は会話のモデルに数えない
         _remember_models(node["id"], sorted(set(ids)))
-        _remember_infer(node["id"], await _probe_infer(node, base, headers))
+        _remember_infer(node["id"], infer)
+        if kept is None:
+            remember(node["id"], "model_facts", _facts(ids, m_body["data"], st.model_info))
         result.update(ok=True, models=ids)
         return result
     if m_status == 0 and m_body == PIN_MISMATCH:
@@ -947,6 +962,34 @@ async def probe(node: dict) -> dict:
     report_failure(node, error)
     result["error"] = error
     return result
+
+
+def _own_models(rows: list, parsed: dict) -> list[str]:
+    """ノードが自分で動かす会話のモデルの名前（置いてあるだけの物も含む）。
+    AONEXIS のゲートウェイの一覧には「自動」・外部（cloud:・RunPod）・ほかの機械の物が混ざる。手元と取り違えると、守る資料が相手の先の外部へ出るので除く。
+    相手が自分のモデルを役つきで申告していれば（AONEXIS の /node の models）、それだけを正とする。"""
+    declared = [m for m in parsed.get("models") or [] if isinstance(m, dict) and m.get("id") and m.get("kind")] if isinstance(parsed.get("models"), list) else []
+    if declared or (parsed.get("info") or {}).get("upstream") == "controldeck":        # 代理の一覧には印が無いので、申告が空でも一覧へは落とさない
+        return [str(m["id"]) for m in declared if m["kind"] in ("chat", "vlm")]
+    out = [str(r["id"]) for r in rows if isinstance(r, dict) and r.get("id") and not (r.get("external") or r.get("provider") or (r.get("node") and not r.get("here")))]
+    out += [m for m in parsed.get("available") or [] if m not in out]               # 置いてある（まだ読み込んでいない）モデルも「持っている」
+    return [m for m in out if m != "auto" and not m.startswith("cloud:")]
+
+
+def _facts(ids: list[str], rows: list, info: list | None) -> dict[str, dict]:
+    """モデルごとの文脈の長さと、画像を読めるか・会話で道具を渡してよいか（ノードの記録に残す。眠っている間・この機械の再起動の後も、会話の圧縮と上限が決まるように）。"""
+    out: dict[str, dict] = {m: {} for m in ids}
+    for row in [*(info or []), *rows]:
+        fact = out.get(str(row.get("id"))) if isinstance(row, dict) else None
+        if fact is None:
+            continue
+        if isinstance(row.get("context_length"), (int, float)) and row["context_length"] > 0:
+            fact.setdefault("ctx", int(row["context_length"]))
+        if row.get("kind") == "vlm" or isinstance(row.get("vision"), bool):
+            fact["vision"] = bool(fact.get("vision") or row.get("kind") == "vlm" or row.get("vision"))
+        if isinstance(row.get("tools"), bool):
+            fact["tools"] = row["tools"]
+    return {m: fact for m, fact in out.items() if fact}
 
 
 async def _probe_infer(node: dict, base: str, headers: dict) -> dict[str, dict]:
@@ -1071,9 +1114,25 @@ def nodes_serving(model: str) -> list[dict]:
     return [n for n in list_nodes() if n.get("enabled", True) and model in (n.get("models") or [])]
 
 
+def is_wakeable(node: dict) -> bool:
+    """応答が無いが起こせる（Wake-on-LAN・家のハブ）機械か。応答が途切れた直後（眠ったと決まる前の cooldown）と、起こしている最中も含める。"""
+    row = view(node)
+    return row["status"] in ("asleep", "waking", "cooldown") and can_wake(row["power"])
+
+
 def asleep_nodes(model: str) -> list[dict]:
-    """そのモデルを持つノードのうち、応答が無いが起こせる（wake=wol）もの。起こしている最中（waking）も含める（同時の要求が合流できるように）。"""
-    return [n for n in nodes_serving(model) if view(n)["status"] in ("asleep", "waking") and can_wake(view(n)["power"])]
+    """そのモデルを持つノードのうち、応答が無いが起こせるもの。起こしている最中も含める（同時の要求が合流できるように）。"""
+    return [n for n in nodes_serving(model) if is_wakeable(n)]
+
+
+def on_this_machine(node: dict) -> bool:
+    """この機械の中で動く実行環境（Splash など、loopback に登録したもの）か。トンネルの先の機械は含めない。"""
+    return not node.get("tunnel") and not node.get("provider") and _is_loopback((urlsplit(str(node.get("base_url") or "")).hostname or "").lower())
+
+
+def fact_of(node: dict, model: str) -> dict:
+    """ノードのモデルの {ctx, vision, tools}（分からない物は欠ける）。"""
+    return dict((node.get("model_facts") or {}).get(model) or {})
 
 
 def has_loaded(node: dict, model: str) -> bool:
@@ -1092,9 +1151,10 @@ def hand_serves(model: str) -> bool:
     return bool(serving) and all(is_hand(n) for n in serving)
 
 
-def hand_models() -> list[str]:
-    """いま使える手元のノードだけが持つモデル（登録順・重なりなし）。会話の一覧と「自動」の最後の候補に使う。"""
-    names = (str(m) for n in list_nodes() if is_hand(n) and is_available(n) for m in n.get("models") or [])
+def hand_models(*, asleep: bool = False) -> list[str]:
+    """いま使える手元のノードだけが持つモデル（登録順・重なりなし）。「自動」の最後の候補に使う。
+    asleep なら、眠っていて起こせるノードの物も足す（選ぶための一覧用。「自動」は眠っている機械を起こさない）。"""
+    names = (str(m) for n in list_nodes() if n.get("enabled", True) and is_hand(n) and (is_available(n) or (asleep and is_wakeable(n))) for m in n.get("models") or [])
     return [m for m in dict.fromkeys(names) if hand_serves(m)]
 
 
