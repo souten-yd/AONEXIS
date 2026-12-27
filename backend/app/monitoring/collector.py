@@ -77,21 +77,7 @@ class MetricsCollector:
         net_tx_bps = (net_io.bytes_sent - self._last_net.bytes_sent) / dt
         self._last_disk, self._last_net, self._last_time = disk_io, net_io, now
 
-        cpu_temp = None
-        cpu_fan_rpm = None
-        try:
-            temps = psutil.sensors_temperatures()
-            for key in ("k10temp", "coretemp", "zenpower", "cpu_thermal"):
-                if key in temps and temps[key]:
-                    cpu_temp = temps[key][0].current
-                    break
-        except Exception:
-            pass
-        cpu_fan_percent = None
-        try:
-            cpu_fan_rpm, cpu_fan_percent = read_cpu_fan()
-        except Exception:  # noqa: BLE001 - ファンが読めなくても他は出す
-            logger.debug("CPU fan read failed", exc_info=True)
+        cpu_temp, cpu_fan_rpm, cpu_fan_percent = self._read_cpu_sensors()
 
         gpu_sample = None
         try:
@@ -140,6 +126,29 @@ class MetricsCollector:
 
         load_recorder.sample(snapshot)
         return snapshot
+
+    @staticmethod
+    def _read_cpu_sensors() -> tuple[float | None, int | None, int | None]:
+        """CPU の温度・ファンの回転数・ファンの指令値（%）。OS から直に読めなければ hwmon（Linux）。"""
+        from_host = host.cpu_sensors()
+        if from_host is not None:
+            return (*from_host, None)          # 指令値の代わりに macOS が自分で決めている
+        cpu_temp = None
+        cpu_fan_rpm = None
+        try:
+            temps = psutil.sensors_temperatures()
+            for key in ("k10temp", "coretemp", "zenpower", "cpu_thermal"):
+                if key in temps and temps[key]:
+                    cpu_temp = temps[key][0].current
+                    break
+        except Exception:
+            pass
+        cpu_fan_percent = None
+        try:
+            cpu_fan_rpm, cpu_fan_percent = read_cpu_fan()
+        except Exception:  # noqa: BLE001 - ファンが読めなくても他は出す
+            logger.debug("CPU fan read failed", exc_info=True)
+        return cpu_temp, cpu_fan_rpm, cpu_fan_percent
 
     def _power_section(self, cpu_power, gpu_power, total_power) -> dict:
         """ホーム画面の主電力は PSU 総出力（DC）。CPU/GPU 推定は参考値として併記する。"""

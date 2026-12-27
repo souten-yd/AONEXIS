@@ -147,6 +147,10 @@ class HostPlatform:
         """OS から直に読める GPU の状態（monitoring/gpu.py の GpuSample と同じ項目）。読めない OS では None（専用の道具で読む）。"""
         return None
 
+    def cpu_sensors(self) -> tuple[float | None, int | None] | None:
+        """OS から直に読める CPU の温度（°C）とファンの回転数。None の OS では、今までどおり hwmon を読む（monitoring/collector.py）。"""
+        return None
+
     def login_service(self, name: str) -> dict[str, Any]:
         """ログインと一緒に起動する ControlDeck の部品の状態。{installed, operable, running, pid, autostart, unknown}。
 

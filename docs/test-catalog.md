@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 555 ファイル、6687 テスト（目的の未記入 7 ファイル）
+- backend: 556 ファイル、6694 テスト（目的の未記入 7 ファイル）
 - E2E: 249 spec、693 テスト
 
 ## backend（backend/tests）
@@ -4354,6 +4354,18 @@
 - `test_dev_ports_never_include_a_port_aonexis_uses` — 目的: 利用者が AONEXIS に決めた番号が、箱へ割り当てる範囲（20000 番台）にあっても、箱へ渡さない。持ち主の無くなった組は戻る。
 - `test_a_box_without_internet_receives_no_udp` — 目的: 外へ出ない箱は、番号を選んでも・替え続けても、UDP を受け取れない。TCP の開発サーバーへは箱の中からつながる。
 - `test_a_pod_made_before_the_update_still_takes_boxes` — 更新の前に作った pod の状態には listen が無い。箱を足しても落ちない。
+
+### backend/tests/test_mac_sensors.py
+
+目的: Mac の温度とファンの読み取り（platforms/smc.py）と、Linux の読み方を変えないこと（monitoring/collector.py）。 目的: Mac では本体のセンサーの値を出し、Linux では今までどおり hwmon の値を出すこと。読めない機械で監視を止めないこと。 評価: センサーの部品の代わりの口を渡し、出る値・送った命令・読めない時の動きを見る。Mac では本物も 1 回読む。 対象: app/platforms/smc.py、app/platforms/macos.py、app/monitoring/collector.py。 根拠: 2026-12-27 利用者「MACの温度取得と、MACのファン速度とか見れないか？」「Linux側の取得を壊さないようにMACだとMAC用の適切な値に修正して」。
+
+- `test_the_hottest_core_the_gpu_and_the_fan_are_read` — CPU は Tp・Te、GPU は Tg の一番熱い所。ほかの場所（TPD0）や、数でない値（Tp09）は混ぜない。書き込みの命令は送らない。
+- `test_a_sleeping_core_is_not_shown_as_a_temperature` — 眠っているコアは 0・負の値・決まった大きな値を返すことがある。全部がそうなら、値なし（0 度と出さない）。
+- `test_every_kind_of_mac_fan_is_shown_as_it_is` — ファンの無い Mac は値なし、止まっているファンは 0、2 つあれば速い方。
+- `test_a_silent_controller_gives_no_values_and_is_opened_again` — 答えない間は値なしで、例外を出さない。次に読む時に開き直して、また出る。開けない機械でも同じ。
+- `test_linux_still_reads_its_own_sensors` — OS が値を直に渡さなければ（Linux）、温度は k10temp などの最初の値、ファンは read_cpu_fan の値をそのまま出す。片方が読めなくても、もう片方は出す。
+- `test_a_mac_never_looks_for_the_sensors_of_linux` — Mac では自分の値だけを使う。読めない時も hwmon を探さず、値なしで監視を続ける。
+- `test_the_real_mac_answers` — この Mac の本物の部品を読む。仮想の Mac にはセンサーが無いので、値なしも認める。
 
 ### backend/tests/test_macos_ai.py
 
@@ -11412,8 +11424,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 804・試験 7380・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 223 件
+- 試験ファイル 805・試験 7387・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 226 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11465,6 +11477,9 @@
   - `backend/tests/test_mac_sandbox.py`: `外へ書けない・秘密を読めない・許した所には書ける・許した port だけへつながる・時間切れ・残った子の片付け・知らない指定の拒否。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/mac_tool.py。評価: 割り当てられた番号。`（ファイルが無い）
   - `backend/tests/test_mac_sandbox.py`: `file:backend/app/platforms/seatbelt.py。評価: 箱の中で受け取った数と断られ方。箱が終わると番号の組も戻る。`（ファイルが無い）
+  - `backend/tests/test_mac_sensors.py`: `app/platforms/smc.py`（ファイルが無い）
+  - `backend/tests/test_mac_sensors.py`: `app/platforms/macos.py`（ファイルが無い）
+  - `backend/tests/test_mac_sensors.py`: `app/monitoring/collector.py。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `feature:chat`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_macos_ai.py`: `engine_search・platforms の search_without_searxng。評価: どれも失敗になり、DuckDuckGo へ聞かない。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `searxng.registered・_start_registered_app。評価: 登録の前は False、実体のある port の無い登録は True。 実体が消えると False になり、起動は OS に頼まず、無い場所を言って断る。`（ファイルが無い）
@@ -11675,7 +11690,7 @@
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `system` | 6 | 13 |
+| `system` | 6 | 14 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 16 |
 | `workflows` | 36 | 87 |

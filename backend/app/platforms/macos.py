@@ -26,7 +26,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from app.platforms import launchd_web
+from app.platforms import launchd_web, smc
 from app.platforms.base import HostPlatform, Memory, processes
 
 
@@ -303,7 +303,11 @@ class MacPlatform(HostPlatform):
         model = item.get("model")
         return {"name": model if isinstance(model, str) else "Apple GPU", "utilization_percent": num("Device Utilization %"),
                 "vram_used_bytes": num("In use system memory"), "vram_total_bytes": psutil.virtual_memory().total,
-                **dict.fromkeys(("temperature_c", "hotspot_c", "power_watts", "power_cap_watts", "fan_percent", "fan_rpm", "clock_mhz"))}
+                "temperature_c": smc.sensors.hottest(smc.GPU),
+                **dict.fromkeys(("hotspot_c", "power_watts", "power_cap_watts", "fan_percent", "fan_rpm", "clock_mhz"))}
+
+    def cpu_sensors(self) -> tuple[float | None, int | None] | None:
+        return smc.sensors.hottest(smc.CPU), smc.sensors.fan_rpm()
 
     def model_dir(self, data: Path) -> Path | None:
         return data.parent / "models"        # 導入先の中（データの隣）。モデルは大きいのでバックアップの対象（データ）には入れない
