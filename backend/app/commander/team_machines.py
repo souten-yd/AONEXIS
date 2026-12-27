@@ -76,6 +76,14 @@ async def _view(node: dict, held: dict[str, Any]) -> dict[str, Any] | None:
             "asleep": asleep, "busy": status == "busy"}
 
 
+def _opencode_runs() -> bool:
+    """この機械の会話で OpenCode が動くか。動かなければ、依頼書の下書きは会話の LLM が作る（workflows/team_draft.py）。"""
+    from app.features import registry
+    from app.integrations.opencode import provider
+
+    return registry.is_enabled("opencode-v2") and not provider.box_missing()
+
+
 def _here() -> dict[str, Any]:
     fresh = {"id": "t00000000", "roles": team_roles.new_team_roles(), "leader": team_roles.new_team_leader()}
     reason = team_leader.unavailable(fresh)
@@ -91,7 +99,8 @@ async def overview() -> dict[str, Any]:
     first = next((row["id"] for row in machines if row["id"] in able), "")
     # 決めた機械が使えればそれ。この機械にリーダーになれる CLI が無ければ、動かせる機械を勧める
     recommended = chosen if chosen in able else first if not here["ready"] else ""
-    return {"default": chosen, "here": here, "machines": machines, "recommended": recommended}
+    return {"default": chosen, "here": here, "machines": machines, "recommended": recommended,
+            "opencode": await asyncio.to_thread(_opencode_runs)}
 
 
 def known(machine: str) -> dict[str, Any]:
