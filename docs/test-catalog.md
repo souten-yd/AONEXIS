@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 587 ファイル、7202 テスト（目的の未記入 7 ファイル）
+- backend: 588 ファイル、7210 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、734 テスト
 
 ## backend（backend/tests）
@@ -131,6 +131,7 @@
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
 - `test_cancel_reaches_the_lender` — 目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
 - `test_files_are_sent_in_pieces_and_only_once` — 目的: 入力の中の grant（この機械の id）は中身を送って渡し、切れたら続きから、同じ中身は送り直さないこと。
+- `test_pieces_are_sent_ahead_only_when_the_lender_allows` — 目的: 貸す側が受けると言った数だけ、返事を待たずに続きを送る。途中が抜けたら、貸す側の長さから 1 つずつ送り直す。
 - `test_someone_elses_or_expired_file_is_never_sent` — 目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
 - `test_protected_material_goes_only_to_machines_at_hand` — 目的: 守る資料を扱う実行は、手元とみなす機械にだけ頼むこと。
 - `test_outputs_arrive_at_the_chosen_folder` — 目的: 書き出した物が、頼んだ書き出し先へ、途中で切れても続きから届き、答えの中の asset の id のまま使えること。
@@ -157,6 +158,15 @@
 - `test_bridge_checks_capability_permission_and_disabled_state`
 - `test_bridge_rate_limits_and_audits_without_message_body`
 - `test_bridge_requires_csrf_and_available_view`
+
+### backend/tests/test_addon_cli.py
+
+目的: 端末・Claude Code・Codex から Add-on の道具を使う口（./deck.sh addon）。 対象: file:backend/app/addons/cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh 根拠: 2026-12-28 利用者「（Mac に）インストールしていなくても推論PCにインストールしていれば…自由に使えること。例えば Mac の OpenCode や CLI からアクセスできるように」。
+
+- `test_a_tool_on_another_machine_is_listed_and_run_by_name` — 目的: 入れていない Add-on も、動く機械が分かる形で並び、同じ名前で使えて、届いたファイルの場所が返る。
+- `test_wrong_requests_say_why` — 目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。
+- `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
+- `test_the_tools_work_without_opencode` — 目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。
 
 ### backend/tests/test_addon_contract.py
 
@@ -327,6 +337,7 @@
 - `test_only_lent_addons_can_be_seen_and_used`
 - `test_the_page_needs_the_administrator`
 - `test_uploads_arrive_in_pieces_and_must_match`
+- `test_pieces_sent_ahead_wait_for_the_one_before` — 目的: 返事を待たずに送られた続きを、順番どおりにつなぐ（送る側が回線を空けない）。
 - `test_an_upload_name_is_only_a_file_name`
 - `test_old_uploads_make_room_and_the_rest_is_refused`
 - `test_a_run_reads_the_upload_writes_the_box_and_hands_the_result_over`
@@ -2172,6 +2183,7 @@
 - `test_event_streams_are_left_alone_wherever_they_are`
 - `test_websocket_scopes_are_never_touched`
 - `test_the_addon_frame_actually_shrinks` — 実際に縮むこと。ここが効かないと携帯では待ち時間になる。
+- `test_files_that_cannot_shrink_are_sent_as_they_are` — 目的: 縮まない中身（モデル・PDF など）を縮め直して、受け渡しを遅くしない。
 
 ### backend/tests/test_confidential_local_only.py
 
@@ -3655,6 +3667,7 @@
 - `test_api_register_audit_and_no_key_leak`
 - `test_gateway_end_to_end_routes_to_node`
 - `test_power_info_asleep_status_and_wake_hook`
+- `test_requests_to_one_machine_share_connections` — 目的: 機械への頼みは、別々の操作でも同じ接続を使い回す（暗号化した通信のつなぎ直しを省く）。検査は弱めない。
 - `test_tls_pin_match_mismatch_and_unpinned_self_signed`
 - `test_unpinned_self_signed_https_is_not_hand`
 - `test_ca_verified_https_is_hand`
@@ -12178,7 +12191,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 846・試験 7936・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 847・試験 7944・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 356 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12542,7 +12555,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 37 | 32 |
+| `addons` | 37 | 33 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
@@ -12554,7 +12567,7 @@
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 32 |
-| `files` | 10 | 7 |
+| `files` | 10 | 8 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
 | `knowledge` | 29 | 75 |

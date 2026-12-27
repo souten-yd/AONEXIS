@@ -753,8 +753,8 @@ ROUTES: tuple[Route, ...] = (
     Route("asst-zen-key", "secret_store", "sandbox_box", "file", "OpenCode Zen（無料モデル）の鍵。箱の OpenCode が opencode.ai へ直接つなぐときだけ環境変数で渡す",
           ("no_secrets",), _o("integrations/opencode/zen.py"), "assistant", "Zen はゲートウェイを通らない（外部へ直結）。値は返さず末尾 4 文字だけ"),
     # ------------------------------------------------------------ mcp
-    Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る", ("auth", "approval", "audit"),
-          _o("addons/agent_mcp.py", "addons/tokens.py"), "mcp"),
+    Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末と Claude Code・Codex は ./deck.sh addon（addons/cli.py）から", ("auth", "approval", "audit"),
+          _o("addons/agent_mcp.py", "addons/tokens.py", "addons/cli.py"), "mcp"),
     Route("mcp-lab", "mcp", "workflows", "mcp", "Project Lab の実行の開始・状態・ログ・停止", ("auth", "audit", "approval"),
           _o("addons/agent_mcp.py", "project_lab/runs.py"), "mcp",
           tools=("control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",

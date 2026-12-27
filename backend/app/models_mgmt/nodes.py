@@ -840,14 +840,23 @@ class _Shared(httpx.AsyncBaseTransport):
         return await self._transport.handle_async_request(request)
 
 
-def _transport(parts: Any, fingerprint: str) -> httpx.AsyncBaseTransport:
-    """1 台への束。住所・証明書のピン・許した宛先のどれかが変われば、別の束になる（前の検査で通った接続を使い回さない）。"""
+def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
+    """ノードへの通信に使うクライアント。接続は機械ごとの束から借りる。この機械の loopback はそのまま、ほかは egress の検査つきで、
+    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
+    https でピン留め（tls_fingerprint）があるノードは、CA の検証の代わりに接続のたびに相手の証明書の sha256 を照らす（自己署名の代理用）。
+    ピン留めが無い https は CA の検証（従来どおり）。"""
     from app.config import get_config
     from app.http_tls import shared_ssl_context
     from app.web_collector import egress
 
+    if node.get("provider"):
+        from app.models_mgmt import runpod
+
+        return runpod.node_client(timeout)
+    parts = urlsplit(base_url)
     host = (parts.hostname or "").lower()
-    pinned = fingerprint if parts.scheme == "https" else ""
+    pinned = str(node.get("tls_fingerprint") or "") if parts.scheme == "https" else ""
+    # 住所・証明書のピン・許した宛先のどれかが変われば、別の束になる（前の検査で通った接続を使い回さない）
     key = (parts.scheme, host, parts.port, pinned, tuple(get_config().egress.lan_allowed_hosts))
     held = _transports.setdefault(asyncio.get_running_loop(), {})
     if key not in held:
@@ -857,20 +866,7 @@ def _transport(parts: Any, fingerprint: str) -> httpx.AsyncBaseTransport:
             context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
             network = _PinnedBackend(network, pinned)
         held[key] = egress.guarded_transport(ssl_context=context, backend=network, connections=MAX_CONNECTIONS, keep_s=KEEP_CONNECTION_S)
-    return held[key]
-
-
-def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
-    """ノードへの通信に使うクライアント。接続は機械ごとの束から借りる。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
-    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
-    https でピン留め（tls_fingerprint）があるノードは、CA の検証の代わりに接続のたびに相手の証明書の sha256 を照らす（自己署名の代理用）。
-    ピン留めが無い https は CA の検証（従来どおり）。"""
-    if node.get("provider"):
-        from app.models_mgmt import runpod
-
-        return runpod.node_client(timeout)
-    transport = _transport(urlsplit(base_url), str(node.get("tls_fingerprint") or ""))
-    return httpx.AsyncClient(transport=_Shared(transport), timeout=timeout, follow_redirects=False, trust_env=False)
+    return httpx.AsyncClient(transport=_Shared(held[key]), timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 def note_connect_error(node: dict, exc: Exception) -> str:
