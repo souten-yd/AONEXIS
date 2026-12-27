@@ -33,6 +33,7 @@ GAP_S = 2.0                      # 続けて変わるときに、板を書き直
 CHECK_S = 15.0
 RETRY_S, RETRY_MAX_S = 2.0, 30.0
 CALL_S = 300.0                   # 操作の返事を待つ長さ（寝ていれば起こすので長い）
+PRESS_S = 15.0                   # 起きているはずの機械につながらないとき、押した人を待たせる長さ
 OUTPUTS_MAX = 500
 OUTPUTS_TOTAL_MAX = 2 * 1024 ** 3
 # 待っても変わらない断り。相手はもうこのチームを動かしていない
@@ -592,8 +593,13 @@ async def _tell(team: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
         except RemoteError as exc:
             if not exc.transient:
                 raise
-            await remote.ready(link, _speaker(team["id"]))
-            answer = await link.patiently("POST", f"{path}/tool", json=body)
+            await nodes.probe(link.node)
+            try:
+                async with asyncio.timeout(PRESS_S if nodes.state(link.node["id"]).healthy else None):
+                    await remote.ready(link, _speaker(team["id"]))
+                    answer = await link.patiently("POST", f"{path}/tool", json=body)
+            except TimeoutError:
+                raise RemoteError("lender_unreachable", f"{link.name} が応答しません。つながってから、もう一度押してください", 503) from None
         try:                                                    # 押した結果をすぐ画面に出す。変更と成果物は見張りが受け取る（版は進めない）
             state = await link.call("GET", path)
             await asyncio.to_thread(_shown, team["id"], state)

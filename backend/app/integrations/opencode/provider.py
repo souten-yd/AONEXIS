@@ -1585,6 +1585,11 @@ def isolation_mode() -> str:
     return "host"
 
 
+def box_missing() -> bool:
+    """箱で動かす設定なのに箱を作れず、囲いなしでも動かさない機械か（全体が隔離の中で動く Mac の常駐など）。"""
+    return host.needs_box and get_settings().get("isolation", "box") == "box" and isolation_mode() != "box"
+
+
 def _opencode_home() -> Path:
     """箱の中の HOME。OpenCode 自身の履歴（~/.local/share/opencode など）は元の場所を共有する。"""
     home = data_dir().resolve() / "sandboxes" / ".opencode-home"
@@ -1706,7 +1711,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     """
     env = {**_runtime_env(runtime, config, project), **(extra_env or {})}
     if isolation_mode() != "box":
-        if host.needs_box and get_settings().get("isolation", "box") == "box":
+        if box_missing():
             raise CodeAgentError("作業を閉じ込める箱が使えないので、OpenCode を動かしません")
         return command, env
     from app.maintenance import sandbox

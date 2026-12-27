@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 572 ファイル、6978 テスト（目的の未記入 7 ファイル）
-- E2E: 255 spec、710 テスト
+- backend: 573 ファイル、6985 テスト（目的の未記入 7 ファイル）
+- E2E: 255 spec、713 テスト
 
 ## backend（backend/tests）
 
@@ -8923,6 +8923,18 @@
 - `test_history_that_does_not_start_from_the_snapshot_is_refused`
 - `test_limits_and_hooks`
 
+### backend/tests/test_team_draft.py
+
+目的: 会話の LLM が 1 回で作る、Nexarch への依頼書の下書きの試験（OpenCode を動かせない機械）。 目的: 箱を作れない司令塔の会話からも、下書き → 直して任せる → ほかの機械で走る、ができること。会話に無いことを作り話で埋めず、守る会話は手元の LLM だけで書くこと。 評価: 決まった答えを返す偽のモデルで会話を送り、返事・板の下書き・モデルへ渡った物・偽の貸す側へ届いた依頼を見る。 対象: file:backend/app/workflows/team_draft.py, file:backend/app/workflows/chat_persist.py, api:GET /api/v1/commander/team-projects, api:POST /api/v1/chat/conversations/{conv_id}/send 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」。司令塔では OpenCode 用の箱を作れない（docs/remote-teams.md）。
+
+- `test_toggle_draft_edit_and_run_on_the_other_machine` — 目的: OpenCode を動かせない機械で、入切 → 下書き → 直して任せる → ほかの機械で走る、が通ること。
+- `test_next_message_rewrites_the_draft` — 目的: 続けて話すと、同じ下書きを直すこと（作業場所を選び直したら、そこで作り直す）。
+- `test_broken_or_unclear_answers` — 目的: 壊れた答えは 1 回だけ頼み直し、目的が分からないときは作らずに聞くこと。
+- `test_asks_for_a_place_first` — 目的: 作業場所が決まっていなければ、選んでから頼むよう案内し、何も作らないこと。
+- `test_protected_conversation_uses_only_the_local_model` — 目的: 守る会話では、手元の LLM だけで下書きを作り、チームも手元の LLM だけの物にすること。
+- `test_needs_the_same_permission_as_the_tool` — 目的: 端末の権限が無い人は、この道でもチームの下書きを作れないこと。
+- `test_where_opencode_runs` — 目的: 箱が要る機械で箱を作れないときだけ、会話の LLM の道に切り替わること（OpenCode が動く機械は今までどおり）。
+
 ### backend/tests/test_team_git_keeps_work.py
 
 目的: チームの git: 状態を確かに読めないときは、担い手の成果を消さない・「変更なし」や「競合」と言い換えない。 目的: 途中で git を動かせなくなっても、未コミットのファイルと取り込んでいないコミットが残り、理由が利用者に届く。 根拠: 2026-12-23 の再評価。担い手が共有の .git/config に変換フィルタを足すと、git を動かさない断りが「git の普通の失敗」に読まれ、 片付け（release）が一覧を空とみなしてチームの置き場ごと消した。作り直しも「別のブランチを指している」と読み違えて消した。 対象: file:backend/app/commander/team_git.py, file:backend/app/commander/team_leader.py, file:backend/app/commander/teams.py 評価: 本物の git を、設定の断り・読み取りの時間切れ・git の故障・git が無い・.git の破損の 5 通りで止め、どの操作の後もファイルが残る。
@@ -10238,6 +10250,8 @@
 - ＋の Nexarch の入切は会話に保存される（390px）
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
+- ほかの機械へ任せたチームのカード（${width}px）
+- OpenCode の動かない機械で AI チームに頼む（${width}px）
 
 ### frontend/e2e/assistant-technical-diagrams-japanese.spec.ts
 
@@ -11100,6 +11114,7 @@
 - Nexarch の設定 1280px エキスパート入: 上限と並列・スウォームの上限を既定にできる。チームの設定にも上限が出る
 - Nexarch の設定の比較画像（前）${width}px
 - OpenCode の守り ${label}px: リーダーが OpenCode のチームは替えた理由が出る・関所はチームごとに入切できる
+- チームを動かす機械の既定（${width}px）
 
 ### frontend/e2e/nexarch-room.spec.ts
 
@@ -11835,8 +11850,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 827・試験 7688・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 332 件
+- 試験ファイル 828・試験 7698・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 334 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12136,6 +12151,8 @@
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
+  - `backend/tests/test_team_draft.py`: `chat_persist._team_draft_turn・team_machines.overview。根拠: 調整役の追加の依頼（2026-12-28）。`（ファイルが無い）
+  - `backend/tests/test_team_draft.py`: `team_draft.write・save。根拠: 2026-11-29 の評価（直すたびに下書きが増えた）。`（ファイルが無い）
   - `backend/tests/test_terminal_automation.py`: `automation_worker.execute_run。評価: 消えたフォルダ・フォルダでない物のどちらも、FAILED と理由になる。`（ファイルが無い）
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
@@ -12181,12 +12198,12 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
-| `auth-access` | 16 | 68 |
+| `auth-access` | 16 | 69 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 3 |
-| `features-registry` | 15 | 31 |
+| `features-registry` | 15 | 32 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
@@ -12194,10 +12211,10 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 138 |
+| `models` | 22 | 139 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 52 |
-| `opencode` | 3 | 37 |
+| `nexarch` | 7 | 53 |
+| `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 6 | 23 |
@@ -12211,7 +12228,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
-| `workflows` | 36 | 88 |
+| `workflows` | 36 | 89 |
 
 試験の無い機能: `memory`
 

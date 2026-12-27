@@ -78,7 +78,7 @@ FEATURES: tuple[Feature, ...] = (
        docs=["design-terminal-*.md", "terminal-scrollback-*.md"]),
     _f("nexarch", "Nexarch", "dev", "AI Commander・チーム（CLI の担い手を束ねる）",
        api=["/commander"], code=[_B + "commander/**", _F + "pages/Commander.tsx", _F + "features/commander/**", _F + "api/commander.ts"],
-       docs=["*ai-commander*.md", "PLAN-nexarch-team.md", "HANDOFF-nexarch-devx.md"], addons=["claude-code", "codex-cli", "gemini-cli", "lean-toolchain"]),
+       docs=["*ai-commander*.md", "remote-teams.md", "PLAN-nexarch-team.md", "HANDOFF-nexarch-devx.md"], addons=["claude-code", "codex-cli", "gemini-cli", "lean-toolchain"]),
     _f("opencode", "OpenCode", "dev", "OpenCode v2（コーディングエージェント）とその周辺（プラグイン・MCP・開発環境）",
        api=["/opencode"], code=[_B + "integrations/**", _F + "features/opencode/**"],
        docs=["*opencode*.md", "design-opencode-feature.md", "design-device-dev.md"], addons=["opencode-*", "context7-mcp", "ast-grep", "android-sdk", "box-playwright"]),

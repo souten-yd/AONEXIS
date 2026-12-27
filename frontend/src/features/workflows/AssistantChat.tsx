@@ -52,6 +52,7 @@ import { GenStatsBadge, MessageBubble, RoleModels, SpeakerToggle } from "./ChatM
 import { ModelPicker, defaultChoiceId, findChoice, useModelChoices } from "./ModelPicker";
 import { UsbHint, useProjectUsb } from "./ProjectUsb";
 import { agentIcon, ComposerPill, modeIcon, permissionIcon, PlusMenu, type PlusAction, type PlusToggle } from "./PlusMenu";
+import { canRunTeams, useTeamMachines } from "../commander/TeamMachine";
 import { ConversationTeams } from "./ConversationTeams";
 import { WaitingTeams } from "./WaitingTeams";
 import {
@@ -199,14 +200,19 @@ export default function AssistantChat() {
   const [lockBusy, setLockBusy] = useState(false);
   const { data: appMeta } = useMeta();
   const opencodeAvailable = !!appMeta?.enabled_features?.includes("opencode-v2") && can("terminal.use");
+  // この機械で OpenCode の箱を作れない（全体が隔離の中で動く Mac など）ときも、チームはほかの機械で動かせる。
+  // そのときの依頼書の下書きは、会話の LLM が作る（サーバーの team_draft.py。mode は chat のまま code_team を付けて送る）
+  const teamMachines = useTeamMachines(can("terminal.use"));
+  const draftsByChat = teamMachines?.opencode === false;
+  const canTeam = draftsByChat ? canRunTeams(teamMachines, protectedView) : opencodeAvailable;
   // 覚えていた機能が今は使えない（OpenCode を無効にした・権限が無い）ときは、選択を消さずに自動で動かす
   const modeChoice: AssistantModeChoice = (protectedView && (storedChoice === "gen" || storedChoice === "run"))
     || (storedChoice === "code" && !opencodeAvailable)
     || (MODES.find((m) => m.id === storedChoice)?.needsEdit && !can("workflows.edit")) ? "auto" : storedChoice;
   const { data: codeProjects } = useQuery({
     queryKey: ["opencode-projects"],
-    queryFn: () => api<{ root: string; projects: { name: string; path: string; git: boolean }[] }>("/opencode/projects"),
-    enabled: opencodeAvailable,
+    queryFn: () => api<{ root: string; projects: { name: string; path: string; git: boolean }[] }>(opencodeAvailable ? "/opencode/projects" : "/commander/team-projects"),
+    enabled: opencodeAvailable || (draftsByChat && canTeam),
     staleTime: 30_000,
   });
   // 開発の作業場（開発用の箱）。自分のものだけ。OpenCode の作業フォルダに選べる
@@ -395,7 +401,9 @@ export default function AssistantChat() {
     : plansInOpenCode && (detected.mode === "chat" || SEARCH_MODES.includes(detected.mode))
     ? { mode: "code" as const, research: SEARCH_MODES.includes(detected.mode), reason: "プランは OpenCode で作ります" }
     : detected;
-  const displayedDecision = secret || input.trim() || archiveWaiting ? autoDecision : (resolvedDecision ?? autoDecision);
+  // OpenCode の代わりに会話の LLM が依頼書を書く回（自動・チャットのとき。調査などを選んでいる間は、そちらを優先する）
+  const draftsTeam = (choice: string) => teamMode && draftsByChat && canTeam && ["auto", "chat", "code"].includes(choice);
+  const displayedDecision = draftsTeam(modeChoice) ? { mode: "chat" as const, reason: "AI チームへの依頼書の下書きを作ります" } : secret || input.trim() || archiveWaiting ? autoDecision : (resolvedDecision ?? autoDecision);
   const effectiveMode: Mode = modeChoice === "auto" ? displayedDecision.mode
     : modeChoice === "investigate"
       ? plansInOpenCode ? "code" : researchMode(researchDepth, papers, displayedDecision.mode)
@@ -1363,6 +1371,8 @@ export default function AssistantChat() {
       selectedMode = "code";
     } else if (planInOpenCode && choice === "code" && SEARCH_MODES.includes(decision.mode)) researchFirst = true;
     if (deep) { selectedMode = "deep"; researchFirst = false; }
+    const teamDraft = !deep && draftsTeam(choice);
+    if (teamDraft) { selectedMode = "chat"; researchFirst = false; }
     // 空は「指定なし」: 深さはサーバーが問いから決め、形は自動（確認待ちの計画への返事では、計画の深さ・形のまま）
     const researchFields = { level: deep ? deep.level ?? "" : choice === "investigate" && researchDepth !== "auto" ? researchDepth : "",
       shape: deep?.shape ?? (researchShape === "auto" ? "" : researchShape), deep_assumptions: deep?.assumptions ?? [],
@@ -1393,6 +1403,10 @@ export default function AssistantChat() {
       return;
     }
     // この会話に OpenCode の回答があれば、空でもサーバーが最後のプロジェクトで続ける
+    if (teamDraft && (isWorkspaceValue || (!codeProjectName && !codeFolder)) && !messages.some((m) => m.projectPath)) {
+      show("チームが仕事をする作業場所（プロジェクト）を、入力欄の上で選んでから送ってください", "error");
+      return;
+    }
     if (selectedMode === "code" && !codeProjectName && !codeFolder && !messages.some((m) => m.projectPath)) {
       show("OpenCodeのプロジェクトを指定してください（新規名の入力・既存の選択・📁フォルダ）", "error");
       return;
@@ -1401,6 +1415,7 @@ export default function AssistantChat() {
     const sentPrefs = { mode_choice: secret ? choice : returnChoiceRef.current ?? storedChoice, research_depth: researchDepth, research_papers: papers, agent_choice: agent,
       // 会話のモデルの選び方（会話に残し、モードを切り替えても同じモデルで続ける）
       model_choice: modelExplicit ? activeModel : "", code_model: codeEffective, model_explicit: modelExplicit };
+    const teamFields = teamDraft ? { code_team: true, code_project: codeProjectName, code_project_path: codeFolder } : {};
     if (busy) {
       // 生成中は送信待ちへ（サーバーが持ち、回答が終わったら送る。2026-11-18 利用者の依頼）
       if (selectedMode === "gen" || selectedMode === "run") {
@@ -1415,9 +1430,9 @@ export default function AssistantChat() {
       const json = selectedMode === "code"
         ? { content: text, mode: "code", base_url: activeBase, model: activeModel, code_project: codeProjectName, code_project_path: codeFolder,
           attachments: selectedCodeAttachments, code_research: researchFirst, code_research_depth: codeDepth, code_agent: agent, code_team: teamMode, ...sentPrefs }
-        : { content: text, mode: deep ? "deep" : choice === "auto" ? "auto" : selectedMode, base_url: activeBase, model: activeModel, engine,
+        : { content: text, mode: deep ? "deep" : choice === "auto" && !teamDraft ? "auto" : selectedMode, base_url: activeBase, model: activeModel, engine,
           searxng_url: searxngUrl, attachments: selectedMedia, ...researchFields, deep_conversation_materials: deepHistoryFor === (convId || ""), voice_style: talkRef.current !== "off" ? voiceStyle() : "",
-          code_project_path: deepSources.includes("local_code") ? deepProjectPath : "", ...sentPrefs };
+          code_project_path: deepSources.includes("local_code") ? deepProjectPath : "", ...sentPrefs, ...teamFields };
       try {
         await api(`/chat/conversations/${cid}/queue`, { method: "POST", json: { ...json, hold } });
         if (choice === "investigate") finishOneShot();
@@ -1440,7 +1455,7 @@ export default function AssistantChat() {
     append(userMsg);
     try {
       const investigateAuto = choice === "investigate" && researchDepth === "auto" && selectedMode !== "code";
-      if (!deep && ((choice === "auto" && selectedMode !== "gen" && selectedMode !== "run" && selectedMode !== "code") || investigateAuto)) {
+      if (!deep && !teamDraft && ((choice === "auto" && selectedMode !== "gen" && selectedMode !== "run" && selectedMode !== "code") || investigateAuto)) {
         setRouting(true);
         // 新しい鍵つき会話も、機密状態をサーバーが確認できる ID を先に作る。
         if (secret) routedSecretId = await ensureConversation();
@@ -1474,12 +1489,17 @@ export default function AssistantChat() {
             code_project_path: deepSources.includes("local_code") ? deepProjectPath : "",
             // 自動で OpenCode に任せるときの作業フォルダ（既存のプロジェクトを選んでいるときだけ。新しくは作らない）
             code_project: codeProject !== "__new__" && codeProject !== "__folder__" && !codeProject.startsWith(WS_PREFIX) && codeProject !== WS_NEW ? codeProject : "",
-            ...sentPrefs,
+            ...sentPrefs, ...teamFields,
           },
         });
         if (choice === "investigate") finishOneShot();
         setDeepHistoryFor(null);
         setAttachments([]);
+        if (teamDraft) {
+          setResolvedDecision(null);
+          qc.invalidateQueries({ queryKey: ["opencode-projects"] });
+          if (codeProject === "__new__" && codeProjectName) { setCodeProject(codeProjectName); setCodeNewName(""); }
+        }
         qc.invalidateQueries({ queryKey: ["chat-conversations"] });   // 話し始めたらすぐ題名を出す
         if (res.user_message_id) {
           updateConversationPrefs(cid, {}, res.user_message_id);   // この送信より後の選択を正とする
@@ -2028,20 +2048,22 @@ export default function AssistantChat() {
   }
   // ＋の Nexarch（AI チームに任せる）のトグル（CT1・2026-11-29 利用者「＋の中に Nexarch のボタンをトグルのアイコンボタン
   // として、AI チームの入口に」）。入れると OpenCode のモードにし、この会話の依頼は AI チームへの依頼書の下書きになる。
-  const plusToggles: PlusToggle[] = opencodeAvailable ? [{
+  const plusToggles: PlusToggle[] = canTeam ? [{
     id: "nexarch", icon: <IconCommander />, label: "Nexarch", on: teamMode, disabled: busy,
-    hint: teamMode ? "AI チームに任せる（入）: 押すと、この会話で OpenCode が作る形に戻す" : "AI チームに任せる: 会話で決めたことを依頼書にして、チームに頼む",
+    hint: teamMode ? draftsByChat ? "AI チームに任せる（入）: 押すと、ふつうの会話に戻す" : "AI チームに任せる（入）: 押すと、この会話で OpenCode が作る形に戻す" : "AI チームに任せる: 会話で決めたことを依頼書にして、チームに頼む",
     onToggle: () => {
       const next = !teamMode;
       setTeamModeFor(next);
       if (next) {
-        if (effectiveMode !== "code") chooseMode("code");
-        show(inCodeConversation
+        if (draftsByChat) {
+          if (!["auto", "chat"].includes(modeChoice)) chooseMode("auto");
+        } else if (effectiveMode !== "code") chooseMode("code");
+        show(inCodeConversation || messages.some((m) => m.projectPath)
           ? "Nexarch: 頼みたいことを書いて送ると、AI チームへの依頼書の下書きを作ります"
           : "Nexarch: 作業場所（プロジェクト）を選び、頼みたいことを書いて送ってください");
         window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 50);
       } else {
-        show("この会話で OpenCode が作る形に戻しました");
+        show(draftsByChat ? "ふつうの会話に戻しました" : "この会話で OpenCode が作る形に戻しました");
       }
     },
   }] : [];
@@ -2503,10 +2525,10 @@ export default function AssistantChat() {
               ))}
             </select>
           )}
-          {effectiveMode === "code" && (
+          {(effectiveMode === "code" || draftsTeam(modeChoice)) && (
             <div className="mb-2 flex min-w-0 gap-1.5">
               <select
-                aria-label="作業フォルダ（OpenCode のプロジェクト）"
+                aria-label={effectiveMode === "code" ? "作業フォルダ（OpenCode のプロジェクト）" : "チームの作業場所（プロジェクト）"}
                 value={codeProject}
                 onChange={(e) => setCodeProject(e.target.value)}
                 className={`rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900 ${codeProject === "__new__" ? "w-32 shrink-0" : "min-w-0 flex-1"}`}
@@ -2514,18 +2536,18 @@ export default function AssistantChat() {
                 {/* 入口は「➕ 新規作成」のすぐ下（2026-11-22 利用者の決定。選択欄の外に別のボタンは作らない）。
                     CodeDEV は残るプロジェクト、作業場は一時の写しで寿命が違うので optgroup で分ける */}
                 <option value="__new__">➕ 新規作成</option>
-                <option value={WS_NEW}>🧪 ＋ 新しい作業場（AONEXIS を直す・試す）</option>
+                {effectiveMode === "code" && <option value={WS_NEW}>🧪 ＋ 新しい作業場（AONEXIS を直す・試す）</option>}
                 <optgroup label="CodeDEV のプロジェクト">
                   {(codeProjects?.projects ?? []).map((p) => (
                     <option key={p.name} value={p.name}>📚 {p.name}</option>
                   ))}
                   {codeFolderPath && <option value="__folder__">📁 {codeFolderPath}</option>}
                 </optgroup>
-                <optgroup label="作業場（一時）">
+                {effectiveMode === "code" && <optgroup label="作業場（一時）">
                   {(workspaces ?? []).map((w) => (
                     <option key={w.name} value={workspaceValue(w.name)}>🧪 {w.name}（{w.source_label}{w.target ? `・${targetInfo(w.target)?.badge ?? ""}` : ""}）</option>
                   ))}
-                </optgroup>
+                </optgroup>}
               </select>
               {codeProject === "__new__" && (
                 <input
@@ -2567,7 +2589,7 @@ export default function AssistantChat() {
               onClose={() => setCodePicker(false)}
             />
           )}
-          {convId && <ConversationTeams conversationId={convId}
+          {convId && <ConversationTeams conversationId={convId} talks={!draftsByChat}
             onAsk={(text) => { if (!busy) void send(text); else { setInput(text); composerRef.current?.focus({ preventScroll: true }); } }}
             onDraftInput={(text) => { setInput(text); window.setTimeout(() => composerRef.current?.focus({ preventScroll: true }), 30); }} />}
           {convId && <QueuedRequests items={queueItems} held={Boolean(queue?.held)} removed={removedQueue}
@@ -2668,7 +2690,8 @@ export default function AssistantChat() {
               }}
               rows={1}
               placeholder={
-                planActive ? "プラン: 何を計画しますか"
+                draftsTeam(modeChoice) ? "AI チームに頼みたいことを入力..."
+                : planActive ? "プラン: 何を計画しますか"
                 : effectiveMode === "gen"
                   ? "作りたいワークフローを日本語で説明..."
                   : effectiveMode === "run"

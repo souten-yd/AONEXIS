@@ -946,6 +946,29 @@ ROUTES: tuple[Route, ...] = (
                  "control_deck.nexarch_team_list", "control_deck.nexarch_team_control",
                  "control_deck.nexarch_team_task", "control_deck.nexarch_team_finish", "control_deck.nexarch_team_roles",
                  "control_deck.nexarch_team_settings")),
+    Route("nx-team-remote", "backend", "inference_nodes", "egress",
+          "この機械の会話で作った依頼書を、ほかの機械（登録したノード）の Nexarch に任せる: 作業場所の今の姿の束と添えた資料を送り、様子・質問・変更の束・成果物を受け取る（約束は docs/remote-teams.md）",
+          ("approval", "audit", "local_only", "confidential", "ssrf_guard", "no_secrets", "path_check"),
+          _o("commander/remote_teams.py", "commander/team_machines.py", "commander/team_bundle.py", "commander/team_attachments.py", "commander/team_copy.py", "commander/router.py",
+             "addons/remote.py", "addons/remote_run.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "nexarch",
+          "送り先は、利用者が登録し、相手がチームを任せる許可（teams）をした手元の機械（nodes.is_hand）だけ。宛先は {ノードの base_url}/lend/… で、通信は addon-borrow と同じ Link。押すまで何も送らない。"
+          "鍵・設定・秘密の置き場と守る資料があれば、名前を出して始めない（team_attachments と同じ判定）。守る会話のチームは local_only で頼む。利用者のブランチ・index・作業中のファイル・stash は変えない。"
+          "受け取る束は信じない: 大きさの上限・verify・fsck・決まった 1 つの ref（nexarch/<チーム>）だけ・.git という名前・外を指すリンク・submodule は断る・フックと持ち込まれた設定は使わない。元のブランチへの取り込みは、この機械の team_git.land"),
+    Route("nx-team-lent", "inference_nodes", "backend", "gateway",
+          "ほかの機械から Nexarch のチームを受ける: 許可した別の AONEXIS が、選べる担い手を読み、束を送ってチームを始め、様子を待ち、道具（伝言・止める・仕事・役割・設定・閉じる）を動かし、変更の束と成果物を受け取る（/llm/v1/lend/teams…）",
+          ("auth", "approval", "audit", "path_check", "no_secrets", "local_only"),
+          _o("commander/lent_teams_router.py", "commander/lent_teams.py", "commander/team_bundle.py", "commander/team_copy.py", "commander/team_leader.py", "addons/lending.py", "models_mgmt/gateway.py"), "nexarch",
+          "鍵と秘密の値は addon-lending と同じ。Add-on とは別の許可（teams・既定は切）が要り、持ち主は許可した管理者（いまの権限で動く）。場所はチームの置き場の .lent/ の下にこちらが決め、相手から道は受けない。"
+          "動かせるのは自分が頼んだチームだけ・取り込み（land）は受けない・守りの設定は外から変えられない・リーダーと担い手は箱の中だけ。道・アカウントの名前・箱の情報は返さない（team_copy）。"
+          "許可を取り消すと止める。片付けは受け取りの知らせか 14 日。監査は team.lend.*（依頼の文と差分は残さない）"),
+    Route("nx-team-machines", "frontend", "backend", "api",
+          "チームを動かす機械（この機械・ほかの機械）の一覧と勧め（GET /commander/team-machines）・既定（PUT /commander/settings/team-machine）・依頼書の札で 1 回ごとの選択（machine）・下書きに付けるプロジェクト（GET /commander/team-projects）",
+          ("auth", "audit"), _o("commander/router.py", "commander/team_machines.py", "commander/settings.py"), "nexarch",
+          "terminal.use が要る。ほかの機械が登録・許可されていなければ、選ぶ所を出さない。様子の確認では起こさない"),
+    Route("nx-team-draft-llm", "workflows", "gateway", "gateway",
+          "OpenCode の箱を作れない機械で、会話の LLM の 1 回の生成（道具なし・JSON の形を指定・壊れていたら 1 回だけ頼み直す）から、Nexarch への依頼書の下書きを作る",
+          ("auth", "local_only", "confidential"), _o("workflows/team_draft.py", "workflows/chat_persist.py", "commander/team_leader.py"), "nexarch",
+          "読むのは会話の文だけ（ファイルは読まない・コマンドは動かさない）。下書きは create_draft_for_assistant の 1 本で作り、利用者が札で確かめて始めるまで走らない。守る会話は会話と同じ関所でローカルの LLM だけ。OpenCode が使える機械では通らない"),
     Route("nx-team-conversation-card", "frontend", "backend", "api",
           "会話のカード（ConversationTeams）と上の行の判断待ちの印（WaitingTeams）。読み取りは一覧の要約（GET /commander/teams?summary=true・ETag で 304）と GET /commander/teams/attention。"
           "操作は Nexarch の画面と同じ API（答える・伝える・止める・再開・取り込む・閉じる・仕事のやり直しと取り下げ）で、道具と同じ関数を呼ぶ。人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）だけを会話に出す",

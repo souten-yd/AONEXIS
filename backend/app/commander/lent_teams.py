@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import logging
 import shutil
@@ -233,8 +234,16 @@ def _head(team: dict[str, Any]) -> str:
     return team_bundle.head_of(Path(team["workdir"]), f"refs/heads/{git['team_branch']}") if git.get("enabled") else ""
 
 
+def _outputs(team_id: str) -> list[dict[str, Any]]:
+    rows = []
+    for row in teams.list_outputs(team_id):
+        with contextlib.suppress(OSError):                   # 数えている間に消えた・替わった物は、次に出す
+            rows.append({"file": _output_id(row["path"]), **row, "sha256": _digest(teams.outputs_dir(team_id) / row["path"])})
+    return rows
+
+
 def state(team: dict[str, Any]) -> dict[str, Any]:
-    out = {"head": _head(team), "outputs": [{"file": _output_id(row["path"]), **row} for row in teams.list_outputs(team["id"])], "state": team_copy.view(team)}
+    out = {"head": _head(team), "outputs": _outputs(team["id"]), "state": team_copy.view(team)}
     return {"team": team["id"], "revision": team_copy.revision(out), **out}
 
 
@@ -317,7 +326,7 @@ def _digest(path: Path) -> str:
     info = path.stat()
     key = (str(path), info.st_mtime_ns, info.st_size)
     if key not in _hashes:
-        if len(_hashes) > 500:
+        if len(_hashes) > 2000:
             _hashes.clear()
         _hashes[key] = team_bundle.sha256(path)
     return _hashes[key]
