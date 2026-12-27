@@ -116,14 +116,14 @@ def _leaves(name: str, target: str) -> bool:
             or any(part.casefold() == ".git" for part in posixpath.normpath(target).split("/")))
 
 
-def _refused_names(cwd: Path, entries: Iterable[tuple[str, str, str]], **options) -> list[str]:
-    """(種類, 中身の id, 名前) の並びから、受け渡しできない物と理由。"""
-    bad, links = [], []
+def _refused_names(cwd: Path, entries: Iterable[tuple[str, str, str]], **options) -> dict[str, str]:
+    """(種類, 中身の id, 名前) の並びから、受け渡しできない物（名前 → 画面に出す名前と理由）。"""
+    bad, links = {}, []
     for mode, oid, name in entries:
         if any(part.casefold() == ".git" for part in name.split("/")):
-            bad.append(f"{name}（.git という名前）")
+            bad[name] = f"{name}（.git という名前）"
         elif mode == "160000":
-            bad.append(f"{name}（submodule）")
+            bad[name] = f"{name}（submodule）"
         elif mode == "120000":
             links.append((oid, name))
     if links:
@@ -135,8 +135,8 @@ def _refused_names(cwd: Path, entries: Iterable[tuple[str, str, str]], **options
             target = out[end + 1:end + 1 + size]
             at = end + 2 + size
             if size > LINK_MAX or _leaves(name, git_guard.as_text(target)):
-                bad.append(f"{name}（作業場所の外を指すリンク）")
-    return [git_guard.shown(item) for item in bad]
+                bad[name] = f"{name}（作業場所の外を指すリンク）"
+    return {name: git_guard.shown(why) for name, why in bad.items()}
 
 
 def _named(items: list[str]) -> str:
@@ -145,8 +145,11 @@ def _named(items: list[str]) -> str:
 
 # ---------------------------------------------------------------- 送る
 
-def snapshot(workdir: Path | str, team_id: str) -> Snapshot:
-    """作業場所の今の姿を 1 つのコミットにし、`refs/nexarch/<チーム>/base` へ置く。利用者のブランチ・index・ファイルは変えない。"""
+def snapshot(workdir: Path | str, team_id: str, *, history: bool = True) -> Snapshot:
+    """作業場所の今の姿を 1 つのコミットにし、`refs/nexarch/<チーム>/base` へ置く。利用者のブランチ・index・ファイルは変えない。
+
+    history が偽なら、親の無いコミットにする（コマンドを動かすだけなら、履歴は要らない。shallow や、ブランチの外でもよく、過去のコミットは送らない）。
+    取り込まないので、受け渡しできない物は断らずに抜いて、名前を left_out に残す。"""
     path = Path(workdir).resolve()
     try:
         repo = git_guard.find(path)
@@ -154,10 +157,10 @@ def snapshot(workdir: Path | str, team_id: str) -> Snapshot:
         raise GitError(str(exc)) from exc
     if repo is None or repo.top != path:
         raise GitError("作業場所が git の一番上のフォルダではないため、ほかの機械へ送れません")
-    if _line(path, "rev-parse", "--is-shallow-repository") == "true":
+    if history and _line(path, "rev-parse", "--is-shallow-repository") == "true":
         raise GitError("履歴の一部だけを取得したリポジトリ（shallow）は、ほかの機械へ送れません")
     branch = _line(path, "symbolic-ref", "--short", "-q", "HEAD", ok=(0, 1))
-    if not branch:
+    if history and not branch:
         raise GitError("HEAD が分離しています（ブランチへ戻してください）")
     head = _line(path, "rev-parse", "--verify", "HEAD^{commit}")
     with _scratch() as folder:
@@ -171,13 +174,18 @@ def snapshot(workdir: Path | str, team_id: str) -> Snapshot:
         if new:
             _git(path, "add", "--pathspec-from-file=-", "--pathspec-file-nul", index=index, given=os.fsencode("\0".join(new)))
         entries = [(line.split(" ")[0], line.split(" ")[1], line.partition("\t")[2]) for line in _rows(_git(path, "ls-files", "-s", "-z", index=index)[1])]
-        if bad := _refused_names(path, entries):
-            # 抜いて送ると、取り込むときに「消した」ことになる
-            raise GitError(f"ほかの機械へ送れない物が git に入っています: {_named(bad)}")
+        bad = _refused_names(path, entries)
+        if bad and history:                # 抜いて送ると、取り込むときに「消した」ことになる
+            raise GitError(f"ほかの機械へ送れない物が git に入っています: {_named(list(bad.values()))}")
+        if bad:                            # 返ってくるのは、抜いた姿からの差分だけ
+            _git(path, "rm", "--cached", "--quiet", "--pathspec-from-file=-", "--pathspec-file-nul", index=index, given=os.fsencode("\0".join(bad)))
+            left_out += bad.values()
         tree = _line(path, "write-tree", index=index)
     uncommitted = tree != _line(path, "rev-parse", "HEAD^{tree}")
     commit = head
-    if uncommitted:                       # 日付は元のコミットに合わせる（同じ姿なら同じコミットになり、送り直さずに済む）
+    if not history:                       # 日付は決まった値（同じ姿なら同じコミットになり、送り直さずに済む）
+        commit = _line(path, "commit-tree", tree, "-m", "AONEXIS: 作業場所の姿", when="1000000000 +0000")
+    elif uncommitted:                     # 日付は元のコミットに合わせる（同じ姿なら同じコミットになり、送り直さずに済む）
         commit = _line(path, "commit-tree", tree, "-p", head, "-m", "Nexarch: 任せたときの作業場所の姿",
                        when=_line(path, "log", "-1", "--format=%cd", "--date=raw", head))
     _git(path, "update-ref", base_ref(team_id), commit)
@@ -326,7 +334,7 @@ def accept(repo: Path | str, bundle: Path, *, ref: str, head: str, bare: bool = 
         if len(rows) > FILES_MAX or sum(size for _mode, _oid, size, _name in rows) > TREE_MAX:
             raise GitError("束の中身が多すぎます")
         if bad := _refused_names(trial, ((mode, oid, name) for mode, oid, _size, name in rows), bare=True):
-            raise GitError(f"受け取れない物が入っています: {_named(bad)}")
+            raise GitError(f"受け取れない物が入っています: {_named(list(bad.values()))}")
     _unpack(repo, bundle, offset, bare=bare)
 
 
