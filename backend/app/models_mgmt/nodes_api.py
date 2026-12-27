@@ -14,6 +14,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
+from app.addons.lending_router import LendBody
 from app.models_mgmt import homehub, node_cache, node_ops, node_pair, node_router, node_wake, nodes
 from app.security.deps import require_permission
 
@@ -102,6 +103,7 @@ class PairLink(BaseModel):
     host: str = Field(min_length=1, max_length=200)
     code: str = Field(pattern=r"^[0-9]{6}$", repr=False)
     trust_ack: Literal[True]          # 自分の機械として扱い、守る資料も渡せる相手にすることに同意した
+    back: LendBody | None = None      # こちらの機械も、相手から使えるようにする（使わせる物。モデルは必ず入る）
 
 
 class PairConfirm(BaseModel):
@@ -183,11 +185,12 @@ async def pair_discover(body: PairDiscover, user: User = MANAGE):
 
 @router.post("/pair/link")
 async def pair_link(body: PairLink, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
-    """相手の AONEXIS の画面に出た 6 桁でつなぐ。登録・貸し借りの許可・起こし方までを 1 回で入れる（link/join.py）。番号・鍵は監査に残さない。"""
-    from app.link import join
+    """相手の AONEXIS の画面に出た 6 桁でつなぐ。登録・貸し借りの許可・起こし方までを 1 回で入れる（link/join.py）。番号・鍵は監査に残さない。
+    back があれば、逆向き（相手から、この機械）も続けて入れる。そちらだけ失敗しても、つながりは残す（link/back.py）。"""
+    from app.link import back, join
 
     try:
-        node = await join.link(body.host, body.code, username=user.username)
+        node, instance_id = await join.link(body.host, body.code, username=user.username, back=body.back is not None)
     except node_pair.PairError as exc:
         audit.record(db, "inference_node.link", user=user, resource_type="inference_node", result="denied", request=request,
                      metadata={"host": body.host[:80], "code": exc.code})
@@ -195,7 +198,13 @@ async def pair_link(body: PairLink, request: Request, db: Session = Depends(get_
     audit.record(db, "inference_node.link", user=user, resource_type="inference_node", resource_id=node["id"], request=request,
                  metadata={"base_url": node["base_url"], "kind": node["kind"], "trust": node["trust"],
                            "wake": (node.get("pair_auto") or {}).get("wake", "none")})
-    return await _joined(node)
+    if body.back is None:
+        return await _joined(node)
+    things = body.back.model_dump()
+    done, out = await asyncio.gather(back.give(node, instance_id, things.pop("addons"), things, user.id), _joined(node))
+    audit.record(db, "inference_node.link_back", user=user, resource_type="inference_node", resource_id=node["id"], request=request,
+                 result="success" if done["state"] == "linked" else "failed", metadata=body.back.model_dump())
+    return {**out, "back": done}
 
 
 async def _joined(node: dict) -> dict:

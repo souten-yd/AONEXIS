@@ -3,6 +3,9 @@ import { establishSession, hasSession } from "./support/session";
 
 /** Settings →「推論の機械」: 別の機械（Mac mini・ゲーム用 PC）の登録。普段は一覧と状態だけ、宛先・区分・枠はエキスパート。鍵は画面に出さない。
  *  根拠: 2026-12-03 利用者「Mac mini とゲーム用 PC を足して実質 2 台の API サーバにする」。応答の無い宛先（この機械の空きポート）で登録し、外れた状態の表示・削除までを見る。 */
+// 「機械を追加」は、押すとすぐ Tailscale の相手を探す。試験が、本物の機械へ問い合わせないようにする（見本が要る試験は、あとから上書きする）
+test.beforeEach(({ page }) => page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill({ contentType: "application/json", body: JSON.stringify({ found: [], skipped: [], tailscale: "ok", tried: 0 }) })));
+
 for (const width of [1280, 320]) {
   test(`Settings: 推論の機械（${width}px・エキスパートの切と入）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");

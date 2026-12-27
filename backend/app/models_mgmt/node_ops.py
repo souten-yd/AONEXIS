@@ -72,11 +72,11 @@ def paired(node: dict) -> tuple[bool, str]:
     if not node.get("key"):
         return False, "鍵がありません（ペアしていません）"
     try:
-        base = nodes.normalize_url(node["base_url"])
+        base = nodes.base_of(node)
     except ValueError as exc:
         return False, f"宛先が許可されていません: {exc}"
     if base.startswith("https://"):
-        if not node.get("tls_fingerprint"):
+        if not node.get("tls_fingerprint") and not (node.get("linked") and nodes.secure_transport(node)):      # 6 桁でつないだ AONEXIS の https は、CA で確かめる
             return False, "証明書の指紋（sha256）を固定していません（ペアしていません）"
         return True, ""
     if nodes.secure_transport(node):
@@ -89,7 +89,7 @@ def is_agent(node: dict) -> bool:
 
 
 def _root(node: dict) -> str:
-    return nodes._root(nodes.normalize_url(node["base_url"]))  # noqa: SLF001
+    return nodes._root(nodes.base_of(node))  # noqa: SLF001
 
 
 async def call(node: dict, method: str, path: str, *, json_body: Any = None, content: bytes | None = None,
@@ -319,7 +319,7 @@ async def in_use(node: dict, action: str) -> list[str]:
 
 
 async def _own_words(node: dict) -> tuple[int, Any]:
-    base = nodes.normalize_url(node["base_url"])
+    base = nodes.base_of(node)
     async with nodes.http_client(node, base) as client:
         return (await nodes._get(client, f"{base}/node", nodes.auth_headers(node), IDLE_ASK_TIMEOUT_S))[:2]  # noqa: SLF001
 
