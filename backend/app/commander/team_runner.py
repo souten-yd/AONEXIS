@@ -166,7 +166,7 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
     try:  # ローカルのモデルは呼ばれたらロードする（run_chat と同じ）
         from app.models_mgmt import local_llm
 
-        asyncio.run(local_llm.ensure_ready_by_base_url(endpoint, model=config_model))
+        asyncio.run(local_llm.ensure_ready_by_base_url(endpoint, model=config_model, usage="nexarch"))
     except Exception:  # noqa: BLE001 - 起動の保証に失敗しても実行は試す
         logger.warning("OpenCode のモデルの起動を保証できませんでした")
     argv = provider._run_argv(runtime, binary, text, config_model, cwd)  # noqa: SLF001

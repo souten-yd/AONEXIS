@@ -43,6 +43,22 @@ def _loaded_state(alias: str) -> tuple[bool | None, bool]:
     return info.loaded, info.starting
 
 
+def _on_machine(model: str) -> dict | None:
+    """別の機械で動く依頼の段（機械を起こしている・モデルを読み込んでいる・読み込み中）。この機械で動くなら None。"""
+    from app.models_mgmt import node_router, node_wake, nodes
+
+    found = node_router.destination(model)
+    if found is None:
+        return None
+    node, name = found
+    machine = node.get("name") or node["id"]
+    if node_wake.is_waking(node["id"]) or not nodes.is_available(node):
+        return {"phase": "loading", "detail": f"{machine} を起こしています（{node_wake.seconds_text(node)}）"}
+    if not nodes.has_loaded(node, name):
+        return {"phase": "loading", "detail": f"{machine} でモデルを読み込んでいます"}
+    return {"phase": "prefill", "detail": f"{machine} で読み込み中（プリフィル）"}
+
+
 async def current(base_url: str, model: str) -> dict:
     """いまの段。調べられなければ、実態の分からない「応答待ち」ではなく安全側の prefill にはしない。"""
     from app.models_mgmt import gateway, swap_scheduler
@@ -53,6 +69,8 @@ async def current(base_url: str, model: str) -> dict:
     if str(model or "").startswith("cloud:"):
         return classify(None, local=False, loaded=None)
     try:
+        if remote := await asyncio.to_thread(_on_machine, model):
+            return remote
         alias = str((await asyncio.to_thread(gateway.resolve_instance, model))["alias"])
         loaded, starting = await asyncio.to_thread(_loaded_state, alias)
         wait = swap_scheduler.get_scheduler().wait_state(alias)

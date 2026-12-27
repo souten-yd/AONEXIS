@@ -655,6 +655,10 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
                         item = json.loads(data)
                     except (json.JSONDecodeError, TypeError):
                         continue
+                    if isinstance(item, dict) and isinstance(item.get("error"), dict):
+                        # 流し始めた後の失敗（別の機械が途中で切れた・外部の上限など）。読み飛ばすと、途中までの文が「完了」になる
+                        fields = upstream_error_fields(item)
+                        raise RuntimeProviderError(fields.get("message") or "LLM の返事が途中で止まりました", upstream=fields or None)
                     usage = item.get("usage")
                     try:
                         delta = item["choices"][0]["delta"]
@@ -956,6 +960,11 @@ def provider_for_request(request: RuntimeChatRequest) -> LlmRuntimeProvider:
 
 
 _ALL_PROVIDERS = (_LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _MLX, _OPENAI)
+
+
+def tools_of(runtime: str) -> bool:
+    """この実行環境のモデルに、会話で道具を渡してよいか（実機で確かめた物だけ）。別の機械へも申告する。"""
+    return any(p.kind == runtime and p.tools_verified for p in _ALL_PROVIDERS)
 
 
 def active_request_count() -> int:

@@ -113,6 +113,13 @@ def _opencode_models(account: str) -> tuple[list[dict], str]:
         ids += [(str(i["alias"]), str(i["alias"])) for i in local_llm.llm_instances() if i.get("alias")]
     except Exception:  # noqa: BLE001 - ローカルのモデルの一覧を取れなくても動かす
         logger.warning("ゲートウェイのモデルの一覧を読めませんでした")
+    try:  # 手元の別の機械（推論 PC など）のモデル。眠っていて起こせる物も並べる
+        from app.integrations.opencode import child_models
+        from app.models_mgmt import nodes
+
+        ids += [(m, f"{m}（{child_models.machine_of(m)}）") for m in nodes.hand_models(asleep=True) if m not in {i for i, _ in ids}]
+    except Exception:  # noqa: BLE001
+        logger.warning("別の機械のモデルの一覧を読めませんでした")
     try:  # RunPod（外部の GPU）のモデル。ローカルと同じ並びで、印だけ付ける（使える間だけ）
         from app.models_mgmt import runpod
 

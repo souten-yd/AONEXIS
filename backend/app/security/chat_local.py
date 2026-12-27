@@ -69,14 +69,13 @@ def _hand_remote(base_url: str, model: str) -> bool:
     from app.security import caller_tier
 
     try:
-        url, name = resolve_target(base_url, model)
+        url, _ = resolve_target(base_url, model)
     except HTTPException:
         return False
     host = (urlsplit(url).hostname or "").lower()
     if host in ("127.0.0.1", "localhost", "::1") and not nodes.is_hand_url(url) and not gateway.is_gateway_url(url):
         return False
-    return caller_tier.tier_of_target(base_url, model) == caller_tier.LOCAL and (
-        nodes.is_hand_url(url) or (gateway.is_gateway_url(url) and nodes.hand_serves(str(name))))
+    return caller_tier.tier_of_target(base_url, model) == caller_tier.LOCAL and (nodes.is_hand_url(url) or gateway.is_gateway_url(url))
 
 
 def registered(base_url: str, model: str) -> bool:
