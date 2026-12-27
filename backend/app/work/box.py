@@ -35,7 +35,11 @@ async def run_unit(source: Path, commit: str, unit: Unit, prepare: list[Prepare]
     on_state は (preparing か running, 画面に出す一言) を、呼んだ側の event loop の上で受ける。取り消すと、箱の中の全部を止めてから CancelledError で抜ける。
     local_only（守る資料のプロジェクト）では、部品の配布元へも通信させない。支度は、前に作った覚えがある物だけを使う。
     """
-    say = on_state or (lambda _state, _detail: None)
+    with container.placed(await surely(asyncio.to_thread(container.drive, local_only))):
+        return await _run(source, commit, unit, prepare, folder, local_only, on_state or (lambda _state, _detail: None))
+
+
+async def _run(source: Path, commit: str, unit: Unit, prepare: list[Prepare], folder: Path, local_only: bool, say: Callable[[str, str], None]) -> Result:
     folder.mkdir(parents=True, exist_ok=True, mode=0o700)
     log, place, used, code, began = container.Log(folder / "log.txt"), None, [], None, 0.0
     try:

@@ -68,6 +68,7 @@
 "prepare": [ {"command": "npm ci", "cwd": "frontend", "key": ["frontend/package-lock.json"], "keep": ["frontend/node_modules"], "network": "packages", "timeout": 900} ]
 ```
 - 覚えの鍵 = sha256（command・cwd・env・keep・network・`key` のファイルの中身・元のリポジトリの場所・os・arch・tools の版）。同じなら作り直さず、`keep` を Mac は APFS の clone、Linux は読み取り専用に書き込みを重ねて見せる。
+- 箱の写しと支度は、受け取り箱の設定で選んだ外付けに置く（書き換えが多く、作り直せるため）。守る資料・外付けが見えない・リンクを置けない形式（exFAT など）のときは内蔵。送られてきた作業場所と結果は、いつも内蔵。
 - 覚えは機械ごとに 20 GB・30 日まで、古い順に消す。同じ鍵を同時に作らない（後から来た仕事は待つ）。
 - 支度と仕事の決まりは、プロジェクトの `.controldeck/work.json` に置ける:
 ```

@@ -2,11 +2,11 @@
 
 - 受け取り: `.part` へ書き、切れたら続きから。大きさと SHA-256 が合ってから本当の名前にする。同じ asset は 1 回だけ取る。
 - 置き場: 一時フォルダ / Project Lab のプロジェクト / 頼んだ場所に合わせる（既定）。どれでも、まず一時フォルダで受け、確かめてから移す。
-- 一時フォルダ: data の下。設定で外付けを選べる（書き換えの多い物で、本体の SSD を減らさないため）。使う前に毎回書けるかを確かめ、
+- 一時フォルダ: data の下。設定で外付けを選べる（書き換えの多い物で、本体の SSD を減らさないため。配った仕事の作業場所も、同じ設定に従う）。使う前に毎回書けるかを確かめ、
   駄目なら内蔵へ切り替える。守る資料の物は、外付けにも Project Lab（開発の AI が読む）にも自動では置かない。
 - 掃除: 日数と大きさの上限で古い順。消すのは一時フォルダの、ここの記録にある物だけ。
 
-外付けは、抜ける・macOS の許可待ちで読み書きが固まる、のどちらも起きる。触るときは必ず `_on_drive` を通す。
+外付けは、抜ける・macOS の許可待ちで読み書きが固まる、のどちらも起きる。触るときは必ず `on_drive` を通す。
 記録は 1 件 1 ファイルの JSON（data/addon-inbox/records。0600）。パスは持たず、置き場と名前から組み立てる。
 """
 from __future__ import annotations
@@ -35,7 +35,9 @@ from urllib.parse import unquote
 
 import httpx
 
+from app import external_drive
 from app.config import data_dir
+from app.external_drive import on_drive
 from app.jobs import service as jobs
 from app.jsonfile import write_json
 from app.platforms import host
@@ -53,7 +55,7 @@ TRIES = 11                       # 続けて進まなかったら諦める回数
 WAIT_MAX_S = 30.0
 PROGRESS = 1024 * 1024           # これだけ進めば、回数を数え直す
 RESERVE = 1024 ** 3              # 受け取った後も残す空き
-PROBE_S, WRITE_S, SEAL_S = 3.0, 30.0, 120.0      # 外付けを待つ秒数（確かめる・1 回書く・仕上げる）
+WRITE_S, SEAL_S = 30.0, 120.0    # 外付けを待つ秒数（1 回書く・仕上げる）
 PART_KEEP_S = 24 * 3600          # 途中で止まった物を、続きのために残す時間
 FRESH_S = 3600                   # 受け取ったばかりの物は、大きさの上限では消さない（これから使う）
 LIST_MAX = 300
@@ -85,35 +87,6 @@ class _Unwritable(Exception):
 
 
 # ------------------------------------------------------------ 置き場と外付け
-_stuck: dict[str, threading.Thread] = {}
-
-
-def _on_drive(drive: str, call: Callable, *args: Any, wait: float = PROBE_S) -> Any:
-    """外付けの読み書き。固まっても wait 秒で見切り、OSError にする。固まっている間は、次からは待たずに断る。drive が空なら内蔵。"""
-    if not drive:
-        return call(*args)
-    stuck = _stuck.get(drive)
-    if stuck is not None and stuck.is_alive():
-        raise OSError(errno.ETIMEDOUT, "外付けが応答しません")
-    box: dict[str, Any] = {}
-
-    def run() -> None:
-        try:
-            box["value"] = call(*args)
-        except BaseException as exc:  # noqa: BLE001 - 呼んだ側の thread で上げ直す
-            box["error"] = exc
-
-    thread = threading.Thread(target=run, daemon=True, name="addon-inbox-drive")
-    thread.start()
-    thread.join(wait)
-    if thread.is_alive():
-        _stuck[drive] = thread
-        raise OSError(errno.ETIMEDOUT, "外付けが応答しません")
-    if "error" in box:
-        raise box["error"]
-    return box["value"]
-
-
 def _root() -> Path:
     return data_dir() / "addon-inbox"
 
@@ -123,29 +96,12 @@ def _temp(drive: str) -> Path:
     return Path(drive) / "AONEXIS" / "received" if drive else _root() / "files"
 
 
-def _mounted(drive: str) -> bool:
-    return os.path.ismount(drive)       # 外した後にフォルダだけが残る OS で、内蔵へ書かない
-
-
-def _probe(drive: str) -> None:
-    """外付けの一時フォルダに、今、書けるか。書けなければ OSError。"""
-    if not _mounted(drive):
-        raise FileNotFoundError(errno.ENOENT, "外付けが見えません", drive)
-    folder = _temp(drive)
-    if not is_within(folder.resolve(), Path(drive).resolve()):
-        raise PermissionError(errno.EPERM, "外付けの置き場が、外付けの外を指しています", str(folder))
-    folder.mkdir(parents=True, exist_ok=True, mode=0o700)
-    check = folder / f".check-{uuid.uuid4().hex}"
-    check.write_bytes(b"ok")
-    check.unlink()
-
-
 def _choose(local_only: bool) -> str:
     """新しい物を書く外付けの根。空なら内蔵。"""
     drive = "" if local_only else settings()["external"]
     if drive:
         try:
-            _on_drive(drive, _probe, drive)
+            external_drive.probe(drive, _temp(drive))
         except OSError as exc:
             logger.warning("外付けに書けないので、内蔵に置きます: %s", exc.strerror or exc)
             drive = ""
@@ -154,13 +110,27 @@ def _choose(local_only: bool) -> str:
     return drive
 
 
+def scratch(name: str, *, local_only: bool = False) -> Path | None:
+    """作り直せて書き換えの多い物（配った仕事の作業場所など）を置く、選んである外付けのフォルダ。内蔵に置くときは None。"""
+    drive = "" if local_only else settings()["external"]
+    if not drive:
+        return None
+    folder = Path(drive) / "AONEXIS" / name
+    try:
+        external_drive.probe(drive, folder)
+    except OSError as exc:
+        logger.warning("外付けに書けないので、内蔵に置きます: %s", exc.strerror or exc)
+        return None
+    return folder
+
+
 def notice() -> str:
     """選んだ外付けが使えないときの、画面に出す文。使えていれば空。"""
     drive = settings()["external"]
     if not drive:
         return ""
     try:
-        _on_drive(drive, _probe, drive)
+        external_drive.probe(drive, _temp(drive))
     except OSError:
         return f"外付けが見えないので内蔵に置いています（{Path(drive).name}）"
     return ""
@@ -171,7 +141,7 @@ def drives() -> list[dict[str, Any]]:
     rows = []
     for row in host.external_drives():
         try:
-            free = _on_drive(row["path"], shutil.disk_usage, row["path"]).free
+            free = on_drive(row["path"], shutil.disk_usage, row["path"]).free
         except OSError:
             free = None
         rows.append({**row, "free": free})
@@ -265,12 +235,12 @@ def _state(record: dict[str, Any]) -> str:
         try:
             info = _path(record).lstat()
         except (FileNotFoundError, NotADirectoryError):
-            return "gone" if not drive or _mounted(drive) else "away"
+            return "gone" if not drive or external_drive.mounted(drive) else "away"
         same = stat.S_ISREG(info.st_mode) and info.st_size == record["size"] and info.st_mtime_ns == record["mtime_ns"]
         return "ok" if same else "changed"
 
     try:
-        return _on_drive(drive, look)
+        return on_drive(drive, look)
     except OSError:
         return "away"
 
@@ -280,9 +250,9 @@ def _discard(record: dict[str, Any]) -> None:
     if record["place"] == "temp":
         drive = record["drive"]
         try:
-            if drive and not _on_drive(drive, _mounted, drive):
+            if drive and not on_drive(drive, external_drive.mounted, drive):
                 raise FileNotFoundError(errno.ENOENT, "外付けが見えません", drive)
-            _on_drive(drive, _path(record).unlink, True, wait=WRITE_S)
+            on_drive(drive, _path(record).unlink, True, wait=WRITE_S)
         except OSError as exc:
             raise InboxError("外付けが見えないので消せません。つないでから、もう一度押してください" if drive else "消せませんでした",
                              "inbox_not_removed", 409) from exc
@@ -396,7 +366,7 @@ class _Part:
 async def _io(part: _Part, call: Callable, *args: Any, wait: float = WRITE_S) -> None:
     """途中の物への読み書き。別の thread で行い、取り消されても 1 回分が終わるまで待つ（後から書かれない）。"""
     try:
-        await save._disk(functools.partial(_on_drive, part.record["drive"], call, *args, wait=wait))  # noqa: SLF001
+        await save._disk(functools.partial(on_drive, part.record["drive"], call, *args, wait=wait))  # noqa: SLF001
     except OSError as exc:
         raise _Unwritable(exc.strerror or str(exc)) from exc
 
@@ -414,7 +384,7 @@ def _resume(key: str, first: dict[str, Any]) -> _Part | None:
         part = _Part({**record, **{name: first[name] for name in ("owner_user_id", "job_id", "created_at")},
                       "local_only": record["local_only"] or first["local_only"]})
         try:
-            _on_drive(record["drive"], part.reread, wait=SEAL_S)
+            on_drive(record["drive"], part.reread, wait=SEAL_S)
         except OSError:
             continue
         if part.done <= record["size"]:
@@ -571,7 +541,7 @@ def _copy(record: dict[str, Any], target: Path) -> None:
 
     digest = hashlib.sha256()
     with target.open("xb") as stream:
-        while data := _on_drive(drive, read, stream.tell(), wait=WRITE_S):
+        while data := on_drive(drive, read, stream.tell(), wait=WRITE_S):
             stream.write(data)
             digest.update(data)
         os.fchmod(stream.fileno(), 0o600)
@@ -604,7 +574,7 @@ def to_project(item_id: str, project_id: str) -> dict[str, Any]:
                  "mtime_ns": target.lstat().st_mtime_ns}
         _save(moved)
         try:
-            _on_drive(record["drive"], _path(record).unlink, True, wait=WRITE_S)
+            on_drive(record["drive"], _path(record).unlink, True, wait=WRITE_S)
         except OSError:                 # 写した直後に外付けが抜けた。次につないだとき、掃除が消す
             _save({**record, "id": f"{item_id[:25]}{uuid.uuid4().hex[:8]}", "state": "left", "keep": False})
         return moved

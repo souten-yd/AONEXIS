@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 573 ファイル、6985 テスト（目的の未記入 7 ファイル）
+- backend: 573 ファイル、6986 テスト（目的の未記入 7 ファイル）
 - E2E: 255 spec、713 テスト
 
 ## backend（backend/tests）
@@ -9599,6 +9599,7 @@
 - `test_leftovers_of_a_dead_server_are_swept`
 - `test_the_gate_for_packages_lists_only_where_packages_come_from`
 - `test_a_protected_project_never_reaches_the_package_hosts` — 目的: 守る資料のプロジェクト（local_only）の仕事が、部品の配布元へも通信しないこと。
+- `test_the_copy_and_the_supplies_go_to_the_chosen_external_drive` — 目的: 書き換えの多い箱の写しと支度が、選んである外付けへ行き、本体の SSD を減らさないこと。
 
 ### backend/tests/test_work_cli.py
 
@@ -11850,8 +11851,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 828・試験 7698・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 334 件
+- 試験ファイル 828・試験 7699・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 335 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12161,6 +12162,7 @@
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
   - `backend/tests/test_work_box.py`: `file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py`（ファイルが無い）
   - `backend/tests/test_work_box.py`: `box.run_unit・prepare.ready の local_only。根拠: 部品の配布元への要求にも、作業場所の中身を乗せられる。`（ファイルが無い）
+  - `backend/tests/test_work_box.py`: `container.drive・container.placed・box.run_unit・prepare.sweep。根拠: 2026-12-27 利用者「書き換えが多いルートは外部接続の SSD を使うこと」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `run.run・Borrowed。根拠: 約束の「枠の空いた機械が次を取りに行く」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Borrowed.send・source.Source。根拠: 約束の「同じ project の 2 回目は足りないコミットだけ」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。`（ファイルが無い）
