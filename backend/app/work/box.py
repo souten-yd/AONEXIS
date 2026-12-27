@@ -54,7 +54,7 @@ async def _run(source: Path, commit: str, unit: Unit, prepare: list[Prepare], fo
             raise Refused("work_needs", f"この機械の箱に無い道具が要ります: {'・'.join(missing)}")
         if local_only and unit.network != "none":
             raise Refused("work_protected", "守る資料のプロジェクトなので、外への通信が要る仕事は動かしません")
-        place = await surely(asyncio.to_thread(container.Place))
+        place = await surely(asyncio.to_thread(container.Place), container.Place.close)
         objects = await surely(asyncio.to_thread(container.objects_of, source))
         await surely(asyncio.to_thread(container.checkout, source, commit, place.tree, objects))
         overlays, path = [], []

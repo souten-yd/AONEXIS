@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7064 テスト（目的の未記入 7 ファイル）
+- backend: 580 ファイル、7065 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -9694,6 +9694,7 @@
 - `test_a_supply_that_fails_or_makes_nothing_is_an_error`
 - `test_packages_go_only_through_the_gate` — network: packages でも、箱からじかには出られない。関所は部品の配布元のほかを断り、仕事が終わると止まる。
 - `test_the_machine_tells_what_it_has`
+- `test_a_cancel_while_the_place_is_being_made_leaves_nothing` — 目的: 置き場を作っている一瞬に取り消されても、置き場と錠が残らないこと。
 - `test_without_a_box_nothing_runs`
 - `test_a_unit_for_another_machine_is_refused`
 - `test_the_collect_pattern`
@@ -11987,7 +11988,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7790・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 837・試験 7791・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

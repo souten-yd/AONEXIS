@@ -22,11 +22,11 @@ import sys
 import threading
 import time
 from collections import deque
-from collections.abc import Awaitable, Iterator
+from collections.abc import Awaitable, Callable, Iterator
 from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from app.commander import team_bundle
 from app.config import data_dir
@@ -75,8 +75,9 @@ class Refused(Exception):
         self.code, self.tail = code, tail
 
 
-async def surely(work: Awaitable[T]) -> T:
-    """途中で取り消されても最後まで済ませ、それから取り消す（thread は途中で止められず、置いていくと後片付けとぶつかる）。"""
+async def surely(work: Awaitable[T], undo: Callable[[T], Any] | None = None) -> T:
+    """途中で取り消されても最後まで済ませ、それから取り消す（thread は途中で止められず、置いていくと後片付けとぶつかる）。
+    undo は、取り消しのために受け取れなかった結果（置き場・枠）を手放す関数。"""
     task, canceled = asyncio.ensure_future(work), None
     while not task.done():
         try:
@@ -86,6 +87,8 @@ async def surely(work: Awaitable[T]) -> T:
     if canceled is not None:
         if not task.cancelled() and task.exception() is not None:
             logger.warning("取り消しの途中の処理に失敗しました: %s", type(task.exception()).__name__)
+        elif undo is not None and not task.cancelled():
+            undo(task.result())
         raise canceled
     return task.result()
 

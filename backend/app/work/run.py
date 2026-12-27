@@ -505,8 +505,10 @@ class _Run:
 async def _here(place: _Place, source: Source, unit: Unit, prepare: list[Prepare], folder: Path, on_state: Callable[..., None], *, local_only: bool) -> Result:
     """この機械の箱で動かす。枠は、貸している仕事と同じ所で数える。"""
     from app.work import box, slots
+    from app.work.container import surely
 
-    if not (ticket := await asyncio.to_thread(slots.take, unit.needs, share=float(place.machine["share"]))):
+    taking = asyncio.to_thread(slots.take, unit.needs, share=float(place.machine["share"]))
+    if not (ticket := await surely(taking, lambda taken: taken and slots.give_back(taken))):
         raise Full(BUSY_S)
     try:
         result = await box.run_unit(source.path, source.commit, unit, prepare, folder=folder, local_only=local_only, on_state=on_state)

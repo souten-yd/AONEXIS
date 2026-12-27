@@ -15,6 +15,7 @@ import os
 import random
 import shlex
 import subprocess
+import threading
 import time
 from pathlib import Path
 from types import SimpleNamespace
@@ -240,6 +241,31 @@ def test_the_machine_tells_what_it_has(real_box):
 
 
 # ---------------------------------------------------------------- 箱の要らない部分
+
+def test_a_cancel_while_the_place_is_being_made_leaves_nothing(repo, tmp_path, monkeypatch):
+    """目的: 置き場を作っている一瞬に取り消されても、置き場と錠が残らないこと。
+    根拠: 2026-12-28 推論 PC の全試験で時々落ちた（取り消した仕事の置き場が、起動し直すまで残った）。"""
+    making = threading.Event()
+
+    class Slow(container.Place):
+        def __init__(self) -> None:
+            making.set()
+            time.sleep(0.2)
+            super().__init__()
+
+    monkeypatch.setattr(container, "Place", Slow)
+    monkeypatch.setattr(container, "examine", lambda: ({}, ""))
+
+    async def cancel() -> None:
+        task = asyncio.create_task(box.run_unit(repo, git(repo, "rev-parse", "HEAD"), Unit(id="u", name="n", command="true"), [], folder=tmp_path / "out"))
+        await asyncio.to_thread(making.wait, 10)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(cancel())
+    assert making.is_set() and not list(container.root("box").iterdir())
+
 
 def test_without_a_box_nothing_runs(repo, tmp_path, monkeypatch):
     monkeypatch.setattr(container, "_probed", None)

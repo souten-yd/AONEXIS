@@ -98,7 +98,7 @@ async def ready(prep: Prepare, tree: Path, *, source: Path, commit: str, objects
 
 
 async def _make(prep: Prepare, folder: Path, source: Path, commit: str, objects: list[Path], log: container.Log) -> None:
-    place = await surely(asyncio.to_thread(container.Place))
+    place = await surely(asyncio.to_thread(container.Place), container.Place.close)
     began = time.monotonic()
     try:
         await surely(asyncio.to_thread(_make_room))
