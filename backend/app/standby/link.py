@@ -211,18 +211,19 @@ async def _copy() -> dict[str, Any]:
 
 
 async def _send(link: StandbyLink, made: Snapshot) -> dict[str, Any]:
-    async def lines() -> AsyncIterator[bytes]:
-        buffer = bytearray()
-        for line in made.lines():
-            buffer += line
-            if len(buffer) >= BLOCK:
-                yield bytes(buffer)
-                buffer.clear()
-        yield bytes(buffer)
+    async def tell(data: bytes, offset: int) -> int:
+        return int((await link.patiently("PUT", "/manifest", params={"offset": offset}, content=data))["size"])
 
     _say("控えが、手元にある分を見くらべています")
     copy_id = made.id
-    await link.send("POST", "/copies", content=lines())
+    buffer, told = bytearray(), 0
+    for line in made.lines():
+        buffer += line
+        while len(buffer) >= snapshot.PACK:
+            told = await tell(bytes(buffer[:snapshot.PACK]), told)
+            del buffer[:snapshot.PACK]
+    await tell(bytes(buffer), told)
+    await link.patiently("POST", "/copies")
     sent = 0
     until = time.monotonic() + WAIT_LIMIT
     while True:

@@ -71,9 +71,15 @@ async def put_key(request: Request, commander: Commander) -> dict[str, Any]:
     return held
 
 
+@router.put("/manifest")
+async def put_manifest(request: Request, commander: Commander, offset: Annotated[int, Query(ge=0)] = 0) -> dict[str, Any]:
+    return {"size": await asyncio.to_thread(incoming.add_manifest, offset, await _read(request, snapshot.PACK))}
+
+
 @router.post("/copies", status_code=202)
-async def begin_copy(request: Request, commander: Commander) -> dict[str, Any]:
-    head, items = await incoming.read_manifest(request.stream())
+async def begin_copy(commander: Commander) -> dict[str, Any]:
+    """PUT /manifest で送り終えた目録の写しを、受け取り始める。"""
+    head, items = await incoming.stored_manifest()
     await asyncio.to_thread(peer.ready_for, head)
     return incoming.begin(head, items).view()
 

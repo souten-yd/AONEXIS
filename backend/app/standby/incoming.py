@@ -31,7 +31,38 @@ logger = logging.getLogger("control_deck.standby")
 
 GENERATIONS = 2
 LINE_LIMIT = 64 * 1024 ** 2                # 1 つのファイルの行。1 TB の DB でも収まる
+MANIFEST_LIMIT = 1024 ** 3                 # 目録の全体
 _WORK = threading.Lock()                   # incoming のフォルダを触るのは 1 度に 1 つ
+
+
+def _manifest() -> Path:
+    return role.root() / "manifest.part"
+
+
+def add_manifest(offset: int, data: bytes) -> int:
+    """分けて届く目録を、つなげて置く（代理は長さの分からない本文と大きい本文を通さない）。同じ所をもう一度送られたら、そこから書き直す。"""
+    with os.fdopen(os.open(_manifest(), os.O_RDWR | os.O_CREAT, 0o600), "r+b") as part:
+        if offset > part.seek(0, os.SEEK_END):
+            raise StandbyError(409, "manifest_gap", "目録の途中が届いていません")
+        if offset + len(data) > MANIFEST_LIMIT:
+            raise StandbyError(413, "manifest_too_large", "目録が大きすぎます")
+        part.truncate(offset)
+        part.seek(offset)
+        part.write(data)
+        return part.tell()
+
+
+async def stored_manifest() -> tuple[dict[str, Any], list[Item]]:
+    """add_manifest で置いた目録を読む。"""
+    async def chunks() -> AsyncIterator[bytes]:
+        try:
+            with _manifest().open("rb") as part:
+                while chunk := await asyncio.to_thread(part.read, BLOCK):
+                    yield chunk
+        except FileNotFoundError:
+            return
+
+    return await read_manifest(chunks())
 
 
 async def read_manifest(stream: AsyncIterator[bytes]) -> tuple[dict[str, Any], list[Item]]:

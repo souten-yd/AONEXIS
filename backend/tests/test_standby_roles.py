@@ -175,7 +175,7 @@ def test_permission_is_asked_compared_and_given(commander, admin_client):
     assert commander.ask().status_code == 201
     assert commander.call("GET", "/me").json() == {"state": "pending", "code": commander.code}
     assert role.load()["role"] == "active"
-    for method, path, body in (("PUT", "/key", {"key": "x"}), ("POST", "/copies", {}), ("POST", "/freeze", {"on": True}), ("POST", "/yield", {"epoch": 9}), ("POST", "/snapshots", {})):
+    for method, path, body in (("PUT", "/key", {"key": "x"}), ("PUT", "/manifest", {}), ("POST", "/copies", {}), ("POST", "/freeze", {"on": True}), ("POST", "/yield", {"epoch": 9}), ("POST", "/snapshots", {})):
         assert code_of(commander.call(method, path, json=body)) == "standby_not_approved"
     waiting = admin_client.get(ADMIN).json()["standby"]["requests"]
     assert [row["code"] for row in waiting] == [commander.code]
@@ -235,18 +235,27 @@ def manifest_of(**head) -> bytes:
     return json.dumps({"id": "a", "files": 0, **facts(), "key": peer.key_mark(), **head}).encode() + b"\n"
 
 
+def offer(commander, manifest: bytes):
+    """目録を 2 つに分けて送り（1 つめは返事が失われたとして送り直す）、受け取りを始めてもらう。"""
+    half = len(manifest) // 2
+    for offset, part in ((0, manifest[:half]), (0, manifest[:half]), (half, manifest[half:])):
+        assert commander.call("PUT", "/manifest", params={"offset": offset}, content=part).json() == {"size": offset + len(part)}
+    assert code_of(commander.call("PUT", "/manifest", params={"offset": len(manifest) + 1}, content=b"x")) == "manifest_gap"
+    return commander.call("POST", "/copies")
+
+
 def test_copies_are_taken_only_as_a_standby_of_the_same_version(commander):
     """版が違う・鍵をまだ受け取っていない・表になっている間は、理由を返して受けない。"""
     commander.approved()
-    assert code_of(commander.call("POST", "/copies", content=manifest_of(version="ほか"))) == "version_mismatch"
-    assert code_of(commander.call("POST", "/copies", content=manifest_of(schema="ほか"))) == "version_mismatch"
-    assert code_of(commander.call("POST", "/copies", content=manifest_of(key="0" * 32))) == "key_missing"
-    assert commander.call("POST", "/copies", content=manifest_of()).status_code == 202
+    assert code_of(offer(commander, manifest_of(version="ほか"))) == "version_mismatch"
+    assert code_of(offer(commander, manifest_of(schema="ほか"))) == "version_mismatch"
+    assert code_of(offer(commander, manifest_of(key="0" * 32))) == "key_missing"
+    assert offer(commander, manifest_of()).status_code == 202
     assert commander.call("GET", "/copies/a", params={"wait": 10}).json()["state"] == "receiving"
     assert code_of(commander.call("POST", "/copies/a/blocks", content=b"x" * 50)) == "block_broken" and code_of(commander.call("GET", "/copies/b")) == "copy_unknown"
     assert commander.call("POST", "/copies/a/finish").status_code == 202 and commander.call("GET", "/copies/a", params={"wait": 10}).json()["state"] == "ready"
     role.update(role="active")
-    assert code_of(commander.call("POST", "/copies", content=manifest_of(id="b"))) == "not_standby"
+    assert code_of(offer(commander, manifest_of(id="b"))) == "not_standby"
 
 
 # ---------------------------------------------------------------- 引き渡し
@@ -275,7 +284,7 @@ def test_after_handing_over_it_can_lead_again_with_its_own_data(commander, admin
     assert admin_client.get(ADMIN).json()["standby"]["own_newer"]
     assert admin_client.post(f"{ADMIN}/resume", headers=CSRF_HEADERS).json()["role"] == "active" and role.load()["epoch"] == 4
     commander.call("POST", "/yield", json={"epoch": 5})
-    commander.call("POST", "/copies", content=manifest_of())
+    offer(commander, manifest_of())
     commander.call("GET", "/copies/a", params={"wait": 10})
     commander.call("POST", "/copies/a/finish")
     assert commander.call("GET", "/copies/a", params={"wait": 10}).json()["state"] == "ready" and not peer.own_newer()
@@ -285,7 +294,7 @@ def test_the_leading_standby_is_not_put_to_sleep(commander):
     """代わりに表になっている間と、写しを受けている間は、眠らせない理由を返す。控えのときは返さない。"""
     commander.approved()
     assert peer.in_use() == [] and "司令塔の代わりに動いている" not in node_status.in_use()
-    commander.call("POST", "/copies", content=manifest_of())
+    offer(commander, manifest_of())
     assert peer.in_use() == ["控えの写しを受け取っている"]
     incoming.reset_for_tests()
     role.update(role="active")

@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 38 件、画面: 31 本、API: 1172 本、ファイル: 1312 件、資料: 135 件、オプション機能: 32 件、ルートマップのルート: 237 本
+- 機能: 38 件、画面: 31 本、API: 1173 本、ファイル: 1312 件、資料: 135 件、オプション機能: 32 件、ルートマップのルート: 237 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 29・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -32,7 +32,7 @@
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 170 | 73 | 27 | 12 | 24 |
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 41 | 23 | 7 | 4 | 0 | 4 |
 | Models（`models`） | `/models` | 89 | 105 | 134 | 26 | 10 | 27 |
-| LLM ゲートウェイ（`llm-gateway`） | - | 123 | 38 | 16 | 0 | 5 | 46 |
+| LLM ゲートウェイ（`llm-gateway`） | - | 124 | 38 | 16 | 0 | 5 | 46 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
 
 ## 情報
@@ -249,7 +249,7 @@ AI。ローカル LLM の登録・起動・設定（llama・Strata・Radiance・
 
 AI。LLM の出口の関所（ゲートウェイ・外部モデル・鍵の関所・本文の照合）
 
-- API（123 本）: `/inference-nodes`（2）、`/inference-nodes/capacity`（1）、`/inference-nodes/homehub`（3）、`/inference-nodes/pair`（4）、`/inference-nodes/settings`（1）、`/inference-nodes/{node_id}`（15）、`/llm/v1`（50）、`/model-share`（2）、`/model-share/folders`（1）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（3）、`/runpod`（1）、`/runpod/auto`（2）、`/runpod/catalog`（5）、`/runpod/emergency-stop`（1）、`/runpod/endpoints`（4）、`/runpod/gpus`（1）、`/runpod/overview`（1）、`/runpod/pods`（4）、`/runpod/run-models`（2）、`/runpod/settings`（1）、`/runpod/sync`（1）、`/runpod/templates`（3）、`/runpod/verify`（1）、`/runpod/volumes`（4）
+- API（124 本）: `/inference-nodes`（2）、`/inference-nodes/capacity`（1）、`/inference-nodes/homehub`（3）、`/inference-nodes/pair`（4）、`/inference-nodes/settings`（1）、`/inference-nodes/{node_id}`（15）、`/llm/v1`（51）、`/model-share`（2）、`/model-share/folders`（1）、`/models/cloud`（5）、`/models/cloud-summary`（1）、`/models/cloud-usage`（1）、`/models/embedding-endpoints`（1）、`/models/llm-gateway`（2）、`/models/providers`（3）、`/runpod`（1）、`/runpod/auto`（2）、`/runpod/catalog`（5）、`/runpod/emergency-stop`（1）、`/runpod/endpoints`（4）、`/runpod/gpus`（1）、`/runpod/overview`（1）、`/runpod/pods`（4）、`/runpod/run-models`（2）、`/runpod/settings`（1）、`/runpod/sync`（1）、`/runpod/templates`（3）、`/runpod/verify`（1）、`/runpod/volumes`（4）
 - ファイル（38 件）: `backend/app/`（1）、`backend/app/model_share/`（8）、`backend/app/models_mgmt/`（19）、`frontend/src/api/`（4）、`frontend/src/features/models/`（1）、`frontend/src/features/settings/`（5）
 - 試験（backend 16 件）: `test_addon_ai_residency_runtime.py`、`test_assistant_image_sources.py`、`test_chat_tools.py`、`test_cli_vlm_via_gateway.py`、`test_companion_assistant_path.py`、`test_confidential_local_only.py`、`test_generation_provenance.py`、`test_live_stats.py`、`test_llm_admission.py`、`test_mirror_llm_upstream.py`、`test_model_node_only.py`、`test_model_share.py`、`test_relay_upstream_errors.py`、`test_strata_provenance.py`、`test_unit_provenance.py`、`test_usage_placement.py`
 - 資料: `docs/PLAN-frontier-models.md`、`docs/PLAN-llm-gateway-unification.md`、`docs/design-addon-ai-gateway.md`、`docs/design-generic-ai-media-gateway.md`、`docs/design-llm-route-optimization.md`
