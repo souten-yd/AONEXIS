@@ -188,7 +188,7 @@ class HostPlatform:
         return ""
 
     def web_active(self, run: Callable[..., str]) -> bool:
-        """本体が、更新のあとで再起動できる常駐として動いているか。"""
+        """この本体が、再起動できる常駐として動いているか。同じ機械で別に起こした本体（検証用）では False（本番の常駐に触らない）。"""
         return False
 
     def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:

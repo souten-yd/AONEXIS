@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 578 ファイル、7031 テスト（目的の未記入 7 ファイル）
+- backend: 578 ファイル、7032 テスト（目的の未記入 7 ファイル）
 - E2E: 256 spec、715 テスト
 
 ## backend（backend/tests）
@@ -6547,6 +6547,7 @@
 - `test_a_broken_cpu_clock_does_not_stop_monitoring` — macOS 27 の psutil は cpu_freq で SystemError を投げ、監視の全体が止まっていた（2026-12-20）。
 - `test_services_report_failure_where_there_is_no_manager`
 - `test_linux_runs_systemctl_without_a_shell`
+- `test_only_the_resident_process_can_restart_the_web_service` — 目的: 同じ機械で別に起こした本体（検証用・控えの試し）が、名前だけを頼りに本番の常駐を再起動しないこと。
 - `test_the_terminal_uses_the_shell_of_the_os` — macOS で bash を開くと、zsh への切り替えの案内が毎回出ていた（2026-12-20）。設定で選んだシェルは優先する。
 - `test_linux_knows_whether_someone_is_at_the_screen`
 - `test_shell_idle_requires_a_live_shell_without_children`
@@ -11928,8 +11929,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 834・試験 7746・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 336 件
+- 試験ファイル 834・試験 7747・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 337 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12131,6 +12132,7 @@
   - `backend/tests/test_platform_owners.py`: `platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `platforms の tool_dirs・extend_path・install_command と、/terminals・/remote-desktop の案内の値。`（ファイルが無い）
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
+  - `backend/tests/test_platforms.py`: `LinuxPlatform.web_active / reload_web。根拠: 2026-12-28、実機の試験で検証用の本体が本番の本体を再起動した。`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）

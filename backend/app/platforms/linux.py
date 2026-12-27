@@ -142,7 +142,7 @@ class LinuxPlatform(HostPlatform):
         return ""
 
     def web_active(self, run: Callable[..., str]) -> bool:
-        return run(["systemctl", "--user", "is-active", WEB_SERVICE], check=False) == "active"
+        return run(["systemctl", "--user", "show", "-p", "MainPID", "--value", WEB_SERVICE], check=False).strip() == str(os.getpid())
 
     def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
         run(["systemctl", "--user", "restart", WEB_SERVICE], timeout=120)
@@ -280,9 +280,18 @@ class LinuxPlatform(HostPlatform):
         return self._ran(argv, 15)
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
+        if not self.web_active(lambda argv, **_: self._read(argv)):
+            return False, "この AONEXIS は常駐として動いていないので、ここからは再起動できません"
         unit = f"control-deck-web-reload-{time.time_ns()}"
         return self._ran(["systemd-run", "--user", f"--unit={unit}", f"--on-active={delay}s", "--collect",
                           "/usr/bin/systemctl", "--user", "restart", "control-deck-web.service"], 10)
+
+    @staticmethod
+    def _read(argv: list[str]) -> str:
+        try:
+            return subprocess.run(argv, capture_output=True, text=True, timeout=10, check=False).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
 
     @staticmethod
     def _ran(argv: list[str], timeout: float) -> tuple[bool, str]:
