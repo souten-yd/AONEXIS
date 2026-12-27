@@ -14,6 +14,8 @@
 - `/project-view/w/{name}/{token}/...`: 作業場（podman の箱）の中で動かしたアプリ（sandbox.lab_start）。鍵は
   lab を起こすたびに変わる。送り先は箱の公開ポート（127.0.0.1:box.port）。live.js は差し込まない。
 
+鍵の入口は、ほかの機械で動いている物の下見（addons/at.py が渡した鍵）なら、その機械へ渡す。
+
 WebSocket（開発サーバーの HMR など）は鍵の入口だけで受け、上流へ双方向に中継する。
 2026-11-21 実測: Vite の HMR は base（既定は `/`）へ繋ぎに来るので、preview の接頭辞で受けるには
 command に `--base {base}` を渡す（run が鍵付きの接頭辞へ置き換える）。`{base}` を含む run は
@@ -38,6 +40,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
+from app.addons import at
 from app.database import SessionLocal, get_db
 from app.maintenance import sandbox
 from app.models import ProjectRun, User
@@ -275,8 +278,10 @@ def _wait_preview_ready(run_id: int, timeout: float = 30.0) -> bool:
 
 
 @router.get("/r/{run_id}/{token}/__cd/live.js")
-async def project_view_live_js(run_id: int, token: str):
+async def project_view_live_js(run_id: int, token: str, request: Request):
     """画面へ差し込む live.js。上流へは送らず、ControlDeck が答える。"""
+    if at.whose(token):
+        return await at.view(request, token)
     await asyncio.to_thread(_live_context, run_id, token)
     body = await asyncio.to_thread(_live_js)
     return Response(content=body, media_type="application/javascript", headers={
@@ -298,6 +303,8 @@ async def project_view_live_websocket(websocket: WebSocket, run_id: int, token: 
     - AI の知らせ（`.controldeck/live/<run_id>.notes` の新しい行）を `note` として送る
     - 画面から来た記録を `.controldeck/feedback/<run_id>.jsonl` へ追記する（大きさ・頻度・総量に上限）
     """
+    if at.whose(token):
+        return await at.view_socket(websocket, token)
     try:
         project, spec = await asyncio.to_thread(_live_context, run_id, token)
     except HTTPException:
@@ -391,6 +398,8 @@ async def project_view_live_websocket(websocket: WebSocket, run_id: int, token: 
 async def project_view_token_proxy(
     run_id: int, token: str, path: str, request: Request, db: Session = Depends(get_db),
 ):
+    if at.whose(token):
+        return await at.view(request, token)
     row = _token_target(db, run_id, token)
     return await _proxy_http(row.web_port, runs.preview_keeps_base(row), _upstream_path(row, path), request,
                              prefix=runs.preview_base(row), cors=True)
@@ -399,6 +408,8 @@ async def project_view_token_proxy(
 @router.websocket("/r/{run_id}/{token}/{path:path}")
 async def project_view_websocket(websocket: WebSocket, run_id: int, token: str, path: str):
     """開発サーバーの WebSocket（Vite の HMR など）を上流へ中継する（中継の本体は _relay_websocket）。"""
+    if at.whose(token):
+        return await at.view_socket(websocket, token)
     db = SessionLocal()
     try:
         try:
@@ -523,6 +534,8 @@ def _lab_target(name: str, token: str) -> tuple[int, str, bool]:
 
 @router.api_route("/w/{name}/{token}/{path:path}", methods=_METHODS)
 async def project_view_workspace_proxy(name: str, token: str, path: str, request: Request):
+    if at.whose(token):
+        return await at.view(request, token)
     port, prefix, keeps_base = await asyncio.to_thread(_lab_target, name, token)
     upstream_path = prefix.lstrip("/") + path if keeps_base else path
     return await _proxy_http(port, keeps_base, upstream_path, request, prefix=prefix, cors=True, live=False, isolate=True)
@@ -530,6 +543,8 @@ async def project_view_workspace_proxy(name: str, token: str, path: str, request
 
 @router.websocket("/w/{name}/{token}/{path:path}")
 async def project_view_workspace_websocket(websocket: WebSocket, name: str, token: str, path: str):
+    if at.whose(token):
+        return await at.view_socket(websocket, token)
     try:
         port, prefix, keeps_base = await asyncio.to_thread(_lab_target, name, token)
     except HTTPException:

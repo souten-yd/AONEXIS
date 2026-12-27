@@ -16,7 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from sqlalchemy.orm import Session
 
 from app.addons import desk_copy, work_tools
-from app.addons.remote import Link, RemoteError
+from app.addons.remote import RemoteError
 from app.audit import service as audit
 from app.models import User
 
@@ -90,7 +90,7 @@ async def run(arguments: dict[str, Any], *, user: User, claims: dict[str, Any], 
 async def _look(ask: Ask, node: dict) -> dict[str, Any]:
     await desk_copy.reach(node["id"])
     asked = {"path": ask.path, "offset": ask.offset, **({"limit": 200} if ask.action == "list" else {"text": ask.text} if ask.action == "search" else {})}
-    async with Link(node) as link:
+    async with desk_copy.DeskLink(node) as link:
         out = await link.call("GET", "/desk/look", params=asked)
     if ask.action == "list" and "text" in out or ask.action == "read" and "entries" in out:
         raise IsADirectoryError("フォルダです。list で見てください" if "entries" in out else "ファイルです。read で読んでください")

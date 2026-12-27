@@ -19,14 +19,15 @@ from typing import Any
 from urllib.parse import urlencode
 
 import httpx
+from fastapi import HTTPException
 
 from app.addons import lending, remote, remote_run
-from app.addons.desk_tree import BLOCK, DIGEST
+from app.addons.desk_tree import BLOCK, DIGEST, SENT
 from app.addons.remote import Link, RemoteError
 from app.files import tree
+from app.files.service import FileAccessError
 from app.jobs import service as jobs
 from app.models_mgmt import nodes
-from app.models_mgmt.node_status import lender_name
 from app.web_collector import save
 
 KIND = "files.machine_copy"
@@ -45,22 +46,32 @@ def usable() -> list[dict]:
 
 async def reach(machine: str) -> dict:
     """いま頼めるノード。寝ていても起こさず、理由を上げる。"""
-    node = await remote.lender(machine)
-    try:
-        async with Link(node) as link:
-            me = await link.call("GET", "/borrowers/me")
-    except RemoteError as exc:
-        if exc.transient and nodes.can_wake(nodes.normalize_power(None, node.get("power"))):
-            raise RemoteError("machine_asleep", f"{node['name']} は眠っています。起こしてから、もう一度頼んでください", 409, data={"can_wake": True}) from exc
-        raise
-    row = await asyncio.to_thread(remote.note, node, me)
-    if me.get("state") != "approved":
-        raise remote.not_allowed(node, row)
-    if (row.get("lender") or {}).get("version") != lender_name()["version"]:
-        raise RemoteError("desk_version", f"{node['name']} とこの機械の AONEXIS の版が違います。両方が更新されるまでお待ちください", 409)
-    if me.get("desk") is not True:
-        raise RemoteError("lend_not_allowed", f"{node['name']} の画面で、「この機械のファイル・プロジェクト・会話を、そのまま使わせる」を許可してください", 409)
+    from app.addons import at              # at.py が写しの口を持つので、ここでは使うときに読む
+
+    node = await at._machine(machine)  # noqa: SLF001
+    if error := await at._trouble(node):  # noqa: SLF001
+        raise error
     return node
+
+
+class DeskLink(Link):
+    """相手の desk の口への通信。どの頼みにも、手元の版を添える。"""
+
+    async def __aenter__(self) -> "DeskLink":
+        from app.addons import at
+
+        await super().__aenter__()
+        self._headers |= at._version()  # noqa: SLF001
+        return self
+
+
+def refusal(exc: Exception) -> HTTPException:
+    """写せない理由を、画面が読む形にする。"""
+    if isinstance(exc, RemoteError):
+        return HTTPException(exc.status, {"code": exc.code, "message": str(exc), **({"can_wake": True} if exc.data.get("can_wake") else {})})
+    if isinstance(exc, FileNotFoundError):
+        return HTTPException(404, {"code": "path_not_found", "message": str(exc)})
+    return HTTPException(403 if isinstance(exc, FileAccessError) else 409, {"code": "path_refused", "message": str(exc)})
 
 
 # ---- 相手 → 手元 ----
@@ -121,7 +132,7 @@ class _Pull:
 
 
 async def _take(node: dict, path: str, put: Callable[[_Pull], dict[str, Any]], say: Say, *, undo: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-    async with Link(node) as link, contextlib.aclosing(_pieces(link, path, say)) as flow:
+    async with DeskLink(node) as link, contextlib.aclosing(_pieces(link, path, say)) as flow:
         pull = _Pull(flow)
         return await save._disk(put, pull, stop=pull.stop, undo=undo)  # noqa: SLF001
 
@@ -147,9 +158,14 @@ async def _give(node: dict, path: str, folder: str, name: str, say: Say) -> dict
     try:
         if pack.size > lending.UPLOAD_TOTAL_LIMIT:
             raise tree.TreeError(f"ほかの機械へ一度に送れるのは {lending.UPLOAD_TOTAL_LIMIT // 1024**3} GB までです。中のフォルダを分けて写してください")
-        async with Link(node) as link:
+        async with DeskLink(node) as link:
             digest = await save._disk(pack.sha256, halt.is_set, stop=halt.set)  # noqa: SLF001
-            upload_id = await remote_run.upload(link, pack.read, name, pack.size, digest, say)
+            try:
+                upload_id = await remote_run.upload(link, pack.read, name, pack.size, digest, say)
+            except RemoteError as exc:
+                if exc.code == "upload_not_found":              # 送っている間に、預かりが捨てられた。許可が切れたのなら、その理由にする
+                    await reach(node["id"])
+                raise
             while True:
                 answer = await link.patiently("POST", "/desk/tree", json={"upload_id": upload_id, "path": folder}, say=say, through_busy=True)
                 if answer.get("state") == "succeeded" and isinstance(answer.get("result"), dict):
@@ -168,7 +184,7 @@ async def _give(node: dict, path: str, folder: str, name: str, say: Say) -> dict
 async def _withdraw(node: dict, name: str) -> None:
     """やめたことを相手へ伝え、送った分を消してもらう。伝わらなくても、相手が 3 日で消す。"""
     with contextlib.suppress(RemoteError):
-        async with Link(node) as link:
+        async with DeskLink(node) as link:
             await link.patiently("DELETE", "/desk/tree", params={"name": name}, through_busy=True)
 
 
@@ -192,7 +208,7 @@ def _runner(params: dict[str, Any]) -> Callable[[jobs.Job], Awaitable[Any]]:
             place = await asyncio.to_thread(tree.destination, folder)
             made = await _take(node, path, lambda pull: tree.receive(pull, place, token), say, undo=lambda made: tree.clear(Path(made["path"])))
         else:
-            made = await _give(node, path, folder, f"{token}.tar", say)
+            made = await _give(node, path, folder, f"{SENT}{token}.tar", say)
         if made.get("skipped_count"):
             names = "、".join(f"{row['path']}（{row['why']}）" for row in made["skipped"][:20])
             job.log(f"写さなかった物が {made['skipped_count']} 個あります: {names}")

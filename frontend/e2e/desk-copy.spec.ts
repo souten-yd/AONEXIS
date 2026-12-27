@@ -107,7 +107,7 @@ test("使える機械が無ければ、何も増やさない。断りは文で�
   await expect(page.getByRole("menuitem", { name: /写す/ })).toHaveCount(0);
 
   desk.machines = [{ ...desk.machines[0], state: "ready" }];
-  await page.route(/\/api\/v1\/at\/transfers$/, (route) => route.fulfill({ status: 409, json: { detail: { code: "lend_not_allowed", message: "推論 PC の画面で、許可してください" } } }));
+  await page.route(/\/api\/v1\/at\/transfers$/, (route) => route.fulfill({ status: 403, json: { detail: { code: "desk_not_allowed", message: "推論 PC の画面で、許可してください" } } }));
   desk.jobs = [{ id: "j0", title: "研究 を推論 PCへ写す", status: "failed", error: "TreeError: 空き容量が足りません", finished_at: Date.now() / 1000, progress: {}, result: null },
     { id: "cut", title: "続いた物 を推論 PCへ写す", status: "interrupted", error: "再起動のあと Job j9 で続きから再開しました", finished_at: Date.now() / 1000, progress: {}, result: null },
     { id: "old", title: "昔の物 を推論 PCへ写す", status: "succeeded", error: "", finished_at: Date.now() / 1000 - 3600, progress: {}, result: { path: "/x" } }];

@@ -16,6 +16,7 @@ import os
 import shutil
 import stat
 import tarfile
+import threading
 import time
 import unicodedata
 from array import array
@@ -141,6 +142,7 @@ class Pack:
         top = source(path)
         self.folder = top.is_dir()
         self._held: tuple[int, int] = (-1, -1)         # いま開いている項目と fd
+        self._reading, self._over = threading.Lock(), False
         self._skipped = Skipped()
         self._items = self._scan(top)
         self.bytes = sum(item.size for item in self._items)
@@ -205,6 +207,14 @@ class Pack:
 
     def read(self, size: int, offset: int) -> bytes:
         """offset から size バイト（終わりでは短い）。読んでいる間に中身が変わっていたら Changed。"""
+        try:
+            with self._reading:
+                return self._read(size, offset)
+        finally:
+            if self._over:
+                self.close()
+
+    def _read(self, size: int, offset: int) -> bytes:
         out = bytearray()
         size = min(size, self.size - offset)
         while len(out) < size:
@@ -225,7 +235,7 @@ class Pack:
 
     def _content(self, index: int, item: _Item, offset: int, size: int) -> bytes:
         if self._held[0] != index:
-            self.close()
+            self._let_go()
             try:
                 self._held = (index, os.open(item.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC))
             except OSError as exc:
@@ -257,6 +267,15 @@ class Pack:
         return whole.hexdigest()
 
     def close(self) -> None:
+        """待たない。別のスレッドが読んでいる途中なら、読み終えた所で閉じる（やめたとき）。"""
+        self._over = True
+        if self._reading.acquire(blocking=False):
+            try:
+                self._let_go()
+            finally:
+                self._reading.release()
+
+    def _let_go(self) -> None:
         if self._held[1] >= 0:
             os.close(self._held[1])
         self._held = (-1, -1)

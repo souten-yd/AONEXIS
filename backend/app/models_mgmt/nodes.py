@@ -828,9 +828,9 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
     loopback = _is_loopback(host)
     fingerprint = str(node.get("tls_fingerprint") or "")
     if fingerprint and parts.scheme == "https":
-        context = ssl.create_default_context()
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # CA を読まない（1 回 2 ms。画面の 1 操作ごとに作る）
         context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
-        transport = httpx.AsyncHTTPTransport(trust_env=False, retries=0)
+        transport = httpx.AsyncHTTPTransport(verify=context, trust_env=False, retries=0)
         transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない（egress.guarded_transport と同じ）
             ssl_context=context, max_connections=10, http1=True, http2=False, retries=0,
             network_backend=_PinnedBackend(_tcp_backend(host), fingerprint))

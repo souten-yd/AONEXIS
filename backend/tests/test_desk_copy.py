@@ -2,7 +2,7 @@
   切れても続きから届き、やめたら・失敗したら途中の物を残さないこと。
 評価: 手元の側と相手の側の、本物の両方を 1 つの本体で動かす。間に置いた中継（127.0.0.1 の HTTP）で、切る・壊す・止める・寝かせる。
   Job の結果・置かれた物・監査・下の名前の残り・預かりの残りを見る。
-対象: feature:one-desk, feature:addons, feature:files, file:backend/app/addons/desk_copy.py, file:backend/app/addons/desk_tree.py, file:backend/app/addons/desk_copy_router.py,
+対象: feature:one-desk, feature:addons, feature:files, file:backend/app/addons/desk_copy.py, file:backend/app/addons/desk_tree.py, file:backend/app/addons/at.py,
   file:backend/app/addons/lending.py, api:POST /api/v1/at/transfers, api:GET /api/v1/llm/v1/lend/desk/tree, api:POST /api/v1/llm/v1/lend/desk/tree,
   api:DELETE /api/v1/llm/v1/lend/desk/tree, api:GET /api/v1/llm/v1/lend/desk/look,
   file:backend/app/workflows/chat_attachments.py, api:POST /api/v1/chat/conversations/{conv_id}/attachments/from-machine
@@ -16,10 +16,13 @@ import os
 import re
 import shutil
 import socket
+import subprocess
+import sys
 import threading
 import time
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -334,13 +337,13 @@ def test_without_the_permission_nothing_is_read_or_written(two):
     (two.here / "a").write_text("a")
     two.allow(teams=True, work=True, desk=False)
     for answer in (two.take(two.there / "研究"), two.give(two.here / "a")):
-        assert answer.status_code == 409 and answer.json()["detail"]["code"] == "lend_not_allowed" and "許可してください" in answer.json()["detail"]["message"]
-    from app.addons import remote
+        assert answer.status_code == 403 and answer.json()["detail"]["code"] == "desk_not_allowed" and "許可をしてください" in answer.json()["detail"]["message"]
+    from app.addons import at, desk, lending, remote
     from app.models_mgmt import nodes
     from app.security import keystore
 
-    headers = {**nodes.auth_headers(nodes.get("pc")), remote.SECRET_HEADER: keystore.unseal(remote.load()["machines"]["pc"]["secret"])}
-    calls = [("GET", f"/tree?path={two.there}", None), ("GET", f"/look?path={two.there}&text=a", None), ("GET", "/look", None), ("DELETE", "/tree?name=a", None),
+    headers = {**nodes.auth_headers(nodes.get("pc")), remote.SECRET_HEADER: keystore.unseal(remote.load()["machines"]["pc"]["secret"]), **at._version()}
+    calls = [("GET", f"/tree?path={two.there}", None), ("GET", f"/look?path={two.there}&text=a", None), ("GET", "/look", None), 
              ("POST", "/tree", {"upload_id": "0" * 32, "path": str(two.there)})]
     for method, path, body in calls:
         answer = two.client.request(method, f"{LEND}/desk{path}", headers=headers, json=body)
@@ -351,7 +354,17 @@ def test_without_the_permission_nothing_is_read_or_written(two):
     assert two.client.post(f"{LEND}/uploads", headers=headers, json=large).status_code == 413              # 大きい預かりは、この許可がある相手だけ
     two.allow(desk=True)
     assert two.client.post(f"{LEND}/uploads", headers=headers, json=large).status_code == 201
-    two.client.delete(f"{LEND}/desk/tree?name=x", headers=headers)
+    old = {**headers, desk.VERSION: "0.0.1"}                                   # 版が違う手元には、渡さず、書かせない
+    for method, path, body in calls:
+        answer = two.client.request(method, f"{LEND}/desk{path}", headers=old, json=body)
+        assert (answer.status_code, answer.json()["detail"]["code"]) == (409, "desk_version"), path
+    # 片づけは、写しの預かりだけを、版が違っても受ける
+    copy = f"aonexis-copy-{'0' * 32}.tar"
+    assert two.client.post(f"{LEND}/uploads", headers=headers, json={**large, "name": copy, "sha256": "1" * 64}).status_code == 201
+    assert len(two.left()) == 4 and two.client.delete(f"{LEND}/desk/tree?name={copy}", headers={"Authorization": headers["Authorization"]}).status_code == 403
+    assert two.client.delete(f"{LEND}/desk/tree?name={copy}", headers=old).status_code == 200 and len(two.left()) == 2
+    assert two.client.delete(f"{LEND}/desk/tree?name=x", headers=headers).status_code == 422
+    lending.drop_uploads(lending._borrowers()[0]["id"], "x")
 
 
 def test_revoking_cuts_a_copy_that_is_under_way(two):
@@ -359,6 +372,44 @@ def test_revoking_cuts_a_copy_that_is_under_way(two):
     two.relay.cut = [("GET", "/desk/tree", 5 * 1024 * 1024)]
     two.relay.on = lambda method, path: "block=1" in path and two.allow(work=True)
     job = two.job(two.take(two.there / "研究"))
+    assert job["status"] == "failed" and "許可" in job["error"] and list(two.here.iterdir()) == []
+
+
+def test_revoking_while_sending_stops_at_once_and_leaves_nothing(two):
+    """送っている途中で許可が切れたら、終わりまで送り続けず（2 台の確かめで 800 MB を送り切っていた）、理由を出して止まり、相手に送りかけを残さない。"""
+    fill(two.here)
+    two.relay.on = lambda method, path: method == "PUT" and "offset=4194304" in path and two.allow(work=True)
+    job = two.job(two.give(two.here / "研究"))
+    assert job["status"] == "failed" and "許可をしてください" in job["error"], job["error"]
+    assert two.relay.count("PUT", "/uploads/") == 2 and list(two.there.iterdir()) == []
+    two.quiet()
+
+
+def test_the_flow_keeps_the_other_machine_awake_and_is_cut_when_revoked(two, monkeypatch):
+    """流している間は、相手を眠らせない理由に出る。許可を取り消すと、次の頼みを待たずに、いま開いている流れが切れる。"""
+    from app.addons import desk, desk_tree
+    from app.models_mgmt import node_status
+
+    fill(two.there)
+    monkeypatch.setattr(desk, "RECENT_S", 0.0)
+    reached, go, real, during = threading.Event(), threading.Event(), desk_tree.tree.Pack.read, []
+
+    def slow(pack, size, offset):
+        if offset and not reached.is_set():
+            during.extend(node_status._desk())
+            reached.set()
+            go.wait(10)
+        return real(pack, size, offset)
+    monkeypatch.setattr(desk_tree.tree.Pack, "read", slow)
+    answer = two.take(two.there / "研究")
+    assert reached.wait(10)
+    two.allow(work=True)
+    until = time.time() + 5
+    while desk._uses and time.time() < until:                                  # 読む所は止めたまま。流れだけが先に切れる
+        time.sleep(0.02)
+    assert during == ["ほかの機械の画面から使われている 1 台"] and not desk._uses
+    go.set()
+    job = two.job(answer)
     assert job["status"] == "failed" and "許可" in job["error"] and list(two.here.iterdir()) == []
 
 
@@ -390,16 +441,17 @@ def test_what_cannot_work_is_refused_before_it_starts(two, monkeypatch):
     assert code(two.give("/etc/passwd"), 403) == "path_refused"
     assert code(two.take(two.there, "/etc"), 403) == "path_refused"
     assert code(two.take(two.there, two.here / "a"), 409) == "path_refused"
-    assert code(two.ask(("nobody", two.there), ("local", two.here)), 409) == "lender_missing"
+    assert code(two.ask(("nobody", two.there), ("local", two.here)), 404) == "machine_missing"
     two.relay.version = "0.1.0"
     assert code(two.take(two.there), 409) == "desk_version"
     two.relay.version = ""
     two.relay.down = True
-    assert code(two.take(two.there), 502) == "lender_unreachable"
+    assert code(two.take(two.there), 503) == "machine_unreachable"
     monkeypatch.setattr(nodes, "can_wake", lambda _power: True)
     asleep = two.take(two.there)
     assert code(asleep, 409) == "machine_asleep" and asleep.json()["detail"]["can_wake"] is True
     two.relay.down = False
+    two.client.portal.call(nodes.probe, nodes.get("pc"))
     monkeypatch.setattr(nodes, "effective_trust", lambda _node: ("external", "手元として登録されていません"))
     assert code(two.give(two.here / "a"), 403) == "lender_not_hand"
     assert two.done(two.take(two.there))["files"] == 0                                    # 読むだけなら、手元と確かめられていない機械からでもよい
@@ -464,6 +516,13 @@ def test_a_restart_resumes_the_copy_and_leftovers_are_swept(two):
     assert not left.exists() and two.left() == []
 
 
+def test_the_copy_is_known_to_the_app_when_it_starts():
+    """起動しただけで、続きから始められる Job に登録されている（使うときまで読み込まないと、再起動の後に続かない。2026-12-28、2 台の確かめで見つけた）。"""
+    code = "import app.main; from app.jobs import service; print('files.machine_copy' in service._resumable_kinds)"
+    done = subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1], capture_output=True, text=True, timeout=120)
+    assert done.stdout.split()[-1:] == ["True"], done.stderr[-2000:]
+
+
 async def _made(desk_copy, params):
     return desk_copy.jobs.create(desk_copy.KIND, desk_copy._title(params), desk_copy._runner(params), owner_user_id=1, resume=params)
 
@@ -507,7 +566,7 @@ def test_a_file_on_the_other_machine_can_be_attached_to_a_chat(two, monkeypatch)
     big, folder, kind = attach(two.there / "big.csv"), attach(two.there / "folder"), attach(two.there / "x.exe")
     assert (big.status_code, folder.status_code, kind.status_code) == (403, 403, 415) and "大きすぎます" in big.text and "フォルダは選べません" in folder.text
     assert attach(two.there / "nothing").status_code == 404 and attach("/etc/passwd").status_code == 403
-    assert attach(two.there / "メモ.md", machine="nothing").status_code == 409
+    assert attach(two.there / "メモ.md", machine="nothing").status_code == 404
     asked = []
     two.relay.on = lambda method, path: asked.append(path)
     assert attach(two.there / "メモ.md", conv_id="nothing").status_code == 404 and not asked        # 会話が無ければ、取りにも行かない

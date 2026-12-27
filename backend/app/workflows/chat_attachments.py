@@ -401,7 +401,6 @@ async def attach_from_machine(conv_id: str, body: MachineFile, request: Request,
                               user: User = Depends(require_permission("settings.manage")), db: Session = Depends(get_db)):
     """ほかの機械のファイルを手元へ写してから、上の添付と同じに扱う。"""
     from app.addons import desk_copy
-    from app.addons.desk_copy_router import refusal
     from app.addons.remote import RemoteError
     from app.config import data_dir
     from app.workflows import archive_import
@@ -418,7 +417,7 @@ async def attach_from_machine(conv_id: str, body: MachineFile, request: Request,
         result = "success"
         return kept
     except (RemoteError, OSError) as exc:
-        raise refusal(exc) from exc
+        raise desk_copy.refusal(exc) from exc
     finally:
         await asyncio.to_thread(shutil.rmtree, box, True)
         await asyncio.to_thread(audit.record, db, "machine_files", user=user, resource_type="inference_node", resource_id=body.machine, result=result, request=request,

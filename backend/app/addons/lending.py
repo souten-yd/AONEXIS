@@ -529,8 +529,8 @@ def ready_uploads(borrower_id: str, uploads: dict[str, str]) -> dict[str, tuple[
 
 
 def drop_uploads(borrower_id: str, name: str) -> list[str]:
-    """この名前の預かりを捨てる（使い終わった・送るのをやめた）。答えは、捨てた id。"""
-    mine = [meta for meta in _upload_metas(borrower_id) if meta["name"] == name]
+    """name で始まる名前の預かりを捨てる（使い終わった・送るのをやめた）。答えは、捨てた id。"""
+    mine = [meta for meta in _upload_metas(borrower_id) if meta["name"].startswith(name)]
     for meta in mine:
         with _LOCK:
             lock = _upload_locks.setdefault(meta["id"], threading.Lock())

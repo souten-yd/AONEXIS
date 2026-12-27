@@ -146,4 +146,4 @@ def test_wrong_arguments_and_a_sleeping_machine(two, chat, monkeypatch):  # noqa
     monkeypatch.setattr(nodes, "can_wake", lambda _power: True)
     two.relay.down = True
     out = chat.use(action="list", path=str(two.there))
-    assert "眠っています" in out["error"] and json.dumps(out, ensure_ascii=False).count("推論 PC") == 2
+    assert "寝ています" in out["error"] and json.dumps(out, ensure_ascii=False).count("推論 PC") == 2

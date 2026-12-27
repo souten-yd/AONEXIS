@@ -12,6 +12,7 @@ import json
 import os
 import shutil
 import tarfile
+import threading
 import unicodedata
 
 import pytest
@@ -286,6 +287,31 @@ def test_a_file_that_changed_while_reading_stops_the_copy(place):
         with pytest.raises(tree.Changed, match="data.bin"):
             before.read(before.size, 0)
         before.close()
+
+
+def test_closing_while_another_thread_reads_neither_waits_nor_leaks(place, monkeypatch):
+    """やめたとき、読んでいる途中の fd を横から閉じない（番号が使い回され、別のファイルを閉じ得る）。待たずに戻り、読み終えた所で閉じる。"""
+    (place / "a").write_bytes(b"x" * 5000)
+    pack = tree.Pack(str(place / "a"))
+    reading, go, seen, real = threading.Event(), threading.Event(), [], os.pread
+
+    def slow(fd, size, offset):
+        reading.set()
+        assert go.wait(5)
+        seen.append(real(fd, size, offset))
+        return seen[-1]
+    monkeypatch.setattr(tree.os, "pread", slow)
+    reader = threading.Thread(target=pack.read, args=(pack.size, 0))
+    reader.start()
+    assert reading.wait(5)
+    held = pack._held[1]
+    pack.close()
+    os.fstat(held)                                                       # まだ開いている
+    go.set()
+    reader.join(5)
+    assert seen == [b"x" * 5000] and pack._held == (-1, -1)
+    with pytest.raises(OSError):
+        os.fstat(held)
 
 
 def test_names_that_become_the_same_here_are_reported(place):

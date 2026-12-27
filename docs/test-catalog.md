@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7113 テスト（目的の未記入 7 ファイル）
+- backend: 584 ファイル、7148 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -2359,9 +2359,45 @@
 - `test_search_calls_in_the_record_are_the_calls_that_were_made`
 - `test_exhaustive_search_budget_and_custom_limit`
 
+### backend/tests/test_desk.py
+
+目的: ほかの機械のファイル・プロジェクト・会話を、手元の画面で使う（docs/one-desk.md）。 目的: 許可した機械の画面の API が、手元の /api/v1/at/<機械>/… でそのまま（流れ・途中から・WebSocket も）使え、書いてある道の外・鍵つきの会話・取り消した後には使えないこと。 評価: このアプリを本物の HTTP（127.0.0.1 の uvicorn）で立て、自分自身を「相手」に登録する。手元の口 → 通信（remote.Link）→ 相手の口 → 中の API を、差し替えずに通す。 途中で切れる・取り消す・敵意のある答えは、中のアプリだけを差し替えて作る。2 つの機械と本物の代理での確かめは別に行う（この試験は 1 つのプロセス）。 対象: feature:one-desk, file:backend/app/addons/desk.py, file:backend/app/addons/at.py, file:backend/app/security/deps.py, file:backend/app/addons/remote.py, api:GET /api/v1/at 根拠: 2026-12-28 利用者「推論 PC で開発し、データを読み、プロジェクトを開いて保存する。シームレスにつながっているように」。
+
+- `test_the_table_names_real_entries_and_catches_no_others` — 表の道は全部、本当にある入口と同じ字。{path} の幅で、書いていない入口を巻き込まない。
+- `test_other_entries_are_not_offered` — 設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデル・/at/ 自身は、管理者が頼んでも通らない。相手の側だけで断る。
+- `test_encoded_dots_do_not_reach_another_entry`
+- `test_only_an_allowed_machine_is_answered` — desk は別に許可する。ほかの許可だけ・取り消し後・違う秘密・違う版は断り、一覧がその理由を言う。
+- `test_a_new_permission_starts_without_desk`
+- `test_who_is_acting_cannot_be_claimed_from_outside` — 「だれとして動くか」の印は scope にだけある。見出し・query・Cookie に書いても、形の違う印でも、だれにもならない。
+- `test_only_chosen_headers_go_in` — Cookie・鍵・借り手の秘密・知らない見出しは中へ渡らず、中の Set-Cookie は外へ出ない。
+- `test_locked_conversations_are_neither_listed_nor_opened`
+- `test_jobs_with_private_titles_are_not_shown`
+- `test_a_team_with_protected_material_is_closed`
+- `test_files_are_read_written_and_sent_in_pieces` — 日本語・空白・% の名前でも、読む・途中から読む・書く・分けて上げる・名前を変える・捨てるが、手元の Files と同じに動く。画面の 1 回分（4 MiB）が収まり、8 MiB を超えると断る。
+- `test_a_body_over_the_limit_is_refused_on_both_sides`
+- `test_an_answer_flows_and_stops_with_the_reader` — 溜めずに流す。使っている間は眠らせない理由になり、読むのをやめると中の要求も止まる。
+- `test_revoking_cuts_a_running_answer` — 取り消すと、流れている答えは途中で切れる（終わりまで届いたように見せない）。
+- `test_a_change_under_way_is_finished` — 変更の途中で取り消しても、書きかけを残さない。次からは断る。
+- `test_a_websocket_goes_there_and_back`
+- `test_a_websocket_is_cut_or_refused_with_the_reason`
+- `test_a_talk_that_gets_locked_stops_flowing` — 流している間に会話へ鍵がかかったら、次の 1 つから流さない。
+- `test_a_lost_line_closes_the_inner_socket` — 手元が「閉じる」を言えずに消えても（電源・通信が切れた）、中の WebSocket を残さない。
+- `test_a_revocation_between_the_checks_is_not_missed` — 許可を確かめた後、流れを数え始める前に取り消しても、中の API は呼ばれない。
+- `test_a_disabled_administrator_ends_the_permission` — 許可した管理者が無効になったら、次の頼みを断り、開いている WebSocket も切る。
+- `test_a_socket_belongs_to_its_borrower`
+- `test_anything_that_may_run_is_boxed` — HTML・SVG・XML・分からない種類は、相手が何と言っても、この画面の生まれでは動かない。
+- `test_plain_kinds_are_left_alone`
+- `test_foreign_headers_and_redirects_are_dropped`
+- `test_a_sleeping_machine_is_not_woken` — 寝ている機械へは何も送らず、理由と、起こせることを返す。
+- `test_each_reason_has_its_own_code`
+- `test_a_machine_never_asked_is_not_listed`
+- `test_a_preview_opens_without_a_cookie_only_with_a_given_key` — sandbox の枠は Cookie を送れない。この機械が管理者に渡した鍵だけを、その機械の下見として通す。動かしている Web アプリの下見も同じ道で開く。
+- `test_a_running_apps_socket_opens_with_the_given_key` — 開発サーバーの書き換えの知らせ（HMR）と live.js の口も、鍵だけで相手までつながる。
+- `test_changes_are_written_with_the_borrowers_name` — 変更は、借り手の名前つきで相手の監査に残る。読むだけの物と、上げる途中の 1 回ずつは残さない。
+
 ### backend/tests/test_desk_copy.py
 
-目的: 目的: ほかの機械との間のファイルとフォルダの写し（docs/one-desk.md「機械の間の写し」）が、許可した相手とだけ、置き場の決まりの中で動き、 切れても続きから届き、やめたら・失敗したら途中の物を残さないこと。 評価: 手元の側と相手の側の、本物の両方を 1 つの本体で動かす。間に置いた中継（127.0.0.1 の HTTP）で、切る・壊す・止める・寝かせる。 Job の結果・置かれた物・監査・下の名前の残り・預かりの残りを見る。 対象: feature:one-desk, feature:addons, feature:files, file:backend/app/addons/desk_copy.py, file:backend/app/addons/desk_tree.py, file:backend/app/addons/desk_copy_router.py, file:backend/app/addons/lending.py, api:POST /api/v1/at/transfers, api:GET /api/v1/llm/v1/lend/desk/tree, api:POST /api/v1/llm/v1/lend/desk/tree, api:DELETE /api/v1/llm/v1/lend/desk/tree, api:GET /api/v1/llm/v1/lend/desk/look, file:backend/app/workflows/chat_attachments.py, api:POST /api/v1/chat/conversations/{conv_id}/attachments/from-machine 根拠: 2026-12-28 利用者「推論PCで開発して、データを推論PCから読み出したり、推論PCのプロジェクトを読み出したり保存したり、シームレスに」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_addon_lending の預かりは Add-on に渡す資料、test_files_tree は tar の部品だけ）。
+目的: 目的: ほかの機械との間のファイルとフォルダの写し（docs/one-desk.md「機械の間の写し」）が、許可した相手とだけ、置き場の決まりの中で動き、 切れても続きから届き、やめたら・失敗したら途中の物を残さないこと。 評価: 手元の側と相手の側の、本物の両方を 1 つの本体で動かす。間に置いた中継（127.0.0.1 の HTTP）で、切る・壊す・止める・寝かせる。 Job の結果・置かれた物・監査・下の名前の残り・預かりの残りを見る。 対象: feature:one-desk, feature:addons, feature:files, file:backend/app/addons/desk_copy.py, file:backend/app/addons/desk_tree.py, file:backend/app/addons/at.py, file:backend/app/addons/lending.py, api:POST /api/v1/at/transfers, api:GET /api/v1/llm/v1/lend/desk/tree, api:POST /api/v1/llm/v1/lend/desk/tree, api:DELETE /api/v1/llm/v1/lend/desk/tree, api:GET /api/v1/llm/v1/lend/desk/look, file:backend/app/workflows/chat_attachments.py, api:POST /api/v1/chat/conversations/{conv_id}/attachments/from-machine 根拠: 2026-12-28 利用者「推論PCで開発して、データを推論PCから読み出したり、推論PCのプロジェクトを読み出したり保存したり、シームレスに」。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_addon_lending の預かりは Add-on に渡す資料、test_files_tree は tar の部品だけ）。
 
 - `test_a_folder_goes_both_ways_and_the_source_stays` — 相手 → 手元 → 相手。同じ名前には番号が付き、元は残り、だれが何を写したかが両方の監査に残る。
 - `test_one_file_and_what_was_left_out`
@@ -2373,11 +2409,14 @@
 - `test_dropping_waits_for_a_piece_that_is_being_written` — 書いている最中に捨てると、書き終わりの記録だけが後から戻った（2026-12-28、2 台の確かめで 800 MB の取り消しの後に見つけた）。
 - `test_without_the_permission_nothing_is_read_or_written` — ファイルを使う許可は、ほかの許可とは別。無ければ相手の口が断り、手元も始める前に理由を出す。
 - `test_revoking_cuts_a_copy_that_is_under_way`
+- `test_revoking_while_sending_stops_at_once_and_leaves_nothing` — 送っている途中で許可が切れたら、終わりまで送り続けず（2 台の確かめで 800 MB を送り切っていた）、理由を出して止まり、相手に送りかけを残さない。
+- `test_the_flow_keeps_the_other_machine_awake_and_is_cut_when_revoked` — 流している間は、相手を眠らせない理由に出る。許可を取り消すと、次の頼みを待たずに、いま開いている流れが切れる。
 - `test_only_an_administrator_can_start_a_copy`
 - `test_what_cannot_work_is_refused_before_it_starts` — 寝ている・版が違う・場所が違うは、Job を作らずに理由を返す。寝ている機械は起こさない（fixture が、起こせば失敗にする）。
 - `test_the_other_side_keeps_its_own_file_rules` — 相手の置き場の外・見せない場所は、相手が断る。手元の Job は、その理由で失敗する。
 - `test_no_room_on_the_receiving_side`
 - `test_a_restart_resumes_the_copy_and_leftovers_are_swept` — 手元が落ちた後は、同じ引数で始め直せる。相手が落ちて残った広げかけは、掃除が消す。
+- `test_the_copy_is_known_to_the_app_when_it_starts` — 起動しただけで、続きから始められる Job に登録されている（使うときまで読み込まないと、再起動の後に続かない。2026-12-28、2 台の確かめで見つけた）。
 - `test_a_file_on_the_other_machine_can_be_attached_to_a_chat` — 目的: 会話の添付に、相手のファイルを選べる。手元へ写してから、ふつうの添付と同じ決まり（種類・大きさ）で扱い、途中の物は残さない。
 
 ### backend/tests/test_dev_check.py
@@ -3151,6 +3190,7 @@
 - `test_size_count_and_free_space_are_checked_before_writing`
 - `test_one_file_only_for_an_attachment`
 - `test_a_file_that_changed_while_reading_stops_the_copy`
+- `test_closing_while_another_thread_reads_neither_waits_nor_leaks` — やめたとき、読んでいる途中の fd を横から閉じない（番号が使い回され、別のファイルを閉じ得る）。待たずに戻り、読み終えた所で閉じる。
 - `test_names_that_become_the_same_here_are_reported` — Linux では別の名前の物（大文字と小文字・濁点の書き方）が、区別しない機械では重なる。先の物を残し、後の物は飛ばしたと残す。
 - `test_a_name_this_machine_cannot_hold_is_skipped`
 - `test_the_mac_sends_names_as_they_are_typed`
@@ -12061,7 +12101,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7844・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 842・試験 7879・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12419,7 +12459,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 37 | 29 |
+| `addons` | 37 | 30 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
@@ -12441,7 +12481,7 @@
 | `models` | 22 | 143 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
-| `one-desk` | 3 | 0 |
+| `one-desk` | 4 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
