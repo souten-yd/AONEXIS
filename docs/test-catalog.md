@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7112 テスト（目的の未記入 7 ファイル）
-- E2E: 257 spec、726 テスト
+- backend: 583 ファイル、7113 テスト（目的の未記入 7 ファイル）
+- E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
 
@@ -4567,6 +4567,7 @@
 
 - `test_the_tool_appears_only_when_a_machine_can_be_used` — 目的: 使える機械が無い・管理者でない・Nexarch の担い手には、一覧にも出ず、呼んでも断る（出す文脈を増やさない）。
 - `test_list_read_and_search`
+- `test_long_lines_and_old_japanese_files_are_readable` — 目的: 改行の無い長い物も、字の途中で壊れずに続きが読め、Shift_JIS の CSV も読めて探せる。
 - `test_places_that_are_hidden_there_stay_hidden`
 - `test_copy_goes_into_the_project_and_nowhere_else`
 - `test_wrong_arguments_and_a_sleeping_machine`
@@ -10622,6 +10623,16 @@
 
 - picks the reading voice per companion device without overflow
 
+### frontend/e2e/desk-copy.spec.ts
+
+目的: 目的: 使える機械があるときだけ、Files の行のメニューと Project Lab の情報の面に「推論 PC へ写す」、会話の＋に「推論 PC のファイル」が出ること。 入れ先・ファイルを相手の一覧から選べ、頼みがその機械・その道で送られ、進み・結果・写さなかった物・断りの文が読めて、中止できること。 寝ている機械は、理由と「起こして開く」が出て、勝手に起こさず、起きたら一覧が開くこと。320px と 1280px・明暗で、はみ出さないこと。 根拠: docs/one-desk.md「機械の間の写し」「機械が 1 台だけのときは、何も増やさない」。2026-12-28 利用者「推論PCのデータを読み出したり…シームレスで」。 対象: feature:one-desk, feature:files, route:/files, route:/project-lab, route:/assistant, api:POST /api/v1/at/transfers, api:POST /api/v1/chat/conversations/{conv_id}/attachments/from-machine 評価: 相手の機械と Job は page.route で模擬する（写しと添付の本物は backend/tests/test_desk_copy.py）。
+
+- Files の行から、ほかの機械のフォルダを選んで写す（${width}px）
+- 使える機械が無ければ、何も増やさない。断りは文で読める
+- 寝ている機械は、押したときだけ起こす。2 台あれば選べる
+- Project Lab の情報の面から、プロジェクトを写す（${width}px）
+- 会話の＋から、ほかの機械のファイルを添える（${width}px）
+
 ### frontend/e2e/dev-workspace-settings.spec.ts
 
 目的: 目的: 設定 → AI の使い方 → 開発（前の名前: 開発（作業場））に、役割の編集欄・隔離・ディスクの下限が出て、編集が既存の API（workflow・settings）へ届くこと。 根拠: 開発の設定が OpenCode 画面・AI アシスタントに散らばっていたので 1 か所に集めた（ROADMAP U10）。新しい設定値は持たない。
@@ -12050,8 +12061,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7838・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 347 件
+- 試験ファイル 841・試験 7844・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12381,6 +12392,9 @@
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/project-lab`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/desk-copy.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/guard-categories.spec.ts`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12410,14 +12424,14 @@
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 62 |
+| `assistant` | 7 | 63 |
 | `auth-access` | 16 | 71 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 32 |
-| `files` | 8 | 7 |
+| `files` | 9 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
 | `knowledge` | 29 | 75 |
@@ -12427,11 +12441,11 @@
 | `models` | 22 | 143 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
-| `one-desk` | 2 | 0 |
+| `one-desk` | 3 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 7 | 25 |
+| `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 123 |

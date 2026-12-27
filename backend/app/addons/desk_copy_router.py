@@ -53,7 +53,7 @@ async def drop_tree(session: Borrower, name: Annotated[str, Query(min_length=1, 
 
 @lend_router.get("/look")
 async def look(session: Borrower, path: Annotated[str, Query(max_length=4096)] = "", text: Annotated[str, Query(max_length=200)] = "",
-               offset: Annotated[int, Query(ge=0, le=10**15)] = 0, limit: Annotated[int, Query(ge=1, le=100_000)] = 20_000) -> dict[str, Any]:
+               offset: Annotated[int, Query(ge=0, le=10**15)] = 0, limit: Annotated[int, Query(ge=100, le=100_000)] = 20_000) -> dict[str, Any]:
     """エージェントの道具 machine_files が読む。path が空なら置き場、text があれば探す。"""
     if text and not path:
         raise LendError(422, "invalid_request", "探すフォルダを選んでください")

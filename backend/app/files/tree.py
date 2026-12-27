@@ -7,6 +7,8 @@
 """
 from __future__ import annotations
 
+import codecs
+import contextlib
 import errno
 import hashlib
 import json
@@ -420,14 +422,26 @@ def look(path: str, offset: int, limit: int) -> dict[str, Any]:
         raise TreeError("ふつうのファイルではありません")
     with place.open("rb") as opened:
         size = os.fstat(opened.fileno()).st_size
-        binary = b"\0" in opened.read(8192)
+        head = opened.read(8192)
+        if b"\0" in head:
+            return {"path": str(place), "size": size, "binary": True}
         opened.seek(offset)
-        data = b"" if binary else opened.read(limit)
+        data = opened.read(limit)
     if offset + len(data) < size and (line_end := data.rfind(b"\n")) >= 0:
         data = data[:line_end + 1]
-    after = offset + len(data)
-    return {"path": str(place), "size": size, **({"binary": True} if binary else {
-        "offset": offset, "text": data.decode("utf-8", "replace"), "next": after if data and after < size else None})}
+    decoder = codecs.getincrementaldecoder(_encoding(head))("replace")
+    text = decoder.decode(data, offset + len(data) >= size)
+    after = offset + len(data) - len(decoder.getstate()[0])            # 字の途中で切れた分は、次に渡す
+    return {"path": str(place), "size": size, "offset": offset, "text": text, "next": after if data and after < size else None}
+
+
+def _encoding(head: bytes) -> str:
+    """先頭から見分けた文字コード。UTF-8 でなければ、日本語の古い文書に多い Shift_JIS。"""
+    for name in ("utf-8", "cp932"):
+        with contextlib.suppress(UnicodeDecodeError):
+            codecs.getincrementaldecoder(name)().decode(head)
+            return name
+    return "utf-8"
 
 
 def find(path: str, text: str, *, limit: int = 50) -> dict[str, Any]:
@@ -469,7 +483,7 @@ def _lines_with(place: str, wanted: str) -> list[dict[str, Any]]:
     if b"\0" in data[:8192]:
         return []
     out = []
-    for number, line in enumerate(data.decode("utf-8", "replace").splitlines(), 1):
+    for number, line in enumerate(data.decode(_encoding(data[:8192]), "replace").splitlines(), 1):
         if (at := line.casefold().find(wanted)) >= 0:
             out.append({"line": number, "text": line[max(0, at - 80):at + 160].strip()})
             if len(out) == 3:

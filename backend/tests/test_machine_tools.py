@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI
@@ -99,6 +100,19 @@ def test_list_read_and_search(two, chat):  # noqa: F811
     assert found["path"] == str(top / "sub" / "a.py") and found["lines"] == [{"line": 2, "text": "KEYWORD = 2"}]
     assert "read で" in chat.use(action="list", path=str(top / "sub" / "a.py"))["error"] and "list で" in chat.use(action="read", path=str(top))["error"]
     assert audits("machine_files")[-1][2] == {"action": "read", "path": str(top), "via": "agent_mcp"}
+
+
+def test_long_lines_and_old_japanese_files_are_readable(two, chat):  # noqa: F811
+    """目的: 改行の無い長い物も、字の途中で壊れずに続きが読め、Shift_JIS の CSV も読めて探せる。"""
+    long = "測定値" * 5000
+    for name, coding in (("長い.json", "utf-8"), ("古い.csv", "cp932")):
+        (two.there / name).write_bytes((long + "\n終わり,1\n").encode(coding))
+        read, offset, turns = "", 0, 0
+        while offset is not None:
+            part = chat.use(action="read", path=str(two.there / name), offset=offset)
+            read, offset, turns = read + part["text"], part["next"], turns + 1
+        assert read == long + "\n終わり,1\n" and turns > 1, name
+    assert [Path(row["path"]).name for row in chat.use(action="search", path=str(two.there), text="終わり")["found"]] == ["古い.csv", "長い.json"]
 
 
 def test_places_that_are_hidden_there_stay_hidden(two, chat):  # noqa: F811
