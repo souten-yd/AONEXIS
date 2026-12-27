@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import functools
 import itertools
 import json
 import logging
@@ -167,13 +168,14 @@ async def _send(link: Link, value: dict[str, Any], watch: _Watch) -> str:
         os.close(fd)
 
 
-async def upload(link: Link, fd: int, name: str, size: int, digest: str, say: Callable[..., None]) -> str:
-    """開いたファイルを 1 つ送り、upload の id を返す（Nexarch のチームの束も同じ道で送る。commander/remote_teams.py）。"""
+async def upload(link: Link, source: int | Callable[[int, int], bytes], name: str, size: int, digest: str, say: Callable[..., None]) -> str:
+    """開いたファイル（か、長さと位置を渡すと中身を返す物）を 1 つ送り、upload の id を返す（Nexarch のチームの束も同じ道で送る。commander/remote_teams.py）。"""
+    read = functools.partial(os.pread, source) if isinstance(source, int) else source
     answer = await link.patiently("POST", "/uploads", json={"name": name, "size": size, "sha256": digest}, say=say)
     upload_id, received, stuck = opaque(answer.get("upload_id")), _count(answer.get("received")), 0
     while received < size:
         say("資料を送っています", received, size)
-        chunk = await asyncio.to_thread(os.pread, fd, min(CHUNK, size - received), received)
+        chunk = await asyncio.to_thread(read, min(CHUNK, size - received), received)
         if not chunk:
             raise RemoteError("grant_unavailable", "渡す資料が、送っている間に変わりました", 409)
         before = received
@@ -435,7 +437,7 @@ async def download(link: Link, path: str, part: Path, size: int) -> None:
     """part の続きから size まで読む。切れたら、最後に進んでから RECONNECT_S までつなぎ直す。"""
     fd = await asyncio.to_thread(os.open, part, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        offset, moved, delay = os.fstat(fd).st_size, time.monotonic(), remote.RETRY_S
+        offset, line = os.fstat(fd).st_size, remote.Reconnect(link)
         if offset > size:
             offset = 0
         while offset < size:
@@ -450,12 +452,10 @@ async def download(link: Link, path: str, part: Path, size: int) -> None:
                         if offset + len(chunk) > size:
                             raise RemoteError("lender_invalid_response", "受け取る物が、知らされた大きさより大きいです")
                         await asyncio.to_thread(os.pwrite, fd, chunk, offset)
-                        offset, moved, delay = offset + len(chunk), time.monotonic(), remote.RETRY_S
+                        offset += len(chunk)
+                        line.moved()
             except httpx.HTTPError as exc:
-                if time.monotonic() - moved >= (link.reconnect_s or remote.RECONNECT_S):
-                    raise RemoteError("lender_lost", f"{link.name} との通信が切れたまま戻りません") from exc
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 5.0)
+                await line.again(exc)
             else:
                 if offset < size:
                     raise RemoteError("lender_invalid_response", "受け取った物が、知らされた大きさより小さいです")

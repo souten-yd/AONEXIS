@@ -328,6 +328,23 @@ class Link:
         return RemoteError(code, str(data.get("message") or f"{self.name} が断りました")[:300], response.status_code, data=data)
 
 
+class Reconnect:
+    """fetch で受け取っている間に切れたとき、最後に進んでから RECONNECT_S までは、間を空けてつなぎ直す。"""
+
+    def __init__(self, link: Link) -> None:
+        self._link = link
+        self.moved()
+
+    def moved(self) -> None:
+        self._at, self._delay = time.monotonic(), RETRY_S
+
+    async def again(self, exc: Exception) -> None:
+        if time.monotonic() - self._at >= (self._link.reconnect_s or RECONNECT_S):
+            raise RemoteError("lender_lost", f"{self._link.name} との通信が切れたまま戻りません") from exc
+        await asyncio.sleep(self._delay)
+        self._delay = min(self._delay * 2, 5.0)
+
+
 PLAYING = ("gaming", "streaming")
 
 

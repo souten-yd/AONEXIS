@@ -14,6 +14,7 @@ import { PlaceSelect, placesQuery } from "../features/files/PlaceSelect";
 import { MachineNotice, MachineTag } from "../features/machines/MachineParts";
 import { useMachines, useMachineView } from "../features/machines/machines";
 import { remember } from "../features/machines/seen";
+import { MachineCopies, useMachineCopy } from "../features/desk/MachineCopy";
 
 import { ARCHIVE_EXT, FilePreview, TEXT_EXT, isPreviewable, type Entry } from "../features/files/fileView";
 import { usePc } from "../features/lux/pc";
@@ -232,7 +233,8 @@ export default function FilesPage() {
     );
   }
 
-  // 行のメニュー（狭い幅の一覧と PC の机が共に使う）。機械の間の写し（features/desk/）は、ここに 1 行足す
+  const copy = useMachineCopy();
+  // 行のメニュー（狭い幅の一覧と PC の机が共に使う）
   const entryItems = (e: Entry) => [
                     ...(!e.is_dir
                       ? [{ label: "Download", onSelect: () => window.open(url(`/files/download?path=${encodeURIComponent(e.path)}`), "_blank") }]
@@ -254,6 +256,7 @@ export default function FilesPage() {
                           { label: "Move", onSelect: () => setDialog({ kind: "move", entry: e }) },
                         ]
                       : []),
+                    ...copy.items(e),
                     { label: "Info", onSelect: () => setDetail(e) },
                     ...(can("files.delete")
                       ? [{ label: "Move to Trash", onSelect: async () => {
@@ -302,8 +305,10 @@ export default function FilesPage() {
   const arrivals = (<>
       {here && <InboxBar onOpen={() => setInbox("1")} />}
       {can("files.edit") && ready && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
+      <MachineCopies onDone={() => qc.invalidateQueries({ queryKey: ["files"] })} />
   </>);
   const dialogs = (<>
+      {copy.sheet}
       {inbox && here && (
         <Suspense fallback={null}>
           <InboxSheet settings={inbox === "settings"} onTab={(settings) => setInbox(settings ? "settings" : "1")} onClose={() => setInbox(null)}

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CastBand } from "../features/projectlab/cast/CastBand";
+import { MachineCopies, useMachineCopy } from "../features/desk/MachineCopy";
 import { useCastSummary } from "../features/projectlab/cast/castSummary";
 import { useAuth } from "../stores";
 import { useMachine } from "../api/machine";
@@ -168,6 +169,7 @@ export default function ProjectLabPage() {
   });
   const detail = detailQuery.data;
   // 「声と立ち絵」の帯（見出しの下）。人物が 0 人・権限なし・作業場の表示のときは出さない
+  const copy = useMachineCopy();
   const castSummary = useCastSummary(ready && labView === "projects" && can("project_lab.view") ? (detail?.id ?? "") : "");
   // チームの作業場所なら見出しに「AI チーム」の札（押すと情報の枠の「AI チームの成果」）
   const teamQuery = useQuery({
@@ -354,6 +356,7 @@ export default function ProjectLabPage() {
                   onRename={(name) => renameProject.mutateAsync({ id: detail.id, name }).then(() => undefined, () => undefined)}
                   onDelete={() => setDeleting({ id: detail.id, name: detail.name })}
                   castStart={castSummary.data?.people === 0 ? () => { setSheet(null); navigate(place.link(`/project-lab/${encodeURIComponent(detail.id)}/cast`)); } : undefined}
+                  copy={copy.label ? { label: copy.label, start: () => copy.open({ path: detail.path, name: detail.name }) } : undefined}
                 />
               )}
             </Popover>
@@ -484,6 +487,7 @@ export default function ProjectLabPage() {
         />
       )}
 
+      {copy.sheet}
       {deleting && (
         <ConfirmDialog
           title="プロジェクトを削除"
@@ -1147,7 +1151,7 @@ function FilesSheet({
 
 function InfoPanel({
   detail, busy, onRunProfile, machine, onMachine, allowExternal, onToggleExternal, canExport, canPublish,
-  canDelete, onDelete, canRename, onRename, castStart,
+  canDelete, onDelete, canRename, onRename, castStart, copy,
 }: {
   detail: ProjectLabDetail;
   busy: boolean;
@@ -1165,6 +1169,8 @@ function InfoPanel({
   onRename: (name: string) => Promise<void>;
   /** 人物がまだいないプロジェクトで「声と立ち絵」を始める入口（人物がいれば見出しの下の帯から入る） */
   castStart?: () => void;
+  /** ほかの機械へ写す入口（使える機械があるときだけ） */
+  copy?: { label: string; start: () => void };
 }) {
   const profiles = detail.manifest?.profiles ?? [];
   return (
@@ -1175,6 +1181,8 @@ function InfoPanel({
       <MachineTag className="mt-1" />
       {detail.description && <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{detail.description}</p>}
       {castStart && <button type="button" onClick={castStart} className="mt-2 min-h-11 w-full rounded-xl border border-zinc-300 px-3 text-sm font-medium dark:border-zinc-700">声と立ち絵を始める</button>}
+      {copy && <button type="button" onClick={copy.start} className="mt-2 min-h-11 w-full rounded-xl border border-zinc-300 px-3 text-sm font-medium dark:border-zinc-700">{copy.label}</button>}
+      {copy && <MachineCopies only={detail.path.slice(detail.path.lastIndexOf("/") + 1)} />}
       <dl className="mt-3 grid grid-cols-2 gap-2">
         <Fact label="技術" value={detail.technologies.join(" · ") || "未検出"} />
         <Fact label="Git" value={detail.git ? `${detail.git.branch}${detail.git.dirty ? "（変更あり）" : detail.git.dirty === false ? "（clean）" : ""}` : "未使用"} />

@@ -2,9 +2,9 @@
  *
  * フォルダ選択では、いま開いているフォルダの中に新しいフォルダを作れる（作ったらその中へ入る）。
  * 作成は files API（パスの検証・監査つき、権限 files.edit）。 */
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { useMachine } from "../api/machine";
+import { useMachine, type Machine } from "../api/machine";
 import { IconChevronLeft, IconFile, IconFolder, IconX } from "./icons";
 
 interface Entry {
@@ -32,6 +32,10 @@ export function FilePicker({
   title,
   initialPath,
   source = FILES_SOURCE,
+  machine,
+  confirmLabel = "このフォルダを選択",
+  top,
+  blocked,
   onSelect,
   onClose,
 }: {
@@ -39,10 +43,18 @@ export function FilePicker({
   title?: string;
   initialPath?: string;
   source?: FilePickerSource;
+  /** どの機械のフォルダか。省くと、今の画面の機械。 */
+  machine?: Machine;
+  confirmLabel?: string;
+  /** 一覧の上に出す物（機械の選択など）。 */
+  top?: ReactNode;
+  /** 一覧の代わりに出す物（いま開けない理由）。ある間は、取得先へ聞かない。 */
+  blocked?: ReactNode;
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
-  const { api } = useMachine();
+  const current = useMachine();
+  const { api } = machine ?? current;
   const [roots, setRoots] = useState<string[]>([]);
   const [path, setPath] = useState<string | null>(null); // null = ルート一覧
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -77,6 +89,7 @@ export function FilePicker({
   };
 
   useEffect(() => {
+    if (blocked) return;
     api<string[]>(source.rootsUrl)
       .then((r) => {
         setRoots(r);
@@ -140,15 +153,18 @@ export function FilePicker({
           </button>
           <div className="min-w-0 flex-1">
             <p className="text-sm font-semibold">{title ?? (mode === "dir" ? "フォルダを選択" : "ファイルを選択")}</p>
-            <p className="truncate font-mono text-[11px] text-zinc-400">{path ?? "ルートを選択"}</p>
+            <p className="truncate font-mono text-[11px] text-zinc-400">{path ?? (blocked ? "" : "ルートを選択")}</p>
           </div>
           <button onClick={onClose} aria-label="閉じる" className="rounded-lg p-1.5 text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800">
             <IconX />
           </button>
         </div>
 
+        {top && <div className="shrink-0 border-b border-zinc-200 p-3 dark:border-zinc-800">{top}</div>}
+
         {/* 一覧 */}
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {blocked || <>
           {error && <p className="px-4 py-3 text-xs text-red-500">{error}</p>}
           {loading ? (
             <p className="px-4 py-3 text-xs text-zinc-400">読み込み中...</p>
@@ -192,6 +208,7 @@ export function FilePicker({
               {entries.length === 0 && <p className="px-4 py-3 text-xs text-zinc-400">（空のフォルダ）</p>}
             </ul>
           )}
+          </>}
         </div>
 
         {/* フッター（フォルダ選択モード） */}
@@ -236,7 +253,7 @@ export function FilePicker({
               onClick={() => onSelect(path)}
               className="w-full rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700"
             >
-              このフォルダを選択
+              {confirmLabel}
             </button>
           </div>
         )}

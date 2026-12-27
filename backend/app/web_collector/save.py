@@ -15,7 +15,7 @@ import re
 import shutil
 import time
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, unquote_to_bytes, urlsplit
@@ -155,13 +155,20 @@ def file_name(headers: httpx.Headers, url: str, head: bytes, kinds: frozenset[st
     return name[: -len(suffix)].encode()[:180].decode(errors="ignore") + suffix       # 1 つの名前は 255 バイトまで（日本語は 1 字 3 バイト）
 
 
+def names(name: str, *, folder: bool = False) -> Iterator[str]:
+    """同じ名前があるときに、順に試す名前。「名前.pdf」「名前 (2).pdf」…。フォルダの名前は、点の後ろも名前のうち。"""
+    stem, suffix = (name, "") if folder else (Path(name).stem, Path(name).suffix)
+    if stem.lower().endswith(".tar") and suffix:
+        stem, suffix = stem[:-4], stem[-4:] + suffix
+    yield name
+    for number in range(2, 1000):
+        yield f"{stem} ({number}){suffix}"
+
+
 def _place(part: Path, folder: Path, name: str, approve: Callable[[Path], None] | None) -> Path:
     """.part を、使われていない名前へ動かす。同じ名前があれば（どこを指しているリンクでも）「名前 (2).pdf」のように番号を付ける。"""
-    stem, suffix = Path(name).stem, Path(name).suffix
-    if stem.lower().endswith(".tar"):
-        stem, suffix = stem[:-4], stem[-4:] + suffix
-    for number in range(1, 1000):
-        target = folder / (name if number == 1 else f"{stem} ({number}){suffix}")
+    for tried in names(name):
+        target = folder / tried
         if os.path.lexists(target):
             continue
         if approve is not None:
@@ -179,14 +186,17 @@ def _place(part: Path, folder: Path, name: str, approve: Callable[[Path], None] 
     raise SaveError("同じ名前のファイルが多すぎます。別のフォルダを選んでください")
 
 
-async def _disk(call: Callable, *args, undo: Callable | None = None):
-    """ディスクの操作を別スレッドで行う。取り消されても終わるまで待ち、済んだことは undo で戻してから伝える（途中で離れると、片付けた後に物ができる）。"""
+async def _disk(call: Callable, *args, undo: Callable | None = None, stop: Callable[[], None] | None = None):
+    """ディスクの操作を別スレッドで行う。取り消されても終わるまで待ち、済んだことは undo で戻してから伝える（途中で離れると、片付けた後に物ができる）。
+    長くかかる操作は、早く終わらせる合図を stop に渡す。"""
     work, stopped = asyncio.ensure_future(asyncio.to_thread(call, *args)), None
     while not work.done():
         try:
             await asyncio.wait([work])
         except asyncio.CancelledError as exc:
             stopped = exc
+            if stop is not None:
+                stop()
     if stopped is None:
         return work.result()
     if not work.cancelled() and work.exception() is None and undo is not None:

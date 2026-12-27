@@ -25,6 +25,10 @@
 | `ANY /lend/desk/api`＋見出し `X-Control-Deck-Desk-Path: {道}`（URL 符号化） | 相手自身の `/api/v1/{道}` を、同じプロセスの中で呼ぶ。query は URL のまま。答えは流したまま返す（溜めない）。Range・ETag・206 も通す |
 | `POST /lend/desk/sockets` `{path, query, protocols}` | 相手自身の WebSocket を開く。答えは終わらない NDJSON。1 行目 `{"socket": id, "protocol"?}`、続きは `{"t": 文字}`・`{"b": base64}`・`{"close": code, "reason": …}`。20 秒ごとに `{}`（生きている印） |
 | `POST /lend/desk/sockets/{id}` `{"frames": [{"t"}\|{"b"}\|{"close"}]}` | 手元から相手へ。順に渡す |
+| `GET /lend/desk/tree?path=&block=&tag=` | ファイルかフォルダを 1 本の tar の流れで返す（下「機械の間の写し」） |
+| `POST /lend/desk/tree` `{upload_id, path}` | 預かった tar を `path` のフォルダの中へ広げる。`{state, completed, total, error, result}`。10 秒で終わらなければ `running` を返すので、同じ頼みで聞き直す |
+| `DELETE /lend/desk/tree?name=` | 送るのをやめた。その写しの預かり（名前は `aonexis-copy-<印>.tar`）と、広げかけを捨てる。片づけなので、許可が切れた後・版が違うときも受ける |
+| `GET /lend/desk/look?path=&text=&offset=&limit=` | 道具 `machine_files` 用。フォルダの一覧・ファイルの文字・（`text` があれば）名前と中身の検索 |
 - 道を URL に入れないのは、代理が `/v1/lend/` の下を、英数字の 5 区切りまでしか通さないため（日本語・空白・`%` の入る道や、深い道が 404 になる）。
 - どの頼みにも、手元の版を見出し `X-Control-Deck-Version` で付ける。違えば 409 `desk_version`。
 - 中の API が答えた物には、見出し `X-Control-Deck-Desk: 1` が付く（404 や 500 でも）。無い答えは、この口か手前の代理の断り。
@@ -60,11 +64,17 @@
 
 ## 機械の間の写し
 - Files の「ほかの機械へ写す」「この機械へ写す」、Project Lab の「写す」。ファイルもフォルダも。元は残す。同じ名前があれば上書きせず、名前を変える。
-- フォルダは tar の流れにする。リンク・特別なファイル・外を指す道は入れない。受け取る側は、下の名前で広げ、全部そろってから本当の名前にする。
-- 相手 → 手元は `GET /lend/desk/tree?path=`、手元 → 相手は、今ある預かり（`POST /lend/uploads` と `PUT`。切れたら続きから）で送り、`POST /lend/desk/tree {upload_id, path, folder}`。
-- 進み具合と取り消しは Job。置き場の決まりと空き容量は、書く側が確かめる。
-- 会話の添付で、相手のファイルを選べる。選んだ物は手元へ写してから添える。
-- エージェントの道具 `machine_files`（一覧・読む・探す・手元へ写す）。手元の会話・ワークフロー・コードの作業から、相手のデータを読む。読むだけで、書く道具は作らない。
+- ファイルもフォルダも tar の流れにする。はじめに案内（名前・フォルダか・数・大きさ・飛ばした物）、続けて中身。同じ中身なら、何度読んでも同じ並びになる。
+- 入れない物: リンク・特別なファイル・見せない場所・守る資料（ナレッジの置き場）。写す先で作れない名前・大文字小文字や濁点の違いで重なる名前も飛ばす。飛ばした物は Job に残す。
+- 受け取る側は、下の名前（`.aonexis-copy-…`）で広げ、全部そろってから本当の名前にする。
+- 相手 → 手元は `GET /lend/desk/tree?path=`。4 MiB ごとに SHA-256（32 バイト）を後ろに付ける。`ETag` は `"<印>-<大きさ>"`。切れたら `block=<何番目>&tag=<印>` で続きから。その間に元が変わっていたら 409 `tree_changed`。
+- 手元 → 相手は、今ある預かり（`POST /lend/uploads` と `PUT`。切れたら続きから）で送り、`POST /lend/desk/tree {upload_id, path}`。送れるのは、手元の機械（ノードの「手元」）と確かめられた相手だけ。
+- 上限: 10 万個まで。大きさは、手元 → 相手が 8 GB（`desk` の許可がある相手だけ、預かり 1 つの上限を 1 GiB から広げる）、相手 → 手元が Files の上限（`files.max_upload_size_gb`。既定 100 GB）。
+- 始める前の断り: 上の code のほかに、`same_side` 422（両方が同じ側）・`path_not_found` 404・`path_refused` 403／409・`lender_not_hand` 403。
+- 流している間は、相手を自動で眠らせない。許可を取り消すと、その場で切れ、相手は預かった物を捨てる。
+- 進み具合と取り消しは Job。再起動しても続きから。やめた・失敗したときは、両方の機械の途中の物を消す。置き場の決まりと空き容量は、書く側が確かめる。
+- 会話の添付で、相手のファイルを選べる（`POST /api/v1/chat/conversations/{id}/attachments/from-machine {machine, path}`）。手元へ写してから、ふつうの添付と同じに扱う。
+- エージェントの道具 `machine_files`（一覧・読む・探す・手元のプロジェクトへ写す）。`work_run` と同じ道（コードの作業の MCP）に出す。使える機械が無いとき・管理者でない人・Nexarch の担い手には出さない。相手へ書く道具は作らない。
 
 ## 分担
 | 組 | 受け持ち |

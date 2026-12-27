@@ -31,7 +31,7 @@
 | `GET /lend/borrowers/me` | `{state: "pending"\|"approved", code, addons: [id], lender: {name, version}}`。取り消された・知らない値は 403 `lend_not_approved` |
 | `GET /lend/addons` | `{revision, addons: [{id, name, version, state, manifest, health, schema_paths}]}`。貸している物だけ。`manifest` は AddonManifestV2 のまま、`health` は AddonHealthReport のまま（無ければ null） |
 | `GET /lend/addons/{addon}/schema?path=` | manifest の `agent_tools[].schema_path`・`workflow_executors[].input_schema_path/output_schema_path` にある path だけ。中身は JSON Schema |
-| `POST /lend/uploads` `{name, size, sha256}` | 渡す資料。201 `{upload_id, received}`。同じ借り手の同じ中身がもうあれば `received == size` を返す（送り直さない）。途中まで届いていれば、その長さを返すので続きから送る |
+| `POST /lend/uploads` `{name, size, sha256}` | 渡す資料。201 `{upload_id, received}`。1 つ 1 GiB まで（ファイルを使わせる許可 `desk` がある相手だけ 8 GiB。`one-desk.md`）。同じ借り手の同じ中身がもうあれば `received == size` を返す（送り直さない）。途中まで届いていれば、その長さを返すので続きから送る |
 | `PUT /lend/uploads/{upload}?offset=N` | 本文は 4 MiB まで。`{received}`。offset が今の長さと違えば 409 `upload_offset`（`detail` の中に `received`）。最後まで届いたら SHA-256 を確かめ、違えば 422 `upload_checksum` で捨てる |
 | `POST /lend/runs` | 始める。下の節 |
 | `GET /lend/runs/{run}?after=R&wait=S` | 様子。`revision > R` になるか S 秒（25 まで）たつまで待って返す。終わった貸し出しは、`after` に関わらずすぐ返す |
