@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 36 件、画面: 31 本、API: 1093 本、ファイル: 1247 件、資料: 130 件、オプション機能: 32 件、ルートマップのルート: 219 本
+- 機能: 36 件、画面: 31 本、API: 1093 本、ファイル: 1248 件、資料: 130 件、オプション機能: 32 件、ルートマップのルート: 219 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 28・backend の試験 15・E2E 36 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -50,7 +50,7 @@
 | Logs（`logs`） | `/logs` | 4 | 5 | 1 | 3 | 0 | 0 |
 | Files（`files`） | `/files` | 27 | 11 | 7 | 4 | 0 | 3 |
 | Remote（`remote`） | `/remote` | 11 | 22 | 5 | 2 | 0 | 1 |
-| System（`system`） | `/system` | 5 | 11 | 17 | 0 | 0 | 1 |
+| System（`system`） | `/system` | 5 | 11 | 18 | 1 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 121 | 0 | 10 | 25 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 39 | 0 | 1 | 12 |
@@ -66,7 +66,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 24 | 4 | 0 | 6 | 2 |
+| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 25 | 4 | 0 | 6 | 2 |
 | 外への取得（Web 収集）（`web-egress`） | - | 16 | 23 | 17 | 0 | 3 | 13 |
 
 ## 機能ごと
@@ -335,7 +335,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/system`（`frontend/src/pages/System.tsx`）
 - API（5 本）: `/system/disk`（1）、`/system/metrics`（1）、`/system/network`（1）、`/system/overview`（1）、`/system/processes`（1）
 - ファイル（11 件）: `backend/app/monitoring/`（5）、`frontend/src/features/settings/`（1）、`frontend/src/features/system/`（3）、`frontend/src/hooks/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 17 件）: `test_cpu_fan.py`、`test_disk_monitoring.py`、`test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_log.py`、`test_fan_pid.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_gpu_monitoring.py`、`test_gpu_tuning.py`、`test_memory_net_usage.py`、`test_metrics_history.py`、`test_metrics_stream.py`、`test_node_status.py`、`test_platforms.py`、`test_resource_devices.py`
+- 試験（backend 18 件）: `test_cpu_fan.py`、`test_disk_monitoring.py`、`test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_log.py`、`test_fan_pid.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_gpu_monitoring.py`、`test_gpu_tuning.py`、`test_macos_sensors.py`、`test_memory_net_usage.py`、`test_metrics_history.py`、`test_metrics_stream.py`、`test_node_status.py`、`test_platforms.py`、`test_resource_devices.py`
+- E2E（1 件）: `system-sensors.spec.ts`
 - ルートマップ（1 本）: `ui-api-monitor`
 
 ### ファン・GPU 調整・電源（`hardware-tuning`）
@@ -453,7 +454,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 基盤。アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI
 
 - API（2 本）: `/health`（1）、`/meta`（1）
-- ファイル（24 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/platforms/`（10）、`backend/app/schemas/`（4）
+- ファイル（25 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/platforms/`（11）、`backend/app/schemas/`（4）
 - 試験（backend 4 件）: `test_addon_relay_tasks.py`、`test_macos_documents.py`、`test_platform_owners.py`、`test_platform_tools.py`
 - 資料: `docs/HANDOFF-ai-commander.md`、`docs/PLAN-integrated-knowledge.md`、`docs/architecture.md`、`docs/implementation-plan.md`、`docs/research-model-catalog-20261128.md`、`docs/research-models-settings-ux-20261129.md`
 - ルートマップ（2 本）: `ui-browser`、`ui-api-core`

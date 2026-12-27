@@ -54,7 +54,8 @@ export function SystemBoard({ host, m, disks, nets, procs, self, mac }: {
           <Dial title="CPU" sub={m ? `${m.cpu.cores} コア` : ""}>
             <Gauge value={m?.cpu.percent} label="CPU" />
             <dl className="sy-facts">
-              {!mac && <Fact k="温度" v={deg(m?.cpu.temperature_c)} />}
+              {!(mac && m?.cpu.temperature_c == null) && <Fact k="温度" v={deg(m?.cpu.temperature_c)} />}
+              {mac && m?.cpu.fan_rpm != null && <Fact k="ファン" v={`${m.cpu.fan_rpm.toLocaleString()} 回転/分`} />}
               {!(mac && !m?.cpu.freq_mhz) && <Fact k="クロック" v={m?.cpu.freq_mhz ? `${(m.cpu.freq_mhz / 1000).toFixed(2)} GHz` : "—"} />}
               <Fact k="ロード" v={m ? m.cpu.load.map((l) => l.toFixed(1)).join(" / ") : "—"} />
             </dl>
@@ -65,11 +66,11 @@ export function SystemBoard({ host, m, disks, nets, procs, self, mac }: {
             <Gauge value={m?.gpu?.utilization_percent} label="GPU" inner={vram} />
             <dl className="sy-facts">
               <Fact k="VRAM" v={m?.gpu?.vram_used_bytes != null && m.gpu.vram_total_bytes ? `${(m.gpu.vram_used_bytes / GB).toFixed(1)} / ${(m.gpu.vram_total_bytes / GB).toFixed(0)} GB` : "—"} tone="ram" />
-              {!mac && <Fact k="温度" v={`${deg(m?.gpu?.temperature_c)}${m?.gpu?.hotspot_c != null ? `（最高 ${m.gpu.hotspot_c.toFixed(0)}°）` : ""}`} />}
+              {!(mac && m?.gpu?.temperature_c == null) && <Fact k="温度" v={`${deg(m?.gpu?.temperature_c)}${m?.gpu?.hotspot_c != null ? `（最高 ${m.gpu.hotspot_c.toFixed(0)}°）` : ""}`} />}
               {!mac && <Fact k="電力" v={m?.gpu?.power_watts != null ? `${m.gpu.power_watts.toFixed(0)} W${m.gpu.power_cap_watts ? ` / ${m.gpu.power_cap_watts.toFixed(0)} W` : ""}` : "—"} />}
             </dl>
             <Trace values={series.gpu} label="GPU 使用率の推移" />
-            {mac && <p className="sy-note">温度と消費電力は、この Mac では読めません（管理者の権限が要るため）。</p>}
+            {mac && m?.gpu?.temperature_c != null && <p className="sy-note">温度は、CPU と GPU それぞれの一番熱い所の値です。</p>}
           </Dial>
           <Dial title="メモリ" sub={mem ? `${(mem.total / GB).toFixed(0)} GB` : ""}>
             <Gauge value={mem?.percent} label="RAM" tone="ram" />

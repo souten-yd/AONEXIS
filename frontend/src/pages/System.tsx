@@ -29,7 +29,7 @@ export default function SystemPage() {
   });
 
   const host = overview?.host;
-  const mac = useIsMac();   // 温度・電力・クロックは、管理者の権限が無いと読めない
+  const mac = useIsMac();   // 読めない項目（電力・クロックなど）は、N/A を並べずに出さない
   const m = latest;
   // PC は計器の盤（features/system/SystemBoard.tsx）。それより狭い幅は、前と同じ縦の並び
   const board = useMediaQuery("(min-width: 1100px)");
@@ -75,10 +75,11 @@ export default function SystemPage() {
               k="クロック"
               v={m.cpu.freq_mhz ? `${(m.cpu.freq_mhz / 1000).toFixed(2)} GHz` : "N/A"}
             />}
-            {!mac && <Row
+            {!(mac && m.cpu.temperature_c == null) && <Row
               k="温度"
               v={m.cpu.temperature_c != null ? `${m.cpu.temperature_c.toFixed(0)}°C` : "N/A"}
             />}
+            {mac && m.cpu.fan_rpm != null && <Row k="ファン" v={`${m.cpu.fan_rpm.toLocaleString()} 回転/分`} />}
           </dl>
           <div className="mt-3 flex flex-wrap gap-1">
             {m.cpu.per_cpu.map((p, i) => (
@@ -113,11 +114,11 @@ export default function SystemPage() {
                   : "N/A"
               }
             />
-            {!mac && <>
-            <Row
+            {!(mac && m.gpu.temperature_c == null) && <Row
               k="温度"
               v={m.gpu.temperature_c != null ? `${m.gpu.temperature_c.toFixed(0)}°C` : "N/A"}
-            />
+            />}
+            {!mac && <>
             <Row
               k="Hotspot"
               v={m.gpu.hotspot_c != null ? `${m.gpu.hotspot_c.toFixed(0)}°C` : "N/A"}
@@ -132,7 +133,7 @@ export default function SystemPage() {
             />
             </>}
           </dl>
-          {mac && <p className="mt-3 text-xs text-zinc-400">温度と消費電力は、この Mac では読めません（管理者の権限が要るため）。</p>}
+          {mac && m.gpu.temperature_c != null && <p className="mt-3 text-xs text-zinc-400">温度は、CPU と GPU それぞれの一番熱い所の値です。</p>}
         </Section>
       )}
 

@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 555 ファイル、6687 テスト（目的の未記入 7 ファイル）
-- E2E: 249 spec、693 テスト
+- backend: 556 ファイル、6694 テスト（目的の未記入 7 ファイル）
+- E2E: 250 spec、694 テスト
 
 ## backend（backend/tests）
 
@@ -4464,6 +4464,18 @@
 - `test_preparing_refuses_a_place_that_is_not_installed`
 - `test_the_launcher_hands_over_the_service_name_and_the_place`
 - `test_the_backup_reads_the_installed_place_and_can_be_restored` — venv と設定がソースの外にある導入でも作れ、復元の検査に通ること（macOS の tar は ._ の付いた余分なファイルを入れ、検査で断られていた）。
+
+### backend/tests/test_macos_sensors.py
+
+目的: Mac の温度とファンの読み取り（platforms/macos_smc.py）と、Linux の読み方を変えないこと（monitoring/collector.py）。 目的: Mac では本体のセンサーの値を出し、Linux では今までどおり hwmon の値を出すこと。読めない機械で監視を止めないこと。 評価: センサーの部品の代わりの口を渡し、出る値・送った命令・読めない時の動きを見る。Mac では本物も 1 回読む。 対象: app/platforms/macos_smc.py、app/platforms/macos.py、app/monitoring/collector.py。 根拠: 2026-12-27 利用者「MACの温度取得と、MACのファン速度とか見れないか？」「Linux側の取得を壊さないようにMACだとMAC用の適切な値に修正して」。
+
+- `test_the_hottest_core_the_gpu_and_the_fan_are_read` — CPU は Tp・Te、GPU は Tg の一番熱い所。ほかの場所（TPD0）や、数でない値（Tp09）は混ぜない。書き込みの命令は送らない。
+- `test_a_sleeping_core_is_not_shown_as_a_temperature` — 眠っているコアは 0・負の値・決まった大きな値を返すことがある。全部がそうなら、値なし（0 度と出さない）。
+- `test_every_kind_of_mac_fan_is_shown_as_it_is` — ファンの無い Mac は値なし、止まっているファンは 0、2 つあれば速い方。
+- `test_a_silent_controller_gives_no_values_and_is_opened_again` — 答えない間は値なしで、例外を出さない。次に読む時に開き直して、また出る。開けない機械でも同じ。
+- `test_linux_still_reads_its_own_sensors` — OS が値を直に渡さなければ（Linux）、温度は k10temp などの最初の値、ファンは read_cpu_fan の値をそのまま出す。片方が読めなくても、もう片方は出す。
+- `test_a_mac_never_looks_for_the_sensors_of_linux` — Mac では自分の値だけを使う。読めない時も hwmon を探さず、値なしで監視を続ける。
+- `test_the_real_mac_answers` — この Mac の本物の部品を読む。仮想の Mac にはセンサーが無いので、値なしも認める。
 
 ### backend/tests/test_macos_service.py
 
@@ -11166,6 +11178,12 @@
 - subagent steps nested under the Task row open and close (${width}px)
 - each subagent role gets its kind chip and state word (${width}px)
 
+### frontend/e2e/system-sensors.spec.ts
+
+目的: 目的: 温度とファンの回転数が、その機械の値で Home と System に出ること。読めない項目を「N/A」や嘘の理由で並べないこと。 - Mac: CPU・GPU の温度とファンが出る。前の「この Mac では読めません（管理者の権限が要るため）」は出ない。 - Linux: System の温度は今までどおり出る。Mac 用のファンの行と「一番熱い所」の説明は出ない。 対象: file:frontend/src/features/system/SystemBoard.tsx, file:frontend/src/pages/System.tsx, file:frontend/src/features/home/SystemCard.tsx 根拠: 2026-12-27 利用者「MACの温度取得と、MACのファン速度とか見れないか？」「Linux側の取得を壊さないようにMACだとMAC用の適切な値に修正して」。 値は検証用インスタンスの実物（ファンの無い Mac では、ファンの行が無いことを確かめる）。
+
+- 温度とファン: Home と System に、その機械の値が出る（${label}）
+
 ### frontend/e2e/terminal-attachment.spec.ts
 
 目的: 目的: ターミナルの画像ボタンが、→ と ^C の間に並び、保存先のパスを挿入する。 評価: 画像ボタンが指定の位置にあり、隠し input は画像だけを受け、選ぶと保存されたパスが挿入される（自分 で作ったセッションで試し、最後に片付ける）。 対象: feature:terminal, route:ui-terminal-ws
@@ -11412,8 +11430,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 804・試験 7380・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 223 件
+- 試験ファイル 806・試験 7388・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 226 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -11495,6 +11513,9 @@
   - `backend/tests/test_macos_documents.py`: `tesseract の代わり。評価: どちらの順でも同じ日本語が出る（文字だけ・位置つきの両方）。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `tool_dirs・extend_path。評価: 同梱の道具は最後、Linux の PATH と環境変数は変わらない。`（ファイルが無い）
   - `backend/tests/test_macos_self_update.py`: `macos._isolated。評価: 許しの有無だけが違う 2 つの隔離の中で実際に動かし、答えが分かれる。`（ファイルが無い）
+  - `backend/tests/test_macos_sensors.py`: `app/platforms/macos_smc.py`（ファイルが無い）
+  - `backend/tests/test_macos_sensors.py`: `app/platforms/macos.py`（ファイルが無い）
+  - `backend/tests/test_macos_sensors.py`: `app/monitoring/collector.py。`（ファイルが無い）
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
@@ -11675,7 +11696,7 @@
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `system` | 6 | 13 |
+| `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 16 |
 | `workflows` | 36 | 87 |

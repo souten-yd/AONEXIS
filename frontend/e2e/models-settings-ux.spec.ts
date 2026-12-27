@@ -1,5 +1,5 @@
 import { expect, test, type Page } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 import { presetExpert } from "./support/expert";
 import { mockModelsWorld } from "./support/modelsMock";
 
@@ -44,11 +44,16 @@ test("Settings: カテゴリは 3 つのまとまりで並び、まとめる前�
   await page.goto("/settings/hardware");
   await expect(page.getByRole("heading", { level: 2, name: "静かさと電力" })).toBeVisible();
   const faces = page.getByRole("navigation", { name: "静かさと電力" });
-  await expect(faces.getByRole("link", { name: "ファンと温度" })).toHaveAttribute("aria-current", "page");
-  await expect(page.getByTestId("cpu-fan-settings")).toBeVisible();          // 「表示」から移した
-  await faces.getByRole("link", { name: "性能と電力" }).click();
-  await expect(page).toHaveURL(/\/settings\/gpu$/);
-  await expect(faces.getByRole("link", { name: "性能と電力" })).toHaveAttribute("aria-current", "page");
+  if (await serverIsMac(page)) {          // ファンと GPU は macOS が自動で調整するので、面は無く、その事を 1 行で言う
+    await expect(page.getByText("Mac のファンと GPU は macOS が自動で調整します。")).toBeVisible();
+    await expect(faces).toHaveCount(0);
+  } else {
+    await expect(faces.getByRole("link", { name: "ファンと温度" })).toHaveAttribute("aria-current", "page");
+    await expect(page.getByTestId("cpu-fan-settings")).toBeVisible();          // 「表示」から移した
+    await faces.getByRole("link", { name: "性能と電力" }).click();
+    await expect(page).toHaveURL(/\/settings\/gpu$/);
+    await expect(faces.getByRole("link", { name: "性能と電力" })).toHaveAttribute("aria-current", "page");
+  }
 
   // 移した設定は、元の場所から辿れる
   await page.goto("/settings/appearance");
