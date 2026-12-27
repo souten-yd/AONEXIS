@@ -12,7 +12,7 @@ import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { api as hereApi, wsUrl } from "../../api/client";
-import { machineOf, useMachine } from "../../api/machine";
+import { AWAY_MAX_BYTES, machineOf, useMachine } from "../../api/machine";
 import { clientOf, shellClient } from "../../api/queryClient";
 import { useMeta } from "../../api/hooks";
 import { useAuth, useToasts } from "../../stores";
@@ -75,8 +75,6 @@ const ARCHIVE_ONLY_PROMPT = "添付した圧縮ファイルの中身を確認し
 /** 圧縮ファイルの名前（サーバーの archive_import.SUFFIXES と同じ） */
 const ARCHIVE_RE = /\.(zip|7z|rar|tar|tgz|tbz2|txz|tar\.gz|tar\.bz2|tar\.xz)$/i;
 const ARCHIVE_MAX_BYTES = 200 * 1024 * 1024;
-/** ほかの機械へ 1 回に送れる大きさ（docs/one-desk.md の本文の上限） */
-const AWAY_MAX_BYTES = 8 * 1024 * 1024 - 64 * 1024;
 /** 作業場所の選択で、ほかの機械のプロジェクトを表す値（機械の id と名前。名前が空なら新規作成） */
 const AWAY_PREFIX = "at:";
 
@@ -649,12 +647,16 @@ export default function AssistantChat() {
         };
         ws.onclose = (event) => {
           flush();
-          machine.closed(event.code);
+          const refused = machine.closed(event);
           if (receivedDone || settled || leftRef.current) {
             if (!settled) { settled = true; resolve(); }
             return;
           }
-          if (attempts < 5) {
+          if (refused) {
+            settled = true;
+            patchMsg((m) => ({ ...m, content: `${m.content}\n⚠️ ${refused}`, streaming: false, connectionState: undefined }));
+            resolve();
+          } else if (attempts < 5) {
             attempts += 1;
             patchMsg((m) => ({ ...m, connectionState: "reconnecting", streaming: true }));
             window.setTimeout(connect, Math.min(500 * 2 ** (attempts - 1), 5000));

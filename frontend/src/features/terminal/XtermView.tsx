@@ -7,7 +7,7 @@ import { createPortal } from "react-dom";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
-import { useMachine } from "../../api/machine";
+import { AWAY_MAX_BYTES, useMachine } from "../../api/machine";
 import { MachineTag } from "../machines/MachineParts";
 import { createUuid } from "../../lib/clientId";
 import { discardSocket, looksAlive, looksDead } from "../../lib/liveConnection";
@@ -763,18 +763,18 @@ export default function XtermView({
         replayFinalizeToken += 1;
         resizeBarrier.resetConnection(connectionGeneration);
         if (disposed) return;
-        machine.closed(ev.code);
+        const refused = machine.closed(ev);
         if (ev.code === 4404) {
           // セッション自体が存在しない（終了済み）→ 再接続しない
           setStatus("gone");
           writeQueue.enqueueWrite("\r\n\x1b[90m[セッションが終了しました]\x1b[0m\r\n");
           return;
         }
-        if (ev.code === 4401 || ev.code === 4403) {
+        if (refused || ev.code === 4401 || ev.code === 4403) {
           // 認証・Origin で断られている。何度繋ぎ直しても同じなので止める。
           // 止めないと「再接続」と「接続中」が交互に出続けて、待っても進まない。
           setStatus("gone");
-          writeQueue.enqueueWrite(`\r\n\x1b[90m[${machine.here ? "ログインが切れました。画面を再読み込みしてください" : "この機械を使う許可がありません"}]\x1b[0m\r\n`);
+          writeQueue.enqueueWrite(`\r\n\x1b[90m[${refused || "ログインが切れました。画面を再読み込みしてください"}]\x1b[0m\r\n`);
           return;
         }
         // 切断からhistory_reset到着までにもcursor/rendererがDOMを更新し得る。
@@ -1441,6 +1441,10 @@ export default function XtermView({
    * 改行は送らない。利用者が前後に文章を足してから実行できるようにする。 */
   const attachImage = async (file: File) => {
     if (uploading) return;
+    if (!machine.here && file.size > AWAY_MAX_BYTES) {
+      show("ほかの機械の端末へ送れる画像は 8 MiB までです", "error");
+      return;
+    }
     setUploading(true);
     try {
       const body = new FormData();

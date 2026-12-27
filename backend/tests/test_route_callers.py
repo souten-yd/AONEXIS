@@ -46,6 +46,7 @@ OUTSIDE = {
     "/addon-frame/": "Add-on の画面の中継（中身は Add-on が決める）",
     "/appview/": "管理アプリの画面の中継（中身はアプリが決める）",
     "/project-view/": "Project Lab の画面の中継。URL は開くたびに発行する",
+    "/at/{machine}/": "ほかの機械の画面の API の中継。道は相手の口と同じ（docs/one-desk.md）",
     "/companion/device/": "持ち歩く機器（M5 など）のファームウェアが機器の鍵で呼ぶ",
     "/llm/": "OpenAI 互換のゲートウェイ（外のクライアント・peer・箱の中継）",
     "/hooks/": "外のサービスからの webhook",

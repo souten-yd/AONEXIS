@@ -17,8 +17,9 @@ export interface Machine {
   /** `<img>`・ダウンロード・下見の枠に渡す URL。相手が返した `/api/v1/…` の URL も、そのまま渡せる。 */
   url(path: string): string;
   ws(path: string): string;
-  /** WebSocket が閉じたとき。相手につなげなくなったのなら、機械の様子を読み直す。 */
-  closed(code: number): void;
+  /** WebSocket が閉じたとき。相手につなげなくなったのなら、機械の様子を読み直す。
+   *  つなぎ直しても同じ断りになるなら、その理由の文を返す（空なら、つなぎ直してよい）。 */
+  closed(event: { code: number; reason: string }): string;
   upload(path: string, form: FormData, onProgress: (ratio: number) => void): ReturnType<typeof uploadWithProgress>;
   /** localStorage の鍵。手元は今までと同じ名前。 */
   key(name: string): string;
@@ -53,7 +54,7 @@ const HOME: Machine = {
   api: (path, options) => requestJson(ROOT, path, options),
   url: (path) => (path.startsWith(`${ROOT}/`) ? path : `${ROOT}${path}`),
   ws: (path) => wsUrl(path),
-  closed: () => undefined,
+  closed: () => "",
   upload: (path, form, onProgress) => uploadWithProgress(`${ROOT}${path}`, form, onProgress),
   key: (name) => name,
   link: (to) => to,
@@ -67,8 +68,18 @@ export const machineProblem = (error: unknown): string => {
   return typeof code === "string" && STATE_CODES.has(code) ? code : "";
 };
 
-/** 相手につなげない・許可が消えたときの、WebSocket の閉じる番号。 */
-const LOST = new Set([4503, 4403]);
+/** つなぎ直しても変わらない、WebSocket の断り（番号は 4503 か 4403、理由は reason）。寝ている・届かないは、ここに無い。 */
+const REFUSED: Record<string, string> = {
+  desk_not_allowed: "この機械を使う許可がありません",
+  lend_not_allowed: "この機械を使う許可がありません",
+  desk_version: "この機械とは AONEXIS の版が違います",
+  desk_not_offered: "この操作は、ほかの機械では使えません",
+  desk_protected: "鍵の付いた会話は、ほかの機械からは開けません",
+  machine_missing: "この機械は登録されていません",
+};
+
+/** 相手の機械へ 1 回で送れる大きさ（8 MiB。添付は multipart の見出しの分だけ小さく見る）。 */
+export const AWAY_MAX_BYTES = 8 * 1024 * 1024 - 64 * 1024;
 
 export const MACHINES_KEY = ["at"];
 export const refreshMachines = () => shellClient.invalidateQueries({ queryKey: MACHINES_KEY });
@@ -92,7 +103,11 @@ function remote(id: string): Machine {
     },
     url: (raw) => `${base}${path(raw)}`,
     ws: (raw) => wsUrl(path(raw), base),
-    closed: (code) => { if (LOST.has(code)) void refreshMachines(); },
+    closed: ({ code, reason }) => {
+      if (code !== 4503 && code !== 4403) return "";
+      void refreshMachines();
+      return REFUSED[reason] ?? "";
+    },
     upload: async (raw, form, onProgress) => uploadWithProgress(`${base}${path(raw)}`, form, onProgress),
     key: (name) => `${name}@${id}`,
     link: (to) => {

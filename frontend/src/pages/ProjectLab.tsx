@@ -777,6 +777,7 @@ function ArtifactView({
   externalAllowed: boolean;
   onAllowExternal: () => void;
 }) {
+  const { here } = useMachine();
   const projectLabApi = useProjectLab();
   const url = projectLabApi.artifactUrl(detail.id, artifact.path, { external: externalAllowed });
   const asText = sourceMode || TEXTUAL.includes(artifact.kind);
@@ -788,7 +789,8 @@ function ArtifactView({
   // HTMLはtoken付きURLで配信する。sandboxのiframeは不透明originになるため、そこから出る
   // 相対参照（js/css/画像）にはcookieが乗らず、artifactの通常URLだと401になる。
   const previewToken = useQuery({
-    queryKey: ["project-lab-preview-token", detail.id],
+    // 相手の下見の鍵は手元のメモリにある。手元を起動し直した後は、読み直しのボタンで取り直す
+    queryKey: ["project-lab-preview-token", detail.id, here ? 0 : reloadToken],
     queryFn: () => projectLabApi.previewToken(detail.id),
     enabled: !asText && artifact.kind === "html",
     staleTime: 10 * 60_000,

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7073 テスト（目的の未記入 7 ファイル）
+- backend: 581 ファイル、7104 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、743 テスト
 
 ## backend（backend/tests）
@@ -2358,6 +2358,42 @@
 - `test_letter_citation_marks_are_read_as_numbers_or_told` — 目的: 実レポートに混じった英字の出典の印のうち、[R12] は番号として読んで [12] にする。どの資料も指さない [RD] は本文から消し、消した数を報告と記録に出す（黙って消さない）。
 - `test_search_calls_in_the_record_are_the_calls_that_were_made`
 - `test_exhaustive_search_budget_and_custom_limit`
+
+### backend/tests/test_desk.py
+
+目的: ほかの機械のファイル・プロジェクト・会話を、手元の画面で使う（docs/one-desk.md）。 目的: 許可した機械の画面の API が、手元の /api/v1/at/<機械>/… でそのまま（流れ・途中から・WebSocket も）使え、書いてある道の外・鍵つきの会話・取り消した後には使えないこと。 評価: このアプリを本物の HTTP（127.0.0.1 の uvicorn）で立て、自分自身を「相手」に登録する。手元の口 → 通信（remote.Link）→ 相手の口 → 中の API を、差し替えずに通す。 途中で切れる・取り消す・敵意のある答えは、中のアプリだけを差し替えて作る。2 つの機械と本物の代理での確かめは別に行う（この試験は 1 つのプロセス）。 対象: feature:one-desk, file:backend/app/addons/desk.py, file:backend/app/addons/at.py, file:backend/app/security/deps.py, file:backend/app/addons/remote.py, api:GET /api/v1/at 根拠: 2026-12-28 利用者「推論 PC で開発し、データを読み、プロジェクトを開いて保存する。シームレスにつながっているように」。
+
+- `test_the_table_names_real_entries_and_catches_no_others` — 表の道は全部、本当にある入口と同じ字。{path} の幅で、書いていない入口を巻き込まない。
+- `test_other_entries_are_not_offered` — 設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデル・/at/ 自身は、管理者が頼んでも通らない。相手の側だけで断る。
+- `test_encoded_dots_do_not_reach_another_entry`
+- `test_only_an_allowed_machine_is_answered` — desk は別に許可する。ほかの許可だけ・取り消し後・違う秘密・違う版は断り、一覧がその理由を言う。
+- `test_a_new_permission_starts_without_desk`
+- `test_who_is_acting_cannot_be_claimed_from_outside` — 「だれとして動くか」の印は scope にだけある。見出し・query・Cookie に書いても、形の違う印でも、だれにもならない。
+- `test_only_chosen_headers_go_in` — Cookie・鍵・借り手の秘密・知らない見出しは中へ渡らず、中の Set-Cookie は外へ出ない。
+- `test_locked_conversations_are_neither_listed_nor_opened`
+- `test_jobs_with_private_titles_are_not_shown`
+- `test_a_team_with_protected_material_is_closed`
+- `test_files_are_read_written_and_sent_in_pieces` — 日本語・空白・% の名前でも、読む・途中から読む・書く・分けて上げる・名前を変える・捨てるが、手元の Files と同じに動く。画面の 1 回分（4 MiB）が収まり、8 MiB を超えると断る。
+- `test_a_body_over_the_limit_is_refused_on_both_sides`
+- `test_an_answer_flows_and_stops_with_the_reader` — 溜めずに流す。使っている間は眠らせない理由になり、読むのをやめると中の要求も止まる。
+- `test_revoking_cuts_a_running_answer` — 取り消すと、流れている答えは途中で切れる（終わりまで届いたように見せない）。
+- `test_a_change_under_way_is_finished` — 変更の途中で取り消しても、書きかけを残さない。次からは断る。
+- `test_a_websocket_goes_there_and_back`
+- `test_a_websocket_is_cut_or_refused_with_the_reason`
+- `test_a_talk_that_gets_locked_stops_flowing` — 流している間に会話へ鍵がかかったら、次の 1 つから流さない。
+- `test_a_lost_line_closes_the_inner_socket` — 手元が「閉じる」を言えずに消えても（電源・通信が切れた）、中の WebSocket を残さない。
+- `test_a_revocation_between_the_checks_is_not_missed` — 許可を確かめた後、流れを数え始める前に取り消しても、中の API は呼ばれない。
+- `test_a_disabled_administrator_ends_the_permission` — 許可した管理者が無効になったら、次の頼みを断り、開いている WebSocket も切る。
+- `test_a_socket_belongs_to_its_borrower`
+- `test_anything_that_may_run_is_boxed` — HTML・SVG・XML・分からない種類は、相手が何と言っても、この画面の生まれでは動かない。
+- `test_plain_kinds_are_left_alone`
+- `test_foreign_headers_and_redirects_are_dropped`
+- `test_a_sleeping_machine_is_not_woken` — 寝ている機械へは何も送らず、理由と、起こせることを返す。
+- `test_each_reason_has_its_own_code`
+- `test_a_machine_never_asked_is_not_listed`
+- `test_a_preview_opens_without_a_cookie_only_with_a_given_key` — sandbox の枠は Cookie を送れない。この機械が管理者に渡した鍵だけを、その機械の下見として通す。動かしている Web アプリの下見も同じ道で開く。
+- `test_a_running_apps_socket_opens_with_the_given_key` — 開発サーバーの書き換えの知らせ（HMR）と live.js の口も、鍵だけで相手までつながる。
+- `test_changes_are_written_with_the_borrowers_name` — 変更は、借り手の名前つきで相手の監査に残る。読むだけの物と、上げる途中の 1 回ずつは残さない。
 
 ### backend/tests/test_dev_check.py
 
@@ -12018,7 +12054,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 838・試験 7816・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 839・試験 7847・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12373,7 +12409,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 29 |
+| `addons` | 35 | 30 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
@@ -12395,6 +12431,7 @@
 | `models` | 22 | 142 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
+| `one-desk` | 1 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
