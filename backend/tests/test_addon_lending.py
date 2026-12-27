@@ -13,6 +13,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 import httpx
@@ -329,8 +330,6 @@ def test_pieces_sent_ahead_wait_for_the_one_before(lender, monkeypatch):
     続きは待たせない。
     対象: file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py
     根拠: 2026-12-28 利用者「スループットを高速化すること」。1 つずつ返事を待つと、回線の 7 割しか使えなかった（実機）。"""
-    from concurrent.futures import ThreadPoolExecutor
-
     from app.addons import lending, lending_router
 
     size = lending.CHUNK_LIMIT

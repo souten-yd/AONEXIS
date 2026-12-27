@@ -476,6 +476,42 @@ def selfsigned(tmp_path):
     return str(cert_path), str(key_path), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
 
 
+def test_requests_to_one_machine_share_connections(monkeypatch, selfsigned):
+    """目的: 機械への頼みは、別々の操作でも同じ接続を使い回す（暗号化した通信のつなぎ直しを省く）。検査は弱めない。
+    評価: 3 回の操作で、つなぐのは 1 回。証明書のピンか、許した宛先が変われば、前の接続は使わずにつなぎ直して確かめる。
+    対象: file:backend/app/models_mgmt/nodes.py
+    根拠: 2026-12-28 利用者「ゲートウェイを接続してそこをハブとして経由するように設計し、スループットを高速化すること」。"""
+    import ssl
+
+    from app.config import get_config
+
+    cert, key, fingerprint = selfsigned
+    made = []
+
+    async def answer(reader, writer):
+        made.append(1)
+        while await reader.readuntil(b"\r\n\r\n"):
+            writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    async def go():
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server = await asyncio.start_server(answer, "127.0.0.1", 0, ssl=context)
+        url = f"https://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+        async def ask(pin):
+            async with nodes.http_client({"id": "x", "tls_fingerprint": pin}, url) as client:
+                return (await client.get(url)).text
+        assert [await ask(fingerprint) for _ in range(3)] == ["ok"] * 3 and len(made) == 1
+        with pytest.raises(Exception, match=nodes.PIN_MISMATCH):
+            await ask("00" * 32)
+        monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["192.168.1.0/24"])
+        before = len(made)
+        assert await ask(fingerprint) == "ok" and len(made) == before + 1
+        server.close()
+    asyncio.run(go())
+
+
 def test_tls_pin_match_mismatch_and_unpinned_self_signed(mocks, selfsigned):
     cert, key, fingerprint = selfsigned
     m = mocks(tls_cert=(cert, key))

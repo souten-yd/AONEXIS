@@ -201,6 +201,7 @@ async def upload(link: Link, source: int | Callable[[int, int], bytes], name: st
             if received < end:                                # 途中が抜けた。先に送った分も捨て、貸す側の長さから送り直す
                 await asyncio.gather(*(task for _, task in flying), return_exceptions=True)
                 flying.clear()
+                ahead = 1
             if not flying:
                 sent = received
             stuck = 0 if received > before else stuck + 1
