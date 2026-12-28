@@ -394,6 +394,9 @@ async def csrf_protect(request: Request, call_next):
     if answered := getattr(request.state, "node_chosen", ""):      # 会話の返事に、答えた機械を書くため（node_router.dispatch が入れる）
         response.headers[ANSWERED_BY] = answered
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
+    if response.status_code == 304:
+        # ブラウザは、控えの見出しを 304 の見出しで上書きする。既定の物を足すと、控えにある中身の CSP（sandbox）が消える
+        return response
     # appview / Project Lab成果物は認証済み同一origin iframeで表示するためDENYにしない。
     project_artifact = request.url.path.startswith(f"{API}/project-lab/projects/") and "/artifacts/" in request.url.path
     if request.url.path.startswith(("/appview/", "/project-view/", "/addon-frame/")) or project_artifact:
