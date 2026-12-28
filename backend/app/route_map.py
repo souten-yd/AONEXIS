@@ -620,7 +620,7 @@ ROUTES: tuple[Route, ...] = (
     Route("model-share-http", "inference_nodes", "model_files", "api",
           "推論ノード（ゲーム用 PC など）が、推論 PC のモデルのフォルダを借りる（GET /models.json・/files/<根>/<相対>・/sha256/<根>/<相対>。Range・HEAD 対応）。別プロセスの小さな HTTP サーバー（既定 8789・systemd --user の control-deck-model-share・既定は止まっている）",
           ("peer_allowlist", "path_check", "audit"), ("backend/app/model_share/server.py", "backend/app/model_share/policy.py", "backend/app/model_share/auditlog.py"), "llm",
-          "認証は無い（利用者の決定 2026-12-19。公開の重みだけを出す）。守りは接続元（model_share.allowed_peers。既定は loopback・192.168.68.0/22・Tailscale。外れたら応答せず閉じる）と、"
+          "認証は無い（利用者の決定 2026-12-19。公開の重みだけを出す）。守りは接続元（model_share.allowed_peers。既定は loopback・192.168.1.0/22・Tailscale。外れたら応答せず閉じる）と、"
           "出すものの絞り込み: `_`（根の直下）・`.` 始まり・*.log・*.incomplete・*.part・*.tmp・venv・__pycache__・根の外へ出るリンク・特殊ファイル・設定 exclude・利用者が非公開にしたフォルダ（既定は refusal-directions）は一覧にも取得にも出ない。"
           "パスは .. ・%2e・NUL・絶対を断り、realpath が根の下かを確かめる。1 要求 1 行を監査（同じ接続元・パスは 1 分に 1 行へ集約・data/logs/model-share/audit.log）。同時 16 接続・60 秒の無通信で切る。"
           "守る資料（特許・規格）は根に置かない前提（根は設定で明示。/・ホーム・秘密や設定の置き場・リンクは根にできない）"),

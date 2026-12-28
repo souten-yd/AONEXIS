@@ -884,13 +884,25 @@ _transports: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, ht
 
 
 class _Shared(httpx.AsyncBaseTransport):
-    """束を借りる。閉じても束は残る（使い終わった接続は、上の時間で束が閉じる）。"""
+    """束を借りる。閉じても束は残る（使い終わった接続は、上の時間で束が閉じる）。
+    宛先の検査はつなぐときに済んでいるが、秘密の会話の中から外へ出ない決まりは頼む側で変わるので、使い回す接続でも 1 回ごとに見る。"""
 
-    def __init__(self, transport: httpx.AsyncBaseTransport) -> None:
-        self._transport = transport
+    def __init__(self, transport: httpx.AsyncBaseTransport, *, outside: bool) -> None:
+        self._transport, self._outside = transport, outside
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        if self._outside:
+            from app.security.offline import ensure_external_allowed
+
+            ensure_external_allowed(f"接続 {request.url.host}")
         return await self._transport.handle_async_request(request)
+
+
+async def _retire(transport: httpx.AsyncBaseTransport) -> None:
+    """要らなくなった束を、使っている途中の通信が終わってから閉じる。"""
+    while any(not (connection.is_idle() or connection.is_closed()) for connection in transport._pool.connections):  # noqa: SLF001
+        await asyncio.sleep(KEEP_CONNECTION_S)
+    await transport.aclose()
 
 
 def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
@@ -918,8 +930,10 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
             context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # CA を読まない
             context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
             network = _PinnedBackend(network, pinned)
+        for old in [old for old in held if old[:3] == key[:3]]:         # 同じ機械への、前の許しやピンの束
+            asyncio.get_running_loop().create_task(_retire(held.pop(old)), name="node-connections-retire")
         held[key] = egress.guarded_transport(ssl_context=context, backend=network, connections=MAX_CONNECTIONS, keep_s=KEEP_CONNECTION_S)
-    return httpx.AsyncClient(transport=_Shared(held[key]), timeout=timeout, follow_redirects=False, trust_env=False)
+    return httpx.AsyncClient(transport=_Shared(held[key], outside=not _is_loopback(host)), timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 def note_connect_error(node: dict, exc: Exception) -> str:
