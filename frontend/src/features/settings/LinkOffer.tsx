@@ -16,13 +16,13 @@ const plain = `${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-8
 const ENDED: Partial<Record<LinkWindow["state"], string>> = {
   expired: "番号の期限（10 分）が過ぎました。もう一度「つなぐ」を押すと、新しい番号が出ます。",
   wrong: "番号の間違いが続いたので、受け付けをやめました。もう一度「つなぐ」を押すと、新しい番号が出ます。",
-  failed: "相手の機械が、つなぐのを終えられませんでした。何も残していません。もう一度「つなぐ」を押してください。",
+  failed: "相手の機械が、つなぐのを終えられませんでした。新しい許可は残していません。もう一度「つなぐ」を押してください。",
 };
 
 /** 逆向き（この機械から、番号を入れた機械を使う）の様子。 */
 const BACK: Record<LinkWindow["back"], (name: string) => string> = {
   "": () => "", waiting: (name) => `この機械からも ${name} を使えるようにしています…`, linked: (name) => `この機械からも ${name} を使えます。何をどの機械で動かすかは「仕事の配り方」で決めます。`,
-  failed: (name) => `この機械から ${name} は使えません。理由は、番号を入れた機械の画面に出ています。`,
+  failed: (name) => `この機械から ${name} を使えるようにはできませんでした。理由は、番号を入れた機械の画面に出ています。`,
 };
 
 export function LinkOffer() {

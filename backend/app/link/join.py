@@ -1,8 +1,8 @@
 """ほかの AONEXIS へ、相手の画面に出た 6 桁でつなぐ側（docs/connect-machines.md）。
 
 1 回の操作で、機械の登録（自分の機械＝home_lan）・貸し借りの許可・起こし方までを入れる。順は、
-番号を送って鍵と許可をもらう → こちらに登録する → 「登録を終えた」と知らせる（相手の仮の許可が本物になる）。
-途中で失敗したら、こちらの登録を元へ戻し、相手にはやめると伝える。伝わらなくても、相手の仮の許可と鍵は 2 分で消える。
+番号を送って鍵と許可をもらう → 相手に確定してもらう（仮の許可が本物になる）→ こちらに登録する → 新しい許可を使い始める。
+こちらに書くのは確定の後だけなので、途中で失敗しても、この機械が落ちても、こちらは前のまま。相手にはやめると伝える。
 
 番号と鍵が見える道（家の LAN の平文）へは送らない。相手も断るが、送ってからでは遅い。
 設定（egress.lan_allowed_hosts）は要らない。管理者が選んだ 1 つの住所だけを、登録が持つ。
@@ -16,10 +16,11 @@ import socket
 from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit
+from weakref import WeakValueDictionary
 
 import httpx
 
-from app.addons import remote
+from app.addons import lending, remote
 from app.link import offer
 from app.link.offer import SCHEMA
 from app.models_mgmt import node_pair, nodes
@@ -29,8 +30,11 @@ from app.web_collector import egress
 logger = logging.getLogger("control_deck.link")
 PORT = 8765
 TIMEOUT = 30.0                 # 相手は、起こし方を調べてから答える
+LEAVE_TIMEOUT = 10.0           # やめる知らせ（逆向きの頼みを、相手が待つ 60 秒の中で終える。back.py）
 SETTLE_TRIES = 3
 HEADERS = {"X-Requested-With": "ControlDeck"}
+UNCHANGED = "この機械の登録は、前のままです。もう一度、新しい番号でつないでください"
+_turns: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()          # 相手（instance）ごとの、登録の順番
 INSECURE = "この道は暗号化されていないため、番号と鍵が見えてしまいます。相手の Tailscale の住所（100. で始まる）か、https:// で始まる住所を入れてください"
 
 
@@ -101,10 +105,13 @@ async def look(text: str, label: str = "", address: str = "") -> tuple[dict | No
     if status != 200 or not isinstance(body, dict) or body.get("schema") != SCHEMA:
         return None, ""
     agent, instance = _through_agent(root, addresses), str(body.get("instance") or "")[:64]
+    known = _known(_base(root, addresses), instance)
+    lent = next(iter(lending.lent_to(lambda one: offer.instance_of(one) == instance)), None)
     return {"via": "aonexis", "host": text, "label": label, "name": str(body.get("name") or label or text)[:60],
             "kind": str(body.get("os") or "linux")[:20], "profile": "", "version": str(body.get("version") or "")[:30],
             "pairing_open": body.get("open") is True, "registered": agent is not None, "registered_as": agent["name"] if agent else "",
-            "relink": _known(_base(root, addresses), instance) is not None, "instance": instance}, ""
+            "relink": known is not None, "off": known is not None and not known.get("enabled", True), "instance": instance,
+            "lent": lent and {key: lent[key] for key in ("addons", *lending.PERMITS)}}, ""          # いま、この機械を相手に使わせている物
 
 
 def once(rows: Iterable[dict]) -> list[dict]:
@@ -146,7 +153,7 @@ async def _pair(root: str, addresses: list[str], code: str, back: bool) -> dict[
 
 
 def _register(base: str, addresses: list[str], given: dict[str, Any], before: dict | None, username: str) -> dict:
-    """自分の機械として登録する。同じ機械が登録してあれば、名前や使い方を残して入れ直す。"""
+    """自分の機械として登録する。同じ機械が登録してあれば、名前や使い方を残して入れ直す（「無効」にしてあっても、つなぎ直したので有効に戻す）。"""
     network = node_pair.sanitize_network(given.get("network"))
     power, summary, filled = node_pair.plan_power(network)
     kind = given.get("os") if given.get("os") in nodes.KINDS else "linux"
@@ -160,39 +167,49 @@ def _register(base: str, addresses: list[str], given: dict[str, Any], before: di
                             power=power, agent_power=agent_power, pair_auto=pair_auto, **ours,
                             node_id=f"{slug}-{secrets.token_hex(2)}" if slug in {*taken, nodes.LOCAL_ID} else slug)
     patch: dict[str, Any] = {"base_url": base, **ours, "api_key": given["api_key"], "kind": kind, "trust": "home_lan", "trust_ack": True, "enabled": True}
-    if power["wake"] == "wol":               # 前から決めてある起こし方（家のハブなど）は変えず、宛先だけを新しくする
+    if power["wake"] == "wol":               # 前から決めてある起こし方（家のハブ・手で決めたポートなど）は変えず、相手が知らせてきた宛先だけを新しくする
         chosen = nodes.can_wake(before.get("power") or {})
-        patch["power"] = {key: power[key] for key in ("mac_address", "broadcast", "wake_port", *(() if chosen else ("wake",)))}
+        patch["power"] = {key: power[key] for key in ("mac_address", "broadcast", *(() if chosen else ("wake",)))}
     nodes.update(before["id"], patch, username=username)
     nodes.remember(before["id"], "agent_power", agent_power)
     nodes.remember(before["id"], "pair_auto", pair_auto)
     return nodes.get(before["id"]) or before
 
 
-async def _tell(node: dict, given: dict[str, Any], method: str) -> httpx.Response:
-    """相手に、登録を終えた（PUT）・やめる（DELETE）と伝える。"""
-    base = node["base_url"]
-    async with nodes.http_client(node, base, timeout=TIMEOUT) as client:
+async def _tell(place: dict, given: dict[str, Any], method: str, timeout: float = TIMEOUT) -> httpx.Response:
+    """相手に、これから登録する（PUT）・使い始めた（GET）・やめる（DELETE）と伝える。"""
+    base = place["base_url"]
+    async with nodes.http_client(place, base, timeout=timeout) as client:
         return await client.request(method, f"{base}/lend/borrowers/me",
                                     headers={"Authorization": f"Bearer {given['api_key']}", remote.SECRET_HEADER: given["secret"]})
 
 
-async def _settle(node: dict, given: dict[str, Any]) -> dict[str, Any]:
+async def _settle(place: dict, given: dict[str, Any]) -> dict[str, Any]:
+    """相手の仮の許可を、本物にしてもらう。"""
     for left in reversed(range(SETTLE_TRIES)):
         try:
-            response = await _tell(node, given, "PUT")
+            response = await _tell(place, given, "PUT")
             break
         except httpx.HTTPError as exc:
             if not left:
-                raise PairError(502, "confirm_failed", "つなぐ途中で、相手の機械と切れました。登録は取り消しました。もう一度、新しい番号でつないでください") from exc
+                raise PairError(502, "confirm_failed", f"つなぐ途中で、相手の機械と切れました。{UNCHANGED}") from exc
             await asyncio.sleep(1)
+    if response.status_code in (401, 403):
+        raise PairError(409, "confirm_failed", f"相手の機械で、つなぐのをやめました。{UNCHANGED}")
     if response.status_code != 200:
-        raise PairError(502, "confirm_failed", f"相手の機械が、つなぐのを終えられませんでした（{response.status_code}）。登録は取り消しました。もう一度、新しい番号でつないでください")
+        raise PairError(502, "confirm_failed", f"相手の機械が、つなぐのを終えられませんでした（{response.status_code}）。{UNCHANGED}")
     return response.json()
 
 
+async def _leave(place: dict, given: dict[str, Any]) -> None:
+    try:
+        await _tell(place, given, "DELETE", LEAVE_TIMEOUT)
+    except (httpx.HTTPError, egress.EgressRejected, OSError) as exc:
+        logger.warning("つなぐのをやめたことを、相手に伝えられません: %s", exc.__class__.__name__)
+
+
 async def link(text: str, code: str, *, username: str = "", back: bool = False) -> tuple[dict, str]:
-    """番号でつなぎ、(登録した機械, 相手の見分け) を返す。失敗したら、どちらの機械にも残さない。"""
+    """番号でつなぎ、(登録した機械, 相手の見分け) を返す。失敗したら、この機械は前のまま。"""
     root, addresses = await _place(text)
     if agent := await asyncio.to_thread(_through_agent, root, addresses):
         raise PairError(409, "already_registered", f"この機械は、もう代理でつながっています（{agent['name']}）")
@@ -200,36 +217,51 @@ async def link(text: str, code: str, *, username: str = "", back: bool = False) 
     return await enter(root, addresses, given, username), given["instance_id"]
 
 
-async def enter(root: str, addresses: list[str], given: dict[str, Any], username: str) -> dict:
-    """もらった鍵と許可で、相手を自分の機械として登録し、終えたと知らせる。途中で失敗したら、どちらの機械にも残さない。"""
-    base = _base(root, addresses)
-    before = await asyncio.to_thread(_known, base, offer.instance_of(given["instance_id"]))
-    lent = await asyncio.to_thread(remote.permission, before) if before else {}
-    node: dict | None = None
-    try:
-        node = await asyncio.to_thread(_register, base, addresses, given, before, username)
-        await asyncio.to_thread(remote.adopt, node, given["borrower_id"], given["secret"])
-        await asyncio.to_thread(remote.note, node, await _settle(node, given))
-    except BaseException as exc:
-        await asyncio.shield(_undo({"base_url": base, "linked": addresses}, given, node, before, lent))
-        if isinstance(exc, (nodes.NodeError, remote.RemoteError)):
-            raise PairError(422, "register_failed", str(exc)) from exc
-        raise
+async def enter(root: str, addresses: list[str], given: dict[str, Any], username: str, *, wait: float | None = None) -> dict:
+    """もらった鍵と許可で、相手を自分の機械として登録する。wait は、相手の確定を待つ長さ。
+    順は、相手に確定してもらう → こちらに書く → 新しい許可を 1 度使う（相手は、ここで前の許可を消す。lending._moved_in）。
+    だから、途中で切れても、この機械が落ちても、こちらは前のままで、前からのつながりも使える。
+    同じ相手への登録は 1 つずつ（両方の機械から同時につなぐと、ここが重なる）。"""
+    place = {"base_url": _base(root, addresses), "linked": addresses}
+    instance = offer.instance_of(given["instance_id"])
+    turn = _turns.get(instance) or _turns.setdefault(instance, asyncio.Lock())
+    async with turn:
+        try:
+            async with asyncio.timeout(wait):
+                me = await _settle(place, given)
+        except BaseException:
+            await asyncio.shield(_leave(place, given))
+            raise
+        saving = asyncio.create_task(asyncio.to_thread(_save, place, given, me, username))
+        try:
+            node = await asyncio.shield(saving)
+        except Exception as exc:
+            await _leave(place, given)
+            if isinstance(exc, (nodes.NodeError, remote.RemoteError)):
+                raise PairError(422, "register_failed", str(exc)) from exc
+            raise
+        finally:
+            await asyncio.wait({saving})                      # 書き始めたら、頼みが取り消されても、書き終えるまで次へ譲らない
+        try:
+            await _tell(place, given, "GET", node_pair.INFO_TIMEOUT)
+        except (httpx.HTTPError, egress.EgressRejected, OSError):
+            pass                                              # 次に使った時に片づく
     return node
 
 
-async def _undo(place: dict, given: dict[str, Any], node: dict | None, before: dict | None, lent: dict[str, Any]) -> None:
-    def ours() -> None:
+def _save(place: dict, given: dict[str, Any], me: dict[str, Any], username: str) -> dict:
+    """登録と許可を書く。片方だけ書けたら、元へ戻す。"""
+    before = _known(place["base_url"], offer.instance_of(given["instance_id"]))
+    lent, node = remote.permission(before) if before else {}, None
+    try:
+        node = _register(place["base_url"], place["linked"], given, before, username)
+        remote.adopt(node, given["borrower_id"], given["secret"])
+        remote.note(node, me)
+        return node
+    except Exception:
         if before is not None:
             nodes.put_back(before)
             remote.put_back(before, lent)
         elif node is not None:
             nodes.delete(node["id"])
-
-    try:
-        await asyncio.to_thread(ours)
-    finally:
-        try:
-            await _tell(place, given, "DELETE")
-        except (httpx.HTTPError, egress.EgressRejected, OSError) as exc:
-            logger.warning("つなぐのをやめたことを、相手に伝えられません（相手の仮の許可は 2 分で消えます）: %s", exc.__class__.__name__)
+        raise

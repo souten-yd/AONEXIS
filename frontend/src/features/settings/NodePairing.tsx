@@ -113,7 +113,7 @@ export function NodePairing({ onDone }: { onDone: () => void }) {
                     <span className="block font-semibold">{f.name} <span className="font-normal text-zinc-500">{f.kind === "mac" ? "Mac" : "Linux"}・{f.via === "aonexis" ? "AONEXIS" : "代理"}{f.version && ` v${f.version}`}</span></span>
                     <span className="block break-all font-mono text-xs text-zinc-500">{f.host}</span>
                     <span className={`block text-xs ${f.registered ? "text-zinc-500" : f.pairing_open ? "text-emerald-700 dark:text-emerald-400" : "text-amber-700 dark:text-amber-300"}`}>
-                      {f.registered ? (f.registered_as ? `登録済み（代理でつながっています: ${f.registered_as}）` : "登録済み（入れ直しはエキスパートで）") : f.relink && !f.pairing_open ? "手で登録済み。相手で「つなぐ」を押すと、入れ直せます" : f.pairing_open ? "「つなぐ」を押して待っています" : "相手で「つなぐ」を押してください"}
+                      {f.registered ? (f.registered_as ? `登録済み（代理でつながっています: ${f.registered_as}）` : "登録済み（入れ直しはエキスパートで）") : f.relink && !f.pairing_open ? "登録済み。相手で「つなぐ」を押すと、入れ直せます" : f.pairing_open ? "「つなぐ」を押して待っています" : "相手で「つなぐ」を押してください"}
                     </span>
                   </button>
                 </li>

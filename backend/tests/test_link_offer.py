@@ -228,8 +228,35 @@ def test_nothing_remains_when_the_other_side_does_not_finish(desk, monkeypatch):
 def test_connecting_again_replaces_the_old_permission_and_key(desk):
     old, other = linked(desk), linked(desk, name="別の機械", instance="other-1")
     new = linked(desk)
-    assert me(old).status_code == 401 and me(new).status_code == 200 and me(other).status_code == 200
+    assert me(new).status_code == 200 and me(old).status_code == 401 and me(other).status_code == 200
     assert sorted(row["name"] for row in desk.client.get(ADMIN).json()["borrowers"]) == ["別の機械", "司令塔"]
+
+
+def test_the_old_permission_lives_until_the_new_one_is_used(desk):
+    """つなぎ直しの確定が届いても、答えが途切れると、相手は前の鍵へ戻る。前の許可は、新しい許可が使われるまで残す。"""
+    old = linked(desk)
+    lost = pair(desk.open_window()).json()
+    assert me(lost, "PUT").status_code == 200 and me(lost, "PUT").status_code == 200               # 確定の送り直しは、使ったことに数えない
+    assert me(old).json()["state"] == "approved" and me(old, path="/addons").status_code == 200   # 前の許可を使っても、新しい方を消さない
+    assert me(lost, "DELETE").status_code == 204 and me(old).status_code == 200 and desk.window()["state"] == "failed"
+
+    unheard = pair(desk.open_window()).json()                                               # やめる知らせも届かなかった
+    assert me(unheard, "PUT").status_code == 200
+    new = pair(desk.open_window()).json()
+    assert me(new, "PUT").status_code == 200 and me(old).status_code == 200
+    assert me(new).status_code == 200                                                       # 使い始めた: 前の物は、残りかけた物も含めて片づく
+    assert me(old).status_code == me(unheard).status_code == 401 and len(desk.client.get(ADMIN).json()["borrowers"]) == 1
+
+
+def test_stopping_while_the_other_machine_is_connecting(desk):
+    """番号を受け付けた後に「やめる」を押したら、その相手はもうつながれない。押す前に済んでいたら、済んだと見せる。"""
+    given = pair(desk.open_window()).json()
+    assert desk.window()["state"] == "joining"
+    assert desk.client.delete(WINDOW, headers=CSRF_HEADERS).json()["state"] == "closed"
+    assert me(given, "PUT").status_code == 401 and me(given).status_code == 401 and desk.client.get(ADMIN).json()["borrowers"] == []
+
+    linked(desk)
+    assert desk.client.delete(WINDOW, headers=CSRF_HEADERS).json()["state"] == "linked" and len(desk.client.get(ADMIN).json()["borrowers"]) == 1
 
 
 def test_revoking_the_permission_also_stops_the_key(desk, monkeypatch):

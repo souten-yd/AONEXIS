@@ -25,7 +25,7 @@ from app.power import lent
 
 logger = logging.getLogger("control_deck.link")
 MAX_HOSTS = 3
-GIVE_S, ACCEPT_S = 60.0, 45.0          # 手元が待つ長さ・相手が登録を終えるまでの長さ（仮の許可の 2 分より短く）
+GIVE_S, REACH_S, SETTLE_S = 60.0, 10.0, 35.0          # 手元が待つ長さ・相手が宛先を確かめる長さ・確定を待つ長さ（仮の許可の 2 分より短く）
 AGAIN = "もう一度「機械を追加」でつないでください"
 
 
@@ -48,10 +48,11 @@ async def own_hosts() -> tuple[list[dict[str, str]], str]:
 
 
 async def give(node: dict, instance_id: str, addons: list[str], permits: dict[str, bool], user_id: int) -> dict[str, str]:
-    """つないだばかりの相手に、この機械も使わせる。{state: linked | failed, message}。"""
+    """つないだばかりの相手に、この機械も使わせる。{state: linked | failed | kept, message}。kept は、失敗したが、前からの許しが残っている。"""
     hosts, why = await own_hosts()
     if not hosts:
-        return {"state": "failed", "message": why}
+        return await _not_given(instance_id, why)
+    refused = False
     why = f"{node['name']} の側で登録できませんでした"
     row, secret, key = await asyncio.to_thread(lending.link, node["name"], instance_id, addons, permits, user_id)
     try:
@@ -60,12 +61,28 @@ async def give(node: dict, instance_id: str, addons: list[str], permits: dict[st
             await line.call("POST", "/back", json=body, timeout=GIVE_S)
     except (RemoteError, TimeoutError) as exc:
         code = exc.code if isinstance(exc, RemoteError) else "timeout"
+        refused = code.startswith("back_")                    # 相手が、登録していないと言った
         logger.warning("つないだ相手から、この機械を使えるようにできません node=%s code=%s", node["id"], code)
         why = (f"{node['name']} から、この機械へ届きませんでした。両方の機械で Tailscale がつながっているかを確かめて、{AGAIN}" if code in ("back_unreachable", "timeout")
                else f"{node['name']} の AONEXIS が古いため、逆向きにはつなげません。更新してから、もう一度つないでください" if code == "lend_unsupported" else f"{why}（{exc}）")
     finally:
-        held = await asyncio.shield(asyncio.to_thread(lending.held, row["id"]))          # 相手が登録を終えていれば残し、まだなら消す
-    return {"state": "linked", "message": ""} if held else {"state": "failed", "message": why}
+        held = await asyncio.shield(asyncio.to_thread(lending.held, row["id"]))          # 相手が確定していれば残し、まだなら消す
+    if held and refused:                                      # 確定した後で登録に失敗し、やめる知らせだけが届かなかった
+        await lending.revoke(row["id"])
+    return {"state": "linked", "message": ""} if held and not refused else await _not_given(instance_id, why)
+
+
+async def _not_given(instance_id: str, why: str) -> dict[str, str]:
+    kept = await asyncio.to_thread(lending.lent_to, instance_id.__eq__)
+    return {"state": "kept" if kept else "failed", "message": why}
+
+
+async def take_back(instance_id: str) -> dict[str, str] | None:
+    """逆向きを切にしてつないだ。前に許した物があれば取り消す。"""
+    rows = await asyncio.to_thread(lending.lent_to, instance_id.__eq__)
+    for row in rows:
+        await lending.revoke(row["id"])
+    return {"state": "revoked", "message": ""} if rows else None
 
 
 # ---------------------------------------------------------------- 相手
@@ -92,13 +109,13 @@ async def accept(borrower_id: str, given: dict[str, Any], username: str) -> dict
     given = {**given, **offer.take_back(borrower_id)}
     done = False
     try:
-        async with asyncio.timeout(ACCEPT_S):
+        async with asyncio.timeout(REACH_S):
             place = await _reach(given["hosts"], offer.instance_of(given["instance_id"]))
-            if place is None:
-                raise LendError(502, "back_unreachable", "この機械から、つないだ機械へ届きません")
-            if await asyncio.to_thread(join._through_agent, *place):  # noqa: SLF001
-                raise LendError(409, "back_failed", "この機械を、もう代理でつないであります")
-            node = await join.enter(*place, given, username)
+        if place is None:
+            raise LendError(502, "back_unreachable", "この機械から、つないだ機械へ届きません")
+        if await asyncio.to_thread(join._through_agent, *place):  # noqa: SLF001
+            raise LendError(409, "back_failed", "この機械を、もう代理でつないであります")
+        node = await join.enter(*place, given, username, wait=SETTLE_S)
         done = True
     except TimeoutError as exc:
         raise LendError(504, "back_unreachable", "この機械から、つないだ機械へ届きません") from exc

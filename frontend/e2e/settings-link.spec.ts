@@ -43,6 +43,16 @@ for (const width of WIDTHS) {
     await expect(code).toHaveCount(0);
     expect((await pair(first)).status()).toBe(409);                                                    // やめた後の番号は使えない
 
+    if (width === 390) {                                                                               // 番号を試せるのは 1 分に 10 回までなので、1 つの幅だけで見る
+      await card.getByRole("button", { name: "つなぐ", exact: true }).click();
+      await expect(code).toHaveText(/^\d{6}$/);
+      const stopped = await (await pair((await code.textContent())!)).json();
+      await expect(card.getByText(`司令塔${width} とつないでいます…`)).toBeVisible({ timeout: 10_000 });
+      await card.getByRole("button", { name: "やめる" }).click();                                          // 相手が番号を入れた後でも、やめられる
+      await expect(card.getByRole("button", { name: "つなぐ", exact: true })).toBeVisible();
+      expect((await request.put("/api/v1/llm/v1/lend/borrowers/me", { headers: { ...HOST, Authorization: `Bearer ${stopped.api_key}`, "X-Control-Deck-Lend": stopped.secret } })).status()).toBe(403);
+    }
+
     await card.getByRole("button", { name: "自分の機械に全部使わせる" }).click();
     await card.getByRole("button", { name: "つなぐ", exact: true }).click();
     await expect(code).toHaveText(/^\d{6}$/);
@@ -56,7 +66,7 @@ for (const width of WIDTHS) {
     await expect(card.getByTestId("link-done-back")).toHaveText(`この機械からも 司令塔${width} を使えるようにしています…`);
     const nowhere = { os: "mac", hosts: [{ url: "http://192.168.1.1", address: "192.168.1.1" }], api_key: "k".repeat(20), secret: "s".repeat(20), borrower_id: "b".repeat(32), network: {} };
     expect((await request.post("/api/v1/llm/v1/lend/back", { data: nowhere, headers: mine })).status()).toBe(502);   // Tailscale の住所でない候補は、見に行かない
-    await expect(card.getByTestId("link-done-back")).toHaveText(`この機械から 司令塔${width} は使えません。理由は、番号を入れた機械の画面に出ています。`, { timeout: 10_000 });
+    await expect(card.getByTestId("link-done-back")).toHaveText(`この機械から 司令塔${width} を使えるようにはできませんでした。理由は、番号を入れた機械の画面に出ています。`, { timeout: 10_000 });
     await shot("done"); await fits();
     await expect(page.getByText(given.api_key)).toHaveCount(0);
     await expect(page.getByText(given.secret)).toHaveCount(0);
@@ -110,7 +120,7 @@ for (const width of WIDTHS) {
     const list = page.getByTestId("pair-found");
     await expect(list.getByRole("button", { name: /ゲーム PC/ })).toBeDisabled();                         // 代理でつないである機械は、二重に登録しない
     await expect(list.getByText("登録済み（代理でつながっています: ゲーム PC）")).toBeVisible();
-    await expect(list.getByText("手で登録済み。相手で「つなぐ」を押すと、入れ直せます")).toBeVisible();
+    await expect(list.getByText("登録済み。相手で「つなぐ」を押すと、入れ直せます")).toBeVisible();
     await expect(page.getByTestId("pair-skipped")).toHaveText(/^192\.168\.1\.8: AONEXIS は見つかりましたが、つなげません/);    // 見つかった機械があっても、つなげない理由は出す
     await page.getByTestId("inference-node-form").screenshot({ path: `test-results/link-join-list-${width}.png` }); await fits();
     await list.getByRole("button", { name: /推論 PC/ }).click();
@@ -192,6 +202,46 @@ for (const width of WIDTHS) {
     await expect(done).toContainText("推論 PC につながりました");
     await expect(done.getByTestId(/^link-back/)).toHaveCount(0);
     expect(sent[1].back).toBeNull();                                                                   // 切れば、片道だけ
+  });
+
+  test(`Settings: つなぎ直すと何が変わるかを、押す前に見せる（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 1280 ? 900 : 800 });
+    await establishSession(page, context);
+    await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
+    const lent = { addons: [], teams: false, work: true, desk: true, power: false };
+    const found = { via: "aonexis", host: "https://pc.example.ts.net", label: "pc", name: "推論 PC", kind: "linux", profile: "", version: "0.468.0", pairing_open: true, registered: false, registered_as: "", relink: true, off: true, lent };
+    const backs = [{ state: "kept", message: "推論 PC から、この機械へ届きませんでした。" }, { state: "revoked", message: "" }], sent: { back: unknown }[] = [];
+    await page.route("**/api/v1/inference-nodes/pair/discover", (r) => r.fulfill(body({ tailscale: "ok", tried: 1, found: [found], skipped: [] })));
+    await page.route("**/api/v1/inference-nodes/pair/link", (r) => { sent.push(r.request().postDataJSON()); return r.fulfill(body({ ...pc, homehub_suggest: "", back: backs[sent.length - 1] })); });
+    const join = page.getByTestId("link-join"), done = page.getByTestId("link-joined"), form = page.getByTestId("inference-node-form");
+    const fits = async () => expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    const enter = async () => {
+      await page.getByRole("button", { name: "機械を追加" }).click();
+      await page.getByTestId("pair-found").getByRole("button", { name: /推論 PC/ }).click();
+      await join.getByLabel("つなぐ番号").fill("123456");
+    };
+
+    await page.goto("/settings/nodes");
+    await enter();
+    await expect(join.getByTestId("link-again")).toContainText("いまは「無効」ですが、つなぐと有効に戻ります。");
+    await expect(join.getByText("使わせる物: モデル・コマンドの実行・ファイル・プロジェクト・会話", { exact: true })).toBeVisible();        // 前に許した物から始める（黙って減らさない）
+    await join.getByRole("button", { name: "自分の機械としてつなぐ" }).click();
+    await expect(done.getByTestId("link-back-failed")).toHaveText("推論 PC に使わせる物は、前のままです推論 PC から、この機械へ届きませんでした。");
+    expect(sent[0].back).toEqual(lent);
+    await form.screenshot({ path: `test-results/link-again-kept-${width}.png` }); await fits();
+    await done.getByRole("button", { name: "完了" }).click();
+
+    await enter();
+    await join.getByRole("checkbox", { name: "こちらの機械も使えるようにする" }).click();
+    await expect(join.getByText("つなぐと、前から使わせている物（モデル・コマンドの実行・ファイル・プロジェクト・会話）を取り消します", { exact: true })).toBeVisible();
+    await form.screenshot({ path: `test-results/link-again-off-${width}.png` }); await fits();
+    await page.emulateMedia({ colorScheme: "dark" });
+    await form.screenshot({ path: `test-results/link-again-off-dark-${width}.png` });
+    await join.getByRole("button", { name: "自分の機械としてつなぐ" }).click();
+    await expect(done.getByTestId("link-back-revoked")).toHaveText("推論 PC に前から使わせていた物は、取り消しました。");
+    expect(sent[1].back).toBeNull();
+    await form.screenshot({ path: `test-results/link-again-revoked-${width}.png` }); await fits();
   });
 
   test(`Settings: 代理の無い AONEXIS の電源（${width}px）`, async ({ page, context }) => {

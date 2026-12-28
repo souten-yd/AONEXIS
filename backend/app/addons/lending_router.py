@@ -118,13 +118,13 @@ async def ask_to_borrow(request: Request) -> dict[str, Any]:
 
 
 @router.get("/borrowers/me")
-def who_am_i(secret: Secret = "") -> dict[str, Any]:
-    return lending.me(secret)
+async def who_am_i(secret: Secret = "") -> dict[str, Any]:
+    return await lending.hello(secret)
 
 
 @router.put("/borrowers/me")
 async def settle_link(secret: Secret = "") -> dict[str, Any]:
-    """6 桁でつないだ相手が、登録を終えた（仮の許可を本物にする）。"""
+    """6 桁でつなぐ相手が、これから登録する（仮の許可を本物にする）。"""
     from app.link import offer
 
     offer.settled((await lending.settle(secret))["id"])
@@ -134,7 +134,9 @@ async def settle_link(secret: Secret = "") -> dict[str, Any]:
 @router.delete("/borrowers/me", status_code=204)
 async def leave_lender(secret: Secret = "") -> None:
     """借りる側がやめる。許可と、この相手だけの鍵を捨てる。"""
-    await lending.leave(secret)
+    from app.link import offer
+
+    offer.settled(await lending.leave(secret), done=False)
 
 
 @router.get("/addons")

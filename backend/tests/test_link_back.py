@@ -82,6 +82,8 @@ def both(pc, monkeypatch):  # noqa: F811
         pc.asked = next(body for _, path, body, _ in reversed(pc.seen) if path == "/llm/v1/lend/back")
         if pc.settles:
             asyncio.run(lending.settle(pc.asked["secret"]))
+            if pc.back is None or pc.back[0] == 200:                # 登録まで済んだら、新しい許可を 1 度使う
+                asyncio.run(lending.hello(pc.asked["secret"]))
         return pc.back
 
     pc.usual = answer
@@ -137,6 +139,38 @@ def test_a_lost_answer_does_not_undo_what_the_other_side_finished(both):
     assert both.press().json()["back"] == {"state": "linked", "message": ""} and len(both.rows()) == 1
 
 
+def test_turning_it_off_takes_back_what_was_given_before(both):
+    """逆向きを切にしてつなぎ直したら、前に許した物を取り消す。ほかの機械への許可は残る。画面には、前もってそう出る（一覧の lent）。"""
+    def find():
+        return both.client.post(f"{API}/pair/discover", json={"hosts": [both.host]}, headers=CSRF_HEADERS).json()["found"][0]["lent"]
+
+    assert find() is None
+    both.press(desk=True)
+    assert find() == {**ONLY_MODELS, "desk": True}
+    other = lending.link("別の機械", "other-1", [], {}, 1)
+    asyncio.run(lending.settle(other[1]))
+    off = both.client.post(f"{API}/pair/link", json={"host": both.host, "code": CODE, "trust_ack": True}, headers=CSRF_HEADERS).json()
+    assert off["back"] == {"state": "revoked", "message": ""} and [row["name"] for row in both.rows()] == ["別の機械"]
+    assert lending.key_owner(both.asked["api_key"]) is None
+
+
+def test_a_failed_reconnection_does_not_say_the_old_way_is_gone(both):
+    """つなぎ直しで逆向きだけ失敗しても、前の許しは残る。「使えません」とは言わない。"""
+    both.press(desk=True)
+    before = both.asked["api_key"]
+    both.settles, both.back = False, (502, {"detail": {"code": "back_unreachable", "message": "届きません"}})
+    said = both.press().json()["back"]
+    assert said["state"] == "kept" and "届きませんでした" in said["message"]
+    [row] = both.rows()
+    assert row["desk"] is True and lending.key_owner(before)["id"] == row["id"]
+
+
+def test_a_refusal_is_a_refusal_even_if_the_other_side_could_not_say_it_left(both):
+    """相手が確定した後で登録に失敗し、やめる知らせだけが届かなくても、「使えます」と言わない。"""
+    both.back = (409, {"detail": {"code": "back_failed", "message": "登録できるのは 16 台までです"}})
+    assert both.press().json()["back"]["state"] == "failed" and both.rows() == []
+
+
 def test_nothing_is_given_when_this_machine_cannot_be_reached_or_it_is_off(both, monkeypatch):
     async def nowhere():
         return [], "この機械で Tailscale が動いていません"
@@ -188,9 +222,7 @@ def test_the_machine_that_was_just_connected_is_registered_here(host):
 def test_it_is_taken_only_once_and_only_right_after_connecting(host, monkeypatch):
     """つないだ直後の 1 回だけ。逆向きを言わなかった相手・2 度目・時間の過ぎた頼み・ほかの相手からは受けず、宛先を見にも行かない。"""
     refused(give(host.link(back=False)), 409, "back_closed")
-    before = host.link()
     given = host.link(peer="100.64.0.8")
-    refused(give(before), 401 if me(before).status_code == 401 else 409, "gateway_key_refused" if me(before).status_code == 401 else "back_closed")
     now = offer.time.monotonic()
     with monkeypatch.context() as later:
         later.setattr(offer.time, "monotonic", lambda: now + offer.BACK_SECONDS + 1)
@@ -200,6 +232,15 @@ def test_it_is_taken_only_once_and_only_right_after_connecting(host, monkeypatch
     assert give(given).status_code == 200
     refused(give(given), 409, "back_closed")
     assert len(nodes.list_nodes()) == 1
+
+
+def test_the_next_number_does_not_cut_off_the_one_before(host):
+    """つながった直後に、次の番号を出しても、先の相手の逆向きは受ける。次の番号の様子とは混ざらない。"""
+    given = host.link()
+    code = host.open_window()
+    assert give(given).json() == {"state": "linked"} and [node["name"] for node in nodes.list_nodes()] == ["司令塔"]
+    assert (host.window()["state"], host.window()["code"], host.window()["back"]) == ("open", code, "")
+    refused(give(given), 409, "back_closed")
 
 
 @pytest.mark.parametrize("url, address", [

@@ -1,4 +1,5 @@
 import { api } from "./client";
+import type { LentThings } from "./addonLending";
 
 export type NodeStatus = "asleep" | "waking" | "up" | "busy" | "down" | "cooldown" | "unknown" | "disabled" | "warming" | "blocked";
 export type NodeTrust = "local" | "home_lan" | "external";
@@ -226,8 +227,8 @@ export interface PairFound {
   host: string; label: string; name: string; kind: string; profile: string; version: string; pairing_open: boolean; registered: boolean;
   /** 答えた相手: 代理（無ければこれ）か、AONEXIS そのもの（api/link.ts でつなぐ）。 */
   via?: "agent" | "aonexis";
-  /** via が aonexis のとき: 代理でつながっているならその名前・同じ宛先を手で登録してあるか（入れ直しになる）。 */
-  registered_as?: string; relink?: boolean;
+  /** via が aonexis のとき: 代理でつながっているならその名前・もう登録してあるか（入れ直しになる）・それが「無効」か・いま、この機械を相手に使わせている物。 */
+  registered_as?: string; relink?: boolean; off?: boolean; lent?: LentThings | null;
 }
 export interface PairDiscovery { found: PairFound[]; skipped: { host: string; reason: string }[]; tailscale: "ok" | "missing" | "error"; tried: number }
 export interface PairStarted { pending_id: string; fingerprint: string; name: string; kind: string; profile: string; version: string; role: string; expires_in: number; network_reported?: boolean }

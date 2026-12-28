@@ -67,7 +67,7 @@ _upload_hashes: dict[str, tuple[int, Any]] = {}       # 届いた所までの SH
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
 PERMITS = ("teams", "work", "desk", "power")              # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
 LINK_KEY = ".link"                                        # 6 桁でつないだ相手だけに渡すゲートウェイの鍵の終わり（共通の鍵は「.」を含まないので、取り違えない）
-TRIAL_SECONDS = 120                                       # つなぐ相手が登録を終えるまでの、仮の許可の長さ
+TRIAL_SECONDS = 120                                       # つなぐ相手が確定するまでの、仮の許可の長さ
 _revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
 _sweepers: list[Callable[[], None]] = []                  # on_sweep で登録した掃除
 
@@ -214,6 +214,7 @@ def _session(row: dict[str, Any]) -> Session:
 
 async def open_session(secret: str) -> Session:
     row = await asyncio.to_thread(_who, secret)
+    await _moved_in(row)
     try:
         return await asyncio.to_thread(_session, row)
     except LendError as exc:
@@ -270,7 +271,7 @@ def _replace(rows: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, 
 # ---- 6 桁でつなぐ（link/offer.py）。番号はこちらの画面に出し、相手に入れてもらうので、行は初めから許可済み ----
 
 def link(name: str, instance_id: str, addons: list[str], permits: dict[str, bool], user_id: int) -> tuple[dict[str, Any], str, str]:
-    """つなぐ相手を許可する。(行, 秘密の値, この相手だけのゲートウェイの鍵) を返す。相手が登録を終える（settle）まで、2 分の仮の許可。"""
+    """つなぐ相手を許可する。(行, 秘密の値, この相手だけのゲートウェイの鍵) を返す。相手が確定する（settle）まで、2 分の仮の許可。"""
     key = f"cdk-{secrets.token_urlsafe(32)}{LINK_KEY}"
     chosen = {"addons": [one for one in addons if one in lendable()], **{name: permits.get(name, False) for name in PERMITS}}
     row, secret = _permits.grant(name, instance_id, **chosen, key_hash=digest(key), approved_by=user_id, approved_at=time.time(),
@@ -279,24 +280,49 @@ def link(name: str, instance_id: str, addons: list[str], permits: dict[str, bool
 
 
 async def settle(secret: str) -> dict[str, Any]:
-    """つないだ相手が登録を終えた。仮の許可を本物にし、同じ機械の前の許可を片づける。同じ知らせが 2 度来てもよい。"""
-    def save() -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """つなぐ相手が、これから登録すると言ってきた。仮の許可を本物にする。同じ知らせが 2 度来てもよい。
+    同じ機械の前の許可は、まだ消さない（この答えが途切れると、相手は前の許可を使い続ける）。消すのは、新しい許可が使われた時（_moved_in）。"""
+    def save() -> dict[str, Any]:
         with _LOCK:
             mine, rows = _who(secret), _borrowers()
             row = _borrower(rows, mine["id"])
             if row["state"] != "approved":
                 raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
-            settled = row.pop("trial_until", None) is not None
-            older = _replace(rows, row) if settled else []
-            if settled:
-                _save_borrowers([r for r in rows if r not in older])
+            if row.pop("trial_until", None) is not None:
+                row["replaces"] = [old["id"] for old in _replace(rows, row) if not old.get("trial_until")]
+                _save_borrowers(rows)
                 _audit("addon.lend.linked", borrower=row["id"], name=row["name"])
-        return row, older
+        return row
 
-    row, older = await asyncio.to_thread(save)
-    for old in older:
+    return await asyncio.to_thread(save)
+
+
+async def _moved_in(row: dict[str, Any]) -> None:
+    """つなぎ直した相手が、新しい許可を使い始めた。もう戻らないので、前の許可を片づける。"""
+    if not row.get("replaces"):
+        return
+
+    def save() -> list[dict[str, Any]]:
+        with _LOCK:
+            rows = _borrowers()
+            replaced = next((r.pop("replaces", []) for r in rows if r["id"] == row["id"]), [])
+            older = [r for r in rows if r["id"] in replaced]
+            _save_borrowers([r for r in rows if r not in older])
+        return older
+
+    for old in await asyncio.to_thread(save):
         await _forget(old)
-    return row
+
+
+async def hello(secret: str) -> dict[str, Any]:
+    """借りる側が、自分の許可を聞いた（`GET /borrowers/me`）。"""
+    await _moved_in(await asyncio.to_thread(_who, secret))
+    return await asyncio.to_thread(me, secret)
+
+
+def lent_to(same: Callable[[str], bool]) -> list[dict[str, Any]]:
+    """ある機械（instance_id で見分ける）へ、いま貸している許可の行。待ちと仮の物は入れない。"""
+    return [row for row in _borrowers() if row["state"] == "approved" and not row.get("trial_until") and same(row["instance_id"])]
 
 
 def held(borrower_id: str) -> bool:
@@ -309,11 +335,12 @@ def held(borrower_id: str) -> bool:
         return row is not None and not row.get("trial_until")
 
 
-async def leave(secret: str) -> None:
-    """借りる側がやめた（つなぐ途中の失敗など）。許可と、この相手だけの鍵を捨てる。"""
+async def leave(secret: str) -> str:
+    """借りる側がやめた（つなぐ途中の失敗など）。許可と、この相手だけの鍵を捨てる。許可の行の id を返す。"""
     row = await asyncio.to_thread(_who, secret)
     await revoke(row["id"])
     await asyncio.to_thread(_audit, "addon.lend.leave", borrower=row["id"], name=row["name"])
+    return row["id"]
 
 
 def key_owner(key: str) -> dict[str, Any] | None:

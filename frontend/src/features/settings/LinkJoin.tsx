@@ -19,9 +19,11 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
   const qc = useQueryClient();
   const [code, setCode] = useState("");
   const [both, setBoth] = useState(true);
-  const [things, setThings] = useState<LentThings>(NOTHING);
+  const before = target.lent ?? null;                                            // つなぎ直し: いま、この相手に使わせている物から始める
+  const [things, setThings] = useState<LentThings>(before ?? NOTHING);
   const addons = useLending()?.addons ?? [];
-  const lent = ["モデル", ...(nothing(things) ? [] : [lentNames(things, addons)])].join("・");
+  const names = (chosen: LentThings) => ["モデル", ...(nothing(chosen) ? [] : [lentNames(chosen, addons)])].join("・");
+  const lent = names(things);
   const input = useRef<HTMLInputElement>(null);
   const join = useMutation({
     mutationFn: () => linkMachine(target.host, code, both ? things : null),
@@ -43,7 +45,8 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
           className={`${settingsInputClass} mt-1 block w-full max-w-60 text-center font-mono text-2xl tracking-[0.35em] tabular-nums`} />
       </label>
       <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid="link-both">
-        <SwitchRow label={`こちらの機械も、${target.name} から使えるようにする`} ariaLabel="こちらの機械も使えるようにする" hint={both ? `使わせる物: ${lent}` : "あとから使えるようにするには、もう一度つなぎます"}
+        <SwitchRow label={`こちらの機械も、${target.name} から使えるようにする`} ariaLabel="こちらの機械も使えるようにする" hint={both ? `使わせる物: ${lent}`
+          : before ? `つなぐと、前から使わせている物（${names(before)}）を取り消します` : "あとから使えるようにするには、もう一度つなぎます"}
           checked={both} onChange={setBoth} disabled={join.isPending} />
         {both && (
           <details className="mt-1">
@@ -53,7 +56,7 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
         )}
       </div>
       <p className={settingsHintClass}>つなぐと{both ? "、お互いを" : ""}「自分の機械」として扱い、鍵をかけた会話などの守る資料も渡せる相手になります。</p>
-      {target.relink && <p className={settingsHintClass}>手で登録してある同じ機械の、鍵と許可を入れ直します。名前と使い方の設定は残ります。</p>}
+      {target.relink && <p className={settingsHintClass} data-testid="link-again">登録してある同じ機械の、鍵と許可を入れ直します。名前と使い方の設定は残ります。{target.off && "いまは「無効」ですが、つなぐと有効に戻ります。"}</p>}
       <div className="flex flex-wrap gap-2">
         <button type="submit" className={primary} disabled={code.length !== 6 || join.isPending}>{join.isPending ? "つないでいます…" : "自分の機械としてつなぐ"}</button>
         <button type="button" className={ghost} disabled={join.isPending} onClick={onBack}>戻る</button>
@@ -71,9 +74,10 @@ export function LinkDone({ node, lent, onNode, onClose }: { node: LinkedNode; le
         モデル {node.models.length} 個が使えます。{wol ? "眠っているときは、Wake-on-LAN で起こせます。" : node.power.wake === "none" && node.pair_auto?.wake_reason_text}
       </p>
       {node.back?.state === "linked" && <p className="break-words text-sm" data-testid="link-back">{node.name} からも、この機械の{lent}を使えます。<span className={`block ${settingsHintClass}`}>変える・取り消すのは「ほかの機械へ貸す」です。</span></p>}
-      {node.back?.state === "failed" && (
+      {node.back?.state === "revoked" && <p className="break-words text-sm" data-testid="link-back-revoked">{node.name} に前から使わせていた物は、取り消しました。</p>}
+      {(node.back?.state === "failed" || node.back?.state === "kept") && (
         <p role="status" className="break-words rounded-xl bg-amber-500/10 p-2.5 text-xs text-amber-800 dark:text-amber-300" data-testid="link-back-failed">
-          <b className="block text-sm">{node.name} からこちらは使えません</b>{node.back.message}</p>
+          <b className="block text-sm">{node.back.state === "kept" ? `${node.name} に使わせる物は、前のままです` : `${node.name} からこちらは使えません`}</b>{node.back.message}</p>
       )}
       {refusedPower(node) && <PowerLimit node={node} />}
       {!wol && <PairHubWake node={node} onNode={onNode} />}

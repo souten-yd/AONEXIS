@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 589 ファイル、7230 テスト（目的の未記入 7 ファイル）
-- E2E: 259 spec、735 テスト
+- backend: 589 ファイル、7242 テスト（目的の未記入 7 ファイル）
+- E2E: 259 spec、736 テスト
 
 ## backend（backend/tests）
 
@@ -4250,9 +4250,13 @@
 - `test_one_press_connects_both_ways` — 1 回の操作で、相手だけの鍵と許可も渡る。初めはモデルだけで、選んだ物だけが足される。鍵・秘密の値は、答えにも監査にも出ない。
 - `test_the_one_way_connection_stays_when_the_other_way_fails` — 逆向きだけ失敗しても、つながりはそのまま使える。渡しかけた許可と鍵は消え、遅れて「終えた」と言われても本物にならない。
 - `test_a_lost_answer_does_not_undo_what_the_other_side_finished` — 相手が登録を終えた後で、答えだけが途切れたら、つながったままにする（片方だけが「使える」と思う形を残さない）。
+- `test_turning_it_off_takes_back_what_was_given_before` — 逆向きを切にしてつなぎ直したら、前に許した物を取り消す。ほかの機械への許可は残る。画面には、前もってそう出る（一覧の lent）。
+- `test_a_failed_reconnection_does_not_say_the_old_way_is_gone` — つなぎ直しで逆向きだけ失敗しても、前の許しは残る。「使えません」とは言わない。
+- `test_a_refusal_is_a_refusal_even_if_the_other_side_could_not_say_it_left` — 相手が確定した後で登録に失敗し、やめる知らせだけが届かなくても、「使えます」と言わない。
 - `test_nothing_is_given_when_this_machine_cannot_be_reached_or_it_is_off`
 - `test_the_machine_that_was_just_connected_is_registered_here` — この機械も、つないできた機械を自分の機械として使える。確かめた 1 つの住所だけを許す。画面には、逆向きの様子が出る。
 - `test_it_is_taken_only_once_and_only_right_after_connecting` — つないだ直後の 1 回だけ。逆向きを言わなかった相手・2 度目・時間の過ぎた頼み・ほかの相手からは受けず、宛先を見にも行かない。
+- `test_the_next_number_does_not_cut_off_the_one_before` — つながった直後に、次の番号を出しても、先の相手の逆向きは受ける。次の番号の様子とは混ざらない。
 - `test_other_places_are_never_looked_at` — 見に行くのは、Tailscale の住所だけ。名前は引かない。だめだった理由は、どれも同じ文にする（何が答えたかを教えない）。
 - `test_a_different_machine_at_the_address_is_not_registered` — 答えた機械が、つないだばかりの機械でなければ、鍵を送らず、登録もしない。
 - `test_the_shape_is_limited`
@@ -4276,13 +4280,18 @@
 - `test_the_number_is_never_sent_over_a_path_that_can_be_read` — 平文の LAN へは、番号を送る前に断る（相手が断っても、送った番号は見えてしまう）。設定で許してあっても同じ。
 - `test_the_user_must_agree_and_be_an_administrator`
 - `test_the_other_machine_can_refuse` — 相手の断りは、そのままの理由で出す。こちらには何も残さず、鍵ももらっていないので、やめるとも言わない。
-- `test_a_failure_on_the_way_leaves_nothing` — 登録した後の確かめで失敗したら、登録も許可も消し、相手にもやめると伝える。
+- `test_a_failure_on_the_way_leaves_nothing` — 相手が確定できなければ、登録も許可も作らず、相手にもやめると伝える。
 - `test_a_short_cut_is_tried_again`
-- `test_a_failure_to_register_is_told_to_the_other_side`
+- `test_a_failure_to_register_is_told_to_the_other_side` — 相手が確定した後でも、こちらで登録できなければ、相手の許可を捨ててもらう。
 - `test_stopping_on_the_way_leaves_nothing` — 待っている途中で取り消されても（本体の停止など）、半端な登録を残さない。
+- `test_stopping_while_it_is_written_leaves_a_whole_connection` — 書いている途中で取り消されても、登録と許可の片方だけにはならない。相手は確定しているので、つながった形で終える。
 - `test_being_revoked_on_the_other_side_is_told_with_the_way_back` — 相手の画面で取り消されると、鍵も効かない（401）。許可は無くなったことにし、つなぎ直し方を言う。
 - `test_a_machine_typed_in_by_hand_is_connected_again` — 手で登録した同じ宛先は、名前・枠・家のハブの設定を残して、鍵・区分・許可を入れ直す。2 つ目の登録は作らない。
 - `test_a_failed_reconnection_restores_the_old_registration`
+- `test_going_down_before_the_other_side_confirms_changes_nothing_here` — 相手が確定するまで、こちらには何も書かない。途中で電源が落ちても、起こし直した後に、使えない登録が残らず、前からのつながりも元のまま。
+- `test_two_connections_to_the_same_machine_at_once` — 両方の機械から同時につなぐと、同じ相手の登録が 2 つ重なる。片方の失敗が、成功した方の登録・許可を消さない。どちらも成功したら、鍵と許可は同じ組になる。
+- `test_the_port_chosen_by_hand_to_wake_it_stays` — つなぎ直しても、手で決めた Wake-on-LAN の番号（ポート）は変えない。相手の機械は、番号を知らせてこない。
+- `test_connecting_again_turns_a_disabled_machine_back_on` — 「無効」にしてある機械も、つなぎ直せば使える。前もって、そうなると分かる（一覧の off）。
 - `test_a_machine_connected_through_an_agent_is_not_added_twice`
 - `test_the_power_of_a_connected_machine_can_be_asked_for` — 代理が無くても、電源を任せてくれた相手には頼める。断りは相手の理由のまま、相手の名前で出す。再起動は頼めない。
 - `test_the_abilities_follow_the_other_machine` — 相手の機械で OS の許可を足したら、つなぎ直さずに使えるようになる。
@@ -4304,6 +4313,8 @@
 - `test_only_an_administrator_can_show_the_number`
 - `test_nothing_remains_when_the_other_side_does_not_finish` — 相手が登録を終えたと言ってこなければ、2 分で許可も鍵も消える。やめると言ってくれば、すぐ消える。前からの許可はそのまま。
 - `test_connecting_again_replaces_the_old_permission_and_key`
+- `test_the_old_permission_lives_until_the_new_one_is_used` — つなぎ直しの確定が届いても、答えが途切れると、相手は前の鍵へ戻る。前の許可は、新しい許可が使われるまで残す。
+- `test_stopping_while_the_other_machine_is_connecting` — 番号を受け付けた後に「やめる」を押したら、その相手はもうつながれない。押す前に済んでいたら、済んだと見せる。
 - `test_revoking_the_permission_also_stops_the_key`
 - `test_the_common_key_is_never_taken_for_a_given_one` — 共通の鍵は「cdk-」と乱数。乱数がどの字で始まっても、相手だけの鍵とみなして断らない（2026-12-28 頭の字で見分けていて、64 回に 1 回は全部を断っていた）。
 - `test_asking_again_keeps_the_key_that_was_given` — 6 桁でつないだ機械が、許可だけを頼み直しても（今ある「借りたい」）、渡してある鍵は使えるまま。
@@ -9596,6 +9607,7 @@
 - `test_the_chat_tool_explains_what_it_cannot_save` — 目的: 断られた・扱えない種類・大きすぎる・壊れた PDF のどれも、理由の文としてモデルへ返り（例外で会話を止めない）、何も残さないこと。
 - `test_the_chat_tool_is_offered_only_with_the_web_tools` — 目的: save_file が read_page と同じ条件の一覧に並び、同じ条件の枝でだけ動くこと（秘密の会話では渡さない）。
 - `test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original` — 目的: Knowledge の URL 取り込みで、URL が PDF なら原本ごと既にある PDF の取り込みへ渡り、済めば一時の写しが消えること。
+- `test_a_numbered_name_continues_from_its_number` — 目的: 番号の付いた名前をもう一度保存しても、「絵 (2) (2).png」のような読みにくい名前にしない。
 
 ### backend/tests/test_usage_placement.py
 
@@ -11765,6 +11777,7 @@
 - Settings: ほかの AONEXIS につながせる（${width}px）
 - Settings: 機械を追加で AONEXIS を選び、6 桁でつなぐ（${width}px）
 - Settings: つなぐとき、逆向きに使わせる物を選ぶ・やめる（${width}px）
+- Settings: つなぎ直すと何が変わるかを、押す前に見せる（${width}px）
 - Settings: 代理の無い AONEXIS の電源（${width}px）
 
 ### frontend/e2e/settings-news-cpu-llm.spec.ts
@@ -12217,7 +12230,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 848・試験 7965・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 848・試験 7978・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 357 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

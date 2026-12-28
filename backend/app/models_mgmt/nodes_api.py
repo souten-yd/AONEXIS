@@ -186,7 +186,7 @@ async def pair_discover(body: PairDiscover, user: User = MANAGE):
 @router.post("/pair/link")
 async def pair_link(body: PairLink, request: Request, db: Session = Depends(get_db), user: User = MANAGE):
     """相手の AONEXIS の画面に出た 6 桁でつなぐ。登録・貸し借りの許可・起こし方までを 1 回で入れる（link/join.py）。番号・鍵は監査に残さない。
-    back があれば、逆向き（相手から、この機械）も続けて入れる。そちらだけ失敗しても、つながりは残す（link/back.py）。"""
+    back があれば、逆向き（相手から、この機械）も続けて入れる。そちらだけ失敗しても、つながりは残す。無ければ、前に許した物を取り消す（link/back.py）。"""
     from app.link import back, join
 
     try:
@@ -199,7 +199,10 @@ async def pair_link(body: PairLink, request: Request, db: Session = Depends(get_
                  metadata={"base_url": node["base_url"], "kind": node["kind"], "trust": node["trust"],
                            "wake": (node.get("pair_auto") or {}).get("wake", "none")})
     if body.back is None:
-        return await _joined(node)
+        done = await back.take_back(instance_id)
+        if done:
+            audit.record(db, "inference_node.link_back", user=user, resource_type="inference_node", resource_id=node["id"], request=request, metadata=done)
+        return {**await _joined(node), **({"back": done} if done else {})}
     things = body.back.model_dump()
     done, out = await asyncio.gather(back.give(node, instance_id, things.pop("addons"), things, user.id), _joined(node))
     audit.record(db, "inference_node.link_back", user=user, resource_type="inference_node", resource_id=node["id"], request=request,

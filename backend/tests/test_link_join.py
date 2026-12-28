@@ -147,7 +147,7 @@ def test_the_machine_is_shown_with_the_agents(pc):
 
     [found] = find(pc.host)["found"]
     assert found == {"via": "aonexis", "host": pc.host, "label": "", "name": "推論 PC", "kind": "linux", "profile": "", "version": "0.468.0",
-                     "pairing_open": True, "registered": False, "registered_as": "", "relink": False, "instance": pc.mark}
+                     "pairing_open": True, "registered": False, "registered_as": "", "relink": False, "off": False, "instance": pc.mark, "lent": None}
     pc.answer["GET", "/link/info"] = [(200, {"schema": "aonexis-link/1", "name": "推論 PC", "open": False})]
     look = pc.client.post(f"{API}/pair/info", json={"host": pc.host, "via": "aonexis"}, headers=CSRF_HEADERS).json()["found"]
     assert look["pairing_open"] is False
@@ -353,11 +353,13 @@ def test_the_other_machine_can_refuse(pc):
     assert nodes.list_nodes() == [] and pc.did("DELETE") == [] and audits("inference_node.link")[-1][1] == "denied"
 
 
-@pytest.mark.parametrize("broken", [[(500, {})], [None, None, None], [(401, {"detail": "鍵が違います"})]])
-def test_a_failure_on_the_way_leaves_nothing(pc, broken):
-    """登録した後の確かめで失敗したら、登録も許可も消し、相手にもやめると伝える。"""
+@pytest.mark.parametrize("broken, status, words", [([(500, {})], 502, "終えられません"), ([None, None, None], 502, "切れました"),
+                                                   ([(401, {"detail": "鍵が違います"})], 409, "相手の機械で、つなぐのをやめました")])
+def test_a_failure_on_the_way_leaves_nothing(pc, broken, status, words):
+    """相手が確定できなければ、登録も許可も作らず、相手にもやめると伝える。"""
     pc.answer["PUT", "/llm/v1/lend/borrowers/me"] = broken
-    assert "取り消しました" in denied(press(pc), 502, "confirm_failed")
+    said = denied(press(pc), status, "confirm_failed")
+    assert words in said and "前のまま" in said
     assert nodes.list_nodes() == [] and not (remote.load().get("machines") or {})
     assert pc.did("DELETE") == ["/llm/v1/lend/borrowers/me"]
 
@@ -368,12 +370,13 @@ def test_a_short_cut_is_tried_again(pc):
 
 
 def test_a_failure_to_register_is_told_to_the_other_side(pc, monkeypatch):
+    """相手が確定した後でも、こちらで登録できなければ、相手の許可を捨ててもらう。"""
     def full(**_kw):
         raise nodes.NodeError("登録できるのは 16 台までです")
 
     monkeypatch.setattr(nodes, "create", full)
     assert "16 台" in denied(press(pc), 422, "register_failed")
-    assert pc.did("DELETE") == ["/llm/v1/lend/borrowers/me"] and pc.did("PUT") == []
+    assert pc.did("PUT") == pc.did("DELETE") == ["/llm/v1/lend/borrowers/me"] and nodes.list_nodes() == []
 
 
 def test_stopping_on_the_way_leaves_nothing(pc, monkeypatch):
@@ -389,13 +392,37 @@ def test_stopping_on_the_way_leaves_nothing(pc, monkeypatch):
         task = asyncio.create_task(join.link(pc.host, CODE))
         async with asyncio.timeout(20):
             await started.wait()
-        assert len(nodes.list_nodes()) == 1
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
 
     asyncio.run(go())
     assert nodes.list_nodes() == [] and pc.did("DELETE") == ["/llm/v1/lend/borrowers/me"]
+
+
+def test_stopping_while_it_is_written_leaves_a_whole_connection(pc, monkeypatch):
+    """書いている途中で取り消されても、登録と許可の片方だけにはならない。相手は確定しているので、つながった形で終える。"""
+    adopt, writing, go_on = remote.adopt, threading.Event(), threading.Event()
+
+    def slow(*args):
+        writing.set()
+        assert go_on.wait(20)
+        return adopt(*args)
+
+    async def go():
+        monkeypatch.setattr(remote, "adopt", slow)
+        task = asyncio.create_task(join.link(pc.host, CODE))
+        assert await asyncio.to_thread(writing.wait, 20)
+        task.cancel()
+        await asyncio.sleep(0)
+        go_on.set()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        [node] = nodes.list_nodes()                             # 頼みが終わった時には、もう書き終えている
+        assert nodes.api_key_of(node) == KEY and remote.permission(node)["state"] == "approved"
+
+    asyncio.run(go())
+    assert pc.did("DELETE") == []
 
 
 def test_being_revoked_on_the_other_side_is_told_with_the_way_back(pc):
@@ -436,6 +463,77 @@ def test_a_failed_reconnection_restores_the_old_registration(pc):
     pc.answer["PUT", "/llm/v1/lend/borrowers/me"] = [(500, {})]
     denied(press(pc), 502, "confirm_failed")
     assert nodes.list_nodes() == [before] and remote.permission(before) == lent and nodes.api_key_of(before) == "typed-by-hand"
+
+
+@pytest.mark.parametrize("again", [False, True])
+def test_going_down_before_the_other_side_confirms_changes_nothing_here(pc, again):
+    """相手が確定するまで、こちらには何も書かない。途中で電源が落ちても、起こし直した後に、使えない登録が残らず、前からのつながりも元のまま。"""
+    if again:
+        by_hand(pc)
+    at_confirm, usual = [], pc.usual
+
+    def answer(method, path):
+        if method == "PUT":
+            at_confirm.append((nodes._path().read_text() if nodes._path().exists() else "", remote.load()))
+        return usual(method, path)
+
+    pc.usual = answer
+    before = (nodes._path().read_text() if nodes._path().exists() else "", remote.load())
+    assert press(pc).status_code == 200
+    assert at_confirm == [before] and len(nodes.list_nodes()) == 1
+
+
+def test_two_connections_to_the_same_machine_at_once(pc, monkeypatch):
+    """両方の機械から同時につなぐと、同じ相手の登録が 2 つ重なる。片方の失敗が、成功した方の登録・許可を消さない。どちらも成功したら、鍵と許可は同じ組になる。"""
+    root, lose = f"http://{pc.host}", {**pc.given, "api_key": "cdk-first-one-loses.link", "secret": "secret-of-the-first-one"}
+    settle, done = join._settle, asyncio.Event()
+
+    async def slow(node, given):
+        if given is not lose:
+            result = await settle(node, given)
+            done.set()
+            return result
+        try:                                                    # 先に始めた方が、もう片方が終わる頃に失敗する
+            async with asyncio.timeout(1):
+                await done.wait()
+        except TimeoutError:
+            pass
+        raise node_pair.PairError(502, "confirm_failed", "切れました")
+
+    async def go(*both):
+        return await asyncio.gather(*[join.enter(root, [], given, "admin") for given in both], return_exceptions=True)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(join, "_settle", slow)
+        first, second = asyncio.run(go(lose, pc.given))
+    assert isinstance(first, node_pair.PairError) and not isinstance(second, BaseException), (first, second)
+    [node] = nodes.list_nodes()
+    assert nodes.api_key_of(node) == KEY and remote.keystore.unseal(remote.permission(node)["secret"]) == SECRET
+
+    pc.seen.clear()
+    join._turns.clear()                                         # 錠は asyncio.run ごとに作り直す
+    assert not [one for one in asyncio.run(go(lose, pc.given)) if isinstance(one, BaseException)]
+    [node] = nodes.list_nodes()
+    asked = [(method, headers["X-Control-Deck-Lend"]) for method, path, _, headers in pc.seen if path.endswith("/borrowers/me")]
+    assert [secret for _, secret in asked] == [asked[0][1]] * 2 + [asked[-1][1]] * 2 and [method for method, _ in asked] == ["PUT", "GET"] * 2      # 1 つずつ
+    held = {lose["secret"]: lose["api_key"], SECRET: KEY}
+    assert held[asked[-1][1]] == nodes.api_key_of(node) and remote.keystore.unseal(remote.permission(node)["secret"]) == asked[-1][1]
+
+
+def test_the_port_chosen_by_hand_to_wake_it_stays(pc):
+    """つなぎ直しても、手で決めた Wake-on-LAN の番号（ポート）は変えない。相手の機械は、番号を知らせてこない。"""
+    by_hand(pc, power={"wake": "wol", "mac_address": "11:22:33:44:55:66", "broadcast": "192.168.1.255", "wake_port": 7})
+    assert press(pc).status_code == 200
+    [node] = nodes.list_nodes()
+    assert (node["power"]["wake"], node["power"]["wake_port"], node["power"]["mac_address"]) == ("wol", 7, "aa:bb:cc:dd:ee:ff")
+
+
+def test_connecting_again_turns_a_disabled_machine_back_on(pc):
+    """「無効」にしてある機械も、つなぎ直せば使える。前もって、そうなると分かる（一覧の off）。"""
+    nodes.update(by_hand(pc)["id"], {"enabled": False})
+    [found] = pc.client.post(f"{API}/pair/discover", json={"hosts": [pc.host]}, headers=CSRF_HEADERS).json()["found"]
+    assert (found["relink"], found["off"]) == (True, True)
+    assert press(pc).status_code == 200 and nodes.list_nodes()[0]["enabled"] is True
 
 
 def test_a_machine_connected_through_an_agent_is_not_added_twice(pc, monkeypatch):
