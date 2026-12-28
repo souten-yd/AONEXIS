@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 589 ファイル、7230 テスト（目的の未記入 7 ファイル）
+- backend: 590 ファイル、7254 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、735 テスト
 
 ## backend（backend/tests）
@@ -125,7 +125,8 @@
 - `test_sleeping_machine_is_woken_and_used` — 目的: 寝ている機械は、使ったときだけ起こして、起きたら続けること。
 - `test_machine_that_cannot_wake_gives_the_reason` — 目的: 起こす設定が無い・起こしても起きないとき、待ち続けずに理由を出すこと。続けて頼まれても、毎回待たせないこと。
 - `test_busy_machine_answers_at_once` — 目的: ゲーム中などの使用中の機械では、待たずに理由を返すこと。
-- `test_a_game_on_the_lender_stops_the_lent_run_at_once` — 目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消し、GPU を空けること。
+- `test_a_game_on_the_lender_stops_the_lent_run_and_it_is_done_again_after_the_game` — 目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消して GPU を空け、ゲームが終わったら最初からやり直すこと。
+- `test_a_game_hands_the_work_to_another_machine_that_lends_the_same_addon` — 目的: 貸す側でゲームが始まったとき、同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直すこと（待たせない）。
 - `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
 - `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
@@ -1241,6 +1242,7 @@
 - `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
 - `test_context_usage_survives_live_websocket_events`
 - `test_deep_progress_available_in_message_snapshot_without_socket`
+- `test_a_reply_cut_by_a_game_on_another_machine_is_made_again_once` — 目的: 返事を作っていた別の機械が途中で止まったとき（ゲームが始まった・切れた）、会話を失敗で終わらせず、その 1 回分だけを作り直す。
 
 ### backend/tests/test_chat_queue.py
 
@@ -5847,6 +5849,10 @@
 - `test_a_refusal_stays_on_the_screen_until_the_next_try` — 目的: 代理が止めるのを断った理由が、次の健康確認（30 秒後）で画面から消えないこと。
 - `test_one_silent_machine_does_not_hold_up_the_health_check` — 使用中かを聞く相手が返事をしなくても、上限で切り上げる（ほかの機械の健康確認が遅れない）。
 - `test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_machine` — 新しい版が保存した知らない動きは「そのまま」と読む。見張りが失敗しても、健康確認は間をあけて続く（待たずに回り続けない）。
+- `test_a_machine_is_not_stopped_right_after_it_came_up` — 目的: 起こしてすぐ眠らせない（待ち時間を 1 分にしてあっても、起きてから 20 分は止めない）。
+- `test_the_wait_grows_with_the_number_of_sleeps_and_stops_at_the_limit` — 目的: 1 日に何度も止めない。4 回目からは待つ時間が延び、12 回で自動は止める。理由は画面に出る。
+- `test_a_machine_that_a_person_turned_on_is_left_alone_unless_it_tells_its_use` — 目的: 代理だけの機械（ゲーム用 PC）は、人が画面の前にいるかを知らせてこない。人が起こした回は止めず、この機械が起こした回だけ止める。
+- `test_a_sleep_by_hand_is_logged_but_a_reboot_is_not`
 - `test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use`
 - `test_cli_calls_the_right_ops`
 - `test_api_power_and_audit`
@@ -5889,6 +5895,9 @@
 - `test_build_shape_matches_node_agent_words`
 - `test_a_quiet_machine_may_be_stopped` — 呼ばれて働く Add-on（GPU を借りる・成果物を書き出す）・動かせない Add-on・待っているだけのシェル・画面に入ったまま触っていない人は数えない。
 - `test_work_that_would_be_lost_is_counted`
+- `test_heavy_work_outside_aonexis_keeps_the_machine_awake` — 目的: SSH を切った後も動く学習・変換のように、AONEXIS の知らない重い仕事がある間は眠らせない。一瞬の描画では止めない。
+- `test_the_sleep_blockers_of_the_os_are_read` — 目的: 更新・バックアップ・動画の再生などが OS に頼んだ「眠らせないで」を尊重する。待たせるだけの印（delay）では止めない。
+- `test_a_schedule_in_the_next_half_hour_keeps_the_machine_awake` — 目的: 予約の直前に眠らせて、すぐ起こすことをしない。控えの間（予約を動かさない機械）は数えない。
 - `test_what_cannot_be_checked_keeps_the_machine_running`
 - `test_the_words_of_a_chat_do_not_leave_the_machine` — Job の題名には会話の書き出しや文書名が入る。鍵を持つほかの機械と、司令塔の閲覧だけの利用者には、件数だけを見せる。
 - `test_build_survives_missing_gpu_and_models`
@@ -5938,6 +5947,10 @@
 - `test_hub_errors_during_press_are_failures_in_japanese`
 - `test_homehub_first_does_not_send_wol_when_the_button_works`
 - `test_wol_first_is_the_default_then_hub_pressed_once` — 2026-12-27 利用者「WOLが使えればそれが優先で、次に…switchbot」。WoL は上限いっぱい待つ（起動の途中で電源ボタンを押すと切れるため）。
+- `test_the_button_is_not_pressed_again_after_a_restart` — 目的: 電源ボタンを押した直後にこの AONEXIS が再起動しても、起きかけの機械をもう一度押さない（2 回押すと切れる）。
+- `test_repeated_failures_back_off_longer_and_tell_people_once` — 目的: 起こせない機械へ、頼まれるたびに知らせを出さない・試し続けない。続けて失敗するほど長く控え、1 回起きれば元に戻る。
+- `test_wol_gives_way_to_the_hub_after_twice_the_usual_wake_time` — 目的: WoL が効かない日に、上限（120 秒）いっぱい待たずにハブへ進む。待つのは、前に起きた秒数の 2 倍（下限つき）。
+- `test_a_machine_that_is_going_to_sleep_is_woken_only_after_it_is_down` — 目的: 眠らせた直後に頼まれたとき、眠る途中の機械へ合図を送らない（取りこぼす。電源ボタンなら切れる）。
 - `test_button_is_not_pressed_while_the_machine_is_running` — OS は起きているが代理が応答しない間（起きかけ・代理だけが止まっている）は、順番の設定によらず押さない（押すと切れる）。
 - `test_button_is_not_pressed_while_someone_is_playing` — 代理が「ゲーム中」と答える機械は動いている。待たずに理由を返す。
 - `test_the_other_way_is_tried_when_one_cannot_be_sent` — Wake-on-LAN を送れない（経路が無い・OS が断る）なら家のハブへ、ハブに届かないなら Wake-on-LAN へ進む。
@@ -6824,6 +6837,20 @@
 - `test_public_for_noesis_is_true_only_for_public_ai_allowed_sources` — 目的: Noesis の公開の分野へ送ってよいかを、決定の読み方を自前で書かずに Decision.public_for_noesis で読む（simbench の送り込みが使う）。
 - `test_noncommercial_open_is_public_but_local_only_and_never_cloud` — 目的: 非営利に限って再利用できる公開資料（CC BY-NC-SA の公開講座など。noncommercial_open）は、区分 public・ai_use local_only・本文を持つ・Noesis の公開の分野へ可、
 - `test_idea_and_case_intake_defaults_match_the_policy_sheet` — 目的: 入口（intake）が種類 idea / case を受けるようになった（2026-12-20・自分の案件とアイデアの印）。区分・ai_use・守る資料かは判定シートと同じ。
+
+### backend/tests/test_power_policy.py
+
+目的: 使っていない機械を、いつ休ませてよいかの決まり（power/policy.py）の試験。 目的: 機械を頻繁に入り切りしないこと。起こしてすぐ眠らせない・回数が増えるほど長く待つ・1 日の上限で自動は止める・ 人が起こした機械（使用中かを知らせてこない機械）には触らない、を数字で守る。 評価: 時刻と記録を渡すだけの関数なので、表（docs/design-power-and-handover.md 2.2）の行を 1 つずつ確かめる。通信・時計・電源には触れない。 根拠: 2026-12-28 利用者「頻繁につけたり落としたりするんではなくて、ある一定の期間使わなくなったら落とすように」「パソコンの寿命を縮めるような操作はあんまりしたくない」。 それまでは「20 分使われなければ止める」だけで、回数を数えていなかった。同じ観点の試験は無い（test_node_ops は、見張りが聞いて止める流れ）。 対象: feature:inference-nodes, file:backend/app/power/policy.py
+
+- `test_a_machine_that_was_just_woken_is_not_put_back_to_sleep` — 待ち時間を 1 分にしてあっても、起きてから 20 分は休ませない。
+- `test_it_waits_the_set_time_after_the_last_use`
+- `test_the_wait_doubles_from_the_fourth_sleep_of_the_day`
+- `test_after_twelve_sleeps_in_a_day_it_is_left_running_and_says_why`
+- `test_sleeps_older_than_a_day_and_sleeps_by_hand_do_not_count`
+- `test_being_woken_right_after_a_sleep_doubles_the_wait` — 止めて 10 分のうちに起こされたら、使い方に合っていない。その日は長く待つ。
+- `test_a_long_wait_chosen_by_the_owner_is_never_shortened`
+- `test_a_machine_that_cannot_tell_its_use_is_only_stopped_when_this_machine_woke_it` — ゲーム用 PC は、人が画面の前にいるかを知らせてこない。人が電源を入れた回は触らない。
+- `test_the_log_keeps_only_the_latest_rows_and_ignores_broken_ones`
 
 ### backend/tests/test_power_schedule.py
 
@@ -9945,6 +9972,8 @@
 - `test_a_full_machine_is_asked_again_later` — 目的: 相手の枠が埋まっていたら、失敗にせず空くのを待つこと。評価: 姿では 4 枠、実際は 1 枠の相手で全部が通り、やり直しに数えない。対象: Full。
 - `test_a_machine_that_stays_full_does_not_hold_the_work` — 評価: 前の記録では早い機械が手一杯のままなら、遅くても空いている機械が残りを動かす。
 - `test_work_of_a_dead_machine_moves_to_another` — 目的: 途中で落ちた機械の仕事が、別の機械で 1 回だけやり直され、全部終わること。評価: 3 つ目を受けた所で落とす。全部通り、落ちた機械は理由つきで外れる。
+- `test_work_on_a_machine_that_starts_a_game_moves_at_once` — 目的: 仕事を任せた機械でゲームが始まったら、切れた機械を待つ長さ（1 分）を待たずに、その仕事を別の機械で 1 回だけやり直すこと。
+- `test_work_that_talks_to_the_outside_is_not_done_twice` — 目的: 外へ通信する仕事（network が none でない）が動き出した後で機械が止まったら、自動ではやり直さず、理由を返して人に任せること。
 - `test_a_standby_machine_steps_in` — 目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
 - `test_only_failures_of_the_machine_are_retried` — コマンドが失敗しただけ・時間切れなら 1 回で終わり、機械の側の失敗だけが別の機械で 1 回やり直される。
 - `test_protected_work_never_goes_out_for_parts` — 目的: 守る資料の仕事では、この機械で動かす分も部品の配布元へ通信しないこと。支度を前に作ってある機械があれば、そこで動くこと。
@@ -12217,8 +12246,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 848・試験 7965・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 357 件
+- 試験ファイル 849・試験 7989・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 365 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12239,7 +12268,8 @@
   - `backend/tests/test_addon_borrowing.py`: `node_wake.wake。根拠: 約束の「健康」「実行」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.ready。根拠: タスク「起こす設定が無い・起きないときは理由を出して失敗」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote._refused（nodes.is_busy_error）・health。根拠: タスク「使用中（busy）なら待たずに理由を返す」。`（ファイルが無い）
-  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently（PLAYING）・remote_run.invoke の取り消し。根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently（PLAYING）・remote_run.invoke（_yielded・_until_free）。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run.invoke（_other_lender = 仕事の配り方の候補と同じ見方）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Watch。根拠: 約束の「途中で通信が切れても 3 分は待ち直す」。2026-12-28 の評価の指摘 6（機械の名前が無く、切れても「実行中」）。`（ファイルが無い）
@@ -12272,6 +12302,8 @@
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_local.py`: `chat_local._binding_for / serving・platforms/macos.py。`（ファイルが無い）
+  - `backend/tests/test_chat_persist.py`: `feature:ai-chat`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_chat_persist.py`: `file:backend/app/workflows/chat_persist.py（_run_chat_job の handed_over・stream_message の rewind）。`（ファイルが無い）
   - `backend/tests/test_chat_space.py`: `api:/api/v1/knowledge`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/search`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_space.py`: `api:/api/v1/patents`（api の一覧に無い（消えた・改名した））
@@ -12397,6 +12429,7 @@
   - `backend/tests/test_node_wake.py`: `nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。`（ファイルが無い）
   - `backend/tests/test_node_wake.py`: `egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。`（ファイルが無い）
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake_homehub.py`: `file:backend/app/models_mgmt/node_wake.py（hub_pressed_at・wake_fails）。`（ファイルが無い）
   - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
   - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
   - `backend/tests/test_ops_tools.py`: `ops_tools の _managed_units・_unit_state・_listening_ports・_log_rows と platforms/linux.py。`（ファイルが無い）
@@ -12433,6 +12466,7 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `LinuxPlatform.web_active / reload_web。根拠: 2026-12-28、実機の試験で検証用の本体が本番の本体を再起動した。`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
+  - `backend/tests/test_power_policy.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams.start・tool・watch_loop。根拠: docs/remote-teams.md の「借りる側の動き」。`（ファイルが無い）
@@ -12550,6 +12584,9 @@
   - `backend/tests/test_work_run.py`: `run._Run._next。根拠: 2026-12-28 の実機で、2 台に並べた方が推論 PC だけより遅かった（この機械で 230 秒・推論 PC で 70 秒の組を、この機械に渡した）。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Borrowed.send・source.Source。根拠: 約束の「同じ project の 2 回目は足りないコミットだけ」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_lose・_again。根拠: 約束の「機械が落ちた・切れたら、列へ戻し、別の機械で動かす」。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `file:backend/app/work/run.py（_lose・_again）`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `file:backend/app/addons/remote.py（PLAYING）。`（ファイルが無い）
+  - `backend/tests/test_work_run.py`: `file:backend/app/work/run.py（_again）。根拠: 設計 4.2「外へ通信する設定の仕事は、同じ事が 2 度起きうるので、やり直さず人に聞く」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。`（ファイルが無い）
   - `backend/tests/test_work_run.py`: `_here・UNABLE。根拠: 約束の「守る資料が入ったプロジェクトは…部品の配布元へも通信しない」。`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
@@ -12596,7 +12633,7 @@
 | `features-registry` | 15 | 32 |
 | `files` | 10 | 8 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 6 |
+| `hardware-tuning` | 1 | 7 |
 | `knowledge` | 29 | 75 |
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
@@ -12611,7 +12648,7 @@
 | `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 124 |
+| `self-update` | 7 | 123 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
