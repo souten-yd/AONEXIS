@@ -564,7 +564,7 @@ async def ingest(records: list[dict], job=None) -> dict:
             if res.get("ref"):
                 added += 1
             refs.append({"ref": res.get("ref", ""), "new": bool(res.get("ref")), "title": rec["title"], "kind": "standard",
-                         **{k: v for k, v in res.items() if k in ("skipped", "summary_error", "ingest_s", "summary_s", "pages")}})
+                         **{k: v for k, v in res.items() if k in ("skipped", "summary_error", "summary_skipped", "ingest_s", "summary_s", "pages")}})
             continue
         name, shard, kind = COLLECTIONS[rec["kind"]]
         if await asyncio.to_thread(store.find_collection, name) is None:

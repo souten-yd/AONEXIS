@@ -11,6 +11,7 @@ from __future__ import annotations
 from app.knowledge.source_snapshot import plumber_input
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
@@ -18,7 +19,7 @@ import time
 from pathlib import Path
 
 from app.config import data_dir
-from app.knowledge import documents, standards, store, source_snapshot, intake
+from app.knowledge import documents, standards, store, source_snapshot, intake, ingest, access_gate
 
 logger = logging.getLogger("control_deck.knowledge.public_standards")
 
@@ -75,9 +76,10 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
     if scope is not None:
         await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
     pages = await asyncio.to_thread(_page_count, path)      # ページ数では拒まない（pdf_ingest が塊ごとに全部読む・#871）
+    receipts = []
     result = await standards.register(
         designation=doc.designation, title=doc.title, edition=doc.revision, status=doc.status,
-        instrument="us_gov_public", pdf_path=path, distribution=doc.distribution, job=job, processing_scope=scope,
+        instrument="us_gov_public", pdf_path=path, distribution=doc.distribution, job=job, processing_scope=scope, receipt_sink=receipts.append if job is not None else None,
         extra_meta=schema_meta(doc), describe_figures=True,        # 公開規格は図の説明も（手元の VLM・2026-12-02 利用者「公開規格は VLM 有効にして」）
         note=f"{doc.publisher} の公開文書（{doc.source_url}）")
     ref = result["doc_ref"]
@@ -86,8 +88,16 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
            "fulltext_stored": result["fulltext_stored"], "ingest_s": round(t_ingest, 1)}
     if summarize and result["fulltext_stored"] and result["license"].get("ai_use") == "allowed":
         t1 = time.monotonic()
+        if job is not None and result.get("unchanged"):
+            out["summary_skipped"] = "unchanged_without_new_receipt"
+            return out
         try:
-            out["summary"] = await summarize_document(ref, complete=complete, job=job)
+            if job is not None:
+                if len(receipts) != 1:
+                    raise store.KnowledgeError("今回保存した文書の識別子がありません")
+                out["summary"] = await summarize_document(ref, complete=complete, job=job, receipt=receipts[0])
+            else:
+                out["summary"] = await summarize_document(ref, complete=complete, job=job)
         except Exception as exc:  # noqa: BLE001 - 要約は補助。失敗しても登録は成功
             logger.warning("要約に失敗しました（%s）: %s", doc.designation, exc)
             out["summary_error"] = f"{type(exc).__name__}: {exc}"[:200]
@@ -143,23 +153,78 @@ async def _complete_local(prompt: str, job=None) -> tuple[str, str]:
     return answer or "", str(target.model)
 
 
-async def summarize_document(ref: str, *, complete=None, job=None, front_chars: int = 9000) -> dict:
+async def summarize_document(ref: str, *, complete=None, job=None, front_chars: int = 9000, receipt=None) -> dict:
     """要約・適用範囲・題名の訳を作って meta に書く（summary・summary_model・summary_at・scope・title_ja）。
     complete は (prompt) → (answer, model) の async 関数（既定はローカルのモデル）。"""
-    doc = await asyncio.to_thread(documents.get_document, ref)
-    from app.knowledge import intake
-
-    if intake.effective_policy(doc)["ai_use"] == "prohibited":
-        raise RuntimeError("この文書は利用条件により AI に入力できません")
-    text = await asyncio.to_thread(documents.document_text, ref)
-    headings = await asyncio.to_thread(_headings, ref)
-    prompt = summary_prompt(doc, _front(text, front_chars), headings)
+    if job is not None:
+        if (not isinstance(receipt, ingest.SummarySource) or receipt.asset.actor is None
+                or receipt.asset.actor[0] != job.id
+                or documents.parse_ref(ref) != (receipt.asset.shard, receipt.asset.doc_id)):
+            raise store.KnowledgeError("今回保存した文書の識別子がありません")
+        prompt = await asyncio.to_thread(_receipt_prompt, receipt, front_chars)
+    else:
+        doc = await asyncio.to_thread(documents.get_document, ref)
+        if intake.effective_policy(doc)["ai_use"] == "prohibited":
+            raise RuntimeError("この文書は利用条件により AI に入力できません")
+        text = await asyncio.to_thread(documents.document_text, ref)
+        headings = await asyncio.to_thread(_headings, ref)
+        prompt = summary_prompt(doc, _front(text, front_chars), headings)
     answer, model = await (complete(prompt) if complete else _complete_local(prompt, job))
     parsed = parse_summary(answer)
     patch = {"summary": parsed["summary"], "summary_model": model, "summary_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
              "scope": parsed["scope"], "title_ja": parsed["title_ja"]}
-    await asyncio.to_thread(merge_meta, ref, patch)
+    if receipt is not None:
+        await asyncio.to_thread(_publish_receipt_summary, receipt, prompt, front_chars, patch)
+    else:
+        await asyncio.to_thread(merge_meta, ref, patch)
     return patch
+
+
+def _summary_material(conn, source, front_chars):
+    receipt = source.asset
+    ref = f"{receipt.shard}:{receipt.doc_id}"
+    doc = documents.get_document(ref, _conn=conn)
+    if (intake.effective_policy(doc)["ai_use"] != "allowed"
+            or not access_gate.allowed(doc, "local")):
+        raise store.KnowledgeError("現在の資料の規則では要約を作れません")
+    row = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (receipt.doc_id,)).fetchone()
+    text = documents._body_text(row, () if row is not None and row[0].strip() else documents._chunks_in(conn, receipt.doc_id))
+    if hashlib.sha256(text.encode()).hexdigest() != source.body_sha:
+        raise store.KnowledgeError("文書の本文が取り込み時と一致しません")
+    rows = conn.execute(
+        "SELECT role, sha256 FROM document_assets WHERE doc_id=? AND role IN ('original','layout') ORDER BY role",
+        (receipt.doc_id,)).fetchall()
+    expected = ([("layout", source.layout_sha)] if source.layout_sha is not None else []) + [("original", receipt.source_sha)]
+    if [tuple(row) for row in rows] != expected:
+        raise store.KnowledgeError("文書の原本・配置が取り込み時と一致しません")
+    headings = []
+    if source.layout_sha is not None:
+        # Read the exact content-addressed bytes, never a second document-id lookup.
+        from app.knowledge import docview
+        raw = store.blob_path(source.layout_sha).read_bytes()
+        if hashlib.sha256(raw).hexdigest() != source.layout_sha:
+            raise store.KnowledgeError("配置ファイルが取り込み時と一致しません")
+        headings = _layout_headings(docview.expand(json.loads(raw)))
+    return summary_prompt(doc, _front(text, front_chars), headings), doc["meta"]
+
+
+def _receipt_prompt(receipt, front_chars):
+    # A short read using the same admission/identity transaction, released before inference.
+    with store.asset_publication(receipt.asset) as conn:
+        prompt, _ = _summary_material(conn, receipt, front_chars)
+        return prompt
+
+
+def _publish_receipt_summary(receipt, expected_prompt, front_chars, patch):
+    # A changed body/layout or incarnation cannot receive an old summary.
+    # The receipt check and meta update share the write transaction.
+    with store.asset_publication(receipt.asset) as conn:
+        current_prompt, meta = _summary_material(conn, receipt, front_chars)
+        if current_prompt != expected_prompt:
+            raise store.KnowledgeError("文書の要約の材料が変わりました")
+        meta.update(patch)
+        conn.execute("UPDATE documents SET meta=? WHERE id=?",
+                     (json.dumps(meta, ensure_ascii=False), receipt.asset.doc_id))
 
 
 def _front(text: str, limit: int) -> str:
@@ -173,7 +238,10 @@ def _headings(ref: str) -> list[str]:
     loaded = docview.load_layout(ref)
     if not loaded:
         return []
-    layout = loaded[0]
+    return _layout_headings(loaded[0])
+
+
+def _layout_headings(layout: dict) -> list[str]:
     out = []
     for page in layout.get("pages", []):
         for block in page.get("blocks", []):

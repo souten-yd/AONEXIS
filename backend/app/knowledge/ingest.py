@@ -18,6 +18,7 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
+from dataclasses import dataclass
 
 from app.config import data_dir
 
@@ -25,6 +26,14 @@ from app.knowledge import docextract, docview, intake, pdf_ingest, pdf_tables, s
 from app.knowledge.reader import classify as reader_classify, core as reader_core, giveup as reader_giveup, exclusive as reader_exclusive, graph as reader_graph, profiles as reader_profiles, tiers as reader_tiers
 
 logger = logging.getLogger("control_deck.knowledge.ingest")
+
+@dataclass(frozen=True)
+class SummarySource:
+    """Internal derivation witness: exact body and layout from this ingestion."""
+    asset: store.AssetIncarnation
+    body_sha: str
+    layout_sha: str | None
+
 
 CLAUSE_HEAD = re.compile(
     r"^[ \t]*((?:\d{1,2}(?:\.\d{1,2}){0,4})|(?:附属書|Annex)\s*[A-ZＡ-Ｚ](?:\.\d{1,2})*)[ \t　]+(\S[^\n]{0,70})$", re.M)
@@ -135,7 +144,7 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                      kind: str = "document", allow_public: bool = False,
                      ext_id: str | None = None, identifiers: list | None = None, job=None, force: bool = False,
                      layout: bool = True, vlm_tables: bool | None = None, profile: str | None = None,
-                     quality: str | None = None, source: str = "", url: str = "", expected_source_sha: str = "", legacy_url_identities: tuple[str, ...] = (), rebuild_source=None, processing_scope=None) -> dict:
+                     quality: str | None = None, source: str = "", url: str = "", expected_source_sha: str = "", legacy_url_identities: tuple[str, ...] = (), rebuild_source=None, processing_scope=None, receipt_sink=None) -> dict:
     """quality: 取り込み品質の段（fast・standard・high・max。reader/tiers.py）。None なら設定の既定。source・url: 原本を取った所（出典）。"""
     tier = reader_tiers.resolve(quality)
     vlm_counter = pdf_ingest.start_vlm_counter()
@@ -268,14 +277,22 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
                 shutil.rmtree(ckpt, ignore_errors=True)
             _progress(job, "同じ PDF が登録済みです", 5, 5)
             return {**result, "pdf": info}
+        layout_sha = None
         if store_fulltext:
             receipt = _require_asset_source(receipt, sha)
             await asyncio.to_thread(_save_assets, receipt, data, extracted, figures, described)
             if layout_result is not None:
-                await asyncio.to_thread(docview.save_layout, receipt.shard, receipt.doc_id, layout_result, figure_shas,
-                                        receipt=receipt)
+                saved_layout = await asyncio.to_thread(docview.save_layout, receipt.shard, receipt.doc_id, layout_result, figure_shas,
+                                                       receipt=receipt)
+                layout_sha = saved_layout["layout_sha"]
         if store_fulltext:
             shutil.rmtree(ckpt, ignore_errors=True)
+        if store_fulltext and receipt_sink is not None:
+            from app.knowledge import documents
+            material = documents._body_text((body or "",), (
+                {"text": c.text, "parent": c.parent, "locator": c.locator or {}} for c in chunks))
+            receipt_sink(SummarySource(receipt, hashlib.sha256(material.encode()).hexdigest(), layout_sha))
+            # Internal handoff only; never serialize receipts in API output.
         _progress(job, "完了", 5, 5)
         return {**result, "pdf": info}
 

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 585 ファイル、7092 テスト（目的の未記入 7 ファイル）
+- backend: 586 ファイル、7093 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -3961,6 +3961,12 @@
 - `test_paper_snapshot_across_actual_queued_policy_and_read`
 - `test_epub_snapshot_survives_path_change_after_admission`
 - `test_source_capture_bound_and_expected_hash`
+
+### backend/tests/test_knowledge_source_summary_receipt.py
+
+目的: 目的: 公開規格取得 Job の要約は今回保存した原本・文書・権限に限定する。 対象: feature:knowledge, api:POST /api/v1/patents/sources/{source}/fetch 評価: synthetic PDF + real queue, mocked source and model; cancel/authority/source changes. 根拠: 旧Jobの要約を別資料へ付けない。
+
+- `test_public_source_summary_receipt`
 
 ### backend/tests/test_knowledge_standard_snapshot.py
 
@@ -12040,7 +12046,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 842・試験 7818・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 843・試験 7819・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12406,11 +12412,11 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 36 |
+| `features-registry` | 15 | 37 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 34 | 74 |
+| `knowledge` | 35 | 74 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
@@ -12423,7 +12429,7 @@
 | `project-lab` | 7 | 24 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 122 |
+| `self-update` | 7 | 123 |
 | `settings` | 2 | 26 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

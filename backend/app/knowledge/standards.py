@@ -53,7 +53,7 @@ async def register(*, designation: str, title: str, edition: str = "", status: s
                    text: str = "", pdf_path: str | source_snapshot.SourceSnapshot = "", permission_ref: str = "", reviewer: str = "",
                    reviewed_on: str = "", granted_storage: str | None = None, granted_ai_use: str | None = None,
                    note: str = "", job=None, distribution: str = "", extra_meta: dict | None = None,
-                   describe_figures: bool = True, processing_scope=None) -> dict:
+                   describe_figures: bool = True, processing_scope=None, receipt_sink=None) -> dict:
     if status not in STATUSES:
         raise store.KnowledgeError("不正な状態です")
     own = _own(designation, edition)
@@ -84,7 +84,7 @@ async def register(*, designation: str, title: str, edition: str = "", status: s
     if pdf_path and store_fulltext:
         result = await ingest.ingest_pdf(COLLECTION, pdf_path, title=label, clauses=True, admission=admission,
                                          meta=meta, ext_id=ext_id, identifiers=own, job=job,
-                                         describe_figures=describe_figures, processing_scope=scope)
+                                         describe_figures=describe_figures, processing_scope=scope, receipt_sink=receipt_sink)
     else:
         result = await ingest.ingest_text(COLLECTION, text, title=label, source=designation, clauses=True,
                                           admission=admission, metadata_only=not text.strip(), meta=meta,
@@ -92,7 +92,8 @@ async def register(*, designation: str, title: str, edition: str = "", status: s
     if status == "current":
         await asyncio.to_thread(_supersede_older, own[0], result["doc_id"])
     return {"doc_ref": f"standards:{result['doc_id']}", "license": admission.decision,
-            "fulltext_stored": store_fulltext and bool(text.strip() or pdf_path)}
+            "fulltext_stored": store_fulltext and bool(text.strip() or pdf_path),
+            **({"unchanged": bool(result.get("unchanged"))} if receipt_sink is not None else {})}
 
 
 def _supersede_older(ident: biblio.Identifier, keep_doc: int) -> None:
