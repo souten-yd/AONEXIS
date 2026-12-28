@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { type LentThings, lendingKey } from "../../api/addonLending";
+import { nodesKey } from "../../api/inferenceNodes";
 import { type LinkWindow, closeLinkWindow, fetchLinkWindow, linkKey, openLinkWindow } from "../../api/link";
 import { useToasts } from "../../stores";
 import { LendChoice, NOTHING, PERMITS, lentNames, nothing, useLending } from "./AddonLendingSettings";
@@ -18,6 +19,12 @@ const ENDED: Partial<Record<LinkWindow["state"], string>> = {
   failed: "相手の機械が、つなぐのを終えられませんでした。何も残していません。もう一度「つなぐ」を押してください。",
 };
 
+/** 逆向き（この機械から、番号を入れた機械を使う）の様子。 */
+const BACK: Record<LinkWindow["back"], (name: string) => string> = {
+  "": () => "", waiting: (name) => `この機械からも ${name} を使えるようにしています…`, linked: (name) => `この機械からも ${name} を使えます。何をどの機械で動かすかは「仕事の配り方」で決めます。`,
+  failed: (name) => `この機械から ${name} は使えません。理由は、番号を入れた機械の画面に出ています。`,
+};
+
 export function LinkOffer() {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
@@ -26,7 +33,7 @@ export function LinkOffer() {
   const [some, setSome] = useState<LentThings>(NOTHING);
   const { data: view } = useQuery({
     queryKey: linkKey, queryFn: fetchLinkWindow,
-    refetchInterval: (q) => (["open", "joining"].includes(q.state.data?.state ?? "") ? 3000 : false),
+    refetchInterval: (q) => (["open", "joining"].includes(q.state.data?.state ?? "") || q.state.data?.back === "waiting" ? 3000 : false),
   });
   const act = useMutation({
     mutationFn: (run: () => Promise<LinkWindow>) => run(),
@@ -35,6 +42,8 @@ export function LinkOffer() {
   });
   const linked = view?.state === "linked";
   useEffect(() => { if (linked) void qc.invalidateQueries({ queryKey: lendingKey }); }, [linked, qc]);
+  const back = view?.back;
+  useEffect(() => { if (back === "linked") void qc.invalidateQueries({ queryKey: nodesKey }); }, [back, qc]);
   if (!view || !lending) return null;
 
   const all: LentThings = { addons: lending.addons.map((addon) => addon.id), teams: true, work: true, desk: true, power: true };
@@ -60,7 +69,7 @@ export function LinkOffer() {
         <div className="space-y-3">
           {linked && (
             <p role="status" className="rounded-xl bg-emerald-500/10 p-3 text-sm text-emerald-800 dark:text-emerald-300" data-testid="link-done">
-              <b className="break-words">{view.name} とつながりました</b><span className="mt-0.5 block text-xs">使わせる物を変える・取り消すのは、下の「ほかの機械へ貸す」です。</span>
+              <b className="break-words">{view.name} とつながりました</b>{view.back && <span className="mt-0.5 block text-xs" data-testid="link-done-back">{BACK[view.back](view.name)}</span>}<span className="mt-0.5 block text-xs">使わせる物を変える・取り消すのは、下の「ほかの機械へ貸す」です。</span>
             </p>
           )}
           {ENDED[view.state] && <p role="alert" className="rounded-xl bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-300" data-testid="link-ended">{ENDED[view.state]}</p>}
@@ -68,6 +77,7 @@ export function LinkOffer() {
           {mode === "some" && <LendChoice addons={lending.addons} chosen={some} onChange={setSome} />}
           <p className={`break-words ${settingsHintClass}`} data-testid="link-things">使わせる物: {["モデル", ...(nothing(things) ? [] : [lentNames(things, lending.addons)])].join("・")}</p>
           {mode === "all" && <p className={`break-words ${settingsHintClass}`} data-testid="link-strong">{PERMITS.find(([key]) => key === "desk")![3]}。</p>}
+          <p className={settingsHintClass}>番号を入れた機械が許せば、この機械からも、その機械を「自分の機械」として使えます（守る資料も渡せる相手になります）。</p>
           <button type="button" className={main} disabled={act.isPending} onClick={() => act.mutate(() => openLinkWindow(things))}>{act.isPending ? "番号を出しています…" : "つなぐ"}</button>
         </div>
       )}

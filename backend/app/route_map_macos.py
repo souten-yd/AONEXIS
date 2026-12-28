@@ -152,6 +152,7 @@ LINES: dict[str, Line] = {
     "link-window": _same("link_offer"),
     "link-pair": _same("link_offer"),
     "link-join": _same("link_join"),
+    "link-back": _same("link_back"),
     "power-lend": Line("replaced", "眠らせるのは pmset、電源を切るのは System Events（初回だけ、この Mac の画面で許可が要る）", (_MAC,), "sleepnow",
                        tests=("test_link_offer",)),
     "standby-send": _same("standby_copy", "standby_roles"),

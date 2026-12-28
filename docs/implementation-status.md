@@ -1,13 +1,26 @@
 # 実装状況
 
+## 2026-12-28 [共通] 借りた Add-on を OpenCode・Claude・Codex・端末から使う。機械の間を 1 つの束でつなぎ、速くする
+
+約束と実測は `docs/addon-lending.md`「どこから使えるか」「速さ」。
+
+- **使える所**: MediaForge・SonicForge を入れていない機械でも、ほかの機械にあれば同じ名前の道具として並ぶ。`./deck.sh addon list / show / run / mcp`（`addons/tool_cli.py`）を足した。道具の口（`agent-mcp`）は、OpenCode を入れていなくても開く。答えに、届いたファイルの場所（`received`）が入る。
+- **束**（`nodes.http_client`）: モデル・Add-on・ファイル・画面の通信が、機械ごとに同じ接続を使い回す。検査（出口・証明書のピン）は、つなぐたびのまま。
+- **まとめ送り**（`remote_run.upload`・`lending.put_upload`）: 3 つ先まで返事を待たずに送る。
+- **縮め直しをやめる**（`security/compression.py`）: 縮まないファイルまで gzip にかけ、同じ機械の中でも 42 MB/秒 で頭打ちだった。外して 4,100 MB/秒。JSON と画面の圧縮は段 9 → 5（大きさはほぼ同じで、時間は 1/2〜1/4）。
+- 試験: `test_addon_tool_cli.py`、`test_addon_lending.py`・`test_addon_borrowing.py`（まとめ送り）、`test_inference_nodes.py`（束）、`test_compression.py`。
+- 未確認: 本物の MediaForge・SonicForge、本物の Claude Code・Codex からの登録、代理（ControlDeckNode）ごしの速さ。
+
 ## 2026-12-28 [共通] AONEXIS どうしを、6 桁の番号だけでつなぐ
 
-相手の画面の「つなぐ」で出た 6 桁を、手元の「機械を追加」に入れるだけで、登録・貸し借りの許可・起こし方まで済む。相手に代理（ControlDeckNode）は要らない（約束は `docs/connect-machines.md`）。
+相手の画面の「つなぐ」で出た 6 桁を、手元の「機械を追加」に入れるだけで、登録・貸し借りの許可・起こし方までが、両方向に済む。代理（ControlDeckNode）も、設定ファイルの手直しも要らない（約束は `docs/connect-machines.md`）。
 
 - **つながせる側**（`link/offer.py`・設定 › 別の機械 › ほかの AONEXIS につながせる）: 使わせる物は、全部か選ぶか。番号は 10 分・1 回・間違い 5 回まで。渡す鍵はその相手だけの物で、貸し出しを取り消すと一緒に使えなくなる。
 - **つなぐ側**（`link/join.py`・機械を追加）: 代理と並べて探す。前に手で登録した同じ宛先は入れ直しになる。途中で失敗したら、どちらの機械にも残さない。
+- **両方向**（`link/back.py`・`POST /llm/v1/lend/back`）: 「こちらの機械も、○○ から使えるようにする」（初めは入。モデルだけ）で、相手からも手元の AI を使える。相手から届かなければ、片道は残し、理由と直し方を出す。取り消しは向きごと。
+- **宛先の許し**（`nodes.link_addresses`・`egress.only_policy`）: 選んだ 1 つの住所だけを、機械の登録が持つ。`egress.lan_allowed_hosts` は要らず、広げもしない。`tailscale serve` の https だけで答える機械も見つかる。
 - **電源**（`power/lent.py`・許可 `power`）: 代理が無くても、任された機械を眠らせる・切ることができる（使っていないときの自動も）。相手が使用中か、相手の OS が許していなければ、理由を出して止めない。
-- 試験: `test_link_offer.py`・`test_link_join.py`、画面は `settings-link.spec.ts`。この Mac に AONEXIS を 2 つ起こし、つなぐ → 会話・拡張機能・仕事の配り方で使う → つなぎ直す → 取り消す、までを通した。
+- 試験: `test_link_offer.py`・`test_link_join.py`・`test_link_back.py`、画面は `settings-link.spec.ts`。この Mac に AONEXIS を 2 つ起こし、作り物の Tailscale の中で、つなぐ → 会話・拡張機能・仕事の配り方で使う → 相手から手元の AI を使う → つなぎ直す → 片方だけ取り消す → 届かないとき、までを通した。互いに相手を指した依頼が回り続けないことも見た。
 - 未確認: 実際の推論 PC とのつなぎ、本物の Tailscale ごしの通信、本物の電源の操作と Wake-on-LAN。
 ## 2026-12-28 [共通] 機械の間でファイルとフォルダを写す・ほかの機械のファイルを会話に添える
 

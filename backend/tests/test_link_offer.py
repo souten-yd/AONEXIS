@@ -77,7 +77,12 @@ def wrong(code: str) -> str:
 
 def test_the_number_shown_here_connects_the_other_machine_once(desk):
     """番号を出す → 相手が入れる → 登録を終えたと言ってくる、で初めてつながる。渡した物で、貸し借りの口がそのまま使える。"""
-    assert send("GET", INFO).json() | {"name": "", "version": ""} == {"schema": "aonexis-link/1", "name": "", "version": "", "os": send("GET", INFO).json()["os"], "open": False}
+    from app.addons import remote
+    from app.link import offer
+
+    assert send("GET", INFO).json() | {"name": "", "version": ""} == {"schema": "aonexis-link/1", "name": "", "version": "", "os": send("GET", INFO).json()["os"],
+                                                                         "instance": offer.instance_of(remote._instance_id()), "open": False}
+    assert remote._instance_id() not in send("GET", INFO).text                             # 許可の行に使う値そのものは、つなぐ前には出さない
     code = desk.open_window()
     assert len(code) == 6 and code.isdigit()
     assert send("GET", INFO).json()["open"] is True and code not in send("GET", INFO).text
@@ -87,7 +92,7 @@ def test_the_number_shown_here_connects_the_other_machine_once(desk):
     given = pair(code).json()
     assert given["schema"] == "aonexis-link/1" and given["name"] and given["os"] in ("linux", "mac")
     assert given["api_key"] != desk.key and set(given["network"]) >= {"interfaces", "preferred_wake", "wake_issue", "power"}
-    assert desk.window() == {"state": "joining", "code": "", "name": "司令塔", "expires_in": 0}
+    assert desk.window() == {"state": "joining", "code": "", "name": "司令塔", "back": "", "expires_in": 0}
     refused(pair(code), 409, "window_closed")                                             # 番号は 1 回きり
 
     body = me(given, "PUT").json()
@@ -143,7 +148,7 @@ def test_five_wrong_numbers_close_the_window(desk):
     for _ in range(5):
         assert "番号" in refused(pair(wrong(code)), 403, "bad_code")["message"]
     refused(pair(code), 409, "window_closed")
-    assert desk.window() == {"state": "wrong", "code": "", "name": "", "expires_in": 0}
+    assert desk.window() == {"state": "wrong", "code": "", "name": "", "back": "", "expires_in": 0}
     assert [row[1] for row in audits("link.pair")[-5:]] == ["denied"] * 5
     assert pair(desk.open_window()).status_code == 200                                      # 押し直せば、また使える
 

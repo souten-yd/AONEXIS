@@ -684,7 +684,7 @@ def relay_headers(node: dict, request: Any = None, usage: str = "") -> dict[str,
     相手の機械の先の外部モデル（cloud:・RunPod）へ出さないため（代理が付ける印と同じ）。外の機械へは鍵のほかは何も送らない。"""
     headers = nodes.auth_headers(node)
     if not nodes.is_hand(node):
-        return headers
+        return {**headers, RELAY_HEADER: "1"} if node.get("instance") else headers      # つないだ AONEXIS どうしは、手元と確かめる前（起動の直後）でも、回り込ませない
     from app.models_mgmt import gateway, usage_placement
 
     given = getattr(request, "headers", None) or {}
@@ -703,7 +703,7 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
 
             base = runpod.node_base_url(node)
         else:
-            base = nodes.normalize_url(node["base_url"])
+            base = nodes.base_of(node)
     except ValueError as exc:
         nodes.report_failure(node, str(exc))
         raise _Retry from exc
@@ -862,7 +862,7 @@ async def _relay_raw(node: dict, path: str, *, json_body: Any = None, data: dict
 
             base = runpod.node_base_url(node)
         else:
-            base = nodes.normalize_url(node["base_url"])
+            base = nodes.base_of(node)
     except ValueError as exc:
         nodes.report_failure(node, str(exc))
         raise _Retry from exc
