@@ -667,28 +667,78 @@ def test_busy_machine_answers_at_once(world):
     assert health["status"] == "degraded" and "ゲーム中" in health["message"]
 
 
-def test_a_game_on_the_lender_stops_the_lent_run_at_once(world, monkeypatch):
-    """目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消し、GPU を空けること。
-    評価: 動いている途中でゲーム中になると、待ち直しの上限（ここでは 60 秒）を待たずに lender_busy で終わり、貸す側の仕事は取り消されている。
-    対象: remote.Link.patiently（PLAYING）・remote_run.invoke の取り消し。根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。"""
-    from app.addons import remote
-
-    monkeypatch.setattr(remote, "RECONNECT_S", 60)
-    world.borrow()
+def _game_starts_after_the_run_began(world, monkeypatch) -> None:
+    """貸した仕事が始まった直後に、貸す側（pc）でゲームが始まる。"""
     world.lender.hold = True
     route = world.lender._route
+    began = []
 
     def then_a_game(method, path, *rest):
         answer = route(method, path, *rest)
-        if (method, path) == ("POST", "/runs"):
+        if (method, path) == ("POST", "/runs") and not began:
+            began.append(1)
             world.lender.busy = "gaming"
         return answer
 
     monkeypatch.setattr(world.lender, "_route", then_a_game)
+
+
+def test_a_game_on_the_lender_stops_the_lent_run_and_it_is_done_again_after_the_game(world, monkeypatch):
+    """目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消して GPU を空け、ゲームが終わったら最初からやり直すこと。
+      同じ Add-on を貸してくれる機械がほかに無いときの動き。同じ回を 2 度は動かさない（印は回ごとに新しい）。
+    評価: ゲーム中になると、待ち直しの上限（ここでは 60 秒）を待たずに貸す側の仕事が取り消され、Job は「ゲームが終わるのを待っています」になる。
+      ゲームが終わると、別の印でもう 1 回だけ動いて、答えが返る。
+    対象: remote.Link.patiently（PLAYING）・remote_run.invoke（_yielded・_until_free）。
+    根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。2026-12-28 利用者「ゲーム開始されたらすぐに明け渡して、できてない仕事に関しては他の PC が受け継ぐ」。"""
+    from app.addons import remote, remote_run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 60)
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    _game_starts_after_the_run_began(world, monkeypatch)
+
+    def the_game_ends():
+        _until(lambda: len(world.lender.calls("POST", r"/runs/[^/]+/cancel")) == 1)
+        time.sleep(0.3)
+        world.lender.hold, world.lender.busy = False, ""
+
+    threading.Thread(target=the_game_ends, daemon=True).start()
     began = time.monotonic()
-    failed = world.tool(prompt="a")["error"]
-    assert failed.code == "lender_busy" and "ゲーム中" in str(failed) and time.monotonic() - began < 20
-    assert len(world.lender.runs) == 1 and len(world.lender.calls("POST", r"/runs/[^/]+/cancel")) == 1
+    done = world.tool(prompt="a")
+    assert done["error"] is None and done["output"]["ok"] is True and time.monotonic() - began < 20
+    first, second = world.lender.runs.values()
+    assert first["view"]["state"] == "canceled" and second["view"]["state"] == "succeeded" and first["key"] != second["key"]
+    assert "ゲームが終わるのを待っています" in done["seen"] and "終わるのを待って、最初からやり直します" in world.logs(done["job"])
+
+
+def test_a_game_hands_the_work_to_another_machine_that_lends_the_same_addon(world, monkeypatch):
+    """目的: 貸す側でゲームが始まったとき、同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直すこと（待たせない）。
+      引き継ぐのは 1 回だけで、登録（どの機械の Add-on を使うか）は黙って書き換えない。
+    評価: 2 台目の偽の貸す側を足し、1 台目で始まった仕事が取り消され、2 台目で 1 回だけ動いて答えが返ることを見る。
+    対象: remote_run.invoke（_other_lender = 仕事の配り方の候補と同じ見方）。
+    根拠: 2026-12-28 利用者「ゲーム開始されたらすぐに明け渡して、できてない仕事に関しては他の PC が受け継ぐ」。"""
+    from app.addons import registry, remote_run
+    from app.models_mgmt import nodes
+
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    other = Lender()
+    try:
+        other.output = {"ok": True, "by": "other"}
+        world.call(nodes.probe, nodes.create(name="もう 1 台", base_url=other.url, api_key=GATEWAY_KEY, trust="home_lan", trust_ack=True, node_id="pc2"))
+        assert world.client.post("/api/v1/addon-borrow/machines/pc2/request", headers=CSRF_HEADERS).status_code == 200
+        other.approve("media-forge")
+        assert world.client.get("/api/v1/addon-borrow/machines/pc2").json()["permission"] == "approved"
+        _game_starts_after_the_run_began(world, monkeypatch)
+        began = time.monotonic()
+        done = world.tool(prompt="a")
+        assert done["error"] is None and done["output"]["by"] == "other" and time.monotonic() - began < 20
+        [first], [second] = world.lender.runs.values(), other.runs.values()
+        assert first["view"]["state"] == "canceled" and second["view"]["state"] == "succeeded" and first["key"] != second["key"]
+        assert "もう 1 台 で最初からやり直します" in world.logs(done["job"]) and registry.machine_of("media-forge") == "pc"
+    finally:
+        other.down = True
+        other.close()
 
 
 @pytest.mark.parametrize("refusal", ["unnoticed", "server_down"])

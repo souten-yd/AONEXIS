@@ -383,6 +383,45 @@ def test_work_of_a_dead_machine_moves_to_another(farm):
     assert lost["state"] == "lost" and "通信が切れたまま" in lost["said"]
 
 
+def test_work_on_a_machine_that_starts_a_game_moves_at_once(farm, monkeypatch):
+    """目的: 仕事を任せた機械でゲームが始まったら、切れた機械を待つ長さ（1 分）を待たずに、その仕事を別の機械で 1 回だけやり直すこと。
+    評価: 3 つ目を受けた所で「ゲーム中」と断り始める偽の機械。待つ長さを 30 秒にしても、数秒で全部通る。外した理由に「ゲーム中」と出る。
+    対象: feature:distributed-work, file:backend/app/work/run.py（_lose・_again）, file:backend/app/addons/remote.py（PLAYING）。
+    根拠: 2026-12-28 利用者「ゲーム開始されたらすぐに明け渡して、できてない仕事に関しては他の PC が受け継ぐ」。"""
+    from app.addons import remote
+    from app.work import run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 30)
+    monkeypatch.setattr(run, "LOST_S", 30)
+    pc = farm.add("pc")
+    work = pc._work
+
+    def then_a_game(method, path, query, body):
+        answer = work(method, path, query, body)
+        if len(pc.units) >= 3:
+            pc.busy = "gaming"
+        return answer
+
+    monkeypatch.setattr(pc, "_work", then_a_game)
+    began = time.monotonic()
+    report = farm.run(units(12, "ok 0.1"), spread="many")
+    assert report.passed and time.monotonic() - began < 10
+    moved = [row for row in report.rows if row.tries == 2]
+    assert moved and all(row.machine == "local" for row in moved) and sorted(farm.boxes) == sorted(set(farm.boxes))      # 同じ仕事を、この機械で 2 度は動かさない
+    assert report.machines["pc"]["state"] == "lost" and "ゲーム中" in report.machines["pc"]["said"]
+
+
+def test_work_that_talks_to_the_outside_is_not_done_twice(farm):
+    """目的: 外へ通信する仕事（network が none でない）が動き出した後で機械が止まったら、自動ではやり直さず、理由を返して人に任せること。
+    評価: 相手の再起動で中断した仕事。通信しない仕事は別の機械で通り、通信する仕事は 1 回で終わって文に理由が出る。
+    対象: file:backend/app/work/run.py（_again）。根拠: 設計 4.2「外へ通信する設定の仕事は、同じ事が 2 度起きうるので、やり直さず人に聞く」。"""
+    farm.add("pc")
+    farm.boxes.append("u0")
+    report = farm.run([Unit(id="u0", name="a", command="once_interrupted", network="packages")], machines=["pc", "local"], spread="one")
+    row = report.rows[0]
+    assert (row.state, row.result.code, row.tries, row.machine) == ("error", "interrupted", 1, "pc") and "自動ではやり直しません" in row.result.message
+
+
 def test_a_standby_machine_steps_in(farm):
     """目的: 1 台で動かしていて落ちたとき、自動なら控えの機械が代わり、手で 1 台に決めていたら、ほかへ回さず理由を返すこと。
     対象: Choice.standby・_settle。根拠: 約束の「黙って別の機械へ回さない」。"""

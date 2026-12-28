@@ -2,6 +2,10 @@
 
 起こす → 資料を送る → 始める → 様子を待つ → 受け取る。頼んだ側の Job には段を出し続け、取り消しは貸す側へも伝える。
 受け取りに失敗しても、できあがった仕事は失敗にしない（理由を Job に残して控えておき、次に相手が起きたとき・開いたときに取り直す）。
+
+相手がゲーム・配信を始めて止まったら（docs/design-power-and-handover.md 4.2）: 同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直す。
+無ければ、始めていた仕事は「ゲームが終わるのを待っています」として待ち、終わったら同じ機械で最初からやり直す。どちらも 1 回だけ。
+やり直すのは頼んだ側（ここ）だけで、貸す側は止まった仕事を自分からは再開しない。印（key）は回ごとに新しいので、同じ回が 2 度動くことは無い。
 """
 from __future__ import annotations
 
@@ -42,6 +46,10 @@ RETRY_EVERY_S = 300.0          # 受け取れなかった物を、相手が起�
 RETRY_MAX_S = 6 * 3600.0
 KEEP_WAITING_S = 3 * 86400     # 貸す側の渡す箱と同じ長さ
 MAX_WAITING = 200
+HANDOVERS = 1                  # 相手のゲームで止まった仕事を、やり直す回数
+YIELD_WAIT_S = 6 * 3600.0      # ゲームが終わるのを待つ上限
+YIELD_POLL_S = 15.0
+CUT_SHORT = frozenset({"interrupted", "lender_lost", "lender_unreachable"})      # 相手が落ちた・切れた（ゲームで落とされたのかは、機械の様子で見分ける）
 FINISHED = frozenset({"succeeded", "failed", "canceled"})
 PHASES = {"waiting_resource": "GPU の順番を待っています", "starting": "準備しています", "generating": "作っています",
           "postprocess": "仕上げています", "validate": "確かめています", "package": "まとめています"}
@@ -288,6 +296,67 @@ async def _ticking(work: Awaitable[Any], tick: Callable[[], None]) -> Any:
 
 async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], refs: list[str], *,
                  subject: str, actor_user_id: int | None, grant_ids: tuple[str, ...] | None, local_only: bool) -> dict[str, Any]:
+    """借りている Add-on を動かし、答えを返す。相手がゲーム・配信で止まったときだけ、別の機械か、ゲームの後の同じ機械で、最初からやり直す。"""
+    tried = [machine]
+    while True:
+        try:
+            return await _invoke(tried[-1], kind, addon_id, contribution_id, payload, refs, subject=subject, actor_user_id=actor_user_id,
+                                 grant_ids=grant_ids, local_only=local_only)
+        except RemoteError as exc:
+            if len(tried) > HANDOVERS or not (reason := await _yielded(tried[-1], exc)):
+                raise
+            node = await remote.lender(tried[-1])
+            watch = _Watch(subject, str(node["name"]))
+            said = "ゲーム" if reason == "gaming" else "配信"
+            if other := await _other_lender(addon_id, tried, local_only or watch.local_only):
+                watch.log(f"{node['name']} で{said}が始まったので、{other['name']} で最初からやり直します", "handed_over")
+                tried.append(other["id"])
+            elif exc.data.get("started"):
+                watch.log(f"{node['name']} で{said}が始まりました。終わるのを待って、最初からやり直します", "waiting_game")
+                await _until_free(node, watch, said, exc)
+                tried.append(tried[-1])
+            else:
+                raise
+
+
+async def _yielded(machine: str, exc: RemoteError) -> str:
+    """相手がゲーム・配信に明け渡したための失敗か（gaming・streaming。違えば空）。"""
+    if exc.code == "lender_busy":
+        return str(exc.data.get("reason") or "") if exc.data.get("reason") in remote.PLAYING else ""
+    if exc.code not in CUT_SHORT or (node := nodes.get(machine)) is None:
+        return ""
+    await nodes.probe(node)
+    state = nodes.state(machine)
+    return state.busy_reason if state.busy and state.busy_reason in remote.PLAYING else ""
+
+
+async def _other_lender(addon_id: str, tried: list[str], local_only: bool) -> dict[str, Any] | None:
+    """同じ Add-on を貸してくれる、まだ試していない別の機械（仕事の配り方の候補と同じ見方。起きている機械が先）。"""
+    from app.placement import choose, machines as places
+    from app.placement.store import Setting
+
+    rows = await places.listing()
+    refused = choose.choose(rows, [choose.Task()], Setting(), kind=f"addon:{addon_id}", local_only=local_only).refused
+    able = [row for row in rows if not row["here"] and row["id"] not in tried and row["id"] not in refused and (row["awake"] or row["wakeable"])]
+    return min(able, key=lambda row: not row["awake"], default=None)
+
+
+async def _until_free(node: dict, watch: _Watch, said: str, why: RemoteError) -> None:
+    """相手のゲーム・配信が終わるまで待つ（Job を取り消せば、すぐ止まる）。上限を過ぎたら、元の失敗で終わる。"""
+    deadline = time.monotonic() + YIELD_WAIT_S
+    while True:
+        watch.say(f"{said}が終わるのを待っています")
+        await asyncio.sleep(YIELD_POLL_S)
+        await nodes.probe(node)
+        state = nodes.state(node["id"])
+        if state.healthy and not state.busy:
+            return
+        if time.monotonic() >= deadline:
+            raise why
+
+
+async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], refs: list[str], *,
+                  subject: str, actor_user_id: int | None, grant_ids: tuple[str, ...] | None, local_only: bool) -> dict[str, Any]:
     """借りている Add-on を 1 回動かし、答え（Add-on の答えのまま）を返す。refs は payload の中の grant の id。"""
     if kind not in KINDS:
         raise RemoteError("contribution_unavailable", "この操作は、ほかの機械の Add-on では使えません", 409)
@@ -320,9 +389,11 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
 
         try:
             view = await _ticking(work(), tick)
-        except BaseException:
+        except BaseException as exc:
             # 取り消し・通信切れ・こちらの失敗のどれでも、貸す側で走り続けさせない。伝わるまでは待たせすぎない
             await asyncio.wait({_spawn(run.cancel())}, timeout=CANCEL_WAIT_S)
+            if isinstance(exc, RemoteError) and run.body is not None:
+                exc.data = {**exc.data, "started": True}
             raise
     if view["state"] == "succeeded" and isinstance(view.get("output"), dict):
         return view["output"]
@@ -334,7 +405,7 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
     if failure.get("message"):
         watch.log(f"{node['name']}: {str(failure['message'])[:200]}", code)
     said = {"canceled": f"{node['name']} の側で取り消されました", "interrupted": f"{node['name']} の AONEXIS が再起動したため中断しました"}.get(code)
-    raise RemoteError(code, said or f"拡張機能の実行に失敗しました（{code}）", data={"status": view["state"]}, upstream_job_id=view.get("job_id"))
+    raise RemoteError(code, said or f"拡張機能の実行に失敗しました（{code}）", data={"status": view["state"], "started": True}, upstream_job_id=view.get("job_id"))
 
 
 # ---- 受け取り ----

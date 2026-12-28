@@ -972,3 +972,74 @@ def test_deep_progress_available_in_message_snapshot_without_socket(admin_client
             release.set()
     finally:
         release.set()
+
+
+def test_a_reply_cut_by_a_game_on_another_machine_is_made_again_once(client, monkeypatch):
+    """目的: 返事を作っていた別の機械が途中で止まったとき（ゲームが始まった・切れた）、会話を失敗で終わらせず、その 1 回分だけを作り直す。
+      途中まで出した文は残さず（2 つの返事が混ざらない）、作り直しは 1 回だけ。
+    評価: 1 回目に途中まで流してから node_aborted で落ちる偽の LLM。保存された返事・画面へ流れた出来事（rewind）・LLM を呼んだ回数を見る。
+      2 回とも落ちるなら、失敗で終わる（何度も回さない）。
+    対象: feature:ai-chat, file:backend/app/workflows/chat_persist.py（_run_chat_job の handed_over・stream_message の rewind）。
+    根拠: 2026-12-28 利用者「ゲーム開始されたらすぐに明け渡して、できてない仕事に関しては他の PC が受け継ぐ」。
+      それまでは、送り始めた後の中断は「中断」で終わり、だれも続きを始めなかった（docs/design-power-and-handover.md 4.2）。"""
+    import asyncio
+
+    import app.workflows.chat_persist as cp
+    from app.database import SessionLocal
+    from app.jobs import service as jobs
+    from app.models import ChatMessage, Conversation
+    from app.models_mgmt.runtime_provider import RuntimeChunk, RuntimeProviderError
+    from app.workflows import rag
+
+    calls = {"n": 0, "always": False}
+
+    class Provider:
+        tools_verified = False
+
+        async def stream_chat(self, request, request_id=None):
+            calls["n"] += 1
+            if calls["n"] == 1 or calls["always"]:
+                yield RuntimeChunk("thinking", content="考え中")
+                yield RuntimeChunk("content", content="途中まで")
+                raise RuntimeProviderError("中断・ゲーム中", upstream={"code": "node_aborted", "message": "中断・ゲーム中"})
+            yield RuntimeChunk("content", content="作り直した答え")
+
+        async def cancel(self, request_id):
+            return False
+
+    async def fake_ctx(base_url, model):
+        return 32768
+
+    monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda base: Provider())
+    monkeypatch.setattr(cp, "_context_max", fake_ctx)
+    monkeypatch.setattr(rag, "collection_exists", lambda name: False)
+
+    def run(conv, msg):
+        with SessionLocal() as db:
+            db.add(Conversation(id=conv, owner_user_id=None))
+            db.flush()
+            db.add(ChatMessage(id=msg, conversation_id=conv, role="assistant", status="generating"))
+            db.commit()
+
+        async def scenario():
+            job = jobs.create("chat.completion", "t", lambda j: cp._run_chat_job(
+                j, msg, conv, [{"role": "user", "content": "こんにちは"}],
+                {"base_url": "http://127.0.0.1:9/v1", "model": "m", "thinking": "off", "max_output_tokens": 128, "owner_user_id": 4344, "mode": "chat"}))
+            for _ in range(300):
+                await asyncio.sleep(0.02)
+                if job.status not in ("queued", "running"):
+                    break
+            return job
+
+        job = asyncio.run(scenario())
+        with SessionLocal() as db:
+            return job, db.get(ChatMessage, msg)
+
+    job, saved = run("ho-cv-1", "ho-am-1")
+    assert job.status == "succeeded", job.error
+    assert calls["n"] == 2 and saved.content == "作り直した答え" and "途中まで" not in (saved.content or "")
+    rewinds = [ev for ev in job.events if ev.get("message") == "rewind"]
+    assert len(rewinds) == 1 and rewinds[0]["content"] == "" and rewinds[0]["thinking"] == ""
+    calls.update(n=0, always=True)
+    job, saved = run("ho-cv-2", "ho-am-2")
+    assert job.status == "failed" and calls["n"] == 2
