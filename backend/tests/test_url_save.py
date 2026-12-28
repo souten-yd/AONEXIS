@@ -783,3 +783,19 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
     refused = admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + "/no/a.pdf", "source": ""}, headers=CSRF_HEADERS)
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "robots_denied"       # 断られたサイトは、始める前に（画面が設定を変える道を出せる形で）返す
     assert not upload.root().exists() or left(upload.root()) == []
+
+
+def test_a_numbered_name_continues_from_its_number():
+    """目的: 番号の付いた名前をもう一度保存しても、「絵 (2) (2).png」のような読みにくい名前にしない。
+    評価: 「絵.png」は (2) から、「絵 (2).png」は (3) から。年号のような 4 桁は番号と見ない。フォルダの名前の点は、名前のうち。
+    対象: file:backend/app/web_collector/save.py
+    根拠: 2026-12-28 の実機の試し（2 台の間で成果物を受け取り直したとき）。"""
+    from itertools import islice
+
+    from app.web_collector.save import names
+
+    first = lambda name, **more: list(islice(names(name, **more), 3))  # noqa: E731
+    assert first("絵.png") == ["絵.png", "絵 (2).png", "絵 (3).png"]
+    assert first("絵 (2).png") == ["絵 (2).png", "絵 (3).png", "絵 (4).png"]
+    assert first("報告 (2024).pdf")[1] == "報告 (2024) (2).pdf"
+    assert first("v1.2 (9)", folder=True)[1] == "v1.2 (10)"

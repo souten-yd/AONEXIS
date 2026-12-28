@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 589 ファイル、7232 テスト（目的の未記入 7 ファイル）
+- backend: 589 ファイル、7233 テスト（目的の未記入 7 ファイル）
 - E2E: 261 spec、764 テスト
 
 ## backend（backend/tests）
@@ -9598,6 +9598,7 @@
 - `test_the_chat_tool_explains_what_it_cannot_save` — 目的: 断られた・扱えない種類・大きすぎる・壊れた PDF のどれも、理由の文としてモデルへ返り（例外で会話を止めない）、何も残さないこと。
 - `test_the_chat_tool_is_offered_only_with_the_web_tools` — 目的: save_file が read_page と同じ条件の一覧に並び、同じ条件の枝でだけ動くこと（秘密の会話では渡さない）。
 - `test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original` — 目的: Knowledge の URL 取り込みで、URL が PDF なら原本ごと既にある PDF の取り込みへ渡り、済めば一時の写しが消えること。
+- `test_a_numbered_name_continues_from_its_number` — 目的: 番号の付いた名前をもう一度保存しても、「絵 (2) (2).png」のような読みにくい名前にしない。
 
 ### backend/tests/test_usage_placement.py
 
@@ -12258,7 +12259,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 850・試験 7996・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 414）
+- 試験ファイル 850・試験 7997・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 360 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
