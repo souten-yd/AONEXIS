@@ -40,7 +40,9 @@ class Box {
   uploads = new Map<string, { path: string; got: Buffer; size: number }>();
   /** 生成の流れ（返事の id → つながっている線） */
   streams = new Map<string, WebSocketRoute>();
-  constructor(readonly on: string, readonly root: string) {}
+  /** 許した置き場 */
+  roots: string[];
+  constructor(readonly on: string, readonly root: string) { this.roots = [root]; }
 }
 
 export class Desk {
@@ -54,7 +56,7 @@ export class Desk {
   /** 次の答えを止めておく（切り替えの途中を作る）。道の一部 → 開ける約束。 */
   holds: { match: RegExp; until: Promise<void> }[] = [];
   /** 機械の間の写しの頼み（結果は jobs に置く） */
-  readonly copies: { from: { machine: string; path: string }; to: { machine: string; path: string } }[] = [];
+  readonly copies: { from: { machine: string; path: string }; to: { machine: string; path: string }; skip_rebuilt?: boolean }[] = [];
   jobs: Record<string, unknown>[] = [];
   /** 端末の線（つないだ順） */
   readonly shells: WebSocketRoute[] = [];
@@ -150,7 +152,7 @@ export class Desk {
     // ---- files
     const entry = (full: string, dir: boolean) => ({ name: full.split("/").pop(), path: full, is_dir: dir, is_symlink: false, size: dir ? 0 : (box.files.get(full) ?? "").length, mtime: 1_798_000_000, hidden: false });
     if (is("GET", /^\/files\/(presets)$/)) return [{ id: "work", label: "作業", path: box.root }];
-    if (is("GET", /^\/files\/roots$/)) return [box.root];
+    if (is("GET", /^\/files\/roots$/)) return box.roots;
     if (is("GET", /^\/files\/list$/)) {
       const at = query.get("path") || box.root;
       const names = new Map<string, boolean>();

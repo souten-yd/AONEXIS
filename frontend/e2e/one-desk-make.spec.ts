@@ -154,12 +154,14 @@ test("手元の AI の一覧も、機械ごとに分かれる。動かない物�
 });
 
 test("今のプロジェクトを、作業フォルダの選択から相手へ写し、写した物を相手で開ける", async ({ page }) => {
-  const desk = await open(page, "/assistant?project=only-here", 320);
+  const start = new Desk();
+  start.pc.roots.push("/CodeDEV");
+  const desk = await open(page, "/assistant?project=only-here", 320, start);
   await expect(project(page)).toHaveValue("only-here");
   await project(page).selectOption({ label: "📤 only-here を推論PC へ写す" });
   await expect(project(page)).toHaveValue("only-here");
   await page.getByRole("dialog", { name: "「only-here」を 推論PC へ写す" }).getByRole("button", { name: "このフォルダへ写す" }).click();
-  await expect.poll(() => desk.copies).toEqual([{ from: { machine: "local", path: "/CodeDEV/only-here" }, to: { machine: "pc", path: "/data/work" } }]);
+  await expect.poll(() => desk.copies).toEqual([{ from: { machine: "local", path: "/CodeDEV/only-here" }, to: { machine: "pc", path: "/CodeDEV" }, skip_rebuilt: true }]);          // 相手のプロジェクトの置き場から始まる
   desk.jobs = [{ id: "c1", title: "only-here を推論PCへ写す", status: "succeeded", error: "", finished_at: Date.now() / 1000, progress: {}, result: { path: "/CodeDEV/only-here", machine: "pc" } }];
   // 届いたら、その場から相手の Project Lab で開ける。両方の一覧をもう読んであっても、先頭のプロジェクトに替わらない
   desk.pc.projects.push({ id: "only-here", name: "写した物" });
