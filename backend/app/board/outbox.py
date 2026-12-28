@@ -120,6 +120,26 @@ def status() -> dict:
     return {"pending": int(row[0]), "dead": int(row[1]), "oldest_pending_seconds": int(time.time() - row[2]) if row[2] else 0}
 
 
+STUCK_SECONDS = 600      # これより長く届かない書き込みがあれば、ホームの要対応に出す（短い切れ目は、見回りが自分で送り直す）
+
+
+def notices() -> list[dict]:
+    """ホームの要対応に出す行: 板へ届いていない書き込み（STUCK_SECONDS より古い）と、断られた書き込み。送り箱がまだ無い機械では何も出さず、ファイルも作らない。"""
+    if not path().is_file():
+        return []
+    state = status()
+    out: list[dict] = []
+    if state["pending"] and state["oldest_pending_seconds"] >= STUCK_SECONDS:
+        out.append({"key": "board:pending", "level": "warning", "title": f"掲示板へ届いていない書き込みが {state['pending']} 件あります",
+                    "message": f"いちばん古い物は {state['oldest_pending_seconds'] // 60} 分前。Noesis につながると自動で届きます（つなぎ先を確かめてください）",
+                    "to": "/settings/news", "at": time.time() - state["oldest_pending_seconds"]})
+    if state["dead"]:
+        first = dead_letters(1)
+        out.append({"key": f"board:dead:{state['dead']}", "level": "warning", "title": f"掲示板に断られた書き込みが {state['dead']} 件あります",
+                    "message": str(first[0]["reason"])[:120] if first else "", "to": "/settings/news", "at": time.time()})
+    return out
+
+
 def dead_letters(limit: int = 5) -> list[dict]:
     rows = _db().execute("SELECT uid, note FROM posts WHERE state = 'dead' ORDER BY seq DESC LIMIT ?", (limit,)).fetchall()
     return [{"uid": r[0], "reason": r[1]} for r in rows]

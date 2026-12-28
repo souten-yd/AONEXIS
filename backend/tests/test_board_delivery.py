@@ -5,7 +5,8 @@ checkpoint を渡せば手放す前に送り箱へ入り、uid は取得の番�
 ④配り直しの acquire は、残っていた前の受け持ちを先に手放す ⑤起動後の release_orphans は、実行の無い受け持ちだけを手放し、走っている・取ったばかり・review の物は残す
 ⑥担い手の中継は team_worker で起こし（リーダーの口は今まで通り）、板で受け持った仕事の担い手にだけ、checkpoint の残し方を 1 段落足す（板を使わない実行の文は変えない）。
 ⑦交代の入れ替えで退けた、この機械の前の送り箱の未送信が、新しい送り箱へ足される（同じ uid は 1 件・送り済みと死んだ手紙は足さない・区分も継ぐ・2 度呼んでも増えない）。
-対象: file:backend/app/standby/swap.py, file:backend/app/board/delivery.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/outbox.py, file:backend/app/main.py, file:backend/app/commander/team_runner.py, file:backend/app/maintenance/cli_box.py, route:mcp-board
+⑧届かないまま 10 分を過ぎた書き込み・断られた書き込みが、ホームの要対応に 1 行ずつ出る。届けば消える。送り箱の無い機械では何も出ず、ファイルも作らない。
+対象: file:backend/app/alerts/home_notice.py, file:backend/app/standby/swap.py, file:backend/app/board/delivery.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/outbox.py, file:backend/app/main.py, file:backend/app/commander/team_runner.py, file:backend/app/maintenance/cli_box.py, route:mcp-board
 根拠: docs/design-board-and-cli.md 2.2・2.4（控えの機械でも届ける・受け持ちを宙に浮かせない）・利用者 2026-12-28「切断・再起動・停電に耐える」「途中の仕事はほかの機械が引き継ぐ」。外へ通信しない（hub_link.call は偽物）。
 """
 from __future__ import annotations
@@ -200,4 +201,23 @@ def test_swap_carries_this_machines_unsent_posts_into_the_new_outbox(tmp_path, m
     assert outbox.status()["pending"] == 3
     asyncio.run(delivery.tick())
     assert sorted(hub.posts) == ["both-1", "mine-1", "theirs-1"]      # 届くのは 1 回ずつ
+
+
+def test_stuck_and_refused_posts_show_on_home_until_delivered(tmp_path, hub, admin_client):
+    assert outbox.notices() == [] and not (tmp_path / "board" / "outbox.sqlite3").exists()      # 送り箱の無い機械
+    hub.down = True
+    outbox.enqueue(post("m-1"))
+    assert outbox.notices() == []      # 貯まったばかり（見回りが自分で送り直す）
+    outbox._db().execute("UPDATE posts SET created_at = created_at - 1800")      # noqa: SLF001
+    outbox.enqueue(post("m-2"))
+    outbox._db().execute("UPDATE posts SET state = 'dead', note = 'no_role: 権限がありません' WHERE uid = 'm-2'")      # noqa: SLF001
+    rows = {row["key"]: row for row in outbox.notices()}
+    assert rows["board:pending"]["title"] == "掲示板へ届いていない書き込みが 1 件あります" and "30 分前" in rows["board:pending"]["message"] and rows["board:pending"]["to"] == "/settings/news"
+    assert "no_role" in rows["board:dead:1"]["message"]
+    shown = {item["key"] for item in admin_client.get("/api/v1/home-notices").json()["items"]}
+    assert {"board:pending", "board:dead:1"} <= shown
+    hub.down = False
+    outbox._db().execute("UPDATE posts SET next_at = 0")      # noqa: SLF001
+    asyncio.run(delivery.tick())
+    assert [row["key"] for row in outbox.notices()] == ["board:dead:1"]
 
