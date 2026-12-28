@@ -26,6 +26,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.commander import status
+from app.platforms import host
 
 logger = logging.getLogger(__name__)
 
@@ -137,42 +138,22 @@ _CLI_NAMES = {"claude": "claude", "claude.exe": "claude", "codex": "codex", "cod
               "gemini": "gemini", "opencode": "opencode", "opencode.exe": "opencode", "opencode2": "opencode"}
 
 
-def _children(pid: int) -> list[int]:
-    out: list[int] = []
-    try:
-        for task in (Path("/proc") / str(pid) / "task").iterdir():
-            text = (task / "children").read_text()
-            out += [int(x) for x in text.split()]
-    except (OSError, ValueError):
-        pass
-    return out
-
-
 def _cli_of(session: dict) -> str:
     """普通のターミナルで動いている AI の CLI（claude・codex・gemini・opencode）。無ければ空。
 
     tmux の pane_current_command は Codex のように node で動くと「node」になるので、シェルの子を
-    /proc で 3 段まで辿り、実行ファイルの名前（cmdline の最初の 2 つ）で見分ける。"""
+    3 段まで辿り、実行ファイルの名前（引数の最初の 2 つ）で見分ける。"""
     program = str(session.get("program") or "")
     if program in _CLI_NAMES:
         return _CLI_NAMES[program]
     try:
-        pids = _children(int(session.get("pid") or 0))
+        pid = int(session.get("pid") or 0)
     except (TypeError, ValueError):
         return ""
-    for _depth in range(3):
-        nxt: list[int] = []
-        for pid in pids:
-            try:
-                args = (Path("/proc") / str(pid) / "cmdline").read_bytes().split(b"\0")[:2]
-            except OSError:
-                continue
-            for arg in args:
-                name = Path(arg.decode("utf-8", "replace")).name
-                if name in _CLI_NAMES:
-                    return _CLI_NAMES[name]
-            nxt += _children(pid)
-        pids = nxt
+    for args in host.descendant_args(pid, 3) if pid > 0 else ():
+        for arg in args[:2]:
+            if Path(arg).name in _CLI_NAMES:
+                return _CLI_NAMES[Path(arg).name]
     return ""
 
 

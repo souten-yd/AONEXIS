@@ -233,7 +233,7 @@ async def run_deep_research(
     assumptions: 利用者が確かめた前提。initial_sources: 必ず入れる資料。compare_allowed: 表・図のために、外へ探しに行ってよいか。
     web_room: 1 周目と 2 周目に頼む一般検索の本数。search_notes: 検索の部品が書き足す、取得上の制限の文。
     resolve_oa: DOI から open access の本文の場所を引く（検索元が場所を返さなかった論文に使う）。
-    primary_requested: 旧来の一次資料優先指定の記録。検索枠や出典の判定には使わない。"""
+    primary_requested: 旧来の一次資料優先指定。既存枠内で限定的に探索を補助するが、出典の一次性は認定しない。"""
     from app.workflows import research_flow
 
     flow = rbud.with_numbers(budget or rbud.LOCAL["standard"], rounds=max_rounds, calls=max_search_calls)

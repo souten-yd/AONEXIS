@@ -1,0 +1,55 @@
+/* Login の PC の姿（幅 1360px〜）。docs/design-lux-desktop.md の殻を裏返した構図:
+   左＝殻の色の広間（題・あいさつ・時計・静止した文字盤）、右＝舞台の板（サインインの欄）。
+   1360px 未満と携帯は前のまま（広間は出ない）。ぼかし・常時の動きは使わない。文字盤は、入力した字数だけ回る（操作への返事）。 */
+.lg-hall { display: none; }
+.lg-kicker { display: none; }
+@media (min-width: 1360px) {
+  .lg-root { display: grid; grid-template-columns: minmax(0, 1fr) clamp(460px, 34vw, 640px); align-items: stretch; justify-content: stretch; padding: 0; background: var(--lx-bg-0); height: 100dvh; overflow: hidden; }
+  .lg-hall { display: grid; grid-template-rows: auto 1fr auto; position: relative; min-width: 0; padding: clamp(28px, 2.6vw, 56px) clamp(36px, 4vw, 96px); overflow: hidden; isolation: isolate;
+    background: radial-gradient(120% 90% at 100% 50%, color-mix(in srgb, var(--lx-accent) 9%, transparent), transparent 62%), linear-gradient(160deg, color-mix(in srgb, var(--lx-bg-2) 55%, var(--lx-bg-0)), var(--lx-bg-0) 58%); }
+  .lg-brand { display: flex; align-items: center; gap: 12px; font-size: 13px; font-weight: 650; letter-spacing: .24em; color: var(--lx-ink); }
+  .lg-copy { align-self: center; max-width: 30em; display: grid; gap: clamp(14px, 1.3vw, 24px); position: relative; z-index: 1; }
+  .lg-copy .lg-hello { font-size: var(--lx-fs-small); font-weight: 600; letter-spacing: .22em; color: var(--lx-metal); display: flex; align-items: center; gap: 14px; }
+  .lg-copy .lg-hello::after { content: ""; width: 56px; border-top: 1px solid color-mix(in srgb, var(--lx-metal) 60%, transparent); }
+  .lg-copy h2 { margin: 0; font-size: clamp(32px, 2.6vw, 56px); font-weight: 300; line-height: 1.36; letter-spacing: .02em; color: var(--lx-ink); white-space: nowrap; }
+  .lg-copy h2 em { font-style: normal; color: var(--lx-accent-ink); }
+  .lg-copy p { margin: 0; font-size: clamp(14px, .95vw, 17px); line-height: 1.9; color: var(--lx-ink-2); max-width: 27em; }
+  .lg-foot { display: flex; align-items: flex-end; justify-content: space-between; gap: 32px; position: relative; z-index: 1; }
+  .lg-points { display: grid; grid-template-columns: repeat(3, minmax(0, 15em)); gap: clamp(18px, 2vw, 40px); margin: 0; padding: 0; list-style: none; }
+  .lg-points li { display: grid; gap: 6px; padding-top: 14px; border-top: 1px solid var(--lx-line-2); font-size: var(--lx-fs-small); line-height: 1.65; color: var(--lx-ink-3); }
+  .lg-points b { font-size: var(--lx-fs-micro); font-weight: 600; letter-spacing: .16em; color: var(--lx-metal); }
+  .lg-clock { text-align: right; flex: none; font-variant-numeric: tabular-nums; }
+  .lg-clock .t { font-size: clamp(40px, 3.1vw, 64px); font-weight: 300; letter-spacing: -.02em; line-height: 1; color: var(--lx-ink); }
+  .lg-clock .d { margin-top: 8px; font-size: var(--lx-fs-small); letter-spacing: .12em; color: var(--lx-ink-3); }
+
+  /* 文字盤: 広間の右端から半分だけのぞく、静止した線。目盛りの輪だけが入力に合わせて回る */
+  .lg-dial { position: absolute; z-index: 0; top: 50%; right: 0; width: min(118vh, 1180px, 60vw); aspect-ratio: 1; transform: translate(50%, -50%); pointer-events: none; color: var(--lx-metal); }
+  .lg-dial svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .lg-dial .ring { fill: none; stroke: currentColor; stroke-width: 1; opacity: .28; vector-effect: non-scaling-stroke; }
+  .lg-dial .ticks { transform-origin: 400px 400px; transform: rotate(var(--turn, 0deg)); transition: transform 420ms var(--lx-ease); }
+  .lg-dial .ticks circle { fill: none; stroke: currentColor; vector-effect: non-scaling-stroke; }
+  .lg-dial .ticks .fine { stroke-width: 7; stroke-dasharray: 1 11.2; opacity: .42; }
+  .lg-dial .ticks .bold { stroke-width: 15; stroke-dasharray: 1.6 120.9; opacity: .7; }
+  .lg-dial .arc { fill: none; stroke: var(--lx-accent); stroke-width: 2.5; stroke-linecap: round; vector-effect: non-scaling-stroke; transform-origin: 400px 400px; transform: rotate(calc(var(--turn, 0deg) * -.5)); transition: transform 420ms var(--lx-ease); }
+  .lg-dial .hand { stroke: var(--lx-accent); stroke-width: 1.5; vector-effect: non-scaling-stroke; opacity: .8; }
+  .lg-dial[data-busy="true"] .arc { stroke-width: 4; }
+  @keyframes lg-dial-in { from { opacity: 0; transform: translate(50%, -50%) rotate(-14deg) scale(.97); } }
+  .lg-dial { animation: lg-dial-in 900ms var(--lx-ease) both; }
+  :root[data-motion="reduce"] .lg-dial { animation: none; }
+  :root[data-motion="reduce"] .lg-dial :is(.ticks, .arc) { transition: none; }
+  @media (prefers-reduced-motion: reduce) { .lg-dial { animation: none; } .lg-dial :is(.ticks, .arc) { transition: none; } }
+
+  /* 右: 舞台の板。欄は読む幅で、板の中央より少し上に */
+  .lg-stage { margin: 8px 8px 8px 0; border: 1px solid var(--lx-line); border-radius: var(--lx-r-stage); background: var(--lx-bg-1); box-shadow: var(--lx-shadow-2); display: grid; place-items: center; padding: 48px clamp(40px, 4vw, 88px); position: relative; z-index: 1; overflow-y: auto; }
+  .lg-stage::before { content: ""; position: absolute; inset: -1px 22% auto; height: 1px; background: linear-gradient(90deg, transparent, var(--lx-metal), transparent); opacity: .5; pointer-events: none; }
+  .lg-stage .lg-form { max-width: 380px; margin-bottom: 6vh; }
+  .lg-stage .lg-head { align-items: flex-start; gap: 18px; margin-bottom: 30px; }
+  .lg-stage .lg-head h1 { font-size: 24px; font-weight: 600; letter-spacing: .01em; }
+  .lg-kicker { display: block; margin-top: 6px; font-size: var(--lx-fs-body); font-weight: 400; color: var(--lx-ink-2); letter-spacing: 0; }
+  .lg-stage .lg-form :is(input) { min-height: 46px; border-radius: 10px; background: var(--lx-bg-2); border-color: var(--lx-line-2); font-size: 14px; transition: border-color var(--lx-t1), box-shadow var(--lx-t1); }
+  .lg-stage .lg-form button[type="submit"], .lg-stage .lg-form .lg-passkey { min-height: 46px; border-radius: 10px; transition: transform var(--lx-t1) var(--lx-ease), background var(--lx-t1), border-color var(--lx-t1); }
+  .lg-stage .lg-form button[type="submit"] { margin-top: 6px; letter-spacing: .06em; }
+  .lg-stage .lg-form :is(button[type="submit"], .lg-passkey):active:not(:disabled) { transform: scale(.985); }
+  .lg-stage .lg-form .lg-passkey { border-color: var(--lx-line-2); color: var(--lx-ink); }
+  .lg-stage .lg-form .lg-passkey:hover:not(:disabled) { border-color: color-mix(in srgb, var(--lx-ink) 32%, transparent); }
+}

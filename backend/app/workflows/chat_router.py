@@ -63,11 +63,11 @@ async def _llm(
     think_allowance: disable_thinking でも思考を切れない相手にだけ、最短の思考を頼み、この分を max_tokens に足す（答えの枠を思考に使わせない）。
     """
     from app.models_mgmt.runtime_provider import (
-        RuntimeChatRequest, RuntimeProviderError, provider_for_base_url, resolve_target,
+        RuntimeChatRequest, RuntimeProviderError, provider_for_base_url, sending_target,
     )
 
     # thinking もモデル個別設定なので、解決後のエンドポイント/aliasで引く。
-    base_url, model = resolve_target(base_url, model)
+    base_url, model = sending_target(base_url, model)
     think_spec = resolve_think(base_url, model)
     think = False if disable_thinking else think_spec.chat_thinking
     extra_body, plain_max_tokens = None, max_tokens

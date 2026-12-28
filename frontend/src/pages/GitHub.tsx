@@ -1,44 +1,17 @@
 /** GitHub 管理: リポジトリのクローン / 更新 / 保存 / リバート / 削除をボタン操作で行う。 */
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { useAuth, useToasts } from "../stores";
 import { BottomSheet, ConfirmDialog, EmptyState, IconButton, Skeleton, primaryButtonClass } from "../components/ui";
 import { IconPlus, IconTrash } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
+import { timeAgo, type LogEntry, type Repo } from "../features/github/repo";
+import { usePc } from "../features/lux/pc";
 
-interface RepoStatus {
-  ok: boolean;
-  error?: string;
-  branch?: string;
-  commit?: string;
-  commit_time?: number | null;
-  commit_message?: string;
-  dirty?: boolean;
-}
-
-interface Repo {
-  id: number;
-  name: string;
-  url: string;
-  path: string;
-  status: RepoStatus;
-}
-
-interface LogEntry {
-  sha: string;
-  time: number | null;
-  message: string;
-}
-
-function timeAgo(ts?: number | null): string {
-  if (!ts) return "";
-  const s = Date.now() / 1000 - ts;
-  if (s < 3600) return `${Math.max(1, Math.floor(s / 60))} 分前`;
-  if (s < 86400) return `${Math.floor(s / 3600)} 時間前`;
-  return `${Math.floor(s / 86400)} 日前`;
-}
+/** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
+const GitHubDesk = lazy(() => import("../features/github/GitHubDesk"));
 
 export default function GitHubPage() {
   const qc = useQueryClient();
@@ -88,11 +61,16 @@ export default function GitHubPage() {
     }
   };
 
+  // PC（幅 1360px〜）は一覧＋詳細（features/github/GitHubDesk）。選んだリポジトリは URL（?repo=）に持つ。それより狭い幅は前の並びのまま。
+  const pc = usePc();
+  const [params, setParams] = useSearchParams();
+  const select = (id: number | null) => setParams((prev) => { const next = new URLSearchParams(prev); if (id == null) next.delete("repo"); else next.set("repo", String(id)); return next; });
+
   return (
-    <div className="mx-auto max-w-3xl p-4 md:p-6">
+    <div data-testid="github-page" data-layout={pc ? "split" : "column"} className={pc ? "flex h-full min-h-0 flex-col" : "mx-auto max-w-3xl p-4 md:p-6"}>
       <PageHeader title="GitHub"
-        // ログイン中の表示は見出しと幅を取り合うので、行の下へ出す。
-        description={auth?.logged_in ? `${auth.account} でログイン中` : undefined}
+        // ログイン中の表示は見出しと幅を取り合うので、行の下へ出す（PC では「まとめ」に出す）。
+        description={!pc && auth?.logged_in ? `${auth.account} でログイン中` : undefined}
         actions={<>
           {auth?.available && !auth.logged_in && can("apps.edit") && (
             <button onClick={login} aria-label="GitHub にログイン" className="min-h-10 shrink-0 whitespace-nowrap rounded-full bg-zinc-100 px-4 text-sm font-medium text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700">
@@ -106,7 +84,12 @@ export default function GitHubPage() {
           )}
         </>} />
 
-      {isLoading ? (
+      {pc && !isLoading ? (
+        <Suspense fallback={null}>
+          <GitHubDesk repos={repos ?? []} auth={auth} busyId={busyId} selectedId={Number(params.get("repo")) || null} onSelect={select}
+            onAdd={() => setAdding(true)} onLogin={login} onUpdate={(r) => run(r, "update", "更新")} onSave={setSaving} onRevert={setReverting} onDelete={setDeleting} />
+        </Suspense>
+      ) : isLoading ? (
         <Skeleton className="h-24" />
       ) : !repos || repos.length === 0 ? (
         <EmptyState actions={can("apps.edit") && (

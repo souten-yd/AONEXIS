@@ -43,7 +43,7 @@ export function MemoryUsed({ conversationId, count, ids, created }: {
       {made && (
         <p role="status" data-memory-created className="min-h-6">
           <span aria-hidden>📝</span>{created!.created > 0 && ` 記憶に残しました（${created!.created} 件）`}
-          {created!.pending > 0 && ` 記憶の候補が ${created!.pending} 件あります（設定の「機能ごとの AI › チャットと記憶」の「AI の記憶」で承認できます）`}
+          {created!.pending > 0 && ` 記憶の候補が ${created!.pending} 件あります（設定の「AI の使い方 › チャットと記憶」の「AI の記憶」で承認できます）`}
         </p>
       )}
     </div>

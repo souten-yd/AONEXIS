@@ -562,7 +562,7 @@ def test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice(m
     assert _auto_job(cp, "tt-cvq", "tt-amq", [{"role": "user", "content": "x"}]).status == "succeeded"
     assert chat_tools.HAND_OFF_OPENCODE not in [t["function"]["name"] for t in requests[0].tools]
     monkeypatch.setattr(registry, "is_enabled", lambda feature: True)
-    monkeypatch.setattr(cp, "opencode_image_problem", lambda: "OpenCode のモデル（x）は画像を読めません")
+    monkeypatch.setattr(cp, "opencode_image_problem", lambda *_: "OpenCode のモデル（x）は画像を読めません")
     for i, extra in enumerate([{"voice_style": "friendly"}, {"attachments": ["0123456789abcdef.png"]}]):
         requests.clear()
         _setup_job(f"tt-cvr{i}", f"tt-amr{i}")
@@ -572,7 +572,7 @@ def test_opencode_tool_is_not_offered_without_opencode_or_for_images_and_voice(m
     _setup_job("tt-cvs", "tt-ams")
     assert _auto_job(cp, "tt-cvs", "tt-ams", [{"role": "user", "content": "x"}]).status == "succeeded"
     assert chat_tools.HAND_OFF_OPENCODE in [t["function"]["name"] for t in requests[0].tools]   # 有効なら渡す
-    monkeypatch.setattr(cp, "opencode_image_problem", lambda: "")   # 画像対応でも自動で移さない
+    monkeypatch.setattr(cp, "opencode_image_problem", lambda *_: "")   # 画像対応でも自動で移さない
     requests.clear()
     _setup_job("tt-cvi", "tt-ami")
     assert _auto_job(cp, "tt-cvi", "tt-ami", [{"role": "user", "content": "x"}],

@@ -201,11 +201,14 @@ def test_sweep_keeps_live_run_alive_parent_and_non_test_shapes():
     assert not sweep.classify(make_proc("python -m pytest", cwd=gone, pid=4242), None, POLICY, own_pids=frozenset({4242})).kill
 
 
+ORPHAN = f"orphan-probe-{os.getpid()}"     # `-m pytest` の形にすると、並んで流れる別の試験ファイルの掃除（cli の run）が先に止める
+
+
 def _orphan(cwd: Path, tag: str) -> int:
-    """親を失った（systemd へ引き取られた）試験の形のプロセスを作る。"""
+    """親を失った（systemd へ引き取られた）、この試験だけが知る形のプロセスを作る。"""
     launcher = textwrap.dedent(f'''
         import subprocess, sys
-        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "-m", "pytest", "{tag}"], cwd={str(cwd)!r},
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(120)", "{ORPHAN}", "{tag}"], cwd={str(cwd)!r},
                              stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         print(p.pid)
     ''')
@@ -227,7 +230,7 @@ def test_sweep_kills_real_orphan_whose_workdir_vanished_and_keeps_the_one_with_a
             pytest.skip("孤児が systemd に引き取られない環境")
         shutil.rmtree(gone)
         store = Store(tmp_path / "store")
-        isolated = config.Policy(scope_prefix="thunit-orph-", tmp_prefix=POLICY.tmp_prefix, env_path_keys=POLICY.env_path_keys, shapes=POLICY.shapes,
+        isolated = config.Policy(scope_prefix="thunit-orph-", tmp_prefix=POLICY.tmp_prefix, env_path_keys=POLICY.env_path_keys, shapes=({"name": "probe", "match": ORPHAN},),
                                  protect=tuple(p for p in POLICY.protect if p not in Path(sys.executable).parts))      # 本番の venv を借りて流しても成り立つように
         result = sweep.sweep(store, isolated, grace=2, base_tmp=tmp_path / "none", only_pids=frozenset({victim, bystander}), log=lambda _l: None)
         assert [e.pid for e in result.entries] == [victim]
@@ -439,3 +442,35 @@ def test_run_without_results_never_ends_with_a_passing_verdict(tmp_path, capsys)
     code = cli.main(["--config", str(repo / "testharness.toml"), "run", "--suite", "s", "--timeout", "2"])
     out = capsys.readouterr().out
     assert code == 1 and out.strip().splitlines()[-1].startswith("判定: 不合格"), out
+
+
+def test_new_loggers_during_a_test_step_do_not_break_pytest():
+    """目的: 試験の準備・片付けに入る瞬間に、アプリの裏の thread が部品を読み込んで（新しい logger を作って）も落ちないこと。
+
+    対象: file:backend/tests/conftest.py
+    根拠: 2026-12-27 Linux の全試験で、合格した試験の片付けだけが `dictionary changed size during iteration` になった。
+    pytest（_pytest/logging.py の catching_logs）が、全 logger の一覧を写さずに回していた。"""
+    import logging
+
+    from _pytest.logging import LogCaptureHandler, catching_logs
+
+    table, stop, made = logging.Logger.manager.loggerDict, threading.Event(), []
+
+    def importer():
+        while not stop.is_set() and len(made) < 20_000:
+            made.append(f"cd-new-logger-{len(made)}")
+            logging.getLogger(made[-1])
+
+    before, thread = sys.getswitchinterval(), threading.Thread(target=importer)
+    sys.setswitchinterval(1e-6)
+    thread.start()
+    try:
+        while thread.is_alive():
+            with catching_logs(LogCaptureHandler()):
+                pass
+    finally:
+        stop.set()
+        thread.join()
+        sys.setswitchinterval(before)
+        for name in made:
+            table.pop(name, None)

@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.config import data_dir
+from app.platforms import host
 
 # アカウント名。CLI 側の設定フォルダの名前にもなるので、素朴で安全な形だけ。
 ACCOUNT_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,31}$")
@@ -360,6 +361,16 @@ def _default_logged_in(cli: CliDef) -> bool | None:
     return logged_in(cli, Path.home() / cli.default_home_dir)
 
 
+def can_open(cli_id: str, account: str) -> bool:
+    """この CLI が入っていて、ログインしていないと確かに分かるのではないか（判定できないときは開けるとみなす）。"""
+    cli = CLIS.get(cli_id)
+    if cli is None or not is_installed(cli):
+        return False
+    if account == DEFAULT_ACCOUNT:
+        return _default_logged_in(cli) is not False or (cli.id == "claude" and host.keychain_logins)
+    return account_exists(cli, account) and (cli.id == "opencode" or logged_in(cli, account_dir(cli, account)) is not False)
+
+
 # ---- ログインしているアカウント（鍵は読まない・メールは記録しない） ------------------------------------
 #
 # メールアドレスの生の値は、保存も返却もしない。ここでは (1) 表示用の「伏せた文字列」と
@@ -522,7 +533,7 @@ def in_use_counts(cli_id: str) -> dict[str, dict[str, int]]:
     try:
         from app.commander import teams
 
-        for team in teams._load():
+        for team in teams.here(teams._load()):
             for member in team.get("members", []):
                 if member.get("cli") == cli_id:
                     bump(str(member.get("account") or ""), "team_slots")

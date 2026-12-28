@@ -9,18 +9,15 @@ import { IconDots, IconFile, IconTrash, IconUpload } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
 import { UrlSaveDialog, UrlSaveList } from "../features/files/UrlSaves";
+import { InboxBar } from "../features/files/Inbox";
+
+import { ARCHIVE_EXT, FilePreview, TEXT_EXT, isPreviewable, type Entry, type Preset } from "../features/files/fileView";
+import { usePc } from "../features/lux/pc";
 
 const TextEditor = lazy(() => import("../features/files/TextEditor"));
-
-interface Entry {
-  name: string;
-  path: string;
-  is_dir: boolean;
-  is_symlink: boolean;
-  size: number;
-  mtime: number;
-  hidden: boolean;
-}
+const InboxSheet = lazy(() => import("../features/files/InboxSheet"));
+/** PC の姿は、携帯では使わないので最初に読む JS に入れない。 */
+const FilesDesk = lazy(() => import("../features/files/FilesDesk"));
 
 interface TrashEntry {
   id: string;
@@ -31,20 +28,7 @@ interface TrashEntry {
   deleted_at: number;
 }
 
-const TEXT_EXT = /\.(txt|md|json|ya?ml|toml|ini|cfg|conf|py|sh|js|ts|tsx|jsx|css|html|xml|csv|log|env|service|sql|rs|go|c|h|cpp)$/i;
-const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg|ico|bmp)$/i;
-const PDF_EXT = /\.pdf$/i;
-const AUDIO_EXT = /\.(mp3|m4a|aac|wav|flac|oga|ogg|opus)$/i;
-const VIDEO_EXT = /\.(mp4|m4v|webm|ogv|mov)$/i;
-const ARCHIVE_EXT = /\.(zip|tar\.gz|tgz)$/i;
-
 /** ファイルマネージャーの開始位置。許可ルート全部ではない。 */
-interface Preset {
-  id: string;
-  label: string;
-  path: string;
-}
-
 interface ArchiveInspection {
   path: string;
   format: string;
@@ -59,15 +43,12 @@ function stagingName(file: File) {
   return `.cd-import-${file.size}-${file.name}`;
 }
 
-function isPreviewable(name: string) {
-  return IMAGE_EXT.test(name) || PDF_EXT.test(name) || AUDIO_EXT.test(name) || VIDEO_EXT.test(name);
-}
-
 export default function FilesPage() {
   const can = useAuth((s) => s.can);
   const show = useToasts((s) => s.show);
   const qc = useQueryClient();
   const [params, setParams] = useSearchParams();
+  const pc = usePc();
   const [showHidden, setShowHidden] = useState(false);
   const [detail, setDetail] = useState<Entry | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
@@ -75,6 +56,9 @@ export default function FilesPage() {
   const [archiveDialog, setArchiveDialog] = useState<{ kind: "create" | "extract"; entry: Entry } | null>(null);
   const [trashOpen, setTrashOpen] = useState(false);
   const [urlSaveOpen, setUrlSaveOpen] = useState(false);
+  /** 受け取り箱は URL で開く（?inbox=1・?inbox=settings。設定の検索と通知から直接開ける）。 */
+  const inbox = params.get("inbox");
+  const setInbox = (value: string | null) => setParams((prev) => { const next = new URLSearchParams(prev); if (value) next.set("inbox", value); else next.delete("inbox"); return next; }, { replace: true });
   const [uploading, setUploading] = useState<{ name: string; received: number; total: number } | null>(null);
   const [dialog, setDialog] = useState<
     | { kind: "mkdir" }
@@ -234,124 +218,7 @@ export default function FilesPage() {
     );
   }
 
-  return (
-    <div
-      className="mx-auto flex h-full max-w-5xl flex-col p-4 md:p-6"
-      onDragOver={(e) => e.preventDefault()}
-      onDrop={(e) => {
-        e.preventDefault();
-        if (can("files.edit")) upload(e.dataTransfer.files);
-      }}
-    >
-      <PageHeader title="Files" />
-      {/* パンくず + 操作 */}
-      <div className="mb-3 flex items-center gap-2">
-        <nav aria-label="パス" className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-sm">
-          {presets && presets.length > 1 && (
-            <select
-              value={activePreset?.path ?? path}
-              onChange={(e) => setPath(e.target.value)}
-              className="mr-2 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900"
-              aria-label="置き場を選択"
-            >
-              {presets.map((preset) => (
-                <option key={preset.path} value={preset.path}>{preset.label}</option>
-              ))}
-              {!activePreset && <option value={path}>{path}</option>}
-            </select>
-          )}
-          {crumbs.map((c, i) => (
-            <span key={c.path}>
-              {i > 0 && <span className="mx-1 text-zinc-300 dark:text-zinc-700">/</span>}
-              <button
-                onClick={() => setPath(c.path)}
-                className={`rounded px-1 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
-                  i === crumbs.length - 1 ? "font-semibold" : "text-zinc-500"
-                }`}
-              >
-                {c.label}
-              </button>
-            </span>
-          ))}
-        </nav>
-        {can("files.edit") && (
-          <button
-            onClick={() => fileInputRef.current?.click()}
-            aria-label="ファイルをアップロード"
-            title="ファイルをアップロード"
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-600 text-white shadow-sm hover:bg-accent-700"
-          >
-            <IconUpload />
-          </button>
-        )}
-        <DropdownMenu
-          ariaLabel="File menu"
-          trigger={<IconDots />}
-          items={[
-            { label: showHidden ? "隠しファイルを隠す" : "隠しファイルを表示", onSelect: () => setShowHidden(!showHidden) },
-            ...(can("files.edit")
-              ? [
-                  { label: "New Folder", onSelect: () => setDialog({ kind: "mkdir" }) },
-                  { label: "URL から保存", onSelect: () => setUrlSaveOpen(true) },
-                  { label: "プロジェクトを展開して配置", onSelect: () => projectInputRef.current?.click() },
-                ]
-              : []),
-            { label: "Trash", onSelect: () => setTrashOpen(true) },
-            { label: "Refresh", onSelect: refresh },
-          ]}
-        />
-      </div>
-
-      {uploading && (
-        <div className="mb-3 rounded-xl border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900">
-          <div className="flex items-center gap-3">
-            <span className="min-w-0 flex-1 truncate">{uploading.name}</span>
-            <span className="num text-zinc-400">{Math.round((uploading.received / Math.max(1, uploading.total)) * 100)}%</span>
-            <button onClick={() => uploadAbort.current?.abort()} className="rounded-lg px-2 py-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30">中止</button>
-          </div>
-          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
-            <div className="h-full bg-accent-500 transition-[width]" style={{ width: `${(uploading.received / Math.max(1, uploading.total)) * 100}%` }} />
-          </div>
-        </div>
-      )}
-
-      {can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
-
-      {/* 一覧 */}
-      <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
-        {isLoading ? (
-          <div className="space-y-2 p-4">
-            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}
-          </div>
-        ) : error ? (
-          <p className="p-6 text-center text-sm text-red-500">
-            {error instanceof Error ? error.message : "読み込みに失敗しました"}
-          </p>
-        ) : entries.length === 0 ? (
-          <p className="p-8 text-center text-sm text-zinc-400">空のフォルダです</p>
-        ) : (
-          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
-            {entries.map((e) => (
-              <li
-                key={e.path}
-                className="flex cursor-pointer items-center gap-3 bg-white px-3 py-2.5 hover:bg-zinc-50 dark:bg-zinc-900 dark:hover:bg-zinc-800/60"
-                onClick={() => openEntry(e)}
-              >
-                <span className="text-lg" aria-hidden>
-                  {e.is_dir ? "📁" : <IconFile className="text-zinc-400" />}
-                </span>
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-sm">{e.name}{e.is_symlink && " ↗"}</p>
-                  <p className="num text-xs text-zinc-400">
-                    {e.is_dir ? "フォルダ" : formatBytes(e.size)} ·{" "}
-                    {new Date(e.mtime * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
-                  </p>
-                </div>
-                {!e.is_dir && <ContextActionsMenu contextType="file" resourceId={e.path} />}
-                <DropdownMenu
-                  ariaLabel={`${e.name} のメニュー`}
-                  trigger={<IconDots />}
-                  items={[
+  const entryItems = (e: Entry) => [
                     ...(!e.is_dir
                       ? [{ label: "Download", onSelect: () => window.open(`/api/v1/files/download?path=${encodeURIComponent(e.path)}`, "_blank") }]
                       : []),
@@ -384,14 +251,50 @@ export default function FilesPage() {
                           }
                         } }]
                       : []),
-                  ]}
-                />
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
+                  ];
+  const pageMenu = (
+        <DropdownMenu
+          ariaLabel="File menu"
+          trigger={<IconDots />}
+          items={[
+            { label: showHidden ? "隠しファイルを隠す" : "隠しファイルを表示", onSelect: () => setShowHidden(!showHidden) },
+            ...(can("files.edit")
+              ? [
+                  { label: "New Folder", onSelect: () => setDialog({ kind: "mkdir" }) },
+                  { label: "URL から保存", onSelect: () => setUrlSaveOpen(true) },
+                  { label: "プロジェクトを展開して配置", onSelect: () => projectInputRef.current?.click() },
+                ]
+              : []),
+            { label: "受け取った物", onSelect: () => setInbox("1") },
+            { label: "Trash", onSelect: () => setTrashOpen(true) },
+            { label: "Refresh", onSelect: refresh },
+          ]}
+        />
+  );
+  const uploadBar = uploading && (
+        <div className="mb-3 rounded-xl border border-zinc-200 bg-white p-3 text-xs dark:border-zinc-800 dark:bg-zinc-900">
+          <div className="flex items-center gap-3">
+            <span className="min-w-0 flex-1 truncate">{uploading.name}</span>
+            <span className="num text-zinc-400">{Math.round((uploading.received / Math.max(1, uploading.total)) * 100)}%</span>
+            <button onClick={() => uploadAbort.current?.abort()} className="rounded-lg px-2 py-1 text-red-600 hover:bg-red-50 dark:hover:bg-red-950/30">中止</button>
+          </div>
+          <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+            <div className="h-full bg-accent-500 transition-[width]" style={{ width: `${(uploading.received / Math.max(1, uploading.total)) * 100}%` }} />
+          </div>
+        </div>
+      );
+  /** 一覧の上に出す、届いている物（ほかの機械の成果物と、URL から保存中の物）。 */
+  const arrivals = (<>
+      <InboxBar onOpen={() => setInbox("1")} />
+      {can("files.edit") && <UrlSaveList onSaved={() => qc.invalidateQueries({ queryKey: ["files"] })} />}
+  </>);
+  const dialogs = (<>
+      {inbox && (
+        <Suspense fallback={null}>
+          <InboxSheet settings={inbox === "settings"} onTab={(settings) => setInbox(settings ? "settings" : "1")} onClose={() => setInbox(null)}
+            onFilesChanged={() => qc.invalidateQueries({ queryKey: ["files"] })} />
+        </Suspense>
+      )}
       {can("files.edit") && (
         <>
           <input
@@ -534,26 +437,133 @@ export default function FilesPage() {
           <TextEditor path={editing} onClose={() => setEditing(null)} readOnly={!can("files.edit")} />
         </Suspense>
       )}
-    </div>
-  );
-}
+  </>);
+  const dropHandlers = {
+    onDragOver: (e: React.DragEvent) => e.preventDefault(),
+    onDrop: (e: React.DragEvent) => { e.preventDefault(); if (can("files.edit")) upload(e.dataTransfer.files); },
+  };
 
-function FilePreview({ entry }: { entry: Entry }) {
-  const source = `/api/v1/files/preview?path=${encodeURIComponent(entry.path)}`;
-  if (PDF_EXT.test(entry.name)) {
-    return <iframe title={`${entry.name} PDF preview`} src={source} sandbox="" className="h-full min-h-[60dvh] w-full rounded-lg border border-zinc-200 bg-white dark:border-zinc-700" />;
-  }
-  if (AUDIO_EXT.test(entry.name)) {
+  // PC（幅 1360px〜）は一覧＋下見（features/files/FilesDesk）。選んだファイルは URL（?sel=）に持つ。それより狭い幅は前の並びのまま。
+  if (pc) {
     return (
-      <div className="grid h-full min-h-48 place-items-center">
-        <audio aria-label={`${entry.name} audio preview`} src={source} controls preload="metadata" className="w-full" />
+      <div className="flex h-full min-h-0 flex-col" data-testid="files-page" data-layout="split" {...dropHandlers}>
+        <PageHeader title="Files" />
+        <Suspense fallback={null}>
+          <FilesDesk path={path} presets={presets ?? []} activePreset={activePreset} crumbs={crumbs} entries={entries} loading={isLoading} error={error instanceof Error ? error.message : error ? "読み込みに失敗しました" : null}
+            selected={entries.find((e) => e.name === params.get("sel")) ?? null}
+            onSelect={(e) => setParams((prev) => { const next = new URLSearchParams(prev); next.set("path", path); if (e) next.set("sel", e.name); else next.delete("sel"); return next; }, { replace: true })}
+            setPath={setPath} entryItems={entryItems} pageMenu={pageMenu} uploadBar={uploadBar} canEdit={can("files.edit")}
+            onUpload={() => fileInputRef.current?.click()} onNewFolder={() => setDialog({ kind: "mkdir" })} onUrlSave={() => setUrlSaveOpen(true)}
+            onEdit={(e) => setEditing(e.path)} onFullPreview={setPreviewing}
+            arrivals={arrivals} />
+        </Suspense>
+        {dialogs}
       </div>
     );
   }
-  if (VIDEO_EXT.test(entry.name)) {
-    return <video aria-label={`${entry.name} video preview`} src={source} controls preload="metadata" className="mx-auto max-h-full max-w-full rounded-lg bg-black" />;
-  }
-  return <img src={source} alt={entry.name} className="mx-auto max-h-full max-w-full rounded-lg object-contain" />;
+
+  return (
+    <div
+      className="mx-auto flex h-full max-w-5xl flex-col p-4 md:p-6"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        if (can("files.edit")) upload(e.dataTransfer.files);
+      }}
+    >
+      <PageHeader title="Files" />
+      {/* パンくず + 操作 */}
+      <div className="mb-3 flex items-center gap-2">
+        <nav aria-label="パス" className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap text-sm">
+          {presets && presets.length > 1 && (
+            <select
+              value={activePreset?.path ?? path}
+              onChange={(e) => setPath(e.target.value)}
+              className="mr-2 rounded-lg border border-zinc-300 bg-white px-2 py-1 text-xs dark:border-zinc-700 dark:bg-zinc-900"
+              aria-label="置き場を選択"
+            >
+              {presets.map((preset) => (
+                <option key={preset.path} value={preset.path}>{preset.label}</option>
+              ))}
+              {!activePreset && <option value={path}>{path}</option>}
+            </select>
+          )}
+          {crumbs.map((c, i) => (
+            <span key={c.path}>
+              {i > 0 && <span className="mx-1 text-zinc-300 dark:text-zinc-700">/</span>}
+              <button
+                onClick={() => setPath(c.path)}
+                className={`rounded px-1 py-0.5 hover:bg-zinc-100 dark:hover:bg-zinc-800 ${
+                  i === crumbs.length - 1 ? "font-semibold" : "text-zinc-500"
+                }`}
+              >
+                {c.label}
+              </button>
+            </span>
+          ))}
+        </nav>
+        {can("files.edit") && (
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            aria-label="ファイルをアップロード"
+            title="ファイルをアップロード"
+            className="grid h-9 w-9 shrink-0 place-items-center rounded-xl bg-accent-600 text-white shadow-sm hover:bg-accent-700"
+          >
+            <IconUpload />
+          </button>
+        )}
+        {pageMenu}
+      </div>
+
+      {uploadBar}
+
+      {arrivals}
+
+      {/* 一覧 */}
+      <div className="min-h-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 dark:border-zinc-800">
+        {isLoading ? (
+          <div className="space-y-2 p-4">
+            {[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-10" />)}
+          </div>
+        ) : error ? (
+          <p className="p-6 text-center text-sm text-red-500">
+            {error instanceof Error ? error.message : "読み込みに失敗しました"}
+          </p>
+        ) : entries.length === 0 ? (
+          <p className="p-8 text-center text-sm text-zinc-400">空のフォルダです</p>
+        ) : (
+          <ul className="divide-y divide-zinc-100 dark:divide-zinc-800">
+            {entries.map((e) => (
+              <li
+                key={e.path}
+                className="flex cursor-pointer items-center gap-3 bg-white px-3 py-2.5 hover:bg-zinc-50 dark:bg-zinc-900 dark:hover:bg-zinc-800/60"
+                onClick={() => openEntry(e)}
+              >
+                <span className="text-lg" aria-hidden>
+                  {e.is_dir ? "📁" : <IconFile className="text-zinc-400" />}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm">{e.name}{e.is_symlink && " ↗"}</p>
+                  <p className="num text-xs text-zinc-400">
+                    {e.is_dir ? "フォルダ" : formatBytes(e.size)} ·{" "}
+                    {new Date(e.mtime * 1000).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" })}
+                  </p>
+                </div>
+                {!e.is_dir && <ContextActionsMenu contextType="file" resourceId={e.path} />}
+                <DropdownMenu
+                  ariaLabel={`${e.name} のメニュー`}
+                  trigger={<IconDots />}
+                  items={entryItems(e)}
+                />
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+
+      {dialogs}
+    </div>
+  );
 }
 
 function archiveBaseName(name: string) {

@@ -173,7 +173,7 @@ def _warm_opencode_llm() -> None:
     if not endpoint:
         return
     model = str(provider.get_settings().get("model") or "").strip()
-    task = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint, model=model))
+    task = asyncio.create_task(local_llm.ensure_ready_by_base_url(endpoint, model=model, usage="nexarch"))
     _warmups.add(task)
     task.add_done_callback(_warmups.discard)
 
@@ -595,6 +595,7 @@ class _AutoTeam(BaseModel):
     name: str = Field(default="", max_length=200)
     workdir: str = Field(default="", max_length=4096)
     input_paths: list[str] | None = Field(default=None, max_length=20)
+    machine: str = Field(default="", max_length=64)       # 動かす機械（ノードの id）。空ならこの機械
 
 
 class _LeaderRun(BaseModel):
@@ -653,6 +654,25 @@ def _team_call(func, *args, **kwargs):
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
 
 
+def _elsewhere(team_id: str, tool: str, arguments: dict[str, Any]) -> dict | None:
+    """ほかの機械で動いているチームなら、同じ操作を動いている機械へ渡し、答えを返す（docs/remote-teams.md）。この機械のチームなら None。"""
+    from app.commander import leader_mcp, remote_teams
+
+    team = _leader_call(leader_mcp._read, team_id)  # noqa: SLF001
+    if not teams.is_remote(team):
+        return None
+    return _team_call(remote_teams.tool, team, f"control_deck.nexarch_team_{tool}", arguments, trusted=True)
+
+
+def _only_here(team_id: str) -> None:
+    """板を手で動かす操作。ほかの機械で動いているチームではできない（板にあるのは写し）。"""
+    _team_call(lambda: teams.refuse_remote(teams._find_team(teams.load_all(), team_id)))  # noqa: SLF001
+
+
+def _latest(team_id: str) -> dict:
+    return _team_call(teams._find_team, teams.load_all(), team_id)  # noqa: SLF001
+
+
 def _team_audit(db, user, request, action: str, team_id: str, **meta) -> None:
     audit.record(db, f"commander.team.{action}", user=user, resource_type="commander_team",
                  resource_id=team_id, request=request, metadata=meta or None)
@@ -661,7 +681,7 @@ def _team_audit(db, user, request, action: str, team_id: str, **meta) -> None:
 # 一覧の要約（?summary=true）に残す項目。携帯で 15 秒ごとに取り直す画面（Commander の
 # 引き継ぎの印）は、チームの id・名前・各タスクの担当と止まった理由だけを使う。全文（報告・
 # 実行の記録・検査など）は 240KB 超になり、回線の細い端末では更新が遅れて見える。
-_TEAM_SUMMARY_KEYS = ("id", "name", "created_at", "status")
+_TEAM_SUMMARY_KEYS = ("id", "name", "created_at", "status", "remote")
 _TASK_SUMMARY_KEYS = ("id", "title", "status", "assignee", "assignee_state", "blocked_reason", "report_ready")
 
 
@@ -723,7 +743,13 @@ def update_team(
     team_id: str, body: _TeamUpdate, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
-    team = _team_call(teams.update_team, team_id, body.model_dump())
+    sent, now = body.model_dump(), _latest(team_id)
+    if teams.is_remote(now):
+        if changed := {key: value for key, value in sent.items() if value is not None and value != now.get(key)}:
+            _elsewhere(team_id, "settings", {"settings": changed})
+        team = _latest(team_id)
+    else:
+        team = _team_call(teams.update_team, team_id, sent)
     _team_audit(db, user, request, "update", team_id, name=team["name"], brief_length=len(team.get("brief") or ""),
                 reset_before_dispatch=team.get("reset_before_dispatch", True), on_limit=team.get("on_limit"),
                 max_parallel=team.get("max_parallel"), local_parallel=team.get("local_parallel"),
@@ -744,14 +770,53 @@ def list_models(cli: str, account: str = "default", user: User = Depends(require
 
 
 @router.get("/model-choices")
-def model_choices(user: User = Depends(require_permission("terminal.use"))):
+def model_choices(team: str = "", user: User = Depends(require_permission("terminal.use"))):
     """役割の設定に並べるモデルの統合一覧（local・OpenCode・OpenRouter・Claude・Codex を 1 つにまとめたもの）。
 
-    選んだ choice の endpoint をそのまま役割の endpoint へ渡せる（選択で CLI・接続が決まる）。外へは何も取りに行かない。"""
+    選んだ choice の endpoint をそのまま役割の endpoint へ渡せる（選択で CLI・接続が決まる）。外へは何も取りに行かない。
+    team がほかの機械で動いているチームなら、その機械で選べる物。"""
     del user
-    from app.commander import models as model_list
+    from app.commander import models as model_list, team_machines
 
+    if team and teams.is_remote(found := _latest(team)):
+        return team_machines.choices(found["machine"])
     return model_list.role_choices()
+
+
+@router.get("/team-machines")
+async def team_machine_choices(user: User = Depends(require_permission("terminal.use"))):
+    """チームを動かせる機械（この機械と、登録・許可のあるほかの機械）と既定。寝ている機械は起こさない。"""
+    del user
+    from app.commander import team_machines
+
+    return await team_machines.overview()
+
+
+@router.get("/team-projects")
+def team_projects(user: User = Depends(require_permission("terminal.use"))):
+    """会話からチームに頼むときに選ぶ作業場所（OpenCode の選択欄と同じ一覧。OpenCode を入れていない機械でも読める）。"""
+    del user
+    from app.integrations.opencode import provider
+
+    return {"root": str(provider.codedev_root().resolve()), "projects": provider.list_projects()}
+
+
+class _TeamMachine(BaseModel):
+    machine: str = Field(default="", max_length=64)       # ノードの id。空ならこの機械
+
+
+@router.put("/settings/team-machine")
+def put_team_machine(
+    body: _TeamMachine, request: Request,
+    user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
+):
+    """チームを動かす既定の機械を変える（依頼書の札で 1 回ごとに変えられる）。"""
+    from app.commander import team_machines
+
+    result = _team_call(team_machines.set_default, body.machine)
+    audit.record(db, "commander.settings", user=user, resource_type="commander", resource_id="team-machine", request=request,
+                 metadata={"machine": body.machine})
+    return result
 
 
 @router.put("/settings/team-defaults")
@@ -831,8 +896,15 @@ def create_auto_team(
     """目標からチームを作る。チームを作ってチームリーダーを走らせる（結果は一覧の router_run で見る）。"""
     from app.commander import team_leader
 
-    team = _team_call(team_leader.create_and_start, body.goal, body.name, body.workdir, owner_user_id=user.id,
-                      input_paths=body.input_paths)
+    if body.machine:
+        from app.commander import remote_teams
+
+        if body.input_paths:
+            raise HTTPException(status_code=422, detail="ほかの機械へ任せるときは、資料を作業場所に置いてください（作業場所の中身はまとめて渡します）")
+        team = _team_call(remote_teams.create_and_start, body.machine, body.goal, body.name, body.workdir, owner_user_id=user.id)
+    else:
+        team = _team_call(team_leader.create_and_start, body.goal, body.name, body.workdir, owner_user_id=user.id,
+                          input_paths=body.input_paths)
     _team_audit(db, user, request, "auto", team["id"], name=team["name"], goal_length=len(body.goal))
     return team
 
@@ -847,6 +919,12 @@ def run_team_leader(
 
     from app.commander import team_defaults
 
+    if teams.is_remote(_latest(team_id)):
+        if body.input_paths:
+            raise HTTPException(status_code=422, detail="ほかの機械で動くチームには、後から資料を足せません。作業場所に置いて、新しい依頼として頼んでください")
+        _elsewhere(team_id, "message", {"kind": "request", "text": body.goal})
+        _team_audit(db, user, request, "leader.run", team_id, goal_length=len(body.goal))
+        return _latest(team_id)
     _team_call(team_defaults.apply_on_ask, team_id)   # 次に頼むとき: 守り・担い手・上限と並列を、上書きしていなければ全体の既定へ
     team = _team_call(team_leader.start, team_id, body.goal, input_paths=body.input_paths)
     _team_audit(db, user, request, "leader.run", team_id, goal_length=len(body.goal),
@@ -867,13 +945,17 @@ def close_team(
     """チームを「完了」にして閉じる（残った待ち・止まった仕事は取り下げ）。"""
     from app.commander import team_leader
 
-    team = _team_call(team_leader.close, team_id, body.summary, landed=body.landed)
+    if _elsewhere(team_id, "finish", {"action": "close", "summary": body.summary, "landed_outside": body.landed}) is not None:
+        team = _latest(team_id)
+    else:
+        team = _team_call(team_leader.close, team_id, body.summary, landed=body.landed)
     _team_audit(db, user, request, "close", team_id)
     return team
 
 
 class _DraftStart(BaseModel):
     text: str = Field(default="", max_length=20000)
+    machine: str = Field(default="", max_length=64)       # 動かす機械（ノードの id）。空ならこの機械
 
 
 @router.post("/teams/{team_id}/draft/start")
@@ -882,16 +964,17 @@ def start_team_draft(
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
     """会話から作った依頼書の下書きを、利用者が確かめて始める（直した文があればそれで）。CT1・2026-11-29。"""
-    from app.commander import leader_mcp, team_defaults, team_leader
+    from app.commander import leader_mcp, remote_teams, team_defaults, team_leader
 
     try:
         team_defaults.apply_on_ask(team_id)   # 下書きを始めるのが「次に頼むとき」
-        team = team_leader.start_draft(team_id, body.text)
+        team = remote_teams.start(team_id, body.machine, body.text) if body.machine else team_leader.start_draft(team_id, body.text)
     except leader_mcp.ToolError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from exc
     except teams.TeamError as exc:
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    _team_audit(db, user, request, "draft.start", team_id, edited=bool(body.text.strip()), length=len(body.text))
+    _team_audit(db, user, request, "draft.start", team_id, edited=bool(body.text.strip()), length=len(body.text),
+                **({"machine": body.machine} if body.machine else {}))
     return team
 
 
@@ -926,6 +1009,9 @@ def leader_note(
     2026-11-29: それまで伝える口が無く、途中のレビューの指摘を「チームの前提」に書くしかなかった。"""
     from app.commander import leader_mcp
 
+    if (note := _elsewhere(team_id, "message", {"kind": "note", "text": body.text})) is not None:
+        _team_audit(db, user, request, "leader.note", team_id, length=len(body.text))
+        return note
     try:
         note = leader_mcp.add_note(team_id, body.text, user.username or "利用者")
     except leader_mcp.ToolError as exc:
@@ -944,8 +1030,11 @@ def stop_team_leader(
 
     from app.commander import team_runner
 
-    stopped = _team_call(team_leader.stop, team_id)
-    team_runner.stop_team(team_id)
+    if (answer := _elsewhere(team_id, "control", {"action": "stop"})) is not None:
+        stopped = bool(answer.get("stopped"))
+    else:
+        stopped = _team_call(team_leader.stop, team_id)
+        team_runner.stop_team(team_id)
     _team_audit(db, user, request, "leader.stop", team_id, running=stopped)
     return {"stopped": stopped}
 
@@ -958,7 +1047,10 @@ def resume_team_leader(
     """止まったチームリーダーを、今の状態から再開する。"""
     from app.commander import team_leader
 
-    team = _team_call(team_leader.resume, team_id)
+    if _elsewhere(team_id, "control", {"action": "resume"}) is not None:
+        team = _latest(team_id)
+    else:
+        team = _team_call(team_leader.resume, team_id)
     _team_audit(db, user, request, "leader.resume", team_id)
     return team
 
@@ -986,6 +1078,9 @@ def answer_team_question(
 
     if not re.fullmatch(r"q\d{1,4}", question_id):
         raise HTTPException(status_code=400, detail="質問の id が正しくありません")
+    if _elsewhere(team_id, "message", {"kind": "answer", "question_id": question_id, "text": body.answer}) is not None:
+        _team_audit(db, user, request, "answer", team_id, question=question_id)
+        return {"ok": True}
     try:
         leader_mcp._read(team_id)  # noqa: SLF001
         leader_mcp.answer_question(team_id, question_id, body.answer)
@@ -1000,7 +1095,10 @@ def set_team_roles(
     team_id: str, body: _TeamRoles, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
-    team = _team_call(teams.set_roles, team_id, body.roles)
+    if _elsewhere(team_id, "roles", {"roles": body.roles}) is not None:
+        team = _latest(team_id)
+    else:
+        team = _team_call(teams.set_roles, team_id, body.roles)
     _team_audit(db, user, request, "roles", team_id, roles=[r["name"] for r in team["roles"]])
     return team
 
@@ -1011,7 +1109,10 @@ def set_team_leader(
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
     """チームリーダーを任命する（null なら既定のチームリーダーへ戻す）。"""
-    team = _team_call(teams.set_leader, team_id, body.leader)
+    if _elsewhere(team_id, "settings", {"leader": body.leader}) is not None:
+        team = _latest(team_id)
+    else:
+        team = _team_call(teams.set_leader, team_id, body.leader)
     _team_audit(db, user, request, "leader", team_id, leader=team.get("leader"))
     return team
 
@@ -1043,7 +1144,9 @@ def redo_team_task(
     """止まった・直したい仕事を、指示つきでもう一度やらせる（AI アシスタントの nexarch_team_task redo と同じ処理）。"""
     from app.commander import team_actions
 
-    out = _leader_call(team_actions.redo_task, team_id, task_id, body.note)
+    out = _elsewhere(team_id, "task", {"action": "redo", "task_id": task_id, "note": body.note})
+    if out is None:
+        out = _leader_call(team_actions.redo_task, team_id, task_id, body.note)
     _team_audit(db, user, request, "task.redo", team_id, task=task_id)
     return out
 
@@ -1056,7 +1159,9 @@ def drop_team_task(
     """仕事を取り下げる（AI アシスタントの nexarch_team_task drop と同じ処理）。"""
     from app.commander import team_actions
 
-    out = _leader_call(team_actions.drop_task, team_id, task_id, body.reason)
+    out = _elsewhere(team_id, "task", {"action": "drop", "task_id": task_id, "reason": body.reason})
+    if out is None:
+        out = _leader_call(team_actions.drop_task, team_id, task_id, body.reason)
     _team_audit(db, user, request, "task.drop", team_id, task=task_id)
     return out
 
@@ -1069,7 +1174,10 @@ def choose_team_handoff(
     """引き継ぎ先が無くて止まったタスクへ、選んだ担い手で引き継いで再開する。"""
     from app.commander import team_roles
 
-    task = _team_call(team_roles.choose_handoff, team_id, task_id, body.endpoint, body.add_to_secondary, user.username)
+    choice = ":".join(str(body.endpoint.get(key) or "") for key in ("cli", "account", "model"))
+    task = _elsewhere(team_id, "task", {"action": "reassign", "task_id": task_id, "choice_id": choice})
+    if task is None:
+        task = _team_call(team_roles.choose_handoff, team_id, task_id, body.endpoint, body.add_to_secondary, user.username)
     _team_audit(db, user, request, "task.handoff", team_id, task=task_id, add_to_secondary=body.add_to_secondary)
     return task
 
@@ -1100,6 +1208,7 @@ def set_team_members(
     team_id: str, body: _TeamMembers, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
+    _only_here(team_id)
     team = _team_call(teams.set_members, team_id, body.members)
     _team_audit(db, user, request, "members", team_id, count=len(team["members"]))
     return team
@@ -1110,6 +1219,7 @@ def create_team_task(
     team_id: str, body: _TaskBody, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
+    _only_here(team_id)
     task = _team_call(teams.create_task, team_id, body.model_dump(exclude_none=True), user.username)
     _team_audit(db, user, request, "task.create", team_id, task=task["id"])
     return task
@@ -1120,6 +1230,7 @@ def update_team_task(
     team_id: str, task_id: int, body: _TaskBody, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
+    _only_here(team_id)
     task = _team_call(teams.update_task, team_id, task_id, body.model_dump(exclude_none=True), user.username)
     _team_audit(db, user, request, "task.update", team_id, task=task_id, status=task["status"])
     return task
@@ -1130,6 +1241,7 @@ def delete_team_task(
     team_id: str, task_id: int, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
+    _only_here(team_id)
     _team_call(teams.delete_task, team_id, task_id)
     _team_audit(db, user, request, "task.delete", team_id, task=task_id)
     return {"ok": True}
@@ -1141,6 +1253,7 @@ def dispatch_team_task(
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
     """担当のコンソールへタスクの文面を送る（終了・作業中なら 409）。"""
+    _only_here(team_id)
     task = _team_call(teams.dispatch_task, team_id, task_id, user.username)
     _team_audit(db, user, request, "task.dispatch", team_id, task=task_id, assignee=task["assignee"])
     return task
@@ -1152,6 +1265,7 @@ def run_team_task(
     db: Session = Depends(get_db), user: User = Depends(require_permission("terminal.use")),
 ):
     """担当（ヘッドレス）でタスクを実行する。担当が画面のコンソールなら送り込みと同じ。"""
+    _only_here(team_id)
     task = _team_call(teams.dispatch_task, team_id, task_id, user.username)
     _team_audit(db, user, request, "task.run", team_id, task=task_id, assignee=task["assignee"])
     return task
@@ -1165,7 +1279,7 @@ def stop_team_task(
     """走っているヘッドレスの実行を止める。"""
     from app.commander import team_runner
 
-    if not team_runner.stop_run(team_id, task_id):
+    if _elsewhere(team_id, "task", {"action": "stop", "task_id": task_id}) is None and not team_runner.stop_run(team_id, task_id):
         raise HTTPException(status_code=409, detail="実行中ではありません")
     _team_audit(db, user, request, "task.stop", team_id, task=task_id)
     return {"ok": True}
@@ -1177,6 +1291,7 @@ def collect_team_task(
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
     """担当の画面から「完了報告:」の 4 行を読んで報告にする（無ければ 404）。"""
+    _only_here(team_id)
     task = _team_call(teams.collect_report, team_id, task_id, user.username)
     _team_audit(db, user, request, "task.collect", team_id, task=task_id)
     return task
@@ -1187,6 +1302,7 @@ def put_team_task_report(
     team_id: str, task_id: int, body: _ReportBody, request: Request,
     user: User = Depends(require_permission("terminal.use")), db: Session = Depends(get_db),
 ):
+    _only_here(team_id)
     task = _team_call(teams.put_report, team_id, task_id, body.model_dump(), user.username)
     _team_audit(db, user, request, "task.report", team_id, task=task_id)
     return task

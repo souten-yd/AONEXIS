@@ -54,7 +54,7 @@ function barPath(x: number, y: number, w: number, h: number) {
 
 function ChartCard({ title, caption, wide, children }: { title: string; caption?: ReactNode; wide?: boolean; children: ReactNode }) {
   return (
-    <section className={`${chartCard} ${wide ? "lg:col-span-2" : ""}`}>
+    <section className={`pt-chart ${chartCard} ${wide ? "lg:col-span-2" : ""}`} data-wide={wide || undefined}>
       <h3 className="text-sm font-semibold">{title}</h3>
       {caption && <p className={`mt-0.5 ${muted}`}>{caption}</p>}
       <div className="mt-3">{children}</div>
@@ -375,7 +375,15 @@ export function AnalyticsDashboard({ onOpenDocs }: { onOpenDocs?: () => void }) 
   }
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+      {/* PC（1360px〜）だけに出る、数字の帯（patents-desk.css）。下の 1 行と同じ値 */}
+      <dl className="pt-coverage" aria-hidden>
+        <div className="lx-stat" data-size="lg"><dt className="k">公報</dt><dd className="v">{data.documents}<small>件</small></dd></div>
+        {([["年が読めた", cov.year], ["出願人が読めた", cov.applicant], ["IPC が読めた", cov.ipc], ["請求項の数が読めた", cov.claims]] as const).map(([k, v]) => (
+          <div key={k} className="lx-stat"><dt className="k">{k}</dt><dd className="v">{v}<small>/ {data.documents}</small></dd>
+            <span className="lx-bar"><i style={{ "--p": data.documents ? v / data.documents : 0 } as React.CSSProperties} /></span></div>
+        ))}
+      </dl>
+      <div className="pt-coverage-line flex flex-wrap items-center gap-x-3 gap-y-1">
         <p className="num min-w-0 flex-1 text-xs leading-relaxed text-zinc-500">
           {data.documents} 件中、書誌が読めたもの: 年 {cov.year}・出願人 {cov.applicant}・IPC {cov.ipc}・請求項の数 {cov.claims}
         </p>

@@ -166,7 +166,7 @@ def _opencode_launch(model: str, cwd: Path, text: str, *, readonly: bool = False
     try:  # ローカルのモデルは呼ばれたらロードする（run_chat と同じ）
         from app.models_mgmt import local_llm
 
-        asyncio.run(local_llm.ensure_ready_by_base_url(endpoint, model=config_model))
+        asyncio.run(local_llm.ensure_ready_by_base_url(endpoint, model=config_model, usage="nexarch"))
     except Exception:  # noqa: BLE001 - 起動の保証に失敗しても実行は試す
         logger.warning("OpenCode のモデルの起動を保証できませんでした")
     argv = provider._run_argv(runtime, binary, text, config_model, cwd)  # noqa: SLF001
@@ -210,6 +210,7 @@ def _secret_env_file(values: dict[str, str]) -> Path:
 
 LEADER_MCP_NAME = "nexarch_team"
 LEADER_TIMEOUT = 6 * 60 * 60
+NO_BOX = "箱（podman）が使えないので、Claude・Codex を安全に動かせません"
 # チームリーダーの許す道具: Nexarch の MCP と読むだけ（書かせない・shell なし）
 LEADER_TOOLS = f"mcp__{LEADER_MCP_NAME}__*,Read,Glob,Grep"
 # 読み取りの担い手（explore・review）の許す道具: 読むのと git の読み取りだけ
@@ -346,7 +347,7 @@ def build_launch(member: dict, text: str, cwd: Path, last_file: Path, *,
     except (FileNotFoundError, ValueError) as exc:
         raise LaunchError(str(exc)) from exc
     if not host.tool("podman"):
-        raise LaunchError("箱（podman）が使えないので、Claude・Codex を安全に動かせません")
+        raise LaunchError(NO_BOX)
     # 2026-11-30: Claude・Codex は箱（ネットワークの無い podman。外へは許可した宛先だけ・守る資料と秘密は見えない）で動かす。
     # 箱の外で動かす道は無い（ターミナルから開けば箱の外。maintenance/cli_box.py）。
     from app.maintenance import cli_box
@@ -1397,7 +1398,7 @@ def recover_interrupted() -> int:
     count = 0
     with teams._lock:
         all_teams = teams._load()
-        for team in all_teams:
+        for team in teams.here(all_teams):
             for task in team.get("tasks", []):
                 run = task.get("run")
                 if not (isinstance(run, dict) and run.get("status") == "running"):

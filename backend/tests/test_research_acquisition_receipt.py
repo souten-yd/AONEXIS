@@ -1,4 +1,8 @@
-"""Synthetic real route→collector→Gatherer regression, transport and LLM mocked."""
+"""目的: Synthetic real route→collector→Gatherer regression, transport and LLM mocked.
+根拠: #1250、実際の取得証跡と版・原典の認定を分離し、短い本文や代替取得による誤認を防ぐ回帰試験。
+評価: 合成入力と実ルート、取得・LLMコールバックを模擬。外部への通信なし。
+対象: file:backend/app/web_collector/fetch.py, file:backend/app/workflows/research_fetch.py, file:backend/app/workflows/research_gather.py
+"""
 import asyncio
 import hashlib
 import gzip

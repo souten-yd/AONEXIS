@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { emptyCloud, mockCloud, remoteModels } from "./support/cloudModels";
 import { establishSession, hasSession } from "./support/session";
 
-/** Models の「フロンティアモデル」: キーは Settings の「API キー」で入れる（2026-11-29 利用者が入力を 1 か所に決めた）→
+/** Models の「フロンティアモデル」: キーは「API キー」の面の行と同じ部品で入れる（2026-11-29 利用者が入力を 1 か所に決め、12-26 に部品を共有）→
  * 有効 → モデルを選ぶ → 外部への送信を許可、を 320px で通す。
  *
  * API は page.route で差し替える。本物の設定には書かず、外部へも送らない。 */
@@ -14,6 +14,13 @@ test("キーは Settings で入れ、有効にし、モデルを選び、確認�
   const state = emptyCloud();
   const puts = await mockCloud(page, state);
   await establishSession(page, context);
+  // 鍵の状態は「API キー」の一覧（/settings/keys）が持つ。クラウドの状態の模擬に合わせて返す。
+  await page.route("**/api/v1/settings/keys", (route) => {
+    const p = state.providers.find((x) => x.id === "openrouter")!;
+    return route.fulfill({ json: { groups: [{ id: "ai", label: "AI", description: "" }], keys: [{
+      id: "cloud:openrouter", group: "ai", name: "OpenRouter", note: "", signup: "", configured: p.configured, hint: p.configured ? `••••${p.key_hint.replace(/•/g, "")}` : "",
+      fields: [{ name: "api_key", label: "API キー", configured: p.configured }], used_by: "", manage: "" }] } });
+  });
   await page.goto("/models");
 
   // ローカルのモデルとは別のタブ。開くと「送信されない」と言い切る。
@@ -28,10 +35,11 @@ test("キーは Settings で入れ、有効にし、モデルを選び、確認�
   await expect(card.getByText("未設定")).toBeVisible();
   await card.getByRole("button", { name: /^OpenRouter/ }).click();
 
-  // キーの入力はここには無く、Settings の「API キー」への道だけがある。キーが無いあいだは有効にできない。
+  // キーを変える部品は「API キー」の面の行と同じ物。欄は押して開くまで出さない。キーが無いあいだは有効にできない。
   await expect(card.locator('input[type="password"]')).toHaveCount(0);
-  await expect(card.locator('[data-frontier-key-link]')).toHaveAttribute("href", "/settings/keys");
-  await expect(card.locator('[data-frontier-key-status]')).toContainText("未設定");
+  const keyRow = card.locator('[data-frontier-key-status] [data-key-row="cloud:openrouter"]');
+  await expect(keyRow).toContainText("未設定");
+  await expect(keyRow.getByRole("button", { name: "設定", exact: true })).toBeVisible();
   const enable = card.getByRole("checkbox", { name: /このプロバイダを有効にする/ });
   await expect(enable).toBeDisabled();
 
@@ -44,7 +52,7 @@ test("キーは Settings で入れ、有効にし、モデルを選び、確認�
   const head = card.getByRole("button", { name: /^OpenRouter/ });
   if (await head.getAttribute("aria-expanded") !== "true") await head.click();   // キーのあるカードは開いて出る
   // 末尾 4 文字だけ。キーは画面に出ない。
-  await expect(card.getByText("••••9f3c")).toBeVisible();
+  await expect(card.locator("[data-frontier-key-status]")).toContainText("設定済み ••••9f3c");
   expect(await page.content()).not.toContain(KEY);
   await expect(card.getByText("無効", { exact: true })).toBeVisible();
 

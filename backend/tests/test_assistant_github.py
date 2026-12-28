@@ -1,4 +1,5 @@
 """目的: GitHub の認証を箱へ渡さず clone・push・PR を扱う。根拠: 2026-12-22 OpenCode・Nexarch の依頼。"""
+import asyncio
 import json
 import secrets
 from pathlib import Path
@@ -97,3 +98,24 @@ def test_workflow_api_for_admin_only(admin_client, monkeypatch, tmp_path):
     assert result.status_code == 200
     assert result.json()["github_box"] and not result.json()["github_cli"]
     assert client.get(url).json()["github_box"]
+
+
+def test_a_slow_gh_is_left_to_finish(tmp_path, monkeypatch):
+    """gh は期限の近いトークンを入れ替えてから返すことがあり、途中で止めるとログインを失う（gh 2.108 の `gh auth token --help`）。"""
+    log = tmp_path / "log"
+    fake = tmp_path / "gh"
+    fake.write_text(f"#!/bin/sh\necho start >> {log}\n/bin/sleep 1\necho saved >> {log}\necho new-token\n")
+    fake.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setattr(github_bridge, "_asking", None)
+    monkeypatch.setattr(github_bridge, "WAIT", 0.2)
+
+    async def scene():
+        for _ in range(2):
+            with pytest.raises(TimeoutError):
+                await github_bridge.credential()
+        monkeypatch.setattr(github_bridge, "WAIT", 10)
+        assert await github_bridge.credential() == "new-token"
+
+    asyncio.run(scene())
+    assert log.read_text().split() == ["start", "saved"], "途中で止めず、重ねて動かさない"

@@ -89,7 +89,7 @@ def _local_running(team: dict, task: dict) -> int:  # noqa: D401
         all_teams = teams._load()  # noqa: SLF001
     except Exception:  # noqa: BLE001
         all_teams = []
-    pool = [t for t in all_teams if t.get("id") != team.get("id")] + [team]
+    pool = [t for t in teams.here(all_teams) if t.get("id") != team.get("id")] + [team]
     count = 0
     for each in pool:
         for t in each.get("tasks", []):
@@ -390,6 +390,8 @@ def wait_reason(team_id: str, task_id: int) -> str:
 def dispatch_team(team_id: str, rows: dict[str, dict] | None = None) -> int:
     """待ち（todo）のタスクを、決まりの範囲で空いた担い手へ割り当てて走らせる。始めた数を返す。"""
     started = 0
+    if teams.is_remote(_fresh(team_id) or {}):
+        return started
     team_swarm.advance(team_id)   # スウォーム: fanout の候補を作る・揃ったら採る（切なら何もしない）
     _board_settle(team_id)        # 板の取得に乗せているとき、終わった仕事を板で閉じる（既定は切＝何もしない）
     for _ in range(32):
@@ -555,7 +557,7 @@ def tick(now: float | None = None) -> list[dict]:  # noqa: ARG001
     try:
         team_runner.recover_interrupted()
         with teams._lock:  # noqa: SLF001
-            all_teams = teams._load()  # noqa: SLF001
+            all_teams = teams.here(teams._load())  # noqa: SLF001
         for team in all_teams:
             if any(t.get("status") == "blocked" and t.get("blocked_reason") == "no_handoff" for t in team.get("tasks", [])):
                 if requeue_recovered(team["id"], now or time.time()):

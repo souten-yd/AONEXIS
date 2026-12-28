@@ -50,7 +50,7 @@ def tier_of_target(base_url: str, model: str) -> str:
     利用者が明示。models_mgmt/nodes.is_hand）。external＝cloud:・RunPod・手元と確認できない機械・外部 URL・解決できないもの。"""
     from fastapi import HTTPException
 
-    from app.models_mgmt import gateway, nodes, runtime_provider
+    from app.models_mgmt import gateway, runtime_provider, usage_placement
 
     if str(model or "").startswith("cloud:"):
         return EXTERNAL
@@ -63,8 +63,8 @@ def tier_of_target(base_url: str, model: str) -> str:
     if str(name or "").startswith("cloud:"):
         return EXTERNAL
     if gateway.is_gateway_url(url):
-        # 解決しても自分のゲートウェイを指すのは、別の機械のノードだけが持つモデル。手元のノードだけが持つときだけ local
-        return LOCAL if name and nodes.hand_serves(str(name)) else EXTERNAL
+        # 解決しても自分のゲートウェイを指すのは、別の機械のノードだけが持つモデルか、用途の割り当てが別の機械を指すとき。行き先が全部手元のときだけ local
+        return LOCAL if name and usage_placement.stays_in_hand(str(name)) else EXTERNAL
     try:
         return LOCAL if hand_url(url) else EXTERNAL
     except Exception:  # noqa: BLE001

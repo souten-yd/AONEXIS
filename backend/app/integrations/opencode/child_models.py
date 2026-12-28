@@ -37,10 +37,12 @@ _USABLE_STATUS = ("up", "unknown")
 
 def _tier(model: str) -> str:
     """そのモデルの行き先の区分（local / external）。判定は caller_tier の 1 か所。分からないものは external。"""
+    from app.models_mgmt import gateway
     from app.security import caller_tier
 
+    name = str(model or "").removeprefix("controldeck/")
     try:
-        return caller_tier.tier_of_target("", str(model or "").removeprefix("controldeck/"))
+        return caller_tier.EXTERNAL if caller_tier.outside_model(name) else caller_tier.tier_of_target(gateway.base_url(), name)
     except Exception:  # noqa: BLE001 - 判定できないものは守る側
         return caller_tier.EXTERNAL
 

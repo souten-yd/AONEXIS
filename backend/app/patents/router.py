@@ -422,10 +422,6 @@ async def similar(case_id: int, user: User = VIEW):
     return {"query": query, "results": out}
 # ---- 公開データの取得・ウォッチ（R3-2） ----
 
-class SourceKeys(BaseModel):
-    values: dict[str, str]
-
-
 class FetchBody(BaseModel):
     query: str = Field(min_length=1, max_length=500)
     limit: int = Field(default=25, ge=1, le=100)
@@ -463,20 +459,6 @@ def _guard_query(db, user, request, query: str, source: str, case_id: int | None
 def list_sources(user: User = VIEW):
     from app.knowledge import sources
 
-    return {"sources": sources.listing()}
-
-
-@router.put("/sources/keys")
-def set_source_keys(body: SourceKeys, request: Request, user: User = Depends(require_permission("settings.manage")),
-                    db=Depends(get_db)):
-    from app.knowledge import sources
-
-    try:
-        sources.set_keys(body.values)
-    except sources.SourceError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    audit.record(db, "patents.source_keys", user=user, resource_type="settings", resource_id="knowledge-sources",
-                 request=request, metadata={"names": sorted(body.values)})   # 値は残さない
     return {"sources": sources.listing()}
 
 

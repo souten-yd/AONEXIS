@@ -290,18 +290,22 @@ def test_the_result_written_after_the_restart_is_still_reported(env, monkeypatch
     monkeypatch.setattr(auto_update, "tick", tick)
     monkeypatch.setattr(auto_update.asyncio, "sleep", no_wait)
     monkeypatch.setattr("app.config.isolated", lambda: False)
+    monkeypatch.setenv("CONTROL_DECK_NO_MACHINE_TASKS", "0")  # 直接動かす loop は全更新先を mock
     with pytest.raises(asyncio.CancelledError):
         run(auto_update.auto_update_loop())
     assert rounds == [[], ["AONEXIS を更新しました"], ["AONEXIS を更新しました"]]
 
 
+@pytest.mark.parametrize("no_machine", ("0", "1"))
 @pytest.mark.parametrize(("isolated", "chosen", "runs"), [("", "", True), ("1", "", False), ("1", "0", False), ("1", "1", True)])
-def test_an_isolated_copy_updates_itself_only_when_chosen(env, monkeypatch, isolated, chosen, runs):
+def test_an_isolated_copy_updates_itself_only_when_chosen(env, monkeypatch, isolated, chosen, runs, no_machine):
     """目的: 隔離したまま使い続ける写しでも、起動の設定で選んでいれば自動で更新する。検証用の起動では動かさない。
     根拠: 2026-12-26 Mac の本体が、設定は「入」のまま一度も自動で確かめていなかった（隔離の印だけを見て繰り返しを終えていた）。
     対象: auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。"""
     monkeypatch.setenv("CONTROL_DECK_ISOLATED", isolated)
     monkeypatch.setenv("CONTROL_DECK_ISOLATED_UPDATE", chosen)
+    monkeypatch.setenv("CONTROL_DECK_NO_MACHINE_TASKS", no_machine)
+    runs = runs and no_machine != "1"
     ticks = []
 
     async def tick(since, now):
@@ -330,11 +334,24 @@ async def loop():
     print("LOOP", flush=True)
 
 auto_update.auto_update_loop = loop
+from app.features import auto_update as features, registry
+
+async def feature_loop():
+    print("FEATURES", flush=True)
+
+features.feature_auto_update_loop = feature_loop
+registry.restore_feature_services = lambda: print("RESTORE", flush=True)
+from app.models_mgmt import large_model_lifecycle, llama
+
+async def idle_loop():
+    print("IDLE", flush=True)
+
+llama.idle_unload_loop = large_model_lifecycle.idle_unload_loop = idle_loop
 from app.main import app
 
 async def main():
     async with app.router.lifespan_context(app):
-        await asyncio.sleep(0)
+        await asyncio.sleep(0.2)
     print("DONE", flush=True)
 
 asyncio.run(main())
@@ -362,7 +379,8 @@ def test_the_startup_runs_the_loop_only_where_updates_are_allowed(tmp_path):
         for case, child in started.items():
             out, err = child.communicate(timeout=120)
             assert child.returncode == 0 and "DONE" in out, f"{case} {child.returncode} {out[-200:]!r} {err[-2000:]}"
-            assert ("LOOP" in out) is cases[case], case
+            # 本体の更新・オプション機能の更新・導入済みの機能の起こし直し・使っていないモデルの解放は、同じ条件でそろって始まる
+            assert [out.count(word) for word in ("LOOP", "FEATURES", "RESTORE", "IDLE")] == ([1, 1, 1, 2] if cases[case] else [0] * 4), (case, out)
     finally:
         for child in started.values():
             with contextlib.suppress(ProcessLookupError, PermissionError):      # 途中で止めたときも、起動の処理が始めた子を残さない

@@ -2,7 +2,7 @@
 //       設定値と実測を分けて見られ、Models の共通設定から電力・静音が移り、移動ボタンが消えていること。
 // 根拠: 2026-11-18 利用者「電力制限 210 W のままホットスポット温度を下げたい」。API は模擬する（実機へ書かない）。
 import { expect, test } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 
 const state = (core: number, voltage: number, previous = {}) => ({
   available: true, bdf: "0000:03:00.0", xfx: true, helper_ready: true, previous,
@@ -16,6 +16,7 @@ for (const width of [320, 1280]) {
     test.skip(!hasSession(), "E2E credentials required");
     await page.setViewportSize({ width, height: 800 });
     await establishSession(page, context);
+    test.skip(await serverIsMac(page), "Mac の GPU は macOS が自動で調整し、この設定の画面が無い");
     const applied: unknown[] = [];
     await page.route(/\/api\/v1\/system\/gpu-tuning$/, (route) => route.fulfill({ json: state(applied.length ? -500 : 0, applied.length ? -25 : 0, applied.length ? { core: 0, voltage: 0 } : {}) }));
     await page.route(/\/api\/v1\/system\/gpu-tuning\/apply$/, (route) => { applied.push(route.request().postDataJSON()); return route.fulfill({ json: state(-500, -25, { core: 0, voltage: 0 }) }); });
@@ -32,8 +33,8 @@ for (const width of [320, 1280]) {
     await expect.poll(() => applied.length).toBe(1);
     expect(applied[0]).toEqual({ core_offset_mhz: -500, voltage_offset_mv: -25 });
     await expect(panel.getByRole("button", { name: "適用前の値に戻す" })).toBeVisible();
-    // 2026-11-29: 「GPU 設定」と「温度管理」は 1 つのカテゴリ「GPU とファン」にまとめ、面（性能と電力／ファンと温度）で切り替える
-    await expect(page.getByRole("navigation", { name: "GPU とファン" }).getByRole("link", { name: "ファンと温度" })).toHaveAttribute("href", "/settings/hardware");
+    // 2026-11-29: 「GPU 設定」と「温度管理」は 1 つのカテゴリ（今の名前は「静かさと電力」）にまとめ、面（性能と電力／ファンと温度）で切り替える
+    await expect(page.getByRole("navigation", { name: "静かさと電力" }).getByRole("link", { name: "ファンと温度" })).toHaveAttribute("href", "/settings/hardware");
     await expect(page.getByRole("link", { name: /^AI モデル/ })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
   });

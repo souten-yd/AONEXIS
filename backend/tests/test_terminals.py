@@ -54,6 +54,31 @@ def test_fallback_pty_lifecycle():
     assert all(s["id"] != session["id"] for s in mgr.list_sessions())
 
 
+@pytest.mark.skipif(not tmux_available(), reason="tmux が無い")
+def test_tmux_mouse_is_off_whatever_the_tmux_default_is():
+    """目的: ターミナルの文字を選んでコピーできること（tmux がマウスを取らないこと）。
+    根拠: 2026-12-26 の実測で、tmux 3.8a は mouse の既定が on（3.4 は off）。Mac の画面で、文字を選べず、コピーできず、履歴も送れなかった。
+    対象: feature:terminal, file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。"""
+    def mouse(*value: str) -> str:
+        command = ["set-option", "-t", target, "mouse", *value] if value else ["show-options", "-Av", "-t", target, "mouse"]
+        return subprocess.run(["tmux", *command], check=True, capture_output=True, text=True, timeout=10).stdout.strip()
+
+    mgr = TerminalManager()
+    session = mgr.create_session()
+    target = f"cdterm-{session['id']}"
+    try:
+        assert mouse() == "off"
+        mouse("on")
+        assert mouse() == "on"
+        conn = mgr.open_connection(session["id"], rows=24, cols=80)
+        try:
+            assert mouse() == "off"
+        finally:
+            conn.close()
+    finally:
+        mgr.kill_session(session["id"])
+
+
 def test_terminal_api_requires_permission(client):
     client.cookies.clear()
     assert client.get("/api/v1/terminals").status_code == 401
@@ -112,8 +137,14 @@ def test_terminal_create_accepts_cwd_for_chat_command_runs(admin_client, tmp_pat
     assert r.status_code == 201, r.text
     sid = r.json()["id"]
     try:
-        listed = admin_client.get("/api/v1/terminals").json()["sessions"]
-        created = next(item for item in listed if item["id"] == sid)
+        # 作った直後の tmux は、シェルがまだ移る前の場所（tmux の親の場所）を返すことがある（2026-12-26 CI で発生）
+        deadline = time.monotonic() + 5
+        while True:
+            listed = admin_client.get("/api/v1/terminals").json()["sessions"]
+            created = next(item for item in listed if item["id"] == sid)
+            if created["cwd"] == _display_path(str(work)) or time.monotonic() > deadline:
+                break
+            time.sleep(0.1)
         assert created["cwd"] == _display_path(str(work)), "指定した作業場所でセッションが始まる"
     finally:
         admin_client.delete(f"/api/v1/terminals/{sid}", headers=CSRF_HEADERS)

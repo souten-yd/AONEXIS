@@ -70,7 +70,7 @@ def summary_of(team: dict) -> dict:
     unread = ""
     if git.get("enabled") and git.get("base_branch") and git.get("team_branch"):
         try:
-            files = _numstat(str(team["workdir"]), str(git["base_branch"]), str(git["team_branch"]))
+            files = _numstat(str(team["workdir"]), team_git.since(git), str(git["team_branch"]))
         except team_git.GitError as exc:
             unread = str(exc)[:300]
     return {
@@ -111,7 +111,7 @@ def file_diff_of(team: dict, file_path: str) -> dict:
     from app.commander import team_git
 
     git = team.get("git") or {}
-    base, branch = str(git.get("base_branch") or ""), str(git.get("team_branch") or "")
+    base, branch = team_git.since(git), str(git.get("team_branch") or "")
     if not (git.get("enabled") and base and branch):
         raise KeyError("チームのブランチがありません")
     try:

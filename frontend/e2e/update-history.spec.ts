@@ -1,5 +1,5 @@
 // 目的: 本体の自動更新が動いたことに気づけること。何から何へ更新するのかを Release の名前で出すこと。
-//       - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）と、待っている理由が出る
+//       - 設定 → 更新とバックアップに履歴（時刻・自動/手動・版・成否）、自動の予定に待っている理由が出る
 //       - 自動で更新した後、次に画面を開いたら一度だけ知らせ、もう一度開いても出さない
 //       320px でも横にはみ出さない。
 //       - 最後に確かめた時刻と結果を出し、この起動では動かないときは理由を出す（2026-12-26 Mac は「入」のまま動いていなかった）
@@ -45,8 +45,10 @@ for (const width of [320, 1280]) {
     await expect(list.locator("li").nth(0)).toContainText("成功");
     await expect(list.locator("li").nth(1)).toContainText("失敗: 更新後の画面が配信されません");
     await expect(list.locator("li").nth(2)).toContainText("手動");
+    await page.goto("/settings/schedule");
     await expect(page.locator("[data-auto-update-wait]")).toContainText("v0.98 の適用を待っています: LLM の推論中");
     await expect(page.locator("[data-auto-update-last]")).toContainText("（最新です）");   // 本当に確かめているかが分かる（2026-12-26）
+    await page.goto("/settings/system");
     // 何から何へ更新するのかを Release の名前で出す（コミットの羅列だけにしない）
     await expect(page.locator("[data-update-current]")).toContainText("いまの版: v0.97");
     await expect(page.locator("[data-update-latest]")).toContainText("最新の正式 Release: v0.98");
@@ -56,6 +58,8 @@ for (const width of [320, 1280]) {
     await page.getByRole("button", { name: "キャンセル" }).click();
     stopped = "検証用に隔離した起動のため、自動では更新しません";     // 設定が「入」でも動かない起動は、そう書く
     await page.reload();
+    await expect(page.getByTestId("app-update-summary")).toContainText("自動では更新しません");
+    await page.goto("/settings/schedule");
     await expect(page.locator("[data-auto-update-stopped]")).toContainText("自動では更新しません");
     await expect(page.locator("[data-auto-update-wait], [data-auto-update-last]")).toHaveCount(0);
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);

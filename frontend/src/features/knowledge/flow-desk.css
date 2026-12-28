@@ -1,0 +1,24 @@
+/* 資料 → 知識 → アイデア（/knowledge/flow）の PC の姿（幅 1360px〜）。docs/design-lux-desktop.md 4.3 の机:
+   3 つの段を横に並べ、列ごとにスクロールする。いまの段の列は上端に宝石の線。1360px 未満と携帯には効かない。 */
+@media (min-width: 1360px) {
+  .kf-desc { max-width: none; padding: 14px var(--lx-pad) 0; }
+  .kf-desk { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+  .kf-rail { flex: none; padding: 14px var(--lx-pad) 0; max-width: 1100px; }
+  .kf-rail > nav { margin-bottom: 14px; }
+  .kf-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr) clamp(380px, 27vw, 520px); border-top: 1px solid var(--lx-line); }
+  .kf-col { position: relative; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 20px clamp(18px, 1.6vw, 32px) 40px; }
+  .kf-col + .kf-col { border-left: 1px solid var(--lx-line); }
+  .kf-col::before { content: ""; position: sticky; display: block; top: -20px; height: 2px; margin: -20px calc(clamp(18px, 1.6vw, 32px) * -1) 18px; background: var(--lx-accent); transform: scaleX(0); transform-origin: left; transition: transform var(--lx-t3) var(--lx-ease); z-index: 1; }
+  .kf-col[data-active]::before { transform: scaleX(1); }
+  :root[data-motion="reduce"] .kf-col::before { transition: none; }
+  .kf-col[data-stage="idea"] { background: color-mix(in srgb, var(--lx-bg-2) 45%, var(--lx-bg-1)); }
+  .kf-col-h { display: flex; align-items: baseline; gap: 10px; margin-bottom: 14px; font-size: 15px; font-weight: 600; color: var(--lx-ink); }
+  .kf-col-h .num { font-size: var(--lx-fs-micro); font-weight: 600; letter-spacing: .12em; color: var(--lx-metal); }
+  .kf-col-h small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--lx-fs-small); font-weight: 400; color: var(--lx-ink-3); }
+  .kf-col[data-active] .kf-col-h { color: var(--lx-accent-ink); }
+  /* 列の題と同じ名前の小見出しは、列の中では目立たせない（読み上げには残す） */
+  .kf-col > section > :is(h2[id="flow-source-title"]) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  /* アイデアの列は、列そのものが面を持つので、中の盤の面と枠を外す */
+  .kf-col[data-stage="idea"] > section { background: transparent; border: 0; box-shadow: none; padding: 0; border-radius: 0; }
+  .kf-col[data-stage="idea"] > section > header h2 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}

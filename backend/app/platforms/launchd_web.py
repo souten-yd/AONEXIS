@@ -11,7 +11,7 @@ import re
 import time
 from pathlib import Path
 
-from app.platforms.launchd_units import launchctl
+from app.platforms.launchd_units import describe, launchctl, outputs
 
 _LABEL = re.compile(r"com\.controldeck\.([a-z][a-z0-9-]{0,30})")
 # 更新の仕事へ渡す環境。ほかは渡さない（run-web.sh と同じ考え）
@@ -40,6 +40,17 @@ def _state(target: str) -> tuple[bool, int | None]:
     code, out = launchctl("print", target)
     pid = re.search(r"^\tpid = (\d+)", out, re.MULTILINE) if code == 0 else None
     return code == 0, int(pid.group(1)) if pid else None
+
+
+def show() -> dict[str, str]:
+    """本体の様子（launchd_units.describe と同じ語）。常駐として動いていなければ not-found。"""
+    code, out = launchctl("print", _target()) if name() else (NOT_FOUND, "")
+    return {**describe(out if code == 0 else ""), "LoadState": "loaded" if code == 0 else "not-found"}
+
+
+def logs() -> list[Path]:
+    code, out = launchctl("print", _target()) if name() else (NOT_FOUND, "")
+    return outputs(out) if code == 0 else []
 
 
 def problem() -> str:

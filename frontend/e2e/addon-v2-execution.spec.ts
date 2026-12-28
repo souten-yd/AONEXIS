@@ -5,10 +5,12 @@
  *       、スコープつきの文脈アクションが呼べる。
  * 対象: feature:addons, feature:workflows, feature:project-lab, api:GET /api/v1/addons/execution-contributions
  */
+import { resolve } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 import { ensureProjectLabProject } from "./support/dataDir";
 import { fakeAddonManifest, fakeAddonRunning } from "./support/fakeAddon";
 
+const repoRoot = resolve(process.cwd(), "..");
 const username = process.env.CONTROL_DECK_E2E_USER;
 const password = process.env.CONTROL_DECK_E2E_PASSWORD;
 
@@ -111,12 +113,12 @@ test("executes remote Workflow, Agent, and scoped Context contributions", async 
 
     const context = await api(page, "/addons/fake-addon/context-actions/fake.inspect/invoke", "POST", {
       context_type: "file",
-      resource_id: "/data1tb/ControlDeck/app/AGENTS.md",
+      resource_id: resolve(repoRoot, "AGENTS.md"),
       input: {},
     });
     expect(context.status).toBe(200);
     expect(context.body.context.resource_id).toMatch(/^grant:/);
-    expect(JSON.stringify(context.body)).not.toContain("/data1tb/");
+    expect(JSON.stringify(context.body)).not.toContain(repoRoot);
 
     await page.setViewportSize({ width: 320, height: 700 });
     await page.goto(`/workflows/${workflowId}`);

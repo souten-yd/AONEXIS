@@ -235,6 +235,13 @@ class Gatherer:
                     continue
                 send(ask)
 
+        def start_read(source: dict, job: _Job) -> None:
+            # Late work may return its already-started result, not originate
+            # another target lookup or request outside this collection window.
+            def may_start() -> bool:
+                return not job.late and now() < min(end, job.started + self._limit(job))
+            self._jobs[asyncio.ensure_future(self._read(source, may_start=may_start))] = job
+
         def start_pages() -> None:
             nonlocal tried, old_left
             # 遅れているページは返る見込みがあるので、代わりを頼まない。読めなかったページの分だけ、代わりを頼む
@@ -252,7 +259,7 @@ class Gatherer:
                 tried += 1
                 old_left -= source["round"] < rnd.number
                 job = _Job("page", now(), rnd.number, key=source["key"])
-                self._jobs[asyncio.ensure_future(self._read(source))] = job
+                start_read(source, job)
                 running.append(job)
 
         def finish(done: set[asyncio.Task]) -> None:
@@ -271,7 +278,7 @@ class Gatherer:
                     for source in self._papers()[:paper_left]:
                         self._tried.add(source["key"])
                         self._domains[_domain(source["url"])] += 1
-                        self._jobs[asyncio.ensure_future(self._read(source))] = _Job("page", now(), key=source["key"])
+                        start_read(source, _Job("page", now(), key=source["key"]))
                     paper_left = 0
                 if tried and (not announced or (tried > announced and not live("search") and not waiting)):
                     announced = tried
@@ -338,10 +345,12 @@ class Gatherer:
         found = [s for s in self.by_key.values() if s["kind"] == "paper" and s["key"] not in self._tried and (_targets(s) or (self.resolve and _doi(s)))]
         return sorted(found, key=lambda s: (not _targets(s), -s["round"], s["rank"]))
 
-    async def _read(self, source: dict) -> _Read:
+    async def _read(self, source: dict, *, may_start: Callable[[], bool]) -> _Read:
         """本文。論文は、取れなければ次の版へ（出版元の壁は回避しない）。"""
         read = _Read()
         urls = _targets(source)
+        if not may_start():
+            return _Read(error=TimeoutError(LATE))
         if not urls and self.resolve:
             urls = [u for u in await self.resolve(_doi(source)) if u.startswith(("http://", "https://"))][:3]
         # A nonempty landing page is not necessarily an admissible paper body.
@@ -349,6 +358,10 @@ class Gatherer:
         # collect() could actually adopt. Retain an earlier short success if
         # no alternate succeeds, rather than misreporting its fetch as failed.
         for url in urls:
+            if not may_start():
+                if not read.text:
+                    read.error = TimeoutError(LATE)
+                break
             try:
                 result = await self.fetch(url, FETCH_CHARS)
                 if isinstance(result, Page):

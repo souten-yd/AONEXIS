@@ -25,7 +25,7 @@ from urllib.parse import urlsplit
 
 from fastapi import HTTPException
 
-from app.models_mgmt import llm_trace
+from app.models_mgmt import llm_trace, vram_gate
 
 logger = logging.getLogger("control_deck.llm_admission")
 
@@ -83,7 +83,7 @@ async def admit(
                     logger.warning("モデルの起動に失敗したため 503 を返します: model=%s", alias)
                     raise (ready_error() if ready_error is not None else HTTPException(
                         status_code=503,
-                        detail=f"モデル {alias} の起動に失敗しました",
+                        detail=vram_gate.why(alias, f"モデル {alias} の起動に失敗しました"),
                         headers={"Retry-After": "5"},
                     ))
             except (Exception, asyncio.CancelledError):
@@ -163,11 +163,13 @@ async def internal(base_url: str, *, pre_admitted: bool = False) -> AsyncIterato
     """内部の直結（runtime_provider）の 1 回の生成を受け入れる。HTTP は通さない。
 
     pre_admitted: 呼び出し側（Add-on 用 AI ゲートウェイなど）が自分で受け入れ済みなら True（二重に数えない）。
-    切（既定）: 何もしない。影として待ちの見込みを数えるだけ。入: 調停・借り受け・起動の確認を通す。"""
+    切（既定）: 待たせない。使用中の数と、影として待ちの見込みを数えるだけ。入: 調停・借り受け・起動の確認を通す。"""
+    from app.models_mgmt import swap_scheduler
     from app.models_mgmt.gateway import _Detached
     from app.models_mgmt.runtime_provider import RuntimeProviderError
 
-    if pre_admitted:
+    policy = _policy()
+    if pre_admitted and policy.internal_admission:
         yield
         return
     target = await asyncio.to_thread(_target, base_url)
@@ -175,16 +177,17 @@ async def internal(base_url: str, *, pre_admitted: bool = False) -> AsyncIterato
         yield
         return
     alias, loaded = target
-    policy = _policy()
     if not policy.internal_admission:
-        shadow(alias)
-        yield
+        if not pre_admitted:
+            shadow(alias)
+        with swap_scheduler.direct(alias):          # 並ばせないが、使用中には数える（「自動」がほかの機械へ回す判断に使う）
+            yield
         return
     started = time.monotonic()
     try:
         admission = await admit(
             alias, _Detached(), loaded=loaded, wait_limit=float(policy.internal_admission_max_wait_sec),
-            ready_error=lambda: RuntimeProviderError(f"モデル {alias} の起動に失敗しました"))
+            ready_error=lambda: RuntimeProviderError(vram_gate.why(alias, f"モデル {alias} の起動に失敗しました")))
     except TimeoutError:
         llm_trace.count_admit("refused")
         raise RuntimeProviderError(

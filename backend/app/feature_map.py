@@ -78,12 +78,12 @@ FEATURES: tuple[Feature, ...] = (
        docs=["design-terminal-*.md", "terminal-scrollback-*.md"]),
     _f("nexarch", "Nexarch", "dev", "AI Commander・チーム（CLI の担い手を束ねる）",
        api=["/commander"], code=[_B + "commander/**", _F + "pages/Commander.tsx", _F + "features/commander/**", _F + "api/commander.ts"],
-       docs=["*ai-commander*.md", "PLAN-nexarch-team.md", "HANDOFF-nexarch-devx.md"], addons=["claude-code", "codex-cli", "gemini-cli", "lean-toolchain"]),
+       docs=["*ai-commander*.md", "remote-teams.md", "PLAN-nexarch-team.md", "HANDOFF-nexarch-devx.md"], addons=["claude-code", "codex-cli", "gemini-cli", "lean-toolchain"]),
     _f("opencode", "OpenCode", "dev", "OpenCode v2（コーディングエージェント）とその周辺（プラグイン・MCP・開発環境）",
        api=["/opencode"], code=[_B + "integrations/**", _F + "features/opencode/**"],
        docs=["*opencode*.md", "design-opencode-feature.md", "design-device-dev.md"], addons=["opencode-*", "context7-mcp", "ast-grep", "android-sdk", "box-playwright"]),
     _f("github", "GitHub", "dev", "Git リポジトリの一覧・操作", api=["/gitrepos"],
-       code=[_B + "gitrepos/**", _F + "pages/GitHub.tsx"]),
+       code=[_B + "gitrepos/**", _F + "pages/GitHub.tsx", _F + "features/github/**"]),
     # ---------------------------------------------------------------- AI
     _f("assistant", "AI Assistant", "ai", "AI との会話・調査（Deep Research）・コードモード・会話の鍵",
        api=["/chat"],
@@ -145,14 +145,14 @@ FEATURES: tuple[Feature, ...] = (
     _f("apps", "Apps", "system", "登録アプリの起動・停止・ヘルス・システムサービス", api=["/apps", "/appview"],
        code=[_B + "applications/**", _F + "pages/Apps.tsx", _F + "features/apps/**", _B + "schemas/apps.py"]),
     _f("logs", "Logs", "system", "アプリのログの閲覧", api=["/apps/{app_id}/log-sources", "/apps/{app_id}/logs"],
-       code=[_B + "logs/**", _F + "pages/Logs.tsx"]),
+       code=[_B + "logs/**", _F + "pages/Logs.tsx", _F + "features/logs/**"]),
     _f("files", "Files", "system", "ファイルの閲覧・編集・アーカイブ", api=["/files"],
        code=[_B + "files/**", _F + "pages/Files.tsx", _F + "features/files/**"]),
     _f("remote", "Remote", "system", "リモートデスクトップ（guacd）・画面表示の入・切・サーバーモード", api=["/remote", "/settings/remote-desktop", "/settings/display", "/settings/server-mode"],
        code=[_B + "remote_desktop/**", _B + "display_power/**", _B + "server_mode/**", _F + "features/settings/DisplaySettings.tsx", _F + "features/settings/ServerModeSettings.tsx", _F + "pages/Remote.tsx", _F + "features/remote/**", _F + "features/settings/RemoteDesktopSettings.tsx"]),
     _f("system", "System", "system", "機械の状態（CPU・GPU・ディスク・ネットワーク・プロセス）",
        api=["/system/overview", "/system/disk", "/system/network", "/system/processes", "/system/metrics"],
-       code=[_B + "monitoring/**", _F + "pages/System.tsx", _F + "hooks/useMetricsStream.ts", _F + "features/settings/GpuSettings.tsx"]),
+       code=[_B + "monitoring/**", _F + "pages/System.tsx", _F + "features/system/**", _F + "hooks/useMetricsStream.ts", _F + "features/settings/GpuSettings.tsx"]),
     _f("hardware-tuning", "ファン・GPU 調整・電源", "system", "ファン制御・GPU の周波数調整・電源の予約・再起動・停止",
        api=["/system/fan-control", "/system/cpu-fan", "/system/gpu-tuning", "/system/power", "/system/reboot", "/system/shutdown"],
        code=[_B + "monitoring/fan_*.py", _B + "monitoring/cpu_fan.py", _B + "monitoring/gpu_tuning*.py", _B + "monitoring/electricity.py",
@@ -164,13 +164,18 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "maintenance/**", _B + "database/**", _F + "features/approvals/**", _F + "features/settings/UpdateHistory.tsx"],
        docs=["development-release-policy.md", "POLICY-autonomous-development.md", "runbook-service-hangs.md", "feature-boot-restore-*.md", "ROADMAP.md",
              "implementation-status.md", "requirements.md", "ISSUES.md", "test-catalog.md", "design-test-harness.md"]),
+    _f("standby", "控えと交代", "system", "もう 1 台の AONEXIS を控え（ミラー）にして写しを送り、止まったら交代し、直ったら戻す",
+       api=["/standby"], code=[_B + "standby/**", _F + "features/standby/**", _F + "api/standby.ts"], docs=["design-standby.md"]),
     _f("features-registry", "オプション機能の導入", "system", "オプション機能（CLI・ランタイム・ライブラリ）の導入・更新・自動更新と、Job 基盤",
        api=["/features", "/jobs"], code=[_B + "features/**", _B + "jobs/**", _F + "features/settings/FeatureAutoUpdate.tsx"],
        docs=["design-release-bundle-features.md"], addons=["system-zstd", "system-gh"]),
     _f("addons", "Add-on", "system", "Add-on の実行環境・契約・Add-on 用の API・プラグイン",
-       api=["/addons", "/addon-runtime", "/addon-frame", "/plugins"],
+       api=["/addons", "/addon-borrow", "/addon-inbox", "/addon-lending", "/addon-runtime", "/addon-frame", "/plugins"],
        code=[_B + "addons/**", _B + "addon_runtime/**", _B + "plugins/**", _F + "features/addons/**", _F + "pages/AddonHost.tsx", _F + "api/addon*.ts"],
        docs=["addon-*.md", "design-addon-platform-v2.md", "plugin-sdk.md", "PLAN-agent-production-tools.md"], addons=["media-forge", "sonic-forge", "tale-forge"]),
+    _f("distributed-work", "仕事の配り方", "system", "仕事（LLM・Add-on・Nexarch のチーム・コマンド）をどの機械で動かすかと、コマンドの実行をほかの機械へ配る・並べる",
+       api=["/placement"], code=[_B + "placement/**", _B + "work/**", _B + "external_drive.py", _B + "addons/work_tools.py", _F + "api/placement.ts", _F + "features/settings/WorkPlacementSettings.tsx"],
+       docs=["distributed-work.md"]),
     _f("diagnostics", "Diagnostics", "system", "不調の診断・負荷の履歴・自己診断", api=["/diagnostics"],
        code=[_B + "diagnostics/**", _F + "pages/Diagnostics.tsx", _F + "features/diagnostics/**"], docs=["diagnostics.md"]),
     _f("route-map", "ルートマップ・機能マップ", "system", "情報の流れの地図と、機能の置き場の地図（コードから作る）", api=["/route-map", "/feature-map"],
@@ -189,7 +194,7 @@ FEATURES: tuple[Feature, ...] = (
     # ---------------------------------------------------------------- 基盤
     _f("shell", "画面の骨組み", "system", "Home・ナビゲーション・共通部品（ui・icons・hooks）・API クライアント・ホームの要約（GET /home/summary）",
        api=["/home"],
-       code=[_B + "home/**", _F + "pages/Home.tsx", _F + "features/home/**", _F + "components/**", _F + "hooks/**", _F + "layouts/**", _F + "lib/**", _F + "styles/**", _F + "constants/**", _F + "types/**",
+       code=[_B + "home/**", _F + "pages/Home.tsx", _F + "features/home/**", _F + "features/lux/**", _F + "components/**", _F + "hooks/**", _F + "layouts/**", _F + "lib/**", _F + "styles/**", _F + "constants/**", _F + "types/**",
              _F + "api/client.ts", _F + "api/hooks.ts", _F + "api/homeSummary.ts", _F + "main.tsx", _F + "App.tsx", _F + "navigation*.tsx", _F + "vite-env.d.ts"],
        docs=["ui-ux-guidelines.md", "mobile-layout.md", "design-home-redesign.md"]),
     _f("platform-core", "基盤（起動・設定・DB）", "core", "アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI",
@@ -402,7 +407,9 @@ def collect_screens() -> list[dict]:
 def collect_registry() -> list[str]:
     from app.features.registry import FEATURES as REGISTRY
 
-    return sorted(REGISTRY)
+    # 持ち主の PC にだけ現れる非公開の拡張機能（private_catalog.py）は数えない。公開のこの地図に名前を書けないので、
+    # 数えると持ち主の画面でだけ「機能マップにずれ」と出る
+    return sorted(name for name, spec in REGISTRY.items() if not spec.get("private_repo"))
 
 
 def _test_features(text: str) -> dict[str, int]:

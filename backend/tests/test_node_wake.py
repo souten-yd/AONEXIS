@@ -13,7 +13,10 @@
 from __future__ import annotations
 
 import asyncio
+import socket
+from types import SimpleNamespace
 
+import httpcore
 import pytest
 
 from app.models_mgmt import node_router, node_wake, nodes
@@ -93,7 +96,13 @@ def test_registration_validates_mac_ip_port(mocks):  # noqa: F811
     assert node["power"]["wake_port"] == 9 and node["power"]["wake_timeout_s"] == 120 and node["power"]["broadcast"] == ""
 
 
-def test_default_broadcast_is_node_subnet():
+def test_default_broadcast_is_node_subnet(monkeypatch):
+    """2026-12-27 実測: 家の LAN が /22 のとき、/24 とみなした送り先（x.x.4.255）へは 1 本も届かず、自分の口の broadcast（x.x.7.255）へは全部届いた。"""
+    row = lambda ip, mask: SimpleNamespace(family=socket.AF_INET, address=ip, netmask=mask)  # noqa: E731
+    monkeypatch.setattr(node_wake.psutil, "net_if_addrs", lambda: {
+        "lan": [SimpleNamespace(family=socket.AF_INET6, address="fe80::1", netmask=None), row("192.168.4.10", "255.255.252.0")], "vpn": [row("100.64.0.2", "255.255.255.255")]})
+    assert node_wake.default_broadcast("http://192.168.5.200:8791/v1") == "192.168.7.255"
+    assert node_wake.default_broadcast("https://100.64.0.5:8791/v1") == "255.255.255.255"      # Tailscale で登録した機械も LAN の中へ送る
     assert node_wake.default_broadcast("http://192.168.7.42:8080/v1") == "192.168.7.255"
     assert node_wake.default_broadcast("http://127.0.0.1:8080/v1") == ""        # loopback・名前は決められない
     assert node_wake.default_broadcast("https://mac-mini.tailnet:8080/v1") == ""
@@ -101,6 +110,100 @@ def test_default_broadcast_is_node_subnet():
     assert node_wake.target_of(node)[2:] == ("192.168.7.255", 9)
     with pytest.raises(node_wake.WakeError):                                      # 送る直前にも検査する（保存の値が改ざんされても外へ出ない）
         node_wake.target_of({**node, "power": {**node["power"], "broadcast": "8.8.8.8"}})
+
+
+def test_default_broadcast_prefers_the_narrowest_network(monkeypatch):
+    """VPN の広い範囲（10.0.0.0/8）と家の LAN の両方に合う住所は、家の LAN の broadcast へ送る。"""
+    row = lambda ip, mask: SimpleNamespace(family=socket.AF_INET, address=ip, netmask=mask)  # noqa: E731
+    monkeypatch.setattr(node_wake.psutil, "net_if_addrs", lambda: {"vpn": [row("10.200.0.2", "255.0.0.0")], "lan": [row("10.0.4.10", "255.255.252.0")]})
+    assert node_wake.default_broadcast("http://10.0.5.20:8791/v1") == "10.0.7.255"
+
+
+def _on_lan(monkeypatch):
+    """LAN の住所のノードを、本物の egress の検査の口で通し、行き先だけこの機械にする。"""
+    from app.config import get_config
+    from app.web_collector import egress
+
+    async def here(host, port, policy=None):
+        return ["127.0.0.1"]
+
+    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["10.77.0.0/24"])
+    monkeypatch.setattr(egress, "resolve_public", here)
+
+
+@pytest.mark.parametrize("scheme", ["http", "https"])
+@pytest.mark.parametrize("host", ["127.0.0.1", "10.77.0.5"])
+def test_machine_is_alive_when_its_port_answers_or_refuses(monkeypatch, host, scheme):
+    """電源ボタンを押してよいかの判断。接続を断る（代理がまだ）・つながるが TLS が返らない（代理が固まっている）は動いている。LAN の住所でも同じに読めること
+    （検査の口が元の例外をつながず、LAN の機械だけ「寝ている」と読んで押していた。2026-12-27 の評価で発見）。"""
+    _on_lan(monkeypatch)
+    sock = socket.create_server(("127.0.0.1", 0))                                 # つながるが何も返さない
+    node = {"id": "x", "base_url": f"{scheme}://{host}:{sock.getsockname()[1]}/v1", "tls_fingerprint": "a" * 64 if scheme == "https" else ""}
+    assert asyncio.run(node_wake._alive(node)) is True                            # noqa: SLF001
+    sock.close()                                                                  # 閉じた口は接続を断る
+    assert asyncio.run(node_wake._alive(node)) is True                            # noqa: SLF001
+
+
+@pytest.mark.parametrize("error", [httpcore.ConnectTimeout("時間切れ"), httpcore.ConnectError("No route to host")])
+def test_machine_is_not_alive_when_nothing_answers(monkeypatch, error):
+    class Silent:
+        async def connect_tcp(self, *a, **kw):
+            raise error
+
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Silent())
+    assert asyncio.run(node_wake._alive({"id": "x", "base_url": "http://127.0.0.1:9/v1"})) is False      # noqa: SLF001
+
+
+def test_a_name_that_vanished_means_asleep_but_a_forbidden_address_is_unknown(monkeypatch):
+    """目的: 寝ると名前（.local など）ごと消える機械を起こせること。許していない宛先は確かめようが無いので、押さない側へ倒すこと。
+    評価: 名前を引けない → 寝ている。許可の外 → EgressRejected。健康確認は例外にせず、理由を残す。
+    対象: nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。"""
+    from app.web_collector import egress
+
+    class Failing:
+        def __init__(self, error):
+            self.error = error
+
+        async def connect_tcp(self, *a, **kw):
+            raise self.error
+
+    node = {"id": "x", "base_url": "http://127.0.0.1:9/v1"}
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Failing(egress.NameNotFound("名前を解決できません: pc.local")))
+    assert asyncio.run(node_wake._alive(node)) is False                           # noqa: SLF001
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Failing(egress.EgressRejected("内部のアドレスへは接続しません")))
+    with pytest.raises(egress.EgressRejected):
+        asyncio.run(node_wake._alive(node))                                       # noqa: SLF001
+
+    class Client:
+        async def get(self, *a, **kw):
+            raise egress.NameNotFound("名前を解決できません: pc.local")
+
+    status, body, _ = asyncio.run(nodes._get(Client(), "http://pc.local/v1/models", {}, 1.0))       # noqa: SLF001
+    assert status == 0 and body == "つなげません: 名前を解決できません: pc.local"
+
+
+@pytest.mark.parametrize("order", [("refused", "silent"), ("silent", "refused")])
+def test_one_refusing_address_is_enough_to_be_alive(monkeypatch, order):
+    """目的: 住所が 2 つある機械で、片方が接続を断ったら（OS は動いている）電源ボタンを押さないこと。評価: 断る住所が先でも後でも「動いている」。
+    対象: egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。"""
+    from app.web_collector import egress
+
+    class Inner:
+        async def connect_tcp(self, host, *a, **kw):
+            await asyncio.sleep(0.01 if host == "192.168.1.10" else 0.05)
+            if order[0 if host == "192.168.1.10" else 1] == "refused":
+                raise httpcore.ConnectError("refused") from ConnectionRefusedError()
+            raise httpcore.ConnectTimeout("時間切れ")
+
+    backend = egress.GuardedBackend(egress.lan_policy(["192.168.1.0/24"]))
+    backend._inner = Inner()                                                      # noqa: SLF001
+
+    async def two(*a, **kw):
+        return ["192.168.1.10", "192.168.1.11"]
+
+    monkeypatch.setattr(egress, "resolve_public", two)
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: backend)
+    assert asyncio.run(node_wake._alive({"id": "x", "base_url": "http://127.0.0.1:9/v1"})) is True  # noqa: SLF001
 
 
 def test_wake_sends_once_and_waits_until_up(mocks, monkeypatch):  # noqa: F811

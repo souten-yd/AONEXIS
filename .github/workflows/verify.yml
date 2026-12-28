@@ -48,9 +48,19 @@ jobs:
       - name: Test backend on Python 3.11
         run: |
           cd backend
+          # Python 自体が落ちた（segfault）ときに、下の手順が原因の stack を出せるようにする
+          ulimit -c unlimited && sudo sysctl -qw kernel.core_pattern=/mnt/core.%p && sudo chmod 1777 /mnt || true
           python -m pytest -q tests \
             --deselect=tests/test_ui_check.py::test_real_pod_reaches_a_server_only_the_pod_can_see_and_blocks_everything_else \
             --deselect=tests/test_testharness.py::test_sweep_kills_real_orphan_whose_workdir_vanished_and_keeps_the_one_with_a_workdir
+      # 2026-12-26: test_workflow_dry_run のあたりで 2 回、何も残さず segfault した（docs/ISSUES.md）。core は上げず、stack だけを出す
+      - name: Show native stack after a crash
+        if: failure()
+        run: |
+          core="$(ls -t /mnt/core.* 2>/dev/null | head -1)"
+          [ -n "$core" ] || { echo "core なし（Python の異常終了ではない）"; exit 0; }
+          sudo apt-get install -y --no-install-recommends gdb >/dev/null
+          gdb -batch -ex "info threads" -ex "bt 60" -ex "thread apply all bt 15" "$(command -v python)" "$core" 2>&1 | tail -500
       - name: Test real orphan cleanup outside runner service
         run: |
           cd backend

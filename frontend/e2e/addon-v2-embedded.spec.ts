@@ -100,24 +100,21 @@ test("embedded Add-on Bridge preserves host authority and lifecycle UX", async (
 
   await embedded.getByRole("button", { name: "Pick file" }).click();
   const fileDialog = page.getByText("Fake Add-onへ渡すファイル").locator("xpath=ancestor::div[contains(@class,'fixed')]");
-  // 選べる根は設定による（本番は許可ルートに作業場所そのもの、検証用インスタンスは /data1tb などのマウント根だけ）。
-  // この作業場所（リポジトリ直下の AGENTS.md）まで、見えている根から 1 段ずつ降りる。
+  // 選べる根は設定と機種による（許可ルート、または PC のマウント根）。作業場所を含む、いちばん近い根から 1 段ずつ降りる。
   const repoRoot = resolve(process.cwd(), "..");
-  const exactRoot = fileDialog.getByRole("button", { name: repoRoot, exact: true });
-  // 一覧が出る前に「無い」と決めない（isVisible は待たない）
-  await exactRoot.waitFor({ timeout: 4000 }).catch(() => undefined);
-  if (await exactRoot.isVisible().catch(() => false)) {
-    await exactRoot.click();
-  } else {
-    const mount = ["/data1tb", "/data2tb"].find((root) => repoRoot.startsWith(`${root}/`))!;
-    await fileDialog.getByRole("button", { name: mount, exact: true }).click();
-    for (const segment of repoRoot.slice(mount.length + 1).split("/")) {
-      await fileDialog.getByRole("button", { name: new RegExp(`^${segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`) }).click();
-    }
+  const roots: string[] = await (await page.request.get("/api/v1/files/roots")).json();
+  const root = roots
+    .filter((path) => repoRoot === path || repoRoot.startsWith(`${path}/`))
+    .sort((a, b) => b.length - a.length)[0];
+  expect(root, "作業場所を含む根が、ファイル選択に出ていない（files.allowed_roots）").toBeTruthy();
+  // 根が 1 つだけの時は、最初からその中が開く
+  if (roots.length > 1) await fileDialog.getByRole("button", { name: root, exact: true }).click();
+  for (const segment of repoRoot.slice(root.length).split("/").filter(Boolean)) {
+    await fileDialog.getByRole("button", { name: new RegExp(`^${segment.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(\\s|$)`) }).click();
   }
   await fileDialog.getByRole("button", { name: "AGENTS.md", exact: true }).click();
   await expect(embedded.locator("#picker-state")).toContainText("File grant:");
-  await expect(embedded.locator("#picker-state")).not.toContainText("/data1tb/");
+  await expect(embedded.locator("#picker-state")).not.toContainText(repoRoot);
 
   const projects = await ensureProjectLabProject(page.request);
   expect(projects.length).toBeGreaterThan(0);

@@ -55,6 +55,10 @@ test("an Add-on with its own top bar gets the whole phone screen and a way back"
   await expect(bar).toBeVisible();
   await expect(html).toHaveAttribute("data-safe-area", '{"top":0,"right":0,"bottom":0,"left":0}');
   const load = await html.getAttribute("data-load-id");
+  // 固定表示の土台の中だと、iPhone の Safari は frame の短い箱を描かない（2026-12-26、短い知らせの画面が真っ暗に見えた）。置き場所は変えない。
+  const root = page.locator("#root");
+  await expect(root).toHaveCSS("position", "absolute");
+  expect(await root.boundingBox()).toEqual({ x: 0, y: 0, width: 390, height: 844 });
 
   // 別の nonce の合図は無視する。
   await html.evaluate(() => (0, eval)('port.postMessage({type:"shell",action:"own_top_bar",session_nonce:"other"})'));

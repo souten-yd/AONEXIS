@@ -7,8 +7,8 @@ import os
 import platform
 import signal
 import subprocess
-from collections.abc import Callable
 import time
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
@@ -26,6 +26,17 @@ def _libc():
         return None
 
 
+CGROUPS = Path("/sys/fs/cgroup")
+
+
+def cgroup(pid: int) -> str:
+    """プロセスの cgroup（v2）のパス。"""
+    for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
+        if line.startswith("0::"):
+            return line[3:]
+    return ""
+
+
 class LinuxPlatform(HostPlatform):
     name = "linux"
 
@@ -34,6 +45,21 @@ class LinuxPlatform(HostPlatform):
             return not (Path("/proc") / str(pid) / "task" / str(pid) / "children").read_text().strip()
         except OSError:
             return False
+
+    def desktop_in_use(self) -> bool:
+        def ask(*args: str) -> str:
+            return subprocess.run(["loginctl", *args], capture_output=True, text=True, timeout=3, env={**os.environ, "LC_ALL": "C"}).stdout
+
+        try:
+            ids = [line.split()[0] for line in ask("list-sessions", "--no-legend").splitlines() if line.strip()]
+        except FileNotFoundError:            # systemd の無い環境（コンテナなど）。画面も無い
+            return False
+        if not ids:
+            return False
+        blocks = ask("show-session", *ids, "-p", "Type", "-p", "Class", "-p", "State", "-p", "Remote", "-p", "IdleHint", "-p", "LockedHint").split("\n\n")
+        rows = [dict(line.split("=", 1) for line in block.splitlines() if "=" in line) for block in blocks]
+        return any(r.get("Type") in ("x11", "wayland") and r.get("Class") == "user" and r.get("State") == "active" and r.get("Remote") == "no"
+                   and r.get("IdleHint") != "yes" and r.get("LockedHint") != "yes" for r in rows)
 
     def supports_strata(self) -> bool:
         return platform.machine().lower() in ("x86_64", "amd64")
@@ -116,7 +142,7 @@ class LinuxPlatform(HostPlatform):
         return ""
 
     def web_active(self, run: Callable[..., str]) -> bool:
-        return run(["systemctl", "--user", "is-active", WEB_SERVICE], check=False) == "active"
+        return run(["systemctl", "--user", "show", "-p", "MainPID", "--value", WEB_SERVICE], check=False).strip() == str(os.getpid())
 
     def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
         run(["systemctl", "--user", "restart", WEB_SERVICE], timeout=120)
@@ -153,6 +179,27 @@ class LinuxPlatform(HostPlatform):
     def end_service(self, name: str, left: str) -> None:
         self.service("stop", name, timeout=40)
 
+    def unit_names(self) -> list[str]:
+        out = self.service("list-units", "--all", "--no-legend", "--plain", "--type=service", timeout=10).stdout
+        return [line.split(None, 1)[0] for line in out.splitlines() if line.strip()]
+
+    def unit_state(self, unit: str) -> dict[str, str]:
+        out = self.service("show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
+                           "-p", "NRestarts", "-p", "ActiveEnterTimestamp", "-p", "MainPID", timeout=10).stdout
+        return dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
+
+    def unit_log(self, unit: str, *, minutes: int, lines: int, priority: str = "") -> tuple[list[str], str]:
+        argv = ["journalctl", "--user", "-u", unit, "--since", f"-{minutes}min", "-n", str(lines), "--no-pager", "-o", "short-iso"]
+        if priority:
+            argv += ["-p", priority]
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=30, check=False, stdin=subprocess.DEVNULL)
+        return done.stdout.splitlines(), ""
+
+    def listening(self) -> list[tuple[str, int]]:
+        done = subprocess.run(["ss", "-ltnH"], capture_output=True, text=True, timeout=10, check=False, stdin=subprocess.DEVNULL)
+        rows = [line.split()[3].rpartition(":") for line in done.stdout.splitlines() if len(line.split()) >= 4]
+        return [(address.strip("[]"), int(port)) for address, _, port in rows if port.isdigit()]
+
     def os_name(self) -> str:
         try:
             with open("/etc/os-release") as f:
@@ -162,6 +209,16 @@ class LinuxPlatform(HostPlatform):
         except OSError:
             pass
         return super().os_name()
+
+    def external_drives(self) -> list[dict[str, str]]:
+        """デスクトップが自動でつなぐ場所（/media・/run/media）、手でつなぐ場所（/mnt）、設定のデータディスク（files.mount_roots）。"""
+        import psutil
+
+        from app.config import get_config
+
+        roots = set(get_config().files.mount_roots)
+        return [{"path": part.mountpoint, "name": Path(part.mountpoint).name} for part in psutil.disk_partitions()        # 通信の共有は入らない
+                if "ro" not in part.opts.split(",") and (part.mountpoint in roots or part.mountpoint.startswith(("/media/", "/run/media/", "/mnt/")))]
 
     def rename_noreplace(self, source: str, destination: str) -> None:
         libc = ctypes.CDLL(None, use_errno=True)
@@ -195,6 +252,21 @@ class LinuxPlatform(HostPlatform):
                 continue
         return pids
 
+    def unit_pids(self, unit: str) -> list[int]:
+        done = subprocess.run(["systemctl", "--user", "show", unit, "-p", "ActiveState", "-p", "ControlGroup"],
+                              capture_output=True, text=True, timeout=15, check=False)
+        values = dict(line.split("=", 1) for line in done.stdout.splitlines() if "=" in line)
+        group, top = values.get("ControlGroup", ""), CGROUPS.resolve()
+        if values.get("ActiveState") != "active" or not group.startswith("/"):
+            return []
+        root = (top / group.lstrip("/")).resolve()
+        if not root.is_relative_to(top):
+            return []
+        return sorted({int(line) for procs in [root / "cgroup.procs", *root.rglob("cgroup.procs")] for line in procs.read_text().split()})
+
+    def in_unit(self, pid: int, unit: str) -> bool:
+        return unit in cgroup(pid).split("/")
+
     def rss(self, pid: int) -> int:
         try:
             with open(f"/proc/{pid}/statm") as fh:
@@ -207,10 +279,19 @@ class LinuxPlatform(HostPlatform):
         argv = ["systemctl", "--force", command] if immediate else ["systemctl", command]
         return self._ran(argv, 15)
 
-    def reload_web(self) -> tuple[bool, str]:
+    def reload_web(self, delay: int = 1) -> tuple[bool, str]:
+        if not self.web_active(lambda argv, **_: self._read(argv)):
+            return False, "この AONEXIS は常駐として動いていないので、ここからは再起動できません"
         unit = f"control-deck-web-reload-{time.time_ns()}"
-        return self._ran(["systemd-run", "--user", f"--unit={unit}", "--on-active=1s", "--collect",
+        return self._ran(["systemd-run", "--user", f"--unit={unit}", f"--on-active={delay}s", "--collect",
                           "/usr/bin/systemctl", "--user", "restart", "control-deck-web.service"], 10)
+
+    @staticmethod
+    def _read(argv: list[str]) -> str:
+        try:
+            return subprocess.run(argv, capture_output=True, text=True, timeout=10, check=False).stdout
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
 
     @staticmethod
     def _ran(argv: list[str], timeout: float) -> tuple[bool, str]:
@@ -256,4 +337,24 @@ class LinuxPlatform(HostPlatform):
                 out.append(Path(f"/proc/{pid}/cmdline").read_bytes().decode("utf-8", "replace"))
             except OSError:
                 continue
+        return out
+
+    def descendant_args(self, pid: int, depth: int) -> Iterator[list[str]]:
+        level = [pid]
+        for _ in range(depth):
+            level = [child for parent in level for child in self._children(parent)]
+            for child in level:
+                try:
+                    yield Path(f"/proc/{child}/cmdline").read_bytes().decode("utf-8", "replace").split("\0")
+                except OSError:
+                    continue
+
+    @staticmethod
+    def _children(pid: int) -> list[int]:
+        out: list[int] = []
+        try:
+            for task in Path(f"/proc/{pid}/task").iterdir():
+                out += [int(item) for item in (task / "children").read_text().split()]
+        except (OSError, ValueError):
+            pass
         return out

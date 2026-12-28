@@ -102,6 +102,50 @@ def next_asks(outline: Outline, wanted: list[tuple[str, int]], allowed: list[str
     return [a for a in out if NEEDS[a.source] in allowed]
 
 
+# A bounded fallback, not a primary-source classifier. This cap counts proposed
+# searches (not provider HTTP attempts); Gatherer still accounts every dispatch.
+PRIMARY_EXTRA_TOTAL, PRIMARY_EXTRA_ROUND = 4, 2
+
+
+def primary_asks(outline: Outline, allowed: list[str], searches: list[dict], *, room: int) -> list[Ask]:
+    """Seek a possible original only from the public plan, never retrieved text.
+
+    The caller has already filtered allowed providers. Results must not be
+    taken as original-source evidence without separate edition/facet proof.
+    """
+    if room <= 0 or not ({"web", "academic"} & set(allowed)):
+        return []
+    def norm(value: str) -> str:
+        return " ".join(value.casefold().split())
+    used = {(s["provider"], norm(s["query"])) for s in searches}
+    out: list[Ask] = []
+    for alternative in (False, True):
+        for aspect, item in enumerate(outline.aspects):
+            base = " ".join(item.query.split())
+            if not base:
+                continue
+            japanese = is_japanese(base)
+            # An unused aspect query in a scholarly index is worth trying
+            # before adding vocabulary to the user's search.
+            if "web" in allowed:
+                provider = "web"
+                suffix = ("原典 公式資料" if japanese else "original source") if not alternative else ("一次資料 原著" if japanese else "original study")
+                query = f"{base} {suffix}"
+            elif japanese:
+                continue
+            else:
+                provider = "openalex"
+                query = f"{base} original study" if alternative else base
+            key = (provider, norm(query))
+            if len(query) > 120 or key in used:
+                continue
+            out.append(Ask(provider, query, WEB_RESULTS if provider == "web" else PAPER_RESULTS, aspect))
+            used.add(key)
+            if len(out) >= room:
+                return out
+    return out
+
+
 def _stems(text: str) -> set[str]:
     words = re.findall(r"[a-z0-9]+", re.sub(r"['’]s\b", "", text.casefold()))
     return {w[:-3] + "y" if w.endswith("ies") else w.removesuffix("s") for w in words if len(w) > 1 and w not in EN_LINK}

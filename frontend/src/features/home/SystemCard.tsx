@@ -31,7 +31,7 @@ export function SystemCard() {
       <div className="hm-tiles" data-testid="metrics-dual">
         <div className="hm-tile" data-testid="home-tile-cpu">
           <p className="hm-tile-h"><span className="hm-sw cpu" />CPU<b className="num">{m ? <><Count value={Math.round(m.cpu.percent)} />%</> : "—"}</b></p>
-          <Spark values={series.cpu} tone="cpu" flowKey={series.lastTs} label="CPU 使用率の推移" />
+          <Spark values={series.cpu} xs={series.xs} shift={series.step} tone="cpu" flowKey={series.lastTs} label="CPU 使用率の推移" />
           <p className="hm-tile-f num">
             <span>{m?.cpu.temperature_c != null ? <><Count value={Math.round(m.cpu.temperature_c)} />°C</> : ""}</span>
             {m?.cpu.fan_rpm != null && <span className="hm-fan"><HomeIcon name="fan" className="hm-spin slow" />{Math.round(m.cpu.fan_rpm)} rpm</span>}
@@ -39,7 +39,7 @@ export function SystemCard() {
         </div>
         <div className="hm-tile" data-testid="home-tile-ram">
           <p className="hm-tile-h"><span className="hm-sw ram" />RAM<b className="num">{m ? <><Count value={Math.round(m.memory.percent)} />%</> : "—"}</b></p>
-          <Spark values={series.ram} tone="ram" flowKey={series.lastTs} label="RAM 使用率の推移" />
+          <Spark values={series.ram} xs={series.xs} shift={series.step} tone="ram" flowKey={series.lastTs} label="RAM 使用率の推移" />
           <p className="hm-tile-f num">
             <span data-testid="capacity">{m ? `${(m.memory.used / GB).toFixed(0)} / ${(m.memory.total / GB).toFixed(0)} GB` : ""}</span>
             {serverMode && <span data-testid="home-server-mode" className="rounded-full bg-accent-600/15 px-2 text-accent-700 dark:text-accent-300">サーバーモード</span>}

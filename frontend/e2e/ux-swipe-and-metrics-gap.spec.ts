@@ -94,6 +94,7 @@ test("tapping the title scrolls back to the top", async ({ page, context }) => {
   test.skip(!hasSession(), "E2E credentials required");
   await establishSession(page, context);
   await page.goto("/settings/experience");
+  await expect(page.locator("[data-shell-main] h2").first()).toBeVisible();      // 殻と中身が出てから
   await page.evaluate(() => {
     const main = document.querySelector<HTMLElement>("[data-shell-main]")!;
     const spacer = document.createElement("div");

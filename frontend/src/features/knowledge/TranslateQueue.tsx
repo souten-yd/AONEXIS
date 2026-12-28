@@ -126,14 +126,10 @@ function Row({ item, models, onOpen }: { item: TranslateItem; models: string[]; 
 }
 
 export function TranslateQueue({ onOpen }: { onOpen?: (ref: string) => void }) {
-  const qc = useQueryClient();
   const expert = useExpert();
-  const canManage = useAuth((s) => s.can)("settings.manage");
   const q = useTranslateQueue();
   const models = useQuery({ queryKey: ["translate-models"], queryFn: translateQueueApi.models, enabled: expert });
-  const save = useMutation({ mutationFn: translateQueueApi.settings, onSuccess: () => qc.invalidateQueries({ queryKey: ["translate-queue"] }) });
   const items = q.data?.items ?? [];
-  const st = q.data?.status;
   const names = (models.data?.models ?? []).map((m) => m.alias);
   return (
     <section aria-label="翻訳のキュー" data-testid="translate-queue">
@@ -143,8 +139,22 @@ export function TranslateQueue({ onOpen }: { onOpen?: (ref: string) => void }) {
       ) : (
         <ul className="space-y-3">{items.map((i) => <Row key={i.id} item={i} models={names} onOpen={onOpen} />)}</ul>
       )}
-      {expert && st && (
-        <div className="mt-4 space-y-2 rounded-2xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="tq-settings">
+      {expert && <TranslateQueueSettings />}
+    </section>
+  );
+}
+
+/** 待避の設定（対話がモデルを使う間は翻訳を待たせる・戻るまでの空き時間・既定のモデル）。翻訳のキューと 設定 › AI の使い方 › 資料 で同じ部品。 */
+export function TranslateQueueSettings() {
+  const qc = useQueryClient();
+  const canManage = useAuth((s) => s.can)("settings.manage");
+  const st = useTranslateQueue().data?.status;
+  const models = useQuery({ queryKey: ["translate-models"], queryFn: translateQueueApi.models });
+  const save = useMutation({ mutationFn: translateQueueApi.settings, onSuccess: () => qc.invalidateQueries({ queryKey: ["translate-queue"] }) });
+  const names = (models.data?.models ?? []).map((m) => m.alias);
+  if (!st) return null;
+  return (
+        <div className="space-y-2 rounded-2xl border border-zinc-200 p-3 text-sm dark:border-zinc-800" data-testid="tq-settings">
           <h3 className="text-xs font-semibold text-zinc-500">待避の設定</h3>
           <p className="text-xs text-zinc-500">いまモデルを使っている対話: <span className="num">{st.others_active}</span> 件{st.quiet_seconds != null && st.others_active === 0 ? `（${Math.round(st.quiet_seconds)} 秒前まで使用）` : ""}</p>
           <label className="flex min-h-9 items-center gap-2"><input type="checkbox" checked={st.settings.yield_enabled} disabled={!canManage} onChange={(e) => save.mutate({ yield_enabled: e.target.checked })} />対話が使っている間は待避する</label>
@@ -157,7 +167,5 @@ export function TranslateQueue({ onOpen }: { onOpen?: (ref: string) => void }) {
               <option value="">Models の選択</option>{names.map((m) => <option key={m} value={m}>{m}</option>)}
             </select></label>
         </div>
-      )}
-    </section>
   );
 }

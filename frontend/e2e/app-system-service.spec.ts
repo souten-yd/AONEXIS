@@ -5,6 +5,7 @@
  * 対象: feature:apps, api:GET /api/v1/apps/system-services
  */
 import { expect, test, type Page } from "@playwright/test";
+import { serverIsMac } from "./support/session";
 
 const username = process.env.CONTROL_DECK_E2E_USER;
 const password = process.env.CONTROL_DECK_E2E_PASSWORD;
@@ -28,6 +29,7 @@ test("system scope service can only be selected from the installed catalog", asy
     }]),
   }));
   await login(page);
+  test.skip(await serverIsMac(page), "Mac には system の範囲の systemd サービスが無い");
 
   for (const viewport of [{ width: 320, height: 700 }, { width: 1280, height: 800 }]) {
     await page.setViewportSize(viewport);

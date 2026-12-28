@@ -1,4 +1,6 @@
 import {
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -13,6 +15,9 @@ import { useAuth, useToasts } from "../stores";
 import { BottomSheet, DropdownMenu } from "../components/ui";
 import { IconDots, IconPause, IconPlay, IconSearch } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
+import { usePc } from "../features/lux/pc";
+
+const LogsDesk = lazy(() => import("../features/logs/LogsDesk"));
 
 const MAX_LINES = 20000;
 const ROW_HEIGHT = 20;
@@ -129,16 +134,25 @@ export default function LogsPage() {
     setPaused(!paused);
   };
 
+  // PC（幅 1360px〜）: 左にアプリの一覧・右にログ。重さ（警告・エラー）で絞れる。それより狭い幅は前の並びのまま。
+  const pc = usePc();
+  const [level, setLevel] = useState<"all" | "warn" | "err">("all");
+  const levels = useMemo(() => {
+    let warn = 0; let err = 0;
+    if (pc) for (const l of lines) { if (ERR_RE.test(l)) err++; else if (WARN_RE.test(l)) warn++; }
+    return { warn, err };
+  }, [lines, pc]);
   const filtered = useMemo(() => {
-    if (!query.trim()) return lines;
+    const byLevel = !pc || level === "all" ? lines : lines.filter((l) => ERR_RE.test(l) || (level === "warn" && WARN_RE.test(l)));
+    if (!query.trim()) return byLevel;
     try {
       const re = new RegExp(query, "i");
-      return lines.filter((l) => re.test(l));
+      return byLevel.filter((l) => re.test(l));
     } catch {
       const q = query.toLowerCase();
-      return lines.filter((l) => l.toLowerCase().includes(q));
+      return byLevel.filter((l) => l.toLowerCase().includes(q));
     }
-  }, [lines, query]);
+  }, [lines, query, level, pc]);
 
   const download = () => {
     if (appId != null)
@@ -162,6 +176,110 @@ export default function LogsPage() {
     setConfirmDelete(false);
   };
 
+  const sourceSelect = appId != null && (
+          <select
+            aria-label="ログソース"
+            value={source}
+            onChange={(event) => setParams({ app: String(appId), source: event.target.value })}
+            className="max-w-[32vw] rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          >
+            {(sources.length ? sources : [{ id: "stdout", label: "stdout", kind: "file" as const, deletable: true }, { id: "stderr", label: "stderr", kind: "file" as const, deletable: true }]).map((item) => (
+              <option key={item.id} value={item.id}>{item.label}</option>
+            ))}
+          </select>
+        );
+  const searchBox = (
+        <div className="relative min-w-0 flex-1">
+          <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-zinc-400" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="検索（正規表現可）"
+            aria-label="ログ検索"
+            className="w-full rounded-lg border border-zinc-300 bg-white py-1.5 pl-8 pr-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
+          />
+        </div>
+  );
+  const pauseButton = (
+        <button
+          onClick={togglePause}
+          aria-label={paused ? "追従を再開" : "一時停止"}
+          className={`rounded-lg p-2 ${paused ? "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-400" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
+        >
+          {paused ? <IconPlay /> : <IconPause />}
+        </button>
+  );
+  const menu = (
+        <DropdownMenu
+          ariaLabel="Log menu"
+          trigger={<IconDots />}
+          items={[
+            { label: wrap ? "Disable Line Wrap" : "Wrap Lines", onSelect: () => setWrap(!wrap) },
+            { label: "Download", onSelect: download },
+            { label: "Copy All", onSelect: copyAll },
+            ...(can("logs.delete") && source !== "journal" && sources.find((item) => item.id === source)?.deletable !== false
+              ? [{ label: "Delete Logs", danger: true, onSelect: () => setConfirmDelete(true) }]
+              : []),
+          ]}
+        />
+  );
+  const footer = (
+    <div className="shrink-0 border-t border-zinc-200 px-3 py-1 text-[11px] text-zinc-400 dark:border-zinc-800">
+      {app ? `${app.name} · ${sources.find((item) => item.id === source)?.label ?? source} · ${filtered.length.toLocaleString()} 行` : ""}
+      {paused && " · 一時停止中"}
+    </div>
+  );
+  const confirm = confirmDelete && (
+    <BottomSheet title="ログを削除しますか？" onClose={() => setConfirmDelete(false)}>
+      <p className="text-sm text-zinc-500">
+        選択中のログを削除します。この操作は取り消せません。
+      </p>
+      <div className="mt-4 flex justify-end gap-2">
+        <button
+          onClick={() => setConfirmDelete(false)}
+          className="rounded-xl px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
+        >
+          キャンセル
+        </button>
+        <button
+          onClick={deleteLogs}
+          className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700"
+        >
+          削除する
+        </button>
+      </div>
+    </BottomSheet>
+  );
+
+  if (pc) {
+    const shown = (apps ?? []).filter((a) => a.application_type !== "url_shortcut");
+    const pick = (id: number) => setParams({ app: String(id), source: "stdout" });
+    return (
+      <div className="flex h-full min-h-0 flex-col" data-testid="logs-page" data-layout="split">
+        <PageHeader title="Logs" />
+        <Suspense fallback={null}>
+          <LogsDesk apps={shown} loaded={Boolean(apps)} appId={appId} onPick={pick} detail={<>
+                <div className="lb-band">
+                  <h2 className="lb-title !text-[15px]">{app?.name ?? "…"}</h2>
+                  {sourceSelect}
+                  <label className="lb-field"><IconSearch /><input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="検索（正規表現可）" aria-label="ログ検索" /></label>
+                  <div className="flex flex-none gap-1.5" role="group" aria-label="重さで絞る">
+                    {([["all", "すべて", lines.length], ["warn", "警告から", levels.warn + levels.err], ["err", "エラー", levels.err]] as const).map(([id, label, n]) => (
+                      <button key={id} type="button" className="lb-chip" aria-pressed={level === id} onClick={() => setLevel(id)}>{label}<small>{n.toLocaleString()}</small></button>
+                    ))}
+                  </div>
+                  {pauseButton}
+                  {menu}
+                </div>
+                <LogViewer lines={filtered} follow={!paused} wrap={wrap} />
+                {footer}
+          </>} />
+        </Suspense>
+        {confirm}
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
       <PageHeader title="Logs" className="mb-0 shrink-0 border-b border-zinc-200 px-4 py-4 dark:border-zinc-800" />
@@ -182,47 +300,10 @@ export default function LogsPage() {
             </option>
           ))}
         </select>
-        {appId != null && (
-          <select
-            aria-label="ログソース"
-            value={source}
-            onChange={(event) => setParams({ app: String(appId), source: event.target.value })}
-            className="max-w-[32vw] rounded-lg border border-zinc-300 bg-white px-2 py-1.5 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-          >
-            {(sources.length ? sources : [{ id: "stdout", label: "stdout", kind: "file" as const, deletable: true }, { id: "stderr", label: "stderr", kind: "file" as const, deletable: true }]).map((item) => (
-              <option key={item.id} value={item.id}>{item.label}</option>
-            ))}
-          </select>
-        )}
-        <div className="relative min-w-0 flex-1">
-          <IconSearch className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-zinc-400" />
-          <input
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-            placeholder="検索（正規表現可）"
-            aria-label="ログ検索"
-            className="w-full rounded-lg border border-zinc-300 bg-white py-1.5 pl-8 pr-2 text-sm dark:border-zinc-700 dark:bg-zinc-900"
-          />
-        </div>
-        <button
-          onClick={togglePause}
-          aria-label={paused ? "追従を再開" : "一時停止"}
-          className={`rounded-lg p-2 ${paused ? "bg-amber-100 text-amber-700 dark:bg-amber-900/50 dark:text-amber-400" : "text-zinc-500 hover:bg-zinc-100 dark:hover:bg-zinc-800"}`}
-        >
-          {paused ? <IconPlay /> : <IconPause />}
-        </button>
-        <DropdownMenu
-          ariaLabel="Log menu"
-          trigger={<IconDots />}
-          items={[
-            { label: wrap ? "Disable Line Wrap" : "Wrap Lines", onSelect: () => setWrap(!wrap) },
-            { label: "Download", onSelect: download },
-            { label: "Copy All", onSelect: copyAll },
-            ...(can("logs.delete") && source !== "journal" && sources.find((item) => item.id === source)?.deletable !== false
-              ? [{ label: "Delete Logs", danger: true, onSelect: () => setConfirmDelete(true) }]
-              : []),
-          ]}
-        />
+        {sourceSelect}
+        {searchBox}
+        {pauseButton}
+        {menu}
       </div>
 
       {/* 本体 */}
@@ -234,32 +315,9 @@ export default function LogsPage() {
         <LogViewer lines={filtered} follow={!paused} wrap={wrap} />
       )}
 
-      <div className="shrink-0 border-t border-zinc-200 px-3 py-1 text-[11px] text-zinc-400 dark:border-zinc-800">
-        {app ? `${app.name} · ${sources.find((item) => item.id === source)?.label ?? source} · ${filtered.length.toLocaleString()} 行` : ""}
-        {paused && " · 一時停止中"}
-      </div>
+      {footer}
 
-      {confirmDelete && (
-        <BottomSheet title="ログを削除しますか？" onClose={() => setConfirmDelete(false)}>
-          <p className="text-sm text-zinc-500">
-            選択中のログを削除します。この操作は取り消せません。
-          </p>
-          <div className="mt-4 flex justify-end gap-2">
-            <button
-              onClick={() => setConfirmDelete(false)}
-              className="rounded-xl px-4 py-2 text-sm font-medium hover:bg-zinc-100 dark:hover:bg-zinc-800"
-            >
-              キャンセル
-            </button>
-            <button
-              onClick={deleteLogs}
-              className="rounded-xl bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700"
-            >
-              削除する
-            </button>
-          </div>
-        </BottomSheet>
-      )}
+      {confirm}
     </div>
   );
 }
@@ -338,8 +396,11 @@ function LogViewer({
   );
 }
 
+const ERR_RE = /\b(ERROR|CRITICAL|FATAL|Traceback)\b/;
+const WARN_RE = /\b(WARN|WARNING)\b/;
+
 function lineColor(line: string): string {
-  if (/\b(ERROR|CRITICAL|FATAL|Traceback)\b/.test(line)) return "text-red-400";
-  if (/\b(WARN|WARNING)\b/.test(line)) return "text-amber-400";
+  if (ERR_RE.test(line)) return "text-red-400";
+  if (WARN_RE.test(line)) return "text-amber-400";
   return "text-zinc-200";
 }

@@ -23,6 +23,8 @@ import tempfile
 BACKEND = Path(__file__).resolve().parents[1] / "backend"
 FOCUSED = (
     "tests/test_legacy_primary_route.py",
+    "tests/test_primary_stop_fallback.py",
+    "tests/test_astra_late_oa.py",
     "tests/test_research_acquisition_receipt.py",
 )
 EXPANDED = FOCUSED + (

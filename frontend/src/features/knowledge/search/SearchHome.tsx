@@ -514,7 +514,7 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
         </ul>
       </section>
 
-      <section aria-label="分野ごとの件数" className="space-y-2">
+      <section aria-label="分野ごとの件数" className="space-y-2 min-[1360px]:hidden">
         <h2 className={heading}>手元の資料{data ? <span className="num ml-1.5 font-normal">{data.total.toLocaleString()} 件</span> : null}</h2>
         {overview.isError && !data ? (
           <p className="flex flex-wrap items-center gap-2 text-xs text-zinc-500">件数を読めませんでした。
@@ -566,7 +566,7 @@ function Entry({ scope, kinds, onRun, onOpen, onBrowse }: {
       )}
       {!data && overview.isLoading && <div className="space-y-2"><Skeleton className="h-4 w-28" /><Skeleton className="h-40" /></div>}
 
-      <FlowEntry compact />
+      <FlowEntry compact className="min-[1360px]:hidden" />
     </div>
   );
 }

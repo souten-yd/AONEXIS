@@ -1,0 +1,37 @@
+/* Files の PC の姿（一覧＋下見）。土台は styles/lux.css、共通の小部品は features/lux/kit.css。 */
+.fd-select { min-height: 34px; border-radius: var(--lx-r-ctl); border: 1px solid var(--lx-line-2); background: var(--lx-bg-2); color: var(--lx-ink); font-size: 12.5px; padding: 0 8px; }
+.fd-crumbs { display: flex; align-items: center; gap: 2px; overflow-x: auto; white-space: nowrap; font-size: 13.5px; scrollbar-width: none; }
+.fd-crumbs button { padding: 4px 8px; border-radius: 7px; color: var(--lx-ink-3); transition: background var(--lx-t1), color var(--lx-t1); }
+.fd-crumbs button:hover { background: color-mix(in srgb, var(--lx-ink) 6%, transparent); color: var(--lx-ink); }
+.fd-crumbs button[aria-current] { color: var(--lx-ink); font-weight: 650; }
+.fd-sep { color: var(--lx-ink-3); opacity: .5; }
+.fd-extra { padding: 12px var(--lx-pad) 0; }
+
+/* 一覧: 名前・サイズ・更新の 3 列。狭い左の列では更新を畳む（入れ物の幅で決める） */
+.lx-split-list:has(.fd-head) { container-type: inline-size; padding-top: 10px; }
+.fd-head, .fd-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 6.2em 8.6em; align-items: center; gap: 10px; }
+.fd-head { position: sticky; top: -10px; z-index: 1; grid-template-columns: minmax(0, 1fr) 6.2em 8.6em 66px; padding: 6px 0 6px 48px; background: var(--lx-bg-1); border-bottom: 1px solid var(--lx-line); }
+.fd-th { font-size: var(--lx-fs-micro); font-weight: 600; letter-spacing: .12em; color: var(--lx-ink-3); text-align: left; cursor: pointer; white-space: nowrap; }
+.fd-th:hover, .fd-th[aria-pressed="true"] { color: var(--lx-metal); }
+.fd-c-size, .fd-c-time { text-align: right; font-size: 12px; color: var(--lx-ink-3); white-space: nowrap; }
+.fd-li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) 72px; align-items: center; border-bottom: 1px solid var(--lx-line); }
+.fd-li > .lx-row.fd-row { display: grid; padding: 8px 4px 8px 12px; border-radius: 8px; cursor: pointer; min-height: 44px; }
+.fd-name { font-size: 13.5px; color: var(--lx-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fd-row[aria-current="true"] .fd-name { font-weight: 600; }
+.fd-ico { display: grid; place-items: center; font-size: 16px; color: var(--lx-ink-3); }
+.fd-ico[data-dir] { color: var(--lx-metal); }
+.fd-menu { display: flex; justify-content: flex-end; align-items: center; }
+@container (max-width: 470px) { .fd-head, .fd-row { grid-template-columns: 26px minmax(0, 1fr) 6.2em; } .fd-head { grid-template-columns: minmax(0, 1fr) 6.2em 66px; } .fd-c-time { display: none; } }
+
+/* 下見: 舞台いっぱい。2560 では下見が大きくなる（中央に細く寄せない） */
+.fd-pane { min-height: 100%; grid-template-rows: auto minmax(0, 1fr) auto; }
+.fd-stage { min-height: clamp(280px, 52vh, 1100px); border-radius: var(--lx-r-panel); border: 1px solid var(--lx-line); background: color-mix(in srgb, var(--lx-ink) 4%, var(--lx-bg-2)); display: grid; place-items: center; overflow: hidden; padding: 16px; }
+.fd-stage[data-kind="media"] { background-image: linear-gradient(45deg, color-mix(in srgb, var(--lx-ink) 5%, transparent) 25%, transparent 25% 75%, color-mix(in srgb, var(--lx-ink) 5%, transparent) 75%), linear-gradient(45deg, color-mix(in srgb, var(--lx-ink) 5%, transparent) 25%, transparent 25% 75%, color-mix(in srgb, var(--lx-ink) 5%, transparent) 75%); background-size: 20px 20px; background-position: 0 0, 10px 10px; }
+.fd-stage[data-kind="media"] > :is(img, video) { max-height: min(72vh, 1100px); }
+.fd-stage[data-kind="pdf"] { padding: 0; } .fd-stage[data-kind="pdf"] > iframe { height: 100%; min-height: 68vh; border: 0; border-radius: 0; }
+.fd-stage[data-kind="audio"] { min-height: 180px; padding-inline: clamp(16px, 8%, 160px); }
+.fd-stage[data-kind="text"] { place-items: stretch; padding: 0; }
+.fd-stage[data-kind="none"] { min-height: 180px; }
+.fd-text { margin: 0; padding: 16px 18px; overflow: auto; max-height: min(72vh, 1100px); font: 12.5px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--lx-ink); tab-size: 2; white-space: pre; }
+.fd-none { font-size: var(--lx-fs-body); color: var(--lx-ink-3); text-align: center; padding: 24px; place-self: center; }
+.fd-facts { padding-top: 4px; }

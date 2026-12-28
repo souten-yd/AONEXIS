@@ -136,6 +136,22 @@ def test_times_out_without_starting_and_names_the_holder(world, monkeypatch):
     assert "strata:flash" in note and "VRAM が足りません" in note
 
 
+def test_the_shortage_is_the_reason_until_there_is_room(world, monkeypatch):
+    """目的: 起動できなかった理由に、書き留めたメモリー不足を出す。空きができた後の別の失敗には、前の理由を出さない。
+    根拠: 2026-12-28 Mac の予行で、メモリー不足なのに会話へ「未登録・未起動、または読み込みに失敗しました」と出た。"""
+    monkeypatch.setattr(vram_gate, "WAIT_SECONDS", 0.05)
+    assert _run(world) is False
+    assert "VRAM が足りません" in vram_gate.why("q", "ほか") and vram_gate.why("別のモデル", "ほか") == "ほか"
+    world.free, world.running = 20 * GIB, False
+    monkeypatch.setattr(cr, "wait_ready", _never_ready)
+    assert _run(world) is False and world.starts == 1
+    assert vram_gate.why("q", "ほか") == "ほか"
+
+
+async def _never_ready(*_args, **_kwargs):
+    return False
+
+
 def test_oom_on_start_retries_once_then_succeeds(world):
     world.free = 20 * GIB
     world.oom_first, world.start_oom_times = True, 1

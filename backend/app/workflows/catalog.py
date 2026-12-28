@@ -56,6 +56,7 @@ NODE_CATALOG: list[dict] = [
     {"type": "cmd.git", "desc": "Git操作。subcommand/args/cwd", "keys": ["subcommand", "args", "cwd"]},
     {"type": "cmd.cpp_build", "desc": "CMake/Makeビルド。cwd/system/build_dir/args", "keys": ["cwd", "system", "build_dir", "cmake_args", "make_args"]},
     {"type": "cmd.python", "desc": "許可時だけPythonコード実行。code/cwd", "keys": ["code", "cwd"]},
+    {"type": "work.run", "desc": "コマンド(1行に1つ)を、この機械やほかの機械の箱の中で動かす。cwd はgitのフォルダ。複数なら並べて動く。出力 ok/output/machines", "keys": ["commands", "cwd", "machine", "spread", "timeout", "stop_on_failure"]},
     {"type": "web.browser", "desc": "Playwrightブラウザ操作。url/action/selector/output_path", "keys": ["url", "action", "selector", "output_path"]},
     {"type": "net.wol", "desc": "Wake-on-LAN。mac", "keys": ["mac"]},
     {"type": "notify.webhook", "desc": "Webhook通知。url/format(discord/slack/generic)/message", "keys": ["url", "format", "message"]},
@@ -70,14 +71,20 @@ NODE_CATALOG: list[dict] = [
     {"type": "ai.route", "desc": "稼働中runtime・model・VRAMを評価し、後続LLMへ実行経路を返す", "keys": ["candidates", "strategy", "min_context", "min_free_vram_mb", "allow_unavailable"]},
 ]
 
-from app.features.registry import opencode_enabled as _opencode_enabled
+from app.features.registry import follow_switch as _follow_switch
 
-if _opencode_enabled():
-    NODE_CATALOG.append({
-        "type": "code.agent",
-        "desc": "OpenCode coding agent。operation(analyze/implement/fix/test/review)、project_path、instruction",
-        "keys": ["operation", "project_path", "instruction", "base_url", "model"],
-    })
+_CODE_AGENT = {
+    "type": "code.agent",
+    "desc": "OpenCode coding agent。operation(analyze/implement/fix/test/review)、project_path、instruction",
+    "keys": ["operation", "project_path", "instruction", "base_url", "model"],
+}
+
+
+def _code_agent(enabled: bool) -> None:
+    NODE_CATALOG[:] = [n for n in NODE_CATALOG if n is not _CODE_AGENT] + ([_CODE_AGENT] if enabled else [])
+
+
+_follow_switch("opencode-v2", _code_agent)
 
 
 def catalog_prompt() -> str:

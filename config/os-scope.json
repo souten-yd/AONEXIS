@@ -28,6 +28,8 @@
    "label": "Mac",
    "paths": [
     "backend/app/platforms/macos.py",
+    "backend/app/platforms/macos_smc.py",
+    "backend/app/platforms/macos_logs.py",
     "backend/app/platforms/launchd_units.py",
     "backend/app/platforms/launchd_web.py",
     "deploy/macos/**"

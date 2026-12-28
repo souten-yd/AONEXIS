@@ -148,7 +148,7 @@ def apply_on_ask(team_id: str) -> list[str]:
     with teams._lock:  # noqa: SLF001
         rows = teams._load()  # noqa: SLF001
         team = teams._find_team(rows, team_id)  # noqa: SLF001
-        if (team.get("leader_run") or {}).get("status") == "running":
+        if teams.is_remote(team) or (team.get("leader_run") or {}).get("status") == "running":
             return []
         had = isinstance(team.get("overrides"), list)
         changed = follow(team, ON_ASK, roles=True)
@@ -167,7 +167,7 @@ def set_defaults(values: object) -> dict:
         now = defaults()
         with teams._lock:  # noqa: SLF001
             rows = teams._load()  # noqa: SLF001
-            for team in rows:
+            for team in teams.here(rows):
                 if follow(team, live, now):
                     reached += 1
             if reached:

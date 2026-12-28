@@ -7,11 +7,12 @@
 - 使われている間（推論中・Job・OpenCode のセッション・Add-on の GPU）は待ち、空いたら始める
   （判定は本体の自動更新と同じ maintenance.auto_update.busy_reasons）
 - 更新するのは ControlDeck が導入した（managed）もので、壊れていないもの。音声エンジンは開発終了なので除く。
-  GPU ランタイムは新しい Release があるときだけ。npm・release bundle は各自の更新（最新を取得）に任せる
+  GPU ランタイムと release bundle は新しい Release があるときだけ。npm は各自の更新（最新を取得）に任せる
 - 1 つが失敗しても残りは続ける。結果は保存して設定画面に出し、通知先へも送る
 - 「今すぐ更新」は時刻を待たずに同じ処理を Job で走らせる
 
-検証用インスタンス（CONTROL_DECK_ISOLATED）では自動では動かない。
+検証用インスタンス（CONTROL_DECK_ISOLATED）では自動では動かない。隔離したまま更新だけを使う起動
+（CONTROL_DECK_ISOLATED_UPDATE=1）では、本体の自動更新と同じく動く。
 """
 from __future__ import annotations
 
@@ -112,7 +113,7 @@ def targets() -> list[dict]:
 
 
 async def _update_one(item: dict, job=None) -> dict:
-    from app.features import gpu_runtime, registry
+    from app.features import gpu_runtime, registry, release_bundle
 
     feature_id = str(item["id"])
     before = str(item.get("version") or "")
@@ -127,6 +128,10 @@ async def _update_one(item: dict, job=None) -> dict:
                 return entry
             result = await gpu_runtime.update(feature_id, job)
         else:
+            if item.get("kind") == "release-bundle" and before == await asyncio.to_thread(
+                release_bundle.published_version, registry.FEATURES[feature_id]
+            ):
+                return entry                       # 同じ版を入れ直すと、動いているサービスが止まる
             result = await asyncio.to_thread(registry.update, feature_id)
         after = str(result.get("version") or registry.status(feature_id).get("version") or "")
         return {**entry, "after": after, "status": "updated" if after and after != before else "current"}
@@ -210,9 +215,9 @@ async def tick(now: datetime) -> bool:
 
 
 async def feature_auto_update_loop() -> None:
-    from app.config import isolated
+    from app.config import updates_itself
 
-    if isolated():
+    if not updates_itself():
         return
     while True:
         await asyncio.sleep(60)

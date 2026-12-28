@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import threading
+import time
 
 from app.maintenance import watchdog
 
@@ -82,3 +84,26 @@ def test_the_loop_ticker_arms_a_c_level_dump(monkeypatch):
     asyncio.run(scenario())
     assert len(armed) >= 2
     assert watchdog._STALL_SECONDS < armed[0] < 30
+
+
+def test_the_c_level_dump_is_disarmed_when_the_loop_ends(monkeypatch):
+    """目的: loop が終わる時に、時限 dump を外す。
+    評価: かけた・外した の順番を、この試験の thread の分だけ見る。同じ process で動くアプリの見張りも同じ関数を呼ぶ
+    （2026-12-27、時間を縮めて本当に動かす前の作りは、アプリの見張りの拍と重なるとまれに落ちた）。
+    根拠: 2026-12-26〜27、CI で Python ごと落ちた（終了コード 139）。core の stack は、終わった loop が残した時限 dump が、
+    次の試験の最中に frame を読んだ所だった。
+    """
+    calls: list[tuple[str, int]] = []
+    monkeypatch.setattr(watchdog.faulthandler, "dump_traceback_later",
+                        lambda *a, **kw: calls.append(("かける", threading.get_ident())))
+    monkeypatch.setattr(watchdog.faulthandler, "cancel_dump_traceback_later",
+                        lambda: calls.append(("外す", threading.get_ident())))
+
+    async def scenario():
+        task = asyncio.create_task(watchdog._loop_ticker())
+        await asyncio.sleep(0.05)
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    asyncio.run(scenario())
+    assert [name for name, thread in calls if thread == threading.get_ident()] == ["かける", "外す"]

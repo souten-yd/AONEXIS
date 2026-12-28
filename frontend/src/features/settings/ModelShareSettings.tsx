@@ -1,5 +1,5 @@
-/** Settings › AI › 計算の場所 ›「モデルの共有」: この PC のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する（2026-12-19）。
- *  普段は入・切・今の状態と URL・フォルダごとの公開／非公開。根・除外・接続元・口はエキスパートで開く。
+/** Settings › AI を動かす場所 ›「モデルの共有」: この機械のモデルのフォルダを、家の LAN と Tailscale の中だけに読み取り専用で公開する（2026-12-19）。
+ *  普段は入・切・今の状態と URL・フォルダごとの公開／非公開。公開するフォルダの追加・除外・接続元・ポート番号はエキスパートで開く。
  *  公開は認証なし（接続元で絞る）。新しく置いたフォルダは何もしなくても公開される。 */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -49,10 +49,10 @@ export function ModelShareSettings() {
   return (
     <div className="space-y-4" data-testid="model-share">
       <SettingsCard title="モデルの共有"
-        description="この PC のモデルのフォルダを、家の LAN と Tailscale の中だけに、読み取り専用で公開します。ゲーム用 PC などがここからモデルを借ります。認証はなく、許した接続元だけが読めます。">
+        description="この機械のモデルのフォルダを、家の LAN と Tailscale の中だけに、読み取り専用で公開します。ゲーム用 PC などがここからモデルを借ります。認証はなく、許した接続元だけが読めます。">
         <SettingRows>
           <SwitchRow label="他の機械へ公開する" checked={status.active} disabled={update.isPending}
-            hint={status.unit_installed ? undefined : "起動の設定が未導入です。この PC で ./deck.sh model-share install を実行してください"}
+            hint={status.unit_installed ? undefined : "起動の設定が未導入です。この機械で ./deck.sh model-share install を実行してください"}
             onChange={(v) => update.mutate({ enabled: v }, { onSuccess: () => show(v ? "公開を始めました" : "公開をやめました") })}
             ariaLabel="モデルの共有" data-testid="model-share-switch" />
           <SettingRow label="今の状態">
@@ -62,7 +62,7 @@ export function ModelShareSettings() {
           {status.active && (
             <SettingRow label="受け取りの URL" hint="curl -O <URL>/files/<フォルダ>/<ファイル>。一覧は <URL>/models.json">
               <ul className="min-w-0 max-w-full space-y-1" data-testid="model-share-urls">
-                {status.urls.length === 0 && <li className={settingsHintClass}>この機械の住所を取れませんでした（口 {settings.port}）</li>}
+                {status.urls.length === 0 && <li className={settingsHintClass}>この機械の住所を取れませんでした（ポート {settings.port}）</li>}
                 {status.urls.map((u) => <li key={u}><code className="break-all text-xs">{u}</code></li>)}
               </ul>
             </SettingRow>
@@ -115,11 +115,11 @@ export function ModelShareSettings() {
                   onClick={() => save({ allowed_peers: lines(peers) }, "接続元を保存しました")}>保存</button>
               </div>
             </SettingRow>
-            <SettingRow label="口" htmlFor="ms-port" hint="変えると、公開中なら再起動します">
+            <SettingRow label="ポート番号" htmlFor="ms-port" hint="変えると、公開中なら再起動します">
               <div className="flex gap-2">
                 <input id="ms-port" inputMode="numeric" className={`${settingsInputClass} w-28`} value={port} onChange={(e) => setPort(e.target.value.replace(/\D/g, ""))} />
                 <button type="button" className={`${btn} border border-zinc-300 dark:border-zinc-700`} disabled={update.isPending || !port || Number(port) === settings.port}
-                  onClick={() => save({ port: Number(port) }, "口を変えました")}>変える</button>
+                  onClick={() => save({ port: Number(port) }, "ポート番号を変えました")}>変える</button>
               </div>
             </SettingRow>
           </SettingRows>

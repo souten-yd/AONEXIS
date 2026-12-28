@@ -17,6 +17,7 @@ import { useToasts } from "../../stores";
 import {
   ExpertDetails, LeaderAsk, LeaderAttention, LeaderNoteFor, LeaderProgress, LeaderRequest, LeaderRunBand, PlanSection, ResultSection,
 } from "./LeaderTimeline";
+import { RemoteNote } from "./TeamMachine";
 import { TeamSettings, type TeamSheetOpeners } from "./TeamSettings";
 
 type Tab = "progress" | "talk" | "result" | "settings";
@@ -103,6 +104,7 @@ export function TeamDetail({
       {/* 要対応はタブの上に常に出す（質問・チームリーダーが止まった・仕事が止まった） */}
       <LeaderAttention team={team} expert={expert} onChanged={onChanged} onHandoff={open.handoff} stuckAlways />
       {draftNote}
+      <RemoteNote team={team} className="mb-3" />
 
       <SegmentedTabs
         ariaLabel="チームの表示"
@@ -114,7 +116,7 @@ export function TeamDetail({
         <div data-team-tab="progress">
           <LeaderRunBand team={team} expert={expert} onChanged={onChanged} confirm />
           {mission}
-          {(expert || !leaderDriven) && (
+          {(expert || !leaderDriven) && !team.machine && (
             <div className="mb-3 flex justify-end">
               <IconButton variant="primary" label="＋ タスク" onClick={open.task}><IconPlus /></IconButton>
             </div>

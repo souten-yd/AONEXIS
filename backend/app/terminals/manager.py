@@ -166,6 +166,16 @@ def _apply_commander_marks(session: dict, values: list[str]) -> None:
             session[f"commander_{key}"] = value
 
 
+def _apply_session_options(target: str) -> None:
+    """Control Deck のセッションだけの表示の設定（ほかの tmux session へは影響させない）。
+    - status: 既定の status bar（緑色）は、携帯でソフトキーボードを出すと入力欄のように見え、1 行を使う。切り替えは Web UI にある。
+    - mouse: tmux 3.8 から既定が on になった（3.4 は off）。on だと、画面での文字の選択・コピーと履歴の送りを tmux が取ってしまう。"""
+    subprocess.run(
+        ["tmux", "set-option", "-t", target, "status", "off", ";", "set-option", "-t", target, "mouse", "off"],
+        capture_output=True, timeout=10,
+    )
+
+
 def _tmux_config_path() -> str:
     path = data_dir() / "terminal-tmux.conf"
     content = f"set -g history-limit {HISTORY_LINES}\n"
@@ -368,13 +378,7 @@ class TerminalManager:
                 r = subprocess.run(base, capture_output=True, text=True, timeout=10)
             if r.returncode != 0:
                 raise RuntimeError(f"tmux セッション作成に失敗: {r.stderr.strip()}")
-            # tmuxの既定status bar（緑色）は、モバイルでソフトキーボード表示時に
-            # 入力欄のように見えるうえ表示領域を1行消費する。セッション切替はWeb UI側に
-            # あるためControl Deckセッションだけ非表示にする（他のtmux sessionへ影響させない）。
-            subprocess.run(
-                ["tmux", "set-option", "-t", name, "status", "off"],
-                capture_output=True, timeout=10,
-            )
+            _apply_session_options(name)
             tagged = subprocess.run(
                 ["tmux", "set-option", "-t", name, "@control-deck-engine", engine],
                 capture_output=True, timeout=10,
@@ -787,10 +791,7 @@ class TerminalManager:
             if exists.returncode != 0:
                 raise KeyError("セッションが見つかりません")
             # 改修前から残る永続sessionにも接続時に同じ表示設定を適用する。
-            subprocess.run(
-                ["tmux", "set-option", "-t", target, "status", "off"],
-                capture_output=True, timeout=10,
-            )
+            _apply_session_options(target)
             master, slave = pty.openpty()
             env = {
                 "TERM": "xterm-256color",

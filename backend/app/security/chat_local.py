@@ -1,9 +1,11 @@
 """Proof for protecting Knowledge in normal Chat, not a generic loopback allowlist."""
 import re
 import subprocess
-from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
+
+from app.platforms import host
+from app.platforms.linux import cgroup as _cgroup
 
 
 class _Binding(NamedTuple):
@@ -12,7 +14,7 @@ class _Binding(NamedTuple):
 
 
 def _binding_for(base_url: str, model: str) -> _Binding | None:
-    from app.models_mgmt import gateway, llama, llm_adapters, local_llm, maya_s, radiance, strata_gateway
+    from app.models_mgmt import gateway, llama, llm_adapters, local_llm, maya_s, mlx, radiance, strata_gateway
     from app.models_mgmt.ai_gateway import AITarget, require_local_target
     from app.models_mgmt.runtime_provider import provider_for_base_url
 
@@ -31,12 +33,15 @@ def _binding_for(base_url: str, model: str) -> _Binding | None:
         instance = matches[0]
         alias = str(instance["alias"])
         kind = instance.get("runtime")
-        if kind in ("sly-radiance", "mlx"):
-            # These engines need separate review (e.g. doc VLM may load model-provided code).
+        if kind == "sly-radiance" or (kind == "mlx" and not mlx.available()):
+            # Sly-Radiance needs separate review (e.g. doc VLM may load model-provided code). MLX rows can only
+            # be left over from another machine here; do not prefer them to a runtime this host can start.
             return None
         require_local_target(AITarget(base_url=base_url, model=alias, gateway_managed=True))
         units = {"llama.cpp": llama.unit_name, "maya-s": maya_s._unit, "radiance": radiance._unit,
-                 "strata": strata_gateway._unit_name}
+                 "strata": strata_gateway._unit_name,
+                 # mlx_serve runs installed code only, and its prompt cache never goes to disk
+                 "mlx": mlx._unit}
         if kind not in units or provider_for_base_url(base_url).kind != kind:
             return None
         unit = units[kind](alias)
@@ -64,26 +69,18 @@ def _hand_remote(base_url: str, model: str) -> bool:
     from app.security import caller_tier
 
     try:
-        url, name = resolve_target(base_url, model)
+        url, _ = resolve_target(base_url, model)
     except HTTPException:
         return False
     host = (urlsplit(url).hostname or "").lower()
     if host in ("127.0.0.1", "localhost", "::1") and not nodes.is_hand_url(url) and not gateway.is_gateway_url(url):
         return False
-    return caller_tier.tier_of_target(base_url, model) == caller_tier.LOCAL and (
-        nodes.is_hand_url(url) or (gateway.is_gateway_url(url) and nodes.hand_serves(str(name))))
+    return caller_tier.tier_of_target(base_url, model) == caller_tier.LOCAL and (nodes.is_hand_url(url) or gateway.is_gateway_url(url))
 
 
 def registered(base_url: str, model: str) -> bool:
     """確認済みのローカルか（この PC の登録済みのユニット、または手元と確認できた home_lan のノード）。"""
     return _binding_for(base_url, model) is not None or _hand_remote(base_url, model)
-
-
-def _cgroup(pid: int) -> str:
-    for line in Path(f"/proc/{pid}/cgroup").read_text().splitlines():
-        if line.startswith("0::"):
-            return line[3:]
-    return ""
 
 
 def _container_cgroup(binding: _Binding) -> str | None:
@@ -117,16 +114,15 @@ def serving(base_url: str, model: str) -> bool:
     if not binding:
         return _hand_remote(base_url, model)      # home_lan のノードは、ノードの本人確認（鍵・暗号化・利用者の明示）が実行元の確認
     try:
-        port = urlsplit(base_url).port
-        listeners = [c for c in psutil.net_connections("tcp")
-                     if c.status == psutil.CONN_LISTEN and c.laddr.port == port]
-        if not listeners or any(not c.pid for c in listeners):
+        url = urlsplit(base_url)
+        listeners = host.listeners(url.port or 0)
+        if not listeners or any(not pid for _, pid in listeners):
             return False
         if binding.container:
             group = _container_cgroup(binding)
             return bool(group) and all(
-                (path := _cgroup(c.pid)) == group or path.startswith(group + "/") for c in listeners)
-        return all(binding.unit in _cgroup(c.pid).split("/") for c in listeners)
+                (path := _cgroup(pid)) == group or path.startswith(group + "/") for _, pid in listeners)
+        return all(host.in_unit(pid, binding.unit) for _, pid in listeners)
     except (OSError, psutil.Error, ValueError, subprocess.SubprocessError):
         return False
 

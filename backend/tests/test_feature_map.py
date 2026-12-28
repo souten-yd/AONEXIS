@@ -82,6 +82,16 @@ def test_a_known_gap_does_not_fail_when_it_still_applies(monkeypatch):
     assert any(p["known"] for p in data["problems"])
 
 
+def test_private_addon_on_the_owners_pc_is_not_a_drift(monkeypatch):
+    # 目的: 持ち主の PC にだけ現れる非公開の拡張機能で「ずれ」にしない。公開の拡張機能の書き忘れは、今までどおり見つける
+    from app.features import registry
+
+    monkeypatch.setitem(registry.FEATURES, "example-private", {"private_repo": "owner/example-private"})
+    monkeypatch.setitem(registry.FEATURES, "example-public", {"kind": "npm"})
+    assert "example-private" not in fm.collect_registry()
+    assert "example-public" in fm.collect_registry()
+
+
 def test_every_group_is_known_and_features_are_unique():
     assert {f.group for f in fm.FEATURES} <= set(fm.GROUPS)
     ids = [f.id for f in fm.FEATURES]

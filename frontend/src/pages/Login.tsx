@@ -1,12 +1,17 @@
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import { useMeta } from "../api/hooks";
 import { useAuth } from "../stores";
 import { Logo } from "../components/Logo";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 import { loginWithPasskey, passkeyError, passkeysAvailable, rememberedUsername, rememberUsername } from "../api/passkeys";
 import type { UserInfo } from "../types";
+import "../features/auth/login.css";
+
+// PC（1360px〜）だけに出る広間。最初に読む JS を増やさないよう、広い画面のときだけ後から読む（見た目の CSS は login.css）
+const Hall = lazy(() => import("../features/auth/LoginHall"));
 
 export default function LoginPage() {
   const [username, setUsername] = useState(rememberedUsername);
@@ -22,6 +27,7 @@ export default function LoginPage() {
   const refreshMeta = () => qc.invalidateQueries({ queryKey: ["meta"] });
   const setUser = useAuth((s) => s.setUser);
   const { data: meta } = useMeta();
+  const wide = useMediaQuery("(min-width: 1360px)");
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -59,12 +65,15 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="safe-top safe-bottom flex min-h-dvh items-center justify-center px-6">
-      <form onSubmit={submit} className="w-full max-w-sm">
-        <div className="mb-8 flex flex-col items-center gap-3">
+    <div className="lg-root safe-top safe-bottom flex min-h-dvh items-center justify-center px-6">
+      {wide && <Suspense fallback={<aside className="lg-hall" />}><Hall name={meta?.app_name ?? "AONEXIS"} turn={(chooseUser ? username.length : 0) + password.length + totpCode.length} busy={busy} /></Suspense>}
+      <div className="lg-stage contents min-[1360px]:grid">
+      <form onSubmit={submit} className="lg-form w-full max-w-sm">
+        <div className="lg-head mb-8 flex flex-col items-center gap-3">
           <Logo size={56} />
           <h1 className="text-lg font-semibold">
             {meta?.app_name ?? "AONEXIS"}
+            <span className="lg-kicker">サインインして、続きから始めます。</span>
           </h1>
         </div>
         <div className="space-y-3">
@@ -131,7 +140,7 @@ export default function LoginPage() {
             {busy ? "確認中..." : needTotp ? "認証してログイン" : "ログイン"}
           </button>
           <button type="button" disabled={busy || !passkeysAvailable()} onClick={() => void passkeyLogin()}
-            className="w-full rounded-xl border border-zinc-300 py-2.5 text-sm disabled:opacity-50 dark:border-zinc-700">
+            className="lg-passkey w-full rounded-xl border border-zinc-300 py-2.5 text-sm disabled:opacity-50 dark:border-zinc-700">
             顔認証・パスキーでログイン
           </button>
           <p className="text-xs text-zinc-500">{passkeysAvailable()
@@ -148,6 +157,7 @@ export default function LoginPage() {
           )}
         </div>
       </form>
+      </div>
     </div>
   );
 }

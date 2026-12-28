@@ -61,6 +61,9 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 - 検査の失敗で起動を止めない（既定の表で動く）
         logger.warning("守る資料の規則の表の検査に失敗しました")
 
+    from app.work import uses as work_uses
+
+    work_uses.hold_loop()             # 確認のスレッドなどから、配る仕組みをこのループで動かすため
     data_perms.harden(data_dir())     # DB・鍵が他のユーザーから読めないように（0700 / 0600）
     init_db()
     data_perms.harden(data_dir())     # 初回に作られた DB もここで直す
@@ -124,12 +127,15 @@ async def lifespan(app: FastAPI):
     from app.server_mode import service as server_mode_service
     from app.applications.health import health_check_loop
     from app.addons.health import health_loop as addon_health_loop
+    from app.addons.lending import sweep_loop as addon_lending_sweep_loop
+    from app.commander.lent_teams import sweep_loop as lent_teams_sweep_loop
+    from app.commander.remote_teams import watch_loop as remote_teams_watch_loop
     from app.resources.broker import broker as resource_broker
     from app.resources.devices import refresh_loop as resource_device_refresh_loop
     from app.models_mgmt.resource_provider import provider as llama_resource_provider
     from app.resources.addon_provider import provider as addon_residency_provider
     from app.models_mgmt.thinking import migrate_shared_reasoning
-    from app.features.registry import restore_enabled_services
+    from app.features.registry import restore_enabled_services, restore_feature_services
 
     # httpx の SSL コンテキストは作るのが重い。loop の外で先に作って使い回す。
     from app.http_tls import shared_ssl_context
@@ -182,45 +188,64 @@ async def lifespan(app: FastAPI):
 
     from app.project_lab.cast_flow import recover_all as project_cast_recover
 
+    # 控え（ミラー）: 控えの間は、表だけがする仕事を止める。控えを決めていなければ、いままでどおり全部動く（standby/role.py）
+    from app.standby import link as standby_link
+    from app.standby.role import only_active, owns_machine_rows
+
+    standby_link.on_startup()
+    own_rows = owns_machine_rows()       # よその機械の DB を引き継いでいる間は、登録したアプリと端末の予約を動かさない
+
     tasks = [
         *diagnostics_recorder.start(),
+        asyncio.create_task(standby_link.loop()),
         # 再起動で中断された取得などの Job を、起動後に裏で続きから作り直す
         # （保存した引数と登録済みの種類だけ。回数と期限の歯止めは jobs/service.py）。
         asyncio.create_task(jobs_service.resume_after_startup()),
         # 再起動で中断した AI アシスタントの回を、利用者の設定（既定は入）に従って裏で再開する（workflows/chat_resume.py）
-        asyncio.create_task(chat_resume.resume_after_startup()),
+        asyncio.create_task(only_active(chat_resume.resume_after_startup)),
         # Job が無いのに generating のまま残った発言を 60 秒おきに探して締める（再開の記録があれば再開へ渡す）
-        asyncio.create_task(chat_resume.orphan_watch_loop()),
+        asyncio.create_task(only_active(chat_resume.orphan_watch_loop)),
         # Project Lab「声と立ち絵」: 再起動で止まった作業を直す（途中は失敗・待ちは再開）
         asyncio.create_task(project_cast_recover()),
         asyncio.create_task(collector.run()),
         # 資料の全文の翻訳キュー（順番に・止まっても続きから・対話に道を譲る）。待ちが無ければ 2 秒ごとに見るだけ
-        asyncio.create_task(translate_queue.queue_loop()),
+        asyncio.create_task(only_active(translate_queue.queue_loop)),
         # 手元の本の Atlas の台帳（選別→分割・現代語の層→知識の項目。手元の LLM だけ・結果は文書の meta.atlas・対話に道を譲る）。待ちが無ければ 5 秒ごとに見るだけ
-        asyncio.create_task(atlas_queue.queue_loop()),
-        asyncio.create_task(scheduler_loop()),
-        asyncio.create_task(pause_recovery_loop()),
-        asyncio.create_task(system_event_loop()),
-        asyncio.create_task(business_event_delivery_loop()),
+        asyncio.create_task(only_active(atlas_queue.queue_loop)),
+        asyncio.create_task(only_active(scheduler_loop)),
+        asyncio.create_task(only_active(pause_recovery_loop)),
+        asyncio.create_task(only_active(system_event_loop)),
+        asyncio.create_task(only_active(business_event_delivery_loop)),
         # Add-on へ貸した GPU を、生成が終わったら LLM へ返す。
         asyncio.create_task(llama_resource_provider().lending_loop()),
         asyncio.create_task(watchdog_loop()),
         asyncio.create_task(_loop_ticker()),
         asyncio.create_task(memory_guard.trim_loop()),   # glibc の空きを定期に OS へ返す（thread ごとの arena の肥大を抑える）
-        asyncio.create_task(health_check_loop()),
+        *([asyncio.create_task(health_check_loop())] if own_rows else []),
         asyncio.create_task(addon_health_loop()),
+        # ほかの機械へ貸した Add-on: 再起動で止まった貸し出しを締め、期限の切れた資料と渡す箱を消す（貸していなければ何もしない）
+        asyncio.create_task(addon_lending_sweep_loop()),
+        asyncio.create_task(lent_teams_sweep_loop()),   # ほかの機械から任されたチームの、済んだ作業場所を消す
+        asyncio.create_task(remote_teams_watch_loop()),   # ほかの機械で動いているチームの様子・変更を受け取る
         asyncio.create_task(addon_residency_provider.refresh_loop()),
         asyncio.create_task(resource_broker.reaper_loop()),
         # 登録した推論ノード（別の機械）を 30 秒ごとに確かめる（登録が無ければ何もしない）
         asyncio.create_task(inference_nodes.health_loop()),
         # RunPod（外部の GPU）: 1 日の上限の見張り・使わない Pod の停止・endpoint の同期（鍵が無ければ何もしない）
-        asyncio.create_task(runpod_guard_loop()),
+        asyncio.create_task(only_active(runpod_guard_loop)),
         asyncio.create_task(resource_device_refresh_loop(resource_broker.devices)),
     ]
     if updates_itself() and not beside:
         # 正式 Release を、使われていない時間に自動適用する（L1、docs/POLICY-autonomous-development.md）。
         # 機械全体に効く常駐とは別に決める: 隔離したまま使い続ける本体でも、更新だけを使えるようにしてあれば動かす。
         tasks.append(asyncio.create_task(auto_update_loop()))
+        # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
+        tasks.append(asyncio.create_task(feature_auto_update_loop()))
+        # 使っていないモデルを、決めた時間で手放す（設定 → モデル）。止めるのは、この本体が登録したモデルだけ。
+        tasks.append(asyncio.create_task(llama_idle_unload_loop()))
+        tasks.append(asyncio.create_task(large_model_lifecycle.idle_unload_loop()))
+        if not machine_wide:       # 全部の復元は下で起こす。隔離したまま使い続ける本体では、導入済みの機能のサービスだけを起こし直す
+            tasks.append(asyncio.create_task(asyncio.to_thread(restore_feature_services)))
     if machine_wide:
         tasks += [
             asyncio.create_task(asyncio.to_thread(restore_enabled_services)),
@@ -228,21 +253,17 @@ async def lifespan(app: FastAPI):
             # サーバーモードが入のまま再起動したとき、ControlDeck 側の設定とデスクトップの常駐を入に揃える。
             asyncio.create_task(asyncio.to_thread(server_mode_service.reconcile)),
             asyncio.create_task(maintenance_loop()),
-            asyncio.create_task(alert_loop()),
-            asyncio.create_task(llama_idle_unload_loop()),
-            asyncio.create_task(large_model_lifecycle.idle_unload_loop()),
+            asyncio.create_task(only_active(alert_loop)),
             asyncio.create_task(large_model_lifecycle.autostart()),
-            # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
-            asyncio.create_task(feature_auto_update_loop()),
             asyncio.create_task(speech_auto_update_loop()),
             # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）。
             asyncio.create_task(project_run_watch_loop()),
             # 端末の予約（.timer の無い OS だけ、本体が時刻を見る）。
-            *([asyncio.create_task(schedule_clock_loop())] if not host.unit_timers else []),
+            *([asyncio.create_task(schedule_clock_loop())] if own_rows and not host.unit_timers else []),
             # 使われていない OpenCode の会話サーバー（箱）を止める（前は次の会話を始めたときだけ止めていた）。
             asyncio.create_task(opencode_chat_idle_reap_loop()),
             # ニュースの専門ページ: 30 分ごとに各ソースを取り直す（外へ通信するので検証用インスタンスでは動かさない）。
-            asyncio.create_task(news_loop()),
+            asyncio.create_task(only_active(news_loop)),
             # AI Commander: 上限で止まったコンソールを回復の時刻に「続けて」で再開する（LLM なし）。
             asyncio.create_task(commander_resume_loop()),
             # Nexarch の AI チーム: 作業中のタスクの担当が入力待ちに戻ったら報告を取り込み、止まった・上限を通知する。
@@ -254,6 +275,9 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(searxng.idle_stop_loop()))
     start_stall_watcher()
     notify_ready()
+    from app.standby import swap as standby_swap
+
+    await asyncio.to_thread(standby_swap.started)       # 入れ替えた後の、初めての起動が終わった
     logger.info("AONEXIS 起動完了")
     yield
     # これから loop が閉じ、残りの task が cancel される。停止による cancel を
@@ -364,7 +388,11 @@ async def csrf_protect(request: Request, call_next):
         if (not request.url.path.startswith(csrf_exempt) and not bearer_only
                 and request.headers.get("x-requested-with") != "ControlDeck"):
             return JSONResponse(status_code=403, content={"detail": "CSRF チェックに失敗しました"})
+        if standby_role.refuses(request.method, request.url.path):
+            return JSONResponse(status_code=423, content={"detail": "司令塔へ戻している途中なので、いまは書き込めません。数分待ってください"})
     response = await call_next(request)
+    if answered := getattr(request.state, "node_chosen", ""):      # 会話の返事に、答えた機械を書くため（node_router.dispatch が入れる）
+        response.headers[ANSWERED_BY] = answered
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     # appview / Project Lab成果物は認証済み同一origin iframeで表示するためDENYにしない。
     project_artifact = request.url.path.startswith(f"{API}/project-lab/projects/") and "/artifacts/" in request.url.path
@@ -447,15 +475,24 @@ from app.speech.router import router as speech_router  # noqa: E402
 from app.companion.router import router as companion_router  # noqa: E402
 from app.jobs.router import router as jobs_router  # noqa: E402
 from app.models_mgmt.gateway import router as llm_gateway_router
+from app.models_mgmt.runtime_provider import ANSWERED_BY
 from app.models_mgmt.router import router as models_router  # noqa: E402
 from app.models_mgmt.nodes_api import router as inference_nodes_router  # noqa: E402
 from app.model_share.api import router as model_share_router  # noqa: E402
 from app.models_mgmt.runpod_api import router as runpod_router  # noqa: E402
 from app.features.router import router as features_router  # noqa: E402
 from app.skills.router import router as skills_router  # noqa: E402
-from app.features.registry import is_enabled as feature_enabled, opencode_enabled  # noqa: E402
+from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
 from app.plugins.router import router as plugins_router  # noqa: E402
 from app.addons.router import router as addons_router  # noqa: E402
+from app.commander.lent_teams_router import router as lent_teams_router  # noqa: E402
+from app.work.lent_router import router as lent_work_router  # noqa: E402
+from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
+from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
+from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
+from app.placement.router import router as placement_router  # noqa: E402
+from app.standby import role as standby_role  # noqa: E402
+from app.standby.router import admin_router as standby_admin_router, router as standby_router  # noqa: E402
 from app.addons.proxy import router as addon_frame_router  # noqa: E402
 from app.resources.router import router as resources_router  # noqa: E402
 from app.addon_runtime.router import router as addon_runtime_router  # noqa: E402
@@ -540,15 +577,38 @@ app.include_router(feature_map_router, prefix=API)
 app.include_router(skills_router, prefix=API)
 app.include_router(plugins_router, prefix=API)
 app.include_router(addons_router, prefix=API)
+app.include_router(lent_teams_router, prefix=API)
+app.include_router(lent_work_router, prefix=API)
+app.include_router(addon_inbox_router, prefix=API)
+app.include_router(addon_borrow_router, prefix=API)
+app.include_router(addon_lending_router, prefix=API)
+app.include_router(addon_lending_admin_router, prefix=API)
+app.include_router(placement_router, prefix=API)
+app.include_router(standby_router, prefix=API)
+app.include_router(standby_admin_router, prefix=API)
 app.include_router(resources_router, prefix=API)
 app.include_router(addon_runtime_router, prefix=API)
-if opencode_enabled():
-    from app.addons.agent_mcp import router as addon_agent_mcp_router
-    from app.integrations.opencode.router import router as opencode_router
+_opencode_routes: list = []
 
-    app.include_router(addon_agent_mcp_router, prefix=API)
 
-    app.include_router(opencode_router, prefix=API)
+def _opencode(enabled: bool) -> None:
+    """OpenCode の口を付け外しする。使わない間は読み込まない（約 11 MB）。画面で有効にしたら、起動し直さずに使える。"""
+    routes = app.router.routes
+    routes[:] = [route for route in routes if route not in _opencode_routes]
+    _opencode_routes.clear()
+    if enabled:
+        from app.addons.agent_mcp import router as addon_agent_mcp_router
+        from app.integrations.opencode.router import router as opencode_router
+
+        rest = list(routes)
+        app.include_router(addon_agent_mcp_router, prefix=API)
+        app.include_router(opencode_router, prefix=API)
+        _opencode_routes.extend(routes[len(rest):])
+        routes[:] = [*_opencode_routes, *rest]       # 後ろに付けると、画面の配信（どの path でも受ける）が先に答える
+    app.openapi_schema = None
+
+
+follow_switch("opencode-v2", _opencode)
 
 
 @app.get("/api/v1/meta")

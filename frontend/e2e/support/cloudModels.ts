@@ -25,8 +25,9 @@ export function emptyCloud(): MockCloud {
       provider("gemini", "Google Gemini", "API キー", "https://aistudio.google.com/apikey", "https://generativelanguage.googleapis.com/v1beta/openai"),
       provider("custom", "OpenAI 互換（任意）", "OpenAI 互換の API を持つ任意の送信先（HTTPS のみ）", "", ""),
     ],
-    egress: { opencode: false, assistant: false, workflows: false, api: false },
-    caller_labels: { opencode: "OpenCode", assistant: "AI アシスタント", workflows: "Workflow", api: "ゲートウェイを直接使う外部クライアント" },
+    egress: { opencode: false, assistant: false, workflows: false, api: false, alerts: false },
+    caller_labels: { opencode: "OpenCode", assistant: "AI アシスタント", workflows: "Workflow", api: "ゲートウェイを直接使う外部クライアント",
+      alerts: "夜の異常の判断（止まった拡張機能の状態の文だけ）" },
   };
 }
 

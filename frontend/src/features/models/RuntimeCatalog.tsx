@@ -553,7 +553,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
               restored={restored}
               onFinished={(job, wasRestored) => {
                 if (job.status === "interrupted") {
-                  if (!wasRestored) show("停止しました。続きから再開できます", "info");
+                  if (!wasRestored) show("停止しました（続きから再開できます）", "success");   // 停止のボタンの知らせと同じ文。知らせは 1 つしか出ず、違う文だと途中で入れ替わって見える
                   return;
                 }
                 const files = (job.result?.files as string[] | undefined) ?? [];

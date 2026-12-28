@@ -91,7 +91,7 @@ def world(monkeypatch, tmp_path):
         def create_time(self): return started
         def net_connections(self, kind):
             return [SimpleNamespace(status=sp.psutil.CONN_LISTEN, laddr=SimpleNamespace(ip='127.0.0.1', port=PORT))]
-    monkeypatch.setattr(sp.psutil, 'Process', Process)
+    monkeypatch.setattr(sp, 'psutil', SimpleNamespace(**{**vars(sp.psutil), 'Process': Process}))      # 理由は test_unit_provenance
     monkeypatch.setattr(sp, 'host', SimpleNamespace(
         service_owns=lambda name, left, pid: (name, left) == (f'control-deck-strata-{ALIAS}', f'launch-cd-{ALIAS}')))
     # ファイルの時刻は起動より前

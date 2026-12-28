@@ -12,6 +12,16 @@ const label = "block text-xs text-zinc-500";
 
 export type RuntimePart = "update" | "imagegen" | "rag";
 
+/** 時刻の値は「自動の予定」で変える。元の場所には、いまの値と行き先だけ。 */
+function ScheduleLink({ testId, label: name, value }: { testId: string; label: string; value: string }) {
+  return (
+    <Link to="/settings/schedule" data-testid={testId} className="flex min-h-11 flex-wrap items-center gap-x-2 text-sm">
+      <span className="min-w-0 flex-1 basis-40">{name}: <span className="tabular-nums">{value}</span></span>
+      <span className="text-xs text-accent-700 dark:text-accent-300">自動の予定で変える ›</span>
+    </Link>
+  );
+}
+
 /** part で、どのカードを出すかを選ぶ（設定 → ニュースのタブごとに 1 つ）。 */
 export function NewsRuntimeCards({ part }: { part: RuntimePart }) {
   const { data } = useNewsSettings();
@@ -49,23 +59,12 @@ export function NewsRuntimeCards({ part }: { part: RuntimePart }) {
     <>
       <DirtyReporter id={`runtime-${part}`} dirty={dirty} />
       {part === "update" && <>
-      <Card id="news-update" title="記事を取るタイミング" hint={canEdit ? undefined : "変更には設定の管理権限が要ります。"}>
+      <Card id="news-update" title="記事を取る間隔と下ごしらえ" hint={canEdit ? undefined : "変更には設定の管理権限が要ります。"}>
         <div className="grid gap-3 sm:grid-cols-2">
           <label className={label}>記事を取る間隔（分。15〜360）
             <input type="number" aria-label="取得の間隔" min={15} max={360} value={interval} disabled={dis} onChange={(e) => setInterval(e.target.value)} className={`${field} mt-1 w-full`} /></label>
-          {expert && <label className={label}>ホームのニュースを読み直す間隔（分。1〜240）
-            <input type="number" aria-label="ホームのフィードの更新の間隔" min={1} max={240} value={draft.feed_refresh_minutes} disabled={dis}
-              onChange={(e) => set({ feed_refresh_minutes: Number(e.target.value) })} className={`${field} mt-1 w-full`} /></label>}
         </div>
-        <div className="space-y-2">
-          <Toggle label="取得しない時間帯を決める" hint="この間は記事を取りに行きません（まとめの時刻には影響しません）" value={draft.quiet.enabled} disabled={dis} onChange={(on) => set({ quiet: { ...draft.quiet, enabled: on } })} />
-          {draft.quiet.enabled && (
-            <div className="grid grid-cols-2 gap-2">
-              <label className={label}>開始<input type="time" aria-label="取得しない時間帯の開始" value={draft.quiet.start} disabled={dis} onChange={(e) => set({ quiet: { ...draft.quiet, start: e.target.value } })} className={`${field} mt-1 w-full`} /></label>
-              <label className={label}>終わり<input type="time" aria-label="取得しない時間帯の終わり" value={draft.quiet.end} disabled={dis} onChange={(e) => set({ quiet: { ...draft.quiet, end: e.target.value } })} className={`${field} mt-1 w-full`} /></label>
-            </div>
-          )}
-        </div>
+        <ScheduleLink testId="news-quiet-summary" label="取得しない時間帯" value={data.settings.quiet.enabled ? `${data.settings.quiet.start}〜${data.settings.quiet.end}` : "なし"} />
         {expert && draft.llm.prep_enabled && <div>
           <label className={label}>1 回の取得で下ごしらえする上限（件。1〜200）
             <input type="number" min={1} max={200} aria-label="下ごしらえの上限" data-testid="prep-max" value={draft.llm.prep_max_per_run ?? 100} disabled={dis}
@@ -76,21 +75,10 @@ export function NewsRuntimeCards({ part }: { part: RuntimePart }) {
       </Card>
 
       <Card id="news-digest" title="日刊・週刊のまとめ">
-        <div className="grid gap-3 sm:grid-cols-2">
-          {draft.digest_daily.enabled && <label className={label}>日刊の時刻
-            <input type="time" aria-label="日刊の時刻" value={draft.digest_daily.time} disabled={dis} onChange={(e) => set({ digest_daily: { ...draft.digest_daily, time: e.target.value } })} className={`${field} mt-1 w-full`} /></label>}
-          {draft.digest_weekly.enabled && <div className="grid grid-cols-2 gap-2">
-            <label className={label}>週刊の曜日
-              <select aria-label="週刊の曜日" value={draft.digest_weekly.weekday} disabled={dis} onChange={(e) => set({ digest_weekly: { ...draft.digest_weekly, weekday: Number(e.target.value) } })} className={`${field} mt-1 w-full`}>
-                {weekdays.map((w, i) => <option key={w} value={i}>{w}曜日</option>)}</select></label>
-            <label className={label}>週刊の時刻
-              <input type="time" aria-label="週刊の時刻" value={draft.digest_weekly.time} disabled={dis} onChange={(e) => set({ digest_weekly: { ...draft.digest_weekly, time: e.target.value } })} className={`${field} mt-1 w-full`} /></label>
-          </div>}
-        </div>
+        <ScheduleLink testId="news-digest-summary" label="作る時刻" value={[data.settings.digest_daily.enabled ? `日刊 ${data.settings.digest_daily.time}` : "日刊は切", data.settings.digest_weekly.enabled ? `週刊 ${weekdays[data.settings.digest_weekly.weekday]}曜日 ${data.settings.digest_weekly.time}` : "週刊は切"].join("・")} />
         <p data-testid="digest-ai-note" className="text-xs leading-relaxed text-zinc-500">
-          {paused ? "自動で動く作業をまとめて止めているので、時刻になっても作りません。"
-            : [!draft.digest_daily.enabled && "日刊", !draft.digest_weekly.enabled && "週刊"].filter(Boolean).length > 0 ? `${[!draft.digest_daily.enabled && "日刊", !draft.digest_weekly.enabled && "週刊"].filter(Boolean).join("と")}は切です。` : ""}
-          入・切とモデルは「<Link to="/settings/aitasks" className="font-semibold underline">AI を使う作業</Link>」で変えます。
+          {paused ? "自動で動く作業をまとめて止めているので、時刻になっても作りません。" : ""}
+          入・切とモデルは「<Link to="/settings/aitasks" className="font-semibold underline">AI の使い方</Link>」で変えます。
         </p>
         <label className={label}>まとめの重点（1 行に 1 つ。1000 文字まで）
           <textarea aria-label="まとめの重点" data-testid="digest-focus" rows={4} maxLength={1000} value={draft.llm.digest_focus ?? ""} disabled={dis}

@@ -143,6 +143,32 @@ def test_disabled_feature_has_no_router_or_workflow_node(admin_client):
     assert "opencode" not in meta["enabled_features"]
 
 
+def test_switching_the_feature_works_without_a_restart(admin_client):
+    """目的: 機能を画面で「有効」「無効」にしたら、AONEXIS を起動し直さずに、その場で口とノードが付け外しされること。
+    評価: 有効にすると /opencode/status が 404 でなくなり code.agent が出る。無効に戻すと両方とも消える。openapi も追いつく。
+    対象: features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。
+    根拠: 2026-12-28 の実機。有効にした後も起動し直すまで 404 が続き、会話のコード作業が使えなかった。"""
+    from app.features import registry
+    from app.workflows.catalog import valid_types
+    from app.workflows.nodes import NODE_EXECUTORS
+
+    def seen() -> tuple[bool, bool, bool, bool]:
+        paths = admin_client.get("/openapi.json").json()["paths"]
+        return (admin_client.get("/api/v1/opencode/status").status_code != 404, "code.agent" in valid_types(),
+                "code.agent" in NODE_EXECUTORS, "/api/v1/opencode/status" in paths)
+
+    before = registry._read_state()
+    assert seen() == (False,) * 4
+    try:
+        for _ in range(2):      # くり返しても、口が二重に付かない
+            registry._write_state({**before, "opencode-v2": {"enabled": True}})
+            assert seen() == (True,) * 4
+            registry._write_state({**before, "opencode-v2": {"enabled": False}})
+            assert seen() == (False,) * 4
+    finally:
+        registry._write_state(before)
+
+
 def test_opencode_provider_builds_array_argv_and_parses_json(monkeypatch, tmp_path):
     from app.features import registry
     from app.integrations.opencode import provider as op

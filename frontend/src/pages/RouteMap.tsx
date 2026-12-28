@@ -24,6 +24,7 @@ import {
   bundleRoutes, channelColor, channelMix, degreeRank, isLocked, lockIndex, macBroken, macView, macWeak, searchRoutes, shortLabel,
   type RmRoute, type RouteMapData, type Selection,
 } from "../features/routemap/model";
+import "../features/routemap/routemap-desk.css";
 
 const card = "rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900";
 const ghost = "inline-flex min-h-11 items-center rounded-xl px-3 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800";
@@ -43,7 +44,8 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
   const expert = useExpert();
   const names = useMemo(() => new Map(data.nodes.map((n) => [n.id, n.label])), [data]);
   const mix = useMemo(() => channelMix(data.routes, data.channels), [data]);
-  const hubs = useMemo(() => degreeRank(data.routes).slice(0, 6), [data]);
+  // 7 件目からは PC（1360px〜）の右の列だけに出す（routemap-desk.css）
+  const hubs = useMemo(() => degreeRank(data.routes).slice(0, 12), [data]);
   const areas = useMemo(() => data.areas.map((a) => {
     const routes = data.routes.filter((r) => r.area === a.id);
     return { ...a, routes, open: routes.filter((r) => !r.guards.length).length, mix: channelMix(routes, data.channels), top: degreeRank(routes).slice(0, 3) };
@@ -52,12 +54,12 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
   const lockGates = data.lock?.gates?.length ?? 0;
 
   return (
-    <div className="space-y-4">
-      {data.mac && <MacSummary data={data} go={go} className={`${card} rm-rise`} />}
-      <section data-testid="route-summary" aria-label="全体" className={`${card} rm-rise space-y-4 p-4`}>
+    <div className="rm-over space-y-4" data-testid="route-overview">
+      {data.mac && <MacSummary data={data} go={go} className={`${card} rm-wide rm-rise`} />}
+      <section data-testid="route-summary" aria-label="全体" className={`${card} rm-hero rm-wide rm-rise space-y-4 p-4`}>
         <div className="flex flex-wrap items-center gap-x-6 gap-y-3">
           <p className="flex items-baseline gap-2">
-            <span data-testid="route-total" className="text-4xl font-semibold tracking-tight tabular-nums">{data.routes.length}</span>
+            <span data-testid="route-total" className="rm-total text-4xl font-semibold tracking-tight tabular-nums">{data.routes.length}</span>
             <span className="text-sm text-zinc-500">本のルートが、{data.nodes.length} の所を {areas.length} の分野でつないでいます</span>
           </p>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
@@ -78,7 +80,7 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
           </div>
         </div>
         <div className="space-y-2">
-          <ChannelBar mix={mix} className="h-3" />
+          <ChannelBar mix={mix} className="rm-grow h-3" />
           <ul aria-label="道の内訳" className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-zinc-600 dark:text-zinc-300">
             {mix.map((c) => (
               <li key={c.id}>
@@ -91,8 +93,8 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
         </div>
       </section>
 
-      <section aria-label="分野">
-        <h2 className="mb-2 px-1 text-sm font-semibold">分野ごとに見る</h2>
+      <section aria-label="分野" className="rm-areas" data-testid="route-areas">
+        <h2 className="rm-h mb-2 px-1 text-sm font-semibold">分野ごとに見る</h2>
         <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
           {areas.map((a, i) => (
             <li key={a.id} className="rm-rise" style={{ "--i": i + 1 } as React.CSSProperties}>
@@ -103,7 +105,7 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
                   {a.open > 0 && <OpenBadge count={a.open} />}
                   <span className="shrink-0 text-sm tabular-nums text-zinc-500"><span className="text-lg font-semibold text-zinc-900 dark:text-zinc-50">{a.routes.length}</span> 本</span>
                 </span>
-                <MiniDiagram routes={a.routes} className="h-20 w-full opacity-90 transition-opacity group-hover:opacity-100" />
+                <MiniDiagram routes={a.routes} className="rm-mini h-20 w-full opacity-90 transition-opacity group-hover:opacity-100" />
                 <ChannelBar mix={a.mix} className="h-1.5" />
                 <span className="line-clamp-1 w-full text-xs text-zinc-500">主な所: {a.top.map((t) => shortLabel(names.get(t.id) ?? t.id, 12)).join("・")}</span>
               </button>
@@ -112,11 +114,11 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
         </ul>
       </section>
 
-      <section aria-label="よく通る所" className={`${card} rm-rise p-3`} style={{ "--i": areas.length + 1 } as React.CSSProperties}>
-        <h2 className="mb-1 px-1 text-sm font-semibold">よく通る所</h2>
+      <section aria-label="よく通る所" data-testid="route-hubs" className={`${card} rm-side rm-rise p-3`} style={{ "--i": areas.length + 1 } as React.CSSProperties}>
+        <h2 className="rm-h mb-1 px-1 text-sm font-semibold">よく通る所</h2>
         <ul className="grid gap-x-4 sm:grid-cols-2 xl:grid-cols-3">
-          {hubs.map((h) => (
-            <li key={h.id}>
+          {hubs.map((h, i) => (
+            <li key={h.id} className={i >= 6 ? "rm-hub-more hidden" : undefined}>
               <button type="button" data-hub={h.id} onClick={() => go(`node:${h.id}`)} className="flex min-h-11 w-full items-center gap-2 rounded-xl px-1 text-left text-xs hover:bg-zinc-100 dark:hover:bg-zinc-800">
                 <span className="w-28 shrink-0 truncate font-medium sm:w-32">{shortLabel(names.get(h.id) ?? h.id, 16)}</span>
                 <span className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800"><span className="block h-full rounded-full bg-accent-500" style={{ width: `${(h.count / hubs[0].count) * 100}%` }} /></span>
@@ -128,9 +130,9 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
       </section>
 
       {expert ? (
-        <section aria-label="エキスパート" className={`${card} space-y-3 p-3`}>
+        <section aria-label="エキスパート" className={`${card} rm-side space-y-3 p-3`}>
           <div className="flex flex-wrap items-center gap-2">
-            <h2 className="min-w-0 flex-1 px-1 text-sm font-semibold">全体と統廃合の候補</h2>
+            <h2 className="rm-h min-w-0 flex-1 px-1 text-sm font-semibold">全体と統廃合の候補</h2>
             <button type="button" data-testid="route-all" onClick={() => go("all")} className="inline-flex min-h-11 items-center rounded-xl border border-zinc-300 px-3 text-xs font-medium hover:border-zinc-400 dark:border-zinc-700">全体の図（{data.routes.length} 本）</button>
           </div>
           {data.shared.length > 0 && (
@@ -147,7 +149,7 @@ function Overview({ data, go }: { data: RouteMapData; go: (v: string) => void })
             </div>
           )}
         </section>
-      ) : <ExpertHint items={["全体の図（全ルート）", "道ごとの図", "同じ元・先・道のルートの組", "id・備考・呼び出し元"]} />}
+      ) : <div className="rm-side"><ExpertHint items={["全体の図（全ルート）", "道ごとの図", "同じ元・先・道のルートの組", "id・備考・呼び出し元"]} /></div>}
     </div>
   );
 }
@@ -190,7 +192,7 @@ function Focus({ data, routes, title, note, centre, wide, tabs, go, forceDiagram
       {extra}
       {note && <p className="px-1 text-xs text-zinc-500">{note}</p>}
       {!routes.length ? <EmptyState>条件に合うルートはありません</EmptyState> : (
-        <div className={wide ? "grid grid-cols-[minmax(0,1fr)_22rem] items-start gap-4" : "space-y-3"}>
+        <div className={wide ? "rm-focus grid grid-cols-[minmax(0,1fr)_22rem] items-start gap-4" : "space-y-3"}>
           <div className="min-w-0 space-y-3">
             {showDiagram ? (
               <section aria-label="図" className={`${card} p-2 sm:p-3`}>
@@ -312,15 +314,15 @@ export default function RouteMapPage() {
   }
 
   return (
-    <div ref={ref} className="mx-auto max-w-6xl space-y-4 p-4 pb-24 sm:p-6">
+    <div ref={ref} className="rm-root mx-auto max-w-6xl space-y-4 p-4 pb-24 sm:p-6" data-testid="route-map-root">
       <PageHeader title="ルートマップ" description="情報の流れ（ルート）と、機能の置き場（機能）の地図です。正本は backend/app/route_map.py と feature_map.py" />
-      <SegmentedTabs ariaLabel="見方" value={inFeatures ? "features" : "route"} onChange={(v) => (v === "features" ? goFeatures("features") : go(""))}
+      <SegmentedTabs ariaLabel="見方" className="rm-seg lx-seg" value={inFeatures ? "features" : "route"} onChange={(v) => (v === "features" ? goFeatures("features") : go(""))}
         tabs={[["route", "ルート（情報の流れ）"], ["features", "機能（置き場）"]] as const} />
       {!inFeatures && loaded?.macos && (
-        <SegmentedTabs ariaLabel="OS" value={os} onChange={(next) => setParams({ ...(view && !view.startsWith("mac:") ? { v: view } : {}), ...(q ? { q } : {}), ...(next === (loaded.os ?? "linux") ? {} : { os: next }) })}
+        <SegmentedTabs ariaLabel="OS" className="rm-seg lx-seg" value={os} onChange={(next) => setParams({ ...(view && !view.startsWith("mac:") ? { v: view } : {}), ...(q ? { q } : {}), ...(next === (loaded.os ?? "linux") ? {} : { os: next }) })}
           tabs={[["linux", "Linux"], ["macos", "Mac"]] as const} />
       )}
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="rm-bar flex flex-wrap items-center gap-2">
         <Link to="/diagnostics" className={`${ghost} -ml-2 shrink-0`}>← Diagnostics</Link>
         <input type="search" value={typed} onChange={(e) => search(e.target.value)} placeholder={inFeatures ? "検索（機能・画面・API・ファイル・試験・資料）" : "検索（所・流れるもの・ファイル・id）"} aria-label={inFeatures ? "機能を検索" : "ルートを検索"}
           className="order-last min-h-11 min-w-0 basis-full rounded-xl border sm:order-none sm:flex-1 sm:basis-0 border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />

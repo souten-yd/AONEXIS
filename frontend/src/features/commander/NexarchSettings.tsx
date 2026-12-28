@@ -8,11 +8,12 @@ import { useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  fetchCommanderSettings, fetchTeamDefaultValues, putTeamDefaultValues, TEAM_DEFAULT_VALUES_KEY, type TeamDefaultValues,
+  fetchCommanderSettings, fetchTeamDefaultValues, putTeamDefaultValues, putTeamMachine, TEAM_DEFAULT_VALUES_KEY, TEAM_MACHINES_KEY, type TeamDefaultValues,
 } from "../../api/commander";
 import { BottomSheet, ConfirmDialog, primaryButtonClass, secondaryButtonClass, Skeleton } from "../../components/ui";
 import { IconChevronLeft } from "../../components/icons";
 import { useToasts } from "../../stores";
+import { MachineSelect, useTeamMachines } from "./TeamMachine";
 import { endpointText } from "./TeamRoles";
 import { SettingGroup, SettingRow, SwarmLimitsSheet, swarmLimitsText, Switch } from "./TeamSettings";
 
@@ -41,8 +42,9 @@ function ParallelDefaultsSheet({ values, onSave, onClose }: {
   );
 }
 
+/** onBack を渡さなければ、戻るの見出し無しで画面の中に置く（設定 › AI の使い方 › AI チーム）。 */
 export function NexarchSettings({ expert, onBack, open }: {
-  expert: boolean; onBack: () => void;
+  expert: boolean; onBack?: () => void;
   open: { accounts: () => void; runpod: () => void; resume: () => void; restore: () => void; teamDefaults: () => void };
 }) {
   const qc = useQueryClient();
@@ -68,21 +70,31 @@ export function NexarchSettings({ expert, onBack, open }: {
     }
   };
   const set = (values: Partial<TeamDefaultValues>) => { void put(values).catch(() => undefined); };
+  const machines = useTeamMachines();
+  const setMachine = async (id: string) => {
+    setBusy(true);
+    try {
+      await putTeamMachine(id);
+      await qc.invalidateQueries({ queryKey: TEAM_MACHINES_KEY });
+      show("動かす機械の既定を変えました（次に頼むときから効きます）");
+    } catch (e) { show(e instanceof Error ? e.message : "変えられませんでした", "error"); }
+    setBusy(false);
+  };
 
   return (
     <div data-nexarch-settings>
-      <div className="mb-3 flex min-w-0 items-center gap-2">
-        <button type="button" data-settings-back onClick={onBack} aria-label="戻る" title="戻る"
-          className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
-          <IconChevronLeft />
-        </button>
-        <h2 className="min-w-0 flex-1 truncate text-base font-semibold">Nexarch の設定</h2>
-      </div>
+      {onBack && <div className="mb-3 flex min-w-0 items-center gap-2">
+          <button type="button" data-settings-back onClick={onBack} aria-label="戻る" title="戻る"
+            className="-ml-2 grid h-11 w-11 shrink-0 place-items-center rounded-full text-xl text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">
+            <IconChevronLeft />
+          </button>
+          <h2 className="min-w-0 flex-1 truncate text-base font-semibold">Nexarch の設定</h2>
+        </div>}
       <p className="mb-3 text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
         ここで決めた値が、新しいチームの既定になります。例外のチームだけ、チームの「設定」で変えられます。
       </p>
       {!data ? <Skeleton className="h-40" /> : (
-        <div className="grid min-w-0 items-start gap-x-4 xl:grid-cols-2">
+        <div className={`grid min-w-0 items-start gap-x-4 ${onBack ? "xl:grid-cols-2" : ""}`}>
           <div className="min-w-0">
             <SettingGroup id="way" title="進め方（全体の既定）" hint={LIVE_HINT}>
               <SettingRow id="autonomy" title="聞かずに最善で進める" help="切にすると、判断が要るたびに質問して待ちます。">
@@ -116,6 +128,14 @@ export function NexarchSettings({ expert, onBack, open }: {
                 note={`チームリーダー: ${endpointText(settings?.default_leader)}`}>
                 <button type="button" onClick={open.teamDefaults} className={editButton}>変える</button>
               </SettingRow>
+              {Boolean(machines?.machines.length) && (
+                <li data-setting="machine" className="py-2">
+                  <MachineSelect all={machines} value={machines!.default} onChange={(id) => void setMachine(id)} label="チームを動かす機械" disabled={busy} />
+                  <p className="mt-0.5 break-words text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    ほかの機械に任せると、作業場所の中身を丸ごと渡し、変更だけを受け取ります。頼むときに 1 回ごとに変えられます。
+                  </p>
+                </li>
+              )}
               {expert && (
                 <SettingRow id="on_limit" title="上限で止まったら別の担い手へ引き継ぐ" help="切にすると、回復を待ちます。">
                   <Switch label="上限で止まったら別の担い手へ引き継ぐ" checked={data.values.on_limit !== "wait"} disabled={busy} onChange={(v) => set({ on_limit: v ? "handoff" : "wait" })} />

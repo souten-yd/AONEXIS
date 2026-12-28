@@ -39,12 +39,14 @@ import logging
 import os
 import re
 import statistics
+import threading
 import time
 import weakref
 from collections import deque
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Awaitable, Callable
+from typing import Any, Awaitable, Callable, Iterator
 
 from fastapi import HTTPException
 
@@ -94,6 +96,7 @@ class ModelInfo:
     recently_unloaded: bool = False
     starting: bool = False  # 起動の途中（Job・プロセス・unit が動いているが、まだ応答できない）
     weights_missing: bool = False  # 重みのファイルが無い（載せ替え・先読みの対象にしない。weights.usable と同じ）
+    port: int = 0  # この機械で待ち受ける口（直に送る会話の宛先から、登録名を引く）
 
 
 @dataclass(frozen=True)
@@ -208,7 +211,7 @@ def default_snapshot() -> Snapshot:
                 parallel = 1
         models[alias] = ModelInfo(alias, runtime, role, loaded, parallel, str(item.get("model_path") or ""),
                                   warm, cold, unloaded, starting,
-                                  weights_missing=not weights.usable(item))
+                                  weights_missing=not weights.usable(item), port=int(item.get("port") or 0))
     snap = Snapshot(models, large)
     _snapshot_cache = (now, snap)
     return snap
@@ -408,6 +411,7 @@ class SwapScheduler:
         ticket.needs_load = needs_load
         if count:
             self._running[ticket.alias] = self._running.get(ticket.alias, 0) + 1
+            arrived(HERE)
         ticket.fut.set_result(None)
 
     def _fail(self, ticket: Ticket, detail: str, *, retry_after: int = 10, status: int = 503) -> None:
@@ -771,6 +775,59 @@ def get_scheduler() -> SwapScheduler:
     if scheduler is None:
         scheduler = _schedulers[loop] = SwapScheduler()
     return scheduler
+
+
+_count_lock = threading.Lock()          # 生成は、別のスレッドの event loop からも来る
+_direct: dict[str, int] = {}          # 調停を通らない生成（アプリの中の会話など。設定 internal_admission が切）の数
+
+
+@contextmanager
+def direct(alias: str) -> Iterator[None]:
+    """調停を通らない生成も、使用中の枠に数える。並ばせはしない。"""
+    with _count_lock:
+        _direct[alias] = _direct.get(alias, 0) + 1
+    arrived(HERE)
+    try:
+        yield
+    finally:
+        with _count_lock:
+            _direct[alias] -= 1
+
+
+def busy(alias: str) -> int:
+    """この機械のそのモデルで、いま動いている生成の数（順番待ちは含めない）。どのスレッドから呼んでもよい。"""
+    held = [scheduler for loop, scheduler in list(_schedulers.items()) if not loop.is_closed()]
+    return _direct.get(alias, 0) + sum(scheduler._running.get(alias, 0) for scheduler in held)
+
+
+# 行き先を決めてから、使用中の数に入るまでの依頼（models_mgmt/auto_spread.py）。同時に来た依頼が、同じ空きを見て 1 台に固まらないように数える。
+HERE, EXPECT_S = "local", 2.0
+_expected: deque[tuple[float, str]] = deque(maxlen=200)          # (時刻, 機械の id)
+
+
+def expect(machine: str) -> None:
+    with _count_lock:
+        _expected.append((time.monotonic(), machine))
+
+
+def expected(machine: str) -> int:
+    with _count_lock:
+        while _expected and time.monotonic() - _expected[0][0] > EXPECT_S:          # 途中でやめた依頼を、いつまでも数えない
+            _expected.popleft()
+        return sum(1 for _at, one in _expected if one == machine)
+
+
+def arrived(machine: str) -> None:
+    with _count_lock:
+        for item in _expected:
+            if item[1] == machine:
+                _expected.remove(item)
+                return
+
+
+def forget_expected() -> None:
+    with _count_lock:
+        _expected.clear()
 
 
 async def acquire(alias: str, *, request: Any = None, kind: str = "chat") -> Ticket:

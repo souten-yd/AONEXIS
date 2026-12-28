@@ -1,4 +1,8 @@
-"""Legacy primary research intent travels through chat/plan without changing the budget or providers."""
+"""目的: Legacy primary research intent travels through chat/plan without changing the budget or providers.
+根拠: #1250、一次資料の指定を探索深度・形と分離し、既存の予算・権限・機密の境界を維持する回帰試験。
+評価: 合成入力と実ルート、取得・LLMコールバックを模擬。外部への通信なし。
+対象: file:backend/app/workflows/chat_persist.py, file:backend/app/workflows/chat_router.py, file:backend/app/workflows/deep_research.py
+"""
 import asyncio
 import hashlib
 import json

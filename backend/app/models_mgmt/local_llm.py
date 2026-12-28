@@ -239,13 +239,14 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 240) -> bool:
                 invalidate_instances()    # 起動した（かもしれない）ので、載っている印の古い一覧を捨てる
 
 
-async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240, model: str = "") -> bool:
+async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240, model: str = "", usage: str = "") -> bool:
     """base_url が管理中のローカルモデルなら起こす。ゲートウェイの URL なら、選択中・指定のモデルを起こす。
 
     ゲートウェイの URL（…/api/v1/llm/v1）は自分のポートなので、以前はポートから instance が
     見つからず何もしなかった（OpenCode・Nexarch の事前の温めが空振り・段 1・R10）。
     `model` が空・auto なら選択中のランタイムのモデル（gateway.resolve_instance と同じ規則）。
-    cloud: のモデルは起こすものが無いので False。
+    cloud: のモデルは起こすものが無いので False。別の機械で動く依頼（そこだけが持つモデル・用途 usage の割り当て）も False
+    （使わないモデルをこの機械に読み込まない。眠っている機械は、依頼がゲートウェイへ届いた時に起きる）。
     """
     from urllib.parse import urlsplit
 
@@ -257,7 +258,12 @@ async def ensure_ready_by_base_url(base_url: str, *, timeout_seconds: int = 240,
     if gateway.is_gateway_url(base_url):
         if str(model or "").startswith("cloud:"):
             return False
+        from app.models_mgmt import node_router, usage_placement
+
+        usage = usage or usage_placement.current_usage()
         try:
+            if await asyncio.to_thread(node_router.destination, model, usage) is not None:
+                return False
             instance = await asyncio.to_thread(gateway.resolve_instance, model)
         except Exception:  # noqa: BLE001 - 登録が無い・ポート未解決は「温める先が無い」
             return False

@@ -91,7 +91,11 @@ for (const [width, theme, jp] of [[390, "dark", true], [1280, "light", false]] a
       expect((await downloaded).suggestedFilename()).toBe(`assistant-${kind}.svg`);
     }
     await expect(segments.locator("[data-technical-diagram]")).toHaveCount(4);
-    await expect(page.locator("[data-diagram-fallback]")).toHaveCount(2);
+    // 図は見える所に来てから描く。狭い画面では下の返事まで送らないと、描けない図が原文へ替わらない
+    await expect(async () => {
+      for (const card of await page.locator("[data-technical-diagram]").all()) await card.scrollIntoViewIfNeeded({ timeout: 500 }).catch(() => undefined);
+      await expect(page.locator("[data-diagram-fallback]")).toHaveCount(2, { timeout: 500 });
+    }).toPass({ timeout: 10_000 });
     await expect(page.locator("pre").filter({ hasText: "Over budget fixture" })).toBeVisible();
     await expect(page.locator("pre").filter({ hasText: "Canceled fixture" })).toBeVisible();
     await expect(page.locator("[data-technical-diagram]")).toHaveCount(5);

@@ -22,17 +22,24 @@ GIT_PATH = re.compile(r"/[\w.-]+/[\w.-]+\.git/(info/refs|git-upload-pack|git-rec
 LOG = logging.getLogger("github_bridge")
 
 
-async def credential() -> str:
+WAIT = 10.0
+_asking: asyncio.Task[str] | None = None
+
+
+async def _ask() -> str:
     proc = await asyncio.create_subprocess_exec(
         "gh", "auth", "token", "--hostname", "github.com",
         stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(), 10)
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-            await proc.wait()
+    out, _ = await proc.communicate()
     return "" if proc.returncode else out.decode().strip()
+
+
+async def credential() -> str:
+    """gh のトークン。待つのは WAIT 秒までで、gh は止めない（トークンの入れ替えの途中で止めるとログインを失う）。返るまでは同じ問い合わせを待つ。"""
+    global _asking
+    if _asking is None or _asking.done():
+        _asking = asyncio.create_task(_ask())
+    return await asyncio.wait_for(asyncio.shield(_asking), WAIT)
 
 
 def create_app(settings: Path) -> Starlette:

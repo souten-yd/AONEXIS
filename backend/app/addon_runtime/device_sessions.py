@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.addon_runtime.auth import RuntimePrincipal, require_runtime_capability
-from app.addons import health, proxy, registry, tokens
+from app.addons import health, proxy, registry, remote, tokens
 from app.audit import service as audit
 from app.config import get_config
 from app.database import SessionLocal
@@ -166,6 +166,10 @@ def _audit_device(
         db.close()
 
 
+class RelayElsewhere(PermissionError):
+    """借りている Add-on なので、機器の中継は動いている機械の側で行う。"""
+
+
 def _resolve_relay(
     addon_id: str, relay_id: str, permissions: set[str]
 ) -> tuple[dict, str]:
@@ -175,6 +179,8 @@ def _resolve_relay(
         raise PermissionError("add-on is not registered") from exc
     if not current.get("enabled") or current.get("state") == "disable_pending":
         raise PermissionError("add-on is not enabled")
+    if current.get("machine"):
+        raise RelayElsewhere(remote.screen_refusal(addon_id))
     if "devices.relay" not in set(current.get("granted_capabilities") or []):
         raise PermissionError("devices.relay is not granted")
     effective = registry.effective_for_permissions(permissions)
@@ -301,7 +307,7 @@ def create_pairing(
             request=request,
             metadata={"reason": str(exc)[:120]},
         )
-        raise HTTPException(status_code=403, detail=str(exc)) from exc
+        raise HTTPException(status_code=409 if isinstance(exc, RelayElsewhere) else 403, detail=str(exc)) from exc
     pairing, code = _new_pairing(
         addon_id=principal.addon_id,
         relay_id=body.relay_id,

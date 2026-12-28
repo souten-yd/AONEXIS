@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import asyncio
 
-from app.models_mgmt import model_wait
+import pytest
+
+from app.models_mgmt import gateway, model_wait, swap_scheduler, vram_gate
 from app.models_mgmt.swap_scheduler import ModelInfo, Settings, Snapshot, SwapScheduler
 
 
@@ -48,3 +50,26 @@ def test_scheduler_reports_why_a_request_is_waiting():
     state = asyncio.run(asyncio.wait_for(scenario(), timeout=10))
     assert state is not None and state["kind"] == "queued_start" and state["waiting_for"] == ["A"]
     assert sched.wait_state("Z") is None, "待っていないモデルは None（プリフィル側へ）"
+
+
+@pytest.mark.parametrize("base", ["http://127.0.0.1:8100/v1", "http://127.0.0.1:8765/api/v1/llm/v1"])
+def test_a_chat_shows_loading_and_the_wait_for_memory(monkeypatch, base):
+    """目的: モデルへ直に送る会話でも、ゲートウェイ越しでも、載っていない間はプリフィルと言わず、メモリーの空き待ちは空きと必要の量を出す。
+    根拠: 2026-12-28 Mac の予行。直に送る会話で、載っていないモデルが 2 分間「読み込み中（プリフィル）」と出ていた。"""
+    monkeypatch.setattr(gateway, "resolve_instance", lambda model: {"alias": "gemma"})
+    monkeypatch.setattr(model_wait, "_on_machine", lambda model, messages: None)
+    monkeypatch.setattr(swap_scheduler, "default_snapshot",
+                        lambda: Snapshot({"gemma": ModelInfo("gemma", "mlx", loaded=False, port=8100)}, False))
+    monkeypatch.setattr(vram_gate, "_waiting", {})
+    assert asyncio.run(model_wait.current(base, "gemma"))["phase"] == "loading"
+    vram_gate._waiting["gemma"] = {"message": "メモリーの空きを待っています", "free_bytes": int(11.2 * 2 ** 30), "need_bytes": int(15.5 * 2 ** 30)}
+    assert asyncio.run(model_wait.current(base, "gemma")) == {
+        "phase": "queued", "detail": "メモリーの空きを待っています（空き 約 11 GiB・必要 15.5 GiB）"}
+
+
+def test_an_address_that_is_not_ours_keeps_the_old_wording(monkeypatch):
+    """目的: 登録に無い宛先（別の機械・自分で立てたサーバー）は、これまでどおりの段にする。"""
+    monkeypatch.setattr(swap_scheduler, "default_snapshot",
+                        lambda: Snapshot({"gemma": ModelInfo("gemma", "mlx", port=8100)}, False))
+    assert asyncio.run(model_wait.current("https://api.example.com/v1", "x"))["phase"] == "waiting"
+    assert model_wait._alias_at("http://192.168.1.20:8100/v1") == "" == model_wait._alias_at("http://127.0.0.1:8200/v1") == model_wait._alias_at("http://127.0.0.1/v1")

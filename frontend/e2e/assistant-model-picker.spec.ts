@@ -15,7 +15,8 @@ const CHOICES = {
   groups: [
     { id: "local", label: "ローカル", models: [
       { id: "auto", name: "自動", hint: "Models で選んだ実行環境に任せる（今は Qwen3）", external: false, chat: true, code: true, detail: "" },
-      { id: "qwen", name: "Qwen3", hint: "ローカル・外へ出ません・無料", external: false, chat: true, code: true, detail: "qwen" }] },
+      { id: "qwen", name: "Qwen3", hint: "ローカル・外へ出ません・無料", external: false, chat: true, code: true, detail: "qwen" },
+      { id: "pc-main", name: "pc-main", hint: "推論 PC・眠っています。使うと起こします（約 42 秒）", external: false, chat: true, code: true, detail: "pc-main" }] },
     { id: "openrouter", label: "OpenRouter", models: [
       { id: "cloud:openrouter/x:free", name: "x:free", hint: "外へ出ます・無料枠", external: true, chat: true, code: true, detail: "cloud:openrouter/x:free" }] },
     { id: "opencode", label: "OpenCode（Zen）", models: [
@@ -88,6 +89,8 @@ for (const width of [320, 1280]) {
       expect(labels).toEqual(["ローカル", "OpenRouter", "OpenCode（Zen）", "Claude"]);
       // 各モデルに一言。細かい値はエキスパートだけ
       await expect(picker.locator('[data-model-option="qwen"]')).toHaveText(/Qwen3 — ローカル・外へ出ません・無料/);
+      // 別の機械のモデルは、どの機械で動くかと、眠っているか（起こすのにかかる時間）が分かる
+      await expect(picker.locator('[data-model-option="pc-main"]')).toHaveText("pc-main — 推論 PC・眠っています。使うと起こします（約 42 秒）");
       await expect(picker.locator("[data-model-hint]")).toContainText("外へ出ません");
       await expect(picker.locator("[data-model-detail]")).toHaveCount(0);
       expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);

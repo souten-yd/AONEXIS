@@ -9,7 +9,7 @@ import stat
 import threading
 import time
 from collections import defaultdict, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +29,12 @@ from app.config import data_dir
 from app.jsonfile import write_json
 
 MANIFEST_NAME = "control-deck-addon.json"
+# ほかの機械から借りている Add-on（state の machine がノードの id）の、貸す側の manifest と schema の写し（docs/addon-lending.md）。
+# この機械に入れた物（MANIFEST_NAME と state の local）はそのまま残し、いつでも戻せる。
+BORROWED_NAME = "borrowed-addon.json"
+BORROWED_SCHEMAS_NAME = "borrowed-schemas.json"
+BORROWED_SCHEMAS_LIMIT = 8 * 1024 * 1024
+_BORROW_KEYS = ("machine", "digest", "local")
 STATE_NAME = "state.json"
 MAX_ACTIVITY_PER_ADDON = 100
 _LOCK = threading.RLock()
@@ -133,12 +139,43 @@ def _load_path(path: Path) -> ParsedManifest:
         parsed = parse_manifest(value)
         if not isinstance(parsed.manifest, AddonManifestV2):
             raise AddonRegistryError("v2 Add-on registryにはapi_version 2 manifestが必要です")
+        if path.name == BORROWED_NAME:
+            parsed = _borrowed_view(parsed)
         _manifest_cache[path] = (signature, parsed)
         return parsed
     except FileNotFoundError as exc:
         raise AddonRegistryError("addon manifestがありません") from exc
     except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValidationError, ValueError) as exc:
         raise AddonRegistryError(f"addon manifestが不正です: {exc}") from exc
+
+
+def _borrowed_view(parsed: ParsedManifest) -> ParsedManifest:
+    """借り物の manifest のうち、この機械で使える所だけ。貸す側の loopback の住所は、ここでは別の物を指すので持ち込まない
+    （空の住所は approved_health_url が必ず断る）。委任は貸す側の中で閉じ、約束に無い実行の種類は出さない。"""
+    manifest = parsed.manifest
+    return replace(parsed, manifest=manifest.model_copy(update={
+        "runtime": manifest.runtime.model_copy(update={"base_url": ""}),
+        "delegations": [],
+        "contributions": manifest.contributions.model_copy(update={"quick_actions": [], "device_relays": []}),
+    }))
+
+
+def _source(directory: Path, stored: dict[str, Any], local: bool) -> tuple[Path, dict[str, Any]]:
+    """いま使う manifest と設定。借り物なら貸す側の写し、local なら（借りていても）この機械に入れた方。"""
+    if not stored.get("machine"):
+        return directory / MANIFEST_NAME, stored
+    return (directory / MANIFEST_NAME, stored.get("local") or {}) if local else (directory / BORROWED_NAME, stored)
+
+
+def _store(state: dict[str, dict[str, Any]], addon_id: str, entry: dict[str, Any], local: bool) -> None:
+    """設定を置き換える。借りている間は machine と、この機械に入れた方の設定（local）を失わない。"""
+    stored = state.get(addon_id, {})
+    if not stored.get("machine"):
+        state[addon_id] = entry
+    elif local:
+        state[addon_id] = {**stored, "local": entry}
+    else:
+        state[addon_id] = {**{key: stored[key] for key in _BORROW_KEYS if key in stored}, **entry}
 
 
 def _bump_revision() -> None:
@@ -176,16 +213,12 @@ def install(parsed: ParsedManifest) -> dict[str, Any]:
         raise AddonRegistryError("v2 Add-on registryにはapi_version 2 manifestが必要です")
     manifest = parsed.manifest
     with _LOCK:
-        directory = _addon_dir(manifest.id)
-        if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
-            raise AddonRegistryError("addon管理先が安全なdirectoryではありません")
-        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
-        _validate_directory(directory)
+        directory = _prepared_dir(manifest.id)
         _atomic_json(directory / MANIFEST_NAME, manifest.model_dump(mode="json"))
         state = _read_state()
-        current = state.get(manifest.id, {})
+        _path, current = _source(directory, state.get(manifest.id, {}), True)
         declared = {item.key for item in manifest.delegations}
-        state[manifest.id] = {
+        _store(state, manifest.id, {
             "enabled": bool(current.get("enabled", False)),
             "granted_capabilities": [
                 item for item in current.get("granted_capabilities", []) if item in manifest.host_capabilities
@@ -195,21 +228,112 @@ def install(parsed: ParsedManifest) -> dict[str, Any]:
             "approved_delegations": [
                 item for item in current.get("approved_delegations", []) if item in declared
             ],
-        }
+        }, True)
         _write_state(state)
-        _disable_pending.discard(manifest.id)
+        if not state[manifest.id].get("machine"):
+            _disable_pending.discard(manifest.id)
         _bump_revision()
         return status(manifest.id)
 
 
-def manifests() -> list[tuple[AddonManifestV2, tuple[str, ...]]]:
+def _prepared_dir(addon_id: str) -> Path:
+    directory = _addon_dir(addon_id)
+    if directory.exists() and (directory.is_symlink() or not directory.is_dir()):
+        raise AddonRegistryError("addon管理先が安全なdirectoryではありません")
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    _validate_directory(directory)
+    return directory
+
+
+def borrow(parsed: ParsedManifest, machine: str, schemas: dict[str, dict[str, Any]], digest: str) -> dict[str, Any]:
+    """ほかの機械（machine = ノードの id）の Add-on を、この機械の Add-on として使う。読み直しでも呼ぶ（有効・無効は変えない）。
+
+    権限は貸す側の管理者が許しているので、宣言された分をそのまま持つ（資料の grant はこの機械が都度確かめる）。"""
+    if not isinstance(parsed.manifest, AddonManifestV2) or not machine:
+        raise AddonRegistryError("v2 Add-on registryにはapi_version 2 manifestが必要です")
+    manifest = parsed.manifest
+    with _LOCK:
+        directory = _prepared_dir(manifest.id)
+        _atomic_json(directory / BORROWED_SCHEMAS_NAME, schemas)
+        _atomic_json(directory / BORROWED_NAME, manifest.model_dump(mode="json"))
+        state = _read_state()
+        stored = state.get(manifest.id, {})
+        moved = stored.get("machine") != machine
+        local = stored.get("local") if stored.get("machine") else stored
+        state[manifest.id] = {
+            "machine": machine,
+            "digest": digest,
+            **({"local": local} if local else {}),
+            "enabled": moved or bool(stored.get("enabled", False)),
+            "granted_capabilities": list(manifest.host_capabilities),
+            "warnings": list(parsed.warnings),
+            "approved_delegations": [],
+        }
+        _write_state(state)
+        if moved:
+            _observations.pop(manifest.id, None)
+            _disable_pending.discard(manifest.id)
+        _bump_revision()
+        return status(manifest.id)
+
+
+def return_home(addon_id: str) -> dict[str, Any]:
+    """借りるのをやめる。この機械に入れた物があればその設定へ戻し、無ければ登録ごと消す。"""
+    with _LOCK:
+        directory = _addon_dir(addon_id)
+        state = _read_state()
+        stored = state.get(addon_id, {})
+        if not stored.get("machine"):
+            raise AddonRegistryError("借りている拡張機能ではありません")
+        if not (directory / MANIFEST_NAME).is_file():
+            return uninstall(addon_id)
+        state[addon_id] = stored.get("local") or {}
+        _write_state(state)
+        for name in (BORROWED_NAME, BORROWED_SCHEMAS_NAME):
+            (directory / name).unlink(missing_ok=True)
+        _observations.pop(addon_id, None)
+        _disable_pending.discard(addon_id)
+        _bump_revision()
+        return status(addon_id)
+
+
+def borrowed() -> dict[str, dict[str, Any]]:
+    """借りている Add-on の id → machine と digest（貸す側の manifest の指紋）。"""
+    with _LOCK:
+        return {addon_id: {"machine": str(item["machine"]), "digest": str(item.get("digest", ""))}
+                for addon_id, item in _read_state().items() if item.get("machine")}
+
+
+def machine_of(addon_id: str) -> str:
+    """どの機械で動かすか（ノードの id）。空ならこの機械。"""
+    with _LOCK:
+        return str(_read_state().get(addon_id, {}).get("machine") or "")
+
+
+def borrowed_schema(addon_id: str, path: str) -> dict[str, Any] | None:
+    """借りるときに読んでおいた schema。貸す側が寝ていても、入力の形が読める。"""
+    with _LOCK:
+        file = _addon_dir(addon_id) / BORROWED_SCHEMAS_NAME
+        try:
+            info = file.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_size > BORROWED_SCHEMAS_LIMIT:
+                return None
+            value = json.loads(file.read_text(encoding="utf-8")).get(path)
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError, AttributeError):
+            return None
+        return value if isinstance(value, dict) else None
+
+
+def manifests(*, local: bool = False) -> list[tuple[AddonManifestV2, tuple[str, ...]]]:
+    """登録している Add-on の manifest。local なら、借りている間も、この機械に入れた物だけ。"""
     result: list[tuple[AddonManifestV2, tuple[str, ...]]] = []
+    state = _read_state()
     for directory in sorted(_root().iterdir(), key=lambda item: item.name):
         if directory.name == STATE_NAME or directory.is_symlink() or not directory.is_dir():
             continue
         try:
             _validate_directory(directory)
-            parsed = _load_path(directory / MANIFEST_NAME)
+            parsed = _load_path(_source(directory, state.get(directory.name, {}), local)[0])
             if parsed.manifest.id != directory.name:
                 continue
             result.append((parsed.manifest, parsed.warnings))
@@ -253,19 +377,24 @@ def _state_name(enabled: bool, observation: HealthObservation | None) -> str:
     return observation.report.status.value
 
 
-def status(addon_id: str) -> dict[str, Any]:
+def status(addon_id: str, *, local: bool = False) -> dict[str, Any]:
+    """登録の様子。machine は動かす機械（空ならこの機械）。local なら、借りている間も、この機械に入れた方を返す。"""
     with _LOCK:
         directory = _addon_dir(addon_id)
         _validate_directory(directory)
-        stored = _read_state().get(addon_id, {})
+        whole = _read_state().get(addon_id, {})
+        path, stored = _source(directory, whole, local)
+        active = stored is whole
+        machine = str(stored.get("machine") or "")
         enabled = bool(stored.get("enabled", False))
         try:
-            parsed = _load_path(directory / MANIFEST_NAME)
+            parsed = _load_path(path)
         except AddonRegistryError:
             return {
                 "api_version": "2",
                 "id": addon_id,
                 "name": addon_id,
+                "machine": machine,
                 "installed": True,
                 "enabled": enabled,
                 "state": "incompatible",
@@ -283,13 +412,14 @@ def status(addon_id: str) -> dict[str, Any]:
                 "health_checked_at": None,
             }
         manifest = parsed.manifest
-        observation = _observations.get(addon_id)
+        observation = _observations.get(addon_id) if active else None
         warnings = stored.get("warnings", list(parsed.warnings))
         return {
             **manifest.model_dump(mode="json"),
+            "machine": machine,
             "installed": True,
             "enabled": enabled,
-            "state": "disable_pending" if enabled and addon_id in _disable_pending else _state_name(enabled, observation),
+            "state": "disable_pending" if active and enabled and addon_id in _disable_pending else _state_name(enabled, observation),
             "granted_capabilities": [
                 item for item in stored.get("granted_capabilities", []) if item in manifest.host_capabilities
             ],
@@ -318,21 +448,24 @@ def list_addons() -> list[dict[str, Any]]:
 
 def set_enabled(
     addon_id: str, enabled: bool, grants: list[str] | None = None,
-    approved_delegations: list[str] | None = None,
+    approved_delegations: list[str] | None = None, *, local: bool = False,
 ) -> dict[str, Any]:
+    """有効・無効を切り替える。local なら、借りている間も、この機械に入れた方だけを変える。"""
     with _LOCK:
-        current = status(addon_id)
+        current = status(addon_id, local=local)
+        state = _read_state()
+        active = not (local and state.get(addon_id, {}).get("machine"))
         if current["state"] == "incompatible":
             if enabled:
                 raise AddonRegistryError("互換性のない拡張機能は有効化できません")
-            state = _read_state()
-            state[addon_id] = {"enabled": False, "granted_capabilities": [], "warnings": []}
+            _store(state, addon_id, {"enabled": False, "granted_capabilities": [], "warnings": []}, local)
             _write_state(state)
-            _observations.pop(addon_id, None)
-            _disable_pending.discard(addon_id)
+            if active:
+                _observations.pop(addon_id, None)
+                _disable_pending.discard(addon_id)
             _bump_revision()
-            return status(addon_id)
-        manifest = _load_path(_addon_dir(addon_id) / MANIFEST_NAME).manifest
+            return status(addon_id, local=local)
+        manifest = _load_path(_source(_addon_dir(addon_id), state.get(addon_id, {}), local)[0]).manifest
         requested = set(manifest.host_capabilities)
         selected = list(manifest.host_capabilities) if grants is None else list(dict.fromkeys(grants))
         if not set(selected).issubset(requested):
@@ -341,19 +474,19 @@ def set_enabled(
         approved = current["approved_delegations"]
         if approved_delegations is not None:
             approved = _validated_delegation_keys(manifest, approved_delegations)
-        state = _read_state()
-        state[addon_id] = {
+        _store(state, addon_id, {
             "enabled": enabled,
             "granted_capabilities": selected if enabled else current["granted_capabilities"],
             "warnings": current["warnings"],
             "approved_delegations": approved,
-        }
+        }, local)
         _write_state(state)
-        _disable_pending.discard(addon_id)
-        if not enabled:
-            _observations.pop(addon_id, None)
+        if active:
+            _disable_pending.discard(addon_id)
+            if not enabled:
+                _observations.pop(addon_id, None)
         _bump_revision()
-        return status(addon_id)
+        return status(addon_id, local=local)
 
 
 def _validated_delegation_keys(manifest: AddonManifestV2, keys: list[str]) -> list[str]:
@@ -370,9 +503,9 @@ def set_approved_delegations(addon_id: str, keys: list[str]) -> dict[str, Any]:
         current = status(addon_id)
         if current["state"] == "incompatible":
             raise AddonRegistryError("互換性のない拡張機能の委譲は変更できません")
-        manifest = _load_path(_addon_dir(addon_id) / MANIFEST_NAME).manifest
-        approved = _validated_delegation_keys(manifest, keys)
         state = _read_state()
+        manifest = _load_path(_source(_addon_dir(addon_id), state.get(addon_id, {}), False)[0]).manifest
+        approved = _validated_delegation_keys(manifest, keys)
         entry = dict(state.get(addon_id, {}))
         entry["approved_delegations"] = approved
         state[addon_id] = entry
@@ -435,14 +568,21 @@ def complete_disable(addon_id: str) -> dict[str, Any]:
         return set_enabled(addon_id, False)
 
 
-def uninstall(addon_id: str) -> dict[str, Any]:
+def uninstall(addon_id: str, *, local: bool = False) -> dict[str, Any]:
+    """登録を消す。local なら、この機械に入れた方だけ（借りている間は、借りるのは続ける）。"""
     with _LOCK:
-        current = status(addon_id)
+        current = status(addon_id, local=local)
         directory = _addon_dir(addon_id)
         if directory.is_symlink() or not directory.is_dir() or not directory.is_relative_to(_root()):
             raise AddonRegistryError("削除対象がaddon管理directory外です")
-        shutil.rmtree(directory)
         state = _read_state()
+        if local and state.get(addon_id, {}).get("machine"):
+            (directory / MANIFEST_NAME).unlink(missing_ok=True)
+            state[addon_id].pop("local", None)
+            _write_state(state)
+            _bump_revision()
+            return {**current, "installed": False, "enabled": False, "state": "not_installed"}
+        shutil.rmtree(directory)
         state.pop(addon_id, None)
         _write_state(state)
         _observations.pop(addon_id, None)
@@ -461,7 +601,12 @@ def update_health(addon_id: str, report: AddonHealthReport, *, failed: bool = Fa
         failures = (previous.consecutive_failures if previous else 0) + 1 if failed else 0
         healthy = (previous.consecutive_healthy if previous else 0) + 1 if report.status == AddonHealthState.HEALTHY else 0
         _observations[addon_id] = HealthObservation(report, time.time(), failures, healthy)
-        if previous is None or previous.report != report:
+        # 正常なときの message（預かり物の報告）は画面に出さない。変わっても拡張機能の一覧は読み直させない
+        shown = report.model_copy(update={"message": ""}) if report.status == AddonHealthState.HEALTHY else report
+        before = previous.report if previous else None
+        if before is not None and before.status == AddonHealthState.HEALTHY:
+            before = before.model_copy(update={"message": ""})
+        if before != shown:
             _bump_revision()
         return status(addon_id)
 
@@ -493,6 +638,7 @@ def effective_for_permissions(permissions: set[str]) -> dict[str, Any]:
         addons.append({
             "id": manifest.id,
             "name": manifest.name,
+            "machine": item["machine"],
             "state": item["state"],
             "pending_capabilities": pending,
             "health": report.model_dump(mode="json") if report else None,

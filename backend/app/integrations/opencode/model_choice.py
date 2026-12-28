@@ -44,7 +44,7 @@ def default_model() -> str:
 
 def ref_of(model: str) -> str:
     """会話のモデル id を OpenCode の参照へ（Zen はそのまま、他はゲートウェイの controldeck/）。"""
-    model = str(model or "").strip()
+    model = model_of(model)
     return model if is_zen(model) else f"{LOCAL_PREFIX}{model}"
 
 
@@ -92,18 +92,30 @@ class Choice:
     detail: dict = field(default_factory=dict)
 
 
+def conversation_model(chat_model: str, *, explicit: bool, default: str | None = None) -> str:
+    """コードの回で使う、会話のモデル。選んだ物か、OpenCode の既定が「自動」のまま別の機械のモデルで会話しているときの、そのモデル。空なら既定を使う。"""
+    from app.integrations.opencode import provider
+    from app.models_mgmt import node_router
+
+    chosen = str(chat_model or "").strip()
+    if explicit or not chosen:
+        return chosen
+    fallback = model_of(default_model() if default is None else default) or str(provider.get_settings().get("model") or "")
+    return chosen if fallback in ("", "auto") and node_router.elsewhere(chosen) else ""
+
+
 def resolve_code_model(chat_model: str, *, explicit: bool, secret: bool, zen_ok: bool, llm_ok: bool,
                        labels: dict[str, str] | None = None, default: str | None = None) -> Choice:
     """OpenCode で使うモデルを決める。
 
     explicit（会話でモデルを選んでいる・または始めている）なら、そのモデルをそのまま使う。使えないものなら
     既定の OpenCode のモデルへ置き換え、「OpenCode では〇〇が使えないので △△ にします」の 1 行を返す。
-    explicit でなければ既定のモデル（無ければ従来どおり）。
+    explicit でなければ既定のモデル（無ければ従来どおり）。既定が「自動」で、別の機械のモデルで会話しているなら、そのモデル。
     """
     fallback = default_model() if default is None else default
     fallback_ok = bool(fallback) and not code_usable(fallback, secret=secret, zen_ok=zen_ok, llm_ok=llm_ok)
-    chosen = str(chat_model or "").strip()
-    if explicit and chosen:
+    chosen = conversation_model(chat_model, explicit=explicit, default=default)
+    if chosen:
         reason = code_usable(chosen, secret=secret, zen_ok=zen_ok, llm_ok=llm_ok)
         if not reason:
             return Choice(ref=ref_of(chosen), source="conversation")
@@ -117,8 +129,23 @@ def resolve_code_model(chat_model: str, *, explicit: bool, secret: bool, zen_ok:
     return Choice()
 
 
+def place_hint(model: str, labels: dict[str, str]) -> str:
+    """手元のモデルの一言: 会話（用途 assistant）で選ぶと、どの機械で動くか。この機械で動くなら空。"""
+    from app.models_mgmt import node_router, node_wake, nodes, usage_placement
+
+    found = node_router.destination(model, "assistant")
+    if found is None or (found[1] != model and not usage_placement.resolve("assistant")["chain"]):
+        return ""                # 後ろは、割り当てが無く「自動」が別の機械のモデルになっている形（一覧の「今は X」で分かる）
+    node, name = found
+    machine = node.get("name") or node["id"]
+    note = "" if nodes.is_available(node) else node_wake.sleep_note(node) if nodes.is_wakeable(node) else "いまは使えません"
+    if name != model:         # 用途の割り当てが、ほかの機械のモデルを指している
+        return f"用途の割り当てで、{machine} の {labels.get(name, name)} で動きます" + (f"・{note}" if note else "")
+    return f"{machine}・" + (note or "外へ出ません・無料")
+
+
 def groups(*, local_models: list[str], labels: dict[str, str], auto_name: str, gateway_base: str,
-           secret: bool, zen_ok: bool, llm_ok: bool = True) -> dict:
+           secret: bool, zen_ok: bool, llm_ok: bool = True, places: dict[str, str] | None = None) -> dict:
     """画面向けの一覧。使えないものは並べない（外部は許可したものだけ・秘密の会話はローカルだけ）。
 
     各モデル: id（会話のモデル）・name・hint（一言）・external・chat（ふつうのチャットで使える）・
@@ -130,6 +157,7 @@ def groups(*, local_models: list[str], labels: dict[str, str], auto_name: str, g
             name, hint = "自動", f"Models で選んだ実行環境に任せる{f'（今は {auto_name}）' if auto_name else ''}"
         else:
             name, hint = labels.get(model, model), "ローカル・外へ出ません・無料"
+        hint = (places or {}).get(model) or hint
         out["local"].append({"id": model, "name": name, "hint": hint, "external": False, "chat": True,
                              "code": not code_usable(model, secret=secret, zen_ok=zen_ok, llm_ok=llm_ok),
                              "detail": model if name != model else ""})

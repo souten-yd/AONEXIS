@@ -5,6 +5,7 @@
 「オプション機能を 1 日 1 回、時間を決めて自動でバージョンアップ。ボタンと時間設定を付けて」。
 """
 import asyncio
+import contextlib
 from datetime import datetime
 
 import pytest
@@ -130,3 +131,51 @@ def test_api_routes_are_not_taken_by_feature_actions(admin_client, monkeypatch, 
             break
         _time.sleep(0.05)
     assert ran == ["manual"]
+
+
+@pytest.mark.parametrize(("isolated", "chosen", "runs"), [("", "", True), ("1", "", False), ("1", "0", False), ("1", "1", True)])
+def test_an_isolated_copy_updates_features_only_when_chosen(monkeypatch, isolated, chosen, runs):
+    """目的: 隔離したまま使い続ける本体でも、更新を許した起動ならオプション機能の自動更新が動く。検証用の起動では動かない。
+    根拠: 2026-12-27 Mac の本体で設定を「入」にしても、隔離の印だけを見て繰り返しを終えていた（本体の自動更新で前に直したのと同じ誤り）。
+    対象: feature_auto_update_loop。評価: 更新を許した起動と本番だけが、時刻の判断まで進む。"""
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED", isolated)
+    monkeypatch.setenv("CONTROL_DECK_ISOLATED_UPDATE", chosen)
+    ticks = []
+
+    async def tick(now):
+        ticks.append(now)
+        raise asyncio.CancelledError
+
+    async def no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(auto_update, "tick", tick)
+    monkeypatch.setattr(auto_update.asyncio, "sleep", no_wait)
+    with contextlib.suppress(asyncio.CancelledError):
+        asyncio.run(auto_update.feature_auto_update_loop())
+    assert bool(ticks) is runs
+
+
+@pytest.mark.parametrize("published,updated,status", [("0.1.8", [], "current"), ("0.1.9", ["resident"], "updated"), (None, [], "failed")])
+def test_a_resident_addon_is_not_restarted_for_the_same_version(monkeypatch, env, published, updated, status):
+    """常駐する拡張（release-bundle）は、公開されている版が変わった時だけ入れ直す。
+
+    目的: 同じ版を毎日取り直して、動いているサービスを止めないこと。確かめられない時も触らないこと。
+    根拠: 2026-12-27、Mac で最新の版の拡張が自動更新のたびに起動し直していた。Linux でも毎日、版の同じ3つが起動し直していた。
+    """
+    from app.features import registry, release_bundle
+
+    def metadata(_spec):
+        if published is None:
+            raise release_bundle.ReleaseBundleError("release metadata could not be loaded")
+        name = f"resident-{published}-linux-x86_64.tar.gz"
+        return {"tag_name": f"v{published}", "assets": [{"name": name}, {"name": name + ".sha256"}]}
+
+    monkeypatch.setitem(registry.FEATURES, "resident", {"kind": "release-bundle", "addon_id": "resident", "artifact_name": "resident-{version}-{platform}-{arch}.tar.gz"})
+    monkeypatch.setattr(release_bundle, "host_platform", lambda: ("linux", "x86_64"))
+    monkeypatch.setattr(release_bundle, "_metadata", metadata)
+    called: list[str] = []
+    monkeypatch.setattr(registry, "update", lambda feature_id: called.append(feature_id) or {"version": published})
+    item = {"id": "resident", "name": "常駐", "kind": "release-bundle", "installed": True, "managed": True, "version": "0.1.8"}
+    result = asyncio.run(auto_update._update_one(item))
+    assert (called, result["status"], result["before"]) == (updated, status, "0.1.8")

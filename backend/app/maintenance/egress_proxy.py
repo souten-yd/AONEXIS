@@ -46,6 +46,12 @@ PROFILES: dict[str, frozenset[str]] = {
     "codex": frozenset({"api.openai.com", "chatgpt.com", "auth.openai.com"}),
     # OpenCode: Zen・Go（opencode.ai）だけ。ControlDeck のゲートウェイ（ローカル LLM・OpenRouter）は箱の中継（Unix ソケット）経由
     "opencode": frozenset({"opencode.ai"}),
+    # 配る仕事の支度（app/work/）: 部品の配布元だけ。どれも、道具が既定で使う宛先（2026-12-28 に各公式の文書で確認）。
+    # npm: docs.npmjs.com の config（registry）。yarn: 1 系の既定の registry（yarn.lock に書かれる）。pip・uv: docs.pypi.org の Index API（一覧は pypi.org、
+    # 中身は files.pythonhosted.org）。cargo: index.crates.io の config.json（dl が static.crates.io）。go: go.dev/ref/mod（GOPROXY・GOSUMDB の既定）。
+    # 送る口（upload.pypi.org・crates.io の api）と、何でも置ける所（github.com など）は入れない。
+    "packages": frozenset({"registry.npmjs.org", "registry.yarnpkg.com", "pypi.org", "files.pythonhosted.org", "index.crates.io", "static.crates.io",
+                           "proxy.golang.org", "sum.golang.org"}),
 }
 # CLI の作り元の宛先（末尾の一致）。CLI が自分で出そうとする計測・画像置き場などで、**通すわけではない**（許すのは上の PROFILES だけ）。
 # 断った記録を「渡していたスキルのせい」と数えないために使う（app/skills/watch.py）。
