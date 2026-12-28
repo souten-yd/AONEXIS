@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2026-12-28 [共通][Linux] 切断・再起動・停電に耐える（R1〜R3）
+
+設計は `docs/design-resilience-and-security.md`。戻し方は `docs/setup-and-operations.md`「バックアップから戻す」。
+
+- **R1 黙って進む所を止める**: data に目印（`.aonexis-data`）、設定の隣に控え（`data-home.json`）。あるはずの data・鍵が無ければ、空の data や新しい鍵を作らずに待つ（戻せば続く）。初めての導入と、目印の無い今の data は止めない（`datahome.py`）。落ちた Workflow は起動時に「中断」で締める。停止で切れた Job は `interrupted`。更新の状態は fsync して置き換え。Linux は更新の一時 unit が消えたら「途中で止まった」と出す。
+- **R2 片付けと空き**: 送りかけの預かり（24 時間）・更新の控えと移行の前の写し（新しい 3 つ）を毎時と起動の後に片付ける。空きが少なければ通知（`disk_low`）し、さらに少なければ増える仕事（預かり・写し・受け取り・モデルの取得）だけを理由つきで断る。WAL の DB は、まとめ書きのときだけ装置の中まで書き切る（`sqlite_sync.py`。実測: 書き込みの量は同じ、まとめ書きに当たった 1 回が約 8 ms 延びる）。
+- **R3 バックアップ**（`database/backup.py`）: 外付けへ、1 MiB の塊ごとに AES-256-GCM で暗号化して置く。合言葉を決めるまで作らない。合言葉は 1 回だけ見せ、機械には合言葉から作った鍵を `secret.key` で封じて持つ。変わった塊だけを書く。毎日 7・毎週 4。作ったら読み直して開く。月 1 回の戻す練習。外付けが無ければ内蔵へは作らず、通知（`backup`）。手で作る書庫（`scripts/backup.sh`）は、一貫した写しを作れないとき普通の cp に落ちずに止まる。`scripts/restore.sh` は Linux でも本体を止め、前の DB の続き（-wal）を消し、書庫の DB を検査してから置く。
+- 試験: `test_datahome.py`・`test_interrupted_work.py`・`test_sqlite_sync.py`・`test_leftovers_and_room.py`・`test_backup_external.py`・`test_backup_restore_scripts.py`、画面は `e2e/external-backup.spec.ts`。使い捨ての本体で実際に壊した（kill -9・鍵と data を退ける・置き場を満杯・外付けを外す・写しから戻す）。
+- 未確認: 本物の外付けと本番の data での写しの時間と大きさ、本物の停電、Linux での外付け、控え（standby）の機械でのバックアップ。合言葉を変えると新しい置き場に作り直す（前の置き場は人が消す）。
+
 ## 2026-12-28 [共通] 借りた Add-on を OpenCode・Claude・Codex・端末から使う。機械の間を 1 つの束でつなぎ、速くする
 
 約束と実測は `docs/addon-lending.md`「どこから使えるか」「速さ」。

@@ -23,7 +23,7 @@ Each table carries both languages; the full list of settings is in the example c
 | `./deck.sh admin <name>` | 管理者を足す / add an administrator |
 | `./deck.sh passwd <name>` | パスワードを変える / change a password |
 | `./deck.sh reset-totp <name>` | 2 要素認証で入れなくなったときに外す / recover from a 2FA lockout |
-| `./deck.sh backup [dir]` | DB・設定・暗号鍵・ユニット・アプリのログをまとめる。鍵が入るので人に渡さない / back up DB, config, encryption key, units and app logs. It contains the key, so keep it private |
+| `./deck.sh backup [dir]` | DB・設定・暗号鍵・ユニットをまとめる（暗号化なし。ログは入らない）。鍵が入るので人に渡さない / back up DB, config, encryption key and units (not encrypted, no logs). It contains the key, so keep it private |
 | `./deck.sh restore <file>` | バックアップから戻す / restore from a backup |
 | `./deck.sh database <status\|postgresql\|sqlite>` | 使う DB を見る・切り替える / inspect or switch the database |
 | `./deck.sh enable-desktop` | この PC の画面をブラウザから使えるようにする（xrdp と guacd）。`--active` で今の画面を共有 / headless remote desktop through xrdp and guacd; `--active` shares the current session |
@@ -62,6 +62,31 @@ Linux との違いを線ごとに調べた表は [ROUTE-MAP-MACOS.md](ROUTE-MAP-
 If you installed from a `git clone`, update from *設定 › 更新とバックアップ*, by hand or automatically when idle. It follows published releases of the
 official repository only, checks the tag's commit, fast-forwards, backs up first, and returns to the previous version if the new one does not come up.
 A release that migrates the database cannot always be rolled back automatically. Releases are not signed.
+
+## バックアップから戻す / Restoring from a backup
+
+バックアップは 2 つあります。
+
+| | 作り方 | 中身 | 暗号化 |
+|---|---|---|---|
+| 手で持ち出す書庫 | `./deck.sh backup`、または「設定 › システム › バックアップ」 | DB・設定・暗号鍵・管理アプリの定義 | なし（鍵が入る。人に渡さない） |
+| 外付けへの毎日の写し | 「設定 › システム › 外付けディスクへの毎日のバックアップ」で合言葉を決めると始まる | 全部の DB・添付・知識・Project Lab・設定・暗号鍵（モデル・ログ・キャッシュは除く） | あり（合言葉が無いと開けない） |
+
+外付けへの写しは、合言葉を決めるまで作りません。合言葉は決めた時に 1 回だけ画面に出ます。この機械には残さないので、紙かパスワード管理のアプリに控えてください。**忘れると、写しは開けません。** 毎日 7 日分と毎週 4 週分を残し、月に 1 回、戻せるかを自動で確かめます（今のデータには触りません）。作れなかったとき・確かめに落ちたときは通知します。
+
+戻すのは、Mac も Linux も同じ順です。**動いているデータを上書きしません**。空のフォルダへ広げてから、人が入れ替えます。
+
+1. 本体を止める（Mac: メニューの「終了」か `launchctl bootout`。Linux: `./deck.sh stop`）。
+2. 空のフォルダへ広げる。合言葉を聞かれます。DB ごとに検査（quick_check）の結果が出ます。
+   `cd backend && ../.venv/bin/python -m app.database.backup restore <外付け>/AONEXIS/backups/<名前> --to <空のフォルダ>`（写しの一覧は `list`、古い写しは `--copy <名前>`）
+3. 今の data フォルダを、別の名前に変えて退ける（消さない）。
+4. 広げた `data` を data の場所へ、`projects` を Project Lab の場所へ置く。
+5. 本体を起動する。ログインでき、中身が合っていれば、退けたフォルダを消してよい。
+6. 「外付けディスクへの毎日のバックアップ」で、合言葉を決め直す（戻した後は切になっています）。
+
+戻るのは、写しを作った時点までです。この機械だけの物のうち、モデル・ランタイム・導入した機能の本体・ログは入っていないので、入れ直します。手で持ち出す書庫は `./deck.sh restore <ファイル>`（本体を止め、今の物を `data/pre-restore-*` へ退け、書庫の DB を検査してから置きます）。
+
+There are two backups: a plain archive you make by hand (`./deck.sh backup`, restored with `./deck.sh restore`), and an encrypted daily copy on the external drive that starts only after you set a passphrase in Settings. The passphrase is shown once and is not kept on the machine; without it the copies cannot be opened. To restore the encrypted copy: stop AONEXIS, run `python -m app.database.backup restore <store> --to <empty folder>`, move the current data folder aside, put the restored `data` (and `projects`) in place, start AONEXIS, then set a passphrase again.
 
 ## スマホからつなぐ / Reaching it from your phone
 

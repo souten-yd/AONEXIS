@@ -39,6 +39,7 @@
 | model_error | モデルの起動の失敗（管理者・10 分に 1 回） | 有効 | `models_mgmt/gateway.py` |
 | addon_alert | 拡張機能につながらない・拡張機能が伝えてきた異常が 3 分続いた（管理者・治るまで 1 回。お休み中なら明けてから） | 有効 | `addons/health.py::_watch` |
 | disk_low | この機械の空きが少ない・少なすぎて預かりや取得を止めた（管理者・6 時間に 1 回） | 有効 | `maintenance/service.py`（毎時の点検と `require_room`） |
+| backup | 外付けへのバックアップを作れない・戻す練習に失敗（管理者・6 時間に 1 回） | 有効 | `database/backup.py::tick`（毎時の手入れから） |
 | update | 更新・承認待ち | 有効 | `maintenance/auto_update.notify`（通知チャンネル push 経由） |
 | alert | 監視の警報 | 有効 | `alerts/engine.py`（通知チャンネル push 経由） |
 | patent_watch | 特許の期限（件数だけ） | 有効 | `patents/watch.py`（通知チャンネル push 経由） |

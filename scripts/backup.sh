@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# バックアップ: DB / 設定 / 暗号鍵 / systemd ユニット / アプリログ を tar.gz にまとめる。
+# バックアップ: DB / 設定 / 暗号鍵 / 管理アプリのユニット を tar.gz にまとめる（ログは入れない）。
+# 手で持ち出すための平文の書庫。鍵が入るので、人に渡さない・共有の場所に置かない。
+# 毎日の暗号化した写し（外付け・世代・戻す練習）は、設定 › バックアップ で合言葉を決めると始まる（backend/app/database/backup.py）。
 # 使用: ./deck.sh backup [出力先ディレクトリ]（既定: repo/backups）
 set -euo pipefail
 source "$(dirname "${BASH_SOURCE[0]}")/lib_paths.sh"
@@ -33,25 +35,29 @@ if [ "$DB_BACKEND" = "postgresql" ]; then
     || { echo "PostgreSQL backupに失敗しました（pg_dumpと接続設定を確認してください）" >&2; exit 1; }
   DB_COPIED=1
 elif [ -f "$DB_SRC" ] && [ -x "$VENV/bin/python" ]; then
-  "$VENV/bin/python" - "$DB_SRC" "$STAGE/data/control-deck.db" <<'PY' || cp "$DB_SRC" "$STAGE/data/control-deck.db"
+  # 動いている DB を cp で写すと、-wal にだけある書き込みが欠け、壊れた写しになることがある。一貫した写しを作れないときは、作らずに止まる
+  "$VENV/bin/python" - "$DB_SRC" "$STAGE/data/control-deck.db" <<'PY' || { echo "DB の一貫した写しを作れませんでした。バックアップは作っていません" >&2; exit 1; }
 import sqlite3, sys
 src, dst = sys.argv[1], sys.argv[2]
-s = sqlite3.connect(src)
-s.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+s = sqlite3.connect(src, timeout=30)
 d = sqlite3.connect(dst)
 with d:
-    s.backup(d)  # 一貫したオンラインバックアップ
+    s.backup(d)  # 一貫したオンラインバックアップ（-wal の分も入る）
+ok = d.execute("PRAGMA quick_check").fetchone()[0]
 d.close(); s.close()
+if ok != "ok":
+    sys.exit(f"写した DB が検査に通りません: {ok}")
 PY
   DB_COPIED=1
+elif [ -f "$DB_SRC" ]; then
+  echo "Python の実行環境が無いので、DB の一貫した写しを作れません（${VENV}）。バックアップは作っていません" >&2
+  exit 1
 fi
 
 # データ（暗号鍵 / RAG / アイコン）。DB は上で backup API により取得済み。ログは既定除外
 for item in secret.key rag icons; do
   [ -e "$DATA_DIR/$item" ] && cp -r "$DATA_DIR/$item" "$STAGE/data/" 2>/dev/null || true
 done
-# backup API が使えなかった場合のフォールバック
-[ -z "${DB_COPIED:-}" ] && [ -f "$DB_SRC" ] && cp "$DB_SRC" "$STAGE/data/" 2>/dev/null || true
 
 # 設定
 [ -f "$CONFIG" ] && cp "$CONFIG" "$STAGE/config/config.yaml"

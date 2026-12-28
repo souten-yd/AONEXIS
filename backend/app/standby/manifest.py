@@ -68,7 +68,7 @@ RULES: tuple[Rule, ...] = (
             "terminal-automation", "terminal-tmux.conf", "scripts"),
     *_rules("own", "Nexarch のチーム・ログイン・開発の作業場（動かしている機械の端末と結び付いている）", "ai-commander/*", "approvals", "gate-code", "sandboxes", "workspaces"),
     *_rules("own", "途中の仕事（動かしていた機械でだけ続けられる）", "jobs", "work", "chat_resume", "project-lab/live", "knowledge/uploads", "knowledge/imports", "uploads", "knowledge/knowledge-snap-*"),
-    *_rules("own", "更新の控え・ログ・診断・一時の物・取り直せる物", "devdata-seeded.json", "updates", "backups", "migration-backups", ".control-deck.db.migration.lock", "logs", "news/*.log", "diagnostics", "security", "trash", "tmp", "cache",
+    *_rules("own", "更新の控え・ログ・診断・一時の物・取り直せる物", "devdata-seeded.json", "updates", "backups", "backup.json", "backup-seen.json", "migration-backups", ".control-deck.db.migration.lock", "logs", "news/*.log", "diagnostics", "security", "trash", "tmp", "cache",
             "noesis-replica", "ocw-ocr", "knowledge/backups", "knowledge/README.txt", "knowledge/.controldeck-knowledge"),
 )
 

@@ -392,6 +392,13 @@ async def maintenance_loop() -> None:
         except Exception:
             logger.exception("maintenance loop error")
         try:
+            # 外付けへのバックアップと、戻す練習（合言葉を決めた機械だけ。時刻が来ていれば流す）
+            from app.database import backup
+
+            await asyncio.to_thread(backup.tick)
+        except Exception:
+            logger.exception("backup tick error")
+        try:
             # 特許ウォッチ（期限の来たものを Jobs へ）と期限の通知（1 日 1 回）。常駐を増やさずここから起こす
             from app.patents import watch
 

@@ -44,7 +44,7 @@
 | 1 つのコード（貸す形・番人・3 台の更新） | U8・U12・U13 | `design-one-code.md` | 作成中（枝 one-desk-form） |
 | 電源と寿命・ゲームの明け渡しと引き継ぎ | U3・U4・U8 | `design-power-and-handover.md` | 設計ずみ。実装中（枝 plan/power） |
 | Mac のメモリと置き場 | U1・U2・U9 | `design-mac-memory-and-storage.md` | 設計中 |
-| 障害・停電・安全 | U10 | `design-resilience-and-security.md` | 設計中 |
+| 障害・停電・安全 | U10 | `design-resilience-and-security.md` | R1〜R3 を実装（黙って進む所を止める・片付けと空きの段・外付けへの暗号化したバックアップ）。R4〜R8 はまだ |
 | 掲示板と CLI の集約 | U6・U11 | `design-board-and-cli.md` | 設計中 |
 
 順番: v0.469（つなぐ・手元で使う・ハブ）→ 設計 4 つを本書へまとめる → 貸す形と番人・電源・メモリ → 掲示板と CLI → 壊して試す → 実機の通し。
