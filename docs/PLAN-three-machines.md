@@ -43,7 +43,7 @@
 | 控えと交代 | U10 | `design-standby.md` | 公開済み（v0.467）。本番の交代はまだ |
 | 1 つのコード（貸す形・番人・3 台の更新） | U8・U12・U13 | `design-one-code.md` | 作成中（枝 one-desk-form） |
 | 電源と寿命・ゲームの明け渡しと引き継ぎ | U3・U4・U8 | `design-power-and-handover.md` | 設計中 |
-| Mac のメモリと置き場 | U1・U2・U9 | `design-mac-memory-and-storage.md` | 設計中 |
+| Mac のメモリと置き場 | U1・U2・U9 | `design-mac-memory-and-storage.md` | 設計を書いた（枝 plan/memory。実測つき）。実装はまだ（M1〜M6） |
 | 障害・停電・安全 | U10 | `design-resilience-and-security.md` | 設計中 |
 | 掲示板と CLI の集約 | U6・U11 | `design-board-and-cli.md` | 設計中 |
 
