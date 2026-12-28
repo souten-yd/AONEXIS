@@ -26,7 +26,7 @@ from fastapi.responses import JSONResponse, Response
 from pydantic import Base64Bytes, Field, model_validator
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
-from app.addons import lending
+from app.addons import desk_started, lending
 from app.addons.lending import LendError, Session
 from app.addons.lending_router import Borrower, LendRoute, Strict, _gateway_key, _read
 from app.security.deps import ACTING, Acting
@@ -354,7 +354,8 @@ async def cut(borrower: str) -> None:
         use.scope.cancel()
 
 
-lending.on_revoke(cut, "desk")
+lending.on_revoke(cut, "desk")                             # 先に切る。始めた物を先に止めると、端末は「ふつうに終わった」と届く
+lending.on_revoke(desk_started.stop, "desk")
 
 
 def _still_allowed(borrower: str) -> bool:
@@ -416,15 +417,16 @@ def cut_short(scope: Scope, why: str) -> ConnectionAbortedError:
 
 
 class Relay(Response):
-    """中の API を呼び、答えを流したまま返す。body は、確かめるために先に読んだ本文（読んでいなければ None）。"""
+    """中の API を呼び、答えを流したまま返す。body は、先に読み終えた本文（GET は None）。"""
 
-    def __init__(self, session: Session, method: str, path: str, shape: str, body: bytes | None) -> None:
+    def __init__(self, session: Session, method: str, path: str, shape: str, values: dict[str, str], body: bytes | None) -> None:
         super().__init__()
-        self.session, self.method, self.path, self.shape, self.given = session, method, path, shape, body
+        self.session, self.method, self.path, self.shape, self.values, self.given = session, method, path, shape, values, body
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         started: dict[str, Any] | None = None
         sift, held = _SIFT.get((self.method, self.shape)), bytearray()
+        starts, copy = self.method == "POST" and not self.shape.startswith("project-view/"), bytearray()
 
         async def read() -> Message:
             if self.given is None:
@@ -447,6 +449,8 @@ class Relay(Response):
                     await send({**started, "headers": [*headers, (b"content-length", str(len(body)).encode())]})
                     await send({"type": "http.response.body", "body": body})
             else:
+                if starts and len(copy) <= desk_started.ANSWER_LIMIT:
+                    copy.extend(message.get("body", b""))              # 流しながら写す。始めた物の番号を読むため
                 await send(message)
 
         given = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() in PASSED]
@@ -455,9 +459,17 @@ class Relay(Response):
             if not await asyncio.to_thread(_still_allowed, self.session.id):
                 await _refusal(LendError(403, "lend_not_allowed", "許可が取り消されました"))(scope, receive, send)
                 return
-            await _app(inner, read, answer)
-        if self.method != "GET" and not self.shape.startswith(_NOT_LOGGED):
-            await asyncio.to_thread(_log, self.session, "desk.change", started["status"] if started else 500, method=self.method, path=self.path)
+            done = False
+            try:
+                await _app(inner, read, answer)
+                done = True
+            finally:                                        # 途中で失敗した変更も、書いた物は残っている。失敗として記録する
+                with anyio.CancelScope(shield=True):
+                    if self.method != "GET" and not self.shape.startswith(_NOT_LOGGED):
+                        await asyncio.to_thread(_log, self.session, "desk.change", started["status"] if started and done else 500, method=self.method, path=self.path)
+                    if (starts and started and started["status"] < 300 and await desk_started.note(self.session, self.shape, self.values, copy)
+                            and not await asyncio.to_thread(_still_allowed, self.session.id)):          # 始めている間に取り消された。取り消しの片づけは、もう済んでいる
+                        await desk_started.stop(self.session.id)
         if use.scope.cancelled_caught:
             if started is None:
                 await _refusal(LendError(403, "lend_not_allowed", "許可が取り消されました"))(scope, receive, send)
@@ -508,7 +520,7 @@ class Socket(Response):
             await self._out.put({"socket": self.id, **({"protocol": chosen} if chosen else {})})
         elif message["type"] == "websocket.close":
             self._over = True
-            await self._out.put({"close": message.get("code", 1000), "reason": str(message.get("reason") or "")[:120]})
+            await self._out.put({"close": message.get("code", 1000), "reason": str(message.get("reason") or "")})
         elif message["type"] == "websocket.send":
             if self.conversation and await asyncio.to_thread(_locked, {self.conversation}):         # 流している間に、鍵がかかった
                 self._over = True
@@ -537,12 +549,17 @@ class Socket(Response):
                 pass
             self.leave()
 
-        await send({"type": "http.response.start", "status": 200, "headers": [
-            (b"content-type", b"application/x-ndjson"), (b"cache-control", b"no-store"), (MARK.encode(), b"1")]})
-        _sockets[self.id] = self
+        if sum(socket.session.id == self.session.id for socket in _sockets.values()) >= MAX_SOCKETS:
+            await _refusal(LendError(429, "too_many_sockets", f"同時に開けるのは {MAX_SOCKETS} 本までです"))(scope, receive, send)
+            return
+        _sockets[self.id] = self                             # 数えてから載せるまでに待ちを挟まない。挟むと、同時に来た物が上限を超える
         try:
+            await send({"type": "http.response.start", "status": 200, "headers": [
+                (b"content-type", b"application/x-ndjson"), (b"cache-control", b"no-store"), (MARK.encode(), b"1")]})
             with _using(self.session.id) as use:
                 if await asyncio.to_thread(_still_allowed, self.session.id):
+                    if self.asked.path.startswith("terminals/"):
+                        await asyncio.to_thread(_log, self.session, "desk.terminal", path=self.asked.path)
                     async with anyio.create_task_group() as self._tasks:
                         self._tasks.start_soon(work)
                         self._tasks.start_soon(watch)
@@ -612,15 +629,19 @@ async def desk_api(request: Request, session: Borrower) -> Response:
     shape, values = find(request.method, path)
     if "transfer-encoding" in request.headers or int(request.headers.get("content-length") or 0) > BODY_LIMIT:
         raise LendError(413, "body_too_large", f"1 回に送れるのは {BODY_LIMIT // 1024 ** 2} MiB までです")
-    body, asked = None, {}
-    if shape.startswith("chat/") and request.method != "GET":           # 本文でも会話を指せる
-        body = await _read(request, BODY_LIMIT)
-        with contextlib.suppress(ValueError):               # JSON でない物（添付など）は、中の API が見る
+    body = None if request.method == "GET" else await _read(request, BODY_LIMIT)          # 変更は、本文が届き終わり、許可を確かめ直してから中へ渡す
+    asked: Any = None
+    if body and shape.startswith("chat/"):                  # 本文でも会話を指せる
+        try:
             asked = json.loads(body)
+        except ValueError:                                  # JSON でない物（添付など）は、中の API が見る
+            pass
+        except RecursionError:                              # 確かめられない物は、中へ渡さない
+            raise LendError(422, "invalid_request", "頼みの入れ子が深すぎます") from None
     await asyncio.to_thread(_guard, shape, values, request.url.query, asked if isinstance(asked, dict) else {})
     if "job_id" in values and shape.startswith("jobs/"):
         await _see_job(values["job_id"])
-    return Relay(session, request.method, path, shape, body)
+    return Relay(session, request.method, path, shape, values, body)
 
 
 @router.post("/sockets")
@@ -630,10 +651,6 @@ async def open_socket(request: Request, session: Borrower) -> Response:
     body = NewSocket.model_validate_json(await _read(request, 64 * 1024))
     shape, values = find("WS", body.path)
     await asyncio.to_thread(_guard, shape, values, body.query, {})
-    if sum(socket.session.id == session.id for socket in _sockets.values()) >= MAX_SOCKETS:
-        raise LendError(429, "too_many_sockets", f"同時に開けるのは {MAX_SOCKETS} 本までです")
-    if shape.startswith("terminals/"):
-        await asyncio.to_thread(_log, session, "desk.terminal", path=body.path)
     conversation = await asyncio.to_thread(lambda: _conversation_of(id=values["message_id"])) if "message_id" in values else ""
     return Socket(session, body, conversation)
 

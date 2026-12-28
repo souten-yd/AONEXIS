@@ -13,16 +13,9 @@ from app.models_mgmt import nodes
 
 @pytest.fixture()
 def lan_hosts(monkeypatch):
-    import app.config as config
+    from app.config import get_config
 
-    real = config.get_config
-
-    def patched():
-        cfg = real()
-        cfg.egress.lan_allowed_hosts = ["192.168.68.0/24", "gpu-box.lan"]
-        return cfg
-
-    monkeypatch.setattr(config, "get_config", patched)
+    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["192.168.1.0/24", "gpu-box.lan"])
 
 
 @pytest.mark.parametrize("url", ["http://127.0.0.1:8080", "http://localhost:8080/", "http://[::1]:8080"])
@@ -31,7 +24,7 @@ def test_loopback_is_accepted(url):
 
 
 @pytest.mark.parametrize("url", [
-    "https://api.example.com", "http://8.8.8.8:8080", "http://192.168.68.5:8080",   # 許可していない LAN
+    "https://api.example.com", "http://8.8.8.8:8080", "http://192.168.1.5:8080",   # 許可していない LAN
     "http://user:pw@127.0.0.1:8080", "http://127.0.0.1:8080/v1", "ftp://127.0.0.1", "127.0.0.1:8080",
     "http://127.0.0.1.evil.com:8080", "http://169.254.169.254", "http://0.0.0.0:8080", "",
 ])
@@ -41,9 +34,9 @@ def test_external_and_odd_urls_are_rejected(url):
 
 
 def test_lan_only_when_admin_allowed(lan_hosts):
-    assert nodes.validate_base_url("http://192.168.68.5:8080")
+    assert nodes.validate_base_url("http://192.168.1.5:8080")
     assert nodes.validate_base_url("http://gpu-box.lan:8080")
-    for bad in ("http://192.168.1.5:8080", "http://other.lan:8080", "http://8.8.8.8:8080"):
+    for bad in ("http://192.168.2.5:8080", "http://other.lan:8080", "http://8.8.8.8:8080"):
         with pytest.raises(ValueError):
             nodes.validate_base_url(bad)
 

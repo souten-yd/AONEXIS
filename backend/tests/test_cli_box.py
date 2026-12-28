@@ -51,7 +51,7 @@ def test_only_public_addresses_are_dialled():
     def info(address):
         return [(2, 1, 6, "", (address, 443))]
     assert egress_proxy.public_addresses(info("160.79.104.10")) == ["160.79.104.10"]
-    for bad in ("127.0.0.1", "192.168.68.1", "10.0.0.5", "169.254.169.254", "0.0.0.0", "::1", "fe80::1"):
+    for bad in ("127.0.0.1", "192.168.1.1", "10.0.0.5", "169.254.169.254", "0.0.0.0", "::1", "fe80::1"):
         assert egress_proxy.public_addresses(info(bad)) == [], bad
     # 1 つでも公開でなければ全部を信じない（許可した名前が LAN を指す DNS の書き換え）
     assert egress_proxy.public_addresses(info("160.79.104.10") + info("192.168.1.1")) == []
@@ -76,7 +76,7 @@ def _proxy_roundtrip(tmp_path, socket_dir, requests, *, resolver, profile="claud
 
 def test_proxy_denies_and_records_everything_outside_the_list(tmp_path, socket_dir):
     async def resolver(host, port):
-        return [(2, 1, 6, "", ("192.168.68.1" if host == "claude.ai" else "93.184.216.34", port))]
+        return [(2, 1, 6, "", ("192.168.1.1" if host == "claude.ai" else "93.184.216.34", port))]
     answers, recorder, log = _proxy_roundtrip(tmp_path, socket_dir, [
         b"CONNECT example.com:443 HTTP/1.1\r\n\r\n",
         b"GET http://api.anthropic.com/ HTTP/1.1\r\nHost: api.anthropic.com\r\n\r\n",     # 平文の HTTP
@@ -256,7 +256,7 @@ def connect(host, port):
     except OSError as exc:
         return "closed"
 out["direct_internet"] = connect("1.1.1.1", 443)
-out["direct_lan_gateway"] = connect("192.168.68.1", 80)
+out["direct_lan_gateway"] = connect("192.168.1.1", 80)
 out["host_loopback_gateway"] = connect("127.0.0.1", 8765)
 def via_proxy(host):
     s = socket.create_connection(("127.0.0.1", 3128), 5)
