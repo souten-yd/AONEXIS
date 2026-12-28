@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 587 ファイル、7202 テスト（目的の未記入 7 ファイル）
-- E2E: 259 spec、734 テスト
+- backend: 590 ファイル、7257 テスト（目的の未記入 7 ファイル）
+- E2E: 259 spec、735 テスト
 
 ## backend（backend/tests）
 
@@ -131,6 +131,7 @@
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
 - `test_cancel_reaches_the_lender` — 目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
 - `test_files_are_sent_in_pieces_and_only_once` — 目的: 入力の中の grant（この機械の id）は中身を送って渡し、切れたら続きから、同じ中身は送り直さないこと。
+- `test_pieces_are_sent_ahead_only_when_the_lender_allows` — 目的: 貸す側が受けると言った数だけ、返事を待たずに続きを送る。途中が抜けたら、貸す側の長さから 1 つずつ送り直す。
 - `test_someone_elses_or_expired_file_is_never_sent` — 目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
 - `test_protected_material_goes_only_to_machines_at_hand` — 目的: 守る資料を扱う実行は、手元とみなす機械にだけ頼むこと。
 - `test_outputs_arrive_at_the_chosen_folder` — 目的: 書き出した物が、頼んだ書き出し先へ、途中で切れても続きから届き、答えの中の asset の id のまま使えること。
@@ -327,6 +328,9 @@
 - `test_only_lent_addons_can_be_seen_and_used`
 - `test_the_page_needs_the_administrator`
 - `test_uploads_arrive_in_pieces_and_must_match`
+- `test_pieces_sent_ahead_wait_for_the_one_before` — 目的: 返事を待たずに送られた続きを、順番どおりにつなぐ（送る側が回線を空けない）。
+- `test_an_upload_cut_before_its_last_check_is_checked_when_asked_again` — 目的: 最後の 1 つを書いた直後（SHA-256 の確認の前）に落ちた・同じ資料をもう一度頼まれた、で「全部届いた」と嘘をつかない。
+- `test_room_is_never_made_from_an_upload_that_is_being_written` — 目的: 10 分以上止まっていた資料の続きを書いている最中に、置き場を空けるために消さない。
 - `test_an_upload_name_is_only_a_file_name`
 - `test_old_uploads_make_room_and_the_rest_is_refused`
 - `test_a_run_reads_the_upload_writes_the_box_and_hands_the_result_over`
@@ -536,6 +540,15 @@
 - `test_delete_by_owner`
 - `test_selftest_reports_leftovers`
 - `test_probe_for_the_route_is_refused_without_404` — Add-on が口の有無を確かめる方法を固定する（404 は「この ControlDeck に口が無い」の意味に使われる）。
+
+### backend/tests/test_addon_tool_cli.py
+
+目的: 端末・Claude Code・Codex から Add-on の道具を使う口（./deck.sh addon）。 対象: file:backend/app/addons/tool_cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh 根拠: 2026-12-28 利用者「（Mac に）インストールしていなくても推論PCにインストールしていれば…自由に使えること。例えば Mac の OpenCode や CLI からアクセスできるように」。
+
+- `test_a_tool_on_another_machine_is_listed_and_run_by_name` — 目的: 入れていない Add-on も、動く機械が分かる形で並び、同じ名前で使えて、届いたファイルの場所が返る。
+- `test_wrong_requests_say_why` — 目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。
+- `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
+- `test_the_tools_work_without_opencode` — 目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。
 
 ### backend/tests/test_agent_tool_activity_label.py
 
@@ -2172,6 +2185,7 @@
 - `test_event_streams_are_left_alone_wherever_they_are`
 - `test_websocket_scopes_are_never_touched`
 - `test_the_addon_frame_actually_shrinks` — 実際に縮むこと。ここが効かないと携帯では待ち時間になる。
+- `test_files_that_cannot_shrink_are_sent_as_they_are` — 目的: 縮まない中身（モデル・PDF など）を縮め直して、受け渡しを遅くしない。
 
 ### backend/tests/test_confidential_local_only.py
 
@@ -2419,6 +2433,35 @@
 - `test_a_restart_resumes_the_copy_and_leftovers_are_swept` — 手元が落ちた後は、同じ引数で始め直せる。相手が落ちて残った広げかけは、掃除が消す。
 - `test_the_copy_is_known_to_the_app_when_it_starts` — 起動しただけで、続きから始められる Job に登録されている（使うときまで読み込まないと、再起動の後に続かない。2026-12-28、2 台の確かめで見つけた）。
 - `test_a_file_on_the_other_machine_can_be_attached_to_a_chat` — 目的: 会話の添付に、相手のファイルを選べる。手元へ写してから、ふつうの添付と同じ決まり（種類・大きさ）で扱い、途中の物は残さない。
+
+### backend/tests/test_desk_hostile.py
+
+目的: ほかの機械を手元の画面で使うとき、相手が敵意を持っていても・許可が途中で消えても、破れない（docs/one-desk.md）。 目的: 相手の答えが、手元の画面の生まれで動かず・手元の API を動かさず・メモリを使い切らないこと。取り消した後に、待たせておいた頼みも、始めておいた物も動かないこと。 評価: test_desk.py と同じ 2 役（本物の HTTP）。手元の側は、相手との通信だけを差し替えて、敵意のある答えを返す。貸す側は、本文を途中で止める・同時に頼む・中で失敗する頼みを、本物の口へ送る。 ブラウザの読み違い（種類・304・転送）を本物の Chrome で開く確かめは別に行う（ここでは、ブラウザに渡る字を見る）。 対象: feature:one-desk, file:backend/app/addons/at.py, file:backend/app/addons/desk.py, file:backend/app/addons/desk_started.py, file:backend/app/addons/remote.py, file:backend/app/http_body.py, file:backend/app/addons/lending_router.py 根拠: 2026-12-28 の安全の確かめで、種類の細工・304・転送・終わらない答え・待たせた本文の 5 つが破れた。利用者「シームレスにつながっているように」（自分の機械でも、1 台が乗っ取られたときに、もう 1 台を守る）。
+
+- `test_a_kind_that_can_be_read_two_ways_becomes_plain_bytes` — ブラウザは「,」の後ろを新しい種類として読む。1 つに読めない種類は、名前も中身も信じず、ただのバイト列として sandbox に入れる。
+- `test_a_kind_is_rebuilt_from_what_was_read` — 判断に使った字だけで組み直す。知らない引数は落ち、XML として開かれる種類は画像の名前でも sandbox に入る。番号が 200 でなくても同じ。
+- `test_a_not_modified_answer_does_not_touch_what_the_browser_kept` — 304 の見出しは、ブラウザの控えの見出しを上書きする。種類も CSP も、手元の既定の CSP も付けず、200 のときに決めた sandbox を残す。
+- `test_a_redirect_cannot_leave_the_machines_own_entries` — 行き先は、解いた後の道で決める。字の上で /api/v1/ から始まっていても、手元の別の口へ出る物は断る。
+- `test_a_change_is_never_sent_on` — 307・308 は、方法も本文も手元の画面の印（X-Requested-With）も付けたまま送り直させる。変更の答えの転送は、行き先が正しくても通さない。
+- `test_redirects_of_a_running_app_stay_in_that_app` — 動かしている Web アプリは、自分の鍵の道の中でだけ移れる。書き込んだ後に画面へ移る形は、GET で開き直す 303 にそろえる。
+- `test_an_endless_answer_is_dropped_at_the_limit` — 溜めて読む所（鍵の入った答え・印の無い断り・JSON の口・取り寄せの断り）は、どれも 8 MiB で読むのをやめる。素通しの道は、溜めずに最後まで届く。
+- `test_a_packed_answer_is_opened_only_up_to_the_limit` — 圧縮は開いた後の大きさで数える。頼んでいない圧縮・壊れた圧縮・深すぎる入れ子も、500 にならず、読めない答えになる。
+- `test_the_keys_of_one_machine_are_limited` — 下見の鍵を際限なく渡されても、覚えるのは 1 台 1000 個まで。ほかの機械が渡した鍵は、押し出されも、取られもしない。
+- `test_a_preview_key_of_another_shape_is_not_kept`
+- `test_a_line_of_another_shape_ends_the_socket_with_the_reason` — 形の違う行は画面へ流さず、約束の番号（4503・machine_unreachable）で閉じる。
+- `test_a_long_reason_and_a_strange_code_still_close` — 閉じる理由は 123 バイトまで。日本語の長い理由でも、番号は届く。
+- `test_only_a_protocol_the_screen_asked_for_is_chosen`
+- `test_a_held_body_does_nothing_after_the_revocation` — 許可のあるうちに頼みを送り、本文の最後だけを、取り消した後に送る。書き込みも、コマンドも、WebSocket も始まらない。
+- `test_other_lent_things_are_checked_again_too` — 同じ読み方をする、チームと電源の口も、待たせた本文では動かない。
+- `test_a_body_that_never_ends_is_given_up`
+- `test_a_body_that_cannot_be_checked_does_not_go_in` — 鍵つきの会話を指していないかを確かめられない本文は、確かめたことにしない。
+- `test_what_the_borrower_opened_ends_with_the_permission` — 借り手が開いた端末は、取り消すと（desk だけ切っても）中のプログラムごと終わる。許可の画面が、押す前にその数を言う。持ち主の端末には触らない。
+- `test_what_starts_while_the_permission_ends_is_stopped_too` — 中が端末を開いている間に取り消す。変更は終わりまで行うが、開いた端末は残さない。
+- `test_the_flows_are_cut_before_the_started_things_are_stopped` — 端末を先に止めると、開いている画面へ「ふつうに終わった」（1000）が先に届き、許可が切れたと分からない。
+- `test_each_kind_of_started_thing_is_stopped_its_own_way` — プログラム・作業場のアプリ・会話の返事・そのほかの仕事も、それぞれの止め方で止まる。終わった物・持ち主が動かし直した物は止めない。
+- `test_what_cannot_be_stopped_is_written_and_does_not_stop_the_rest` — 持ち主が鍵をかけた端末は閉じられない。記録に失敗として残し、残りは止める。
+- `test_a_change_that_breaks_half_way_is_written_as_a_failure` — 中が書いた後に失敗した変更も、だれの物かが残る。答えの途中で失敗したときも、成功とは書かない。
+- `test_sockets_asked_for_at_once_do_not_pass_the_limit` — 数えてから載せるまでの間に、ほかの頼みが入らない。断った物は、端末を開いた記録に残さない。
 
 ### backend/tests/test_dev_check.py
 
@@ -3655,6 +3698,7 @@
 - `test_api_register_audit_and_no_key_leak`
 - `test_gateway_end_to_end_routes_to_node`
 - `test_power_info_asleep_status_and_wake_hook`
+- `test_requests_to_one_machine_share_connections` — 目的: 機械への頼みは、別々の操作でも同じ接続を使い回す（暗号化した通信のつなぎ直しを省く）。検査は弱めない。
 - `test_tls_pin_match_mismatch_and_unpinned_self_signed`
 - `test_unpinned_self_signed_https_is_not_hand`
 - `test_ca_verified_https_is_hand`
@@ -4229,14 +4273,38 @@
 - `test_supplies_are_kept_apart_by_borrower` — 同じ支度でも、別の相手が作った物は使わない（支度は、key のほかのファイルにも左右されうる）。
 - `test_a_real_box_answers_through_the_gate`
 
+### backend/tests/test_link_back.py
+
+目的: 6 桁で 1 回つなぐだけで、逆向き（相手から、この機械）も使えるようにする（docs/connect-machines.md「両方向」）。 目的: 番号をもう 1 度出さなくても、両方の機械が互いを使えること。逆向きが届かなくても、先にできた片道は残り、理由と直し方が出て、半端な許可・鍵・登録がどちらにも残らないこと。 相手に「この宛先を見て」と頼む口が、好きな宛先を調べる道具にならないこと。片方を取り消しても、もう片方は動くこと。2 台の間で依頼が回り続けないこと。 評価: 手元の側は、約束どおりに答える偽の相手へ本物の通信で頼み、残った許可の行を見る。相手の側は、本体へ本物の要求を送り、出ていった TCP の宛先・登録・監査を見る。 Tailscale の命令・電源・実機には触れない。2 台の本物どうしは ~/ControlDeck/lend-test/link.py で確かめる。 対象: feature:inference-nodes, file:backend/app/link/back.py, file:backend/app/link/router.py, file:backend/app/link/offer.py, file:backend/app/addons/lending.py, api:POST /api/v1/llm/v1/lend/back, api:POST /api/v1/inference-nodes/pair/link 根拠: 2026-12-28 利用者「推論 PC で作ったプロジェクトの開発に、Mac の推論の力を当てたい」。前は片道だけで、逆向きにはもう一度つなぐ操作が要った。
+
+- `test_the_addresses_to_tell_are_the_ones_that_reach_this_machine` — `tailscale serve` の https（利用者の Mac の形）が先。外から受ける設定なら住所も。ほかのプログラムへの serve は数えない。無ければ、理由と直し方を言う。
+- `test_one_press_connects_both_ways` — 1 回の操作で、相手だけの鍵と許可も渡る。初めはモデルだけで、選んだ物だけが足される。鍵・秘密の値は、答えにも監査にも出ない。
+- `test_the_one_way_connection_stays_when_the_other_way_fails` — 逆向きだけ失敗しても、つながりはそのまま使える。渡しかけた許可と鍵は消え、遅れて「終えた」と言われても本物にならない。
+- `test_a_lost_answer_does_not_undo_what_the_other_side_finished` — 相手が登録を終えた後で、答えだけが途切れたら、つながったままにする（片方だけが「使える」と思う形を残さない）。
+- `test_nothing_is_given_when_this_machine_cannot_be_reached_or_it_is_off`
+- `test_the_machine_that_was_just_connected_is_registered_here` — この機械も、つないできた機械を自分の機械として使える。確かめた 1 つの住所だけを許す。画面には、逆向きの様子が出る。
+- `test_it_is_taken_only_once_and_only_right_after_connecting` — つないだ直後の 1 回だけ。逆向きを言わなかった相手・2 度目・時間の過ぎた頼み・ほかの相手からは受けず、宛先を見にも行かない。
+- `test_other_places_are_never_looked_at` — 見に行くのは、Tailscale の住所だけ。名前は引かない。だめだった理由は、どれも同じ文にする（何が答えたかを教えない）。
+- `test_a_different_machine_at_the_address_is_not_registered` — 答えた機械が、つないだばかりの機械でなければ、鍵を送らず、登録もしない。
+- `test_the_shape_is_limited`
+- `test_a_machine_already_connected_through_the_agent_is_not_registered_twice`
+- `test_a_failure_on_the_way_back_leaves_nothing_here`
+- `test_each_way_is_revoked_on_its_own` — この機械の「ほかの機械へ貸す」で取り消しても、こちらから相手は使える。逆も同じ（許可は、それぞれの機械が持つ）。
+- `test_a_request_does_not_go_round` — 互いに登録しても、回ってきた依頼を、もう一度ほかの機械へ回さない。印は、相手を手元と確かめる前（起動の直後の https）でも付ける。
+
 ### backend/tests/test_link_join.py
 
 目的: 6 桁で AONEXIS どうしをつなぐ、つなぐ側（docs/connect-machines.md）。 目的: 相手の画面に出た番号を 1 回入れるだけで、機械の登録（自分の機械）・貸し借りの許可・起こし方まで済むこと。前に手で登録した同じ宛先は入れ直しになること。 途中のどこで失敗しても、こちらの登録と許可が元のままで、相手にもやめると伝わること。番号の見える道へは、送る前に断ること。 評価: 約束どおりに答える偽の相手（127.0.0.1 の HTTP。形は test_link_offer が本物で確かめる物と同じ）へ、本物の通信路で送り、届いた要求・登録・許可の記録・監査を見る。 実機・tailscale・電源には触れない。2 台の本物どうしは ~/ControlDeck/lend-test/link.py（この機械だけの試し）で確かめる。 対象: feature:inference-nodes, file:backend/app/link/join.py, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/node_ops.py, file:backend/app/models_mgmt/nodes_api.py, api:POST /api/v1/inference-nodes/pair/link, api:POST /api/v1/inference-nodes/pair/discover 根拠: 2026-12-28 利用者「2 台を結ぶ最初の一歩が難しい」。同じ観点の試験は無い（test_node_pair は代理との 6 桁、test_addon_borrowing は許可をもらった後）。
 
 - `test_one_number_does_everything` — 番号 1 つで、自分の機械としての登録・許可・起こし方・モデルの一覧まで済む。鍵・番号・秘密の値は、答えにも監査にも出ない。
 - `test_the_machine_is_shown_with_the_agents` — 「機械を追加」の一覧に、AONEXIS だけの機械も出る。入れ直しになる物は、それと分かる。
-- `test_a_peer_is_looked_for_on_both_ports` — Tailscale の相手は、代理（8791）と AONEXIS（8765）の両方を見る。名前で足した宛先は、Tailscale の住所にしてつなぐ。
-- `test_the_number_is_never_sent_over_a_path_that_can_be_read` — 平文の LAN へは、番号を送る前に断る（相手が断っても、送った番号は見えてしまう）。許していない宛先へも送らない。
+- `test_a_peer_is_looked_for_in_every_way_it_can_answer` — Tailscale の相手は、代理（8791）・AONEXIS の番号（8765）・`tailscale serve` の https の名前を見る。両方で答えた 1 台は、1 行にする。
+- `test_no_setting_is_needed_and_only_this_machine_is_allowed` — 設定（egress.lan_allowed_hosts）が空でも、Tailscale の住所へつながる。許すのは、その機械との通信だけ。登録を消す・宛先を変えると、許しも消える。
+- `test_the_name_cannot_lead_somewhere_else_later` — https の名前の向き先は、つなぐ時に 1 回だけ決める。後から DNS を付け替えられても、決めた住所のほかへは行かない。内部の住所が混ざる名前は、初めから受けない。
+- `test_a_redirect_is_not_followed` — つないだ機械が、別の宛先へ移そうとしても、ついて行かない。
+- `test_the_tailscale_name_works_even_if_it_cannot_be_looked_up` — Tailscale の名前は、この機械の DNS で引けなくても、Tailscale が教える住所でつなぐ。
+- `test_the_same_machine_at_a_new_address_is_not_a_second_one` — 住所を変えてつなぎ直しても、2 台目にしない。名前は残り、許す住所は新しい方だけになる。
+- `test_the_number_is_never_sent_over_a_path_that_can_be_read` — 平文の LAN へは、番号を送る前に断る（相手が断っても、送った番号は見えてしまう）。設定で許してあっても同じ。
 - `test_the_user_must_agree_and_be_an_administrator`
 - `test_the_other_machine_can_refuse` — 相手の断りは、そのままの理由で出す。こちらには何も残さず、鍵ももらっていないので、やめるとも言わない。
 - `test_a_failure_on_the_way_leaves_nothing` — 登録した後の確かめで失敗したら、登録も許可も消し、相手にもやめると伝える。
@@ -5841,6 +5909,7 @@
 - `test_confirm_failure_removes_registration`
 - `test_pending_expires_and_discard`
 - `test_bad_inputs_and_disallowed_destination`
+- `test_only_the_chosen_tailscale_address_needs_no_setting` — Tailscale の住所は、設定に書いてなくてもつなげる。許すのは選んだ 1 つだけで、代理が知らせてきた別の住所・家の LAN は、設定で許した物だけ。
 - `test_api_flow_and_audit_has_no_secrets`
 - `test_sanitize_network_reads_agent_contract_example`
 
@@ -9558,6 +9627,7 @@
 - `test_the_chat_tool_explains_what_it_cannot_save` — 目的: 断られた・扱えない種類・大きすぎる・壊れた PDF のどれも、理由の文としてモデルへ返り（例外で会話を止めない）、何も残さないこと。
 - `test_the_chat_tool_is_offered_only_with_the_web_tools` — 目的: save_file が read_page と同じ条件の一覧に並び、同じ条件の枝でだけ動くこと（秘密の会話では渡さない）。
 - `test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original` — 目的: Knowledge の URL 取り込みで、URL が PDF なら原本ごと既にある PDF の取り込みへ渡り、済めば一時の写しが消えること。
+- `test_a_numbered_name_continues_from_its_number` — 目的: 番号の付いた名前をもう一度保存しても、「絵 (2) (2).png」のような読みにくい名前にしない。
 
 ### backend/tests/test_usage_placement.py
 
@@ -11699,7 +11769,7 @@
 
 ### frontend/e2e/settings-inference-nodes.spec.ts
 
-目的: Settings →「推論の機械」: 別の機械（Mac mini・ゲーム用 PC）の登録。普段は一覧と状態だけ、宛先・区分・枠はエキスパート。鍵は画面に出さない。 根拠: 2026-12-03 利用者「Mac mini とゲーム用 PC を足して実質 2 台の API サーバにする」。応答の無い宛先（この機械の空きポート）で登録し、外れた状態の表示・削除までを見る。 */
+目的: Settings →「推論の機械」: 別の機械（Mac mini・ゲーム用 PC）の登録。普段は一覧と状態だけ、宛先・区分・枠はエキスパート。鍵は画面に出さない。 根拠: 2026-12-03 利用者「Mac mini とゲーム用 PC を足して実質 2 台の API サーバにする」。応答の無い宛先（この機械の空きポート）で登録し、外れた状態の表示・削除までを見る。 */ 「機械を追加」は、押すとすぐ Tailscale の相手を探す。試験が、本物の機械へ問い合わせないようにする（見本が要る試験は、あとから上書きする）
 
 - Settings: 推論の機械（${width}px・エキスパートの切と入）
 - Settings: 推論の機械の Wake-on-LAN（${width}px）
@@ -11722,10 +11792,11 @@
 
 ### frontend/e2e/settings-link.spec.ts
 
-目的: AONEXIS どうしを 6 桁でつなぐ（docs/connect-machines.md）。 根拠: 2026-12-28 利用者「2 台を結ぶ最初の一歩を、つなぐを押す → 出た 6 桁を入れる、だけにしたい」。 つながせる側は本物の口で確かめ（つなぐ相手の役はこの試験が務める）、つなぐ側は宛先が要るので page.route の見本で画面を見る。 */
+目的: AONEXIS どうしを 6 桁でつなぐ（docs/connect-machines.md）。 根拠: 2026-12-28 利用者「2 台を結ぶ最初の一歩を、つなぐを押す → 出た 6 桁を入れる、だけにしたい」。同日「推論 PC の開発に、Mac の推論の力を当てたい」＝ 1 回で両方向。 つながせる側は本物の口で確かめ（つなぐ相手の役はこの試験が務める）、つなぐ側は宛先が要るので page.route の見本で画面を見る。 */
 
 - Settings: ほかの AONEXIS につながせる（${width}px）
 - Settings: 機械を追加で AONEXIS を選び、6 桁でつなぐ（${width}px）
+- Settings: つなぐとき、逆向きに使わせる物を選ぶ・やめる（${width}px）
 - Settings: 代理の無い AONEXIS の電源（${width}px）
 
 ### frontend/e2e/settings-news-cpu-llm.spec.ts
@@ -12178,8 +12249,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 846・試験 7936・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 356 件
+- 試験ファイル 849・試験 7992・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 357 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12271,6 +12342,7 @@
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
+  - `backend/tests/test_link_back.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_link_join.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_link_offer.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_llama_idle_external_clients.py`: `_has_connected_clients・HostPlatform.client_pids（両 OS）。評価: つなぐ前・つないでいる間・離れた後で答えが変わる。`（ファイルが無い）
@@ -12542,7 +12614,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 37 | 32 |
+| `addons` | 37 | 35 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
@@ -12554,17 +12626,17 @@
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 32 |
-| `files` | 10 | 7 |
+| `files` | 10 | 8 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
 | `knowledge` | 29 | 75 |
-| `llm-gateway` | 7 | 13 |
+| `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 145 |
+| `models` | 22 | 146 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 54 |
-| `one-desk` | 4 | 0 |
+| `one-desk` | 5 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
@@ -12579,7 +12651,7 @@
 | `standby` | 5 | 1 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
-| `web-egress` | 3 | 17 |
+| `web-egress` | 3 | 18 |
 | `workflows` | 36 | 90 |
 
 試験の無い機能: `memory`

@@ -430,9 +430,9 @@ ROUTES: tuple[Route, ...] = (
     Route("desk-far", "backend", "inference_nodes", "egress",
           "ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面で使う: /api/v1/at/<機械>/<相手の道> を、相手の画面の API へ渡し、答えを流す（WebSocket も。約束は docs/one-desk.md）",
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
-          _o("addons/at.py", "addons/desk.py", "addons/remote.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
+          _o("addons/at.py", "addons/desk.py", "addons/remote.py", "http_body.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
           "手元で使えるのは settings.manage だけ。宛先は {ノードの base_url}/lend/desk/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元の Cookie・鍵は送らない。監査は相手の側に残る。"
-          "相手の答えは信じない: 見出しは許した物だけ、HTML・SVG などは sandbox、別の宛先への転送は通さない。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
+          "相手の答えは信じない: 見出しは許した物だけを組み直し、HTML・SVG・分からない種類は sandbox（304 でも外れない）、転送は GET・HEAD で同じ機械の口の下だけ、溜めて読む物は 8 MiB まで。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
           "寝ている機械は起こさず、理由を返す。版が違う機械とは使わない"),
     Route("ui-placement", "frontend", "backend", "api",
           "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
@@ -469,10 +469,10 @@ ROUTES: tuple[Route, ...] = (
     Route("desk-lend", "inference_nodes", "backend", "gateway",
           "ほかの機械の画面から、この機械のファイル・プロジェクト・会話・端末を使われる: 許可した別の AONEXIS が、この機械の画面の API を、書いてある道だけそのまま呼ぶ（/llm/v1/lend/desk…。約束は docs/one-desk.md）",
           ("auth", "approval", "audit", "path_check", "no_secrets", "confidential"),
-          _o("addons/desk.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
+          _o("addons/desk.py", "addons/desk_started.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
           "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「画面をそのまま使わせる」（desk。既定は切）を選んだ相手だけ。通す道は desk.ROUTES の表が全部で、設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデルは入れない。"
           "同じプロセスのアプリを、許可した管理者として呼ぶ。だれとして動くかは scope の印だけで渡し、外からの要求では作れない。ファイルの置き場と見せない場所は、この機械の Files の決まりのまま。鍵つきの会話・守る資料のチームは、一覧から除き、id で呼ばれても断る。"
-          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。取り消すと、流れている答えと WebSocket も切る。使っている間と、その後 10 分は、自動で眠らない"),
+          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。変更は、本文が届き終わってから許可を確かめ直して渡す。取り消すと、流れている答えと WebSocket を切り、相手が始めた端末・実行・仕事も止める（監査 desk.stop）。使っている間と、その後 10 分は、自動で眠らない"),
     Route("work-box", "backend", "workdir", "subprocess",
           "配る仕事と支度を、コミットの使い捨ての写しの中で動かす（この機械で動かすときも、ほかの機械から任されたときも同じ）", ("path_check", "no_secrets", "loopback"),
           _o("work/box.py", "work/container.py", "work/prepare.py", "work/slots.py", "maintenance/sandbox.py"), "sandbox",
@@ -493,11 +493,16 @@ ROUTES: tuple[Route, ...] = (
           "受けるのは、この機械の中・Tailscale の住所・https だけ（平文の LAN は理由つきで断る。住所は kernel が教える物で見て、中継の見出しは信じない）。相手の住所ごとに 1 分 10 回まで。"
           "窓が閉じている間に分かるのは、名前・OS・版と、閉じていることだけ。鍵と秘密の値は保存せず、ハッシュだけを持つ（compare_digest）。許可は 2 分の仮の物で、相手が登録を終えて（PUT /llm/v1/lend/borrowers/me）初めて本物になる。許可を取り消せば鍵も使えない"),
     Route("link-join", "backend", "inference_nodes", "egress",
-          "ほかの AONEXIS へ 6 桁でつなぐ: Tailscale の相手と手で足した宛先の 8765 で探し（GET /link/info）、番号を送って（POST /link/pair）、機械の登録・貸し借りの許可・起こし方までを 1 回で入れる（画面の「機械を追加」）",
+          "ほかの AONEXIS へ 6 桁でつなぐ: Tailscale の相手（8765 と、https の名前）と手で足した宛先で探し（GET /link/info）、番号を送って（POST /link/pair）、機械の登録・貸し借りの許可・起こし方までを 1 回で入れる（画面の「機械を追加」）",
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("link/join.py", "models_mgmt/node_pair.py", "models_mgmt/nodes.py", "models_mgmt/nodes_api.py", "addons/remote.py"), "ui",
-          "settings.manage で、自分の機械として扱う同意（trust_ack）が要る。宛先は nodes.validate_base_url で検査し、通信は nodes.http_client。平文の LAN へは番号を送る前に断る。鍵と秘密の値は暗号化して保存し、応答・ログ・監査へ出さない。"
+          "settings.manage で、自分の機械として扱う同意（trust_ack）が要る。宛先は、選んだ 1 つの住所だけを登録に持たせ（nodes.link_addresses。Tailscale と https だけ）、通信はその住所と番号のほかへ出さない（egress.only_policy）。設定 egress.lan_allowed_hosts は使わず、広げない。平文の LAN へは番号を送る前に断る。鍵と秘密の値は暗号化して保存し、応答・ログ・監査へ出さない。"
           "途中で失敗したら、登録と許可を元へ戻し、相手にもやめると伝える（DELETE /llm/v1/lend/borrowers/me）"),
+    Route("link-back", "inference_nodes", "backend", "gateway",
+          "6 桁でつないだ相手が、自分の機械もこちらから使ってよいと言う（POST /llm/v1/lend/back）。いまつないだ機械だと確かめて、自分の機械として登録する（両方向。docs/connect-machines.md）",
+          ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
+          _o("link/router.py", "link/back.py", "link/join.py", "link/offer.py", "models_mgmt/nodes.py"), "ui",
+          "鍵と秘密の値は Add-on を貸す口と同じ。番号を使った相手から、2 分の間に 1 回だけ。見に行く候補は 3 つまでで、Tailscale の住所だけ（名前は引かない）。GET /link/info の instance が合わなければ、鍵を送らず、理由も分けて言わない"),
     Route("power-lend", "inference_nodes", "host_systemd", "gateway",
           "つないだ司令塔に、この機械を眠らせる・電源を切るのを任せる（POST /llm/v1/lend/power）", ("auth", "approval", "audit"),
           _o("link/router.py", "power/lent.py", "addons/lending.py", "models_mgmt/node_status.py"), "ui",
@@ -615,7 +620,7 @@ ROUTES: tuple[Route, ...] = (
     Route("model-share-http", "inference_nodes", "model_files", "api",
           "推論ノード（ゲーム用 PC など）が、推論 PC のモデルのフォルダを借りる（GET /models.json・/files/<根>/<相対>・/sha256/<根>/<相対>。Range・HEAD 対応）。別プロセスの小さな HTTP サーバー（既定 8789・systemd --user の control-deck-model-share・既定は止まっている）",
           ("peer_allowlist", "path_check", "audit"), ("backend/app/model_share/server.py", "backend/app/model_share/policy.py", "backend/app/model_share/auditlog.py"), "llm",
-          "認証は無い（利用者の決定 2026-12-19。公開の重みだけを出す）。守りは接続元（model_share.allowed_peers。既定は loopback・192.168.68.0/22・Tailscale。外れたら応答せず閉じる）と、"
+          "認証は無い（利用者の決定 2026-12-19。公開の重みだけを出す）。守りは接続元（model_share.allowed_peers。既定は loopback・192.168.1.0/22・Tailscale。外れたら応答せず閉じる）と、"
           "出すものの絞り込み: `_`（根の直下）・`.` 始まり・*.log・*.incomplete・*.part・*.tmp・venv・__pycache__・根の外へ出るリンク・特殊ファイル・設定 exclude・利用者が非公開にしたフォルダ（既定は refusal-directions）は一覧にも取得にも出ない。"
           "パスは .. ・%2e・NUL・絶対を断り、realpath が根の下かを確かめる。1 要求 1 行を監査（同じ接続元・パスは 1 分に 1 行へ集約・data/logs/model-share/audit.log）。同時 16 接続・60 秒の無通信で切る。"
           "守る資料（特許・規格）は根に置かない前提（根は設定で明示。/・ホーム・秘密や設定の置き場・リンクは根にできない）"),
@@ -753,8 +758,8 @@ ROUTES: tuple[Route, ...] = (
     Route("asst-zen-key", "secret_store", "sandbox_box", "file", "OpenCode Zen（無料モデル）の鍵。箱の OpenCode が opencode.ai へ直接つなぐときだけ環境変数で渡す",
           ("no_secrets",), _o("integrations/opencode/zen.py"), "assistant", "Zen はゲートウェイを通らない（外部へ直結）。値は返さず末尾 4 文字だけ"),
     # ------------------------------------------------------------ mcp
-    Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る", ("auth", "approval", "audit"),
-          _o("addons/agent_mcp.py", "addons/tokens.py"), "mcp"),
+    Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末と Claude Code・Codex は ./deck.sh addon（addons/tool_cli.py）から", ("auth", "approval", "audit"),
+          _o("addons/agent_mcp.py", "addons/tokens.py", "addons/tool_cli.py"), "mcp"),
     Route("mcp-lab", "mcp", "workflows", "mcp", "Project Lab の実行の開始・状態・ログ・停止", ("auth", "audit", "approval"),
           _o("addons/agent_mcp.py", "project_lab/runs.py"), "mcp",
           tools=("control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
