@@ -315,22 +315,9 @@ def metrics_history(
         samples = []
         # 先に写しを取る（測定の側が同時に足すので、そのまま回すと「deque mutated」で落ちることがある）。新しい方から見て、期間を出たら止める。
         for s in reversed(list(collector.history)):
-            if datetime.fromisoformat(s["timestamp"]).timestamp() < cutoff:
+            if datetime.fromisoformat(s.timestamp).timestamp() < cutoff:
                 break
-            samples.append(
-                {
-                    "timestamp": s["timestamp"],
-                    "cpu_percent": s["cpu"]["percent"],
-                    "memory_percent": s["memory"]["percent"],
-                    "gpu_percent": (s.get("gpu") or {}).get("utilization_percent"),
-                    "vram_percent": _vram_pct(s),
-                    "net_rx_bps": s["io"]["net_rx_bps"],
-                    "net_tx_bps": s["io"]["net_tx_bps"],
-                    # 残している平均には無い 2 つ（ホームの「流れ」が、開いた直後の線に使う）
-                    "disk_bps": s["io"].get("disk_read_bps", 0) + s["io"].get("disk_write_bps", 0),
-                    "power_watts": _power_watts(s),
-                }
-            )
+            samples.append(s._asdict())
         samples.reverse()
         # モバイル向けに最大 600 点へ間引き
         step = max(1, (len(samples) + 599) // 600)
@@ -367,21 +354,6 @@ def _stored(db, model, since: datetime, until: datetime | None = None) -> list[d
         }
         for r in db.execute(query).scalars()
     ]
-
-
-def _power_watts(s: dict) -> float | None:
-    """電源の出力の実測。読めないときは見積り。"""
-    power = s.get("power") or {}
-    if power.get("available") and power.get("output_power_w") is not None:
-        return power["output_power_w"]
-    return power.get("total_watts_estimated")
-
-
-def _vram_pct(s: dict) -> float | None:
-    gpu = s.get("gpu")
-    if gpu and gpu.get("vram_used_bytes") is not None and gpu.get("vram_total_bytes"):
-        return gpu["vram_used_bytes"] / gpu["vram_total_bytes"] * 100
-    return None
 
 
 @router.websocket("/metrics/stream")

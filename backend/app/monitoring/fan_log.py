@@ -396,7 +396,7 @@ class MemoryRecord:
 
     def __init__(self, max_bytes: int = MEMORY_BYTES) -> None:
         self.capacity = max(1, max_bytes // MEMORY_RECORD_BYTES)
-        self.buf = bytearray(self.capacity * MEMORY_RECORD_BYTES)
+        self.buf = bytearray()  # 書いた分だけ伸びる（末尾への代入）。ファンを制御しない機械で、使わない 50 MB を持たない
         self.count = 0          # これまでに書いた件数（輪の位置は count % capacity）
         self.lock = threading.Lock()
 

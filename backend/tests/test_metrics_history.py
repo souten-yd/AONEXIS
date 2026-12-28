@@ -103,6 +103,7 @@ def test_metrics_history_selects_minute_and_hour_resolution(admin_client):
 
 def test_metrics_history_keeps_raw_resolution_for_full_day(admin_client, monkeypatch):
     from app.monitoring import router
+    from app.monitoring.collector import point
 
     now = datetime.now(timezone.utc)
     sample = {
@@ -113,7 +114,7 @@ def test_metrics_history_keeps_raw_resolution_for_full_day(admin_client, monkeyp
         "io": {"net_rx_bps": 56, "net_tx_bps": 78, "disk_read_bps": 9, "disk_write_bps": 1},
         "power": {"available": True, "output_power_w": 61.5, "total_watts_estimated": 80},
     }
-    monkeypatch.setattr(router.collector, "history", [sample])
+    monkeypatch.setattr(router.collector, "history", [point(sample)])
 
     response = admin_client.get("/api/v1/system/metrics/history?minutes=1440")
     assert response.status_code == 200
@@ -134,9 +135,9 @@ def test_metrics_history_keeps_raw_resolution_for_full_day(admin_client, monkeyp
         ],
     }
     # 電源の実測が読めない機械では見積り、それも無ければ空（0 W とは言わない）
-    sample["power"] = {"available": False, "output_power_w": None, "total_watts_estimated": 80}
+    router.collector.history[:] = [point({**sample, "power": {"available": False, "output_power_w": None, "total_watts_estimated": 80}})]
     assert admin_client.get("/api/v1/system/metrics/history?minutes=1440").json()["samples"][0]["power_watts"] == 80
-    sample["power"] = None
+    router.collector.history[:] = [point({**sample, "power": None})]
     assert admin_client.get("/api/v1/system/metrics/history?minutes=1440").json()["samples"][0]["power_watts"] is None
 
 
@@ -145,14 +146,15 @@ def test_metrics_history_fills_the_part_before_a_restart_with_minutes(admin_clie
     根拠: 2026-12-26 利用者「ホームの波形のリソース波形がおかしい」。生の値は本体の中だけにあり、起動し直すと線が数点だけになっていた。
     対象: feature:system, file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。"""
     from app.monitoring import router
+    from app.monitoring.collector import point
 
     _clean_metrics()
     now = datetime.now(timezone.utc)
     raw = [
-        {
+        point({
             "timestamp": (now - timedelta(seconds=s)).isoformat(),
             "cpu": {"percent": 50}, "memory": {"percent": 34}, "gpu": None, "io": {"net_rx_bps": 0, "net_tx_bps": 0},
-        }
+        })
         for s in (120, 60, 2)
     ]
     monkeypatch.setattr(router.collector, "history", raw)
@@ -171,3 +173,17 @@ def test_metrics_history_fills_the_part_before_a_restart_with_minutes(admin_clie
         assert all(t.tzinfo for t in times) and times == sorted(times)
     finally:
         _clean_metrics()
+
+
+def test_a_day_of_raw_points_stays_small():
+    """目的: 2 秒ごとの値を 1 日分溜めても、本体のメモリが太らないこと。
+    根拠: 2026-12-28 の実測。測った全部を溜めていて 1 件 9 KB、1 日で約 390 MB 増えていた（docs/design-one-code.md）。
+    対象: feature:system, file:backend/app/monitoring/collector.py。評価: 本物の測定を 1 日分の件数に延ばした大きさが 40 MB に収まる。"""
+    import sys
+
+    from app.monitoring.collector import collector, point
+
+    kept = point(collector._collect_once())
+    each = sys.getsizeof(kept) + sum(sys.getsizeof(value) for value in kept)
+    assert not any(isinstance(value, (dict, list)) for value in kept)          # 測った物の入れ子を抱えたままにしない
+    assert each * 24 * 3600 / 2 < 40 * 1024 * 1024
