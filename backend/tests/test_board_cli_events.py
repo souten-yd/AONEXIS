@@ -2,7 +2,7 @@
 評価: ①始めて見たセッション・待ち→待ち・待ち→作業中は書かない。作業中→入力待ち／上限／エラー／終了だけ書く ②同じ変化を 2 度見ても 1 件。記録を読み直しても（再起動）uid が同じで増えない
 ③本文は機械・CLI・状態・プロジェクトの名前・変更の数だけで、最後の行（commander_last_line）と detail は入らない ④名前が秘密らしい値なら名前を省く ⑤作業中のまま消えたセッションは「終了」
 ⑨コンソールの CLI に AONEXIS の道具を付けるのは、入にしたときだけ（既定は今のコマンドのまま）。Claude は --mcp-config、Codex は -c mcp_servers… で、続きから（resume --last）より前に置く。
-⑥切（cli_events）・Noesis なしでは何も書かず、記録のファイルも作らない ⑦変化が無い回はファイルを書かない ⑧見回り（commander/resume.tick）から呼ばれる。
+⑥切（cli_events）・Noesis なしでは何も書かず、記録のファイルも作らない ⑦変化が無い回はファイルを書かない ⑧見回り（commander/resume.tick）から呼ばれる ⑩変更の数は git の守り（security/git_guard）を通して数え、設定で別のプログラムを起こすリポジトリでも、そのプログラムは起きない。
 対象: file:backend/app/board/cli_events.py, file:backend/app/board/settings.py, file:backend/app/commander/resume.py, file:backend/app/commander/consoles.py, route:mcp-board
 根拠: docs/design-board-and-cli.md 3.1（ほかの機械で動く CLI の様子を、Mac の画面と掲示板に集める最小の形）・利用者 2026-12-28「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。外へ通信しない。
 """
@@ -97,6 +97,8 @@ def test_changed_file_count_comes_from_git_and_tick_calls_observe(tmp_path):
     cli_events.observe([row("exited", cwd=str(repo))])
     body = posts()[0]["body"]
     assert body["changed"] == 2 and body["text"].endswith("終了・変更 2 ファイル")
+    (repo / ".git" / "config").write_text("[core]\n\tfsmonitor = /bin/sh -c 'touch " + str(tmp_path / "ran") + "'\n")      # 設定で別のプログラムを起こすリポジトリ
+    assert cli_events._changed(str(repo)) in (2, None) and not (tmp_path / "ran").exists()      # noqa: SLF001 - 守りが設定を効かなくする（か、git を動かさない）。どちらでも、そのプログラムは起きない
     from app.commander import resume
 
     assert "cli_events.observe(rows)" in inspect.getsource(resume.tick)

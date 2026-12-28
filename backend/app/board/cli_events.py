@@ -23,6 +23,7 @@ from pathlib import Path
 from app.board import guard, outbox, settings
 from app.config import data_dir
 from app.news import hub_link
+from app.security import git_guard
 
 logger = logging.getLogger("control_deck.board.cli_events")
 
@@ -64,14 +65,17 @@ def _safe(text: object) -> str:
 
 
 def _changed(cwd: str) -> int | None:
-    """作業フォルダの、まだコミットしていない変更の数（git でない・読めないときは None）。"""
+    """作業フォルダの、まだコミットしていない変更の数（git でない・読めない・安全に動かせないリポジトリは None）。
+
+    利用者と AI が書けるフォルダなので、守り（security/git_guard）を通す: リポジトリの設定で別のプログラムが起きる形なら、git を動かさない。"""
     if not cwd or not Path(cwd, ".git").exists():
         return None
     try:
-        out = subprocess.run(["git", "-C", cwd, "status", "--porcelain"], capture_output=True, text=True, timeout=GIT_TIMEOUT, check=False)  # noqa: S603,S607
-    except (OSError, subprocess.SubprocessError):
+        argv = git_guard.command(cwd, "status", "--porcelain")
+        out = subprocess.run(argv, cwd=cwd, capture_output=True, timeout=GIT_TIMEOUT, env=git_guard.environment(os.environ), check=False, stdin=subprocess.DEVNULL)  # noqa: S603
+    except (OSError, subprocess.SubprocessError, git_guard.UnsafeRepository):
         return None
-    return len([line for line in out.stdout.splitlines() if line.strip()]) if out.returncode == 0 else None
+    return len([line for line in git_guard.as_text(out.stdout).splitlines() if line.strip()]) if out.returncode == 0 else None
 
 
 def _post(sid: str, n: int, row: dict, state: str) -> None:
