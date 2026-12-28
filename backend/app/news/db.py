@@ -206,7 +206,8 @@ def _add_missing_columns(conn) -> None:
 
 def _open(file: Path) -> Engine:
     file.parent.mkdir(parents=True, exist_ok=True)
-    engine = create_engine(f"sqlite:///{file}", connect_args={"timeout": 10, "check_same_thread": False})
+    # 失敗の文に値（通知の文・記事の本文）を混ぜない。呼び手は失敗をそのままログへ書く
+    engine = create_engine(f"sqlite:///{file}", connect_args={"timeout": 10, "check_same_thread": False}, hide_parameters=True)
 
     @event.listens_for(engine, "connect")
     def _pragmas(dbapi, _record):  # noqa: ANN001

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7073 テスト（目的の未記入 7 ファイル）
+- backend: 581 ファイル、7092 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -282,7 +282,7 @@
 - `test_trouble_at_night_is_told_in_the_morning_unless_healed` — 目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
 - `test_at_night_the_ai_decides_whether_to_wake` — 目的: 夜に役目が止まったとき、AI の答えどおりに、起こす・10 分後に聞き直すこと。治れば聞かないこと。
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
-- `test_the_cloud_is_asked_first_only_when_allowed` — 目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。
+- `test_waiting_never_goes_past_the_limit` — 目的: 預かり物があるとき、様子見が 30 分を超えないこと（10 分の聞き直しの刻みで 40 分近くまで延びない）。
 - `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
 
 ### backend/tests/test_addon_inbox.py
@@ -760,6 +760,30 @@
 - `test_fulltext_only_does_not_call_the_reranker`
 - `test_noesis_is_asked_while_the_local_search_runs` — Noesis の答えを待つ時間を、手元の検索の時間に重ねる。番号は手元の資料の続きから振る。
 
+### backend/tests/test_astra_night_boundary.py
+
+目的: 目的: 夜の異常の判断が、拡張機能の自由な文・名前を外部の AI へ渡さず、その許可を正規の処理以外に使わせないこと。フロンティアと手元の両方で判断できること。 評価: 拡張機能の健康の報告（正常時・異常時）に合成の機密の文字列を入れ、見張り → 判断 → 送信までを本物のコードで通す。通信だけを模擬の相手に替え、 外部へ出た要求（URL・見出し・本文）・ログ・保存したファイルに文字列が無く、手元のモデルには届くことを見る。 許可の切・送る直前の取り消し・ゲートウェイでの名乗り・ミラーの中継・形の違う答えでは外へ送らない（または使わない）こと。ほかの 5 種類の呼び出し元は変わらないこと。 対象: file:backend/app/addons/night_judge.py, file:backend/app/addons/night_contract.py, file:backend/app/addons/health.py, file:backend/app/models_mgmt/cloud.py, file:backend/app/models_mgmt/gateway.py, api:POST /api/v1/llm/v1/chat/completions, api:GET /api/v1/notification-settings/judge 根拠: 2026-12-28 利用者「AONEXIS 夜間異常判定のセキュリティ修正依頼」。#1254 は拡張機能の message・kept の先頭 200 字を外部のモデルへ渡し、ゲートウェイは 見出しの名乗り（alerts）だけで夜の判断の許可を使わせた（Astra の模擬の HTTP の試験で確認。#1256 が暫定の対策）。実データ・実際の外部の API は使わない。
+
+- `test_private_text_reaches_only_the_local_model` — 評価: 外部のモデルに出るのは決まった 5 つの区分だけ。形の違う答えなら手元へ移り、手元のモデルは詳しい文を今までどおり受け取る。
+- `test_the_real_night_judge_still_works_with_an_outside_model` — 評価: 許可があれば外部のモデルに先に聞き、その答えで起こす・10 分後に聞き直す。通知と画面に出る理由はこちらの文で、モデルの文は使わない。
+- `test_without_permission_only_the_local_model_is_asked`
+- `test_what_is_withdrawn_just_before_sending_is_not_sent` — 評価: 候補を選んだ後・送る前に取り消されたら、外部へは 1 通も出さない。まだ人が任せているなら、手元のモデルか決まりが続きを受け持つ。
+- `test_an_outage_outside_moves_to_the_local_model_and_then_to_the_rule` — 評価: 外部が失敗しても手元が答え、手元も答えられなければ起こす。
+- `test_a_failure_while_judging_keeps_the_text_out_of_the_log` — 評価: 判断の処理そのものが、文を含む例外で失敗しても、記録に残るのは種類だけ。1 分後に聞き直す。
+- `test_a_failed_news_record_keeps_the_text_out_of_the_error` — 評価: 通知の文はニュースの DB にも残す。保存の失敗の文（呼び手がログへ書く）に、その文が混ざらない。
+- `test_the_facts_have_no_place_for_text` — 評価: 欄は決まった語・真偽・小さな数だけ。起こすかを聞く異常の種類と、渡せる種類が同じ。
+- `test_lengths_are_rounded_into_bands`
+- `test_the_sender_refuses_anything_but_checked_facts` — 評価: 送る関数を直に呼んでも、型の確かめを通っていない物は 1 通も出ない。
+- `test_only_the_agreed_answers_are_accepted`
+- `test_claiming_to_be_the_night_judge_does_not_open_the_gateway` — 評価: 夜の判断の許可があっても（外部クライアントの許可まであっても）、名乗った要求は 403。外へ出ず、監査に本文は残らない。
+- `test_the_night_permission_cannot_be_borrowed` — 評価: 許可が夜の判断だけのとき、名乗らない要求・ほかの名乗りも外へ出ない。関所を通さずに許可だけを使うこともできない。
+- `test_the_other_five_callers_are_unchanged` — 評価: 許可すれば今までどおり中身のまま届き、取り消せば届かない。
+- `test_a_mirror_refuses_before_passing_the_claim_on` — 評価: 中継へ渡す前に断る（中継は名乗りを付け替え、上流が古い版のこともある）。ほかの要求は今までどおり渡す。
+- `test_a_mirror_judges_with_the_local_model_of_the_upstream` — 評価: 上流へ頼むときは手元のモデルだけ（auto）で、機密の印つき。隔離環境の設定に許可があっても外部へは送らない。
+- `test_an_isolated_machine_without_an_upstream_keeps_the_same_boundary` — 評価: 上流の無い隔離環境（本体として使う機械）でも、外へ出るのは区分だけで、名乗りは断る。
+- `test_the_settings_show_what_can_really_be_used` — 評価: 使えるかは送るときと同じ確かめ方で出す（許可・モデル・上限・用途の切）。最後に使ったモデルを、記録した事実だけで出す。
+- `test_only_people_who_get_the_alert_can_see_the_status`
+
 ### backend/tests/test_atlas_modern.py
 
 目的: 目的: 現代語の層（knowledge/atlas_modern.py・計画 §11.4 の 1 の表記の現代化）と、P2 のチャンク（atlas_chunks.py）の試験。ネットへ出ない。 守ること: - 規則だけ（LLM なし・語の辞書なし）。変えた箇所は edits に残り、revert で原文へ完全に戻せる（原文は一字も変えずに持つための検算）。 - 入れてはいけない規則（誤変換しやすいもの）を、反例の試験として残す（くわ・づ・かう・ならう・外来語のカタカナ・助詞の へ・ひとり・彼はずっと）。 - OCR の行の例で、旧字体・空白・仮名遣いが現代語になり、数式の 〓 と数値は原文のまま残る。 - P2 のチャンクは原文と現代語の層が一対一。章は見出しで区切る。 根拠: 2026-12-11 計画 §11.4（原文は一字も変えない・知識は現代語の層で書く）・利用者「誤変換しやすい規則は入れない」。
@@ -1112,7 +1136,7 @@
 
 ### backend/tests/test_chat_answered_by.py
 
-目的: 会話の返事を、どの機械のどのモデルが作ったか。待っている間は、どの機械の何を待っているか。 目的: (1) 「自動」の依頼が別の機械へ回ったとき、返事にその機械とモデルが残る。この機械・クラウドと取り違えない (2) 分からない事は書かない（クラウド・外の URL・ミラーの上流）。ファイルの場所は出さない (3) 別の機械の順番待ちを「モデルを起動中」と言わない 評価: 模擬の推論 PC（本物の HTTP）へ回した応答の見出しと、決まった応答を返す通信で、残る記録と待ちの文を見る。 対象: file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/model_wait.py, file:backend/app/workflows/chat_persist.py, file:backend/app/main.py, api:POST /api/v1/llm/v1/chat/completions 根拠: 2026-12-28 の評価。推論 PC が答えていても見出しは Mac のモデル名のままで、推論 PC の順番待ちが「モデルを起動中」と出た。docs/distributed-work.md。
+目的: 会話の返事を、どの機械のどのモデルが作ったか。待っている間は、どの機械の何を待っているか。 目的: (1) 「自動」の依頼が別の機械へ回ったとき、返事にその機械とモデルが残る。この機械・クラウドと取り違えない (2) 分からない事は書かない（クラウド・外の URL・ミラーの上流）。ファイルの場所は出さない (3) 別の機械の順番待ちを「モデルを起動中」と言わない 評価: 模擬の推論 PC（本物の HTTP）へ回した応答の見出しと、決まった応答を返す通信で、残る記録と待ちの文を見る。 対象: file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/model_wait.py, file:backend/app/main.py, api:POST /api/v1/llm/v1/chat/completions 根拠: 2026-12-28 の評価。推論 PC が答えていても見出しは Mac のモデル名のままで、推論 PC の順番待ちが「モデルを起動中」と出た。docs/distributed-work.md。
 
 - `test_the_gateway_names_the_machine_that_answered`
 - `test_a_reply_keeps_only_what_the_answer_says`
@@ -11996,7 +12020,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7799・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 838・試験 7818・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12351,9 +12375,9 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 29 |
+| `addons` | 35 | 30 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 16 |
+| `alerts` | 2 | 17 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
@@ -12370,8 +12394,8 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 142 |
-| `news` | 3 | 35 |
+| `models` | 22 | 143 |
+| `news` | 3 | 36 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
@@ -12388,7 +12412,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
-| `workflows` | 36 | 90 |
+| `workflows` | 36 | 89 |
 
 試験の無い機能: `memory`
 

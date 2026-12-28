@@ -5,26 +5,27 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 237 本、ノード: 59 個
+- ルート: 238 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1705 件: 合格 1705・既知の不合格 0・新しい不合格 0
+- 検査 1713 件: 合格 1712・既知の不合格 0・新しい不合格 1
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
 | `egress_call_internal_only` | 14 | 0 | 0 |
+| `egress_call_unguarded` | 0 | 0 | 1 |
 | `egress_internal_only` | 35 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 646 | 0 | 0 |
+| `guard` | 649 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
 | `macos` | 61 | 0 | 0 |
 | `mcp_tool_exists` | 73 | 0 | 0 |
 | `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 816 | 0 | 0 |
+| `owner_exists` | 820 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -144,7 +145,7 @@ flowchart LR
 | `dev-test-ledger-read` | テスト管理ハーネス（tools/testharness。囲い・掃除・台帳。./deck.sh tests） | backend（FastAPI） | file | 試験の台帳（tools/testharness の SQLite。置き場は設定 testharness_store）を読み取り専用で開き、診断の「試験」欄とホームの要対応（tests: の行）に出す。失敗の成果物（ログ・trace・画面写真）の本文は、台帳に載った成果物の置き場の下のログだけ。試験の目録の数（目的の未記入・対象の消えた試験）も診断の欄へ（要対応には出さない） | `auth` `path_check` | `backend/app/diagnostics/testledger.py`<br>`backend/app/diagnostics/testcatalog.py`<br>`backend/app/diagnostics/router.py`<br>`backend/app/alerts/home_notice.py` | 書き込まない（mode=ro）。診断の API は管理者（settings.manage）だけ・ホームの行も同じ権限。置き場の外のパスは realpath で 403。ホームへ出すかは端末ごとの設定（homeTestFailures）。2026-12-01 T2 |
 | `sys-server-mode` | 画面（frontend / React） | systemd・Podman・ホストの CLI | subprocess | 推論 PC のサーバーモード（デスクトップを止めて RAM を空ける）。特権 helper の `server-mode on\|off\|status` だけ（任意のコマンドは受けない）と、AONEXIS 側（使っていないモデルの自動解放・systemd の drop-in）。試験の残りのプロセスの検出と片付け（作業場 wt-* の中・1 時間より古いものだけ。本番の Noesis は対象外） | `auth` `audit` `approval` `path_check` | `backend/app/server_mode/service.py`<br>`backend/app/server_mode/leftovers.py`<br>`backend/app/server_mode/router.py`<br>`backend/app/display_power/service.py` | 管理者だけ（settings.manage・監査 server_mode.enable/disable/cleanup）。止める常駐は helper と backend の同じ表（試験が食い違いを見る）。SSH・Tailscale・AONEXIS・ゲートウェイ・Noesis は止めない。入は確かめの小窓の後 |
 
-### LLM（ゲートウェイ・ローカル・外部）（47 本）
+### LLM（ゲートウェイ・ローカル・外部）（48 本）
 
 ```mermaid
 flowchart LR
@@ -157,6 +158,7 @@ flowchart LR
   workflows["Workflow エンジン・Project Lab"]
   news["ニュース機能"]
   addons["Add-on（外部アプリ）"]
+  openrouter["外部 LLM（OpenRouter ほか）"]
   user["利用者（ブラウザ・iPhone）"]
   backend["backend（FastAPI）"]
   ai_gateway["Add-on 用 AI ゲートウェイ（ローカル専用）"]
@@ -175,7 +177,6 @@ flowchart LR
   home_hub["家のハブ（QnapHomeHub。LAN の http。SwitchBot が機械の電源ボタンを押す。鍵 hh_… は機器と操作を絞った物）"]
   runpod["RunPod（外部の GPU。公開の重みのローカル LLM の推論だけ。家の秘密は渡さない。通信は家から始めるだけ）"]
   mcp["AONEXIS の MCP サーバー"]
-  openrouter["外部 LLM（OpenRouter ほか）"]
   cpu_llm["CPU の LLM（ニュースの下ごしらえ用。本体の子プロセスの llama-server・一時のポート・127.0.0.1 だけ）"]
   load_store["負荷の記録（data/diagnostics/load.sqlite3。1 分ごとのまとめ書き）"]
   companion -->|"companion-device-llm (gateway)"| runtime_provider
@@ -185,6 +186,7 @@ flowchart LR
   workflows -->|"llm-gw-workflows (gateway)"| runtime_provider
   news -->|"llm-gw-news (gateway)"| runtime_provider
   addons -->|"llm-gw-alerts (gateway)"| runtime_provider
+  addons -->|"llm-cloud-alerts (egress)"| openrouter
   user -->|"llm-gw-api (gateway)"| gateway
   knowledge -->|"llm-internal-features (gateway)"| runtime_provider
   backend -->|"llm-visual-review (gateway)"| gateway
@@ -235,7 +237,8 @@ flowchart LR
 | `llm-gw-assistant` | AI アシスタント（チャット） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | AI アシスタントの LLM 要求（会話・要約・圧縮・RAG） | `approval` `audit` `confidential` | `backend/app/workflows/chat_router.py`<br>`backend/app/workflows/chat_persist.py`<br>`backend/app/workflows/chat_compaction.py`<br>`backend/app/workflows/rag.py` | ローカルのモデルへの要求はゲートウェイの HTTP を通らず、内部の直結（llm-direct-local）で実インスタンスへ行く。ゲートウェイを通るのは cloud: を選んだときだけ。秘密の会話は機密の印を付けて、ゲートウェイが cloud: を 403 で断る |
 | `llm-gw-workflows` | Workflow エンジン・Project Lab | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | Workflow の LLM ノード（AI 補助・judge） | `approval` `audit` | `backend/app/workflows/nodes.py` | ローカルのモデルへの要求はゲートウェイの HTTP を通らず内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。LLM・AI 補助・エージェントの要求は runtime_provider.post_json（LLM の関所）を通り、caller=workflows を名乗る。守るデータを読んだ実行は機密・ローカル専用の印を付け、loopback 以外・cloud: は出口が断つ |
 | `llm-gw-news` | ニュース機能 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ニュースの要約・一言・分類（公開情報だけ） | `approval` `audit` | `backend/app/news/llm.py`<br>`backend/app/news/hub_jobs.py` | ローカルのモデルへの要求は内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ。CPU の下ごしらえは llm-news-cpu |
-| `llm-gw-alerts` | Add-on（外部アプリ） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | お休み中に拡張機能の役目が止まったとき、持ち主を起こすかの判断 | `approval` `audit` | `backend/app/addons/night_judge.py` | 渡すのは拡張機能の health の文（金額・名前を入れない約束）と時間の長さだけ。答えは起こす・様子を見るの 2 つで、操作はさせない。外のモデル（許可したとき）→手元の既定のモデル。どちらも答えなければ決まりで決める。ゲートウェイを通るのは cloud: のときだけ |
+| `llm-gw-alerts` | Add-on（外部アプリ） | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | お休み中に拡張機能の役目が止まったとき、持ち主を起こすかの判断（手元のモデル） | `local_only` `audit` | `backend/app/addons/night_judge.py`<br>`backend/app/models_mgmt/runtime_provider.py` | 拡張機能の health の文と時間の長さを、手元のモデル（この機械か、手元と確かめた機械）だけに渡す。外のモデルが使えない・答えられないときと、外部への送信を許していないときの道。答えは起こす・様子を見ると決まった理由の語だけで、操作はさせない。どちらも答えなければ決まりで決める。ゲートウェイで alerts を名乗って cloud: を頼む要求は 403（ミラーの中継の前でも断る） |
+| `llm-cloud-alerts` | Add-on（外部アプリ） | 外部 LLM（OpenRouter ほか） | egress | 同じ判断を外部のモデルに聞く（サーバーの中だけの道。HTTP のゲートウェイへは戻らない） | `confidential` `approval` `audit` | `backend/app/addons/night_judge.py`<br>`backend/app/addons/night_contract.py`<br>`backend/app/models_mgmt/cloud.py` | 渡せるのは型で縛った NightFacts（異常の種類・預かり物の有無・止まっている長さと起きるまでの区分・聞き直した回数）だけ。拡張機能の名前・文は渡さない。送る直前に、異常が続いているか・拡張機能が有効か・任せている人がいるか・外部への送信の許可・使うモデル・月の上限・用途の切を確かめ直し、だめなら手元のモデルへ。この許可は cloud.resolve(internal=True) だけが使え、要求の見出しでは使えない。ミラー（上流の中継あり）では使わない |
 | `llm-gw-api` | 利用者（ブラウザ・iPhone） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い） | `auth` `approval` `audit` `confidential` | `backend/app/models_mgmt/gateway.py`<br>`backend/app/models_mgmt/cloud.py` | 鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: AONEXIS は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。GET /v1/node はノードの自己紹介と状態（機械・OS・版・役割・モデルの種類と読み込み済み・コンテキスト長・GPU の名前と VRAM と温度・空き枠・仕事の数・電源・使われている理由（種類と件数。Job の題名と打ったコマンドは入れない）。本文・鍵は流れない・同じ鍵で守る・node-agent の /status と同じ語。司令塔の健康確認 nodes.probe が読む）。使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別 |
 | `llm-internal-features` | ナレッジ・特許・規格 | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | 特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由） | `confidential` `local_only` `audit` | `backend/app/models_mgmt/runtime_provider.py`<br>`backend/app/patents/judge.py`<br>`backend/app/patents/service.py`<br>`backend/app/patents/survey.py`<br>`backend/app/knowledge/analysis.py`<br>`backend/app/knowledge/essence.py`<br>`backend/app/knowledge/pdf_ingest.py`<br>`backend/app/knowledge/patent_meta.py`<br>`backend/app/knowledge/reader/graph.py` | 発明の内容は confidential の印を付け、ローカル以外へ出ない（特許の検討項目 patent_meta: 課題・解決手段・効果・要約を local_only で 1 件ずつ・並列 1。クラウドへは出ない） |
 | `llm-visual-review` | backend（FastAPI） | LLM ゲートウェイ（/api/v1/llm/v1） | gateway | 画面の撮影の PNG を画像を読めるローカル LLM に見せる（関門） | `confidential` `local_only` | `backend/app/maintenance/visual_review.py` | 識別ヘッダは visual-review。外部送信の許可は CALLERS に無いので api 扱いだが、使用の記録（llm-trace-record）には visual-review の名で残る。機密の印で外部を断つ |
@@ -635,7 +638,7 @@ flowchart LR
 | `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | `approval` | `backend/app/news/digest.py` |  |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） | 通知の入口（notify_event） | notify | モデルの読み込みの失敗（管理者） | `auth` | `backend/app/models_mgmt/gateway.py` |  |
 | `notify-node` | backend（FastAPI） | 通知の入口（notify_event） | notify | 推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み | `auth` | `backend/app/models_mgmt/node_ops.py`<br>`backend/app/addons/lending.py` |  |
-| `notify-addon` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ） | `auth` | `backend/app/addons/health.py` | 文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない |
+| `notify-addon` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts・llm-cloud-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ） | `auth` | `backend/app/addons/health.py` | 文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない |
 | `notify-update` | backend（FastAPI） | 通知の入口（notify_event） | notify | 本番の更新の完了・失敗・承認待ち | `approval` | `backend/app/maintenance/auto_update.py` |  |
 | `notify-alert` | backend（FastAPI） | 通知の入口（notify_event） | notify | アラートルールの発火 | `approval` | `backend/app/alerts/engine.py` |  |
 | `notify-noesis-watch` | Noesis | 通知の入口（notify_event） | notify | Noesis の見張りの新しい変化・食い違い（1 日 1 回・件数だけの 1 行。物の名前を載せない・LLM なし） | `confidential` `no_secrets` | `backend/app/knowledge/noesis_watch.py` | 見張りの一覧と好みはローカルだけ（案 H）。通知の文は件数だけ〔Web Push は Apple・Google の中継を通る〕。名前を含む中身は手元の noesis-watch.json〔0600〕と管理権限の GET /api/news/hub/watch だけ。同じ項目は 1 度だけ・新しい項目が 0 なら送らない |

@@ -461,6 +461,18 @@ def refuse_confidential_cloud(request: Request, model: str) -> None:
     raise HTTPException(status_code=403, detail=CONFIDENTIAL_REFUSAL)
 
 
+def refuse_internal_caller(request: Request, model: str) -> None:
+    """サーバーの中だけの許可（夜の異常の判断）を名乗って外部のモデルを頼む要求を断る。「api」などへ読み替えて通すこともしない。
+    正規の夜の判断は外部のモデルを HTTP で頼まない（addons/night_judge.py が cloud.chat_once を直に呼ぶ）。"""
+    from app.models_mgmt import cloud
+
+    claimed = str(request.headers.get(CLIENT_HEADER) or "").strip().lower()
+    if claimed not in cloud.INTERNAL_CALLERS or not cloud.is_cloud_model(model):
+        return
+    _audit_log.warning("audit action=gateway.internal_caller_blocked caller=%s model=%s result=denied", claimed, str(model)[:120])
+    raise HTTPException(status_code=403, detail=cloud.INTERNAL_REFUSAL)
+
+
 def internal_api_key(base: str, api_key: str | None = None) -> str:
     """ControlDeck 内部からゲートウェイへ送るときの鍵。
 
@@ -985,6 +997,7 @@ async def _cloud_chat(request: Request, payload: dict):
     """外部のフロンティアモデルへ転送する（docs/PLAN-frontier-models.md）。GPU の受け入れ制御は通らない。"""
     from app.models_mgmt import cloud
 
+    refuse_internal_caller(request, str(payload.get("model") or ""))
     refuse_confidential_cloud(request, str(payload.get("model") or ""))
     # 最後の関所: 機密の印が無くても、本文が守るデータの写しなら断る（どの道から来た要求でも）
     await content_guard.refuse_protected_content(request, payload)
@@ -994,19 +1007,9 @@ async def _cloud_chat(request: Request, payload: dict):
         target = await asyncio.to_thread(cloud.resolve, str(payload["model"]), caller=caller)
     except cloud.CloudError as exc:
         raise HTTPException(status_code=exc.status, detail=str(exc)) from None
-    body = dict(payload, model=target.model)
-    headers = {"Authorization": f"Bearer {target.api_key}"}
-    if target.provider == "openrouter":
-        # 費用を応答に含めてもらう（月の上限の計算に使う）。
-        body["usage"] = {"include": True}
-        headers["X-Title"] = "ControlDeck"
-        # データの扱い（利用者の設定）。呼び出し元が付けた provider の指定より強く、緩めさせない。
-        routing = target.routing()
-        if routing:
-            body["provider"] = {**(body.get("provider") if isinstance(body.get("provider"), dict) else {}), **routing}
-    url = f"{target.base_url}/chat/completions"
-    timer = cloud.begin_call(target, caller)
-    if body.get("stream"):
+    if payload.get("stream"):
+        url, body, headers = cloud.chat_request(target, payload)
+        timer = cloud.begin_call(target, caller)
         body.setdefault("stream_options", {"include_usage": True})
         client = httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(600, connect=20), follow_redirects=False)
         try:
@@ -1051,24 +1054,12 @@ async def _cloud_chat(request: Request, payload: dict):
         return StreamingResponse(relay(), media_type="text/event-stream", background=BackgroundTask(finish),
                                  headers=_redaction_headers(request))
     try:
-        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(600, connect=20), follow_redirects=False) as client:
-            response = await client.post(url, json=body, headers=headers)
+        status_code, data = await cloud.chat_once(target, caller, payload)
     except httpx.HTTPError as exc:
-        await asyncio.to_thread(cloud.record_usage, target, caller, None, status_code=502, timer=timer)
         raise HTTPException(status_code=502, detail="外部のプロバイダに接続できませんでした") from exc
-    except asyncio.CancelledError:
-        cloud.abandon_call(timer)  # 呼び出し元が切れた。実行中の表示に残さない
-        raise
-    try:
-        data = response.json()
-    except ValueError:
-        data = {}
-    await asyncio.to_thread(cloud.record_usage, target, caller,
-                            data.get("usage") if isinstance(data, dict) else None, status_code=response.status_code,
-                            timer=timer, headers=response.headers)
-    if response.status_code >= 400:
-        raise HTTPException(status_code=502 if response.status_code >= 500 else response.status_code,
-                            detail=f"外部のプロバイダがエラーを返しました（HTTP {response.status_code}）")
+    if status_code >= 400:
+        raise HTTPException(status_code=502 if status_code >= 500 else status_code,
+                            detail=f"外部のプロバイダがエラーを返しました（HTTP {status_code}）")
     return JSONResponse(content=data, headers=_redaction_headers(request))
 
 
@@ -1234,7 +1225,14 @@ async def _gateway_chat(request: Request):
     """受け入れ制御を挟んでローカルランタイムへ転送する。stream もそのまま中継する。"""
     upstream = upstream_base()
     if upstream:
-        return await _relay_to_upstream(request, upstream, "POST", "/chat/completions", await request.body())
+        raw = await request.body()
+        try:
+            asked = json.loads(raw)
+        except ValueError:
+            raise HTTPException(status_code=400, detail="JSONボディが不正です") from None
+        # 中継は呼び出し元を付け替えうるし、上流が古い版のこともある。渡す前にここでも断る
+        refuse_internal_caller(request, str((asked if isinstance(asked, dict) else {}).get("model") or ""))
+        return await _relay_to_upstream(request, upstream, "POST", "/chat/completions", raw)
     from app.models_mgmt import llm_admission, local_llm
 
     try:

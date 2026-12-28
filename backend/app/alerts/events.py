@@ -161,9 +161,11 @@ def quiet_state(quiet: dict, now: datetime | None = None) -> dict:
     return {"active": active, "until": quiet["end"] if active else None}
 
 
-def judged_users(user_ids: list[int]) -> list[int]:
-    """お休み中に拡張機能の役目が止まったとき、起こすかを AI に任せている人。"""
-    return [uid for uid in user_ids if get_prefs(uid)["quiet"]["judge"]]
+def judged_users(user_ids: list[int], permission: str) -> list[int]:
+    """お休み中に拡張機能の役目が止まったとき、起こすかを AI に任せている人（いまもお休み中で、知らせを受ける権限のある人だけ）。"""
+    allowed, now = set(_users_with_permission(permission)), local_now()
+    quiet = {uid: get_prefs(uid)["quiet"] for uid in user_ids if uid in allowed}
+    return [uid for uid, mine in quiet.items() if mine["judge"] and quiet_state(mine, now)["active"]]
 
 
 def minutes_to_morning(user_id: int) -> int | None:

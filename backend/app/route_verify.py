@@ -135,6 +135,7 @@ LLM_CALL_ALLOWED: dict[str, str] = {
 
 # egress の owner のファイルの中でも、呼び出し（それを含む関数）ごとに内部だけ・検査済みと言えるもの（理由つき。キーは "ファイル::関数"）
 ALLOWED_CALLS: dict[str, str] = {
+    "backend/app/models_mgmt/cloud.py::chat_once": "宛先は PROVIDERS の固定の URL か、管理者が決めた HTTPS の URL だけ。リダイレクトは追わない（ゲートウェイの _cloud_chat の流す送信と同じ）",
     "backend/app/alerts/notify.py::_get_socket": "接続先は _send_email が検査したアドレス（_pinned）に固定",
     "backend/app/maintenance/cli_box.py::start_assistant": "宛先は 127.0.0.1（箱の中継が待ち受けたかの確認）",
     "backend/app/web_collector/egress.py::guarded_transport": "出口の検査そのものの定義（GuardedBackend へ差し替える）",

@@ -435,6 +435,22 @@ def _note_answer(request: RuntimeChatRequest, response: httpx.Response) -> None:
         request.answered_by, request.answered_model = nodes.LOCAL_ID, request.model
 
 
+def _note_answered_model(request: RuntimeChatRequest, said: object) -> None:
+    """応答の中のモデルの名前を控える。名前だけ（ファイルの場所は出さない）。"""
+    if request.answered_by and not request.answered_model and (name := str(said or "")) != "auto" and not name.startswith("/"):
+        request.answered_model = name[:120]
+
+
+def answered(request: RuntimeChatRequest, asked: str) -> dict[str, Any]:
+    """返事を作った機械とモデル（応答にある事実だけ。provider が控えた物）。away は別の機械、auto はモデルを「自動」で頼んだ回。"""
+    from app.models_mgmt import nodes
+
+    node = nodes.get(request.answered_by) if request.answered_by != nodes.LOCAL_ID else None
+    away = request.answered_by != nodes.LOCAL_ID and not (node and nodes.on_this_machine(node))         # この機械の中の、別の実行環境は「別の機械」ではない
+    return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
+            "away": away, "auto": asked in ("", "auto")}
+
+
 def _http_error(request: RuntimeChatRequest, status_code: int, body: bytes | str = b"") -> RuntimeProviderError:
     """ゲートウェイが返した理由（外部送信が未許可・上限額など）は利用者へそのまま伝える。"""
     from app.models_mgmt import gateway
@@ -610,6 +626,8 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
         try:
             body = response.json()
             message = body["choices"][0]["message"]
+            _note_answer(request, response)
+            _note_answered_model(request, body.get("model"))
             return str(message.get("content") or ""), body
         except (ValueError, KeyError, IndexError, TypeError) as exc:
             raise RuntimeProviderError("LLM応答の形式が不正です") from exc
@@ -679,8 +697,8 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
                         # 流し始めた後の失敗（別の機械が途中で切れた・外部の上限など）。読み飛ばすと、途中までの文が「完了」になる
                         fields = upstream_error_fields(item)
                         raise RuntimeProviderError(fields.get("message") or "LLM の返事が途中で止まりました", upstream=fields or None)
-                    if request.answered_by and not request.answered_model and (said := str(item.get("model") or "")) != "auto" and not said.startswith("/"):
-                        request.answered_model = said[:120]      # 名前だけ（ファイルの場所は出さない）
+                    if isinstance(item, dict):
+                        _note_answered_model(request, item.get("model"))
                     usage = item.get("usage")
                     try:
                         delta = item["choices"][0]["delta"]

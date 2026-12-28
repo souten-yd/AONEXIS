@@ -223,7 +223,7 @@ def test_trouble_at_night_is_told_in_the_morning_unless_healed(health_registry, 
 
 @pytest.fixture()
 def night(health_registry, monkeypatch, tmp_path):
-    """23 時。7 番だけが購読している。answers に入れた答えを AI が順に返す（文字列でなければ失敗）。"""
+    """23 時。7 番だけが購読している。answers に入れた答えを手元の AI が順に返す（文字列でなければ失敗）。外のモデルは test_astra_night_boundary.py。"""
     from datetime import datetime
     from types import SimpleNamespace
 
@@ -242,27 +242,28 @@ def night(health_registry, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud, "models_for", lambda caller: [])
     events._last_sent.clear()
 
-    async def complete(model, text, seconds):
-        asked.append((model, text))
+    async def local(text):
+        asked.append(text)
         if not answers or not isinstance(answers[0], str):
             raise RuntimeError("つながらない")
-        return answers.pop(0)
+        return answers.pop(0), {}
 
-    monkeypatch.setattr(night_judge, "_complete", complete)
-    current = {"id": "watch-me", "name": "拡張", "contributions": {"navigation": [{"route": "/x/watch-me"}]}}
+    monkeypatch.setattr(night_judge, "_ask_local", local)
+    monkeypatch.setattr(night_judge, "data_dir", lambda: tmp_path)
+    current = {"id": "fake-addon", "name": "拡張", "contributions": {"navigation": [{"route": "/x/fake-addon"}]}}
 
     async def look(reason, message, seconds):
         clock[0] += seconds
         doc = {"status": "degraded" if reason else "healthy", "contract_version": "2.0", "reason_code": reason, "message": message}
         health._watch(current, health.AddonHealthReport.model_validate(doc))
-        health._judge_when_due("watch-me")
-        if task := health._judging.get("watch-me"):
+        health._judge_when_due("fake-addon")
+        if task := health._judging.get("fake-addon"):
             await task
 
-    return SimpleNamespace(look=look, sent=sent, asked=asked, answers=answers, health=health, events=events, cloud=cloud, monkeypatch=monkeypatch)
+    return SimpleNamespace(look=look, sent=sent, asked=asked, answers=answers, health=health, events=events, clock=clock)
 
 
-WAIT, WAKE = '{"decision": "wait", "reason": "すぐ戻りそう"}', '考えた結果 {"decision": "wake", "reason": "余裕が無い"}'
+WAIT, WAKE = '{"decision": "wait", "reason": "may_recover"}', '```json\n{"decision": "wake", "reason": "held_at_risk"}\n```'
 
 
 def test_at_night_the_ai_decides_whether_to_wake(night):
@@ -274,13 +275,13 @@ def test_at_night_the_ai_decides_whether_to_wake(night):
         for _ in range(3):
             await night.look("service_unreachable", "つながりません", 100)
         assert len(night.asked) == 1 and not night.sent
-        assert "預かり 3 件・余裕 5%" in night.asked[0][1] and "起きるまで: 480 分" in night.asked[0][1]
-        assert "様子を見る（すぐ戻りそう）" in night.health.notices()[0]["message"]
+        assert "預かり 3 件・余裕 5%" in night.asked[0] and "起きるまで: 480 分" in night.asked[0]
+        assert "様子を見る（自然に戻りそうです）" in night.health.notices()[0]["message"]
         await night.look("service_unreachable", "つながりません", 500)
         assert len(night.asked) == 1                          # 10 分は聞き直さない
         await night.look("service_unreachable", "つながりません", 100)
         assert len(night.asked) == 2 and [s["user_ids"] for s in night.sent] == [[7]]
-        assert "余裕が無い" in night.sent[0]["body"] and night.sent[0]["url"] == "/settings?extension=watch-me"
+        assert "困る預かり物" in night.sent[0]["body"] and night.sent[0]["url"] == "/settings?extension=fake-addon"
         await night.look("service_unreachable", "つながりません", 3000)
         assert len(night.asked) == 2 and len(night.sent) == 1     # 起こすのは 1 度だけ
         await night.look(None, "預かり 3 件・余裕 5%", 10)
@@ -325,14 +326,18 @@ def test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long(night):
     asyncio.run(scenario())
 
 
-def test_the_cloud_is_asked_first_only_when_allowed(night):
-    """目的: 外のモデルは許可されたときだけ先に聞き、だめなら手元のモデルに聞くこと。無料の枠は使わないこと。"""
+def test_waiting_never_goes_past_the_limit(night):
+    """目的: 預かり物があるとき、様子見が 30 分を超えないこと（10 分の聞き直しの刻みで 40 分近くまで延びない）。
+    根拠: 2026-12-28 利用者「既存の 10 分ごとの再判定、30 分の上限を維持」。止まって 25 分で「様子を見る」と答えたら、次は 35 分ではなく 30 分。"""
     async def scenario():
-        rows = [{"id": "cloud:x/a:free"}, {"id": "cloud:x/b"}]
-        night.monkeypatch.setattr(night.cloud, "models_for", lambda caller: rows if caller == "alerts" else [])
-        for _ in range(3):
-            await night.look("service_not_running", "止まりました", 100)
-        assert [model for model, _ in night.asked] == ["cloud:x/b", "auto"]
+        night.answers += [WAIT] * 9
+        await night.look(None, "預かり 3 件", 10)
+        began = night.clock[0] + 10
+        for seconds in (10, 200, 1290, 290):
+            await night.look("service_unreachable", "つながりません", seconds)
+        assert night.clock[0] - began == 1780 and len(night.asked) == 2 and not night.sent
+        await night.look("service_unreachable", "つながりません", 20)
+        assert len(night.asked) == 2 and "30分たっても" in night.sent[0]["body"]
     asyncio.run(scenario())
 
 

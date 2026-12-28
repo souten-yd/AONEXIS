@@ -34,12 +34,17 @@ from app.security import keystore
 
 PREFIX = "cloud:"
 CALLERS = ("opencode", "assistant", "workflows", "news", "alerts", "api")
+# サーバーの中の処理だけが使える許可（夜の異常の判断）。ゲートウェイの見出しは誰でも書けて本人の証明にならないので、HTTP の要求が
+# 名乗っても使わせない（gateway.refuse_internal_caller が断り、resolve も internal=True でなければ断る。2026-12-28 利用者）。
+INTERNAL_CALLERS = frozenset({"alerts"})
 
 
 _audit_log = logging.getLogger("control_deck.audit")
 
 CALLER_LABELS = {"opencode": "OpenCode", "assistant": "AI アシスタント", "workflows": "Workflow",
-                 "news": "ニュース（公開情報だけ）", "alerts": "夜の異常の判断（止まった拡張機能の状態の文だけ）", "api": "ゲートウェイを直接使う外部クライアント"}
+                 "news": "ニュース（公開情報だけ）", "alerts": "夜の異常の判断（異常の種類と時間の長さだけ）", "api": "ゲートウェイを直接使う外部クライアント"}
+
+INTERNAL_REFUSAL = "この許可は AONEXIS の中の処理だけが使えます。ゲートウェイからは使えません"
 
 # OpenAI 互換の API。base_url は固定（任意の送信先へキーを渡さない）。custom だけ利用者が指定する。
 PROVIDERS: dict[str, dict[str, Any]] = {
@@ -272,10 +277,14 @@ class CloudTarget:
         return None
 
 
-def resolve(model: str, *, caller: str) -> CloudTarget:
-    """`cloud:<プロバイダ>/<モデル>` を送信先へ解決する。送ってよいかもここで判定する。"""
+def resolve(model: str, *, caller: str, internal: bool = False) -> CloudTarget:
+    """`cloud:<プロバイダ>/<モデル>` を送信先へ解決する。送ってよいかもここで判定する。
+
+    internal は、要求の見出しでなくサーバーの中のコードが自分の名前で呼ぶとき。INTERNAL_CALLERS の許可はこのときだけ使える。"""
     from app.security.crypto import decrypt_text
 
+    if caller in INTERNAL_CALLERS and not internal:
+        raise CloudError(INTERNAL_REFUSAL, 403)
     if caller not in CALLERS:
         caller = "api"
     rest = str(model)[len(PREFIX):]
@@ -297,6 +306,51 @@ def resolve(model: str, *, caller: str) -> CloudTarget:
         raise CloudError(f"{PROVIDERS[provider_id]['name']} の今月の上限額（{budget} USD）に達しました", 429)
     return CloudTarget(provider_id, provider_model, _base_url(provider_id, entry), decrypt_text(entry["key"]),
                        str(entry.get("data_policy") or DEFAULT_DATA_POLICY), entry.get("changed_at", 0))
+
+
+def chat_request(target: CloudTarget, payload: dict) -> tuple[str, dict, dict]:
+    """外部の chat/completions へ送る URL・本文・見出し。送る形はここだけで決める。"""
+    body = dict(payload, model=target.model)
+    headers = {"Authorization": f"Bearer {target.api_key}"}
+    if target.provider == "openrouter":
+        # 費用を応答に含めてもらう（月の上限の計算に使う）。
+        body["usage"] = {"include": True}
+        headers["X-Title"] = "ControlDeck"
+        # データの扱い（利用者の設定）。呼び出し元が付けた provider の指定より強く、緩めさせない。
+        routing = target.routing()
+        if routing:
+            body["provider"] = {**(body.get("provider") if isinstance(body.get("provider"), dict) else {}), **routing}
+    return f"{target.base_url}/chat/completions", body, headers
+
+
+async def chat_once(target: CloudTarget, caller: str, payload: dict, *, timeout: float = 600) -> tuple[int, dict]:
+    """流さずに 1 回で受け取る送信 → （HTTP の状態, 応答の JSON）。使用の記録もここで付ける（本文は残さない）。
+    つながらなければ httpx.HTTPError。応答が JSON の object でなければ空の dict。"""
+    import asyncio
+
+    import httpx
+
+    from app.http_tls import shared_ssl_context
+
+    url, body, headers = chat_request(target, payload)
+    timer = begin_call(target, caller)
+    try:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=httpx.Timeout(timeout, connect=20), follow_redirects=False) as client:
+            response = await client.post(url, json=body, headers=headers)
+    except httpx.HTTPError:
+        await asyncio.to_thread(record_usage, target, caller, None, status_code=502, timer=timer)
+        raise
+    except asyncio.CancelledError:
+        abandon_call(timer)  # 呼び出し元が切れた。実行中の表示に残さない
+        raise
+    try:
+        data = response.json()
+    except ValueError:
+        data = {}
+    data = data if isinstance(data, dict) else {}
+    await asyncio.to_thread(record_usage, target, caller, data.get("usage"), status_code=response.status_code,
+                            timer=timer, headers=response.headers)
+    return response.status_code, data
 
 
 @dataclass

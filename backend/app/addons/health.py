@@ -27,6 +27,7 @@ TROUBLE_REASONS = {AddonReasonCode.HEALTH_CHECK_FAILED, AddonReasonCode.SERVICE_
                    AddonReasonCode.SERVICE_NOT_RUNNING}
 # お休み中も、利用者が「緊急はお休み中も送る」を選んでいれば届ける異常（役目が止まっている）。
 URGENT_REASONS = {AddonReasonCode.SERVICE_NOT_RUNNING, AddonReasonCode.SERVICE_UNREACHABLE}
+TROUBLE_PERMISSION = "settings.manage"   # 異常の知らせを受ける人
 TROUBLE_SECONDS = 180.0  # 更新・再起動の一瞬の切断では鳴らさない
 _trouble: dict[str, dict] = {}
 _kept: dict[str, tuple[str, float]] = {}   # 正常なときに拡張機能が message で伝えた預かり物と、その時刻
@@ -117,7 +118,7 @@ def _watch(current: dict, report: AddonHealthReport) -> None:
     from app.alerts import events
 
     send = dict(title=f"{row['name']} に異常があります", body=row["message"][:120], url=row["url"],
-                tag=f"addon-{addon_id}-{row['reason']}", permission="settings.manage",
+                tag=f"addon-{addon_id}-{row['reason']}", permission=TROUBLE_PERMISSION,
                 urgent=report.reason_code in URGENT_REASONS)
     if not row["told"]:
         row["told"] = True
@@ -132,32 +133,43 @@ async def _judge(addon_id: str, row: dict) -> None:
     """お休み中の人を起こすかを聞き、答えに従う。聞いている間に治っていたら何もしない。"""
     try:
         await _judge_once(addon_id, row)
-    except Exception:  # noqa: BLE001 - 聞くこと自体に失敗しても、朝まで黙らずにもう一度聞く
-        logger.exception("夜の判断に失敗しました id=%s", addon_id)
+    except Exception as exc:  # noqa: BLE001 - 聞くこと自体に失敗しても、朝まで黙らずにもう一度聞く
+        logger.error("夜の判断に失敗しました id=%s type=%s", addon_id, type(exc).__name__)      # 例外の文には拡張機能の文が混ざりうる
         row["ask_at"] = time.time() + 60
+
+
+def _entrusted(addon_id: str, row: dict) -> list[int]:
+    """いま、この異常で起こすかを AI に任せている人。異常が治った・拡張機能が無効になった・任せるのをやめたら空。"""
+    from app.alerts import events
+
+    if _trouble.get(addon_id) is not row or not registry.status(addon_id)["enabled"]:
+        return []
+    return events.judged_users(row["resting"], TROUBLE_PERMISSION)
 
 
 async def _judge_once(addon_id: str, row: dict) -> None:
     from app.alerts import events
 
-    users = await asyncio.to_thread(events.judged_users, row["resting"])
+    users = await asyncio.to_thread(_entrusted, addon_id, row)
     if not users:
         return
-    verdict = await night_judge.ask(row, time.time(), await asyncio.to_thread(events.minutes_to_morning, users[0]))
-    users = [uid for uid in users if uid in row["resting"]]      # 聞いている間に朝になり、もう届いた人を除く
-    if _trouble.get(addon_id) is not row or not users:
+    verdict = await night_judge.ask(row, time.time(), await asyncio.to_thread(events.minutes_to_morning, users[0]),
+                                    lambda: bool(_entrusted(addon_id, row)))
+    await asyncio.to_thread(night_judge.remember, verdict)
+    users = await asyncio.to_thread(_entrusted, addon_id, row)      # 聞いている間に治った・朝になった・任せるのをやめた人を除く
+    if not users:
         return
-    said = f"{'起こす' if verdict.wake else '様子を見る'}（{verdict.reason}）"
-    row["judged"] = f"{'AI' if verdict.by else '決まり'}の判断: {said}"
-    logger.info("夜の判断 id=%s wake=%s by=%s", addon_id, verdict.wake, verdict.by or "rule")
+    said = f"{'起こす' if verdict.wake else '様子を見る'}（{verdict.text}）"
+    row["judged"] = f"{'決まり' if verdict.by == 'rule' else 'AI'}の判断: {said}"
+    logger.info("夜の判断 id=%s wake=%s reason=%s by=%s model=%s", addon_id, verdict.wake, verdict.reason, verdict.by, verdict.model or "-")
     if not verdict.wake:
         row["waits"] += 1
-        # 預かり物が無ければ、聞くのは 1 度だけ（朝に知らせる）
-        row["ask_at"] = time.time() + night_judge.AGAIN if night_judge.held(row) else None
+        # 預かり物が無ければ、聞くのは 1 度だけ（朝に知らせる）。待てるのは合わせて LONGEST まで
+        row["ask_at"] = min(time.time() + night_judge.AGAIN, row["since"] + night_judge.LONGEST) if night_judge.held(row) else None
         return
     result = await asyncio.to_thread(
         events.notify_event, "addon_alert", title=f"{row['name']} に異常があります", body=f"{row['message'][:120]}\n{row['judged']}",
-        url=row["url"], tag=f"addon-{addon_id}-{row['reason']}", permission="settings.manage", user_ids=users, again=True, wake=True)
+        url=row["url"], tag=f"addon-{addon_id}-{row['reason']}", permission=TROUBLE_PERMISSION, user_ids=users, again=True, wake=True)
     row["resting"] = [uid for uid in row["resting"] if uid not in users or uid in result["resting"]]
 
 
