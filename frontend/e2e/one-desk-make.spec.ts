@@ -76,19 +76,55 @@ for (const width of [320, 1440]) {
     await page.goto("/assistant");
     await chooseCode(page);
     await expect(page).toHaveURL(/on=pc/);
-    await expect(ai(page)).toHaveValue("auto");
+    await expect(where(page)).toHaveValue("pc");
+    await expect(ai(page)).toHaveValue("mac-coder");                                // 新しいプロジェクトは、この機械で最後に使った AI から
+    await ai(page).selectOption("pc-main");
+    await box(page).fill("別の物");
+    await send(page);
+    await expect.poll(() => sends(desk).length).toBe(2);
+    await expect.poll(() => desk.pc.streams.size).toBe(1);
+    desk.finish("pc", "作りました");
+    await page.goto("/assistant");
+    await chooseCode(page);
+    await expect(where(page)).toHaveValue("pc");
+    await expect(ai(page)).toHaveValue("pc-main");
     await project(page).selectOption("cross");
     await expect(ai(page)).toHaveValue("mac-coder");
     await box(page).fill("続き");
     await send(page);
-    await expect.poll(() => sends(desk).length).toBe(2);
-    expect(sends(desk)[1]).toMatchObject({ on: "pc", body: { code_project: "cross", code_model: "mac-coder", model_explicit: true } });
+    await expect.poll(() => sends(desk).length).toBe(3);
+    expect(sends(desk)[2]).toMatchObject({ on: "pc", body: { code_project: "cross", code_model: "mac-coder", model_explicit: true } });
     await expect.poll(() => desk.pc.streams.size).toBe(1);
     desk.finish("pc", "直しました");
     await expect(ai(page)).toHaveValue("mac-coder");                                // 2 回目も同じ AI のまま
     expect(desk.refused).toEqual([]);
   });
 }
+
+test("出ている AI が、そのまま使われる。前の AI が動かなくなっていたら「自動」にする", async ({ page }) => {
+  await page.evaluate(() => localStorage.setItem("control-deck:make-place", "pc"));
+  const desk = await open(page, "/assistant?project=&on=pc");
+  const shown = async (model: string, start: Record<string, unknown>) => {
+    await page.goto("/assistant?project=&on=pc");
+    await expect(ai(page)).toHaveValue(model);
+    await box(page).fill("作って");
+    const before = sends(desk).length;
+    await send(page);
+    await expect.poll(() => sends(desk).length).toBe(before + 1);
+    expect(sends(desk)[before]).toMatchObject({ on: "pc", body: { code_model: model, ...start } });
+    await expect.poll(() => desk.pc.streams.size).toBe(1);
+    desk.finish("pc", "作りました");
+    await expect(project(page)).toHaveValue("chat-auto");
+    await expect(ai(page)).toHaveValue(model);                                        // 続きも同じ AI
+  };
+  await shown("auto", { model_explicit: false });
+  await ai(page).selectOption("pc-main");
+  await shown("pc-main", { model_explicit: true });                                 // 選び直していなくても、出ている物で動く
+  desk.pc.models = [{ ...PC, off: true }, MAC];
+  await shown("auto", { model_explicit: false });
+  desk.pc.models = [MAC];
+  await shown("auto", { model_explicit: false });
+});
 
 test("名前を付けずに頼むと、サーバーが付けた名前のプロジェクトで続く", async ({ page }) => {
   const desk = await open(page, "/assistant?project=");

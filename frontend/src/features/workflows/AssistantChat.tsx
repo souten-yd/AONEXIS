@@ -478,10 +478,14 @@ export default function AssistantChat() {
   const before = modelSettled || protectedView || effectiveMode !== "code" ? undefined
     : findChoice(choices, codeProjects?.projects.find((p) => p.name === codeProject)?.model ?? "");
   const projectModel = before?.code && !before.off ? before.id : "";
-  const modelExplicit = modelSettled || !!projectModel;
-  const codeEffective = protectedView ? activeModel : codeModel || (modelSettled ? model : projectModel || defaultChoice);
   /** 「〇〇 の AI」に分けて出すときの、この画面の機械の名前（分けないときは null） */
   const own = protectedView ? null : ownMachine(choices, here ? "" : machineName);
+  // 既定も前の物も無ければ、この機械で最後に使ったモデル（動かなければ「自動」）。入力欄の上に出ている物を、そのまま使う
+  const lastUsed = findChoice(choices, model);
+  const carriedModel = modelSettled || own === null || effectiveMode !== "code" || projectModel || defaultChoice ? ""
+    : lastUsed?.code && !lastUsed.off ? lastUsed.id : findChoice(choices, "auto")?.id ?? "";
+  const modelExplicit = modelSettled || !!projectModel || (!!carriedModel && carriedModel !== "auto");
+  const codeEffective = protectedView ? activeModel : codeModel || (modelSettled ? model : projectModel || defaultChoice || carriedModel);
   const codeNoticeRef = useRef("");
   useEffect(() => {
     // OpenCode に切り替えたとき、いまのモデルが OpenCode で使えなければ、Models の既定へ置き換えて 1 行出す
@@ -1525,7 +1529,8 @@ export default function AssistantChat() {
       show("チームが仕事をする作業場所（プロジェクト）を、入力欄の上で選んでから送ってください", "error");
       return;
     }
-    if (own !== null && choices && (selectedMode === "code" ? codeEffective || activeModel : activeModel) === "auto" && !findChoice(choices, "auto")) {
+    const thinks = selectedMode === "code" ? codeEffective || activeModel : activeModel;
+    if (own !== null && choices && (!here || thinks === "auto") && !findChoice(choices, thinks)) {
       show(choices.groups.some((group) => group.models.length) ? "使う AI を選んでください" : `${machineName} から使える AI がありません`, "error");
       return;
     }

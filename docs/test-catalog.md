@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 589 ファイル、7233 テスト（目的の未記入 7 ファイル）
-- E2E: 261 spec、764 テスト
+- E2E: 261 spec、765 テスト
 
 ## backend（backend/tests）
 
@@ -11495,6 +11495,7 @@
 目的: 目的: 新しいプロジェクトを作る機械を選べて、そのまま同じ画面で始まる。どの機械の AI が考えるかが、入力欄のすぐ上で分かって選べる。 前に選んだ場所と、そのプロジェクトで使った AI が、次の初めの値になる。寝ている機械は、押したときだけ起こす。使えない物は選べない。 評価: 2 台を模擬し（support/desk.ts）、作る・送る・写す頼みがどちらの機械へ何で届いたかと、画面の文を見る。手元だけのときは何も増えない。 対象: feature:one-desk, feature:opencode, file:frontend/src/features/machines/MakePlace.tsx, file:frontend/src/features/workflows/ModelPicker.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/opencode/OpenCodePage.tsx, route:/assistant, route:/opencode-v2 根拠: 2026-12-28 利用者「プロジェクトの保存（=作成先）PC と、そこに誰でもシームレスにアクセスできるようにしたい。例えば、推論 PC で PJ を作成したら、 Mac の推論パワーを推論 PC の開発に当てたい」「連携の一連の流れに無理無駄がないか」。約束は docs/one-desk.md。 */
 
 - 作る場所と AI を選んで頼むと、その機械に作られ、次は同じ場所・同じ AI から始まる（${width}px）
+- 出ている AI が、そのまま使われる。前の AI が動かなくなっていたら「自動」にする
 - 名前を付けずに頼むと、サーバーが付けた名前のプロジェクトで続く
 - 寝ている機械: 押すまで起こさず、起きたら書いた文と名前を持って移る
 - 作れない機械は、理由を添えて選べなくする。前に選んだ場所が使えなければ、手元から始める
@@ -12259,7 +12260,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 850・試験 7997・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 414）
+- 試験ファイル 850・試験 7998・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 414）
 - 対象が消えた試験（統廃合の候補）: 360 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
