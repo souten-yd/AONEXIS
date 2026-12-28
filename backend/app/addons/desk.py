@@ -46,7 +46,9 @@ BEAT_S = 20.0                           # WebSocket に何も流れない間の�
 LEAVE_S = 5.0                           # 線が切れた後、中の WebSocket が片づくのを待つ長さ
 MAX_SOCKETS = 32                        # 借り手ごと。代理が同時に中継するのは 128 本まで
 
-# 通す道の全部。画面（Files・Project Lab・AI アシスタントのコードの会話・端末・GitHub）が使う物だけで、機械全体の設定を変える道は入れない。
+# 通す道の全部。画面（Files・Project Lab・AI アシスタントのコードの会話・端末・Nexarch のコンソール・GitHub）が使う物だけで、機械全体の設定を変える道は入れない。
+# Nexarch のコンソール（その機械で動く Claude Code・Codex・OpenCode）は、一覧と状態・開く・1 つ閉じるだけ。つなぐのは端末と同じ道（terminals/{id}/connect）。
+# アカウントとログイン・自動再開の文・鍵かけ・一括で閉じる、は通さない（その機械の画面でする）。
 # アプリの入口と同じ字で書く（/api/v1/ から後。project-view は、動かしている Web アプリの下見で、/api/v1/ の外にある）。ほかの入口が巻き込まれないことは tests/test_desk.py が見る
 ROUTES = """
 GET         files/roots
@@ -196,6 +198,9 @@ POST        terminals/run/{sid}/input
 POST        terminals/run/{sid}/stop
 DELETE      terminals/{session_id}
 WS          terminals/{session_id}/connect
+GET         commander/clis
+GET POST    commander/consoles
+DELETE      commander/consoles/{session_id}
 GET         project-view/r/{run_id}/{token}/__cd/live.js
 WS          project-view/r/{run_id}/{token}/__cd/live
 GET HEAD OPTIONS POST PUT PATCH DELETE WS project-view/r/{run_id}/{token}/{path:path}
