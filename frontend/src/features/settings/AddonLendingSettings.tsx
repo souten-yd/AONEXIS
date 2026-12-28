@@ -21,7 +21,7 @@ type Addons = AddonLending["addons"];
 export const PERMITS = [
   ["teams", "Nexarch のチーム", "Nexarch のチームも任せられるようにする", "この機械の Claude・Codex のログインと計算の力を使い、頼まれた仕事のためにコマンドを動かします"],
   ["work", "コマンドの実行", "コマンドの実行も任せられるようにする", "この機械の計算の力で、頼まれたコマンドを箱の中で動かします"],
-  ["desk", "ファイル・プロジェクト・会話", "この機械のファイル・プロジェクト・会話を、そのまま使わせる", "強い許可です。相手は、許した置き場のファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます。設定と、鍵をかけた会話は見えません"],
+  ["desk", "ファイル・プロジェクト・会話", "この機械のファイル・プロジェクト・会話を、そのまま使わせる", "強い許可です。相手は、許した置き場のファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます。端末を使える人は、この機械の AONEXIS が読める物を、鍵をかけた会話も含めて何でも読めます。自分の機械にだけ許してください"],
   ["power", "電源", "電源も任せられるようにする", "使っていないときに、相手がこの機械を眠らせる・電源を切ることができます。だれかが使っている間は止めません"],
 ] as const;
 export const NOTHING: LentThings = { addons: [], teams: false, work: false, desk: false, power: false };
@@ -115,6 +115,8 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
   const act = useLendingAction();
   const [editing, setEditing] = useState<LentThings | null>(null);
   const [removing, setRemoving] = useState(false);
+  const opened = Object.entries(row.desk_open).map(([name, count]) => `${name} ${count} つ`).join("・");
+  const closing = opened ? `${row.name} が始めて、まだ動いている物も止まります（${opened}）。` : "";
   return (
     <li className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-800" data-testid="addon-borrower">
       <div className="flex flex-wrap items-start justify-between gap-2">
@@ -133,13 +135,14 @@ function BorrowerRow({ row, addons }: { row: AddonBorrower; addons: Addons }) {
       {editing && (
         <div className="mt-3 border-t border-zinc-100 pt-3 dark:border-zinc-800">
           <LendChoice addons={addons} chosen={editing} onChange={setEditing} />
+          {row.desk && !editing.desk && closing && <p className="mt-3 break-words text-xs text-amber-700 dark:text-amber-300">保存すると、{closing}</p>}
           <button type="button" className={`${main} mt-3`} disabled={nothing(editing) || act.isPending}
             onClick={() => act.mutate({ run: () => changeBorrower(row.id, editing), done: "貸す物を変えました" }, { onSuccess: () => setEditing(null) })}>保存</button>
         </div>
       )}
       {removing && (
         <ConfirmDialog title="貸し出しを取り消しますか" confirmLabel="取り消す" cancelLabel="やめる" busy={act.isPending}
-          message={`${row.name} は、この機械を使えなくなります。${row.active_runs > 0 ? `任されて動いている ${row.active_runs} 件も止まります。` : ""}まだ受け取っていない成果物も消えます。`}
+          message={`${row.name} は、この機械を使えなくなります。${row.active_runs > 0 ? `任されて動いている ${row.active_runs} 件も止まります。` : ""}${closing}まだ受け取っていない成果物も消えます。`}
           onConfirm={() => act.mutate({ run: () => removeBorrower(row.id), done: "取り消しました" }, { onSettled: () => setRemoving(false) })} onClose={() => setRemoving(false)} />
       )}
     </li>

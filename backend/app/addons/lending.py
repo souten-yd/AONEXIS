@@ -403,10 +403,11 @@ def going() -> list[dict[str, Any]]:
 
 def overview() -> dict[str, Any]:
     """管理者の画面。秘密の値もハッシュも出さない。"""
+    from app.addons import desk_started
     from app.database import SessionLocal
     from app.models import User
 
-    now, rows, running = time.time(), _borrowers(), going()
+    now, rows, running, opened = time.time(), _borrowers(), going(), desk_started.running()
     pending, approved = [], []
     with SessionLocal() as db:
         for row in rows:
@@ -427,6 +428,7 @@ def overview() -> dict[str, Any]:
                 "approved_by": user.username if user is not None else "", "owner_ok": working,
                 "last_used_at": row.get("last_used_at"),
                 "active_runs": sum(one["count"] for one in running if one["borrower"] == row["id"]),
+                "desk_open": opened.get(row["id"], {}),
             })
     return {"pending": pending, "borrowers": approved, "addons": [
         {"id": item["id"], "name": item["name"], "enabled": bool(item["enabled"])}

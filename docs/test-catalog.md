@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7145 テスト（目的の未記入 7 ファイル）
+- backend: 584 ファイル、7169 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、729 テスト
 
 ## backend（backend/tests）
@@ -2394,6 +2394,35 @@
 - `test_a_preview_opens_without_a_cookie_only_with_a_given_key` — sandbox の枠は Cookie を送れない。この機械が管理者に渡した鍵だけを、その機械の下見として通す。動かしている Web アプリの下見も同じ道で開く。
 - `test_a_running_apps_socket_opens_with_the_given_key` — 開発サーバーの書き換えの知らせ（HMR）と live.js の口も、鍵だけで相手までつながる。
 - `test_changes_are_written_with_the_borrowers_name` — 変更は、借り手の名前つきで相手の監査に残る。読むだけの物と、上げる途中の 1 回ずつは残さない。
+
+### backend/tests/test_desk_hostile.py
+
+目的: ほかの機械を手元の画面で使うとき、相手が敵意を持っていても・許可が途中で消えても、破れない（docs/one-desk.md）。 目的: 相手の答えが、手元の画面の生まれで動かず・手元の API を動かさず・メモリを使い切らないこと。取り消した後に、待たせておいた頼みも、始めておいた物も動かないこと。 評価: test_desk.py と同じ 2 役（本物の HTTP）。手元の側は、相手との通信だけを差し替えて、敵意のある答えを返す。貸す側は、本文を途中で止める・同時に頼む・中で失敗する頼みを、本物の口へ送る。 ブラウザの読み違い（種類・304・転送）を本物の Chrome で開く確かめは別に行う（ここでは、ブラウザに渡る字を見る）。 対象: feature:one-desk, file:backend/app/addons/at.py, file:backend/app/addons/desk.py, file:backend/app/addons/desk_started.py, file:backend/app/addons/remote.py, file:backend/app/http_body.py, file:backend/app/addons/lending_router.py 根拠: 2026-12-28 の安全の確かめで、種類の細工・304・転送・終わらない答え・待たせた本文の 5 つが破れた。利用者「シームレスにつながっているように」（自分の機械でも、1 台が乗っ取られたときに、もう 1 台を守る）。
+
+- `test_a_kind_that_can_be_read_two_ways_becomes_plain_bytes` — ブラウザは「,」の後ろを新しい種類として読む。1 つに読めない種類は、名前も中身も信じず、ただのバイト列として sandbox に入れる。
+- `test_a_kind_is_rebuilt_from_what_was_read` — 判断に使った字だけで組み直す。知らない引数は落ち、XML として開かれる種類は画像の名前でも sandbox に入る。番号が 200 でなくても同じ。
+- `test_a_not_modified_answer_does_not_touch_what_the_browser_kept` — 304 の見出しは、ブラウザの控えの見出しを上書きする。種類も CSP も、手元の既定の CSP も付けず、200 のときに決めた sandbox を残す。
+- `test_a_redirect_cannot_leave_the_machines_own_entries` — 行き先は、解いた後の道で決める。字の上で /api/v1/ から始まっていても、手元の別の口へ出る物は断る。
+- `test_a_change_is_never_sent_on` — 307・308 は、方法も本文も手元の画面の印（X-Requested-With）も付けたまま送り直させる。変更の答えの転送は、行き先が正しくても通さない。
+- `test_redirects_of_a_running_app_stay_in_that_app` — 動かしている Web アプリは、自分の鍵の道の中でだけ移れる。書き込んだ後に画面へ移る形は、GET で開き直す 303 にそろえる。
+- `test_an_endless_answer_is_dropped_at_the_limit` — 溜めて読む所（鍵の入った答え・印の無い断り・JSON の口・取り寄せの断り）は、どれも 8 MiB で読むのをやめる。素通しの道は、溜めずに最後まで届く。
+- `test_a_packed_answer_is_opened_only_up_to_the_limit` — 圧縮は開いた後の大きさで数える。頼んでいない圧縮・壊れた圧縮・深すぎる入れ子も、500 にならず、読めない答えになる。
+- `test_the_keys_of_one_machine_are_limited` — 下見の鍵を際限なく渡されても、覚えるのは 1 台 1000 個まで。ほかの機械が渡した鍵は、押し出されも、取られもしない。
+- `test_a_preview_key_of_another_shape_is_not_kept`
+- `test_a_line_of_another_shape_ends_the_socket_with_the_reason` — 形の違う行は画面へ流さず、約束の番号（4503・machine_unreachable）で閉じる。
+- `test_a_long_reason_and_a_strange_code_still_close` — 閉じる理由は 123 バイトまで。日本語の長い理由でも、番号は届く。
+- `test_only_a_protocol_the_screen_asked_for_is_chosen`
+- `test_a_held_body_does_nothing_after_the_revocation` — 許可のあるうちに頼みを送り、本文の最後だけを、取り消した後に送る。書き込みも、コマンドも、WebSocket も始まらない。
+- `test_other_lent_things_are_checked_again_too` — 同じ読み方をする、チームと電源の口も、待たせた本文では動かない。
+- `test_a_body_that_never_ends_is_given_up`
+- `test_a_body_that_cannot_be_checked_does_not_go_in` — 鍵つきの会話を指していないかを確かめられない本文は、確かめたことにしない。
+- `test_what_the_borrower_opened_ends_with_the_permission` — 借り手が開いた端末は、取り消すと（desk だけ切っても）中のプログラムごと終わる。許可の画面が、押す前にその数を言う。持ち主の端末には触らない。
+- `test_what_starts_while_the_permission_ends_is_stopped_too` — 中が端末を開いている間に取り消す。変更は終わりまで行うが、開いた端末は残さない。
+- `test_the_flows_are_cut_before_the_started_things_are_stopped` — 端末を先に止めると、開いている画面へ「ふつうに終わった」（1000）が先に届き、許可が切れたと分からない。
+- `test_each_kind_of_started_thing_is_stopped_its_own_way` — プログラム・作業場のアプリ・会話の返事・そのほかの仕事も、それぞれの止め方で止まる。終わった物・持ち主が動かし直した物は止めない。
+- `test_what_cannot_be_stopped_is_written_and_does_not_stop_the_rest` — 持ち主が鍵をかけた端末は閉じられない。記録に失敗として残し、残りは止める。
+- `test_a_change_that_breaks_half_way_is_written_as_a_failure` — 中が書いた後に失敗した変更も、だれの物かが残る。答えの途中で失敗したときも、成功とは書かない。
+- `test_sockets_asked_for_at_once_do_not_pass_the_limit` — 数えてから載せるまでの間に、ほかの頼みが入らない。断った物は、端末を開いた記録に残さない。
 
 ### backend/tests/test_dev_check.py
 
@@ -12091,7 +12120,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7874・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 842・試験 7898・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12449,7 +12478,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 35 | 32 |
+| `addons` | 35 | 33 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
@@ -12471,7 +12500,7 @@
 | `models` | 22 | 144 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
-| `one-desk` | 1 | 0 |
+| `one-desk` | 2 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |

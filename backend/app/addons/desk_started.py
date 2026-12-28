@@ -1,0 +1,213 @@
+"""借り手がこの機械の画面の API（desk.py）で始めた物の控え。許可が無くなったら、まだ動いている物を止める。約束は docs/one-desk.md の「取り消したとき」。
+
+- 控えるのは、端末・プログラムの実行・作業場のアプリ・会話の返事・そのほかの仕事。始めた口の答えにある番号で覚える。端末と実行は
+  AONEXIS を再起動しても動き続けるので、ファイルに置く。
+- 止められないのは、もとからあった端末に打った物と、端末から切り離して動かした物（nohup など）。鍵をかけた端末も、だれも閉じられない決まりなので残る。
+"""
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import logging
+import threading
+import time
+from collections import Counter
+from collections.abc import Awaitable, Callable
+from typing import Any
+
+from app import http_body
+from app.addon_runtime import grants
+from app.addons import lending
+from app.addons.lending import Session
+from app.security import keystore
+
+logger = logging.getLogger("control_deck.desk")
+
+ANSWER_LIMIT = 1024 * 1024              # 番号を読むために写し取る答えの上限
+# 始める口 → 種類と、答えの中の番号の名前。書いていない口は、答えに job_id があれば仕事（job）
+_STARTS = {
+    "terminals": ("terminal", "id"), "terminals/run": ("terminal", "session_id"),
+    "gitrepos/login-terminal": ("terminal", "id"), "opencode/sessions": ("terminal", "id"),
+    "project-lab/projects/{project_id}/runs": ("run", "id"), "project-lab/projects/{project_id}/file-runs": ("run", "id"),
+    "opencode/workspaces/{name}/lab/run": ("lab", "started_at"),
+}
+_TALK = "chat/conversations/{conv_id}/"         # 返事は会話で覚える。送信待ちに入れた物は、前の返事が終わってから、別の番号で始まる
+_TALKS = {_TALK + rest for rest in ("send", "resume-turn", "queue", "queue/dispatch", "queue/{item_id}/restore", "queue/{item_id}/steer", "opencode/resume")}
+_LOCK = threading.Lock()
+
+
+def _path():
+    return grants.lending_root() / "desk-started.json"
+
+
+def _rows() -> list[dict[str, Any]]:
+    return keystore.read_json(_path()).get("started") or []
+
+
+def _save(rows: list[dict[str, Any]]) -> None:
+    keystore.write_json(_path(), {"started": rows})
+
+
+# ---------------------------------------------------------------- 種類ごとの、動いているかと止め方
+def _terminal_alive(row: dict[str, Any]) -> bool:
+    from app.terminals.manager import manager
+
+    return manager.session_exists(row["key"])
+
+
+async def _stop_terminal(row: dict[str, Any]) -> None:
+    from app.terminals.manager import manager
+    from app.terminals.router import streams
+
+    await asyncio.to_thread(manager.kill_session, row["key"])
+    streams.close_session(row["key"])
+
+
+def _run_alive(row: dict[str, Any]) -> bool:
+    from app.database import SessionLocal
+    from app.models import ProjectRun
+    from app.project_lab import runs
+
+    with SessionLocal() as db:
+        run = db.get(ProjectRun, row["key"])
+        return run is not None and runs.refresh_run(db, run).status in runs.RUNNING_STATES
+
+
+async def _stop_run(row: dict[str, Any]) -> None:
+    from app.database import SessionLocal
+    from app.models import ProjectRun
+    from app.project_lab import runs
+
+    def cancel() -> None:
+        with SessionLocal() as db:
+            runs.cancel_run(db, db.get(ProjectRun, row["key"]))
+
+    await asyncio.to_thread(cancel)
+
+
+def _lab_alive(row: dict[str, Any]) -> bool:
+    from app.maintenance import sandbox
+
+    try:
+        state = sandbox.lab_state(sandbox.load(row["name"]))
+    except sandbox.SandboxError:                             # 作業場ごと消えた
+        return False
+    return state["running"] and state["started_at"] == row["key"]          # 後から持ち主が動かし直した物は、別の物
+
+
+async def _stop_lab(row: dict[str, Any]) -> None:
+    from app.maintenance import sandbox
+
+    await asyncio.to_thread(lambda: sandbox.lab_stop(sandbox.load(row["name"])))
+
+
+def _talking(row: dict[str, Any]) -> str:
+    """その会話で、いま作っている返事の仕事。無ければ空。"""
+    from sqlalchemy import select
+
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+
+    with SessionLocal() as db:
+        return db.scalars(select(ChatMessage.job_id).where(ChatMessage.conversation_id == row["key"], ChatMessage.status == "generating", ChatMessage.job_id.is_not(None)).limit(1)).first() or ""
+
+
+async def _stop_talk(row: dict[str, Any]) -> None:
+    """返事を止める。止めた会話の送信待ちは、持ち主が送り直すまで送られない（chat_queue._after_turn）。"""
+    await _stop_job({**row, "key": await asyncio.to_thread(_talking, row)})
+
+
+def _job_alive(row: dict[str, Any]) -> bool:
+    from app.jobs import service as jobs
+
+    job = jobs.get(row["key"])
+    status = job.status if job is not None else (jobs._db_get(row["key"]) or {}).get("status")  # noqa: SLF001
+    return status is not None and status not in jobs.TERMINAL_STATUSES
+
+
+async def _stop_job(row: dict[str, Any]) -> None:
+    from app.jobs.router import cancel_visible_job
+
+    with contextlib.suppress(LookupError):                   # 確かめてから止めるまでに終わった
+        await cancel_visible_job(row["key"], row["owner"])
+
+
+_KINDS: dict[str, tuple[str, Callable[[dict[str, Any]], Any], Callable[[dict[str, Any]], Awaitable[None]]]] = {
+    "terminal": ("端末", _terminal_alive, _stop_terminal),
+    "run": ("プログラム", _run_alive, _stop_run),
+    "lab": ("作業場のアプリ", _lab_alive, _stop_lab),
+    "talk": ("AI の返事", _talking, _stop_talk),
+    "job": ("そのほかの仕事", _job_alive, _stop_job),
+}
+
+
+def _alive(row: dict[str, Any]) -> bool:
+    try:
+        return bool(_KINDS[row["kind"]][1](row))
+    except Exception:  # noqa: BLE001 - 分からない物は、動いていることにして残す
+        logger.warning("動いているかを確かめられません（%s）", row["kind"], exc_info=True)
+        return True
+
+
+# ---------------------------------------------------------------- 覚える・止める・数える
+def _found(shape: str, values: dict[str, str], answer: bytes | bytearray) -> tuple[str, Any] | None:
+    if shape in _TALKS:
+        return "talk", values["conv_id"]
+    kind, name = _STARTS.get(shape, ("job", "job_id"))
+    given = http_body.json_of(answer)
+    key = given.get(name) if isinstance(given, dict) else None
+    return (kind, key) if key else None
+
+
+async def note(session: Session, shape: str, values: dict[str, str], answer: bytes | bytearray) -> bool:
+    """始める口が、うまく答えた。始まった物があれば控えて、真を返す。"""
+    found = _found(shape, values, answer)
+    if found is None:
+        return False
+    kind, key = found
+    row = {"borrower": session.id, "kind": kind, "key": key, "name": values.get("name", ""), "owner": session.owner_user_id, "at": time.time()}
+    same = lambda one: all(one[part] == row[part] for part in ("borrower", "kind", "key", "name"))          # noqa: E731
+
+    def keep() -> None:
+        known = {one["id"] for one in lending._borrowers()}  # noqa: SLF001
+        with _LOCK:
+            rest = [one for one in _rows() if one["borrower"] in known and not same(one)]
+            _save([*(one for one in rest if one["kind"] != kind or _alive(one)), row])          # 終わった物は、同じ種類を足すときに忘れる
+
+    await asyncio.to_thread(keep)
+    return True
+
+
+async def stop(borrower: str) -> None:
+    """許可が無くなった。この借り手が始めて、まだ動いている物を止める。止められなかった物は控えに残り、次に呼ばれたときにまた試す。"""
+    ended = []
+    for row in [row for row in await asyncio.to_thread(_rows) if row["borrower"] == borrower]:
+        if await asyncio.to_thread(_alive, row):
+            try:
+                await _KINDS[row["kind"]][2](row)
+            except Exception as exc:  # noqa: BLE001 - 1 つ止められなくても、残りを止める
+                logger.warning("借り手が始めた物を止められません（%s）: %s", row["kind"], exc)
+                await asyncio.to_thread(_log, row, "failure")
+                continue
+            await asyncio.to_thread(_log, row, "success")
+        ended.append(row)
+
+    def drop() -> None:
+        with _LOCK:
+            _save([row for row in _rows() if row not in ended])
+
+    if ended:
+        await asyncio.to_thread(drop)
+
+
+def _log(row: dict[str, Any], result: str) -> None:
+    lending._audit("desk.stop", borrower=row["borrower"], result=result, kind=row["kind"], id=str(row["key"]))  # noqa: SLF001
+
+
+def running() -> dict[str, dict[str, int]]:
+    """借り手ごとの、取り消すと止まる物の名前と数。許可の画面が見せる。"""
+    counts: dict[str, Counter[str]] = {}
+    for row in _rows():
+        if _alive(row):
+            counts.setdefault(row["borrower"], Counter())[_KINDS[row["kind"]][0]] += 1
+    return {borrower: dict(count) for borrower, count in counts.items()}

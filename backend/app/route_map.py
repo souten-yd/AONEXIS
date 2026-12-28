@@ -414,9 +414,9 @@ ROUTES: tuple[Route, ...] = (
     Route("desk-far", "backend", "inference_nodes", "egress",
           "ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面で使う: /api/v1/at/<機械>/<相手の道> を、相手の画面の API へ渡し、答えを流す（WebSocket も。約束は docs/one-desk.md）",
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
-          _o("addons/at.py", "addons/desk.py", "addons/remote.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
+          _o("addons/at.py", "addons/desk.py", "addons/remote.py", "http_body.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
           "手元で使えるのは settings.manage だけ。宛先は {ノードの base_url}/lend/desk/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元の Cookie・鍵は送らない。監査は相手の側に残る。"
-          "相手の答えは信じない: 見出しは許した物だけ、HTML・SVG などは sandbox、別の宛先への転送は通さない。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
+          "相手の答えは信じない: 見出しは許した物だけを組み直し、HTML・SVG・分からない種類は sandbox（304 でも外れない）、転送は GET・HEAD で同じ機械の口の下だけ、溜めて読む物は 8 MiB まで。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
           "寝ている機械は起こさず、理由を返す。版が違う機械とは使わない"),
     Route("ui-placement", "frontend", "backend", "api",
           "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
@@ -453,10 +453,10 @@ ROUTES: tuple[Route, ...] = (
     Route("desk-lend", "inference_nodes", "backend", "gateway",
           "ほかの機械の画面から、この機械のファイル・プロジェクト・会話・端末を使われる: 許可した別の AONEXIS が、この機械の画面の API を、書いてある道だけそのまま呼ぶ（/llm/v1/lend/desk…。約束は docs/one-desk.md）",
           ("auth", "approval", "audit", "path_check", "no_secrets", "confidential"),
-          _o("addons/desk.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
+          _o("addons/desk.py", "addons/desk_started.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
           "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「画面をそのまま使わせる」（desk。既定は切）を選んだ相手だけ。通す道は desk.ROUTES の表が全部で、設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデルは入れない。"
           "同じプロセスのアプリを、許可した管理者として呼ぶ。だれとして動くかは scope の印だけで渡し、外からの要求では作れない。ファイルの置き場と見せない場所は、この機械の Files の決まりのまま。鍵つきの会話・守る資料のチームは、一覧から除き、id で呼ばれても断る。"
-          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。取り消すと、流れている答えと WebSocket も切る。使っている間と、その後 10 分は、自動で眠らない"),
+          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。変更は、本文が届き終わってから許可を確かめ直して渡す。取り消すと、流れている答えと WebSocket を切り、相手が始めた端末・実行・仕事も止める（監査 desk.stop）。使っている間と、その後 10 分は、自動で眠らない"),
     Route("work-box", "backend", "workdir", "subprocess",
           "配る仕事と支度を、コミットの使い捨ての写しの中で動かす（この機械で動かすときも、ほかの機械から任されたときも同じ）", ("path_check", "no_secrets", "loopback"),
           _o("work/box.py", "work/container.py", "work/prepare.py", "work/slots.py", "maintenance/sandbox.py"), "sandbox",

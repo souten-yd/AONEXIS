@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.routing import APIRoute
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
+from starlette.requests import ClientDisconnect
 
 from app.addon_runtime.grants import MAX_TRANSFER_BYTES
 from app.addons import lending
@@ -30,6 +31,7 @@ from app.security.deps import require_permission
 
 logger = logging.getLogger("control_deck.addon_lending")
 JSON_LIMIT = 2 * 1024 * 1024
+BODY_S = 120.0                          # 本文が届き終わるのを待つ長さ。8 MiB を、遅い線（毎秒 70 KB）でも送り終える
 
 
 class LendRoute(APIRoute):
@@ -58,23 +60,35 @@ def _gateway_key(request: Request) -> None:
 
 
 router = APIRouter(prefix="/llm/v1/lend", tags=["addon-lending"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
-Secret = Annotated[str, Header(alias="X-Control-Deck-Lend", max_length=200)]
+SECRET = "X-Control-Deck-Lend"
+Secret = Annotated[str, Header(alias=SECRET, max_length=200)]
 
 
-async def _session(secret: Secret = "") -> Session:
-    return await lending.open_session(secret)
+async def _session(request: Request, secret: Secret = "") -> Session:
+    session = request.state.lend_session = await lending.open_session(secret)
+    return session
 
 
 Borrower = Annotated[Session, Depends(_session)]
 
 
 async def _read(request: Request, limit: int) -> bytes:
-    """本文を上限まで読む。鍵を確かめた後に呼ぶ（確かめる前に、大きな本文をメモリへ入れない）。"""
+    """本文を上限まで読む。鍵を確かめた後に呼ぶ（確かめる前に、大きな本文をメモリへ入れない）。
+    本文は相手の都合の速さで届くので、待つ時間に上限を置き、届き終わったら許可をもう一度確かめる。待っている間に取り消された頼みは、ここで断る。"""
     body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > limit:
-            raise LendError(413, "body_too_large", f"1 回に送れるのは {limit // 1024} KiB までです")
+    try:
+        async with asyncio.timeout(BODY_S):
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > limit:
+                    raise LendError(413, "body_too_large", f"1 回に送れるのは {limit // 1024} KiB までです")
+    except TimeoutError:
+        raise LendError(408, "body_too_slow", "本文が届き終わりませんでした") from None
+    except ClientDisconnect:
+        raise LendError(400, "body_cut", "本文が途中で切れました") from None
+    session = getattr(request.state, "lend_session", None)
+    if session is not None and await lending.open_session(request.headers.get(SECRET, "")) != session:
+        raise LendError(403, "lend_not_allowed", "本文を待つ間に、許可が変わりました")
     return bytes(body)
 
 

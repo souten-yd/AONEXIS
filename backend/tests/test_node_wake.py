@@ -175,7 +175,7 @@ def test_a_name_that_vanished_means_asleep_but_a_forbidden_address_is_unknown(mo
         asyncio.run(node_wake._alive(node))                                       # noqa: SLF001
 
     class Client:
-        async def get(self, *a, **kw):
+        def stream(self, *a, **kw):
             raise egress.NameNotFound("名前を解決できません: pc.local")
 
     status, body, _ = asyncio.run(nodes._get(Client(), "http://pc.local/v1/models", {}, 1.0))       # noqa: SLF001
