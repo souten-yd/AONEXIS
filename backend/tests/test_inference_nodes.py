@@ -445,7 +445,7 @@ def test_power_info_asleep_status_and_wake_hook(mocks):
     node = nodes.create(name="pc", base_url=m.url, api_key="k", on_demand=True,
                         power={"wake": "wol", "mac_address": "AA-BB-CC-DD-EE-FF", "can_suspend": True})
     power = nodes.view(node)["power"]
-    assert power["mac_address"] == "aa:bb:cc:dd:ee:ff" and power["wake_timeout_s"] == 120 and power["wake_port"] == 9 and power["auto_wake"] is False and power["idle_suspend_min"] == 20
+    assert power["mac_address"] == "aa:bb:cc:dd:ee:ff" and power["wake_timeout_s"] == 120 and power["wake_port"] == 9 and power["auto_wake"] is False and power["idle_suspend_min"] == 30
     assert nodes.local_view()["power"]["can_suspend"] is False          # この機械は眠らせない（固定）
     m.close()
     asyncio.run(nodes.probe(nodes.get("pc")))

@@ -484,9 +484,10 @@ def test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not(pc, monkeypatch
     node_id = nodes.list_nodes()[0]["id"]
     nodes.update(node_id, {"power": {"idle_action": "suspend", "idle_suspend_min": 1}})
     assert [n["id"] for n in node_ops.idle_watched()] == [node_id]
-    clock = [1000.0]
+    clock = [5000.0]
     monkeypatch.setattr(node_ops.time, "monotonic", lambda: clock[0])
     nodes.state(node_id).last_used = 0.0
+    node_ops._up_since[node_id] = 0.0                                    # 起きて 20 分は止めない決まりの外（ずっと起きていた機械）
 
     def tick(seconds: float) -> int:
         clock[0] += seconds
