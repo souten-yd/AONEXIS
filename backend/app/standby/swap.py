@@ -312,6 +312,24 @@ def started() -> None:
     write_json(kept / "kept.json", {"at": time.time(), "from": held.get("from"), "shared_until": held.get("shared_until")})
     _finish({"result": "done", "epoch": held["epoch"], "at": time.time(), "kept": held["name"]})
     _carry(held)
+    _carry_board(held)
+
+
+BOARD_OUTBOX = "board/outbox.sqlite3"
+
+
+def _carry_board(held: dict[str, Any]) -> None:
+    """この機械が控えの間に貯めた、掲示板の未送信を新しい送り箱へ足す。入れ替えは送り箱ごと置き換えるので、足さないと退けた箱に残ったまま届かない。
+
+    同じ uid は足さない。失敗しても先へ進む（退けた箱は消さないので、後からでも足せる）。"""
+    try:
+        from app.board import outbox
+
+        moved = outbox.adopt(_hold(BOARD_OUTBOX, "kept", held["name"]))
+        if moved:
+            logger.warning("控えの間に貯めた掲示板の未送信 %d 件を、新しい送り箱へ足しました", moved)
+    except Exception:  # noqa: BLE001
+        logger.exception("前の送り箱の未送信を足せませんでした")
 
 
 def _carry(held: dict[str, Any]) -> None:

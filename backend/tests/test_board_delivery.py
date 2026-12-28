@@ -4,7 +4,8 @@
 checkpoint を渡せば手放す前に送り箱へ入り、uid は取得の番号から決まる（同じ物は 1 件）。秘密らしい値の checkpoint は書かずに手放す。板へ届かなくても結び付きは消える
 ④配り直しの acquire は、残っていた前の受け持ちを先に手放す ⑤起動後の release_orphans は、実行の無い受け持ちだけを手放し、走っている・取ったばかり・review の物は残す
 ⑥担い手の中継は team_worker で起こし（リーダーの口は今まで通り）、板で受け持った仕事の担い手にだけ、checkpoint の残し方を 1 段落足す（板を使わない実行の文は変えない）。
-対象: file:backend/app/board/delivery.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/outbox.py, file:backend/app/main.py, file:backend/app/commander/team_runner.py, file:backend/app/maintenance/cli_box.py, route:mcp-board
+⑦交代の入れ替えで退けた、この機械の前の送り箱の未送信が、新しい送り箱へ足される（同じ uid は 1 件・送り済みと死んだ手紙は足さない・区分も継ぐ・2 度呼んでも増えない）。
+対象: file:backend/app/standby/swap.py, file:backend/app/board/delivery.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/outbox.py, file:backend/app/main.py, file:backend/app/commander/team_runner.py, file:backend/app/maintenance/cli_box.py, route:mcp-board
 根拠: docs/design-board-and-cli.md 2.2・2.4（控えの機械でも届ける・受け持ちを宙に浮かせない）・利用者 2026-12-28「切断・再起動・停電に耐える」「途中の仕事はほかの機械が引き継ぐ」。外へ通信しない（hub_link.call は偽物）。
 """
 from __future__ import annotations
@@ -166,3 +167,29 @@ def test_worker_gets_board_hint_only_when_linked_and_relay_is_team_worker():
     relay = inspect.getsource(cli_box)      # 箱の入れ物は試験では偽物に替わるので、起動の引数は文で確かめる（中継の側の動きは test_sandbox_gateway.py）
     assert 'if team_worker:' in relay and 'command.append("--team-worker")' in relay
     assert "team_worker=args.team_worker" in inspect.getsource(sandbox_gateway)
+
+
+def test_swap_carries_this_machines_unsent_posts_into_the_new_outbox(tmp_path, monkeypatch, hub):
+    from app.standby import swap
+
+    monkeypatch.setattr(swap, "data_dir", lambda: tmp_path)
+    old = tmp_path / "standby" / "kept" / "20261228-000000" / "board" / "outbox.sqlite3"
+    monkeypatch.setattr(outbox, "path", lambda: old)      # 控えの間の箱: 未送信 2（1 つは司令塔の箱にもある）・送り済み 1・死んだ手紙 1
+    for uid in ("mine-1", "both-1", "sent-1", "dead-1"):
+        outbox.enqueue(post(uid))
+    outbox.remember_class("nx-t0001-3", {"kind": "public_source"})
+    outbox._db().execute("UPDATE posts SET state = 'sent' WHERE uid = 'sent-1'")      # noqa: SLF001
+    outbox._db().execute("UPDATE posts SET state = 'dead' WHERE uid = 'dead-1'")      # noqa: SLF001
+    outbox.forget()
+    monkeypatch.setattr(outbox, "path", lambda: tmp_path / "board" / "outbox.sqlite3")      # 入れ替えで来た、司令塔の箱
+    for uid in ("theirs-1", "both-1"):
+        outbox.enqueue(post(uid))
+    swap._carry_board({"name": "20261228-000000"})      # noqa: SLF001
+    uids = [r[0] for r in outbox._db().execute("SELECT uid FROM posts ORDER BY seq")]      # noqa: SLF001
+    assert uids == ["theirs-1", "both-1", "mine-1"] and outbox.class_of("nx-t0001-3") == {"kind": "public_source"}
+    swap._carry_board({"name": "20261228-000000"})      # noqa: SLF001
+    swap._carry_board({"name": "無い"})      # noqa: SLF001
+    assert outbox.status()["pending"] == 3
+    asyncio.run(delivery.tick())
+    assert sorted(hub.posts) == ["both-1", "mine-1", "theirs-1"]      # 届くのは 1 回ずつ
+

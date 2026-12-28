@@ -85,6 +85,35 @@ def class_of(task_uid: str | None) -> dict | None:
     return json.loads(row[0]) if row else None
 
 
+def adopt(other: Path) -> int:
+    """別の送り箱（控えの入れ替えで退けた、この機械の前の箱）に残った**未送信**を、いまの箱へ足す。足した件数を返す。
+
+    同じ uid は足さない（2 度載らない）。仕事ごとの資料の区分も継ぐ。送り済み・死んだ手紙は足さない。other が無い・読めないときは 0。
+    """
+    if not other.is_file() or other.resolve() == path().resolve():
+        return 0
+    try:
+        old = sqlite3.connect(other, timeout=10)
+    except sqlite3.Error:
+        return 0
+    try:
+        rows = old.execute("SELECT uid, body, task_uid, created_at FROM posts WHERE state = 'pending' ORDER BY seq").fetchall()
+        classes = old.execute("SELECT task_uid, material FROM task_class").fetchall()
+    except sqlite3.Error:
+        logger.warning("前の送り箱を読めませんでした（未送信は %s に残っています）", other.parent)
+        return 0
+    finally:
+        old.close()
+    n = 0
+    with _lock:
+        con = _db()
+        for row in rows:
+            n += con.execute("INSERT OR IGNORE INTO posts (uid, body, task_uid, created_at) VALUES (?, ?, ?, ?)", row).rowcount
+        for row in classes:
+            con.execute("INSERT OR IGNORE INTO task_class (task_uid, material) VALUES (?, ?)", row)
+    return n
+
+
 def status() -> dict:
     """送り箱の溜まり（診断・道具の返事）。待ち・死んだ手紙・いちばん古い待ちの経過秒。"""
     row = _db().execute("SELECT COALESCE(SUM(state='pending'), 0), COALESCE(SUM(state='dead'), 0), MIN(CASE WHEN state='pending' THEN created_at END) FROM posts").fetchone()
