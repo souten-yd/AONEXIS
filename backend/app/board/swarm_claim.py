@@ -168,11 +168,6 @@ def _forget(team_id: str, task_id: int) -> None:
         heartbeat.drop(link["uid"])
 
 
-def holding() -> int:
-    """この機械の配り手が持っている受け持ちの数（眠らせる前の「使っている」の判定に使える）。"""
-    return len(_links())
-
-
 def _checkpoint(link: dict, checkpoint: dict, note: str) -> None:
     """手放す前の最後の checkpoint を送り箱へ（uid は取得の番号から決まるので、何度呼んでも 1 件）。秘密らしい値・守る資料に当たれば書かない。"""
     body = {k: _clip(checkpoint.get(k), 600) for k in ("branch", "commit", "done", "next") if checkpoint.get(k)}

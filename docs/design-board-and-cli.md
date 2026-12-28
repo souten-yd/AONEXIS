@@ -1,7 +1,7 @@
 # 掲示板と CLI の集約（3 台を 1 つのように使う・U5 U6 U7 U11 U12）
 
-2026-12-28 作成。親は `PLAN-three-machines.md`。**まだ設計だけ**（コードは変えていない）。
-印: 【確】= コードか公式の文書を読んで確かめた。【推】= 推測。実機（3 台）では何も動かしていない。
+2026-12-28 作成。親は `PLAN-three-machines.md`。**段 1・2・4〜8 を作った**（枝 plan/board。どこまで出来たかは 5 節、残りは 5.1）。
+印: 【確】= コードか公式の文書を読んで確かめた。【推】= 推測。実機（3 台）では何も動かしていない（この Mac の中に AONEXIS を 2 つ起こして通した分は 5 節）。
 
 ## 0. 結論
 1. **掲示板は足さない。直す所は 4 つ**。正本は今も 1 つ（Noesis の書く先）で、各 AONEXIS は送り箱（`board/outbox.py`）に貯めて、つながったら送る。uid が同じ物は 2 度載らない。形は合っている。合っていないのは、①定期の送信と延長が「表」の機械でしか動かない、②箱の中の Claude Code・Codex の担い手から道具が呼べない、③延長の登録が再起動で消える、④明け渡しのとき自分から手放さない（期限切れを待つ）。
@@ -40,12 +40,12 @@
 ### 1.3 使われていない物（【確】grep の結果。本番の利用の記録は未確認）
 | 物 | 証拠 | 扱い |
 |---|---|---|
-| `integrations/opencode/provider.py` の `run_chat` | 呼び出し 0 | 消す |
-| `POST /opencode/run`・`GET /opencode/reports*` | `frontend/src` からの呼び出し 0（キャッシュ名の無効化だけ残る）。ワークフローの `code.agent` は関数を直接呼ぶ | 本番の記録で 0 を確かめてから、HTTP の口だけ消す |
-| `commander/team_leader.py` の `create_for_assistant` | 定義だけ | 消す |
-| `addons/agent_mcp.py` の `issue_orchestrator_token` | 定義と試験だけ | 消す（`deck.sh addon mcp` が代わり） |
-| `models_mgmt/node_board.py` の `task_candidates` | 呼び出し 0（「まだ配線しない」と書いてある） | 2.4 で使うか、消すかを段 3 で決める |
-| `board/settings.py` の `update` | 本体からの呼び出し 0。切り替えはファイルと環境変数だけ | 段 3 で設定の画面から呼ぶ（既にある「仕事の配り方」の中） |
+| `integrations/opencode/provider.py` の `run_chat` | 呼び出し 0。文書に名前が残る | **残した**（消す前に一覧を出す約束。5.1） |
+| `POST /opencode/run`・`GET /opencode/reports*` | `frontend/src` からの呼び出し 0（キャッシュ名の無効化だけ残る）。ワークフローの `code.agent` は関数を直接呼ぶ | **残した**（外の Add-on・台本が呼べる HTTP の口。本番の記録を見てから） |
+| `commander/team_leader.py` の `create_for_assistant` | 定義だけ（コード・画面・試験・文書・台本のどこにも無い） | **消した** |
+| `addons/agent_mcp.py` の `issue_orchestrator_token` | 定義と試験だけ。ただし「本番の venv の中で手で呼ぶ」作りなので、使われていないとは示せない | **残した** |
+| `models_mgmt/node_board.py` の `task_candidates` | 呼び出し 0（「まだ配線しない」と書いてある） | **消した**（板の仕事をノードが自分で取る段は作らない） |
+| `board/settings.py` の `update` | 本体からの呼び出し 0。切り替えはファイルと環境変数だけ | 段 3 で設定の画面から呼ぶ（既にある「仕事の配り方」の中）。まだ |
 
 ## 2. 掲示板
 ### 2.1 今（【確】）
@@ -61,7 +61,7 @@
 | 「表」の機械で、戻った後 | 1 分ごとの見回りが送る【確】 | 同じ |
 | **控え・貸す形の機械** | 定期の送信と延長が動かない。`main.py` が `only_active(news_loop)` の中でだけ呼ぶため【確】。書いた直後の 1 回が失敗すると、次に誰かが書くまで貯まったまま | 送信と延長だけを、全部の機械で動く小さな見回りへ出す（出来事を**作る**側 `events`・`pitfalls_tick` は表だけのまま。2 台が同じ出来事を作らない） |
 | 眠っている間 | 何も送らない。起きた後は上と同じ | 眠らせる前に 1 回送る（控えの写しと同じ位置。送れなくても眠るのは止めない） |
-| AONEXIS の再起動 | 送り箱と `swarm-links.json` は残る。**延長の登録は消える**【確】。tmux の中の実行は生き続けるので、15 分後に期限が切れ、別の担い手が同じ仕事を取り得る【推】 | 起動のとき `swarm-links.json` から延長を登録し直す。実行が無い物は手放す |
+| AONEXIS の再起動 | 送り箱と `swarm-links.json` は残る。チームの実行は「中断」になって配り直される【確】が、前の受け持ちが板に残るので、**自分で自分を断り、期限の 15 分が切れるまで配り直せない**【確・コードの読み】（初めの版の「実行は生き続ける」は誤りだった） | 起動の後に、実行の無い受け持ちを手放す。配り直しは、残っていた受け持ちを先に手放す（作った） |
 | 箱の中の Claude Code・Codex の担い手 | `board_*` も `team_split_task`・`team_handoff` も 403【確】（`maintenance/sandbox_gateway.py` の `MCP_ALLOWED_TOOLS` に無い）。足し忘れか意図かは未確認 | 担い手の箱にだけ、この 6 本を通す |
 | コンソールで人が開いた Claude Code・Codex | AONEXIS の道具を持たない【確】 | `deck.sh addon mcp` を付けて開く（3.3） |
 
@@ -70,7 +70,7 @@
 - 3 台とも Noesis と 1 回つなぐ（6 桁と指紋。今ある画面）。機械ごとに名前と権限が付くので、だれが書いたかが分かる。
 - **貸す形の機械（ゲーム PC）は、板と話さなくてよい形にする**。そこで動く担い手の受け持ちは、頼んだ側（司令塔）の配り手が持つ（今の swarm のつなぎと同じ）。貸す形に `board/` を読み込ませず、メモリを増やさない。
 - 二重に載せない: uid を仕事から決める（今の `nx-<チーム>-<番号>` の形）。新しく足す CLI の状態は `cli-<機械>-<セッション>-<回>`。
-- **交代のとき**【推・要確認】: 控えの写しには司令塔の送り箱と `board/*.json` が入る。入れ替えると、控え自身の未送信が消え、司令塔で動いていた仕事の結び付きが残る恐れがある。交代の手順に「自分の未送信を写しへ足す（uid で重複なし）」「実行の無い結び付きは手放す」を足す。
+- **交代のとき**【確】: 入れ替え（`standby/swap.py`）は送り箱ごと置き換え、控え自身の箱は `standby/kept/<時刻>/` へ退ける。消えはしないが、届かないままになっていた。起動が終わった所で、退けた箱の未送信だけを新しい箱へ足す（作った）。写しで来た結び付き（司令塔の実行の分）は、起動の後の「実行の無い受け持ちを手放す」が片づける。
 - 画面: AONEXIS に板の画面は作らない（Noesis にある）。ホームに 1 枚だけ: 「答えが要る質問 n・送り待ち n・死んだ手紙 n」→ 押すと Noesis の `/board`。
 
 ### 2.4 受け持ちが宙に浮かないために
@@ -115,31 +115,45 @@
 | 4 | 仕事の途中でゲームを始める | 0 手。work は別の機械で 1 回やり直す【確】。チームと板の受け持ちは、期限（15 分）まで待つ【推】 | **0 手**。1 分以内に手放して別の機械が続きから。板に「明け渡し → 引き継ぎ」が 1 行ずつ残る |
 | 5 | 夜のうちに AI が残した質問に、朝 Mac で答える | 3 手: Noesis を別に開く → 板 → 答える。AONEXIS のホームには出ない | **2 手**: ホームの 1 枚 → 答える。眠っていた機械の AI は、起きた後の `board_read` で読む |
 
-## 5. 足す物・まとめる物・消す物（ファイル単位）と順
-各段は、それだけで試験して出せる大きさ。前の段が無くても壊れない。
-| 段 | 種類 | ファイル | すること | 試し方 |
+## 5. 作った物と、残り（ファイル単位）
+| 段 | 状態 | ファイル | した事 | 試験 |
 |---|---|---|---|---|
-| 1 | 直す | `main.py`・`news/service.py`・`board/outbox.py`・`board/heartbeat.py` | 送信と延長を、全部の機械で動く見回りへ。起動のとき `swarm-links.json` から延長を戻す | 役を控えにした試験用の実体で、止めた Noesis の代わり（試験の偽物）を戻すと送られる。`tests/test_board_auto.py` に足す |
-| 2 | 直す | `maintenance/sandbox_gateway.py`・`commander/team_runner.py`（担い手への指示文） | 担い手の箱に板 4 本と `team_split_task`・`team_handoff` を通す。指示に「区切りで checkpoint・またぐ物は板」 | 箱の中継の試験で 403 → 通る。リーダー用・開発の作業場の箱は変わらない事 |
-| 3 | 直す | `board/swarm_claim.py`・`commander/team_dispatch.py`・`commander/remote_teams.py`・`board/settings.py`・`models_mgmt/node_board.py` | 明け渡し・切断で、配り手がすぐ手放して配り直す。設定を「仕事の配り方」の画面から。`task_candidates` を使うか消す | 偽の相手に busy・無応答を返させ、手放しと配り直しが 1 回だけ起きる。古い取得の番号が断られる |
-| 4 | 足す | `addons/desk.py`（道の表）・`commander/router.py`（読むだけ）・`frontend/src/pages/Commander.tsx`・機械の切り替えの部品 | 相手のコンソールを一覧と端末に | 2 つの試験用の実体で、相手のコンソールが並び、つなげる。許可を取り消すと切れる |
-| 5 | 足す | `commander/team_watch.py`（今ある状態の見張り）→ `board/outbox.py` | コンソールの状態が変わったら板へ 1 行（uid 固定） | 同じ変化を 2 度見ても 1 件。本文が載らない事 |
-| 6 | まとめる | 枝 one-desk-hub の `addons/tool_cli.py`・`commander/consoles.py` | `deck.sh addon mcp` に板と work を選んで出す。コンソールの CLI に実行ごとの設定で付ける | 試験用の CLI の代わり（MCP の一覧を読むだけの物）で道具が見える。利用者の設定ファイルが変わらない事 |
-| 7 | 足す | `home/summary.py`・ホームの部品 | 「動いている仕事（機械ごと）」と板の 1 枚 | 要約の試験。Noesis に届かないときは、送り待ちの数だけ出る |
-| 8 | 消す | 1.3 の表の物・`issue_orchestrator_token` とその試験 | 本番の記録で使用 0 を確かめてから | 全部の試験・地図（`route-verify`） |
-| 9 | 設定 | 3 台の Skill の台帳を noesis へ・3 台を Noesis とつなぐ | 利用者の操作（6 桁と指紋） | 3 台の書き込みが、1 つの板に機械の名前つきで並ぶ |
-| 10 | 決まれば | `models_mgmt/gateway.py`（Responses の口）・Codex の実行ごとの設定 | 7 節の答えしだい | — |
-- **足さない物**: AONEXIS の中の 2 つ目の掲示板・新しい台帳・CLI ごとの収集の常駐・Claude Code の向き先の切り替え・板の画面の作り直し。
-- ほかの領域との境: 明け渡しの合図と「使っている」の数え方は `design-power-and-handover.md`、交代の手順は `design-standby.md`、貸す形に読み込む部品は `design-one-code.md` と合わせる。段 3 と 2.3 の交代は、そちらが決まってから。
-- 効果の数字（前と後で計る）: 流れ 1〜5 の手数・明け渡しから配り直しまでの秒・控えの機械の送り待ちの最大の時間・常駐のメモリ（貸す形に `board/` を読み込まない事）。
+| 1 | 済 | `board/delivery.py`（新）・`main.py`・`news/service.py`・`board/swarm_claim.py` | 送信と延長を、表・控えのどちらでも動く見回りへ（検証用の実体では `CONTROL_DECK_BOARD_AUTO=1` のときだけ）。起動の後に、実行の無い受け持ちを手放す。配り直しは前の受け持ちを先に手放す | `test_board_delivery.py` |
+| 1 | 済 | `standby/swap.py`・`board/outbox.py`（`adopt`） | 交代で、控えの間の未送信を新しい送り箱へ足す | 同上 |
+| 2 | 済 | `maintenance/sandbox_gateway.py`（`TEAM_WORKER_TOOLS`・`--team-worker`）・`maintenance/cli_box.py`・`commander/team_runner.py` | 担い手の箱にだけ、板 4 本と swarm の 2 本を通す。板で受け持った担い手に、checkpoint の残し方を 1 段落 | `test_sandbox_gateway.py`・`test_board_delivery.py` |
+| 3 | **半分** | `board/swarm_claim.py`（`release`） | 受け持ちを 1 回だけ手放す関数（最後の checkpoint つき）まで。**呼ぶ所は 5.1** | `test_board_delivery.py` |
+| 4 | 済（つなぐ画面は残り） | `addons/desk.py`（道 4 本）・`frontend/src/features/commander/FarConsoles.tsx`（新）・`pages/Commander.tsx` | 相手のコンソールの一覧・CLI の一覧・開く・1 つ閉じるを通す。手元の一覧の下に、起きている機械の分を並べる | `test_desk.py`・`e2e/commander-far-consoles.spec.ts` |
+| 5 | 済 | `board/cli_events.py`（新）・`commander/resume.py`・`board/settings.py`（`cli_events`。既定は入） | CLI が作業中から抜けたら、板へ 1 行（機械・CLI・プロジェクト・状態・変更の数。画面の文字は載せない） | `test_board_cli_events.py` |
+| 6 | 済 | `addons/tool_cli.py`・`addons/agent_mcp.py`（`CLI_EXTRA`）・`commander/consoles.py`・`board/settings.py`（`console_tools`。既定は切） | `./deck.sh addon … --with board,work`。コンソールで開く Claude Code・Codex へ、実行の引数で付ける切り替え | `test_addon_tool_cli.py`・`test_board_cli_events.py` |
+| 7 | 一部 | `board/outbox.py`（`notices`）・`alerts/home_notice.py` | 10 分より長く届かない書き込み・断られた書き込みを、ホームの要対応へ（画面は足していない） | `test_board_delivery.py` |
+| 8 | 一部 | `models_mgmt/node_board.py`・`commander/team_leader.py` | 1.3 のうち 2 つを消した | 全部の試験・地図 |
+
+**2 つの AONEXIS で通した事**（この Mac の中。Noesis は偽物。2026-12-28）: 動いている間はすぐ届く → 止めると送り箱に貯まる → 戻すと、だれも書かなくても 76 秒で届く → もう 1 周しても、どれも 1 回だけ。推論 PC 役の端末に付けたコンソールが、Mac 役の `/at/<機械>/commander/consoles` に状態つきで並ぶ → 設定・アカウント・一括で閉じるは通らない → 許可を取り消すと 403 で切れ、相手のコンソールは残る。
+
+### 5.1 残り（引き継ぐ人へ）
+| 何 | どこへ | 待っている物 |
+|---|---|---|
+| **明け渡し・切断で手放す**: `swarm_claim.release(team_id, task_id, 理由, {"branch", "commit", "done", "next"})` を呼ぶ | 貸した機械が busy を返した所・2 回続けて届かなかった所（`commander/remote_teams.py` の見張り）と、番人の明け渡しの合図を受ける所。手放した後は、今ある配り直し（`team_dispatch`）がそのまま働く | 電源のチームの「途中の仕事の引き継ぎ」（`design-power-and-handover.md`） |
+| **眠らせる前に 1 回送る**: `outbox.flush(force=True)` | 自動で眠らせる直前（控えの写しと同じ位置。送れなくても眠るのは止めない） | 同上 |
+| **取得中は眠らせない**: `swarm-links.json` に結び付きがある間は「使っている」に数える | `models_mgmt/node_status.py` の `in_use`（今の数え方は未確認） | 同上 |
+| 相手のコンソールに**つなぐ・開く**画面 | 枝 one-desk-b の機械の切り替え（`api/machine.ts` の `DESK` に `commander` を足す）。裏の道は通してある | one-desk-b の取り込み |
+| ホームの「答えが要る質問 n」 | Noesis の板の読む口の返す形を、本物で確かめてから（今は Noesis の診断に出る） | 本物の Noesis |
+| `swarm_claim` を入にする・設定の画面から切り替える | 3 台がつながり、2.4 の表を壊して試してから | 実機 |
+| 普通の端末で人が起こした CLI を、コンソールの一覧にも出す | 板への 1 行（段 5）は出る。一覧は Nexarch のコンソールだけ | 要るか決める |
+| 残した未使用の口（`POST /opencode/run`・`GET /opencode/reports*`・`run_chat`・`issue_orchestrator_token`） | 本番の記録で 0 を確かめた後に消す | 本番の記録 |
+| Skill の台帳を 3 台とも noesis へ・3 台を Noesis とつなぐ | 利用者の操作（6 桁と指紋） | 実機 |
+- **足さなかった物**: AONEXIS の中の 2 つ目の掲示板・新しい台帳・CLI ごとの収集の常駐・Claude Code の向き先の切り替え・板の画面・Codex を手元の LLM へ向ける口（後で決める）。
+- 効果の数字（前と後で計る）: 流れ 1〜5 の手数・明け渡しから配り直しまでの秒・控えの機械の送り待ちの最大の時間・常駐のメモリ（貸す形に `board/` を読み込まない事）。**実機でまだ計っていない**。
 
 ## 6. 未確認と、確かめ方
 | 未確認 | 確かめ方 |
 |---|---|
 | 本番で板がどれだけ使われているか（送り箱の件数・死んだ手紙・claim の回数） | 利用者に聞いてから、司令塔の `data/board/outbox.sqlite3` を読むだけで数える |
-| 箱の担い手の 403 は、足し忘れか意図か | `sandbox_gateway.py` の履歴と PR の文を読む。意図なら段 2 は板 4 本だけに絞る |
+| 箱の担い手の 403 は、足し忘れか意図か | 履歴を読んだが、意図を書いた文は無かった（表は開発の作業場の箱のために出来、担い手の中継がそのまま使った）。OpenCode の担い手は同じ道具を呼べていたので、足し忘れとして 6 本を通した。上流は今まで通り、担い手の鍵の範囲で確かめる |
 | 相手の機械で動くチームに、板の受け持ちが正しく付くか（`remote_teams` と `swarm_claim` の組み合わせ） | 試験用の実体 2 つで、遠いチームの開始・busy・切断を流す（本番から閉じた場所で） |
-| 交代のとき、控えの未送信と結び付きがどうなるか（2.3） | `standby/` の入れ替えの所を読み、試験用の 2 つで交代して送り箱を見くらべる |
+| 交代で、未送信が本当に引き継がれるか | コードを読んで直し、部品の試験は通した。2 つの実体で交代を最後まで流す試しは、まだ |
+| CLI の様子が板へ出る所（段 5）を、動いている実体で | 部品の試験だけ。見回りは検証用の実体では動かないので、実機で CLI を 1 つ動かして板を見る |
+| コンソールへ付ける MCP（`console_tools`）が、本物の Claude Code・Codex で効くか | 引数の組み立てだけ確かめた。既定は切。実機で入にして、道具の一覧が出るかを見る（ログインの中身は読まない） |
 | Noesis の側の期限・再開待ち・問い合わせの実際の秒数 | Noesis の試験と設定を読む（この文書の 15 分・30 分は AONEXIS 側の文からの写し） |
 | 眠らせる判定が、取得中の仕事を「使っている」に数えるか | `models_mgmt/node_status.py` の `in_use` を読む。数えていなければ段 3 で足す |
 | OpenCode で、眠っている機械のモデルを選んだとき起きて続くか・ゲーム中に回るか | 3 台がつながった後、実機で流れ 2 を 3 通り（起きている・眠り・ゲーム中） |
@@ -148,7 +162,7 @@
 | Claude Code・Codex の実行ごとの MCP の渡し方が、箱の外（コンソール）でも同じに効くか | 試験用のフォルダで、道具の一覧が出るかだけを見る（ログインの中身は読まない） |
 | 今の手数（4 節） | 3 台がつながった後、画面を実際に操作して数え直す |
 
-## 7. 決めてほしいこと
-1. **Noesis の書く先（板の正本）をどこに置くか**。勧めは今のまま家のハブ（いつも動く・3 台のどれが落ちても板は生きる）。司令塔へ移すと、司令塔が落ちている間は 3 台とも送り箱に貯めるだけになる。
-2. **Codex を手元の LLM へ向ける口を作るか**。勧めは「今は作らない」（手元の LLM は OpenCode で使える。ゲートウェイに形の違う口が増え、保守が要る）。
-3. **1.3 の未使用の口を消してよいか**（本番の記録で 0 を確かめた後）。
+## 7. 決めた事（2026-12-28）
+1. 板の正本は今のまま Noesis の書く先（家のハブ）。いつも動いていて、3 台のどれが落ちても残る。
+2. Codex を手元の LLM へ向ける口は、今は作らない（OpenCode で足りる）。要るようになったら、ゲートウェイに Responses の口を足す所から。
+3. 使われていない口は、コード・画面・iOS のアプリ・文書・試験のどこからも呼ばれていないと示せた物だけ消す。HTTP の口は、本番の記録を見てから。

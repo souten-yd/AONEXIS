@@ -114,13 +114,12 @@ def test_stopped_noesis_gets_backlog_exactly_once_when_it_returns(hub, monkeypat
 def test_release_once_with_checkpoint(hub):
     swarm_claim._save({"t0001:3": {"uid": "nx-t0001-3", "token": 9, "paths": []}})      # noqa: SLF001
     heartbeat.register("nx-t0001-3", 9)
-    assert swarm_claim.holding() == 1
     assert swarm_claim.release("t0001", 3, "ゲームが始まったので明け渡す", {"branch": "task/x", "done": "画面の半分", "next": "残りのボタン"})
     assert hub.posts == ["handover-nx-t0001-3-9"] and hub.moves() == [("/board/tasks/nx-t0001-3/transition", "resume")]
     assert hub.calls.index(next(c for c in hub.calls if c[0] == "/board/posts")) < hub.calls.index(next(c for c in hub.calls if c[0].endswith("/transition")))      # 番号が生きているうちに checkpoint
     body = json.loads(outbox._db().execute("SELECT body FROM posts").fetchone()[0])      # noqa: SLF001
     assert body["kind"] == "checkpoint" and body["token"] == 9 and body["task_uid"] == "nx-t0001-3" and body["body"]["next"] == "残りのボタン"
-    assert swarm_claim.link_of("t0001", 3) is None and "nx-t0001-3" not in heartbeat.active() and swarm_claim.holding() == 0
+    assert swarm_claim.link_of("t0001", 3) is None and "nx-t0001-3" not in heartbeat.active() and len(swarm_claim._links()) == 0
     assert not swarm_claim.release("t0001", 3, "もう 1 度") and len(hub.moves()) == 1      # 2 度目は板へ行かない
 
 
@@ -129,7 +128,7 @@ def test_release_skips_secret_checkpoint_and_survives_outage(hub):
     assert swarm_claim.release("t0001", 3, "明け渡す", {"next": "鍵は sk-" + "a" * 40})
     assert hub.posts == [] and len(hub.moves()) == 1      # 秘密らしい値は書かないが、手放しはする
     hub.down = True
-    assert swarm_claim.release("t0001", 4, "切れた") and swarm_claim.holding() == 0      # 届かなくても結び付きは消える（板の期限が後始末する）
+    assert swarm_claim.release("t0001", 4, "切れた") and len(swarm_claim._links()) == 0      # 届かなくても結び付きは消える（板の期限が後始末する）
 
 
 def test_acquire_releases_leftover_claim_first(hub, monkeypatch):
@@ -156,7 +155,7 @@ def test_release_orphans_only_drops_runless_claims(hub, monkeypatch):
     monkeypatch.setattr(team_runner, "is_active", lambda tid, n: n == 4)
     assert swarm_claim.release_orphans() == 2
     assert sorted(p for p, _ in hub.moves()) == ["/board/tasks/nx-gone-1/transition", "/board/tasks/nx-t0001-3/transition"]
-    assert swarm_claim.holding() == 3 and swarm_claim.release_orphans() == 0
+    assert len(swarm_claim._links()) == 3 and swarm_claim.release_orphans() == 0
 
 
 def test_worker_gets_board_hint_only_when_linked_and_relay_is_team_worker():

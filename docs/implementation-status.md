@@ -1,5 +1,20 @@
 # 実装状況
 
+## 2026-12-28 [共通] 掲示板を 3 台で使えるようにし、ほかの機械の CLI の様子を集める
+
+設計と残りは `docs/design-board-and-cli.md`（5 節が作った物、5.1 が残り）。板の正本は今まで通り Noesis。AONEXIS の中に 2 つ目の板は作っていない。
+
+- **控えの機械でも届く**（`board/delivery.py`）: 送り箱の送信と期限の延長が、表の機械だけの見回りの中にあった。全部の機械で動く見回りへ出した（出来事を作る側は表だけのまま）。
+- **受け持ちを宙に浮かせない**（`board/swarm_claim.py`）: `release` が、最後の checkpoint を残して 1 回だけ手放す。起動の後に、実行の無い受け持ちを手放す。配り直しは、前の受け持ちを先に手放す（前は、期限の 15 分が切れるまで自分で自分を断った）。
+- **交代で未送信を失わない**（`standby/swap.py`・`outbox.adopt`）: 入れ替えで退けた、控えの間の送り箱の未送信を、新しい箱へ足す。
+- **箱の担い手も板を使える**（`sandbox_gateway.TEAM_WORKER_TOOLS`）: 箱の中の Claude Code・Codex の担い手だけ、板 4 本と swarm の 2 本が 403 だった。担い手の中継にだけ通す。
+- **CLI の様子を集める**: 作業中から抜けたら板へ 1 行（`board/cli_events.py`。画面の文字は載せない）。相手のコンソールを手元の Nexarch の画面に並べる（`addons/desk.py` の道 4 本・`FarConsoles.tsx`）。
+- **端末の口に板と work**（`./deck.sh addon … --with board,work`）。コンソールの Claude Code・Codex へ自動で付ける切り替えは、既定で切（`console_tools`）。
+- **ホームの要対応**: 10 分より長く届かない書き込み・断られた書き込み。
+- **消した**: 呼ばれていなかった `node_board.task_candidates`・`team_leader.create_for_assistant`。
+- 試験: `test_board_delivery.py`・`test_board_cli_events.py`（新）、`test_sandbox_gateway.py`・`test_desk.py`・`test_addon_tool_cli.py`（足した）、画面は `commander-far-consoles.spec.ts`。この Mac に AONEXIS を 2 つ起こし、偽の Noesis を止めて戻すと 76 秒で 1 回ずつ届くこと、相手のコンソールが並び、許可を取り消すと切れることを通した。
+- 未確認: 本物の Noesis・3 台の実機・本物の Claude Code と Codex（MCP の付け方）・交代を最後まで流した後の送り箱・CLI の様子が板へ出る所（見回りは検証用の実体では動かない）。明け渡しのとき `release` を呼ぶ所は、電源の引き継ぎの実装を待つ。
+
 ## 2026-12-28 [共通] 借りた Add-on を OpenCode・Claude・Codex・端末から使う。機械の間を 1 つの束でつなぎ、速くする
 
 約束と実測は `docs/addon-lending.md`「どこから使えるか」「速さ」。
