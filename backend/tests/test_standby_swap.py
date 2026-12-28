@@ -17,6 +17,7 @@ import pytest
 from cryptography.fernet import Fernet
 
 from app.security import crypto
+from app.knowledge import access_gate, store
 from app.standby import incoming, manifest, role, swap
 from app.standby.snapshot import Item, blocks_of
 
@@ -63,6 +64,8 @@ def box(tmp_path, monkeypatch):
     for module in (manifest, swap):
         monkeypatch.setattr(module, "codedev_dir", lambda: projects)
     monkeypatch.setattr(manifest, "main_db", lambda: data / "control-deck.db")
+    # Local epoch belongs to the synthetic box, never the actual application.
+    monkeypatch.setattr(access_gate, "override_path", lambda: data / "knowledge/access_rules.json")
     monkeypatch.setattr("app.standby.snapshot.FREE_MARGIN", 0)
     crypto._fernet_material.cache_clear()
     make_db(data / "control-deck.db", "控え", {1: "other", 2: "owner"})
@@ -98,13 +101,13 @@ def box(tmp_path, monkeypatch):
 
 
 def tree(root: Path) -> dict[str, bytes]:
-    """入れ替えの置き場と、控えの記録を除いた中身。空の -wal は、読むだけで開いたときにも出来るので数えない。"""
+    """User data only; omit standby records, local Knowledge activation epoch, and empty SQLite sidecars."""
     found = {}
     for folder, _, names in os.walk(root):
         for name in names:
             path = Path(folder, name)
             rel = path.relative_to(root).as_posix()
-            if not rel.startswith(("data/standby/", "CodeDEV/.aonexis-standby/")) and not rel.endswith("-shm"):
+            if not rel.startswith(("data/standby/", "CodeDEV/.aonexis-standby/")) and not rel.endswith("-shm") and rel != "data/knowledge/access_rules.asset-epoch":
                 body = os.readlink(path).encode() if path.is_symlink() else path.read_bytes()
                 if body or not rel.endswith("-wal"):
                     found[rel] = body
@@ -272,3 +275,67 @@ def test_many_stops_in_a_row_still_return_to_the_old_data(box, monkeypatch):
     write_and_die(box / "data/control-deck.db", "初めての起動")
     swap.at_startup()
     assert marks(box / "data/control-deck.db") == ["控え", "書きかけ"]
+
+
+def test_knowledge_epoch_changes_only_on_actual_activation_and_return(box):
+    """Normal standby transfer invalidates an old processing scope without editing the archive."""
+    first = access_gate.asset_policy_snapshot()
+    prepare()
+    swap.at_startup()    # unarmed staging is never activation
+    assert access_gate.asset_policy_snapshot() == first
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    active = access_gate.asset_policy_snapshot()
+    assert active[0] != first[0] and active[1] == first[1]
+    with pytest.raises(store.KnowledgeError, match="資料の規則が変わった"):
+        access_gate.verify_asset_policy(first, active)
+    assert_new(box)
+    # Returning user data is another activation, even for identical source rows.
+    swap.at_startup()
+    returned = access_gate.asset_policy_snapshot()
+    assert len({first[0], active[0], returned[0]}) == 3
+    assert returned[1] == first[1]
+    access_gate.verify_asset_policy(returned, returned)
+    assert marks(box / "data/knowledge/general.sqlite3") == ["控えの知識"]
+    assert swap.last()["result"] == "returned"
+
+
+def test_knowledge_activation_epoch_is_machine_local(box):
+    """The fence never becomes part of a transferable snapshot or old-user-data archive."""
+    access_gate.asset_policy_snapshot()
+    assert manifest.classify("knowledge/access_rules.asset-epoch").kind == "own"
+    prepare()
+    swap.arm()
+    assert not any(entry["path"] == "knowledge/access_rules.asset-epoch" for entry in swap._entries())
+
+
+def test_knowledge_epoch_persists_after_completed_activation(box):
+    """Successful activation retires prior scopes but ordinary restart keeps the new epoch."""
+    initial = access_gate.asset_policy_snapshot()
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    active = access_gate.asset_policy_snapshot()
+    assert active[0] != initial[0]
+    swap.started()
+    swap.at_startup()
+    assert access_gate.asset_policy_snapshot() == active
+    assert_new(box)
+
+
+def test_knowledge_epoch_write_failure_does_not_activate(box, monkeypatch):
+    """Do not move a prepared dataset unless the activation fence can be persisted."""
+    initial = access_gate.asset_policy_snapshot()
+    before = tree(box)
+    prepare()
+    swap.arm()
+
+    def disk_problem():
+        raise store.KnowledgeError("資料の規則の版を更新できません")
+
+    monkeypatch.setattr(access_gate, "invalidate_for_storage_activation", disk_problem)
+    with pytest.raises(store.KnowledgeError, match="版を更新できません"):
+        swap.at_startup()
+    assert tree(box) == before and swap.state()["step"] == "armed"
+    assert access_gate.asset_policy_snapshot() == initial

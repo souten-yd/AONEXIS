@@ -136,3 +136,35 @@ def test_concurrent_config_writes_do_not_collide_on_tmp_name(nas):
     assert not errors, errors
     assert not list(storage.config_path().parent.glob("knowledge-storage*.tmp"))
     assert storage.load()["version"] == 1
+
+
+def test_knowledge_backup_is_offline_byte_faithful_not_activation(nas, tmp_path):
+    """Copy the archived generation faithfully and retain the active dataset unchanged."""
+    import hashlib
+    import json
+    import sqlite3
+    from contextlib import closing
+
+    from app.knowledge import access_gate, backup, storage, store
+
+    _add_target(nas)
+    cfg = storage.load()
+    cfg["backup"]["targets"] = ["nas"]
+    storage.save(cfg)
+    store.create_collection("offline-restoration")
+    ref, generation = store.capture_asset_collection("offline-restoration")
+    store.add_document("offline-restoration", [store.NewChunk("架空の資料")])
+    current_epoch = access_gate.asset_policy_snapshot()
+    taken = backup.run_backup()[0]
+    assert taken["ok"]
+    archived = nas / "backups" / taken["stamp"]
+    restored = backup.restore_to("nas", taken["stamp"], tmp_path / "restored-copy")
+    path = tmp_path / "restored-copy/general.sqlite3"
+    manifest = json.loads((archived / "manifest.json").read_text())
+    assert restored["shards"]["general"]["documents"] == 1
+    assert hashlib.sha256(path.read_bytes()).hexdigest() == manifest["files"]["general.sqlite3"]["sha256"]
+    with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)) as conn:
+        assert conn.execute("SELECT generation FROM asset_collection_incarnations WHERE collection_id=?", (ref.id,)).fetchone()[0] == generation
+    assert store.capture_asset_collection("offline-restoration")[1] == generation
+    assert access_gate.asset_policy_snapshot() == current_epoch
+    assert not (path.parent / "access_rules.asset-epoch").exists()

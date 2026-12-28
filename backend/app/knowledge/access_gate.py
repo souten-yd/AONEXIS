@@ -132,7 +132,7 @@ def _asset_policy_stamp(fd: int) -> tuple[bytes, str]:
 def asset_policy_scope(*, change: bool = False):
     """Serialize opted-in asset publication with the application's rule writers.
 
-    External file editors and whole storage restores are not part of this lock.
+    External file editors and uncoordinated whole storage restores are not part of this lock.
     """
     path = override_path().with_suffix(".asset-epoch")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -156,6 +156,17 @@ def asset_policy_scope(*, change: bool = False):
         yield lambda: _asset_policy_stamp(fd)
     finally:
         os.close(fd)
+
+
+def invalidate_for_storage_activation() -> None:
+    """Retire previous processing scopes before a stopped server activates another dataset.
+
+    This keeps the machine-local epoch distinct from archived collection generations.
+    Call only before storage replacement, with the application stopped; this is not
+    a general live restore lock and does not alter the archived policy or documents.
+    """
+    with asset_policy_scope(change=True):
+        pass
 
 
 def asset_policy_snapshot() -> tuple[bytes, str]:

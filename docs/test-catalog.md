@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 587 ファイル、7095 テスト（目的の未記入 7 ファイル）
+- backend: 587 ファイル、7100 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -3985,6 +3985,7 @@
 - `test_unmounted_target_is_not_written_and_blobs_move_later`
 - `test_backup_verify_and_restore_to_an_empty_directory`
 - `test_concurrent_config_writes_do_not_collide_on_tmp_name` — 目的: 設定の書き込み（save・_write_raw）を複数のスレッドが同時に行っても FileNotFoundError にならず、設定が壊れないこと。
+- `test_knowledge_backup_is_offline_byte_faithful_not_activation` — Copy the archived generation faithfully and retain the active dataset unchanged.
 
 ### backend/tests/test_knowledge_store.py
 
@@ -8884,6 +8885,10 @@
 - `test_a_failure_to_move_returns_to_the_old_data` — ファイルを動かせない（空きが無い・権限）ときは、その場で元へ戻して起動する。
 - `test_a_broken_copy_is_refused_before_anything_moves` — 写しが壊れている・鍵が合わないときは、いまのデータに触る前に断る。
 - `test_many_stops_in_a_row_still_return_to_the_old_data` — 置いている途中で 2 回落ち、初めての起動でも落ちたとき。書きかけ（-wal）が残っていても、元の中身へ戻る。
+- `test_knowledge_epoch_changes_only_on_actual_activation_and_return` — Normal standby transfer invalidates an old processing scope without editing the archive.
+- `test_knowledge_activation_epoch_is_machine_local` — The fence never becomes part of a transferable snapshot or old-user-data archive.
+- `test_knowledge_epoch_persists_after_completed_activation` — Successful activation retires prior scopes but ordinary restart keeps the new epoch.
+- `test_knowledge_epoch_write_failure_does_not_activate` — Do not move a prepared dataset unless the activation fence can be persisted.
 
 ### backend/tests/test_strata_catalog.py
 
@@ -12053,7 +12058,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 844・試験 7821・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 844・試験 7826・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

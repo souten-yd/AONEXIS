@@ -67,7 +67,7 @@ RULES: tuple[Rule, ...] = (
     *_rules("own", "ファン・電源・電気代・画面・常駐・端末", "amd-fan-*", "companion/diag", "companion/usb-*.json", "cpu-fan.json", "gpu-tuning.json", "power-schedule.json", "electricity-llm.json", "server-mode.json", "remote_desktop.json", "services",
             "terminal-automation", "terminal-tmux.conf", "scripts"),
     *_rules("own", "Nexarch のチーム・ログイン・開発の作業場（動かしている機械の端末と結び付いている）", "ai-commander/*", "approvals", "gate-code", "sandboxes", "workspaces"),
-    *_rules("own", "途中の仕事（動かしていた機械でだけ続けられる）", "jobs", "work", "chat_resume", "project-lab/live", "knowledge/uploads", "knowledge/imports", "uploads", "knowledge/knowledge-snap-*"),
+    *_rules("own", "途中の仕事（動かしていた機械でだけ続けられる）", "knowledge/access_rules.asset-epoch", "jobs", "work", "chat_resume", "project-lab/live", "knowledge/uploads", "knowledge/imports", "uploads", "knowledge/knowledge-snap-*"),
     *_rules("own", "更新の控え・ログ・診断・一時の物・取り直せる物", "devdata-seeded.json", "updates", "backups", "migration-backups", ".control-deck.db.migration.lock", "logs", "news/*.log", "diagnostics", "security", "trash", "tmp", "cache",
             "noesis-replica", "ocw-ocr", "knowledge/backups", "knowledge/README.txt", "knowledge/.controldeck-knowledge"),
 )

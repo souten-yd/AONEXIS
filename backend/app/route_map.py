@@ -468,7 +468,7 @@ ROUTES: tuple[Route, ...] = (
           "控えと交代の設定（Settings の「別の機械」→「控えと交代」）。控えを決める・許可する・写す時の決まり・いま写す・こちらを表にする・表に戻す・取り残された会話の取り込み・退けたデータの削除（/api/v1/standby）",
           ("auth", "approval", "audit", "no_secrets"),
           _o("standby/router.py", "standby/peer.py", "standby/link.py", "standby/leftover.py", "standby/swap.py", "standby/restart.py"), "ui",
-          "settings.manage だけ（画面の上の知らせ /standby/banner はログインした人）。交代は人が押す。入れ替えは次の起動の最初に行い、どこで止まっても元のままか全部かの 1 つに決まる。元のデータは人が消すまで残す。取り込みは自分の会話だけで、上書きしない"),
+          "settings.manage だけ（画面の上の知らせ /standby/banner はログインした人）。交代は人が押す。入れ替えは次の起動の最初に行い、どこで止まっても元のままか全部かの 1 つに決まる。元のデータは人が消すまで残す。実際の入れ替え・戻す処理の前には、この機械の Knowledge 処理許可の版を更新する（失敗なら起動を止め、資料・写しは書き換えない）。支度の中止・通常再起動では版を変えない。取り込みは自分の会話だけで、上書きしない"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
           "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
           ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
