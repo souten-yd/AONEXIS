@@ -302,7 +302,7 @@ class Later(BaseRoute):
         self.app, self.path = app, path
         self.routers = [row for row in ROUTERS if row.lend == path]
         self.start = self.routers[0].prefix + path
-        self.lock = asyncio.Lock()
+        self.loading: asyncio.Task | None = None
 
     def matches(self, scope: Scope) -> tuple[Match, Scope]:
         ours = scope["type"] in ("http", "websocket") and f"{scope['path']}/".startswith(f"{self.start}/")
@@ -318,13 +318,16 @@ class Later(BaseRoute):
         await self.app.router(scope, receive, send)
 
     async def ready(self) -> None:
-        async with self.lock:
-            if self not in self.app.router.routes:
-                return
-            loops = [row for row in LOOPS if row.lend == self.path]
-            await asyncio.to_thread(lambda: [load(row.where) for row in (*self.routers, *loops)])      # 1 秒ほど。その間も、ほかの要求に答える
-            if first := _start(self.app, loops):
-                await asyncio.wait(first)
-            include(self.app, self.routers)
-            self.app.router.routes.remove(self)
-            logger.info("%s を読み込みました（ほかの機械から使われたか、前の起動の続きがあるため）", self.start)
+        """1 度だけ読み込む。待っている要求が途中でやめても、読み込みは最後まで進める（半端に止めると、常駐の仕事が二重になる）。失敗したら、次の要求でやり直す。"""
+        if self.loading is None or self.loading.done() and (self.loading.cancelled() or self.loading.exception()):
+            self.loading = asyncio.create_task(self._load())
+        await asyncio.shield(self.loading)
+
+    async def _load(self) -> None:
+        loops = [row for row in LOOPS if row.lend == self.path]
+        await asyncio.to_thread(lambda: [load(row.where) for row in (*self.routers, *loops)])      # 0.1〜1 秒。その間も、ほかの要求に答える
+        if first := _start(self.app, loops):
+            await asyncio.wait(first)
+        include(self.app, self.routers)
+        self.app.router.routes.remove(self)
+        logger.info("%s を読み込みました（ほかの機械から使われたか、前の起動の続きがあるため）", self.start)

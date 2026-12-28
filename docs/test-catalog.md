@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 587 ファイル、7198 テスト（目的の未記入 7 ファイル）
+- backend: 587 ファイル、7200 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、734 テスト
 
 ## backend（backend/tests）
@@ -5003,6 +5003,7 @@
 - `test_metrics_history_selects_minute_and_hour_resolution`
 - `test_metrics_history_keeps_raw_resolution_for_full_day`
 - `test_metrics_history_fills_the_part_before_a_restart_with_minutes` — 目的: 本体を起動し直した直後も、ホームの線が前の時間を含むこと。
+- `test_a_day_of_raw_points_stays_small` — 目的: 2 秒ごとの値を 1 日分溜めても、本体のメモリが太らないこと。
 
 ### backend/tests/test_metrics_stream.py
 
@@ -6453,6 +6454,7 @@
 
 - `test_lend_keeps_the_lending_entries_and_does_not_load_the_rest` — 目的: 貸す口は動き、画面と重い部品は無いこと。司令塔が 30 秒ごとに様子を聞いても、軽いままであること。
 - `test_a_connected_machine_loads_only_what_it_uses` — 目的: 許可を確かめた後の要求だけが読み込みの引き金になり、使った道の分だけ増えること。
+- `test_loading_survives_a_request_that_gives_up` — 目的: 読み込みを待つ要求が途中でやめても・同時に何件来ても、口と常駐の仕事が 1 回だけ付くこと。失敗した読み込みは、次の要求でやり直すこと。
 - `test_a_run_left_by_the_last_start_is_watched_before_anyone_asks` — 目的: 起動し直す前から動いている Project Lab の実行を、だれも画面を開かなくても見張ること（見張らないと「使用中」のままになり、この機械が眠れない）。
 - `test_a_machine_in_a_standby_pair_stays_full` — 目的: 控えの組にいる機械に貸す専用と書いても、代わりを務められる全部の形で起き、理由が記録に残ること。
 - `test_the_table_matches_the_real_parts` — 目的: 表に書いた部品がどれも在り、初めて使われたときに読む道が、その口の本当の道と合い、ほかの機械に開けた道（desk の ROUTES）が貸す専用の形でも全部答えられること。
@@ -12174,8 +12176,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 846・試験 7932・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 356 件
+- 試験ファイル 846・試験 7934・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 357 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12321,6 +12323,7 @@
   - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
+  - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/collector.py。評価: 本物の測定を 1 日分の件数に延ばした大きさが 40 MB に収まる。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `vram_gate.wait_for_room・mlx.start_bytes。評価: 実測と同じ数字で通り、重み＋計算用 1 GiB に足りなければ数字つきで断る。 機械に載るかの判断（required_bytes）は、文脈いっぱいの分を含んだまま。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）

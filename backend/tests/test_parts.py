@@ -116,6 +116,53 @@ out["left"] = [route.path for route in app.router.routes if isinstance(route, pa
     assert out["log"].count("/api/v1/chat を読み込みました") == 1
 
 
+def test_loading_survives_a_request_that_gives_up(monkeypatch):
+    """目的: 読み込みを待つ要求が途中でやめても・同時に何件来ても、口と常駐の仕事が 1 回だけ付くこと。失敗した読み込みは、次の要求でやり直すこと。
+    評価: 偽の部品を遅く読み込ませ、1 件を取り消し、残りを同時に待つ。1 回目の読み込みは失敗させる。対象: file:backend/app/parts.py。"""
+    import asyncio
+    import time
+
+    from fastapi import APIRouter, FastAPI
+
+    from app import parts
+
+    calls: list[str] = []
+
+    async def forever():
+        calls.append("loop")
+        await asyncio.sleep(60)
+
+    def load(where):
+        calls.append(where)
+        time.sleep(0.05)
+        if calls == ["x:router"]:
+            raise ImportError("1 回目だけ失敗")
+        return forever if where == "x:loop" else APIRouter()
+
+    async def scenario():
+        app = FastAPI()
+        app.state.here, app.state.loops = set(), []
+        later = parts.Later(app, "/x")
+        app.router.routes.append(later)
+        with pytest.raises(ImportError):
+            await later.ready()
+        calls.clear()
+        calls.append("2 回目")
+        gave_up = asyncio.create_task(later.ready())
+        await asyncio.sleep(0.01)
+        gave_up.cancel()
+        await asyncio.gather(later.ready(), later.ready())
+        await asyncio.sleep(0)
+        assert later not in app.router.routes and len(app.state.loops) == 1 and calls.count("loop") == 1
+        for task in app.state.loops:
+            task.cancel()
+
+    monkeypatch.setattr(parts, "ROUTERS", (parts.Router("x:router", "/x"),))
+    monkeypatch.setattr(parts, "LOOPS", (parts.Loop("x:loop", "/x"),))
+    monkeypatch.setattr(parts, "load", load)
+    asyncio.run(scenario())
+
+
 def test_a_run_left_by_the_last_start_is_watched_before_anyone_asks(tmp_path):
     """目的: 起動し直す前から動いている Project Lab の実行を、だれも画面を開かなくても見張ること（見張らないと「使用中」のままになり、この機械が眠れない）。
     評価: 動いている記録がある DB で起こすと、頼まれる前に Project Lab が読み込まれる。終わった記録だけなら読み込まれない。対象: file:backend/app/parts.py。"""
