@@ -335,6 +335,9 @@ class _Part:
         self.done, self.digest = 0, hashlib.sha256()
 
     def room(self, size: int) -> None:
+        from app.maintenance.service import require_room
+
+        require_room("成果物の受け取り", _path(self.record).parent)     # DiskTight は OSError（ENOSPC）。下の断りと同じ扱いになる
         free = shutil.disk_usage(_path(self.record).parent).free
         if free < size + RESERVE:
             raise OSError(errno.ENOSPC, f"空きが足りません（この成果物は {size / 1024 ** 2:,.0f} MB、空きは {free / 1024 ** 2:,.0f} MB）")

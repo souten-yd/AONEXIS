@@ -6,6 +6,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import DeclarativeBase, Session, sessionmaker
 
 from app.config import db_url
+from app.sqlite_sync import CHECKPOINT_SYNC
 
 
 class Base(DeclarativeBase):
@@ -43,6 +44,9 @@ if _sqlite:
     def _set_sqlite_pragma(dbapi_connection, _record):  # noqa: ANN001
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA journal_mode=WAL")
+        # 会話・Job・利用者・監査。書いたと答えた物を、OS が落ちても失わない段（今までも SQLite の既定でこの値。明記する）
+        cursor.execute("PRAGMA synchronous=FULL")
+        cursor.execute(CHECKPOINT_SYNC)
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.execute("PRAGMA busy_timeout=5000")
         cursor.close()

@@ -6,16 +6,20 @@
 - 期限切れ・失効セッションの purge
 - 監査ログの保持期間超過分の削除
 - SQLite WAL checkpoint + PRAGMA optimize
-- data_dir ディスク残量の自己点検
+- data_dir ディスク残量の自己点検（少なければ通知し、さらに少なければ「増える仕事」を断る。require_room）
+- 途中の物の片付け（LEFTOVERS の表。起動のすぐ後にも 1 回）
 
 すべて失敗しても本体を止めない（ログに記録して継続）。
 """
 from __future__ import annotations
 
 import asyncio
+import errno
 import gzip
 import logging
+import os
 import shutil
+import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -25,6 +29,7 @@ from app.config import data_dir, get_config
 logger = logging.getLogger("control_deck.maintenance")
 
 INITIAL_DELAY = 300
+LEFTOVER_DELAY = 30
 INTERVAL = 3600
 
 # 直近の実行結果（self-status API 用）
@@ -150,16 +155,161 @@ def _optimize_db() -> dict:
     return {"skipped": True, "reason": "database_locked"}
 
 
+GIB = 1024 ** 3
+# 空きの段（docs/design-resilience-and-security.md 1 節の 7）。割合だけで決めると、大きいディスクでは 100 GB 空いていても
+# 「少ない」になるので、割合と量の両方を下回ったときだけにする。2 GiB を切ったら、割合に関わらず「増える仕事」を断る。
+DISK_LOW = (15.0, 50 * GIB)        # 通知する
+DISK_TIGHT = (5.0, 20 * GIB)       # 増える仕事（預かり・受け取り・写し・取得）を断る。DB と常駐の物は続ける
+DISK_FLOOR = 2 * GIB
+DISK_RECHECK_SECONDS = 30.0
+DISK_NOTIFY_SECONDS = 6 * 3600
+
+_disk_lock = threading.Lock()
+_disk_seen: dict[int, tuple[float, str, int]] = {}      # 装置 → (見た時刻・段・空き)
+
+
+class DiskTight(OSError):
+    """空きが少なく、増える仕事を始めない。文はそのまま利用者へ見せられる。"""
+
+
+def disk_level(free: int, total: int) -> str:
+    percent = free / total * 100 if total else 0.0
+    if free < DISK_FLOOR or (percent < DISK_TIGHT[0] and free < DISK_TIGHT[1]):
+        return "tight"
+    if percent < DISK_LOW[0] and free < DISK_LOW[1]:
+        return "low"
+    return "ok"
+
+
+def disk_state(path: Path | None = None, *, fresh: float | None = None) -> dict:
+    """path のある装置の空きの段。同じ装置は fresh 秒まで前の値を使う（預かりの 1 切れごとに OS へ聞かない）。"""
+    place = Path(path) if path is not None else data_dir()
+    while not place.exists() and place != place.parent:
+        place = place.parent
+    device, now = place.stat().st_dev, time.monotonic()
+    fresh = DISK_RECHECK_SECONDS if fresh is None else fresh
+    with _disk_lock:
+        seen = _disk_seen.get(device)
+        if seen is None or now - seen[0] >= fresh:
+            usage = shutil.disk_usage(place)
+            seen = (now, disk_level(usage.free, usage.total), usage.free)
+            _disk_seen[device] = seen
+    return {"level": seen[1], "free": seen[2], "path": str(place)}
+
+
+def require_room(what: str, path: Path | None = None) -> None:
+    """増える仕事を始める前に呼ぶ。空きが「断る段」なら DiskTight。空けば、次の頼みから人の手なしで通る。"""
+    state = disk_state(path)
+    if state["level"] != "tight":
+        return
+    _notify_disk(state)
+    raise DiskTight(errno.ENOSPC, f"ディスクの空きが少ないため、{what}を始められません（空き {state['free'] / GIB:.1f} GB）。"
+                                  "要らないファイルを消すと、そのまま使えます")
+
+
+def _notify_disk(state: dict) -> None:
+    try:
+        from app.alerts.events import notify_event
+
+        tight = state["level"] == "tight"
+        notify_event("disk_low", title="ディスクの空きが少ない" if not tight else "ディスクの空きが少なく、増える仕事を止めています",
+                     body=f"空き {state['free'] / GIB:.1f} GB（{state['path']}）", url="/settings", tag=f"disk-{state['level']}",
+                     permission="settings.manage", cooldown=DISK_NOTIFY_SECONDS, urgent=tight)
+    except Exception:  # noqa: BLE001 - 通知できなくても、手入れと断りは続ける
+        logger.warning("ディスクの空きの通知を出せません", exc_info=True)
+
+
 def _check_disk() -> dict:
     usage = shutil.disk_usage(data_dir())
     percent_free = usage.free / usage.total * 100
-    if percent_free < 10:
-        logger.warning(
-            "data_dir のディスク残量が少なくなっています: 残り %.1f%%（%s）",
-            percent_free,
-            data_dir(),
-        )
-    return {"free_percent": round(percent_free, 1)}
+    state = disk_state(fresh=0)
+    if state["level"] != "ok":
+        logger.warning("data_dir のディスク残量が少なくなっています: 残り %.1f%%・%.1f GB（%s）", percent_free, usage.free / GIB, data_dir())
+        _notify_disk(state)
+    return {"free_percent": round(percent_free, 1), "free_gb": round(usage.free / GIB, 1), "level": state["level"]}
+
+
+# ---- 途中の物の片付け（docs/design-resilience-and-security.md 2.2）
+# 落ちた・切れた・やめた後に残る物を、物ごとの決まりで消す。足すときは LEFTOVERS に 1 行。
+# 受け取り箱・貸し出しの渡す箱・写しの広げかけ・CLI の箱は、持ち主の部品が自分の決まりで消している（上の TASKS と各部品）。
+LEFTOVER_SECONDS = 24 * 3600        # 途中の預かり。続きを送れば時刻が新しくなるので、動いている物は消えない
+KEEP_BACKUPS = 3                    # 更新の前の控え・移行の前の写しを残す数
+
+
+def _sweep_file_uploads() -> int:
+    from app.files.service import sweep_uploads
+
+    return sweep_uploads(LEFTOVER_SECONDS)
+
+
+def _sweep_knowledge_uploads() -> int:
+    from app.knowledge import upload
+
+    return upload.sweep()
+
+
+def _newest_kept(items: list[Path], keep: int) -> list[Path]:
+    """古い順に並べた、消してよい物（新しい keep 個は残す）。"""
+    def changed(item: Path) -> float:
+        try:
+            return item.stat().st_mtime
+        except OSError:
+            return 0.0
+
+    return sorted(items, key=changed, reverse=True)[keep:]
+
+
+def _prune_update_backups() -> int:
+    """更新のたびに作る控え（data/updates/backup-<時刻>）。更新が動いている間は触らない。"""
+    from app.maintenance import self_update
+
+    if self_update._read_state().get("phase") in ("scheduled", "running"):  # noqa: SLF001
+        return 0
+    folder = data_dir() / "updates"
+    removed = 0
+    for old in _newest_kept([item for item in folder.glob("backup-*") if item.is_dir() and not item.is_symlink()], KEEP_BACKUPS):
+        shutil.rmtree(old, ignore_errors=True)
+        removed += not old.exists()
+    return removed
+
+
+def _prune_migration_backups() -> int:
+    """DB の移行の前に作る写し（data/migration-backups/*.db と、その添え書き）。"""
+    folder = data_dir() / "migration-backups"
+    removed = 0
+    for old in _newest_kept([item for item in folder.glob("*.db") if item.is_file() and not item.is_symlink()], KEEP_BACKUPS):
+        old.with_suffix(".manifest.json").unlink(missing_ok=True)
+        old.unlink(missing_ok=True)
+        removed += 1
+    return removed
+
+
+LEFTOVERS = {
+    "file_uploads": _sweep_file_uploads,
+    "knowledge_uploads": _sweep_knowledge_uploads,
+    "update_backups": _prune_update_backups,
+    "migration_backups": _prune_migration_backups,
+}
+
+
+def held_for_people() -> dict:
+    """自動では消さない物の数（人が中を確かめてから消す）: 戻す前の退避・交代で退けたデータ。"""
+    root = data_dir()
+    kept = root / "standby" / "kept"
+    return {"pre_restore": len(list(root.glob("pre-restore-*"))), "standby_kept": len(list(kept.iterdir())) if kept.is_dir() else 0}
+
+
+def sweep_leftovers() -> dict:
+    removed: dict = {}
+    for name, sweep in LEFTOVERS.items():
+        try:
+            removed[name] = int(sweep())
+        except Exception as exc:  # noqa: BLE001 - 1 つ消せなくても、ほかは続ける
+            logger.warning("途中の物を片付けられません（%s）: %s", name, exc)
+            removed[name] = -1
+    if any(count > 0 for count in removed.values()):
+        logger.info("途中の物を片付けました: %s", {name: count for name, count in removed.items() if count > 0})
+    return {"removed": removed, "held": held_for_people()}
 
 
 def _purge_file_trash() -> dict:
@@ -208,6 +358,7 @@ TASKS = {
     "sweep_cli_boxes": _sweep_cli_boxes,
     "sweep_opencode_configs": _sweep_opencode_configs,
     "sweep_addon_inbox": _sweep_addon_inbox,
+    "sweep_leftovers": sweep_leftovers,
 }
 
 
@@ -228,7 +379,13 @@ def run_maintenance() -> dict:
 async def maintenance_loop() -> None:
     from app.maintenance.watchdog import beat
 
-    await asyncio.sleep(INITIAL_DELAY)
+    # 落ちた直後がいちばん残っているので、片付けだけは起動のすぐ後にも流す（重い手入れは今までどおり 5 分後）
+    await asyncio.sleep(LEFTOVER_DELAY)
+    try:
+        await asyncio.to_thread(sweep_leftovers)
+    except Exception:
+        logger.exception("startup leftover sweep error")
+    await asyncio.sleep(INITIAL_DELAY - LEFTOVER_DELAY)
     while True:
         try:
             await asyncio.to_thread(run_maintenance)

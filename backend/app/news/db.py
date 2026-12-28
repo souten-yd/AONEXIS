@@ -19,6 +19,7 @@ from sqlalchemy.engine import Engine
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 from app.config import data_dir
+from app.sqlite_sync import CHECKPOINT_SYNC
 
 logger = logging.getLogger("control_deck.news.db")
 
@@ -213,6 +214,7 @@ def _open(file: Path) -> Engine:
         cur = dbapi.cursor()
         cur.execute("PRAGMA journal_mode=WAL")
         cur.execute("PRAGMA synchronous=NORMAL")
+        cur.execute(CHECKPOINT_SYNC)
         cur.execute("PRAGMA busy_timeout=10000")
         cur.execute("PRAGMA foreign_keys=ON")
         cur.close()

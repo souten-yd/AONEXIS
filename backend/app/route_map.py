@@ -1386,6 +1386,8 @@ ROUTES: tuple[Route, ...] = (
     Route("notify-media", "addons", "notify_core", "notify", "画像・音楽・3D の生成の完了・失敗", ("approval",),
           _o("addons/execution.py"), "notify", kinds=("media_done",)),
     Route("notify-news", "news", "notify_core", "notify", "日刊・週刊のまとめ", ("approval",), _o("news/digest.py"), "notify", kinds=("news_digest",)),
+    Route("notify-disk", "backend", "notify_core", "notify", "ディスクの空きが少ない・増える仕事を止めた（管理者）", ("auth",),
+          _o("maintenance/service.py"), "notify", kinds=("disk_low",)),
     Route("notify-model", "gateway", "notify_core", "notify", "モデルの読み込みの失敗（管理者）", ("auth",),
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
     Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み", ("auth",),

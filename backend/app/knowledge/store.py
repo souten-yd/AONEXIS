@@ -33,6 +33,7 @@ from typing import Iterable
 import numpy as np
 
 from app.knowledge import storage, textproc
+from app.sqlite_sync import CHECKPOINT_SYNC
 
 logger = logging.getLogger("control_deck.knowledge.store")
 
@@ -145,6 +146,7 @@ def connect(shard: str) -> sqlite3.Connection:
         conn.commit()
         _schema_ready.add(str(path))
     conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(CHECKPOINT_SYNC)
     return conn
 
 

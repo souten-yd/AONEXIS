@@ -566,6 +566,27 @@ def _uploads_root() -> Path:
     return root
 
 
+def sweep_uploads(max_age: float) -> int:
+    """送りかけのまま残った預かり（<id>.part と <id>.json）を消す。続きを送ると .part の時刻が新しくなるので、動いている物は残る。"""
+    root, cutoff, removed = _uploads_root(), time.time() - max_age, 0
+    for part in root.glob("*.part"):
+        try:
+            if part.is_symlink() or not part.is_file() or part.stat().st_mtime >= cutoff:
+                continue
+            part.unlink()
+            part.with_suffix(".json").unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            continue
+    for meta in root.glob("*.json"):       # 本体だけ先に消えた添え書き
+        try:
+            if meta.is_file() and not meta.with_suffix(".part").exists() and meta.stat().st_mtime < cutoff:
+                meta.unlink()
+        except OSError:
+            continue
+    return removed
+
+
 def create_upload(directory: str, filename: str, size: int, overwrite: bool, owner_user_id: int) -> dict:
     name = Path(filename).name
     if not name or name in (".", ".."):
@@ -576,6 +597,12 @@ def create_upload(directory: str, filename: str, size: int, overwrite: bool, own
     dst = resolve(str(Path(directory) / name), must_exist=False)
     if dst.exists() and not overwrite:
         raise FileExistsError(f"既に存在します: {name}")
+    from app.maintenance.service import DiskTight, require_room
+
+    try:
+        require_room("アップロード", _uploads_root())
+    except DiskTight as exc:
+        raise FileAccessError(exc.strerror) from exc
     upload_id = str(uuid.uuid4())
     meta = {"id": upload_id, "destination": str(dst), "name": name, "size": size,
             "overwrite": overwrite, "owner_user_id": owner_user_id, "created_at": time.time()}

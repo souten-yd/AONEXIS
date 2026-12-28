@@ -125,7 +125,9 @@ def _sha256(path: Path) -> str:
 
 
 def _need_free(size: int) -> None:
-    if shutil.disk_usage(grants.lending_root()).free < size + FREE_MARGIN:
+    from app.maintenance.service import disk_state
+
+    if disk_state(grants.lending_root())["level"] == "tight" or shutil.disk_usage(grants.lending_root()).free < size + FREE_MARGIN:
         raise LendError(507, "lender_disk_full", "貸す側の空き容量が足りません")
 
 

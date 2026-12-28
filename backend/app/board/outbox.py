@@ -19,6 +19,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.news import hub_link
+from app.sqlite_sync import CHECKPOINT_SYNC
 
 logger = logging.getLogger("control_deck.board.outbox")
 
@@ -44,6 +45,7 @@ def _db() -> sqlite3.Connection:
             con = sqlite3.connect(p, timeout=30, check_same_thread=False, isolation_level=None)
             con.execute("PRAGMA journal_mode=WAL")
             con.execute("PRAGMA synchronous=FULL")
+            con.execute(CHECKPOINT_SYNC)
             con.execute("CREATE TABLE IF NOT EXISTS posts (seq INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT NOT NULL UNIQUE, body TEXT NOT NULL, task_uid TEXT, created_at REAL NOT NULL, "
                         "state TEXT NOT NULL DEFAULT 'pending', tries INTEGER NOT NULL DEFAULT 0, next_at REAL NOT NULL DEFAULT 0, note TEXT NOT NULL DEFAULT '', server_id INTEGER)")
             con.execute("CREATE TABLE IF NOT EXISTS task_class (task_uid TEXT PRIMARY KEY, material TEXT NOT NULL)")
