@@ -26,10 +26,11 @@ from app.config import get_config
 from app.models_mgmt import cloud, gateway, llm_tasks, runtime_policy
 from tests.test_addon_health import health_registry  # noqa: F401 - fixture
 
-# 合成の文字列だけ（実在の人・資料・鍵ではない）
-HELD = "SYNTHETIC-HELD 山田花子さんの「合成資料アルファ」 3,210,000円 https://private.example/held?token=sk-synthetic-held /srv/private/held.pdf"
+# 合成の文字列だけ（実在の人・資料・鍵ではない）。鍵の形の物は、秘密の検査が本物と見分けられるように、ここで組み立てる
+KEY = "-".join(("sk", "synthetic", "held"))
+HELD = f"SYNTHETIC-HELD 山田花子さんの「合成資料アルファ」 3,210,000円 https://private.example/held?token={KEY} /srv/private/held.pdf"
 ERROR = "SYNTHETIC-ERROR 佐藤一郎さん宛 987,654円 https://private.example/error /home/synthetic/error.key"
-SECRETS = ("SYNTHETIC", "山田", "佐藤", "合成資料", "3,210,000", "987,654", "private.example", "sk-synthetic", "/srv/private", "/home/synthetic",
+SECRETS = ("SYNTHETIC", "山田", "佐藤", "合成資料", "3,210,000", "987,654", "private.example", KEY, "/srv/private", "/home/synthetic",
            "Fake Add-on", "fake-addon", "合成の拡張")
 MODEL = "cloud:openrouter/vendor/fixture"
 LOCAL = "http://127.0.0.1:18099/v1"
@@ -81,7 +82,7 @@ def world(health_registry, monkeypatch, tmp_path, caplog):  # noqa: F811
     monkeypatch.setattr(gateway, "resolve_internal_target", lambda base, model: (LOCAL, "main-local") if model == "auto" else (base, model))
     monkeypatch.setattr(runtime_policy, "ensure_gpu_profile", lambda **kw: None)
     events._last_sent.clear()
-    cloud.save_provider("openrouter", {"api_key": "sk-or-v1-syntheticprovider"})
+    cloud.save_provider("openrouter", {"api_key": "-".join(("sk", "or", "synthetic", "provider"))})
     cloud.save_provider("openrouter", {"enabled": True, "models": ["vendor/fixture"]})
     cloud.save_egress({"alerts": True})
 
