@@ -15,10 +15,11 @@ import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import httpcore
 import pytest
 
 from app.addons import remote
-from app.link import join
+from app.link import join, offer
 from app.models_mgmt import node_ops, node_pair, nodes
 from tests.conftest import CSRF_HEADERS
 from tests.test_addon_lending import audits
@@ -37,8 +38,10 @@ class Lender:
     def __init__(self) -> None:
         self.seen: list[tuple[str, str, dict, dict]] = []
         self.answer: dict[tuple[str, str], list] = {}
+        self.moved = ""                # 書けば、何を聞かれても、そこへ移そうとする
         self.given = {"schema": "aonexis-link/1", "name": "推論 PC", "os": "linux", "version": "0.468.0", "api_key": KEY, "secret": SECRET,
-                      "borrower_id": "b" * 32, "network": NETWORK}
+                      "borrower_id": "b" * 32, "instance_id": "pc-instance-0001", "network": NETWORK}
+        self.mark = offer.instance_of(self.given["instance_id"])
         self.node = {"schema": "node-status/1", "node": {"name": "pc", "kind": "controldeck", "version": "0.468.0"}, "busy": False,
                      "server": {"loaded": ["big-model"], "available": ["big-model"], "slots": {"total": 1, "in_use": 0}},
                      "models": [{"id": "big-model", "kind": "chat", "loaded": True}], "power": {"can_suspend": True, "can_poweroff": False}, "in_use": []}
@@ -52,6 +55,11 @@ class Lender:
                 raw = self.rfile.read(int(self.headers.get("content-length") or 0))
                 path = self.path.replace("/api/v1", "", 1)
                 outer.seen.append((self.command, path, json.loads(raw) if raw else {}, dict(self.headers)))
+                if outer.moved:
+                    self.send_response(307)
+                    self.send_header("location", outer.moved)
+                    self.send_header("content-length", "0")
+                    return self.end_headers()
                 said = outer.answer.get((self.command, path))
                 answer = said.pop(0) if said else outer.usual(self.command, path)
                 if answer is None:
@@ -73,7 +81,7 @@ class Lender:
 
     def usual(self, method: str, path: str):
         me = {"state": "approved", "code": "", "addons": ["media-forge"], "teams": True, "work": True, "desk": True, "power": True, "lender": {"name": "pc", "version": "0.468.0"}}
-        return {("GET", "/link/info"): (200, {"schema": "aonexis-link/1", "name": "推論 PC", "os": "linux", "version": "0.468.0", "open": True}),
+        return {("GET", "/link/info"): (200, {"schema": "aonexis-link/1", "name": "推論 PC", "os": "linux", "version": "0.468.0", "instance": self.mark, "open": True}),
                 ("POST", "/link/pair"): (200, self.given), ("PUT", "/llm/v1/lend/borrowers/me"): (200, me), ("GET", "/llm/v1/lend/borrowers/me"): (200, me),
                 ("DELETE", "/llm/v1/lend/borrowers/me"): (204, None), ("GET", "/llm/v1/models"): (200, {"object": "list", "data": [{"id": "big-model"}]}),
                 ("GET", "/llm/v1/node"): (200, self.node), ("POST", "/llm/v1/lend/power"): (202, {"accepted": True})}.get((method, path), (404, {"detail": "無い"}))
@@ -126,7 +134,7 @@ def test_one_number_does_everything(pc):
     assert (row["state"], row["allows"]) == ("approved", {"teams": True, "work": True, "desk": True, "power": True}) and remote.keystore.unseal(row["secret"]) == SECRET
 
     [(_, _, sent, headers)] = [one for one in pc.seen if one[1] == "/link/pair"]
-    assert sent == {"code": CODE, "name": sent["name"], "instance_id": remote._instance_id()} and sent["name"]
+    assert sent == {"code": CODE, "name": sent["name"], "instance_id": remote._instance_id(), "back": False} and sent["name"]
     assert "authorization" not in {name.lower() for name in headers}
     kept = response.text + json.dumps(audits("inference_node.link"), ensure_ascii=False) + remote._path().read_text() + nodes._path().read_text()
     assert not any(value in kept for value in (CODE, KEY, SECRET))
@@ -139,7 +147,7 @@ def test_the_machine_is_shown_with_the_agents(pc):
 
     [found] = find(pc.host)["found"]
     assert found == {"via": "aonexis", "host": pc.host, "label": "", "name": "推論 PC", "kind": "linux", "profile": "", "version": "0.468.0",
-                     "pairing_open": True, "registered": False, "registered_as": "", "relink": False}
+                     "pairing_open": True, "registered": False, "registered_as": "", "relink": False, "instance": pc.mark}
     pc.answer["GET", "/link/info"] = [(200, {"schema": "aonexis-link/1", "name": "推論 PC", "open": False})]
     look = pc.client.post(f"{API}/pair/info", json={"host": pc.host, "via": "aonexis"}, headers=CSRF_HEADERS).json()["found"]
     assert look["pairing_open"] is False
@@ -152,48 +160,168 @@ def test_the_machine_is_shown_with_the_agents(pc):
     assert told["found"] == [] and "暗号化されていない" in told["skipped"][0]["reason"] and "Tailscale" in told["skipped"][0]["reason"]
 
 
-def test_a_peer_is_looked_for_on_both_ports(pc, monkeypatch):
-    """Tailscale の相手は、代理（8791）と AONEXIS（8765）の両方を見る。名前で足した宛先は、Tailscale の住所にしてつなぐ。"""
-    from app.config import get_config
-
-    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["100.64.0.0/10", "192.168.1.0/24", "pc.lan"])
-    asked = []
+def test_a_peer_is_looked_for_in_every_way_it_can_answer(pc, monkeypatch):
+    """Tailscale の相手は、代理（8791）・AONEXIS の番号（8765）・`tailscale serve` の https の名前を見る。両方で答えた 1 台は、1 行にする。
+    AONEXIS がこの機械の中だけで待ち、`tailscale serve` で出している機械（利用者の Mac）は、https でしか答えない。"""
+    asked, row = [], {"via": "aonexis", "instance": "same"}
 
     async def peers():
-        return [{"ip": "100.64.0.5", "name": "pc", "os": "linux"}], "ok"
+        return [{"ip": "100.64.0.5", "name": "pc", "os": "linux", "dns": "pc.example.ts.net"}], "ok"
 
     async def agent(host, port, label):
         asked.append((host, port, label))
 
-    async def ours(text, label=""):
-        asked.append((text, label))
-        return None, ""
+    async def ours(text, label="", address=""):
+        asked.append((text, label, address))
+        return ({**row, "host": text}, "") if label else (None, join.INSECURE)
 
     monkeypatch.setattr(node_pair, "tailscale_peers", peers)
     monkeypatch.setattr(node_pair, "_info", agent)
-    with monkeypatch.context() as looking:
-        looking.setattr(join, "look", ours)
-        asyncio.run(node_pair.discover(["https://pc.lan", "100.64.0.5"]))
-    assert sorted(map(str, asked)) == sorted(map(str, [("100.64.0.5", 8791, "pc"), ("100.64.0.5", "pc"), ("https://pc.lan", "")]))
+    monkeypatch.setattr(join, "look", ours)
+    told = asyncio.run(node_pair.discover(["https://pc.lan", "100.64.0.5", "192.168.1.8"]))
+    assert sorted(map(str, asked)) == sorted(map(str, [("100.64.0.5", 8791, "pc"), ("100.64.0.5", "pc", ""), ("https://pc.example.ts.net", "pc", "100.64.0.5"),
+                                                       ("https://pc.lan", "", ""), ("192.168.1.8", "", "")]))
+    assert told["found"] == [{**row, "host": "100.64.0.5"}]
+    assert {one["host"]: one["reason"] for one in told["skipped"]} == {"https://pc.lan": join.INSECURE, "192.168.1.8": join.INSECURE}      # 同じ宛先の理由は 1 つだけ
 
-    monkeypatch.setattr(join, "_lookup", lambda name: ["192.168.1.8", "100.64.0.5"] if name == "pc" else ["192.168.1.8"])
-    assert asyncio.run(join._root("pc")) == ("http://100.64.0.5:8765", True)
-    assert asyncio.run(join._root("https://pc.lan")) == ("https://pc.lan", True)
-    assert asyncio.run(join._root("192.168.1.8")) == ("http://192.168.1.8:8765", False)
-    assert asyncio.run(join._root("pc.lan")) == ("http://pc.lan:8765", False)
+
+class Wire:
+    """外への TCP の行き先を記録し、許した住所だけを、この機械の中の偽の相手へつなぐ（検査・方針・HTTP は本物）。"""
+
+    def __init__(self, monkeypatch, **to: str) -> None:
+        self.went: list[tuple[str, int]] = []
+        self.to = {address.replace("_", "."): host for address, host in to.items()}
+        real = httpcore.AnyIOBackend.connect_tcp
+
+        async def connect(backend, host, port, **kw):
+            if host != "127.0.0.1":
+                self.went.append((host, port))
+                if host not in self.to:
+                    raise httpcore.ConnectError("届かない")
+                port = int(self.to[host].rsplit(":", 1)[1])
+            return await real(backend, "127.0.0.1", port, **kw)
+
+        monkeypatch.setattr(httpcore.AnyIOBackend, "connect_tcp", connect)
+
+
+def names(monkeypatch, answers: dict[str, list[str]]) -> list[str]:
+    """名前の向き先を決める。引いた名前を記録する。"""
+    looked: list[str] = []
+
+    def look_up(host, *_a, **_kw):
+        looked.append(host)
+        if host not in answers:
+            raise OSError("無い名前")
+        return [(2, 1, 6, "", (address, 0)) for address in answers[host]]
+
+    monkeypatch.setattr(nodes.socket, "getaddrinfo", look_up)
+    return looked
+
+
+def to_tailnet(pc, host: str = "100.64.0.5"):
+    return pc.client.post(f"{API}/pair/link", json={"host": host, "code": CODE, "trust_ack": True}, headers=CSRF_HEADERS)
+
+
+def test_no_setting_is_needed_and_only_this_machine_is_allowed(pc, monkeypatch):
+    """設定（egress.lan_allowed_hosts）が空でも、Tailscale の住所へつながる。許すのは、その機械との通信だけ。登録を消す・宛先を変えると、許しも消える。
+    根拠: 2026-12-28 利用者の Mac の設定にこの行が無く、最初の 1 回で必ず「許可されていない宛先」で止まっていた。"""
+    from app.config import get_config
+    from app.web_collector import egress
+
+    assert get_config().egress.lan_allowed_hosts == []
+    wire = Wire(monkeypatch, **{"100_64_0_5": pc.host})
+    body = to_tailnet(pc).json()
+    assert (body["name"], body["base_url"], body["effective_trust"], body["status"]) == ("推論 PC", "http://100.64.0.5:8765/api/v1/llm/v1", "home_lan", "up")
+    assert set(wire.went) == {("100.64.0.5", 8765)} and get_config().egress.lan_allowed_hosts == []
+    [node] = nodes.list_nodes()
+    assert node["linked"] == ["100.64.0.5"] and nodes.node_for_url(node["base_url"])["id"] == node["id"]
+
+    def refuses(policy, host, port):
+        with pytest.raises(egress.EgressRejected):
+            asyncio.run(egress.resolve_public(host, port, policy))
+
+    refuses(egress.configured_lan_policy(), "100.64.0.5", 8765)                              # ワークフロー・通知・Web の読み取りの方針は、そのまま
+    for host, port in (("100.64.0.6", 8765), ("100.64.0.5", 22), ("8.8.8.8", 8765), ("127.0.0.1", 8765), ("169.254.169.254", 8765)):
+        refuses(nodes._policy(node, node["base_url"]), host, port)                             # この機械との通信も、選んだ住所と番号のほかへは出ない
+    with pytest.raises(ValueError):
+        nodes.normalize_url("http://100.64.0.5:8765")                                           # 手で登録する口は、今までどおり設定が要る
+
+    changed = pc.client.patch(f"{API}/{node['id']}", json={"base_url": "http://100.64.0.6:8765/api/v1/llm/v1"}, headers=CSRF_HEADERS)
+    assert changed.status_code == 422 and nodes.get(node["id"])["linked"] == ["100.64.0.5"]
+    assert pc.client.patch(f"{API}/{node['id']}", json={"base_url": node["base_url"], "name": "名前だけ"}, headers=CSRF_HEADERS).status_code == 200
+    nodes.update(node["id"], {"base_url": pc.base})
+    assert nodes.get(node["id"])["linked"] == []
+    nodes.delete(node["id"])
+    assert nodes.node_for_url(node["base_url"]) is None
+
+
+def test_the_name_cannot_lead_somewhere_else_later(pc, monkeypatch):
+    """https の名前の向き先は、つなぐ時に 1 回だけ決める。後から DNS を付け替えられても、決めた住所のほかへは行かない。内部の住所が混ざる名前は、初めから受けない。"""
+    answers = {"pc.example.com": ["100.64.0.5"], "mixed.example.com": ["100.64.0.5", "127.0.0.1"], "meta.example.com": ["169.254.169.254"],
+               "mapped.example.com": ["::ffff:127.0.0.1"]}
+    looked = names(monkeypatch, answers)
+    root, addresses = asyncio.run(join._place("https://pc.example.com"))
+    assert (root, addresses, looked) == ("https://pc.example.com", ["100.64.0.5"], ["pc.example.com"])
+    node = nodes.create(name="pc", base_url=root + "/api/v1/llm", api_key=KEY, trust="home_lan", trust_ack=True, linked=addresses, node_id="pc")
+
+    wire = Wire(monkeypatch)
+    for moved in ("127.0.0.1", "169.254.169.254", "192.168.1.1", "203.0.113.7"):
+        answers["pc.example.com"] = [moved]
+        asyncio.run(nodes.probe(node))
+        assert asyncio.run(nodes.machine_alive(node, 1)) is False
+    assert set(wire.went) == {("100.64.0.5", 443)} and looked == ["pc.example.com"]
+    for name in ("mixed", "meta", "mapped", "nowhere"):
+        with pytest.raises(node_pair.PairError) as refused:
+            asyncio.run(join._place(f"https://{name}.example.com"))
+        assert refused.value.code == "bad_address"
+    assert asyncio.run(join._place("https://192.168.1.8:8443")) == ("https://192.168.1.8:8443", ["192.168.1.8"])       # 家の LAN でも、https なら番号は見えない
+
+
+def test_a_redirect_is_not_followed(pc, monkeypatch):
+    """つないだ機械が、別の宛先へ移そうとしても、ついて行かない。"""
+    wire = Wire(monkeypatch, **{"100_64_0_5": pc.host})
+    assert to_tailnet(pc).status_code == 200
+    [node] = nodes.list_nodes()
+    seen = len(pc.seen)
+    pc.moved = "http://192.168.1.1:8765/api/v1/llm/v1/models"
+    asyncio.run(nodes.probe(node))
+    assert set(wire.went) == {("100.64.0.5", 8765)} and len(pc.seen) > seen and nodes.view(node)["last_error"].endswith("HTTP 307 を返しました")
+
+
+def test_the_tailscale_name_works_even_if_it_cannot_be_looked_up(pc, monkeypatch):
+    """Tailscale の名前は、この機械の DNS で引けなくても、Tailscale が教える住所でつなぐ。"""
+    async def peers():
+        return [{"ip": "100.64.0.5", "name": "pc", "os": "linux", "dns": "pc.example.ts.net"}], "ok"
+
+    looked = names(monkeypatch, {})
+    monkeypatch.setattr(node_pair, "tailscale_peers", peers)
+    assert asyncio.run(join._place("https://pc.example.ts.net")) == ("https://pc.example.ts.net", ["100.64.0.5"]) and looked == []
+
+
+def test_the_same_machine_at_a_new_address_is_not_a_second_one(pc, monkeypatch):
+    """住所を変えてつなぎ直しても、2 台目にしない。名前は残り、許す住所は新しい方だけになる。"""
+    Wire(monkeypatch, **{"100_64_0_5": pc.host, "100_64_0_6": pc.host})
+    first = to_tailnet(pc).json()
+    nodes.update(first["id"], {"name": "わたしの PC"})
+    assert to_tailnet(pc, "100.64.0.6").status_code == 200
+    [node] = nodes.list_nodes()
+    assert (node["id"], node["name"], node["base_url"], node["linked"], node["trust"]) == (
+        first["id"], "わたしの PC", "http://100.64.0.6:8765/api/v1/llm/v1", ["100.64.0.6"], "home_lan")
 
 
 def test_the_number_is_never_sent_over_a_path_that_can_be_read(pc, monkeypatch):
-    """平文の LAN へは、番号を送る前に断る（相手が断っても、送った番号は見えてしまう）。許していない宛先へも送らない。"""
+    """平文の LAN へは、番号を送る前に断る（相手が断っても、送った番号は見えてしまう）。設定で許してあっても同じ。"""
     from app.config import get_config
 
-    sent = []
-    monkeypatch.setattr(join, "_pair", lambda *a: sent.append(a))
-    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["192.168.1.0/24"])
-    denied(pc.client.post(f"{API}/pair/link", json={"host": "192.168.1.8", "code": CODE, "trust_ack": True}, headers=CSRF_HEADERS), 422, "link_insecure")
-    denied(pc.client.post(f"{API}/pair/link", json={"host": "100.64.0.5", "code": CODE, "trust_ack": True}, headers=CSRF_HEADERS), 422, "destination_not_allowed")
-    denied(pc.client.post(f"{API}/pair/link", json={"host": "https://example.com/x", "code": CODE, "trust_ack": True}, headers=CSRF_HEADERS), 422, "destination_not_allowed")
-    assert sent == [] and nodes.list_nodes() == []
+    wire, _ = Wire(monkeypatch), names(monkeypatch, {"pc": ["192.168.1.8", "100.64.0.5"], "pc.lan": ["192.168.1.8"]})
+    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["192.168.1.0/24", "pc.lan"])
+    for host in ("192.168.1.8", "pc.lan", "8.8.8.8", "http://192.168.1.8"):
+        said = to_tailnet(pc, host)
+        assert (said.status_code, said.headers["X-Pair-Code"]) in ((422, "link_insecure"), (422, "bad_host")), host
+    denied(to_tailnet(pc, "https://example.com/x"), 422, "bad_address")
+    denied(to_tailnet(pc, "https://[broken"), 422, "bad_address")
+    assert wire.went == [] and nodes.list_nodes() == []
+    assert asyncio.run(join._place("pc")) == ("http://100.64.0.5:8765", ["100.64.0.5"])          # Tailscale の相手の名前なら、住所にしてつなぐ
 
 
 def test_the_user_must_agree_and_be_an_administrator(pc):
@@ -259,7 +387,8 @@ def test_stopping_on_the_way_leaves_nothing(pc, monkeypatch):
 
         monkeypatch.setattr(join, "_settle", forever)
         task = asyncio.create_task(join.link(pc.host, CODE))
-        await started.wait()
+        async with asyncio.timeout(20):
+            await started.wait()
         assert len(nodes.list_nodes()) == 1
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
@@ -310,10 +439,7 @@ def test_a_failed_reconnection_restores_the_old_registration(pc):
 
 
 def test_a_machine_connected_through_an_agent_is_not_added_twice(pc, monkeypatch):
-    from app.config import get_config
-
-    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["100.64.0.0/10"])
-    nodes.create(name="ゲーム PC", base_url="https://100.64.0.5:8791/v1", api_key="agent-key", tls_fingerprint="ab" * 32, pair_client_id="c-1")
+    nodes.create(name="ゲーム PC", base_url="https://100.64.0.5:8791/v1", api_key="agent-key", tls_fingerprint="ab" * 32, pair_client_id="c-1", linked=["100.64.0.5"])
     said = denied(pc.client.post(f"{API}/pair/link", json={"host": "100.64.0.5", "code": CODE, "trust_ack": True}, headers=CSRF_HEADERS), 409, "already_registered")
     assert "ゲーム PC" in said and pc.seen == []
 

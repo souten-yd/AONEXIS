@@ -291,6 +291,7 @@ class Place(BaseModel):
 class TransferBody(BaseModel):
     source: Place = Field(alias="from")
     to: Place                                              # path は入れ先のフォルダ
+    skip_rebuilt: bool = False                             # 作り直せる部品のフォルダ（node_modules・.venv など）を除く
 
 
 @router.post("/transfers", status_code=202)                # 下の {machine} の口より前に置く
@@ -304,7 +305,7 @@ async def start_transfer(body: TransferBody, request: Request, user: Manager, db
                                 request=request, metadata={**ends, **more})
 
     try:
-        job = await desk_copy.start((body.source.machine, body.source.path), (body.to.machine, body.to.path), user.id)
+        job = await desk_copy.start((body.source.machine, body.source.path), (body.to.machine, body.to.path), user.id, skip_rebuilt=body.skip_rebuilt)
     except (RemoteError, OSError) as exc:
         await note("failure", result_code=getattr(exc, "code", "path_refused"))
         raise desk_copy.refusal(exc) from exc

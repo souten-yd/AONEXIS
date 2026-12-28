@@ -43,8 +43,10 @@ logger = logging.getLogger("control_deck.addon_lending")
 
 TERMINAL = ("succeeded", "failed", "canceled")
 CHUNK_LIMIT = 4 * 1024 * 1024
+AHEAD = 3                            # 資料の送り手が、返事を待たずに送ってよい数
 UPLOAD_TOTAL_LIMIT = 8 * 1024 ** 3
 UPLOAD_COUNT_LIMIT = 200
+UPLOAD_ID = re.compile(r"[0-9a-f]{32}")
 ASSET_LIMIT = 2 * 1024 ** 3
 FREE_MARGIN = 1024 ** 3               # この機械に残しておく空き
 KEEP_SECONDS = 3 * 86400              # 受け取りの知らせが無い物・使われない資料を持つ長さ
@@ -61,6 +63,7 @@ _runs: dict[str, dict[str, Any]] = {}                     # 貸し出しの記�
 _runs_root: Path | None = None
 _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job の一覧から先に消えても、答えを受け取り終えるまで持つ
 _upload_locks: dict[str, threading.Lock] = {}
+_upload_hashes: dict[str, tuple[int, Any]] = {}       # 届いた所までの SHA-256（この起動の間だけ。無ければ、終わりに読み直す）
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
 PERMITS = ("teams", "work", "desk", "power")              # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
 LINK_KEY = ".link"                                        # 6 桁でつないだ相手だけに渡すゲートウェイの鍵の終わり（共通の鍵は「.」を含まないので、取り違えない）
@@ -296,6 +299,16 @@ async def settle(secret: str) -> dict[str, Any]:
     return row
 
 
+def held(borrower_id: str) -> bool:
+    """渡した許可を、相手が確定したか。まだなら、いま消す（遅れて届いた確定で、知らないうちに本物にならない）。"""
+    with _LOCK:
+        rows = _borrowers()
+        row = next((row for row in rows if row["id"] == borrower_id), None)
+        if row is not None and row.get("trial_until"):
+            _save_borrowers([one for one in rows if one is not row])
+        return row is not None and not row.get("trial_until")
+
+
 async def leave(secret: str) -> None:
     """借りる側がやめた（つなぐ途中の失敗など）。許可と、この相手だけの鍵を捨てる。"""
     row = await asyncio.to_thread(_who, secret)
@@ -484,6 +497,7 @@ def _drop_upload(meta: dict[str, Any]) -> None:
     for path in _upload_paths(meta["borrower_id"], meta["id"]):
         path.unlink(missing_ok=True)
     _upload_locks.pop(meta["id"], None)
+    _upload_hashes.pop(meta["id"], None)
 
 
 def _uploads_in_use() -> set[str]:
@@ -509,7 +523,7 @@ def add_upload(session: Session, name: str, size: int, sha256: str) -> dict[str,
                 meta["used_at"] = time.time()
                 if meta["done"]:                 # 送っている途中の記録は、続きを受ける側（put_upload）だけが書く
                     write_json(meta_path, meta, indent=None)
-                return {"upload_id": meta["id"], "received": data.stat().st_size}
+                return {"upload_id": meta["id"], "received": data.stat().st_size, "ahead": AHEAD}
         _make_room(size)
         _need_free(size)
         upload_id = uuid.uuid4().hex
@@ -521,7 +535,7 @@ def add_upload(session: Session, name: str, size: int, sha256: str) -> dict[str,
             raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
         write_json(meta_path, {"id": upload_id, "name": name, "size": size, "sha256": sha256, "done": size == 0,
                                "used_at": time.time()}, indent=None)
-    return {"upload_id": upload_id, "received": 0}
+    return {"upload_id": upload_id, "received": 0, "ahead": AHEAD}
 
 
 def _make_room(size: int) -> None:
@@ -541,9 +555,20 @@ def _make_room(size: int) -> None:
         raise LendError(413, "upload_quota", "預かれる資料の上限です。前の貸し出しが終わってから、もう一度送ってください")
 
 
+def early(session: Session, upload_id: str, offset: int) -> bool:
+    """1 つ前がまだ届いていない続きか（返事を待たずに送れるのは AHEAD 個まで。それより先は、待たずに断る）。"""
+    if not UPLOAD_ID.fullmatch(upload_id):
+        return False
+    try:
+        gap = offset - _upload_paths(session.id, upload_id)[1].stat().st_size
+    except OSError:
+        return False
+    return gap in range(CHUNK_LIMIT, AHEAD * CHUNK_LIMIT, CHUNK_LIMIT)        # 前に抜けているのは、丸ごとの塊だけのはず
+
+
 def put_upload(session: Session, upload_id: str, offset: int, chunk: bytes) -> dict[str, Any]:
     """続きを 1 つ足す。最後まで届いたら SHA-256 を確かめる。"""
-    if not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+    if not UPLOAD_ID.fullmatch(upload_id):
         raise LendError(404, "upload_not_found", "預かった資料が見つかりません")
     meta_path, data = _upload_paths(session.id, upload_id)
     with _LOCK:
@@ -561,14 +586,22 @@ def put_upload(session: Session, upload_id: str, offset: int, chunk: bytes) -> d
         try:
             with data.open("ab") as stream:
                 stream.write(chunk)
-                stream.flush()
-                os.fsync(stream.fileno())
+                if received + len(chunk) == meta["size"]:        # 途中は待たない（電源が落ちて欠けても、終わりの SHA-256 で分かる）
+                    stream.flush()
+                    os.fsync(stream.fileno())
         except OSError as exc:
             os.truncate(data, received)          # 半端に書けた分を残さない（続きの位置が合わなくなる）
             raise LendError(507, "lender_disk_full", "貸す側で資料を書けませんでした") from exc
+        at, digest = _upload_hashes.pop(upload_id, (0, None))
+        if at != received or digest is None:
+            digest = None if received else hashlib.sha256()
         received += len(chunk)
+        if digest is not None:
+            digest.update(chunk)
+            _upload_hashes[upload_id] = received, digest
         if received == meta["size"] and not meta["done"]:
-            if _sha256(data) != meta["sha256"]:
+            _upload_hashes.pop(upload_id, None)
+            if (digest.hexdigest() if digest is not None else _sha256(data)) != meta["sha256"]:
                 _drop_upload({**meta, "borrower_id": session.id})
                 raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
             meta["done"] = True
@@ -1144,4 +1177,5 @@ def reset_for_tests() -> None:
         _runs_root = None
         _active.clear()
         _upload_locks.clear()
+        _upload_hashes.clear()
         _copies.clear()

@@ -18,7 +18,7 @@
 - 貸し出しは許可した管理者の権限で動く（その人が無効になれば止まる）。貸す Add-on・許可はいつでも取り消せ、取り消すと動いている貸し出しも止まる。
 - 待ちの行は 10 分で消える。同時に 5 件まで。
 - Add-on とは別に選ぶ許可がある。どれも初めは切: `teams`（Nexarch のチーム。`remote-teams.md`）・`work`（コマンドの実行。`distributed-work.md`）・`desk`（この機械のファイル・プロジェクト・会話を、そのまま使わせる。`one-desk.md`）・`power`（眠らせる・電源を切る。`connect-machines.md`）。許す・変える（`POST /addon-lending/{id}/approve`・`PUT /addon-lending/{id}`）の本文は `{addons, teams, work, desk, power}` で、書かなかった物は切になる。
-- 6 桁でつないだ機械（`docs/connect-machines.md`）は、つないだ時に許可まで済んでいる。借りる側は、登録を終えたら `PUT /lend/borrowers/me`、やめたら `DELETE /lend/borrowers/me` で知らせる。
+- 6 桁でつないだ機械（`docs/connect-machines.md`）は、つないだ時に許可まで済んでいる。借りる側は、登録を終えたら `PUT /lend/borrowers/me`、やめたら `DELETE /lend/borrowers/me` で知らせる。1 回つなぐと、逆向きの許可も同じ時に入る（選んだとき。渡す口は `POST /lend/back`）。取り消しは、向きごとに、使わせている側でする。
 
 ## 通信（すべてゲートウェイの下。`/api/v1/llm/v1/lend/…`）
 代理（ControlDeckNode）は本文を `/v1/lend/*` では 8 MiB まで（ほかは 64 MiB まで）メモリに溜めてから渡し、同時の中継は 128 本まで（超えると 503 `relay_full`。待てば通る）で、`Authorization` を捨てて同じ機械からの要求に直す。だから、大きい物は小分けで送り、許可は専用の見出しで見る。WebSocket は通らない。
@@ -31,7 +31,7 @@
 | `GET /lend/borrowers/me` | `{state: "pending"\|"approved", code, addons: [id], lender: {name, version}}`。取り消された・知らない値は 403 `lend_not_approved` |
 | `GET /lend/addons` | `{revision, addons: [{id, name, version, state, manifest, health, schema_paths}]}`。貸している物だけ。`manifest` は AddonManifestV2 のまま、`health` は AddonHealthReport のまま（無ければ null） |
 | `GET /lend/addons/{addon}/schema?path=` | manifest の `agent_tools[].schema_path`・`workflow_executors[].input_schema_path/output_schema_path` にある path だけ。中身は JSON Schema |
-| `POST /lend/uploads` `{name, size, sha256}` | 渡す資料。201 `{upload_id, received}`。1 つ 1 GiB まで（ファイルを使わせる許可 `desk` がある相手だけ 8 GiB。`one-desk.md`）。同じ借り手の同じ中身がもうあれば `received == size` を返す（送り直さない）。途中まで届いていれば、その長さを返すので続きから送る |
+| `POST /lend/uploads` `{name, size, sha256}` | 渡す資料。201 `{upload_id, received, ahead}`（ahead は、返事を待たずに送ってよい数）。1 つ 1 GiB まで（ファイルを使わせる許可 `desk` がある相手だけ 8 GiB。`one-desk.md`）。同じ借り手の同じ中身がもうあれば `received == size` を返す（送り直さない）。途中まで届いていれば、その長さを返すので続きから送る |
 | `PUT /lend/uploads/{upload}?offset=N` | 本文は 4 MiB まで。`{received}`。offset が今の長さと違えば 409 `upload_offset`（`detail` の中に `received`）。最後まで届いたら SHA-256 を確かめ、違えば 422 `upload_checksum` で捨てる |
 | `POST /lend/runs` | 始める。下の節 |
 | `GET /lend/runs/{run}?after=R&wait=S` | 様子。`revision > R` になるか S 秒（25 まで）たつまで待って返す。終わった貸し出しは、`after` に関わらずすぐ返す |
@@ -80,6 +80,32 @@
 - **健康**: 貸す側が起きていれば本当の様子。寝ていて起こせる機械なら「使える（使うと起こします）」。起こせない・応答しないなら「使えない」。
 - **実行**: 寝ていれば起こす → 資料を送る → 始める → 様子を待つ → 受け取る。Job には「起こしています」「資料を送っています」「（貸す側の段）」「受け取っています」と出す。取り消しは貸す側へも伝える。途中で通信が切れても 3 分は待ち直す。
 - **守る資料**: `local_only` の実行は、手元とみなす機械（`nodes.is_hand`）にだけ頼む。
+
+### どこから使えるか（借りた物も、この機械に入れた物と同じ名前・同じ口）
+| 使う所 | 入口 |
+|---|---|
+| 画面・ワークフロー・Skill | 今までどおり（`addons/execution.py`） |
+| AI アシスタントのコードの作業・端末の OpenCode・Nexarch の担い手 | 道具の口（`/api/v1/addons/agent-mcp`） |
+| Claude Code・Codex など、MCP に対応した道具 | `claude mcp add aonexis -- <AONEXIS の置き場>/deck.sh addon mcp`（codex も同じ形） |
+| 端末 | `./deck.sh addon list` / `show <道具>` / `run <道具> --json '{…}'` |
+
+- どれも、この機械の AONEXIS（ハブ）だけに話す。相手の住所・鍵・起こし方・順番待ち・受け取りはハブが持つので、使う側は、どの機械で動くかを知らなくてよい。
+- 答えの `received` に、この機械に届いたファイルの名前と場所が入る。プロジェクトのフォルダで頼めば、そのプロジェクトの `assets/` に届く。
+- 端末の口は、その OS の利用者が data を読めることが鍵の代わり。使えるのは Add-on の道具と、プロジェクトの資料の受け渡しだけ（本体の操作の道具は出さない）。
+
+### 速さ（ハブとハブの間）
+- 1 台につき接続の束は 1 つ（`nodes.http_client`）。モデル・Add-on・ファイル・画面のどれで頼んでも同じ束を通り、続けて使う間はつなぎ直さない。住所・証明書のピン・許した宛先のどれかが変われば、新しい束で確かめ直す。
+- 資料は 4 MiB ずつ、返事を待たずに 3 つ先まで送る（`POST /uploads` の答えの `ahead`。無い相手へは 1 つずつ）。先に着いた続きは、前が届くまで貸す側で待つ。
+- 縮まない中身（画像・音・動画・モデル・PDF など）は縮め直さない（`security/compression.py`）。
+- 実測（Wi-Fi の Mac と有線の推論 PC、Tailscale。回線そのものは、受け 約 105・送り 約 72 MB/秒）:
+
+| すること | 前 | 後 |
+|---|---|---|
+| 200 MB の資料を送る（転送だけ） | 3.8 秒 | 3.1 秒 |
+| 200 MB の資料を渡して、相手の Add-on が読み終わる | 6.5 秒 | 3.6 秒 |
+| 相手の 300 MB のファイルを読む（作る時間を少し含む） | 5.6 秒 | 3.5 秒 |
+| 200 MB の成果物を受け取る | 2.7 秒 | 2.4〜2.8 秒（回線の上限に近い） |
+| 小さい道具を 1 回呼ぶ | 0.07 秒 | 0.07 秒 |
 
 ## 受け取り
 1. 途中の名前（`.part`）で書き、大きさと SHA-256 が合ってから本当の名前にする。切れたら続きから取る。

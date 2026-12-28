@@ -1,5 +1,5 @@
 /** ほかの機械のフォルダかファイルを選ぶ面。中の一覧は、今ある FilePicker に機械を渡すだけ。 */
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { machineOf } from "../../api/machine";
 import { FilePicker } from "../../components/FilePicker";
 import { Skeleton } from "../../components/ui";
@@ -7,12 +7,14 @@ import { WakeButton } from "../machines/MachineParts";
 import { useWakeMachine } from "../machines/machines";
 import { useOtherMachines, useProjectRoot, type OtherMachine, type Place } from "./machines";
 
-export function MachinePicker({ mode, project = false, title, confirmLabel, onPick, onClose }: {
+export function MachinePicker({ mode, project = false, title, confirmLabel, top, onPick, onClose }: {
   mode: "file" | "dir";
   /** プロジェクトの置き場から始める */
   project?: boolean;
   title: (machine: OtherMachine) => string;
   confirmLabel?: string;
+  /** 一覧の上に出す物。機械の選択の下に並ぶ。 */
+  top?: ReactNode;
   onPick: (place: Place, machine: OtherMachine) => void;
   onClose: () => void;
 }) {
@@ -29,12 +31,13 @@ export function MachinePicker({ mode, project = false, title, confirmLabel, onPi
       machine={machineOf(machine.id)}
       initialPath={root || (localStorage.getItem(last) ?? undefined)}
       onSelect={(path) => { if (!project) localStorage.setItem(last, mode === "dir" ? path : path.slice(0, path.lastIndexOf("/")) || "/"); onPick({ machine: machine.id, path }, machine); }}
-      top={machines.length > 1 && (
-        <select aria-label="機械" value={machine.id} onChange={(event) => setChosen(event.target.value)}
+      top={(machines.length > 1 || top) && <>
+        {machines.length > 1 && <select aria-label="機械" value={machine.id} onChange={(event) => setChosen(event.target.value)}
           className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-base dark:border-zinc-700 dark:bg-zinc-950 sm:text-sm">
           {machines.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-        </select>
-      )}
+        </select>}
+        {top}
+      </>}
       blocked={ready ? root === undefined && <Skeleton className="m-4 h-24" /> : (
         <div className="px-4 py-8 text-center text-sm text-zinc-600 dark:text-zinc-300">
           <p role="status">{waking ? `${machine.name} を起こしています。1〜2 分かかることがあります。` : machine.message || `${machine.name} は、いま使えません`}</p>

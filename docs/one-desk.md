@@ -25,7 +25,7 @@
 | `ANY /lend/desk/api`＋見出し `X-Control-Deck-Desk-Path: {道}`（URL 符号化） | 相手自身の `/api/v1/{道}` を、同じプロセスの中で呼ぶ。query は URL のまま。答えは流したまま返す（溜めない）。Range・ETag・206 も通す |
 | `POST /lend/desk/sockets` `{path, query, protocols}` | 相手自身の WebSocket を開く。答えは終わらない NDJSON。1 行目 `{"socket": id, "protocol"?}`、続きは `{"t": 文字}`・`{"b": base64}`・`{"close": code, "reason": …}`。20 秒ごとに `{}`（生きている印） |
 | `POST /lend/desk/sockets/{id}` `{"frames": [{"t"}\|{"b"}\|{"close"}]}` | 手元から相手へ。順に渡す |
-| `GET /lend/desk/tree?path=&block=&tag=` | ファイルかフォルダを 1 本の tar の流れで返す（下「機械の間の写し」） |
+| `GET /lend/desk/tree?path=&block=&tag=&skip_rebuilt=` | ファイルかフォルダを 1 本の tar の流れで返す（下「機械の間の写し」） |
 | `POST /lend/desk/tree` `{upload_id, path}` | 預かった tar を `path` のフォルダの中へ広げる。`{state, completed, total, error, result}`。10 秒で終わらなければ `running` を返すので、同じ頼みで聞き直す |
 | `DELETE /lend/desk/tree?name=` | 送るのをやめた。その写しの預かり（名前は `aonexis-copy-<印>.tar`）と、広げかけを捨てる。片づけなので、許可が切れた後・版が違うときも受ける |
 | `GET /lend/desk/look?path=&text=&offset=&limit=` | 道具 `machine_files` 用。フォルダの一覧・ファイルの文字・（`text` があれば）名前と中身の検索 |
@@ -42,7 +42,7 @@
 | `ANY /api/v1/at/{機械}/{道}` | 相手へ渡す。失敗は `{"detail": {"code", "message"}}`（下）。相手の API 自身の断りは、番号も中身もそのまま |
 | `WS /api/v1/at/{機械}/{道}` | 相手の sockets を開き、つなぐ。相手が閉じた番号はそのまま。つなげない・続けられないときは、受けてから 4503 で閉じ、reason に下の code を入れる。使っている間に許可が切れると 4403 `lend_not_allowed` |
 | `GET /api/v1/at` | 使える機械 `[{id, name, state: "ready"\|"asleep"\|"not_allowed"\|"old_version"\|"unreachable", can_wake, message}]`。相手が寝ているかを調べるために起こさない |
-| `POST /api/v1/at/transfers` `{from: {machine, path}, to: {machine, path}}` | 機械の間の写し（下）。202 で Job |
+| `POST /api/v1/at/transfers` `{from: {machine, path}, to: {machine, path}, skip_rebuilt?}` | 機械の間の写し（下）。202 で Job |
 - 失敗の code: `machine_asleep` 409・`desk_version` 409・`desk_not_allowed` 403・`desk_not_offered` 404・`desk_protected` 403（鍵つきの会話・守る資料）・`machine_unreachable` 503・`machine_missing` 404・`machine_redirect` 502・`body_too_large` 413（1 回 8 MiB まで）・`preview_expired` 404。
 - 途中で切れた答えは、切れたまま届く（長さの分からない書き出しなどが、途中までで「終わった」ことにならない）。
 - 下見の枠（sandbox）は Cookie を送れない。成果物の下見 `/api/v1/at/{機械}/project-lab/preview/{鍵}/…` と、動いている Web アプリの下見 `/project-view/r|w/…/{鍵}/…`（相手の答えの `previewUrl`・`preview_url` のまま、手元の同じ道で開く）は、手元がその機械から管理者へ渡した鍵だけを通す。鍵は手元のメモリに持つので、手元を起動し直したら、画面が実行の様子を読み直した時にまた開ける。
@@ -70,10 +70,11 @@
 
 ## 機械の間の写し
 - Files の「ほかの機械へ写す」「この機械へ写す」、Project Lab の「写す」。ファイルもフォルダも。元は残す。同じ名前があれば上書きせず、名前を変える。
-- ファイルもフォルダも tar の流れにする。はじめに案内（名前・フォルダか・数・大きさ・飛ばした物）、続けて中身。同じ中身なら、何度読んでも同じ並びになる。
+- ファイルもフォルダも tar の流れにする。はじめに案内（名前・フォルダか・数・大きさ・飛ばした物・除いた部品）、続けて中身。同じ中身なら、何度読んでも同じ並びになる。
 - 入れない物: リンク・特別なファイル・見せない場所・守る資料（ナレッジの置き場）。写す先で作れない名前・大文字小文字や濁点の違いで重なる名前も飛ばす。飛ばした物は Job に残す。
+- `skip_rebuilt` なら、作り直せる部品のフォルダ（控えと同じ決まり `standby/manifest.rebuilt`: node_modules・.venv・__pycache__ などと、`CACHEDIR.TAG` のあるフォルダ）を、送る側で中を見ずに除く。除いた名前は、飛ばした物とは別に、結果の `rebuilt` に入る。Project Lab の「写す」は初めは除き、選ぶ面の入り切りで全部を写せる。Files と道具 `machine_files` は、頼まれた物を全部写す。
 - 受け取る側は、下の名前（`.aonexis-copy-…`）で広げ、全部そろってから本当の名前にする。
-- 相手 → 手元は `GET /lend/desk/tree?path=`。4 MiB ごとに SHA-256（32 バイト）を後ろに付ける。`ETag` は `"<印>-<大きさ>"`。切れたら `block=<何番目>&tag=<印>` で続きから。その間に元が変わっていたら 409 `tree_changed`。
+- 相手 → 手元は `GET /lend/desk/tree?path=`。4 MiB ごとに SHA-256（32 バイト）を後ろに付ける。`ETag` は `"<印>-<大きさ>"`。切れたら `block=<何番目>&tag=<印>` で続きから（`skip_rebuilt` は初めと同じ値にする）。その間に元が変わっていたら 409 `tree_changed`。
 - 手元 → 相手は、今ある預かり（`POST /lend/uploads` と `PUT`。切れたら続きから）で送り、`POST /lend/desk/tree {upload_id, path}`。送れるのは、手元の機械（ノードの「手元」）と確かめられた相手だけ。
 - 上限: 10 万個まで。大きさは、手元 → 相手が 8 GB（`desk` の許可がある相手だけ、預かり 1 つの上限を 1 GiB から広げる）、相手 → 手元が Files の上限（`files.max_upload_size_gb`。既定 100 GB）。
 - 始める前の断り: 上の code のほかに、`same_side` 422（両方が同じ側）・`path_not_found` 404・`path_refused` 403／409・`lender_not_hand` 403。

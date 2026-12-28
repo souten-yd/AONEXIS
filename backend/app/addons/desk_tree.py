@@ -83,11 +83,11 @@ class Flow(StreamingResponse):
             raise desk.cut_short(scope, "許可が取り消されたので、写しを止めました")
 
 
-async def send(session: Session, path: str, block: int, tag: str) -> Flow:
-    """tag は、はじめの答えの ETag の前半。途中で元が変わっていたら、続きは渡さない。"""
+async def send(session: Session, path: str, block: int, tag: str, skip_rebuilt: bool) -> Flow:
+    """tag は、はじめの答えの ETag の前半（skip_rebuilt が違うと変わる）。途中で元が変わっていたら、続きは渡さない。"""
     _need(session)
     with _said():
-        pack = await asyncio.to_thread(tree.Pack, path)
+        pack = await asyncio.to_thread(tree.Pack, path, skip_rebuilt=skip_rebuilt)
     if tag and tag != pack.tag or pack.size <= block * BLOCK:
         raise LendError(409, "tree_changed", "写している間に、元の中身が変わりました。書き込みが終わってから、もう一度写してください")
     if block == 0:
@@ -231,8 +231,8 @@ class TreeBody(Strict):
 
 @router.get("/tree")
 async def read_tree(session: Asker, path: FilePath, block: Annotated[int, Query(ge=0, le=10**9)] = 0,
-                    tag: Annotated[str, Query(max_length=64)] = "") -> StreamingResponse:
-    return await send(session, path, block, tag)
+                    tag: Annotated[str, Query(max_length=64)] = "", skip_rebuilt: bool = False) -> StreamingResponse:
+    return await send(session, path, block, tag, skip_rebuilt)
 
 
 @router.post("/tree")
