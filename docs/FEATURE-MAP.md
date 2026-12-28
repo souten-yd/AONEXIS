@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 39 件、画面: 31 本、API: 1204 本、ファイル: 1333 件、資料: 138 件、オプション機能: 32 件、ルートマップのルート: 248 本
+- 機能: 39 件、画面: 31 本、API: 1204 本、ファイル: 1335 件、資料: 138 件、オプション機能: 32 件、ルートマップのルート: 248 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 31・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -55,9 +55,9 @@
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 129 | 0 | 10 | 26 |
 | 控えと交代（`standby`） | - | 15 | 14 | 5 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 42 | 0 | 1 | 12 |
-| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 60 | 0 | 9 | 53 |
+| Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 61 | 0 | 9 | 53 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 8 | 0 | 1 | 5 |
-| ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 9 | 0 | 0 | 1 | 6 |
+| ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 11 | 0 | 0 | 1 | 6 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 16 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 37 | 0 | 29 | 0 | 1 |
@@ -391,7 +391,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/x/:addonId/:viewId/*`（`frontend/src/pages/AddonHost.tsx`）
 - API（80 本）: `/addon-borrow`（1）、`/addon-borrow/addons`（2）、`/addon-borrow/machines`（3）、`/addon-frame/{addon_id}`（6）、`/addon-inbox`（1）、`/addon-inbox/settings`（2）、`/addon-inbox/{item_id}`（4）、`/addon-lending`（1）、`/addon-lending/{borrower_id}`（3）、`/addon-runtime/token`（1）、`/addon-runtime/{addon_id}`（33）、`/addons`（2）、`/addons/agent-mcp`（2）、`/addons/effective`（2）、`/addons/execution-contributions`（1）、`/addons/{addon_id}`（13）、`/plugins`（2）、`/plugins/{plugin_id}`（1）
 - ファイル（52 件）: `backend/app/addon_runtime/`（15）、`backend/app/addons/`（22）、`backend/app/plugins/`（5）、`frontend/src/api/`（4）、`frontend/src/features/addons/`（5）、`frontend/src/pages/`（1）
-- 試験（backend 60 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_borrowing.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_delegation.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_inbox.py`、`test_addon_lending.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_addon_staged.py`、`test_addon_tool_cli.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_swarm.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_desk.py`、`test_desk_copy.py`、`test_event_loop_offload.py`、`test_every_entry_is_guarded.py`、`test_fake_addon_harness.py`、`test_feature_host_support.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_home_notice.py`、`test_lab_mcp_tools.py`、`test_lent_teams.py`、`test_lent_work.py`、`test_link_back.py`、`test_link_join.py`、`test_link_offer.py`、`test_llm_admission.py`、`test_localhost_access.py`、`test_machine_tools.py`、`test_macos_ops_tools.py`、`test_nexarch_in_assistant_20261220.py`、`test_opencode_dev_tools.py`、`test_outside_addon_feature.py`、`test_patent_tools.py`、`test_plugin_sdk.py`、`test_project_lab_cast.py`、`test_relay_upstream_errors.py`、`test_remote_teams.py`、`test_route_order.py`、`test_runpod_lifecycle.py`、`test_standby_roles.py`、`test_ui_check.py`
+- 試験（backend 61 件）: `test_addon_agent_mcp.py`、`test_addon_ai_residency_runtime.py`、`test_addon_api.py`、`test_addon_borrowing.py`、`test_addon_bridge.py`、`test_addon_contract.py`、`test_addon_delegation.py`、`test_addon_device_sessions.py`、`test_addon_execution.py`、`test_addon_failure_context.py`、`test_addon_health.py`、`test_addon_inbox.py`、`test_addon_lending.py`、`test_addon_navigation_icon.py`、`test_addon_proxy.py`、`test_addon_registry.py`、`test_addon_retrieval_ai.py`、`test_addon_runtime_ai.py`、`test_addon_runtime_auth.py`、`test_addon_runtime_files.py`、`test_addon_runtime_gateway.py`、`test_addon_runtime_resources_jobs.py`、`test_addon_staged.py`、`test_addon_tool_cli.py`、`test_agent_tool_activity_label.py`、`test_agent_tool_jobs_listing.py`、`test_commander_team_swarm.py`、`test_commander_team_t3a.py`、`test_commander_team_t3c.py`、`test_desk.py`、`test_desk_copy.py`、`test_desk_hostile.py`、`test_event_loop_offload.py`、`test_every_entry_is_guarded.py`、`test_fake_addon_harness.py`、`test_feature_host_support.py`、`test_files_api.py`、`test_frame_proxy_loop_safety.py`、`test_home_notice.py`、`test_lab_mcp_tools.py`、`test_lent_teams.py`、`test_lent_work.py`、`test_link_back.py`、`test_link_join.py`、`test_link_offer.py`、`test_llm_admission.py`、`test_localhost_access.py`、`test_machine_tools.py`、`test_macos_ops_tools.py`、`test_nexarch_in_assistant_20261220.py`、`test_opencode_dev_tools.py`、`test_outside_addon_feature.py`、`test_patent_tools.py`、`test_plugin_sdk.py`、`test_project_lab_cast.py`、`test_relay_upstream_errors.py`、`test_remote_teams.py`、`test_route_order.py`、`test_runpod_lifecycle.py`、`test_standby_roles.py`、`test_ui_check.py`
 - 資料: `docs/PLAN-agent-production-tools.md`、`docs/addon-agent-tool-writing.md`、`docs/addon-failure-job-context-20260923.md`、`docs/addon-lending.md`、`docs/addon-local-only-ai.md`、`docs/addon-local-retrieval-ai.md`、`docs/addon-ux-guidelines.md`、`docs/design-addon-platform-v2.md`、`docs/plugin-sdk.md`
 - ルートマップ（53 本）: `ui-api-features`、`llm-gw-alerts`、`llm-addon-ai`、`project-lab-cast-addons`、`addon-inbox`、`ui-addon-inbox`、`addon-borrow`、`ui-addon-borrow`、`work-run`、`desk-copy`、`desk-copy-lend`、`desk-far`、`addon-delegation`、`addon-lending`、`work-lend`、`desk-lend`、`addon-lending-admin`、`link-window`、`link-pair`、`link-join`、`power-lend`、`standby-send`、`llm-addon-ai-runtime`、`runpod-lifecycle`、`mcp-transport`、`mcp-lab`、`mcp-work`、`mcp-machine-files`、`mcp-report`、`mcp-ui-check`、`mcp-research`、`mcp-knowledge`、`mcp-noesis`、`mcp-board`、`mcp-patent`、`mcp-research-store`、`mcp-diagnostics`、`mcp-ops`、`mcp-contract`、`mcp-project-grants`、`mcp-project-cast`、`mcp-addon-tools`、`nx-team-worker-mcp`、`nx-team-swarm-tools`、`nx-team-box-inputs`、`nx-team-assistant-request`、`nx-team-remote`、`nx-team-lent`、`skills-serve-mcp`、`notify-media`、`notify-node`、`notify-addon`、`sec-mcp-token`
 - オプション機能: `media-forge`、`sonic-forge`、`tale-forge`
@@ -411,7 +411,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使う（相手の画面の API を、許可した道だけ通す）。機械の間でファイルとフォルダを写す
 
 - API（8 本）: `/at`（1）、`/at/transfers`（1）、`/at/{machine}`（6）
-- ファイル（9 件）: `backend/app/addons/`（5）、`backend/app/files/`（1）、`frontend/src/features/desk/`（3）
+- ファイル（11 件）: `backend/app/`（1）、`backend/app/addons/`（6）、`backend/app/files/`（1）、`frontend/src/features/desk/`（3）
 - 資料: `docs/one-desk.md`
 - ルートマップ（6 本）: `desk-copy`、`desk-copy-lend`、`ui-desk-copy`、`desk-far`、`desk-lend`、`mcp-machine-files`
 
