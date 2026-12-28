@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 586 ファイル、7093 テスト（目的の未記入 7 ファイル）
+- backend: 587 ファイル、7095 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -9528,6 +9528,13 @@
 - `test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib` — Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
 - `test_deepseek_slot_keep_is_not_forced_until_measured` — MAYA_DS4_SLOT_KEEP（会話を取っておく）は、本番で RAM・ディスク・読み直しの時間を測るまで既定で入れない（測ってから入れる決まり）。
 
+### backend/tests/test_watch_manual_normal_fixture.py
+
+目的: 目的: 手動ウォッチを正規の認証済み API と Job から起動できることを確かめる。 根拠: 同期ルートから非同期 Job を起動すると実行ループが無い。 評価: 合成資料の通常実行・重複防止・入庫前の取消。 対象: feature:patents, file:backend/app/patents/router.py, file:backend/app/patents/watch.py
+
+- `test_manual_watch_actual_api_normal`
+- `test_manual_watch_actual_api_cancel_before_ingest`
+
 ### backend/tests/test_watchdog_liveness.py
 
 目的: systemd watchdog は「プロセスが生きているか」を見る。 健全性の確認を既定の executor で回していたため、`asyncio.to_thread` を使う他の 処理（モデルの起動・停止、重みのハッシュ計算）で埋まると確認が順番待ちになり、 その間 ping が出せなかった。プロセスは生きているのに systemd から見ればハングで、 SIGABRT で落とされる。実測で 3 日に 68 回。落ちれば繋いでいる画面は切れ、走って いた生成も道連れになる。
@@ -12046,7 +12053,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 843・試験 7819・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 844・試験 7821・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12412,11 +12419,11 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 37 |
+| `features-registry` | 15 | 38 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 35 | 74 |
+| `knowledge` | 35 | 75 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
@@ -12424,7 +12431,7 @@
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
-| `patents` | 1 | 10 |
+| `patents` | 2 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 7 | 24 |
 | `remote` | 3 | 4 |
