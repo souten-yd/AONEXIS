@@ -64,6 +64,13 @@ MCP_ALLOWED_TOOLS = frozenset({
     "control_deck.lab_run_logs", "control_deck.lab_run_stop", "control_deck.work_run", "control_deck.work_status",
     "control_deck.report", "control_deck.research", "control_deck.ui_check",
 })
+# Nexarch の担い手の箱にだけ足す道具（--team-worker）: 掲示板 4 本と、swarm の分割・受け渡し。開発の作業場の箱には足さない。
+# どれも上流（addons/agent_mcp.py）が担い手の token の範囲で確かめる（swarm が切なら断る・板の書き込みは関所を通る）。ここは名前を通すだけ。
+# 前はこの表に無く、箱の中の Claude Code・Codex の担い手だけが 403 だった（OpenCode の担い手は絞り込み無しで呼べた。docs/design-board-and-cli.md 2.2）。
+TEAM_WORKER_TOOLS = frozenset({
+    "control_deck.board_post", "control_deck.board_read", "control_deck.board_ask", "control_deck.board_claim",
+    "control_deck.team_split_task", "control_deck.team_handoff",
+})
 # 本番の操作の道具（capability `ops` の箱にだけ中継が通す。addons/ops_tools.py の OPS_TOOLS と同じ集合を試験が確かめる）
 OPS_TOOLS = frozenset({
     "control_deck.ops_status", "control_deck.ops_health", "control_deck.ops_logs", "control_deck.ops_resources",
@@ -100,12 +107,15 @@ def create_app(*, name: str, upstream: str, allow_load: bool = False, allow_clou
                max_concurrent: int = MAX_CONCURRENT, mcp_token: str = "",
                allow_llm: bool = True, allow_tools: bool = True, allow_ops: bool = False, ops_read_only: bool = False,
                keepalive_seconds: float = KEEPALIVE_SECONDS, mcp_api: str = MCP_API,
-               any_tool: bool = False) -> Starlette:
+               any_tool: bool = False, team_worker: bool = False) -> Starlette:
     """mcp_api は中継する MCP の口（既定は担い手の道具。Nexarch のチームリーダーは /api/v1/commander/leader-mcp）。
-    any_tool は道具の名前の絞り込みをしない（リーダーの口は token 自身が許す道具だけを持つ）。"""
+    any_tool は道具の名前の絞り込みをしない（リーダーの口は token 自身が許す道具だけを持つ）。
+    team_worker は Nexarch の担い手の箱: 掲示板と swarm の道具（TEAM_WORKER_TOOLS）も通す。"""
     base = upstream.rstrip("/")
     # 道具を許さない箱は ops も許さない（ops は道具の上に乗る）
     tool_names = (MCP_ALLOWED_TOOLS | (OPS_READ_TOOLS if ops_read_only else OPS_TOOLS)) if allow_ops and allow_tools else MCP_ALLOWED_TOOLS
+    if team_worker:
+        tool_names = tool_names | TEAM_WORKER_TOOLS
     if not allow_tools:
         mcp_token = ""            # 道具を許さない作業場は、MCP のトークンを中継も使わない
     state = {"active": 0}
@@ -293,6 +303,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--uds", default="", help="TCP ではなくこの Unix ソケットで待つ（CLI の箱。箱にネットワークは無い）")
     parser.add_argument("--mcp-api", default=MCP_API, help="中継する MCP の口のパス")
     parser.add_argument("--any-tool", action="store_true", help="道具の名前を絞らない（チームリーダーの口）")
+    parser.add_argument("--team-worker", action="store_true", help="Nexarch の担い手の箱: 掲示板と swarm の道具も通す")
     parser.add_argument("--allow-ops", action="store_true", help="本番の操作の道具（ops_*）を通す（--allow-tools も要る）")
     parser.add_argument("--ops-read-only", action="store_true", help="--allow-ops のうち、状態を読む道具だけ通す（操作の道具は通さない）")
     args = parser.parse_args(argv)
@@ -309,7 +320,7 @@ def main(argv: list[str] | None = None) -> int:
     uvicorn.run(create_app(name=args.name, upstream=upstream, allow_load=args.allow_load,
                            allow_cloud=args.allow_cloud, mcp_token=mcp_token,
                            allow_llm=args.allow_llm, allow_tools=args.allow_tools, allow_ops=args.allow_ops, ops_read_only=args.ops_read_only,
-                           mcp_api=args.mcp_api, any_tool=args.any_tool),
+                           mcp_api=args.mcp_api, any_tool=args.any_tool, team_worker=args.team_worker),
                 **({"uds": args.uds} if args.uds else {"host": "127.0.0.1", "port": args.port}),
                 log_level="warning", access_log=False)
     return 0

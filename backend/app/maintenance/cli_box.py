@@ -385,7 +385,7 @@ class Run:
         """箱の中の CLI が呼ぶ ControlDeck の口（中継。本物のトークンは箱の外の中継が付ける）。"""
         return f"http://127.0.0.1:{self.relay_port}{api}"
 
-    def start_relay(self, *, token: str, api: str, any_tool: bool = False, ops: str = "") -> None:
+    def start_relay(self, *, token: str, api: str, any_tool: bool = False, ops: str = "", team_worker: bool = False) -> None:
         """ops は本番の道具の段階: ""（渡さない。この引数の既定）・"read"（読むだけ。OPS_DEFAULT）・"write"（読む + 操作）。"""
         if ops not in ("", "read", "write"):
             raise BoxError("ops は '' / 'read' / 'write' のどれかです")
@@ -400,6 +400,8 @@ class Run:
                    _upstream_url(), "--allow-tools", "--uds", str(sock), "--mcp-api", api]
         if any_tool:
             command.append("--any-tool")
+        if team_worker:      # Nexarch の担い手: 掲示板と swarm の道具も通す（sandbox_gateway.TEAM_WORKER_TOOLS）
+            command.append("--team-worker")
         if ops:
             command.append("--allow-ops")
             if ops == "read":

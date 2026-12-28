@@ -361,3 +361,36 @@ def test_redact_response_headers_drops_token_and_cookies_case_insensitively():
     out = g.redact_response_headers({"X-Control-Deck-MCP-Token": "secret", "Set-Cookie": "a=b", "Connection": "close",
                                      "Content-Length": "9", "Content-Type": "application/json"})
     assert out == {"Content-Type": "application/json"}
+
+
+def test_team_worker_relay_also_passes_board_and_swarm_tools_but_plain_box_does_not():
+    """目的: Nexarch の担い手の箱（--team-worker）にだけ、掲示板 4 本と swarm の分割・受け渡しを通す。開発の作業場の箱は今まで通り 403。
+    評価: ①team_worker の中継は TEAM_WORKER_TOOLS を上流へ通し、一覧にも出す ②それ以外（診断・Add-on）は team_worker でも 403 ③付けない中継は板も swarm も 403 で、上流へ届かない。
+    対象: file:backend/app/maintenance/sandbox_gateway.py, route:mcp-board
+    根拠: docs/design-board-and-cli.md 2.2（箱の中の Claude Code・Codex の担い手だけが板を呼べなかった）。上流は偽物。"""
+    seen = []
+    names = sorted(gw.TEAM_WORKER_TOOLS)
+
+    def handler(request):
+        seen.append(request.url.path)
+        if request.url.path.endswith("/tools"):
+            return _resp(chunks=[json.dumps({"tools": [{"name": n} for n in names + ["control_deck.diagnostics", "control_deck.report"]]}).encode()])
+        return _resp(chunks=[b"{}"])
+
+    async def go():
+        async with _client(handler, mcp_token=TOKEN, team_worker=True) as c:
+            for name in names:
+                assert (await c.post(f"{MCP}/call", json={"name": name, "arguments": {}})).status_code == 200, name
+            assert (await c.post(f"{MCP}/call", json={"name": "control_deck.diagnostics"})).status_code == 403
+            assert (await c.post(f"{MCP}/call", json={"name": "media.scene.create"})).status_code == 403
+            listed = {t["name"] for t in (await c.get(f"{MCP}/tools")).json()["tools"]}
+            assert listed == set(names) | {"control_deck.report"}
+        n = len(seen)
+        async with _mcp_client(handler) as c:
+            for name in names:
+                assert (await c.post(f"{MCP}/call", json={"name": name, "arguments": {}})).status_code == 403, name
+        assert len(seen) == n
+
+    run(go())
+    assert len(names) == 6 and not (gw.TEAM_WORKER_TOOLS & gw.MCP_ALLOWED_TOOLS)
+
