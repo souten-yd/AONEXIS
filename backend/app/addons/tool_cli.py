@@ -6,12 +6,14 @@
   ./deck.sh addon list [--json]
   ./deck.sh addon show <道具>
   ./deck.sh addon run <道具> [--json '{"prompt": "…", "inputs": [{"grant_id": "@下絵.png"}]}']
-  ./deck.sh addon mcp [--with board,work]
+  ./deck.sh addon mcp
+  どれも [--with board,work] を付けられる
 
 @<ファイル> は、その場でファイルを読む許可に替わる（@out:<フォルダ> は、書き出す許可）。run の --json は - で標準入力からも読める。
 mcp は、MCP に対応した AI の道具箱になる。登録の例:
   claude mcp add aonexis -- <AONEXIS の置き場>/deck.sh addon mcp
   codex mcp add aonexis -- <AONEXIS の置き場>/deck.sh addon mcp
+例: ./deck.sh addon run control_deck.board_read --with board --json '{"kind": "question"}'
 --with board は掲示板（board_post・board_read・board_ask・board_claim。ほかの機械の AI と伝え合う）、--with work はコマンドをほかの機械へ配る道具（work_run・work_status）を足す。
 """
 from __future__ import annotations
@@ -110,8 +112,7 @@ def _parser() -> argparse.ArgumentParser:
             sub.add_argument("--json", action="store_true")
         if verb == "run":
             sub.add_argument("--json", default="{}")
-        if verb == "mcp":
-            sub.add_argument("--with", dest="extra", default="", help="Add-on のほかに足す道具（board,work）")
+        sub.add_argument("--with", dest="extra", default="", help="Add-on のほかに足す道具（board,work）")
     return parser
 
 
@@ -119,7 +120,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         user_id = _user(args.user)
-        _connect(user_id, tuple(part for part in getattr(args, "extra", "").split(",") if part))
+        _connect(user_id, tuple(part for part in args.extra.split(",") if part))
         if args.verb == "mcp":
             return bridge.main()
         if args.verb == "list":
