@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 586 ファイル、7191 テスト（目的の未記入 7 ファイル）
+- backend: 587 ファイル、7198 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、734 テスト
 
 ## backend（backend/tests）
@@ -5026,6 +5026,7 @@
 - `test_postgresql_offline_migrations_render_to_head_without_sqlite_statements`
 - `test_postgresql_migration_uses_advisory_lock`
 - `test_unversioned_nonempty_postgresql_schema_is_not_auto_stamped`
+- `test_an_up_to_date_database_starts_without_alembic` — 目的: 最新の DB の起動で Alembic を読み込まないこと（約 10 MB・0.4 秒）。それでも、最新の版の見分けは Alembic と同じであること。
 
 ### backend/tests/test_mirror_llm_upstream.py
 
@@ -6445,6 +6446,17 @@
 - `test_page_reads_ignore_slots_and_llm_work_is_capped_by_slots`
 - `test_reads_per_aspect_never_exceed_read_parallel`
 - `test_free_slots_uses_every_slot_by_default_and_reserve_is_optional` — 目的: Deep Research の配る本数は予備を残さず枠を全部使い（2026-12-02 利用者の指示）、設定の予備・上書き・伸びないランタイムは守る。
+
+### backend/tests/test_parts.py
+
+目的: 1 つのコードの 2 つの形（全部・貸す専用。docs/design-one-code.md）。 目的: 貸す専用の形が、要る口だけを持ち、要らない部品を読み込まないこと。つながっている機械が画面の道を使ったら、その分だけ読み込んで答えること。控えの機械は貸す専用にならないこと。 評価: 貸す専用の形は別のプロセスで本物のアプリを起動の仕事ごと動かし、口の返事と、読み込まれた部品（sys.modules）を見る。表は、書いてある部品と道が本物と合うかを見る。 対象: feature:platform-core, file:backend/app/parts.py, file:backend/app/main.py, file:backend/app/addons/desk.py, file:backend/app/jobs/service.py 根拠: 2026-12-28 利用者「不要機能を無効化するなどで軽量化しつつ、同じ部品を使いまわせないか」。計った値は docs/design-one-code.md。
+
+- `test_lend_keeps_the_lending_entries_and_does_not_load_the_rest` — 目的: 貸す口は動き、画面と重い部品は無いこと。司令塔が 30 秒ごとに様子を聞いても、軽いままであること。
+- `test_a_connected_machine_loads_only_what_it_uses` — 目的: 許可を確かめた後の要求だけが読み込みの引き金になり、使った道の分だけ増えること。
+- `test_a_run_left_by_the_last_start_is_watched_before_anyone_asks` — 目的: 起動し直す前から動いている Project Lab の実行を、だれも画面を開かなくても見張ること（見張らないと「使用中」のままになり、この機械が眠れない）。
+- `test_a_machine_in_a_standby_pair_stays_full` — 目的: 控えの組にいる機械に貸す専用と書いても、代わりを務められる全部の形で起き、理由が記録に残ること。
+- `test_the_table_matches_the_real_parts` — 目的: 表に書いた部品がどれも在り、初めて使われたときに読む道が、その口の本当の道と合い、ほかの機械に開けた道（desk の ROUTES）が貸す専用の形でも全部答えられること。
+- `test_jobs_of_parts_that_are_not_loaded_are_kept` — 目的: 全部の形で止まった Job の続きの記録を、貸す専用の形の起動が捨てないこと（全部の形では、知らない種類は今までどおり捨てる）。
 
 ### backend/tests/test_passkeys.py
 
@@ -12162,7 +12174,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 845・試験 7925・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 846・試験 7932・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 356 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12531,7 +12543,7 @@
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 63 |
+| `assistant` | 7 | 64 |
 | `auth-access` | 16 | 72 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
@@ -12551,8 +12563,8 @@
 | `one-desk` | 4 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
-| `platform-core` | 1 | 3 |
-| `project-lab` | 7 | 26 |
+| `platform-core` | 2 | 3 |
+| `project-lab` | 7 | 27 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 123 |

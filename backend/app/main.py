@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 import re as _re
+import sys
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,10 +16,10 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy.orm import Session
 
+from app import parts
 from app.bootstrap import init_db, seed_roles
 from app.config import REPO_ROOT, get_config
 from app.database import SessionLocal, get_db
-from app.monitoring.collector import collector
 from app.security.rate_limit import api_rate_limiter
 
 logging.basicConfig(
@@ -46,20 +47,22 @@ async def lifespan(app: FastAPI):
     from app.config import data_dir
     from app.security import data_perms
 
-    try:   # 記録済みのメールアドレスを消す（Nexarch のアカウントの画面の名前。2026-12-03）
-        from app.commander import accounts as commander_accounts
+    full = not parts.lends()          # 貸す専用の形（server.form: lend）では、下の `if full:` の支度をしない（app/parts.py）
+    if full:
+        try:   # 記録済みのメールアドレスを消す（Nexarch のアカウントの画面の名前。2026-12-03）
+            from app.commander import accounts as commander_accounts
 
-        if commander_accounts.scrub_recorded_emails():
-            logger.info("アカウントの名前に入っていたメールアドレスを外しました")
-    except Exception:  # noqa: BLE001 - 掃除の失敗で起動を止めない
-        logger.warning("アカウントの名前の掃除に失敗しました")
+            if commander_accounts.scrub_recorded_emails():
+                logger.info("アカウントの名前に入っていたメールアドレスを外しました")
+        except Exception:  # noqa: BLE001 - 掃除の失敗で起動を止めない
+            logger.warning("アカウントの名前の掃除に失敗しました")
 
-    try:   # 守る資料の関所の規則の表の検査（知らない値・欠けた列は既定へ戻して警告。2026-12-20）
-        from app.knowledge import access_gate
+        try:   # 守る資料の関所の規則の表の検査（知らない値・欠けた列は既定へ戻して警告。2026-12-20）
+            from app.knowledge import access_gate
 
-        access_gate.check_on_startup()
-    except Exception:  # noqa: BLE001 - 検査の失敗で起動を止めない（既定の表で動く）
-        logger.warning("守る資料の規則の表の検査に失敗しました")
+            access_gate.check_on_startup()
+        except Exception:  # noqa: BLE001 - 検査の失敗で起動を止めない（既定の表で動く）
+            logger.warning("守る資料の規則の表の検査に失敗しました")
 
     from app.work import uses as work_uses
 
@@ -70,9 +73,10 @@ async def lifespan(app: FastAPI):
     db = SessionLocal()
     try:
         seed_roles(db)
-        from app.devdata import auto_seed
+        if full:
+            from app.devdata import auto_seed
 
-        await asyncio.to_thread(auto_seed)   # 検証用インスタンスで DB が空のときだけ、開発用の見本データを入れる（本番は何もしない）
+            await asyncio.to_thread(auto_seed)   # 検証用インスタンスで DB が空のときだけ、開発用の見本データを入れる（本番は何もしない）
         from app.bootstrap import remove_retired_repair_app
 
         removed = remove_retired_repair_app(db)
@@ -96,46 +100,11 @@ async def lifespan(app: FastAPI):
         addon_runtime_grants.sweep_staged(force=True)
     except Exception:
         logger.warning("staged sweep at startup failed")
-    from app.monitoring.fan_control import run as fan_control_loop
-    from app.alerts.engine import alert_loop
-    from app.maintenance.service import maintenance_loop
-    from app.maintenance.auto_update import auto_update_loop
-    from app.features.auto_update import feature_auto_update_loop
-    from app.speech.updates import speech_auto_update_loop
-    from app.platforms import host
-    from app.project_lab.runs import watch_runs_loop as project_run_watch_loop
-    from app.terminals.automation_clock import schedule_clock_loop
-    from app.integrations.opencode.chat_server import idle_reap_loop as opencode_chat_idle_reap_loop
-    from app.news.service import news_loop
-    from app.knowledge import atlas_queue, translate_queue
-    from app.commander.resume import resume_loop as commander_resume_loop
-    from app.commander.team_watch import watch_loop as commander_team_watch_loop
-    from app.maintenance import memory_guard
-    from app.maintenance.watchdog import (
-        _loop_ticker,
-        notify_ready,
-        start_stall_watcher,
-        watchdog_loop,
-    )
-    from app.workflows import chat_resume
-    from app.workflows.engine import pause_recovery_loop, scheduler_loop, system_event_loop
-    from app.workflows.business_events import delivery_loop as business_event_delivery_loop
-    from app.models_mgmt.llama import idle_unload_loop as llama_idle_unload_loop
-    from app.models_mgmt import large_model_lifecycle
-    from app.models_mgmt import nodes as inference_nodes
-    from app.models_mgmt.runpod import guard_loop as runpod_guard_loop
-    from app.server_mode import service as server_mode_service
-    from app.applications.health import health_check_loop
-    from app.addons.health import health_loop as addon_health_loop
-    from app.addons.lending import sweep_loop as addon_lending_sweep_loop
-    from app.commander.lent_teams import sweep_loop as lent_teams_sweep_loop
-    from app.commander.remote_teams import watch_loop as remote_teams_watch_loop
+    from app.maintenance.watchdog import notify_ready, start_stall_watcher
     from app.resources.broker import broker as resource_broker
-    from app.resources.devices import refresh_loop as resource_device_refresh_loop
     from app.models_mgmt.resource_provider import provider as llama_resource_provider
     from app.resources.addon_provider import provider as addon_residency_provider
     from app.models_mgmt.thinking import migrate_shared_reasoning
-    from app.features.registry import restore_enabled_services, restore_feature_services
 
     # httpx の SSL コンテキストは作るのが重い。loop の外で先に作って使い回す。
     from app.http_tls import shared_ssl_context
@@ -173,112 +142,40 @@ async def lifespan(app: FastAPI):
     if not machine_wide:
         logger.warning("検証用インスタンス（CONTROL_DECK_ISOLATED=1）: ファン制御・通知・外部プロセスの管理を起動しません")
     from app.diagnostics import recorder as diagnostics_recorder
-    from app.models_mgmt import content_guard
+    from app.platforms import host
+    from app.standby.role import owns_machine_rows
 
-    if machine_wide:
-        from app.skills import watch as skills_watch
+    if full:
+        if machine_wide:
+            from app.skills import watch as skills_watch
 
-        skills_watch.rescan_in_background()   # 検査の決まりの版が変わっていたら、導入済みのスキルを 1 回だけ静的に再検査する（段 7）
+            skills_watch.rescan_in_background()   # 検査の決まりの版が変わっていたら、導入済みのスキルを 1 回だけ静的に再検査する（段 7）
 
-    from app.diagnostics import journal as diagnostics_journal
+        from app.diagnostics import journal as diagnostics_journal
+        from app.models_mgmt import content_guard
 
-    diagnostics_journal.warm_in_background()   # 診断の概要の journalctl（3 回で 20 秒）を起動時に裏で読んでおく
+        diagnostics_journal.warm_in_background()   # 診断の概要の journalctl（3 回で 20 秒）を起動時に裏で読んでおく
+        content_guard._rebuild_bg()   # クラウド行きの要求を照らす守るデータの指紋を、起動時に裏で作る（スレッド）
 
-    content_guard._rebuild_bg()   # クラウド行きの要求を照らす守るデータの指紋を、起動時に裏で作る（スレッド）
+        # 控え（ミラー）: 控えの間は、表だけがする仕事を止める。控えを決めていなければ、いままでどおり全部動く（standby/role.py）
+        from app.standby import link as standby_link
 
-    from app.project_lab.cast_flow import recover_all as project_cast_recover
+        standby_link.on_startup()
 
-    # 控え（ミラー）: 控えの間は、表だけがする仕事を止める。控えを決めていなければ、いままでどおり全部動く（standby/role.py）
-    from app.standby import link as standby_link
-    from app.standby.role import only_active, owns_machine_rows
-
-    standby_link.on_startup()
-    own_rows = owns_machine_rows()       # よその機械の DB を引き継いでいる間は、登録したアプリと端末の予約を動かさない
-
-    tasks = [
-        *diagnostics_recorder.start(),
-        asyncio.create_task(standby_link.loop()),
-        # 再起動で中断された取得などの Job を、起動後に裏で続きから作り直す
-        # （保存した引数と登録済みの種類だけ。回数と期限の歯止めは jobs/service.py）。
-        asyncio.create_task(jobs_service.resume_after_startup()),
-        # 再起動で中断した AI アシスタントの回を、利用者の設定（既定は入）に従って裏で再開する（workflows/chat_resume.py）
-        asyncio.create_task(only_active(chat_resume.resume_after_startup)),
-        # Job が無いのに generating のまま残った発言を 60 秒おきに探して締める（再開の記録があれば再開へ渡す）
-        asyncio.create_task(only_active(chat_resume.orphan_watch_loop)),
-        # Project Lab「声と立ち絵」: 再起動で止まった作業を直す（途中は失敗・待ちは再開）
-        asyncio.create_task(project_cast_recover()),
-        asyncio.create_task(collector.run()),
-        # 資料の全文の翻訳キュー（順番に・止まっても続きから・対話に道を譲る）。待ちが無ければ 2 秒ごとに見るだけ
-        asyncio.create_task(only_active(translate_queue.queue_loop)),
-        # 手元の本の Atlas の台帳（選別→分割・現代語の層→知識の項目。手元の LLM だけ・結果は文書の meta.atlas・対話に道を譲る）。待ちが無ければ 5 秒ごとに見るだけ
-        asyncio.create_task(only_active(atlas_queue.queue_loop)),
-        asyncio.create_task(only_active(scheduler_loop)),
-        asyncio.create_task(only_active(pause_recovery_loop)),
-        asyncio.create_task(only_active(system_event_loop)),
-        asyncio.create_task(only_active(business_event_delivery_loop)),
-        # Add-on へ貸した GPU を、生成が終わったら LLM へ返す。
-        asyncio.create_task(llama_resource_provider().lending_loop()),
-        asyncio.create_task(watchdog_loop()),
-        asyncio.create_task(_loop_ticker()),
-        asyncio.create_task(memory_guard.trim_loop()),   # glibc の空きを定期に OS へ返す（thread ごとの arena の肥大を抑える）
-        *([asyncio.create_task(health_check_loop())] if own_rows else []),
-        asyncio.create_task(addon_health_loop()),
-        # ほかの機械へ貸した Add-on: 再起動で止まった貸し出しを締め、期限の切れた資料と渡す箱を消す（貸していなければ何もしない）
-        asyncio.create_task(addon_lending_sweep_loop()),
-        asyncio.create_task(lent_teams_sweep_loop()),   # ほかの機械から任されたチームの、済んだ作業場所を消す
-        asyncio.create_task(remote_teams_watch_loop()),   # ほかの機械で動いているチームの様子・変更を受け取る
-        asyncio.create_task(addon_residency_provider.refresh_loop()),
-        asyncio.create_task(resource_broker.reaper_loop()),
-        # 登録した推論ノード（別の機械）を 30 秒ごとに確かめる（登録が無ければ何もしない）
-        asyncio.create_task(inference_nodes.health_loop()),
-        # RunPod（外部の GPU）: 1 日の上限の見張り・使わない Pod の停止・endpoint の同期（鍵が無ければ何もしない）
-        asyncio.create_task(only_active(runpod_guard_loop)),
-        asyncio.create_task(resource_device_refresh_loop(resource_broker.devices)),
-    ]
-    if updates_itself() and not beside:
-        # 正式 Release を、使われていない時間に自動適用する（L1、docs/POLICY-autonomous-development.md）。
-        # 機械全体に効く常駐とは別に決める: 隔離したまま使い続ける本体でも、更新だけを使えるようにしてあれば動かす。
-        tasks.append(asyncio.create_task(auto_update_loop()))
-        # オプション機能を 1 日 1 回、決めた時刻に更新する（設定 → 機能と拡張）。
-        tasks.append(asyncio.create_task(feature_auto_update_loop()))
-        # 使っていないモデルを、決めた時間で手放す（設定 → モデル）。止めるのは、この本体が登録したモデルだけ。
-        tasks.append(asyncio.create_task(llama_idle_unload_loop()))
-        tasks.append(asyncio.create_task(large_model_lifecycle.idle_unload_loop()))
-        if not machine_wide:       # 全部の復元は下で起こす。隔離したまま使い続ける本体では、導入済みの機能のサービスだけを起こし直す
-            tasks.append(asyncio.create_task(asyncio.to_thread(restore_feature_services)))
-    if machine_wide:
-        tasks += [
-            asyncio.create_task(asyncio.to_thread(restore_enabled_services)),
-            asyncio.create_task(fan_control_loop()),
-            # サーバーモードが入のまま再起動したとき、ControlDeck 側の設定とデスクトップの常駐を入に揃える。
-            asyncio.create_task(asyncio.to_thread(server_mode_service.reconcile)),
-            asyncio.create_task(maintenance_loop()),
-            asyncio.create_task(only_active(alert_loop)),
-            asyncio.create_task(large_model_lifecycle.autostart()),
-            asyncio.create_task(speech_auto_update_loop()),
-            # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）。
-            asyncio.create_task(project_run_watch_loop()),
-            # 端末の予約（.timer の無い OS だけ、本体が時刻を見る）。
-            *([asyncio.create_task(schedule_clock_loop())] if own_rows and not host.unit_timers else []),
-            # 使われていない OpenCode の会話サーバー（箱）を止める（前は次の会話を始めたときだけ止めていた）。
-            asyncio.create_task(opencode_chat_idle_reap_loop()),
-            # ニュースの専門ページ: 30 分ごとに各ソースを取り直す（外へ通信するので検証用インスタンスでは動かさない）。
-            asyncio.create_task(only_active(news_loop)),
-            # AI Commander: 上限で止まったコンソールを回復の時刻に「続けて」で再開する（LLM なし）。
-            asyncio.create_task(commander_resume_loop()),
-            # Nexarch の AI チーム: 作業中のタスクの担当が入力待ちに戻ったら報告を取り込み、止まった・上限を通知する。
-            asyncio.create_task(commander_team_watch_loop()),
-        ]
-        # SearXNG は基本停止・検索時に自動起動。自動起動分はアイドルで自動停止する
-        from app.workflows import searxng
-
-        tasks.append(asyncio.create_task(searxng.idle_stop_loop()))
+    # 常駐の仕事（app/parts.py の LOOPS）を起こす条件
+    here = {name for name, holds in {
+        "own_rows": owns_machine_rows(),          # よその機械の DB を引き継いでいる間は、登録したアプリと端末の予約を動かさない
+        # 本体と機能の更新・使わないモデルの停止。機械全体に効く常駐とは別に決める: 隔離したまま使い続ける本体でも、更新だけを使えるようにしてあれば動かす
+        "updates": updates_itself() and not beside,
+        "machine": machine_wide, "apart": not machine_wide, "no_timers": not host.unit_timers}.items() if holds}
+    recorders, loops = diagnostics_recorder.start(), parts.start(app, here)
     start_stall_watcher()
     notify_ready()
-    from app.standby import swap as standby_swap
+    if full:
+        from app.standby import swap as standby_swap
 
-    await asyncio.to_thread(standby_swap.started)       # 入れ替えた後の、初めての起動が終わった
-    logger.info("AONEXIS 起動完了")
+        await asyncio.to_thread(standby_swap.started)   # 入れ替えた後の、初めての起動が終わった
+    logger.info("AONEXIS 起動完了%s", "" if full else "（貸す専用の形）")
     yield
     # これから loop が閉じ、残りの task が cancel される。停止による cancel を
     # 利用者の取り消しと区別し、再開できる Job の記録を残す。
@@ -303,8 +200,9 @@ async def lifespan(app: FastAPI):
     await bounded("電気代の保存", asyncio.to_thread(accumulator.persist, "shutdown"))
     await bounded("負荷の記録の最後の保存", asyncio.to_thread(_load_recorder.flush))  # 負荷の記録の最後の 1 分
     await bounded("負荷の記録を閉じる", asyncio.to_thread(_loadstore.close))
-    if machine_wide:  # 起こしたときだけ止める（検証用・テスト用では読み込んでいない）
+    if machine_wide and (searxng := sys.modules.get("app.workflows.searxng")):  # 起こしたときだけ止める（検証用・テスト用では読み込んでいない）
         await bounded("SearXNG の停止", searxng.lifecycle_stop())  # SearXNG も一緒に停止
+    tasks = [*recorders, *loops]
     for task in tasks:
         task.cancel()
     # 全部の task を同時に取り消して待つ（1 つずつ待つと、取り消しに応じない task の数だけ上限が積み上がる）
@@ -316,7 +214,7 @@ async def lifespan(app: FastAPI):
             task.result()
     # Controllerが再適用しないよう先にタスクを停止してからautoへ戻す。
     # ファン制御を起こしたときだけ戻す（検証用・テスト用のインスタンスが本番のファンを触らない）
-    if machine_wide:
+    if machine_wide and full:
         from app.monitoring.fan_control import shutdown as fan_control_shutdown
         await bounded("ファンを auto へ戻す", asyncio.to_thread(fan_control_shutdown))
 
@@ -431,174 +329,14 @@ async def appview_referer_fallback(request: Request, call_next):
     return await call_next(request)
 
 
-from app.applications.router import router as apps_router  # noqa: E402
-from app.audit.router import router as audit_router  # noqa: E402
-from app.auth.router import router as auth_router  # noqa: E402
-from app.access.router import router as access_router  # noqa: E402
-from app.files.router import router as files_router  # noqa: E402
-from app.logs.router import router as logs_router  # noqa: E402
-from app.monitoring.router import router as system_router  # noqa: E402
-from app.monitoring.fan_router import router as fan_router  # noqa
-from app.monitoring.gpu_tuning_router import router as gpu_tuning_router  # noqa: E402
-from app.power.router import router as power_router  # noqa: E402
-from app.terminals.router import router as terminals_router  # noqa: E402
-from app.terminals.run import router as terminal_run_router  # noqa: E402
-from app.terminals.automation_router import router as terminal_automation_router  # noqa: E402
-from app.commander.router import router as commander_router  # noqa: E402
-from app.workflows.router import router as workflows_router  # noqa: E402
-from app.workflows.runner_router import router as workflow_runner_router  # noqa: E402
-from app.flow_app.router import router as flow_app_router  # noqa: E402
-from app.project_lab.router import router as project_lab_router  # noqa: E402
-from app.alerts.router import router as alerts_router  # noqa: E402
-from app.alerts.push_router import router as push_router  # noqa: E402
-from app.alerts.home_notice import router as home_notice_router  # noqa: E402
-from app.home.summary import router as home_summary_router  # noqa: E402
-from app.news.router import router as news_router  # noqa: E402
-from app.remote_desktop.router import router as remote_router  # noqa: E402
-from app.remote_desktop.settings_router import router as remote_desktop_settings_router  # noqa: E402
-from app.display_power.router import router as display_power_router  # noqa: E402
-from app.server_mode.router import router as server_mode_router  # noqa: E402
-from app.gitrepos.router import router as gitrepos_router  # noqa: E402
-from app.workflows.knowledge_router import router as knowledge_router  # noqa: E402
-from app.patents.router import router as patents_router  # noqa: E402
-from app.web_collector.router import router as web_collector_router  # noqa: E402
-from app.knowledge.router import router as knowledge_v2_router  # noqa: E402
-from app.knowledge.search_router import router as search_router  # noqa: E402
-from app.settings_keys import router as settings_keys_router  # noqa: E402
-from app.memory.router import router as memory_router  # noqa: E402
-from app.workflows.chat_router import router as chat_router, socket_router as chat_socket_router  # noqa: E402
-from app.workflows.samplebook import router as samplebook_router  # noqa: E402
-from app.workflows.hooks_router import router as hooks_router  # noqa: E402
-from app.workflows.chat_persist import router as chat_persist_router  # noqa: E402
-from app.workflows.asr import router as chat_asr_router  # noqa: E402
-from app.speech.router import router as speech_router  # noqa: E402
-from app.companion.router import router as companion_router  # noqa: E402
-from app.jobs.router import router as jobs_router  # noqa: E402
-from app.models_mgmt.gateway import router as llm_gateway_router
-from app.models_mgmt.runtime_provider import ANSWERED_BY
-from app.models_mgmt.router import router as models_router  # noqa: E402
-from app.models_mgmt.nodes_api import router as inference_nodes_router  # noqa: E402
-from app.model_share.api import router as model_share_router  # noqa: E402
-from app.models_mgmt.runpod_api import router as runpod_router  # noqa: E402
-from app.features.router import router as features_router  # noqa: E402
-from app.skills.router import router as skills_router  # noqa: E402
+from app.addons.desk import CutShort  # noqa: E402
 from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
-from app.plugins.router import router as plugins_router  # noqa: E402
-from app.addons.router import router as addons_router  # noqa: E402
-from app.commander.lent_teams_router import router as lent_teams_router  # noqa: E402
-from app.work.lent_router import router as lent_work_router  # noqa: E402
-from app.addons.desk import CutShort, router as desk_router  # noqa: E402
-from app.addons.at import router as at_router  # noqa: E402
-from app.addons.inbox_router import router as addon_inbox_router  # noqa: E402
-from app.addons.borrow_api import router as addon_borrow_router  # noqa: E402
-from app.addons.desk_tree import router as desk_tree_router  # noqa: E402
-from app.addons.lending_router import admin_router as addon_lending_admin_router, router as addon_lending_router  # noqa: E402
-from app.placement.router import router as placement_router  # noqa: E402
+from app.models_mgmt.runtime_provider import ANSWERED_BY  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
-from app.link.router import admin_router as link_admin_router, power_router as lent_power_router, router as link_router  # noqa: E402
-from app.standby.router import admin_router as standby_admin_router, router as standby_router  # noqa: E402
-from app.addons.proxy import router as addon_frame_router  # noqa: E402
-from app.resources.router import router as resources_router  # noqa: E402
-from app.addon_runtime.router import router as addon_runtime_router  # noqa: E402
 
-API = "/api/v1"
-app.include_router(auth_router, prefix=API)
-from app.auth.passkeys import router as passkey_router
-app.include_router(passkey_router, prefix=API)
-app.include_router(access_router, prefix=API)
-app.include_router(apps_router, prefix=API)
-# アプリ内Webビュー proxy（同一オリジン・iframe用のためAPI prefixなし）
-from app.applications.webview import router as appview_router  # noqa: E402
-from app.project_lab.webview import router as project_view_router  # noqa: E402
-
-app.include_router(appview_router)
+API = parts.API
+parts.install(app)                           # 口の一覧と順番は app/parts.py
 app.add_middleware(CutShort)                 # いちばん外（後から足した物が外側になる）
-app.include_router(project_view_router)
-app.include_router(addon_frame_router)
-app.include_router(logs_router, prefix=API)
-app.include_router(system_router, prefix=API)
-app.include_router(fan_router, prefix=API)
-app.include_router(gpu_tuning_router, prefix=API)
-app.include_router(power_router, prefix=API)
-app.include_router(audit_router, prefix=API)
-app.include_router(files_router, prefix=API)
-app.include_router(terminals_router, prefix=API)
-app.include_router(terminal_run_router, prefix=API)
-app.include_router(terminal_automation_router, prefix=API)
-app.include_router(commander_router, prefix=API)
-from app.commander.leader_mcp import router as commander_leader_mcp_router  # noqa: E402
-
-app.include_router(commander_leader_mcp_router, prefix=API)  # チームリーダーの MCP（token 認証・loopback だけ）
-app.include_router(samplebook_router, prefix=API)  # /workflows/samples は /workflows/{id} より先に登録
-app.include_router(workflow_runner_router, prefix=API)
-app.include_router(flow_app_router, prefix=API)
-app.include_router(project_lab_router, prefix=API)
-app.include_router(workflows_router, prefix=API)
-app.include_router(alerts_router, prefix=API)
-app.include_router(push_router, prefix=API)
-app.include_router(home_notice_router, prefix=API)
-app.include_router(home_summary_router, prefix=API)
-app.include_router(news_router, prefix=API)
-app.include_router(remote_router, prefix=API)
-app.include_router(remote_desktop_settings_router, prefix=API)
-app.include_router(display_power_router, prefix=API)
-app.include_router(server_mode_router, prefix=API)
-app.include_router(gitrepos_router, prefix=API)
-# OpenAI互換ゲートウェイ。OpenCode等の直結クライアントにもKV受け入れ制御を効かせる。
-# 認証はセッションCookieではなく専用APIキー（OpenAI互換クライアントはCookieを持てない）。
-app.include_router(llm_gateway_router, prefix=API)
-from app.knowledge.chat_space import guard as _chat_space_guard  # noqa: E402
-
-# 会話の添付の置き場は、会話の持ち主だけ。名前か参照を要求に書ける router の全部に付ける
-_CHAT_SPACE = [Depends(_chat_space_guard)]
-app.include_router(knowledge_router, prefix=API, dependencies=_CHAT_SPACE)
-app.include_router(patents_router, prefix=API, dependencies=_CHAT_SPACE)
-app.include_router(web_collector_router, prefix=API)
-app.include_router(knowledge_v2_router, prefix=API, dependencies=_CHAT_SPACE)
-app.include_router(search_router, prefix=API, dependencies=_CHAT_SPACE)
-app.include_router(settings_keys_router, prefix=API)
-app.include_router(memory_router, prefix=API)
-app.include_router(chat_router, prefix=API, dependencies=_CHAT_SPACE)
-app.include_router(chat_socket_router, prefix=API)
-app.include_router(chat_persist_router, prefix=API)
-app.include_router(chat_asr_router, prefix=API)
-app.include_router(speech_router, prefix=API)
-app.include_router(companion_router, prefix=API)  # コンパニオン機器（M5Stack StopWatch）。機器側は Bearer の鍵
-app.include_router(hooks_router, prefix=API)
-app.include_router(jobs_router, prefix=API)
-app.include_router(models_router, prefix=API)
-app.include_router(inference_nodes_router, prefix=API)
-app.include_router(model_share_router, prefix=API)
-app.include_router(runpod_router, prefix=API)
-app.include_router(features_router, prefix=API)
-from app.diagnostics.router import router as diagnostics_router  # noqa: E402
-
-app.include_router(diagnostics_router, prefix=API)
-from app.route_map_api import router as route_map_router  # noqa: E402
-from app.feature_map_api import router as feature_map_router  # noqa: E402
-
-app.include_router(route_map_router, prefix=API)
-app.include_router(feature_map_router, prefix=API)
-app.include_router(skills_router, prefix=API)
-app.include_router(plugins_router, prefix=API)
-app.include_router(addons_router, prefix=API)
-app.include_router(lent_teams_router, prefix=API)
-app.include_router(lent_work_router, prefix=API)
-app.include_router(addon_inbox_router, prefix=API)
-app.include_router(addon_borrow_router, prefix=API)
-app.include_router(desk_tree_router, prefix=API)
-app.include_router(addon_lending_router, prefix=API)
-app.include_router(addon_lending_admin_router, prefix=API)
-app.include_router(link_router, prefix=API)
-app.include_router(link_admin_router, prefix=API)
-app.include_router(lent_power_router, prefix=API)
-app.include_router(desk_router, prefix=API)
-app.include_router(at_router, prefix=API)
-app.include_router(placement_router, prefix=API)
-app.include_router(standby_router, prefix=API)
-app.include_router(standby_admin_router, prefix=API)
-app.include_router(resources_router, prefix=API)
-app.include_router(addon_runtime_router, prefix=API)
 _opencode_routes: list = []
 
 
@@ -608,12 +346,8 @@ def _opencode(enabled: bool) -> None:
     routes[:] = [route for route in routes if route not in _opencode_routes]
     _opencode_routes.clear()
     if enabled:
-        from app.addons.agent_mcp import router as addon_agent_mcp_router
-        from app.integrations.opencode.router import router as opencode_router
-
         rest = list(routes)
-        app.include_router(addon_agent_mcp_router, prefix=API)
-        app.include_router(opencode_router, prefix=API)
+        parts.include(app, parts.OPENCODE)
         _opencode_routes.extend(routes[len(rest):])
         routes[:] = [*_opencode_routes, *rest]       # 後ろに付けると、画面の配信（どの path でも受ける）が先に答える
     app.openapi_schema = None
@@ -666,7 +400,12 @@ def health():
 
 DIST = REPO_ROOT / "frontend" / "dist"
 
-if DIST.is_dir():
+if parts.lends():
+
+    @app.get("/", include_in_schema=False)
+    def no_screen():
+        return JSONResponse({"detail": "この機械は貸す専用なので、画面はありません。つないだ機械の AONEXIS から使ってください"})
+elif DIST.is_dir():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 
     @app.get("/{full_path:path}", include_in_schema=False)

@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, BinaryIO, Callable
 
+from app import parts
 from app.resources.broker import BrokerError, ResourceBroker, broker as resource_broker
 from app.resources.leases import LeaseError
 from app.resources.schema import RequestState, RequestStatus, ResourceRequest
@@ -602,6 +603,8 @@ def _collect_resume_candidates() -> list[dict[str, Any]]:
                 _unlink_quietly(path)
                 continue
             if doc["kind"] not in _resumable_kinds:
+                if parts.lends():
+                    continue               # この形では読み込んでいない部品の Job。全部の形に戻したときのために残す
                 _unlink_quietly(path)
                 logger.info("再開の登録が無い Job の記録を消しました: kind=%s", doc["kind"])
                 continue

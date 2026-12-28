@@ -29,7 +29,7 @@ from app.work.run import WorkError
 
 logger = logging.getLogger("control_deck.project_lab.runs")
 
-RUNNING_STATES = {"QUEUED", "RUNNING", "CANCELING"}
+RUNNING_STATES = ProjectRun.RUNNING
 TERMINAL_STATES = {"SUCCEEDED", "FAILED", "CANCELED", "TIMED_OUT", "INTERRUPTED"}
 MAX_CONCURRENT_RUNS = 3
 MAX_LOG_BYTES = 1024 * 1024

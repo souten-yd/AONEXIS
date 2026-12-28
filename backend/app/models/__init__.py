@@ -721,6 +721,7 @@ class ProjectRun(Base):
     """Project Labのbrowser接続と独立したsystemd user service実行記録。"""
 
     __tablename__ = "project_runs"
+    RUNNING = frozenset({"QUEUED", "RUNNING", "CANCELING"})          # まだ終わっていない status
 
     id: Mapped[int] = mapped_column(primary_key=True)
     project_id: Mapped[str] = mapped_column(String(128), index=True)

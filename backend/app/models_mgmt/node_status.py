@@ -156,10 +156,9 @@ def _project_runs() -> list[str]:
 
     from app.database import SessionLocal
     from app.models import ProjectRun
-    from app.project_lab.runs import RUNNING_STATES
 
     with SessionLocal() as db:
-        count = db.scalar(select(func.count()).select_from(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES)))
+        count = db.scalar(select(func.count()).select_from(ProjectRun).where(ProjectRun.status.in_(ProjectRun.RUNNING)))
     return [f"Project Lab の実行 {count} 件"] if count else []
 
 

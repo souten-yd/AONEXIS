@@ -22,6 +22,8 @@ class ServerConfig(BaseModel):
     # 利用者が外から開く URL（例: Tailscale の https://<名前>.ts.net）。通知に開くための
     # リンクを付けるのに使う。空ならリンクを付けない。
     public_url: str = ""
+    # full = 画面もふくめて全部。lend = 貸す専用（画面を持たず、ほかの機械へ貸す物だけを動かす。app/parts.py）
+    form: Literal["full", "lend"] = "full"
 
 
 class SecurityConfig(BaseModel):

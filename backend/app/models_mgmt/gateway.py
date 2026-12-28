@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.config import data_dir
-from app.models_mgmt import content_guard, llm_trace, vram_gate, weights
+from app.models_mgmt import llm_trace, vram_gate, weights
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -992,7 +992,7 @@ def _redaction_headers(request: Request) -> dict:
 
 async def _cloud_chat(request: Request, payload: dict):
     """外部のフロンティアモデルへ転送する（docs/PLAN-frontier-models.md）。GPU の受け入れ制御は通らない。"""
-    from app.models_mgmt import cloud
+    from app.models_mgmt import cloud, content_guard
 
     refuse_confidential_cloud(request, str(payload.get("model") or ""))
     # 最後の関所: 機密の印が無くても、本文が守るデータの写しなら断る（どの道から来た要求でも）

@@ -2,6 +2,7 @@
 server:
   host: 127.0.0.1   # LAN 公開する場合のみ 0.0.0.0（Tailscale/WireGuard/HTTPS 推奨）
   port: 8765
+  form: full        # full = 全部。lend = 貸す専用（画面を持たず、ほかの機械へ貸す物だけを動かす。docs/design-one-code.md）
 
 security:
   session_timeout_minutes: 43200  # 30 日。使わない時間（分）がこれを超えると失効。0 = 期限なし

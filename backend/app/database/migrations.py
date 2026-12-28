@@ -1,49 +1,75 @@
 """Alembic startup migration with safe SQLite legacy adoption."""
 from __future__ import annotations
 
+import ast
 import fcntl
 import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import sqlite3
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-from alembic import command
-from alembic.config import Config
-from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 from app.database import Base, engine
+
+if TYPE_CHECKING:
+    from alembic.config import Config
 
 logger = logging.getLogger("control_deck.database.migrations")
 _MIN_FREE_BYTES = 16 * 1024 * 1024
 _POSTGRES_MIGRATION_LOCK_ID = 4_855_879_457_231_118_907
 
 
+_BACKEND = Path(__file__).resolve().parents[2]
+_REVISION = re.compile(r"^(revision|down_revision)\b[^=\n]*=\s*(.+)$", re.M)
+
+
 def _alembic_config() -> Config:
-    backend_root = Path(__file__).resolve().parents[2]
+    from alembic.config import Config
+
+    backend_root = _BACKEND
     config_path = backend_root / "alembic.ini"
     config = Config(str(config_path))
     config.set_main_option("script_location", str(backend_root / "alembic"))
     return config
 
 
+def _upgrade(run: str) -> None:
+    """alembic を動かす。最新の DB では要らないので、ここで初めて読み込む（起動のたびに読むと約 10 MB・0.4 秒）。"""
+    from alembic import command
+
+    getattr(command, run)(_alembic_config(), "head")
+
+
+def _revisions() -> dict[str, tuple[str, ...]]:
+    """この版が知っている revision と、その 1 つ前。alembic/versions のファイルの字だけを読む。"""
+    found: dict[str, tuple[str, ...]] = {}
+    for path in (_BACKEND / "alembic" / "versions").glob("*.py"):
+        row = {name: ast.literal_eval(value) for name, value in _REVISION.findall(path.read_text(encoding="utf-8"))}
+        before = row["down_revision"]
+        found[row["revision"]] = (before,) if isinstance(before, str) else tuple(before or ())
+    return found
+
+
 def head_revision() -> str:
-    head = ScriptDirectory.from_config(_alembic_config()).get_current_head()
-    if not head:
-        raise RuntimeError("Alembic head revisionが定義されていません")
-    return head
+    known = _revisions()
+    heads = set(known) - {before for row in known.values() for before in row}
+    if len(heads) != 1:
+        raise RuntimeError(f"Alembic の head revision が 1 つに決まりません: {sorted(heads)}")
+    return heads.pop()
 
 
 def knows(revision: str) -> bool:
     """この版が知っている revision か（知らないものは、もっと新しい版の DB）。"""
-    return any(script.revision == revision for script in ScriptDirectory.from_config(_alembic_config()).walk_revisions())
+    return revision in _revisions()
 
 
 def _sqlite_path() -> Path | None:
@@ -242,13 +268,12 @@ def migrate_database(prepare_legacy: Callable[[], None]) -> None:
                     )
                 backup_path = _backup_sqlite("pre-alembic")
                 prepare_legacy()
-                command.stamp(_alembic_config(), "head")
+                _upgrade("stamp")
                 logger.info("existing database adopted at Alembic revision %s", head_revision())
-            else:
-                if legacy_tables and revisions != [head_revision()]:
-                    current = "-".join(revisions) if revisions else "unversioned"
-                    backup_path = _backup_sqlite(f"pre-upgrade-{current}")
-                command.upgrade(_alembic_config(), "head")
+            elif revisions != [head_revision()]:
+                if legacy_tables:
+                    backup_path = _backup_sqlite(f"pre-upgrade-{'-'.join(revisions)}")
+                _upgrade("upgrade")
             verify_schema()
         except Exception as exc:
             detail = f"。退避DB: {backup_path}" if backup_path else ""

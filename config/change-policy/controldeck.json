@@ -13,7 +13,8 @@
     "backend/app/addon_runtime/auth.py",
     "backend/app/addon_runtime/grants.py",
     "backend/app/addon_runtime/device_sessions.py",
-    "backend/app/main.py"
+    "backend/app/main.py",
+    "backend/app/parts.py"
    ]
   },
   {

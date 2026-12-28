@@ -20,6 +20,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from app import parts
 from app.config import data_dir, get_config
 
 logger = logging.getLogger("control_deck.maintenance")
@@ -234,19 +235,20 @@ async def maintenance_loop() -> None:
             await asyncio.to_thread(run_maintenance)
         except Exception:
             logger.exception("maintenance loop error")
-        try:
-            # 特許ウォッチ（期限の来たものを Jobs へ）と期限の通知（1 日 1 回）。常駐を増やさずここから起こす
-            from app.patents import watch
+        if not parts.lends():
+            try:
+                # 特許ウォッチ（期限の来たものを Jobs へ）と期限の通知（1 日 1 回）。常駐を増やさずここから起こす
+                from app.patents import watch
 
-            await watch.tick()
-        except Exception:
-            logger.exception("patent watch tick error")
-        try:
-            # くり返しの時刻が来たサイトの巡回（Knowledge › Web から集める）
-            from app.web_collector import crawl_run
+                await watch.tick()
+            except Exception:
+                logger.exception("patent watch tick error")
+            try:
+                # くり返しの時刻が来たサイトの巡回（Knowledge › Web から集める）
+                from app.web_collector import crawl_run
 
-            await crawl_run.tick()
-        except Exception:
-            logger.exception("web crawl tick error")
+                await crawl_run.tick()
+            except Exception:
+                logger.exception("web crawl tick error")
         beat("maintenance")
         await asyncio.sleep(INTERVAL)

@@ -13,6 +13,7 @@ from typing import Any
 
 import psutil
 
+from app import parts
 from app.config import get_config
 from app.monitoring.cpu_fan import read_cpu_fan
 from app.monitoring.gpu import BaseProvider, detect_provider
@@ -44,7 +45,8 @@ class MetricsCollector:
     def __init__(self) -> None:
         cfg = get_config().monitoring
         self.interval = max(1.0, float(cfg.interval_seconds))
-        maxlen = int(cfg.raw_retention_hours * 3600 / self.interval)
+        # 貸す専用の形には、グラフの画面が無い。最新の値だけあればよいので、溜めない（1 日分で数十 MB になる）
+        maxlen = 1 if parts.lends() else int(cfg.raw_retention_hours * 3600 / self.interval)
         self.history: deque[dict[str, Any]] = deque(maxlen=maxlen)
         self.latest: dict[str, Any] | None = None
         self.gpu: BaseProvider = BaseProvider()
