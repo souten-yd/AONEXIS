@@ -37,6 +37,12 @@ def _wrap(fn, *args):
         raise HTTPException(status_code=500, detail=f"ファイル操作に失敗しました: {e.strerror or e}")
 
 
+class Blocks(FileResponse):
+    """大きい物を大きい塊で読む（Starlette の既定は 64 KiB。1 つごとに thread を渡すので、速い回線では読む側が追い付かない）。"""
+
+    chunk_size = 1024 * 1024
+
+
 @router.get("/roots")
 def roots(user: User = Depends(require_permission("files.view"))):
     return [str(r) for r in files.allowed_roots()]
@@ -59,7 +65,7 @@ def download(path: str, user: User = Depends(require_permission("files.view"))):
     if p.is_dir():
         raise HTTPException(status_code=409, detail="ディレクトリはダウンロードできません")
     media_type = mimetypes.guess_type(p.name)[0] or "application/octet-stream"
-    return FileResponse(p, filename=p.name, media_type=media_type)
+    return Blocks(p, filename=p.name, media_type=media_type)
 
 
 @router.get("/preview")
@@ -74,7 +80,7 @@ def preview(path: str, user: User = Depends(require_permission("files.view"))):
     headers = {"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"}
     if media_type == "image/svg+xml":
         headers["Content-Security-Policy"] = "sandbox; default-src 'none'; style-src 'unsafe-inline'"
-    return FileResponse(
+    return Blocks(
         p, filename=p.name, media_type=media_type, headers=headers,
         content_disposition_type="inline",
     )

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -25,12 +26,14 @@ from app.addons.execution import AddonExecutionError
 from app.addons.lending import LendError, RunRequest, Session
 from app.audit import service as audit
 from app.database import SessionLocal
+from app.files.router import Blocks
 from app.models import User
 from app.models_mgmt.gateway import _authorize, is_confidential_request
 from app.security.deps import require_permission
 
 logger = logging.getLogger("control_deck.addon_lending")
 JSON_LIMIT = 2 * 1024 * 1024
+AHEAD_WAIT_S = 20.0                     # 前の続きが届くのを待つ長さ。過ぎたら、届いた所を答えて送り直してもらう
 
 
 class LendRoute(APIRoute):
@@ -155,6 +158,9 @@ async def create_upload(request: Request, session: Borrower) -> dict[str, Any]:
 @router.put("/uploads/{upload_id}")
 async def continue_upload(upload_id: str, request: Request, session: Borrower, offset: Annotated[int, Query(ge=0)]) -> dict[str, Any]:
     chunk = await _read(request, lending.CHUNK_LIMIT)
+    until = time.monotonic() + AHEAD_WAIT_S
+    while await asyncio.to_thread(lending.early, session, upload_id, offset) and time.monotonic() < until:       # 返事を待たずに送られた続き。前が届くのを待つ
+        await asyncio.sleep(0.005)
     return await asyncio.to_thread(lending.put_upload, session, upload_id, offset, chunk)
 
 
@@ -184,7 +190,7 @@ async def run_received(run_id: str, request: Request, session: Borrower) -> dict
 
 
 def _content(path: Path, item: dict[str, Any]) -> FileResponse:
-    return FileResponse(path, media_type=item["content_type"], headers={
+    return Blocks(path, media_type=item["content_type"], headers={
         "ETag": f'"{item["sha256"]}"', "X-Content-SHA256": item["sha256"], "X-File-Name": quote(item["name"], safe=""),
         "Content-Disposition": "attachment", "Cache-Control": "private, no-store",
     })

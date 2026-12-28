@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
 import functools
 import itertools
@@ -173,22 +174,43 @@ async def upload(link: Link, source: int | Callable[[int, int], bytes], name: st
     read = functools.partial(os.pread, source) if isinstance(source, int) else source
     answer = await link.patiently("POST", "/uploads", json={"name": name, "size": size, "sha256": digest}, say=say)
     upload_id, received, stuck = opaque(answer.get("upload_id")), _count(answer.get("received")), 0
-    while received < size:
-        say("資料を送っています", received, size)
-        chunk = await asyncio.to_thread(read, min(CHUNK, size - received), received)
-        if not chunk:
-            raise RemoteError("grant_unavailable", "渡す資料が、送っている間に変わりました", 409)
-        before = received
+    ahead = min(_count(answer.get("ahead") or 1), 8)          # 返事を待たずに送ってよい数（貸す側が決める。古い版は 1 つずつ）
+    flying: collections.deque[tuple[int, asyncio.Task[int]]] = collections.deque()
+
+    async def put(offset: int, chunk: bytes) -> int:
         try:
-            answer = await link.patiently("PUT", f"/uploads/{upload_id}", params={"offset": received}, content=chunk, say=say)
-            received = _count(answer.get("received"))
+            answer = await link.patiently("PUT", f"/uploads/{upload_id}", params={"offset": offset}, content=chunk, say=say)
         except RemoteError as exc:
             if exc.code != "upload_offset":
                 raise
-            received = _count(exc.data.get("received"))       # 届いていたのに返事だけ失われた。貸す側の長さから続ける
-        stuck = 0 if received > before else stuck + 1
-        if stuck > 3 or received > size:
-            raise RemoteError("upload_failed", f"{link.name} へ資料を送れませんでした")
+            answer = exc.data                                 # 届いていたのに返事だけ失われた。貸す側の長さから続ける
+        return _count(answer.get("received"))
+
+    sent = received
+    try:
+        while received < size:
+            say("資料を送っています", received, size)
+            while sent < size and len(flying) < ahead:
+                chunk = await asyncio.to_thread(read, min(CHUNK, size - sent), sent)
+                if not chunk:
+                    raise RemoteError("grant_unavailable", "渡す資料が、送っている間に変わりました", 409)
+                flying.append((sent + len(chunk), asyncio.create_task(put(sent, chunk))))
+                sent += len(chunk)
+            before, (end, first) = received, flying.popleft()
+            received = await first
+            if received < end:                                # 途中が抜けた。先に送った分も捨て、貸す側の長さから送り直す
+                await asyncio.gather(*(task for _, task in flying), return_exceptions=True)
+                flying.clear()
+                ahead = 1
+            if not flying:
+                sent = received
+            stuck = 0 if received > before else stuck + 1
+            if stuck > 3 or received > size:
+                raise RemoteError("upload_failed", f"{link.name} へ資料を送れませんでした")
+    finally:
+        for _, task in flying:
+            task.cancel()
+        await asyncio.gather(*(task for _, task in flying), return_exceptions=True)
     return upload_id
 
 

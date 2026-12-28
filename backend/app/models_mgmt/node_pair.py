@@ -4,7 +4,7 @@
 - 探す: この機械の `tailscale status --json`（読むだけ）のオンラインの相手と、利用者が手で足した宛先の 8791 へ `GET /pair/info`（鍵なし）。
 - つなぐ: `POST /pair`（番号）→ 握手で受け取った証明書の sha256 と応答の cert_sha256 を照らす（違えば中止）→ 新しい鍵は **メモリに 10 分だけ「保留」で持ち、画面へは出さない**
   → 利用者が指紋を見比べて「同じ」→ 登録（nodes.create。ピン留めつき）→ `POST /pair/confirm`。confirm が失敗したら登録を消す。「違う」は保留を捨てるだけ。
-- 通信は egress の方針（宛先は nodes.validate_base_url。loopback 以外は egress.GuardedBackend ＝ egress.lan_allowed_hosts の LAN・Tailscale だけ）。
+- 通信は egress の方針（loopback 以外は egress.GuardedBackend ＝ 選んだ Tailscale の住所か、設定 egress.lan_allowed_hosts の宛先だけ）。
   この通信だけ TLS の検証をしない（自己署名のため）。代わりに握手の証明書の sha256 を取り、応答の値と照らし、登録後はピン留めで守る。
 - 鍵・番号の値はログ・応答・監査に出さない。
 """
@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import json
 import logging
 import os
 import secrets
@@ -102,11 +103,11 @@ class _CaptureBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-def _client(host: str, seen: list[str], timeout: float) -> httpx.AsyncClient:
-    """検証なしの https クライアント（握手の証明書の sha256 を seen へ）。loopback 以外は egress の LAN の方針で固定の IP へ。"""
+def _client(host: str, port: int, seen: list[str], timeout: float) -> httpx.AsyncClient:
+    """検証なしの https クライアント（握手の証明書の sha256 を seen へ）。loopback 以外は egress の検査つきで固定の IP へ。"""
     from app.web_collector import egress
 
-    policy = egress.configured_lan_policy()
+    policy = nodes._policy({"linked": _linked(host)}, _url(host, port))  # noqa: SLF001 - 出てよい所の決まりは nodes の 1 か所
     context = ssl.create_default_context()
     context.check_hostname, context.verify_mode = False, ssl.CERT_NONE
     transport = egress.guarded_transport(policy, ssl_context=context, wrap=lambda inner: _CaptureBackend(inner, seen),
@@ -141,50 +142,54 @@ def _url(host: str, port: int) -> str:
     return f"https://{f'[{host}]' if ':' in host else host}:{port}"
 
 
-def check_destination(host: str, port: int) -> str:
-    """宛先を検査して https の根の URL を返す（nodes.validate_base_url ＝ loopback か egress.lan_allowed_hosts の宛先だけ）。"""
-    return check_url(_url(host, port))
+def _linked(host: str) -> list[str]:
+    """管理者が選んだ Tailscale の住所は、設定に書いてなくても、その 1 つだけを許す（登録が持つ。nodes.link_addresses と同じ考え）。"""
+    return [host] if nodes.in_tailnet(host) else []
 
 
-def check_url(url: str) -> str:
+def check_destination(host: str, port: int, *, chosen: bool = True) -> str:
+    """宛先を検査して https の根の URL を返す。chosen は、管理者が選んだ宛先か（代理が知らせてきた住所は、設定で許した物だけ）。"""
     try:
-        return nodes.validate_base_url(url)
+        return nodes.validate_base_url(_url(host, port), _linked(host) if chosen else ())
     except ValueError as exc:
-        raise PairError(422, "destination_not_allowed",
-                        "この宛先は許可されていません。設定の egress.lan_allowed_hosts に、この機械の LAN・Tailscale の範囲を書いてください") from exc
+        raise PairError(422, "destination_not_allowed", "この宛先へはつなげません。相手の Tailscale の住所（100. で始まる）を入れてください"
+                                                        "（家の LAN の住所を使うときは、設定 egress.lan_allowed_hosts に書きます）") from exc
 
 
 # ---- 探す ----
 
-async def tailscale_peers() -> tuple[list[dict], str]:
-    """`tailscale status --json` のオンラインの相手（[{ip, name, os}]）と状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。"""
+async def tailscale(*args: str) -> tuple[dict, str]:
+    """`tailscale … --json` の答えと、状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。"""
     exe = platform.tool("tailscale")
     if not exe:
-        return [], "missing"
+        return {}, "missing"
     try:
-        proc = await asyncio.create_subprocess_exec(exe, "status", "--json", stdin=asyncio.subprocess.DEVNULL,
+        proc = await asyncio.create_subprocess_exec(exe, *args, "--json", stdin=asyncio.subprocess.DEVNULL,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                                                     env={**os.environ, "TAILSCALE_BE_CLI": "1"})      # Mac のアプリの中の命令が、画面を開かずに答える
     except OSError:
-        return [], "error"
+        return {}, "error"
     try:
-        out, _ = await asyncio.wait_for(proc.communicate(), TAILSCALE_TIMEOUT)
-    except asyncio.TimeoutError:
+        async with asyncio.timeout(TAILSCALE_TIMEOUT):
+            out, _ = await proc.communicate()
+    except TimeoutError:
         try:
             proc.kill()
         except ProcessLookupError:
             pass
         await proc.wait()
-        return [], "error"
-    if proc.returncode != 0:
-        return [], "error"
+        return {}, "error"
     try:
-        import json
+        said = json.loads(out.decode("utf-8", "replace") or "{}") if proc.returncode == 0 else None
+    except ValueError:
+        said = None
+    return (said, "ok") if isinstance(said, dict) else ({}, "error")
 
-        status = json.loads(out.decode("utf-8", "replace"))
-        peers = status.get("Peer") or {}
-    except (ValueError, AttributeError):
-        return [], "error"
+
+async def tailscale_peers() -> tuple[list[dict], str]:
+    """Tailscale のオンラインの相手（[{ip, name, os, dns}]）と状態（ok / missing / error）。"""
+    status, state = await tailscale("status")
+    peers = status.get("Peer") or {}
     found: list[dict] = []
     for peer in peers.values() if isinstance(peers, dict) else []:
         if not isinstance(peer, dict) or not peer.get("Online"):
@@ -195,16 +200,17 @@ async def tailscale_peers() -> tuple[list[dict], str]:
                     continue
             except ValueError:
                 continue
-            found.append({"ip": str(ip), "name": str(peer.get("HostName") or peer.get("DNSName") or "")[:60], "os": str(peer.get("OS") or "")[:20]})
+            found.append({"ip": str(ip), "name": str(peer.get("HostName") or peer.get("DNSName") or "")[:60], "os": str(peer.get("OS") or "")[:20],
+                          "dns": str(peer.get("DNSName") or "").rstrip(".").lower()[:200]})
             break
-    return found, "ok"
+    return found, state
 
 
 async def _info(host: str, port: int, label: str) -> dict | None:
     """1 台の `GET /pair/info`。答えなければ None。約束の形（schema）でなければ None。"""
     seen: list[str] = []
     try:
-        async with _client(host, seen, INFO_TIMEOUT) as client:
+        async with _client(host, port, seen, INFO_TIMEOUT) as client:
             res = await client.get(f"{_url(host, port)}/pair/info", timeout=INFO_TIMEOUT)
         body = res.json()
     except (httpx.HTTPError, ValueError, OSError, RuntimeError):
@@ -222,14 +228,15 @@ async def _info(host: str, port: int, label: str) -> dict | None:
 
 async def discover(extra_hosts: list[str] | None = None) -> dict:
     """探す。{found:[…], skipped:[{host, reason}], tailscale: ok|missing|error, tried: n}。宛先は検査を通ったものだけへ送る。
-    相手が AONEXIS だけの機械は link/join.py が、同じ宛先の 8765 で探す（found の via が aonexis）。"""
+    相手が AONEXIS だけの機械は link/join.py が探す（found の via が aonexis）。Tailscale の相手は、住所の 8765 と、`tailscale serve` の https の名前の両方を見る。"""
     from app.link import join
 
     peers, ts_state = await tailscale_peers()
     targets: list[tuple[str, int, str, str]] = [(p["ip"], PAIR_PORT, p["name"], p["ip"]) for p in peers]
     skipped: list[dict] = []
     extra = list(dict.fromkeys(str(raw).strip() for raw in extra_hosts or []))[:MAX_HOSTS]
-    ours = [(p["ip"], p["name"]) for p in peers[:MAX_HOSTS]] + [(raw, "") for raw in extra if raw not in {p["ip"] for p in peers}]
+    ours = [(p["ip"], p["name"], "") for p in peers[:MAX_HOSTS]] + [(f"https://{p['dns']}", p["name"], p["ip"]) for p in peers[:MAX_HOSTS] if p.get("dns")]
+    ours += [(raw, "", "") for raw in extra if raw not in {text for text, _, _ in ours}]
     for raw in extra:
         if raw.lower().startswith("https://"):          # この書き方は AONEXIS だけ
             continue
@@ -252,11 +259,13 @@ async def discover(extra_hosts: list[str] | None = None) -> dict:
             continue
         checked.append((host, port, label))
     results, looked = await asyncio.gather(asyncio.gather(*[_info(h, p, label) for h, p, label in checked]),
-                                           asyncio.gather(*[join.look(text, label) for text, label in ours]))
-    known = {row["host"] for row in skipped}
-    skipped += [{"host": text[:80], "reason": why} for (text, _), (_, why) in zip(ours, looked) if why and text[:80] not in known]
-    return {"found": [r for r in [*results, *(found for found, _ in looked)] if r], "skipped": skipped, "tailscale": ts_state,
-            "tried": len(checked) + sum(text.lower().startswith("https://") for text, _ in ours)}
+                                           asyncio.gather(*[join.look(*one) for one in ours]))
+    agents = [row for row in results if row]
+    why_not = {text[:80]: why for (text, _, _), (_, why) in zip(ours, looked) if why}              # 同じ宛先の理由は 1 つだけ。AONEXIS の側の方が、何を入れればよいかが分かる
+    skipped = [row for row in skipped if row["host"] not in why_not] + [{"host": text, "reason": why} for text, why in why_not.items()]
+    answered = {row["host"] for row in agents}
+    return {"found": [*agents, *join.once(row for row, _ in looked if row)], "skipped": [row for row in skipped if row["host"] not in answered],
+            "tailscale": ts_state, "tried": len(checked) + sum(text.lower().startswith("https://") for text, _, _ in ours)}
 
 
 # ---- つなぐ ----
@@ -296,7 +305,7 @@ async def start(host_text: str, code: str, *, client_name: str = "ControlDeck") 
         raise PairError(409, "already_registered", "この機械はすでに登録されています。つなぎ直すときは、いったん削除してください")
     seen: list[str] = []
     try:
-        async with _client(host, seen, PAIR_TIMEOUT) as client:
+        async with _client(host, port, seen, PAIR_TIMEOUT) as client:
             res = await client.post(f"{url}/pair", json={"code": code, "client_name": client_name[:60]}, timeout=PAIR_TIMEOUT)
     except httpx.TimeoutException as exc:
         raise PairError(504, "timeout", "相手の機械が時間内に答えませんでした。電源・ネットワーク・ポート 8791 を確かめてください") from exc
@@ -356,7 +365,7 @@ async def confirm(pending_id: str, *, username: str = "") -> dict:
             node = nodes.create(name=name, base_url=plan["base_url"], api_key=item["api_key"], kind=plan["kind"], trust="external",
                                 on_demand=plan["on_demand"], tls_fingerprint=item["cert_sha256"], username=username,
                                 pair_client_id=item["client_id"], pair_role=item["role"], power=plan["power"],
-                                agent_power=plan["agent_power"], pair_auto=plan["summary"],
+                                agent_power=plan["agent_power"], pair_auto=plan["summary"], linked=plan["linked"],
                                 node_id=(f"{_slug(name)}-{secrets.token_hex(2)}" if attempt else ""))
             break
         except nodes.NodeError as exc:
@@ -480,7 +489,7 @@ def plan_power(network: dict | None) -> tuple[dict, dict, list[str]]:
 
 def plan_registration(item: dict) -> dict:
     """保留の内容（握手の応答）から、登録に入れる値を決める。入力は利用者に求めない。
-    宛先: tailscale_ipv4（DHCP で変わらない）→ 相手の LAN の ipv4 → つないだ宛先。検査（nodes.validate_base_url ＝ egress）を通らないものは使わない。
+    宛先: tailscale_ipv4（DHCP で変わらない）→ 相手の LAN の ipv4 → つないだ宛先。前の 2 つは相手が知らせてきた物なので、設定で許した宛先だけを使う。
     電源: plan_power。能力（can_suspend など）は agent_power へ（自動で眠らせる power.can_suspend は既定の切のまま）。"""
     network = item.get("network")
     host, port = item["host"]
@@ -489,7 +498,7 @@ def plan_registration(item: dict) -> dict:
         for cand in (_ipv4_of(network["tailscale_ipv4"]), _lan_ipv4(network)):
             if cand and cand != host:
                 try:
-                    base_url = check_destination(cand, port)
+                    base_url = check_destination(cand, port, chosen=False)
                     break
                 except PairError:
                     continue
@@ -504,7 +513,7 @@ def plan_registration(item: dict) -> dict:
     kind = item["kind"] if item["kind"] in nodes.KINDS else ("mac" if item["profile"] in ("mac", "macos") else "linux")
     summary = {"fields": auto, **wake}
     return {"name": _unique_name(item["name"]), "base_url": base_url, "kind": kind, "on_demand": item["profile"] == "steamos",
-            "power": power, "agent_power": agent_power, "summary": summary}
+            "linked": _linked(host) if base_url == item["url"] else [], "power": power, "agent_power": agent_power, "summary": summary}
 
 
 async def info_one(host_text: str) -> dict | None:

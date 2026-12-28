@@ -816,6 +816,43 @@ def test_files_are_sent_in_pieces_and_only_once(world, monkeypatch):
     assert len(world.lender.calls("PUT", "/uploads/u1")) == 5 and len(world.lender.runs) == 2
 
 
+def test_pieces_are_sent_ahead_only_when_the_lender_allows(world, monkeypatch):
+    """目的: 貸す側が受けると言った数だけ、返事を待たずに続きを送る。途中が抜けたら、貸す側の長さから 1 つずつ送り直す。
+    評価: 3 つまで受ける貸す側では、同時に 3 つ飛ぶ。追い越されて断られても、中身は一致する。何も言わない古い貸す側へは、いつも 1 つずつ。
+    対象: file:backend/app/addons/remote_run.py
+    根拠: 2026-12-28 利用者「スループットを高速化すること」。"""
+    import asyncio
+
+    from app.addons import remote_run
+
+    data, size = bytes(range(250)) * 40, 1000
+    monkeypatch.setattr(remote_run, "CHUNK", size)
+
+    class Lender:
+        name = "推論 PC"
+
+        def __init__(self, ahead, lose=None):
+            self.held, self.ahead, self.lose, self.flying, self.most, self.puts = b"", ahead, lose, 0, 0, 0
+
+        async def patiently(self, method, _path, *, params=None, content=b"", **_request):
+            if method == "POST":
+                return {"upload_id": "u1", "received": 0, **({"ahead": self.ahead} if self.ahead else {})}
+            self.flying, self.puts = self.flying + 1, self.puts + 1
+            self.most = max(self.most, self.flying)
+            await asyncio.sleep(0.001)
+            self.flying -= 1
+            if params["offset"] != len(self.held) or params["offset"] == self.lose:
+                self.lose = None if params["offset"] == self.lose else self.lose
+                raise remote_run.RemoteError("upload_offset", "続きの位置が違います", data={"received": len(self.held)})
+            self.held += content
+            return {"received": len(self.held)}
+
+    for lender, most in ((Lender(3), 3), (Lender(None), 1), (Lender(3, lose=4 * size), 3)):
+        read = lambda length, offset: data[offset:offset + length]  # noqa: E731
+        assert asyncio.run(remote_run.upload(lender, read, "a", len(data), "0" * 64, lambda *_a: None)) == "u1"
+        assert lender.held == data and lender.most == most and lender.flying == 0
+
+
 def test_someone_elses_or_expired_file_is_never_sent(world, monkeypatch):
     """目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
     評価: それぞれ grant_unavailable で失敗し、貸す側には資料も貸し出しも届かない。

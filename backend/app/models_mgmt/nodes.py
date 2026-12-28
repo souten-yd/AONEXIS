@@ -29,10 +29,13 @@ import hashlib
 import ipaddress
 import logging
 import re
+import socket
 import ssl
 import threading
 import time
 import uuid
+import weakref
+from collections.abc import Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -159,12 +162,13 @@ def set_chat_main(node_id: str) -> dict:
     return settings()
 
 
-# ---- 宛先の検査（loopback か egress.lan_allowed_hosts の宛先だけ） ----
+# ---- 宛先の検査（loopback か、egress.lan_allowed_hosts の宛先か、6 桁でつないだ機械だけ） ----
 
-def validate_base_url(value: str) -> str:
+def validate_base_url(value: str, linked: Iterable[str] = ()) -> str:
     """ローカル LLM ランタイムの宛先として受けてよい URL を返す。受けられなければ ValueError。
 
     受けるのは loopback（127.0.0.1・::1・localhost）か、管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ。
+    もう 1 つは、6 桁でつないだ機械（linked = link_addresses で決めた、その機械だけの住所。登録が持つ）。
     ローカルとみなされた宛先へ、守るデータの LLM 呼び出しが向かう。外部の URL を設定できると、守るデータが
     外へ出る（2026-11-29 安全の監査 4）。
     """
@@ -193,6 +197,8 @@ def validate_base_url(value: str) -> str:
         ip = None
     if ip is not None and ip.is_loopback:
         return text
+    if linked and (ip is None or str(ip) in linked):
+        return text
     allowed = [str(item).strip().lower() for item in get_config().egress.lan_allowed_hosts]
     if ip is None:
         if host in allowed:
@@ -208,17 +214,49 @@ def validate_base_url(value: str) -> str:
     raise ValueError("宛先は loopback か、設定 egress.lan_allowed_hosts に書いた LAN の宛先だけです")
 
 
+def link_addresses(root: str, known: str = "") -> list[str]:
+    """管理者が 6 桁でつなぐと選んだ宛先の住所を決める。登録と一緒に持ち、この機械との通信だけがそこへ出る（_policy）。
+    受けるのは Tailscale の住所か https だけ。名前を引くのはここで 1 回だけ（known は、Tailscale が教えた住所。あれば引かない）。
+    この機械自身・メタデータの住所などが 1 つでも混ざれば受けない。受けられなければ ValueError。"""
+    from app.web_collector.egress import _is_lan, is_public
+
+    parts = urlsplit(root)
+    host = (parts.hostname or "").lower().rstrip(".")
+    try:
+        ips = [ipaddress.ip_address(known or host)]
+    except ValueError:
+        try:
+            ips = [ipaddress.ip_address(row[4][0]) for row in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)]
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f"名前を引けません: {host}") from exc
+    found = list(dict.fromkeys(str(getattr(ip, "ipv4_mapped", None) or ip) for ip in ips))[:8]
+    if not found or not all(in_tailnet(one) or (parts.scheme == "https" and (_is_lan(one) or is_public(one))) for one in found):
+        raise ValueError("つなげるのは、Tailscale の住所か https:// の住所だけです")
+    return found
+
+
 AONEXIS_LLM = "/api/v1/llm"        # 別の機械の AONEXIS のゲートウェイを直に登録するときの道。道が付いた宛先はこれだけ受ける
 
 
-def normalize_url(value: str) -> str:
+def normalize_url(value: str, linked: Iterable[str] = ()) -> str:
     """OpenAI 互換の `/v1` の URL に揃えて返す。宛先は validate_base_url で検査する。"""
     text = str(value or "").strip().rstrip("/")
     if text.endswith("/v1"):
         text = text[:-3].rstrip("/")
     prefix = AONEXIS_LLM if text.endswith(AONEXIS_LLM) else ""
-    root = validate_base_url(text.removesuffix(prefix))        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
+    root = validate_base_url(text.removesuffix(prefix), linked)        # 受けられなければ ValueError（宛先の規則はここ 1 か所）
     return root.rstrip("/") + prefix + "/v1"
+
+
+def _spelled(value: str) -> str:
+    """normalize_url と同じ形（宛先は確かめない。登録と見くらべるだけに使う）。"""
+    text = str(value or "").strip().rstrip("/").removesuffix("/v1").rstrip("/")
+    return text + "/v1"
+
+
+def base_of(node: dict) -> str:
+    """登録のある機械の宛先。使うたびに検査する（保存した後に設定が変わっても、許可の外へは出ない）。許していなければ ValueError。"""
+    return normalize_url(node["base_url"], node.get("linked") or ())
 
 
 def _root(base_url: str) -> str:
@@ -401,7 +439,8 @@ def can_manage(node: dict) -> bool:
 def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", trust: str = "external",
            trust_ack: bool = False, slots: int = 0, on_demand: bool = False, tunnel: str = "",
            node_id: str = "", username: str = "", power: dict | None = None, tls_fingerprint: str = "",
-           pair_client_id: str = "", pair_role: str = "", agent_power: dict | None = None, pair_auto: dict | None = None) -> dict:
+           pair_client_id: str = "", pair_role: str = "", agent_power: dict | None = None, pair_auto: dict | None = None,
+           linked: list[str] | None = None, instance: str = "") -> dict:
     from app.security.crypto import encrypt_text
 
     if kind not in KINDS:
@@ -411,7 +450,7 @@ def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", 
     if trust == "home_lan" and not trust_ack:
         raise NodeError("手元（home_lan）にするには、自分の機械であることを明示（trust_ack）してください")
     try:
-        url = normalize_url(base_url)
+        url = normalize_url(base_url, linked or ())
     except ValueError as exc:
         raise NodeError(str(exc)) from exc
     _check_port_collision(url)
@@ -429,6 +468,8 @@ def create(*, name: str, base_url: str, api_key: str = "", kind: str = "linux", 
         "pair_client_id": str(pair_client_id or "")[:64], "pair_role": pair_role if pair_role in PAIR_ROLES else "",
         "agent_power": dict(agent_power) if isinstance(agent_power, dict) else None,      # 代理が申告した電源の能力（true/false/"unknown"）。電源メニューの表示の判断用
         "pair_auto": dict(pair_auto) if isinstance(pair_auto, dict) else None,           # 6 桁でつないだとき自動で入れた項目の記録（値は持たない）
+        "linked": list(linked or []),                                                    # 6 桁でつなぐと選んだ住所（link_addresses）。登録を消す・宛先を変えると、許しも消える
+        "instance": instance,                                                            # 6 桁でつないだ AONEXIS の見分け（link/offer.about）
         "created_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
     }
     with _lock:
@@ -461,17 +502,21 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
             node["name"] = _clean_name(patch["name"], node["id"])
             changed.append("name")
         if patch.get("base_url") is not None:
+            same = _spelled(patch["base_url"]) == node["base_url"]
             try:
-                url = normalize_url(patch["base_url"])
+                url = normalize_url(patch["base_url"], patch.get("linked") or (node.get("linked") if same else None) or ())
             except ValueError as exc:
                 raise NodeError(str(exc)) from exc
-            if url != node["base_url"]:
+            if not same:
                 _check_port_collision(url)
                 if any(n["base_url"] == url and n["id"] != node_id for n in data["nodes"]):
                     raise NodeError("同じ URL のノードが登録されています")
                 node["base_url"], node["models"], demote = url, [], True
                 node.pop("model_facts", None)
+                node["linked"] = []                       # 前の宛先への許しは、持ち越さない
                 changed.append("base_url")
+        if patch.get("linked") is not None:               # 画面の編集からは来ない（nodes_api の NodePatch に無い）
+            node["linked"], node["instance"] = list(patch["linked"]), str(patch.get("instance") or "")
         if patch.get("clear_key"):
             node["key"], demote = "", True
             changed.append("key")
@@ -797,12 +842,20 @@ class _PinnedBackend(httpcore.AsyncNetworkBackend):
         await self._inner.sleep(seconds)
 
 
-def _tcp_backend(host: str) -> httpcore.AsyncNetworkBackend:
-    """ノードへの TCP の口。この機械の loopback はそのまま、ほかは egress の検査つき（設定 egress.lan_allowed_hosts の宛先だけ）。"""
-    from app.config import get_config
+def _policy(node: dict, url: str):
+    """ノードへの通信が出てよい所。6 桁でつないだ機械は、選んだ住所と番号だけ。ほかは、設定 egress.lan_allowed_hosts の宛先。"""
     from app.web_collector import egress
 
-    return httpcore.AnyIOBackend() if _is_loopback(host) else egress.GuardedBackend(egress.lan_policy(get_config().egress.lan_allowed_hosts))
+    parts = urlsplit(url)
+    return egress.only_policy((parts.hostname or "").lower(), parts.port or (443 if parts.scheme == "https" else 80), node["linked"]) \
+        if node.get("linked") else egress.configured_lan_policy()
+
+
+def _tcp_backend(node: dict, url: str) -> httpcore.AsyncNetworkBackend:
+    """ノードへの TCP の口。この機械の loopback はそのまま、ほかは egress の検査つき（_policy の宛先だけ）。"""
+    from app.web_collector import egress
+
+    return httpcore.AnyIOBackend() if _is_loopback((urlsplit(url).hostname or "").lower()) else egress.GuardedBackend(_policy(node, url))
 
 
 async def machine_alive(node: dict, timeout: float) -> bool:
@@ -811,9 +864,10 @@ async def machine_alive(node: dict, timeout: float) -> bool:
     from app.web_collector import egress
 
     try:
-        parts = urlsplit(normalize_url(node["base_url"]))
+        base = base_of(node)
+        parts = urlsplit(base)
         host = (parts.hostname or "").lower()
-        stream = await _tcp_backend(host).connect_tcp(host, parts.port or (443 if parts.scheme == "https" else 80), timeout=timeout)
+        stream = await _tcp_backend(node, base).connect_tcp(host, parts.port or (443 if parts.scheme == "https" else 80), timeout=timeout)
     except egress.NameNotFound:                             # 寝ると名前（.local など）ごと消える機械
         return False
     except (httpcore.NetworkError, httpcore.TimeoutException, OSError, ValueError) as exc:
@@ -822,12 +876,30 @@ async def machine_alive(node: dict, timeout: float) -> bool:
     return True
 
 
+# 機械ごとの接続の束。貸し借り・モデル・ファイル・画面のどれで頼んでも、続けて使う間は同じ接続を通る（つなぎ直しは、暗号化した
+# 通信ほど遅い）。残すのは 4 秒だけ: 相手が先に閉じる（uvicorn は 5 秒）前に手放し、寝た機械へ古い接続で頼んで待たされない。
+KEEP_CONNECTION_S = 4.0
+MAX_CONNECTIONS = 100
+_transports: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, httpx.AsyncBaseTransport]] = weakref.WeakKeyDictionary()
+
+
+class _Shared(httpx.AsyncBaseTransport):
+    """束を借りる。閉じても束は残る（使い終わった接続は、上の時間で束が閉じる）。"""
+
+    def __init__(self, transport: httpx.AsyncBaseTransport) -> None:
+        self._transport = transport
+
+    async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+        return await self._transport.handle_async_request(request)
+
+
 def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> httpx.AsyncClient:
-    """ノードへの通信に使うクライアント。この機械の loopback はそのまま、ほかは egress の検査つき（guarded_client）で、
-    管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
+    """ノードへの通信に使うクライアント。接続は機械ごとの束から借りる。この機械の loopback はそのまま、ほかは egress の検査つきで、
+    6 桁でつないだ機械の住所か、管理者が設定 egress.lan_allowed_hosts に書いた LAN の宛先だけに出る（リダイレクトは辿らない）。
     https でピン留め（tls_fingerprint）があるノードは、CA の検証の代わりに接続のたびに相手の証明書の sha256 を照らす（自己署名の代理用）。
     ピン留めが無い https は CA の検証（従来どおり）。"""
     from app.config import get_config
+    from app.http_tls import shared_ssl_context
     from app.web_collector import egress
 
     if node.get("provider"):
@@ -836,20 +908,18 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
         return runpod.node_client(timeout)
     parts = urlsplit(base_url)
     host = (parts.hostname or "").lower()
-    loopback = _is_loopback(host)
-    fingerprint = str(node.get("tls_fingerprint") or "")
-    if fingerprint and parts.scheme == "https":
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # CA を読まない（1 回 2 ms。画面の 1 操作ごとに作る）
-        context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
-        transport = httpx.AsyncHTTPTransport(verify=context, trust_env=False, retries=0)
-        transport._pool = httpcore.AsyncConnectionPool(  # noqa: SLF001 - httpx は network_backend を受け取らない（egress.guarded_transport と同じ）
-            ssl_context=context, max_connections=10, http1=True, http2=False, retries=0,
-            network_backend=_PinnedBackend(_tcp_backend(host), fingerprint))
-        return httpx.AsyncClient(transport=transport, timeout=timeout, follow_redirects=False, trust_env=False)
-    if loopback:
-        from app.http_tls import shared_ssl_context
-        return httpx.AsyncClient(verify=shared_ssl_context(), timeout=timeout, trust_env=False, follow_redirects=False)
-    return egress.guarded_client(timeout=timeout, policy=egress.lan_policy(get_config().egress.lan_allowed_hosts))
+    pinned = str(node.get("tls_fingerprint") or "") if parts.scheme == "https" else ""
+    # 住所・証明書のピン・許した宛先のどれかが変われば、別の束になる（前の検査で通った接続を使い回さない）
+    key = (parts.scheme, host, parts.port, pinned, tuple(node.get("linked") or ()), tuple(get_config().egress.lan_allowed_hosts))
+    held = _transports.setdefault(asyncio.get_running_loop(), {})
+    if key not in held:
+        context, network = shared_ssl_context(), _tcp_backend(node, base_url)
+        if pinned:
+            context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)           # CA を読まない
+            context.check_hostname, context.verify_mode = False, ssl.CERT_NONE      # 検証の代わりにピンで照らす（_PinnedStream）
+            network = _PinnedBackend(network, pinned)
+        held[key] = egress.guarded_transport(ssl_context=context, backend=network, connections=MAX_CONNECTIONS, keep_s=KEEP_CONNECTION_S)
+    return httpx.AsyncClient(transport=_Shared(held[key]), timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 def note_connect_error(node: dict, exc: Exception) -> str:
@@ -890,7 +960,7 @@ async def probe(node: dict) -> dict:
 
         return await runpod.probe_node(node)       # health だけ（/v1/models は worker を起こして課金されるので叩かない）
     try:
-        base = normalize_url(node["base_url"])          # 保存後に設定が変わっても、許可の外へは出ない
+        base = base_of(node)
     except ValueError as exc:
         report_failure(node, f"宛先が許可されていません: {exc}")
         st.last_checked = time.time()
@@ -1108,11 +1178,12 @@ def _node_for_url(base_url: str) -> dict | None:
     registered = list_nodes()
     if not registered:
         return None                   # 登録が無ければ（ほとんどの環境）宛先の検査もしない
+    target = _spelled(base_url)
+    node = next((n for n in registered if n["base_url"] == target), None)
     try:
-        target = normalize_url(base_url)
-    except ValueError:
+        return node if node and base_of(node) else None
+    except ValueError:                # 登録した後に、設定で許さなくなった
         return None
-    return next((n for n in registered if n["base_url"] == target), None)
 
 
 def node_for_url(base_url: str) -> dict | None:

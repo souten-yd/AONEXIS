@@ -3,7 +3,8 @@
 - router: 鍵の無い相手が使うのは /link/info と /link/pair の 2 つだけ。番号と鍵が見える道からは断る（offer.safe_path）。
   相手が仮の許可を確かめるのは、貸し借りの口（PUT・DELETE /llm/v1/lend/borrowers/me）。
 - admin_router: 番号を出す・やめる（settings.manage・監査つき）。
-- power_router: 電源を任せた相手の、眠らせる・電源を切る（鍵と許可は、貸し借りの口と同じ）。
+- lent_router: つないだ相手だけの口（鍵と許可は、貸し借りの口と同じ）。電源を任せた相手の「眠らせる・電源を切る」と、
+  つないだ直後の 1 回だけの「こちらの機械も使ってよい」（back.py）。
 """
 from __future__ import annotations
 
@@ -17,12 +18,12 @@ from app.addons.lending import LendError
 from app.addons.lending_router import Borrower, BorrowerRequest, LendBody, LendRoute, Manager, Strict, _gateway_key, _read
 from app.audit import service as audit
 from app.database import SessionLocal
-from app.link import offer
+from app.link import back, offer
 from app.models import User
 from app.power import lent
 from app.security.rate_limit import api_rate_limiter
 
-BODY_LIMIT = 4 * 1024
+BODY_LIMIT, BACK_LIMIT = 4 * 1024, 16 * 1024
 PAIRS_PER_MINUTE, LOOKS_PER_MINUTE = 10, 60          # 相手の住所ごと
 
 
@@ -47,6 +48,7 @@ router = APIRouter(prefix="/link", tags=["link"], route_class=LendRoute)
 
 class PairRequest(BorrowerRequest):
     code: str = Field(pattern=r"^[0-9]{6}$")
+    back: bool = False
 
 
 @router.get("/info", dependencies=[_guard("link-info", LOOKS_PER_MINUTE)])
@@ -59,7 +61,7 @@ def link_info() -> dict[str, Any]:
 async def link_pair(request: Request) -> dict[str, Any]:
     body = PairRequest.model_validate_json(await _read(request, BODY_LIMIT))
     try:
-        given = await asyncio.to_thread(offer.pair, body.code, body.name, body.instance_id)
+        given = await asyncio.to_thread(offer.pair, body.code, body.name, body.instance_id, body.back)
     except LendError as exc:
         if exc.code != "window_closed":              # 閉じている間の頼みは、だれでも何度でも送れるので残さない
             await asyncio.to_thread(_record, "link.pair", request, result="denied", name=body.name, code=exc.code)
@@ -91,16 +93,49 @@ def close_link_window(request: Request, user: Manager) -> dict[str, Any]:
     return offer.view(user.id)
 
 
-power_router = APIRouter(prefix="/llm/v1/lend/power", tags=["addon-lending"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
+lent_router = APIRouter(prefix="/llm/v1/lend", tags=["addon-lending"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
 
 
 class PowerRequest(Strict):
     action: Literal["suspend", "poweroff"]
 
 
-@power_router.post("", status_code=202)
+@lent_router.post("/power", status_code=202)
 async def lent_power(request: Request, session: Borrower, background: BackgroundTasks) -> dict[str, Any]:
     action = PowerRequest.model_validate_json(await _read(request, BODY_LIMIT)).action
     await asyncio.to_thread(lent.accept, session, action)
     background.add_task(lent.run, session, action)
     return {"accepted": True, "action": action}
+
+
+class BackHost(Strict):
+    url: str = Field(max_length=200, pattern=r"^https?://[A-Za-z0-9.:\[\]-]+$")
+    address: str = Field(max_length=45)
+
+
+class BackRequest(Strict):
+    os: str = Field(max_length=20)
+    hosts: list[BackHost] = Field(min_length=1, max_length=back.MAX_HOSTS)
+    api_key: str = Field(min_length=16, max_length=512, repr=False)
+    secret: str = Field(min_length=16, max_length=512, repr=False)
+    borrower_id: str = Field(min_length=16, max_length=64)
+    network: dict[str, Any]
+
+
+@lent_router.post("/back")
+async def lend_back(request: Request, session: Borrower) -> dict[str, Any]:
+    """つないだばかりの相手が、自分の機械もこちらから使ってよいと言ってきた。"""
+    given = BackRequest.model_validate_json(await _read(request, BACK_LIMIT)).model_dump()
+
+    def username() -> str:
+        with SessionLocal() as db:
+            user = db.get(User, session.owner_user_id)
+            return user.username if user else ""
+
+    try:
+        node = await back.accept(session.id, given, await asyncio.to_thread(username))
+    except LendError as exc:
+        await asyncio.to_thread(_record, "link.back", request, result="denied", name=session.name, code=exc.code)
+        raise
+    await asyncio.to_thread(_record, "link.back", request, name=session.name, node=node["id"], base_url=node["base_url"])
+    return {"state": "linked"}
