@@ -506,7 +506,7 @@ def test_embedding_start_brings_up_the_gpu_reranker_first(monkeypatch):
     async def unhealthy(alias):
         return {"ok": False}
 
-    async def nothing(alias):
+    async def nothing(alias, key):
         return None
 
     monkeypatch.setattr(cpu_reranker, "warm_gpu_reranker", warm)
