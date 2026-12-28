@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 589 ファイル、7230 テスト（目的の未記入 7 ファイル）
-- E2E: 259 spec、735 テスト
+- backend: 591 ファイル、7247 テスト（目的の未記入 7 ファイル）
+- E2E: 260 spec、737 テスト
 
 ## backend（backend/tests）
 
@@ -546,6 +546,7 @@
 - `test_a_tool_on_another_machine_is_listed_and_run_by_name` — 目的: 入れていない Add-on も、動く機械が分かる形で並び、同じ名前で使えて、届いたファイルの場所が返る。
 - `test_wrong_requests_say_why` — 目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。
 - `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
+- `test_board_and_work_tools_are_added_only_when_asked` — 目的: コンソールで開いた Claude Code・Codex が、掲示板で伝え合い、コマンドをほかの機械へ配れる。頼んだ分だけ足し、本体の操作の道具は出さない。
 - `test_the_tools_work_without_opencode` — 目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。
 
 ### backend/tests/test_agent_tool_activity_label.py
@@ -974,6 +975,31 @@
 - `test_heartbeat_touch_keeps_it_alive_and_cap_stops_it`
 - `test_heartbeat_stops_when_noesis_refuses`
 - `test_claim_tool_registers_and_transition_drops`
+
+### backend/tests/test_board_cli_events.py
+
+目的: 目的: CLI の様子を掲示板へ 1 行で残す係（board/cli_events.py）が、要る変化だけを 1 回ずつ書き、画面の文字を載せないことを守る。 評価: ①始めて見たセッション・待ち→待ち・待ち→作業中は書かない。作業中→入力待ち／上限／エラー／終了だけ書く ②同じ変化を 2 度見ても 1 件。記録を読み直しても（再起動）uid が同じで増えない ③本文は機械・CLI・状態・プロジェクトの名前・変更の数だけで、最後の行（commander_last_line）と detail は入らない ④名前が秘密らしい値なら名前を省く ⑤作業中のまま消えたセッションは「終了」 ⑨コンソールの CLI に AONEXIS の道具を付けるのは、入にしたときだけ（既定は今のコマンドのまま）。Claude は --mcp-config、Codex は -c mcp_servers… で、続きから（resume --last）より前に置く。 ⑥切（cli_events）・Noesis なしでは何も書かず、記録のファイルも作らない ⑦変化が無い回はファイルを書かない ⑧見回り（commander/resume.tick）から呼ばれる。 対象: file:backend/app/board/cli_events.py, file:backend/app/board/settings.py, file:backend/app/commander/resume.py, file:backend/app/commander/consoles.py, route:mcp-board 根拠: docs/design-board-and-cli.md 3.1（ほかの機械で動く CLI の様子を、Mac の画面と掲示板に集める最小の形）・利用者 2026-12-28「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。外へ通信しない。
+
+- `test_only_leaving_work_is_posted_once_without_screen_text`
+- `test_same_change_after_restart_keeps_the_same_uid`
+- `test_vanished_working_session_is_exited_and_secret_name_is_dropped`
+- `test_off_or_unlinked_writes_nothing_and_no_change_means_no_file_write`
+- `test_changed_file_count_comes_from_git_and_tick_calls_observe`
+- `test_console_gets_aonexis_tools_only_when_switched_on`
+
+### backend/tests/test_board_delivery.py
+
+目的: 目的: 板の配達（board/delivery.py）が表・控えのどちらの機械でも動き、受け持ちを 1 回だけ手放せる（board/swarm_claim.release）ことを守る。 評価: ①配達の見回りは main.py で only_active の外にあり、news_loop は送り箱と延長を呼ばない（控えで貯まったままにならない・表で 2 重に送らない） ②止まっていた Noesis（偽物）が戻ると、貯まった分が 1 回だけ届き、もう 1 度回しても送らない ③release は板へ 1 回だけ resume を送り、2 度目は何もしない。 checkpoint を渡せば手放す前に送り箱へ入り、uid は取得の番号から決まる（同じ物は 1 件）。秘密らしい値の checkpoint は書かずに手放す。板へ届かなくても結び付きは消える ④配り直しの acquire は、残っていた前の受け持ちを先に手放す ⑤起動後の release_orphans は、実行の無い受け持ちだけを手放し、走っている・取ったばかり・review の物は残す ⑥担い手の中継は team_worker で起こし（リーダーの口は今まで通り）、板で受け持った仕事の担い手にだけ、checkpoint の残し方を 1 段落足す（板を使わない実行の文は変えない）。 ⑦交代の入れ替えで退けた、この機械の前の送り箱の未送信が、新しい送り箱へ足される（同じ uid は 1 件・送り済みと死んだ手紙は足さない・区分も継ぐ・2 度呼んでも増えない）。 ⑧届かないまま 10 分を過ぎた書き込み・断られた書き込みが、ホームの要対応に 1 行ずつ出る。届けば消える。送り箱の無い機械では何も出ず、ファイルも作らない。 対象: file:backend/app/alerts/home_notice.py, file:backend/app/standby/swap.py, file:backend/app/board/delivery.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/outbox.py, file:backend/app/main.py, file:backend/app/commander/team_runner.py, file:backend/app/maintenance/cli_box.py, route:mcp-board 根拠: docs/design-board-and-cli.md 2.2・2.4（控えの機械でも届ける・受け持ちを宙に浮かせない）・利用者 2026-12-28「切断・再起動・停電に耐える」「途中の仕事はほかの機械が引き継ぐ」。外へ通信しない（hub_link.call は偽物）。
+
+- `test_delivery_runs_on_every_machine_and_news_loop_no_longer_sends`
+- `test_stopped_noesis_gets_backlog_exactly_once_when_it_returns`
+- `test_release_once_with_checkpoint`
+- `test_release_skips_secret_checkpoint_and_survives_outage`
+- `test_acquire_releases_leftover_claim_first`
+- `test_release_orphans_only_drops_runless_claims`
+- `test_worker_gets_board_hint_only_when_linked_and_relay_is_team_worker`
+- `test_swap_carries_this_machines_unsent_posts_into_the_new_outbox`
+- `test_stuck_and_refused_posts_show_on_home_until_delivered`
 
 ### backend/tests/test_board_pitfalls.py
 
@@ -2378,6 +2404,7 @@
 - `test_the_table_names_real_entries_and_catches_no_others` — 表の道は全部、本当にある入口と同じ字。{path} の幅で、書いていない入口を巻き込まない。
 - `test_other_entries_are_not_offered` — 設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデル・/at/ 自身は、管理者が頼んでも通らない。相手の側だけで断る。
 - `test_encoded_dots_do_not_reach_another_entry`
+- `test_consoles_of_the_other_machine_are_listed_but_their_accounts_and_settings_stay_closed` — 目的: ほかの機械で動く Nexarch のコンソール（Claude Code・Codex・OpenCode）の様子を、手元の画面に並べられる。その機械のログインや設定には届かない。
 - `test_only_an_allowed_machine_is_answered` — desk は別に許可する。ほかの許可だけ・取り消し後・違う秘密・違う版は断り、一覧がその理由を言う。
 - `test_a_new_permission_starts_without_desk`
 - `test_who_is_acting_cannot_be_claimed_from_outside` — 「だれとして動くか」の印は scope にだけある。見出し・query・Cookie に書いても、形の違う印でも、だれにもならない。
@@ -5838,7 +5865,6 @@
 - `test_events_go_to_board_and_alerts_and_position_is_saved`
 - `test_board_post_only_fixed_events_and_no_secrets`
 - `test_board_disabled_without_noesis`
-- `test_task_candidates_protected_only_hand`
 - `test_only_a_wakeable_paired_agent_is_watched`
 - `test_idle_action_reads_the_old_setting_too`
 - `test_the_machine_is_stopped_only_after_it_has_been_unused_for_the_whole_time` — 2026-12-27 利用者「終わってアイドル時間が増えると自動でシャットダウンかサスペンドするなど(選択)にしたい」。
@@ -8402,6 +8428,7 @@
 - `test_relay_adopts_the_renewed_mcp_token_and_never_shows_it_to_the_box` — 目的: 上流は期限切れの token を通さないので、中継は上流が返す更新後の token へ乗り換える。箱へは見せない。
 - `test_relay_keepalive_renews_the_token_while_idle` — 目的: 使われないまま 8 時間たっても token が切れないよう、中継が定期的に上流へ問い合わせて更新する。
 - `test_redact_response_headers_drops_token_and_cookies_case_insensitively` — 目的: 上流の応答の頭から、更新後の MCP トークン・Cookie・接続の頭を、大文字小文字に関係なく除く（箱へ渡さない）。
+- `test_team_worker_relay_also_passes_board_and_swarm_tools_but_plain_box_does_not` — 目的: Nexarch の担い手の箱（--team-worker）にだけ、掲示板 4 本と swarm の分割・受け渡しを通す。開発の作業場の箱は今まで通り 403。
 
 ### backend/tests/test_scope_audit_names.py
 
@@ -10696,6 +10723,13 @@
 - works without crypto and satisfies the backend contract
 - generates 1000 unique identifiers without crypto
 
+### frontend/e2e/commander-far-consoles.spec.ts
+
+目的: 目的: ほかの機械（推論 PC・ゲーム PC）で動くコンソール（Claude Code・Codex・OpenCode）の様子が、手元の Nexarch のコンソールの画面に、機械の名前と状態つきで並ぶこと。 読むのは起きている機械だけで、寝ている機械へは聞かない（起こさない）。使える機械が無い・相手にコンソールが無いときは、画面に何も足さない。320px でもはみ出さないこと。 根拠: docs/design-board-and-cli.md 3.1。2026-12-28 利用者「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。 対象: feature:nexarch, feature:one-desk, route:/commander, api:GET /api/v1/at 評価: 相手の機械は page.route で模擬する（相手の口が本当に通すことは backend/tests/test_desk.py、2 台での確かめは別に行う）。
+
+- 起きている機械のコンソールが、機械の名前と状態つきで並ぶ。寝ている機械へは聞かない
+- 使える機械が無い・相手にコンソールが無いときは、何も足さない
+
 ### frontend/e2e/commander-runpod.spec.ts
 
 目的: Nexarch の RunPod のタイル（endpoint・Pod の状態・今日の使用額・起動/停止）と設定のシートの画面の E2E。API はモック（実際の RunPod へは呼ばない）。 目的: 鍵が設定済みなら「コンソールの並びと同じ見た目」の RunPod のタイルが並び、冷えた起動中は「起動中…」と出る。 上限が未設定なら「上限を決めてください」が出て Pod を起動できない。鍵の値は画面のどこにも出ない。320px で横はみ出しが無い。
@@ -12217,8 +12251,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 848・試験 7965・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 357 件
+- 試験ファイル 851・試験 7984・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 414）
+- 対象が消えた試験（統廃合の候補）: 358 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12555,6 +12589,7 @@
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/commander-far-consoles.spec.ts`: `route:/commander`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/desk-copy.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/desk-copy.spec.ts`: `route:/project-lab`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/desk-copy.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
@@ -12589,7 +12624,7 @@
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 63 |
 | `auth-access` | 16 | 71 |
-| `board` | 0 | 7 |
+| `board` | 0 | 8 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
@@ -12602,21 +12637,21 @@
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
 | `models` | 22 | 146 |
-| `news` | 3 | 35 |
-| `nexarch` | 7 | 54 |
-| `one-desk` | 4 | 0 |
+| `news` | 3 | 36 |
+| `nexarch` | 8 | 56 |
+| `one-desk` | 5 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 124 |
+| `self-update` | 7 | 125 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 5 | 1 |
+| `standby` | 5 | 2 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 18 |

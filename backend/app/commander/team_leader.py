@@ -600,16 +600,6 @@ def create_and_start(goal: object, name: object = "", work_path: object = "", *,
     return start(team["id"], goal_text, input_paths=input_paths)
 
 
-def create_for_assistant(goal: object, work_path: str, *, owner_user_id: int = 0) -> dict:
-    """AI アシスタントの会話の OpenCode の作業場所でチームを作って頼む（保存先は会話の作業場所そのまま）。"""
-    goal_text = teams.clean_text(goal, "依頼", GOAL_MAX)
-    if not goal_text:
-        raise teams.TeamError("依頼を入力してください")
-    team = teams.create_team(" ".join(goal_text.split())[:teams.NAME_MAX], workdir_path=work_path, created_by="assistant",
-                             owner_user_id=owner_user_id)
-    return start(team["id"], goal_text)
-
-
 # 会話からチームへ（CT1・2026-11-29）。アシスタントは会話の文脈から依頼書を書き、チームは下書きとして作る。
 # 利用者が会話の画面のカードで読んで直し、「この内容で任せる」を押して初めて走る（費用のかかる仕事を確認なしに始めない）。
 BRIEF_FIELDS = (("goal", "目的"), ("background", "背景・会話で決めたこと"), ("acceptance", "受け入れ条件"),

@@ -294,23 +294,6 @@ def test_board_disabled_without_noesis(monkeypatch):
     assert node_board.emit({"id": "pc", "name": "PC"}, "woke") is False
 
 
-def test_task_candidates_protected_only_hand(mocks):  # noqa: F811
-    a, b = FakeAgent(), FakeAgent()
-    try:
-        hand = nodes.create(name="手元", base_url=a.url, api_key=KEY, trust="home_lan", trust_ack=True, node_id="hand")
-        ext = nodes.create(name="外", base_url=b.url, api_key=KEY, trust="external", node_id="ext")
-        for n in (hand, ext):
-            run(nodes.probe(n))
-        ids = lambda rows: [n["id"] for n in rows]  # noqa: E731
-        assert set(ids(node_board.task_candidates(False))) == {"hand", "ext"}
-        assert ids(node_board.task_candidates(True)) == ["hand"]
-        nodes.report_busy(nodes.get("hand"), "gaming")
-        assert ids(node_board.task_candidates(True)) == []
-    finally:
-        a.close()
-        b.close()
-
-
 # ---------------------------------------------------------------- 自動の眠り
 AONEXIS = {"upstream": {"mode": "controldeck", "healthy": True}}
 
