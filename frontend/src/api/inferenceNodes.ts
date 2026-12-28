@@ -68,6 +68,8 @@ export interface NodeRemote {
   role?: string; client_id?: string; can_manage?: boolean; manage_reason?: string;
   /** 使われていないときの自動の停止を、いま待っている理由。 */
   idle_wait?: string[];
+  /** 自動で休ませる見張りの今: この 24 時間に止めた回数と上限・いまの待ち（分。回数で延びる）・あと何分・止めない理由。見張っていない機械は無い。 */
+  rest?: { count: number; limit: number; wait_min: number; left_min: number; reason: string } | null;
   /** 使用中かを知らせてくる機械（後ろに AONEXIS がいる）。そうでなければ、自動で電源を切る方は選べない。 */
   reports_use?: boolean;
   /** 代理の無い AONEXIS が、電源（眠らせる・切る）を任せてくれたか（docs/connect-machines.md）。貸し借りをしていない機械は null。 */

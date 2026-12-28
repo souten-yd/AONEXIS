@@ -21,6 +21,11 @@ SCHEMA = "controldeck-node/1"      # node-agent と同じ。形の違い（フ�
 KIND_BY_ROLE = {"llm": "chat", "embedding": "embedding", "reranker": "rerank", "asr": "asr", "tts": "tts"}
 MB = 1024 * 1024
 ON_CALL_CAPABILITIES = {"resources.acquire", "files.export"}
+HEAVY_GPU_PERCENT = 20          # AONEXIS の外の仕事（SSH を切った後も動く学習・変換など）とみなす GPU の使用率
+HEAVY_LOAD_SHARE = 0.3          # 同じく、5 分の負荷がコア数に占める割合
+HEAVY_GPU_S = 300.0             # GPU は、この長さ続いたら数える（一瞬の描画で止めない）
+SOON_S = 30 * 60                # この時間のうちに予約があれば、眠らせない
+_gpu_busy = {"since": 0.0, "seen": 0.0}
 _SSH_SESSION = re.compile(r"sshd(-session)?: \S+@")        # つながっている間だけある、利用者ごとの sshd
 
 
@@ -121,7 +126,7 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people):
+    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop, _outside_work, _sleep_blockers, _soon):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
@@ -193,6 +198,63 @@ def _lent_work() -> list[str]:
     from app.work import lent
 
     return lent.in_use()
+
+
+def _outside_work() -> list[str]:
+    """AONEXIS の知らない重い仕事。CPU は 5 分の平均の負荷、GPU は使用率が HEAVY_GPU_S 続いたとき（聞かれるたびに見るので、間が空いたら数え直す）。"""
+    import psutil
+
+    reasons, cores, now = [], psutil.cpu_count() or 1, time.monotonic()
+    load = psutil.getloadavg()[1]
+    if load >= HEAVY_LOAD_SHARE * cores:
+        reasons.append(f"CPU を使う仕事が動いている（5 分の負荷 {load:.1f}）")
+    if (gpu_section()["busy_percent"] or 0) >= HEAVY_GPU_PERCENT:
+        if now - _gpu_busy["seen"] > 120:
+            _gpu_busy["since"] = now
+        _gpu_busy["seen"] = now
+        if now - _gpu_busy["since"] >= HEAVY_GPU_S:
+            reasons.append("GPU を使う仕事が動いている")
+    else:
+        _gpu_busy["seen"] = 0.0
+    return reasons
+
+
+def _sleep_blockers() -> list[str]:
+    names = host.sleep_blockers()
+    return [f"OS が眠りを止められている: {'・'.join(names[:4])}"] if names else []
+
+
+def _soon() -> list[str]:
+    """すぐ後の予約（ワークフロー・端末の自動操作）。控えの間と、予約を動かしていない形（部品を読み込んでいない）では数えない。"""
+    import sys
+    from datetime import datetime, timedelta, timezone
+
+    from app.standby import role
+
+    if not role.is_active():
+        return []
+    now, times = datetime.now(timezone.utc), []
+    if "app.workflows.engine" in sys.modules:
+        times.append(sys.modules["app.workflows.engine"].next_schedule(now))
+    if "app.terminals.automation" in sys.modules:
+        from sqlalchemy import func, select
+
+        from app.database import SessionLocal
+        from app.models import TerminalAutomationSchedule
+
+        with SessionLocal() as db:
+            at = db.scalar(select(func.min(TerminalAutomationSchedule.next_run_at)).where(TerminalAutomationSchedule.enabled.is_(True)))
+        times.append(at.replace(tzinfo=timezone.utc) if at is not None and at.tzinfo is None else at)
+    due = min((at for at in times if at is not None), default=None)
+    return [f"もうすぐ予約がある（{max(0, int((due - now).total_seconds() // 60))} 分後）"] if due is not None and due - now <= timedelta(seconds=SOON_S) else []
+
+
+def _remote_desktop() -> list[str]:
+    """AONEXIS の遠隔の画面を見ている人（接続の数だけ。中身は読まない）。"""
+    from app.remote_desktop import activity
+
+    count = activity.count()
+    return [f"遠隔の画面を開いている接続 {count} 件"] if count else []
 
 
 def _people() -> list[str]:

@@ -1,7 +1,8 @@
 """仕事を機械へ配って動かす（約束は docs/distributed-work.md の「頼む側」）。
 
 1 本の列に仕事を置き、枠の空いた機械が次を取りに行く（速い機械が自然に多く取る）。この機械の分も、ほかの機械と同じ箱（work/box.py）で動かす。
-機械が落ちたら、そこの仕事を列へ戻して別の機械で 1 回だけやり直す。コマンドが失敗しただけなら、やり直さない。
+機械が落ちたら（ゲームが始まって明け渡した機械も同じ）、そこの仕事を列へ戻して別の機械で 1 回だけやり直す。コマンドが失敗しただけなら、やり直さない。
+外へ通信する仕事（network が none でない）は、動き出した後では、やり直さずに理由を返す（docs/design-power-and-handover.md 4.2）。
 動かしているのは run() の間だけ。常駐の処理は持たない。
 """
 from __future__ import annotations
@@ -45,7 +46,9 @@ LOST_S = 60.0                      # ほかにも機械があるとき、切れ�
 BUSY_S = 2.0                       # この機械が混んでいるときに、見直す間隔
 # 仕事ではなく機械の側の失敗。別の機械でやり直す
 AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_protected", "work_needs", "work_source"})
+NOT_STARTED = AGAIN - {"interrupted"}                          # コマンドを動かす前に断られた（やり直しても、同じ事は 2 度起きない）
 UNABLE = frozenset({"work_prepare", "work_protected"})          # その機械では、同じ支度の仕事を動かせない
+ASK_PERSON = "外へ通信する仕事なので、自動ではやり直しません。確かめてから、もう一度頼んでください"
 # 相手ではなく、頼んだ中身への断り。ほかの機械でも同じ答えになる
 REFUSED = frozenset({"invalid_request", "body_too_large"})
 
@@ -433,7 +436,9 @@ class _Run:
         """機械の側の失敗。別の機械でもう 1 回だけ動かす。行き先が無ければ、この結果で終わる。"""
         row.lost.add(place.id)
         row.result = result
-        if row.tries < TRIES:
+        if row.unit.network != "none" and result.code not in NOT_STARTED:      # 外へ通信する仕事が、動き出した後かもしれない所で止まった。同じ事が 2 度起きうるので、人に任せる
+            self._ended(place, row, result.model_copy(update={"message": f"{result.message}（{ASK_PERSON}）" if result.message else ASK_PERSON}))
+        elif row.tries < TRIES:
             self._return(place, row)
         else:
             self._ended(place, row, result)

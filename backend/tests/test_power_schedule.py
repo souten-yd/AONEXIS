@@ -147,7 +147,7 @@ def test_power_safety_returns_counts_without_session_details(admin_client, monke
     assert isinstance(body["running_apps"], int) and isinstance(body["running_workflows"], int)
     assert set(body) == {
         "running_apps", "running_workflows", "connected_terminals", "connected_remote_desktops",
-        "totp_required", "totp_enabled", "immediate",
+        "totp_required", "totp_enabled", "immediate", "reasons",
     }
     assert "sessions" not in response.text and "connection_id" not in response.text
 

@@ -125,7 +125,7 @@ function IdleFields({ node, value, onChange, idPrefix }: { node: InferenceNode; 
         <SettingRow label="止めるまでの時間（分）" htmlFor={`${idPrefix}-idle-min`}>
           <input id={`${idPrefix}-idle-min`} type="number" min={1} max={1440} className={settingsInputClass} value={value.idle_suspend_min ?? ""}
             onChange={(e) => onChange({ ...value, idle_suspend_min: e.target.value ? Number(e.target.value) : undefined })}
-            onBlur={() => { if (!value.idle_suspend_min) onChange({ ...value, idle_suspend_min: 20 }); }} />
+            onBlur={() => { if (!value.idle_suspend_min) onChange({ ...value, idle_suspend_min: 30 }); }} />
         </SettingRow>
       )}
     </SettingRows>
@@ -149,6 +149,10 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
       {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && (isRemoteReady(node) || !!node.agent_power || idleAction(node.power) !== "none") && (
         <IdleFields node={node} value={value} onChange={setValue} idPrefix={`wake-${node.id}`} />)}
       {!!node.remote?.idle_wait?.length && <p className={settingsHintClass} data-testid={`idle-wait-${node.id}`}>まだ止めません: {node.remote.idle_wait.join("・")}</p>}
+      {node.remote?.rest && <p className={settingsHintClass} data-testid={`rest-${node.id}`}>
+        この 24 時間に自動で止めた回数: {node.remote.rest.count} / {node.remote.rest.limit} 回。
+        {node.remote.rest.left_min > 0 && `使われなければ、あと約 ${node.remote.rest.left_min} 分で止めます。`}{node.remote.rest.reason}
+      </p>}
       {dirty && <button type="button" className={`${btn} bg-accent-600 text-white`} disabled={save.isPending} onClick={() => save.mutate()}>電源の設定を保存</button>}
       {node.power.wake === "wol" && <p className={settingsHintClass}>寝ている機械に届かないときは、機械側の設定（BIOS の Wake on LAN・OS のネットワークカード）を確かめてください。</p>}
       {node.power.wake === "homehub" && <p className={settingsHintClass}>起きないときは、SwitchBot が押せたか・機械の電源が入ったかを確かめてください。電源ボタンは自動では押し直しません（2 回押すと起きかけた機械を切るおそれがあるため）。</p>}

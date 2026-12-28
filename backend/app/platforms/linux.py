@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import json
 import os
 import platform
 import signal
@@ -61,6 +62,15 @@ class LinuxPlatform(HostPlatform):
         rows = [dict(line.split("=", 1) for line in block.splitlines() if "=" in line) for block in blocks]
         return any(r.get("Type") in ("x11", "wayland") and r.get("Class") == "user" and r.get("State") == "active" and r.get("Remote") == "no"
                    and r.get("IdleHint") != "yes" and r.get("LockedHint") != "yes" for r in rows)
+
+    def sleep_blockers(self) -> list[str]:
+        """logind の抑止（systemd-inhibit）のうち、眠り・何もしていない時の眠りを「止める」物。待たせるだけ（delay）の物は数えない。"""
+        try:
+            said = subprocess.run(["busctl", "--system", "--json=short", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                                   "org.freedesktop.login1.Manager", "ListInhibitors"], capture_output=True, text=True, timeout=3).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+        return blockers_of(said)
 
     def supports_strata(self) -> bool:
         return platform.machine().lower() in ("x86_64", "amd64")
@@ -379,3 +389,13 @@ class LinuxPlatform(HostPlatform):
         except (OSError, ValueError):
             pass
         return out
+
+
+def blockers_of(said: str) -> list[str]:
+    """`busctl --json=short … ListInhibitors` の答え（a(ssssuu) = 何を・だれが・なぜ・どう・uid・pid）から、眠りを止めている物の名前。"""
+    try:
+        rows = json.loads(said)["data"][0]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return []
+    names = [str(row[1])[:40] for row in rows if isinstance(row, list) and len(row) >= 4 and row[3] == "block" and {"sleep", "idle"} & set(str(row[0]).split(":"))]
+    return sorted(set(names))
