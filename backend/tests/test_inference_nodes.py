@@ -302,7 +302,7 @@ def test_abort_before_first_chunk_is_retried_and_after_is_not(mocks):
 
 
 def test_hand_trust_conditions(mocks):
-    base = {"id": "x", "base_url": "http://192.168.68.5:8080/v1", "trust": "home_lan", "key": "enc",
+    base = {"id": "x", "base_url": "http://192.168.1.5:8080/v1", "trust": "home_lan", "key": "enc",
             "trust_confirmed_at": "2026-12-03T00:00:00"}
     assert nodes.effective_trust(base)[0] == "external"                                    # 平文 HTTP の LAN
     https = {**base, "base_url": "https://mac.lan:8080/v1"}
@@ -485,6 +485,7 @@ def test_requests_to_one_machine_share_connections(monkeypatch, selfsigned):
     import ssl
 
     from app.config import get_config
+    from app.security import offline
 
     cert, key, fingerprint = selfsigned
     made = []
@@ -515,6 +516,12 @@ def test_requests_to_one_machine_share_connections(monkeypatch, selfsigned):
         node = {"id": "x", "tls_fingerprint": fingerprint, "linked": ["127.0.0.1"]}
         async with nodes.http_client(node, url) as client:
             assert (await client.get(url)).text == "ok" and len(made) == before + 2
+        await asyncio.sleep(0.05)
+        pools = nodes._transports[asyncio.get_running_loop()]
+        assert len(pools) == 1                                      # 前の許しで開けた接続は、残さず閉じる
+        monkeypatch.setattr(nodes, "_is_loopback", lambda _host: False)
+        with offline.confidential_scope(True), pytest.raises(offline.ExternalResearchBlocked):
+            await ask(fingerprint)
         server.close()
     asyncio.run(go())
 
