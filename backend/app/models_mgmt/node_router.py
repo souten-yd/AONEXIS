@@ -114,7 +114,18 @@ def order(cands: list[Candidate], *, model: str, intent: str, chat_main: str) ->
         tier = 0 if c.loaded else (1 if loaded_free else 0)
         return (c.switching, intent_rank, tier, c.free <= 0, 0 if c.id == last else 1, c.latency_ms + c.switch_cost_ms)
 
-    return sorted(cands, key=key)
+    return _spare_this_machine(sorted(cands, key=key))
+
+
+def _spare_this_machine(ordered: list[Candidate]) -> list[Candidate]:
+    """この機械のメモリが足りない間（注意・危険）は、まだ載せていない手元を、ほかの機械の後ろへ回す。載っている手元と、ほかに候補が無いときは変えない。"""
+    from app.resources import pressure
+
+    if not pressure.holds_background():
+        return ordered
+    mine = [c for c in ordered if c.node is None and not c.loaded]
+    others = [c for c in ordered if not (c.node is None and not c.loaded)]
+    return others + mine if mine and others else ordered
 
 
 def _record(**fields: Any) -> None:
@@ -332,7 +343,7 @@ def _plan_placed(model: str, intent: str, confidential: bool, data_class: str, p
         if node_only.is_on(model):
             raise HTTPException(status_code=409, detail=f"モデル {model} は「この PC では動かさない」設定なので、最後の手段「この PC」へは回せません")
         rest = [_local_candidate(model) or Candidate(nodes.LOCAL_ID, None, False, 1, 0.0, False, LOCAL_SWITCH_COST_MS, True)]
-    ordered = cands + rest
+    ordered = _spare_this_machine(cands + rest)
     _record(model=model, usage=usage, last=last, placement=log, chosen_plan=[c.id for c in ordered], confidential=confidential)
     if not ordered:
         if denied and confidential:

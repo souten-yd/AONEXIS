@@ -178,7 +178,9 @@ def host_device() -> list[ResourceDevice]:
     if total <= 0:
         return []
     # 余白は「使用中」として数える。total を偽ると、利用者に見える容量が変わる。
-    lendable = max(0, int(memory.available) - HOST_RESERVE_BYTES)
+    from app.resources import pressure
+
+    lendable = pressure.room(int(memory.available))      # 余白と、常駐の取り分（Mac）。メモリが危険の間は貸さない
     return [ResourceDevice(
         id=HOST_DEVICE_ID,
         name="System RAM",
@@ -197,4 +199,10 @@ async def refresh_loop(devices: DeviceCollection) -> None:
                 devices.replace(observed)
         except Exception:  # noqa: BLE001 - resource telemetry must not stop ControlDeck
             logger.exception("resource device refresh failed")
+        try:
+            from app.resources import pressure
+
+            await pressure.tick()          # 同じ 2 秒の読みで、メモリの段を決める（新しいループは足さない）
+        except Exception:  # noqa: BLE001 - 段の見張りの不具合で資源の読みを止めない
+            logger.exception("memory pressure tick failed")
         await asyncio.sleep(2)

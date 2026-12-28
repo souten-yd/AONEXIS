@@ -17,6 +17,7 @@ from app.platforms.base import HostPlatform, Memory, SignalOrigin
 
 MEMINFO = "/proc/meminfo"
 WEB_SERVICE = "control-deck-web.service"
+PSI_PERCENT = 10.0        # メモリ待ちで止まった時間の割合（直近 10 秒）。これ以上を圧迫と読む
 M_ARENA_MAX = -8     # glibc の mallopt の番号
 
 
@@ -118,6 +119,15 @@ class LinuxPlatform(HostPlatform):
                    - info.get("SReclaimable", 0) - idle_cache) + reserved
         return {"total": installed, "used": used, "percent": round(used / installed * 100, 1),
                 "mapped_files": info.get("Mapped", 0), "idle_cache": idle_cache, "reserved": reserved}
+
+    def memory_pressure(self) -> int | None:
+        """PSI（/proc/pressure/memory）の直近 10 秒。全部の仕事が待たされた割合（full）が 10% 以上で危険、どれかが待たされた割合（some）が 10% 以上で注意。"""
+        try:
+            with open("/proc/pressure/memory", encoding="ascii") as handle:
+                rows = {line.split()[0]: float(line.split("avg10=")[1].split()[0]) for line in handle if "avg10=" in line}
+        except (OSError, ValueError, IndexError):
+            return None
+        return 2 if rows.get("full", 0.0) >= PSI_PERCENT else 1 if rows.get("some", 0.0) >= PSI_PERCENT else 0
 
     def private_memory(self) -> int | None:
         """匿名メモリ（RssAnon。Python の確保と malloc の arena）。"""

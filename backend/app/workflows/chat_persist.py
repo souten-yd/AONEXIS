@@ -2536,7 +2536,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             except RuntimeProviderError as exc:
                 # 返事を作っていた別の機械が、途中で止まった（ゲームが始まった・切れた）。その機械は振り分けからもう外れているので、
                 # この 1 回分だけを捨てて、同じ問いをもう一度流す（ほかの機械か、この機械が答える）。済ませた道具は、やり直さない。1 回だけ
-                if handed_over or (exc.upstream or {}).get("code") != "node_aborted":
+                # この機械がメモリ不足で、使用中のモデルを降ろしたとき（resources/pressure の危険の段）も同じ: 起きている機械があればそこが答える
+                from app.resources import pressure
+
+                if handed_over or ((exc.upstream or {}).get("code") != "node_aborted" and not pressure.just_cut()):
                     raise
                 handed_over = True
                 buf["content"], buf["thinking"] = buf["content"][:kept[0]], buf["thinking"][:kept[1]]

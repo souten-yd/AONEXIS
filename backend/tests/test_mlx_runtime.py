@@ -517,10 +517,13 @@ def test_start_goes_through_the_shared_switch_and_never_doubles_up(managed, monk
 
 
 def test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit(monkeypatch):
-    """GPU と本体が同じメモリーの機械では、空きは「空いている分」と「GPU の上限」の小さい方。上限が読めなければ判定しない。"""
+    """GPU と本体が同じメモリーの機械では、空きは「載せてよい分（空きから余白と常駐の取り分を引いた量。resources/pressure）」と「GPU の上限」の小さい方。上限が読めなければ判定しない。"""
     from types import SimpleNamespace
 
+    from app.resources import pressure
+
     monkeypatch.setattr(vram_gate, "card_bytes", lambda: None)
+    monkeypatch.setattr(pressure, "room", lambda available: available)        # 引く量は test_memory_pressure.py で確かめる
     for limit, free, expected in ((21, 10, (10, 21)), (21, 30, (21, 21)), (None, 30, None)):
         machine = SimpleNamespace(gpu_memory_limit=lambda limit=limit: limit, memory=lambda free=free: SimpleNamespace(available=free))
         monkeypatch.setattr(vram_gate, "host", machine)

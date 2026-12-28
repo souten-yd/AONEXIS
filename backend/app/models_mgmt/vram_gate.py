@@ -59,12 +59,16 @@ def card_bytes() -> tuple[int, int] | None:
 
 def room_bytes() -> tuple[int, int] | None:
     """モデルを載せられる（空き, 全体）。専用の VRAM があればそれ。本体のメモリーを GPU と分け合う機械（Mac）は、
-    GPU が使える上限と、いま空いている分の小さい方。読めなければ None。"""
+    GPU が使える上限と、いま空いている分から余白と常駐の取り分を引いた量（resources/pressure.room）の小さい方。読めなければ None。"""
     card = card_bytes()
     if card is not None:
         return card
     limit, memory = host.gpu_memory_limit(), host.memory()
-    return (min(limit, memory.available), limit) if limit and memory is not None else None
+    if not limit or memory is None:
+        return None
+    from app.resources import pressure
+
+    return min(limit, pressure.room(memory.available)), limit
 
 
 def _path_bytes(path: Path) -> int:
@@ -185,7 +189,11 @@ async def wait_for_room(runtime: str, alias: str, cfg: dict, *, timeout: float |
                 who = "・".join(names) or "管理外のプロセス（Add-on など）"
                 numbers = f"空き {card[0] / GIB:.1f} GiB・必要 {need / GIB:.1f} GiB"
                 if shared:
-                    return Room(False, f"メモリーが足りません（{numbers}）。ほかのアプリを閉じるか、動いているモデルを止めてください"
+                    from app.resources import pressure
+
+                    if pressure.stage() == pressure.DANGER:
+                        return Room(False, pressure.REFUSE_MESSAGE, card[0], need)
+                    return Room(False, f"メモリーが足りません（{numbers}。常駐のための取り分を除いた量）。ほかのアプリを閉じるか、動いているモデルを止めてください"
                                        + (f": {'・'.join(names)}" if names else ""), card[0], need)
                 return Room(False, f"VRAM が足りません（{numbers}）。GPU を持っているもの: {who}", card[0], need)
             await asyncio.sleep(POLL_SECONDS)

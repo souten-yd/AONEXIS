@@ -970,14 +970,25 @@ def chat_cancel_outcome(job: Job) -> tuple[str, str]:
     return "interrupted", "実行が中断されました（手動停止ではありません）"
 
 
+def kick() -> None:
+    """待たせていた Job を始める（メモリの段が余裕へ戻ったとき）。"""
+    _dispatch()
+
+
 def _dispatch() -> None:
     global _running_count
-    waiting = []            # 種類ごとの上限で待つ物。順番を変えずに戻す
+    from app.resources import pressure
+
+    waiting = []            # 種類ごとの上限・メモリの圧迫で待つ物。順番を変えずに戻す
+    hold = pressure.holds_background()      # メモリが足りない間は、裏の仕事（優先度が負。導入・一括の処理）を始めない
     while _running_count < MAX_CONCURRENT and _pending:
         entry = heapq.heappop(_pending)
         _, _, job_id, runner = entry
         job = _jobs.get(job_id)
         if job is None or job.status != "queued":
+            continue
+        if hold and job.priority < 0:
+            waiting.append(entry)
             continue
         if job.kind in _max_active:
             slow = [j.kind for j in _jobs.values() if j.kind in _max_active and j.status == "running"]

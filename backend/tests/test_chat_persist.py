@@ -1043,3 +1043,74 @@ def test_a_reply_cut_by_a_game_on_another_machine_is_made_again_once(client, mon
     calls.update(n=0, always=True)
     job, saved = run("ho-cv-2", "ho-am-2")
     assert job.status == "failed" and calls["n"] == 2
+
+
+def test_a_reply_cut_by_memory_pressure_on_this_machine_is_made_again_once(client, monkeypatch):
+    """目的: この機械がメモリ不足（危険の段）で使用中のモデルを降ろしたとき、切れた会話を、ゲームで止まったときと同じ道で 1 回だけ作り直す。
+      圧迫と関係のない失敗は、作り直さない（今までどおり失敗で終わる）。
+    評価: 1 回目に途中まで流して落ちる偽の LLM。圧迫で切った直後（pressure.just_cut）なら 2 回呼ばれて作り直した答えが残り、
+      そうでなければ 1 回で失敗する。
+    対象: feature:ai-chat, file:backend/app/workflows/chat_persist.py, file:backend/app/resources/pressure.py
+    根拠: 2026-12-28 利用者「Mac でも推論してよいが、メモリ不足を起こさない」。危険の段では使用中の会話も切ると決めた
+      （docs/design-mac-memory-and-storage.md 2.2）。切った後の引き継ぎは、新しい仕組みを足さず、きっかけだけを足す。"""
+    import asyncio
+
+    import app.workflows.chat_persist as cp
+    from app.database import SessionLocal
+    from app.jobs import service as jobs
+    from app.models import ChatMessage, Conversation
+    from app.models_mgmt.runtime_provider import RuntimeChunk, RuntimeProviderError
+    from app.resources import pressure
+    from app.workflows import rag
+
+    calls = {"n": 0}
+
+    class Provider:
+        tools_verified = False
+
+        async def stream_chat(self, request, request_id=None):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                yield RuntimeChunk("content", content="途中まで")
+                raise RuntimeProviderError("LLM の返事が途中で止まりました")
+            yield RuntimeChunk("content", content="作り直した答え")
+
+        async def cancel(self, request_id):
+            return False
+
+    async def fake_ctx(base_url, model):
+        return 32768
+
+    monkeypatch.setattr("app.models_mgmt.runtime_provider.provider_for_base_url", lambda base: Provider())
+    monkeypatch.setattr(cp, "_context_max", fake_ctx)
+    monkeypatch.setattr(rag, "collection_exists", lambda name: False)
+
+    def run(conv, msg):
+        with SessionLocal() as db:
+            db.add(Conversation(id=conv, owner_user_id=None))
+            db.flush()
+            db.add(ChatMessage(id=msg, conversation_id=conv, role="assistant", status="generating"))
+            db.commit()
+
+        async def scenario():
+            job = jobs.create("chat.completion", "t", lambda j: cp._run_chat_job(
+                j, msg, conv, [{"role": "user", "content": "こんにちは"}],
+                {"base_url": "http://127.0.0.1:9/v1", "model": "m", "thinking": "off", "max_output_tokens": 128, "owner_user_id": 4344, "mode": "chat"}))
+            for _ in range(300):
+                await asyncio.sleep(0.02)
+                if job.status not in ("queued", "running"):
+                    break
+            return job
+
+        job = asyncio.run(scenario())
+        with SessionLocal() as db:
+            return job, db.get(ChatMessage, msg)
+
+    monkeypatch.setattr(pressure, "just_cut", lambda now=None: False)
+    job, saved = run("mp-cv-1", "mp-am-1")
+    assert job.status == "failed" and calls["n"] == 1
+    calls["n"] = 0
+    monkeypatch.setattr(pressure, "just_cut", lambda now=None: True)
+    job, saved = run("mp-cv-2", "mp-am-2")
+    assert job.status == "succeeded", job.error
+    assert calls["n"] == 2 and saved.content == "作り直した答え"

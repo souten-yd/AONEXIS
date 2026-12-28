@@ -284,6 +284,17 @@ class MacPlatform(HostPlatform):
         return {"total": ram.total, "used": used, "percent": round(100 * used / ram.total, 1), "used_by_programs": used,
                 "mapped_files": None, "idle_cache": None, "reserved": 0}
 
+    def memory_pressure(self) -> int | None:
+        """kern.memorystatus_vm_pressure_level（dispatch の定数と同じ 1 = 普通・2 = 注意・4 = 危険）。子プロセスは起こさない（2 秒ごとに読む）。"""
+        value, size = ctypes.c_int(0), ctypes.c_size_t(ctypes.sizeof(ctypes.c_int))
+        try:
+            failed = ctypes.CDLL(None, use_errno=True).sysctlbyname(b"kern.memorystatus_vm_pressure_level", ctypes.byref(value), ctypes.byref(size), None, 0)
+        except (OSError, AttributeError):
+            return None
+        if failed:
+            return None
+        return 2 if value.value >= 4 else 1 if value.value >= 2 else 0
+
     def private_memory(self) -> int | None:
         import psutil
 
