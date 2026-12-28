@@ -12,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.addon_runtime import grants as runtime_grants
-from app.addons import execution, machine_tools, ops_tools, registry, tokens, work_tools
+from app.addons import execution, inbox, machine_tools, ops_tools, registry, tokens, work_tools
 from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / route_verify が vars() で拾う
     OPS_ADDON_UPDATE_TOOL, OPS_ADDONS_TOOL, OPS_BACKUP_CREATE_TOOL, OPS_BACKUP_LIST_TOOL, OPS_CONFIG_READ_TOOL, OPS_GIT_TOOL,
     OPS_HEALTH_TOOL, OPS_HISTORY_TOOL, OPS_JOB_CANCEL_TOOL, OPS_JOBS_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_RESTART_TOOL,
@@ -1421,6 +1421,19 @@ def issue_orchestrator_token(user_id: int) -> str:
     return issue_opencode_token(user_id, "claude-orchestrator")
 
 
+# 端末から使う口（./deck.sh addon。Claude Code・Codex の MCP も同じ）。Add-on の道具と、プロジェクトの資料の受け渡しだけを通す。
+CLI_SUBJECT = "opencode:cli"
+CLI_TOOLS = frozenset({CONTRACT_TOOL, PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL})
+
+
+def issue_cli_token(user_id: int, *, project_id: str | None = None) -> str:
+    return issue_opencode_token(user_id, "cli", project_id=project_id)
+
+
+def is_cli(claims: dict[str, Any]) -> bool:
+    return claims.get("sub") == CLI_SUBJECT
+
+
 def is_orchestrator(claims: dict[str, Any] | None) -> bool:
     return str((claims or {}).get("sub") or "") == ORCHESTRATOR_SUBJECT
 
@@ -1728,6 +1741,8 @@ async def list_tools(
         project_tool = factory(claims.get("project_id"), permissions)
         if project_tool is not None:
             tools.append(project_tool)
+    if is_cli(claims):
+        return {"tools": [*tools, *([_contract_tool()] if threshold > 0 and tools else [])]}
     for cast_tool in cast_tools.definitions(claims.get("project_id"), permissions):
         if not (readonly_worker and cast_tool["name"] in cast_tools.WRITE_TOOLS):
             tools.append({**cast_tool, "inputSchema": execution.model_facing_schema(cast_tool["inputSchema"])})
@@ -1826,6 +1841,8 @@ async def call_tool(
     scope = worker_scope(claims)
     if scope and scope["readonly"]:
         _reject_readonly_worker(scope, body.name)
+    if is_cli(claims) and body.name.startswith("control_deck.") and body.name not in CLI_TOOLS:
+        raise HTTPException(status_code=404, detail="端末からは、Add-on の道具だけを使えます")
     if is_orchestrator(claims):
         # 司令塔は Nexarch の道具だけ。読む道具も含めて呼ぶたびに監査へ残す
         if body.name not in NEXARCH_ORCHESTRATOR_TOOLS:
@@ -2055,4 +2072,5 @@ async def call_tool(
         request=request,
         metadata={"contribution_id": contribution_id, "job_id": job.id},
     )
-    return result
+    received = await asyncio.to_thread(inbox.of_job, job.id) if await asyncio.to_thread(registry.machine_of, addon_id) else []
+    return {**result, "received": received} if received else result          # ほかの機械で作って、この機械に届いた物

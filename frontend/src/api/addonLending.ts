@@ -17,6 +17,8 @@ export interface AddonBorrower extends LentThings {
   owner_ok: boolean;
   last_used_at?: number | null;
   active_runs: number;
+  /** 相手がこの機械の画面の API で始めて、まだ動いている物の名前と数（端末・プログラムなど）。取り消すか desk を切ると止まる。 */
+  desk_open: Record<string, number>;
 }
 
 export interface AddonLending {

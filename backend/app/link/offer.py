@@ -20,14 +20,15 @@ from app.models_mgmt import nodes
 from app.platforms import host
 from app.power import lent
 from app.security.localhost import _relayed, is_loopback
-from app.security.permits import manager
+from app.security.permits import digest, manager
 
 SCHEMA = "aonexis-link/1"
 WINDOW_SECONDS = 600
 MAX_WRONG = 5
+BACK_SECONDS = 120                     # 番号を使った後、「こちらも使ってよい」を受ける長さ
 
 _lock = threading.Lock()
-_window: dict[str, Any] = {}           # code・expires・user_id・addons・permits・wrong。使った後は borrower（許可の行の id）・name・linked
+_window: dict[str, Any] = {}           # code・expires・user_id・addons・permits・wrong。使った後は borrower（許可の行の id）・name・instance_id・linked・back（逆向きの様子）
 
 
 def safe_path(request: Request) -> bool:
@@ -40,10 +41,15 @@ def safe_path(request: Request) -> bool:
 
 
 def about() -> dict[str, Any]:
-    from app.addons.remote import own_name
+    from app.addons.remote import _instance_id, own_name
     from app.models_mgmt.node_status import _app_version
 
-    return {"schema": SCHEMA, "name": own_name(), "os": host.node_kind, "version": _app_version()}
+    return {"schema": SCHEMA, "name": own_name(), "os": host.node_kind, "version": _app_version(), "instance": instance_of(_instance_id())}
+
+
+def instance_of(instance_id: str) -> str:
+    """AONEXIS の見分け。だれにでも答えるので、許可の行に使う instance_id そのものは出さない。"""
+    return digest(instance_id)[:32]
 
 
 def _state() -> str:
@@ -81,7 +87,10 @@ def view(user_id: int) -> dict[str, Any]:
     with _lock:
         state = _state()
         code = _window["code"] if state == "open" and _window["user_id"] == user_id else ""
-        return {"state": state, "code": code, "name": _window.get("name", ""),
+        back = _window.get("back", "") if state in ("joining", "linked") else ""
+        if back in ("waiting", "taken") and _window["back_until"] < time.monotonic():
+            back = "failed"
+        return {"state": state, "code": code, "name": _window.get("name", ""), "back": "waiting" if back == "taken" else back,
                 "expires_in": max(0, int(_window["expires"] - time.monotonic())) if state == "open" else 0}
 
 
@@ -92,8 +101,24 @@ def settled(borrower_id: str) -> None:
             _window["linked"] = True
 
 
-def pair(code: str, name: str, instance_id: str) -> dict[str, Any]:
-    """番号が合えば、この相手だけの鍵と許可を渡す。"""
+def take_back(borrower_id: str) -> dict[str, str]:
+    """つないだばかりの相手が「こちらも使ってよい」と言ってきた。受けるのは、番号 1 つにつき 1 回だけ（好きなときに、好きな宛先を見に行かせない）。
+    返すのは、番号を使った時の相手の名前と instance_id。確かめるのに、ここで名乗り直した値は使わない。"""
+    with _lock:
+        if not (_window.get("borrower") == borrower_id and _window.get("linked") and _window.get("back") == "waiting" and _window["back_until"] > time.monotonic()):
+            raise LendError(409, "back_closed", "つないだ直後の 1 回だけ受けます。もう一度、新しい番号でつないでください")
+        _window["back"] = "taken"
+        return {"name": _window["name"], "instance_id": _window["instance_id"]}
+
+
+def back_done(borrower_id: str, ok: bool) -> None:
+    with _lock:
+        if _window.get("borrower") == borrower_id:
+            _window["back"] = "linked" if ok else "failed"
+
+
+def pair(code: str, name: str, instance_id: str, back: bool = False) -> dict[str, Any]:
+    """番号が合えば、この相手だけの鍵と許可を渡す。back は、相手が続けて「こちらも使ってよい」と言ってくるか（link/back.py）。"""
     from app.addons import remote
 
     with _lock:
@@ -108,5 +133,5 @@ def pair(code: str, name: str, instance_id: str) -> dict[str, Any]:
             _window.clear()
             raise LendError(409, "window_closed", "番号を出した管理者が無効になりました。もう一度「つなぐ」を押してください")
         row, secret, key = lending.link(name, instance_id, _window["addons"], _window["permits"], _window["user_id"])
-        _window.update(code="", borrower=row["id"], name=name)                 # 番号は 1 回きり
-    return {**about(), "api_key": key, "secret": secret, "borrower_id": row["id"], "network": lent.network()}
+        _window.update(code="", borrower=row["id"], name=name, instance_id=instance_id, back="waiting" if back else "", back_until=time.monotonic() + BACK_SECONDS)       # 番号は 1 回きり
+    return {**about(), "instance_id": remote._instance_id(), "api_key": key, "secret": secret, "borrower_id": row["id"], "network": lent.network()}

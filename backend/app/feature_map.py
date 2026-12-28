@@ -177,7 +177,7 @@ FEATURES: tuple[Feature, ...] = (
        api=["/placement"], code=[_B + "placement/**", _B + "work/**", _B + "external_drive.py", _B + "addons/work_tools.py", _F + "api/placement.ts", _F + "features/settings/WorkPlacementSettings.tsx"],
        docs=["distributed-work.md"]),
     _f("one-desk", "ほかの機械を手元の画面で使う", "system", "ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使う（相手の画面の API を、許可した道だけ通す）。機械の間でファイルとフォルダを写す",
-       api=["/at"], code=[_B + "addons/desk.py", _B + "addons/at.py", _B + "addons/desk_copy*.py", _B + "addons/desk_tree.py", _B + "addons/machine_tools.py", _B + "files/tree.py", _F + "features/desk/**"], docs=["one-desk.md"]),
+       api=["/at"], code=[_B + "addons/desk.py", _B + "addons/desk_started.py", _B + "http_body.py", _B + "addons/at.py", _B + "addons/desk_copy*.py", _B + "addons/desk_tree.py", _B + "addons/machine_tools.py", _B + "files/tree.py", _F + "features/desk/**"], docs=["one-desk.md"]),
     _f("diagnostics", "Diagnostics", "system", "不調の診断・負荷の履歴・自己診断", api=["/diagnostics"],
        code=[_B + "diagnostics/**", _F + "pages/Diagnostics.tsx", _F + "features/diagnostics/**"], docs=["diagnostics.md"]),
     _f("route-map", "ルートマップ・機能マップ", "system", "情報の流れの地図と、機能の置き場の地図（コードから作る）", api=["/route-map", "/feature-map"],

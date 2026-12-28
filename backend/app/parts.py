@@ -6,6 +6,7 @@
           （空）   読み込まない。部品の import もしないので、その分のメモリを使わない
           NOW      起動と同時
           "/chat"  つながっている機械が、その道を初めて使ったとき（Later）。よそから使われない間は読み込まない
+          TOOLS    この機械の中のプログラム（OpenCode・担い手・道具の命令）が、道具の口を初めて使ったとき（Later）
 起動の支度のうち full だけの物は、main.py の lifespan の `if full:` にある。
 """
 from __future__ import annotations
@@ -29,6 +30,7 @@ logger = logging.getLogger("control_deck.parts")
 
 API = "/api/v1"
 NOW = "now"
+TOOLS = "/addons/agent-mcp"
 
 
 @lru_cache
@@ -120,12 +122,13 @@ ROUTERS: tuple[Router, ...] = (
     Router("app.work.lent_router", NOW),
     Router("app.addons.inbox_router"),
     Router("app.addons.borrow_api"),
+    Router("app.addons.agent_mcp", TOOLS),
     Router("app.addons.desk_tree", NOW),
     Router("app.addons.lending_router", NOW),
     Router("app.addons.lending_router:admin_router", NOW),
     Router("app.link.router", NOW),
     Router("app.link.router:admin_router", NOW),
-    Router("app.link.router:power_router", NOW),
+    Router("app.link.router:lent_router", NOW),
     Router("app.addons.desk", NOW),
     Router("app.addons.at"),
     Router("app.placement.router"),
@@ -135,7 +138,7 @@ ROUTERS: tuple[Router, ...] = (
     Router("app.addon_runtime.router", NOW),
 )
 # 使う設定のときだけ付ける口（main.py の _opencode）
-OPENCODE: tuple[Router, ...] = (Router("app.addons.agent_mcp", NOW), Router("app.integrations.opencode.router", NOW))
+OPENCODE: tuple[Router, ...] = (Router("app.integrations.opencode.router", NOW),)
 
 
 # ---------------------------------------------------------------- 常駐の仕事
@@ -293,10 +296,15 @@ async def _left_behind(app: FastAPI) -> None:
                 await route.ready()
 
 
+def _from_inside(scope: Scope) -> bool:
+    """この機械の中から、鍵を付けて呼ばれたか。決めるのは読み込むかどうかだけで、鍵が正しいかは読み込んだ口が見る。"""
+    return (scope.get("client") or ("",))[0] in ("127.0.0.1", "::1") and any(k == b"authorization" and v.startswith(b"Bearer ") for k, v in scope["headers"])
+
+
 class Later(BaseRoute):
     """貸す専用の形で、まだ読み込んでいない口。つながっている機械が初めて使ったら、読み込んでから答える。
 
-    読み込むのは、許可を確かめた後の要求（addons/desk.py が中へ渡す物）だけ。ほかの要求には、無い口として答える。"""
+    読み込むのは、許可を確かめた後の要求（addons/desk.py が中へ渡す物）と、道具の口ならこの機械の中からの要求だけ。ほかの要求には、無い口として答える。"""
 
     def __init__(self, app: FastAPI, path: str) -> None:
         self.app, self.path = app, path
@@ -311,7 +319,7 @@ class Later(BaseRoute):
     async def handle(self, scope: Scope, receive: Receive, send: Send) -> None:
         from app.addons.desk import ACTING
 
-        if ACTING not in scope:
+        if ACTING not in scope and not (self.path == TOOLS and _from_inside(scope)):
             await (WebSocketClose() if scope["type"] == "websocket" else JSONResponse({"detail": "Not Found"}, 404))(scope, receive, send)
             return
         await self.ready()
@@ -330,4 +338,4 @@ class Later(BaseRoute):
             await asyncio.wait(first)
         include(self.app, self.routers)
         self.app.router.routes.remove(self)
-        logger.info("%s を読み込みました（ほかの機械から使われたか、前の起動の続きがあるため）", self.start)
+        logger.info("%s を読み込みました（初めて使われたか、前の起動の続きがあるため）", self.start)

@@ -150,7 +150,7 @@ def test_machine_is_not_alive_when_nothing_answers(monkeypatch, error):
         async def connect_tcp(self, *a, **kw):
             raise error
 
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Silent())
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: Silent())
     assert asyncio.run(node_wake._alive({"id": "x", "base_url": "http://127.0.0.1:9/v1"})) is False      # noqa: SLF001
 
 
@@ -168,14 +168,14 @@ def test_a_name_that_vanished_means_asleep_but_a_forbidden_address_is_unknown(mo
             raise self.error
 
     node = {"id": "x", "base_url": "http://127.0.0.1:9/v1"}
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Failing(egress.NameNotFound("名前を解決できません: pc.local")))
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: Failing(egress.NameNotFound("名前を解決できません: pc.local")))
     assert asyncio.run(node_wake._alive(node)) is False                           # noqa: SLF001
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Failing(egress.EgressRejected("内部のアドレスへは接続しません")))
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: Failing(egress.EgressRejected("内部のアドレスへは接続しません")))
     with pytest.raises(egress.EgressRejected):
         asyncio.run(node_wake._alive(node))                                       # noqa: SLF001
 
     class Client:
-        async def get(self, *a, **kw):
+        def stream(self, *a, **kw):
             raise egress.NameNotFound("名前を解決できません: pc.local")
 
     status, body, _ = asyncio.run(nodes._get(Client(), "http://pc.local/v1/models", {}, 1.0))       # noqa: SLF001
@@ -202,7 +202,7 @@ def test_one_refusing_address_is_enough_to_be_alive(monkeypatch, order):
         return ["192.168.1.10", "192.168.1.11"]
 
     monkeypatch.setattr(egress, "resolve_public", two)
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: backend)
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: backend)
     assert asyncio.run(node_wake._alive({"id": "x", "base_url": "http://127.0.0.1:9/v1"})) is True  # noqa: SLF001
 
 

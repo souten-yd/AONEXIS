@@ -9,10 +9,12 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from types import SimpleNamespace
 from urllib.parse import unquote
 
 import httpx
@@ -305,7 +307,7 @@ def test_uploads_arrive_in_pieces_and_must_match(lender):
     assert borrower.call("PUT", f"{path}?offset=0", content=data[:100]).json() == {"received": 100}
     assert refused(borrower.call("PUT", f"{path}?offset=50", content=data[50:]), 409, "upload_offset")["received"] == 100
     refused(borrower.start({"source": "x"}, uploads={grant(): made["upload_id"]}), 409, "upload_incomplete")
-    assert borrower.call("POST", "/uploads", json=ask).json() == {"upload_id": made["upload_id"], "received": 100}      # 続きから
+    assert borrower.call("POST", "/uploads", json=ask).json() == {"upload_id": made["upload_id"], "received": 100, "ahead": 3}      # 続きから
     refused(borrower.call("PUT", f"{path}?offset=100", content=data), 413, "upload_too_large")
     refused(borrower.call("PUT", f"{path}?offset=100", content=b"x" * (4 * 1024 * 1024 + 1)), 413, "body_too_large")
     assert borrower.call("PUT", f"{path}?offset=100", content=data[100:]).json() == {"received": len(data)}
@@ -321,6 +323,70 @@ def test_uploads_arrive_in_pieces_and_must_match(lender):
     other = lender.borrower("ゲームPC").approved()
     refused(other.call("PUT", f"{path}?offset={len(data)}", content=b""), 404, "upload_not_found")
     refused(other.start(uploads={grant(): made["upload_id"]}), 404, "upload_not_found")
+
+
+def test_pieces_sent_ahead_wait_for_the_one_before(lender, monkeypatch):
+    """目的: 返事を待たずに送られた続きを、順番どおりにつなぐ（送る側が回線を空けない）。
+    評価: 3 つを後ろから同時に送ると、全部つながって SHA-256 も合う。前が抜けたままなら、待つ長さで今の長さを答える。遠すぎる・塊の境目でない
+    続きは待たせない。
+    対象: file:backend/app/addons/lending.py, file:backend/app/addons/lending_router.py
+    根拠: 2026-12-28 利用者「スループットを高速化すること」。1 つずつ返事を待つと、回線の 7 割しか使えなかった（実機）。"""
+    from app.addons import lending, lending_router
+
+    size = lending.CHUNK_LIMIT
+    borrower = lender.borrower().approved()
+    data = b"".join(bytes([n]) * size for n in (1, 2)) + b"end"
+    made = borrower.call("POST", "/uploads", json={"name": "a", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()
+
+    def put(offset):
+        return borrower.call("PUT", f"/uploads/{made['upload_id']}?offset={offset}", content=data[offset:offset + size])
+    monkeypatch.setattr(lending_router, "AHEAD_WAIT_S", 0.05)
+    assert refused(put(size), 409, "upload_offset")["received"] == 0
+    monkeypatch.setattr(lending_router, "AHEAD_WAIT_S", 30.0)
+    for offset in (lending.AHEAD * size, 100, 0):
+        assert not lending.early(SimpleNamespace(id=borrower.id), made["upload_id"], offset)
+    with ThreadPoolExecutor(3) as pool:
+        answers = [answer.json() for answer in pool.map(lambda offset: (time.sleep(0.1 * (2 - offset // size)), put(offset))[1], (2 * size, size, 0))]
+    assert sorted(answer["received"] for answer in answers) == [size, 2 * size, len(data)]
+    assert borrower.call("POST", "/uploads", json={"name": "a", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()["received"] == len(data)
+
+
+def test_an_upload_cut_before_its_last_check_is_checked_when_asked_again(lender):
+    """目的: 最後の 1 つを書いた直後（SHA-256 の確認の前）に落ちた・同じ資料をもう一度頼まれた、で「全部届いた」と嘘をつかない。
+    評価: 中身が正しければ、済みの印が付いてから全長を答え、そのまま使える。中身が違えば、はじめから受け直す（id も変わる）。
+    対象: file:backend/app/addons/lending.py
+    根拠: 2026-12-28 の別の点検役の指摘（全長を答えた後の実行が upload_incomplete で失敗する）。"""
+    from app.addons import lending
+
+    borrower = lender.borrower().approved()
+    for real, kept in ((b"picture", True), (b"broken!", False)):
+        ask = {"name": f"{kept}.png", "size": 7, "sha256": hashlib.sha256(b"picture").hexdigest() if kept else hashlib.sha256(b"another").hexdigest()}
+        made = borrower.call("POST", "/uploads", json=ask).json()
+        _meta, data = lending._upload_paths(borrower.id, made["upload_id"])
+        data.write_bytes(real)                                          # 書き終わり、印を付ける前に落ちた形
+        again = borrower.call("POST", "/uploads", json=ask).json()
+        assert (again["upload_id"] == made["upload_id"]) is kept and again["received"] == (7 if kept else 0)
+        if kept:
+            assert borrower.start(uploads={grant(): made["upload_id"]}).status_code < 300
+
+
+def test_room_is_never_made_from_an_upload_that_is_being_written(lender, monkeypatch):
+    """目的: 10 分以上止まっていた資料の続きを書いている最中に、置き場を空けるために消さない。
+    評価: 書いている印（資料ごとの鍵）があるうちは残り、置き場が無いと断る。終われば消して入る。
+    対象: file:backend/app/addons/lending.py
+    根拠: 2026-12-28 の別の点検役の指摘。"""
+    from app.addons import lending
+
+    monkeypatch.setattr(lending, "UPLOAD_COUNT_LIMIT", 1)
+    borrower = lender.borrower().approved()
+    made = borrower.call("POST", "/uploads", json={"name": "1", "size": 9, "sha256": "0" * 64}).json()
+    now = time.time()
+    monkeypatch.setattr(lending.time, "time", lambda: now + 3600)
+    more = {"name": "2", "size": 5, "sha256": "1" * 64}
+    with lending._upload_locks.setdefault(made["upload_id"], threading.Lock()):
+        refused(borrower.call("POST", "/uploads", json=more), 413, "upload_quota")
+        assert lending._upload_paths(borrower.id, made["upload_id"])[1].exists()
+    assert borrower.call("POST", "/uploads", json=more).json()["received"] == 0
 
 
 @pytest.mark.parametrize("name", ["../x", "/etc/passwd", "a/b", "a\\b", "..", ".", "a\nb", "a\x00b", "あ" * 100])

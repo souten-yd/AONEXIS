@@ -43,8 +43,11 @@ from app.main import app
 from app.security.deps import ACTING, Acting
 
 async def borrowed(scope, receive, send):      # 許可を確かめた後の、ほかの機械の要求（addons/desk.py が付ける印）
-    if scope["type"] != "lifespan" and any(k == b"x-borrowed" for k, _ in scope["headers"]):
+    names = [] if scope["type"] == "lifespan" else [k for k, _ in scope["headers"]]
+    if b"x-borrowed" in names:
         scope = {{**scope, ACTING: Acting(1, "mac")}}
+    if b"x-inside" in names:                    # この機械の中のプログラムの要求
+        scope = {{**scope, "client": ("127.0.0.1", 1)}}
     await app(scope, receive, send)
 
 loaded = lambda *names: [name for name in names if name in sys.modules]
@@ -100,6 +103,8 @@ out["after"] = loaded(*{HEAVY!r})
 def test_a_connected_machine_loads_only_what_it_uses(tmp_path):
     """目的: 許可を確かめた後の要求だけが読み込みの引き金になり、使った道の分だけ増えること。
     評価: 会話の一覧を頼むと会話の口が答え、その見張りが動き、Project Lab はまだ読み込まれない。2 度目は読み込みの記録が増えない。対象: file:backend/app/parts.py。"""
+    from app import parts
+
     out = run(tmp_path, """
 out["first"] = get("/chat/conversations", **{"x-borrowed": "1"}).status_code
 out["chat"] = loaded("app.workflows.chat_persist", "app.project_lab.runs")
@@ -112,8 +117,24 @@ out["left"] = [route.path for route in app.router.routes if isinstance(route, pa
 """)
     assert (out["first"], out["again"], out["lab"], out["other"]) == (200, 200, 200, 404)
     assert out["chat"] == ["app.workflows.chat_persist"] and out["loops"] == ["only_active"]
-    assert out["view"] in (403, 404) and out["left"] == ["/workflows"]
+    assert out["view"] in (403, 404) and out["left"] == ["/workflows", parts.TOOLS]
     assert out["log"].count("/api/v1/chat を読み込みました") == 1
+
+
+def test_the_tools_entry_loads_for_programs_on_this_machine(tmp_path):
+    """目的: 任されたチームや OpenCode が使う道具の口が、貸す専用の形でも使えること。使わない間は、連れて来る知識の部品（11 MB）を持たないこと。
+    根拠: 2026-12-28 道具の口が常に付くようになり、貸す専用の形が 103 → 114 MB に太った（docs/design-one-code.md）。
+    評価: 外からの要求と鍵の無い要求では読み込まずに 404。中からの鍵つきの要求で読み込み、違う鍵は口が 401 で断る。対象: file:backend/app/parts.py, file:backend/app/addons/agent_mcp.py。"""
+    out = run(tmp_path, """
+ask = lambda **headers: [get("/addons/agent-mcp/tools", **headers).status_code, loaded("app.addons.agent_mcp", "app.knowledge.store")]
+out["outside"] = ask(Authorization="Bearer x")
+out["no_key"] = ask(**{"x-inside": "1"})
+out["inside"] = ask(Authorization="Bearer x", **{"x-inside": "1"})
+from app.addons.agent_mcp import issue_opencode_token
+out["real"] = ask(Authorization="Bearer " + issue_opencode_token(1, "t"), **{"x-inside": "1"})
+""")
+    assert out["outside"] == out["no_key"] == [404, []]
+    assert out["inside"][0] == 401 and out["inside"][1] and out["real"][0] == 200
 
 
 def test_loading_survives_a_request_that_gives_up(monkeypatch):

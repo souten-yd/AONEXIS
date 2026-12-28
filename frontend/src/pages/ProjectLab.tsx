@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { CastBand } from "../features/projectlab/cast/CastBand";
 import { MachineCopies, useMachineCopy } from "../features/desk/MachineCopy";
+import { HERE } from "../features/desk/machines";
 import { useCastSummary } from "../features/projectlab/cast/castSummary";
 import { useAuth } from "../stores";
 import { api } from "../api/client";
@@ -152,7 +153,7 @@ export default function ProjectLabPage() {
   });
   const detail = detailQuery.data;
   // 「声と立ち絵」の帯（見出しの下）。人物が 0 人・権限なし・作業場の表示のときは出さない
-  const copy = useMachineCopy();
+  const copy = useMachineCopy(HERE, true);
   const castSummary = useCastSummary(labView === "projects" && can("project_lab.view") ? (detail?.id ?? "") : "");
   // チームの作業場所なら見出しに「AI チーム」の札（押すと情報の枠の「AI チームの成果」）
   const teamQuery = useQuery({

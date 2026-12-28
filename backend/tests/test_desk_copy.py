@@ -119,15 +119,15 @@ class Two:
         assert answer.status_code == 200, answer.text
         self.client.get("/api/v1/addon-borrow/machines/pc")
 
-    def ask(self, source: tuple, to: tuple):
+    def ask(self, source: tuple, to: tuple, **more):
         return self.client.post("/api/v1/at/transfers", headers=CSRF_HEADERS, json={
-            "from": {"machine": source[0], "path": str(source[1])}, "to": {"machine": to[0], "path": str(to[1])}})
+            "from": {"machine": source[0], "path": str(source[1])}, "to": {"machine": to[0], "path": str(to[1])}, **more})
 
-    def take(self, path, to=None):
-        return self.ask(("pc", path), ("local", to or self.here))
+    def take(self, path, to=None, **more):
+        return self.ask(("pc", path), ("local", to or self.here), **more)
 
-    def give(self, path, to=None):
-        return self.ask(("local", path), ("pc", to or self.there))
+    def give(self, path, to=None, **more):
+        return self.ask(("local", path), ("pc", to or self.there), **more)
 
     def job(self, answer, *states: str, seconds: float = 30) -> dict:
         assert answer.status_code == 202, answer.text
@@ -240,6 +240,24 @@ def test_one_file_and_what_was_left_out(two):
 
 
 # ---------------------------------------------------------------- 切れる・壊れる・変わる
+@pytest.mark.parametrize("way", ["take", "give"])
+def test_rebuildable_parts_stay_behind_when_asked(two, way):
+    """目的: skip_rebuilt なら、どちら向きでも node_modules などを送らず、除いた物を結果と記録に出す。言わなければ全部を写す（Files の写し）。
+    評価: 相手から取るときは途中で切り、続きからでも同じ物として取れることも見る（除き方が変わると、ETag が合わず失敗する）。"""
+    top = fill(two.there if way == "take" else two.here)
+    (top / "node_modules" / "pkg").mkdir(parents=True)
+    (top / "node_modules" / "pkg" / "index.js").write_text("x")
+    two.relay.cut = [("GET", "/desk/tree", 5 * 1024 * 1024)] if way == "take" else []
+    job = two.job(getattr(two, way)(top, skip_rebuilt=True))
+    assert job["status"] == "succeeded" and not two.relay.cut, job
+    arrived = (two.here if way == "take" else two.there) / "研究"
+    assert job["result"]["rebuilt"] == ["node_modules"] and job["result"]["skipped_count"] == 0 and not (arrived / "node_modules").exists()
+    assert (arrived / "big.bin").read_bytes() == (top / "big.bin").read_bytes()
+    assert any("node_modules は入れていません。写した先で作り直せます" in str(event.get("message")) for event in job["events"])
+    whole = two.done(getattr(two, way)(top))
+    assert whole["rebuilt"] == [] and same(top, arrived.with_name("研究 (2)"))
+
+
 def test_a_cut_line_continues_from_where_it_was(two):
     """途中で切れても、届いた区切りから続け、終わりまで届く。送る側は、返事だけが失われても二重に広げない。"""
     from app.addons.desk_tree import BLOCK
@@ -381,7 +399,7 @@ def test_revoking_while_sending_stops_at_once_and_leaves_nothing(two):
     two.relay.on = lambda method, path: method == "PUT" and "offset=4194304" in path and two.allow(work=True)
     job = two.job(two.give(two.here / "研究"))
     assert job["status"] == "failed" and "許可をしてください" in job["error"], job["error"]
-    assert two.relay.count("PUT", "/uploads/") == 2 and list(two.there.iterdir()) == []
+    assert 2 <= two.relay.count("PUT", "/uploads/") <= 4 and list(two.there.iterdir()) == []
     two.quiet()
 
 

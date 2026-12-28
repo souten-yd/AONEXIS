@@ -272,6 +272,12 @@ def find(addon_id: str, asset_id: str) -> dict[str, Any] | None:
     return {**_public(held[0]), "owner_user_ids": [record["owner_user_id"] for record in held]} if held else None
 
 
+def of_job(job_id: str) -> list[dict[str, Any]]:
+    """この Job で受け取った物の名前と置き場（頼んだ AI に、次に開く場所を教える）。"""
+    return [{"name": record["name"], "path": str(_path(record)), "size": record["size"], "content_type": record["content_type"]}
+            for record in _records() if record["job_id"] == job_id and record["state"] == "ready"]
+
+
 # ------------------------------------------------------------ 受け取り
 _receiving: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 

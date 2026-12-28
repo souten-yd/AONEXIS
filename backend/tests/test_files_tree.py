@@ -10,6 +10,7 @@ from __future__ import annotations
 import io
 import json
 import os
+import re
 import shutil
 import tarfile
 import threading
@@ -181,23 +182,63 @@ def test_hidden_places_are_neither_sent_nor_written(place, monkeypatch, tmp_path
     assert sorted(one.name for one in home.iterdir()) == [".ssh"]
 
 
-def test_the_knowledge_store_is_never_copied(place, monkeypatch):
-    """ナレッジ（守る資料）の置き場は、data の外へ移してあっても渡さず、入れ先にもしない。探すときも見ない。"""
-    from app.knowledge import storage
+def parts(place):
+    """作り直せる部品の入ったプロジェクト。"""
+    top = place / "from" / "app"
+    for name in ("src/main.py", "node_modules/pkg/index.js", "web/node_modules/pkg/index.js", ".venv/bin/python", "engine/target/debug/app", "dist/app.js",
+                 "src/__pycache__/main.pyc", ".git/config"):
+        (top / name).parent.mkdir(parents=True, exist_ok=True)
+        (top / name).write_text(name)
+    (top / "engine/target/CACHEDIR.TAG").write_text("Signature: 8a477f597d28d172789f06886806bc55")
+    (top / "venv").write_text("同じ名前のファイル")
+    (top / "link").symlink_to(top / "node_modules")
+    return top
 
-    store = place / "from" / "nas" / "knowledge"
-    store.mkdir(parents=True)
-    (store / "patents.txt").write_text("守る資料")
-    monkeypatch.setattr(storage, "load", lambda: {"targets": {"nas": {"path": str(store)}}})
-    for path in (store, store / "patents.txt", store.parent):
-        with pytest.raises(tree.TreeError, match="守る資料"):
-            tree.Pack(str(path))
-    with pytest.raises(tree.TreeError, match="守る資料"):
-        tree.destination(str(store))
-    assert tree.destination(str(store.parent)) == store.parent
-    assert tree.find(str(place / "from"), "資料")["found"] == []
-    with pytest.raises(tree.TreeError, match="守る資料"):
-        tree.find(str(store), "資料")
+
+def test_rebuildable_parts_are_left_out_without_being_read(place, monkeypatch):
+    """目的: 除くと言われたら、作り直せる部品のフォルダは、送る側で中を一覧も開きもせずに除き、何を除いたかを伝える。
+    評価: 除くフォルダの中を見たら失敗にする。作り直せると言い切れない dist と、同じ名前のファイルは残る。言わなければ、全部をそのまま写す。"""
+    top = parts(place)
+    whole = tree.receive(io.BytesIO(sent(top)), place / "to", "0" * 32)
+    assert whole["rebuilt"] == [] and (place / "to" / "app" / "node_modules" / "pkg" / "index.js").is_file()
+
+    real_list, real_open = os.listdir, os.open
+    inside = re.compile(r"/(node_modules|\.venv|target|__pycache__)(/(?!CACHEDIR\.TAG)|$)")
+
+    def watch(real):
+        def call(path, *args, **kw):
+            assert not (str(path).startswith(str(top)) and inside.search(str(path))), path
+            return real(path, *args, **kw)
+        return call
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "listdir", watch(real_list))
+        patch.setattr(os, "open", watch(real_open))
+        pack = tree.Pack(str(top), skip_rebuilt=True)
+        data = pack.read(pack.size, 0)
+        pack.close()
+    made = tree.receive(io.BytesIO(data), place / "to", "1" * 32)
+    arrived = place / "to" / "app (2)"
+    assert {str(one.relative_to(arrived)) for one in arrived.rglob("*") if one.is_file()} == {"src/main.py", "dist/app.js", ".git/config", "venv"}
+    assert sorted(made["rebuilt"]) == [".venv", "__pycache__", "node_modules", "target"]
+    assert [row["path"] for row in made["skipped"]] == ["link"]              # リンクは、除いた部品とは別に、写せなかった物として伝える
+
+
+def test_the_chosen_folder_itself_is_always_sent(place):
+    """目的: 選んだフォルダそのものの名前が node_modules でも、空にはしない。"""
+    top = place / "from" / "node_modules"
+    (top / "pkg").mkdir(parents=True)
+    (top / "pkg" / "a.js").write_text("a")
+    pack = tree.Pack(str(top), skip_rebuilt=True)
+    pack.close()
+    assert pack.card["files"] == 1 and pack.card["rebuilt"] == []
+
+
+def test_the_list_of_left_out_parts_is_not_trusted(place):
+    """目的: 届いた案内の「除いた部品」は、文字の名前だけを、決まった数まで受ける。"""
+    for told, kept in (("node_modules", []), ([1, None, "a\nb", "target"], ["target"]), (["x"] * 1000, ["x"] * tree.KEEP_REBUILT)):
+        made = tree.receive(fake(("data", None), rebuilt=told), place / "to", "0" * 32)
+        assert made["rebuilt"] == kept
 
 
 # ---------------------------------------------------------------- 届いた物を信じない

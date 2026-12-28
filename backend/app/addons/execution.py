@@ -621,6 +621,7 @@ async def agent_mcp_tools(
             "name": name,
             "description": description,
             "inputSchema": published,
+            "_meta": {"addon": str(contribution["addon_id"]), "machine": await asyncio.to_thread(registry.machine_of, str(contribution["addon_id"]))},
         })
     return result
 

@@ -24,8 +24,8 @@ from fastapi import HTTPException
 from app.addons import lending, remote, remote_run
 from app.addons.desk_tree import BLOCK, DIGEST, SENT
 from app.addons.remote import Link, RemoteError
+from app.files import service as files
 from app.files import tree
-from app.files.service import FileAccessError
 from app.jobs import service as jobs
 from app.models_mgmt import nodes
 from app.web_collector import save
@@ -71,17 +71,17 @@ def refusal(exc: Exception) -> HTTPException:
         return HTTPException(exc.status, {"code": exc.code, "message": str(exc), **({"can_wake": True} if exc.data.get("can_wake") else {})})
     if isinstance(exc, FileNotFoundError):
         return HTTPException(404, {"code": "path_not_found", "message": str(exc)})
-    return HTTPException(403 if isinstance(exc, FileAccessError) else 409, {"code": "path_refused", "message": str(exc)})
+    return HTTPException(403 if isinstance(exc, files.FileAccessError) else 409, {"code": "path_refused", "message": str(exc)})
 
 
 # ---- 相手 → 手元 ----
 
-async def _pieces(link: Link, path: str, say: Say) -> AsyncIterator[bytes]:
+async def _pieces(link: Link, path: str, say: Say, skip_rebuilt: bool) -> AsyncIterator[bytes]:
     """相手の tar を、SHA-256 の合った区切りごとに渡す。切れたら、次の区切りから取り直す。"""
     block, tag, line = 0, "", remote.Reconnect(link)
     while True:
         try:
-            async with link.fetch(f"/desk/tree?{urlencode({'path': path, 'block': block, 'tag': tag})}", 0) as response:
+            async with link.fetch(f"/desk/tree?{urlencode({'path': path, 'block': block, 'tag': tag, 'skip_rebuilt': skip_rebuilt})}", 0) as response:
                 await link.check(response)
                 told = _TAG.fullmatch(response.headers.get("etag", ""))
                 if told is None or tag and told[1] != tag:
@@ -131,8 +131,9 @@ class _Pull:
             self._asked.cancel()
 
 
-async def _take(node: dict, path: str, put: Callable[[_Pull], dict[str, Any]], say: Say, *, undo: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-    async with DeskLink(node) as link, contextlib.aclosing(_pieces(link, path, say)) as flow:
+async def _take(node: dict, path: str, put: Callable[[_Pull], dict[str, Any]], say: Say, *,
+                skip_rebuilt: bool = False, undo: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
+    async with DeskLink(node) as link, contextlib.aclosing(_pieces(link, path, say, skip_rebuilt)) as flow:
         pull = _Pull(flow)
         return await save._disk(put, pull, stop=pull.stop, undo=undo)  # noqa: SLF001
 
@@ -151,10 +152,10 @@ def _need_hand(node: dict) -> None:
         raise RemoteError("lender_not_hand", f"{node['name']} は手元の機械として扱われていないため、ファイルを送れません（{nodes.effective_trust(node)[1]}）", 403)
 
 
-async def _give(node: dict, path: str, folder: str, name: str, say: Say) -> dict[str, Any]:
+async def _give(node: dict, path: str, folder: str, name: str, say: Say, skip_rebuilt: bool) -> dict[str, Any]:
     _need_hand(node)
     say("中身を確かめています")
-    pack, halt = await asyncio.to_thread(tree.Pack, path), threading.Event()
+    pack, halt = await asyncio.to_thread(tree.Pack, path, skip_rebuilt=skip_rebuilt), threading.Event()
     try:
         if pack.size > lending.UPLOAD_TOTAL_LIMIT:
             raise tree.TreeError(f"ほかの機械へ一度に送れるのは {lending.UPLOAD_TOTAL_LIMIT // 1024**3} GB までです。中のフォルダを分けて写してください")
@@ -194,7 +195,7 @@ def _runner(params: dict[str, Any]) -> Callable[[jobs.Job], Awaitable[Any]]:
     token = str(params.get("token") or "")
     if not re.fullmatch(r"[0-9a-f]{32}", token):
         raise ValueError("写しの Job の引数がありません")
-    path, folder = str(params["path"]), str(params["folder"])
+    path, folder, lean = str(params["path"]), str(params["folder"]), params.get("skip_rebuilt") is True
 
     async def run(job: jobs.Job) -> dict[str, Any]:
         node = await remote.lender(str(params["machine"]))
@@ -206,12 +207,15 @@ def _runner(params: dict[str, Any]) -> Callable[[jobs.Job], Awaitable[Any]]:
 
         if params["to_here"]:
             place = await asyncio.to_thread(tree.destination, folder)
-            made = await _take(node, path, lambda pull: tree.receive(pull, place, token), say, undo=lambda made: tree.clear(Path(made["path"])))
+            made = await _take(node, path, lambda pull: tree.receive(pull, place, token), say, skip_rebuilt=lean,
+                               undo=lambda made: tree.clear(Path(made["path"])))
         else:
-            made = await _give(node, path, folder, f"{SENT}{token}.tar", say)
+            made = await _give(node, path, folder, f"{SENT}{token}.tar", say, lean)
         if made.get("skipped_count"):
             names = "、".join(f"{row['path']}（{row['why']}）" for row in made["skipped"][:20])
             job.log(f"写さなかった物が {made['skipped_count']} 個あります: {names}")
+        if made.get("rebuilt"):
+            job.log(f"{'・'.join(made['rebuilt'])} は入れていません。写した先で作り直せます")
         return {**made, "machine": HERE if params["to_here"] else node["id"]}
 
     return run
@@ -231,17 +235,18 @@ jobs.register_resumable(KIND, _runner, title=_title, cleanup=_cleanup)
 jobs.limit_active(KIND, 2)
 
 
-async def start(source: tuple[str, str], target: tuple[str, str], owner_user_id: int) -> jobs.Job:
-    """(機械, 道) から (機械, 入れ先のフォルダ) への写しを始める。始める前に分かる間違いは、ここで断る。"""
+async def start(source: tuple[str, str], target: tuple[str, str], owner_user_id: int, *, skip_rebuilt: bool = False) -> jobs.Job:
+    """(機械, 道) から (機械, 入れ先のフォルダ) への写しを始める。始める前に分かる間違いは、ここで断る。skip_rebuilt なら、作り直せる部品（node_modules など）を除く。"""
     to_here = target[0] == HERE
     if to_here == (source[0] == HERE):
         raise RemoteError("same_side", "写す元と入れ先の、どちらか片方だけをほかの機械にしてください", 422)
     if to_here:
         await asyncio.to_thread(tree.destination, target[1])
     else:
-        await asyncio.to_thread(tree.source, source[1])
+        await asyncio.to_thread(files.resolve_tree, source[1])
     node = await reach(source[0] if to_here else target[0])
     if not to_here:
         _need_hand(node)
-    params = {"to_here": to_here, "machine": node["id"], "name": str(node["name"]), "path": source[1], "folder": target[1], "token": uuid.uuid4().hex}
+    params = {"to_here": to_here, "machine": node["id"], "name": str(node["name"]), "path": source[1], "folder": target[1], "token": uuid.uuid4().hex,
+              "skip_rebuilt": skip_rebuilt}
     return jobs.create(KIND, _title(params), _runner(params), owner_user_id=owner_user_id, resume=params)
