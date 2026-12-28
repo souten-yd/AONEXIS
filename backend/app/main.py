@@ -247,6 +247,10 @@ async def lifespan(app: FastAPI):
         tasks.append(asyncio.create_task(large_model_lifecycle.idle_unload_loop()))
         if not machine_wide:       # 全部の復元は下で起こす。隔離したまま使い続ける本体では、導入済みの機能のサービスだけを起こし直す
             tasks.append(asyncio.create_task(asyncio.to_thread(restore_feature_services)))
+    if machine_wide or os.environ.get("CONTROL_DECK_BOARD_AUTO") == "1":
+        # 掲示板の送り箱の送信と、取得中の仕事の期限の延長。控えの機械でも動かす（箱にある物を運ぶだけ。uid が同じ物は 2 度載らない）。
+        # 検証用の実体では動かさない（本番の写しの送り箱や受け持ちを、検証用から触らないため）。試しで要るときだけ CONTROL_DECK_BOARD_AUTO=1。
+        tasks.append(asyncio.create_task(board_delivery.loop()))
     if machine_wide:
         tasks += [
             asyncio.create_task(asyncio.to_thread(restore_enabled_services)),
@@ -265,8 +269,6 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(opencode_chat_idle_reap_loop()),
             # ニュースの専門ページ: 30 分ごとに各ソースを取り直す（外へ通信するので検証用インスタンスでは動かさない）。
             asyncio.create_task(only_active(news_loop)),
-            # 掲示板の送り箱の送信と、取得中の仕事の期限の延長。控えの機械でも動かす（箱にある物を運ぶだけ。uid が同じ物は 2 度載らない）。
-            asyncio.create_task(board_delivery.loop()),
             # AI Commander: 上限で止まったコンソールを回復の時刻に「続けて」で再開する（LLM なし）。
             asyncio.create_task(commander_resume_loop()),
             # Nexarch の AI チーム: 作業中のタスクの担当が入力待ちに戻ったら報告を取り込み、止まった・上限を通知する。

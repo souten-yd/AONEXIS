@@ -77,12 +77,20 @@ def post(uid):
     return {"uid": uid, "kind": "message", "sens": "public", "schema_v": 1, "author": {"cli": "t"}, "body": {"text": "x"}, "refs": [], "task_uid": None, "thread": "", "token": None, "ts": "2026-12-28T00:00:00Z"}
 
 
-def test_delivery_runs_on_every_machine_and_news_loop_no_longer_sends():
+def test_delivery_runs_on_every_machine_and_news_loop_no_longer_sends(monkeypatch):
     from app import main
     from app.news import service
 
     src = inspect.getsource(main)
-    assert "asyncio.create_task(board_delivery.loop())" in src and "only_active(board_delivery" not in src
+    assert "tasks.append(asyncio.create_task(board_delivery.loop()))" in src and "only_active(board_delivery" not in src
+    monkeypatch.setenv("CONTROL_DECK_NEWS_AUTO", "0")
+    monkeypatch.delenv("CONTROL_DECK_BOARD_AUTO", raising=False)
+    assert not delivery._on()      # noqa: SLF001 - 試験では止まる
+    monkeypatch.setenv("CONTROL_DECK_BOARD_AUTO", "1")
+    assert delivery._on()      # noqa: SLF001
+    monkeypatch.delenv("CONTROL_DECK_NEWS_AUTO")
+    monkeypatch.setenv("CONTROL_DECK_BOARD_AUTO", "0")
+    assert not delivery._on()      # noqa: SLF001
     news = inspect.getsource(service.news_loop)
     assert "outbox" not in news and "heartbeat" not in news and "board_events.tick()" in news      # 作る側は表だけ・運ぶ側は delivery
 
