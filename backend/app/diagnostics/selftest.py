@@ -148,6 +148,8 @@ def _opencode_box():
 
     if provider.isolation_mode() != "box":
         return True, "箱を使わない設定（isolation: host）"
+    if problem := provider.box_problem():
+        return False, problem
     root = provider.codedev_root().resolve()
     probe = root / "selftest-probe"
     argv = sandbox.container_argv(["true"], workdir=probe, writable=[], binds=[(provider.project_tmp_dir(probe), Path("/tmp"))],

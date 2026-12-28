@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 590 ファイル、7257 テスト（目的の未記入 7 ファイル）
+- backend: 591 ファイル、7262 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、735 テスト
 
 ## backend（backend/tests）
@@ -1060,6 +1060,17 @@
 目的: 目的: 廃止した修復用アプリの種データと unit を、起動時に確実に取り除くこと。 評価: 廃止された repair アプリの行と unit が消える。 対象: feature:apps, file:backend/app/bootstrap.py
 
 - `test_remove_retired_repair_app_deletes_seed_and_unit`
+
+### backend/tests/test_box_limits.py
+
+目的: どの箱にも同じ守りが付くこと（maintenance/sandbox.container_argv）と、箱が無いときに囲いなしで動かさないこと。 目的: 箱の守りを呼ぶ側の書き忘れに任せない。中で動くコードが、この機械のメモリを使い切る・権限を取り戻す・隠した場所を読むことが、どの箱でもできないようにする。 評価: 引数（全部の呼び元が通る 1 か所）と、本物の箱（Linux は podman、Mac は sandbox-exec。箱を使えない所では理由つきで飛ばす）で実際に攻めた結果。 対象: file:backend/app/maintenance/sandbox.py file:backend/app/integrations/opencode/provider.py file:backend/app/commander/lean_check.py 根拠: docs/design-resilience-and-security.md の 5 節（2026-12-28）。それまで上限があるのは配る仕事と Skill の検査だけで、OpenCode・担い手・作業場の箱には無かった。
+
+- `test_every_box_has_limits_even_when_the_caller_forgets` — 目的: 呼ぶ側が何も書かなくても、権限なし・メモリ・プロセスの数の上限が付くこと。
+- `test_boxes_for_development_get_room_and_the_setting_wins` — 目的: 中でビルドも試験もする箱は広く取り、狭ければ利用者が変えられること。
+- `test_hidden_places_are_covered_without_copying_what_is_below` — 目的: 隠した場所に、下にある中身が写り込まないこと。ファイルも隠せること。
+- `test_code_in_a_real_box_cannot_read_what_is_hidden_or_regain_rights` — 目的: 本物の箱の中から、隠した場所を読めず、覆いを外せず、権限を取り戻せないこと。
+- `test_a_real_box_is_stopped_at_its_memory_limit` — 目的: 箱の中の暴走が、箱の上限で止まること（この機械の空きを食いつぶさない）。
+- `test_without_a_box_nothing_runs_unguarded` — 目的: 箱を作れない機械で、囲いなしへ逃げずに、理由と直し方を出すこと（Linux も Mac も同じ）。
 
 ### backend/tests/test_box_playwright.py
 
@@ -4722,7 +4733,6 @@
 - `test_the_terminal_can_see_and_interrupt_its_foreground_command` — 端末の作業場所の表示と、前面のコマンドだけを止める合図が、/proc の無い OS でも効く。
 - `test_three_dimensional_models_are_served_with_their_type` — Mac の Python は .glb を知らず、Project Lab の 3D が「ただのデータ」として渡っていた。
 - `test_the_lean_check_runs_in_a_box_without_network` — Lean の検証（AI が書いた証明を動かす）は、作業フォルダの外へ書けず、通信もできない箱の中で動く。偽の lean で囲いだけを見る。
-- `test_without_a_box_the_mac_refuses_instead_of_running_unguarded` — 箱が使えないとき、Mac は囲いなしへ逃がさず理由を出す。Linux は今までどおり（どちらも OS の答えだけで決まる）。
 - `test_a_box_cannot_take_a_port_aonexis_uses` — AONEXIS が使う番号（本体・ランタイム・中継。ここでは偽の番号）は、IPv4・IPv6・全部の口・UDP のどれでも先に取れない。空き番号とほかの番号は使える。
 - `test_only_the_owner_can_wait_on_its_ports` — 公開した番号・割り当てられた番号は、その箱だけが使える。中継は、自分の番号を名指しされたときだけ待てる。
 - `test_a_box_is_refused_when_the_port_list_is_missing`
@@ -6291,7 +6301,7 @@
 - `test_box_launch_has_no_github_credentials` — 目的: 箱の podman 引数に gh の設定・token の環境変数が出ない。根拠: 監査 2。
 - `test_gh_token_and_destructive_commands_are_denied`
 - `test_opencode_runs_in_a_project_box`
-- `test_host_mode_and_missing_podman_fall_back`
+- `test_host_mode_runs_as_the_user_only_when_chosen`
 - `test_isolation_setting_is_validated`
 - `test_ui_verifier_is_retired` — 目的: 廃止した子エージェント ui-verifier（Playwright MCP を子に載せる）が、設定に値が残っていても再び載らないこと。
 
@@ -12249,8 +12259,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 849・試験 7992・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 357 件
+- 試験ファイル 850・試験 7997・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 362 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12302,6 +12312,11 @@
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
+  - `backend/tests/test_box_limits.py`: `file:backend/app/maintenance/sandbox.py file:backend/app/integrations/opencode/provider.py file:backend/app/commander/lean_check.py`（ファイルが無い）
+  - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: OpenCode・担い手の箱に上限が無く、1 つの試験の暴走で機械ごと止まりえた（2026-12-28 の調べ）。`（ファイルが無い）
+  - `backend/tests/test_box_limits.py`: `sandbox.work_gb・over_limit_note。根拠: 配る仕事の 4 GB を開発の箱へそのまま使うと、大きいビルドが理由も分からずに止まる。`（ファイルが無い）
+  - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: 引数の形だけでは、上の写り込みに気づけなかった。`（ファイルが無い）
+  - `backend/tests/test_box_limits.py`: `provider._launch・box_problem・lean_check.check_sources・diagnostics.selftest。根拠: Linux は podman が無いと、黙って利用者と同じ権限で動いていた。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_local.py`: `chat_local._binding_for / serving・platforms/macos.py。`（ファイルが無い）
   - `backend/tests/test_chat_space.py`: `api:/api/v1/knowledge`（api の一覧に無い（消えた・改名した））
@@ -12623,8 +12638,8 @@
 | `auth-access` | 16 | 72 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 18 |
-| `distributed-work` | 4 | 4 |
+| `diagnostics` | 3 | 19 |
+| `distributed-work` | 4 | 5 |
 | `features-registry` | 15 | 32 |
 | `files` | 10 | 8 |
 | `github` | 1 | 4 |
@@ -12635,15 +12650,15 @@
 | `memory` | 0 | 0 |
 | `models` | 22 | 146 |
 | `news` | 3 | 35 |
-| `nexarch` | 7 | 54 |
+| `nexarch` | 7 | 55 |
 | `one-desk` | 5 | 0 |
-| `opencode` | 3 | 38 |
+| `opencode` | 3 | 39 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 124 |
+| `self-update` | 7 | 125 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

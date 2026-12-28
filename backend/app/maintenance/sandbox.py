@@ -504,6 +504,29 @@ def _rootfs() -> Path:
 
 
 BASE_READONLY = (Path("/usr"), Path("/etc"), Path("/opt"))
+BOX_GB, PIDS = 4, 4096                    # 箱の上限の既定。書かずに起こした箱にも、必ず付く
+
+
+def work_gb() -> float:
+    """人と AI が中で開発する箱（OpenCode・担い手・作業場）のメモリの上限（GB）。ビルドも試験も中で動くので、既定より広く取る。
+    設定（security.box_memory_gb）が無ければ、この機械の 1/3（8 GB より小さくしない）。"""
+    from app.config import get_config
+
+    memory = host.memory()
+    return get_config().security.box_memory_gb or max(8.0, memory.total / 2**30 / 3 if memory else 0)
+
+
+def no_box(what: str) -> str:
+    """箱を作れないので動かさないときの、理由と直し方。囲いなしで代わりに動かす道は、どの OS にも無い。"""
+    command = host.install_command("podman")
+    return f"作業を閉じ込める箱（podman）が使えないので、{what}を動かしません" + (f"。この機械で {command} を実行すると使えます" if command else "")
+
+
+def over_limit_note(code: int | None) -> str:
+    """開発する箱が外から止められたときに、理由と直し方として足す言葉。ほかの終わり方では空。"""
+    if code not in (137, 143):
+        return ""
+    return f"。外から止められました（箱のメモリの上限 {work_gb():.0f} GB を超えたときも、こうなります。上限は config.yaml の security.box_memory_gb で変えられます）"
 
 
 def tool_path() -> str:
@@ -530,19 +553,25 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
                    interactive: bool = False, name: str = "", detach: bool = False,
                    env_file: Path | None = None, binds: list[tuple[Path, Path]] = (),
                    hide: list[Path] = (), pod: str = "", devices: list[str] = (), network: str = "",
-                   ro_binds: list[tuple[Path, Path]] = (), ports: list[int] = ()) -> list[str]:
+                   ro_binds: list[tuple[Path, Path]] = (), ports: list[int] = (),
+                   memory_gb: float | None = BOX_GB, pids: int = PIDS) -> list[str]:
     """イメージを使わない箱の podman 引数。書けるのは writable だけ、他はホストを読み取り専用で見せる。
 
     サンドボックス（./deck.sh sandbox）と OpenCode のプロジェクトの箱が共有する。
     pod を指定すると、その pod の中で動く（userns・network は pod 側で決まる）。未指定は従来どおり host network。
     network="none" はネットワークを持たない箱（CLI の箱。外へは Unix ソケットだけ。maintenance/cli_box.py）。
     ports は、箱の 127.0.0.1 がこの機械と同じ OS（host.shared_loopback）で、箱の中どうしがつなぐポート。
+    どの箱にも権限は無く、メモリとプロセスの数に上限がある。memory_gb=None は、箱を起こすユニットの上限の中で動かす
+    （箱の中身もそのユニットの cgroup に入るので、上限・停止・一覧はユニットのまま。Linux だけ）。
     """
     podman = host.tool("podman")
     if not podman:
-        raise SandboxError("podman が必要です")
+        raise SandboxError(no_box("この作業"))
     isolation = ["--pod", pod] if pod else ["--userns=keep-id", "--network", network or "host"]
-    argv = [podman, "run", "--rm", *isolation, "--shm-size=1g", "--security-opt", "label=disable"]
+    limits = [f"--memory={max(256, int(memory_gb * 1024))}m", f"--memory-swap={max(256, int(memory_gb * 1024))}m", f"--pids-limit={pids}"] \
+        if memory_gb is not None else ["--cgroups=disabled"]
+    argv = [podman, "run", "--rm", *isolation, "--shm-size=1g", "--security-opt", "label=disable",
+            "--cap-drop=all", "--security-opt=no-new-privileges", *limits]
     if interactive:
         argv += ["-it"]
     if detach:
@@ -551,9 +580,10 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
         argv += ["--name", name]
     seen: set[str] = set()
     # 空の場所で覆う（--rootfs は全部の箱で共有なので、前に開いた別のプロジェクトのつなぎ口が空フォルダで残る。
-    # 2026-11-18: conv の箱から空で書けない CodeDEV/Conv が見え、OpenCode が取り違えた）。その下につなぐものは見える
+    # 2026-11-18: conv の箱から空で書けない CodeDEV/Conv が見え、OpenCode が取り違えた）。その下につなぐものは見える。
+    # notmpcopyup が無いと、podman は下にある中身を写してから覆う（隠したつもりの鍵が、そのまま読めた。2026-12-28）
     for path in hide:
-        argv += ["--tmpfs", f"{path}:rw,mode=755"]
+        argv += ["-v", f"/dev/null:{path}:ro"] if path.is_file() else ["--tmpfs", f"{path}:rw,mode=755,notmpcopyup"]
 
     def mount(source: Path, target: Path, mode: str) -> None:
         key = str(target)
@@ -826,7 +856,7 @@ def podman_argv(box: Sandbox, command: list[str], *, interactive: bool = False, 
         for warning in planned["warnings"]:
             log.warning("作業場 %s: %s", box.name, warning)
     argv = container_argv(command, workdir=box.repo, writable=[box.path], readonly=readonly,
-                          overlays=overlays, env=environment, interactive=interactive, name=name, detach=detach,
+                          overlays=overlays, env=environment, interactive=interactive, name=name, detach=detach, memory_gb=work_gb(),
                           pod=pod, env_file=env_file, binds=[(tmp, Path("/tmp")), *device_binds], devices=device_paths)
     if extra:
         index = argv.index("--rootfs")

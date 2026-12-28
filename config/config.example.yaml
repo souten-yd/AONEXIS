@@ -13,6 +13,7 @@ security:
   api_rate_limit_per_minute: 5000   # 直接接続元ごとのAPI上限（health/metaを除く）
   download_rate_limit_per_minute: 300
   websocket_rate_limit_per_minute: 300
+  box_memory_gb: 0                  # 開発する箱（OpenCode・Nexarch の担い手・作業場）1 つのメモリの上限。0 = 自動（この機械の 1/3、少なくとも 8）
 
 files:
   allowed_roots: []   # 例: ["/home/USER"]（~/.ssh・~/.gnupg・DB・鍵は拒否リストで常に保護）

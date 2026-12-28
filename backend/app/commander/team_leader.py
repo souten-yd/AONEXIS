@@ -28,6 +28,7 @@ import time
 
 from app.commander import accounts, leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
 from app.config import get_config
+from app.maintenance import sandbox
 from app.platforms import host
 from app.security.permissions import ALL_PERMISSIONS
 
@@ -183,7 +184,7 @@ def unavailable(team: dict) -> str:
         if not chain:
             return "守る会話・守る資料のチームはローカル LLM だけで動かしますが、ローカル LLM のチームリーダーがいません"
     if not host.tool("podman"):
-        return team_runner.NO_BOX
+        return sandbox.no_box("Claude・Codex ")
     if any(accounts.can_open(str(ep.get("cli")), str(ep.get("account") or accounts.DEFAULT_ACCOUNT)) for ep in chain):
         return ""
     names = "・".join(dict.fromkeys(accounts.CLIS[str(ep["cli"])].name for ep in chain if ep.get("cli") in accounts.CLIS))

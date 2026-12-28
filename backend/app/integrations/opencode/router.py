@@ -1290,8 +1290,8 @@ def get_workflow(user: User = Depends(require_permission("workflows.run"))):
         "review_tool": opencode.review_tool_bin() is not None,
         # この PC の gh が導入・ログイン済みか（token は読まない）。
         "github": opencode.github_cli_status(),
-        # いま実際に使われる場所（設定が box でも podman が無ければ host）。
-        "isolation_effective": opencode.isolation_mode()}
+        # 箱で動かす設定なのに箱を作れないときの、理由と直し方（動かせるなら空）。
+        "box_problem": opencode.box_problem()}
 
 
 @router.put("/workflow")

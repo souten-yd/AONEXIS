@@ -397,11 +397,10 @@ def test_opencode_runs_in_a_project_box(monkeypatch, tmp_path):
 
 
 @pytest.mark.usefixtures("linux_host")
-def test_host_mode_and_missing_podman_fall_back(monkeypatch, tmp_path):
-    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "isolation": "host"})
-    assert provider.isolation_mode() == "host"
+def test_host_mode_runs_as_the_user_only_when_chosen(monkeypatch, tmp_path):
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS})
-    monkeypatch.setattr(provider.shutil, "which", lambda name: None)
+    assert provider.isolation_mode() == "box"
+    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "isolation": "host"})
     assert provider.isolation_mode() == "host"
     argv, env = provider._launch("v2", ["opencode2"], tmp_path, tmp_path, interactive=True)
     assert argv == ["opencode2"] and env["XDG_CONFIG_HOME"] == str(tmp_path)

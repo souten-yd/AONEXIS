@@ -22,7 +22,7 @@ const workflow = {
     { alias: "cloud:openrouter/x/y", label: "OpenRouter / x/y", kind: "cloud", machine: "openrouter", tier: "external", cost: "paid" },
     { alias: "opencode-go/glm-5.3", label: "GLM-5.3", kind: "zen", machine: "OpenCode Go/Zen", tier: "external", cost: "paid" }],
   cloud_models: [], cloud_blocked: false, installed: {}, features: {}, browser: false, review_tool: false,
-  github: { installed: false, configured: false }, isolation_effective: "box",
+  github: { installed: false, configured: false },
 };
 
 for (const width of [320, 1280]) {

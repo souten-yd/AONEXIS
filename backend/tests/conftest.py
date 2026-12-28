@@ -164,7 +164,7 @@ def linux_host(monkeypatch):
 
     linux = LinuxPlatform()
     monkeypatch.setattr(type(host), "box_python", linux.box_python)          # property なので class の側
-    for name in ("tool", "shared_loopback", "unit_timers", "unit_hides", "repo_python", "needs_box"):
+    for name in ("tool", "shared_loopback", "unit_timers", "unit_hides", "repo_python"):
         monkeypatch.setattr(host, name, getattr(linux, name))
 
 

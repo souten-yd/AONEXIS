@@ -28,8 +28,7 @@ Lean に照合させる。**ずるを通さない**のが肝心:
        open をしない（名前の曖昧さで差し替えられない）。仕様と同名の定数を証明側の namespace に作っても、引くのはルートの名前だけ。
 
 実行は ControlDeck の箱（podman・ネットワークなし・メモリ・pid の上限・実行ごとの一時フォルダ）で、`shell=True` を使わず、
-環境変数は PATH・HOME・LEAN_PATH・LANG だけ。時間切れは箱ごと止める。podman が無いときだけホストで
-（rlimit つき）動かし、結果に sandbox="none" と書く。
+環境変数は PATH・HOME・LEAN_PATH・LANG だけ。時間切れは箱ごと止める。箱が無ければ動かさない。
 
 ファイルは一時フォルダへ写して（読んだ bytes のハッシュを取った物をそのまま書く）から使う（照合の後で
 差し替えられない）。パスは作業フォルダの中の `.lean` だけ（realpath で検証）。
@@ -55,8 +54,7 @@ logger = logging.getLogger(__name__)
 SOURCE_MAX = 300 * 1024
 TIMEOUT_DEFAULT = 120
 TIMEOUT_MAX = 600
-MEMORY_LIMIT = "4g"
-PIDS_LIMIT = "256"
+PIDS_LIMIT = 256
 OUTPUT_MAX = 2 * 1024 * 1024
 ERRORS_MAX = 1500
 THEOREMS_MAX = 20
@@ -271,36 +269,23 @@ def _data_cache() -> Path:
 
 
 def _make_runner(toolchain: Path) -> tuple[Runner, str]:
-    """箱（podman）の runner。無ければホストの rlimit つき。(runner, sandbox の名前)。"""
+    """箱（podman）の runner。(runner, sandbox の名前)。"""
     from app.commander.team_runner import kill_group
+    from app.maintenance import sandbox
 
     lean = str(toolchain / "bin" / "lean")
     podman = host.tool("podman")
 
     def run(args: list[str], work: Path, timeout: int) -> tuple[int, str]:
         env = {"PATH": "/usr/bin:/bin", "HOME": str(work), "LEAN_PATH": str(work), "LANG": "C.UTF-8"}
-        name = ""
-        if podman:
-            from app.maintenance import sandbox
-
-            name = f"cd-lean-{secrets.token_hex(4)}"
-            argv = sandbox.container_argv([lean, *args], workdir=work, writable=[work], readonly=[toolchain], env=env,
-                                          network="none", name=name)
-            argv[3:3] = [f"--memory={MEMORY_LIMIT}", f"--memory-swap={MEMORY_LIMIT}", f"--pids-limit={PIDS_LIMIT}"]
-            host_env = sandbox.host_env()
-            preexec = None
-        else:
-            import resource
-
-            argv, host_env = [lean, *args], env
-
-            def preexec() -> None:   # noqa: ANN202
-                resource.setrlimit(resource.RLIMIT_AS, (16 << 30, 16 << 30))
-                resource.setrlimit(resource.RLIMIT_CPU, (timeout + 10, timeout + 10))
+        name = f"cd-lean-{secrets.token_hex(4)}"
+        argv = sandbox.container_argv([lean, *args], workdir=work, writable=[work], readonly=[toolchain], env=env,
+                                      network="none", name=name, pids=PIDS_LIMIT)
+        host_env = sandbox.host_env()
         started = time.monotonic()
         with tempfile.NamedTemporaryFile() as out_file:
             proc = subprocess.Popen(argv, cwd=str(work), stdout=out_file, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,  # noqa: S603
-                                    env=host_env, start_new_session=True, preexec_fn=preexec)  # noqa: PLW1509
+                                    env=host_env, start_new_session=True)
             timed_out = False
             while proc.poll() is None:
                 if time.monotonic() - started > timeout:
@@ -312,14 +297,13 @@ def _make_runner(toolchain: Path) -> tuple[Runner, str]:
                 time.sleep(0.1)
             if timed_out:
                 kill_group(proc, 0)
-                if name and podman:
-                    subprocess.run([podman, "rm", "-f", "-t", "1", name], capture_output=True, timeout=30, env=host_env, check=False)  # noqa: S603
+                subprocess.run([podman, "rm", "-f", "-t", "1", name], capture_output=True, timeout=30, env=host_env, check=False)  # noqa: S603
             proc.wait()
             out_file.seek(0)
             text = out_file.read(OUTPUT_MAX).decode("utf-8", errors="replace")
         return (-1 if timed_out else proc.returncode), text
 
-    return run, ("podman" if podman else "none")
+    return run, "podman"
 
 
 def check_sources(spec_name: str, spec_bytes: bytes, proof_name: str, proof_bytes: bytes, theorems: list[dict], *,
@@ -355,8 +339,10 @@ def check_sources(spec_name: str, spec_bytes: bytes, proof_name: str, proof_byte
             from app.features import lean_toolchain
 
             return done("error", [f"Lean が入っていません。{lean_toolchain.GUIDE}"])
-        if host.needs_box and not host.tool("podman"):
-            return done("error", ["作業を閉じ込める箱が使えないので、Lean の検証を動かしません"])
+        if not host.tool("podman"):
+            from app.maintenance import sandbox
+
+            return done("error", [sandbox.no_box("Lean の検証")])
         runner, sandbox_name = _make_runner(toolchain)
     check_source = check_file_source(spec_mod, proof_mod, theorems)
     work = Path(tempfile.mkdtemp(prefix="run-", dir=_data_cache() if real else None))

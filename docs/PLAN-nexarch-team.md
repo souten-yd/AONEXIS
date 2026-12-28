@@ -294,7 +294,7 @@ LLM が書いた証明は Lean が機械的に照合するので、「通った�
 - リーダーの道具: `lean_spec`（仕様を書いて固定）・`lean_check`（ファイル・本文を照合。where=run_id なら担い手の worktree の仕様が固定と違えば不合格）。
 - 実行（`commander/lean_check.py`）: 読んだ bytes を実行ごとの一時フォルダへ写し、`lean -o` で仕様・証明をコンパイルし、`CdCheck.lean`
   （`example : <statement> := <theorem>` と `#print axioms <theorem>`）で照合する。箱は ControlDeck の podman（`--network none`・メモリ 4GB・pid 256・
-  時間切れは箱ごと止める）。podman が無いときだけホストで rlimit つき（結果に sandbox=none）。shell=True なし・環境変数は PATH・HOME・LEAN_PATH・LANG だけ。
+  時間切れは箱ごと止める）。箱が無ければ動かさない。shell=True なし・環境変数は PATH・HOME・LEAN_PATH・LANG だけ。
 
 **ずるの防ぎ方（合否は Lean の終了コードと次の検査だけ。LLM を入れない）**:
 1. 仕様は固定: 仕様のファイルの sha256 を checks に記録し、違えば不合格（証明のファイルだけ書き換えてよい）。未固定なら「実行できず」（確認の誤り扱い）。

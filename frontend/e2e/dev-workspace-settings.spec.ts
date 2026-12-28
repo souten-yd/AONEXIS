@@ -10,7 +10,7 @@ for (const width of [320, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     await presetExpert(page, false);
     await establishSession(page, context);
-    const workflow = { models: [{ alias: "strata-plan" }, { alias: "qwen-build" }], auto_review: true, isolation: "box", isolation_effective: "box", roles: { plan: "strata-plan", build: "qwen-build" } };
+    const workflow = { models: [{ alias: "strata-plan" }, { alias: "qwen-build" }], auto_review: true, isolation: "box", roles: { plan: "strata-plan", build: "qwen-build" } };
     let workflowPut: any;
     let settingsPut: any;
     await page.route("**/api/v1/opencode/workflow", async (route) => {

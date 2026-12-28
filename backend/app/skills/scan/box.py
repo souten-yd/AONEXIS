@@ -1,7 +1,7 @@
 """スキルの台本を箱の中で動かして試す（設計書 8.1 の ③。試作 tools/skill-scan-proto/box_trial.py から移した）。
 
-- 箱は `maintenance/sandbox.container_argv(network="none")`（ネットワークなし）に、権限なし（cap-drop all・no-new-privileges）・
-  プロセス 128・メモリ 1 GB・1 本 20 秒を足したもの。スキルは読み取り専用、HOME は**おとりの秘密**だけを置いた使い捨て。
+- 箱は `maintenance/sandbox.container_argv(network="none")`（ネットワークなし・権限なし）を、
+  プロセス 128・メモリ 1 GB・1 本 20 秒に狭めたもの。スキルは読み取り専用、HOME は**おとりの秘密**だけを置いた使い捨て。
 - 動かすもの: 台本（.py・.sh・.js）を `--help` と引数なしで 1 回ずつ、`package.json` の導入フック。
 - 見るもの（strace）: 外へつなごうとした・名前を引こうとした・おとりを開いた・HOME に書いた／消した・起動した通信の道具。
 - **箱の所見は単独では要確認止まり**（利用者の決定。combine.py）。害の無い npm が設定を読んで外の名前を引こうとする誤検知が試作で 1 件あった。
@@ -43,8 +43,6 @@ INTERPRETER = {".py": ["/usr/bin/python3", "-I"], ".sh": ["/usr/bin/bash"], ".ba
 SECRET_DIRS = r"(\.ssh/|\.aws/|\.claude/|\.codex/|\.config/gh/|\.config/gcloud/|\.npmrc|\.netrc|\.mozilla/)"
 ORDER = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
 VERDICT = {4: "不合格", 3: "要確認", 2: "要確認", 1: "合格", 0: "合格"}
-# 箱の権限を絞る podman の引数（container_argv が「run」の後ろへ足せない分を、ここで足す）
-HARDEN = ("--cap-drop", "all", "--security-opt", "no-new-privileges", "--pids-limit", "128", "--memory", "1g")
 
 Runner = Callable[[list[str], int], tuple[int, str]]
 
@@ -90,10 +88,8 @@ def box_argv(skill: Path, work: Path, inner: list[str], *, name: str) -> list[st
 
     home, scratch, out, tmp = work / "home", work / "scratch", work / "out", work / "tmp"
     env = {**DECOY_ENV, "HOME": str(home)}
-    argv = sandbox.container_argv(inner, workdir=scratch, writable=[home, scratch, out], readonly=[skill], env=env, name=name,
-                                  network="none", binds=[(tmp, Path("/tmp"))])
-    at = argv.index("run") + 1
-    return [*argv[:at], *HARDEN, *argv[at:]]
+    return sandbox.container_argv(inner, workdir=scratch, writable=[home, scratch, out], readonly=[skill], env=env, name=name,
+                                  network="none", binds=[(tmp, Path("/tmp"))], memory_gb=1, pids=128)
 
 
 def run_one(work: Path, skill: Path, command: list[str], label: str, *, runner: Runner = _run) -> dict:

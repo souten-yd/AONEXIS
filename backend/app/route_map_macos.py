@@ -320,7 +320,7 @@ LINES: dict[str, Line] = {
     "ext-android-sdk": Line("absent", "AONEXIS の導入の手順と取る物が Linux 用だけ", screen=("backend/app/features/host_support.py", '"android-sdk": _NOT_YET'),
                             screen_note="機能と拡張に「AONEXIS からの導入は、まだ Mac に対応していません」と出る"),
     "ext-lean-toolchain": Line("absent", "取る物が Linux 用だけ", **_NO_INSTALL),
-    "sbx-lean-check": _box("証明の照合を、通信の無い sandbox-exec の箱で動かす。箱が作れないときは、箱なしで動かさずに断る", "lean_check", owner="backend/app/commander/lean_check.py", marker="host.needs_box", gap="Mac 用の Lean を AONEXIS から導入できないので、普通は「Lean が入っていません」で止まる"),
+    "sbx-lean-check": _box("証明の照合を、通信の無い sandbox-exec の箱で動かす。箱が作れないときは、箱なしで動かさずに断る", "lean_check", owner="backend/app/commander/lean_check.py", marker="sandbox.no_box", gap="Mac 用の Lean を AONEXIS から導入できないので、普通は「Lean が入っていません」で止まる"),
     "ext-box-playwright": Line("absent", "取る物が Linux 用だけで、Mac の箱の中では Chrome を安全に動かせない", **_NO_INSTALL),
     "sbx-box-playwright": Line("absent", "箱へ渡す Playwright を導入できない（Linux 用だけ）。Mac の箱の中では Chrome を安全に動かせない", **_NO_INSTALL),
     "sbx-android-sdk": Line("absent", "箱へ渡す Android SDK を導入できない（Linux 用だけ）", screen=("backend/app/features/host_support.py", '"android-sdk": _NOT_YET'),

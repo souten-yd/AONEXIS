@@ -58,7 +58,7 @@ DEFAULT_SETTINGS = {
     # （knowledge/dev_context.py。依頼の文を串刺し検索に通し、点数が近いものだけ。語では発動しない。近いものが無ければ何も足さない）。
     "dev_context": True,
     # OpenCode をどこで動かすか。box: プロジェクトの箱（podman、書けるのはプロジェクトだけ）、
-    # host: これまでどおり利用者と同じ権限で。箱が使えない（podman が無い）ときは host。
+    # host: 利用者と同じ権限で（利用者が選んだときだけ）。箱が使えない（podman が無い）ときは、動かさずに理由を出す。
     "isolation": "box",
     # AI アシスタントの OpenCode の pod の外向きを、関所（許可リスト proxy。Zen・Go の宛先だけ）に絞るか。
     # 既定は切（今は pod が外へ直接出られる）。評価: ~/ControlDeck-評価/2026-12-02-OpenCodeの箱を関所に通す評価.md・docs/ISSUES.md
@@ -1579,15 +1579,26 @@ def _runtime_env(runtime: str, config: Path, project: Path | None = None) -> dic
 
 
 def isolation_mode() -> str:
-    """OpenCode を動かす場所。設定が box でも podman が無ければ host。"""
-    if get_settings().get("isolation", "box") == "box" and host.tool("podman"):
-        return "box"
-    return "host"
+    """OpenCode を動かす場所（設定のまま。箱が使えないからといって、囲いの無い所へは移らない）。"""
+    return "host" if get_settings().get("isolation", "box") == "host" else "box"
 
 
 def box_missing() -> bool:
-    """箱で動かす設定なのに箱を作れず、囲いなしでも動かさない機械か（全体が隔離の中で動く Mac の常駐など）。"""
-    return host.needs_box and get_settings().get("isolation", "box") == "box" and isolation_mode() != "box"
+    """箱で動かす設定なのに、箱を作れない機械か（podman が無い・全体が隔離の中で動く Mac の常駐など）。"""
+    return isolation_mode() == "box" and not host.tool("podman")
+
+
+def box_problem() -> str:
+    """OpenCode を動かせない理由と直し方。動かせるなら空。"""
+    from app.maintenance import sandbox
+
+    return sandbox.no_box("OpenCode ") + "。設定 → OpenCode の「プロジェクトの箱で動かす」を切ると、囲いなし（利用者と同じ権限）で動きます" if box_missing() else ""
+
+
+def _over_limit(code: int | None) -> str:
+    from app.maintenance import sandbox
+
+    return sandbox.over_limit_note(code) if isolation_mode() == "box" else ""
 
 
 def _opencode_home() -> Path:
@@ -1711,9 +1722,9 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     """
     env = {**_runtime_env(runtime, config, project), **(extra_env or {})}
     if isolation_mode() != "box":
-        if box_missing():
-            raise CodeAgentError("作業を閉じ込める箱が使えないので、OpenCode を動かしません")
         return command, env
+    if problem := box_problem():
+        raise CodeAgentError(problem)
     from app.maintenance import sandbox
     from app.terminals import attachments
 
@@ -1790,7 +1801,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,
                                   binds=[(project_tmp_dir(project), Path("/tmp")), *(usb_plan["binds"] if usb_plan else [])],
-                                  hide=_sibling_projects(project), devices=usb_plan["devices"] if usb_plan else [],
+                                  hide=_sibling_projects(project), memory_gb=sandbox.work_gb(), devices=usb_plan["devices"] if usb_plan else [],
                                   ports=[] if pod else ports)        # pod の公開は pod の側で指定済み
     return argv, {}
 
@@ -2261,7 +2272,7 @@ async def run_chat(
     if reported_error:
         raise CodeAgentError(f"OpenCode provider error: {reported_error}")
     if proc is None or proc.returncode != 0:
-        raise CodeAgentError(f"OpenCode実行失敗（終了コード {proc.returncode if proc else 'unknown'}）")
+        raise CodeAgentError(f"OpenCode実行失敗（終了コード {proc.returncode if proc else 'unknown'}）{_over_limit(proc and proc.returncode)}")
     output = "\n\n".join(emitted)
     job.set_progress("完了", 1, 1)
     return {"output": output[-100_000:], "events": events,
@@ -2333,7 +2344,7 @@ class OpenCodeProvider:
             raise CodeAgentError("OpenCode出力が上限を超えました")
         if proc is None or proc.returncode != 0:
             # stderrはprovider/pluginがpromptやcredentialを含める可能性があるため公開しない。
-            raise CodeAgentError(f"OpenCode実行失敗（終了コード {proc.returncode if proc else 'unknown'}）")
+            raise CodeAgentError(f"OpenCode実行失敗（終了コード {proc.returncode if proc else 'unknown'}）{_over_limit(proc and proc.returncode)}")
         events = []
         text_parts: list[str] = []
         reported_error = ""

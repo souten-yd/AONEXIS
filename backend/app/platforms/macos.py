@@ -93,7 +93,7 @@ def _agent(name: str) -> tuple[str, str, Path]:
 
 
 # Homebrew に無い道具（2026-12-22 に formulae.brew.sh で確認）
-NO_FORMULA = ("guacd",)
+NO_FORMULA = ("guacd", "podman")
 
 
 @functools.lru_cache(maxsize=1)
@@ -765,7 +765,6 @@ class MacPlatform(HostPlatform):
         return failed + [label for pid, status, label in agents
                          if pid is None and not label.startswith("com.controldeck.unit.") and status.isdigit() and status != "0"]
 
-    needs_box = True
     keychain_logins = True
     shared_loopback = True
     unit_timers = False

@@ -194,7 +194,7 @@ def test_linux_answers_are_unchanged(tmp_path, monkeypatch):
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     assert [linux.tool(n) for n in ("systemd-run", "systemctl", "podman")] == ["/usr/bin/systemd-run", "/usr/bin/systemctl", "/usr/bin/podman"]
     assert linux.unit_hides(["/a"], keep=None) == linux.unit_binds(1) == [] and linux.forget_env("HOME") is None and linux.tree_cpu_seconds(1) is None
-    assert (linux.shared_loopback, linux.unit_timers, linux.data_disks, linux.box_browser, linux.needs_box) == (False, True, True, True, False)
+    assert (linux.shared_loopback, linux.unit_timers, linux.data_disks, linux.box_browser) == (False, True, True, True)
     assert (linux.box_python, linux.binary_target) == ("/usr/bin/python3", "Linux x86-64")
     assert linux.repo_python(tmp_path) == tmp_path / ".venv" / "bin" / "python"
 
@@ -287,25 +287,6 @@ def test_the_lean_check_runs_in_a_box_without_network(tmp_path, ports):
     code, text = runner(["-o"], root / "work", 30)
     assert name == "podman" and code == 0 and text.rstrip().endswith("end -o"), text
     assert (root / "work" / "made").is_file() and not (root / "outside").exists() and "net" not in text.split()
-
-
-def test_without_a_box_the_mac_refuses_instead_of_running_unguarded(tmp_path, monkeypatch):
-    """箱が使えないとき、Mac は囲いなしへ逃がさず理由を出す。Linux は今までどおり（どちらも OS の答えだけで決まる）。"""
-    from app.commander import lean_check
-    from app.integrations.opencode import provider
-
-    monkeypatch.setattr(host, "tool", lambda name: None)
-    monkeypatch.setattr(host, "needs_box", True, raising=False)
-    monkeypatch.setattr(lean_check, "_toolchain", lambda: tmp_path)
-    spec, proof = b"def a_spec : Prop := 2 + 2 = 4\n", b"import Spec\ntheorem a : a_spec := by\n  decide\n"
-    result = lean_check.check_sources("Spec.lean", spec, "Proof.lean", proof, [{"theorem": "a", "statement": "a_spec"}],
-                                      expected_sha256=lean_check.sha256_of(spec))
-    assert result["status"] == "error" and "箱" in result["reasons"][0], result
-    monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS})
-    with pytest.raises(provider.CodeAgentError, match="箱"):
-        provider._launch("v2", ["opencode2"], tmp_path, tmp_path, interactive=True)
-    monkeypatch.setattr(host, "needs_box", False, raising=False)
-    assert provider._launch("v2", ["opencode2"], tmp_path, tmp_path, interactive=True)[0] == ["opencode2"]
 
 
 BINDS = """
