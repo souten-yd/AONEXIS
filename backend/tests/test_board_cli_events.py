@@ -1,0 +1,101 @@
+"""目的: CLI の様子を掲示板へ 1 行で残す係（board/cli_events.py）が、要る変化だけを 1 回ずつ書き、画面の文字を載せないことを守る。
+評価: ①始めて見たセッション・待ち→待ち・待ち→作業中は書かない。作業中→入力待ち／上限／エラー／終了だけ書く ②同じ変化を 2 度見ても 1 件。記録を読み直しても（再起動）uid が同じで増えない
+③本文は機械・CLI・状態・プロジェクトの名前・変更の数だけで、最後の行（commander_last_line）と detail は入らない ④名前が秘密らしい値なら名前を省く ⑤作業中のまま消えたセッションは「終了」
+⑥切（cli_events）・Noesis なしでは何も書かず、記録のファイルも作らない ⑦変化が無い回はファイルを書かない ⑧見回り（commander/resume.tick）から呼ばれる。
+対象: file:backend/app/board/cli_events.py, file:backend/app/board/settings.py, file:backend/app/commander/resume.py, route:mcp-board
+根拠: docs/design-board-and-cli.md 3.1（ほかの機械で動く CLI の様子を、Mac の画面と掲示板に集める最小の形）・利用者 2026-12-28「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。外へ通信しない。
+"""
+from __future__ import annotations
+
+import inspect
+import json
+import subprocess
+
+import pytest
+
+from app.board import cli_events, guard, outbox, settings
+from app.news import hub_link
+
+
+@pytest.fixture(autouse=True)
+def env(tmp_path, monkeypatch):
+    outbox.forget()
+    monkeypatch.setattr(outbox, "path", lambda: tmp_path / "board" / "outbox.sqlite3")
+    monkeypatch.setattr(settings, "_path", lambda: tmp_path / "board" / "settings.json")
+    monkeypatch.setattr(cli_events, "_path", lambda: tmp_path / "board" / "cli-events.json")
+    monkeypatch.setattr(cli_events, "_machine", lambda: "推論 PC")
+    monkeypatch.setattr(guard, "check_content_sync", lambda texts: None)
+    monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
+    monkeypatch.delenv("CONTROL_DECK_BOARD_CLI_EVENTS", raising=False)
+    yield
+    outbox.forget()
+
+
+def row(state, sid="cdterm-a1", cli="codex", cwd="/x/proj", **more):
+    return {"id": sid, "commander_cli": cli, "commander_state": state, "cwd": cwd, "commander_last_line": "秘密の本文 SECRET-LINE", "commander_detail": "detail SECRET-LINE", **more}
+
+
+def posts():
+    return [json.loads(r[0]) for r in outbox._db().execute("SELECT body FROM posts ORDER BY seq")]      # noqa: SLF001
+
+
+def test_only_leaving_work_is_posted_once_without_screen_text(tmp_path):
+    assert cli_events.observe([row("working")]) == 0      # 始めて見た
+    assert cli_events.observe([row("working")]) == 0
+    assert cli_events.observe([row("waiting")]) == 1
+    assert cli_events.observe([row("waiting")]) == 0 and cli_events.observe([row("working")]) == 0      # 待ち→待ち・待ち→作業中
+    assert cli_events.observe([row("limited")]) == 1 and cli_events.observe([row("limited")]) == 0
+    got = posts()
+    assert [p["body"]["state"] for p in got] == ["waiting", "limited"] and [p["uid"][-2:] for p in got] == ["-1", "-2"]
+    one = got[0]
+    assert one["kind"] == "message" and one["body"]["machine"] == "推論 PC" and one["body"]["cli"] == "codex" and one["body"]["project"] == "proj"
+    assert one["body"]["text"] == "推論 PC の codex（proj）: 入力待ち" and one["body"]["work"].startswith("work:cli-") and one["author"] == {"cli": "codex", "role": "console"}
+    assert "SECRET-LINE" not in json.dumps(got, ensure_ascii=False)      # 画面の文字は載せない
+
+
+def test_same_change_after_restart_keeps_the_same_uid(tmp_path):
+    cli_events.observe([row("working")])
+    saved = (tmp_path / "board" / "cli-events.json").read_text()
+    cli_events.observe([row("error")])
+    (tmp_path / "board" / "cli-events.json").write_text(saved)      # 書いた直後に落ち、記録が前のまま起動し直した
+    assert cli_events.observe([row("error")]) == 1 and len(posts()) == 1      # 送り箱は同じ uid を 2 度入れない
+
+
+def test_vanished_working_session_is_exited_and_secret_name_is_dropped():
+    cli_events.observe([row("working", sid="a"), row("working", sid="b", commander_workdir_name="sk-" + "a" * 30)])
+    assert cli_events.observe([row("waiting", sid="b", commander_workdir_name="sk-" + "a" * 30)]) == 2
+    by = {p["body"]["state"]: p["body"] for p in posts()}
+    assert by["exited"]["project"] == "proj" and "project" not in by["waiting"] and "sk-" not in by["waiting"]["text"]
+    assert cli_events.observe([]) == 0      # 待ちのまま消えた物は書かない
+
+
+def test_off_or_unlinked_writes_nothing_and_no_change_means_no_file_write(tmp_path, monkeypatch):
+    state = tmp_path / "board" / "cli-events.json"
+    monkeypatch.setenv("CONTROL_DECK_BOARD_CLI_EVENTS", "0")
+    assert cli_events.observe([row("working")]) == 0 and not state.exists()
+    monkeypatch.delenv("CONTROL_DECK_BOARD_CLI_EVENTS")
+    monkeypatch.setattr(hub_link, "ready", lambda state=None: False)
+    assert cli_events.observe([row("working")]) == 0 and not state.exists()
+    monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
+    settings.update(cli_events=False)
+    assert not settings.cli_events() and cli_events.observe([row("working")]) == 0
+    settings.update(cli_events=True)
+    cli_events.observe([row("working")])
+    stamp = state.stat().st_mtime_ns
+    cli_events.observe([row("working")])
+    assert state.stat().st_mtime_ns == stamp and not posts()
+
+
+def test_changed_file_count_comes_from_git_and_tick_calls_observe(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    (repo / "a.txt").write_text("x")
+    (repo / "b.txt").write_text("y")
+    cli_events.observe([row("working", cwd=str(repo))])
+    cli_events.observe([row("exited", cwd=str(repo))])
+    body = posts()[0]["body"]
+    assert body["changed"] == 2 and body["text"].endswith("終了・変更 2 ファイル")
+    from app.commander import resume
+
+    assert "cli_events.observe(rows)" in inspect.getsource(resume.tick)
