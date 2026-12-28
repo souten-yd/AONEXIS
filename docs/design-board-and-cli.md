@@ -125,10 +125,12 @@
 | 4 | 済（つなぐ画面は残り） | `addons/desk.py`（道 4 本）・`frontend/src/features/commander/FarConsoles.tsx`（新）・`pages/Commander.tsx` | 相手のコンソールの一覧・CLI の一覧・開く・1 つ閉じるを通す。手元の一覧の下に、起きている機械の分を並べる | `test_desk.py`・`e2e/commander-far-consoles.spec.ts` |
 | 5 | 済 | `board/cli_events.py`（新）・`commander/resume.py`・`board/settings.py`（`cli_events`。既定は入） | CLI が作業中から抜けたら、板へ 1 行（機械・CLI・プロジェクト・状態・変更の数。画面の文字は載せない） | `test_board_cli_events.py` |
 | 6 | 済 | `addons/tool_cli.py`・`addons/agent_mcp.py`（`CLI_EXTRA`）・`commander/consoles.py`・`board/settings.py`（`console_tools`。既定は切） | `./deck.sh addon … --with board,work`。コンソールで開く Claude Code・Codex へ、実行の引数で付ける切り替え | `test_addon_tool_cli.py`・`test_board_cli_events.py` |
-| 7 | 一部 | `board/outbox.py`（`notices`）・`alerts/home_notice.py` | 10 分より長く届かない書き込み・断られた書き込みを、ホームの要対応へ（画面は足していない） | `test_board_delivery.py` |
+| 7 | 済（質問の数は残り） | `board/outbox.py`（`notices`）・`alerts/home_notice.py` | 10 分より長く届かない書き込み・断られた書き込みを、ホームの要対応へ（画面は足していない） | `test_board_delivery.py` |
 | 8 | 一部 | `models_mgmt/node_board.py`・`commander/team_leader.py` | 1.3 のうち 2 つを消した | 全部の試験・地図 |
 
 **2 つの AONEXIS で通した事**（この Mac の中。Noesis は偽物。2026-12-28）: 動いている間はすぐ届く → 止めると送り箱に貯まる → 戻すと、だれも書かなくても 76 秒で届く → もう 1 周しても、どれも 1 回だけ。推論 PC 役の端末に付けたコンソールが、Mac 役の `/at/<機械>/commander/consoles` に状態つきで並ぶ → 設定・アカウント・一括で閉じるは通らない → 許可を取り消すと 403 で切れ、相手のコンソールは残る。
+
+**取り込み**: feat/one-desk の 620611b0 まで取り込み済み（d7526a68）。その後、板・箱・机・端末の口・ホーム・交代・git の守り・地図の試験だけを流して 644 合格（全試験は、枝を合わせた後に 1 回）。機械ごとの動いている CLI は、段 4 の相手のコンソールの一覧で見る（ホームには足していない）。
 
 ### 5.1 残り（引き継ぐ人へ）
 | 何 | どこへ | 待っている物 |
