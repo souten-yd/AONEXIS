@@ -33,6 +33,7 @@ class SummarySource:
     asset: store.AssetIncarnation
     body_sha: str
     layout_sha: str | None
+    missing_only: bool = False
 
 
 CLAUSE_HEAD = re.compile(
@@ -271,8 +272,19 @@ async def ingest_pdf(collection: str, path: Path, *, title: str = "", sensitivit
             intake.write_for_assets, admission, chunks, job=job, source=source or path.name, url=url, title=title or path.stem,
             ext_id=ext_id or f"pdf:{extracted.sha256}", sha256=extracted.sha256, body=body or None,
             meta={**meta, "pdf": info}, model=model, identifiers=identifiers, force=force, legacy_url_identities=legacy_url_identities, _rebuild_source=rebuild_source,
-            stages=stages.describe("pdf", prof.chunker, **_split_params(clauses)))
+            stages=stages.describe("pdf", prof.chunker, **_split_params(clauses)),
+            _unchanged_summary_receipt=bool(receipt_sink is not None and processing_scope is not None and job is not None
+                                            and job.kind == "patents.fetch" and collection == "standards"))
         if result.get("unchanged"):
+            if store_fulltext and receipt_sink is not None and receipt is not None:
+                from app.knowledge import documents
+                material = documents._body_text((body or "",), (
+                    {"text": c.text, "parent": c.parent, "locator": c.locator or {}} for c in chunks))
+                layout_bytes = (json.dumps(docview.compact(layout_result.layout), ensure_ascii=False,
+                                           separators=(",", ":")).encode() if layout_result is not None else None)
+                receipt_sink(SummarySource(receipt, hashlib.sha256(material.encode()).hexdigest(),
+                                           hashlib.sha256(layout_bytes).hexdigest() if layout_bytes is not None else None,
+                                           missing_only=True))
             if store_fulltext:
                 shutil.rmtree(ckpt, ignore_errors=True)
             _progress(job, "同じ PDF が登録済みです", 5, 5)

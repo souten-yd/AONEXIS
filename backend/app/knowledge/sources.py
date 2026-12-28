@@ -561,10 +561,14 @@ async def ingest(records: list[dict], job=None) -> dict:
             # contract; this narrow route cannot bless an ownerless watch.
             source_job = job if getattr(job, "kind", None) == "patents.fetch" else None
             res = await public_standards.register_doc(rec["doc"], job=source_job)
+            is_new = bool(res.get("ref")) and not res.get("unchanged")
             if res.get("ref"):
-                added += 1
-            refs.append({"ref": res.get("ref", ""), "new": bool(res.get("ref")), "title": rec["title"], "kind": "standard",
-                         **{k: v for k, v in res.items() if k in ("skipped", "summary_error", "summary_skipped", "ingest_s", "summary_s", "pages")}})
+                if is_new:
+                    added += 1
+                else:
+                    unchanged += 1
+            refs.append({"ref": res.get("ref", ""), "new": is_new, "title": rec["title"], "kind": "standard",
+                         **{k: v for k, v in res.items() if k in ("skipped", "summary_error", "summary_skipped", "summary_repaired", "ingest_s", "summary_s", "pages")}})
             continue
         name, shard, kind = COLLECTIONS[rec["kind"]]
         if await asyncio.to_thread(store.find_collection, name) is None:

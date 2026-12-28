@@ -86,9 +86,11 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
     t_ingest = time.monotonic() - t0
     out = {"designation": doc.designation, "ref": ref, "license": result["license"], "pages": pages,
            "fulltext_stored": result["fulltext_stored"], "ingest_s": round(t_ingest, 1)}
+    if job is not None:
+        out["unchanged"] = bool(result.get("unchanged"))
     if summarize and result["fulltext_stored"] and result["license"].get("ai_use") == "allowed":
         t1 = time.monotonic()
-        if job is not None and result.get("unchanged"):
+        if job is not None and result.get("unchanged") and not receipts:
             out["summary_skipped"] = "unchanged_without_new_receipt"
             return out
         try:
@@ -96,6 +98,8 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
                 if len(receipts) != 1:
                     raise store.KnowledgeError("今回保存した文書の識別子がありません")
                 out["summary"] = await summarize_document(ref, complete=complete, job=job, receipt=receipts[0])
+                if receipts[0].missing_only:
+                    out["summary_repaired"] = True
             else:
                 out["summary"] = await summarize_document(ref, complete=complete, job=job)
         except Exception as exc:  # noqa: BLE001 - 要約は補助。失敗しても登録は成功
@@ -174,7 +178,7 @@ async def summarize_document(ref: str, *, complete=None, job=None, front_chars: 
     patch = {"summary": parsed["summary"], "summary_model": model, "summary_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
              "scope": parsed["scope"], "title_ja": parsed["title_ja"]}
     if receipt is not None:
-        await asyncio.to_thread(_publish_receipt_summary, receipt, prompt, front_chars, patch)
+        patch = await asyncio.to_thread(_publish_receipt_summary, receipt, prompt, front_chars, patch)
     else:
         await asyncio.to_thread(merge_meta, ref, patch)
     return patch
@@ -187,6 +191,12 @@ def _summary_material(conn, source, front_chars):
     if (intake.effective_policy(doc)["ai_use"] != "allowed"
             or not access_gate.allowed(doc, "local")):
         raise store.KnowledgeError("現在の資料の規則では要約を作れません")
+    if source.missing_only:
+        if doc["meta"].get("summary"):
+            raise store.KnowledgeError("要約は既に登録されています")
+        # The restored/admitted snapshot must match the actual stored original;
+        # matching a database digest or a legacy row alone is not sufficient.
+        source_snapshot.capture(store.blob_path(receipt.source_sha), expected_sha=receipt.source_sha, file_kind=".pdf")
     row = conn.execute("SELECT text FROM bodies WHERE doc_id=?", (receipt.doc_id,)).fetchone()
     text = documents._body_text(row, () if row is not None and row[0].strip() else documents._chunks_in(conn, receipt.doc_id))
     if hashlib.sha256(text.encode()).hexdigest() != source.body_sha:
@@ -222,9 +232,14 @@ def _publish_receipt_summary(receipt, expected_prompt, front_chars, patch):
         current_prompt, meta = _summary_material(conn, receipt, front_chars)
         if current_prompt != expected_prompt:
             raise store.KnowledgeError("文書の要約の材料が変わりました")
+        if receipt.missing_only:
+            # A retry fills the missing summary, not independently retained
+            # translation/scope fields. Return the values actually committed.
+            patch = {**patch, **{key: meta[key] for key in ("scope", "title_ja") if meta.get(key)}}
         meta.update(patch)
         conn.execute("UPDATE documents SET meta=? WHERE id=?",
                      (json.dumps(meta, ensure_ascii=False), receipt.asset.doc_id))
+        return patch
 
 
 def _front(text: str, limit: int) -> str:

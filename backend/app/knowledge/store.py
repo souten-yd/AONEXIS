@@ -735,7 +735,7 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
                  fts: bool = True, legacy_url_identities: tuple[str, ...] = (), _asset_receipt: bool = False,
                  _asset_rule_stamp: tuple[bytes, str] | None = None,
                  _asset_collection_scope: tuple[str, int, bytes] | None = None, _asset_validate=None,
-                 _asset_actor_witness: tuple | None = None, _rebuild_source=None) -> dict:
+                 _asset_actor_witness: tuple | None = None, _rebuild_source=None, _unchanged_summary_receipt: bool = False) -> dict:
     """1 文書を 1 トランザクションで登録する。fts=False は全文検索の索引へ入れない（資料の区分の表の「全文検索に入れる」を切った行）。件数の上限で切り詰めない。
 
     同じ ext_id の文書があれば置き換える（冪等な再投入）。sha256 も同じなら何も書かない。
@@ -797,8 +797,29 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
             old = conn.execute("SELECT id, sha256, meta FROM documents WHERE collection_id=? AND ext_id=?",
                                (ref.id, ext_id)).fetchone()
             if old is not None and sha256 and old["sha256"] == sha256 and not force:
+                result = {"doc_id": int(old["id"]), "unchanged": True, "added_chunks": 0}
+                # A fresh authenticated public-standard ingestion may retry a missing
+                # summary, but cannot adopt pre-incarnation rows or overwrite a summary.
+                # This receipt is internal, and the freshly derived body/layout and
+                # actual original bytes must still match at summary consumption.
+                if (_unchanged_summary_receipt and _asset_receipt and _asset_actor_witness
+                        and _asset_actor_witness[1] == "patents.fetch"
+                        and ref.name == ref.shard == "standards" and ref.kind == "standard"):
+                    current_meta = json.loads(old["meta"] or "{}")
+                    same_origin = all(current_meta.get(key) == (meta or {}).get(key) for key in
+                                      ("standard", "source", "source_url", "pdf_url", "publisher",
+                                       "doc_number", "revision", "title", "official_description", "distribution"))
+                    generation = conn.execute("SELECT generation FROM asset_incarnations WHERE doc_id=?",
+                                              (old["id"],)).fetchone()
+                    if same_origin and generation is not None and not current_meta.get("summary"):
+                        _asset_validate(_verify_admitted_collection(conn, ref, _asset_collection_scope))
+                        collection_generation = conn.execute("SELECT generation FROM asset_collection_incarnations WHERE collection_id=?",
+                                                             (ref.id,)).fetchone()[0]
+                        result["_asset_incarnation"] = AssetIncarnation(
+                            ref.shard, ref.id, ref.name, int(old["id"]), sha256, generation[0],
+                            collection_generation, _asset_rule_stamp, _asset_actor_witness)
                 conn.rollback()
-                return {"doc_id": int(old["id"]), "unchanged": True, "added_chunks": 0}
+                return result
             if old is not None:
                 if ref.kind == "book":
                     try:
