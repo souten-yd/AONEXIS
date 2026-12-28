@@ -97,7 +97,7 @@ def test_settings_api_is_own_only_and_validates(admin_client):
     with SessionLocal() as db:
         admin_id = db.query(User).filter(User.username == "admin").one().id
     view = admin_client.get("/api/v1/notification-settings").json()
-    assert view["quiet"] == {"enabled": True, "start": "22:00", "end": "07:00", "urgent_alerts": False}
+    assert view["quiet"] == {"enabled": True, "start": "22:00", "end": "07:00", "urgent_alerts": False, "judge": True}
     assert {k["id"]: k["enabled"] for k in view["kinds"]}["chat_done"] is False
     put = admin_client.put("/api/v1/notification-settings", headers=CSRF_HEADERS,
                            json={"kinds": {"code_done": False}, "quiet": {"start": "23:00"}})

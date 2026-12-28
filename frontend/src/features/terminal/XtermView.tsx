@@ -228,10 +228,12 @@ export default function XtermView({
     // Ctrl+C / Cmd+C は false を返すだけ（xterm は ^C を送らず、既定の動作は止めない）。ブラウザの copy
     // イベントで xterm 自身が選択を写す（http でも動く）。選択はその後で外す。
     // Ctrl+Shift+C はブラウザが copy を出さない（Chrome は開発者ツール）ので自前で写す。
+    // Mac のブラウザは Ctrl+C でも copy を出さない（コピーは Cmd+C）ので、同じく自前で写す。
+    const onMac = /Mac/.test(navigator.platform);
     term.attachCustomKeyEventHandler((event) => {
       if (event.type !== "keydown" || event.altKey || !(event.ctrlKey || event.metaKey)) return true;
       if (event.code !== "KeyC" || !term.hasSelection()) return true;
-      if (event.shiftKey) {
+      if (event.shiftKey || (onMac && !event.metaKey)) {
         event.preventDefault();
         const selected = term.getSelection();
         void writeClipboard(selected).then((ok) => {
@@ -1314,7 +1316,9 @@ export default function XtermView({
       const target = Math.round(maxLine * ratio);
       if (persistentHistory) {
         const inFlight = historyInFlight && requestHistoryEpoch === historyEpoch ? inFlightHistoryLines : 0;
-        pendingHistoryLines = target - (serverHistoryTotal - serverHistoryPosition + inFlight);
+        // 送りは端で止まる。止まる分を引かないと、勢いよく送った直後に帯を押したとき、逆の端へ戻ってしまう
+        const arriving = Math.min(serverHistoryTotal, Math.max(0, serverHistoryTotal - serverHistoryPosition + inFlight));
+        pendingHistoryLines = target - arriving;
         diagnostics.record("history-seek", { target, pendingHistoryLines, serverHistoryPosition, inFlight });
         flushServerHistory();
       } else term.scrollToLine(target);

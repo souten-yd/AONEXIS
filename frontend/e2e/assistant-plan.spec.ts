@@ -42,6 +42,8 @@ async function mock(page: Page) {
     seq += 1;
     return route.fulfill({ status: 201, json: { user_message_id: `u${seq}`, assistant_message_id: `a${seq}`, job_id: `j${seq}`, status: "generating" } });
   });
+  // 自動のときは、送る前にサーバーが振り分ける（会話の LLM が要るので、ここでは見本の返事）
+  await page.route(/\/api\/v1\/chat\/route$/, (route) => route.fulfill({ json: { mode: "chat", reason: "", steps: [], max_iterations: 1, decided_by: "rule" } }));
   await page.routeWebSocket(/\/chat\/messages\/[^/]+\/stream/, (ws) => {
     ws.send(JSON.stringify({ type: "delta", content: "1. 画面を分ける\n2. テストを足す" }));
     setTimeout(() => { ws.send(JSON.stringify({ type: "done", status: "completed" })); void ws.close(); }, 200);
@@ -309,8 +311,11 @@ test("with OpenCode chosen, an attached image is sent to OpenCode, and a model t
   await establishSession(page, context);
   const { sent } = await mock(page);
   let canRead = true;
-  await page.route(/\/api\/v1\/chat\/conversations\/p1\/attachments$/, (route) => route.fulfill({
-    status: 201, json: { kind: "image", id: "0123456789abcdef.png", name: "shot.png" } }));
+  let slow = 1500;                      // 1 枚目だけ、受け取りに時間がかかる
+  await page.route(/\/api\/v1\/chat\/conversations\/p1\/attachments$/, async (route) => {
+    await new Promise((done) => setTimeout(done, slow));
+    return route.fulfill({ status: 201, json: { kind: "image", id: "0123456789abcdef.png", name: "shot.png" } });
+  });
   await page.route(/\/api\/v1\/chat\/conversations\/p1\/send$/, (route) => {
     sent.push(route.request().postDataJSON() as Record<string, unknown>);
     return canRead
@@ -324,9 +329,17 @@ test("with OpenCode chosen, an attached image is sent to OpenCode, and a model t
   await shell.locator("[data-assistant-plus]").click();
   await page.locator('[data-mode-option="code"]').click();
   const attach = () => shell.locator('input[type="file"]').setInputFiles({ name: "shot.png", mimeType: "image/png", buffer: Buffer.from("x") });
+  const attached = shell.getByRole("button", { name: "shot.pngを取り消す" });
   await attach();
   const input = shell.locator("[data-assistant-input]");
   await input.fill("この画面のずれを直して");
+  // 送り終わる前に Enter を押しても、画像を抜いて送らない（文は入力に残す）
+  await input.press("Enter");
+  await expect(page.getByText("添付のアップロードが終わってから送信してください")).toBeVisible();
+  expect(sent.length).toBe(0);
+  await expect(input).toHaveValue("この画面のずれを直して");
+  slow = 0;
+  await expect(attached).toBeVisible();
   await input.press("Enter");
   await expect.poll(() => sent.length).toBe(1);
   expect(sent[0]).toMatchObject({ mode: "code", attachments: ["0123456789abcdef.png"] });
@@ -336,6 +349,7 @@ test("with OpenCode chosen, an attached image is sent to OpenCode, and a model t
   await expect(shell.getByRole("button", { name: "送信" })).toBeVisible();
   await page.waitForTimeout(400);
   await attach();
+  await expect(attached).toBeVisible();
   await input.fill("これも見て");
   await input.press("Enter");
   await expect(page.getByText("画像を読めません").first()).toBeVisible();

@@ -570,6 +570,40 @@ def _job_row(job_id: str):
         return db.get(JobRow, job_id)
 
 
+def test_a_late_row_write_does_not_overwrite_the_final_state(client):
+    """目的: 先に始まった DB への書き込みが遅れても、後から書いた終わりの状態を古い状態で上書きしないこと。
+
+    評価: 1つ目の書き込みを、状態を写した後・保存の前で止める。その間に取り消し、2つ目の書き込みを流す。
+    対象: file:backend/app/jobs/service.py
+    根拠: 2026-12-27 混んだ Linux の全試験で、取り消した Job の行が「中断」のまま残った。動き始めた時の書き込みは
+    待たずに走るので、最後の書き込みより後に届く事があった。"""
+    import threading
+
+    copied, go = threading.Event(), threading.Event()
+
+    class Slow:
+        def __str__(self):
+            copied.set()
+            go.wait(10)
+            return "遅い"
+
+    job = jobs.Job(id="late-row-write", kind="test.late", title="遅れて届く書き込み", owner_user_id=None)
+    jobs._db_write(job)                  # 行は「待ち」。変わった列だけが書かれるので、ここが「実行中」だと再現しない
+    job.status, job.progress = "running", {"status": Slow()}
+    early = threading.Thread(target=jobs._db_write, args=(job,))
+    early.start()
+    assert copied.wait(10)
+    job.status, job.progress = "canceled", {}
+    last = threading.Thread(target=jobs._db_write, args=(job, True))
+    last.start()
+    last.join(1)                         # 直す前は、ここで先に終わる
+    go.set()
+    early.join(10)
+    last.join(10)
+    assert not early.is_alive() and not last.is_alive()
+    assert _job_row(job.id).status == "canceled"
+
+
 def test_resumable_job_saves_only_resume_params_privately(client, monkeypatch, tmp_path):
     """目的: 再開できる Job の作成で、再開に要る引数だけを 0600 の JSON に残すこと。
 

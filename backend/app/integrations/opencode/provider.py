@@ -22,7 +22,7 @@ OPERATIONS = {"analyze", "implement", "fix", "test", "review"}
 MAX_OUTPUT_BYTES = 2 * 1024 * 1024
 DEFAULT_SETTINGS = {
     "base_url": "",   # 空なら AONEXIS のゲートウェイ（get_settings が補う）
-    "model": "llama3.2",
+    "model": "auto",
     "project_path": "",
     # OpenCode が使う既定のモデル（`provider/モデル`。Models の「フロンティアモデル」で選ぶ）。空＝従来どおり
     # （作業場は箱の順番・ホストは model）。会話でモデルを選んでいれば、そちらが先（model_choice.py）。
@@ -227,14 +227,14 @@ def autoconfigure(*, model: str = "") -> dict:
     ゲートウェイのAPIキーは未発行なら発行し、OpenCode の runtime config へ渡る
     形で保存する。
     """
-    from app.models_mgmt import gateway, local_llm
+    from app.models_mgmt import gateway, local_llm, nodes
 
     target = model
     if not target:
         # 特定モデルを名指しせず、転送先の判断はゲートウェイへ任せる。停止中の別モデルを
         # 起こさずに、そのとき動いているモデルへ流れる。どのローカルモデルかも
         # ゲートウェイ側の解決に委ねる（OpenCode はモデル名しか知らなくてよい）。
-        target = gateway.AUTO_MODEL if local_llm.llm_instances() else ""
+        target = gateway.AUTO_MODEL if local_llm.llm_instances() or nodes.hand_models(asleep=True) else ""
     gateway.get_api_key(create=True)  # 未発行なら発行
     patch = {"base_url": gateway_base_url(), "use_gateway": True}
     if target:
@@ -262,7 +262,7 @@ def save_workflow(patch: dict) -> dict:
         settings["chat_permission_mode"] = patch["chat_permission_mode"]
     from app.integrations.opencode import child_models
 
-    known = ({str(item.get("alias")) for item in local_llm.llm_instances()} | {"auto"}
+    known = ({str(item.get("alias")) for item in local_llm.llm_instances()} | {"auto"} | set(_local_aliases())
              | {c["alias"] for c in child_models.choices()})
 
     def check_model(value: str, saved: tuple[str, ...] = ()) -> str:
@@ -821,14 +821,36 @@ def _compaction_enabled() -> bool:
 
 
 def _local_aliases() -> list[str]:
-    """ゲートウェイで使えるローカルのモデルの名前（登録順）。読めなければ空。"""
+    """ゲートウェイで使える手元のモデルの名前（この機械・手元の別の機械の順）。読めなければ空。"""
     try:
-        from app.models_mgmt import local_llm
+        from app.models_mgmt import local_llm, nodes
 
-        return [str(item["alias"]) for item in local_llm.list_instances() if item.get("alias")]
+        here = [str(item["alias"]) for item in local_llm.list_instances() if item.get("alias")]
+        return here + [m for m in nodes.hand_models(asleep=True) if m not in here]      # 手元の別の機械（推論 PC など）の物
     except Exception:  # noqa: BLE001 - 一覧が読めなくても session は止めない
         logger.exception("ローカルのモデルの一覧を読めませんでした")
         return []
+
+
+def _outside_node_models() -> dict[str, str]:
+    """利用者が登録した、手元ではない機械のモデル {名前: 機械}。名指しでだけ使える（「自動」はここへ流れず、守るプロジェクトでは並べない）。"""
+    from app.models_mgmt import nodes
+
+    known = set(_local_aliases())
+    return {str(m): str(n.get("name") or n["id"]) for n in nodes.list_nodes()
+            if n.get("enabled", True) and not n.get("provider") and not nodes.is_hand(n) for m in n.get("models") or [] if m not in known}
+
+
+def offered_models() -> list[str]:
+    """会話のサーバーの設定に書いた、この機械と登録した機械のモデルの印。別の機械で動く物は窓の大きさも付ける。
+    つないだ機械・用途の割り当てが変わったら印が変わり、使っていないサーバーを作り直す目印になる（chat_server.stale）。"""
+    from app.models_mgmt import node_router, nodes
+
+    def mark(alias: str) -> str:
+        found = node_router.destination(alias, "opencode")
+        return f"{alias} ({nodes.fact_of(*found).get('ctx') or 0})" if found else alias
+
+    return [mark(alias) for alias in ("auto", *_local_aliases(), *_outside_node_models())]
 
 
 def _cloud_models_for_opencode() -> list[dict]:
@@ -843,7 +865,7 @@ def _cloud_models_for_opencode() -> list[dict]:
         return []
 
 
-def _model_limits(model: str) -> dict[str, int] | None:
+def _model_limits(model: str, usage: str = "opencode") -> dict[str, int] | None:
     """そのモデルの窓の大きさを OpenCode へ伝える。
 
     伝えないと自動圧縮が先回りでは一度も動かない。OpenCode の判定は
@@ -882,9 +904,13 @@ def _model_limits(model: str) -> dict[str, int] | None:
             fire = compaction.threshold(context)
             return {"context": context, "output": output,
                     "input": min(context, fire + OPENCODE_COMPACTION_RESERVED) if fire else max(1, context - output)}
+        from app.models_mgmt import node_router, nodes
+
         match = next(
             (i for i in local_llm.list_instances() if str(i.get("alias") or "") == model), None)
-        if match is not None:
+        if found := node_router.destination(model, usage):      # 別の機械で動く: そのモデルの窓
+            context = int(nodes.fact_of(*found).get("ctx") or 0)
+        elif match is not None:
             context = _window_of(match)
         else:
             # gateway.resolve_instance と同じ候補集合（embedding/reranker は除く）。
@@ -1032,7 +1058,7 @@ def _config_payload(
     if box_link is not None:   # 箱の中の OpenCode は、箱の外の中継（127.0.0.1:<ポート>）だけを見る。鍵は箱へ置かない
         base_url = box_link.box_base("/api/v1/llm/v1")
     local_only = local_only or offline.in_confidential_scope()   # 秘密は全役割をローカルへ（外部のモデルも並べない）
-    limits = _model_limits(model)
+    limits = _model_limits(model, usage) if usage else _model_limits(model)
     payload = {
         "$schema": "https://opencode.ai/config.json",
         "model": f"controldeck/{model}",
@@ -1132,6 +1158,11 @@ def _config_payload(
     for alias in (_local_aliases() if with_local_models else []):
         payload["provider"]["controldeck"]["models"].setdefault(alias, {
             "name": alias, "attachment": True, "modalities": {"input": ["text", "image"], "output": ["text"]},
+            **({"limit": alias_limits} if (alias_limits := _model_limits(alias)) else {}),
+        })
+    for alias, machine in ({} if local_only else _outside_node_models()).items():
+        payload["provider"]["controldeck"]["models"].setdefault(alias, {
+            "name": f"{alias}（{machine}・外部）", "attachment": True, "modalities": {"input": ["text", "image"], "output": ["text"]},
             **({"limit": alias_limits} if (alias_limits := _model_limits(alias)) else {}),
         })
     if not local_only:      # RunPod（外部の GPU）のモデル。ローカルと同じ並びで、秘密・守るプロジェクトでは並べない
@@ -1554,6 +1585,11 @@ def isolation_mode() -> str:
     return "host"
 
 
+def box_missing() -> bool:
+    """箱で動かす設定なのに箱を作れず、囲いなしでも動かさない機械か（全体が隔離の中で動く Mac の常駐など）。"""
+    return host.needs_box and get_settings().get("isolation", "box") == "box" and isolation_mode() != "box"
+
+
 def _opencode_home() -> Path:
     """箱の中の HOME。OpenCode 自身の履歴（~/.local/share/opencode など）は元の場所を共有する。"""
     home = data_dir().resolve() / "sandboxes" / ".opencode-home"
@@ -1675,7 +1711,7 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
     """
     env = {**_runtime_env(runtime, config, project), **(extra_env or {})}
     if isolation_mode() != "box":
-        if host.needs_box and get_settings().get("isolation", "box") == "box":
+        if box_missing():
             raise CodeAgentError("作業を閉じ込める箱が使えないので、OpenCode を動かしません")
         return command, env
     from app.maintenance import sandbox
@@ -1748,6 +1784,8 @@ def _launch(runtime: str, command: list[str], project: Path, config: Path, *,
                         "NO_PROXY": "127.0.0.1,localhost", "no_proxy": "127.0.0.1,localhost",
                         # モデル一覧の取得（models.opencode.ai・models.dev）は許可リスト外で毎回断られ、記録が汚れる（2026-12-02 実機）。同梱の一覧で足りる
                         "OPENCODE_DISABLE_MODELS_FETCH": "1"})
+    if host.shared_loopback and "--standalone" in command:     # 箱の中でつなげる番号が決まっている OS。専用のサーバーをその番号で起こす
+        command = [sys.executable, "-I", str(Path(__file__).with_name("oneshot.py").resolve()), *command]
     argv = sandbox.container_argv(command, workdir=project, writable=writable, readonly=readonly_paths, pod=pod,
                                   overlays=_worktree_dependency_overlays(project),
                                   env=box_env, interactive=interactive, env_file=env_file,
@@ -2158,7 +2196,7 @@ async def run_chat(
     # LLM endpoint（llama.cpp instance）はondemand hookを通らないため先に起動保証する
     from app.models_mgmt import local_llm
 
-    await local_llm.ensure_ready_by_base_url(endpoint, model=model_id)
+    await local_llm.ensure_ready_by_base_url(endpoint, model=model_id, usage="opencode")
     unit = f"cdfeature-opencode-{re.sub(r'[^a-zA-Z0-9_-]', '', job.id)[:24]}"
     command = _run_argv(runtime, binary, instruction[:32_000], model_id, project)
     if session_id:

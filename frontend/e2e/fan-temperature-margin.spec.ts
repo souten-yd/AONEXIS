@@ -7,7 +7,7 @@
 //       「温度追従のマージン」の確認はこのファイルで置き換えた。
 //       API は page.route で模擬する（実機の GPU とファンを動かさない）。
 import { expect, test, type Page } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 
 const BDF = "0000:03:00.0";
 
@@ -90,6 +90,7 @@ for (const width of [320, 1280]) {
     test.skip(!hasSession(), "E2E credentials required");
     await page.setViewportSize({ width, height: 800 });
     await establishSession(page, context);
+    test.skip(await serverIsMac(page), "Mac のファンは macOS が自動で調整し、この設定の画面が無い");
     const state: any = { status: snapshot() };
     await mockFanApi(page, state);
     await page.goto("/settings/hardware");
@@ -127,6 +128,7 @@ test("only the PID control is offered and the history shows each temperature and
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 390, height: 844 });
   await establishSession(page, context);
+  test.skip(await serverIsMac(page), "Mac のファンは macOS が自動で調整し、この設定の画面が無い");
   const state: any = { status: snapshot() };
   await mockFanApi(page, state);
   await page.goto("/settings/hardware");
@@ -155,6 +157,7 @@ test("deviations from the log are shown and the controller is rebuilt from the l
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 320, height: 700 });
   await establishSession(page, context);
+  test.skip(await serverIsMac(page), "Mac のファンは macOS が自動で調整し、この設定の画面が無い");
   const state: any = { status: snapshot() };
   await mockFanApi(page, state);
   await page.goto("/settings/hardware");
@@ -172,6 +175,7 @@ test("auto tuning asks for confirmation, then shows its stage and a cancel butto
   test.skip(!hasSession(), "E2E credentials required");
   await page.setViewportSize({ width: 320, height: 700 });
   await establishSession(page, context);
+  test.skip(await serverIsMac(page), "Mac のファンは macOS が自動で調整し、この設定の画面が無い");
   const state: any = { status: snapshot() };
   await mockFanApi(page, state);
   await page.goto("/settings/hardware");

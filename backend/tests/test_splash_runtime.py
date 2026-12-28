@@ -212,10 +212,11 @@ def test_mac_service_control_only_touches_controldeck_parts(monkeypatch, tmp_pat
 
 def test_the_gpu_of_a_mac_is_read_without_extra_tools(monkeypatch):
     stats = {"Device Utilization %": 33, "In use system memory": 1234}
+    monkeypatch.setattr(macos.smc, "sensors", type("S", (), {"hottest": staticmethod(lambda places: {macos.smc.GPU: 47.5}[places])}))
     monkeypatch.setattr(macos, "_run", lambda *a, **k: (0, plistlib.dumps([{"model": "Apple GPU X", "PerformanceStatistics": stats}]).decode()))
     sample = macos.MacPlatform().gpu()
     assert (sample["name"], sample["utilization_percent"], sample["vram_used_bytes"]) == ("Apple GPU X", 33, 1234)
-    assert sample["vram_total_bytes"] > 0 and sample["temperature_c"] is None
+    assert sample["vram_total_bytes"] > 0 and sample["temperature_c"] == 47.5
     for broken in ((1, ""), (0, "junk"), (0, plistlib.dumps([]).decode())):
         monkeypatch.setattr(macos, "_run", lambda *a, _b=broken, **k: _b)
         assert macos.MacPlatform().gpu() is None

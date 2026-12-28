@@ -52,6 +52,74 @@ def test_build_shape_matches_node_agent_words(fake_machine):
     assert body["power"]["can_suspend"] is False and body["jobs"]["background"] == 2
 
 
+@pytest.fixture()
+def quiet(monkeypatch):
+    """誰も使っていない機械。試験ごとに 1 つずつ使われている状態を足す。"""
+    from types import SimpleNamespace
+
+    import psutil
+
+    from app.addons import registry
+    from app.jobs import service as jobs
+    from app.maintenance import auto_update
+    from app.terminals.manager import manager
+
+    state = SimpleNamespace(terminals=[{"program": "bash", "alive": True, "pid": 11}, {"program": "vim", "alive": False, "pid": 12}], busy_shells=set(), addons=[
+        {"name": "画像", "enabled": True, "host_capabilities": ["resources.acquire"]}, {"name": "物語", "enabled": True, "host_capabilities": ["jobs.write", "files.export"]}, {"name": "止めてある", "enabled": False, "host_capabilities": []},
+        {"name": "動かせない", "enabled": True, "state": "incompatible"}],
+        users=[SimpleNamespace(host=""), SimpleNamespace(host=":0"), SimpleNamespace(host=None)], processes=["sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"], desktop=False)
+    monkeypatch.setattr(jobs, "_jobs", {})
+    real = auto_update.busy_reasons
+    monkeypatch.setattr(auto_update, "busy_reasons", lambda **kw: [r for r in real(**kw) if "Job" in r])      # この機械の LLM・端末の様子は見ない
+    monkeypatch.setattr(manager, "list_sessions", lambda: state.terminals)
+    monkeypatch.setattr(node_status.host, "shell_idle", lambda pid: pid not in state.busy_shells, raising=False)
+    monkeypatch.setattr(node_status.host, "desktop_in_use", lambda: state.desktop, raising=False)
+    monkeypatch.setattr(node_status, "_project_runs", lambda: [])
+    monkeypatch.setattr(registry, "list_addons", lambda: state.addons)
+    monkeypatch.setattr(psutil, "users", lambda: state.users)
+    monkeypatch.setattr(psutil, "process_iter", lambda attrs: [SimpleNamespace(info={"cmdline": [c]}) for c in state.processes] + [SimpleNamespace(info={"cmdline": None})])
+    return state
+
+
+def test_a_quiet_machine_may_be_stopped(quiet):
+    """呼ばれて働く Add-on（GPU を借りる・成果物を書き出す）・動かせない Add-on・待っているだけのシェル・画面に入ったまま触っていない人は数えない。"""
+    assert node_status.in_use() == []
+
+
+@pytest.mark.parametrize("change,word", [
+    ({"terminals": [{"program": "make", "alive": True, "pid": 11}]}, "端末で動いている作業 1 件"),
+    ({"busy_shells": {11}}, "端末で動いている作業 1 件"),                                  # シェルのスクリプトは表示が bash のまま
+    ({"addons": [{"name": "記録係", "enabled": True, "host_capabilities": ["jobs.write", "ai.inference"]}]}, "記録係"),
+    ({"processes": ["sshd: someone@pts/0"]}, "SSH"),
+    ({"processes": ["sshd-session: someone@notty"]}, "SSH"),                              # 端末を持たない rsync・エディタの接続
+    ({"desktop": True}, "画面で使っている人"),
+])
+def test_work_that_would_be_lost_is_counted(quiet, change, word):
+    for name, value in change.items():
+        setattr(quiet, name, value)
+    [reason] = node_status.in_use()
+    assert word in reason
+
+
+def test_what_cannot_be_checked_keeps_the_machine_running(quiet, monkeypatch):
+    monkeypatch.setattr(node_status, "_people", lambda: 1 / 0)
+    monkeypatch.setattr(node_status._people, "__name__", "_people")
+    assert node_status.in_use() == ["使用中かを確かめられない物がある"]
+
+
+def test_the_words_of_a_chat_do_not_leave_the_machine(quiet, monkeypatch, fake_machine):
+    """Job の題名には会話の書き出しや文書名が入る。鍵を持つほかの機械と、司令塔の閲覧だけの利用者には、件数だけを見せる。"""
+    from types import SimpleNamespace
+
+    from app.jobs import service as jobs
+    from app.maintenance import auto_update
+
+    job = SimpleNamespace(status="running", title="AI: だれにも見せない相談", created_at=1.0, last_activity_at=lambda: 1.0)
+    monkeypatch.setattr(jobs, "_jobs", {"a": job, "b": job})
+    assert node_status.in_use() == ["実行中の Job 2 件"] and "相談" not in json.dumps(node_status.build(), ensure_ascii=False)
+    assert "だれにも見せない相談" in auto_update.job_reasons()[0]                           # この機械の更新の画面では、今までどおり題名が分かる
+
+
 def test_build_survives_missing_gpu_and_models(monkeypatch):
     from app.models_mgmt import local_llm
     from app.monitoring.collector import collector
@@ -156,7 +224,7 @@ def test_probe_reads_full_controldeck_node(fresh_nodes):
     assert view["gpu"]["vram_free_mb"] == 900 and view["loaded"] == ["chat-a"]
     assert view["slots_total"] == 4 and view["slots_busy"] == 1
     assert view["info"]["os"] == "linux" and view["model_info"][0]["context_length"] == 4096
-    assert sorted(view["models"]) == ["chat-a", "embed-a"]            # 置いてあるモデルも「持っている」
+    assert view["models"] == ["chat-a"]            # 埋め込みの役は会話のモデルに数えない（役の一覧は infer_models が持つ）
 
 
 def test_probe_still_reads_node_agent_shape(fresh_nodes):
@@ -195,3 +263,5 @@ def test_merge_v1_context_prefers_status_value():
     assert nodes._merge_v1_context([{"id": "a", "context_length": 4096}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 4096}]
     assert nodes._merge_v1_context([{"id": "a", "context_length": None}], [{"id": "a", "ctx": 999}]) == [{"id": "a", "context_length": 999}]
     assert nodes._merge_v1_context(None, [{"id": "a"}, {"id": "b", "ctx": True}, {"id": "c", "ctx": 0}]) is None
+    # 素の llama-server（AONEXIS も代理も無い機械）。これが分からないと、「自動」の依頼をその機械へ回せない
+    assert nodes._merge_v1_context(None, [{"id": "a", "meta": {"n_ctx": 32768, "n_ctx_train": 1048576}}, {"id": "b", "meta": None}, "x"]) == [{"id": "a", "context_length": 32768}]

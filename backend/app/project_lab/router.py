@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 from app.audit import service as audit
 from app.database import get_db
 from app.models import ProjectRun, User
-from app.project_lab import cast_router, export, publish, runs, service
+from app.project_lab import cast_router, export, far_runs, publish, runs, service
 from app.schemas.project_lab import (
     ProjectFileRunCreate, ProjectLabSettingsBody, ProjectPublishBody, ProjectRunCreate,
 )
@@ -143,7 +143,7 @@ def projects(user: User = Depends(require_permission("project_lab.view"))):
 @router.get("/projects/{project_id}")
 def project(project_id: str, user: User = Depends(require_permission("project_lab.view"))):
     try:
-        return service.project_detail(project_id)
+        return {**service.project_detail(project_id), "staysHere": far_runs.stays_here(project_id)}
     except service.ProjectLabError as exc:
         raise _not_found(exc) from exc
 
@@ -430,7 +430,7 @@ def start_project_run(
     try:
         row = runs.start_run(
             db, project_id=project_id, profile_id=body.profile_id,
-            timeout_seconds=body.timeout_seconds, created_by=user.id,
+            timeout_seconds=body.timeout_seconds, created_by=user.id, on=body.on,
         )
     except service.ProjectLabError as exc:
         raise _not_found(exc) from exc
@@ -444,7 +444,7 @@ def start_project_run(
     audit.record(
         db, "project_lab.run.start", user=user, resource_type="project_run",
         resource_id=str(row.id), request=request,
-        metadata={"project_id": project_id, "profile_id": body.profile_id},
+        metadata={"project_id": project_id, "profile_id": body.profile_id, "machine": far_runs.machine(row)},
     )
     return runs.run_out(db, row)
 
@@ -458,7 +458,7 @@ def start_project_file_run(
     try:
         row = runs.start_file_run(
             db, project_id=project_id, artifact_path=body.path,
-            timeout_seconds=body.timeout_seconds, created_by=user.id,
+            timeout_seconds=body.timeout_seconds, created_by=user.id, on=body.on,
         )
     except service.ProjectLabError as exc:
         raise _not_found(exc) from exc
@@ -470,7 +470,7 @@ def start_project_file_run(
         raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit.record(
         db, "project_lab.run.file", user=user, resource_type="project_run",
-        resource_id=str(row.id), request=request, metadata={"project_id": project_id, "path": body.path},
+        resource_id=str(row.id), request=request, metadata={"project_id": project_id, "path": body.path, "machine": far_runs.machine(row)},
     )
     return runs.run_out(db, row)
 

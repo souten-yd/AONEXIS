@@ -15,6 +15,7 @@ import {
   type ProjectLabPublishState,
 } from "../api/projectLab";
 import { CodeViewer } from "../features/projectlab/CodeViewer";
+import { RunMachine } from "../features/projectlab/RunMachine";
 import { BottomSheet, ConfirmDialog, Popover, Skeleton } from "../components/ui";
 import { IconDots, IconDownload, IconPlay, IconRestart, IconSearch, IconStop, IconX } from "../components/icons";
 import { useToasts } from "../stores";
@@ -22,6 +23,8 @@ import { ContextActionsMenu } from "../features/addons/ContextActionsMenu";
 import { WorkspaceLab } from "../features/workflows/WorkspaceLab";
 import { WS_STATES, WorkspaceBadge, WorkspaceResultCard, ago, type WorkspaceProgressItem } from "../features/workflows/DevWorkspace";
 import { LS_CONV } from "../features/workflows/workspaceTargets";
+import { LabNoFiles, LabOverview, LabSide } from "../features/projectlab/LabDesk";
+import { useMediaQuery } from "../hooks/useMediaQuery";
 
 type SheetKind = "projects" | "files" | "info" | "runs" | null;
 /** Project Lab の表示: プロジェクト（CodeDEV）か作業場（AONEXIS 本体の複製の箱）か。一覧は 1 つ（2026-11-28） */
@@ -113,6 +116,7 @@ export default function ProjectLabPage() {
   const [labView, setLabView] = useState<LabView>("projects");
   const [wsName, setWsName] = useState<string | null>(null);
   const navigate = useNavigate();
+  const desk = useMediaQuery("(min-width: 1360px)");
   const { data: appMeta } = useMeta();
   const workspacesAvailable = !!appMeta?.enabled_features?.includes("opencode-v2") && can("terminal.use");
   const wsProgressQuery = useQuery({
@@ -215,8 +219,11 @@ export default function ProjectLabPage() {
     [artifacts, artifactPath],
   );
 
+  // 「実行」を動かす機械（空は仕事の配り方のとおり）。この機械でしか動かせない物では使わない
+  const [machine, setMachine] = useState("");
+  const machineOf = (target: string) => (detail?.staysHere?.[target] ? "" : machine);
   const startFileRun = useMutation({
-    mutationFn: (target: ProjectLabArtifact) => projectLabApi.startFileRun(projectId as string, target.path),
+    mutationFn: (target: ProjectLabArtifact) => projectLabApi.startFileRun(projectId as string, target.path, undefined, machineOf("")),
     onSuccess: (run) => {
       setOpenRun(run.id);
       setSheet("runs");
@@ -226,7 +233,7 @@ export default function ProjectLabPage() {
   });
   const startProfileRun = useMutation({
     mutationFn: (profile: { id: string; type: string }) =>
-      projectLabApi.startRun(projectId as string, profile.id, profile.type === "web" ? 3600 : 600),
+      projectLabApi.startRun(projectId as string, profile.id, profile.type === "web" ? 3600 : 600, machineOf(profile.id)),
     onSuccess: (run) => {
       setOpenRun(run.id);
       setSheet("runs");
@@ -242,7 +249,7 @@ export default function ProjectLabPage() {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950">
+    <div className="pl-root flex h-full min-h-0 flex-col overflow-hidden bg-zinc-100 dark:bg-zinc-950">
       <header className="flex h-12 shrink-0 items-center gap-2 px-2 md:px-3">
         <div className="relative min-w-0 max-w-[60%]">
           <button
@@ -329,6 +336,8 @@ export default function ProjectLabPage() {
                   detail={detail}
                   busy={startProfileRun.isPending}
                   onRunProfile={(profile) => startProfileRun.mutate(profile)}
+                  machine={machine}
+                  onMachine={setMachine}
                   allowExternal={allowExternalAlways}
                   onToggleExternal={(allow) => saveSettings.mutate(allow)}
                   canExport={can("project_lab.export")}
@@ -347,8 +356,8 @@ export default function ProjectLabPage() {
 
       {labView === "projects" && detail && <CastBand project={detail.id} summary={castSummary.data} />}
 
-      <div className="flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3">
-        <aside className="hidden w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex">
+      <div className="pl-body flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3" data-empty={labView === "projects" && !projectsQuery.isLoading && !projectsQuery.error && projects.length === 0}>
+        <aside className="pl-list hidden w-72 shrink-0 flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-zinc-800 dark:bg-zinc-900 md:flex">
           <div className="min-h-0 flex-1 overflow-y-auto p-2">
             {labView === "projects" ? (
               <>
@@ -399,7 +408,7 @@ export default function ProjectLabPage() {
         </aside>
 
         {labView === "workspaces" ? (
-          <section className="relative min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <section className="pl-stage relative min-h-0 min-w-0 flex-1 overflow-y-auto rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <WorkspaceStage
               item={currentWs}
               loading={wsProgressQuery.isLoading}
@@ -408,8 +417,9 @@ export default function ProjectLabPage() {
             />
           </section>
         ) : (
-          <section className="relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
+          <section className="pl-stage relative min-h-0 min-w-0 flex-1 overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm dark:border-zinc-800 dark:bg-zinc-900">
             <Stage
+              desk={desk}
               projectRoot={projectRoot}
               projects={projects}
               loading={projectsQuery.isLoading || (projectId !== null && detailQuery.isLoading)}
@@ -438,12 +448,20 @@ export default function ProjectLabPage() {
                 onReload={() => setReloadToken((value) => value + 1)}
                 onToggleSource={() => setSourceMode((value) => !value)}
                 onRun={() => startFileRun.mutate(artifact)}
+                machine={machine}
+                onMachine={setMachine}
                 onRuns={() => setSheet("runs")}
                 onInfo={() => setSheet("info")}
                 onCast={() => navigate(`/project-lab/${encodeURIComponent(detail.id)}/cast`)}
               />
             )}
           </section>
+        )}
+        {/* PC（1360px〜）: このプロジェクトの今。いまある値を読むだけ（実行・停止には触らない） */}
+        {desk && labView === "projects" && !projectsQuery.isLoading && (
+          <LabSide detail={detail} runs={runs} activeRun={activeRun}
+            castTo={detail && can("project_lab.view") ? `/project-lab/${encodeURIComponent(detail.id)}/cast` : undefined}
+            onOpenRun={(id) => { setOpenRun(id); setSheet("runs"); }} onRuns={() => setSheet("runs")} onInfo={() => setSheet("info")} />
         )}
       </div>
 
@@ -694,8 +712,9 @@ function FileRow({ artifact, selected, onSelect }: { artifact: ProjectLabArtifac
 
 function Stage({
   projects, loading, error, detail, artifact, sourceMode, reloadToken, fit, externalAllowed,
-  onAllowExternal, projectRoot,
+  onAllowExternal, projectRoot, desk,
 }: {
+  desk: boolean;
   projects: ProjectLabSummary[];
   loading: boolean;
   error: unknown;
@@ -717,6 +736,7 @@ function Stage({
     );
   }
   if (projects.length === 0) {
+    if (desk) return <LabOverview projectRoot={projectRoot} />;
     return (
       <Centered>
         <p className="text-base font-semibold">プロジェクトがありません</p>
@@ -725,6 +745,7 @@ function Stage({
     );
   }
   if (!detail || !artifact) {
+    if (desk) return <LabNoFiles castTo={detail ? `/project-lab/${encodeURIComponent(detail.id)}/cast` : undefined} />;
     return (
       <Centered>
         {detail && (
@@ -896,7 +917,7 @@ function TableView({ value }: { value: unknown }) {
 }
 
 function Dock({
-  detail, artifact, sourceMode, fit, onToggleFit, running, onFiles, onReload, onToggleSource, onRun, onRuns, onInfo, onCast,
+  detail, artifact, sourceMode, fit, onToggleFit, running, onFiles, onReload, onToggleSource, onRun, machine, onMachine, onRuns, onInfo, onCast,
 }: {
   detail: ProjectLabDetail;
   artifact: ProjectLabArtifact;
@@ -908,6 +929,8 @@ function Dock({
   onReload: () => void;
   onToggleSource: () => void;
   onRun: () => void;
+  machine: string;
+  onMachine: (machine: string) => void;
   onRuns: () => void;
   onInfo: () => void;
   onCast: () => void;
@@ -951,7 +974,11 @@ function Dock({
   }
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex justify-center p-3">
+    <div className="pointer-events-none absolute inset-x-0 bottom-0 flex flex-col items-center gap-1.5 p-3">
+      {artifact.runnable && (
+        <RunMachine stays={detail.staysHere?.[""]} value={machine} onChange={onMachine}
+          className="pointer-events-auto w-full max-w-sm rounded-2xl border border-zinc-200/80 bg-white/90 p-2 shadow-lg backdrop-blur dark:border-zinc-700/70 dark:bg-zinc-900/90" />
+      )}
       <div className="pointer-events-auto flex max-w-full items-center gap-1 rounded-2xl border border-zinc-200/80 bg-white/90 p-1.5 shadow-lg backdrop-blur dark:border-zinc-700/70 dark:bg-zinc-900/90">
         <button
           type="button"
@@ -1148,12 +1175,14 @@ function FilesSheet({
 }
 
 function InfoPanel({
-  detail, busy, onRunProfile, allowExternal, onToggleExternal, canExport, canPublish,
+  detail, busy, onRunProfile, machine, onMachine, allowExternal, onToggleExternal, canExport, canPublish,
   canDelete, onDelete, canRename, onRename, castStart,
 }: {
   detail: ProjectLabDetail;
   busy: boolean;
   onRunProfile: (profile: { id: string; type: string }) => void;
+  machine: string;
+  onMachine: (machine: string) => void;
   allowExternal: boolean;
   onToggleExternal: (allow: boolean) => void;
   canExport: boolean;
@@ -1187,6 +1216,7 @@ function InfoPanel({
       {profiles.length > 0 && (
         <div className="mt-4 space-y-2">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">実行profile</h3>
+          {profiles.some((profile) => !detail.staysHere?.[profile.id]) && <RunMachine value={machine} onChange={onMachine} />}
           {profiles.map((profile) => {
             const runnable = ["cli", "test", "web"].includes(profile.type) && profile.command.length > 0 && profile.secretRefs.length === 0;
             return (
@@ -1204,6 +1234,7 @@ function InfoPanel({
                   </button>
                 </div>
                 <p className="mt-1 break-all font-mono text-[10px] text-zinc-400">{profile.command.join(" ") || "commandなし"}</p>
+                {runnable && detail.staysHere?.[profile.id] && <RunMachine stays={detail.staysHere[profile.id]} value="" onChange={onMachine} className="mt-1" />}
               </div>
             );
           })}
@@ -1812,6 +1843,7 @@ function RunsSheet({
         <>
           <div className="mb-2 flex flex-wrap items-center gap-2">
             <StatusChip status={current.status} />
+            {current.machine && <span data-run-on className="min-w-0 truncate text-xs font-semibold">{current.machine}</span>}
             <span className="num text-[11px] text-zinc-400">
               {new Date(current.startedAt).toLocaleString("ja-JP")}
               {current.elapsedMs !== null ? ` · ${current.elapsedMs} ms` : " · 実行中"}

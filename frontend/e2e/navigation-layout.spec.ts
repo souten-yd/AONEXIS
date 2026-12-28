@@ -68,7 +68,7 @@ test("uses one page-title layout without horizontal overflow", async ({ page }) 
       await expect(page.locator("[data-shell-topbar] h1")).toHaveCount(1);
       await expect(heading).toHaveCSS("font-size", "18px");
       await expect(heading).toHaveCSS("line-height", "28px");
-      expect((await heading.boundingBox())!.y).toBeGreaterThanOrEqual(0);
+      await expect.poll(async () => (await heading.boundingBox())?.y ?? -1).toBeGreaterThanOrEqual(0);
       const layout = await page.evaluate(() => ({
         viewport: window.innerWidth,
         document: document.documentElement.scrollWidth,

@@ -83,12 +83,7 @@ def test_book_job_takes_an_upload_id_and_discards_the_copy(admin_client, monkeyp
     from app.jobs import service as jobs
 
     up = _post(admin_client, "本.pdf", PDF).json()
-    made, calls = [], []
-
-    class FakeJob:
-        id = "job-u"
-
-    monkeypatch.setattr(jobs, "create", lambda kind, label, run, **kw: (made.append(run), FakeJob())[1])
+    calls = []
 
     async def fake_ingest(collection, p, **kw):
         calls.append((collection, p.name, p.read_bytes()))
@@ -96,8 +91,14 @@ def test_book_job_takes_an_upload_id_and_discards_the_copy(admin_client, monkeyp
 
     monkeypatch.setattr(register, "ingest_file", fake_ingest)
     r = admin_client.post("/api/v1/knowledge/books/pdf-jobs", json={"upload_id": up["upload_id"], "title": "T"}, headers=CSRF_HEADERS)
-    assert r.status_code == 201
-    asyncio.run(made[0](FakeJob()))
+    assert r.status_code == 201, r.text
+    job = jobs.get(r.json()["job_id"])
+
+    async def finish():
+        await asyncio.wait_for(job.task, 10)
+
+    admin_client.portal.call(finish)
+    assert job.status == "succeeded", job.error
     assert calls == [("books", up["name"], PDF)]               # 既存の ingest_file（判定シートの経路）へ渡る
     assert not (upload.root() / up["upload_id"]).exists()      # 済んだら一時の写しは消える
 
@@ -146,7 +147,12 @@ def test_upload_is_audited(admin_client):
     from app.database import SessionLocal
     from app.models import AuditLog
 
-    _post(admin_client, "a.pdf", PDF)
-    with SessionLocal() as db:
-        row = db.query(AuditLog).filter(AuditLog.action == "knowledge.upload").order_by(AuditLog.id.desc()).first()
-    assert row is not None and "a.pdf" in (row.metadata_json if hasattr(row, "metadata_json") else str(row.__dict__))
+    up = _post(admin_client, "a.pdf", PDF)
+    assert up.status_code == 201
+    try:
+        with SessionLocal() as db:
+            row = db.query(AuditLog).filter(AuditLog.action == "knowledge.upload").order_by(AuditLog.id.desc()).first()
+        assert row is not None and "a.pdf" in (row.metadata_json if hasattr(row, "metadata_json") else str(row.__dict__))
+    finally:
+        # Leave no synthetic product upload behind for other API tests.
+        upload.discard(up.json()["upload_id"])

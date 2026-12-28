@@ -77,9 +77,9 @@ export function GenStatsBadge({ stats, busy }: {
     );
   }
   const done = stats.phase === "done" || !busy;
-  // 順番待ちは「何を待っているか」が要点なので、バックエンドの文言（順番待ち（○○の起動の終わりを待っています））をそのまま出す。
+  // 答えが始まるまでは「どの機械で・何を待っているか」が要点なので、バックエンドの文言（推論 PC を起こしています・順番待ち（…））をそのまま出す。
   const label = done ? "完了" : stats.phase === "tool" && stats.detail ? `${stats.detail} を実行中`
-    : stats.phase === "queued" && stats.detail ? stats.detail : PHASE_LABEL[stats.phase] ?? "生成中";
+    : ["loading", "queued", "waiting", "prefill", "retry"].includes(stats.phase) && stats.detail ? stats.detail : PHASE_LABEL[stats.phase] ?? "生成中";
   const dot = done ? "bg-zinc-400" : stats.phase === "thinking" ? "animate-pulse bg-violet-500"
     : ["loading", "queued", "waiting", "prefill", "retry"].includes(stats.phase) ? "animate-pulse bg-amber-500" : "animate-pulse bg-emerald-500";
   // コンテキストの使用量の分子。OpenCode は used_tokens（直近 step の入力＋その後の生成）を送る:
@@ -499,7 +499,7 @@ export function MessageBubble({
         {msg.connectionState === "reconnecting" && (
           <p className="text-[11px] font-medium text-amber-600 dark:text-amber-400" role="status">接続を復旧しています。生成はサーバー側で継続中です…</p>
         )}
-        {(msg.plan || msg.research || (msg.progress && msg.progress.length > 0)) && (
+        {(msg.plan || msg.research || msg.progress?.some((p) => p.phase !== "team_draft")) && (
           /* 機能選択判断は選択結果のみ表示し、理由・計画・統計はタップで展開する */
           <details className="w-fit max-w-full rounded-xl border border-accent-200 bg-accent-50/50 px-3 py-1.5 open:w-full dark:border-accent-900 dark:bg-accent-950/20">
             <summary className="cursor-pointer text-xs font-semibold text-accent-700 dark:text-accent-300">
@@ -705,6 +705,9 @@ export function MessageBubble({
         className="mt-1 inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-accent-600 px-3.5 text-sm font-semibold text-white shadow-sm hover:bg-accent-700 [@media(pointer:coarse)]:min-h-11">
         <span aria-hidden>🛠️</span>このプランで作る（ビルドに切り替えて送る）
       </button>
+    )}
+    {msg.answered?.away && (
+      <p data-answered className="break-words text-[11px] text-zinc-500 dark:text-zinc-400">{[msg.answered.machine, msg.answered.model].filter(Boolean).join(" · ")}</p>
     )}
     {!msg.streaming && !!msg.protectedHidden && <HiddenProtectedNotice count={msg.protectedHidden} msg={msg} />}
     {!msg.streaming && (msg.memoryUsed || msg.memoryCreated) && <MemoryUsed conversationId={conversationId} count={msg.memoryUsed?.count ?? 0}

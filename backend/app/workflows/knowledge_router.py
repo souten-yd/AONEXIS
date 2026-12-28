@@ -192,6 +192,14 @@ async def restore_collection(
     return out
 
 
+class _UrlAcquisitionTimeout(Exception):
+    """Only a typed collector timeout may select the fixed safe retry advice."""
+
+
+def _robots_denied_message(host: str) -> str:
+    return f"{host} は、このページの機械での読み取りを断っています（robots.txt）。"
+
+
 async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job, scope, authorized) -> tuple[dict, str]:
     """One live URL job, sealed download and exact current collection admission."""
     from app.knowledge import ingest_resume, intake, store as kstore, upload, url_origin
@@ -229,7 +237,9 @@ async def _ingest_url_pdf(name: str, body: DocumentAdd, user, job, scope, author
         return await ingest_resume.pdf_runner(params, processing_scope=scope)(job), authorized.origin.url
     except kstore.KnowledgeError as exc:
         raise rag.RagError(str(exc)) from None
-    except save.SaveError:
+    except save.SaveError as exc:
+        if exc.status == "timeout":
+            raise _UrlAcquisitionTimeout() from None
         raise rag.RagError("PDF の取得に失敗しました。") from None
     except Exception:
         raise rag.RagError("PDF の取り込みに失敗しました。") from None
@@ -272,7 +282,9 @@ async def _ingest_body(name: str, body: DocumentAdd, user, progress=lambda messa
             await asyncio.to_thread(intake.verify_processing_scope, scope, job=job, request_user_id=user.id)
             page = await st.fetch_document(authorized.requested, stop_at_pdf=original)
         except st.SiteRefused as exc:
-            raise st.SiteRefused(f"https://{exc.host}/" if re.fullmatch(r"[A-Za-z0-9.:-]+", exc.host) else authorized.origin.url, "サイトが取得を拒否しました。") from None
+            host = exc.host if re.fullmatch(r"[A-Za-z0-9.:-]+", exc.host) else urlsplit(authorized.origin.url).hostname
+            safe_url = f"https://[{host}]/" if ":" in host else f"https://{host}/"
+            raise st.SiteRefused(safe_url, _robots_denied_message(host)) from None
         except st.ScrapeError:
             raise rag.RagError("URL の取得に失敗しました。") from None
         except kstore.KnowledgeError as exc:
@@ -391,12 +403,15 @@ async def ingest_job(
             raise HTTPException(status_code=422, detail=str(exc)) from None
         except HTTPException as exc:
             if exc.status_code == 409:
-                raise HTTPException(status_code=409, detail={"code": "robots_denied", "host": urlsplit(authorized.origin.url).hostname, "message": "サイトが取得を拒否しました。"}) from None
+                host = urlsplit(authorized.origin.url).hostname
+                raise HTTPException(status_code=409, detail={"code": "robots_denied", "host": host, "message": _robots_denied_message(host)}) from None
             raise HTTPException(status_code=exc.status_code, detail="URL の取得を開始できません。") from None
 
     async def run(job: jobs.Job) -> dict:
         try:
             out, _source = await _ingest_body(name, body, user, lambda message, done: job.set_progress(message, done, 3), job, preflight=preflight)
+        except _UrlAcquisitionTimeout:
+            raise rag.RagError("PDF の取得が期限内に終わらないため、やめました。端末へ保存してから、ファイルとして入れてください") from None
         except Exception:
             if body.url:
                 raise rag.RagError("URL の取り込みに失敗しました。") from None

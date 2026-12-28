@@ -716,6 +716,57 @@ def test_diagram_readiness_comes_from_owned_reply_not_job(admin_client, monkeypa
             assert event["knowledge_sources"] == ([source] if expected else [])
 
 
+@pytest.mark.parametrize("mode, job_state", [("web", "gone"), ("web", "live"), ("web", "truncated"), ("code", "gone"), ("web", "replaced")])
+def test_reconnected_stream_restores_records_sent_only_once(admin_client, monkeypatch, mode, job_state):
+    """目的: 切れている間に 1 度だけ流れた引用元（OpenCode は道具・許可・予定も）が、つなぎ直した画面へ届く。
+    根拠: 2026-12-26 の不具合（iPhone が眠り、つなぎ直した後の本文に [R1] だけが残った）。
+    対象: file:backend/app/workflows/chat_persist.py
+    評価: 終わった後・生成中・記録が追い越された後のどれでも snapshot に載る。別の回へ差し替わった発言の分は最後の snapshot に載せない。"""
+    import json
+    import secrets
+    from types import SimpleNamespace
+
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+    from app.workflows import chat_persist
+
+    conv = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+    message_id = secrets.token_hex(8)
+    sources = [{"reference_id": "R1", "title": "架空の資料", "url": "https://example.invalid/a"}]
+    code = {"tools": [{"id": "t1", "name": "bash", "status": "completed"}],
+            "permissions": [{"id": "p1", "status": "pending"}], "todos": [{"content": "架空の作業", "status": "pending"}]}
+    with SessionLocal() as db:
+        db.add(ChatMessage(id=message_id, conversation_id=conv, role="assistant", content="晴れです。[R1]", job_id="resume-job",
+                           status="completed", meta_json=json.dumps({"mode": mode, "sources": sources, **code})))
+        db.commit()
+
+    reads = iter([([], 5, True), ([], 5, False)] if job_state == "truncated" else [([], 5, False)])
+    job = SimpleNamespace(status="succeeded", error="", event_offset=0, event_sequence=5, events_since=lambda _: next(reads))
+
+    async def wait_events(*_, **__):
+        if job_state == "replaced":
+            with SessionLocal() as db:
+                db.get(ChatMessage, message_id).job_id = "other-job"
+                db.commit()
+
+    monkeypatch.setattr(chat_persist.jobs, "get", lambda _: None if job_state == "gone" else job)
+    monkeypatch.setattr(chat_persist.jobs, "wait_events", wait_events)
+    packets = []
+    with admin_client.websocket_connect(f"/api/v1/chat/messages/{message_id}/stream") as ws:
+        while not packets or packets[-1]["type"] != "done":
+            packets.append(ws.receive_json())
+    snapshots = packets[:-1]
+    assert len(snapshots) == {"gone": 1, "live": 2, "truncated": 3, "replaced": 2}[job_state]
+    assert {p["type"] for p in snapshots} == {"snapshot"}
+    kept = snapshots[:-1] if job_state == "replaced" else snapshots
+    for packet in kept:
+        assert packet["content"] == "晴れです。[R1]" and packet["sources"] == sources
+        # 通常の回答の道具の記録は、画面が開くときと同じ読み口でだけ出す
+        assert {key: packet[key] for key in code if key in packet} == (code if mode == "code" else {})
+    if job_state == "replaced":
+        assert not {"sources", "research_progress", *code} & set(snapshots[-1])
+
+
 @pytest.mark.parametrize("route", ["local", "cloud", "denied", "failed", "stopped"])
 def test_real_chat_search_numbers_only_completed_authorized_knowledge(admin_client, monkeypatch, route):
     """Send, search real synthetic book index twice, then check owner WS and persisted reply."""

@@ -418,7 +418,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
 }
 
 for (const [width, height, egress] of [[1280, 900, false], [320, 700, true]] as const) {
-  test(`ニュース設定: 取るタイミング・まとめ・モデル（AI を使う作業へ移した）（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ? "あり" : "なし"}）`, async ({ page, context }) => {
+  test(`ニュース設定: 取るタイミング・まとめ・モデル（時刻は自動の予定・入切は AI の使い方）（無料の印・許可が無い案内）・RAG（${width}px・許可${egress ? "あり" : "なし"}）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height });
     const { savedSettings } = await mockNews(page, { egress });
@@ -430,22 +430,27 @@ for (const [width, height, egress] of [[1280, 900, false], [320, 700, true]] as 
     await establishSession(page, context);
     await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "1"));      // ホームの間隔はエキスパートで出す
     await page.goto("/settings/news");
-    await expect(page.getByRole("heading", { name: "記事を取るタイミング" })).toBeVisible();
+    await expect(page.getByRole("heading", { name: "記事を取る間隔と下ごしらえ" })).toBeVisible();
+    await expect(page.getByTestId("news-digest-summary")).toContainText("日刊 06:30");
+    await expect(page.getByLabel("ホームのフィードの更新の間隔")).toHaveCount(0);       // 読み手の無い欄は消した（2026-12-26）
+    // 時刻を決める場所は「自動の予定」の 1 つ。欄を離れた・押したところで保存する
+    await page.getByTestId("news-digest-summary").click();
+    await expect(page).toHaveURL(/settings\/schedule$/);
     await expect(page.getByLabel("日刊の時刻")).toHaveValue("06:30");
     await expect(page.getByLabel("週刊の曜日")).toHaveValue("0");
     await expect(page.getByLabel("週刊の時刻")).toHaveValue("07:00");
-    await expect(page.getByRole("button", { name: "今すぐ日刊のまとめを作る" })).toBeVisible();
-    // 入切とモデルは「AI を使う作業」に集約。ここでは時刻と重点だけを決め、案内を出す（2026-12-23）
-    await expect(page.getByTestId("digest-ai-note")).toContainText("AI を使う作業");
-    await expect(page.getByRole("checkbox", { name: /日刊のまとめ/ })).toHaveCount(0);
-    // 更新の設定を変えて保存（記事のタブ）
-    await page.getByLabel("ホームのフィードの更新の間隔").fill("5");
     await page.getByLabel("日刊の時刻").fill("05:45");
+    await page.getByLabel("日刊の時刻").blur();
+    await expect.poll(() => savedSettings.at(-1)).toMatchObject({ digest_daily: { time: "05:45" } });
     await page.getByLabel("週刊の曜日").selectOption("4");
+    await expect.poll(() => savedSettings.at(-1)).toMatchObject({ digest_weekly: { weekday: 4 } });
     await page.getByRole("checkbox", { name: /取得しない時間帯を決める/ }).check();
-    await page.getByRole("button", { name: "保存", exact: true }).first().click();
-    await expect.poll(() => savedSettings.length).toBe(1);
-    expect(savedSettings[0]).toMatchObject({ feed_refresh_minutes: 5, digest_daily: { time: "05:45" }, digest_weekly: { weekday: 4 }, quiet: { enabled: true } });
+    await expect.poll(() => savedSettings.at(-1)).toMatchObject({ quiet: { enabled: true } });
+    // ニュースの面には今の値と行き先。重点と「今すぐ作る」はここに残る
+    await page.goto("/settings/news");
+    await expect(page.getByRole("button", { name: "今すぐ日刊のまとめを作る" })).toBeVisible();
+    await expect(page.getByTestId("digest-ai-note")).toContainText("AI の使い方");
+    await expect(page.getByRole("checkbox", { name: /日刊のまとめ/ })).toHaveCount(0);
     // LLM: 無料が先で「無料」「有料」の印（まとめの案内から移る）
     await page.getByTestId("digest-ai-note").getByRole("link").click();
     await expect(page).toHaveURL(/settings\/aitasks/);
@@ -469,8 +474,7 @@ for (const [width, height, egress] of [[1280, 900, false], [320, 700, true]] as 
     await expect(page.getByRole("heading", { name: "検索（RAG）への蓄積" })).toBeVisible();
     await page.getByLabel("古い記事を消すときの RAG").selectOption("delete");
     await page.getByRole("button", { name: "保存", exact: true }).first().click();
-    await expect.poll(() => savedSettings.length).toBe(2);
-    expect(savedSettings[1]).toMatchObject({ rag: { on_prune: "delete" } });
+    await expect.poll(() => savedSettings.at(-1)).toMatchObject({ rag: { on_prune: "delete" } });
     expect(await noOverflow(page)).toBe(true);
     await shot(page, `test-results/news-settings-llm-${width}.png`);
   });
@@ -521,7 +525,7 @@ for (const [width, height] of [[1280, 900], [320, 700]] as const) {
     await expect(mark).toBeVisible();
     await mark.locator("summary").click();
     await expect(mark).toContainText("Performance work for gfx1201");
-    // 設定: 重点の欄・外部へ送られる旨の説明（下ごしらえの入切は「AI を使う作業」）
+    // 設定: 重点の欄・外部へ送られる旨の説明（下ごしらえの入切は「AI の使い方」）
     await page.goto("/settings/news");
     await expect(page.getByTestId("digest-focus-note")).toContainText("外部のモデルを選ぶと、この文も送られます");
     await page.getByTestId("digest-focus").fill("AI 技術の最新動向\nAI モデルの最新動向");

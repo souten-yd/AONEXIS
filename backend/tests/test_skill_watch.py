@@ -122,6 +122,27 @@ def test_old_vendor_rows_are_dropped_and_same_signals_become_one_notice(installe
     assert "画像・音楽・効果音 ほか 1 本" in notice["title"] and "外へは出ていません" in notice["message"]
 
 
+def test_closing_a_grouped_notice_marks_every_member_as_read(installed, admin_client, monkeypatch, tmp_path):
+    """目的: ホームで 1 行にまとめた検知を × で閉じると、その中身が全部既読になること。
+    根拠: 2026-12-26 利用者「MAC で要対応が出ており、消せない」。4 本のスキルに付いた同じ検知を、診断で 1 本ずつ既読にするしかなかった。
+    対象: feature:skills, file:backend/app/skills/watch.py, file:backend/app/alerts/home_notice.py。評価: まとめた 4 件だけが既読になり、別の検知は残る。"""
+    from app.alerts import home_notice
+    from tests.test_skill_scan import CSRF_HEADERS
+
+    monkeypatch.setattr(home_notice, "_path", lambda: tmp_path / "dismissed.json")
+    row = {"kind": "gate_denied", "details": {"守る資料の指紋 gateway": 130}, "count": 130, "first_at": 5.0, "last_at": 9.0, "acked_at": 0}
+    keys = ["sk-a", "sk-b", "sk-c", "sk-d"]
+    stored = {k: {**row, "key": k, "skill_id": k} for k in keys} | {"sk-z": {**row, "key": "sk-z", "skill_id": "sk-z", "count": 2}}
+    watch._write("watch.json", {"signals": stored})
+    monkeypatch.setattr(watch, "signals", lambda include_acked=True: [
+        {**r, "skill_name": r["key"], "level": "attention"} for r in watch._read("watch.json")["signals"].values() if include_acked or not r["acked_at"]])
+    group = next(n for n in watch.notices() if n["key"].startswith("skill:sg-"))
+    assert admin_client.post("/api/v1/home-notices/dismiss", json={"key": group["key"]}, headers=CSRF_HEADERS).status_code == 200
+    after = watch._read("watch.json")["signals"]
+    assert all(after[k]["acked_at"] for k in keys) and not after["sk-z"]["acked_at"]
+    assert [n["key"].split(":")[1] for n in watch.notices()] == ["sk-z"]
+
+
 def test_gate_denial_marks_only_skills_of_running_runs(installed):
     assert watch.note_gate_denied("守る資料の指紋") == 0 and watch.signals() == []
     watch.begin_run("opencode", "run7", [SKILL_ID])

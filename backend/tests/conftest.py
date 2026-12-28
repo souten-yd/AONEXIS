@@ -1,3 +1,4 @@
+import logging
 import os
 import tempfile
 import shutil
@@ -143,6 +144,17 @@ from app.main import app  # noqa: E402
 CSRF_HEADERS = {"X-Requested-With": "ControlDeck"}
 
 
+class _LoggerTable(dict):
+    """全 logger の一覧。pytest は試験の段ごとにこれを写さずに回すので、その間にアプリの裏の thread が部品を
+    読み込む（logger が増える）と、合格した試験が片付けだけ落ちた（2026-12-27）。回す時に写しを渡す。"""
+
+    def values(self):
+        return list(super().values())
+
+
+logging.Logger.manager.loggerDict = _LoggerTable(logging.Logger.manager.loggerDict)
+
+
 @pytest.fixture
 def linux_host(monkeypatch):
     """Linux の箱・予約の引数を確かめる試験を、macOS で流しても Linux の窓口の答えにする。"""
@@ -209,6 +221,29 @@ def admin_client(client):
     return client
 
 
+@pytest.fixture
+def run_knowledge_job(admin_client):
+    """Use the normal queue and authenticated test owner for reader work."""
+    import asyncio
+
+    from app.jobs import service as jobs
+    from app.models import User
+
+    with SessionLocal() as db:
+        owner = db.query(User).filter(User.username == "admin").one().id
+
+    async def start(kind, runner):
+        job = jobs.create(kind, "fixture reader", runner, owner_user_id=owner)
+        for _ in range(2000):
+            if job.status not in ("queued", "running"):
+                break
+            await asyncio.sleep(.005)
+        assert job.status == "succeeded", job.error
+        return job.result
+
+    return lambda kind, runner: admin_client.portal.call(start, kind, runner)
+
+
 @pytest.fixture(autouse=True)
 def _notify_at_noon():
     """通知のお休みモード（既定 22:00〜07:00）で、夜に流した試験だけ落ちないよう、時計を昼に固定する。
@@ -223,6 +258,18 @@ def _notify_at_noon():
     events.local_now = lambda: datetime(2026, 11, 23, 12, 0)
     yield
     events.local_now = original
+
+
+@pytest.fixture(autouse=True)
+def _platform_as_it_was():
+    """platforms.host に差し替えた値を、次の試験へ持ち越さない。class の値を instance で差し替えると、monkeypatch は戻すときに
+    instance へ書くので、後の試験が class を差し替えても効かなくなる（2026-12-28、全試験で 2 件落ちた）。monkeypatch は使わない（上と同じ理由）。"""
+    from app.platforms import host
+
+    before = dict(vars(host))
+    yield
+    vars(host).clear()
+    vars(host).update(before)
 
 
 @pytest.fixture(autouse=True)
@@ -288,9 +335,11 @@ def _no_real_private_catalog():
         raise private_catalog.PrivateCatalogError("試験は本物の gh を呼ばない")
 
     private_catalog._gh, private_catalog._found = blocked, None
+    private_catalog._asking.clear()
     yield
     private_catalog._gh, private_catalog._found = original, None
-    for key in registry._private_features:
+    private_catalog._asking.clear()
+    for key in set(registry.FEATURES) - registry._PUBLIC_FEATURES:      # 途中で見えなくなった物も、FEATURES には残っている
         registry.FEATURES.pop(key, None)
     registry.KNOWN_FEATURES = registry.KNOWN_FEATURES - registry._private_features
     registry._private_features = set()
@@ -387,12 +436,13 @@ def pytest_configure(config):
 @pytest.fixture(autouse=True)
 def _reset_shutdown_state():
     """終了の印を試験ごとに戻す。lifespan を閉じた試験（TestClient）が印を立てたままだと、後の試験の
-    チーム通知（team_watch.send）やリーダーの wait が「終了中」と見て何もしなくなる（2026-11-29）。"""
-    from app.maintenance import shutdown
+    チーム通知（team_watch.send）やリーダーの wait が「終了中」と見て何もしなくなる（2026-11-29）。
+    Job の側の印も戻す（残ると、ほかの機械から任された仕事を「手一杯」と断る。2026-12-28 CI で 9 件）。"""
+    from app.jobs import service as jobs
 
-    shutdown.reset()
+    jobs.begin_startup()
     yield
-    shutdown.reset()
+    jobs.begin_startup()
 
 
 class _FakeBoxRun:

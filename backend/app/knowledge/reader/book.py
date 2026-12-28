@@ -2,6 +2,8 @@
 扱いの既定（守る資料）は intake の方針の値で決める（reader/register.py → intake）。ここは判定しない。"""
 from __future__ import annotations
 
+from app.knowledge.source_snapshot import pdfium_input
+
 import re
 import io
 import time
@@ -21,7 +23,7 @@ def pdf_toc(path: Path) -> list[dict]:
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない
-        pdf = pypdfium2.PdfDocument(str(path))
+        pdf = pypdfium2.PdfDocument(pdfium_input(path))
         try:
             out = []
             for bm in pdf.get_toc(max_depth=2):
@@ -40,7 +42,7 @@ def pdf_info(path: Path) -> dict:
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない
-        pdf = pypdfium2.PdfDocument(str(path))
+        pdf = pypdfium2.PdfDocument(pdfium_input(path))
         try:
             md = pdf.get_metadata_dict()
             return {"title": (md.get("Title") or "").strip(), "author": (md.get("Author") or "").strip()}

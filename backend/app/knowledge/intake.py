@@ -336,10 +336,20 @@ def _asset_actor(job, collection: str, collection_kind: str, *, request_user_id:
     from app.security.deps import user_permissions
     from app.auth.policy import totp_required_for
 
+    # The reader adds a trusted progress prefix, not a new execution principal.
+    # Never unwrap arbitrary lookalike objects or skip the registered identity.
+    from app.knowledge.reader.refresh import _Prefixed
+    if type(job) is _Prefixed:
+        if not isinstance(job._job, jobs.Job):
+            raise store.KnowledgeError("取り込みを実行する利用者を確認できません")
+        job = job._job
+    if job is not None and not isinstance(job, jobs.Job):
+        raise store.KnowledgeError("取り込みを実行する利用者を確認できません")
     kind = job.kind if job is not None else "request"
-    permission = ("settings.manage" if kind in ("knowledge.rebuild", "knowledge.reader_refresh")
-                  else "workflows.edit")
-    if job is not None and (kind not in ("knowledge.pdf", "knowledge.standard", "knowledge.rebuild", "knowledge.reader_refresh", "rag.ingest_url")
+    management_kinds = ("knowledge.rebuild", "knowledge.reader_refresh", "knowledge.table_refine")
+    permission = "settings.manage" if kind in management_kinds else "workflows.edit"
+    source_kind = kind == "patents.fetch" and collection == "standards" and collection_kind == "standard"
+    if job is not None and ((not source_kind and kind not in (*management_kinds, "knowledge.pdf", "knowledge.standard", "rag.ingest_url"))
             or not job.owner_user_id or jobs.get(job.id) is not job or job.status != "running"
             or job.cancel_requested or job.pause_requested
             or (request_user_id is not None and job.owner_user_id != request_user_id)):

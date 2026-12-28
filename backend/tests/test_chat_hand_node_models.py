@@ -41,7 +41,7 @@ def test_hand_node_model_is_listed_and_becomes_auto(mocks):
     listed = _choices()
     assert list(listed) == ["auto", "mock-m"]
     assert "mock-m" in listed["auto"]["hint"]
-    assert gateway.settle_auto("auto") == gateway.settle_auto("") == "mock-m"
+    assert gateway.settle_auto("auto") == gateway.settle_auto("") == gateway.settle_auto(gateway.RETIRED_DEFAULT_MODEL) == "mock-m"      # 古い既定の名前も「自動」と同じ
     assert gateway.resolve_internal_target(gateway.base_url(), "auto") == (gateway.base_url(), "mock-m")
     # 秘密の会話でも、手元のノードなので使える
     assert caller_tier.tier_of_target(gateway.base_url(), "auto") == caller_tier.LOCAL
@@ -85,5 +85,5 @@ def test_gateway_auto_request_reaches_the_node(admin_client, mocks):
 def test_names_are_short(monkeypatch):
     from app.workflows.router import _model_labels
 
-    monkeypatch.setattr(nodes, "hand_models", lambda: ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"])
+    monkeypatch.setattr(nodes, "hand_models", lambda **_: ["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"])
     assert _model_labels()["unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_XL"] == "Qwen4-35B-A3B UD-Q4_K_XL"

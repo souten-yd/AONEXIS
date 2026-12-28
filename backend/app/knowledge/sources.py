@@ -556,7 +556,11 @@ async def ingest(records: list[dict], job=None) -> dict:
             if rec.get("doc") is None:
                 refs.append({"ref": "", "new": False, "title": rec["title"], "kind": "standard", "error": rec.get("error", "")})
                 continue
-            res = await public_standards.register_doc(rec["doc"])
+            # Keep authenticated source-fetch ownership through the standard
+            # admission. Existing scheduler/watch authorization needs its own
+            # contract; this narrow route cannot bless an ownerless watch.
+            source_job = job if getattr(job, "kind", None) == "patents.fetch" else None
+            res = await public_standards.register_doc(rec["doc"], job=source_job)
             if res.get("ref"):
                 added += 1
             refs.append({"ref": res.get("ref", ""), "new": bool(res.get("ref")), "title": rec["title"], "kind": "standard",

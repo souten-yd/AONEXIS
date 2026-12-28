@@ -41,12 +41,13 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def _snapshot_sqlite(src: Path, dst: Path) -> None:
-    source = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30)
+def snapshot_sqlite(src: Path, dst: Path, *, check: bool = True) -> None:
+    """動いている SQLite の、一貫した写しを作る。check=False は、受け取る側で確かめるとき（standby/snapshot.py）。"""
+    source = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
     target = sqlite3.connect(dst)
     try:
         source.backup(target)
-        ok = target.execute("PRAGMA quick_check").fetchone()[0]
+        ok = target.execute("PRAGMA quick_check").fetchone()[0] if check else "ok"
     finally:
         target.close()
         source.close()
@@ -121,13 +122,13 @@ def run_backup(target: str | None = None, *, progress=None) -> list[dict]:
                     if src.exists():
                         if progress:
                             progress(f"{name}: {shard} のスナップショット")
-                        _snapshot_sqlite(src, work / f"{shard}.sqlite3")
+                        snapshot_sqlite(src, work / f"{shard}.sqlite3")
                         manifest["shards"][shard] = _counts(work / f"{shard}.sqlite3")
             if "graphs" in include:
                 gdir = storage.graphs_dir()
                 for graph in sorted(gdir.glob("*.sqlite3")):
                     (work / "graphs").mkdir(exist_ok=True)
-                    _snapshot_sqlite(graph, work / "graphs" / graph.name)
+                    snapshot_sqlite(graph, work / "graphs" / graph.name)
             blob_categories = {c for c in storage.BLOB_CATEGORIES if c in include}
             index, copied, copied_bytes, missing = [], 0, 0, []
             if blob_categories:
@@ -342,7 +343,7 @@ def move_db(shard: str, target: str) -> dict:
     if dst.exists():
         raise BackupError(f"移し先に既に DB があります: {dst}")
     if src.exists():
-        _snapshot_sqlite(src, dst)
+        snapshot_sqlite(src, dst)
         if _counts(dst) != _counts(src):
             dst.unlink()
             raise BackupError("移した DB の件数が一致しません")

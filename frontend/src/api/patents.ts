@@ -136,8 +136,6 @@ export const patentsApi = {
     api<Biblio>(`/patents/documents/${encodeURIComponent(ref)}/biblio`, { method: "PATCH", json: { fields } }),
   similar: (id: number) => api<{ query: string; results: SimilarHit[] }>(`/patents/cases/${id}/similar`),
   sources: () => api<{ sources: PatentSource[] }>("/patents/sources"),
-  setSourceKeys: (values: Record<string, string>) =>
-    api<{ sources: PatentSource[] }>("/patents/sources/keys", { method: "PUT", json: { values } }),
   fetchSource: (source: string, body: { query: string; limit: number; case_id?: number }) =>
     api<{ job_id: string }>(`/patents/sources/${encodeURIComponent(source)}/fetch`, { method: "POST", json: body }),
   watches: (id: number) => api<{ watches: Watch[]; hits: WatchHit[] }>(`/patents/cases/${id}/watches`),

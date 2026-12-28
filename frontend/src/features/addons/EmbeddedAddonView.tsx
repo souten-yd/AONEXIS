@@ -240,6 +240,12 @@ export function EmbeddedAddonView({
     setFullScreen?.(full);
     return () => setFullScreen?.(false);
   }, [full, setFullScreen]);
+  /* iPhone の Safari は、固定表示の土台（#root）の中の frame で、短いのに overflow を持つ箱を描かない。
+     短い知らせだけの画面が真っ暗に見えたので（2026-12-26 利用者の報告）、frame を出す間は土台の置き方を変える（index.css）。 */
+  useEffect(() => {
+    document.documentElement.classList.add("cd-addon-frame");
+    return () => document.documentElement.classList.remove("cd-addon-frame");
+  }, []);
   const framePath = initialPath.current.startsWith("/") ? initialPath.current : "/";
   const frameSrc = `/addon-frame/${encodeURIComponent(addon.id)}${framePath}`;
 

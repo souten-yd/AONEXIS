@@ -47,13 +47,6 @@ def no_embed(monkeypatch):
     monkeypatch.setattr(ingest, "_embed", fake)
 
 
-class _Job:
-    status = "running"
-
-    def set_progress(self, *a, **k):
-        pass
-
-
 def _graph_page(log: bool = False, caption: bool = True) -> str:
     """枠（x 100〜400・y 300〜500）に赤い折れ線。x の目盛り 0〜10（log なら 1・10・100）・y の目盛り 0〜100。"""
     ops = ""
@@ -191,7 +184,7 @@ def _ingest_graph(tmp_path, ai_use=None, monkeypatch=None):
     return asyncio.run(ingest.ingest_pdf("docs", path, title="G", describe_figures=False, ai_use=ai_use))
 
 
-def test_ingest_records_stages_and_graph_chunks_and_reread_is_idempotent(tmp_path, no_embed):
+def test_ingest_records_stages_and_graph_chunks_and_reread_is_idempotent(tmp_path, no_embed, run_knowledge_job):
     result = _ingest_graph(tmp_path)
     ref = f"general:{result['doc_id']}"
     meta = __import__("app.knowledge.documents", fromlist=["x"]).get_document(ref)["meta"]
@@ -208,10 +201,10 @@ def test_ingest_records_stages_and_graph_chunks_and_reread_is_idempotent(tmp_pat
     core.STAGE_VERSIONS["graphs"] += 1
     try:
         assert refresh.plan(("tables", "graphs"))["todo"] == 1 and refresh.plan(("tables",))["todo"] == 0
-        out = asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+        out = run_knowledge_job("knowledge.reader_refresh", lambda job: refresh.run_job(job, stages=("graphs",)))
         assert out["done"] == 1 and out["total"] == 1
         assert refresh.plan(("graphs",))["todo"] == 0
-        out = asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+        out = run_knowledge_job("knowledge.reader_refresh", lambda job: refresh.run_job(job, stages=("graphs",)))
         assert out["total"] == 0                                                   # 2 回目は何もしない
     finally:
         core.STAGE_VERSIONS["graphs"] -= 1
@@ -368,7 +361,7 @@ def test_reader_api_requires_permissions_and_reports_counts(admin_client):
     assert admin_client.get("/api/v1/knowledge/documents/general:1/blocks/g1_1/versions").status_code in (404, 422)
 
 
-def test_hand_edits_survive_a_reread_and_flags_keep_a_method_out(tmp_path, no_embed):
+def test_hand_edits_survive_a_reread_and_flags_keep_a_method_out(tmp_path, no_embed, run_knowledge_job):
     """読み直し（取り込み直し）で、採った版・崩れているの印・版の履歴が消えない（利用者の手の直しは新しい読みより優先）。"""
     result = _ingest_graph(tmp_path)
     ref = f"general:{result['doc_id']}"
@@ -378,7 +371,7 @@ def test_hand_edits_survive_a_reread_and_flags_keep_a_method_out(tmp_path, no_em
     blocks.flag(ref, bid, "vector")
     core.STAGE_VERSIONS["graphs"] += 1
     try:
-        out = asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+        out = run_knowledge_job("knowledge.reader_refresh", lambda job: refresh.run_job(job, stages=("graphs",)))
         assert out["done"] == 1 and out["edits_restored"] == 1 and out["edits_unmatched"] == 0
     finally:
         core.STAGE_VERSIONS["graphs"] -= 1
@@ -392,7 +385,7 @@ def test_hand_edits_survive_a_reread_and_flags_keep_a_method_out(tmp_path, no_em
     assert live["id"] == "v1" and docview.graphs(new_ref)[0]["method"] == "raster"   # 採った版が新しい読みより優先
 
 
-def test_flag_alone_makes_the_reread_pick_another_method(tmp_path, no_embed):
+def test_flag_alone_makes_the_reread_pick_another_method(tmp_path, no_embed, run_knowledge_job):
     result = _ingest_graph(tmp_path)
     ref = f"general:{result['doc_id']}"
     bid = docview.graphs(ref)[0]["id"]
@@ -400,7 +393,7 @@ def test_flag_alone_makes_the_reread_pick_another_method(tmp_path, no_embed):
     blocks.flag(ref, bid, "vector")
     core.STAGE_VERSIONS["graphs"] += 1
     try:
-        asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+        run_knowledge_job("knowledge.reader_refresh", lambda job: refresh.run_job(job, stages=("graphs",)))
     finally:
         core.STAGE_VERSIONS["graphs"] -= 1
     conn = store.connect("general")
@@ -553,7 +546,7 @@ def test_eye_button_never_sends_protected_documents_to_the_vlm(tmp_path, monkeyp
             asyncio.run(blocks.reextract(ref, bid, "vlm_full"))
 
 
-def test_eye_result_survives_a_reread_of_the_document(tmp_path, monkeypatch, no_embed):
+def test_eye_result_survives_a_reread_of_the_document(tmp_path, monkeypatch, no_embed, run_knowledge_job):
     result = _ingest_graph(tmp_path)
     ref = f"general:{result['doc_id']}"
     _eye_vlm(monkeypatch, "diagram")
@@ -561,7 +554,7 @@ def test_eye_result_survives_a_reread_of_the_document(tmp_path, monkeypatch, no_
     blocks.adopt(ref, "pg1", got["new_version"])
     core.STAGE_VERSIONS["graphs"] += 1
     try:
-        out = asyncio.run(refresh.run_job(_Job(), stages=("graphs",)))
+        out = run_knowledge_job("knowledge.reader_refresh", lambda job: refresh.run_job(job, stages=("graphs",)))
     finally:
         core.STAGE_VERSIONS["graphs"] -= 1
     assert out["edits_restored"] >= 1

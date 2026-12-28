@@ -405,3 +405,53 @@ def test_resume_runner_rejects_mismatched_source_owner_before_ingest(env,tmp_pat
     with pytest.raises(ValueError,match="取り込み元"):
         asyncio.run(runner(job))
     assert row_counts(env)==(0,0,0,0,0,0)
+
+@pytest.mark.parametrize("kind", ["knowledge.reader_refresh", "knowledge.table_refine"])
+@pytest.mark.parametrize("change", ["none", "unregistered", "canceled", "wrong_permission", "revoked", "wrapped_none", "forged_wrapper"])
+def test_progress_wrapper_does_not_replace_registered_job(env, monkeypatch, kind, change):
+    """Only the known progress adapter around a live settings-authorized Job is admitted."""
+    import json
+    import uuid
+    from app.database import Base, SessionLocal, engine
+    from app.models import User, Role
+    from app.jobs import service as jobs
+    from app.knowledge.reader.refresh import _Prefixed
+
+    Base.metadata.create_all(engine)
+    with SessionLocal() as db:
+        role = Role(name="fixture-" + uuid.uuid4().hex,
+                    permissions_json=json.dumps(["workflows.edit" if change == "wrong_permission" else "settings.manage"]))
+        db.add(role)
+        db.flush()
+        user = User(username="fixture-" + uuid.uuid4().hex, password_hash="fixture",
+                    role_id=role.id, totp_enabled=True)
+        db.add(user)
+        db.commit()
+        owner_id = user.id
+    job = jobs.Job(id=uuid.uuid4().hex, kind=kind, title="fixture", status="running", owner_user_id=owner_id)
+    if change != "unregistered":
+        monkeypatch.setitem(jobs._jobs, job.id, job)
+    wrapped = _Prefixed(job, "test progress")
+    if change == "wrapped_none":
+        wrapped = _Prefixed(None, "test progress")
+    if change == "forged_wrapper":
+        wrapped = SimpleNamespace(_job=job, **vars(job))
+    if change == "canceled":
+        job.cancel_requested = True
+    if change in ("none", "revoked"):
+        admission = intake.admit_for_assets("fixture-old", kind="book", job=wrapped)
+        if change == "none":
+            result, receipt = intake.write_for_assets(admission, [store.NewChunk("fixture")], job=wrapped,
+                                                      body="fixture", sha256="f" * 64)
+            assert result["doc_id"] == receipt.doc_id
+            return
+        with SessionLocal() as db:
+            db.get(User, owner_id).is_active = False
+            db.commit()
+        with pytest.raises(store.KnowledgeError):
+            intake.write_for_assets(admission, [store.NewChunk("fixture")], job=wrapped,
+                                    body="fixture", sha256="f" * 64)
+    else:
+        with pytest.raises(store.KnowledgeError):
+            intake.admit_for_assets("fixture-old", kind="book", job=wrapped)
+    assert row_counts(env) == (0, 0, 0, 0, 0, 0)

@@ -1,4 +1,9 @@
-"""Synthetic metadata tests: real handler and intake store, transport mocked."""
+"""
+目的: URL 取り込みの出典・資料集・現在の認可・履歴の照合。
+根拠: 生 URL の認証情報や旧認可により公開・取り込みへ誤用しない。
+評価: 合成URLと署名メタデータをテスト用HTTP応答で保持し、出典の重複判定・旧再開情報・診断内容・PDF保存のスコープを確認する。 合成資料のみ。
+対象: feature:knowledge, file:backend/app/knowledge/url_origin.py
+"""
 import hashlib
 import hmac
 import json

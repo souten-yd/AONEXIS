@@ -352,10 +352,14 @@ ROUTES: tuple[Route, ...] = (
           _o("news/llm.py", "news/hub_jobs.py"), "llm", "ローカルのモデルへの要求は内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。"
           "ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ。CPU の下ごしらえは llm-news-cpu",
           callers=("news",)),
+    Route("llm-gw-alerts", "addons", "runtime_provider", "gateway", "お休み中に拡張機能の役目が止まったとき、持ち主を起こすかの判断", ("approval", "audit"),
+          _o("addons/night_judge.py"), "llm", "渡すのは拡張機能の health の文（金額・名前を入れない約束）と時間の長さだけ。答えは起こす・様子を見るの 2 つで、操作はさせない。"
+          "外のモデル（許可したとき）→手元の既定のモデル。どちらも答えなければ決まりで決める。ゲートウェイを通るのは cloud: のときだけ",
+          callers=("alerts",)),
     Route("llm-gw-api", "user", "gateway", "gateway", "ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い）",
           ("auth", "approval", "audit", "confidential"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
           "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: AONEXIS は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
-          "GET /v1/node はノードの自己紹介と状態（機械・OS・版・役割・モデルの種類と読み込み済み・コンテキスト長・GPU の名前と VRAM と温度・空き枠・仕事の数・電源。本文・鍵は流れない・同じ鍵で守る・node-agent の /status と同じ語。司令塔の健康確認 nodes.probe が読む）。"
+          "GET /v1/node はノードの自己紹介と状態（機械・OS・版・役割・モデルの種類と読み込み済み・コンテキスト長・GPU の名前と VRAM と温度・空き枠・仕事の数・電源・使われている理由（種類と件数。Job の題名と打ったコマンドは入れない）。本文・鍵は流れない・同じ鍵で守る・node-agent の /status と同じ語。司令塔の健康確認 nodes.probe が読む）。"
           "使用の記録（llm-trace-record）の呼び出し元は識別ヘッダの値そのまま。外部送信の許可の単位（CALLERS）とは別", callers=("api",)),
     Route("llm-internal-features", "knowledge", "runtime_provider", "gateway", "特許・ナレッジ・要約・Add-on の内部の LLM 呼び出し（runtime_provider 経由）",
           ("confidential", "local_only", "audit"),
@@ -369,7 +373,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "local_only", "loopback"),
           _o("models_mgmt/ai_gateway.py", "addon_runtime/ai.py", "addon_runtime/retrieval_ai.py", "addon_runtime/ai_residency.py", "models_mgmt/generation_provenance.py", "models_mgmt/unit_provenance.py", "models_mgmt/strata_provenance.py"), "llm",
           "Add-on は GET …/ai/models で選べる手元の LLM（表示名・alias・runtime・起動中か・思考と画像の対応・文脈。パス・PID・ポートは出さない）を引き、complete・stream の任意の model（alias）で名指しできる。登録済み・手元（require_local_target）・Host 管理だけ通し（この PC に登録が無く手元のノードだけが持つモデルも、ゲートウェイ経由でノードへ回して選べる）、未登録・クラウドは 400、手元と確認できないものは 403。起動は既定の選択と同じ admission・ensure_ready。"
-          "生成の証明（require_provenance）は系列・ランタイムごとの表（llama.cpp・Strata は argv まで、Maya-S・Radiance・Sly-Radiance は unit の cgroup・LISTEN・ファイルのダイジェスト＝revision_kind host_unit_file_metadata_v1、models_mgmt/unit_provenance.py）。"
+          "生成の証明（require_provenance）は系列・ランタイムごとの表（llama.cpp・Strata は argv まで、Maya-S・Radiance・Sly-Radiance と Mac の MLX は unit の中のプロセス（cgroup / launchd の子孫）・LISTEN・ファイルのダイジェスト＝revision_kind host_unit_file_metadata_v1、models_mgmt/unit_provenance.py）。"
           "生成は ai.py（runtime_provider へ。下の llm-addon-ai-runtime）。埋め込み・rerank は retrieval_ai.py が llama.cpp の補助へ loopback で直接。"
           "常駐の保持は ai_residency.py（residency hold）。GPU の借り受けは gateway._acquire_gateway_lease を借りる。調停役の載せ替えの順番には、"
           "設定 internal_admission が入のときだけ llm_admission.admit で並ぶ（切は今までどおり並ばない。切でも入なら待ったかを llm.admit.shadow.* に数える）。"
@@ -379,7 +383,38 @@ ROUTES: tuple[Route, ...] = (
           "Project Lab「声と立ち絵」: 人物の声（SonicForge sonic.voice.cast・声の削除・全台詞の作り直し（sonic.voice.cast synth を 20 行ずつ・ASR の関門）・保管した見本の音からの登録し直し sonic.voice.create clone。要確認の行を人が聞いて「これでよい」にする accept は Add-on を呼ばず報告 lines-report.json だけを書き換える。見本は読み取り grant で渡す。全員の台詞のまとめての操作は人ごとに同じ列へ積み、今の音の ASR 評価は sonic.transcribe・取り込んだ声（版 0）は sonic.voice.list で名前から探すだけで声は作り直さない）と立ち絵（MediaForge media.generate。今の絵は読み取り grant で渡す）を頼み、生成物を受け取ってプロジェクトの .controldeck/cast/ へ保存する",
           ("auth", "audit", "path_check"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py", "project_lab/cast_router.py", "project_lab/cast_store.py", "project_lab/cast_presets.py", "project_lab/cast_bulk.py", "addons/execution.py"), "ui",
           "作業列は 1 本（GPU は 1 枚・声と画像を同時に回さない）。権限は project_lab.run と workflows.run。保存先はプロジェクトの中だけ（realpath 検査）。ゲームの素材へは書かない。"
-          "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ）"),
+          "出力の取り出しは execution.fetch_asset（登録済み runtime の origin だけ。ほかの機械で作った物は、受け取った写しから）"),
+    Route("addon-inbox", "addons", "backend", "file",
+          "ほかの機械の Add-on が作った成果物を、この機械の受け取り箱へ写す。置き先は設定（頼んだ場所に合わせる・一時フォルダ・Project Lab のプロジェクトの assets）",
+          ("local_only", "path_check"),
+          _o("addons/inbox.py", "platforms/base.py", "platforms/macos.py", "platforms/linux.py", "project_lab/service.py"), "ui",
+          "通信はしない（中身は呼ぶ側が渡す応答から読む）。.part へ書いて、切れたら続きから、大きさと SHA-256 が合ってから本当の名前にする。一時フォルダは data/addon-inbox/files か、設定で選んだ外付けの AONEXIS/received。"
+          "外付けは使う前に毎回書けるかを短く確かめ、抜けた・固まった・足りないときは内蔵へ切り替える。守る資料の物は、外付けにも Project Lab にも自動では置かない。"
+          "掃除（日数・大きさ。既定 14 日・20 GB）は、自分の記録（data/addon-inbox/records。0600）にある一時フォルダの物だけを消す"),
+    Route("ui-addon-inbox", "frontend", "backend", "api", "受け取った成果物の一覧・中身（Range つき）・残す・Project Lab へ移す・消す・置き場の設定（/api/v1/addon-inbox）", ("auth", "audit"),
+          _o("addons/inbox_router.py", "addons/inbox.py"), "ui",
+          "自分の物だけ（管理者は全部）。画面の中で開くのは画像・音・動画だけで、HTML や SVG などは添付にする。見るのは files.view、残すと移すは files.edit（移すは project_lab.view も）、消すは files.delete、設定は settings.manage"),
+    Route("addon-borrow", "addons", "inference_nodes", "egress",
+          "ほかの機械（登録したノード）の AONEXIS が貸す Add-on を、この機械の Add-on と同じ入口（会話・Workflow・Project Lab・MCP）から使う。頼みと資料を送り、様子を待ち、できた物を受け取る（約束は docs/addon-lending.md）",
+          ("approval", "audit", "local_only", "confidential", "content_fingerprint", "ssrf_guard", "no_secrets", "path_check"),
+          _o("addons/remote.py", "addons/remote_run.py", "addons/execution.py", "addons/borrow_api.py", "addons/registry.py", "addon_runtime/grants.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "ui",
+          "宛先は {ノードの base_url}/lend/… だけで、通信は nodes.http_client（出口の検査と証明書のピン留め）。相手の人が番号を見くらべて許可し、借りる側も settings.manage の人が選んだ物だけが動く。秘密の値は暗号化して data/addon-borrow.json（0600）。"
+          "守る資料と、入力の中のファイル（grant）を送るのは手元の機械（nodes.is_hand）だけ。手元でない機械へは、本文も指紋と照らしてから送る。grant の持ち主・期限・Add-on の確かめは grants.load のまま。"
+          "寝ていれば使うときだけ起こす（様子の確認では起こさない）。書き出した物は途中の名前 → SHA-256 → 上書きせずに頼んだフォルダへ、Add-on 自身の asset は受け取り箱〔addon-inbox〕へ。許可が無い・起きない・使用中は理由を出して失敗し、この機械の Add-on へ黙って切り替えない"),
+    Route("ui-addon-borrow", "frontend", "backend", "api",
+          "ほかの機械を使う設定（許可を頼む・6 桁の番号・取り消されたら頼み直す・Add-on を動かす機械を選ぶ・この機械へ戻す）と、借り物の画面の代わりの案内（/api/v1/addon-borrow）", ("auth", "audit", "no_secrets"),
+          _o("addons/borrow_api.py", "addons/remote.py"), "ui",
+          "settings.manage だけ（案内の GET /addons/{id} はログインした人）。秘密の値は返さない。案内の住所は、AONEXIS をじかに登録したノードの住所からだけ作り、分からなければ出さない"),
+    Route("work-run", "backend", "inference_nodes", "egress",
+          "コマンド（試験・確認・頼まれた実行）を、この機械と、登録したノードの AONEXIS（コマンドを任せる許可のある物）へ配る。作業場所の姿を束で 1 回送り、枠の空いた機械が次の仕事を取り、記録・差分・できた物を受け取る（約束は docs/distributed-work.md）",
+          ("approval", "local_only", "confidential", "ssrf_guard", "no_secrets", "path_check"),
+          _o("work/run.py", "work/remote.py", "work/source.py", "work/uses.py", "project_lab/far_runs.py", "placement/choose.py", "placement/machines.py", "placement/pick.py", "addons/remote.py", "addons/remote_run.py", "commander/team_bundle.py", "models_mgmt/nodes.py"), "ui",
+          "宛先は {ノードの base_url}/lend/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。鍵らしいファイル・守る資料が入った作業場所は送らず、この機械だけで動かす。守る資料の仕事は手元の機械（nodes.is_hand）だけ。"
+          "寝ている機械は、使うと決まってから起こす。返ってきた物は、名前・大きさ・SHA-256 を確かめて data/work/runs へ置く（作業場所へは書かない）。機械が落ちたときだけ、別の機械で 1 回やり直す"),
+    Route("ui-placement", "frontend", "backend", "api",
+          "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
+          _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py"), "ui",
+          "見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。様子を見るだけでは、寝ている機械を起こさない"),
     Route("addon-delegation", "addons", "addons", "api",
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",
@@ -394,6 +429,46 @@ ROUTES: tuple[Route, ...] = (
           "Job に閉じた入力の預かり: PUT /addon-runtime/{caller}/jobs/{job_id}/staged（Job の資格 job:<id> を持つ本人だけ。音声 wav/flac/mp3/m4a/ogg/webm・50 MB・1 Job 4 件・合計 512 MB。先頭バイトで種類を確かめる）は read grant（30 分か Job の終わり）を返す。"
           "委譲の grant_ids に入れると相手向けの写し（同じ Job だけ・10 分）になり、入力の中の元の id は写しの id へ置き換わる。相手は既存の GET /addon-runtime/{target}/grants/{id}/content で読む。"
           "別の Job・別の Add-on・Job の終了後は読めず、実体は終了・期限・起動時の掃除で消える。監査は addon.runtime.staged.put/delegate/delete/purge（中身なし）"),
+    Route("addon-lending", "inference_nodes", "addons", "gateway",
+          "Add-on をほかの機械へ貸す: 許可した別の AONEXIS が、この機械の Add-on の目録・schema を読み、資料を小分けで送り、実行を頼み、様子と成果物を受け取る（/llm/v1/lend/…。約束は docs/addon-lending.md）",
+          ("auth", "approval", "audit", "path_check", "no_secrets", "local_only"),
+          _o("addons/lending_router.py", "addons/lending.py", "addons/execution.py", "addon_runtime/grants.py", "models_mgmt/gateway.py"), "ui",
+          "ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Lend。ハッシュだけ保存・compare_digest）が要る。使えるのは管理者が貸すと決めた Add-on だけで、許可した管理者のいまの権限で動く（無効になれば止まる）。"
+          "実行は host の Job（addon.lent.<addon>.<contribution>）の中から execution.invoke を呼ぶ。host path の拒否・schema の検査は手元の実行と同じ。頼みの中の grant と Job の id は、この機械で作った物に置き換える。"
+          "渡された資料と渡す箱は data/addon-lending（0700）の中だけ。名前は path に使わない。取れるのは自分の貸し出しの書き出しと、答えに出てきた asset だけ。受け取りの知らせか 3 日で消す。"
+          "守る資料の印（X-Control-Deck-Confidential・local_only）は Add-on まで渡す。監査は addon.lend.*（中身は残さない）"),
+    Route("work-lend", "inference_nodes", "backend", "gateway",
+          "ほかの機械からコマンドの実行を任される: 許可した別の AONEXIS が、作業場所の姿を束で送り、仕事を頼み、様子・記録・差分・できた物を受け取る（/llm/v1/lend/work…。約束は docs/distributed-work.md）",
+          ("auth", "approval", "audit", "path_check", "no_secrets"),
+          _o("work/lent_router.py", "work/lent.py", "addons/lending.py", "commander/team_bundle.py", "placement/machines.py"), "ui",
+          "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「コマンドの実行」（work。既定は切）を選んだ相手だけ。束は確かめてから、相手・プロジェクトごとの控え（data/work/lent。0700）へ入れる。"
+          "同時に動かす数は、この機械が自分の空きから決める。結果は受け取りの知らせか 3 日、作業場所は使われなくなって 7 日で消す。許可を切ると、動いている仕事を止め、控えも消す。監査は work.lend.run（コマンドと出力は残さない）"),
+    Route("work-box", "backend", "workdir", "subprocess",
+          "配る仕事と支度を、コミットの使い捨ての写しの中で動かす（この機械で動かすときも、ほかの機械から任されたときも同じ）", ("path_check", "no_secrets", "loopback"),
+          _o("work/box.py", "work/container.py", "work/prepare.py", "work/slots.py", "maintenance/sandbox.py"), "sandbox",
+          "Linux は rootless podman、macOS は sandbox-exec。書けるのは写しと箱の /tmp だけで、data・ホーム・元のリポジトリは見えないか読むだけ。通信は無し。network: packages のときだけ、部品の配布元の許可リスト（egress_proxy の packages）を、"
+          "その箱のために起こした関所で通す。時間・メモリ・プロセスの上限つき。終わった後の写しは信じず、差分は箱から見えない git で取り、拾う物はリンクを辿らない。箱が使えない機械では動かさない"),
+    Route("addon-lending-admin", "frontend", "addons", "api",
+          "ほかの機械へ Add-on を貸す許可（Settings の「別の機械」→「ほかの機械へ貸す」）。頼みの 6 桁の番号を見くらべ、貸す Add-on と、別に選ぶ「Nexarch のチーム」（teams。既定は切。docs/remote-teams.md）・「コマンドの実行」（work。既定は切。docs/distributed-work.md）を許可・変更・取り消す",
+          ("auth", "approval", "audit", "no_secrets"), _o("addons/lending_router.py", "addons/lending.py"), "ui",
+          "settings.manage だけ。待ちは 10 分・5 件まで。秘密の値は返さない。取り消すと、動いている貸し出しを止め、預かった資料と渡す箱も消す。チーム・コマンドの許可が無くなると lending.on_revoke に登録した片づけを呼ぶ"),
+    Route("standby-send", "backend", "inference_nodes", "egress",
+          "控え（ミラー）へ写す・表に戻す: 司令塔が、会話・知識・Workflow・Project Lab の写しを控えの AONEXIS へ送り、戻すときは中身を取りに行く（{ノードの base_url}/lend/standby/…。約束は docs/design-standby.md）",
+          ("approval", "audit", "ssrf_guard", "no_secrets", "path_check"),
+          _o("standby/link.py", "standby/snapshot.py", "standby/manifest.py", "standby/swap.py", "standby/restart.py", "addons/remote.py", "models_mgmt/nodes.py"), "ui",
+          "向きはいつも司令塔から。相手の人が 6 桁の番号を見くらべて許可した 1 台だけへ、手元の機械（nodes.is_hand）で、暗号化した道（証明書のピン留め・VPN・この機械の中）のときだけ送る。写す物の一覧は standby/manifest.py の 1 か所で、Add-on の記録・つないだ機械・許可は写さない。"
+          "復号の鍵は写しと別に 1 回だけ送り、ログ・監査・画面に出さない。DB は一貫した写しを作り、1 MiB ずつの SHA-256 で変わった塊だけを 4 MiB ずつ送る。版が違う間は写さない。控えを決めていなければ何も動かない"),
+    Route("standby-receive", "inference_nodes", "backend", "gateway",
+          "控え（ミラー）の側: 許可した司令塔から写しを受け取り、2 世代を data/standby に置く。戻すときは書き込みを止めて中身を渡す（/llm/v1/lend/standby/…）",
+          ("auth", "approval", "audit", "path_check", "no_secrets"),
+          _o("standby/router.py", "standby/peer.py", "standby/incoming.py", "standby/snapshot.py", "standby/role.py", "security/permits.py", "models_mgmt/gateway.py"), "ui",
+          "ゲートウェイの鍵に加えて、許可のときに渡した秘密の値（見出し X-Control-Deck-Standby。ハッシュだけ保存・compare_digest）が要る。許可した管理者が無効になれば止まる。届いた道は写す物の一覧に当たる物だけで、外へ出る道は断る。"
+          "全部の SHA-256 と quick_check が合うまで「使える写し」にしない。受け取った鍵は data/standby/peer.key（0600）に置き、交代まで使わない。書き込みを止めた回の印が途中で切れていたら、表を渡さない"),
+    Route("standby-admin", "frontend", "backend", "api",
+          "控えと交代の設定（Settings の「別の機械」→「控えと交代」）。控えを決める・許可する・写す時の決まり・いま写す・こちらを表にする・表に戻す・取り残された会話の取り込み・退けたデータの削除（/api/v1/standby）",
+          ("auth", "approval", "audit", "no_secrets"),
+          _o("standby/router.py", "standby/peer.py", "standby/link.py", "standby/leftover.py", "standby/swap.py", "standby/restart.py"), "ui",
+          "settings.manage だけ（画面の上の知らせ /standby/banner はログインした人）。交代は人が押す。入れ替えは次の起動の最初に行い、どこで止まっても元のままか全部かの 1 つに決まる。元のデータは人が消すまで残す。取り込みは自分の会話だけで、上書きしない"),
     Route("project-lab-cast-llm", "workflows", "ai_gateway", "api",
           "Project Lab「声と立ち絵」: 声の説明文・立ち絵の指示文（手元の LLM）と、選んだ立ち絵＋設定から声の説明文（手元の VLM）を作る",
           ("local_only", "loopback", "audit"), _o("project_lab/cast_exec.py", "project_lab/cast_flow.py"), "ui",
@@ -470,7 +545,9 @@ ROUTES: tuple[Route, ...] = (
           "守る資料（機密の印）は手元（local・home_lan）のノードだけ。手元が全部落ちていてもクラウド・external へ逃がさず 503。失敗はストリーム開始前だけ次の候補へ、開始後は再送せず「中断」を返す。"
           "busy（ゲーム中）の応答・中断は即座にそのノードを外す。先頭の候補がこの機械なら従来の経路（llm-local-*）へ。"
           "用途の割り当て: 「機械だけ」は使えなければ待つか 503 + Retry-After（この PC へ落とさない）、「優先」は次の候補へ。外部の機械は鍵の会話・守る資料では「優先」なら飛ばし「だけ」なら 403。"
-          "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す"),
+          "Add-on 用 AI・内部の直結も、割り当てが機械を指す用途ならこの振り分け（ゲートウェイ）を通す。"
+          "眠っている機械は、用途の割り当てが指す時か名指しの時だけ起こす（「自動」では起こさない）。手元のノードへの中継には機密の印・用途・優先度・資料の区分と x-control-deck-relay を付け、"
+          "受けた側はその機械の中だけで動かす（外部モデル・別の機械へは回さず、無いモデルは 404）。外の機械へは鍵のほかは送らない"),
     Route("llm-gw-infer", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（POST /api/v1/llm/v1/embeddings・rerank・audio/transcriptions・audio/speech。"
           "OpenAI／Cohere・Jina 互換。司令塔が別の機械でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う）",
@@ -510,7 +587,7 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
           ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",
-          "送り先は家の LAN（プライベートの IPv4 の broadcast・既定はノードの /24）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
+          "送り先は家の LAN（プライベートの IPv4 の broadcast・既定は同じ LAN につながる自分の口の値。Tailscale の住所のノードは 255.255.255.255）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
           "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
     Route("llm-node-homehub", "backend", "home_hub", "egress",
@@ -519,7 +596,7 @@ ROUTES: tuple[Route, ...] = (
           "宛先は nodes.validate_base_url（loopback か egress.lan_allowed_hosts の LAN・Tailscale）で保存の前に検査し、通信は nodes.http_client（egress.guarded_client・リダイレクトは辿らない）。"
           "鍵（hh_…）は暗号化して data/nodes.json の settings へ保存し、返さない・監査・ログに出さない。送る操作は power だけ（forceOff・長押し・on・off・press は送らない）。"
           "押す前に機械が応答しないことを確かめ（応答していれば押さない）、押すのは 1 回だけ（起きなくても押し直さない。失敗として出来事と通知に出す）。"
-          "WoL と両方あるときの順は power.wake_order（既定 homehub が先）。自動の起こし（power.auto_wake）の既定は切のまま。眠らせる・切るはハブを使わず代理の機能"),
+          "WoL と両方あるときの順は power.wake_order（既定は WoL が先。上限いっぱい待ってから押す）。押す前に機械の口へ TCP でつなぎ、OS が動いていれば押さない（nodes.machine_alive）。自動の起こし（power.auto_wake）の既定は切のまま。眠らせる・切るはハブを使わず代理の機能"),
     Route("llm-node-registry", "frontend", "inference_nodes", "api",
           "推論ノードの登録・変更・削除・信頼の昇格・チャットの主のノード（Settings の「別の機械」）",
           ("auth", "audit", "no_secrets", "ssrf_guard"), _o("models_mgmt/nodes_api.py", "models_mgmt/nodes.py"), "llm",
@@ -632,6 +709,10 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/agent_mcp.py", "project_lab/runs.py"), "mcp",
           tools=("control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
                  "control_deck.lab_run_logs", "control_deck.lab_run_stop")),
+    Route("mcp-work", "mcp", "backend", "mcp", "コマンドを、配り方に従ってこの機械かほかの機械で動かす（箱の中・作業場所の写し。work/uses.py → work/run.py）", ("auth", "audit", "approval"),
+          _o("addons/agent_mcp.py", "addons/work_tools.py", "work/uses.py"), "mcp",
+          "権限は project_lab.run。読み取りの担い手には出さない。チームの担い手は自分の仕事の作業場所だけ",
+          tools=("control_deck.work_run", "control_deck.work_status")),
     Route("mcp-report", "mcp", "backend", "mcp", "作業結果の報告", ("auth", "path_check"),
           _o("addons/agent_mcp.py", "integrations/opencode/reports.py"), "mcp", tools=("control_deck.report",)),
     Route("mcp-ui-check", "mcp", "backend", "mcp",
@@ -766,7 +847,7 @@ ROUTES: tuple[Route, ...] = (
           "箱は --network none。外へは Unix ソケット 1 本（許可リスト proxy）、AONEXIS へは実行ごとの中継のソケットだけ。data 全体・~/.ssh・gh・他の作業場は見えない（cli_box.guard が起動前に検査）。"
           "ログインは .credentials.json・auth.json などの定額のログインだけを実行ごとの HOME へ写し、更新されたら元へ書き戻す。読み取りの担い手は作業場を読み取り専用でつなぐ"),
     Route("box-egress", "cli_box", "egress_proxy", "relay",
-          "箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai）と照らし、許可外は 403 で断って記録する",
+          "箱の CLI の外向きの通信の唯一の道。CONNECT の宛先ホストを CLI の種類ごとの許可リスト（Claude: api.anthropic.com・claude.ai・platform.claude.com・console.anthropic.com、Codex: api.openai.com・chatgpt.com・auth.openai.com、OpenCode: opencode.ai、配る仕事の支度: npm・PyPI・crates.io・Go の部品の配布元）と照らし、許可外は 403 で断って記録する",
           ("audit", "no_secrets", "loopback"), _o("maintenance/egress_proxy.py", "maintenance/cli_box.py"), "nexarch",
           "443 だけ・IP 直指定と平文 HTTP は断る・名前の解決結果がすべて公開アドレスのときだけ通す（許可した名前が LAN を指しても断る）・TLS の中身は見ない。断った宛先は egress/denied.jsonl（0600）に残る。"
           "計測・エラー送信の宛先は許可しない（箱の環境で出させない）。スキルごとの許可（grants.egress。設計書 9 章）は、そのスキルを渡した実行専用の proxy にだけ足す（全体の PROFILES は変えない・既定は何も足さない）"),
@@ -882,6 +963,29 @@ ROUTES: tuple[Route, ...] = (
                  "control_deck.nexarch_team_list", "control_deck.nexarch_team_control",
                  "control_deck.nexarch_team_task", "control_deck.nexarch_team_finish", "control_deck.nexarch_team_roles",
                  "control_deck.nexarch_team_settings")),
+    Route("nx-team-remote", "backend", "inference_nodes", "egress",
+          "この機械の会話で作った依頼書を、ほかの機械（登録したノード）の Nexarch に任せる: 作業場所の今の姿の束と添えた資料を送り、様子・質問・変更の束・成果物を受け取る（約束は docs/remote-teams.md）",
+          ("approval", "audit", "local_only", "confidential", "ssrf_guard", "no_secrets", "path_check"),
+          _o("commander/remote_teams.py", "commander/team_machines.py", "commander/team_bundle.py", "commander/team_attachments.py", "commander/team_copy.py", "commander/router.py",
+             "addons/remote.py", "addons/remote_run.py", "models_mgmt/nodes.py", "models_mgmt/node_wake.py"), "nexarch",
+          "送り先は、利用者が登録し、相手がチームを任せる許可（teams）をした手元の機械（nodes.is_hand）だけ。宛先は {ノードの base_url}/lend/… で、通信は addon-borrow と同じ Link。押すまで何も送らない。"
+          "鍵・設定・秘密の置き場と守る資料があれば、名前を出して始めない（team_attachments と同じ判定）。守る会話のチームは local_only で頼む。利用者のブランチ・index・作業中のファイル・stash は変えない。"
+          "受け取る束は信じない: 大きさの上限・verify・fsck・決まった 1 つの ref（nexarch/<チーム>）だけ・.git という名前・外を指すリンク・submodule は断る・フックと持ち込まれた設定は使わない。元のブランチへの取り込みは、この機械の team_git.land"),
+    Route("nx-team-lent", "inference_nodes", "backend", "gateway",
+          "ほかの機械から Nexarch のチームを受ける: 許可した別の AONEXIS が、選べる担い手を読み、束を送ってチームを始め、様子を待ち、道具（伝言・止める・仕事・役割・設定・閉じる）を動かし、変更の束と成果物を受け取る（/llm/v1/lend/teams…）",
+          ("auth", "approval", "audit", "path_check", "no_secrets", "local_only"),
+          _o("commander/lent_teams_router.py", "commander/lent_teams.py", "commander/team_bundle.py", "commander/team_copy.py", "commander/team_leader.py", "addons/lending.py", "models_mgmt/gateway.py"), "nexarch",
+          "鍵と秘密の値は addon-lending と同じ。Add-on とは別の許可（teams・既定は切）が要り、持ち主は許可した管理者（いまの権限で動く）。場所はチームの置き場の .lent/ の下にこちらが決め、相手から道は受けない。"
+          "動かせるのは自分が頼んだチームだけ・取り込み（land）は受けない・守りの設定は外から変えられない・リーダーと担い手は箱の中だけ。道・アカウントの名前・箱の情報は返さない（team_copy）。"
+          "許可を取り消すと止める。片付けは受け取りの知らせか 14 日。監査は team.lend.*（依頼の文と差分は残さない）"),
+    Route("nx-team-machines", "frontend", "backend", "api",
+          "チームを動かす機械（この機械・ほかの機械）の一覧と勧め（GET /commander/team-machines）・既定（PUT /commander/settings/team-machine）・依頼書の札で 1 回ごとの選択（machine）・下書きに付けるプロジェクト（GET /commander/team-projects）",
+          ("auth", "audit"), _o("commander/router.py", "commander/team_machines.py", "commander/settings.py"), "nexarch",
+          "terminal.use が要る。ほかの機械が登録・許可されていなければ、選ぶ所を出さない。様子の確認では起こさない"),
+    Route("nx-team-draft-llm", "workflows", "gateway", "gateway",
+          "OpenCode の箱を作れない機械で、会話の LLM の 1 回の生成（道具なし・JSON の形を指定・壊れていたら 1 回だけ頼み直す）から、Nexarch への依頼書の下書きを作る",
+          ("auth", "local_only", "confidential"), _o("workflows/team_draft.py", "workflows/chat_persist.py", "commander/team_leader.py"), "nexarch",
+          "読むのは会話の文だけ（ファイルは読まない・コマンドは動かさない）。下書きは create_draft_for_assistant の 1 本で作り、利用者が札で確かめて始めるまで走らない。守る会話は会話と同じ関所でローカルの LLM だけ。OpenCode が使える機械では通らない"),
     Route("nx-team-conversation-card", "frontend", "backend", "api",
           "会話のカード（ConversationTeams）と上の行の判断待ちの印（WaitingTeams）。読み取りは一覧の要約（GET /commander/teams?summary=true・ETag で 304）と GET /commander/teams/attention。"
           "操作は Nexarch の画面と同じ API（答える・伝える・止める・再開・取り込む・閉じる・仕事のやり直しと取り下げ）で、道具と同じ関数を呼ぶ。人を待つ 5 種（質問・リーダー停止・仕事の停止・下書きの確認待ち・取り込み待ち）だけを会話に出す",
@@ -1225,9 +1329,9 @@ ROUTES: tuple[Route, ...] = (
     Route("notify-news", "news", "notify_core", "notify", "日刊・週刊のまとめ", ("approval",), _o("news/digest.py"), "notify", kinds=("news_digest",)),
     Route("notify-model", "gateway", "notify_core", "notify", "モデルの読み込みの失敗（管理者）", ("auth",),
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
-    Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）", ("auth",),
-          _o("models_mgmt/node_ops.py"), "notify", kinds=("node_alert",)),
-    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
+    Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み", ("auth",),
+          _o("models_mgmt/node_ops.py", "addons/lending.py"), "notify", kinds=("node_alert",)),
+    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
           _o("addons/health.py"), "notify", "文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない", kinds=("addon_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),

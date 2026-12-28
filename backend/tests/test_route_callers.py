@@ -37,6 +37,7 @@ VARIABLE_PATHS = {
     "/chat/conversations/{conv_id}/opencode/": "frontend/src/features/workflows/OpenCodeChanges.tsx",
     "/knowledge/translate-queue": "frontend/src/api/knowledge.ts",
     "/news/items/{item_id}/reader/": "frontend/src/api/news.ts",
+    "/standby/": "frontend/src/api/standby.ts",
 }
 
 # 頭がこれの入口は、丸ごと外との約束（相手はこのリポジトリの外）
@@ -88,6 +89,7 @@ UNCALLED = {
     "POST /patents/cases/{case_id}/surveys": "画面なし: 同上",
     "GET /patents/cases/{case_id}/surveys/{survey_id}": "画面なし: 同上",
     "POST /patents/cases/{case_id}/surveys/{survey_id}/approve": "画面なし: 調査の承認の唯一の口",
+    "POST /placement/preview": "外: 仕事を配る前に、どの機械を選ぶかと理由を見る（約束の口。docs/distributed-work.md の「口」）",
     "POST /runpod/auto/prepare": "画面なし: お任せの借り方（MCP の runpod_auto と同じ仕事。docs/implementation-status.md）",
     "POST /runpod/auto/release/{item_id}": "画面なし: お任せで借りた物を返す",
     "PATCH /runpod/endpoints/{endpoint_id}": "画面なし: 運用の口（台数・時間の変更）",

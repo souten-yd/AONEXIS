@@ -191,6 +191,10 @@ def main() -> int:
     if args.run_id is not None and args.run_id > 0:
         return execute_run(args.run_id)
     if args.schedule_id is not None and args.schedule_id > 0:
+        from app.standby.role import owns_machine_rows
+
+        if not owns_machine_rows():          # よその機械の DB を引き継いでいる間は、番号がこの機械の予約の物ではない
+            return 0
         return trigger_schedule(args.schedule_id)
     return 2
 

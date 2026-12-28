@@ -65,7 +65,7 @@ for (const width of [1280, 320]) {
     // 検索（Ctrl K）からは隠した項目も開ける
     await page.keyboard.press("Control+k");
     await page.getByLabel("コマンド検索").fill("Patent");
-    await expect(page.getByText("Open Patent")).toBeVisible();
+    await expect(page.getByRole("option", { name: /^Patent/ })).toBeVisible();
     await page.keyboard.press("Escape");
 
     await page.getByRole("button", { name: "すべて表示に戻す" }).click();
@@ -76,25 +76,31 @@ for (const width of [1280, 320]) {
   });
 }
 
-/** Add-on が "candlestick" を名乗ると、メニューの隣のアイコンと揃う線だけのローソク足が出る（汎用のパズルの形に落ちない）。
- *  根拠: 2026-12-24 利用者「ホームメニューのアイコンを他のと乖離がないようにかっこいいのにして」。 */
+/** Add-on が決まった名前を名乗ると、メニューの隣のアイコンと揃う線だけの形が出る（汎用のパズルの形にも、別の画面と同じ形にも落ちない）。
+ *  根拠: 2026-12-24 利用者「ホームメニューのアイコンを他のと乖離がないようにかっこいいのにして」。
+ *  2026-12-27 利用者「アイコンが変」（フラスコを名乗る Add-on が Project Lab と同じ形で並んだ。門の形を足した）。 */
+const ADDON_SHAPES = { candlestick: ["svg rect", 3], gate: ['svg path[d^="M5 21V10"]', 1] } as const;
 for (const width of [1280, 320]) {
-  test(`Add-on のローソク足のアイコン（${width}px）`, async ({ page, context }) => {
+  test(`Add-on が名乗るアイコンの形（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 700 : 900 });
     const [item] = addonFixture.contributions.navigation;
+    let icon = "";
     await page.route(/\/api\/v1\/addons\/effective$/, (route) => route.fulfill({
-      json: { ...addonFixture, contributions: { navigation: [{ ...item, icon: "candlestick" }] } },
+      json: { ...addonFixture, contributions: { navigation: [{ ...item, icon }] } },
     }));
     await establishSession(page, context);
-    for (const theme of ["light", "dark"] as const) {
-      await page.evaluate((value) => localStorage.setItem("cd-theme", value), theme);
-      await page.goto("/settings/appearance");
-      const link = (await menu(page, width)).getByRole("link", { name: "Mock Tool", exact: true });
-      await expect(link.locator("svg rect")).toHaveCount(3);
-      await expect(link.locator('svg rect[fill="currentColor"]')).toHaveCount(0);
-      await link.scrollIntoViewIfNeeded();
-      await page.screenshot({ path: `test-results/navigation-candlestick-${width}-${theme}.png` });
+    for (const [name, [shape, count]] of Object.entries(ADDON_SHAPES)) {
+      icon = name;
+      for (const theme of ["light", "dark"] as const) {
+        await page.evaluate((value) => localStorage.setItem("cd-theme", value), theme);
+        await page.goto("/settings/appearance");
+        const link = (await menu(page, width)).getByRole("link", { name: "Mock Tool", exact: true });
+        await expect(link.locator(shape)).toHaveCount(count);
+        await expect(link.locator('svg [fill="currentColor"]')).toHaveCount(0);
+        await link.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: `test-results/navigation-${name}-${width}-${theme}.png` });
+      }
     }
   });
 }

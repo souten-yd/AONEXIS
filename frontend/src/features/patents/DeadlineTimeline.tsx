@@ -77,6 +77,91 @@ export function DeadlineRail({ cases }: { cases: CaseSummary[] }) {
   );
 }
 
+/** PC（1360px〜）の案件の盤の主役。同じ線を大きく描き、左に「手を打つ期限」の数、右に近い順の期限を並べる。
+ *  hot は、案件の一覧でいま指している案件（その点が大きくなり、名前が出る）。見た目は patents-desk.css。 */
+export function DeadlineHero({ cases, hot, onHot }: { cases: CaseSummary[]; hot: number | null; onHot: (id: number | null) => void }) {
+  const dated = cases.filter((c) => c.next_deadline).sort((a, b) => a.next_deadline!.days_left - b.next_deadline!.days_left);
+  const urgent = dated.filter((c) => needsAction(c.next_deadline!.days_left));
+  const shown = dated.slice(0, Math.max(4, Math.min(urgent.length, 6)));
+  const rows: number[] = [];
+  const placed = dated.map((c) => {
+    const x = position(c.next_deadline!.days_left);
+    let row = 0;
+    while (rows[row] !== undefined && x - rows[row] < 2.2) row += 1;
+    rows[row] = x;
+    return { c, x, row };
+  });
+  const tally: [string, number, string][] = [
+    ["超過", dated.filter((c) => urgencyOf(c.next_deadline!.days_left) === "over").length, "over"],
+    ["14 日以内", dated.filter((c) => urgencyOf(c.next_deadline!.days_left) === "soon").length, "soon"],
+    ["90 日以内", dated.filter((c) => urgencyOf(c.next_deadline!.days_left) === "near").length, "near"],
+    ["その先", dated.filter((c) => urgencyOf(c.next_deadline!.days_left) === "far").length, "far"],
+    ["期限なし", cases.length - dated.length, "none"],
+  ];
+  const hotCase = placed.find((p) => p.c.id === hot);
+  return (
+    <section aria-labelledby="patent-rail-title" className="lx-panel lx-enter pt-hero" data-hero="" data-testid="patent-hero">
+      <div className="pt-hero-main">
+        <div className="pt-hero-head">
+          <div className="lx-stat" data-size="lg">
+            <h2 id="patent-rail-title" className="k">期限</h2>
+            <span className="v" data-alert={urgent.length > 0 || undefined}>{urgent.length}<small>件 · 手を打つ期限</small></span>
+            <span className="s">{urgent.length > 0 ? "超過と 14 日以内。右の一覧から、その案件の期限へ行けます" : dated.length ? "14 日以内の期限はありません" : "出願日などの出来事を記録すると、期限の目安がここに並びます"}</span>
+          </div>
+          <dl className="pt-tally">
+            {tally.map(([label, n, tone]) => (
+              <div key={label} data-tone={tone} data-zero={n === 0 || undefined}><dt><i aria-hidden />{label}</dt><dd className="num">{n}</dd></div>
+            ))}
+          </dl>
+        </div>
+        <div aria-hidden className="pt-rail">
+          <div className="pt-rail-over" style={{ width: `${TODAY_AT}%` }} />
+          <div className="pt-rail-line" />
+          {TICKS.map(([d, label]) => (
+            <span key={d} className="pt-rail-tick" style={{ left: `${position(d)}%` }}><i />{label}</span>
+          ))}
+          <span className="pt-rail-today" style={{ left: `${TODAY_AT}%` }}><i />今日</span>
+          <span className="pt-rail-tick" data-over="" style={{ left: "1%" }}>超過</span>
+          {placed.map(({ c, x, row }, i) => {
+            const days = c.next_deadline!.days_left;
+            return (
+              <Link key={c.id} to={`/patents/${c.id}?s=deadlines`} tabIndex={-1} title={`${c.title} — ${c.next_deadline!.label}（${c.next_deadline!.due}）`}
+                onMouseEnter={() => onHot(c.id)} onMouseLeave={() => onHot(null)} data-hot={hot === c.id || undefined}
+                className={`pt-dot ${URGENCY_DOT[urgencyOf(days)]}`}
+                style={{ left: `${x}%`, marginTop: `${(row % 2 ? 1 : -1) * Math.ceil(row / 2) * 15}px`, "--i": i } as React.CSSProperties} />
+            );
+          })}
+          {hotCase && (
+            <span className="pt-rail-name" data-side={hotCase.x > 60 ? "left" : "right"} style={{ left: `${hotCase.x}%` }}>
+              {hotCase.c.title}<small className="num">{hotCase.c.next_deadline!.due}</small>
+            </span>
+          )}
+        </div>
+      </div>
+      <div className="pt-hero-list">
+        <p className="lx-eyebrow">近い順</p>
+        {shown.length === 0 ? <p className="pt-none">期限のある案件はまだありません。</p> : (
+          <ul>
+            {shown.map((c) => (
+              <li key={c.id}>
+                <Link to={`/patents/${c.id}?s=deadlines`} aria-label={`${c.title} の期限を開く`} className="lx-row pt-hero-row" data-hot={hot === c.id || undefined}
+                  onMouseEnter={() => onHot(c.id)} onMouseLeave={() => onHot(null)}>
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate font-medium">{c.title}</span>
+                    <span className="block truncate text-xs text-zinc-500">{c.next_deadline!.label}<span className="num"> · {c.next_deadline!.due}</span></span>
+                  </span>
+                  <DeadlineChip days={c.next_deadline!.days_left} />
+                  <IconChevronRight className="shrink-0 text-zinc-400" aria-hidden />
+                </Link>
+              </li>
+            ))}
+          </ul>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function localToday() {
   const d = new Date();
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;

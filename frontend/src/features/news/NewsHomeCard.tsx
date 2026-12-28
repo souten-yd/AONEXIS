@@ -54,14 +54,14 @@ function useHomeNews(): { items: NewsItem[] | undefined; digests: DigestsRespons
 /** テロップだけの部品。自分でニュース・まとめを読み、流す文字が変わったときだけ Marquee へ新しい項目を渡す。
  *  ホームの 3 秒ごとの更新・カードの他の部分（記事の行・画像）の描き直しとは切り離してある（カードは中の部品を描き直さない）。
  *  データの取り直しはニュースの設定の間隔（既定 15 分）・ニュースの操作のときだけ。3 秒ごとには取らない。 */
-export const NewsTelop = memo(function NewsTelop() {
+export const NewsTelop = memo(function NewsTelop({ prefer = "digest" }: { /** "headlines": まとめを隣に出している所では、見出しを流す（同じ文を 2 つ並べない） */ prefer?: "digest" | "headlines" } = {}) {
   useEffect(() => countRender("NewsTelop"));
   // 取り直しの間隔はカード本体が持つ（同じ query を見る）。ここでは取り直しの時計を持たない
   const { items, digests } = useHomeNews();
   const summary = useMemo(() => digestSummary([digests?.latest.daily, ...(digests?.digests ?? [])]), [digests]);
   // テロップに流す項目の配列（共通の Marquee 部品へつなぐ形）: まとめの各行、無ければ新しい見出しの上位数件
   // 依存は読み直しで毎回新しくなる配列ではなく「文字」（同じ文字なら同じ配列を返し、Marquee の項目を作り直さない）
-  const text = summary ? summary.lines.join("\n") : (items ?? []).filter((i) => !i.state.hide).slice(0, 5).map((i) => i.title_ja?.trim() || i.title).join("\n");
+  const text = summary && prefer === "digest" ? summary.lines.join("\n") : (items ?? []).filter((i) => !i.state.hide).slice(0, 5).map((i) => i.title_ja?.trim() || i.title).join("\n");
   const telopItems = useMemo(() => (text ? text.split("\n") : []).map((t, n) => ({ key: `${n}:${t}`, node: t })), [text]);
   if (telopItems.length === 0) return null;
   return (

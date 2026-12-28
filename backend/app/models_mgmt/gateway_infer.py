@@ -157,6 +157,8 @@ def request_class(request: Request) -> tuple[bool, str]:
 
 async def _plan(request: Request | None, model: str, role: str, *, confidential: bool, data_class: str = "",
                 expect_dim: int = 0, text: str = "") -> list[node_router.Candidate] | None:
+    if node_router.is_relayed(request):
+        return None             # 別の機械から回ってきた依頼は、この機械だけで動かす（さらに回すと往復し続ける）
     intent = node_router.intent_of(request) if request is not None else "chat"
     from app.models_mgmt import usage_placement
 

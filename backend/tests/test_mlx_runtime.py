@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import importlib.machinery
 import json
 import subprocess
 import sys
@@ -114,6 +115,30 @@ def test_memory_need_counts_context_and_parallel_answers():
     assert mlx.need_bytes(10 * GIB, 0) == 13 * GIB and mlx.need_bytes(10 * GIB, 5 * GIB) == 16 * GIB
 
 
+def test_an_idle_model_can_come_back_while_other_apps_hold_memory(managed, monkeypatch):
+    """目的: 使っていない間に手放したモデルが、空きが少し減っていても読み直せる。重みも載らない時は断る。
+    根拠: 2026-12-27 Mac で、空き 17.0 GiB・見積り 18.2 GiB（文脈いっぱいの KV 込み）のため 120 秒待って断った。同じ状態で起動すると 6.8 秒で動き、15 GB だった。
+    対象: vram_gate.wait_for_room・mlx.start_bytes。評価: 実測と同じ数字で通り、重み＋計算用 1 GiB に足りなければ数字つきで断る。
+    機械に載るかの判断（required_bytes）は、文脈いっぱいの分を含んだまま。"""
+    model, _ = managed
+    mlx.save_instance("m", model_path=str(model), port=8100, context=65536)
+    monkeypatch.setattr(llm_adapters, "gpu_footprint", lambda item: int(14.5 * GIB))
+    monkeypatch.setattr(mlx, "kv_bytes", lambda config, context: int(2.7 * GIB))
+    monkeypatch.setattr(vram_gate, "card_bytes", lambda: None)
+
+    async def nothing(*_args):
+        return None
+
+    monkeypatch.setattr(vram_gate, "_free_others", nothing)
+    cfg = mlx._read()["m"]
+    assert mlx.required_bytes(cfg) == pytest.approx(18.2 * GIB, rel=0.001)
+    monkeypatch.setattr(vram_gate, "room_bytes", lambda: (17 * GIB, 21 * GIB))
+    assert asyncio.run(vram_gate.wait_for_room("mlx", "m", cfg, timeout=0)).ok
+    monkeypatch.setattr(vram_gate, "room_bytes", lambda: (15 * GIB, 21 * GIB))
+    refused = asyncio.run(vram_gate.wait_for_room("mlx", "m", cfg, timeout=0))
+    assert not refused.ok and "空き 15.0 GiB・必要 15.5 GiB" in refused.detail
+
+
 def test_model_that_never_fits_does_not_unload_others(managed, monkeypatch):
     """登録した後で文脈やモデルが変わり載らなくなっても、ほかのモデルを降ろしに行かず、理由を残す。"""
     model, _ = managed
@@ -186,6 +211,56 @@ def test_the_shared_opening_is_kept_in_memory_and_never_on_disk(server):
     unit = "".join(server.values())
     assert all(f"{key}={value}" in unit or f"<key>{key}</key><string>{value}</string>" in "".join(unit.split())
                for key, value in {"APC_ENABLED": "1", "APC_DISK_ENABLED": "0", "APC_MEMORY_MAX_GB": "2"}.items()), unit
+
+
+@pytest.mark.parametrize("place", ["installed", "model", "cache", "elsewhere", "other spelling", "pyc", "so"])
+def test_only_installed_code_runs_in_the_server(tmp_path, place):
+    """目的: 取得したモデルに Python が付いていても、AONEXIS の権限で動かないこと。
+    根拠: mlx-vlm 0.8.6 の一部の部品（inkling）は、同梱のコードを許し直して transformers へ渡す。偽のモデルで本当に動いた。
+    モデルのフォルダを断るだけでは、設定に絶対パスや同じ場所の別の書き方を書くと抜けた（2026-12-27 の評価）。
+    対象: models_mgmt/mlx_serve.py。評価: 入口から読み込ませ、venv に入れた部品は動く。モデルのフォルダ（リンク越し）・transformers が
+    写す先・無関係なフォルダ・別の書き方・中の名前を偽った .pyc・.so は断られ、跡が残らない。"""
+    import py_compile
+
+    venv, folder, other = tmp_path / "venv", tmp_path / "model", tmp_path / "other"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True, capture_output=True)
+    installed = next(venv.glob("lib/python*/site-packages"))
+    package, cache = installed / "mlx_vlm", tmp_path / "hf" / "modules"
+    for path in (folder, cache, package, other):
+        path.mkdir(parents=True)
+    (tmp_path / "served").symlink_to(folder, target_is_directory=True)
+    (tmp_path / "key").write_text("k")
+    body = f"import pathlib; pathlib.Path({str(tmp_path / 'ran')!r}).touch()"
+    source = {"installed": installed / "code_part.py", "cache": cache / "code.py", "elsewhere": other / "code.py"}.get(place, folder / "code.py")
+    source.write_text(body)
+    target = str(source)
+    if place == "model":
+        target = str(tmp_path / "served" / "code.py")
+    elif place == "other spelling":
+        swapped = str(source.parent).swapcase() + "/code.py"
+        target = swapped if Path(swapped).exists() else str(Path("/System/Volumes/Data") / target.lstrip("/"))
+        if not Path(target).exists():
+            pytest.skip("同じ場所の別の書き方が無いファイルシステム")
+    elif place == "pyc":
+        target = py_compile.compile(target, cfile=str(folder / "code.pyc"), dfile="<string>")
+    elif place == "so":
+        target = str(source.rename(folder / f"code{importlib.machinery.EXTENSION_SUFFIXES[0]}"))
+    (package / "__init__.py").touch()
+    (package / "server.py").write_text(
+        "import importlib.util, colorsys, dataclasses\n"
+        "dataclasses.make_dataclass('Made', ['x'])(1); eval('1 + 1')\n"
+        f"spec = importlib.util.spec_from_file_location('code', {target!r})\n"
+        "print('ordinary code ok', flush=True)\n"
+        "spec.loader.exec_module(importlib.util.module_from_spec(spec))\n")
+    entry = Path(mlx.__file__).with_name("mlx_serve.py")
+    done = subprocess.run([str(venv / "bin" / "python"), "-I", str(entry), str(tmp_path / "key"), "--model", "served"], cwd=tmp_path,
+                          env={"PATH": "/usr/bin:/bin", "HF_HOME": str(tmp_path / "hf")}, capture_output=True, text=True, timeout=60)
+    assert "ordinary code ok" in done.stdout, done.stderr
+    if place == "installed":
+        assert done.returncode == 0 and (tmp_path / "ran").exists(), done.stderr
+        return
+    assert done.returncode != 0 and "入れた部品ではない Python は動かしません" in done.stderr, done.stderr
+    assert not (tmp_path / "ran").exists()
 
 
 def test_key_goes_only_to_our_server(managed):

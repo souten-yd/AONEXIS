@@ -132,7 +132,7 @@ class AddonResidencyProvider(ResourceProvider):
     @staticmethod
     def _enabled_addons() -> list[dict[str, Any]]:
         try:
-            return [item for item in registry.list_addons() if item.get("enabled")]
+            return [item for item in registry.list_addons() if item.get("enabled") and not item.get("machine")]      # 借り物はこの機械の GPU を使わない
         except Exception:  # noqa: BLE001 - 申告の取得で admission を止めない
             return []
 

@@ -15,7 +15,7 @@ export function ContextActionsMenu({
   const show = useToasts((state) => state.show);
   const navigate = useNavigate();
   const [running, setRunning] = useState<string | null>(null);
-  const { data } = useEffectiveAddons(false);
+  const { data } = useEffectiveAddons();
   const actions = (data?.contributions.context_actions ?? []).filter((item) => item.contexts?.includes(contextType));
   if (actions.length === 0) return null;
 

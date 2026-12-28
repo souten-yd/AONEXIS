@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from app.config import data_dir
+from app.knowledge.source_snapshot import SourceSnapshot
 
 logger = logging.getLogger("control_deck.knowledge.pdf")
 
@@ -72,11 +73,11 @@ class Extracted:
         return "\n\n".join(f"〔p.{p.number}〕\n{p.text.strip()}" for p in self.pages if p.text.strip())
 
 
-async def _run(*argv: str, timeout: int = 120, cwd: Path | None = None) -> tuple[int, bytes, bytes]:
+async def _run(*argv: str, timeout: int = 120, cwd: Path | None = None, input_data: bytes | None = None) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(*argv, cwd=cwd, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.PIPE)
+                                                stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE if input_data is not None else None)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out, err = await asyncio.wait_for(proc.communicate(input_data) if input_data is not None else proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         raise PdfError(f"{Path(argv[0]).name} が時間内に終わりませんでした")
     finally:
@@ -84,6 +85,12 @@ async def _run(*argv: str, timeout: int = 120, cwd: Path | None = None) -> tuple
             proc.kill()
             await proc.wait()
     return proc.returncode or 0, out, err
+
+
+async def _run_pdf(source, *before: str, after: tuple[str, ...] = (), timeout: int = 120):
+    if isinstance(source, SourceSnapshot):
+        return await _run(*before, "-", *after, timeout=timeout, input_data=source.data)
+    return await _run(*before, str(source), *after, timeout=timeout)
 
 
 def _require(tool: str) -> str:
@@ -115,7 +122,7 @@ async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None,
         raise PdfError("PDF は 100MiB 以内にしてください")
     if not data.startswith(b"%PDF"):
         raise PdfError("PDF ではありません")
-    code, out, err = await _run(_require("pdfinfo"), str(path), timeout=30)
+    code, out, err = await _run_pdf(path, _require("pdfinfo"), timeout=30)
     if code != 0:
         msg = err.decode("utf-8", "replace")
         raise PdfError("パスワード付きの PDF は読めません" if "ncrypt" in msg or "assword" in msg else "PDF を読めませんでした")
@@ -180,16 +187,16 @@ def is_two_column(text: str) -> bool:
 
 async def _extract_chunk(path: Path, first: int, last: int, *, ocr: bool, ocr_limit: int | None,
                          tmp_root: Path) -> list[Page]:
-    code, out, _ = await _run(_require("pdftotext"), "-layout", "-enc", "UTF-8", "-f", str(first), "-l", str(last),
-                              str(path), "-", timeout=300)
+    code, out, _ = await _run_pdf(path, _require("pdftotext"), "-layout", "-enc", "UTF-8", "-f", str(first), "-l", str(last),
+                              after=("-",), timeout=300)
     texts = out.decode("utf-8", "replace").split("\f") if code == 0 else []
     chunk = [Page(n, texts[n - first] if n - first < len(texts) else "") for n in range(first, last + 1)]
     # 2 段組のページは -layout だと左右の段が 1 行につながり、検索の断片が文をまたいで壊れる。そのページだけ
     # 読み順（左の段 → 右の段）の抽出へ替える（表の桁そろえは表の段が別に持つ）
     for page in chunk:
         if page.text and is_two_column(page.text):
-            code2, out2, _ = await _run(_require("pdftotext"), "-enc", "UTF-8", "-f", str(page.number), "-l", str(page.number),
-                                        str(path), "-", timeout=120)
+            code2, out2, _ = await _run_pdf(path, _require("pdftotext"), "-enc", "UTF-8", "-f", str(page.number), "-l", str(page.number),
+                                        after=("-",), timeout=120)
             if code2 == 0 and out2.strip():
                 page.text = out2.decode("utf-8", "replace").replace("\f", "")
     if ocr and shutil.which("tesseract"):
@@ -252,7 +259,7 @@ async def extract_text(data: bytes, *, max_pages: int, ocr: bool = True, ocr_lim
 async def _image_pages(path: Path) -> set[int]:
     if not shutil.which("pdfimages"):
         return set()
-    code, out, _ = await _run("pdfimages", "-list", str(path), timeout=60)
+    code, out, _ = await _run_pdf(path, "pdfimages", "-list", timeout=60)
     pages = set()
     if code == 0:
         for line in out.decode("utf-8", "replace").splitlines()[2:]:
@@ -270,7 +277,7 @@ async def _embedded_images(path: Path, work: Path, first: int = 1, last: int | N
     outdir = work / "img"
     outdir.mkdir()
     span = ["-f", str(first)] + (["-l", str(last)] if last else [])
-    code, _, _ = await _run("pdfimages", *span, "-png", "-p", str(path), str(outdir / "i"), timeout=180)
+    code, _, _ = await _run_pdf(path, "pdfimages", *span, "-png", "-p", after=(str(outdir / "i"),), timeout=180)
     if code != 0:
         return []
     found = []
@@ -294,8 +301,8 @@ async def render_page(path: Path, page: int, *, dpi: int = PAGE_DPI, work: Path 
         work = Path(holder.name)
     try:
         prefix = work / f"page{page}"
-        code, _, _ = await _run(_require("pdftoppm"), "-f", str(page), "-l", str(page), "-r", str(dpi), "-png",
-                                "-singlefile", str(path), str(prefix), timeout=120)
+        code, _, _ = await _run_pdf(path, _require("pdftoppm"), "-f", str(page), "-l", str(page), "-r", str(dpi), "-png",
+                                "-singlefile", after=(str(prefix),), timeout=120)
         file = prefix.with_suffix(".png")
         if code != 0 or not file.exists():
             return None

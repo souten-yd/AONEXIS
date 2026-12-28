@@ -93,7 +93,7 @@ def required_bytes(runtime: str, cfg: dict, total: int | None) -> int:
     if runtime == "mlx":
         from app.models_mgmt import mlx
 
-        return mlx.required_bytes(cfg)
+        return mlx.start_bytes(cfg)
     headroom = max(int(cfg.get("gpu_headroom_mib") or 0), vram_margin_mib()) * 1024 * 1024
     return _path_bytes(Path(str(cfg.get("model_path") or ""))) + headroom
 
@@ -107,6 +107,11 @@ def status(alias: str) -> dict:
     if problem and time.time() - problem["at"] < _PROBLEM_TTL_S:
         out["vram_problem"] = problem["message"]
     return out
+
+
+def why(alias: str, otherwise: str) -> str:
+    """起動できなかった理由。メモリー不足などを書き留めてあればそれを、無ければ otherwise を返す（会話・API・通知の文に使う）。"""
+    return status(alias).get("vram_problem") or otherwise
 
 
 def clear_problem(alias: str) -> None:

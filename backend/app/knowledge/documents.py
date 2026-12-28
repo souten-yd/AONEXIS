@@ -35,11 +35,11 @@ def allowed_for(doc: dict, consumer: str, bound: Iterable[str] = ()) -> bool:
     return access_gate.allowed(doc, consumer, bound)
 
 
-def get_document(ref: str, *, include_trash: bool = False) -> dict:
+def get_document(ref: str, *, include_trash: bool = False, _conn=None) -> dict:
     shard, doc_id = parse_ref(ref)
-    if not store.shard_path(shard).exists():
+    if _conn is None and not store.shard_path(shard).exists():
         raise store.KnowledgeError("文書がありません")
-    conn = store.connect(shard)
+    conn = _conn if _conn is not None else store.connect(shard)
     try:
         row = conn.execute("SELECT d.*, c.name AS collection, c.kind AS collection_kind FROM documents d "
                            "JOIN collections c ON c.id=d.collection_id WHERE d.id=?", (doc_id,)).fetchone()
@@ -54,7 +54,8 @@ def get_document(ref: str, *, include_trash: bool = False) -> dict:
             "SELECT id, kind, basis, review_status, content, source_revision, created FROM annotations WHERE doc_id=? ORDER BY id",
             (doc_id,))]
     finally:
-        conn.close()
+        if _conn is None:
+            conn.close()
     meta = json.loads(row["meta"] or "{}")
     for asset in assets:
         asset["meta"] = json.loads(asset["meta"] or "{}")
@@ -64,6 +65,25 @@ def get_document(ref: str, *, include_trash: bool = False) -> dict:
             "ai_use": row["ai_use"], "meta": meta, "chunk_count": row["chunk_count"], "created": row["created"],
             "identifiers": [i for i in idents if i["own"]], "references": [i for i in idents if not i["own"]],
             "assets": assets, "annotations": notes}
+
+
+def capture_rebuild_document(ref: str, collection_scope: tuple[str, int, bytes]) -> tuple[dict, store.RebuildSource]:
+    """Capture a document and its incarnation atomically for this new operation."""
+    shard, doc_id = parse_ref(ref)
+    if not store.shard_path(shard).exists():
+        raise store.KnowledgeError("文書がありません")
+    conn = store.connect(shard)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        doc = get_document(ref, _conn=conn)
+        expected = store.capture_rebuild_source(conn, shard, doc_id, collection_scope)
+        conn.commit()
+        return doc, expected
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
 
 
 def document_assets(ref: str) -> list[dict]:

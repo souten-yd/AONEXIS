@@ -63,26 +63,24 @@ def test_book_job_endpoint_ensures_collection_and_uses_the_existing_reader(admin
     path = tmp_path / "b.epub"
     path.write_bytes(b"x")
     monkeypatch.setattr("app.files.service.resolve", lambda p: path if p == str(path) else (_ for _ in ()).throw(AssertionError(p)))
-    made, calls = [], []
-
-    class FakeJob:
-        id = "job-1"
-
-    def fake_create(kind, label, run, **kwargs):
-        made.append((kind, run))
-        return FakeJob()
+    calls = []
 
     async def fake_ingest(collection, p, **kwargs):
         calls.append((collection, p, kwargs.get("title")))
         return {"doc_id": 1}
 
-    monkeypatch.setattr(jobs, "create", fake_create)
     monkeypatch.setattr(register, "ingest_file", fake_ingest)
     r = admin_client.post("/api/v1/knowledge/books/pdf-jobs", json={"path": str(path), "title": "題名"}, headers=CSRF_HEADERS)
-    assert r.status_code == 201 and r.json() == {"job_id": "job-1"}
-    assert store.find_collection("books").kind == "book" and made[0][0] == "knowledge.pdf"
-    asyncio.run(made[0][1](FakeJob()))
-    assert calls == [("books", path, "題名")]                       # 既存の ingest_file（種類 book の入口の方針・profile）へ渡る
+    assert r.status_code == 201, r.text
+    job = jobs.get(r.json()["job_id"])
+
+    async def finish():
+        await asyncio.wait_for(job.task, 10)
+
+    admin_client.portal.call(finish)
+    assert job.status == "succeeded", job.error
+    assert store.find_collection("books").kind == "book" and job.kind == "knowledge.pdf"
+    assert calls == [("books", path, "題名")]
     txt = tmp_path / "b.txt"
     txt.write_text("x")
     monkeypatch.setattr("app.files.service.resolve", lambda p: txt)

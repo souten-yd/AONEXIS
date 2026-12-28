@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 from pathlib import Path
 
-from app.knowledge import intake, store
+from app.knowledge import intake, store, source_snapshot
 
 
 def admit_for(collection: str, kind: str, *, license_hint: str = "", for_assets: bool = False, job=None) -> intake.Admission:
@@ -33,6 +33,8 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
 
     scope = processing_scope or await asyncio.to_thread(intake.capture_processing_scope, collection, job=job)
     await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+    path = await asyncio.to_thread(source_snapshot.capture, path, expected_sha=origin.get("expected_source_sha", ""))
+    await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
     ref = await asyncio.to_thread(store.require_collection, collection)
 
     async def admitted(kind, **kwargs):
@@ -45,7 +47,10 @@ async def ingest_file(collection: str, path: Path, *, title: str = "", describe_
             raise store.KnowledgeError("EPUB は種類が「本」の資料集へ取り込んでください")
         return await _with_front(ref, await ingest.ingest_epub(collection, path, title=title, admission=await admitted("book"), job=job, expected_source_sha=origin.get("expected_source_sha", "")), job)
     if ref.kind == "paper":
-        hint = license_hint if license_hint is not None else await asyncio.to_thread(_license_hint, path)
+        hint = await asyncio.to_thread(_license_hint, path)
+        # A plain caller-supplied hint is not authority for different bytes.
+        if license_hint is not None and license_hint != hint:
+            hint = ""
         adm = await admitted("paper", license_hint=hint)
         return await ingest.ingest_pdf(collection, path, title=title, describe_figures=describe_figures, admission=adm, kind="paper",
                                        profile="paper", job=job, quality=quality, **origin)

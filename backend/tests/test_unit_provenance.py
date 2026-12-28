@@ -21,7 +21,7 @@ from app.models_mgmt.ai_gateway import AITarget, AITargetUnavailable
 PORT = 18110
 
 
-@pytest.fixture(params=['maya-s', 'radiance', 'sly-radiance'])
+@pytest.fixture(params=['maya-s', 'radiance', 'sly-radiance', 'mlx'])
 def world(request, monkeypatch, tmp_path):
     runtime = request.param
     # Radiance は単一ファイル、他は重みのフォルダ
@@ -39,7 +39,7 @@ def world(request, monkeypatch, tmp_path):
     monkeypatch.setattr(up, 'require_local_target', lambda target: None)
     monkeypatch.setattr(up, '_unit', lambda rt, alias: 'control-deck-fake.service')
     started = time.time() + 5
-    state = {'pids': [10], 'listen_pid': 11, 'active': True}
+    state = {'pids': [10], 'listen_ip': '127.0.0.1', 'listen_pid': 11, 'active': True}
     procs = {10: SimpleNamespace(parent=None), 11: SimpleNamespace(parent=10)}
 
     class Process:
@@ -56,9 +56,9 @@ def world(request, monkeypatch, tmp_path):
             raise AITargetUnavailable('local generation unit is not running')
         return list(state['pids'])
     monkeypatch.setattr(up, '_unit_pids', unit_pids)
-    monkeypatch.setattr(up.psutil, 'Process', Process)
-    monkeypatch.setattr(up.psutil, 'net_connections', lambda kind: [SimpleNamespace(
-        status=up.psutil.CONN_LISTEN, laddr=SimpleNamespace(ip='127.0.0.1', port=PORT), pid=state['listen_pid'])])
+    # psutil そのものは替えない。替えている間に別の thread が一覧を読むと、psutil が偽物を覚えて後の試験まで残る
+    monkeypatch.setattr(up, 'psutil', SimpleNamespace(**{**vars(up.psutil), 'Process': Process}))
+    monkeypatch.setattr(up.host, 'listeners', lambda port: [(state['listen_ip'], state['listen_pid'])] if port == PORT else [])
     return SimpleNamespace(target=AITarget(item['base_url'], 'pick', True), item=item, model=model, state=state, procs=procs)
 
 
@@ -94,6 +94,12 @@ def test_stopped_unit_is_refused(world):
 def test_listener_outside_the_unit_is_refused(world):
     world.state['listen_pid'] = 99
     world.procs[99] = SimpleNamespace(parent=None)        # unit の子孫ではない別のプロセスが口を持つ
+    with pytest.raises(AITargetUnavailable):
+        gp.capture(world.target, None)
+
+
+def test_listener_on_every_address_is_refused(world):
+    world.state['listen_ip'] = '0.0.0.0'
     with pytest.raises(AITargetUnavailable):
         gp.capture(world.target, None)
 

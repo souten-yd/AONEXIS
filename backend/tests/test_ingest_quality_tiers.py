@@ -54,13 +54,6 @@ def no_embed(monkeypatch):
     monkeypatch.setattr(ingest, "_embed", fake)
 
 
-class _Job:
-    status = "running"
-
-    def set_progress(self, *a, **k):
-        pass
-
-
 def _clean_page() -> str:
     """読めている罫線の表（崩れの規則に当たらない）。"""
     ops = _text(60, 780, 14, "Table 6. Voltages", "F2")
@@ -342,7 +335,7 @@ def test_given_up_graph_is_kept_as_an_image(tmp_path, monkeypatch, no_embed):
     assert "画像のみ" in chunk["text"] and "FIGURE 3" in chunk["text"] or "Voltage" in chunk["text"]
 
 
-def test_raising_the_tier_rereads_and_the_image_stays_as_a_version(tmp_path, monkeypatch, no_embed):
+def test_raising_the_tier_rereads_and_the_image_stays_as_a_version(tmp_path, monkeypatch, no_embed, run_knowledge_job):
     r = _ingest(tmp_path, [_fused_page()], "fast")
     ref = f"general:{r['doc_id']}"
     block, _ = _table_block(ref)
@@ -361,7 +354,7 @@ def test_raising_the_tier_rereads_and_the_image_stays_as_a_version(tmp_path, mon
     # 段を上げた読み直し（Job）: 文書の段が低ければ対象になり、成功すれば断念は無くなる
     assert refresh.plan(("tables", "graphs"), quality="standard")["todo"] == 1
     assert refresh.plan(("tables", "graphs"))["todo"] == 0
-    out = asyncio.run(refresh.run_job(_Job(), stages=("tables",), quality="standard"))
+    out = run_knowledge_job("knowledge.reader_refresh", lambda job: refresh.run_job(job, stages=("tables",), quality="standard"))
     assert out["done"] == 1 and out["quality"] == "standard"
     conn = store.connect("general")
     new_ref = f"general:{conn.execute('SELECT MAX(id) FROM documents').fetchone()[0]}"
@@ -399,3 +392,28 @@ def test_region_png_keeps_pixels_and_uses_slow_compression_only_near_the_limit(m
     monkeypatch.setattr(pdf_ingest, "MAX_IMAGE_BYTES", 10)
     small = pdf_tables._png(img)
     assert seen == [{}, {"optimize": True}] and Image.open(io.BytesIO(small)).tobytes() == img.tobytes()
+
+
+@pytest.mark.parametrize("path,body", [
+    ("reader/refresh", {"force": True, "stages": ["tables"], "quality": "standard"}),
+    ("tables/refine", {"force": True}),
+])
+def test_reader_management_route_keeps_job_authority(path, body, admin_client, tmp_path, monkeypatch, no_embed):
+    """目的・根拠: 管理画面の読み直しは進捗用の Job ラッパーを使っても本人の権限のまま実行されること。"""
+    from app.jobs import service as jobs
+
+    result = _ingest(tmp_path, [_fused_page()], "fast")
+    ref = f"general:{result['doc_id']}"
+    calls = []
+    _fake_vlm(monkeypatch, calls)
+    response = admin_client.post("/api/v1/knowledge/" + path, json={**body, "refs": [ref]}, headers=CSRF_HEADERS)
+    assert response.status_code == 201, response.text
+    job = jobs.get(response.json()["job_id"])
+
+    async def finish():
+        await asyncio.wait_for(job.task, 10)
+
+    admin_client.portal.call(finish)
+    assert job.status == "succeeded", job.error
+    assert job.result["done"] == 1, job.result
+    assert "table" in calls

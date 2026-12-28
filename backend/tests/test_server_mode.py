@@ -294,10 +294,14 @@ def test_work_roots_exclude_production_checkout():
 def test_selftest_reports_leftovers(monkeypatch):
     from app.diagnostics import selftest
     monkeypatch.setattr(leftovers, "summary", lambda: {"count": 3, "rss_mb": 2600, "items": [], "age_minutes": 60})
+    monkeypatch.setattr(selftest, "host", SimpleNamespace(has_systemd=True))
     status, detail = selftest._test_leftovers()
     assert status == "warn" and "3 個" in detail and "2600" in detail
     monkeypatch.setattr(leftovers, "summary", lambda: {"count": 0, "rss_mb": 0, "items": [], "age_minutes": 60})
     assert selftest._test_leftovers()[0] is True
+    monkeypatch.setattr(selftest, "host", SimpleNamespace(has_systemd=False))
+    monkeypatch.setattr(leftovers, "summary", lambda: pytest.fail("/proc を読む検査を Mac で呼んだ"))
+    assert "この機械では調べません" in selftest._test_leftovers()[1], "見ていないのに「残りなし」と言わない"
 
 
 def test_cleanup_api_audited(admin_client, monkeypatch):

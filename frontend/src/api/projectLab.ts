@@ -39,6 +39,8 @@ export interface ProjectLabDetail extends Omit<ProjectLabSummary, "artifactCount
     profiles: Array<{ id: string; label: string; type: string; command: string[]; cwd: string; environmentNames: string[]; secretRefs: string[]; artifacts: string[] }>;
   };
   artifacts: ProjectLabArtifact[];
+  /** この機械でしか動かせない理由（profile の id → 理由。"" はファイル 1 つの実行）。ほかの機械でも動かせる物は入らない。 */
+  staysHere?: Record<string, string>;
 }
 
 export interface ProjectLabRunArtifact {
@@ -60,6 +62,8 @@ export interface ProjectLabRun {
   status: "QUEUED" | "RUNNING" | "SUCCEEDED" | "FAILED" | "CANCELED" | "TIMED_OUT" | "INTERRUPTED";
   command: string[];
   environmentNames: string[];
+  /** 動かしている（動かした）ほかの機械の名前。この機械なら空。 */
+  machine?: string;
   timeoutSeconds: number;
   result: string;
   exitCode: number | null;
@@ -151,11 +155,12 @@ export const projectLabApi = {
     `/project-lab/projects/${encodeURIComponent(id)}/name`, { method: "PUT", json: { name } },
   ),
   runs: (id: string) => api<ProjectLabRun[]>(`/project-lab/runs?project_id=${encodeURIComponent(id)}`),
-  startRun: (id: string, profileId: string, timeoutSeconds = 600) => api<ProjectLabRun>(`/project-lab/projects/${encodeURIComponent(id)}/runs`, {
-    method: "POST", json: { profile_id: profileId, timeout_seconds: timeoutSeconds },
+  /** on は動かす機械（空は仕事の配り方のとおり）。 */
+  startRun: (id: string, profileId: string, timeoutSeconds = 600, on = "") => api<ProjectLabRun>(`/project-lab/projects/${encodeURIComponent(id)}/runs`, {
+    method: "POST", json: { profile_id: profileId, timeout_seconds: timeoutSeconds, on },
   }),
-  startFileRun: (id: string, path: string, timeoutSeconds = 300) => api<ProjectLabRun>(`/project-lab/projects/${encodeURIComponent(id)}/file-runs`, {
-    method: "POST", json: { path, timeout_seconds: timeoutSeconds },
+  startFileRun: (id: string, path: string, timeoutSeconds = 300, on = "") => api<ProjectLabRun>(`/project-lab/projects/${encodeURIComponent(id)}/file-runs`, {
+    method: "POST", json: { path, timeout_seconds: timeoutSeconds, on },
   }),
   cancelRun: (runId: number) => api<ProjectLabRun>(`/project-lab/runs/${runId}/cancel`, { method: "POST" }),
   runLogs: (runId: number) => api<{ runId: number; logs: string }>(`/project-lab/runs/${runId}/logs`),

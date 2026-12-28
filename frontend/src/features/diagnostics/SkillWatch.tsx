@@ -1,5 +1,6 @@
 /** 診断の「スキル」欄: 動いている間の守り（検知・全部止めるスイッチ・再検査）。読むだけ＋既読・再検査（GET /diagnostics/skills）。
  *  未読の検知は常に出す。再検査の記録・スキルごとの状態はエキスパート。 */
+import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useExpert } from "../../components/ExpertSwitch";
@@ -26,10 +27,28 @@ export function SkillWatch() {
     onSuccess: (r) => { show(r.worse.length ? `${r.worse.length} 件の判定が悪くなりました` : `${r.checked} 件を検査し直しました。悪くなったものはありません`); refresh(); },
     onError: (error: Error) => show(error.message, "error"),
   });
+  // ホームの「開く」（/diagnostics#skills）から来たら、この欄まで動く。上の欄は後から届いて伸びるので、自分で動かすまで合わせ直す
+  const box = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const el = box.current;
+    if (!el?.parentElement || window.location.hash !== "#skills") return;
+    const grow = new ResizeObserver(() => el.scrollIntoView({ block: "start" }));
+    const hands = ["wheel", "touchstart", "pointerdown", "keydown"] as const;
+    const stop = () => { grow.disconnect(); hands.forEach((n) => window.removeEventListener(n, stop)); };
+    grow.observe(el.parentElement);
+    hands.forEach((n) => window.addEventListener(n, stop, { passive: true }));
+    return stop;
+  }, []);
   return (
-    <section id="skills" data-testid="skill-watch" className="min-w-0 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
+    <section ref={box} id="skills" data-testid="skill-watch" className="min-w-0 scroll-mt-4 overflow-hidden rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900">
       <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h2 className="text-sm font-semibold">スキル（動いている間の守り）</h2>
+        {data && data.open.length > 1 && (
+          <button type="button" data-skill-ack-all onClick={() => ack.mutate(null)} disabled={ack.isPending}
+            className="min-h-9 rounded-lg bg-zinc-100 px-3 text-xs hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800">
+            すべて既読にする（{data.open.length} 件）
+          </button>
+        )}
         <button type="button" data-skill-rescan onClick={() => rescan.mutate()} disabled={rescan.isPending}
           className="min-h-9 rounded-lg bg-zinc-100 px-3 text-xs hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800">
           {rescan.isPending ? "検査しています…" : "導入済みを検査し直す"}

@@ -6,10 +6,10 @@
 import type { ReactNode } from "react";
 import { Link } from "react-router-dom";
 
-export const settingsCardClass = "rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5";
+export const settingsCardClass = "rounded-2xl border border-zinc-200 bg-white p-4 dark:border-zinc-800 dark:bg-zinc-900 md:p-5 st-card";
 export const settingsHintClass = "text-xs leading-relaxed text-zinc-500 dark:text-zinc-400";
-export const settingsSelectClass = "min-h-11 max-w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900";
-export const settingsInputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900";
+export const settingsSelectClass = "min-h-11 max-w-full rounded-xl border border-zinc-300 bg-white px-3 text-sm dark:border-zinc-700 dark:bg-zinc-900 st-select";
+export const settingsInputClass = "min-h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-base sm:text-sm dark:border-zinc-700 dark:bg-zinc-900 st-input";
 
 /** 1 つの話題のカード。題名は h3（カテゴリの題名が h2）。 */
 export function SettingsCard({ title, description, action, children, testId, id, badge }: {
@@ -44,7 +44,7 @@ export function SettingRows({ children }: { children: ReactNode }) {
 /** 左に名前と説明、右に操作。操作が広いときは下へ折り返す（320px でもはみ出さない）。 */
 export function SettingRow({ label, hint, children, htmlFor }: { label: ReactNode; hint?: ReactNode; children: ReactNode; htmlFor?: string }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
+    <div className="st-row flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-3 first:pt-0 last:pb-0">
       <div className="min-w-0 flex-1 basis-40">
         {htmlFor ? <label htmlFor={htmlFor} className="block text-sm">{label}</label> : <p className="text-sm">{label}</p>}
         {hint && <p className={`mt-0.5 ${settingsHintClass}`}>{hint}</p>}
@@ -54,7 +54,7 @@ export function SettingRow({ label, hint, children, htmlFor }: { label: ReactNod
   );
 }
 
-export const switchClass = "relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors "
+export const switchClass = "st-switch relative h-6 w-11 shrink-0 cursor-pointer appearance-none rounded-full bg-zinc-300 transition-colors "
   + "before:absolute before:left-0.5 before:top-0.5 before:h-5 before:w-5 before:rounded-full before:bg-white before:shadow before:transition-transform before:content-[''] "
   + "checked:bg-accent-600 checked:before:translate-x-5 disabled:cursor-not-allowed disabled:opacity-40 dark:bg-zinc-700 dark:checked:bg-accent-600 "
   + "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-500";
@@ -84,15 +84,15 @@ export function SwitchRow({ label, hint, checked, onChange, disabled, ariaLabel,
   );
 }
 
-/** 少ない選択肢を横に並べる（選んでいるものは aria-pressed）。 */
-export function ChoiceButtons<T extends string>({ options, value, onChange, ariaLabel }: {
-  options: ReadonlyArray<readonly [T, string]>; value: T; onChange: (value: T) => void; ariaLabel: string;
+/** 少ない選択肢を横に並べる（選んでいるものは aria-pressed）。選択肢の 3 つ目は選べない理由（理由は、呼び出し側が近くにも文で出す）。 */
+export function ChoiceButtons<T extends string>({ options, value, onChange, ariaLabel, disabled }: {
+  options: ReadonlyArray<readonly [T, string, string?]>; value: T; onChange: (value: T) => void; ariaLabel: string; disabled?: boolean;
 }) {
   return (
-    <div role="group" aria-label={ariaLabel} className="flex max-w-full flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
-      {options.map(([id, label]) => (
-        <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id}
-          className={`min-h-11 flex-auto rounded-lg px-3 text-sm font-medium transition-colors ${value === id
+    <div role="group" aria-label={ariaLabel} className="st-choice flex max-w-full flex-wrap gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-800">
+      {options.map(([id, label, refused]) => (
+        <button key={id} type="button" onClick={() => onChange(id)} aria-pressed={value === id} disabled={disabled || refused !== undefined} title={refused}
+          className={`min-h-11 max-w-full flex-auto break-words rounded-lg px-3 text-sm font-medium transition-colors ${refused !== undefined ? "cursor-not-allowed opacity-45" : ""} ${value === id
             ? "bg-white text-zinc-900 shadow-sm dark:bg-zinc-950 dark:text-zinc-50"
             : "text-zinc-600 hover:text-zinc-900 dark:text-zinc-300 dark:hover:text-zinc-50"}`}>
           {label}
@@ -102,11 +102,22 @@ export function ChoiceButtons<T extends string>({ options, value, onChange, aria
   );
 }
 
+/** 折りたたみの見出し。閉じていても、今の値（value）が読める。 */
+export function FoldButton({ open, onToggle, label, value }: { open: boolean; onToggle: () => void; label: string; value: string }) {
+  return (
+    <button type="button" aria-expanded={open} onClick={onToggle} className="flex min-h-11 max-w-full items-center gap-1.5 text-left text-xs font-medium text-accent-700 dark:text-accent-300">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden className={`shrink-0 transition-transform ${open ? "rotate-90" : ""}`}><path d="m9 6 6 6-6 6" /></svg>
+      <span className="min-w-0">{label}<span className="font-normal text-zinc-500 dark:text-zinc-400">: {value}</span></span>
+    </button>
+  );
+}
+export const foldBodyClass = "mt-1 rounded-xl bg-zinc-50 p-3 dark:bg-zinc-950/60";
+
 /** ほかの画面・カテゴリにある設定への案内（同じことを 2 か所で設定させないため、片方はここで案内だけにする）。 */
 export function RelatedLinks({ title = "関連する設定", items }: { title?: string; items: { label: string; where: string; to: string }[] }) {
   if (items.length === 0) return null;
   return (
-    <nav aria-label={title} className="rounded-2xl border border-dashed border-zinc-300 p-3 dark:border-zinc-700" data-related-settings>
+    <nav aria-label={title} className="st-related rounded-2xl border border-dashed border-zinc-300 p-3 dark:border-zinc-700" data-related-settings>
       <p className="px-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">{title}</p>
       <ul className="mt-1">
         {items.map((item) => (

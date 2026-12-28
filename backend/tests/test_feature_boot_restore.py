@@ -31,7 +31,7 @@ def installed(monkeypatch, tmp_path):
     monkeypatch.setattr(registry, "KNOWN_FEATURES", {"fake-addon"})
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
     addon = {"enabled": True, "granted_capabilities": ["theme.read"]}
-    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id: dict(addon))
+    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id, **_: dict(addon))
     state = {"status": "STOPPED"}
     monkeypatch.setattr(release_bundle.systemd, "query_status", lambda _name: dict(state))
     monkeypatch.setattr(release_bundle, "health", lambda *_args: (
@@ -135,7 +135,7 @@ def test_one_failed_feature_does_not_block_others(monkeypatch, caplog):
         for name in ["broken", "working"]
     })
     monkeypatch.setattr(release_bundle, "current", lambda _id: (object(), Path("/unused")))
-    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id: {"enabled": True})
+    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id, **_: {"enabled": True})
     calls = []
 
     def restore(name, _spec):
@@ -147,3 +147,16 @@ def test_one_failed_feature_does_not_block_others(monkeypatch, caplog):
     registry.restore_enabled_services()
     assert calls == ["broken", "working"]
     assert "broken package" in caplog.text
+
+
+def test_the_services_only_restore_touches_nothing_else(installed, monkeypatch):
+    """目的: 隔離したまま使い続ける本体の起動でも、有効な機能のサービスを起こす。ほかの復元（統合済みの機能の片付け・作業場）はしない。
+    根拠: 2026-12-27 Mac の本体では起動時の復元が丸ごと止まっていて、再起動すると入れた機能が止まったままになる。
+    対象: restore_feature_services。評価: 有効なサービスを 1 度だけ起こし、片付けを呼ばない。切ってあれば起こさない。"""
+    monkeypatch.setattr(registry, "retire_removed_features", lambda: pytest.fail("機能の片付けは本番の起動だけ"))
+    registry.restore_feature_services()
+    registry.restore_feature_services()
+    assert installed[2] == ["cdapp-feature-fake-addon.service"]
+    installed[0]["status"], installed[1]["enabled"] = "STOPPED", False
+    registry.restore_feature_services()
+    assert len(installed[2]) == 1

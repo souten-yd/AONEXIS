@@ -287,7 +287,7 @@ def _make_runner(toolchain: Path) -> tuple[Runner, str]:
             argv = sandbox.container_argv([lean, *args], workdir=work, writable=[work], readonly=[toolchain], env=env,
                                           network="none", name=name)
             argv[3:3] = [f"--memory={MEMORY_LIMIT}", f"--memory-swap={MEMORY_LIMIT}", f"--pids-limit={PIDS_LIMIT}"]
-            host_env = {k: os.environ[k] for k in ("PATH", "HOME", "XDG_RUNTIME_DIR", "LANG", "DBUS_SESSION_BUS_ADDRESS") if os.environ.get(k)}
+            host_env = sandbox.host_env()
             preexec = None
         else:
             import resource
@@ -313,7 +313,7 @@ def _make_runner(toolchain: Path) -> tuple[Runner, str]:
             if timed_out:
                 kill_group(proc, 0)
                 if name and podman:
-                    subprocess.run([podman, "rm", "-f", "-t", "1", name], capture_output=True, timeout=30, check=False)  # noqa: S603
+                    subprocess.run([podman, "rm", "-f", "-t", "1", name], capture_output=True, timeout=30, env=host_env, check=False)  # noqa: S603
             proc.wait()
             out_file.seek(0)
             text = out_file.read(OUTPUT_MAX).decode("utf-8", errors="replace")

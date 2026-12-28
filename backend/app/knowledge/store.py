@@ -657,6 +657,76 @@ def asset_publication(receipt: AssetIncarnation):
             conn.close()
 
 
+@dataclass(frozen=True)
+class RebuildSource:
+    shard: str
+    collection_id: int
+    collection: str
+    collection_generation: bytes
+    doc_id: int
+    generation: bytes
+    ext_id: str | None
+    source_sha: str
+    sensitivity: str
+    ai_use: str
+    meta: str
+    original_sha: str
+
+
+def capture_rebuild_source(conn, shard: str, doc_id: int, collection_scope: tuple[str, int, bytes]) -> RebuildSource:
+    """Called with an existing write transaction enclosing the document read."""
+    row = conn.execute("SELECT d.*, c.name AS collection, c.kind AS collection_kind FROM documents d "
+                       "JOIN collections c ON c.id=d.collection_id WHERE d.id=?", (doc_id,)).fetchone()
+    originals = conn.execute("SELECT a.sha256,b.mime FROM document_assets a LEFT JOIN blobs b ON a.sha256=b.sha256 "
+                             "WHERE a.doc_id=? AND a.role='original'", (doc_id,)).fetchall()
+    if (row is None or row["collection_kind"] == "trash" or len(originals) != 1
+            or originals[0]["mime"] != "application/pdf"):
+        raise KnowledgeError("作り直す原本を確認できません")
+    ref = CollectionRef(shard, row["collection_id"], row["collection"], row["collection_kind"], "", {})
+    _verify_admitted_collection(conn, ref, collection_scope)
+    _install_asset_incarnations(conn)
+    # Only the new, current rebuild may adopt a legacy row. Delayed writers
+    # cannot adopt it; the receipt is random, never derived from rowid/content.
+    conn.execute("INSERT OR IGNORE INTO asset_incarnations(doc_id,generation) VALUES(?,randomblob(16))", (doc_id,))
+    generation = conn.execute("SELECT generation FROM asset_incarnations WHERE doc_id=?", (doc_id,)).fetchone()[0]
+    collection_generation = conn.execute("SELECT generation FROM asset_collection_incarnations WHERE collection_id=?",
+                                         (row["collection_id"],)).fetchone()[0]
+    return RebuildSource(shard, row["collection_id"], row["collection"], collection_generation, doc_id, generation,
+                         row["ext_id"], row["sha256"], row["sensitivity"], row["ai_use"],
+                         json.dumps(json.loads(row["meta"] or "{}"), sort_keys=True), originals[0]["sha256"])
+
+
+def _verify_rebuild_source(conn, ref, expected):
+    if not isinstance(expected, RebuildSource):
+        raise KnowledgeError("作り直す原本または資料の扱いが変わりました")
+    if (ref.shard, ref.id, ref.name) != (expected.shard, expected.collection_id, expected.collection):
+        raise KnowledgeError("作り直す原本または資料の扱いが変わりました")
+    exists = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                          "AND name IN ('asset_incarnations','asset_collection_incarnations')").fetchone()[0] == 2
+    old = exists and conn.execute(
+        "SELECT d.ext_id,d.sha256,d.sensitivity,d.ai_use,d.meta FROM documents d "
+        "JOIN asset_incarnations i ON i.doc_id=d.id JOIN collections c ON c.id=d.collection_id "
+        "JOIN asset_collection_incarnations e ON e.collection_id=c.id "
+        "WHERE d.id=? AND i.generation=? AND c.id=? AND c.name=? AND c.kind<>'trash' AND e.generation=?",
+        (expected.doc_id, expected.generation, ref.id, ref.name, expected.collection_generation)).fetchone()
+    originals = conn.execute("SELECT a.sha256,b.mime FROM document_assets a LEFT JOIN blobs b ON a.sha256=b.sha256 "
+                             "WHERE a.doc_id=? AND a.role='original'", (expected.doc_id,)).fetchall()
+    if (not old or old["ext_id"] != expected.ext_id or old["sha256"] != expected.source_sha
+            or old["sensitivity"] != expected.sensitivity or old["ai_use"] != expected.ai_use
+            or json.dumps(json.loads(old["meta"] or "{}"),sort_keys=True) != expected.meta
+            or [tuple(r) for r in originals] != [(expected.original_sha, "application/pdf")]):
+        raise KnowledgeError("作り直す原本または資料の扱いが変わりました")
+
+
+def verify_rebuild_source(collection, expected):
+    ref = require_collection(collection)
+    conn = connect(ref.shard)
+    try:
+        _verify_rebuild_source(conn, ref, expected)
+    finally:
+        conn.close()
+
+
 def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: str = "",
                  url: str = "", ext_id: str | None = None, sha256: str = "", body: str | None = None,
                  sensitivity: str | None = None, basis: str = "source_fact", meta: dict | None = None,
@@ -665,7 +735,7 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
                  fts: bool = True, legacy_url_identities: tuple[str, ...] = (), _asset_receipt: bool = False,
                  _asset_rule_stamp: tuple[bytes, str] | None = None,
                  _asset_collection_scope: tuple[str, int, bytes] | None = None, _asset_validate=None,
-                 _asset_actor_witness: tuple | None = None) -> dict:
+                 _asset_actor_witness: tuple | None = None, _rebuild_source=None) -> dict:
     """1 文書を 1 トランザクションで登録する。fts=False は全文検索の索引へ入れない（資料の区分の表の「全文検索に入れる」を切った行）。件数の上限で切り詰めない。
 
     同じ ext_id の文書があれば置き換える（冪等な再投入）。sha256 も同じなら何も書かない。
@@ -699,6 +769,10 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
             _install_asset_incarnations(conn)
             conn.execute("INSERT OR IGNORE INTO asset_collection_incarnations(collection_id,generation) "
                          "VALUES(?,randomblob(16))", (ref.id,))
+        if _rebuild_source is not None:
+            _verify_rebuild_source(conn, ref, _rebuild_source)
+            if ext_id != _rebuild_source.ext_id or sha256 != _rebuild_source.original_sha:
+                raise KnowledgeError("作り直す原本が変わりました")
         if legacy_url_identities:
             from app.knowledge import url_origin
             aliases = url_origin.validate_legacy_identities(legacy_url_identities)
@@ -1046,6 +1120,23 @@ def blob_info(sha256: str) -> tuple[str, sqlite3.Row] | None:
         if row is not None:
             return shard, row
     return None
+
+
+def known_blobs(digests: set[str]) -> set[str]:
+    """digests のうち、知識の原本として持っている物（たくさんのファイルをまとめて見くらべる）。"""
+    found: set[str] = set()
+    rows = sorted(digests)
+    for shard in SHARDS if rows else ():
+        if not shard_path(shard).exists():
+            continue
+        conn = connect(shard)
+        try:
+            for at in range(0, len(rows), 500):
+                part = rows[at:at + 500]
+                found.update(row["sha256"] for row in conn.execute(f"SELECT sha256 FROM blobs WHERE sha256 IN ({','.join('?' * len(part))})", part))
+        finally:
+            conn.close()
+    return found
 
 
 def blob_path(sha256: str) -> Path:

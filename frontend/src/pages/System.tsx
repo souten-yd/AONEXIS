@@ -5,40 +5,9 @@ import { useMetrics } from "../stores";
 import { formatBps, formatBytes, formatUptime } from "../lib/format";
 import { Skeleton } from "../components/ui";
 import { PageHeader } from "../components/PageHeader";
-
-interface DiskInfo {
-  device: string;
-  mountpoint: string;
-  fstype: string;
-  total: number;
-  used: number;
-  percent: number;
-  io_wait_percent: number | null;
-  physical_device: string | null;
-  read_bps: number | null;
-  write_bps: number | null;
-  temperature_c: number | null;
-  temperature_sensor: string | null;
-  smart_status: "passed" | "failed" | "unknown" | "unavailable";
-  smart_available: boolean;
-}
-
-interface NetInfo {
-  interface: string;
-  ips: string[];
-  is_up: boolean;
-  speed_mbps: number | null;
-  bytes_recv: number;
-  bytes_sent: number;
-}
-
-interface ProcInfo {
-  pid: number;
-  name: string;
-  username: string;
-  cpu_percent: number;
-  memory_bytes: number;
-}
+import { useMediaQuery } from "../hooks/useMediaQuery";
+import { SystemBoard } from "../features/system/SystemBoard";
+import { CHECK_LABELS, type DiskInfo, type NetInfo, type ProcInfo, type SelfStatus } from "../features/system/types";
 
 export default function SystemPage() {
   const { data: overview, isLoading } = useOverview();
@@ -60,8 +29,17 @@ export default function SystemPage() {
   });
 
   const host = overview?.host;
-  const mac = useIsMac();   // 温度・電力・クロックは、管理者の権限が無いと読めない
+  const mac = useIsMac();   // 読めない項目（電力・クロックなど）は、N/A を並べずに出さない
   const m = latest;
+  // PC は計器の盤（features/system/SystemBoard.tsx）。それより狭い幅は、前と同じ縦の並び
+  const board = useMediaQuery("(min-width: 1100px)");
+  const { data: self } = useQuery({ queryKey: ["self-status"], queryFn: () => api<SelfStatus>("/system/self-status"), refetchInterval: 30_000, enabled: board });
+  if (board) return (
+    <div data-testid="system-page" data-layout="board">
+      <PageHeader title="System" className="mb-0" />
+      <SystemBoard host={host} m={m} disks={disks} nets={nets} procs={procs} self={self} mac={mac} />
+    </div>
+  );
 
   return (
     <div className="mx-auto max-w-5xl space-y-6 p-4 md:p-6">
@@ -97,10 +75,11 @@ export default function SystemPage() {
               k="クロック"
               v={m.cpu.freq_mhz ? `${(m.cpu.freq_mhz / 1000).toFixed(2)} GHz` : "N/A"}
             />}
-            {!mac && <Row
+            {!(mac && m.cpu.temperature_c == null) && <Row
               k="温度"
               v={m.cpu.temperature_c != null ? `${m.cpu.temperature_c.toFixed(0)}°C` : "N/A"}
             />}
+            {mac && m.cpu.fan_rpm != null && <Row k="ファン" v={`${m.cpu.fan_rpm.toLocaleString()} 回転/分`} />}
           </dl>
           <div className="mt-3 flex flex-wrap gap-1">
             {m.cpu.per_cpu.map((p, i) => (
@@ -135,11 +114,11 @@ export default function SystemPage() {
                   : "N/A"
               }
             />
-            {!mac && <>
-            <Row
+            {!(mac && m.gpu.temperature_c == null) && <Row
               k="温度"
               v={m.gpu.temperature_c != null ? `${m.gpu.temperature_c.toFixed(0)}°C` : "N/A"}
-            />
+            />}
+            {!mac && <>
             <Row
               k="Hotspot"
               v={m.gpu.hotspot_c != null ? `${m.gpu.hotspot_c.toFixed(0)}°C` : "N/A"}
@@ -154,7 +133,7 @@ export default function SystemPage() {
             />
             </>}
           </dl>
-          {mac && <p className="mt-3 text-xs text-zinc-400">温度と消費電力は、この Mac では読めません（管理者の権限が要るため）。</p>}
+          {mac && m.gpu.temperature_c != null && <p className="mt-3 text-xs text-zinc-400">温度は、CPU と GPU それぞれの一番熱い所の値です。</p>}
         </Section>
       )}
 
@@ -265,18 +244,6 @@ export default function SystemPage() {
     </div>
   );
 }
-
-interface SelfStatus {
-  watchdog_enabled: boolean;
-  checks: Record<string, { ok: boolean; detail: string }>;
-  maintenance: { last_run_at: string | null; last_results: Record<string, { ok: boolean }> };
-}
-
-const CHECK_LABELS: Record<string, string> = {
-  database: "データベース",
-  metrics_collector: "メトリクス収集",
-  workflow_scheduler: "スケジューラー",
-};
 
 function SelfStatusSection() {
   const mac = useIsMac();

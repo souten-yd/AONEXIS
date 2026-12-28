@@ -11,11 +11,12 @@
 3. 操作は unit・版・対象を固定の集合に絞り、shell を使わない（配列の argv）。
 第 2 段: 箱の段階は 2 つ（capability `ops` = 読む + 操作 / `ops_read` = 読むだけ）。操作の道具は `ops` の箱だけ。
 薄い操作（unit の止める・起こす、Add-on の更新、ランタイムの起動・停止、ジョブを止める）は既存の関所
-（systemctl の許可集合・features/router の更新ジョブ・models_mgmt/local_llm・jobs/router）を呼ぶだけで、新しい経路を作らない。
+（常駐の窓口 platforms.host・features/router の更新ジョブ・models_mgmt/local_llm・jobs/router）を呼ぶだけで、新しい経路を作らない。
 ログ・ジョブの題は守る資料の照合（models_mgmt/content_guard。ゲートウェイの最後の関所と同じ索引）を通してから返す。
 
 根拠: 2026-11-29 利用者「本番更新したらもう動かなくなって手動で何とかしないといけないのが面倒」（v0.223 で更新の確認が壊れ、
 Claude が手で v0.224 を入れた）。docs/PLAN-agent-production-tools.md に目録。
+常駐・ログ・ポートは OS の窓口（platforms.host）から読む。unit の名前と状態の語は、どの OS でも systemd と同じ。
 """
 from __future__ import annotations
 
@@ -24,6 +25,7 @@ import re
 import socket
 import subprocess
 import time
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -88,13 +90,18 @@ class OpsError(Exception):
         self.detail = detail
 
 
-def _run(argv: list[str], *, timeout: int = 30, cwd: Path | None = None) -> subprocess.CompletedProcess:
-    """配列の argv だけ（shell を使わない）。失敗は OpsError にして、標準エラーの中身は返さない（URL・鍵が混ざりうる）。"""
+def _ask(call: Callable[..., Any], *args: Any, **options: Any) -> Any:
+    """OS の窓口か命令を呼ぶ。失敗は OpsError にして、標準エラーの中身は返さない（URL・鍵が混ざりうる）。"""
     try:
-        return subprocess.run(argv, capture_output=True, text=True, timeout=timeout, check=False,
-                              stdin=subprocess.DEVNULL, cwd=cwd)
+        return call(*args, **options)
     except (OSError, subprocess.TimeoutExpired) as exc:
-        raise OpsError(502, f"操作を実行できないか、時間切れです: {Path(argv[0]).name}") from exc
+        name = exc.filename if isinstance(exc, OSError) else exc.cmd[0]
+        raise OpsError(502, f"操作を実行できないか、時間切れです: {Path(str(name or '')).name}") from exc
+
+
+def _run(argv: list[str], *, timeout: int = 30) -> subprocess.CompletedProcess:
+    """配列の argv だけ（shell を使わない）。"""
+    return _ask(subprocess.run, argv, capture_output=True, text=True, timeout=timeout, check=False, stdin=subprocess.DEVNULL)
 
 
 def _redact(text: str) -> str:
@@ -154,33 +161,30 @@ def log_allowed(unit: str) -> bool:
 
 # ------------------------------------------------------------------ 見る
 def _unit_state(unit: str) -> dict[str, Any]:
-    result = _run(["systemctl", "--user", "show", unit, "-p", "LoadState", "-p", "ActiveState", "-p", "SubState",
-                   "-p", "NRestarts", "-p", "ActiveEnterTimestamp", "-p", "MainPID"], timeout=10)
-    values = dict(line.split("=", 1) for line in result.stdout.splitlines() if "=" in line)
+    values = _ask(host.unit_state, unit)
     return {"unit": unit, "load": values.get("LoadState", ""), "active": values.get("ActiveState", ""),
             "sub": values.get("SubState", ""), "restarts": int(values.get("NRestarts") or 0),
             "since": values.get("ActiveEnterTimestamp", ""), "pid": int(values.get("MainPID") or 0)}
 
 
+def _loaded_unit(unit: str) -> dict[str, Any]:
+    """起こす・止める・再起動の前に: この機械にあり、操作もできるか。"""
+    state = _unit_state(unit)
+    if state["load"] != "loaded":
+        raise OpsError(404, "その unit はこの機械にありません")
+    if unit != WEB_UNIT and (problem := host.service_problem()):
+        raise OpsError(409, problem)
+    return state
+
+
 def _managed_units() -> list[str]:
-    result = _run(["systemctl", "--user", "list-units", "--all", "--no-legend", "--plain", "--type=service"], timeout=10)
-    found = {WEB_UNIT, NOESIS_UNIT}
-    for line in result.stdout.splitlines():
-        name = line.split(None, 1)[0] if line.strip() else ""
-        if _CDAPP.fullmatch(name) or re.fullmatch(r"control-deck-strata-[\w.-]+\.service|cd-[\w.@-]+\.service", name):
-            found.add(name)
-    return sorted(found)
+    found = {name for name in _ask(host.unit_names)
+             if _CDAPP.fullmatch(name) or re.fullmatch(r"control-deck-strata-[\w.-]+\.service|cd-[\w.@-]+\.service", name)}
+    return sorted({WEB_UNIT, NOESIS_UNIT} | found)
 
 
 def _listening_ports() -> list[dict[str, Any]]:
-    result = _run(["ss", "-ltnH"], timeout=10)
-    ports: dict[int, str] = {}
-    for line in result.stdout.splitlines():
-        parts = line.split()
-        if len(parts) >= 4 and ":" in parts[3]:
-            host, _, port = parts[3].rpartition(":")
-            if port.isdigit():
-                ports[int(port)] = "loopback" if host.strip("[]") in ("127.0.0.1", "::1") else "all"
+    ports = {port: "loopback" if address in ("127.0.0.1", "::1") else "all" for address, port in _ask(host.listening)}
     return [{"port": port, "scope": scope} for port, scope in sorted(ports.items())][:80]
 
 
@@ -242,7 +246,7 @@ def health(arguments: dict[str, Any]) -> dict:
     return out
 
 
-def _log_rows(arguments: dict[str, Any]) -> tuple[str, int, list[str]]:
+def _log_rows(arguments: dict[str, Any]) -> tuple[str, int, list[str], str]:
     _only(arguments, {"unit", "minutes", "lines", "contains", "priority"})
     unit = _unit_arg(arguments, log_allowed)
     minutes = _int(arguments, "minutes", low=1, high=_SECONDS_LIMIT, default=30)
@@ -253,15 +257,11 @@ def _log_rows(arguments: dict[str, Any]) -> tuple[str, int, list[str]]:
     priority = arguments.get("priority", "")
     if priority not in ("", "err", "warning", "info"):
         raise OpsError(422, "priority は err / warning / info のどれかです")
-    argv = ["journalctl", "--user", "-u", unit, "--since", f"-{minutes}min", "-n", str(LOG_MAX_LINES), "--no-pager", "-o", "short-iso"]
-    if priority:
-        argv += ["-p", priority]
-    result = _run(argv, timeout=30)
-    rows = result.stdout.splitlines()
+    rows, note = _ask(host.unit_log, unit, minutes=minutes, lines=LOG_MAX_LINES, priority=priority)
     if contains:                      # 固定の文字列で絞る（正規表現にしない）。大小は区別しない
         needle = contains.lower()
         rows = [row for row in rows if needle in row.lower()]
-    return unit, minutes, rows[-lines:]
+    return unit, minutes, rows[-lines:], note
 
 
 def _protect_rows(rows: list[str], index: Any) -> tuple[list[str], int]:
@@ -291,16 +291,16 @@ async def _guard_ready() -> Any:
 
 
 async def logs(arguments: dict[str, Any]) -> dict:
-    """journal を返す。redact のあと、守る資料の照合（content_guard）を通した行だけ返す。"""
+    """unit の記録を返す。redact のあと、守る資料の照合（content_guard）を通した行だけ返す。"""
     import asyncio
 
-    unit, minutes, rows = await asyncio.to_thread(_log_rows, arguments)
+    unit, minutes, rows, note = await asyncio.to_thread(_log_rows, arguments)
     index = await _guard_ready()
     rows, dropped = await asyncio.to_thread(_protect_rows, [_redact(row) for row in rows], index)
     text = "\n".join(rows)
     truncated = len(text) > LOG_MAX_CHARS
     return {"unit": unit, "minutes": minutes, "lines": len(rows), "truncated": truncated, "protected_lines_hidden": dropped,
-            "log": text[-LOG_MAX_CHARS:]}
+            "log": text[-LOG_MAX_CHARS:], **({"note": note} if note else {})}
 
 
 def _gpu() -> dict[str, Any] | None:
@@ -364,6 +364,8 @@ def git_state(arguments: dict[str, Any]) -> dict:
     """本番の checkout の状態（読むだけ。fetch・pull・checkout はしない）。"""
     _only(arguments, set())
     repo = _repo()
+    if problem := host.git_problem():
+        raise OpsError(409, problem)
 
     def git(*args: str) -> str:
         return _run(["git", "-C", str(repo), *args], timeout=15).stdout.strip()
@@ -409,7 +411,7 @@ def backup_create(arguments: dict[str, Any]) -> dict:
     out = _backup_root()
     out.mkdir(parents=True, mode=0o700, exist_ok=True)
     # data/updates/backup-* は「計画どおりの再起動」の印（restarts.py）なので、そこへは作らない
-    result = _run(["bash", str(_repo() / "deck.sh"), "backup", str(out)], timeout=600)
+    result = _run(host.backup_command(_repo(), out), timeout=600)
     if result.returncode:
         raise OpsError(502, "バックアップに失敗しました。ターミナルで ./deck.sh backup を確かめてください")
     newest = max(out.glob("*.tar.gz"), key=lambda p: p.stat().st_mtime, default=None)
@@ -425,20 +427,15 @@ def restart(arguments: dict[str, Any]) -> dict:
     _reason(arguments)
     from app.maintenance import self_update
 
-    if _unit_state(unit)["load"] != "loaded":
-        raise OpsError(404, "その unit はこの機械にありません")
+    _loaded_unit(unit)
     if unit == WEB_UNIT:
         if self_update._saved_state().get("phase") in ("scheduled", "running"):
             raise OpsError(409, "更新または戻しが進行中です。終わってから再起動してください")
-        # 自分自身（この要求を処理中の本体）を止めるので、少し遅らせて独立のジョブから行う
-        name = f"control-deck-ops-restart-{int(time.time())}"
-        result = _run(["systemd-run", "--user", "--collect", "--unit", name, "--on-active=3s",
-                       "systemctl", "--user", "restart", unit], timeout=15)
-        if result.returncode:
+        # 自分自身（この要求を処理中の本体）を止めるので、少し遅らせて行う
+        if not host.reload_web(3)[0]:
             raise OpsError(502, "再起動のジョブを開始できません")
         return {"scheduled": True, "unit": unit, "note": "約 3 秒後に再起動します。20〜60 秒後に ops_status・ops_health で確かめてください"}
-    result = _run(["systemctl", "--user", "restart", unit], timeout=120)
-    if result.returncode:
+    if _ask(host.service, "restart", unit, timeout=120).returncode:
         raise OpsError(502, "再起動に失敗しました。ops_logs で原因を確かめてください")
     return {"restarted": True, "state": _unit_state(unit)}
 
@@ -603,13 +600,11 @@ def unit_stop(arguments: dict[str, Any]) -> dict:
     reason = _reason(arguments)
     dry = _bool(arguments, "dry_run")
     _bool(arguments, "confirmed_by_user")
-    state = _unit_state(unit)
-    if state["load"] != "loaded":
-        raise OpsError(404, "その unit はこの機械にありません")
+    state = _loaded_unit(unit)
     if dry:
         return {"stopped": False, "dry_run": True, "plan": {"unit": unit, "state": state}, "reason": reason}
     _confirm(arguments, dry)
-    if _run(["systemctl", "--user", "stop", unit], timeout=120).returncode:
+    if _ask(host.service, "stop", unit, timeout=120).returncode:
         raise OpsError(502, "止められませんでした。ops_logs で原因を確かめてください")
     return {"stopped": True, "state": _unit_state(unit)}
 
@@ -619,12 +614,10 @@ def unit_start(arguments: dict[str, Any]) -> dict:
     unit = _unit_target(arguments)
     reason = _reason(arguments)
     dry = _bool(arguments, "dry_run")
-    state = _unit_state(unit)
-    if state["load"] != "loaded":
-        raise OpsError(404, "その unit はこの機械にありません")
+    state = _loaded_unit(unit)
     if dry:
         return {"started": False, "dry_run": True, "plan": {"unit": unit, "state": state}, "reason": reason}
-    if _run(["systemctl", "--user", "start", unit], timeout=120).returncode:
+    if _ask(host.service, "start", unit, timeout=120).returncode:
         raise OpsError(502, "起こせませんでした。ops_logs で原因を確かめてください")
     return {"started": True, "state": _unit_state(unit)}
 

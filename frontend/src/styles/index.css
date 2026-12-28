@@ -176,6 +176,12 @@ html.cd-app-shell #root {
   left: 0;
   right: 0;
 }
+/* 拡張機能の frame を出している間だけ、fixed をやめて absolute で同じ場所に置く。iOS の WebKit は、fixed の層の中の
+   iframe に後から入った「overflow: auto なのに中身がはみ出さない箱」を描かない（iOS 27.3 で確認。短い知らせだけの
+   画面が真っ暗に見えた）。absolute も body には切られず、キーボードが出ている間は下の cd-keyboard-fit が fixed へ戻す。 */
+html.cd-app-shell.cd-addon-frame:not(.cd-keyboard-fit) #root {
+  position: absolute;
+}
 /* iPhone はキーボードを出しても layout viewport を縮めず、見えている範囲
    （visual viewport）だけを縮めて文書を上へずらす。そのままだと上の行が画面の外へ
    出るので、キーボードが出ている間は殻を見えている範囲にぴったり合わせる

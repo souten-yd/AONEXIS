@@ -110,12 +110,14 @@ class ExternalModelRefused(LocalModelUnavailable):
 
 def _is_local(url: str, name: str) -> bool:
     """接続先（解決済み）がローカルか（この PC のランタイム・手元と確認できたノード）。判定は security/caller_tier の 1 か所。
-    cloud: ・ゲートウェイ経由（解決前）・外部ホストは False。"""
-    from app.models_mgmt import gateway
+    cloud: ・外部ホストは False。解決しても自分のゲートウェイを指すのは、別の機械で動くモデル（手元の機械だけで動くときだけ True）。"""
+    from app.models_mgmt import gateway, usage_placement
     from app.security import caller_tier
 
-    if str(name or "").startswith("cloud:") or gateway.is_gateway_url(url):
+    if str(name or "").startswith("cloud:"):
         return False
+    if gateway.is_gateway_url(url):
+        return gateway.is_own_gateway(url) and usage_placement.stays_in_hand(str(name or ""))
     return caller_tier.tier_of_endpoint(url, name) == caller_tier.LOCAL
 
 

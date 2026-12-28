@@ -7,7 +7,12 @@
 """
 from __future__ import annotations
 
+import os
+import signal
+import subprocess
+import sys
 from datetime import datetime
+from types import SimpleNamespace
 from zoneinfo import ZoneInfo
 
 from app.commander import resume, status
@@ -225,41 +230,29 @@ def test_plain_terminal_cli_is_watched_too(monkeypatch):
 
     fake = Fake(LIMIT_SCREEN)
     monkeypatch.setattr(manager_module, "manager", fake)
-    monkeypatch.setattr(resume, "_children", lambda pid: {2: [20]}.get(pid, []))
-    real = resume.Path
-
-    def cmdline(pid):
-        return {20: b"node\0/home/x/node_modules/@openai/codex/bin/codex.js\0"}.get(pid)
-
-    monkeypatch.setattr(resume, "Path", lambda *a: _ProcPath(a, cmdline, real))
+    monkeypatch.setattr(resume, "host", SimpleNamespace(descendant_args=lambda pid, depth: iter(
+        [["node", "/home/x/node_modules/@openai/codex/bin/codex.js", ""]] if pid == 2 else [["vim", "claude.md", "claude"]])))
     rows = {r["id"]: r for r in resume._terminal_rows()}
     assert set(rows) == {"t1", "t2"}
     assert rows["t1"]["commander_cli"] == "claude" and rows["t2"]["commander_cli"] == "codex"
     assert rows["t1"]["commander_state"] == status.LIMITED
 
 
-class _ProcPath:
-    """/proc/<pid>/cmdline だけを差し替える小さな Path の代わり。"""
-
-    def __init__(self, parts, cmdline, real):
-        self._parts = [str(p) for p in parts]
-        self._cmdline = cmdline
-        self._real = real
-
-    def __truediv__(self, other):
-        return _ProcPath(self._parts + [str(other)], self._cmdline, self._real)
-
-    @property
-    def name(self):
-        return self._real(*self._parts).name
-
-    def read_bytes(self):
-        if len(self._parts) == 3 and self._parts[0] == "/proc" and self._parts[2] == "cmdline":
-            data = self._cmdline(int(self._parts[1]))
-            if data is None:
-                raise OSError
-            return data
-        return self._real(*self._parts).read_bytes()
+def test_cli_under_a_shell_is_found_on_this_machine(tmp_path):
+    """目的: 普通のターミナルのシェルの下で動く CLI を、Linux でも Mac でも見つけること。
+    評価: 名前が codex.js の道具を sh の子として本物で動かし、_cli_of が codex と答える。止めたシェルは空。
+    対象: commander/resume._cli_of と platforms の descendant_args（Linux は /proc、Mac は psutil）。
+    根拠: 2026-12-28、/proc を直に読んでいたため、Mac の普通のターミナルの CLI は上限からの自動の再開に載らなかった。"""
+    script = tmp_path / "codex.js"
+    script.write_text("import time\nprint('ready', flush=True)\ntime.sleep(60)\n")
+    shell = subprocess.Popen(["/bin/sh", "-c", f"'{sys.executable}' '{script}'; :"], stdout=subprocess.PIPE, start_new_session=True)
+    try:
+        assert shell.stdout.readline() == b"ready\n"
+        assert resume._cli_of({"program": "node", "pid": shell.pid}) == "codex"
+    finally:
+        os.killpg(shell.pid, signal.SIGKILL)
+        shell.wait()
+    assert resume._cli_of({"program": "node", "pid": shell.pid}) == ""
 
 
 RESUME_DIALOG = (LIMIT_SCREEN + "──────\n  Resume this conversation?\n\n  This conversation has been inactive for 8h 5m\n"

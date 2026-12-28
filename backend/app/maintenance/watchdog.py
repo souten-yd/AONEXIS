@@ -136,15 +136,20 @@ async def _loop_ticker() -> None:
     GIL が取れないと動けず、C の処理が GIL を握ったまま止まると何も残せない（2026-12-18 23:27 は
     12 秒の見張りが 24 秒後にやっと動き stack は出ず、23:38 は見張りの記録すら出ないまま落とされた）。
     時限 dump は C の thread で GIL なしに書くので、その場合も止まった場所が残る。
+    loop が終わる時は外す。残すと、動き続けている process で時間切れになり、GIL なしの読み取りが
+    実行中の thread とぶつかって Python ごと落ちる（2026-12-26〜27 の CI の segfault）。
     """
     global _loop_tick
-    while True:
-        _loop_tick = time.monotonic()
-        try:
-            faulthandler.dump_traceback_later(_C_DUMP_SECONDS, repeat=False, file=sys.stderr, exit=False)
-        except (RuntimeError, ValueError, OSError):  # stderr が無い起動など。見張りが無いだけで本体は止めない
-            pass
-        await asyncio.sleep(1.0)
+    try:
+        while True:
+            _loop_tick = time.monotonic()
+            try:
+                faulthandler.dump_traceback_later(_C_DUMP_SECONDS, repeat=False, file=sys.stderr, exit=False)
+            except (RuntimeError, ValueError, OSError):  # stderr が無い起動など。見張りが無いだけで本体は止めない
+                pass
+            await asyncio.sleep(1.0)
+    finally:
+        faulthandler.cancel_dump_traceback_later()
 
 
 def _stall_watcher() -> None:

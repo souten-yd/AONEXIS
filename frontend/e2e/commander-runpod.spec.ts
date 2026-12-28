@@ -79,8 +79,10 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 900]] as
     await expect(section.getByRole("button", { name: "起動" })).toBeDisabled();
     await section.getByRole("button", { name: "上限を決める" }).click();
     await expect(page.getByLabel("1 日の上限（ドル）")).toBeVisible();
-    await expect(page.getByLabel("API キー")).toHaveAttribute("type", "password");
-    await expect(page.getByLabel("API キー")).toHaveValue("");           // 鍵の値は戻ってこない
+    const keyRow = page.locator('[data-key-row="gpu:runpod"]');              // 鍵を変える部品は「API キー」の面と同じ 1 つ
+    await keyRow.getByRole("button", { name: /^(設定|変更)$/ }).click();
+    await expect(keyRow.locator("input")).toHaveAttribute("type", "password");
+    await expect(keyRow.locator("input")).toHaveValue("");              // 鍵の値は戻ってこない
     await expect(page.locator("body")).not.toContainText(KEY);
     await noOverflow(page);
     await page.screenshot({ path: `test-results/commander-runpod-settings-${label}.png`, fullPage: true });
@@ -96,7 +98,9 @@ for (const [label, width, height] of [["320", 320, 900], ["1280", 1280, 900]] as
     await page.goto("/settings/runpod");
     await expect(page.getByTestId("runpod-settings")).toBeVisible();
     await expect(page.getByLabel("1 日の上限（ドル）")).toHaveValue("5");
-    await expect(page.getByLabel("API キー")).toHaveAttribute("type", "password");
+    const keyRow = page.locator('[data-key-row="gpu:runpod"]');              // 鍵を変える部品は「API キー」の面と同じ 1 つ
+    await keyRow.getByRole("button", { name: /^(設定|変更)$/ }).click();
+    await expect(keyRow.locator("input")).toHaveAttribute("type", "password");
     await expect(page.locator("body")).not.toContainText(KEY);
     await noOverflow(page);
     await page.screenshot({ path: `test-results/settings-runpod-${label}.png`, fullPage: true });

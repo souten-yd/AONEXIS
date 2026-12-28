@@ -335,3 +335,21 @@ def test_addon_ai_gateway_refuses_after_the_wait_limit_when_enabled(monkeypatch)
         asyncio.run(ai._complete_with_host_admission(_Target(), request, _Http()))
     assert caught.value.status_code == 503 and rig.ensure_calls == []
     assert rig.provider._active_requests == 0 and rig.sched.running_total() == 0
+
+
+def test_a_model_that_could_not_start_says_the_recorded_reason(monkeypatch):
+    """目的: 載せ替えの起動が断られたとき、呼んだ側（会話・外からの API）へ、書き留めた理由を返す。
+    根拠: 2026-12-28 Mac の予行で、メモリー不足が「起動の操作が通らなかった」としか出なかった。"""
+    from app.models_mgmt import vram_gate
+
+    Rig(monkeypatch, on=True)
+    monkeypatch.setattr(vram_gate, "_problems", {})
+
+    async def refuse(alias, *, timeout_seconds=240):
+        vram_gate.record_problem(alias, "メモリーが足りません（空き 10.7 GiB・必要 15.5 GiB）")
+        return False
+
+    monkeypatch.setattr(local_llm, "ensure_ready", refuse)
+    monkeypatch.setattr(gateway, "_announce_load_failed", lambda alias: None)
+    with pytest.raises(gateway.SwapLoadError, match="メモリーが足りません（空き 10.7 GiB"):
+        asyncio.run(gateway._swap_load("A"))

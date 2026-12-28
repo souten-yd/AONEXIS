@@ -58,7 +58,7 @@ _WORKFLOW_FILES = (("chat", "assistant"), ("rag", "rag"), ("nodes", "workflows")
                    ("research_tools", "deep_research"))
 # 道具の module（rag の post_llm・embed、cpu_reranker）は呼び出し元ではない。その外側の機能を呼び出し元にする
 _HELPER_MODULES = {"app.workflows.rag", "app.workflows.cpu_reranker"}
-_SKIP_PREFIXES = ("app.models_mgmt.", "app.diagnostics.", "asyncio", "starlette", "fastapi", "anyio", "httpx")
+_SKIP_PREFIXES = ("app.models_mgmt.", "app.diagnostics.", "app.security.", "asyncio", "starlette", "fastapi", "anyio", "httpx")
 
 
 class caller_scope:
@@ -92,8 +92,8 @@ def _feature_of(module: str) -> str:
     return head
 
 
-def infer_caller(default: str = "internal") -> str:
-    """呼び出しの階層（いまの task の await の鎖）をさかのぼり、最初の機能の module を呼び出し元にする。"""
+def infer_caller(default: str = "internal", *, skip: tuple[str, ...] = ()) -> str:
+    """呼び出しの階層（いまの task の await の鎖）をさかのぼり、最初の機能の module を呼び出し元にする。skip は数えない module。"""
     named = _scope.get()
     if named:
         return _clean(named)
@@ -104,7 +104,7 @@ def infer_caller(default: str = "internal") -> str:
     depth = 0
     while frame is not None and depth < 40:
         module = str(frame.f_globals.get("__name__", ""))
-        if module.startswith("app.") and not module.startswith(_SKIP_PREFIXES) and module not in _HELPER_MODULES:
+        if module.startswith("app.") and not module.startswith(_SKIP_PREFIXES) and module not in _HELPER_MODULES and module not in skip:
             name = _feature_of(module)
             if name:
                 return _clean(name)

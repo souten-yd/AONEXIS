@@ -75,7 +75,7 @@ export function FeatureOverview({ data, q, go }: { data: FeatureMapData; q: stri
         return (
           <section key={g.id} aria-label={g.label}>
             <h2 className="mb-2 px-1 text-sm font-semibold">{g.label}</h2>
-            <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <ul className="rm-feat grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               {rows.map(({ feature: f, hits }, i) => (
                 <li key={f.id} className="rm-rise" style={{ "--i": i + 1 } as React.CSSProperties}>
                   <button type="button" data-testid={`feature-card-${f.id}`} onClick={() => go(`feature:${f.id}`)}

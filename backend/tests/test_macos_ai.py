@@ -186,7 +186,8 @@ def test_one_refusal_rests_briefly_and_a_second_one_rests_longer(monkeypatch):
         clock[0] += seconds
 
     monkeypatch.setattr(research_tools, "time", type("T", (), {"monotonic": staticmethod(lambda: clock[0])}))
-    monkeypatch.setattr(research_tools.asyncio, "sleep", sleep)
+    # asyncio.sleep そのものを替えると、ほかの試験が残した周期の sleep(2) まで混ざり、CI で落ちた（2026-12-26）。Pace が見る asyncio だけを替える
+    monkeypatch.setattr(research_tools, "asyncio", SimpleNamespace(sleep=sleep, CancelledError=asyncio.CancelledError))
     pace = research_tools.Pace(9, 0, 60, 15)
     pace.refused(), pace.refused()
     assert pace.resting and pace.closed == 1015
@@ -359,16 +360,21 @@ def test_the_real_mount_does_not_depend_on_the_spelling(tmp_path):
 
 def test_moving_the_database_is_refused_while_the_app_runs(monkeypatch):
     """目的: 動いている間に DB を移さない守りが Mac でも効くこと。根拠: systemctl が無く、いつも「止まっている」と見ていた。
-    対象: storage_cli._service_active。評価: Mac は常駐の状態、常駐の口が無い OS は systemctl の答え。"""
+    対象: storage_cli._service_active。評価: Mac は常駐の状態と、本体の番号で待ち受けているか（名前を変えた導入）。Linux は systemctl の答え。"""
+    from app.config import get_config
     from app.knowledge import storage_cli
+    from app.platforms import linux
 
-    for running, unknown in ((True, False), (False, False), (False, True)):
-        monkeypatch.setattr(storage_cli, "host", SimpleNamespace(has_login_services=True, login_service=lambda name, r=running, u=unknown: {
-            "running": r and name == "web", "unknown": u}))
-        assert storage_cli._service_active() is (running or unknown)            # noqa: SLF001
-    monkeypatch.setattr(storage_cli, "host", SimpleNamespace(has_login_services=False))
+    port = get_config().server.port
+    for running, unknown, ports in ((True, False, []), (False, False, []), (False, True, []), (False, False, [("127.0.0.1", port)]),
+                                    (False, False, [("*", port + 1)])):
+        monkeypatch.setattr(storage_cli, "host", SimpleNamespace(
+            has_login_services=True, listening=lambda p=ports: p,
+            login_service=lambda name, r=running, u=unknown: {"running": r and name == "web", "unknown": u}))
+        assert storage_cli._service_active() is (running or unknown or ("127.0.0.1", port) in ports)            # noqa: SLF001
+    monkeypatch.setattr(storage_cli, "host", LinuxPlatform())
     asked = []
-    monkeypatch.setattr(storage_cli.subprocess, "run", lambda argv, **k: asked.append(argv) or SimpleNamespace(stdout="active\n"))
+    monkeypatch.setattr(linux.subprocess, "run", lambda argv, **k: asked.append(argv) or SimpleNamespace(stdout="active\n"))
     assert storage_cli._service_active() is True                   # noqa: SLF001
     assert asked == [["systemctl", "--user", "is-active", "control-deck-web.service"]]
 

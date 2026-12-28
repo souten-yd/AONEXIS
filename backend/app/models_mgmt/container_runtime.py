@@ -324,11 +324,13 @@ async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds
         except model_turn.TurnRefused:
             raise                       # 理由は ensure_ready が残す
         except RuntimeError:
+            vram_gate.clear_problem(alias)
             return False
         room = await vram_gate.wait_for_room(runtime, alias, cfg)
         if not room.ok:
             vram_gate.record_problem(alias, room.detail)
             return False
+        vram_gate.clear_problem(alias)      # ここから先の失敗を、前の回のメモリー不足のせいにしない
         offset = await asyncio.to_thread(vram_gate.log_size, log_path(alias)) if log_path else 0
         starting = asyncio.create_task(asyncio.to_thread(start, alias))
         try:

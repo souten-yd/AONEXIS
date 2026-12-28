@@ -1,0 +1,15 @@
+/* Terminal の一覧の PC の枠（幅 1360px〜）。端末の画面（XtermView）と大きさの計算には何も効かせない。1360px 未満と携帯は前のまま。 */
+.tm-side, .tm-empty { display: none; }
+@media (min-width: 1360px) {
+  .tm-root { max-width: var(--lx-board-max); padding: var(--lx-pad); }
+  .tm-desk { display: grid; grid-template-columns: minmax(0, 1fr) clamp(280px, 21vw, 380px); gap: clamp(24px, 2.4vw, 56px); align-items: start; }
+  .tm-main { min-width: 0; max-width: 1080px; }
+  .tm-side { display: block; position: sticky; top: 16px; border-left: 1px solid var(--lx-line); padding-left: clamp(20px, 1.8vw, 36px); }
+  .tm-side > .lx-section + .lx-section { margin-top: 26px; }
+  .tm-now { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 20px; align-items: end; }
+  .tm-now .lx-dl { justify-content: end; gap: 6px 16px; } .tm-now dd { text-align: right; font-weight: 600; }
+  .tm-can { border-top: 0; padding-top: 0; margin-top: 0; line-height: 1.65; }
+  .tm-old-empty { display: none; }
+  .tm-empty { display: grid; max-width: 40em; padding-top: clamp(24px, 10vh, 130px); }
+  .tm-empty .lx-empty-t { font-size: 22px; font-weight: 500; letter-spacing: .02em; }
+}
