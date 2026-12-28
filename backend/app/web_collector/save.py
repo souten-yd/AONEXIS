@@ -161,7 +161,9 @@ def names(name: str, *, folder: bool = False) -> Iterator[str]:
     if stem.lower().endswith(".tar") and suffix:
         stem, suffix = stem[:-4], stem[-4:] + suffix
     yield name
-    for number in range(2, 1000):
+    numbered = re.fullmatch(r"(.+) \((\d{1,3})\)", stem)          # もう番号の付いた名前は、次の番号へ（「絵 (2) (2)」にしない）
+    stem, first = (numbered[1], int(numbered[2]) + 1) if numbered else (stem, 2)
+    for number in range(first, first + 998):
         yield f"{stem} ({number}){suffix}"
 
 

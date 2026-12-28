@@ -571,7 +571,7 @@ def answer(kind: str = "text/html", status: int = 200, **headers) -> httpx.Respo
 def shown(given: httpx.Response, app: bool = False) -> dict[str, str]:
     from app.addons import at
 
-    return at._headers(given, "推論 PC", "http://192.168.1.2:8765", "/api/v1/at/pc/", app)
+    return at._shown(given, "推論 PC", "http://192.168.1.2:8765", "/api/v1/at/pc/", "GET", "project-view/r/1/k/" if app else "files/preview")[1]
 
 
 @pytest.mark.parametrize("kind", ["text/html", "TEXT/HTML; charset=utf-8", "image/svg+xml", "application/xhtml+xml", "text/xml", "application/x-unknown", "", "multipart/x-mixed-replace"])

@@ -111,9 +111,9 @@ def test_push_share_url_uses_address_towards_node(agent, monkeypatch):
     """目的: 共有の住所は「ノードへ出ていくときのこの機械の住所 + model-share の口」で、ノードへ送る。共有が止まっていれば問題として返す。
     根拠: 2026-12-20 依頼 3（住所はペアリングのとき ControlDeck から受け取る）。"""
     a, node = agent
-    monkeypatch.setattr(node_cache, "local_address_towards", lambda host: "192.168.68.10")
+    monkeypatch.setattr(node_cache, "local_address_towards", lambda host: "192.168.1.10")
     url, problems = node_cache.share_url_for(node)
-    assert url.startswith("http://192.168.68.10:")
+    assert url.startswith("http://192.168.1.10:")
     res = run(node_cache.push_share_url(node))
     assert res["ok"] and a.posts("/control/cache/settings")[0]["share_url"] == url
     monkeypatch.setattr(node_cache, "local_address_towards", lambda host: "127.0.0.1")

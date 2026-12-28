@@ -418,10 +418,11 @@ def going() -> list[dict[str, Any]]:
 
 def overview() -> dict[str, Any]:
     """管理者の画面。秘密の値もハッシュも出さない。"""
+    from app.addons import desk_started
     from app.database import SessionLocal
     from app.models import User
 
-    now, rows, running = time.time(), _borrowers(), going()
+    now, rows, running, opened = time.time(), _borrowers(), going(), desk_started.running()
     pending, approved = [], []
     with SessionLocal() as db:
         for row in rows:
@@ -442,6 +443,7 @@ def overview() -> dict[str, Any]:
                 "approved_by": user.username if user is not None else "", "owner_ok": working,
                 "last_used_at": row.get("last_used_at"),
                 "active_runs": sum(one["count"] for one in running if one["borrower"] == row["id"]),
+                "desk_open": opened.get(row["id"], {}),
             })
     return {"pending": pending, "borrowers": approved, "addons": [
         {"id": item["id"], "name": item["name"], "enabled": bool(item["enabled"])}
@@ -514,6 +516,8 @@ def add_upload(session: Session, name: str, size: int, sha256: str) -> dict[str,
         raise LendError(422, "invalid_name", "資料の名前には、ファイル名だけを使ってください")
     with _LOCK:
         mine = [meta for meta in _upload_metas(session.id) if meta["sha256"] == sha256 and meta["size"] == size]
+        half = next((meta["id"] for meta in mine if meta["name"] == name and not meta["done"]), "")
+        lock = _upload_locks.setdefault(half, threading.Lock()) if half else None
         for meta in sorted(mine, key=lambda meta: (meta["name"] != name, not meta["done"])):
             if meta["name"] == name or meta["done"]:
                 meta_path, data = _upload_paths(session.id, meta["id"])
@@ -522,21 +526,43 @@ def add_upload(session: Session, name: str, size: int, sha256: str) -> dict[str,
                     meta_path, linked = _upload_paths(session.id, copy)
                     os.link(data, linked)
                     meta, data = {**meta, "id": copy, "name": name}, linked
-                meta["used_at"] = time.time()
-                if meta["done"]:                 # 送っている途中の記録は、続きを受ける側（put_upload）だけが書く
-                    write_json(meta_path, meta, indent=None)
+                if not meta["done"]:
+                    break                        # 送っている途中の物は、下で（書いている最中なら、書き終わってから）続きの位置を答える
+                write_json(meta_path, {**meta, "used_at": time.time()}, indent=None)
                 return {"upload_id": meta["id"], "received": data.stat().st_size, "ahead": AHEAD}
-        _make_room(size)
-        _need_free(size)
-        upload_id = uuid.uuid4().hex
-        _folder("uploads", session.id)
-        meta_path, data = _upload_paths(session.id, upload_id)
-        os.close(os.open(data, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
-        if size == 0 and sha256 != hashlib.sha256(b"").hexdigest():
-            data.unlink()
-            raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
-        write_json(meta_path, {"id": upload_id, "name": name, "size": size, "sha256": sha256, "done": size == 0,
-                               "used_at": time.time()}, indent=None)
+        else:
+            return _new_upload(session, name, size, sha256)
+    with lock:
+        meta_path, data = _upload_paths(session.id, half)
+        meta = keystore.read_json(meta_path)
+        if meta and (meta["done"] or data.stat().st_size < size or _finish_upload(session.id, meta)):
+            return {"upload_id": half, "received": data.stat().st_size, "ahead": AHEAD}
+    with _LOCK:                                  # 待つ間に捨てられた・中身が違った。はじめから受ける
+        return _new_upload(session, name, size, sha256)
+
+
+def _finish_upload(borrower_id: str, meta: dict[str, Any], digest: str = "") -> bool:
+    """最後まで届いた資料の SHA-256 を確かめて、済みの印を付ける。違えば捨てて False。資料ごとの鍵を持って呼ぶ。"""
+    meta_path, data = _upload_paths(borrower_id, meta["id"])
+    _upload_hashes.pop(meta["id"], None)
+    if (digest or _sha256(data)) != meta["sha256"]:
+        _drop_upload({**meta, "borrower_id": borrower_id})
+        return False
+    write_json(meta_path, {**meta, "done": True, "used_at": time.time()}, indent=None)
+    return True
+
+
+def _new_upload(session: Session, name: str, size: int, sha256: str) -> dict[str, Any]:
+    _make_room(size)
+    _need_free(size)
+    upload_id = uuid.uuid4().hex
+    _folder("uploads", session.id)
+    meta_path, data = _upload_paths(session.id, upload_id)
+    os.close(os.open(data, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    if size == 0 and sha256 != hashlib.sha256(b"").hexdigest():
+        data.unlink()
+        raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
+    write_json(meta_path, {"id": upload_id, "name": name, "size": size, "sha256": sha256, "done": size == 0, "used_at": time.time()}, indent=None)
     return {"upload_id": upload_id, "received": 0, "ahead": AHEAD}
 
 
@@ -551,7 +577,15 @@ def _make_room(size: int) -> None:
         # 送っている途中の物は消さない（10 分送られてこない物は、やめたとみなす）
         if meta["id"] in in_use or time.time() - meta["used_at"] < 600:
             continue
-        _drop_upload(meta)
+        lock = _upload_locks.setdefault(meta["id"], threading.Lock())
+        if not lock.acquire(blocking=False):     # ちょうど続きを書いている
+            continue
+        try:
+            if keystore.read_json(_upload_paths(meta["borrower_id"], meta["id"])[0]).get("used_at") != meta["used_at"]:
+                continue                         # 一覧を見た後に、続きが届いた
+            _drop_upload(meta)
+        finally:
+            lock.release()
         total, count = total - meta["size"], count - 1
     if total + size > UPLOAD_TOTAL_LIMIT or count >= UPLOAD_COUNT_LIMIT:
         raise LendError(413, "upload_quota", "預かれる資料の上限です。前の貸し出しが終わってから、もう一度送ってください")
@@ -602,13 +636,10 @@ def put_upload(session: Session, upload_id: str, offset: int, chunk: bytes) -> d
             digest.update(chunk)
             _upload_hashes[upload_id] = received, digest
         if received == meta["size"] and not meta["done"]:
-            _upload_hashes.pop(upload_id, None)
-            if (digest.hexdigest() if digest is not None else _sha256(data)) != meta["sha256"]:
-                _drop_upload({**meta, "borrower_id": session.id})
+            if not _finish_upload(session.id, meta, digest.hexdigest() if digest is not None else ""):
                 raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
-            meta["done"] = True
-        meta["used_at"] = time.time()
-        write_json(meta_path, meta, indent=None)
+        else:
+            write_json(meta_path, {**meta, "used_at": time.time()}, indent=None)
     return {"received": received}
 
 
