@@ -378,10 +378,10 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
     homehub = 家のハブ（QnapHomeHub）経由で SwitchBot が電源ボタンを押す（homehub_device = ハブの機器の id）。電源を切った状態からも起こせる。
     homehub で mac_address もあれば、wake_order（wol_first = 既定 / homehub_first）の順で両方を試す。
     wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
-    idle_action（使われていないとき none / suspend / poweroff。既定 none。処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 20）。
+    idle_action（使われていないとき none / suspend / poweroff。既定 none。処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 30。回数で延びる = power/policy.py）。
     can_suspend は idle_action が none でない印（idle_action が無い頃の設定と版のため。true だけ来たら suspend と読む）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
     base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
-            "can_suspend": False, "idle_action": None, "idle_suspend_min": 20, "homehub_device": "", "wake_order": "wol_first"}
+            "can_suspend": False, "idle_action": None, "idle_suspend_min": 30, "homehub_device": "", "wake_order": "wol_first"}
     base.update(current or {})
     if isinstance(value, dict):
         base.update({k: v for k, v in value.items() if k in base})
@@ -423,7 +423,7 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
             "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
-            "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"] or 20, 1, 1440, 20),
+            "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"] or 30, 1, 1440, 30),
             "homehub_device": device, "wake_order": base["wake_order"]}
 
 
@@ -1309,6 +1309,7 @@ def _remote_view(node: dict, st: State) -> dict:
     return {"paired": ok, "reason": why, "agent": bool(info.get("agent_version")), "agent_version": info.get("agent_version") or "",
             "lent_power": lent,                  # 代理の無い AONEXIS が、電源を任せてくれたか（貸し借りをしていなければ None）
             "alerts": len(node_ops.recent_alerts(node["id"])), "idle_wait": node_ops.idle_wait(node["id"]),
+            "rest": node_ops.rest_view(node["id"]),                # 自動で止める見張りの判断（今日の回数・待ち時間・残り）
             "reports_use": bool(lent) or info.get("upstream") == "controldeck",        # 使用中かを知らせてくる機械（電源を切る方を選べる）
             "role": str(node.get("pair_role") or ""), "client_id": str(node.get("pair_client_id") or ""),
             "can_manage": can_manage(node), "manage_reason": "" if can_manage(node) else MANAGE_DENIED_REASON}

@@ -14,6 +14,8 @@ import pytest
 from app.models_mgmt import node_router, node_status, nodes
 from tests.conftest import CSRF_HEADERS
 
+OUTSIDE, BLOCKERS, SOON = node_status._outside_work, node_status._sleep_blockers, node_status._soon      # quiet が差し替える前の本物
+
 INSTANCES = [
     {"alias": "chat-a", "role": "llm", "runtime": "llama.cpp", "loaded": True, "ctx_size": 32768, "n_parallel": 2},
     {"alias": "vlm-a", "role": "llm", "runtime": "llama.cpp", "loaded": False, "mmproj_path": "/x/mmproj.gguf", "ctx_size": 8192},
@@ -78,6 +80,8 @@ def quiet(monkeypatch):
     monkeypatch.setattr(node_status.host, "shell_idle", lambda pid: pid not in state.busy_shells, raising=False)
     monkeypatch.setattr(node_status.host, "desktop_in_use", lambda: state.desktop, raising=False)
     monkeypatch.setattr(node_status, "_project_runs", lambda: [])
+    for outside in ("_outside_work", "_sleep_blockers", "_soon"):                    # この試験を流している機械の負荷・抑止・予約は見ない（下で 1 つずつ確かめる）
+        monkeypatch.setattr(node_status, outside, lambda: [])
     monkeypatch.setattr(registry, "list_addons", lambda: state.addons)
     monkeypatch.setattr(psutil, "users", lambda: state.users)
     monkeypatch.setattr(psutil, "process_iter", lambda attrs: [SimpleNamespace(info={"cmdline": [c]}) for c in state.processes] + [SimpleNamespace(info={"cmdline": None})])
@@ -102,6 +106,69 @@ def test_work_that_would_be_lost_is_counted(quiet, change, word):
         setattr(quiet, name, value)
     [reason] = node_status.in_use()
     assert word in reason
+
+
+def test_heavy_work_outside_aonexis_keeps_the_machine_awake(quiet, monkeypatch):
+    """目的: SSH を切った後も動く学習・変換のように、AONEXIS の知らない重い仕事がある間は眠らせない。一瞬の描画では止めない。
+    評価: 5 分の負荷と GPU の使用率を差し替え、理由が出る・出ないを見る。対象: file:backend/app/models_mgmt/node_status.py（_outside_work）。
+    根拠: 2026-12-28 利用者の使い方（推論 PC は人が直接使うことも、定期の仕事が動くこともある）。それまでの理由は AONEXIS の中の物だけだった。"""
+    import psutil
+
+    load, gpu, now = {"v": 0.1}, {"v": 0}, {"t": 1000.0}
+    monkeypatch.setattr(psutil, "cpu_count", lambda: 16)
+    monkeypatch.setattr(psutil, "getloadavg", lambda: (9.0, load["v"], 0.0))            # 1 分の値は見ない（終わったばかりの仕事で止めない）
+    monkeypatch.setattr(node_status, "gpu_section", lambda: {"busy_percent": gpu["v"]})
+    monkeypatch.setattr(node_status.time, "monotonic", lambda: now["t"])
+    assert OUTSIDE() == []
+    load["v"] = 4.8
+    assert "CPU" in OUTSIDE()[0]
+    load["v"], gpu["v"] = 0.1, 35
+    assert OUTSIDE() == []                                                              # 使い始めたばかり
+    for _ in range(10):
+        now["t"] += 30
+        seen = OUTSIDE()
+    assert "GPU" in seen[0]
+    gpu["v"] = 3
+    assert OUTSIDE() == []
+    gpu["v"] = None                                                                     # GPU の計測が無い機械
+    assert OUTSIDE() == []
+
+
+def test_the_sleep_blockers_of_the_os_are_read(quiet, monkeypatch):
+    """目的: 更新・バックアップ・動画の再生などが OS に頼んだ「眠らせないで」を尊重する。待たせるだけの印（delay）では止めない。
+    評価: logind の答え（busctl --json=short の形）を読む関数と、理由の文。対象: file:backend/app/platforms/linux.py（blockers_of）。
+    根拠: 設計 2.3。実機の logind の答えは未確認（形は systemd の文書の a(ssssuu)）。"""
+    from app.platforms.linux import blockers_of
+
+    said = json.dumps({"type": "a(ssssuu)", "data": [[["sleep", "NetworkManager", "x", "delay", 0, 1], ["shutdown:sleep", "Unattended Upgrade", "x", "block", 0, 2],
+                                                      ["idle", "Video Player", "x", "block", 1000, 3], ["handle-power-key", "gsd", "x", "block", 1000, 4]]]})
+    assert blockers_of(said) == ["Unattended Upgrade", "Video Player"] and blockers_of("") == [] and blockers_of("{}") == []
+    monkeypatch.setattr(node_status.host, "sleep_blockers", lambda: ["Unattended Upgrade"], raising=False)
+    assert BLOCKERS() == ["OS が眠りを止められている: Unattended Upgrade"]
+
+
+def test_a_schedule_in_the_next_half_hour_keeps_the_machine_awake(admin_client, quiet, monkeypatch):
+    """目的: 予約の直前に眠らせて、すぐ起こすことをしない。控えの間（予約を動かさない機械）は数えない。
+    評価: 次の予約の時刻を差し替えて、理由が出る境目（30 分）を見る。対象: node_status._soon・workflows.engine.next_schedule。根拠: 設計 2.2「予約」。"""
+    from datetime import datetime, timedelta, timezone
+
+    from app.standby import role
+    from app.workflows import engine
+
+    ahead = {"m": 29}
+    monkeypatch.setattr(engine, "next_schedule", lambda now: now + timedelta(minutes=ahead["m"]))
+    assert "予約" in SOON()[0]
+    ahead["m"] = 31
+    assert SOON() == []
+    ahead["m"] = 5
+    monkeypatch.setattr(role, "is_active", lambda: False)
+    assert SOON() == []
+    now = datetime(2026, 12, 28, 9, 0, tzinfo=timezone.utc)
+    assert engine._next_time({"mode": "daily", "time": "09:30"}, now - timedelta(days=1), now) == now.replace(minute=30)
+    assert engine._next_time({"mode": "daily", "time": "08:30"}, now, now) == now.replace(hour=8, minute=30) + timedelta(days=1)
+    assert engine._next_time({"mode": "interval", "interval_minutes": 60}, now - timedelta(minutes=45), now) == now + timedelta(minutes=15)
+    assert engine._next_time({"mode": "cron", "cron": "20 9 * * *"}, now - timedelta(minutes=1), now) == now.replace(minute=20)
+    assert engine._next_time({"mode": "manual"}, None, now) is None
 
 
 def test_what_cannot_be_checked_keeps_the_machine_running(quiet, monkeypatch):

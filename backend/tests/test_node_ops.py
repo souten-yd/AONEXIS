@@ -328,6 +328,7 @@ def _idle_setup(a, action="poweroff", minutes=20, **status):
     nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "idle_action": action, "idle_suspend_min": minutes}})
     run(nodes.probe(nodes.get("pc")))
     nodes.state("pc").last_used = 0.0
+    node_ops._up_since["pc"] = 0.0                    # ずっと前から起きている（起きてすぐの決まりは、下で別に確かめる）
 
 
 def _powers(a):
@@ -461,7 +462,7 @@ def test_one_silent_machine_does_not_hold_up_the_health_check(agent, clock, monk
 def test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_machine(agent, monkeypatch):
     """新しい版が保存した知らない動きは「そのまま」と読む。見張りが失敗しても、健康確認は間をあけて続く（待たずに回り続けない）。"""
     assert nodes.normalize_power(None, {"idle_action": "hibernate"})["idle_action"] == "none"
-    assert nodes.normalize_power({"idle_suspend_min": 0})["idle_suspend_min"] == 20      # 空の欄（0）を 1 分にしない
+    assert nodes.normalize_power({"idle_suspend_min": 0})["idle_suspend_min"] == 30      # 空の欄（0）を 1 分にしない
     rounds = []
 
     async def broken():
@@ -478,6 +479,90 @@ def test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_m
 
     run(watch())
     assert 1 <= len(rounds) <= 4
+
+
+@pytest.fixture()
+def wall(monkeypatch):
+    """記録に書く時刻（node_ops._clock）。見張りの時計（clock）と一緒に進める。"""
+    now = {"t": 2_000_000.0}
+    monkeypatch.setattr(node_ops, "_clock", lambda: now["t"])
+    return now
+
+
+def _log_of():
+    return [(row["what"], row["by"]) for row in nodes.get("pc").get("power_log") or []]
+
+
+def _ticks(a, clock, wall, seconds, step=30):
+    """seconds だけ見張りを回す。止めた時刻（始めからの秒。止めなければ None）。"""
+    for second in range(0, seconds, step):
+        clock["t"] += step
+        wall["t"] += step
+        run(node_ops.idle_tick())
+        if _powers(a):
+            return second + step
+    return None
+
+
+def test_a_machine_is_not_stopped_right_after_it_came_up(agent, clock, wall):
+    """目的: 起こしてすぐ眠らせない（待ち時間を 1 分にしてあっても、起きてから 20 分は止めない）。
+    評価: 偽の機械を見張りが見つけてから止めるまでの秒。対象: file:backend/app/models_mgmt/node_ops.py（_note_up・_idle_one）。
+    根拠: 2026-12-28 利用者「頻繁なオンオフはやめてほしい」。前は、起きた 1 分後に止めることがあった。"""
+    a, _ = agent
+    _idle_setup(a, minutes=1, **AONEXIS)
+    node_ops._up_since.clear()
+    a.node_body = {"in_use": []}
+    stopped = _ticks(a, clock, wall, 40 * 60)
+    assert stopped is not None and 20 * 60 <= stopped <= 20 * 60 + 60
+    assert _log_of() == [("up", "other"), ("sleep", "auto")]                 # 人が電源を入れた回と、自動で止めた回が残る
+
+
+def test_the_wait_grows_with_the_number_of_sleeps_and_stops_at_the_limit(agent, clock, wall):
+    """目的: 1 日に何度も止めない。4 回目からは待つ時間が延び、12 回で自動は止める。理由は画面に出る。
+    評価: 記録に止めた回数を入れ、見張りが止めるまでの秒と、機械の札（remote.rest・idle_wait）を見る。対象: node_ops._idle_one・rest_view。
+    根拠: 2026-12-28 利用者「パソコンの寿命を縮めるような操作はあんまりしたくない」。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30, **AONEXIS)
+    a.node_body = {"in_use": []}
+
+    def slept(count):
+        rows = []
+        for index in range(count, 0, -1):
+            rows += [{"at": wall["t"] - index * 7000, "what": "sleep", "by": "auto"}, {"at": wall["t"] - index * 7000 + 3600, "what": "wake", "by": "here"}]
+        nodes.remember("pc", "power_log", rows)
+        node_ops._idle_since.clear()
+        a.seen.clear()
+
+    slept(3)
+    stopped = _ticks(a, clock, wall, 70 * 60)
+    assert stopped is not None and 60 * 60 <= stopped <= 61 * 60             # 4 回目は 60 分
+    slept(3)
+    run(node_ops.idle_tick())
+    rest = nodes.view(nodes.get("pc"))["remote"]["rest"]
+    assert rest["count"] == 3 and rest["wait_min"] == 60 and rest["left_min"] == 60 and "延ばして" in rest["reason"]
+    slept(12)
+    assert _ticks(a, clock, wall, 1800, step=600) is None                      # 古い回が 24 時間を過ぎるまでは、止めない
+    assert "12 回" in _wait_text()[0] and nodes.view(nodes.get("pc"))["remote"]["rest"]["limit"] == 12
+
+
+def test_a_machine_that_a_person_turned_on_is_left_alone_unless_it_tells_its_use(agent, clock, wall):
+    """目的: 代理だけの機械（ゲーム用 PC）は、人が画面の前にいるかを知らせてこない。人が起こした回は止めず、この機械が起こした回だけ止める。
+    評価: 同じ機械で、記録の最後が「起きていた」のときと「起こした」のときの、見張りの動き。対象: node_ops._idle_one・reports_use。
+    根拠: 2026-12-28 利用者「ゲーム PC が、ゲームしている場合はそれを横取りしない」。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30)
+    node_ops._up_since.clear()
+    assert _ticks(a, clock, wall, 2 * 3600, step=300) is None and "人が起こした" in _wait_text()[0]
+    assert _log_of() == [("up", "other")]
+    node_ops.log_power("pc", "wake", "here")
+    assert _ticks(a, clock, wall, 3600, step=300) is not None and _log_of()[-1] == ("sleep", "auto")
+
+
+def test_a_sleep_by_hand_is_logged_but_a_reboot_is_not(agent, wall):
+    a, node = agent
+    run(node_ops.power(node, "suspend"))
+    run(node_ops.power(node, "reboot"))
+    assert _log_of() == [("sleep", "hand")]
 
 
 def test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use(agent):
