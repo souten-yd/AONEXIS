@@ -75,6 +75,7 @@ def world(health_registry, monkeypatch, tmp_path, caplog):  # noqa: F811
     monkeypatch.setattr(events, "_users_with_permission", lambda permission: list(it.users) if permission == "settings.manage" else [])
     monkeypatch.setattr(events, "_record_news", lambda kind, **kw: None)
     monkeypatch.setattr(webpush, "send_in_background", lambda **kw: it.pushed.append(kw))
+    monkeypatch.setattr(webpush, "send_to", lambda **kw: it.pushed.append(kw) or {"sent": 1, "removed": 0, "failed": 0})
     monkeypatch.setattr(cloud, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(night_judge, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(gateway, "resolve_internal_target", lambda base, model: (LOCAL, "main-local") if model == "auto" else (base, model))
@@ -198,11 +199,42 @@ def test_what_is_withdrawn_just_before_sending_is_not_sent(world, change):
     asyncio.run(world.fall(STOPPED))
     assert not world.outside
     nobody = change in ("任せるのをやめた", "お休みを切った", "権限を外した", "拡張機能を無効にした", "異常が治った")
+    if nobody:
+        assert not world.local and not world.pushed and night_judge.last() is None      # 手元の AI も起動せず、使わなかった判断を「最後の判断」に出さない
     assert bool(world.health.notices() and world.health._trouble["fake-addon"]["judged"]) != nobody
     if change == "この用途の AI を切った":
         assert len(world.pushed) == 1 and night_judge.last()["by"] == "rule"      # 手元も使えないときは、安全の側（起こす）
     elif not nobody:
         assert len(world.local) == 1 and not world.pushed
+
+
+@pytest.mark.parametrize("healed", ["外の返事を待つ間", "手元の返事を待つ間"])
+def test_a_trouble_that_heals_while_asking_is_dropped(world, healed):
+    """評価: 返事を待つ間に治ったら、次の AI に聞かず、起こさず、使わなかった判断を画面の「最後の判断」に残さない。
+    根拠: 2026-12-28 の独立レビュー（治った後に手元のモデルを起動し、適用していない判断が画面に出た）。"""
+    inside = healed == "外の返事を待つ間"
+    cloud.save_egress({"alerts": inside})
+
+    parse = night_contract.parse
+
+    def parsed(text):
+        world.health._trouble.clear()      # 答えが届いた時点で治っている
+        return parse(text)
+
+    world.monkeypatch.setattr(night_contract, "parse", parsed)
+    world.outside_says, world.local_says = "わかりません", WAKE
+    asyncio.run(world.fall(STOPPED))
+    assert (len(world.outside), len(world.local)) == ((1, 0) if inside else (0, 1))
+    assert not world.pushed and night_judge.last() is None
+
+
+def test_a_confidential_scope_does_not_go_outside(world):
+    """評価: 外への通信を止めている範囲（秘密の会話と同じ守り）の中では、許可があっても外部へ 1 通も出さず、手元が答える。"""
+    from app.security.offline import confidential_scope
+
+    with confidential_scope():
+        asyncio.run(world.fall(STOPPED))
+    assert not world.outside and len(world.local) == 1 and night_judge.last()["by"] == "local"
 
 
 def test_an_outage_outside_moves_to_the_local_model_and_then_to_the_rule(world):
@@ -212,7 +244,6 @@ def test_an_outage_outside_moves_to_the_local_model_and_then_to_the_rule(world):
     asyncio.run(world.fall(STOPPED))
     assert len(world.outside) == 1 and len(world.local) == 1 and not world.pushed
     world.health._trouble.clear()
-    events._last_sent.clear()
     world.local_says = "{}"
     asyncio.run(world.fall(STOPPED))
     assert "AI が答えられません" in world.pushed[0]["body"] and night_judge.last()["by"] == "rule"
@@ -363,7 +394,7 @@ def test_a_mirror_judges_with_the_local_model_of_the_upstream(mirror):
     """評価: 上流へ頼むときは手元のモデルだけ（auto）で、機密の印つき。隔離環境の設定に許可があっても外部へは送らない。"""
     asyncio.run(mirror.fall(STOPPED))
     facts = night_contract.facts(trouble="service_unreachable", holding=True, stopped_seconds=0, morning=None, waited=0)
-    with pytest.raises(night_judge.NotNow):      # 候補の一覧を通らずに直に頼んでも送らない
+    with pytest.raises(RuntimeError, match="隔離環境"):      # 候補の一覧を通らずに直に頼んでも送らない
         asyncio.run(night_judge._ask_outside(facts, MODEL, lambda: True))
     assert not mirror.outside and len(mirror.local) == 1
     sent = mirror.local[0]

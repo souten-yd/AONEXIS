@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 581 ファイル、7092 テスト（目的の未記入 7 ファイル）
+- backend: 581 ファイル、7102 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -283,6 +283,13 @@
 - `test_at_night_the_ai_decides_whether_to_wake` — 目的: 夜に役目が止まったとき、AI の答えどおりに、起こす・10 分後に聞き直すこと。治れば聞かないこと。
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
 - `test_waiting_never_goes_past_the_limit` — 目的: 預かり物があるとき、様子見が 30 分を超えないこと（10 分の聞き直しの刻みで 40 分近くまで延びない）。
+- `test_the_limit_cuts_an_answer_that_is_too_slow` — 目的: 上限の少し前に聞き始めても、返事を待って 30 分を超えないこと。
+- `test_a_second_stop_within_the_hour_is_judged_again` — 目的: 治ってから 1 時間以内にもう一度止まっても、起こすかを聞き、起こさなければ朝に知らせること。起きている人への連発は今までどおり抑える。
+- `test_a_call_that_did_not_arrive_is_sent_again` — 目的: 起こすと決めたのに通知を届けられなかったとき、AI に聞き直さずに 1 分おきに送り直すこと。
+- `test_a_failed_first_notice_is_tried_again` — 目的: 知らせの入口が 1 度失敗しても、次の確認でもう一度始まり、起こすかを聞くこと。出来事の記録は 1 つ。
+- `test_a_trouble_that_changes_its_name_is_still_one_trouble` — 目的: 落ちては起き上がる拡張機能のように、理由が 3 分より短く入れ替わっても、判断が始まり、30 分の上限で起こすこと。
+- `test_what_was_held_is_not_forgotten_by_a_restart` — 目的: 夜の自動更新などで AONEXIS が起動し直した後も、預かり物があったことを忘れず、待つ上限と安全側の決まりが効くこと。文は残さない。
+- `test_the_next_look_is_in_time_for_the_limit` — 目的: つながらない間に確認の間隔が 2 分まで延びても、次に聞く時刻・待つ上限に遅れないこと。
 - `test_what_a_healthy_addon_holds_does_not_reload_the_list` — 目的: 正常な拡張機能が預かり物の報告（message）を変えても、全画面の一覧の読み直しを起こさないこと。
 
 ### backend/tests/test_addon_inbox.py
@@ -768,6 +775,8 @@
 - `test_the_real_night_judge_still_works_with_an_outside_model` — 評価: 許可があれば外部のモデルに先に聞き、その答えで起こす・10 分後に聞き直す。通知と画面に出る理由はこちらの文で、モデルの文は使わない。
 - `test_without_permission_only_the_local_model_is_asked`
 - `test_what_is_withdrawn_just_before_sending_is_not_sent` — 評価: 候補を選んだ後・送る前に取り消されたら、外部へは 1 通も出さない。まだ人が任せているなら、手元のモデルか決まりが続きを受け持つ。
+- `test_a_trouble_that_heals_while_asking_is_dropped` — 評価: 返事を待つ間に治ったら、次の AI に聞かず、起こさず、使わなかった判断を画面の「最後の判断」に残さない。
+- `test_a_confidential_scope_does_not_go_outside` — 評価: 外への通信を止めている範囲（秘密の会話と同じ守り）の中では、許可があっても外部へ 1 通も出さず、手元が答える。
 - `test_an_outage_outside_moves_to_the_local_model_and_then_to_the_rule` — 評価: 外部が失敗しても手元が答え、手元も答えられなければ起こす。
 - `test_a_failure_while_judging_keeps_the_text_out_of_the_log` — 評価: 判断の処理そのものが、文を含む例外で失敗しても、記録に残るのは種類だけ。1 分後に聞き直す。
 - `test_a_failed_news_record_keeps_the_text_out_of_the_error` — 評価: 通知の文はニュースの DB にも残す。保存の失敗の文（呼び手がログへ書く）に、その文が混ざらない。
@@ -5866,6 +5875,7 @@
 - `test_quiet_hours_custom_same_day_range_and_off`
 - `test_urgent_alert_passes_quiet_hours_only_when_allowed`
 - `test_cooldown_sends_same_tag_once`
+- `test_cooldown_still_tells_who_is_resting_and_a_failure_does_not_count` — 目的: 連発を抑えた回も「お休み中で届けていない人」を返し、入口が失敗した回は抑える数に入れないこと。
 - `test_settings_api_is_own_only_and_validates`
 - `test_turn_end_calls_entry_with_kind_and_conversation_url`
 - `test_plain_chat_is_silent_by_default_and_only_when_long`
@@ -11295,7 +11305,7 @@
 
 ### frontend/e2e/notification-settings.spec.ts
 
-目的: 目的: - 設定 → 通知 の「通知の種類」で、種類ごとのスイッチの保存（再読み込みしても残る）と、既定（調査の完了は有効・ ふつうの会話は無効）が出る。 - 「通知のお休み」の開始・終了の時刻が「自動の予定」で保存され、通知の面に値と行き先が出る。今の状態（お休み中かどうか）が出る。 - 320px と 1280px で横にあふれず、ライト・ダークで読める（撮影を test-results に残す）。 根拠: 2026-11-23 利用者の依頼（お休みモード＝今の「通知のお休み」・通知の種類の拡充）。2026-12-26 の組み替えで時刻は「自動の予定」へ。実の API（検証用インスタンス）で確かめる。
+目的: 目的: - 設定 → 通知 の「通知の種類」で、種類ごとのスイッチの保存（再読み込みしても残る）と、既定（調査の完了は有効・ ふつうの会話は無効）が出る。 - 「通知のお休み」の開始・終了の時刻が「自動の予定」で保存され、通知の面に値と行き先が出る。今の状態（お休み中かどうか）が出る。 - お休み中の判断に、いま使える AI（使えないときは理由）と、最後の判断に使ったモデルが、サーバーの答えどおりに出る。任せない設定なら出ない。 - 320px と 1280px で横にあふれず、ライト・ダークで読める（撮影を test-results に残す）。 根拠: 2026-11-23 利用者の依頼（お休みモード＝今の「通知のお休み」・通知の種類の拡充）。2026-12-26 の組み替えで時刻は「自動の予定」へ。実の API（検証用インスタンス）で確かめる。
 
 - notification kinds and quiet hours are saved and shown
 
@@ -12020,7 +12030,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 838・試験 7818・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 838・試験 7828・目的の未記入 3（ラベル無しの従来の説明 190・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12381,7 +12391,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
-| `auth-access` | 16 | 71 |
+| `auth-access` | 16 | 72 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |

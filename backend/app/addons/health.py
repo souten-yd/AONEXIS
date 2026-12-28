@@ -13,8 +13,9 @@ import httpx
 from app.addons import night_judge, registry, remote
 from app.addons.contract import AddonHealthState, AddonReasonCode
 from app.addons.schema import AddonHealthReport
-from app.config import get_config
+from app.config import data_dir, get_config
 from app.http_tls import shared_ssl_context
+from app.jsonfile import write_json
 
 logger = logging.getLogger("control_deck.addons.health")
 HEALTH_RESPONSE_LIMIT = 64 * 1024
@@ -90,52 +91,104 @@ async def fetch_health(addon_id: str, client: httpx.AsyncClient | None = None) -
             await client.aclose()
 
 
+def _holding_path():
+    return data_dir() / "push" / "addon-holding.json"
+
+
+def _holding() -> set[str]:
+    """最後の正常な報告に預かり物があった拡張機能の id。報告の文は残さない。"""
+    try:
+        doc = json.loads(_holding_path().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    return {str(item) for item in doc} if isinstance(doc, list) else set()
+
+
+def _keep(addon_id: str, message: str) -> None:
+    """正常なときの報告を覚える。預かり物が「ある・なし」に変わったときだけ書く: AONEXIS を起動し直しても「預かり物なし」に戻さないため。"""
+    known = _holding()
+    if bool(message) != (addon_id in known):
+        try:
+            write_json(_holding_path(), sorted(known ^ {addon_id}), make_parents=True)
+        except OSError as exc:
+            logger.warning("預かり物の有無を残せません: %s", type(exc).__name__)
+    if message:
+        _kept[addon_id] = (message, time.time())
+    else:
+        _kept.pop(addon_id, None)
+
+
+def _new_trouble(addon_id: str, before: dict | None, urgent: bool) -> dict:
+    """異常の 1 行。治らないまま、役目が止まった異常とそうでない異常が入れ替わったときも作り直すが、始まりの時刻は引き継ぐ
+    （短い間に行き来しても、知らせ・起こす判断・待つ上限が始まらないままにしない）。
+
+    since: この種の異常の始まり。stopped: 役目が止まった始まり（判断と上限はここから数える）。halted: 拡張機能が自分から「止まった」と伝えた。
+    told: 3 分続いた（ホームに出す）。sent: 知らせの入口を通せた。resting: お休み中でまだ届けていない人。calling: 起こすと決めて、まだ届いていない答え。"""
+    now = time.time()
+    kept, at = _kept.get(addon_id) or (night_judge.KEPT_BEFORE_RESTART if addon_id in _holding() else "", None)
+    before = before or {}
+    return {"since": before["since"] if before and not before["told"] else now, "stopped": before.get("stopped") or (now if urgent else None),
+            "urgent": urgent, "halted": before.get("halted", False), "told": False, "sent": False, "resting": [],
+            "kept": kept, "kept_at": at, "waits": before.get("waits", 0), "ask_at": None, "judged": "", "calling": None}
+
+
 def _watch(current: dict, report: AddonHealthReport) -> None:
     """異常が TROUBLE_SECONDS 続いたら 1 度だけ知らせる。治れば忘れる（ホームの行もここから出るので一緒に消える）。
     お休み中で届けられなかった人には、明けてもまだ治っていなければ、そのときに 1 度だけ届ける。
     役目が止まった異常（URGENT_REASONS）は、そのまえに起こすかを AI に聞く（_judge）。"""
     addon_id = current["id"]
     if report.status == AddonHealthState.HEALTHY:
-        if report.message:
-            _kept[addon_id] = (report.message, time.time())
-        else:
-            _kept.pop(addon_id, None)
+        _keep(addon_id, report.message or "")
     if report.reason_code not in TROUBLE_REASONS or report.status == AddonHealthState.HEALTHY:
         _trouble.pop(addon_id, None)
         return
-    row = _trouble.get(addon_id)
-    if row is None or row["reason"] != report.reason_code.value:
-        kept, at = _kept.get(addon_id, ("", 0.0))
-        row = _trouble[addon_id] = {"reason": report.reason_code.value, "since": time.time(), "told": False, "resting": [],
-                                    "kept": kept, "kept_at": at, "waits": 0, "ask_at": None, "judged": ""}
+    row, urgent = _trouble.get(addon_id), report.reason_code in URGENT_REASONS
+    if row is None or row["urgent"] != urgent:
+        row = _new_trouble(addon_id, row, urgent)
+    row["reason"] = report.reason_code.value
+    if report.reason_code == AddonReasonCode.SERVICE_NOT_RUNNING and not row["halted"]:
+        row.update(halted=True, ask_at=row["ask_at"] or time.time())      # 「つながらない」から変わったら、預かり物ありとして聞き直す
     screens = (current.get("contributions") or {}).get("navigation") or []
     # 自分で異常を伝えられる拡張機能はその画面へ、つながらないものは管理の画面へ
     reported = report.reason_code != AddonReasonCode.SERVICE_UNREACHABLE and screens
     row.update(name=current["name"], message=report.message or "状態を確認してください",
                url=screens[0]["route"] if reported else f"/settings?extension={addon_id}")
-    if time.time() - row["since"] < TROUBLE_SECONDS or (row["told"] and not row["resting"]):
+    _trouble[addon_id] = row
+    if time.time() - row["since"] < TROUBLE_SECONDS or (row["sent"] and not row["resting"]):
         return
     from app.alerts import events
 
     send = dict(title=f"{row['name']} に異常があります", body=row["message"][:120], url=row["url"],
-                tag=f"addon-{addon_id}-{row['reason']}", permission=TROUBLE_PERMISSION,
-                urgent=report.reason_code in URGENT_REASONS)
-    if not row["told"]:
-        row["told"] = True
-        row["resting"] = events.notify_event("addon_alert", **send, cooldown=3600)["resting"]
-        if row["resting"] and send["urgent"]:
+                tag=f"addon-{addon_id}-{row['reason']}", permission=TROUBLE_PERMISSION, urgent=urgent)
+    if not row["sent"]:
+        again, row["told"] = row["told"], True
+        result = events.notify_event("addon_alert", **send, cooldown=3600, again=again)
+        row.update(sent=not result.get("error"), resting=result["resting"])      # 入口が失敗したら、次の確認でもう一度
+        if row["sent"] and row["resting"] and urgent:
             row["ask_at"] = time.time()
-    else:
-        row["resting"] = events.notify_event("addon_alert", **send, user_ids=row["resting"], again=True)["resting"]
+        return
+    result = events.notify_event("addon_alert", **send, user_ids=row["resting"], again=True)
+    if not result.get("error"):
+        row["resting"] = [uid for uid in row["resting"] if uid in result["resting"]]      # この間に起こした人を戻さない
 
 
 async def _judge(addon_id: str, row: dict) -> None:
     """お休み中の人を起こすかを聞き、答えに従う。聞いている間に治っていたら何もしない。"""
     try:
         await _judge_once(addon_id, row)
+    except night_judge.NotNow:
+        return
     except Exception as exc:  # noqa: BLE001 - 聞くこと自体に失敗しても、朝まで黙らずにもう一度聞く
         logger.error("夜の判断に失敗しました id=%s type=%s", addon_id, type(exc).__name__)      # 例外の文には拡張機能の文が混ざりうる
         row["ask_at"] = time.time() + 60
+    _look_in_time(addon_id)
+
+
+def _look_in_time(addon_id: str) -> None:
+    """つながらない間は確認の間隔が 2 分まで延びる。次に聞く時刻（待つ上限を含む）に間に合うように、次の確認を早める。"""
+    row = _trouble.get(addon_id)
+    if row and row["resting"] and row["ask_at"] and addon_id in _next_checks:
+        _next_checks[addon_id] = min(_next_checks[addon_id], time.monotonic() + max(0.0, row["ask_at"] - time.time()))
 
 
 def _entrusted(addon_id: str, row: dict) -> list[int]:
@@ -153,24 +206,41 @@ async def _judge_once(addon_id: str, row: dict) -> None:
     users = await asyncio.to_thread(_entrusted, addon_id, row)
     if not users:
         return
-    verdict = await night_judge.ask(row, time.time(), await asyncio.to_thread(events.minutes_to_morning, users[0]),
-                                    lambda: bool(_entrusted(addon_id, row)))
-    await asyncio.to_thread(night_judge.remember, verdict)
-    users = await asyncio.to_thread(_entrusted, addon_id, row)      # 聞いている間に治った・朝になった・任せるのをやめた人を除く
-    if not users:
-        return
-    said = f"{'起こす' if verdict.wake else '様子を見る'}（{verdict.text}）"
-    row["judged"] = f"{'決まり' if verdict.by == 'rule' else 'AI'}の判断: {said}"
-    logger.info("夜の判断 id=%s wake=%s reason=%s by=%s model=%s", addon_id, verdict.wake, verdict.reason, verdict.by, verdict.model or "-")
-    if not verdict.wake:
-        row["waits"] += 1
-        # 預かり物が無ければ、聞くのは 1 度だけ（朝に知らせる）。待てるのは合わせて LONGEST まで
-        row["ask_at"] = min(time.time() + night_judge.AGAIN, row["since"] + night_judge.LONGEST) if night_judge.held(row) else None
-        return
-    result = await asyncio.to_thread(
-        events.notify_event, "addon_alert", title=f"{row['name']} に異常があります", body=f"{row['message'][:120]}\n{row['judged']}",
-        url=row["url"], tag=f"addon-{addon_id}-{row['reason']}", permission=TROUBLE_PERMISSION, user_ids=users, again=True, wake=True)
-    row["resting"] = [uid for uid in row["resting"] if uid not in users or uid in result["resting"]]
+    if row["calling"] is None:
+        mornings = [left for uid in users if (left := await asyncio.to_thread(events.minutes_to_morning, uid)) is not None]
+        verdict = await night_judge.ask(row, time.time(), min(mornings, default=None), lambda: bool(_entrusted(addon_id, row)))
+        users = await asyncio.to_thread(_entrusted, addon_id, row)      # 聞いている間に治った・朝になった・任せるのをやめた人を除く
+        if not users:
+            return
+        await asyncio.to_thread(night_judge.remember, verdict)
+        said = f"{'起こす' if verdict.wake else '様子を見る'}（{verdict.text}）"
+        row["judged"] = f"{'決まり' if verdict.by == 'rule' else 'AI'}の判断: {said}"
+        logger.info("夜の判断 id=%s wake=%s reason=%s by=%s model=%s", addon_id, verdict.wake, verdict.reason, verdict.by, verdict.model or "-")
+        if not verdict.wake:
+            row["waits"] += 1
+            # 預かり物が無ければ、聞くのは 1 度だけ（朝に知らせる）。待てるのは合わせて LONGEST まで
+            row["ask_at"] = min(time.time() + night_judge.AGAIN, row["stopped"] + night_judge.LONGEST) if night_judge.held(row) else None
+            return
+        row["calling"] = verdict
+    missed = await asyncio.to_thread(_wake, addon_id, row, users)
+    row["resting"] = [uid for uid in row["resting"] if uid not in users or uid in missed]
+    if missed:
+        logger.warning("起こす知らせが届きません。1 分後に送り直します id=%s 人数=%d", addon_id, len(missed))
+        row["ask_at"] = time.time() + 60
+
+
+def _wake(addon_id: str, row: dict, users: list[int]) -> list[int]:
+    """起こす知らせを 1 人ずつ送り、どの端末にも送れなかった人を返す（種類を切っている人・端末の登録が無くなった人は、送り直しても届かないので含めない）。"""
+    from app.alerts import events
+
+    missed = []
+    for uid in users:
+        result = events.notify_event(
+            "addon_alert", title=f"{row['name']} に異常があります", body=f"{row['message'][:120]}\n{row['judged']}", url=row["url"],
+            tag=f"addon-{addon_id}-{row['reason']}", permission=TROUBLE_PERMISSION, user_ids=[uid], again=True, wake=True, wait=True)
+        if result.get("error") or (result.get("failed") and not result.get("sent")):
+            missed.append(uid)
+    return missed
 
 
 def _judge_when_due(addon_id: str) -> None:
@@ -221,6 +291,8 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
     failures = _failure_counts.get(addon_id, 0)
     interval = min(MAX_BACKOFF_SECONDS, POLL_INTERVAL_SECONDS * (2 ** max(0, failures - 1))) if failed else POLL_INTERVAL_SECONDS
     _next_checks[addon_id] = time.monotonic() + interval
+    if (task := _judging.get(addon_id)) is None or task.done():      # 聞いている間は、終わったときに早める
+        _look_in_time(addon_id)
     return result
 
 
@@ -235,7 +307,7 @@ async def poll_once(client: httpx.AsyncClient | None = None) -> None:
             _failure_counts.pop(addon_id, None)
             _healthy_streaks.pop(addon_id, None)
             _trouble.pop(addon_id, None)
-            _kept.pop(addon_id, None)
+            await asyncio.to_thread(_keep, addon_id, "")
     for addon_id in sorted(enabled_ids):
         if now < _next_checks.get(addon_id, 0):
             continue

@@ -10,13 +10,12 @@
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1713 件: 合格 1712・既知の不合格 0・新しい不合格 1
+- 検査 1713 件: 合格 1713・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
 |---|---|---|---|
-| `egress_call_internal_only` | 14 | 0 | 0 |
-| `egress_call_unguarded` | 0 | 0 | 1 |
+| `egress_call_internal_only` | 15 | 0 | 0 |
 | `egress_internal_only` | 35 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
 | `guard` | 649 | 0 | 0 |

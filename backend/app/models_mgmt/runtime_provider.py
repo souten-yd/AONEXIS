@@ -625,12 +625,12 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
             raise _http_error(request, response.status_code, response.content)
         try:
             body = response.json()
-            message = body["choices"][0]["message"]
-            _note_answer(request, response)
-            _note_answered_model(request, body.get("model"))
-            return str(message.get("content") or ""), body
-        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            text = str(body["choices"][0]["message"].get("content") or "")
+        except (ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
             raise RuntimeProviderError("LLM応答の形式が不正です") from exc
+        _note_answer(request, response)
+        _note_answered_model(request, body.get("model"))
+        return text, body
 
     async def _stream_impl(
         self, request: RuntimeChatRequest, cancel_event: asyncio.Event,

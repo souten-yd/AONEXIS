@@ -15,13 +15,13 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import os
 import time
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
 
 from app.addons import night_contract
 from app.config import data_dir
+from app.jsonfile import write_json
 
 logger = logging.getLogger("control_deck.addons.night_judge")
 _audit_log = logging.getLogger("control_deck.audit")
@@ -31,6 +31,7 @@ AGAIN = 600.0       # 様子を見ると答えたら、この秒数のあとに�
 LONGEST = 1800.0    # 預かり物があるとき、様子を見てよい長さ
 CLOUD_SECONDS, LOCAL_SECONDS = 60, 240
 LOCAL_MODEL = "auto"
+KEPT_BEFORE_RESTART = "AONEXIS を起動し直す前に、預かり物の報告あり（中身は残していない）"
 RULES = {"too_long": f"{LONGEST / 60:.0f}分たっても戻りません", "no_answer": "AI が答えられません"}
 
 SYSTEM = f"""あなたは夜の当番です。持ち主は寝ています。常駐プログラムの役目が止まったので、いま起こすか、起こさずに様子を見るかを決めてください。
@@ -57,25 +58,26 @@ class Verdict:
 
 
 class NotNow(RuntimeError):
-    """送る直前に確かめ直したら、外へ聞いてよい場面ではなくなっていた。"""
+    """送る直前に確かめ直したら、もう聞く場面ではなかった（異常が治った・任せるのをやめたなど）。どの AI にも聞かず、判断もしない。"""
 
 
 def held(row: dict) -> bool:
     """止まっている間に困る預かり物があるか。"""
-    return bool(row.get("kept")) or row.get("reason") == "service_not_running"
+    return bool(row["kept"] or row["halted"])
 
 
 def question(row: dict, now: float, morning: int | None) -> str:
     """手元のモデルにだけ渡す文。row は health.py の異常の 1 行。"""
-    kept = f"「{row['kept'][:200]}」（{max(0, now - row['kept_at']) / 60:.0f} 分前の報告）" if row.get("kept") else "預かり物の報告なし"
-    lines = [f"いまの状態: 「{row['message'][:200]}」", f"止まってから: {(now - row['since']) / 60:.0f} 分",
+    when = f"（{max(0, now - row['kept_at']) / 60:.0f} 分前の報告）" if row["kept_at"] else ""
+    kept = f"「{row['kept'][:200]}」{when}" if row["kept"] else "預かり物の報告なし"
+    lines = [f"いまの状態: 「{row['message'][:200]}」", f"止まってから: {(now - row['stopped']) / 60:.0f} 分",
              f"正常だったときの最後の報告: {kept}", f"持ち主が起きるまで: {morning} 分" if morning is not None else "",
-             f"これまでの答え: 様子を見る {row['waits']} 回" if row.get("waits") else ""]
+             f"これまでの答え: 様子を見る {row['waits']} 回" if row["waits"] else ""]
     return "\n".join(x for x in lines if x)
 
 
 def outside_models() -> list[dict]:
-    """外のモデルの候補（先頭の 2 つ）。無料の枠は混み合って断られやすいので使わない。隔離環境（上流の中継）では使わない。"""
+    """外のモデルの候補（先頭の 2 つ）。無料の枠は混み合って断られやすいので使わない。上流へ中継する隔離環境では使わない（鍵も許可も上流の物なので）。"""
     from app.models_mgmt import cloud, gateway
 
     if gateway.upstream_base():
@@ -93,9 +95,11 @@ async def _ask_outside(facts: night_contract.NightFacts, model: str, still: Call
     ensure_external_allowed("夜の異常の判断")
 
     def ready() -> cloud.CloudTarget:
-        """送る直前の確かめ直し: 隔離の中継でない・まだ聞いてよい場面・許可・使うモデル・月の上限。"""
-        if gateway.upstream_base() or not still():
+        """送る直前の確かめ直し: まだ聞いてよい場面・隔離の中継でない・許可・使うモデル・月の上限。"""
+        if not still():
             raise NotNow
+        if gateway.upstream_base():
+            raise RuntimeError("隔離環境では外のモデルを使いません")
         return cloud.resolve(model, caller=CALLER, internal=True)
 
     target = await asyncio.to_thread(ready)
@@ -125,12 +129,22 @@ async def _ask_local(text: str) -> tuple[str, dict]:
 
 
 async def ask(row: dict, now: float, morning: int | None, still: Callable[[], bool]) -> Verdict:
-    """still は「まだ外へ聞いてよい場面か」（異常が続いている・拡張機能が有効・任せている人がいる）。送る直前に呼ぶ。"""
+    """still は「まだ聞いてよい場面か」（異常が続いている・拡張機能が有効・任せている人がいる）。送る直前に呼び、違えば NotNow。
+    預かり物があるときは、答えを待っている途中でも LONGEST で打ち切って起こす。"""
+    left = row["stopped"] + LONGEST - now if held(row) else None
+    if left is None or left > 0:
+        try:
+            async with asyncio.timeout(left):
+                return await _ask(row, now, morning, still)
+        except TimeoutError:
+            pass
+    return Verdict(True, "too_long", "rule")
+
+
+async def _ask(row: dict, now: float, morning: int | None, still: Callable[[], bool]) -> Verdict:
     kept = held(row)
-    if kept and now - row["since"] >= LONGEST:
-        return Verdict(True, "too_long", "rule")
     try:
-        facts = night_contract.facts(trouble=row["reason"], holding=kept, stopped_seconds=now - row["since"], morning=morning, waited=row["waits"])
+        facts = night_contract.facts(trouble=row["reason"], holding=kept, stopped_seconds=now - row["stopped"], morning=morning, waited=row["waits"])
         outside = await asyncio.to_thread(outside_models)
     except Exception as exc:  # noqa: BLE001 - 区分に直せない・設定を読めないときは、外へ聞かずに手元へ
         logger.warning("夜の判断を外のモデルに聞けません: %s", type(exc).__name__)
@@ -141,8 +155,12 @@ async def ask(row: dict, now: float, morning: int | None, still: Callable[[], bo
                 answer = await _ask_outside(facts, item["id"], still)
             wake, reason = night_contract.parse(answer)
             return Verdict(wake, reason, "outside", item["name"])
+        except NotNow:
+            raise
         except Exception as exc:  # noqa: BLE001 - どのモデルが答えられなくても、次か決まりへ進む
             logger.warning("夜の判断を聞けません (%s): %s", item["id"], type(exc).__name__)
+    if not await asyncio.to_thread(still):
+        raise NotNow
     try:
         async with asyncio.timeout(LOCAL_SECONDS + 5):
             answer, who = await _ask_local(question(row, now, morning))
@@ -160,12 +178,8 @@ def _last_path():
 
 def remember(verdict: Verdict) -> None:
     """最後の判断だけを残す（拡張機能の名前・文は入れない）。残せなくても判断は続ける。"""
-    path = _last_path()
     try:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"at": time.time(), **asdict(verdict)}, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
+        write_json(_last_path(), {"at": time.time(), **asdict(verdict)}, make_parents=True)
     except OSError as exc:
         logger.warning("夜の判断の記録を残せません: %s", type(exc).__name__)
 
