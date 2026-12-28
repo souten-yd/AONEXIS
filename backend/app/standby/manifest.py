@@ -59,7 +59,7 @@ RULES: tuple[Rule, ...] = (
     *_rules("key", "写した物を開く鍵", KEY),
     *_rules("aside", "知識の置き場（この機械の道が入っている。無ければ data の中を使う）", "knowledge-storage.json"),
     # ---- 写さない: 機械ごと
-    *_rules("own", "控えと交代の記録と写し", "standby", "standby.json", "secret-previous.key"),
+    *_rules("own", "控えと交代の記録と写し", "standby", "standby.json", "secret-previous.key", ".aonexis-data"),
     *_rules("own", "機械ごとの鍵・つないだ機械・貸し借りの許可と箱", "addon-token.key", "llm-gateway.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json", "addon-lending", "addon-inbox", "addon-grants", "addon-staged"),
     *_rules("own", "Add-on の登録と記録（どの機械が動かすかは Add-on が決める。2 台で同じ仕事をしない）", "addons", "feature-data", "features", "plugins"),
     *_rules("own", "モデルとランタイムの設定・測った値", "llama-runtime.json", "llm-tasks.json", "llm-gpu-measured.json", "llm-last-seen.json", "model-*.json", "model-share", "resource-load-profiles.json",

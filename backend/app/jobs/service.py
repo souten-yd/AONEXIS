@@ -1032,6 +1032,11 @@ async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:
             job.log(job.error)
         elif job.kind == "chat.completion":
             job.status, job.error = chat_cancel_outcome(job)
+        elif _shutdown_started:
+            # 続きから再開できない種類も、止めたのは人ではない。「キャンセル」と書くと、後から見て人が止めたのと区別できない
+            job.status = "interrupted"
+            job.error = "サーバーの停止により中断しました"
+            job.log(job.error)
         else:
             job.status = "canceled"
             job.error = "キャンセルされました"

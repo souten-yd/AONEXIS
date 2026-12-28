@@ -16,6 +16,7 @@ from app.platforms.base import HostPlatform, Memory, SignalOrigin
 
 MEMINFO = "/proc/meminfo"
 WEB_SERVICE = "control-deck-web.service"
+UPDATE_UNITS = ("control-deck-update-*", "control-deck-rollback-*")     # maintenance/self_update.py が付ける名前
 M_ARENA_MAX = -8     # glibc の mallopt の番号
 
 
@@ -150,6 +151,20 @@ class LinuxPlatform(HostPlatform):
         if confirm:
             run(["systemctl", "--user", "is-active", WEB_SERVICE], timeout=15)
         return ""
+
+    def update_job_lost(self) -> str:
+        # 更新の仕事は、本体と別の一時 unit。電源断・再起動・kill で消えると、状態は「更新中」のまま残る（2026-12-28）。
+        # 動いている unit が 1 つも無いと言い切れるときだけ、消えたと答える。systemctl が答えなければ空（分からない）。
+        try:
+            done = self.service("list-units", "--all", "--no-legend", "--plain", *UPDATE_UNITS, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        if done.returncode != 0:
+            return ""
+        alive = {"active", "activating", "deactivating", "reloading"}
+        if any(len(parts := line.split()) >= 3 and parts[2] in alive for line in done.stdout.splitlines()):
+            return ""
+        return "更新が途中で止まりました（電源が切れた・再起動した）。もう一度更新してください。起動しないときは ./deck.sh start をもう一度実行してください"
 
     def start_update_job(self, run: Callable[..., str], *, unit: str, argv: list[str], cwd: Path, description: str, options: list[str]) -> str:
         run(["systemd-run", "--user", "--collect", "--unit", unit, "--working-directory", str(cwd), *options,

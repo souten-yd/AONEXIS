@@ -18,16 +18,32 @@ from app.config import data_dir
 PREVIOUS_KEYS = "secret-previous.key"
 
 
+class KeyMissing(RuntimeError):
+    """前はあった `secret.key` が無い。黙って作り直さない（app/datahome.py）。"""
+
+
 @lru_cache
 def _fernet_material() -> tuple[Fernet | MultiFernet, bytes]:
     key_path = data_dir() / "secret.key"
     if key_path.exists():
         key = key_path.read_bytes().strip()
     else:
+        from app import datahome
+
+        if datahome.key_expected(key_path.parent):
+            # 前はあった鍵が無い。新しい鍵を作ると、封じてある値が全部「未設定」に見え、上書きされていく（2026-12-28）
+            raise KeyMissing(datahome.key_problem(key_path.parent) or "鍵がありません")
         key = Fernet.generate_key()
-        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(key)
+        try:
+            fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:                     # ほかの thread・プロセスが先に作った。上書きせず、それを使う
+            key = key_path.read_bytes().strip()
+        else:
+            with os.fdopen(fd, "wb") as f:
+                f.write(key)
+                f.flush()
+                os.fsync(f.fileno())
+            datahome.note_key(key_id(key), key_path.parent)
     current = Fernet(key)  # Validate the persisted key before deriving either credential.
     previous = data_dir() / PREVIOUS_KEYS
     older = previous.read_bytes().split() if previous.exists() else []
