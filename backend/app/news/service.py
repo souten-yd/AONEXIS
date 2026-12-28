@@ -208,19 +208,12 @@ async def news_loop() -> None:
                 await hub_sync.tick()
             except Exception:  # noqa: BLE001
                 logger.exception("Noesis の見張りに失敗しました")
-            try:      # 掲示板の送り箱（待ちがあれば Noesis へ送る。無ければ通信しない）
-                from app.board import outbox as board_outbox
-
-                await board_outbox.tick()
-            except Exception:  # noqa: BLE001
-                logger.exception("掲示板の送り箱の送信に失敗しました")
-            try:      # 関門・マージの出来事を板へ（記録が変わったときだけ）・取得中の仕事の期限の自動の延長
-                from app.board import events as board_events, heartbeat as board_heartbeat
+            try:      # 関門・マージの出来事を板へ（記録が変わったときだけ）。送り箱の送信と期限の延長は board/delivery.py（控えの機械でも動かすため）
+                from app.board import events as board_events
 
                 await board_events.tick()
-                await board_heartbeat.tick()
             except Exception:  # noqa: BLE001
-                logger.exception("掲示板の自動の書き込み・延長に失敗しました")
+                logger.exception("掲示板の自動の書き込みに失敗しました")
             try:      # つまずきの出来事（関門・試験の台帳・訂正）を 1 日 1 回集めて送り箱へ（掲示板 段 2）
                 from app.board import pitfalls_tick
 

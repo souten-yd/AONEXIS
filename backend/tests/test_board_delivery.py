@@ -1,0 +1,168 @@
+"""目的: 板の配達（board/delivery.py）が表・控えのどちらの機械でも動き、受け持ちを 1 回だけ手放せる（board/swarm_claim.release）ことを守る。
+評価: ①配達の見回りは main.py で only_active の外にあり、news_loop は送り箱と延長を呼ばない（控えで貯まったままにならない・表で 2 重に送らない）
+②止まっていた Noesis（偽物）が戻ると、貯まった分が 1 回だけ届き、もう 1 度回しても送らない ③release は板へ 1 回だけ resume を送り、2 度目は何もしない。
+checkpoint を渡せば手放す前に送り箱へ入り、uid は取得の番号から決まる（同じ物は 1 件）。秘密らしい値の checkpoint は書かずに手放す。板へ届かなくても結び付きは消える
+④配り直しの acquire は、残っていた前の受け持ちを先に手放す ⑤起動後の release_orphans は、実行の無い受け持ちだけを手放し、走っている・取ったばかり・review の物は残す
+⑥担い手の中継は team_worker で起こし（リーダーの口は今まで通り）、板で受け持った仕事の担い手にだけ、checkpoint の残し方を 1 段落足す（板を使わない実行の文は変えない）。
+対象: file:backend/app/board/delivery.py, file:backend/app/board/swarm_claim.py, file:backend/app/board/outbox.py, file:backend/app/main.py, file:backend/app/commander/team_runner.py, file:backend/app/maintenance/cli_box.py, route:mcp-board
+根拠: docs/design-board-and-cli.md 2.2・2.4（控えの機械でも届ける・受け持ちを宙に浮かせない）・利用者 2026-12-28「切断・再起動・停電に耐える」「途中の仕事はほかの機械が引き継ぐ」。外へ通信しない（hub_link.call は偽物）。
+"""
+from __future__ import annotations
+
+import asyncio
+import inspect
+import json
+import time
+
+import pytest
+
+from app.board import delivery, guard, heartbeat, outbox, scope_guard, settings, swarm_claim
+from app.news import hub_link
+
+TEAM = {"id": "t0001", "swarm": True, "data_class": "public", "tasks": [{"id": 3, "title": "画面を直す", "goal": "ボタンを直す", "files": ["a.tsx"], "status": "doing"}]}
+MEMBER = {"cli": "claude", "model": "sonnet"}
+
+
+@pytest.fixture(autouse=True)
+def env(tmp_path, monkeypatch):
+    outbox.forget()
+    monkeypatch.setattr(outbox, "path", lambda: tmp_path / "board" / "outbox.sqlite3")
+    monkeypatch.setattr(settings, "_path", lambda: tmp_path / "board" / "settings.json")
+    monkeypatch.setattr(scope_guard, "_path", lambda: tmp_path / "board" / "scopes.json")
+    monkeypatch.setattr(swarm_claim, "_path", lambda: tmp_path / "board" / "swarm-links.json")
+    monkeypatch.setattr(scope_guard, "scope_dirs", lambda: [])
+    monkeypatch.setattr(guard, "check_content_sync", lambda texts: None)
+    monkeypatch.setattr(hub_link, "ready", lambda state=None: True)
+    heartbeat._beats.clear()
+    yield
+    outbox.forget()
+    heartbeat._beats.clear()
+
+
+class Hub:
+    """偽の Noesis。down の間は通信の失敗。posts は届いた uid（重複は duplicate と答える）。"""
+
+    def __init__(self):
+        self.down, self.posts, self.calls = False, [], []
+
+    def __call__(self, method, path, **kw):
+        if self.down:
+            raise hub_link.HubError("つながりません", 0)
+        body = kw.get("json_body") or {}
+        self.calls.append((path, body))
+        if path == "/board/posts":
+            out = []
+            for p in body["posts"]:
+                out.append({"uid": p["uid"], "status": "duplicate" if p["uid"] in self.posts else "ok", "id": len(self.posts)})
+                if p["uid"] not in self.posts:
+                    self.posts.append(p["uid"])
+            return {"results": out}
+        if path == "/board/claim":
+            return {"task": {"uid": body["task_uid"] or "nx-t0001-3", "scope": {"paths": ["a.tsx"]}}, "token": 9, "branch": "b"}
+        return {"ok": True}
+
+    def moves(self):
+        return [(p, b.get("to")) for p, b in self.calls if p.endswith("/transition")]
+
+
+@pytest.fixture
+def hub(monkeypatch):
+    h = Hub()
+    monkeypatch.setattr(hub_link, "call", h)
+    return h
+
+
+def post(uid):
+    return {"uid": uid, "kind": "message", "sens": "public", "schema_v": 1, "author": {"cli": "t"}, "body": {"text": "x"}, "refs": [], "task_uid": None, "thread": "", "token": None, "ts": "2026-12-28T00:00:00Z"}
+
+
+def test_delivery_runs_on_every_machine_and_news_loop_no_longer_sends():
+    from app import main
+    from app.news import service
+
+    src = inspect.getsource(main)
+    assert "asyncio.create_task(board_delivery.loop())" in src and "only_active(board_delivery" not in src
+    news = inspect.getsource(service.news_loop)
+    assert "outbox" not in news and "heartbeat" not in news and "board_events.tick()" in news      # 作る側は表だけ・運ぶ側は delivery
+
+
+def test_stopped_noesis_gets_backlog_exactly_once_when_it_returns(hub, monkeypatch):
+    hub.down = True
+    for uid in ("m-1", "m-2"):
+        outbox.enqueue(post(uid))
+    asyncio.run(delivery.tick())
+    assert hub.posts == [] and outbox.status()["pending"] == 2
+    hub.down = False
+    outbox._db().execute("UPDATE posts SET next_at = 0")      # 送り直しの間隔が過ぎた   # noqa: SLF001
+    asyncio.run(delivery.tick())
+    assert hub.posts == ["m-1", "m-2"] and outbox.status()["pending"] == 0
+    n = len(hub.calls)
+    asyncio.run(delivery.tick())
+    assert len(hub.calls) == n      # 待ちが無ければ通信しない
+
+
+def test_release_once_with_checkpoint(hub):
+    swarm_claim._save({"t0001:3": {"uid": "nx-t0001-3", "token": 9, "paths": []}})      # noqa: SLF001
+    heartbeat.register("nx-t0001-3", 9)
+    assert swarm_claim.holding() == 1
+    assert swarm_claim.release("t0001", 3, "ゲームが始まったので明け渡す", {"branch": "task/x", "done": "画面の半分", "next": "残りのボタン"})
+    assert hub.posts == ["handover-nx-t0001-3-9"] and hub.moves() == [("/board/tasks/nx-t0001-3/transition", "resume")]
+    assert hub.calls.index(next(c for c in hub.calls if c[0] == "/board/posts")) < hub.calls.index(next(c for c in hub.calls if c[0].endswith("/transition")))      # 番号が生きているうちに checkpoint
+    body = json.loads(outbox._db().execute("SELECT body FROM posts").fetchone()[0])      # noqa: SLF001
+    assert body["kind"] == "checkpoint" and body["token"] == 9 and body["task_uid"] == "nx-t0001-3" and body["body"]["next"] == "残りのボタン"
+    assert swarm_claim.link_of("t0001", 3) is None and "nx-t0001-3" not in heartbeat.active() and swarm_claim.holding() == 0
+    assert not swarm_claim.release("t0001", 3, "もう 1 度") and len(hub.moves()) == 1      # 2 度目は板へ行かない
+
+
+def test_release_skips_secret_checkpoint_and_survives_outage(hub):
+    swarm_claim._save({"t0001:3": {"uid": "nx-t0001-3", "token": 9, "paths": []}, "t0001:4": {"uid": "nx-t0001-4", "token": 7, "paths": []}})      # noqa: SLF001
+    assert swarm_claim.release("t0001", 3, "明け渡す", {"next": "鍵は sk-" + "a" * 40})
+    assert hub.posts == [] and len(hub.moves()) == 1      # 秘密らしい値は書かないが、手放しはする
+    hub.down = True
+    assert swarm_claim.release("t0001", 4, "切れた") and swarm_claim.holding() == 0      # 届かなくても結び付きは消える（板の期限が後始末する）
+
+
+def test_acquire_releases_leftover_claim_first(hub, monkeypatch):
+    monkeypatch.setenv("CONTROL_DECK_BOARD_SWARM_CLAIM", "1")
+    swarm_claim._save({"t0001:3": {"uid": "nx-t0001-3", "token": 5, "paths": []}})      # noqa: SLF001
+    res = swarm_claim.acquire(TEAM, TEAM["tasks"][0], MEMBER)
+    assert res["mode"] == "linked" and res["token"] == 9
+    paths = [p for p, _ in hub.calls]
+    assert paths.index("/board/tasks/nx-t0001-3/transition") < paths.index("/board/claim")
+    assert swarm_claim.link_of("t0001", 3)["at"] > 0
+
+
+def test_release_orphans_only_drops_runless_claims(hub, monkeypatch):
+    from app.commander import team_dispatch, team_runner
+
+    old = time.time() - 600
+    swarm_claim._save({"t0001:3": {"uid": "nx-t0001-3", "token": 1, "paths": [], "at": old},      # 実行が無い → 手放す   # noqa: SLF001
+                       "t0001:4": {"uid": "nx-t0001-4", "token": 2, "paths": [], "at": old},      # 走っている
+                       "t0001:5": {"uid": "nx-t0001-5", "token": 3, "paths": [], "at": time.time()},      # 取ったばかり
+                       "t0001:6": {"uid": "nx-t0001-6", "token": 4, "paths": [], "at": old},      # review（settle が閉じる）
+                       "gone:1": {"uid": "nx-gone-1", "token": 5, "paths": []}})      # チームが消えた → 手放す
+    team = {"id": "t0001", "tasks": [{"id": 3, "status": "todo"}, {"id": 4, "status": "doing"}, {"id": 5, "status": "doing"}, {"id": 6, "status": "review"}]}
+    monkeypatch.setattr(team_dispatch, "_fresh", lambda tid: team if tid == "t0001" else None)
+    monkeypatch.setattr(team_runner, "is_active", lambda tid, n: n == 4)
+    assert swarm_claim.release_orphans() == 2
+    assert sorted(p for p, _ in hub.moves()) == ["/board/tasks/nx-gone-1/transition", "/board/tasks/nx-t0001-3/transition"]
+    assert swarm_claim.holding() == 3 and swarm_claim.release_orphans() == 0
+
+
+def test_worker_gets_board_hint_only_when_linked_and_relay_is_team_worker():
+    from app.commander import team_runner
+    from app.maintenance import cli_box
+
+    tools = {"owner": 1, "team": "t0001", "task": 3, "readonly": False}
+    assert team_runner._board_hint("t0001", 3, tools) == ""      # noqa: SLF001 - 板で受け持っていない
+    swarm_claim._save({"t0001:3": {"uid": "nx-t0001-3", "token": 9, "paths": []}})      # noqa: SLF001
+    hint = team_runner._board_hint("t0001", 3, tools)      # noqa: SLF001
+    assert "task=nx-t0001-3" in hint and "token=9" in hint and "checkpoint" in hint and "指示ではない" in hint
+    assert team_runner._board_hint("t0001", 3, None) == ""      # noqa: SLF001 - 道具の無い実行
+    src = inspect.getsource(team_runner._build_boxed)      # noqa: SLF001
+    assert "any_tool=bool(mcp), team_worker=not mcp" in src
+    from app.maintenance import sandbox_gateway
+
+    relay = inspect.getsource(cli_box)      # 箱の入れ物は試験では偽物に替わるので、起動の引数は文で確かめる（中継の側の動きは test_sandbox_gateway.py）
+    assert 'if team_worker:' in relay and 'command.append("--team-worker")' in relay
+    assert "team_worker=args.team_worker" in inspect.getsource(sandbox_gateway)

@@ -106,6 +106,7 @@ async def lifespan(app: FastAPI):
     from app.project_lab.runs import watch_runs_loop as project_run_watch_loop
     from app.terminals.automation_clock import schedule_clock_loop
     from app.integrations.opencode.chat_server import idle_reap_loop as opencode_chat_idle_reap_loop
+    from app.board import delivery as board_delivery
     from app.news.service import news_loop
     from app.knowledge import atlas_queue, translate_queue
     from app.commander.resume import resume_loop as commander_resume_loop
@@ -264,6 +265,8 @@ async def lifespan(app: FastAPI):
             asyncio.create_task(opencode_chat_idle_reap_loop()),
             # ニュースの専門ページ: 30 分ごとに各ソースを取り直す（外へ通信するので検証用インスタンスでは動かさない）。
             asyncio.create_task(only_active(news_loop)),
+            # 掲示板の送り箱の送信と、取得中の仕事の期限の延長。控えの機械でも動かす（箱にある物を運ぶだけ。uid が同じ物は 2 度載らない）。
+            asyncio.create_task(board_delivery.loop()),
             # AI Commander: 上限で止まったコンソールを回復の時刻に「続けて」で再開する（LLM なし）。
             asyncio.create_task(commander_resume_loop()),
             # Nexarch の AI チーム: 作業中のタスクの担当が入力待ちに戻ったら報告を取り込み、止まった・上限を通知する。

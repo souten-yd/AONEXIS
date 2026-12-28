@@ -16,6 +16,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -29,6 +30,7 @@ MATERIAL = {"kind": "public_source", "shard": "news"}
 LEASE = 900
 CALL_TIMEOUT = 8.0
 GOAL_CHARS = 1500
+ORPHAN_GRACE = 120.0      # 取ったばかりの受け持ちは、実行の登録がまだでも手放さない
 _lock = threading.Lock()
 
 
@@ -120,6 +122,7 @@ def acquire(team: dict, task: dict, member: dict) -> dict:
         return {"mode": "none", "reason": ""}
     team_id, task_id = team["id"], int(task["id"])
     uid = board_uid(team_id, task_id)
+    release(team_id, task_id, "配り直すので、前の受け持ちを手放す")      # 前の実行の受け持ちが残っていると、期限が切れるまで自分で自分を断る
     try:
         publish_task(team, task)
     except guard.Refused as exc:
@@ -146,7 +149,7 @@ def acquire(team: dict, task: dict, member: dict) -> dict:
     paths = scope_guard.clean_paths(got["task"].get("scope"))
     with _lock:
         data = _links()
-        data[_key(team_id, task_id)] = {"uid": uid, "token": int(token), "branch": got.get("branch", ""), "paths": paths, "member": str(member.get("cli") or "")}
+        data[_key(team_id, task_id)] = {"uid": uid, "token": int(token), "branch": got.get("branch", ""), "paths": paths, "member": str(member.get("cli") or ""), "at": time.time()}
         _save(data)
     from app.commander import team_runner
 
@@ -163,6 +166,78 @@ def _forget(team_id: str, task_id: int) -> None:
             _save(data)
     if link is not None:
         heartbeat.drop(link["uid"])
+
+
+def holding() -> int:
+    """この機械の配り手が持っている受け持ちの数（眠らせる前の「使っている」の判定に使える）。"""
+    return len(_links())
+
+
+def _checkpoint(link: dict, checkpoint: dict, note: str) -> None:
+    """手放す前の最後の checkpoint を送り箱へ（uid は取得の番号から決まるので、何度呼んでも 1 件）。秘密らしい値・守る資料に当たれば書かない。"""
+    body = {k: _clip(checkpoint.get(k), 600) for k in ("branch", "commit", "done", "next") if checkpoint.get(k)}
+    if not body:
+        return
+    try:
+        texts = guard.strings(body)
+        guard.check_secret(texts)
+        guard.check_content_sync(texts)
+    except guard.Refused as exc:
+        logger.info("手放す前の checkpoint を書きませんでした（%s）: %s", link["uid"], str(exc)[:100])
+        return
+    outbox.enqueue({"uid": f"handover-{link['uid']}-{int(link['token'])}", "kind": "checkpoint", "sens": "public", "schema_v": 1, "author": {"cli": "nexarch", "role": "dispatcher"},
+                    "body": {**body, "handover": _clip(note, 200)}, "refs": [], "task_uid": link["uid"], "thread": "", "token": int(link["token"]),
+                    "ts": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")})
+    outbox.flush(force=True, timeout=5.0)      # 取得の番号が生きているうちに届ける（届かなければ送り箱に残る）
+
+
+def release(team_id: str, task_id: int, note: str, checkpoint: dict | None = None) -> bool:
+    """受け持ちを**1 回だけ**手放す（ゲームの明け渡し・機械が切れた・配り直し）。手放したら True、持っていなければ False。
+
+    結び付きを先に消すので、2 か所から同時に呼ばれても板へ行くのは 1 回。checkpoint（{branch, commit, done, next}）があれば、手放す前に板へ残す
+    （引き継ぐ担い手が続きから出来る）。板へ届かなくても結び付きは消える: 期限が切れれば板が自分で再開待ちへ戻し、古い取得の番号の書き込みは断られる。
+    """
+    with _lock:
+        data = _links()
+        link = data.pop(_key(team_id, task_id), None)
+        if link is not None:
+            _save(data)
+    if link is None:
+        return False
+    heartbeat.drop(link["uid"])
+    try:
+        if checkpoint:
+            _checkpoint(link, checkpoint, note)
+    except Exception:  # noqa: BLE001 - checkpoint の不具合で手放すのを止めない
+        logger.exception("手放す前の checkpoint に失敗しました: %s", link["uid"])
+    _release(link["uid"], link.get("token"), note)
+    return True
+
+
+def release_orphans(grace: float = ORPHAN_GRACE) -> int:
+    """実行の無くなった受け持ちを手放す（起動の後に 1 回）。AONEXIS を起動し直すと実行は中断になり、結び付きだけが残る。手放した数を返す。
+
+    残すもの: 実行が走っている・取ったばかり（grace 秒）・Nexarch の仕事が review／done／dropped（settle が閉じる）。
+    """
+    from app.commander import team_dispatch, team_runner
+
+    n = 0
+    now = time.time()
+    for key, link in list(_links().items()):
+        team_id, _, tid = key.partition(":")
+        try:
+            task_id = int(tid)
+        except ValueError:
+            continue
+        if now - float(link.get("at") or 0) < grace or team_runner.is_active(team_id, task_id):
+            continue
+        team = team_dispatch._fresh(team_id)      # noqa: SLF001 - チームが消えていれば None（持ち続ける理由が無い）
+        task = next((t for t in (team or {}).get("tasks", []) if str(t.get("id")) == tid), None)
+        if task is not None and task.get("status") in ("review", "done", "dropped"):
+            continue
+        if release(team_id, task_id, "AONEXIS の再起動で実行が中断されたので手放す"):
+            n += 1
+    return n
 
 
 def finish_run(team_id: str, task_id: int, outcome: str) -> None:
