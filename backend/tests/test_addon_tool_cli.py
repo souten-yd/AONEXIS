@@ -104,6 +104,31 @@ def test_the_terminal_key_opens_only_addon_tools(cli, admin_client):
             cli.module.bridge._host_request("/call", payload={"name": name, "arguments": {}})
 
 
+def test_board_and_work_tools_are_added_only_when_asked(cli, monkeypatch, capsys):
+    """目的: コンソールで開いた Claude Code・Codex が、掲示板で伝え合い、コマンドをほかの機械へ配れる。頼んだ分だけ足し、本体の操作の道具は出さない。
+    評価: --with board で板の 4 本、board,work で work の 2 本も一覧に出て、名指しで呼べる（404 にならない）。足していない道具・運用の道具は 404 のまま。知らない名前は理由を出して 1。
+    対象: file:backend/app/addons/tool_cli.py, file:backend/app/addons/agent_mcp.py, route:mcp-board
+    根拠: docs/design-board-and-cli.md 3.3（入口は ./deck.sh addon mcp 1 つ）。板への通信は偽物。"""
+    from app.addons import agent_mcp
+    from app.board import tools as board_tools
+
+    board, work = set(agent_mcp.CLI_EXTRA["board"]), set(agent_mcp.CLI_EXTRA["work"])
+    assert len(board) == 4 and len(work) == 2
+    listed = lambda: {tool["name"] for tool in cli.module.bridge._host_request("/tools")["tools"]}      # noqa: E731,SLF001
+    cli.module._connect(cli.module._user(""), ("board",))
+    assert listed() == {"media.generate"} | board
+    monkeypatch.setattr(board_tools, "read", lambda args: {"count": 0, "lines": []})
+    assert cli.module.bridge._host_request("/call", payload={"name": board_tools.READ_TOOL, "arguments": {}}) is not None
+    for name in (*work, agent_mcp.OPS_STATUS_TOOL, agent_mcp.REPORT_TOOL):
+        with pytest.raises(cli.module.bridge.BridgeError, match="Add-on の道具だけ"):
+            cli.module.bridge._host_request("/call", payload={"name": name, "arguments": {}})
+    cli.module._connect(cli.module._user(""), ("work", "board"))
+    assert listed() == {"media.generate"} | board | work
+    with pytest.raises(cli.module.bridge.BridgeError, match="Add-on の道具だけ"):
+        cli.module.bridge._host_request("/call", payload={"name": agent_mcp.OPS_STATUS_TOOL, "arguments": {}})
+    assert cli.module.main(["mcp", "--with", "board,ops"]) == 1 and "board, work" in capsys.readouterr().err
+
+
 def test_the_tools_work_without_opencode(admin_client):
     """目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。"""
     assert admin_client.get("/api/v1/addons/agent-mcp/tools").status_code == 401

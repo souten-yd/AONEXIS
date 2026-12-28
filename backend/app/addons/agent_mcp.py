@@ -1426,12 +1426,34 @@ CLI_SUBJECT = "opencode:cli"
 CLI_TOOLS = frozenset({CONTRACT_TOOL, PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL})
 
 
-def issue_cli_token(user_id: int, *, project_id: str | None = None) -> str:
-    return issue_opencode_token(user_id, "cli", project_id=project_id)
+# 端末の口に、頼まれたときだけ足す道具（./deck.sh addon mcp --with board,work）。コンソールで開いた Claude Code・Codex が、
+# 掲示板で伝え合い、コマンドをほかの機械へ配れるようにする。本体の操作・診断・知識の道具は、ここからは出さない。
+CLI_EXTRA = {"board": frozenset(board_tools.TOOLS), "work": frozenset({work_tools.RUN_TOOL, work_tools.STATUS_TOOL})}
+CLI_EXTRA_PREFIX = "opencode:cli-with-"
+
+
+def issue_cli_token(user_id: int, *, project_id: str | None = None, extra: tuple[str, ...] = ()) -> str:
+    unknown = sorted(set(extra) - set(CLI_EXTRA))
+    if unknown:
+        raise ValueError(f"--with に使えるのは {', '.join(sorted(CLI_EXTRA))} です（{', '.join(unknown)}）")
+    name = "cli" + ("-with-" + "-".join(sorted(set(extra))) if extra else "")
+    return issue_opencode_token(user_id, name, project_id=project_id)
 
 
 def is_cli(claims: dict[str, Any]) -> bool:
-    return claims.get("sub") == CLI_SUBJECT
+    sub = str(claims.get("sub") or "")
+    return sub == CLI_SUBJECT or sub.startswith(CLI_EXTRA_PREFIX)
+
+
+def cli_extra_tools(claims: dict[str, Any]) -> frozenset[str]:
+    """端末の鍵が、Add-on の道具のほかに使える道具の名前（--with で頼んだ分だけ）。"""
+    sub = str(claims.get("sub") or "")
+    if not sub.startswith(CLI_EXTRA_PREFIX):
+        return frozenset()
+    names: set[str] = set()
+    for part in sub.removeprefix(CLI_EXTRA_PREFIX).split("-"):
+        names |= CLI_EXTRA.get(part, frozenset())
+    return frozenset(names)
 
 
 def is_orchestrator(claims: dict[str, Any] | None) -> bool:
@@ -1742,7 +1764,9 @@ async def list_tools(
         if project_tool is not None:
             tools.append(project_tool)
     if is_cli(claims):
-        return {"tools": [*tools, *([_contract_tool()] if threshold > 0 and tools else [])]}
+        extra = cli_extra_tools(claims)
+        more = [*(board_tools.definitions() if "workflows.run" in permissions else []), *work_tools.definitions(permissions, worker=False)] if extra else []
+        return {"tools": [*tools, *([_contract_tool()] if threshold > 0 and tools else []), *(t for t in more if t["name"] in extra)]}
     for cast_tool in cast_tools.definitions(claims.get("project_id"), permissions):
         if not (readonly_worker and cast_tool["name"] in cast_tools.WRITE_TOOLS):
             tools.append({**cast_tool, "inputSchema": execution.model_facing_schema(cast_tool["inputSchema"])})
@@ -1841,7 +1865,7 @@ async def call_tool(
     scope = worker_scope(claims)
     if scope and scope["readonly"]:
         _reject_readonly_worker(scope, body.name)
-    if is_cli(claims) and body.name.startswith("control_deck.") and body.name not in CLI_TOOLS:
+    if is_cli(claims) and body.name.startswith("control_deck.") and body.name not in CLI_TOOLS | cli_extra_tools(claims):
         raise HTTPException(status_code=404, detail="端末からは、Add-on の道具だけを使えます")
     if is_orchestrator(claims):
         # 司令塔は Nexarch の道具だけ。読む道具も含めて呼ぶたびに監査へ残す

@@ -6,12 +6,13 @@
   ./deck.sh addon list [--json]
   ./deck.sh addon show <道具>
   ./deck.sh addon run <道具> [--json '{"prompt": "…", "inputs": [{"grant_id": "@下絵.png"}]}']
-  ./deck.sh addon mcp
+  ./deck.sh addon mcp [--with board,work]
 
 @<ファイル> は、その場でファイルを読む許可に替わる（@out:<フォルダ> は、書き出す許可）。run の --json は - で標準入力からも読める。
 mcp は、MCP に対応した AI の道具箱になる。登録の例:
   claude mcp add aonexis -- <AONEXIS の置き場>/deck.sh addon mcp
   codex mcp add aonexis -- <AONEXIS の置き場>/deck.sh addon mcp
+--with board は掲示板（board_post・board_read・board_ask・board_claim。ほかの機械の AI と伝え合う）、--with work はコマンドをほかの機械へ配る道具（work_run・work_status）を足す。
 """
 from __future__ import annotations
 
@@ -61,10 +62,13 @@ def _project() -> str | None:
     return parts[0] if parts and not parts[0].startswith(".") else None
 
 
-def _connect(user_id: int) -> None:
-    """橋（addon_mcp_bridge）に、この機械の AONEXIS への道を教える。"""
+def _connect(user_id: int, extra: tuple[str, ...] = ()) -> None:
+    """橋（addon_mcp_bridge）に、この機械の AONEXIS への道を教える。extra は Add-on のほかに足す道具（board・work）。"""
     os.environ["CONTROL_DECK_ADDON_MCP_URL"] = f"http://127.0.0.1:{get_config().server.port}/api/v1/addons/agent-mcp"
-    os.environ["CONTROL_DECK_ADDON_MCP_TOKEN"] = agent_mcp.issue_cli_token(user_id, project_id=_project())
+    try:
+        os.environ["CONTROL_DECK_ADDON_MCP_TOKEN"] = agent_mcp.issue_cli_token(user_id, project_id=_project(), extra=extra)
+    except ValueError as exc:
+        raise Asked(str(exc)) from exc
 
 
 def _granted(value: Any, addon_id: str, user_id: int) -> Any:
@@ -106,6 +110,8 @@ def _parser() -> argparse.ArgumentParser:
             sub.add_argument("--json", action="store_true")
         if verb == "run":
             sub.add_argument("--json", default="{}")
+        if verb == "mcp":
+            sub.add_argument("--with", dest="extra", default="", help="Add-on のほかに足す道具（board,work）")
     return parser
 
 
@@ -113,7 +119,7 @@ def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         user_id = _user(args.user)
-        _connect(user_id)
+        _connect(user_id, tuple(part for part in getattr(args, "extra", "").split(",") if part))
         if args.verb == "mcp":
             return bridge.main()
         if args.verb == "list":
