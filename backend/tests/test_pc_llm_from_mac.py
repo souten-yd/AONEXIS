@@ -193,14 +193,24 @@ def test_pc_that_cannot_be_woken_leaves_the_lists(peers):
 def test_first_failure_is_not_a_gap(peers, monkeypatch):
     """目的: 応答が途切れた直後（まだ「眠っている」と決まっていない間）も一覧に残り、頼めば起こす。評価: 1 回目の失敗のあとに要求を出す。
     対象: node_router.plan_with_wake。根拠: 眠った直後の 1 分は、消えて 503 になっていた。"""
+    # This case drives the first failing probe explicitly. A session TestClient
+    # can already have the periodic probe loop running on another event loop.
+    # Pause that scheduled pass only for this fixture; direct probe calls remain
+    # real. A fresh node ID also avoids a prior in-flight pass for "pc".
+    async def no_periodic_probe():
+        pass
+
+    monkeypatch.setattr(nodes, "probe_all", no_periodic_probe)
+    node_id = "pc-first-failure"
     peer = peers()
-    _join(peer, power=AUTO_WAKE, on_demand=False)
+    _join(peer, power=AUTO_WAKE, on_demand=False, node_id=node_id)
     port = peer.port
-    _sleep(peer)
-    assert nodes.view(nodes.get("pc"))["status"] == "cooldown" and "pc-main" in _choices()
+    _sleep(peer, node_id=node_id)
+    assert nodes.state(node_id).fails == 1
+    assert nodes.view(nodes.get(node_id))["status"] == "cooldown" and "pc-main" in _choices()
     calls = _waker(monkeypatch, lambda: peers(port))
     plan = asyncio.run(node_router.plan_with_wake("pc-main", "chat", False))
-    assert calls == ["pc"] and [c.id for c in plan] == ["pc"]
+    assert calls == [node_id] and [c.id for c in plan] == [node_id]
 
 
 def test_placement_wakes_the_pc_before_falling_back(peers, monkeypatch):
