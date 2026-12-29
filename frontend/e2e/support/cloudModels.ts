@@ -27,7 +27,7 @@ export function emptyCloud(): MockCloud {
     ],
     egress: { opencode: false, assistant: false, workflows: false, api: false, alerts: false },
     caller_labels: { opencode: "OpenCode", assistant: "AI アシスタント", workflows: "Workflow", api: "ゲートウェイを直接使う外部クライアント",
-      alerts: "夜の異常の判断（止まった拡張機能の状態の文だけ）" },
+      alerts: "夜の異常の判断（異常の種類と時間の長さだけ）" },
   };
 }
 

@@ -1281,21 +1281,13 @@ def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
     return head + (note.format(omitted) if omitted else "") + "\n\n".join(kept), len(kept)
 
 
-def _answered(request, asked: str) -> dict:
-    """返事を作った機械とモデル（応答にある事実だけ。provider が控えた物）。away は別の機械、auto はモデルを「自動」で頼んだ回。"""
-    from app.models_mgmt import nodes
-
-    node = nodes.get(request.answered_by) if request.answered_by != nodes.LOCAL_ID else None
-    away = request.answered_by != nodes.LOCAL_ID and not (node and nodes.on_this_machine(node))         # この機械の中の、別の実行環境は「別の機械」ではない
-    return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
-            "away": away, "auto": asked in ("", "auto")}
-
-
 async def _stream_round(provider, runtime_request, request_id: str, buf: dict, stats: dict, job, maybe_ckpt,
                         emit_stats, base_url: str, asked: str = ""):
     """生成 1 回分を流し、思考・本文を buf とジョブへ書き、統計を更新する。道具の呼び出しはそのまま上へ返す。"""
+    from app.models_mgmt.runtime_provider import answered as who_answered
+
     async for chunk in provider.stream_chat(runtime_request, request_id=request_id):
-        if runtime_request.answered_by and (answered := _answered(runtime_request, asked)) != buf["meta"].get("answered"):
+        if runtime_request.answered_by and (answered := who_answered(runtime_request, asked)) != buf["meta"].get("answered"):
             buf["meta"]["answered"] = answered
             job.log("answered", **answered)
         if chunk.type == "usage":

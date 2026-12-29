@@ -5,7 +5,7 @@
 (2) 分からない事は書かない（クラウド・外の URL・ミラーの上流）。ファイルの場所は出さない
 (3) 別の機械の順番待ちを「モデルを起動中」と言わない
 評価: 模擬の推論 PC（本物の HTTP）へ回した応答の見出しと、決まった応答を返す通信で、残る記録と待ちの文を見る。
-対象: file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/model_wait.py, file:backend/app/workflows/chat_persist.py, file:backend/app/main.py,
+対象: file:backend/app/models_mgmt/runtime_provider.py, file:backend/app/models_mgmt/model_wait.py, file:backend/app/main.py,
   api:POST /api/v1/llm/v1/chat/completions
 根拠: 2026-12-28 の評価。推論 PC が答えていても見出しは Mac のモデル名のままで、推論 PC の順番待ちが「モデルを起動中」と出た。docs/distributed-work.md。
 """
@@ -19,7 +19,6 @@ import httpx
 import pytest
 
 from app.models_mgmt import gateway, model_wait, nodes, runtime_provider
-from app.workflows import chat_persist
 from tests.test_auto_spread import _ask, _goes, pair  # noqa: F401 - fixture
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
 from tests.test_pc_llm_from_mac import _send, no_local_models, peers  # noqa: F401 - fixture
@@ -54,14 +53,14 @@ def test_a_reply_keeps_only_what_the_answer_says(pair, monkeypatch, base, model,
             pass
 
     asyncio.run(read())
-    assert (chat_persist._answered(request, model) if request.answered_by else None) == expected
+    assert (runtime_provider.answered(request, model) if request.answered_by else None) == expected
 
 
 def test_another_runtime_on_this_machine_is_here(monkeypatch):
     """評価: この機械の中の別の実行環境（loopback に登録した物）が答えても、「別の機械」とは出さない。"""
     monkeypatch.setattr(nodes, "get", lambda node_id: {"id": node_id, "name": "Splash", "base_url": "http://127.0.0.1:9/v1"})
     monkeypatch.setattr(nodes, "on_this_machine", lambda node: True)
-    answered = chat_persist._answered(SimpleNamespace(answered_by="splash", answered_model="m"), "auto")
+    answered = runtime_provider.answered(SimpleNamespace(answered_by="splash", answered_model="m"), "auto")
     assert answered == {"machine": nodes.self_name(), "model": "m", "away": False, "auto": True}
 
 

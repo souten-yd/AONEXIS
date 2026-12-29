@@ -352,10 +352,16 @@ ROUTES: tuple[Route, ...] = (
           _o("news/llm.py", "news/hub_jobs.py"), "llm", "ローカルのモデルへの要求は内部の直結（llm-direct-local）。ゲートウェイを通るのは cloud: のときだけ。"
           "ハブから借りた仕事（要約・抽出）も同じ道。送るのは記事の題・抜粋・出どころだけ。CPU の下ごしらえは llm-news-cpu",
           callers=("news",)),
-    Route("llm-gw-alerts", "addons", "runtime_provider", "gateway", "お休み中に拡張機能の役目が止まったとき、持ち主を起こすかの判断", ("approval", "audit"),
-          _o("addons/night_judge.py"), "llm", "渡すのは拡張機能の health の文（金額・名前を入れない約束）と時間の長さだけ。答えは起こす・様子を見るの 2 つで、操作はさせない。"
-          "外のモデル（許可したとき）→手元の既定のモデル。どちらも答えなければ決まりで決める。ゲートウェイを通るのは cloud: のときだけ",
+    Route("llm-gw-alerts", "addons", "runtime_provider", "gateway", "お休み中に拡張機能の役目が止まったとき、持ち主を起こすかの判断（手元のモデル）",
+          ("local_only", "audit"), _o("addons/night_judge.py", "models_mgmt/runtime_provider.py"), "llm",
+          "拡張機能の health の文と時間の長さを、手元のモデル（この機械か、手元と確かめた機械）だけに渡す。外のモデルが使えない・答えられないときと、外部への送信を許していないときの道。"
+          "答えは起こす・様子を見ると決まった理由の語だけで、操作はさせない。どちらも答えなければ決まりで決める。ゲートウェイで alerts を名乗って cloud: を頼む要求は 403（ミラーの中継の前でも断る）",
           callers=("alerts",)),
+    Route("llm-cloud-alerts", "addons", "openrouter", "egress", "同じ判断を外部のモデルに聞く（サーバーの中だけの道。HTTP のゲートウェイへは戻らない）",
+          ("confidential", "approval", "audit"), _o("addons/night_judge.py", "addons/night_contract.py", "models_mgmt/cloud.py"), "llm",
+          "渡せるのは型で縛った NightFacts（異常の種類・預かり物の有無・止まっている長さと起きるまでの区分・聞き直した回数）だけ。拡張機能の名前・文は渡さない。"
+          "送る直前に、異常が続いているか・拡張機能が有効か・任せている人がいるか・外部への送信の許可・使うモデル・月の上限・用途の切を確かめ直し、だめなら手元のモデルへ。"
+          "この許可は cloud.resolve(internal=True) だけが使え、要求の見出しでは使えない。ミラー（上流の中継あり）では使わない"),
     Route("llm-gw-api", "user", "gateway", "gateway", "ゲートウェイを直接使う外部クライアント（識別ヘッダ無し・未知の値は api 扱い）",
           ("auth", "approval", "audit", "confidential"), _o("models_mgmt/gateway.py", "models_mgmt/cloud.py"), "llm",
           "鍵は設定の API キー。同じ機械（loopback）＋ x-requested-with: AONEXIS は鍵なしで通る。GET /v1/status は前景の利用の有無（数と時刻だけ・本文は流れない。X-LLM-Priority: background は数えない）。"
@@ -1331,7 +1337,7 @@ ROUTES: tuple[Route, ...] = (
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
     Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み", ("auth",),
           _o("models_mgmt/node_ops.py", "addons/lending.py"), "notify", kinds=("node_alert",)),
-    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
+    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts・llm-cloud-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
           _o("addons/health.py"), "notify", "文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない", kinds=("addon_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),

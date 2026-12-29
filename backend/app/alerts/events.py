@@ -161,9 +161,11 @@ def quiet_state(quiet: dict, now: datetime | None = None) -> dict:
     return {"active": active, "until": quiet["end"] if active else None}
 
 
-def judged_users(user_ids: list[int]) -> list[int]:
-    """お休み中に拡張機能の役目が止まったとき、起こすかを AI に任せている人。"""
-    return [uid for uid in user_ids if get_prefs(uid)["quiet"]["judge"]]
+def judged_users(user_ids: list[int], permission: str) -> list[int]:
+    """お休み中に拡張機能の役目が止まったとき、起こすかを AI に任せている人（いまもお休み中で、知らせを受ける権限のある人だけ）。"""
+    allowed, now = set(_users_with_permission(permission)), local_now()
+    quiet = {uid: get_prefs(uid)["quiet"] for uid in user_ids if uid in allowed}
+    return [uid for uid, mine in quiet.items() if mine["judge"] and quiet_state(mine, now)["active"]]
 
 
 def minutes_to_morning(user_id: int) -> int | None:
@@ -215,23 +217,24 @@ def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: 
                  user_ids: list[int] | None = None, permission: str | None = None,
                  urgent: bool = False, cooldown: float = 0, wait: bool = False, again: bool = False, wake: bool = False) -> dict:
     """通知の入口。送った人数（users）と、お休み中で送らなかった人（resting）を返す。wait=True なら送り終わるまで待ち、webpush.send_to の結果も混ぜる
-    （通知チャンネルが「届いたか」を知るため）。通知の失敗で本来の処理を止めない。
+    （通知チャンネルが「届いたか」を知るため）。通知の失敗で本来の処理を止めない。この入口そのものが失敗したら error=True（送り直す呼び手のため）。
 
     urgent は監視の警報のうち緊急のもの。お休み中でも、利用者が許していれば送る。
-    cooldown は同じ（種類・tag）をこの秒数のあいだ 1 回だけにする（同じ失敗の連発を抑える）。
+    cooldown は同じ（種類・tag）をこの秒数のあいだ 1 回だけにする（同じ失敗の連発を抑える）。抑えた回も、お休み中の人は resting で返す。
     again は、お休み中で送らなかった人へ明けてから送り直すとき（出来事の記録を二重にしない）。
     wake は、起こすと決まったとき（addons/night_judge.py）。お休み中でも送る。種類を切った人へは送らない。"""
     if kind not in KIND_BY_ID:
         raise ValueError(f"知らない通知の種類です: {kind}")
     resting: list[int] = []
     none = {"users": 0, "resting": resting}
+    lately = False
     try:
         if cooldown and tag:
             now = time.monotonic()
-            if now - _last_sent.get((kind, tag), -1e12) < cooldown:
-                return none
-            _last_sent[(kind, tag)] = now
-        if not again:
+            lately = now - _last_sent.get((kind, tag), -1e12) < cooldown
+            if not lately:
+                _last_sent[(kind, tag)] = now
+        if not again and not lately:
             _record_news(kind, title=title, body=body, url=url, user_ids=user_ids, permission=permission)
         candidates = user_ids if user_ids is not None else _users_with_permission(permission or "")
         now_local = local_now()
@@ -244,7 +247,7 @@ def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: 
                 resting.append(uid)
                 continue
             allowed.append(uid)
-        if not allowed:
+        if lately or not allowed:
             return none
         from app.alerts import webpush
 
@@ -255,4 +258,6 @@ def notify_event(kind: str, *, title: str, body: str = "", url: str = "/", tag: 
         return {"users": len(allowed), "resting": resting}
     except Exception:  # noqa: BLE001 - 通知の失敗で本来の処理を止めない
         logger.exception("通知の入口で失敗しました (%s)", kind)
-        return {"users": 0, "resting": []}
+        if cooldown and tag and not lately:
+            _last_sent.pop((kind, tag), None)      # 送れていないので、次の 1 回を抑えない
+        return {**none, "error": True}

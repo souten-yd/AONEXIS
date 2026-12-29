@@ -287,6 +287,14 @@ def get_notification_settings(user: User = Depends(get_current_user)):
     return events.settings_view(user.id)
 
 
+@router.get("/notification-settings/judge")
+def get_night_judge(_: User = Depends(require_permission("settings.manage"))):
+    """お休み中の判断に、いま使える AI と、最後の判断に使った AI（拡張機能の異常の知らせを受ける人だけ）。"""
+    from app.addons import night_judge
+
+    return night_judge.status()
+
+
 @router.put("/notification-settings")
 def put_notification_settings(body: NotificationSettingsBody, request: Request,
                               user: User = Depends(get_current_user), db: Session = Depends(get_db)):

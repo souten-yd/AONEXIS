@@ -92,6 +92,23 @@ def test_cooldown_sends_same_tag_once(sent):
     assert len(sent) == 1
 
 
+def test_cooldown_still_tells_who_is_resting_and_a_failure_does_not_count(sent, monkeypatch):
+    """目的: 連発を抑えた回も「お休み中で届けていない人」を返し、入口が失敗した回は抑える数に入れないこと。
+    根拠: 2026-12-28 の独立レビュー。呼び手（拡張機能の見張り）が「休んでいる人はいない」と読み、朝の知らせまで出なかった。"""
+    recorded = []
+    monkeypatch.setattr(events, "_record_news", lambda kind, **kw: recorded.append(kind))
+    monkeypatch.setattr(events, "local_now", at(23))
+    events.save_prefs(8, quiet={"enabled": False})
+    ask = dict(title="t", user_ids=[7, 8], tag="m", cooldown=600)
+    assert events.notify_event("model_error", **ask) == {"users": 1, "resting": [7]}
+    assert events.notify_event("model_error", **ask) == {"users": 0, "resting": [7]} and len(sent) == len(recorded) == 1
+    events._last_sent.clear()
+    monkeypatch.setattr(webpush, "send_in_background", lambda **kw: 1 / 0)
+    assert events.notify_event("model_error", **ask) == {"users": 0, "resting": [7], "error": True}
+    monkeypatch.setattr(webpush, "send_in_background", lambda **kw: sent.append(kw))
+    assert events.notify_event("model_error", **ask)["users"] == 1 and len(sent) == 2
+
+
 def test_settings_api_is_own_only_and_validates(admin_client):
     admin_id = None
     with SessionLocal() as db:
