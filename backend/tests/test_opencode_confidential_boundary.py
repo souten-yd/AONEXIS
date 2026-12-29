@@ -688,7 +688,7 @@ def test_deep_final_model_prompt_does_not_receive_implicit_conversation_rag(
     monkeypatch.setattr(research_tools, "knowledge_search", shared)
     monkeypatch.setattr(chat_router, "_llm", fake_model)
     monkeypatch.setattr(chat_router, "_web_results", _unexpected)
-    monkeypatch.setattr(chat_router, "_page_text", _unexpected)
+    monkeypatch.setattr(chat_router, "_page_acquisition", _unexpected)
     monkeypatch.setattr(deep_research, "run_deep_research", run)
 
     asyncio.run(cp._server_search(SimpleNamespace(log=lambda *a, **kw: None), {}, conv, "deep", "fixture", {

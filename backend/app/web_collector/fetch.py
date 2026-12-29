@@ -217,14 +217,14 @@ async def _pdf_text(content: bytes, limit_chars: int, layout: bool = False) -> t
 async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S, max_bytes: int = MAX_BYTES,
                   policy: egress.Policy | None = None, limit_chars: int = 2_000_000,
                   keep_html: bool = False, render: str = "never", data_api: bool = True, pdf_layout: bool = False,
-                  stop_at_pdf: bool = False) -> dict:
+                  stop_at_pdf: bool = False, include_body_url: bool = False) -> dict:
     """公開の URL を 1 つ取得して本文を取り出す。`timeout` 秒で必ず返る（1 ページ全体の締め切り）。
 
     render: "never"（静的な HTTP だけ）/ "auto"（静的で足りず、JavaScript が要ると判定したら、機能「Web 収集のブラウザ」が
     有効なときだけブラウザへ。初期 JSON に本文があればブラウザを使わずそこから取る）。
     pdf_layout: PDF の表の桁をそろえて読む（知識への取り込み用。遅い）。
     stop_at_pdf: 中身が PDF なら、先頭だけで止めて status "pdf" を返す（原本を save.save_url で取る呼び出し側が、ページの判定に使う）。"""
-    seen: dict = {"url": url}            # 締め切りで止めたときに返す、そこまでの結果
+    seen: dict = {"url": url, "http_observations": []}            # 締め切りで止めたときに返す、そこまでの結果
     try:
         async with asyncio.timeout(timeout) as clock:
             page = await _collect(url, mode, timeout, max_bytes, policy or egress.DEFAULT_POLICY, limit_chars, render, data_api,
@@ -235,6 +235,13 @@ async def collect(url: str, *, mode: str = "article", timeout: float = TIMEOUT_S
             page = _page(url, "timeout", final_url=seen["url"], error=f"{timeout:g} 秒で読み終わりません")
         else:
             page = {**page, "warnings": [*page["warnings"], f"ブラウザの描画が {timeout:g} 秒に間に合わず、静的な取得の結果です"]}
+    if include_body_url:
+        page["_http_observations"] = tuple(seen["http_observations"])
+    if not include_body_url:
+        page.pop("body_url", None)
+        page.pop("_entity_sha256", None)
+        page.pop("_acquisition_path", None)
+        page.pop("_entity_format", None)
     html = page.pop("_html", "")
     if keep_html and html:
         page["html"] = html
@@ -286,6 +293,7 @@ async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: 
                 if not allowed:
                     return _page(url, "robots_denied", final_url=current, error=reason)
                 async with client.stream("GET", current) as response:
+                    seen["http_observations"].append((current, response.status_code))
                     nxt = egress.redirect_target(current, response)
                     if nxt is not None:
                         current = seen["url"] = nxt
@@ -325,7 +333,8 @@ async def _collect(url: str, mode: str, timeout: float, max_bytes: int, policy: 
         return _page(url, "http_error", final_url=current, error=f"{type(exc).__name__}: {exc}"[:300])
 
     digest = hashlib.sha256(content).hexdigest()
-    base = {"final_url": current, "http_status": status_code, "content_type": content_type, "content_sha256": digest}
+    base = {"final_url": current, "body_url": current, "http_status": status_code, "content_type": content_type, "content_sha256": digest, "_entity_sha256": digest, "_acquisition_path": "http",
+            "_entity_format": "pdf" if content.startswith(b"%PDF-") else "unknown"}
     if status_code >= 400:
         snippet = _decode(content[:200_000], content_type) if content else ""
         if status_code in (403, 429, 503) and (mitigated or is_challenge(snippet, visible_text(snippet))):
@@ -387,7 +396,7 @@ async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy,
     page["js_check"] = verdict.as_dict()
     if verdict.json_text:
         text = (page["markdown"].strip() + "\n\n" + verdict.json_text).strip()
-        return {**page, "status": "success", "markdown": text[:limit_chars], "fetch_method": "data_api",
+        return {**page, "status": "success", "markdown": text[:limit_chars], "fetch_method": "data_api", "_acquisition_path": "embedded_json",
                 "warnings": [*page["warnings"], f"初期 JSON（{verdict.json_source}）から本文を取りました（ブラウザは使っていません）"]}
     if not verdict.needs_js:
         return page
@@ -410,7 +419,7 @@ async def _maybe_render(page: dict, html: str, mode: str, policy: egress.Policy,
     result = await extract.extract(out["html"], out["final_url"], mode)
     if len(result["markdown"].strip()) <= len(page["markdown"].strip()):
         return {**page, "warnings": [*page["warnings"], "ブラウザで開いても本文は増えませんでした"], "browser": stats}
-    return {**page, "status": "success", "fetch_method": "browser", "markdown": result["markdown"][:limit_chars],
+    return {**page, "status": "success", "fetch_method": "browser", "_entity_sha256": None, "_entity_format": None, "_acquisition_path": "browser", "body_url": out["final_url"], "markdown": result["markdown"][:limit_chars],
             "title": result.get("title") or page["title"], "links": result.get("links", []) or page["links"],
             "metadata": result.get("metadata", {}) or page["metadata"], "extractor": result.get("extractor", ""),
             "warnings": [*page["warnings"], *(out.get("warnings") or []), "ブラウザで描画して取りました"],

@@ -57,7 +57,7 @@ def stub(monkeypatch):
 
     monkeypatch.setattr(cr, '_llm', forbidden)
     monkeypatch.setattr(cr, '_web_results', forbidden)
-    monkeypatch.setattr(cr, '_page_text', forbidden)
+    monkeypatch.setattr(cr, '_page_acquisition', forbidden)
     monkeypatch.setattr(cr.ext, 'federated', forbidden)
     monkeypatch.setattr(cr.ext, 'search', forbidden)
     actual = dr.run_deep_research
@@ -247,7 +247,7 @@ def test_full_report(monkeypatch, choice, cap):
 
     answered_by(monkeypatch, FakeLlm(outline={'kinds': ['academic', 'tech']}, verdict=lambda claim: 'N'))
     monkeypatch.setattr(cr, '_web_results', web)
-    monkeypatch.setattr(cr, '_page_text', page)
+    monkeypatch.setattr(cr, '_page_acquisition', page)
     monkeypatch.setattr(cr.ext, 'search', papers)
     monkeypatch.setattr(cr.ext, 'federated', federated)      # 図の段だけが使う
     pay_no_attention_to_vectors(monkeypatch)

@@ -17,6 +17,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket, WebSo
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.workflows import research_fetch
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
 from app.models import User, Workflow, WorkflowExecution
@@ -146,12 +147,30 @@ async def _page_text(url: str, limit_chars: int = 3500) -> str:
     以前はここで公開 IP を確かめてから httpx が別に名前解決していた（DNS rebinding で抜けられた）。本文も
     BeautifulSoup で 1 行に連結していた。docs/PLAN-web-collector.md W1。
     読めなければ空。サイトが機械での読み取りを断っているときだけは、利用者が設定で変えられるので理由を上げる（RobotsDenied）。"""
+    page = await _page_acquisition(url, limit_chars)
+    if page.error is not None:
+        raise page.error
+    return page.text
+
+
+async def _page_acquisition(url: str, limit_chars: int) -> research_fetch.Page:
     from app.web_collector import fetch, robots
 
-    page = await fetch.collect(url, limit_chars=max(limit_chars, 1), render="auto")
-    if page["status"] == "robots_denied":
-        raise robots.RobotsDenied(page["error"])
-    return page["markdown"][:limit_chars] if page["status"] == "success" else ""
+    page = await fetch.collect(url, limit_chars=max(limit_chars, 1), render="auto", include_body_url=True)
+    status = page["status"]
+    observations = tuple(research_fetch.HttpObservation(url_, code) for url_, code in page.get("_http_observations", ()))
+    if status == "success":
+        # A data API can produce text without proving the input URL was served.
+        path = page.get("_acquisition_path") or (
+            "data_api" if page.get("fetch_method") == "data_api" else "unknown")
+        # A browser DOM or API-produced markdown is not a fetched HTTP entity.
+        entity = page.get("_entity_sha256") if path in ("http", "embedded_json") else None
+        return research_fetch.Page.extracted(url, page.get("body_url"), page["markdown"][:limit_chars],
+                                             entity_sha256=entity, acquisition_path=path, http_observations=observations,
+                                             entity_format=page.get("_entity_format"))
+    # A failure URL can be merely a rejected/unreached next hop.
+    error = robots.RobotsDenied(page["error"]) if status == "robots_denied" else None
+    return research_fetch.Page(research_fetch.Attempt(url, status, http_observations=observations), error=error)
 
 
 @router.post("/searxng-warmup")
@@ -181,6 +200,13 @@ async def _deep_search(body: SearchBody, progress=None) -> dict:
     return await _deep_search_impl(body, progress)
 
 
+PUBLIC_RESEARCH_SOURCES = frozenset(("web", "academic", "github", "direct", "patent", "market"))
+
+
+def has_public_research_sources(sources: list[str] | None) -> bool:
+    return sources is None or bool(PUBLIC_RESEARCH_SOURCES.intersection(sources))
+
+
 async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     """反復型Deep Research。検索実装とruntimeを共通engineへ注入する。
 
@@ -191,8 +217,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     from app.workflows import deep_research, research_tools
     from app.workflows.engine import _load_secrets
 
-    public_types = {"web", "academic", "github", "direct", "patent", "market"}
-    allowed_types = public_types | {"rag", "knowledge", "local_code"}
+    allowed_types = PUBLIC_RESEARCH_SOURCES | {"rag", "knowledge", "local_code"}
     requested_sources = (["web", "academic", "github", "direct"] if body.source_types is None
                          else [value for value in body.source_types if value in allowed_types])
     if not requested_sources:
@@ -200,7 +225,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
     if external_research_blocked():
         # 空を検索エンジンへ渡して、モデルの選んだ情報源に戻さない。
         requested_sources = [value for value in requested_sources if value in OFFLINE_SOURCES] or list(OFFLINE_SOURCES)
-    allow_public_sources = bool(public_types.intersection(requested_sources))
+    allow_public_sources = has_public_research_sources(requested_sources)
 
     settings = runtime_policy.get_policy().deep_research
     secrets = await asyncio.to_thread(_load_secrets)
@@ -279,8 +304,8 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
         api_key = secrets.get("PATENTSVIEW_API_KEY", "") if source_type == "patent" else ""
         return await ext.search(source_type, query, limit, api_key=api_key)
 
-    async def selected_page_fetch(url: str, limit: int) -> str:
-        return await _page_text(url, limit) if allow_public_sources else ""
+    async def selected_page_fetch(url: str, limit: int) -> research_fetch.Page | str:
+        return await _page_acquisition(url, limit) if allow_public_sources else ""
 
     # 章の執筆など LLM を呼ぶ処理の同時数: モデルの空き枠から（共通の決め方 parallel_slots.free_slots）
     from app.models_mgmt import parallel_slots
@@ -295,6 +320,7 @@ async def _deep_search_impl(body: SearchBody, progress=None) -> dict:
             budget=research_budget.choose(choice.level, choice.shape, local=local), max_rounds=body.max_rounds, max_search_calls=body.max_search_calls,
             plan_only=body.plan_only, plan_override=body.plan_override, plan_fallback=body.plan_fallback, assumptions=body.assumptions,
             max_evidence_chars=evidence_chars, requested_source_types=requested_sources, llm_parallel=llm_parallel,
+            primary_requested=not local and research_levels.legacy_primary(body.style),
             compare_allowed=not local and "web" in requested_sources, resolve_oa=ext.oa_lookup if "academic" in requested_sources else None,
             search_notes=search_notes, web_room=None if local or "web" not in requested_sources else await research_tools.web_room(body.engine, body.searxng_url),
             # 照合の段の本数は、その時点のモデルの空き枠で決め直す（Strata など伸びないモデルは 1。他の要求が枠を使っていれば減る）

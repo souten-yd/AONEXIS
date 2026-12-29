@@ -81,7 +81,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
               progress: Any = None, source_types: list[str] | None = None, initial_sources: list[dict] | None = None, max_evidence_chars: int = 90_000,
               llm_parallel: int = 1, verify: bool = True, verify_parallel: Any = None, plan_only: bool = False, plan_override: dict | None = None,
               plan_fallback: str = "", assumptions: list[str] | None = None, compare_allowed: bool = True,
-              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None, resolve_oa: Any = None) -> dict:
+              search_notes: list[str] | None = None, web_room: tuple[int, int] | None = None, resolve_oa: Any = None,
+              primary_requested: bool = False) -> dict:
     """引数と戻り値の意味は deep_research.run_deep_research と同じ。flow は量（research_budget）で、呼び出し側が明示した数を反映した物。"""
     from app.workflows import deep_research as dr
     from app.workflows.research_source_quality import apply_quality, mark_single_source
@@ -119,7 +120,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     emit("plan_ready", f"{len(outline.aspects)}個の観点を計画", details=plan.model_dump())
     if plan_only:      # 計画の確認: ここで止めて計画を返す。続きは plan_override で再開する
         return {"mode": "deep_plan", "plan": plan.model_dump(), "plan_fallback": plan_fallback, "sources": [], "budget": budget_record,
-                "llm": {"calls": meter.calls, "by_role": meter.roles}}
+                "llm": {"calls": meter.calls, "by_role": meter.roles},
+                **({"legacy_primary": True} if primary_requested else {})}
 
     # ---- 集める・見つける ----
     found: list[rdis.Discovery] = []
@@ -132,6 +134,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
         await gather.collect(asks, pages=flow.fetch)
         asked = {a.aspect for a in asks if a.source == "web" or "web" not in allowed}      # 自分の検索語で引いた観点
         stop = "max_rounds"
+        primary_extra = 0
+        primary_retry = False
         for _ in range(1, max(1, flow.rounds)):
             emit("discover", "足りない観点と、問いに無かった大事な言葉を探しています", len(gather.rounds), pages=len(gather.texts))
             # 次の検索語は外へ出る。手元の資料（会話の資料・ナレッジ・コード）にある名前が混ざらないよう、外へ探しに行く調べでは、公開の資料だけを見て作る
@@ -151,6 +155,16 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             if frame and compare_allowed:      # 表の足りない所を、検索の本数の枠の半分まで（表を頼まれているので、まだ引いていない観点より後にはしない）
                 wanted = _turns(rcmp.missing(frame, public, max(1, room[1] // 2)), wanted)
             asks = rs.next_asks(outline, wanted, allowed, gather.queries, room[1])
+            # The discovery model's empty gaps do not attest original sources.
+            # Only explicit public primary intent can use spare bounded searches.
+            # The extra queries are plan-derived and pass the existing provider,
+            # ledger, round and collection deadline gates.
+            extra_room = min(rs.PRIMARY_EXTRA_TOTAL - primary_extra, rs.PRIMARY_EXTRA_ROUND, room[1], ledger.left())
+            if primary_requested and outside and not local and (not asks or primary_retry):
+                extra = rs.primary_asks(outline, allowed, gather.searches, room=extra_room)
+                if extra:
+                    asks = extra
+                    primary_extra += len(extra)
             asked |= {a.aspect for a in asks}
             if clock.over(rbroad.COLLECT_PART):
                 stop = "time_limit"
@@ -159,7 +173,11 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
                 stop = "search_budget" if asks else "no_new_queries"
                 break
             last = await gather.collect(asks, pages=max(1, round(flow.fetch * NEXT_PAGES)))
-            if not last.new and not last.failed:
+            primary_retry = not last.new and not last.failed
+            if primary_retry:
+                remaining = min(rs.PRIMARY_EXTRA_TOTAL - primary_extra, rs.PRIMARY_EXTRA_ROUND, room[1], ledger.left())
+                if primary_requested and outside and not local and remaining > 0 and rs.primary_asks(outline, allowed, gather.searches, room=remaining):
+                    continue  # bounded by flow.rounds; a duplicate is not proof of sufficiency
                 stop = "no_new_sources"
                 break
         await gather.settle()
@@ -219,6 +237,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
     report, single = mark_single_source(report, selected)
     report = rshape.place(report, table or picture)
     report = _notices(report, clock.hit or shape_clock.hit, flow, metrics, plan, plan_fallback, len(web), len(web_failed))
+    if primary_requested:
+        report = "> 一次資料の優先指定は引き継ぎました。観点ごとに一次資料が根拠になっているかは未確認です。一次資料による充足は確認できていません。\n\n" + report
     emit("verify", f"引用coverage {metrics['citation_coverage'] * 100:.0f}% · 出典の支え "
          f"{metrics.get('supported_ratio', 1.0) * 100:.0f}%（弱い主張 {metrics.get('weak_claims', 0)}件）", rounds, metrics=metrics)
     return {
@@ -232,6 +252,8 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             "discovery": {"words": [vars(w) for w in words], "rounds": [d.record() for d in found]},
             "gather": [dataclasses.asdict(r) for r in gather.rounds],
             "intent": {"adopted": plan.intent} if plan.intent else None, "compare": compare_record, "dig": dig_record, "budget": budget_record,
+            # 意図の記録だけ。公式 URL・種別などで一次資料の到達を認定しない。
+            **({"primary_intent": {"status": "unverified"}} if primary_requested else {}),
             "stop": {"reason": stop}, "llm": {"calls": meter.calls, "max_concurrent": meter.most, "parallel": llm_parallel, "by_role": meter.roles},
             "stage_log": meter.stages[:120], "elapsed_s": round(time.monotonic() - started, 1),
         },

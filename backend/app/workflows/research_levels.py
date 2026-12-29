@@ -46,6 +46,11 @@ def read_report(*, level: str = "", **given: str) -> Choice:
     return read(level=level if level in REPORT_LEVELS else "", **given)
 
 
+def legacy_primary(style: str, *, mode: str = "deep") -> bool:
+    """「一次資料を優先」は古い報告の意図。深さ・図表や他モードに残った設定からは推定しない。"""
+    return mode == "deep" and style == "primary"
+
+
 def read_chat(mode: str, *, sources: Iterable[str] | None = None, **given: str) -> tuple[str, Choice]:
     """会話の調査の（通す道, 選択）。道は web・academic（会話の中で答える）か deep（報告を作る）。
 

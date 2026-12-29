@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7073 テスト（目的の未記入 7 ファイル）
+- backend: 584 ファイル、7100 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -759,6 +759,12 @@
 - `test_exact_number_stays_first`
 - `test_fulltext_only_does_not_call_the_reranker`
 - `test_noesis_is_asked_while_the_local_search_runs` — Noesis の答えを待つ時間を、手元の検索の時間に重ねる。番号は手元の資料の続きから振る。
+
+### backend/tests/test_astra_late_oa.py
+
+目的: 目的: 段が終わった後で新しい OA 本文取得を始めない。 評価: 合成 async Event の実収集器。外部通信なし。 対象: file:backend/app/workflows/research_gather.py 根拠: 2026-12-28 #1250 の短本文代替先取得回帰。
+
+- `test_no_new_oa_after_collection_return`
 
 ### backend/tests/test_atlas_modern.py
 
@@ -4098,6 +4104,25 @@
 - `test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec`
 - `test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof` — 守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。
 
+### backend/tests/test_legacy_primary_route.py
+
+目的: 目的: Legacy primary research intent travels through chat/plan without changing the budget or providers. 根拠: #1250、一次資料の指定を探索深度・形と分離し、既存の予算・権限・機密の境界を維持する回帰試験。 評価: 合成入力と実ルート、取得・LLMコールバックを模擬。外部への通信なし。 対象: file:backend/app/workflows/chat_persist.py, file:backend/app/workflows/chat_router.py, file:backend/app/workflows/deep_research.py
+
+- `test_chat_flag_only_same_shape_budget_calls_and_queries`
+- `test_mode_mapping_does_not_promote_stale_non_deep_style`
+- `test_auto_routed_to_deep_does_not_adopt_stale_primary`
+- `test_confirm_edit_go_and_cancel_use_server_owned_marker`
+- `test_legacy_pending_and_explicit_override`
+- `test_locals_and_locked_plan_or_resume_keep_safe_route`
+- `test_protected_collection_route_preserves_local_requirement`
+- `test_workflow_and_mcp_do_not_infer_primary`
+- `test_primary_route_both_search_windows`
+- `test_owner_bound_pending_context`
+- `test_pending_authoritative_lookup_then_resume`
+- `test_old_pending_uses_selected_backend_without_inference`
+- `test_pending_ambiguous_order_is_not_a_random_choice`
+- `test_primary_plan_to_real_collector_internal_receipt`
+
 ### backend/tests/test_lent_teams.py
 
 目的: ほかの機械から任された Nexarch のチーム（貸す側）の試験。 目的: 許可した相手の頼みだけを、この機械の決めた場所で・1 度だけ・手元のチームと同じ守りで動かし、変更と成果物を欠けずに渡すこと。 評価: 偽の CLI のチームリーダーを本物の橋渡しで動かし、始める → 質問 → 答える → 束 → 閉じる → 片付くまでを HTTP の口で通す。同じ key の二重の頼み・ 許可なし・別の借り手・取り消し・足りない束・リーダーの CLI が無い時の理由・守りを弱める設定・道とアカウントの名前が出ない事・14 日の片付け。 対象: file:backend/app/commander/lent_teams.py, file:backend/app/commander/lent_teams_router.py, file:backend/app/commander/team_copy.py 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」と docs/remote-teams.md。
@@ -6637,6 +6662,16 @@
 - `test_power_safety_returns_counts_without_session_details`
 - `test_power_totp_reauthentication_blocks_invalid_code`
 
+### backend/tests/test_primary_stop_fallback.py
+
+目的: 目的: 一次資料指定を discovery の空の不足一覧だけで終了させない。 評価: 合成コールバックで実 Deep Research の検索・取得・報告を通す。外部通信なし。 対象: file:backend/app/workflows/research_flow.py, file:backend/app/workflows/research_sources.py 根拠: 2026-12-28 #1250。原典の版・観点の証明は別契約（この試験は認定しない）。
+
+- `test_empty_gaps_and_duplicate_secondary_still_seek_original_but_never_attest`
+- `test_extra_discovery_is_a_candidate_not_evidence_attestation`
+- `test_explicit_budget_and_round_bounds`
+- `test_local_only_has_unchanged_queries_and_never_synthesizes_public_search`
+- `test_academic_only_never_sends_web_or_uses_japanese_index_query`
+
 ### backend/tests/test_private_addon_catalog.py
 
 目的: 目的: 非公開の Add-on は、所有者の GitHub アカウントが gh にいる PC にだけ見えること。 評価: ログインが無い・別のアカウント・通信の失敗では一覧にも導入の口にも出ない。所有者なら出て、署名つきの Release を gh の認証で取る。導入済みはログインが消えても残り、無効化と削除ができる。鍵束がロックされて gh が返らなくても、一覧は待たされず、別のアカウントのトークンで見えることも無い。公開の目録の id は上書きできず、公開コードに非公開の名前を書かない。 対象: feature:features-registry, route:ext-private-addon, file:backend/app/features/private_catalog.py 根拠: 2026-12-23 利用者「所有権を持つアカウントが gh に登録されていなければ、導入ボタンさえ出ないように」
@@ -7127,6 +7162,18 @@
 - `test_board_and_settings_of_a_far_team` — 目的: 画面の操作のうち、動いている機械で行う物は届き、板を手で動かす物は理由つきで断ること。
 - `test_the_assistant_uses_the_same_tools` — 目的: 会話のアシスタントの道具が、チームがどちらで動いていても同じ名前・同じ形で使えること。
 - `test_mirror_keeps_the_board_readable` — 目的: 相手の版が違う・壊れた写しでも、手元の一覧が落ちないこと。守りは相手の返事で弱まらないこと。
+
+### backend/tests/test_research_acquisition_receipt.py
+
+目的: 目的: Synthetic real route→collector→Gatherer regression, transport and LLM mocked. 根拠: #1250、実際の取得証跡と版・原典の認定を分離し、短い本文や代替取得による誤認を防ぐ回帰試験。 評価: 合成入力と実ルート、取得・LLMコールバックを模擬。外部への通信なし。 対象: file:backend/app/web_collector/fetch.py, file:backend/app/workflows/research_fetch.py, file:backend/app/workflows/research_gather.py
+
+- `test_alternate_fetch_is_not_a_publisher_edition_receipt`
+- `test_real_site_deny_and_robots_before_redirect_body`
+- `test_data_api_extraction_is_not_an_http_entity_receipt`
+- `test_html_extraction_paths_do_not_mix_browser_and_static_hash`
+- `test_blocked_actual_http_response_records_only_headers_not_body_proof`
+- `test_explicit_authority_version_delivery_not_metadata_edition`
+- `test_paper_short_success_does_not_hide_later_body` — Native route, real collector/acquisition receipts: no extra search or target budget.
 
 ### backend/tests/test_research_arrange.py
 
@@ -11996,7 +12043,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7799・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 841・試験 7826・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12356,7 +12403,7 @@
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 62 |
+| `assistant` | 7 | 63 |
 | `auth-access` | 16 | 71 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
@@ -12387,8 +12434,8 @@
 | `standby` | 5 | 1 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
-| `web-egress` | 3 | 17 |
-| `workflows` | 36 | 90 |
+| `web-egress` | 3 | 18 |
+| `workflows` | 36 | 92 |
 
 試験の無い機能: `memory`
 
@@ -12402,6 +12449,6 @@
 - 1.05 `backend/tests/test_research_arrange.py` ↔ `backend/tests/test_research_compare.py`（評価が近い 1.00 / 同じ機能（推定）: feature:workflows）
 - 1.05 `backend/tests/test_research_arrange.py` ↔ `backend/tests/test_research_concepts.py`（評価が近い 1.00 / 同じ機能（推定）: feature:workflows）
 - 1.05 `backend/tests/test_research_broad.py` ↔ `backend/tests/test_research_compare.py`（評価が近い 1.00 / 同じ機能（推定）: feature:workflows）
+- 1.00 `backend/tests/test_legacy_primary_route.py` ↔ `backend/tests/test_research_acquisition_receipt.py`（評価が近い 1.00）
 - 0.93 `backend/tests/test_chat_hand_node_models.py` ↔ `backend/tests/test_model_node_only.py`（評価が近い 0.78 / 同じ対象: feature:ai-gateway）
-- 0.83 `backend/tests/test_patent_pages.py` ↔ `backend/tests/test_public_standards.py`（評価が近い 0.78 / 同じ機能（推定）: feature:knowledge）
 
