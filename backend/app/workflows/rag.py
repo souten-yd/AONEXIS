@@ -235,7 +235,12 @@ async def embed(texts: list[str], base_url: str, model: str, api_key: str) -> li
 async def _embed_batched(texts: list[str], cfg: dict, api_key: str) -> list[np.ndarray]:
     out: list[np.ndarray] = []
     texts = [t[:EMBED_MAX_CHARS] for t in texts]
+    from app.knowledge.pdf_ingest import _PROCESSING_GUARD
+
     for start in range(0, len(texts), EMBED_BATCH):
+        check = _PROCESSING_GUARD.get()
+        if check is not None:
+            await asyncio.to_thread(check)
         out.extend(await embed(texts[start:start + EMBED_BATCH], cfg["embed_base_url"], cfg["embed_model"], api_key))
     if len(out) != len(texts):
         raise RagError(f"埋め込みの件数が合いません（{len(out)} / {len(texts)}）")
@@ -247,6 +252,7 @@ async def add_document(
     config_override: dict | None = None, reset: bool = False, basis: str = "source_fact",
     strategy: str | None = None, kind: str = "document", public: bool = False, patent_idea: bool = False,
     title: str = "", url: str = "", ext_id: str | None = None,
+    legacy_url_identities: tuple[str, ...] = (),
 ) -> dict:
     """文書を取り込む。コレクション設定のチャンク戦略で分割し、埋め込み+全文索引に登録する。
 
@@ -281,7 +287,7 @@ async def add_document(
             raise RagError("この資料は AI 利用が禁止のため埋め込みません")
         embeddings: list = await _embed_batched([c.text for c in chunk_objs], cfg, api_key)
     except (RagError, httpx.HTTPError, OSError) as exc:
-        embed_error = f"{type(exc).__name__}: {exc}"[:300]
+        embed_error = type(exc).__name__ if legacy_url_identities else f"{type(exc).__name__}: {exc}"[:300]
         logger.warning("埋め込みを付けずに取り込みます（後で作り直し）: %s", embed_error)
         embeddings = [None] * len(chunk_objs)
     chunks = [store.NewChunk(text=c.text, parent=c.parent, vector=e) for c, e in zip(chunk_objs, embeddings)]
@@ -289,7 +295,7 @@ async def add_document(
         result = await asyncio.to_thread(
             intake.write, admission, chunks, source=source or "document", title=title or source or "", url=url, ext_id=ext_id,
             meta={"strategy": cfg["strategy"]}, model=cfg["embed_model"], replace_collection=reset, body=text,
-            basis=basis, stages=stages.describe(
+            basis=basis, legacy_url_identities=legacy_url_identities, stages=stages.describe(
                 "text", used_strategy, size=cfg.get("size"), overlap=cfg.get("overlap")))
     except store.KnowledgeError as exc:
         raise RagError(str(exc)) from exc

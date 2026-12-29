@@ -528,11 +528,11 @@ def delete_watch(case_id: int, watch_id: int, user: User = Depends(EDIT)):
 
 
 @router.post("/cases/{case_id}/watches/{watch_id}/run", status_code=201)
-def run_watch(case_id: int, watch_id: int, user: User = Depends(EDIT)):   # 検査は watch.run_watch の中（実行のたび）
+async def run_watch(case_id: int, watch_id: int, user: User = Depends(EDIT)):   # 検査は watch.run_watch の中（実行のたび）
     from app.jobs import service as jobs
     from app.patents import watch
 
-    if not any(w["id"] == watch_id for w in _call(watch.list_watches, case_id)):
+    if not any(w["id"] == watch_id for w in await asyncio.to_thread(_call, watch.list_watches, case_id)):
         raise HTTPException(status_code=404, detail="ウォッチがありません")
     job = jobs.create("patents.watch", "特許ウォッチ（いま実行）", lambda j: watch.run_watch(j, watch_id), owner_user_id=user.id)
     return {"job_id": job.id}

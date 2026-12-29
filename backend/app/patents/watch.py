@@ -151,6 +151,30 @@ def _case_query(case: dict) -> str:
     return " ".join(domain.keywords(text)[:12]) or case["title"]
 
 
+def _standard_outcomes(documents: list[dict]) -> dict[str, int]:
+    """Report aggregate normal standard outcomes, not source details or error text."""
+    rows = [d for d in documents if d.get("kind") == "standard"]
+    if not rows:
+        return {}
+    return {
+        "existing": sum(bool(d.get("ref")) and not d.get("new") for d in rows),
+        "not_registered": sum(not d.get("ref") for d in rows),
+        "summary_created": sum(bool(d.get("new") and d.get("summary_completed")) for d in rows),
+        "summary_retried": sum(bool(d.get("summary_retried") or d.get("summary_repaired")) for d in rows),
+        "summary_current": sum(d.get("summary_skipped") == "unchanged_summary_current" for d in rows),
+        "summary_needs_review": sum(d.get("summary_skipped") == "unchanged_summary_needs_review" for d in rows),
+        "summary_failed": sum(bool(d.get("summary_error")) for d in rows),
+    }
+
+
+def _standard_status(counts: dict[str, int]) -> str:
+    # Fixed labels only. The prior-art screen displays last_status as plain text.
+    labels = (("existing", "既存"), ("not_registered", "未登録"), ("summary_created", "要約作成"),
+              ("summary_retried", "要約再試行成功"), ("summary_current", "既存要約を保持"),
+              ("summary_needs_review", "要約の要確認"), ("summary_failed", "要約失敗"))
+    return "".join(f" · {label} {counts[key]} 件" for key, label in labels if counts.get(key))
+
+
 async def run_watch(job, watch_id: int) -> dict:
     """1 つのウォッチを動かす。確認の無いもの・無効なものは動かさない。"""
     conn = connect()
@@ -197,8 +221,16 @@ async def run_watch(job, watch_id: int) -> dict:
         finally:
             conn.close()
         status = f"新しく {len(new_refs)} 件（取得 {len(records)} 件）"
-        return {"fetched": len(records), "new": len(new_refs)}
+        outcome = {"fetched": len(records), "new": len(new_refs)}
+        counts = _standard_outcomes(result["documents"])
+        if counts:
+            outcome["standard_outcomes"] = counts
+            status += _standard_status(counts)
+        return outcome
     except egress.QueryBlocked:
+        raise
+    except asyncio.CancelledError:
+        status = "取り消しました"
         raise
     except Exception as exc:
         status = f"失敗: {exc}"[:200]

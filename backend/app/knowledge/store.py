@@ -26,6 +26,7 @@ import re
 import sqlite3
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
@@ -504,12 +505,237 @@ class NewChunk:
     vector: np.ndarray | None = None
 
 
+@dataclass(frozen=True)
+class AssetIncarnation:
+    """Internal receipt for one committed insertion, not an authorization grant."""
+
+    shard: str
+    collection_id: int
+    collection: str
+    doc_id: int
+    source_sha: str
+    generation: bytes
+    collection_generation: bytes
+    rule_stamp: tuple[bytes, str]
+    actor: tuple | None = None
+
+
+def _install_asset_incarnations(conn: sqlite3.Connection) -> None:
+    # Called only from the opted-in ingestion writer, in its write transaction.
+    # No backfill: pre-existing documents cannot be adopted by delayed workers.
+    # Triggers also cover delete, replace, copy and direct inserts in this shard.
+    conn.execute("CREATE TABLE IF NOT EXISTS asset_incarnations("
+                 "doc_id INTEGER PRIMARY KEY, generation BLOB NOT NULL UNIQUE)")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS asset_incarnation_insert AFTER INSERT ON documents "
+                 "BEGIN INSERT INTO asset_incarnations(doc_id,generation) VALUES(NEW.id,randomblob(16)) "
+                 "ON CONFLICT(doc_id) DO UPDATE SET generation=excluded.generation; END")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS asset_incarnation_delete AFTER DELETE ON documents "
+                 "BEGIN DELETE FROM asset_incarnations WHERE doc_id=OLD.id; END")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS asset_incarnation_change "
+                 "AFTER UPDATE OF id,collection_id,ext_id,sha256,sensitivity,ai_use,meta ON documents "
+                 "WHEN OLD.id IS NOT NEW.id OR OLD.collection_id IS NOT NEW.collection_id "
+                 "OR OLD.ext_id IS NOT NEW.ext_id OR OLD.sha256 IS NOT NEW.sha256 "
+                 "OR OLD.sensitivity IS NOT NEW.sensitivity OR OLD.ai_use IS NOT NEW.ai_use "
+                 "OR OLD.meta IS NOT NEW.meta "
+                 "BEGIN DELETE FROM asset_incarnations WHERE doc_id=OLD.id; END")
+
+    # One small collection epoch row, not an O(documents) rewrite on change.
+    conn.execute("CREATE TABLE IF NOT EXISTS asset_collection_incarnations("
+                 "collection_id INTEGER PRIMARY KEY, generation BLOB NOT NULL UNIQUE)")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS asset_collection_insert AFTER INSERT ON collections "
+                 "BEGIN DELETE FROM asset_collection_incarnations WHERE collection_id=NEW.id; END")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS asset_collection_delete AFTER DELETE ON collections "
+                 "BEGIN DELETE FROM asset_collection_incarnations WHERE collection_id=OLD.id; END")
+    conn.execute("CREATE TRIGGER IF NOT EXISTS asset_collection_change "
+                 "AFTER UPDATE OF id,name,kind,sensitivity,config ON collections "
+                 "WHEN OLD.id IS NOT NEW.id OR OLD.name IS NOT NEW.name OR OLD.kind IS NOT NEW.kind "
+                 "OR OLD.sensitivity IS NOT NEW.sensitivity OR OLD.config IS NOT NEW.config "
+                 "BEGIN DELETE FROM asset_collection_incarnations WHERE collection_id=OLD.id; END")
+
+
+def capture_asset_collection(name: str) -> tuple[CollectionRef, bytes]:
+    """Capture the exact collection at admission, before extraction."""
+    ref = require_collection(name)
+    conn = connect(ref.shard)
+    try:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM collections WHERE id=? AND name=? AND kind<>'trash'",
+                           (ref.id, name)).fetchone()
+        if row is None:
+            raise KnowledgeError("取り込み先の資料集が変わりました")
+        ref = _row_to_ref(ref.shard, row)
+        _install_asset_incarnations(conn)
+        conn.execute("INSERT OR IGNORE INTO asset_collection_incarnations(collection_id,generation) "
+                     "VALUES(?,randomblob(16))", (ref.id,))
+        generation = conn.execute("SELECT generation FROM asset_collection_incarnations WHERE collection_id=?",
+                                  (ref.id,)).fetchone()[0]
+        conn.commit()
+        return ref, generation
+    except BaseException:
+        conn.rollback()
+        raise
+    finally:
+        conn.close()
+
+
+def _verify_admitted_collection(conn, ref: CollectionRef, expected: tuple[str, int, bytes]) -> CollectionRef:
+    if (ref.shard, ref.id) != expected[:2]:
+        raise KnowledgeError("取り込みの許可後に資料集が変わりました")
+    exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asset_collection_incarnations'").fetchone()
+    row = exists and conn.execute("SELECT c.* FROM collections c JOIN asset_collection_incarnations e ON e.collection_id=c.id "
+                                  "WHERE c.id=? AND c.name=? AND c.kind<>'trash' AND e.generation=?",
+                                  (ref.id, ref.name, expected[2])).fetchone()
+    if not row:
+        raise KnowledgeError("取り込みの許可後に資料集が変わりました")
+    return _row_to_ref(ref.shard, row)
+
+
+def _asset_policy_allows(row: sqlite3.Row, shard: str) -> bool:
+    from app.knowledge import access_gate, intake
+
+    doc = dict(row)
+    doc["shard"] = shard
+    try:
+        doc["meta"] = json.loads(doc["meta"])
+        policy = intake.policy_of(doc)
+        if not policy or policy.get("decided_by") != "intake" or policy.get("store_fulltext") is not True:
+            return False
+        if shard == "standards":
+            license_input = intake.license_from_meta(doc["meta"])
+            if license_input is None:
+                return False
+            decision = intake.evaluate_license(license_input)
+            if not access_gate.decide_license(decision, "store") or decision.ai_use != doc["ai_use"]:
+                return False
+        return (access_gate.processing_of(doc)["store_fulltext"] is True
+                and access_gate.decide(doc, tier="human", locked=False, purpose="store").visible)
+    except (TypeError, ValueError, KeyError, AttributeError):
+        return False
+
+
+@contextmanager
+def asset_publication(receipt: AssetIncarnation):
+    """Serialize identity comparison and asset writes in one short transaction."""
+    if not isinstance(receipt, AssetIncarnation):
+        raise KnowledgeError("保存した文書の識別子がありません")
+    from app.knowledge import access_gate
+
+    # Lock order is rule epoch -> shard. Rule mutation cannot cross this commit.
+    with access_gate.asset_policy_scope() as held:
+        access_gate.verify_asset_policy(receipt.rule_stamp, held())
+        conn = connect(receipt.shard)
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            exists = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='asset_collection_incarnations'").fetchone()
+            current = exists and conn.execute(
+                "SELECT d.*, c.name AS collection, c.kind AS collection_kind, c.sensitivity AS collection_sensitivity "
+                "FROM asset_incarnations i JOIN documents d ON d.id=i.doc_id "
+                "JOIN collections c ON c.id=d.collection_id "
+                "JOIN asset_collection_incarnations e ON e.collection_id=c.id "
+                "WHERE i.doc_id=? AND i.generation=? AND d.sha256=? AND c.id=? AND c.name=? AND c.kind<>'trash' "
+                "AND e.generation=?",
+                (receipt.doc_id, receipt.generation, receipt.source_sha, receipt.collection_id,
+                 receipt.collection, receipt.collection_generation),
+            ).fetchone()
+            if not current:
+                raise KnowledgeError("取り込み先の文書が変わったため、原本・図表を登録しません")
+            from app.knowledge import intake
+            intake._verify_late_asset_actor(receipt.actor, current["collection"], current["collection_kind"])
+            if not _asset_policy_allows(current, receipt.shard):
+                raise KnowledgeError("現在の資料の規則では原本・図表を登録できません")
+            yield conn
+            # Recheck at the transaction end, including detectable outside edits.
+            access_gate.verify_asset_policy(receipt.rule_stamp, held())
+            intake._verify_late_asset_actor(receipt.actor, current["collection"], current["collection_kind"])
+            if not _asset_policy_allows(current, receipt.shard):
+                raise KnowledgeError("現在の資料の規則では原本・図表を登録できません")
+            conn.commit()
+        except BaseException:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+
+@dataclass(frozen=True)
+class RebuildSource:
+    shard: str
+    collection_id: int
+    collection: str
+    collection_generation: bytes
+    doc_id: int
+    generation: bytes
+    ext_id: str | None
+    source_sha: str
+    sensitivity: str
+    ai_use: str
+    meta: str
+    original_sha: str
+
+
+def capture_rebuild_source(conn, shard: str, doc_id: int, collection_scope: tuple[str, int, bytes]) -> RebuildSource:
+    """Called with an existing write transaction enclosing the document read."""
+    row = conn.execute("SELECT d.*, c.name AS collection, c.kind AS collection_kind FROM documents d "
+                       "JOIN collections c ON c.id=d.collection_id WHERE d.id=?", (doc_id,)).fetchone()
+    originals = conn.execute("SELECT a.sha256,b.mime FROM document_assets a LEFT JOIN blobs b ON a.sha256=b.sha256 "
+                             "WHERE a.doc_id=? AND a.role='original'", (doc_id,)).fetchall()
+    if (row is None or row["collection_kind"] == "trash" or len(originals) != 1
+            or originals[0]["mime"] != "application/pdf"):
+        raise KnowledgeError("作り直す原本を確認できません")
+    ref = CollectionRef(shard, row["collection_id"], row["collection"], row["collection_kind"], "", {})
+    _verify_admitted_collection(conn, ref, collection_scope)
+    _install_asset_incarnations(conn)
+    # Only the new, current rebuild may adopt a legacy row. Delayed writers
+    # cannot adopt it; the receipt is random, never derived from rowid/content.
+    conn.execute("INSERT OR IGNORE INTO asset_incarnations(doc_id,generation) VALUES(?,randomblob(16))", (doc_id,))
+    generation = conn.execute("SELECT generation FROM asset_incarnations WHERE doc_id=?", (doc_id,)).fetchone()[0]
+    collection_generation = conn.execute("SELECT generation FROM asset_collection_incarnations WHERE collection_id=?",
+                                         (row["collection_id"],)).fetchone()[0]
+    return RebuildSource(shard, row["collection_id"], row["collection"], collection_generation, doc_id, generation,
+                         row["ext_id"], row["sha256"], row["sensitivity"], row["ai_use"],
+                         json.dumps(json.loads(row["meta"] or "{}"), sort_keys=True), originals[0]["sha256"])
+
+
+def _verify_rebuild_source(conn, ref, expected):
+    if not isinstance(expected, RebuildSource):
+        raise KnowledgeError("作り直す原本または資料の扱いが変わりました")
+    if (ref.shard, ref.id, ref.name) != (expected.shard, expected.collection_id, expected.collection):
+        raise KnowledgeError("作り直す原本または資料の扱いが変わりました")
+    exists = conn.execute("SELECT COUNT(*) FROM sqlite_master WHERE type='table' "
+                          "AND name IN ('asset_incarnations','asset_collection_incarnations')").fetchone()[0] == 2
+    old = exists and conn.execute(
+        "SELECT d.ext_id,d.sha256,d.sensitivity,d.ai_use,d.meta FROM documents d "
+        "JOIN asset_incarnations i ON i.doc_id=d.id JOIN collections c ON c.id=d.collection_id "
+        "JOIN asset_collection_incarnations e ON e.collection_id=c.id "
+        "WHERE d.id=? AND i.generation=? AND c.id=? AND c.name=? AND c.kind<>'trash' AND e.generation=?",
+        (expected.doc_id, expected.generation, ref.id, ref.name, expected.collection_generation)).fetchone()
+    originals = conn.execute("SELECT a.sha256,b.mime FROM document_assets a LEFT JOIN blobs b ON a.sha256=b.sha256 "
+                             "WHERE a.doc_id=? AND a.role='original'", (expected.doc_id,)).fetchall()
+    if (not old or old["ext_id"] != expected.ext_id or old["sha256"] != expected.source_sha
+            or old["sensitivity"] != expected.sensitivity or old["ai_use"] != expected.ai_use
+            or json.dumps(json.loads(old["meta"] or "{}"),sort_keys=True) != expected.meta
+            or [tuple(r) for r in originals] != [(expected.original_sha, "application/pdf")]):
+        raise KnowledgeError("作り直す原本または資料の扱いが変わりました")
+
+
+def verify_rebuild_source(collection, expected):
+    ref = require_collection(collection)
+    conn = connect(ref.shard)
+    try:
+        _verify_rebuild_source(conn, ref, expected)
+    finally:
+        conn.close()
+
+
 def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: str = "",
                  url: str = "", ext_id: str | None = None, sha256: str = "", body: str | None = None,
                  sensitivity: str | None = None, basis: str = "source_fact", meta: dict | None = None,
                  model: str = "", replace_collection: bool = False, ai_use: str = "allowed",
                  identifiers: list | None = None, force: bool = False, stages: dict | None = None,
-                 fts: bool = True) -> dict:
+                 fts: bool = True, legacy_url_identities: tuple[str, ...] = (), _asset_receipt: bool = False,
+                 _asset_rule_stamp: tuple[bytes, str] | None = None,
+                 _asset_collection_scope: tuple[str, int, bytes] | None = None, _asset_validate=None,
+                 _asset_actor_witness: tuple | None = None, _rebuild_source=None, _unchanged_summary_receipt: bool = False) -> dict:
     """1 文書を 1 トランザクションで登録する。fts=False は全文検索の索引へ入れない（資料の区分の表の「全文検索に入れる」を切った行）。件数の上限で切り詰めない。
 
     同じ ext_id の文書があれば置き換える（冪等な再投入）。sha256 も同じなら何も書かない。
@@ -534,6 +760,29 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
     removed_docs: list[int] = []
     try:
         conn.execute("BEGIN IMMEDIATE")
+        if _asset_receipt:
+            if _asset_collection_scope is None or _asset_validate is None:
+                raise KnowledgeError("取り込み前の許可を確認できません")
+            _asset_validate(_verify_admitted_collection(conn, ref, _asset_collection_scope))
+            if _asset_rule_stamp is None:
+                raise KnowledgeError("資料の規則の版を確認できません")
+            _install_asset_incarnations(conn)
+            conn.execute("INSERT OR IGNORE INTO asset_collection_incarnations(collection_id,generation) "
+                         "VALUES(?,randomblob(16))", (ref.id,))
+        if _rebuild_source is not None:
+            _verify_rebuild_source(conn, ref, _rebuild_source)
+            if ext_id != _rebuild_source.ext_id or sha256 != _rebuild_source.original_sha:
+                raise KnowledgeError("作り直す原本が変わりました")
+        if legacy_url_identities:
+            from app.knowledge import url_origin
+            aliases = url_origin.validate_legacy_identities(legacy_url_identities)
+            if ext_id not in aliases:
+                raise KnowledgeError("URL の取り込み識別子が一致しません")
+            # Recheck before even a collection reset; legacy IDs are neither
+            # rewritten nor duplicated. Compare in this serialized write.
+            old_urls = conn.execute("SELECT ext_id FROM documents WHERE collection_id=? AND ext_id LIKE 'web:%'", (ref.id,))
+            if any(url_origin.legacy_matches(name, row[0], aliases) for row in old_urls):
+                raise KnowledgeError("旧形式の URL 資料があります。重複防止のため取り込みません。")
         carried: list = []
         if replace_collection:
             ids = [r[0] for r in conn.execute("SELECT id FROM chunks WHERE collection_id=?", (ref.id,))]
@@ -548,8 +797,29 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
             old = conn.execute("SELECT id, sha256, meta FROM documents WHERE collection_id=? AND ext_id=?",
                                (ref.id, ext_id)).fetchone()
             if old is not None and sha256 and old["sha256"] == sha256 and not force:
+                result = {"doc_id": int(old["id"]), "unchanged": True, "added_chunks": 0}
+                # A fresh authenticated public-standard ingestion may retry a missing
+                # summary, but cannot adopt pre-incarnation rows or overwrite a summary.
+                # This receipt is internal, and the freshly derived body/layout and
+                # actual original bytes must still match at summary consumption.
+                if (_unchanged_summary_receipt and _asset_receipt and _asset_actor_witness
+                        and _asset_actor_witness[1] == "patents.fetch"
+                        and ref.name == ref.shard == "standards" and ref.kind == "standard"):
+                    current_meta = json.loads(old["meta"] or "{}")
+                    same_origin = all(current_meta.get(key) == (meta or {}).get(key) for key in
+                                      ("standard", "source", "source_url", "pdf_url", "publisher",
+                                       "doc_number", "revision", "title", "official_description", "distribution"))
+                    generation = conn.execute("SELECT generation FROM asset_incarnations WHERE doc_id=?",
+                                              (old["id"],)).fetchone()
+                    if same_origin and generation is not None and not current_meta.get("summary"):
+                        _asset_validate(_verify_admitted_collection(conn, ref, _asset_collection_scope))
+                        collection_generation = conn.execute("SELECT generation FROM asset_collection_incarnations WHERE collection_id=?",
+                                                             (ref.id,)).fetchone()[0]
+                        result["_asset_incarnation"] = AssetIncarnation(
+                            ref.shard, ref.id, ref.name, int(old["id"]), sha256, generation[0],
+                            collection_generation, _asset_rule_stamp, _asset_actor_witness)
                 conn.rollback()
-                return {"doc_id": int(old["id"]), "unchanged": True, "added_chunks": 0}
+                return result
             if old is not None:
                 if ref.kind == "book":
                     try:
@@ -612,6 +882,12 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
                  st.get("embed_model", "") if wrote_vectors else "", int(st.get("policy_ver", 0)),
                  1, 1, 1 if wrote_vectors else 0, 1, now))
         conn.execute("UPDATE collections SET updated=? WHERE id=?", (now, ref.id))
+        generation = (conn.execute("SELECT generation FROM asset_incarnations WHERE doc_id=?", (doc_id,)).fetchone()[0]
+                      if _asset_receipt else None)
+        collection_generation = (conn.execute("SELECT generation FROM asset_collection_incarnations "
+                                              "WHERE collection_id=?", (ref.id,)).fetchone()[0] if _asset_receipt else None)
+        if _asset_receipt:
+            _asset_validate(_verify_admitted_collection(conn, ref, _asset_collection_scope))
         conn.commit()
         total = conn.execute("SELECT COUNT(*) FROM chunks WHERE collection_id=?", (ref.id,)).fetchone()[0]
     except BaseException:
@@ -627,7 +903,11 @@ def add_document(name: str, chunks: list[NewChunk], *, source: str = "", title: 
     if removed_docs:
         # 置き換えで消した文書を target に持つリンク（ほかの分野に置いてあるもの）も消す
         _delete_link_rows_other_shards(ref.shard, removed_docs)
-    return {"doc_id": int(doc_id), "unchanged": False, "added_chunks": len(chunks), "total_chunks": int(total)}
+    result = {"doc_id": int(doc_id), "unchanged": False, "added_chunks": len(chunks), "total_chunks": int(total)}
+    if generation is not None:
+        result["_asset_incarnation"] = AssetIncarnation(ref.shard, ref.id, ref.name, int(doc_id), sha256, generation,
+                                                         collection_generation, _asset_rule_stamp, _asset_actor_witness)
+    return result
 
 
 def list_documents(name: str) -> list[dict]:

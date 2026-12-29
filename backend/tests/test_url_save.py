@@ -493,11 +493,13 @@ def test_slow_knowledge_urls_do_not_keep_a_conversation_waiting(admin_client, si
     from app.knowledge import upload
     from app.workflows import rag
 
-    monkeypatch.setattr(rag, "collection_exists", lambda name: True)
+    from app.knowledge import store
+    collection = "fixture-url-slow"
+    store.create_collection(collection)
     monkeypatch.setattr(upload, "URL_DEADLINE_S", 2)
     Files.routes |= {"/slow.pdf": (200, {"size": 30_000_000, "drip": True, "Content-Type": "application/pdf"}, PDF + b"\0" * 70_000),
                      "/big.zip": (200, {"size": 3_000_000, "hold": True}, b"PK\x03\x04" + b"\0" * 900_000)}
-    ids = [admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + "/slow.pdf"}, headers=CSRF_HEADERS).json()["job_id"] for _ in range(4)]
+    ids = [admin_client.post(f"/api/v1/knowledge/collections/{collection}/ingest-jobs", json={"url": site + "/slow.pdf"}, headers=CSRF_HEADERS).json()["job_id"] for _ in range(4)]
     saves = [_start(admin_client, site + "/big.zip", folder) for _ in range(2)]
     assert [jobs.get(i).status for i in ids + saves] == ["running"] * 2 + ["queued"] * 2 + ["running", "queued"]
     ran = threading.Event()
@@ -754,7 +756,7 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
     pdfs, texts = [], []
 
     async def ingest_file(collection, path, **kw):
-        pdfs.append((collection, path.name, path.read_bytes(), kw["title"], kw["url"]))
+        pdfs.append((collection, path.name, path.read_bytes(), kw["title"], kw["url"], kw["ext_id"]))
         return {"doc_id": 1, "added_chunks": 3}
 
     async def ingest_text(name, text, source, *_a, **_kw):
@@ -762,13 +764,15 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
         return {"added_chunks": 1}
     monkeypatch.setattr(register, "ingest_file", ingest_file)
     monkeypatch.setattr(knowledge_router, "_ingest", ingest_text)
-    monkeypatch.setattr(rag, "collection_exists", lambda name: True)
+    from app.knowledge import store
+    collection = "fixture-url-pdf"
+    store.create_collection(collection)
     Files.routes |= {"/robots.txt": (200, {"Content-Type": "text/plain"}, b"User-agent: *\nDisallow: /no/"),
                      "/get?id=1": (302, {"Location": "/cdn/spec.pdf?sig=himitsu"}, b""), "/cdn/spec.pdf?sig=himitsu": (200, {"Content-Type": "application/pdf"}, PDF),
                      "/page": (200, {"Content-Type": "text/html; charset=utf-8"}, ("<html><title>題</title><p>" + "本文です。" * 60 + "</p></html>").encode())}
 
     def ingest(path):
-        job = admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + path, "source": ""}, headers=CSRF_HEADERS).json()["job_id"]
+        job = admin_client.post(f"/api/v1/knowledge/collections/{collection}/ingest-jobs", json={"url": site + path, "source": ""}, headers=CSRF_HEADERS).json()["job_id"]
         for _ in range(400):
             if jobs.get(job).status not in ("queued", "running"):
                 return jobs.get(job)
@@ -776,10 +780,22 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
         raise AssertionError("終わりません")
     done = ingest("/get?id=1")
     assert done.status == "succeeded" and done.result["added_chunks"] == 3, done.error
-    assert pdfs == [("c", "spec.pdf", PDF, "", site + "/get?id=1")] and texts == []      # 出典は渡した URL（移動先の鍵は残さない）
+    assert pdfs == [(collection, "document.pdf", PDF, site + "/", site + "/", __import__("app.knowledge.url_origin", fromlist=["authorize"]).authorize(site + "/get?id=1", collection, 0).origin.ext_id)] and texts == []      # 出典は渡した URL（移動先の鍵は残さない）
     Files.hits.clear()
     assert ingest("/page").status == "succeeded" and "本文です" in texts[0][0] and len(pdfs) == 1
     assert Files.hits == ["/page"]            # 普通のページは 1 回だけ取る（PDF かどうかを見るために、2 回取りに行かない）
-    refused = admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + "/no/a.pdf", "source": ""}, headers=CSRF_HEADERS)
+    refused = admin_client.post(f"/api/v1/knowledge/collections/{collection}/ingest-jobs", json={"url": site + "/no/a.pdf", "source": ""}, headers=CSRF_HEADERS)
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "robots_denied"       # 断られたサイトは、始める前に（画面が設定を変える道を出せる形で）返す
     assert not upload.root().exists() or left(upload.root()) == []
+
+
+def test_knowledge_credential_url_is_rejected_before_fetch(admin_client, site, monkeypatch):
+    from app.workflows import rag
+    monkeypatch.setattr(rag, "collection_exists", lambda name: True)
+    for route in ("documents", "ingest-jobs"):
+        for suffix in ("/doc?token=SECRET", "/doc?api_key=SECRET"):
+            Files.hits.clear()
+            response = admin_client.post(f"/api/v1/knowledge/collections/c/{route}",
+                                         json={"url": site + suffix}, headers=CSRF_HEADERS)
+            assert response.status_code == 422
+            assert "SECRET" not in response.text and Files.hits == []

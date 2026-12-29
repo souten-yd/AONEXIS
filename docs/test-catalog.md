@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 581 ファイル、7078 テスト（目的の未記入 7 ファイル）
+- backend: 589 ファイル、7113 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -3579,6 +3579,7 @@
 - `test_raising_the_tier_rereads_and_the_image_stays_as_a_version`
 - `test_quality_api_lists_tiers_and_saves_the_default`
 - `test_region_png_keeps_pixels_and_uses_slow_compression_only_near_the_limit` — 目的: VLM へ渡す PNG を速い圧縮にしても画素は同じで、上限を超えそうなときは従来どおり最小化を試す。
+- `test_reader_management_route_keeps_job_authority` — 目的・根拠: 管理画面の読み直しは進捗用の Job ラッパーを使っても本人の権限のまま実行されること。
 
 ### backend/tests/test_ingest_stage1.py
 
@@ -3783,6 +3784,7 @@
 - `test_confidential_collection_keeps_rows_confidential_unless_allowed` — 機密のコレクションへの取り込みは、行の public で機密を下げない（allow_public=True を明示したときだけ公開）。
 - `test_standards_shard_is_refused_for_bulk_import_and_export` — 規格の分野のコレクションは一括で出し入れしない（購入した規格はライセンスの判定を通る PDF の取り込みだけ）。
 - `test_csv_field_limit_is_not_restored_mid_import` — 1 セルの上限はモジュールで一度だけ上げ、取り込みのあとも下げない（同時の取り込みの途中で戻さない）。
+- `test_url_origin_durable_list_export_and_query_identity`
 
 ### backend/tests/test_knowledge_collection_groups.py
 
@@ -3918,6 +3920,12 @@
 - `test_api_map_and_links_list`
 - `test_api_map_permissions`
 
+### backend/tests/test_knowledge_public_source_job.py
+
+目的: 目的: 手動公開規格取得 Job の現在の認可と取消の尊重。 根拠: 取得から保存の間に権限が失効した登録を防ぐ。 評価: 実APIを経由した手動取得Jobで、取得/印検査直後の取消や認可変更を注入し、文書が保存されないことを確かめる。 合成資料のみ。 対象: feature:knowledge, file:backend/app/knowledge/sources.py, file:backend/app/knowledge/public_standards.py
+
+- `test_queued_public_standard_respects_cancel`
+
 ### backend/tests/test_knowledge_r3.py
 
 目的: 統合後の再設計 R3-1: 文献ごとの AI 分析・審査基準と分類辞書の引用・MCP のナレッジ検索。 目的: - 文献の AI 分析はローカル専用のモデルだけで動き、未確認の推論として原文の版付きで残ること。原文が変わったら 分析を消さずに「stale（原文が変わった）」として持ち越し、古い承認を復活させないこと（統合の決まり 2）。 - 利用条件で AI に使えない文書（購入した規格など）は分析しないこと。 - 種類 law のコレクションを Patent の AI 支援が [基準n] で引き、種類 classification を分類候補として渡すこと （ResearchDataHub v0.2 にあった機能。v0.102 の移植で抜けていた）。 - MCP のナレッジ検索は相手を cloud とみなし、機密の資料を返さないこと（統合の決まり 3）。 根拠: 2026-11-21 利用者「各リポジトリの計画を ControlDeck 側に反映し、統合したときに整合性を持つように再検討して進める」。 docs/PLAN-knowledge-platform.md §10。
@@ -3940,6 +3948,34 @@
 - `test_ingest_keeps_text_when_the_embedding_server_is_down` — 埋め込みのサーバーに届かなくても、本文と全文索引は残し、作り直しの「埋め込み」に出す。
 - `test_rebuild_job_fails_visibly_when_some_documents_fail` — 作り直しの一部が失敗したら、Job を失敗にして件数と理由を出す（以前は「成功」と出て、失敗が結果の中に埋もれていた）。
 
+### backend/tests/test_knowledge_rebuild_incarnation.py
+
+目的: 目的: 作り直し Job における文書世代・資料集・権限の照合。 根拠: 同一 rowid・同一ハッシュへ戻った別文書を開始済み Job で取り込まない。 評価: 実登録Jobの世代変更・削除再挿入・最終書込直前の変更などを注入し、元文書の再構築が成功する場合と失敗する場合を検査する。 合成資料のみ。 対象: feature:knowledge, api:POST /api/v1/knowledge/rebuild, file:backend/app/knowledge/rebuild.py
+
+- `test_rebuild_job_current_identity`
+
+### backend/tests/test_knowledge_source_snapshot.py
+
+目的: 目的: PDF/EPUB の登録済み Job の原本・認可・読み取りの同一性。 根拠: ライセンス検査と抽出間の原本変更による別資料の誤登録を防ぐ。 評価: 合成PDFを原本判定と抽出の間で差し替え、通常登録とライセンス・ハッシュ・画像が同一のままか検査する。EPUBのアドミッション後変更と上限も検査する。 合成資料のみ。 対象: feature:knowledge, api:POST /api/v1/knowledge/collections/{name}/pdf-jobs, file:backend/app/knowledge/source_snapshot.py
+
+- `test_paper_snapshot_across_actual_queued_policy_and_read`
+- `test_epub_snapshot_survives_path_change_after_admission`
+- `test_source_capture_bound_and_expected_hash`
+
+### backend/tests/test_knowledge_source_summary_receipt.py
+
+目的: 目的: 公開規格取得 Job の要約は今回保存した原本・文書・権限に限定する。 対象: feature:knowledge, api:POST /api/v1/patents/sources/{source}/fetch 評価: synthetic PDF + real queue, mocked source and model; cancel/authority/source changes. 根拠: 旧Jobの要約を別資料へ付けない。
+
+- `test_public_source_summary_receipt`
+
+### backend/tests/test_knowledge_standard_snapshot.py
+
+目的: 目的: 規格・作り直しにおける同一原本の検査と登録。 根拠: 印の検査後の原本変更、原本 SHA 不一致に起因する許可の誤継承を防ぐ。 評価: 印付き/なしの合成規格と元のPDFを入れ替え、原本と印の整合・保存後の本文と再構築のSHA拒否を確認する。 合成資料のみ。 対象: feature:knowledge, file:backend/app/knowledge/public_standards.py, file:backend/app/knowledge/rebuild.py
+
+- `test_public_standard_mark_bytes_are_not_bound`
+- `test_capture_then_cancel_or_scope_revoked`
+- `test_rebuild_original_sha_is_not_rechecked`
+
 ### backend/tests/test_knowledge_storage.py
 
 目的: ナレッジの保存先・保存対象・バックアップ（app.knowledge.storage / backup）。 目的: - 保存対象（DB・図・原本・抽出結果）ごとに保存先を分けられ、許可ルートの外・ネットワーク上の FS の SQLite を拒むこと。 - NAS が外れて目印が無いとき、そこへ黙って書かず「この PC」に置き、後で移せること。 - バックアップの世代を照合でき、稼働中のデータを上書きせずに空のディレクトリへ戻せること。 根拠: 2026-11-19 利用者「ローカル保存・サーバーへのバックアップ・図表などを分けて設定できるように。 保存場所と保存対象を分けて設定できれば柔軟にできる」。SQLite をネットワーク越しに開くとロックが効かず壊れる。
@@ -3949,6 +3985,7 @@
 - `test_unmounted_target_is_not_written_and_blobs_move_later`
 - `test_backup_verify_and_restore_to_an_empty_directory`
 - `test_concurrent_config_writes_do_not_collide_on_tmp_name` — 目的: 設定の書き込み（save・_write_raw）を複数のスレッドが同時に行っても FileNotFoundError にならず、設定が壊れないこと。
+- `test_knowledge_backup_is_offline_byte_faithful_not_activation` — Copy the archived generation faithfully and retain the active dataset unchanged.
 
 ### backend/tests/test_knowledge_store.py
 
@@ -3998,6 +4035,19 @@
 - `test_path_and_upload_id_are_exclusive_and_other_users_or_kinds_are_refused`
 - `test_text_upload_feeds_ingest_jobs_source_and_is_discarded`
 - `test_upload_is_audited`
+
+### backend/tests/test_knowledge_url_origin.py
+
+目的: 目的: URL 取り込みの出典・資料集・現在の認可・履歴の照合。 根拠: 生 URL の認証情報や旧認可により公開・取り込みへ誤用しない。 評価: 合成URLと署名メタデータをテスト用HTTP応答で保持し、出典の重複判定・旧再開情報・診断内容・PDF保存のスコープを確認する。 合成資料のみ。 対象: feature:knowledge, file:backend/app/knowledge/url_origin.py
+
+- `test_direct_url_route_metadata_and_legacy`
+- `test_scope_bound_resume_and_legacy_reject`
+- `test_job_reject_before_create_and_sanitizes_denial`
+- `test_dedup_collection_scope_and_concurrent_same_identity`
+- `test_job_error_does_not_expose_fetch_exception`
+- `test_pdf_fallback_actual_route_and_scoped_upload`
+- `test_actual_text_admission_and_embedding_diagnostic_do_not_record_redirect`
+- `test_alias_added_between_early_check_and_actual_store_is_rejected_before_reset`
 
 ### backend/tests/test_lab_mcp_tools.py
 
@@ -6866,6 +6916,19 @@
 - `test_deletion_after_private_tool_does_not_autosave_generation`
 - `test_cold_private_chat_cancel_leaves_terminal_row`
 
+### backend/tests/test_public_standard_watch_idempotency.py
+
+目的: 目的: 正常な公開規格ウォッチの件数と要約の重複防止。 根拠: 同一原本は新規件数に数えず、完了要約を繰り返さない。 評価: 合成公開資料の認証済み手動・定期 Job、通常取消、初回要約失敗の再試行、 新版・人の要約修正の保持。実外部通信やモデルは使わない。 対象: feature:knowledge, file:backend/app/knowledge/standards.py, file:backend/app/knowledge/public_standards.py
+
+- `test_normal_standard_watch`
+- `test_normal_user_cancellation`
+- `test_existing_scheduler_normal`
+- `test_genuine_missing_summary_then_repeat`
+- `test_new_edition_then_repeat`
+- `test_existing_summary_manually_edited_is_preserved`
+- `test_ordinary_standard_query_with_no_matches`
+- `test_ordinary_nonstandard_result_unchanged`
+
 ### backend/tests/test_public_standards.py
 
 目的: FAA・DoD（配布区分 A）の公開規格の取り込み（web_collector/public_standards・knowledge/public_standards・standards_license の faa/dod）。 目的: - 番号（AC 20-115D・MIL-STD-810H・FAA Order 8110.4C）を規格の識別子（版つき）として読めること。 - 判定表: FAA・DoD の公開文書は保存可・AI 利用可（instrument=us_gov_public）。DoD は配布区分 A 以外だと断る（メタデータのみ）。購入品（ISO など）は変わらない。 - 入口（intake）は us_gov_public を公開（守る資料にしない）とし、ISO などの規格は従来どおり守る側。 - FAA の一覧・詳細、ASSIST の検索結果・詳細（改訂履歴の配布区分とダウンロードの token）の HTML を読めること。最新の版が A でない文書は取らない。 - 輸出管理・CUI・配布区分 B〜F の印を最初のページで見つけること。要約の JSON を読めること。 評価: 固定の見本の HTML・文字列だけ（外へは通信しない）。 根拠: ~/ControlDeck-評価/2026-12-02-FAA・MILの公開規格の取り込み.md（robots・規約の確認と 10 件の取り込み）。 対象: file:backend/app/web_collector/public_standards.py, file:backend/app/knowledge/public_standards.py, file:backend/app/knowledge/standards_license.py, file:backend/app/knowledge/biblio.py
@@ -8845,6 +8908,10 @@
 - `test_a_failure_to_move_returns_to_the_old_data` — ファイルを動かせない（空きが無い・権限）ときは、その場で元へ戻して起動する。
 - `test_a_broken_copy_is_refused_before_anything_moves` — 写しが壊れている・鍵が合わないときは、いまのデータに触る前に断る。
 - `test_many_stops_in_a_row_still_return_to_the_old_data` — 置いている途中で 2 回落ち、初めての起動でも落ちたとき。書きかけ（-wal）が残っていても、元の中身へ戻る。
+- `test_knowledge_epoch_changes_only_on_actual_activation_and_return` — Normal standby transfer invalidates an old processing scope without editing the archive.
+- `test_knowledge_activation_epoch_is_machine_local` — The fence never becomes part of a transferable snapshot or old-user-data archive.
+- `test_knowledge_epoch_persists_after_completed_activation` — Successful activation retires prior scopes but ordinary restart keeps the new epoch.
+- `test_knowledge_epoch_write_failure_does_not_activate` — Do not move a prepared dataset unless the activation fence can be persisted.
 
 ### backend/tests/test_strata_catalog.py
 
@@ -9404,6 +9471,7 @@
 - `test_the_chat_tool_explains_what_it_cannot_save` — 目的: 断られた・扱えない種類・大きすぎる・壊れた PDF のどれも、理由の文としてモデルへ返り（例外で会話を止めない）、何も残さないこと。
 - `test_the_chat_tool_is_offered_only_with_the_web_tools` — 目的: save_file が read_page と同じ条件の一覧に並び、同じ条件の枝でだけ動くこと（秘密の会話では渡さない）。
 - `test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original` — 目的: Knowledge の URL 取り込みで、URL が PDF なら原本ごと既にある PDF の取り込みへ渡り、済めば一時の写しが消えること。
+- `test_knowledge_credential_url_is_rejected_before_fetch`
 
 ### backend/tests/test_usage_placement.py
 
@@ -9487,6 +9555,13 @@
 - `test_maya_duplicate_original_reserves_and_native_edits_are_preserved`
 - `test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib` — Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
 - `test_deepseek_slot_keep_is_not_forced_until_measured` — MAYA_DS4_SLOT_KEEP（会話を取っておく）は、本番で RAM・ディスク・読み直しの時間を測るまで既定で入れない（測ってから入れる決まり）。
+
+### backend/tests/test_watch_manual_normal_fixture.py
+
+目的: 目的: 手動ウォッチを正規の認証済み API と Job から起動できることを確かめる。 根拠: 同期ルートから非同期 Job を起動すると実行ループが無い。 評価: 合成資料の通常実行・重複防止・入庫前の取消。 対象: feature:patents, file:backend/app/patents/router.py, file:backend/app/patents/watch.py
+
+- `test_manual_watch_actual_api_normal`
+- `test_manual_watch_actual_api_cancel_before_ingest`
 
 ### backend/tests/test_watchdog_liveness.py
 
@@ -12006,7 +12081,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 838・試験 7804・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 846・試験 7839・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12372,11 +12447,11 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 33 |
+| `features-registry` | 15 | 39 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 29 | 74 |
+| `knowledge` | 36 | 75 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
@@ -12384,12 +12459,12 @@
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
-| `patents` | 1 | 10 |
+| `patents` | 2 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 7 | 24 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 122 |
+| `self-update` | 7 | 123 |
 | `settings` | 2 | 26 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
@@ -12397,7 +12472,7 @@
 | `standby` | 5 | 1 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
-| `web-egress` | 3 | 17 |
+| `web-egress` | 3 | 18 |
 | `workflows` | 36 | 91 |
 
 試験の無い機能: `memory`

@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+from app.knowledge.source_snapshot import pdfium_input
+
 import asyncio
 import json
 import logging
@@ -366,7 +368,7 @@ async def read_page(pdf_path: Path, item: dict, page_text: str, *, vlm_ok: bool,
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない
-        pdf = pypdfium2.PdfDocument(str(pdf_path))
+        pdf = pypdfium2.PdfDocument(pdfium_input(pdf_path))
         try:
             rotation = pdf[page - 1].get_rotation()
         finally:

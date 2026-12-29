@@ -16,6 +16,8 @@
 """
 from __future__ import annotations
 
+from app.knowledge.source_snapshot import pdfium_input
+
 import asyncio
 import io
 import json
@@ -286,7 +288,7 @@ def render_region(pdf_path: Path, page: int, bbox: list[float] | None, dpi: int 
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない（pdfium_guard）。切り抜き・縮小・符号化はロックの外
-        pdf = pypdfium2.PdfDocument(str(pdf_path))
+        pdf = pypdfium2.PdfDocument(pdfium_input(pdf_path))
         try:
             pg = pdf[page - 1]
             width, height = pg.get_size()

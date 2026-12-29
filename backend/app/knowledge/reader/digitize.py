@@ -11,6 +11,8 @@
 """
 from __future__ import annotations
 
+from app.knowledge.source_snapshot import plumber_input, pdfium_input
+
 import io
 import math
 import re
@@ -42,7 +44,7 @@ def page_words(pdf_path: Path, page: int, *, ocr: bool = True) -> tuple[list[dic
     数字がほとんど無い（画像だけのページ）ときは tesseract の箱を使う。"""
     import pdfplumber
 
-    with pdfplumber.open(str(pdf_path)) as pdf:
+    with pdfplumber.open(plumber_input(pdf_path)) as pdf:
         pg = pdf.pages[page - 1]
         words = [{"text": w["text"], "x0": w["x0"], "x1": w["x1"], "top": w["top"], "bottom": w["bottom"]}
                  for w in pg.extract_words(keep_blank_chars=False, use_text_flow=False)]
@@ -78,7 +80,7 @@ def render(pdf_path: Path, page: int, dpi: int = DPI, *, vector_off: bool = Fals
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない
-        pdf = pypdfium2.PdfDocument(str(pdf_path))
+        pdf = pypdfium2.PdfDocument(pdfium_input(pdf_path))
         try:
             return np.asarray(pdf[page - 1].render(scale=dpi / 72).to_pil().convert("RGB"))
         finally:
@@ -285,7 +287,7 @@ def _vector_paths(pdf_path: Path, page: int) -> list[dict]:
     import pypdfium2 as pdfium
     import pypdfium2.raw as raw
 
-    pdf = pdfium.PdfDocument(str(pdf_path))
+    pdf = pdfium.PdfDocument(pdfium_input(pdf_path))
     out: list[dict] = []
     try:
         pg = pdf[page - 1]

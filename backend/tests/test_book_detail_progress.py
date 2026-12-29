@@ -290,7 +290,7 @@ def test_progress_db_writes_are_throttled(client, monkeypatch):
 
 # ---------------------------------------------------------------- 3b. 取り込みの段とページ
 
-def test_ingest_reports_stage_and_pages(tmp_path, monkeypatch):
+def test_ingest_reports_stage_and_pages(tmp_path, monkeypatch, run_knowledge_job):
     monkeypatch.setenv("CONTROL_DECK_PDF_VLM_TABLES", "0")
     pytest.importorskip("pdfplumber")
     pytest.importorskip("pypdfium2")
@@ -309,24 +309,24 @@ def test_ingest_reports_stage_and_pages(tmp_path, monkeypatch):
     path.write_bytes(_pdf(pages))
     store.create_collection("books", kind="book")
 
-    class Rec:
-        status = "running"
+    from app.jobs import service as jobs
+    calls = []
+    original_progress = jobs.Job.set_progress
 
-        def __init__(self):
-            self.calls = []
+    def record(job, status, completed=None, total=None, **detail):
+        if job.kind == "knowledge.pdf":
+            calls.append((status, completed, total, detail))
+        original_progress(job, status, completed, total, **detail)
 
-        def set_progress(self, status, completed=None, total=None, **detail):
-            self.calls.append((status, completed, total, detail))
-
-    job = Rec()
-    out = asyncio.run(register.ingest_file("books", path, job=job))
-    stages = [d.get("stage") for *_, d in job.calls if d.get("stage")]
+    monkeypatch.setattr(jobs.Job, "set_progress", record)
+    out = run_knowledge_job("knowledge.pdf", lambda job: register.ingest_file("books", path, job=job))
+    stages = [d.get("stage") for *_, d in calls if d.get("stage")]
     assert stages[0] == "text" and "layout" in stages and "index" in stages
     assert set(stages) <= set(ingest.PROGRESS_STAGES)
-    paged = [d for *_, d in job.calls if d.get("pages")]
+    paged = [d for *_, d in calls if d.get("pages")]
     assert paged and all(d["pages"] == 3 and 0 <= d["page"] <= 3 for d in paged)
     assert any(d["stage"] == "text" and d["page"] == 3 for d in paged)
-    assert job.calls[-1][0] == "完了"
+    assert calls[-1][0] == "完了"
     bk = documents.get_document(f"general:{out['doc_id']}")["meta"]["book"]
     assert bk["year"] == 2011 and bk["publisher"] == "Example Press Ltd."          # 取り込みの規則で前付けから取れる
 

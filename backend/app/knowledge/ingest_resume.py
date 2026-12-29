@@ -14,6 +14,10 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
+import json
+import re
 from pathlib import Path
 from typing import Any, Awaitable, Callable
 
@@ -38,41 +42,138 @@ def _source_path(params: dict[str, Any], kinds: tuple[str, ...], key_path: str, 
     path = str(params.get(key_path) or "")
     if not path:
         raise ValueError("取り込むファイルの記録がありません")
+    if Path(path).resolve().is_relative_to(upload.root().resolve()):
+        raise ValueError("一時アップロードは元の取り込み情報が必要です")
     if not Path(path).is_file():
         raise ValueError("取り込むファイルが見つかりません")
-    return Path(path)
+    from app.files.service import resolve
+
+    return resolve(path)
+
+
+def _scope_digest(scope):
+    from app.security.crypto import keyed_digest
+
+    if scope.actor is None:
+        raise ValueError("取り込み元の利用者を確認できません")
+    # A request and its admitted Job have different actor prefixes. The
+    # collection incarnation, policy epoch and authenticated account fields
+    # must remain identical through the queue and every resumed Job.
+    material = [scope.collection, scope.scope[:2], scope.scope[2].hex(),
+                scope.stamp[0].hex(), scope.stamp[1], scope.actor[2:]]
+    return keyed_digest("knowledge-pdf-scope-v1", json.dumps(material, default=str, sort_keys=True), length=64)
+
+
+def _file_sha(path: Path) -> str:
+    from app.knowledge import upload
+    from app.knowledge.pdf_ingest import MAX_PDF_BYTES
+
+    maximum = MAX_PDF_BYTES if path.suffix.lower() == ".pdf" else upload.max_bytes()
+    size = 0
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            size += len(chunk)
+            if size > maximum:
+                raise ValueError("取り込む原本が大きすぎます")
+            digest.update(chunk)
+    return digest.hexdigest()
 
 
 def pdf_params(*, collection: str, path: Path, upload_id: str, user_id: int, title: str, describe_figures: bool,
-               quality: str | None, exclusive: bool, url: str = "") -> dict[str, Any]:
-    return {"collection": collection, "path": "" if upload_id else str(path), "upload_id": upload_id, "user_id": int(user_id),
-            "name": path.name, "title": title, "describe_figures": bool(describe_figures), "quality": quality,
-            "exclusive": bool(exclusive), **({"url": url} if url else {})}
+               quality: str | None, exclusive: bool, url_origin=None) -> dict[str, Any]:
+    params = {"collection": collection, "path": "" if upload_id else str(path), "upload_id": upload_id, "user_id": int(user_id),
+              "name": path.name, "title": title, "describe_figures": bool(describe_figures), "quality": quality,
+              "exclusive": bool(exclusive)}
+    if url_origin is not None:
+        return {**params, "url_origin": url_origin}
+    from app.knowledge import intake
+
+    # Record authority BEFORE queuing; a replacement while waiting cannot
+    # obtain new authority just by starting the Job later.
+    scope = intake.capture_processing_scope(collection, request_user_id=user_id)
+    actual = _source_path(params, ("pdf", "epub"), "path", "upload_id")
+    params["source_sha"] = _file_sha(actual)
+    intake.verify_processing_scope(scope, request_user_id=user_id)
+    params["authority"] = _scope_digest(scope)
+    return params
 
 
-def pdf_runner(params: dict[str, Any]) -> Runner:
+_PDF_RESUME_ERROR = "元の取り込み情報を確認できません。もう一度原本を選んでください"
+
+
+def _resume_mac(params, job_id):
+    from app.security.crypto import keyed_digest
+
+    material = {k: v for k, v in params.items() if k != "resume_mac"}
+    return keyed_digest("knowledge-pdf-resume-v1", json.dumps([job_id, KIND_PDF, material], sort_keys=True), length=64)
+
+
+def _valid_seal(params, job_id):
+    return (isinstance(params.get("resume_mac"), str)
+            and params.get("sealed_job_id") == job_id
+            and hmac.compare_digest(params["resume_mac"], _resume_mac(params, job_id)))
+
+
+def _bind_pdf_resume(params, job, predecessor):
+    _verify_source_owner(job, params, KIND_PDF)
+    if ("url_origin" in params or "url" in params
+            or any(not isinstance(params.get(key), str) or not re.fullmatch(r"[0-9a-f]{64}", params[key])
+                   for key in ("authority", "source_sha"))):
+        raise ValueError(_PDF_RESUME_ERROR)
+    if predecessor is not None:
+        row = jobs._db_get(predecessor)
+        if (not row or row.get("status") != "interrupted" or row.get("kind") != KIND_PDF
+                or row.get("owner_user_id") != job.owner_user_id or not _valid_seal(params, predecessor)):
+            raise ValueError(_PDF_RESUME_ERROR)
+    elif "resume_mac" in params or "sealed_job_id" in params:
+        raise ValueError(_PDF_RESUME_ERROR)
+    params["sealed_job_id"] = job.id
+    params["resume_mac"] = _resume_mac(params, job.id)
+
+
+def _verify_source_owner(job: jobs.Job, params: dict[str, Any], kind: str) -> None:
+    owner = params.get("user_id")
+    if (not isinstance(owner, int) or isinstance(owner, bool) or owner <= 0
+            or job.owner_user_id != owner or job.kind != kind):
+        raise ValueError("取り込み元と実行する利用者が一致しません")
+
+
+def pdf_runner(params: dict[str, Any], *, processing_scope=None) -> Runner:
     """本・PDF（collections/{name}/pdf-jobs と books/pdf-jobs）の取り込み。最初の実行も再開も同じ runner。"""
     from app.knowledge import upload
 
     collection = str(params.get("collection") or "")
     if not collection:
         raise ValueError("取り込み先の資料集の記録がありません")
-    path = _source_path(params, ("pdf", "epub"), "path", "upload_id")
     upload_id = str(params.get("upload_id") or "")
     title = str(params.get("title") or "")
     describe_figures = bool(params.get("describe_figures", True))
     quality = params.get("quality") if isinstance(params.get("quality"), str) else None
     exclusive_flag = bool(params.get("exclusive"))
-    url = str(params.get("url") or "")          # URL から取った物だけ（出典に残し、同じ URL は置き換える）
-    origin = {"source": url, "url": url, "ext_id": f"web:{url}"} if url else {}
-
     async def run(job: jobs.Job) -> dict:
+        from app.knowledge import intake, url_origin
+        origin = url_origin.resume_origin(params, scope=processing_scope, job=job)
+        _verify_source_owner(job, params, KIND_URL if origin else KIND_PDF)
         from app.knowledge.reader import exclusive, register
+
+        scope = processing_scope or await asyncio.to_thread(intake.capture_processing_scope, collection, job=job)
+        await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+        if origin:
+            path = await asyncio.to_thread(upload.resolve, upload_id, job.owner_user_id, kinds=("pdf",), url_origin=params["url_origin"])
+        else:
+            if not _valid_seal(params, job.id) or not hmac.compare_digest(params["authority"], _scope_digest(scope)):
+                raise ValueError(_PDF_RESUME_ERROR)
+            path = await asyncio.to_thread(_source_path, params, ("pdf", "epub"), "path", "upload_id")
+            if not hmac.compare_digest(params["source_sha"], await asyncio.to_thread(_file_sha, path)):
+                raise ValueError(_PDF_RESUME_ERROR)
+            await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+            origin = {"expected_source_sha": params["source_sha"]}
 
         try:
             # 資料集の種類（論文・本）で入口の方針と読み取りの profile が決まる（reader/register.py）。それ以外は従来の PDF の取り込み
             async with exclusive.hold(exclusive_flag):
-                return await register.ingest_file(collection, path, title=title, describe_figures=describe_figures, job=job, quality=quality, **origin)
+                return await register.ingest_file(collection, path, title=origin.get("url", title), describe_figures=describe_figures, job=job, quality=quality, processing_scope=scope, **origin)
         finally:
             if upload_id and not _keep_upload(job):
                 await asyncio.to_thread(upload.discard, upload_id)   # 原本は取り込みが blob へ残す。一時の写しは終わったときだけ消す
@@ -96,6 +197,7 @@ def standard_runner(params: dict[str, Any]) -> Runner:
         fields[key] = str(fields.get(key) or "")
 
     async def run(job: jobs.Job) -> dict:
+        _verify_source_owner(job, params, KIND_STANDARD)
         try:
             return await standards.register(text="", pdf_path=str(path), job=job, **fields)
         finally:
@@ -135,5 +237,5 @@ def referenced_upload_ids() -> set[str]:
 
 KIND_URL = "rag.ingest_url"       # 公開の URL からの取り込み（workflows/knowledge_router）。遅い相手に Job の枠を占められないように数を絞る
 jobs.limit_active(KIND_URL, 2)
-jobs.register_resumable(KIND_PDF, pdf_runner, title=pdf_title, cleanup=_discard_cleanup("upload_id"))
+jobs.register_resumable(KIND_PDF, pdf_runner, title=pdf_title, cleanup=_discard_cleanup("upload_id"), bind=_bind_pdf_resume)
 jobs.register_resumable(KIND_STANDARD, standard_runner, title=standard_title, cleanup=_discard_cleanup("pdf_upload_id"))

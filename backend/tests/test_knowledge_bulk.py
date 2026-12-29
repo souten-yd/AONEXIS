@@ -975,3 +975,28 @@ def test_csv_field_limit_is_not_restored_mid_import(monkeypatch, tmp_path):
     store.create_collection("docs")
     asyncio.run(bulk.import_file("docs", _write(tmp_path / "a.ndjson", [{"title": "A", "text": "a"}])))
     assert csv.field_size_limit() >= bulk.MAX_LINE_CHARS
+
+
+def test_url_origin_durable_list_export_and_query_identity(open_export):
+    from app.knowledge import store, bulk, url_origin
+    store.create_collection("url-origin-fixture")
+    a = "https://example.invalid/doc?id=11"
+    b = "https://example.invalid/doc?id=12"
+    for u in (a, b, a):
+        url_origin.validate_request(u)
+        origin = url_origin.authorize(u, "url-origin-fixture", 1).origin.fields()
+        store.add_document("url-origin-fixture", [store.NewChunk("fixture")], body="fixture",
+                           title="fixture", source=origin["url"], **origin)
+    rows = store.list_documents("url-origin-fixture")
+    assert len(rows) == 2 and len({r["ext_id"] for r in rows}) == 2
+    assert all(r["source"] == r["url"] == "https://example.invalid/" for r in rows)
+    exported = b"".join(bulk.iter_export("url-origin-fixture"))
+    assert b"id=11" not in exported and b"id=12" not in exported
+    store.add_document("url-origin-fixture", [store.NewChunk("legacy")], body="legacy", title="legacy", ext_id="web:" + a)
+    with pytest.raises(ValueError, match="旧形式"):
+        url_origin.reject_legacy("url-origin-fixture", a)
+    for raw in ("https://example.invalid/doc?token=SECRET", "https://user:pass@example.invalid/doc",
+                "https://example.invalid/doc?sig=SECRET"):
+        with pytest.raises(ValueError) as exc:
+            url_origin.validate_request(raw)
+        assert "SECRET" not in str(exc.value) and "pass" not in str(exc.value)

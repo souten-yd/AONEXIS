@@ -2,7 +2,10 @@
 扱いの既定（守る資料）は intake の方針の値で決める（reader/register.py → intake）。ここは判定しない。"""
 from __future__ import annotations
 
+from app.knowledge.source_snapshot import pdfium_input
+
 import re
+import io
 import time
 import zipfile
 from pathlib import Path
@@ -20,7 +23,7 @@ def pdf_toc(path: Path) -> list[dict]:
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない
-        pdf = pypdfium2.PdfDocument(str(path))
+        pdf = pypdfium2.PdfDocument(pdfium_input(path))
         try:
             out = []
             for bm in pdf.get_toc(max_depth=2):
@@ -39,7 +42,7 @@ def pdf_info(path: Path) -> dict:
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない
-        pdf = pypdfium2.PdfDocument(str(path))
+        pdf = pypdfium2.PdfDocument(pdfium_input(path))
         try:
             md = pdf.get_metadata_dict()
             return {"title": (md.get("Title") or "").strip(), "author": (md.get("Author") or "").strip()}
@@ -199,7 +202,7 @@ class _Text:
         return re.sub(r"\n\s*\n+", "\n\n", text).strip(), self.heading
 
 
-def read_epub(path: Path, *, max_bytes: int = 200 * 1024 * 1024) -> dict:
+def read_epub(path: Path | io.BytesIO, *, max_bytes: int = 200 * 1024 * 1024) -> dict:
     """EPUB を読む。戻り {metadata{title,authors,publisher,year,isbn,language}, chapters[{title, href, text}]}。
     zip 爆弾を避けるため、展開後の合計に上限（max_bytes）。暗号化（DRM）された EPUB は読めない。"""
     with zipfile.ZipFile(path) as z:

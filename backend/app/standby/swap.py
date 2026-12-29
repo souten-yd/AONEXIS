@@ -274,6 +274,13 @@ def at_startup() -> None:
             logger.warning("入れ替えの支度の途中で止まっていました。いまのデータのまま起動します")
             discard()
         return
+    # Startup, before the DB opens: a new (or returned) dataset is a new
+    # authority context even when its archived collection generations match.
+    # Persist the machine-local fence before any file move. An error here
+    # stops startup without activating data; an interrupted swap retries it.
+    from app.knowledge.access_gate import invalidate_for_storage_activation
+
+    invalidate_for_storage_activation()
     try:
         if step in ("armed", "moving"):
             if step == "armed":

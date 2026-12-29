@@ -18,7 +18,7 @@ import pytest
 
 from app.config import data_dir
 from app.jobs import service as jobs
-from app.knowledge import ingest_resume, store, upload
+from app.knowledge import ingest_resume, intake, store, upload
 from app.knowledge.reader import register
 from tests.test_jobs_persistence import _admin_id, _job_row, _run, _use_tmp_resume_dir
 
@@ -29,6 +29,7 @@ PDF = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 def fresh(client, monkeypatch, tmp_path):
     shutil.rmtree(data_dir() / "knowledge", ignore_errors=True)
     store._schema_ready.clear()
+    intake.create_collection("books", shard="general", kind="book", policy_kind="book")
     monkeypatch.setattr(jobs, "_shutdown_started", False)
     root = _use_tmp_resume_dir(monkeypatch, tmp_path)
     yield root

@@ -3,6 +3,8 @@
 （扱いの判定は intake。reader/register.py が入口へ渡す 1 か所）。"""
 from __future__ import annotations
 
+from app.knowledge.source_snapshot import plumber_input
+
 import re
 from pathlib import Path
 
@@ -39,7 +41,7 @@ def _title_from_words(words: list[dict]) -> str:
 def first_page_words(pdf_path: Path) -> list[dict]:
     import pdfplumber
 
-    with pdfplumber.open(str(pdf_path)) as pdf:
+    with pdfplumber.open(plumber_input(pdf_path)) as pdf:
         page = pdf.pages[0]
         # 縦書き・回転した文字（arXiv の余白の印「arXiv:… [cs.CL] 日付」など）は題名の候補から外す
         return [{"text": w["text"], "x0": w["x0"], "top": w["top"], "bottom": w["bottom"], "size": w["bottom"] - w["top"]}

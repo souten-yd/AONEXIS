@@ -649,6 +649,7 @@ async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: Us
     from app.files.service import FileAccessError, resolve
     from app.jobs import service as jobs
     from app.workflows import rag
+    from app.knowledge.upload import UploadError
 
     if bool(body.path.strip()) == bool(body.upload_id.strip()):
         raise HTTPException(status_code=422, detail="ファイルを選んでください（端末のファイルかサーバーのパスのどちらか 1 つ）")
@@ -668,10 +669,14 @@ async def _start_pdf_job(name: str, body: PdfJobBody, request: Request, user: Us
 
     # 再起動で中断されても続きから作り直せる（knowledge/ingest_resume.py。Job 基盤の再開の仕組み）。端末から送ったファイルは
     # 取り込みが終わるまで消さない。
-    params = ingest_resume.pdf_params(collection=name, path=path, upload_id=body.upload_id, user_id=user.id, title=body.title,
-                                      describe_figures=body.describe_figures, quality=quality, exclusive=body.exclusive)
-    job = jobs.create(ingest_resume.KIND_PDF, ingest_resume.pdf_title(params), ingest_resume.pdf_runner(params),
-                      owner_user_id=user.id, resume=params)
+    try:
+        params = await asyncio.to_thread(ingest_resume.pdf_params, collection=name, path=path, upload_id=body.upload_id,
+                                         user_id=user.id, title=body.title, describe_figures=body.describe_figures,
+                                         quality=quality, exclusive=body.exclusive)
+        job = jobs.create(ingest_resume.KIND_PDF, ingest_resume.pdf_title(params), ingest_resume.pdf_runner(params),
+                          owner_user_id=user.id, resume=params)
+    except (OSError, ValueError, store.KnowledgeError, FileAccessError, UploadError):
+        raise HTTPException(status_code=409, detail="原本または取り込み先の状態を確認できません") from None
     audit.record(db, "knowledge.add_pdf", user=user, resource_type="knowledge", resource_id=name, request=request,
                  metadata={"job_id": job.id, "file": path.name, "quality": quality or "default", "via": "upload" if body.upload_id else "path"})
     return {"job_id": job.id}

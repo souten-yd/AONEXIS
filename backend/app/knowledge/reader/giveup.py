@@ -59,7 +59,7 @@ def _webp(pdf_path: Path, page: int, bbox: list[float] | None) -> bytes:
     return docextract.to_webp(Image.open(io.BytesIO(png)))
 
 
-async def keep_images(pdf_path: Path, pages: list[dict], graph_giveups: list[dict], put_blob, store_fulltext: bool) -> dict:
+async def keep_images(pdf_path: Path, pages: list[dict], graph_giveups: list[dict], put_blob, store_fulltext: bool, *, stage_check=None) -> dict:
     """断念した枠の画像を保存し、block に印・理由・画像の id を付ける。put_blob(data) -> sha256（呼び出し側が shard を束ねる）。
     戻り {"images": {fig_id: sha256}, "tables": 件数, "graphs": 件数, "reasons": {理由: 件数}}。
     store_fulltext が偽なら何も保存しない（本文を保存できない文書は画像も置かない）。"""
@@ -69,6 +69,8 @@ async def keep_images(pdf_path: Path, pages: list[dict], graph_giveups: list[dic
     by_n = {p["n"]: p for p in pages}
 
     async def save(fid: str, n: int, bbox) -> bool:
+        if stage_check is not None:
+            await asyncio.to_thread(stage_check)
         try:
             data = await asyncio.to_thread(_webp, pdf_path, n, bbox)
             out["images"][fid] = await asyncio.to_thread(put_blob, data)

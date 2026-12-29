@@ -323,14 +323,7 @@ def test_only_public_us_gov_standards_are_the_exception_for_registered_documents
                                              "meta": {"policy": {"protected": True, "store_fulltext": True}}})
 
 
-class _Job:
-    status = "running"
-
-    def set_progress(self, *a, **k):
-        pass
-
-
-def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, monkeypatch, no_embed):
+def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, monkeypatch, no_embed, run_knowledge_job):
     from app.knowledge import table_refine
 
     asked = []
@@ -353,7 +346,7 @@ def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, mo
     assert first == 1                                                           # 取り込みで 1 回（prohibited は渡さない）
     plan = table_refine.plan()
     assert plan["done"] == 1 and plan["blocked"] == 1 and plan["todo"] == 0     # 今の規則で読み済みは飛ばす
-    out = asyncio.run(table_refine.run_job(_Job()))
+    out = run_knowledge_job("knowledge.table_refine", lambda job: table_refine.run_job(job))
     assert out["total"] == 0 and len(asked) == first
     # 古い規則の版で読んだ文書は対象になり、読み直しで版が付く。local_only は force でも渡さない
     shard, doc_id = "general", next(int(r.split(":")[1]) for r in table_refine.targets()["done"])
@@ -364,13 +357,13 @@ def test_refine_job_is_idempotent_and_never_sends_blocked_documents(tmp_path, mo
 
     store.update_meta(shard, doc_id, old)
     assert table_refine.plan()["todo"] == 1
-    out = asyncio.run(table_refine.run_job(_Job()))
+    out = run_knowledge_job("knowledge.table_refine", lambda job: table_refine.run_job(job))
     assert out["done"] == 1 and len(asked) == first + 1
     assert table_refine.plan()["todo"] == 0
-    out = asyncio.run(table_refine.run_job(_Job(), force=True))
+    out = run_knowledge_job("knowledge.table_refine", lambda job: table_refine.run_job(job, force=True))
     assert out["total"] == 1 and len(asked) == first + 2                        # blocked は force でも対象にならない
     blocked_ref = table_refine.targets(True)["blocked"][0]
-    out = asyncio.run(table_refine.run_job(_Job(), [blocked_ref], force=True))
+    out = run_knowledge_job("knowledge.table_refine", lambda job: table_refine.run_job(job, [blocked_ref], force=True))
     assert out["blocked"] == 1 and len(asked) == first + 2
 
 

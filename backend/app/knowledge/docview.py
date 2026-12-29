@@ -10,6 +10,7 @@ import functools
 import json
 import threading
 from collections import OrderedDict
+from contextlib import closing
 import logging
 from pathlib import Path
 
@@ -38,24 +39,29 @@ def expand(layout: dict) -> dict:
     return layout
 
 
-def save_layout(shard: str, doc_id: int, result: docextract.Result, figure_shas: dict[str, str] | None = None) -> dict:
+def save_layout(shard: str, doc_id: int, result: docextract.Result, figure_shas: dict[str, str] | None = None,
+                *, receipt: store.AssetIncarnation | None = None) -> dict:
     """レイアウトと図を保存する。前の版があれば置き換える（blob は共有されうるので消さない）。
     figure_shas: 塊ごとに先に blob へ置いた図（id -> sha256。メモリに図を溜めない大きな文書用）。"""
+    if receipt is not None and (receipt.shard, receipt.doc_id) != (shard, doc_id):
+        raise store.KnowledgeError("配置の保存先が文書と一致しません")
+    if receipt is not None:
+        with store.asset_publication(receipt):
+            pass
     figs = {fid: store.put_blob(shard, data, "image/webp", role="figure") for fid, data in result.figures.items()}
     figs.update(figure_shas or {})
     body = json.dumps(compact(result.layout), ensure_ascii=False, separators=(",", ":")).encode()
     sha = store.put_blob(shard, body, "application/json", role="extraction")
-    conn = store.connect(shard)
-    try:
+    scope = store.asset_publication(receipt) if receipt is not None else closing(store.connect(shard))
+    with scope as conn:
         conn.execute("DELETE FROM document_assets WHERE doc_id=? AND role IN (?,?)", (doc_id, LAYOUT_ROLE, FIGURE_ROLE))
         conn.execute("INSERT INTO document_assets(doc_id, sha256, role, ord, meta) VALUES(?,?,?,?,?)",
                      (doc_id, sha, LAYOUT_ROLE, 0, json.dumps({"engine": result.layout.get("engine"),
                                                               "version": result.layout.get("version")})))
         conn.executemany("INSERT INTO document_assets(doc_id, sha256, role, ord, meta) VALUES(?,?,?,?,?)",
                          [(doc_id, s, FIGURE_ROLE, i, json.dumps({"fig_id": fid})) for i, (fid, s) in enumerate(figs.items())])
-        conn.commit()
-    finally:
-        conn.close()
+        if receipt is None:
+            conn.commit()
     return {"layout_sha": sha, "figures": len(figs), "layout_bytes": len(body),
             "figure_bytes": result.stats.get("figure_bytes", sum(len(v) for v in result.figures.values()))}
 

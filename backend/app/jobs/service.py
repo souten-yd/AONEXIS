@@ -382,6 +382,7 @@ def _write_row(job: Job, finished: bool) -> None:
 # 裏で作り直す。ランタイム（Strata・Maya・HF）ごとに仕組みを作らない。
 
 ResumeFactory = Callable[[dict[str, Any]], Callable[[Job], Awaitable[Any]]]
+ResumeBinder = Callable[[dict[str, Any], Job, str | None], None]
 
 
 @dataclass(frozen=True)
@@ -393,6 +394,7 @@ class _ResumableKind:
     # 再開で途中ファイルを残す契約を持つ種類（hf 取得など）だけが登録する。
     cleanup: Callable[[dict[str, Any]], None] | None = None
     keep_partial: bool = False      # 自動の再開を諦めても、途中のファイルを残す（もう一度始めると続きに使う種類）
+    bind: ResumeBinder | None = None
 
 
 _resumable_kinds: dict[str, _ResumableKind] = {}
@@ -412,6 +414,7 @@ def register_resumable(
     title: Callable[[dict[str, Any]], str],
     cleanup: Callable[[dict[str, Any]], None] | None = None,
     keep_partial: bool = False,
+    bind: ResumeBinder | None = None,
 ) -> None:
     """再起動後に続きから作り直せる Job の種類を登録する（モジュールの読み込み時に呼ぶ）。
 
@@ -419,7 +422,7 @@ def register_resumable(
     cleanup は明示的な取り消しのときに、その Job の引数から所有する途中ファイルを消す
     （停止・再起動では呼ばない）。自動の再開を諦めたとき（回数・期限）にも呼ぶ。keep_partial なら、そのときは残す。
     """
-    _resumable_kinds[kind] = _ResumableKind(factory=factory, title=title, cleanup=cleanup, keep_partial=keep_partial)
+    _resumable_kinds[kind] = _ResumableKind(factory=factory, title=title, cleanup=cleanup, keep_partial=keep_partial, bind=bind)
 
 
 def _resume_dir() -> Path:
@@ -679,6 +682,7 @@ async def resume_after_startup() -> list[str]:
                 resume=params,
                 _resume_attempts=int(item["attempts"]) + (0 if planned else 1),
                 _resume_created_at=float(item["created_at"]),
+                _resume_previous_id=item["job_id"],
             )
         except Exception as exc:  # noqa: BLE001 - 1 件の失敗で起動後の再開全体を止めない
             logger.exception("再開する Job を作れませんでした (%s)", item["job_id"])
@@ -705,6 +709,7 @@ def create(
     resume: dict | None = None,
     _resume_attempts: int = 0,
     _resume_created_at: float | None = None,
+    _resume_previous_id: str | None = None,
 ) -> Job:
     """ジョブをpriority queueへ登録する。同一owner/kind/keyの有効結果は再利用する。
 
@@ -730,6 +735,14 @@ def create(
         idempotency_key=idempotency_key, priority=priority,
         resumable=resume is not None,
     )
+    if resume is not None:
+        spec = _resumable_kinds.get(kind)
+        if spec is not None and spec.bind is not None:
+            # Both initial creation and resumption bind the exact record before
+            # it is persisted and the runner is dispatched. Only the core
+            # service passes the predecessor id; do not expose it as an API.
+            spec.bind(resume, job, _resume_previous_id)
+            json.dumps(resume, ensure_ascii=False)
     resource_request = resource(job.id) if resource is not None else None
     if resource_request is not None and resource_request.job_id != job.id:
         raise ValueError("resource requestのjob_idが作成jobと一致しません")
@@ -1454,6 +1467,7 @@ async def _resume_stopped_unlocked(job_id: str) -> Job:
         resume=doc["params"],
         _resume_attempts=int(doc["attempts"]),
         _resume_created_at=float(doc["created_at"]),
+        _resume_previous_id=job_id,
     )
     await asyncio.to_thread(_close_resume, job_id, f"Job {job.id} で続きから再開しました")
     return job

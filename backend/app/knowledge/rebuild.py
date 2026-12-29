@@ -150,12 +150,24 @@ async def _reembed(ref: str) -> int:
 
 
 async def _reingest(ref: str, describe_figures: bool, force: bool = False, quality: str | None = None, job=None) -> str:
-    from app.knowledge import ingest
+    from app.knowledge import ingest, source_snapshot, access_gate
 
-    doc = await asyncio.to_thread(documents.get_document, ref)
-    original = next(a for a in doc["assets"] if a["role"] == "original")
-    path = store.blob_path(original["sha256"])
-    from app.knowledge import intake
+    # The first lookup selects a collection only. Re-read the admitted
+    # document and generation in the same transaction after actor validation.
+    initial = await asyncio.to_thread(documents.get_document, ref)
+    scope = await asyncio.to_thread(intake.capture_processing_scope, initial["collection"], job=job)
+    doc, expectation = await asyncio.to_thread(documents.capture_rebuild_document, ref, scope.scope)
+    originals = [a for a in doc["assets"] if a["role"] == "original"]
+    if len(originals) != 1 or originals[0]["mime"] != "application/pdf":
+        raise store.KnowledgeError("作り直す原本を確認できません")
+    original = originals[0]
+    await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+    if not access_gate.decide(doc, tier="human", locked=False, purpose="store").visible:
+        raise store.KnowledgeError("現在の資料の規則では原本を読み直せません")
+    await asyncio.to_thread(store.verify_rebuild_source, doc["collection"], expectation)
+    path = await asyncio.to_thread(source_snapshot.capture, store.blob_path(original["sha256"]), expected_sha=original["sha256"], file_kind=".pdf")
+    await asyncio.to_thread(intake.verify_processing_scope, scope, job=job)
+    await asyncio.to_thread(store.verify_rebuild_source, doc["collection"], expectation)
 
     # 規格は登録のときの入手経路などから入口で判定し直す（判定は intake の中だけ）
     license_input = intake.license_from_meta(doc["meta"])
@@ -163,7 +175,7 @@ async def _reingest(ref: str, describe_figures: bool, force: bool = False, quali
     result = await ingest.ingest_pdf(doc["collection"], path, title="", ext_id=doc["ext_id"],
                                      sensitivity=doc["sensitivity"], ai_use=doc["ai_use"], describe_figures=describe_figures,
                                      kind="rebuild", allow_public=True,
-                                     force=force, quality=quality, job=job, **extra)
+                                     force=force, quality=quality, job=job, expected_source_sha=original["sha256"], rebuild_source=expectation, processing_scope=scope, **extra)
     new_ref = f"{documents.parse_ref(ref)[0]}:{result['doc_id']}"
     if new_ref != ref:
         await asyncio.to_thread(_repoint, ref, new_ref)
@@ -214,7 +226,7 @@ async def apply(*, describe_figures: bool = True, job=None, changed_only: bool =
         if job is not None:
             job.set_progress(f"PDF を作り直しています（{done + 1}/{total}）", done, total)
         try:
-            out["reingested"].append(await _reingest(ref, describe_figures, force=changed_only, quality=quality))
+            out["reingested"].append(await _reingest(ref, describe_figures, force=changed_only, quality=quality, job=job))
         except Exception as exc:  # noqa: BLE001 - 1 件の失敗で全体を止めない（結果に残す）
             out["errors"].append({"ref": ref, "error": str(exc)[:200]})
         done += 1
@@ -222,7 +234,7 @@ async def apply(*, describe_figures: bool = True, job=None, changed_only: bool =
         if job is not None:
             job.set_progress(f"図表を読み取っています（{done + 1}/{total}）", done, total)
         try:
-            out.setdefault("described", []).append(await _reingest(ref, True, force=True))
+            out.setdefault("described", []).append(await _reingest(ref, True, force=True, job=job))
         except Exception as exc:  # noqa: BLE001
             out["errors"].append({"ref": ref, "error": str(exc)[:200]})
         done += 1

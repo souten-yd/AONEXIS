@@ -221,6 +221,29 @@ def admin_client(client):
     return client
 
 
+@pytest.fixture
+def run_knowledge_job(admin_client):
+    """Use the normal queue and authenticated test owner for reader work."""
+    import asyncio
+
+    from app.jobs import service as jobs
+    from app.models import User
+
+    with SessionLocal() as db:
+        owner = db.query(User).filter(User.username == "admin").one().id
+
+    async def start(kind, runner):
+        job = jobs.create(kind, "fixture reader", runner, owner_user_id=owner)
+        for _ in range(2000):
+            if job.status not in ("queued", "running"):
+                break
+            await asyncio.sleep(.005)
+        assert job.status == "succeeded", job.error
+        return job.result
+
+    return lambda kind, runner: admin_client.portal.call(start, kind, runner)
+
+
 @pytest.fixture(autouse=True)
 def _notify_at_noon():
     """通知のお休みモード（既定 22:00〜07:00）で、夜に流した試験だけ落ちないよう、時計を昼に固定する。

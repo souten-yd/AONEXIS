@@ -20,6 +20,8 @@
 """
 from __future__ import annotations
 
+from app.knowledge.source_snapshot import plumber_input, pdfium_input
+
 import html as _html
 import io
 import logging
@@ -121,7 +123,7 @@ def render_page_image(pdf_path: Path, page: int, *, max_width: int = PAGE_MAX_WI
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:  # pdfium はスレッド安全でない（pdfium_guard）
-        pdf = pdfium.PdfDocument(str(pdf_path))
+        pdf = pdfium.PdfDocument(pdfium_input(pdf_path))
         try:
             if not 1 <= page <= len(pdf):
                 raise ValueError("ページがありません")
@@ -444,12 +446,11 @@ def extract(path: Path, *, max_pages: int | None = None, ocr: bool = True,
     table_base: 表の id の通し番号の開始（塊をまたいで id が重ならないように）。
     text_only: 文章だけ（段組・読む順は同じ。表の罫線検出・図の切り出し・画像化をしない＝速い。表・図の中の文字も本文の行として残る）。"""
     pdfplumber, pdfium, _ = _deps()
-    path = Path(path)
-    pdf = pdfplumber.open(str(path))
+    pdf = pdfplumber.open(plumber_input(path))
     from app.knowledge.pdfium_guard import PDFIUM_LOCK
 
     with PDFIUM_LOCK:
-        rpdf = pdfium.PdfDocument(str(path))
+        rpdf = pdfium.PdfDocument(pdfium_input(path))
     try:
         total = len(pdf.pages)
         count = min(total, max_pages) if max_pages else total

@@ -23,9 +23,11 @@ import time
 import shutil
 import tempfile
 from dataclasses import dataclass, field
+from contextlib import contextmanager
 from pathlib import Path
 
 from app.config import data_dir
+from app.knowledge.source_snapshot import SourceSnapshot
 
 logger = logging.getLogger("control_deck.knowledge.pdf")
 
@@ -71,11 +73,11 @@ class Extracted:
         return "\n\n".join(f"〔p.{p.number}〕\n{p.text.strip()}" for p in self.pages if p.text.strip())
 
 
-async def _run(*argv: str, timeout: int = 120, cwd: Path | None = None) -> tuple[int, bytes, bytes]:
+async def _run(*argv: str, timeout: int = 120, cwd: Path | None = None, input_data: bytes | None = None) -> tuple[int, bytes, bytes]:
     proc = await asyncio.create_subprocess_exec(*argv, cwd=cwd, stdout=asyncio.subprocess.PIPE,
-                                                stderr=asyncio.subprocess.PIPE)
+                                                stderr=asyncio.subprocess.PIPE, stdin=asyncio.subprocess.PIPE if input_data is not None else None)
     try:
-        out, err = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        out, err = await asyncio.wait_for(proc.communicate(input_data) if input_data is not None else proc.communicate(), timeout=timeout)
     except asyncio.TimeoutError:
         raise PdfError(f"{Path(argv[0]).name} が時間内に終わりませんでした")
     finally:
@@ -83,6 +85,12 @@ async def _run(*argv: str, timeout: int = 120, cwd: Path | None = None) -> tuple
             proc.kill()
             await proc.wait()
     return proc.returncode or 0, out, err
+
+
+async def _run_pdf(source, *before: str, after: tuple[str, ...] = (), timeout: int = 120):
+    if isinstance(source, SourceSnapshot):
+        return await _run(*before, "-", *after, timeout=timeout, input_data=source.data)
+    return await _run(*before, str(source), *after, timeout=timeout)
 
 
 def _require(tool: str) -> str:
@@ -102,17 +110,19 @@ def chunk_ranges(total: int, size: int | None = None) -> list[tuple[int, int]]:
 
 async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None, ocr_limit: int | None = None,
                   images: bool = True, chunk_pages: int | None = None, on_chunk=None,
-                  checkpoint_dir: Path | None = None) -> Extracted:
+                  checkpoint_dir: Path | None = None, stage_check=None) -> Extracted:
     """PDF から文字を取り出す（PDF の読みはここだけ。知識の取り込み・チャットの添付・Web 調査が共通で使う）。
 
     max_pages: 先頭の何ページまで読むか（超えても失敗にせず打ち切る。チャット・Web 用）。ocr_limit: OCR をかける最大ページ数。
     images: 埋め込み画像・図表ページの検出（知識の取り込みだけ。文字だけ欲しい経路は False で速くする）。"""
+    check = stage_check or (lambda: None)
+    await asyncio.to_thread(check)
     data = await asyncio.to_thread(path.read_bytes)
     if len(data) > MAX_PDF_BYTES:
         raise PdfError("PDF は 100MiB 以内にしてください")
     if not data.startswith(b"%PDF"):
         raise PdfError("PDF ではありません")
-    code, out, err = await _run(_require("pdfinfo"), str(path), timeout=30)
+    code, out, err = await _run_pdf(path, _require("pdfinfo"), timeout=30)
     if code != 0:
         msg = err.decode("utf-8", "replace")
         raise PdfError("パスワード付きの PDF は読めません" if "ncrypt" in msg or "assword" in msg else "PDF を読めませんでした")
@@ -135,16 +145,19 @@ async def extract(path: Path, *, ocr: bool = True, max_pages: int | None = None,
     sha = hashlib.sha256(data).hexdigest()
     del data
     for first, last in ranges:
+        await asyncio.to_thread(check)
         cached = _load_chunk(checkpoint_dir, first, last)
         if cached is not None:
             chunk = [Page(n, t, m) for n, t, m in cached]
         else:
             chunk = await _extract_chunk(path, first, last, ocr=ocr, ocr_limit=ocr_limit, tmp_root=tmp_root)
+            await asyncio.to_thread(check)
             _save_chunk(checkpoint_dir, first, last, chunk)
         for page in chunk:
             page.has_images = page.number in image_pages
         pages.extend(chunk)
         if images and len(embedded) < MAX_EMBEDDED_IMAGES:
+            await asyncio.to_thread(check)
             with tempfile.TemporaryDirectory(dir=tmp_root) as tmp:
                 embedded += (await _embedded_images(path, Path(tmp), first, last))[: MAX_EMBEDDED_IMAGES - len(embedded)]
         if time.monotonic() - started > WARN_SECONDS and not any("時間" in n for n in notices):
@@ -174,16 +187,16 @@ def is_two_column(text: str) -> bool:
 
 async def _extract_chunk(path: Path, first: int, last: int, *, ocr: bool, ocr_limit: int | None,
                          tmp_root: Path) -> list[Page]:
-    code, out, _ = await _run(_require("pdftotext"), "-layout", "-enc", "UTF-8", "-f", str(first), "-l", str(last),
-                              str(path), "-", timeout=300)
+    code, out, _ = await _run_pdf(path, _require("pdftotext"), "-layout", "-enc", "UTF-8", "-f", str(first), "-l", str(last),
+                              after=("-",), timeout=300)
     texts = out.decode("utf-8", "replace").split("\f") if code == 0 else []
     chunk = [Page(n, texts[n - first] if n - first < len(texts) else "") for n in range(first, last + 1)]
     # 2 段組のページは -layout だと左右の段が 1 行につながり、検索の断片が文をまたいで壊れる。そのページだけ
     # 読み順（左の段 → 右の段）の抽出へ替える（表の桁そろえは表の段が別に持つ）
     for page in chunk:
         if page.text and is_two_column(page.text):
-            code2, out2, _ = await _run(_require("pdftotext"), "-enc", "UTF-8", "-f", str(page.number), "-l", str(page.number),
-                                        str(path), "-", timeout=120)
+            code2, out2, _ = await _run_pdf(path, _require("pdftotext"), "-enc", "UTF-8", "-f", str(page.number), "-l", str(page.number),
+                                        after=("-",), timeout=120)
             if code2 == 0 and out2.strip():
                 page.text = out2.decode("utf-8", "replace").replace("\f", "")
     if ocr and shutil.which("tesseract"):
@@ -246,7 +259,7 @@ async def extract_text(data: bytes, *, max_pages: int, ocr: bool = True, ocr_lim
 async def _image_pages(path: Path) -> set[int]:
     if not shutil.which("pdfimages"):
         return set()
-    code, out, _ = await _run("pdfimages", "-list", str(path), timeout=60)
+    code, out, _ = await _run_pdf(path, "pdfimages", "-list", timeout=60)
     pages = set()
     if code == 0:
         for line in out.decode("utf-8", "replace").splitlines()[2:]:
@@ -264,7 +277,7 @@ async def _embedded_images(path: Path, work: Path, first: int = 1, last: int | N
     outdir = work / "img"
     outdir.mkdir()
     span = ["-f", str(first)] + (["-l", str(last)] if last else [])
-    code, _, _ = await _run("pdfimages", *span, "-png", "-p", str(path), str(outdir / "i"), timeout=180)
+    code, _, _ = await _run_pdf(path, "pdfimages", *span, "-png", "-p", after=(str(outdir / "i"),), timeout=180)
     if code != 0:
         return []
     found = []
@@ -288,8 +301,8 @@ async def render_page(path: Path, page: int, *, dpi: int = PAGE_DPI, work: Path 
         work = Path(holder.name)
     try:
         prefix = work / f"page{page}"
-        code, _, _ = await _run(_require("pdftoppm"), "-f", str(page), "-l", str(page), "-r", str(dpi), "-png",
-                                "-singlefile", str(path), str(prefix), timeout=120)
+        code, _, _ = await _run_pdf(path, _require("pdftoppm"), "-f", str(page), "-l", str(page), "-r", str(dpi), "-png",
+                                "-singlefile", after=(str(prefix),), timeout=120)
         file = prefix.with_suffix(".png")
         if code != 0 or not file.exists():
             return None
@@ -307,6 +320,18 @@ FIGURE_PROMPT = (
     "3. 表: 中身を Markdown の表で（読めない値は「不明」）\n"
     "4. グラフ・波形: 横軸と縦軸の量と単位、目盛りの範囲、読み取れる主な値・ピーク・条件\n"
     "読めない・確信がないものは推測と書き、無い値を作らないこと。図表が無ければ「図表なし」とだけ書く。")
+
+
+_PROCESSING_GUARD = contextvars.ContextVar("pdf_processing_guard", default=None)
+
+
+@contextmanager
+def processing_guard(check):
+    token = _PROCESSING_GUARD.set(check)
+    try:
+        yield
+    finally:
+        _PROCESSING_GUARD.reset(token)
 
 
 _VLM_COUNTER: contextvars.ContextVar[dict | None] = contextvars.ContextVar("vlm_counter", default=None)
@@ -344,11 +369,16 @@ async def vlm_ask(prompt: str, png: bytes, job=None, *, max_tokens: int = 2048, 
             capabilities.insert(0, "vision.table")
     url = "data:image/png;base64," + base64.b64encode(png).decode("ascii")
     for capability in capabilities:
+        check = _PROCESSING_GUARD.get()
+        if check is not None:
+            await asyncio.to_thread(check)
         try:
             target = await resolve_ai_target(capability)
             await asyncio.to_thread(require_local_target, target)
         except (AITargetUnavailable, OSError):
             continue
+        if check is not None:
+            await asyncio.to_thread(check)
         counter = _VLM_COUNTER.get()
         if counter is not None:
             counter["n"] += 1
