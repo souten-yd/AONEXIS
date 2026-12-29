@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 580 ファイル、7073 テスト（目的の未記入 7 ファイル）
+- backend: 581 ファイル、7078 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -8160,6 +8160,16 @@
 - `test_the_name_reaches_the_sources_of_a_report` — 目的: 出典の一覧に、実際に使った窓口の名前が出ること。対象: run_search_tool・research_intent。評価: RustXNG の結果だけに名前が付き、ほかは web。
 - `test_warmup_starts_the_chosen_window` — 目的: 先読みの起動が、選んだ窓口に向くこと。評価: 返る URL と、起動を頼んだ窓口。
 
+### backend/tests/test_rustxng_normal_lifecycle_witness.py
+
+目的: Ordinary lifecycle contract witness using synthetic in-process manager and response.
+
+- `test_normal_default_then_explicit_choice_coalesces_warmup`
+- `test_normal_graceful_manager_drains_active_response`
+- `test_idle_stop_success_is_truthful`
+- `test_idle_manager_stop_error_does_not_claim_stopped`
+- `test_shutdown_manager_stop_error_does_not_log_success`
+
 ### backend/tests/test_samplebook_chat.py
 
 目的: サンプルブック API と Chat アシスタント API のテスト。
@@ -11996,7 +12006,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 837・試験 7799・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 838・試験 7804・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12362,7 +12372,7 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 32 |
+| `features-registry` | 15 | 33 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
@@ -12388,7 +12398,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
-| `workflows` | 36 | 90 |
+| `workflows` | 36 | 91 |
 
 試験の無い機能: `memory`
 

@@ -212,7 +212,9 @@ async def lifecycle_stop() -> None:
         if not window.started_by_us:
             continue
         try:
-            await asyncio.to_thread(_stop_registered_app, window)
+            if await asyncio.to_thread(_stop_registered_app, window) is not None:
+                logger.warning("AONEXIS 終了時に %s を停止できませんでした", window.label)
+                continue
             logger.info("AONEXIS 終了に伴い %s を停止しました", window.label)
         except Exception:
             logger.exception("%s lifecycle_stop error", window.label)
@@ -285,7 +287,10 @@ async def _idle_check_once(now: float | None = None, window: Window = SEARXNG) -
         return False
     if current - window.last_used < IDLE_STOP_MINUTES * 60:
         return False
-    await asyncio.to_thread(_stop_registered_app, window)
+    if await asyncio.to_thread(_stop_registered_app, window) is not None:
+        # Manager rejected the stop; retain ownership and the idle clock so the next pass can retry.
+        logger.warning("%s を停止できませんでした（次回再試行）", window.label)
+        return False
     window.started_by_us = False
     logger.info("%s をアイドル（%d 分）のため自動停止しました", window.label, IDLE_STOP_MINUTES)
     return True
