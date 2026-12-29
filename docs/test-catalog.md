@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 589 ファイル、7111 テスト（目的の未記入 7 ファイル）
+- backend: 589 ファイル、7113 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -6926,6 +6926,8 @@
 - `test_genuine_missing_summary_then_repeat`
 - `test_new_edition_then_repeat`
 - `test_existing_summary_manually_edited_is_preserved`
+- `test_ordinary_standard_query_with_no_matches`
+- `test_ordinary_nonstandard_result_unchanged`
 
 ### backend/tests/test_public_standards.py
 
@@ -12079,7 +12081,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 846・試験 7837・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 846・試験 7839・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12445,7 +12447,7 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 40 |
+| `features-registry` | 15 | 39 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
@@ -12457,7 +12459,7 @@
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
-| `patents` | 2 | 11 |
+| `patents` | 2 | 10 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 7 | 24 |
 | `remote` | 3 | 4 |
@@ -12470,7 +12472,7 @@
 | `standby` | 5 | 1 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
-| `web-egress` | 3 | 19 |
+| `web-egress` | 3 | 18 |
 | `workflows` | 36 | 91 |
 
 試験の無い機能: `memory`

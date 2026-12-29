@@ -30,7 +30,7 @@
 | 会話の記憶（`memory`） | - | 10 | 6 | 0 | 0 | 0 | 2 |
 | Skills（`skills`） | - | 34 | 26 | 9 | 0 | 1 | 17 |
 | Knowledge（`knowledge`） | `/knowledge`<br>`/knowledge/flow` | 97 | 172 | 82 | 27 | 12 | 24 |
-| Patent（`patents`） | `/patents`<br>`/patents/:id` | 41 | 23 | 8 | 4 | 0 | 4 |
+| Patent（`patents`） | `/patents`<br>`/patents/:id` | 41 | 23 | 7 | 4 | 0 | 4 |
 | Models（`models`） | `/models` | 89 | 105 | 136 | 26 | 10 | 27 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 124 | 38 | 16 | 0 | 5 | 46 |
 | AI リソース仲介（`ai-resources`） | - | 5 | 11 | 22 | 0 | 2 | 1 |
@@ -54,7 +54,7 @@
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 20 | 6 | 0 | 1 | 1 |
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 128 | 0 | 10 | 26 |
 | 控えと交代（`standby`） | - | 15 | 14 | 5 | 0 | 1 | 3 |
-| オプション機能の導入（`features-registry`） | - | 31 | 20 | 50 | 0 | 1 | 12 |
+| オプション機能の導入（`features-registry`） | - | 31 | 20 | 49 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 51 | 53 | 0 | 9 | 44 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 8 | 0 | 1 | 5 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 16 | 4 | 1 | 6 |
@@ -69,7 +69,7 @@
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
 | 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 26 | 4 | 0 | 6 | 3 |
-| 外への取得（Web 収集）（`web-egress`） | - | 16 | 23 | 20 | 0 | 3 | 13 |
+| 外への取得（Web 収集）（`web-egress`） | - | 16 | 23 | 19 | 0 | 3 | 13 |
 
 ## 機能ごと
 
@@ -228,7 +228,7 @@ AI。特許の案件・検索・分析・先行文献
 - 画面: `/patents`（`frontend/src/pages/Patents.tsx`）、`/patents/:id`（`frontend/src/pages/PatentCase.tsx`）
 - API（41 本）: `/patents/analytics`（3）、`/patents/cases`（31）、`/patents/documents`（1）、`/patents/literature`（2）、`/patents/meta`（1）、`/patents/search`（1）、`/patents/sources`（2）
 - ファイル（23 件）: `backend/app/patents/`（10）、`frontend/src/api/`（1）、`frontend/src/features/patents/`（10）、`frontend/src/pages/`（2）
-- 試験（backend 8 件）: `test_patent_analytics.py`、`test_patent_egress.py`、`test_patent_judge.py`、`test_patent_survey.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_patents.py`、`test_public_standard_watch_idempotency.py`
+- 試験（backend 7 件）: `test_patent_analytics.py`、`test_patent_egress.py`、`test_patent_judge.py`、`test_patent_survey.py`、`test_patent_tools.py`、`test_patent_watch.py`、`test_patents.py`
 - E2E（4 件）: `button-sweep.spec.ts`、`lux-pages-c.spec.ts`、`patents-ux.spec.ts`、`patents.spec.ts`
 - ルートマップ（4 本）: `ui-api-knowledge`、`llm-internal-features`、`ext-hub-expand`、`notify-patent`
 
@@ -378,7 +378,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（31 本）: `/features`（1）、`/features/auto-update`（3）、`/features/install-all-jobs`（1）、`/features/maya-s`（14）、`/features/rustxng`（1）、`/features/{feature_id}`（6）、`/jobs`（1）、`/jobs/{job_id}`（4）
 - ファイル（20 件）: `backend/app/features/`（16）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
-- 試験（backend 50 件）: `test_addon_inbox.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_public_source_job.py`、`test_knowledge_rebuild_incarnation.py`、`test_knowledge_source_snapshot.py`、`test_knowledge_source_summary_receipt.py`、`test_knowledge_upload.py`、`test_knowledge_url_origin.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_public_standard_watch_idempotency.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_watch_manual_normal_fixture.py`、`test_web_fetch_limits.py`
+- 試験（backend 49 件）: `test_addon_inbox.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_public_source_job.py`、`test_knowledge_rebuild_incarnation.py`、`test_knowledge_source_snapshot.py`、`test_knowledge_source_summary_receipt.py`、`test_knowledge_upload.py`、`test_knowledge_url_origin.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_watch_manual_normal_fixture.py`、`test_web_fetch_limits.py`
 - 資料: `docs/design-release-bundle-features.md`
 - ルートマップ（12 本）: `ui-api-models`、`ui-api-features`、`ext-package-updates`、`ext-release-update`、`ext-private-addon`、`ext-android-sdk`、`ext-lean-toolchain`、`sbx-lean-check`、`ext-box-playwright`、`sbx-box-playwright`、`sbx-android-sdk`、`ext-feature-install`
 - オプション機能: `system-gh`、`system-zstd`
@@ -487,7 +487,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（16 本）: `/web-collector/check`（1）、`/web-collector/crawls`（11）、`/web-collector/settings`（2）、`/web-collector/sites`（2）
 - ファイル（23 件）: `backend/app/web_collector/`（19）、`frontend/src/api/`（1）、`frontend/src/features/knowledge/web/`（2）、`frontend/src/features/settings/`（1）
-- 試験（backend 20 件）: `test_egress_unify.py`、`test_github_api.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_knowledge_url_origin.py`、`test_news_probe.py`、`test_node_wake.py`、`test_patent_pages.py`、`test_public_standard_watch_idempotency.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_collector.py`、`test_web_crawl.py`、`test_web_crawl_collect.py`、`test_web_data_api.py`、`test_web_fetch_limits.py`、`test_web_robots.py`、`test_web_robots_setting.py`
+- 試験（backend 19 件）: `test_egress_unify.py`、`test_github_api.py`、`test_hf_search.py`、`test_js_detect.py`、`test_js_render.py`、`test_knowledge_url_origin.py`、`test_news_probe.py`、`test_node_wake.py`、`test_patent_pages.py`、`test_research_tools.py`、`test_security_small_holes.py`、`test_web_browser.py`、`test_web_collector.py`、`test_web_crawl.py`、`test_web_crawl_collect.py`、`test_web_data_api.py`、`test_web_fetch_limits.py`、`test_web_robots.py`、`test_web_robots_setting.py`
 - 資料: `docs/HANDOFF-web-collector.md`、`docs/PLAN-web-collector.md`、`docs/research-web-collector.md`
 - ルートマップ（13 本）: `companion-apps-github`、`ext-assistant-reply-images`、`ext-web-collector`、`ext-runtime-fetch`、`skills-fetch`、`skills-source-api`、`skills-asset-fetch`、`ext-app-health`、`ext-knowledge-sources`、`ext-release-update`、`ext-android-sdk`、`ext-lean-toolchain`、`ext-box-playwright`
 - オプション機能: `playwright-browsers`、`rustxng`、`searxng`、`system-ocr`、`web-browser`、`web-extract`

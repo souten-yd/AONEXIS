@@ -106,6 +106,13 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
                     out["summary_repaired"] = True
             else:
                 out["summary"] = await summarize_document(ref, complete=complete, job=job)
+            # Only finite outcome flags travel to the source/watch result.
+            # The legacy retry is ordinary successful completion, not a
+            # job-bound summary receipt repair.
+            if job is None and out["summary"].get("summary"):
+                out["summary_completed"] = True
+                if out["unchanged"]:
+                    out["summary_retried"] = True
         except Exception as exc:  # noqa: BLE001 - 要約は補助。失敗しても登録は成功
             logger.warning("要約に失敗しました（%s）: %s", doc.designation, exc)
             out["summary_error"] = f"{type(exc).__name__}: {exc}"[:200]

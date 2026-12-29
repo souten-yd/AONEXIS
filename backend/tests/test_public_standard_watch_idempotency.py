@@ -93,6 +93,25 @@ def wait(client,job):
             await asyncio.sleep(.005)
     client.portal.call(done)
 
+
+def check_outcome(client,cid,wid,job,new,**expected):
+    counts={"existing":0,"not_registered":0,"summary_created":0,"summary_retried":0,
+            "summary_current":0,"summary_needs_review":0,"summary_failed":0,**expected}
+    result={"fetched":1,"new":new,"standard_outcomes":counts}
+    assert job.result==result
+    if job.owner_user_id is not None:
+        response=client.get(f"/api/v1/jobs/{job.id}")
+        assert response.status_code==200 and response.json()["result"]==result
+    listing=client.get(f"/api/v1/patents/cases/{cid}/watches").json()
+    status=next(w["last_status"] for w in listing["watches"] if w["id"]==wid)
+    labels={"existing":"既存","not_registered":"未登録","summary_created":"要約作成",
+            "summary_retried":"要約再試行成功","summary_current":"既存要約を保持",
+            "summary_needs_review":"要約の要確認","summary_failed":"要約失敗"}
+    expected_status=f"新しく {new} 件（取得 1 件）"+"".join(
+        f" · {label} {counts[key]} 件" for key,label in labels.items() if counts[key])
+    assert status==expected_status
+    print("OUTCOME",result,"status",status)
+
 @pytest.mark.parametrize("source",["faa","assist"])
 def test_normal_standard_watch(admin_client,monkeypatch,source):
     designation,data,text,calls,summaries=setup(monkeypatch,source)
@@ -100,7 +119,7 @@ def test_normal_standard_watch(admin_client,monkeypatch,source):
     first=start(admin_client,cid,wid)
     wait(admin_client,first)
     assert first.status=="succeeded",first.error
-    assert first.result=={"fetched":1,"new":1}
+    check_outcome(admin_client,cid,wid,first,1,summary_created=1)
     docs=store.list_documents("standards")
     assert len(docs)==1
     ref=f"standards:{docs[0]['id']}"
@@ -127,7 +146,7 @@ def test_normal_standard_watch(admin_client,monkeypatch,source):
     print("NORMAL",source,"first",first.result,"repeat",repeated.result,"hits",len(listing["hits"]),
           "summary_calls",len(summaries),"summary_job_kinds",summaries,"original",original)
     # User-visible contract: only newly added documents are reported as new.
-    assert repeated.result=={"fetched":1,"new":0}
+    check_outcome(admin_client,cid,wid,repeated,0,existing=1,summary_current=1)
     assert len(summaries)==1
     assert public_standards._legacy_summary_state(ref,original)=="unchanged_summary_current"
 
@@ -146,7 +165,9 @@ def test_normal_user_cancellation(admin_client,monkeypatch,source):
     wait(admin_client,job)
     assert job.status=="canceled",job.error
     assert not summaries
-    assert not admin_client.get(f"/api/v1/patents/cases/{cid}/watches").json()["hits"]
+    listing=admin_client.get(f"/api/v1/patents/cases/{cid}/watches").json()
+    assert not listing["hits"]
+    assert next(w["last_status"] for w in listing["watches"] if w["id"]==wid)=="取り消しました"
     assert store.find_collection("standards") is None or not store.list_documents("standards")
     print("CANCEL",source,"status",job.status,"no_summary_or_document_or_hit")
 
@@ -174,12 +195,13 @@ def test_existing_scheduler_normal(admin_client,monkeypatch,source):
         assert job.owner_user_id is None
         wait(admin_client,job)
         assert job.status=="succeeded",job.error
-        observed.append(job.result)
+        check_outcome(admin_client,cid,wid,job,1-i,**({"summary_created":1} if i==0 else {"existing":1,"summary_current":1}))
+        observed.append(job.result["new"])
     listing=admin_client.get(f"/api/v1/patents/cases/{cid}/watches").json()
     assert len(listing["hits"])==1 and len(store.list_documents("standards"))==1
     assert len(calls)==4
     print("SCHEDULE",source,"result",observed,"hits",len(listing["hits"]),"summary_calls",len(summaries))
-    assert observed==[{"fetched":1,"new":1},{"fetched":1,"new":0}]
+    assert observed==[1,0]
     assert len(summaries)==1
 
 @pytest.mark.parametrize("source",["faa","assist"])
@@ -189,17 +211,20 @@ def test_genuine_missing_summary_then_repeat(admin_client,monkeypatch,source):
     cid,wid=watch_create(admin_client,source)
     first=start(admin_client,cid,wid)
     wait(admin_client,first)
-    assert first.status=="succeeded" and first.result=={"fetched":1,"new":1}
+    assert first.status=="succeeded"
+    check_outcome(admin_client,cid,wid,first,1,summary_failed=1)
     ref=f"standards:{store.list_documents('standards')[0]['id']}"
     assert not documents.get_document(ref)["meta"].get("summary")
     again=start(admin_client,cid,wid)
     wait(admin_client,again)
-    assert again.status=="succeeded" and again.result=={"fetched":1,"new":0}
+    assert again.status=="succeeded"
+    check_outcome(admin_client,cid,wid,again,0,existing=1,summary_retried=1)
     repaired=documents.get_document(ref)["meta"]
     assert repaired["summary"]=="Synthetic local summary."
     third=start(admin_client,cid,wid)
     wait(admin_client,third)
-    assert third.status=="succeeded" and third.result=={"fetched":1,"new":0}
+    assert third.status=="succeeded"
+    check_outcome(admin_client,cid,wid,third,0,existing=1,summary_current=1)
     assert documents.get_document(ref)["meta"]==repaired
     assert len(summaries)==2 and len(calls)==6
     assert len(admin_client.get(f"/api/v1/patents/cases/{cid}/watches").json()["hits"])==1
@@ -213,7 +238,8 @@ def test_new_edition_then_repeat(admin_client,monkeypatch,source):
     cid,wid=watch_create(admin_client,source)
     first=start(admin_client,cid,wid)
     wait(admin_client,first)
-    assert first.status=="succeeded" and first.result=={"fetched":1,"new":1}
+    assert first.status=="succeeded"
+    check_outcome(admin_client,cid,wid,first,1,summary_created=1)
     old_ref=f"standards:{store.list_documents('standards')[0]['id']}"
     new_rev,new_designation=("E","AC 20-115E") if source=="faa" else ("J","MIL-STD-810J")
     new_text="SYNTHETIC NEW " + source.upper() + " EDITION TYPOGRAPHY"
@@ -221,7 +247,8 @@ def test_new_edition_then_repeat(admin_client,monkeypatch,source):
     state.update(doc=replace(state["doc"],designation=new_designation,revision=new_rev,pdf=new_data), text=new_text)
     second=start(admin_client,cid,wid)
     wait(admin_client,second)
-    assert second.status=="succeeded" and second.result=={"fetched":1,"new":1}
+    assert second.status=="succeeded"
+    check_outcome(admin_client,cid,wid,second,1,summary_created=1)
     by_name={d["meta"]["standard"]["designation"]:d for d in (
         documents.get_document(f"standards:{row['id']}") for row in store.list_documents("standards"))}
     assert len(by_name)==2
@@ -233,7 +260,8 @@ def test_new_edition_then_repeat(admin_client,monkeypatch,source):
     assert new_text in documents.document_text(new_ref)
     third=start(admin_client,cid,wid)
     wait(admin_client,third)
-    assert third.status=="succeeded" and third.result=={"fetched":1,"new":0}
+    assert third.status=="succeeded"
+    check_outcome(admin_client,cid,wid,third,0,existing=1,summary_current=1)
     assert len(summaries)==2 and len(calls)==6
     assert len(store.list_documents("standards"))==2
     assert len(admin_client.get(f"/api/v1/patents/cases/{cid}/watches").json()["hits"])==2
@@ -250,9 +278,38 @@ def test_existing_summary_manually_edited_is_preserved(admin_client,monkeypatch)
     public_standards.merge_meta(ref,{"summary":"Manually reviewed summary."})
     again=start(admin_client,cid,wid)
     wait(admin_client,again)
-    assert again.status=="succeeded" and again.result=={"fetched":1,"new":0}
+    assert again.status=="succeeded"
+    check_outcome(admin_client,cid,wid,again,0,existing=1,summary_needs_review=1)
     assert documents.get_document(ref)["meta"]["summary"]=="Manually reviewed summary."
     assert len(summaries)==1
     sha=next(a["sha256"] for a in documents.document_assets(ref) if a["role"]=="original")
     assert public_standards._legacy_summary_state(ref,sha)=="unchanged_summary_needs_review"
     print("EDITED SUMMARY retained")
+
+
+def test_ordinary_standard_query_with_no_matches(admin_client,monkeypatch):
+    setup(monkeypatch,"faa")
+    async def no_matches(*args,**kwargs): return []
+    monkeypatch.setattr(wire,"faa_find",no_matches)
+    cid,wid=watch_create(admin_client,"faa")
+    job=start(admin_client,cid,wid)
+    wait(admin_client,job)
+    assert job.status=="succeeded",job.error
+    check_outcome(admin_client,cid,wid,job,0,not_registered=1)
+    assert not admin_client.get(f"/api/v1/patents/cases/{cid}/watches").json()["hits"]
+    assert store.find_collection("standards") is None or not store.list_documents("standards")
+
+
+def test_ordinary_nonstandard_result_unchanged(admin_client,monkeypatch):
+    from app.knowledge import sources
+    from tests.test_patent_watch import EPO
+    monkeypatch.setattr(sources,"fetch",lambda *args: sources.epo_docs(EPO))
+    cid,wid=watch_create(admin_client,"epo")
+    for new in (1,0):
+        job=start(admin_client,cid,wid)
+        wait(admin_client,job)
+        assert job.status=="succeeded",job.error
+        assert job.result=={"fetched":1,"new":new}
+        listing=admin_client.get(f"/api/v1/patents/cases/{cid}/watches").json()
+        assert next(w["last_status"] for w in listing["watches"] if w["id"]==wid)==f"新しく {new} 件（取得 1 件）"
+    print("NONSTANDARD previous result and status shape retained")
