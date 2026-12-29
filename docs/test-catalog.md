@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 587 ファイル、7100 テスト（目的の未記入 7 ファイル）
+- backend: 588 ファイル、7106 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -6916,6 +6916,17 @@
 - `test_deletion_after_private_tool_does_not_autosave_generation`
 - `test_cold_private_chat_cancel_leaves_terminal_row`
 
+### backend/tests/test_public_standard_watch_idempotency.py
+
+目的: 目的: 正常な公開規格ウォッチの件数と要約の重複防止。 根拠: 同一原本は新規件数に数えず、完了要約を繰り返さない。 評価: 合成公開資料の認証済み手動・定期 Job、通常取消、初回要約失敗の再試行、 新版・人の要約修正の保持。実外部通信やモデルは使わない。 対象: feature:knowledge, file:backend/app/knowledge/standards.py, file:backend/app/knowledge/public_standards.py
+
+- `test_normal_standard_watch`
+- `test_normal_user_cancellation`
+- `test_existing_scheduler_normal`
+- `test_genuine_missing_summary_then_repeat`
+- `test_new_edition_then_repeat`
+- `test_existing_summary_manually_edited_is_preserved`
+
 ### backend/tests/test_public_standards.py
 
 目的: FAA・DoD（配布区分 A）の公開規格の取り込み（web_collector/public_standards・knowledge/public_standards・standards_license の faa/dod）。 目的: - 番号（AC 20-115D・MIL-STD-810H・FAA Order 8110.4C）を規格の識別子（版つき）として読めること。 - 判定表: FAA・DoD の公開文書は保存可・AI 利用可（instrument=us_gov_public）。DoD は配布区分 A 以外だと断る（メタデータのみ）。購入品（ISO など）は変わらない。 - 入口（intake）は us_gov_public を公開（守る資料にしない）とし、ISO などの規格は従来どおり守る側。 - FAA の一覧・詳細、ASSIST の検索結果・詳細（改訂履歴の配布区分とダウンロードの token）の HTML を読めること。最新の版が A でない文書は取らない。 - 輸出管理・CUI・配布区分 B〜F の印を最初のページで見つけること。要約の JSON を読めること。 評価: 固定の見本の HTML・文字列だけ（外へは通信しない）。 根拠: ~/ControlDeck-評価/2026-12-02-FAA・MILの公開規格の取り込み.md（robots・規約の確認と 10 件の取り込み）。 対象: file:backend/app/web_collector/public_standards.py, file:backend/app/knowledge/public_standards.py, file:backend/app/knowledge/standards_license.py, file:backend/app/knowledge/biblio.py
@@ -12058,7 +12069,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 844・試験 7826・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 845・試験 7832・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12424,11 +12435,11 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 38 |
+| `features-registry` | 15 | 39 |
 | `files` | 6 | 7 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 5 |
-| `knowledge` | 35 | 75 |
+| `knowledge` | 36 | 75 |
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
@@ -12436,7 +12447,7 @@
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |
-| `patents` | 2 | 10 |
+| `patents` | 2 | 11 |
 | `platform-core` | 1 | 3 |
 | `project-lab` | 7 | 24 |
 | `remote` | 3 | 4 |
@@ -12449,7 +12460,7 @@
 | `standby` | 5 | 1 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
-| `web-egress` | 3 | 18 |
+| `web-egress` | 3 | 19 |
 | `workflows` | 36 | 90 |
 
 試験の無い機能: `memory`

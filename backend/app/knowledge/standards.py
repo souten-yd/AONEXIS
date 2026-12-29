@@ -93,7 +93,7 @@ async def register(*, designation: str, title: str, edition: str = "", status: s
         await asyncio.to_thread(_supersede_older, own[0], result["doc_id"])
     return {"doc_ref": f"standards:{result['doc_id']}", "license": admission.decision,
             "fulltext_stored": store_fulltext and bool(text.strip() or pdf_path),
-            **({"unchanged": bool(result.get("unchanged"))} if receipt_sink is not None else {})}
+            "unchanged": bool(result.get("unchanged"))}
 
 
 def _supersede_older(ident: biblio.Identifier, keep_doc: int) -> None:

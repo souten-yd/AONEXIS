@@ -86,14 +86,18 @@ async def register_doc(doc, *, job=None, summarize: bool = True, complete=None) 
     t_ingest = time.monotonic() - t0
     out = {"designation": doc.designation, "ref": ref, "license": result["license"], "pages": pages,
            "fulltext_stored": result["fulltext_stored"], "ingest_s": round(t_ingest, 1)}
-    if job is not None:
-        out["unchanged"] = bool(result.get("unchanged"))
+    out["unchanged"] = bool(result.get("unchanged"))
     if summarize and result["fulltext_stored"] and result["license"].get("ai_use") == "allowed":
         t1 = time.monotonic()
         if job is not None and result.get("unchanged") and not receipts:
             out["summary_skipped"] = "unchanged_without_new_receipt"
             return out
         try:
+            if job is None and out["unchanged"]:
+                existing = await asyncio.to_thread(_legacy_summary_state, ref, path.sha256)
+                if existing:
+                    out["summary_skipped"] = existing
+                    return out
             if job is not None:
                 if len(receipts) != 1:
                     raise store.KnowledgeError("今回保存した文書の識別子がありません")
@@ -180,8 +184,42 @@ async def summarize_document(ref: str, *, complete=None, job=None, front_chars: 
     if receipt is not None:
         patch = await asyncio.to_thread(_publish_receipt_summary, receipt, prompt, front_chars, patch)
     else:
-        await asyncio.to_thread(merge_meta, ref, patch)
+        # A bookkeeping witness for a completed legacy summary. It grants no
+        # authority and is never used by the job-bound receipt path.
+        await asyncio.to_thread(merge_meta, ref, {
+            **patch,
+            "summary_input_sha256": hashlib.sha256(prompt.encode()).hexdigest(),
+            "summary_original_sha256": doc["meta"].get("pdf", {}).get("source_sha256", ""),
+            "summary_value_sha256": hashlib.sha256(parsed["summary"].encode()).hexdigest(),
+        })
     return patch
+
+
+def _legacy_summary_state(ref: str, source_sha: str) -> str:
+    """Distinguish ordinary current completed from missing or unverified summaries.
+
+    This is a duplicate-work decision only, not an admission receipt. Preserve
+    existing summaries whose provenance is not known; never claim they match.
+    Genuinely missing summaries retain the existing legacy retry behavior.
+    """
+    doc = documents.get_document(ref)
+    meta = doc["meta"]
+    summary = meta.get("summary")
+    if not isinstance(summary, str) or not summary.strip():
+        return ""
+    pending = "unchanged_summary_needs_review"
+    if (not meta.get("summary_model") or not meta.get("summary_at")
+            or meta.get("summary_original_sha256") != source_sha
+            or meta.get("pdf", {}).get("source_sha256") != source_sha
+            or {a["sha256"] for a in doc["assets"] if a["role"] == "original"} != {source_sha}
+            or meta.get("summary_value_sha256") != hashlib.sha256(summary.encode()).hexdigest()
+            or intake.effective_policy(doc)["ai_use"] != "allowed"):
+        return pending
+    source_snapshot.capture(store.blob_path(source_sha), expected_sha=source_sha, file_kind=".pdf")
+    prompt = summary_prompt(doc, _front(documents.document_text(ref), 9000), _headings(ref))
+    if meta.get("summary_input_sha256") != hashlib.sha256(prompt.encode()).hexdigest():
+        return pending
+    return "unchanged_summary_current"
 
 
 def _summary_material(conn, source, front_chars):
