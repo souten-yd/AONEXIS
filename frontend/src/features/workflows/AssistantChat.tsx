@@ -2128,7 +2128,7 @@ export default function AssistantChat() {
     <StopContext.Provider value={runningJob ? () => void stopRunning() : null}>
     <RunCommandContext.Provider value={can("settings.manage") ? (request) => setRunRequest(request) : null}>
     <DiffAskContext.Provider value={busy || hasContent ? null : (text) => { setCodeAgent("build"); rememberPrefs({ agent: "build" }); void send(text, "build", "code"); }}>
-    <ConversationLockContext.Provider value={{ locked: confidential || (!convId && newSecret), open: () => setLockSheet(true), hiddenOn: hiddenNoticeOn }}>
+    <ConversationLockContext.Provider value={{ locked: secret, publicDiagnostics: !!convId && knownPrivacyId === convId && !secret && !privacyLoadFailed, open: () => setLockSheet(true), hiddenOn: hiddenNoticeOn }}>
     <section
       data-assistant-shell
       aria-label={assistantName}
