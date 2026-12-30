@@ -564,3 +564,56 @@ def test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines(monke
     for others in (set(), {strata_catalog.NVIDIA_VENDOR, strata_catalog.AMD_VENDOR}, {"0x8086", strata_catalog.AMD_VENDOR}):
         vendors = others
         assert strata.ENGINE_BACKEND not in strata.launch_env()
+
+
+def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path):
+    """目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
+    評価: 配布元・分割数・起動引数と、起動後の有効化・停止を確認する。
+    根拠: 2026-12-30 の依頼。Strata CLI の nemochonk 系列は Nano 専用。
+    対象: file:backend/app/models_mgmt/strata_flash/__init__.py
+    """
+    from app.models_mgmt import libraries, runtime_catalog, strata_catalog, strata_flash as flash, strata_live
+
+    _managed(monkeypatch, tmp_path)
+    monkeypatch.setattr(strata, "_root", lambda: tmp_path)
+    monkeypatch.setattr(libraries, "default_models_dir", lambda: tmp_path)
+    monkeypatch.setattr(strata_catalog, "gpu_vendors", lambda: {strata_catalog.AMD_VENDOR})
+    monkeypatch.setattr(strata_live, "rows", lambda **kw: [
+        {"family": "nemochonk", "model": "Compact", "offered": True, "verdict": "fits"},
+        {"family": flash.FAMILY, "model": "third-party", "offered": True, "verdict": "fits"}])
+    model = "mxfp4"
+    assert strata_catalog.quant_ids(flash.FAMILY) == {model}
+    assert not strata_catalog.is_valid(flash.FAMILY, "q148")
+    with pytest.raises(ValueError, match="公式版"):
+        flash.folder("third-party")
+    entry, = [e for e in runtime_catalog.entries_for("strata") if e.family == flash.FAMILY]
+    assert entry and entry.supported and entry.acquire == "runtime"
+    assert entry.source_url == "https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview"
+    assert len(set(flash.FILES)) == 15
+    assert not strata_catalog.is_valid("nemochonk", model)
+    active = set()
+    monkeypatch.setattr(strata_gateway, "_unit_active", lambda alias: alias in active)
+    monkeypatch.setattr(strata_gateway, "_api_ready", lambda port, alias: alias in active and port == 18097)
+    monkeypatch.setattr(strata_gateway.host, "end_service", lambda unit, left: active.remove("mf"))
+
+    def launch(alias, cfg, explicit):
+        assert explicit and not active
+        args = flash.command(alias, cfg)
+        assert args[args.index("--model") + 1] == str(flash.folder(model))
+        assert args[args.index("--host") + 1] == "127.0.0.1"
+        assert args[args.index("--ctx") + 1] == "32768"
+        assert args[args.index("--kv") + 1] == "q8_0"
+        active.add(alias)
+        return True, ""
+
+    monkeypatch.setattr(flash, "start", launch)
+    cfg = strata_gateway.save_instance("mf", family=flash.FAMILY, model=model, port=18097)
+    assert cfg["vision"] == cfg["drafting"] == "off"
+    assert not strata_gateway._start("mf", explicit=False)[0]
+    assert not active
+    assert strata_gateway.start_instance("mf") == (True, "")
+    assert strata_gateway.get_instance("mf")["activated"]
+    with pytest.raises(strata_gateway.StrataGatewayError):
+        strata_gateway.delete_instance("mf")
+    assert strata_gateway.stop_instance("mf") == (True, "")
+    assert not strata_gateway.get_instance("mf")["loaded"]

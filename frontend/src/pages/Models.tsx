@@ -1787,7 +1787,11 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
     setFamily(info.id); setModel((info.quantizations.find((q) => !q.reason) ?? info.quantizations[0])?.id ?? "");
     if (!initial && !aliasEdited) setAlias(info.short_name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48));
     if (!info.kv.includes(kv)) setKv(info.kv[0]);
-    if (!info.drafting.includes(drafting)) setDrafting("auto");
+    if (!info.drafting.includes(drafting)) setDrafting(info.drafting[0]);
+    if (info.id === "nemochonk-flash") {
+      setVision("off"); setParallel(1); setModelPath("");
+      if (!initial) setContext("32k");
+    }
   };
   // 初期値の系列がこの機械で使えないとき（Mac など）は、使える先頭の系列から始める
   useEffect(() => {
@@ -1866,14 +1870,14 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
           </select>
         </label>
       </div>
-      <label className="block text-xs">既存GGUFのパス（分割モデルは先頭ファイル・任意）
+      {family !== "nemochonk-flash" && <label className="block text-xs">既存GGUFのパス（分割モデルは先頭ファイル・任意）
         <div className="flex gap-2">
           <input aria-label="Strata既存GGUFパス" value={modelPath} disabled={running} onChange={(e) => setModelPath(e.target.value)}
             placeholder="model-00001-of-00002.gguf" className={`${field} min-w-0 flex-1 font-mono text-xs`} />
           <button type="button" disabled={running} onClick={() => setPicker(true)} aria-label="GGUFを選ぶ"
             className="mt-1 grid min-h-11 min-w-11 place-items-center rounded-xl border border-zinc-300 disabled:opacity-40 dark:border-zinc-700"><IconFolder className="h-4 w-4" /></button>
         </div>
-      </label>
+      </label>}
     </SettingsGroup>
     <SettingsGroup title="基本" description="扱える長さと、画像入力の有無">
       <label className="block text-xs">コンテキスト長（4k〜1024k）
@@ -1881,7 +1885,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
           placeholder="96k" disabled={running} onChange={(v) => setContext(String(v ?? "32k").trim().toLowerCase())} /></div>
         <span className="text-[11px] text-zinc-500">Qwen系は256kを超えるとyarnで拡張します（精度は下がり得ます）。</span>
       </label>
-      {select("画像入力", vision, setVision, [["on", "自動（推奨）"], ["gpu", "GPUで処理"], ["cpu", "CPUで処理"], ["off", "使わない"]])}
+      {family !== "nemochonk-flash" && select("画像入力", vision, setVision, [["on", "自動（推奨）"], ["gpu", "GPUで処理"], ["cpu", "CPUで処理"], ["off", "使わない"]])}
       {currentFamily?.picture_note && <p className="text-[11px] text-zinc-500">{currentFamily.picture_note}</p>}
     </SettingsGroup>
     <SettingsGroup title="起動と停止" description="アイドル時の自動アンロードは共通設定で切り替えます">
@@ -1901,7 +1905,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
         {select("投機デコード", drafting, setDrafting, choices(currentFamily?.drafting ?? [drafting], STRATA_DRAFT_LABEL))}
       </div>
       <label className="block text-xs">同時実行数（スロット）
-        <input aria-label="Strata同時実行数" type="number" min={1} max={8} value={parallel} disabled={running}
+        <input aria-label="Strata同時実行数" type="number" min={1} max={8} value={parallel} disabled={running || family === "nemochonk-flash"}
           onChange={(e) => setParallel(Number(e.target.value))} className={field} />
         <span className="text-[11px] text-zinc-500">待たせずに同時に受けますが、合計の速さはほぼ増えません（実測: 1件 102 / 4件同時 合計 106 tok/s）。並列数を増やすほどKVと会話セッションのメモリが増えます（コンテキスト長を並列数で分ける方式ではありません）。</span>
       </label>

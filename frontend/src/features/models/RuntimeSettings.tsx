@@ -106,6 +106,9 @@ export function RuntimeSettings({
       const list = other.choices_by.map[String(value)] ?? [];
       if (list.length && !list.includes(next[other.id] as string)) next[other.id] = list[0];
     }
+    if (runtime === "strata" && next.family === "nemochonk-flash") {
+      Object.assign(next, { parallel: 1, model_path: "", reasoning_effort: "", thinking_budget: 0 });
+    }
     setForm(next);
     onValuesChange?.(next);
   };
@@ -144,6 +147,8 @@ export function RuntimeSettings({
   const limit = contextLimit(form);
   const renderField = (field: CapabilityField): ReactNode => {
     if (!isFieldVisible(field, expert)) return null;
+    if (runtime === "strata" && form.family === "nemochonk-flash" &&
+        ["model_path", "parallel", "reasoning_effort", "thinking_budget", "kv_resident", "ram_keep_gib"].includes(field.id)) return null;
     const value = form[field.id];
     const presets = fieldPresets(field, limit, form);
     const bound = limit !== null && (field.id === "ctx_size" || field.id === "context")

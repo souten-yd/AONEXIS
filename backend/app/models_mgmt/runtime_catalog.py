@@ -22,6 +22,7 @@ import logging
 from dataclasses import dataclass, replace
 
 from app.platforms import host
+from app.models_mgmt import strata_flash
 
 logger = logging.getLogger("control_deck.models.runtime_catalog")
 
@@ -257,6 +258,7 @@ _STRATA_SOURCES: dict[tuple[str, str], tuple[str, str]] = {
     **{("glimmer", q): ("https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF", _STRATA_CHECKED_0240)
        for q in ("nvfp4", "ud-q4_k_xl", "ud-iq4_xs", "ud-q5_k_xl", "ud-q6_k_xl", "q8_0", "bf16")},
     ("glimmer", "int4-q4_k"): ("https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF", _STRATA_CHECKED_0240),
+    (strata_flash.FAMILY, strata_flash.MODEL): (f"https://huggingface.co/{strata_flash.REPO}", "2026-12-30"),
     **{("nemochonk", q): ("https://huggingface.co/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata", _STRATA_CHECKED_0240)
        for q in ("ultra", "compact")},
     **{("nemochonk", f"gsq-rco-{q}"): ("https://huggingface.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF", "2026-12-26")
@@ -280,6 +282,7 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
                       "Unsloth の UD-*・ISTA-DASLab の GSQ-RCO と K 量子（0.2.32〜）・UkisAI の Swift 版"),
     "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
     "glimmer": ("Muse Glimmer 1.5", "Meta の 30B（MoE ではない）。画像も読む・思考は切れない。DFlash-2 の下書きつき。Strata 0.2.38〜"),
+    strata_flash.FAMILY: ("Mistral 5 Flash", "Mistral AI の NemoChonk-Flash-422B-A24B。Linux の AMD ROCm 用。文章のみ。"),
     "nemochonk": ("Mistral 5 Nano", "Mistral AI の 95B（有効 7B）MoE（NemoChonk-Nano-95B-A7B-Preview）。画像も読む（Mac は文章だけ）。"
                   "ISTA-DASLab の GSQ-RCO は Strata 0.2.44〜"),
     "deepseek41": ("DeepSeek-V4.1-Flash-1214", "DeepSeek の MoE の 1214 版。ダウンロードは 224GB から（110.6GB の表は SSD から読む）。Strata 0.2.40〜"),
@@ -513,6 +516,8 @@ def _strata_entries() -> list[Entry]:
     if live:
         for row in live:
             family = str(row["family"])
+            if family == strata_flash.FAMILY:
+                continue  # Flash は確認済みの公式版だけを手の表から出す
             if row.get("offered") is False or row.get("custom"):
                 continue                                    # 提供の終わった量子化・自分のビルドは出さない
             if not strata_catalog.visible(family, nvidia):
@@ -553,7 +558,7 @@ def _strata_entries() -> list[Entry]:
         for quant in family.quantizations:
             if (family.id, quant.id) in official or not strata_catalog.quant_visible(family.id, quant.id, nvidia):
                 continue                                    # 提供を終えた行・NVIDIA の要る行・白名単の外の無検閲
-            if live and not strata_catalog.needs_update(family.id, quant.id):
+            if live and family.id != strata_flash.FAMILY and not strata_catalog.needs_update(family.id, quant.id):
                 continue                                    # 今の本体が出していない物は出さない
             entry = _strata_hand_entry(family, quant, ram, vram)
             out.append(entry)

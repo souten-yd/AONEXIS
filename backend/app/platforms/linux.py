@@ -170,6 +170,13 @@ class LinuxPlatform(HostPlatform):
         done = subprocess.run([*runner, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout + 35, check=False)
         return done.returncode, done.stderr
 
+    def launch_foreground_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path) -> tuple[int, str]:
+        runner = ["systemd-run", "--user", "--quiet", "--collect", "--unit=" + name, "--property=Type=exec",
+                  "--property=UMask=0077", f"--property=StandardOutput=truncate:{log}",
+                  "--property=StandardError=inherit", *(f"--setenv={key}={value}" for key, value in env.items())]
+        done = subprocess.run([*runner, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=False)
+        return done.returncode, done.stderr
+
     def service_alive(self, name: str, left: str) -> bool:
         return self.service("is-active", name, timeout=20).stdout.strip() in ("active", "activating", "deactivating", "reloading")
 

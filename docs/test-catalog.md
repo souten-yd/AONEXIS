@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 582 ファイル、7080 テスト（目的の未記入 7 ファイル）
-- E2E: 257 spec、726 テスト
+- backend: 582 ファイル、7082 テスト（目的の未記入 7 ファイル）
+- E2E: 258 spec、727 テスト
 
 ## backend（backend/tests）
 
@@ -3432,6 +3432,7 @@
 - `test_hf_file_endpoints_return_403_when_external_research_is_blocked` — 目的: ファイル一覧（と検索）が ExternalResearchBlocked を 500 ではなく 403 に
 - `test_quantization_filename_match_does_not_pick_other_quants_or_mmproj` — 量子化の照合が別の量子化（Q4_K→Q4_K_M・Q4_0→Q4_0_4_4）と視覚の投影（mmproj）を拾わない。
 - `test_short_download_is_not_finished` — 受け取った大きさが HF の報告に届かないとき、完成にせず .part を残す（再開で続きを取る）。
+- `test_resume_checks_only_missing_shards` — 目的: 取得済みの分割を空き容量に二重に数えない。
 
 ### backend/tests/test_hf_search.py
 
@@ -8898,6 +8899,7 @@
 - `test_start_records_stage_timings_and_launch_log_lines` — 起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。
 - `test_linux_start_and_stop_keep_the_same_systemd_unit` — 目的: 起動の仕組みを platforms へ移しても、Linux の unit の名前・設定・止め方が前と同じこと。根拠: 本番の推論 PC は Linux で動く。
 - `test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines` — 目的: AMD の GPU だけの PC では、起動・状態・本体の目録の読み取りに GPU の種類（hip）を渡し、
+- `test_mistral_flash_registration_and_explicit_launch` — 目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
 
 ### backend/tests/test_strata_mac.py
 
@@ -11739,6 +11741,12 @@
 - Strata memory planning and settings at ${width}px
 - Strata settings offer Inkling 2 Mini with thinking and without Qwen-only memory settings
 
+### frontend/e2e/strata-mistral-flash.spec.ts
+
+目的: 目的: 実際の目録と登録設定で Mistral 5 Flash を Nano と区別し、初回ロードまで取得しない。 根拠: Flash の重みは専用の safetensors。Nano の起動引数や画像・先読みを混ぜられない。
+
+- Mistral 5 Flash の登録 (${width}px)
+
 ### frontend/e2e/strata-muse-registration.spec.ts
 
 目的: 目的: 目録から Muse Glimmer を登録する画面で、(1) KV がその系列の既定（auto）になり int8 で保存しないこと、 (2) 画像の部品（約 2.1GB）を取りに行くことと、「使わない」で減ることが読めること。 Splash の行に「次に使うと起動します」が出ること。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-23 の評価。KV が int8 と出る・画像の部品の取得が画面から分からない・止めた Splash が要求で起動することが分からない。 設定の形（capabilities）は本物の backend から読み、目録と保存先だけを模擬する。取得も起動もしない。 */
@@ -12013,7 +12021,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 839・試験 7806・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
+- 試験ファイル 840・試験 7809・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12387,7 +12395,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 142 |
+| `models` | 22 | 143 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |

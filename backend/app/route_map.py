@@ -491,7 +491,7 @@ ROUTES: tuple[Route, ...] = (
     Route("llm-local-llama", "gateway", "llama", "gateway", "ローカル LLM への転送（GPU の受け入れ制御・必要なら読み込み）", ("loopback", "audit"),
           _o("models_mgmt/gateway.py", "models_mgmt/gateway_infer.py", "models_mgmt/llama.py"), "llm", "呼ばれたらロードする方式（起動中だけに絞らない）。アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-strata", "gateway", "strata", "gateway", "Strata への転送", ("loopback",),
-          _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py"), "llm",
+          _o("models_mgmt/strata_gateway.py", "models_mgmt/strata.py", "models_mgmt/strata_flash/__init__.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）"),
     Route("llm-local-maya", "gateway", "maya", "gateway", "Maya（Maya-S・DS-XS）への転送", ("loopback",), _o("models_mgmt/maya_s.py", "models_mgmt/gateway.py", "models_mgmt/runtime_provider.py"), "llm",
           "アイドル解放の待ちは、降ろした同じモデルを 15 分以内に読み直すことが 2 回続いたら自動で伸ばす（P2。RuntimePolicy.idle_adaptive_extend・上限 idle_extend_max_minutes。載せ替え・Add-on への貸し出しの解放は待ちを見ないので邪魔しない）。"
@@ -1098,7 +1098,8 @@ ROUTES: tuple[Route, ...] = (
     Route("ext-hf-download", "backend", "hf", "egress",
           "モデルの取得（目録・検索からの HuggingFace の metadata 問い合わせと resolve の本体。llama.cpp・Radiance・Sly-Radiance・Strata・Maya の全 5 ランタイムが共通の取得 Job を使い、停止・再開・取り消しも同じ道）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),
-          _o("models_mgmt/hf.py", "models_mgmt/maya_s.py", "models_mgmt/strata.py", "models_mgmt/radiance.py", "models_mgmt/sly_radiance.py", "news/cpu_llm.py"), "external",
+          _o("models_mgmt/hf.py", "models_mgmt/maya_s.py", "models_mgmt/strata.py", "models_mgmt/strata_flash/__init__.py", "models_mgmt/strata_flash/__main__.py", "models_mgmt/radiance.py", "models_mgmt/sly_radiance.py", "news/cpu_llm.py"), "external",
+          "Mistral 5 Flash は明示した初回ロードで固定版の Strata ソースを GitHub から取得してビルドし、重みは hf.download で取得する。"
           "Maya の取得（maya_s._fetch_files）も 2026-11-29 から hf の CLI をやめ、同じ hf._download_file（Range で続きから）を使う。"
           "出口は guarded transport（web_collector/egress）: 名前解決→全アドレス検査→検査済み IP へ接続。"
           "redirect は自動で追わず各段を https か確認してから追う。metadata の問い合わせ・取得・"
