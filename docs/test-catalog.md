@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 581 ファイル、7078 テスト（目的の未記入 7 ファイル）
+- backend: 582 ファイル、7080 テスト（目的の未記入 7 ファイル）
 - E2E: 257 spec、726 テスト
 
 ## backend（backend/tests）
@@ -7362,6 +7362,13 @@
 - `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
 - `test_deep_verification_verdicts_land_in_saved_research` — 目的: Deep の検証の段（research_verify）の判定が、保存した調査（research.set_verdicts）の主張へ入り読み出せる。
 
+### backend/tests/test_research_evidence_diag.py
+
+目的: Aggregate selection diagnostics; synthetic routes and no external traffic.
+
+- `test_route_counts_and_final_gate`
+- `test_set_deltas_and_unverified_prefix`
+
 ### backend/tests/test_research_evidence_share.py
 
 目的: Deep Research の根拠の配り方の試験。 目的: 集めた資料が、長い順・見つけた順の先頭だけで枠を使い切らず、検索語（観点）ごとに読まれ、選ばれ、LLM に届くこと。 評価: LLM・検索は偽物。件数・字数・順番を見る。 根拠: 2026-12-23 Mac の実測。選んだ 36 件のうち LLM に届いたのは 17〜18 件で、引用も 17 件（1 件 6,000 字を先頭から詰め、98,304 字で尽きた）。 本文を読むページは毎周「見つけた順の先頭 8 件」で、2 周目以降の検索語の結果がほとんど読まれない。 2026-12-25: 資料を 1 つの材料に詰める段・充足の自己採点・検証の追加検索をやめたので、その 3 つの内側の試験は消した （時間の上限と未照合の知らせは test_research_flow と test_research_check、足りない観点の探し直しは test_research_discover で確かめる）。 対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_gather.py, file:backend/app/workflows/research_sentences.py
@@ -12006,7 +12013,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 838・試験 7804・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 試験ファイル 839・試験 7806・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12367,7 +12374,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
-| `auth-access` | 16 | 71 |
+| `auth-access` | 16 | 72 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
@@ -12398,7 +12405,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
-| `workflows` | 36 | 91 |
+| `workflows` | 36 | 92 |
 
 試験の無い機能: `memory`
 
