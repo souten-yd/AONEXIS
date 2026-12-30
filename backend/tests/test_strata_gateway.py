@@ -566,7 +566,8 @@ def test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines(monke
         assert strata.ENGINE_BACKEND not in strata.launch_env()
 
 
-def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path):
+@pytest.mark.parametrize("model", ["iq2_xxs", "iq2_xs", "mxfp4"])
+def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path, model):
     """目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
     評価: 配布元・分割数・起動引数と、起動後の有効化・停止を確認する。
     根拠: 2026-12-30 の依頼。Strata CLI の nemochonk 系列は Nano 専用。
@@ -581,15 +582,26 @@ def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path):
     monkeypatch.setattr(strata_live, "rows", lambda **kw: [
         {"family": "nemochonk", "model": "Compact", "offered": True, "verdict": "fits"},
         {"family": flash.FAMILY, "model": "third-party", "offered": True, "verdict": "fits"}])
-    model = "mxfp4"
-    assert strata_catalog.quant_ids(flash.FAMILY) == {model}
+    assert strata_catalog.quant_ids(flash.FAMILY) == {"iq2_xxs", "iq2_xs", "mxfp4"}
     assert not strata_catalog.is_valid(flash.FAMILY, "q148")
-    with pytest.raises(ValueError, match="公式版"):
+    with pytest.raises(ValueError, match="確認済みの配布元"):
         flash.folder("third-party")
-    entry, = [e for e in runtime_catalog.entries_for("strata") if e.family == flash.FAMILY]
-    assert entry and entry.supported and entry.acquire == "runtime"
-    assert entry.source_url == "https://huggingface.co/mistralai/NemoChonk-Flash-422B-A24B-Preview"
-    assert len(set(flash.FILES)) == 15
+    entries = [e for e in runtime_catalog.entries_for("strata") if e.family == flash.FAMILY]
+    assert len(entries) == 3
+    entry, = [e for e in entries if e.quantization == model]
+    assert entry.supported and entry.acquire == "runtime"
+    repo, revision, files = flash.PACKS[model]
+    assert entry.source_url == "https://huggingface.co/" + repo
+    assert len(revision) == 40
+    source = flash.folder(model)
+    if model == "mxfp4":
+        assert repo == "mistralai/NemoChonk-Flash-422B-A24B-Preview"
+        assert len(set(files)) == 15
+    else:
+        assert repo == "Xylolabs/NemoChonk-Flash-422B-A24B-Preview-GGUF"
+        count = 3 if model == "iq2_xxs" else 4
+        assert len(set(files)) == count and all(f.startswith(model.upper() + "/") for f in files)
+        source /= f"NemoChonk-Flash-422B-A24B-Preview-{model.upper()}-00001-of-{count:05}.gguf"
     assert not strata_catalog.is_valid("nemochonk", model)
     active = set()
     monkeypatch.setattr(strata_gateway, "_unit_active", lambda alias: alias in active)
@@ -599,7 +611,7 @@ def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path):
     def launch(alias, cfg, explicit):
         assert explicit and not active
         args = flash.command(alias, cfg)
-        assert args[args.index("--model") + 1] == str(flash.folder(model))
+        assert args[args.index("--model") + 1] == str(source)
         assert args[args.index("--host") + 1] == "127.0.0.1"
         assert args[args.index("--ctx") + 1] == "32768"
         assert args[args.index("--kv") + 1] == "q8_0"
@@ -617,3 +629,43 @@ def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path):
         strata_gateway.delete_instance("mf")
     assert strata_gateway.stop_instance("mf") == (True, "")
     assert not strata_gateway.get_instance("mf")["loaded"]
+
+
+def test_flash_download_and_identity_keep_gguf_variants_separate(monkeypatch, tmp_path):
+    """目的: Flash は別の量子化が同居しても、選んだ版の分割だけを取得・照合する。
+    評価: 取得先と固定版、全分割の照合、リンクの拒否を確かめる。
+    根拠: 同じ配布元の IQ2_XXS と IQ2_XS は同じライブラリ内に置く。
+    """
+    from app.models_mgmt import libraries, strata_flash as flash
+    from app.models_mgmt.strata_flash import __main__ as runner
+
+    monkeypatch.setattr(strata, "_root", lambda: tmp_path)
+    monkeypatch.setattr(libraries, "default_models_dir", lambda: tmp_path)
+    flash.binary().parent.mkdir(parents=True)
+    flash.binary().touch()
+    folder = flash.folder("iq2_xxs")
+    folder.mkdir()
+    calls = []
+
+    async def download(job, repo, files, *, revision, fetch_sizes):
+        calls.append((repo, revision, files, fetch_sizes))
+        for name in files:
+            (folder / name.split("/")[-1]).touch()
+
+    monkeypatch.setattr(runner.hf, "download", download)
+    original = type(tmp_path).read_text
+    monkeypatch.setattr(type(tmp_path), "read_text", lambda p, *a, **kw: "avx2 f16c fma" if str(p) == "/proc/cpuinfo"
+                        else original(p, *a, **kw))
+    for model in ("iq2_xxs", "iq2_xs"):
+        runner.prepare(model, True)
+        repo, revision, files = flash.PACKS[model]
+        assert calls[-1] == (repo, revision, list(files), True)
+    cfg = {"model": "iq2_xxs", "port": 8153, "context": "32k", "kv": "int8"}
+    _, metadata = flash.identity("mf", cfg)
+    assert len(metadata) == 4
+    assert all("IQ2_XXS" in name or name == "--executable" for name, _ in metadata)
+    last = folder / flash.PACKS["iq2_xxs"][2][-1].split("/")[-1]
+    last.unlink()
+    last.symlink_to(next(folder.glob("*-IQ2_XS-*.gguf")))
+    with pytest.raises(ValueError, match="リンク"):
+        flash.identity("mf", cfg)

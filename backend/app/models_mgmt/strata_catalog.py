@@ -239,9 +239,11 @@ _FAMILIES: tuple[Family, ...] = (
            since=("0.1.85", "v0.2.35"), metal_macos=27, deepest="max", kv=("auto", "q4_0"), drafting=("auto", "mtp", "off")),
     Family("nemochonk-flash", "Mistral 5 Flash（Mistral AI NemoChonk-Flash-422B-A24B・Preview）",
            "Mistral 5 Flash", "other", False,
-           (Quantization("mxfp4", "MXFP4 / FP8（Mistral 公式）", 258.3, None),),
+           (Quantization("iq2_xxs", "IQ2_XXS（Xylolabs）", 120.3, 112.1, maker="Xylolabs"),
+            Quantization("iq2_xs", "IQ2_XS（Xylolabs）", 138.2, 128.8, maker="Xylolabs"),
+            Quantization("mxfp4", "MXFP4 / FP8（Mistral 公式）", 258.3, None, maker="mistralai")),
            "Linux・AMD ROCm 開発環境用。初回に専用エンジンをビルドし、既定のライブラリへ取得します。"
-           "文章のみ・同時に 1 件。SSD から必要な重みを読み込むため、生成に時間がかかります。",
+           "文章のみ・同時に 1 件。GGUF は AVX2・F16C・FMA 必須。メモリに収まらない分は SSD から読みます。",
            kv=("int8", "q4_0"), drafting=("off",)),
     # Strata 0.2.25 の inclusionAI Ling-3.2-Air（専用エンジン strata-ling32・画像も読む・ビルドは 1 つ）。
     Family("ling-3.2-air", "inclusionAI Ling-3.2-Air", "Ling-3.2-Air",

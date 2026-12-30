@@ -12,12 +12,20 @@ from app.platforms import host
 
 FAMILY = "nemochonk-flash"
 SOURCE = "60ae5d102c20aa51bde0eeb77ab4cb21d935973b"
-# 配布元は Mistral AI 本人だけ。取得対象を固定して、第三者の変換や任意の repo を混ぜない。
+# 公式と通常版の量子化のみ。配布元・リビジョン・分割数は目録側で固定する。
 MODEL = "mxfp4"
 REPO = "mistralai/NemoChonk-Flash-422B-A24B-Preview"
 REVISION = "5941d164b2d55751022d52304750b9878eafac29"
 SHARDS = tuple(f"consolidated-{i:05}-of-00013.safetensors" for i in range(1, 14))
 FILES = ("params.json", "tekken.json", *SHARDS)
+GGUF_REPO = "Xylolabs/NemoChonk-Flash-422B-A24B-Preview-GGUF"
+GGUF_REVISION = "4ff9d767b31499606968755da8fda4571abcfe86"
+PACKS = {
+    q.lower(): (GGUF_REPO, GGUF_REVISION, tuple(
+        f"{q}/NemoChonk-Flash-422B-A24B-Preview-{q}-{i:05}-of-{count:05}.gguf" for i in range(1, count + 1)))
+    for q, count in (("IQ2_XXS", 3), ("IQ2_XS", 4))
+}
+PACKS[MODEL] = (REPO, REVISION, FILES)
 PATCH = Path(__file__).with_name("mmap.patch")
 
 
@@ -29,17 +37,21 @@ def binary() -> Path:
 def folder(model: str) -> Path:
     from app.models_mgmt import libraries
 
-    if model != MODEL:
-        raise ValueError("Flash は Mistral 公式版のみ取得できます")
+    if model not in PACKS:
+        raise ValueError("Flash は確認済みの配布元のみ取得できます")
     root = libraries.default_models_dir().resolve()
-    path = root / REPO.replace("/", "--")
+    path = root / PACKS[model][0].replace("/", "--")
     if path.is_symlink() or path.resolve().parent != root:
         raise ValueError("Flash の保存先がモデルライブラリの外です")
     return path
 
 
 def command(alias: str, cfg: dict) -> list[str]:
-    return [str(binary()), "--model", str(folder(cfg["model"])), "--host", "127.0.0.1",
+    model = cfg["model"]
+    source = folder(model)
+    if model != MODEL:
+        source /= Path(PACKS[model][2][0]).name  # 先頭ファイルで同じフォルダの別量子化と区別する
+    return [str(binary()), "--model", str(source), "--host", "127.0.0.1",
             "--port", str(cfg["port"]), "--served-model-name", alias, "--gpus", "1",
             "--ctx", str(int(cfg["context"][:-1]) * 1024),
             "--kv", {"int8": "q8_0", "q4_0": "q4_0"}[cfg["kv"]],
@@ -54,12 +66,14 @@ def identity(alias: str, cfg: dict) -> tuple[list[str], tuple]:
     from app.models_mgmt.generation_provenance import _file
 
     argv = command(alias, cfg)
-    directory = Path(argv[argv.index("--model") + 1])
-    if {p.name for p in directory.glob("*.safetensors")} != set(SHARDS):
+    model = cfg["model"]
+    directory = folder(model)
+    files = [Path(name).name for name in PACKS[model][2]]
+    if model == MODEL and {p.name for p in directory.glob("*.safetensors")} != set(SHARDS):
         raise ValueError("Flash の重みの構成が目録と違います")
-    if any((directory / name).is_symlink() for name in FILES):
+    if any((directory / name).is_symlink() for name in files):
         raise ValueError("Flash のモデルにリンクは使えません")
-    metadata = {"--executable": _file(argv[0]), **{name: _file(directory / name) for name in FILES}}
+    metadata = {"--executable": _file(argv[0]), **{name: _file(directory / name) for name in files}}
     return argv, tuple(sorted(metadata.items()))
 
 
@@ -78,7 +92,7 @@ def start(alias: str, cfg: dict, explicit: bool) -> tuple[bool, str]:
     mode = "fetch" if explicit and not cfg.get("activated") else "local"
     if explicit and mode == "local":
         path = folder(cfg["model"])
-        if not binary().is_file() or not all((path / name).is_file() for name in FILES):
+        if not binary().is_file() or not all((path / Path(name).name).is_file() for name in PACKS[cfg["model"]][2]):
             mode = "fetch"
     if mode == "fetch":
         from app.security.offline import ensure_external_allowed

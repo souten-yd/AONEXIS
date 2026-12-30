@@ -2,10 +2,10 @@
 
 ## 2026-12-30 Strata の目録に Mistral 5 Flash を追加（Linux・AMD）
 
-- 「モデル登録」→「Strata」→「Mistral 5 Flash」で、Mistral AI 公式の MXFP4 / FP8（258.3 GB）のみを選べる。登録だけでは取得しない。
+- 「モデル登録」→「Strata」→「Mistral 5 Flash」で、Xylolabs の通常版 IQ2_XXS（120.3 GB）・IQ2_XS（138.2 GB）と Mistral AI 公式の MXFP4 / FP8（258.3 GB）を選べる。登録だけでは取得しない。
 - 最初のロードで Strata の [専用エンジン](https://github.com/Niko1221/Strata/tree/60ae5d102c20aa51bde0eeb77ab4cb21d935973b/engine/src/nemochonk) をビルドする。Linux の ROCm 開発環境（/opt/rocm）・Git・CMake・Ninja が必要。重みは既定のモデルライブラリに置き、必要な部分を SSD から読む。文章のみ、同時に 1 件。画像と先読みは使わない。
 - Nano 専用の CLI と分け、ユーザーサービスでローカル限定の API を起動する。取得済みの分割を空き容量の計算から除外した。
-- R9700 で実際の全分割ヘッダーとトークナイザー、重み部分をゼロにした試験ファイルを使い、公式版の構成で起動・API 応答・実行ファイルと重みの照合・停止を確認。全重みの取得と実際の生成は未確認。
+- R9700 で実際の全分割ヘッダーとトークナイザー、重み部分をゼロにした試験ファイルを使い、公式版の構成で起動・API 応答・実行ファイルと重みの照合・停止を確認。同じ方法で GGUF の配置も確認した。32k・KV Q8_0 で RAM 側の専門家は IQ2_XXS が 81.25 GiB、IQ2_XS が 97.97 GiB。どちらも VRAM 側は約 31 GiB。全重みでの生成は未確認。
 
 ## 2026-12-28 モデルを起動できない理由を、会話とコード作業に出す（区分: 共通）
 

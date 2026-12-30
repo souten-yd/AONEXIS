@@ -14,7 +14,7 @@ for (const width of [320, 1280]) {
     const family = (await response.json()).families.find((f: { id: string }) => f.id === "nemochonk-flash");
     expect(family).toBeDefined();
     test.skip(!family.visible || family.quantizations[0]?.reason?.includes("AMD GPU"), "Linux の AMD GPU 用");
-    expect(family.quantizations.map((q: { id: string }) => q.id)).toEqual(["mxfp4"]);
+    expect(family.quantizations.map((q: { id: string }) => q.id)).toEqual(["iq2_xxs", "iq2_xs", "mxfp4"]);
     await page.route("**/api/v1/models/runtime-environment", async (route) => {
       const env = await (await route.fetch()).json();
       env.policy.selected_runtime = "strata";
@@ -47,6 +47,6 @@ for (const width of [320, 1280]) {
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     await sheet.getByTestId("runtime-settings-save").click();
     await expect.poll(() => saved.family).toBe("nemochonk-flash");
-    expect(saved).toMatchObject({ model: "mxfp4", vision: "off", drafting: "off", parallel: 1 });
+    expect(saved).toMatchObject({ model: "iq2_xxs", vision: "off", drafting: "off", parallel: 1 });
   });
 }

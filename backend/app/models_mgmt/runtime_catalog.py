@@ -258,7 +258,8 @@ _STRATA_SOURCES: dict[tuple[str, str], tuple[str, str]] = {
     **{("glimmer", q): ("https://huggingface.co/unsloth/Muse-Glimmer-1.5-30B-GGUF", _STRATA_CHECKED_0240)
        for q in ("nvfp4", "ud-q4_k_xl", "ud-iq4_xs", "ud-q5_k_xl", "ud-q6_k_xl", "q8_0", "bf16")},
     ("glimmer", "int4-q4_k"): ("https://huggingface.co/meta-models/Muse-Glimmer-1.5-30B-GGUF", _STRATA_CHECKED_0240),
-    (strata_flash.FAMILY, strata_flash.MODEL): (f"https://huggingface.co/{strata_flash.REPO}", "2026-12-30"),
+    **{(strata_flash.FAMILY, q): (f"https://huggingface.co/{pack[0]}", "2026-12-30")
+       for q, pack in strata_flash.PACKS.items()},
     **{("nemochonk", q): ("https://huggingface.co/strata-engine/NemoChonk-Nano-95B-A7B-Preview-Strata", _STRATA_CHECKED_0240)
        for q in ("ultra", "compact")},
     **{("nemochonk", f"gsq-rco-{q}"): ("https://huggingface.co/ISTA-DASLab/NemoChonk-Nano-95B-A7B-Preview-GSQ-RCO-GGUF", "2026-12-26")
@@ -517,7 +518,7 @@ def _strata_entries() -> list[Entry]:
         for row in live:
             family = str(row["family"])
             if family == strata_flash.FAMILY:
-                continue  # Flash は確認済みの公式版だけを手の表から出す
+                continue  # Flash は確認済みの配布元だけを手の表から出す
             if row.get("offered") is False or row.get("custom"):
                 continue                                    # 提供の終わった量子化・自分のビルドは出さない
             if not strata_catalog.visible(family, nvidia):
