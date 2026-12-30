@@ -236,6 +236,9 @@ class HostPlatform:
         left は残るプロセスの引数にだけある語。出力は log に足す。(終了コード, 起動の仕組みからの理由)。"""
         return 1, f"{self.name} では常駐の操作に未対応です"
 
+    def cpu_flags(self) -> set[str]:
+        return set()
+
     def launch_foreground_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path) -> tuple[int, str]:
         """argv 自身が常駐する仕事を起動し、実行開始まで待つ。すでに動いているものを止めない。"""
         return 1, f"{self.name} では常駐の操作に未対応です"

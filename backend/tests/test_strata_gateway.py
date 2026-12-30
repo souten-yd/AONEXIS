@@ -653,9 +653,11 @@ def test_flash_download_and_identity_keep_gguf_variants_separate(monkeypatch, tm
             (folder / name.split("/")[-1]).touch()
 
     monkeypatch.setattr(runner.hf, "download", download)
-    original = type(tmp_path).read_text
-    monkeypatch.setattr(type(tmp_path), "read_text", lambda p, *a, **kw: "avx2 f16c fma" if str(p) == "/proc/cpuinfo"
-                        else original(p, *a, **kw))
+    monkeypatch.setattr(runner.host, "cpu_flags", lambda: set())
+    with pytest.raises(RuntimeError, match="AVX2"):
+        runner.prepare("iq2_xxs", True)
+    assert not calls
+    monkeypatch.setattr(runner.host, "cpu_flags", lambda: {"avx2", "f16c", "fma"})
     for model in ("iq2_xxs", "iq2_xs"):
         runner.prepare(model, True)
         repo, revision, files = flash.PACKS[model]

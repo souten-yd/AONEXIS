@@ -118,7 +118,7 @@ def classify_gguf(repo: str, files: list[dict]) -> dict:
         return {"gguf": False, "quants": [], "strata": False, "strata_basis": [], "strata_family": "",
                 "strata_registerable": [], "llama_cpp": False}
     if "nemochonk-flash" in repo.casefold():
-        basis.clear()  # Flash の目録は safetensors 専用。Nano の GGUF として登録しない。
+        basis.clear()  # Flash は専用の目録から取得する。Nano の GGUF として登録しない。
     if basis:
         # 専用のエンジンを持つ系列は repo の名前で、残り（Qwen3.8-Flash-Next）は量子化の種類で決める
         family = next((value for word, value in _STRATA_REPO_WORDS if word in repo.casefold()),

@@ -11,6 +11,7 @@ import tempfile
 from pathlib import Path
 
 from app.models_mgmt import hf, strata_flash as flash, strata_gateway
+from app.platforms import host
 from app.security.offline import ensure_external_allowed
 
 
@@ -54,7 +55,7 @@ class Progress:
 def prepare(model: str, fetch: bool) -> None:
     flash.folder(model)  # 取得の前にも保存先を検査する
     if model != flash.MODEL:
-        flags = set(Path("/proc/cpuinfo").read_text().split())
+        flags = host.cpu_flags()
         if not {"avx2", "f16c", "fma"} <= flags:
             raise RuntimeError("Flash の GGUF には AVX2・F16C・FMA が必要です")
     if not flash.binary().is_file():

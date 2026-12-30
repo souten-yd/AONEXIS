@@ -170,6 +170,16 @@ class LinuxPlatform(HostPlatform):
         done = subprocess.run([*runner, *argv], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=timeout + 35, check=False)
         return done.returncode, done.stderr
 
+    def cpu_flags(self) -> set[str]:
+        try:
+            for line in Path("/proc/cpuinfo").read_text().splitlines():
+                key, _, values = line.partition(":")
+                if key.strip() == "flags":
+                    return set(values.split())
+        except OSError:
+            pass
+        return set()
+
     def launch_foreground_service(self, name: str, argv: list[str], *, env: dict[str, str], log: Path) -> tuple[int, str]:
         runner = ["systemd-run", "--user", "--quiet", "--collect", "--unit=" + name, "--property=Type=exec",
                   "--property=UMask=0077", f"--property=StandardOutput=truncate:{log}",
