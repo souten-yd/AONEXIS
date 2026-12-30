@@ -1,5 +1,12 @@
 # 実装状況
 
+## 2026-12-31 [Linux] Mistral 5 Flash の生成を高速化
+
+- Radeon で Xylolabs IQ2_XXS を使うとき、よく使う専門家を実行中に GPU へ移す。GGUF 上で離れた二つの重みを初期配置でも入れ替えでも正しい順に転送する。CPU で IQ 専用の計算を使うとき、使わない Q8_1 への変換と待ち合わせを省く。
+- 登録・重みはそのまま。更新後はモデル画面から初回ロードすると専用エンジンを再ビルドする。IQ2_XS と公式版の配置は従来どおり固定。先読みと画像は無効のまま。
+- R9700 32 GB・Ryzen 7 9700X・RAM 96 GB で開発版のゲートウェイ経由、128K 設定・KV Q8_0。短い日本語の 4 問で生成速度の中央値が 12.11 から 18.63 トークン/秒に改善。両方とも 4 問正解。長文や他の GPU での速度・品質は未確認。記録は 2026-12-31-Flash-R9700.md。
+- 試験は test_strata_gateway.py の登録・起動引数・停止と test_strata_catalog.py、test_strata_mac.py、test_runtime_catalog.py、test_hf_download.py。
+
 ## 2026-12-30 Strata の目録に Mistral 5 Flash を追加（Linux・AMD）
 
 - 「モデル登録」→「Strata」→「Mistral 5 Flash」で、Xylolabs の通常版 IQ2_XXS（120.3 GB）・IQ2_XS（138.2 GB）と Mistral AI 公式の MXFP4 / FP8（258.3 GB）を選べる。登録だけでは取得しない。
