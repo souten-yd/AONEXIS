@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 582 ファイル、7080 テスト（目的の未記入 7 ファイル）
-- E2E: 257 spec、726 テスト
+- E2E: 257 spec、727 テスト
 
 ## backend（backend/tests）
 
@@ -10333,6 +10333,7 @@
 - expert view shows the unmeasured coverage note
 - finished research keeps a one-line summary (${width}px)
 - fallback plan and missing chapters are shown (${width}px)
+- finished evidence-stage counters are count-only (${width}px)
 
 ### frontend/e2e/assistant-research-shape.spec.ts
 
@@ -12013,7 +12014,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 839・試験 7806・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
+- 試験ファイル 839・試験 7807・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
