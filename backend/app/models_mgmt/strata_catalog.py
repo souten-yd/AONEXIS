@@ -237,6 +237,14 @@ _FAMILIES: tuple[Family, ...] = (
            "other", True, _NEMOCHONK,
            "推奨は GSQ-RCO の IQ3_S。思考は low・high・max の 3 段（medium は high になる）。同時に答えるのは 1 件。文脈は 1M まで",
            since=("0.1.85", "v0.2.35"), metal_macos=27, deepest="max", kv=("auto", "q4_0"), drafting=("auto", "mtp", "off")),
+    Family("nemochonk-flash", "Mistral 5 Flash（Mistral AI NemoChonk-Flash-422B-A24B・Preview）",
+           "Mistral 5 Flash", "other", False,
+           (Quantization("iq2_xxs", "IQ2_XXS（Xylolabs）", 120.3, 112.1, maker="Xylolabs"),
+            Quantization("iq2_xs", "IQ2_XS（Xylolabs）", 138.2, 128.8, maker="Xylolabs"),
+            Quantization("mxfp4", "MXFP4 / FP8（Mistral 公式）", 258.3, None, maker="mistralai")),
+           "Linux・AMD ROCm 開発環境用。初回に専用エンジンをビルドし、既定のライブラリへ取得します。"
+           "文章のみ・同時に 1 件。GGUF は AVX2・F16C・FMA 必須。メモリに収まらない分は SSD から読みます。",
+           kv=("int8", "q4_0"), drafting=("off",)),
     # Strata 0.2.25 の inclusionAI Ling-3.2-Air（専用エンジン strata-ling32・画像も読む・ビルドは 1 つ）。
     Family("ling-3.2-air", "inclusionAI Ling-3.2-Air", "Ling-3.2-Air",
            "other", True, (Quantization("sq-96", "SQ-96", 88.7, 86.5, metal_gb=98.1),),
@@ -320,6 +328,8 @@ def unusable(family_id: str, model_id: str) -> str:
         if quant.metal_gb is not None:
             return f"macOS {item.metal_macos} 以降が要ります"
         return "この量子化は Mac の GPU では動きません"
+    if family_id == "nemochonk-flash" and AMD_VENDOR not in gpu_vendors():
+        return "Mistral 5 Flash には Linux と AMD GPU（ROCm）が必要です"
     tag = needs_update(family_id, model_id)
     return f"Strata を {tag} 以降へ更新すると使えます" if tag else ""
 
@@ -453,6 +463,8 @@ def machine_gib() -> tuple[float | None, float | None]:
 
 def picture_note(item: Family) -> str:
     """画像の読み取りの欄に出す、部品の取得の断り（登録の画面はどれもこの文を使う）。"""
+    if item.id == "nemochonk-flash":
+        return item.note
     if not item.picture_gb:
         return ""
     size = f"約 {item.picture_gb}GB"

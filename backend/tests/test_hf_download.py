@@ -763,3 +763,28 @@ def test_short_download_is_not_finished(tmp_path, monkeypatch):
         asyncio.run(hf.download(_DownloadJob(), "owner/name", [], fetch_sizes=True))
     folder = tmp_path / "owner--name"
     assert not (folder / "model.safetensors").exists() and (folder / "model.safetensors.part").exists()
+
+
+def test_resume_checks_only_missing_shards(tmp_path, monkeypatch):
+    """目的: 取得済みの分割を空き容量に二重に数えない。
+    評価: 大きさが合う 1 個は残し、不足と破損の 2 個だけの容量を要求する。
+    根拠: Mistral 5 Flash の再開時、既存分を含む 258 GB の空きを再度求めて起動できなかった。
+    対象: file:backend/app/models_mgmt/hf.py
+    """
+    import asyncio
+
+    from app.models_mgmt import libraries
+
+    monkeypatch.setattr(libraries, "default_models_dir", lambda: tmp_path)
+    folder = tmp_path / "owner--name"
+    folder.mkdir()
+    (folder / "first.bin").write_bytes(b"KEEP")
+    (folder / "second.bin").write_bytes(b"X")
+    names = ["first.bin", "second.bin", "third.bin"]
+    entries = [{"type": "file", "path": name, "size": 4} for name in names]
+    monkeypatch.setattr(hf.httpx, "AsyncClient", lambda **kw: _tree_and_stream_client(entries, [b"DATA"])())
+    sizes = []
+    monkeypatch.setattr(hf, "_ensure_free_space", lambda root, size: sizes.append(size))
+    asyncio.run(hf.download(_DownloadJob(), "owner/name", names, fetch_sizes=True))
+    assert sizes == [8]
+    assert [(folder / name).read_bytes() for name in names] == [b"KEEP", b"DATA", b"DATA"]
