@@ -239,13 +239,18 @@ def uninstall() -> dict:
         raise StrataError("稼働状態を解釈できません。Strataを停止してから削除してください") from exc
     if not isinstance(state, dict) or not isinstance(state.get("running"), list):
         raise StrataError("稼働状態が不明です。Strataを停止してから削除してください")
-    if state["running"]:
+    from app.models_mgmt import strata_flash, strata_gateway
+    if state["running"] or any(cfg.get("family") == strata_flash.FAMILY and strata_gateway._unit_active(alias)
+                               for alias, cfg in strata_gateway._read().items()):
         raise StrataError("Strataモデルが稼働中です。停止してから削除してください")
     # Delete only the CLI and managed engine. Never delete downloaded models,
     # shared GGUF libraries, configurations or a Strata installation on PATH.
     for file in (_binary(), _marker()):
         if file.is_symlink() or file.is_file():       # 命令は本体への symlink（消えるのは symlink だけ）
             file.unlink()
+    flash_root = _root() / "flash"
+    if flash_root.is_dir() and not flash_root.is_symlink():
+        shutil.rmtree(flash_root)
     for subdir in (_home() / ".local" / "share" / "strata" / name for name in ("terminal", "components")):
         if subdir.is_dir() and not subdir.is_symlink():
             shutil.rmtree(subdir)

@@ -25,7 +25,7 @@ import httpx
 from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
-from app.models_mgmt import strata, strata_catalog
+from app.models_mgmt import strata, strata_catalog, strata_flash
 from app.models_mgmt.strata_start_trace import StartTrace
 from app.platforms import host
 
@@ -204,6 +204,12 @@ def _running() -> list[dict]:
     return list(rows)
 
 
+def _is_running(alias: str, cfg: dict) -> bool:
+    if cfg.get("family") == strata_flash.FAMILY:
+        return _unit_active(alias)
+    return any(row.get("profile") == "launch-cd-" + alias for row in _running())
+
+
 def _present(instance: dict, *, running: list[dict]) -> dict:
     alias = instance["alias"]
     active = next(
@@ -212,6 +218,11 @@ def _present(instance: dict, *, running: list[dict]) -> dict:
          and int(row.get("port") or 0) == instance["port"]),
         None,
     )
+    if instance.get("family") == strata_flash.FAMILY:
+        active = None
+        if _unit_active(alias):
+            ready = _api_ready(instance["port"], alias)
+            active = {"state": "ready" if ready else "starting"}
     return {
         **instance,
         "runtime": "strata", "role": "llm",
@@ -233,7 +244,7 @@ def get_instance(alias: str) -> dict:
     cfg = _read().get(alias)
     if cfg is None:
         raise KeyError(f"Strataモデル {alias} は未登録です")
-    return _present({"alias": alias, **cfg}, running=_running())
+    return _present({"alias": alias, **cfg}, running=[] if cfg.get("family") == strata_flash.FAMILY else _running())
 
 
 # GGUF の general.file_type（llama.cpp の LLAMA_FTYPE）。Strata の可否の説明に名前を出す。
@@ -338,20 +349,25 @@ def _validate_model_path(value: str) -> str:
     return str(path)
 
 
-def _api_ready(port: int) -> bool:
+def _api_ready(port: int, flash_alias: str = "") -> bool:
     try:
         with httpx.Client(verify=shared_ssl_context(), timeout=5, trust_env=False) as client:
             response = client.get(f"http://127.0.0.1:{port}/health")
             response.raise_for_status()
             status = response.json()
-            if not isinstance(status, dict) or status.get("loaded") is not True:
+            if not isinstance(status, dict):
+                return False
+            if flash_alias:
+                if not strata_flash.healthy(status, flash_alias):
+                    return False
+            elif status.get("loaded") is not True:
                 return False
             response = client.get(f"http://127.0.0.1:{port}/v1/models")
             response.raise_for_status()
             payload = response.json()
             return isinstance(payload, dict) and any(
                 isinstance(row, dict) and isinstance(row.get("id"), str) and row["id"]
-                for row in payload.get("data", [])
+                and (not flash_alias or row["id"] == flash_alias) for row in payload.get("data", [])
             )
     except (httpx.HTTPError, ValueError, TypeError):
         return False
@@ -393,6 +409,10 @@ def save_instance(alias: str, *, family: str, model: str,
         raise StrataGatewayError("このモデル・量子化はStrataの管理対象外です")
     if not valid_context(context) or not (_MIN_PORT <= port <= _MAX_PORT):
         raise StrataGatewayError("コンテキストまたはポートがサポート範囲外です")
+    if family == strata_flash.FAMILY:
+        if model_path or parallel != 1 or vision not in {"on", "off"} or drafting not in {"auto", "off"}:
+            raise StrataGatewayError("Flash は目録から取得する文章専用モデルです。同時実行数は 1、先読みはオフです")
+        vision, drafting = "off", "off"
     model_path = _validate_model_path(model_path) if model_path else ""
     if model_path:
         check_runnable(family, Path(model_path))
@@ -455,7 +475,7 @@ def save_instance(alias: str, *, family: str, model: str,
     if replace:
         if alias not in items:
             raise KeyError(alias)
-        if any(row.get("profile") == "launch-cd-" + alias for row in _running()):
+        if _is_running(alias, items[alias]):
             raise StrataGatewayError("設定を変更する前にStrataモデルを停止してください")
     elif alias in items:
         raise StrataGatewayError("同じ別名は既に登録されています")
@@ -490,7 +510,7 @@ def delete_instance(alias: str) -> dict:
     items = _read()
     if alias not in items:
         raise KeyError(alias)
-    if any(row.get("profile") == "launch-cd-" + alias for row in _running()):
+    if _is_running(alias, items[alias]):
         raise StrataGatewayError("稼働中のStrataモデルを先に停止してください")
     items.pop(alias)
     _write(items)
@@ -526,7 +546,8 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
         return False, "モデル設定が見つかりません"
     if not explicit and not cfg.get("activated"):
         return False, "初回ダウンロードにはモデル画面からの明示的な起動操作が必要です"
-    if get_instance(alias)["loaded"] and _api_ready(cfg["port"]):
+    is_flash = cfg["family"] == strata_flash.FAMILY
+    if get_instance(alias)["loaded"] and (is_flash or _api_ready(cfg["port"])):
         if explicit and not cfg.get("activated"):
             items = _read()
             items[alias]["activated"] = True
@@ -534,6 +555,37 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
         return True, ""
     if reason := strata_catalog.unusable(cfg["family"], cfg["model"]):
         return False, reason
+    if is_flash:
+        trace.mark("prepare")
+        try:
+            ok, error = strata_flash.start(alias, cfg, explicit)
+        except (OSError, subprocess.TimeoutExpired):
+            return False, "Flash のユーザーサービスを起動できませんでした"
+    else:
+        ok, error = _launch_cli(alias, cfg, trace, explicit)
+    if not ok:
+        return False, error
+    trace.mark("launch")
+    _invalidate_status()
+    if not get_instance(alias)["loaded"] or (not is_flash and not _api_ready(cfg["port"])):
+        return False, "Strataコマンドは終了しましたが、モデルAPIの起動を確認できません。取得のみで終了した可能性があります"
+    trace.mark("verify")
+    if explicit:
+        items = _read()
+        if alias in items:
+            items[alias]["activated"] = True
+            _write(items)
+    if cfg.get("drafting") != "off":
+        _remember_drafting_off(cfg, False)
+    apply_thinking(alias)
+    from app.models_mgmt import large_model_lifecycle
+    large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
+    large_model_lifecycle.follow_selection(large_model_lifecycle.STRATA)
+    trace.mark("finish")
+    return True, ""
+
+
+def _launch_cli(alias: str, cfg: dict, trace: StartTrace, explicit: bool) -> tuple[bool, str]:
     # No --restart: another running Strata server is never silently evicted.
     # Saved preset names tie a running endpoint to this registered alias.
     args = [
@@ -565,23 +617,6 @@ def _start_body(alias: str, explicit: bool, trace: StartTrace) -> tuple[bool, st
         return False, str(exc)
     if result.returncode:
         return False, (result.stderr or result.stdout)[-700:].strip() or "Strataの起動に失敗しました"
-    trace.mark("launch")
-    _invalidate_status()
-    if not get_instance(alias)["loaded"] or not _api_ready(cfg["port"]):
-        return False, "Strataコマンドは終了しましたが、モデルAPIの起動を確認できません。取得のみで終了した可能性があります"
-    trace.mark("verify")
-    if explicit:
-        items = _read()
-        if alias in items:
-            items[alias]["activated"] = True
-            _write(items)
-    if cfg.get("drafting") != "off":
-        _remember_drafting_off(cfg, False)
-    apply_thinking(alias)
-    from app.models_mgmt import large_model_lifecycle
-    large_model_lifecycle.mark_used(large_model_lifecycle.STRATA, alias)
-    large_model_lifecycle.follow_selection(large_model_lifecycle.STRATA)
-    trace.mark("finish")
     return True, ""
 
 
@@ -672,8 +707,12 @@ def _process_gone(alias: str) -> bool:
 
 @_exclusive_operation
 def stop_instance(alias: str) -> tuple[bool, str]:
-    if alias not in _read():
+    cfg = _read().get(alias)
+    if cfg is None:
         return False, "Strataモデルが見つかりません"
+    if cfg.get("family") == strata_flash.FAMILY:
+        host.end_service(_unit_name(alias), _host_name(alias))
+        return (False, "Flash を停止できませんでした") if _unit_active(alias) else (True, "")
     result = _run(["launch", "--stop", "--preset", "cd-" + alias], timeout=240)
     failed = (result.stderr or result.stdout)[-400:].strip() or "停止に失敗しました" if result.returncode else ""
     host.end_service(_unit_name(alias), _host_name(alias))
@@ -716,7 +755,8 @@ async def health(alias: str) -> dict:
             if res.status_code != 200:
                 return {"ok": False, "status_code": res.status_code}
             status = res.json()
-            return {"ok": status.get("loaded") is True, "status_code": 200}
+            ready = strata_flash.healthy(status, alias) if cfg["family"] == strata_flash.FAMILY else status.get("loaded") is True
+            return {"ok": ready, "status_code": 200}
     except (httpx.HTTPError, ValueError, TypeError):
         return {"ok": False, "status_code": None}
 
