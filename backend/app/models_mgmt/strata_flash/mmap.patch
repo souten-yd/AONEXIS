@@ -10,7 +10,7 @@ index 1eec73e..b9a4441 100644
  add_executable(strata-nemochonk ${_nc_dir}/nc_main.cpp)
  target_compile_definitions(strata-nemochonk PRIVATE NEMOCHONK_VERSION="${NEMOCHONK_VERSION}")
 diff --git a/engine/src/nemochonk/nc_cpu_mxfp4.cpp b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
-index 608d761..b3460b5 100644
+index 608d761..f26ebe8 100644
 --- a/engine/src/nemochonk/nc_cpu_mxfp4.cpp
 +++ b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
 @@ -25,5 +25,16 @@
@@ -63,8 +63,18 @@ index 608d761..b3460b5 100644
 +                        my_out[size_t(grp.token_idx[m]) * H + r] += ys[m][r-r0] * grp.weight[m];
              } else if (grp.fmt == ExpertFmt::KQUANT) {
                  const size_t rb = nc_qtype_row_bytes(grp.w2_qtype, I);
+@@ -1026,5 +1060,8 @@ void CpuMxfp4Pool::run_groups(const CpuExpertGroup* groups, int n_groups,
+         grp_inter_off_[static_cast<size_t>(g)] = total_toks;
+         total_toks += groups[g].count;
+-        if (groups[g].fmt == ExpertFmt::KQUANT) has_kq_groups_ = true;
++        if (groups[g].fmt == ExpertFmt::KQUANT) {
++            // IQ computes its own Q8_K activations. Skip unused Q8_1 work and the thread barrier.
++            if (!nc_iq(groups[g].w1_qtype) || !nc_iq(groups[g].w2_qtype)) has_kq_groups_ = true;
++        }
+         else if (groups[g].fmt != ExpertFmt::MXFP4) has_sk_groups_ = true;
+     }
 diff --git a/engine/src/nemochonk/nc_engine.cu b/engine/src/nemochonk/nc_engine.cu
-index 1660cb3..b51637d 100644
+index 1660cb3..3aba55d 100644
 --- a/engine/src/nemochonk/nc_engine.cu
 +++ b/engine/src/nemochonk/nc_engine.cu
 @@ -129,4 +129,5 @@ struct DenseFfnWeights {
@@ -178,7 +188,7 @@ index 1660cb3..b51637d 100644
 +            const auto& src = m.gguf_src ? *m.gguf_src : gguf;
 +            auto* up = src.mapped(m.gguf_up_exps, E * m.eb.raw_w1);
 +            auto* down = src.mapped(m.gguf_down_exps, E * m.eb.raw_w2);
-+            if (!up || !down || !skip_host_for_vram) { err = "invalid IQ mapping or promotion"; return false; }
++            if (!up || !down || m.eb.raw_w1 != m.eb.w1_packed || m.eb.raw_w2 != m.eb.w2_packed) { err = "invalid IQ mapping or alignment"; return false; }
 +            for (int i = 0; i < E; ++i) {
 +                m.slices[i].w1 = up + i * m.eb.raw_w1;
 +                m.slices[i].w2 = down + i * m.eb.raw_w2;
@@ -187,6 +197,13 @@ index 1660cb3..b51637d 100644
 +        }
          if (cur_off > 0) m.host_arena.reset(new uint8_t[cur_off]);
 
+@@ -1997,5 +2006,5 @@ struct NcEngine::Impl {
+         if (m.vram_slots > 0) {
+             cudaSetDevice(g.dev_id);
+-            if (!skip_host_for_vram) {
++            if (!skip_host_for_vram && !m.slices[0].w1) {
+                 for (int s = 0; s < m.vram_slots; ++s) {
+                     int e = m.slot_to_expert[(size_t)s];
 @@ -2875,5 +2884,5 @@ struct NcEngine::Impl {
                      const auto& toks = plan.cold_pcie[(size_t)(base + si)].second;
                      const size_t off = (size_t)si * m.eb.total();

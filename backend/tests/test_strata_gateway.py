@@ -615,6 +615,9 @@ def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path, m
         assert args[args.index("--host") + 1] == "127.0.0.1"
         assert args[args.index("--ctx") + 1] == "32768"
         assert args[args.index("--kv") + 1] == "q8_0"
+        assert args[args.index("--promote") + 1] == ("3" if model == "iq2_xxs" else "0")
+        assert args[args.index("--mtp") + 1] == "0"
+        assert args[args.index("--expert-profile") + 1] == "off"
         active.add(alias)
         return True, ""
 
