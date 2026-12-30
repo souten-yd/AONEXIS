@@ -591,7 +591,7 @@ export function MessageBubble({
           <PlanConfirmBar plan={msg.deepPlan} onGo={(shape) => onPlanReply(true, shape)} onCancel={() => onPlanReply(false)} />
         )}
         {/* 失敗・停止・中断: 本文が無くても、何が起きたかと理由を必ず出す。 */}
-        {!msg.streaming && !unsettled && msg.persistStatus === "completed" && <ResearchSummaryLine research={msg.research} />}
+        {!msg.streaming && !unsettled && msg.persistStatus === "completed" && <ResearchSummaryLine research={msg.research} hideEvidence={msg.confidentialAnswer} />}
         {unsettled && <UnsettledNotice status={unsettled} error={msg.error} partial={!!msg.content} onRetry={onRetry} />}
 
         {!msg.streaming && <ClaimEvidence claims={msg.research?.verification?.citation_stage?.claims} sources={msg.sources} />}
