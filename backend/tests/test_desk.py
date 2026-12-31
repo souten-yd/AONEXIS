@@ -527,7 +527,8 @@ def test_a_lost_line_closes_the_inner_socket(two, monkeypatch):
 
     monkeypatch.setattr(desk, "_app", echo)
     with two.http.stream("POST", f"{LEND}/sockets", json={"path": "terminals/x1/connect"}, headers=two.lend()) as r:
-        opened = json.loads(next(r.iter_lines()))["socket"]
+        lines = r.iter_lines()                                        # 持っておく（捨てると、線が閉じる）
+        opened = json.loads(next(lines))["socket"]
         assert opened in desk._sockets and echo.left is None
     until(lambda: echo.left == 1006 and not desk._sockets)
     assert two.http.post(f"{LEND}/sockets/{opened}", json={"frames": [{"t": "a"}]}, headers=two.lend()).status_code == 404
