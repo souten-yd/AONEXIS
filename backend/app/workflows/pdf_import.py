@@ -1,4 +1,4 @@
-"""AI アシスタントに添付した PDF を保存し、OpenCode が読める形でプロジェクトへ置く。
+"""AI アシスタントに添付した PDF・テキストを、OpenCode が読める形でプロジェクトへ置く。
 
 2026-11-18 利用者「PDF を添付したが全く読まれていない」「PDF は画像認識して欲しい」。
 本番の Plan15.pdf は pypdf の結果が `/uni30E6/uni30CB…` のままで、原本も残していなかった。
@@ -15,6 +15,7 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import uuid
 from pathlib import Path
@@ -97,17 +98,21 @@ def remove(folder: Path, doc_id: str) -> str:
 def brief(folder: Path, limit: int = 1500, *, ids=None, before_access=None) -> str:
     """調査の計画に渡す、添付資料の名前と冒頭（Plan15 が何かを取り違えないように）。"""
     lines: list[str] = []
+    cut: list[str] = []
     items = saved(folder, ids=ids, before_access=before_access)
     each = max(120, limit // max(1, len(items)))
     for item in items:
         if before_access:
             before_access()
         try:
-            head = " ".join((folder / f"{item['id']}.txt").read_text(encoding="utf-8").split())[:each]
+            body = " ".join((folder / f"{item['id']}.txt").read_text(encoding="utf-8").split())
         except OSError:
-            head = ""
-        lines.append(f"- {item['name']}: {head}")
-    return "\n".join(lines)[:limit]
+            body = ""
+        lines.append(f"- {item['name']}: {body[:each]}")
+        if len(body) > each:
+            cut.append(f"{item['name']} は全 {len(body):,} 文字のうち先頭 {each:,} 文字まで")
+    # 切ったことは本文の後ろに書く（黙って切ると、AI が資料はそこで終わりだと思う）
+    return "\n".join(lines)[:limit] + (f"\n（抜粋です。{'、'.join(cut)}）" if cut else "")
 
 
 def render(folder: Path, doc_id: str) -> list[Path]:
@@ -160,6 +165,89 @@ def _folder_name(name: str, doc_id: str) -> str:
     return f"{stem}-{doc_id[:8]}"
 
 
+def _open_attachments(project: Path, fds: list[int]) -> int:
+    """プロジェクトの `.controldeck/attachments/` をリンクをたどらずに開く。開いた fd は fds へ積む（閉じるのは呼び出し元）。"""
+    fds.append(os.open(project, os.O_RDONLY | os.O_DIRECTORY))
+    fds.append(_open_dir(".controldeck", fds[-1]))
+    fds.append(_open_dir("attachments", fds[-1]))
+    attachments = fds[-1]
+    try:   # git に混ざらないように（.controldeck には他の用途のファイルもあるので、ここだけ）
+        ignore = os.open(".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=attachments)
+        with os.fdopen(ignore, "w") as out:
+            out.write("*\n")
+    except FileExistsError:
+        pass
+    return attachments
+
+
+def _file_name(name: str) -> str:
+    """元の名前を保つ。パスの区切り・制御文字・説明を壊す ` だけを落とし、長すぎる名前は拡張子を残して詰める。"""
+    cleaned = re.sub(r"[\x00-\x1f\x7f`]", "", name.replace("\\", "/").rsplit("/", 1)[-1]).strip()
+    if cleaned in ("", ".", ".."):
+        return "document.txt"
+    suffix = Path(cleaned).suffix
+    stem = cleaned[:len(cleaned) - len(suffix)]
+    while stem and len((stem + suffix).encode("utf-8", "replace")) > 200:
+        stem = stem[:-1]
+    return (stem + suffix).encode("utf-8", "replace").decode("utf-8") or "document.txt"
+
+
+def _same_file(name: str, parent: int, data: bytes) -> bool:
+    """置いてあるファイルが同じ中身か。リンクや FIFO は同じと見なさない（AI が置き換えられる場所）。"""
+    try:
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=parent)
+    except OSError:
+        return False
+    with os.fdopen(fd, "rb") as handle:
+        info = os.fstat(handle.fileno())
+        return stat.S_ISREG(info.st_mode) and info.st_size == len(data) and handle.read(len(data) + 1) == data
+
+
+def install_text(source: Path, name: str, project: Path, *, before_access=None) -> dict:
+    """テキストの添付を、元の名前・元のバイト列のままプロジェクトへ置く。
+
+    置き場は内容のハッシュつき。同じ名前で中身が違う添付は別のフォルダになる。置いた後で AI が書き換えていたら、
+    そのファイルは残して `-2` 以降のフォルダへ置く（黙って上書きしない）。
+    """
+    if before_access:
+        before_access()
+    data = source.read_bytes()
+    base = _folder_name(name, hashlib.sha256(data).hexdigest())
+    filename = _file_name(name)
+    fds: list[int] = []
+    tmp = f".tmp-{uuid.uuid4().hex[:12]}"
+    try:
+        attachments = _open_attachments(project, fds)
+        for attempt in range(1, 21):
+            dest = base if attempt == 1 else f"{base}-{attempt}"
+            relative = f".controldeck/attachments/{dest}/{filename}"
+            try:
+                existing = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=attachments)
+            except FileNotFoundError:
+                if before_access:
+                    before_access()
+                os.mkdir(tmp, 0o755, dir_fd=attachments)
+                work = os.open(tmp, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=attachments)
+                fds.append(work)
+                _copy_into(source, filename, work)
+                if before_access:
+                    before_access()
+                os.rename(tmp, dest, src_dir_fd=attachments, dst_dir_fd=attachments)
+                return {"name": name, "relative": relative, "new": True}
+            try:
+                if _same_file(filename, existing, data):
+                    return {"name": name, "relative": relative, "new": False}
+            finally:
+                os.close(existing)
+        raise FileExistsError("同じ名前の置き場が多すぎます")
+    except BaseException:
+        _remove_tmp(fds, tmp)
+        raise
+    finally:
+        for fd in reversed(fds):
+            os.close(fd)
+
+
 def install(folder: Path, item: dict, project: Path, *, before_access=None) -> dict:
     """プロジェクトへ置く。`new` は今回置いたか。途中で失敗しても半端な置き場を残さない。"""
     doc_id = item["id"]
@@ -170,16 +258,7 @@ def install(folder: Path, item: dict, project: Path, *, before_access=None) -> d
     try:
         if before_access:
             before_access()
-        fds.append(os.open(project, os.O_RDONLY | os.O_DIRECTORY))
-        fds.append(_open_dir(".controldeck", fds[-1]))
-        fds.append(_open_dir("attachments", fds[-1]))
-        attachments = fds[-1]
-        try:   # git に混ざらないように（.controldeck には他の用途のファイルもあるので、ここだけ）
-            ignore = os.open(".gitignore", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=attachments)
-            with os.fdopen(ignore, "w") as out:
-                out.write("*\n")
-        except FileExistsError:
-            pass
+        attachments = _open_attachments(project, fds)
         new = False
         try:
             existing = os.open(dest, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=attachments)

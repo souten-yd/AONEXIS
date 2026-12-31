@@ -38,6 +38,7 @@ from typing import Any
 import httpx
 from app.http_tls import shared_ssl_context
 from app.integrations.opencode import child_steps
+from app.models_mgmt import live_stats
 from app.platforms import host
 
 logger = logging.getLogger("control_deck.opencode.chat_server")
@@ -52,6 +53,7 @@ _locks: dict[str, asyncio.Lock] = {}
 # いま発言を処理中のサーバー（このプロセス内）。掃除の対象から外す。
 _active: dict[str, int] = {}
 TOUCH_SECONDS = 60
+READING_SECONDS = 3.0      # モデルが長い入力を読む間、進み具合を見に行く間隔
 # 何もイベントが来ないまま、この秒数たったら、serve の「動いているセッション」で実際の状態を確かめる。
 # 終わりのイベントを取りこぼして接続は生きたまま、というとき、これが無いと Job が running のまま残り
 # 本番の自動更新を止める（2026-12-18 の調査）。serve が動いていると答えるかぎり待ち続ける
@@ -387,11 +389,16 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
                     models=provider.offered_models())
     set_mode(server, str(settings.get("chat_permission_mode") or "auto"))
     command = [str(binary), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
-    command, launch_env = provider._launch(
-        runtime, command, project, config, interactive=False,
-        extra_env={"CONTROLDECK_PERMISSION_FILE": str(permission_file),
-                   "CONTROLDECK_ISOLATION": provider.isolation_mode(), **_scope_env(config / "opencode")}, env_file=env_file,
-    )
+    try:
+        command, launch_env = provider._launch(
+            runtime, command, project, config, interactive=False,
+            extra_env={"CONTROLDECK_PERMISSION_FILE": str(permission_file),
+                       "CONTROLDECK_ISOLATION": provider.isolation_mode(), **_scope_env(config / "opencode")}, env_file=env_file,
+        )
+    except provider.CodeAgentError as exc:      # 理由をそのまま会話へ出す（以前は「CodeAgentError」とだけ出た）
+        provider.release_box(config)
+        shutil.rmtree(config, ignore_errors=True)
+        raise ChatServerError(str(exc)) from exc
     _stop_unit(server.unit)  # 前回の残り（状態ファイルを失ったもの）
     argv = [systemd_run, "--user", "--quiet", "--collect", f"--unit={server.unit}",
             f"--working-directory={project}",
@@ -1154,7 +1161,7 @@ async def run_turn(server: Server, session_id: str, text: str, *,
         while True:
             waiting_background = not parent_running and bool(background or follow_up_until)
             try:
-                event = await asyncio.wait_for(queue.get(), timeout=(2.0 if waiting_background else TOUCH_SECONDS)
+                event = await asyncio.wait_for(queue.get(), timeout=(2.0 if waiting_background else READING_SECONDS if on_status and parent_running else TOUCH_SECONDS)
                                                if not children_dirty() else child_steps.FLUSH_SECONDS)
             except asyncio.TimeoutError:
                 event = {"type": "__tick"}
@@ -1185,6 +1192,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 continue
             if kind == "__tick":
                 now = time.monotonic()
+                if parent_running and phase in ("waiting", "prefill") and now - last_event >= READING_SECONDS:
+                    model = (await asyncio.to_thread(_child_agent_models, server))[0]
+                    if read := live_stats.reading(model):
+                        await status("prefill", f"モデルが入力を読んでいます（{read[0]:,} / {read[1]:,} トークン）", force=True)
                 if background and now - last_wait_check >= WAITING_CHECK_SECONDS:
                     last_wait_check = now
                     await refresh_waiting()

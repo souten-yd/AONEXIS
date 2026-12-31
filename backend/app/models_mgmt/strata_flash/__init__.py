@@ -75,6 +75,8 @@ def command(alias: str, cfg: dict) -> list[str]:
             "--port", str(cfg["port"]), "--served-model-name", alias, "--gpus", "1",
             "--ctx", str(int(cfg["context"][:-1]) * 1024),
             "--kv", {"int8": "q8_0", "q4_0": "q4_0"}[cfg["kv"]],
+            # 長い入力は専門家の重みをまとめて送るほど速い。小さく刻むと同じ重みを何度も送り直す。
+            *(["--chunk", "4096"] if model != MODEL else []),
             "--promote", promote, "--expert-profile", "off", "--mtp", "0", *lookup, *vision]
 
 
