@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 615 ファイル、7579 テスト（目的の未記入 7 ファイル）
+- backend: 616 ファイル、7592 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、779 テスト
 
 ## backend（backend/tests）
@@ -555,6 +555,22 @@
 - `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
 - `test_board_and_work_tools_are_added_only_when_asked` — 目的: コンソールで開いた Claude Code・Codex が、掲示板で伝え合い、コマンドをほかの機械へ配れる。頼んだ分だけ足し、本体の操作の道具は出さない。
 - `test_the_tools_work_without_opencode` — 目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。
+
+### backend/tests/test_addon_wants.py
+
+目的: Add-on の「重い計算をする別の機械を起こしてほしい」（GET /health の見出し X-Control-Deck-Wants）。 目的: 許した Add-on の印だけで、選んだ機械を上限のうちで起こし、印が出ている間だけ眠らせないこと。上限を過ぎればふつうに眠り、 起こさない理由は 1 回だけ知らせること。ゲームをする機械・使用中の機械・控えの間は、起こさないこと。 評価: 偽の Add-on（MockTransport の応答）と偽の機械（配り先の姿・偽の代理）に、作り物の時計で何時間も見張りを回し、起こした回数・ 眠らせた時刻・覚え（nodes.json）・知らせを見る。起こす口（node_wake.start）は記録だけに差し替え、本物の合図は送らない。 対象: feature:addons, route:llm-node-wake, route:notify-addon, file:backend/app/addons/wants.py, file:backend/app/addons/health.py, file:backend/app/models_mgmt/node_ops.py 根拠: docs/design-addon-platform-v2.md 9.6・docs/design-power-and-handover.md 2.2（2026-12-28 利用者「要るときだけ起こす」「頻繁な入り切りはしない」）。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_node_wake は起こし方、test_node_ops は眠らせ方、test_addon_health は異常の数え方）。
+
+- `test_only_a_granted_addon_with_the_right_form_is_believed` — 目的: 許していない Add-on・形の違う見出しを信じない。印を外す・無効にすると、すぐ忘れる。一時の失敗では忘れない。
+- `test_one_mark_wakes_the_machine_once_in_six_hours_and_holds_it_for_two` — 目的: 印が出続けても、起こすのは 6 時間に 1 回・眠らせないのは 2 時間まで。知らせは 1 回。AONEXIS が再起動しても数え続ける。
+- `test_the_hold_ends_when_the_mark_goes_away` — 目的: 計算が終わって印が消えたら、上限を待たずに眠れる。健康確認が途絶えても、5 分で眠れる。
+- `test_changing_the_word_does_not_get_around_the_limits` — 目的: 語を替え続ける Add-on でも、1 日に起こすのは 4 回まで。機械を 12 回眠らせた日は起こさない。
+- `test_an_awake_machine_is_only_kept_awake` — 目的: 起きている機械には合図を送らず、眠らせないだけにする。空きメモリが少なくても「起こせない」と言わない。
+- `test_a_failed_wake_is_told_by_the_machine_and_not_repeated` — 目的: 起こせなかった知らせは node_wake の 1 回だけ。控えている間は起こさず、上限の知らせも重ねない。
+- `test_nothing_happens_while_this_machine_is_the_standby` — 目的: 控えの間は、起こさず、眠らせない理由にもせず、知らせも出さない。
+- `test_the_machine_follows_the_placement_and_is_never_a_gaming_one` — 目的: 起こす機械は配り方の「頼まれたコマンド」に従い、ゲームをする・ゲーム中の・許していない機械は選ばない。無ければ理由を 1 回だけ言う。
+- `test_the_idle_watch_waits_for_the_mark_and_then_sleeps_as_usual` — 目的: 印が出ている間は「使っていないので眠らせる」を止め、2 時間を過ぎたら、待ち直さずにふつうに眠らせる。
+- `test_a_machine_tells_whether_it_is_for_games` — 目的: ゲームをする機械かを、本人の申告と代理の形から決め、分からないときは決めつけない。評価: 自己紹介の形の表。対象: nodes._games。根拠: 設計 9.6。
+- `test_the_answer_of_the_machine_is_remembered_while_it_sleeps` — 目的: 番人が入の機械が名乗り、司令塔がそれを覚える（寝ている間に選ぶため）。
 
 ### backend/tests/test_agent_tool_activity_label.py
 
@@ -6266,6 +6282,8 @@
 - `test_does_not_press_when_machine_already_responds`
 - `test_presses_once_and_waits_until_up`
 - `test_failure_does_not_press_again`
+- `test_a_late_reply_from_the_hub_is_not_a_failure` — 目的: ハブの返事が遅れても（Bluetooth のつなぎ直し）、ボタンが押せていれば起きるまで待ち、起きたら成功にする。押し直さない。
+- `test_no_reply_and_no_wake_is_still_a_failure` — 目的: 返事が来ず、機械も起きないときは失敗と伝え、押し直さない。評価: 起こさずに返事だけ遅らせる偽のハブ。根拠: 上の試験と同じ。
 - `test_hub_errors_during_press_are_failures_in_japanese`
 - `test_homehub_first_does_not_send_wol_when_the_button_works`
 - `test_wol_first_is_the_default_then_hub_pressed_once` — 2026-12-27 利用者「WOLが使えればそれが優先で、次に…switchbot」。WoL は上限いっぱい待つ（起動の途中で電源ボタンを押すと切れるため）。
@@ -12770,7 +12788,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 880・試験 8358・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
+- 試験ファイル 881・試験 8371・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 423 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13201,7 +13219,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 37 | 36 |
+| `addons` | 38 | 36 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 17 |
 | `app-studio` | 4 | 2 |

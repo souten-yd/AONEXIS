@@ -18,7 +18,7 @@ import time
 logger = logging.getLogger("control_deck.models.node_board")
 
 # 板へ書く出来事（代理の出来事の名前とメインサーバーの名前）。ほかの名前は書かない（決まった種類の書き込みだけ参加する）
-EVENTS = ("woke", "wake_failed", "power_suspend", "power_poweroff", "power_reboot", "power_failed",
+EVENTS = ("woke", "wake_failed", "wake_limited", "power_suspend", "power_poweroff", "power_reboot", "power_failed",
           "game_start", "game_end", "streaming_start", "streaming_end",
           "update_requested", "update_ok", "update_rolled_back", "update_failed", "loop_rollback", "loop_no_lkg", "start_limit",
           "child_restart", "child_giveup", "memory_low", "agent_start", "lkg", "model_added", "model_removed",

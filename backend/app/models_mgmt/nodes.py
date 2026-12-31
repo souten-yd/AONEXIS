@@ -760,7 +760,7 @@ def parse_status(body: Any) -> dict:
             if body["slots"] is slots:
                 body.pop("slots")
     if isinstance(body.get("node"), dict):
-        out["info"] = {k: body["node"][k] for k in ("id", "name", "kind", "os", "version", "agent_version", "roles") if k in body["node"]}
+        out["info"] = {k: body["node"][k] for k in ("id", "name", "kind", "os", "version", "agent_version", "roles", "games") if k in body["node"]}
         if isinstance(body.get("upstream"), dict):
             out["info"]["upstream"] = str(body["upstream"].get("mode") or "")      # controldeck = 後ろに AONEXIS がいる
     if "busy" in body:
@@ -1087,6 +1087,8 @@ async def probe(node: dict) -> dict:
         _remember_infer(node["id"], infer)
         if kept is None:
             remember(node["id"], "model_facts", _facts(ids, m_body["data"], st.model_info))
+        if (games := _games(st.info or {})) is not None:        # 寝ている間も使うので、覚えておく
+            remember(node["id"], "games", games)
         result.update(ok=True, models=ids)
         return result
     if m_status == 0 and m_body == PIN_MISMATCH:
@@ -1097,6 +1099,13 @@ async def probe(node: dict) -> dict:
     report_failure(node, error)
     result["error"] = error
     return result
+
+
+def _games(info: dict) -> bool | None:
+    """ゲームをする機械か。本人の申告（番人が入）か、後ろに AONEXIS のいない代理（ゲーム用 PC の形）。分からなければ None（申告しない古い版）。"""
+    if info.get("agent_version") and info.get("upstream") != "controldeck":
+        return True
+    return info["games"] is True if "games" in info else None
 
 
 def _own_models(rows: list, parsed: dict) -> list[str]:

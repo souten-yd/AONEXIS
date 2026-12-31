@@ -640,11 +640,12 @@ ROUTES: tuple[Route, ...] = (
           "settings.manage だけ。設定は data/model-share/settings.json（config.yaml の model_share を上書き）。サーバーは要求のたびに読み直すので、根・除外・フォルダの公開は再起動なしで効く。"
           "根は存在するディレクトリだけ（/・/home・ホーム・~/.ssh など秘密や設定の置き場・AONEXIS の data と config・シンボリックリンクは断る。例外は Strata のモデルの置き場 data/models/strata/models＝`@strata` の 1 か所だけ）。変更はすべて監査に残す"),
     Route("llm-node-wake", "backend", "inference_nodes", "egress",
-          "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こし）",
-          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py"), "llm",
+          "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こしと、許した Add-on の「重い計算をする機械を起こしてほしい」）",
+          ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py", "addons/wants.py"), "llm",
           "送り先は家の LAN（プライベートの IPv4 の broadcast・既定は同じ LAN につながる自分の口の値。Tailscale の住所のノードは 255.255.255.255）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
-          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
-          "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す"),
+          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。モデルの要求で自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
+          "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す。"
+          "Add-on の頼みは、compute.wake を許した有効な Add-on の /health の見出しだけを読む。起こす機械は Add-on に選ばせず（配り方の「頼まれたコマンド」）、ゲームをする機械は除き、1 つの頼みで 6 時間に 1 回・続けて 2 時間まで"),
     Route("llm-node-homehub", "backend", "home_hub", "egress",
           "別の機械を家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19）。ハブの設定は Settings の「別の機械」で 1 回: 保存の前に GET /api/devices で鍵と機器の一覧を確かめる。起こすときは POST /api/devices/{id}/power を 1 本だけ（電源ボタンの短押し）",
           ("approval", "audit", "auth", "no_secrets", "ssrf_guard"), _o("models_mgmt/homehub.py", "models_mgmt/node_wake.py", "models_mgmt/nodes_api.py"), "llm",
@@ -1395,8 +1396,8 @@ ROUTES: tuple[Route, ...] = (
           _o("models_mgmt/gateway.py"), "notify", kinds=("model_error",)),
     Route("notify-node", "backend", "notify_core", "notify", "推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み", ("auth",),
           _o("models_mgmt/node_ops.py", "addons/lending.py"), "notify", kinds=("node_alert",)),
-    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ）", ("auth",),
-          _o("addons/health.py"), "notify", "文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない", kinds=("addon_alert",)),
+    Route("notify-addon", "addons", "notify_core", "notify", "導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ）と、拡張機能の頼みで別の機械を起こせない・上限に達した理由（1 回だけ）", ("auth",),
+          _o("addons/health.py", "addons/wants.py"), "notify", "異常の文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない", kinds=("addon_alert",)),
     Route("notify-update", "backend", "notify_core", "notify", "本番の更新の完了・失敗・承認待ち", ("approval",),
           _o("maintenance/auto_update.py"), "notify", kinds=("update",)),
     Route("notify-alert", "backend", "notify_core", "notify", "アラートルールの発火", ("approval",), _o("alerts/engine.py"), "notify", kinds=("alert",)),

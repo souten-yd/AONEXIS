@@ -434,6 +434,7 @@ async def _idle_one(node: dict) -> None:
     node_id, setting = node["id"], nodes.normalize_power(None, node.get("power"))
     action = setting["idle_action"]
     try:
+        from app.addons import wants
         from app.models_mgmt import node_status
         from app.standby import link as standby_link
 
@@ -445,8 +446,8 @@ async def _idle_one(node: dict) -> None:
             _idle_wait[node_id], _idle_since[node_id] = waiting, now
             return
         unused = _idle_since.setdefault(node_id, now)
-        waiting = await asyncio.to_thread(node_status.booked_for, node_id)
-        if waiting:                                        # すぐ後に使うかもしれない。使っていない時間は数え続ける（予約がくり返しても、過ぎれば眠れる）
+        waiting = await asyncio.to_thread(lambda: node_status.booked_for(node_id) or wants.holding(node_id))      # 予約・Add-on の頼み（addons/wants.py。長さに上限がある）
+        if waiting:                                        # 使うかもしれない。使っていない時間は数え続ける（予約がくり返しても、過ぎれば眠れる）
             _idle_wait[node_id] = waiting
             return
         _idle_wait.pop(node_id, None)
@@ -477,7 +478,10 @@ async def _idle_one(node: dict) -> None:
 
 
 async def idle_tick() -> None:
+    from app.addons import wants
+
     await asyncio.to_thread(_note_up)
+    await wants.tick()                                      # 先に、Add-on の頼みで起こす・起こしておく機械を決める
     await asyncio.gather(*(_idle_one(node) for node in idle_watched()))
 
 

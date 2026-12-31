@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.addons import night_judge, registry, remote
+from app.addons import night_judge, registry, remote, wants
 from app.addons.contract import AddonHealthState, AddonReasonCode
 from app.addons.schema import AddonHealthReport
 from app.config import get_config
@@ -83,7 +83,9 @@ async def fetch_health(addon_id: str, client: httpx.AsyncClient | None = None) -
         if len(response.content) > HEALTH_RESPONSE_LIMIT:
             raise ValueError("health responseは64KiB以下にしてください")
         raw = json.loads(response.content)
-        return AddonHealthReport.model_validate(raw)
+        report = AddonHealthReport.model_validate(raw)
+        wants.hear(current, response.headers.get(wants.HEADER, ""))
+        return report
     finally:
         if owns_client:
             await client.aclose()
@@ -203,6 +205,7 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
     result = await asyncio.to_thread(registry.update_health, addon_id, fetched, failed=failed)
     if current["machine"]:
         _trouble.pop(addon_id, None)       # 借りている物の異常は、動いている機械の側が知らせる
+        wants.forget(addon_id)
     else:
         await asyncio.to_thread(_watch, current, fetched)
     _judge_when_due(addon_id)
@@ -224,6 +227,7 @@ async def poll_once(client: httpx.AsyncClient | None = None) -> None:
             _healthy_streaks.pop(addon_id, None)
             _trouble.pop(addon_id, None)
             _kept.pop(addon_id, None)
+            wants.forget(addon_id)
     for addon_id in sorted(enabled_ids):
         if now < _next_checks.get(addon_id, 0):
             continue
@@ -247,3 +251,4 @@ def reset_for_tests() -> None:
     _trouble.clear()
     _kept.clear()
     _judging.clear()
+    wants.reset_for_tests()
