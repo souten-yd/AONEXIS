@@ -88,6 +88,7 @@ def test_plugins_are_managed_options_requiring_opencode_v2(tmp_path, monkeypatch
     original_which = shutil.which
     original_run = subprocess.run
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(registry.host_support, "reason", lambda _: "")     # npm も偽物なので、この機械の Node.js の有無を問わない
     monkeypatch.setattr(registry, "shutil", SimpleNamespace(**{
         **vars(registry.shutil), "which": lambda name: "/usr/bin/npm" if name == "npm" else None,
     }))
