@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 609 ファイル、7495 テスト（目的の未記入 7 ファイル）
+- backend: 609 ファイル、7502 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、776 テスト
 
 ## backend（backend/tests）
@@ -3651,11 +3651,18 @@
 - `test_only_a_running_game_counts` — 目的: Steam の画面・Proton の道具・終わったプロセスでは明け渡さず、本物のゲームと、設定で足した物だけで明け渡すこと。前からいるプロセスが後でゲームに化けても見つけること。
 - `test_streaming_follows_the_state_and_not_the_process` — 目的: SteamShine が動いているだけでは配信中にせず、状態の口の答えで決めること。口が読めないときは serverinfo を見ること。
 - `test_models_and_addons_stop_but_not_the_guard_or_an_update` — 目的: モデル・Add-on・箱は止め、番人自身・更新・利用者の箱と端末には触らないこと。止まらない物は強く止めること。AONEXIS の端末は消さずに凍らせること。
+- `test_slow_tools_are_not_killed_by_the_guard_itself` — 目的: モデルや箱を止める道具が遅くても、番人が自分でその道具を殺さず、モデルと箱が本当に止まること。AONEXIS とその残りは、道具を待たずに 1 秒未満で消えること。
+- `test_what_could_not_be_stopped_is_said` — 目的: 止められなかった物・失敗した道具を「落としました」で隠さず、記録と様子（last_yield）に出し、もう 1 度は試すこと。
+- `test_terminals_thaw_even_if_only_the_guard_died` — 目的: ゲーム中に番人だけが落ち、起き直すまでにゲームが終わっても、凍らせた端末が戻ること。止めた常駐が 1 つも無い機械でも。
+- `test_a_game_is_seen_while_preparing_to_start` — 目的: 起動の前の検査が長くても、その間に systemd へ「生きている」と知らせ続け、始まったゲームへすぐ明け渡すこと。
 - `test_a_version_that_keeps_crashing_goes_back_once` — 目的: 続けて落ちる版は最後に正常だった版へ戻し、手で変えた所がある・DB の形が違うときは触らないこと。
 - `test_an_update_in_progress_is_left_alone` — 目的: 更新の途中で落ちても、番人は版を戻さないこと（更新の側が自分で戻す。2 つが同時に戻すと、更新が「成功」と取り違える）。対象: file:guard/aonexis_guard.py。
 - `test_the_unit_runs_the_guard_only_when_asked` — 目的: guard.enabled のときだけ番人から起こし、切なら今までの unit と 1 字も変わらないこと。対象: file:deck.sh。
 - `test_a_lending_machine_updates_without_node` — 目的: 貸す専用の形の更新は Node.js も画面の組み立ても要らないこと。全部の形は今までどおり。対象: file:deck.sh。
 - `test_an_update_waits_for_the_game_and_knows_a_machine_without_a_screen` — 目的: 更新の後の健康確認が、ゲーム中を「壊れた」と取り違えて前の版へ戻さないこと。貸す専用の形では画面の代わりに自己紹介を見ること。
+- `test_the_good_version_is_the_one_that_ran` — 目的: 10 分動いた版として覚えるのは、起こした時の版であること。更新がソースだけを先に進めた時に、まだ動いていない版を覚えないこと。人が古い版へ戻した後に、新しい版へ「戻さない」こと。
+- `test_a_game_stops_the_rebuild_which_continues_later` — 目的: 版を戻した後の組み立て（最大 30 分）の途中でゲームが始まったら、すぐ明け渡して組み立ても止め、終わってから続きをすること。番人が起き直しても忘れないこと。
+- `test_a_failed_rebuild_is_not_called_done` — 目的: 組み立ての失敗を「戻した」ことにせず、理由を記録し、続けて落ちたらもう 1 度組み立てること。その間も、今ある部品で起こすこと。対象: file:guard/aonexis_guard.py。
 - `test_open_answers_end_with_the_reason` — 目的: 明け渡すとき、流れている返事・まだ始まっていない返事・後から来た要求が「ゲーム中」で終わり、途中までのファイルは全部届いたように見えないこと。
 - `test_a_game_takes_the_machine_and_gives_it_back` — 目的: 利用者がゲームを始めて終えるまでの通し。
 - `test_it_comes_back_after_a_crash_and_obeys_off` — 目的: 落ちた AONEXIS が自分で戻ること。手で「使わない」にすると、戻すまで落としたままにすること。
@@ -12653,7 +12660,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 874・試験 8271・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 415）
+- 試験ファイル 874・試験 8278・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 396 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

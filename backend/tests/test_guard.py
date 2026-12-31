@@ -15,6 +15,7 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -84,13 +85,15 @@ def test_streaming_follows_the_state_and_not_the_process(tmp_path, monkeypatch):
 # ---------------------------------------------------------------- 機械の中の物
 @pytest.fixture
 def machine(tmp_path, monkeypatch):
-    """作り物の systemctl・podman だけがある機械。呼ばれた引数を返す。"""
+    """作り物の systemctl・podman だけがある機械。呼ばれた引数を返す。kill した常駐は一覧から消える（stuck があれば残る）。slow の秒だけ、どの道具も遅い。"""
     tools, calls = tmp_path / "tools", tmp_path / "calls"
     tools.mkdir()
     (tmp_path / "units").write_text("cdapp-llama-big-1.service loaded active running x\ncontrol-deck-web.service loaded active running x\n"
                                     "control-deck-update-abc.service loaded active running x\ncdapp-media.service loaded active running x\n")
-    for name, body in (("systemctl", f'case "$2" in list-units) /bin/cat {tmp_path}/units;; esac'), ("podman", 'case "$1" in ps) echo cd-strata-a; echo postgres;; esac')):
-        (tools / name).write_text(f'#!/bin/sh\necho "{name} $*" >> {calls}\n{body}\n')
+    slow = f'[ ! -e {tmp_path}/slow ] || /bin/sleep "$(/bin/cat {tmp_path}/slow)"'
+    gone = f"[ -e {tmp_path}/stuck ] || /usr/bin/grep -v ^cdapp- {tmp_path}/units > {tmp_path}/left; [ ! -e {tmp_path}/left ] || /bin/mv {tmp_path}/left {tmp_path}/units"
+    for name, body in (("systemctl", f'case "$2" in list-units) /bin/cat {tmp_path}/units;; kill) {gone};; esac'), ("podman", 'case "$1" in ps) echo cd-strata-a; echo postgres;; esac')):
+        (tools / name).write_text(f'#!/bin/sh\necho {name} >> {tmp_path}/begun\n{slow}\necho "{name} $*" >> {calls}\n{body}\n')
         (tools / name).chmod(0o755)
     monkeypatch.setenv("PATH", str(tools))
     monkeypatch.delenv("CONTROL_DECK_ISOLATED", raising=False)
@@ -104,13 +107,122 @@ def test_models_and_addons_stop_but_not_the_guard_or_an_update(tmp_path, machine
     評価: 作り物の道具に渡った引数。止まらない機械として、止めた後も一覧に残す。対象: file:guard/aonexis_guard.py。"""
     process(tmp_path / "proc", 30, "tmux", comm="tmux: server", cgroup="0::/user.slice/app.slice/run-r12.scope")
     process(tmp_path / "proc", 31, "tmux", comm="tmux: server", cgroup="0::/user.slice/app.slice/app-konsole-1.scope")
-    assert aonexis_guard.free_the_machine() == ["cdapp-llama-big-1.service", "cdapp-media.service"]
+    assert aonexis_guard.free_the_machine() == (["cdapp-llama-big-1.service", "cdapp-media.service"], [])
     did = [c for c in machine() if "list-units" not in c and " ps " not in c]
-    assert did == ["systemctl --user stop --no-block cdapp-llama-big-1.service cdapp-media.service", "podman kill cd-strata-a",
-                   "systemctl --user kill --signal=KILL cdapp-llama-big-1.service cdapp-media.service", "systemctl --user freeze run-r12.scope"]
+    assert sorted(did) == sorted(["systemctl --user stop --no-block cdapp-llama-big-1.service cdapp-media.service", "podman kill cd-strata-a",
+                                  "systemctl --user kill --signal=KILL cdapp-llama-big-1.service cdapp-media.service", "systemctl --user freeze run-r12.scope"])
+    assert did[-1].endswith("freeze run-r12.scope")
     before = len(machine())
     monkeypatch.setenv("CONTROL_DECK_ISOLATED", "1")     # 検証用は、隣の本番の物に触らない
-    assert aonexis_guard.free_the_machine() == [] and len(machine()) == before
+    assert aonexis_guard.free_the_machine() == ([], []) and len(machine()) == before
+
+
+class Eyes:
+    """ゲームが見えるかを、試験が決める。"""
+    seen = ""
+
+    def look(self, now: float) -> str:
+        return self.seen
+
+
+@pytest.fixture
+def guard(tmp_path, monkeypatch):
+    """作り物の AONEXIS（寝ているだけ）を持つ、本物の Guard を作る。"""
+    monkeypatch.setattr(aonexis_guard, "STATE", str(tmp_path / "state"))
+    made = []
+
+    def make(code: str = "import time; time.sleep(60)", **settings) -> aonexis_guard.Guard:
+        made.append(aonexis_guard.Guard({"host": "127.0.0.1", "port": 0, "cwd": str(tmp_path), "resume_delay_seconds": 0, "command": [sys.executable, "-c", code], **settings}, Eyes()))
+        return made[-1]
+
+    yield make
+    for one in made:
+        if one.door.fileno() != -1:
+            one.close()
+
+
+def test_slow_tools_are_not_killed_by_the_guard_itself(tmp_path, machine, guard, monkeypatch, capfd):
+    """目的: モデルや箱を止める道具が遅くても、番人が自分でその道具を殺さず、モデルと箱が本当に止まること。AONEXIS とその残りは、道具を待たずに 1 秒未満で消えること。
+    評価: 道具を 0.6 秒遅くし、番人の子孫が全部同じ常駐（cgroup）にいる形を作り物の一覧で与える。AONEXIS は、別の組（session）で残り物を起こす。
+    根拠: 2027-01-01 の評価。sweep が systemctl・podman を殺し、止まっていないのに「落としました」と記録した。対象: file:guard/aonexis_guard.py。"""
+    import io
+
+    import psutil
+
+    (tmp_path / "slow").write_text("0.6")
+    left = tmp_path / "left-over"
+    one = guard("import signal, sys; signal.signal(signal.SIGTERM, lambda *_: (time.sleep(0.3), sys.exit(0)));"          # 片付けに 0.3 秒。その時、道具はまだ動いている
+                f"import subprocess, time; p = subprocess.Popen(['/bin/sleep', '60'], start_new_session=True); open({str(left)!r}, 'w').write(str(p.pid)); time.sleep(60)")
+
+    def reading(name, *args, **kwargs):
+        if name == "/proc/self/cgroup":
+            return io.StringIO("0::/user.slice/control-deck-web.service\n")
+        if str(name).endswith("/control-deck-web.service/cgroup.procs"):
+            me = psutil.Process()
+            return io.StringIO("\n".join(str(p.pid) for p in [me, *me.children(recursive=True), psutil.Process(int(left.read_text()))]))
+        return open(name, *args, **kwargs)
+
+    monkeypatch.setattr(aonexis_guard, "open", reading, raising=False)
+    one.start()
+    while not (left.exists() and left.read_text()):
+        time.sleep(0.02)
+    child, rest = one.child.pid, psutil.Process(int(left.read_text()))
+    one.give_way("gaming")
+    said = capfd.readouterr().err
+    assert not alive(child) and (not rest.is_running() or rest.status() == psutil.STATUS_ZOMBIE)
+    did = machine()
+    assert "podman kill cd-strata-a" in did and any(c.startswith("systemctl --user stop") for c in did) and any("--signal=KILL" in c for c in did)
+    assert len((tmp_path / "begun").read_text().split()) == len(did)          # 途中で殺された道具が 1 つも無い（やり直しで隠れない）
+    assert one.stopped == ["cdapp-llama-big-1.service", "cdapp-media.service"] and "failed" not in one.last_yield and "止められない" not in said
+    assert float(said.split("AONEXIS を ")[1].split(" ")[0]) < 1.0
+
+
+def test_what_could_not_be_stopped_is_said(tmp_path, machine, guard, capfd):
+    """目的: 止められなかった物・失敗した道具を「落としました」で隠さず、記録と様子（last_yield）に出し、もう 1 度は試すこと。
+    評価: SIGKILL しても一覧に残る常駐と、失敗する podman。対象: file:guard/aonexis_guard.py。"""
+    (tmp_path / "stuck").touch()
+    (tmp_path / "tools/podman").write_text("#!/bin/sh\necho 'cannot reach podman' >&2\nexit 125\n")
+    one = guard()
+    one.give_way("gaming")
+    failed, said = " ".join(one.last_yield["failed"]), capfd.readouterr().err
+    assert "cdapp-media.service" in failed and "cannot reach podman" in failed and "止められない物があります" in said and "cannot reach podman" in said
+    assert sum("--signal=KILL" in c for c in machine()) == 2
+
+
+def test_terminals_thaw_even_if_only_the_guard_died(guard, monkeypatch):
+    """目的: ゲーム中に番人だけが落ち、起き直すまでにゲームが終わっても、凍らせた端末が戻ること。止めた常駐が 1 つも無い機械でも。
+    評価: close を通らない番人の後に、新しい番人を起こす。ゲームがまだ続いていれば戻さない。対象: file:guard/aonexis_guard.py。"""
+    did = []
+    monkeypatch.setattr(aonexis_guard, "terminals", lambda action, bad=None: did.append(action))
+    monkeypatch.setattr(aonexis_guard, "tool", lambda *a, **k: None)
+    first = guard()
+    first.watch.seen = "gaming"
+    first.step()
+    assert did == ["freeze"]
+    did.clear()
+    still = guard()
+    still.watch.seen = "gaming"
+    still.step()
+    assert did == ["freeze"]
+    did.clear()
+    guard().step()
+    assert did == ["thaw"]
+
+
+def test_a_game_is_seen_while_preparing_to_start(tmp_path, guard, monkeypatch):
+    """目的: 起動の前の検査が長くても、その間に systemd へ「生きている」と知らせ続け、始まったゲームへすぐ明け渡すこと。
+    評価: 30 秒かかる作り物の検査の途中でゲームを始める。対象: file:guard/aonexis_guard.py。"""
+    told = []
+    monkeypatch.setattr(aonexis_guard, "notify", told.append)
+    monkeypatch.setattr(aonexis_guard, "free_the_machine", lambda: ([], []))
+    one = guard(check=["/bin/sleep", "30"])
+    threading.Timer(0.8, lambda: setattr(one.watch, "seen", "gaming")).start()
+    began = time.monotonic()
+    one.step()
+    assert one.reason == "gaming" and one.child is None and not one.crashes and time.monotonic() - began < 3
+    assert told.count("WATCHDOG=1") > 5
+    one.work.join(3)
+    assert not one.work.is_alive()                       # 検査そのものも止まっている
 
 
 @pytest.mark.parametrize(("change", "back"), [("", True), ("dirty", False), ("schema", False)])
@@ -135,6 +247,7 @@ def test_a_version_that_keeps_crashing_goes_back_once(tmp_path, monkeypatch, cha
         (repo / "code").write_text("mine")
     monkeypatch.setattr(aonexis_guard, "REPO", str(repo))
     monkeypatch.setattr(aonexis_guard, "STATE", str(tmp_path / "state"))
+    aonexis_guard.YIELDING.clear()
     assert aonexis_guard.go_back() is False              # 正常だった版を、まだ知らない
     aonexis_guard.write_json("good.json", {"commit": good})
     assert aonexis_guard.go_back() is back
@@ -216,6 +329,84 @@ def test_an_update_waits_for_the_game_and_knows_a_machine_without_a_screen(monke
     monkeypatch.setattr(parts, "lends", lambda: False)
     with pytest.raises(self_update.SelfUpdateError, match="画面"):
         self_update._health_check()
+
+
+@pytest.fixture
+def versions(tmp_path, monkeypatch):
+    """v1 → v2 の 2 つの版を持つ小さな git の置き場。組み立て（deck.sh）は、tmp_path/build に書いた命令をする。"""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git = lambda *a: subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@example.com", *a], check=True, capture_output=True, text=True).stdout.strip()
+    git("init", "-q")
+    (repo / "deck.sh").write_text(f"#!/bin/sh\necho began >> {tmp_path}/built\n. {tmp_path}/build\necho done >> {tmp_path}/built\n")
+    (repo / "deck.sh").chmod(0o755)
+    (tmp_path / "build").write_text("")
+    git("add", "-A"), git("commit", "-qm", "1")
+    one = git("rev-parse", "HEAD")
+    git("commit", "-q", "--allow-empty", "-m", "2")
+    monkeypatch.setattr(aonexis_guard, "REPO", str(repo))
+    monkeypatch.setattr(aonexis_guard, "free_the_machine", lambda: ([], []))
+    aonexis_guard.YIELDING.clear()
+    return git, one, git("rev-parse", "HEAD")
+
+
+def test_the_good_version_is_the_one_that_ran(guard, versions):
+    """目的: 10 分動いた版として覚えるのは、起こした時の版であること。更新がソースだけを先に進めた時に、まだ動いていない版を覚えないこと。人が古い版へ戻した後に、新しい版へ「戻さない」こと。
+    根拠: 2027-01-01 の評価。壊れた新しい版を正常と覚え、前の版が落ちたときにそこへ進んだ。対象: file:guard/aonexis_guard.py。"""
+    git, old, new = versions
+    git("reset", "-q", "--hard", old)
+    one = guard()
+    one.start()
+    one.ready, one.heard, one.born = True, time.monotonic(), time.monotonic() - aonexis_guard.GOOD_S - 1
+    git("reset", "-q", "--hard", new)                    # 更新の側が進めた。部品を組み立てている途中
+    one.step()
+    assert aonexis_guard.read_json("good.json") == {"commit": old}
+    aonexis_guard.write_json("good.json", {"commit": new})
+    git("reset", "-q", "--hard", old)
+    assert aonexis_guard.go_back() is False and git("rev-parse", "HEAD") == old
+
+
+def test_a_game_stops_the_rebuild_which_continues_later(tmp_path, guard, versions):
+    """目的: 版を戻した後の組み立て（最大 30 分）の途中でゲームが始まったら、すぐ明け渡して組み立ても止め、終わってから続きをすること。番人が起き直しても忘れないこと。
+    評価: 30 秒かかる組み立ての途中でゲームを始め、終えてから、新しい番人で起こす。対象: file:guard/aonexis_guard.py。"""
+    git, old, _ = versions
+    aonexis_guard.write_json("good.json", {"commit": old})
+    (tmp_path / "build").write_text("/bin/sleep 30\n")
+    one = guard()
+    one.start()
+    one.crashes = [time.monotonic()] * (aonexis_guard.LOOP_N - 1)
+    one.signal_child(signal.SIGKILL)
+    one.child.wait()
+
+    def play():
+        while not (tmp_path / "built").exists():
+            time.sleep(0.02)
+        one.watch.seen = "gaming"
+
+    threading.Thread(target=play, daemon=True).start()
+    began = time.monotonic()
+    one.step()
+    assert one.reason == "gaming" and one.child is None and time.monotonic() - began < 5
+    one.work.join(3)
+    assert not one.work.is_alive() and (tmp_path / "built").read_text().split() == ["began"] and git("rev-parse", "HEAD") == old
+    one.close()
+    (tmp_path / "build").write_text("")
+    later = guard()
+    later.step()
+    assert (tmp_path / "built").read_text().split() == ["began", "began", "done"] and later.child is not None and not aonexis_guard.read_json("prepare.json")
+
+
+def test_a_failed_rebuild_is_not_called_done(tmp_path, guard, versions, capfd):
+    """目的: 組み立ての失敗を「戻した」ことにせず、理由を記録し、続けて落ちたらもう 1 度組み立てること。その間も、今ある部品で起こすこと。対象: file:guard/aonexis_guard.py。"""
+    git, old, _ = versions
+    aonexis_guard.write_json("good.json", {"commit": old})
+    (tmp_path / "build").write_text("echo 'pip: no network' >&2\nexit 1\n")
+    assert aonexis_guard.go_back() is False and git("rev-parse", "HEAD") == old and "pip: no network" in capfd.readouterr().err
+    one = guard()
+    one.step()
+    assert one.child is not None and (tmp_path / "built").read_text().split() == ["began"]
+    (tmp_path / "build").write_text("")
+    assert aonexis_guard.go_back() is True and aonexis_guard.go_back() is False
 
 
 # ---------------------------------------------------------------- AONEXIS の側
