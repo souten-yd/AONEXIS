@@ -45,6 +45,8 @@ def _rules(kind: str, why: str, *paths: str) -> list[Rule]:
 
 
 RULES: tuple[Rule, ...] = (
+    # ---- 下の「写す」の型（board/*.json）に当たるが、機械ごとの物（先に当たった行が勝つ）
+    *_rules("own", "この機械の CLI の様子を、掲示板へ何回書いたか（写すと、番号が戻って次の様子が届かない）", "board/cli-events.json"),
     # ---- 写す
     *_rules("db", "利用者・会話・Workflow・記録", MAIN_DB),
     *_rules("db", "知識・検索の索引・グラフ", "knowledge/*.sqlite3", "knowledge/graphs/*.sqlite3"),

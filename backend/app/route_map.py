@@ -593,7 +593,7 @@ ROUTES: tuple[Route, ...] = (
           "推論ノードの出来事（起きた・眠らせた・ゲーム・配信の始まりと終わり・更新・戻し・ループの戻し・異常の再起動）を、メインサーバーが代わりに掲示板（Noesis）へ書く。送り箱（board/outbox）で Noesis に届くまで残る",
           ("no_secrets", "confidential"), _o("models_mgmt/node_board.py", "board/outbox.py", "board/guard.py"), "llm",
           "kind=machine の状態の札だけ（事象の名前・ノードの名前と id・版・短い理由の符号）。守る資料・プロンプト・ログの本体は載せない。区分は public。秘密らしい値は guard で落とす。"
-          "代理は板の鍵を持たない（メインサーバーが代わりに書く）。Noesis とつないでいない機械では何もしない。段 2（板の仕事をノードが claim）は node_board.task_candidates の土台だけで未配線"),
+          "代理は板の鍵を持たない（メインサーバーが代わりに書く）。Noesis とつないでいない機械では何もしない。板の仕事をノードが自分で取る段は作らない（受け持ちは頼んだ側の配り手が持つ。board/swarm_claim）"),
     Route("llm-node-gateway", "gateway", "inference_nodes", "gateway",
           "ゲートウェイの振り分け: モデルが載っている・健康・読み込み済み・空き枠・遅延の順に、この機械か登録したノードを選ぶ（チャットは主のノード優先・重い一括は空いている方へ）。用途（X-LLM-Usage・識別ヘッダ・Add-on の id）ごとの割り当て（models_mgmt/usage_placement.py。自動・この PC・機械を優先・機械だけ）は、この振り分けの候補の順番だけを変える（別の経路は作らない）",
           ("confidential", "local_only", "audit"), _o("models_mgmt/node_router.py", "models_mgmt/gateway.py", "models_mgmt/usage_placement.py"), "llm",

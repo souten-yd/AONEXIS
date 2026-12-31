@@ -201,6 +201,12 @@ def tick(now: float | None = None) -> list[str]:
         rows += _terminal_rows()
     except Exception:  # noqa: BLE001 - 普通のターミナルの見回りの失敗で、コンソールの再開を止めない
         logger.exception("AI Commander: 普通のターミナルの CLI を見回れませんでした")
+    try:      # CLI が作業中から抜けたら、掲示板へ 1 行（ほかの機械からも様子が分かる。board/cli_events.py。切・Noesis なしでは何もしない）
+        from app.board import cli_events
+
+        cli_events.observe(rows)
+    except Exception:  # noqa: BLE001 - 板の不具合で再開の見回りを止めない
+        logger.exception("AI Commander: CLI の様子を掲示板へ残せませんでした")
     for row in rows:
         sid = str(row["id"])
         decision = plan(row, now)

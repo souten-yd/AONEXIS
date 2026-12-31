@@ -74,7 +74,7 @@ def test_every_place_under_data_has_a_rule():
     ("secret.key", "key"), ("knowledge-storage.json", "aside"),
     ("addon-token.key", "own"), ("secret-previous.key", "own"), ("nodes.json", "own"), ("llm-gateway.json", "own"), ("feature-data/media-forge/state.db", "own"), ("addon-lending/borrowers.json", "own"),
     ("ai-commander/teams.json", "own"), ("ai-commander/settings.json", "files"), ("integrations/opencode/settings.json", "own"), ("integrations/opencode/reports/a.md", "files"),
-    ("standby/permits.json", "own"), ("models/a.gguf", "own"), ("project-lab/live/a", "own"),
+    ("board/cli-events.json", "own"), ("board/settings.json", "files"), ("known-hosts.json", "own"), ("standby/permits.json", "own"), ("models/a.gguf", "own"), ("project-lab/live/a", "own"),
 ])
 def test_rules_choose_the_right_side(path, kind):
     """鍵・許可・つないだ機械・Add-on の記録は機械ごと。会話・知識・Project Lab は写す。"""

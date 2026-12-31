@@ -157,6 +157,25 @@ def test_encoded_dots_do_not_reach_another_entry(two):
     assert r.status_code >= 400 and "admin" not in r.text
 
 
+def test_consoles_of_the_other_machine_are_listed_but_their_accounts_and_settings_stay_closed(two, monkeypatch):
+    """目的: ほかの機械で動く Nexarch のコンソール（Claude Code・Codex・OpenCode）の様子を、手元の画面に並べられる。その機械のログインや設定には届かない。
+    評価: /at/<機械>/commander/consoles が相手の一覧（状態つき）を返し、CLI の一覧も読める。アカウント・設定・自動再開の文・鍵かけ・一括で閉じる・チームは desk_not_offered。許可を取り消すと一覧も 403。
+    対象: file:backend/app/addons/desk.py, file:backend/app/commander/router.py, feature:one-desk
+    根拠: docs/design-board-and-cli.md 3.1（足すのは通す道の数行）・利用者 2026-12-28「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。"""
+    from app.commander import consoles
+
+    monkeypatch.setattr(consoles, "list_consoles", lambda: [{"id": "cdterm-far1", "commander_cli": "codex", "commander_state": "waiting", "cwd": "/x/proj", "alive": True}])
+    got = two.ask("GET", "commander/consoles")
+    assert got.status_code == 200 and [(row["id"], row["commander_state"]) for row in got.json()["consoles"]] == [("cdterm-far1", "waiting")]
+    assert two.ask("GET", "commander/clis").status_code == 200
+    for method, path in (("GET", "commander/accounts/claude"), ("GET", "commander/settings"), ("PUT", "commander/settings"), ("DELETE", "commander/consoles"),
+                         ("PUT", "commander/consoles/cdterm-far1/lock"), ("PUT", "commander/consoles/cdterm-far1/resume-message"), ("GET", "commander/teams")):
+        assert code(two.ask(method, path)) == "desk_not_offered", (method, path)
+    two.http.delete(f"/api/v1/addon-lending/{two.id}")
+    refused = two.ask("GET", "commander/consoles")
+    assert (refused.status_code, code(refused)) == (403, "desk_not_allowed")
+
+
 # ---------------------------------------------------------------- 許可
 def test_only_an_allowed_machine_is_answered(two, client):
     """desk は別に許可する。ほかの許可だけ・取り消し後・違う秘密・違う版は断り、一覧がその理由を言う。"""

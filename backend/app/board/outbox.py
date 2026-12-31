@@ -87,10 +87,59 @@ def class_of(task_uid: str | None) -> dict | None:
     return json.loads(row[0]) if row else None
 
 
+def adopt(other: Path) -> int:
+    """別の送り箱（控えの入れ替えで退けた、この機械の前の箱）に残った**未送信**を、いまの箱へ足す。足した件数を返す。
+
+    同じ uid は足さない（2 度載らない）。仕事ごとの資料の区分も継ぐ。送り済み・死んだ手紙は足さない。other が無い・読めないときは 0。
+    """
+    if not other.is_file() or other.resolve() == path().resolve():
+        return 0
+    try:
+        old = sqlite3.connect(other, timeout=10)
+    except sqlite3.Error:
+        return 0
+    try:
+        rows = old.execute("SELECT uid, body, task_uid, created_at FROM posts WHERE state = 'pending' ORDER BY seq").fetchall()
+        classes = old.execute("SELECT task_uid, material FROM task_class").fetchall()
+    except sqlite3.Error:
+        logger.warning("前の送り箱を読めませんでした（未送信は %s に残っています）", other.parent)
+        return 0
+    finally:
+        old.close()
+    n = 0
+    with _lock:
+        con = _db()
+        for row in rows:
+            n += con.execute("INSERT OR IGNORE INTO posts (uid, body, task_uid, created_at) VALUES (?, ?, ?, ?)", row).rowcount
+        for row in classes:
+            con.execute("INSERT OR IGNORE INTO task_class (task_uid, material) VALUES (?, ?)", row)
+    return n
+
+
 def status() -> dict:
     """送り箱の溜まり（診断・道具の返事）。待ち・死んだ手紙・いちばん古い待ちの経過秒。"""
     row = _db().execute("SELECT COALESCE(SUM(state='pending'), 0), COALESCE(SUM(state='dead'), 0), MIN(CASE WHEN state='pending' THEN created_at END) FROM posts").fetchone()
     return {"pending": int(row[0]), "dead": int(row[1]), "oldest_pending_seconds": int(time.time() - row[2]) if row[2] else 0}
+
+
+STUCK_SECONDS = 600      # これより長く届かない書き込みがあれば、ホームの要対応に出す（短い切れ目は、見回りが自分で送り直す）
+
+
+def notices() -> list[dict]:
+    """ホームの要対応に出す行: 板へ届いていない書き込み（STUCK_SECONDS より古い）と、断られた書き込み。送り箱がまだ無い機械では何も出さず、ファイルも作らない。"""
+    if not path().is_file():
+        return []
+    state = status()
+    out: list[dict] = []
+    if state["pending"] and state["oldest_pending_seconds"] >= STUCK_SECONDS:
+        out.append({"key": "board:pending", "level": "warning", "title": f"掲示板へ届いていない書き込みが {state['pending']} 件あります",
+                    "message": f"いちばん古い物は {state['oldest_pending_seconds'] // 60} 分前。Noesis につながると自動で届きます（つなぎ先を確かめてください）",
+                    "to": "/settings/news", "at": time.time() - state["oldest_pending_seconds"]})
+    if state["dead"]:
+        first = dead_letters(1)
+        out.append({"key": f"board:dead:{state['dead']}", "level": "warning", "title": f"掲示板に断られた書き込みが {state['dead']} 件あります",
+                    "message": str(first[0]["reason"])[:120] if first else "", "to": "/settings/news", "at": time.time()})
+    return out
 
 
 def dead_letters(limit: int = 5) -> list[dict]:

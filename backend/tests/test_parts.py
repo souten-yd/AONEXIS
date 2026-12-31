@@ -123,8 +123,20 @@ out["left"] = [route.path for route in app.router.routes if isinstance(route, pa
 """)
     assert (out["first"], out["again"], out["lab"], out["other"]) == (200, 200, 200, 404)
     assert out["chat"] == ["app.workflows.chat_persist"] and out["loops"] == ["only_active"]
-    assert out["view"] in (403, 404) and out["left"] == ["/workflows", parts.TOOLS]
+    assert out["view"] in (403, 404) and out["left"] == ["/commander", "/workflows", parts.TOOLS]
     assert out["log"].count("/api/v1/chat を読み込みました") == 1
+
+
+def test_the_consoles_of_a_lending_machine_can_be_listed(tmp_path):
+    """目的: 手元の Nexarch の画面に、貸す専用の機械で動く CLI も並ぶこと（2 つの枝を合わせると、口が無くて 404 になった）。
+    評価: つながった機械の要求では一覧が返り、外からの要求では今までどおり 404。リーダーの口は、読み込む前から同じに答える。対象: file:backend/app/parts.py, file:backend/app/addons/desk.py。"""
+    out = run(tmp_path, """
+out["outside"] = get("/commander/consoles").status_code
+out["leader"] = get("/commander/leader-mcp").status_code
+out["far"] = [get(path, **{"x-borrowed": "1"}).status_code for path in ("/commander/clis", "/commander/consoles")]
+out["leader_after"] = get("/commander/leader-mcp").status_code
+""")
+    assert out["outside"] == 404 and out["far"] == [200, 200] and out["leader"] == out["leader_after"]
 
 
 def test_the_tools_entry_loads_for_programs_on_this_machine(tmp_path):

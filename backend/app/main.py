@@ -174,6 +174,8 @@ async def lifespan(app: FastAPI):
         "own_rows": owns_machine_rows(),          # よその機械の DB を引き継いでいる間は、登録したアプリと端末の予約を動かさない
         # 本体と機能の更新・使わないモデルの停止。機械全体に効く常駐とは別に決める: 隔離したまま使い続ける本体でも、更新だけを使えるようにしてあれば動かす
         "updates": updates_itself() and not beside,
+        # 掲示板の配達。検証用の実体では動かさない（本番の写しの送り箱や受け持ちに触らない）。試しで要るときだけ CONTROL_DECK_BOARD_AUTO=1
+        "board": machine_wide or os.environ.get("CONTROL_DECK_BOARD_AUTO") == "1",
         "lend": not full, "machine": machine_wide, "apart": not machine_wide, "no_timers": not host.unit_timers}.items() if holds}
     recorders, loops = diagnostics_recorder.start(), parts.start(app, here)
     start_stall_watcher()

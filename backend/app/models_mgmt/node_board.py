@@ -7,9 +7,8 @@
   守る資料（秘密・local_only の本・規格）・プロンプト・ログの本体は載せない。区分は public（ControlDeck の公開リポジトリと同じ）。秘密らしい値は guard で落とす。
 - Noesis とつないでいない機械では何もしない（送り箱に溜めない）。
 
-段 2（設計と試験の土台だけ。docs/PLAN-board-and-skills.md「ノードの仕事の共有」）: 板の仕事を、空いているノードが受ける。
-`task_candidates` が「受けてよいノード」を決める純粋な関数（守る資料の区分は手元＝is_hand のノードだけ・ゲーム中や配信中は除く・起こせるなら候補）。
-claim と結果の書き戻しは board/swarm_claim の流れ（claim_next・期限・延長）をそのまま使う予定で、まだ配線しない。
+段 2（板の仕事を、空いているノードが受ける）は作らない（2026-12-28）。機械を選ぶのは今ある配り方（placement・node_router・Nexarch の配り手）で、
+板の受け持ちは頼んだ側の配り手が持つ（board/swarm_claim。docs/design-board-and-cli.md 2.3）。呼ばれていなかった土台 `task_candidates` は消した。
 """
 from __future__ import annotations
 
@@ -64,25 +63,3 @@ def emit(node: dict, event: str, detail: dict | None = None, *, uid: str = "") -
     except Exception as exc:  # noqa: BLE001 - 板の不調でノードの操作を止めない
         logger.info("ノードの出来事を板へ書けませんでした: %s", str(exc)[:120])
         return False
-
-
-# ---------------------------------------------------------------- 段 2 の土台: 板の仕事を受けてよいノード
-def task_candidates(protected: bool, *, nodes_list: list[dict] | None = None) -> list[dict]:
-    """板の仕事（推論）を受けてよいノード。守る資料の区分（protected）は手元（is_hand＝home_lan の条件が全部そろう）のノードだけ。
-    ゲーム中・配信中・手動で使わない（busy）・無効は除く。起きているノードを先に、寝ていて起こせる（wol）ノードを後に並べる
-    （node_router の第 1・第 2 候補と同じ考え方: 使えるものを先、起こすのは後）。"""
-    from app.models_mgmt import nodes
-
-    rows = nodes.list_nodes() if nodes_list is None else nodes_list
-    up, asleep = [], []
-    for node in rows:
-        if not node.get("enabled", True) or node.get("provider") and protected:
-            continue
-        if protected and not nodes.is_hand(node):
-            continue
-        view = nodes.view(node)
-        if view["status"] == "up":
-            up.append(node)
-        elif view["status"] in ("asleep", "waking") and nodes.can_wake(view["power"]):
-            asleep.append(node)
-    return up + asleep

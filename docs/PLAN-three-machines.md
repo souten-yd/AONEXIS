@@ -45,7 +45,7 @@
 | 電源と寿命・ゲームの明け渡しと引き継ぎ | U3・U4・U8 | `design-power-and-handover.md` | 設計ずみ。実装中（枝 plan/power） |
 | Mac のメモリと置き場 | U1・U2・U9 | `design-mac-memory-and-storage.md` | 設計ずみ。実装中（枝 plan/memory。M1〜M5） |
 | 障害・停電・安全 | U10 | `design-resilience-and-security.md`・`security-model.md` | 実装済み: R1〜R3（黙って進む所を止める・片付けと空きの段・外付けへの暗号化したバックアップ）、R7（箱の上限・Host の検査・環境変数の絞り）。依存の lock と脆弱性の検査は形だけ。残り: R4・R5（つなぐ口）・R6・R8 |
-| 掲示板と CLI の集約 | U6・U11 | `design-board-and-cli.md` | 設計中 |
+| 掲示板と CLI の集約 | U5–U7・U11・U12 | `design-board-and-cli.md` | 段 1・2・4〜8 を作った（枝 plan/board）。明け渡しで手放す所の呼び出しと、相手のコンソールにつなぐ画面が残り（同書 5.1） |
 
 順番: v0.470（つなぐ・手元で使う・ハブ）→ 設計 4 つを本書へまとめる → 貸す形と番人・電源・メモリ → 掲示板と CLI → 壊して試す → 実機の通し。
 

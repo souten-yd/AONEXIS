@@ -14,6 +14,7 @@ import { BottomSheet, ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skel
 import { IconDots, IconListRows, IconPlus, IconSettings, IconTilesPreview } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ConsoleRow, ConsoleTile } from "../features/commander/ConsoleTile";
+import { FarConsoles } from "../features/commander/FarConsoles";
 import { TeamView } from "../features/commander/TeamView";
 import { ControlRoom } from "../features/commander/ControlRoom";
 // PC（1360px〜）だけの脇の列と空の姿。最初に読む JS を増やさないよう、広い画面のときだけ後から読む
@@ -305,6 +306,7 @@ export default function CommanderPage() {
           ))}
         </ul>
       )}
+      <FarConsoles cliName={cliName} />
       <RunpodSection onSettings={() => setRunpodSheet(true)} />
       </div>
       <ConsoleSide items={items} cliName={cliName} teams={teamList?.length ?? 0}

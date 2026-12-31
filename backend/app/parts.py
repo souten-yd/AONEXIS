@@ -73,7 +73,7 @@ ROUTERS: tuple[Router, ...] = (
     Router("app.terminals.router", NOW),
     Router("app.terminals.run", NOW),
     Router("app.terminals.automation_router"),
-    Router("app.commander.router"),
+    Router("app.commander.router", "/commander"),                     # つないだ機械の Nexarch の画面が、この機械の CLI を並べる・開く（通す道は addons/desk.py）
     Router("app.commander.leader_mcp", NOW),                          # チームリーダーの MCP（token 認証・loopback だけ）
     Router("app.workflows.samplebook"),                               # /workflows/samples は /workflows/{id} より先
     Router("app.workflows.runner_router"),
@@ -229,6 +229,8 @@ LOOPS: tuple[Loop, ...] = (
     Loop("app.terminals.automation_clock:schedule_clock_loop", on="machine own_rows no_timers"),
     # 使われていない OpenCode の会話サーバー（箱）を止める
     Loop("app.integrations.opencode.chat_server:idle_reap_loop", NOW, on="machine"),
+    # 掲示板の送り箱の送信と、取得中の仕事の期限の延長。控えの機械・貸す専用の機械でも動かす（箱にある物を運ぶだけ。uid が同じ物は 2 度載らない）
+    Loop("app.board.delivery:loop", NOW, on="board"),
     # ニュースの専門ページ: 30 分ごとに各ソースを取り直す（外へ通信するので検証用インスタンスでは動かさない）
     Loop("app.news.service:news_loop", on="machine", make=_active),
     # AI Commander: 上限で止まったコンソールを回復の時刻に「続けて」で再開する（LLM なし）
