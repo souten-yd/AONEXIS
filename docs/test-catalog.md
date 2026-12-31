@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 615 ファイル、7590 テスト（目的の未記入 7 ファイル）
+- backend: 615 ファイル、7600 テスト（目的の未記入 7 ファイル）
 - E2E: 266 spec、782 テスト
 
 ## backend（backend/tests）
@@ -333,6 +333,7 @@
 - `test_the_page_needs_the_administrator`
 - `test_uploads_arrive_in_pieces_and_must_match`
 - `test_pieces_sent_ahead_wait_for_the_one_before` — 目的: 返事を待たずに送られた続きを、順番どおりにつなぐ（送る側が回線を空けない）。
+- `test_a_piece_two_ahead_waits_while_an_earlier_one_is_half_written` — 目的: 前の塊を書いている最中に届いた続きを、「位置が違う」と断らない。
 - `test_an_upload_cut_before_its_last_check_is_checked_when_asked_again` — 目的: 最後の 1 つを書いた直後（SHA-256 の確認の前）に落ちた・同じ資料をもう一度頼まれた、で「全部届いた」と嘘をつかない。
 - `test_room_is_never_made_from_an_upload_that_is_being_written` — 目的: 10 分以上止まっていた資料の続きを書いている最中に、置き場を空けるために消さない。
 - `test_an_upload_name_is_only_a_file_name`
@@ -4383,6 +4384,7 @@
 - `test_restart_policies`
 - `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
 - `test_a_missing_folder_is_counted_and_given_up` — 目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
+- `test_an_unreadable_state_is_not_taken_for_stopped` — 目的: launchctl が答えないとき、止まったとみなさないこと（もう 1 つ起動しない・「止めました」と言わない）。登録が無い・1 度も起動していない物は止まっている。
 - `test_launchd_stops_retrying_a_missing_folder` — 目的・根拠: 上の試験と同じ。対象: 本物の launchd。評価: 回数の上限に達した後、もう起動を予約していない（上限を 1 にして待ちを短くする）。
 - `test_only_our_services_are_accepted`
 - `test_start_replace_and_stop_for_real`
@@ -9337,17 +9339,19 @@
 
 ### backend/tests/test_splash_runtime.py
 
-目的: Splash（Apple シリコンの Mac の LLM サーバー）が、MLX などと同じ形のランタイムとして動くこと。 目的: (1) 手元の本体・モデル・LoRA を見つけ、取得し直さず、1 回の操作で登録できること。手元に無い物・使えない値は断ること (2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと (3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること (4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと (5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らないこと (6) Apple シリコンの Mac 以外では、何も増えないこと 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を 別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。 対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py 評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
+目的: Splash（Apple シリコンの Mac の LLM サーバー）が、MLX などと同じ形のランタイムとして動くこと。 目的: (1) 手元の本体・モデル・LoRA を見つけ、取得し直さず、1 回の操作で登録できること。手元に無い物・使えない値は断ること (2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと (3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること (4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと (5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らず、前の名前の要求も受けること (6) 別の機械のモデルと同じ名前にしないこと。使うメモリーは、いつも上限で見ること。起動に失敗し続けても、ほかのモデルを降ろし続けないこと (7) Apple シリコンの Mac 以外では、何も増えないこと 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を 別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。(6) は同じ日の別の組の評価で見つかった。 対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py 評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
 
 - `test_the_parts_on_this_mac_are_found_and_registered_in_one_step` — 目的: 画面の「登録」1 回（一覧が返した値をそのまま送る）で登録でき、新しい版と、最後に使った LoRA を選ぶこと。
 - `test_values_splash_cannot_use_are_refused` — 目的: 手元に無い物・使えない形の値・この Mac の上限を超えるメモリーを断り、登録に残さないこと。
 - `test_weights_are_inspected_by_their_real_format` — 目的: 登録の検査が、拡張子の無い実体（Hugging Face のキャッシュ）でも、GGUF・safetensors として中を見ること。危険な中身なら登録しないこと。
 - `test_nothing_is_offered_without_the_parts` — 目的: 本体が無い・モデルが無い・重みが消えたときに、登録を勧めず、理由つきで断ること。
 - `test_every_setting_reaches_the_command_line` — 目的: 個別設定で変えた値が、そのまま起動の引数になること。SSD を使わない指定では、書く量の上限を渡さない（本体が断るため）。
-- `test_the_memory_estimate_never_exceeds_the_limit` — 目的: 載せ替えの判断に使う見積りが、重み＋余白で、上限を超えないこと。自動なら GPU の上限まで。
+- `test_the_need_is_always_the_limit_even_while_the_weights_are_out` — 目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（16 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
+- `test_only_limits_this_mac_can_hold_are_offered` — 目的: 上限の選択肢に要る空きを添え、「自動」と、ほかを全部止めても載らない値を並べず、理由を出すこと。初めの値は 1 か所で決まること。
 - `test_a_request_starts_splash_and_is_answered_by_alias` — 目的: 登録 → 会話の要求（止まっている）→ 起動 → 別名で答える → 停止、がほかのランタイムと同じ口で通ること。
 - `test_the_key_never_leaves_its_file` — 目的: 鍵が 0600 のファイルだけにあり、引数・指示書・ログ・画面の API に出ないこと。鍵の無い要求は断られること。
 - `test_a_splash_that_dies_while_starting_leaves_a_reason` — 目的: 起動に失敗したら False で戻り、理由を読めるログが残ること。
+- `test_a_splash_that_keeps_failing_does_not_unload_the_others` — 目的: 起動に失敗したら、理由（鍵は伏せる）を残して既定の MLX を戻し、その後の要求では MLX を降ろさずに断ること。設定を直せば、また試すこと。
 - `test_a_stopped_splash_is_never_asked` — 目的: 止まっている間は /status へ問い合わせず、失敗も記録しないこと。根拠: 前の形では、止めた後の健康確認の失敗が何百回も残った。
 - `test_a_running_splash_is_shown_as_the_loaded_model` — 目的: Home の「稼働中のモデル」に、同時に答える数と文脈つきで出て、止めれば待機中になること。
 - `test_models_list_load_and_unload` — 目的: Models の一覧に出て、ロードとアンロードができ、失敗は理由つきで返ること。
@@ -9357,6 +9361,12 @@
 - `test_status_reads_only_what_the_screen_needs` — 目的: /status の形が欠けていても落ちず、要る値だけを取り出すこと。
 - `test_the_old_registration_is_moved_once` — 目的: 前の形の登録を、同じポート・同時の数・使っていた LoRA で新しい登録へ移し、「別の機械」の一覧から消すこと。2 回目は何もしないこと。
 - `test_a_really_saved_node_is_moved_out_of_the_list` — 目的: 本物の登録の形（nodes.json・健康確認で知ったモデル名）でも移り、ノードの一覧が空になること。偽の推論サーバーをノードとして登録して見る。
+- `test_nothing_is_moved_while_the_old_job_is_alive` — 目的: 前の形の常駐 com.controldeck.llm が動いている・状態を読めない・自動起動が入の間は移さず、理由を記録すること。
+- `test_a_name_used_on_another_machine_is_not_taken` — 目的: 別の機械（切の物も）が同じ名前のモデルを持つとき、この機械の Splash と分かる名前を勧め、同じ名前の手での登録は理由つきで断ること。
+- `test_an_mlx_name_is_checked_before_the_download` — 目的: MLX の登録も同じ所で断り、目録からの取得は、何 GB も取る前に断ること。
+- `test_the_move_picks_a_free_name_and_port` — 目的: 名前かポートがふさがっていても、空いている物で移り、起動のたびに失敗し続けないこと。
+- `test_the_old_model_name_still_reaches_splash` — 目的: 会話などが覚えている前のモデル名への要求が、既定のモデルでなく、移した登録へつながること。知らない名前は今までどおり。
+- `test_uses_that_pointed_at_the_old_node_stay_on_this_machine` — 目的: 前の形の Splash を指していた用途の割り当てが、移した後に行き先を失わず、この機械で答えること。ほかの機械の候補は残すこと。
 - `test_a_splash_that_was_the_unsaved_default_stays_the_default` — 目的: 既定を選んだことの無い環境では、前の形の既定（Splash）が移行の後も続くこと。
 - `test_other_registrations_are_left_alone` — 目的: よその機械・手元と認めていない物・知らないモデルの登録を消さないこと。本体が見つからない間も残すこと。
 - `test_nothing_is_added_on_other_machines` — 目的: Apple シリコンの Mac 以外では、選択肢にも一覧にも出ず、登録も既定にもできないこと。
@@ -12789,8 +12799,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 881・試験 8372・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 421 件
+- 試験ファイル 881・試験 8382・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 422 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12905,6 +12915,7 @@
   - `backend/tests/test_known_hosts.py`: `main.app・hosts_router.api_list。根拠: 約 1,000 の口の形が、鍵なしで読めた。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `launchd_units.Units・systemd.query_status・container_runtime.process_running。評価: launchctl の答えだけを差し替える。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_link_back.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））

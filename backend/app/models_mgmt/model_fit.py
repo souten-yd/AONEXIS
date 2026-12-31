@@ -101,7 +101,11 @@ def _load_store() -> dict:
 
 
 def measured_bytes(instance: dict) -> int | None:
-    """載せたときの GPU の使用量の実測（バイト）。無ければ None。"""
+    """載せたときの GPU の使用量の実測（バイト）。無いか、実測を使わないランタイムなら None。"""
+    from app.models_mgmt import llm_adapters
+
+    if not llm_adapters.measures_memory(str(instance.get("runtime") or "")):
+        return None
     row = _load_store().get(measured_key(instance))
     try:
         value = int(row["gpu_bytes"]) if isinstance(row, dict) else 0
@@ -114,7 +118,9 @@ def observe(instance: dict, observed_used_bytes: int, *, now: float | None = Non
     """載っている間の GPU の使用量を 1 つ覚える（呼ぶ側は「このモデルだけが GPU に載っている」ときだけ呼ぶ）。
     間隔を置いた最近 5 つの中央値を実測とし、5 分に 1 回までファイルへ書く。覚えたら True。"""
     global _last_flush
-    if observed_used_bytes <= 0:
+    from app.models_mgmt import llm_adapters
+
+    if observed_used_bytes <= 0 or not llm_adapters.measures_memory(str(instance.get("runtime") or "")):
         return False
     key = measured_key(instance)
     if key == ":":

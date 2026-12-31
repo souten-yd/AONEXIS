@@ -1250,6 +1250,11 @@ def nodes_serving(model: str) -> list[dict]:
     return [n for n in list_nodes() if n.get("enabled", True) and model in (n.get("models") or [])]
 
 
+def holder(model: str) -> dict | None:
+    """このモデル名を持つ登録（切の物も）。"""
+    return next((n for n in list_nodes() if model in (n.get("models") or [])), None)
+
+
 def is_wakeable(node: dict) -> bool:
     """応答が無いが起こせる（Wake-on-LAN・家のハブ）機械か。応答が途切れた直後（眠ったと決まる前の cooldown）と、起こしている最中も含める。"""
     row = view(node)

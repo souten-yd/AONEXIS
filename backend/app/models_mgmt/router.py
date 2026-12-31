@@ -1475,7 +1475,7 @@ class SplashModelBody(BaseModel):
     lora: str = Field(default="", max_length=128)            # 見つかった LoRA の名前。空なら使わない
     port: int = Field(default=8100, ge=8081, le=65535)
     max_num_seqs: int = Field(default=2, ge=1, le=8)
-    max_memory: str = Field(default="16G", pattern=f"^({splash_values.MAX_MEMORY})$")
+    max_memory: str = Field(default=splash_values.DEFAULT_MAX_MEMORY, pattern=f"^({splash_values.MAX_MEMORY})$")
     idle_release: str = Field(default="10m", pattern=f"^({splash_values.IDLE_RELEASE})$")
     max_cache_disk: str = Field(default="16G", pattern=f"^({splash_values.CACHE_DISK})$")
     max_cache_disk_writes: str = Field(default="50G", pattern=f"^({splash_values.CACHE_DISK_WRITES})$")
@@ -1724,11 +1724,13 @@ async def models_acquire(
             if port is not None and not (sly_radiance._MIN_PORT <= port <= sly_radiance._MAX_PORT):  # noqa: SLF001
                 raise HTTPException(status_code=422, detail="Sly-Radiance のポートは 8081〜65535 です")
         elif body.runtime in ("radiance", "strata", "mlx"):
-            from app.models_mgmt import mlx, radiance, strata_gateway
+            from app.models_mgmt import local_llm, mlx, radiance, strata_gateway
 
             checker = {"radiance": radiance, "strata": strata_gateway, "mlx": mlx}[body.runtime]
             if checker._ALIAS.fullmatch(register["alias"]) is None:  # noqa: SLF001 - 検証の正規表現を共用
                 raise HTTPException(status_code=422, detail="別名は小文字英数字・ハイフン（先頭英字）にしてください")
+            if body.runtime == "mlx" and (taken := await asyncio.to_thread(local_llm.taken_elsewhere, register["alias"])):
+                raise HTTPException(status_code=422, detail=taken)      # 取得を終えてから登録を断らない
             port = register.get("port")
             if port is not None and not (checker._MIN_PORT <= port <= checker._MAX_PORT):  # noqa: SLF001
                 raise HTTPException(status_code=422, detail="ポートは 8081〜65535 です")

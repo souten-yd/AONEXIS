@@ -177,6 +177,14 @@ def container_name(prefix: str, alias: str) -> str:
     return f"cd-{prefix}-" + re.sub(r"[^a-z0-9-]", "-", alias)
 
 
+def process_running(unit: str) -> bool:
+    """常駐のランタイム（MLX・Splash）が動いているか。状態を読めないときは、動いているとみなす（止まったと決めると、もう 1 つ載せてしまう）。"""
+    from app.applications import systemd as sd
+
+    state = sd.query_status(unit)
+    return state["status"] in ("RUNNING", "STARTING") or not state["readable"]
+
+
 def unit_running(unit: str) -> bool:
     try:
         result = subprocess.run(["systemctl", "--user", "is-active", unit],
@@ -301,7 +309,8 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
     try:
         async with model_turn.starting(runtime, keep=alias) as turn:
             try:
-                turn.ready = await _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop)
+                turn.ready = await _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop,
+                                             on_demand=start_allowed is None)
             except asyncio.CancelledError:
                 # 要求が去っても、起こしたサーバーは読み込みを続ける。同じメモリを分け合う機械では、決まるまで順番を渡さない
                 if host.unified_memory and await asyncio.to_thread(running, alias):
@@ -319,10 +328,12 @@ async def ensure_ready(runtime: str, alias: str, *, config: Callable[[str], dict
     return turn.ready
 
 
-async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop) -> bool:
+async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds, log_path, stop, *, on_demand) -> bool:
     from app.models_mgmt import large_model_lifecycle, model_turn, vram_gate
 
     if not await asyncio.to_thread(running, alias):
+        if on_demand:
+            await model_turn.refuse_after_failure(alias)
         try:
             await large_model_lifecycle.release_for(runtime)
         except model_turn.TurnRefused:
@@ -333,26 +344,49 @@ async def _bring_up(runtime, alias, cfg, health, running, start, timeout_seconds
         room = await vram_gate.wait_for_room(runtime, alias, cfg)
         if not room.ok:
             vram_gate.record_problem(alias, room.detail)
+            model_turn.note_failure(alias, room.detail)
             return False
         vram_gate.clear_problem(alias)      # ここから先の失敗を、前の回のメモリー不足のせいにしない
         offset = await asyncio.to_thread(vram_gate.log_size, log_path(alias)) if log_path else 0
         starting = asyncio.create_task(asyncio.to_thread(start, alias))
         try:
-            ok, _reason = await asyncio.shield(starting)
+            ok, reason = await asyncio.shield(starting)
         except asyncio.CancelledError:
             await asyncio.wait({starting})          # 別のスレッドの起動は止まらない。終わるまで順番を渡さない
             raise
         if not ok:
+            model_turn.note_failure(alias, reason)
             return False
         if not await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):
             if not await _retry_after_oom(runtime, alias, cfg, offset, health, running, start,
                                           timeout_seconds, log_path, stop):
+                model_turn.note_failure(alias, vram_gate.why(alias, "") or await asyncio.to_thread(_last_words, runtime, alias, log_path, offset))
                 return False
     elif not await wait_ready(alias, health, running, timeout_seconds=timeout_seconds):
         return False
     vram_gate.clear_problem(alias)
+    model_turn.forget_failure(alias)
     large_model_lifecycle.mark_used(runtime, alias)
     return True
+
+
+def _last_words(runtime: str, alias: str, log_path, offset: int) -> str:
+    """起動に失敗した理由として見せる、今回の起動のログの最後の行（鍵は伏せる）。"""
+    from app.logs.service import redact_text
+    from app.models_mgmt import local_llm
+
+    module = local_llm.module_for(runtime)
+    line = ""
+    if log_path is not None:
+        try:
+            with log_path(alias).open("rb") as handle:
+                size = handle.seek(0, os.SEEK_END)
+                handle.seek(max(offset, size - 32768))
+                line = next((text.strip() for text in reversed(handle.read().decode("utf-8", errors="replace").splitlines()) if text.strip()), "")
+        except OSError:
+            pass
+    keys = {module.server_key()} if hasattr(module, "server_key") else set()
+    return f"起動に失敗しました（{redact_text(line, keys)[:300]}）" if line else ""
 
 
 async def _retry_after_oom(runtime, alias, cfg, offset, health, running, start, timeout_seconds,
@@ -472,7 +506,7 @@ def register(runtime: str, alias: str, wanted: dict, *, replace: bool, read: Cal
     A replace that changes only the lifecycle flags is allowed while the model runs; any other
     change needs it stopped. Aliases and ports stay unique across every local runtime.
     """
-    from app.models_mgmt import local_llm
+    from app.models_mgmt import local_llm, model_turn
 
     port = int(wanted["port"])
     items = read()
@@ -492,10 +526,13 @@ def register(runtime: str, alias: str, wanted: dict, *, replace: bool, read: Cal
         raise _port_conflict(error, PORT_DUPLICATE_MESSAGE.format(label=label))
     if not replace and local_llm.find(alias) is not None:
         raise error("同じ別名を使用する別のLLMがあります")
+    if not replace and runtime in PROCESS_RUNTIMES and (taken := local_llm.taken_elsewhere(alias)):
+        raise error(taken)
     if local_llm.port_taken_by_other_runtime(port, runtime):
         raise _port_conflict(error, PORT_TAKEN_BY_OTHER_RUNTIME_MESSAGE)
     items[alias] = wanted
     write(items)
+    model_turn.forget_failure(alias)      # 設定を直したので、前の失敗では断らない
 
 
 def register_scanned(runtime: str, alias: str, wanted: dict, *, replace: bool, lock, folders: tuple[Path, ...],

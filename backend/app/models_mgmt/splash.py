@@ -39,6 +39,8 @@ _MIN_PORT, _MAX_PORT = 8081, 65535
 MAX_SEQS = 8
 LIFECYCLE_KEYS = ("on_demand_start", "idle_exclude", "auto_start")
 STATUS_TTL_SECONDS = 2.0
+DEFAULT_MAX_MEMORY = "16G"           # メモリーの上限の初めの値。変えるのはここだけ
+_MEMORY_SIZES = (8, 12, 16, 20, 24, 32, 48, 64)
 _PARTS = ("release.json", "install/launcher.py", "engine/splash", "python/bin/python3")
 _LORA_FILES = ("adapter_config.json", "adapter_model.safetensors")
 
@@ -55,7 +57,6 @@ IDLE = "idle"
 ANSWERING = "Splash が答えている途中です。終わってからやり直してください"
 UNREADABLE = "Splash の状態を読めないため、止めませんでした。答えている途中でなければ、画面で止めてからやり直してください"
 
-_weights_bytes: dict[str, int] = {}      # 重みを載せていたときの使用量（アイドルで降ろした後、次の要求で要る量の目安）
 _context: dict[str, int] = {}            # 動いていたときに聞いた文脈の長さ（Splash がモデルとメモリーから決める）
 _status: dict[str, tuple[float, dict]] = {}
 
@@ -194,28 +195,31 @@ def found_models() -> list[dict]:
 
 
 def suggested_alias(model: str) -> str:
+    """空いている別名。この機械のほかのモデルか、別の機械（切の物も）が使っている名前なら、この機械の Splash と分かる名前にする。"""
+    from app.models_mgmt import local_llm, nodes
+
     name = re.sub(r"[^a-z0-9.-]+", "-", short_name(model).lower()).strip("-.")[:48]
-    return name if _ALIAS.fullmatch(name) else f"splash-{name}"[:48].rstrip("-.")
+    mine = f"splash-{name.removeprefix('splash-')}"[:48].rstrip("-.")
+    used = {str(item["alias"]) for item in local_llm.list_instances()} | {str(held) for node in nodes.list_nodes() for held in node.get("models") or []}
+    return next(item for item in (name, mine, *(f"{mine[:44]}-{n}" for n in range(2, 1000))) if _ALIAS.fullmatch(item) and item not in used)
+
+
+def _free_port(wanted: int = 0) -> int:
+    from app.models_mgmt import local_llm
+
+    used = local_llm.endpoint_ports()
+    return next(port for port in (wanted, *range(8100, _MAX_PORT)) if _MIN_PORT <= port <= _MAX_PORT and port not in used)
 
 
 def registrable() -> dict:
     """画面の「登録」が使う: 手元のモデル（空いている別名とポートを添える。押せばそのまま登録できる）と LoRA。"""
-    from app.models_mgmt import local_llm
-
     models = found_models()
     if not models:
         return {"models": [], "loras": loras()}
-    used = local_llm.list_instances()
-    aliases, ports = {str(item["alias"]) for item in used}, {int(item.get("port") or 0) for item in used}
-    port = next(number for number in range(8100, _MAX_PORT) if number not in ports)
-    mine = {cfg.get("model"): alias for alias, cfg in _read().items()}
-    rows = []
-    for item in models:
-        base = suggested_alias(item["model"])
-        free = next(name for name in (base, *(f"{base[:45]}-{n}" for n in range(2, 100))) if name not in aliases)
-        rows.append({**{key: item[key] for key in ("model", "name", "quantization", "size_bytes", "vision", "lora")},
-                     "registered": mine.get(item["model"], ""), "alias": free, "port": port})
-    return {"models": rows, "loras": loras()}
+    port, mine = _free_port(), {cfg.get("model"): alias for alias, cfg in _read().items()}
+    return {"models": [{**{key: item[key] for key in ("model", "name", "quantization", "size_bytes", "vision", "lora")},
+                        "registered": mine.get(item["model"], ""), "alias": suggested_alias(item["model"]), "port": port} for item in models],
+            "loras": loras()}
 
 
 # ---- メモリーの見積り ------------------------------------------------------------------------
@@ -227,21 +231,38 @@ def _limit_bytes(cfg: dict) -> int:
 
 
 def start_bytes(cfg: dict) -> int:
-    """起動したモデルが使うメモリー。Splash は上限の中で重みと会話の記憶をやりくりするので、上限を超えない。"""
-    from app.models_mgmt import model_names
+    """起動に要るメモリー。Splash は上限まで使うので、いつも上限で見る（重みを降ろしている間の少ない使用量や、重みの大きさでは見ない）。"""
+    return _limit_bytes(cfg)
 
-    limit, weights = _limit_bytes(cfg), model_names.file_size(str(cfg.get("model_path") or ""))
-    need = weights + vram_gate.GIB if weights else limit
-    return min(limit, need) if limit else need
+
+def most_bytes() -> int | None:
+    """ほかを全部降ろしたときに、上限として選べる一番大きい量。GPU が使える量（受け入れの余白を除く）と、全メモリーから常駐の取り分を引いた量の
+    小さい方。読めなければ None。"""
+    from app.resources import pressure
+
+    card, memory = vram_gate.room_bytes(), host.memory()
+    return None if card is None or memory is None else min(card[1] - vram_gate.GIB // 2, memory.total - pressure.reserve())
+
+
+def memory_choices() -> tuple[list[str], dict[str, str], str]:
+    """画面で選べる上限と、その表示（要る空きを添える）と、選べない物の理由。"""
+    from app.resources import pressure
+
+    most = most_bytes() if installed() else None
+    sizes = [size for size in _MEMORY_SIZES if most is None or size * vram_gate.GIB <= most]
+    keep = pressure.reserve() / vram_gate.GIB
+    labels = {f"{size}G": f"{size} GB（空き {size + keep:.0f} GB が必要）" for size in sizes}
+    upper = f"この Mac で選べるのは {max(most, 0) // vram_gate.GIB} GB まで。" if most is not None else ""
+    return list(labels), labels, f"{upper}「自動」は、使う量が決まらず空きを確かめられないので選べません"
 
 
 def memory_problem(cfg: dict) -> str:
-    """この Mac では、ほかを全部降ろしても載らないときの理由。載るか、分からなければ空。"""
-    card = vram_gate.room_bytes()
-    need = _limit_bytes(cfg)
-    return "" if card is None or need <= card[1] else (
-        f"使うメモリーの上限（{need / vram_gate.GIB:.0f} GiB）が、この Mac の GPU が使える量（{card[1] / vram_gate.GIB:.1f} GiB）を超えています。"
-        "上限を下げてください")
+    """この Mac では起動できない上限のときの理由。載るか、分からなければ空。"""
+    if not str(cfg.get("max_memory") or "auto").endswith("G"):
+        return "使うメモリーの上限は、大きさで選んでください。「自動」は、使う量が決まらず空きを確かめられません"
+    most, need = most_bytes(), _limit_bytes(cfg)
+    return "" if most is None or need <= most else (
+        f"使うメモリーの上限（{need / vram_gate.GIB:.0f} GB）は、ほかを全部止めても、この Mac では載りません。{most / vram_gate.GIB:.1f} GB までにしてください")
 
 
 # ---- 登録 ----------------------------------------------------------------------------------
@@ -258,7 +279,7 @@ def _write(items: dict[str, dict]) -> None:
 
 
 def _running(alias: str) -> bool:
-    return sd.query_status(_unit(alias))["status"] in ("RUNNING", "STARTING")
+    return cr.process_running(_unit(alias))
 
 
 def _present(alias: str, cfg: dict) -> dict:
@@ -284,7 +305,7 @@ def running() -> dict | None:
     return next((item for item in list_instances() if item["loaded"]), None)
 
 
-def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_seqs: int = 2, max_memory: str = "16G",
+def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_seqs: int = 2, max_memory: str = DEFAULT_MAX_MEMORY,
                   idle_release: str = "10m", max_cache_disk: str = "16G", max_cache_disk_writes: str = "50G", ple_memory: str = "auto",
                   language_only: bool = True, on_demand_start: bool = True, idle_exclude: bool = False, auto_start: bool = False,
                   replace: bool = False) -> dict:
@@ -437,8 +458,6 @@ async def engine_status(alias: str, *, fresh: bool = False) -> dict:
         result = {}
     if result.get("context"):
         _context[alias] = result["context"]
-    if result.get("ready") and not result["released"]:
-        _weights_bytes[alias] = result["memory_bytes"]
     _status[alias] = (time.monotonic(), result)
     return result
 
@@ -460,7 +479,6 @@ def parse_status(body: Any) -> dict:
     active = sum(number("scheduler", key) for key in (
         "queued", "waiting_resources", "waiting_prefix", "waiting_mask", "prefilling", "decoding"))
     return {"ready": pick("ready") is True, "waiting": number("admission", "waiting"), "active": active, "context": number("maximum_context_tokens"),
-            "memory_bytes": number("memory_actual", "current_bytes"), "memory_limit_bytes": number("memory_governor", "limit_bytes"),
             "released": pick("weights", "released") is True}
 
 
@@ -481,9 +499,8 @@ async def occupancy() -> str:
 
 
 def idle_weights_bytes(alias: str) -> int:
-    """アイドルで重みを降ろしている Splash が、次の要求で載せ直す量の目安。載せたままなら 0（使用量に入っている）。"""
-    status = _status.get(alias, (0.0, {}))[1]
-    return (_weights_bytes.get(alias) or int(status.get("memory_limit_bytes") or 0)) if status.get("released") else 0
+    """アイドルで重みを降ろしている Splash が、次の要求で載せ直す量（上限まで）。載せたままなら 0（使用量に入っている）。"""
+    return _limit_bytes(_read().get(alias, {})) if _status.get(alias, (0.0, {}))[1].get("released") else 0
 
 
 # ---- 要求 ----------------------------------------------------------------------------------
@@ -520,11 +537,12 @@ def log_tail(alias: str, lines: int = 60) -> str:
 def adopt_node() -> str:
     """前の形（「手元のノード」としての登録）の Splash を、1 度だけこのランタイムの登録へ移す。移した別名を返す（無ければ空）。
 
-    この機械の中で動く、手元のモデルと同じ名前を持つ登録だけを移す。本体やモデルが見つからない間は、登録を消さずに残す。
+    この機械の中で動く、手元のモデルと同じ名前を持つ登録だけを移す。本体やモデルが見つからない間と、前の形の常駐（com.controldeck.llm）が
+    生きている間は、登録を消さずに残す（移すと、一覧に出ない 16 GB が残り、ポートもぶつかる）。
     鍵は引き継がず、新しく作る。同期の I/O を含むので to_thread から呼ぶ。"""
     from urllib.parse import urlsplit
 
-    from app.models_mgmt import nodes, runtime_policy
+    from app.models_mgmt import nodes, runtime_policy, usage_placement
 
     if not host.apple_silicon:
         return ""
@@ -533,10 +551,14 @@ def adopt_node() -> str:
                         for name in node.get("models") or [] if name in found), (None, ""))
     if node is None:
         return ""
+    old = host.login_service("llm")
+    if state := next((text for key, text in (("running", "動いている"), ("unknown", "状態を読めない"), ("autostart", "自動起動が入の")) if old[key]), ""):
+        logger.warning("前の形の Splash の登録を移しませんでした: %s常駐 com.controldeck.llm があります。止めて自動起動を切ってから、AONEXIS を起動し直してください", state)
+        return ""
     alias = next((alias for alias, cfg in _read().items() if cfg.get("model") == model), "")
     if not alias:
         alias = suggested_alias(model)
-        save_instance(alias, model=model, lora=found[model]["lora"], port=urlsplit(str(node["base_url"])).port or 0,
+        save_instance(alias, model=model, lora=found[model]["lora"], port=_free_port(urlsplit(str(node["base_url"])).port or 0),
                       max_num_seqs=min(MAX_SEQS, nodes.slots_total(node)), on_demand_start=bool(node.get("enabled", True)))
     policy = runtime_policy.get_policy()
     update: dict[str, Any] = {}
@@ -546,5 +568,7 @@ def adopt_node() -> str:
         update["selected_runtime"] = RUNTIME
     if update:
         runtime_policy.save_policy(policy.model_copy(update=update))
+    if moved := usage_placement.move_here(node["id"]):
+        logger.warning("前の形の Splash を指していた用途を「この機械」に直しました: %s。「自動」の依頼は、既定のモデルが答えます", "・".join(moved))
     nodes.delete(node["id"])
     return alias

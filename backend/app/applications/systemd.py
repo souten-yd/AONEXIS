@@ -223,6 +223,7 @@ def query_status(unit_name: str, *, user_scope: bool = True) -> dict:
 
     return {
         "status": status,
+        "readable": active != "unknown",          # False = 状態を読めなかった（Mac の launchd）。止まっているとはみなさない
         "sub_state": sub,
         "pid": pid or None,
         "exit_code": int(props.get("ExecMainStatus") or 0),

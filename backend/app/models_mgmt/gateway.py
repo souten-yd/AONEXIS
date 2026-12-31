@@ -285,12 +285,13 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
     instances = local_llm.list_instances()
     if model == AUTO_MODEL:
         model = ""
-    match = next((i for i in instances if str(i.get("alias")) == model), None)
+    match = next((i for i in instances if str(i.get("alias")) == model), None) or next(
+        (i for i in instances if local_llm.answers_to(i, model)), None)
     if match is None and model:
         from app.models_mgmt import nodes as inference_nodes
 
         # 別の機械のモデルの名指し。使えないからといって、黙ってこの機械の既定のモデルに替えない
-        owner = next((n for n in inference_nodes.list_nodes() if model in (n.get("models") or [])), None)
+        owner = inference_nodes.holder(model)
         if owner is not None:
             state = "切にしてある" if not owner.get("enabled", True) else "いまは使えない"
             raise HTTPException(status_code=409, detail=f"モデル {model} は、{state}機械「{owner['name']}」の物です。機械を使えるようにするか、別のモデルを選んでください")
@@ -928,11 +929,11 @@ async def gateway_load_model(model: str, request: Request):
     _authorize(request)
     await _gate(request)
     import time
-    from app.models_mgmt import swap_scheduler
+    from app.models_mgmt import local_llm, swap_scheduler
 
     instance = await asyncio.to_thread(resolve_instance, model)
     alias = str(instance["alias"])
-    if alias != model:
+    if not local_llm.answers_to(instance, model):
         raise HTTPException(status_code=404, detail=f"登録されていないモデルです: {model}")
     started = time.monotonic()
     already = bool(instance.get("loaded"))
@@ -941,7 +942,7 @@ async def gateway_load_model(model: str, request: Request):
     try:
         if ticket.needs_load:
             # 載せ替えを要さないモデル（並べて起動できる llama.cpp など）は、従来どおりこの要求が起動する。
-            from app.models_mgmt import local_llm, model_turn
+            from app.models_mgmt import model_turn
 
             async with _model_startup(alias, request):
                 try:

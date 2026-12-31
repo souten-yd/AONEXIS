@@ -639,7 +639,9 @@ def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(swap, how):
     assert swap.moves() == [("splash", False), ("mlx", True), ("mlx", False), ("splash", True)] and swap.world.splash_on()
     swap.world.events.clear()
     swap.fails = False
-    assert asyncio.run(swap.load[how]()) is True
+    if how == "request":            # 要求では、しばらく Splash を降ろさない。画面の「ロード」は、すぐ試す
+        assert asyncio.run(swap.load[how]()) is False and swap.moves() == []
+    assert asyncio.run(swap.load["screen"]()) is True
     assert swap.moves() == [("splash", False), ("mlx", True)] and not swap.world.splash_on()
 
 

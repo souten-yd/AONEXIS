@@ -271,6 +271,24 @@ def set_chain(usage: str, chain: list, last: str) -> dict:
     return {**row, "mode": mode_of(row)}
 
 
+def move_here(node_id: str) -> list[str]:
+    """この機械の中へ移す登録（splash.adopt_node）を指す割り当てを、「この機械」に直す。直した用途の名前を返す。
+    登録を消すだけだと、「その機械だけ」の用途が行き先を失って断り続ける。割り当ては機械を選ぶ物なので、モデルの指定は残せない。"""
+    rows, moved = _read(), []
+    for usage, row in list(rows.items()):
+        at = next((i for i, item in enumerate(row["chain"]) if item["node"] == node_id), None)
+        if at is None:
+            continue
+        chain = row["chain"][:at]
+        follows = any(parent in rows for parent in lineage(usage)[1:])        # 空にすると親の指定に従ってしまう用途
+        rows[usage] = {"chain": chain, "last": "auto" if row["last"] == "auto" and (chain or not follows) else "local"}
+        moved.append(next((u["label"] for u in USAGES if u["id"] == usage), usage))
+    if moved:
+        kept = {usage: row for usage, row in rows.items() if row["chain"] or row["last"] != "auto"}
+        nodes.put_raw_setting(_SETTING, {"usages": kept} if kept else None)
+    return moved
+
+
 def _wake_when_used(chain: list[dict], before: set[str]) -> None:
     """新しく選んだ機械は、寝ていたら起こして使う（選んだのに、寝ていると失敗する形にしない）。後から機械の設定で切れる。"""
     for item in chain:

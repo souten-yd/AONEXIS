@@ -26,6 +26,8 @@ import psutil
 from app.platforms.base import processes
 
 _NAME = re.compile(r"(cdapp-[A-Za-z0-9@_.-]+|control-deck-model-share)\.service")
+NOT_FOUND = 113      # launchctl print の「登録が無い」。ほかの失敗は「読めない」で、止まっている印ではない
+UNREADABLE = "常駐の状態を読めません。少し待ってやり直してください"
 _LAUNCHCTL = os.environ.get("CONTROL_DECK_LAUNCHCTL") or "/bin/launchctl"       # 変えるのは試験と、登録する仕事も隔離する Mac だけ
 
 # $1 状態の置き場  $2 数える秒数  $3 上限（0 なら数えない）  $4 作業フォルダ  $5 起動前の処理  $6… 本体
@@ -206,9 +208,13 @@ class Units:
     def _state(self, name: str) -> Path:
         return self.directory / "state" / name.removesuffix(".service")
 
-    def _print(self, name: str) -> str | None:
+    def _look(self, name: str) -> tuple[bool, str | None]:
+        """(読めたか, 登録の様子)。読めて None なら、登録が無い（＝止まっている）。1 度も起動していない物は、読めなくても止まっている。"""
         code, out = launchctl("print", f"{self.domain}/{self.label(name)}")
-        return out if code == 0 else None
+        return code in (0, NOT_FOUND) or not (self._state(name) / "launchd.plist").is_file(), out if code == 0 else None
+
+    def _print(self, name: str) -> str | None:
+        return self._look(name)[1]
 
     def _write(self, name: str) -> Path:
         state = self._state(name)
@@ -220,7 +226,9 @@ class Units:
         return path
 
     def start(self, name: str) -> tuple[bool, str]:
-        out = self._print(name)
+        readable, out = self._look(name)
+        if not readable:                # 動いているかもしれない。もう 1 つ起こさない
+            return False, UNREADABLE
         if out is not None and re.search(r"^\tpid = \d+", out, re.MULTILINE):
             return True, ""
         if out is not None:             # 登録は残っているが動いていない。新しい中身で登録し直す
@@ -232,7 +240,7 @@ class Units:
         return code == 0, "" if code == 0 else f"起動できません: {out}"
 
     def stop(self, name: str) -> tuple[bool, str]:
-        if self._print(name) is None:
+        if self._look(name) == (True, None):
             return True, ""
         limit = 25
         try:
@@ -241,9 +249,9 @@ class Units:
             pass
         launchctl("bootout", f"{self.domain}/{self.label(name)}", timeout=limit)
         until = time.monotonic() + limit
-        while self._print(name) is not None:        # 消える前に登録し直すと断られる
+        while (seen := self._look(name)) != (True, None):        # 消える前に登録し直すと断られる。読めない間は、止まったとみなさない
             if time.monotonic() > until:
-                return False, "止まりませんでした"
+                return False, "止まりませんでした" if seen[0] else UNREADABLE
             time.sleep(0.2)
         return True, ""
 
@@ -261,7 +269,7 @@ class Units:
         for state in (self.directory / "state").glob("*"):
             name = f"{state.name}.service"
             if not (self.directory / name).is_file():
-                if self._print(name) is None:
+                if self._look(name) == (True, None):
                     self._agent(name).unlink(missing_ok=True)
                     shutil.rmtree(state, ignore_errors=True)
             elif self._agent(name).is_file():
@@ -346,9 +354,11 @@ class Units:
         _end_tree(_left_pids(left), 30)
 
     def show(self, name: str) -> dict[str, str]:
-        out = self._print(name)
+        readable, out = self._look(name)
         values = describe(out or "")
-        if values["ActiveState"] != "active" and (self._state(name) / "failed").is_file():
+        if not readable:
+            values.update(ActiveState="unknown", SubState="unknown")
+        elif values["ActiveState"] != "active" and (self._state(name) / "failed").is_file():
             values.update(ActiveState="failed", SubState="failed")
         return {**values, "LoadState": "loaded" if out is not None or (self.directory / name).is_file() else "not-found",
                 "UnitFileState": "enabled" if self._agent(name).is_file() else "disabled"}
