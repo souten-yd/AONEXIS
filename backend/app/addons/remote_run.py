@@ -5,6 +5,7 @@
 
 相手がゲーム・配信を始めて止まったら（docs/design-power-and-handover.md 4.2）: 同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直す。
 無ければ、始めていた仕事は「ゲームが終わるのを待っています」として待ち、終わったら同じ機械で最初からやり直す。どちらも 1 回だけ。
+待つのは、様子を出せる Job がある頼みだけ。無い頼み（ワークフロー・委任・CLI）は待たずに、理由と「ゲームが終わってから」を返す。
 やり直すのは頼んだ側（ここ）だけで、貸す側は止まった仕事を自分からは再開しない。印（key）は回ごとに新しいので、同じ回が 2 度動くことは無い。
 """
 from __future__ import annotations
@@ -82,6 +83,11 @@ class _Watch:
         self.job = jobs.get(self.job_id) if self.job_id else None
         self.local_only = bool(self.job is not None and self.job.local_only)
         self._shown: tuple[Any, ...] = ("始めています",)
+
+    @property
+    def shows(self) -> bool:
+        """待っている様子を、人が見る Job に出せるか。"""
+        return self.job is not None and self._writes
 
     def key(self) -> str:
         """同じ頼みを 2 度始めないための印（借りる側の Job と通し番号）。"""
@@ -311,6 +317,11 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
             if other := await _other_lender(addon_id, tried, local_only or watch.local_only):
                 watch.log(f"{node['name']} で{said}が始まったので、{other['name']} で最初からやり直します", "handed_over")
                 tried.append(other["id"])
+            elif exc.data.get("started") and not watch.shows:
+                # 待っている様子を出せる Job が無い（ワークフロー・コマンド・委任・CLI）。黙って何時間も待たせず、理由と、いつやり直せるかを返す
+                raise RemoteError("lender_busy", f"{node['name']} で{said}が始まったので、途中で止めました。同じ拡張機能を貸してくれる機械がほかに無いので、"
+                                  f"{said}が終わってから、もう一度頼んでください（終わったかは、設定の「別の機械」で分かります）", 503,
+                                  data={**exc.data, "reason": reason, "retry": "after_game"}) from exc
             elif exc.data.get("started"):
                 watch.log(f"{node['name']} で{said}が始まりました。終わるのを待って、最初からやり直します", "waiting_game")
                 await _until_free(node, watch, said, exc)

@@ -10,6 +10,7 @@
 - **引き継ぎ**: 会話は、返事の途中で機械が止まったら、その 1 回分を消して別の機械で作り直す（1 回だけ。`chat_persist`）。コマンドは、ゲームの答えを見たらすぐ別の機械へ（外へ通信する仕事は、動き出した後ではやり直さない。`work/run.py`）。借りた Add-on は、同じ Add-on を貸す別の機械で最初から。無ければ「ゲームが終わるのを待っています」で待ち、終わったら同じ機械で最初から（`remote_run.invoke`）。
 - **画面**: 設定 › 別の機械の「電源」に、止めた回数・あと何分・待ちを延ばした理由。
 - 試験: `test_power_policy.py`、`test_node_ops.py`・`test_node_wake_homehub.py`・`test_node_status.py`・`test_work_run.py`・`test_addon_borrowing.py`・`test_chat_persist.py`（足した分）、画面は `settings-node-remote.spec.ts`。この Mac に AONEXIS を 3 つ起こし、作り物の番人でゲーム開始を装った通し: 会話は止まってから 0.2 秒ほどで作り直しに入り、コマンドは 0.6 秒、Add-on は別の機械へ 0.5 秒で移った。待つ形の Add-on は、ゲームが終わって 15 秒以内にやり直しを始めた。同じ回が 2 度動くことは無かった。
+- **黙って待たせない・背景では起こさない**: 様子を出せる Job の無い頼み（ワークフロー・委任・CLI）は、ゲームで止まったら待たずに理由と次の手を返す。人が待っていない背景の依頼（背景の印・ニュースと自動の更新の用途）は、眠っている機械を起こさない（`node_router.mark_background`。試験 `test_node_wake.py`）。
 - 未確認・未実装: 本物の機械の眠りと Wake-on-LAN・本物のハブ・眠りの後の GPU（設計 6 節）。番人が AONEXIS ごと落とす明け渡し（別の組）。OpenCode・CLI が推論だけ借りている回の、送り始めた後の引き継ぎ。Mac の「止めないで」の印（`pmset`）。電源の確認の画面の E2E。
 
 ## 2026-12-28 [共通] 借りた Add-on を OpenCode・Claude・Codex・端末から使う。機械の間を 1 つの束でつなぎ、速くする

@@ -711,6 +711,28 @@ def test_a_game_on_the_lender_stops_the_lent_run_and_it_is_done_again_after_the_
     assert "ゲームが終わるのを待っています" in done["seen"] and "終わるのを待って、最初からやり直します" in world.logs(done["job"])
 
 
+def test_work_without_a_job_is_not_left_waiting_in_silence(world, monkeypatch):
+    """目的: 様子を出せる Job の無い頼み（ワークフロー・コマンド・委任・CLI）が、貸す側のゲームで止まったとき、何も見せずに何時間も待たせないこと。
+    評価: ワークフローの道で頼み、途中でゲームを始める。数秒のうちに lender_busy で終わり、文に理由（ゲーム）と次の手（終わってからもう一度）が入る。
+      貸す側の仕事は取り消され、やり直しは始まらない。
+    対象: remote_run.invoke（_Watch.shows）。根拠: 2026-12-28 検収「Job の無い頼みが、表示なしで最長 6 時間待つ」。"""
+    from app.addons import remote, remote_run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 60)
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    _game_starts_after_the_run_began(world, monkeypatch)
+    began = time.monotonic()
+    with pytest.raises(remote.RemoteError) as stopped:
+        world.call(remote_run.invoke, "pc", "workflow_executors", "media-forge", "fake.generate", {"input": {}}, [],
+                   subject="workflow:7", actor_user_id=world.user_id, grant_ids=(), local_only=False)
+    failed = stopped.value
+    assert time.monotonic() - began < 20 and failed.code == "lender_busy" and failed.data["retry"] == "after_game"
+    assert "ゲームが始まった" in str(failed) and "終わってから、もう一度頼んでください" in str(failed)
+    [run] = world.lender.runs.values()
+    assert run["view"]["state"] == "canceled"
+
+
 def test_a_game_hands_the_work_to_another_machine_that_lends_the_same_addon(world, monkeypatch):
     """目的: 貸す側でゲームが始まったとき、同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直すこと（待たせない）。
       引き継ぐのは 1 回だけで、登録（どの機械の Add-on を使うか）は黙って書き換えない。
