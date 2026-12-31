@@ -165,6 +165,6 @@
 | 1 | `power_safety` が `reasons`（`node_status.in_use()`）も返し、電源の確認に出す | 件数の 4 つは残した（画面が読む）。`can_suspend` は書くのも残した（前の版の画面が読む。見張りは `idle_action` だけを読む）。番人の `/status` の `in_use` は段 5 |
 | 2・3 | `power/policy.py`（`decide`）・`node_ops`（`_idle_one`・`log_power`・`rest_view`・`_note_up`）・`node_status`（遠隔の画面・外の重い仕事・OS の印・30 分以内の予約） | OS の印は Linux だけ（`platforms/linux.py: sleep_blockers`。Mac は空を返す = 見ない）。近い予約は、ワークフローと端末の自動操作だけ（控えの写し・更新は見ない）。貸す形・控えで読み込んでいない部品の予約は見ない。背景の仕事で起こさないのは、ゲートウェイを通る LLM の依頼だけ（借りた Add-on・コマンドを予約で動かす回は、人が決めた予約なので起こす） |
 | 4 | `node_wake`（押した印・失敗の回数を `nodes.remember` に持つ・WoL の待ちは前の秒数の 2 倍・控える 5 → 15 → 60 分・眠りかけは応答が消えて 15 秒待つ・知らせは最初の 1 回） | 押した印がある間は、いつもの締め切りまでだけ待つ |
-| 5 | —（別の組） | 4.1 に、番人が返す形と前提だけを書いた |
+| 5 | `guard/`（貸す形の組。`design-one-code.md` 3 節） | 番人が返す形は 4.1 のとおり。画面に「最後の明け渡しの秒」を出すのは、まだ |
 | 6 | コマンド: `work/run.py`（外へ通信する仕事は、動き出した後ではやり直さない）。会話: `chat_persist.py`（`node_aborted` で 1 回分を作り直す・`rewind` → 画面の `snapshot`）。Add-on: `remote_run.invoke`（`_yielded`・`_other_lender`・`_until_free`） | コマンドは、busy（gaming）の答えですぐ列へ戻る道がもう有った（試験だけ足した）。**OpenCode・CLI が推論だけ借りている回の、送り始めた後の引き継ぎは未実装**（`node_aborted` がそのまま CLI へ返る。CLI の側の「続きから」に任せる）。調査（Deep）の中の呼び出し・任されたチームも未実装。Add-on が外へ通信するか・副作用があるかは宣言から読めないので、Add-on の回は区別せずやり直す（生成の Add-on を想定）。ゲームが終わるのを待つのは、様子を出せる Job がある頼みだけ。ワークフロー・コマンド・委任・CLI は待たずに、理由と「終わってからもう一度」を返す（`lender_busy`・`retry: after_game`） |
 | 7 | 機械の設定の「電源」に、止めた回数・あと何分・延ばした理由。既定 30 分 | 「最後の明け渡しの秒」は番人が返すようになってから（段 5） |
