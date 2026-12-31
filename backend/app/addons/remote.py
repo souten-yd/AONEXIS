@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
+from app import http_body
 from app.addons import registry
 from app.addons.schema import AddonHealthReport, AddonManifestV2, parse_manifest
 from app.config import data_dir
@@ -197,7 +198,7 @@ class Link:
             self._base = nodes.base_of(self.node) + self.prefix
         except ValueError as exc:
             raise RemoteError("lender_address", f"{self.name} の住所が使えません: {exc}", 409) from exc
-        self._headers = {"Accept": "application/json", **nodes.auth_headers(self.node)}
+        self._headers = {"Accept": "application/json", "Accept-Encoding": "gzip", **nodes.auth_headers(self.node)}
         if self._secret:
             self._headers[self.header] = self._secret
         self._client = nodes.http_client(self.node, self._base, timeout=TIMEOUT)
@@ -208,25 +209,27 @@ class Link:
             await self._client.aclose()
 
     async def send(self, method: str, path: str, **request: Any) -> httpx.Response:
-        """1 回だけ頼む。断られた・切れたら RemoteError。"""
+        """1 回だけ頼む。断られた・切れた・大きすぎたら RemoteError。"""
         assert self._client is not None
         try:
-            response = await self._client.request(method, self._base + path, headers=self._headers, **request)
+            async with self._client.stream(method, self._base + path, headers=self._headers, **request) as answer:
+                response = await self.whole(answer)
         except (httpx.HTTPError, egress.EgressRejected) as exc:
             raise self._lost(exc) from exc
         if response.status_code >= 300:
             raise await self._refused(response)
         return response
 
+    async def whole(self, answer: httpx.Response) -> httpx.Response:
+        """流れのままの答えを読み終える。溜めて読むのはここだけで、JSON_LIMIT を超えたら断る。"""
+        try:
+            return await http_body.whole(answer, JSON_LIMIT)
+        except http_body.TooLarge:
+            raise RemoteError("response_too_large", f"{self.name} の答えが大きすぎます") from None
+
     async def call(self, method: str, path: str, **request: Any) -> dict[str, Any]:
         """1 回だけ頼む。答えは JSON の object。"""
-        response = await self.send(method, path, **request)
-        if len(response.content) > JSON_LIMIT:
-            raise RemoteError("response_too_large", f"{self.name} の答えが大きすぎます")
-        try:
-            value = response.json()
-        except ValueError:
-            value = None
+        value = http_body.json_of((await self.send(method, path, **request)).content)
         if not isinstance(value, dict):
             raise RemoteError("lender_invalid_response", f"{self.name} の答えの形が違います")
         return value
@@ -274,8 +277,11 @@ class Link:
             raise self._lost(exc) from exc
         try:
             if mark not in response.headers:
-                await response.aread()
-                raise await self._refused(response)
+                try:
+                    refusal = await self.whole(response)
+                except httpx.HTTPError as exc:              # 読んでいる途中で切れた
+                    raise self._lost(exc) from exc
+                raise await self._refused(refusal)
             yield response
         finally:
             await response.aclose()
@@ -283,10 +289,10 @@ class Link:
     async def check(self, response: httpx.Response) -> None:
         """fetch の応答が中身でなければ、理由を上げる（一時的な失敗は httpx の失敗のまま）。"""
         if response.status_code not in (200, 206):
-            await response.aread()
-            if response.status_code in TRANSIENT_STATUS:
-                response.raise_for_status()
-            raise await self._refused(response)
+            refusal = await self.whole(response)
+            if refusal.status_code in TRANSIENT_STATUS:
+                refusal.raise_for_status()
+            raise await self._refused(refusal)
 
     def _lost(self, exc: Exception) -> RemoteError:
         if nodes.PIN_MISMATCH in str(exc):
@@ -297,10 +303,7 @@ class Link:
         return RemoteError("lender_unreachable", f"{self.name} が応答しません", transient=True)
 
     async def _refused(self, response: httpx.Response) -> RemoteError:
-        try:
-            body = response.json()
-        except ValueError:
-            body = None
+        body = http_body.json_of(response.content)
         busy = nodes.is_busy_error(response.status_code, body, response.headers)
         status = body.get("status") if isinstance(body, dict) else None
         if busy:                           # 使用中でない代理が断るのは、後ろの AONEXIS に届かず、まだ止まったと決めていない間（10 秒ほど）
@@ -325,7 +328,7 @@ class Link:
             return RemoteError("lender_key", f"{self.name} の鍵が違います。別の機械の登録を確かめてください", 409)
         if not CODE.fullmatch(code):
             return RemoteError("lender_error", f"{self.name} が断りました（{response.status_code}）")
-        return RemoteError(code, str(data.get("message") or f"{self.name} が断りました")[:300], response.status_code, data=data)
+        return RemoteError(code, str(data.get("message") or f"{self.name} が断りました")[:300], response.status_code if response.status_code >= 400 else 502, data=data)
 
 
 class Reconnect:

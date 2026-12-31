@@ -23,6 +23,7 @@ for (const width of WIDTHS) {
     await page.goto("/settings/nodes");
     await expect(card.getByTestId("link-things")).toHaveText(/^使わせる物: モデル・.*Nexarch のチーム・コマンドの実行・ファイル・プロジェクト・会話・電源$/);   // 既定は、自分の機械に全部
     await expect(card.getByTestId("link-strong")).toContainText("ファイルを読む・書く・消す、プロジェクトのプログラムを動かす、端末を使うことができます");   // 強い許可は、押す前に中身を見せる
+    await expect(card.getByTestId("link-strong")).toContainText("端末を使える人は、この機械の AONEXIS が読める物を、鍵をかけた会話も含めて何でも読めます");
     expect(await info()).toMatchObject({ schema: "aonexis-link/1", open: false });
     expect(Object.keys(await info()).sort()).toEqual(["instance", "name", "open", "os", "schema", "version"]);
     await shot("start"); await fits();
@@ -75,9 +76,20 @@ for (const width of WIDTHS) {
     await expect(row.getByText(/^貸している物: .*コマンドの実行・ファイル・プロジェクト・会話・電源$/)).toBeVisible();
     await row.getByRole("button", { name: "貸す物を変える" }).click();
     await expect(row.getByRole("checkbox", { name: "電源も任せられるようにする" })).toBeChecked();
+    const opened = await request.post("/api/v1/llm/v1/lend/desk/api", { data: {}, headers: { ...mine, "X-Control-Deck-Version": (await info()).version, "X-Control-Deck-Desk-Path": "terminals" } });
+    expect(opened.status()).toBe(201);
+    const terminal = (await opened.json()).id;
+    const terminals = async () => (await (await page.request.get("/api/v1/terminals", { headers: HOST })).json()).sessions.map((one: { id: string }) => one.id);
+    expect(await terminals()).toContain(terminal);
+    await row.getByRole("checkbox", { name: "この機械のファイル・プロジェクト・会話を、そのまま使わせる" }).click();
+    await expect(row.getByText(`保存すると、司令塔${width} が始めて、まだ動いている物も止まります（端末 1 つ）。`)).toBeVisible({ timeout: 10_000 });
+    await page.screenshot({ path: `test-results/link-offer-closing-${width}.png`, fullPage: true }); await fits();
     await row.getByRole("button", { name: "取り消す" }).click();
+    await expect(page.getByRole("alertdialog")).toContainText("まだ動いている物も止まります（端末 1 つ）");       // 何が止まるかを、押す前に見せる
+    await page.getByRole("alertdialog").screenshot({ path: `test-results/link-offer-revoke-${width}.png` });
     await page.getByRole("alertdialog").getByRole("button", { name: "取り消す" }).click();
     await expect(row).toHaveCount(0);
+    expect(await terminals()).not.toContain(terminal);                                                 // 相手が開いた端末は、取り消すと閉じる
     expect((await request.get("/api/v1/llm/v1/lend/borrowers/me", { headers: mine })).status()).toBe(403);   // 取り消した相手は、もう借りられない
     await page.reload();
     await expect(card.getByRole("button", { name: "つなぐ", exact: true })).toBeVisible();
@@ -234,7 +246,7 @@ for (const width of WIDTHS) {
 
     await enter();
     await join.getByRole("checkbox", { name: "こちらの機械も使えるようにする" }).click();
-    await expect(join.getByText("つなぐと、前から使わせている物（モデル・コマンドの実行・ファイル・プロジェクト・会話）を取り消します", { exact: true })).toBeVisible();
+    await expect(join.getByText("つなぐと、前から使わせている物（モデル・コマンドの実行・ファイル・プロジェクト・会話）を取り消します。推論 PC が始めて、まだ動いている物も止まります", { exact: true })).toBeVisible();
     await form.screenshot({ path: `test-results/link-again-off-${width}.png` }); await fits();
     await page.emulateMedia({ colorScheme: "dark" });
     await form.screenshot({ path: `test-results/link-again-off-dark-${width}.png` });

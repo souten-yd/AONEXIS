@@ -46,7 +46,7 @@ export function LinkJoin({ target, onLinked, onBack }: { target: PairFound; onLi
       </label>
       <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid="link-both">
         <SwitchRow label={`こちらの機械も、${target.name} から使えるようにする`} ariaLabel="こちらの機械も使えるようにする" hint={both ? `使わせる物: ${lent}`
-          : before ? `つなぐと、前から使わせている物（${names(before)}）を取り消します` : "あとから使えるようにするには、もう一度つなぎます"}
+          : before ? `つなぐと、前から使わせている物（${names(before)}）を取り消します。${target.name} が始めて、まだ動いている物も止まります` : "あとから使えるようにするには、もう一度つなぎます"}
           checked={both} onChange={setBoth} disabled={join.isPending} />
         {both && (
           <details className="mt-1">

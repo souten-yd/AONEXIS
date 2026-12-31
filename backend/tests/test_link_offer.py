@@ -232,8 +232,16 @@ def test_connecting_again_replaces_the_old_permission_and_key(desk):
     assert sorted(row["name"] for row in desk.client.get(ADMIN).json()["borrowers"]) == ["別の機械", "司令塔"]
 
 
-def test_the_old_permission_lives_until_the_new_one_is_used(desk):
-    """つなぎ直しの確定が届いても、答えが途切れると、相手は前の鍵へ戻る。前の許可は、新しい許可が使われるまで残す。"""
+def test_the_old_permission_lives_until_the_new_one_is_used(desk, monkeypatch):
+    """つなぎ直しの確定が届いても、答えが途切れると、相手は前の鍵へ戻る。前の許可は、新しい許可が使われるまで残す。前の許可で始めた物も、それまで止めない。"""
+    from app.addons import lending
+
+    stopped: list[str] = []
+
+    async def stop(borrower: str) -> None:
+        stopped.append(borrower)
+
+    monkeypatch.setattr(lending, "_revoked", [("desk", stop)])
     old = linked(desk)
     lost = pair(desk.open_window()).json()
     assert me(lost, "PUT").status_code == 200 and me(lost, "PUT").status_code == 200               # 確定の送り直しは、使ったことに数えない
@@ -243,9 +251,10 @@ def test_the_old_permission_lives_until_the_new_one_is_used(desk):
     unheard = pair(desk.open_window()).json()                                               # やめる知らせも届かなかった
     assert me(unheard, "PUT").status_code == 200
     new = pair(desk.open_window()).json()
-    assert me(new, "PUT").status_code == 200 and me(old).status_code == 200
+    assert me(new, "PUT").status_code == 200 and me(old).status_code == 200 and old["borrower_id"] not in stopped
     assert me(new).status_code == 200                                                       # 使い始めた: 前の物は、残りかけた物も含めて片づく
     assert me(old).status_code == me(unheard).status_code == 401 and len(desk.client.get(ADMIN).json()["borrowers"]) == 1
+    assert stopped.count(old["borrower_id"]) == 1 and new["borrower_id"] not in stopped
 
 
 def test_stopping_while_the_other_machine_is_connecting(desk):
