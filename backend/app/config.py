@@ -314,8 +314,9 @@ class ModelShareConfig(BaseModel):
     exclude: list[str] = Field(default_factory=list, max_length=64)
     # 公開しないモデルのフォルダ。"<根の名前>/<フォルダ名>"（glob 可）。refusal-directions は利用者の判断が要るので既定で非公開
     hidden: list[str] = Field(default_factory=lambda: ["*/refusal-directions"], max_length=512)
+    # 認証が無いので、既定は手元と tailnet だけ。家の LAN は環境で違うため、使う人が画面で足す
     allowed_peers: list[str] = Field(
-        default_factory=lambda: ["127.0.0.0/8", "192.168.1.0/22", "100.64.0.0/10", "fd7a:115c:a1e0::/48"], max_length=32)
+        default_factory=lambda: ["127.0.0.0/8", "100.64.0.0/10", "fd7a:115c:a1e0::/48"], max_length=32)
 
     @field_validator("allowed_peers")
     @classmethod

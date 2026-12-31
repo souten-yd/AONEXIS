@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 615 ファイル、7576 テスト（目的の未記入 7 ファイル）
+- backend: 615 ファイル、7577 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、779 テスト
 
 ## backend（backend/tests）
@@ -5578,6 +5578,7 @@
 
 目的: モデルのフォルダの読み取り専用の共有（app/model_share）の一覧・除外・パスの検査・Range・接続元・設定 API・監査の集約。 目的: 推論ノード（ゲーム用 PC など）が推論 PC のモデルを借りる口で、 (1) 新しく置いたフォルダが何もせずに一覧へ出る (2) `_`・`.` 始まり・log・venv・incomplete・根の外のリンク・利用者が非公開にしたフォルダは、一覧からも取得からも出ない (3) `..`・%2e・絶対・NUL・リンクで根の外へ出られない (4) Range（206・416・複数範囲は 200）・HEAD・ETag が合う (5) 許可した接続元以外はすぐ閉じる (6) 設定 API は管理者だけで、危ない根を断り、enabled で unit を動かし、フォルダごとの非公開が一覧と取得の両方に効く 根拠: 2026-12-19 利用者「モデルのフォルダを全部公開で、不要な記録ファイルなどは除く。今後も新しい LLM が追加されるので自動対応」 「公開を取りやめたり、公開したり設定できるように」。認証が無い口なので、除外と根の外へ出さないことが唯一の守り。 対象: file:backend/app/model_share/policy.py, file:backend/app/model_share/server.py, file:backend/app/model_share/api.py, api:PATCH /api/v1/model-share 評価: 実際の ThreadingHTTPServer を 127.0.0.1 の空きポートで起こし、http.client の生の要求で確かめる。
 
+- `test_default_peers_are_only_this_machine_and_the_tailnet` — 目的: 認証の無い共有が、設定する前から家の LAN 全体へ開かないようにする。
 - `test_listing_new_folder_appears_automatically_and_exclusions`
 - `test_excluded_and_missing_are_404`
 - `test_path_attacks_are_refused`
@@ -12767,8 +12768,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 880・試験 8355・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 420 件
+- 試験ファイル 880・試験 8356・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 421 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12951,6 +12952,7 @@
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx_serve.py。評価: 入口から読み込ませ、venv に入れた部品は動く。モデルのフォルダ（リンク越し）・transformers が 写す先・無関係なフォルダ・別の書き方・中の名前を偽った .pyc・.so は断られ、跡が残らない。`（ファイルが無い）
   - `backend/tests/test_model_choice.py`: `project_model・GET /opencode/projects。根拠: 2026-12-28 利用者「推論 PC で作ったプロジェクトの開発に、Mac の推論の力を当てたい」。 新しい会話のたびに、同じ AI を選び直していた。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_model_share.py`: `app.config.ModelShareConfig.allowed_peers`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `_walk・_walk_file。評価: どちらのリンクも出ず、同じフォルダの中のリンクと、公開のフォルダへのリンクは今までどおり出る。`（ファイルが無い）

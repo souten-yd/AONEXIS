@@ -108,7 +108,7 @@ export function ModelShareSettings() {
                   onClick={() => save({ exclude: lines(exclude) }, "除外を保存しました")}>保存</button>
               </div>
             </SettingRow>
-            <SettingRow label="接続元（CIDR・1 行に 1 つ）" htmlFor="ms-peers" hint="外れた機械は、応答せずに切ります">
+            <SettingRow label="接続元（CIDR・1 行に 1 つ）" htmlFor="ms-peers" hint="外れた機械は、応答せずに切ります。既定はこの機械と Tailscale だけ。家の LAN の機械へ見せるなら 192.168.1.0/24 のように足します">
               <div className="w-full min-w-0 sm:w-80">
                 <textarea id="ms-peers" rows={4} className={settingsInputClass} value={peers} onChange={(e) => setPeers(e.target.value)} />
                 <button type="button" className={`${btn} mt-2 border border-zinc-300 dark:border-zinc-700`} disabled={update.isPending}

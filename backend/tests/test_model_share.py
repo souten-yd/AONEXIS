@@ -105,6 +105,14 @@ def all_paths(ctx):
     return out
 
 
+def test_default_peers_are_only_this_machine_and_the_tailnet():
+    """目的: 認証の無い共有が、設定する前から家の LAN 全体へ開かないようにする。
+    評価: 既定の接続元に、手元と tailnet 以外の範囲が無い。
+    対象: app.config.ModelShareConfig.allowed_peers
+    根拠: 既定に特定の家の LAN の範囲が入っていた（2027-01-01 の点検）。"""
+    assert ModelShareConfig().allowed_peers == ["127.0.0.0/8", "100.64.0.0/10", "fd7a:115c:a1e0::/48"]
+
+
 def test_listing_new_folder_appears_automatically_and_exclusions(share):
     paths = all_paths(share)
     assert sorted(paths) == ["loose.gguf", "modelA/inside.link", "modelA/sub/deep.bin", "modelA/w.gguf"]
