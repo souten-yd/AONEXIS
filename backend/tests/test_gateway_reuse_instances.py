@@ -13,6 +13,7 @@ import httpx
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from app.models_mgmt import gateway, llm_trace, local_llm, resource_provider, swap_scheduler
 from app.resources import broker as broker_module
@@ -204,8 +205,9 @@ def test_connect_failure_twice_is_not_retried_again(monkeypatch):
         raise httpx.ConnectError("refused", request=request)
 
     _gateway(monkeypatch, handler, [])
-    with pytest.raises(httpx.ConnectError):
+    with pytest.raises(HTTPException) as failed:
         _run_chat()
+    assert failed.value.status_code == 502         # 500 にせず、答える前に止まったと伝える
     assert len(attempts) == 2
 
 
@@ -219,8 +221,9 @@ def test_connect_failure_with_flag_off_fails_as_before(monkeypatch):
         raise httpx.ConnectError("refused", request=request)
 
     _gateway(monkeypatch, handler, [])
-    with pytest.raises(httpx.ConnectError):
+    with pytest.raises(HTTPException) as failed:
         _run_chat()
+    assert failed.value.status_code == 502         # 500 にせず、答える前に止まったと伝える
     assert len(attempts) == 1
 
 

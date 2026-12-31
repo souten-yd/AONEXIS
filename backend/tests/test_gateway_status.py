@@ -22,7 +22,13 @@ def _reset_usage():
 
 
 def _request(priority: str | None = None):
-    return SimpleNamespace(headers={gateway.PRIORITY_HEADER: priority} if priority else {})
+    async def body():
+        return {}
+
+    async def disconnected():
+        return False
+
+    return SimpleNamespace(headers={gateway.PRIORITY_HEADER: priority} if priority else {}, json=body, is_disconnected=disconnected)
 
 
 def _patch(monkeypatch, inner):

@@ -9,7 +9,7 @@ from pathlib import Path
 
 from app.models_mgmt import display_names
 from app.models_mgmt.container_runtime import LABELS, MODULE_RUNTIMES
-from app.models_mgmt import llama, local_llm, model_names, model_turn, providers, splash, strata_catalog, strata_gateway
+from app.models_mgmt import llama, local_llm, model_names, model_turn, providers, splash, strata_catalog, strata_flash, strata_gateway
 from app.platforms import host
 
 
@@ -171,10 +171,20 @@ async def list_models(provider_id: str) -> list[dict]:
             default = name or strata_catalog.short_name(item["family"])
             return display_names.apply("strata", item["alias"], default), quant or str(item["model"]).upper()
 
+        def strata_size(item: dict) -> int:
+            if item.get("model_path"):
+                return model_names.file_size(item["model_path"])
+            if item["family"] == strata_flash.FAMILY and item["model"] in strata_flash.PACKS:
+                folder = strata_flash.folder(item["model"])
+                files = [folder / Path(name).name for name in strata_flash.PACKS[item["model"]][2]]
+                return sum(file.stat().st_size for file in files if file.is_file())
+            quant = strata_catalog.get_quant(item["family"], item["model"])      # 目録の取得量（Strata が自分の置き場へ取る）
+            return int((quant.download_gib or 0) * 2**30) if quant else 0
+
         return [{
             "id": item["alias"],
             "name": f"Strata · {item['family']} / {item['model']}",
-            "size_bytes": model_names.file_size(item.get("model_path") or ""), "modified_at": "",
+            "size_bytes": strata_size(item), "modified_at": "",
             "loaded": item["loaded"],
             "details": {
                 "runtime": "strata", "backend": "Metal" if host.gpu_api == "metal" else "ROCm",

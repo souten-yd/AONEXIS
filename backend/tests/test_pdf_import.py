@@ -64,3 +64,10 @@ def test_links_in_the_project_are_not_followed(tmp_path):
     with pytest.raises(OSError):
         pdf_import.install(docs, pdf_import.saved(docs)[0], project)
     assert list(outside.iterdir()) == []
+
+
+def test_a_cut_excerpt_says_how_much_there_is(tmp_path):
+    """目的: 冒頭だけを渡すときに、AI が資料はそこで終わりだと思わない（2026-12-31 の添付の不具合）。"""
+    pdf_import.save(tmp_path, "long.pdf", _pdf(1), "あ" * 500, 1)
+    assert "全 500 文字のうち先頭 200 文字" in pdf_import.brief(tmp_path, 200)
+    assert "抜粋です" not in pdf_import.brief(tmp_path, 1500)
