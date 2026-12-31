@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import json
 import logging
@@ -58,6 +59,7 @@ class Lender:
         self.seen: list[dict] = []
         self.cut: list[tuple[str, str, str]] = []       # (before|after, METHOD, 道の正規表現)。合った要求を 1 回だけ切る
         self.short: dict[str, int] = {}                 # 道の終わり → その長さで 1 回だけ切る
+        self.packed = ""                                # 頼まれていない圧縮の名前（Content-Encoding）。中身も、その通りに縮めて返す
         self.borrowers: dict[str, dict] = {}
         self.manifests = {"media-forge": lent_manifest()}
         self.health: dict | None = {"status": "healthy", "contract_version": "2.0"}
@@ -148,9 +150,12 @@ class Lender:
 
     def _bytes(self, request, path: str, name: str, digest: str, data: bytes) -> None:
         start = int(re.match(r"bytes=(\d+)-", request.headers.get("range", "bytes=0-")).group(1))
+        for _ in filter(None, self.packed.split(",")):
+            data = gzip.compress(data)
         request.send_response(206 if start else 200)
         for key, value in {"content-length": len(data) - start, "content-type": "image/png", "etag": f'"{digest}"', "x-content-sha256": digest,
-                           "x-file-name": quote(name), **({"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"} if start else {})}.items():
+                           "x-file-name": quote(name), **({"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"} if start else {}),
+                           **({"content-encoding": self.packed} if self.packed else {})}.items():
             request.send_header(key, str(value))
         request.end_headers()
         stop = next((self.short.pop(key) for key in list(self.short) if path.endswith(key)), None)
@@ -966,6 +971,29 @@ def test_failed_delivery_keeps_the_work_and_is_retried(world, monkeypatch):
     _until(lambda: not remote.load().get("waiting"))
     assert (world.folder / "同名.png").read_bytes() == b"theirs" and (world.folder / "壊れ.png").read_bytes() == b"good"
     assert world.lender.runs["r1"]["received"]["files"] == ["f1", "f2"] and grants.asset_record(done["output"]["files"][1])
+
+
+@pytest.mark.parametrize("packed", ["gzip", "gzip, gzip", "deflate"])
+def test_a_packed_delivery_is_never_opened(world, monkeypatch, packed):
+    """目的: 貸す側が、頼んでいない圧縮で成果物を返しても、手元で開かないこと（数 KB の答えが、開くと数 GB になり、手元のメモリを使い切る）。
+    評価: 開けば元の中身になる圧縮（1 重・2 重）で返す。書き出し先にも受け取り箱にも置かれず、仕事は失敗にならず、理由が Job に残る。圧縮をやめれば、取り直して届く。
+    対象: remote.Link.fetch・remote_run.download・inbox._head。根拠: 2026-12-28 の安全の確かめ 止-1（Content-Encoding: gzip, gzip の 1,792 バイトで RSS 238 → 4,202 MB）。"""
+    from app.addons import inbox, remote, remote_run
+
+    monkeypatch.setattr(remote_run, "RETRY_EVERY_S", 0.0)
+    world.borrow()
+    data = bytes(4 * 1024 * 1024)                                 # 4 MiB が、2 重で数百バイトになる
+    world.lender.files, world.lender.assets, world.lender.packed = [("爆.png", data)], {"asset_packed": data}, packed
+    done = world.tool(prompt="a", destination=world.grant("export", world.folder))
+    assert done["error"] is None and "頼んでいない圧縮" in world.logs(done["job"])
+    assert list(world.folder.iterdir()) == [] and inbox.find("media-forge", "asset_packed") is None
+    assert "received" not in world.lender.runs["r1"] and [item["id"] for item in remote.load()["waiting"][0]["files"]] == ["f1"]
+    assert {item["headers"]["accept-encoding"] for item in world.lender.calls("GET", "/(runs|assets)/.*/(f1|asset_packed)")} == {"identity"}
+
+    world.lender.packed = ""
+    world.health()
+    _until(lambda: not remote.load().get("waiting"))
+    assert (world.folder / "爆.png").read_bytes() == data
 
 
 def test_names_stay_out_of_the_server_log(world, caplog):

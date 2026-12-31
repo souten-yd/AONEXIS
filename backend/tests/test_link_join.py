@@ -333,7 +333,7 @@ def test_a_machine_that_only_claims_to_be_the_same_is_a_second_one(pc, monkeypat
     second = to_tailnet(pc, "100.64.0.6")
     assert second.status_code == 200 and second.json()["id"] != first["id"]
     after = nodes.get(first["id"])
-    assert {key: after[key] for key in ("base_url", "linked", "name", "api_key_enc")} == {key: kept[key] for key in ("base_url", "linked", "name", "api_key_enc")}
+    assert {key: after[key] for key in ("base_url", "linked", "name", "key")} == {key: kept[key] for key in ("base_url", "linked", "name", "key")}
     assert remote.permission(after) == lent and nodes.api_key_of(after) == KEY
 
 
@@ -527,9 +527,9 @@ def test_two_connections_to_the_same_machine_at_once(pc, monkeypatch):
     root, lose = f"http://{pc.host}", {**pc.given, "api_key": "cdk-first-one-loses.link", "secret": "secret-of-the-first-one"}
     settle, done = join._settle, asyncio.Event()
 
-    async def slow(node, given):
+    async def slow(node, given, known):
         if given is not lose:
-            result = await settle(node, given)
+            result = await settle(node, given, known)
             done.set()
             return result
         try:                                                    # 先に始めた方が、もう片方が終わる頃に失敗する

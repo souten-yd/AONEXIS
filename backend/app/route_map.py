@@ -416,7 +416,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "approval", "audit", "confidential", "ssrf_guard", "no_secrets", "path_check"),
           _o("addons/desk_copy.py", "files/tree.py", "addons/remote.py", "addons/remote_run.py", "models_mgmt/nodes.py"), "ui",
           "宛先は {ノードの base_url}/lend/desk/… と /lend/uploads だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元のファイルを送るのは手元の機械（nodes.is_hand）だけ。読む側・書く側とも Files の置き場の決まりを通し、守る資料（ナレッジの置き場）・リンク・特別なファイルは写さない。"
-          "届いた物は信じず、名前・数・大きさ・空き・SHA-256 を確かめ、下の名前で広げてから、上書きせずに本当の名前にする。相手へは書き足すだけで、消さない・上書きしない。寝ている機械は起こさず、理由を返す"),
+          "届いた物は信じず、名前・数・大きさ・空き・SHA-256 を確かめ、下の名前で広げてから、上書きせずに本当の名前にする。圧縮の付いた答えは開かずに断る（remote.Link.fetch。小さな答えでメモリを使い切らせない）。相手へは書き足すだけで、消さない・上書きしない。寝ている機械は起こさず、理由を返す"),
     Route("desk-copy-lend", "inference_nodes", "backend", "gateway",
           "機械の間の写しの相手の側: 許可した別の AONEXIS が、この機械のファイル・フォルダを読み、探し、送った物を置く（/llm/v1/lend/desk/tree・look）",
           ("auth", "approval", "audit", "path_check", "no_secrets", "confidential"),
@@ -432,7 +432,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("addons/at.py", "addons/desk.py", "addons/remote.py", "http_body.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
           "手元で使えるのは settings.manage だけ。宛先は {ノードの base_url}/lend/desk/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元の Cookie・鍵は送らない。監査は相手の側に残る。"
-          "相手の答えは信じない: 見出しは許した物だけを組み直し、HTML・SVG・分からない種類は sandbox（304 でも外れない）、転送は GET・HEAD で同じ機械の口の下だけ、溜めて読む物は 8 MiB まで。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
+          "相手の答えは信じない: 見出しは許した物だけを組み直し、HTML・SVG・分からない種類は sandbox（304 でも外れない）、転送は GET・HEAD で同じ機械の口の下だけ、溜めて読む物は 8 MiB まで、WebSocket の 1 行は 16 MiB までで、少しずつ届く長い行を探し直さない。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
           "寝ている機械は起こさず、理由を返す。版が違う機械とは使わない"),
     Route("ui-placement", "frontend", "backend", "api",
           "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
@@ -472,7 +472,7 @@ ROUTES: tuple[Route, ...] = (
           _o("addons/desk.py", "addons/desk_started.py", "addons/lending.py", "addons/lending_router.py", "security/deps.py"), "ui",
           "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「画面をそのまま使わせる」（desk。既定は切）を選んだ相手だけ。通す道は desk.ROUTES の表が全部で、設定・利用者・鍵・機械・貸し出し・控え・電源・更新・監査・モデルは入れない。"
           "同じプロセスのアプリを、許可した管理者として呼ぶ。だれとして動くかは scope の印だけで渡し、外からの要求では作れない。ファイルの置き場と見せない場所は、この機械の Files の決まりのまま。鍵つきの会話・守る資料のチームは、一覧から除き、id で呼ばれても断る。"
-          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。変更は、本文が届き終わってから許可を確かめ直して渡す。取り消すと、流れている答えと WebSocket を切り、相手が始めた端末・実行・仕事も止める（監査 desk.stop）。使っている間と、その後 10 分は、自動で眠らない"),
+          "変更と端末の開始は、借り手の名前つきで監査（desk.change・desk.terminal）に残す。変更は、本文が届き終わってから許可を確かめ直して渡す。取り消すと、流れている答えと WebSocket を切り、相手が始めた端末・実行・返事・送信待ちの発言・仕事も止める（監査 desk.stop）。返事は頼まれた返事の番号で覚え、持ち主が同じ会話で待っている返事と、持ち主がもう動かしている物（already_running）は止めない。使っている間と、その後 10 分は、自動で眠らない"),
     Route("work-box", "backend", "workdir", "subprocess",
           "配る仕事と支度を、コミットの使い捨ての写しの中で動かす（この機械で動かすときも、ほかの機械から任されたときも同じ）", ("path_check", "no_secrets", "loopback"),
           _o("work/box.py", "work/container.py", "work/prepare.py", "work/slots.py", "maintenance/sandbox.py"), "sandbox",
@@ -491,18 +491,18 @@ ROUTES: tuple[Route, ...] = (
           ("approval", "audit", "no_secrets", "loopback"),
           _o("link/router.py", "link/offer.py", "addons/lending.py", "security/permits.py", "security/localhost.py", "security/rate_limit.py", "power/lent.py"), "ui",
           "受けるのは、この機械の中・Tailscale の住所・https だけ（平文の LAN は理由つきで断る。住所は kernel が教える物で見て、中継の見出しは信じない）。相手の住所ごとに 1 分 10 回まで。"
-          "窓が閉じている間に分かるのは、名前・OS・版と、閉じていることだけ。鍵と秘密の値は保存せず、ハッシュだけを持つ（compare_digest）。許可は 2 分の仮の物で、相手が確定（PUT /llm/v1/lend/borrowers/me）して初めて本物になる。つなぎ直しでは、前の許可は、新しい許可が使われるまで残す。許可を取り消せば鍵も使えない"),
+          "窓が閉じている間に分かるのは、名前・OS・版と、閉じていることだけ。鍵と秘密の値は保存せず、ハッシュだけを持つ（compare_digest）。許可は 2 分の仮の物で、相手が確定（PUT /llm/v1/lend/borrowers/me）して初めて本物になる。つなぎ直しでは、前の許可は、新しい許可が使われるまで残す。前の許可を置き換えるのは、相手がその許可を知っている印（lending.proof。PUT の known）を出したときだけで、instance_id の名乗りだけでは消さない（確定されたまま 1 度も使われなかった許可だけは片づける）。許可を取り消せば鍵も使えない"),
     Route("link-join", "backend", "inference_nodes", "egress",
           "ほかの AONEXIS へ 6 桁でつなぐ: Tailscale の相手（8765 と、https の名前）と手で足した宛先で探し（GET /link/info）、番号を送って（POST /link/pair）、機械の登録・貸し借りの許可・起こし方までを 1 回で入れる（画面の「機械を追加」）",
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("link/join.py", "models_mgmt/node_pair.py", "models_mgmt/nodes.py", "models_mgmt/nodes_api.py", "addons/remote.py"), "ui",
           "settings.manage で、自分の機械として扱う同意（trust_ack）が要る。宛先は、選んだ 1 つの住所だけを登録に持たせ（nodes.link_addresses。Tailscale と https だけ）、通信はその住所と番号のほかへ出さない（egress.only_policy）。設定 egress.lan_allowed_hosts は使わず、広げない。平文の LAN へは番号を送る前に断る。鍵と秘密の値は暗号化して保存し、応答・ログ・監査へ出さない。"
-          "こちらに書くのは、相手が確定した後だけ（途中で失敗しても、落ちても、前のまま）。失敗したら、相手にやめると伝える（DELETE /llm/v1/lend/borrowers/me）。同じ相手への登録は 1 つずつ"),
+          "こちらに書くのは、相手が確定した後だけ（途中で失敗しても、落ちても、前のまま）。失敗したら、相手にやめると伝える（DELETE /llm/v1/lend/borrowers/me）。同じ相手への登録は 1 つずつ。前からある登録を書き換えるのは、住所が前と重なるか、前の許可を両方が知っていると印（lending.proof）で確かめられたときだけ。instance の名乗りだけの機械は、別の機械として登録する（前の登録の名前・宛先・鍵を入れ替えさせない）"),
     Route("link-back", "inference_nodes", "backend", "gateway",
           "6 桁でつないだ相手が、自分の機械もこちらから使ってよいと言う（POST /llm/v1/lend/back）。いまつないだ機械だと確かめて、自分の機械として登録する（両方向。docs/connect-machines.md）",
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("link/router.py", "link/back.py", "link/join.py", "link/offer.py", "models_mgmt/nodes.py"), "ui",
-          "鍵と秘密の値は Add-on を貸す口と同じ。番号を使った相手から、2 分の間に 1 回だけ。見に行く候補は 3 つまでで、Tailscale の住所だけ（名前は引かない）。GET /link/info の instance が合わなければ、鍵を送らず、理由も分けて言わない"),
+          "鍵と秘密の値は Add-on を貸す口と同じ。番号を使った相手から、2 分の間に 1 回だけ。見に行く候補は 3 つまでで、Tailscale の住所だけ（名前は引かない）。GET /link/info の instance が合わなければ、鍵を送らず、理由も分けて言わない。登録の書き換えは link-join と同じ決まり（名乗りだけでは、前からある別の機械の登録を入れ替えない）"),
     Route("power-lend", "inference_nodes", "host_systemd", "gateway",
           "つないだ司令塔に、この機械を眠らせる・電源を切るのを任せる（POST /llm/v1/lend/power）", ("auth", "approval", "audit"),
           _o("link/router.py", "power/lent.py", "addons/lending.py", "models_mgmt/node_status.py"), "ui",

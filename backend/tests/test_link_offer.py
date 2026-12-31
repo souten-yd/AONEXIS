@@ -244,6 +244,7 @@ def test_connecting_again_replaces_the_old_permission_and_key(desk):
 def test_a_machine_that_only_claims_to_be_the_same_does_not_end_the_permission(desk):
     """見分け（instance_id）を名乗るだけの別の機械がつないでも、前の機械の許可は消えない。ほかの相手の印・逆の向きの印でも同じ。"""
     old, other = linked(desk), linked(desk, name="別の機械", instance="other-1")
+    assert me(old).status_code == 200 and me(other).status_code == 200                      # 使っている許可（1 度も使われなかった物は、名乗りだけで片づく）
     fake = pair(desk.open_window()).json()
     assert confirm(fake, {"secret": "x" * 43}).json()["known"] == [] and confirm(fake, old, side="lender").json()["known"] == []
     assert me(fake).status_code == 200 and me(old).status_code == 200 and me(other).status_code == 200

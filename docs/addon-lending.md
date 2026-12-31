@@ -18,7 +18,7 @@
 - 貸し出しは許可した管理者の権限で動く（その人が無効になれば止まる）。貸す Add-on・許可はいつでも取り消せ、取り消すと動いている貸し出しも止まる。
 - 待ちの行は 10 分で消える。同時に 5 件まで。
 - Add-on とは別に選ぶ許可がある。どれも初めは切: `teams`（Nexarch のチーム。`remote-teams.md`）・`work`（コマンドの実行。`distributed-work.md`）・`desk`（この機械のファイル・プロジェクト・会話を、そのまま使わせる。`one-desk.md`）・`power`（眠らせる・電源を切る。`connect-machines.md`）。許す・変える（`POST /addon-lending/{id}/approve`・`PUT /addon-lending/{id}`）の本文は `{addons, teams, work, desk, power}` で、書かなかった物は切になる。
-- 6 桁でつないだ機械（`docs/connect-machines.md`）は、つないだ時に許可まで済んでいる。借りる側は、登録する前に `PUT /lend/borrowers/me` で確定してもらい、やめたら `DELETE /lend/borrowers/me` で知らせる。つなぎ直しでは、前の許可は、新しい許可が初めて使われた時に消える。1 回つなぐと、逆向きの許可も同じ時に入る（選んだとき。渡す口は `POST /lend/back`）。取り消しは、向きごとに、使わせている側でする。
+- 6 桁でつないだ機械（`docs/connect-machines.md`）は、つないだ時に許可まで済んでいる。借りる側は、登録する前に `PUT /lend/borrowers/me` で確定してもらい、やめたら `DELETE /lend/borrowers/me` で知らせる。`PUT` の本文 `{known: [印]}` は、前の許可を知っている印（`lending.proof`）で、答えにも `known`（貸す側も知っている印）が入る。つなぎ直しで消えるのは、この印が合った前の許可（と、確定されたまま 1 度も使われなかった、同じ `instance_id` の許可）だけで、新しい許可が初めて使われた時に消える。`instance_id` を名乗るだけの別の機械がつないでも、前の許可は消えない。1 回つなぐと、逆向きの許可も同じ時に入る（選んだとき。渡す口は `POST /lend/back`）。取り消しは、向きごとに、使わせている側でする。
 
 ## 通信（すべてゲートウェイの下。`/api/v1/llm/v1/lend/…`）
 代理（ControlDeckNode）は本文を `/v1/lend/*` では 8 MiB まで（ほかは 64 MiB まで）メモリに溜めてから渡し、同時の中継は 128 本まで（超えると 503 `relay_full`。待てば通る）で、`Authorization` を捨てて同じ機械からの要求に直す。だから、大きい物は小分けで送り、許可は専用の見出しで見る。WebSocket は通らない。
@@ -36,7 +36,7 @@
 | `POST /lend/runs` | 始める。下の節 |
 | `GET /lend/runs/{run}?after=R&wait=S` | 様子。`revision > R` になるか S 秒（25 まで）たつまで待って返す。終わった貸し出しは、`after` に関わらずすぐ返す |
 | `POST /lend/runs/{run}/cancel` | 取り消す（終わっていれば何もしない）。答えは様子と同じ形 |
-| `GET /lend/runs/{run}/files/{file}` | 書き出した物の中身。`Range`・`ETag: "<sha256>"`・`X-Content-SHA256`・`X-File-Name`（URL 符号化）・`Content-Type` |
+| `GET /lend/runs/{run}/files/{file}` | 書き出した物の中身。`Range`・`ETag: "<sha256>"`・`X-Content-SHA256`・`X-File-Name`（URL 符号化）・`Content-Type`。借りる側は `Accept-Encoding: identity` で頼み、圧縮（`Content-Encoding`）の付いた答えは開かずに断る（`lender_invalid_response`。小さな答えが、開くと際限なく膨らむ） |
 | `GET /lend/assets/{addon}/{asset}` | Add-on が作った asset の中身。見出しと `Range` は同じ。取れるのは、その借り手の貸し出しの答えに出てきた asset だけ |
 | `POST /lend/runs/{run}/received` `{files: [id], assets: [id]}` | 受け取ったと知らせる。答えは `{"remaining": N}`（まだ受け取っていない数）。貸す側は渡す箱の写しを消す（Add-on 自身の保管は消さない） |
 

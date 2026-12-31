@@ -212,6 +212,38 @@ def test_a_packed_answer_is_opened_only_up_to_the_limit(two, liar):          # n
     assert two.http.get("/api/v1/at").json()[0]["state"] == "unreachable"
 
 
+def test_a_long_line_that_arrives_slowly_is_searched_only_once():
+    """相手が、改行の無い長い 1 行を少しずつ送る。届くたびに初めから改行を探し直さない（探し直すと、15 MB の後の 1 バイトずつ 10 万回で、手元の全体が 29 秒止まった）。
+    切れ目がどこにあっても、行は同じに読める。生きている印（{}）は飛ばし、形の違う行と、上限を超えた行は断る。"""
+    from app.addons import at
+
+    class Told:
+        def __init__(self, *chunks: bytes) -> None:
+            self.chunks = chunks
+
+        async def aiter_raw(self):
+            for chunk in self.chunks:
+                yield chunk
+
+    async def read(*chunks: bytes) -> list[dict]:
+        return [line async for line in at._lines(Told(*chunks))]
+
+    whole = b'{"a": 1}\n{}\n{"b": "\xe5\xad\x97"}\n{"c": [1, 2]}\n'
+    want = [{"a": 1}, {"b": "字"}, {"c": [1, 2]}]
+    assert asyncio.run(read(whole)) == want and asyncio.run(read(*(whole[i:i + 1] for i in range(len(whole))))) == want
+    for cut in range(1, len(whole)):                         # 改行の直前・直後・字の途中
+        assert asyncio.run(read(whole[:cut], whole[cut:])) == want, cut
+    assert asyncio.run(read(b'{"a": 1}\n{"b"', b': 2', b'}', b'\n{"c": 3}\n{"d"')) == [{"a": 1}, {"b": 2}, {"c": 3}]          # 終わっていない行は出さない
+
+    head, drips = b'{"a": "' + b"x" * (at.LINE_LIMIT - 65536), 20000
+    began = time.process_time()
+    assert asyncio.run(read(head, *[b"x"] * drips, b'"}\n{"b": 1}\n'))[1:] == [{"b": 1}]
+    assert time.process_time() - began < 1, "届くたびに、溜めた全部から探し直しています"          # 探し直さなければ 0.03 秒、探し直すと 5 秒を超える
+    for bad in ((b"x" * (at.LINE_LIMIT + 1),), (b"[1]\n",), (b"{\n",)):
+        with pytest.raises(ValueError):
+            asyncio.run(read(*bad))
+
+
 def test_the_keys_of_one_machine_are_limited(two, liar):          # noqa: F811
     """下見の鍵を際限なく渡されても、覚えるのは 1 台 1000 個まで。ほかの機械が渡した鍵は、押し出されも、取られもしない。"""
     from app.addons import at

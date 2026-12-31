@@ -19,6 +19,7 @@ from fastapi import HTTPException
 from app.addons import lending, remote
 from app.link import back, offer
 from app.models_mgmt import node_pair, node_router, nodes
+from app.security.permits import digest
 from tests.conftest import CSRF_HEADERS
 from tests.test_addon_lending import ADMIN, BASE, audits, lender, refused  # noqa: F401  (fixture)
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
@@ -74,14 +75,16 @@ def both(pc, monkeypatch):  # noqa: F811
     monkeypatch.setattr(back.lent.host, "wired_ports", dict, raising=False)
     lending.reset_for_tests()
     usual = pc.usual
-    pc.settles, pc.back = True, (200, {"state": "linked"})
+    pc.settles, pc.back, pc.had = True, (200, {"state": "linked"}), []
 
     def answer(method, path):
         if (method, path) != ("POST", "/llm/v1/lend/back"):
             return usual(method, path)
         pc.asked = next(body for _, path, body, _ in reversed(pc.seen) if path == "/llm/v1/lend/back")
-        if pc.settles:
-            asyncio.run(lending.settle(pc.asked["secret"]))
+        if pc.settles:                                                # 本物の相手と同じに、前にもらった許可を知っている印を付ける（join.enter）
+            new = pc.asked["secret"]
+            asyncio.run(lending.settle(new, [lending.proof(digest(old), new, "borrower") for old in pc.had]))
+            pc.had.append(new)
             if pc.back is None or pc.back[0] == 200:                # 登録まで済んだら、新しい許可を 1 度使う
                 asyncio.run(lending.hello(pc.asked["secret"]))
         return pc.back
@@ -265,7 +268,7 @@ def test_a_different_machine_at_the_address_is_not_registered(host):
 
 def test_a_machine_that_claims_to_be_another_does_not_take_its_place(host):
     """前から使っている機械の見分け（instance_id）を名乗る別の機械が、番号でつながり、逆向きも頼む。前の登録の名前・宛先・鍵も、前の許可も変わらない。"""
-    host.wire.places |= {"100.64.0.7": host.mac.host}
+    host.wire.to |= {"100.64.0.7": host.mac.host}
     old = host.link()
     assert give(old, [{"url": "http://100.64.0.7:8765", "address": "100.64.0.7"}]).status_code == 200
     [before] = nodes.list_nodes()
