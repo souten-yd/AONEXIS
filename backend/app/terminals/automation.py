@@ -17,7 +17,7 @@ from app.models import TerminalAutomationSchedule, TerminalCommandRun, TerminalS
 from app.schemas.terminal_automation import ComposeRequest, ScheduleCreate, SnippetCreate
 from app.security.crypto import decrypt_text, encrypt_text
 from app.terminals import automation_systemd
-from app.terminals.manager import manager
+from app.terminals.manager import SessionStateError, manager
 
 PLACEHOLDER_RE = re.compile(r"{{\s*([A-Za-z_][A-Za-z0-9_]*)\s*}}")
 RECURRENCE_DAYS = {"daily": 1, "weekly": 7, "biweekly": 14}
@@ -129,7 +129,10 @@ def session_condition(
         if condition_type != "always":
             return False, "Detached runではTerminal条件を使用できません", None
         return True, "Ready", None
-    session = next((item for item in manager.list_sessions() if item.get("id") == target_session_id), None)
+    try:
+        session = next((item for item in manager.list_sessions() if item.get("id") == target_session_id), None)
+    except SessionStateError as exc:      # 投げると、予約の実行（automation_worker）の記録が「実行中」のまま残る
+        return False, str(exc), None
     if session is None or not session.get("alive"):
         return False, "対象Terminalが存在しないか終了しています", session
     if condition_type == "shell_ready" and session.get("workload") != "idle":

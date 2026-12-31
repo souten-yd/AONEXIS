@@ -258,14 +258,20 @@ class TerminalManager:
     # ---- セッション一覧・作成・削除 ----
 
     def list_sessions(self) -> list[dict]:
+        """今あるセッション。1 つも無ければ空、tmux から読めなければ SessionStateError（空と取り違えると、動いている物を「終わった」と扱う）。"""
         if tmux_available():
-            r = subprocess.run(
-                ["tmux", "list-sessions", "-F",
-                 "#{session_name}\t#{session_created}\t#{session_attached}\t#{session_activity}"
-                 "\t#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t#{pane_dead}"
-                 "\t#{@control-deck-engine}" + COMMANDER_MARK_FORMAT],
-                capture_output=True, text=True, timeout=10,
-            )
+            try:
+                r = subprocess.run(
+                    ["tmux", "list-sessions", "-F",
+                     "#{session_name}\t#{session_created}\t#{session_attached}\t#{session_activity}"
+                     "\t#{pane_current_command}\t#{pane_current_path}\t#{pane_pid}\t#{pane_dead}"
+                     "\t#{@control-deck-engine}" + COMMANDER_MARK_FORMAT],
+                    capture_output=True, text=True, timeout=10,
+                )
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                raise SessionStateError("ターミナルの一覧を読めませんでした") from exc
+            if r.returncode != 0 and not _tmux_missing(r, ""):
+                raise SessionStateError("ターミナルの一覧を読めませんでした")
             sessions = []
             if r.returncode == 0:
                 for line in r.stdout.splitlines():

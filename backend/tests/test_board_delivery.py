@@ -111,6 +111,65 @@ def test_stopped_noesis_gets_backlog_exactly_once_when_it_returns(hub, monkeypat
     assert len(hub.calls) == n      # 待ちが無ければ通信しない
 
 
+def test_a_checkpoint_never_overtakes_its_waiting_task(monkeypatch):
+    """目的: 仕事の定義が後回しにされた間に、その仕事の checkpoint が先に届いて「その仕事は無い」と断られ、恒久に死ぬのを防ぐ。
+    評価: 定義だけに retry を返す Noesis で、①定義が間隔をあけて待つ間、checkpoint は送られない（別の仕事・仕事の無い物は送る）
+    ②一緒に送られて no_task と答えられても、死なずに待つ ③通るようになれば、定義・checkpoint の順に届く ④定義が箱に無い no_task は、今まで通り死ぬ。
+    対象: file:backend/app/board/outbox.py。根拠: 2026-12-28 の評価（t1 が待ち・m1 が死んだ手紙になった）。"""
+    known, busy, sent = set(), [True], []
+
+    def call(method, path, json_body=None, timeout=0):
+        out = []
+        for p in json_body["posts"]:
+            sent.append(p["uid"])
+            if p["kind"] == "task":
+                known.update(() if busy[0] else (p["uid"],))
+                out.append({"uid": p["uid"], "status": "retry" if busy[0] else "ok"})
+            else:
+                out.append({"uid": p["uid"], "status": "ok" if not p["task_uid"] or p["task_uid"] in known else "no_task"})
+        return {"results": out}
+
+    monkeypatch.setattr(hub_link, "call", call)
+    state = lambda uid: outbox.result_of(uid)["state"]      # noqa: E731
+    outbox.enqueue({**post("t1"), "kind": "task"})
+    outbox.enqueue({**post("m1"), "kind": "checkpoint", "task_uid": "t1"})
+    outbox.flush()
+    assert sent == ["t1", "m1"] and state("m1") == "pending"
+    outbox._db().execute("UPDATE posts SET next_at = 0 WHERE uid = 'm1'")      # noqa: SLF001 - 後の分だけ間隔が過ぎた
+    outbox.enqueue({**post("m2"), "kind": "checkpoint", "task_uid": "t1"})
+    outbox.enqueue(post("free"))
+    outbox.enqueue({**post("lost"), "kind": "checkpoint", "task_uid": "t-unknown"})
+    sent.clear()
+    outbox.flush()
+    assert sent == ["free", "lost"] and state("free") == "sent" and state("lost") == "dead"
+    busy[0] = False
+    sent.clear()
+    outbox.flush(force=True)
+    assert sent == ["t1", "m1", "m2"] and {state(u) for u in sent} == {"sent"}
+
+
+def test_delivered_rows_are_swept_after_the_window_that_could_repeat_them(hub, monkeypatch):
+    """目的: 届いた行が増え続けないこと。評価: 日のたった送り済みだけが見回りで消え、新しい送り済み・待ち・死んだ手紙は残る。同じ日に 2 度は片付けない。
+    残す日数は、出来事を集め直すいちばん長い範囲より長い。対象: file:backend/app/board/outbox.py。根拠: 2026-12-28 の評価（300 件送ると 300 行残り続けた）。"""
+    from app.board import events
+    from app.maintenance import dev_metrics
+
+    assert outbox.KEEP_SENT_DAYS > max(events.BACKFILL_DAYS, 35) + dev_metrics.POST_MERGE_DAYS      # 35 = pitfalls の収集の既定
+    monkeypatch.setattr(outbox, "_swept_at", float("-inf"))
+    for uid in ("old", "new", "old-wait", "old-dead"):
+        outbox.enqueue(post(uid))
+    con = outbox._db()      # noqa: SLF001
+    con.execute("UPDATE posts SET state = 'sent' WHERE uid IN ('old', 'new')")
+    con.execute("UPDATE posts SET state = 'dead' WHERE uid = 'old-dead'")
+    con.execute("UPDATE posts SET next_at = 9e12 WHERE uid = 'old-wait'")
+    con.execute("UPDATE posts SET created_at = created_at - ? WHERE uid LIKE 'old%'", ((outbox.KEEP_SENT_DAYS + 1) * 86400,))
+    asyncio.run(delivery.tick())
+    assert [r[0] for r in con.execute("SELECT uid FROM posts ORDER BY seq")] == ["new", "old-wait", "old-dead"]
+    con.execute("UPDATE posts SET created_at = 0 WHERE uid = 'new'")
+    asyncio.run(delivery.tick())
+    assert outbox.result_of("new")["state"] == "sent"
+
+
 def test_release_once_with_checkpoint(hub):
     swarm_claim._save({"t0001:3": {"uid": "nx-t0001-3", "token": 9, "paths": []}})      # noqa: SLF001
     heartbeat.register("nx-t0001-3", 9)

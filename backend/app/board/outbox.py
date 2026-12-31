@@ -4,6 +4,8 @@
 - 送る: `flush` が古い順に最大 50 件を `POST /board/posts`（news/hub_link.call の既定＝書く先の正本）。結果で分ける:
   ok｜duplicate｜quarantined → 済み（隔離は Noesis 側で要確認。ここでは済み）・rejected・stale_token・no_task・no_role → **死んだ手紙**（再送しても通らない。理由を残し、要対応）・
   retry（Noesis の形の版が古い等）と、通信の失敗・正本でない（409）・切り替え中（503）→ 残して間隔をあけて再試行（30 秒から 5 分まで倍々）。
+- 順番: 同じ仕事の書き込みは、書いた順に届ける。前の分が間隔をあけて待っている間は、後の分も待つ（仕事の定義より先に checkpoint が届くと「その仕事は無い」と断られる）。
+- 片付け: 届いた分は KEEP_SENT_DAYS で消す。残すのは同じ出来事を 2 度入れないため（Noesis も uid で捨てるので、消えた後に入れ直しても 2 件にはならない）。待ちと死んだ手紙は消さない。
 - 区分の記録: 仕事ごとの資料の区分（task_class）を持ち、同じ仕事の以降の書き込みは同じ区分を継ぐ（区分は仕事から継ぐ）。
 - 心拍は送り箱に入れない（延長は claim の道具が直接 Noesis へ）。
 """
@@ -27,6 +29,9 @@ BATCH = 50
 BACKOFF_MIN, BACKOFF_MAX = 30.0, 300.0
 PERMANENT = ("rejected", "stale_token", "no_task", "no_role")
 DONE = ("ok", "duplicate", "quarantined")
+KEEP_SENT_DAYS = 60            # 出来事を集め直すいちばん長い範囲（つまずきの 35 日 + マージの後の直しの 7 日）より長く
+SWEEP_SECONDS = 24 * 3600.0
+_swept_at = float("-inf")      # 最後に片付けた時刻（time.monotonic）
 _lock = threading.RLock()
 _conns: dict[str, sqlite3.Connection] = {}
 
@@ -166,9 +171,7 @@ def _backoff(tries: int) -> float:
 def flush(*, force: bool = False, timeout: float = 8.0) -> dict:
     """送れる分を送る（同期）。force は再試行の間隔を無視する。戻り: {sent, dead, pending, error}。"""
     con = _db()
-    now = time.time()
-    with _lock:
-        rows = con.execute("SELECT uid, body FROM posts WHERE state = 'pending' AND (next_at <= ? OR ?) ORDER BY seq LIMIT ?", (now, 1 if force else 0, BATCH)).fetchall()
+    rows = _due(con, force)
     out = {"sent": 0, "dead": 0, "error": ""}
     if rows and not hub_link.ready():
         out["error"] = "Noesis とつながっていません"
@@ -176,6 +179,33 @@ def flush(*, force: bool = False, timeout: float = 8.0) -> dict:
     for batch in ([rows] if rows else []):
         _send(con, batch, out, timeout)
     return {**out, **{k: v for k, v in status().items() if k in ("pending",)}}
+
+
+def _due(con: sqlite3.Connection, force: bool) -> list[tuple[str, str]]:
+    """今送る分を書いた順に。前の分が待っている仕事（組 = 仕事の uid。定義そのものは自分の uid）は、後の分も出さない。"""
+    now, held, rows = time.time(), set(), []
+    with _lock:
+        for uid, body, group, next_at in con.execute("SELECT uid, body, COALESCE(task_uid, uid), next_at FROM posts WHERE state = 'pending' ORDER BY seq"):
+            if group in held:
+                continue
+            if next_at > now and not force:
+                held.add(group)
+                continue
+            rows.append((uid, body))
+            if len(rows) >= BATCH:
+                break
+    return rows
+
+
+def _task_waits(con: sqlite3.Connection, uid: str) -> bool:
+    """この書き込みの仕事の定義が、まだこの箱で待っているか（一緒に送って、定義だけが後回しにされた）。"""
+    return con.execute("SELECT 1 FROM posts p JOIN posts t ON t.uid = p.task_uid AND t.state = 'pending' WHERE p.uid = ?", (uid,)).fetchone() is not None
+
+
+def sweep() -> int:
+    """届いてから日のたった分を消す。消した件数を返す。"""
+    with _lock:
+        return _db().execute("DELETE FROM posts WHERE state = 'sent' AND created_at < ?", (time.time() - KEEP_SENT_DAYS * 86400,)).rowcount
 
 
 def _send(con: sqlite3.Connection, rows: list, out: dict, timeout: float) -> None:
@@ -207,7 +237,7 @@ def _send(con: sqlite3.Connection, rows: list, out: dict, timeout: float) -> Non
             if st in DONE:
                 con.execute("UPDATE posts SET state = 'sent', tries = ?, server_id = ?, note = ? WHERE uid = ?", (t, r.get("id"), reason if st == "quarantined" else "", uid))
                 out["sent"] += 1
-            elif st in PERMANENT:
+            elif st in PERMANENT and not (st == "no_task" and _task_waits(con, uid)):
                 con.execute("UPDATE posts SET state = 'dead', tries = ?, note = ? WHERE uid = ?", (t, f"{st}: {reason}", uid))
                 out["dead"] += 1
                 logger.warning("板への書き込みが断られました（%s）: %s", st, reason[:120])
@@ -216,8 +246,12 @@ def _send(con: sqlite3.Connection, rows: list, out: dict, timeout: float) -> Non
 
 
 async def tick() -> None:
-    """news_loop から 1 分ごと。待ちが無ければ何もしない（通信しない）。"""
+    """配達の見回り（delivery）から 1 分ごと。待ちが無ければ通信しない。1 日に 1 回、届いた古い分を片付ける。"""
+    global _swept_at
     import asyncio
 
     if status()["pending"]:
         await asyncio.to_thread(flush)
+    if time.monotonic() - _swept_at >= SWEEP_SECONDS:
+        _swept_at = time.monotonic()
+        await asyncio.to_thread(sweep)

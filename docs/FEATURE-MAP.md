@@ -15,7 +15,7 @@
 | Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 57 | 108 | 21 | 4 | 8 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 1 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 86 | 40 | 20 | 15 | 1 | 12 |
-| Terminal（`terminal`） | `/terminal` | 22 | 28 | 8 | 11 | 3 | 5 |
+| Terminal（`terminal`） | `/terminal` | 22 | 28 | 9 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 59 | 63 | 52 | 13 | 4 | 52 |
 | OpenCode（`opencode`） | - | 49 | 26 | 39 | 3 | 6 | 27 |
 | GitHub（`github`） | `/github` | 9 | 6 | 4 | 1 | 0 | 1 |
@@ -53,7 +53,7 @@
 | System（`system`） | `/system` | 5 | 11 | 18 | 1 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 23 | 10 | 0 | 1 | 3 |
 | AONEXIS の更新・保守（`self-update`） | - | 15 | 46 | 139 | 0 | 10 | 28 |
-| 控えと交代（`standby`） | - | 15 | 14 | 9 | 0 | 1 | 3 |
+| 控えと交代（`standby`） | - | 15 | 14 | 8 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 21 | 45 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 62 | 0 | 9 | 53 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 10 | 0 | 1 | 5 |
@@ -118,7 +118,7 @@
 - 画面: `/terminal`（`frontend/src/pages/Terminal.tsx`）
 - API（22 本）: `/terminal-automation/preview`（1）、`/terminal-automation/runs`（3）、`/terminal-automation/schedules`（5）、`/terminal-automation/snippets`（4）、`/terminals`（2）、`/terminals/attachments`（2）、`/terminals/run`（4）、`/terminals/{session_id}`（1）
 - ファイル（28 件）: `backend/app/terminals/`（11）、`frontend/src/api/`（1）、`frontend/src/features/terminal/`（7）、`frontend/src/features/terminal/controllers/`（7）、`frontend/src/features/terminal/v2/`（1）、`frontend/src/pages/`（1）
-- 試験（backend 8 件）: `test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_resume.py`、`test_terminal_attachments.py`、`test_terminal_automation.py`、`test_terminal_automation_clock.py`、`test_terminal_run.py`、`test_terminals.py`
+- 試験（backend 9 件）: `test_commander_console_lock.py`、`test_commander_consoles.py`、`test_commander_resume.py`、`test_terminal_attachments.py`、`test_terminal_automation.py`、`test_terminal_automation_clock.py`、`test_terminal_run.py`、`test_terminals.py`、`test_terminals_unreadable.py`
 - E2E（11 件）: `background-return.spec.ts`、`mobile-reconnect.spec.ts`、`opencode-scroll.spec.ts`、`terminal-attachment.spec.ts`、`terminal-automation.spec.ts`、`terminal-copy.spec.ts`、`terminal-ime.spec.ts`、`terminal-input.spec.ts`、`terminal-scrollback.spec.ts`、`terminal-session-overview.spec.ts`、`terminal-v2-lab.spec.ts`
 - 資料: `docs/design-terminal-mobile-history.md`、`docs/design-terminal-v2.md`、`docs/terminal-scrollback-20261013.md`
 - ルートマップ（5 本）: `ui-terminal-ws`、`asst-run-inline`、`nx-console-read`、`nx-console-lock`、`nx-automation-inject`
@@ -370,7 +370,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（15 本）: `/standby`（1）、`/standby/banner`（1）、`/standby/copy`（1）、`/standby/kept`（3）、`/standby/look`（1）、`/standby/peer`（1）、`/standby/request`（1）、`/standby/requests`（2）、`/standby/resume`（1）、`/standby/return`（1）、`/standby/settings`（1）、`/standby/takeover`（1）
 - ファイル（14 件）: `backend/app/standby/`（11）、`frontend/src/api/`（1）、`frontend/src/features/standby/`（2）
-- 試験（backend 9 件）: `test_backup_external.py`、`test_board_delivery.py`、`test_home_notice.py`、`test_node_status.py`、`test_sqlite_locks.py`、`test_standby_copy.py`、`test_standby_manifest.py`、`test_standby_roles.py`、`test_standby_swap.py`
+- 試験（backend 8 件）: `test_backup_external.py`、`test_home_notice.py`、`test_node_status.py`、`test_sqlite_locks.py`、`test_standby_copy.py`、`test_standby_manifest.py`、`test_standby_roles.py`、`test_standby_swap.py`
 - 資料: `docs/design-standby.md`
 - ルートマップ（3 本）: `standby-send`、`standby-receive`、`standby-admin`
 

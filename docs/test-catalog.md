@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 614 ファイル、7569 テスト（目的の未記入 7 ファイル）
-- E2E: 265 spec、778 テスト
+- backend: 615 ファイル、7576 テスト（目的の未記入 7 ファイル）
+- E2E: 265 spec、779 テスト
 
 ## backend（backend/tests）
 
@@ -1014,11 +1014,13 @@
 
 ### backend/tests/test_board_cli_events.py
 
-目的: 目的: CLI の様子を掲示板へ 1 行で残す係（board/cli_events.py）が、要る変化だけを 1 回ずつ書き、画面の文字を載せないことを守る。 評価: ①始めて見たセッション・待ち→待ち・待ち→作業中は書かない。作業中→入力待ち／上限／エラー／終了だけ書く ②同じ変化を 2 度見ても 1 件。記録を読み直しても（再起動）uid が同じで増えない ③本文は機械・CLI・状態・プロジェクトの名前・変更の数だけで、最後の行（commander_last_line）と detail は入らない ④名前が秘密らしい値なら名前を省く ⑤作業中のまま消えたセッションは「終了」 ⑨コンソールの CLI に AONEXIS の道具を付けるのは、入にしたときだけ（既定は今のコマンドのまま）。Claude は --mcp-config、Codex は -c mcp_servers… で、続きから（resume --last）より前に置く。 ⑥切（cli_events）・Noesis なしでは何も書かず、記録のファイルも作らない ⑦変化が無い回はファイルを書かない ⑧見回り（commander/resume.tick）から呼ばれる ⑩変更の数は git の守り（security/git_guard）を通して数え、設定で別のプログラムを起こすリポジトリでも、そのプログラムは起きない。 対象: file:backend/app/board/cli_events.py, file:backend/app/board/settings.py, file:backend/app/commander/resume.py, file:backend/app/commander/consoles.py, route:mcp-board 根拠: docs/design-board-and-cli.md 3.1（ほかの機械で動く CLI の様子を、Mac の画面と掲示板に集める最小の形）・利用者 2026-12-28「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。外へ通信しない。
+目的: 目的: CLI の様子を掲示板へ 1 行で残す係（board/cli_events.py）が、要る変化だけを 1 回ずつ書き、画面の文字を載せないことを守る。 評価: ①始めて見たセッション・待ち→待ち・待ち→作業中は書かない。作業中→入力待ち／上限／エラー／終了だけ書く ②同じ変化を 2 度見ても 1 件。記録を読み直しても（再起動）uid が同じで増えない ③本文は機械・CLI・状態・プロジェクトの名前・変更の数だけで、最後の行（commander_last_line）と detail は入らない ④名前が秘密らしい値なら名前を省く ⑤作業中のまま消えたセッションは「終了」 ⑨コンソールの CLI に AONEXIS の道具を付けるのは、入にしたときだけ（既定は今のコマンドのまま）。Claude は --mcp-config、Codex は -c mcp_servers… で、続きから（resume --last）より前に置く。 ⑥切（cli_events）・Noesis なしでは何も書かず、記録のファイルも作らない ⑦変化が無い回はファイルを書かない ⑧見回り（commander/resume.tick）から呼ばれる ⑩変更の数は git の守り（security/git_guard）を通して数え、設定で別のプログラムを起こすリポジトリでも、そのプログラムは起きない。 対象: file:backend/app/board/cli_events.py, file:backend/app/board/settings.py, file:backend/app/commander/resume.py, file:backend/app/commander/consoles.py, route:mcp-board ⑪同じ端末で CLI を起こし直した後の変化も、前と別の uid で残る ⑫端末の一覧を読めなかった回は見せず、作業中の CLI を「終了」と書かない（tmux の失敗と「1 つも無い」を区別する）。 根拠: docs/design-board-and-cli.md 3.1（ほかの機械で動く CLI の様子を、Mac の画面と掲示板に集める最小の形）・利用者 2026-12-28「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。外へ通信しない。
 
 - `test_only_leaving_work_is_posted_once_without_screen_text`
 - `test_same_change_after_restart_keeps_the_same_uid`
 - `test_vanished_working_session_is_exited_and_secret_name_is_dropped`
+- `test_restarted_cli_in_the_same_terminal_is_not_lost` — 目的: 同じ端末で CLI を起こし直した後の変化を失わない。評価: 作業中のまま消える → 起こし直して作業中 → エラー で、uid の違う 2 件が送り箱に残る。
+- `test_a_round_that_could_not_read_the_terminals_says_nothing` — 目的: 端末を読めなかった回に、作業中の CLI を「終了」と書かない。評価: 本物の一覧（manager.list_sessions）に、tmux の失敗・時間切れを返させて
 - `test_off_or_unlinked_writes_nothing_and_no_change_means_no_file_write`
 - `test_changed_file_count_comes_from_git_and_tick_calls_observe`
 - `test_console_gets_aonexis_tools_only_when_switched_on`
@@ -1029,6 +1031,8 @@
 
 - `test_delivery_runs_on_every_machine_and_news_loop_no_longer_sends`
 - `test_stopped_noesis_gets_backlog_exactly_once_when_it_returns`
+- `test_a_checkpoint_never_overtakes_its_waiting_task` — 目的: 仕事の定義が後回しにされた間に、その仕事の checkpoint が先に届いて「その仕事は無い」と断られ、恒久に死ぬのを防ぐ。
+- `test_delivered_rows_are_swept_after_the_window_that_could_repeat_them` — 目的: 届いた行が増え続けないこと。評価: 日のたった送り済みだけが見回りで消え、新しい送り済み・待ち・死んだ手紙は残る。同じ日に 2 度は片付けない。
 - `test_release_once_with_checkpoint`
 - `test_release_skips_secret_checkpoint_and_survives_outage`
 - `test_acquire_releases_leftover_claim_first`
@@ -9829,6 +9833,14 @@
 - `test_full_replay_rejects_invalid_cursor_or_missing_screen`
 - `test_failed_resume_releases_subscription_once` — 初回送信中に履歴を取得できなかった場合も購読を一度だけ外す。
 
+### backend/tests/test_terminals_unreadable.py
+
+目的: 目的: tmux から端末の様子を読めないときに、「1 つも無い」「終わった」と答えない。 評価: ①端末・コンソール・OpenCode の一覧は 503 と理由を返す ②端末へのつなぎは 4500（画面はつなぎ直しを続ける。4404 は「終わった」の意味）③予約の実行は、投げずに理由つきで見送る（投げると記録が「実行中」のまま残る）。 対象: file:backend/app/terminals/manager.py, file:backend/app/main.py, file:backend/app/terminals/router.py, file:backend/app/terminals/automation.py, feature:terminal 根拠: 2027-01-01、一覧が読めないときに空を返す形をやめた（作業中の CLI を「終了」と書いていた）。受け手が 1 か所でも抜けると、500 か、止まったままの記録になる。
+
+- `test_every_list_says_it_could_not_read`
+- `test_connecting_is_not_told_that_the_session_ended`
+- `test_a_scheduled_run_is_skipped_with_the_reason`
+
 ### backend/tests/test_test_catalog.py
 
 目的: テストの目録の決まりを守らせる。 目的: 新しいテストファイルに「何を・なぜ確かめるか」（目的と根拠）を書かせ、docs/test-catalog.md から 重複を探せるようにする。根拠: 2026-11-17 の利用者の決まり（同じ項目を確かめるテストを増やさず、 目録を元に統廃合する）。目的の書かれていない既存のファイルは下の一覧にだけ残し、一覧は減らす一方にする。
@@ -12568,6 +12580,7 @@
 目的: 目的: ターミナルのセッション一覧の各カードが、前面のプログラム・ディレクトリ・生きた状態を示し、幅に収まる。 評価: カードにディレクトリ（~）・オートメーション設定・セッション削除（確認ダイアログ）が出て、余計なメニュー が無い。 対象: feature:terminal, route:ui-terminal-ws
 
 - Terminal overview identifies the foreground program, directory, and live state
+- 一覧を読めないときは、端末が無いとも消えたとも言わない
 
 ### frontend/e2e/terminal-v2-lab.spec.ts
 
@@ -12754,8 +12767,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 879・試験 8347・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 416 件
+- 試験ファイル 880・試験 8355・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 420 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12814,6 +12827,10 @@
   - `backend/tests/test_backup_external.py`: `file:backend/app/maintenance/service.py（LEFTOVERS）。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
+  - `backend/tests/test_board_cli_events.py`: `route:mcp-board ⑪同じ端末で CLI を起こし直した後の変化も、前と別の uid で残る ⑫端末の一覧を読めなかった回は見せず、作業中の CLI を「終了」と書かない（tmux の失敗と「1 つも無い」を区別する）。`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_board_cli_events.py`: `file:backend/app/board/cli_events.py。根拠: 2026-12-28 の評価。回が 0 へ戻り、前と同じ uid を送り箱が捨てていた（書いたと返すのに、出来事が無い）。`（ファイルが無い）
+  - `backend/tests/test_board_cli_events.py`: `file:backend/app/terminals/manager.py。根拠: 2026-12-28 の評価。`（ファイルが無い）
+  - `backend/tests/test_board_delivery.py`: `file:backend/app/board/outbox.py。根拠: 2026-12-28 の評価（t1 が待ち・m1 が死んだ手紙になった）。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `file:backend/app/maintenance/sandbox.py file:backend/app/integrations/opencode/provider.py file:backend/app/commander/lean_check.py`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: OpenCode・担い手の箱に上限が無く、1 つの試験の暴走で機械ごと止まりえた（2026-12-28 の調べ）。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.work_gb・over_limit_note。根拠: 配る仕事の 4 GB を開発の箱へそのまま使うと、大きいビルドが理由も分からずに止まる。`（ファイルが無い）
@@ -13212,9 +13229,9 @@
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 6 | 5 |
+| `standby` | 6 | 4 |
 | `system` | 6 | 15 |
-| `terminal` | 10 | 9 |
+| `terminal` | 11 | 9 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 96 |
 

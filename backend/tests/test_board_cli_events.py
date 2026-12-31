@@ -4,6 +4,7 @@
 ⑨コンソールの CLI に AONEXIS の道具を付けるのは、入にしたときだけ（既定は今のコマンドのまま）。Claude は --mcp-config、Codex は -c mcp_servers… で、続きから（resume --last）より前に置く。
 ⑥切（cli_events）・Noesis なしでは何も書かず、記録のファイルも作らない ⑦変化が無い回はファイルを書かない ⑧見回り（commander/resume.tick）から呼ばれる ⑩変更の数は git の守り（security/git_guard）を通して数え、設定で別のプログラムを起こすリポジトリでも、そのプログラムは起きない。
 対象: file:backend/app/board/cli_events.py, file:backend/app/board/settings.py, file:backend/app/commander/resume.py, file:backend/app/commander/consoles.py, route:mcp-board
+⑪同じ端末で CLI を起こし直した後の変化も、前と別の uid で残る ⑫端末の一覧を読めなかった回は見せず、作業中の CLI を「終了」と書かない（tmux の失敗と「1 つも無い」を区別する）。
 根拠: docs/design-board-and-cli.md 3.1（ほかの機械で動く CLI の様子を、Mac の画面と掲示板に集める最小の形）・利用者 2026-12-28「CLI はそれぞれの別のコンピューターで起動して、情報を Mac mini に集約する」。外へ通信しない。
 """
 from __future__ import annotations
@@ -68,6 +69,57 @@ def test_vanished_working_session_is_exited_and_secret_name_is_dropped():
     by = {p["body"]["state"]: p["body"] for p in posts()}
     assert by["exited"]["project"] == "proj" and "project" not in by["waiting"] and "sk-" not in by["waiting"]["text"]
     assert cli_events.observe([]) == 0      # 待ちのまま消えた物は書かない
+
+
+def test_restarted_cli_in_the_same_terminal_is_not_lost():
+    """目的: 同じ端末で CLI を起こし直した後の変化を失わない。評価: 作業中のまま消える → 起こし直して作業中 → エラー で、uid の違う 2 件が送り箱に残る。
+    対象: file:backend/app/board/cli_events.py。根拠: 2026-12-28 の評価。回が 0 へ戻り、前と同じ uid を送り箱が捨てていた（書いたと返すのに、出来事が無い）。"""
+    cli_events.observe([row("working")])
+    assert cli_events.observe([]) == 1
+    cli_events.observe([row("working")])
+    assert cli_events.observe([row("error")]) == 1
+    got = posts()
+    assert [p["body"]["state"] for p in got] == ["exited", "error"] and got[0]["uid"] != got[1]["uid"]
+
+
+def test_a_round_that_could_not_read_the_terminals_says_nothing(monkeypatch):
+    """目的: 端末を読めなかった回に、作業中の CLI を「終了」と書かない。評価: 本物の一覧（manager.list_sessions）に、tmux の失敗・時間切れを返させて
+    見回りを回しても 0 件。次に読めた回の本当の変化だけが載る。サーバーが無い（1 つも無い）ときは、今まで通り「終了」。
+    対象: file:backend/app/commander/resume.py, file:backend/app/terminals/manager.py。根拠: 2026-12-28 の評価。"""
+    from types import SimpleNamespace
+
+    from app.commander import consoles, locks, resume
+    from app.terminals import manager as terminals
+
+    tmux = {"code": 1, "err": "error connecting to /tmp/tmux-1/default (Permission denied)"}
+
+    def run(argv, **_kw):
+        if tmux["code"] is None:
+            raise subprocess.TimeoutExpired(argv, 10)
+        return subprocess.CompletedProcess(argv, tmux["code"], "", tmux["err"])
+
+    monkeypatch.setattr(terminals, "tmux_available", lambda: True)
+    monkeypatch.setattr(terminals, "subprocess", SimpleNamespace(run=run, TimeoutExpired=subprocess.TimeoutExpired))
+    monkeypatch.setattr(locks, "check", lambda now=None: [])
+    monkeypatch.setattr(consoles, "list_consoles", lambda: [])
+    monkeypatch.setattr(resume, "plan", lambda r, now: {"action": "none"})
+    real = resume._terminal_rows      # noqa: SLF001
+
+    def tick(rows=None):
+        monkeypatch.setattr(resume, "_terminal_rows", real if rows is None else lambda: rows)
+        resume.tick()
+
+    tick([row("working")])
+    tick()
+    tmux["code"] = None
+    tick()
+    assert posts() == []
+    tick([row("waiting")])
+    assert [p["body"]["state"] for p in posts()] == ["waiting"]
+    tick([row("working")])
+    tmux.update(code=1, err="no server running on /tmp/tmux-1/default")
+    tick()
+    assert [p["body"]["state"] for p in posts()] == ["waiting", "exited"]
 
 
 def test_off_or_unlinked_writes_nothing_and_no_change_means_no_file_write(tmp_path, monkeypatch):

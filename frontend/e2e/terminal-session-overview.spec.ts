@@ -83,3 +83,31 @@ test("Terminal overview identifies the foreground program, directory, and live s
     }, sessionId);
   }
 });
+
+/** 評価: 一覧を読めない（503）とき「セッションはありません」と言わず、理由と「読み直す」を出す。一度読めた後の 503 では、出ている一覧を消さない。 */
+test("一覧を読めないときは、端末が無いとも消えたとも言わない", async ({ page }) => {
+  test.skip(!username || !password, "CONTROL_DECK_E2E_USER/PASSWORD are required");
+  let broken = true;
+  let asked = 0;
+  const row = { id: "01234567", name: "cd-01234567", created_at: 1, attached: false, persistent: true, program: "zsh", cwd: "/tmp/kept", pid: 1, activity_at: 1, alive: true, workload: "idle", engine: "v1" };
+  await page.route("**/api/v1/terminals", (route) => {
+    asked += 1;
+    return broken ? route.fulfill({ status: 503, json: { detail: "ターミナルの一覧を読めませんでした" } }) : route.fulfill({ json: { tmux: true, sessions: [row] } });
+  });
+  await page.goto("/terminal");
+  await page.getByLabel("ユーザー名").fill(username!);
+  await page.getByLabel("パスワード").fill(password!);
+  await page.getByRole("button", { name: "ログイン", exact: true }).click();
+  await expect(page.getByLabel("ユーザー名")).toBeHidden();
+  await page.goto("/terminal");
+  await expect(page.getByText("ターミナルの一覧を読めませんでした")).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByText(/セッションはありません/)).toHaveCount(0);
+  broken = false;
+  await page.getByRole("button", { name: "読み直す" }).click();
+  await expect(page.getByText("/tmp/kept").first()).toBeVisible();
+  broken = true;
+  const before = asked;
+  await expect.poll(() => asked, { timeout: 25_000 }).toBeGreaterThan(before);
+  await page.waitForTimeout(500);
+  await expect(page.getByText("/tmp/kept").first()).toBeVisible();
+});

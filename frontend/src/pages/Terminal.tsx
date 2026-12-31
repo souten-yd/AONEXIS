@@ -71,7 +71,7 @@ export default function TerminalPage() {
     });
   };
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["terminals"],
     queryFn: () => api<{ tmux: boolean; tmux_install?: string; sessions: TerminalSession[] }>("/terminals"),
     enabled: ready,
@@ -177,6 +177,9 @@ export default function TerminalPage() {
       <div className="tm-main">
       {isLoading ? (
         <Skeleton className="h-24" />
+      ) : error && !data ? (
+        // 読めないだけ（tmux の失敗など）を「無い」と言わない。一度読めていれば、前の一覧を出したまま読み直す
+        <EmptyState actions={<button type="button" onClick={() => void refetch()} className={primaryButtonClass}>読み直す</button>}>{error.message}</EmptyState>
       ) : !data || visibleSessions.length === 0 ? (<>
         <TerminalEmpty onNew={create} label="セッションを開始" />
         <div className="tm-old-empty">

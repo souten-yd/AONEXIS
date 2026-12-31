@@ -352,6 +352,14 @@ from app.features.registry import follow_switch, is_enabled as feature_enabled  
 from app.models_mgmt.runtime_provider import ANSWERED_BY  # noqa: E402
 from app.security.hosts import KnownHosts  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
+from app.terminals.manager import SessionStateError  # noqa: E402
+
+
+@app.exception_handler(SessionStateError)
+async def _terminals_unreadable(_request: Request, exc: SessionStateError):
+    """tmux から端末の様子を読めない。どの口でも 503 にする（空の一覧や「無い」と答えると、動いている端末が終わったように見える）。"""
+    return JSONResponse(status_code=503, content={"detail": str(exc)})
+
 
 API = parts.API
 parts.install(app)                           # 口の一覧と順番は app/parts.py
