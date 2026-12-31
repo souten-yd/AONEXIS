@@ -662,7 +662,7 @@ from app.workflows.chat_attachments import (  # noqa: E402,F401
     ATTACHMENT_IMAGE_TYPES, MAX_ATTACHMENT_BYTES, _ARCHIVE_ID_RE, _ATTACHMENT_ID_RE,
     _archive_name, _archive_path, _attachment_dir, _attachment_root, _collection_embed_override,
     _document_brief, _document_names, _documents_dir, _extract_document_text, _install_documents, _knowledge_chars,
-    _remove_archive, _remove_attachments, _remove_document, _save_archive, _save_pdf, _save_text, _sent_archives,
+    _remove_archive, _remove_attachments, _remove_document, _save_archive, _save_pdf, _save_text, _sent_archives, _sent_document_names,
     conversation_collection, delete_archive_attachment, get_attachment, register_chat_document,
     upload_attachment,
 )
@@ -3479,6 +3479,10 @@ async def _start_send_guarded(db: Session, conv: Conversation, body: SendBody,
         user_meta["attachments"] = sent_images
     if sent_archives:
         user_meta["archives"] = archive_rows
+    if body.attachments and not reuse:
+        documents = await asyncio.to_thread(_sent_document_names, conv_id, body.attachments)
+        if documents:
+            user_meta["documents"] = documents
     if user_meta and not reuse:
         user_msg.meta_json = json.dumps(user_meta, ensure_ascii=False)
     if reuse:
