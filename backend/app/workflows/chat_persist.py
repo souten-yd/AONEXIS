@@ -660,7 +660,7 @@ def team_waiting_note(conv_id: str) -> str:
 
 # ---- 添付: chat_attachments.py へ移した（元の名前はここからも使える） ----
 from app.workflows.chat_attachments import (  # noqa: E402,F401
-    ATTACHMENT_IMAGE_TYPES, MAX_ATTACHMENT_BYTES, _ARCHIVE_ID_RE, _ATTACHMENT_ID_RE,
+    ATTACHMENT_IMAGE_TYPES, INLINE_TEXT_CHARS, MAX_ATTACHMENT_BYTES, _ARCHIVE_ID_RE, _ATTACHMENT_ID_RE,
     _archive_name, _archive_path, _attachment_dir, _attachment_root, _collection_embed_override,
     _document_brief, _document_names, _documents_dir, _extract_document_text, _install_documents, _knowledge_chars,
     _remove_archive, _remove_attachments, _remove_document, _save_archive, _save_pdf, _save_text, _sent_archives, _sent_document_names,
@@ -1892,15 +1892,9 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     dev_note = await _dev_context_note(job, buf, query)
                 await check_code_owner()
             document_note, documents = await asyncio.to_thread(
-                _install_documents, conv_id, project, fresh_session, ids=selected_attachments, before_access=require_code_owner)
-            from app.workflows.chat_attachments import _selected_texts
-
-            text_docs = await asyncio.to_thread(lambda: list(_selected_texts(
-                conv_id, selected_attachments, require_code_owner, contents=True)))
-            if text_docs:
-                share = budget.handoff_chars // max(2, 2 * len(text_docs))
-                chosen = "\n\n".join(f"{name}:\n{text[:max(0, share)]}" for name, text in text_docs)
-                document_note += "\n\n## 今回選んだテキスト添付（参考資料）\n" + chosen
+                _install_documents, conv_id, project, fresh_session, ids=selected_attachments, before_access=require_code_owner,
+                inline_chars=min(budget.handoff_chars // 2, INLINE_TEXT_CHARS),
+                previous=fresh_session and not automatic_handoff, previous_ids=params.get("handoff_ids"))
             if documents:
                 buf["meta"]["documents"] = [{"name": d["name"], "path": d["relative"], "pages": d["pages"]} for d in documents]
             lead: list[str] = [TODO_GUIDE, DIAGRAM_SYSTEM_GUIDANCE]
@@ -2339,14 +2333,17 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             pass  # 資料検索の失敗は通常チャットへフォールバック
 
     # 添付した PDF も材料にする（2026-11-18 本番: 添付を見ずに別物を調べて答えた）。依頼の一部として渡し、
-    # システムの指示にはしない（資料の中の文に指示の力を持たせない）。量は資料の枠の半分まで
+    # システムの指示にはしない（資料の中の文に指示の力を持たせない）。量は窓から決め、切ったら総量を書く
     needs_documents = mode in ("web", "academic", "research") or (
         mode == "chat" and not any(m.get("role") == "system" and "関連抜粋" in str(m.get("content")) for m in history))
-    if needs_documents and history and history[-1].get("role") == "user" and isinstance(history[-1].get("content"), str):
+    if (needs_documents and params.get("attachments") and history and history[-1].get("role") == "user"
+            and isinstance(history[-1].get("content"), str)):
         from app.models_mgmt import context_budget
 
+        budget = context_budget.for_model(base_url, model)
+        # 検索の回は検索結果と分け合うので資料の枠の半分まで。普通の会話は添付が本題なので、窓に応じた引き継ぎの量の半分まで
         brief = await asyncio.to_thread(_document_brief, conv_id,
-                                        context_budget.for_model(base_url, model).rag_chars // 2,
+                                        budget.handoff_chars // 2 if mode == "chat" else budget.rag_chars // 2,
                                         ids=params.get("attachments") or [], before_access=check_dialog_state)
         if brief:
             await asyncio.to_thread(check_dialog_state)

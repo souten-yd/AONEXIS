@@ -83,7 +83,8 @@ async def snapshot() -> dict:
             "tokens_per_second": stats["tokens_per_second"],
             "tokens_per_second_single": stats["tokens_per_second_single"],
             "phase": stats["phase"], "prefill_tokens_per_second": stats["prefill_tokens_per_second"],
-            "prefilling": stats["prefilling"], "prompt_tokens": 0, "prompt_tokens_done": 0,
+            "prefilling": stats["prefilling"], "prompt_tokens": stats["prefill_total_tokens"],
+            "prompt_tokens_done": stats["prefill_done_tokens"],
             "timed_by_controldeck": True,
             # 実行中（無ければ直前）の 1 本の「プロンプト + 生成」。KV の使用量ではない。
             "ctx_active": ctx_active,

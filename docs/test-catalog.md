@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 592 ファイル、7293 テスト（目的の未記入 7 ファイル）
+- backend: 594 ファイル、7307 テスト（目的の未記入 7 ファイル）
 - E2E: 262 spec、772 テスト
 
 ## backend（backend/tests）
@@ -1305,6 +1305,17 @@
 - `test_the_body_is_checked_whatever_its_content_type_says` — 目的: 本文の種類の書き方で関所を抜けられない。評価: どの書き方でも、他の人の文書はごみ箱へ移らない。
 - `test_nested_values_form_fields_and_indirect_references_are_checked` — 目的: 入れ子の中・フォームの欄・抽出とリンクの番号からも、他の人の会話へ届かない。
 - `test_a_request_with_too_many_values_is_refused_before_they_are_looked_up` — 目的: 値を大量に並べた要求で、関所の調べ物だけに時間を使わせない。根拠: 2026-12-23 の再評価（数に上限が無く、参照の数だけ DB を開いた）。
+
+### backend/tests/test_chat_text_attachments.py
+
+目的: テキストの添付が、黙って途中で切れずに AI へ届くこと。 目的: 添付した HTML・CSV などを、開発モードでは全文のファイルとして作業フォルダへ置いて場所と総量を伝え、普通の会話では切ったら総量を書く。 評価: 置いたファイルが元のバイト列と同じ・依頼の文にパスと文字数と行数・冒頭だけの時は「全 N 文字のうち先頭 M 文字」・同名や書き換え後に上書きしない・リンクをたどらない。 対象: api:POST /api/v1/chat/conversations/{conv_id}/attachments, file:backend/app/workflows/chat_attachments.py, file:backend/app/workflows/pdf_import.py 根拠: 2026-12-31 開発モードで 90 KB の index.html を添付すると、AI が「本文は途中まで・ワークスペースにも無い」と答えて進まなかった。
+
+- `test_code_turn_gets_the_whole_file_and_later_sessions_still_find_it`
+- `test_four_files_share_the_inline_room_and_all_are_placed`
+- `test_same_name_and_edited_copies_are_never_overwritten`
+- `test_links_and_path_tricks_stay_inside_the_project`
+- `test_plain_chat_says_how_much_was_cut`
+- `test_upload_over_the_search_limit_says_so_and_keeps_the_whole_file`
 
 ### backend/tests/test_chat_tools.py
 
@@ -3296,6 +3307,17 @@
 - `test_overlapping_cold_calls_remeasure_after_shared_start`
 - `test_interrupted_startup_waiter_does_not_hold_the_model_lock`
 - `test_failed_model_start_releases_lease_and_allows_the_next_call`
+
+### backend/tests/test_gateway_hold.py
+
+目的: 目的: 答えの頭が遅いモデルでも、要求が切れて送り直しが積み重ならないこと。 評価: 遅い相手・切断・待った後の失敗・モデルの途中終了を、偽の転送で 1 件ずつ確かめる。 対象: file:backend/app/models_mgmt/gateway.py, live_stats.py, strata_gateway.py, provider_adapters.py 根拠: 2026-12-31 Mistral 5 Flash が長い入力を 10 分読む間に OpenCode が 300 秒で打ち切って送り直し、列が詰まった。 画面は「起動中」のまま、止めると 500 になった。
+
+- `test_slow_stream_gets_a_signal_then_the_answer`
+- `test_failure_after_the_signal_is_an_error_event`
+- `test_a_request_whose_client_left_is_cancelled`
+- `test_reading_progress_comes_from_the_engine_comment`
+- `test_a_busy_flash_is_not_shown_as_starting` — 1 件ずつ答えるエンジンは、読んでいる間 /health に答えない。ポートが開いていれば載っている。
+- `test_strata_rows_show_their_size`
 
 ### backend/tests/test_gateway_infer.py
 
@@ -6217,6 +6239,7 @@
 - `test_child_updates_are_throttled_to_about_once_a_second` — 目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
 - `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
 - `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
+- `test_the_wait_shows_how_far_the_model_has_read` — 目的: 長い入力を読む間も、止まって見えないよう進み具合を出すこと。
 
 ### backend/tests/test_opencode_chat_timeline.py
 
@@ -6766,6 +6789,7 @@
 - `test_same_pdf_is_kept_once_and_summarised_for_research`
 - `test_pages_are_placed_in_the_project_once`
 - `test_links_in_the_project_are_not_followed` — プロジェクトはモデルが書ける。リンクを置かれても箱の外へ書かない。
+- `test_a_cut_excerpt_says_how_much_there_is` — 目的: 冒頭だけを渡すときに、AI が資料はそこで終わりだと思わない（2026-12-31 の添付の不具合）。
 
 ### backend/tests/test_pdfium_threads.py
 
@@ -12347,8 +12371,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 854・試験 8065・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 361 件
+- 試験ファイル 856・試験 8079・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 364 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12433,6 +12457,9 @@
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
+  - `backend/tests/test_gateway_hold.py`: `live_stats.py`（ファイルが無い）
+  - `backend/tests/test_gateway_hold.py`: `strata_gateway.py`（ファイルが無い）
+  - `backend/tests/test_gateway_hold.py`: `provider_adapters.py`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_home_notice.py`: `home_notice._collect、addons/lending・standby/peer の許可の表。`（ファイルが無い）
   - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -12735,7 +12762,7 @@
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 147 |
+| `models` | 22 | 148 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 54 |
 | `one-desk` | 6 | 0 |
@@ -12754,7 +12781,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 18 |
-| `workflows` | 36 | 92 |
+| `workflows` | 36 | 93 |
 
 試験の無い機能: `memory`
 

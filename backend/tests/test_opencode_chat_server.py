@@ -1183,3 +1183,26 @@ def test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_
               {"type": "session.execution.succeeded", "data": {"sessionID": sid}}]
     rows = _run_collect(monkeypatch, tmp_path, sid, events)
     assert rows and not any(t.get("child") for t in rows)
+
+
+def test_the_wait_shows_how_far_the_model_has_read(monkeypatch, tmp_path):
+    """目的: 長い入力を読む間も、止まって見えないよう進み具合を出すこと。
+    根拠: 2026-12-31 利用者「起動しているようなのに、全然動かない」。読むのに数分かかり、画面は「待っています」のままだった。"""
+    from app.integrations.opencode import chat_server
+
+    sequence = ["WAIT", {"type": "session.execution.succeeded", "data": {"sessionID": "ses_1"}}]
+    _fake_events(monkeypatch, sequence, calls := [])
+    real_sleep = asyncio.sleep
+    monkeypatch.setattr(chat_server.asyncio, "sleep", lambda s: real_sleep(min(s, 0.3)))
+    monkeypatch.setattr(chat_server, "READING_SECONDS", 0.05)
+    monkeypatch.setattr(chat_server.live_stats, "reading", lambda: (12288, 34000))
+    statuses = []
+
+    async def collect(item):
+        statuses.append(dict(item))
+
+    noop = lambda *_: real_sleep(0)  # noqa: E731
+    asyncio.run(chat_server.run_turn(_server(tmp_path), "ses_1", "x", on_text=noop, on_reasoning=noop,
+                                     on_tool=noop, on_permission=noop, on_status=collect))
+    assert calls
+    assert any(s["phase"] == "prefill" and "12,288 / 34,000" in s["detail"] for s in statuses), statuses
