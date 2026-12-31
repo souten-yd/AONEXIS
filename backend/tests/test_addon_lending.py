@@ -780,6 +780,24 @@ def test_after_a_restart_running_work_is_interrupted_and_results_remain(lender):
     jobs.cancel(running["job_id"])
 
 
+def test_a_failure_after_the_stop_signal_is_an_interruption(lender):
+    """停止の合図（SIGTERM）の後は、終了の印が立つ前に Add-on が先に失敗することがある。借りる側には、仕事の失敗（upstream_error など）でなく、
+    やり直せる中断（interrupted）として伝える。合図の無いときの失敗は、今までどおり。
+    根拠: 2026-12-31 2 台の試験（lender_accept.py）の「再起動で止まった物は interrupted」が 2 回に 1 回落ちた。"""
+    from app.maintenance import shutdown
+
+    borrower = lender.borrower().approved()
+    assert borrower.finish(borrower.start({"mode": "refuse"}, key="a"))["error"]["code"] != "interrupted"
+    shutdown.signaled()
+    try:
+        failed = borrower.finish(borrower.start({"mode": "refuse"}, key="b"))
+        assert failed["state"] == "failed" and failed["error"]["code"] == "interrupted"
+        assert borrower.finish(borrower.start({}, key="c"))["state"] == "succeeded"                                  # 間に合って終わった物は、そのまま
+    finally:
+        shutdown.reset()
+    assert not shutdown.is_stopping()
+
+
 def test_three_days_later_nothing_is_left(lender, monkeypatch):
     from app.addons import lending
 

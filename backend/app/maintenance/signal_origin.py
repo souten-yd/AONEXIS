@@ -22,6 +22,7 @@ import os
 import signal
 import threading
 
+from app.maintenance import shutdown
 from app.platforms import host
 
 logger = logging.getLogger("control_deck.signals")
@@ -97,6 +98,7 @@ def _watch(signals: frozenset[int]) -> None:
         else:
             sender = f"uid={received.uid} {_origin(received.pid)}"
         logger.warning("%s を受け取りました。送り主: %s", signal.Signals(received.signo).name, sender)
+        shutdown.signaled()          # この後に失敗した仕事は、停止のための中断（uvicorn が接続を閉じ終える前から）
         signal.pthread_sigmask(signal.SIG_UNBLOCK, {received.signo})
         signal.raise_signal(received.signo)
     except BaseException:  # noqa: BLE001 - 見張りの失敗で停止不能にしない

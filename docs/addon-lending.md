@@ -71,7 +71,7 @@
 - `assets` は答えの中に現れた Add-on 自身の asset（`asset_…`）。大きさと SHA-256 は取りに来たときに決まる。
 - 失敗・取り消しでは `files` は空で、渡す箱も消える。
 - `error.code` は Add-on と貸す側の code のまま。貸す側が人の都合で受けられないとき（ゲーム中など）は、`detail` に `reason` が付く。
-- 貸す側が再起動したら、動いていた貸し出しは `failed`・`interrupted`。終わった物の記録と渡す箱は残る。
+- 貸す側が再起動したら、動いていた貸し出しは `failed`・`interrupted`。停止の合図（SIGTERM）が届いた後の失敗も、Add-on が先に失敗した形（`upstream_error` など）にせず `interrupted` にする（`maintenance/shutdown.is_stopping`）。終わった物の記録と渡す箱は残る。
 - 渡す箱は、受け取りの知らせで消す。知らせが無くても 3 日で消す。
 - 受け取っていない物がある間（終わってから 6 時間まで）は「使われている」と答え、自動で止まらない。
 

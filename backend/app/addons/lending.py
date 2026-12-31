@@ -37,6 +37,7 @@ from app.addons.execution import AddonExecutionError
 from app.addons.schema import CONTRIBUTION_ID_PATTERN, PLUGIN_ID_PATTERN
 from app.jobs import service as jobs
 from app.jsonfile import write_json
+from app.maintenance import shutdown
 from app.security import keystore
 from app.security.permits import PENDING_SECONDS, Permits, TooMany, digest, manager
 
@@ -1014,9 +1015,7 @@ async def _execute(job: jobs.Job, run: dict[str, Any], body: RunRequest, ready: 
         state = "succeeded"
         return {"run_id": run["id"], "files": len(files), "assets": len(assets)}
     except asyncio.CancelledError:
-        if jobs.is_shutting_down():
-            error = {"code": "interrupted", "message": "貸す側が止まったため、中断しました"}
-        else:
+        if not shutdown.is_stopping():
             state = "canceled"
         raise
     except AddonExecutionError as exc:
@@ -1027,6 +1026,9 @@ async def _execute(job: jobs.Job, run: dict[str, Any], body: RunRequest, ready: 
         error = {"code": "lend_failed", "message": "貸す側で、実行の用意か後始末に失敗しました"}
         raise
     finally:
+        if state == "failed" and shutdown.is_stopping():
+            # 停止の合図の後は、Add-on が先に失敗することがある（upstream_error などになる）。借りる側には、やり直せる中断として伝える
+            error = {"code": "interrupted", "message": "貸す側が止まったため、中断しました"}
         finished = _finish(run, state, revision=job.revision + 1, error=error, files=files, assets=assets)
         _active.pop(run["id"], None)
         await asyncio.shield(asyncio.to_thread(_close_box, run, job.id, finished))

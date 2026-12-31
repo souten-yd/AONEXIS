@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 592 ファイル、7292 テスト（目的の未記入 7 ファイル）
+- backend: 592 ファイル、7293 テスト（目的の未記入 7 ファイル）
 - E2E: 262 spec、772 テスト
 
 ## backend（backend/tests）
@@ -353,6 +353,7 @@
 - `test_an_addon_taken_back_while_checking_does_not_start`
 - `test_ready_uploads_gives_only_complete_files_of_the_same_borrower`
 - `test_after_a_restart_running_work_is_interrupted_and_results_remain`
+- `test_a_failure_after_the_stop_signal_is_an_interruption` — 停止の合図（SIGTERM）の後は、終了の印が立つ前に Add-on が先に失敗することがある。借りる側には、仕事の失敗（upstream_error など）でなく、
 - `test_three_days_later_nothing_is_left`
 
 ### backend/tests/test_addon_navigation_icon.py
@@ -12346,7 +12347,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 854・試験 8064・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
+- 試験ファイル 854・試験 8065・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 361 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
