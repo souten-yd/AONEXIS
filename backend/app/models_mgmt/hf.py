@@ -782,8 +782,6 @@ async def download(job, repo: str, files: list[str], *, library_id: str = "",
     await asyncio.to_thread(destination_dir.mkdir, parents=True, exist_ok=True)
     if await asyncio.to_thread(lambda: destination_dir.is_symlink() or not destination_dir.is_dir()):
         raise HfError("保存先のフォルダを準備できません")
-    if expected_bytes:
-        _ensure_free_space(destination_dir, expected_bytes)
 
     # HF の tree を読めたときは 1 ファイルずつの大きさも持つ。既存ファイルを「取得済み」と
     # して飛ばす前に、symlink・通常ファイルでないもの・大きさの違うものを弾く（途中で
@@ -817,6 +815,10 @@ async def download(job, repo: str, files: list[str], *, library_id: str = "",
 
     # 全部揃っていれば接続もしない（再取得も余計なセッションも避ける）
     if pending:
+        # 分割モデルを再開するとき、上流のサイズと一致した取得済みの分を二重に要求しない。
+        if expected_bytes:
+            needed = expected_bytes - done if listed is not None else expected_bytes
+            await asyncio.to_thread(_ensure_free_space, destination_dir, needed)
         ensure_external_allowed("Hugging Face のモデル取得")
         await _security_precheck(job, repo, revision, [path for path, _ in pending])
         # トークンは要求ごとに付ける（クライアントの既定にすると redirect 先へ漏れる）。

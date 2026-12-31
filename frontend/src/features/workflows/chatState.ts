@@ -51,6 +51,7 @@ export interface DeepResearchResult {
   coverage?: { coverage_score?: number; failed?: boolean; gaps?: string[]; contradictions?: string[] };
   citation_metrics?: { citation_coverage?: number; cited_sources?: number; report_chars?: number; revised?: boolean; section_count?: number; completed_sections?: number; missing_sections?: { title: string; reason: string }[] };
   coverage_limits?: string[];
+  evidence_stages?: unknown;
   stage_log?: { phase: string; t: number }[];
   elapsed_s?: number;
   stop?: { reason?: string };
@@ -105,7 +106,7 @@ export interface PersistMsg {
   model: string;
   /** 失敗・中断の理由（成功した回答では空）。 */
   error?: string;
-  meta?: { auto_resume?: AutoResume; changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; research_papers?: boolean; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; archives?: { id: string; name: string }[];
+  meta?: { auto_resume?: AutoResume; changes?: CodeChange[]; reverted?: boolean; resumed?: boolean; mode?: string; mode_choice?: string; model_choice?: string; code_model?: string; model_note?: string; research_depth?: string; research_papers?: boolean; agent_choice?: string; agent?: "build" | "plan"; project_path?: string; timeline?: TimelineSeg[]; auto_handoff?: { task: string }; handoff?: { messages: number; chars: number }; documents?: string[]; archives?: { id: string; name: string }[];
     imports?: { name: string; path: string; files: number }[]; sources?: SourceItem[]; knowledge_sources?: SourceItem[]; plan?: AssistantPlan; progress?: ResearchProgress[]; research?: DeepResearchResult; shape?: ResearchShape; deep_plan?: DeepPlanCard; compaction?: CompactionNote; attachments?: string[];
     tools?: OpenCodeTool[]; todos?: OpenCodeTodo[]; permissions?: OpenCodePermission[]; permission_mode?: PermissionMode; confidential?: boolean; auto_confidential?: string; protected_hidden?: number; checkpoint?: { sha: string; count: number; workspace: string };
     media?: ChatMedia;
@@ -149,6 +150,7 @@ export interface Msg {
   images?: string[];
   outputImages?: ReplyImage[];
   /** 送った圧縮ファイルの名前（OpenCode のプロジェクトへ展開した） */
+  documents?: string[];
   archives?: string[];
   /** OpenCode: 道具の実行と許可の問い合わせ */
   tools?: OpenCodeTool[];
@@ -237,6 +239,7 @@ export function restoreMessage(convId: string, m: PersistMsg): Msg {
     images: m.meta?.attachments?.map((a) => attachmentUrl(convId, a)),
     outputImages: m.role === "assistant" && m.status === "completed"
       ? replyImages(convId, m.id, m.meta?.output_images) : undefined,
+    documents: m.meta?.documents,
     archives: m.meta?.archives?.map((a) => a.name),
     tools: m.meta?.tools,
     todos: m.meta?.todos,

@@ -175,7 +175,7 @@ def test_capability_fields_match_the_save_api(runtime: str, body_names: tuple[st
             assert tuple(field["choices"]) == allowed, f"{runtime}.{field_id} の選択肢"
 
 
-def test_capability_ids_are_unique_and_defaults_fit_the_choices():
+def test_capability_ids_are_unique_and_defaults_fit_the_choices(discrete_gpu):
     """目的: 同じ設定を 2 つの節に出さないこと。数値の既定が範囲内・選択の既定が選択肢内に
     あること（画面が初期値のまま保存して 422 にならない）。
 
@@ -527,7 +527,7 @@ def test_researched_rows_keep_only_confirmed_repo_ids_and_file_names():
     assert rad["radiance-qwen38-27b-uncensored-iq8r"].uncensored is True
     assert all(entry.format == "rad" for entry in rad.values())
 
-def test_strata_new_rows_use_only_supported_quantizations():
+def test_strata_new_rows_use_only_supported_quantizations(discrete_gpu):
     """目的: Strata の HF の行（第三者の無検閲版）が、Strata の動かせる量子化（GSQ-RCO・Unsloth UD）だけであること。
 
     根拠: 依頼「Strata は GSQ-RCO・Unsloth UD-*・Q8_0 だけ」。量子化の作りと大きさが公式と同じものだけを載せた

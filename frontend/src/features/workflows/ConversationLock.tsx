@@ -13,6 +13,8 @@ import { IconBranch, IconChat, IconChevronRight, IconLock } from "../../componen
 /** 会話に鍵がかかっているかと、鍵のシートを開く口。鍵をかける操作はこのシートだけから起こす */
 export const ConversationLockContext = createContext<{
   locked: boolean; open: () => void;
+  /** 取得済みの公開会話に限って診断件数の表示・コピーを許す。未取得の切替中は不可。 */
+  publicDiagnostics?: boolean;
   /** 「守る資料を除外」の印を出す回答（最新の回答だけ・件数が前より増えたときだけ。発言の object で照らす） */
   hiddenOn?: unknown;
 } | null>(null);
