@@ -735,3 +735,23 @@ def test_flash_vision_fetch_only_pinned_projector(monkeypatch, tmp_path):
     path.symlink_to(tmp_path / "elsewhere")
     with pytest.raises(ValueError, match="リンク"):
         runner.prepare_vision(True)
+
+
+def test_flash_engine_is_rebuilt_after_an_update(monkeypatch, tmp_path):
+    """目的: 本体の更新でエンジンの版が変わっても、会話からの自動の起動で使えること。
+    評価: 前の版があれば作り直し、一度も準備していなければ画面からの操作を求める。
+    対象: file:backend/app/models_mgmt/strata_flash/__main__.py
+    根拠: 2027-01-01 更新の後、会話からの起動が「モデル画面から起動して」と失敗する穴が見つかった。"""
+    from app.models_mgmt.strata_flash import __main__ as runner
+
+    monkeypatch.setattr(runner.flash, "folder", lambda model: tmp_path)
+    monkeypatch.setattr(runner.flash, "binary", lambda: tmp_path / "flash/new/strata-nemochonk")
+    monkeypatch.setattr(runner.host, "cpu_flags", lambda: {"avx2", "f16c", "fma"})
+    built = []
+    monkeypatch.setattr(runner, "build", lambda: built.append(1))
+    with pytest.raises(RuntimeError, match="モデル画面"):
+        runner.prepare("iq2_xxs", False)
+    (tmp_path / "flash/old").mkdir(parents=True)
+    (tmp_path / "flash/old/strata-nemochonk").write_bytes(b"x")
+    runner.prepare("iq2_xxs", False)
+    assert built == [1]

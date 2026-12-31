@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 584 ファイル、7104 テスト（目的の未記入 7 ファイル）
+- backend: 584 ファイル、7105 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -8932,6 +8932,7 @@
 - `test_mistral_flash_registration_and_explicit_launch` — 目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
 - `test_flash_download_and_identity_keep_gguf_variants_separate` — 目的: Flash は別の量子化が同居しても、選んだ版の分割だけを取得・照合する。
 - `test_flash_vision_fetch_only_pinned_projector` — 目的: Flash の画像用ファイルは明示した場合だけ取得し、照合してから使う。
+- `test_flash_engine_is_rebuilt_after_an_update` — 目的: 本体の更新でエンジンの版が変わっても、会話からの自動の起動で使えること。
 
 ### backend/tests/test_strata_mac.py
 
@@ -12057,7 +12058,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 842・試験 7835・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
+- 試験ファイル 842・試験 7836・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
