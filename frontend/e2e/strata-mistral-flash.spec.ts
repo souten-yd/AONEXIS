@@ -3,7 +3,7 @@ import { openCardAndAct } from "./support/catalog";
 import { establishSession, hasSession } from "./support/session";
 
 // 目的: 実際の目録と登録設定で Mistral 5 Flash を Nano と区別し、初回ロードまで取得しない。
-// 根拠: Flash の重みは専用の safetensors。Nano の起動引数や画像・先読みを混ぜられない。
+// 根拠: IQ2_XXS は自動で n-gram を使い、画像は無効。先読みはオフにもできる。
 for (const width of [320, 1280]) {
   test(`Mistral 5 Flash の登録 (${width}px)`, async ({ page, context }) => {
     test.skip(!hasSession(), "E2E credentials required");
@@ -43,10 +43,13 @@ for (const width of [320, 1280]) {
     await expect(card).toContainText("Mistral 5 Flash");
     await openCardAndAct(card);
     await expect(sheet.getByLabel("画像の読み取り")).toHaveValue("off");
-    await expect(sheet.getByLabel("先読み", { exact: true })).toHaveValue("off");
+    const drafting = sheet.getByLabel("先読み", { exact: true });
+    await expect(drafting).toHaveValue("auto");
+    await drafting.selectOption("off");
+    await drafting.selectOption("auto");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
     await sheet.getByTestId("runtime-settings-save").click();
     await expect.poll(() => saved.family).toBe("nemochonk-flash");
-    expect(saved).toMatchObject({ model: "iq2_xxs", vision: "off", drafting: "off", parallel: 1 });
+    expect(saved).toMatchObject({ model: "iq2_xxs", vision: "off", drafting: "auto", parallel: 1 });
   });
 }
