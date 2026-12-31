@@ -256,10 +256,10 @@ export function RuntimeSettings({
       {isLoading && <Skeleton className="h-24" />}
       {modelSlot}
       {sectionLabels(cap).map((section) => {
-        const fields = sectionFields(cap, section.id).filter((field) => isFieldVisible(field, expert));
+        const fields = sectionFields(cap, section.id).map(renderField).filter((node) => node != null);
         if (fields.length === 0) return null;
         return <SettingsGroup key={section.id} title={section.label} collapsible={section.id === "expert"}>
-          {fields.map(renderField)}
+          {fields}
         </SettingsGroup>;
       })}
       {expert && cap?.always_on?.map((item) => (

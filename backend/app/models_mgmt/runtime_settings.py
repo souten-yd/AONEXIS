@@ -401,6 +401,7 @@ def _strata() -> dict:
     kv_field = _api_field(body, "kv", "KV キャッシュの形式", "select", default="int8")
     kv_field["choices_by"] = {"field": "family", "map": {f.id: list(f.kv) for f in families}}
     drafting_field = _api_field(body, "drafting", "先読み", "select", default="auto")
+    drafting_field["choice_labels"] = {"auto": "自動", "off": "使わない", "mtp": "MTP", "dflash2": "DFlash2"}
     drafting_field["choices_by"] = {"field": "family", "map": {f.id: list(f.drafting) for f in families}}
     vision_field = _api_field(body, "vision", "画像の読み取り", "select", default="on")
     vision_field["choices_by"] = {"field": "family", "map": {"nemochonk-flash": ["off", "gpu"]}}

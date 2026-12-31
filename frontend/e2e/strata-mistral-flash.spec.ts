@@ -46,9 +46,16 @@ for (const width of [320, 1280]) {
     await sheet.getByLabel("画像の読み取り").selectOption("gpu");
     const drafting = sheet.getByLabel("先読み", { exact: true });
     await expect(drafting).toHaveValue("auto");
+    await expect(drafting.locator("option:checked")).toHaveText("自動");
+    await expect(sheet.getByText("同時に処理する数", { exact: true })).toHaveCount(0);
     await drafting.selectOption("off");
     await drafting.selectOption("auto");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);
+    await sheet.getByLabel("画像の読み取り").scrollIntoViewIfNeeded();
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({ path: `test-results/strata-flash-${width}-${colorScheme}.png` });
+    }
     await sheet.getByTestId("runtime-settings-save").click();
     await expect.poll(() => saved.family).toBe("nemochonk-flash");
     expect(saved).toMatchObject({ model: "iq2_xxs", vision: "gpu", drafting: "auto", parallel: 1 });
