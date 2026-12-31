@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 592 ファイル、7290 テスト（目的の未記入 7 ファイル）
-- E2E: 260 spec、741 テスト
+- backend: 592 ファイル、7292 テスト（目的の未記入 7 ファイル）
+- E2E: 262 spec、772 テスト
 
 ## backend（backend/tests）
 
@@ -5229,6 +5229,7 @@
 - `test_unusable_model_is_replaced_by_the_default_with_one_line` — OpenCode への外部送信が許可されていない外部モデルは、既定へ置き換えて 1 行出す。
 - `test_model_choice_is_recorded_on_the_user_message` — 会話ごとに保存（再読み込み・別の端末でも同じ）: 選んだモデルが発言の meta に残る。
 - `test_agent_switch_keeps_the_chosen_model_for_roles_that_follow_the_session` — プランに切り替えても、セッションのモデルに従う役割は会話で選んだモデルのまま（別に指定した役割は変えない）。
+- `test_project_remembers_the_model_that_was_chosen` — 目的: 選んで使ったモデルが、そのプロジェクトで次も初めの値になる（別の端末・別の機械の画面からでも同じ）。
 - `test_resolve_rules`
 - `test_groups_are_split_by_kind_and_hide_unusable_routes`
 - `test_secret_conversation_lists_only_local_models`
@@ -6723,6 +6724,7 @@
 - `test_picture_goes_to_a_machine_that_can_read_it` — 目的: 割り当て先のモデルが画像を読めない時、画像つきの依頼はこの機械へ回す。評価: 本文に画像がある時と無い時で行き先を比べる。
 - `test_code_and_nexarch_offer_the_pc_models` — 目的: コードと Nexarch でも、手元の PC のモデルを選べる（どの機械で動くか分かる・外部と取り違えない）。評価: 一覧と、会話のサーバーの作り直しの判定を見る。
 - `test_choices_say_which_machine_runs` — 目的: 会話のモデルの選択に、どの機械で動くかが出る。評価: 割り当ての前後で、PC のモデル・この機械のモデル・自動の一言を見る。
+- `test_choices_name_the_machine_and_leave_out_what_cannot_run` — 目的: 一覧の 1 つずつに、動く機械の名前が付く。選んでも動かない物は選べない。評価: PC の物・この機械の物の machine と、PC が眠っていて
 - `test_auto_does_not_claim_a_placement_that_is_not_set` — 目的: 割り当てをしていないのに「用途の割り当てで動きます」と出さない。評価: この機械に LLM が無く「自動」が PC のモデルになる形で、割り当ての前と後の一言を比べる。
 - `test_named_pc_model_is_not_replaced` — 目的: 会話で選んだ PC のモデルが、用途の割り当てや機械の切り離しで黙って替わらない。評価: 割り当てと違う名前・切にした機械の名前で頼む。
 - `test_lost_connection_wakes_once_when_nothing_else_is_left` — 目的: 送り始める前に、相手が眠っていたと分かった時は、起こして 1 回だけ送り直す。評価: 確認の後に止めた機械へ頼む。
@@ -11566,6 +11568,47 @@
 
 - notification kinds and quiet hours are saved and shown
 
+### frontend/e2e/one-desk-make.spec.ts
+
+目的: 目的: 新しいプロジェクトを作る機械を選べて、そのまま同じ画面で始まる。どの機械の AI が考えるかが、入力欄のすぐ上で分かって選べる。 前に選んだ場所と、そのプロジェクトで使った AI が、次の初めの値になる。寝ている機械は、押したときだけ起こす。使えない物は選べない。 評価: 2 台を模擬し（support/desk.ts）、作る・送る・写す頼みがどちらの機械へ何で届いたかと、画面の文を見る。手元だけのときは何も増えない。 対象: feature:one-desk, feature:opencode, file:frontend/src/features/machines/MakePlace.tsx, file:frontend/src/features/workflows/ModelPicker.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/opencode/OpenCodePage.tsx, route:/assistant, route:/opencode-v2 根拠: 2026-12-28 利用者「プロジェクトの保存（=作成先）PC と、そこに誰でもシームレスにアクセスできるようにしたい。例えば、推論 PC で PJ を作成したら、 Mac の推論パワーを推論 PC の開発に当てたい」「連携の一連の流れに無理無駄がないか」。約束は docs/one-desk.md。 */
+
+- 作る場所と AI を選んで頼むと、その機械に作られ、次は同じ場所・同じ AI から始まる（${width}px）
+- 出ている AI が、そのまま使われる。前の AI が動かなくなっていたら「自動」にする
+- 名前を付けずに頼むと、サーバーが付けた名前のプロジェクトで続く
+- 寝ている機械: 押すまで起こさず、起きたら書いた文と名前を持って移る
+- 作れない機械は、理由を添えて選べなくする。前に選んだ場所が使えなければ、手元から始める
+- 手元で作れないときは、OpenCode を選ぶだけで、作れる機械に移る
+- 手元の AI の一覧も、機械ごとに分かれる。動かない物は、理由を添えて選べない
+- 今のプロジェクトを、作業フォルダの選択から相手へ写し、写した物を相手で開ける
+- OpenCode のページ: 作る場所に相手を選ぶと、相手に作り、そのまま相手の会話が開く
+- 使える機械が手元だけのときは、作る場所も AI の選択も出ない
+
+### frontend/e2e/one-desk.spec.ts
+
+目的: 目的: ほかの機械（相手）のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使える。 別の機械へ切り替えた直後の削除・保存・送信は、必ずその機械へ行き、もう一方には 1 つも届かない。 評価: 2 台とも同じ道・同じ名前の中身で模擬し（support/desk.ts）、変える頼みがどちらへ届いたかを全部数える。混ざれば落ちる。 対象: file:frontend/src/api/machine.ts, file:frontend/src/features/machines/machines.ts, file:frontend/src/pages/Files.tsx, file:frontend/src/pages/ProjectLab.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/pages/Terminal.tsx 根拠: 2026-12-28 利用者「推論 PC で開発し、1 台のように見えるように」。約束は docs/one-desk.md。 */
+
+- Files: 切り替えた直後の保存と削除は、その機械だけへ行く
+- Files（PC の幅）: 消す先は、今開いている機械
+- Files: 名前の変更を開いたまま「戻る」で機械が替わったら、入力の面は閉じる
+- Files: 文を直して保存する先と、画像の URL は、開いた機械
+- Files: 送っている途中で切り替えても、残りの部分は始めた機械へ行く
+- Project Lab: 相手のプロジェクトの名前の変更と削除は、相手へ行く
+- Project Lab（PC の幅）: 実行・ログ・停止・下見・続きを作るが、開いたプロジェクトの機械で動く
+- AI アシスタント: 相手のプロジェクトを選ぶと、文を持ったまま相手で始まり、返事・許可・変更・停止も相手とやり取りする
+- AI アシスタント: 会話の一覧に両方が並び、行の操作はその会話の機械へ行く
+- AI アシスタント: 送った直後に切り替えても、返事の流れと添付は始めた機械のまま
+- 端末: 開く機械を選べて、開く・閉じるはその機械へ行く
+- 端末: つなぎ直しても同じ断りは、理由を出して止まる。届かないだけなら、つなぎ直す
+- 端末: 相手へ 1 回で送れない画像は、送る前に断る
+- 寝ている機械の会話: 覚えた題名を薄く並べ、押すまで起こさない
+- 寝ている機械: 起こすのは押したときだけ。最後に見た一覧を薄く出し、起きたらそのまま開く
+- 使えない機械（${state}）: 理由が出て、変える操作は出ない
+- 機械が手元だけのとき、何も増えない
+- 使えない機械の指定は、手元へ頼みを出さずに断る
+- 画面の部品は、対象の道の宛先を api/machine.ts だけで決める
+- 相手が返した id に \\ やタブが入っていても、手元の別の口への頼みにならない
+- 相手が javascript: や // の住所を返しても、押せる物にも、読み込む物にもならない
+
 ### frontend/e2e/opencode-child-model.spec.ts
 
 目的: 目的: (1) 設定の「子エージェントのモデル」で、親と同じ・指定・自動を選べ、別の機械（登録ノード）のモデルが選べること。 (2) 裏の子がモデルの順番待ちのとき、カードに「止まっているかも」ではなく「モデルの順番待ち（同時 N・他に M 件）」と どの機械のモデルで動くかが出ること。320px で横にあふれず、押せる所は 44px 以上。 根拠: 2026-12-20 本番。親と裏の子 2 つが同時 1 の Maya を取り合い、子が 99 分経っても終わらず「16 分動きなし」と出た。 利用者「別の推論 API PC を使って子の動作ができるようにしてほしい。例えば、この作業をゲーム用 PC に任せられるようにする」。 評価: 選択肢の中身・順番待ちの言葉・stalled が出ないこと・横あふれ 0。画面写真を目で見る。 対象: file:frontend/src/features/opencode/RolesPanel.tsx, file:frontend/src/features/workflows/OpenCodeActivity.tsx
@@ -12303,8 +12346,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 852・試験 8031・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 358 件
+- 試験ファイル 854・試験 8064・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 361 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12456,6 +12499,7 @@
   - `backend/tests/test_mlx_runtime.py`: `vram_gate.wait_for_room・mlx.start_bytes。評価: 実測と同じ数字で通り、重み＋計算用 1 GiB に足りなければ数字つきで断る。 機械に載るかの判断（required_bytes）は、文脈いっぱいの分を含んだまま。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx_serve.py。評価: 入口から読み込ませ、venv に入れた部品は動く。モデルのフォルダ（リンク越し）・transformers が 写す先・無関係なフォルダ・別の書き方・中の名前を偽った .pyc・.so は断られ、跡が残らない。`（ファイルが無い）
+  - `backend/tests/test_model_choice.py`: `project_model・GET /opencode/projects。根拠: 2026-12-28 利用者「推論 PC で作ったプロジェクトの開発に、Mac の推論の力を当てたい」。 新しい会話のたびに、同じ AI を選び直していた。`（ファイルが無い）
   - `backend/tests/test_model_node_only.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_model_share.py`: `file:backend/app/model_share/policy.py。`（ファイルが無い）
   - `backend/tests/test_model_share.py`: `resolve_file・一覧。評価: 書き方を変えたリンク・フォルダのリンク越しでも 404 で、除外に当たる行き先は一覧にも出ない。`（ファイルが無い）
@@ -12652,6 +12696,8 @@
   - `frontend/e2e/lux-desktop.spec.ts`: `feature:home`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/one-desk-make.spec.ts`: `route:/assistant`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/one-desk-make.spec.ts`: `route:/opencode-v2`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/patents-ux.spec.ts`: `api:POST /api/v1/patents/cases/{id}/refs, POST /api/v1/patents/search`（api の一覧に無い（消えた・改名した））
   - `frontend/e2e/runpod-catalog.spec.ts`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ai-tasks.spec.ts`: `AiTasksSettings・NoesisMainCard・ModelSelect。1 本目は検証用のサーバーの本物の API（保存と読み直し）、残りは Noesis の応答だけを模擬する。`（ファイルが無い）
@@ -12674,14 +12720,14 @@
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 63 |
+| `assistant` | 7 | 65 |
 | `auth-access` | 16 | 76 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 33 |
-| `files` | 10 | 8 |
+| `files` | 10 | 10 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
 | `knowledge` | 29 | 75 |
@@ -12691,11 +12737,11 @@
 | `models` | 22 | 147 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 54 |
-| `one-desk` | 5 | 0 |
-| `opencode` | 3 | 38 |
+| `one-desk` | 6 | 0 |
+| `opencode` | 4 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 7 | 26 |
+| `project-lab` | 7 | 27 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 124 |
