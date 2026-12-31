@@ -554,7 +554,7 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
                    env_file: Path | None = None, binds: list[tuple[Path, Path]] = (),
                    hide: list[Path] = (), pod: str = "", devices: list[str] = (), network: str = "",
                    ro_binds: list[tuple[Path, Path]] = (), ports: list[int] = (),
-                   layers: list[tuple[Path, Path]] = (), memory_gb: float = BOX_GB, pids: int = PIDS, in_unit: bool = False) -> list[str]:
+                   layers: list[tuple[Path, Path]] = (), empty: list[Path] = (), memory_gb: float = BOX_GB, pids: int = PIDS, in_unit: bool = False) -> list[str]:
     """イメージを使わない箱の podman 引数。書けるのは writable だけ、他はホストを読み取り専用で見せる。
 
     サンドボックス（./deck.sh sandbox）と OpenCode のプロジェクトの箱が共有する。
@@ -562,6 +562,7 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
     network="none" はネットワークを持たない箱（CLI の箱。外へは Unix ソケットだけ。maintenance/cli_box.py）。
     ports は、箱の 127.0.0.1 がこの機械と同じ OS（host.shared_loopback）で、箱の中どうしがつなぐポート。
     layers は (読むだけの場所, 書いた物を取っておく所)。書けたように見え、元は変わらず、次の箱でも続きが見える。
+    empty は、答えない共有フォルダなど、触らずに空で覆う場所（種類も調べない。調べるだけで止まるため）。
     env の値が None の物は、箱を起こす側の環境変数の値を使う。
     どの箱にも権限は無く、メモリとプロセスの数に上限がある。in_unit は、上限・停止・記録を、箱を起こす一時ユニットに任せる
     （箱の中身もそのユニットの cgroup に入る。Linux だけ）。
@@ -586,6 +587,8 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
     # notmpcopyup が無いと、podman は下にある中身を写してから覆う（隠したつもりの鍵が、そのまま読めた。2026-12-28）
     for path in hide:
         argv += ["-v", f"/dev/null:{path}:ro"] if path.is_file() else ["--tmpfs", f"{path}:rw,mode=755,notmpcopyup"]
+    for path in empty:
+        argv += ["--tmpfs", f"{path}:ro,mode=555,notmpcopyup"]
 
     def mount(source: Path, target: Path, mode: str) -> None:
         key = str(target)

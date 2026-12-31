@@ -108,6 +108,20 @@
 - 試験: `test_datahome.py`・`test_interrupted_work.py`・`test_sqlite_sync.py`・`test_leftovers_and_room.py`・`test_backup_external.py`・`test_backup_restore_scripts.py`、画面は `e2e/external-backup.spec.ts`。使い捨ての本体で実際に壊した（kill -9・鍵と data を退ける・置き場を満杯・外付けを外す・写しから戻す）。
 - 未確認: 本物の外付けと本番の data での写しの時間と大きさ、本物の停電、Linux での外付け、控え（standby）の機械でのバックアップ。合言葉を変えると新しい置き場に作り直す（前の置き場は人が消す）。
 
+## 2027-01-01 [共通] 守りの底上げの、評価で見つかった欠陥の直し
+
+- **Project Lab**: 答えない共有フォルダが `/home` の下にあると、ホームが丸ごと見えなくなっていた。親は見せ、切れた所だけを空で覆う。`/` のすぐ下の共有フォルダが答えないときも、開始が止まらない。
+- **復号の鍵**: 書き終えてから名前を付ける。初めての起動の途中で電源が切れても、空の `secret.key` が残らない。既にある鍵は上書きしない。
+- **環境変数**: `PIP_EXTRA_INDEX_URL`・`PIP_TRUSTED_HOST`・`UV_INDEX_URL`・`UV_DEFAULT_INDEX`・`LLAMA_ARG_*`・`PYTORCH_*` を部品へ渡す。`HF_TOKEN` は、使う部品が無いので渡さない。
+- **控えと交代**: 「開ける名前」の記録は機械ごとの物なので、写さない。
+- 試験: `test_project_lab_run_box.py`・`test_crypto_fernet_compat.py`・`test_part_env.py`・`test_known_hosts.py`・`test_standby_manifest.py`。
+- 未確認: 本物の切れた共有フォルダ（CIFS・NFS・sshfs）を、本物の箱で覆うこと。
+
+更新の案内（公開文にもこのまま使う）:
+
+> **自分のドメインで開いている人へ**: この版から、知らない名前で開かれた要求を断ります。更新の前に、`config.yaml` の `server.public_url` に、いつも開く住所（例 `https://deck.example.com`）を書いてください。
+> 書かずに更新して「この名前では開けません」と出たら、IP の番地か Tailscale の名前で開いてログインし、設定 › 更新と管理 ›「開ける名前」に足してください。番地・Tailscale・家の中の名前（`.local` など）で開いている人は、何もしなくて大丈夫です。
+
 ## 2026-12-31 [共通] 箱の上限・開ける名前の検査・部品へ渡す環境変数（守りの底上げ）
 
 約束と、止まる場面・直し方は `docs/security-model.md`「開ける名前」「作業の箱」「部品と依存」。

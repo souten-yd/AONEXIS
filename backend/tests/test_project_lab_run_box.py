@@ -79,7 +79,7 @@ def place(tmp_path, monkeypatch):
 @pytest.fixture
 def linux(monkeypatch, linux_host):
     monkeypatch.setattr(host, "tool", lambda name: f"/usr/bin/{name}")
-    monkeypatch.setattr(run_box, "whole_machine", lambda hide: [Path("/usr"), Path("/home")])
+    monkeypatch.setattr(run_box, "whole_machine", lambda hide: ([Path("/usr"), Path("/home")], []))
     monkeypatch.setattr(sandbox, "_rootfs", lambda: Path("/rootfs"))
 
 
@@ -104,7 +104,7 @@ def real(tables, place, monkeypatch):
     if reason:
         pytest.skip(f"ここでは箱を起こせない: {reason[:150]}")
     everything = run_box.whole_machine
-    monkeypatch.setattr(run_box, "whole_machine", lambda hide: [*everything(hide), place.area, Path(service.__file__).parents[2], Path(sys.prefix)])
+    monkeypatch.setattr(run_box, "whole_machine", lambda hide: ([*everything(hide)[0], place.area, Path(service.__file__).parents[2], Path(sys.prefix)], everything(hide)[1]))
     monkeypatch.setattr(run_box, "KEPT_ENV", ("PATH", "LANG"))
     rows: list[ProjectRun] = []
 
@@ -237,21 +237,56 @@ def test_the_environment_never_reaches_the_tool_outside_the_box(place, linux):
     assert not any(str(place.home / ".ssh") in a for a in argv)            # 無い場所は、覆う先を作れない
 
 
-def test_a_disconnected_shared_folder_is_left_out(monkeypatch, tmp_path):
-    """目的: 相手の機械が寝ていて答えない共有フォルダがあっても、実行の開始が止まらないこと。守る場所の中のディスクを、もう一度見せないこと。
-    評価: 答えない・答える・守る場所の中の 3 つのディスクがあるときの、見せる場所の一覧と、かかった時間。対象: run_box.whole_machine。
-    根拠: 推論 PC には、ときどき寝るゲーム PC の共有フォルダがつながっている。"""
-    top = next(p for p in sorted(Path("/").iterdir()) if p.name == "usr")
-    awake, asleep, inside = top / "bin", Path("/opt/asleep"), top / "lib"
-    monkeypatch.setattr(run_box.psutil, "disk_partitions", lambda all: [SimpleNamespace(mountpoint=str(p)) for p in (awake, asleep, inside, "/", "/proc/x")])
-    monkeypatch.setattr(run_box, "ANSWER_SECONDS", 0.2)
-    real_statvfs = os.statvfs
-    monkeypatch.setattr(run_box.os, "statvfs", lambda p: time.sleep(3) if p == asleep else real_statvfs(p))
+def sleeping(monkeypatch, disks: list, asleep: list[Path]) -> None:
+    """つながっているディスクと、そのうち答えない物を決める。答えない所は、種類を調べるだけでも止まる（本物と同じ）。"""
+    monkeypatch.setattr(run_box.psutil, "disk_partitions", lambda all: [SimpleNamespace(mountpoint=str(p)) for p in disks])
+    monkeypatch.setattr(run_box, "ANSWER_SECONDS", 0.3)
+    for name in ("statvfs", "stat", "lstat"):
+        real = getattr(os, name)
+
+        def slow(path, *args, real=real, **kw):
+            if isinstance(path, (str, os.PathLike)) and any(Path(path).is_relative_to(p) for p in asleep):
+                time.sleep(3)
+            return real(path, *args, **kw)
+
+        monkeypatch.setattr(os, name, slow)
+
+
+def test_a_disconnected_shared_folder_is_covered(monkeypatch):
+    """目的: 相手の機械が寝ていて答えない共有フォルダがあっても、実行の開始が止まらず、その親（/home など）は見えること。守る場所の中のディスクを、もう一度見せないこと。
+    評価: 答えない 2 つ（片方はもう片方の中）・その中の答える物・答える・守る場所の中の 5 つのディスクがあるときの、見せる場所と覆う場所と、かかった時間。
+    対象: run_box.whole_machine。根拠: ときどき寝る機械の共有フォルダを /home の下につなぐと、ホームが丸ごと消えていた。"""
+    top = Path("/usr")
+    awake, asleep, inside = top / "bin", top / "share", top / "lib"
+    sleeping(monkeypatch, [awake, asleep, asleep / "deep", inside, "/", "/proc/x"], [asleep])
     began = time.monotonic()
-    shown = run_box.whole_machine([inside])
+    shown, empty = run_box.whole_machine([inside])
     assert time.monotonic() - began < 2
-    assert top in shown and awake in shown and inside not in shown and asleep not in shown and Path("/opt") not in shown
+    assert top in shown and awake in shown and inside not in shown and asleep not in shown
+    assert empty == [asleep]
     assert not {Path("/proc"), Path("/run"), Path("/tmp"), Path("/dev")} & set(shown)
+
+
+def test_a_disconnected_folder_at_the_top_does_not_stop_the_start(monkeypatch):
+    """目的: / のすぐ下につないだ共有フォルダが答えなくても、開始が止まらず、ほかの場所は見えること。評価: 見せる場所と、かかった時間。
+    対象: run_box.whole_machine。根拠: すぐ下の場所だけ、時間を決めずに種類を調べていた。"""
+    sleeping(monkeypatch, [Path("/opt")], [Path("/opt")])
+    monkeypatch.setattr(run_box.Path, "iterdir", lambda self: iter([Path("/opt"), Path("/usr")]))
+    began = time.monotonic()
+    assert run_box.whole_machine([]) == ([Path("/usr")], [])
+    assert time.monotonic() - began < 2
+
+
+def test_the_covered_folder_is_never_touched(linux, place, monkeypatch):
+    """目的: 答えない場所を、触らずに空で覆うこと。評価: 箱の引数に覆いがあり、その場所を見せる指定は無く、作るのに時間が掛からない。
+    対象: run_box.tail・sandbox.container_argv。根拠: 覆う前に種類を調べると、そこで止まる。"""
+    gone = Path("/home/u/share")
+    sleeping(monkeypatch, [], [gone])
+    monkeypatch.setattr(run_box, "whole_machine", lambda hide: ([Path("/usr")], [gone]))
+    began = time.monotonic()
+    argv = run_box.tail("u", ["true"], project=place.project, cwd=place.project, environment={}, spec=place.area / "none")
+    assert time.monotonic() - began < 2
+    assert argv[argv.index(f"{gone}:ro,mode=555,notmpcopyup") - 1] == "--tmpfs" and not any(a.startswith(f"{gone}:{gone}") for a in argv)
 
 
 def test_without_a_box_a_run_is_refused_with_the_way_to_fix_it(tables, place, monkeypatch):

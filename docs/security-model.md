@@ -92,6 +92,7 @@ Cookie セッションのため、状態変更メソッド（POST/PATCH/PUT/DELE
 - ふつうのドメインは、`server.public_url` の名前と、覚えた名前（`data/known-hosts.json`、20 個まで）だけ。覚えるのは、設定の「開ける名前」で足したときと、
   管理者のログインが続いているブラウザがその名前で開いたとき（Cookie は名前ごとなので、向き先を変えた頁には付いて来ない）。後者は監査に `host.learned` で残る。
 - 止まる場面: 自分のドメインで、ログインの切れたブラウザから、更新の後にはじめて開いたとき。画面に理由と直し方が出る。番地か Tailscale の名前で開いて足すか、`server.public_url` に書く。
+  **この検査が入る版へ更新する前に**、自分のドメインを `config.yaml` の `server.public_url` に書いておけば止まらない（更新の後に初めて起きるときから効く）。更新の案内と公開文には、`implementation-status.md` の同じ版の「更新の案内」の文を使う。
 - 形の正しくない `Host` と、2 つ以上の `Host` は、いつでも断る。`Host` の無い要求（ブラウザは必ず付ける）は通す。
 - 見ない口: Cookie を読まずに自分の鍵か番号で守る口（`/hooks/`・`/llm/`・`/addon-runtime/`・`/companion/device/`・`/link/info`・`/link/pair`）と `/health`。
   `/llm/` を鍵なしで使える「手元」の判定は、別に loopback の名前だけを受ける（下の「手元の扱い」）。
@@ -196,11 +197,13 @@ OpenCode・担い手の CLI・スキル・ビルド・Lean・Project Lab は、L
   0 なら機械の 1/3 で最低 8 GB）。超えて止まったときは、上限のためだと画面に出す。Mac にはメモリの上限を掛ける仕組みが無い。
 - Project Lab の実行には、`data`・鍵・控えの写し・利用者の bus と `/run` のソケットを見せない。USB とシリアルは、設定で渡した物だけ。ホームへ直に書く控え（`~/.cache` など）は、プロジェクトごとの場所に分かれる。
   Ubuntu 24.04 など、AppArmor が利用者の名前空間を絞る OS では、systemd の利用者ユニットの場所の守り（`InaccessiblePaths` など）が黙って効かない。そこで、ユニットの中で同じ箱を起こす（`project_lab/run_box.py`）。
+  つないだ共有フォルダが答えない（相手の機械が寝ている）ときは、そこだけを空の読み取り専用で覆う。親（`/home` など）は見える。
 
 ## 部品と依存
 
 - 部品の導入（npm・pip・配布元のスクリプト・モデルのエンジン）には、環境変数を `features/part_env.py` で選んで渡す。PATH・中継・取得元・置き場・GPU の調整は渡し、
-  鍵の入る変数と、本体の起動の設定は渡さない。`HF_TOKEN`・`SSH_AUTH_SOCK` のほか、表に無い変数を頼りにしていた導入は失敗する。足すときは、この 1 か所へ足す。
+  鍵の入る変数と、本体の起動の設定は渡さない。pip と uv の追加の取得元、`LLAMA_ARG_*`・`PYTORCH_*` も渡す（鍵の名前の付く物は除く）。取得元の住所に名前と合言葉を書いていると部品にも見えるので、`PIP_CONFIG_FILE` の先のファイルか、合言葉の要らない住所を使う。
+  `HF_TOKEN` はどの部品にも渡さない（モデルは AONEXIS が取り、部品には手元のファイルを渡すので、使う部品が無い）。`HF_TOKEN`・`SSH_AUTH_SOCK` のほか、表に無い変数を頼りにしていた導入は失敗する。足すときは、この 1 か所へ足す。
 - まだ無い物（形だけ決めた。道具の取得が要るので、入れるときに利用者の許しをもらう）:
   - **lock**: `backend/requirements.txt` は人が直す元のまま残し、`uv pip compile --generate-hashes --universal --python-version 3.11` で `backend/requirements.lock` を作ってコミットする。
     導入と更新は `pip install --require-hashes -r requirements.lock` だけを使う。元を変えて lock を作り直し忘れたときは、試験で不合格にする。Mac の uv は今の固定版を使う。
