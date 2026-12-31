@@ -545,7 +545,7 @@ def test_each_kind_of_started_thing_is_stopped_its_own_way(two, monkeypatch):   
 
 def test_everything_started_side_by_side_is_stopped(two, monkeypatch):          # noqa: F811
     """何本も同時に端末を開いている最中に取り消す。1 本の控えが、並んで開いた物の控えを消さない。"""
-    from app.terminals.manager import manager
+    from app.terminals.manager import SessionStateError, manager
 
     real, made = manager.create_session, []
 
@@ -563,7 +563,13 @@ def test_everything_started_side_by_side_is_stopped(two, monkeypatch):          
             assert two.http.delete(f"/api/v1/addon-lending/{two.id}").status_code < 300
             assert all(one.result().status_code in (201, 403) for one in asked)
         assert made
-        until(lambda: not any(map(manager.session_exists, made)))
+        def gone() -> bool:
+            try:
+                return not any(map(manager.session_exists, made))
+            except SessionStateError:                      # 最後の端末が閉じて tmux が終わる瞬間は「確かめられない」。次に確かめる
+                return False
+
+        until(gone)
     finally:
         for one in made:
             manager.kill_session(one)
