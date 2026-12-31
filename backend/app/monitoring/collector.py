@@ -48,6 +48,16 @@ def point(s: dict[str, Any]) -> Point:
                  io.get("disk_read_bps", 0) + io.get("disk_write_bps", 0), power.get("total_watts_estimated") if measured is None else measured)
 
 
+def _pressure() -> dict[str, Any] | None:
+    """メモリの段（余裕・注意・危険）と、その理由。読めなくても監視を止めない。"""
+    try:
+        from app.resources import pressure
+
+        return pressure.status()
+    except Exception:  # noqa: BLE001
+        return None
+
+
 def net_memory(mem) -> dict[str, Any]:
     """RAM の正味の利用量（利用者の依頼 2026-11-17）。
 
@@ -134,6 +144,7 @@ class MetricsCollector:
                 "swap_total": swap.total,
                 "swap_used": swap.used,
                 "swap_percent": swap.percent,
+                "pressure": _pressure(),
             },
             "gpu": dict(gpu_sample) if gpu_sample else None,
             "io": {

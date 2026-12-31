@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 606 ファイル、7463 テスト（目的の未記入 7 ファイル）
+- backend: 607 ファイル、7477 テスト（目的の未記入 7 ファイル）
 - E2E: 264 spec、774 テスト
 
 ## backend（backend/tests）
@@ -1283,6 +1283,7 @@
 - `test_deep_progress_available_in_message_snapshot_without_socket`
 - `test_a_reply_cut_by_a_game_on_another_machine_is_made_again_once` — 目的: 返事を作っていた別の機械が途中で止まったとき（ゲームが始まった・切れた）、会話を失敗で終わらせず、その 1 回分だけを作り直す。
 - `test_sent_document_names_survive_reload_in_selection_order` — 画像と混在した PDF・同名テキストを履歴に残し、未選択と別会話の名前を含めない。
+- `test_a_reply_cut_by_memory_pressure_on_this_machine_is_made_again_once` — 目的: この機械がメモリ不足（危険の段）で使用中のモデルを降ろしたとき、切れた会話を、ゲームで止まったときと同じ道で 1 回だけ作り直す。
 
 ### backend/tests/test_chat_queue.py
 
@@ -5247,6 +5248,24 @@
 - `test_falls_back_to_psutil_when_meminfo_is_unreadable`
 - `test_mac_amount_and_percent_use_the_same_count` — 目的: Mac で、メモリの量と割合が同じ数え方（総量 − 使える残り）になること。
 
+### backend/tests/test_memory_pressure.py
+
+目的: メモリの圧迫の段（余裕・注意・危険）と、段に合わせて手放す順（Mac の常駐を、メモリ不足で落とさない）。 目的: - OS の知らせ・空き・スワップの増えから段を決める。上がるのはすぐ、余裕へ戻るのは静かな読みが 5 分続いてから（行ったり来たりしない）。 - 入口: 新しく載せてよい量は、空きから「余白と常駐の取り分の大きい方」を引いた量。危険の間は 0。 - 出口: 注意で 使っていない LLM → 本体の空き → GPU の補助、危険で 使用中の LLM → 本体が起こした重い子、の順に 1 つずつ。 本体が起こした子のうち、端末（tmux）の下は止めない。GPU と RAM が別の機械では、段を出すだけで何も手放さない。 - 圧迫の間は、優先度が負の Job を始めない。余裕へ戻ったら始める。まだ載せていない手元は、ほかの機械の後ろへ回す。 - 使用中の LLM を切った直後だけ、会話は 1 回分をやり直してよい（just_cut）。 評価: 段の移り変わり・手の順・Job の待ちと再開・候補の順が、決めた通りであること。 根拠: 2026-12-28 の実測（docs/design-mac-memory-and-storage.md）。常駐は合わせて 0.53 GB で、メモリ不足の原因は LLM（15 GB 級）と ほかのアプリの重なり。起動前の確認は「空き ≥ 重み + 1 GiB」だけで、載せた後の圧迫には何もしていなかった。 対象: file:backend/app/resources/pressure.py, file:backend/app/resources/devices.py, file:backend/app/models_mgmt/vram_gate.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/jobs/service.py, file:backend/app/platforms/macos.py, file:backend/app/platforms/linux.py
+
+- `test_stage_rises_at_once_and_returns_only_after_a_quiet_five_minutes`
+- `test_swap_growth_twice_in_a_row_is_caution_and_one_burst_is_not`
+- `test_room_keeps_the_larger_of_margin_and_resident_share_and_is_zero_in_danger`
+- `test_unified_room_for_a_model_subtracts_the_reserve`
+- `test_caution_lets_go_one_step_at_a_time_in_order_and_never_cuts`
+- `test_danger_goes_on_to_cut_the_model_and_stop_children_then_forgets_after_calm`
+- `test_a_machine_with_separate_vram_only_reports_the_stage`
+- `test_heavy_children_skip_the_terminal_tree`
+- `test_cut_marks_the_moment_only_when_a_model_was_stopped`
+- `test_background_jobs_wait_during_pressure_and_start_when_calm`
+- `test_unloaded_local_candidate_goes_behind_other_machines_during_pressure`
+- `test_linux_reads_psi_and_mac_maps_the_dispatch_levels`
+- `test_mac_reads_the_pressure_level_without_a_child_process`
+
 ### backend/tests/test_metrics_history.py
 
 目的: 目的: メトリクスの履歴（分・時の集計）を、期間に応じた粒度で返し、再計算が冪等なこと。 評価: 1 日分は生の粒度、期間に応じて分・時の粒度を選ぶ。時間集計の再計算を繰り返しても同じ結果。 対象: feature:system, file:backend/app/monitoring
@@ -5328,7 +5347,7 @@
 - `test_thinking_fits_what_each_catalog_model_accepts` — 目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
 - `test_effort_is_rounded_up_to_an_accepted_one` — 受けない強さは、頼まれた以上でいちばん近い物へ寄せる。無ければいちばん強い物。
 - `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
-- `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「空いている分」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
+- `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「載せてよい分（空きから余白と常駐の取り分を引いた量。resources/pressure）」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
 - `test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped` — Splash を選んでいても、止まっていて MLX が動いている間の内部の仕事は、載せ替えずに MLX が答える。どちらかが違えば Splash のまま。
 - `test_splash_comes_back_when_the_mlx_model_cannot_be_loaded` — 目的: MLX がモデルの読み込みに失敗したら、残ったサーバーを順番の中で止め、止めた Splash を戻す。載ったときは戻さない。
 - `test_a_second_request_joins_the_mlx_model_being_loaded` — 目的: 読み込みの途中に同じモデルへ来た 2 つ目は、載ったら使う。1 つ目が答えている途中でも、待たせず断らず、起動もし直さない。
@@ -12599,7 +12618,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 870・試験 8237・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
+- 試験ファイル 871・試験 8251・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 395 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13003,7 +13022,7 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 37 | 36 |
-| `ai-resources` | 9 | 13 |
+| `ai-resources` | 9 | 14 |
 | `alerts` | 2 | 17 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
@@ -13011,17 +13030,17 @@
 | `auth-access` | 15 | 80 |
 | `board` | 0 | 8 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 19 |
+| `diagnostics` | 3 | 20 |
 | `distributed-work` | 4 | 6 |
-| `features-registry` | 15 | 35 |
+| `features-registry` | 15 | 36 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 7 |
 | `knowledge` | 29 | 76 |
-| `llm-gateway` | 7 | 14 |
+| `llm-gateway` | 7 | 15 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 1 |
-| `models` | 22 | 149 |
+| `models` | 22 | 150 |
 | `news` | 3 | 36 |
 | `nexarch` | 7 | 55 |
 | `one-desk` | 6 | 0 |

@@ -129,6 +129,10 @@ class HostPlatform:
         """キャッシュの内訳まで含む利用量（監視の画面用）。内訳を持たない OS では None。"""
         return None
 
+    def memory_pressure(self) -> int | None:
+        """OS が知らせるメモリの圧迫: 0 = 普通・1 = 注意・2 = 危険。知らせを持たない・読めないときは None（空きの量だけで決める）。"""
+        return None
+
     def cpu_mhz(self) -> float | None:
         """今の CPU の周波数。取れなければ None（監視の全体を止めない）。"""
         import psutil
