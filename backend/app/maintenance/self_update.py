@@ -328,6 +328,7 @@ def _health_check() -> None:
     import httpx
     from app.http_tls import shared_ssl_context
     from app.config import get_config
+    from app.parts import lends
     port = get_config().server.port
     base = f"http://127.0.0.1:{port}"
     deadline = time.monotonic() + 60
@@ -337,6 +338,8 @@ def _health_check() -> None:
                 response = client.get(f"{base}/api/v1/health")
                 if response.status_code == 200 and response.json().get("ok") is True:
                     break
+                if response.headers.get("X-Node-Busy") in ("gaming", "streaming", "manual"):
+                    deadline = time.monotonic() + 60          # 番人が明け渡している。壊れたのではないので、終わるまで待つ
             except (httpx.HTTPError, ValueError, AttributeError):
                 pass
             time.sleep(1)
@@ -344,7 +347,7 @@ def _health_check() -> None:
             raise SelfUpdateError("更新後のAONEXISが正常応答しません")
         try:
             page = client.get(f"{base}/")
-            if page.status_code != 200 or 'id="root"' not in page.text:
+            if page.status_code != 200 or ('"form":"lend"' if lends() else 'id="root"') not in page.text.replace(": ", ":"):
                 raise SelfUpdateError("更新後の画面が配信されません")
             if client.get(f"{base}/api/v1/meta").status_code != 200:
                 raise SelfUpdateError("更新後の meta が応答しません")

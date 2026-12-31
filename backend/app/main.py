@@ -407,7 +407,7 @@ if parts.lends():
 
     @app.get("/", include_in_schema=False)
     def no_screen():
-        return JSONResponse({"detail": "この機械は貸す専用なので、画面はありません。つないだ機械の AONEXIS から使ってください"})
+        return JSONResponse({"form": "lend", "detail": "この機械は貸す専用なので、画面はありません。つないだ機械の AONEXIS から使ってください"})
 elif DIST.is_dir():
     app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
 

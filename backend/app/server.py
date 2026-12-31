@@ -12,6 +12,7 @@ from typing import Any
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
 
+from app import guarded
 from app.config import get_config
 from app.platforms import host as platform_host
 from app.maintenance import memory_guard, signal_origin
@@ -52,6 +53,9 @@ def main() -> None:
     cfg = get_config()
     host = os.environ.get("CONTROL_DECK_HOST") or cfg.server.host
     port = int(os.environ.get("CONTROL_DECK_PORT") or cfg.server.port)
+    if guarded.active():
+        guarded.serve(log_level="info", log_config=log_config(), timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS)
+        return
     uvicorn.run("app.main:app", host=host, port=port, log_level="info", log_config=log_config(),
                 timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS)
 

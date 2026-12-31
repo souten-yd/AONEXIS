@@ -143,7 +143,7 @@ class LinuxPlatform(HostPlatform):
         return ""
 
     def web_active(self, run: Callable[..., str]) -> bool:
-        return run(["systemctl", "--user", "show", "-p", "MainPID", "--value", WEB_SERVICE], check=False).strip() == str(os.getpid())
+        return run(["systemctl", "--user", "show", "-p", "MainPID", "--value", WEB_SERVICE], check=False).strip() in (str(os.getpid()), str(os.getppid()))      # 親は番人（guard/）
 
     def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
         run(["systemctl", "--user", "restart", WEB_SERVICE], timeout=120)

@@ -57,6 +57,7 @@
 #   ./deck.sh sandbox ...  開発用の軽量サンドボックス（new|list|status|shell|exec|opencode|mirror-start|mirror-stop|allow-load|destroy）。箱は pod の中で、本番へは LLM の中継だけ届く
 #   ./deck.sh searxng [update]    SearXNG を直接導入し管理アプリ登録（検索時に自動起動）
 #   ./deck.sh rustxng             RustXNG（版固定）を直接導入し管理アプリ登録（使うかは設定で選ぶ）
+#   ./deck.sh guard <status|off|on>  番人（ゲーム中は AONEXIS を落とす）の様子・手で「使わない」・元に戻す
 #   ./deck.sh update-prepare    明示的なControlDeck本体更新の依存導入・UIビルド（内部用）
 #   ./deck.sh feature <status|install|update|enable|disable|uninstall> [feature-id]
 #                                オプション機能を明示的に管理（通常起動では自動導入しない）
@@ -355,12 +356,18 @@ ensure_playwright_browser() {
   fi
 }
 
+# 貸す専用の形（server.form: lend）か。画面・端末の道具・特権 helper を使わないので、Node.js も sudo も要らない（docs/design-one-code.md）
+lends() {
+  [ "$(cd "$REPO_ROOT/backend" && "$VENV/bin/python" -c 'from app.parts import lends; print(lends())' 2>/dev/null)" = True ]
+}
+
 ensure_ready() {
   check_root
   check_python
   ensure_venv
   load_database_env
   ensure_config
+  if lends; then ensure_linger; ensure_admin; return; fi
   ensure_frontend
   ensure_linger
   ensure_admin
@@ -410,6 +417,10 @@ export_cache_paths() {
            "$PLAYWRIGHT_BROWSERS_PATH" "$HF_HOME" 2>/dev/null || true
 }
 
+guarded() {
+  [ "$(cd "$REPO_ROOT/backend" && "$VENV/bin/python" -c 'from app.config import get_config; print(get_config().guard.enabled)' 2>/dev/null)" = True ]
+}
+
 install_web_unit() {
   local prod; prod="$(production_root)"
   if [ -n "$prod" ] && [ "$REPO_ROOT" != "$prod" ]; then
@@ -424,6 +435,10 @@ install_web_unit() {
   sed -e "s|@REPO_ROOT@|$REPO_ROOT|g" \
       -e "s|@DATA_MOUNT@|$mount_point|g" \
       "$REPO_ROOT/deploy/systemd/control-deck-web.service.in" > "$unit_tmp"
+  if guarded; then                             # 番人（guard/）から起こす。起動の前の検査も番人がする（AONEXIS が壊れても番人は動く）
+    sed -i -e '/^ExecStartPre=.*validate-env-file/d' \
+        -e "s|^ExecStart=.*|ExecStart=$VENV/bin/python -I $REPO_ROOT/guard/aonexis_guard.py run|" "$unit_tmp"
+  fi
   chmod 0644 "$unit_tmp"
   mv "$unit_tmp" "$unit_dir/$SERVICE.service"
   systemctl --user daemon-reload
@@ -488,7 +503,7 @@ cmd_start() {
 
 cmd_service() {
   ensure_ready
-  install_hw_helper || true
+  lends || install_hw_helper || true
   install_web_unit
   systemctl --user enable --now "$SERVICE.service"
   # 既にactiveの場合も、更新したbackend/frontend/unitを確実に反映する。
@@ -1232,6 +1247,12 @@ cmd_rustxng() {
   exec bash "$REPO_ROOT/scripts/setup-rustxng.sh" "$@"
 }
 
+# 番人（ゲーム中は AONEXIS を落とす。docs/design-one-code.md）。off = 手で「使わない」・on = 元に戻す・status = 今の様子
+cmd_guard() {
+  check_root
+  exec "$(existing_python)" -I "$REPO_ROOT/guard/aonexis_guard.py" "${1:-status}"
+}
+
 # Only called from an explicitly requested ControlDeck updater worker.
 # Installing dependencies and rebuilding here is intentional; never from server startup.
 cmd_update_prepare() {
@@ -1239,6 +1260,7 @@ cmd_update_prepare() {
   check_python
   ensure_venv
   ensure_config
+  if lends; then return; fi
   ensure_node
   (cd "$REPO_ROOT/frontend" && npm ci --silent --no-fund --no-audit)
   sha256sum "$REPO_ROOT/frontend/package-lock.json" | cut -d' ' -f1 > "$REPO_ROOT/frontend/node_modules/.deck-lock-stamp"
@@ -1346,6 +1368,7 @@ case "${1:-start}" in
   rustxng) shift; cmd_rustxng "$@" ;;
   feature) shift; cmd_feature "$@" ;;
   update-prepare) shift; cmd_update_prepare "$@" ;;
+  guard) shift; cmd_guard "$@" ;;
   plugin)  shift; cmd_plugin "$@" ;;
   ext)     shift; cmd_ext "$@" ;;
   -h|--help|help)
