@@ -162,7 +162,7 @@ FEATURES: tuple[Feature, ...] = (
     _f("self-update", "AONEXIS の更新・保守", "system", "本体の更新・バックアップ・watchdog・承認・開発の関門（dev-check・サンドボックス）",
        api=["/system/control-deck-update", "/system/self-status", "/system/backup", "/system/backups", "/system/platform", "/system/approvals"],
        code=[_B + "maintenance/**", _B + "database/**", _F + "features/approvals/**", _F + "features/settings/UpdateHistory.tsx", _F + "features/settings/ExternalBackup.tsx",
-             _B + "datahome.py", _B + "sqlite_sync.py"],
+             _B + "datahome.py", _B + "sqlite_sync.py", _B + "sqlite_look.py"],
        docs=["development-release-policy.md", "POLICY-autonomous-development.md", "runbook-service-hangs.md", "feature-boot-restore-*.md", "ROADMAP.md",
              "implementation-status.md", "requirements.md", "ISSUES.md", "test-catalog.md", "design-test-harness.md"]),
     _f("standby", "控えと交代", "system", "もう 1 台の AONEXIS を控え（ミラー）にして写しを送り、止まったら交代し、直ったら戻す",

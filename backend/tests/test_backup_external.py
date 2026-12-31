@@ -10,6 +10,7 @@
 """
 from __future__ import annotations
 
+import base64
 import os
 import sqlite3
 import time
@@ -221,7 +222,7 @@ def test_the_schedule_waits_for_the_quiet_hours_and_does_not_hammer(home, monkey
     night = datetime(2026, 12, 28, 3, 0).timestamp()
     noon = datetime(2026, 12, 28, 12, 0).timestamp()
     assert backup.due(night) == "run"                                          # まだ 1 つも無い
-    backup._save(last={"ok": True, "good_at": noon - 86400, "at": noon - 86400})
+    backup._save(last={"ok": True, "good_at": noon - 86400, "at": noon - 86400}, set_at=noon - 86400)
     assert backup.due(noon) == ""                                              # 24 時間たったが、昼は待つ
     assert backup.due(night + 86400) == "run"
     assert backup.due(noon + 13 * 3600) == "run"                               # 36 時間を過ぎたら、時刻を待たない
@@ -232,6 +233,10 @@ def test_the_schedule_waits_for_the_quiet_hours_and_does_not_hammer(home, monkey
     assert backup.due(night) == "drill"                                        # 30 日たてば、戻す練習
     backup._save(drill={"ok": True, "at": night - 86400})
     assert backup.due(night) == ""
+    backup._save(drill={"ok": False, "at": night - 86400})
+    assert backup.due(night) == "drill"                                        # 落ちた練習は、次の写しの後にもう一度
+    backup._save(drill={"ok": False, "at": night - 1800})
+    assert backup.due(night) == ""                                             # 写しがまだなら、続けて叩かない
 
 
 def test_a_failed_scheduled_copy_notifies_and_does_not_raise(home, monkeypatch):
@@ -242,6 +247,161 @@ def test_a_failed_scheduled_copy_notifies_and_does_not_raise(home, monkeypatch):
     result = backup.tick()
     assert result["ran"] == "run" and result["ok"] is False
     assert len(told) == 1 and "外付け" in told[0][1]
+
+
+# ---- 2026-12-31 の別の組の評価で見つかった欠陥（根拠はどれも同じ。直す前は落ちる）
+
+def _blocks(home) -> list:
+    return sorted((path for path in home.drive.rglob("blocks/*/*") if path.is_file()), key=lambda path: (-path.stat().st_size, path.name))
+
+
+def test_a_cut_off_block_is_written_again_without_being_told(home):
+    """目的: 途中で切れた塊（0 バイト・半分）を、名前があるだけで使い回して「成功」と記録し続けない。
+    評価: 変わっていないファイルの塊と、変わったファイルが指す塊の両方を切り詰め、次の回の後に全部戻せる事を見る。対象: backup._whole・_run。"""
+    backup.set_phrase()
+    backup.run()
+    root, key = backup.store_root(), backup._key()
+    names = {row[0]: backup._split(row[5]) for row in backup.read_copy(root, key, backup.copies(root)[0])[1]}
+    backup._block_path(root, names[f"chat-uploads/{SECRET_NAME}/a.bin"][-1]).write_bytes(b"")          # 変わっていないファイル
+    last = backup._block_path(root, names["control-deck.db"][-1])
+    last.write_bytes(last.read_bytes()[:100])
+    with closing(sqlite3.connect(home.data / "control-deck.db")) as db:                                # 最後の塊は変わらない書き方
+        db.execute("UPDATE t SET body = ? WHERE id = 1", (os.urandom(3000),))
+        db.commit()
+    assert backup.run()["new_bytes"] > 0
+    backup.restore_to(root, key, home.tmp / "back")
+    assert (home.tmp / "back/data/chat-uploads" / SECRET_NAME / "a.bin").read_bytes() == SECRET_TEXT * 40_000
+
+
+def test_the_drill_throws_away_broken_blocks_and_the_next_copy_repairs_them(home, monkeypatch):
+    """目的: 大きさが同じまま壊れた塊（ディスクの劣化）を、毎月見つけるだけで終わらせず、次の回に直す。
+    評価: 2 つの塊の 1 ビットを変え、練習が個数つきで落ち、塊が無くなり、次の回が書き直して、予定がもう一度練習を選び、合格する事を見る。
+      外付けが抜けただけのときは、塊を捨てない。対象: backup._unreadable・_discard・drill・due。"""
+    backup.set_phrase()
+    backup.run()
+    broken = _blocks(home)[:2]
+    for block in broken:
+        body = bytearray(block.read_bytes())
+        body[500] ^= 1
+        block.write_bytes(body)
+    monkeypatch.setattr(external_drive, "mounted", lambda _drive: False)
+    with pytest.raises(backup.BackupError):
+        backup._discard(home.drive / "AONEXIS/backups" / broken[0].parents[2].name, [block.name for block in broken])
+    monkeypatch.setattr(external_drive, "mounted", lambda _drive: True)
+    assert all(block.exists() for block in broken)
+    with pytest.raises(backup.BackupError, match="2 個が、壊れている"):
+        backup.drill()
+    assert not any(block.exists() for block in broken)
+    time.sleep(1.1)
+    assert backup.run()["new_bytes"] > 0 and all(block.exists() for block in broken)
+    assert backup.due() == "drill"
+    assert backup.drill()["ok"] is True and backup.due() == ""
+
+
+def test_the_drill_accepts_a_copy_made_after_the_key_was_replaced(home):
+    """目的: 役の交代でこの機械の鍵が替わった後、戻せる写しに毎月「鍵が違います」と言わない。どの鍵でも開けない写しは、今までどおり見つける。
+    評価: 鍵を 2 回替え（前の鍵は secret-previous.key に 1 行ずつ残る）、写しと練習が合格する事と、前の鍵が写しに無ければ落ちる事を見る。対象: backup._drill_key。"""
+    from cryptography.fernet import Fernet
+
+    backup.set_phrase()
+    first = backup.keystore.unseal(backup.settings()["key"])
+    old, older = Fernet.generate_key(), Fernet.generate_key()
+    backup._save(key=Fernet(older).encrypt(first.encode()).decode())
+    head = lambda **keys: {"keys": {name: base64.b64encode(value).decode() for name, value in keys.items()}}  # noqa: E731
+    now = Fernet.generate_key()
+    assert backup._drill_key(head(**{"secret.key": now, "secret-previous.key": old + b"\n" + older + b"\n"})) is True
+    assert backup._drill_key(head(**{"secret.key": now, "secret-previous.key": old})) is False
+
+
+def test_plain_leftovers_of_a_crash_are_swept_but_not_a_running_copy(home):
+    """目的: 写しの途中で落ちたとき、平文の DB が内蔵に残り続けない。動いている写しの物は消さない。
+    評価: 残り物を置き、動いている間（錠）は残り、終わっていれば手入れが消す事を見る。ほかの物の一時の置き場には触らない。
+    対象: backup.sweep_work, file:backend/app/maintenance/service.py（LEFTOVERS）。"""
+    from app.maintenance import service
+
+    for name in ("backup-0123", "backup-drill-0123", "other"):
+        (home.data / "tmp" / name).mkdir(parents=True)
+        (home.data / "tmp" / name / "db").write_bytes(b"SQLite format 3\x00")
+    with backup._lock:
+        assert service.LEFTOVERS["backup_work"]() == 0
+    assert service.LEFTOVERS["backup_work"]() == 2
+    assert [path.name for path in (home.data / "tmp").iterdir()] == ["other"]
+
+
+def test_a_full_drive_is_cleaned_first_and_the_kept_copies_stay(home, monkeypatch):
+    """目的: 外付けが満杯になっても、いらない塊を片付けて自分で回復する。残すと決めた世代は減らさない。片付けても足りなければ、分かる文で止まる。
+    評価: 置ける量に限りのある外付けを装い（書く所で ENOSPC）、前に落ちた回の塊で埋まった形から 1 回で写しが出来る事、前の日の写しが残って戻せる事、
+      空きが作れないときは写しを消さずに落ちる事を見る。対象: backup._run（put）・prune。"""
+    import errno
+
+    limit = {"bytes": 1 << 60}
+    real = backup._put
+
+    def small_drive(path, data):
+        if sum(item.stat().st_size for item in _on_drive(home)) + len(data) > limit["bytes"]:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        real(path, data)
+
+    monkeypatch.setattr(backup, "_put", small_drive)
+    backup.set_phrase()
+    backup.run()
+    root, key = backup.store_root(), backup._key()
+    [first] = backup.copies(root)
+    yesterday = (datetime.strptime(first, "%Y%m%d-%H%M%S") - timedelta(days=1)).strftime("%Y%m%d-%H%M%S")
+    head = backup._open(key, (root / "copies" / f"{first}.copy").read_bytes(), first.encode())
+    (root / "copies" / f"{yesterday}.copy").write_bytes(backup._seal(key, head, yesterday.encode()))
+    (root / "copies" / f"{first}.copy").unlink()
+    for number in range(4):                                                    # 前に落ちた回の塊
+        name = f"{number:064x}"
+        real(backup._block_path(root, name), os.urandom(BLOCK))
+    limit["bytes"] = sum(item.stat().st_size for item in _on_drive(home)) + 1000
+    (home.data / "chat-uploads" / SECRET_NAME / "b.bin").write_bytes(os.urandom(2 * BLOCK + 9))
+    made = backup.run()
+    assert set(backup.copies(root)) == {yesterday, made["copy"]}
+    backup.restore_to(root, key, home.tmp / "new")
+    backup.restore_to(root, key, home.tmp / "old", name=yesterday)
+    limit["bytes"] = sum(item.stat().st_size for item in _on_drive(home)) + 1000
+    (home.data / "chat-uploads" / SECRET_NAME / "c.bin").write_bytes(os.urandom(2 * BLOCK))
+    with pytest.raises(backup.BackupError, match="いっぱい"):
+        backup.run()
+    assert set(backup.copies(root)) == {yesterday, made["copy"]} and "いっぱい" in backup.settings()["last"]["error"]
+    backup.restore_to(root, key, home.tmp / "again")
+
+
+def test_a_clock_that_went_back_does_not_stop_the_schedule_or_drop_the_new_copy(home, monkeypatch):
+    """目的: 時計が進んでいた間の記録で、時計が追いつくまで写しも練習も止まらない。戻った後に作った写しが「古い物」として先に消えない。
+    評価: 記録と写しの名前を 29 日先にし、予定が動く事と、次の写しがいちばん新しい名前になって残る事を見る。対象: backup.due・_copy_name。"""
+    backup.set_phrase()
+    now, real = time.time(), time.time
+    monkeypatch.setattr(backup.time, "time", lambda: now + 29 * 86400)
+    ahead = backup.run()["copy"]
+    monkeypatch.setattr(backup.time, "time", real)
+    noon = datetime.now().replace(hour=12, minute=0).timestamp()
+    assert backup.due(noon) == "run"
+    made = backup.run()["copy"]
+    assert made > ahead and backup.copies(backup.store_root())[0] == made
+    backup._save(drill={"ok": True, "at": now + 29 * 86400})
+    assert backup.due() == "drill"
+
+
+def test_the_plain_copy_goes_to_ram_where_there_is_room(home, monkeypatch, tmp_path):
+    """目的: 変わった DB の平文の写しを、入るなら RAM に作り、内蔵への書き込みを減らす（Linux）。入らなければ data の中。どちらも後に残さない。外付けには置かない。
+    評価: RAM の置き場と空きを差し替え、選ぶ場所と、写しの後に何も残らない事を見る。対象: backup._work_dir。"""
+    from app.platforms.base import Memory
+
+    ram = tmp_path / "ram"
+    ram.mkdir()
+    free = {"v": 64 << 30}
+    monkeypatch.setattr(type(backup.host), "ram_dir", ram)
+    monkeypatch.setattr(type(backup.host), "memory", lambda _self: Memory(total=free["v"], available=free["v"]))
+    assert backup._work_dir(1 << 20).parent == ram / "control-deck"
+    assert backup._work_dir(20 << 30).parent == home.data / "tmp"
+    backup.set_phrase()
+    backup.run()
+    assert (ram / "control-deck").is_dir() and not any((ram / "control-deck").iterdir())
+    assert not (home.data / "tmp").exists()
+    free["v"] = 1 << 20
+    assert backup._work_dir(1 << 20).parent == home.data / "tmp"
 
 
 def test_the_api_returns_the_phrase_once_and_needs_the_permission(home, admin_client, client):

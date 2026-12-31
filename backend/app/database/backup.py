@@ -10,6 +10,10 @@
   1 回分の写しは、目録（道・大きさ・塊の名前）を暗号化した `copies/<時刻>.copy` の 1 ファイル。変わっていないファイルは読みもしない。
   SQLite は一貫した写しを作ってから分ける（ページの位置が変わらないので、変わった所だけが新しい塊になる）。
 - 作ったときに確かめる: SQLite の写しは `quick_check`、書いた塊は読み直して開く。
+- 前に書いた塊は、大きさが合うときだけ使い回す（途中で切れた物・0 バイトの物は書き直す）。大きさが同じまま壊れた塊は、毎月の戻す練習が
+  見つけて捨てる。次の回が書き直し、その後にもう一度練習する。
+- 外付けが満杯なら、残すと決めた世代はそのままで、どの写しからも指されない塊と古い写しを先に消して、1 回だけ書き直す。
+- 平文の一時の写しは外付けへ置かない。Mac は中身を共有した写し（APFS）、Linux は入るなら RAM に作り、内蔵へ書く量を減らす（_work_dir）。
 - 世代: 毎日の物を 7、毎週の物を 4。どの目録からも指されなくなった塊を消す。
 - 戻すときは、動いているデータを上書きしない。空のフォルダへ広げる（restore_to）。入れ替える手順は docs/setup-and-operations.md。
 - 戻す練習（drill）: 全部の塊を開けるかを確かめ、小さい DB は実際に広げて `quick_check` と件数と鍵を見る。本番の data には触らない。
@@ -22,6 +26,7 @@
 from __future__ import annotations
 
 import base64
+import errno
 import hashlib
 import hmac
 import json
@@ -35,7 +40,7 @@ import threading
 import time
 import uuid
 from collections.abc import Callable, Iterator
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -44,14 +49,18 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from app import external_drive
 from app.config import data_dir
+from app.elapsed import since
 from app.jsonfile import write_json
+from app.platforms import host
 from app.security import keystore
+from app.sqlite_look import is_sqlite
 from app.standby import manifest
 
 logger = logging.getLogger("control_deck.backup")
 
 SCHEMA = "aonexis-backup/1"
 BLOCK = 1024 * 1024
+SEAL_BYTES = 12 + 16                   # 封じた塊が、中身より大きい分（nonce と印）
 SCRYPT = {"n": 2 ** 15, "r": 8, "p": 1}
 KEEP_DAILY, KEEP_WEEKLY = 7, 4
 EVERY_SECONDS = 20 * 3600              # 前の写しからこれだけたち、静かな時刻なら作る
@@ -61,7 +70,7 @@ DRILL_SECONDS = 30 * 86400
 DRILL_DB_BYTES = 512 * 1024 ** 2       # 戻す練習で、実際に広げて確かめる DB の大きさの上限（大きい物は塊を開けるかだけ）
 MIN_PHRASE = 12
 WRITE_WAIT = 30.0
-SQLITE_HEAD = b"SQLite format 3\x00"
+FULL = (errno.ENOSPC, errno.EDQUOT)
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # まぎらわしい字（0 O 1 I）を除く
 
 # この機械だけのバックアップには入れる、機械ごとの物（控えへは写さない。manifest の own の行のうち、作り直せない小さい物）。
@@ -187,6 +196,29 @@ def _block_path(root: Path, name: str) -> Path:
     return root / "blocks" / name[:2] / name
 
 
+def _whole(root: Path, name: str, length: int) -> bool:
+    """中身が length バイトの塊が、外付けに大きさどおりにあるか（名前だけを見ると、途中で切れた塊を使い回し続ける）。"""
+    try:
+        return _block_path(root, name).stat().st_size == length + SEAL_BYTES
+    except OSError:
+        return False
+
+
+def _split(names: str) -> list[str]:
+    """目録の中の、つないだ塊の名前（64 字ずつ）。"""
+    return [names[i:i + 64] for i in range(0, len(names), 64)]
+
+
+def _discard(root: Path, names: list[str]) -> None:
+    """開けない塊を捨てる。残すと、次の回が「もうある」と見て書き直さない。外付けが見えないだけのときは触らない。"""
+    store_root()                                               # 見えない・書けないなら、ここで BackupError
+    for name in names:
+        try:
+            _block_path(root, name).unlink(missing_ok=True)
+        except OSError as exc:
+            logger.warning("開けない塊を捨てられません（%s…）: %s", name[:12], exc)
+
+
 def _put(path: Path, data: bytes) -> None:
     def write() -> None:
         path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -215,14 +247,6 @@ def _read_block(root: Path, key: bytes, name: str) -> bytes:
 
 
 # ------------------------------------------------------------ 写す物
-def _is_sqlite(file: Path) -> bool:
-    try:
-        with file.open("rb") as stream:
-            return stream.read(16) == SQLITE_HEAD
-    except OSError:
-        return False
-
-
 def _own_files(folder: Path, path: str) -> Iterator[tuple[str, Path]]:
     with os.scandir(folder) as found:
         entries = sorted(found, key=lambda entry: entry.name)
@@ -249,7 +273,7 @@ def sources(skipped: list[str]) -> Iterator[tuple[str, Path, str]]:
             mode = found.lstat().st_mode
             files = [(path, found)] if stat.S_ISREG(mode) else _own_files(found, path) if stat.S_ISDIR(mode) else []
             for name, file in files:
-                yield name, file, "db" if _is_sqlite(file) else "files"
+                yield name, file, "db" if is_sqlite(file) else "files"
 
 
 def _signature(path: Path) -> list[int]:
@@ -259,6 +283,50 @@ def _signature(path: Path) -> list[int]:
 
 
 # ------------------------------------------------------------ 作る
+def _ram_works() -> Path | None:
+    return host.ram_dir / "control-deck" if host.ram_dir else None
+
+
+def _work_dir(size: int, prefix: str = "backup-") -> Path:
+    """平文の一時の写し（size バイト）を置く、まだ無いフォルダ。RAM の置き場がある OS で、空きの 1/4 に収まるなら RAM。ほかは data の中。"""
+    ram, memory = _ram_works(), host.memory()
+    if ram and memory and size * 4 <= memory.available:
+        try:
+            if shutil.disk_usage(ram.parent).free >= size * 2:
+                return ram / f"{prefix}{uuid.uuid4().hex}"
+        except OSError:
+            pass
+    return data_dir() / "tmp" / f"{prefix}{uuid.uuid4().hex}"
+
+
+def sweep_work() -> int:
+    """落ちた回の、平文の一時の写しを消す（毎時の手入れと起動のすぐ後。maintenance/service.py の LEFTOVERS）。動いている間は触らない。"""
+    if not _lock.acquire(blocking=False):
+        return 0
+    removed = 0
+    try:
+        for folder in (data_dir() / "tmp", _ram_works()):
+            for old in folder.glob("backup-*") if folder else ():
+                if old.is_dir() and not old.is_symlink():
+                    shutil.rmtree(old, ignore_errors=True)
+                    removed += not old.exists()
+    finally:
+        _lock.release()
+    return removed
+
+
+def _copy_name(root: Path, made: float) -> str:
+    """写しの名前（作った時刻）。時計が戻っていたら、前の写しの 1 秒後にする（古い名前にすると、作ったばかりの写しが先に消え、戻すときに前の物を選ぶ）。"""
+    when = datetime.fromtimestamp(made).replace(microsecond=0)
+    for name in copies(root):
+        try:
+            when = max(when, datetime.strptime(name, "%Y%m%d-%H%M%S") + timedelta(seconds=1))
+            break                                              # 新しい順なので、読める最初の 1 つでよい
+        except ValueError:
+            continue
+    return when.strftime("%Y%m%d-%H%M%S")
+
+
 def run(progress: Callable[[str, int, int], None] | None = None) -> dict[str, Any]:
     """1 回分の写しを作る。結果は設定の last に残る。失敗は BackupError（last にも残す）。"""
     if not _lock.acquire(blocking=False):
@@ -285,13 +353,35 @@ def _run(progress: Callable[[str, int, int], None]) -> dict[str, Any]:
         raise BackupError(reason)
     root = store_root(key)
     state = settings()
+    using: set[str] = set()                                    # この回の目録が指す塊（満杯の片付けで消さない）
+    cleared = False
+
+    def put(path: Path, data: bytes) -> None:
+        nonlocal cleared
+        try:
+            _put(path, data)
+        except OSError as exc:
+            if exc.errno not in FULL:
+                raise
+            if not cleared:                                    # 片付けは写しを作った後なので、満杯だといつまでも進まない。先に 1 回だけ片付ける
+                cleared = True
+                logger.warning("外付けがいっぱいです。残すと決めた写しはそのままで、いらない塊を先に片付けます")
+                prune(root, key, using=using, grace=0)
+                try:
+                    _put(path, data)
+                    return
+                except OSError as again:
+                    if again.errno not in FULL:
+                        raise
+            raise BackupError("外付けのディスクがいっぱいです。空きを作ると、次の回に続きから作ります（残っている写しは、そのまま戻せます）") from exc
+
     head_path = root / "backup.json"
     if not head_path.is_file():
-        _put(head_path, json.dumps({"schema": SCHEMA, "salt": state["salt"], "scrypt": SCRYPT, "check": key_check(key)}).encode())
+        put(head_path, json.dumps({"schema": SCHEMA, "salt": state["salt"], "scrypt": SCRYPT, "check": key_check(key)}).encode())
     seen_path = data_dir() / "backup-seen.json"
     known = keystore.read_json(seen_path).get("files") or {}
     seen: dict[str, Any] = {}
-    work = data_dir() / "tmp" / f"backup-{uuid.uuid4().hex}"
+    work: Path | None = None
     skipped: list[str] = []
     lines: list[str] = []
     total = new_bytes = 0
@@ -308,7 +398,7 @@ def _run(progress: Callable[[str, int, int], None]) -> dict[str, Any]:
             except OSError:
                 continue                                   # 並べている間に消えた
             held = known.get(path)
-            if held and held[0] == signature and all(_block_path(root, held[2][i:i + 64]).is_file() for i in range(0, len(held[2]), 64)):
+            if held and held[0] == signature and all(_whole(root, name, min(BLOCK, int(held[1]) - i * BLOCK)) for i, name in enumerate(_split(held[2]))):
                 size, names = int(held[1]), held[2]
             else:
                 reading = file
@@ -316,9 +406,11 @@ def _run(progress: Callable[[str, int, int], None]) -> dict[str, Any]:
                     from app.knowledge.backup import BackupError as SnapshotError
                     from app.knowledge.backup import snapshot_sqlite
 
-                    work.mkdir(parents=True, exist_ok=True, mode=0o700)
+                    if work is not None:                       # 大きさに合わせて置き場を選び直す。前の写しはもう要らない
+                        shutil.rmtree(work, ignore_errors=True)
+                    work = _work_dir(info.st_size)
+                    work.mkdir(parents=True, mode=0o700)
                     reading = work / "db"
-                    reading.unlink(missing_ok=True)
                     try:
                         snapshot_sqlite(file, reading, check=True)       # 一貫した写し + quick_check
                     except (SnapshotError, sqlite3.Error) as exc:
@@ -328,8 +420,9 @@ def _run(progress: Callable[[str, int, int], None]) -> dict[str, Any]:
                     with reading.open("rb") as stream:
                         while data := stream.read(BLOCK):
                             name = _block_name(key, data)
-                            if not _block_path(root, name).is_file():
-                                _put(_block_path(root, name), _seal(key, data, bytes.fromhex(name)))
+                            using.add(name)
+                            if not _whole(root, name, len(data)):
+                                put(_block_path(root, name), _seal(key, data, bytes.fromhex(name)))
                                 fresh.append(name)
                                 new_bytes += len(data)
                             parts.append(name)
@@ -340,27 +433,49 @@ def _run(progress: Callable[[str, int, int], None]) -> dict[str, Any]:
                 seen_signature = _signature(file)
                 if seen_signature == signature:                # 読んでいる間に変わった物は、次も読み直す
                     seen[path] = [signature, size, names]
+            using.update(_split(names))
             if held and path not in seen and held[0] == signature:
                 seen[path] = held
             mode = info.st_mode & 0o755 if path.startswith(manifest.PROJECTS) else 0o600 | info.st_mode & 0o100
             lines.append(json.dumps([path, size, mode, int(info.st_mtime), kind, names], ensure_ascii=False))
             total += size
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
     progress("確かめています", len(listed), len(listed))
-    for name in fresh:                                         # 書いた塊を読み直して開く
-        _read_block(root, key, name)
+    if bad := _unreadable(root, key, fresh):                   # 書いた塊を読み直して開く
+        raise BackupError(f"書いたばかりの塊 {len(bad)} 個を、読み直すと開けません。外付けのディスクが壊れかけているかもしれません（塊は捨てたので、次の回が書き直します）")
     made = time.time()
     head = {"schema": SCHEMA, "made_at": made, "files": len(lines), "bytes": total, "skipped": skipped[:50], "unknown": manifest.unknown()[:20],
             "keys": _machine_keys()}
-    name = datetime.fromtimestamp(made).strftime("%Y%m%d-%H%M%S")
+    name = _copy_name(root, made)
     body = (json.dumps(head, ensure_ascii=False) + "\n" + "\n".join(lines)).encode()
-    _put(root / "copies" / f"{name}.copy", _seal(key, body, name.encode()))
+    put(root / "copies" / f"{name}.copy", _seal(key, body, name.encode()))
     read_copy(root, key, name)                                 # 目録も読み直して開く
     write_json(seen_path, {"files": seen}, indent=None)
     removed = prune(root, key)
     logger.info("バックアップを作りました: %s（%d 件・%.1f MB、新しく書いた分 %.1f MB）", name, len(lines), total / 1e6, new_bytes / 1e6)
     return {"copy": name, "good_at": int(made), "files": len(lines), "bytes": total, "new_bytes": new_bytes, "removed_copies": removed, "skipped": len(skipped)}
+
+
+def _unreadable(root: Path, key: bytes, names: list[str], progress: Callable[[str, int, int], None] = lambda *_: None) -> list[str]:
+    """開けない塊を探して捨て、その名前を返す。一時の読み損ないで捨てないよう、2 回読む。"""
+    bad = []
+    for number, name in enumerate(names):
+        if number % 64 == 0:
+            progress("写しを開いています", number, len(names))
+        for _ in range(2):
+            try:
+                _read_block(root, key, name)
+                break
+            except BackupError as exc:
+                reason = exc
+        else:
+            logger.warning("開けない塊: %s", reason)
+            bad.append(name)
+    if bad:
+        _discard(root, bad)
+    return bad
 
 
 def _machine_keys() -> dict[str, str]:
@@ -405,8 +520,9 @@ def kept(names: list[str]) -> set[str]:
     return {*list(days.values())[:KEEP_DAILY], *list(weeks.values())[:KEEP_WEEKLY]}
 
 
-def prune(root: Path, key: bytes) -> int:
-    """古い写しと、どの写しからも指されなくなった塊を消す。開けない目録が 1 つでもあれば、塊は消さない。"""
+def prune(root: Path, key: bytes, *, using: set[str] | frozenset[str] = frozenset(), grace: float = 3600) -> int:
+    """古い写しと、どの写しからも指されなくなった塊を消す。開けない目録が 1 つでもあれば、塊は消さない。
+    grace は、書いたばかりの塊（次の目録が指すかもしれない）を残す秒数。書いている途中で呼ぶときは、使う塊を using で渡して 0 にする。"""
     names = copies(root)
     keep = kept(names)
     removed = 0
@@ -414,19 +530,19 @@ def prune(root: Path, key: bytes) -> int:
         if name not in keep:
             (root / "copies" / f"{name}.copy").unlink(missing_ok=True)
             removed += 1
-    used: set[str] = set()
+    used: set[str] = set(using)
     try:
         for name in keep:
             for row in read_copy(root, key, name)[1]:
-                used.update(row[5][i:i + 64] for i in range(0, len(row[5]), 64))
+                used.update(_split(row[5]))
     except BackupError:
         logger.warning("開けない目録があるので、古い塊は消しません")
         return removed
-    cutoff = time.time() - 3600                               # 書いたばかりの塊は、次の目録が指すかもしれない
+    now = time.time()
     for folder in (root / "blocks").glob("*"):
         for block in folder.iterdir():
             try:
-                if block.name not in used and block.stat().st_mtime < cutoff:
+                if block.name not in used and since(block.stat().st_mtime, now) >= grace:
                     block.unlink()
             except OSError:
                 continue
@@ -479,8 +595,8 @@ def restore_to(root: Path, key: bytes, dest: Path, *, name: str | None = None, o
         target.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "wb") as stream:
-            for i in range(0, len(names_hex), 64):
-                stream.write(_read_block(root, key, names_hex[i:i + 64]))
+            for block in _split(names_hex):
+                stream.write(_read_block(root, key, block))
         if target.stat().st_size != _size:
             raise BackupError(f"戻した物の大きさが目録と違います（{path}）")
         os.chmod(target, int(mode) & 0o755 or 0o600)
@@ -517,11 +633,11 @@ def check_database(path: Path) -> dict[str, Any]:
 
 
 def drill(progress: Callable[[str, int, int], None] | None = None) -> dict[str, Any]:
-    """戻す練習。いちばん新しい写しの全部の塊を開けるかを確かめ、小さい DB は一時の置き場へ広げて quick_check・件数・鍵を見る。"""
+    """戻す練習。いちばん新しい写しの全部の塊を開けるかを確かめ（開けない塊は捨てて、次の回に書き直させる）、小さい DB は一時の置き場へ広げて quick_check・件数・鍵を見る。"""
     if not _lock.acquire(blocking=False):
         raise BackupError("バックアップが動いています")
     started, progress = time.time(), progress or (lambda *_: None)
-    work = data_dir() / "tmp" / f"backup-drill-{uuid.uuid4().hex}"
+    work: Path | None = None
     try:
         key = _key()
         root = store_root(key)
@@ -529,11 +645,11 @@ def drill(progress: Callable[[str, int, int], None] | None = None) -> dict[str, 
         if not names:
             raise BackupError("写しがまだありません")
         head, rows = read_copy(root, key, names[0])
-        blocks = sorted({row[5][i:i + 64] for row in rows for i in range(0, len(row[5]), 64)})
-        for number, name in enumerate(blocks):
-            if number % 64 == 0:
-                progress("写しを開いています", number, len(blocks))
-            _read_block(root, key, name)
+        blocks = sorted({name for row in rows for name in _split(row[5])})
+        if bad := _unreadable(root, key, blocks, progress):
+            raise BackupError(f"写しの中の塊 {len(blocks)} 個のうち {len(bad)} 個が、壊れているか足りません。次のバックアップで書き直し、もう一度確かめます")
+        small = [row for row in rows if row[4] == "db" and row[1] <= DRILL_DB_BYTES]
+        work = _work_dir(sum(row[1] for row in small), "backup-drill-")
         found = restore_to(root, key, work, name=names[0], only=lambda row: row[4] == "db" and row[1] <= DRILL_DB_BYTES)
         key_ok = _drill_key(head)
         result = {"ok": key_ok, "at": int(time.time()), "seconds": round(time.time() - started, 1), "copy": names[0], "blocks": len(blocks),
@@ -544,23 +660,30 @@ def drill(progress: Callable[[str, int, int], None] | None = None) -> dict[str, 
     except BackupError as exc:
         _save(drill={**{k: v for k, v in settings()["drill"].items() if k == "good_at"}, "ok": False, "at": int(time.time()), "error": str(exc)})
         raise
+    except OSError as exc:
+        text = f"戻す練習を続けられません（{exc.strerror or exc}）"
+        _save(drill={**{k: v for k, v in settings()["drill"].items() if k == "good_at"}, "ok": False, "at": int(time.time()), "error": text})
+        raise BackupError(text) from exc
     finally:
-        shutil.rmtree(work, ignore_errors=True)
+        if work is not None:
+            shutil.rmtree(work, ignore_errors=True)
         _lock.release()
 
 
 def _drill_key(head: dict[str, Any]) -> bool:
-    """写しの中の鍵で、この機械の封じた値（バックアップの鍵そのもの）を開けるか。"""
+    """写しの中の鍵で、この機械の封じた値（バックアップの鍵そのもの）を開けるか。役の交代で鍵が替わった後は、前の鍵で封じたままの値もある。"""
     from cryptography.fernet import Fernet, InvalidToken
 
-    sealed, saved = settings()["key"], (head.get("keys") or {}).get(manifest.KEY)
-    if not saved:
+    sealed, saved = settings()["key"], head.get("keys") or {}
+    if manifest.KEY not in saved:
         return not (data_dir() / manifest.KEY).is_file()
-    try:
-        Fernet(base64.b64decode(saved).strip()).decrypt(sealed.encode())
-        return True
-    except (InvalidToken, ValueError):
-        return False
+    for one in (line for value in saved.values() for line in base64.b64decode(value).split()):       # secret-previous.key は 1 行に 1 本
+        try:
+            Fernet(one).decrypt(sealed.encode())
+            return True
+        except (InvalidToken, ValueError):
+            continue
+    return False
 
 
 # ------------------------------------------------------------ 予定と状態
@@ -570,12 +693,12 @@ def due(now: float | None = None) -> str:
     if not state["enabled"] or not state["key"]:
         return ""
     now = time.time() if now is None else now
-    good = float(state["last"].get("good_at") or 0)
-    tried = float(state["last"].get("at") or 0)
-    since = now - good
-    if since >= OVERDUE_SECONDS or (since >= EVERY_SECONDS and datetime.fromtimestamp(now).hour in QUIET_HOURS):
-        return "run" if now - tried >= 3000 or state["last"].get("ok") else ""       # 失敗の直後に、続けて叩かない
-    if good and now - float(state["drill"].get("at") or state["set_at"] or 0) >= DRILL_SECONDS:
+    last, tried = state["last"], state["drill"]
+    age = since(last.get("good_at"), now)                      # 時計が戻って「未来」になった記録は、無い物として扱う
+    if age >= OVERDUE_SECONDS or (age >= EVERY_SECONDS and datetime.fromtimestamp(now).hour in QUIET_HOURS):
+        return "run" if last.get("ok") or since(last.get("at"), now) >= 3000 else ""       # 失敗の直後に、続けて叩かない
+    if last.get("good_at") and (since(tried.get("at") or state["set_at"], now) >= DRILL_SECONDS
+                                or tried.get("ok") is False and last["good_at"] > float(tried.get("at") or 0)):      # 落ちた練習は、次の写しの後にもう一度
         return "drill"
     return ""
 

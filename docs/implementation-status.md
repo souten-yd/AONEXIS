@@ -85,6 +85,19 @@
 - **黙って待たせない・背景では起こさない**: 様子を出せる Job の無い頼み（ワークフロー・委任・CLI）は、ゲームで止まったら待たずに理由と次の手を返す。人が待っていない背景の依頼（背景の印・ニュースと自動の更新の用途）は、眠っている機械を起こさない（`node_router.mark_background`。試験 `test_node_wake.py`）。
 - 未確認・未実装: 本物の機械の眠りと Wake-on-LAN・本物のハブ・眠りの後の GPU（設計 6 節）。番人が AONEXIS ごと落とす明け渡し（別の組）。OpenCode・CLI が推論だけ借りている回の、送り始めた後の引き継ぎ。Mac の「止めないで」の印（`pmset`）。電源の確認の画面の E2E。
 
+## 2027-01-01 [共通][Linux] 外付けへの写しが自分で直る・内蔵へ書く量を減らす・待つ起動が落とされない（別の組の評価）
+
+決まりと残りは `docs/design-resilience-and-security.md` 3.2 の「直した事」。
+
+- **壊れた塊**（`database/backup.py`）: 使い回す前に大きさを見る。大きさが同じまま壊れた塊は、戻す練習が捨て、次の回が書き直し、その後にもう一度練習する。書いた直後に開けない塊も捨てる。
+- **満杯**: 残すと決めた世代はそのままで、いらない塊を先に片付けて 1 回だけ書き直す。足りなければ理由を出して止まる。
+- **鍵の交代の後の練習**は、前の鍵も試す。**時計が戻っても**予定が止まらず、新しい写しがいちばん新しい名前になる（`app/elapsed.py`）。
+- **平文の一時の写し**: 落ちて残った物を、起動の後と毎時に消す（`LEFTOVERS` の `backup_work`）。Mac は中身を共有した写し（`snapshot_sqlite`。控えの写しとナレッジの写しにも効く）、Linux は空きの 1/4 に収まれば RAM。実測（この Mac・300 MB の DB・`-wal` に 0.8 MB ほど）: 内蔵へ書いた量は 299.8 MB → 3.3 MB。
+- **起動の待ち**（`datahome.py`）: data や鍵が見えない間、systemd に `EXTEND_TIMEOUT_USEC` を 5 秒ごとに送り、起動の上限で落とされない。
+- **DB の錠**（`app/sqlite_look.py`）: 動いている DB を同じプロセスで直に開いて閉じると、SQLite の錠が外れる。app 全体を洗い、バックアップの DB の判定と、控えの受け取り（`standby/incoming.py`）の 2 か所を直した。残り: ワークフローの DB のノードが利用者の SQLite を使っている最中に、Files・写しなどが同じファイルを読む場合（AONEXIS の DB ではない。使っている間だけ）。
+- 試験: `test_backup_external.py`・`test_datahome.py`（足した分）、`test_sqlite_snapshot.py`・`test_elapsed.py`・`test_sqlite_locks.py`（新しい）。直す前に落ちる事を確かめた。
+- 未確認: 本物の systemd での待ち、本物の外付けの満杯と劣化、Linux の RAM の置き場での実測。
+
 ## 2026-12-28 [共通][Linux] 切断・再起動・停電に耐える（R1〜R3）
 
 設計は `docs/design-resilience-and-security.md`。戻し方は `docs/setup-and-operations.md`「バックアップから戻す」。
