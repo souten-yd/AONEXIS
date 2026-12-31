@@ -308,6 +308,21 @@ def _short_model_turn():
 
 
 @pytest.fixture(autouse=True)
+def _memory_stage_only_from_the_test():
+    """メモリの段（resources/pressure）を、試験が渡した読みだけで決める。裏で動き続けるアプリの 2 秒ごとの見張りは、
+    別の試験が差し替えた空き（0 GB など）を読んで「危険」にし、次の試験のモデルの起動を断る（2027-01-01、CI で 3 件）。
+    段が変わっていれば、次の試験へ持ち越さない。monkeypatch は使わない（上と同じ理由）。"""
+    from app.resources import pressure
+
+    original = pressure.read
+    pressure.read = lambda: None
+    yield
+    pressure.read = original
+    if pressure.stage() != pressure.EASY:
+        pressure.reset()
+
+
+@pytest.fixture(autouse=True)
 def _fresh_feature_cache():
     """feature 一覧の覚え書きを test をまたいで持ち越さない。
 
