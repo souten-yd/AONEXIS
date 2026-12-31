@@ -133,7 +133,6 @@ async def run_save_file(call: dict, *, conv_id: str) -> tuple[str, dict]:
     url = str(arguments_of(call).get("url") or "").strip()[:4000]
     record = {"name": SAVE_FILE, "url": save.shown(url) if url else ""}
     kinds = {".pdf"} | (save.TEXT & attachments._TEXT_SUFFIXES)  # noqa: SLF001
-    cut = ""
     try:
         base = data_dir() / "tmp"
         base.mkdir(parents=True, exist_ok=True)
@@ -148,8 +147,6 @@ async def run_save_file(call: dict, *, conv_id: str) -> tuple[str, dict]:
             if len(re.findall(r"[\ufffd\x00-\x08\x0e-\x1a\x7f-\x9f]", content)) > 2 + len(content) / 200:
                 raise save.SaveError("文字コードが分からず、読めない文字が多くあります。保存しません", "unreadable")
             kept = await attachments._save_text(conv_id, name, content.encode())  # noqa: SLF001
-            if len(content) > attachments.MAX_TEXT_CHARS:
-                cut = f"長いので、先頭の {attachments.MAX_TEXT_CHARS:,} 字だけを保存しました（全体は {len(content):,} 字。利用者へ伝えてください）。"
     except ExternalResearchBlocked as exc:
         return str(exc), {**record, "error": "blocked"}
     except (save.SaveError, egress.EgressRejected) as exc:
@@ -160,7 +157,7 @@ async def run_save_file(call: dict, *, conv_id: str) -> tuple[str, dict]:
         return f"保存できませんでした: {exc.detail}", {**record, "error": "unreadable"}
     link = f"原本を開くリンク（答えにそのまま入れる）: [{re.sub(r'[][]', '', name)}](/api/v1/chat/conversations/{conv_id}/attachments/{kept['id']})。" if kept.get("pages") else ""
     return (f"「{name}」（{saved.size / 1024:,.0f} KB{'・%d ページ' % kept['pages'] if kept.get('pages') else ''}）を、この会話の資料として保存しました。"
-            f"{cut}{link}{kept.get('note') or '次の発言から、この資料について聞けます。'}"), {**record, "file": name, "bytes": saved.size}
+            f"{link}{kept.get('note') or '次の発言から、この資料について聞けます。'}"), {**record, "file": name, "bytes": saved.size}
 
 
 HF_MODELS = "huggingface_models"

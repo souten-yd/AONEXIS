@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 582 ファイル、7086 テスト（目的の未記入 7 ファイル）
+- backend: 583 ファイル、7093 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -1290,6 +1290,17 @@
 - `test_the_body_is_checked_whatever_its_content_type_says` — 目的: 本文の種類の書き方で関所を抜けられない。評価: どの書き方でも、他の人の文書はごみ箱へ移らない。
 - `test_nested_values_form_fields_and_indirect_references_are_checked` — 目的: 入れ子の中・フォームの欄・抽出とリンクの番号からも、他の人の会話へ届かない。
 - `test_a_request_with_too_many_values_is_refused_before_they_are_looked_up` — 目的: 値を大量に並べた要求で、関所の調べ物だけに時間を使わせない。根拠: 2026-12-23 の再評価（数に上限が無く、参照の数だけ DB を開いた）。
+
+### backend/tests/test_chat_text_attachments.py
+
+目的: テキストの添付が、黙って途中で切れずに AI へ届くこと。 目的: 添付した HTML・CSV などを、開発モードでは全文のファイルとして作業フォルダへ置いて場所と総量を伝え、普通の会話では切ったら総量を書く。 評価: 置いたファイルが元のバイト列と同じ・依頼の文にパスと文字数と行数・冒頭だけの時は「全 N 文字のうち先頭 M 文字」・同名や書き換え後に上書きしない・リンクをたどらない。 対象: api:POST /api/v1/chat/conversations/{conv_id}/attachments, file:backend/app/workflows/chat_attachments.py, file:backend/app/workflows/pdf_import.py 根拠: 2026-12-31 開発モードで 90 KB の index.html を添付すると、AI が「本文は途中まで・ワークスペースにも無い」と答えて進まなかった。
+
+- `test_code_turn_gets_the_whole_file_and_later_sessions_still_find_it`
+- `test_four_files_share_the_inline_room_and_all_are_placed`
+- `test_same_name_and_edited_copies_are_never_overwritten`
+- `test_links_and_path_tricks_stay_inside_the_project`
+- `test_plain_chat_says_how_much_was_cut`
+- `test_upload_over_the_search_limit_says_so_and_keeps_the_whole_file`
 
 ### backend/tests/test_chat_tools.py
 
@@ -6511,6 +6522,7 @@
 - `test_same_pdf_is_kept_once_and_summarised_for_research`
 - `test_pages_are_placed_in_the_project_once`
 - `test_links_in_the_project_are_not_followed` — プロジェクトはモデルが書ける。リンクを置かれても箱の外へ書かない。
+- `test_a_cut_excerpt_says_how_much_there_is` — 目的: 冒頭だけを渡すときに、AI が資料はそこで終わりだと思わない（2026-12-31 の添付の不具合）。
 
 ### backend/tests/test_pdfium_threads.py
 
@@ -12029,7 +12041,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7817・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 841・試験 7824・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12421,7 +12433,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
-| `workflows` | 36 | 92 |
+| `workflows` | 36 | 93 |
 
 試験の無い機能: `memory`
 
