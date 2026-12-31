@@ -70,6 +70,7 @@ def _end_resume_or_cancel(job_id: str) -> None:
         _resuming.discard(job_id)
 
 
+MEMORY_WAIT = "memory_pressure"      # wait_reason: メモリの圧迫で始めていない（resources/pressure）
 TERMINAL_STATUSES = ("succeeded", "failed", "canceled")
 
 
@@ -971,7 +972,7 @@ def chat_cancel_outcome(job: Job) -> tuple[str, str]:
 
 
 def kick() -> None:
-    """待たせていた Job を始める（メモリの段が余裕へ戻ったとき）。"""
+    """待たせていた Job を始める（メモリの段が下がったとき）。"""
     _dispatch()
 
 
@@ -980,21 +981,26 @@ def _dispatch() -> None:
     from app.resources import pressure
 
     waiting = []            # 種類ごとの上限・メモリの圧迫で待つ物。順番を変えずに戻す
-    hold = pressure.holds_background()      # メモリが足りない間は、裏の仕事（優先度が負。導入・一括の処理）を始めない
     while _running_count < MAX_CONCURRENT and _pending:
         entry = heapq.heappop(_pending)
         _, _, job_id, runner = entry
         job = _jobs.get(job_id)
         if job is None or job.status != "queued":
             continue
-        if hold and job.priority < 0:
+        if job.priority < 0 and pressure.holds_background(asked=job.owner_user_id is not None):      # 裏の仕事（導入・一括の処理）
             waiting.append(entry)
+            if job.wait_reason != MEMORY_WAIT:
+                job.wait_reason = MEMORY_WAIT
+                _notify_job(job)
+                _schedule_progress_db(job)
             continue
         if job.kind in _max_active:
             slow = [j.kind for j in _jobs.values() if j.kind in _max_active and j.status == "running"]
             if slow.count(job.kind) >= _max_active[job.kind] or len(slow) >= MAX_CONCURRENT - 1:
                 waiting.append(entry)
                 continue
+        if job.wait_reason == MEMORY_WAIT:
+            job.wait_reason = None
         job.status = "running"
         _running_count += 1
         _notify_job(job)
