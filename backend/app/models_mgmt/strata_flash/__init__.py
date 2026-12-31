@@ -53,11 +53,12 @@ def command(alias: str, cfg: dict) -> list[str]:
         source /= Path(PACKS[model][2][0]).name  # 先頭ファイルで同じフォルダの別量子化と区別する
     # IQ2_XXS では繰り返し使う専門家を GPU に入れ替える。他の版は固定配置を維持。
     promote = "3" if model == "iq2_xxs" else "0"
+    lookup = ["--lookup", "3"] if model == "iq2_xxs" and cfg.get("drafting") == "auto" else []
     return [str(binary()), "--model", str(source), "--host", "127.0.0.1",
             "--port", str(cfg["port"]), "--served-model-name", alias, "--gpus", "1",
             "--ctx", str(int(cfg["context"][:-1]) * 1024),
             "--kv", {"int8": "q8_0", "q4_0": "q4_0"}[cfg["kv"]],
-            "--promote", promote, "--expert-profile", "off", "--mtp", "0"]
+            "--promote", promote, "--expert-profile", "off", "--mtp", "0", *lookup]
 
 
 def launch_record(alias: str) -> Path:

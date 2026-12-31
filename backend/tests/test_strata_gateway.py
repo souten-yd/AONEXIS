@@ -615,6 +615,10 @@ def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path, m
         assert args[args.index("--host") + 1] == "127.0.0.1"
         assert args[args.index("--ctx") + 1] == "32768"
         assert args[args.index("--kv") + 1] == "q8_0"
+        if model == "iq2_xxs":
+            assert args[args.index("--lookup") + 1] == "3"
+        else:
+            assert "--lookup" not in args
         assert args[args.index("--promote") + 1] == ("3" if model == "iq2_xxs" else "0")
         assert args[args.index("--mtp") + 1] == "0"
         assert args[args.index("--expert-profile") + 1] == "off"
@@ -623,7 +627,12 @@ def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path, m
 
     monkeypatch.setattr(flash, "start", launch)
     cfg = strata_gateway.save_instance("mf", family=flash.FAMILY, model=model, port=18097)
-    assert cfg["vision"] == cfg["drafting"] == "off"
+    assert cfg["vision"] == "off"
+    assert cfg["drafting"] == ("auto" if model == "iq2_xxs" else "off")
+    assert "--lookup" not in flash.command("mf", dict(cfg, drafting="off"))
+    assert "--lookup" not in flash.command("mf", {k: v for k, v in cfg.items() if k != "drafting"})
+    with pytest.raises(strata_gateway.StrataGatewayError):
+        strata_gateway.save_instance("mf2", family=flash.FAMILY, model=model, port=18098, drafting="mtp")
     assert not strata_gateway._start("mf", explicit=False)[0]
     assert not active
     assert strata_gateway.start_instance("mf") == (True, "")

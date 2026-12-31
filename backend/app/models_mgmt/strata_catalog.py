@@ -243,8 +243,9 @@ _FAMILIES: tuple[Family, ...] = (
             Quantization("iq2_xs", "IQ2_XS（Xylolabs）", 138.2, 128.8, maker="Xylolabs"),
             Quantization("mxfp4", "MXFP4 / FP8（Mistral 公式）", 258.3, None, maker="mistralai")),
            "Linux・AMD ROCm 開発環境用。初回に専用エンジンをビルドし、既定のライブラリへ取得します。"
-           "文章のみ・同時に 1 件。GGUF は AVX2・F16C・FMA 必須。メモリに収まらない分は SSD から読みます。",
-           kv=("int8", "q4_0"), drafting=("off",)),
+           "文章のみ・同時に 1 件。GGUF は AVX2・F16C・FMA 必須。メモリに収まらない分は SSD から読みます。"
+           "先読みの自動設定は IQ2_XXS でのみ n-gram を使います。",
+           kv=("int8", "q4_0"), drafting=("auto", "off")),
     # Strata 0.2.25 の inclusionAI Ling-3.2-Air（専用エンジン strata-ling32・画像も読む・ビルドは 1 つ）。
     Family("ling-3.2-air", "inclusionAI Ling-3.2-Air", "Ling-3.2-Air",
            "other", True, (Quantization("sq-96", "SQ-96", 88.7, 86.5, metal_gb=98.1),),

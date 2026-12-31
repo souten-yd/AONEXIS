@@ -411,8 +411,10 @@ def save_instance(alias: str, *, family: str, model: str,
         raise StrataGatewayError("コンテキストまたはポートがサポート範囲外です")
     if family == strata_flash.FAMILY:
         if model_path or parallel != 1 or vision not in {"on", "off"} or drafting not in {"auto", "off"}:
-            raise StrataGatewayError("Flash は目録から取得する文章専用モデルです。同時実行数は 1、先読みはオフです")
-        vision, drafting = "off", "off"
+            raise StrataGatewayError("Flash は目録から取得する文章専用モデルです。同時実行数は 1、先読みは自動またはオフです")
+        vision = "off"
+        if model != "iq2_xxs":
+            drafting = "off"
     model_path = _validate_model_path(model_path) if model_path else ""
     if model_path:
         check_runnable(family, Path(model_path))
