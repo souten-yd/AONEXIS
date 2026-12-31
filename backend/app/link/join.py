@@ -13,7 +13,7 @@ import asyncio
 import logging
 import secrets
 import socket
-from collections.abc import Iterable
+from collections.abc import Collection, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 from weakref import WeakValueDictionary
@@ -25,6 +25,7 @@ from app.link import offer
 from app.link.offer import SCHEMA
 from app.models_mgmt import node_pair, nodes
 from app.models_mgmt.node_pair import PairError
+from app.security.permits import digest
 from app.web_collector import egress
 
 logger = logging.getLogger("control_deck.link")
@@ -71,9 +72,16 @@ def _base(root: str, addresses: list[str]) -> str:
     return nodes.normalize_url(root + nodes.AONEXIS_LLM, addresses)
 
 
-def _known(base: str, instance: str) -> dict | None:
-    """もう登録してある、同じ AONEXIS（住所を変えてつなぎ直したときも、2 台目にしない）。"""
-    return nodes.node_for_url(base) or next((n for n in nodes.list_nodes() if instance and n.get("instance") == instance), None)
+def _known(base: str, addresses: list[str], instance: str, proven: Collection[str] = ()) -> dict | None:
+    """もう登録してある、同じ AONEXIS。instance は名乗りなので、それだけでは同じ機械にしない（別の機械が、前の登録の名前のまま入れ替われる）。
+    住所が前と重なるか、前の許可を知っていると確かめた機械（proven。住所を変えてつなぎ直したとき）だけ。"""
+    here = {urlsplit(base).hostname, *addresses}
+
+    def same(node: dict) -> bool:
+        return node["id"] in proven and bool(remote.permission(node)) or bool(instance) and node.get("instance") == instance and not here.isdisjoint(
+            {urlsplit(node["base_url"]).hostname, *(node.get("linked") or ())})
+
+    return nodes.node_for_url(base) or next((node for node in nodes.list_nodes() if same(node)), None)
 
 
 def _through_agent(root: str, addresses: list[str]) -> dict | None:
@@ -105,7 +113,7 @@ async def look(text: str, label: str = "", address: str = "") -> tuple[dict | No
     if status != 200 or not isinstance(body, dict) or body.get("schema") != SCHEMA:
         return None, ""
     agent, instance = _through_agent(root, addresses), str(body.get("instance") or "")[:64]
-    known = _known(_base(root, addresses), instance)
+    known = _known(_base(root, addresses), addresses, instance)
     lent = next(iter(lending.lent_to(lambda one: offer.instance_of(one) == instance)), None)
     return {"via": "aonexis", "host": text, "label": label, "name": str(body.get("name") or label or text)[:60],
             "kind": str(body.get("os") or "linux")[:20], "profile": "", "version": str(body.get("version") or "")[:30],
@@ -176,19 +184,19 @@ def _register(base: str, addresses: list[str], given: dict[str, Any], before: di
     return nodes.get(before["id"]) or before
 
 
-async def _tell(place: dict, given: dict[str, Any], method: str, timeout: float = TIMEOUT) -> httpx.Response:
+async def _tell(place: dict, given: dict[str, Any], method: str, timeout: float = TIMEOUT, **more: Any) -> httpx.Response:
     """相手に、これから登録する（PUT）・使い始めた（GET）・やめる（DELETE）と伝える。"""
     base = place["base_url"]
     async with nodes.http_client(place, base, timeout=timeout) as client:
         return await client.request(method, f"{base}/lend/borrowers/me",
-                                    headers={"Authorization": f"Bearer {given['api_key']}", remote.SECRET_HEADER: given["secret"]})
+                                    headers={"Authorization": f"Bearer {given['api_key']}", remote.SECRET_HEADER: given["secret"]}, **more)
 
 
-async def _settle(place: dict, given: dict[str, Any]) -> dict[str, Any]:
-    """相手の仮の許可を、本物にしてもらう。"""
+async def _settle(place: dict, given: dict[str, Any], known: list[str]) -> dict[str, Any]:
+    """相手の仮の許可を、本物にしてもらう。known は、持っている前の許可の印（lending.proof）。"""
     for left in reversed(range(SETTLE_TRIES)):
         try:
-            response = await _tell(place, given, "PUT")
+            response = await _tell(place, given, "PUT", json={"known": known})
             break
         except httpx.HTTPError as exc:
             if not left:
@@ -228,11 +236,14 @@ async def enter(root: str, addresses: list[str], given: dict[str, Any], username
     async with turn:
         try:
             async with asyncio.timeout(wait):
-                me = await _settle(place, given)
+                held = {name: digest(old) for name, old in (await asyncio.to_thread(remote.held)).items()}
+                me = await _settle(place, given, [lending.proof(old, given["secret"], "borrower") for old in held.values()][-64:])
+                answered = me.get("known") if isinstance(me.get("known"), list) else []
+                proven = {name for name, old in held.items() if lending.proof(old, given["secret"], "lender") in answered}
         except BaseException:
             await asyncio.shield(_leave(place, given))
             raise
-        saving = asyncio.create_task(asyncio.to_thread(_save, place, given, me, username))
+        saving = asyncio.create_task(asyncio.to_thread(_save, place, given, me, username, proven))
         try:
             node = await asyncio.shield(saving)
         except Exception as exc:
@@ -249,9 +260,9 @@ async def enter(root: str, addresses: list[str], given: dict[str, Any], username
     return node
 
 
-def _save(place: dict, given: dict[str, Any], me: dict[str, Any], username: str) -> dict:
+def _save(place: dict, given: dict[str, Any], me: dict[str, Any], username: str, proven: Collection[str]) -> dict:
     """登録と許可を書く。片方だけ書けたら、元へ戻す。"""
-    before = _known(place["base_url"], offer.instance_of(given["instance_id"]))
+    before = _known(place["base_url"], place["linked"], offer.instance_of(given["instance_id"]), proven)
     lent, node = remote.permission(before) if before else {}, None
     try:
         node = _register(place["base_url"], place["linked"], given, before, username)

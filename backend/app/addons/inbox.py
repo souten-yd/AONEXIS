@@ -439,7 +439,7 @@ async def _fill(part: _Part, fetch: Fetch) -> None:
             await _io(part, part.create)
         held, cut = bytearray(), None
         try:
-            async for chunk in response.aiter_bytes():
+            async for chunk in response.aiter_raw():          # 圧縮は開かない（_head も断る）
                 held += chunk
                 if part.done + len(held) > record["size"]:
                     raise _Broken

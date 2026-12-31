@@ -263,6 +263,20 @@ def test_a_different_machine_at_the_address_is_not_registered(host):
     assert [path for _, path, _, _ in host.mac.seen] == ["/link/info"] and nodes.list_nodes() == []
 
 
+def test_a_machine_that_claims_to_be_another_does_not_take_its_place(host):
+    """前から使っている機械の見分け（instance_id）を名乗る別の機械が、番号でつながり、逆向きも頼む。前の登録の名前・宛先・鍵も、前の許可も変わらない。"""
+    host.wire.places |= {"100.64.0.7": host.mac.host}
+    old = host.link()
+    assert give(old, [{"url": "http://100.64.0.7:8765", "address": "100.64.0.7"}]).status_code == 200
+    [before] = nodes.list_nodes()
+    host.mac.knows.clear()                                                                      # ここから、答えるのは別の機械
+    fake = host.link()
+    assert give(fake, api_key="k" * 24, secret="s" * 43).status_code == 200
+    assert len(nodes.list_nodes()) == 2 and nodes.api_key_of(nodes.get(before["id"])) == KEY
+    assert (nodes.get(before["id"])["base_url"], nodes.get(before["id"])["linked"]) == (before["base_url"], ["100.64.0.7"])
+    assert me(old).status_code == 200 and me(fake).status_code == 200
+
+
 def test_the_shape_is_limited(host):
     given = host.link()
     for hosts in (MINE * 4, [], [{"url": "http://100.64.0.9:8765/api/v1/power", "address": "100.64.0.9"}], [{"url": "http://a@100.64.0.9", "address": "100.64.0.9"}]):

@@ -109,6 +109,12 @@ def _set_permission(node: dict, **values: Any) -> dict[str, Any]:
     return update(change)
 
 
+def held() -> dict[str, str]:
+    """持っている、秘密の値（機械の id → 値）。登録を消した機械の物も残っている。"""
+    rows = {name: keystore.unseal(row.get("secret") or "") for name, row in load().get("machines", {}).items() if isinstance(row, dict)}
+    return {name: secret for name, secret in rows.items() if secret}
+
+
 def adopt(node: dict, borrower_id: str, secret: str) -> None:
     """もう許可された秘密の値を記録する（link/join.py。番号を入れてつないだとき）。中身（貸してくれる物）は note が写す。"""
     _set_permission(node, borrower_id=opaque(borrower_id), secret=keystore.seal(secret), code="", state="approved", expires_at=0,
@@ -262,6 +268,9 @@ class Link:
         headers = {**self._headers, "Accept-Encoding": "identity", **({"Range": f"bytes={offset}-"} if offset else {})}
         try:
             async with self._client.stream("GET", self._base + path, headers=headers) as response:
+                packed = response.headers.get("content-encoding", "identity").strip().lower()
+                if response.status_code in (200, 206) and packed != "identity":          # 開くと際限なく膨らむ。頼んでいないので断る
+                    raise RemoteError("lender_invalid_response", f"{self.name} が、頼んでいない圧縮で答えました")
                 yield response
         except egress.EgressRejected as exc:
             raise httpx.ConnectError(str(exc)) from exc

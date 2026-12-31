@@ -19,6 +19,8 @@ import time
 import httpx
 import pytest
 
+from app.addons import lending
+from app.security.permits import digest
 from tests.conftest import CSRF_HEADERS
 from tests.test_addon_lending import ADMIN, BASE, audits, lender, refused  # noqa: F401  (fixture)
 
@@ -65,9 +67,14 @@ def me(given: dict, method: str = "GET", path: str = "/borrowers/me", **kw) -> h
     return send(method, BASE + path, headers={"Authorization": f"Bearer {given['api_key']}", "X-Control-Deck-Lend": given["secret"]}, **kw)
 
 
-def linked(desk, **how) -> dict:
+def confirm(given: dict, *before: dict, side: str = "borrower") -> httpx.Response:
+    """確定の知らせ。before は、持っている前の許可（つなぎ直しなら、知っている印を付ける）。"""
+    return me(given, "PUT", json={"known": [lending.proof(digest(old["secret"]), given["secret"], side) for old in before]})
+
+
+def linked(desk, *before: dict, **how) -> dict:
     given = pair(desk.open_window(), **how).json()
-    assert me(given, "PUT").status_code == 200
+    assert confirm(given, *before).status_code == 200
     return given
 
 
@@ -227,9 +234,22 @@ def test_nothing_remains_when_the_other_side_does_not_finish(desk, monkeypatch):
 
 def test_connecting_again_replaces_the_old_permission_and_key(desk):
     old, other = linked(desk), linked(desk, name="別の機械", instance="other-1")
-    new = linked(desk)
+    new = pair(desk.open_window()).json()
+    answer = confirm(new, old).json()["known"]                                              # こちらも前の許可を知っていると、相手が確かめられる
+    assert answer == [lending.proof(digest(old["secret"]), new["secret"], "lender")]
     assert me(new).status_code == 200 and me(old).status_code == 401 and me(other).status_code == 200
     assert sorted(row["name"] for row in desk.client.get(ADMIN).json()["borrowers"]) == ["別の機械", "司令塔"]
+
+
+def test_a_machine_that_only_claims_to_be_the_same_does_not_end_the_permission(desk):
+    """見分け（instance_id）を名乗るだけの別の機械がつないでも、前の機械の許可は消えない。ほかの相手の印・逆の向きの印でも同じ。"""
+    old, other = linked(desk), linked(desk, name="別の機械", instance="other-1")
+    fake = pair(desk.open_window()).json()
+    assert confirm(fake, {"secret": "x" * 43}).json()["known"] == [] and confirm(fake, old, side="lender").json()["known"] == []
+    assert me(fake).status_code == 200 and me(old).status_code == 200 and me(other).status_code == 200
+    third = pair(desk.open_window(), name="別の名前", instance="new-name").json()              # 見分けが変わっても、前の許可を知っていれば同じ機械
+    assert len(confirm(third, other).json()["known"]) == 1 and me(third).status_code == 200 and me(other).status_code == 401
+    refused(me(third, "PUT", json={"known": ["あ"]}), 422, "invalid_request")
 
 
 def test_the_old_permission_lives_until_the_new_one_is_used(desk, monkeypatch):
@@ -244,14 +264,14 @@ def test_the_old_permission_lives_until_the_new_one_is_used(desk, monkeypatch):
     monkeypatch.setattr(lending, "_revoked", [("desk", stop)])
     old = linked(desk)
     lost = pair(desk.open_window()).json()
-    assert me(lost, "PUT").status_code == 200 and me(lost, "PUT").status_code == 200               # 確定の送り直しは、使ったことに数えない
+    assert confirm(lost, old).json() == confirm(lost, old).json() and lost["borrower_id"] not in stopped               # 確定の送り直しは、使ったことに数えない
     assert me(old).json()["state"] == "approved" and me(old, path="/addons").status_code == 200   # 前の許可を使っても、新しい方を消さない
     assert me(lost, "DELETE").status_code == 204 and me(old).status_code == 200 and desk.window()["state"] == "failed"
 
     unheard = pair(desk.open_window()).json()                                               # やめる知らせも届かなかった
-    assert me(unheard, "PUT").status_code == 200
+    assert confirm(unheard, old).status_code == 200
     new = pair(desk.open_window()).json()
-    assert me(new, "PUT").status_code == 200 and me(old).status_code == 200 and old["borrower_id"] not in stopped
+    assert confirm(new, old).status_code == 200 and me(old).status_code == 200 and old["borrower_id"] not in stopped
     assert me(new).status_code == 200                                                       # 使い始めた: 前の物は、残りかけた物も含めて片づく
     assert me(old).status_code == me(unheard).status_code == 401 and len(desk.client.get(ADMIN).json()["borrowers"]) == 1
     assert stopped.count(old["borrower_id"]) == 1 and new["borrower_id"] not in stopped

@@ -896,12 +896,24 @@ class _Shared(httpx.AsyncBaseTransport):
             from app.security.offline import ensure_external_allowed
 
             ensure_external_allowed(f"接続 {request.url.host}")
+        await _drop_lost(self._transport._pool)  # noqa: SLF001
         return await self._transport.handle_async_request(request)
+
+
+async def _drop_lost(pool: Any) -> None:
+    """だれも使っていないのに、空きにも終わりにもならない接続を束から外す。頼みを時間切れでやめる瞬間によって残り（httpcore 1.0.9）、
+    溜まると、その機械へは起動し直すまで 1 本も通らなくなる。"""
+    used = {id(asked.connection) for asked in pool._requests}  # noqa: SLF001
+    lost = [one for one in pool._connections if id(one) not in used and not one.is_idle() and not one.is_closed()]  # noqa: SLF001
+    for one in lost:
+        pool._connections.remove(one)  # noqa: SLF001
+    for one in lost:
+        await one.aclose()
 
 
 async def _retire(transport: httpx.AsyncBaseTransport) -> None:
     """要らなくなった束を、使っている途中の通信が終わってから閉じる。"""
-    while any(not (connection.is_idle() or connection.is_closed()) for connection in transport._pool.connections):  # noqa: SLF001
+    while transport._pool._requests:  # noqa: SLF001
         await asyncio.sleep(KEEP_CONNECTION_S)
     await transport.aclose()
 

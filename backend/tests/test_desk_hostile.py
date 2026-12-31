@@ -449,17 +449,35 @@ def test_each_kind_of_started_thing_is_stopped_its_own_way(two, monkeypatch):   
     from app.database import SessionLocal
     from app.jobs import router as jobs_router, service as jobs
     from app.maintenance import sandbox
-    from app.models import ChatMessage, ProjectRun
+    from app.models import ChatMessage, ChatQueuedRequest, ProjectRun
+    from app.models import utcnow
     from app.project_lab import runs
 
-    talk = two.ask("POST", "chat/conversations", json={}).json()["id"]
+    talk, other, mixed = (two.ask("POST", "chat/conversations", json={}).json()["id"] for _ in range(3))
+
+    def says(conv: str, name: str, status: str = "completed", role: str = "assistant", job: str | None = None, **meta) -> ChatMessage:
+        return ChatMessage(id=f"{name}-{two.id[:8]}", conversation_id=conv, role=role, content="", status=status, job_id=job, meta_json=json.dumps(meta), created_at=utcnow())
+
+    def waits(conv: str, name: str, status: str, answered: str | None = None) -> ChatQueuedRequest:
+        return ChatQueuedRequest(id=f"{name}-{two.id[:8]}", conversation_id=conv, content="a", status=status, message_id=answered and f"{answered}-{two.id[:8]}")
+
+    mark = f"-{two.id[:8]}"
     with SessionLocal() as db:
         run = [ProjectRun(project_id="p", profile_id="x", profile_type="web", status=status, unit_name=f"desk-test-{status}-{two.id}") for status in ("RUNNING", "SUCCEEDED")]
-        db.add_all([*run, ChatMessage(id=f"m-{talk}", conversation_id=talk, role="assistant", content="", status="generating", job_id="talk-job")])
+        db.add_all([*run,
+                    # 相手が頼んだ返事は、再起動で中断し、続きの返事になっている
+                    says(talk, "cut", "interrupted", auto_resume={"to": f"again{mark}"}), says(talk, "again", "generating", job="talk-job"),
+                    # 相手の前の返事は終わり、いまは持ち主の返事を作っている。相手が入れた発言は、その後ろで待っている
+                    says(other, "past"), says(other, "own-ask", role="user"), says(other, "own", "generating", job="owner-job"), waits(other, "later", "queued"), waits(other, "sent-before", "sent", "gone"),
+                    # 相手が入れた発言が送られ、返事を作っている
+                    says(mixed, "asked", role="user"), says(mixed, "reply", "generating", job="queued-job"), waits(mixed, "sent", "sent", "asked")])
         db.commit()
         going, done = (row.id for row in run)
     replies = {"project-lab/projects/p/runs": {"id": going}, "project-lab/projects/p/file-runs": {"id": done}, "opencode/workspaces/a/lab/run": {"started_at": "1"}, "opencode/workspaces/b/lab/run": {"started_at": "1"},
-               f"chat/conversations/{talk}/queue": {"id": "q"}, "files/url-saves": {"job_id": "url-job"}, "opencode/workspaces/a/check": {"job_id": "old-job"}, "files/copy": {"ok": True}}
+               f"chat/conversations/{talk}/send": {"assistant_message_id": f"cut{mark}", "job_id": "first-job"}, f"chat/conversations/{other}/send": {"assistant_message_id": f"past{mark}"},
+               f"chat/conversations/{other}/queue": {"item": {"id": f"later{mark}"}, "dispatched": None}, f"chat/conversations/{other}/queue/sent-before/restore": {"id": f"sent-before{mark}"},
+               f"chat/conversations/{mixed}/queue": {"item": {"id": f"sent{mark}"}},
+               "files/url-saves": {"job_id": "url-job"}, "opencode/workspaces/a/check": {"job_id": "old-job"}, "opencode/workspaces/b/check": {"job_id": "owner-check", "already_running": True}, "files/copy": {"ok": True}}
     stopped: list = []
 
     async def app(scope, receive, send):
@@ -479,15 +497,44 @@ def test_each_kind_of_started_thing_is_stopped_its_own_way(two, monkeypatch):   
     monkeypatch.setattr(jobs_router, "cancel_visible_job", cancel)
     for path in replies:
         assert two.ask("POST", path, json={}).status_code == 201
-    until(lambda: opened(two) == {"プログラム": 1, "作業場のアプリ": 1, "AI の返事": 1, "そのほかの仕事": 1})
+    until(lambda: opened(two) == {"プログラム": 1, "作業場のアプリ": 1, "AI の返事": 1, "送信待ちの発言": 2, "そのほかの仕事": 1})
     two.allow(work=True)
-    assert sorted(map(str, stopped)) == sorted(map(str, [going, "a", "talk-job", "url-job"])) and not desk_started._rows()
+    assert sorted(map(str, stopped)) == sorted(map(str, [going, "a", "talk-job", "queued-job", "url-job"])) and not desk_started._rows()
+    with SessionLocal() as db:
+        assert db.get(ChatQueuedRequest, f"later{mark}").status == "deleted"          # 待っていた発言は、取り消した後に送られない
     with SessionLocal() as db:                              # 動いている実行の行を、ほかの試験に残さない
         db.query(ProjectRun).filter(ProjectRun.id.in_([going, done])).delete()
-        db.query(ChatMessage).filter_by(id=f"m-{talk}").delete()
+        db.query(ChatQueuedRequest).filter(ChatQueuedRequest.id.endswith(mark)).delete()
+        db.query(ChatMessage).filter(ChatMessage.id.endswith(mark)).delete()
         db.commit()
     offered = {shape for method, shape, _pattern in desk._TABLE if method == "POST"}
-    assert set(desk_started._STARTS) | desk_started._TALKS <= offered
+    assert set(desk_started._STARTS) <= offered
+
+
+def test_everything_started_side_by_side_is_stopped(two, monkeypatch):          # noqa: F811
+    """何本も同時に端末を開いている最中に取り消す。1 本の控えが、並んで開いた物の控えを消さない。"""
+    from app.terminals.manager import manager
+
+    real, made = manager.create_session, []
+
+    def slow(*args, **kw):
+        time.sleep(0.6)
+        session = real(*args, **kw)
+        made.append(session["id"])
+        return session
+
+    monkeypatch.setattr(manager, "create_session", slow)
+    try:
+        with ThreadPoolExecutor(6) as many:
+            asked = [many.submit(two.ask, "POST", "terminals/run", json={"command": "sleep 60"}) for _ in range(6)]
+            time.sleep(0.3)
+            assert two.http.delete(f"/api/v1/addon-lending/{two.id}").status_code < 300
+            assert all(one.result().status_code in (201, 403) for one in asked)
+        assert made
+        until(lambda: not any(map(manager.session_exists, made)))
+    finally:
+        for one in made:
+            manager.kill_session(one)
 
 
 def test_what_cannot_be_stopped_is_written_and_does_not_stop_the_rest(two, monkeypatch):          # noqa: F811

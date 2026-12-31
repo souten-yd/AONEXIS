@@ -268,17 +268,19 @@ class Through(Response):
 # ---------------------------------------------------------------- WebSocket
 async def _lines(answer: httpx.Response) -> AsyncIterator[dict[str, Any]]:
     """相手から来る行。空の行（生きている印）は飛ばす。形が違えば ValueError。"""
-    kept = bytearray()
+    kept, seen = bytearray(), 0          # seen までは、もう探した（少しずつ届く長い行で、毎回初めから探すと全体が止まる）
     async for chunk in answer.aiter_raw():
         kept += chunk
-        while (end := kept.find(b"\n")) >= 0:
+        while (end := kept.find(b"\n", seen)) >= 0:
             line = http_body.json_of(kept[:end])
             del kept[:end + 1]
+            seen = 0
             if not isinstance(line, dict):
                 raise ValueError("行の形が違います")
             if line:
                 yield line
-        if len(kept) > LINE_LIMIT:
+        seen = len(kept)
+        if seen > LINE_LIMIT:
             raise ValueError("1 行が大きすぎます")
 
 

@@ -135,13 +135,19 @@ async def who_am_i(secret: Secret = "") -> dict[str, Any]:
     return await lending.hello(secret)
 
 
+class SettleRequest(Strict):
+    known: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(default_factory=list, max_length=64)          # 前の許可を知っている印（lending.proof）
+
+
 @router.put("/borrowers/me")
-async def settle_link(secret: Secret = "") -> dict[str, Any]:
+async def settle_link(request: Request, secret: Secret = "") -> dict[str, Any]:
     """6 桁でつなぐ相手が、これから登録する（仮の許可を本物にする）。"""
     from app.link import offer
 
-    offer.settled((await lending.settle(secret))["id"])
-    return await asyncio.to_thread(lending.me, secret)
+    raw = await _read(request, 16 * 1024)
+    row, known = await lending.settle(secret, SettleRequest.model_validate_json(raw).known if raw else [])
+    offer.settled(row["id"])
+    return {**await asyncio.to_thread(lending.me, secret), "known": known}
 
 
 @router.delete("/borrowers/me", status_code=204)

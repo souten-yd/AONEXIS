@@ -470,7 +470,7 @@ async def download(link: Link, path: str, part: Path, size: int) -> None:
                         offset = 0             # Range が効かなかった。初めから
                     elif not response.headers.get("content-range", "").startswith(f"bytes {offset}-"):
                         raise RemoteError("lender_invalid_response", "続きの位置が違います")
-                    async for chunk in response.aiter_bytes(1024 * 1024):
+                    async for chunk in response.aiter_raw(1024 * 1024):          # 圧縮は開かない（Link.fetch も断る）
                         if offset + len(chunk) > size:
                             raise RemoteError("lender_invalid_response", "受け取る物が、知らされた大きさより大きいです")
                         await asyncio.to_thread(os.pwrite, fd, chunk, offset)

@@ -24,15 +24,17 @@ from app.security import keystore
 logger = logging.getLogger("control_deck.desk")
 
 ANSWER_LIMIT = 1024 * 1024              # 番号を読むために写し取る答えの上限
+_TALK = "chat/conversations/{conv_id}/"
 # 始める口 → 種類と、答えの中の番号の名前。書いていない口は、答えに job_id があれば仕事（job）
 _STARTS = {
     "terminals": ("terminal", "id"), "terminals/run": ("terminal", "session_id"),
     "gitrepos/login-terminal": ("terminal", "id"), "opencode/sessions": ("terminal", "id"),
     "project-lab/projects/{project_id}/runs": ("run", "id"), "project-lab/projects/{project_id}/file-runs": ("run", "id"),
     "opencode/workspaces/{name}/lab/run": ("lab", "started_at"),
+    # 会話の番号では覚えない（同じ会話で、持ち主が待っている返事まで止まる）。送信待ちに入れた物は、前の返事が終わってから始まるので、待ちの番号で
+    **{_TALK + rest: ("talk", "assistant_message_id") for rest in ("send", "resume-turn", "queue/dispatch", "opencode/resume")},
+    _TALK + "queue": ("waiting", "item.id"), _TALK + "queue/{item_id}/restore": ("waiting", "id"),
 }
-_TALK = "chat/conversations/{conv_id}/"         # 返事は会話で覚える。送信待ちに入れた物は、前の返事が終わってから、別の番号で始まる
-_TALKS = {_TALK + rest for rest in ("send", "resume-turn", "queue", "queue/dispatch", "queue/{item_id}/restore", "queue/{item_id}/steer", "opencode/resume")}
 _LOCK = threading.Lock()
 
 
@@ -102,19 +104,43 @@ async def _stop_lab(row: dict[str, Any]) -> None:
 
 
 def _talking(row: dict[str, Any]) -> str:
-    """その会話で、いま作っている返事の仕事。無ければ空。"""
-    from sqlalchemy import select
-
+    """その返事を、いま作っている仕事。無ければ空。AONEXIS の再起動で中断した返事は、続きの返事をたどる。"""
     from app.database import SessionLocal
     from app.models import ChatMessage
 
+    key, seen = row["key"], set()
     with SessionLocal() as db:
-        return db.scalars(select(ChatMessage.job_id).where(ChatMessage.conversation_id == row["key"], ChatMessage.status == "generating", ChatMessage.job_id.is_not(None)).limit(1)).first() or ""
+        while key and key not in seen and (reply := db.get(ChatMessage, key)) is not None:
+            if reply.status == "generating":
+                return reply.job_id or ""
+            seen.add(key)
+            again = (http_body.json_of(reply.meta_json or "") or {}).get("auto_resume")
+            key = again.get("to") if isinstance(again, dict) else None
+    return ""
 
 
 async def _stop_talk(row: dict[str, Any]) -> None:
     """返事を止める。止めた会話の送信待ちは、持ち主が送り直すまで送られない（chat_queue._after_turn）。"""
-    await _stop_job({**row, "key": await asyncio.to_thread(_talking, row)})
+    if job := await asyncio.to_thread(_talking, row):
+        await _stop_job({**row, "key": job})
+
+
+def _waiting(row: dict[str, Any]) -> str:
+    """送信待ちに入れた発言。まだ送っていなければ "queued"、送っていれば、その返事を作っている仕事。どちらでもなければ空。"""
+    from app.database import SessionLocal
+    from app.workflows import chat_queue
+
+    with SessionLocal() as db:
+        return chat_queue.whereabouts(db, row["key"])
+
+
+async def _stop_waiting(row: dict[str, Any]) -> None:
+    """まだ送っていなければ、送信待ちから外す（持ち主は、画面で戻せる）。送っていれば、返事を止める。"""
+    from app.workflows import chat_queue
+
+    await chat_queue.withdraw(row["key"])
+    if job := await asyncio.to_thread(_waiting, row):
+        await _stop_job({**row, "key": job})
 
 
 def _job_alive(row: dict[str, Any]) -> bool:
@@ -137,6 +163,7 @@ _KINDS: dict[str, tuple[str, Callable[[dict[str, Any]], Any], Callable[[dict[str
     "run": ("プログラム", _run_alive, _stop_run),
     "lab": ("作業場のアプリ", _lab_alive, _stop_lab),
     "talk": ("AI の返事", _talking, _stop_talk),
+    "waiting": ("送信待ちの発言", _waiting, _stop_waiting),
     "job": ("そのほかの仕事", _job_alive, _stop_job),
 }
 
@@ -150,18 +177,19 @@ def _alive(row: dict[str, Any]) -> bool:
 
 
 # ---------------------------------------------------------------- 覚える・止める・数える
-def _found(shape: str, values: dict[str, str], answer: bytes | bytearray) -> tuple[str, Any] | None:
-    if shape in _TALKS:
-        return "talk", values["conv_id"]
+def _found(shape: str, answer: bytes | bytearray) -> tuple[str, Any] | None:
     kind, name = _STARTS.get(shape, ("job", "job_id"))
     given = http_body.json_of(answer)
-    key = given.get(name) if isinstance(given, dict) else None
-    return (kind, key) if key else None
+    if isinstance(given, dict) and given.get("already_running"):          # 持ち主が動かしている物の番号
+        return None
+    for part in name.split("."):
+        given = given.get(part) if isinstance(given, dict) else None
+    return (kind, given) if given else None
 
 
 async def note(session: Session, shape: str, values: dict[str, str], answer: bytes | bytearray) -> bool:
     """始める口が、うまく答えた。始まった物があれば控えて、真を返す。"""
-    found = _found(shape, values, answer)
+    found = _found(shape, answer)
     if found is None:
         return False
     kind, key = found
@@ -171,8 +199,8 @@ async def note(session: Session, shape: str, values: dict[str, str], answer: byt
     def keep() -> None:
         known = {one["id"] for one in lending._borrowers()}  # noqa: SLF001
         with _LOCK:
-            rest = [one for one in _rows() if one["borrower"] in known and not same(one)]
-            _save([*(one for one in rest if one["kind"] != kind or _alive(one)), row])          # 終わった物は、同じ種類を足すときに忘れる
+            # 終わった物は、同じ種類を足すときに忘れる。許可の無くなった借り手の物も、動いている間は残す（並んで始まった物を、この後で止めるため）
+            _save([*(one for one in _rows() if not same(one) and (one["borrower"] in known and one["kind"] != kind or _alive(one))), row])
 
     await asyncio.to_thread(keep)
     return True

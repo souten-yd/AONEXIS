@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import mimetypes
@@ -279,27 +280,37 @@ def link(name: str, instance_id: str, addons: list[str], permits: dict[str, bool
     return row, secret, key
 
 
-async def settle(secret: str) -> dict[str, Any]:
+def proof(secret_hash: str, new_secret: str, side: str) -> str:
+    """つなぎ直しで、前の許可を知っている印。相手が名乗る instance_id は、つないだことのある機械ならだれでも言えるので、置き換えはこの印で決める。
+    新しい秘密の値と、どちらが作ったかを混ぜるので、受け取っても、ほかの機械や逆の向きでは使えない。前の値もハッシュも渡さない。"""
+    return hmac.new(secret_hash.encode(), f"{side}:{new_secret}".encode(), "sha256").hexdigest()
+
+
+async def settle(secret: str, known: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
     """つなぐ相手が、これから登録すると言ってきた。仮の許可を本物にする。同じ知らせが 2 度来てもよい。
+    known は、相手が持っている前の許可の印。(行, 合った許可を、こちらも知っている印) を返す。
     同じ機械の前の許可は、まだ消さない（この答えが途切れると、相手は前の許可を使い続ける）。消すのは、新しい許可が使われた時（_moved_in）。"""
-    def save() -> dict[str, Any]:
+    def save() -> tuple[dict[str, Any], list[str]]:
         with _LOCK:
             mine, rows = _who(secret), _borrowers()
             row = _borrower(rows, mine["id"])
+            others = [old for old in rows if old["id"] != row["id"] and old["state"] == "approved" and not old.get("trial_until")]
+            proven = [old for old in others if proof(old["secret_hash"], secret, "borrower") in (known or [])]
             if row["state"] != "approved":
                 raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
             if row.pop("trial_until", None) is not None:
-                row["replaces"] = [old["id"] for old in _replace(rows, row) if not old.get("trial_until")]
+                # 1 度も使われなかった許可（確定の答えが途切れた時の残り）は、だれの役にも立っていないので、名乗りだけで片づける
+                row["replaces"] = [old["id"] for old in others if old in proven or old["instance_id"] == row["instance_id"] and "replaces" in old]
                 _save_borrowers(rows)
                 _audit("addon.lend.linked", borrower=row["id"], name=row["name"])
-        return row
+        return row, [proof(old["secret_hash"], secret, "lender") for old in proven]
 
     return await asyncio.to_thread(save)
 
 
 async def _moved_in(row: dict[str, Any]) -> None:
     """つなぎ直した相手が、新しい許可を使い始めた。もう戻らないので、前の許可を片づける。"""
-    if not row.get("replaces"):
+    if "replaces" not in row:
         return
 
     def save() -> list[dict[str, Any]]:

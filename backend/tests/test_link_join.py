@@ -18,9 +18,10 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import httpcore
 import pytest
 
-from app.addons import remote
+from app.addons import lending, remote
 from app.link import join, offer
 from app.models_mgmt import node_ops, node_pair, nodes
+from app.security.permits import digest
 from tests.conftest import CSRF_HEADERS
 from tests.test_addon_lending import audits
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
@@ -39,6 +40,7 @@ class Lender:
         self.seen: list[tuple[str, str, dict, dict]] = []
         self.answer: dict[tuple[str, str], list] = {}
         self.moved = ""                # 書けば、何を聞かれても、そこへ移そうとする
+        self.knows: list[str] = []     # 前に渡して、相手が確定した秘密の値（のハッシュ）
         self.given = {"schema": "aonexis-link/1", "name": "推論 PC", "os": "linux", "version": "0.468.0", "api_key": KEY, "secret": SECRET,
                       "borrower_id": "b" * 32, "instance_id": "pc-instance-0001", "network": NETWORK}
         self.mark = offer.instance_of(self.given["instance_id"])
@@ -80,7 +82,12 @@ class Lender:
         self.base = f"http://{self.host}/api/v1/llm/v1"
 
     def usual(self, method: str, path: str):
-        me = {"state": "approved", "code": "", "addons": ["media-forge"], "teams": True, "work": True, "desk": True, "power": True, "lender": {"name": "pc", "version": "0.468.0"}}
+        known: list[str] = []
+        if (method, path) == ("PUT", "/llm/v1/lend/borrowers/me"):
+            sent, secret = self.seen[-1][2]["known"], self.given["secret"]
+            known = [lending.proof(old, secret, "lender") for old in self.knows if lending.proof(old, secret, "borrower") in sent]
+            self.knows.append(digest(secret))
+        me = {"known": known, "state": "approved", "code": "", "addons": ["media-forge"], "teams": True, "work": True, "desk": True, "power": True, "lender": {"name": "pc", "version": "0.468.0"}}
         return {("GET", "/link/info"): (200, {"schema": "aonexis-link/1", "name": "推論 PC", "os": "linux", "version": "0.468.0", "instance": self.mark, "open": True}),
                 ("POST", "/link/pair"): (200, self.given), ("PUT", "/llm/v1/lend/borrowers/me"): (200, me), ("GET", "/llm/v1/lend/borrowers/me"): (200, me),
                 ("DELETE", "/llm/v1/lend/borrowers/me"): (204, None), ("GET", "/llm/v1/models"): (200, {"object": "list", "data": [{"id": "big-model"}]}),
@@ -307,6 +314,38 @@ def test_the_same_machine_at_a_new_address_is_not_a_second_one(pc, monkeypatch):
     [node] = nodes.list_nodes()
     assert (node["id"], node["name"], node["base_url"], node["linked"], node["trust"]) == (
         first["id"], "わたしの PC", "http://100.64.0.6:8765/api/v1/llm/v1", ["100.64.0.6"], "home_lan")
+
+
+def test_a_machine_that_only_claims_to_be_the_same_is_a_second_one(pc, monkeypatch):
+    """見分け（instance_id）は、つないだことのある機械ならだれでも言える。前の許可を知らない機械は、前の登録の名前・宛先・鍵を書き換えられない。
+    こちらの印をそのまま返しても、知っていることにはならない。"""
+    Wire(monkeypatch, **{"100_64_0_5": pc.host, "100_64_0_6": pc.host})
+    first = to_tailnet(pc).json()
+    kept, lent = nodes.get(first["id"]), remote.permission(nodes.get(first["id"]))
+    pc.knows, usual = [], pc.usual
+
+    def echo(method, path):
+        status, body = usual(method, path)
+        return status, {**body, "known": pc.seen[-1][2]["known"]} if method == "PUT" else body
+
+    pc.usual = echo
+    pc.given = {**pc.given, "api_key": "k" * 24, "secret": "s" * 43}
+    second = to_tailnet(pc, "100.64.0.6")
+    assert second.status_code == 200 and second.json()["id"] != first["id"]
+    after = nodes.get(first["id"])
+    assert {key: after[key] for key in ("base_url", "linked", "name", "api_key_enc")} == {key: kept[key] for key in ("base_url", "linked", "name", "api_key_enc")}
+    assert remote.permission(after) == lent and nodes.api_key_of(after) == KEY
+
+
+def test_a_removed_registration_is_not_revived_by_another_machine_of_the_same_name(pc, monkeypatch):
+    """登録を消した機械の許可の控えが残っていても、同じ番号で作り直した別の登録を、その機械の物にしない。"""
+    Wire(monkeypatch, **{"100_64_0_5": pc.host, "100_64_0_6": pc.host})
+    first = to_tailnet(pc).json()
+    nodes.delete(first["id"])
+    other = nodes.create(name=first["name"], base_url="http://100.64.0.7:8000/v1", api_key="another-key", node_id=first["id"], linked=["100.64.0.7"])
+    again = to_tailnet(pc, "100.64.0.6")
+    assert again.status_code == 200 and again.json()["id"] != other["id"]
+    assert nodes.get(other["id"])["base_url"] == "http://100.64.0.7:8000/v1"
 
 
 def test_the_number_is_never_sent_over_a_path_that_can_be_read(pc, monkeypatch):

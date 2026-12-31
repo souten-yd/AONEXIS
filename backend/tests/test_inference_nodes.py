@@ -526,6 +526,43 @@ def test_requests_to_one_machine_share_connections(monkeypatch, selfsigned):
     asyncio.run(go())
 
 
+def test_requests_given_up_on_the_way_do_not_fill_the_shared_connections():
+    """寝た機械（つなぐのが終わらない）へ、時間切れでやめる頼みが重なっても、起きた後はすぐ通る（束に、空かない接続が残らない）。"""
+    import httpcore
+
+    async def answer(reader, writer):
+        with contextlib.suppress(asyncio.IncompleteReadError, OSError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    class Asleep(httpcore.AnyIOBackend):
+        awake = False
+
+        async def connect_tcp(self, *args, **kw):
+            if not self.awake:
+                await asyncio.sleep(60)
+            return await super().connect_tcp(*args, **kw)
+
+    async def go():
+        server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        url, line = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", Asleep()
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(nodes, "_tcp_backend", lambda _node, _url: line)
+
+            async def give_up():
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(0.02), nodes.http_client({"id": "x"}, url) as client:
+                        await client.get(url)
+
+            for _ in range(10):
+                await asyncio.gather(*[give_up() for _ in range(nodes.MAX_CONNECTIONS + 30)])
+            line.awake = True
+            got = await asyncio.gather(*[nodes.http_client({"id": "x"}, url, timeout=5).get(url) for _ in range(nodes.MAX_CONNECTIONS)])
+        assert {one.text for one in got} == {"ok"}
+        server.close()
+    asyncio.run(go())
+
+
 def test_tls_pin_match_mismatch_and_unpinned_self_signed(mocks, selfsigned):
     cert, key, fingerprint = selfsigned
     m = mocks(tls_cert=(cert, key))

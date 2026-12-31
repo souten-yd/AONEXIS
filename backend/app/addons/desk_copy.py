@@ -87,7 +87,7 @@ async def _pieces(link: Link, path: str, say: Say, skip_rebuilt: bool) -> AsyncI
                 if told is None or tag and told[1] != tag:
                     raise RemoteError("lender_invalid_response", f"{link.name} の答えの形が違います")
                 tag, size, held = told[1], int(told[2]), bytearray()
-                async for chunk in response.aiter_bytes(1024 * 1024):
+                async for chunk in response.aiter_raw(1024 * 1024):          # 圧縮は開かない（Link.fetch も断る）
                     held += chunk
                     while (left := size - block * BLOCK) > 0 and len(held) >= (want := min(BLOCK, left)) + DIGEST:
                         data, digest = bytes(held[:want]), held[want:want + DIGEST]
