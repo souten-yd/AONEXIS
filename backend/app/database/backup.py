@@ -67,7 +67,7 @@ ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # まぎらわしい字（0 O 
 # この機械だけのバックアップには入れる、機械ごとの物（控えへは写さない。manifest の own の行のうち、作り直せない小さい物）。
 # 入れない物: モデル・ランタイム・導入した機能の本体・ログ・キャッシュ・途中の仕事・作業場・控えの記録。
 BACKUP_OWN = (
-    "addon-token.key", "llm-gateway.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json",
+    "addon-token.key", "llm-gateway.json", "known-hosts.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json",
     "addon-inbox/settings.json", "addons", "feature-data", "plugins",
     "llama-runtime.json", "llm-tasks.json", "model-*.json", "resource-load-profiles.json", "retrieval-settings.json", "speech-engines.json",
     "amd-fan-*", "cpu-fan.json", "gpu-tuning.json", "power-schedule.json", "server-mode.json", "remote_desktop.json", "services",

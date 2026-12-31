@@ -508,7 +508,7 @@ ROUTES: tuple[Route, ...] = (
           _o("link/router.py", "power/lent.py", "addons/lending.py", "models_mgmt/node_status.py"), "ui",
           "鍵と秘密の値は Add-on を貸す口と同じ。そのうえで、管理者が「電源」（power。既定は切）を選んだ相手だけ。だれかが使っている間（node_status.in_use）と、OS がこの AONEXIS に許していない操作は断る。sudo は使わず、権限も広げない。押し切る指定は無い"),
     Route("standby-send", "backend", "inference_nodes", "egress",
-          "控え（ミラー）へ写す・表に戻す: 司令塔が、会話・知識・Workflow・Project Lab の写しを控えの AONEXIS へ送り、戻すときは中身を取りに行く（{ノードの base_url}/lend/standby/…。約束は docs/design-standby.md）",
+          "控え（ミラー）へ写す・表に戻す: 司令塔が、会話・知識・Workflow（選べば Project Lab も）の写しを控えの AONEXIS へ送り、戻すときは中身を取りに行く（{ノードの base_url}/lend/standby/…。約束は docs/design-standby.md）",
           ("approval", "audit", "ssrf_guard", "no_secrets", "path_check"),
           _o("standby/link.py", "standby/snapshot.py", "standby/manifest.py", "standby/swap.py", "standby/restart.py", "addons/remote.py", "models_mgmt/nodes.py"), "ui",
           "向きはいつも司令塔から。相手の人が 6 桁の番号を見くらべて許可した 1 台だけへ、手元の機械（nodes.is_hand）で、暗号化した道（証明書のピン留め・VPN・この機械の中）のときだけ送る。写す物の一覧は standby/manifest.py の 1 か所で、Add-on の記録・つないだ機械・許可は写さない。"

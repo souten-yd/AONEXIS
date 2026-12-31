@@ -109,7 +109,7 @@ def forget() -> None:
 # ---------------------------------------------------------------- 役を見くらべる
 async def compare(link: StandbyLink) -> dict[str, Any]:
     """控えの役と写しを聞き、epoch の大きい方を表にする。"""
-    theirs = await link.call("GET", "/me")
+    theirs = await link.call("GET", "/me", params={"role": role.load()["role"]})
     row = _peer() or {}
     if theirs.get("state") != "approved":
         return theirs
@@ -119,7 +119,7 @@ async def compare(link: StandbyLink) -> dict[str, Any]:
     epoch = int(theirs.get("epoch") or 0)
     if theirs.get("role") == "active" and mine["role"] == "active":
         if epoch > mine["epoch"]:
-            role.update(role="standby")
+            role.update(role="standby", epoch=epoch)       # 番号も合わせる。合わせないと、また表になったときに相手と同じ番号になり、どちらも譲らない
             logger.warning("%s が表になっています（epoch %d）。この機械は控えになります", link.name, epoch)
         elif epoch < mine["epoch"]:
             theirs = {**theirs, **await link.call("POST", "/yield", json={"epoch": mine["epoch"]})}
@@ -196,7 +196,7 @@ async def _copy() -> dict[str, Any]:
         key = await asyncio.to_thread(crypto.current_key)
         if theirs.get("peer_key") != crypto.key_id(key):
             await link.call("PUT", "/key", json={"key": key.decode()})
-        with Snapshot() as made:
+        with Snapshot(projects=role.settings()["projects"] and role.load()["projects_at"] is None) as made:      # ここに無い物を送ると、置いてある機械の物を退けてしまう
             for turn in range(ROUNDS):
                 _say("写しを作っています")
                 try:
@@ -381,6 +381,33 @@ async def _finish_return(link: StandbyLink, copy: incoming.Copy, epoch: int, fro
         await asyncio.sleep(0.2)
     if _back.get("state") == "failed":
         raise StandbyError(409, "switch_failed", _back["message"])
+
+
+async def lead(*, force: bool = False) -> None:
+    """取りに行かずに、この機械のいまのデータのまま表になる（相手が壊れて、戻せないとき）。
+
+    相手に届くなら、先に控えになってもらい、答えを見てから表になる。届かないときは、force（人が危険を読んで選んだ印）が要る。"""
+    if _back.get("state") in ("running", "restart"):
+        raise StandbyError(409, "switching", "戻している途中です")
+    if role.load()["role"] != "standby":
+        raise StandbyError(409, "already_active", "この機械は、もう表です")
+    epoch, reached = role.load()["epoch"], False
+    try:
+        async with StandbyLink(await asyncio.to_thread(_node)) as link:
+            theirs = await compare(link)
+            reached = theirs.get("state") == "approved"
+            epoch = max(epoch, int(theirs.get("epoch") or 0))
+            if theirs.get("role") == "active":
+                theirs = await link.call("POST", "/yield", json={"epoch": epoch + 1})
+            if theirs.get("role") != "standby":
+                raise StandbyError(409, "peer_active", f"{link.name} が控えになったことを確かめられません")
+    except (StandbyError, RemoteError) as exc:
+        if reached:                                        # 動いているのに確かめられなかった。もう一度押してもらう
+            raise
+        if not force:
+            raise StandbyError(409, "peer_unreachable", f"相手が控えになったことを確かめられません（{exc}）。まだ動いていると、2 台が同時に表になります") from exc
+    role.update(role="active", epoch=epoch + 1)
+    _seen.clear()
 
 
 # ---------------------------------------------------------------- 予定

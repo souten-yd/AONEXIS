@@ -71,7 +71,7 @@ export function StandbySettings() {
   const { peer } = data.commander;
   return (
     <SettingsCard title="控えと交代" testId="standby"
-      description="会話・知識・Workflow・Project Lab の写しをもう 1 台に置いておき、この機械が止まったときに、そちらで続けられるようにします。">
+      description="会話・知識・Workflow の写しをもう 1 台に置いておき、この機械が止まったときに、そちらで続けられるようにします。">
       <div className="space-y-4">
         {data.last_swap.result === "returned" && Date.now() / 1000 - (data.last_swap.at ?? 0) < 3 * 86400 && <p className={warn}>前の入れ替えは取り消し、元のデータへ戻しました（{data.last_swap.reason}）。</p>}
         {data.standby.permit ? <StandbySide data={data} act={act} />
@@ -191,6 +191,8 @@ function Rules({ data, act }: { data: StandbyOverview; act: Act }) {
           <span>決めた時刻<span className={`block ${settingsHintClass}`}>寝ていれば起こして写します。空なら使いません</span></span>
           <span className="w-32"><input type="time" className={settingsInputClass} value={rules.daily} onChange={(e) => save({ daily: e.target.value })} /></span>
         </label>
+        <SwitchRow label="プロジェクトも写す" checked={rules.projects && !data.projects_at} disabled={Boolean(data.projects_at)} onChange={(projects) => save({ projects })}
+          hint={data.projects_at ? `プロジェクトは ${data.projects_at} にあるので、写しません` : "切っている間は、交代してもプロジェクトを動かしません。入れると、交代したときに相手のプロジェクトと入れ替わります"} />
       </div>
     </details>
   );
@@ -199,6 +201,7 @@ function Rules({ data, act }: { data: StandbyOverview; act: Act }) {
 /** 4. 控えが表になっている間の、司令塔。 */
 function Return({ data, act }: { data: StandbyOverview; act: Act }) {
   const [asking, setAsking] = useState(false);
+  const [alone, setAlone] = useState(false);
   const [force, setForce] = useState(false);
   const name = data.commander.peer!.name;
   const { back } = data.commander;
@@ -208,7 +211,11 @@ function Return({ data, act }: { data: StandbyOverview; act: Act }) {
       <p className="font-medium">いまは {name} が表です</p>
       <p className={settingsHintClass}>この機械の予定・ニュース・通知は止まっています。戻すと、{name} で書いた物を受け取り、この機械が表になります。いまのデータは、消すまで残ります。</p>
       <Progress work={back} />
-      <button type="button" className={main} disabled={busy || act.isPending} onClick={() => setAsking(true)}>{busy ? "戻しています" : "こちらを表に戻す"}</button>
+      <div className="flex flex-wrap gap-2">
+        <button type="button" className={main} disabled={busy || act.isPending} onClick={() => setAsking(true)}>{busy ? "戻しています" : "こちらを表に戻す"}</button>
+        <button type="button" className={plain} disabled={busy || act.isPending} onClick={() => setAlone(true)}>{name} が壊れたとき</button>
+      </div>
+      {alone && <Lead name={name} act={act} onClose={() => setAlone(false)} message={`${name} で書いた物は受け取らずに、この機械のいまのデータのまま表になります。${name} が動いていれば、先に控えにします。`} />}
       {asking && (
         <ConfirmDialog title="この機械を表に戻しますか" confirmLabel="戻す" cancelLabel="やめる" danger={false} busy={act.isPending}
           message={`終わるまでの数分、${name} では書き込めません。最後にこの機械の AONEXIS が起動し直します。`}
@@ -217,6 +224,18 @@ function Return({ data, act }: { data: StandbyOverview; act: Act }) {
         </ConfirmDialog>
       )}
     </div>
+  );
+}
+
+/** 入れ替えずに、いまのデータのまま表になる。2 台が同時に表にならないよう、相手が控えなのを確かめられなければサーバーが断る。それでも進むには、危険を読んで印を付ける。 */
+function Lead({ name, message, act, onClose }: { name: string; message: string; act: Act; onClose: () => void }) {
+  const [force, setForce] = useState(false);
+  return (
+    <ConfirmDialog title="いまのデータのまま、この機械を表にしますか" confirmLabel="表にする" cancelLabel="やめる" busy={act.isPending} message={message}
+      onConfirm={() => act.mutate({ run: () => resumeActive(force), done: "この機械が表になりました" }, { onSuccess: onClose })} onClose={onClose}>
+      <SwitchRow label={`${name} が止まっているのを、自分で確かめた`} checked={force} onChange={setForce}
+        hint={`${name} に届かないときだけ要ります。まだ動いていると 2 台が同時に表になり、予定や通知が二重に動き、書いた物が 2 つに分かれます。`} />
+    </ConfirmDialog>
   );
 }
 
@@ -234,6 +253,7 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
     <div className={warn} data-testid="standby-leading">
       <p className="font-medium">{permit.name} の代わりに、この機械が表です</p>
       <p className={`mt-1 ${settingsHintClass}`}>戻すときは、{permit.name} の画面の「設定 › 別の機械」で「こちらを表に戻す」を押します。それまで、この機械は自動で眠りません。</p>
+      {data.projects_at && <p className={`mt-1 ${settingsHintClass}`}>プロジェクトは {data.projects_at} にあります（写していません）。</p>}
     </div>
   );
   return (
@@ -259,11 +279,11 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
         {start && <button type="button" className={main} disabled={busy || act.isPending} onClick={() => setAsking(start)}>{busy ? "入れ替えています" : "こちらを表にする"}</button>}
         <button type="button" className={plain} disabled={busy} onClick={() => setLeaving(true)}>控えをやめる</button>
       </div>
-      {asking && (
+      {asking === "own" && <Lead name={permit.name} act={act} onClose={() => setAsking(null)} message={`入れ替えはしません。いまのデータのまま、この機械が表になります。${permit.name} が表の間は、できません。`} />}
+      {asking && asking !== "own" && (
         <ConfirmDialog title="この機械を表にしますか" confirmLabel="表にする" cancelLabel="やめる" busy={act.isPending}
-          message={asking === "own" ? "入れ替えはしません。いまのデータのまま、この機械が表になります。"
-            : `${when(asking.made_at)} の写しで続けます。それより後に ${permit.name} で書いた物は、入っていません（後から取り込めます）。AONEXIS が起動し直したら、${permit.name} の利用者名とパスワードでログインしてください。`}
-          onConfirm={() => act.mutate({ run: () => (asking === "own" ? resumeActive() : takeOver(asking.id)) }, { onSettled: () => setAsking(null) })} onClose={() => setAsking(null)}>
+          message={`${when(asking.made_at)} の写しで続けます。それより後に ${permit.name} で書いた物は、入っていません（後から取り込めます）。${asking.projects === false ? "プロジェクトは入っていないので、どちらの機械の物もそのままです。" : ""}AONEXIS が起動し直したら、${permit.name} の利用者名とパスワードでログインしてください。`}
+          onConfirm={() => act.mutate({ run: () => takeOver(asking.id) }, { onSettled: () => setAsking(null) })} onClose={() => setAsking(null)}>
           {alive && <p className={warn}>{permit.name} から {agoText(seen)}に連絡がありました。まだ動いているなら、先に止めてください。</p>}
         </ConfirmDialog>
       )}

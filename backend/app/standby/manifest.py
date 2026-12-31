@@ -22,6 +22,7 @@ from app.config import codedev_dir, data_dir, db_url
 MAIN_DB = "control-deck.db"
 KEY = "secret.key"
 PROJECTS = "@projects"                 # data の外にある Project Lab の置き場。道の先頭に付ける
+PROJECT_PATHS = (PROJECTS, "project-lab/publish.json")        # プロジェクトと一緒に動く物。写さない設定（既定）では、送らず、交代でも触らない
 HOLD = ".aonexis-standby"              # PROJECTS の中で、入れ替える物と退けた物を置くフォルダ（. で始まる名前は Project Lab に出ない）
 SIDES = ("-wal", "-shm")
 # 作り直せるフォルダ。CACHEDIR.TAG を持つフォルダ（cargo・pytest など）も送らない
@@ -60,7 +61,7 @@ RULES: tuple[Rule, ...] = (
     *_rules("aside", "知識の置き場（この機械の道が入っている。無ければ data の中を使う）", "knowledge-storage.json"),
     # ---- 写さない: 機械ごと
     *_rules("own", "控えと交代の記録と写し", "standby", "standby.json", "secret-previous.key", ".aonexis-data"),
-    *_rules("own", "機械ごとの鍵・つないだ機械・貸し借りの許可と箱", "addon-token.key", "llm-gateway.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json", "addon-lending", "addon-inbox", "addon-grants", "addon-staged"),
+    *_rules("own", "機械ごとの鍵・開ける名前・つないだ機械・貸し借りの許可と箱", "addon-token.key", "llm-gateway.json", "known-hosts.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json", "addon-lending", "addon-inbox", "addon-grants", "addon-staged"),
     *_rules("own", "Add-on の登録と記録（どの機械が動かすかは Add-on が決める。2 台で同じ仕事をしない）", "addons", "feature-data", "features", "plugins"),
     *_rules("own", "モデルとランタイムの設定・測った値", "llama-runtime.json", "llm-tasks.json", "llm-gpu-measured.json", "llm-last-seen.json", "model-*.json", "model-share", "resource-load-profiles.json",
             "retrieval-settings.json", "embed-dims.json", "speech-engines.json", "integrations/opencode/*", "models", "runtimes", "archives", "tools"),
@@ -92,6 +93,11 @@ def parent(path: str) -> bool:
     parts = path.split("/")
     return any(len(wanted) > len(parts) and all(fnmatchcase(part, pattern) for part, pattern in zip(parts, wanted, strict=False))
                for wanted in (rule.path.split("/") for rule in RULES))
+
+
+def of_projects(path: str) -> bool:
+    """プロジェクトと一緒に動く物か。"""
+    return path.startswith(PROJECTS + "/") or path in PROJECT_PATHS
 
 
 def safe(path: str) -> bool:
@@ -173,10 +179,10 @@ def matches(rule: Rule) -> list[tuple[str, Path]]:
     return result
 
 
-def sources(skipped: list[str]) -> Iterator[tuple[str, Path, str]]:
+def sources(skipped: list[str], *, projects: bool = True) -> Iterator[tuple[str, Path, str]]:
     """送る物（道・場所・kind）。作り直せる物は飛ばす。道に使えない名前の物と、Project Lab のリンクは skipped へ入れる。"""
     for rule in RULES:
-        if not rule.copied:
+        if not rule.copied or not projects and rule.path in PROJECT_PATHS:
             continue
         for path, found in matches(rule):
             mode = found.lstat().st_mode

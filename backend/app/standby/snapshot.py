@@ -92,8 +92,9 @@ def _signature(path: Path) -> list[int]:
 class Snapshot:
     """1 回分の写しの元。使い終わったら close。"""
 
-    def __init__(self) -> None:
+    def __init__(self, *, projects: bool = True) -> None:
         self.id = uuid.uuid4().hex
+        self.projects = projects                           # プロジェクトも入れるか
         self.made_at = time.time()
         self.items: list[Item] = []
         self.skipped: list[str] = []                       # 名前が道に使えず、写せない物
@@ -129,7 +130,7 @@ class Snapshot:
         self._out = role.root("out", uuid.uuid4().hex)
         known = keystore.read_json(_seen_path()).get("files") or {}
         seen: dict[str, Any] = {}
-        for path, file, kind in manifest.sources(self.skipped):
+        for path, file, kind in manifest.sources(self.skipped, projects=self.projects):
             if len(self.items) >= MAX_FILES:
                 raise StandbyError(409, "too_many_files", f"写すファイルが多すぎます（{MAX_FILES:,} 件まで）")
             number = len(self.items)
@@ -181,7 +182,7 @@ class Snapshot:
     def head(self) -> dict[str, Any]:
         from app.standby import facts
 
-        return {**facts(), "id": self.id, "made_at": self.made_at, "files": len(self.items), "bytes": self.bytes, "unknown": manifest.unknown()[:20], "skipped": len(self.skipped)}
+        return {**facts(), "id": self.id, "projects": self.projects, "projects_at": role.load()["projects_at"], "made_at": self.made_at, "files": len(self.items), "bytes": self.bytes, "unknown": manifest.unknown()[:20], "skipped": len(self.skipped)}
 
     def lines(self) -> Iterator[bytes]:
         yield json.dumps(self.head(), ensure_ascii=False).encode() + b"\n"

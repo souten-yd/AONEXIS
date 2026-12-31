@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -110,12 +111,19 @@ def prepare(copy: Any, *, epoch: int, say: Callable[[str], None], actor: int, mo
     say("鍵と許可を引き継いでいます")
     _keys(copy)
     _rebind(actor)
-    mine = role.load()
-    write_json(_hold("standby.json", "next"), {**mine, "role": "active", "epoch": epoch, "home": copy.head.get("home") or "", "shared_until": time.time()})
+    mine, projects = role.load(), bool(copy.head.get("projects", True))
+    write_json(_hold("standby.json", "next"), {**mine, "role": "active", "epoch": epoch, "home": copy.head.get("home") or "", "shared_until": time.time(),
+                                               "projects_at": None if projects else _projects_at(copy.head, mine["instance_id"])})
     os.sync()
     if move:
         shutil.rmtree(copy.folder, ignore_errors=True)
-    _write({"step": "ready", "epoch": epoch, "at": time.time(), "from": copy.head.get("name"), "made_at": copy.head.get("made_at"), "shared_until": mine["shared_until"]})
+    _write({"step": "ready", "epoch": epoch, "at": time.time(), "from": copy.head.get("name"), "made_at": copy.head.get("made_at"), "shared_until": mine["shared_until"], "projects": projects})
+
+
+def _projects_at(head: dict[str, Any], mine: str) -> dict[str, Any] | None:
+    """写しに入っていないプロジェクトがある機械。送った機械にも無ければ、その機械が言う所。この機械なら None。"""
+    where = head.get("projects_at") or {"id": head.get("instance_id") or "", "name": head.get("name") or "相手の機械"}
+    return None if where["id"] == mine else where
 
 
 def _need_same_disk() -> None:
@@ -154,21 +162,31 @@ def _put(path: Path, data: bytes) -> None:
         os.fsync(stream.fileno())
 
 
-def _users(path: Path, options: str = "") -> dict[str, int]:
+def _read(path: Path, sql: str, options: str = "") -> list[tuple[Any, ...]]:
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro{options}", uri=True)) as db:
-        return {str(name): int(user_id) for user_id, name in db.execute("SELECT id, username FROM users")}
+        return db.execute(sql).fetchall()
 
 
 def _rebind(actor: int) -> None:
-    """この機械で出した許可の「許可した人」を、次の DB の同じ名前の利用者へ付け替える。居なければ 0（貸し出しは止まる）。"""
-    after = _users(_hold(manifest.MAIN_DB, "next"), "&immutable=1")      # 横に -wal を作らせない
-    names = {user_id: name for name, user_id in _users(manifest.main_db()).items()}
+    """この機械で出した許可の「許可した人」を、次の DB の同じ名前の利用者へ付け替える。居なければ 0（貸し出しは止まる）。
+
+    司令塔へ出した許可（PERMITS）だけは、同じ名前の管理者が居なければ、次の DB の管理者（司令塔の管理者）へ付ける。
+    許可した人が居なくなると司令塔の頼みを全部断り、司令塔はこの機械が表になったことを知れず、2 台とも表のままになる。"""
+    staged = (_hold(manifest.MAIN_DB, "next"), "&immutable=1")            # 横に -wal を作らせない
+    after = {str(name): int(user_id) for user_id, name in _read(staged[0], "SELECT id, username FROM users", staged[1])}
+    names = {int(user_id): str(name) for user_id, name in _read(manifest.main_db(), "SELECT id, username FROM users")}
+    managers = [int(user_id) for user_id, allowed in _read(staged[0], "SELECT users.id, permissions_json FROM users JOIN roles ON roles.id = role_id WHERE is_active ORDER BY users.id", staged[1])
+                if "settings.manage" in json.loads(allowed)]
     for path in (BORROWERS, PERMITS):
         raw = keystore.read_json(data_dir() / path)
         for rows in raw.values():
             for row in rows:
-                if "approved_by" in row:
-                    row["approved_by"] = after.get(names.get(row["approved_by"], ""), after.get(names.get(actor, ""), 0) if path == PERMITS else 0)
+                if "approved_by" not in row:
+                    continue
+                same = after.get(names.get(row["approved_by"], ""), 0)
+                if path == PERMITS:
+                    same = next((found for found in (same, after.get(names.get(actor, ""), 0), *managers) if found in managers), 0)
+                row["approved_by"] = same
         if raw:
             write_json(_hold(path, "next"), raw, indent=None, make_parents=True)
 
@@ -191,14 +209,16 @@ def discard() -> None:
 
 
 # ---------------------------------------------------------------- 入れ替え（起動の最初。DB を開く前）
-def _entries() -> list[dict[str, Any]]:
-    """置く物・退ける物。写す物の行に当たる、いまある物と次の物の全部。"""
+def _entries(projects: bool) -> list[dict[str, Any]]:
+    """置く物・退ける物。写す物の行に当たる、いまある物と次の物の全部。プロジェクトの入っていない写しなら、この機械のプロジェクトには触らない。"""
     found: dict[str, dict[str, Any]] = {}
 
     def add(path: str, kind: str) -> None:
         found[path] = {"path": path, "db": kind == "db", "next": _hold(path, "next").exists()}
 
     for rule in manifest.RULES:
+        if not projects and rule.path in manifest.PROJECT_PATHS:
+            continue
         if rule.path == manifest.PROJECTS:
             for folder in (codedev_dir(), codedev_dir() / manifest.HOLD / "next"):
                 for child in sorted(folder.iterdir()) if folder.is_dir() else ():
@@ -277,7 +297,7 @@ def at_startup() -> None:
     try:
         if step in ("armed", "moving"):
             if step == "armed":
-                held = {**held, "step": "moving", "name": time.strftime("%Y%m%d-%H%M%S"), "entries": _entries()}
+                held = {**held, "step": "moving", "name": time.strftime("%Y%m%d-%H%M%S"), "entries": _entries(held.get("projects", True))}
                 _write(held)
             _forward(held)
             _write({**held, "step": "started"})

@@ -217,6 +217,17 @@ def test_a_manifest_outside_the_rules_is_refused(line):
     assert refused.value.code == "invalid_manifest"
 
 
+def test_projects_in_a_copy_without_projects_are_refused():
+    """「プロジェクトは入っていない」と言う目録にプロジェクトの道があれば、断る（入れ替えのときに、置き去りになる）。"""
+    async def stream(projects: bool):
+        yield f'{{"id":"a","files":1,"projects":{str(projects).lower()}}}\n["@projects/a",0,384,0,""]\n'.encode()
+
+    assert len(asyncio.run(incoming.read_manifest(stream(True)))[1]) == 1
+    with pytest.raises(LendError) as refused:
+        asyncio.run(incoming.read_manifest(stream(False)))
+    assert refused.value.code == "invalid_manifest"
+
+
 def test_a_cut_manifest_is_refused():
     """途中で切れた目録は、足りないと分かって断る（ファイルが消えたのと取り違えない）。"""
     async def stream():
