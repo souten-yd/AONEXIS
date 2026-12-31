@@ -312,6 +312,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 
   // 更新と管理
   { label: "本体の更新・バックアップ", face: "system", keywords: ["アップデート", "リリース", "復元"] },
+  { label: "開ける名前", face: "system", anchor: "known-hosts", allowed: manage, keywords: ["ドメイン", "Host", "public_url", "https", "中継", "この名前では開けません"] },
   { label: "監査ログ", face: "system", expert: true, keywords: ["ログ", "だれが"] },
   { label: "ユーザーの追加・ロール・権限", face: "users", was: "この PC の管理 › ユーザーと権限", keywords: ["管理者", "ロール"] },
 ];

@@ -229,7 +229,7 @@ async def lifespan(app: FastAPI):
         await bounded("ファンを auto へ戻す", asyncio.to_thread(fan_control_shutdown))
 
 
-app = FastAPI(title="AONEXIS", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="AONEXIS", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)       # API の一覧は管理者の口だけ（security/hosts_router.py）
 # 携帯から使うので、圧縮の有無がそのまま待ち時間になる。逐次流すものは素通しする。
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 # 診断: 要求ごとの所要時間（遅い API を記録する）
@@ -345,11 +345,13 @@ async def appview_referer_fallback(request: Request, call_next):
 from app.addons.desk import CutShort  # noqa: E402
 from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
 from app.models_mgmt.runtime_provider import ANSWERED_BY  # noqa: E402
+from app.security.hosts import KnownHosts  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
 
 API = parts.API
 parts.install(app)                           # 口の一覧と順番は app/parts.py
-app.add_middleware(CutShort)                 # いちばん外（後から足した物が外側になる）
+app.add_middleware(CutShort)
+app.add_middleware(KnownHosts)               # いちばん外（後から足した物が外側になる）。知らない名前で来た物は、ほかの処理へ渡さない
 _opencode_routes: list = []
 
 

@@ -523,7 +523,7 @@ class Run:
             workdir=self.cwd, writable=writable, readonly=readonly, overlays=overlays, env=box_env,
             name=self.name, network="none", binds=[(self.tmp, Path("/tmp"))],            # /tmp は実行ごと（他の作業場の下書きを見せない）
             ro_binds=ro_binds, ports=[self.egress_port, self.relay_port] if host.shared_loopback else (),
-            hide=provider._sibling_projects(self.cwd))  # noqa: SLF001
+            hide=provider._sibling_projects(self.cwd), memory_gb=sandbox.work_gb())  # noqa: SLF001
         return argv, sandbox.host_env(), self.cleanup
 
     def rescue_outputs(self) -> int:
@@ -742,8 +742,8 @@ def sweep_assistants() -> None:
 
 
 def stop_assistant(name: str) -> None:
-    podman = host.tool("podman") or "podman"
-    subprocess.run([podman, "pod", "rm", "-f", "-t", "2", assistant_pod(name)], capture_output=True, timeout=60, check=False)
+    if podman := host.tool("podman"):
+        subprocess.run([podman, "pod", "rm", "-f", "-t", "2", assistant_pod(name)], capture_output=True, timeout=60, check=False)
     _stop_unit(assistant_unit(name))
     _stop_unit(assistant_egress_unit(name))
     directory = sandbox.root() / f".github-{name}"

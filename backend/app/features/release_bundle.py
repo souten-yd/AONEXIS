@@ -28,27 +28,13 @@ from app.addons import registry as addon_registry
 from app.addons.schema import AddonManifestV2, load_manifest_file
 from app.applications import systemd
 from app.config import data_dir, get_config
-from app.features import private_catalog
+from app.features import part_env, private_catalog
 from app.platforms import host
 from app.web_collector import download, egress, github_api
 
 PACKAGE_MANIFEST = "control-deck-feature.json"
 MAX_METADATA_BYTES = 2 * 1024 * 1024
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
-LIFECYCLE_ENV_ALLOWLIST = (
-    "HOME",
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "LANG",
-    "LC_ALL",
-    "NO_PROXY",
-    "PATH",
-    "SSL_CERT_DIR",
-    "SSL_CERT_FILE",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-)
 
 
 class ReleaseBundleError(RuntimeError):
@@ -107,7 +93,7 @@ def host_platform() -> tuple[str, str]:
 
 def _lifecycle_environment(feature_id: str, bundle_root: Path) -> dict[str, str]:
     """Build a minimal child environment without leaking host service secrets."""
-    environment = {name: os.environ[name] for name in LIFECYCLE_ENV_ALLOWLIST if name in os.environ}
+    environment = {name: os.environ[name] for name in part_env.BASE if name in os.environ}
     environment.update(_runtime_environment(feature_id, bundle_root))
     return environment
 

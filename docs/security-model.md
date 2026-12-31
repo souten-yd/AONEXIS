@@ -15,6 +15,7 @@
 | system service制御 | Webは一般ユーザー。設定の固定ID／unit／start・stop・restartをroot所有catalogへ導入し、root所有・非symlink helperが固定`/usr/bin/systemctl`だけを配列実行。APIから任意unit／action／shellを渡せず、killも禁止 |
 | 任意コマンド初期無効 | `security.allow_arbitrary_commands: false`。登録済みアプリ実行のみ。例外は、それ自体が任意のプログラムを動かす機能で、権限で守る: 端末（`terminal.use`）、アプリの登録と試し実行（`apps.edit`）、Workflow のビルドのノード（`workflows.edit`） |
 | 許可コマンドHC | ローカル設定の固定ID→固定argvだけを選択可能。APIへargvを返さず、認証語を拒否し、出力破棄・resource上限付きsystemd user transient unitで最大4並列実行 |
+| 接続の名前 | 知らないドメイン名の `Host` は、いちばん外で断る。「開ける名前」 |
 | shell=True 禁止 | 本体の subprocess はすべて配列引数。`shell=True`・`os.system` などが 1 つも無いことを試験が全部のソースで見る。利用者の端末（`terminal.use`）と、隔離した箱の中の実行は別 |
 | パス検証 | すべてのファイルパスは `Path(p).resolve(strict=...)` で正規化し、許可ルート配下（`os.path.commonpath`）を検証。symlink は resolve 後の実体で判定。詳しくは「ファイルアクセス」 |
 | アーカイブ | ZIP／tar.gzの作成・展開は許可root内の一時pathへ実行し、Linux `renameat2(RENAME_NOREPLACE)`で原子的公開。`..`／絶対path／重複・競合path、symlink／hardlink／特殊file、10万項目超、設定size上限超、16MiBを超える200倍超の展開率、空き容量不足を拒否し、既存pathを上書きしない。管理backup restoreも既知root・通常file／directory限定の同等境界で展開する |
@@ -80,6 +81,22 @@ Cookie セッションのため、状態変更メソッド（POST/PATCH/PUT/DELE
 (3) 対象リソースの権限確認 を行い、失敗時は 4401/4403 で即時クローズする。
 接続元別上限を認証より前に検査し、超過時は4429で即時クローズする。
 開発サーバーの画面・Add-on の枠・機器の中継は Cookie ではなく短い鍵で確かめ、鍵が合わなければ開く前に閉じる。
+
+## 開ける名前（Host の検査）
+
+自分のドメインの向き先を、途中で家の機械の番地へ変える頁（DNS rebinding）は、同じ生まれの頁として専用のヘッダーも `Origin` も付けられる。
+そこで、HTTP と WebSocket のいちばん外で、宛先の名前（`Host`）を確かめる（`security/hosts.py`）。
+
+- いつでも開ける: IP の番地、点の無い名前（`localhost`・Tailscale や家の短い名前）、`.local`・`.lan`・`.home`・`.home.arpa`・`.internal`・`.localdomain`・`.localhost`、`.ts.net`。
+  どれも、だれかがインターネットで登録して好きな番地へ向けることができない名前なので、広く通しても守りは弱くならない。
+- ふつうのドメインは、`server.public_url` の名前と、覚えた名前（`data/known-hosts.json`、20 個まで）だけ。覚えるのは、設定の「開ける名前」で足したときと、
+  管理者のログインが続いているブラウザがその名前で開いたとき（Cookie は名前ごとなので、向き先を変えた頁には付いて来ない）。後者は監査に `host.learned` で残る。
+- 止まる場面: 自分のドメインで、ログインの切れたブラウザから、更新の後にはじめて開いたとき。画面に理由と直し方が出る。番地か Tailscale の名前で開いて足すか、`server.public_url` に書く。
+- 形の正しくない `Host` と、2 つ以上の `Host` は、いつでも断る。`Host` の無い要求（ブラウザは必ず付ける）は通す。
+- 見ない口: Cookie を読まずに自分の鍵か番号で守る口（`/hooks/`・`/llm/`・`/addon-runtime/`・`/companion/device/`・`/link/info`・`/link/pair`）と `/health`。
+  `/llm/` を鍵なしで使える「手元」の判定は、別に loopback の名前だけを受ける（下の「手元の扱い」）。
+
+API の一覧は `GET /api/v1/openapi.json` で、管理者（`settings.manage`）だけに出す。前の `/openapi.json` は無い。
 
 ## 入口の全数の検査
 
@@ -169,6 +186,27 @@ proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
 - 確かめてから git が動くまでの間に、同じ利用者の別のプログラムが `.git` を書き換えることまでは防げない。
 - DB のノードは、SQLite のファイルなら接続 URL の書き方に依らず Files と同じ決まりで確かめ、確かめた場所だけを開く。
 - ノードが起こすコマンドへ、データベースの接続先（合言葉入り）の環境変数を渡さない。
+
+## 作業の箱
+
+OpenCode・担い手の CLI・スキル・ビルド・Lean・Project Lab は、Linux では rootless の podman、Mac では `sandbox-exec` の中で動かす（`maintenance/sandbox.py`）。
+
+- 箱が使えないときは、どの OS でも動かさずに理由と直し方を出す。囲い無しで動かす代わりの道は無い。
+- 上限は共通の 1 か所: 権限を全部外す（`--cap-drop=all`・`no-new-privileges`）、プロセスは 4,096 まで、メモリは作業の種類ごと（既定 4 GB。開発とビルドは `security.box_memory_gb`、
+  0 なら機械の 1/3 で最低 8 GB）。超えて止まったときは、上限のためだと画面に出す。Mac にはメモリの上限を掛ける仕組みが無い。
+- Project Lab の実行には、`data`・鍵・控えの写し・利用者の bus と `/run` のソケットを見せない。USB とシリアルは、設定で渡した物だけ。ホームへ直に書く控え（`~/.cache` など）は、プロジェクトごとの場所に分かれる。
+  Ubuntu 24.04 など、AppArmor が利用者の名前空間を絞る OS では、systemd の利用者ユニットの場所の守り（`InaccessiblePaths` など）が黙って効かない。そこで、ユニットの中で同じ箱を起こす（`project_lab/run_box.py`）。
+
+## 部品と依存
+
+- 部品の導入（npm・pip・配布元のスクリプト・モデルのエンジン）には、環境変数を `features/part_env.py` で選んで渡す。PATH・中継・取得元・置き場・GPU の調整は渡し、
+  鍵の入る変数と、本体の起動の設定は渡さない。`HF_TOKEN`・`SSH_AUTH_SOCK` のほか、表に無い変数を頼りにしていた導入は失敗する。足すときは、この 1 か所へ足す。
+- まだ無い物（形だけ決めた。道具の取得が要るので、入れるときに利用者の許しをもらう）:
+  - **lock**: `backend/requirements.txt` は人が直す元のまま残し、`uv pip compile --generate-hashes --universal --python-version 3.11` で `backend/requirements.lock` を作ってコミットする。
+    導入と更新は `pip install --require-hashes -r requirements.lock` だけを使う。元を変えて lock を作り直し忘れたときは、試験で不合格にする。Mac の uv は今の固定版を使う。
+  - **脆弱性の検査**: 週に 1 回、司令塔の 1 台だけで、`pip-audit -r requirements.lock --require-hashes --disable-pip` と `npm audit --package-lock-only --json` を、今ある「予定」の仕組みから動かす。
+    外へ出るのは部品の名前と版だけ。結果は「更新と管理」に、名前・重さ・直った版を並べ、新しく見つかった重い物だけを通知する。自動では更新しない。
+    調べられなかったときは「問題なし」ではなく「調べられていない」と出す。GitHub の CI は増やさない。
 
 ## 更新の確かめ方
 

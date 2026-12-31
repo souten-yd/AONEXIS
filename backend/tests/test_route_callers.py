@@ -85,6 +85,7 @@ UNCALLED = {
     "GET /news/hub/watch": "画面なし: ハブの見張りの状態",
     "GET /news/images/hub/{name}": "外: 記事の画像の URL（応答の中で渡す）",
     "GET /news/images/{item_id}.webp": "外: 記事の画像の URL（応答の中で渡す）",
+    "GET /openapi.json": "外: 管理者が API の一覧（OpenAPI の形）を道具へ渡す。だれでも読めた /openapi.json の代わり（security/hosts_router.py）",
     "GET /opencode/reports": "画面なし: OpenCode の報告（docs/PLAN-opencode-dev-environment.md）",
     "GET /opencode/reports/{report_id}": "画面なし: 同上",
     "DELETE /opencode/reports/{report_id}": "画面なし: 同上",

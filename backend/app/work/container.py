@@ -38,7 +38,6 @@ logger = logging.getLogger("control_deck.work")
 ROOM = Path("/aonexis-work")              # 箱の中での作業場所
 TAIL = 8 * 1024
 LOG_HEAD, LOG_REST = 32 * 1024 ** 2, 4 * 1024 ** 2         # 記録はここまで。超えたら途中を省き、最後の分を残す
-PIDS = 4096
 OVERTIME = 60                             # この機械の側が落ちても、箱が自分で終わるまでの余り（秒）
 TOOLS_SECONDS, RETRY_SECONDS = 600, 30    # 道具の版の覚え。箱を起こせなかったときは早く調べ直す
 TOOLS = {"python": "python3 --version", "node": "node --version", "npm": "npm --version", "uv": "uv --version", "git": "git --version",
@@ -346,14 +345,12 @@ def _compose(place: Place, job: Job) -> list[str]:
         env.update(npm_config_offline="true", PIP_NO_INDEX="1", UV_OFFLINE="1", CARGO_NET_OFFLINE="true")
     try:
         argv = sandbox.container_argv(command, workdir=workdir, writable=[], readonly=readonly, overlays=list(job.overlays), env={**env, **(job.env or {})},
-                                      name=_name(place.id), network="none", binds=[(place.tree, ROOM), (place.tmp, Path("/tmp"))], ports=ports)
+                                      name=_name(place.id), network="none", memory_gb=job.memory_gb, binds=[(place.tree, ROOM), (place.tmp, Path("/tmp"))], ports=ports)
     except sandbox.SandboxError as exc:
         raise Refused("work_box", str(exc)) from exc
     at = argv.index("run") + 1
-    memory = f"{max(256, int(job.memory_gb * 1024))}m"
     # --timeout は、この機械の側が落ちて、だれも止めなくなったときのため
-    return ["nice", "-n", "10", *argv[:at], "--cap-drop=all", "--security-opt=no-new-privileges", f"--pids-limit={PIDS}", f"--memory={memory}",
-            f"--memory-swap={memory}", f"--timeout={int(job.timeout) + OVERTIME}", *argv[at:]]
+    return ["nice", "-n", "10", *argv[:at], f"--timeout={int(job.timeout) + OVERTIME}", *argv[at:]]
 
 
 def _through_gate(place: Place, command: list[str], env: dict[str, str]) -> tuple[list[str], list[Path], list[int]]:

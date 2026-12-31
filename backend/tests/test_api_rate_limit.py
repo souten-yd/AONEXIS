@@ -16,7 +16,26 @@ def test_sliding_window_limit_retry_and_key_bound():
     assert limiter.check("api", "one", 2, now=71) == (True, 0)
     limiter.check("api", "two", 2, now=71)
     limiter.check("api", "three", 2, now=71)
-    assert len(limiter._events) <= 2
+    assert len(limiter) <= 2
+
+
+def test_failed_attempts_are_counted_only_when_recorded():
+    """目的: 失敗した回数の制限が、見るだけでは増えず、上限で止まり、成功で忘れ、鍵の数が限られること。
+    評価: 見る・数える・忘れるの組み合わせと、上限を超えて鍵を増やした後に残る物。別の窓で見た鍵を、先に捨てないこと。
+    対象: rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。"""
+    from app.security.rate_limit import SlidingWindowRateLimiter
+
+    limiter = SlidingWindowRateLimiter(max_keys=2)
+    assert all(limiter.allows("one", 2, 60) for _ in range(5)) and len(limiter) == 0
+    limiter.record("one")
+    assert limiter.allows("one", 2, 60)
+    limiter.record("one")
+    assert not limiter.allows("one", 2, 60) and limiter.allows("other", 2, 60)
+    limiter.reset("one")
+    assert limiter.allows("one", 2, 60)
+    for key in ("oldest", "middle", "newest"):
+        limiter.record(key)
+    assert len(limiter) == 2 and limiter.allows("oldest", 1, 60) and not limiter.allows("newest", 1, 60)
 
 
 def test_http_api_and_download_limits_use_direct_peer(client, monkeypatch):

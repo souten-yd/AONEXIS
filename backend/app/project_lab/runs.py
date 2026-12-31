@@ -21,9 +21,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import ProjectRun, ProjectRunArtifact
+from app.maintenance import sandbox
 from app.models_mgmt.nodes import LOCAL_ID
 from app.platforms import host
-from app.project_lab import far_runs, live_paths, service
+from app.project_lab import far_runs, live_paths, run_box, service
 from app.work import uses
 from app.work.run import WorkError
 
@@ -32,6 +33,7 @@ logger = logging.getLogger("control_deck.project_lab.runs")
 RUNNING_STATES = ProjectRun.RUNNING
 TERMINAL_STATES = {"SUCCEEDED", "FAILED", "CANCELED", "TIMED_OUT", "INTERRUPTED"}
 MAX_CONCURRENT_RUNS = 3
+TASKS = 160                                          # 箱を起こす道具の分（約 20）も、この中に入る
 MAX_LOG_BYTES = 1024 * 1024
 MAX_CHECKSUM_BYTES = 512 * 1024 * 1024
 ALLOWED_EXECUTABLE = re.compile(
@@ -198,13 +200,13 @@ def _launch(
     timeout_seconds: int, web_port: int | None, created_by: int | None, manifest,
     watch=None, build: list[str] | None = None,
 ) -> ProjectRun:
-    """隔離済みsystemd user transient unitでcommandを起動し、実行記録を残す。
+    """隔離済みsystemd user transient unitでcommandを起動し、実行記録を残す（閉じ込め方は run_box.py）。
 
     watch（ProjectWatch）があり mode が native 以外のときは、command の代わりに見張り役
     （`app.project_lab.live`）を起こし、見張り役が build → command を回す。"""
-    from app.maintenance.cli_box import protected_paths
-
     systemd_run, _, _ = _systemd_tools()
+    if not host.tool("podman"):
+        raise ProjectRunError(sandbox.no_box("Project Lab の実行"))
     _claim(db, project_id)
     snapshot = _artifact_snapshot(project, manifest)
     row = ProjectRun(
@@ -225,22 +227,15 @@ def _launch(
         "--property=Type=exec", f"--property=WorkingDirectory={cwd}",
         "--property=RemainAfterExit=yes",
         f"--property=RuntimeMaxSec={timeout_seconds}s", "--property=TimeoutStopSec=10s",
-        "--property=NoNewPrivileges=yes", "--property=PrivateTmp=yes", "--property=ProtectSystem=strict",
-        "--property=ProtectHome=read-only", f"--property=ReadWritePaths={project}",
-        f"--property=MemoryMax={memory_mb}M", "--property=TasksMax=128", "--property=CPUQuota=200%",
-        "--property=UMask=0077",
-        *host.unit_hides(protected_paths(), keep=live_paths.spec_path(row.id)),
+        f"--property=MemoryMax={memory_mb}M", f"--property=TasksMax={TASKS}", "--property=CPUQuota=200%",
     ]
-    for key, value in sorted(environment.items()):
-        argv.append(f"--setenv={key}={value}")
+    handed = dict(environment)
     if web_port is not None:
-        base = preview_base(row)
-        argv.extend([
-            f"--setenv=CONTROL_DECK_PREVIEW_BASE={base}",
-            "--setenv=HOST=127.0.0.1", f"--setenv=PORT={web_port}",
-            "--setenv=FLASK_RUN_HOST=127.0.0.1", f"--setenv=FLASK_RUN_PORT={web_port}",
-            "--setenv=STREAMLIT_SERVER_ADDRESS=127.0.0.1", f"--setenv=STREAMLIT_SERVER_PORT={web_port}",
-        ])
+        handed |= {
+            "CONTROL_DECK_PREVIEW_BASE": preview_base(row), "HOST": "127.0.0.1", "PORT": str(web_port),
+            "FLASK_RUN_HOST": "127.0.0.1", "FLASK_RUN_PORT": str(web_port),
+            "STREAMLIT_SERVER_ADDRESS": "127.0.0.1", "STREAMLIT_SERVER_PORT": str(web_port),
+        }
     # {base} は run の番号が決まってから埋める。記録（command_json）には鍵を残さない。
     tail = [item.replace(PREVIEW_BASE_PLACEHOLDER, preview_base(row)) for item in command[1:]] if web_port is not None else command[1:]
     if watch is not None and watch.mode != "native":
@@ -252,13 +247,13 @@ def _launch(
             # 見張り役のために入れる PYTHONPATH を、子へは渡さない（利用者の app パッケージと衝突する）
             "child_pythonpath": environment.get("PYTHONPATH"),
         })
-        backend_dir = str(Path(__file__).resolve().parents[2])
-        argv.append(f"--setenv=PYTHONPATH={backend_dir}")
+        handed["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
         # -P: 作業フォルダ（プロジェクト）を import の探し先に入れない。入れると利用者の app.py が
         # ControlDeck の app より先に読まれ、見張り役が起動しない（2026-11-21 実機: ValueError in app.py）
-        argv.extend([sys.executable, "-P", "-m", "app.project_lab.live", "--spec", str(spec_file)])
+        inner = [sys.executable, "-P", "-m", "app.project_lab.live", "--spec", str(spec_file)]
     else:
-        argv.extend([executable, *tail])
+        inner = [executable, *tail]
+    argv += run_box.tail(row.unit_name, inner, project=project, cwd=cwd, environment=handed, spec=live_paths.spec_path(row.id))
     result = subprocess.run(argv, capture_output=True, text=True, timeout=20, check=False)
     if result.returncode != 0:
         row.status = "FAILED"
@@ -356,9 +351,7 @@ def web_preview_ready(row: ProjectRun) -> bool:
     if not state or state.get("ActiveState") != "active":
         return False
     try:
-        pid = int(state.get("MainPID", "0"))
-        root = psutil.Process(pid)
-        for process in [root, *root.children(recursive=True)]:
+        for process in run_box.members(row.unit_name, int(state.get("MainPID", "0"))):
             connections = (getattr(process, "net_connections", None) or process.connections)(kind="tcp")
             if any(connection.status == psutil.CONN_LISTEN and connection.laddr
                    and connection.laddr.port == row.web_port for connection in connections):
@@ -437,6 +430,8 @@ def refresh_run(db: Session, row: ProjectRun) -> ProjectRun:
         else:
             row.status = "FAILED"
         row.result = result or row.status.lower()
+        if row.status == "FAILED":
+            row.error_redacted = run_box.why(result, row.exit_code, run_logs(row)[-20_000:], service.get_settings()["run_memory_max_mb"])
     row.finished_at = datetime.now(timezone.utc)
     _finalize_artifacts(db, row)
     live_paths.remove_spec(row.id)

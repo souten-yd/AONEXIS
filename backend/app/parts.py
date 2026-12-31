@@ -98,6 +98,7 @@ ROUTERS: tuple[Router, ...] = (
     Router("app.knowledge.router", chat_space=True),
     Router("app.knowledge.search_router", chat_space=True),
     Router("app.settings_keys"),
+    Router("app.security.hosts_router"),                              # 貸す専用の形では config.yaml の server.public_url に書く
     Router("app.memory.router"),
     Router("app.workflows.chat_router", chat_space=True),
     Router("app.workflows.chat_router:socket_router"),

@@ -232,9 +232,8 @@ def test_the_place_of_the_card_says_what_it_waits_for(monkeypatch):
 
 def test_where_opencode_runs(monkeypatch):
     """目的: 箱が要る機械で箱を作れないときだけ、会話の LLM の道に切り替わること（OpenCode が動く機械は今までどおり）。
-    評価: 箱の要る・要らない、podman の有無、設定の組み合わせ。対象: provider.box_missing・team_machines._opencode_runs。根拠: provider の「箱が使えないので、OpenCode を動かしません」と同じ判定。"""
-    for needs, podman, isolation, missing in ((True, None, "box", True), (True, "/x/podman", "box", False), (False, None, "box", False), (True, None, "host", False)):
-        monkeypatch.setattr(type(provider.host), "needs_box", needs, raising=False)
+    評価: podman の有無と、設定の組み合わせ。対象: provider.box_missing・team_machines._opencode_runs。根拠: provider の「箱が使えないので、OpenCode を動かしません」と同じ判定。"""
+    for podman, isolation, missing in ((None, "box", True), ("/x/podman", "box", False), (None, "host", False)):
         monkeypatch.setattr(provider.host, "tool", lambda name, found=podman: found, raising=False)
         monkeypatch.setattr(provider, "get_settings", lambda how=isolation: {"isolation": how})
         assert provider.box_missing() is missing

@@ -23,7 +23,7 @@ from app.auth.router import _user_out, _check_credential_limit, _PASSWORD_WINDOW
 from app.database import get_db
 from app.models import Passkey, PasskeyChallenge, User, utcnow
 from app.schemas.passkeys import PasskeyRegistration, PasskeyResponse
-from app.security import ratelimit
+from app.security.rate_limit import failed_attempts
 from app.security.deps import get_current_user
 from app.security.passwords import verify_password
 from app.security.sessions import SESSION_COOKIE, _hash_token, create_session, set_session_cookie
@@ -46,9 +46,9 @@ def _origin(request: Request) -> tuple[str, str]:
 
 def _limit(request: Request) -> None:
     key = f"passkey:{request.client.host if request.client else 'unknown'}"
-    if not ratelimit.check(key, max_attempts=30, window_seconds=60):
+    if not failed_attempts.allows(key, max_attempts=30, window_seconds=60):
         raise HTTPException(429, "試行回数が多すぎます。しばらく待ってから再試行してください")
-    ratelimit.record(key)
+    failed_attempts.record(key)
 
 
 def _issue(db: Session, request: Request, response: Response, purpose: str,
@@ -112,7 +112,7 @@ def register_options(body: PasskeyRegistration, request: Request, response: Resp
         valid = bool(body.totp_code and ((secret and totp.verify_code(secret, body.totp_code))
                      or totp.consume_recovery_code(user, body.totp_code)))
     if not valid:
-        ratelimit.record(key)
+        failed_attempts.record(key)
         audit.record(db, "passkey.register", user=user, result="failure", request=request)
         raise HTTPException(400, "パスワードまたは認証コードが正しくありません")
     existing = list(db.scalars(select(Passkey).where(Passkey.user_id == user.id)))
@@ -120,7 +120,7 @@ def register_options(body: PasskeyRegistration, request: Request, response: Resp
         raise HTTPException(409, "登録上限です。不要なパスキーを削除してください")
     handle = existing[0].user_handle if existing else bytes_to_base64url(secrets.token_bytes(32))
     challenge = _issue(db, request, response, "register", user=user, handle=handle, name=body.name.strip() or "パスキー")
-    ratelimit.reset(key)
+    failed_attempts.reset(key)
     options = generate_registration_options(rp_id=rp_id, rp_name="ControlDeck", user_name=user.username,
         user_display_name=user.display_name or user.username, user_id=base64url_to_bytes(handle),
         challenge=base64url_to_bytes(challenge.challenge),

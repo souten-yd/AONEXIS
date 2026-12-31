@@ -9,6 +9,7 @@
 3. 置き場を作ったプロジェクトの場所（.origin）が分かり、そのフォルダがもう無い（プロジェクト・チームの作業場所が消えた）→ 置き場ごと消す。
 4. 使われないまま STALE_DAYS（7 日）たった → 置き場ごと消す（.origin の無い古い置き場もここで消える）。
 5. 置き場ごとは消さないが 1 日以上使われていないものの `pytest-of-*`（試験の一時ディレクトリ。1 つ 1 GiB 超えもある）は消す。
+Project Lab の実行が書いた、ホームの道具の控え（data/sandboxes/project-cache。project_lab/run_box.py）も、同じ決まりで片付ける。
 プロジェクトの中身（CodeDEV・作業場所）には触らない。置き場の外は消さない（root の直下の通常ディレクトリだけ。リンクは辿らない）。
 """
 from __future__ import annotations
@@ -45,6 +46,21 @@ def mark_used(folder: Path, project: Path) -> None:
         (folder / USED_FILE).touch()
     except OSError:
         pass
+
+
+def cache_of(folder: Path, project: Path) -> Path:
+    """/tmp の置き場 folder と対の、ホームの控えへ書いた物の置き場（箱の /tmp からは見えない所）。"""
+    keep = folder.parent.with_name("project-cache") / folder.name
+    keep.mkdir(parents=True, exist_ok=True)
+    mark_used(keep, project)
+    return keep
+
+
+def drop(folder: Path) -> None:
+    """置き場ごと消す。書き込みを重ねる仕組みは、だれも開けないフォルダ（権限 000）を残すので、開けるようにしてから。"""
+    for inner in folder.glob("*/work/work"):
+        inner.chmod(0o700)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def last_used(folder: Path) -> float:
@@ -121,13 +137,16 @@ def _size(path: Path) -> int:
 
 
 def run(base: Path | None = None, *, now: float | None = None, busy: set[str] | None = None) -> dict:
-    base = base or root()
+    if base is None:                                    # 名前は対なので、動いている箱の一覧は 1 回で両方に使える
+        busy = in_use() if busy is None else busy
+        pair = [run(place, now=now, busy=busy) for place in (root(), root().with_name("project-cache"))]
+        return {key: sum(item[key] for item in pair) for key in pair[0]}
     freed = deleted = trimmed = 0
     for item in plan(base, now=now, busy=busy):
         folder = base / item["name"]
         if item["action"] == "delete":
             freed += _size(folder)
-            shutil.rmtree(folder, ignore_errors=True)
+            drop(folder)
             deleted += 1
         elif item["action"] == "trim":
             for name in item["trim"]:

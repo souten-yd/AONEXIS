@@ -212,14 +212,14 @@ def launch_in_box(cli_id: str, work: Path, prompt: str, *, timeout: int = TIMEOU
     """箱で CLI を 1 回動かし (返事の全文, モデル名) を返す。ここは本物の CLI を動かす（定額を使う）。試験では差し替える。
     work（prepare が作った読むだけのもの）は、箱の実行ごとのフォルダへ写して読み取り専用で見せる（箱の関所を通る場所）。"""
     from app.commander import accounts
-    from app.maintenance import cli_box
+    from app.maintenance import cli_box, sandbox
 
     cli = accounts.CLIS[cli_id]
     exe = accounts.executable_path(cli)
     if not exe:
         raise DeepCheckError(f"{cli.name} が見つかりません")
     if not host.tool("podman"):
-        raise DeepCheckError("箱（podman）が使えないので、精密検査を安全に動かせません")
+        raise DeepCheckError(sandbox.no_box("精密検査"))
     try:
         run = cli_box.Run(cli_id, work, readonly=True)
     except (cli_box.BoxError, OSError) as exc:

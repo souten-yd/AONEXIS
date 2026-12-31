@@ -431,7 +431,6 @@ class HostPlatform:
         return None
 
     keychain_logins = False                  # Claude Code がログインを OS のキーチェーンに置き、ファイルでは分からない OS か
-    needs_box = False                        # 箱が使えないとき、囲いなしで代わりに動かさず断る OS か
     shared_loopback = False          # 箱の 127.0.0.1 がこの機械と同じか（macOS の箱は通信の空間を分けられない）
     unit_timers = True               # 決まった時刻に動かす指示書（.timer）を扱えるか。扱えない OS では本体が時刻を見る
     box_python = "/usr/bin/python3"  # 箱の中で使える、標準ライブラリだけの Python
@@ -451,9 +450,11 @@ class HostPlatform:
     def forget_env(self, *names: str) -> None:
         """読み終えた鍵の環境変数を、ほかのプロセスから読める場所から消す。読めない OS では何もしない。"""
 
+    unit_closes = False              # 一時ユニットの指定（ProtectSystem・InaccessiblePaths など）が必ず効く OS か。効かない OS では、中で箱を動かす
+
     def unit_hides(self, places: list[Path], *, keep: Path) -> list[str]:
-        """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。"""
-        return []
+        """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。unit_closes の OS だけ。"""
+        raise NotImplementedError
 
     def repo_python(self, repo: Path) -> Path:
         """そのリポジトリの依存が入った Python。"""

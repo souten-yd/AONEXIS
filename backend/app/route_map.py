@@ -761,7 +761,7 @@ ROUTES: tuple[Route, ...] = (
     Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末と Claude Code・Codex は ./deck.sh addon（addons/tool_cli.py）から", ("auth", "approval", "audit"),
           _o("addons/agent_mcp.py", "addons/tokens.py", "addons/tool_cli.py"), "mcp"),
     Route("mcp-lab", "mcp", "workflows", "mcp", "Project Lab の実行の開始・状態・ログ・停止", ("auth", "audit", "approval"),
-          _o("addons/agent_mcp.py", "project_lab/runs.py"), "mcp",
+          _o("addons/agent_mcp.py", "project_lab/runs.py", "project_lab/run_box.py"), "mcp",
           tools=("control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
                  "control_deck.lab_run_logs", "control_deck.lab_run_stop")),
     Route("mcp-work", "mcp", "backend", "mcp", "コマンドを、配り方に従ってこの機械かほかの機械で動かす（箱の中・作業場所の写し。work/uses.py → work/run.py）", ("auth", "audit", "approval"),
@@ -1294,7 +1294,7 @@ ROUTES: tuple[Route, ...] = (
           "合否は Lean の終了コードと、公理（propext・Classical.choice・Quot.sound だけ）・禁止の語・import の検査だけ（LLM なし）",
           ("path_check", "audit"), _o("commander/lean_check.py", "commander/team_checks.py", "commander/leader_mcp.py", "features/lean_toolchain.py", "maintenance/sandbox.py"), "sandbox",
           "仕様のファイルの sha256 を仕事を振るときに記録し、担い手が書き換えたら不合格。ファイルは読んだ bytes を一時フォルダへ写してから使う（差し替え不可）。"
-          "shell=True なし・環境変数は PATH・HOME・LEAN_PATH・LANG だけ・時間切れは箱ごと止める。podman が無いときだけホストで rlimit つき（結果に sandbox=none）"),
+          "shell=True なし・環境変数は PATH・HOME・LEAN_PATH・LANG だけ・時間切れは箱ごと止める。箱が作れないときは、箱なしで動かさずに断る"),
     Route("ext-box-playwright", "backend", "pkg_registry", "egress",
           "箱の Python の Playwright の取得: 利用者が設定の機能と拡張で「導入」「更新」を押したときだけ。目録で固定した PyPI の wheel 4 つ（playwright・greenlet・pyee・typing-extensions）と、同じ版のヘッドレス Chromium（Playwright の配布元）",
           ("auth", "audit", "path_check", "ssrf_guard", "confidential"),

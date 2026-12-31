@@ -512,6 +512,9 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
             hidden.append(value.split(":")[0])
         elif flag == "-v":
             source, target, mode = value.rsplit(":", 2)
+            if source == "/dev/null":                   # 空の物を載せる = そのファイルを隠す
+                hidden.append(target)
+                continue
             (mounts if source == target else moved).append((source, target, mode))
         elif flag == "--rootfs":
             break                                       # この後ろは箱の中で動かすもの

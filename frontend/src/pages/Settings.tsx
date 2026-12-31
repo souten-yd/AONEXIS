@@ -53,6 +53,7 @@ import { AiTasksSettings } from "../features/settings/AiTasksSettings";
 import { AddonLendingSettings, LendRequests } from "../features/settings/AddonLendingSettings";
 import { StandbyRequests, StandbySettings } from "../features/standby/StandbySettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
+import { KnownHostsSettings } from "../features/settings/KnownHostsSettings";
 import { LinkOffer } from "../features/settings/LinkOffer";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
@@ -494,6 +495,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       {can("settings.manage") && <ControlDeckUpdateSection />}
       {can("settings.manage") && <BackupSection />}
       {can("settings.manage") && <ExternalBackup />}
+      {can("settings.manage") && <KnownHostsSettings />}
       {can("audit.view") && expert && <AuditSection />}
       {can("audit.view") && <ExpertHint items={["監査ログ（だれが・いつ・何をしたか）"]} />}
     </>;

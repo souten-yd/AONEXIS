@@ -235,7 +235,7 @@ def test_box_argv_has_no_network_no_caps_and_a_read_only_skill(tmp_path, monkeyp
         folder.mkdir(parents=True)
     argv = box.box_argv(skill, work, ["/usr/bin/true"], name="cd-skillbox-x")
     assert argv[argv.index("--network") + 1] == "none"
-    assert argv[argv.index("--cap-drop") + 1] == "all" and "no-new-privileges" in argv
+    assert {"--cap-drop=all", "--security-opt=no-new-privileges", "--pids-limit=128", "--memory=1024m"} <= set(argv)
     assert f"{skill}:{skill}:ro" in argv and f"{work / 'home'}:{work / 'home'}:rw" in argv
     assert all(not a.startswith(str(Path.home() / ".ssh")) for a in argv)
 
