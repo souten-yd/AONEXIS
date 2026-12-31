@@ -35,7 +35,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import Iterable
+from collections.abc import AsyncIterator, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -897,7 +897,29 @@ class _Shared(httpx.AsyncBaseTransport):
 
             ensure_external_allowed(f"接続 {request.url.host}")
         await _drop_lost(self._transport._pool)  # noqa: SLF001
-        return await self._transport.handle_async_request(request)
+        response = await self._transport.handle_async_request(request)
+        response.stream = _Closed(response.stream)
+        return response
+
+
+_closing: set[asyncio.Future] = set()
+
+
+class _Closed(httpx.AsyncByteStream):
+    """答えを閉じる途中で、頼みが取り消されても、閉じ終える。httpcore 1.0.9 の閉じる処理は、asyncio の取り消し（asyncio.timeout・画面が閉じた）を
+    防げず、途中でやめると、接続が「使用中」のまま、頼みごと束に残る（だれの物でもあるので _drop_lost でも外せない）。"""
+
+    def __init__(self, stream: Any) -> None:
+        self._stream = stream
+
+    def __aiter__(self) -> AsyncIterator[bytes]:
+        return self._stream.__aiter__()
+
+    async def aclose(self) -> None:
+        closing = asyncio.ensure_future(self._stream.aclose())
+        _closing.add(closing)
+        closing.add_done_callback(_closing.discard)
+        await asyncio.shield(closing)
 
 
 async def _drop_lost(pool: Any) -> None:

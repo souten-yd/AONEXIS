@@ -563,6 +563,38 @@ def test_requests_given_up_on_the_way_do_not_fill_the_shared_connections():
     asyncio.run(go())
 
 
+def test_requests_given_up_while_the_answer_is_closing_do_not_fill_the_shared_connections():
+    """起きている機械への頼みを、答えを閉じている瞬間に時間切れでやめても、接続も頼みも束に残らない。
+    残ると、同時 8 本・8,000 回で 100 本が全部埋まり、その機械へは起動し直すまで 1 本も通らなかった（2026-12-28 の安全の確かめ。寝た機械の形は上の試験）。"""
+    import random
+
+    async def answer(reader, writer):
+        with contextlib.suppress(asyncio.IncompleteReadError, OSError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                await asyncio.sleep(0.004)
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                await writer.drain()
+        writer.close()
+
+    async def go():
+        server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        url, dice = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", random.Random(7)
+
+        async def give_up():
+            for _ in range(250):                               # 直す前は、この数で 10 本を超えて残った
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(dice.random() * 0.01), nodes.http_client({"id": "x"}, url, timeout=5) as client:
+                        await client.get(url)
+
+        await asyncio.gather(*[give_up() for _ in range(8)])
+        await asyncio.sleep(0.2)                               # 取り消された後に、後ろで閉じ終えるのを待つ
+        [pool] = [transport._pool for transport in nodes._transports[asyncio.get_running_loop()].values()]
+        assert pool._requests == [] and all(one.is_idle() or one.is_closed() for one in pool.connections)
+        assert (await nodes.http_client({"id": "x"}, url, timeout=5).get(url)).text == "ok"
+        server.close()
+    asyncio.run(go())
+
+
 def test_tls_pin_match_mismatch_and_unpinned_self_signed(mocks, selfsigned):
     cert, key, fingerprint = selfsigned
     m = mocks(tls_cert=(cert, key))
