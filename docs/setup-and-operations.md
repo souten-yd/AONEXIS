@@ -20,6 +20,7 @@ Each table carries both languages; the full list of settings is in the example c
 | `./deck.sh service` | systemd のユーザーサービスに登録し、起動時に動かす / register as a systemd user service, start on boot |
 | `./deck.sh status` | 動いているかを見る / is it running? |
 | `./deck.sh stop` | 止める / stop it |
+| `./deck.sh guard [off\|on]` | ゲームをする PC の番人の様子を見る・しばらく使わせない・元に戻す（[入れ方](setup-gaming-pc.md)） / the gaming-PC guard: show, pause, resume |
 | `./deck.sh admin <name>` | 管理者を足す / add an administrator |
 | `./deck.sh passwd <name>` | パスワードを変える / change a password |
 | `./deck.sh reset-totp <name>` | 2 要素認証で入れなくなったときに外す / recover from a 2FA lockout |

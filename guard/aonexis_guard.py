@@ -219,7 +219,7 @@ class Guard:
         if self.check and tool(*self.check, timeout=60, cwd=self.cwd) is None:
             say("起動の前の検査に失敗しました: " + " ".join(self.check[-3:]))
             return self.crashed()
-        write_json("down.json", {})
+        write_json("down.json", {"hold": read_json("bad.json").get("commit", "")})        # 戻した版は、自動の更新が入れ直さないようにする
         env = {**os.environ, "NOTIFY_SOCKET": self.box + "/n", "WATCHDOG_USEC": str(int(SILENT_S * 1e6)), "AONEXIS_GUARD_FD": str(self.door.fileno()), "AONEXIS_GUARD_DOWN": path("down.json")}
         env.pop("WATCHDOG_PID", None)
         self.child = subprocess.Popen(self.command, cwd=self.cwd, env=env, pass_fds=(self.door.fileno(),), start_new_session=True)

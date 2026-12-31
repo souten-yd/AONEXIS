@@ -74,7 +74,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 VENV="$REPO_ROOT/.venv"
-PYTHON_BIN="${PYTHON_BIN:-python3}"
+PYTHON_BIN="${PYTHON_BIN:-$([ -x "$VENV/bin/python" ] && echo "$VENV/bin/python" || echo python3)}"      # 環境を先に作ってある機械（SteamOS）では、OS の版を問わない
 SERVICE=control-deck-web
 DATABASE_ENV="$REPO_ROOT/config/database.env"
 

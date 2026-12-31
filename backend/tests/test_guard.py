@@ -175,7 +175,7 @@ def test_the_unit_runs_the_guard_only_when_asked(tmp_path):
     unit = tmp_path / ".config/systemd/user/control-deck-web.service"
     _deck(tmp_path, "install_web_unit", f"data_dir: {tmp_path}\n")
     before = unit.read_text()
-    assert "-m app.server" in before and "validate-env-file" in before and "guard" not in before
+    assert "-m app.server" in before and "validate-env-file" in before and "aonexis_guard" not in before
     _deck(tmp_path, "install_web_unit", f"data_dir: {tmp_path}\nguard: {{enabled: true}}\n")
     after = unit.read_text()
     assert f"ExecStart={tmp_path}/venv/bin/python -I {ROOT}/guard/aonexis_guard.py run\n" in after and "validate-env-file" not in after and "app.server" not in after
@@ -359,9 +359,11 @@ def test_it_comes_back_after_a_crash_and_obeys_off(running):
     """目的: 落ちた AONEXIS が自分で戻ること。手で「使わない」にすると、戻すまで落としたままにすること。
     評価: 子を kill -9 で落とす。off・on の命令を打つ。対象: file:guard/aonexis_guard.py。"""
     running.until(200)
+    (running.state / "bad.json").write_text(json.dumps({"commit": "b" * 40}))
     os.kill(running.child(), signal.SIGKILL)
     running.until(503, "server_down", 5)
     running.until(200)
+    assert json.loads((running.base / "data/updates/hold.json").read_text())["sha"] == "b" * 40       # 番人が戻した版を、自動の更新が入れ直さない
     running.tell("off")
     running.until(503, "manual", 5)
     process(running.proc, 41, *REAPER)

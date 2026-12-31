@@ -82,9 +82,10 @@ class Cut:
             raise ConnectionAbortedError(self.reason)
 
 
-def _why() -> str:
+def _told(what: str) -> str:
+    """番人の言づて。reason = 落とす理由、hold = 番人が戻したので、自動の更新で入れ直さない版。"""
     try:
-        return str(json.loads(Path(os.environ.get(DOWN, "")).read_text(encoding="utf-8")).get("reason") or "")
+        return str(json.loads(Path(os.environ.get(DOWN, "")).read_text(encoding="utf-8")).get(what) or "")
     except (OSError, ValueError, AttributeError):
         return ""
 
@@ -93,14 +94,17 @@ def serve(**options: Any) -> None:
     import uvicorn
 
     from app.main import app
+    from app.maintenance import auto_update
 
+    if version := _told("hold"):
+        auto_update.set_hold(version)
     door = socket.socket(fileno=int(os.environ.pop(FD)))        # 子のプロセスには渡らない（この口は継がれず、環境からも消す）
     os.set_inheritable(door.fileno(), False)
     cut = Cut(app)
 
     class Server(uvicorn.Server):
         def handle_exit(self, sig: int, frame: Any) -> None:
-            if reason := _why():
+            if reason := _told("reason"):
                 self.config.timeout_graceful_shutdown = 1
                 loop.call_soon_threadsafe(cut.now, reason)
             super().handle_exit(sig, frame)

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 593 ファイル、7280 テスト（目的の未記入 7 ファイル）
+- backend: 594 ファイル、7292 テスト（目的の未記入 7 ファイル）
 - E2E: 260 spec、740 テスト
 
 ## backend（backend/tests）
@@ -3529,6 +3529,23 @@
 - `test_helper_ready_needs_the_passwordless_rule` — 管理者は sudo -l コマンドが成功するので、それでは未導入を見分けられない（2026-11-18 実機）。
 - `test_previous_values_do_not_survive_a_reboot`
 - `test_api_requires_an_admin_and_maps_errors`
+
+### backend/tests/test_guard.py
+
+目的: 番人（guard/）: ゲーム中は AONEXIS とモデルを落とし、終わったら・落ちたら戻す（docs/design-one-code.md 3 節）。 目的: ゲームが始まって 2 秒以内に AONEXIS（貸す専用の形）が消え、その間も頼んだ側に「ゲーム中」と答え、終わると自分で戻ること。落ちたとき・固まったときも戻ること。 評価: 本物の番人と本物の AONEXIS を起こし、作り物の /proc の木でゲームを始める・終える。機械全体に効く道具（systemctl・podman）は、呼ばれた引数を書くだけの作り物に替える。 対象: feature:platform-core, file:guard/aonexis_guard.py, file:guard/detect.py, file:backend/app/guarded.py, file:backend/app/server.py 根拠: 2026-12-28 利用者「ゲーム起動時は落として復旧するなどの対処を追加する」。司令塔が読む形は docs/design-power-and-handover.md 4.1。
+
+- `test_only_a_running_game_counts` — 目的: Steam の画面・Proton の道具・終わったプロセスでは明け渡さず、本物のゲームと、設定で足した物だけで明け渡すこと。前からいるプロセスが後でゲームに化けても見つけること。
+- `test_streaming_follows_the_state_and_not_the_process` — 目的: SteamShine が動いているだけでは配信中にせず、状態の口の答えで決めること。口が読めないときは serverinfo を見ること。
+- `test_models_and_addons_stop_but_not_the_guard_or_an_update` — 目的: モデル・Add-on・箱は止め、番人自身・更新・利用者の箱と端末には触らないこと。止まらない物は強く止めること。AONEXIS の端末は消さずに凍らせること。
+- `test_a_version_that_keeps_crashing_goes_back_once` — 目的: 続けて落ちる版は最後に正常だった版へ戻し、手で変えた所がある・DB の形が違うときは触らないこと。
+- `test_an_update_in_progress_is_left_alone` — 目的: 更新の途中で落ちても、番人は版を戻さないこと（更新の側が自分で戻す。2 つが同時に戻すと、更新が「成功」と取り違える）。対象: file:guard/aonexis_guard.py。
+- `test_the_unit_runs_the_guard_only_when_asked` — 目的: guard.enabled のときだけ番人から起こし、切なら今までの unit と 1 字も変わらないこと。対象: file:deck.sh。
+- `test_a_lending_machine_updates_without_node` — 目的: 貸す専用の形の更新は Node.js も画面の組み立ても要らないこと。全部の形は今までどおり。対象: file:deck.sh。
+- `test_an_update_waits_for_the_game_and_knows_a_machine_without_a_screen` — 目的: 更新の後の健康確認が、ゲーム中を「壊れた」と取り違えて前の版へ戻さないこと。貸す専用の形では画面の代わりに自己紹介を見ること。
+- `test_open_answers_end_with_the_reason` — 目的: 明け渡すとき、流れている返事・まだ始まっていない返事・後から来た要求が「ゲーム中」で終わり、途中までのファイルは全部届いたように見えないこと。
+- `test_a_game_takes_the_machine_and_gives_it_back` — 目的: 利用者がゲームを始めて終えるまでの通し。
+- `test_it_comes_back_after_a_crash_and_obeys_off` — 目的: 落ちた AONEXIS が自分で戻ること。手で「使わない」にすると、戻すまで落としたままにすること。
+- `test_a_frozen_aonexis_is_restarted` — 目的: 落ちずに固まった AONEXIS も起こし直すこと。AONEXIS が壊れて設定を読めなくても、前の設定で番人が動くこと。
 
 ### backend/tests/test_guard_opencode_box.py
 
@@ -12297,7 +12314,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 853・試験 8020・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 854・試験 8032・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 358 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12682,17 +12699,17 @@
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 147 |
+| `models` | 22 | 148 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 54 |
 | `one-desk` | 5 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
-| `platform-core` | 2 | 3 |
+| `platform-core` | 3 | 3 |
 | `project-lab` | 7 | 27 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 124 |
+| `self-update` | 7 | 125 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

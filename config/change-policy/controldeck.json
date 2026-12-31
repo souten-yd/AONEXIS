@@ -38,6 +38,8 @@
    "why": "更新・隔離・起動の仕組み（自動化そのものの安全装置）",
    "paths": [
     "backend/app/maintenance/self_update.py",
+    "backend/app/guarded.py",
+    "guard/**",
     "backend/app/maintenance/auto_update.py",
     "backend/app/maintenance/sandbox.py",
     "backend/app/maintenance/change_policy.py",
