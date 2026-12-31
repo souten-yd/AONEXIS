@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 597 ファイル、7326 テスト（目的の未記入 7 ファイル）
+- backend: 599 ファイル、7337 テスト（目的の未記入 7 ファイル）
 - E2E: 261 spec、741 テスト
 
 ## backend（backend/tests）
@@ -940,6 +940,13 @@
 - `test_the_drill_opens_everything_and_leaves_the_live_data_alone`
 - `test_the_schedule_waits_for_the_quiet_hours_and_does_not_hammer`
 - `test_a_failed_scheduled_copy_notifies_and_does_not_raise`
+- `test_a_cut_off_block_is_written_again_without_being_told` — 目的: 途中で切れた塊（0 バイト・半分）を、名前があるだけで使い回して「成功」と記録し続けない。
+- `test_the_drill_throws_away_broken_blocks_and_the_next_copy_repairs_them` — 目的: 大きさが同じまま壊れた塊（ディスクの劣化）を、毎月見つけるだけで終わらせず、次の回に直す。
+- `test_the_drill_accepts_a_copy_made_after_the_key_was_replaced` — 目的: 役の交代でこの機械の鍵が替わった後、戻せる写しに毎月「鍵が違います」と言わない。どの鍵でも開けない写しは、今までどおり見つける。
+- `test_plain_leftovers_of_a_crash_are_swept_but_not_a_running_copy` — 目的: 写しの途中で落ちたとき、平文の DB が内蔵に残り続けない。動いている写しの物は消さない。
+- `test_a_full_drive_is_cleaned_first_and_the_kept_copies_stay` — 目的: 外付けが満杯になっても、いらない塊を片付けて自分で回復する。残すと決めた世代は減らさない。片付けても足りなければ、分かる文で止まる。
+- `test_a_clock_that_went_back_does_not_stop_the_schedule_or_drop_the_new_copy` — 目的: 時計が進んでいた間の記録で、時計が追いつくまで写しも練習も止まらない。戻った後に作った写しが「古い物」として先に消えない。
+- `test_the_plain_copy_goes_to_ram_where_there_is_room` — 目的: 変わった DB の平文の写しを、入るなら RAM に作り、内蔵への書き込みを減らす（Linux）。入らなければ data の中。どちらも後に残さない。外付けには置かない。
 - `test_the_api_returns_the_phrase_once_and_needs_the_permission`
 
 ### backend/tests/test_backup_restore_scripts.py
@@ -2374,6 +2381,7 @@
 - `test_unarmed_process_writes_nothing`
 - `test_stamp_failure_does_not_stop_startup`
 - `test_server_checks_before_anything_touches_data` — 順番: data の確認 → 控えの入れ替え → 鍵の確認 → 本体。入れ替えは data を作るので、確認が後だと意味が無い。
+- `test_waiting_keeps_telling_systemd_that_the_start_goes_on` — 目的: data が見えるまで待っている間に、systemd（Type=notify）の起動の上限で落とされ、起こし直しを繰り返さない。
 
 ### backend/tests/test_deck_sh_production_guard.py
 
@@ -2908,6 +2916,12 @@
 - `test_pinned_get_sync_reads_a_streamed_body_that_arrives_after_the_headers` — 本文が後から流れてくる（読み込み済みでない）応答も最後まで読める。
 - `test_pinned_download_sync_keeps_the_gate_and_the_limit` — 上限つきで流して書く取得が、宛先の検査（https・許可ホスト）を通り、大きすぎれば止まり、既にある物を黙って上書きしないこと。
 - `test_pinned_download_places_a_file_only_after_size_and_sha256_match` — 非同期の取得は、大きさと SHA-256 が合ったときだけ置き、失敗しても前の物と途中の物を残さない・壊さないこと。
+
+### backend/tests/test_elapsed.py
+
+目的: 記録した時刻からの経過（app/elapsed.py）。 目的: 機械の時計が戻っても、前の記録のせいで止まったままにならないこと。 評価: 過去・記録なし・読めない値・小さい揺れ・大きい未来の 5 つで、返る秒を見る。 対象: file:backend/app/elapsed.py 根拠: 2026-12-31 の別の組の評価。眠りの回数・電源ボタンの控え・失敗の控え・バックアップの予定が、どれも「今 − 記録」をそのまま比べ、 時計が戻ると追いつくまで（1 日〜30 日）動かなくなった。同じ観点の試験は無い。
+
+- `test_a_record_from_the_future_counts_as_no_record`
 
 ### backend/tests/test_electricity.py
 
@@ -9058,6 +9072,13 @@
 - `test_a_request_brings_splash_back_after_a_swap` — 目的: 載せ替えで止まった Splash へ要求が来たら、ほかを降ろしてから起動すること。止められない環境では触らないこと。
 - `test_a_llama_model_stops_splash_only_when_memory_is_short` — 目的: 小さな llama.cpp のモデルは Splash と並べ、空きに収まらないときだけ Splash を降ろすこと。
 
+### backend/tests/test_sqlite_snapshot.py
+
+目的: 動いている SQLite の写し（knowledge/backup.py の snapshot_sqlite）。 目的: 書き手を止めずに一貫した写しを作り、変わっていない所を内蔵へもう 1 度書かないこと（毎日のバックアップと控えの写しが使う）。 評価: 書き込みを続けている間に何度も写し、どの写しも quick_check に通り、2 つの表の合計がいつも合う（取引の途中が混ざらない）。 中身を共有できる OS（Mac の APFS）では、書いた量が DB の大きさよりずっと小さい。できない OS・ディスクでも同じ写しになる。 対象: file:backend/app/knowledge/backup.py, file:backend/app/platforms/macos.py 根拠: 2026-12-31 の別の組の評価「変わった DB を毎回丸ごと内蔵へ写す」と、利用者の決まり「内蔵 SSD への書き込みを減らす」。
+
+- `test_every_copy_is_consistent_while_someone_writes`
+- `test_the_copy_writes_only_what_is_not_shared` — 60 MB の DB の写しで、このプロセスがディスクへ書く量を OS に聞く（proc_pid_rusage）。書き残しの -wal の分は書いてよい。
+
 ### backend/tests/test_sqlite_sync.py
 
 目的: 目的: 停電の後も DB が壊れないように、WAL を使う DB は全部、まとめ書きを装置の中まで書き切る設定で開く。本体の DB は同期の段を明記する。 評価: WAL を指定しているソースは、必ず同じファイルで CHECKPOINT_SYNC を流している（新しい DB を足したときの入れ忘れを見つける）。 本体・知識・記憶・ニュース・送り箱を実際に開き、設定が効いていることを読む。毎回書き切る fullfsync は使っていない。 対象: file:backend/app/sqlite_sync.py, file:backend/app/database/__init__.py, file:backend/app/knowledge/store.py, file:backend/app/memory/store.py, file:backend/app/news/db.py, file:backend/app/board/outbox.py 根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 3.1）と実測（内蔵・1 KB を 3,000 回: この設定は書き込みの量が同じで、 まとめ書きに当たった 1 回が 8 ms 延びるだけ。fullfsync は 0.1 秒 → 10 秒）。本体の DB は synchronous の指定が無かった。
@@ -12369,8 +12390,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 858・試験 8067・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 357 件
+- 試験ファイル 860・試験 8078・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 359 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12420,6 +12441,8 @@
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
+  - `backend/tests/test_backup_external.py`: `backup.sweep_work`（ファイルが無い）
+  - `backend/tests/test_backup_external.py`: `file:backend/app/maintenance/service.py（LEFTOVERS）。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -12749,7 +12772,7 @@
 | `files` | 10 | 9 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 29 | 76 |
+| `knowledge` | 29 | 77 |
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 1 |
@@ -12759,7 +12782,7 @@
 | `one-desk` | 5 | 0 |
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
-| `platform-core` | 1 | 3 |
+| `platform-core` | 1 | 4 |
 | `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |

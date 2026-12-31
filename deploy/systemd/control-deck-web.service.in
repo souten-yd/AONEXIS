@@ -5,6 +5,7 @@ After=network-online.target
 [Service]
 # アプリが READY=1 を通知し、WATCHDOG=1 を送り続ける（ハング時は自動再起動）
 Type=notify
+# data や鍵が見えない間は起動を止めて待つ。その間は EXTEND_TIMEOUT_USEC を送り、起動の上限（TimeoutStartSec）を延ばし続ける（backend/app/datahome.py）
 NotifyAccess=main
 WatchdogSec=30
 WorkingDirectory=@REPO_ROOT@/backend

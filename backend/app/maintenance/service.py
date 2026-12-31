@@ -284,11 +284,18 @@ def _prune_migration_backups() -> int:
     return removed
 
 
+def _sweep_backup_work() -> int:
+    from app.database import backup
+
+    return backup.sweep_work()
+
+
 LEFTOVERS = {
     "file_uploads": _sweep_file_uploads,
     "knowledge_uploads": _sweep_knowledge_uploads,
     "update_backups": _prune_update_backups,
     "migration_backups": _prune_migration_backups,
+    "backup_work": _sweep_backup_work,
 }
 
 

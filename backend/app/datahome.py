@@ -34,6 +34,7 @@ WITNESS = "data-home.json"
 KEY = "secret.key"
 POLL_SECONDS = 5.0
 REMIND_SECONDS = 60.0
+START_SECONDS = 120.0            # 待っている間、起動の上限をこれだけ先へ延ばし続ける（直ってから起動し終えるまでの分も入る）
 
 armed = False       # 本物の起動（app.server）のときだけ True。試験や CLI が、設定の隣へ控えを書かないように
 
@@ -103,6 +104,13 @@ def _say(level: int, text: str) -> None:
         print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} {logging.getLevelName(level)} {logger.name}: {text}", file=sys.stderr, flush=True)
 
 
+def _hold_start(reason: str) -> None:
+    """systemd（Type=notify）に、まだ起動の途中だと伝える。伝えないと、起動の上限で落とされ、起こし直しを繰り返す。"""
+    from app.maintenance.watchdog import sd_notify
+
+    sd_notify(f"EXTEND_TIMEOUT_USEC={int(START_SECONDS * 1e6)}\nSTATUS=起動を止めています: {' '.join(reason.split())[:200]}")
+
+
 def wait(check: Callable[[], str], *, sleep: Callable[[float], None] = time.sleep, limit: float | None = None) -> str:
     """問題が無くなるまで待つ。落ちて起こし直されるのを繰り返さず、直ればそのまま続ける。limit を過ぎたら、その理由を返す（試験用）。"""
     waited, said = 0.0, -REMIND_SECONDS
@@ -110,6 +118,7 @@ def wait(check: Callable[[], str], *, sleep: Callable[[float], None] = time.slee
         if waited - said >= REMIND_SECONDS:
             _say(logging.ERROR, f"起動を止めています: {reason}")
             said = waited
+        _hold_start(reason)
         if limit is not None and waited >= limit:
             return reason
         sleep(POLL_SECONDS)

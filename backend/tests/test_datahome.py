@@ -204,3 +204,25 @@ def test_server_checks_before_anything_touches_data(monkeypatch):
     monkeypatch.setattr(server.datahome, "armed", False)
     server.main()
     assert order == ["problem", "swap", "key_problem", "run"]
+
+
+def test_waiting_keeps_telling_systemd_that_the_start_goes_on(home, monkeypatch, socket_dir):
+    """目的: data が見えるまで待っている間に、systemd（Type=notify）の起動の上限で落とされ、起こし直しを繰り返さない。
+    評価: 本物の通知の口（UNIX ソケット）を置き、待つたびに EXTEND_TIMEOUT_USEC が届き、次の確かめまでの間（5 秒）より長い事と、理由が 1 行で入る事を見る。
+      問題が無い起動では何も送らない。対象: file:backend/app/datahome.py（wait・_hold_start）。
+    根拠: 2026-12-31 の別の組の評価。待つ間は READY も延長も送らず、上限（既定 90 秒）で落とされ続ける形だった。本物の systemd では未確認。"""
+    import socket
+
+    with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as inbox:
+        inbox.bind(f"{socket_dir}/n")
+        inbox.settimeout(1)
+        monkeypatch.setenv("NOTIFY_SOCKET", f"{socket_dir}/n")
+        assert datahome.wait(lambda: "") == ""
+        datahome.wait(lambda: "見えません\n2 行目", sleep=lambda _: None, limit=10)
+        for _ in range(3):
+            first, status = inbox.recv(4096).decode().split("\n")
+            assert int(first.removeprefix("EXTEND_TIMEOUT_USEC=")) >= 60_000_000 > datahome.POLL_SECONDS * 1e6
+            assert status.startswith("STATUS=") and "見えません 2 行目" in status
+        inbox.setblocking(False)
+        with pytest.raises(BlockingIOError):
+            inbox.recv(4096)

@@ -437,7 +437,7 @@ class HostPlatform:
         return shutil.which(name)
 
     def clone_tree(self, source: Path, target: Path) -> bool:
-        """フォルダを、中身を共有した写し（書いても元は変わらない）で置く。できない OS・ディスクでは False。"""
+        """フォルダかファイルを、中身を共有した写し（書いても元は変わらない）で置く。置き場にもう物があるときは写さない。できない OS・ディスクでは False。"""
         return False
 
     def unit_binds(self, port: int) -> list[str]:
