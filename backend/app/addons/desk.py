@@ -35,6 +35,7 @@ logger = logging.getLogger("control_deck.desk")
 
 API = "/api/v1/"
 HOST = "desk.invalid"                   # 中の要求の Host。中で作られた自分の住所は、手元が自分の住所に書き直す
+APP = "x-control-deck-app"              # 動かしている Web アプリ自身の答えに、下見の中継（project_lab/webview.py）が付ける。アプリが自分で名乗った物は、中継が捨てる
 MARK = "x-control-deck-desk"            # この見出しがある答えは、中の API の答え（断りの番号でも）。無ければ、この口か手前の代理の断り
 VERSION = "x-control-deck-version"      # 手元の版
 PLACE = "x-control-deck-desk-path"      # 頼む道（/api/v1/ から後。URL 符号化）。代理は /v1/lend/ の下を英数字の 5 区切りまでしか通さないので、URL には入れない
@@ -322,6 +323,7 @@ class _Use:
     borrower: str
     stoppable: bool                     # 変更の途中は、取り消されても終わりまで行う（書きかけを残さない）
     scope: anyio.CancelScope = field(default_factory=anyio.CancelScope)
+    counted: bool = True                # 終わったときに「最後に使った時刻」を書くか。許可が無くなった物は書かない
 
 
 _uses: set[_Use] = set()
@@ -338,15 +340,23 @@ def _using(borrower: str, stoppable: bool = True) -> Iterator[_Use]:
             yield use
     finally:
         _uses.discard(use)
-        if not use.scope.cancel_called:
+        if use.counted and not use.scope.cancel_called:
             _last[borrower] = time.monotonic()
+
+
+def _refused_use(use: _Use) -> None:
+    """数え始めた後で、許可が無いと分かった。使ったことにしない（眠らせない理由を延ばさない）。"""
+    use.counted = False
+    _last.pop(use.borrower, None)
 
 
 async def cut(borrower: str) -> None:
     """許可が無くなった。開いている流れを切る。"""
     _last.pop(borrower, None)
-    for use in [use for use in _uses if use.borrower == borrower and use.stoppable]:
-        use.scope.cancel()
+    for use in [use for use in _uses if use.borrower == borrower]:
+        use.counted = False              # 終わりまで行う変更も、終わったときに「使用中」を延ばさない
+        if use.stoppable:
+            use.scope.cancel()
 
 
 lending.on_revoke(cut, "desk")                             # 先に切る。始めた物を先に止めると、端末は「ふつうに終わった」と届く
@@ -452,6 +462,7 @@ class Relay(Response):
         inner = {**_inner(scope, self.session, "http", self.path, scope["query_string"], [*given, (b"x-requested-with", b"ControlDeck")]), "method": self.method}
         with _using(self.session.id, stoppable=self.method == "GET" or self.shape.startswith("project-view/")) as use:
             if not await asyncio.to_thread(_still_allowed, self.session.id):
+                _refused_use(use)
                 await _refusal(LendError(403, "lend_not_allowed", "許可が取り消されました"))(scope, receive, send)
                 return
             done = False
@@ -484,6 +495,7 @@ class Socket(Response):
         self._in: asyncio.Queue[Message] = asyncio.Queue(256)
         self._out: asyncio.Queue[dict[str, Any] | None] = asyncio.Queue(64)
         self._over = False              # どちらかが閉じた
+        self._ended = asyncio.Event()   # 中へ渡せなくなった。渡すのを待っている送り込みを起こす
         self._tasks: anyio.abc.TaskGroup | None = None
         self._in.put_nowait({"type": "websocket.connect"})
 
@@ -494,17 +506,41 @@ class Socket(Response):
                 raise _no_socket()
             if frame.close is not None:
                 return self.leave(frame.close)
-            await self._in.put({"type": "websocket.receive", **({"text": frame.t} if frame.t is not None else {"bytes": frame.b})})
+            await self._give({"type": "websocket.receive", **({"text": frame.t} if frame.t is not None else {"bytes": frame.b})})
+
+    async def _give(self, message: Message) -> None:
+        """中が読むのを待つ。読まずに終わったら、待つのをやめる（送り込みの要求と本文を、残さない）。"""
+        try:
+            return self._in.put_nowait(message)
+        except asyncio.QueueFull:
+            pass
+        put, ended = asyncio.ensure_future(self._in.put(message)), asyncio.ensure_future(self._ended.wait())
+        try:
+            await asyncio.wait({put, ended}, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for waiting in (put, ended):
+                waiting.cancel()
+        if self._ended.is_set():
+            raise _no_socket()
+
+    def _end(self) -> None:
+        """もう中へ渡さない。溜まった枠を捨て、待っている送り込みを起こす。"""
+        self._over = True
+        self._ended.set()
+        while not self._in.empty():
+            self._in.get_nowait()
 
     def leave(self, code: int = 1006) -> None:
         """手元がいなくなった。中に知らせ、片づかなければ止める。"""
-        if self._over or self._tasks is None:
+        if self._tasks is None:
             return
-        self._over = True
-        while self._in.full():
-            self._in.get_nowait()
-        self._in.put_nowait({"type": "websocket.disconnect", "code": code})
-        self._tasks.cancel_scope.deadline = anyio.current_time() + LEAVE_S
+        if not self._over:
+            self._over = True
+            self._ended.set()
+            while self._in.full():
+                self._in.get_nowait()
+            self._in.put_nowait({"type": "websocket.disconnect", "code": code})
+        self._tasks.cancel_scope.deadline = min(self._tasks.cancel_scope.deadline, anyio.current_time() + LEAVE_S)     # 中が先に閉じたのに戻らないときも、残さない
 
     async def _said(self, message: Message) -> None:
         """中の WebSocket が送った物。"""
@@ -515,10 +551,12 @@ class Socket(Response):
             await self._out.put({"socket": self.id, **({"protocol": chosen} if chosen else {})})
         elif message["type"] == "websocket.close":
             self._over = True
+            self._ended.set()
             await self._out.put({"close": message.get("code", 1000), "reason": str(message.get("reason") or "")})
         elif message["type"] == "websocket.send":
             if self.conversation and await asyncio.to_thread(_locked, {self.conversation}):         # 流している間に、鍵がかかった
                 self._over = True
+                self._ended.set()
                 await self._out.put({"close": 4403, "reason": "desk_protected"})
                 raise OSError("鍵のかかった会話は流しません")
             text = message.get("text")
@@ -569,11 +607,12 @@ class Socket(Response):
                             await write(line)
                         self._tasks.cancel_scope.cancel()
                 else:
+                    _refused_use(use)
                     await write({"close": 4403, "reason": "lend_not_allowed"})
             if use.scope.cancelled_caught:
                 await write({"close": 4403, "reason": "lend_not_allowed"})
         finally:
-            self._over = True
+            self._end()
             _sockets.pop(self.id, None)
         await send({"type": "http.response.body", "body": b""})
 

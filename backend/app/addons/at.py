@@ -38,7 +38,7 @@ from app.websocket_tasks import run_websocket_tasks
 ASK_S = 4.0                             # 一覧を作るために、1 台へ聞いてよい長さ
 TIMEOUT = httpx.Timeout(600.0, connect=5.0, write=60.0)               # 相手の中の処理（書き出し・確認など）が終わるまで待つ
 SOCKET_TIMEOUT = httpx.Timeout(desk.BEAT_S * 2.5, connect=5.0)        # 生きている印が来なければ、切れたとみなす
-FRAME_LIMIT = 1024 * 1024               # 画面から来る 1 枠。JSON にすると 6 倍まで膨らむので、本文の上限（8 MiB）に収まる大きさ
+FRAME_LIMIT = 1024 * 1024               # 画面から来る 1 枠（文字なら字数）。_frame の JSON で 6 倍まで膨らむので、まとめた 1 回分も本文の上限（8 MiB）に収まる大きさ
 LINE_LIMIT = 16 * 1024 * 1024
 LOST = 4503                             # 相手につなげない・続けられないときの、WebSocket の閉じる番号。理由は code
 KEPT = ("content-length", "content-encoding", "content-range", "accept-ranges", "content-disposition", "etag", "last-modified",
@@ -247,7 +247,11 @@ class Through(Response):
         try:
             async with remote.Link(self.node) as link, link.through(
                     self.method, url, mark=desk.MARK, headers={**self.shown, **_version(), desk.PLACE: quote(self.path)}, content=self.asked, timeout=TIMEOUT) as answer:
-                if answer.status_code == 401:           # この機械のログインが切れたのではない
+                # 相手の AONEXIS 自身の 401 は、この機械のログインが切れたのではない（画面がログインへ戻らないよう 403 に替える）。
+                # 相手で動かしている Web アプリ自身の 401 は、アプリの答えなのでそのまま返す。見分けるのは、下見の中継だけが付ける印（desk.APP）。
+                # WWW-Authenticate は通さない（KEPT に無い）: 通すとブラウザが「この機械の名前で」資格情報を尋ねる窓を出すが、
+                # 打った物は相手のアプリへ届かない（Authorization は中へ渡さない）ので使えず、この機械のパスワードを打たせる騙しにだけ使える。
+                if answer.status_code == 401 and not (self.path.startswith("project-view/") and desk.APP in answer.headers):
                     raise RemoteError("desk_not_allowed", f"{link.name} で、許可した管理者が使えません", 403)
                 status, headers = _shown(answer, link.name, self.origin, f"{desk.API}at/{quote(machine)}/", self.method, self.path)
                 if KEYED.fullmatch(self.path) and answer.is_success:
@@ -284,15 +288,21 @@ async def _lines(answer: httpx.Response) -> AsyncIterator[dict[str, Any]]:
             raise ValueError("1 行が大きすぎます")
 
 
+def _frame(text: str | None, data: bytes | None) -> bytes:
+    """相手へ送る 1 枠の JSON。字はそのまま UTF-8 で書く（\\uXXXX にすると、絵文字は 1 字が 12 バイトになり、本文の上限を超える）。
+    いちばん膨らむのは制御文字の 6 倍。"""
+    return json.dumps({"t": text} if text is not None else {"b": base64.b64encode(data or b"").decode()}, ensure_ascii=False).encode()
+
+
 async def _connect(websocket: WebSocket, link: remote.Link, path: str) -> None:
-    waiting: asyncio.Queue[str | None] = asyncio.Queue(256)           # 送る枠の JSON。None は、画面が閉じた
+    waiting: asyncio.Queue[bytes | None] = asyncio.Queue(256)         # 送る枠の JSON。None は、画面が閉じた
 
     async def read() -> None:
         while (message := await websocket.receive())["type"] != "websocket.disconnect":
             text, data = message.get("text"), message.get("bytes")
             if len(text if text is not None else data or b"") > FRAME_LIMIT:
                 return await websocket.close(1009)
-            await waiting.put(json.dumps({"t": text} if text is not None else {"b": base64.b64encode(data or b"").decode()}))
+            await waiting.put(_frame(text, data))
         await waiting.put(None)
         await anyio.sleep_forever()
 
@@ -302,8 +312,8 @@ async def _connect(websocket: WebSocket, link: remote.Link, path: str) -> None:
             batch = [await waiting.get()]
             while batch[-1] is not None and not waiting.empty() and len(batch) < 1000 and sum(map(len, filter(None, batch))) < FRAME_LIMIT:
                 batch.append(waiting.get_nowait())
-            frames = [frame if frame is not None else '{"close": 1000}' for frame in batch]
-            await link.call("POST", f"/desk/sockets/{socket}", content=f'{{"frames": [{", ".join(frames)}]}}')
+            frames = [frame if frame is not None else b'{"close": 1000}' for frame in batch]
+            await link.call("POST", f"/desk/sockets/{socket}", content=b'{"frames": [' + b", ".join(frames) + b"]}")
             if batch[-1] is None:
                 return
 

@@ -148,6 +148,35 @@ test("寝ている機械は、押したときだけ起こす。2 台あれば選
   await expect.poll(() => desk.sent).toEqual([{ from: { machine: "local", path: "/work/研究" }, to: { machine: "game", path: "/far" } }]);
 });
 
+test("開いている間に機械が寝ても起きても、写し先は開いたときの機械のまま", async ({ page, context }) => {
+  const desk = await open(page, context, 1280);
+  const pc = { id: "pc", name: "推論 PC", state: "ready", can_wake: false, message: "" }, game = { id: "game", name: "ゲーム用 PC", state: "ready", can_wake: false, message: "" };
+  desk.machines = [{ ...pc, state: "asleep", can_wake: true, message: "推論 PC は眠っています" }, game];
+  await page.clock.install();
+  await page.goto("/files");
+  await row(page, "研究").click();
+  await page.getByRole("menuitem", { name: "ほかの機械へ写す" }).click();
+  const sheet = page.getByRole("dialog", { name: /へ写す$/ });
+  await expect(sheet).toHaveAccessibleName("「研究」を ゲーム用 PC へ写す");       // 使える機械から始める
+  await expect(sheet.getByRole("button", { name: "data" })).toBeVisible();
+  const again = async (machines: typeof desk.machines) => {                     // 機械の一覧の読み直しを待つ
+    desk.machines = machines;
+    const read = page.waitForResponse(/\/api\/v1\/at$/);
+    await page.clock.fastForward(31_000);
+    await read;
+  };
+  await again([pc, game]);                                                       // 一覧で先に並ぶ機械が起きた
+  await expect(sheet.getByLabel("機械")).toHaveValue("game");
+  await expect(sheet).toHaveAccessibleName("「研究」を ゲーム用 PC へ写す");
+  await again([pc, { ...game, state: "asleep", can_wake: true, message: "ゲーム用 PC は眠っています" }]);    // 選んでいる機械が寝た: 理由を出し、別の機械へは移さない
+  await expect(sheet).toContainText("ゲーム用 PC は眠っています");
+  await expect(sheet).toHaveAccessibleName("「研究」を ゲーム用 PC へ写す");
+  await again([pc, game]);
+  await sheet.getByRole("button", { name: "このフォルダへ写す" }).click();
+  await expect.poll(() => desk.sent).toEqual([{ from: { machine: "local", path: "/work/研究" }, to: { machine: "game", path: "/far" } }]);
+  expect(desk.wakes).toBe(0);
+});
+
 for (const width of [320, 1280]) {
   test(`Project Lab の情報の面から、プロジェクトを写す（${width}px）`, async ({ page, context }) => {
     const desk = await open(page, context, width);

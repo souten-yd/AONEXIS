@@ -40,7 +40,7 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session
 from starlette.websockets import WebSocketDisconnect, WebSocketState
 
-from app.addons import at
+from app.addons import at, desk
 from app.database import SessionLocal, get_db
 from app.maintenance import sandbox
 from app.models import ProjectRun, User
@@ -177,7 +177,7 @@ async def _proxy_http(
     headers: dict[str, str] = {}
     for key, value in upstream.headers.items():
         lower = key.lower()
-        if lower in _HOP_HEADERS | _PRIVATE_RESPONSE_HEADERS:
+        if lower in _HOP_HEADERS | _PRIVATE_RESPONSE_HEADERS or lower == desk.APP:
             continue
         if cors and lower.startswith("access-control-"):
             continue
@@ -188,6 +188,7 @@ async def _proxy_http(
                 value = f"{prefix.rstrip('/')}{value}"
         headers[key] = value
     headers["Cache-Control"] = "no-store"
+    headers[desk.APP] = "1"             # アプリ自身の答え。ほかの機械の画面へ返すとき、この機械自身の断りと見分ける（addons/at.py）
     if isolate:
         headers["Content-Security-Policy"] = ISOLATE_CSP
     if cors:

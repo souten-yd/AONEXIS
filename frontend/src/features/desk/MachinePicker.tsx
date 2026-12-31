@@ -1,5 +1,5 @@
 /** ほかの機械のフォルダかファイルを選ぶ面。中の一覧は、今ある FilePicker に機械を渡すだけ。 */
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { machineOf } from "../../api/machine";
 import { FilePicker } from "../../components/FilePicker";
 import { Skeleton } from "../../components/ui";
@@ -19,11 +19,16 @@ export function MachinePicker({ mode, project = false, title, confirmLabel, top,
   onClose: () => void;
 }) {
   const machines = useOtherMachines();
-  const [chosen, setChosen] = useState("");
-  const machine = machines.find((item) => item.id === chosen) ?? machines.find((item) => item.state === "ready") ?? machines[0];
+  const first = machines.find((item) => item.state === "ready") ?? machines[0];
+  const [chosen, setChosen] = useState(first?.id ?? "");
+  // 写し先は、開いたときの機械に決める。開いている間に寝た・起きた機械があっても、黙って別の機械へ替えない（替えるのは、選んだときだけ）。
+  if (!chosen && first) setChosen(first.id);               // 一覧が後から届いた
+  const machine = machines.find((item) => item.id === (chosen || first?.id));
   const { waking } = useWakeMachine(machine?.id ?? "");
   const ready = machine?.state === "ready";
   const root = useProjectRoot(machine?.id ?? "", project && ready);
+  const gone = !!chosen && !machine;                       // 選んだ機械が一覧から消えた（許可の取り消し）。別の機械へは移さず、閉じる
+  useEffect(() => { if (gone) onClose(); }, [gone]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!machine) return null;
   const last = `desk-last:${mode}:${machine.id}`;          // 前に選んだフォルダから始める
   return (

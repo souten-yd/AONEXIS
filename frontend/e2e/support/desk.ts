@@ -40,6 +40,8 @@ class Box {
   uploads = new Map<string, { path: string; got: Buffer; size: number }>();
   /** 生成の流れ（返事の id → つながっている線） */
   streams = new Map<string, WebSocketRoute>();
+  /** ファイルの置き場（config.yaml の files.allowed_roots）が 1 つも無い機械 */
+  bare = false;
   /** 許した置き場 */
   roots: string[];
   constructor(readonly on: string, readonly root: string) { this.roots = [root]; }
@@ -151,7 +153,7 @@ export class Desk {
     let hit: RegExpExecArray | null;
     // ---- files
     const entry = (full: string, dir: boolean) => ({ name: full.split("/").pop(), path: full, is_dir: dir, is_symlink: false, size: dir ? 0 : (box.files.get(full) ?? "").length, mtime: 1_798_000_000, hidden: false });
-    if (is("GET", /^\/files\/(presets)$/)) return [{ id: "work", label: "作業", path: box.root }];
+    if (is("GET", /^\/files\/(presets)$/)) return box.bare ? [] : [{ id: "work", label: "作業", path: box.root }];
     if (is("GET", /^\/files\/roots$/)) return box.roots;
     if (is("GET", /^\/files\/list$/)) {
       const at = query.get("path") || box.root;

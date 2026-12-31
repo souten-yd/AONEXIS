@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 592 ファイル、7293 テスト（目的の未記入 7 ファイル）
-- E2E: 262 spec、772 テスト
+- backend: 592 ファイル、7297 テスト（目的の未記入 7 ファイル）
+- E2E: 262 spec、774 テスト
 
 ## backend（backend/tests）
 
@@ -2400,6 +2400,7 @@
 - `test_a_websocket_is_cut_or_refused_with_the_reason`
 - `test_a_talk_that_gets_locked_stops_flowing` — 流している間に会話へ鍵がかかったら、次の 1 つから流さない。
 - `test_a_lost_line_closes_the_inner_socket` — 手元が「閉じる」を言えずに消えても（電源・通信が切れた）、中の WebSocket を残さない。
+- `test_frames_waiting_for_a_socket_that_stopped_reading_are_let_go` — 中の WebSocket が読まずに終わっても、渡すのを待っている送り込み（本文つきの要求）を残さない。取り消しで切れたときも。
 - `test_a_revocation_between_the_checks_is_not_missed` — 許可を確かめた後、流れを数え始める前に取り消しても、中の API は呼ばれない。
 - `test_a_disabled_administrator_ends_the_permission` — 許可した管理者が無効になったら、次の頼みを断り、開いている WebSocket も切る。
 - `test_a_socket_belongs_to_its_borrower`
@@ -2410,6 +2411,9 @@
 - `test_each_reason_has_its_own_code`
 - `test_a_machine_never_asked_is_not_listed`
 - `test_a_preview_opens_without_a_cookie_only_with_a_given_key` — sandbox の枠は Cookie を送れない。この機械が管理者に渡した鍵だけを、その機械の下見として通す。動かしている Web アプリの下見も同じ道で開く。
+- `test_a_running_apps_own_refusal_is_passed_but_never_asks_for_credentials_here` — 相手で動かしている Web アプリ自身の 401 は、そのまま返す（アプリの画面）。相手の AONEXIS 自身の 401 は 403 に替える。
+- `test_the_preview_relay_marks_the_apps_own_answers` — 印は下見の中継が付ける。アプリが自分で名乗った値は残さない。
+- `test_a_frame_never_outgrows_one_delivery` — 画面から来た 1 枠は、何の字でも、まとめた 1 回分（手前の 1 MiB と合わせて）が相手の本文の上限に収まる。
 - `test_a_running_apps_socket_opens_with_the_given_key` — 開発サーバーの書き換えの知らせ（HMR）と live.js の口も、鍵だけで相手までつながる。
 - `test_changes_are_written_with_the_borrowers_name` — 変更は、借り手の名前つきで相手の監査に残る。読むだけの物と、上げる途中の 1 回ずつは残さない。
 
@@ -10857,6 +10861,7 @@
 - Files の行から、ほかの機械のフォルダを選んで写す（${width}px）
 - 使える機械が無ければ、何も増やさない。断りは文で読める
 - 寝ている機械は、押したときだけ起こす。2 台あれば選べる
+- 開いている間に機械が寝ても起きても、写し先は開いたときの機械のまま
 - Project Lab の情報の面から、プロジェクトを写す（${width}px）
 - 会話の＋から、ほかの機械のファイルを添える（${width}px）
 
@@ -11589,6 +11594,7 @@
 目的: 目的: ほかの機械（相手）のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使える。 別の機械へ切り替えた直後の削除・保存・送信は、必ずその機械へ行き、もう一方には 1 つも届かない。 評価: 2 台とも同じ道・同じ名前の中身で模擬し（support/desk.ts）、変える頼みがどちらへ届いたかを全部数える。混ざれば落ちる。 対象: file:frontend/src/api/machine.ts, file:frontend/src/features/machines/machines.ts, file:frontend/src/pages/Files.tsx, file:frontend/src/pages/ProjectLab.tsx, file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/pages/Terminal.tsx 根拠: 2026-12-28 利用者「推論 PC で開発し、1 台のように見えるように」。約束は docs/one-desk.md。 */
 
 - Files: 切り替えた直後の保存と削除は、その機械だけへ行く
+- Files（${width}px）: 置き場が 1 つも無い機械を開いても画面は落ちず、案内が出て、手元へ戻れる
 - Files（PC の幅）: 消す先は、今開いている機械
 - Files: 名前の変更を開いたまま「戻る」で機械が替わったら、入力の面は閉じる
 - Files: 文を直して保存する先と、画像の URL は、開いた機械
@@ -12347,7 +12353,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 854・試験 8065・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
+- 試験ファイル 854・試験 8071・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 361 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -432,7 +432,7 @@ ROUTES: tuple[Route, ...] = (
           ("auth", "approval", "audit", "ssrf_guard", "no_secrets"),
           _o("addons/at.py", "addons/desk.py", "addons/remote.py", "http_body.py", "models_mgmt/nodes.py", "project_lab/webview.py"), "ui",
           "手元で使えるのは settings.manage だけ。宛先は {ノードの base_url}/lend/desk/… だけで、通信は addons/remote.Link（nodes.http_client の出口の検査と証明書のピン留め）。手元の Cookie・鍵は送らない。監査は相手の側に残る。"
-          "相手の答えは信じない: 見出しは許した物だけを組み直し、HTML・SVG・分からない種類は sandbox（304 でも外れない）、転送は GET・HEAD で同じ機械の口の下だけ、溜めて読む物は 8 MiB まで、WebSocket の 1 行は 16 MiB までで、少しずつ届く長い行を探し直さない。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
+          "相手の答えは信じない: 見出しは許した物だけを組み直し、HTML・SVG・分からない種類は sandbox（304 でも外れない）、転送は GET・HEAD で同じ機械の口の下だけ、溜めて読む物は 8 MiB まで、WebSocket の 1 行は 16 MiB までで、少しずつ届く長い行を探し直さない。相手の AONEXIS 自身の 401 は 403 に替え、相手で動く Web アプリ自身の 401 は印（X-Control-Deck-App）で見分けてそのまま返すが、WWW-Authenticate は通さない（手元の名前で資格情報を尋ねる窓を出させない）。下見（/at/…/project-lab/preview・/project-view）は Cookie 無しで来るので、この機械が管理者に渡した期限つきの鍵だけを通す。"
           "寝ている機械は起こさず、理由を返す。版が違う機械とは使わない"),
     Route("ui-placement", "frontend", "backend", "api",
           "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),

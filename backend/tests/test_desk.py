@@ -14,6 +14,7 @@ import re
 import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -398,6 +399,8 @@ def test_a_change_under_way_is_finished(two, monkeypatch):
         two.allow(work=True)
         slow.go.set()
         assert b"".join(chunks).endswith(b"last")
+    until(lambda: not desk._uses)
+    assert not desk.in_use()                                  # 取り消した後に終わった変更が、「使用中」を 10 分延ばさない
     assert code(two.ask("PUT", "files/text", json={})) == "desk_not_allowed"
 
 
@@ -426,6 +429,9 @@ def test_a_websocket_goes_there_and_back(two, monkeypatch):
             await ws.send("こんにちは")
             await ws.send(bytes(range(256)))
             assert [await ws.recv(), await ws.recv()] == ["こんにちは", bytes(range(256))]
+            odd = "😀\x00\x1f\"\\\u2028é" * 50
+            await ws.send(odd)
+            assert await ws.recv() == odd
             for line in many:
                 await ws.send(line)
             assert [await ws.recv() for _ in many] == many                 # 順は変わらず、抜けない
@@ -508,6 +514,46 @@ def test_a_lost_line_closes_the_inner_socket(two, monkeypatch):
     assert two.http.post(f"{LEND}/sockets/{opened}", json={"frames": [{"t": "a"}]}, headers=two.lend()).status_code == 404
 
 
+@pytest.mark.parametrize("how", ["closes", "returns", "revoked", "locked"])
+def test_frames_waiting_for_a_socket_that_stopped_reading_are_let_go(two, monkeypatch, how):
+    """中の WebSocket が読まずに終わっても、渡すのを待っている送り込み（本文つきの要求）を残さない。取り消しで切れたときも。"""
+    from app.addons import desk
+
+    go = threading.Event()
+
+    async def deaf(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        while not go.is_set():
+            await asyncio.sleep(0.01)
+        if how == "locked":
+            await send({"type": "websocket.send", "text": "x"})
+        if how != "returns":
+            await send({"type": "websocket.close", "code": 1000})
+            await asyncio.sleep(3600)                           # 閉じた後も、すぐには戻らない
+
+    monkeypatch.setattr(desk, "_app", deaf)
+    monkeypatch.setattr(desk, "LEAVE_S", 0.3)
+    if how == "locked":
+        monkeypatch.setattr(desk, "_locked", lambda *_a, **_kw: go.is_set())
+    with two.http.stream("POST", f"{LEND}/sockets", json={"path": "terminals/x1/connect"}, headers=two.lend()) as r:
+        lines = r.iter_lines()                                        # 持っておく（捨てると、線が閉じる）
+        opened = json.loads(next(lines))["socket"]
+        if how == "locked":
+            desk._sockets[opened].conversation = "c1"
+        frames = {"frames": [{"t": "x" * 1000}] * 300}                # 待ち行列（256）より多い
+        with ThreadPoolExecutor(4) as pool:
+            sent = [pool.submit(two.http.post, f"{LEND}/sockets/{opened}", json=frames, headers=two.lend(), timeout=10) for _ in range(4)]
+            until(lambda: desk._sockets[opened]._in.full())
+            time.sleep(0.2)
+            assert not any(one.done() for one in sent)                 # 中が読むのを待っている
+            two.allow(work=True) if how == "revoked" else go.set()
+            assert [(one.result().status_code, code(one.result())) for one in sent] == [(404, "socket_closed")] * 4
+        if how == "returns":
+            until(lambda: opened not in desk._sockets)
+    until(lambda: opened not in desk._sockets, 2)                  # 中が閉じた後に戻らなくても、手元が去れば片づく
+    go.set()
+
+
 def test_a_revocation_between_the_checks_is_not_missed(two, monkeypatch):
     """許可を確かめた後、流れを数え始める前に取り消しても、中の API は呼ばれない。"""
     from app.addons import desk
@@ -515,9 +561,13 @@ def test_a_revocation_between_the_checks_is_not_missed(two, monkeypatch):
     monkeypatch.setattr(desk, "_app", lambda *_a: pytest.fail("取り消した後に、中を呼んだ"))
     monkeypatch.setattr(desk, "_guard", lambda *_a: two.allow(work=True))
     assert code(two.ask("GET", "files/roots")) == "desk_not_allowed"
+    until(lambda: not desk._uses)
+    assert not desk.in_use()                                  # 断った頼みは、使ったことにしない
     two.allow(desk=True)
     with two.http.stream("POST", f"{LEND}/sockets", json={"path": "terminals/x1/connect"}, headers=two.lend()) as r:
         assert json.loads("".join(r.iter_lines())) == {"close": 4403, "reason": "lend_not_allowed"}
+    until(lambda: not desk._uses)
+    assert not desk.in_use()
 
 
 def test_a_disabled_administrator_ends_the_permission(two, monkeypatch, tmp_path):
@@ -678,6 +728,61 @@ def test_a_preview_opens_without_a_cookie_only_with_a_given_key(two, monkeypatch
         assert nobody.get("/project-view/r/7/other/x").status_code == 404
         monkeypatch.setattr(at, "_keys", {key: (machine, 0.0) for key, (machine, _until) in at._keys.items()})
         assert code(nobody.get(f"{AT}/project-lab/preview/page-key/a.html")) == "preview_expired" and nobody.get("/project-view/r/7/run-key_1/x").status_code == 404
+
+
+def test_a_running_apps_own_refusal_is_passed_but_never_asks_for_credentials_here(two, monkeypatch):
+    """相手で動かしている Web アプリ自身の 401 は、そのまま返す（アプリの画面）。相手の AONEXIS 自身の 401 は 403 に替える。
+    どちらも、この機械の名前で資格情報を尋ねる窓（WWW-Authenticate）は出さない。"""
+    from app.addons import at, desk
+
+    said: dict[str, str] = {}
+
+    async def app(scope, receive, send):
+        await send({"type": "http.response.start", "status": 401, "headers": [
+            (b"content-type", b"text/html"), (b"www-authenticate", b'Basic realm="AONEXIS"'), *((key.encode(), value.encode()) for key, value in said.items())]})
+        await send({"type": "http.response.body", "body": b"<h1>login</h1>"})
+
+    monkeypatch.setattr(desk, "_app", app)
+    monkeypatch.setattr(at, "_keys", {"run-key": ("pc", time.monotonic() + 60)})
+    with httpx.Client(base_url=two.url, trust_env=False) as nobody:
+        refused = nobody.get("/project-view/r/7/run-key/admin")                # 印が無い: アプリの答えではない
+        assert (refused.status_code, code(refused)) == (403, "desk_not_allowed")
+        said[desk.APP] = "1"
+        own = nobody.get("/project-view/r/7/run-key/admin")
+        assert (own.status_code, own.text) == (401, "<h1>login</h1>") and "www-authenticate" not in own.headers and desk.APP not in own.headers
+        assert "allow-same-origin" not in own.headers["content-security-policy"]
+    refused = two.ask("GET", "files/roots")                                    # アプリの道でなければ、印を名乗っても替える
+    assert (refused.status_code, code(refused)) == (403, "desk_not_allowed") and "www-authenticate" not in refused.headers
+
+
+def test_the_preview_relay_marks_the_apps_own_answers(monkeypatch):
+    """印は下見の中継が付ける。アプリが自分で名乗った値は残さない。"""
+    from starlette.requests import Request
+
+    from app.addons import desk
+    from app.project_lab import webview
+
+    def upstream(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(401, headers={"content-type": "text/html", "www-authenticate": "Basic", "X-Control-Deck-App": "no"}, content=b"x")
+
+    real = httpx.AsyncClient
+    monkeypatch.setattr(webview.httpx, "AsyncClient", lambda **_kw: real(transport=httpx.MockTransport(upstream)))
+    async def nothing() -> dict:
+        return {"type": "http.request", "body": b"", "more_body": False}
+
+    request = Request({"type": "http", "method": "GET", "path": "/", "query_string": b"", "headers": []}, nothing)
+    response = asyncio.run(webview._proxy_http(1, False, "", request, prefix="/project-view/r/1/k/", cors=True))
+    assert response.status_code == 401 and response.headers.getlist(desk.APP) == ["1"]
+
+
+def test_a_frame_never_outgrows_one_delivery():
+    """画面から来た 1 枠は、何の字でも、まとめた 1 回分（手前の 1 MiB と合わせて）が相手の本文の上限に収まる。"""
+    from app.addons import at, desk
+
+    for text in ("😀", "\x00", "あ", '"', "\\"):
+        assert len(at._frame(text * at.FRAME_LIMIT, None)) + at.FRAME_LIMIT + 64 <= desk.BODY_LIMIT, text
+    assert len(at._frame(None, b"\xff" * at.FRAME_LIMIT)) + at.FRAME_LIMIT + 64 <= desk.BODY_LIMIT
+    assert json.loads(at._frame("😀\x00", None)) == {"t": "😀\x00"}
 
 
 def test_a_running_apps_socket_opens_with_the_given_key(two, monkeypatch):
