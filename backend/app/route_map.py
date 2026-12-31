@@ -761,7 +761,7 @@ ROUTES: tuple[Route, ...] = (
     Route("mcp-transport", "mcp_bridge", "mcp", "mcp", "MCP の入口（list_tools・call_tool）。権限ごとに見せる道具を絞る。端末と Claude Code・Codex は ./deck.sh addon（addons/tool_cli.py）から", ("auth", "approval", "audit"),
           _o("addons/agent_mcp.py", "addons/tokens.py", "addons/tool_cli.py"), "mcp"),
     Route("mcp-lab", "mcp", "workflows", "mcp", "Project Lab の実行の開始・状態・ログ・停止", ("auth", "audit", "approval"),
-          _o("addons/agent_mcp.py", "project_lab/runs.py"), "mcp",
+          _o("addons/agent_mcp.py", "project_lab/runs.py", "project_lab/run_box.py"), "mcp",
           tools=("control_deck.lab_projects", "control_deck.lab_run_start", "control_deck.lab_run_status",
                  "control_deck.lab_run_logs", "control_deck.lab_run_stop")),
     Route("mcp-work", "mcp", "backend", "mcp", "コマンドを、配り方に従ってこの機械かほかの機械で動かす（箱の中・作業場所の写し。work/uses.py → work/run.py）", ("auth", "audit", "approval"),

@@ -193,7 +193,7 @@ def test_linux_answers_are_unchanged(tmp_path, monkeypatch):
     linux = LinuxPlatform()
     monkeypatch.setattr(shutil, "which", lambda name: f"/usr/bin/{name}")
     assert [linux.tool(n) for n in ("systemd-run", "systemctl", "podman")] == ["/usr/bin/systemd-run", "/usr/bin/systemctl", "/usr/bin/podman"]
-    assert linux.unit_hides(["/a"], keep=None) == linux.unit_binds(1) == [] and linux.forget_env("HOME") is None and linux.tree_cpu_seconds(1) is None
+    assert linux.unit_closes is False and linux.unit_binds(1) == [] and linux.forget_env("HOME") is None and linux.tree_cpu_seconds(1) is None
     assert (linux.shared_loopback, linux.unit_timers, linux.data_disks, linux.box_browser) == (False, True, True, True)
     assert (linux.box_python, linux.binary_target) == ("/usr/bin/python3", "Linux x86-64")
     assert linux.repo_python(tmp_path) == tmp_path / ".venv" / "bin" / "python"

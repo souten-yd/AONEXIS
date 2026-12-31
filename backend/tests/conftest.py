@@ -164,8 +164,18 @@ def linux_host(monkeypatch):
 
     linux = LinuxPlatform()
     monkeypatch.setattr(type(host), "box_python", linux.box_python)          # property なので class の側
-    for name in ("tool", "shared_loopback", "unit_timers", "unit_hides", "repo_python"):
+    for name in ("tool", "shared_loopback", "unit_timers", "unit_closes", "repo_python"):
         monkeypatch.setattr(host, name, getattr(linux, name))
+
+
+@pytest.fixture
+def closing_units(monkeypatch):
+    """Project Lab の引数を確かめる試験を、どの OS で流しても、一時ユニットの指定だけで閉じ込める形にする（箱の形は test_project_lab_run_box）。"""
+    from app.platforms import host
+
+    monkeypatch.setattr(host, "tool", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(type(host), "unit_closes", True)
+    monkeypatch.setattr(type(host), "unit_hides", lambda self, places, keep: [])
 
 
 @pytest.fixture

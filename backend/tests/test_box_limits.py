@@ -45,7 +45,7 @@ def test_every_box_has_limits_even_when_the_caller_forgets(argv_of):
     """目的: 呼ぶ側が何も書かなくても、権限なし・メモリ・プロセスの数の上限が付くこと。
     評価: 何も渡さない箱・値を渡した箱・起こすユニットの上限に入れる箱（cgroup を作らない。上限は 2 重に書かない）の引数。
     対象: sandbox.container_argv。根拠: OpenCode・担い手の箱に上限が無く、1 つの試験の暴走で機械ごと止まりえた（2026-12-28 の調べ）。"""
-    plain, small, unit = set(argv_of()), set(argv_of(memory_gb=1, pids=128)), set(argv_of(memory_gb=None))
+    plain, small, unit = set(argv_of()), set(argv_of(memory_gb=1, pids=128)), set(argv_of(in_unit=True))
     assert GUARD <= plain and {"--memory=4096m", "--memory-swap=4096m", "--pids-limit=4096"} <= plain
     assert GUARD <= small and {"--memory=1024m", "--memory-swap=1024m", "--pids-limit=128"} <= small
     assert GUARD <= unit and "--cgroups=disabled" in unit and not any(a.startswith(("--memory", "--pids")) for a in unit)

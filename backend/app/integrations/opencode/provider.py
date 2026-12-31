@@ -1989,7 +1989,11 @@ def delete_project(name: str) -> dict:
         raise CodeAgentError("プロジェクトが見つかりません")
     shutil.rmtree(path)
     # 箱の /tmp（プロジェクトごと・箱の外）も消す。残すと誰も使わない一時ファイルが溜まる
-    shutil.rmtree(project_tmp_dir(path), ignore_errors=True)
+    from app.maintenance import project_tmp
+
+    scratch = project_tmp_dir(path)
+    project_tmp.drop(project_tmp.cache_of(scratch, path))
+    project_tmp.drop(scratch)
     return {"name": cleaned, "path": str(path)}
 
 

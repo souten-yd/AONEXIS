@@ -205,7 +205,7 @@ LINES: dict[str, Line] = {
     "asst-zen-key": _same("commander_team_zen"),
     # ---- MCP
     "mcp-transport": _same("addon_agent_mcp"),
-    "mcp-lab": _box("Project Lab の実行を sandbox-exec の箱で動かす。プロジェクトの中だけに書ける", "lab_mcp_tools", "project_lab", owner="backend/app/project_lab/runs.py", marker="host.unit_hides", guard_note="CPU の上限（Linux は 200%）は効かない。"),
+    "mcp-lab": _box("Project Lab の実行を sandbox-exec の箱で動かす。プロジェクトの中だけに書ける", "lab_mcp_tools", "project_lab", owner="backend/app/project_lab/run_box.py", marker="host.unit_hides", guard_note="CPU の上限（Linux は 200%）は効かない。"),
     "mcp-work": _same("work_uses"),
     "mcp-machine-files": _same("machine_tools"),
     "mcp-report": _same("opencode_dev_tools"),

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 591 ファイル、7262 テスト（目的の未記入 7 ファイル）
+- backend: 592 ファイル、7270 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、735 テスト
 
 ## backend（backend/tests）
@@ -7057,6 +7057,19 @@
 - `test_republish_refuses_when_nothing_is_published`
 - `test_republish_refuses_an_unreadable_record` — 記録が壊れていたら黙って既定へ倒さない。public で出す事故を作らない。
 
+### backend/tests/test_project_lab_run_box.py
+
+目的: Project Lab の実行の閉じ込め方（project_lab/run_box.py）。 目的: 実行した物が、AONEXIS の data・鍵・ログイン・控えの写しを読めず、プロジェクトの外へ書けないこと。それでいて、ふつうの開発（道具の控え・web の確認・ 見張り役・機器）が今までどおり動くこと。止まったときは、理由と直し方が画面に出ること。 評価: 本物の一時ユニットの中の本物の箱（Linux）で実際に攻めた結果と、記録・停止・終わり方。箱かユニットを使えない所では、その試験だけを理由つきで飛ばす。 対象: file:backend/app/project_lab/run_box.py file:backend/app/project_lab/runs.py file:backend/app/maintenance/project_tmp.py 根拠: 2026-12-28 推論 PC（Ubuntu 24.04）で、利用者のユニットの ProtectSystem・InaccessiblePaths が黙って効かず、実行が secret.key を読めて外へも書けた。
+
+- `test_a_run_cannot_reach_secrets_or_write_outside` — 目的: 実行した物が、鍵・控えの写しを読めず、覆いを外せず、別のユニットへ逃げられず、外へ書けないこと。ふつうの読み書きは通ること。
+- `test_a_failed_run_says_why_it_was_stopped` — 目的: 守りのために止まった実行に、理由と直し方が付くこと。止めるとすぐ止まり、箱が残らないこと。
+- `test_the_web_preview_and_the_watcher_work_inside_the_box` — 目的: web の実行が、箱の中で待ち受けても「この実行の物」と分かること。見張り役（変更で動かし直す）も、箱の中で指示書を読めて動くこと。
+- `test_the_environment_never_reaches_the_tool_outside_the_box` — 目的: 実行の設定に書いた環境変数（LD_PRELOAD・PATH など）が、箱の外の podman に効かないこと。
+- `test_a_disconnected_shared_folder_is_left_out` — 目的: 相手の機械が寝ていて答えない共有フォルダがあっても、実行の開始が止まらないこと。守る場所の中のディスクを、もう一度見せないこと。
+- `test_without_a_box_a_run_is_refused_with_the_way_to_fix_it` — 目的: 箱が無い機械で、守りなしで動かさずに、入れ方を出して断ること。評価: 断る言葉と、実行の記録を作らないこと。
+- `test_words_for_a_stop_by_the_guard` — 目的: 理由の言葉が、守りで止まったときだけ付くこと。評価: 終わり方ごとの言葉。対象: run_box.why。根拠: ふつうの失敗の理由は記録に出ている。
+- `test_kept_writes_are_cleaned_like_the_tmp` — 目的: 実行がホームの控えへ書いた物が、/tmp の置き場と同じ決まりで片付くこと（動いている実行の物は残る）。
+
 ### backend/tests/test_project_lab_team_view.py
 
 目的: 目的: Project Lab から、プロジェクト（CodeDEV の中のフォルダ）が Nexarch の AI チームの作業場所なら、チームの状態・ 仕事・チームのブランチの変更ファイルと差分を読めること。差分は変更ファイルの一覧にあるものだけ。 根拠: 2026-11-28 利用者「チームの作業場所を設定したと思うんだけど、プロジェクトラボでその成果物とか見れないんでしょうか。 見れるようにしてほしい」。チームの成果は作業場所の中の別のブランチ（nexarch/<チーム>）にあり、Project Lab の ファイルの一覧（元のブランチ）には出ていなかった。
@@ -12259,8 +12272,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 850・試験 7997・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 362 件
+- 試験ファイル 851・試験 8005・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 367 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12480,6 +12493,11 @@
   - `backend/tests/test_platform_tools.py`: `file:backend/app/platforms/macos.py（extend_path）`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `LinuxPlatform.web_active / reload_web。根拠: 2026-12-28、実機の試験で検証用の本体が本番の本体を再起動した。`（ファイルが無い）
   - `backend/tests/test_platforms.py`: `platforms.base.processes と、それを使う所。評価: 自分の子の 1 つだけ、引数と名前で SystemError にして、もう 1 つの子と自分が出る。`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `file:backend/app/project_lab/run_box.py file:backend/app/project_lab/runs.py file:backend/app/maintenance/project_tmp.py`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `run_box.tail・runs._launch。根拠: ユニットの指定は、この OS で黙って効かなかった。`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `run_box.members・runs.web_preview_ready・project_lab/live.py。根拠: 箱の中の処理は、ユニットの最初の処理の子孫にならない。`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `runs._launch。根拠: ユニットの指定だけでは守れない機械がある。`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `project_tmp.run・cache_of・drop。根拠: モデルの取得で大きくなる。重ねる仕組みは、権限の無いフォルダを残す。`（ファイルが無い）
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams.start・tool・watch_loop。根拠: docs/remote-teams.md の「借りる側の動き」。`（ファイルが無い）
@@ -12639,7 +12657,7 @@
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 19 |
-| `distributed-work` | 4 | 5 |
+| `distributed-work` | 4 | 6 |
 | `features-registry` | 15 | 32 |
 | `files` | 10 | 8 |
 | `github` | 1 | 4 |
@@ -12652,13 +12670,13 @@
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 55 |
 | `one-desk` | 5 | 0 |
-| `opencode` | 3 | 39 |
+| `opencode` | 3 | 40 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 7 | 26 |
+| `project-lab` | 7 | 27 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 125 |
+| `self-update` | 7 | 126 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

@@ -549,28 +549,30 @@ def host_env(*more: str) -> dict[str, str]:
 
 
 def container_argv(command: list[str], *, workdir: Path, writable: list[Path], readonly: list[Path] = (),
-                   overlays: list[tuple[Path, Path]] = (), env: dict[str, str] | None = None,
+                   overlays: list[tuple[Path, Path]] = (), env: dict[str, str | None] | None = None,
                    interactive: bool = False, name: str = "", detach: bool = False,
                    env_file: Path | None = None, binds: list[tuple[Path, Path]] = (),
                    hide: list[Path] = (), pod: str = "", devices: list[str] = (), network: str = "",
                    ro_binds: list[tuple[Path, Path]] = (), ports: list[int] = (),
-                   memory_gb: float | None = BOX_GB, pids: int = PIDS) -> list[str]:
+                   layers: list[tuple[Path, Path]] = (), memory_gb: float = BOX_GB, pids: int = PIDS, in_unit: bool = False) -> list[str]:
     """イメージを使わない箱の podman 引数。書けるのは writable だけ、他はホストを読み取り専用で見せる。
 
     サンドボックス（./deck.sh sandbox）と OpenCode のプロジェクトの箱が共有する。
     pod を指定すると、その pod の中で動く（userns・network は pod 側で決まる）。未指定は従来どおり host network。
     network="none" はネットワークを持たない箱（CLI の箱。外へは Unix ソケットだけ。maintenance/cli_box.py）。
     ports は、箱の 127.0.0.1 がこの機械と同じ OS（host.shared_loopback）で、箱の中どうしがつなぐポート。
-    どの箱にも権限は無く、メモリとプロセスの数に上限がある。memory_gb=None は、箱を起こすユニットの上限の中で動かす
-    （箱の中身もそのユニットの cgroup に入るので、上限・停止・一覧はユニットのまま。Linux だけ）。
+    layers は (読むだけの場所, 書いた物を取っておく所)。書けたように見え、元は変わらず、次の箱でも続きが見える。
+    env の値が None の物は、箱を起こす側の環境変数の値を使う。
+    どの箱にも権限は無く、メモリとプロセスの数に上限がある。in_unit は、上限・停止・記録を、箱を起こす一時ユニットに任せる
+    （箱の中身もそのユニットの cgroup に入る。Linux だけ）。
     """
     podman = host.tool("podman")
     if not podman:
         raise SandboxError(no_box("この作業"))
     isolation = ["--pod", pod] if pod else ["--userns=keep-id", "--network", network or "host"]
     limits = [f"--memory={max(256, int(memory_gb * 1024))}m", f"--memory-swap={max(256, int(memory_gb * 1024))}m", f"--pids-limit={pids}"] \
-        if memory_gb is not None else ["--cgroups=disabled"]
-    argv = [podman, "run", "--rm", *isolation, "--shm-size=1g", "--security-opt", "label=disable",
+        if not in_unit else ["--cgroups=disabled", "--log-driver=none"]
+    argv = [podman, *(["--events-backend=none"] if in_unit else []), "run", "--rm", *isolation, "--shm-size=1g", "--security-opt", "label=disable",
             "--cap-drop=all", "--security-opt=no-new-privileges", *limits]
     if interactive:
         argv += ["-it"]
@@ -596,6 +598,8 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
         mount(path, path, "ro")
     for source, target in overlays:
         mount(source, target, "O")
+    for place, keep in layers:
+        mount(place, place, f"O,upperdir={keep / 'upper'},workdir={keep / 'work'}")
     for path in writable:
         mount(path, path, "rw")
     # 別の場所へつなぐ書き込み可（箱ごとの /tmp など）。--rootfs の /tmp は全部の箱で共有なので、上書きする
@@ -604,7 +608,7 @@ def container_argv(command: list[str], *, workdir: Path, writable: list[Path], r
     for source, target in ro_binds:      # 別の場所へつなぐ読み取り専用（チームの保管を /team-outputs へ）
         mount(source, target, "ro")
     for key, value in (env or {}).items():
-        argv += ["-e", f"{key}={value}"]
+        argv += ["-e", key if value is None else f"{key}={value}"]
     if env_file is not None:
         # 秘密（パスワード）は argv に載せない（ps や systemctl show から見える）。
         argv += ["--env-file", str(env_file)]

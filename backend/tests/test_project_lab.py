@@ -259,6 +259,7 @@ def test_project_lab_permission_is_available_to_operator_only():
     assert "project_lab.run" not in ROLE_PRESETS["viewer"]
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_project_run_uses_systemd_argv_tracks_artifacts_and_redacts_logs(admin_client, tmp_path, monkeypatch):
     from app.database import SessionLocal
     from app.models import ProjectRun, ProjectRunArtifact
@@ -307,11 +308,12 @@ def test_project_run_uses_systemd_argv_tracks_artifacts_and_redacts_logs(admin_c
     assert "--property=NoNewPrivileges=yes" in launch
     assert "--property=ProtectSystem=strict" in launch
     assert "--property=RemainAfterExit=yes" in launch
-    assert f"--property=ReadWritePaths={project}" in launch
+    assert f"--property=ReadWritePaths={project}" in launch and f"--property=TasksMax={runs.TASKS}" in launch
     assert "--setenv=MODE=test" in launch
     assert Path(launch[-2]).name.startswith("python3") and launch[-1] == "main.py"
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_file_run_executes_single_source_without_manifest(admin_client, tmp_path, monkeypatch, request):
     """manifestを持たないprojectでも、成果物のPython fileを1本だけ隔離実行できる。"""
     root = tmp_path / "CodeDEV"
@@ -347,7 +349,7 @@ def test_file_run_executes_single_source_without_manifest(admin_client, tmp_path
     assert body["previewUrl"] is None
     launch = calls[0]
     assert f"--property=WorkingDirectory={project / 'src'}" in launch
-    assert f"--property=ReadWritePaths={project}" in launch
+    assert f"--property=ReadWritePaths={project}" in launch and f"--property=TasksMax={runs.TASKS}" in launch
     assert "--property=NoNewPrivileges=yes" in launch and "--property=ProtectHome=read-only" in launch
     assert Path(launch[-2]).name.startswith("python3") and launch[-1] == "./main.py"
 
@@ -382,6 +384,7 @@ def test_project_run_rejects_secrets_and_non_sdk(tmp_path, monkeypatch, admin_cl
             runs.start_run(db, project_id="demo", profile_id="binary", timeout_seconds=10, created_by=None)
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_web_run_allocates_localhost_port_and_substitutes_argv(admin_client, tmp_path, monkeypatch):
     from app.database import SessionLocal
     from app.models import ProjectRun
@@ -425,6 +428,7 @@ def test_web_run_allocates_localhost_port_and_substitutes_argv(admin_client, tmp
         db.commit()
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_web_preview_requires_unit_owned_listen_port(monkeypatch):
     from app.models import ProjectRun
 

@@ -116,6 +116,7 @@ class _Capture:
         return run_id, base
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_watch_run_starts_the_supervisor_with_a_private_spec(tmp_path, monkeypatch):
     capture = _Capture(monkeypatch, tmp_path)
     project = tmp_path / "proj"
@@ -141,6 +142,7 @@ def test_watch_run_starts_the_supervisor_with_a_private_spec(tmp_path, monkeypat
     assert "--property=ReadWritePaths=" + str(project) in argv
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_native_watch_and_no_watch_start_the_command_directly(tmp_path, monkeypatch):
     capture = _Capture(monkeypatch, tmp_path)
     project = tmp_path / "proj"
@@ -151,6 +153,7 @@ def test_native_watch_and_no_watch_start_the_command_directly(tmp_path, monkeypa
     assert capture.argv[-2:] == ["/usr/bin/python3", "app.py"]
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_memory_max_follows_the_setting(tmp_path, monkeypatch):
     capture = _Capture(monkeypatch, tmp_path)
     project = tmp_path / "proj"
@@ -161,6 +164,7 @@ def test_memory_max_follows_the_setting(tmp_path, monkeypatch):
     assert not any(item == "--property=MemoryMax=2G" for item in capture.argv)
 
 
+@pytest.mark.usefixtures("closing_units")
 def test_start_run_resolves_the_build_executable_and_skips_native(tmp_path, monkeypatch):
     """manifest から起こすとき、build の実行ファイルも許可 SDK だけ。native は見張り役を起こさない。"""
     capture = _Capture(monkeypatch, tmp_path)

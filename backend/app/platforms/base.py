@@ -439,9 +439,11 @@ class HostPlatform:
     def forget_env(self, *names: str) -> None:
         """読み終えた鍵の環境変数を、ほかのプロセスから読める場所から消す。読めない OS では何もしない。"""
 
+    unit_closes = False              # 一時ユニットの指定（ProtectSystem・InaccessiblePaths など）が必ず効く OS か。効かない OS では、中で箱を動かす
+
     def unit_hides(self, places: list[Path], *, keep: Path) -> list[str]:
-        """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。"""
-        return []
+        """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。unit_closes の OS だけ。"""
+        raise NotImplementedError
 
     def repo_python(self, repo: Path) -> Path:
         """そのリポジトリの依存が入った Python。"""
