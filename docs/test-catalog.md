@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 582 ファイル、7084 テスト（目的の未記入 7 ファイル）
-- E2E: 258 spec、729 テスト
+- E2E: 258 spec、730 テスト
 
 ## backend（backend/tests）
 
@@ -10765,6 +10765,7 @@
 - この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）
 - 作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）
 - 本の名前を変更して同じ参照で開ける（${width}px）
+- 本文の見出し候補を端末内で絞る（${width}px）
 
 ### frontend/e2e/knowledge-books.spec.ts
 
@@ -12025,7 +12026,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7813・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 840・試験 7814・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -436,3 +436,71 @@ for (const width of [320, 1280]) {
     await noHorizontalOverflow(page);
   });
 }
+
+/** 目的: 読み込んだ本文に見える規格・公報の見出し候補だけを端末内で絞り、既存の行に移る。
+ *  評価: 架空の番号・括弧見出し、全角・半角、空件、本文との区別、資料の切替、320/1280幅、追加通信なし。
+ *  対象: feature:knowledge, file:frontend/src/features/knowledge/library/Reader.tsx
+ *  根拠: 2026-12-16 利用者「規格・本・特許の章節項の名称で検索」。本試験は完全な章節取得を保証しない。 */
+for (const width of [320, 1280]) {
+  test(`本文の見出し候補を端末内で絞る（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
+    await establishSession(page, context);
+    await presetExpert(page, false);
+    await stub(page, { noToc: true });
+    const docs = [
+      { ref: "standards:11", category: "standard", title: "架空規格A", search: "３．１", target: "3.1 試験環境 Scope", text: "1 適用範囲\n架空の説明\n2 引用規格\n説明のみの識別子 9876\n3 試験方法\n3.1 試験環境 Scope\n確認する。" },
+      { ref: "patents:12", category: "patent", title: "架空公報B", search: "効果", target: "発明の効果", text: "【技術分野】\n架空の説明\n【課題】\n説明のみの識別子 9876\n【発明の効果】\n確認する。" },
+    ];
+    for (const doc of docs) {
+      const encoded = encodeURIComponent(doc.ref);
+      await page.route(`**/api/v1/knowledge/documents/${encoded}`, (route) => route.fulfill({ json: {
+        ...BOOK(), ref: doc.ref, title: doc.title, collection_kind: doc.category, meta: { category: doc.category },
+        assets: [], text: doc.text + "\n" + "架空の続く説明。\n".repeat(40), text_chars: doc.text.length + 30 + "架空の続く説明。\n".repeat(40).length, text_truncated: true,
+      } }));
+    }
+    const requests: string[] = [];
+    page.on("request", (req) => { if (req.url().includes("/api/v1/knowledge/")) requests.push(req.url()); });
+    for (const doc of docs) {
+      const initial = ["layout", "figures", "tables", "copies"].map((tail) => page.waitForResponse((r) => {
+        const u = new URL(r.url());
+        return u.pathname.endsWith(`/documents/${encodeURIComponent(doc.ref)}/${tail}`);
+      }));
+      await page.goto(`/knowledge?tab=collections&doc=${encodeURIComponent(doc.ref)}`);
+      await Promise.all(initial);
+      const textMode = page.getByTestId("doc-read-text");
+      if (await textMode.isVisible()) await textMode.click();
+      const body = page.getByTestId("doc-body");
+      const filter = body.getByTestId("reader-heading-filter");
+      const toc = body.getByTestId("reader-toc");
+      await expect(filter).toHaveValue("");
+      await expect(toc.locator("option")).toHaveCount(doc.category === "standard" ? 5 : 4);
+      // 初期の既存図表・配置の応答が終わってから、絞り込みだけの通信を数える。
+      const before = requests.length;
+      await filter.fill("9876"); // 本文の行であり見出し候補ではない
+      await expect(toc).toBeDisabled();
+      await expect(body.getByRole("status")).toContainText("一致する見出し候補はありません");
+      await filter.fill(doc.search);
+      await expect(toc.locator("option")).toHaveCount(2);
+      await expect(toc.locator("option").nth(1)).toContainText(doc.target);
+      await toc.selectOption({ index: 1 });
+      const landed = body.getByTestId("reader-text").getByRole("heading", { name: new RegExp(doc.target) });
+      await expect(landed).toBeInViewport();
+      await expect.poll(() => landed.evaluate((el) => el.getBoundingClientRect().top - (document.querySelector('[data-testid="reader-tools"]')?.getBoundingClientRect().bottom ?? 0))).toBeGreaterThanOrEqual(0);
+      await expect(toc).toHaveValue("");
+      await expect(body.getByTestId("body-more")).toBeVisible();
+      const find = body.getByTestId("reader-find");
+      await find.fill("9876");
+      await expect(body.getByTestId("reader-find-count")).toHaveText("1 / 1");
+      await expect(filter).toHaveCount(0);
+      await body.getByRole("button", { name: "探すのをやめる" }).click();
+      await expect(filter).toHaveValue("");
+      await expect(toc.locator("option")).toHaveCount(doc.category === "standard" ? 5 : 4);
+      await noHorizontalOverflow(page);
+      await page.screenshot({ path: shot(`reader-heading-filter-${doc.category}-${width}`) });
+      expect(requests.slice(before)).toEqual([]);
+      // 次の文書には検索語を持ち越さない。
+      await filter.fill(doc.search);
+    }
+  });
+}

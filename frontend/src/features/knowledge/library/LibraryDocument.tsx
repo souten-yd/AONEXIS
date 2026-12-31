@@ -378,7 +378,7 @@ function ReadArea({ doc, isBook, expert, focus, quiet }: { doc: DocumentDetail; 
         </div>
       )}
       {mode === "chapters" && <BookChapters key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} expert={expert} />}
-      {mode === "text" && <Reader doc={doc} focus={focus} />}
+      {mode === "text" && <Reader key={doc.ref} doc={doc} focus={focus} />}
       {mode === "original" && <RebuildView key={doc.ref} docRef={doc.ref} hasOriginal={Boolean(original)} showInfo={expert} zoomable className={card} />}
       {mode === "figures" && (
         <>
