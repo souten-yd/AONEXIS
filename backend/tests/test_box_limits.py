@@ -125,7 +125,7 @@ def test_a_real_box_is_stopped_at_its_memory_limit(tmp_path, real_box):
 def test_without_a_box_nothing_runs_unguarded(tmp_path, monkeypatch):
     """目的: 箱を作れない機械で、囲いなしへ逃げずに、理由と直し方を出すこと（Linux も Mac も同じ）。
     評価: podman が無い機械で、OpenCode の起動・Lean の検証・設定の画面へ渡す値・点検。利用者が「囲いなし」を選んでいるときだけ、そのまま動く。
-    対象: provider._launch・box_problem・lean_check.check_sources・diagnostics.selftest。根拠: Linux は podman が無いと、黙って利用者と同じ権限で動いていた。"""
+    対象: sandbox.container_argv・provider._launch・box_problem・lean_check.check_sources・diagnostics.selftest。根拠: Linux は podman が無いと、黙って利用者と同じ権限で動いていた。"""
     from app.commander import lean_check
     from app.diagnostics import selftest
     from app.integrations.opencode import provider
@@ -135,6 +135,8 @@ def test_without_a_box_nothing_runs_unguarded(tmp_path, monkeypatch):
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS})
     with pytest.raises(provider.CodeAgentError, match="箱.*入れる podman.*切ると"):
         provider._launch("v2", ["opencode2"], tmp_path, tmp_path, interactive=True)
+    with pytest.raises(sandbox.SandboxError, match="入れる podman"):
+        sandbox.container_argv(["true"], workdir=tmp_path, writable=[tmp_path])
     assert "OpenCode" in provider.box_problem() and selftest._opencode_box()[0] is False
     monkeypatch.setattr(lean_check, "_toolchain", lambda: tmp_path)
     spec, proof = b"def a_spec : Prop := 2 + 2 = 4\n", b"import Spec\ntheorem a : a_spec := by\n  decide\n"

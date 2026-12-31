@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 591 ファイル、7270 テスト（目的の未記入 7 ファイル）
-- E2E: 259 spec、735 テスト
+- backend: 593 ファイル、7282 テスト（目的の未記入 7 ファイル）
+- E2E: 260 spec、736 テスト
 
 ## backend（backend/tests）
 
@@ -4155,6 +4155,20 @@
 - `test_text_upload_feeds_ingest_jobs_source_and_is_discarded`
 - `test_upload_is_audited`
 
+### backend/tests/test_known_hosts.py
+
+目的: 知らないドメイン名で開かれた呼び出しを、中へ入れる前に断る（security/hosts.py）。 目的: 自分のドメインの向き先を家の機械へ変える頁（DNS rebinding）から、AONEXIS を使えないようにする。今までの開き方（番地・Tailscale・LAN の名前・ コンパニオン・AONEXIS どうし・https の中継）は止めない。止めるときは、理由と直し方を出す。 評価: 本物の本体へ、名前を変えて HTTP と WebSocket を送った答え。 対象: file:backend/app/security/hosts.py file:backend/app/security/hosts_router.py file:backend/app/main.py 根拠: 2026-12-28 の設計。Host を見ていたのは「手元か」の判定の中だけで、向き先を変えた頁は Origin と CSRF の検査を通れた。
+
+- `test_the_ways_it_is_opened_at_home_keep_working` — 目的: 番地・手元・Tailscale・LAN の名前では、何も足さずに開けること。評価: 名前ごとに、断られずに中の口の答えが返る。
+- `test_other_names_are_refused_before_anything_runs` — 目的: 知らないドメインと、形の正しくない Host を、中の処理より先に断ること。似せた名前でも通らないこと。
+- `test_two_names_are_refused_whichever_comes_first` — 目的: Host を 2 つ付けた要求を、どちらが先でも断ること。評価: 正しい名前と知らない名前の 2 通りの並び。対象: KnownHosts。
+- `test_a_rebound_page_cannot_log_in_or_open_a_socket` — 目的: 向き先を変えた頁が、CSRF の見出しと同じ生まれの Origin を付けても、ログインも WebSocket もできないこと。
+- `test_the_page_says_why_and_how_to_fix_it` — 目的: はじめての名前で開いた人に、理由と直し方が出ること。番地などは出さないこと。
+- `test_the_public_url_and_keyed_doors_are_open` — 目的: 設定の server.public_url の名前では開けること。自分の鍵で守る口は、名前によらずその鍵で判断すること。
+- `test_a_name_in_use_is_learned_only_from_an_administrators_login` — 目的: 更新の前から使っているドメインで、管理者のログインが続いていれば、そのまま使えること。ほかの Cookie では覚えないこと。
+- `test_names_are_managed_by_administrators` — 目的: 設定から名前を足す・消すができ、おかしな名前と、際限のない数を断ること。
+- `test_the_api_list_is_for_administrators` — 目的: API の一覧を、ログインしていない相手へ出さないこと。評価: 前の場所では一覧が出ず、新しい口は管理者だけ。
+
 ### backend/tests/test_lab_mcp_tools.py
 
 目的: ControlDeck の MCP の Project Lab の道具（control_deck.lab_*）。 目的（何を守るか）: - 一覧・開始・状態・ログ・停止が、project_lab の既存の関数（runs・service）を呼ぶだけで動く。 - 権限は router.py と同じ（見る = project_lab.view、始める・止める = project_lab.run）。権限の無い道具は一覧にも出さず、呼んでも断る。 - 他人の run は見えない・止められない（管理者 = settings.manage は全員分）。無い run と区別しない。 - 開始・停止は監査に残る。ログは上限（最大 256 KB）で切る。 - web の run は preview の URL（鍵付きの相対パスと、ControlDeck の 127.0.0.1 の絶対 URL）を返す。 根拠: 2026-11-21 利用者の決定（HANDOFF-opencode-dev-environment.md の P2a）。OpenCode が Web・ソフトの動作確認に Project Lab を使えるようにする。project_lab の関数はモック（本物の systemd は呼ばない）。
@@ -6541,6 +6555,14 @@
 - `test_page_reads_ignore_slots_and_llm_work_is_capped_by_slots`
 - `test_reads_per_aspect_never_exceed_read_parallel`
 - `test_free_slots_uses_every_slot_by_default_and_reserve_is_optional` — 目的: Deep Research の配る本数は予備を残さず枠を全部使い（2026-12-02 利用者の指示）、設定の予備・上書き・伸びないランタイムは守る。
+
+### backend/tests/test_part_env.py
+
+目的: 部品の導入と実行へ、本体の環境変数を全部は渡さない（features/part_env.py）。 目的: npm の後処理・pip の組み立て・配布元のスクリプトが、本体の環境に入った鍵や設定を読めないようにする。導入に要る物（PATH・中継・取得元・GPU）は渡す。 評価: 本物の子のプロセスが受け取った環境変数。 対象: file:backend/app/features/part_env.py file:backend/app/features/registry.py file:backend/app/features/search_kinds.py file:backend/app/models_mgmt/strata.py 根拠: 2026-12-28 の設計。導入の処理だけが、本体の環境変数を丸ごと受け取っていた。
+
+- `test_installers_do_not_receive_the_secrets_of_the_service` — 目的: npm・pip・導入スクリプトのどれにも、鍵が渡らず、要る物は渡ること。評価: 子が書き出した環境変数。
+- `test_the_extra_values_win` — 目的: 部品ごとに足す値が、本体の環境の値より優先されること。評価: 返る値。対象: part_env。根拠: エンジンの置き場を取り違えない。
+- `test_no_part_takes_the_whole_environment` — 目的: 新しい部品を足すときに、丸ごと渡す書き方が戻らないこと。評価: 部品の導入・声・モデルのコードに、丸ごと写す書き方が無い。
 
 ### backend/tests/test_passkeys.py
 
@@ -11808,6 +11830,12 @@
 
 - Settings: API キー（${width}px）
 
+### frontend/e2e/settings-known-hosts.spec.ts
+
+目的: Settings › 更新と管理 ›「開ける名前」。目的: 自分のドメインで開いて断られた人が、理由を見て、画面から直せること。 評価: 本物の口で、断る → 理由の画面 → 設定に出る → 足す → 開ける → 消す、の順に確かめ、幅からはみ出さないこと。 根拠: 2026-12-28 の設計「今使えている物を止める変更は、止まる場面と直し方を必ず画面に出す」。 */
+
+- Settings: 開ける名前（${width}px）
+
 ### frontend/e2e/settings-link.spec.ts
 
 目的: AONEXIS どうしを 6 桁でつなぐ（docs/connect-machines.md）。 根拠: 2026-12-28 利用者「2 台を結ぶ最初の一歩を、つなぐを押す → 出た 6 桁を入れる、だけにしたい」。同日「推論 PC の開発に、Mac の推論の力を当てたい」＝ 1 回で両方向。 つながせる側は本物の口で確かめ（つなぐ相手の役はこの試験が務める）、つなぐ側は宛先が要るので page.route の見本で画面を見る。 */
@@ -12267,8 +12295,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 850・試験 8005・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 368 件
+- 試験ファイル 853・試験 8018・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 376 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12325,7 +12353,7 @@
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: OpenCode・担い手の箱に上限が無く、1 つの試験の暴走で機械ごと止まりえた（2026-12-28 の調べ）。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.work_gb・over_limit_note。根拠: 配る仕事の 4 GB を開発の箱へそのまま使うと、大きいビルドが理由も分からずに止まる。`（ファイルが無い）
   - `backend/tests/test_box_limits.py`: `sandbox.container_argv。根拠: 引数の形だけでは、上の写り込みに気づけなかった。`（ファイルが無い）
-  - `backend/tests/test_box_limits.py`: `provider._launch・box_problem・lean_check.check_sources・diagnostics.selftest。根拠: Linux は podman が無いと、黙って利用者と同じ権限で動いていた。`（ファイルが無い）
+  - `backend/tests/test_box_limits.py`: `sandbox.container_argv・provider._launch・box_problem・lean_check.check_sources・diagnostics.selftest。根拠: Linux は podman が無いと、黙って利用者と同じ権限で動いていた。`（ファイルが無い）
   - `backend/tests/test_chat_hand_node_models.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_chat_local.py`: `chat_local._binding_for / serving・platforms/macos.py。`（ファイルが無い）
   - `backend/tests/test_chat_space.py`: `api:/api/v1/knowledge`（api の一覧に無い（消えた・改名した））
@@ -12362,6 +12390,10 @@
   - `backend/tests/test_home_notice.py`: `home_notice._collect、addons/lending・standby/peer の許可の表。`（ファイルが無い）
   - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_inference_nodes.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_known_hosts.py`: `file:backend/app/security/hosts.py file:backend/app/security/hosts_router.py file:backend/app/main.py`（ファイルが無い）
+  - `backend/tests/test_known_hosts.py`: `hosts.known。根拠: 今使えている開き方を、更新で止めない。`（ファイルが無い）
+  - `backend/tests/test_known_hosts.py`: `hosts._learn。根拠: 見る人だけの利用者が名前を足せると、その名前でほかの人を攻められる。`（ファイルが無い）
+  - `backend/tests/test_known_hosts.py`: `main.app・hosts_router.api_list。根拠: 約 1,000 の口の形が、鍵なしで読めた。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
@@ -12456,6 +12488,10 @@
   - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
   - `backend/tests/test_opencode_oneshot.py`: `oneshot.py と provider._run_argv。`（ファイルが無い）
   - `backend/tests/test_ops_tools.py`: `ops_tools の _managed_units・_unit_state・_listening_ports・_log_rows と platforms/linux.py。`（ファイルが無い）
+  - `backend/tests/test_part_env.py`: `file:backend/app/features/part_env.py file:backend/app/features/registry.py file:backend/app/features/search_kinds.py file:backend/app/models_mgmt/strata.py`（ファイルが無い）
+  - `backend/tests/test_part_env.py`: `registry._npm_install・_npm_global・_pip_install`（ファイルが無い）
+  - `backend/tests/test_part_env.py`: `search_kinds.script_install。根拠: 1 つでも丸ごと渡す道が残れば、守りにならない。`（ファイルが無い）
+  - `backend/tests/test_part_env.py`: `features・speech・models_mgmt。例外は、AONEXIS が選んだ OS の道具を呼ぶ 2 つ（gh と tailscale）。根拠: 1 か所に集めた意味が無くなる。`（ファイルが無い）
   - `backend/tests/test_pc_llm_from_mac.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models・gateway_models・model_choice.groups。根拠: 使うと起こせるのに、消えると選べない。`（ファイルが無い）
   - `backend/tests/test_pc_llm_from_mac.py`: `nodes.hand_models。根拠: 選んでも動かない物を並べない。`（ファイルが無い）
@@ -12649,12 +12685,12 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 63 |
-| `auth-access` | 15 | 72 |
+| `auth-access` | 15 | 73 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 19 |
 | `distributed-work` | 4 | 6 |
-| `features-registry` | 15 | 32 |
+| `features-registry` | 15 | 33 |
 | `files` | 10 | 8 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
@@ -12673,7 +12709,7 @@
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 126 |
-| `settings` | 2 | 27 |
+| `settings` | 2 | 28 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |

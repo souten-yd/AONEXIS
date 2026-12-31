@@ -1,5 +1,18 @@
 # 実装状況
 
+## 2026-12-31 [共通] 箱の上限・開ける名前の検査・部品へ渡す環境変数（守りの底上げ）
+
+約束と、止まる場面・直し方は `docs/security-model.md`「開ける名前」「作業の箱」「部品と依存」。
+
+- **箱**: メモリ・プロセスの数・権限の上限を共通の部品に置いた。箱が無ければ、Linux でも動かさない。Project Lab も Linux で箱に閉じ込め、`data`・鍵・控えの写しを隠す。
+- **開ける名前**（`security/hosts.py`）: 知らないドメイン名で来た要求を、いちばん外で断る。番地・Tailscale・家の中の名前は今までどおり。設定 › 更新と管理 に「開ける名前」を足した。
+- **API の一覧**は `/api/v1/openapi.json` に移し、管理者だけに出す。
+- **環境変数**（`features/part_env.py`）: npm・pip・配布元のスクリプト・エンジンへ、要る物だけを渡す。
+- **回数の制限**: 2 つあった部品を `security/rate_limit.py` にまとめた。
+- 試験: `test_box_limits.py`・`test_project_lab_run_box.py`・`test_known_hosts.py`・`test_part_env.py`・`test_api_rate_limit.py`。
+- 未確認: 新しい上限の下での、本物の OpenCode・担い手・大きなビルド。GPU を使う Project Lab。本物の npm・pip・Strata・Maya の導入。`tailscale serve` と https の中継ごしの実機。
+- まだ: 依存の lock と、週 1 回の脆弱性の検査（形だけ文書に書いた）。
+
 ## 2026-12-28 [共通] 借りた Add-on を OpenCode・Claude・Codex・端末から使う。機械の間を 1 つの束でつなぎ、速くする
 
 約束と実測は `docs/addon-lending.md`「どこから使えるか」「速さ」。

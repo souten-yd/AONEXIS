@@ -321,7 +321,7 @@ async def lifespan(app: FastAPI):
         await bounded("ファンを auto へ戻す", asyncio.to_thread(fan_control_shutdown))
 
 
-app = FastAPI(title="AONEXIS", lifespan=lifespan, docs_url=None, redoc_url=None)
+app = FastAPI(title="AONEXIS", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)       # API の一覧は管理者の口だけ（security/hosts_router.py）
 # 携帯から使うので、圧縮の有無がそのまま待ち時間になる。逐次流すものは素通しする。
 app.add_middleware(SelectiveGZipMiddleware, minimum_size=1024)
 # 診断: 要求ごとの所要時間（遅い API を記録する）
@@ -468,6 +468,8 @@ from app.web_collector.router import router as web_collector_router  # noqa: E40
 from app.knowledge.router import router as knowledge_v2_router  # noqa: E402
 from app.knowledge.search_router import router as search_router  # noqa: E402
 from app.settings_keys import router as settings_keys_router  # noqa: E402
+from app.security.hosts import KnownHosts  # noqa: E402
+from app.security.hosts_router import router as hosts_router  # noqa: E402
 from app.memory.router import router as memory_router  # noqa: E402
 from app.workflows.chat_router import router as chat_router, socket_router as chat_socket_router  # noqa: E402
 from app.workflows.samplebook import router as samplebook_router  # noqa: E402
@@ -516,7 +518,8 @@ from app.applications.webview import router as appview_router  # noqa: E402
 from app.project_lab.webview import router as project_view_router  # noqa: E402
 
 app.include_router(appview_router)
-app.add_middleware(CutShort)                 # いちばん外（後から足した物が外側になる）
+app.add_middleware(CutShort)
+app.add_middleware(KnownHosts)               # いちばん外（後から足した物が外側になる）。知らない名前で来た物は、ほかの処理へ渡さない
 app.include_router(project_view_router)
 app.include_router(addon_frame_router)
 app.include_router(logs_router, prefix=API)
@@ -561,6 +564,7 @@ app.include_router(web_collector_router, prefix=API)
 app.include_router(knowledge_v2_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(search_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(settings_keys_router, prefix=API)
+app.include_router(hosts_router, prefix=API)
 app.include_router(memory_router, prefix=API)
 app.include_router(chat_router, prefix=API, dependencies=_CHAT_SPACE)
 app.include_router(chat_socket_router, prefix=API)

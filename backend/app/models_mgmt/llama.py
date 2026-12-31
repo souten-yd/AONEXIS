@@ -27,6 +27,7 @@ import httpx
 from app.http_tls import shared_ssl_context
 
 from app.config import data_dir
+from app.features.part_env import part_env
 from app.models_mgmt import release_assets
 from app.platforms import host
 from app.security import malware_scan
@@ -2167,7 +2168,7 @@ def _help_text_sync() -> str:
     try:
         result = subprocess.run(
             [str(server_path()), "--help"], capture_output=True, timeout=15, check=False,
-            env={**os.environ, "LD_LIBRARY_PATH": str(_lib_dir())},
+            env=part_env(LD_LIBRARY_PATH=str(_lib_dir())),
         )
     except (OSError, subprocess.SubprocessError):
         return ""
@@ -2187,7 +2188,7 @@ async def _help_text() -> str:
     if key in _HELP_CACHE:
         return _HELP_CACHE[key]
     try:
-        env = {**os.environ, "LD_LIBRARY_PATH": str(_lib_dir())}
+        env = part_env(LD_LIBRARY_PATH=str(_lib_dir()))
         proc = await asyncio.create_subprocess_exec(
             str(server_path()), "--help",
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT, env=env,

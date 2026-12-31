@@ -13,6 +13,7 @@ from typing import Literal
 
 from app.config import data_dir
 from app.features import host_support, playwright_browsers, private_catalog
+from app.features.part_env import part_env
 
 logger = logging.getLogger("control_deck.features")
 
@@ -362,7 +363,7 @@ def _npm_global(args: list[str]) -> subprocess.CompletedProcess[str]:
     if npm is None:
         raise FeatureError("npmが必要です")
     return subprocess.run([npm, *args, "--no-fund", "--no-audit"], capture_output=True, text=True,
-                          timeout=900, check=False)
+                          timeout=900, check=False, env=part_env())
 KNOWN_FEATURES = set(FEATURES)
 _PUBLIC_FEATURES = frozenset(FEATURES)
 _private_features: set[str] = set()
@@ -1042,7 +1043,7 @@ def _npm_install(feature_id: str, package: str) -> subprocess.CompletedProcess[s
         raise FeatureError("npmが必要です")
     root.mkdir(parents=True, exist_ok=True)
     # Playwright 系はブラウザ本体を取りに行かない。このPCの Chrome を使う。
-    env = {**os.environ, "PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD": "1"}
+    env = part_env(PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD="1")
     return subprocess.run(
         [npm, "install", "--prefix", str(root), "--no-fund", "--no-audit", package],
         capture_output=True, text=True, timeout=600, check=False, env=env,
@@ -1061,13 +1062,14 @@ def _pip_install(feature_id: str, package: str | list[str]) -> subprocess.Comple
         root.mkdir(parents=True, exist_ok=True)
         created = subprocess.run(
             [python, "-m", "venv", *(["--clear"] if stale else []), str(venv)], capture_output=True, text=True, timeout=300, check=False,
+            env=part_env(),
         )
         if created.returncode != 0:
             return created
     return subprocess.run(
         [str(venv / "bin" / "pip"), "install", "--upgrade", "--disable-pip-version-check",
          *([package] if isinstance(package, str) else package)],
-        capture_output=True, text=True, timeout=900, check=False,
+        capture_output=True, text=True, timeout=900, check=False, env=part_env(),
     )
 
 

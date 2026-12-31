@@ -5,8 +5,8 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 39 件、画面: 31 本、API: 1204 本、ファイル: 1335 件、資料: 138 件、オプション機能: 32 件、ルートマップのルート: 248 本
-- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 31・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
+- 機能: 39 件、画面: 31 本、API: 1208 本、ファイル: 1340 件、資料: 138 件、オプション機能: 32 件、ルートマップのルート: 248 本
+- どの機能にも属さない: API 1・画面 0・ファイル 1・オプション機能 0（資料 31・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -54,14 +54,14 @@
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 21 | 7 | 0 | 1 | 3 |
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 131 | 0 | 10 | 26 |
 | 控えと交代（`standby`） | - | 15 | 14 | 5 | 0 | 1 | 3 |
-| オプション機能の導入（`features-registry`） | - | 31 | 20 | 42 | 0 | 1 | 12 |
+| オプション機能の導入（`features-registry`） | - | 31 | 21 | 43 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 61 | 0 | 9 | 53 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 10 | 0 | 1 | 5 |
 | ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 11 | 0 | 0 | 1 | 6 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 17 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
-| Settings（`settings`） | `/settings`<br>`/settings/:section` | 4 | 37 | 0 | 29 | 0 | 1 |
-| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 40 | 50 | 36 | 1 | 9 |
+| Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 38 | 0 | 30 | 0 | 1 |
+| ログイン・権限・監査（`auth-access`） | `/login` | 24 | 42 | 51 | 36 | 1 | 9 |
 | 通知（`alerts`） | - | 19 | 13 | 17 | 0 | 1 | 8 |
 | 画面の骨組み（`shell`） | `/` | 1 | 70 | 1 | 0 | 3 | 0 |
 
@@ -378,8 +378,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。オプション機能（CLI・ランタイム・ライブラリ）の導入・更新・自動更新と、Job 基盤
 
 - API（31 本）: `/features`（1）、`/features/auto-update`（3）、`/features/install-all-jobs`（1）、`/features/maya-s`（14）、`/features/rustxng`（1）、`/features/{feature_id}`（6）、`/jobs`（1）、`/jobs/{job_id}`（4）
-- ファイル（20 件）: `backend/app/features/`（16）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
-- 試験（backend 42 件）: `test_addon_inbox.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_web_fetch_limits.py`
+- ファイル（21 件）: `backend/app/features/`（17）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
+- 試験（backend 43 件）: `test_addon_inbox.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_part_env.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_web_fetch_limits.py`
 - 資料: `docs/design-release-bundle-features.md`
 - ルートマップ（12 本）: `ui-api-models`、`ui-api-features`、`ext-package-updates`、`ext-release-update`、`ext-private-addon`、`ext-android-sdk`、`ext-lean-toolchain`、`sbx-lean-check`、`ext-box-playwright`、`sbx-box-playwright`、`sbx-android-sdk`、`ext-feature-install`
 - オプション機能: `system-gh`、`system-zstd`
@@ -444,9 +444,9 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。設定画面と、鍵・トークンの保管
 
 - 画面: `/settings`（`frontend/src/pages/Settings.tsx`）、`/settings/:section`（`frontend/src/pages/Settings.tsx`）
-- API（4 本）: `/settings/keys`（4）
-- ファイル（37 件）: `backend/app/`（1）、`frontend/src/features/settings/`（31）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
-- E2E（29 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`dev-workspace-settings.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-addon-lending.spec.ts`、`settings-ai-tasks.spec.ts`、`settings-box-playwright.spec.ts`、`settings-features-tidy.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-link.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-node-cache.spec.ts`、`settings-node-remote.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-rustxng.spec.ts`、`settings-search-tools.spec.ts`、`settings-standby.spec.ts`、`settings-usage-placement.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`、`settings-work-placement.spec.ts`、`web-reading.spec.ts`
+- API（7 本）: `/settings/hosts`（3）、`/settings/keys`（4）
+- ファイル（38 件）: `backend/app/`（1）、`frontend/src/features/settings/`（32）、`frontend/src/pages/`（1）、`frontend/src/stores/`（4）
+- E2E（30 件）: `addon-v2-ui.spec.ts`、`blank-screen.spec.ts`、`dev-workspace-settings.spec.ts`、`live-off-banner.spec.ts`、`models-settings-ux.spec.ts`、`navigation-layout.spec.ts`、`settings-addon-lending.spec.ts`、`settings-ai-tasks.spec.ts`、`settings-box-playwright.spec.ts`、`settings-features-tidy.spec.ts`、`settings-inference-nodes.spec.ts`、`settings-keys-research.spec.ts`、`settings-keys.spec.ts`、`settings-known-hosts.spec.ts`、`settings-link.spec.ts`、`settings-news-cpu-llm.spec.ts`、`settings-news-imagegen-tiers.spec.ts`、`settings-node-cache.spec.ts`、`settings-node-remote.spec.ts`、`settings-noesis-link.spec.ts`、`settings-noesis-replica.spec.ts`、`settings-playwright-browsers.spec.ts`、`settings-rustxng.spec.ts`、`settings-search-tools.spec.ts`、`settings-standby.spec.ts`、`settings-usage-placement.spec.ts`、`settings-ux-shots.spec.ts`、`settings-ux.spec.ts`、`settings-work-placement.spec.ts`、`web-reading.spec.ts`
 - ルートマップ（1 本）: `ui-api-keys`
 
 ### ログイン・権限・監査（`auth-access`）
@@ -455,8 +455,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - 画面: `/login`（`frontend/src/pages/Login.tsx`）
 - API（24 本）: `/audit`（1）、`/auth/login`（3）、`/auth/logout`（1）、`/auth/me`（1）、`/auth/passkeys`（4）、`/auth/password`（1）、`/auth/sessions`（2）、`/auth/totp`（3）、`/roles`（2）、`/roles/permissions`（1）、`/roles/{role_id}`（2）、`/users`（2）、`/users/{user_id}`（1）
-- ファイル（40 件）: `backend/app/access/`（2）、`backend/app/audit/`（3）、`backend/app/auth/`（5）、`backend/app/schemas/`（3）、`backend/app/security/`（19）、`frontend/src/api/`（1）、`frontend/src/features/auth/`（6）、`frontend/src/pages/`（1）
-- 試験（backend 50 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_caller_tier_and_locked_models.py`、`test_chat_hand_node_models.py`、`test_chat_memory.py`、`test_companion_assistant_path.py`、`test_companion_noesis.py`、`test_compression.py`、`test_credential_security.py`、`test_crypto_fernet_compat.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_files_deny_list.py`、`test_frame_proxy_loop_safety.py`、`test_git_guard.py`、`test_git_guard_speed.py`、`test_git_peers_and_paths.py`、`test_hf_search.py`、`test_home_notice.py`、`test_hub_main.py`、`test_inference_nodes.py`、`test_jsonfile.py`、`test_keystore.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_model_intake.py`、`test_multi_noesis.py`、`test_offline_research.py`、`test_passkeys.py`、`test_patent_tools.py`、`test_paths.py`、`test_project_lab.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_standby_roles.py`、`test_team_draft.py`、`test_team_git_keeps_work.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_fetch_limits.py`、`test_web_push.py`、`test_web_robots.py`、`test_web_robots_setting.py`、`test_workflow_runner.py`
+- ファイル（42 件）: `backend/app/access/`（2）、`backend/app/audit/`（3）、`backend/app/auth/`（5）、`backend/app/schemas/`（3）、`backend/app/security/`（21）、`frontend/src/api/`（1）、`frontend/src/features/auth/`（6）、`frontend/src/pages/`（1）
+- 試験（backend 51 件）: `test_access_management.py`、`test_api_rate_limit.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_caller_tier_and_locked_models.py`、`test_chat_hand_node_models.py`、`test_chat_memory.py`、`test_companion_assistant_path.py`、`test_companion_noesis.py`、`test_compression.py`、`test_credential_security.py`、`test_crypto_fernet_compat.py`、`test_data_perms.py`、`test_dev_workspace_targets.py`、`test_files_api.py`、`test_files_deny_list.py`、`test_frame_proxy_loop_safety.py`、`test_git_guard.py`、`test_git_guard_speed.py`、`test_git_peers_and_paths.py`、`test_hf_search.py`、`test_home_notice.py`、`test_hub_main.py`、`test_inference_nodes.py`、`test_jsonfile.py`、`test_keystore.py`、`test_knowledge_upload.py`、`test_known_hosts.py`、`test_llm_chokepoint.py`、`test_model_intake.py`、`test_multi_noesis.py`、`test_offline_research.py`、`test_passkeys.py`、`test_patent_tools.py`、`test_paths.py`、`test_project_lab.py`、`test_research_forums.py`、`test_route_map.py`、`test_session_lifetime.py`、`test_standby_roles.py`、`test_team_draft.py`、`test_team_git_keeps_work.py`、`test_totp.py`、`test_totp_policy.py`、`test_web_browser.py`、`test_web_crawl.py`、`test_web_fetch_limits.py`、`test_web_push.py`、`test_web_robots.py`、`test_web_robots_setting.py`、`test_workflow_runner.py`
 - E2E（36 件）: `access-management.spec.ts`、`addon-fullscreen.spec.ts`、`addon-one-stream.spec.ts`、`addon-v2-embedded.spec.ts`、`addon-v2-execution.spec.ts`、`addon-v2-ui.spec.ts`、`alert-log-error.spec.ts`、`api-rate-limit.spec.ts`、`app-health-command.spec.ts`、`app-long-running-layout.spec.ts`、`app-system-service.spec.ts`、`companion-apps.spec.ts`、`companion-model.spec.ts`、`companion-usb.spec.ts`、`companion-voice.spec.ts`、`file-archive-preview.spec.ts`、`log-redaction.spec.ts`、`lux-pages-c.spec.ts`、`mobile-viewport.spec.ts`、`models-missing-weights.spec.ts`、`models-swap-queue.spec.ts`、`passkeys.spec.ts`、`password-settings.spec.ts`、`project-lab.spec.ts`、`release-bundle-settings.spec.ts`、`remote-desktop-toggle.spec.ts`、`resource-load-profile-ui.spec.ts`、`totp-policy.spec.ts`、`workflow-business-event.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-resilience.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/security-model.md`
 - ルートマップ（9 本）: `ui-api-core`、`asst-knowledge-tools`、`desk-lend`、`link-pair`、`standby-receive`、`sec-cloud-keys`、`sec-research-keys`、`sec-gateway-key`、`sec-sessions`

@@ -29,6 +29,7 @@ from pathlib import Path
 import httpx
 
 from app.config import data_dir
+from app.features.part_env import part_env
 from app.jobs import service as jobs
 from app.web_collector import download, egress
 
@@ -216,7 +217,7 @@ def status() -> dict:
 async def _run(job: jobs.Job | None, *args: str, cwd: Path, timeout: float) -> None:
     process = await asyncio.create_subprocess_exec(
         *args, cwd=str(cwd), stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
-        env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+        env=part_env(GIT_TERMINAL_PROMPT="0"))
     try:
         output, _ = await asyncio.wait_for(process.communicate(), timeout=timeout)
     except TimeoutError:
