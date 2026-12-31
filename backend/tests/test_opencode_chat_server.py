@@ -1195,7 +1195,8 @@ def test_the_wait_shows_how_far_the_model_has_read(monkeypatch, tmp_path):
     real_sleep = asyncio.sleep
     monkeypatch.setattr(chat_server.asyncio, "sleep", lambda s: real_sleep(min(s, 0.3)))
     monkeypatch.setattr(chat_server, "READING_SECONDS", 0.05)
-    monkeypatch.setattr(chat_server.live_stats, "reading", lambda: (12288, 34000))
+    monkeypatch.setattr(chat_server, "_child_agent_models", lambda server: ("flash", {}))
+    monkeypatch.setattr(chat_server.live_stats, "reading", lambda model: (12288, 34000) if model == "flash" else None)
     statuses = []
 
     async def collect(item):

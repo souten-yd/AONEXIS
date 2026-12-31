@@ -136,10 +136,13 @@ def activity() -> tuple[int, float]:
     return len(rows), tps
 
 
-def reading() -> tuple[int, int] | None:
-    """いま長い入力を読んでいる手元のモデルの (読んだ, 全部) トークン。待つ画面が進み具合を出すのに使う。"""
+def reading(model: str) -> tuple[int, int] | None:
+    """このモデルがいま読んでいる長い入力の (読んだ, 全部) トークン。待つ画面が進み具合を出すのに使う。
+
+    同じモデルで 2 件以上が動いている時は、どちらの数か分からないので出さない。"""
     with _lock:
-        return next((r.prefill for rows in _active.values() for r in rows if r.first_at is None and r.prefill), None)
+        rows = [r for rows in _active.values() for r in rows if r.trace and r.trace[2] == model]
+        return rows[0].prefill if len(rows) == 1 and rows[0].first_at is None else None
 
 
 def snapshot(port: int) -> dict:

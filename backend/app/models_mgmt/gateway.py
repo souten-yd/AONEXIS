@@ -1219,8 +1219,8 @@ async def gateway_chat(request: Request):
 
 def _model_gone(alias: str, exc: Exception) -> HTTPException:
     """転送の途中でモデルの側が切れた（止めた・落ちた）。理由の分からない 500 にしない。"""
-    logger.warning("モデル %s との接続が答えの前に切れました: %s", alias, type(exc).__name__)
-    return HTTPException(status_code=502, detail=f"モデル {alias} が答える前に止まりました。もう一度送ってください")
+    logger.warning("モデル %s との接続が答えの途中で切れました: %s", alias, type(exc).__name__)
+    return HTTPException(status_code=502, detail=f"モデル {alias} が答えの途中で止まりました。もう一度送ってください")
 
 
 async def _retry_after_connect_failure(alias: str) -> bool:
@@ -1252,31 +1252,74 @@ def _hold_error(status: int, detail: object) -> bytes:
             + "\n\n").encode()
 
 
+async def _client_left(request: Request) -> None:
+    """相手が切るまで待つ。is_disconnected() は middleware の下では切断後も False のままなので、受け口そのものを待つ。"""
+    try:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+    except Exception:  # noqa: BLE001 - 読めない受け口を「切れた」とはみなさない
+        await asyncio.Event().wait()
+
+
+_cleanups: set[asyncio.Task] = set()
+
+
+def _dropper(task: asyncio.Task):
+    """転送を取り消し、接続・GPU の借り受け・順番の枠を返す後始末。何度呼んでも 1 回だけ走る。
+
+    切断の後の応答は、終わるまで繰り返し取り消される。後始末がその取り消しを受けると、途中で止まって借り受けが残り、
+    以後の載せ替えがずっと待つので、別の task で最後まで動かす。
+    """
+    cleaning: asyncio.Task | None = None
+
+    async def clean() -> None:
+        if not task.done():
+            task.cancel()
+        await asyncio.wait((task,))
+        if not task.cancelled() and task.exception() is None and (after := task.result().background) is not None:
+            await after()
+
+    async def drop() -> None:
+        nonlocal cleaning
+        if cleaning is None:
+            cleaning = asyncio.create_task(clean())
+            _cleanups.add(cleaning)
+            cleaning.add_done_callback(_cleanups.discard)
+        await asyncio.shield(cleaning)
+
+    return drop
+
+
 async def _answer_or_hold(request: Request):
     """_gateway_chat を動かす。答えの頭が HOLD_AFTER_SEC で来ないストリームの要求は、合図を流しながら待つ。
 
     待っている間に相手が切ったら転送も取り消す（切れた要求のためにモデルを動かし続けない）。
+    別の機械から回ってきた要求は先送りしない。手前の機械が「だめなら次の機械へ」を選べるよう、失敗は状態の番号で返す。
     """
+    from app.models_mgmt import node_router
+
     try:
         payload = await request.json()          # 本文は Request が覚えるので、中でもう一度読める
         stream = isinstance(payload, dict) and bool(payload.get("stream"))
     except ValueError:
         stream = False                          # 形の誤りは中で 400 にする
     task = asyncio.create_task(_gateway_chat(request))
+    left = asyncio.create_task(_client_left(request))
+    drop = _dropper(task)
     try:
-        deadline = time.monotonic() + HOLD_AFTER_SEC
-        while not task.done() and (not stream or time.monotonic() < deadline):
-            await asyncio.wait((task,), timeout=0.5)
-            if not task.done() and await request.is_disconnected():
-                raise HTTPException(status_code=499, detail="クライアントが切断しました")
+        await asyncio.wait((task, left), return_when=asyncio.FIRST_COMPLETED,
+                           timeout=HOLD_AFTER_SEC if stream and not node_router.is_relayed(request) else None)
         if task.done():
             return await task
+        if left.done():
+            raise HTTPException(status_code=499, detail="クライアントが切断しました")
     except BaseException:
-        await _cancel(task)
+        await drop()
         raise
+    finally:
+        left.cancel()
 
     async def held():
-        response = None
         try:
             while not task.done():
                 yield b": waiting\n\n"          # SSE の注釈。中身としては読まれない
@@ -1300,21 +1343,14 @@ async def _answer_or_hold(request: Request):
                 detail = "モデルの答えを読めませんでした"
             yield _hold_error(response.status_code, detail)
         finally:
-            await _cancel(task)
+            await drop()
 
-    async def finish() -> None:
-        # 本文が一度も流れずに切れたときも、転送の後始末（接続・GPU の借り受け・順番の枠）を必ず返す。
-        await _cancel(task)
-        if not task.cancelled() and task.exception() is None and (after := task.result().background) is not None:
-            await after()
-
-    return StreamingResponse(held(), media_type="text/event-stream", background=BackgroundTask(finish))
+    # 本文が一度も流れずに切れたときも、応答の終わりで必ず返す。
+    return StreamingResponse(held(), media_type="text/event-stream", background=BackgroundTask(drop))
 
 
-async def _cancel(task: asyncio.Task) -> None:
-    if not task.done():
-        task.cancel()
-    await asyncio.gather(task, return_exceptions=True)
+# 答えの終わりの印。どれも無いまま閉じたら、モデルが途中で止まっている。
+_STREAM_END = re.compile(rb'\[DONE\]|"finish_reason"\s*:\s*"|"error"\s*:')
 
 
 async def _gateway_chat(request: Request):
@@ -1472,8 +1508,10 @@ async def _gateway_chat(request: Request):
                         client.build_request("POST", target, json=payload, headers=headers), stream=True,
                     )
         except (Exception, asyncio.CancelledError) as exc:
-            await client.aclose()
-            await release_all()
+            try:
+                await client.aclose()
+            finally:
+                await release_all()
             if isinstance(exc, httpx.TransportError):
                 raise _model_gone(alias, exc) from exc
             raise
@@ -1503,9 +1541,12 @@ async def _gateway_chat(request: Request):
                                       wait_ms=chain_ms(), swapped=swapped)
             pending = bytearray()
             usage = None
+            tail, ended = b"", False
             try:
                 async for chunk in upstream.aiter_bytes():
-                    if first and chunk and not chunk.startswith(b":"):      # 注釈（読み込みの進み）は最初の答えではない
+                    ended = ended or bool(_STREAM_END.search(tail + chunk))
+                    tail = chunk[-32:]
+                    if first and chunk and (not chunk.startswith(b":") or b"\ndata:" in chunk):   # 注釈（読み込みの進み）は最初の答えではない
                         record_first_token(started_at)
                         first = False
                         note_first_token(started_at)
@@ -1515,6 +1556,12 @@ async def _gateway_chat(request: Request):
                     except Exception:  # noqa: BLE001 - display only
                         pass
                     yield chunk
+                if not ended:
+                    raise httpx.RemoteProtocolError("答えの終わりの印がありません")
+            except httpx.TransportError as exc:
+                # 頭（200）を返した後にモデルが止まった・落ちた。空の答えに見せると、相手は同じ要求を送り直し続ける。
+                gone = _model_gone(alias, exc)
+                yield _hold_error(gone.status_code, gone.detail)
             finally:
                 live_stats.end(timing, usage, timing.timings)
                 clear_stream_phase()

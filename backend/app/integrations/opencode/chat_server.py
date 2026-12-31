@@ -1187,8 +1187,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 continue
             if kind == "__tick":
                 now = time.monotonic()
-                if parent_running and now - last_event >= READING_SECONDS and (read := live_stats.reading()):
-                    await status("prefill", f"モデルが入力を読んでいます（{read[0]:,} / {read[1]:,} トークン）", force=True)
+                if parent_running and phase in ("waiting", "prefill") and now - last_event >= READING_SECONDS:
+                    model = (await asyncio.to_thread(_child_agent_models, server))[0]
+                    if read := live_stats.reading(model):
+                        await status("prefill", f"モデルが入力を読んでいます（{read[0]:,} / {read[1]:,} トークン）", force=True)
                 if background and now - last_wait_check >= WAITING_CHECK_SECONDS:
                     last_wait_check = now
                     await refresh_waiting()

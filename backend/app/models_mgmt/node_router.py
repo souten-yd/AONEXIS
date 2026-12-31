@@ -623,6 +623,14 @@ def _abort_reason(chunk: bytes) -> str:
     return reason.group(1).decode("utf-8", "replace") if reason else match.group(1).decode()
 
 
+def _failed_first(chunk: bytes) -> bool:
+    """最初の塊が、ノード側の失敗（5xx）を知らせる error か。頭（200）を返した後に失敗したノードも、次の機械へ振り直す。"""
+    line = next((row[5:] for row in chunk.splitlines() if row.startswith(b"data:")), b"")
+    body = _json_or_none(line)
+    error = body.get("error") if isinstance(body, dict) else None
+    return isinstance(error, dict) and isinstance(error.get("code"), int) and error["code"] >= 500
+
+
 def _error_chunk(reason: str) -> bytes:
     label = {"gaming": "ゲーム中", "aborted": "別の機械との接続が切れました"}.get(reason, reason)
     body = {"error": {"message": f"中断・{label}", "code": "node_aborted", "reason": reason}}
@@ -773,6 +781,8 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
         iterator = upstream.aiter_bytes().__aiter__()
         try:
             first = await iterator.__anext__()          # 最初の 1 塊まではクライアントへ何も送らない（ここまでなら振り直せる）
+            while first.startswith(b":") and b"\ndata:" not in first:       # SSE の注釈（待ち・読み込みの進み）は答えではない
+                first = await iterator.__anext__()
         except StopAsyncIteration:
             await upstream.aclose()
             nodes.report_busy(node, "aborted")           # 何も返さず閉じた = 中断
@@ -785,6 +795,10 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
         if reason:
             await upstream.aclose()
             nodes.report_busy(node, reason)
+            raise _Retry
+        if _failed_first(first):
+            await upstream.aclose()
+            nodes.report_failure(node, "答える前に失敗しました")
             raise _Retry
         nodes.report_success(node, (time.monotonic() - started) * 1000)
         handed_over = True

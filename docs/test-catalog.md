@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 584 ファイル、7100 テスト（目的の未記入 7 ファイル）
+- backend: 584 ファイル、7104 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -3163,11 +3163,15 @@
 
 ### backend/tests/test_gateway_hold.py
 
-目的: 目的: 答えの頭が遅いモデルでも、要求が切れて送り直しが積み重ならないこと。 評価: 遅い相手・切断・待った後の失敗・モデルの途中終了を、偽の転送で 1 件ずつ確かめる。 対象: file:backend/app/models_mgmt/gateway.py, live_stats.py, strata_gateway.py, provider_adapters.py 根拠: 2026-12-31 Mistral 5 Flash が長い入力を 10 分読む間に OpenCode が 300 秒で打ち切って送り直し、列が詰まった。 画面は「起動中」のまま、止めると 500 になった。
+目的: 目的: 答えの頭が遅いモデルでも、要求が切れて送り直しが積み重ならないこと。 評価: 遅い相手・待った後の失敗は偽の転送で、切断とモデルの途中終了は本物の uvicorn・調停役・偽のエンジンで確かめる （偽の Request では、middleware の下で切断に気づかない不具合と、借り受けが残る不具合を見つけられなかった）。 対象: file:backend/app/models_mgmt/gateway.py, live_stats.py, strata_gateway.py, provider_adapters.py 根拠: 2026-12-31 Mistral 5 Flash が長い入力を 10 分読む間に OpenCode が 300 秒で打ち切って送り直し、列が詰まった。 画面は「起動中」のまま、止めると 500 になった。
 
 - `test_slow_stream_gets_a_signal_then_the_answer`
 - `test_failure_after_the_signal_is_an_error_event`
-- `test_a_request_whose_client_left_is_cancelled`
+- `test_everything_is_returned_when_the_client_leaves` — 合図を流している間・最初の 45 秒・ストリームでない要求のどれで切れても、転送を止めて借り受けと枠を返す。
+- `test_an_engine_that_stops_midway_is_reported` — 頭（200）の後に止まったエンジンは、正常な終わりに見える。空の答えにせず、理由を流す。
+- `test_a_complete_answer_gets_no_error`
+- `test_a_node_that_fails_after_its_signals_hands_over` — 別の機械が合図だけ流して失敗したら、次の機械へ振り直す。こちらの頼み方の誤り（4xx）は振り直さない。
+- `test_a_relayed_request_is_not_held`
 - `test_reading_progress_comes_from_the_engine_comment`
 - `test_a_busy_flash_is_not_shown_as_starting` — 1 件ずつ答えるエンジンは、読んでいる間 /health に答えない。ポートが開いていれば載っている。
 - `test_strata_rows_show_their_size`
@@ -12053,7 +12057,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 842・試験 7831・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
+- 試験ファイル 842・試験 7835・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
