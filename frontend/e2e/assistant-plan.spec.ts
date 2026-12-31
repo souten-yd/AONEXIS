@@ -459,7 +459,7 @@ for (const width of [320, 1280]) {
     expect(await labels.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     for (const colorScheme of ["light", "dark"] as const) {
       await page.emulateMedia({ colorScheme });
-      await page.screenshot({ path: `test-results/attachments-${width}-${colorScheme}.png` });
+      await page.screenshot({ animations: "disabled", path: `test-results/attachments-${width}-${colorScheme}.png` });
     }
   });
 }
