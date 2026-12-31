@@ -389,11 +389,16 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
                     models=provider.offered_models())
     set_mode(server, str(settings.get("chat_permission_mode") or "auto"))
     command = [str(binary), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
-    command, launch_env = provider._launch(
-        runtime, command, project, config, interactive=False,
-        extra_env={"CONTROLDECK_PERMISSION_FILE": str(permission_file),
-                   "CONTROLDECK_ISOLATION": provider.isolation_mode(), **_scope_env(config / "opencode")}, env_file=env_file,
-    )
+    try:
+        command, launch_env = provider._launch(
+            runtime, command, project, config, interactive=False,
+            extra_env={"CONTROLDECK_PERMISSION_FILE": str(permission_file),
+                       "CONTROLDECK_ISOLATION": provider.isolation_mode(), **_scope_env(config / "opencode")}, env_file=env_file,
+        )
+    except provider.CodeAgentError as exc:      # 理由をそのまま会話へ出す（以前は「CodeAgentError」とだけ出た）
+        provider.release_box(config)
+        shutil.rmtree(config, ignore_errors=True)
+        raise ChatServerError(str(exc)) from exc
     _stop_unit(server.unit)  # 前回の残り（状態ファイルを失ったもの）
     argv = [systemd_run, "--user", "--quiet", "--collect", f"--unit={server.unit}",
             f"--working-directory={project}",
@@ -1187,8 +1192,10 @@ async def run_turn(server: Server, session_id: str, text: str, *,
                 continue
             if kind == "__tick":
                 now = time.monotonic()
-                if parent_running and now - last_event >= READING_SECONDS and (read := live_stats.reading()):
-                    await status("prefill", f"モデルが入力を読んでいます（{read[0]:,} / {read[1]:,} トークン）", force=True)
+                if parent_running and phase in ("waiting", "prefill") and now - last_event >= READING_SECONDS:
+                    model = (await asyncio.to_thread(_child_agent_models, server))[0]
+                    if read := live_stats.reading(model):
+                        await status("prefill", f"モデルが入力を読んでいます（{read[0]:,} / {read[1]:,} トークン）", force=True)
                 if background and now - last_wait_check >= WAITING_CHECK_SECONDS:
                     last_wait_check = now
                     await refresh_waiting()

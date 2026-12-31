@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 605 ファイル、7438 テスト（目的の未記入 7 ファイル）
+- backend: 605 ファイル、7444 テスト（目的の未記入 7 ファイル）
 - E2E: 264 spec、774 テスト
 
 ## backend（backend/tests）
@@ -3366,11 +3366,15 @@
 
 ### backend/tests/test_gateway_hold.py
 
-目的: 目的: 答えの頭が遅いモデルでも、要求が切れて送り直しが積み重ならないこと。 評価: 遅い相手・切断・待った後の失敗・モデルの途中終了を、偽の転送で 1 件ずつ確かめる。 対象: file:backend/app/models_mgmt/gateway.py, live_stats.py, strata_gateway.py, provider_adapters.py 根拠: 2026-12-31 Mistral 5 Flash が長い入力を 10 分読む間に OpenCode が 300 秒で打ち切って送り直し、列が詰まった。 画面は「起動中」のまま、止めると 500 になった。
+目的: 目的: 答えの頭が遅いモデルでも、要求が切れて送り直しが積み重ならないこと。 評価: 遅い相手・待った後の失敗は偽の転送で、切断とモデルの途中終了は本物の uvicorn・調停役・偽のエンジンで確かめる （偽の Request では、middleware の下で切断に気づかない不具合と、借り受けが残る不具合を見つけられなかった）。 対象: file:backend/app/models_mgmt/gateway.py, live_stats.py, strata_gateway.py, provider_adapters.py 根拠: 2026-12-31 Mistral 5 Flash が長い入力を 10 分読む間に OpenCode が 300 秒で打ち切って送り直し、列が詰まった。 画面は「起動中」のまま、止めると 500 になった。
 
 - `test_slow_stream_gets_a_signal_then_the_answer`
 - `test_failure_after_the_signal_is_an_error_event`
-- `test_a_request_whose_client_left_is_cancelled`
+- `test_everything_is_returned_when_the_client_leaves` — 合図を流している間・最初の 45 秒・ストリームでない要求のどれで切れても、転送を止めて借り受けと枠を返す。
+- `test_an_engine_that_stops_midway_is_reported` — 頭（200）の後に止まったエンジンは、正常な終わりに見える。空の答えにせず、理由を流す。
+- `test_a_complete_answer_gets_no_error`
+- `test_a_node_that_fails_after_its_signals_hands_over` — 別の機械が合図だけ流して失敗したら、次の機械へ振り直す。こちらの頼み方の誤り（4xx）は振り直さない。
+- `test_a_relayed_request_is_not_held`
 - `test_reading_progress_comes_from_the_engine_comment`
 - `test_a_busy_flash_is_not_shown_as_starting` — 1 件ずつ答えるエンジンは、読んでいる間 /health に答えない。ポートが開いていれば載っている。
 - `test_strata_rows_show_their_size`
@@ -6372,6 +6376,7 @@
 - `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
 - `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
 - `test_the_wait_shows_how_far_the_model_has_read` — 目的: 長い入力を読む間も、止まって見えないよう進み具合を出すこと。
+- `test_box_failure_reason_reaches_the_chat` — 目的: 作業の箱を起こせない時、利用者が理由を読めること。
 
 ### backend/tests/test_opencode_chat_timeline.py
 
@@ -9368,6 +9373,7 @@
 - `test_mistral_flash_registration_and_explicit_launch` — 目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
 - `test_flash_download_and_identity_keep_gguf_variants_separate` — 目的: Flash は別の量子化が同居しても、選んだ版の分割だけを取得・照合する。
 - `test_flash_vision_fetch_only_pinned_projector` — 目的: Flash の画像用ファイルは明示した場合だけ取得し、照合してから使う。
+- `test_flash_engine_is_rebuilt_after_an_update` — 目的: 本体の更新でエンジンの版が変わっても、会話からの自動の起動で使えること。
 
 ### backend/tests/test_strata_mac.py
 
@@ -12569,7 +12575,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 869・試験 8212・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 869・試験 8218・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 395 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
