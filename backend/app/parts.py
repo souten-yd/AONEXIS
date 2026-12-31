@@ -181,6 +181,8 @@ LOOPS: tuple[Loop, ...] = (
     # 資料の全文の翻訳・手元の本の Atlas の台帳（手元の LLM だけ・対話に道を譲る）。待ちが無ければ数秒ごとに見るだけ
     Loop("app.knowledge.translate_queue:queue_loop", make=_active),
     Loop("app.knowledge.atlas_queue:queue_loop", make=_active),
+    # 実行中のまま残った Workflow を、失敗（中断）として締める。全部の形では、予約が動き出すより前に main.py の lifespan が締める
+    Loop("app.workflows.engine:settle_interrupted_executions", "/workflows", on="lend", make=_thread, first=True),
     Loop("app.workflows.engine:scheduler_loop", make=_active),
     Loop("app.workflows.engine:pause_recovery_loop", make=_active),
     Loop("app.workflows.engine:system_event_loop", make=_active),

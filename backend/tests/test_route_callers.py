@@ -38,6 +38,7 @@ VARIABLE_PATHS = {
     "/knowledge/translate-queue": "frontend/src/api/knowledge.ts",
     "/news/items/{item_id}/reader/": "frontend/src/api/news.ts",
     "/standby/": "frontend/src/api/standby.ts",
+    "/system/backups/": "frontend/src/features/settings/ExternalBackup.tsx",
 }
 
 # 頭がこれの入口は、丸ごと外との約束（相手はこのリポジトリの外）

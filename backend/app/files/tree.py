@@ -390,6 +390,12 @@ def clear(path: Path) -> None:
 
 def receive(stream: Readable, folder: Path, token: str) -> dict[str, Any]:
     """stream の中身を folder へ置く。同じ名前があれば番号を付ける。失敗したら、途中の物は残さない。"""
+    from app.maintenance.service import DiskTight, require_room
+
+    try:
+        require_room("写し", folder)
+    except DiskTight as exc:
+        raise TreeError(exc.strerror) from exc
     box = box_in(folder, token)
     clear(box)                         # 前に途中で落ちたときの残り
     box.mkdir(mode=0o700)

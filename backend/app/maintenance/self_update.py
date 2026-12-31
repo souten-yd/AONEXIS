@@ -20,6 +20,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from app import jsonfile
 from app.config import REPO_ROOT, data_dir
 from app.maintenance import update_gate
 from app.platforms import host
@@ -45,11 +46,8 @@ def _state_path() -> Path:
 
 
 def _write_state(state: dict[str, Any]) -> None:
-    path = _state_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    # fsync してから置き換える。電源が落ちた後に、空のファイルや前の段の値が残ると、次の起動で「更新中」かどうかを読み違える
+    jsonfile.write_json(_state_path(), state, indent=None, make_parents=True)
 
 
 HISTORY_LIMIT = 30

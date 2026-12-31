@@ -93,6 +93,13 @@ async def lifespan(app: FastAPI):
 
     jobs_service.begin_startup()
     jobs_service.recover_on_startup()
+    if full and standby_role.is_active():      # 控えの間は Workflow を動かさないので、行にも触らない。貸す専用の形では、初めて使われたとき（app/parts.py の LOOPS）
+        try:
+            from app.workflows.engine import settle_interrupted_executions
+
+            await asyncio.to_thread(settle_interrupted_executions)
+        except Exception:  # noqa: BLE001 - 締められなくても起動は続ける
+            logger.exception("実行中のまま残った Workflow を締められませんでした")
     # 再起動前に預かった Add-on のデータ（Job は再起動で消える）を消す
     from app.addon_runtime import grants as addon_runtime_grants
 
@@ -167,7 +174,7 @@ async def lifespan(app: FastAPI):
         "own_rows": owns_machine_rows(),          # よその機械の DB を引き継いでいる間は、登録したアプリと端末の予約を動かさない
         # 本体と機能の更新・使わないモデルの停止。機械全体に効く常駐とは別に決める: 隔離したまま使い続ける本体でも、更新だけを使えるようにしてあれば動かす
         "updates": updates_itself() and not beside,
-        "machine": machine_wide, "apart": not machine_wide, "no_timers": not host.unit_timers}.items() if holds}
+        "lend": not full, "machine": machine_wide, "apart": not machine_wide, "no_timers": not host.unit_timers}.items() if holds}
     recorders, loops = diagnostics_recorder.start(), parts.start(app, here)
     start_stall_watcher()
     notify_ready()
@@ -175,6 +182,9 @@ async def lifespan(app: FastAPI):
         from app.standby import swap as standby_swap
 
         await asyncio.to_thread(standby_swap.started)   # 入れ替えた後の、初めての起動が終わった
+    from app import datahome
+
+    await asyncio.to_thread(datahome.stamp)             # data と鍵の目印（次の起動で、無くなっていたら止めるため）
     logger.info("AONEXIS 起動完了%s", "" if full else "（貸す専用の形）")
     yield
     # これから loop が閉じ、残りの task が cancel される。停止による cancel を

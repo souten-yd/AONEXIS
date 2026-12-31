@@ -375,6 +375,25 @@ def test_it_comes_back_after_a_crash_and_obeys_off(running):
     running.until(200)
 
 
+def test_waiting_for_the_data_disk_is_not_taken_for_a_crash(tmp_path, monkeypatch):
+    """目的: 外付けの data が見えずに待っている AONEXIS を、固まったとみなして起こし直さないこと（続けば、正常な版まで前の版へ戻してしまう）。
+    評価: 起動の知らせを待つ上限を 1.5 秒に縮め、data を待つ本物の wait を 4 秒続けさせる。対象: file:guard/aonexis_guard.py, file:backend/app/datahome.py。"""
+    monkeypatch.setattr(aonexis_guard, "STATE", str(tmp_path / "state"))
+    monkeypatch.setattr(aonexis_guard, "START_S", 1.5)
+    code = "from app import datahome; datahome.POLL_SECONDS = 0.1; print(datahome.wait(lambda: '見えません', limit=20))"
+    monkeypatch.setattr(aonexis_guard, "tool", lambda *a, **k: None)
+    guard = aonexis_guard.Guard({"host": "127.0.0.1", "port": 0, "command": [sys.executable, "-c", code], "cwd": str(ROOT / "backend")}, detect.Watch({}, str(tmp_path / "none")))
+    try:
+        guard.step()
+        first, began = guard.child, time.monotonic()
+        while time.monotonic() - began < 4:
+            guard.answer(0.05)
+            guard.step()
+        assert guard.child is first and not guard.crashes and guard.heard > began + 2
+    finally:
+        guard.close()
+
+
 def test_a_frozen_aonexis_is_restarted(tmp_path, monkeypatch):
     """目的: 落ちずに固まった AONEXIS も起こし直すこと。AONEXIS が壊れて設定を読めなくても、前の設定で番人が動くこと。
     評価: 「動いた」と 1 度だけ知らせて黙る作り物の子を使い、黙ってよい長さを縮める。対象: file:guard/aonexis_guard.py。"""

@@ -14,6 +14,7 @@ import zlib
 from pathlib import Path
 
 from app.config import data_dir
+from app.sqlite_sync import CHECKPOINT_SYNC
 
 _ZERO_FILL = ("svc.", "llm.use.", "llm.idle.", "llm.admit.")
 MINUTE = 60
@@ -55,6 +56,7 @@ class _Shared:
                 conn.execute("PRAGMA locking_mode=EXCLUSIVE")
                 conn.execute("PRAGMA journal_mode=WAL")
                 conn.execute("PRAGMA synchronous=NORMAL")
+                conn.execute(CHECKPOINT_SYNC)
                 conn.execute("PRAGMA wal_autocheckpoint=2000")   # 約 8MB ためてから 1 度に畳む
                 conn.executescript(_SCHEMA)
                 _shared = (key, conn)

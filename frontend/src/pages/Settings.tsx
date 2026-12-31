@@ -26,6 +26,7 @@ import { CpuFanSettings } from "../features/settings/CpuFanSettings";
 import { GpuSettings } from "../features/settings/GpuSettings";
 import { RecommendedSkills } from "../features/settings/RecommendedSkills";
 import { FeatureAutoUpdate } from "../features/settings/FeatureAutoUpdate";
+import { ExternalBackup } from "../features/settings/ExternalBackup";
 import { AppAutoUpdateSummary, versionName, type ControlDeckUpdateStatus } from "../features/settings/AppAutoUpdate";
 import { ExperienceSettings } from "../features/settings/ExperienceSettings";
 import { UpdateHistoryList } from "../features/settings/UpdateHistory";
@@ -492,6 +493,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "system": return <>
       {can("settings.manage") && <ControlDeckUpdateSection />}
       {can("settings.manage") && <BackupSection />}
+      {can("settings.manage") && <ExternalBackup />}
       {can("audit.view") && expert && <AuditSection />}
       {can("audit.view") && <ExpertHint items={["監査ログ（だれが・いつ・何をしたか）"]} />}
     </>;
@@ -691,7 +693,7 @@ function BackupSection() {
   };
   return (
     <SettingsCard title="バックアップ"
-      description={<>データベース・設定・暗号鍵・アプリの定義を 1 つのファイルにまとめてダウンロードします。
+      description={<>データベース・設定・暗号鍵・アプリの定義を 1 つのファイルにまとめてダウンロードします（暗号化していません。鍵が入るので、人に渡さないでください）。
         <span className="mt-0.5 block">元に戻すときは、この PC のターミナルで <code className="font-mono">./deck.sh restore &lt;ファイル&gt;</code> を実行します。</span></>}
       action={<button onClick={download} disabled={busy} className="min-h-11 shrink-0 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
         {busy ? "作成中..." : "ダウンロード"}

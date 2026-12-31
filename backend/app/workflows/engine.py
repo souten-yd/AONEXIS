@@ -1396,6 +1396,56 @@ def _expire_and_collect_resumable() -> list[int]:
     return resume_ids
 
 
+INTERRUPTED_ERROR = "サーバーが止まったため、途中で中断しました。もう一度実行してください"
+
+
+def settle_interrupted_executions() -> int:
+    """起動のとき、実行中のまま残った実行を「失敗（中断）」にする。件数を返す。
+
+    動かしていた task は再起動で消えている。行だけが RUNNING で残ると、画面は回り続け、取り消しも効かず、電源の確認は
+    「実行中」と数え続ける。続きから動かせるのは、待ち（承認・入力・時間）の区切りを持つ実行だけなので、それは残す
+    （pause_recovery_loop が拾う）。区切りの無い実行は、どこまで進んだかを確かめられず、外へ働きかけるノードを
+    2 度動かすおそれがあるので、自動ではやり直さない。
+    """
+    resumable = {"PENDING", "APPROVED", "REJECTED", "EXPIRED", "COMPLETED"}
+    now = utcnow()
+    settled: list[int] = []
+    with SessionLocal() as db:
+        rows = db.execute(select(WorkflowExecution).where(
+            WorkflowExecution.status.in_(("QUEUED", "RUNNING")),
+        )).scalars().all()
+        for execution in rows:
+            if execution.id in _running:
+                continue
+            latest = db.execute(select(WorkflowPause.status).where(
+                WorkflowPause.execution_id == execution.id,
+            ).order_by(WorkflowPause.id.desc()).limit(1)).scalar_one_or_none()
+            if latest in resumable:
+                continue
+            try:
+                context = json.loads(execution.context_json or "{}")
+            except ValueError:
+                context = {}
+            for entry in context.values() if isinstance(context, dict) else ():
+                if isinstance(entry, dict) and entry.get("status") in ("RUNNING", "RETRYING"):
+                    entry.update(status="FAILED", error=INTERRUPTED_ERROR, error_code="INTERRUPTED", finished_at=now.isoformat())
+            execution.context_json = json.dumps(context, ensure_ascii=False, default=str)
+            execution.status, execution.error, execution.finished_at = "FAILED", INTERRUPTED_ERROR, now
+            for node_run in db.execute(select(WorkflowNodeRun).where(
+                WorkflowNodeRun.execution_id == execution.id, WorkflowNodeRun.status.in_(("RUNNING", "RETRYING")),
+            )).scalars().all():
+                node_run.status, node_run.finished_at = "FAILED", now
+                node_run.error_json = json.dumps({"code": "INTERRUPTED", "message": INTERRUPTED_ERROR}, ensure_ascii=False)
+            settled.append(execution.id)
+        if settled:
+            db.commit()
+    for execution_id in settled:
+        _emit_event(execution_id, "execution.finished", payload={"status": "FAILED", "error": INTERRUPTED_ERROR, "interrupted": True})
+    if settled:
+        logger.info("%d 件の実行中の Workflow を中断として締めました", len(settled))
+    return len(settled)
+
+
 async def recover_paused_workflows_once() -> int:
     """Expire due pauses and restart already-resolved continuations after a service crash."""
     # DB の読み書きは event loop を止めるので thread で行う（1 秒ごとに回るため）

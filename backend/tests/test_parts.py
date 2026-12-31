@@ -35,6 +35,12 @@ if "--ready" not in sys.argv:        # DB を先に別のプロセスで作る�
         create_admin(db, "owner", "correct horse battery staple")
         for status in {runs}:
             db.add(ProjectRun(project_id="x", profile_id="p", profile_type="command", status=status, unit_name=status))
+        if {left}:
+            from app.models import Workflow, WorkflowExecution
+            flow = Workflow(name="x", definition_json="{{}}")
+            db.add(flow)
+            db.flush()
+            db.add(WorkflowExecution(workflow_id=flow.id, status="RUNNING", context_json="{{}}"))
         db.commit()
     sys.exit(subprocess.run([sys.executable, *sys.orig_argv[1:], "--ready"]).returncode)
 from fastapi.testclient import TestClient
@@ -59,7 +65,7 @@ print("RESULT" + json.dumps(out, ensure_ascii=False))
 """
 
 
-def run(tmp_path: Path, body: str, *, form: str = "lend", runs: tuple[str, ...] = (), prepare=None) -> dict:
+def run(tmp_path: Path, body: str, *, form: str = "lend", runs: tuple[str, ...] = (), left: bool = False, prepare=None) -> dict:
     data = tmp_path / "data"
     data.mkdir()
     if prepare:
@@ -68,7 +74,7 @@ def run(tmp_path: Path, body: str, *, form: str = "lend", runs: tuple[str, ...] 
     env = {**os.environ, "HOME": str(tmp_path), "CONTROL_DECK_CONFIG": str(tmp_path / "config.yaml"), "CONTROL_DECK_ISOLATED": "1", "CONTROL_DECK_NO_DEVDATA": "1"}
     for name in ("CONTROL_DECK_DB_URL", "CONTROL_DECK_FORM"):
         env.pop(name, None)
-    code = START.format(body="\n".join("    " + line for line in body.strip().splitlines()), runs=list(runs))
+    code = START.format(body="\n".join("    " + line for line in body.strip().splitlines()), runs=list(runs), left=left)
     (tmp_path / "start.py").write_text(code, encoding="utf-8")
     done = subprocess.run([sys.executable, str(tmp_path / "start.py")], cwd=BACKEND, env={**env, "PYTHONPATH": str(BACKEND)}, capture_output=True, text=True, timeout=120, check=False)
     line = next((line for line in done.stdout.splitlines() if line.startswith("RESULT")), None)
@@ -197,6 +203,23 @@ out["loaded"] = loaded("app.project_lab.runs")
     (tmp_path / "b").mkdir()
     assert run(tmp_path / "a", body.replace("{wait}", "True"), runs=("SUCCEEDED", "RUNNING"))["loaded"] == ["app.project_lab.runs"]
     assert run(tmp_path / "b", body.replace("{wait}", "False"), runs=("SUCCEEDED",))["loaded"] == []
+
+
+@pytest.mark.parametrize("form", ["lend", "full"])
+def test_a_workflow_left_running_is_settled_in_both_forms(tmp_path, form):
+    """目的: 途中で落ちて「実行中」のまま残った Workflow が、どちらの形でも締まり、しかも貸す専用の形を軽いままにすること。
+    評価: 残った行を作って起こす。貸す専用は、つながった機械が初めて Workflow を使った時の答えより前に締まる。対象: file:backend/app/parts.py, file:backend/app/main.py。"""
+    out = run(tmp_path, """
+from app.database import SessionLocal
+from app.models import WorkflowExecution
+def status():
+    with SessionLocal() as db:
+        return [row.status for row in db.query(WorkflowExecution)]
+out["before"], out["engine"] = status(), loaded("app.workflows.engine")
+out["code"] = get("/workflows", **{"x-borrowed": "1"}).status_code
+out["after"] = status()
+""", form=form, left=True)
+    assert out["after"] == ["FAILED"] and (out["before"], out["engine"]) == ((["RUNNING"], []) if form == "lend" else (["FAILED"], ["app.workflows.engine"]))
 
 
 def test_a_machine_in_a_standby_pair_stays_full(tmp_path):
