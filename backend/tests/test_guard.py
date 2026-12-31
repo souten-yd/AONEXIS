@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
 import signal
@@ -291,7 +292,7 @@ class Running:
                 return answer.status, answer.headers.get("X-Node-Busy", ""), json.loads(answer.read())
         except urllib.error.HTTPError as error:
             return error.code, error.headers.get("X-Node-Busy", ""), json.loads(error.read())
-        except OSError:
+        except (OSError, http.client.HTTPException):       # 明け渡しは、答えの途中の接続も切る
             return 0, "", {}
 
     def until(self, code: int, busy: str = "", limit: float = 60) -> float:
