@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 594 ファイル、7307 テスト（目的の未記入 7 ファイル）
+- backend: 596 ファイル、7329 テスト（目的の未記入 7 ファイル）
 - E2E: 262 spec、772 テスト
 
 ## backend（backend/tests）
@@ -3556,6 +3556,23 @@
 - `test_previous_values_do_not_survive_a_reboot`
 - `test_api_requires_an_admin_and_maps_errors`
 
+### backend/tests/test_guard.py
+
+目的: 番人（guard/）: ゲーム中は AONEXIS とモデルを落とし、終わったら・落ちたら戻す（docs/design-one-code.md 3 節）。 目的: ゲームが始まって 2 秒以内に AONEXIS（貸す専用の形）が消え、その間も頼んだ側に「ゲーム中」と答え、終わると自分で戻ること。落ちたとき・固まったときも戻ること。 評価: 本物の番人と本物の AONEXIS を起こし、作り物の /proc の木でゲームを始める・終える。機械全体に効く道具（systemctl・podman）は、呼ばれた引数を書くだけの作り物に替える。 対象: feature:platform-core, file:guard/aonexis_guard.py, file:guard/detect.py, file:backend/app/guarded.py, file:backend/app/server.py 根拠: 2026-12-28 利用者「ゲーム起動時は落として復旧するなどの対処を追加する」。司令塔が読む形は docs/design-power-and-handover.md 4.1。
+
+- `test_only_a_running_game_counts` — 目的: Steam の画面・Proton の道具・終わったプロセスでは明け渡さず、本物のゲームと、設定で足した物だけで明け渡すこと。前からいるプロセスが後でゲームに化けても見つけること。
+- `test_streaming_follows_the_state_and_not_the_process` — 目的: SteamShine が動いているだけでは配信中にせず、状態の口の答えで決めること。口が読めないときは serverinfo を見ること。
+- `test_models_and_addons_stop_but_not_the_guard_or_an_update` — 目的: モデル・Add-on・箱は止め、番人自身・更新・利用者の箱と端末には触らないこと。止まらない物は強く止めること。AONEXIS の端末は消さずに凍らせること。
+- `test_a_version_that_keeps_crashing_goes_back_once` — 目的: 続けて落ちる版は最後に正常だった版へ戻し、手で変えた所がある・DB の形が違うときは触らないこと。
+- `test_an_update_in_progress_is_left_alone` — 目的: 更新の途中で落ちても、番人は版を戻さないこと（更新の側が自分で戻す。2 つが同時に戻すと、更新が「成功」と取り違える）。対象: file:guard/aonexis_guard.py。
+- `test_the_unit_runs_the_guard_only_when_asked` — 目的: guard.enabled のときだけ番人から起こし、切なら今までの unit と 1 字も変わらないこと。対象: file:deck.sh。
+- `test_a_lending_machine_updates_without_node` — 目的: 貸す専用の形の更新は Node.js も画面の組み立ても要らないこと。全部の形は今までどおり。対象: file:deck.sh。
+- `test_an_update_waits_for_the_game_and_knows_a_machine_without_a_screen` — 目的: 更新の後の健康確認が、ゲーム中を「壊れた」と取り違えて前の版へ戻さないこと。貸す専用の形では画面の代わりに自己紹介を見ること。
+- `test_open_answers_end_with_the_reason` — 目的: 明け渡すとき、流れている返事・まだ始まっていない返事・後から来た要求が「ゲーム中」で終わり、途中までのファイルは全部届いたように見えないこと。
+- `test_a_game_takes_the_machine_and_gives_it_back` — 目的: 利用者がゲームを始めて終えるまでの通し。
+- `test_it_comes_back_after_a_crash_and_obeys_off` — 目的: 落ちた AONEXIS が自分で戻ること。手で「使わない」にすると、戻すまで落としたままにすること。
+- `test_a_frozen_aonexis_is_restarted` — 目的: 落ちずに固まった AONEXIS も起こし直すこと。AONEXIS が壊れて設定を読めなくても、前の設定で番人が動くこと。
+
 ### backend/tests/test_guard_opencode_box.py
 
 目的: OpenCode の箱・Nexarch のリーダーの守り（配線の統廃合 第 1 段 S3・S4・S5。2026-12-20）。 目的: ①OpenCode のチームリーダーは host network（箱の外）で動き、127.0.0.1 の ControlDeck の口へ鍵なしで届く （docs/ISSUES.md 残り①）ので、箱へ移せるまで候補から外す ②OpenCode の箱にも Claude・Codex と同じ許可リストの関所を チームごとに入・切できるようにする（全体の既定は切のまま） ③使い終わった設定のフォルダ（期限の短い MCP の鍵入り）が 48 個残っていたので、終わったら消し、掃除で古い物だけ消す（動いている物は残す）。 評価: S3 は任命・既定の保存が断られ、設定が OpenCode のチームは Codex に替わり理由が出て、MCP つきの OpenCode 起動は断られる。 S4 はチームの on/off が箱の起動の指定になり、無指定は全体の設定に従う。S5 は動いている物・生きた持ち主・作ったばかりを残し、 死んだ持ち主の物・印のない古い物を消す。 根拠: 利用者の決定（2026-12-20）・B-nexarch.md の候補 2・3・15。 対象: feature:nexarch, file:backend/app/commander/team_roles.py, file:backend/app/integrations/opencode/provider.py
@@ -5133,6 +5150,7 @@
 - `test_metrics_history_selects_minute_and_hour_resolution`
 - `test_metrics_history_keeps_raw_resolution_for_full_day`
 - `test_metrics_history_fills_the_part_before_a_restart_with_minutes` — 目的: 本体を起動し直した直後も、ホームの線が前の時間を含むこと。
+- `test_a_day_of_raw_points_stays_small` — 目的: 2 秒ごとの値を 1 日分溜めても、本体のメモリが太らないこと。
 
 ### backend/tests/test_metrics_stream.py
 
@@ -5156,6 +5174,7 @@
 - `test_postgresql_offline_migrations_render_to_head_without_sqlite_statements`
 - `test_postgresql_migration_uses_advisory_lock`
 - `test_unversioned_nonempty_postgresql_schema_is_not_auto_stamped`
+- `test_an_up_to_date_database_starts_without_alembic` — 目的: 最新の DB の起動で Alembic を読み込まないこと（約 10 MB・0.4 秒）。それでも、最新の版の見分けは Alembic と同じであること。
 
 ### backend/tests/test_mirror_llm_upstream.py
 
@@ -6578,6 +6597,19 @@
 - `test_page_reads_ignore_slots_and_llm_work_is_capped_by_slots`
 - `test_reads_per_aspect_never_exceed_read_parallel`
 - `test_free_slots_uses_every_slot_by_default_and_reserve_is_optional` — 目的: Deep Research の配る本数は予備を残さず枠を全部使い（2026-12-02 利用者の指示）、設定の予備・上書き・伸びないランタイムは守る。
+
+### backend/tests/test_parts.py
+
+目的: 1 つのコードの 2 つの形（全部・貸す専用。docs/design-one-code.md）。 目的: 貸す専用の形が、要る口だけを持ち、要らない部品を読み込まないこと。つながっている機械が画面の道を使ったら、その分だけ読み込んで答えること。控えの機械は貸す専用にならないこと。 評価: 貸す専用の形は別のプロセスで本物のアプリを起動の仕事ごと動かし、口の返事と、読み込まれた部品（sys.modules）を見る。表は、書いてある部品と道が本物と合うかを見る。 対象: feature:platform-core, file:backend/app/parts.py, file:backend/app/main.py, file:backend/app/addons/desk.py, file:backend/app/jobs/service.py 根拠: 2026-12-28 利用者「不要機能を無効化するなどで軽量化しつつ、同じ部品を使いまわせないか」。計った値は docs/design-one-code.md。
+
+- `test_lend_keeps_the_lending_entries_and_does_not_load_the_rest` — 目的: 貸す口は動き、画面と重い部品は無いこと。司令塔が 30 秒ごとに様子を聞いても、軽いままであること。
+- `test_a_connected_machine_loads_only_what_it_uses` — 目的: 許可を確かめた後の要求だけが読み込みの引き金になり、使った道の分だけ増えること。
+- `test_the_tools_entry_loads_for_programs_on_this_machine` — 目的: 任されたチームや OpenCode が使う道具の口が、貸す専用の形でも使えること。使わない間は、連れて来る知識の部品（11 MB）を持たないこと。
+- `test_loading_survives_a_request_that_gives_up` — 目的: 読み込みを待つ要求が途中でやめても・同時に何件来ても、口と常駐の仕事が 1 回だけ付くこと。失敗した読み込みは、次の要求でやり直すこと。
+- `test_a_run_left_by_the_last_start_is_watched_before_anyone_asks` — 目的: 起動し直す前から動いている Project Lab の実行を、だれも画面を開かなくても見張ること（見張らないと「使用中」のままになり、この機械が眠れない）。
+- `test_a_machine_in_a_standby_pair_stays_full` — 目的: 控えの組にいる機械に貸す専用と書いても、代わりを務められる全部の形で起き、理由が記録に残ること。
+- `test_the_table_matches_the_real_parts` — 目的: 表に書いた部品がどれも在り、初めて使われたときに読む道が、その口の本当の道と合い、ほかの機械に開けた道（desk の ROUTES）が貸す専用の形でも全部答えられること。
+- `test_jobs_of_parts_that_are_not_loaded_are_kept` — 目的: 全部の形で止まった Job の続きの記録を、貸す専用の形の起動が捨てないこと（全部の形では、知らない種類は今までどおり捨てる）。
 
 ### backend/tests/test_passkeys.py
 
@@ -12371,8 +12403,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 856・試験 8079・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 416）
-- 対象が消えた試験（統廃合の候補）: 364 件
+- 試験ファイル 858・試験 8101・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 416）
+- 対象が消えた試験（統廃合の候補）: 365 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12523,6 +12555,7 @@
   - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
+  - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/collector.py。評価: 本物の測定を 1 日分の件数に延ばした大きさが 40 MB に収まる。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `vram_gate.wait_for_room・mlx.start_bytes。評価: 実測と同じ数字で通り、重み＋計算用 1 GiB に足りなければ数字つきで断る。 機械に載るかの判断（required_bytes）は、文脈いっぱいの分を含んだまま。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `mlx._start の指示書。評価: 使い回しは入・ディスクは切・メモリーの上限つき。`（ファイルが無い）
@@ -12743,12 +12776,12 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 37 | 35 |
+| `addons` | 37 | 36 |
 | `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 16 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 65 |
+| `assistant` | 7 | 66 |
 | `auth-access` | 16 | 76 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
@@ -12762,17 +12795,17 @@
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 148 |
+| `models` | 22 | 149 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 54 |
 | `one-desk` | 6 | 0 |
 | `opencode` | 4 | 38 |
 | `patents` | 1 | 10 |
-| `platform-core` | 1 | 3 |
-| `project-lab` | 7 | 27 |
+| `platform-core` | 3 | 3 |
+| `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 124 |
+| `self-update` | 7 | 125 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |

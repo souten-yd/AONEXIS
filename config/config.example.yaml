@@ -2,6 +2,14 @@
 server:
   host: 127.0.0.1   # LAN 公開する場合のみ 0.0.0.0（Tailscale/WireGuard/HTTPS 推奨）
   port: 8765
+  form: full        # full = 全部。lend = 貸す専用（画面を持たず、ほかの機械へ貸す物だけを動かす。docs/design-one-code.md）
+
+guard:               # 番人。ゲームをする PC（Linux）で、ゲーム・配信の間は AONEXIS とモデルを落とし、終わったら戻す（docs/setup-gaming-pc.md）
+  enabled: false                    # 変えたら ./deck.sh start
+  resume_delay_seconds: 120         # ゲームが見えなくなってから戻すまで
+  ignore_app_ids: []                # ゲームと数えない Steam の AppId（引用符つきで書く）
+  extra_game_patterns: []           # Steam を通さないゲームの、コマンドの行の正規表現
+  steamshine: true                  # SteamShine の配信中も明け渡す
 
 security:
   session_timeout_minutes: 43200  # 30 日。使わない時間（分）がこれを超えると失効。0 = 期限なし

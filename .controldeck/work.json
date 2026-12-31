@@ -63,6 +63,7 @@
           "tests/test_egress_proxy_lifecycle.py",
           "tests/test_egress_unify.py",
           "tests/test_gateway_infer.py",
+          "tests/test_guard.py",
           "tests/test_guard_opencode_box.py",
           "tests/test_hub_link_reuse.py",
           "tests/test_inference_nodes.py",

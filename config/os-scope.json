@@ -16,6 +16,8 @@
     "backend/app/monitoring/fan_plant.py",
     "backend/app/monitoring/gpu_tuning.py",
     "backend/app/monitoring/psu.py",
+    "guard/**",
+    "backend/app/guarded.py",
     "deploy/systemd/**",
     "deploy/sudoers/**",
     "deploy/linux/**",

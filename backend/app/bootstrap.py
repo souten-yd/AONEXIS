@@ -36,7 +36,6 @@ def init_db() -> None:
 
 def _publish_legacy_enabled_workflows() -> None:
     """公開境界導入前から有効な自動実行workflowだけを一度baseline化する。"""
-    from app.workflows.engine import safe_definition_snapshot
     from app.database import SessionLocal
 
     with SessionLocal() as db:
@@ -52,6 +51,8 @@ def _publish_legacy_enabled_workflows() -> None:
                 WorkflowVersion.workflow_id == workflow.id,
             ).order_by(WorkflowVersion.version.desc()).limit(1)).scalar_one_or_none() or 0
             definition = workflow.definition_json or "{}"
+            from app.workflows.engine import safe_definition_snapshot
+
             db.add(WorkflowVersion(
                 workflow_id=workflow.id, version=latest + 1, name=workflow.name,
                 description=workflow.description,
@@ -68,12 +69,15 @@ def _publish_legacy_enabled_workflows() -> None:
 def _backfill_workflow_contracts() -> None:
     """既存公開版へ表示説明と生成可能な入出力contractを補完する。"""
     from app.database import SessionLocal
-    from app.workflows.contracts import build_input_schema, build_output_schema
 
     with SessionLocal() as db:
         versions = db.execute(select(WorkflowVersion).where(
             WorkflowVersion.published_at.is_not(None),
         )).scalars().all()
+        if not versions:
+            return
+        from app.workflows.contracts import build_input_schema, build_output_schema
+
         changed = 0
         for version in versions:
             workflow = db.get(Workflow, version.workflow_id)

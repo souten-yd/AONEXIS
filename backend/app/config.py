@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +23,25 @@ class ServerConfig(BaseModel):
     # 利用者が外から開く URL（例: Tailscale の https://<名前>.ts.net）。通知に開くための
     # リンクを付けるのに使う。空ならリンクを付けない。
     public_url: str = ""
+    # full = 画面もふくめて全部。lend = 貸す専用（画面を持たず、ほかの機械へ貸す物だけを動かす。app/parts.py）
+    form: Literal["full", "lend"] = "full"
+
+
+class GuardConfig(BaseModel):
+    """番人（guard/・docs/design-one-code.md）。ゲームをする PC で、ゲーム中は AONEXIS とモデルを落とし、終わったら戻す。Linux だけ。変えたら ./deck.sh start で入れ直す。"""
+
+    enabled: bool = False
+    resume_delay_seconds: int = Field(default=120, ge=0, le=3600)            # ゲームが見えなくなってから戻すまで
+    ignore_app_ids: list[str] = []                                           # ゲームと数えない Steam の AppId（Proton などの道具は、書かなくても数えない）
+    extra_game_patterns: list[str] = []                                      # Steam を通さないゲームの、コマンドの行の正規表現
+    steamshine: bool = True                                                  # SteamShine の配信中も明け渡す（SteamShine が動いているときだけ見る）
+
+    @field_validator("extra_game_patterns")
+    @classmethod
+    def _patterns(cls, value: list[str]) -> list[str]:
+        for pattern in value:
+            re.compile(pattern)
+        return value
 
 
 class SecurityConfig(BaseModel):
@@ -327,6 +347,7 @@ class ModelShareConfig(BaseModel):
 
 class Config(BaseModel):
     server: ServerConfig = ServerConfig()
+    guard: GuardConfig = GuardConfig()
     security: SecurityConfig = SecurityConfig()
     files: FilesConfig = FilesConfig()
     terminal: TerminalConfig = TerminalConfig()

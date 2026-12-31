@@ -167,7 +167,8 @@ def test_memory_record_holds_about_a_week_in_50mb():
     """50 MB・1 件 80 バイトで、1 秒ごとなら 7 日以上持てる（dict で持つと 1 日も持てない）。"""
     assert fan_log.MEMORY_RECORD_BYTES == 80
     info = fan_log.MemoryRecord().info()
-    assert info["bytes_reserved"] <= 50 * 1024 * 1024 and info["capacity_hours"] >= 7 * 24
+    assert info["bytes_reserved"] == 0 and info["capacity_hours"] >= 7 * 24          # 書くまでは持たない（ファンを制御しない機械で 50 MB 減る）
+    assert fan_log.MEMORY_BYTES == 50 * 1024 * 1024
 
 
 def test_memory_record_overwrites_oldest_and_reads_since():

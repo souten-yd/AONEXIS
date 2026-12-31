@@ -11,6 +11,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
+from app import parts
 from app.config import data_dir
 from app.features import host_support, playwright_browsers, private_catalog
 
@@ -1418,25 +1419,26 @@ def restore_enabled_services() -> None:
     """
     sync_private(look=False)
     retire_removed_features()
-    try:
-        from app.patents import store as patent_store
+    if not parts.lends():             # 知識と特許は、貸す専用の形には無い
+        try:
+            from app.patents import store as patent_store
 
-        patent_store.interrupt_unfinished()
-        from app.patents import judge as patent_judge
+            patent_store.interrupt_unfinished()
+            from app.patents import judge as patent_judge
 
-        patent_judge.interrupt_unfinished()
-        from app.patents import survey as patent_survey
+            patent_judge.interrupt_unfinished()
+            from app.patents import survey as patent_survey
 
-        patent_survey.interrupt_unfinished()
-    except Exception:
-        logger.exception("特許の AI 支援の中断の記録に失敗しました")
+            patent_survey.interrupt_unfinished()
+        except Exception:
+            logger.exception("特許の AI 支援の中断の記録に失敗しました")
 
-    try:
-        from app.knowledge import essence as knowledge_essence
+        try:
+            from app.knowledge import essence as knowledge_essence
 
-        knowledge_essence.interrupt_unfinished()
-    except Exception:
-        logger.exception("知識エッセンスの中断の記録に失敗しました")
+            knowledge_essence.interrupt_unfinished()
+        except Exception:
+            logger.exception("知識エッセンスの中断の記録に失敗しました")
 
     # 作業場の立て直しは箱（podman）を起こすので遅い。サービスの起動復旧を待たせないよう別のスレッドで
     import threading

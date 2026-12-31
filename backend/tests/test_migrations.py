@@ -344,3 +344,22 @@ def test_unversioned_nonempty_postgresql_schema_is_not_auto_stamped(monkeypatch)
     with pytest.raises(RuntimeError, match="migration"):
         migrations.migrate_database(prepare)
     assert prepared is False
+
+
+def test_an_up_to_date_database_starts_without_alembic(tmp_path):
+    """目的: 最新の DB の起動で Alembic を読み込まないこと（約 10 MB・0.4 秒）。それでも、最新の版の見分けは Alembic と同じであること。
+    根拠: 2026-12-28 貸す専用の形の計測（docs/design-one-code.md）。対象: file:backend/app/database/migrations.py, file:backend/app/bootstrap.py。
+    評価: 作った DB をもう 1 度別のプロセスで開き、読み込まれた部品を見る。版の一覧と先頭を Alembic の答えと比べる。"""
+    from alembic.script import ScriptDirectory
+
+    from app.database import migrations
+
+    script = ScriptDirectory.from_config(migrations._alembic_config())
+    assert migrations.head_revision() == script.get_current_head()
+    assert migrations._revisions().keys() == {row.revision for row in script.walk_revisions()}
+    assert migrations.knows(migrations.head_revision()) and not migrations.knows("0" * 12)
+
+    code = "import sys; from app.bootstrap import init_db; init_db(); print([name for name in ('alembic', 'app.workflows.engine') if name in sys.modules])"
+    first, second = _run(tmp_path / "a.db", code), _run(tmp_path / "a.db", code)
+    assert (first.returncode, second.returncode) == (0, 0), first.stderr + second.stderr
+    assert first.stdout.strip() == "['alembic']" and second.stdout.strip() == "[]"

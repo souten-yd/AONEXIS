@@ -93,5 +93,5 @@ py_roots = ["backend"]
 js_roots = ["frontend"]
 js_alias = { "@/" = "frontend/src/" }
 full_max_age_hours = 24
-# 組み立ての要（ここが import する先は辺にしない。conftest は全部の試験が読む・main は全部の router を読む。import の失敗は always と毎晩が拾う）
-hubs = ["backend/app/main.py", "backend/tests/conftest.py", "backend/tests/**/conftest.py"]
+# 組み立ての要（ここが import する先は辺にしない。conftest は全部の試験が読む・main と parts は全部の router を読む。import の失敗は always と毎晩が拾う）
+hubs = ["backend/app/main.py", "backend/app/parts.py", "backend/tests/conftest.py", "backend/tests/**/conftest.py"]
