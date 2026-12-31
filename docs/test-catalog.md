@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 582 ファイル、7086 テスト（目的の未記入 7 ファイル）
+- backend: 583 ファイル、7092 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -5213,6 +5213,17 @@
 - `test_scan_gguf_finds_files_with_depth_limit`
 - `test_scan_gguf_rejects_outside_roots_and_files`
 - `test_suggest_model_name`
+
+### backend/tests/test_move_command.py
+
+目的: 目的: 司令塔を別の機械へ移す台本（tools/move-command.py）が、試しでは何も変えず、本番でも 2 台を同時に表にせず、写し漏れたまま進まないこと。 評価: --run が無ければ、読む口（GET）とログインのほかは呼ばず、元の機械の停止・起動の命令も流さない。写した後に書かれた会話があれば、元を起こして写し直し、3 回続けば止まる。 先の交代に失敗したら、元を起こさずに止まる。設定が他人に読める形なら断る。件数は、止まっている DB でも読むだけで数える。 対象: feature:standby, file:tools/move-command.py 根拠: 2026-12-31 の依頼「試しに流せる形を既定に」「どの段からでも戻せる」。docs/PLAN-mac-command-server.md。
+
+- `test_a_trial_changes_nothing`
+- `test_what_was_written_after_the_copy_is_copied_again`
+- `test_endless_writing_stops_with_the_old_machine_running`
+- `test_a_failed_take_over_leaves_the_old_machine_stopped`
+- `test_a_config_others_can_read_is_refused`
+- `test_rows_are_counted_without_writing`
 
 ### backend/tests/test_multi_noesis.py
 
@@ -12029,7 +12040,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7817・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 841・試験 7823・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12417,7 +12428,7 @@
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 5 | 1 |
+| `standby` | 6 | 1 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 17 |
