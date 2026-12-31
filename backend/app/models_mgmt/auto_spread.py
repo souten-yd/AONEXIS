@@ -3,6 +3,10 @@
 用途の割り当ても名指しも無い依頼だけが対象。この機械のモデルが読み込み済みで空いていれば、この機械で動かす。埋まっているか、まだ読み込んでいなければ、
 起きている手元の機械の、読み込み済みで空いているモデルへ回す（寝ている機械は起こさない。外の機械・依頼が収まらないモデルへは回さない）。
 同じ会話や同じ作業の続きは、前と同じ機械へ送る（読み込んだ文脈を使い回すため）。並べて動く子エージェントは、枠の数だけ別々の機械へ分かれる。
+
+人が頼んだ重い仕事（HEAVY。調査・OpenCode・子エージェント・Nexarch・人が始めたワークフロー）で、この機械では足りない（枠が埋まっている・依頼が収まらない）ときは、
+起きている機械のまだ読み込んでいないモデルも使い、眠っている手元の機械（「寝ていたら自動で起こす」が入）を裏で起こす。起きるのは待たず、この機械で進める。
+起きた後の依頼から、その機械の空きを使う。会話と背景の仕事では起こさない。
 """
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ from app.models_mgmt.node_router import Candidate
 
 THREADS, THREAD_SECONDS = 500, 30 * 60
 ANSWER_TOKENS = 4096                    # 依頼が上限を言わないときに、返事のために空けておく長さ
+HEAVY = frozenset({"research", "opencode", "subagent", "nexarch", "workflow"})          # 眠っている機械を起こしてでも分ける用途（人が頼んだときだけ）
 
 _threads: OrderedDict[str, tuple[float, str]] = OrderedDict()          # 続きの印 → (時刻, 機械)
 _lock = threading.Lock()
@@ -80,22 +85,55 @@ def _here(payload: dict, plan: list[Candidate] | None) -> Candidate | None:
     return None
 
 
-def _elsewhere(payload: dict) -> list[Candidate]:
-    """回してよい、手元の機械のモデル（1 台に 1 つ）。空いていて速い順。"""
-    found, room = [], _room(payload)
+def _fits(payload: dict, node: dict, model: str) -> bool:
+    fact = nodes.fact_of(node, model)
+    if int(fact.get("ctx") or 0) < _room(payload):
+        return False
+    return not (payload.get("tools") and not fact.get("tools") or node_router._has_images(payload) and not fact.get("vision"))  # noqa: SLF001
+
+
+def _elsewhere(payload: dict, *, unloaded: bool = False) -> list[Candidate]:
+    """回してよい、手元の機械のモデル（1 台に 1 つ）。読み込み済みで、空いていて速い順。unloaded なら、まだ読み込んでいないモデルも（読み込み済みの後ろ）。"""
+    found = []
     for node in nodes.list_nodes():
         if node.get("provider") or not nodes.is_hand(node) or nodes.on_this_machine(node) or not nodes.is_available(node):
             continue
-        for model in node.get("models") or []:
-            cand, fact = node_router._remote_candidate(node, model), nodes.fact_of(node, model)  # noqa: SLF001
-            if not cand.loaded or _free(cand) <= 0 or cand.switching or int(fact.get("ctx") or 0) < room:
-                continue
-            if payload.get("tools") and not fact.get("tools") or node_router._has_images(payload) and not fact.get("vision"):  # noqa: SLF001
+        fitting = [model for model in node.get("models") or [] if _fits(payload, node, model)]
+        for model in sorted(fitting, key=lambda name: not nodes.has_loaded(node, name)):
+            cand = node_router._remote_candidate(node, model)  # noqa: SLF001
+            if (not cand.loaded and not unloaded) or _free(cand) <= 0 or cand.switching:
                 continue
             cand.model, cand.spare = model, True
             found.append(cand)
             break
-    return sorted(found, key=lambda c: (-_free(c), c.latency_ms))
+    return sorted(found, key=lambda c: (not c.loaded, -_free(c), c.latency_ms))
+
+
+def _heavy(usage: str) -> bool:
+    return usage in HEAVY and not node_router.is_background()
+
+
+def _short(payload: dict, local: Candidate) -> bool:
+    """この機械では足りないか: 枠が埋まっている、または依頼がこの機械のモデルに収まらない。"""
+    from app.models_mgmt import compaction, gateway
+
+    if _free(local) <= 0:
+        return True
+    try:
+        window = compaction.window_of(gateway.resolve_instance("auto")) if local.node is None else 0
+    except Exception:  # noqa: BLE001 - 分からなければ、足りているとみなす（起こさない側）
+        return False
+    return 0 < window < _room(payload)
+
+
+def _asleep(payload: dict) -> dict | None:
+    """起こせば使える、眠っている手元の機械（「寝ていたら自動で起こす」が入・直前に失敗していない・依頼の収まるモデルを持つ）。ゲーム中の機械は入らない。"""
+    from app.models_mgmt import node_wake
+
+    return next((node for node in nodes.list_nodes()
+                 if node.get("enabled", True) and not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
+                 and not nodes.is_available(node) and not nodes.state(node["id"]).busy and nodes.is_wakeable(node) and node_wake.wakes_on_use(node)
+                 and any(_fits(payload, node, model) for model in node.get("models") or [])), None)
 
 
 def _open(asked: str, usage: str) -> bool:
@@ -125,9 +163,10 @@ def _choose(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: s
         return None
     if local is None:
         return None
-    others, before = _elsewhere(payload), _was(_thread(payload))
+    short = _heavy(usage) and _short(payload, local)
+    others, before = _elsewhere(payload, unloaded=short), _was(_thread(payload))
     chosen = next((c for c in others if c.id == before), None)
-    if chosen is None and others and not (local.loaded and _free(local) > 0):
+    if chosen is None and others and (short or not (local.loaded and _free(local) > 0)):
         chosen = others[0]
     return local, others, chosen
 
@@ -147,11 +186,32 @@ def widen(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str
     return [chosen, *(c for c in others if c is not chosen), *back]
 
 
+def _help(payload: dict, found: tuple | None, usage: str) -> dict | None:
+    """人が頼んだ重い仕事で、この機械では足りず、起きている機械にも空きが無いとき、起こす機械。found は _choose の答え。"""
+    if found is None or found[2] is not None or not _heavy(usage) or not _short(payload, found[0]):
+        return None
+    return _asleep(payload)
+
+
+async def reach(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> list[Candidate] | None:
+    """widen に、眠っている機械を裏で起こすことを足した入口（ゲートウェイが呼ぶ）。起きるのは待たない。"""
+    import asyncio
+
+    from app.models_mgmt import node_wake
+
+    node = await asyncio.to_thread(lambda: _help(payload, _choose(payload, plan, asked=asked, usage=usage), usage))
+    if node is not None:
+        node_wake.start(node)
+        node_router._record(model=asked or "auto", usage=usage, chosen=None, skipped=f"この機械では足りないので、{node['id']} を裏で起こします")  # noqa: SLF001
+    return await asyncio.to_thread(widen, payload, plan, asked=asked, usage=usage)
+
+
 def crowded(model: str, usage: str) -> bool:
     """内部の生成（この機械のモデルを直に呼ぶ）を、ゲートウェイの振り分けへ回すべきか: 自動の依頼で、この機械が埋まっているか、まだ読み込んでいない。
-    見るだけ（待ちの表示や「手元のモデルか」の確かめからも呼ばれる）。"""
-    found = _choose({"model": model, "messages": []}, None, asked=model, usage=usage)
-    return found is not None and found[2] is not None
+    人が頼んだ重い仕事で、眠っている機械を起こせるときも（起こすのは入口の reach）。見るだけ（待ちの表示や「手元のモデルか」の確かめからも呼ばれる）。"""
+    payload = {"model": model, "messages": []}
+    found = _choose(payload, None, asked=model, usage=usage)
+    return found is not None and (found[2] is not None or _help(payload, found, usage) is not None)
 
 
 def stays(model: str, usage: str) -> None:

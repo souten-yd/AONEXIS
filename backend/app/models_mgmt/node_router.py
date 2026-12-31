@@ -146,6 +146,120 @@ def mark_background(request: Request | None, usage: str = "") -> bool:
     return quiet
 
 
+STAND_IN_HEADER = "X-Control-Deck-Stand-In"      # ゲートウェイの応答の見出し: 選んだ機械が使えず、この機械が代わりに答えたときの「機械の id;理由」
+_waiting: dict[str, set[asyncio.Future]] = {}      # 機械 → 起きるのを待っている依頼（「この機械で今すぐ答える」で抜ける）
+_stands: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_stands", default=False)       # この依頼は、だめならこの機械で答える
+_skipped: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_skipped", default=False)     # 起きるのを待たずに抜けた
+
+
+def is_background() -> bool:
+    return _background.get()
+
+
+def unattended() -> contextvars.Token:
+    """この先の LLM の依頼は、人が待っていない（予約・出来事で始まったワークフローなど）。戻すときは token を _background.reset へ。"""
+    return _background.set(True)
+
+
+def stands_in(usage: str, *, api: bool = False) -> bool:
+    """選んだ機械が使えないとき、この機械の既定のモデルで答える決まりか（設定 › 仕事の配り方）。用途の割り当てで「待つ」「断る」を選んだ用途は、そちらに従う。
+    api = 名乗らない外からの呼び手。名指しを黙って替えると困る人がいるので、設定で選んだときだけ。"""
+    from app.models_mgmt import usage_placement
+    from app.placement import store
+
+    mode = store.get("llm").unavailable
+    if mode == "refuse" or (api and mode != "here_api"):
+        return False
+    return usage_placement.resolve(usage or "other")["last"] not in ("wait", "refuse")
+
+
+def answer_here(node_id: str) -> int:
+    """その機械が起きるのを待っている依頼を、待たせずにこの機械で答えさせる（起こすのは続ける。次の発言は起きた機械を使う）。抜けた数。"""
+    waiting = [one for one in _waiting.get(node_id, ()) if not one.done()]
+    for one in waiting:
+        one.set_result(None)
+    return len(waiting)
+
+
+async def _wake(node: dict) -> dict:
+    """起こして待つ。この機械で答えられる依頼は、answer_here で途中で抜けられる。"""
+    from app.models_mgmt import node_wake
+
+    if not _stands.get():
+        return await node_wake.wake(node)
+    leave = asyncio.get_running_loop().create_future()
+    waking = asyncio.ensure_future(node_wake.wake(node))
+    _waiting.setdefault(node["id"], set()).add(leave)
+    try:
+        await asyncio.wait({waking, leave}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        _waiting[node["id"]].discard(leave)
+        if not waking.done():
+            waking.cancel()              # 待つのをやめるだけ（起こす処理そのものは node_wake が 1 本で続ける）
+    if leave.done():
+        _skipped.set(True)
+        return {"ok": False, "error": "待たずに、この機械で答えます"}
+    return waking.result()
+
+
+def _away(model: str) -> dict | None:
+    """名指しのモデルが、この機械では動かせず、登録した別の機械の物なら、その機械（切にしてある機械も）。"""
+    if not model or model == "auto" or (_local_candidate(model) is not None and not node_only.is_on(model)):
+        return None
+    owners = [n for n in nodes.list_nodes() if model in (n.get("models") or [])]
+    return next((n for n in owners if n.get("enabled", True)), next(iter(owners), None))
+
+
+def stand_in_note(node_id: str, code: str, model: str) -> str:
+    """返事のそばに出す 1 行（黙って替えない）。"""
+    machine = (nodes.get(node_id) or {}).get("name") or node_id or "選んだ機械"
+    why = {"gaming": f"{machine} はゲーム中なので", "skipped": f"{machine} を待たずに"}.get(code, f"{machine} が使えないので")
+    return f"{why}、{nodes.self_name()}の {model} で答えました" if model else f"{why}、{nodes.self_name()}で答えました"
+
+
+def will_stand(request: Any, asked: str, usage: str) -> bool:
+    """この依頼は、選んだ機械が使えなければ、この機械で答えるか。振り分けの前に 1 回確かめ、答えを expect_stand で覚える。"""
+    headers = getattr(request, "headers", None) or {}
+    named = bool(headers.get("x-control-deck-client") or headers.get("x-llm-usage"))
+    return _away(asked) is not None and not is_relayed(request) and stands_in(usage, api=not named)
+
+
+def expect_stand(ok: bool) -> None:
+    """will_stand の答えを、この依頼（task）に覚える。起きるのを待つ間に抜けられるか・代わりに答えるかは、これで決まる。"""
+    _stands.set(ok)
+    _skipped.set(False)
+
+
+def stand_in(request: Any, payload: dict, *, asked: str) -> dict | None:
+    """選んだモデルの機械が使えなかった依頼を、この機械の既定のモデルで答えるなら、そのモデル（local_llm の行）。答えない決まりなら None（元の失敗を返す）。
+    この機械のモデルに収まらない・画像を読めないときは、替えずに理由を返す。行き先はこの機械だけ（クラウド・ほかの機械へは逃がさない）。"""
+    from app.models_mgmt import compaction, gateway
+    from app.workflows import chat_compaction
+
+    node = _away(asked) if _stands.get() else None
+    if node is None:
+        return None
+    try:
+        instance = gateway.resolve_instance("auto", eligible=lambda item: not node_only.is_on(str(item.get("alias") or "")))
+    except HTTPException:
+        return None                  # この機械にモデルが無い
+    machine, alias = node.get("name") or node["id"], str(instance["alias"])
+    window = compaction.window_of(instance)
+    said = sum(chat_compaction.estimate_tokens(m) for m in payload.get("messages") or [] if isinstance(m, dict))
+    if window and said > window:
+        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=(
+            f"{machine} が使えません。この機械の {alias} には、この会話は長すぎます（約 {said} トークン・上限 {window}）。"
+            f"{machine} が使えるようになってから送り直すか、新しい会話で続けてください"))
+    if _has_images(payload) and not gateway.instance_sees_images(instance):
+        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=(
+            f"{machine} が使えません。この機械の {alias} は画像を読めません。画像を外して送り直すか、{machine} が使えるようになってから送ってください"))
+    code = "skipped" if _skipped.get() else "gaming" if nodes.state(node["id"]).busy else "down"
+    _record(model=asked, chosen=nodes.LOCAL_ID, stand_in=alias, reason=code)
+    if hasattr(request, "state") and node["id"].isascii():
+        request.state.stood_in = f"{node['id']};{code}"
+    return instance
+
+
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
     """そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、自動で起こして起きるまで待つ。起きたら True。
     起こすのは power.auto_wake が入のノードだけ。起きる見込みが無い（直前に失敗・守る資料で手元でない・外への送信が止められている）ものは
@@ -169,11 +283,13 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
                 ensure_external_allowed("外部のノードへの LLM 送信")
             except Exception:  # noqa: BLE001 - 止められているなら起こしても使えない
                 continue
-        result = await node_wake.wake(node)
+        result = await _wake(node)
         _record(model=model, chosen=None, skipped=f"{node['id']} を Wake-on-LAN で起こしました" if result["ok"]
                 else f"{node['id']} を起こせませんでした: {result['error']}"[:200], confidential=confidential)
         if result["ok"]:
             return True
+        if _skipped.get():
+            return False
     return False
 
 
@@ -918,3 +1034,4 @@ def snapshot() -> dict:
 def reset() -> None:
     _decisions.clear()
     _last_node.clear()
+    _waiting.clear()

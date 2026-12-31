@@ -189,7 +189,7 @@ def header_for_current() -> dict[str, str]:
     """内部の生成がゲートウェイへ付ける用途のヘッダ（割り当ても切も 1 つも無いときは付けない）。"""
     from app.models_mgmt import llm_tasks
 
-    if not has_active() and not llm_tasks.names_needed():
+    if not has_active() and not llm_tasks.names_needed() and not nodes.list_nodes():      # ほかの機械があれば、重い仕事かどうか（auto_spread.HEAVY）を用途で決める
         return {}
     return {USAGE_HEADER: current_usage()}
 

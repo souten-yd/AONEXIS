@@ -81,7 +81,11 @@ def _on_machine(model: str, messages: list[dict]) -> dict | None:
     node, name = found
     machine = node.get("name") or node["id"]
     if node_wake.is_waking(node["id"]) or not nodes.is_available(node):
-        return {"phase": "loading", "detail": f"{machine} を起こしています（{node_wake.seconds_text(node)}）"}
+        from app.models_mgmt import usage_placement
+
+        # waking = 待たずにこの機械で答えられる依頼のときだけ、その機械の id（画面が「この機械で今すぐ答える」を出す）
+        here = node_wake.is_waking(node["id"]) and node_router._away(model) is not None and node_router.stands_in(usage_placement.current_usage())  # noqa: SLF001
+        return {"phase": "loading", "detail": f"{machine} を起こしています（{node_wake.seconds_text(node)}）", **({"waking": node["id"]} if here else {})}
     if not nodes.has_loaded(node, name):
         return {"phase": "loading", "detail": f"{machine} でモデルを読み込んでいます"}
     return _there(node)

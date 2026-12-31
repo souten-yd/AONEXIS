@@ -1006,6 +1006,18 @@ class RouteBody(BaseModel):
     model: str = "llama3.2"
 
 
+class AnswerHereBody(BaseModel):
+    node: str = Field(min_length=1, max_length=64)
+
+
+@router.post("/answer-here")
+async def answer_here(body: AnswerHereBody, _user: User = Depends(require_permission("workflows.run"))) -> dict:
+    """別の機械が起きるのを待っている返事を、待たずにこの機械のモデルで答えさせる（起こすのは続け、次の発言は起きた機械を使う）。"""
+    from app.models_mgmt import node_router
+
+    return {"released": node_router.answer_here(body.node)}
+
+
 @router.post("/route")
 async def route_message(
     body: RouteBody, user: User = Depends(require_permission("workflows.run")),
@@ -1284,12 +1296,15 @@ def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
 
 def _answered(request, asked: str) -> dict:
     """返事を作った機械とモデル（応答にある事実だけ。provider が控えた物）。away は別の機械、auto はモデルを「自動」で頼んだ回。"""
-    from app.models_mgmt import nodes
+    from app.models_mgmt import node_router, nodes
 
     node = nodes.get(request.answered_by) if request.answered_by != nodes.LOCAL_ID else None
     away = request.answered_by != nodes.LOCAL_ID and not (node and nodes.on_this_machine(node))         # この機械の中の、別の実行環境は「別の機械」ではない
+    stood, _, why = str(getattr(request, "stood_in", "") or "").partition(";")
     return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
-            "away": away, "auto": asked in ("", "auto")}
+            "away": away, "auto": asked in ("", "auto"),
+            # 選んだ機械が使えず、この機械が代わりに答えた回だけ: 返事のそばに出す 1 行（黙って替えない）
+            **({"note": node_router.stand_in_note(stood, why, request.answered_model)} if stood and not away else {})}
 
 
 async def _stream_round(provider, runtime_request, request_id: str, buf: dict, stats: dict, job, maybe_ckpt,
@@ -2445,7 +2460,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 if (state["phase"], state["detail"]) != last_seen:
                     last_seen = (state["phase"], state["detail"])
                     job.log("stats", phase=state["phase"], detail=state["detail"], tok_per_sec=0, gen_tokens=0,
-                            prompt_tokens=None, context_max=stats["context_max"])
+                            prompt_tokens=None, context_max=stats["context_max"], waking=state.get("waking", ""))
                 await asyncio.sleep(model_wait.WAIT_POLL_SECONDS)
 
         wait_watch = asyncio.get_running_loop().create_task(watch_wait_phase())
@@ -3846,7 +3861,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 elif ev.get("message") == "memory":   # 答えに使った記憶（件数と ID だけ。本文は流さない）
                     await websocket.send_text(json.dumps({"type": "memory", "count": ev.get("count", 0), "ids": ev.get("ids", [])}))
                 elif ev.get("message") == "answered":   # 返事を作っている機械とモデル
-                    await websocket.send_text(json.dumps({"type": "answered", **{k: ev.get(k) for k in ("machine", "model", "away", "auto")}}, ensure_ascii=False))
+                    await websocket.send_text(json.dumps({"type": "answered", **{k: ev.get(k) for k in ("machine", "model", "away", "auto", "note")}}, ensure_ascii=False))
                 elif ev.get("message") == "tool":
                     await websocket.send_text(json.dumps({"type": "tool", "tool": ev.get("tool", {})}, ensure_ascii=False))
                 elif ev.get("message") == "permission":
@@ -3873,6 +3888,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                         # OpenCode provides a per-step numerator, distinct from cumulative generation.
                         "used_tokens": ev.get("used_tokens"),
                         "detail": ev.get("detail", ""),
+                        **({"waking": ev["waking"]} if ev.get("waking") else {}),      # 起きるのを待っている機械（「この機械で今すぐ答える」を出す）
                     }))
                 elif ev.get("message") == "todos":
                     await websocket.send_text(json.dumps({"type": "todos", "todos": ev.get("todos", [])}, ensure_ascii=False))

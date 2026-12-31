@@ -498,9 +498,10 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     """
     if not is_gateway_url(base):
         return {}
-    from app.models_mgmt import usage_placement
+    from app.models_mgmt import node_router, usage_placement
 
-    return {CLIENT_HEADER: caller, **usage_placement.header_for_current()}
+    # 人が待っていない仕事（予約で始まったワークフローなど）は、そう名乗る（眠っている機械を起こさない）
+    return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {})}
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -1337,6 +1338,9 @@ async def _answer_or_hold(request: Request):
                 yield _hold_error(500, f"モデルが答えられませんでした（{type(exc).__name__}）")
                 return
             if isinstance(response, StreamingResponse):
+                # 頭（200）はもう返したので、答えた機械・代わりに答えた印は、見出しの代わりに注釈の行で伝える（runtime_provider が読む）
+                state = getattr(request, "state", None)
+                yield f": answered {getattr(state, 'node_chosen', '') or '-'} {getattr(state, 'stood_in', '') or '-'}\n\n".encode()
                 async for chunk in response.body_iterator:
                     yield chunk
                 return
@@ -1396,20 +1400,30 @@ async def _gateway_chat(request: Request):
 
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
     node_router.mark_background(request, usage)                      # 背景の仕事は、眠っている機械を起こさない
-    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
-                                            here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
-    if not node_router.is_relayed(request):
-        plan = await asyncio.to_thread(auto_spread.widen, payload, plan, asked=asked, usage=usage)      # 「自動」は、空いている手元の機械へも分ける
-    plan = await node_router.guard_external(request, payload, plan)
-    if plan is not None:
-        node_response = await node_router.dispatch(request, payload, plan, confidential=confidential, usage=usage)
-        if node_response is not None:
-            chain = llm_trace.current_chain()
-            if chain is not None:
-                chain.done = True        # ノードへの転送は鎖の記録の対象外（この機械の GPU の調停・起動を通らない）
-            return node_response
-    with llm_trace.stage("resolve"):
-        instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
+    stands = await asyncio.to_thread(node_router.will_stand, request, asked, usage)      # 選んだ機械が使えなければ、この機械で答える依頼か
+    node_router.expect_stand(stands)
+    try:
+        plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
+                                                here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
+        if not node_router.is_relayed(request):
+            plan = await auto_spread.reach(payload, plan, asked=asked, usage=usage)      # 「自動」は、空いている手元の機械へも分ける
+        plan = await node_router.guard_external(request, payload, plan)
+        if plan is not None:
+            node_response = await node_router.dispatch(request, payload, plan, confidential=confidential, usage=usage)
+            if node_response is not None:
+                chain = llm_trace.current_chain()
+                if chain is not None:
+                    chain.done = True        # ノードへの転送は鎖の記録の対象外（この機械の GPU の調停・起動を通らない）
+                return node_response
+        with llm_trace.stage("resolve"):
+            instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
+    except HTTPException as exc:
+        # 選んだモデルの機械が使えない（落ちている・起きない・切れた・ゲーム中・枠が空かない）: この機械の既定のモデルで答える（node_router.stand_in）
+        if not stands or exc.status_code not in (409, 503):
+            raise
+        instance = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked)
+        if instance is None:
+            raise
     alias, port = str(instance["alias"]), int(instance["port"])
     caller = _clean_caller(request)
     # 載せ替えの調停 → 起動の直列 → GPU の借り受け → 起動の確認は llm_admission.admit に 1 つにまとめた

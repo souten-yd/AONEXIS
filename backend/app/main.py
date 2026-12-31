@@ -314,6 +314,8 @@ async def csrf_protect(request: Request, call_next):
     response = await call_next(request)
     if answered := getattr(request.state, "node_chosen", ""):      # 会話の返事に、答えた機械を書くため（node_router.dispatch が入れる）
         response.headers[ANSWERED_BY] = answered
+    if stood_in := getattr(request.state, "stood_in", ""):         # 選んだ機械が使えず、この機械が代わりに答えた（node_router.stand_in が入れる）
+        response.headers[STAND_IN] = stood_in
     response.headers.setdefault("X-Content-Type-Options", "nosniff")
     if response.status_code == 304:
         # ブラウザは、控えの見出しを 304 の見出しで上書きする。既定の物を足すと、控えにある中身の CSP（sandbox）が消える
@@ -357,6 +359,7 @@ async def appview_referer_fallback(request: Request, call_next):
 
 from app.addons.desk import CutShort  # noqa: E402
 from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
+from app.models_mgmt.node_router import STAND_IN_HEADER as STAND_IN  # noqa: E402
 from app.models_mgmt.runtime_provider import ANSWERED_BY  # noqa: E402
 from app.security.hosts import KnownHosts  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402

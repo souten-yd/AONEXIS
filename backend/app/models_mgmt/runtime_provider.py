@@ -121,6 +121,8 @@ class RuntimeChatRequest:
     # 記録用。答えた機械の id（この機械は local）と、答えたモデル。応答にある事実だけを provider が入れ、分からなければ空のまま
     answered_by: str = ""
     answered_model: str = ""
+    # 選んだ機械が使えず、この機械が代わりに答えたときの「機械の id;理由」（ゲートウェイの見出し。node_router.stand_in）
+    stood_in: str = ""
 
 
 @dataclass(slots=True)
@@ -426,12 +428,13 @@ ANSWERED_BY = "X-Control-Deck-Node"      # ゲートウェイの応答の見出�
 
 def _note_answer(request: RuntimeChatRequest, response: httpx.Response) -> None:
     """答えた機械とモデルを控える。クラウド・外の URL・ミラーの上流など、こちらから見えない相手は空のまま（推測しない）。"""
-    from app.models_mgmt import gateway, nodes
+    from app.models_mgmt import gateway, node_router, nodes
 
     if str(request.model).startswith("cloud:") or gateway.upstream_base():
         return
     if gateway.is_gateway_url(request.base_url):
         request.answered_by = response.headers.get(ANSWERED_BY) or nodes.LOCAL_ID      # モデルは応答の中の名前を使う
+        request.stood_in = response.headers.get(node_router.STAND_IN_HEADER) or ""
     elif _timing_target(request.base_url)[1]:
         request.answered_by, request.answered_model = nodes.LOCAL_ID, request.model
 
@@ -668,6 +671,9 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
                     if cancel_event.is_set():
                         raise GenerationCancelled("生成をキャンセルしました")
                     if not line.startswith("data:"):
+                        if line.startswith(": answered ") and request.answered_by and len(parts := line.split()) == 4:
+                            # 待たせた後の答え（ゲートウェイは頭を先に返したので、答えた機械と、代わりに答えた印は注釈で届く）
+                            request.answered_by, request.stood_in = (parts[2] if parts[2] != "-" else request.answered_by), (parts[3] if parts[3] != "-" else "")
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
