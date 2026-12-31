@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 590 ファイル、7257 テスト（目的の未記入 7 ファイル）
-- E2E: 259 spec、735 テスト
+- backend: 595 ファイル、7313 テスト（目的の未記入 7 ファイル）
+- E2E: 260 spec、736 テスト
 
 ## backend（backend/tests）
 
@@ -924,6 +924,24 @@
 - `test_retrieval_only_offers_supported_models`
 - `test_bge_reuses_llama_and_local_gguf`
 
+### backend/tests/test_backup_external.py
+
+目的: 目的: 外付けへのバックアップ（database/backup.py）が、合言葉を決めるまで何も作らず、平文を外付けへ出さず、作った写しを合言葉だけで 1 バイトも違えずに戻せること。 評価: 合言葉が無い間は run が断り、外付けに何も出来ない。合言葉は決めた時の答えにだけ出て、設定・様子・外付けのどこにも残らない。 外付けのどのファイルにも、元の中身・ファイル名が平文で入っていない。書き込み中の SQLite も一貫した写しになり、戻すと quick_check に通る。 2 回目は変わった塊だけを書く。違う合言葉・1 バイト変えた塊・足りない塊は、理由つきで断る。戻す先が空でなければ断る。 世代は毎日 7・毎週 4 で、指されなくなった塊だけが消える。外付けが見えない・選んでいないときは内蔵へ書かずに断る。 戻す練習は本番の data を変えず、壊れた写しを見つける。予定（due）は、合言葉が無ければ動かず、失敗の直後に続けて叩かない。 対象: file:backend/app/database/backup.py, file:backend/app/monitoring/router.py, file:backend/app/maintenance/service.py 根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 3.2）と決定「外付けへの写しは、合言葉を利用者が決めるまで作らない。合言葉は 1 回だけ見せ、 忘れたら写しは開けない。平文の写しは外付けへ出さない」。それまでのバックアップは手で作る平文の tar.gz だけで、定期・世代・検査・戻す練習が無かった。
+
+- `test_nothing_is_written_until_a_phrase_is_set`
+- `test_the_phrase_is_shown_once_and_kept_nowhere`
+- `test_no_plain_content_or_names_reach_the_drive`
+- `test_restore_with_only_the_phrase_gives_back_every_byte`
+- `test_a_wrong_phrase_or_a_damaged_copy_is_refused_with_a_reason`
+- `test_the_second_copy_writes_only_what_changed`
+- `test_generations_keep_seven_days_and_four_weeks`
+- `test_prune_removes_old_copies_and_only_unreferenced_blocks`
+- `test_no_drive_means_no_copy_and_nothing_on_the_internal_disk`
+- `test_the_drill_opens_everything_and_leaves_the_live_data_alone`
+- `test_the_schedule_waits_for_the_quiet_hours_and_does_not_hammer`
+- `test_a_failed_scheduled_copy_notifies_and_does_not_raise`
+- `test_the_api_returns_the_phrase_once_and_needs_the_permission`
+
 ### backend/tests/test_backup_restore_scripts.py
 
 目的: ./deck.sh backup・restore の中身（scripts/backup.sh・restore.sh）を、一時の導入先で通す試験。 目的: 作ったバックアップから元の中身に戻り、上書きの前のものが欠けずに退避に残り、設定を読めないときに別の場所へ書かないこと。 根拠: 2026-12-23 別のチームの評価。Mac で、設定を読めないと ~/.local/share/control-deck へ書いて「リストア完了」と出る、退避の後に -wal を消すので 最後の書き込みが失われる、Linux で作ったものを戻すと設定の data の場所が合わなくなる、を確かめた。 対象: feature:backup, file:scripts/backup.sh, file:scripts/restore.sh, file:scripts/lib_paths.sh, file:backend/app/monitoring/router.py 評価: 本物のスクリプトを、偽の uname・launchctl と一時の HOME（空白と & を含む）で動かす。本物の launchd と ~/Library/LaunchAgents には触らない。
@@ -934,6 +952,9 @@
 - `test_mac_stops_only_its_own_web_and_starts_it_again`
 - `test_mac_tells_how_to_start_when_it_does_not_come_back`
 - `test_mac_stops_when_the_settings_cannot_be_read`
+- `test_linux_stops_the_web_before_it_replaces_the_database_and_starts_it_again` — 根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 3.3）。Linux は本体を止めずに DB を置き換えていた。
+- `test_a_broken_database_in_the_archive_replaces_nothing` — 評価: 書庫の中の DB が検査に通らなければ、今の DB・鍵・-wal をそのままにして止まる。Linux では止めた本体を起動し直す。
+- `test_a_backup_is_not_made_from_a_database_that_cannot_be_copied_whole` — 評価: 一貫した写しを作れないとき、普通の cp に落ちて「作成しました」と言わない（前は、壊れているかもしれない写しを黙って入れた）。
 - `test_linux_still_falls_back_to_the_default_place`
 - `test_the_screen_can_download_a_backup`
 - `test_the_screen_backs_up_without_a_venv_beside_it_and_says_why_it_fails` — 目的: 導入先の決まった場所に venv が無くても、動いている本体の Python で作れる。作れないときは、台本の言う理由が画面に出る。
@@ -2331,6 +2352,26 @@
 - `test_pg_restore_rejects_symlink_input`
 - `test_backup_archive_extracts_regular_known_root`
 - `test_backup_archive_rejects_escape_and_links`
+
+### backend/tests/test_datahome.py
+
+目的: 目的: 前はあった data や鍵が見えないとき、黙って空の data・新しい鍵で立ち上がらない。初めての導入と、目印の無い今の data は止めない。 評価: 控えと目印の組み合わせごとに、止める・止めないが決まりどおりになる。止めるときは data も鍵も作らない。待っている間に直れば続く。 鍵は、目印に印があるのに無ければ作らず例外にし、印が無ければ今までどおり作って印を残す。 対象: file:backend/app/datahome.py, file:backend/app/security/crypto.py, file:backend/app/server.py 根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 1 節の 6・17）。`secret.key` が無いと新しい鍵を作り、data が無いと空で作っていた。 今動いている 2 台の data には目印が無いので、そこを止めないことが要る。
+
+- `test_first_install_is_never_stopped`
+- `test_existing_data_without_mark_is_never_stopped_and_gets_marked` — 今動いている機械の形: data と鍵はあるが、目印も控えも無い。
+- `test_missing_volume_is_stopped_and_nothing_is_created`
+- `test_empty_folder_where_data_was_is_stopped`
+- `test_restored_data_without_mark_is_used`
+- `test_moved_data_dir_setting_is_a_new_home`
+- `test_wait_continues_when_the_volume_comes_back`
+- `test_wait_gives_the_reason_at_the_limit`
+- `test_key_is_created_on_first_use_and_recorded`
+- `test_missing_key_is_not_recreated`
+- `test_changed_key_is_accepted_and_restamped` — 交代（standby/swap.py）と、写しからの戻しでは、鍵が入れ替わる。止めない。
+- `test_concurrent_first_use_keeps_one_key` — 2 つが同時に初めて使っても、後の方は先の鍵を読む（前は後の方が上書きし、先に封じた値が開けなくなった）。
+- `test_unarmed_process_writes_nothing`
+- `test_stamp_failure_does_not_stop_startup`
+- `test_server_checks_before_anything_touches_data` — 順番: data の確認 → 控えの入れ替え → 鍵の確認 → 本体。入れ替えは data を作るので、確認が後だと意味が無い。
 
 ### backend/tests/test_deck_sh_production_guard.py
 
@@ -3762,6 +3803,19 @@
 - `test_test_run_stream_captures_exit_code` — 目的: 失敗した終了コードがそのまま届く。
 - `test_test_run_stream_rejects_without_login` — 目的: 未ログインではコードが走らない。
 
+### backend/tests/test_interrupted_work.py
+
+目的: 目的: 止まった・落ちた後に、途中の仕事が「実行中」や「キャンセル」のまま残らない。 評価: 実行中のまま残った Workflow は、起動のときに失敗（中断）になり、動いていたノードも締まる。待ち（承認・時間）の区切りを持つ実行は残す。 サーバーの停止で止まった Job は、続きから再開できない種類でも「中断」になり、人の取り消し（キャンセル）と分かれる。 Linux の更新の仕事が消えていたら、状態を失敗にして、次の更新を断らない。動いている・分からないときは何もしない。 対象: file:backend/app/workflows/engine.py, file:backend/app/jobs/service.py, file:backend/app/platforms/linux.py, file:backend/app/maintenance/self_update.py 根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 1 節の 4・14・16、2.1）。Workflow は落ちても RUNNING の行が残り、取り消しも効かなかった。 Linux は `update_job_lost` が空で、更新の途中で電源が落ちると「更新中」のまま自動更新も戻しも止まった（Mac は 2026-12 に直してある）。
+
+- `test_running_workflow_left_by_a_crash_is_settled`
+- `test_live_workflow_is_not_settled`
+- `test_job_stopped_by_shutdown_is_interrupted_not_canceled`
+- `test_job_cancelled_by_a_person_stays_canceled`
+- `test_linux_sees_a_lost_update_job`
+- `test_linux_does_not_call_a_live_or_unknown_update_job_lost`
+- `test_lost_update_on_linux_unblocks_the_next_update`
+- `test_update_state_is_written_whole` — 状態は fsync してから置き換える（電源断の後に、空のファイルが残らない書き方）。途中の名前を残さない。
+
 ### backend/tests/test_irodori_native.py
 
 目的: 目的: Models の署名固定CPU導入と参照音声の最新結果だけを守る。 評価: PCM以外の拒否、失敗・競合・取り消し、使用権、既定値の独立、再試験を検証する。 対象: file:backend/app/speech/irodori_native.py
@@ -4241,6 +4295,24 @@
 - `test_real_lean_hijack_is_rejected_by_the_meta_check_even_if_the_scan_is_bypassed` — 二重の守りの 2 枚目: 語の検査を外しても、名前を文字列から引く照合が型の違い（True ≠ 仕様）で落とす。
 - `test_real_lean_other_resolution_attacks_are_rejected_when_the_theorem_is_not_the_spec`
 - `test_real_lean_open_in_and_reducible_helpers_still_allow_a_genuine_proof` — 守りが厳しすぎて正しい証明まで落とさないこと（open ... in・namespace・補題の定義は使える）。
+
+### backend/tests/test_leftovers_and_room.py
+
+目的: 目的: 落ちた・切れた後に残る途中の物を決まりどおりに片付け、ディスクの空きが少ないときは「増える仕事」だけを断って、DB と常駐の物を止めない。 評価: 送りかけの預かりは 24 時間で消え、続きを送っている物は残る。更新の控えと移行の前の写しは新しい 3 つだけ残り、更新の途中は触らない。 人が確かめてから消す物（戻す前の退避・交代で退けたデータ）は消さずに数える。1 つの片付けが失敗しても、ほかは続く。 空きの段は、割合と量の両方で決まる。断る段では、預かり・写し・受け取り・取得が理由つきで断られ、通知は 1 回。空けば、そのまま通る。 対象: file:backend/app/maintenance/service.py, file:backend/app/files/service.py, file:backend/app/files/tree.py, file:backend/app/addons/inbox.py, file:backend/app/models_mgmt/hf.py 根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 1 節の 7、2.2）。Files の預かり（data/uploads/*.part）は消す所が無く、 更新の控え（data/updates/backup-*）は増え続け、内蔵の空きは 10% 未満でログに出るだけだった。
+
+- `test_stale_file_uploads_are_removed_and_live_ones_stay`
+- `test_update_and_migration_backups_keep_the_newest_three`
+- `test_update_backups_are_untouched_while_an_update_runs`
+- `test_things_kept_for_people_are_counted_not_removed`
+- `test_one_failing_sweep_does_not_stop_the_others`
+- `test_leftover_sweep_is_part_of_hourly_maintenance`
+- `test_disk_level_uses_both_share_and_amount`
+- `test_room_is_refused_only_while_tight_and_comes_back_by_itself`
+- `test_hourly_check_reports_the_level_and_notifies`
+- `test_disk_state_looks_at_the_nearest_existing_folder`
+- `test_growing_work_is_refused_with_a_reason_while_tight`
+- `test_inbox_refuses_like_any_full_disk`
+- `test_disk_low_is_a_known_notification_kind`
 
 ### backend/tests/test_lent_teams.py
 
@@ -8966,6 +9038,15 @@
 - `test_a_request_brings_splash_back_after_a_swap` — 目的: 載せ替えで止まった Splash へ要求が来たら、ほかを降ろしてから起動すること。止められない環境では触らないこと。
 - `test_a_llama_model_stops_splash_only_when_memory_is_short` — 目的: 小さな llama.cpp のモデルは Splash と並べ、空きに収まらないときだけ Splash を降ろすこと。
 
+### backend/tests/test_sqlite_sync.py
+
+目的: 目的: 停電の後も DB が壊れないように、WAL を使う DB は全部、まとめ書きを装置の中まで書き切る設定で開く。本体の DB は同期の段を明記する。 評価: WAL を指定しているソースは、必ず同じファイルで CHECKPOINT_SYNC を流している（新しい DB を足したときの入れ忘れを見つける）。 本体・知識・記憶・ニュース・送り箱を実際に開き、設定が効いていることを読む。毎回書き切る fullfsync は使っていない。 対象: file:backend/app/sqlite_sync.py, file:backend/app/database/__init__.py, file:backend/app/knowledge/store.py, file:backend/app/memory/store.py, file:backend/app/news/db.py, file:backend/app/board/outbox.py 根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 3.1）と実測（内蔵・1 KB を 3,000 回: この設定は書き込みの量が同じで、 まとめ書きに当たった 1 回が 8 ms 延びるだけ。fullfsync は 0.1 秒 → 10 秒）。本体の DB は synchronous の指定が無かった。
+
+- `test_every_wal_database_syncs_its_checkpoints`
+- `test_main_database_is_wal_full_and_checkpoint_synced`
+- `test_knowledge_memory_and_outbox_are_checkpoint_synced`
+- `test_news_database_is_checkpoint_synced`
+
 ### backend/tests/test_stalled_chat_jobs.py
 
 目的: 止まったように見える OpenCode の chat.completion（2026-12-18 の調査）。 目的: (1) 終わりの知らせを取りこぼしても run_turn が serve の状態から終わりを見つけること、 (2) イベントだけが増える Job が DB へも写ること（DB を見て「何時間も動かない」と誤診しない）、 (3) 自動更新の安全網は、serve が動いていないと確かめられた Job・動いていない Job だけを閉じ、 利用者の許可待ち・状態不明・プローブ無し・まだ待てる Job は閉じないこと。 根拠: 2026-12-18 08:01〜09:53（JST）の Job eb98c43e3ab5 が 1 時間 52 分 running のまま自動更新を待たせ、 DB の events_json・updated_at が作成時のままで止まって見えた（心拍が set_progress の無い Job を DB へ写していなかった）。
@@ -10842,6 +10923,12 @@
 
 - claim evidence mark opens the quote (${width}px)
 
+### frontend/e2e/external-backup.spec.ts
+
+目的: 目的: 外付けへのバックアップは、合言葉を決めるまで切で、決めた合言葉は 1 回だけ画面に出て、閉じた後はどこにも出ない。 評価: 初めは「いまは切です」。始めると合言葉と「忘れると開けません」が出る。控えた後と読み込み直した後は合言葉が出ない。 外付けを選んでいなければ、その理由が出て、内蔵には作らない。やめると切に戻る。狭い幅でもはみ出さず、ブラウザのエラーが無い。 対象: file:frontend/src/features/settings/ExternalBackup.tsx, file:backend/app/database/backup.py 根拠: 2026-12-28 の決定「合言葉を利用者が決めるまで作らない。合言葉は 1 回だけ見せ、忘れたら写しは開けないと書く」。
+
+- the backup starts only after a phrase is set, and the phrase is shown once
+
 ### frontend/e2e/fan-temperature-margin.spec.ts
 
 目的: 目的: ファン制御 v2 の設定画面で、利用者が決める最小限の値（上限温度・マージン）を編集して保存でき、 方式の選択・温度マップ・プリセットが無く（PID だけ）、推移に各部の温度とファンの回転数（rpm）が出て、 自動調整を確認してから始められること。iPhone 幅（320px）でも横にはみ出さないこと。 根拠: 2026-11-17 利用者の依頼「設定が多すぎて分からない・入れ子・プリセットが謎」で画面を作り直し、 2026-11-18 実機の比較で PID だけを残した（「いい方式のみ採用」「調整していないプリセットは消す。 デフォルトは残す」「回転数と各部の温度のグラフを出す」）。旧画面の「プリセットの保存・削除」と 「温度追従のマージン」の確認はこのファイルで置き換えた。 API は page.route で模擬する（実機の GPU とファンを動かさない）。
@@ -12249,7 +12336,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 849・試験 7992・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 試験ファイル 855・試験 8049・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
 - 対象が消えた試験（統廃合の候補）: 357 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12616,25 +12703,25 @@
 |---|---|---|
 | `addons` | 37 | 35 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 16 |
+| `alerts` | 2 | 17 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 63 |
-| `auth-access` | 16 | 72 |
-| `board` | 0 | 7 |
+| `auth-access` | 16 | 74 |
+| `board` | 0 | 8 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 32 |
-| `files` | 10 | 8 |
+| `features-registry` | 15 | 33 |
+| `files` | 10 | 9 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 29 | 75 |
+| `knowledge` | 29 | 76 |
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
-| `memory` | 0 | 0 |
+| `memory` | 0 | 1 |
 | `models` | 22 | 146 |
-| `news` | 3 | 35 |
+| `news` | 3 | 36 |
 | `nexarch` | 7 | 54 |
 | `one-desk` | 5 | 0 |
 | `opencode` | 3 | 38 |
@@ -12643,18 +12730,18 @@
 | `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 124 |
+| `self-update` | 7 | 128 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 5 | 1 |
+| `standby` | 5 | 2 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 18 |
-| `workflows` | 36 | 90 |
+| `workflows` | 36 | 91 |
 
-試験の無い機能: `memory`
+試験の無い機能: なし
 
 ### 重複の候補（上位 10。候補だけ。消すのは人が決める）
 

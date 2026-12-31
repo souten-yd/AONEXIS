@@ -339,6 +339,8 @@ LINES: dict[str, Line] = {
     "notify-project": _same("project_lab_live_preview"),
     "notify-media": _same("addon_execution"),
     "notify-news": _same("news_rag_llm"),
+    "notify-disk": _same("leftovers_and_room"),
+    "notify-backup": _same("backup_external"),
     "notify-model": _same("local_llm_gateway"),
     "notify-node": _same("node_ops", "addon_lending", "standby_roles"),
     "notify-addon": _same("addon_health"),

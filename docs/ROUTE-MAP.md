@@ -5,12 +5,12 @@
 地図に無いルート（ゲートウェイの呼び出し元・MCP の道具・通知の種類・外部への出口・tmux への送り込み）は `backend/tests/test_route_map.py` が落とす。`./deck.sh route-verify` は、地図がコードの実際（実在・逆向き・守りの裏付け・地図の外の出口）と合っているかも確かめる。
 秘密（鍵の値）は書かない。「どこに保存されるか」だけを書く。
 
-- ルート: 248 本、ノード: 59 個
+- ルート: 250 本、ノード: 59 個
 
 ## 検証の結果（`./deck.sh route-verify`）
 
 - 静的な一覧・守りの目印を照合する。SSRF・LLM 宛先方針は owner の呼び出し箇所を見るが、分岐順や実リクエストごとの権限・接続を証明するものではない。
-- 検査 1810 件: 合格 1810・既知の不合格 0・新しい不合格 0
+- 検査 1816 件: 合格 1816・既知の不合格 0・新しい不合格 0
 - 守りの印を付けていないルート: `dev-test-run`
 
 | 検査 | 合格 | 既知の不合格 | 新しい不合格 |
@@ -18,13 +18,13 @@
 | `egress_call_internal_only` | 14 | 0 | 0 |
 | `egress_internal_only` | 35 | 0 | 0 |
 | `gateway_caller_exists` | 6 | 0 | 0 |
-| `guard` | 698 | 0 | 0 |
+| `guard` | 700 | 0 | 0 |
 | `knowledge-gate` | 10 | 0 | 0 |
 | `llm_call_is_mapped` | 18 | 0 | 0 |
 | `macos` | 62 | 0 | 0 |
 | `mcp_tool_exists` | 74 | 0 | 0 |
-| `notify_kind_exists` | 26 | 0 | 0 |
-| `owner_exists` | 867 | 0 | 0 |
+| `notify_kind_exists` | 28 | 0 | 0 |
+| `owner_exists` | 869 | 0 | 0 |
 
 ## 守りの印（guards）
 
@@ -612,7 +612,7 @@ flowchart LR
 | `ext-news-hub-llm` | Noesis | 内部の LLM の直結（runtime_provider。ゲートウェイの HTTP へ戻らず実インスタンスを叩く） | gateway | ハブから借りた仕事（要約・抽出）が AONEXIS のゲートウェイ（caller=news）を使う | `approval` `audit` | `backend/app/news/hub_jobs.py` | ローカルのモデルなら GPU を使う。クラウドのモデルのときは外部送信の許可が無ければその種類は借りない |
 | `ext-git-service` | backend（FastAPI） | GitHub | subprocess | git リポジトリの操作（gitrepos） | `auth` `audit` `path_check` | `backend/app/gitrepos/service.py` |  |
 
-### 通知（16 本）
+### 通知（18 本）
 
 ```mermaid
 flowchart LR
@@ -635,6 +635,8 @@ flowchart LR
   workflows -->|"notify-project (notify)"| notify_core
   addons -->|"notify-media (notify)"| notify_core
   news -->|"notify-news (notify)"| notify_core
+  backend -->|"notify-disk (notify)"| notify_core
+  backend -->|"notify-backup (notify)"| notify_core
   gateway -->|"notify-model (notify)"| notify_core
   backend -->|"notify-node (notify)"| notify_core
   addons -->|"notify-addon (notify)"| notify_core
@@ -655,6 +657,8 @@ flowchart LR
 | `notify-project` | Workflow エンジン・Project Lab | 通知の入口（notify_event） | notify | Project Lab の実行の終わり（起動した人へ） | `auth` | `backend/app/project_lab/runs.py` |  |
 | `notify-media` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 画像・音楽・3D の生成の完了・失敗 | `approval` | `backend/app/addons/execution.py` |  |
 | `notify-news` | ニュース機能 | 通知の入口（notify_event） | notify | 日刊・週刊のまとめ | `approval` | `backend/app/news/digest.py` |  |
+| `notify-disk` | backend（FastAPI） | 通知の入口（notify_event） | notify | ディスクの空きが少ない・増える仕事を止めた（管理者） | `auth` | `backend/app/maintenance/service.py` |  |
+| `notify-backup` | backend（FastAPI） | 通知の入口（notify_event） | notify | 外付けへのバックアップ・戻す練習の失敗（管理者） | `auth` | `backend/app/database/backup.py` |  |
 | `notify-model` | LLM ゲートウェイ（/api/v1/llm/v1） | 通知の入口（notify_event） | notify | モデルの読み込みの失敗（管理者） | `auth` | `backend/app/models_mgmt/gateway.py` |  |
 | `notify-node` | backend（FastAPI） | 通知の入口（notify_event） | notify | 推論ノードの異常（代理が再起動のループで前の版へ戻した・更新を戻した・推論の子を諦めた・電源の操作を断られた。管理者へ）と、ほかの機械から借りたいという頼み | `auth` | `backend/app/models_mgmt/node_ops.py`<br>`backend/app/addons/lending.py` |  |
 | `notify-addon` | Add-on（外部アプリ） | 通知の入口（notify_event） | notify | 導入した拡張機能の異常（つながらない・自分で伝えてきた異常が 3 分続いたとき 1 度だけ。お休み中なら、役目が止まったものは起こすかを AI に聞き〔llm-gw-alerts〕、ほかは明けてもまだ続いているときに届ける。管理者へ） | `auth` | `backend/app/addons/health.py` | 文は拡張機能の health の message だけ。Web Push は中継を通るので、金額・名前などの中身を message に入れない |
@@ -878,6 +882,8 @@ flowchart LR
 | `project_run` | `notify-project` |
 | `media_done` | `notify-media` |
 | `news_digest` | `notify-news` |
+| `disk_low` | `notify-disk` |
+| `backup` | `notify-backup` |
 | `model_error` | `notify-model` |
 | `node_alert` | `notify-node` |
 | `addon_alert` | `notify-addon` |
