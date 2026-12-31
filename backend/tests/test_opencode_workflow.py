@@ -77,12 +77,20 @@ def test_retired_plugins_are_not_registered_options():
 
 
 def test_plugins_are_managed_options_requiring_opencode_v2(tmp_path, monkeypatch):
+    import shutil
+    import subprocess
     from types import SimpleNamespace
 
     from app.features import registry
 
+    # The session TestClient's normal metrics worker also uses the stdlib
+    # modules. Replace the registry's references, not shared module attributes.
+    original_which = shutil.which
+    original_run = subprocess.run
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
-    monkeypatch.setattr(registry.shutil, "which", lambda name: "/usr/bin/npm" if name == "npm" else None)
+    monkeypatch.setattr(registry, "shutil", SimpleNamespace(**{
+        **vars(registry.shutil), "which": lambda name: "/usr/bin/npm" if name == "npm" else None,
+    }))
     fid = "opencode-superpowers"
     spec = registry.FEATURES[fid]
     assert spec["kind"] == "opencode-plugin" and spec["requires"] == "opencode-v2"
@@ -98,7 +106,10 @@ def test_plugins_are_managed_options_requiring_opencode_v2(tmp_path, monkeypatch
         (package / "package.json").write_text(json.dumps({"name": spec["module"], "version": version}))
         return SimpleNamespace(returncode=0, stdout="", stderr="")
 
-    monkeypatch.setattr(registry.subprocess, "run", run)
+    monkeypatch.setattr(registry, "subprocess", SimpleNamespace(**{
+        **vars(registry.subprocess), "run": run,
+    }))
+    assert shutil.which is original_which and subprocess.run is original_run
     monkeypatch.setattr(registry, "executable", lambda feature, _orig=registry.executable:
                         (tmp_path / "opencode2") if feature == "opencode-v2" else _orig(feature))
     installed = registry.install(fid)

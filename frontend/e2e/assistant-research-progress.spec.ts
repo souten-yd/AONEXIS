@@ -195,3 +195,53 @@ for (const width of [320, 1280]) {
     await expect(card).not.toContainText("書けなかった章: 要約");
   });
 }
+
+// 公開学術の集計だけをコピーする。あとから鍵をかけた会話・未計測の古い発言にはこの欄を出さない。
+for (const width of [320, 1280]) {
+  test(`finished evidence-stage counters are count-only (${width}px)`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await page.setViewportSize({ width, height: 800 });
+    await establishSession(page, context);
+    const cid = `research-evidence-${width}`;
+    await page.evaluate((id) => localStorage.setItem("cd-chat-conversation", id), cid);
+    const stage = (n: number) => ({ rows: n, known_gather_keys: n, unidentified_or_duplicate_rows: 0, admitted_text_prefix_rows: 0 });
+    const delta = (keep: number, remove: number) => ({ retained_keys: keep, removed_keys: remove, added_keys: 0,
+      retained_keys_changed_snippet: 0, retained_keys_lost_admitted_prefix: 0, removed_keys_with_admitted_prefix: 0, added_keys_with_admitted_prefix: 0 });
+    const evidence_stages = { discovered_rows: 8, read_scheduled_sources: 6, admitted_text_sources: 0,
+      usable: stage(7), selected: stage(4), final: stage(4), usable_to_selected: delta(4, 3), selected_to_final: delta(4, 0),
+      receipt_attestation: "not_available", edition_attestation: "not_measured", facet_attestation: "not_measured",
+      query: "synthetic-private-marker" };
+    const research = { rounds: 1, search_calls: 8, sources_discovered: 8, sources_selected: 4, repositories_inspected: 0,
+      elapsed_s: 4, stage_log: [{ phase: "plan", t: 0 }, { phase: "verify", t: 3 }], evidence_stages };
+    const base = { thinking: "", model: "", error: "", job_id: null, created_at: "2026-12-16T00:00:00Z" };
+    let locked = false;
+    await page.route(new RegExp(`/api/v1/chat/conversations/${cid}/messages$`), (route) => route.fulfill({ json: {
+      conversation: { id: cid, title: "調査", confidential: locked },
+      messages: [
+        { ...base, id: "q", role: "user", content: "架空の調査", status: "completed", meta: {} },
+        { ...base, id: "a", role: "assistant", content: "合成の報告", status: "completed", meta: { mode: "deep", research } },
+      ],
+    } }));
+    await page.route(new RegExp(`/api/v1/chat/conversations/${cid}/queue$`), (route) => route.fulfill({ json: { items: [], generating_message_id: null, held: false } }));
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText: async (text: string) => { (window as unknown as { fixtureCopied?: string }).fixtureCopied = text; } } });
+    });
+    await page.goto("/assistant");
+    await page.locator("[data-research-summary] summary").click();
+    const panel = page.locator("[data-research-evidence-stages]");
+    await expect(panel).toContainText("発見 8 件");
+    await expect(panel).toContainText("版・根拠充足率: 未計測");
+    await expect(panel).not.toContainText("synthetic-private-marker");
+    await panel.getByRole("button", { name: "件数の診断をコピー" }).click();
+    const copied = await page.evaluate(() => (window as unknown as { fixtureCopied?: string }).fixtureCopied);
+    expect(copied).toBeDefined();
+    expect(JSON.parse(copied!).usable.rows).toBe(7);
+    expect(copied).not.toContain("synthetic-private-marker");
+    expect(await panel.evaluate(el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().right <= innerWidth)).toBe(true);
+    locked = true;
+    await page.reload();
+    await expect(page.locator("[data-secret-lock=locked]")).toBeVisible();
+    await page.locator("[data-research-summary] summary").click();
+    await expect(panel).toHaveCount(0);
+  });
+}
