@@ -273,6 +273,8 @@ def in_use() -> list[str]:
     state = role.load()
     if state["role"] == "active" and (state["peer"] or {}).get("permit_id"):
         return ["司令塔の代わりに動いている"]
+    if state["role"] == "active" and (state["peer"] or {}).get("node"):      # 控えを持つ表。ほかの機械の見張りに、司令塔を眠らせない
+        return ["司令塔として動いている（控えの機械を持っている）"]
     if incoming.busy() or _work.get("state") == "running":
         return ["控えの写しを受け取っている"]
     return []

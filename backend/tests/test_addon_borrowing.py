@@ -716,6 +716,45 @@ def test_a_game_on_the_lender_stops_the_lent_run_and_it_is_done_again_after_the_
     assert "ゲームが終わるのを待っています" in done["seen"] and "終わるのを待って、最初からやり直します" in world.logs(done["job"])
 
 
+@pytest.mark.parametrize("changed", ["", "content", "addon"])
+def test_the_file_is_still_there_for_the_second_try_after_a_long_game(world, monkeypatch, changed):
+    """目的: 貸す側のゲームが長引いて、待っている間に資料の期限（1 時間。委任は 10 分）が切れても、終わった後のやり直しが同じ資料で通ること。
+      安全は弱めない: 待っている間に中身が変わったファイル・無効にした拡張機能では、やり直さずに断る。期限の切れた資料を、新しい頼みでは使えない。
+    評価: 最初の回が始まった後に資料の期限を過去にし、ゲームを終わらせる。変えなければ 2 回目が同じ中身で成功し、変えたら理由つきで断られる。
+    対象: remote_run._Papers・grants.check_holder。根拠: 2026-12-31 の別の組の評価。待ちは最長 6 時間なのに、やり直しのたびに期限から確かめ直していた。"""
+    from app.addon_runtime import grants
+    from app.addons import registry, remote, remote_run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 60)
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    file = world.folder / "voice.txt"
+    file.write_text("もとの中身")
+    grant = world.grant("read", file)
+    _game_starts_after_the_run_began(world, monkeypatch)
+    status = registry.status
+
+    def a_long_game():
+        _until(lambda: len(world.lender.calls("POST", r"/runs/[^/]+/cancel")) == 1)
+        meta = grants._root("addon-grants") / f"{grant.removeprefix('grant:')}.json"
+        meta.write_text(json.dumps({**json.loads(meta.read_text()), "expires_at": time.time() - 1}))
+        if changed == "content":
+            file.write_text("すり替えた中身")
+        if changed == "addon":
+            monkeypatch.setattr(registry, "status", lambda *a, **k: {**status(*a, **k), "enabled": False})
+        time.sleep(0.2)
+        world.lender.hold, world.lender.busy = False, ""
+
+    threading.Thread(target=a_long_game, daemon=True).start()
+    done = world.tool(prompt="a", source=grant)
+    if changed:
+        assert done["error"].code == {"content": "grant_unavailable", "addon": "addon_disabled"}[changed] and len(world.lender.runs) == 1
+        return
+    assert done["error"] is None and [run["view"]["state"] for run in world.lender.runs.values()] == ["canceled", "succeeded"]
+    assert {json.loads(call["body"])["sha256"] for call in world.lender.calls("POST", "/uploads")} == {_sha("もとの中身".encode())}
+    assert world.tool(prompt="a", source=grant)["error"].code == "grant_unavailable"
+
+
 def test_work_without_a_job_is_not_left_waiting_in_silence(world, monkeypatch):
     """目的: 様子を出せる Job の無い頼み（ワークフロー・コマンド・委任・CLI）が、貸す側のゲームで止まったとき、何も見せずに何時間も待たせないこと。
     評価: ワークフローの道で頼み、途中でゲームを始める。数秒のうちに lender_busy で終わり、文に理由（ゲーム）と次の手（終わってからもう一度）が入る。
@@ -933,7 +972,7 @@ def test_pieces_are_sent_ahead_only_when_the_lender_allows(world, monkeypatch):
 def test_someone_elses_or_expired_file_is_never_sent(world, monkeypatch):
     """目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
     評価: それぞれ grant_unavailable で失敗し、貸す側には資料も貸し出しも届かない。
-    対象: remote_run._load_grants（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。"""
+    対象: remote_run._Papers.check（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。"""
     from app.addon_runtime import grants
 
     world.borrow()

@@ -1578,10 +1578,12 @@ def _schedules(db) -> list[tuple[int, dict, datetime | None]]:
     return found
 
 
-def next_schedule(now: datetime) -> datetime | None:
-    """予約したワークフローが次に動く時刻（無ければ None）。予約の直前に機械を眠らせないために読む（node_status）。"""
+def next_schedule(now: datetime, apart: timedelta = timedelta(0)) -> datetime | None:
+    """予約したワークフローが次に動く時刻（無ければ None）。予約の直前に機械を眠らせないために読む（node_status）。
+    apart を渡すと、前の回からそれ以下の間隔でくり返す物は飛ばす。"""
     with SessionLocal() as db:
-        times = [at for _id, config, last in _schedules(db) if (at := _next_time(config, last, now)) is not None]
+        times = [at for _id, config, last in _schedules(db)
+                 if (at := _next_time(config, last, now)) is not None and not (apart and last is not None and at - last <= apart)]
     return min(times, default=None)
 
 

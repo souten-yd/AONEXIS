@@ -22,7 +22,9 @@
   どの問いにも応答しない）の電源ボタンを、もう一度押さないため。
 - 失敗が続くほど、自動の起こしを長く控える（FAIL_BACKOFF_S の段。1 回起きれば戻る）。回数と時刻も覚えに残す。
 - 人への知らせ（通知・掲示板）は、続けて失敗している間は最初の 1 回だけ。頼んだ仕事には、毎回理由を返す。
-- 眠らせた直後（SLEEPING_S のうち）に頼まれたら、機械が応答しなくなってから SETTLE_S 待って起こす（眠る途中の合図は取りこぼす）。
+- 眠るよう頼んだ直後（SLEEPING_S のうち）に頼まれたら、機械が応答しなくなってから SETTLE_S 待って起こす（眠る途中の合図は取りこぼす）。
+  起こす締め切りは、その後から数える。
+- この AONEXIS を止めたための中断は、起こせなかった回に数えない（控えも知らせもしない）。
 """
 from __future__ import annotations
 
@@ -36,6 +38,7 @@ from urllib.parse import urlsplit
 
 import psutil
 
+from app.elapsed import since
 from app.models_mgmt import node_ops, nodes
 
 _audit_log = logging.getLogger("control_deck.audit")
@@ -198,7 +201,7 @@ def last_result(node_id: str) -> dict:
 def backing_off(node_id: str) -> bool:
     if node_id not in _failed_until:             # 再起動の後の 1 回目: 覚えから読む
         node = nodes.get(node_id) or {}
-        left = float(node.get("wake_failed_at") or 0) + _backoff(int(node.get("wake_fails") or 0)) - time.time()
+        left = _backoff(int(node.get("wake_fails") or 0)) - since(node.get("wake_failed_at"), time.time())
         _failed_until[node_id] = time.monotonic() + left if node.get("wake_fails") else 0.0
     return time.monotonic() < _failed_until[node_id]
 
@@ -208,20 +211,20 @@ def _backoff(fails: int) -> float:
 
 
 def _pressed_ago(node_id: str) -> float:
-    """最後に電源ボタンを押してからの秒（押していなければ大きな値）。"""
-    return time.time() - float((nodes.get(node_id) or {}).get("hub_pressed_at") or 0)
+    """最後に電源ボタンを押してからの秒（押していなければ inf）。"""
+    return since((nodes.get(node_id) or {}).get("hub_pressed_at"), time.time())
 
 
 async def _settle(node_id: str, node: dict) -> None:
-    """眠らせた直後なら、眠りきるのを待つ（応答しなくなってから SETTLE_S）。眠らなかった機械は、待たずに進む。"""
-    log = (nodes.get(node_id) or node).get("power_log") or []
-    if not log or log[-1].get("what") != "sleep" or time.time() - float(log[-1].get("at") or 0) > SLEEPING_S:
+    """眠るよう頼んだ直後なら、眠りきるのを待つ（応答しなくなってから SETTLE_S）。眠らなかった機械は、待たずに進む。"""
+    if not await asyncio.to_thread(node_ops.going_down, node_id, SLEEPING_S):
         return
     deadline = time.monotonic() + SLEEP_WAIT_S
     while await _alive(node):
         if time.monotonic() >= deadline:
             return
         await asyncio.sleep(POLL_INTERVAL_S)
+    await asyncio.to_thread(node_ops.went_down, node_id)
     await asyncio.sleep(SETTLE_S)
 
 
@@ -267,15 +270,39 @@ async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *,
                 logger.info("Wake-on-LAN を送り直せませんでした（%s）: %s", node_id, exc)
 
 
+def _finish(node: dict, result: dict[str, Any]) -> None:
+    """起こした結果を機械の覚えに残し、人に知らせる。"""
+    node_id = node["id"]
+    fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
+    if fails:
+        _failed_until[node_id] = time.monotonic() + _backoff(fails)
+        nodes.remember(node_id, "wake_failed_at", round(time.time(), 1))
+    else:
+        _failed_until[node_id] = 0.0
+        if result["method"] not in ("", "none"):
+            nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」に使う
+            node_ops.log_power(node_id, "wake", "here")                            # この機械が起こした回（使い終わったら、この機械が眠らせる）
+    nodes.remember(node_id, "wake_fails", fails)
+    _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
+    if fails <= 1:                                   # 続けて失敗している間、人への知らせは最初の 1 回だけ
+        from app.models_mgmt import node_board
+
+        node_board.emit(node, "woke" if result["ok"] else "wake_failed", {"waited_s": result.get("waited_s", 0), "method": result.get("method") or ""})
+        if fails:
+            node_ops._alert(node, "wake_failed", {"reason": str(result.get("error") or "")[:160]})  # noqa: SLF001 - 機械の異常の知らせは 1 か所
+
+
 async def _run(node: dict) -> dict:
     node_id = node["id"]
     power = nodes.normalize_power(None, node.get("power"))
     timeout = float(power["wake_timeout_s"])
     started = time.monotonic()
     result: dict[str, Any] = {"ok": False, "error": "", "waited_s": 0.0, "method": ""}
+    canceled = False
     try:
         order = methods_of(node)
         await _settle(node_id, node)
+        started = time.monotonic()           # 起こす時間は、眠りきるのを待った後から数える（待ちが締め切りを食うと、押した直後に失敗になる）
         seen = float(node.get("wake_seconds") or 0)
         for index, method in enumerate(order):
             last = index == len(order) - 1
@@ -350,28 +377,14 @@ async def _run(node: dict) -> dict:
             result["error"] = f"パケットを送れませんでした: {exc}"
         else:
             raise
-    except asyncio.CancelledError:
-        result["error"] = "中断されました"
+    except asyncio.CancelledError:           # AONEXIS を止めた。機械の失敗ではないので、回数にも知らせにも入れない（押した印は残っている）
+        canceled, result["error"] = True, "中断されました"
+        _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=canceled", node_id, result.get("method") or "-")
         raise
     finally:
         _last[node_id] = {**result, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
-        if fails:
-            _failed_until[node_id] = time.monotonic() + _backoff(fails)
-            nodes.remember(node_id, "wake_failed_at", round(time.time(), 1))
-        else:
-            _failed_until[node_id] = 0.0
-            if result["method"] not in ("", "none"):
-                nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」に使う
-                node_ops.log_power(node_id, "wake", "here")                            # この機械が起こした回（使い終わったら、この機械が眠らせる）
-        nodes.remember(node_id, "wake_fails", fails)
-        _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
-        if fails <= 1:                                   # 続けて失敗している間、人への知らせは最初の 1 回だけ
-            from app.models_mgmt import node_board
-
-            node_board.emit(node, "woke" if result["ok"] else "wake_failed", {"waited_s": result.get("waited_s", 0), "method": result.get("method") or ""})
-            if fails:
-                node_ops._alert(node, "wake_failed", {"reason": str(result.get("error") or "")[:160]})  # noqa: SLF001 - 機械の異常の知らせは 1 か所
+        if not canceled:
+            _finish(node, result)
     return result
 
 

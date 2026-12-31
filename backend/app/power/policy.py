@@ -7,11 +7,14 @@
 - 使用中かを知らせてこない機械（人が画面の前にいるかが分からない）は、司令塔が起こした回だけ休ませる。
 
 記録（log）は古い順の `{"at": 時刻（秒）, "what": "sleep" | "wake" | "up", "by": …}`。sleep の by は auto（自動）・hand（人）。
+時計が戻って「未来」になった記録は数えない（app/elapsed.py）。
 wake は司令塔が起こした、up は司令塔の知らないうちに起きていた（人が電源を入れた）。置き場は nodes.remember（node_ops）。
 """
 from __future__ import annotations
 
 from typing import NamedTuple
+
+from app.elapsed import since
 
 DAY_S = 86400.0
 MIN_UP_S = 20 * 60.0
@@ -40,14 +43,14 @@ def _rows(log: list[dict] | None) -> list[dict]:
 
 
 def auto_sleeps(log: list[dict] | None, now: float) -> int:
-    return sum(1 for row in _rows(log) if row["what"] == "sleep" and row.get("by") == "auto" and now - row["at"] < DAY_S)
+    return sum(1 for row in _rows(log) if row["what"] == "sleep" and row.get("by") == "auto" and since(row["at"], now) < DAY_S)
 
 
 def early_wakes(log: list[dict] | None, now: float) -> int:
     """自動で休ませて EARLY_S のうちに起きた回数（直近 24 時間）。"""
     rows, count = _rows(log), 0
     for before, after in zip(rows, rows[1:]):
-        if before["what"] == "sleep" and before.get("by") == "auto" and after["what"] != "sleep" and after["at"] - before["at"] < EARLY_S and now - before["at"] < DAY_S:
+        if before["what"] == "sleep" and before.get("by") == "auto" and after["what"] != "sleep" and since(before["at"], after["at"]) < EARLY_S and since(before["at"], now) < DAY_S:
             count += 1
     return count
 

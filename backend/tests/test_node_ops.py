@@ -21,7 +21,7 @@ from pathlib import Path
 
 import pytest
 
-from app.models_mgmt import node_board, node_cli, node_ops, nodes
+from app.models_mgmt import node_board, node_cli, node_ops, node_status, nodes
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
 
 CONTRACT = json.loads((Path(__file__).parent / "fixtures" / "node_agent_contract.json").read_text(encoding="utf-8"))
@@ -111,6 +111,7 @@ def _contract_day(monkeypatch):
     fake = SimpleNamespace(**{k: getattr(_time, k) for k in dir(_time) if not k.startswith("__")})
     fake.time = lambda: fixed
     monkeypatch.setattr(node_ops, "time", fake)
+    monkeypatch.setattr(node_status, "booked_for", lambda node_id: [])        # 司令塔の予約（DB を使う）は、要る試験だけで差し替える
 
 
 @pytest.fixture()
@@ -487,6 +488,12 @@ def _ticks(a, clock, wall, seconds, step=30):
     return None
 
 
+def _goes_down():
+    """頼んだ機械の応答が切れたのを、健康確認が見つける。"""
+    nodes.state("pc").healthy = False
+    run(node_ops.idle_tick())
+
+
 def test_a_machine_is_not_stopped_right_after_it_came_up(agent, clock, wall):
     """目的: 起こしてすぐ眠らせない（待ち時間を 1 分にしてあっても、起きてから 20 分は止めない）。
     評価: 偽の機械を見張りが見つけてから止めるまでの秒。対象: file:backend/app/models_mgmt/node_ops.py（_note_up・_idle_one）。
@@ -497,6 +504,7 @@ def test_a_machine_is_not_stopped_right_after_it_came_up(agent, clock, wall):
     a.node_body = {"in_use": []}
     stopped = _ticks(a, clock, wall, 40 * 60)
     assert stopped is not None and 20 * 60 <= stopped <= 20 * 60 + 60
+    _goes_down()
     assert _log_of() == [("up", "other"), ("sleep", "auto")]                 # 人が電源を入れた回と、自動で止めた回が残る
 
 
@@ -538,14 +546,59 @@ def test_a_machine_that_a_person_turned_on_is_left_alone_unless_it_tells_its_use
     assert _ticks(a, clock, wall, 2 * 3600, step=300) is None and "人が起こした" in _wait_text()[0]
     assert _log_of() == [("up", "other")]
     node_ops.log_power("pc", "wake", "here")
-    assert _ticks(a, clock, wall, 3600, step=300) is not None and _log_of()[-1] == ("sleep", "auto")
+    assert _ticks(a, clock, wall, 3600, step=300) is not None
+    _goes_down()
+    assert _log_of()[-1] == ("sleep", "auto")
 
 
 def test_a_sleep_by_hand_is_logged_but_a_reboot_is_not(agent, wall):
     a, node = agent
-    run(node_ops.power(node, "suspend"))
     run(node_ops.power(node, "reboot"))
+    _goes_down()
+    assert _log_of() == []
+    run(node_ops.power(node, "suspend"))
+    _goes_down()
     assert _log_of() == [("sleep", "hand")]
+
+
+def test_a_machine_that_only_said_yes_is_not_counted_as_asleep(agent, clock, wall):
+    """目的: 頼みを受け付けただけで眠らなかった機械を「眠った」と数えない（数えると、1 度も眠っていないのに待ち時間が延び、1 日の上限に達する）。
+    評価: 受け付けるが動き続ける機械を 24 時間見張り、頼んだ回数だけがあって眠った回数は 0、待ち時間は決めたまま、画面に理由が出る事を見る。
+      そのあと本当に応答が切れたら、頼んだ時刻で 1 回と数える。頼んだ印は、この AONEXIS が再起動しても残る（nodes.json の覚え）。
+    対象: file:backend/app/models_mgmt/node_ops.py（power・_note_up・went_down・_still_up）。根拠: 2026-12-31 の別の組の評価。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30, **AONEXIS)
+    a.node_body = {"in_use": []}
+    for _ in range(24 * 60):
+        clock["t"] += 60
+        wall["t"] += 60
+        run(node_ops.idle_tick())
+    assert len(_powers(a)) > 20 and _log_of() in ([], [("up", "other")])
+    assert node_ops.rest_view("pc")["count"] == 0 and node_ops.rest_view("pc")["wait_min"] == 30
+    assert "動いたままです" in _wait_text()[0]
+    before = len(_powers(a))
+    while len(_powers(a)) == before:
+        clock["t"] += 60
+        wall["t"] += 60
+        run(node_ops.idle_tick())
+    asked = wall["t"]
+    node_ops.reset()                                                         # 再起動
+    wall["t"] += 60
+    _goes_down()
+    assert _log_of()[-1] == ("sleep", "auto") and nodes.get("pc")["power_log"][-1]["at"] == asked
+
+
+def test_a_booking_of_the_hub_holds_the_machine_only_until_it_has_passed(agent, clock, wall, monkeypatch):
+    """目的: 司令塔の予約の直前には眠らせない。使っていない時間は数え続け、過ぎたらすぐ眠れる（1 時間ごとの予約があっても、いつまでも起きていない）。
+    評価: 使われていない機械に、司令塔の予約の理由を出し入れし、頼んだ回数を見る。対象: node_ops._idle_one・node_status.booked_for。根拠: 設計 2.2「予約」。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30, **AONEXIS)
+    a.node_body = {"in_use": []}
+    soon = ["この司令塔に、もうすぐ予約がある（9 分後）"]
+    monkeypatch.setattr(node_status, "booked_for", lambda node_id: soon)
+    assert _ticks(a, clock, wall, 50 * 60) is None and _wait_text() == soon
+    soon = []
+    assert _ticks(a, clock, wall, 120) == 30
 
 
 def test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use(agent):

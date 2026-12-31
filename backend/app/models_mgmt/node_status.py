@@ -10,10 +10,13 @@ import logging
 import platform
 import re
 import socket
+import sys
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.platforms import host
+from app.power import outside
 
 logger = logging.getLogger("control_deck.node_status")
 
@@ -21,11 +24,9 @@ SCHEMA = "controldeck-node/1"      # node-agent と同じ。形の違い（フ�
 KIND_BY_ROLE = {"llm": "chat", "embedding": "embedding", "reranker": "rerank", "asr": "asr", "tts": "tts"}
 MB = 1024 * 1024
 ON_CALL_CAPABILITIES = {"resources.acquire", "files.export"}
-HEAVY_GPU_PERCENT = 20          # AONEXIS の外の仕事（SSH を切った後も動く学習・変換など）とみなす GPU の使用率
-HEAVY_LOAD_SHARE = 0.3          # 同じく、5 分の負荷がコア数に占める割合
-HEAVY_GPU_S = 300.0             # GPU は、この長さ続いたら数える（一瞬の描画で止めない）
+HEAVY_LOAD_SHARE = 0.3          # AONEXIS の外の重い仕事とみなす、5 分の負荷がコア数に占める割合（聞かれた最初の 1 回から分かる。ほかは power/outside.py）
 SOON_S = 30 * 60                # この時間のうちに予約があれば、眠らせない
-_gpu_busy = {"since": 0.0, "seen": 0.0}
+_outside = outside.Meter()
 _SSH_SESSION = re.compile(r"sshd(-session)?: \S+@")        # つながっている間だけある、利用者ごとの sshd
 
 
@@ -126,7 +127,8 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop, _outside_work, _sleep_blockers, _soon):
+    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop,
+                  lambda: _outside_work(ours=bool(reasons)), _sleep_blockers, _soon):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
@@ -199,53 +201,75 @@ def _lent_work() -> list[str]:
     return lent.in_use()
 
 
-def _outside_work() -> list[str]:
-    """AONEXIS の知らない重い仕事。CPU は 5 分の平均の負荷、GPU は使用率が HEAVY_GPU_S 続いたとき（聞かれるたびに見るので、間が空いたら数え直す）。"""
+def _outside_work(*, ours: bool = False) -> list[str]:
+    """AONEXIS の知らない仕事（学習・変換・rsync・取得）。5 分の平均の負荷と、直近 15 分に CPU・GPU・ディスク・通信を使っていた時間を見る（power/outside.py）。
+    ours は、ほかの理由がもうあるか（AONEXIS 自身が使った分を、終わった後に外の仕事と数えない）。"""
     import psutil
 
-    reasons, cores, now = [], psutil.cpu_count() or 1, time.monotonic()
-    load = psutil.getloadavg()[1]
-    if load >= HEAVY_LOAD_SHARE * cores:
-        reasons.append(f"CPU を使う仕事が動いている（5 分の負荷 {load:.1f}）")
-    if (gpu_section()["busy_percent"] or 0) >= HEAVY_GPU_PERCENT:
-        if now - _gpu_busy["seen"] > 120:
-            _gpu_busy["since"] = now
-        _gpu_busy["seen"] = now
-        if now - _gpu_busy["since"] >= HEAVY_GPU_S:
-            reasons.append("GPU を使う仕事が動いている")
-    else:
-        _gpu_busy["seen"] = 0.0
-    return reasons
+    names = _outside.add(time.monotonic(), outside.read(), gpu_section()["busy_percent"], ours=ours)
+    if psutil.getloadavg()[1] >= HEAVY_LOAD_SHARE * (psutil.cpu_count() or 1) and "CPU" not in names:
+        names.append("CPU")
+    return [f"AONEXIS の外で、{'・'.join(names)}を使う仕事が動いている"] if names else []
 
 
 def _sleep_blockers() -> list[str]:
     names = host.sleep_blockers()
+    if names is None:
+        return ["眠りを止めている物があるかを、OS に確かめられない"]
     return [f"OS が眠りを止められている: {'・'.join(names[:4])}"] if names else []
 
 
-def _soon() -> list[str]:
-    """すぐ後の予約（ワークフロー・端末の自動操作）。控えの間と、予約を動かしていない形（部品を読み込んでいない）では数えない。"""
-    import sys
-    from datetime import datetime, timedelta, timezone
-
+def _next_booking(now: datetime, apart: timedelta = timedelta(0)) -> datetime | None:
+    """この機械の次の予約（ワークフロー・端末の自動操作）。控えの間と、予約を動かしていない形（部品を読み込んでいない）では None。
+    apart を渡すと、それ以下の間隔でくり返す物は飛ばす。"""
     from app.standby import role
 
     if not role.is_active():
-        return []
-    now, times = datetime.now(timezone.utc), []
+        return None
+    times: list[datetime | None] = []
     if "app.workflows.engine" in sys.modules:
-        times.append(sys.modules["app.workflows.engine"].next_schedule(now))
+        times.append(sys.modules["app.workflows.engine"].next_schedule(now, apart))
     if "app.terminals.automation" in sys.modules:
-        from sqlalchemy import func, select
+        from sqlalchemy import select
 
         from app.database import SessionLocal
-        from app.models import TerminalAutomationSchedule
+        from app.models import TerminalAutomationSchedule as Row
 
         with SessionLocal() as db:
-            at = db.scalar(select(func.min(TerminalAutomationSchedule.next_run_at)).where(TerminalAutomationSchedule.enabled.is_(True)))
-        times.append(at.replace(tzinfo=timezone.utc) if at is not None and at.tzinfo is None else at)
-    due = min((at for at in times if at is not None), default=None)
-    return [f"もうすぐ予約がある（{max(0, int((due - now).total_seconds() // 60))} 分後）"] if due is not None and due - now <= timedelta(seconds=SOON_S) else []
+            for at, last in db.execute(select(Row.next_run_at, Row.last_run_at).where(Row.enabled.is_(True))):
+                at, last = (value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value for value in (at, last))
+                if at is not None and not (apart and last is not None and at - last <= apart):
+                    times.append(at)
+    late = now - timedelta(seconds=SOON_S)                # とうに過ぎたのに動いていない予約（取りこぼし）を、いつまでも待たない
+    return min((at for at in times if at is not None and at >= late), default=None)
+
+
+def _due_soon(due: datetime | None, now: datetime, whose: str) -> list[str]:
+    if due is None or due - now > timedelta(seconds=SOON_S):
+        return []
+    return [f"{whose}もうすぐ予約がある（{max(0, int((due - now).total_seconds() // 60))} 分後）"]
+
+
+def _soon() -> list[str]:
+    """この機械が、すぐ後に自分で動かす予約。"""
+    now = datetime.now(timezone.utc)
+    return _due_soon(_next_booking(now), now, "")
+
+
+def booked_for(node_id: str) -> list[str]:
+    """司令塔の側: この機械（司令塔）のすぐ後の予約。眠らせようとしている機械（node_id）を使うかもしれないので、直前には眠らせない。
+    予約がその機械を使うかまでは分からない。くり返しの間隔が SOON_S 以下の物を数えると、機械がいつまでも眠れないので飛ばす
+    （本当に使うなら、早すぎた眠りとして待ち時間が延びる。power/policy.py）。"""
+    from app.standby import link
+
+    now = datetime.now(timezone.utc)
+    try:
+        daily = link.next_daily(node_id, now.timestamp())
+        times = [_next_booking(now, timedelta(seconds=SOON_S)), datetime.fromtimestamp(daily, timezone.utc) if daily else None]
+    except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す（in_use と同じ）
+        logger.warning("この司令塔の予約を確かめられません", exc_info=True)
+        return ["この司令塔の予約を確かめられない"]
+    return _due_soon(min((at for at in times if at is not None), default=None), now, "この司令塔に、")
 
 
 def _remote_desktop() -> list[str]:

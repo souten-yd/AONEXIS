@@ -16,6 +16,7 @@ from typing import Any
 from app.addons import remote
 from app.addons.lending import LendError as StandbyError
 from app.addons.remote import RemoteError
+from app.elapsed import since
 from app.models_mgmt import nodes
 from app.security import crypto, keystore
 from app.standby import incoming, peer, restart, role, same_version, snapshot, swap
@@ -428,10 +429,26 @@ def before_sleep(node_id: str) -> bool:
     """眠らせる前の 1 回を始めたら True（終わるまで眠らせない）。写せなくても、眠るのは止めない。"""
     row = _peer()
     if (row is None or row["node"] != node_id or row.get("state") != "approved" or not role.settings()["before_sleep"] or not role.is_active()
-            or time.time() - max(_last_copy(), _asked) < AFTER_WORK_GAP):
+            or min(since(_last_copy(), time.time()), since(_asked, time.time())) < AFTER_WORK_GAP):
         return False
     start("眠らせる前")
     return True
+
+
+def _daily_at(now: float) -> float:
+    """毎日の写しの、今日の時刻（決めていなければ 0）。"""
+    if not (daily := role.settings()["daily"]):
+        return 0.0
+    hour, minute = map(int, daily.split(":"))
+    return datetime.fromtimestamp(now).replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
+
+
+def next_daily(node_id: str, now: float) -> float | None:
+    """この機械を起こして写す、次の時刻（決めていない・控えでない機械は None）。その直前に眠らせないために読む（node_status.booked_for）。"""
+    row, wanted = _peer(), _daily_at(now)
+    if row is None or row["node"] != node_id or row.get("state") != "approved" or not wanted:
+        return None
+    return wanted if wanted > now else wanted + 86400
 
 
 def start(why: str) -> None:
@@ -449,19 +466,16 @@ def start(why: str) -> None:
 def _due(now: float, awake: bool) -> str:
     """いま自分から写す理由（無ければ空）。"""
     global _after_work
-    rules, last = role.settings(), _last_copy()
-    if now - _asked < RETRY_AFTER:
+    rules, last = role.settings(), since(_last_copy(), now)
+    if since(_asked, now) < RETRY_AFTER:
         return ""
-    if rules["daily"]:
-        hour, minute = map(int, rules["daily"].split(":"))
-        wanted = datetime.fromtimestamp(now).replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
-        if last < wanted <= now < wanted + 3600:
-            return "決めた時刻"                             # 寝ていれば起こす
+    if (wanted := _daily_at(now)) and wanted <= now < wanted + 3600 and last > now - wanted:
+        return "決めた時刻"                                 # 寝ていれば起こす
     if not awake:
         return ""
-    if rules["interval_min"] and now - last >= rules["interval_min"] * 60:
+    if rules["interval_min"] and last >= rules["interval_min"] * 60:
         return "決めた間隔"
-    if rules["after_work"] and _after_work and now - last >= AFTER_WORK_GAP:
+    if rules["after_work"] and _after_work and last >= AFTER_WORK_GAP:
         _after_work = False
         return "仕事が終わった"
     return ""

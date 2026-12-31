@@ -92,3 +92,15 @@ def test_the_log_keeps_only_the_latest_rows_and_ignores_broken_ones():
         log = policy.note(log, NOW + index, "sleep", "auto")
     assert len(log) == policy.LOG_KEEP and log[-1] == {"at": NOW + 39, "what": "sleep", "by": "auto"}
     assert policy.auto_sleeps([{"what": "sleep"}, None, {"at": NOW, "what": "sleep", "by": "auto"}], NOW) == 1
+
+
+def test_records_from_the_future_do_not_hold_the_machine_awake():
+    """目的: 時計が進んでいた間の記録で、機械が何日も眠れなくならない。
+    評価: 30 日先の「止めた」を 12 件並べて、回数に入らず、決めた待ち時間で止まる事を見る。数分の揺れなら、今までどおり数える。
+    対象: file:backend/app/power/policy.py, file:backend/app/elapsed.py。根拠: 2026-12-31 の別の組の評価（時計が戻ると、追いつくまで上限のまま）。"""
+    ahead = [{"at": NOW + 30 * 86400 + i, "what": "sleep", "by": "auto"} for i in range(12)]
+    rest = _decide(ahead)
+    assert rest.sleep and rest.count == 0 and rest.wait_min == 30
+    assert _decide([{"at": NOW + 60 + i, "what": "sleep", "by": "auto"} for i in range(12)]).count == 12
+    back = [{"at": NOW + 5000, "what": "sleep", "by": "auto"}, {"at": NOW - 100, "what": "wake", "by": "here"}]       # 眠っている間に時計が戻った
+    assert policy.early_wakes(back, NOW) == 0
