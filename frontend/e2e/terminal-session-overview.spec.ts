@@ -50,19 +50,19 @@ test("Terminal overview identifies the foreground program, directory, and live s
     }), { timeout: 10_000 }).toBe("LIVE");
     await page.evaluate(() => {
       const target = window as typeof window & { __controlDeckTerminalTest?: { sendInputForTest: (value: string) => void } };
-      target.__controlDeckTerminalTest?.sendInputForTest("cd /tmp && sleep 30\r");
+      target.__controlDeckTerminalTest?.sendInputForTest("cd /usr && sleep 30\r");
     });
     await expect.poll(() => page.evaluate(async (id) => {
       const response = await fetch("/api/v1/terminals", { credentials: "same-origin" });
       const sessions = (await response.json() as { sessions: Array<{ id: string; program: string; cwd: string; workload: string }> }).sessions;
       const current = sessions.find((item) => item.id === id);
       return current ? `${current.program}|${current.cwd}|${current.workload}` : "missing";
-    }, sessionId)).toBe("sleep|/tmp|running");
+    }, sessionId)).toBe("sleep|/usr|running");
     await expect(page.getByText("Foreground sleep", { exact: true })).toBeVisible();
     await page.getByRole("button", { name: "ターミナルを閉じる" }).click();
     const runningCard = page.getByRole("listitem").filter({ hasText: `#${sessionId.slice(0, 6)}` });
     await expect(runningCard).toContainText("sleep");
-    await expect(runningCard).toContainText("/tmp");
+    await expect(runningCard).toContainText("/usr");
     await expect(runningCard).toContainText("Foreground active");
     // 一覧は 30167f2 で詰めた形（「最終活動」「作成」の見出しは無い）。カードが Connect ごと幅に収まることを見る。
     const fits = await runningCard.evaluate((card) => {
