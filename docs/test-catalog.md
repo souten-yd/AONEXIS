@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 582 ファイル、7084 テスト（目的の未記入 7 ファイル）
+- backend: 582 ファイル、7085 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、730 テスト
 
 ## backend（backend/tests）
@@ -1125,6 +1125,7 @@
 目的: 目的: チャットの音声入力（ASR）が、エンジンの選択・言語の振り分け・無音の拒否・反復の整理を正しく行うこと。 評価: 選んだエンジンを先に試し、未導入なら入っているものに回す。既定は Haas で、失敗しても whisper で止めない。英語選択は日本語エンジンへ回さない。日英は区切りごとの言語で振り分ける。VAD で声が無い区切りは文字にせず控えにも回さない。反復は畳む。非音声は拒否。導入 Job は動作中は再利用される。 対象: feature:speech, feature:workflows, file:backend/app/workflows/asr.py
 
 - `test_asr_status_reports_reusable_runtime`
+- `test_asr_status_haas15_and_fallback` — 目的: マイク開始時に選択中の Haas v1.5 と実際に使えるエンジンを正しく表示する。
 - `test_asr_install_job_is_reused_while_running`
 - `test_asr_transcribe_converts_and_cleans_temp`
 - `test_asr_transcribe_rejects_non_audio`
@@ -12026,7 +12027,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7814・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 840・試験 7815・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
