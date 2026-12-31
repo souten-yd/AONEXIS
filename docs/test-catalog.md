@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7604 テスト（目的の未記入 7 ファイル）
+- backend: 616 ファイル、7605 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、779 テスト
 
 ## backend（backend/tests）
@@ -10195,6 +10195,7 @@
 - `test_a_process_stuck_with_the_gil_leaves_its_stack_when_it_is_aborted` — 目的: C の処理が GIL を握ったまま止まっても、止まった場所が残る（2026-12-18 の 2 回は、stack なしで落とされた）。
 - `test_nothing_reads_the_stacks_on_a_timer` — 目的: 時限の書き出し（faulthandler.dump_traceback_later）を、本体に戻さない。GIL を取らずに動いている thread を読むので、まれに
 - `test_the_stall_watcher_records_a_blocked_loop_and_ends_when_told` — 目的: 塞がった loop の記録は残り、loop が終わったら見張りも終わる（残ると、終わった loop を「止まった」と書き続ける）。
+- `test_work_that_rests_while_standby_is_not_counted_as_stopped` — 目的: 控えになった機械が、休んでいる仕事のせいで落とされない。
 
 ### backend/tests/test_web_browser.py
 
@@ -12800,7 +12801,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 881・試験 8383・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
+- 試験ファイル 881・試験 8384・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 423 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13233,7 +13234,7 @@
 |---|---|---|
 | `addons` | 38 | 36 |
 | `ai-resources` | 9 | 13 |
-| `alerts` | 2 | 17 |
+| `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 66 |
@@ -13265,11 +13266,11 @@
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 6 | 4 |
+| `standby` | 6 | 5 |
 | `system` | 6 | 15 |
 | `terminal` | 11 | 9 |
 | `web-egress` | 3 | 19 |
-| `workflows` | 36 | 96 |
+| `workflows` | 36 | 97 |
 
 試験の無い機能: なし
 

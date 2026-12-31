@@ -26,6 +26,11 @@ def beat(name: str) -> None:
     _heartbeats[name] = time.monotonic()
 
 
+def rest(name: str) -> None:
+    """止めた仕事（控えになった・終わる）の心拍を消す。残すと、休んでいるのを「停止」と数えて、本体が落とされる。"""
+    _heartbeats.pop(name, None)
+
+
 def heartbeat_age(name: str) -> float | None:
     ts = _heartbeats.get(name)
     return None if ts is None else time.monotonic() - ts

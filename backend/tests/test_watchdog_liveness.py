@@ -145,3 +145,40 @@ def test_the_stall_watcher_records_a_blocked_loop_and_ends_when_told(monkeypatch
     stop.set()
     watcher.join(5)
     assert "most recent call first" in said and not watcher.is_alive()
+
+
+def test_work_that_rests_while_standby_is_not_counted_as_stopped(monkeypatch):
+    """目的: 控えになった機械が、休んでいる仕事のせいで落とされない。
+    評価: 表の間は心拍があり、控えになると心拍が消えて「起動待ち」（健全）になる。
+    対象: file:backend/app/parts.py, file:backend/app/maintenance/watchdog.py
+    根拠: 2027-01-01 司令塔を移した直後、控えになった機械が「アラート評価が 135 秒停止」で systemd に落とされ、起動し直した。"""
+    from app import parts
+    from app.standby import role
+
+    active = [True]
+    monkeypatch.setattr(role, "is_active", lambda: active[0])
+    monkeypatch.setattr(role, "frozen", lambda: False)
+
+    async def work() -> None:
+        watchdog.beat("alerts")
+        await asyncio.Event().wait()
+
+    async def scene() -> None:
+        task = asyncio.create_task(parts._pulsed("alerts")(work))
+        async with asyncio.timeout(5):
+            while watchdog.heartbeat_age("alerts") is None:
+                await asyncio.sleep(0.01)
+            active[0] = False
+            for _loop, event in list(role._waiting):
+                event.set()
+            while watchdog.heartbeat_age("alerts") is not None:
+                await asyncio.sleep(0.01)
+        assert watchdog._check_alerts() == (True, "起動待ち")
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+    watchdog.rest("alerts")
+    asyncio.run(scene())
+    made = {row.where: row.make for row in parts.LOOPS}
+    for where in ("app.alerts.engine:alert_loop", "app.workflows.engine:scheduler_loop"):
+        assert "_pulsed" in made[where].__qualname__
