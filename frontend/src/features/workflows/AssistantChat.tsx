@@ -1001,6 +1001,14 @@ export default function AssistantChat() {
   // 会話を作る間と、ファイルとファイルの間は、一覧にまだ「送信中」が無い。その間に送ると添付が抜けるので、始めから終わりまでを数える。
   const attachingRef = useRef(0);
   const attachFiles = async (files: File[]) => {
+    if (attachingRef.current) {
+      show("アップロードが終わってから追加してください", "error");
+      return;
+    }
+    if (attachments.length + files.length > 8) {
+      show(`添付は1回に8件までです。今回の${files.length}件は追加していません（残り${8 - attachments.length}件）。`, "error");
+      return;
+    }
     attachingRef.current += 1;
     try { await attachEach(files); } finally { attachingRef.current -= 1; }
   };
@@ -1013,7 +1021,7 @@ export default function AssistantChat() {
       show(e instanceof Error ? e.message : "会話の作成に失敗しました", "error");
       return;
     }
-    for (const [index, file] of files.slice(0, 8).entries()) {
+    for (const [index, file] of files.entries()) {
       const tempId = `up-${Date.now()}-${index}-${file.name}`;
       const isImage = file.type.startsWith("image/");
       const isArchive = ARCHIVE_RE.test(file.name);
@@ -1038,7 +1046,7 @@ export default function AssistantChat() {
         });
         if (!response.ok) throw new Error((response.body as { detail?: string } | null)?.detail ?? `アップロード失敗 (${response.status})`);
         const data = response.body as { kind: "image" | "document" | "archive"; id: string; name: string; chunks?: number; files?: number; note?: string };
-        setAttachments((prev) => prev.map((a) => (a.id === tempId ? { id: data.id, name: data.name, kind: data.kind, status: "ready", preview: a.preview, files: data.files } : a)));
+        setAttachments((prev) => prev.filter((a) => a.id !== data.id).map((a) => (a.id === tempId ? { id: data.id, name: data.name, kind: data.kind, status: "ready", preview: a.preview, files: data.files } : a)));
         if (data.kind === "document") show(data.note || `「${data.name}」を会話の資料として登録しました（${data.chunks ?? 0}チャンク）`);
         if (data.kind === "archive") {
           // 圧縮ファイルは OpenCode がプロジェクトへ展開して使う（2026-11-18 利用者の依頼）
@@ -1458,6 +1466,7 @@ export default function AssistantChat() {
     setGenStats(null);
     let buildContinues = false;
     const userMsg: Msg = { role: "user", content: text, images: readyImages.map((a) => a.preview ?? "").filter(Boolean),
+      documents: readyDocuments.map((a) => a.name),
       archives: readyArchives.map((a) => a.name) };
     append(userMsg);
     try {
@@ -2606,13 +2615,13 @@ export default function AssistantChat() {
             onSendNow={() => void sendQueuedNow()} onClear={() => void clearQueued()}
             canSteer={canSteer} onSteer={(id) => void steerQueued(id)} />}
           {attachments.length > 0 && (
-            <div className="mb-1.5 flex flex-wrap gap-1.5">
+            <div aria-label="今回の添付" className="mb-1.5 flex max-h-[30dvh] flex-wrap gap-1.5 overflow-y-auto">
               {attachments.map((a) => (
                 <span key={a.id} className="relative flex items-center gap-1.5 overflow-hidden rounded-full border border-zinc-200 bg-white py-1 pl-2.5 pr-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
                   {a.preview
                     ? <img src={a.preview} alt="" className="h-6 w-6 shrink-0 rounded object-cover" />
                     : <span aria-hidden>{a.kind === "image" ? "🖼️" : a.kind === "archive" ? "📦" : "📄"}</span>}
-                  <span className="max-w-[10rem] truncate">{a.name}</span>
+                  <span className="min-w-0 max-w-[16rem] [overflow-wrap:anywhere]">{a.name}</span>
                   {a.status === "uploading" ? (
                     <span className="flex shrink-0 items-center gap-1 pr-1.5 tabular-nums text-zinc-500"
                       role="progressbar" aria-label={`${a.name}を送信中`} aria-valuemin={0} aria-valuemax={100}

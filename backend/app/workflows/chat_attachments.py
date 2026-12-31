@@ -213,6 +213,19 @@ def _document_brief(conv_id: str, limit: int = 1500, *, ids: list[str], before_a
         return ""
 
 
+def _sent_document_names(conv_id: str, ids: list[str]) -> list[str]:
+    """送信済みの表示用。今回の会話で選んだ資料の名前だけを添付順に残す。"""
+    from app.workflows import pdf_import
+
+    names = []
+    for key in dict.fromkeys(ids):
+        if _TEXT_ATTACHMENT_RE.fullmatch(key):
+            names.extend(name for name, _ in _selected_texts(conv_id, [key], None))
+        elif re.fullmatch(r"[0-9a-f]{16}", key):
+            names.extend(item["name"] for item in pdf_import.saved(_documents_dir(conv_id), ids=[key]))
+    return names
+
+
 def _document_names(conv_id: str, ids: list[str], before_access) -> str:
     from app.workflows import pdf_import
 

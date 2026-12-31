@@ -972,3 +972,41 @@ def test_deep_progress_available_in_message_snapshot_without_socket(admin_client
             release.set()
     finally:
         release.set()
+
+
+def test_sent_document_names_survive_reload_in_selection_order(admin_client, monkeypatch):
+    """画像と混在した PDF・同名テキストを履歴に残し、未選択と別会話の名前を含めない。"""
+    from app.workflows import chat_persist as cp, pdf_import
+
+    async def register(*args, **kwargs):
+        return {}
+
+    async def fake_job(job, assistant_id, conv_id, history, params):
+        return {"assistant_message_id": assistant_id}
+
+    monkeypatch.setattr(cp, "register_chat_document", register)
+    monkeypatch.setattr(cp, "_run_chat_job", fake_job)
+    api = "/api/v1/chat/conversations"
+    conv, other = [admin_client.post(api, headers=CSRF_HEADERS).json()["id"] for _ in range(2)]
+
+    def upload(name, data, mime="text/plain"):
+        result = admin_client.post(f"{api}/{conv}/attachments", headers=CSRF_HEADERS,
+                                   files={"file": (name, data, mime)})
+        assert result.is_success, result.text
+        return result.json()["id"]
+
+    a = upload("一覧.txt", b"first")
+    b = upload("一覧.txt", b"second")
+    upload("対象外.txt", b"not selected")
+    image = upload("写真.png", b"\x89PNG\r\n\x1a\nfake", "image/png")
+    pdf = pdf_import.save(cp._documents_dir(conv), "仕様.pdf", b"pdf", "abc", 1)
+    foreign = pdf_import.save(cp._documents_dir(other), "別の会話.pdf", b"other", "xyz", 1)
+    sent = admin_client.post(f"{api}/{conv}/send", headers=CSRF_HEADERS, json={
+        "content": "確認", "model": "test", "base_url": "http://127.0.0.1:8123/v1",
+        "attachments": [a, image, pdf, b, foreign, "../invalid", pdf],
+    })
+    assert sent.status_code == 201, sent.text
+    messages = admin_client.get(f"{api}/{conv}/messages").json()["messages"]
+    meta = next(m for m in messages if m["role"] == "user")["meta"]
+    assert meta["documents"] == ["一覧.txt", "仕様.pdf", "一覧.txt"]
+    assert meta["attachments"] == [image]

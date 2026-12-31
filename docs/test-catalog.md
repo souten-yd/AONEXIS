@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 582 ファイル、7085 テスト（目的の未記入 7 ファイル）
-- E2E: 258 spec、730 テスト
+- backend: 582 ファイル、7086 テスト（目的の未記入 7 ファイル）
+- E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
 
@@ -1231,6 +1231,7 @@
 - `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
 - `test_context_usage_survives_live_websocket_events`
 - `test_deep_progress_available_in_message_snapshot_without_socket`
+- `test_sent_document_names_survive_reload_in_selection_order` — 画像と混在した PDF・同名テキストを履歴に残し、未選択と別会話の名前を含めない。
 
 ### backend/tests/test_chat_queue.py
 
@@ -10298,6 +10299,7 @@
 - in auto, when the model hands the work to OpenCode the answer becomes an OpenCode answer
 - with OpenCode chosen, an attached image is sent to OpenCode, and a model that cannot read images says so
 - only explicitly selected PDFs travel with chat send and queue
+- mixed document names stay visible after sending and reload (${width}px)
 
 ### frontend/e2e/assistant-plus-menu.spec.ts
 
@@ -12027,7 +12029,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7815・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 840・試験 7817・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

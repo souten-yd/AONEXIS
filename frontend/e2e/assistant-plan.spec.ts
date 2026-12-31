@@ -408,3 +408,58 @@ test("only explicitly selected PDFs travel with chat send and queue", async ({ p
   await expect.poll(() => queued.length).toBe(1);
   expect(queued[0]).toMatchObject({ mode: "chat", attachments: [ids[2]] });
 });
+
+for (const width of [320, 1280]) {
+  test(`mixed document names stay visible after sending and reload (${width}px)`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await page.setViewportSize({ width, height: 800 });
+    await establishSession(page, context);
+    const { sent } = await mock(page);
+    const names = ["一覧.txt", "2026-12-31_長い名前の資料_製品仕様書_第2版_改訂.pdf", "一覧.txt"];
+    const ids = ["1".repeat(16) + ".text", "2".repeat(16), "3".repeat(16) + ".text"];
+    let count = 0;
+    await page.route(/\/chat\/conversations\/p1\/attachments$/, (route) => {
+      const i = count++;
+      return route.fulfill({ status: 201, json: { kind: "document", id: ids[i], name: names[i] } });
+    });
+    await page.routeWebSocket(/\/chat\/messages\/[^/]+\/stream/, (ws) => {
+      ws.send(JSON.stringify({ type: "delta", content: "確認中" }));
+    });
+    await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "p1"));
+    await page.goto("/assistant");
+    const shell = page.locator("[data-assistant-shell]");
+    await expect(shell.getByText("作りました")).toBeVisible();
+    await shell.locator("[data-assistant-plus]").click();
+    await page.locator('[data-mode-option="chat"]').click();
+    const picker = shell.locator('input[type="file"]');
+    const files = names.map((name, i) => ({
+      name, mimeType: name.endsWith(".pdf") ? "application/pdf" : "text/plain", buffer: Buffer.from(String(i)),
+    }));
+    await picker.setInputFiles(files);
+    await expect(shell.getByLabel("今回の添付", { exact: true }).getByRole("button")).toHaveCount(3);
+    await picker.setInputFiles([...files, ...files]);
+    await expect(page.getByText(/今回の6件は追加していません/)).toBeVisible();
+    expect(count).toBe(3);
+    const input = shell.locator("[data-assistant-input]");
+    await input.fill("この資料を確認してください");
+    await input.press("Enter");
+    const labels = shell.getByLabel("送った資料");
+    await expect(labels.getByText("一覧.txt")).toHaveCount(2);
+    await expect(labels.getByText(names[1])).toBeVisible();
+    await expect.poll(() => sent.length).toBe(1);
+    expect(sent[0].attachments).toEqual(ids);
+    await page.route(/\/chat\/conversations\/p1\/messages$/, (route) => route.fulfill({ json: {
+      conversation: { id: "p1", title: "資料" },
+      messages: [msg("u1", "user", "この資料を確認してください", { documents: names }), msg("a1", "assistant", "確認しました")],
+    } }));
+    await page.reload();
+    await expect(shell.getByText("確認しました")).toBeVisible();
+    await expect(labels.getByText("一覧.txt")).toHaveCount(2);
+    await expect(labels.getByText(names[1])).toBeVisible();
+    expect(await labels.evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.screenshot({ path: `test-results/attachments-${width}-${colorScheme}.png` });
+    }
+  });
+}

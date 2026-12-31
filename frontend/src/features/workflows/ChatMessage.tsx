@@ -395,15 +395,16 @@ export function MessageBubble({
     return (
       <div className="flex min-w-0 justify-end">
         <div className="flex min-w-0 max-w-[85%] flex-col items-end gap-1.5">
-          {msg.archives && msg.archives.length > 0 && (
-            <div className="flex flex-wrap justify-end gap-1.5" aria-label="送った圧縮ファイル">
-              {msg.archives.map((name) => (
-                <span key={name} className="flex max-w-full items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
-                  <span aria-hidden>📦</span><span className="min-w-0 truncate">{name}</span>
+          {[{ names: msg.documents, label: "送った資料", icon: "📄" },
+            { names: msg.archives, label: "送った圧縮ファイル", icon: "📦" }].map(({ names, label, icon }) => names && names.length > 0 && (
+            <div key={label} className="flex max-w-full flex-wrap justify-end gap-1.5" aria-label={label}>
+              {names.map((name, index) => (
+                <span key={index} className="flex max-w-full items-center gap-1 rounded-full border border-zinc-200 bg-white px-2.5 py-1 text-[11px] text-zinc-600 dark:border-zinc-700 dark:bg-zinc-900 dark:text-zinc-300">
+                  <span aria-hidden>{icon}</span><span className="min-w-0 [overflow-wrap:anywhere]">{name}</span>
                 </span>
               ))}
             </div>
-          )}
+          ))}
           {msg.images && msg.images.length > 0 && (
             <div className="flex flex-wrap justify-end gap-1.5">
               {msg.images.map((src) => (
