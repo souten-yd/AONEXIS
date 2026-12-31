@@ -1187,7 +1187,7 @@ async def gateway_chat(request: Request):
         await _gate(request)
     token = _usage_begin(_is_background(request))
     try:
-        response = await _gateway_chat(request)
+        response = await _answer_or_hold(request)
     except BaseException:
         _usage_end(token)
         if chain is not None:
@@ -1226,6 +1226,12 @@ async def gateway_chat(request: Request):
     return response
 
 
+def _model_gone(alias: str, exc: Exception) -> HTTPException:
+    """転送の途中でモデルの側が切れた（止めた・落ちた）。理由の分からない 500 にしない。"""
+    logger.warning("モデル %s との接続が答えの途中で切れました: %s", alias, type(exc).__name__)
+    return HTTPException(status_code=502, detail=f"モデル {alias} が答えの途中で止まりました。もう一度送ってください")
+
+
 async def _retry_after_connect_failure(alias: str) -> bool:
     """P1: 使い回した一覧が古くて接続に失敗したとき、一覧を捨てて起動の確認をやり直す（1 要求につき 1 回だけ呼ぶ）。
 
@@ -1237,6 +1243,123 @@ async def _retry_after_connect_failure(alias: str) -> bool:
     local_llm.invalidate_instances()
     logger.warning("転送先へ接続できないため、一覧を引き直して 1 回だけやり直します: model=%s", alias)
     return bool(await local_llm.ensure_ready(alias, timeout_seconds=420))
+
+
+# 答えの頭（ヘッダー）を待つ時間。これより長くかかるストリームの要求には先に 200 を返し、待ちの合図を流す。
+# OpenAI 互換のクライアントは頭が来ないと打ち切って送り直す（OpenCode は 300 秒）。大きいモデルの起動・順番待ち・
+# 長い入力の読み込みはそれを超えるので、送り直しが列に積まれ、いつまでも答えが返らなかった（2026-12-31）。
+HOLD_AFTER_SEC = 45.0
+HOLD_EVERY_SEC = 10.0
+
+
+def _hold_error(status: int, detail: object) -> bytes:
+    """200 を返した後の失敗。空の応答に見せず、OpenAI 互換の error の塊として流す。"""
+    error = detail.get("error") if isinstance(detail, dict) and isinstance(detail.get("error"), dict) else None
+    error = error or {"message": detail if isinstance(detail, str) else json.dumps(detail, ensure_ascii=False),
+                      "type": "server_error" if status >= 500 else "invalid_request_error"}
+    return ("data: " + json.dumps({"error": {**error, "code": error.get("code") or status}}, ensure_ascii=False)
+            + "\n\n").encode()
+
+
+async def _client_left(request: Request) -> None:
+    """相手が切るまで待つ。is_disconnected() は middleware の下では切断後も False のままなので、受け口そのものを待つ。"""
+    try:
+        while (await request.receive())["type"] != "http.disconnect":
+            pass
+    except Exception:  # noqa: BLE001 - 読めない受け口を「切れた」とはみなさない
+        await asyncio.Event().wait()
+
+
+_cleanups: set[asyncio.Task] = set()
+
+
+def _dropper(task: asyncio.Task):
+    """転送を取り消し、接続・GPU の借り受け・順番の枠を返す後始末。何度呼んでも 1 回だけ走る。
+
+    切断の後の応答は、終わるまで繰り返し取り消される。後始末がその取り消しを受けると、途中で止まって借り受けが残り、
+    以後の載せ替えがずっと待つので、別の task で最後まで動かす。
+    """
+    cleaning: asyncio.Task | None = None
+
+    async def clean() -> None:
+        if not task.done():
+            task.cancel()
+        await asyncio.wait((task,))
+        if not task.cancelled() and task.exception() is None and (after := task.result().background) is not None:
+            await after()
+
+    async def drop() -> None:
+        nonlocal cleaning
+        if cleaning is None:
+            cleaning = asyncio.create_task(clean())
+            _cleanups.add(cleaning)
+            cleaning.add_done_callback(_cleanups.discard)
+        await asyncio.shield(cleaning)
+
+    return drop
+
+
+async def _answer_or_hold(request: Request):
+    """_gateway_chat を動かす。答えの頭が HOLD_AFTER_SEC で来ないストリームの要求は、合図を流しながら待つ。
+
+    待っている間に相手が切ったら転送も取り消す（切れた要求のためにモデルを動かし続けない）。
+    別の機械から回ってきた要求は先送りしない。手前の機械が「だめなら次の機械へ」を選べるよう、失敗は状態の番号で返す。
+    """
+    from app.models_mgmt import node_router
+
+    try:
+        payload = await request.json()          # 本文は Request が覚えるので、中でもう一度読める
+        stream = isinstance(payload, dict) and bool(payload.get("stream"))
+    except ValueError:
+        stream = False                          # 形の誤りは中で 400 にする
+    task = asyncio.create_task(_gateway_chat(request))
+    left = asyncio.create_task(_client_left(request))
+    drop = _dropper(task)
+    try:
+        await asyncio.wait((task, left), return_when=asyncio.FIRST_COMPLETED,
+                           timeout=HOLD_AFTER_SEC if stream and not node_router.is_relayed(request) else None)
+        if task.done():
+            return await task
+        if left.done():
+            raise HTTPException(status_code=499, detail="クライアントが切断しました")
+    except BaseException:
+        await drop()
+        raise
+    finally:
+        left.cancel()
+
+    async def held():
+        try:
+            while not task.done():
+                yield b": waiting\n\n"          # SSE の注釈。中身としては読まれない
+                await asyncio.wait((task,), timeout=HOLD_EVERY_SEC)
+            try:
+                response = await task
+            except HTTPException as exc:
+                yield _hold_error(exc.status_code, exc.detail)
+                return
+            except Exception as exc:  # noqa: BLE001 - 200 を返した後なので、500 の代わりに理由を流す
+                logger.exception("待たせた要求に答えられませんでした")
+                yield _hold_error(500, f"モデルが答えられませんでした（{type(exc).__name__}）")
+                return
+            if isinstance(response, StreamingResponse):
+                async for chunk in response.body_iterator:
+                    yield chunk
+                return
+            try:
+                detail = json.loads(response.body)
+            except ValueError:
+                detail = "モデルの答えを読めませんでした"
+            yield _hold_error(response.status_code, detail)
+        finally:
+            await drop()
+
+    # 本文が一度も流れずに切れたときも、応答の終わりで必ず返す。
+    return StreamingResponse(held(), media_type="text/event-stream", background=BackgroundTask(drop))
+
+
+# 答えの終わりの印。どれも無いまま閉じたら、モデルが途中で止まっている。
+_STREAM_END = re.compile(rb'\[DONE\]|"finish_reason"\s*:\s*"|"error"\s*:')
 
 
 async def _gateway_chat(request: Request):
@@ -1393,9 +1516,13 @@ async def _gateway_chat(request: Request):
                     upstream = await client.send(
                         client.build_request("POST", target, json=payload, headers=headers), stream=True,
                     )
-        except (Exception, asyncio.CancelledError):
-            await client.aclose()
-            await release_all()
+        except (Exception, asyncio.CancelledError) as exc:
+            try:
+                await client.aclose()
+            finally:
+                await release_all()
+            if isinstance(exc, httpx.TransportError):
+                raise _model_gone(alias, exc) from exc
             raise
         if upstream.status_code >= 400:
             body = await upstream.aread()
@@ -1423,9 +1550,12 @@ async def _gateway_chat(request: Request):
                                       wait_ms=chain_ms(), swapped=swapped)
             pending = bytearray()
             usage = None
+            tail, ended = b"", False
             try:
                 async for chunk in upstream.aiter_bytes():
-                    if first and chunk:
+                    ended = ended or bool(_STREAM_END.search(tail + chunk))
+                    tail = chunk[-32:]
+                    if first and chunk and (not chunk.startswith(b":") or b"\ndata:" in chunk):   # 注釈（読み込みの進み）は最初の答えではない
                         record_first_token(started_at)
                         first = False
                         note_first_token(started_at)
@@ -1435,6 +1565,12 @@ async def _gateway_chat(request: Request):
                     except Exception:  # noqa: BLE001 - display only
                         pass
                     yield chunk
+                if not ended:
+                    raise httpx.RemoteProtocolError("答えの終わりの印がありません")
+            except httpx.TransportError as exc:
+                # 頭（200）を返した後にモデルが止まった・落ちた。空の答えに見せると、相手は同じ要求を送り直し続ける。
+                gone = _model_gone(alias, exc)
+                yield _hold_error(gone.status_code, gone.detail)
             finally:
                 live_stats.end(timing, usage, timing.timings)
                 clear_stream_phase()
@@ -1471,6 +1607,8 @@ async def _gateway_chat(request: Request):
                         if not await _retry_after_connect_failure(alias):
                             raise
                         upstream = await client.post(target, json=payload, headers=headers)
+        except httpx.TransportError as exc:
+            raise _model_gone(alias, exc) from exc
         finally:
             try:
                 body = upstream.json() if upstream is not None and upstream.status_code < 400 else {}

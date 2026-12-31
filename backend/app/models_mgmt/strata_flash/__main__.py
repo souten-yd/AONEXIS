@@ -61,7 +61,9 @@ def prepare(model: str, fetch: bool) -> None:
         if not {"avx2", "f16c", "fma"} <= flags:
             raise RuntimeError("Flash の GGUF には AVX2・F16C・FMA が必要です")
     if not flash.binary().is_file():
-        if not fetch:
+        # 本体の更新でエンジンの版が変わると、前に準備した人でも「画面から起動して」と断られ、会話から使えなくなった。
+        # 前の版があれば利用者は準備を済ませているので、同じ配布元から作り直す（重みは取り直さない）。
+        if not fetch and not any(flash.binary().parent.parent.glob("*/" + flash.binary().name)):
             raise RuntimeError("モデル画面から Flash を起動してエンジンを準備してください")
         build()
     if fetch:
