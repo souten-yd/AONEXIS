@@ -262,7 +262,7 @@ def _write(items: dict[str, dict]) -> None:
 
 
 def _running(alias: str) -> bool:
-    return sd.query_status(_unit(alias))["status"] in ("RUNNING", "STARTING")
+    return cr.process_running(_unit(alias))
 
 
 def _any_running() -> bool:

@@ -29,6 +29,7 @@ from app.models_mgmt import strata_gateway as gw
 from app.models_mgmt.resource_provider import own_requests, provider
 from app.platforms import host as machine
 from app.platforms.base import Memory
+from app.resources import pressure
 from tests.test_splash_runtime import ALIAS, engine, host  # noqa: F401 - fixture
 
 
@@ -327,13 +328,19 @@ def test_split_files_and_released_weights_are_counted(world, monkeypatch, tmp_pa
     for index in (1, 2, 3):
         (tmp_path / f"m-{index:05d}-of-00003.gguf").write_bytes(b"x" * 100)
     item = {"model_path": str(tmp_path / "m-00001-of-00003.gguf")}
-    monkeypatch.setattr(machine, "memory", lambda: Memory(total=1000, available=400), raising=False)
-    monkeypatch.setattr(splash, "_weights_bytes", {ALIAS: 90})
+    keep, limit = pressure.reserve(), splash.start_bytes(splash._read()[ALIAS])      # 載せてよいのは、常駐の取り分を引いた残り
+
+    def free(size):
+        monkeypatch.setattr(machine, "memory", lambda: Memory(total=1 << 40, available=keep + size), raising=False)
+
+    free(400)
     monkeypatch.setattr(splash, "_status", {ALIAS: (0.0, {"released": False})})
     assert not large_model_lifecycle._crowds_splash(item, ALIAS)                # 345 <= 400
     monkeypatch.setattr(splash, "_status", {ALIAS: (0.0, {"released": True})})
-    assert large_model_lifecycle._crowds_splash(item, ALIAS)                    # 345 + 90 > 400
-    monkeypatch.setattr(machine, "memory", lambda: Memory(total=1000, available=200), raising=False)
+    assert large_model_lifecycle._crowds_splash(item, ALIAS)                    # 345 + 上限 > 400
+    free(limit + 400)
+    assert not large_model_lifecycle._crowds_splash(item, ALIAS)
+    free(200)
     monkeypatch.setattr(splash, "_status", {})
     assert large_model_lifecycle._crowds_splash(item, ALIAS)                    # 1 つ目の 100 だけでは決めない
 

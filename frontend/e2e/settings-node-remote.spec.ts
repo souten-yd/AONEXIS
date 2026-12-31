@@ -14,7 +14,7 @@ const base = { kind: "linux", trust: "home_lan", effective_trust: "home_lan", tr
 const state = {
   local: { ...base, id: "local", name: "この機械", status: "up" },
   nodes: [
-    { ...base, id: "game", name: "ゲーム用 PC", status: "up", remote: { paired: true, reason: "", agent: true, agent_version: "0.5.1", alerts: 1 } },
+    { ...base, id: "game", name: "ゲーム用 PC", status: "up", remote: { paired: true, reason: "", agent: true, agent_version: "0.5.1", alerts: 1, role: "primary" } },
     { ...base, id: "plain", name: "未ペアの機械", status: "up", remote: { paired: false, reason: "ペアしていません", agent: true, agent_version: "0.1.0", alerts: 0 } },
   ],
   settings: { chat_main_node: "" }, decisions: [],
@@ -50,6 +50,12 @@ for (const width of [1280, 320]) {
       await expect(row.getByText("代理 0.5.1")).toBeVisible();                 // (a)
       await expect(row.getByText("要対応 1")).toBeVisible();
       await expect(row.getByText("使える")).toBeVisible();
+      await expect(page.getByTestId("remote-role-game")).toHaveText("この AONEXIS が司令塔");      // 相手の機械の役割に読めない書き方（2027-01-01 利用者）
+      for (const w of [width, 390]) {                                          // 札が「使え／る」と途中で折れない（11px の 1 行に収まる高さ）
+        await page.setViewportSize({ width: w, height: 800 });
+        expect((await row.getByText("使える").boundingBox())!.height).toBeLessThan(28);
+      }
+      await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
       await expect(page.getByTestId("remote-expert-game")).toHaveCount(0);    // 診断はエキスパートの中
       const plain = page.getByTestId("node-plain");                           // (e)
       await expect(plain.getByRole("button", { name: /その他の操作/ })).toHaveCount(0);

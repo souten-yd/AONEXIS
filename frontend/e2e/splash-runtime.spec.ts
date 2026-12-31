@@ -95,6 +95,8 @@ for (const width of [320, 390]) {
       const sheet = page.getByRole("dialog", { name: /個別設定/ });
       await expect(sheet).toContainText("Splash 1.9.0");
       await expect(sheet.getByLabel("使うメモリーの上限")).toHaveValue("16G");
+      await expect(sheet.getByLabel("使うメモリーの上限").locator("option")).toHaveText([/^8 GB/, /^12 GB/, "16 GB（空き 20 GB が必要）", /^20 GB/]);
+      await expect(sheet).toContainText("この Mac で選べるのは 20 GB まで");
       await expect(sheet.getByLabel("追加の学習（LoRA）")).toHaveValue("plain-words");
       for (const label of ["会話の記憶を SSD に置く量", "使わないとき重みを降ろすまで"]) await expect(sheet.getByLabel(label)).toHaveCount(expert ? 1 : 0);
       await sheet.getByRole("button", { name: "ログ", exact: true }).click();

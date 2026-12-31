@@ -5,10 +5,11 @@
 (2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと
 (3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること
 (4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと
-(5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らないこと
-(6) Apple シリコンの Mac 以外では、何も増えないこと
+(5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らず、前の名前の要求も受けること
+(6) 別の機械のモデルと同じ名前にしないこと。使うメモリーは、いつも上限で見ること。起動に失敗し続けても、ほかのモデルを降ろし続けないこと
+(7) Apple シリコンの Mac 以外では、何も増えないこと
 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を
-別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。
+別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。(6) は同じ日の別の組の評価で見つかった。
 対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py
 評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
 """
@@ -22,6 +23,7 @@ import plistlib
 import socket
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -30,10 +32,13 @@ from types import SimpleNamespace
 import pytest
 
 from app.models_mgmt import (ai_gateway, capacity, gateway, large_model_lifecycle, local_llm, mlx, nodes, provider_adapters,
-                             runtime_policy, runtime_settings, splash, vram_gate)
+                             runtime_catalog, runtime_policy, runtime_settings, splash, vram_gate)
 from app.platforms import host as machine
 from app.platforms import macos
+from app.platforms.base import Memory
+from app.platforms.linux import LinuxPlatform
 from app.resources.broker import broker
+from app.resources import pressure
 from app.resources.devices import ResourceDevice
 from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
@@ -128,11 +133,14 @@ def host(monkeypatch, tmp_path):
     """本体とモデルが置いてある Apple シリコンの Mac（21 GiB まで載せられる）。まだ何も登録していない。"""
     base = tmp_path / "install"
     lay_parts(base)
-    fake = SimpleNamespace(apple_silicon=True, gpu_memory_limit=lambda: 21 * GIB)
+    fake = SimpleNamespace(apple_silicon=True, gpu_memory_limit=lambda: 21 * GIB, memory=lambda: Memory(total=32 * GIB, available=24 * GIB),
+                           login_service=lambda name: {"running": False, "unknown": False, "autostart": False})
+    monkeypatch.setattr(pressure, "reserve", lambda: 4 * GIB)
+    monkeypatch.setattr(runtime_catalog, "host", macos.MacPlatform())           # 画面の並びは、どの OS で流しても Mac の物で見る
     monkeypatch.setattr(splash, "host", fake)
     monkeypatch.setattr(splash, "install_root", lambda: base)
     monkeypatch.setattr(splash, "root", lambda: tmp_path / "splash")
-    for name in ("_status", "_context", "_weights_bytes"):
+    for name in ("_status", "_context"):
         monkeypatch.setattr(splash, name, {})
     monkeypatch.setattr(vram_gate, "room_bytes", lambda: (20 * GIB, 21 * GIB))
     monkeypatch.setattr(runtime_policy, "_path", lambda: tmp_path / "policy.json")
@@ -145,8 +153,7 @@ def host(monkeypatch, tmp_path):
 def engine(host, monkeypatch):
     """登録済みで、動いている Splash。`on` を変えると、動いている・止まっているが変わる。"""
     splash.save_instance(ALIAS, model=MODEL, port=18080)
-    state = SimpleNamespace(on=True, error="", asked=0, status={"ready": True, "waiting": 1, "active": 0, "context": 4096, "memory_bytes": 5,
-                                                                "memory_limit_bytes": 9, "released": False})
+    state = SimpleNamespace(on=True, error="", asked=0, status={"ready": True, "waiting": 1, "active": 0, "context": 4096, "released": False})
 
     def turn(on):
         def change(_alias):
@@ -226,7 +233,7 @@ def test_the_parts_on_this_mac_are_found_and_registered_in_one_step(host, admin_
 
 @pytest.mark.parametrize("patch", [
     dict(alias="A"), dict(alias="auto"), dict(port=80), dict(max_num_seqs=9), dict(model="maker/Other-GGUF:Q4"), dict(lora="../x"), dict(lora="none"),
-    dict(max_memory="16"), dict(max_memory="22G"), dict(max_memory="1G --host 0.0.0.0"), dict(idle_release="5s"), dict(max_cache_disk="-1"),
+    dict(max_memory="16"), dict(max_memory="22G"), dict(max_memory="auto"), dict(max_memory="1G --host 0.0.0.0"), dict(idle_release="5s"), dict(max_cache_disk="-1"),
     dict(max_cache_disk_writes="auto"), dict(ple_memory="x"),
 ])
 def test_values_splash_cannot_use_are_refused(host, patch):
@@ -279,15 +286,44 @@ def test_every_setting_reaches_the_command_line(host):
     assert "--max-cache-disk-writes" not in args and "--lora" not in args
 
 
-def test_the_memory_estimate_never_exceeds_the_limit(host, monkeypatch):
-    """目的: 載せ替えの判断に使う見積りが、重み＋余白で、上限を超えないこと。自動なら GPU の上限まで。"""
-    from app.models_mgmt import model_names
+def test_the_need_is_always_the_limit_even_while_the_weights_are_out(engine, monkeypatch, tmp_path):
+    """目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（16 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
+    根拠: 1 GiB と覚えて 1.5 GiB の空きで起動を許し、次に 16 GiB まで使った（評価）。"""
+    from app.models_mgmt import model_fit, resource_provider
 
-    monkeypatch.setattr(model_names, "file_size", lambda path: 10 * GIB)
-    assert splash.start_bytes({"max_memory": "16G", "model_path": "x"}) == 11 * GIB
-    assert splash.start_bytes({"max_memory": "8G", "model_path": "x"}) == 8 * GIB
-    monkeypatch.setattr(model_names, "file_size", lambda path: 0)
-    assert splash.start_bytes({"max_memory": "auto", "model_path": ""}) == 21 * GIB
+    monkeypatch.setattr(model_fit, "_store_path", lambda: tmp_path / "measured.json")
+    (tmp_path / "measured.json").write_text(json.dumps({f"splash:{ALIAS}": {"gpu_bytes": GIB}}))      # 前の版が覚えた値も使わない
+    model_fit.reset_for_tests()
+    engine.status = {**engine.status, "released": True}
+    before, now = broker.devices.list(), [1000.0]
+    broker.devices.replace([ResourceDevice(id="gpu0", name="GPU", total_bytes=21 * GIB, observed_used_bytes=GIB)])
+    try:
+        held = resource_provider.LocalLlmCapacityProvider(broker.devices, broker.telemetry, clock=lambda: now[0])
+        for _ in range(3):
+            assert [row.reserved_bytes for row in held.reservations()] == [16 * GIB]
+            now[0] += 120
+        engine.on = False
+        asked = held.resource_request(ALIAS, "j").vram
+        assert asked.resident_bytes == 16 * GIB and asked.minimum_bytes == 16 * GIB + GIB // 2
+    finally:
+        broker.devices.replace(before)
+        model_fit.reset_for_tests()
+    assert splash.start_bytes({"max_memory": "8G"}) == 8 * GIB
+
+
+def test_only_limits_this_mac_can_hold_are_offered(host):
+    """目的: 上限の選択肢に要る空きを添え、「自動」と、ほかを全部止めても載らない値を並べず、理由を出すこと。初めの値は 1 か所で決まること。"""
+    from app.models_mgmt.router import SplashModelBody
+
+    block = runtime_settings.api_payload()["runtimes"]["splash"]
+    field = next(f for section in block["sections"] for f in section["fields"] if f["id"] == "max_memory")
+    assert field["choices"] == ["8G", "12G", "16G", "20G"] and SplashModelBody(alias=ALIAS, model=MODEL).max_memory == splash.DEFAULT_MAX_MEMORY
+    assert field["choice_labels"]["16G"] == "16 GB（空き 20 GB が必要）"
+    assert "20 GB まで" in field["note"] and "自動" in field["note"]
+    host.memory = lambda: Memory(total=16 * GIB, available=12 * GIB)              # GPU の上限より、機械の全メモリーの方が先に足りない
+    assert splash.memory_choices()[0] == ["8G", "12G"]
+    with pytest.raises(splash.SplashError, match="12.0 GB まで"):
+        splash.save_instance(ALIAS, model=MODEL, port=18080, max_memory="16G")
 
 
 # ---- 起動・会話・停止（偽のサーバー） ----------------------------------------------------------------
@@ -296,9 +332,9 @@ def test_a_request_starts_splash_and_is_answered_by_alias(server, admin_client):
     """目的: 登録 → 会話の要求（止まっている）→ 起動 → 別名で答える → 停止、がほかのランタイムと同じ口で通ること。"""
     assert admin_client.post(INSTANCES, headers=CSRF_HEADERS, json={"alias": ALIAS, "model": MODEL, "port": server.port, "lora": LORA}).status_code in (200, 201)
     key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
-    for stream, text in ((False, "from-fake"), (True, "hello")):
+    for name, stream, text in ((ALIAS, False, "from-fake"), (ALIAS, True, "hello"), (MODEL, False, "from-fake")):      # 前のモデル名でも答える
         response = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}"},
-                                     json={"model": ALIAS, "stream": stream, "messages": [{"role": "user", "content": "x"}]})
+                                     json={"model": name, "stream": stream, "messages": [{"role": "user", "content": "x"}]})
         assert response.status_code == 200 and text in response.text, response.text
     assert len(server.running) == 1 and splash.running()["alias"] == ALIAS
     assert asyncio.run(splash.engine_status(ALIAS, fresh=True))["context"] == 40960
@@ -332,6 +368,61 @@ def test_a_splash_that_dies_while_starting_leaves_a_reason(server):
     (splash._release()[1] / "install" / "launcher.py").write_text("raise SystemExit('壊れています')")
     assert asyncio.run(splash.ensure_ready(ALIAS)) is False
     assert "壊れています" in splash.log_tail(ALIAS) and splash.running() is None
+    assert "壊れています" in splash.get_instance(ALIAS)["vram_problem"]
+
+
+def test_a_splash_that_keeps_failing_does_not_unload_the_others(server, monkeypatch):
+    """目的: 起動に失敗したら、理由（鍵は伏せる）を残して既定の MLX を戻し、その後の要求では MLX を降ろさずに断ること。設定を直せば、また試すこと。
+    根拠: 失敗し続ける Splash への要求のたびに、載っている Gemma が止まった（評価）。"""
+    from app.models_mgmt import llama, model_turn
+    from tests.conftest import only_in
+
+    splash.save_instance(ALIAS, model=MODEL, port=server.port)
+    launcher = splash._release()[1] / "install" / "launcher.py"
+    works = launcher.read_text()
+    launcher.write_text("import os; raise SystemExit('bad ' + os.environ['SPLASH_API_KEY'])")
+    runtime_policy.save_policy(runtime_policy.RuntimePolicy(selected_runtime="mlx"))
+    gemma, moves = [True], []
+
+    async def nothing(*_a, **_k):
+        return None
+
+    def turned(on):
+        def change(_alias):
+            moves.append(on)
+            gemma[0] = on
+            return True, ""
+        return change
+
+    async def health(_alias):
+        return {"ok": gemma[0]}
+
+    for name, fake in (("installed", lambda: True), ("_read", lambda: {"g": {"model_path": "/x", "port": 9100, "context": 4096}}),
+                       ("_running", lambda _alias: gemma[0]), ("memory_problem", lambda _cfg: ""), ("start_bytes", lambda _cfg: 1),
+                       ("start_instance", turned(True)), ("stop_instance", turned(False)), ("health", health)):
+        monkeypatch.setattr(mlx, name, fake)
+    monkeypatch.setattr(llama, "release_loaded_llms", nothing)
+
+    async def ask():
+        done = await splash.ensure_ready(ALIAS)
+        while model_turn._tasks:
+            await asyncio.sleep(0.02)
+        return done
+
+    assert asyncio.run(ask()) is False and moves == [False, True] and gemma == [True]
+    reason = splash.get_instance(ALIAS)["vram_problem"]
+    assert "bad ***" in reason and splash.server_key() not in reason
+    assert asyncio.run(ask()) is False and moves == [False, True]                   # 2 回目は、降ろす前に断る
+    assert "止めませんでした" in splash.get_instance(ALIAS)["vram_problem"] and len(server.running) == 1
+    with pytest.raises(gateway.HTTPException) as refused:                           # ゲートウェイの載せ替えの入口でも
+        asyncio.run(gateway._prepare_switch(ALIAS))
+    assert refused.value.status_code == 503 and "bad ***" in refused.value.detail and moves == [False, True]
+    real = time.monotonic
+    only_in(monkeypatch, model_turn, "time", monotonic=lambda: real() + model_turn.FAILURE_SECONDS)
+    assert asyncio.run(ask()) is False and moves == [False, True, False, True]      # 5 分たてば、また試す
+    launcher.write_text(works)
+    splash.save_instance(ALIAS, model=MODEL, port=server.port, max_memory="12G", replace=True)
+    assert asyncio.run(ask()) is True and gemma == [False]                          # 設定を直したら、すぐ試す
 
 
 def test_a_stopped_splash_is_never_asked(host, monkeypatch, caplog):
@@ -426,7 +517,7 @@ def test_status_reads_only_what_the_screen_needs():
     body = {"ready": True, "maximum_context_tokens": 8, "admission": {"waiting": 2}, "memory_actual": {"current_bytes": 3},
             "memory_governor": {"limit_bytes": 4}, "weights": {"idle_release_seconds": 600, "released": True},
             "scheduler": {"queued": 1, "prefilling": 1, "decoding": 2, "replans": 9}}
-    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "active": 4, "context": 8, "memory_bytes": 3, "memory_limit_bytes": 4, "released": True}
+    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "active": 4, "context": 8, "released": True}
     assert splash.parse_status({"weights": []})["ready"] is False and splash.parse_status("x") == {}
 
 
@@ -467,6 +558,89 @@ def test_a_really_saved_node_is_moved_out_of_the_list(host, mocks):  # noqa: F81
     assert nodes.list_nodes() == [] and splash._read()[ALIAS]["port"] == urlsplit(mock.url).port and splash.server_key() != "old-key"
 
 
+@pytest.mark.parametrize("state", ["running", "unknown", "autostart"])
+def test_nothing_is_moved_while_the_old_job_is_alive(old_node, host, caplog, state):
+    """目的: 前の形の常駐 com.controldeck.llm が動いている・状態を読めない・自動起動が入の間は移さず、理由を記録すること。
+    根拠: 移すと、どの一覧にも出ない 16 GB が残り、同じポートの新しい Splash が起動できない（評価）。"""
+    host.login_service = lambda name: {"running": False, "unknown": False, "autostart": False, state: name == "llm"}
+    assert splash.adopt_node() == "" and old_node.deleted == [] and splash._read() == {}
+    assert "com.controldeck.llm" in caplog.text
+
+
+def _elsewhere(monkeypatch, *models, enabled=True):
+    rows = [{"id": "pc", "name": "推論PC", "base_url": "http://192.0.2.9:8765/api/v1/llm/v1", "kind": "linux", "trust": "home_lan", "enabled": enabled,
+             "slots": 0, "models": list(models)}]
+    known = nodes.list_nodes()
+    monkeypatch.setattr(nodes, "list_nodes", lambda: [*rows, *known])
+
+
+@pytest.mark.parametrize("enabled", [True, False])
+def test_a_name_used_on_another_machine_is_not_taken(host, monkeypatch, enabled):
+    """目的: 別の機械（切の物も）が同じ名前のモデルを持つとき、この機械の Splash と分かる名前を勧め、同じ名前の手での登録は理由つきで断ること。
+    根拠: 名前だけで振り分けるので、同じ名前だと、推論 PC のモデルへの要求が Splash を起こした（評価）。"""
+    _elsewhere(monkeypatch, ALIAS, enabled=enabled)
+    assert splash.registrable()["models"][0]["alias"] == f"splash-{ALIAS}"
+    with pytest.raises(splash.SplashError, match="推論PC"):
+        splash.save_instance(ALIAS, model=MODEL, port=18080)
+    splash.save_instance(f"splash-{ALIAS}", model=MODEL, port=18080)
+    assert splash.suggested_alias(MODEL) == f"splash-{ALIAS}-2"
+    splash.save_instance(f"splash-{ALIAS}", model=MODEL, port=18081, replace=True)          # 登録済みの物の変更は断らない
+
+
+def test_an_mlx_name_is_checked_before_the_download(host, monkeypatch, admin_client):
+    """目的: MLX の登録も同じ所で断り、目録からの取得は、何 GB も取る前に断ること。"""
+    _elsewhere(monkeypatch, "gemma")
+    with pytest.raises(mlx.MlxError, match="推論PC"):
+        mlx.cr.register("mlx", "gemma", {"port": 18090}, replace=False, read=dict, write=lambda items: None, running=lambda alias: False,
+                        error=mlx.MlxError, label="MLX", lifecycle_keys=())
+    entry = SimpleNamespace(supported=True, acquire="hf", repo="a/b", format="mlx", files=(), quantization="4bit", family="")
+    monkeypatch.setattr(runtime_catalog, "get_entry", lambda *a: entry)
+    monkeypatch.setattr(runtime_catalog, "refusal", lambda _entry: "")
+    answer = admin_client.post("/api/v1/models/acquire-jobs", headers=CSRF_HEADERS, json={"runtime": "mlx", "entry_id": "x", "register": {"alias": "gemma"}})
+    assert answer.status_code == 422 and "推論PC" in answer.text
+
+
+def test_the_move_picks_a_free_name_and_port(old_node, monkeypatch):
+    """目的: 名前かポートがふさがっていても、空いている物で移り、起動のたびに失敗し続けないこと。"""
+    _elsewhere(monkeypatch, ALIAS)
+    monkeypatch.setattr(mlx, "installed", lambda: True)
+    monkeypatch.setattr(mlx, "list_instances", lambda: [{"alias": f"splash-{ALIAS}", "runtime": "mlx", "role": "llm", "port": 18080, "loaded": False}])
+    monkeypatch.setattr(local_llm, "endpoint_ports", lambda: {18080, 8100})
+    assert splash.adopt_node() == f"splash-{ALIAS}-2" and old_node.deleted == ["n1"]
+    assert splash._read()[f"splash-{ALIAS}-2"]["port"] == 8101
+
+
+def test_the_old_model_name_still_reaches_splash(old_node, monkeypatch):
+    """目的: 会話などが覚えている前のモデル名への要求が、既定のモデルでなく、移した登録へつながること。知らない名前は今までどおり。"""
+    runtime_policy.save_policy(runtime_policy.RuntimePolicy(selected_runtime="mlx"))
+    assert splash.adopt_node() == ALIAS
+    real = splash.list_instances
+    gemma = {"alias": "gemma", "runtime": "mlx", "role": "llm", "port": 8100, "loaded": True, "weights_ok": True}
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_k: [gemma, *({**item, "weights_ok": True} for item in real())])
+    assert gateway.resolve_instance(MODEL)["alias"] == ALIAS and gateway.resolve_instance("auto")["alias"] == "gemma"
+    assert gateway.resolve_instance("maker/Unknown:Q4")["alias"] == "gemma"
+
+
+def test_uses_that_pointed_at_the_old_node_stay_on_this_machine(host, mocks):  # noqa: F811
+    """目的: 前の形の Splash を指していた用途の割り当てが、移した後に行き先を失わず、この機械で答えること。ほかの機械の候補は残すこと。
+    根拠: 登録を消すだけだと、「その機械だけ」の用途が、候補の無いまま 503 を返し続ける。"""
+    from app.models_mgmt import node_router, usage_placement
+
+    mock, other = mocks(models=(MODEL,)), mocks(models=("big",))
+    node = nodes.create(name="Mac mini Splash", base_url=mock.url, api_key="k", kind="mac", trust="home_lan", trust_ack=True, slots=2)
+    pc = nodes.create(name="PC", base_url=other.url, api_key="k", kind="linux", trust="home_lan", trust_ack=True, slots=2)
+    for row in (node, pc):
+        asyncio.run(nodes.probe(row))
+    usage_placement.set_placement("assistant", "only", node["id"], MODEL)
+    usage_placement.set_placement("nexarch", "prefer", node["id"], MODEL)
+    usage_placement.set_chain("workflow", [{"node": pc["id"], "model": "big"}, {"node": node["id"], "model": MODEL}], "wait")
+    assert splash.adopt_node() == ALIAS
+    assert usage_placement.resolve("assistant")["mode"] == "local" and usage_placement.resolve("nexarch")["mode"] == "auto"
+    kept = usage_placement.resolve("workflow")
+    assert [item["node"] for item in kept["chain"]] == [pc["id"]] and kept["last"] == "local"
+    assert node_router.plan_sync("auto", "chat", False, usage="assistant") is None                    # この機械へ
+
+
 def test_a_splash_that_was_the_unsaved_default_stays_the_default(old_node):
     """目的: 既定を選んだことの無い環境では、前の形の既定（Splash）が移行の後も続くこと。"""
     assert splash.adopt_node() == ALIAS and runtime_policy.get_policy().selected_runtime == "splash"
@@ -485,10 +659,13 @@ def test_other_registrations_are_left_alone(old_node, host, monkeypatch, change)
     assert splash.adopt_node() == "" and old_node.deleted == [] and splash._read() == {}
 
 
-def test_nothing_is_added_on_other_machines(host, admin_client):
+def test_nothing_is_added_on_other_machines(host, monkeypatch, admin_client):
     """目的: Apple シリコンの Mac 以外では、選択肢にも一覧にも出ず、登録も既定にもできないこと。"""
     host.apple_silicon = False
     assert not splash.installed() and splash.registrable() == {"models": [], "loras": []} and _rows() == []
+    assert "splash" not in runtime_settings.api_payload()["runtimes"]
+    monkeypatch.setattr(runtime_catalog, "host", LinuxPlatform())
+    assert "splash" not in runtime_settings.api_payload()["runtimes"] and "splash" not in {row["id"] for row in runtime_catalog.host_runtimes()}
     assert all(r["id"] != "splash" for r in asyncio.run(runtime_policy.environment())["runtimes"])
     with pytest.raises(ValueError):
         asyncio.run(runtime_policy.apply_selection(runtime_policy.RuntimePolicy(selected_runtime="splash")))

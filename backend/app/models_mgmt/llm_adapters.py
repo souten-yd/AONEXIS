@@ -197,6 +197,7 @@ class MlxAdapter(_BaseAdapter):
 
 class SplashAdapter(_BaseAdapter):
     runtime = "splash"
+    measures_memory = False  # 使う量は、いつも起動の引数の上限（--max-memory）で見る
     fits_output = True  # 「プロンプト＋出力の上限」が文脈を超える要求を断る
 
     def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int:
@@ -231,6 +232,11 @@ def get(runtime: str) -> Any | None:
 
 def adapters(*, managed_only: bool = False) -> list[Any]:
     return [a for a in _ADAPTERS.values() if a.managed or not managed_only]
+
+
+def measures_memory(runtime: str) -> bool:
+    """載せたときの使用量の実測（model_fit）を見積りに使うランタイムか。重みを降ろして待つ物は、その間の小さい値を覚えてしまうので使わない。"""
+    return bool(getattr(get(runtime), "measures_memory", True))
 
 
 def is_large(runtime: str) -> bool:

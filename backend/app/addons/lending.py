@@ -634,10 +634,17 @@ def early(session: Session, upload_id: str, offset: int) -> bool:
     """1 つ前がまだ届いていない続きか（返事を待たずに送れるのは AHEAD 個まで。それより先は、待たずに断る）。"""
     if not UPLOAD_ID.fullmatch(upload_id):
         return False
+    lock = _upload_locks.get(upload_id)
+    writing = lock is not None and not lock.acquire(blocking=False)
     try:
         gap = offset - _upload_paths(session.id, upload_id)[1].stat().st_size
     except OSError:
         return False
+    finally:
+        if lock is not None and not writing:
+            lock.release()
+    if writing:                                  # 前の塊を書いている最中。いまの大きさは半端なので、書き終わってから見直す
+        return 0 < gap < AHEAD * CHUNK_LIMIT
     return gap in range(CHUNK_LIMIT, AHEAD * CHUNK_LIMIT, CHUNK_LIMIT)        # 前に抜けているのは、丸ごとの塊だけのはず
 
 

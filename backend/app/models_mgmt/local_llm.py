@@ -161,6 +161,19 @@ def get_instance(alias: str) -> dict:
     return module_for(str(item["runtime"])).get_instance(alias)
 
 
+def taken_elsewhere(alias: str) -> str:
+    """別の機械の登録（切の物も）が同じ名前のモデルを持っていれば、断る文。名前だけで振り分けるので、違うモデルが同じ名前だと取り違える。"""
+    from app.models_mgmt import nodes
+
+    owner = nodes.holder(alias)
+    return f"別の機械「{owner['name']}」に同じ名前のモデルがあります。ほかの名前にしてください" if owner else ""
+
+
+def answers_to(instance: dict, name: str) -> bool:
+    """この登録を指す名前か。Splash は、前の形で使っていた長い名前（配布元/名前:量子化）でも受ける。"""
+    return str(instance.get("alias")) == name or (instance.get("runtime") == SPLASH and bool(name) and instance.get("model") == name)
+
+
 def alias_taken_by_other_runtime(alias: str, runtime: str) -> str:
     """別ランタイムが同じ alias を使っていれば、そのランタイム名を返す。"""
     item = find(alias)

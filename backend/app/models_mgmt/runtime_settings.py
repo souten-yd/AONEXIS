@@ -367,7 +367,7 @@ def _mlx() -> dict:
 
 
 def _splash() -> dict:
-    from app.models_mgmt import splash, vram_gate
+    from app.models_mgmt import splash
     from app.models_mgmt.router import SplashModelBody as body
 
     found = splash.found_models()
@@ -381,15 +381,13 @@ def _splash() -> dict:
                 "choice_labels": {**{value: f"{value[:-1]} GB" for value in choices if value.endswith("G")}, **labels}}
 
     off = {"0": "使わない", "auto": "自動"}
-    limit = splash.host.gpu_memory_limit() if splash.installed() else None        # この Mac で使えない大きさは並べない
-    memory = [f"{gib}G" for gib in (8, 12, 16, 20, 24, 32, 48, 64) if limit is None or gib * vram_gate.GIB <= limit]
+    memory, memory_labels, memory_note = splash.memory_choices()
     return {
         "sections": [
             _section("model", [_api_field(body, "alias", "モデル名", "text", default=""), model, lora]),
             _section("parallel", [_api_field(body, "max_num_seqs", "同時に処理する数", "int")]),
             _section("speed", [
-                sizes("max_memory", "使うメモリーの上限", ["auto", *memory], off,
-                      "モデルと会話の記憶の合計。大きいほど速い"),
+                sizes("max_memory", "使うメモリーの上限", memory, memory_labels, f"モデルと会話の記憶の合計。大きいほど速い。{memory_note}"),
             ]),
             _section("launch", _lifecycle_fields(body, on_demand=True)),
             _section("expert", [

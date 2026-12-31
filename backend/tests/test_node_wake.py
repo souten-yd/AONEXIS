@@ -216,6 +216,26 @@ def test_wake_sends_once_and_waits_until_up(mocks, monkeypatch):  # noqa: F811
     assert nodes.view(nodes.get("pc"))["status"] == "up"
 
 
+@pytest.mark.parametrize(("checks", "remembered"), [(0, None), (2, 3)])
+def test_the_usual_wake_time_is_not_learned_from_a_machine_already_up(mocks, monkeypatch, checks, remembered):  # noqa: F811
+    """目的: 最初の確認でもう起きていた機械の秒を「起きるまでの秒」として覚えない（短い秒を覚えると WoL を早く見切り、起きかけの機械の電源ボタンを押す）。
+    評価: 合図の後の 1 回目・3 回目の確認で答える機械で、覚えた秒を見る。どちらも成功で、起こした記録は残る。対象: node_wake._wait_up・_finish。
+    根拠: 2027-01-01 の別の組の評価。"""
+    node, _ = _sleeping(mocks)
+    Sender(monkeypatch)
+    left = {"n": checks}
+
+    async def probe(_node):
+        left["n"] -= 1
+        return {"ok": left["n"] < 0}
+
+    monkeypatch.setattr(nodes, "probe", probe)
+    monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 1.0 if checks else 0.05)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is True and set(result) == {"ok", "error", "waited_s", "method"}
+    assert nodes.get("pc").get("wake_seconds") == remembered and nodes.get("pc")["power_log"][-1]["what"] == "wake"
+
+
 def test_concurrent_wakes_become_one(mocks, monkeypatch):  # noqa: F811
     node, revive = _sleeping(mocks)
     sender = Sender(monkeypatch, revive)

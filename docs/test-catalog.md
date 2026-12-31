@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7608 テスト（目的の未記入 7 ファイル）
+- backend: 617 ファイル、7643 テスト（目的の未記入 7 ファイル）
 - E2E: 267 spec、784 テスト
 
 ## backend（backend/tests）
@@ -333,6 +333,7 @@
 - `test_the_page_needs_the_administrator`
 - `test_uploads_arrive_in_pieces_and_must_match`
 - `test_pieces_sent_ahead_wait_for_the_one_before` — 目的: 返事を待たずに送られた続きを、順番どおりにつなぐ（送る側が回線を空けない）。
+- `test_a_piece_two_ahead_waits_while_an_earlier_one_is_half_written` — 目的: 前の塊を書いている最中に届いた続きを、「位置が違う」と断らない。
 - `test_an_upload_cut_before_its_last_check_is_checked_when_asked_again` — 目的: 最後の 1 つを書いた直後（SHA-256 の確認の前）に落ちた・同じ資料をもう一度頼まれた、で「全部届いた」と嘘をつかない。
 - `test_room_is_never_made_from_an_upload_that_is_being_written` — 目的: 10 分以上止まっていた資料の続きを書いている最中に、置き場を空けるために消さない。
 - `test_an_upload_name_is_only_a_file_name`
@@ -555,6 +556,28 @@
 - `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
 - `test_board_and_work_tools_are_added_only_when_asked` — 目的: コンソールで開いた Claude Code・Codex が、掲示板で伝え合い、コマンドをほかの機械へ配れる。頼んだ分だけ足し、本体の操作の道具は出さない。
 - `test_the_tools_work_without_opencode` — 目的: OpenCode を入れていない機械でも、Claude Code・Codex・コマンドから道具の口が使える。
+
+### backend/tests/test_addon_wants.py
+
+目的: Add-on の「重い計算をする別の機械を起こしてほしい」（GET /health の見出し X-Control-Deck-Wants）。 目的: 許した Add-on の印だけで、選んだ機械を上限のうちで起こし、起こせない理由は 1 回だけ知らせること。眠らせない力は持たないこと。 ゲームをする機械・使用中の機械・自動で起こす設定が切の機械・控えの間は、起こさないこと。 評価: 偽の Add-on（MockTransport の応答）と偽の機械（配り先の姿・偽の代理）に、作り物の時計で何時間も見張りを回し、起こした時刻・ 覚え（nodes.json）・知らせを見る。起こす口（node_wake.start）は、結果だけを本物の後始末（_finish）へ渡す偽物に差し替え、合図は送らない。 対象: feature:addons, route:llm-node-wake, route:notify-addon, file:backend/app/addons/wants.py, file:backend/app/addons/health.py, file:backend/app/models_mgmt/node_ops.py 根拠: docs/design-addon-platform-v2.md 9.6・docs/design-power-and-handover.md 2.2（2026-12-28 利用者「要るときだけ起こす」「頻繁な入り切りはしない」）。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_node_wake は起こし方、test_node_ops は眠らせ方、test_addon_health は異常の数え方）。
+
+- `test_only_a_granted_addon_with_the_right_form_is_believed` — 目的: 許していない Add-on・形の違う見出しを信じない。印を外す・無効にすると、すぐ忘れる。一時の失敗では忘れない。
+- `test_one_mark_wakes_the_machine_once_in_six_hours` — 目的: 印が出続けても、起こすのは 6 時間に 1 回。AONEXIS が再起動しても数え続ける。知らせは出ない。
+- `test_changing_the_word_does_not_get_around_the_limits` — 目的: 語を替え続ける Add-on でも、1 日に起こすのは 4 回まで。機械を 12 回眠らせた日は起こさない。
+- `test_an_awake_machine_is_left_alone_and_not_counted` — 目的: 起きている機械には何もせず、回数にも数えない。空きメモリが少なくても「起こせない」と言わない。眠ったら、そこで起こす。
+- `test_a_machine_that_answers_just_before_is_not_woken` — 目的: 健康確認の後に起きてきた機械へ、合図も電源ボタンも送らない。
+- `test_a_failed_wake_does_not_use_up_the_six_hours` — 目的: 起こせなかった回は 6 時間に数えず、機械の控え（5 分・15 分・1 時間）の後に試し直す。1 日 4 回には数え、知らせの文は事実と合う。
+- `test_waking_on_the_second_try_starts_the_six_hours` — 目的: 失敗の後に起こせたら、起こせた時から 6 時間を数える。評価: 1 回目だけ失敗する機械。対象: wants._woke。根拠: 上の試験と同じ。
+- `test_stopping_aonexis_while_waking_says_nothing_wrong` — 目的: 起こす途中で AONEXIS が再起動しても、「起こせません」と言わない。機械が起きていたと分かれば 6 時間に数え、分からなければもう 1 度だけ試す。
+- `test_no_machine_is_told_only_after_half_an_hour_and_again_after_it_worked` — 目的: 使える機械が無い事は、30 分続いてから 1 回だけ知らせる。何日続いても重ねない。起こせた後にまた無くなったら、もう 1 度知らせる。
+- `test_a_reason_told_days_ago_is_told_again` — 目的: 印が 1 日より長く消えていたら、前に知らせた理由は忘れ、次の頼みではまた知らせる。
+- `test_auto_wake_off_is_respected` — 目的: 機械ごとの「寝ていたら自動で起こす」が切なら、手で選んだ機械でも起こさず、そう知らせる。起きている間は、何も言わない。
+- `test_flapping_the_mark_does_not_ask_the_machines_every_time` — 目的: 印を出し入れする Add-on のために、見張りのたび（30 秒ごと）に機械へ問い合わせない。
+- `test_nothing_happens_while_this_machine_is_the_standby` — 目的: 控えの間は、起こさず、知らせも出さない。
+- `test_the_machine_follows_the_placement_and_is_never_a_gaming_one` — 目的: 起こす機械は配り方の「頼まれたコマンド」に従い、ゲームをする・ゲーム中の・許していない機械は選ばない。無ければ理由を 1 回だけ言う。
+- `test_the_mark_does_not_keep_a_machine_awake` — 目的: 印が出たままでも、使っていない機械はいつもの時間で眠る（眠らせない仕組みを、もう 1 つ作らない）。
+- `test_a_machine_tells_whether_it_is_for_games` — 目的: ゲームをする機械かを、本人の申告と代理の形から決め、分からないときは決めつけない。評価: 自己紹介の形の表。対象: nodes._games。根拠: 設計 9.6。
+- `test_the_answer_of_the_machine_is_remembered_while_it_sleeps` — 目的: 番人が入の機械が名乗り、司令塔がそれを覚える（寝ている間に選ぶため）。
 
 ### backend/tests/test_agent_tool_activity_label.py
 
@@ -4406,6 +4429,7 @@
 - `test_restart_policies`
 - `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
 - `test_a_missing_folder_is_counted_and_given_up` — 目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
+- `test_an_unreadable_state_is_not_taken_for_stopped` — 目的: launchctl が答えないとき、止まったとみなさないこと（もう 1 つ起動しない・「止めました」と言わない）。登録が無い・1 度も起動していない物は止まっている。
 - `test_launchd_stops_retrying_a_missing_folder` — 目的・根拠: 上の試験と同じ。対象: 本物の launchd。評価: 回数の上限に達した後、もう起動を予約していない（上限を 1 にして待ちを短くする）。
 - `test_only_our_services_are_accepted`
 - `test_start_replace_and_stop_for_real`
@@ -6264,6 +6288,7 @@
 - `test_a_name_that_vanished_means_asleep_but_a_forbidden_address_is_unknown` — 目的: 寝ると名前（.local など）ごと消える機械を起こせること。許していない宛先は確かめようが無いので、押さない側へ倒すこと。
 - `test_one_refusing_address_is_enough_to_be_alive` — 目的: 住所が 2 つある機械で、片方が接続を断ったら（OS は動いている）電源ボタンを押さないこと。評価: 断る住所が先でも後でも「動いている」。
 - `test_wake_sends_once_and_waits_until_up`
+- `test_the_usual_wake_time_is_not_learned_from_a_machine_already_up` — 目的: 最初の確認でもう起きていた機械の秒を「起きるまでの秒」として覚えない（短い秒を覚えると WoL を早く見切り、起きかけの機械の電源ボタンを押す）。
 - `test_concurrent_wakes_become_one`
 - `test_gives_up_at_timeout_with_reason_and_backs_off`
 - `test_resends_while_waiting`
@@ -6286,6 +6311,11 @@
 - `test_does_not_press_when_machine_already_responds`
 - `test_presses_once_and_waits_until_up`
 - `test_failure_does_not_press_again`
+- `test_a_late_reply_from_the_hub_is_not_a_failure` — 目的: ハブの返事が遅れても（Bluetooth のつなぎ直し）、ボタンが押せていれば起きるまで待ち、起きたら成功にする。押し直さない。
+- `test_no_reply_and_no_wake_is_still_a_failure` — 目的: 返事が来ず、機械も起きないときは失敗と伝え、押し直さない。評価: 起こさずに返事だけ遅らせる偽のハブ。根拠: 上の試験と同じ。
+- `test_a_broken_reply_after_the_press_is_not_a_failure` — 目的: 頼みが届いた後に返事が切れても・ハブが 504 を返しても、押せたかもしれないので、押し直さず次の方法へも進まずに起きるのを待つ。
+- `test_only_the_reply_is_waited_for_longer` — 目的: 長く待つのは押した後の返事だけ。つながらないハブは 8 秒で見切り、次の方法へ進む。
+- `test_the_wait_for_the_machine_starts_after_the_hub_has_answered` — 目的: ハブの返事が遅いぶん、機械が起きるのを待つ時間を短くしない。
 - `test_hub_errors_during_press_are_failures_in_japanese`
 - `test_homehub_first_does_not_send_wol_when_the_button_works`
 - `test_wol_first_is_the_default_then_hub_pressed_once` — 2026-12-27 利用者「WOLが使えればそれが優先で、次に…switchbot」。WoL は上限いっぱい待つ（起動の途中で電源ボタンを押すと切れるため）。
@@ -9360,17 +9390,19 @@
 
 ### backend/tests/test_splash_runtime.py
 
-目的: Splash（Apple シリコンの Mac の LLM サーバー）が、MLX などと同じ形のランタイムとして動くこと。 目的: (1) 手元の本体・モデル・LoRA を見つけ、取得し直さず、1 回の操作で登録できること。手元に無い物・使えない値は断ること (2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと (3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること (4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと (5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らないこと (6) Apple シリコンの Mac 以外では、何も増えないこと 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を 別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。 対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py 評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
+目的: Splash（Apple シリコンの Mac の LLM サーバー）が、MLX などと同じ形のランタイムとして動くこと。 目的: (1) 手元の本体・モデル・LoRA を見つけ、取得し直さず、1 回の操作で登録できること。手元に無い物・使えない値は断ること (2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと (3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること (4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと (5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らず、前の名前の要求も受けること (6) 別の機械のモデルと同じ名前にしないこと。使うメモリーは、いつも上限で見ること。起動に失敗し続けても、ほかのモデルを降ろし続けないこと (7) Apple シリコンの Mac 以外では、何も増えないこと 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を 別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。(6) は同じ日の別の組の評価で見つかった。 対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py 評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
 
 - `test_the_parts_on_this_mac_are_found_and_registered_in_one_step` — 目的: 画面の「登録」1 回（一覧が返した値をそのまま送る）で登録でき、新しい版と、最後に使った LoRA を選ぶこと。
 - `test_values_splash_cannot_use_are_refused` — 目的: 手元に無い物・使えない形の値・この Mac の上限を超えるメモリーを断り、登録に残さないこと。
 - `test_weights_are_inspected_by_their_real_format` — 目的: 登録の検査が、拡張子の無い実体（Hugging Face のキャッシュ）でも、GGUF・safetensors として中を見ること。危険な中身なら登録しないこと。
 - `test_nothing_is_offered_without_the_parts` — 目的: 本体が無い・モデルが無い・重みが消えたときに、登録を勧めず、理由つきで断ること。
 - `test_every_setting_reaches_the_command_line` — 目的: 個別設定で変えた値が、そのまま起動の引数になること。SSD を使わない指定では、書く量の上限を渡さない（本体が断るため）。
-- `test_the_memory_estimate_never_exceeds_the_limit` — 目的: 載せ替えの判断に使う見積りが、重み＋余白で、上限を超えないこと。自動なら GPU の上限まで。
+- `test_the_need_is_always_the_limit_even_while_the_weights_are_out` — 目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（16 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
+- `test_only_limits_this_mac_can_hold_are_offered` — 目的: 上限の選択肢に要る空きを添え、「自動」と、ほかを全部止めても載らない値を並べず、理由を出すこと。初めの値は 1 か所で決まること。
 - `test_a_request_starts_splash_and_is_answered_by_alias` — 目的: 登録 → 会話の要求（止まっている）→ 起動 → 別名で答える → 停止、がほかのランタイムと同じ口で通ること。
 - `test_the_key_never_leaves_its_file` — 目的: 鍵が 0600 のファイルだけにあり、引数・指示書・ログ・画面の API に出ないこと。鍵の無い要求は断られること。
 - `test_a_splash_that_dies_while_starting_leaves_a_reason` — 目的: 起動に失敗したら False で戻り、理由を読めるログが残ること。
+- `test_a_splash_that_keeps_failing_does_not_unload_the_others` — 目的: 起動に失敗したら、理由（鍵は伏せる）を残して既定の MLX を戻し、その後の要求では MLX を降ろさずに断ること。設定を直せば、また試すこと。
 - `test_a_stopped_splash_is_never_asked` — 目的: 止まっている間は /status へ問い合わせず、失敗も記録しないこと。根拠: 前の形では、止めた後の健康確認の失敗が何百回も残った。
 - `test_a_running_splash_is_shown_as_the_loaded_model` — 目的: Home の「稼働中のモデル」に、同時に答える数と文脈つきで出て、止めれば待機中になること。
 - `test_models_list_load_and_unload` — 目的: Models の一覧に出て、ロードとアンロードができ、失敗は理由つきで返ること。
@@ -9380,6 +9412,12 @@
 - `test_status_reads_only_what_the_screen_needs` — 目的: /status の形が欠けていても落ちず、要る値だけを取り出すこと。
 - `test_the_old_registration_is_moved_once` — 目的: 前の形の登録を、同じポート・同時の数・使っていた LoRA で新しい登録へ移し、「別の機械」の一覧から消すこと。2 回目は何もしないこと。
 - `test_a_really_saved_node_is_moved_out_of_the_list` — 目的: 本物の登録の形（nodes.json・健康確認で知ったモデル名）でも移り、ノードの一覧が空になること。偽の推論サーバーをノードとして登録して見る。
+- `test_nothing_is_moved_while_the_old_job_is_alive` — 目的: 前の形の常駐 com.controldeck.llm が動いている・状態を読めない・自動起動が入の間は移さず、理由を記録すること。
+- `test_a_name_used_on_another_machine_is_not_taken` — 目的: 別の機械（切の物も）が同じ名前のモデルを持つとき、この機械の Splash と分かる名前を勧め、同じ名前の手での登録は理由つきで断ること。
+- `test_an_mlx_name_is_checked_before_the_download` — 目的: MLX の登録も同じ所で断り、目録からの取得は、何 GB も取る前に断ること。
+- `test_the_move_picks_a_free_name_and_port` — 目的: 名前かポートがふさがっていても、空いている物で移り、起動のたびに失敗し続けないこと。
+- `test_the_old_model_name_still_reaches_splash` — 目的: 会話などが覚えている前のモデル名への要求が、既定のモデルでなく、移した登録へつながること。知らない名前は今までどおり。
+- `test_uses_that_pointed_at_the_old_node_stay_on_this_machine` — 目的: 前の形の Splash を指していた用途の割り当てが、移した後に行き先を失わず、この機械で答えること。ほかの機械の候補は残すこと。
 - `test_a_splash_that_was_the_unsaved_default_stays_the_default` — 目的: 既定を選んだことの無い環境では、前の形の既定（Splash）が移行の後も続くこと。
 - `test_other_registrations_are_left_alone` — 目的: よその機械・手元と認めていない物・知らないモデルの登録を消さないこと。本体が見つからない間も残すこと。
 - `test_nothing_is_added_on_other_machines` — 目的: Apple シリコンの Mac 以外では、選択肢にも一覧にも出ず、登録も既定にもできないこと。
@@ -9457,6 +9495,7 @@
 - `test_an_interrupted_copy_continues_from_what_arrived` — 受ける側が落ちても、届いた塊は残り、次は残りだけを頼む。途中の写しは「使える写し」に出ない。
 - `test_blocks_already_on_this_machine_are_used` — 同じ道の同じ中身がこの機械にあれば、頼まない（戻すとき、司令塔の元の中身を使う）。
 - `test_a_file_that_changes_while_sending_is_copied_aside` — 書き込みが続くファイルは、目録と違うことに気づいて作り直し、次は手元へ写した物を送る。
+- `test_a_list_rebuilt_while_sending_starts_a_new_copy` — 目的: 送っている途中で目録を作り直しても、写しが最後まで届く。
 - `test_a_database_being_written_gives_a_consistent_copy` — 書きかけ（-wal）のある DB も、確定した所までの一貫した写しになる。
 - `test_broken_contents_never_become_a_usable_copy` — 壊れた塊は受けない。届いた後で壊れたファイル・壊れた DB は、確かめで見つけて使わない。
 - `test_a_manifest_outside_the_rules_is_refused` — 目録の形が違う・写す物の一覧に無い道は、置く前に断る。
@@ -10199,6 +10238,7 @@
 - `test_a_process_stuck_with_the_gil_leaves_its_stack_when_it_is_aborted` — 目的: C の処理が GIL を握ったまま止まっても、止まった場所が残る（2026-12-18 の 2 回は、stack なしで落とされた）。
 - `test_nothing_reads_the_stacks_on_a_timer` — 目的: 時限の書き出し（faulthandler.dump_traceback_later）を、本体に戻さない。GIL を取らずに動いている thread を読むので、まれに
 - `test_the_stall_watcher_records_a_blocked_loop_and_ends_when_told` — 目的: 塞がった loop の記録は残り、loop が終わったら見張りも終わる（残ると、終わった loop を「止まった」と書き続ける）。
+- `test_work_that_rests_while_standby_is_not_counted_as_stopped` — 目的: 控えになった機械が、休んでいる仕事のせいで落とされない。
 
 ### backend/tests/test_web_browser.py
 
@@ -12819,8 +12859,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 883・試験 8392・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 423 件
+- 試験ファイル 884・試験 8427・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 424 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12936,6 +12976,7 @@
   - `backend/tests/test_known_hosts.py`: `main.app・hosts_router.api_list。根拠: 約 1,000 の口の形が、鍵なしで読めた。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `launchd_units.Units・systemd.query_status・container_runtime.process_running。評価: launchctl の答えだけを差し替える。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_link_back.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
@@ -13250,9 +13291,9 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 37 | 36 |
+| `addons` | 38 | 36 |
 | `ai-resources` | 9 | 14 |
-| `alerts` | 2 | 17 |
+| `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 67 |
@@ -13284,11 +13325,11 @@
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 6 | 4 |
+| `standby` | 6 | 5 |
 | `system` | 6 | 15 |
 | `terminal` | 11 | 9 |
 | `web-egress` | 3 | 19 |
-| `workflows` | 36 | 97 |
+| `workflows` | 36 | 98 |
 
 試験の無い機能: なし
 

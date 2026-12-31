@@ -228,9 +228,10 @@ async def _clear_for(runtime: str, alias: str) -> bool:
         async with model_turn.turn(runtime, keep=alias):
             if await model_turn.loaded_meanwhile(alias):
                 return False
+            await model_turn.refuse_after_failure(alias)
             await release_for(runtime, keep=alias)
     except (model_turn.TurnRefused, asyncio.CancelledError):
-        model_turn.give_back(only_mine=True)            # 起動へ進まない: ここで止めた Splash を戻す
+        model_turn.give_back(only_mine=True)            # 起動へ進まない: ここで止めたモデルを戻す
         raise
     except RuntimeError as exc:
         logger.info("%s を起動するための解放を見送りました: %s", alias, exc)
@@ -239,13 +240,14 @@ async def _clear_for(runtime: str, alias: str) -> bool:
 
 
 def _crowds_splash(item: dict, beside: str) -> bool:
-    """動いている Splash（別名 beside）と並べると、空きメモリが足りないか。"""
+    """動いている Splash（別名 beside）と並べると、載せてよい量（空き − 常駐の取り分）を超えるか。"""
     from app.models_mgmt import model_names, splash
+    from app.resources import pressure
 
     memory = host.memory()
     size = model_names.file_size(str(item.get("model_path") or ""))        # 分割した GGUF は全部の合計
     # アイドルで重みを降ろした Splash は、次の要求で載せ直す。その分は空きに数えない
-    return memory is None or size * 1.15 + splash.idle_weights_bytes(beside) > memory.available
+    return memory is None or size * 1.15 + splash.idle_weights_bytes(beside) > pressure.room(memory.available)
 
 
 async def release_for(runtime: str, *, keep: str = "") -> None:
@@ -297,7 +299,10 @@ async def _release_for(runtime: str, *, keep: str) -> None:
             if item.get("loaded"):
                 if item.get("idle_exclude"):
                     raise RuntimeError(f"{label}モデル {item['alias']} が常駐指定で稼働中です")
-                ok, reason = await asyncio.to_thread(module.stop_instance, str(item["alias"]))
+                if model_turn.comes_back(container):
+                    ok, reason = await model_turn.displace(container, str(item["alias"]))
+                else:
+                    ok, reason = await asyncio.to_thread(module.stop_instance, str(item["alias"]))
                 if not ok:
                     raise RuntimeError(reason or f"{label}モデルを停止できませんでした")
     # Every large runtime needs the card a llama.cpp chat model holds. Strata used to be

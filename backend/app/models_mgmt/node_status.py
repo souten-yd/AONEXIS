@@ -15,6 +15,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.config import get_config
 from app.platforms import host
 from app.power import outside
 
@@ -306,7 +307,8 @@ def build(usage: dict | None = None) -> dict:
     return {
         "schema": SCHEMA,
         "node": {"id": socket.gethostname(), "name": socket.gethostname(), "kind": "controldeck", "os": f"{platform.system().lower()} {platform.release()}".strip(),
-                 "version": _app_version(), "roles": sorted(set(kinds) | {"chat"})},
+                 "version": _app_version(), "roles": sorted(set(kinds) | {"chat"}),
+                 "games": get_config().guard.enabled},        # ゲームをする機械（番人が入）。Add-on の頼みでは起こさない（addons/wants.py）
         "busy": False, "reason": None,        # フルの AONEXIS は代理のように使わせない状態（ゲーム中など）を持たない
         "gpu": gpu_section(),
         "server": {"state": "running", "loaded": loaded, "available": sorted(m["id"] for m in models), "slots": slots_section(models)},

@@ -20,7 +20,7 @@ AONEXIS に拒否されるか、動いても安全審査で戻される。書く
 | 項目 | 決め方 |
 | --- | --- |
 | 何を出すか | contribution の種類を選ぶ: navigation / embedded view / command / quick action / settings / workflow executor / agent tool / context action / setup checklist。これ以外は無い |
-| 何を頼むか | `host_capabilities` は要るものだけ（context.read, theme.read, route.open, files.pick, files.export, projects.pick, jobs.read, jobs.write, notifications.show, resources.acquire）。多く頼むほど利用者の同意画面が重くなる |
+| 何を頼むか | `host_capabilities` は要るものだけ（context.read, theme.read, route.open, files.pick, files.export, projects.pick, jobs.read, jobs.write, notifications.show, resources.acquire, compute.wake）。多く頼むほど利用者の同意画面が重くなる |
 | どこで動くか | `runtime.kind: "external-service"`、`base_url` は loopback HTTP か HTTPS。`health_path` を必ず持つ |
 | GPU を使うか | 使うなら service 側から Resource Broker へ要求する（下記）。ブラウザの JavaScript から取らない |
 | ファイル | host path を受け取らない・返さない。Host の picker が返す `grant:` ID と outputs API を使う |
@@ -56,6 +56,9 @@ install → enable（capability の grant と health）を通った contribution
 - GPU は `POST .../resources/requests` で頼み、lease を activate → renew（30 秒で切れる）→ release。
   動けるなら `vram.minimum_bytes` と `preferred_devices: ["gpu0", "host"]`（RAM でも動く）を申告する。
   AONEXIS は LLM を降ろして GPU を貸すことがある（Models の「Add-on への GPU の譲り方」）。生成が終わったら必ず release する。
+- 重い計算を別の機械でしたいときは、`compute.wake` を要求し、要る間だけ `GET /health` の応答に見出し `X-Control-Deck-Wants: compute <語>`（例 `compute 2027-01`）を付ける。
+  AONEXIS が、眠っている機械を起こす（6 時間に 1 回）。起きたかの返事は無いので、自分で相手につながるかを見る。終わったら必ず外す。
+  印に眠らせない力は無い。相手の機械の計算は `systemd-inhibit --what=sleep --mode=block` の中で動かす。
 - agent tool の入力 schema の description は、道具を使う AI が読む。何を渡すと何が返るかを具体的に書く。
 - 秘密値（token、password、cookie）を URL・ログ・manifest・Job result に入れない。
 

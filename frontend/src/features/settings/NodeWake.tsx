@@ -97,7 +97,7 @@ export function PowerLimit({ node }: { node: InferenceNode }) {
   const why = r?.lent_power === false ? `眠らせる・電源を切るは、任されていません。${node.name} の画面の「ほかの機械へ貸す › 貸す物を変える」で、電源を選ぶと使えます。`
     : refused ? `${node.name} の OS が、AONEXIS に${refused}を許していません。${node.kind === "mac" ? "その Mac の「システム設定 › プライバシーとセキュリティ › オートメーション」で許す" : "その機械の polkit で、AONEXIS を動かしている利用者に許す"}と使えます（手順は docs/connect-machines.md）。`
     : !r?.paired ? "眠らせる・電源を切るは、使えません。6 桁の番号でつないだ機械だけの操作です（「機械を追加」からつなぎ直すと使えます）。起こすのは、下の「起こし方」を選ぶと使えます。"
-    : r.can_manage === false ? `眠らせる・電源を切るは、使えません。${r.manage_reason || `${node.name} の主の司令塔ではありません`}。`
+    : r.can_manage === false ? `眠らせる・電源を切るは、使えません。${r.manage_reason || `この AONEXIS は ${node.name} の司令塔ではありません`}。`
     : !r.agent && !r.lent_power ? `眠らせる・電源を切るは、いまは使えません。${node.name} の代理（node-agent）が応答していません。`
     : `いま眠らせる・${r.lent_power ? "" : "再起動・"}電源を切るは、${node.name} の名前の横の「⋯」にあります。${(node.power.wake ?? "none") === "none" ? "使っていないときに自動で止めるには、先に「起こし方」を選んでください。" : ""}`;
   return <p className={settingsHintClass} data-testid={`power-limit-${node.id}`}>{why}</p>;

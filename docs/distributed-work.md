@@ -38,6 +38,8 @@
 - `addon:<id>` は、入っている機械でだけ動くので、「自動」は無い。1 台にしか無ければそこで動き、2 台にあるときは動かす機械を選ぶ（登録は同時に 1 台ぶん。機械ごとに版と設定が違い、できた物の再現が変わるため、黙って替えない）。
 - 試験・確認のコマンド（`check`）の機械は、チームごとではなく、この設定 1 つに従う。自動で配るのは `.controldeck/work.json` のあるプロジェクトだけ。コマンドは別々の写しで動くので、前のコマンドが作ったファイルは見えない。
 
+- `run` の設定は、Add-on が「重い計算をする機械を起こしてほしい」と頼んだときに、どの機械を起こすかにも使う（`design-addon-platform-v2.md` 9.6）。
+
 ### 機械の姿（`placement/machines.py`）
 `{id, name, here, os: "linux"|"mac", arch, awake, wakeable, wake_s, cores, load, memory_free_gb, memory_total_gb, slots: {total, busy}, tools: {python: "3.12.x", node: "26.x", …}, allows: {work, teams, addons: […]}, hand, reason}`
 - 相手の姿は `GET /lend/work/machine`（下）から。30 秒の覚え。寝ている間は、最後に見た os・cores・tools を使う。

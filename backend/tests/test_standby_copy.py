@@ -168,6 +168,26 @@ def test_a_file_that_changes_while_sending_is_copied_aside(two):
         assert made.read(block) == b"2\n"
 
 
+def test_a_list_rebuilt_while_sending_starts_a_new_copy(two):
+    """目的: 送っている途中で目録を作り直しても、写しが最後まで届く。
+    評価: 途中まで送った後にファイルが変わる → 作り直した目録は新しい受け取りになり、届いていた塊は送り直さず、中身は変わった後の物になる。
+    根拠: 2027-01-01 実機の初めの写し（4.3 GB・46 秒）で、間に設定が 1 つ書き換わり、受ける側が前の目録の塊を頼んで KeyError で止まった。"""
+    log = two.mac / "data/cloud-usage.jsonl"
+    log.write_text("1\n")
+    two.use("mac")
+    with Snapshot() as made:
+        first = made.build().id
+        half, sent = asyncio.run(receive(two, made, stop_after=4))
+        assert half.state == "receiving" and sent == 4
+        log.write_text("22\n")
+        two.use("mac")
+        assert made.build().id != first
+        copy, again = asyncio.run(receive(two, made))
+        assert copy is not half and copy.state == "ready", copy.error
+        assert again <= len({block for item in made.items for block in item.hashes()}) - sent + 1       # 変わった 1 つのほかは、届いた分を使う
+        assert files(copy.copy)[log.name] == b"22\n"
+
+
 def test_a_database_being_written_gives_a_consistent_copy(two):
     """書きかけ（-wal）のある DB も、確定した所までの一貫した写しになる。"""
     with closing(sqlite3.connect(two.mac / "data/control-deck.db")) as db:

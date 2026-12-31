@@ -11,13 +11,12 @@ import re
 import time
 from pathlib import Path
 
-from app.platforms.launchd_units import describe, launchctl, outputs
+from app.platforms.launchd_units import NOT_FOUND, describe, launchctl, outputs
 
 _LABEL = re.compile(r"com\.controldeck\.([a-z][a-z0-9-]{0,30})")
 # 更新の仕事へ渡す環境。ほかは渡さない（run-web.sh と同じ考え）
 _KEEP = ("HOME", "USER", "LANG", "TMPDIR", "PATH", "PYTHONPYCACHEPREFIX", "CONTROL_DECK_CONFIG", "CONTROL_DECK_ROOT", "CONTROL_DECK_SERVICE")
 JOB = "-update"       # 更新の仕事の名前（本体の名前に付ける）
-NOT_FOUND = 113      # launchctl print の「登録が無い」
 STOP_LIMIT = 75      # 会話・DB を閉じて終わるまで（service.sh の ExitTimeOut 60 秒より少し長く）
 START_LIMIT = 40     # 次が上がるまで（launchd は起動の間隔を 10 秒以上あける）
 
