@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7605 テスト（目的の未記入 7 ファイル）
-- E2E: 265 spec、779 テスト
+- backend: 616 ファイル、7607 テスト（目的の未記入 7 ファイル）
+- E2E: 266 spec、780 テスト
 
 ## backend（backend/tests）
 
@@ -284,6 +284,7 @@
 - `test_health_rejects_redirect_oversize_and_unapproved_origin`
 - `test_health_poll_skips_disabled_addons`
 - `test_lasting_trouble_is_told_once_and_leaves_home_when_healed` — 3 分続いた異常だけを 1 度知らせる。準備待ち（モデルの未導入など）と一瞬の切断では鳴らさない。
+- `test_stopped_on_the_standby_is_not_trouble_while_the_leader_runs_it` — 目的: 控えで止めてある Add-on を、異常として知らせない。
 - `test_trouble_at_night_is_told_in_the_morning_unless_healed` — 目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
 - `test_at_night_the_ai_decides_whether_to_wake` — 目的: 夜に役目が止まったとき、AI の答えどおりに、起こす・10 分後に聞き直すこと。治れば聞かないこと。
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
@@ -2522,6 +2523,7 @@
 - `test_a_new_permission_starts_without_desk`
 - `test_who_is_acting_cannot_be_claimed_from_outside` — 「だれとして動くか」の印は scope にだけある。見出し・query・Cookie に書いても、形の違う印でも、だれにもならない。
 - `test_only_chosen_headers_go_in` — Cookie・鍵・借り手の秘密・知らない見出しは中へ渡らず、中の Set-Cookie は外へ出ない。
+- `test_the_standby_offers_only_what_was_said_after_it_was_copied` — 目的: 司令塔を移した後、同じ会話が「手元」と「控え」で二つずつ並ばないこと。控えになった後に控えで話した物は出ること。
 - `test_locked_conversations_are_neither_listed_nor_opened`
 - `test_jobs_with_private_titles_are_not_shown`
 - `test_a_team_with_protected_material_is_closed`
@@ -10935,6 +10937,12 @@
 - attachment chip shows upload progress
 - the menu of the last message stays above the composer and its items can be pressed (${width}px)
 
+### frontend/e2e/assistant-missing-conversation.spec.ts
+
+目的: 目的: 覚えていた会話がもう無いとき（消した・本体のデータが入れ替わった）、入力できないまま止まらず、新しいチャットになること。 読めないだけ（500）のときは、鍵の会話かもしれないので、今までどおり送信を止めること。 根拠: 2027-01-01 利用者「なんか文字入力できない」。司令塔を別の機械へ移した後、前の会話の番号を覚えていた画面が 404 で止まっていた。 API は模擬する（LLM を動かさない）。
+
+- remembered conversation answers ${status} (${width}px)
+
 ### frontend/e2e/assistant-mobile.spec.ts
 
 目的: 目的: アシスタントのモバイル表示（スタンドアロン iPhone の入力欄・上の行・会話参照）が画面に収まり、操 作できる。 評価: スタンドアロンの寸法で入力欄が下に付く。上の行に専用の閉じるは無く、☰ から移動し会話の切替・削除は履歴 へ。会話の参照が簡潔に出て、1 件をプロンプトへ挿入できる。 対象: feature:assistant, api:GET /api/v1/chat/conversations
@@ -12801,8 +12809,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 881・試験 8384・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 423 件
+- 試験ファイル 882・試験 8387・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 424 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12896,6 +12904,7 @@
   - `backend/tests/test_deep_research.py`: `local_research._best_files・_excerpt。評価: 名前に手がかりの無いファイルが先頭に来る。長いファイルは後ろにある該当の行が入り、字数の上限を超えない。`（ファイルが無い）
   - `backend/tests/test_deep_research.py`: `local_research._words・_best_files。評価: 助詞をまたぐ切れ端は数えず、語のまとまりが合うファイルが先に来る。まとまりの無い問いでも選べる。`（ファイルが無い）
   - `backend/tests/test_deep_research.py`: `local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。`（ファイルが無い）
+  - `backend/tests/test_desk.py`: `chat_persist.list_conversations。根拠: 2027-01-01 利用者「なんか二つあるのは何で？」。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
   - `backend/tests/test_feature_auto_update.py`: `feature_auto_update_loop。評価: 更新を許した起動と本番だけが、時刻の判断まで進む。`（ファイルが無い）
@@ -13237,7 +13246,7 @@
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 66 |
+| `assistant` | 7 | 67 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |

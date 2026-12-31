@@ -184,6 +184,11 @@ def test_permission_is_asked_compared_and_given(commander, admin_client):
     seen = commander.call("GET", "/me").json()
     assert (seen["state"], seen["role"], seen["epoch"], seen["copy"]) == ("approved", "standby", 1, None)
     assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "standby", "active_name": "司令塔", "frozen": False, "projects_at": ""}
+    assert seen["addons"] == [] and not role.runs_elsewhere("some-addon")          # 控えは、自分の Add-on を「動かしている」と言わない
+    commander.call("GET", "/me", params={"role": "active", "addons": "some-addon,other"})
+    assert role.runs_elsewhere("some-addon") == "司令塔" and not role.runs_elsewhere("third")
+    commander.call("GET", "/me", params={"role": "active"})                         # 言わなくなった（古い版・無効にした）
+    assert not role.runs_elsewhere("some-addon")
 
 
 def test_revoked_or_ownerless_permission_is_refused(commander, admin_client, monkeypatch):

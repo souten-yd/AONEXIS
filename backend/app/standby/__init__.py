@@ -29,6 +29,14 @@ def facts() -> dict[str, Any]:
             "key": crypto.key_id(crypto.current_key()), "shared_until": state["shared_until"]}
 
 
+def addons_here() -> list[str]:
+    """表のとき、この機械で動かしている Add-on（借りている物は、貸した機械の物なので入れない）。控えのときは空。"""
+    from app.addons import registry
+    from app.standby import role
+
+    return [item["id"] for item in registry.list_addons() if item["enabled"] and not item["machine"]] if role.load()["role"] == "active" else []
+
+
 def same_version(theirs: dict[str, Any]) -> bool:
     mine = facts()
     return all(theirs.get(name) == mine[name] for name in ("version", "schema"))
