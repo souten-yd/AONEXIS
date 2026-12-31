@@ -9,7 +9,8 @@
 - **鍵の交代の後の練習**は、前の鍵も試す。**時計が戻っても**予定が止まらず、新しい写しがいちばん新しい名前になる（`app/elapsed.py`）。
 - **平文の一時の写し**: 落ちて残った物を、起動の後と毎時に消す（`LEFTOVERS` の `backup_work`）。Mac は中身を共有した写し（`snapshot_sqlite`。控えの写しとナレッジの写しにも効く）、Linux は空きの 1/4 に収まれば RAM。実測（この Mac・300 MB の DB・`-wal` に 0.8 MB ほど）: 内蔵へ書いた量は 299.8 MB → 3.3 MB。
 - **起動の待ち**（`datahome.py`）: data や鍵が見えない間、systemd に `EXTEND_TIMEOUT_USEC` を 5 秒ごとに送り、起動の上限で落とされない。
-- 試験: `test_backup_external.py`・`test_datahome.py`（足した分）、`test_sqlite_snapshot.py`・`test_elapsed.py`（新しい）。直す前に落ちる事を確かめた。
+- **DB の錠**（`app/sqlite_look.py`）: 動いている DB を同じプロセスで直に開いて閉じると、SQLite の錠が外れる。app 全体を洗い、バックアップの DB の判定と、控えの受け取り（`standby/incoming.py`）の 2 か所を直した。残り: ワークフローの DB のノードが利用者の SQLite を使っている最中に、Files・写しなどが同じファイルを読む場合（AONEXIS の DB ではない。使っている間だけ）。
+- 試験: `test_backup_external.py`・`test_datahome.py`（足した分）、`test_sqlite_snapshot.py`・`test_elapsed.py`・`test_sqlite_locks.py`（新しい）。直す前に落ちる事を確かめた。
 - 未確認: 本物の systemd での待ち、本物の外付けの満杯と劣化、Linux の RAM の置き場での実測。
 
 ## 2026-12-28 [共通][Linux] 切断・再起動・停電に耐える（R1〜R3）

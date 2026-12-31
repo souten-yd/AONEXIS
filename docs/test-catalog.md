@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 599 ファイル、7337 テスト（目的の未記入 7 ファイル）
+- backend: 600 ファイル、7342 テスト（目的の未記入 7 ファイル）
 - E2E: 261 spec、741 テスト
 
 ## backend（backend/tests）
@@ -9072,6 +9072,16 @@
 - `test_a_request_brings_splash_back_after_a_swap` — 目的: 載せ替えで止まった Splash へ要求が来たら、ほかを降ろしてから起動すること。止められない環境では触らないこと。
 - `test_a_llama_model_stops_splash_only_when_memory_is_short` — 目的: 小さな llama.cpp のモデルは Splash と並べ、空きに収まらないときだけ Splash を降ろすこと。
 
+### backend/tests/test_sqlite_locks.py
+
+目的: 目的: 本体が使っている SQLite の錠を、同じプロセスの別の部品（バックアップ・控え）が、ファイルを直に開いて閉じるだけで外さないこと。 評価: このプロセスで取引を始めた（または WAL の DB を開いた）まま、判定・写しの一覧・控えの受け取りを流し、その後に別のプロセスが割り込めない事を見る。 比べるため、普通に開いて閉じると本当に割り込める事も見る（この試験が錠を見分けられる証拠）。判定は、DB・DB でない物・空・消えた物で正しい。 本体が開く DB は全部、一覧で「DB」か「写さない物」に決まっている。 対象: file:backend/app/sqlite_look.py, file:backend/app/database/backup.py, file:backend/app/standby/incoming.py, file:backend/app/standby/manifest.py 根拠: 2027-01-01 の別の組の評価の続き。バックアップは中身の先頭 16 バイトを見るために、控えの受け取りは手元の塊を使うために、動いている DB を直に開いていた。 https://www.sqlite.org/howtocorrupt.html の 2.2。同じ観点の試験は無い（test_sqlite_snapshot は写しの一貫性、test_sqlite_sync は同期の設定）。
+
+- `test_a_plain_open_and_close_really_drops_the_lock`
+- `test_listing_what_to_back_up_keeps_the_lock`
+- `test_receiving_a_copy_uses_the_blocks_of_the_live_database_and_keeps_the_lock`
+- `test_only_databases_are_taken_for_databases`
+- `test_every_database_this_program_opens_is_decided_by_the_list` — 本体が開く DB が、一覧で「ただのファイル」になっていると、写しのときに直に開かれる。
+
 ### backend/tests/test_sqlite_snapshot.py
 
 目的: 動いている SQLite の写し（knowledge/backup.py の snapshot_sqlite）。 目的: 書き手を止めずに一貫した写しを作り、変わっていない所を内蔵へもう 1 度書かないこと（毎日のバックアップと控えの写しが使う）。 評価: 書き込みを続けている間に何度も写し、どの写しも quick_check に通り、2 つの表の合計がいつも合う（取引の途中が混ざらない）。 中身を共有できる OS（Mac の APFS）では、書いた量が DB の大きさよりずっと小さい。できない OS・ディスクでも同じ写しになる。 対象: file:backend/app/knowledge/backup.py, file:backend/app/platforms/macos.py 根拠: 2026-12-31 の別の組の評価「変わった DB を毎回丸ごと内蔵へ写す」と、利用者の決まり「内蔵 SSD への書き込みを減らす」。
@@ -12390,7 +12400,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 860・試験 8078・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 861・試験 8083・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 359 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12764,20 +12774,20 @@
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 63 |
 | `auth-access` | 16 | 75 |
-| `board` | 0 | 8 |
+| `board` | 0 | 9 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 18 |
+| `diagnostics` | 3 | 19 |
 | `distributed-work` | 4 | 4 |
 | `features-registry` | 15 | 34 |
 | `files` | 10 | 9 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
-| `knowledge` | 29 | 77 |
+| `knowledge` | 29 | 78 |
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
-| `memory` | 0 | 1 |
+| `memory` | 0 | 2 |
 | `models` | 22 | 147 |
-| `news` | 3 | 36 |
+| `news` | 3 | 37 |
 | `nexarch` | 7 | 54 |
 | `one-desk` | 5 | 0 |
 | `opencode` | 3 | 38 |
@@ -12786,15 +12796,15 @@
 | `project-lab` | 7 | 26 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 128 |
+| `self-update` | 7 | 129 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 5 | 2 |
+| `standby` | 5 | 3 |
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
-| `web-egress` | 3 | 18 |
+| `web-egress` | 3 | 19 |
 | `workflows` | 36 | 93 |
 
 試験の無い機能: なし

@@ -53,6 +53,7 @@ from app.elapsed import since
 from app.jsonfile import write_json
 from app.platforms import host
 from app.security import keystore
+from app.sqlite_look import is_sqlite
 from app.standby import manifest
 
 logger = logging.getLogger("control_deck.backup")
@@ -70,7 +71,6 @@ DRILL_DB_BYTES = 512 * 1024 ** 2       # 戻す練習で、実際に広げて確
 MIN_PHRASE = 12
 WRITE_WAIT = 30.0
 FULL = (errno.ENOSPC, errno.EDQUOT)
-SQLITE_HEAD = b"SQLite format 3\x00"
 ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"     # まぎらわしい字（0 O 1 I）を除く
 
 # この機械だけのバックアップには入れる、機械ごとの物（控えへは写さない。manifest の own の行のうち、作り直せない小さい物）。
@@ -247,14 +247,6 @@ def _read_block(root: Path, key: bytes, name: str) -> bytes:
 
 
 # ------------------------------------------------------------ 写す物
-def _is_sqlite(file: Path) -> bool:
-    try:
-        with file.open("rb") as stream:
-            return stream.read(16) == SQLITE_HEAD
-    except OSError:
-        return False
-
-
 def _own_files(folder: Path, path: str) -> Iterator[tuple[str, Path]]:
     with os.scandir(folder) as found:
         entries = sorted(found, key=lambda entry: entry.name)
@@ -281,7 +273,7 @@ def sources(skipped: list[str]) -> Iterator[tuple[str, Path, str]]:
             mode = found.lstat().st_mode
             files = [(path, found)] if stat.S_ISREG(mode) else _own_files(found, path) if stat.S_ISDIR(mode) else []
             for name, file in files:
-                yield name, file, "db" if _is_sqlite(file) else "files"
+                yield name, file, "db" if is_sqlite(file) else "files"
 
 
 def _signature(path: Path) -> list[int]:
