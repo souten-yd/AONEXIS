@@ -17,7 +17,7 @@ from app.schemas.auth import (
     TotpVerifyRequest,
     UserOut,
 )
-from app.security import ratelimit
+from app.security.rate_limit import failed_attempts
 from app.security.deps import get_current_user, user_permissions
 from app.security.passwords import hash_password, verify_password
 from app.security.sessions import (
@@ -50,7 +50,7 @@ def _check_credential_limit(
     window_seconds: int,
 ) -> str:
     key = _credential_key(kind, request, user)
-    if not ratelimit.check(key, max_attempts=_CREDENTIAL_MAX_FAILURES, window_seconds=window_seconds):
+    if not failed_attempts.allows(key, max_attempts=_CREDENTIAL_MAX_FAILURES, window_seconds=window_seconds):
         audit.record(db, kind, user=user, result="rate_limited", request=request)
         raise HTTPException(
             status_code=429,
@@ -66,7 +66,7 @@ def login(
 ):
     ip = request.client.host if request.client else "unknown"
     # 失敗のみをカウントする（IP 単位 + IP×ユーザー名単位）
-    if not ratelimit.check(f"login:{ip}", max_attempts=20, window_seconds=60) or not ratelimit.check(
+    if not failed_attempts.allows(f"login:{ip}", max_attempts=20, window_seconds=60) or not failed_attempts.allows(
         f"login:{ip}:{body.username}", max_attempts=5, window_seconds=60
     ):
         audit.record(db, "login", username=body.username, result="rate_limited", request=request)
@@ -74,8 +74,8 @@ def login(
 
     user = db.execute(select(User).where(User.username == body.username)).scalar_one_or_none()
     if user is None or not user.is_active or not verify_password(user.password_hash, body.password):
-        ratelimit.record(f"login:{ip}")
-        ratelimit.record(f"login:{ip}:{body.username}")
+        failed_attempts.record(f"login:{ip}")
+        failed_attempts.record(f"login:{ip}:{body.username}")
         audit.record(db, "login", username=body.username, result="failure", request=request)
         raise HTTPException(status_code=401, detail="ユーザー名またはパスワードが正しくありません")
 
@@ -89,7 +89,7 @@ def login(
             user, body.totp_code
         )
         if not code_ok:
-            ratelimit.record(f"login:{ip}:{body.username}")
+            failed_attempts.record(f"login:{ip}:{body.username}")
             audit.record(db, "login", user=user, result="totp_failure", request=request)
             raise HTTPException(status_code=401, detail="認証コードが正しくありません")
 
@@ -99,7 +99,7 @@ def login(
     token = create_session(
         db, user, ip, request.headers.get("user-agent", "")
     )
-    ratelimit.reset(f"login:{ip}:{body.username}")
+    failed_attempts.reset(f"login:{ip}:{body.username}")
     audit.record(db, "login", user=user, result="success", request=request)
     set_session_cookie(response, token)
     return _user_out(user)
@@ -149,7 +149,7 @@ def change_password(
         "password.change", request, user, db, window_seconds=_PASSWORD_WINDOW_SECONDS,
     )
     if not verify_password(user.password_hash, body.current_password):
-        ratelimit.record(key)
+        failed_attempts.record(key)
         audit.record(db, "password.change", user=user, result="failure", request=request)
         raise HTTPException(status_code=400, detail="現在のパスワードが正しくありません")
     if verify_password(user.password_hash, body.new_password):
@@ -164,7 +164,7 @@ def change_password(
         .values(revoked_at=utcnow())
     )
     db.commit()
-    ratelimit.reset(key)
+    failed_attempts.reset(key)
     audit.record(db, "password.change", user=user, request=request)
     response.delete_cookie(SESSION_COOKIE, path="/")
     return {"ok": True, "sessions_revoked": True}
@@ -204,14 +204,14 @@ def totp_verify(
     if secret is None:
         raise HTTPException(status_code=409, detail="先に setup を実行してください")
     if not totp.verify_code(secret, body.code):
-        ratelimit.record(key)
+        failed_attempts.record(key)
         audit.record(db, "totp.verify", user=user, result="failure", request=request)
         raise HTTPException(status_code=400, detail="認証コードが正しくありません")
     codes = totp.generate_recovery_codes()
     totp.store_recovery_codes(user, codes)
     user.totp_enabled = True
     db.commit()
-    ratelimit.reset(key)
+    failed_attempts.reset(key)
     audit.record(db, "totp.enable", user=user, request=request)
     return {"enabled": True, "recovery_codes": codes}
 
@@ -235,14 +235,14 @@ def totp_disable(
     secret = totp.get_secret(user)
     ok = (secret is not None and totp.verify_code(secret, body.code)) or totp.consume_recovery_code(user, body.code)
     if not ok:
-        ratelimit.record(key)
+        failed_attempts.record(key)
         audit.record(db, "totp.disable", user=user, result="failure", request=request)
         raise HTTPException(status_code=400, detail="認証コードが正しくありません")
     user.totp_enabled = False
     user.totp_secret_encrypted = None
     user.recovery_codes_encrypted = None
     db.commit()
-    ratelimit.reset(key)
+    failed_attempts.reset(key)
     audit.record(db, "totp.disable", user=user, request=request)
     return {"enabled": False}
 

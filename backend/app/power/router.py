@@ -19,7 +19,7 @@ from app.database import get_db
 from app.models import ManagedApplication, User, WorkflowExecution
 from app.platforms import host
 from app.power import scheduler
-from app.security import ratelimit
+from app.security.rate_limit import failed_attempts
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/system", tags=["power"])
@@ -92,7 +92,7 @@ def _require_totp(code: str, *, action: str, request: Request, user: User, db: S
         return
     ip = request.client.host if request.client else "unknown"
     rate_key = f"power-reauth:{ip}:{user.id}"
-    if not ratelimit.check(rate_key, max_attempts=5, window_seconds=60):
+    if not failed_attempts.allows(rate_key, max_attempts=5, window_seconds=60):
         audit.record(db, f"power.{action}.reauth", user=user, resource_type="system", result="failure",
                      request=request, metadata={"reason": "rate_limited"})
         raise HTTPException(status_code=429, detail="認証試行回数が多すぎます。しばらく待ってから再試行してください")
@@ -107,11 +107,11 @@ def _require_totp(code: str, *, action: str, request: Request, user: User, db: S
         if valid:
             db.commit()
     if not valid:
-        ratelimit.record(rate_key)
+        failed_attempts.record(rate_key)
         audit.record(db, f"power.{action}.reauth", user=user, resource_type="system", result="failure",
                      request=request, metadata={"reason": "invalid_code"})
         raise HTTPException(status_code=403, detail="TOTP認証コードが正しくありません")
-    ratelimit.reset(rate_key)
+    failed_attempts.reset(rate_key)
 
 
 def _power_now(action: str, body: PowerNowRequest, request: Request, user: User, db: Session):

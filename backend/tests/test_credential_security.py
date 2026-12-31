@@ -9,7 +9,7 @@ from sqlalchemy import func, select, update
 
 from app.database import SessionLocal
 from app.models import AuditLog, Role, User, UserSession, utcnow
-from app.security import ratelimit
+from app.security.rate_limit import failed_attempts
 from app.security.passwords import hash_password
 from tests.conftest import CSRF_HEADERS
 
@@ -54,7 +54,7 @@ def test_password_change_reauthenticates_revokes_sessions_and_audits(client):
         )
         assert limited.status_code == 429
         assert limited.headers["retry-after"] == "900"
-        ratelimit.reset(f"password.change:testclient:{user_id}")
+        failed_attempts.reset(f"password.change:testclient:{user_id}")
         same = client.post(
             "/api/v1/auth/password",
             json={"current_password": original, "new_password": original},
@@ -106,7 +106,7 @@ def test_password_change_reauthenticates_revokes_sessions_and_audits(client):
                 update(UserSession).where(UserSession.user_id == user_id).values(revoked_at=utcnow())
             )
             db.commit()
-        ratelimit.reset(f"password.change:testclient:{user_id}")
+        failed_attempts.reset(f"password.change:testclient:{user_id}")
         client.cookies.clear()
 
 
@@ -145,7 +145,7 @@ def test_totp_verify_and_disable_have_shared_user_endpoint_limits(client):
             assert "failure" in verify_results
             assert "rate_limited" in verify_results
 
-        ratelimit.reset(verify_key)
+        failed_attempts.reset(verify_key)
         enabled = client.post(
             "/api/v1/auth/totp/verify",
             json={"code": pyotp.TOTP(secret).now()},
@@ -170,8 +170,8 @@ def test_totp_verify_and_disable_have_shared_user_endpoint_limits(client):
             assert "failure" in disable_results
             assert "rate_limited" in disable_results
     finally:
-        ratelimit.reset(verify_key)
-        ratelimit.reset(disable_key)
+        failed_attempts.reset(verify_key)
+        failed_attempts.reset(disable_key)
         with SessionLocal() as db:
             user = db.get(User, user_id)
             assert user is not None

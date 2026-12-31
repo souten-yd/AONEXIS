@@ -15,7 +15,7 @@ from sqlalchemy import delete, update
 from webauthn.helpers import bytes_to_base64url as b64
 from app.database import SessionLocal
 from app.models import Passkey, PasskeyChallenge, User, utcnow
-from app.security import ratelimit
+from app.security.rate_limit import failed_attempts
 from tests.conftest import CSRF_HEADERS
 
 H = {**CSRF_HEADERS, "Origin": "http://localhost", "Host": "localhost"}
@@ -23,13 +23,13 @@ B = "http://localhost/api/v1/auth"
 
 @pytest.fixture
 def browser(client):
-    ratelimit._attempts.clear(); client.cookies.clear()
+    failed_attempts.clear(); client.cookies.clear()
     assert client.post(B+'/login', headers=H, json={'username':'admin','password':'test-password-123'}).status_code == 200
     yield client
     with SessionLocal() as db:
         db.execute(delete(PasskeyChallenge)); db.execute(delete(Passkey))
         db.execute(update(User).where(User.username=='admin').values(is_active=True)); db.commit()
-    client.cookies.clear(); ratelimit._attempts.clear()
+    client.cookies.clear(); failed_attempts.clear()
 
 def register(c, uv=True):
     opts=c.post(B+'/passkeys/register/options',headers=H,json={'name':'test','password':'test-password-123'})

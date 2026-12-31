@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 592 ファイル、7270 テスト（目的の未記入 7 ファイル）
+- backend: 591 ファイル、7270 テスト（目的の未記入 7 ファイル）
 - E2E: 259 spec、735 テスト
 
 ## backend（backend/tests）
@@ -632,6 +632,7 @@
 目的: 目的: HTTP API・ダウンロード・WebSocket の握手のレート制限が、直接の peer を基準に働くこと。 評価: 直接の peer で制限される。スライディングウィンドウで再試行時間が出て、鍵の数が有界。WebSocket の握手は制限超過で 4429 で閉じる。 対象: feature:auth-access, file:backend/app/security/rate_limit.py
 
 - `test_sliding_window_limit_retry_and_key_bound`
+- `test_failed_attempts_are_counted_only_when_recorded` — 目的: 失敗した回数の制限が、見るだけでは増えず、上限で止まり、成功で忘れ、鍵の数が限られること。
 - `test_http_api_and_download_limits_use_direct_peer`
 - `test_websocket_handshake_rate_limit_closes_4429`
 
@@ -7209,12 +7210,6 @@
 - `test_db_path_is_opened_exactly_as_checked` — 目的: 確かめた場所と、本当に開く場所が同じ（名前の ? や # より後ろが、設定として読まれない）。
 - `test_ordinary_sqlite_urls_and_odd_names_still_open`
 
-### backend/tests/test_ratelimit.py
-
-目的: 目的: 失敗した試行のレート制限が、記録する鍵の数に上限を持つこと。 評価: 失敗回数の limiter の鍵の数が有界。 対象: feature:auth-access, file:backend/app/security
-
-- `test_failed_attempt_limiter_bounds_key_count`
-
 ### backend/tests/test_reader_harness.py
 
 目的: 読み取りハーネス（knowledge/reader/）の試験。目的と根拠（利用者 2026-12-02）: - 「論文や本も取り込めるように。規格や特許と同じ読み取り器具で。共通部分を共通化し、一度の改善で全体に適用」→ 段の記録・profile の表・古い入口が同じ結果。 - 「グラフの点数の分解能を高く・標準偏差 5% 以下」→ 較正＋ベクター／画素の数値化の誤差が軸の幅の 5% 以下（合成の既知の関数）。 - 「図表の取り方は複数手法を用意し、ものごとに精度確認の後に選ぶ」→ 点数で選ぶ・届けば止める・VLM は最後・印の付いた方法は選ばない。 - 「図が崩れていた場合個別に再変換できるように」→ 版の積み・採る・戻す・他の断片を壊さない。 - 守る資料（local_only など）は全段で VLM に渡さない（判定は pdf_tables.vlm_permitted / meta.policy を読むだけ）。
@@ -12272,8 +12267,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 851・試験 8005・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 367 件
+- 試験ファイル 850・試験 8005・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
+- 対象が消えた試験（統廃合の候補）: 368 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12322,6 +12317,7 @@
   - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
+  - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_restore_scripts.py`: `feature:backup`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_backup_restore_scripts.py`: `file:scripts/lib_paths.sh。評価: 200 と、設定が無いときの文。`（ファイルが無い）
@@ -12653,7 +12649,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 63 |
-| `auth-access` | 16 | 72 |
+| `auth-access` | 15 | 72 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 19 |
