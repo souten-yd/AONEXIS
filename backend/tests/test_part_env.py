@@ -17,8 +17,10 @@ from app.features.part_env import part_env
 
 APP = Path(__file__).resolve().parents[1] / "app"
 SECRETS = {"ANTHROPIC_API_KEY": "s1", "CONTROL_DECK_DB_URL": "s2", "HF_TOKEN": "s3", "GH_TOKEN": "s4", "MAYA_API_KEY": "s5", "NOTIFY_SOCKET": "s6",
-           "npm_config__authToken": "s7", "SSH_AUTH_SOCK": "s8"}
-NEEDED = {"HTTPS_PROXY": "http://192.168.1.9:3128", "PIP_INDEX_URL": "https://pypi.example.com/simple", "ROCM_PATH": "/opt/rocm", "STRATA_ENGINE_BACKEND": "hip"}
+           "npm_config__authToken": "s7", "SSH_AUTH_SOCK": "s8", "LLAMA_ARG_API_KEY": "s9", "LLAMA_ARG_HF_TOKEN": "s10"}
+NEEDED = {"HTTPS_PROXY": "http://192.168.1.9:3128", "PIP_INDEX_URL": "https://pypi.example.com/simple", "PIP_EXTRA_INDEX_URL": "https://more.example.com/simple", "PIP_TRUSTED_HOST": "pypi.example.com",
+          "UV_INDEX_URL": "https://uv.example.com/simple", "UV_DEFAULT_INDEX": "https://uv2.example.com/simple", "LLAMA_ARG_N_GPU_LAYERS": "99", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True",
+          "ROCM_PATH": "/opt/rocm", "STRATA_ENGINE_BACKEND": "hip"}
 
 
 @pytest.fixture

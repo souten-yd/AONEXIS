@@ -20,11 +20,13 @@ EVIL = "evil.example.com"
 
 
 @pytest.fixture(autouse=True)
-def fresh(monkeypatch, tmp_path):
+def fresh(monkeypatch, tmp_path, client):
+    client.cookies.clear()                                       # 共有の client に前の試験のログインが残ると、開いた名前を覚えてしまう
     monkeypatch.setattr(hosts, "data_dir", lambda: tmp_path)
     monkeypatch.setattr(hosts, "_names", None)
     hosts._refused.clear()
     yield
+    client.cookies.clear()
     hosts._refused.clear()
 
 

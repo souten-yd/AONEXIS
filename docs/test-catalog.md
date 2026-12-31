@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 597 ファイル、7315 テスト（目的の未記入 7 ファイル）
+- backend: 597 ファイル、7320 テスト（目的の未記入 7 ファイル）
 - E2E: 261 spec、741 テスト
 
 ## backend（backend/tests）
@@ -2333,6 +2333,9 @@
 - `test_fernet_fixed_legacy_vectors_use_only_public_api`
 - `test_fernet_process_loads_one_shared_credential`
 - `test_fernet_malformed_credential_fails_closed`
+- `test_a_power_cut_while_making_the_key_leaves_nothing` — 書いている途中で止まっても、空や半端な secret.key を残さない。次の起動で作り直せる。
+- `test_a_key_that_appeared_meanwhile_is_kept` — 鍵を作っている間に、別のプロセスが鍵を置いたら、上書きせずにそちらを使う。2 つの名前を付けられないディスクでも同じ。
+- `test_the_key_is_made_where_links_are_not_supported`
 
 ### backend/tests/test_data_perms.py
 
@@ -7120,7 +7123,9 @@
 - `test_a_failed_run_says_why_it_was_stopped` — 目的: 守りのために止まった実行に、理由と直し方が付くこと。止めるとすぐ止まり、箱が残らないこと。
 - `test_the_web_preview_and_the_watcher_work_inside_the_box` — 目的: web の実行が、箱の中で待ち受けても「この実行の物」と分かること。見張り役（変更で動かし直す）も、箱の中で指示書を読めて動くこと。
 - `test_the_environment_never_reaches_the_tool_outside_the_box` — 目的: 実行の設定に書いた環境変数（LD_PRELOAD・PATH など）が、箱の外の podman に効かないこと。
-- `test_a_disconnected_shared_folder_is_left_out` — 目的: 相手の機械が寝ていて答えない共有フォルダがあっても、実行の開始が止まらないこと。守る場所の中のディスクを、もう一度見せないこと。
+- `test_a_disconnected_shared_folder_is_covered` — 目的: 相手の機械が寝ていて答えない共有フォルダがあっても、実行の開始が止まらず、その親（/home など）は見えること。守る場所の中のディスクを、もう一度見せないこと。
+- `test_a_disconnected_folder_at_the_top_does_not_stop_the_start` — 目的: / のすぐ下につないだ共有フォルダが答えなくても、開始が止まらず、ほかの場所は見えること。評価: 見せる場所と、かかった時間。
+- `test_the_covered_folder_is_never_touched` — 目的: 答えない場所を、触らずに空で覆うこと。評価: 箱の引数に覆いがあり、その場所を見せる指定は無く、作るのに時間が掛からない。
 - `test_without_a_box_a_run_is_refused_with_the_way_to_fix_it` — 目的: 箱が無い機械で、守りなしで動かさずに、入れ方を出して断ること。評価: 断る言葉と、実行の記録を作らないこと。
 - `test_words_for_a_stop_by_the_guard` — 目的: 理由の言葉が、守りで止まったときだけ付くこと。評価: 終わり方ごとの言葉。対象: run_box.why。根拠: ふつうの失敗の理由は記録に出ている。
 - `test_kept_writes_are_cleaned_like_the_tmp` — 目的: 実行がホームの控えへ書いた物が、/tmp の置き場と同じ決まりで片付くこと（動いている実行の物は残る）。
@@ -12358,8 +12363,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 858・試験 8056・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 379 件
+- 試験ファイル 858・試験 8061・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 382 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12594,6 +12599,9 @@
   - `backend/tests/test_project_lab_run_box.py`: `file:backend/app/project_lab/run_box.py file:backend/app/project_lab/runs.py file:backend/app/maintenance/project_tmp.py`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `run_box.tail・runs._launch。根拠: ユニットの指定は、この OS で黙って効かなかった。`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `run_box.members・runs.web_preview_ready・project_lab/live.py。根拠: 箱の中の処理は、ユニットの最初の処理の子孫にならない。`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `run_box.whole_machine。根拠: ときどき寝る機械の共有フォルダを /home の下につなぐと、ホームが丸ごと消えていた。`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `run_box.whole_machine。根拠: すぐ下の場所だけ、時間を決めずに種類を調べていた。`（ファイルが無い）
+  - `backend/tests/test_project_lab_run_box.py`: `run_box.tail・sandbox.container_argv。根拠: 覆う前に種類を調べると、そこで止まる。`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `runs._launch。根拠: ユニットの指定だけでは守れない機械がある。`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `project_tmp.run・cache_of・drop。根拠: モデルの取得で大きくなる。重ねる仕組みは、権限の無いフォルダを残す。`（ファイルが無い）
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）

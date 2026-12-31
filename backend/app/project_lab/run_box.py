@@ -16,6 +16,7 @@ from __future__ import annotations
 import glob
 import os
 import threading
+import time
 from pathlib import Path
 
 import psutil
@@ -32,7 +33,7 @@ ANSWER_SECONDS = 2.0
 
 
 def _answers(places: list[Path]) -> set[Path]:
-    """今つながっている所。切れた共有フォルダ（相手の機械が寝ているなど）を箱へつなぐと、起動ごと止まる。"""
+    """今つながっている所。切れた共有フォルダ（相手の機械が寝ているなど）は、種類を調べるだけでも止まる。"""
     good: set[Path] = set()
 
     def ask(place: Path) -> None:
@@ -45,18 +46,23 @@ def _answers(places: list[Path]) -> set[Path]:
     threads = [threading.Thread(target=ask, args=(place,), daemon=True) for place in places]
     for thread in threads:
         thread.start()
+    until = time.monotonic() + ANSWER_SECONDS
     for thread in threads:
-        thread.join(ANSWER_SECONDS)
+        thread.join(max(0.0, until - time.monotonic()))
     return set(good)
 
 
-def whole_machine(hide: list[Path]) -> list[Path]:
-    """読むだけで見せる場所: / のすぐ下のフォルダと、その中につながった別のディスク（親を読むだけにしても、中のディスクには効かない）。"""
-    top = [p for p in sorted(Path("/").iterdir()) if p.name not in NOT_SHOWN and p.is_dir() and not p.is_symlink()]
-    disks = [p for p in sorted({Path(d.mountpoint) for d in psutil.disk_partitions(all=True)}) if len(p.parts) > 2 and Path(*p.parts[:2]) in top]
-    alive = _answers(disks)
-    top = [p for p in top if not any(d.is_relative_to(p) for d in disks if d not in alive)]
-    return top + [d for d in disks if d in alive and Path(*d.parts[:2]) in top and d.is_dir() and not any(d.is_relative_to(h) for h in hide)]
+def whole_machine(hide: list[Path]) -> tuple[list[Path], list[Path]]:
+    """(読むだけで見せる場所, 空で覆う場所)。見せるのは / のすぐ下のフォルダと、その中につながった別のディスク（親を読むだけにしても、中のディスクには効かない）。
+    答えない共有フォルダは、親ごと隠さず、そこだけを空で覆う（/home の下にあっても、ホームは見える）。"""
+    names = [p for p in sorted(Path("/").iterdir()) if p.name not in NOT_SHOWN]
+    disks = [p for p in sorted({Path(d.mountpoint) for d in psutil.disk_partitions(all=True)}) if len(p.parts) > 2 and Path(*p.parts[:2]) in names]
+    alive = _answers([*names, *disks])                                   # 種類を見る（is_dir など）のは、答えた所だけ
+    top = [p for p in names if p in alive and p.is_dir() and not p.is_symlink()]
+    disks = [d for d in disks if Path(*d.parts[:2]) in top and not any(d.is_relative_to(h) for h in hide)]
+    gone = [d for d in disks if d not in alive]
+    shown = [d for d in disks if d in alive and d.is_dir() and not any(d.is_relative_to(g) for g in gone)]
+    return top + shown, [g for g in gone if not any(g != other and g.is_relative_to(other) for other in gone)]
 
 
 def _caches(project: Path) -> list[tuple[Path, Path]]:
@@ -78,13 +84,14 @@ def tail(unit: str, command: list[str], *, project: Path, cwd: Path, environment
                 f"--property=ReadWritePaths={project}", "--property=UMask=0077", *host.unit_hides(cli_box.protected_paths(), keep=spec),
                 *(f"--setenv={key}={value}" for key, value in sorted(environment.items())), *command]
     secret = [p for p in cli_box.protected_paths() if p.exists()]
+    shown, gone = whole_machine(secret)
     plan = usb.launch_plan(project) or {"devices": [], "binds": [], "env": {}}
     tmp = provider.project_tmp_dir(project)
     # 環境変数は箱の中だけに渡す（LD_PRELOAD などを、箱の外の podman に効かせない）。sh を先頭に置くのは、箱の先頭の処理には TERM が届かないため
     box = sandbox.container_argv(
         ["/bin/sh", "-c", 'umask 077; "$@"; exit $?', "sh", *command], name=unit, workdir=cwd, in_unit=True,
-        readonly=[*whole_machine(secret), Path("/run/systemd/resolve"), *([spec] if spec.exists() else [])], writable=[project],
-        hide=secret, layers=_caches(project), binds=[(tmp, Path("/tmp")), (tmp, Path("/var/tmp")), *plan["binds"]],
+        readonly=[*shown, Path("/run/systemd/resolve"), *([spec] if spec.exists() else [])], writable=[project],
+        hide=secret, empty=gone, layers=_caches(project), binds=[(tmp, Path("/tmp")), (tmp, Path("/var/tmp")), *plan["binds"]],
         devices=[*(d for pattern in DEVICES for d in sorted(glob.glob(pattern))), *plan["devices"]],
         env={**dict.fromkeys(KEPT_ENV), **plan["env"], **environment})
     return [f"--description=Project Lab {unit}", f"--property=ExecStopPost={box[0]} rm -f -i {unit}", *box]

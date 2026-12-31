@@ -94,3 +94,43 @@ def test_fernet_malformed_credential_fails_closed(tmp_path, isolated_crypto, ope
     with pytest.raises(ValueError):
         operations[operation]()
     assert key_file.read_bytes() == wrong_length
+
+
+def test_a_power_cut_while_making_the_key_leaves_nothing(tmp_path, isolated_crypto, monkeypatch):
+    """書いている途中で止まっても、空や半端な secret.key を残さない。次の起動で作り直せる。"""
+    seen = []
+
+    def cut(_fd):
+        seen.append((tmp_path / "secret.key").exists())
+        raise OSError("電源が切れた")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(isolated_crypto.os, "fsync", cut)
+        with pytest.raises(OSError, match="電源"):
+            isolated_crypto.encrypt_text("x")
+    assert seen == [False] and list(tmp_path.iterdir()) == []
+    assert isolated_crypto.decrypt_text(isolated_crypto.encrypt_text("x")) == "x"
+    assert [(path.name, path.stat().st_mode & 0o777, path.stat().st_nlink) for path in tmp_path.iterdir()] == [("secret.key", 0o600, 1)]
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_a_key_that_appeared_meanwhile_is_kept(tmp_path, isolated_crypto, monkeypatch, links):
+    """鍵を作っている間に、別のプロセスが鍵を置いたら、上書きせずにそちらを使う。2 つの名前を付けられないディスクでも同じ。"""
+    real = isolated_crypto.os.link
+
+    def link(source, target):
+        (tmp_path / "secret.key").write_bytes(KEY)
+        if not links:
+            raise PermissionError("このディスクでは使えない")
+        real(source, target)
+
+    monkeypatch.setattr(isolated_crypto.os, "link", link)
+    assert isolated_crypto.current_key() == KEY and [path.name for path in tmp_path.iterdir()] == ["secret.key"]
+
+
+def test_the_key_is_made_where_links_are_not_supported(tmp_path, isolated_crypto, monkeypatch):
+    def link(_source, _target):
+        raise PermissionError("このディスクでは使えない")
+
+    monkeypatch.setattr(isolated_crypto.os, "link", link)
+    assert isolated_crypto.decrypt_text(isolated_crypto.encrypt_text("x")) == "x" and [path.name for path in tmp_path.iterdir()] == ["secret.key"]
