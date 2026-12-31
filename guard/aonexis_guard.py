@@ -37,6 +37,7 @@ SILENT_S = 30.0                  # 生きている知らせ（WATCHDOG=1）が�
 STOP_S = 70.0                    # 常駐を止められたとき、AONEXIS の片付けを待つ上限
 GOOD_S = 600.0                   # これだけ続けて動いたら「正常だった版」と覚える
 LOOP_S, LOOP_N = 600.0, 3        # この間にこの回数落ちたら、版を戻す
+KILLED_S = 0.5                   # SIGKILL した常駐が一覧から消えるのを待つ長さ
 ANSWERS_MAX = 32                 # 同時に断る相手の上限
 SAID = {"gaming": "ゲーム中のため使えません", "streaming": "配信中のため使えません", "manual": "手で「使わない」にしてあります", "server_down": "AONEXIS を起こし直しています"}
 # 明け渡しで止める物。モデルのサーバーと Add-on の常駐。番人・更新・モデルの共有は止めない
@@ -85,60 +86,130 @@ def notify(text: str) -> None:
             pass
 
 
-def tool(*argv: str, timeout: float = 5.0, cwd: str | None = None) -> str | None:
-    """外の道具の答え。無い・失敗したら None。検証用（CONTROL_DECK_ISOLATED=1）では、機械全体に効く道具を呼ばない（隣の本番の物を止めない）。"""
+RUNNING: dict[int, bool] = {}    # 番人が使っている道具（session の番号 → 明け渡しで止めてよいか）
+RUNNING_LOCK = threading.Lock()
+YIELDING = threading.Event()     # 明け渡しの途中。止めてよい道具（起動の前の検査・組み立て）は、もう始めない
+
+
+def tool(*argv: str, timeout: float = 5.0, cwd: str | None = None, yields: bool = False, bad: list[str] | None = None) -> str | None:
+    """外の道具の答え。無い・失敗したら None。検証用（CONTROL_DECK_ISOLATED=1）では、機械全体に効く道具を呼ばない（隣の本番の物を止めない）。
+    yields: 明け渡しで止めてよい長い仕事。bad: 失敗の理由を足す先（道具が無いのは失敗に数えない）。"""
     if not shutil.which(argv[0]) or argv[0] in ("systemctl", "podman") and os.environ.get("CONTROL_DECK_ISOLATED") == "1":
         return None
+    notify("WATCHDOG=1")
+    said, why = "", ""
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL, cwd=cwd, check=False)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return done.stdout if done.returncode == 0 else None
+        with RUNNING_LOCK:                                                    # 起こしてから名簿に載るまでの間に、sweep に殺されないように
+            if yields and YIELDING.is_set():
+                return None
+            run = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL, cwd=cwd, start_new_session=True)
+            RUNNING[run.pid] = yields
+        try:
+            said, why = run.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            why = f"{timeout:.0f} 秒で終わりません"
+        finally:
+            with RUNNING_LOCK:
+                RUNNING.pop(run.pid, None)
+                if run.returncode is None:
+                    os.killpg(run.pid, signal.SIGKILL)                        # 道具が起こした物も
+            run.wait()
+    except (OSError, ValueError) as exc:
+        why = str(exc)
+        run = None
+    if run is not None and run.returncode == 0:
+        return said
+    if bad is not None:
+        bad.append(f"{' '.join(argv[:3])}: {(why.strip().splitlines() or [f'終了コード {run.returncode if run else None}'])[-1][:200]}")
+    return None
+
+
+def drop_long_work() -> None:
+    """組み立てなどの長い仕事を止める。残りは、機械が空いてからやり直す（go_back）。"""
+    with RUNNING_LOCK:
+        YIELDING.set()
+        for session in [one for one, yields in RUNNING.items() if yields]:
+            try:
+                os.killpg(session, signal.SIGKILL)
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------- AONEXIS の外で動く物（モデル・Add-on・箱・端末）
-def units() -> list[str]:
-    out = tool("systemctl", "--user", "list-units", "--plain", "--no-legend", "--state=active,activating", *UNITS) or ""
+def units(bad: list[str] | None = None) -> list[str]:
+    out = tool("systemctl", "--user", "list-units", "--plain", "--no-legend", "--state=active,activating", *UNITS, bad=bad) or ""
     return [name for name in (line.split()[0] for line in out.splitlines() if line.strip()) if not name.startswith(KEEP)]
 
 
-def free_the_machine() -> list[str]:
-    """モデルと Add-on を止め、端末を凍らせる。1 秒で止まらない物は強く止める。止めた常駐の名前を返す。"""
-    names = units()
-    boxes = [n for n in (tool("podman", "ps", "--format", "{{.Names}}") or "").split() if n.startswith(BOXES)]
+def boxes(bad: list[str] | None = None) -> list[str]:
+    return [n for n in (tool("podman", "ps", "--format", "{{.Names}}", bad=bad) or "").split() if n.startswith(BOXES)]
+
+
+def stop_units(bad: list[str]) -> list[str]:
+    """1 秒で止まらない物は強く止める。止めた（止めようとした）常駐の名前を返す。"""
+    names, why = units(bad), []
+
+    def left(wait: float) -> list[str]:
+        end = time.monotonic() + wait
+        while (still := [n for n in units(bad) if n in names]) and time.monotonic() < end:
+            time.sleep(0.1)
+        return still
+
     if names:
-        tool("systemctl", "--user", "stop", "--no-block", *names)          # 先に「止める」にするので、強く止めても起き直さない
-    if boxes:
-        tool("podman", "kill", *boxes)
-    end = time.monotonic() + TERM_S
-    while names and time.monotonic() < end and set(units()) & set(names):
-        time.sleep(0.1)
-    if left := [n for n in units() if n in names]:
-        tool("systemctl", "--user", "kill", "--signal=KILL", *left)
-    terminals("freeze")
+        tool("systemctl", "--user", "stop", "--no-block", *names, bad=why)    # 先に「止める」にするので、強く止めても起き直さない
+        if still := left(TERM_S):
+            tool("systemctl", "--user", "kill", "--signal=KILL", *still, bad=why)
+            if still := left(KILLED_S):
+                bad += [*why, "止まっていない常駐: " + "・".join(still)]
     return names
 
 
+def stop_boxes(bad: list[str]) -> None:
+    why: list[str] = []
+    if (names := boxes(bad)) and tool("podman", "kill", *names, bad=why) is None and (still := boxes(bad)):
+        bad += [*why, "止まっていない箱: " + "・".join(still)]
+
+
+def free_the_machine() -> tuple[list[str], list[str]]:
+    """モデルと Add-on と箱を止め、端末を凍らせる。うまくいかなければ、もう 1 度だけ試す。(止めた常駐の名前, 止められなかった理由)。"""
+    names: set[str] = set()
+    for _ in range(2):
+        bad: list[str] = []
+        side = threading.Thread(target=stop_boxes, args=(bad,), daemon=True)  # podman が遅くても、常駐は先に止める
+        side.start()
+        names.update(stop_units(bad))
+        side.join()
+        if not bad:
+            break
+    terminals("freeze", bad)
+    return sorted(names), bad
+
+
 def sweep() -> None:
-    """自分の常駐（control-deck-web.service）の中に残ったプロセスを全部止める。AONEXIS が別の組で起こした物も、GPU とメモリを放す。"""
+    """自分の常駐（control-deck-web.service）の中に残ったプロセスを全部止める。AONEXIS が別の組で起こした物も、GPU とメモリを放す。
+    番人の使っている道具（モデルや箱を止めている systemctl・podman も同じ常駐の中にいる）は除く。"""
     try:
         with open("/proc/self/cgroup") as f:
             group = f.read().strip().rsplit("::", 1)[-1]
         if not group.endswith("/control-deck-web.service"):                   # 端末から手で起こした番人の周りには、ほかの物がいる
             return
-        with open(f"{CGROUP}{group}/cgroup.procs") as f:
-            left = [int(pid) for pid in f.read().split()]
-    except (OSError, ValueError):
+    except OSError:
         return
-    for pid in left:
-        if pid != os.getpid():
+    with RUNNING_LOCK:
+        try:
+            with open(f"{CGROUP}{group}/cgroup.procs") as f:
+                left = [int(pid) for pid in f.read().split()]
+        except (OSError, ValueError):
+            return
+        for pid in left:
             try:
-                os.kill(pid, signal.SIGKILL)
+                if pid != os.getpid() and os.getsid(pid) not in RUNNING:
+                    os.kill(pid, signal.SIGKILL)
             except OSError:
                 pass
 
 
-def terminals(action: str) -> None:
+def terminals(action: str, bad: list[str] | None = None) -> None:
     """AONEXIS の端末（tmux）を凍らせる・戻す。AONEXIS は端末を systemd-run の scope（run-….scope）で起こす。利用者が自分で開いた端末の scope には触らない。"""
     scopes = set()
     for pid in filter(str.isdigit, os.listdir(PROC) if os.path.isdir(PROC) else []):
@@ -153,7 +224,7 @@ def terminals(action: str) -> None:
         if unit.startswith("run-") and unit.endswith(".scope"):
             scopes.add(unit)
     for unit in scopes:
-        tool("systemctl", "--user", action, unit)
+        tool("systemctl", "--user", action, unit, bad=bad)
 
 
 # ---------------------------------------------------------------- 落ちている間の返事
@@ -204,7 +275,9 @@ class Guard:
         self.child: subprocess.Popen | None = None
         self.ready = False
         self.heard = self.born = 0.0
-        self.good = False
+        self.version, self.good = "", False                                   # 動かしている版・正常だったと覚えたか
+        self.frozen = True                                                    # 端末が凍っているかもしれない（前の番人が、ゲーム中に落ちた）
+        self.work: threading.Thread | None = None                             # 途中の長い仕事（git は、明け渡しでも切らずに終わりを待つ）
         self.reason, self.since = "", time.time()                             # 落としている理由（空 = 動かす）
         self.seen_at = -1e9                                                   # 最後にゲームが見えた時刻
         self.crashes: list[float] = []
@@ -216,9 +289,23 @@ class Guard:
 
     # ---- 子
     def start(self) -> None:
-        if self.check and tool(*self.check, timeout=60, cwd=self.cwd) is None:
-            say("起動の前の検査に失敗しました: " + " ".join(self.check[-3:]))
-            return self.crashed()
+        """AONEXIS を起こす。その前の長い仕事（残った組み立て・検査）の間にゲームが始まったら、明け渡して戻る。"""
+        if self.frozen:
+            terminals("thaw")
+            self.frozen = False
+        if self.work is not None and self.work.is_alive():
+            self.retry_at = time.monotonic() + 1
+            return
+        if unfinished():
+            self.meanwhile(go_back, yields=True)
+        if self.check and not (self.reason or self.stopping):
+            bad: list[str] = []
+            if self.meanwhile(lambda: tool(*self.check, timeout=60, cwd=self.cwd, yields=True, bad=bad), yields=True) is None and not (self.reason or self.stopping):
+                say("起動の前の検査に失敗しました: " + "・".join(bad))
+                return self.crashed()
+        if self.reason or self.stopping:
+            return
+        self.version = (tool("git", "-C", REPO, "rev-parse", "HEAD") or "").strip()     # 10 分後の HEAD は、更新の途中の、まだ動いていない版かもしれない
         write_json("down.json", {"hold": read_json("bad.json").get("commit", "")})        # 戻した版は、自動の更新が入れ直さないようにする
         env = {**os.environ, "NOTIFY_SOCKET": self.box + "/n", "WATCHDOG_USEC": str(int(SILENT_S * 1e6)), "AONEXIS_GUARD_FD": str(self.door.fileno()), "AONEXIS_GUARD_DOWN": path("down.json")}
         env.pop("WATCHDOG_PID", None)
@@ -246,16 +333,26 @@ class Guard:
         self.crashes = [t for t in self.crashes if now - t < LOOP_S] + [now]
         n = len(self.crashes)
         self.since = time.time()
-        if n >= LOOP_N and self.meanwhile(go_back):
-            self.crashes, n = [], 1
-        self.retry_at = time.monotonic() + min(3.0 * 2 ** (n - 1), 60.0)
+        self.retry_at = now + min(3.0 * 2 ** (n - 1), 60.0)
+        if n >= LOOP_N and self.meanwhile(go_back, yields=True):
+            self.crashes, self.retry_at = [], 0.0
 
-    def meanwhile(self, work):
-        """時間のかかる仕事を別の thread でする。その間も、断りの返事と「生きている」の知らせを続ける。"""
+    def meanwhile(self, work, yields: bool = False):
+        """時間のかかる仕事を別の thread でする。その間も、断りの返事と「生きている」の知らせを続ける。
+        yields: ゲームの始まりも見る。始まったら仕事を止めて明け渡し、None を返す。"""
         out: list = []
         helper = threading.Thread(target=lambda: out.append(work()), daemon=True)
+        if yields:
+            self.work = helper
+            YIELDING.clear()
         helper.start()
+        look_at = time.monotonic()
         while helper.is_alive() and not self.stopping:
+            if yields and time.monotonic() >= look_at:
+                look_at = time.monotonic() + POLL_S
+                if want := self.wanted():
+                    self.give_way(want)
+                    return None
             notify("WATCHDOG=1")
             self.answer(0.05)
         return out[0] if out else None
@@ -266,8 +363,9 @@ class Guard:
         began, running = time.monotonic(), self.child is not None
         self.reason, self.since = reason, time.time()
         write_json("down.json", {"reason": reason})
-        freed: list[str] = []
-        helper = threading.Thread(target=lambda: freed.extend(free_the_machine()), daemon=True)
+        drop_long_work()
+        done: list[tuple[list[str], list[str]]] = []
+        helper = threading.Thread(target=lambda: done.append(free_the_machine()), daemon=True)
         helper.start()
         killed = False
         if self.child is not None:
@@ -279,17 +377,18 @@ class Guard:
             self.bury()
         gone = time.monotonic() - began
         self.meanwhile(helper.join)                                           # モデルを待つ間も、頼みには答える
-        took = time.monotonic() - began
+        took, self.frozen = time.monotonic() - began, True
+        freed, bad = done[0] if done else ([], ["途中で終わりました"])
         self.stopped = sorted({*self.stopped, *freed})
         if running or freed:
-            self.last_yield = {"at": stamp(self.since), "seconds": round(took, 2), "killed": killed}
-        say(f"{SAID[reason]}。AONEXIS を {gone:.2f} 秒、全部を {took:.2f} 秒で落としました{'（強く止めた）' if killed else ''}。止めた常駐: {'・'.join(freed) or 'なし'}")
+            self.last_yield = {"at": stamp(self.since), "seconds": round(took, 2), "killed": killed, **({"failed": bad} if bad else {})}
+        say(f"{SAID[reason]}。AONEXIS を {gone:.2f} 秒で落としました{'（強く止めた）' if killed else ''}。"
+            + (f"止められない物があります（{took:.2f} 秒）: {' / '.join(bad)}" if bad else f"全部で {took:.2f} 秒") + f"。止めた常駐: {'・'.join(freed) or 'なし'}")
         self.save()
 
     def come_back(self) -> None:
         say("AONEXIS を戻します")
         self.reason = ""
-        terminals("thaw")
         # モデルは頼まれてから読む。止めた Add-on だけ起こす
         if apps := [n for n in self.stopped if n.startswith("cdapp-") and not n.startswith("cdapp-llama")]:
             tool("systemctl", "--user", "start", "--no-block", *apps)
@@ -300,13 +399,17 @@ class Guard:
         write_json("state.json", {"reason": self.reason, "since": stamp(self.since), "last_yield": self.last_yield, "stopped": self.stopped, "child": self.child.pid if self.child else 0})
 
     # ---- 1 回分
-    def step(self) -> None:
+    def wanted(self) -> str:
+        """いま落としておく理由。無ければ空。"""
         now = time.monotonic()
         seen = self.watch.look(now)
         if seen:
             self.seen_at = now
         playing = seen or (self.reason if self.reason in ("gaming", "streaming") and now - self.seen_at < self.delay else "")
-        want = playing or ("manual" if os.path.exists(path("off")) else "")
+        return playing or ("manual" if os.path.exists(path("off")) else "")
+
+    def step(self) -> None:
+        now, want = time.monotonic(), self.wanted()
         if want and not self.reason:
             self.give_way(want)
         elif self.reason and not want:
@@ -336,8 +439,8 @@ class Guard:
             self.crashed()
         elif self.ready and not self.good and now - self.born >= GOOD_S:
             self.good = True
-            if head := tool("git", "-C", REPO, "rev-parse", "HEAD"):
-                write_json("good.json", {"commit": head.strip()})
+            if self.version:
+                write_json("good.json", {"commit": self.version})
 
     def listen(self) -> None:
         """子からの知らせ。"""
@@ -406,30 +509,55 @@ class Guard:
                 time.sleep(0.05)
             self.signal_child(signal.SIGKILL)
             self.child.wait()
-        if self.reason:                                                       # 凍った端末を残さない
+        drop_long_work()
+        if self.work is not None:
+            self.work.join(10)                                                # git を途中で切ると、鍵のファイルが残って次が始まらない
+        if self.frozen:                                                       # 凍った端末を残さない
             terminals("thaw")
         self.door.close()
         self.ear.close()
         shutil.rmtree(self.box, ignore_errors=True)
 
 
+def unfinished() -> bool:
+    """版を戻した後の組み立てが、ゲームか番人の再起動で途中のままか。"""
+    todo = read_json("prepare.json")
+    return bool(todo.get("commit")) and not todo.get("failed") and todo["commit"] == (tool("git", "-C", REPO, "rev-parse", "HEAD") or "").strip()
+
+
 def go_back() -> bool:
-    """最後に正常だった版へ戻す。手で変えた所がある・DB の形が違う版なら戻さない（人が決める）。戻した版は bad.json に書く。"""
+    """最後に正常だった版へ戻し、部品を合わせる。両方済んだときだけ真。戻した版は bad.json に、まだの組み立ては prepare.json に書く。
+    手で変えた所がある・DB の形が違う版なら戻さない（人が決める）。前へは進まない（人が古い版へ戻した後など）。"""
     good, git = read_json("good.json").get("commit", ""), ("git", "-C", REPO)
     head = (tool(*git, "rev-parse", "HEAD") or "").strip()
-    if not good or not head or good == head:
+    if not head:
         return False
-    if (tool("systemctl", "--user", "list-units", "--plain", "--no-legend", "--state=active,activating", "control-deck-update-*", "control-deck-rollback-*") or "").strip():
-        return False                                                          # 更新の途中。壊れていれば、更新の側が元へ戻す
-    if tool(*git, "diff", "--quiet", "HEAD") is None or tool(*git, "diff", "--quiet", good, head, "--", "backend/alembic/versions") is None:
-        say("前の版へは自動で戻しません（手で変えた所があるか、DB の形が変わっています）")
+    if read_json("prepare.json").get("commit") != head:
+        if not good or good == head or tool(*git, "merge-base", "--is-ancestor", good, head) is None:
+            return False
+        if (tool("systemctl", "--user", "list-units", "--plain", "--no-legend", "--state=active,activating", "control-deck-update-*", "control-deck-rollback-*") or "").strip():
+            return False                                                      # 更新の途中。壊れていれば、更新の側が元へ戻す
+        if tool(*git, "diff", "--quiet", "HEAD") is None or tool(*git, "diff", "--quiet", good, head, "--", "backend/alembic/versions") is None:
+            say("前の版へは自動で戻しません（手で変えた所があるか、DB の形が変わっています）")
+            return False
+        say(f"続けて落ちるので、正常だった版（{good[:12]}）へ戻します")
+        write_json("bad.json", {"commit": head, "at": stamp()})
+        write_json("prepare.json", {"commit": good})                          # 先に書く。戻した直後に番人が落ちても、組み立てを忘れない
+        bad: list[str] = []
+        if tool(*git, "reset", "--hard", good, timeout=60, bad=bad) is None:
+            say("前の版へ戻せません: " + "・".join(bad))
+            return False
+        head = good
+    bad = []
+    if tool(os.path.join(REPO, "deck.sh"), "update-prepare", timeout=1800, cwd=REPO, yields=True, bad=bad) is not None:
+        os.unlink(path("prepare.json"))
+        return True
+    if YIELDING.is_set():
+        say("版を戻した後の組み立てを止めました。機械が空いてから、やり直します")
         return False
-    say(f"続けて落ちるので、正常だった版（{good[:12]}）へ戻します")
-    write_json("bad.json", {"commit": head, "at": stamp()})
-    if tool(*git, "reset", "--hard", good, timeout=60) is None:
-        return False
-    tool(os.path.join(REPO, "deck.sh"), "update-prepare", timeout=1800, cwd=REPO)
-    return True
+    say("版は戻しましたが、部品を合わせられません。今ある部品で起こします: " + "・".join(bad))
+    write_json("prepare.json", {"commit": head, "failed": True})
+    return False
 
 
 def settings() -> dict:
