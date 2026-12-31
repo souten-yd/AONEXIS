@@ -109,6 +109,11 @@ def _elsewhere(payload: dict, *, unloaded: bool = False) -> list[Candidate]:
     return sorted(found, key=lambda c: (not c.loaded, -_free(c), c.latency_ms))
 
 
+def elsewhere(payload: dict) -> list[Candidate]:
+    """選んだ機械もこの機械も使えない依頼を、代わりに受けられる手元の機械（node_router.stand_in が使う。まだ読み込んでいないモデルも、後ろに）。"""
+    return _elsewhere(payload, unloaded=True)
+
+
 def _heavy(usage: str) -> bool:
     return usage in HEAVY and not node_router.is_background()
 

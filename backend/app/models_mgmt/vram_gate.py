@@ -72,6 +72,19 @@ def room_bytes() -> tuple[int, int] | None:
     return min(limit, pressure.room(memory.available)), limit
 
 
+def shortfall(instance: dict) -> Room | None:
+    """まだ載っていないこのモデルを今起こすと、空きが足りないと分かっているか（待たない・何も止めない。量は wait_for_room と同じ）。
+    足りる・もう載っている・空きを読めない・この検査を通らないランタイムは None。同期の I/O なので to_thread から呼ぶ。"""
+    runtime = str(instance.get("runtime") or "")
+    if instance.get("loaded") or runtime not in (*PROCESS_RUNTIMES, "radiance", "sly-radiance"):
+        return None
+    card = room_bytes()
+    if card is None:
+        return None
+    need = required_bytes(runtime, instance, card[1])
+    return Room(False, free=card[0], need=need) if card[0] < need else None
+
+
 def _path_bytes(path: Path) -> int:
     try:
         if path.is_file():

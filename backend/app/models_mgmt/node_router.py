@@ -211,11 +211,33 @@ def _away(model: str) -> dict | None:
     return next((n for n in owners if n.get("enabled", True)), next(iter(owners), None))
 
 
-def stand_in_note(node_id: str, code: str, model: str) -> str:
-    """返事のそばに出す 1 行（黙って替えない）。"""
-    machine = (nodes.get(node_id) or {}).get("name") or node_id or "選んだ機械"
-    why = {"gaming": f"{machine} はゲーム中なので", "skipped": f"{machine} を待たずに"}.get(code, f"{machine} が使えないので")
-    return f"{why}、{nodes.self_name()}の {model} で答えました" if model else f"{why}、{nodes.self_name()}で答えました"
+def stand_in_note(node_id: str, code: str, model: str, machine: str = "") -> str:
+    """返事のそばに出す 1 行（黙って替えない）。machine = 実際に答えた別の機械の名前（空ならこの機械）。"""
+    asked = (nodes.get(node_id) or {}).get("name") or node_id or "選んだ機械"
+    why = {"gaming": f"{asked} はゲーム中なので", "skipped": f"{asked} を待たずに"}.get(code, f"{asked} が使えないので")
+    where = f"{machine} " if machine else nodes.self_name()
+    return f"{why}、{where}の {model} で答えました" if model else f"{why}、{where.strip()}で答えました"
+
+
+def unusable() -> str:
+    """いま使えない機械と、その理由（どこも答えられなかったときの文に使う）。"""
+    from app.models_mgmt import node_wake
+
+    def why(node: dict) -> str:
+        if not node.get("enabled", True):
+            return "切にしてあります"
+        if nodes.state(node["id"]).busy:
+            return "ゲーム中"
+        return "起こしている途中" if node_wake.is_waking(node["id"]) else "応答がありません"
+    return "・".join(f"{n.get('name') or n['id']}（{why(n)}）" for n in nodes.list_nodes()
+                    if not n.get("provider") and not nodes.on_this_machine(n) and not nodes.is_available(n))
+
+
+def nothing_left(request: Any) -> HTTPException:
+    """代わりの機械も、この機械も答えられなかったときの失敗: どの機械がなぜ使えないかと、この機械に何が足りないか。"""
+    here = str(getattr(getattr(request, "state", None), "stand_trouble", "") or "")
+    return HTTPException(status_code=503, headers={"Retry-After": "30"}, detail="。".join(
+        part for part in (f"使える機械がありません: {unusable()}" if unusable() else "", here) if part) + "。")
 
 
 def will_stand(request: Any, asked: str, usage: str) -> bool:
@@ -231,34 +253,51 @@ def expect_stand(ok: bool) -> None:
     _skipped.set(False)
 
 
-def stand_in(request: Any, payload: dict, *, asked: str) -> dict | None:
-    """選んだモデルの機械が使えなかった依頼を、この機械の既定のモデルで答えるなら、そのモデル（local_llm の行）。答えない決まりなら None（元の失敗を返す）。
-    この機械のモデルに収まらない・画像を読めないときは、替えずに理由を返す。行き先はこの機械だけ（クラウド・ほかの機械へは逃がさない）。"""
-    from app.models_mgmt import compaction, gateway
+def stand_in(request: Any, payload: dict, *, asked: str) -> tuple[dict | None, list[Candidate]] | None:
+    """選んだモデルの機械が使えなかった依頼を、代わりに答える先。答えない決まりなら None（元の失敗を返す）。順番を決めるのはここだけ:
+    ① この機械の既定のモデル（local_llm の行）。② それが使えない（モデルが無い・依頼が収まらない・画像を読めない・メモリーが足りず今は載らないと
+    分かっている）ときは、起きている手元の別の機械（読み込み済みで空きのある物を先に。ゲーム中・外の機械・クラウドへは回さない）。
+    返すのは（この機械のモデル, 先に試す別の機械）。メモリーだけが足りないときは両方を返す（別の機械が全部だめなら、この機械で空きを待つ）。"""
+    from app.models_mgmt import auto_spread, compaction, gateway, vram_gate
     from app.workflows import chat_compaction
 
     node = _away(asked) if _stands.get() else None
     if node is None:
         return None
+    machine = node.get("name") or node["id"]
     try:
         instance = gateway.resolve_instance("auto", eligible=lambda item: not node_only.is_on(str(item.get("alias") or "")))
     except HTTPException:
-        return None                  # この機械にモデルが無い
-    machine, alias = node.get("name") or node["id"], str(instance["alias"])
-    window = compaction.window_of(instance)
-    said = sum(chat_compaction.estimate_tokens(m) for m in payload.get("messages") or [] if isinstance(m, dict))
-    if window and said > window:
-        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=(
-            f"{machine} が使えません。この機械の {alias} には、この会話は長すぎます（約 {said} トークン・上限 {window}）。"
-            f"{machine} が使えるようになってから送り直すか、新しい会話で続けてください"))
-    if _has_images(payload) and not gateway.instance_sees_images(instance):
-        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=(
-            f"{machine} が使えません。この機械の {alias} は画像を読めません。画像を外して送り直すか、{machine} が使えるようになってから送ってください"))
+        instance = None
+    trouble, advice, short = "この機械には、使えるモデルがありません" if instance is None else "", "", None
+    if instance is not None:
+        alias, window = str(instance["alias"]), compaction.window_of(instance)
+        said = sum(chat_compaction.estimate_tokens(m) for m in payload.get("messages") or [] if isinstance(m, dict))
+        if window and said > window:
+            trouble = f"この機械の {alias} には、この会話は長すぎます（約 {said} トークン・上限 {window}）"
+            advice = f"{machine} が使えるようになってから送り直すか、新しい会話で続けてください"
+        elif _has_images(payload) and not gateway.instance_sees_images(instance):
+            trouble = f"この機械の {alias} は画像を読めません"
+            advice = f"画像を外して送り直すか、{machine} が使えるようになってから送ってください"
+        else:
+            short = vram_gate.shortfall(instance)
+            if short is not None:
+                trouble = (f"この機械の {alias} は、メモリーがあと約 {(short.need - (short.free or 0)) / vram_gate.GIB:.1f} GiB 足りません"
+                           f"（空き {(short.free or 0) / vram_gate.GIB:.1f} GiB・必要 {short.need / vram_gate.GIB:.1f} GiB）")
+    others = [c for c in auto_spread.elsewhere(payload) if c.id != node["id"]] if trouble and auto_spread.enabled() else []
+    if hasattr(request, "state"):
+        request.state.stand_trouble = trouble
+    if trouble and not short and not others:
+        if instance is None:
+            return None
+        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=f"{machine} が使えません。{trouble}。{advice}")
     code = "skipped" if _skipped.get() else "gaming" if nodes.state(node["id"]).busy else "down"
-    _record(model=asked, chosen=nodes.LOCAL_ID, stand_in=alias, reason=code)
+    first = others[0] if others else None
+    _record(model=asked, chosen=first.id if first else nodes.LOCAL_ID, stand_in=first.model if first else str(instance["alias"]),
+            reason=f"{code}（{trouble}）" if trouble else code)
     if hasattr(request, "state") and node["id"].isascii():
         request.state.stood_in = f"{node['id']};{code}"
-    return instance
+    return (None if trouble and not short else instance), others
 
 
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:

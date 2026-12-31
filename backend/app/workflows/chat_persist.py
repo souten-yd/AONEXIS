@@ -1304,7 +1304,8 @@ def _answered(request, asked: str) -> dict:
     return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
             "away": away, "auto": asked in ("", "auto"),
             # 選んだ機械が使えず、この機械が代わりに答えた回だけ: 返事のそばに出す 1 行（黙って替えない）
-            **({"note": node_router.stand_in_note(stood, why, request.answered_model)} if stood and not away else {})}
+            **({"note": node_router.stand_in_note(stood, why, request.answered_model, ((node or {}).get("name") or request.answered_by) if away else "")}
+               if stood and request.answered_by != stood else {})}
 
 
 async def _stream_round(provider, runtime_request, request_id: str, buf: dict, stats: dict, job, maybe_ckpt,

@@ -1422,16 +1422,33 @@ async def _gateway_chat(request: Request):
         # 選んだモデルの機械が使えない（落ちている・起きない・切れた・ゲーム中・枠が空かない）: この機械の既定のモデルで答える（node_router.stand_in）
         if not stands or exc.status_code not in (409, 503):
             raise
-        instance = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked)
-        if instance is None:
+        stood = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked)
+        if stood is None:
             raise
+        instance, others = stood
+        if others:
+            # この機械のモデルも使えない（メモリーが足りない・収まらない など）: 起きている手元の別の機械を先に試す。全部だめなら、この機械で空きを待つ
+            here = [node_router.Candidate(node_router.nodes.LOCAL_ID, None, False, 1, 0.0, False, 0.0, True)] if instance is not None else []
+            try:
+                node_response = await node_router.dispatch(request, payload, [*others, *here], confidential=confidential, usage=usage)
+            except HTTPException as failed:
+                raise node_router.nothing_left(request) from failed
+            if node_response is not None:
+                return node_response
+        if instance is None:
+            raise node_router.nothing_left(request) from exc
     alias, port = str(instance["alias"]), int(instance["port"])
     caller = _clean_caller(request)
     # 載せ替えの調停 → 起動の直列 → GPU の借り受け → 起動の確認は llm_admission.admit に 1 つにまとめた
     # （中身は gateway_chat から移しただけ。内部の直結・Add-on 用 AI ゲートウェイも同じものを呼べる）。
     # 載せ替え = 要求の時点でそのモデルが載っていなかったとき「だけ」。順番待ち（ticket.waited）は wait_ms に
     # 入るので、載せ替えとは数えない（並列で待たされただけのものを載せ替えと数えていた誤りを直した）。
-    admission = await llm_admission.admit(alias, request, loaded=bool(instance.get("loaded")))
+    try:
+        admission = await llm_admission.admit(alias, request, loaded=bool(instance.get("loaded")))
+    except HTTPException as exc:
+        if exc.status_code == 503 and getattr(request.state, "stand_trouble", ""):      # 選んだ機械が使えず、この機械も空きを待ち切れなかった
+            raise node_router.nothing_left(request) from exc
+        raise
     adapter, lease_id, renew, ticket, swapped = (
         admission.adapter, admission.lease_id, admission.renew, admission.ticket, admission.swapped)
     release_all = admission.release

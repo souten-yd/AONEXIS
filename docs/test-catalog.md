@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 617 ファイル、7643 テスト（目的の未記入 7 ファイル）
+- backend: 617 ファイル、7648 テスト（目的の未記入 7 ファイル）
 - E2E: 267 spec、784 テスト
 
 ## backend（backend/tests）
@@ -748,6 +748,11 @@
 - `test_a_machine_that_dies_before_the_first_byte_is_answered_here` — 評価: 起きていると思っていた機械が、送ってみたらつながらない（健康確認の合間に落ちた）ときも、この機械で答える。次の依頼は、つなぎに行かない。
 - `test_a_gaming_machine_says_so` — 評価: ゲーム中の機械は使わず、理由が「gaming」になる。
 - `test_the_next_turn_tries_the_chosen_model_first` — 評価: 機械が戻ったら、同じ名指しの次の依頼は、また推論 PC が答える（会話の選択を書き換えない）。
+- `test_when_this_machine_has_no_memory_another_awake_machine_answers` — 評価: 推論 PC が落ちていて、この機械のモデルもメモリー不足で載らないと分かっているとき、待たずに、起きているゲーム PC の読み込み済みのモデルが答える。
+- `test_with_enough_memory_this_machine_still_answers_first` — 評価: 空きが足りる（または、もう載っている）なら、順番どおりこの機械が答え、起きている別の機械へは送らない。
+- `test_a_gaming_or_dead_machine_is_not_used_and_this_machine_waits_as_before` — 評価: 別の機械がゲーム中なら送らない。送ってみたらつながらない機械は飛ばす。回す先が無くなったら、今までどおりこの機械の入口（空きを待つ道）へ来る。
+- `test_when_nothing_can_answer_the_reason_names_each_machine` — 評価: 推論 PC は応答なし・ゲーム PC はゲーム中・この機械は空きを待ち切れなかったとき、失敗の文に、どの機械がなぜ使えないかと、
+- `test_a_chat_too_long_for_this_machine_goes_to_a_machine_that_fits` — 評価: この機械のモデル（窓 8192）に収まらない会話も、収まる窓を持つ起きている別の機械があれば、そこが答える（無ければ、今までどおり理由を出して断る）。
 - `test_who_is_not_switched` — 評価: 名乗らない API は既定で 503 のまま、設定 here_api で替える。設定「断る」・割り当ての「待つ」・回ってきた依頼は替えない。
 - `test_a_request_that_does_not_fit_here_is_refused_with_the_reason` — 評価: この機械のモデル（窓 8192）に収まらない会話・画像を読めないモデルへは替えず、理由と次に出来ることを返す。
 - `test_a_protected_request_stays_in_hand` — 評価: 守る資料の印の付いた依頼も、この機械で答える（手元）。この機械にモデルが無ければ、クラウドへ逃がさず 503 のまま。
@@ -12859,7 +12864,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 884・試験 8427・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
+- 試験ファイル 884・試験 8432・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 424 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

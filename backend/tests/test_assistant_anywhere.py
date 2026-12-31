@@ -24,7 +24,7 @@ import types
 import pytest
 from fastapi import HTTPException
 
-from app.models_mgmt import auto_spread, gateway, llm_admission, model_wait, node_router, node_wake, nodes, runtime_provider, usage_placement
+from app.models_mgmt import auto_spread, gateway, llm_admission, model_wait, node_router, node_wake, nodes, runtime_provider, usage_placement, vram_gate
 from app.placement import store
 from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture（登録と状態の片付け）
@@ -105,6 +105,95 @@ def test_the_next_turn_tries_the_chosen_model_first(mac, peers, admin_client):
     asyncio.run(nodes.probe(nodes.get("pc")))
     answered = _send(admin_client, CHAT)
     assert answered.status_code == 200 and back.sent[-1][1]["model"] == "pc-main" and node_router.STAND_IN_HEADER not in answered.headers
+
+
+# ---- この機械も載せられないとき: 起きている手元の別の機械 ----
+
+GIB = vram_gate.GIB
+
+
+def _game(peers):
+    """起きている 3 台目（ゲーム PC）。モデルは game-main（読み込み済み）だけ。"""
+    game = peers()
+    game.rows = [{"id": "game-main", "object": "model", "owned_by": "control-deck", "runtime": "llama.cpp", "vision": False, "loaded": True, "ctx": 65536}]
+    game.node_models = None
+    _join(game, node_id="game", name="ゲーム PC")
+    return game
+
+
+@pytest.fixture()
+def tight(monkeypatch):
+    """この機械のモデルは、メモリーが足りず今は載らない（空き 10.9 GiB・必要 15.5 GiB。2027-01-01 の実機の値）。"""
+    monkeypatch.setattr(vram_gate, "shortfall", lambda instance: vram_gate.Room(False, free=int(10.9 * GIB), need=int(15.5 * GIB)))
+
+
+def test_when_this_machine_has_no_memory_another_awake_machine_answers(mac, tight, peers, admin_client):
+    """評価: 推論 PC が落ちていて、この機械のモデルもメモリー不足で載らないと分かっているとき、待たずに、起きているゲーム PC の読み込み済みのモデルが答える。
+    返事と見出しで、だれの代わりにだれが答えたかが分かる。空きが足りるときは、今までどおりこの機械（別の機械へは送らない）。"""
+    peer, game = peers(), _game(peers)
+    _join(peer)
+    _sleep(peer)
+    started = time.monotonic()
+    answer = _send(admin_client, CHAT)
+    assert answer.status_code == 200 and answer.json()["choices"][0]["message"]["content"] == "from game-main", answer.text
+    assert answer.headers[node_router.STAND_IN_HEADER] == "pc;down" and answer.headers[runtime_provider.ANSWERED_BY] == "game"
+    assert time.monotonic() - started < 3 and game.sent[-1][1]["model"] == "game-main"
+    assert node_router.decisions()[-2]["stand_in"] == "game-main" and "4.6 GiB" in node_router.decisions()[-2]["reason"]
+    assert node_router.stand_in_note("pc", "down", "game-main", "ゲーム PC") == "推論 PC が使えないので、ゲーム PC の game-main で答えました"
+
+
+def test_with_enough_memory_this_machine_still_answers_first(mac, peers, admin_client, monkeypatch):
+    """評価: 空きが足りる（または、もう載っている）なら、順番どおりこの機械が答え、起きている別の機械へは送らない。"""
+    monkeypatch.setattr(vram_gate, "shortfall", lambda instance: None)
+    peer, game = peers(), _game(peers)
+    _join(peer)
+    _sleep(peer)
+    assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down") and not game.sent
+
+
+def test_a_gaming_or_dead_machine_is_not_used_and_this_machine_waits_as_before(mac, tight, peers, admin_client):
+    """評価: 別の機械がゲーム中なら送らない。送ってみたらつながらない機械は飛ばす。回す先が無くなったら、今までどおりこの機械の入口（空きを待つ道）へ来る。
+    「1 台で動かす」の設定のときも、別の機械へは回さない。"""
+    peer, game = peers(), _game(peers)
+    _join(peer)
+    _sleep(peer)
+    nodes.state("game").busy = True
+    assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down") and not game.sent
+    nodes.state("game").busy = False
+    store.put("llm", store.Setting(spread="one"))
+    assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down") and not game.sent
+    store.put("llm", store.Setting())
+    game.close()                                    # 健康確認の合間に落ちた
+    assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down")
+
+
+def test_when_nothing_can_answer_the_reason_names_each_machine(mac, tight, peers, admin_client, monkeypatch):
+    """評価: 推論 PC は応答なし・ゲーム PC はゲーム中・この機械は空きを待ち切れなかったとき、失敗の文に、どの機械がなぜ使えないかと、
+    この機械にあと何 GiB 要るかが入る。"""
+    async def admit(alias, *_a, **_k):
+        raise HTTPException(status_code=503, detail="メモリーが足りません（空き 10.9 GiB・必要 15.5 GiB）")
+
+    monkeypatch.setattr(llm_admission, "admit", admit)
+    peer, game = peers(), _game(peers)
+    _join(peer)
+    _sleep(peer)
+    nodes.state("game").busy = True
+    answer = _send(admin_client, CHAT)
+    detail = answer.json()["detail"]
+    assert answer.status_code == 503 and not game.sent
+    assert "推論 PC（応答がありません）" in detail and "ゲーム PC（ゲーム中）" in detail and "mac-main は、メモリーがあと約 4.6 GiB 足りません" in detail, detail
+    assert detail.count("。") <= 2
+
+
+def test_a_chat_too_long_for_this_machine_goes_to_a_machine_that_fits(mac, peers, admin_client):
+    """評価: この機械のモデル（窓 8192）に収まらない会話も、収まる窓を持つ起きている別の機械があれば、そこが答える（無ければ、今までどおり理由を出して断る）。"""
+    peer, game = peers(), _game(peers)
+    _join(peer)
+    _sleep(peer)
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    answer = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}", **CHAT},
+                               json={"model": "pc-main", "messages": [{"role": "user", "content": "長い文。" * 6000}]})
+    assert answer.status_code == 200 and answer.json()["choices"][0]["message"]["content"] == "from game-main", answer.text
 
 
 # ---- (4) 替えない場面 ----
@@ -191,7 +280,6 @@ def test_answer_here_leaves_the_wait_and_the_wake_goes_on(mac, peers, admin_clie
         return {"ok": False, "error": "起きません", "waited_s": 0.6}
 
     monkeypatch.setattr(node_wake, "wake", wake)
-    usage_placement.assume("assistant")
     assert admin_client.post("/api/v1/chat/answer-here", headers=CSRF_HEADERS, json={"node": "pc"}).json() == {"released": 0}
 
     async def play():
@@ -203,7 +291,8 @@ def test_answer_here_leaves_the_wait_and_the_wake_goes_on(mac, peers, admin_clie
         with pytest.raises(HTTPException):
             await node_router.plan_with_wake("pc-main", "chat", False, usage="assistant")       # ゲートウェイと同じく、依頼の task の中で待つ
         assert pressed == [1, 0]
-        instance = node_router.stand_in(request, {"messages": []}, asked="pc-main")
+        instance, others = node_router.stand_in(request, {"messages": []}, asked="pc-main")
+        assert not others
         return instance["alias"], request.state.stood_in, state["finished"]
 
     started = time.monotonic()
@@ -243,6 +332,10 @@ def test_the_answer_carries_the_note(mac, peers):
     request.answered_model = "mac-main"
     answered = chat_persist._answered(request, "pc-main")  # noqa: SLF001
     assert answered["away"] is False and answered["note"] == f"推論 PC が使えないので、{nodes.self_name()}の mac-main で答えました"
+    request.answered_by, request.answered_model = "game", "game-main"          # この機械も載せられず、起きている別の機械が答えた回: 実際に答えた機械とモデルの名前
+    nodes.create(name="ゲーム PC", base_url="http://127.0.0.1:9/v1", api_key="k", trust="home_lan", trust_ack=True, node_id="game")
+    answered = chat_persist._answered(request, "pc-main")  # noqa: SLF001
+    assert answered["away"] is True and answered["machine"] == "ゲーム PC" and answered["note"] == "推論 PC が使えないので、ゲーム PC の game-main で答えました"
     request.answered_by, request.stood_in = "pc", ""
     assert "note" not in chat_persist._answered(request, "pc-main")  # noqa: SLF001
 
