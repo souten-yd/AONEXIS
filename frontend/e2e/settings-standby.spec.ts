@@ -58,6 +58,10 @@ for (const width of [1280, 320]) {
     await expect(dialog).toContainText("まだ動いているなら、先に止めてください");               // さっき連絡があった
     await page.screenshot({ path: `test-results/standby-takeover-${width}.png` });
     await fits();
+    await dialog.getByRole("checkbox", { name: /自分で確かめた/ }).click();
+    await dialog.getByRole("button", { name: "表にする" }).click();
+    await expect(page.getByText("少し前まで司令塔が表として動いていました")).toBeVisible();      // さっきまで表だった間は、印を付けても進まない
+    await expect(dialog).toBeVisible();
     await dialog.getByRole("button", { name: "やめる" }).click();
 
     await card.getByRole("button", { name: "控えをやめる" }).click();

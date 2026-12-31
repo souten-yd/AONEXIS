@@ -198,6 +198,19 @@ def test_revoked_or_ownerless_permission_is_refused(commander, admin_client, mon
     assert code_of(commander.call("GET", "/me")) == "standby_not_approved" and not swap.peer_key().exists() and incoming.copies() == []
 
 
+def test_the_permission_is_kept_while_leading(commander, admin_client, monkeypatch):
+    """表の間は許可を消せない（司令塔が、この機械が表だと知れなくなり、2 台とも表になる）。司令塔が控えだと言ったか、人が確かめたら消せる。"""
+    commander.approved()
+    role.update(role="active", epoch=2)
+    url = f"{ADMIN}/requests/{commander.id}"
+    commander.call("GET", "/me", params={"role": "active"})
+    assert code_of(admin_client.delete(url, headers=CSRF_HEADERS)) == "peer_active" and code_of(admin_client.delete(f"{url}?force=true", headers=CSRF_HEADERS)) == "peer_active"
+    monkeypatch.setattr(peer, "_seen", time.time() - peer.ALIVE - 1)
+    assert code_of(admin_client.delete(url, headers=CSRF_HEADERS)) == "peer_unreachable" and role.load()["peer"]
+    commander.call("GET", "/me", params={"role": "standby"})
+    assert admin_client.delete(url, headers=CSRF_HEADERS).json()["role"] == "active" and role.load()["peer"] is None
+
+
 def test_a_second_commander_replaces_the_first(commander, admin_client, key):
     """相手は 1 台だけ。新しく許可すると、前の相手の許可は消える。"""
     commander.approved()
@@ -312,6 +325,33 @@ def test_when_both_are_standby_it_leads_without_asking(commander, admin_client):
     assert resume(admin_client) == "active" and role.load()["epoch"] == 4
 
 
+def test_the_copy_leads_only_after_the_commander_is_down(commander, admin_client, monkeypatch):
+    """写しから表になるときも同じ: 司令塔が表だと言っている（言っていた）間は、印があっても断る。止まると知らせてきたら、待たずに始められる。連絡が無ければ印が要る。
+    支度の間に司令塔が表として起きてきたら、入れ替えを決める前にやめる。"""
+    commander.approved()
+    offer(commander, manifest_of())
+    commander.call("POST", "/copies/a/finish")
+    copy = commander.call("GET", "/copies/a", params={"wait": 10}).json()["copy"]
+    begun = []
+    monkeypatch.setattr(restart, "begin", lambda _work, _prepare, commit: begun.append(commit))
+
+    def press(**body) -> str:
+        response = admin_client.post(f"{ADMIN}/takeover", json={"copy_id": copy, **body}, headers=CSRF_HEADERS)
+        return "started" if response.status_code == 202 else code_of(response)
+
+    commander.call("GET", "/me", params={"role": "active"})
+    assert press() == "peer_active" and press(force=True) == "peer_active"
+    commander.call("GET", "/me", params={"role": "stopped"})
+    assert press() == "started"
+    begun[0]()
+    monkeypatch.setattr(peer, "_seen", time.time() - peer.ALIVE - 1)
+    assert press() == "peer_unreachable" and press(force=True) == "started"
+    begun[1]()
+    commander.call("GET", "/me", params={"role": "active"})
+    with pytest.raises(LendError, match="表として動いて"):
+        begun[1]()
+
+
 def test_the_direction_can_be_turned_around(commander, admin_client):
     """前の司令塔（いまは控え）は、新しい表の控えになれる。自分が表のまま控えを持っている間は断る。"""
     role.update(peer={"node": "mac", "name": "新しい表", "state": "approved"}, epoch=2)
@@ -333,6 +373,15 @@ def test_the_leading_standby_is_not_put_to_sleep(commander):
     incoming.reset_for_tests()
     role.update(role="active")
     assert "司令塔の代わりに動いている" in node_status.in_use()
+
+
+@pytest.mark.parametrize("state, wanted", [("approved", ["控えを持つ表として動いている"]), ("pending", [])])
+def test_the_one_that_has_a_standby_is_not_put_to_sleep(state, wanted):
+    """控えを持つ表も、ほかの機械から眠らせない。まだ許可されていない頼みや、控えになった後では、理由にしない。"""
+    role.update(peer={"node": "pc", "name": "推論 PC", "state": state})
+    assert peer.in_use() == wanted and set(wanted) <= set(node_status.in_use())
+    role.update(role="standby")
+    assert peer.in_use() == []
 
 
 # ---------------------------------------------------------------- 司令塔の側
@@ -367,6 +416,7 @@ class Other:
         return None
 
     async def call(self, _method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
+        self.told = (params or {}).get("role")
         if self.lost:
             raise RemoteError("lender_unreachable", "応答しません", transient=True)
         if path == "/yield":
@@ -415,6 +465,21 @@ def test_the_commander_leads_only_after_the_other_steps_down(admin_client, monke
 
     monkeypatch.setattr(Other, "call", broken)
     assert resume(admin_client, force=True) == "lender_unreachable" and role.load()["role"] == "standby"      # 動いているのに確かめられない間は、印があっても進まない
+
+
+def test_the_leading_commander_says_it_is_stopping(monkeypatch):
+    """表が止まるとき、控えに 1 回知らせる（待たずに引き継げる）。控えの間・控えを決めていないとき・届かないときは、何も起きない。"""
+    asyncio.run(link.leaving())
+    pair(monkeypatch)
+    other = Other(monkeypatch)
+    asyncio.run(link.leaving())
+    assert other.told == "stopped"
+    other.told, other.lost = None, True
+    asyncio.run(link.leaving())
+    role.update(role="standby")
+    other.told = None
+    asyncio.run(link.leaving())
+    assert other.told is None
 
 
 def test_projects_are_sent_only_when_chosen_and_here(monkeypatch):

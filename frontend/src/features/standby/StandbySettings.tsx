@@ -233,9 +233,16 @@ function Lead({ name, message, act, onClose }: { name: string; message: string; 
   return (
     <ConfirmDialog title="いまのデータのまま、この機械を表にしますか" confirmLabel="表にする" cancelLabel="やめる" busy={act.isPending} message={message}
       onConfirm={() => act.mutate({ run: () => resumeActive(force), done: "この機械が表になりました" }, { onSuccess: onClose })} onClose={onClose}>
-      <SwitchRow label={`${name} が止まっているのを、自分で確かめた`} checked={force} onChange={setForce}
-        hint={`${name} に届かないときだけ要ります。まだ動いていると 2 台が同時に表になり、予定や通知が二重に動き、書いた物が 2 つに分かれます。`} />
+      <Checked name={name} checked={force} onChange={setForce} />
     </ConfirmDialog>
+  );
+}
+
+/** 相手が控えか、止まっているかを確かめられないときに、人が危険を読んで付ける印。 */
+function Checked({ name, checked, onChange }: { name: string; checked: boolean; onChange: (value: boolean) => void }) {
+  return (
+    <SwitchRow label={`${name} が止まっているのを、自分で確かめた`} checked={checked} onChange={onChange}
+      hint={`${name} と連絡が取れないときだけ要ります。まだ動いていると 2 台が同時に表になり、予定や通知が二重に動き、書いた物が 2 つに分かれます。`} />
   );
 }
 
@@ -244,6 +251,7 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
   const expert = useExpert();
   const [asking, setAsking] = useState<StandbyCopy | "own" | null>(null);
   const [leaving, setLeaving] = useState(false);
+  const [force, setForce] = useState(false);
   const { copies, work, receiving, seen_at: seen, own_newer: own } = data.standby;
   const permit = data.standby.permit!;
   const busy = work.state === "running" || work.state === "restart";
@@ -276,15 +284,16 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
       <Notes copy={copies[0]} />
       <Progress work={work} />
       <div className="flex flex-wrap gap-2">
-        {start && <button type="button" className={main} disabled={busy || act.isPending} onClick={() => setAsking(start)}>{busy ? "入れ替えています" : "こちらを表にする"}</button>}
+        {start && <button type="button" className={main} disabled={busy || act.isPending} onClick={() => { setForce(false); setAsking(start); }}>{busy ? "入れ替えています" : "こちらを表にする"}</button>}
         <button type="button" className={plain} disabled={busy} onClick={() => setLeaving(true)}>控えをやめる</button>
       </div>
       {asking === "own" && <Lead name={permit.name} act={act} onClose={() => setAsking(null)} message={`入れ替えはしません。いまのデータのまま、この機械が表になります。${permit.name} が表の間は、できません。`} />}
       {asking && asking !== "own" && (
         <ConfirmDialog title="この機械を表にしますか" confirmLabel="表にする" cancelLabel="やめる" busy={act.isPending}
           message={`${when(asking.made_at)} の写しで続けます。それより後に ${permit.name} で書いた物は、入っていません（後から取り込めます）。${asking.projects === false ? "プロジェクトは入っていないので、どちらの機械の物もそのままです。" : ""}AONEXIS が起動し直したら、${permit.name} の利用者名とパスワードでログインしてください。`}
-          onConfirm={() => act.mutate({ run: () => takeOver(asking.id) }, { onSettled: () => setAsking(null) })} onClose={() => setAsking(null)}>
+          onConfirm={() => act.mutate({ run: () => takeOver(asking.id, force) }, { onSuccess: () => setAsking(null) })} onClose={() => setAsking(null)}>
           {alive && <p className={warn}>{permit.name} から {agoText(seen)}に連絡がありました。まだ動いているなら、先に止めてください。</p>}
+          <Checked name={permit.name} checked={force} onChange={setForce} />
         </ConfirmDialog>
       )}
       {leaving && (

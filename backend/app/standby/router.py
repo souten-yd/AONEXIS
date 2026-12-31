@@ -59,7 +59,7 @@ async def ask(request: Request) -> dict[str, Any]:
 
 
 @router.get("/me")
-def me(secret: Secret = "", role: Annotated[str, Query(pattern="^(|active|standby)$")] = "") -> dict[str, Any]:
+def me(secret: Secret = "", role: Annotated[str, Query(pattern="^(|active|standby|stopped)$")] = "") -> dict[str, Any]:
     """role は、聞いてきた司令塔の役（この機械からは聞きに行けないので、教えてもらう）。"""
     return peer.me(secret, role)
 
@@ -185,6 +185,7 @@ class NodeBody(Strict):
 
 class CopyBody(Strict):
     copy_id: str = Field(min_length=1, max_length=60)
+    force: bool = False
 
 
 class ReturnBody(Strict):
@@ -284,17 +285,17 @@ def approve(permit_id: str, request: Request, user: Manager) -> dict[str, Any]:
 
 
 @admin_router.delete("/requests/{permit_id}")
-def revoke(permit_id: str, request: Request, user: Manager) -> dict[str, Any]:
-    """頼みを断る・控えをやめる。"""
-    row = peer.revoke(permit_id)
+def revoke(permit_id: str, request: Request, user: Manager, force: bool = False) -> dict[str, Any]:
+    """頼みを断る・控えをやめる。force は、表の間に、司令塔が控えなのを確かめられなくてもやめる。"""
+    row = peer.revoke(permit_id, force)
     _record("standby.deny" if row["state"] == "pending" else "standby.revoke", user, request, name=row["name"])
     return _overview()
 
 
 @admin_router.post("/takeover", status_code=202)
 def take_over(body: CopyBody, request: Request, user: Manager) -> dict[str, Any]:
-    peer.take_over(body.copy_id, user.id)
-    _record("standby.takeover", user, request, copy=body.copy_id)
+    peer.take_over(body.copy_id, user.id, body.force)
+    _record("standby.takeover", user, request, copy=body.copy_id, force=body.force)
     return _overview()
 
 

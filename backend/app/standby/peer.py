@@ -26,7 +26,7 @@ ALIVE = 180                             # 最後の連絡からこの間は、�
 
 permits = Permits(lambda: data_dir() / swap.PERMITS, "peers")
 _seen = 0.0                             # 司令塔から最後に連絡があった時刻
-_seen_role = ""                         # そのとき司令塔が言った役（空は、まだ聞いていない・古い版）
+_seen_role = ""                         # そのとき司令塔が言った役（stopped は、いま止まるところ。空は、まだ聞いていない・古い版）
 _work: dict[str, Any] = {}              # 交代の支度の様子 {state, message}
 _snapshot: tuple[Snapshot, str, str] | None = None     # 戻すときに渡す写しの元（様子・理由）
 
@@ -104,8 +104,9 @@ def approve(permit_id: str, user_id: int) -> dict[str, Any]:
     return row
 
 
-def revoke(permit_id: str) -> dict[str, Any]:
-    """頼みを断る・控えをやめる。やめたら、受け取った写しは消す（相手のデータの写しなので、許可の無い機械に残さない）。退けたこの機械のデータは残す。"""
+def revoke(permit_id: str, force: bool = False) -> dict[str, Any]:
+    """頼みを断る・控えをやめる。表の間は、司令塔が控えになっているのを確かめてから（許可が無くなると、司令塔はこの機械が表だと知れず、2 台とも表になる）。
+    やめたら、受け取った写しは消す（相手のデータの写しなので、許可の無い機械に残さない）。退けたこの機械のデータは残す。"""
     with permits.lock:
         rows = permits.rows()
         row = next((row for row in rows if row["id"] == permit_id), None)
@@ -113,6 +114,8 @@ def revoke(permit_id: str) -> dict[str, Any]:
             raise StandbyError(404, "permit_unknown", "この許可はもうありません")
         if row["state"] == "approved" and _work.get("state") in ("running", "restart"):
             raise StandbyError(409, "switching", "入れ替えの途中なので、いまはやめられません")
+        if row["state"] == "approved" and role.load()["role"] == "active":
+            _need_commander_down(force)
         permits.save([other for other in rows if other is not row])
         if row["state"] == "approved":
             swap.peer_key().unlink(missing_ok=True)
@@ -166,23 +169,29 @@ def own_newer() -> bool:
     return bool(state["role"] == "standby" and state["shared_until"] and (newest is None or state["shared_until"] > newest.head["received_at"]))
 
 
-def resume(force: bool = False) -> None:
-    """入れ替えずに、いまのデータのまま、もう一度表になる（戻した直後に、司令塔がまた止まったとき）。
+def _need_commander_down(force: bool) -> None:
+    """2 台が同時に表にならないか。この機械からは司令塔へ聞けないので、司令塔からの連絡で見分ける。
 
-    この機械からは司令塔へ聞けないので、司令塔からの連絡で見分ける。表だと言っている間は断り、連絡が無ければ force（人が危険を読んで選んだ印）が要る。"""
+    表だと言っている（言っていた）間は断る。控えだと言った・止まると知らせてきたなら通す。しばらく連絡が無ければ force（人が危険を読んで選んだ印）が要る。
+    止まると知らせた司令塔は、次に起きたとき、表の仕事を始める前にこの機械の役を聞き、控えになる。"""
+    alive = time.time() - _seen < ALIVE
+    if alive and _seen_role not in ("standby", "stopped"):
+        raise StandbyError(409, "peer_active", f"少し前まで司令塔が表として動いていました。2 台が同時に表になるので、先に司令塔を止めてください（急に止まったときは、{ALIVE // 60} 分たつと選べます）")
+    if not alive and not force:
+        raise StandbyError(409, "peer_unreachable", "司令塔が止まっているかを確かめられません。まだ動いていると、2 台が同時に表になります")
+
+
+def resume(force: bool = False) -> None:
+    """入れ替えずに、いまのデータのまま、もう一度表になる（戻した直後に、司令塔がまた止まったとき）。"""
     if not own_newer():
         raise StandbyError(409, "copy_newer", "受け取った写しの方が新しいので、写しから始めてください")
     if _work.get("state") == "running" or incoming.busy():
         raise StandbyError(409, "receiving", "写しを受け取っている途中です。終わるか、止まってから押してください")
-    alive = time.time() - _seen < ALIVE
-    if alive and _seen_role != "standby":
-        raise StandbyError(409, "peer_active", f"司令塔がいま表なので、2 台が同時に表になります。先に司令塔を止めてください（止めてから {ALIVE // 60} 分たつと、選べるようになります）")
-    if not alive and not force:
-        raise StandbyError(409, "peer_unreachable", "司令塔が止まっているかを確かめられません。まだ動いていると、2 台が同時に表になります")
+    _need_commander_down(force)
     role.update(role="active", epoch=role.load()["epoch"] + 1)
 
 
-def take_over(copy_id: str, user_id: int) -> None:
+def take_over(copy_id: str, user_id: int, force: bool = False) -> None:
     """使える写しへ入れ替えて、この機械を表にする。支度は裏で行い、終わったら起動し直す。"""
     from app.standby import knows_schema, restart
 
@@ -192,11 +201,13 @@ def take_over(copy_id: str, user_id: int) -> None:
     state = role.load()
     if state["role"] != "standby":
         raise StandbyError(409, "not_standby", "この機械は控えではありません")
+    _need_commander_down(force)
     if not knows_schema(str(copy.head.get("schema"))):
         raise StandbyError(409, "version_mismatch", "写しを作った AONEXIS の方が新しいので開けません。この機械の AONEXIS を先に更新してください")
     if incoming.busy():
         raise StandbyError(409, "receiving", "写しを受け取っている途中です。終わるか、止まってから押してください")
-    restart.begin(_work, lambda say: swap.prepare(copy, epoch=max(state["epoch"], int(copy.head.get("epoch") or 0)) + 1, say=say, actor=user_id))
+    restart.begin(_work, lambda say: swap.prepare(copy, epoch=max(state["epoch"], int(copy.head.get("epoch") or 0)) + 1, say=say, actor=user_id),
+                  lambda: _need_commander_down(True))      # 支度の間に、司令塔が表として起きてきていないか
 
 
 # ---- 戻すとき: 司令塔が、この機械の中身を取りに来る
@@ -273,6 +284,8 @@ def in_use() -> list[str]:
     state = role.load()
     if state["role"] == "active" and (state["peer"] or {}).get("permit_id"):
         return ["司令塔の代わりに動いている"]
+    if state["role"] == "active" and (state["peer"] or {}).get("state") == "approved":
+        return ["控えを持つ表として動いている"]
     if incoming.busy() or _work.get("state") == "running":
         return ["控えの写しを受け取っている"]
     return []

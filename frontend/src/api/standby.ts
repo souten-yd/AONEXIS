@@ -54,7 +54,7 @@ export const copyToStandby = () => post("/copy");
 export const takeBack = (force: boolean) => post("/return", { force });
 export const approveStandby = (id: string) => post(`/requests/${id}/approve`);
 export const removePermit = (id: string) => remove(`/requests/${id}`);
-export const takeOver = (copy_id: string) => post("/takeover", { copy_id });
+export const takeOver = (copy_id: string, force: boolean) => post("/takeover", { copy_id, force });
 export const resumeActive = (force: boolean) => post("/resume", { force });
 export const dropKept = (name: string) => remove(`/kept/${name}`);
 export const fetchLeft = (name: string) => api<{ conversations: LeftConversation[] }>(`/standby/kept/${name}/conversations`);

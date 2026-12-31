@@ -314,6 +314,7 @@ async def lifespan(app: FastAPI):
     for task in done:
         with contextlib.suppress(asyncio.CancelledError, Exception):
             task.result()
+    await bounded("控えへの知らせ", standby_link.leaving())      # 見張りを止めた後（この後に「表だ」と言い直さない）
     # Controllerが再適用しないよう先にタスクを停止してからautoへ戻す。
     # ファン制御を起こしたときだけ戻す（検証用・テスト用のインスタンスが本番のファンを触らない）
     if machine_wide:

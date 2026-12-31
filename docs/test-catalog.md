@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7105 テスト（目的の未記入 7 ファイル）
+- backend: 583 ファイル、7121 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -5216,7 +5216,7 @@
 
 ### backend/tests/test_move_command.py
 
-目的: 目的: 司令塔を別の機械へ移す台本（tools/move-command.py）が、試しでは何も変えず、本番でも 2 台を同時に表にせず、写し漏れたまま進まないこと。 評価: --run が無ければ、読む口（GET）とログインのほかは呼ばず、元の機械の停止・起動の命令も流さない。写した後に書かれた会話があれば、元を起こして写し直し、3 回続けば止まる。 先の交代に失敗したら、元を起こさずに止まる。起こした元が控えにならなければ、また止める。先に届かないまま元だけを表にするには、人の確かめが要る。2 段階認証の利用者でも入れる。設定が他人に読める形なら断る。件数は、止まっている DB でも読むだけで数える。 対象: feature:standby, file:tools/move-command.py 根拠: 2026-12-31 の依頼「試しに流せる形を既定に」「どの段からでも戻せる」。docs/PLAN-mac-command-server.md。
+目的: 目的: 司令塔を別の機械へ移す台本（tools/move-command.py）が、試しでは何も変えず、本番でも 2 台を同時に表にせず、写し漏れたまま進まないこと。 評価: --run が無ければ、読む口（GET）とログインのほかは呼ばず、元の機械の停止・起動の命令も流さない。写した後に書かれた物（会話・知識・ニュース・記憶・設定）があれば、元を起こして写し直し、3 回続けば止まる。 答えが 1 回遅れただけで止まらない。元を止めた後のどこで止まっても、back で戻せることを出す。暗号化されていない道へは、パスワードを送らない。先の交代に失敗したら、元を起こさずに止まる。起こした元が控えにならなければ、また止める。先に届かないまま元だけを表にするには、人の確かめが要る。2 段階認証の利用者でも入れる。設定が他人に読める形なら断る。件数は、止まっている DB でも読むだけで数える。 対象: feature:standby, file:tools/move-command.py 根拠: 2026-12-31 の依頼「試しに流せる形を既定に」「どの段からでも戻せる」。docs/PLAN-mac-command-server.md。
 
 - `test_a_trial_changes_nothing`
 - `test_what_was_written_after_the_copy_is_copied_again`
@@ -5227,6 +5227,15 @@
 - `test_login_asks_for_the_second_factor` — 2 段階認証の利用者は 6 桁を聞く。打ち間違いは聞き直し、有効なログインがあれば聞かない。本物のログインの口へ、作り物の利用者で流す。
 - `test_a_config_others_can_read_is_refused`
 - `test_rows_are_counted_without_writing`
+- `test_everything_copied_is_compared` — 写した後に変わった物は、会話でなくても、件数が同じでも見つける。
+- `test_what_changes_by_itself_is_not_a_reason_to_copy_again` — ログイン中の印・Job の進み・写さない物の違いでは、写し直さない。写しが見つからなければ止まる。
+- `test_a_big_database_is_compared_without_reading_it_all` — 大きい DB も、足した行・消した行・新しい時刻で違いを見つける。全文検索の内側の表は見ない。
+- `test_one_slow_answer_is_not_a_restart` — 支度の間に答えが途切れても、起動し直したと決めつけない。番号が増えて表になるまで待つ。
+- `test_a_failed_swap_is_told_apart`
+- `test_the_new_machine_is_asked_again_until_it_agrees` — 止まる知らせが届かなかったときは、先が「少し前まで表だった」と断る。断られた間は待ち、ほかの理由なら止まる。
+- `test_any_stop_after_the_old_machine_went_down_says_how_to_return` — 止める命令・見くらべ・数えのどれが失敗しても、元は止めたままで、back で戻せると出す。
+- `test_passwords_do_not_go_over_plain_http` — https・この機械の中・VPN の番地のほかは、ログインの前に断る。元にも先にも効く。
+- `test_the_reason_is_shown_when_it_stops` — 止まった理由が画面に出て、終わりの番号が 0 でない。
 
 ### backend/tests/test_multi_noesis.py
 
@@ -8846,6 +8855,7 @@
 - `test_rows_of_another_machine_are_not_run` — よその機械の DB を引き継いだ間は、登録したアプリと端末の予約（番号がこの機械の物ではない）を動かさない。
 - `test_permission_is_asked_compared_and_given` — 頼む → 同じ 6 桁 → 許可 → 控えになる。許可の前は何も渡さない。
 - `test_revoked_or_ownerless_permission_is_refused` — 取り消した・許可した人が管理者でなくなった相手は、すぐ断る。やめると表に戻り、預かった鍵と写しは消える。
+- `test_the_permission_is_kept_while_leading` — 表の間は許可を消せない（司令塔が、この機械が表だと知れなくなり、2 台とも表になる）。司令塔が控えだと言ったか、人が確かめたら消せる。
 - `test_a_second_commander_replaces_the_first` — 相手は 1 台だけ。新しく許可すると、前の相手の許可は消える。
 - `test_permission_screens_need_a_manager` — 画面の口は、管理者でなければ使えない。上の知らせは、ログインした人に見せる。
 - `test_the_key_is_taken_once_and_never_shown` — 鍵は 1 回だけ・0600。応答・監査・ログ・断りの文に中身が出ない。交代まで、この機械の鍵は変わらない。
@@ -8853,11 +8863,14 @@
 - `test_hand_over_needs_the_same_unbroken_freeze` — 表を渡すのは、書き込みを止めたままのときだけ。途中で解けていたら（書き込みがあり得る）断る。epoch の小さい相手には渡さない。
 - `test_after_handing_over_it_can_lead_again_with_its_own_data` — 渡した直後に司令塔がまた止まったら、古い写しではなく、いまのデータのまま表に戻れる。新しい写しが来た後は、写しを使う。
 - `test_when_both_are_standby_it_leads_without_asking` — 戻す途中で司令塔が落ち、両方が控えになった。司令塔が控えだと言っているので、印は要らない。
+- `test_the_copy_leads_only_after_the_commander_is_down` — 写しから表になるときも同じ: 司令塔が表だと言っている（言っていた）間は、印があっても断る。止まると知らせてきたら、待たずに始められる。連絡が無ければ印が要る。
 - `test_the_direction_can_be_turned_around` — 前の司令塔（いまは控え）は、新しい表の控えになれる。自分が表のまま控えを持っている間は断る。
 - `test_the_leading_standby_is_not_put_to_sleep` — 代わりに表になっている間と、写しを受けている間は、眠らせない理由を返す。控えのときは返さない。
+- `test_the_one_that_has_a_standby_is_not_put_to_sleep` — 控えを持つ表も、ほかの機械から眠らせない。まだ許可されていない頼みや、控えになった後では、理由にしない。
 - `test_plain_routes_are_refused` — 証明書のピン留めも VPN も無い道へは、頼みも鍵も写しも送らない。
 - `test_stepping_down_takes_the_number_of_the_one_that_leads` — 相手が表になっていたら控えになり、番号も合わせる。だから、この後また表になっても、相手と同じ番号にならない。
 - `test_the_commander_leads_only_after_the_other_steps_down` — 取りに行かずに表になる: 届く相手は先に控えにする。届かなければ断り、危険を読んだ印があるときだけ進む。どの後も、番号は相手より大きいか、相手が控え。
+- `test_the_leading_commander_says_it_is_stopping` — 表が止まるとき、控えに 1 回知らせる（待たずに引き継げる）。控えの間・控えを決めていないとき・届かないときは、何も起きない。
 - `test_projects_are_sent_only_when_chosen_and_here` — 既定は写さない。選んでも、プロジェクトがほかの機械にある間は送らない（この機械の別の物で、置いてある機械の物を退けないため）。
 - `test_schedule_follows_the_rules` — 間隔・仕事の終わり・決めた時刻。寝ている機械を起こすのは、決めた時刻だけ。続けて失敗しない。
 - `test_before_sleep_copies_once_and_then_lets_it_sleep` — 眠らせる前に 1 回だけ写し始める。写せなくても、次は眠らせる。切っていれば何もしない。
@@ -8872,6 +8885,9 @@
 - `test_projects_stay_where_they_are_when_not_copied` — プロジェクトの入っていない写しでは、この機械のプロジェクトを退けも消しもしない。どこにあるかを覚える。
 - `test_projects_come_home_with_the_role` — 戻すとき: 相手が「この機械にある」と言うなら、ここにある。ほかの機械にあるなら、その機械の名前を引き継ぐ。
 - `test_the_permission_for_the_commander_survives` — 2 台の管理者の名前が違っても、司令塔への許可は、次の DB の管理者に付いて残る（切れると、司令塔が控えになれず、2 台とも表になる）。
+- `test_a_stopped_owners_permissions_stay_stopped` — この機械で無効にした人・管理者でなくした人の許可は、次の DB に同じ名前の有効な管理者が居ても生き返らない。
+- `test_a_stopped_person_cannot_renew_the_permission` — 押した人が、いまの DB で有効な管理者でなければ、司令塔への許可も付け直さない。
+- `test_lending_needs_an_active_manager_on_both_sides` — 貸し出しは、次の DB の側でも有効な管理者だけに付く。
 - `test_copied_projects_are_here` — プロジェクトも写したら、この機械にある。
 - `test_unarmed_preparation_is_thrown_away` — 押し切る前に止まったら、起動し直しても元のまま。支度の残りは消える。
 - `test_every_stop_while_placing_goes_forward` — 置いている途中のどこで止まっても、起動し直せば全部が入れ替わる。
@@ -12053,7 +12069,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7836・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 841・試験 7852・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12414,7 +12430,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
-| `auth-access` | 16 | 73 |
+| `auth-access` | 16 | 74 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |

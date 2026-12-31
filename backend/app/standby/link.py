@@ -25,6 +25,7 @@ logger = logging.getLogger("control_deck.standby")
 
 TICK_SECONDS = 20
 LOOK_EVERY = 60                         # 起きている控えの役を確かめる間隔
+LEAVE_WAIT = 2                          # 止まるときに、控えへ知らせる時間の上限
 START_WAIT = 15                         # 起動の直後、相手に役を聞く時間の上限
 AFTER_WORK_GAP = 10 * 60                # 仕事が終わるたびに写す間隔の下限
 RETRY_AFTER = 5 * 60                    # 失敗した後、次に自分から試すまで
@@ -509,6 +510,15 @@ def on_startup() -> None:
     """常駐の仕事を起こす前に 1 回。控えがいるなら、相手の役を聞き終わるまで表だけの仕事を待たせる。"""
     if _peer() and role.load()["role"] == "active":
         role.hold(True)
+
+
+async def leaving() -> None:
+    """止まる直前に 1 回。控えに「止まる」と知らせ、待たずに引き継げるようにする。届かなければ、控えの側で人が確かめる。"""
+    if (_peer() or {}).get("state") != "approved" or role.load()["role"] != "active":
+        return
+    with contextlib.suppress(StandbyError, RemoteError, TimeoutError):
+        async with asyncio.timeout(LEAVE_WAIT), StandbyLink(await asyncio.to_thread(_node)) as link:
+            await link.call("GET", "/me", params={"role": "stopped"})
 
 
 # ---------------------------------------------------------------- 様子（画面）
