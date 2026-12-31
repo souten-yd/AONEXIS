@@ -375,3 +375,9 @@ def test_the_setting_is_one_value_and_survives_other_changes(mac, admin_client):
     admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "one", "unavailable": "refuse"})
     assert store.get("llm") == store.Setting(spread="one", unavailable="refuse")
     assert admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "unavailable": "sometimes"}).status_code == 422
+    from app.database import SessionLocal
+    from app.models import AuditLog
+
+    with SessionLocal() as db:      # 監査の記録を数える別の試験（test_placement）へ、この試験の行を残さない
+        assert db.query(AuditLog).filter(AuditLog.action == "placement.change", AuditLog.resource_id == "llm").delete() == 2
+        db.commit()

@@ -58,7 +58,7 @@ export function GenStatsBadge({ stats, busy }: {
   // いまの段階に入ってからの秒数（プリフィルやモデルの読み込みは速度が出ないので、動いていることを時間で見せる）
   const [startedAt, setStartedAt] = useState(() => Date.now());
   const [, tick] = useState(0);
-  const phaseKey = `${stats?.phase ?? ""}:${stats?.detail ?? ""}`;
+  const phaseKey = `${stats?.phase ?? ""}:${(stats?.detail ?? "").replace(/\d+/g, "")}`;      // 残りの秒だけが変わった行では、数え直さない
   useEffect(() => setStartedAt(Date.now()), [phaseKey]);
   useEffect(() => {
     if (!busy) return;
@@ -713,6 +713,10 @@ export function MessageBubble({
     )}
     {msg.answered?.away && (
       <p data-answered className="break-words text-[11px] text-zinc-500 dark:text-zinc-400">{[msg.answered.machine, msg.answered.model].filter(Boolean).join(" · ")}</p>
+    )}
+    {msg.answered?.note && (
+      // 選んだモデルの機械が使えず、この機械が代わりに答えた（黙って替えない。次の発言は、選んだモデルをまた先に試す）
+      <p data-stand-in className="break-words text-[11px] text-amber-800 dark:text-amber-300">{msg.answered.note}</p>
     )}
     {!msg.streaming && !!msg.protectedHidden && <HiddenProtectedNotice count={msg.protectedHidden} msg={msg} />}
     {!msg.streaming && (msg.memoryUsed || msg.memoryCreated) && <MemoryUsed conversationId={conversationId} count={msg.memoryUsed?.count ?? 0}

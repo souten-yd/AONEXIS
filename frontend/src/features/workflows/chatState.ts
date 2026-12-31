@@ -202,7 +202,8 @@ export interface Msg {
 }
 
 /** 返事を作った機械とモデル（応答にある事実だけ）。away は別の機械、auto はモデルを「自動」で頼んだ回。 */
-export interface Answered { machine: string; model: string; away: boolean; auto: boolean }
+export interface Answered { machine: string; model: string; away: boolean; auto: boolean;
+  /** 選んだ機械が使えず、この機械が代わりに答えた回だけ: そのことを伝える 1 行（サーバーの文） */ note?: string }
 
 export interface CompactionNote { tokens_before?: number; tokens_after?: number; threshold?: number; folded_messages?: number }
 
@@ -213,6 +214,8 @@ export interface GenStats {
   /** コンテキストの使用量の分子（OpenCode だけ送る。直近 step の入力＋その後の生成）。
    *  無いとき（ふつうのチャット）は promptTokens + genTokens で計る。 */
   usedTokens?: number | null;
+  /** 起きるのを待っている機械の id（待たずにこの機械で答えられる回だけ。「この機械で今すぐ答える」を出す） */
+  waking?: string;
 }
 
 /** 再起動で中断した回の自動再開の印（サーバーの chat_resume.py が meta.auto_resume に書く） */

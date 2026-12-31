@@ -301,7 +301,11 @@ def skills_offered(local: bool) -> bool:
     """このモデルへスキルの道具を出すか（AI アシスタントの範囲で使えるスキルがあるときだけ。無ければ道具の説明で文脈を増やさない）。"""
     from app.skills import serve
 
-    return serve.has_any("assistant")
+    try:
+        return serve.has_any("assistant")
+    except Exception as exc:  # noqa: BLE001 - スキルの置き場（別の機械の台帳）に届かないだけで、会話を止めない。スキルなしで答える
+        logger.warning("スキルの有無を確かめられないので、スキルなしで続けます: %s", exc)
+        return False
 
 
 async def run_skill(call: dict, *, local: bool, run: str) -> tuple[str, dict]:

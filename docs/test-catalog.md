@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 615 ファイル、7590 テスト（目的の未記入 7 ファイル）
-- E2E: 266 spec、782 テスト
+- backend: 616 ファイル、7608 テスト（目的の未記入 7 ファイル）
+- E2E: 267 spec、784 テスト
 
 ## backend（backend/tests）
 
@@ -715,6 +715,29 @@
 - `test_7z_with_a_link_is_rejected_and_a_lying_7z_is_stopped_while_extracting`
 - `test_imports_link_and_broken_layout_are_reported_as_archive_errors`
 - `test_canceled_archive_is_deleted`
+
+### backend/tests/test_assistant_anywhere.py
+
+目的: 選んだモデルの機械（推論 PC）が使えなくても、AI アシスタントが答えること。起こせるなら起こし、重い仕事は裏で起こして分けること。 目的: (1) 名指しのモデルの機械が落ちている・切にしてある・起きない・つながらないとき、この機械の既定のモデルで答え、そのことを見出しと来歴で伝える（黙って替えない） (2) 落ちていると分かっている機械へは、つなぎに行かない（待たせない） (3) 起こしている間は「この機械で今すぐ答える」で抜けられ、起こす処理は続く (4) 替えない場面: 設定「断る」・用途の割り当ての「待つ」「断る」・名乗らない外からの API（既定）・ほかの機械から回ってきた依頼・この機械のモデルに収まらない・画像を読めない (5) 「自動」の会話は起こさない。人が頼んだ重い仕事で、この機械では足りないときだけ、眠っている機械を裏で起こし、起きたら読み込んでいないモデルも使う。 背景の仕事・人が始めていないワークフロー・起こすのに失敗した直後・ゲーム中の機械では起こさない 根拠: 2027-01-01 利用者「推論 PC が落ちていても AI アシスタントが使えるようにして。推論 PC が起きている場合や起こせる場合には起こして分散処理させたい」。 直す前は、(1) が 503・409 で終わり、(5) は起きている機械の読み込み済みのモデルにしか分けなかった（この試験を直す前のコードで流して確かめた）。 対象: feature:ai-gateway, api:POST /api/v1/llm/v1/chat/completions, api:POST /api/v1/chat/answer-here, api:PUT /api/v1/placement/{kind}, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/auto_spread.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/model_wait.py, file:backend/app/workflows/chat_persist.py, file:backend/app/placement/store.py 評価: 模擬の推論 PC（本物の HTTP）を止める・起こす。この機械の LLM は、受け入れの入口（llm_admission.admit）で「ここまで来た」と分かる作り物にして、行き先と見出しを見る。 本物の 2 台での通しは ~/ControlDeck/lend-test/real-anywhere.py。
+
+- `test_a_chat_naming_a_down_machine_is_answered_here` — 評価: 起こせない推論 PC を止めて会話を送ると、この機械の mac-main の入口へ来て、見出しが「pc;down」。つなぎに行かず、すぐ決まる。
+- `test_a_machine_turned_off_in_the_settings_is_also_answered_here` — 評価: 切にしてある機械のモデル（直す前は 409「切にしてある機械の物です」）も、この機械で答える。
+- `test_a_machine_that_dies_before_the_first_byte_is_answered_here` — 評価: 起きていると思っていた機械が、送ってみたらつながらない（健康確認の合間に落ちた）ときも、この機械で答える。次の依頼は、つなぎに行かない。
+- `test_a_gaming_machine_says_so` — 評価: ゲーム中の機械は使わず、理由が「gaming」になる。
+- `test_the_next_turn_tries_the_chosen_model_first` — 評価: 機械が戻ったら、同じ名指しの次の依頼は、また推論 PC が答える（会話の選択を書き換えない）。
+- `test_who_is_not_switched` — 評価: 名乗らない API は既定で 503 のまま、設定 here_api で替える。設定「断る」・割り当ての「待つ」・回ってきた依頼は替えない。
+- `test_a_request_that_does_not_fit_here_is_refused_with_the_reason` — 評価: この機械のモデル（窓 8192）に収まらない会話・画像を読めないモデルへは替えず、理由と次に出来ることを返す。
+- `test_a_protected_request_stays_in_hand` — 評価: 守る資料の印の付いた依頼も、この機械で答える（手元）。この機械にモデルが無ければ、クラウドへ逃がさず 503 のまま。
+- `test_a_sleeping_machine_is_woken_and_a_failed_wake_is_answered_here` — 評価: 「寝ていたら自動で起こす」が入なら起こして推論 PC が答える。起きなければ、この機械で答える。背景の依頼では起こさず、この機械で答える。
+- `test_answer_here_leaves_the_wait_and_the_wake_goes_on` — 評価: 起こしている途中で POST /chat/answer-here を押すと、待っている依頼がこの機械で答え（理由 skipped）、起こす処理は取り消されない。
+- `test_the_wait_line_offers_the_button_only_when_it_can_be_answered_here` — 評価: 起こしている間の段に、残りの目安と、待っている機械の id（画面のボタン用）が付く。この機械で答えない決まりなら付かない。
+- `test_the_answer_carries_the_note` — 評価: 見出し（すぐ答えたとき）と注釈の行（待たせた後）のどちらからも、代わりに答えた印が来歴の 1 行になる。別の機械が答えた回には付かない。
+- `test_a_held_answer_tells_who_answered_in_a_comment_line` — 評価: 頭を先に返した（待たせた）答えは、答えた機械と代わりに答えた印を、流れの注釈の行で伝える。
+- `test_heavy_work_wakes_a_sleeping_machine_in_the_background` — 評価: 調査の依頼で、この機械が埋まっていると、眠っている推論 PC を起こし始め、依頼そのものは待たずにこの機械で進む。
+- `test_chat_and_background_work_do_not_wake` — 評価: 会話・背景の印・人が始めていないワークフロー・起こすのに失敗した直後・この機械が空いているとき、は起こさない。
+- `test_unattended_triggers_are_the_ones_nobody_started_by_hand` — 評価: 予約・出来事・外からの合図で始まる実行だけが「人が待っていない」。手で始めた実行・試し・やり直しは入らない。
+- `test_a_woken_machine_is_used_even_before_its_model_is_loaded` — 評価: 起きた推論 PC の、まだ読み込んでいないモデル（pc-small 以外は窓が足りる）へ、重い仕事だけが回る。会話は今までどおり回らない。
+- `test_the_setting_is_one_value_and_survives_other_changes` — 評価: 設定 › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。
 
 ### backend/tests/test_assistant_auto_model.py
 
@@ -10777,6 +10800,13 @@
 
 - system scope service can only be selected from the installed catalog
 
+### frontend/e2e/assistant-anywhere.spec.ts
+
+目的: 目的: 選んだモデルの機械（推論 PC）が使えないとき、この機械が代わりに答えたことが返事のそばに 1 行で出ること。起きるのを待つ間は 「この機械で今すぐ答える」を押せて、押すと待っている依頼がこの機械へ移ること。設定 › 仕事の配り方で「選んだ機械が使えないとき」を選べること。 評価: 待ちの知らせ（waking つき）と、代わりに答えた知らせ（note つき）を流した実画面を、320・390・1280px の明と暗で見る。横にはみ出さない。 押した依頼の中身（機械の id）と、設定の保存の中身（unavailable）を見る。 対象: file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/workflows/ChatMessage.tsx, file:frontend/src/features/settings/WorkPlacementSettings.tsx, route:/settings/placement 根拠: 2027-01-01 利用者「推論 PC が落ちていても AI アシスタントが使えるようにして」。約束は docs/distributed-work.md
+
+- waiting for a machine offers to answer here, and a stand-in reply says so (${width}px ${colorScheme})
+- work placement lets you choose what happens when the chosen machine is unavailable (${width}px ${colorScheme})
+
 ### frontend/e2e/assistant-ask-param.spec.ts
 
 目的: 目的: AI アシスタントを /assistant?ask=<問い> で開くと、新しい会話の入力欄に問いが入って待つ。自動では送らない。 読んだら URL から ask を消す（再読み込みで二重にならない）。HTML として解釈しない。長すぎる問いは上限で切る。 根拠: 2026-12-13 利用者「Noesis の『たずねる』は ControlDeck の AI アシスタントへつなぐ」（二重に作らない）。 問いを自動で送ると、利用者が確かめる前に外のモデル・道具へ出てしまう。 対象: feature:assistant
@@ -12789,8 +12819,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 881・試験 8372・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 421 件
+- 試験ファイル 883・試験 8392・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 423 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12844,6 +12874,7 @@
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
+  - `backend/tests/test_assistant_anywhere.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_external.py`: `backup.sweep_work`（ファイルが無い）
   - `backend/tests/test_backup_external.py`: `file:backend/app/maintenance/service.py（LEFTOVERS）。`（ファイルが無い）
@@ -13187,6 +13218,7 @@
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/assistant-anywhere.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/commander-far-consoles.spec.ts`: `route:/commander`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/desk-copy.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/desk-copy.spec.ts`: `route:/project-lab`（route の一覧に無い（消えた・改名した））
@@ -13223,12 +13255,12 @@
 | `alerts` | 2 | 17 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 66 |
+| `assistant` | 7 | 67 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 21 |
-| `distributed-work` | 4 | 6 |
+| `distributed-work` | 4 | 7 |
 | `features-registry` | 15 | 35 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
@@ -13237,7 +13269,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 22 | 151 |
+| `models` | 22 | 152 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 7 | 0 |
@@ -13256,7 +13288,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 11 | 9 |
 | `web-egress` | 3 | 19 |
-| `workflows` | 36 | 96 |
+| `workflows` | 36 | 97 |
 
 試験の無い機能: なし
 

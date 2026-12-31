@@ -19,7 +19,10 @@ export interface PlacementMachine {
 }
 export type Spread = "auto" | "one" | "many";
 /** machines は並び順 = 優先の順。spread・wake は、その種類に選ぶ意味があるときだけ入っている。 */
-export interface PlacementSetting { mode: "auto" | "fixed"; machines: string[]; spread?: Spread; wake?: boolean }
+export type Unavailable = "here" | "here_api" | "refuse";
+export interface PlacementSetting { mode: "auto" | "fixed"; machines: string[]; spread?: Spread; wake?: boolean;
+  /** AI だけ: 選んだモデルの機械が使えないとき。here = この機械で答える / here_api = 外からの API の名指しも / refuse = 断る */
+  unavailable?: Unavailable }
 export interface PlacementKind {
   kind: string; label: string; setting: PlacementSetting;
   /** 選べる決め方。Add-on は 1 台に決める（"fixed" だけ）。 */
