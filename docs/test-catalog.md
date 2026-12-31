@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 590 ファイル、7268 テスト（目的の未記入 7 ファイル）
-- E2E: 259 spec、736 テスト
+- backend: 592 ファイル、7290 テスト（目的の未記入 7 ファイル）
+- E2E: 260 spec、741 テスト
 
 ## backend（backend/tests）
 
@@ -136,6 +136,7 @@
 - `test_protected_material_goes_only_to_machines_at_hand` — 目的: 守る資料を扱う実行は、手元とみなす機械にだけ頼むこと。
 - `test_outputs_arrive_at_the_chosen_folder` — 目的: 書き出した物が、頼んだ書き出し先へ、途中で切れても続きから届き、答えの中の asset の id のまま使えること。
 - `test_failed_delivery_keeps_the_work_and_is_retried` — 目的: 受け取りに失敗しても、できた仕事は失敗にせず、理由を Job に残し、後で取り直すこと。壊れた物・同名のある物は置かないこと。
+- `test_a_packed_delivery_is_never_opened` — 目的: 貸す側が、頼んでいない圧縮で成果物を返しても、手元で開かないこと（数 KB の答えが、開くと数 GB になり、手元のメモリを使い切る）。
 - `test_names_stay_out_of_the_server_log` — 目的: 書ける Job が無い呼び方（Workflow）で受け取りや実行に失敗しても、ファイルの名前と Add-on の文をサーバーのログへ書かないこと。
 - `test_assets_open_while_the_lender_sleeps` — 目的: Add-on 自身の asset は受け取り箱に届き、貸す側が寝ていても、借りるのをやめた後でも開けること。届いていない物は起こして取りに行くこと。
 - `test_received_assets_have_names_people_can_read` — 目的: 相手がファイル名を付けていない物（id のまま）は、答えの中の題名、それも無ければ道具の題名と日時で届き、一覧には Add-on の名前が出ること。
@@ -1138,6 +1139,7 @@
 目的: 目的: チャットの音声入力（ASR）が、エンジンの選択・言語の振り分け・無音の拒否・反復の整理を正しく行うこと。 評価: 選んだエンジンを先に試し、未導入なら入っているものに回す。既定は Haas で、失敗しても whisper で止めない。英語選択は日本語エンジンへ回さない。日英は区切りごとの言語で振り分ける。VAD で声が無い区切りは文字にせず控えにも回さない。反復は畳む。非音声は拒否。導入 Job は動作中は再利用される。 対象: feature:speech, feature:workflows, file:backend/app/workflows/asr.py
 
 - `test_asr_status_reports_reusable_runtime`
+- `test_asr_status_haas15_and_fallback` — 目的: マイク開始時に選択中の Haas v1.5 と実際に使えるエンジンを正しく表示する。
 - `test_asr_install_job_is_reused_while_running`
 - `test_asr_transcribe_converts_and_cleans_temp`
 - `test_asr_transcribe_rejects_non_audio`
@@ -1243,6 +1245,7 @@
 - `test_real_chat_search_numbers_only_completed_authorized_knowledge` — Send, search real synthetic book index twice, then check owner WS and persisted reply.
 - `test_context_usage_survives_live_websocket_events`
 - `test_deep_progress_available_in_message_snapshot_without_socket`
+- `test_sent_document_names_survive_reload_in_selection_order` — 画像と混在した PDF・同名テキストを履歴に残し、未選択と別会話の名前を含めない。
 
 ### backend/tests/test_chat_queue.py
 
@@ -2446,6 +2449,7 @@
 - `test_redirects_of_a_running_app_stay_in_that_app` — 動かしている Web アプリは、自分の鍵の道の中でだけ移れる。書き込んだ後に画面へ移る形は、GET で開き直す 303 にそろえる。
 - `test_an_endless_answer_is_dropped_at_the_limit` — 溜めて読む所（鍵の入った答え・印の無い断り・JSON の口・取り寄せの断り）は、どれも 8 MiB で読むのをやめる。素通しの道は、溜めずに最後まで届く。
 - `test_a_packed_answer_is_opened_only_up_to_the_limit` — 圧縮は開いた後の大きさで数える。頼んでいない圧縮・壊れた圧縮・深すぎる入れ子も、500 にならず、読めない答えになる。
+- `test_a_long_line_that_arrives_slowly_is_searched_only_once` — 相手が、改行の無い長い 1 行を少しずつ送る。届くたびに初めから改行を探し直さない（探し直すと、15 MB の後の 1 バイトずつ 10 万回で、手元の全体が 29 秒止まった）。
 - `test_the_keys_of_one_machine_are_limited` — 下見の鍵を際限なく渡されても、覚えるのは 1 台 1000 個まで。ほかの機械が渡した鍵は、押し出されも、取られもしない。
 - `test_a_preview_key_of_another_shape_is_not_kept`
 - `test_a_line_of_another_shape_ends_the_socket_with_the_reason` — 形の違う行は画面へ流さず、約束の番号（4503・machine_unreachable）で閉じる。
@@ -2459,6 +2463,7 @@
 - `test_what_starts_while_the_permission_ends_is_stopped_too` — 中が端末を開いている間に取り消す。変更は終わりまで行うが、開いた端末は残さない。
 - `test_the_flows_are_cut_before_the_started_things_are_stopped` — 端末を先に止めると、開いている画面へ「ふつうに終わった」（1000）が先に届き、許可が切れたと分からない。
 - `test_each_kind_of_started_thing_is_stopped_its_own_way` — プログラム・作業場のアプリ・会話の返事・そのほかの仕事も、それぞれの止め方で止まる。終わった物・持ち主が動かし直した物は止めない。
+- `test_everything_started_side_by_side_is_stopped` — 何本も同時に端末を開いている最中に取り消す。1 本の控えが、並んで開いた物の控えを消さない。
 - `test_what_cannot_be_stopped_is_written_and_does_not_stop_the_rest` — 持ち主が鍵をかけた端末は閉じられない。記録に失敗として残し、残りは止める。
 - `test_a_change_that_breaks_half_way_is_written_as_a_failure` — 中が書いた後に失敗した変更も、だれの物かが残る。答えの途中で失敗したときも、成功とは書かない。
 - `test_sockets_asked_for_at_once_do_not_pass_the_limit` — 数えてから載せるまでの間に、ほかの頼みが入らない。断った物は、端末を開いた記録に残さない。
@@ -3575,6 +3580,7 @@
 - `test_hf_file_endpoints_return_403_when_external_research_is_blocked` — 目的: ファイル一覧（と検索）が ExternalResearchBlocked を 500 ではなく 403 に
 - `test_quantization_filename_match_does_not_pick_other_quants_or_mmproj` — 量子化の照合が別の量子化（Q4_K→Q4_K_M・Q4_0→Q4_0_4_4）と視覚の投影（mmproj）を拾わない。
 - `test_short_download_is_not_finished` — 受け取った大きさが HF の報告に届かないとき、完成にせず .part を残す（再開で続きを取る）。
+- `test_resume_checks_only_missing_shards` — 目的: 取得済みの分割を空き容量に二重に数えない。
 
 ### backend/tests/test_hf_search.py
 
@@ -3699,6 +3705,8 @@
 - `test_gateway_end_to_end_routes_to_node`
 - `test_power_info_asleep_status_and_wake_hook`
 - `test_requests_to_one_machine_share_connections` — 目的: 機械への頼みは、別々の操作でも同じ接続を使い回す（暗号化した通信のつなぎ直しを省く）。検査は弱めない。
+- `test_requests_given_up_on_the_way_do_not_fill_the_shared_connections` — 寝た機械（つなぐのが終わらない）へ、時間切れでやめる頼みが重なっても、起きた後はすぐ通る（束に、空かない接続が残らない）。
+- `test_requests_given_up_while_the_answer_is_closing_do_not_fill_the_shared_connections` — 起きている機械への頼みを、答えを閉じている瞬間に時間切れでやめても、接続も頼みも束に残らない。
 - `test_tls_pin_match_mismatch_and_unpinned_self_signed`
 - `test_unpinned_self_signed_https_is_not_hand`
 - `test_ca_verified_https_is_hand`
@@ -4290,6 +4298,7 @@
 - `test_the_next_number_does_not_cut_off_the_one_before` — つながった直後に、次の番号を出しても、先の相手の逆向きは受ける。次の番号の様子とは混ざらない。
 - `test_other_places_are_never_looked_at` — 見に行くのは、Tailscale の住所だけ。名前は引かない。だめだった理由は、どれも同じ文にする（何が答えたかを教えない）。
 - `test_a_different_machine_at_the_address_is_not_registered` — 答えた機械が、つないだばかりの機械でなければ、鍵を送らず、登録もしない。
+- `test_a_machine_that_claims_to_be_another_does_not_take_its_place` — 前から使っている機械の見分け（instance_id）を名乗る別の機械が、番号でつながり、逆向きも頼む。前の登録の名前・宛先・鍵も、前の許可も変わらない。
 - `test_the_shape_is_limited`
 - `test_a_machine_already_connected_through_the_agent_is_not_registered_twice`
 - `test_a_failure_on_the_way_back_leaves_nothing_here`
@@ -4308,6 +4317,8 @@
 - `test_a_redirect_is_not_followed` — つないだ機械が、別の宛先へ移そうとしても、ついて行かない。
 - `test_the_tailscale_name_works_even_if_it_cannot_be_looked_up` — Tailscale の名前は、この機械の DNS で引けなくても、Tailscale が教える住所でつなぐ。
 - `test_the_same_machine_at_a_new_address_is_not_a_second_one` — 住所を変えてつなぎ直しても、2 台目にしない。名前は残り、許す住所は新しい方だけになる。
+- `test_a_machine_that_only_claims_to_be_the_same_is_a_second_one` — 見分け（instance_id）は、つないだことのある機械ならだれでも言える。前の許可を知らない機械は、前の登録の名前・宛先・鍵を書き換えられない。
+- `test_a_removed_registration_is_not_revived_by_another_machine_of_the_same_name` — 登録を消した機械の許可の控えが残っていても、同じ番号で作り直した別の登録を、その機械の物にしない。
 - `test_the_number_is_never_sent_over_a_path_that_can_be_read` — 平文の LAN へは、番号を送る前に断る（相手が断っても、送った番号は見えてしまう）。設定で許してあっても同じ。
 - `test_the_user_must_agree_and_be_an_administrator`
 - `test_the_other_machine_can_refuse` — 相手の断りは、そのままの理由で出す。こちらには何も残さず、鍵ももらっていないので、やめるとも言わない。
@@ -4344,6 +4355,7 @@
 - `test_only_an_administrator_can_show_the_number`
 - `test_nothing_remains_when_the_other_side_does_not_finish` — 相手が登録を終えたと言ってこなければ、2 分で許可も鍵も消える。やめると言ってくれば、すぐ消える。前からの許可はそのまま。
 - `test_connecting_again_replaces_the_old_permission_and_key`
+- `test_a_machine_that_only_claims_to_be_the_same_does_not_end_the_permission` — 見分け（instance_id）を名乗るだけの別の機械がつないでも、前の機械の許可は消えない。ほかの相手の印・逆の向きの印でも同じ。
 - `test_the_old_permission_lives_until_the_new_one_is_used` — つなぎ直しの確定が届いても、答えが途切れると、相手は前の鍵へ戻る。前の許可は、新しい許可が使われるまで残す。前の許可で始めた物も、それまで止めない。
 - `test_stopping_while_the_other_machine_is_connecting` — 番号を受け付けた後に「やめる」を押したら、その相手はもうつながれない。押す前に済んでいたら、済んだと見せる。
 - `test_revoking_the_permission_also_stops_the_key`
@@ -7605,6 +7617,13 @@
 - `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
 - `test_deep_verification_verdicts_land_in_saved_research` — 目的: Deep の検証の段（research_verify）の判定が、保存した調査（research.set_verdicts）の主張へ入り読み出せる。
 
+### backend/tests/test_research_evidence_diag.py
+
+目的: Aggregate selection diagnostics; synthetic routes and no external traffic.
+
+- `test_route_counts_and_final_gate`
+- `test_set_deltas_and_unverified_prefix`
+
 ### backend/tests/test_research_evidence_share.py
 
 目的: Deep Research の根拠の配り方の試験。 目的: 集めた資料が、長い順・見つけた順の先頭だけで枠を使い切らず、検索語（観点）ごとに読まれ、選ばれ、LLM に届くこと。 評価: LLM・検索は偽物。件数・字数・順番を見る。 根拠: 2026-12-23 Mac の実測。選んだ 36 件のうち LLM に届いたのは 17〜18 件で、引用も 17 件（1 件 6,000 字を先頭から詰め、98,304 字で尽きた）。 本文を読むページは毎周「見つけた順の先頭 8 件」で、2 周目以降の検索語の結果がほとんど読まれない。 2026-12-25: 資料を 1 つの材料に詰める段・充足の自己採点・検証の追加検索をやめたので、その 3 つの内側の試験は消した （時間の上限と未照合の知らせは test_research_flow と test_research_check、足りない観点の探し直しは test_research_discover で確かめる）。 対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_gather.py, file:backend/app/workflows/research_sentences.py
@@ -8404,6 +8423,16 @@
 - `test_the_name_reaches_the_sources_of_a_report` — 目的: 出典の一覧に、実際に使った窓口の名前が出ること。対象: run_search_tool・research_intent。評価: RustXNG の結果だけに名前が付き、ほかは web。
 - `test_warmup_starts_the_chosen_window` — 目的: 先読みの起動が、選んだ窓口に向くこと。評価: 返る URL と、起動を頼んだ窓口。
 
+### backend/tests/test_rustxng_normal_lifecycle_witness.py
+
+目的: Ordinary lifecycle contract witness using synthetic in-process manager and response.
+
+- `test_normal_default_then_explicit_choice_coalesces_warmup`
+- `test_normal_graceful_manager_drains_active_response`
+- `test_idle_stop_success_is_truthful`
+- `test_idle_manager_stop_error_does_not_claim_stopped`
+- `test_shutdown_manager_stop_error_does_not_log_success`
+
 ### backend/tests/test_samplebook_chat.py
 
 目的: サンプルブック API と Chat アシスタント API のテスト。
@@ -9125,6 +9154,9 @@
 - `test_start_records_stage_timings_and_launch_log_lines` — 起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。
 - `test_linux_start_and_stop_keep_the_same_systemd_unit` — 目的: 起動の仕組みを platforms へ移しても、Linux の unit の名前・設定・止め方が前と同じこと。根拠: 本番の推論 PC は Linux で動く。
 - `test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines` — 目的: AMD の GPU だけの PC では、起動・状態・本体の目録の読み取りに GPU の種類（hip）を渡し、
+- `test_mistral_flash_registration_and_explicit_launch` — 目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
+- `test_flash_download_and_identity_keep_gguf_variants_separate` — 目的: Flash は別の量子化が同居しても、選んだ版の分割だけを取得・照合する。
+- `test_flash_vision_fetch_only_pinned_projector` — 目的: Flash の画像用ファイルは明示した場合だけ取得し、照合してから使う。
 
 ### backend/tests/test_strata_mac.py
 
@@ -10521,6 +10553,7 @@
 - in auto, when the model hands the work to OpenCode the answer becomes an OpenCode answer
 - with OpenCode chosen, an attached image is sent to OpenCode, and a model that cannot read images says so
 - only explicitly selected PDFs travel with chat send and queue
+- mixed document names stay visible after sending and reload (${width}px)
 
 ### frontend/e2e/assistant-plus-menu.spec.ts
 
@@ -10561,6 +10594,7 @@
 - expert view shows the unmeasured coverage note
 - finished research keeps a one-line summary (${width}px)
 - fallback plan and missing chapters are shown (${width}px)
+- finished evidence-stage counters are count-only (${width}px)
 
 ### frontend/e2e/assistant-research-shape.spec.ts
 
@@ -10990,6 +11024,7 @@
 
 - 本の詳細: 書誌と章の一覧が出て、章を開くと範囲の原文・訳・見比べが出る（${width}px）
 - 本の詳細: エキスパートでは節・文字位置・モデルの選択が出る（${width}px）
+- 本の目次を画面内で絞り、今の章・節の範囲を開く（${width}px）
 - 本の詳細: 目次の無い本は章の欄を出さず、足りない書誌は「本の情報を補う」で補える（${width}px）
 - 取り込み中の表示: 今の段とページの進み具合が出る（${width}px）
 - 本の詳細（1,409 ページ級）: 図・表は 60 件ずつ・章で絞れて、本文は続きを取る（${width}px）
@@ -10997,6 +11032,7 @@
 - この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）
 - 作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）
 - 本の名前を変更して同じ参照で開ける（${width}px）
+- 本文の見出し候補を端末内で絞る（${width}px）
 
 ### frontend/e2e/knowledge-books.spec.ts
 
@@ -11987,6 +12023,12 @@
 - Strata memory planning and settings at ${width}px
 - Strata settings offer Inkling 2 Mini with thinking and without Qwen-only memory settings
 
+### frontend/e2e/strata-mistral-flash.spec.ts
+
+目的: 目的: 実際の目録と登録設定で Mistral 5 Flash を Nano と区別し、初回ロードまで取得しない。 根拠: IQ2_XXS は自動で n-gram を使い、画像は選択時だけ有効。先読みはオフにもできる。
+
+- Mistral 5 Flash の登録 (${width}px)
+
 ### frontend/e2e/strata-muse-registration.spec.ts
 
 目的: 目的: 目録から Muse Glimmer を登録する画面で、(1) KV がその系列の既定（auto）になり int8 で保存しないこと、 (2) 画像の部品（約 2.1GB）を取りに行くことと、「使わない」で減ることが読めること。 Splash の行に「次に使うと起動します」が出ること。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-23 の評価。KV が int8 と出る・画像の部品の取得が画面から分からない・止めた Splash が要求で起動することが分からない。 設定の形（capabilities）は本物の backend から読み、目録と保存先だけを模擬する。取得も起動もしない。 */
@@ -12261,8 +12303,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 849・試験 8004・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 357 件
+- 試験ファイル 852・試験 8031・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 358 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12295,6 +12337,7 @@
   - `backend/tests/test_addon_borrowing.py`: `remote_run._guard（nodes.is_hand）。根拠: 約束の「守る資料」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._receive_file・grants.publish。根拠: 約束の「受け取り」1・2・6。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._collect・resume_waiting。根拠: 約束の「受け取り」1・2、タスク「受け取れた物だけを貸す側へ知らせる」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.Link.fetch・remote_run.download・inbox._head。根拠: 2026-12-28 の安全の確かめ 止-1（Content-Encoding: gzip, gzip の 1,792 バイトで RSS 238 → 4,202 MB）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Watch.log。根拠: AGENTS.md「秘密をログに出さない」。2 台の通し（2026-12-28）で、同名の失敗が名前ごと出た。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.fetch_asset・remote_run.asset・inbox。根拠: 約束の「受け取り」3。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._receive・asset・_ticking`（ファイルが無い）
@@ -12632,12 +12675,12 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 63 |
-| `auth-access` | 16 | 72 |
+| `auth-access` | 16 | 76 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 32 |
+| `features-registry` | 15 | 33 |
 | `files` | 10 | 8 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 6 |
@@ -12645,7 +12688,7 @@
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 146 |
+| `models` | 22 | 147 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 54 |
 | `one-desk` | 5 | 0 |
@@ -12664,7 +12707,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 18 |
-| `workflows` | 36 | 90 |
+| `workflows` | 36 | 92 |
 
 試験の無い機能: `memory`
 
