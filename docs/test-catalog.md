@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 591 ファイル、7281 テスト（目的の未記入 7 ファイル）
-- E2E: 259 spec、735 テスト
+- backend: 593 ファイル、7296 テスト（目的の未記入 7 ファイル）
+- E2E: 260 spec、740 テスト
 
 ## backend（backend/tests）
 
@@ -126,6 +126,7 @@
 - `test_machine_that_cannot_wake_gives_the_reason` — 目的: 起こす設定が無い・起こしても起きないとき、待ち続けずに理由を出すこと。続けて頼まれても、毎回待たせないこと。
 - `test_busy_machine_answers_at_once` — 目的: ゲーム中などの使用中の機械では、待たずに理由を返すこと。
 - `test_a_game_on_the_lender_stops_the_lent_run_and_it_is_done_again_after_the_game` — 目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消して GPU を空け、ゲームが終わったら最初からやり直すこと。
+- `test_work_without_a_job_is_not_left_waiting_in_silence` — 目的: 様子を出せる Job の無い頼み（ワークフロー・コマンド・委任・CLI）が、貸す側のゲームで止まったとき、何も見せずに何時間も待たせないこと。
 - `test_a_game_hands_the_work_to_another_machine_that_lends_the_same_addon` — 目的: 貸す側でゲームが始まったとき、同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直すこと（待たせない）。
 - `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
 - `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
@@ -1139,6 +1140,7 @@
 目的: 目的: チャットの音声入力（ASR）が、エンジンの選択・言語の振り分け・無音の拒否・反復の整理を正しく行うこと。 評価: 選んだエンジンを先に試し、未導入なら入っているものに回す。既定は Haas で、失敗しても whisper で止めない。英語選択は日本語エンジンへ回さない。日英は区切りごとの言語で振り分ける。VAD で声が無い区切りは文字にせず控えにも回さない。反復は畳む。非音声は拒否。導入 Job は動作中は再利用される。 対象: feature:speech, feature:workflows, file:backend/app/workflows/asr.py
 
 - `test_asr_status_reports_reusable_runtime`
+- `test_asr_status_haas15_and_fallback` — 目的: マイク開始時に選択中の Haas v1.5 と実際に使えるエンジンを正しく表示する。
 - `test_asr_install_job_is_reused_while_running`
 - `test_asr_transcribe_converts_and_cleans_temp`
 - `test_asr_transcribe_rejects_non_audio`
@@ -1245,6 +1247,7 @@
 - `test_context_usage_survives_live_websocket_events`
 - `test_deep_progress_available_in_message_snapshot_without_socket`
 - `test_a_reply_cut_by_a_game_on_another_machine_is_made_again_once` — 目的: 返事を作っていた別の機械が途中で止まったとき（ゲームが始まった・切れた）、会話を失敗で終わらせず、その 1 回分だけを作り直す。
+- `test_sent_document_names_survive_reload_in_selection_order` — 画像と混在した PDF・同名テキストを履歴に残し、未選択と別会話の名前を含めない。
 
 ### backend/tests/test_chat_queue.py
 
@@ -3577,6 +3580,7 @@
 - `test_hf_file_endpoints_return_403_when_external_research_is_blocked` — 目的: ファイル一覧（と検索）が ExternalResearchBlocked を 500 ではなく 403 に
 - `test_quantization_filename_match_does_not_pick_other_quants_or_mmproj` — 量子化の照合が別の量子化（Q4_K→Q4_K_M・Q4_0→Q4_0_4_4）と視覚の投影（mmproj）を拾わない。
 - `test_short_download_is_not_finished` — 受け取った大きさが HF の報告に届かないとき、完成にせず .part を残す（再開で続きを取る）。
+- `test_resume_checks_only_missing_shards` — 目的: 取得済みの分割を空き容量に二重に数えない。
 
 ### backend/tests/test_hf_search.py
 
@@ -5960,6 +5964,7 @@
 - `test_status_shows_waking_while_waiting`
 - `test_auto_wake_off_does_not_wake`
 - `test_gateway_wakes_sleeping_node_then_routes`
+- `test_background_work_never_wakes_a_sleeping_machine` — 目的: 人が待っていない背景の仕事（X-LLM-Priority: background の印・ニュースや自動の更新の用途）のためだけには、眠っている機械を起こさないこと。
 - `test_gateway_503_when_auto_wake_off_or_wake_fails`
 - `test_confidential_does_not_wake_external_node`
 - `test_wake_api`
@@ -7621,6 +7626,13 @@
 - `test_cross_search_finds_research_by_its_after_write_index` — 串刺し検索（unified_search）: 調査は intake.write の after_write で索引に入り、種類 research の行として出る。
 - `test_deep_verification_verdicts_land_in_saved_research` — 目的: Deep の検証の段（research_verify）の判定が、保存した調査（research.set_verdicts）の主張へ入り読み出せる。
 
+### backend/tests/test_research_evidence_diag.py
+
+目的: Aggregate selection diagnostics; synthetic routes and no external traffic.
+
+- `test_route_counts_and_final_gate`
+- `test_set_deltas_and_unverified_prefix`
+
 ### backend/tests/test_research_evidence_share.py
 
 目的: Deep Research の根拠の配り方の試験。 目的: 集めた資料が、長い順・見つけた順の先頭だけで枠を使い切らず、検索語（観点）ごとに読まれ、選ばれ、LLM に届くこと。 評価: LLM・検索は偽物。件数・字数・順番を見る。 根拠: 2026-12-23 Mac の実測。選んだ 36 件のうち LLM に届いたのは 17〜18 件で、引用も 17 件（1 件 6,000 字を先頭から詰め、98,304 字で尽きた）。 本文を読むページは毎周「見つけた順の先頭 8 件」で、2 周目以降の検索語の結果がほとんど読まれない。 2026-12-25: 資料を 1 つの材料に詰める段・充足の自己採点・検証の追加検索をやめたので、その 3 つの内側の試験は消した （時間の上限と未照合の知らせは test_research_flow と test_research_check、足りない観点の探し直しは test_research_discover で確かめる）。 対象: file:backend/app/workflows/deep_research.py, file:backend/app/workflows/research_gather.py, file:backend/app/workflows/research_sentences.py
@@ -8420,6 +8432,16 @@
 - `test_the_name_reaches_the_sources_of_a_report` — 目的: 出典の一覧に、実際に使った窓口の名前が出ること。対象: run_search_tool・research_intent。評価: RustXNG の結果だけに名前が付き、ほかは web。
 - `test_warmup_starts_the_chosen_window` — 目的: 先読みの起動が、選んだ窓口に向くこと。評価: 返る URL と、起動を頼んだ窓口。
 
+### backend/tests/test_rustxng_normal_lifecycle_witness.py
+
+目的: Ordinary lifecycle contract witness using synthetic in-process manager and response.
+
+- `test_normal_default_then_explicit_choice_coalesces_warmup`
+- `test_normal_graceful_manager_drains_active_response`
+- `test_idle_stop_success_is_truthful`
+- `test_idle_manager_stop_error_does_not_claim_stopped`
+- `test_shutdown_manager_stop_error_does_not_log_success`
+
 ### backend/tests/test_samplebook_chat.py
 
 目的: サンプルブック API と Chat アシスタント API のテスト。
@@ -9141,6 +9163,9 @@
 - `test_start_records_stage_timings_and_launch_log_lines` — 起動の段ごとの時間と launch ログの各行の時刻を残す（Strata のログが消えても原因を見分けられる）。
 - `test_linux_start_and_stop_keep_the_same_systemd_unit` — 目的: 起動の仕組みを platforms へ移しても、Linux の unit の名前・設定・止め方が前と同じこと。根拠: 本番の推論 PC は Linux で動く。
 - `test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines` — 目的: AMD の GPU だけの PC では、起動・状態・本体の目録の読み取りに GPU の種類（hip）を渡し、
+- `test_mistral_flash_registration_and_explicit_launch` — 目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
+- `test_flash_download_and_identity_keep_gguf_variants_separate` — 目的: Flash は別の量子化が同居しても、選んだ版の分割だけを取得・照合する。
+- `test_flash_vision_fetch_only_pinned_projector` — 目的: Flash の画像用ファイルは明示した場合だけ取得し、照合してから使う。
 
 ### backend/tests/test_strata_mac.py
 
@@ -10539,6 +10564,7 @@
 - in auto, when the model hands the work to OpenCode the answer becomes an OpenCode answer
 - with OpenCode chosen, an attached image is sent to OpenCode, and a model that cannot read images says so
 - only explicitly selected PDFs travel with chat send and queue
+- mixed document names stay visible after sending and reload (${width}px)
 
 ### frontend/e2e/assistant-plus-menu.spec.ts
 
@@ -10579,6 +10605,7 @@
 - expert view shows the unmeasured coverage note
 - finished research keeps a one-line summary (${width}px)
 - fallback plan and missing chapters are shown (${width}px)
+- finished evidence-stage counters are count-only (${width}px)
 
 ### frontend/e2e/assistant-research-shape.spec.ts
 
@@ -11008,6 +11035,7 @@
 
 - 本の詳細: 書誌と章の一覧が出て、章を開くと範囲の原文・訳・見比べが出る（${width}px）
 - 本の詳細: エキスパートでは節・文字位置・モデルの選択が出る（${width}px）
+- 本の目次を画面内で絞り、今の章・節の範囲を開く（${width}px）
 - 本の詳細: 目次の無い本は章の欄を出さず、足りない書誌は「本の情報を補う」で補える（${width}px）
 - 取り込み中の表示: 今の段とページの進み具合が出る（${width}px）
 - 本の詳細（1,409 ページ級）: 図・表は 60 件ずつ・章で絞れて、本文は続きを取る（${width}px）
@@ -11015,6 +11043,7 @@
 - この本を読み直す: 古い段が既定で選ばれ、1 冊だけを読み直し、進みが出る（${width}px）
 - 作り直しの画面: 段ごとの古い件数と、VLM の段の件数・目安が出る（${width}px）
 - 本の名前を変更して同じ参照で開ける（${width}px）
+- 本文の見出し候補を端末内で絞る（${width}px）
 
 ### frontend/e2e/knowledge-books.spec.ts
 
@@ -12004,6 +12033,12 @@
 - Strata memory planning and settings at ${width}px
 - Strata settings offer Inkling 2 Mini with thinking and without Qwen-only memory settings
 
+### frontend/e2e/strata-mistral-flash.spec.ts
+
+目的: 目的: 実際の目録と登録設定で Mistral 5 Flash を Nano と区別し、初回ロードまで取得しない。 根拠: IQ2_XXS は自動で n-gram を使い、画像は選択時だけ有効。先読みはオフにもできる。
+
+- Mistral 5 Flash の登録 (${width}px)
+
 ### frontend/e2e/strata-muse-registration.spec.ts
 
 目的: 目的: 目録から Muse Glimmer を登録する画面で、(1) KV がその系列の既定（auto）になり int8 で保存しないこと、 (2) 画像の部品（約 2.1GB）を取りに行くことと、「使わない」で減ることが読めること。 Splash の行に「次に使うと起動します」が出ること。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-23 の評価。KV が int8 と出る・画像の部品の取得が画面から分からない・止めた Splash が要求で起動することが分からない。 設定の形（capabilities）は本物の backend から読み、目録と保存先だけを模擬する。取得も起動もしない。 */
@@ -12278,8 +12313,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 850・試験 8016・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 415）
-- 対象が消えた試験（統廃合の候補）: 365 件
+- 試験ファイル 853・試験 8036・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 368 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12301,6 +12336,7 @@
   - `backend/tests/test_addon_borrowing.py`: `remote.ready。根拠: タスク「起こす設定が無い・起きないときは理由を出して失敗」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote._refused（nodes.is_busy_error）・health。根拠: タスク「使用中（busy）なら待たずに理由を返す」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently（PLAYING）・remote_run.invoke（_yielded・_until_free）。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run.invoke（_Watch.shows）。根拠: 2026-12-28 検収「Job の無い頼みが、表示なしで最長 6 時間待つ」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run.invoke（_other_lender = 仕事の配り方の候補と同じ見方）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.busy_error・Link.patiently・ready・health。根拠: 2 台の通し（2026-12-27）で、再起動の間が「使用中」と出た。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.patiently`（ファイルが無い）
@@ -12460,6 +12496,8 @@
   - `backend/tests/test_node_wake.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake.py`: `nodes.machine_alive・nodes.probe。根拠: 2026-12-27 の評価（起こす処理が例外で終わり、ボタンが押されなかった）。`（ファイルが無い）
   - `backend/tests/test_node_wake.py`: `egress.GuardedBackend.connect_tcp・nodes.machine_alive。根拠: 2026-12-27 の評価（最後に失敗した住所の理由だけを見ていた）。`（ファイルが無い）
+  - `backend/tests/test_node_wake.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_node_wake.py`: `file:backend/app/models_mgmt/node_router.py（mark_background・wake_asleep）。`（ファイルが無い）
   - `backend/tests/test_node_wake_homehub.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_wake_homehub.py`: `file:backend/app/models_mgmt/node_wake.py（hub_pressed_at・wake_fails）。`（ファイルが無い）
   - `backend/tests/test_opencode_feature.py`: `features.registry.follow_switch と、main・workflows.nodes・workflows.catalog の付け外し。`（ファイルが無い）
@@ -12657,12 +12695,12 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 63 |
-| `auth-access` | 16 | 72 |
+| `auth-access` | 16 | 73 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
 | `distributed-work` | 4 | 4 |
-| `features-registry` | 15 | 32 |
+| `features-registry` | 15 | 33 |
 | `files` | 10 | 8 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 7 |
@@ -12670,7 +12708,7 @@
 | `llm-gateway` | 7 | 14 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 146 |
+| `models` | 22 | 147 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 54 |
 | `one-desk` | 5 | 0 |
@@ -12689,7 +12727,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 10 | 9 |
 | `web-egress` | 3 | 18 |
-| `workflows` | 36 | 90 |
+| `workflows` | 36 | 92 |
 
 試験の無い機能: `memory`
 

@@ -2,6 +2,7 @@
 import type { DeepResearchResult, ResearchProgress } from "./chatState";
 import { useExpert } from "../../components/ExpertSwitch";
 import { LiveChoiceLine, type Rerun } from "./ResearchShape";
+import { ResearchEvidencePanel } from "./ResearchEvidencePanel";
 
 const STAGES = [
   ["strategy", "戦略策定"], ["collection", "情報収集"],
@@ -152,7 +153,7 @@ export function stageSeconds(research: DeepResearchResult): { stage: Stage; seco
 const fmt = (s: number) => (s >= 60 ? `${Math.floor(s / 60)}分${Math.round(s % 60)}秒` : `${Math.round(s)}秒`);
 
 /** 完了後に返信の下へ残す 1 行（開けば工程ごとの秒）。 */
-export function ResearchSummaryLine({ research }: { research?: DeepResearchResult }) {
+export function ResearchSummaryLine({ research, hideEvidence = false }: { research?: DeepResearchResult; hideEvidence?: boolean }) {
   if (!research) return null;
   const rows = stageSeconds(research);
   if (!rows.length) return null;
@@ -163,6 +164,7 @@ export function ResearchSummaryLine({ research }: { research?: DeepResearchResul
       <ul className="mt-1 grid grid-cols-1 gap-x-4 sm:grid-cols-2">
         {rows.map((r) => <li key={r.stage} className="flex justify-between gap-2 tabular-nums"><span>{STAGE_LABEL[r.stage]}</span><span>{fmt(r.seconds)}</span></li>)}
       </ul>
+      <ResearchEvidencePanel value={research.evidence_stages} hidden={hideEvidence} />
     </details>
   );
 }

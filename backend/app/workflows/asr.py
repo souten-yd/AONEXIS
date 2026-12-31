@@ -340,7 +340,8 @@ def status() -> dict:
         "installing" if active and active.status in ("queued", "running") else "missing"
     )
     chosen = selected_engine()
-    labels = {"haas": ("sherpa-onnx 2.0.1", "Haas-ja-v1.0"), "parakeet-en": ("sherpa-onnx 2.0.1", "Parakeet-TDT-0.6B-v2"),
+    labels = {"haas-v15": ("onnxruntime（CPU）", "Haas-ja-v1.5"),
+              "haas": ("sherpa-onnx 2.0.1", "Haas-ja-v1.0"), "parakeet-en": ("sherpa-onnx 2.0.1", "Parakeet-TDT-0.6B-v2"),
               "auto-ja-en": ("sherpa-onnx 2.0.1", "Whisper-tiny LID + Haas-ja / Parakeet"),
               "whisper": (f"whisper.cpp {WHISPER_VERSION}", MODEL_NAME), "": ("", "")}
     return {
