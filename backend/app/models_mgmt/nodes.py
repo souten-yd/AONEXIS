@@ -1262,7 +1262,7 @@ def asleep_nodes(model: str) -> list[dict]:
 
 
 def on_this_machine(node: dict) -> bool:
-    """この機械の中で動く実行環境（Splash など、loopback に登録したもの）か。トンネルの先の機械は含めない。"""
+    """この機械の中で動く実行環境（loopback に登録したもの）か。トンネルの先の機械は含めない。"""
     return not node.get("tunnel") and not node.get("provider") and _is_loopback((urlsplit(str(node.get("base_url") or "")).hostname or "").lower())
 
 

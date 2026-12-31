@@ -36,6 +36,7 @@ from starlette.background import BackgroundTask
 
 from app.config import data_dir
 from app.models_mgmt import llm_trace, vram_gate, weights
+from app.models_mgmt.container_runtime import PROCESS_RUNTIMES
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -335,18 +336,11 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
 def settle_auto(model: str) -> str:
     """「自動」（未指定を含む）のとき、この機械に使えるモデルが無ければ、手元のノードのモデル名に読み替える。
 
-    既定のランタイムが Splash なら、Splash のモデルを先に使う。それ以外で、この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
+    この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
     from app.models_mgmt import nodes as inference_nodes
 
     if model and model != AUTO_MODEL and (model != RETIRED_DEFAULT_MODEL or inference_nodes.has_remote_alias(model)):
         return model
-    if _selected_runtime() == "splash":
-        from app.models_mgmt import splash
-
-        # 載せ替えなどで止まっていても、ここから起動できるなら Splash のまま（要求が node_router で起動する）
-        item = splash.model()
-        if item is not None and (item["alias"] in inference_nodes.hand_models() or splash.can_wake(item)):
-            return item["alias"]
     try:
         resolve_instance(model)
     except HTTPException as exc:
@@ -478,17 +472,17 @@ def internal_api_key(base: str, api_key: str | None = None) -> str:
     ゲートウェイ宛で鍵が渡されていなければ発行済みの鍵を使う。宛先は Workflow などで利用者が書けるので、
     鍵を付けるのは自分のゲートウェイだけ（道の形が同じだけの、よその機械へは送らない）。
     """
-    from app.models_mgmt import mlx
+    from app.models_mgmt import container_runtime
 
-    if key := mlx.key_for(base):
-        return key              # この機械の MLX のサーバーは鍵が要る。呼び手の持つ鍵（ゲートウェイの鍵など）は渡さない
+    if (server := container_runtime.process_module_at(base)) is not None:
+        return server[0].server_key()      # この機械の MLX・Splash のサーバーは鍵が要る。呼び手の持つ鍵（ゲートウェイの鍵など）は渡さない
     if api_key:
         return api_key
     return (get_api_key(create=True) or "sk-no-key") if is_own_gateway(base) else "sk-no-key"
 
 
 def _runtime_headers(instance: dict) -> dict[str, str]:
-    """実インスタンスのサーバーが求める鍵のヘッダー（MLX だけ。ほかは空）。"""
+    """実インスタンスのサーバーが求める鍵のヘッダー（MLX・Splash だけ。ほかは空）。"""
     from app.models_mgmt import llm_adapters
 
     adapter = llm_adapters.get(str(instance.get("runtime")))
@@ -1436,14 +1430,15 @@ async def _gateway_chat(request: Request):
                 await _fit_maya_output(payload, port)
             elif instance.get("runtime") == "sly-radiance":
                 await _fit_sly_output(payload, alias)
-            elif instance.get("runtime") == "mlx":
-                from app.models_mgmt import mlx
+            elif instance.get("runtime") in PROCESS_RUNTIMES:
+                from app.models_mgmt import local_llm
 
+                server = local_llm.module_for(str(instance["runtime"]))
                 try:
-                    await asyncio.to_thread(mlx.prepare, payload, instance)
+                    await asyncio.to_thread(server.prepare, payload, instance)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
-                _clamp_output(payload, await mlx.prompt_room(alias, payload.get("messages") or []))
+                _clamp_output(payload, await server.prompt_room(alias, payload.get("messages") or []))
             headers = await asyncio.to_thread(_runtime_headers, instance)
     except (Exception, asyncio.CancelledError):
         await release_all()

@@ -64,9 +64,9 @@ def last_used(runtime: str, alias: str) -> float | None:
 
 
 def container_modules() -> dict:
-    """Runtimes with the container module interface, one model at a time (Radiance, Sly-Radiance, MLX)."""
-    from app.models_mgmt import mlx, radiance, sly_radiance
-    return {RADIANCE: radiance, SLY: sly_radiance, mlx.RUNTIME: mlx}
+    """Runtimes with the container module interface, one model at a time (Radiance, Sly-Radiance, MLX, Splash)."""
+    from app.models_mgmt import mlx, radiance, sly_radiance, splash
+    return {RADIANCE: radiance, SLY: sly_radiance, mlx.RUNTIME: mlx, splash.RUNTIME: splash}
 
 
 def _loaded_models() -> list[tuple[str, dict]]:
@@ -196,9 +196,13 @@ async def prepare_switch(alias: str) -> None:
         if str((item or {}).get("role") or "llm") != "llm":
             return
         await release_gpu_helpers()
-        if host.unified_memory:
-            await splash.engine_status()        # アイドルで重みを降ろしているかを、いまの値で見る（_crowds_splash）
-        if not await asyncio.to_thread(lambda: bool(_loaded_models()) or _crowds_splash(item or {})):
+        loaded = await asyncio.to_thread(_loaded_models)
+        beside = next((str(row["alias"]) for kind, row in loaded if kind == splash.RUNTIME), "")
+        if beside:
+            await splash.engine_status(beside)        # アイドルで重みを降ろしているかを、いまの値で見る（_crowds_splash）
+        # 使うメモリーの上限が決まっている Splash だけは、空きに収まる小さなモデルを並べて載せる
+        if all(kind == splash.RUNTIME for kind, _row in loaded) and not (
+                beside and await asyncio.to_thread(_crowds_splash, item or {}, beside)):
             return
         if not host.unified_memory and not await _wait_idle_requests():     # 分け合う機械では model_turn.make_room が待つ
             logger.info("%s を起動するための解放を見送りました（推論中）", alias)
@@ -234,16 +238,14 @@ async def _clear_for(runtime: str, alias: str) -> bool:
     return True
 
 
-def _crowds_splash(item: dict) -> bool:
-    """この Mac で Splash が動いていて、このモデルを並べると空きメモリが足りないか。"""
+def _crowds_splash(item: dict, beside: str) -> bool:
+    """動いている Splash（別名 beside）と並べると、空きメモリが足りないか。"""
     from app.models_mgmt import model_names, splash
 
-    if not (splash.model() or {}).get("loaded"):
-        return False
     memory = host.memory()
     size = model_names.file_size(str(item.get("model_path") or ""))        # 分割した GGUF は全部の合計
     # アイドルで重みを降ろした Splash は、次の要求で載せ直す。その分は空きに数えない
-    return memory is None or size * 1.15 + splash.idle_weights_bytes() > memory.available
+    return memory is None or size * 1.15 + splash.idle_weights_bytes(beside) > memory.available
 
 
 async def release_for(runtime: str, *, keep: str = "") -> None:
@@ -261,7 +263,7 @@ async def _release_for(runtime: str, *, keep: str) -> None:
     chat models hold. Only models nobody is using are released by llama's own
     guard; Strata/Maya being stopped here is the trade the request asked for.
     """
-    from app.models_mgmt import maya_s, model_turn, splash, strata, strata_gateway
+    from app.models_mgmt import maya_s, model_turn, strata, strata_gateway
 
     await release_gpu_helpers()
     await model_turn.make_room(runtime)
@@ -301,7 +303,7 @@ async def _release_for(runtime: str, *, keep: str) -> None:
     # Every large runtime needs the card a llama.cpp chat model holds. Strata used to be
     # left out: with Qwen3.8-27B resident its start failed ("no VRAM is left for the
     # expert cache", 2026-11-15). Embedding / reranker helpers stay (llama's own guard).
-    if runtime in (MAYA, STRATA, splash.RUNTIME, *container_modules()):
+    if runtime in (MAYA, STRATA, *container_modules()):
         from app.models_mgmt import llama
 
         await llama.release_loaded_llms()

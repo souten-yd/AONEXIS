@@ -1,7 +1,7 @@
 """macOS。
 
 常駐は 2 種類ある。
-- login_service*: deploy/macos/service.sh が登録した ControlDeck の部品（com.controldeck.<名前>）。登録そのものは作らない・消さない。
+- login_service*: deploy/macos/service.sh が登録した ControlDeck の部品（com.controldeck.<名前>）。状態を読むだけで、登録・起動・停止はしない。
 - service: アプリや llama.cpp のために ControlDeck が書いた指示書。launchd への読み替えは launchd_units.py。
 """
 from __future__ import annotations
@@ -69,9 +69,6 @@ def _isolated() -> bool:
         return False
     check.restype = ctypes.c_int
     return check(os.getpid(), b"job-creation", 0) != 0
-
-
-UNREADABLE = "動いているかを確かめられません。時間をおいて試してください"
 
 
 class _Statfs(ctypes.Structure):
@@ -498,43 +495,6 @@ class MacPlatform(HostPlatform):
         _, disabled = _run("/bin/launchctl", "print-disabled", domain)
         return {"installed": True, "operable": not _isolated(), "running": pid is not None, "pid": int(pid.group(1)) if pid else None,
                 "autostart": f'"{label}" => disabled' not in disabled, "unknown": code not in (0, launchd_web.NOT_FOUND)}
-
-    def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
-        domain, label, plist = _agent(name)
-        before = self.login_service(name)
-        if not before["installed"]:
-            return False, "自動起動に登録されていません"
-        if before["unknown"]:
-            return False, UNREADABLE
-        if before["running"] == running:
-            return True, ""
-        if not before["operable"]:
-            return False, "AONEXIS が隔離した環境で動いているため、起動・停止できません"
-        target = f"{domain}/{label}"
-        if not running:
-            _run("/bin/launchctl", "bootout", target, timeout=75)
-        elif _run("/bin/launchctl", "print", target)[0] == 0:
-            _run("/bin/launchctl", "kickstart", target)
-        else:
-            _run("/bin/launchctl", "enable", target)      # 切にしてある部品は、入にしないと今すぐの起動もできない
-            _run("/bin/launchctl", "bootstrap", domain, str(plist))
-            if not before["autostart"]:
-                _run("/bin/launchctl", "disable", target)
-        for _ in range(140):
-            state = self.login_service(name)
-            if state["unknown"]:
-                return False, UNREADABLE
-            if state["running"] == running:
-                return True, ""
-            time.sleep(0.5)
-        return False, "起動しませんでした" if running else "止まりませんでした"
-
-    def login_service_autostart(self, name: str, enabled: bool) -> tuple[bool, str]:
-        domain, label, plist = _agent(name)
-        if not plist.is_file():
-            return False, "自動起動に登録されていません"
-        code, out = _run("/bin/launchctl", "enable" if enabled else "disable", f"{domain}/{label}")
-        return code == 0, "" if code == 0 else out.strip()
 
     # ---- 管理と情報（System・Files・電源・診断） ----
     has_systemd = False

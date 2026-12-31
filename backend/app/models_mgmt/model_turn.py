@@ -1,7 +1,7 @@
 """同じメモリを分け合う機械（Mac）で、大きなモデルの起動を 1 つずつ行う決まり。ここだけに置く。
 
 GPU 専用のメモリを持つ機械（Linux の PC）では何もしない（broker と swap_scheduler が今までどおり決める）。
-分け合う機械では、Splash（自動起動の常駐）と Strata・MLX・llama.cpp が同じ RAM に載る。起動の口がランタイムごとに
+分け合う機械では、Splash と Strata・MLX・llama.cpp が同じ RAM に載る。起動の口がランタイムごとに
 分かれていると、起動の途中・答えの途中の相手を見落として両方載せたり、途中で止めたりする。そこで
 
   起動してよいか  `turn()`      順番は 1 つ。ほかの起動が終わるまで待つ（上限つき。過ぎたら理由を付けて断る）
@@ -13,7 +13,7 @@ GPU 専用のメモリを持つ機械（Linux の PC）では何もしない（b
 呼び手（`loaded_meanwhile()`。large_model_lifecycle._clear_for と provider_adapters._load）。
 
 使い方: 要求による起動（各ランタイムの ensure_ready）と画面の操作（provider_adapters.load_model）を `starting()` で包む。
-container_runtime.ensure_ready を通るランタイム（MLX など）は、何も足さなくてよい。
+container_runtime.ensure_ready を通るランタイム（MLX・Splash など）は、何も足さなくてよい。
 """
 from __future__ import annotations
 
@@ -82,13 +82,11 @@ def _held() -> Turn | None:
 
 
 def _answering() -> bool:
-    """この機械のモデル（Splash 以外）が答えている途中か。自分の要求と、起動の順番を待つ要求は数えない。"""
-    from app.models_mgmt import live_stats, splash
+    """この機械のモデルが答えている途中か。自分の要求と、起動の順番を待つ要求は数えない。"""
+    from app.models_mgmt import live_stats
     from app.models_mgmt.resource_provider import provider
 
-    ours = splash.model()
-    relayed = live_stats.snapshot(ours["port"])["busy"] if ours else 0
-    return provider()._active_requests > _inside or live_stats.local_active() > relayed  # noqa: SLF001 - 後ろは内部の直結の分
+    return provider()._active_requests > _inside or live_stats.local_active() > 0  # noqa: SLF001 - 後ろは内部の直結の分
 
 
 async def _take(lock: asyncio.Lock) -> None:
@@ -178,7 +176,7 @@ def give_back(*, only_mine: bool = False) -> asyncio.Task | None:
 
 async def _give_back(target: _Displaced) -> None:
     global _displaced
-    from app.models_mgmt import large_model_lifecycle, splash
+    from app.models_mgmt import large_model_lifecycle, splash, vram_gate
 
     try:
         async with turn(splash.RUNTIME, on_demand=False):
@@ -187,7 +185,8 @@ async def _give_back(target: _Displaced) -> None:
             _displaced = None
             if not await asyncio.to_thread(large_model_lifecycle._loaded_models):  # noqa: SLF001
                 logger.info("載せ替えの相手が起動しなかったので、Splash を戻します")
-                await splash.set_running(target.alias, True)
+                if not await splash.ensure_ready(target.alias, start=True):
+                    logger.warning("止めた Splash を戻せませんでした: %s", vram_gate.why(target.alias, "起動しませんでした"))
     except RuntimeError as exc:
         logger.warning("止めた Splash を戻せませんでした: %s", exc)
 
@@ -228,10 +227,10 @@ async def make_room(runtime: str) -> None:
     from app.models_mgmt import large_model_lifecycle, splash
 
     limits = {OTHERS_ANSWERING: ANSWER_WAIT_SECONDS, splash.ANSWERING: ANSWER_WAIT_SECONDS,
-              splash.STARTING: splash.START_TIMEOUT_SECONDS, splash.UNREADABLE: UNREADABLE_WAIT_SECONDS}
+              splash.UNREADABLE: UNREADABLE_WAIT_SECONDS}
     seen, since = "", time.monotonic()
     while True:
-        state = "" if runtime == splash.RUNTIME else await splash.occupancy()
+        state = await splash.occupancy()
         blocked = state if state in limits else OTHERS_ANSWERING if await asyncio.to_thread(_answering) else ""
         if blocked != seen:
             seen, since = blocked, time.monotonic()
@@ -244,19 +243,22 @@ async def make_room(runtime: str) -> None:
     if held is not None and held.on_demand and (
             state or (runtime == splash.RUNTIME and await asyncio.to_thread(large_model_lifecycle._loaded_models))):  # noqa: SLF001
         _swaps.append(time.monotonic())
-    if state:
-        alias = str((await asyncio.to_thread(splash.model) or {}).get("alias") or "")
+    current = await asyncio.to_thread(splash.running) if state else None
+    if current is not None:
+        alias = str(current["alias"])
+        if current.get("idle_exclude"):
+            raise TurnRefused(f"Splash のモデル {alias} が「アイドルで止めない」の設定で動いています。止めるか、設定を変えてからやり直してください")
         _displaced = _Displaced(alias)              # 止める前に覚える（止めている最中に要求が去っても戻せる）
         _took.set(_displaced)
-        stopping = asyncio.create_task(splash.set_running(alias, False))
+        stopping = asyncio.create_task(asyncio.to_thread(splash.stop_instance, alias))
         try:
-            await asyncio.shield(stopping)
-        except splash.SplashError as exc:
-            _displaced = None
-            raise TurnRefused(str(exc)) from exc
+            ok, reason = await asyncio.shield(stopping)
         except asyncio.CancelledError:
             await asyncio.wait({stopping})          # 止め終わるまで順番を渡さない
             raise
+        if not ok:
+            _displaced = None
+            raise TurnRefused(reason or "Splash を止められませんでした")
 
 
 async def _should_stay(runtime: str, splash_state: str) -> bool:

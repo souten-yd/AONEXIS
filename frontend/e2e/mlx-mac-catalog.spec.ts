@@ -36,6 +36,8 @@ async function openModels(page: Page, context: BrowserContext, { installed = ["s
   await page.route("**/api/v1/models/settings/capabilities", (r) => r.fulfill({ json: fixture.capabilities }));
   await page.route("**/api/v1/models/mlx/instances", (r) => r.request().method() === "POST" ? r.fallback() : r.fulfill({ json: {
     runtime: { installed: installed.includes("mlx"), version: installed.includes("mlx") ? "0.8.6" : "", warning: "" }, instances: registered ? [instance] : [] } }));
+  await page.route("**/api/v1/models/splash/instances", (r) => r.fulfill({ json: {
+    runtime: { installed: true, version: "1.9.0", warning: "" }, instances: [], found: { models: [], loras: [] } } }));
   await page.goto("/models");
 }
 
@@ -72,10 +74,8 @@ for (const width of [320, 1280]) {
       await noOverflow(page);
       await page.screenshot({ path: testInfo.outputPath("mlx-catalog.png") });
       await sheet.getByRole("button", { name: "Splash", exact: true }).click();
-      await expect(sheet).toContainText("モデルの入れ替えは AONEXIS からはできません");
-      await expect(sheet.getByRole("button", { name: "今の Splash の設定を開く" })).toBeVisible();
+      await expect(sheet.locator("[data-splash-empty]")).toContainText("取得済みのモデルが見つかりません");      // 登録は splash-runtime.spec.ts
       await noOverflow(page);
-      await page.screenshot({ path: testInfo.outputPath("mlx-splash.png") });
     });
   }
 

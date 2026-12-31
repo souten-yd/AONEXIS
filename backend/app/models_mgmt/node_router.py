@@ -477,21 +477,6 @@ def _apply_role_placement(ordered: list[Candidate], placement: dict, model: str)
     return first + [c for c in ordered if c.id not in chain_ids]
 
 
-async def _wake_splash(targets: list[tuple[str, str]]) -> bool:
-    """この機械の Splash が載せ替えで止まっていたら起動する（用途の割り当てがあれば、その機械を指すときだけ）。
-    待っても起動できないときは、理由を付けて断る。"""
-    from app.models_mgmt import splash
-
-    for node_id, name in targets:
-        try:
-            if await splash.ensure_ready(name, node_id=node_id):
-                return True
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=f"モデル {name} を起動できませんでした: {exc}",
-                                headers={"Retry-After": "30"}) from exc
-    return False
-
-
 async def _settle_wakeable(model: str, usage: str) -> None:
     """応答が途切れた直後（まだ眠ったと決まっていない）の、起こせる機械を確かめ直す。関わる機械（割り当て・そのモデルを持つ機械）だけ。"""
     def unsure() -> list[dict]:
@@ -530,8 +515,6 @@ async def _plan_here(model: str, intent: str) -> list[Candidate] | None:
         return order(cands, model=model, intent=intent, chat_main="")
 
     found = await asyncio.to_thread(plan)
-    if found == [] and await _wake_splash([("", model)]):
-        found = await asyncio.to_thread(plan)
     if found == []:
         raise HTTPException(status_code=404, detail=f"モデル {model} は、頼まれた機械にありません（一覧を取り直すまで少し待つか、別のモデルを選んでください）")
     return found
@@ -551,8 +534,6 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
         return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
     except HTTPException as exc:
         placed = await asyncio.to_thread(placed_target, usage, named)
-        if exc.status_code == 503 and await _wake_splash(placed or [("", model)]):
-            return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
         if exc.status_code == 503 and placed:
             # 用途の割り当てが指す機械が寝ているなら起こす（割り当てた機械だけ。他の機械は起こさない）
             asleep: list[dict] = []
@@ -686,27 +667,6 @@ def _client_error_response(node: dict, status: int, body: Any, headers: Any) -> 
     return JSONResponse(status_code=status, content=content, headers=out_headers or None)
 
 
-class _Timing:
-    """この機械の中で動くノード（Splash）の要求を、ほかのローカルのランタイムと同じ計測（live_stats）に入れる。別の機械の分は数えない。"""
-
-    def __init__(self, node: dict) -> None:
-        from app.models_mgmt import live_stats, splash
-
-        self._stats = live_stats
-        self._request = live_stats.begin(splash.port_of(node)) if splash.is_ours(node) else None
-        self._pending = bytearray()
-        self.usage: dict | None = None
-
-    def feed(self, chunk: bytes) -> None:
-        if self._request is not None:
-            self.usage = self._stats.feed_sse(self._request, chunk, self._pending) or self.usage
-
-    def end(self) -> None:
-        request, self._request = self._request, None        # 二重に呼んでよい
-        if request is not None:
-            self._stats.end(request, self.usage, request.timings)
-
-
 RELAY_HEADER = "x-control-deck-relay"
 _CARRIED = ("x-llm-priority", INTENT_HEADER, "x-control-deck-data-class")      # 手元の機械へそのまま渡す、依頼の名乗り（優先度・会話か一括か・資料の区分）
 
@@ -754,7 +714,6 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
         wait = float(runpod.settings()["cold_start_wait_s"])
         timeout = httpx.Timeout(max(wait, 600.0) if not payload.get("stream") else wait, connect=10)
     client = nodes.http_client(node, base, timeout=timeout)
-    timing = _Timing(node)
     st.inflight += 1
     swap_scheduler.arrived(node["id"])
     st.last_used = time.monotonic()
@@ -787,7 +746,6 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
                 return _client_error_response(node, response.status_code, body, response.headers)
             if body is None:
                 raise HTTPException(status_code=502, detail="ノードが JSON でない応答を返しました")
-            timing.usage = body.get("usage") if isinstance(body, dict) else None
             return JSONResponse(status_code=response.status_code, content=body)
         try:
             upstream = await client.send(client.build_request("POST", url, json=payload, headers=headers), stream=True)
@@ -837,10 +795,8 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
 
         async def relay() -> AsyncIterator[bytes]:
             try:
-                timing.feed(first)
                 yield first
                 async for chunk in iterator:
-                    timing.feed(chunk)
                     aborted = _abort_reason(chunk)
                     if aborted:
                         nodes.report_busy(node, aborted)
@@ -855,14 +811,12 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
                     nodes.report_failure(node, exc.__class__.__name__)
                 yield _error_chunk("aborted")
             finally:
-                timing.end()
                 await upstream.aclose()
                 await client.aclose()
                 st.inflight = max(0, st.inflight - 1)
 
         async def finish() -> None:
             # relay が一度も始まらない（クライアントが先に切れた等）と finally が走らない。二重に呼んでよい
-            timing.end()
             try:
                 await upstream.aclose()
             finally:
@@ -882,7 +836,6 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
         if warming:
             runpod.mark_warming(node, False)
         if not handed_over:
-            timing.end()
             st.inflight = max(0, st.inflight - 1)
             await client.aclose()
 

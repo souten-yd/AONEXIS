@@ -15,7 +15,6 @@ struct Service: Identifiable, Equatable {
     var title: String {
         switch name {
         case Settings.serviceName: "サーバ"
-        case "llm": "AI モデル"
         default: name.hasSuffix("awake") ? "スリープ防止" : name
         }
     }
@@ -105,6 +104,7 @@ final class Services {
                   plist["KeepAlive"] as? Bool == true       // 時々流すだけの物（ログの整理など）は出さない
             else { return nil }
             let name = String(hit.1)
+            guard name != "llm" else { return nil }        // 前の形の Splash の常駐の残り。今は本体がモデルの画面から起動・停止する
             let (code, output) = launchctl(["print", "\(domain)/com.controldeck.\(name)"])
             let pid = output.firstMatch(of: /\n\tpid = (\d+)/).flatMap { Int($0.1) }
             return Service(name: name, plist: file, log: plist["StandardOutPath"] as? String, pid: pid, loaded: code == 0)

@@ -181,11 +181,7 @@ def _path() -> Path:
 
 
 def _derived_default() -> RuntimePolicy:
-    """既存llama設定がある環境は、その選択を初期値として引き継ぐ。この Mac で Splash を使っていれば Splash。"""
-    from app.models_mgmt import splash
-
-    if splash.node() is not None:
-        return RuntimePolicy(selected_runtime="splash")
+    """既存llama設定がある環境は、その選択を初期値として引き継ぐ。"""
     try:
         from app.models_mgmt import llama
 
@@ -196,6 +192,11 @@ def _derived_default() -> RuntimePolicy:
     except Exception:
         pass
     return RuntimePolicy()
+
+
+def saved() -> bool:
+    """利用者が一度でも選んだ（保存した）か。"""
+    return _path().exists()
 
 
 def get_policy() -> RuntimePolicy:
@@ -272,15 +273,10 @@ async def startup_models() -> list[dict]:
     from app.models_mgmt import local_llm
 
     items = await asyncio.to_thread(local_llm.llm_instances)
-    rows = [{"runtime": i["runtime"], "alias": str(i["alias"]),
+    return [{"runtime": i["runtime"], "alias": str(i["alias"]),
              "name": str(i.get("name") or i["alias"]),
              "ready": i.get("runtime") != "strata" or bool(i.get("activated"))}
             for i in items]
-    from app.models_mgmt import splash
-
-    if (item := await asyncio.to_thread(splash.model)) is not None:
-        rows.append({"runtime": splash.RUNTIME, "alias": item["alias"], "name": item["name"], "ready": True})
-    return rows
 
 
 def ensure_gpu_profile(*, force: bool = False, base_url: str = "") -> dict:
@@ -371,25 +367,19 @@ async def environment() -> dict:
                          "running": await asyncio.to_thread(maya_s.is_running), "addon_id": "maya-s",
                          "warning": "選択だけではモデルを起動しません", "experimental": True,
                          "coexist": False})
-    from app.models_mgmt.container_runtime import LABELS
+    from app.models_mgmt.container_runtime import LABELS, PROCESS_RUNTIMES
     from app.models_mgmt.large_model_lifecycle import container_modules
     for container, module in container_modules().items():
         if await asyncio.to_thread(module.installed):
             container_items = await asyncio.to_thread(module.list_instances)
-            form = {"radiance": ".rad", "sly-radiance": "HF 形式のフォルダ", "mlx": "MLX 形式のフォルダ"}[container]
+            form = {"radiance": ".rad", "sly-radiance": "HF 形式のフォルダ", "mlx": "MLX 形式のフォルダ", "splash": "手元にある物"}[container]
             runtimes.append({"id": container, "runtime": container, "backend": "",
-                             "label": f"{LABELS[container]}（{'この Mac' if container == 'mlx' else 'R9700'}）",
+                             "label": f"{LABELS[container]}（{'この Mac' if container in PROCESS_RUNTIMES else 'R9700'}）",
                              "available": True, "installed": True,
                              "selected": policy.selected_runtime == container,
                              "running": any(item.get("loaded") for item in container_items),
-                             "addon_id": container, "experimental": True, "coexist": False,
+                             "addon_id": "" if container == "splash" else container, "experimental": True, "coexist": False,
                              "warning": "" if container_items else f"モデル（{form}）を登録してください"})
-    from app.models_mgmt import splash
-    splash_item = await asyncio.to_thread(splash.model)
-    if splash_item is not None:
-        runtimes.insert(0, {"id": splash.RUNTIME, "runtime": splash.RUNTIME, "backend": "", "label": "Splash（この Mac）",
-                            "available": True, "installed": True, "selected": policy.selected_runtime == splash.RUNTIME,
-                            "running": splash_item["loaded"], "addon_id": "", "warning": "", "coexist": True})
     gpu_caps = await asyncio.to_thread(amd_gpu.capabilities)
     if gpu_caps:
         pwr = gpu_caps["power"]
@@ -507,12 +497,6 @@ def normalize_gpu_profile(policy: RuntimePolicy) -> RuntimePolicy:
 
 async def apply_selection(policy: RuntimePolicy) -> None:
     """排他モードのruntime切替。サービス削除はせず、競合モデルだけ解放する。"""
-    if policy.selected_runtime == "splash":
-        from app.models_mgmt import splash
-
-        if await asyncio.to_thread(splash.model) is None:
-            raise ValueError("この機械で動く Splash がありません")
-        return          # 別の常駐（Splash）が持つので、ほかのランタイムは触らない
     from app.models_mgmt import llama, strata, strata_gateway
 
     def _release_llama() -> None:
@@ -532,7 +516,7 @@ async def apply_selection(policy: RuntimePolicy) -> None:
     from app.models_mgmt.large_model_lifecycle import container_modules
 
     def _release_containers(keep: str = "") -> None:
-        # Radiance / Sly-Radiance / MLX: one model holds the memory; free every other runtime's.
+        # Radiance / Sly-Radiance / MLX / Splash: one model holds the memory; free every other runtime's.
         for container, module in container_modules().items():
             if container == keep or not module.installed():
                 continue
@@ -545,7 +529,8 @@ async def apply_selection(policy: RuntimePolicy) -> None:
     if policy.selected_runtime in container_modules():
         module = container_modules()[policy.selected_runtime]
         if not module.installed():
-            raise ValueError(f"{policy.selected_runtime}は未導入です。オプション機能から導入してください")
+            raise ValueError("この機械に Splash が見つかりません" if policy.selected_runtime == "splash"
+                             else f"{policy.selected_runtime}は未導入です。オプション機能から導入してください")
         if policy.coexistence == "exclusive":
             await asyncio.to_thread(_release_llama)
             await asyncio.to_thread(_release_strata)

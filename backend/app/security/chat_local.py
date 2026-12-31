@@ -14,7 +14,7 @@ class _Binding(NamedTuple):
 
 
 def _binding_for(base_url: str, model: str) -> _Binding | None:
-    from app.models_mgmt import gateway, llama, llm_adapters, local_llm, maya_s, mlx, radiance, strata_gateway
+    from app.models_mgmt import gateway, llama, llm_adapters, local_llm, maya_s, mlx, radiance, splash, strata_gateway
     from app.models_mgmt.ai_gateway import AITarget, require_local_target
     from app.models_mgmt.runtime_provider import provider_for_base_url
 
@@ -33,15 +33,17 @@ def _binding_for(base_url: str, model: str) -> _Binding | None:
         instance = matches[0]
         alias = str(instance["alias"])
         kind = instance.get("runtime")
-        if kind == "sly-radiance" or (kind == "mlx" and not mlx.available()):
+        if kind == "sly-radiance" or (kind == "mlx" and not mlx.available()) or (
+                kind == "splash" and instance.get("max_cache_disk") != "0"):
             # Sly-Radiance needs separate review (e.g. doc VLM may load model-provided code). MLX rows can only
             # be left over from another machine here; do not prefer them to a runtime this host can start.
+            # Splash keeps the conversation in its SSD cache unless the registration turns that off.
             return None
         require_local_target(AITarget(base_url=base_url, model=alias, gateway_managed=True))
         units = {"llama.cpp": llama.unit_name, "maya-s": maya_s._unit, "radiance": radiance._unit,
                  "strata": strata_gateway._unit_name,
                  # mlx_serve runs installed code only, and its prompt cache never goes to disk
-                 "mlx": mlx._unit}
+                 "mlx": mlx._unit, "splash": splash._unit}
         if kind not in units or provider_for_base_url(base_url).kind != kind:
             return None
         unit = units[kind](alias)

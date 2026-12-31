@@ -8,8 +8,8 @@ from collections.abc import Callable
 from pathlib import Path
 
 from app.models_mgmt import display_names
-from app.models_mgmt.container_runtime import LABELS, MODULE_RUNTIMES
-from app.models_mgmt import llama, local_llm, model_names, model_turn, providers, splash, strata_catalog, strata_flash, strata_gateway
+from app.models_mgmt.container_runtime import LABELS, MODULE_RUNTIMES, PROCESS_RUNTIMES
+from app.models_mgmt import llama, local_llm, model_names, model_turn, providers, strata_catalog, strata_flash, strata_gateway
 from app.platforms import host
 
 
@@ -86,20 +86,7 @@ def _weights_details(item_or_path) -> dict:
             "weights_reason": marked["weights_reason"]}
 
 
-async def _set_splash(model_id: str, running: bool) -> dict:
-    try:
-        if running:
-            await splash.start(model_id, on_demand=False)
-        else:
-            await splash.set_running(model_id, False)
-    except RuntimeError as exc:                     # SplashError も含む
-        raise ProviderError(str(exc)) from exc
-    return {"model": model_id, "loaded": running}
-
-
 async def list_models(provider_id: str) -> list[dict]:
-    if provider_id == splash.RUNTIME:
-        return await splash.list_models()
     provider = await _provider(provider_id)
     if provider["provider"] == "llama.cpp" and provider["managed"]:
         backend = (await asyncio.to_thread(llama.get_config)).get("backend", "")
@@ -244,22 +231,29 @@ async def list_models(provider_id: str) -> list[dict]:
                 },
             }
         return [sly_row(item) for item in await asyncio.to_thread(sly_radiance.list_instances)]
-    if provider["provider"] == "mlx" and provider["managed"]:
-        from app.models_mgmt import llm_adapters, mlx
+    if provider["provider"] in PROCESS_RUNTIMES and provider["managed"]:
+        from app.models_mgmt import llm_adapters
 
-        def mlx_rows() -> list[dict]:
-            return [{
-                "id": item["alias"], "name": f"MLX · {Path(str(item['model_path'])).name}",
-                "size_bytes": llm_adapters.gpu_footprint(item), "modified_at": "", "loaded": item["loaded"],
-                "details": {
-                    "runtime": "mlx", "backend": "Metal", "port": item["port"], "base_url": item["base_url"],
-                    "runtime_status": item["runtime_status"], "context": item["context"], "path": item["model_path"],
-                    "display_name": display_names.apply("mlx", item["alias"], Path(str(item["model_path"])).name),
-                    "quantization": mlx.quantization(item["model_path"]), "vision_enabled": bool(item.get("vision")),
-                    **_weights_details(item),
-                },
-            } for item in mlx.list_instances()]
-        return await asyncio.to_thread(mlx_rows)
+        runtime = provider["provider"]
+        module = local_llm.module_for(runtime)
+
+        def process_rows() -> list[dict]:
+            rows = []
+            for item in module.list_instances():
+                name, quantization = module.describe(item)
+                rows.append({
+                    "id": item["alias"], "name": f"{LABELS[runtime]} · {name}",
+                    "size_bytes": llm_adapters.gpu_footprint(item), "modified_at": "", "loaded": item["loaded"],
+                    "details": {
+                        "runtime": runtime, "backend": "Metal", "port": item["port"], "base_url": item["base_url"],
+                        "runtime_status": item["runtime_status"], "context": item["ctx_size"], "path": item["model_path"],
+                        "display_name": display_names.apply(runtime, item["alias"], name),
+                        "quantization": quantization, "vision_enabled": bool(item.get("vision")),
+                        **_weights_details(item),
+                    },
+                })
+            return rows
+        return await asyncio.to_thread(process_rows)
     return [{
         "id": model, "name": model, "size_bytes": 0, "modified_at": "",
         # OpenAI互換APIだけでは各モデルのロード状態を判定できない。
@@ -321,8 +315,6 @@ async def _settle_other_starts(kind: str, model_id: str, on_conflict: str,
 
 async def load_model(provider_id: str, model_id: str, *,
                      on_conflict: str = "wait", progress: Callable[[str], None] | None = None) -> dict:
-    if provider_id == splash.RUNTIME:
-        return await _set_splash(model_id, True)
     provider = await _provider(provider_id)
     if "load" not in provider["capabilities"]:
         raise UnsupportedOperation("このproviderはモデルのロード操作に対応していません")
@@ -392,8 +384,6 @@ async def _load(kind: str, model_id: str) -> dict:
 
 
 async def unload_model(provider_id: str, model_id: str) -> dict:
-    if provider_id == splash.RUNTIME:
-        return await _set_splash(model_id, False)
     provider = await _provider(provider_id)
     if "unload" not in provider["capabilities"]:
         raise UnsupportedOperation("このproviderはモデルのアンロード操作に対応していません")

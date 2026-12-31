@@ -44,11 +44,11 @@ def _provider_id(kind: str, base_url: str, *, managed: bool) -> str:
 
 
 # ゲートウェイへ集約するローカルランタイム。個別ポートを候補から外す判定に使う。
-GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *MODULE_RUNTIMES, "splash")
+GATEWAY_RUNTIMES = ("llama.cpp", "strata", "maya-s", *MODULE_RUNTIMES)
 
 
 async def _candidates() -> list[dict]:
-    from app.models_mgmt import llama, strata, strata_gateway, maya_s, mlx, radiance, sly_radiance
+    from app.models_mgmt import llama, strata, strata_gateway, maya_s, mlx, radiance, sly_radiance, splash
 
     candidates: dict[str, dict] = {}
 
@@ -113,9 +113,9 @@ async def _candidates() -> list[dict]:
                 installed=True, experimental=True)
             candidates[_openai_base(first["base_url"])]["aliases"] = [str(i["alias"]) for i in maya_items]
 
-    # Radiance / Sly-Radiance / MLX: one server per registered model; list them under one provider like Strata.
+    # Radiance / Sly-Radiance / MLX / Splash: one server per registered model; list them under one provider like Strata.
     for module, kind, label in ((radiance, "radiance", "Radiance"), (sly_radiance, "sly-radiance", "Sly-Radiance"),
-                                (mlx, "mlx", "MLX")):
+                                (mlx, "mlx", "MLX"), (splash, "splash", "Splash")):
         if await asyncio.to_thread(module.installed):
             container_items = await asyncio.to_thread(module.list_instances)
             if container_items:

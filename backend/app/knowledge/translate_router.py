@@ -58,10 +58,9 @@ async def queue_list(user: User = VIEW):
 
 @router.get("/translate-queue/models")
 async def queue_models(user: User = VIEW):
-    from app.models_mgmt import local_llm, splash
+    from app.models_mgmt import local_llm
 
     rows = await asyncio.to_thread(local_llm.llm_instances)
-    rows = rows + [item for item in [await asyncio.to_thread(splash.model)] if item]
     return {"models": [{"alias": str(r["alias"]), "runtime": str(r.get("runtime") or "")} for r in rows]}
 
 

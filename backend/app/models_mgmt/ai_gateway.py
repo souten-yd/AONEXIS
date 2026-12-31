@@ -15,6 +15,8 @@ from urllib.parse import urlsplit
 from dataclasses import dataclass, replace
 from typing import Literal
 
+from app.models_mgmt.container_runtime import LABELS, PROCESS_RUNTIMES
+
 
 # vision.table（2026-12-04）: 表の読み取り専用の VLM（Sly-Radiance に登録した文書専用モデル。MinerU2.5 など）。ホストの内側（knowledge の
 # pdf_ingest.vlm_ask の role="table"）だけが使う。Add-on の要求の型には出さない。登録が無ければ AITargetUnavailable（呼ぶ側が vision.analyze へ戻る）
@@ -116,15 +118,18 @@ def _sly_radiance_target(capability: AICapability) -> AITarget:
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
 
-def _mlx_target(capability: AICapability) -> AITarget:
-    from app.models_mgmt import mlx
-    if not mlx.installed():
-        raise AITargetUnavailable("MLX は未導入です")
-    candidates = [item for item in mlx.list_instances() if capability != "vision.analyze" or item.get("vision")]
-    if not candidates:
-        raise AITargetUnavailable(f"{capability} に使える MLX モデルが登録されていません")
+def _process_target(runtime: str, capability: AICapability) -> AITarget:
+    """Mac の常駐のランタイム（MLX・Splash）。"""
+    from app.models_mgmt import local_llm
     from app.models_mgmt.runtime_policy import get_policy
-    preferred = get_policy().preferred_models.get("mlx", "")
+
+    module, label = local_llm.module_for(runtime), LABELS[runtime]
+    if not module.installed():
+        raise AITargetUnavailable(f"{label} は未導入です")
+    candidates = [item for item in module.list_instances() if capability != "vision.analyze" or item.get("vision")]
+    if not candidates:
+        raise AITargetUnavailable(f"{capability} に使える {label} モデルが登録されていません")
+    preferred = get_policy().preferred_models.get(runtime, "")
     selected = min(candidates, key=lambda item: (not item["loaded"], item["alias"] != preferred, item["alias"]))
     return AITarget(base_url=selected["base_url"], model=selected["alias"], gateway_managed=True)
 
@@ -136,7 +141,7 @@ async def _mlx_instead_of_splash(capability: AICapability, wait: bool) -> Litera
     from app.models_mgmt import mlx, model_turn, splash
 
     def loaded() -> str:
-        if not mlx.installed() or (splash.model() or {}).get("loaded"):
+        if not mlx.installed() or splash.running() is not None:
             return ""
         return next((item["alias"] for item in mlx.list_instances()
                      if item["loaded"] and (capability != "vision.analyze" or item.get("vision"))), "")
@@ -170,18 +175,6 @@ def _upstream() -> str:
     from app.models_mgmt import gateway
 
     return gateway.upstream_base()
-
-
-def _splash_target(capability: AICapability) -> AITarget:
-    """Splash はノードなので、実体を直に叩かず、振り分けを持つゲートウェイへ送る。"""
-    from app.models_mgmt import gateway, nodes, splash
-
-    if capability == "vision.analyze":
-        raise AITargetUnavailable("Splash は文章だけで動かしているため、画像は読めません")
-    item = splash.model()
-    if item is None or not (item["alias"] in nodes.hand_models() or splash.can_wake(item)):
-        raise AITargetUnavailable("Splash が動いていません（Models でロードしてください）")
-    return AITarget(base_url=gateway.base_url(), model=item["alias"])
 
 
 async def _upstream_target(upstream: str) -> AITarget:
@@ -224,10 +217,10 @@ async def resolve_ai_target(capability: AICapability, *, wait: bool = True) -> A
     if runtime == "splash":
         # MLX のモデルを使っている間は Splash を止めてある。内部の仕事（会話の題など）で載せ替えず、載っている方が答える
         state = await _mlx_instead_of_splash(capability, wait)
-        target = await asyncio.to_thread(_mlx_target if state else _splash_target, capability)
+        target = await asyncio.to_thread(_process_target, "mlx" if state else runtime, capability)
         return replace(target, loading=state == "loading")
     if runtime == "mlx":
-        return await asyncio.to_thread(_mlx_target, capability)
+        return await asyncio.to_thread(_process_target, runtime, capability)
     if runtime == "radiance":
         return await asyncio.to_thread(_radiance_target, capability)
     if runtime == "sly-radiance":
@@ -276,6 +269,8 @@ def _thinking_capable(item: dict) -> bool:
     if item.get("runtime") == "strata":
         from app.models_mgmt import strata_gateway
         return item.get("family") not in strata_gateway.NO_THINKING_FAMILIES
+    if item.get("runtime") == "splash":
+        return True          # 思考の入切と強さは、Splash がモデルの会話の型に合わせる
     return any(item.get(key) not in (None, "") for key in ("think", "reasoning_effort", "thinking_budget"))
 
 
@@ -298,7 +293,7 @@ def addon_selectable_models() -> list[dict]:
             else bool(item.get("loaded")),
             "thinking": _thinking_capable(item),
             "vision": _vision_capable(item),
-            "context_tokens": int(item["ctx_size"]) if isinstance(item.get("ctx_size"), (int, float)) else None,
+            "context_tokens": int(item["ctx_size"]) or None if isinstance(item.get("ctx_size"), (int, float)) else None,
         })
     # 手元のノードだけが持つモデル（この PC に登録が無い）も選べる。守る資料は手元のノードだけへ回る（ゲートウェイの機密の印）。
     seen = {row["alias"] for row in rows}
@@ -352,7 +347,7 @@ def resolve_addon_model(alias: str, capability: AICapability) -> AITarget:
     return target
 
 
-_OWN_ENGINE_RUNTIMES = frozenset({"radiance", "sly-radiance", "strata", "maya-s", "mlx"})
+_OWN_ENGINE_RUNTIMES = frozenset({"radiance", "sly-radiance", "strata", "maya-s", *PROCESS_RUNTIMES})
 
 
 def require_local_target(target: AITarget) -> None:
@@ -360,7 +355,7 @@ def require_local_target(target: AITarget) -> None:
     from app.models_mgmt import llama
 
     from app.models_mgmt import gateway, local_llm, nodes
-    # この Mac の Splash（_splash_target）は載せ降ろしをここが持たないので gateway_managed ではない。宛先が自分のゲートウェイなら、下の手元のノードの確認へ進む
+    # gateway_managed でなくても、宛先が自分のゲートウェイで、手元のノードのモデルなら、下の手元のノードの確認へ進む
     own_gateway = target.base_url.rstrip("/") == gateway.base_url().rstrip("/")
     if not target.gateway_managed and not (own_gateway and nodes.hand_serves(target.model)):
         raise AITargetUnavailable("local-only execution is not verified for this runtime")

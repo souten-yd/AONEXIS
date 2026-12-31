@@ -36,15 +36,14 @@ RUNTIMES: tuple[dict, ...] = (
     {"id": "maya", "name": "Maya", "formats": ("maya-quant",), "acquire": "maya", "feature": "maya-s"},
     {"id": "mlx", "name": "MLX", "formats": ("safetensors",), "acquire": "hf", "feature": "mlx",
      "notice": "速さはまだ実機で測っていません。大きさと必要なメモリーは公開の値からの計算です"},
-    {"id": "splash", "name": "Splash", "formats": ("gguf",), "acquire": "none",
-     "notice": "1 つのモデルを常駐で動かします。今のモデルと自動起動は、モデルの一覧から開けます。モデルの入れ替えは AONEXIS からはできません"},
+    {"id": "splash", "name": "Splash", "formats": ("gguf",), "acquire": "none"},
 )
 
 # OS ごとの並びと、ひとことの案内（空なら画面に出さない）。ここに無いランタイムは、その OS では出さない。
 HOST_RUNTIMES: dict[str, tuple[tuple[str, str], ...]] = {
     "linux": (("llama", ""), ("radiance", ""), ("sly-radiance", ""), ("strata", ""), ("maya", "")),
     "macos": (
-        ("splash", "この Mac に常駐しているモデル"),
+        ("splash", "この Mac で取得済みのモデルを登録して動かす"),
         ("strata", "大きな MoE を SSD も使って動かす"),
         ("mlx", "Apple シリコン向けに変換したモデルを目録から取得"),
         ("llama", "手元の GGUF ファイルを選んで動かす"),
@@ -749,7 +748,7 @@ def _installed(runtime: str) -> bool:
         if runtime == "splash":
             from app.models_mgmt import splash
 
-            return splash.model() is not None
+            return splash.installed()
     except Exception:  # noqa: BLE001 - 目録の表示で止まらない
         return False
     return False

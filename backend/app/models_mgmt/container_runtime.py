@@ -16,6 +16,7 @@ import json
 import os
 import platform
 import re
+import secrets
 import shutil
 import subprocess
 import sys
@@ -23,6 +24,7 @@ import time
 from contextlib import contextmanager
 from functools import wraps
 from pathlib import Path
+from urllib.parse import urlsplit
 
 # ポートの衝突を呼び出し側が文言の部分一致ではなく厳密に判定できるように、文言を定数にする
 # （run4 のレビュー: 再試行の判定が "ポート" の部分一致で、文言の変更に弱かった）。
@@ -35,7 +37,7 @@ def _port_conflict(error: type[RuntimeError], message: str) -> RuntimeError:
     exc = error(message)
     exc.port_conflict = True  # type: ignore[attr-defined]
     return exc
-from typing import Callable
+from typing import Any, Callable
 
 import httpx
 from app.http_tls import shared_ssl_context
@@ -43,10 +45,12 @@ from app.platforms import host
 
 # Runtimes whose models are containers holding the whole card (one at a time, like Strata / Maya).
 CONTAINER_RUNTIMES = ("radiance", "sly-radiance")
-# Runtimes driven through the same module interface (registrations, start/stop, ensure_ready). MLX runs a
-# process instead of a container, but it too holds most of the memory and is kept one at a time.
-MODULE_RUNTIMES = (*CONTAINER_RUNTIMES, "mlx")
-LABELS = {"radiance": "Radiance", "sly-radiance": "Sly-Radiance", "mlx": "MLX"}
+# Runtimes of the Mac: a process of its own per model (platforms' units) that asks for a key.
+PROCESS_RUNTIMES = ("mlx", "splash")
+# Runtimes driven through the same module interface (registrations, start/stop, ensure_ready). MLX and Splash
+# run a process instead of a container, but they too hold most of the memory and are kept one at a time.
+MODULE_RUNTIMES = (*CONTAINER_RUNTIMES, *PROCESS_RUNTIMES)
+LABELS = {"radiance": "Radiance", "sly-radiance": "Sly-Radiance", "mlx": "MLX", "splash": "Splash"}
 
 
 def podman() -> str | None:
@@ -388,6 +392,78 @@ def log_tail(path: Path, lines: int = 60) -> str:
         return ""
 
 
+def server_key(path: Path) -> str:
+    """サーバーと AONEXIS だけが知る鍵。最初に要るときに作る（本人だけが読める）。"""
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        try:
+            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        except FileExistsError:
+            pass
+        else:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+                handle.write(secrets.token_urlsafe(32))
+    return path.read_text(encoding="utf-8").strip()
+
+
+def read_registry(path: Path, alias: re.Pattern[str]) -> dict[str, dict]:
+    """登録の一覧（models.json）。壊れた物・形の違う行は無い物として読む。"""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return {key: value for key, value in raw.items() if alias.fullmatch(key) and isinstance(value, dict)} if isinstance(raw, dict) else {}
+
+
+def write_registry(path: Path, items: dict[str, dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, path)
+
+
+def registered_at(base_url: str, items: dict[str, dict]) -> dict | None:
+    """base_url がこの機械の登録済みのサーバーなら、その登録。"""
+    parsed = urlsplit(str(base_url or ""))
+    try:
+        port = parsed.port
+    except ValueError:
+        return None
+    if parsed.hostname not in ("127.0.0.1", "localhost"):
+        return None
+    return next((cfg for cfg in items.values() if port and cfg.get("port") == port), None)
+
+
+def process_module_at(base_url: str) -> tuple[Any, dict] | None:
+    """base_url が鍵つきの常駐（MLX・Splash）の登録なら、（ランタイムのモジュール, 登録）。"""
+    from app.models_mgmt import local_llm
+
+    for runtime in PROCESS_RUNTIMES:
+        module = local_llm.module_for(runtime)
+        if (cfg := module.registered(base_url)) is not None:
+            return module, cfg
+    return None
+
+
+_IMAGE_TOKENS = 1500                 # 画像 1 枚の見積り（出力の長さを縮めるためだけに使う）
+
+
+def estimate_room(messages: list, context: int) -> tuple[int, int] | None:
+    """（プロンプトの多めの見積り, 文脈）。「プロンプト＋出力の上限」が文脈を超える要求を断るサーバーで、出力の上限を縮めるのに使う。
+    数える口が無いので、文字の UTF-8 の 3 バイトを 1 トークンと数える（日本語 1 文字・英語 3 文字）。見積りが文脈を超えたら判断せず、
+    サーバーの答えに任せる。"""
+    size, images = 0, 0
+    for message in messages:
+        content = message.get("content") if isinstance(message, dict) else None
+        for part in content if isinstance(content, list) else [message]:
+            if isinstance(part, dict) and "image" in str(part.get("type") or ""):
+                images += 1
+            else:
+                size += len(json.dumps(part, ensure_ascii=False).encode("utf-8"))
+    count = size // 3 + images * _IMAGE_TOKENS + 256
+    return (count, context) if count < context else None
+
+
 def register(runtime: str, alias: str, wanted: dict, *, replace: bool, read: Callable[[], dict],
              write: Callable[[dict], None], running: Callable[[str], bool],
              error: type[RuntimeError], label: str, lifecycle_keys: tuple[str, ...]) -> None:
@@ -423,7 +499,8 @@ def register(runtime: str, alias: str, wanted: dict, *, replace: bool, read: Cal
 
 
 def register_scanned(runtime: str, alias: str, wanted: dict, *, replace: bool, lock, folders: tuple[Path, ...],
-                     read: Callable[[], dict], running: Callable[[str], bool], error: type[RuntimeError], label: str, **rest) -> None:
+                     read: Callable[[], dict], running: Callable[[str], bool], error: type[RuntimeError], label: str,
+                     names: dict[Path, str] | None = None, **rest) -> None:
     """register() after the model folders passed the local scan (security/model_intake). The scan runs outside the lock."""
     from app.security import model_intake
 
@@ -444,7 +521,7 @@ def register_scanned(runtime: str, alias: str, wanted: dict, *, replace: bool, l
             return
     try:
         wanted["_local_scan"] = model_intake.check_registration(
-            folders, source=f"{runtime}:{alias}", previous=(current or {}).get("_local_scan"))
+            folders, source=f"{runtime}:{alias}", previous=(current or {}).get("_local_scan"), names=names)
     except model_intake.RegistrationScanError as exc:
         raise error(str(exc)) from exc
     with lock:

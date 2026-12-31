@@ -15,6 +15,7 @@ from app.jobs import service as jobs
 from app.models import User
 from app.platforms import host
 from app.models_mgmt import resume as model_resume
+from app.models_mgmt import splash as splash_values
 from app.schemas.models import AcquireBody
 from app.security.deps import require_permission
 from app.security.offline import ExternalResearchBlocked
@@ -27,32 +28,6 @@ async def runtime_environment(user: User = Depends(require_permission("workflows
     from app.models_mgmt import runtime_policy
 
     return await runtime_policy.environment()
-
-
-class SplashBody(BaseModel):
-    autostart: bool
-
-
-@router.get("/splash")
-async def splash_detail(user: User = Depends(require_permission("workflows.run"))):
-    """この Mac で動く Splash の状態（無ければ null）。"""
-    from app.models_mgmt import splash
-
-    return await splash.detail()
-
-
-@router.put("/splash")
-async def splash_update(body: SplashBody, request: Request,
-                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
-    from app.models_mgmt import splash
-
-    try:
-        await splash.set_autostart(body.autostart)
-    except splash.SplashError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    audit.record(db, "model.splash.autostart", user=user, resource_type="model", resource_id=splash.RUNTIME,
-                 request=request, metadata={"enabled": body.autostart})
-    return await splash.detail()
 
 
 @router.get("/swap-queue")
@@ -1257,7 +1232,7 @@ def strata_delete_instance(
     return result
 
 
-# ---- 同じ形のランタイム（Radiance・Sly-Radiance・MLX）の登録・起動・停止。入口は 3 組、仕事はここの 1 つ ----
+# ---- 同じ形のランタイム（Radiance・Sly-Radiance・MLX・Splash）の登録・起動・停止。入口は 4 組、仕事はここの 1 つ ----
 
 @dataclass(frozen=True)
 class _ContainerRuntime:
@@ -1486,6 +1461,70 @@ def mlx_delete_instance(alias: str, request: Request,
 @router.get("/mlx/instances/{alias}/log")
 def mlx_instance_log(alias: str, user: User = Depends(require_permission("workflows.edit"))):
     return _MLX.log(alias)
+
+
+# ---- Splash（Apple シリコンの Mac）: 手元にある物を登録して、MLX と同じ形で起動・停止 ----
+
+_SPLASH = _ContainerRuntime("splash", "splash", "Splash", "SplashError", ())      # モデルは道でなく名前で選ぶ
+
+
+class SplashModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alias: str = Field(min_length=1, max_length=48)
+    model: str = Field(min_length=3, max_length=200)         # 見つかったモデルの名前（配布元/名前:量子化）
+    lora: str = Field(default="", max_length=128)            # 見つかった LoRA の名前。空なら使わない
+    port: int = Field(default=8100, ge=8081, le=65535)
+    max_num_seqs: int = Field(default=2, ge=1, le=8)
+    max_memory: str = Field(default="16G", pattern=f"^({splash_values.MAX_MEMORY})$")
+    idle_release: str = Field(default="10m", pattern=f"^({splash_values.IDLE_RELEASE})$")
+    max_cache_disk: str = Field(default="16G", pattern=f"^({splash_values.CACHE_DISK})$")
+    max_cache_disk_writes: str = Field(default="50G", pattern=f"^({splash_values.CACHE_DISK_WRITES})$")
+    ple_memory: str = Field(default="auto", pattern=f"^({splash_values.PLE_MEMORY})$")
+    language_only: bool = True
+    on_demand_start: bool = True
+    idle_exclude: bool = False
+    auto_start: bool = False
+
+
+@router.get("/splash/instances")
+def splash_instances(user: User = Depends(require_permission("workflows.run"))):
+    """登録と、登録できる物（Splash で取得済みのモデルと、手元の LoRA）。"""
+    return {**_SPLASH.listing(), "found": splash_values.registrable()}
+
+
+@router.post("/splash/instances", status_code=201)
+def splash_create_instance(body: SplashModelBody, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SPLASH.create(body, request, user, db)
+
+
+@router.put("/splash/instances/{alias}")
+def splash_update_instance(alias: str, body: SplashModelBody, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SPLASH.update(alias, body, request, user, db)
+
+
+@router.post("/splash/instances/{alias}/start-jobs", status_code=201)
+async def splash_start_job(alias: str, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _SPLASH.start(alias, request, user, db)
+
+
+@router.post("/splash/instances/{alias}/stop")
+async def splash_stop_instance(alias: str, request: Request,
+                               user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _SPLASH.stop(alias, request, user, db)
+
+
+@router.post("/splash/instances/{alias}/delete")
+def splash_delete_instance(alias: str, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SPLASH.delete(alias, request, user, db)
+
+
+@router.get("/splash/instances/{alias}/log")
+def splash_instance_log(alias: str, user: User = Depends(require_permission("workflows.edit"))):
+    return _SPLASH.log(alias)
 
 
 # ---- Sly-Radiance（SlyBase/vllm-sly-radiance）: Radiance と同じ形の登録・起動・停止 ----
@@ -1777,7 +1816,7 @@ async def models_instances(user: User = Depends(require_permission("workflows.ru
 
     systemd の状態読み取りを含むので threadpool へ出す（AGENTS.md 絶対ルール 9）。
     """
-    from app.models_mgmt import llama, mlx, radiance, sly_radiance, strata_gateway
+    from app.models_mgmt import llama, mlx, radiance, sly_radiance, splash, strata_gateway
 
     def collect() -> list[dict]:
         rows: list[dict] = []
@@ -1806,6 +1845,11 @@ async def models_instances(user: User = Depends(require_permission("workflows.ru
                 rows += [_instance_row(item, "mlx", "safetensors") for item in mlx.list_instances()]
         except Exception:  # noqa: BLE001
             rows.append({"runtime": "mlx", "alias": "", "error": "読み取れません"})
+        try:
+            if splash.installed():
+                rows += [_instance_row(item, "splash", "gguf") for item in splash.list_instances()]
+        except Exception:  # noqa: BLE001
+            rows.append({"runtime": "splash", "alias": "", "error": "読み取れません"})
         try:
             from app.models_mgmt import maya_s
 

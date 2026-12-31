@@ -75,7 +75,7 @@ def _here(payload: dict, plan: list[Candidate] | None) -> Candidate | None:
     if plan is None:
         instance = gateway.resolve_instance(str(payload.get("model") or ""))
         return node_router._local_candidate(str(instance["alias"]))  # noqa: SLF001
-    if plan and all(c.node is not None and nodes.on_this_machine(c.node) for c in plan):          # この機械の中の、別の実行環境（Splash など）
+    if plan and all(c.node is not None and nodes.on_this_machine(c.node) for c in plan):          # この機械の中の、別の実行環境
         return plan[0]
     return None
 

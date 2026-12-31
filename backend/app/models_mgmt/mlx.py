@@ -13,14 +13,11 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
-import secrets
 import shutil
 import sys
 import threading
 from pathlib import Path
-from urllib.parse import urlsplit
 
 import httpx
 
@@ -41,7 +38,6 @@ _CONTEXT_MIN, _CONTEXT_MAX = 4096, 262_144
 MAX_SEQS = 8
 LIFECYCLE_KEYS = ("on_demand_start", "idle_exclude", "auto_start")
 _SERVER_ONLY = ("adapter_path", "distributed", "distributed_revision")      # サーバーの手元のファイルや、ほかの機械を使う指定。渡さない
-_IMAGE_TOKENS = 1500                 # 画像 1 枚の見積り（出力の長さを縮めるためだけに使う）
 
 
 class MlxError(RuntimeError):
@@ -79,23 +75,7 @@ def _key_path() -> Path:
 
 
 def server_key() -> str:
-    """サーバーと AONEXIS だけが知る鍵。最初に要るときに作る（本人だけが読める）。"""
-    path = _key_path()
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-        try:
-            descriptor = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
-        except FileExistsError:
-            pass
-        else:
-            with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
-                handle.write(secrets.token_urlsafe(32))
-    return path.read_text(encoding="utf-8").strip()
-
-
-def key_for(base_url: str) -> str:
-    """base_url がこの機械の登録済みの MLX のサーバーなら、その鍵。違えば空。"""
-    return server_key() if registered(base_url) else ""
+    return cr.server_key(_key_path())
 
 
 def auth_headers() -> dict[str, str]:
@@ -225,6 +205,11 @@ def quantization(model_path: str) -> str:
     return f"{bits}bit" if isinstance(bits, int) else ""
 
 
+def describe(item: dict) -> tuple[str, str]:
+    """一覧に出す（名前, 量子化）。"""
+    return Path(str(item["model_path"])).name, quantization(item["model_path"])
+
+
 def kv_bytes(config: dict, context: int) -> int:
     """会話の記憶（KV。16bit）が文脈いっぱいで使う量の見積り。全体を見る層は文脈の長さ、窓の層は窓の長さだけ持つ。形が読めなければ 0。"""
     text = config.get("text_config") if isinstance(config.get("text_config"), dict) else config
@@ -269,19 +254,11 @@ _registry_lock = threading.RLock()
 
 
 def _read() -> dict[str, dict]:
-    try:
-        raw = json.loads(_models_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    return {key: value for key, value in raw.items() if _ALIAS.fullmatch(key) and isinstance(value, dict)} if isinstance(raw, dict) else {}
+    return cr.read_registry(_models_path(), _ALIAS)
 
 
 def _write(items: dict[str, dict]) -> None:
-    path = _models_path()
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp = path.with_suffix(".tmp")
-    temp.write_text(json.dumps(items, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(temp, path)
+    cr.write_registry(_models_path(), items)
 
 
 def _running(alias: str) -> bool:
@@ -446,34 +423,16 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 900, start: bool | 
 # ---- 要求 ----------------------------------------------------------------------------------
 
 async def prompt_room(alias: str, messages: list, *, expected_port: int | None = None) -> tuple[int, int] | None:
-    """（プロンプトの多めの見積り, 文脈）。サーバーは「プロンプト＋出力の上限」が文脈を超える要求を断るので、出力の上限を縮めるのに使う。
-    数える口が無いので、文字の UTF-8 の 3 バイトを 1 トークンと数える（日本語 1 文字・英語 3 文字）。見積りが文脈を超えたら判断せず、
-    サーバーの答えに任せる。"""
+    """（プロンプトの多めの見積り, 文脈）。サーバーは「プロンプト＋出力の上限」が文脈を超える要求を断る。"""
     cfg = _read().get(alias)
     if not cfg or (expected_port is not None and cfg.get("port") != expected_port):
         return None
-    size, images = 0, 0
-    for message in messages:
-        content = message.get("content") if isinstance(message, dict) else None
-        for part in content if isinstance(content, list) else [message]:
-            if isinstance(part, dict) and "image" in str(part.get("type") or ""):
-                images += 1
-            else:
-                size += len(json.dumps(part, ensure_ascii=False).encode("utf-8"))
-    count = size // 3 + images * _IMAGE_TOKENS + 256
-    return (count, int(cfg["context"])) if count < int(cfg["context"]) else None
+    return cr.estimate_room(messages, int(cfg["context"]))
 
 
 def registered(base_url: str) -> dict | None:
     """base_url がこの機械の登録済みの MLX のサーバーなら、その登録。"""
-    parsed = urlsplit(str(base_url or ""))
-    try:
-        port = parsed.port
-    except ValueError:
-        return None
-    if parsed.hostname not in ("127.0.0.1", "localhost"):
-        return None
-    return next((cfg for cfg in _read().values() if port and cfg.get("port") == port), None)
+    return cr.registered_at(base_url, _read())
 
 
 def prepare(payload: dict, cfg: dict) -> None:

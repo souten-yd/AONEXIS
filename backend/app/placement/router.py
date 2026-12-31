@@ -90,7 +90,7 @@ def _llm_reason(view: dict[str, Any] | None) -> str:
 
 
 def _llm_here() -> str:
-    """この機械で AI を動かせない理由。モデル（Splash など、この機械の中の実行環境の物も）が 1 つも無いとき。"""
+    """この機械で AI を動かせない理由。モデル（この機械の中の、loopback に登録した実行環境の物も）が 1 つも無いとき。"""
     own = local_llm.llm_instances() or [node for node in nodes.list_nodes() if node.get("enabled", True) and node.get("models") and nodes.on_this_machine(node)]
     return "" if own else "AI のモデルが入っていません"
 

@@ -1,108 +1,445 @@
-"""この Mac で動く Splash（Apple シリコン用の推論サーバー）を、ほかのランタイムと同じ画面で扱う。
+"""Splash: Apple シリコンの Mac で、GGUF と専用の先読みモデルを動かす推論サーバー。
 
-要求の通り道は変えない: Splash は「手元のノード」（nodes.py・127.0.0.1・鍵あり・home_lan）として登録し、ゲートウェイが
-node_router で振る。ここは、その登録のうち**この機械の中で動くもの**を見つけ、状態・起動と停止・自動起動を足すだけ。
-OS の操作（常駐の登録）は platforms の `login_service*` を通す。持たない OS では `model()` が None になり、何も増えない。
+本体とモデルは AONEXIS が取得しない。導入先（config.install_root。無ければ data_dir）の決まった場所にある物を見つけて使う:
+  runtimes/splash-<版>/   本体（release.json・install/・engine/・同梱の python）
+  runtimes/splash-data/   Splash が書いた、取得済みのモデルの記録（models/.resolved/*/model.json）
+  models/hf/              重み（Hugging Face のキャッシュの形）
+  models/lora/<名前>/     LoRA（任意。adapter_config.json と adapter_model.safetensors）
+
+登録 1 件が常駐 1 つ（applications/systemd の指示書。Mac では launchd で動く）。登録・載せ替え・待ち方は MLX と同じ
+container_runtime を通る。127.0.0.1 だけで待ち、鍵を求める。要求も応答も別名のまま通る（--served-model-name）。
+Hugging Face へは接続させない（--offline）。引数の出どころ: Splash 1.9.0 の server/serve_options.py（2027-01-01 に確認）。
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import re
+import threading
 import time
+from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
 
+import httpx
+
+from app.applications import systemd as sd
+from app.config import data_dir, install_root
+from app.http_tls import shared_ssl_context
+from app.models_mgmt import container_runtime as cr
+from app.models_mgmt import media_parts, vram_gate
 from app.platforms import host
 
 logger = logging.getLogger("control_deck.splash")
 
 RUNTIME = "splash"
 LABEL = "Splash"
-SERVICE = "llm"                      # 自動起動の登録の名前（deploy/macos/service.sh install llm）
+_ALIAS = re.compile(r"^[a-z][a-z0-9.-]{0,47}$")
+_MIN_PORT, _MAX_PORT = 8081, 65535
+MAX_SEQS = 8
+LIFECYCLE_KEYS = ("on_demand_start", "idle_exclude", "auto_start")
 STATUS_TTL_SECONDS = 2.0
-START_TIMEOUT_SECONDS = 120.0
+_PARTS = ("release.json", "install/launcher.py", "engine/splash", "python/bin/python3")
+_LORA_FILES = ("adapter_config.json", "adapter_model.safetensors")
+
+# 引数の値の形（Splash が受ける形のうち、画面で選ばせる物）。保存の入口（router）と登録の両方がこの形で確かめる
+SIZE = r"[1-9]\d{0,2}G"
+MAX_MEMORY = rf"auto|{SIZE}"
+IDLE_RELEASE = r"off|[1-9]\d{0,2}[mh]"
+CACHE_DISK = rf"0|auto|{SIZE}"
+CACHE_DISK_WRITES = rf"0|{SIZE}"
+PLE_MEMORY = rf"auto|off|{SIZE}"
 
 # いまの居かた（occupancy）。文は、載せ替えを断るときに利用者へそのまま見せる
 IDLE = "idle"
-STARTING = "Splash が起動している途中です。終わってからやり直してください"
 ANSWERING = "Splash が答えている途中です。終わってからやり直してください"
 UNREADABLE = "Splash の状態を読めないため、止めませんでした。答えている途中でなければ、画面で止めてからやり直してください"
 
-_booting_until = 0.0                 # AONEXIS が起動してから、受けられるようになるまで（または待つ上限まで）
-_weights_bytes = 0                   # 重みを載せていたときの使用量（アイドルで降ろした後、次の要求で要る量の目安）
-_status: tuple[float, str, dict | None] = (0.0, "", None)
+_weights_bytes: dict[str, int] = {}      # 重みを載せていたときの使用量（アイドルで降ろした後、次の要求で要る量の目安）
+_context: dict[str, int] = {}            # 動いていたときに聞いた文脈の長さ（Splash がモデルとメモリーから決める）
+_status: dict[str, tuple[float, dict]] = {}
 
 
 class SplashError(RuntimeError):
     pass
 
 
-def node() -> dict | None:
-    """この機械の中で動く Splash の登録。手元と認められていないもの・無効にしたものは扱わない。"""
-    if not host.has_login_services:
+# ---- 置き場 -------------------------------------------------------------------------------
+
+def root() -> Path:
+    return data_dir().resolve() / "runtimes" / "splash"
+
+
+def _models_path() -> Path:
+    return root() / "models.json"
+
+
+def _log_path(alias: str) -> Path:
+    return root() / "logs" / f"{alias}.log"
+
+
+def _unit(alias: str) -> str:
+    return f"{sd.UNIT_PREFIX}splash-{alias}.service"
+
+
+def _key_path() -> Path:
+    return root() / "server.key"
+
+
+def server_key() -> str:
+    return cr.server_key(_key_path())
+
+
+def auth_headers() -> dict[str, str]:
+    return {"Authorization": f"Bearer {server_key()}"}
+
+
+# ---- 手元の部品（本体・モデル・LoRA）を見つける --------------------------------------------------
+
+def _version(folder: Path) -> str:
+    try:
+        value = json.loads((folder / "release.json").read_text(encoding="utf-8")).get("version")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return value if isinstance(value, str) and re.fullmatch(r"\d+(\.\d+){1,3}", value) else ""
+
+
+def _release() -> tuple[Path, Path, str] | None:
+    """（部品の親のフォルダ, 本体のフォルダ, 版）。いくつもあれば新しい版。部品が欠けたフォルダは数えない。"""
+    if not host.apple_silicon:
         return None
-    from app.models_mgmt import nodes
-
-    return next((n for n in nodes.list_nodes() if is_ours(n)), None)
-
-
-def is_ours(item: dict) -> bool:
-    from app.models_mgmt import nodes
-
-    return (host.has_login_services and item.get("kind") == "mac" and bool(item.get("enabled", True)) and not item.get("provider")
-            and nodes._is_loopback(urlsplit(str(item.get("base_url") or "")).hostname or "")  # noqa: SLF001 - 判定は nodes の 1 か所
-            and nodes.is_hand(item))
-
-
-def port_of(item: dict) -> int:
-    parsed = urlsplit(str(item["base_url"]))
-    return parsed.port or (443 if parsed.scheme == "https" else 80)
+    for base in (install_root(), data_dir()):
+        if base is None:
+            continue
+        found = [(tuple(int(part) for part in version.split(".")), folder, version)
+                 for folder in (base / "runtimes").glob("splash-*")
+                 if all((folder / part).is_file() for part in _PARTS) and (version := _version(folder))]
+        if found:
+            _key, folder, version = max(found)
+            return base.resolve(), folder.resolve(), version
+    return None
 
 
-def short_name(alias: str) -> str:
+def unavailable_reason() -> str:
+    return "" if host.apple_silicon else "Apple シリコンの Mac 専用です"
+
+
+def installed() -> bool:
+    return _release() is not None
+
+
+def runtime_status() -> dict:
+    release = _release()
+    return {"installed": release is not None, "available": release is not None, "version": release[2] if release else "",
+            "binary": str(release[1] / "engine" / "splash") if release else "", "digest": "", "error": unavailable_reason(),
+            "warning": "Apple シリコン用。本体とモデルは AONEXIS からは取得しません（手元にある物を見つけて使います）"}
+
+
+def short_name(model: str) -> str:
     """配布元と -GGUF を除いた名前（「unsloth/X-GGUF:UD-Q4_K_XL」→「X」）。"""
-    return alias.split(":", 1)[0].rsplit("/", 1)[-1].removesuffix("-GGUF")
+    return model.split(":", 1)[0].rsplit("/", 1)[-1].removesuffix("-GGUF")
 
 
-def quantization(alias: str) -> str:
-    return alias.split(":", 1)[1] if ":" in alias else ""
+def quantization(model: str) -> str:
+    return model.split(":", 1)[1] if ":" in model else ""
 
 
-def model() -> dict | None:
-    """登録してあるモデル 1 つの、止まっていても分かる情報。Splash は 1 つの常駐で 1 モデルを持つ。"""
-    item = node()
-    alias = next(iter((item or {}).get("models") or []), "")
-    if not item or not alias:
+def describe(item: dict) -> tuple[str, str]:
+    """一覧に出す（名前, 量子化）。"""
+    return short_name(item["model"]), quantization(item["model"])
+
+
+def loras() -> list[str]:
+    """手元の LoRA の名前。"""
+    release = _release()
+    if release is None:
+        return []
+    return sorted(folder.name for folder in (release[0] / "models" / "lora").glob("[!.]*")
+                  if all((folder / name).is_file() for name in _LORA_FILES))
+
+
+def _record(path: Path) -> dict | None:
+    """Splash が書いた、組み立て済みのモデル 1 つの記録から、要る分だけ。重みが手元に無ければ None。"""
+    try:
+        with path.open("rb") as handle:
+            value = json.loads(handle.read(2_000_000))
+        files = {str(name): Path(row["path"]) for name, row in value["files"].items()}
+        model = value["model"]
+        target = sorted(file for name, file in files.items() if name.startswith("target/"))
+        if not isinstance(model, str) or not target or not all(file.is_absolute() and file.is_file() for file in files.values()):
+            return None
+        lora = next((file.parent.name for name, file in files.items() if name.startswith("lora/")), "")
+        return {"model": model, "model_path": str(target[0]), "vision": value.get("vision_format", "none") != "none", "lora": lora,
+                "files": [file for name, file in files.items() if not name.startswith("lora/")], "at": path.stat().st_mtime}
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
-    from app.models_mgmt import nodes
-
-    service = host.login_service(SERVICE)
-    return {"alias": str(alias), "runtime": RUNTIME, "name": short_name(str(alias)), "quantization": quantization(str(alias)),
-            "node_id": item["id"], "port": port_of(item), "slots": nodes.slots_total(item),
-            "registered": bool(service.get("installed")), "controllable": bool(service.get("installed") and service.get("operable")),
-            "autostart": bool(service.get("autostart")),
-            # 常駐に登録していない（手で動かしている）ときは、健康確認の結果で見る
-            "loaded": bool(service.get("running")) if service.get("installed") else nodes.is_available(item)}
 
 
-async def engine_status() -> dict:
-    """Splash 自身の状態（/status）から、画面に要る分だけ。読めなければ空。"""
-    global _status, _weights_bytes
-    item = await asyncio.to_thread(node)
-    if item is None:
+def found_models() -> list[dict]:
+    """Splash が取得済みのモデル（1 つのモデルに 1 行）。同じモデルの記録がいくつもあれば、最後に使った組み合わせを見せる。"""
+    from app.models_mgmt import model_names
+
+    release = _release()
+    if release is None:
+        return []
+    known, rows = set(loras()), {}
+    records = [record for path in (release[0] / "runtimes" / "splash-data" / "models" / ".resolved").glob("*/model.json")
+               if (record := _record(path)) is not None]
+    for record in sorted(records, key=lambda item: item["at"]):
+        before = rows.get(record["model"])
+        rows[record["model"]] = {**record, "vision": record["vision"] or bool(before and before["vision"]),
+                                 "lora": record["lora"] if record["lora"] in known else ""}
+    return [{**row, "name": short_name(model), "quantization": quantization(model), "size_bytes": model_names.file_size(row["model_path"])}
+            for model, row in sorted(rows.items())]
+
+
+def suggested_alias(model: str) -> str:
+    name = re.sub(r"[^a-z0-9.-]+", "-", short_name(model).lower()).strip("-.")[:48]
+    return name if _ALIAS.fullmatch(name) else f"splash-{name}"[:48].rstrip("-.")
+
+
+def registrable() -> dict:
+    """画面の「登録」が使う: 手元のモデル（空いている別名とポートを添える。押せばそのまま登録できる）と LoRA。"""
+    from app.models_mgmt import local_llm
+
+    models = found_models()
+    if not models:
+        return {"models": [], "loras": loras()}
+    used = local_llm.list_instances()
+    aliases, ports = {str(item["alias"]) for item in used}, {int(item.get("port") or 0) for item in used}
+    port = next(number for number in range(8100, _MAX_PORT) if number not in ports)
+    mine = {cfg.get("model"): alias for alias, cfg in _read().items()}
+    rows = []
+    for item in models:
+        base = suggested_alias(item["model"])
+        free = next(name for name in (base, *(f"{base[:45]}-{n}" for n in range(2, 100))) if name not in aliases)
+        rows.append({**{key: item[key] for key in ("model", "name", "quantization", "size_bytes", "vision", "lora")},
+                     "registered": mine.get(item["model"], ""), "alias": free, "port": port})
+    return {"models": rows, "loras": loras()}
+
+
+# ---- メモリーの見積り ------------------------------------------------------------------------
+
+def _limit_bytes(cfg: dict) -> int:
+    """モデルと会話の記憶の合計の上限（--max-memory）。自動なら、GPU が使える上限まで使うとみなす。"""
+    value = str(cfg.get("max_memory") or "auto")
+    return int(value[:-1]) * vram_gate.GIB if value.endswith("G") else host.gpu_memory_limit() or 0
+
+
+def start_bytes(cfg: dict) -> int:
+    """起動したモデルが使うメモリー。Splash は上限の中で重みと会話の記憶をやりくりするので、上限を超えない。"""
+    from app.models_mgmt import model_names
+
+    limit, weights = _limit_bytes(cfg), model_names.file_size(str(cfg.get("model_path") or ""))
+    need = weights + vram_gate.GIB if weights else limit
+    return min(limit, need) if limit else need
+
+
+def memory_problem(cfg: dict) -> str:
+    """この Mac では、ほかを全部降ろしても載らないときの理由。載るか、分からなければ空。"""
+    card = vram_gate.room_bytes()
+    need = _limit_bytes(cfg)
+    return "" if card is None or need <= card[1] else (
+        f"使うメモリーの上限（{need / vram_gate.GIB:.0f} GiB）が、この Mac の GPU が使える量（{card[1] / vram_gate.GIB:.1f} GiB）を超えています。"
+        "上限を下げてください")
+
+
+# ---- 登録 ----------------------------------------------------------------------------------
+
+_registry_lock = threading.RLock()
+
+
+def _read() -> dict[str, dict]:
+    return cr.read_registry(_models_path(), _ALIAS)
+
+
+def _write(items: dict[str, dict]) -> None:
+    cr.write_registry(_models_path(), items)
+
+
+def _running(alias: str) -> bool:
+    return sd.query_status(_unit(alias))["status"] in ("RUNNING", "STARTING")
+
+
+def _present(alias: str, cfg: dict) -> dict:
+    loaded = _running(alias)
+    return {"alias": alias, **{key: value for key, value in cfg.items() if key != "_local_scan"}, "runtime": RUNTIME, "role": "llm",
+            "base_url": f"http://127.0.0.1:{cfg['port']}/v1", "loaded": loaded, "runtime_status": "RUNNING" if loaded else "STOPPED",
+            "ctx_size": _context.get(alias, 0), "n_parallel": int(cfg.get("max_num_seqs") or 1), **vram_gate.status(alias)}
+
+
+def list_instances() -> list[dict]:
+    return [_present(alias, cfg) for alias, cfg in _read().items()]
+
+
+def get_instance(alias: str) -> dict:
+    cfg = _read().get(alias)
+    if cfg is None:
+        raise KeyError(f"Splash モデル {alias} は未登録です")
+    return _present(alias, cfg)
+
+
+def running() -> dict | None:
+    """いま動いている登録（1 つずつしか載せない）。"""
+    return next((item for item in list_instances() if item["loaded"]), None)
+
+
+def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_seqs: int = 2, max_memory: str = "16G",
+                  idle_release: str = "10m", max_cache_disk: str = "16G", max_cache_disk_writes: str = "50G", ple_memory: str = "auto",
+                  language_only: bool = True, on_demand_start: bool = True, idle_exclude: bool = False, auto_start: bool = False,
+                  replace: bool = False) -> dict:
+    release = _release()
+    if release is None:
+        raise SplashError("Splash が見つかりません。本体を導入先の runtimes/splash-<版> に置いてください")
+    if not _ALIAS.fullmatch(alias) or alias in {"auto", RUNTIME}:
+        raise SplashError("別名は小文字英数字・ドット・ハイフン（先頭英字、最大48文字）にしてください")
+    if not _MIN_PORT <= int(port) <= _MAX_PORT:
+        raise SplashError("ポートがサポート範囲外です")
+    if not 1 <= int(max_num_seqs) <= MAX_SEQS:
+        raise SplashError(f"同時に答える数は 1〜{MAX_SEQS} にしてください")
+    for value, form, label in ((max_memory, MAX_MEMORY, "メモリーの上限"), (idle_release, IDLE_RELEASE, "重みを降ろすまでの時間"),
+                               (max_cache_disk, CACHE_DISK, "SSD に置く量"), (max_cache_disk_writes, CACHE_DISK_WRITES, "1 日に SSD へ書く量"),
+                               (ple_memory, PLE_MEMORY, "表のメモリー")):
+        if not re.fullmatch(form, str(value)):
+            raise SplashError(f"{label}の値が使えない形です: {value}")
+    found = next((item for item in found_models() if item["model"] == model), None)      # 見つけた物だけを起動の引数にする
+    if found is None:
+        raise SplashError("このモデルは手元にありません。Splash で取得済みのモデルから選んでください")
+    if lora and lora not in loras():
+        raise SplashError("この LoRA は手元にありません。導入先の models/lora/<名前> に置いてください")
+    wanted = {"model": model, "model_path": found["model_path"], "lora": lora, "port": int(port), "max_num_seqs": int(max_num_seqs),
+              "max_memory": max_memory, "idle_release": idle_release, "max_cache_disk": max_cache_disk,
+              "max_cache_disk_writes": max_cache_disk_writes, "ple_memory": ple_memory,
+              "language_only": bool(language_only) or not found["vision"], "vision": found["vision"] and not language_only,
+              "on_demand_start": bool(on_demand_start), "idle_exclude": bool(idle_exclude), "auto_start": bool(auto_start)}
+    if reason := memory_problem(wanted):
+        raise SplashError(reason)
+    files = [*found["files"], *((release[0] / "models" / "lora" / lora / name) for name in (_LORA_FILES if lora else ()))]
+    # Hugging Face のキャッシュはリンクの集まりなので、検査には実体を渡す（実体の名前には拡張子が無いので、元の名前も添える）
+    names = {file.resolve(): file.name for file in files}
+    cr.register_scanned(RUNTIME, alias, wanted, replace=replace, lock=_registry_lock, folders=tuple(sorted(names)), names=names,
+                        read=_read, write=_write, running=_running, error=SplashError, label=LABEL, lifecycle_keys=LIFECYCLE_KEYS)
+    return get_instance(alias)
+
+
+def delete_instance(alias: str) -> dict:
+    with _registry_lock:
+        result = cr.unregister(alias, read=_read, write=_write, running=_running, error=SplashError, label=LABEL)
+        sd.remove_unit(_unit(alias))
+        return result
+
+
+# ---- 起動と停止 -----------------------------------------------------------------------------
+
+def launch_args(alias: str, cfg: dict) -> list[str]:
+    """常駐が実行する引数（試験が見る）。鍵は入れない。"""
+    release = _release()
+    if release is None:
+        raise SplashError("Splash が見つかりません")
+    base, home, _version_name = release
+    args = [str(home / "python" / "bin" / "python3"), "-I", "-B", str(Path(__file__).with_name("splash_serve.py")), str(_key_path()), str(home),
+            "serve", "--offline", "--host", "127.0.0.1", "--port", str(int(cfg["port"])), "--model", cfg["model"],
+            "--served-model-name", alias, "--announce-served-name", "--max-concurrent-requests", str(int(cfg["max_num_seqs"])),
+            "--max-memory", cfg["max_memory"], "--idle-release", cfg["idle_release"], "--ple-memory", cfg["ple_memory"],
+            "--max-cache-disk", cfg["max_cache_disk"]]
+    if cfg["max_cache_disk"] != "0":          # SSD を使わない指定と、書く量の上限は、同時には渡せない
+        args += ["--max-cache-disk-writes", cfg["max_cache_disk_writes"]]
+    if cfg["language_only"]:
+        args.append("--language-only")
+    if cfg.get("lora"):
+        args += ["--lora", str(base / "models" / "lora" / cfg["lora"])]
+    return args
+
+
+def _environment() -> dict[str, str]:
+    release = _release()
+    if release is None:
+        raise SplashError("Splash が見つかりません")
+    return {"HF_HOME": str(release[0] / "models" / "hf"), "SPLASH_DATA_DIR": str(release[0] / "runtimes" / "splash-data"),
+            "TMPDIR": f"{root() / 'tmp'}/",          # SSD に置く会話の記憶もここ。Splash が終わると消える
+            "HF_HUB_OFFLINE": "1", "HF_HUB_DISABLE_TELEMETRY": "1", "DO_NOT_TRACK": "1"}
+
+
+def _start(alias: str) -> tuple[bool, str]:
+    cfg = _read().get(alias)
+    if not cfg:
+        return False, "モデル設定が見つかりません"
+    if _running(alias):
+        return True, ""
+    if reason := memory_problem(cfg):
+        return False, reason
+    try:
+        server_key()
+        log = _log_path(alias)
+        for folder in (log.parent, root() / "tmp"):
+            folder.mkdir(parents=True, exist_ok=True, mode=0o700)
+        sd.write_unit(_unit(alias), sd.build_unit_content(
+            name=f"Splash {alias}", exec_argv=launch_args(alias, cfg), working_directory=str(root()), environment=_environment(),
+            restart_policy="no", stop_timeout_seconds=60, stdout_path=log, stderr_path=log))      # 答えの途中を待って終わる（最長 20 秒ほど）
+    except (SplashError, OSError, ValueError, KeyError) as exc:
+        return False, str(exc)
+    sd.reset_failed(_unit(alias))
+    ok, message = sd.start(_unit(alias))
+    if not ok:
+        return False, message or "Splash を起動できませんでした"
+    from app.models_mgmt import large_model_lifecycle
+
+    large_model_lifecycle.mark_used(RUNTIME, alias)      # 既定のランタイムの選択は変えない（選ぶのは利用者）
+    return True, ""
+
+
+def start_instance(alias: str) -> tuple[bool, str]:
+    with _registry_lock:
+        return _start(alias)
+
+
+def stop_instance(alias: str) -> tuple[bool, str]:
+    if alias not in _read():
+        return False, "Splash モデルが見つかりません"
+    ok, message = sd.stop(_unit(alias))
+    _status.pop(alias, None)
+    return (False, message or "停止を確認できません") if _running(alias) else (True, "")
+
+
+async def health(alias: str) -> dict:
+    status = await engine_status(alias, fresh=True)
+    return {"ok": bool(status.get("ready")), "status_code": 200 if status else None}
+
+
+async def wait_ready(alias: str, *, timeout_seconds: int = 900) -> bool:
+    return await cr.wait_ready(alias, health, _running, timeout_seconds=timeout_seconds)
+
+
+async def ensure_ready(alias: str, *, timeout_seconds: int = 900, start: bool | None = None) -> bool:
+    cfg = _read().get(alias)
+    if cfg and (reason := await asyncio.to_thread(memory_problem, cfg)):
+        vram_gate.record_problem(alias, reason)          # 載らないモデルのために、ほかのモデルを降ろさない
+        return False
+    return await cr.ensure_ready(RUNTIME, alias, config=_read().get, health=health, running=_running, start=start_instance,
+                                 timeout_seconds=timeout_seconds, start_allowed=start, log_path=_log_path, stop=stop_instance)
+
+
+# ---- いまの状態（/status） --------------------------------------------------------------------
+
+async def engine_status(alias: str, *, fresh: bool = False) -> dict:
+    """Splash 自身の状態から、要る分だけ。止まっているか、読めなければ空。止まっている物へは問い合わせない。"""
+    cfg = _read().get(alias)
+    if not cfg or not await asyncio.to_thread(_running, alias):
         return {}
-    now = time.monotonic()
-    if _status[1] == item["id"] and _status[2] is not None and now - _status[0] < STATUS_TTL_SECONDS:
-        return _status[2]
-    from app.models_mgmt import nodes
-
-    base = str(item["base_url"])
-    async with nodes.http_client(item, base, timeout=1.5) as client:
-        code, body, _ = await nodes._get(client, nodes._root(base) + "/status", nodes.auth_headers(item), 1.5)  # noqa: SLF001
-    result = parse_status(body) if code == 200 else {}
+    seen = _status.get(alias)
+    if not fresh and seen and time.monotonic() - seen[0] < STATUS_TTL_SECONDS:
+        return seen[1]
+    try:
+        async with httpx.AsyncClient(verify=shared_ssl_context(), timeout=3, trust_env=False) as client:
+            res = await client.get(f"http://127.0.0.1:{cfg['port']}/status", headers=auth_headers())
+        result = parse_status(res.json()) if res.status_code == 200 else {}
+    except (httpx.HTTPError, ValueError):
+        result = {}
+    if result.get("context"):
+        _context[alias] = result["context"]
     if result.get("ready") and not result["released"]:
-        _weights_bytes = result["memory_bytes"]
-    _status = (now, item["id"], result)
+        _weights_bytes[alias] = result["memory_bytes"]
+    _status[alias] = (time.monotonic(), result)
     return result
 
 
@@ -111,7 +448,7 @@ def parse_status(body: Any) -> dict:
         value = body
         for key in path:
             value = value.get(key) if isinstance(value, dict) else None
-        return value if not isinstance(value, bool) or path[-1] in ("ready", "released", "restoring") else None
+        return value if not isinstance(value, bool) or path[-1] in ("ready", "released") else None
 
     def number(*path: str) -> int:
         value = pick(*path)
@@ -119,158 +456,95 @@ def parse_status(body: Any) -> dict:
 
     if not isinstance(body, dict):
         return {}
-    released = pick("weights", "released") is True
     # 並んでいる・読んでいる・答えている途中（AONEXIS を通らない要求も含む）
     active = sum(number("scheduler", key) for key in (
         "queued", "waiting_resources", "waiting_prefix", "waiting_mask", "prefilling", "decoding"))
     return {"ready": pick("ready") is True, "waiting": number("admission", "waiting"), "active": active, "context": number("maximum_context_tokens"),
-            "memory_bytes": number("memory_actual", "current_bytes"),
-            "memory_limit_bytes": number("memory_governor", "limit_bytes"),
-            "idle_release_seconds": number("weights", "idle_release_seconds"), "released": released}
-
-
-async def endpoint() -> dict | None:
-    """稼働中の 1 行（capacity の endpoints と同じ形）。止まっていれば None。"""
-    item = await asyncio.to_thread(model)
-    if item is None or not item["loaded"]:
-        return None
-    from app.models_mgmt import live_stats
-
-    status = await engine_status()
-    stats = live_stats.snapshot(item["port"])
-    slots, context = item["slots"], int(status.get("context") or 0)
-    return {"id": f"{RUNTIME}:{item['alias']}", "label": item["name"], "port": item["port"], "running_alias": item["alias"],
-            "runtime": RUNTIME, "available": bool(status.get("ready")), "slots": slots, "busy": min(slots, stats["busy"]),
-            "ctx_total": context, "ctx_used": 0, "ctx_free": context, "usable": context,
-            "deferred": int(status.get("waiting") or 0), "accepting": stats["busy"] < slots,
-            "tokens_per_second": stats["tokens_per_second"], "tokens_per_second_single": stats["tokens_per_second_single"],
-            "phase": stats["phase"], "prefill_tokens_per_second": stats["prefill_tokens_per_second"],
-            "prefilling": stats["prefilling"], "prompt_tokens": 0, "prompt_tokens_done": 0, "timed_by_controldeck": True,
-            "ctx_active": live_stats.last_context(item["port"]), "memory_released": bool(status.get("released"))}
-
-
-async def detail() -> dict | None:
-    """個別設定の画面用。"""
-    item = await asyncio.to_thread(model)
-    if item is None:
-        return None
-    from app.models_mgmt.runtime_policy import get_policy
-
-    status = await engine_status() if item["loaded"] else {}
-    return {**item, "status": status, "selected": (await asyncio.to_thread(get_policy)).selected_runtime == RUNTIME}
-
-
-async def list_models() -> list[dict]:
-    """Models の一覧の行（provider_adapters.list_models と同じ形）。"""
-    item = await asyncio.to_thread(model)
-    if item is None:
-        return []
-    status = await engine_status() if item["loaded"] else {}
-    return [{"id": item["alias"], "name": item["name"], "size_bytes": 0, "modified_at": "", "loaded": item["loaded"],
-             "details": {"runtime": RUNTIME, "port": item["port"], "display_name": item["name"], "quantization": item["quantization"],
-                         "vision_enabled": False, "controllable": item["controllable"],
-                         "memory_bytes": int(status.get("memory_bytes") or 0), "memory_released": bool(status.get("released"))}}]
-
-
-async def set_running(alias: str, running: bool) -> None:
-    """起動は、要求を受けられるようになるまで待つ。"""
-    global _status, _booting_until
-    item = await asyncio.to_thread(model)
-    if item is None or item["alias"] != alias:
-        raise SplashError("この Splash のモデルは登録されていません")
-    if not item["controllable"]:
-        raise SplashError("この環境からは Splash を起動・停止できません（自動起動に登録していないか、AONEXIS が隔離した環境で動いています）")
-    ok, error = await asyncio.to_thread(host.login_service_run, SERVICE, running)
-    if not ok:
-        raise SplashError(error or "Splash を操作できませんでした")
-    from app.models_mgmt import nodes
-
-    deadline = time.monotonic() + START_TIMEOUT_SECONDS
-    _booting_until = deadline if running else 0.0
-    while running:
-        _status = (0.0, "", None)
-        if (await engine_status()).get("ready"):
-            break
-        if time.monotonic() > deadline:
-            raise SplashError("Splash が時間内に起動しませんでした")
-        await asyncio.sleep(1)
-    _status, _booting_until = (0.0, "", None), 0.0
-    current = await asyncio.to_thread(node)
-    if current is not None:
-        await nodes.probe(current)        # 健康確認（30 秒ごと）を待たずに、会話の一覧へ反映する
+            "memory_bytes": number("memory_actual", "current_bytes"), "memory_limit_bytes": number("memory_governor", "limit_bytes"),
+            "released": pick("weights", "released") is True}
 
 
 async def occupancy() -> str:
-    """載せ替えのために止めてよいか: ""（動いていない）・IDLE（止めてよい）・STARTING・ANSWERING・UNREADABLE。
+    """載せ替えのために止めてよいか: ""（動いていない）・IDLE（止めてよい）・ANSWERING・UNREADABLE。
     読めない状態を「空いている」とはみなさない。"""
-    global _status
-    item = await asyncio.to_thread(model)
-    if item is None or not item["loaded"]:
+    item = await asyncio.to_thread(running)
+    if item is None:
         return ""
-    from app.models_mgmt import live_stats, nodes
+    from app.models_mgmt import live_stats
 
-    if live_stats.snapshot(item["port"])["busy"] or nodes.state(item["node_id"]).inflight:
+    if live_stats.snapshot(item["port"])["busy"]:
         return ANSWERING
-    _status = (0.0, "", None)                    # 数秒前の値で決めない
-    status = await engine_status()
+    status = await engine_status(item["alias"], fresh=True)                    # 数秒前の値で決めない
     if status.get("waiting") or status.get("active"):
         return ANSWERING
-    if not status.get("ready") and time.monotonic() < _booting_until:
-        return STARTING
     return IDLE if status else UNREADABLE
 
 
-def idle_weights_bytes() -> int:
+def idle_weights_bytes(alias: str) -> int:
     """アイドルで重みを降ろしている Splash が、次の要求で載せ直す量の目安。載せたままなら 0（使用量に入っている）。"""
-    status = _status[2] or {}
-    return (_weights_bytes or int(status.get("memory_limit_bytes") or 0)) if status.get("released") else 0
+    status = _status.get(alias, (0.0, {}))[1]
+    return (_weights_bytes.get(alias) or int(status.get("memory_limit_bytes") or 0)) if status.get("released") else 0
 
 
-def can_wake(item: dict) -> bool:
-    """止まっていて（または起動の途中で）、要求が来れば使えるようになるか。"""
-    return bool(item["controllable"]) and (not item["loaded"] or time.monotonic() < _booting_until)
+# ---- 要求 ----------------------------------------------------------------------------------
+
+async def prompt_room(alias: str, messages: list, *, expected_port: int | None = None) -> tuple[int, int] | None:
+    """（プロンプトの多めの見積り, 文脈）。サーバーは文脈を超える要求を断る。文脈の長さは、動いている Splash から聞く。"""
+    cfg = _read().get(alias)
+    if not cfg or (expected_port is not None and cfg.get("port") != expected_port):
+        return None
+    context = _context.get(alias) or (await engine_status(alias)).get("context")
+    return cr.estimate_room(messages, int(context)) if context else None
 
 
-async def start(alias: str, *, on_demand: bool) -> None:
-    """ほかの大きなモデルを降ろしてから起動する（画面の操作と、要求による起動の共通の口）。できなければ理由つきの RuntimeError。"""
-    from app.models_mgmt import large_model_lifecycle, model_turn
-    from app.resources import pressure
-
-    if pressure.acts() and pressure.stage() == pressure.DANGER:      # 圧迫で止めた直後の要求で、また載せない（ほかのモデルは vram_gate が断る）
-        raise SplashError(pressure.REFUSE_MESSAGE)
-    async with model_turn.starting(RUNTIME, on_demand=on_demand) as turn:
-        loaded = (await asyncio.to_thread(model) or {}).get("loaded")
-        if not loaded or not (on_demand or (await engine_status()).get("ready")):       # 待つ間に載っていれば何もしない
-            await large_model_lifecycle.release_for(RUNTIME)
-            await set_running(alias, True)
-        turn.ready = True
+def registered(base_url: str) -> dict | None:
+    """base_url がこの機械の登録済みの Splash のサーバーなら、その登録。"""
+    return cr.registered_at(base_url, _read())
 
 
-async def ensure_ready(alias: str, *, node_id: str = "") -> bool:
-    """載せ替えなどで止まっている（起動の途中の）Splash を、要求が来たときに起動する。この Splash のモデルでない・もう動いている・
-    ここから起動できないときは False。待っても起動できなければ、理由つきの RuntimeError。"""
-    item = await asyncio.to_thread(model)
-    if item is None or item["alias"] != alias or (node_id and item["node_id"] != node_id) or not can_wake(item):
-        return False
-    from app.models_mgmt import model_turn
-
-    while item and item["loaded"] and time.monotonic() < _booting_until:      # もう起動している途中。順番には並ばず、終わるのを待つ
-        await asyncio.sleep(model_turn.POLL_SECONDS)
-        item = await asyncio.to_thread(model)
-    if item and item["loaded"]:
-        return True
-    try:
-        await start(alias, on_demand=True)
-    except RuntimeError as exc:                     # SplashError・TurnRefused も含む
-        logger.warning("Splash を起動できませんでした: %s", exc)
-        raise
-    return True
+def prepare(payload: dict, cfg: dict) -> None:  # noqa: ARG001 - MLX と同じ形
+    """会話の要求を、渡してよい形に直す（全部の出口が通る）。思考の入切と強さは、Splash が自分でモデルに合わせる。"""
+    payload["messages"] = media_parts.only_text_and_own_images(payload.get("messages"))
 
 
-async def set_autostart(enabled: bool) -> None:
-    item = await asyncio.to_thread(model)
-    if item is None or not item["registered"]:
-        raise SplashError("自動起動に登録していない Splash です")
-    ok, error = await asyncio.to_thread(host.login_service_autostart, SERVICE, enabled)
-    if not ok:
-        raise SplashError(error or "自動起動の設定を変えられませんでした")
+def residency_key(instance: dict) -> str:
+    return cr.residency_key(RUNTIME, instance)
+
+
+def log_tail(alias: str, lines: int = 60) -> str:
+    return cr.log_tail(_log_path(alias), lines)
+
+
+# ---- 前の形からの移行 -------------------------------------------------------------------------
+
+def adopt_node() -> str:
+    """前の形（「手元のノード」としての登録）の Splash を、1 度だけこのランタイムの登録へ移す。移した別名を返す（無ければ空）。
+
+    この機械の中で動く、手元のモデルと同じ名前を持つ登録だけを移す。本体やモデルが見つからない間は、登録を消さずに残す。
+    鍵は引き継がず、新しく作る。同期の I/O を含むので to_thread から呼ぶ。"""
+    from urllib.parse import urlsplit
+
+    from app.models_mgmt import nodes, runtime_policy
+
+    if not host.apple_silicon:
+        return ""
+    found = {item["model"]: item for item in found_models()}
+    node, model = next(((node, name) for node in nodes.list_nodes() if node.get("kind") == "mac" and nodes.on_this_machine(node) and nodes.is_hand(node)
+                        for name in node.get("models") or [] if name in found), (None, ""))
+    if node is None:
+        return ""
+    alias = next((alias for alias, cfg in _read().items() if cfg.get("model") == model), "")
+    if not alias:
+        alias = suggested_alias(model)
+        save_instance(alias, model=model, lora=found[model]["lora"], port=urlsplit(str(node["base_url"])).port or 0,
+                      max_num_seqs=min(MAX_SEQS, nodes.slots_total(node)), on_demand_start=bool(node.get("enabled", True)))
+    policy = runtime_policy.get_policy()
+    update: dict[str, Any] = {}
+    if policy.preferred_models.get(RUNTIME, "") not in ("", alias):
+        update["preferred_models"] = {**policy.preferred_models, RUNTIME: alias}
+    if not runtime_policy.saved() and node.get("enabled", True):          # 前の形では、選んでいなければ Splash が既定だった
+        update["selected_runtime"] = RUNTIME
+    if update:
+        runtime_policy.save_policy(policy.model_copy(update=update))
+    nodes.delete(node["id"])
+    return alias

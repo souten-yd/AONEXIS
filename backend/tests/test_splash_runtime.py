@@ -1,278 +1,532 @@
-"""この Mac で動く Splash が、ほかのランタイムと同じ画面（Home・Models・既定のランタイム）に出て、操作できること。
+"""Splash（Apple シリコンの Mac の LLM サーバー）が、MLX などと同じ形のランタイムとして動くこと。
 
 目的:
-(1) 動いている Splash が稼働中のモデルとして出て、速さと「生成中」が分かること。止めれば出ないこと
-(2) Models の一覧に出て、起動・停止と自動起動の切り替えができること。失敗は理由つきで返すこと
-(3) 既定のランタイムとして選べ、「自動」の会話が Splash へ流れること。ほかの GPU の設定を触らないこと
-(4) Linux・別の機械の Mac・手元と認めていないノードでは、何も増えないこと
-(5) Mac の常駐の操作が、ControlDeck の部品だけを対象にし、止めても自動起動の設定を変えないこと
-根拠: 2026-12-21 利用者「モデル乗っていないと出る。ランタイムも優先起動もない」（Mac の Home。Splash は動いていた）。
-対象: feature:models, api:GET /api/v1/models/splash, api:PUT /api/v1/models/splash, file:backend/app/models_mgmt/splash.py, file:backend/app/platforms/macos.py, file:backend/app/monitoring/gpu.py
-評価: 模擬の OpenAI 互換ノード（test_inference_nodes と同じ Mock）を実際の httpx で中継する。常駐の操作は偽の窓口・偽の命令に差し替える。
+(1) 手元の本体・モデル・LoRA を見つけ、取得し直さず、1 回の操作で登録できること。手元に無い物・使えない値は断ること
+(2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと
+(3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること
+(4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと
+(5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らないこと
+(6) Apple シリコンの Mac 以外では、何も増えないこと
+根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を
+別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。
+対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py
+評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
 """
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import os
 import plistlib
+import socket
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
-from app.models_mgmt import capacity, gateway, live_stats, local_llm, nodes, provider_adapters, runtime_policy, splash
+from app.models_mgmt import (ai_gateway, capacity, gateway, large_model_lifecycle, local_llm, mlx, nodes, provider_adapters,
+                             runtime_policy, runtime_settings, splash, vram_gate)
+from app.platforms import host as machine
 from app.platforms import macos
+from app.resources.broker import broker
+from app.resources.devices import ResourceDevice
 from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
 
-ALIAS = "maker/Some-Model-GGUF:UD-Q4"
+GIB = 1024 ** 3
+MODEL, ALIAS, LORA = "maker/Some-Model-GGUF:UD-Q4", "some-model", "plain-words"
+INSTANCES = "/api/v1/models/splash/instances"
+
+# 本物の serve が受ける引数だけを受ける（知らない引数・足りない値なら起動しない）
+FAKE_LAUNCHER = '''
+import argparse, json, os, sys
+from http.server import BaseHTTPRequestHandler, HTTPServer
+parser = argparse.ArgumentParser(allow_abbrev=False)
+parser.add_argument("command", choices=["serve"])
+for name in ("offline", "announce-served-name", "language-only"): parser.add_argument("--" + name, action="store_true")
+for name in ("host", "model", "served-model-name", "max-memory", "idle-release", "ple-memory", "max-cache-disk"): parser.add_argument("--" + name, required=True)
+for name in ("max-cache-disk-writes", "lora"): parser.add_argument("--" + name)
+for name in ("port", "max-concurrent-requests"): parser.add_argument("--" + name, type=int, required=True)
+args = parser.parse_args()
+assert args.max_cache_disk != "0" or args.max_cache_disk_writes is None
+KEY = os.environ["SPLASH_API_KEY"]
+print("started", args.model, flush=True)
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def reply(self, code, body, kind="application/json"):
+        data = body if isinstance(body, bytes) else json.dumps(body).encode()
+        self.send_response(code); self.send_header("Content-Type", kind); self.send_header("Content-Length", str(len(data)))
+        self.end_headers(); self.wfile.write(data)
+    def allowed(self):
+        if self.headers.get("Authorization") == "Bearer " + KEY: return True
+        self.reply(401, {"error": "key"}); return False
+    def do_GET(self):
+        if self.allowed():
+            self.reply(200, {"ready": True, "maximum_context_tokens": 40960, "memory_actual": {"current_bytes": 7},
+                             "memory_governor": {"limit_bytes": 9}, "weights": {"released": False}, "env": sorted(os.environ)})
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        if not self.allowed(): return
+        if body["model"] != args.served_model_name: return self.reply(404, {"error": {"message": "model"}})
+        if body.get("stream"):
+            chunk = {"model": body["model"], "choices": [{"index": 0, "delta": {"content": "hello"}, "finish_reason": None}]}
+            return self.reply(200, ("data: " + json.dumps(chunk) + "\\n\\ndata: [DONE]\\n\\n").encode(), "text/event-stream")
+        self.reply(200, {"model": body["model"], "choices": [{"index": 0, "finish_reason": "stop", "message": {"role": "assistant", "content": "from-fake"}}],
+                         "usage": {"prompt_tokens": 3, "completion_tokens": 2}})
+HTTPServer((args.host, args.port), Handler).serve_forever()
+'''
 
 
-class FakeHost:
-    name, has_login_services = "macos", True
+def lay_parts(base: Path) -> None:
+    """導入先の決まった場所に、本体・取得済みのモデルの記録・LoRA を置く（重みは中身の無い小さな GGUF）。"""
+    for version in ("1.8.0", "1.9.0"):
+        home = base / "runtimes" / f"splash-{version}"
+        for part in ("install", "engine", "python/bin"):
+            (home / part).mkdir(parents=True)
+        (home / "release.json").write_text(json.dumps({"version": version}))
+        (home / "install" / "launcher.py").write_text(FAKE_LAUNCHER)
+        (home / "engine" / "splash").write_text("")
+        python = home / "python" / "bin" / "python3"
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n')
+        python.chmod(0o755)
+    (base / "runtimes" / "splash-9.9.9").mkdir()                # 部品の欠けた物は選ばない
+    weights = base / "models" / "hf" / "blobs"
+    weights.mkdir(parents=True)
+    import struct
 
-    def __init__(self):
-        self.state = {"installed": True, "operable": True, "running": True, "pid": 1, "autostart": True}
-        self.error = ""
-
-    def login_service(self, name):
-        assert name == "llm"
-        return dict(self.state)
-
-    def login_service_run(self, name, running):
-        if self.error:
-            return False, self.error
-        self.state["running"] = running
-        return True, ""
-
-    def login_service_autostart(self, name, enabled):
-        self.state["autostart"] = enabled
-        return True, ""
+    header = b"GGUF" + struct.pack("<IQQ", 3, 0, 0)
+    for name in ("target", "draft"):
+        (weights / name).write_bytes(header + b"\0" * 64)
+    snapshot = base / "models" / "hf" / "snapshots" / "x"
+    snapshot.mkdir(parents=True)
+    for name in ("target", "draft"):
+        (snapshot / f"{name}.gguf").symlink_to(weights / name)
+    lora = base / "models" / "lora" / LORA
+    lora.mkdir(parents=True)
+    (lora / "adapter_config.json").write_text("{}")
+    head = b'{"sample":{"dtype":"U8","shape":[1],"data_offsets":[0,1]}}'
+    head += b" " * (-len(head) % 8)
+    (lora / "adapter_model.safetensors").write_bytes(len(head).to_bytes(8, "little") + head + b"\0")
+    resolved = base / "runtimes" / "splash-data" / "models" / ".resolved"
+    files = {"target/a.gguf": snapshot / "target.gguf", "draft/a.gguf": snapshot / "draft.gguf"}
+    for index, (name, extra) in enumerate((("plain", {}), ("with-lora", {"lora/adapter_model.safetensors": lora / "adapter_model.safetensors"}))):
+        (resolved / name).mkdir(parents=True)
+        path = resolved / name / "model.json"
+        path.write_text(json.dumps({"model": MODEL, "vision_format": "none", "files": {k: {"path": str(v)} for k, v in {**files, **extra}.items()}}))
+        os.utime(path, (1000 + index, 1000 + index))
+    (resolved / "broken").mkdir()
+    (resolved / "broken" / "model.json").write_text("{")
 
 
 @pytest.fixture()
 def host(monkeypatch, tmp_path):
-    fake = FakeHost()
+    """本体とモデルが置いてある Apple シリコンの Mac（21 GiB まで載せられる）。まだ何も登録していない。"""
+    base = tmp_path / "install"
+    lay_parts(base)
+    fake = SimpleNamespace(apple_silicon=True, gpu_memory_limit=lambda: 21 * GIB)
     monkeypatch.setattr(splash, "host", fake)
-    monkeypatch.setattr(splash, "_status", (0.0, "", None))
+    monkeypatch.setattr(splash, "install_root", lambda: base)
+    monkeypatch.setattr(splash, "root", lambda: tmp_path / "splash")
+    for name in ("_status", "_context", "_weights_bytes"):
+        monkeypatch.setattr(splash, name, {})
+    monkeypatch.setattr(vram_gate, "room_bytes", lambda: (20 * GIB, 21 * GIB))
     monkeypatch.setattr(runtime_policy, "_path", lambda: tmp_path / "policy.json")
-    monkeypatch.setattr(local_llm, "list_instances", lambda *a, **k: [])
-    monkeypatch.setattr(local_llm, "llm_instances", lambda *a, **k: [])
+    monkeypatch.setattr(local_llm, "port_taken_by_other_runtime", lambda *a: "")
+    fake.base = base
     return fake
 
 
 @pytest.fixture()
-def engine(mocks, host, monkeypatch):  # noqa: F811
-    node = nodes.create(name="splash", base_url=mocks(models=(ALIAS,)).url, api_key="k", kind="mac", trust="home_lan", trust_ack=True, slots=2)
-    asyncio.run(nodes.probe(node))
+def engine(host, monkeypatch):
+    """登録済みで、動いている Splash。`on` を変えると、動いている・止まっているが変わる。"""
+    splash.save_instance(ALIAS, model=MODEL, port=18080)
+    state = SimpleNamespace(on=True, error="", asked=0, status={"ready": True, "waiting": 1, "active": 0, "context": 4096, "memory_bytes": 5,
+                                                                "memory_limit_bytes": 9, "released": False})
 
-    async def status():
-        return {"ready": True, "waiting": 1, "context": 4096, "memory_bytes": 5, "memory_limit_bytes": 9, "released": False}
+    def turn(on):
+        def change(_alias):
+            if state.error:
+                return False, state.error
+            state.on = on
+            return True, ""
+        return change
 
+    async def status(alias, *, fresh=False):
+        if not state.on:
+            return {}
+        state.asked += 1
+        return dict(state.status)
+
+    monkeypatch.setattr(splash, "_running", lambda alias: state.on)
+    monkeypatch.setattr(splash, "start_instance", turn(True))
+    monkeypatch.setattr(splash, "stop_instance", turn(False))
     monkeypatch.setattr(splash, "engine_status", status)
-    return nodes.get(node["id"])
+    return state
 
+
+@pytest.fixture()
+def server(host, monkeypatch):
+    """登録すると、偽のサーバーを本物と同じ入口・引数・環境で起動する Mac。units に常駐の指示書が残る。"""
+    running: list[subprocess.Popen] = []
+    made = SimpleNamespace(units={}, running=running)
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        made.port = max(probe.getsockname()[1], 8081)
+
+    def start(_unit):
+        log = splash._log_path(ALIAS).open("ab")
+        running.append(subprocess.Popen(splash.launch_args(ALIAS, splash._read()[ALIAS]), env=splash._environment(), stdout=log, stderr=log))
+        return True, ""
+
+    def stop(_unit):
+        for process in running:
+            process.terminate()
+            process.wait(timeout=10)
+        return True, ""
+
+    async def nothing(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(machine, "unified_memory", True, raising=False)
+    monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
+    monkeypatch.setattr(splash, "_running", lambda _alias: bool(running) and running[-1].poll() is None)
+    monkeypatch.setattr(splash.sd, "write_unit", made.units.__setitem__)
+    monkeypatch.setattr(splash.sd, "reset_failed", lambda name: None)
+    monkeypatch.setattr(splash.sd, "start", start)
+    monkeypatch.setattr(splash.sd, "stop", stop)
+    before = broker.devices.list()
+    broker.devices.replace([ResourceDevice(id="gpu0", name="GPU", total_bytes=21 * GIB, observed_used_bytes=0),
+                            ResourceDevice(id="host", name="RAM", total_bytes=32 * GIB, observed_used_bytes=0, kind="host")])
+    yield made
+    broker.devices.replace(before)
+    stop("")
+
+
+# ---- 見つける・登録する ------------------------------------------------------------------------
+
+def test_the_parts_on_this_mac_are_found_and_registered_in_one_step(host, admin_client):
+    """目的: 画面の「登録」1 回（一覧が返した値をそのまま送る）で登録でき、新しい版と、最後に使った LoRA を選ぶこと。"""
+    body = admin_client.get(INSTANCES).json()
+    row, = body["found"]["models"]
+    assert (row["model"], row["name"], row["quantization"], row["alias"], row["lora"], row["registered"]) == (MODEL, "Some-Model", "UD-Q4", ALIAS, LORA, "")
+    assert row["size_bytes"] > 0 and body["found"]["loras"] == [LORA] and splash.runtime_status()["version"] == "1.9.0"
+    made = admin_client.post(INSTANCES, headers=CSRF_HEADERS, json={key: row[key] for key in ("alias", "model", "lora", "port")})
+    assert made.status_code in (200, 201), made.text
+    body = admin_client.get(INSTANCES).json()
+    assert body["found"]["models"][0]["registered"] == ALIAS and len(body["instances"]) == 1
+    item = body["instances"][0]
+    assert (item["alias"], item["runtime"], item["loaded"], item["max_num_seqs"], item["max_memory"], item["language_only"]) == (ALIAS, "splash", False, 2, "16G", True)
+    assert str(host.base) not in json.dumps(body["found"])                      # 置き場の道は、選ぶのに要らない
+
+
+@pytest.mark.parametrize("patch", [
+    dict(alias="A"), dict(alias="auto"), dict(port=80), dict(max_num_seqs=9), dict(model="maker/Other-GGUF:Q4"), dict(lora="../x"), dict(lora="none"),
+    dict(max_memory="16"), dict(max_memory="22G"), dict(max_memory="1G --host 0.0.0.0"), dict(idle_release="5s"), dict(max_cache_disk="-1"),
+    dict(max_cache_disk_writes="auto"), dict(ple_memory="x"),
+])
+def test_values_splash_cannot_use_are_refused(host, patch):
+    """目的: 手元に無い物・使えない形の値・この Mac の上限を超えるメモリーを断り、登録に残さないこと。"""
+    with pytest.raises(splash.SplashError):
+        splash.save_instance(**{"alias": ALIAS, "model": MODEL, "port": 18080, **patch})
+    assert splash.list_instances() == []
+
+
+def test_weights_are_inspected_by_their_real_format(host, monkeypatch):
+    """目的: 登録の検査が、拡張子の無い実体（Hugging Face のキャッシュ）でも、GGUF・safetensors として中を見ること。危険な中身なら登録しないこと。"""
+    from app.security import malware_scan
+
+    kinds = []
+    monkeypatch.setattr(malware_scan, "record_local_registration", lambda source, results: kinds.extend(r.kind for r in results))
+    splash.save_instance(ALIAS, model=MODEL, port=18080, lora=LORA)
+    assert kinds.count("gguf") == 2 and "safetensors" in kinds
+    (host.base / "models" / "lora" / LORA / "adapter_model.safetensors").write_bytes(b"broken")
+    with pytest.raises(splash.SplashError, match="登録できませんでした"):
+        splash.save_instance("other", model=MODEL, port=18081, lora=LORA)
+
+
+def test_nothing_is_offered_without_the_parts(host, monkeypatch):
+    """目的: 本体が無い・モデルが無い・重みが消えたときに、登録を勧めず、理由つきで断ること。"""
+    (host.base / "models" / "hf" / "blobs" / "target").unlink()
+    assert splash.installed() and splash.registrable() == {"models": [], "loras": [LORA]}
+    with pytest.raises(splash.SplashError, match="手元にありません"):
+        splash.save_instance(ALIAS, model=MODEL, port=18080)
+    monkeypatch.setattr(splash, "install_root", lambda: host.base / "nowhere")
+    assert not splash.installed() and splash.registrable() == {"models": [], "loras": []}
+    with pytest.raises(splash.SplashError, match="runtimes/splash-"):
+        splash.save_instance(ALIAS, model=MODEL, port=18080)
+
+
+def test_every_setting_reaches_the_command_line(host):
+    """目的: 個別設定で変えた値が、そのまま起動の引数になること。SSD を使わない指定では、書く量の上限を渡さない（本体が断るため）。"""
+    splash.save_instance(ALIAS, model=MODEL, port=18080, lora=LORA)
+    args = splash.launch_args(ALIAS, splash._read()[ALIAS])
+    pairs = dict(zip(args, args[1:]))
+    assert (pairs["--host"], pairs["--port"], pairs["--model"], pairs["--served-model-name"]) == ("127.0.0.1", "18080", MODEL, ALIAS)
+    assert (pairs["--max-memory"], pairs["--max-concurrent-requests"], pairs["--idle-release"], pairs["--max-cache-disk"],
+            pairs["--max-cache-disk-writes"], pairs["--ple-memory"]) == ("16G", "2", "10m", "16G", "50G", "auto")
+    assert pairs["--lora"].endswith(f"models/lora/{LORA}") and "--language-only" in args and "--offline" in args
+    splash.save_instance(ALIAS, model=MODEL, port=18081, max_memory="12G", max_num_seqs=1, idle_release="off", max_cache_disk="0",
+                         ple_memory="4G", replace=True)
+    args = splash.launch_args(ALIAS, splash._read()[ALIAS])
+    pairs = dict(zip(args, args[1:]))
+    assert (pairs["--port"], pairs["--max-memory"], pairs["--max-concurrent-requests"], pairs["--idle-release"], pairs["--max-cache-disk"],
+            pairs["--ple-memory"]) == ("18081", "12G", "1", "off", "0", "4G")
+    assert "--max-cache-disk-writes" not in args and "--lora" not in args
+
+
+def test_the_memory_estimate_never_exceeds_the_limit(host, monkeypatch):
+    """目的: 載せ替えの判断に使う見積りが、重み＋余白で、上限を超えないこと。自動なら GPU の上限まで。"""
+    from app.models_mgmt import model_names
+
+    monkeypatch.setattr(model_names, "file_size", lambda path: 10 * GIB)
+    assert splash.start_bytes({"max_memory": "16G", "model_path": "x"}) == 11 * GIB
+    assert splash.start_bytes({"max_memory": "8G", "model_path": "x"}) == 8 * GIB
+    monkeypatch.setattr(model_names, "file_size", lambda path: 0)
+    assert splash.start_bytes({"max_memory": "auto", "model_path": ""}) == 21 * GIB
+
+
+# ---- 起動・会話・停止（偽のサーバー） ----------------------------------------------------------------
+
+def test_a_request_starts_splash_and_is_answered_by_alias(server, admin_client):
+    """目的: 登録 → 会話の要求（止まっている）→ 起動 → 別名で答える → 停止、がほかのランタイムと同じ口で通ること。"""
+    assert admin_client.post(INSTANCES, headers=CSRF_HEADERS, json={"alias": ALIAS, "model": MODEL, "port": server.port, "lora": LORA}).status_code in (200, 201)
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    for stream, text in ((False, "from-fake"), (True, "hello")):
+        response = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}"},
+                                     json={"model": ALIAS, "stream": stream, "messages": [{"role": "user", "content": "x"}]})
+        assert response.status_code == 200 and text in response.text, response.text
+    assert len(server.running) == 1 and splash.running()["alias"] == ALIAS
+    assert asyncio.run(splash.engine_status(ALIAS, fresh=True))["context"] == 40960
+    assert splash.get_instance(ALIAS)["ctx_size"] == 40960                     # 文脈の長さは、動いているサーバーから聞く
+    stopped = admin_client.post(f"{INSTANCES}/{ALIAS}/stop", headers=CSRF_HEADERS)
+    assert stopped.status_code == 200 and splash.running() is None
+
+
+def test_the_key_never_leaves_its_file(server, admin_client):
+    """目的: 鍵が 0600 のファイルだけにあり、引数・指示書・ログ・画面の API に出ないこと。鍵の無い要求は断られること。"""
+    splash.save_instance(ALIAS, model=MODEL, port=server.port)
+    assert asyncio.run(splash.ensure_ready(ALIAS)) is True
+    key = splash.server_key()
+    assert (splash._key_path().stat().st_mode & 0o777) == 0o600 and len(key) >= 32
+    unit = "".join(server.units.values())
+    shown = admin_client.get(INSTANCES).text + admin_client.get("/api/v1/models/instances").text
+    for place in (" ".join(splash.launch_args(ALIAS, splash._read()[ALIAS])), unit, splash.log_tail(ALIAS), shown, json.dumps(splash._environment())):
+        assert key not in place
+    assert "started" in splash.log_tail(ALIAS) and "HF_HUB_OFFLINE" in unit
+    with pytest.raises(urllib.error.HTTPError, match="401"):
+        urllib.request.urlopen(f"http://127.0.0.1:{server.port}/status", timeout=5)
+    base = f"http://127.0.0.1:{server.port}/v1"
+    assert gateway.internal_api_key(base, "caller-key") == key and gateway._runtime_headers({"runtime": "splash"}) == {"Authorization": f"Bearer {key}"}
+    assert gateway.internal_api_key(f"http://192.0.2.1:{server.port}/v1", "caller-key") == "caller-key"
+    assert key != mlx.server_key()
+
+
+def test_a_splash_that_dies_while_starting_leaves_a_reason(server):
+    """目的: 起動に失敗したら False で戻り、理由を読めるログが残ること。"""
+    splash.save_instance(ALIAS, model=MODEL, port=server.port)
+    (splash._release()[1] / "install" / "launcher.py").write_text("raise SystemExit('壊れています')")
+    assert asyncio.run(splash.ensure_ready(ALIAS)) is False
+    assert "壊れています" in splash.log_tail(ALIAS) and splash.running() is None
+
+
+def test_a_stopped_splash_is_never_asked(host, monkeypatch, caplog):
+    """目的: 止まっている間は /status へ問い合わせず、失敗も記録しないこと。根拠: 前の形では、止めた後の健康確認の失敗が何百回も残った。"""
+    splash.save_instance(ALIAS, model=MODEL, port=18080)
+    monkeypatch.setattr(splash, "_running", lambda alias: False)
+    monkeypatch.setattr(splash.httpx, "AsyncClient", lambda **k: pytest.fail("止まっている Splash へ問い合わせた"))
+    caplog.set_level(logging.INFO)
+
+    async def look():
+        for _ in range(3):
+            await capacity.snapshot()
+            assert await splash.engine_status(ALIAS) == {} and await splash.occupancy() == ""
+            assert (await splash.health(ALIAS))["ok"] is False
+
+    asyncio.run(look())
+    assert nodes.list_nodes() == [] and not [r for r in caplog.records if "plash" in r.getMessage()]
+
+
+# ---- ほかのランタイムと同じ画面 -------------------------------------------------------------------
 
 def _rows():
     return [e for e in asyncio.run(capacity.snapshot())["endpoints"] if e["runtime"] == "splash"]
 
 
-def test_a_running_splash_is_shown_as_the_loaded_model(engine, host):
+def test_a_running_splash_is_shown_as_the_loaded_model(engine):
+    """目的: Home の「稼働中のモデル」に、同時に答える数と文脈つきで出て、止めれば待機中になること。"""
     row, = _rows()
-    assert (row["running_alias"], row["label"], row["slots"], row["busy"], row["phase"]) == (ALIAS, "Some-Model", 2, 0, "idle")
-    assert row["ctx_total"] == 4096 and row["available"] and row["accepting"] and row["deferred"] == 1
-    # 数（同時処理）はノードの行だけで数え、二重に足さない
-    snap = asyncio.run(capacity.snapshot())
-    assert all(ALIAS not in n.get("models", []) for n in snap["nodes"] if n.get("id") == "local")
-    host.state["running"] = False
-    assert _rows() == []
+    assert (row["running_alias"], row["slots"], row["busy"], row["available"]) == (ALIAS, 2, 0, True)
+    assert row["ctx_total"] == 4096
+    engine.on = False
+    assert all(not row["available"] and not row.get("running_alias") for row in _rows())
 
 
-def test_requests_relayed_to_splash_are_timed(engine, admin_client, monkeypatch):
-    port = splash.port_of(engine)
-    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
-    auth = {"Authorization": f"Bearer {key}"}
-    seen = []
-    real = live_stats.end
-    monkeypatch.setattr(live_stats, "end", lambda request, *a: (seen.append(live_stats.snapshot(port)["busy"]), real(request, *a)))
-    for stream, text in ((True, "hello"), (False, "from-mock")):
-        response = admin_client.post("/api/v1/llm/v1/chat/completions", headers=auth,
-                                     json={"model": ALIAS, "stream": stream, "messages": [{"role": "user", "content": "x"}]})
-        assert response.status_code == 200 and text in response.text
-    assert seen == [1, 1]                                   # 処理中は 1 と数え、1 回ずつ終える
-    assert live_stats.snapshot(port)["busy"] == 0           # 終わった要求が「処理中」に残らない
-
-
-def test_models_list_load_unload_and_autostart(engine, host, admin_client):
+def test_models_list_load_and_unload(engine, admin_client):
+    """目的: Models の一覧に出て、ロードとアンロードができ、失敗は理由つきで返ること。"""
     row, = admin_client.get("/api/v1/models/providers/splash/models").json()
-    assert (row["id"], row["name"], row["loaded"], row["details"]["quantization"]) == (ALIAS, "Some-Model", True, "UD-Q4")
-    path = "/api/v1/models/providers/splash/models/" + ALIAS.replace("/", "%2F")
-    assert admin_client.post(path + "/unload", json={}, headers=CSRF_HEADERS).status_code == 200 and not host.state["running"]
-    assert admin_client.post(path + "/load", json={}, headers=CSRF_HEADERS).status_code == 200 and host.state["running"]
-    body = admin_client.put("/api/v1/models/splash", json={"autostart": False}, headers=CSRF_HEADERS).json()
-    assert body["autostart"] is False and body["loaded"] is True
-    host.state["operable"] = False          # 起動し直せない環境では、止めることも受け付けない
-    with pytest.raises(provider_adapters.ProviderError, match="起動・停止できません"):
-        asyncio.run(provider_adapters.unload_model("splash", ALIAS))
-    assert host.state["running"] and splash.model()["registered"] and not splash.model()["controllable"]
-    host.state["operable"] = True
-    host.error, host.state["running"] = "起動しませんでした", False      # 動いている物のロードは何もしない
-    with pytest.raises(provider_adapters.ProviderError, match="起動しませんでした"):
+    assert (row["id"], row["loaded"], row["details"]["quantization"]) == (ALIAS, True, "UD-Q4")
+    engine.status = {**engine.status, "waiting": 0}
+    path = f"/api/v1/models/providers/splash/models/{ALIAS}"
+    assert admin_client.post(path + "/unload", json={}, headers=CSRF_HEADERS).status_code == 200 and not engine.on
+    assert admin_client.post(path + "/load", json={}, headers=CSRF_HEADERS).status_code == 200 and engine.on
+    engine.on, engine.error = False, "起動しませんでした"
+    with pytest.raises(provider_adapters.ProviderError):
         asyncio.run(provider_adapters.load_model("splash", ALIAS))
-    with pytest.raises(provider_adapters.ProviderError, match="登録されていません"):
-        asyncio.run(provider_adapters.unload_model("splash", "other"))
 
 
-def test_splash_is_a_selectable_default_runtime(engine, host, admin_client, monkeypatch):
+def test_splash_is_a_selectable_default_runtime(engine, admin_client, monkeypatch):
+    """目的: 既定のランタイムに選べ、「自動」と内部の仕事が Splash へ流れること。AMD の GPU の設定を触らないこと。登録しただけでは既定を変えないこと。"""
     from app.models_mgmt import amd_gpu
 
     monkeypatch.setattr(amd_gpu, "apply_profile", lambda *a, **k: pytest.fail("AMD の GPU の設定を触った"))
-    assert runtime_policy.get_policy().selected_runtime == "splash"        # Splash だけの Mac の初期値
-    monkeypatch.setattr(gateway, "resolve_instance", lambda *a, **k: {"alias": "here", "port": 1})
-    runtime_policy.save_policy(runtime_policy.RuntimePolicy(selected_runtime="llama.cpp"))
-    assert gateway.settle_auto("auto") == "auto"
+    assert runtime_policy.get_policy().selected_runtime != "splash"
     saved = admin_client.put("/api/v1/models/runtime-policy", json={"selected_runtime": "splash", "selected_backend": ""}, headers=CSRF_HEADERS)
     assert saved.status_code == 200, saved.text
     option = next(r for r in saved.json()["runtimes"] if r["id"] == "splash")
     assert option["selected"] and option["installed"] and option["running"]
-    assert {"runtime": "splash", "alias": ALIAS, "name": "Some-Model", "ready": True} in saved.json()["startup_models"]
-    assert gateway.settle_auto("auto") == ALIAS and gateway.settle_auto("named") == "named"
-    from app.models_mgmt import ai_gateway
-
+    assert any(row["runtime"] == "splash" and row["alias"] == ALIAS for row in saved.json()["startup_models"])
+    assert gateway.resolve_instance("auto")["alias"] == ALIAS
     assert asyncio.run(ai_gateway.resolve_ai_target("text.generate")).model == ALIAS
-    with pytest.raises(ai_gateway.AITargetUnavailable, match="画像"):
+    with pytest.raises(ai_gateway.AITargetUnavailable):
         asyncio.run(ai_gateway.resolve_ai_target("vision.analyze"))
 
 
-@pytest.mark.parametrize("change", ["linux", "another-machine", "untrusted", "not-mac"])
-def test_nothing_is_added_elsewhere(engine, host, monkeypatch, change):
-    if change == "linux":
-        host.has_login_services = False
-    elif change == "untrusted":
-        monkeypatch.setattr(nodes, "is_hand", lambda n: False)
-    else:
-        patch = {"base_url": "http://192.0.2.7:1/v1"} if change == "another-machine" else {"kind": "linux"}
-        monkeypatch.setattr(nodes, "list_nodes", lambda: [{**engine, **patch}])
-    assert splash.node() is None and splash.model() is None and _rows() == []
-    assert asyncio.run(provider_adapters.list_models("splash")) == []
-    assert all(r["id"] != "splash" for r in asyncio.run(runtime_policy.environment())["runtimes"])
-    with pytest.raises(ValueError):
-        asyncio.run(runtime_policy.apply_selection(runtime_policy.RuntimePolicy(selected_runtime="splash")))
+def test_settings_offer_every_value_and_the_saved_ones(engine, admin_client):
+    """目的: 個別設定の欄が、起動の引数すべてを持ち、保存した値で起動の引数が変わること。形の違う値は入口で断ること。"""
+    block = runtime_settings.api_payload()["runtimes"]["splash"]
+    keys = json.dumps(block)
+    for key in ("max_memory", "max_num_seqs", "idle_release", "max_cache_disk", "max_cache_disk_writes", "ple_memory", "language_only", "lora", "port"):
+        assert f'"{key}"' in keys, key
+    engine.on = False
+    body = {"alias": ALIAS, "model": MODEL, "port": 18080, "max_memory": "12G", "idle_release": "2h"}
+    saved = admin_client.put(f"{INSTANCES}/{ALIAS}", json=body, headers=CSRF_HEADERS)
+    assert saved.status_code == 200, saved.text
+    assert splash._read()[ALIAS]["max_memory"] == "12G" and splash._read()[ALIAS]["idle_release"] == "2h"
+    assert admin_client.put(f"{INSTANCES}/{ALIAS}", json={**body, "max_memory": "x"}, headers=CSRF_HEADERS).status_code == 422
+    assert admin_client.post(f"{INSTANCES}/{ALIAS}/delete", headers=CSRF_HEADERS).status_code == 200 and splash.list_instances() == []
+
+
+@pytest.mark.parametrize(("status", "state"), [
+    ({"waiting": 0, "active": 1}, splash.ANSWERING), ({"waiting": 1}, splash.ANSWERING), ({"ready": True}, splash.IDLE), ({}, splash.UNREADABLE)])
+def test_occupancy_never_guesses(engine, status, state):
+    """目的: 載せ替えのために止めてよいかを、読めないときに「空いている」としないこと。"""
+    engine.status = status
+    assert asyncio.run(splash.occupancy()) == state
+    engine.on = False
+    assert asyncio.run(splash.occupancy()) == ""
 
 
 def test_status_reads_only_what_the_screen_needs():
+    """目的: /status の形が欠けていても落ちず、要る値だけを取り出すこと。"""
     body = {"ready": True, "maximum_context_tokens": 8, "admission": {"waiting": 2}, "memory_actual": {"current_bytes": 3},
             "memory_governor": {"limit_bytes": 4}, "weights": {"idle_release_seconds": 600, "released": True},
             "scheduler": {"queued": 1, "prefilling": 1, "decoding": 2, "replans": 9}}
-    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "active": 4, "context": 8, "memory_bytes": 3, "memory_limit_bytes": 4,
-                                         "idle_release_seconds": 600, "released": True}
+    assert splash.parse_status(body) == {"ready": True, "waiting": 2, "active": 4, "context": 8, "memory_bytes": 3, "memory_limit_bytes": 4, "released": True}
     assert splash.parse_status({"weights": []})["ready"] is False and splash.parse_status("x") == {}
 
 
-def test_mac_service_control_only_touches_controldeck_parts(monkeypatch, tmp_path):
-    agents = tmp_path / "Library" / "LaunchAgents"
-    agents.mkdir(parents=True)
-    (agents / "com.controldeck.llm.plist").write_text("x")
-    state, calls = {"loaded": False, "disabled": True}, []
-    real = macos._agent
+# ---- 前の形からの移行・ほかの OS -------------------------------------------------------------------
 
-    def agent(name):
-        domain, label, _ = real(name)
-        return domain, label, agents / f"{label}.plist"
-
-    def run(*argv, timeout=5.0):
-        verb, label = argv[1], '"com.controldeck.llm"'
-        if verb == "print":
-            return (0, "\tpid = 42\n") if state["loaded"] else (113, "")
-        if verb == "print-disabled":
-            return 0, f'{label} => {"disabled" if state["disabled"] else "enabled"}'
-        calls.append(verb)
-        if verb in ("enable", "disable"):
-            state["disabled"] = verb == "disable"
-        else:
-            state["loaded"] = verb == "bootstrap"
-        return 0, ""
-
-    monkeypatch.setattr(macos, "_agent", agent)
-    monkeypatch.setattr(macos, "_run", run)
-    monkeypatch.setattr(macos, "_isolated", lambda: False)
-    mac = macos.MacPlatform()
-    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": False, "pid": None, "autostart": False, "unknown": False}
-    assert mac.login_service_run("llm", True) == (True, "")
-    assert calls == ["enable", "bootstrap", "disable"]        # 今だけ動かし、自動起動は切のまま
-    assert mac.login_service("llm") == {"installed": True, "operable": True, "running": True, "pid": 42, "autostart": False, "unknown": False}
-    assert mac.login_service_autostart("llm", True) == (True, "") and mac.login_service("llm")["autostart"]
-    assert mac.login_service_run("llm", False) == (True, "") and mac.login_service("llm")["autostart"]
-    assert mac.login_service_run("llm", True) == (True, "")
-    monkeypatch.setattr(macos, "_isolated", lambda: True)
-    assert mac.login_service_run("llm", False)[0] is False and mac.login_service("llm")["running"]
-    monkeypatch.setattr(macos, "_isolated", lambda: False)
-    assert mac.login_service("other")["installed"] is False and mac.login_service_run("other", True)[0] is False
-    for bad in ("../x", "com.apple.x", "", "A"):
-        with pytest.raises(ValueError):
-            real(bad)
+@pytest.fixture()
+def old_node(host, monkeypatch):
+    """前の形の登録（この Mac の中の口で、手元のモデルの名前を持つ「手元のノード」）。"""
+    made = {"id": "n1", "name": "Mac mini Splash", "base_url": "http://127.0.0.1:18080/v1", "kind": "mac", "trust": "home_lan", "enabled": True,
+            "slots": 2, "models": [MODEL]}
+    rows, deleted = [made], []
+    monkeypatch.setattr(nodes, "list_nodes", lambda: list(rows))
+    monkeypatch.setattr(nodes, "is_hand", lambda node: node.get("trust") == "home_lan")
+    monkeypatch.setattr(nodes, "delete", lambda node_id: (deleted.append(node_id), rows.clear()))
+    return SimpleNamespace(row=made, rows=rows, deleted=deleted)
 
 
-def test_the_gpu_of_a_mac_is_read_without_extra_tools(monkeypatch):
-    stats = {"Device Utilization %": 33, "In use system memory": 1234}
-    monkeypatch.setattr(macos.smc, "sensors", type("S", (), {"hottest": staticmethod(lambda places: {macos.smc.GPU: 47.5}[places])}))
-    monkeypatch.setattr(macos, "_run", lambda *a, **k: (0, plistlib.dumps([{"model": "Apple GPU X", "PerformanceStatistics": stats}]).decode()))
-    sample = macos.MacPlatform().gpu()
-    assert (sample["name"], sample["utilization_percent"], sample["vram_used_bytes"]) == ("Apple GPU X", 33, 1234)
-    assert sample["vram_total_bytes"] > 0 and sample["temperature_c"] == 47.5
-    for broken in ((1, ""), (0, "junk"), (0, plistlib.dumps([]).decode())):
-        monkeypatch.setattr(macos, "_run", lambda *a, _b=broken, **k: _b)
-        assert macos.MacPlatform().gpu() is None
+def test_the_old_registration_is_moved_once(old_node):
+    """目的: 前の形の登録を、同じポート・同時の数・使っていた LoRA で新しい登録へ移し、「別の機械」の一覧から消すこと。2 回目は何もしないこと。"""
+    runtime_policy.save_policy(runtime_policy.RuntimePolicy(selected_runtime="mlx", preferred_models={"splash": MODEL, "mlx": "g"}))
+    assert splash.adopt_node() == ALIAS and old_node.deleted == ["n1"]
+    item, = splash.list_instances()
+    assert (item["alias"], item["port"], item["max_num_seqs"], item["lora"]) == (ALIAS, 18080, 2, LORA)
+    policy = runtime_policy.get_policy()
+    assert (policy.selected_runtime, policy.preferred_models) == ("mlx", {"splash": ALIAS, "mlx": "g"})      # 選んだ既定は変えない
+    assert splash.adopt_node() == "" and len(splash.list_instances()) == 1
 
 
-def test_starting_another_large_model_stops_splash_unless_it_is_answering(engine, host, monkeypatch):
-    """目的: Strata などを載せる前に Splash を止め、2 つの大きなモデルを同時に載せないこと。答えている途中なら断ること。
+def test_a_really_saved_node_is_moved_out_of_the_list(host, mocks):  # noqa: F811
+    """目的: 本物の登録の形（nodes.json・健康確認で知ったモデル名）でも移り、ノードの一覧が空になること。偽の推論サーバーをノードとして登録して見る。"""
+    from urllib.parse import urlsplit
+
+    mock = mocks(models=(MODEL,))
+    node = nodes.create(name="Mac mini Splash", base_url=mock.url, api_key="old-key", kind="mac", trust="home_lan", trust_ack=True, slots=2)
+    asyncio.run(nodes.probe(node))
+    assert nodes.get(node["id"])["models"] == [MODEL]
+    assert splash.adopt_node() == ALIAS
+    assert nodes.list_nodes() == [] and splash._read()[ALIAS]["port"] == urlsplit(mock.url).port and splash.server_key() != "old-key"
+
+
+def test_a_splash_that_was_the_unsaved_default_stays_the_default(old_node):
+    """目的: 既定を選んだことの無い環境では、前の形の既定（Splash）が移行の後も続くこと。"""
+    assert splash.adopt_node() == ALIAS and runtime_policy.get_policy().selected_runtime == "splash"
+
+
+@pytest.mark.parametrize("change", ["linux", "another-machine", "untrusted", "not-mac", "unknown-model", "no-parts"])
+def test_other_registrations_are_left_alone(old_node, host, monkeypatch, change):
+    """目的: よその機械・手元と認めていない物・知らないモデルの登録を消さないこと。本体が見つからない間も残すこと。"""
+    patch = {"another-machine": {"base_url": "http://192.0.2.7:18080/v1"}, "untrusted": {"trust": "cloud"}, "not-mac": {"kind": "linux"},
+             "unknown-model": {"models": ["other"]}}.get(change, {})
+    old_node.rows[0] = {**old_node.row, **patch}
+    if change == "linux":
+        host.apple_silicon = False
+    if change == "no-parts":
+        monkeypatch.setattr(splash, "install_root", lambda: host.base / "nowhere")
+    assert splash.adopt_node() == "" and old_node.deleted == [] and splash._read() == {}
+
+
+def test_nothing_is_added_on_other_machines(host, admin_client):
+    """目的: Apple シリコンの Mac 以外では、選択肢にも一覧にも出ず、登録も既定にもできないこと。"""
+    host.apple_silicon = False
+    assert not splash.installed() and splash.registrable() == {"models": [], "loras": []} and _rows() == []
+    assert all(r["id"] != "splash" for r in asyncio.run(runtime_policy.environment())["runtimes"])
+    with pytest.raises(ValueError):
+        asyncio.run(runtime_policy.apply_selection(runtime_policy.RuntimePolicy(selected_runtime="splash")))
+    assert admin_client.post(INSTANCES, headers=CSRF_HEADERS, json={"alias": ALIAS, "model": MODEL, "port": 18080}).status_code == 422
+
+
+# ---- 載せ替え -------------------------------------------------------------------------------
+
+def test_starting_another_large_model_stops_splash_unless_it_is_answering(engine, monkeypatch):
+    """目的: Strata などを載せる前に Splash を止め、2 つの大きなモデルを同時に載せないこと。答えている途中・「アイドルで止めない」なら断ること。
     根拠: 32GB の Mac では、Splash と Strata のモデルは同時に載らない。"""
-    from app.models_mgmt import large_model_lifecycle, live_stats, llama
-    from app.platforms import host as machine
+    from app.models_mgmt import llama, model_turn
 
-    monkeypatch.setattr(machine, "unified_memory", True, raising=False)      # Splash のある機械（どの OS で試験しても同じ）
     async def nothing(*_a, **_k):
         return None
 
+    monkeypatch.setattr(machine, "unified_memory", True, raising=False)
+    monkeypatch.setattr(model_turn, "ANSWER_WAIT_SECONDS", 0.1)
+    monkeypatch.setattr(model_turn, "POLL_SECONDS", 0.02)
     monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
     monkeypatch.setattr(llama, "release_loaded_llms", nothing)
     with pytest.raises(RuntimeError, match="答えている途中"):        # engine_status の waiting=1
         asyncio.run(large_model_lifecycle.release_for("strata"))
-    assert host.state["running"]
-
-    async def idle():
-        return {"ready": True, "waiting": 0}
-
-    monkeypatch.setattr(splash, "engine_status", idle)
-    monkeypatch.setattr(live_stats, "snapshot", lambda _port: {**dict.fromkeys(
-        ("busy", "tokens_per_second", "tokens_per_second_single", "prefill_tokens_per_second", "prefilling"), 0), "phase": "idle"})
-    asyncio.run(large_model_lifecycle.release_for("splash"))
-    assert host.state["running"]                                      # 自分のためには止めない
+    assert engine.on
+    engine.status = {"ready": True, "waiting": 0}
+    real = splash._present
+    monkeypatch.setattr(splash, "_present", lambda alias, cfg: {**real(alias, cfg), "idle_exclude": True})
+    with pytest.raises(RuntimeError, match="アイドルで止めない"):
+        asyncio.run(large_model_lifecycle.release_for("strata"))
+    assert engine.on
+    monkeypatch.setattr(splash, "_present", real)
     asyncio.run(large_model_lifecycle.release_for("strata"))
-    assert not host.state["running"]
-
-
-def test_a_request_brings_splash_back_after_a_swap(engine, host, monkeypatch):
-    """目的: 載せ替えで止まった Splash へ要求が来たら、ほかを降ろしてから起動すること。止められない環境では触らないこと。"""
-    from app.models_mgmt import large_model_lifecycle
-
-    freed = []
-
-    async def release(runtime, **_k):
-        freed.append(runtime)
-
-    monkeypatch.setattr(large_model_lifecycle, "release_for", release)
-    assert asyncio.run(splash.ensure_ready(ALIAS)) is False           # 動いている
-    host.state["running"] = False
-    assert asyncio.run(splash.ensure_ready("other")) is False
-    assert asyncio.run(splash.ensure_ready(ALIAS)) is True and host.state["running"] and freed == ["splash"]
-    host.state.update(running=False, operable=False)
-    assert asyncio.run(splash.ensure_ready(ALIAS)) is False and freed == ["splash"]
+    assert not engine.on
 
 
 @pytest.mark.parametrize(("available", "stops"), [(1 << 40, []), (1, ["llama.cpp"])])
-def test_a_llama_model_stops_splash_only_when_memory_is_short(engine, host, monkeypatch, tmp_path, available, stops):
+def test_a_llama_model_stops_splash_only_when_memory_is_short(engine, monkeypatch, tmp_path, available, stops):
     """目的: 小さな llama.cpp のモデルは Splash と並べ、空きに収まらないときだけ Splash を降ろすこと。"""
-    from app.models_mgmt import large_model_lifecycle
-    from app.platforms import host as machine
     from app.platforms.base import Memory
 
     model = tmp_path / "m.gguf"
@@ -288,8 +542,46 @@ def test_a_llama_model_stops_splash_only_when_memory_is_short(engine, host, monk
     monkeypatch.setattr(large_model_lifecycle, "release_for", release)
     monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
     monkeypatch.setattr(large_model_lifecycle, "_wait_idle_requests", nothing)
-    monkeypatch.setattr(large_model_lifecycle, "_loaded_models", lambda: [])
+    monkeypatch.setattr(large_model_lifecycle, "_loaded_models", lambda: [("splash", splash.get_instance(ALIAS))])
     monkeypatch.setattr(machine, "memory", lambda: Memory(total=1 << 40, available=available), raising=False)
     monkeypatch.setattr(local_llm, "find", lambda _a: {"runtime": "llama.cpp", "loaded": False, "model_path": str(model)})
     asyncio.run(large_model_lifecycle.prepare_switch("m"))
     assert freed == stops
+
+
+# ---- Mac の常駐の状態・GPU（読むだけ） ------------------------------------------------------------
+
+def test_mac_service_state_only_reads_our_parts(monkeypatch, tmp_path):
+    """目的: 常駐の状態の読み取りが AONEXIS の部品の名前だけを受け、隔離した環境では操作できない物として見せること。"""
+    agents = tmp_path / "LaunchAgents"
+    agents.mkdir()
+    (agents / "com.controldeck.web.plist").write_text("x")
+    real = macos._agent
+
+    def run(*argv, timeout=5.0):
+        return (0, "\tpid = 42\n") if argv[1] == "print" else (0, '"com.controldeck.web" => disabled')
+
+    monkeypatch.setattr(macos, "_agent", lambda name: (*real(name)[:2], agents / f"{real(name)[1]}.plist"))
+    monkeypatch.setattr(macos, "_run", run)
+    monkeypatch.setattr(macos, "_isolated", lambda: False)
+    mac = macos.MacPlatform()
+    assert mac.login_service("web") == {"installed": True, "operable": True, "running": True, "pid": 42, "autostart": False, "unknown": False}
+    assert mac.login_service("other")["installed"] is False
+    monkeypatch.setattr(macos, "_isolated", lambda: True)
+    assert mac.login_service("web")["operable"] is False
+    for bad in ("../x", "com.apple.x", "", "A"):
+        with pytest.raises(ValueError):
+            real(bad)
+
+
+def test_the_gpu_of_a_mac_is_read_without_extra_tools(monkeypatch):
+    """目的: Mac の GPU の使用率・メモリー・温度を、追加の道具なしで読めること。読めなければ None。"""
+    stats = {"Device Utilization %": 33, "In use system memory": 1234}
+    monkeypatch.setattr(macos.smc, "sensors", type("S", (), {"hottest": staticmethod(lambda places: {macos.smc.GPU: 47.5}[places])}))
+    monkeypatch.setattr(macos, "_run", lambda *a, **k: (0, plistlib.dumps([{"model": "Apple GPU X", "PerformanceStatistics": stats}]).decode()))
+    sample = macos.MacPlatform().gpu()
+    assert (sample["name"], sample["utilization_percent"], sample["vram_used_bytes"]) == ("Apple GPU X", 33, 1234)
+    assert sample["vram_total_bytes"] > 0 and sample["temperature_c"] == 47.5
+    for broken in ((1, ""), (0, "junk"), (0, plistlib.dumps([]).decode())):
+        monkeypatch.setattr(macos, "_run", lambda *a, _b=broken, **k: _b)
+        assert macos.MacPlatform().gpu() is None

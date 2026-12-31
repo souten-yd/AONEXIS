@@ -128,6 +128,14 @@ async def lifespan(app: FastAPI):
     except Exception:  # noqa: BLE001 - 移行失敗で起動を止めない
         logger.exception("思考設定の移行に失敗しました")
 
+    from app.models_mgmt import splash
+
+    try:
+        if adopted := await asyncio.to_thread(splash.adopt_node):
+            logger.info("推論ノードとして登録していた Splash を、モデルの登録へ移しました: %s", adopted)
+    except Exception:  # noqa: BLE001 - 移行失敗で起動を止めない（次の起動でまた試す）
+        logger.exception("Splash の登録を移せませんでした")
+
     try:
         resource_broker.providers.register(llama_resource_provider())
     except ValueError:

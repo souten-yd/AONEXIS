@@ -266,30 +266,10 @@ def _stop_loaded_llms() -> list[str]:
     return stopped
 
 
-async def _stop_splash() -> list[str]:
-    """Splash も止める。large_model_lifecycle の一覧に無いのは意図（載せ替えは model_turn が別に扱う）なので、ここで足す。
-
-    注意の間は触らない: 使わなければ重みを自分で降ろし（released）、それが済んでいれば止めても空かない。"""
-    from app.models_mgmt import splash
-
-    item = await asyncio.to_thread(splash.model)
-    if not item or not item["loaded"] or not item["controllable"] or (await splash.engine_status()).get("released"):
-        return []
-    try:
-        await splash.set_running(str(item["alias"]), False)
-    except splash.SplashError as exc:
-        raise NotYet(f"Splash を止められませんでした（{exc}）") from exc
-    return [f"splash:{item['alias']}"]
-
-
 async def _cut_llm() -> str:
     global _cut_at
     _cut_at = time.time()          # 止める前に印を付ける（切れた会話が、すぐやり直しへ進めるように）
-    results = await asyncio.gather(asyncio.to_thread(_stop_loaded_llms), _stop_splash(), return_exceptions=True)
-    for result in results:
-        if isinstance(result, BaseException):
-            raise result
-    stopped = [name for names in results for name in names]
+    stopped = await asyncio.to_thread(_stop_loaded_llms)
     if not stopped:
         _cut_at = 0.0
         return "載っている LLM はありません"

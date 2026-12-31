@@ -5,7 +5,7 @@
     "id": "splash",
     "name": "Splash",
     "installed": true,
-    "notice": "1 つのモデルを常駐で動かします。今のモデルと自動起動は、モデルの一覧から開けます。モデルの入れ替えは AONEXIS からはできません",
+    "notice": "",
     "formats": [
      "gguf"
     ],
@@ -13,7 +13,7 @@
     "entries": [],
     "models": [],
     "download_root": "/Users/me/models",
-    "summary": "この Mac に常駐しているモデル"
+    "summary": "この Mac で取得済みのモデルを登録して動かす"
    },
    {
     "id": "strata",
@@ -1171,6 +1171,252 @@
     ],
     "endpoints": {
      "instances": "/api/v1/models/mlx/instances"
+    }
+   },
+   "splash": {
+    "sections": [
+     {
+      "id": "model",
+      "label": "モデル",
+      "fields": [
+       {
+        "id": "alias",
+        "label": "モデル名",
+        "type": "text",
+        "default": "",
+        "expert": false
+       },
+       {
+        "id": "model",
+        "label": "モデル",
+        "type": "select",
+        "default": "maker/Some-Model-35B-GGUF:UD-Q4_K_XL",
+        "expert": false,
+        "choices": [
+         "maker/Some-Model-35B-GGUF:UD-Q4_K_XL"
+        ],
+        "note": "Splash で取得済みの物から選ぶ",
+        "choice_labels": {
+         "maker/Some-Model-35B-GGUF:UD-Q4_K_XL": "Some-Model-35B · UD-Q4_K_XL"
+        }
+       },
+       {
+        "id": "lora",
+        "label": "追加の学習（LoRA）",
+        "type": "select",
+        "default": "",
+        "expert": false,
+        "choices": [
+         "",
+         "plain-words"
+        ],
+        "choice_labels": {
+         "": "使わない"
+        }
+       }
+      ]
+     },
+     {
+      "id": "parallel",
+      "label": "同時に処理する数",
+      "fields": [
+       {
+        "id": "max_num_seqs",
+        "label": "同時に処理する数",
+        "type": "int",
+        "default": 2,
+        "expert": false,
+        "min": 1,
+        "max": 8
+       }
+      ]
+     },
+     {
+      "id": "speed",
+      "label": "速さの調整",
+      "fields": [
+       {
+        "id": "max_memory",
+        "label": "使うメモリーの上限",
+        "type": "select",
+        "default": "16G",
+        "expert": false,
+        "choices": [
+         "auto",
+         "8G",
+         "12G",
+         "16G",
+         "20G"
+        ],
+        "note": "モデルと会話の記憶の合計。大きいほど速い",
+        "choice_labels": {
+         "8G": "8 GB",
+         "12G": "12 GB",
+         "16G": "16 GB",
+         "20G": "20 GB",
+         "0": "使わない",
+         "auto": "自動"
+        }
+       }
+      ]
+     },
+     {
+      "id": "launch",
+      "label": "起動",
+      "fields": [
+       {
+        "id": "on_demand_start",
+        "label": "呼ばれたら起動",
+        "type": "bool",
+        "default": true,
+        "expert": false
+       },
+       {
+        "id": "idle_exclude",
+        "label": "アイドルで止めない",
+        "type": "bool",
+        "default": false,
+        "expert": false,
+        "note": "空いた GPU をほかのモデルに明け渡さない"
+       },
+       {
+        "id": "auto_start",
+        "label": "自動起動",
+        "type": "bool",
+        "default": false,
+        "expert": false,
+        "note": "AONEXIS の起動時に立ち上げる"
+       }
+      ]
+     },
+     {
+      "id": "expert",
+      "label": "エキスパート",
+      "fields": [
+       {
+        "id": "idle_release",
+        "label": "使わないとき重みを降ろすまで",
+        "type": "select",
+        "default": "10m",
+        "expert": true,
+        "choices": [
+         "off",
+         "5m",
+         "10m",
+         "30m",
+         "1h"
+        ],
+        "choice_labels": {
+         "off": "降ろさない",
+         "5m": "5 分",
+         "10m": "10 分",
+         "30m": "30 分",
+         "1h": "1 時間"
+        }
+       },
+       {
+        "id": "max_cache_disk",
+        "label": "会話の記憶を SSD に置く量",
+        "type": "select",
+        "default": "16G",
+        "expert": true,
+        "choices": [
+         "0",
+         "auto",
+         "8G",
+         "16G",
+         "32G"
+        ],
+        "note": "鍵の会話に使うなら「使わない」にする",
+        "choice_labels": {
+         "8G": "8 GB",
+         "16G": "16 GB",
+         "32G": "32 GB",
+         "0": "使わない",
+         "auto": "自動"
+        }
+       },
+       {
+        "id": "max_cache_disk_writes",
+        "label": "1 日に SSD へ書く上限",
+        "type": "select",
+        "default": "50G",
+        "expert": true,
+        "choices": [
+         "0",
+         "20G",
+         "50G",
+         "100G",
+         "200G"
+        ],
+        "choice_labels": {
+         "20G": "20 GB",
+         "50G": "50 GB",
+         "100G": "100 GB",
+         "200G": "200 GB",
+         "0": "上限なし"
+        }
+       },
+       {
+        "id": "ple_memory",
+        "label": "大きな表に使うメモリー",
+        "type": "select",
+        "default": "auto",
+        "expert": true,
+        "choices": [
+         "auto",
+         "off",
+         "2G",
+         "4G",
+         "8G"
+        ],
+        "choice_labels": {
+         "2G": "2 GB",
+         "4G": "4 GB",
+         "8G": "8 GB",
+         "auto": "自動",
+         "off": "全部をメモリーに置く"
+        }
+       },
+       {
+        "id": "language_only",
+        "label": "文章だけで動かす",
+        "type": "bool",
+        "default": true,
+        "expert": true,
+        "note": "画像の部品を読み込まない。画像の部品が無いモデルは、いつも文章だけ"
+       },
+       {
+        "id": "port",
+        "label": "ポート",
+        "type": "int",
+        "default": 8100,
+        "expert": true,
+        "min": 8081,
+        "max": 65535
+       }
+      ]
+     }
+    ],
+    "always_on": [],
+    "save_keys": [
+     "alias",
+     "model",
+     "lora",
+     "port",
+     "max_num_seqs",
+     "max_memory",
+     "idle_release",
+     "max_cache_disk",
+     "max_cache_disk_writes",
+     "ple_memory",
+     "language_only",
+     "on_demand_start",
+     "idle_exclude",
+     "auto_start"
+    ],
+    "endpoints": {
+     "instances": "/api/v1/models/splash/instances"
     }
    }
   }

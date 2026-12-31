@@ -408,7 +408,7 @@ def key_store(deck: Deck) -> str:
 
 @probe("llm-node-registry", "llm-gw-api", "llm-node-gateway", "llm-node-egress")
 def gateway(deck: Deck) -> str:
-    """この Mac の中の推論サーバー（Splash と同じ形: 127.0.0.1・鍵あり・kind=mac）へ、ゲートウェイが振る。"""
+    """この Mac の中の推論サーバー（ノードとして登録した物: 127.0.0.1・鍵あり・kind=mac）へ、ゲートウェイが振る。"""
     deck.fake_node()
     need(deck.llm_key not in json.dumps(deck.ok("GET", "/inference-nodes")), "ノードの鍵を返しました")
     node = next(n for n in deck.ok("GET", "/inference-nodes")["nodes"] if n["name"] == "fake")
@@ -468,7 +468,7 @@ def workflow_llm(deck: Deck) -> str:
         ("llm.chat", {"base_url": f"http://127.0.0.1:{deck.port}{API}/llm/v1", "model": MODEL, "prompt": "試し"}),
         ("file.write", {"path": str(out), "content": "{{llm_chat.content}}"})])
     need(out.exists() and "偽の返事" in out.read_text(encoding="utf-8"),
-         f"登録したノード（Splash と同じ形）のモデルを Workflow の LLM ノードで使えません（{str(state.get('error') or state.get('status'))[:140]}）")
+         f"登録したノードのモデルを Workflow の LLM ノードで使えません（{str(state.get('error') or state.get('status'))[:140]}）")
     return "LLM のノードを持つ Workflow を流し、偽の LLM の返事がファイルに書かれた"
 
 

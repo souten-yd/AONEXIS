@@ -27,7 +27,6 @@ from fastapi import HTTPException
 from app.models_mgmt import gateway, large_model_lifecycle, llm_adapters, local_llm, mlx, runtime_catalog, runtime_settings, vram_gate
 from app.platforms.linux import LinuxPlatform
 from app.platforms.macos import MacPlatform
-from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
 from tests.test_model_turn import world  # noqa: F401 - fixture
 from tests.test_splash_runtime import engine, host  # noqa: F401 - fixture
 from tests.conftest import only_in
@@ -271,7 +270,7 @@ def test_key_goes_only_to_our_server(managed):
     key = mlx.server_key()
     assert gateway.internal_api_key("http://127.0.0.1:8100/v1", "caller-key") == key
     assert gateway._runtime_headers({"runtime": "mlx"}) == {"Authorization": f"Bearer {key}"}
-    assert gateway._runtime_headers({"runtime": "llama.cpp"}) == {} and mlx.key_for("http://192.0.2.1:8100/v1") == ""
+    assert gateway._runtime_headers({"runtime": "llama.cpp"}) == {} and gateway.internal_api_key("http://192.0.2.1:8100/v1", "caller-key") == "caller-key"
     assert gateway.internal_api_key("http://127.0.0.1:8101/v1", "caller-key") == "caller-key"
 
 
@@ -541,10 +540,10 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
 
     model, running = managed
     mlx.save_instance("m", model_path=str(model), port=8100)
-    state = {"loaded": False}
-    splash_target = ai_gateway.AITarget(base_url="http://127.0.0.1:18080/v1", model="s", gateway_managed=True)
-    monkeypatch.setattr(splash, "model", lambda: dict(state))
-    monkeypatch.setattr(ai_gateway, "_splash_target", lambda capability: splash_target)
+    state = {}
+    monkeypatch.setattr(splash, "installed", lambda: True)
+    monkeypatch.setattr(splash, "running", lambda: state or None)
+    monkeypatch.setattr(splash, "list_instances", lambda: [{"alias": "s", "loaded": bool(state), "vision": True, "base_url": "http://127.0.0.1:18080/v1"}])
     monkeypatch.setattr(ai_gateway, "_upstream", lambda: "")
     policy = SimpleNamespace(selected_runtime="splash", preferred_models={})
     monkeypatch.setattr("app.models_mgmt.runtime_policy.get_policy", lambda: policy)
@@ -573,7 +572,7 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
     monkeypatch.setattr(mlx, "list_instances", lambda: [{"alias": "m", "loaded": True, "vision": False, "base_url": "http://127.0.0.1:8100/v1"}])
     seen.clear()
     assert answers("vision.analyze") == "s" and seen == []      # 画像を読めないモデルには回さない
-    state["loaded"] = True
+    state["alias"] = "s"
     assert answers() == "s" and seen == []
 
 
@@ -583,7 +582,7 @@ def swap(world, managed, monkeypatch):  # noqa: F811
     import threading
     from types import SimpleNamespace
 
-    from app.models_mgmt import large_model_lifecycle, provider_adapters
+    from app.models_mgmt import large_model_lifecycle, provider_adapters, splash
 
     model, running = managed
     mlx.save_instance("m", model_path=str(model), port=8100)
@@ -615,8 +614,8 @@ def swap(world, managed, monkeypatch):  # noqa: F811
     for name, fake in (("start_instance", start), ("stop_instance", stop), ("health", health), ("log_tail", lambda *a: "")):
         monkeypatch.setattr(mlx, name, fake)
     only_in(monkeypatch, mlx.cr, "asyncio", sleep=lambda _seconds, *result, real=asyncio.sleep: real(min(_seconds, 0.02), *result))
-    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx})
-    monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running})
+    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx, "splash": splash})
+    monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running} if alias == "m" else splash.get_instance(alias))
     monkeypatch.setattr(provider_adapters, "_provider", provider)
     monkeypatch.setattr(provider_adapters, "_enforce_load_limit", nothing)
     monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kwargs: None)
@@ -797,7 +796,7 @@ def test_status_windows_do_not_wait_for_a_loading_model(swap, monkeypatch):
     loading, failed = asyncio.run(go())
     assert loading == ({"text.generate": (True, True), "vision.analyze": (True, True)}, {"text.generate": True, "vision.analyze": True},
                        {"released": False, "reason": "model_loading", "freed_bytes": 0})
-    assert failed[1] == {"text.generate": True, "vision.analyze": False} and failed[2]["reason"] == "runtime_not_gateway_managed"
+    assert failed[1] == {"text.generate": True, "vision.analyze": False} and failed[2]["released"] and failed[2]["reason"] == "released"
 
 
 def test_output_limit_leaves_room_for_the_prompt(managed):
@@ -827,7 +826,7 @@ def quiet_catalog(monkeypatch):
 
     monkeypatch.setattr(strata_live, "rows", lambda **kw: [])
     monkeypatch.setattr(maya_s, "catalog", lambda *a, **k: {"models": []}, raising=False)
-    monkeypatch.setattr(splash, "model", lambda: None)
+    monkeypatch.setattr(splash, "installed", lambda: False)
     monkeypatch.setattr(runtime_catalog, "_installed", lambda runtime: False)
     monkeypatch.setattr(model_fit, "machine", lambda: {"ram_total": 32 * GIB, "ram_available": 10 * GIB, "vram_total": 64 * GIB // 3, "vram_available": 0})
 

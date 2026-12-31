@@ -20,6 +20,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 
+from app.models_mgmt.container_runtime import PROCESS_RUNTIMES
 from app.platforms import host
 
 logger = logging.getLogger("control_deck.models_mgmt.vram_gate")
@@ -94,10 +95,10 @@ def required_bytes(runtime: str, cfg: dict, total: int | None) -> int:
         if not total:
             return 0
         return int(sly_radiance.gpu_utilization(float(cfg.get("gpu_memory_utilization") or 0.98)) * total)
-    if runtime == "mlx":
-        from app.models_mgmt import mlx
+    if runtime in PROCESS_RUNTIMES:
+        from app.models_mgmt import local_llm
 
-        return mlx.start_bytes(cfg)
+        return local_llm.module_for(runtime).start_bytes(cfg)
     headroom = max(int(cfg.get("gpu_headroom_mib") or 0), vram_margin_mib()) * 1024 * 1024
     return _path_bytes(Path(str(cfg.get("model_path") or ""))) + headroom
 
@@ -132,13 +133,6 @@ def holders() -> list[str]:
     from app.models_mgmt import large_model_lifecycle, llama
 
     names: list[str] = []
-    try:
-        from app.models_mgmt import splash
-
-        item = splash.model()
-        names += [f"splash:{item['name']}"] if item and item["loaded"] else []
-    except Exception:  # noqa: BLE001 - 説明のための調べものが起動の判断を止めない
-        logger.debug("Splash の状態を読めません", exc_info=True)
     try:
         names += [f"{runtime}:{item['alias']}" for runtime, item in large_model_lifecycle._loaded_models()]
     except Exception:  # noqa: BLE001 - 説明のための調べものが起動の判断を止めない

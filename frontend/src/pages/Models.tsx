@@ -27,7 +27,7 @@ import { RetrievalModelsPanel } from "../features/models/RetrievalModelsPanel";
 import { FrontierModelsGroup } from "../features/models/FrontierModelsPanel";
 import { RunpodCatalogPanel } from "../features/models/RunpodCatalogPanel";
 import { RadianceDetailSheet, RadianceRegisterPanel, useRadianceState } from "../features/models/RadiancePanel";
-import { SplashDetailSheet } from "../features/models/SplashPanel";
+import { SplashDetailSheet, SplashRegisterPanel } from "../features/models/SplashPanel";
 import { MlxDetailSheet, MlxRegisterPanel } from "../features/models/MlxPanel";
 import { SlyRadianceDetailSheet, SlyRadianceRegisterPanel, useSlyRadianceState } from "../features/models/SlyRadiancePanel";
 import { MayaSDetailSheet, useMayaStatus } from "../features/models/MayaSModelPanel";
@@ -56,10 +56,6 @@ interface Model {
   ablate_on?: boolean;
   /** どのランタイムが載せるモデルか。一覧の印と操作先の振り分けに使う。 */
   runtime?: LocalRuntime;
-  /** 登録を画面から消せない（Mac の常駐が持つモデル）。 */
-  fixed?: boolean;
-  /** 起動・停止を画面からできない。 */
-  locked?: boolean;
   /** ROCm 10 / Vulkan のような、そのランタイム内でのビルド種別。 */
   backend_label?: string;
   port?: number;
@@ -287,7 +283,7 @@ export default function ModelsPage() {
   const [radianceDetail, setRadianceDetail] = useState<string | null>(null);
   const [slyDetail, setSlyDetail] = useState<string | null>(null);
   const [mlxDetail, setMlxDetail] = useState<string | null>(null);
-  const [splashDetail, setSplashDetail] = useState(false);
+  const [splashDetail, setSplashDetail] = useState<string | null>(null);
   const [mayaDetail, setMayaDetail] = useState(false);
   const [mayaModel, setMayaModel] = useState<{ alias: string; title: string; update?: { gb: number; setupId: string; folder: string } } | null>(null);
   const [registerOpen, setRegisterOpen] = useState(false);
@@ -321,7 +317,6 @@ export default function ModelsPage() {
             ablate_on: (m.details.ablate as { available?: boolean; default?: boolean } | undefined)?.available === true
               && (m.details.ablate as { default?: boolean }).default === true,
             runtime, backend_label: String(m.details.backend_label ?? ""),
-            fixed: runtime === "splash", locked: m.details.controllable === false,
             port: typeof m.details.port === "number" ? m.details.port : undefined,
             update_available: m.details.update_available === true,
             update_gb: typeof m.details.update_gb === "number" ? m.details.update_gb : undefined,
@@ -384,9 +379,9 @@ export default function ModelsPage() {
         return file ? { ok: true, gguf_deleted: (r.deleted_files ?? 0) > 0, reason: `モデルのファイル ${r.deleted_files ?? 0} 個を削除` }
           : { ok: true, gguf_deleted: false, reason: "Mayaのモデルファイルは保持" };
       }
-      if (runtime === "strata") {
-        await api<{ model_files_deleted?: boolean }>(`/models/strata/instances/${encodeURIComponent(alias)}/delete`, { method: "POST", json: {} });
-        return { ok: true, gguf_deleted: false, reason: "Strataモデルファイルは保持" };
+      if (runtime === "strata" || runtime === "splash") {
+        await api(`/models/${runtime}/instances/${encodeURIComponent(alias)}/delete`, { method: "POST", json: {} });
+        return { ok: true, gguf_deleted: false, reason: `${RUNTIME_LABEL[runtime]}のモデルファイルは保持` };
       }
       return deleteLlamaInstance(alias, file);
     },
@@ -426,7 +421,7 @@ export default function ModelsPage() {
         }
         return;
       }
-      if (provider === "radiance" || provider === "sly-radiance" || provider === "mlx") {
+      if (provider === "radiance" || provider === "sly-radiance" || provider === "mlx" || provider === "splash") {
         const label = RUNTIME_LABEL[provider];
         if (action === "load") {
           const started = await api<{ job_id: string }>(
@@ -474,7 +469,7 @@ export default function ModelsPage() {
       else if (runtime === "radiance") setRadianceDetail(id);
       else if (runtime === "sly-radiance") setSlyDetail(id);
       else if (runtime === "mlx") setMlxDetail(id);
-      else if (runtime === "splash") setSplashDetail(true);
+      else if (runtime === "splash") setSplashDetail(id);
       else if (runtime === "maya-s" && id === "maya-s") setMayaDetail(true);
       else if (runtime === "maya-s") setMayaModel({ alias: id, title: m.display_name || id,
         update: m.update_available && m.setup_id && m.folder ? { gb: m.update_gb ?? 0, setupId: m.setup_id, folder: m.folder } : undefined });
@@ -536,8 +531,6 @@ export default function ModelsPage() {
                m.quantization, m.size ? gb(m.size) : "",
                m.loaded && m.vram ? `VRAM ${gb(m.vram)}` : ""].filter(Boolean).map(nowrap).join(" · ")}
           </p>
-          {runtime === "splash" && !m.locked && <p className="mt-0.5 text-[11px] text-zinc-500">
-            {m.loaded ? "止めても、次に使うと起動します" : "次に使うと起動します"}</p>}
         </button>
         {can("workflows.edit") && (
           <>
@@ -553,7 +546,7 @@ export default function ModelsPage() {
             ) : (() => {
               const label = acting === id ? (m.loaded ? "停止中..." : "ロード中...") : (m.loaded ? "アンロード" : "ロード");
               return (
-                <button disabled={acting === id || m.locked} aria-label={label} title={label}
+                <button disabled={acting === id} aria-label={label} title={label}
                   onClick={() => act(id, m.loaded ? "unload" : "load", shared ? endpoint!.running_alias : "", runtime)}
                   className={`cd-icon-button relative flex h-10 min-w-10 shrink-0 items-center justify-center gap-1.5 rounded-full text-xs font-semibold transition-colors disabled:cursor-wait disabled:opacity-60 sm:px-3.5 ${m.loaded
                     ? "bg-zinc-100 text-zinc-700 hover:bg-zinc-200 dark:bg-zinc-800 dark:text-zinc-200 dark:hover:bg-zinc-700"
@@ -581,8 +574,8 @@ export default function ModelsPage() {
                     ? [{ label: "上へ移動", onSelect: () => move(m, -1) }, { label: "下へ移動", onSelect: () => move(m, 1) }] : []),
                   // 複製はエンドポイント共有が前提の機能なので llama.cpp だけ。
                   ...(isLlama ? [{ label: "複製", onSelect: () => setDuplicating(id) }] : []),
-                  ...(m.fixed ? [] : [{ label: "削除", danger: true, separated: true,
-                    onSelect: () => setLocalDeleting({ alias: id, runtime }) }]),
+                  { label: "削除", danger: true, separated: true,
+                    onSelect: () => setLocalDeleting({ alias: id, runtime }) },
                 ]}
               />
             ) : null}
@@ -693,15 +686,15 @@ export default function ModelsPage() {
       {radianceDetail && <RadianceDetailSheet alias={radianceDetail} onClose={() => setRadianceDetail(null)} />}
       {slyDetail && <SlyRadianceDetailSheet alias={slyDetail} onClose={() => setSlyDetail(null)} />}
       {mlxDetail && <MlxDetailSheet alias={mlxDetail} onClose={() => setMlxDetail(null)} />}
-      {splashDetail && <SplashDetailSheet onClose={() => setSplashDetail(false)} />}
+      {splashDetail && <SplashDetailSheet alias={splashDetail} onClose={() => setSplashDetail(null)} />}
       {mayaDetail && <MayaSDetailSheet onClose={() => setMayaDetail(false)} />}
       {mayaModel && <MayaModelSheet alias={mayaModel.alias} title={mayaModel.title} update={mayaModel.update} onClose={() => setMayaModel(null)} />}
-      {registerOpen && <ModelRegisterSheet onClose={() => { setRegisterOpen(false); refresh(); }}
-        onOpenSplash={() => { setRegisterOpen(false); setSplashDetail(true); }} />}
+      {registerOpen && <ModelRegisterSheet onClose={() => { setRegisterOpen(false); refresh(); }} />}
       {localDeleting && (
         <ConfirmDialog
           title={`「${localDeleting.alias}」を削除しますか？`}
           message={localDeleting.runtime === "strata" ? "Strataモデル登録だけを削除します。ダウンロードしたモデル本体は保持します。"
+            : localDeleting.runtime === "splash" ? "Splash のモデル登録だけを削除します。モデルのファイルは消さないので、もう一度登録できます。"
             : localDeleting.runtime === "maya-s" ? "Mayaのモデル登録だけを削除します。モデルのファイルは消しません。" : `${RUNTIME_LABEL[localDeleting.runtime]} のモデル設定と systemd unit を削除します。`}
           confirmLabel="削除する"
           danger
@@ -717,7 +710,7 @@ export default function ModelsPage() {
               </span>
             </span>
           </label>}
-          {localDeleting.runtime !== "strata" && localDeleting.runtime !== "maya-s" && <label className="mt-2 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/60 px-3 py-2.5 dark:border-red-900 dark:bg-red-950/20">
+          {!["strata", "splash", "maya-s"].includes(localDeleting.runtime) && <label className="mt-2 flex items-start gap-2 rounded-xl border border-red-200 bg-red-50/60 px-3 py-2.5 dark:border-red-900 dark:bg-red-950/20">
             <input type="checkbox" checked={deleteFile} onChange={(e) => setDeleteFile(e.target.checked)} className="mt-0.5 h-4 w-4 shrink-0" />
             <span className="text-xs">GGUF ファイル本体も削除する
               <span className="block text-[11px] text-zinc-500">
@@ -1490,14 +1483,14 @@ function EmbedRerankPanel() {
 }
 
 /** Register only models explicitly requested by the user. */
-function ModelRegisterSheet({ onClose, onOpenSplash }: { onClose: () => void; onOpenSplash: () => void }) {
+function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
   const [chosen, setChosen] = useState<LocalRuntime | null>(null);
   // OS ごとに中身の変わる機械（Mac）は、並び・案内・使えない理由を backend の目録が持つ。ほかは下の決まった並び
   const { data: catalog, isLoading: catalogLoading } = useQuery({ queryKey: ["runtime-catalog"], queryFn: getRuntimeCatalog, staleTime: 60_000 });
   const mac = useIsMac();
   const served = (catalog?.runtimes ?? []).filter((block) => block.summary || block.unavailable)
     .map((block) => ({ ...block, choice: ({ llama: "llama.cpp", maya: "maya-s" }[block.id] ?? block.id) as LocalRuntime }));
-  // Mac は導入済みのランタイムから開く（Splash はモデルを足せないので除く）。無ければ MLX
+  // Mac は導入済みのランタイムから開く（Splash は手元のモデルを登録するだけで、目録が無いので除く）。無ければ MLX
   const runtime: LocalRuntime = chosen ?? (served.length
     ? served.find((block) => block.installed && !block.unavailable && block.id !== "splash")?.choice ?? "mlx" : "llama.cpp");
   const current = served.find((block) => block.choice === runtime);
@@ -1543,13 +1536,7 @@ function ModelRegisterSheet({ onClose, onOpenSplash }: { onClose: () => void; on
           {served.filter((block) => block.unavailable).map((block) => <p key={block.id}>{block.name}: {block.unavailable}</p>)}
         </div>
       )}
-      {runtime === "splash" && (
-        <div className="space-y-3 rounded-xl border border-zinc-200 p-3 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-300">
-          <p>{current?.notice}</p>
-          {current?.installed && <button type="button" onClick={onOpenSplash}
-            className="min-h-11 rounded-xl border border-zinc-300 px-4 text-sm dark:border-zinc-700">今の Splash の設定を開く</button>}
-        </div>
-      )}
+      {runtime === "splash" && <SplashRegisterPanel onDone={onClose} />}
       {runtime === "mlx" && <MlxRegisterPanel onDone={onClose} />}
       {runtime === "radiance" && slyState?.runtime.installed && (() => {
         const useSly = slyChosen ?? true;

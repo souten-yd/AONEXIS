@@ -99,8 +99,10 @@ def _inventory(roots: tuple[Path, ...], visit: Callable[[Path, int], None] | Non
     return digest.hexdigest(), files
 
 
-def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict | None = None) -> dict:
-    """Reuse the inspection only for an unchanged registration input. Do not move caller-owned files."""
+def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict | None = None, names: dict[Path, str] | None = None) -> dict:
+    """Reuse the inspection only for an unchanged registration input. Do not move caller-owned files.
+
+    names: the real name of a file stored under another one (Hugging Face cache blobs have no extension, and the extension picks the check)."""
     try:
         if hasattr(os, "O_PATH") and not Path("/proc/self/fd").is_dir():
             raise RegistrationScanError("安全なフォルダ検査には /proc が必要です")
@@ -117,7 +119,7 @@ def check_registration(roots: tuple[Path, ...], *, source: str, previous: dict |
         def inspect(path: Path, fd: int) -> None:
             # Without a re-openable descriptor (macOS) the name is read; the inventories around the scan catch a swap.
             stable = Path(host.pinned_path(fd) or path)
-            results.append(malware_scan.scan_file(stable, label=path.name, clamav_timeout=10))
+            results.append(malware_scan.scan_file(stable, label=(names or {}).get(path, path.name), clamav_timeout=10))
             result = results[-1]
             result.path = str(path)
             if any(f.rule in INCOMPLETE_RULES for f in result.findings):
