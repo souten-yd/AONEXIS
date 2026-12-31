@@ -52,7 +52,7 @@
 | Remote（`remote`） | `/remote` | 11 | 22 | 5 | 2 | 0 | 1 |
 | System（`system`） | `/system` | 5 | 11 | 18 | 1 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 21 | 7 | 0 | 1 | 3 |
-| AONEXIS の更新・保守（`self-update`） | - | 15 | 42 | 133 | 0 | 10 | 28 |
+| AONEXIS の更新・保守（`self-update`） | - | 15 | 44 | 133 | 0 | 10 | 28 |
 | 控えと交代（`standby`） | - | 15 | 14 | 6 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 44 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 61 | 0 | 9 | 53 |
@@ -69,7 +69,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 29 | 5 | 0 | 6 | 3 |
+| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 27 | 5 | 0 | 6 | 3 |
 | 外への取得（Web 収集）（`web-egress`） | - | 16 | 23 | 19 | 0 | 3 | 13 |
 
 ## 機能ごと
@@ -359,7 +359,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。本体の更新・バックアップ・watchdog・承認・開発の関門（dev-check・サンドボックス）
 
 - API（15 本）: `/system/approvals`（2）、`/system/backup`（1）、`/system/backups`（5）、`/system/control-deck-update`（5）、`/system/platform`（1）、`/system/self-status`（1）
-- ファイル（42 件）: `backend/app/database/`（7）、`backend/app/maintenance/`（33）、`frontend/src/features/approvals/`（1）、`frontend/src/features/settings/`（1）
+- ファイル（44 件）: `backend/app/`（2）、`backend/app/database/`（7）、`backend/app/maintenance/`（33）、`frontend/src/features/approvals/`（1）、`frontend/src/features/settings/`（1）
 - 試験（backend 133 件）: `test_access_management.py`、`test_addon_inbox.py`、`test_alerts.py`、`test_android_sdk.py`、`test_aonexis_name.py`、`test_approvals.py`、`test_apps_api.py`、`test_assistant_github.py`、`test_assistant_image_sources.py`、`test_audit_aggregation.py`、`test_auth.py`、`test_auto_projects.py`、`test_auto_update.py`、`test_backup_external.py`、`test_board_auto.py`、`test_board_pitfalls.py`、`test_bootstrap_retired_app.py`、`test_box_playwright.py`、`test_change_policy.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_box.py`、`test_commander_team_t2b.py`、`test_commander_team_t3c.py`、`test_commander_teams.py`、`test_commander_workdir.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_companion_noesis.py`、`test_companion_saves.py`、`test_companion_usb.py`、`test_companion_voice.py`、`test_container_runtime_routes.py`、`test_context_budget.py`、`test_control_deck_self_update.py`、`test_credential_security.py`、`test_database_runtime.py`、`test_dev_check.py`、`test_dev_metrics.py`、`test_dev_workspace_adopt.py`、`test_dev_workspace_devices.py`、`test_dev_workspace_merge.py`、`test_dev_workspace_persist.py`、`test_dev_workspace_targets.py`、`test_dev_workspace_visual_override.py`、`test_dev_workspaces.py`、`test_devices_usb.py`、`test_egress_proxy_lifecycle.py`、`test_fan_plant.py`、`test_feature_auto_update.py`、`test_files_api.py`、`test_files_moved_stores.py`、`test_frame_proxy_loop_safety.py`、`test_git_merge_driver.py`、`test_github_api.py`、`test_guard_opencode_box.py`、`test_home_notice.py`、`test_home_summary.py`、`test_interrupted_work.py`、`test_jobs_persistence.py`、`test_knowledge_upload.py`、`test_lab_mcp_tools.py`、`test_leftovers_and_room.py`、`test_mac_sandbox.py`、`test_machine_tools.py`、`test_macos_ops_tools.py`、`test_macos_self_update.py`、`test_maintenance.py`、`test_memory_guard.py`、`test_migrations.py`、`test_mirror_llm_upstream.py`、`test_model_download_progress.py`、`test_nexarch_dogfood_20261205.py`、`test_nexarch_inputs_20261205.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_node_pair.py`、`test_node_status.py`、`test_node_wake_homehub.py`、`test_notify_events.py`、`test_opencode_box_git_worktree.py`、`test_opencode_oneshot.py`、`test_opencode_recovery.py`、`test_opencode_workspace_persist.py`、`test_ops_tools.py`、`test_os_scope.py`、`test_perf_diag_fixes.py`、`test_project_lab.py`、`test_project_tmp_cleanup.py`、`test_project_view_websocket.py`、`test_release_check.py`、`test_remote_desktop_toggle.py`、`test_runpod.py`、`test_runpod_lifecycle.py`、`test_rustxng.py`、`test_sandbox_gateway.py`、`test_scope_audit_names.py`、`test_session_lifetime.py`、`test_shutdown_hang.py`、`test_signal_origin.py`、`test_skill_checks.py`、`test_skill_delivery.py`、`test_skill_scan.py`、`test_skill_serve.py`、`test_skill_watch.py`、`test_sqlite_sync.py`、`test_stalled_chat_jobs.py`、`test_standby_leftover.py`、`test_terminal_automation_clock.py`、`test_test_catalog.py`、`test_test_catalog_preserve.py`、`test_testharness.py`、`test_testledger.py`、`test_totp.py`、`test_totp_policy.py`、`test_ui_check.py`、`test_visual_review.py`、`test_visual_review_in_box.py`、`test_watchdog_liveness.py`、`test_web_push.py`、`test_web_robots_setting.py`、`test_work_box.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_events.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_runner.py`、`test_workflow_state.py`、`test_workspace_lab.py`、`test_workspace_media.py`
 - 資料: `docs/ISSUES.md`、`docs/POLICY-autonomous-development.md`、`docs/ROADMAP.md`、`docs/design-test-harness.md`、`docs/development-release-policy.md`、`docs/feature-boot-restore-20261018.md`、`docs/implementation-status.md`、`docs/requirements.md`、`docs/runbook-service-hangs.md`、`docs/test-catalog.md`
 - ルートマップ（28 本）: `llm-visual-review`、`work-box`、`mcp-ops`、`sbx-ops-level`、`nx-team-box`、`box-egress`、`skills-watch-egress`、`box-relay-cli`、`nx-team-box-outputs`、`nx-team-box-inputs`、`ext-assistant-github`、`skills-scan-box`、`skills-deliver-box`、`skills-deep-check`、`ext-release-update`、`sbx-lean-check`、`sbx-box-playwright`、`sbx-android-sdk`、`sbx-host-adb-stop`、`notify-disk`、`notify-backup`、`notify-update`、`sbx-relay-llm`、`sbx-relay-mcp`、`sbx-assistant-pod`、`sbx-lifecycle`、`sbx-usb-devices`、`sbx-usb-muxd`
@@ -487,7 +487,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 基盤。アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI
 
 - API（2 本）: `/health`（1）、`/meta`（1）
-- ファイル（29 件）: `backend/app/`（12）、`backend/app/models/`（1）、`backend/app/platforms/`（12）、`backend/app/schemas/`（4）
+- ファイル（27 件）: `backend/app/`（10）、`backend/app/models/`（1）、`backend/app/platforms/`（12）、`backend/app/schemas/`（4）
 - 試験（backend 5 件）: `test_addon_relay_tasks.py`、`test_elapsed.py`、`test_macos_documents.py`、`test_platform_owners.py`、`test_platform_tools.py`
 - 資料: `docs/HANDOFF-ai-commander.md`、`docs/PLAN-integrated-knowledge.md`、`docs/architecture.md`、`docs/implementation-plan.md`、`docs/research-model-catalog-20261128.md`、`docs/research-models-settings-ux-20261129.md`
 - ルートマップ（3 本）: `ui-browser`、`ui-api-core`、`addon-inbox`
