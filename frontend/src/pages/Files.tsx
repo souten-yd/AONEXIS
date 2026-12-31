@@ -221,6 +221,8 @@ export default function FilesPage() {
     return list;
   }, [path, activePreset]);
 
+  const copy = useMachineCopy(machine.id);       // hook は、下の早い return より前に（置き場が 0 件の機械でも、呼ぶ数を変えない）
+
   if (presets && presets.length === 0) {
     return (
       <div className="grid h-full place-items-center p-8 text-center text-sm text-zinc-400">
@@ -233,7 +235,6 @@ export default function FilesPage() {
     );
   }
 
-  const copy = useMachineCopy(machine.id);
   // 行のメニュー（狭い幅の一覧と PC の机が共に使う）
   const entryItems = (e: Entry) => [
                     ...(!e.is_dir

@@ -52,6 +52,25 @@ test("Files: 切り替えた直後の保存と削除は、その機械だけへ�
   expect(desk.refused).toEqual([]);
 });
 
+for (const width of [390, 1440]) {
+  test(`Files（${width}px）: 置き場が 1 つも無い機械を開いても画面は落ちず、案内が出て、手元へ戻れる`, async ({ page }) => {
+    const desk = new Desk();
+    desk.pc.bare = true;
+    const broken: string[] = [];
+    page.on("pageerror", (error) => broken.push(error.message));
+    await open(page, "/files?on=pc", desk, width, 800);              // 読み込みの途中（置き場がまだ分からない）から、0 件と分かる
+    await expect(page.getByText("推論PC のファイルアクセスが設定されていません。")).toBeVisible();
+    await place(page).selectOption({ label: "この機械 › 作業" });     // 0 件の案内から、置き場のある機械へ
+    await expect(page.getByText("notes.md").first()).toBeVisible();
+    await expect(page).not.toHaveURL(/on=pc/);
+    await page.goBack();                                             // 一覧から、0 件の機械へ
+    await expect(page.getByText("推論PC のファイルアクセスが設定されていません。")).toBeVisible();
+    expect(broken).toEqual([]);
+    expect(desk.writes("pc").concat(desk.writes(""))).toEqual([]);
+    await fits(page);
+  });
+}
+
 test("Files（PC の幅）: 消す先は、今開いている機械", async ({ page }) => {
   const desk = await open(page, "/files", undefined, 1440, 900);
   await expect(page.getByText("notes.md").first()).toBeVisible();

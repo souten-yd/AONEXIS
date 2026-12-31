@@ -20,14 +20,18 @@ export function recall(machine: string, kind: string): Seen | null {
   }
 }
 
+/** 書いたばかりの答え（同じ答えを書き直さないための控え）。答えの全体を指すので、覚える一覧と同じ数までしか持たない。 */
 const saved = new Map<string, unknown>();
+const MAX_SAVED = 32;
 
 /** 読めた一覧を覚える。同じ答えでは書き直さない（描き直しのたびに呼んでよい）。 */
 export function remember<T>(machine: string, kind: string, data: T | undefined, rows: (data: T) => SeenRow[]): void {
   if (!machine || data === undefined) return;
   const key = keyOf(machine, kind);
   if (saved.get(key) === data) return;
+  saved.delete(key);                                       // 入れ直して、新しい方へ
   saved.set(key, data);
+  for (const old of saved.keys()) { if (saved.size <= MAX_SAVED) break; saved.delete(old); }
   try {
     localStorage.setItem(key, JSON.stringify({ at: Date.now(), rows: rows(data).slice(0, MAX_ROWS) }));
     // 開いたフォルダの分だけ増えるので、古い物から捨てる
