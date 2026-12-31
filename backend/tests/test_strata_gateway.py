@@ -628,6 +628,14 @@ def test_mistral_flash_registration_and_explicit_launch(monkeypatch, tmp_path, m
     monkeypatch.setattr(flash, "start", launch)
     cfg = strata_gateway.save_instance("mf", family=flash.FAMILY, model=model, port=18097)
     assert cfg["vision"] == "off"
+    assert "--mmproj" not in flash.command("mf", cfg)
+    with pytest.raises(strata_gateway.StrataGatewayError):
+        strata_gateway.save_instance("mf2", family=flash.FAMILY, model=model, port=18098, vision="cpu")
+    image = strata_gateway.save_instance("mf2", family=flash.FAMILY, model=model, port=18098, vision="gpu")
+    assert image["vision"] == "gpu"
+    args = flash.command("mf2", image)
+    assert args[args.index("--mmproj") + 1] == str(flash.projector())
+    assert args[args.index("--vram-reserve-gb") + 1] == "2"
     assert cfg["drafting"] == ("auto" if model == "iq2_xxs" else "off")
     assert "--lookup" not in flash.command("mf", dict(cfg, drafting="off"))
     assert "--lookup" not in flash.command("mf", {k: v for k, v in cfg.items() if k != "drafting"})
@@ -678,8 +686,52 @@ def test_flash_download_and_identity_keep_gguf_variants_separate(monkeypatch, tm
     _, metadata = flash.identity("mf", cfg)
     assert len(metadata) == 4
     assert all("IQ2_XXS" in name or name == "--executable" for name, _ in metadata)
+    assert "--mmproj" not in dict(metadata)
+    flash.projector().parent.mkdir()
+    flash.projector().touch()
+    _, image_meta = flash.identity("mf", dict(cfg, vision="gpu"))
+    assert "--mmproj" in dict(image_meta)
     last = folder / flash.PACKS["iq2_xxs"][2][-1].split("/")[-1]
     last.unlink()
     last.symlink_to(next(folder.glob("*-IQ2_XS-*.gguf")))
     with pytest.raises(ValueError, match="リンク"):
         flash.identity("mf", cfg)
+
+
+def test_flash_vision_fetch_only_pinned_projector(monkeypatch, tmp_path):
+    """目的: Flash の画像用ファイルは明示した場合だけ取得し、照合してから使う。
+    評価: ローカル限定、配布元、再利用、破損、リンクを検査する。
+    根拠: ggml-org の Flash 専用 Q8_0 と既存のテキスト用の重みを混ぜない。
+    対象: file:backend/app/models_mgmt/strata_flash/__main__.py
+    """
+    import hashlib
+    from app.models_mgmt import libraries, strata_flash as flash
+    from app.models_mgmt.strata_flash import __main__ as runner
+
+    monkeypatch.setattr(libraries, "default_models_dir", lambda: tmp_path)
+    path = flash.projector()
+    assert path.parent.name == "ggml-org--NemoChonk-Flash-422B-A24B-Preview-GGUF"
+    assert len(flash.VISION_SHA256) == 64 and len(flash.VISION_REVISION) == 40
+    monkeypatch.setattr(flash, "VISION_SHA256", hashlib.sha256(b"fixture").hexdigest())
+    calls = []
+
+    async def download(job, repo, files, *, revision, fetch_sizes):
+        calls.append((repo, revision, files, fetch_sizes))
+        path.parent.mkdir()
+        path.write_bytes(b"fixture")
+
+    monkeypatch.setattr(runner.hf, "download", download)
+    with pytest.raises(RuntimeError, match="モデル画面"):
+        runner.prepare_vision(False)
+    assert not calls
+    runner.prepare_vision(True)
+    runner.prepare_vision(True)
+    runner.prepare_vision(False)
+    assert calls == [(flash.VISION_REPO, flash.VISION_REVISION, [flash.VISION_FILE], True)]
+    path.write_bytes(b"changed")
+    with pytest.raises(RuntimeError, match="SHA-256"):
+        runner.prepare_vision(False)
+    path.unlink()
+    path.symlink_to(tmp_path / "elsewhere")
+    with pytest.raises(ValueError, match="リンク"):
+        runner.prepare_vision(True)

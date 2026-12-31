@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -67,12 +68,27 @@ def prepare(model: str, fetch: bool) -> None:
         asyncio.run(hf.download(Progress(), repo, list(files), revision=revision, fetch_sizes=True))
 
 
+def prepare_vision(fetch: bool) -> None:
+    path = flash.projector()
+    if not path.is_file() and fetch:
+        asyncio.run(hf.download(Progress(), flash.VISION_REPO, [flash.VISION_FILE],
+                                revision=flash.VISION_REVISION, fetch_sizes=True))
+    path = flash.projector()
+    if not path.is_file():
+        raise RuntimeError("モデル画面から Flash を起動して画像用ファイルを取得してください")
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != flash.VISION_SHA256:
+            raise RuntimeError("Flash の画像用ファイルの SHA-256 が配布元と一致しません")
+
+
 if __name__ == "__main__":
     alias, mode = sys.argv[1:]
     cfg = strata_gateway._read()[alias]
     if cfg["family"] != flash.FAMILY:
         raise ValueError("Flash の登録が変更されました")
     prepare(cfg["model"], mode == "fetch")
+    if cfg.get("vision") == "gpu":
+        prepare_vision(mode == "fetch")
     from app.models_mgmt.generation_provenance import _digest
 
     # execv では PID の開始日時は取得より前。実行ファイルと全分割の状態を起動直前に記録する。
