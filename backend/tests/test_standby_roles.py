@@ -15,11 +15,12 @@ import pytest
 from cryptography.fernet import Fernet
 
 from app.addons.lending import LendError
+from app.addons.remote import RemoteError
 from app.config import data_dir
 from app.models_mgmt import node_status, nodes
 from app.security import crypto
 from app.standby import incoming, link, peer, restart, role, swap
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 
 BASE, ADMIN = "/api/v1/llm/v1/lend/standby", "/api/v1/standby"
 
@@ -81,7 +82,7 @@ def test_without_a_standby_nothing_changes(admin_client):
     """控えを決めていない機械: 表のまま・書き込みを断らない・眠らせる判断に足さない・画面を開いても記録を作らない。"""
     seen = admin_client.get(ADMIN).json()
     assert (seen["role"], seen["configured"], seen["commander"]["peer"], seen["standby"]["permit"], seen["kept"]) == ("active", False, None, None, [])
-    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "active", "active_name": "", "frozen": False}
+    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "active", "active_name": "", "frozen": False, "projects_at": ""}
     assert role.is_active() and role.owns_machine_rows() and not role.refuses("POST", "/api/v1/chat/conversations") and peer.in_use() == []
     link.on_startup()
     assert role.is_active() and not link.sending_to("pc") and not link.before_sleep("pc")
@@ -156,7 +157,7 @@ def test_writes_are_refused_only_while_returning(admin_client, monkeypatch):
     assert admin_client.get("/api/v1/chat/conversations").status_code == 200 and admin_client.get(f"{ADMIN}/banner").json()["frozen"]
     assert not role.refuses("POST", "/api/v1/auth/login") and not role.refuses("POST", "/api/v1/llm/v1/lend/standby/yield") and role.refuses("DELETE", "/api/v1/files")
     now = time.monotonic()
-    monkeypatch.setattr(role.time, "monotonic", lambda: now + role.FREEZE_SECONDS + 1)
+    only_in(monkeypatch, role, "time", monotonic=lambda: now + role.FREEZE_SECONDS + 1)
     assert not role.frozen() and role.is_active()
 
 
@@ -182,7 +183,7 @@ def test_permission_is_asked_compared_and_given(commander, admin_client):
     commander.client.post(f"{ADMIN}/requests/{commander.id}/approve", headers=CSRF_HEADERS)
     seen = commander.call("GET", "/me").json()
     assert (seen["state"], seen["role"], seen["epoch"], seen["copy"]) == ("approved", "standby", 1, None)
-    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "standby", "active_name": "司令塔", "frozen": False}
+    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "standby", "active_name": "司令塔", "frozen": False, "projects_at": ""}
 
 
 def test_revoked_or_ownerless_permission_is_refused(commander, admin_client, monkeypatch):
@@ -195,6 +196,19 @@ def test_revoked_or_ownerless_permission_is_refused(commander, admin_client, mon
         assert code_of(commander.call("GET", "/me")) == "standby_owner_unavailable"
     assert admin_client.delete(f"{ADMIN}/requests/{commander.id}", headers=CSRF_HEADERS).json()["role"] == "active"
     assert code_of(commander.call("GET", "/me")) == "standby_not_approved" and not swap.peer_key().exists() and incoming.copies() == []
+
+
+def test_the_permission_is_kept_while_leading(commander, admin_client, monkeypatch):
+    """表の間は許可を消せない（司令塔が、この機械が表だと知れなくなり、2 台とも表になる）。司令塔が控えだと言ったか、人が確かめたら消せる。"""
+    commander.approved()
+    role.update(role="active", epoch=2)
+    url = f"{ADMIN}/requests/{commander.id}"
+    commander.call("GET", "/me", params={"role": "active"})
+    assert code_of(admin_client.delete(url, headers=CSRF_HEADERS)) == "peer_active" and code_of(admin_client.delete(f"{url}?force=true", headers=CSRF_HEADERS)) == "peer_active"
+    monkeypatch.setattr(peer, "_seen", time.time() - peer.ALIVE - 1)
+    assert code_of(admin_client.delete(url, headers=CSRF_HEADERS)) == "peer_unreachable" and role.load()["peer"]
+    commander.call("GET", "/me", params={"role": "standby"})
+    assert admin_client.delete(url, headers=CSRF_HEADERS).json()["role"] == "active" and role.load()["peer"] is None
 
 
 def test_a_second_commander_replaces_the_first(commander, admin_client, key):
@@ -275,19 +289,79 @@ def test_hand_over_needs_the_same_unbroken_freeze(commander):
     assert (role.load()["role"], role.load()["epoch"], role.frozen()) == ("standby", 5, False)
 
 
-def test_after_handing_over_it_can_lead_again_with_its_own_data(commander, admin_client):
-    """渡した直後に司令塔がまた止まったら、古い写しではなく、いまのデータのまま表に戻れる。新しい写しが来た後は、写しを使う。"""
+def resume(admin_client, **body) -> str:
+    """「いまのデータのまま表にする」を押した結果: 役か、断りの理由。"""
+    response = admin_client.post(f"{ADMIN}/resume", json=body, headers=CSRF_HEADERS)
+    return response.json()["role"] if response.status_code == 200 else code_of(response)
+
+
+def test_after_handing_over_it_can_lead_again_with_its_own_data(commander, admin_client, monkeypatch):
+    """渡した直後に司令塔がまた止まったら、古い写しではなく、いまのデータのまま表に戻れる。新しい写しが来た後は、写しを使う。
+    司令塔が表だと言っている間は断り、連絡が無いときは、危険を読んだ印（force）が要る。"""
     commander.approved()
     assert admin_client.post(f"{ADMIN}/resume", headers=CSRF_HEADERS).status_code == 409
     role.update(role="active", epoch=2)
     commander.call("POST", "/yield", json={"epoch": 3})
     assert admin_client.get(ADMIN).json()["standby"]["own_newer"]
-    assert admin_client.post(f"{ADMIN}/resume", headers=CSRF_HEADERS).json()["role"] == "active" and role.load()["epoch"] == 4
+    assert resume(admin_client, force=True) == "peer_active" and role.load()["role"] == "standby"      # 渡した直後は、司令塔が動いていると見る
+    monkeypatch.setattr(peer, "_seen", time.time() - peer.ALIVE - 1)
+    assert resume(admin_client) == "peer_unreachable" and role.load()["role"] == "standby"
+    assert resume(admin_client, force=True) == "active" and role.load()["epoch"] == 4
     commander.call("POST", "/yield", json={"epoch": 5})
     offer(commander, manifest_of())
     commander.call("GET", "/copies/a", params={"wait": 10})
     commander.call("POST", "/copies/a/finish")
     assert commander.call("GET", "/copies/a", params={"wait": 10}).json()["state"] == "ready" and not peer.own_newer()
+
+
+def test_when_both_are_standby_it_leads_without_asking(commander, admin_client):
+    """戻す途中で司令塔が落ち、両方が控えになった。司令塔が控えだと言っているので、印は要らない。"""
+    commander.approved()
+    role.update(role="active", epoch=2)
+    commander.call("POST", "/yield", json={"epoch": 3})
+    commander.call("GET", "/me", params={"role": "active"})
+    assert resume(admin_client) == "peer_active"
+    commander.call("GET", "/me", params={"role": "standby"})
+    assert resume(admin_client) == "active" and role.load()["epoch"] == 4
+
+
+def test_the_copy_leads_only_after_the_commander_is_down(commander, admin_client, monkeypatch):
+    """写しから表になるときも同じ: 司令塔が表だと言っている（言っていた）間は、印があっても断る。止まると知らせてきたら、待たずに始められる。連絡が無ければ印が要る。
+    支度の間に司令塔が表として起きてきたら、入れ替えを決める前にやめる。"""
+    commander.approved()
+    offer(commander, manifest_of())
+    commander.call("POST", "/copies/a/finish")
+    copy = commander.call("GET", "/copies/a", params={"wait": 10}).json()["copy"]
+    begun = []
+    monkeypatch.setattr(restart, "begin", lambda _work, _prepare, commit: begun.append(commit))
+
+    def press(**body) -> str:
+        response = admin_client.post(f"{ADMIN}/takeover", json={"copy_id": copy, **body}, headers=CSRF_HEADERS)
+        return "started" if response.status_code == 202 else code_of(response)
+
+    commander.call("GET", "/me", params={"role": "active"})
+    assert press() == "peer_active" and press(force=True) == "peer_active"
+    commander.call("GET", "/me", params={"role": "stopped"})
+    assert press() == "started"
+    begun[0]()
+    monkeypatch.setattr(peer, "_seen", time.time() - peer.ALIVE - 1)
+    assert press() == "peer_unreachable" and press(force=True) == "started"
+    begun[1]()
+    commander.call("GET", "/me", params={"role": "active"})
+    with pytest.raises(LendError, match="表として動いて"):
+        begun[1]()
+
+
+def test_the_direction_can_be_turned_around(commander, admin_client):
+    """前の司令塔（いまは控え）は、新しい表の控えになれる。自分が表のまま控えを持っている間は断る。"""
+    role.update(peer={"node": "mac", "name": "新しい表", "state": "approved"}, epoch=2)
+    assert commander.ask().status_code == 201
+    press = lambda: admin_client.post(f"{ADMIN}/requests/{commander.id}/approve", headers=CSRF_HEADERS)      # noqa: E731
+    assert code_of(press()) == "has_standby" and role.load()["role"] == "active"
+    role.update(role="standby")
+    assert press().status_code == 200
+    state = role.load()
+    assert (state["role"], state["epoch"], state["peer"]) == ("standby", 2, {"permit_id": commander.id, "name": "司令塔"})
 
 
 def test_the_leading_standby_is_not_put_to_sleep(commander):
@@ -299,6 +373,15 @@ def test_the_leading_standby_is_not_put_to_sleep(commander):
     incoming.reset_for_tests()
     role.update(role="active")
     assert "司令塔の代わりに動いている" in node_status.in_use()
+
+
+@pytest.mark.parametrize("state, wanted", [("approved", ["控えを持つ表として動いている"]), ("pending", [])])
+def test_the_one_that_has_a_standby_is_not_put_to_sleep(state, wanted):
+    """控えを持つ表も、ほかの機械から眠らせない。まだ許可されていない頼みや、控えになった後では、理由にしない。"""
+    role.update(peer={"node": "pc", "name": "推論 PC", "state": state})
+    assert peer.in_use() == wanted and set(wanted) <= set(node_status.in_use())
+    role.update(role="standby")
+    assert peer.in_use() == []
 
 
 # ---------------------------------------------------------------- 司令塔の側
@@ -316,6 +399,109 @@ def test_plain_routes_are_refused(monkeypatch):
     for ask in (lambda: link.request("pc"), link.copy_now, link.look):
         with pytest.raises(LendError, match="暗号化されていない"):
             asyncio.run(ask())
+
+
+class Other:
+    """相手（控えの側）の答え。約束は router.py と同じ: /yield は、番号が大きいときだけ控えになる。"""
+
+    def __init__(self, monkeypatch, *, epoch: int = 2, leading: bool = True) -> None:
+        self.role, self.epoch, self.lost, self.name = "active" if leading else "standby", epoch, False, "推論 PC"
+        monkeypatch.setattr(link, "StandbyLink", lambda _node: self)
+        monkeypatch.setattr(link, "_node", lambda: {"id": "pc", "name": "推論 PC"})
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_exc):
+        return None
+
+    async def call(self, _method: str, path: str, *, json: dict | None = None, params: dict | None = None) -> dict:
+        self.told = (params or {}).get("role")
+        if self.lost:
+            raise RemoteError("lender_unreachable", "応答しません", transient=True)
+        if path == "/yield":
+            if json["epoch"] <= self.epoch:
+                raise RemoteError("older_epoch", "この機械の方が新しい表です", 409)
+            self.role, self.epoch = "standby", json["epoch"]
+        return {"state": "approved", "role": self.role, "epoch": self.epoch}
+
+
+def test_stepping_down_takes_the_number_of_the_one_that_leads(monkeypatch):
+    """相手が表になっていたら控えになり、番号も合わせる。だから、この後また表になっても、相手と同じ番号にならない。"""
+    pair(monkeypatch)
+    other = Other(monkeypatch)
+    asyncio.run(link.look())
+    assert (role.load()["role"], role.load()["epoch"]) == ("standby", 2)
+    role.update(role="active", epoch=role.load()["epoch"] + 1)                        # どちらも表。番号の大きいこちらが残る
+    asyncio.run(link.look())
+    assert (role.load()["role"], other.role, other.epoch) == ("active", "standby", 3)
+
+
+def test_the_commander_leads_only_after_the_other_steps_down(admin_client, monkeypatch):
+    """取りに行かずに表になる: 届く相手は先に控えにする。届かなければ断り、危険を読んだ印があるときだけ進む。どの後も、番号は相手より大きいか、相手が控え。"""
+    pair(monkeypatch)
+    role.update(role="standby", epoch=2)
+    other = Other(monkeypatch)
+    assert resume(admin_client) == "active" and (other.role, other.epoch, role.load()["epoch"]) == ("standby", 3, 3)
+    assert resume(admin_client) == "already_active"
+
+    role.update(role="standby", epoch=3)
+    other.role, other.epoch, other.lost = "active", 4, True
+    role.update(epoch=4)
+    assert resume(admin_client) == "peer_unreachable" and role.load()["role"] == "standby"
+    assert resume(admin_client, force=True) == "active" and role.load()["epoch"] == 5
+    other.lost = False                                                                # 実は動いていた。つながり次第、相手が譲る
+    asyncio.run(link.look())
+    assert (role.load()["role"], other.role) == ("active", "standby")
+
+    role.update(role="standby")
+    other.role = "active"
+    answer = Other.call
+
+    async def broken(self, method, path, **more):
+        if path == "/yield":
+            raise RemoteError("lender_unreachable", "切れた", transient=True)
+        return await answer(self, method, path, **more)
+
+    monkeypatch.setattr(Other, "call", broken)
+    assert resume(admin_client, force=True) == "lender_unreachable" and role.load()["role"] == "standby"      # 動いているのに確かめられない間は、印があっても進まない
+
+
+def test_the_leading_commander_says_it_is_stopping(monkeypatch):
+    """表が止まるとき、控えに 1 回知らせる（待たずに引き継げる）。控えの間・控えを決めていないとき・届かないときは、何も起きない。"""
+    asyncio.run(link.leaving())
+    pair(monkeypatch)
+    other = Other(monkeypatch)
+    asyncio.run(link.leaving())
+    assert other.told == "stopped"
+    other.told, other.lost = None, True
+    asyncio.run(link.leaving())
+    role.update(role="standby")
+    other.told = None
+    asyncio.run(link.leaving())
+    assert other.told is None
+
+
+def test_projects_are_sent_only_when_chosen_and_here(monkeypatch):
+    """既定は写さない。選んでも、プロジェクトがほかの機械にある間は送らない（この機械の別の物で、置いてある機械の物を退けないため）。"""
+    pair(monkeypatch)
+    asked = []
+
+    class Made:
+        def __init__(self, *, projects: bool) -> None:
+            asked.append(projects)
+            raise LendError(409, "stop", "ここまで")
+
+    other = Other(monkeypatch, leading=False)
+    other.peer_key = None
+    monkeypatch.setattr(link, "Snapshot", Made)
+    monkeypatch.setattr(link, "same_version", lambda _theirs: True)
+    monkeypatch.setattr(link.crypto, "key_id", lambda _key: None)
+    for change in (lambda: None, lambda: link.settings({"projects": True}), lambda: role.update(projects_at={"id": "x", "name": "推論 PC"})):
+        change()
+        with pytest.raises(LendError, match="ここまで"):
+            asyncio.run(link.copy_now())
+    assert asked == [False, True, False]
 
 
 def test_schedule_follows_the_rules(monkeypatch):
@@ -375,4 +561,4 @@ def test_settings_reject_wrong_times(admin_client):
     """時刻と間隔は、形の合う物だけを受ける。書かなかった項目は変えない。"""
     assert admin_client.put(f"{ADMIN}/settings", json={"daily": "25:00"}, headers=CSRF_HEADERS).status_code == 422
     changed = admin_client.put(f"{ADMIN}/settings", json={"daily": "03:10"}, headers=CSRF_HEADERS).json()["commander"]["settings"]
-    assert changed == {"interval_min": 60, "after_work": True, "before_sleep": True, "daily": "03:10"}
+    assert changed == {"interval_min": 60, "after_work": True, "before_sleep": True, "daily": "03:10", "projects": False}

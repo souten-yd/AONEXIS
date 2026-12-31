@@ -18,7 +18,6 @@ from tests.routes_of import routes_of
 API = "/api/v1"
 # ログインを要らない入口: (道の始まり, 返してよい番号, 理由)。ここに足すときは、だれでも呼べて困らない理由を書く。
 OPEN = (
-    ("/openapi.json", {200}, "口の一覧。中身は公開のソースと同じ"),
     ("/", {200, 404}, "画面の入れ物。中身の API は 401 になる"),
     (f"{API}/health", {200}, "生きているかだけ"),
     (f"{API}/meta", {200}, "画面の名前と、ログインしているかだけ"),
@@ -27,6 +26,8 @@ OPEN = (
     (f"{API}/auth/login/passkey/options", {200, 400, 404, 422}, "パスキーのログインの始まり"),
     (f"{API}/auth/login/passkey/verify", {400, 401, 422}, "パスキーのログインそのもの"),
     (f"{API}/companion/device/pair", {403}, "機器の組み付け。画面で出した 6 桁の番号が要り、回数の制限がある"),
+    (f"{API}/link/info", {403}, "つなぐ前の AONEXIS が見る名前・OS・版と、窓が開いているか。暗号化されていない道からは断る（test_link_offer）"),
+    (f"{API}/link/pair", {403}, "AONEXIS どうしの組み付け。画面で出した 6 桁の番号が要り、回数の制限がある。暗号化されていない道からは断る（test_link_offer）"),
     (f"{API}/addon-runtime/token/introspect", {200}, "鍵が有効かだけ。無効なら active は false（下で確かめる）"),
 )
 # Cookie ではなく、別の鍵で守る入口。鍵が無い・違うときは必ず断る。
@@ -38,6 +39,7 @@ OTHER_KEYS = {
     f"{API}/addons/agent-mcp/": "司令塔・担い手の鍵",
     f"{API}/commander/leader-mcp/": "司令塔の鍵",
     f"{API}/project-lab/preview/": "道に入る短い鍵",
+    f"{API}/at/{{machine}}/project-lab/preview/": "道に入る短い鍵（ほかの機械の下見。この機械が渡した物だけ）",
     "/project-view/": "道に入る短い鍵（または Cookie）",
     "/addon-frame/": "Add-on の枠の短い鍵",
 }

@@ -3,6 +3,7 @@ import io
 import json
 from contextlib import nullcontext
 from pathlib import Path
+from tests.conftest import only_in
 
 
 def test_agent_mcp_token_is_user_bound_and_long_ttl_is_explicit(admin_client):
@@ -1168,7 +1169,7 @@ def test_bridge_keepalive_asks_the_host_so_the_token_is_renewed(monkeypatch):
         return {}
 
     monkeypatch.setattr(bridge, "_host_request", host_request)
-    monkeypatch.setattr(bridge.time, "sleep", lambda _s: None)
+    only_in(monkeypatch, bridge, "time", sleep=lambda _s: None)
     try:
         bridge._keepalive_loop(0)
     except SystemExit:

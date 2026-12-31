@@ -9,7 +9,9 @@ import base64
 import hashlib
 import hmac
 import os
+import threading
 from functools import lru_cache
+from pathlib import Path
 
 from cryptography.fernet import Fernet, MultiFernet
 
@@ -18,16 +20,49 @@ from app.config import data_dir
 PREVIOUS_KEYS = "secret-previous.key"
 
 
+class KeyMissing(RuntimeError):
+    """前はあった `secret.key` が無い。黙って作り直さない（app/datahome.py）。"""
+
+
+def _create_key(path: Path) -> bytes:
+    """鍵を作って置く。書き終えてから名前を付けるので、途中で電源が切れても、空や半端な鍵は残らない。もう鍵があれば（同時に起きた別のプロセスなど）そちらを使う。"""
+    temp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+    temp.unlink(missing_ok=True)
+    try:
+        with os.fdopen(os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600), "wb") as stream:
+            stream.write(Fernet.generate_key())
+            stream.flush()
+            os.fsync(stream.fileno())
+        try:
+            os.link(temp, path)                        # rename と違い、既にある鍵を上書きしない
+        except FileExistsError:
+            pass
+        except OSError:                                # 同じファイルに 2 つの名前を付けられないディスク
+            if not path.exists():
+                os.replace(temp, path)
+    finally:
+        temp.unlink(missing_ok=True)
+    folder = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(folder)
+    finally:
+        os.close(folder)
+    return path.read_bytes().strip()
+
+
 @lru_cache
 def _fernet_material() -> tuple[Fernet | MultiFernet, bytes]:
     key_path = data_dir() / "secret.key"
     if key_path.exists():
         key = key_path.read_bytes().strip()
     else:
-        key = Fernet.generate_key()
-        fd = os.open(key_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-        with os.fdopen(fd, "wb") as f:
-            f.write(key)
+        from app import datahome
+
+        if datahome.key_expected(key_path.parent):
+            # 前はあった鍵が無い。新しい鍵を作ると、封じてある値が全部「未設定」に見え、上書きされていく（2026-12-28）
+            raise KeyMissing(datahome.key_problem(key_path.parent) or "鍵がありません")
+        key = _create_key(key_path)
+        datahome.note_key(key_id(key), key_path.parent)
     current = Fernet(key)  # Validate the persisted key before deriving either credential.
     previous = data_dir() / PREVIOUS_KEYS
     older = previous.read_bytes().split() if previous.exists() else []

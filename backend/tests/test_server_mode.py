@@ -22,7 +22,7 @@ import pytest
 from app.display_power import service as display
 from app.models_mgmt import runtime_policy
 from app.server_mode import leftovers, service
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 from tests.machine import linux_only
 
 URL = "/api/v1/settings/server-mode"
@@ -48,7 +48,7 @@ class Fake:
         monkeypatch.setattr(service, "default_target", lambda: "graphical.target")
         monkeypatch.setattr(service, "_wait_display", lambda want_on, seconds=0: self.display_on == want_on)
         monkeypatch.setattr(service, "ram_snapshot", lambda top=8: {"at": 1, "total_mb": 96000, "available_mb": 50000, "top": []})
-        monkeypatch.setattr(service.time, "sleep", lambda s: None)
+        only_in(monkeypatch, service, "time", sleep=lambda s: None)
         monkeypatch.setattr(service, "stop_user_units", lambda: self.calls.append("user-stop") or [])
         monkeypatch.setattr(leftovers, "summary", lambda: {"count": 0, "rss_mb": 0, "items": [], "age_minutes": 60})
         saved = {}
@@ -275,7 +275,7 @@ def test_cleanup_kills_only_scanned_and_rechecks_before_signal(monkeypatch):
     sent = []
     monkeypatch.setattr(leftovers.os, "kill", lambda pid, sig: (sent.append((pid, sig)), alive.discard(pid)))
     monkeypatch.setattr(leftovers, "_zombie", lambda pid: False)
-    monkeypatch.setattr(leftovers.time, "sleep", lambda s: None)
+    only_in(monkeypatch, leftovers, "time", sleep=lambda s: None)
     result = leftovers.cleanup(grace=1)
     assert result["killed"] == 1 and result["remaining"] == 0 and [p for p, _s in sent] == [7]
     # 起動時刻が変わった（pid の使い回し）なら送らない

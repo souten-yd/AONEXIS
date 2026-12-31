@@ -35,7 +35,7 @@ from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.background import BackgroundTask
 
 from app.config import data_dir
-from app.models_mgmt import content_guard, llm_trace, vram_gate, weights
+from app.models_mgmt import llm_trace, vram_gate, weights
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -102,10 +102,15 @@ def _authorize(request: Request) -> None:
     # tailnet や LAN から届いたものは従来どおり鍵を見る。
     if is_loopback(request):
         return
+    from app.addons import lending
     from app.news import hub_main
 
     if hub_main.link_of_key(hub_main.bearer_of(request)) is not None:
         return            # つないだ Noesis ごとの専用の鍵。使ってよいのがメインだけなのは _gate が見る
+    if (bearer := hub_main.bearer_of(request)).endswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
+        if lending.key_owner(bearer) is not None:
+            return        # 許可した管理者がまだ有効かは _gate が見る
+        raise HTTPException(status_code=401, detail="この鍵のつながりは取り消されています")
     expected = get_api_key()
     if not expected:
         raise HTTPException(status_code=503, detail="ゲートウェイのAPIキーが未発行です")
@@ -117,10 +122,14 @@ def _authorize(request: Request) -> None:
 
 async def _gate(request: Request, *, task: bool = True) -> None:
     """LLM の口の関所: メインでない Noesis を断る・切にした用途を断る（task=False は埋め込みなど、用途の切では止めない部品）。"""
+    from app.addons import lending
     from app.models_mgmt import llm_tasks, usage_placement
     from app.news import hub_main
 
     await asyncio.to_thread(hub_main.refuse_other, request)
+    bearer = hub_main.bearer_of(request)
+    if bearer.endswith(lending.LINK_KEY) and not await asyncio.to_thread(lending.key_works, bearer):
+        raise HTTPException(status_code=403, detail="この機械をつないだ管理者が無効になったため、使えません")
     reason = await asyncio.to_thread(llm_tasks.off_reason, usage_placement.usage_of_headers(request.headers)) if task else ""
     if reason:
         raise HTTPException(status_code=403, detail=reason)
@@ -983,7 +992,7 @@ def _redaction_headers(request: Request) -> dict:
 
 async def _cloud_chat(request: Request, payload: dict):
     """外部のフロンティアモデルへ転送する（docs/PLAN-frontier-models.md）。GPU の受け入れ制御は通らない。"""
-    from app.models_mgmt import cloud
+    from app.models_mgmt import cloud, content_guard
 
     refuse_confidential_cloud(request, str(payload.get("model") or ""))
     # 最後の関所: 機密の印が無くても、本文が守るデータの写しなら断る（どの道から来た要求でも）
@@ -1392,6 +1401,7 @@ async def _gateway_chat(request: Request):
     from app.models_mgmt import usage_placement
 
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
+    node_router.mark_background(request, usage)                      # 背景の仕事は、眠っている機械を起こさない
     plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
                                             here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
     if not node_router.is_relayed(request):

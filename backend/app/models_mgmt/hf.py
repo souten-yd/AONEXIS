@@ -284,8 +284,13 @@ def _ensure_complete_shards(paths: list[str]) -> None:
 
 def _ensure_free_space(destination: Path, expected_bytes: int) -> None:
     """入らないものを落とし始めない（途中で詰まると中途半端なファイルが残る）。"""
+    from app.maintenance.service import DiskTight, require_room
+
     try:
+        require_room("モデルの取得", destination)
         free = shutil.disk_usage(destination).free
+    except DiskTight as exc:
+        raise HfError(exc.strerror) from exc
     except OSError as exc:
         raise HfError(f"保存先を確認できません: {exc}") from exc
     if expected_bytes > max(0, free - _FREE_SPACE_RESERVE):

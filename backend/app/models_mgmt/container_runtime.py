@@ -263,7 +263,7 @@ async def wait_ready(alias: str, health: Callable, running: Callable[[str], bool
             return False  # the server is up but could not load its model (MLX)
         if not await asyncio.to_thread(running, alias):
             return False  # the unit exited: a startup error, the log says why
-        await asyncio.sleep(2)
+        await asyncio.sleep(0.5)          # この機械の中への軽い確かめ。長く空けると、読み終えた後の待ちになる
     return False
 
 

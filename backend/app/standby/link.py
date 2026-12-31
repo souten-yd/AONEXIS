@@ -16,6 +16,7 @@ from typing import Any
 from app.addons import remote
 from app.addons.lending import LendError as StandbyError
 from app.addons.remote import RemoteError
+from app.elapsed import since
 from app.models_mgmt import nodes
 from app.security import crypto, keystore
 from app.standby import incoming, peer, restart, role, same_version, snapshot, swap
@@ -25,6 +26,7 @@ logger = logging.getLogger("control_deck.standby")
 
 TICK_SECONDS = 20
 LOOK_EVERY = 60                         # 起きている控えの役を確かめる間隔
+LEAVE_WAIT = 2                          # 止まるときに、控えへ知らせる時間の上限
 START_WAIT = 15                         # 起動の直後、相手に役を聞く時間の上限
 AFTER_WORK_GAP = 10 * 60                # 仕事が終わるたびに写す間隔の下限
 RETRY_AFTER = 5 * 60                    # 失敗した後、次に自分から試すまで
@@ -109,7 +111,7 @@ def forget() -> None:
 # ---------------------------------------------------------------- 役を見くらべる
 async def compare(link: StandbyLink) -> dict[str, Any]:
     """控えの役と写しを聞き、epoch の大きい方を表にする。"""
-    theirs = await link.call("GET", "/me")
+    theirs = await link.call("GET", "/me", params={"role": role.load()["role"]})
     row = _peer() or {}
     if theirs.get("state") != "approved":
         return theirs
@@ -119,7 +121,7 @@ async def compare(link: StandbyLink) -> dict[str, Any]:
     epoch = int(theirs.get("epoch") or 0)
     if theirs.get("role") == "active" and mine["role"] == "active":
         if epoch > mine["epoch"]:
-            role.update(role="standby")
+            role.update(role="standby", epoch=epoch)       # 番号も合わせる。合わせないと、また表になったときに相手と同じ番号になり、どちらも譲らない
             logger.warning("%s が表になっています（epoch %d）。この機械は控えになります", link.name, epoch)
         elif epoch < mine["epoch"]:
             theirs = {**theirs, **await link.call("POST", "/yield", json={"epoch": mine["epoch"]})}
@@ -196,7 +198,7 @@ async def _copy() -> dict[str, Any]:
         key = await asyncio.to_thread(crypto.current_key)
         if theirs.get("peer_key") != crypto.key_id(key):
             await link.call("PUT", "/key", json={"key": key.decode()})
-        with Snapshot() as made:
+        with Snapshot(projects=role.settings()["projects"] and role.load()["projects_at"] is None) as made:      # ここに無い物を送ると、置いてある機械の物を退けてしまう
             for turn in range(ROUNDS):
                 _say("写しを作っています")
                 try:
@@ -383,6 +385,33 @@ async def _finish_return(link: StandbyLink, copy: incoming.Copy, epoch: int, fro
         raise StandbyError(409, "switch_failed", _back["message"])
 
 
+async def lead(*, force: bool = False) -> None:
+    """取りに行かずに、この機械のいまのデータのまま表になる（相手が壊れて、戻せないとき）。
+
+    相手に届くなら、先に控えになってもらい、答えを見てから表になる。届かないときは、force（人が危険を読んで選んだ印）が要る。"""
+    if _back.get("state") in ("running", "restart"):
+        raise StandbyError(409, "switching", "戻している途中です")
+    if role.load()["role"] != "standby":
+        raise StandbyError(409, "already_active", "この機械は、もう表です")
+    epoch, reached = role.load()["epoch"], False
+    try:
+        async with StandbyLink(await asyncio.to_thread(_node)) as link:
+            theirs = await compare(link)
+            reached = theirs.get("state") == "approved"
+            epoch = max(epoch, int(theirs.get("epoch") or 0))
+            if theirs.get("role") == "active":
+                theirs = await link.call("POST", "/yield", json={"epoch": epoch + 1})
+            if theirs.get("role") != "standby":
+                raise StandbyError(409, "peer_active", f"{link.name} が控えになったことを確かめられません")
+    except (StandbyError, RemoteError) as exc:
+        if reached:                                        # 動いているのに確かめられなかった。もう一度押してもらう
+            raise
+        if not force:
+            raise StandbyError(409, "peer_unreachable", f"相手が控えになったことを確かめられません（{exc}）。まだ動いていると、2 台が同時に表になります") from exc
+    role.update(role="active", epoch=epoch + 1)
+    _seen.clear()
+
+
 # ---------------------------------------------------------------- 予定
 def settings(values: dict[str, Any]) -> dict[str, Any]:
     role.update(settings={**role.settings(), **values})
@@ -401,10 +430,26 @@ def before_sleep(node_id: str) -> bool:
     """眠らせる前の 1 回を始めたら True（終わるまで眠らせない）。写せなくても、眠るのは止めない。"""
     row = _peer()
     if (row is None or row["node"] != node_id or row.get("state") != "approved" or not role.settings()["before_sleep"] or not role.is_active()
-            or time.time() - max(_last_copy(), _asked) < AFTER_WORK_GAP):
+            or min(since(_last_copy(), time.time()), since(_asked, time.time())) < AFTER_WORK_GAP):
         return False
     start("眠らせる前")
     return True
+
+
+def _daily_at(now: float) -> float:
+    """毎日の写しの、今日の時刻（決めていなければ 0）。"""
+    if not (daily := role.settings()["daily"]):
+        return 0.0
+    hour, minute = map(int, daily.split(":"))
+    return datetime.fromtimestamp(now).replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
+
+
+def next_daily(node_id: str, now: float) -> float | None:
+    """この機械を起こして写す、次の時刻（決めていない・控えでない機械は None）。その直前に眠らせないために読む（node_status.booked_for）。"""
+    row, wanted = _peer(), _daily_at(now)
+    if row is None or row["node"] != node_id or row.get("state") != "approved" or not wanted:
+        return None
+    return wanted if wanted > now else wanted + 86400
 
 
 def start(why: str) -> None:
@@ -422,19 +467,16 @@ def start(why: str) -> None:
 def _due(now: float, awake: bool) -> str:
     """いま自分から写す理由（無ければ空）。"""
     global _after_work
-    rules, last = role.settings(), _last_copy()
-    if now - _asked < RETRY_AFTER:
+    rules, last = role.settings(), since(_last_copy(), now)
+    if since(_asked, now) < RETRY_AFTER:
         return ""
-    if rules["daily"]:
-        hour, minute = map(int, rules["daily"].split(":"))
-        wanted = datetime.fromtimestamp(now).replace(hour=hour, minute=minute, second=0, microsecond=0).timestamp()
-        if last < wanted <= now < wanted + 3600:
-            return "決めた時刻"                             # 寝ていれば起こす
+    if (wanted := _daily_at(now)) and wanted <= now < wanted + 3600 and last > now - wanted:
+        return "決めた時刻"                                 # 寝ていれば起こす
     if not awake:
         return ""
-    if rules["interval_min"] and now - last >= rules["interval_min"] * 60:
+    if rules["interval_min"] and last >= rules["interval_min"] * 60:
         return "決めた間隔"
-    if rules["after_work"] and _after_work and now - last >= AFTER_WORK_GAP:
+    if rules["after_work"] and _after_work and last >= AFTER_WORK_GAP:
         _after_work = False
         return "仕事が終わった"
     return ""
@@ -482,6 +524,15 @@ def on_startup() -> None:
     """常駐の仕事を起こす前に 1 回。控えがいるなら、相手の役を聞き終わるまで表だけの仕事を待たせる。"""
     if _peer() and role.load()["role"] == "active":
         role.hold(True)
+
+
+async def leaving() -> None:
+    """止まる直前に 1 回。控えに「止まる」と知らせ、待たずに引き継げるようにする。届かなければ、控えの側で人が確かめる。"""
+    if (_peer() or {}).get("state") != "approved" or role.load()["role"] != "active":
+        return
+    with contextlib.suppress(StandbyError, RemoteError, TimeoutError):
+        async with asyncio.timeout(LEAVE_WAIT), StandbyLink(await asyncio.to_thread(_node)) as link:
+            await link.call("GET", "/me", params={"role": "stopped"})
 
 
 # ---------------------------------------------------------------- 様子（画面）

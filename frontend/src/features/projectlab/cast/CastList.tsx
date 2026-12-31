@@ -1,5 +1,5 @@
 import { useMemo } from "react";
-import { castApi, type CastPersonView } from "../../../api/projectCast";
+import { useCastApi, type CastPersonView } from "../../../api/projectCast";
 import { PlayButton, Pill } from "./castParts";
 import { SEARCH_THRESHOLD, cardState, counts, filterPeople, type CastFilter } from "./castState";
 import { inputClass } from "./castParts";
@@ -36,6 +36,7 @@ export function CastList({ project, people, filter, query, selected, onFilter, o
 }
 
 export function PersonCard({ project, view, selected, onOpen }: { project: string; view: CastPersonView; selected: boolean; onOpen: () => void }) {
+  const castApi = useCastApi();
   const p = view.person;
   const st = cardState(view);
   const sample = view.current.voice?.sample || view.preset?.sample || view.display_voice;

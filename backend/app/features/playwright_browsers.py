@@ -28,6 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from app.features import host_support
+from app.features.part_env import part_env
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -151,9 +152,7 @@ def e2e_missing(data: Path | None = None, *, store: Path | None = None, **kwargs
 
 
 def _env(store: Path) -> dict[str, str]:
-    env = {**os.environ, "PLAYWRIGHT_BROWSERS_PATH": str(store)}
-    env.pop("PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD", None)
-    return env
+    return part_env(PLAYWRIGHT_BROWSERS_PATH=str(store))
 
 
 def install_missing(data: Path | None = None, *, run=subprocess.run, **kwargs) -> list[str]:

@@ -24,6 +24,7 @@ from typing import Any
 import httpx
 from pydantic import ValidationError
 
+from app import http_body
 from app.addons import registry
 from app.addons.schema import AddonHealthReport, AddonManifestV2, parse_manifest
 from app.config import data_dir
@@ -108,11 +109,35 @@ def _set_permission(node: dict, **values: Any) -> dict[str, Any]:
     return update(change)
 
 
+def held() -> dict[str, str]:
+    """持っている、秘密の値（機械の id → 値）。登録を消した機械の物も残っている。"""
+    rows = {name: keystore.unseal(row.get("secret") or "") for name, row in load().get("machines", {}).items() if isinstance(row, dict)}
+    return {name: secret for name, secret in rows.items() if secret}
+
+
+def adopt(node: dict, borrower_id: str, secret: str) -> None:
+    """もう許可された秘密の値を記録する（link/join.py。番号を入れてつないだとき）。中身（貸してくれる物）は note が写す。"""
+    _set_permission(node, borrower_id=opaque(borrower_id), secret=keystore.seal(secret), code="", state="approved", expires_at=0,
+                    node_created_at=node.get("created_at"), lender={}, allows={}, denied=False)
+    _catalogs.pop(node["id"], None)
+
+
+def put_back(node: dict, row: dict[str, Any]) -> None:
+    """許可の記録を、前の物（無ければ空）へ戻す。"""
+    def change(raw: dict[str, Any]) -> None:
+        raw.setdefault("machines", {}).pop(node["id"], None)
+        if row:
+            raw["machines"][node["id"]] = row
+    update(change)
+
+
 def note(node: dict, me: dict[str, Any]) -> dict[str, Any]:
     """`/borrowers/me` の答えを記録へ写す（どの画面・どの仕事が聞いても、許可はここで有効になる）。答えは、いまの記録。"""
+    from app.addons.lending import PERMITS
+
     row, approved = permission(node), me.get("state") == "approved"
     values: dict[str, Any] = {"state": "approved" if approved else "pending", **({"code": ""} if approved else {}),
-                              "allows": {key: approved and me[key] is True for key in ("teams", "work") if key in me}}
+                              "allows": {key: approved and me[key] is True for key in PERMITS if key in me}}
     if isinstance(me.get("lender"), dict):
         values["lender"] = {key: str(me["lender"].get(key) or "")[:80] for key in ("name", "version")}
     return _set_permission(node, **values, noted_at=time.time()) if row and any(row.get(key) != value for key, value in values.items()) else row
@@ -176,10 +201,10 @@ class Link:
             if not self._secret:
                 raise self.not_allowed(row)
         try:
-            self._base = nodes.normalize_url(self.node["base_url"]) + self.prefix
+            self._base = nodes.base_of(self.node) + self.prefix
         except ValueError as exc:
             raise RemoteError("lender_address", f"{self.name} の住所が使えません: {exc}", 409) from exc
-        self._headers = {"Accept": "application/json", **nodes.auth_headers(self.node)}
+        self._headers = {"Accept": "application/json", "Accept-Encoding": "gzip", **nodes.auth_headers(self.node)}
         if self._secret:
             self._headers[self.header] = self._secret
         self._client = nodes.http_client(self.node, self._base, timeout=TIMEOUT)
@@ -190,25 +215,27 @@ class Link:
             await self._client.aclose()
 
     async def send(self, method: str, path: str, **request: Any) -> httpx.Response:
-        """1 回だけ頼む。断られた・切れたら RemoteError。"""
+        """1 回だけ頼む。断られた・切れた・大きすぎたら RemoteError。"""
         assert self._client is not None
         try:
-            response = await self._client.request(method, self._base + path, headers=self._headers, **request)
+            async with self._client.stream(method, self._base + path, headers=self._headers, **request) as answer:
+                response = await self.whole(answer)
         except (httpx.HTTPError, egress.EgressRejected) as exc:
             raise self._lost(exc) from exc
         if response.status_code >= 300:
             raise await self._refused(response)
         return response
 
+    async def whole(self, answer: httpx.Response) -> httpx.Response:
+        """流れのままの答えを読み終える。溜めて読むのはここだけで、JSON_LIMIT を超えたら断る。"""
+        try:
+            return await http_body.whole(answer, JSON_LIMIT)
+        except http_body.TooLarge:
+            raise RemoteError("response_too_large", f"{self.name} の答えが大きすぎます") from None
+
     async def call(self, method: str, path: str, **request: Any) -> dict[str, Any]:
         """1 回だけ頼む。答えは JSON の object。"""
-        response = await self.send(method, path, **request)
-        if len(response.content) > JSON_LIMIT:
-            raise RemoteError("response_too_large", f"{self.name} の答えが大きすぎます")
-        try:
-            value = response.json()
-        except ValueError:
-            value = None
+        value = http_body.json_of((await self.send(method, path, **request)).content)
         if not isinstance(value, dict):
             raise RemoteError("lender_invalid_response", f"{self.name} の答えの形が違います")
         return value
@@ -241,17 +268,40 @@ class Link:
         headers = {**self._headers, "Accept-Encoding": "identity", **({"Range": f"bytes={offset}-"} if offset else {})}
         try:
             async with self._client.stream("GET", self._base + path, headers=headers) as response:
+                packed = response.headers.get("content-encoding", "identity").strip().lower()
+                if response.status_code in (200, 206) and packed != "identity":          # 開くと際限なく膨らむ。頼んでいないので断る
+                    raise RemoteError("lender_invalid_response", f"{self.name} が、頼んでいない圧縮で答えました")
                 yield response
         except egress.EgressRejected as exc:
             raise httpx.ConnectError(str(exc)) from exc
 
+    @contextlib.asynccontextmanager
+    async def through(self, method: str, path: str, *, mark: str, headers: dict[str, str], content: bytes | None, timeout: httpx.Timeout) -> AsyncIterator[httpx.Response]:
+        """相手の画面の API の答えを、溜めずに読む（docs/one-desk.md）。mark の見出しがある答えは、断りの番号でもそのまま渡す。無ければ、手前で断られた。"""
+        assert self._client is not None
+        request = self._client.build_request(method, self._base + path, headers={**self._headers, "Accept-Encoding": "identity", **headers}, content=content, timeout=timeout)
+        try:
+            response = await self._client.send(request, stream=True)
+        except (httpx.HTTPError, egress.EgressRejected) as exc:
+            raise self._lost(exc) from exc
+        try:
+            if mark not in response.headers:
+                try:
+                    refusal = await self.whole(response)
+                except httpx.HTTPError as exc:              # 読んでいる途中で切れた
+                    raise self._lost(exc) from exc
+                raise await self._refused(refusal)
+            yield response
+        finally:
+            await response.aclose()
+
     async def check(self, response: httpx.Response) -> None:
         """fetch の応答が中身でなければ、理由を上げる（一時的な失敗は httpx の失敗のまま）。"""
         if response.status_code not in (200, 206):
-            await response.aread()
-            if response.status_code in TRANSIENT_STATUS:
-                response.raise_for_status()
-            raise await self._refused(response)
+            refusal = await self.whole(response)
+            if refusal.status_code in TRANSIENT_STATUS:
+                refusal.raise_for_status()
+            raise await self._refused(refusal)
 
     def _lost(self, exc: Exception) -> RemoteError:
         if nodes.PIN_MISMATCH in str(exc):
@@ -262,10 +312,7 @@ class Link:
         return RemoteError("lender_unreachable", f"{self.name} が応答しません", transient=True)
 
     async def _refused(self, response: httpx.Response) -> RemoteError:
-        try:
-            body = response.json()
-        except ValueError:
-            body = None
+        body = http_body.json_of(response.content)
         busy = nodes.is_busy_error(response.status_code, body, response.headers)
         status = body.get("status") if isinstance(body, dict) else None
         if busy:                           # 使用中でない代理が断るのは、後ろの AONEXIS に届かず、まだ止まったと決めていない間（10 秒ほど）
@@ -281,10 +328,33 @@ class Link:
         if response.status_code == 404 and not code:
             return RemoteError("lend_unsupported", f"{self.name} の AONEXIS は Add-on を貸せません。更新してください", 409)
         if response.status_code == 401:
+            from app.addons.lending import LINK_KEY
+
+            if nodes.api_key_of(self.node).endswith(LINK_KEY):          # 6 桁でつないだ相手だけの鍵。相手の画面で、許可と一緒に取り消された
+                if self._secret:
+                    await asyncio.to_thread(_revoked, self.node, self._sealed)
+                return RemoteError("lender_key", f"{self.name} の画面で、つながりが取り消されています。設定「別の機械」の「機械を追加」から、もう一度つないでください", 409)
             return RemoteError("lender_key", f"{self.name} の鍵が違います。別の機械の登録を確かめてください", 409)
         if not CODE.fullmatch(code):
             return RemoteError("lender_error", f"{self.name} が断りました（{response.status_code}）")
-        return RemoteError(code, str(data.get("message") or f"{self.name} が断りました")[:300], response.status_code, data=data)
+        return RemoteError(code, str(data.get("message") or f"{self.name} が断りました")[:300], response.status_code if response.status_code >= 400 else 502, data=data)
+
+
+class Reconnect:
+    """fetch で受け取っている間に切れたとき、最後に進んでから RECONNECT_S までは、間を空けてつなぎ直す。"""
+
+    def __init__(self, link: Link) -> None:
+        self._link = link
+        self.moved()
+
+    def moved(self) -> None:
+        self._at, self._delay = time.monotonic(), RETRY_S
+
+    async def again(self, exc: Exception) -> None:
+        if time.monotonic() - self._at >= (self._link.reconnect_s or RECONNECT_S):
+            raise RemoteError("lender_lost", f"{self._link.name} との通信が切れたまま戻りません") from exc
+        await asyncio.sleep(self._delay)
+        self._delay = min(self._delay * 2, 5.0)
 
 
 PLAYING = ("gaming", "streaming")
@@ -573,7 +643,7 @@ def screen_url(node: dict, addon_id: str) -> str:
     if info.get("kind") != "controldeck" or info.get("agent_version"):
         return ""
     try:
-        return f"{nodes.normalize_url(node['base_url']).removesuffix('/v1')}/x/{addon_id}"
+        return f"{nodes.base_of(node).removesuffix('/v1')}/x/{addon_id}"
     except ValueError:
         return ""
 

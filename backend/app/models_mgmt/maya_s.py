@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 
 from app.config import data_dir
+from app.features.part_env import part_env
 from app.platforms import host
 from app.web_collector import egress, github_api
 
@@ -175,7 +176,7 @@ def ensure_tokenizers() -> bool:
     if not python.is_file() or tokenizers_installed():
         return tokenizers_installed()
     result = subprocess.run([str(python), "-m", "pip", "install", "--disable-pip-version-check", TOKENIZERS_PACKAGE],
-                            capture_output=True, text=True, timeout=900, check=False, stdin=subprocess.DEVNULL)
+                            capture_output=True, text=True, timeout=900, check=False, stdin=subprocess.DEVNULL, env=part_env())
     return result.returncode == 0 and tokenizers_installed()
 
 
@@ -187,7 +188,7 @@ def installed() -> bool:
 
 def _exec(argv: list[str], *, cwd: Path | None = None, timeout: int = 120,
           check: bool = True) -> subprocess.CompletedProcess:
-    env = {**os.environ, "MAYA_UPDATE_CHECK": "0"}
+    env = part_env(MAYA_UPDATE_CHECK="0")
     # The image encoder's CMake guesses the ROCm root from the first clang it finds
     # (/opt/rocm-*/core-*, which has no hip-lang package) and stops configuring; the
     # engine build already uses /opt/rocm, so point the encoder at the same one.
@@ -831,7 +832,7 @@ def _ablate_probe(key: str, candidate: Path | None = None) -> dict:
     if candidate is not None:
         argv.append(str(candidate))
     try:
-        result = subprocess.run(argv, cwd=source(), env={**os.environ, **_OFFLINE_ENV},
+        result = subprocess.run(argv, cwd=source(), env=part_env(**_OFFLINE_ENV),
                                 capture_output=True, text=True, timeout=30, check=False, stdin=subprocess.DEVNULL)
         data = json.loads(result.stdout.strip().splitlines()[-1]) if result.returncode == 0 else {}
     except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
@@ -1335,7 +1336,7 @@ def build_engine() -> dict:
             try:
                 result = subprocess.run(command, cwd=source(), stdin=subprocess.DEVNULL,
                                         stdout=log, stderr=subprocess.STDOUT, timeout=3*3600,
-                                        env={**os.environ, "MAYA_UPDATE_CHECK": "0"}, check=False)
+                                        env=part_env(MAYA_UPDATE_CHECK="0"), check=False)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 raise MayaError("HIP構築を完了できません。build.logを確認してください") from exc
             if result.returncode:
@@ -1415,7 +1416,7 @@ def _probe(folder: Path | None) -> dict:
         raise MayaError("先にMayaを導入してください")
     try:
         result = subprocess.run([str(python), "-I", str(_PROBE), str(source()), str(folder) if folder else "-"],
-                                cwd=source(), env={**os.environ, **_OFFLINE_ENV}, capture_output=True, text=True,
+                                cwd=source(), env=part_env(**_OFFLINE_ENV), capture_output=True, text=True,
                                 timeout=180, check=False, stdin=subprocess.DEVNULL)
         data = json.loads(result.stdout.strip().splitlines()[-1]) if result.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as exc:
@@ -1622,7 +1623,7 @@ def _register(setup_id: str, folder: str, *, context: int = 65536, gpu_index: in
     log = root() / f"register-{alias}.log"
     try:
         with log.open("w", encoding="utf-8") as stream:
-            result = subprocess.run(argv, cwd=source(), env={**os.environ, **_OFFLINE_ENV},
+            result = subprocess.run(argv, cwd=source(), env=part_env(**_OFFLINE_ENV),
                                     stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT,
                                     timeout=8 * 3600, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:

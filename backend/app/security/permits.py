@@ -1,6 +1,7 @@
 """ほかの機械へ出す許可（6 桁の番号を見くらべて、頼まれた側の人が許可する）。Add-on の貸し出し（addons/lending.py）と控え（standby）が使う。
 
 記録は 0600 の JSON 1 つ。秘密の値は頼んだ相手に 1 回だけ返し、こちらはハッシュだけを持つ。待ちの行は 10 分で消え、同時に 5 件まで。
+番号を先に見せて、相手に入れてもらうとき（link/offer.py）は grant で許可済みの行を作る。trial_until を持つ行は、その時刻までの仮の許可。
 """
 from __future__ import annotations
 
@@ -21,6 +22,10 @@ MAX_PENDING = 5
 USED_EVERY = 60                      # 最後に使った時刻を書き直す間隔
 
 
+def digest(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
 class TooMany(Exception):
     """許可を待っている頼みが多すぎる。"""
 
@@ -31,15 +36,19 @@ class Permits:
         self.lock = threading.RLock()
 
     def rows(self) -> list[dict[str, Any]]:
-        oldest = time.time() - PENDING_SECONDS
-        return [row for row in keystore.read_json(self._path()).get(self._name) or [] if row["state"] == "approved" or row["created_at"] > oldest]
+        now = time.time()
+        return [row for row in keystore.read_json(self._path()).get(self._name) or []
+                if (row.get("trial_until") or now + 1 if row["state"] == "approved" else row["created_at"] + PENDING_SECONDS) > now]
 
     def save(self, rows: list[dict[str, Any]]) -> None:
         write_json(self._path(), {self._name: rows}, indent=None, make_parents=True)
 
+    def _new(self, name: str, instance_id: str, **more: Any) -> tuple[dict[str, Any], str]:
+        secret = secrets.token_urlsafe(32)
+        return {"id": uuid.uuid4().hex, "name": name, "instance_id": instance_id, "secret_hash": digest(secret), "created_at": time.time(), **more}, secret
+
     def ask(self, name: str, instance_id: str, **more: Any) -> tuple[dict[str, Any], str]:
         """頼みを待ちの行にする。(行, 秘密の値) を返す。同じ機械の前の待ちは置き換える。"""
-        secret = secrets.token_urlsafe(32)
         with self.lock:
             rows = [row for row in self.rows() if row["state"] == "approved" or row["instance_id"] != instance_id]
             codes = {row["code"] for row in rows if row["state"] == "pending"}
@@ -47,25 +56,32 @@ class Permits:
                 raise TooMany
             while (code := f"{secrets.randbelow(10 ** 6):06d}") in codes:
                 pass
-            row = {"id": uuid.uuid4().hex, "name": name, "instance_id": instance_id, "code": code, "state": "pending",
-                   "secret_hash": hashlib.sha256(secret.encode()).hexdigest(), "created_at": time.time(), **more}
+            row, secret = self._new(name, instance_id, code=code, state="pending", **more)
             self.save([*rows, row])
         return row, secret
 
+    def grant(self, name: str, instance_id: str, **more: Any) -> tuple[dict[str, Any], str]:
+        """もう許可済みの行を作る（こちらの画面に出した番号を、相手が入れたとき）。(行, 秘密の値) を返す。"""
+        row, secret = self._new(name, instance_id, code="", state="approved", **more)
+        with self.lock:
+            self.save([*self.rows(), row])
+        return row, secret
+
+    def find(self, field: str, value: str) -> dict[str, Any] | None:
+        """ハッシュだけを持つ値（field）の持ち主。"""
+        mine, found = digest(value), None
+        for row in self.rows():
+            if secrets.compare_digest(str(row.get(field) or ""), mine):
+                found = row
+        return found if value else None
+
     def who(self, secret: str) -> dict[str, Any] | None:
         """秘密の値の持ち主。知らない値なら None。"""
-        digest = hashlib.sha256(secret.encode()).hexdigest()
-        found = None
         with self.lock:
-            rows = self.rows()
-            for row in rows:
-                if secrets.compare_digest(row["secret_hash"], digest):
-                    found = row
-            if not secret or found is None:
-                return None
-            if found["state"] == "approved" and time.time() - (found.get("last_used_at") or 0) > USED_EVERY:
+            found = self.find("secret_hash", secret)
+            if found is not None and found["state"] == "approved" and time.time() - (found.get("last_used_at") or 0) > USED_EVERY:
                 found["last_used_at"] = time.time()
-                self.save(rows)
+                self.save([found if row["id"] == found["id"] else row for row in self.rows()])
         return found
 
 

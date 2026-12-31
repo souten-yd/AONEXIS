@@ -10,10 +10,13 @@ import logging
 import platform
 import re
 import socket
+import sys
 import time
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from app.platforms import host
+from app.power import outside
 
 logger = logging.getLogger("control_deck.node_status")
 
@@ -21,6 +24,9 @@ SCHEMA = "controldeck-node/1"      # node-agent と同じ。形の違い（フ�
 KIND_BY_ROLE = {"llm": "chat", "embedding": "embedding", "reranker": "rerank", "asr": "asr", "tts": "tts"}
 MB = 1024 * 1024
 ON_CALL_CAPABILITIES = {"resources.acquire", "files.export"}
+HEAVY_LOAD_SHARE = 0.3          # AONEXIS の外の重い仕事とみなす、5 分の負荷がコア数に占める割合（聞かれた最初の 1 回から分かる。ほかは power/outside.py）
+SOON_S = 30 * 60                # この時間のうちに予約があれば、眠らせない
+_outside = outside.Meter()
 _SSH_SESSION = re.compile(r"sshd(-session)?: \S+@")        # つながっている間だけある、利用者ごとの sshd
 
 
@@ -121,13 +127,20 @@ def in_use() -> list[str]:
     from app.maintenance.auto_update import busy_reasons
 
     reasons = busy_reasons(titles=False)
-    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _standby, _people):
+    for check in (_terminal_work, _project_runs, _resident_addons, _lent_results, _lent_teams, _lent_work, _desk, _standby, _people, _remote_desktop,
+                  lambda: _outside_work(ours=bool(reasons)), _sleep_blockers, _soon):
         try:
             reasons += check()
         except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す
             logger.warning("使用中かを確かめられません: %s", check.__name__, exc_info=True)
             reasons.append("使用中かを確かめられない物がある")
     return reasons
+
+
+def _desk() -> list[str]:
+    from app.addons import desk
+
+    return desk.in_use()
 
 
 def _standby() -> list[str]:
@@ -150,20 +163,23 @@ def _project_runs() -> list[str]:
 
     from app.database import SessionLocal
     from app.models import ProjectRun
-    from app.project_lab.runs import RUNNING_STATES
 
     with SessionLocal() as db:
-        count = db.scalar(select(func.count()).select_from(ProjectRun).where(ProjectRun.status.in_(RUNNING_STATES)))
+        count = db.scalar(select(func.count()).select_from(ProjectRun).where(ProjectRun.status.in_(ProjectRun.RUNNING)))
     return [f"Project Lab の実行 {count} 件"] if count else []
 
 
-def _resident_addons() -> list[str]:
-    """呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。
+def resident_addon_names() -> list[str]:
+    """この機械で、呼ばれなくても自分で働き続ける Add-on。GPU を借りる・成果物を書き出す Add-on は、頼まれて働く間だけ Job か貸し出しとして見えるので、ここでは数えない。
     ほかの機械から借りている物（machine）は、ここでは動いていない。"""
     from app.addons import registry
 
-    names = [str(a["name"]) for a in registry.list_addons()
-             if a["enabled"] and not a.get("machine") and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
+    return [str(a["name"]) for a in registry.list_addons()
+            if a["enabled"] and not a.get("machine") and a.get("state") != "incompatible" and not ON_CALL_CAPABILITIES & set(a.get("host_capabilities", []))]
+
+
+def _resident_addons() -> list[str]:
+    names = resident_addon_names()
     return [f"常駐の Add-on: {'・'.join(names[:4])}"] if names else []
 
 
@@ -189,6 +205,85 @@ def _lent_work() -> list[str]:
     return lent.in_use()
 
 
+def _outside_work(*, ours: bool = False) -> list[str]:
+    """AONEXIS の知らない仕事（学習・変換・rsync・取得）。5 分の平均の負荷と、直近 15 分に CPU・GPU・ディスク・通信を使っていた時間を見る（power/outside.py）。
+    ours は、ほかの理由がもうあるか（AONEXIS 自身が使った分を、終わった後に外の仕事と数えない）。"""
+    import psutil
+
+    names = _outside.add(time.monotonic(), outside.read(), gpu_section()["busy_percent"], ours=ours)
+    if psutil.getloadavg()[1] >= HEAVY_LOAD_SHARE * (psutil.cpu_count() or 1) and "CPU" not in names:
+        names.append("CPU")
+    return [f"AONEXIS の外で、{'・'.join(names)}を使う仕事が動いている"] if names else []
+
+
+def _sleep_blockers() -> list[str]:
+    names = host.sleep_blockers()
+    if names is None:
+        return ["眠りを止めている物があるかを、OS に確かめられない"]
+    return [f"OS が眠りを止められている: {'・'.join(names[:4])}"] if names else []
+
+
+def _next_booking(now: datetime, apart: timedelta = timedelta(0)) -> datetime | None:
+    """この機械の次の予約（ワークフロー・端末の自動操作）。控えの間と、予約を動かしていない形（部品を読み込んでいない）では None。
+    apart を渡すと、それ以下の間隔でくり返す物は飛ばす。"""
+    from app.standby import role
+
+    if not role.is_active():
+        return None
+    times: list[datetime | None] = []
+    if "app.workflows.engine" in sys.modules:
+        times.append(sys.modules["app.workflows.engine"].next_schedule(now, apart))
+    if "app.terminals.automation" in sys.modules:
+        from sqlalchemy import select
+
+        from app.database import SessionLocal
+        from app.models import TerminalAutomationSchedule as Row
+
+        with SessionLocal() as db:
+            for at, last in db.execute(select(Row.next_run_at, Row.last_run_at).where(Row.enabled.is_(True))):
+                at, last = (value.replace(tzinfo=timezone.utc) if value is not None and value.tzinfo is None else value for value in (at, last))
+                if at is not None and not (apart and last is not None and at - last <= apart):
+                    times.append(at)
+    late = now - timedelta(seconds=SOON_S)                # とうに過ぎたのに動いていない予約（取りこぼし）を、いつまでも待たない
+    return min((at for at in times if at is not None and at >= late), default=None)
+
+
+def _due_soon(due: datetime | None, now: datetime, whose: str) -> list[str]:
+    if due is None or due - now > timedelta(seconds=SOON_S):
+        return []
+    return [f"{whose}もうすぐ予約がある（{max(0, int((due - now).total_seconds() // 60))} 分後）"]
+
+
+def _soon() -> list[str]:
+    """この機械が、すぐ後に自分で動かす予約。"""
+    now = datetime.now(timezone.utc)
+    return _due_soon(_next_booking(now), now, "")
+
+
+def booked_for(node_id: str) -> list[str]:
+    """司令塔の側: この機械（司令塔）のすぐ後の予約。眠らせようとしている機械（node_id）を使うかもしれないので、直前には眠らせない。
+    予約がその機械を使うかまでは分からない。くり返しの間隔が SOON_S 以下の物を数えると、機械がいつまでも眠れないので飛ばす
+    （本当に使うなら、早すぎた眠りとして待ち時間が延びる。power/policy.py）。"""
+    from app.standby import link
+
+    now = datetime.now(timezone.utc)
+    try:
+        daily = link.next_daily(node_id, now.timestamp())
+        times = [_next_booking(now, timedelta(seconds=SOON_S)), datetime.fromtimestamp(daily, timezone.utc) if daily else None]
+    except Exception:  # noqa: BLE001 - 確かめられないときは止めない側へ倒す（in_use と同じ）
+        logger.warning("この司令塔の予約を確かめられません", exc_info=True)
+        return ["この司令塔の予約を確かめられない"]
+    return _due_soon(min((at for at in times if at is not None), default=None), now, "この司令塔に、")
+
+
+def _remote_desktop() -> list[str]:
+    """AONEXIS の遠隔の画面を見ている人（接続の数だけ。中身は読まない）。"""
+    from app.remote_desktop import activity
+
+    count = activity.count()
+    return [f"遠隔の画面を開いている接続 {count} 件"] if count else []
+
+
 def _people() -> list[str]:
     """SSH（端末を持たない rsync・エディタの接続は、接続ごとの sshd の名前で分かる）と、この機械の画面の前の人。"""
     import psutil
@@ -201,6 +296,8 @@ def _people() -> list[str]:
 
 def build(usage: dict | None = None) -> dict:
     """状態の本文。usage はゲートウェイの前景・背景の数（gateway._usage）。"""
+    from app.power import lent
+
     models = models_section()
     loaded = [m["id"] for m in models if m["loaded"]]
     kinds = sorted({m["kind"] for m in models}) or ["chat"]
@@ -216,7 +313,7 @@ def build(usage: dict | None = None) -> dict:
         "models": models,
         "inflight": fg + bg,
         "jobs": {"foreground": fg, "background": bg, "last_foreground_at": usage.get("last_foreground_at")},
-        "power": {"can_suspend": False, "wake": "none"},
+        "power": {**{name: answer == "yes" for name, answer in lent.abilities().items()}, "wake": "none"},
         "in_use": in_use(),
         "time": time.time(),
     }

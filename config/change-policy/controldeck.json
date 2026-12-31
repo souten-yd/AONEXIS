@@ -13,7 +13,8 @@
     "backend/app/addon_runtime/auth.py",
     "backend/app/addon_runtime/grants.py",
     "backend/app/addon_runtime/device_sessions.py",
-    "backend/app/main.py"
+    "backend/app/main.py",
+    "backend/app/parts.py"
    ]
   },
   {
@@ -37,6 +38,8 @@
    "why": "更新・隔離・起動の仕組み（自動化そのものの安全装置）",
    "paths": [
     "backend/app/maintenance/self_update.py",
+    "backend/app/guarded.py",
+    "guard/**",
     "backend/app/maintenance/auto_update.py",
     "backend/app/maintenance/sandbox.py",
     "backend/app/maintenance/change_policy.py",

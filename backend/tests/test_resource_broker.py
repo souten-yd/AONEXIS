@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import asyncio
 
+import pytest
+
 from app.resources.broker import ResourceBroker
 from app.resources.devices import fake_devices
 from app.resources.probes import ProviderRegistry
@@ -234,6 +236,43 @@ def test_release_request_marks_the_holder_without_taking_the_device_away():
     assert len(held) == 1 and held[0].release_requested is True
     # renew でも印は残る。抱えている側は renew の返りでこれを見る。
     assert renewed.release_requested is True
+
+
+def test_loading_a_model_does_not_wait_for_its_own_request():
+    """目的: モデルを起こすきっかけになった依頼が、自分の席を「返して」と待って起動を遅らせない。
+    評価: 載せるモデル自身の席だけなら、頼む相手は 0 で待ちも無い。add-on の席があれば、そちらにだけ頼み、返るまで待つ。
+    対象: _reclaim_gpu_before_load、ResourceBroker.request_release の keep。
+    根拠: 2026-12-28 の実機の試し。モデルを起こすたびに上限の 5 秒を使い切っていた（本番でも 5 日で 12 回）。"""
+    from app.models_mgmt import llama
+
+    model = {"alias": "qwen", "model_path": "/m/qwen.gguf"}
+    own = llama.residency_key(model)
+
+    async def scenario(monkeypatch):
+        broker = ResourceBroker(fake_devices(100))
+        monkeypatch.setattr("app.resources.broker.broker", broker)
+        mine = request("llm:qwen", "gateway-1", 10, mode="endpoint-managed", device="gpu0").model_copy(update={"residency_key": own})
+        assert (await broker.submit(mine)).state == RequestState.GRANTED
+        loop = asyncio.get_running_loop()
+        began = loop.time()
+        await llama._reclaim_gpu_before_load("qwen", own)
+        alone = loop.time() - began
+        untouched = [item.release_requested for item in broker.leases.current()]
+        addon = await broker.submit(request("addon:a", "a", 10, mode="endpoint-managed", device="gpu0"))
+        assert addon.state == RequestState.GRANTED
+        waiting = asyncio.create_task(llama._reclaim_gpu_before_load("qwen", own))
+        await asyncio.sleep(0.25)
+        still = not waiting.done()
+        asked = {item.owner: item.release_requested for item in broker.leases.current()}
+        await broker.release(addon.lease_id)
+        async with asyncio.timeout(2):
+            await waiting
+        return alone, untouched, still, asked
+
+    with pytest.MonkeyPatch.context() as patch:
+        alone, untouched, still, asked = run(scenario(patch))
+    assert alone < 0.1 and untouched == [False]
+    assert still and asked == {"llm:qwen": False, "addon:a": True}
 
 
 def test_release_request_leaves_other_devices_alone():

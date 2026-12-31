@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 import time
@@ -11,7 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.addon_runtime import grants as runtime_grants
-from app.addons import execution, ops_tools, registry, tokens, work_tools
+from app.addons import execution, inbox, machine_tools, ops_tools, registry, tokens, work_tools
 from app.addons.ops_tools import (  # noqa: F401 — *_TOOL は route_map / route_verify が vars() で拾う
     OPS_ADDON_UPDATE_TOOL, OPS_ADDONS_TOOL, OPS_BACKUP_CREATE_TOOL, OPS_BACKUP_LIST_TOOL, OPS_CONFIG_READ_TOOL, OPS_GIT_TOOL,
     OPS_HEALTH_TOOL, OPS_HISTORY_TOOL, OPS_JOB_CANCEL_TOOL, OPS_JOBS_TOOL, OPS_LOGS_TOOL, OPS_RESOURCES_TOOL, OPS_RESTART_TOOL,
@@ -60,6 +61,7 @@ CAST_IMPORT_TOOL, CAST_STATUS_TOOL, CAST_REQUEST_TOOL, CAST_LINES_TOOL = (
     cast_tools.IMPORT_TOOL, cast_tools.STATUS_TOOL, cast_tools.REQUEST_TOOL, cast_tools.LINES_TOOL)      # route_map・route_verify が *_TOOL を拾う
 CAST_TOOLS = cast_tools.TOOLS
 WORK_RUN_TOOL, WORK_STATUS_TOOL = work_tools.TOOLS      # 同じく、route_map・route_verify が拾う
+MACHINE_FILES_TOOL = machine_tools.TOOL
 # 一覧から外した契約を取りに来るための道具。
 #
 # 一覧に全部の契約を載せると、使わない道具のぶんまで毎ターン払うことになる。
@@ -1419,6 +1421,41 @@ def issue_orchestrator_token(user_id: int) -> str:
     return issue_opencode_token(user_id, "claude-orchestrator")
 
 
+# 端末から使う口（./deck.sh addon。Claude Code・Codex の MCP も同じ）。Add-on の道具と、プロジェクトの資料の受け渡しだけを通す。
+CLI_SUBJECT = "opencode:cli"
+CLI_TOOLS = frozenset({CONTRACT_TOOL, PROJECT_OUTPUT_GRANT_TOOL, PROJECT_INPUT_GRANT_TOOL})
+
+
+# 端末の口に、頼まれたときだけ足す道具（./deck.sh addon mcp --with board,work）。コンソールで開いた Claude Code・Codex が、
+# 掲示板で伝え合い、コマンドをほかの機械へ配れるようにする。本体の操作・診断・知識の道具は、ここからは出さない。
+CLI_EXTRA = {"board": frozenset(board_tools.TOOLS), "work": frozenset({work_tools.RUN_TOOL, work_tools.STATUS_TOOL})}
+CLI_EXTRA_PREFIX = "opencode:cli-with-"
+
+
+def issue_cli_token(user_id: int, *, project_id: str | None = None, extra: tuple[str, ...] = ()) -> str:
+    unknown = sorted(set(extra) - set(CLI_EXTRA))
+    if unknown:
+        raise ValueError(f"--with に使えるのは {', '.join(sorted(CLI_EXTRA))} です（{', '.join(unknown)}）")
+    name = "cli" + ("-with-" + "-".join(sorted(set(extra))) if extra else "")
+    return issue_opencode_token(user_id, name, project_id=project_id)
+
+
+def is_cli(claims: dict[str, Any]) -> bool:
+    sub = str(claims.get("sub") or "")
+    return sub == CLI_SUBJECT or sub.startswith(CLI_EXTRA_PREFIX)
+
+
+def cli_extra_tools(claims: dict[str, Any]) -> frozenset[str]:
+    """端末の鍵が、Add-on の道具のほかに使える道具の名前（--with で頼んだ分だけ）。"""
+    sub = str(claims.get("sub") or "")
+    if not sub.startswith(CLI_EXTRA_PREFIX):
+        return frozenset()
+    names: set[str] = set()
+    for part in sub.removeprefix(CLI_EXTRA_PREFIX).split("-"):
+        names |= CLI_EXTRA.get(part, frozenset())
+    return frozenset(names)
+
+
 def is_orchestrator(claims: dict[str, Any] | None) -> bool:
     return str((claims or {}).get("sub") or "") == ORCHESTRATOR_SUBJECT
 
@@ -1726,6 +1763,10 @@ async def list_tools(
         project_tool = factory(claims.get("project_id"), permissions)
         if project_tool is not None:
             tools.append(project_tool)
+    if is_cli(claims):
+        extra = cli_extra_tools(claims)
+        more = [*(board_tools.definitions() if "workflows.run" in permissions else []), *work_tools.definitions(permissions, worker=False)] if extra else []
+        return {"tools": [*tools, *([_contract_tool()] if threshold > 0 and tools else []), *(t for t in more if t["name"] in extra)]}
     for cast_tool in cast_tools.definitions(claims.get("project_id"), permissions):
         if not (readonly_worker and cast_tool["name"] in cast_tools.WRITE_TOOLS):
             tools.append({**cast_tool, "inputSchema": execution.model_facing_schema(cast_tool["inputSchema"])})
@@ -1753,6 +1794,8 @@ async def list_tools(
     tools.extend(t for t in _lab_tools(permissions) if not (readonly_worker and t["name"] in _WORKER_WRITE_TOOLS))
     if not readonly_worker:
         tools.extend(work_tools.definitions(permissions, worker=scope is not None))
+    if scope is None:
+        tools.extend(await asyncio.to_thread(machine_tools.definitions, permissions))
     tools.extend(_nexarch_tools(claims.get("project_id"), permissions, orchestrator=is_orchestrator(claims)))
     tools.extend(_swarm_tools(scope))
     level = ops_level(request, permissions, claims)
@@ -1822,6 +1865,8 @@ async def call_tool(
     scope = worker_scope(claims)
     if scope and scope["readonly"]:
         _reject_readonly_worker(scope, body.name)
+    if is_cli(claims) and body.name.startswith("control_deck.") and body.name not in CLI_TOOLS | cli_extra_tools(claims):
+        raise HTTPException(status_code=404, detail="端末からは、Add-on の道具だけを使えます")
     if is_orchestrator(claims):
         # 司令塔は Nexarch の道具だけ。読む道具も含めて呼ぶたびに監査へ残す
         if body.name not in NEXARCH_ORCHESTRATOR_TOOLS:
@@ -1892,6 +1937,8 @@ async def call_tool(
         return await _asyncio.to_thread(_run_lab_tool, body.name, body.arguments, user, permissions, db, request)
     if body.name in work_tools.TOOLS:
         return await work_tools.run(body.name, body.arguments, user=user, claims=claims, scope=scope, permissions=permissions, db=db, request=request)
+    if body.name == MACHINE_FILES_TOOL and scope is None:
+        return await machine_tools.run(body.arguments, user=user, claims=claims, permissions=permissions, db=db, request=request)
     if body.name in RUNPOD_TOOLS:
         if "settings.manage" not in permissions:
             raise HTTPException(status_code=404, detail="runpod toolが見つかりません")
@@ -2049,4 +2096,5 @@ async def call_tool(
         request=request,
         metadata={"contribution_id": contribution_id, "job_id": job.id},
     )
-    return result
+    received = await asyncio.to_thread(inbox.of_job, job.id) if await asyncio.to_thread(registry.machine_of, addon_id) else []
+    return {**result, "received": received} if received else result          # ほかの機械で作って、この機械に届いた物

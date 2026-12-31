@@ -10,10 +10,11 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useSearchParams } from "react-router-dom";
 import { closeAllConsoles, closeConsole, commanderErrorText, fetchClis, fetchConsoles, fetchTeams, fetchTeamsSummary, type CommanderConsole } from "../api/commander";
 import { useMediaQuery } from "../hooks/useMediaQuery";
-import { BottomSheet, ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skeleton, DropdownMenu, type MenuItem } from "../components/ui";
+import { BottomSheet, ConfirmDialog, EmptyState, IconButton, SegmentedTabs, Skeleton, DropdownMenu, primaryButtonClass, type MenuItem } from "../components/ui";
 import { IconDots, IconListRows, IconPlus, IconSettings, IconTilesPreview } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { ConsoleRow, ConsoleTile } from "../features/commander/ConsoleTile";
+import { FarConsoles } from "../features/commander/FarConsoles";
 import { TeamView } from "../features/commander/TeamView";
 import { ControlRoom } from "../features/commander/ControlRoom";
 // PC（1360px〜）だけの脇の列と空の姿。最初に読む JS を増やさないよう、広い画面のときだけ後から読む
@@ -108,7 +109,7 @@ export default function CommanderPage() {
     }
   };
 
-  const { data: consoles, isLoading } = useQuery({
+  const { data: consoles, isLoading, error: consolesError, refetch: readConsoles } = useQuery({
     queryKey: ["commander-consoles"],
     queryFn: fetchConsoles,
     refetchInterval: expanded ? 5_000 : 10_000,
@@ -266,6 +267,8 @@ export default function CommanderPage() {
 
       {isLoading ? (
         <Skeleton className="h-24" />
+      ) : consolesError && !consoles ? (
+        <EmptyState actions={<button type="button" onClick={() => void readConsoles()} className={primaryButtonClass}>読み直す</button>}>{consolesError.message}</EmptyState>
       ) : items.length === 0 ? (<>
         {/* PC（1360px〜）は次の一手とできることを出す。狭い幅は前の姿 */}
         <ConsoleEmpty onNew={() => setNewSheet(true)} />
@@ -305,6 +308,7 @@ export default function CommanderPage() {
           ))}
         </ul>
       )}
+      <FarConsoles cliName={cliName} />
       <RunpodSection onSettings={() => setRunpodSheet(true)} />
       </div>
       <ConsoleSide items={items} cliName={cliName} teams={teamList?.length ?? 0}

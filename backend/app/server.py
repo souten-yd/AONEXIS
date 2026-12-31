@@ -12,10 +12,12 @@ from typing import Any
 import uvicorn
 from uvicorn.config import LOGGING_CONFIG
 
+from app import guarded
 from app.config import get_config
 from app.platforms import host as platform_host
-from app.maintenance import memory_guard, signal_origin
+from app.maintenance import memory_guard, signal_origin, watchdog
 from app.standby import swap
+from app import datahome
 
 # 停止の合図を受けてから、残っている接続を切って落ちるまでの上限（秒）。
 #
@@ -43,15 +45,22 @@ def log_config() -> dict[str, Any]:
 def main() -> None:
     # glibc の arena の数は、thread を作る前に絞る（本番は MALLOC_ARENA_MAX を持たず、thread ごとに arena が膨らんでいた）
     memory_guard.limit_arenas()
+    watchdog.dump_on_abort()
     # 停止の合図の見張りは、他の thread を作る前に置く。block は呼んだ thread の
     # mask であり、以後に作る thread が引き継ぐためで、順序を違えると引き継がな
     # かった thread に配送されて素通りする。
     signal_origin.install()
     platform_host.extend_path()      # Mac の常駐から Homebrew の道具（tmux など）を見えるようにする
+    datahome.armed = True
+    datahome.wait(datahome.problem)  # 前はあった data が見えない（外付けが外れた）なら、空の data を作らずに待つ
     swap.at_startup()                # 控えとの入れ替えの途中なら、DB を開く前に、決まった方へ最後まで進める
+    datahome.wait(datahome.key_problem)   # 前はあった鍵が無いなら、新しい鍵を作らずに待つ
     cfg = get_config()
     host = os.environ.get("CONTROL_DECK_HOST") or cfg.server.host
     port = int(os.environ.get("CONTROL_DECK_PORT") or cfg.server.port)
+    if guarded.active():
+        guarded.serve(log_level="info", log_config=log_config(), timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS)
+        return
     uvicorn.run("app.main:app", host=host, port=port, log_level="info", log_config=log_config(),
                 timeout_graceful_shutdown=GRACEFUL_SHUTDOWN_SECONDS)
 

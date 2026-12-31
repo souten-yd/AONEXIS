@@ -10,8 +10,6 @@ import json
 import secrets
 
 import pyotp
-import qrcode
-import qrcode.image.svg
 
 from app.config import get_config
 from app.models import User
@@ -29,6 +27,8 @@ def provisioning_uri(secret: str, username: str) -> str:
 
 def qr_data_uri(uri: str) -> str:
     """QR コードを SVG の data URI として返す（Pillow 不要）。"""
+    import qrcode.image.svg          # 二要素認証の登録のときだけ要る（Pillow も連れて来る）
+
     img = qrcode.make(uri, image_factory=qrcode.image.svg.SvgPathImage)
     buf = io.BytesIO()
     img.save(buf)

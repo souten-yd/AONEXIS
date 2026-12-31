@@ -30,6 +30,7 @@ from app.platforms.macos import MacPlatform
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
 from tests.test_model_turn import world  # noqa: F401 - fixture
 from tests.test_splash_runtime import engine, host  # noqa: F401 - fixture
+from tests.conftest import only_in
 
 GIB = 1024 ** 3
 
@@ -517,10 +518,13 @@ def test_start_goes_through_the_shared_switch_and_never_doubles_up(managed, monk
 
 
 def test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit(monkeypatch):
-    """GPU と本体が同じメモリーの機械では、空きは「空いている分」と「GPU の上限」の小さい方。上限が読めなければ判定しない。"""
+    """GPU と本体が同じメモリーの機械では、空きは「載せてよい分（空きから余白と常駐の取り分を引いた量。resources/pressure）」と「GPU の上限」の小さい方。上限が読めなければ判定しない。"""
     from types import SimpleNamespace
 
+    from app.resources import pressure
+
     monkeypatch.setattr(vram_gate, "card_bytes", lambda: None)
+    monkeypatch.setattr(pressure, "room", lambda available: available)        # 引く量は test_memory_pressure.py で確かめる
     for limit, free, expected in ((21, 10, (10, 21)), (21, 30, (21, 21)), (None, 30, None)):
         machine = SimpleNamespace(gpu_memory_limit=lambda limit=limit: limit, memory=lambda free=free: SimpleNamespace(available=free))
         monkeypatch.setattr(vram_gate, "host", machine)
@@ -552,7 +556,7 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
         return next(states)
 
     monkeypatch.setattr(mlx, "health", health)
-    monkeypatch.setattr(mlx.cr.asyncio, "sleep", lambda _seconds, real=asyncio.sleep: real(0))
+    only_in(monkeypatch, mlx.cr, "asyncio", sleep=lambda _seconds, real=asyncio.sleep: real(0))
 
     def answers(capability="text.generate"):
         return asyncio.run(ai_gateway.resolve_ai_target(capability)).model
@@ -610,7 +614,7 @@ def swap(world, managed, monkeypatch):  # noqa: F811
 
     for name, fake in (("start_instance", start), ("stop_instance", stop), ("health", health), ("log_tail", lambda *a: "")):
         monkeypatch.setattr(mlx, name, fake)
-    monkeypatch.setattr(mlx.cr.asyncio, "sleep", lambda _seconds, *result, real=asyncio.sleep: real(min(_seconds, 0.02), *result))
+    only_in(monkeypatch, mlx.cr, "asyncio", sleep=lambda _seconds, *result, real=asyncio.sleep: real(min(_seconds, 0.02), *result))
     monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx})
     monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running})
     monkeypatch.setattr(provider_adapters, "_provider", provider)

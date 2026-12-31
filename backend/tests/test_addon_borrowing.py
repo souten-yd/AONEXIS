@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import asyncio
+import gzip
 import hashlib
 import json
 import logging
@@ -58,6 +59,7 @@ class Lender:
         self.seen: list[dict] = []
         self.cut: list[tuple[str, str, str]] = []       # (before|after, METHOD, 道の正規表現)。合った要求を 1 回だけ切る
         self.short: dict[str, int] = {}                 # 道の終わり → その長さで 1 回だけ切る
+        self.packed = ""                                # 頼まれていない圧縮の名前（Content-Encoding）。中身も、その通りに縮めて返す
         self.borrowers: dict[str, dict] = {}
         self.manifests = {"media-forge": lent_manifest()}
         self.health: dict | None = {"status": "healthy", "contract_version": "2.0"}
@@ -148,9 +150,12 @@ class Lender:
 
     def _bytes(self, request, path: str, name: str, digest: str, data: bytes) -> None:
         start = int(re.match(r"bytes=(\d+)-", request.headers.get("range", "bytes=0-")).group(1))
+        for _ in filter(None, self.packed.split(",")):
+            data = gzip.compress(data)
         request.send_response(206 if start else 200)
         for key, value in {"content-length": len(data) - start, "content-type": "image/png", "etag": f'"{digest}"', "x-content-sha256": digest,
-                           "x-file-name": quote(name), **({"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"} if start else {})}.items():
+                           "x-file-name": quote(name), **({"content-range": f"bytes {start}-{len(data) - 1}/{len(data)}"} if start else {}),
+                           **({"content-encoding": self.packed} if self.packed else {})}.items():
             request.send_header(key, str(value))
         request.end_headers()
         stop = next((self.short.pop(key) for key in list(self.short) if path.endswith(key)), None)
@@ -667,28 +672,139 @@ def test_busy_machine_answers_at_once(world):
     assert health["status"] == "degraded" and "ゲーム中" in health["message"]
 
 
-def test_a_game_on_the_lender_stops_the_lent_run_at_once(world, monkeypatch):
-    """目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消し、GPU を空けること。
-    評価: 動いている途中でゲーム中になると、待ち直しの上限（ここでは 60 秒）を待たずに lender_busy で終わり、貸す側の仕事は取り消されている。
-    対象: remote.Link.patiently（PLAYING）・remote_run.invoke の取り消し。根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。"""
-    from app.addons import remote
-
-    monkeypatch.setattr(remote, "RECONNECT_S", 60)
-    world.borrow()
+def _game_starts_after_the_run_began(world, monkeypatch) -> None:
+    """貸した仕事が始まった直後に、貸す側（pc）でゲームが始まる。"""
     world.lender.hold = True
     route = world.lender._route
+    began = []
 
     def then_a_game(method, path, *rest):
         answer = route(method, path, *rest)
-        if (method, path) == ("POST", "/runs"):
+        if (method, path) == ("POST", "/runs") and not began:
+            began.append(1)
             world.lender.busy = "gaming"
         return answer
 
     monkeypatch.setattr(world.lender, "_route", then_a_game)
+
+
+def test_a_game_on_the_lender_stops_the_lent_run_and_it_is_done_again_after_the_game(world, monkeypatch):
+    """目的: 貸した仕事の途中で貸す側のゲームが始まったら、待ち直さずに取り消して GPU を空け、ゲームが終わったら最初からやり直すこと。
+      同じ Add-on を貸してくれる機械がほかに無いときの動き。同じ回を 2 度は動かさない（印は回ごとに新しい）。
+    評価: ゲーム中になると、待ち直しの上限（ここでは 60 秒）を待たずに貸す側の仕事が取り消され、Job は「ゲームが終わるのを待っています」になる。
+      ゲームが終わると、別の印でもう 1 回だけ動いて、答えが返る。
+    対象: remote.Link.patiently（PLAYING）・remote_run.invoke（_yielded・_until_free）。
+    根拠: 代理 0.8.0 は、ゲーム中は新しい要求を断り、取り消しだけを通す。2026-12-28 利用者「ゲーム開始されたらすぐに明け渡して、できてない仕事に関しては他の PC が受け継ぐ」。"""
+    from app.addons import remote, remote_run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 60)
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    _game_starts_after_the_run_began(world, monkeypatch)
+
+    def the_game_ends():
+        _until(lambda: len(world.lender.calls("POST", r"/runs/[^/]+/cancel")) == 1)
+        time.sleep(0.3)
+        world.lender.hold, world.lender.busy = False, ""
+
+    threading.Thread(target=the_game_ends, daemon=True).start()
     began = time.monotonic()
-    failed = world.tool(prompt="a")["error"]
-    assert failed.code == "lender_busy" and "ゲーム中" in str(failed) and time.monotonic() - began < 20
-    assert len(world.lender.runs) == 1 and len(world.lender.calls("POST", r"/runs/[^/]+/cancel")) == 1
+    done = world.tool(prompt="a")
+    assert done["error"] is None and done["output"]["ok"] is True and time.monotonic() - began < 20
+    first, second = world.lender.runs.values()
+    assert first["view"]["state"] == "canceled" and second["view"]["state"] == "succeeded" and first["key"] != second["key"]
+    assert "ゲームが終わるのを待っています" in done["seen"] and "終わるのを待って、最初からやり直します" in world.logs(done["job"])
+
+
+@pytest.mark.parametrize("changed", ["", "content", "addon"])
+def test_the_file_is_still_there_for_the_second_try_after_a_long_game(world, monkeypatch, changed):
+    """目的: 貸す側のゲームが長引いて、待っている間に資料の期限（1 時間。委任は 10 分）が切れても、終わった後のやり直しが同じ資料で通ること。
+      安全は弱めない: 待っている間に中身が変わったファイル・無効にした拡張機能では、やり直さずに断る。期限の切れた資料を、新しい頼みでは使えない。
+    評価: 最初の回が始まった後に資料の期限を過去にし、ゲームを終わらせる。変えなければ 2 回目が同じ中身で成功し、変えたら理由つきで断られる。
+    対象: remote_run._Papers・grants.check_holder。根拠: 2026-12-31 の別の組の評価。待ちは最長 6 時間なのに、やり直しのたびに期限から確かめ直していた。"""
+    from app.addon_runtime import grants
+    from app.addons import registry, remote, remote_run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 60)
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    file = world.folder / "voice.txt"
+    file.write_text("もとの中身")
+    grant = world.grant("read", file)
+    _game_starts_after_the_run_began(world, monkeypatch)
+    status = registry.status
+
+    def a_long_game():
+        _until(lambda: len(world.lender.calls("POST", r"/runs/[^/]+/cancel")) == 1)
+        meta = grants._root("addon-grants") / f"{grant.removeprefix('grant:')}.json"
+        meta.write_text(json.dumps({**json.loads(meta.read_text()), "expires_at": time.time() - 1}))
+        if changed == "content":
+            file.write_text("すり替えた中身")
+        if changed == "addon":
+            monkeypatch.setattr(registry, "status", lambda *a, **k: {**status(*a, **k), "enabled": False})
+        time.sleep(0.2)
+        world.lender.hold, world.lender.busy = False, ""
+
+    threading.Thread(target=a_long_game, daemon=True).start()
+    done = world.tool(prompt="a", source=grant)
+    if changed:
+        assert done["error"].code == {"content": "grant_unavailable", "addon": "addon_disabled"}[changed] and len(world.lender.runs) == 1
+        return
+    assert done["error"] is None and [run["view"]["state"] for run in world.lender.runs.values()] == ["canceled", "succeeded"]
+    assert {json.loads(call["body"])["sha256"] for call in world.lender.calls("POST", "/uploads")} == {_sha("もとの中身".encode())}
+    assert world.tool(prompt="a", source=grant)["error"].code == "grant_unavailable"
+
+
+def test_work_without_a_job_is_not_left_waiting_in_silence(world, monkeypatch):
+    """目的: 様子を出せる Job の無い頼み（ワークフロー・コマンド・委任・CLI）が、貸す側のゲームで止まったとき、何も見せずに何時間も待たせないこと。
+    評価: ワークフローの道で頼み、途中でゲームを始める。数秒のうちに lender_busy で終わり、文に理由（ゲーム）と次の手（終わってからもう一度）が入る。
+      貸す側の仕事は取り消され、やり直しは始まらない。
+    対象: remote_run.invoke（_Watch.shows）。根拠: 2026-12-28 検収「Job の無い頼みが、表示なしで最長 6 時間待つ」。"""
+    from app.addons import remote, remote_run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 60)
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    _game_starts_after_the_run_began(world, monkeypatch)
+    began = time.monotonic()
+    with pytest.raises(remote.RemoteError) as stopped:
+        world.call(remote_run.invoke, "pc", "workflow_executors", "media-forge", "fake.generate", {"input": {}}, [],
+                   subject="workflow:7", actor_user_id=world.user_id, grant_ids=(), local_only=False)
+    failed = stopped.value
+    assert time.monotonic() - began < 20 and failed.code == "lender_busy" and failed.data["retry"] == "after_game"
+    assert "ゲームが始まった" in str(failed) and "終わってから、もう一度頼んでください" in str(failed)
+    [run] = world.lender.runs.values()
+    assert run["view"]["state"] == "canceled"
+
+
+def test_a_game_hands_the_work_to_another_machine_that_lends_the_same_addon(world, monkeypatch):
+    """目的: 貸す側でゲームが始まったとき、同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直すこと（待たせない）。
+      引き継ぐのは 1 回だけで、登録（どの機械の Add-on を使うか）は黙って書き換えない。
+    評価: 2 台目の偽の貸す側を足し、1 台目で始まった仕事が取り消され、2 台目で 1 回だけ動いて答えが返ることを見る。
+    対象: remote_run.invoke（_other_lender = 仕事の配り方の候補と同じ見方）。
+    根拠: 2026-12-28 利用者「ゲーム開始されたらすぐに明け渡して、できてない仕事に関しては他の PC が受け継ぐ」。"""
+    from app.addons import registry, remote_run
+    from app.models_mgmt import nodes
+
+    monkeypatch.setattr(remote_run, "YIELD_POLL_S", 0.05)
+    world.borrow()
+    other = Lender()
+    try:
+        other.output = {"ok": True, "by": "other"}
+        world.call(nodes.probe, nodes.create(name="もう 1 台", base_url=other.url, api_key=GATEWAY_KEY, trust="home_lan", trust_ack=True, node_id="pc2"))
+        assert world.client.post("/api/v1/addon-borrow/machines/pc2/request", headers=CSRF_HEADERS).status_code == 200
+        other.approve("media-forge")
+        assert world.client.get("/api/v1/addon-borrow/machines/pc2").json()["permission"] == "approved"
+        _game_starts_after_the_run_began(world, monkeypatch)
+        began = time.monotonic()
+        done = world.tool(prompt="a")
+        assert done["error"] is None and done["output"]["by"] == "other" and time.monotonic() - began < 20
+        [first], [second] = world.lender.runs.values(), other.runs.values()
+        assert first["view"]["state"] == "canceled" and second["view"]["state"] == "succeeded" and first["key"] != second["key"]
+        assert "もう 1 台 で最初からやり直します" in world.logs(done["job"]) and registry.machine_of("media-forge") == "pc"
+    finally:
+        other.down = True
+        other.close()
 
 
 @pytest.mark.parametrize("refusal", ["unnoticed", "server_down"])
@@ -816,10 +932,47 @@ def test_files_are_sent_in_pieces_and_only_once(world, monkeypatch):
     assert len(world.lender.calls("PUT", "/uploads/u1")) == 5 and len(world.lender.runs) == 2
 
 
+def test_pieces_are_sent_ahead_only_when_the_lender_allows(world, monkeypatch):
+    """目的: 貸す側が受けると言った数だけ、返事を待たずに続きを送る。途中が抜けたら、貸す側の長さから 1 つずつ送り直す。
+    評価: 3 つまで受ける貸す側では、同時に 3 つ飛ぶ。追い越されて断られても、中身は一致する。何も言わない古い貸す側へは、いつも 1 つずつ。
+    対象: file:backend/app/addons/remote_run.py
+    根拠: 2026-12-28 利用者「スループットを高速化すること」。"""
+    import asyncio
+
+    from app.addons import remote_run
+
+    data, size = bytes(range(250)) * 40, 1000
+    monkeypatch.setattr(remote_run, "CHUNK", size)
+
+    class Lender:
+        name = "推論 PC"
+
+        def __init__(self, ahead, lose=None):
+            self.held, self.ahead, self.lose, self.flying, self.most, self.puts = b"", ahead, lose, 0, 0, 0
+
+        async def patiently(self, method, _path, *, params=None, content=b"", **_request):
+            if method == "POST":
+                return {"upload_id": "u1", "received": 0, **({"ahead": self.ahead} if self.ahead else {})}
+            self.flying, self.puts = self.flying + 1, self.puts + 1
+            self.most = max(self.most, self.flying)
+            await asyncio.sleep(0.001)
+            self.flying -= 1
+            if params["offset"] != len(self.held) or params["offset"] == self.lose:
+                self.lose = None if params["offset"] == self.lose else self.lose
+                raise remote_run.RemoteError("upload_offset", "続きの位置が違います", data={"received": len(self.held)})
+            self.held += content
+            return {"received": len(self.held)}
+
+    for lender, most in ((Lender(3), 3), (Lender(None), 1), (Lender(3, lose=4 * size), 3)):
+        read = lambda length, offset: data[offset:offset + length]  # noqa: E731
+        assert asyncio.run(remote_run.upload(lender, read, "a", len(data), "0" * 64, lambda *_a: None)) == "u1"
+        assert lender.held == data and lender.most == most and lender.flying == 0
+
+
 def test_someone_elses_or_expired_file_is_never_sent(world, monkeypatch):
     """目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
     評価: それぞれ grant_unavailable で失敗し、貸す側には資料も貸し出しも届かない。
-    対象: remote_run._load_grants（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。"""
+    対象: remote_run._Papers.check（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。"""
     from app.addon_runtime import grants
 
     world.borrow()
@@ -929,6 +1082,29 @@ def test_failed_delivery_keeps_the_work_and_is_retried(world, monkeypatch):
     _until(lambda: not remote.load().get("waiting"))
     assert (world.folder / "同名.png").read_bytes() == b"theirs" and (world.folder / "壊れ.png").read_bytes() == b"good"
     assert world.lender.runs["r1"]["received"]["files"] == ["f1", "f2"] and grants.asset_record(done["output"]["files"][1])
+
+
+@pytest.mark.parametrize("packed", ["gzip", "gzip, gzip", "deflate"])
+def test_a_packed_delivery_is_never_opened(world, monkeypatch, packed):
+    """目的: 貸す側が、頼んでいない圧縮で成果物を返しても、手元で開かないこと（数 KB の答えが、開くと数 GB になり、手元のメモリを使い切る）。
+    評価: 開けば元の中身になる圧縮（1 重・2 重）で返す。書き出し先にも受け取り箱にも置かれず、仕事は失敗にならず、理由が Job に残る。圧縮をやめれば、取り直して届く。
+    対象: remote.Link.fetch・remote_run.download・inbox._head。根拠: 2026-12-28 の安全の確かめ 止-1（Content-Encoding: gzip, gzip の 1,792 バイトで RSS 238 → 4,202 MB）。"""
+    from app.addons import inbox, remote, remote_run
+
+    monkeypatch.setattr(remote_run, "RETRY_EVERY_S", 0.0)
+    world.borrow()
+    data = bytes(4 * 1024 * 1024)                                 # 4 MiB が、2 重で数百バイトになる
+    world.lender.files, world.lender.assets, world.lender.packed = [("爆.png", data)], {"asset_packed": data}, packed
+    done = world.tool(prompt="a", destination=world.grant("export", world.folder))
+    assert done["error"] is None and "頼んでいない圧縮" in world.logs(done["job"])
+    assert list(world.folder.iterdir()) == [] and inbox.find("media-forge", "asset_packed") is None
+    assert "received" not in world.lender.runs["r1"] and [item["id"] for item in remote.load()["waiting"][0]["files"]] == ["f1"]
+    assert {item["headers"]["accept-encoding"] for item in world.lender.calls("GET", "/(runs|assets)/.*/(f1|asset_packed)")} == {"identity"}
+
+    world.lender.packed = ""
+    world.health()
+    _until(lambda: not remote.load().get("waiting"))
+    assert (world.folder / "爆.png").read_bytes() == data
 
 
 def test_names_stay_out_of_the_server_log(world, caplog):

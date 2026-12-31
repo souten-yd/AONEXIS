@@ -4,6 +4,8 @@
   python -m app.cli reset-password <username>
   python -m app.cli reset-totp <username>              # 二要素認証を解除（ロックアウト復旧用）
   python -m app.cli reset-totp --all                   # 全ユーザーの TOTP を解除
+  python -m app.cli link-code <username> [--without desk power ...]
+                                                       # 画面の無い機械（貸す専用の形）で、ほかの AONEXIS に入れる 6 桁を出す
   python -m app.cli register-local-desktop             # この PC への RDP 接続を登録（deck.sh 用）
                                                        # 値は環境変数 RDP_NAME/RDP_HOST/RDP_PORT/
                                                        # RDP_USERNAME/RDP_PASSWORD で渡す
@@ -65,6 +67,44 @@ def _register_local_desktop(db) -> None:
     print(f"リモート接続「{name}」を登録しました（{host}:{port}）")
 
 
+def _link_code(username: str, options: list[str]) -> None:
+    """動いている AONEXIS に、画面と同じ口（ログイン → 番号を出す）で頼む。番号は動いている側のメモリにだけある。"""
+    import httpx
+
+    from app.addons.lending import PERMITS
+    from app.config import get_config
+    from app.http_tls import shared_ssl_context
+
+    without = set(options[1:]) if options[:1] == ["--without"] else set()
+    if options and not without or without - set(PERMITS):
+        sys.exit(f"--without の後に書けるのは {'・'.join(PERMITS)} です")
+    server = get_config().server
+    host = "127.0.0.1" if server.host in ("0.0.0.0", "::") else server.host
+    base = f"http://{f'[{host}]' if ':' in host else host}:{server.port}/api/v1"
+    with httpx.Client(verify=shared_ssl_context(), base_url=base, headers={"X-Requested-With": "ControlDeck"}, timeout=30, trust_env=False) as http:
+        def ask(method: str, path: str, **body) -> httpx.Response:
+            try:
+                return http.request(method, path, **body)
+            except httpx.HTTPError:
+                sys.exit("AONEXIS が動いていません（./deck.sh status で確かめてください）")
+
+        who = {"username": username, "password": getpass.getpass("パスワード: ")}
+        answer = ask("POST", "/auth/login", json=who)
+        if answer.status_code == 401 and answer.json().get("detail") == "two_factor_required":
+            answer = ask("POST", "/auth/login", json={**who, "totp_code": input("認証アプリの 6 桁: ").strip()})
+        if answer.is_success:
+            addons = [one["id"] for one in ask("GET", "/addon-lending").json()["addons"]]
+            things = {name: name not in without for name in PERMITS}
+            answer = ask("POST", "/link/window", json={"addons": addons, **things})
+        if not answer.is_success:
+            said = answer.json()
+            sys.exit(str(said.get("detail") or said.get("error", {}).get("message") or answer.status_code))
+        window = answer.json()
+        ask("POST", "/auth/logout")
+    print(f"番号: {window['code']}（{window['expires_in'] // 60} 分・1 回だけ）")
+    print(f"使わせる物: {'・'.join([name for name, on in things.items() if on] + addons)}")
+
+
 def main() -> None:
     if len(sys.argv) < 2:
         print(__doc__)
@@ -76,6 +116,8 @@ def main() -> None:
             print(__doc__)
             sys.exit(1)
         username = sys.argv[2]
+    if command == "link-code":
+        return _link_code(username, sys.argv[3:])
     # 管理CLIから稼働中serviceと並行してschemaを変更しない。空DBだけは初期化し、
     # 既存DBはheadであることを検証する。更新が必要なら先に./deck.shで再起動する。
     from sqlalchemy import inspect

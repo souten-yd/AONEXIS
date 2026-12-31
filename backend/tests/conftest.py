@@ -4,6 +4,7 @@ import tempfile
 import shutil
 import shlex
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -129,6 +130,7 @@ if sys.platform == "darwin":
         return _macos_run(*argv, timeout=timeout)
 
     _macos._run = _refuse_power
+    _macos.APP_TOOLS.clear()                  # この Mac の本物の Tailscale を読みに行かない
     # PDF と OCR の試験は同梱の道具で流す（本番の PATH と同じく最後に足す）。Homebrew は足さない（隔離していない tmux が見えてしまう）
     os.environ["PATH"] += os.pathsep + _macos.MacPlatform.tool_dirs[-1]
     os.environ["AONEXIS_PYTHON"] = sys.executable
@@ -142,6 +144,16 @@ from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 
 CSRF_HEADERS = {"X-Requested-With": "ControlDeck"}
+
+
+def only_in(patch, module, name: str, **replaced) -> None:
+    """module が見る time（または asyncio）の関数だけを差し替える。
+
+    `setattr(module.time, "sleep", …)` は、標準の time そのものを全部のプロセスで差し替える。同じプロセスで動いているアプリの常駐
+    （拍・見張り・収集）まで、待たずに空回りしたり、進んだ時計で次の予定を立てて止まったりする（tests/test_no_global_clock.py が止める）。"""
+    import types
+
+    patch.setattr(module, name, types.SimpleNamespace(**{**vars(getattr(module, name)), **replaced}))
 
 
 class _LoggerTable(dict):
@@ -163,8 +175,18 @@ def linux_host(monkeypatch):
 
     linux = LinuxPlatform()
     monkeypatch.setattr(type(host), "box_python", linux.box_python)          # property なので class の側
-    for name in ("tool", "shared_loopback", "unit_timers", "unit_hides", "repo_python", "needs_box"):
+    for name in ("tool", "shared_loopback", "unit_timers", "unit_closes", "repo_python"):
         monkeypatch.setattr(host, name, getattr(linux, name))
+
+
+@pytest.fixture
+def closing_units(monkeypatch):
+    """Project Lab の引数を確かめる試験を、どの OS で流しても、一時ユニットの指定だけで閉じ込める形にする（箱の形は test_project_lab_run_box）。"""
+    from app.platforms import host
+
+    monkeypatch.setattr(host, "tool", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(type(host), "unit_closes", True)
+    monkeypatch.setattr(type(host), "unit_hides", lambda self, places, keep: [])
 
 
 @pytest.fixture
@@ -283,6 +305,21 @@ def _short_model_turn():
     for name, value in original.items():
         setattr(model_turn, name, value)
     model_turn.reset()
+
+
+@pytest.fixture(autouse=True)
+def _memory_stage_only_from_the_test():
+    """メモリの段（resources/pressure）を、試験が渡した読みだけで決める。裏で動き続けるアプリの 2 秒ごとの見張りは、
+    別の試験が差し替えた空き（0 GB など）を読んで「危険」にし、次の試験のモデルの起動を断る（2027-01-01、CI で 3 件）。
+    段が変わっていれば、次の試験へ持ち越さない。monkeypatch は使わない（上と同じ理由）。"""
+    from app.resources import pressure
+
+    original = pressure.read
+    pressure.read = lambda: None
+    yield
+    pressure.read = original
+    if pressure.stage() != pressure.EASY:
+        pressure.reset()
 
 
 @pytest.fixture(autouse=True)
@@ -503,3 +540,19 @@ def registered_default_model(monkeypatch):
 
     monkeypatch.setattr(gateway, "resolve_instance", lambda model="", **_kw: {
         "alias": model or "test", "runtime": "llama.cpp", "port": 8123})
+
+
+@pytest.fixture(autouse=True)
+def no_index_work_left():
+    """取り込みの 2 秒後に検索の索引を作り直す裏の仕事（search_index.after_write）を、次の試験へ持ち越さない。
+
+    次の試験は、知識の置き場を消して同じ名前の DB を作る。その最中に前の試験の分が開くと、消えた DB と新しい DB の -wal を取り違え、
+    今作ったコレクションが消える（2027-01-01 の全体試験で 1 件。順番と速さで変わり、単独では出ない）。"""
+    yield
+    from app.knowledge import search_index
+
+    for timer in threading.enumerate():
+        if isinstance(timer, threading.Timer) and timer.function is search_index._run_pending:
+            timer.cancel()
+            timer.join(30)                  # もう動き出していれば、終わるまで待つ
+    search_index._pending.clear()

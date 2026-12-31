@@ -82,6 +82,7 @@ EGRESS_IMPLEMENTERS = {"backend/app/security/offline.py"}
 
 # 内部だけへ出るファイル（理由つき）。外へ出うるものは入れず、KNOWN_GAPS に書く。
 ALLOWED_EGRESS: dict[str, str] = {
+    "backend/app/cli.py": "宛先はこの機械の AONEXIS だけ（link-code。住所は設定の待ち受けで、引数では渡せない）",
     "backend/app/diagnostics/selftest.py": "宛先は 127.0.0.1:ポート（登録したランタイムの health）",
     "backend/app/maintenance/egress_proxy.py": "箱からの外向きの中継そのもの。decide（許可した名前とポートだけ）→ 名前解決 → public_addresses（公開のアドレスだけ）→ その IP へ接続",
     "backend/app/monitoring/fan_tune.py": "宛先は管理下の llama-server（登録の instance の base_url）だけ",

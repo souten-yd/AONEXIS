@@ -32,9 +32,6 @@ def fresh():
     yield
     from app.knowledge import search_index
 
-    for timer in list(search_index._pending.values()):   # 消した・戻した直後の索引更新の予約を、次の試験へ持ち越さない
-        timer.cancel()
-    search_index._pending.clear()
     search_index._built.update(docs="", news="")
     store._schema_ready.clear()
 

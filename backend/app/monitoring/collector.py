@@ -9,10 +9,11 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
-from typing import Any
+from typing import Any, NamedTuple
 
 import psutil
 
+from app import parts
 from app.config import get_config
 from app.monitoring.cpu_fan import read_cpu_fan
 from app.monitoring.gpu import BaseProvider, detect_provider
@@ -23,6 +24,38 @@ METRIC_FIELDS = (
     "cpu_percent", "memory_percent", "gpu_percent", "vram_percent",
     "disk_read_bps", "disk_write_bps", "net_rx_bps", "net_tx_bps",
 )
+
+
+class Point(NamedTuple):
+    """グラフの 1 点。1 日分（4 万件）を溜めるので、測った全部（1 件 9 KB、1 日で約 390 MB）ではなく、グラフが読む値だけを持つ。"""
+    timestamp: str
+    cpu_percent: float
+    memory_percent: float
+    gpu_percent: float | None
+    vram_percent: float | None
+    net_rx_bps: float
+    net_tx_bps: float
+    disk_bps: float                # 残している 1 分平均には無い 2 つ（ホームの「流れ」が、開いた直後の線に使う）
+    power_watts: float | None
+
+
+def point(s: dict[str, Any]) -> Point:
+    gpu, io, power = s.get("gpu") or {}, s["io"], s.get("power") or {}
+    used, total = gpu.get("vram_used_bytes"), gpu.get("vram_total_bytes")
+    measured = power.get("output_power_w") if power.get("available") else None          # 電源の出力の実測。読めないときは見積り
+    return Point(s["timestamp"], s["cpu"]["percent"], s["memory"]["percent"], gpu.get("utilization_percent"),
+                 used / total * 100 if used is not None and total else None, io["net_rx_bps"], io["net_tx_bps"],
+                 io.get("disk_read_bps", 0) + io.get("disk_write_bps", 0), power.get("total_watts_estimated") if measured is None else measured)
+
+
+def _pressure() -> dict[str, Any] | None:
+    """メモリの段（余裕・注意・危険）と、その理由。読めなくても監視を止めない。"""
+    try:
+        from app.resources import pressure
+
+        return pressure.status()
+    except Exception:  # noqa: BLE001
+        return None
 
 
 def net_memory(mem) -> dict[str, Any]:
@@ -44,8 +77,9 @@ class MetricsCollector:
     def __init__(self) -> None:
         cfg = get_config().monitoring
         self.interval = max(1.0, float(cfg.interval_seconds))
-        maxlen = int(cfg.raw_retention_hours * 3600 / self.interval)
-        self.history: deque[dict[str, Any]] = deque(maxlen=maxlen)
+        # 貸す専用の形には、グラフの画面が無いので溜めない
+        maxlen = 1 if parts.lends() else int(cfg.raw_retention_hours * 3600 / self.interval)
+        self.history: deque[Point] = deque(maxlen=maxlen)
         self.latest: dict[str, Any] | None = None
         self.gpu: BaseProvider = BaseProvider()
         self._last_disk = psutil.disk_io_counters()
@@ -110,6 +144,7 @@ class MetricsCollector:
                 "swap_total": swap.total,
                 "swap_used": swap.used,
                 "swap_percent": swap.percent,
+                "pressure": _pressure(),
             },
             "gpu": dict(gpu_sample) if gpu_sample else None,
             "io": {
@@ -228,7 +263,7 @@ class MetricsCollector:
             try:
                 snapshot = await loop.run_in_executor(thread, self._collect_once)
                 self.latest = snapshot
-                self.history.append(snapshot)
+                self.history.append(point(snapshot))
                 self._minute_bucket.append(snapshot)
                 self._broadcast(snapshot)
             except Exception as e:

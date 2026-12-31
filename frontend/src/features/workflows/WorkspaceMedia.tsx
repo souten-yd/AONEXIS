@@ -4,7 +4,7 @@
  *  中身は /opencode/workspaces/{name}/media/file?path=（持ち主だけ・symlink を辿らない配信）から読む。 */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { useToasts } from "../../stores";
@@ -13,12 +13,16 @@ import type { ChatMedia } from "./chatState";
 export type MediaItem = { path: string; kind: "image" | "video"; size: number; mtime?: number };
 export type MediaList = { items: MediaItem[]; count: number; total_size: number };
 
-export const mediaFileUrl = (workspace: string, path: string) =>
-  `/api/v1/opencode/workspaces/${encodeURIComponent(workspace)}/media/file?path=${encodeURIComponent(path)}`;
+/** 記録の URL（今の画面の機械の作業場）。 */
+const useMediaUrl = () => {
+  const { url } = useMachine();
+  return (workspace: string, path: string) => url(`/opencode/workspaces/${encodeURIComponent(workspace)}/media/file?path=${encodeURIComponent(path)}`);
+};
 const baseName = (path: string) => path.split("/").pop() ?? path;
 const BTN = "min-h-11 shrink-0 rounded-lg border border-zinc-300 px-3 text-sm text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:border-zinc-700 dark:text-zinc-200 dark:hover:bg-zinc-800";
 
 function Lightbox({ workspace, item, onClose }: { workspace: string; item: MediaItem; onClose: () => void }) {
+  const mediaFileUrl = useMediaUrl();
   return (
     <div role="dialog" aria-label={baseName(item.path)} data-media-viewer
       className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-2 bg-black/80 p-3" onClick={onClose}>
@@ -35,6 +39,7 @@ function Lightbox({ workspace, item, onClose }: { workspace: string; item: Media
 
 /** チャットの完了カードの下: この回に撮った画像と動画。 */
 export function MessageMedia({ media }: { media?: ChatMedia }) {
+  const mediaFileUrl = useMediaUrl();
   const [gone, setGone] = useState<Set<string>>(new Set());
   const [big, setBig] = useState<MediaItem | null>(null);
   const markGone = (path: string) => setGone((prev) => new Set(prev).add(path));
@@ -46,6 +51,7 @@ export function MessageMedia({ media }: { media?: ChatMedia }) {
         .then((res) => { if (res.status === 404) markGone(item.path); })
         .catch(() => undefined);
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [media]);
   if (!media?.items?.length) return null;
   return (
@@ -75,6 +81,8 @@ export function MessageMedia({ media }: { media?: ChatMedia }) {
 
 /** 作業場の結果のカード: 画面の記録の一覧・1 件の削除・この作業場の記録をすべて消す。 */
 export function WorkspaceMediaSection({ name, ago }: { name: string; ago: (seconds: number) => string }) {
+  const { api } = useMachine();
+  const mediaFileUrl = useMediaUrl();
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const base = `/opencode/workspaces/${encodeURIComponent(name)}/media`;

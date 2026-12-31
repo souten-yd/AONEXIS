@@ -16,6 +16,7 @@ busy（ゲーム中）の応答・中断を受けたら、健康確認の 30 秒
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import re
@@ -114,11 +115,35 @@ def order(cands: list[Candidate], *, model: str, intent: str, chat_main: str) ->
         tier = 0 if c.loaded else (1 if loaded_free else 0)
         return (c.switching, intent_rank, tier, c.free <= 0, 0 if c.id == last else 1, c.latency_ms + c.switch_cost_ms)
 
-    return sorted(cands, key=key)
+    return _spare_this_machine(sorted(cands, key=key))
+
+
+def _spare_this_machine(ordered: list[Candidate]) -> list[Candidate]:
+    """この機械のメモリが足りない間（注意・危険）は、まだ載せていない手元を、ほかの機械の後ろへ回す。載っている手元と、ほかに候補が無いときは変えない。"""
+    from app.resources import pressure
+
+    if not pressure.holds_background():
+        return ordered
+    mine = [c for c in ordered if c.node is None and not c.loaded]
+    others = [c for c in ordered if not (c.node is None and not c.loaded)]
+    return others + mine if mine and others else ordered
 
 
 def _record(**fields: Any) -> None:
     _decisions.append({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields})
+
+
+_background: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_background", default=False)
+BACKGROUND_USAGES = frozenset({"noesis", "news"})       # 人が待っていない仕事の用途（自動の更新・索引・ニュース）
+
+
+def mark_background(request: Request | None, usage: str = "") -> bool:
+    """この依頼が、人の待っていない背景の仕事かを覚える（X-LLM-Priority: background か、背景の用途）。背景の仕事は、眠っている機械を起こさない。"""
+    from app.models_mgmt import gateway
+
+    quiet = usage in BACKGROUND_USAGES or (request is not None and gateway._is_background(request))  # noqa: SLF001
+    _background.set(quiet)
+    return quiet
 
 
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
@@ -127,6 +152,10 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
     起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。"""
     from app.models_mgmt import node_wake
 
+    if _background.get():
+        # 頻繁な入り切りを避ける: 背景の仕事のためだけには起こさない。次に起きている時か、人が頼んだ時に動く（docs/design-power-and-handover.md 2.2）
+        _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
+        return False
     for node in asleep:
         power = nodes.normalize_power(None, node.get("power"))
         if not power["auto_wake"] or node_wake.backing_off(node["id"]):
@@ -332,7 +361,7 @@ def _plan_placed(model: str, intent: str, confidential: bool, data_class: str, p
         if node_only.is_on(model):
             raise HTTPException(status_code=409, detail=f"モデル {model} は「この PC では動かさない」設定なので、最後の手段「この PC」へは回せません")
         rest = [_local_candidate(model) or Candidate(nodes.LOCAL_ID, None, False, 1, 0.0, False, LOCAL_SWITCH_COST_MS, True)]
-    ordered = cands + rest
+    ordered = _spare_this_machine(cands + rest)
     _record(model=model, usage=usage, last=last, placement=log, chosen_plan=[c.id for c in ordered], confidential=confidential)
     if not ordered:
         if denied and confidential:
@@ -692,7 +721,7 @@ def relay_headers(node: dict, request: Any = None, usage: str = "") -> dict[str,
     相手の機械の先の外部モデル（cloud:・RunPod）へ出さないため（代理が付ける印と同じ）。外の機械へは鍵のほかは何も送らない。"""
     headers = nodes.auth_headers(node)
     if not nodes.is_hand(node):
-        return headers
+        return {**headers, RELAY_HEADER: "1"} if node.get("instance") else headers      # つないだ AONEXIS どうしは、手元と確かめる前（起動の直後）でも、回り込ませない
     from app.models_mgmt import gateway, usage_placement
 
     given = getattr(request, "headers", None) or {}
@@ -711,7 +740,7 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
 
             base = runpod.node_base_url(node)
         else:
-            base = nodes.normalize_url(node["base_url"])
+            base = nodes.base_of(node)
     except ValueError as exc:
         nodes.report_failure(node, str(exc))
         raise _Retry from exc
@@ -876,7 +905,7 @@ async def _relay_raw(node: dict, path: str, *, json_body: Any = None, data: dict
 
             base = runpod.node_base_url(node)
         else:
-            base = nodes.normalize_url(node["base_url"])
+            base = nodes.base_of(node)
     except ValueError as exc:
         nodes.report_failure(node, str(exc))
         raise _Retry from exc

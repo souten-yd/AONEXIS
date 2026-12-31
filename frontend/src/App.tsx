@@ -13,6 +13,7 @@ import AppLayout from "./layouts/AppLayout";
 import LoginPage from "./pages/Login";
 import HomeRoute from "./pages/Home";
 import { lazyPage, preloadPages } from "./lib/lazyPage";
+import { MachineScope } from "./features/machines/MachineScope";
 
 // 画面は開いたときに読む（最初に読むのは、入口・殻・Home だけ）。よく使う画面は、手の空いた時間に先に読んでおく。
 const AppsPage = lazyPage(() => import("./pages/Apps"));
@@ -117,16 +118,17 @@ function buildRouter() {
       { path: "logs", element: <LogsPage /> },
       { path: "diagnostics", element: <DiagnosticsPage /> },
       { path: "route-map", element: <RouteMapPage /> },
-      { path: "files", element: <FilesPage /> },
-      { path: "terminal", element: <TerminalPage /> },
+      // ほかの機械の物も開く画面（?on=<機械>）は、宛先と控えを機械ごとに分ける外枠に入れる
+      { path: "files", element: <MachineScope><FilesPage /></MachineScope> },
+      { path: "terminal", element: <MachineScope><TerminalPage /></MachineScope> },
       { path: "commander", element: <CommanderPage /> },
       { path: "workflows", element: <WorkflowsPage /> },
       { path: "runner", element: <WorkflowRunnerPage /> },
       { path: "workflows/:id", element: <WorkflowsPage /> },
       { path: "applications", element: <ApplicationsPage /> },
-      { path: "project-lab", element: <ProjectLabPage /> },
-      { path: "project-lab/:project/cast", element: <ProjectCastPage /> },
-      { path: "project-lab/:project/cast/:person", element: <ProjectCastPage /> },
+      { path: "project-lab", element: <MachineScope><ProjectLabPage /></MachineScope> },
+      { path: "project-lab/:project/cast", element: <MachineScope><ProjectCastPage /></MachineScope> },
+      { path: "project-lab/:project/cast/:person", element: <MachineScope><ProjectCastPage /></MachineScope> },
       { path: "remote", element: <RemotePage /> },
       { path: "github", element: <GitHubPage /> },
       { path: "knowledge", element: <KnowledgePage /> },
@@ -137,7 +139,7 @@ function buildRouter() {
       { path: "news/sources", element: <NewsSourcesPage /> },
       { path: "news/read/:id", element: <NewsReaderPage /> },
       { path: "models", element: <ModelsPage /> },
-      { path: "assistant", element: <AssistantPage /> },
+      { path: "assistant", element: <MachineScope><AssistantPage /></MachineScope> },
       { path: "system", element: <SystemPage /> },
       { path: "settings", element: <SettingsPage /> },
       { path: "settings/:section", element: <SettingsPage /> },

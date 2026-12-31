@@ -26,6 +26,7 @@ import { CpuFanSettings } from "../features/settings/CpuFanSettings";
 import { GpuSettings } from "../features/settings/GpuSettings";
 import { RecommendedSkills } from "../features/settings/RecommendedSkills";
 import { FeatureAutoUpdate } from "../features/settings/FeatureAutoUpdate";
+import { ExternalBackup } from "../features/settings/ExternalBackup";
 import { AppAutoUpdateSummary, versionName, type ControlDeckUpdateStatus } from "../features/settings/AppAutoUpdate";
 import { ExperienceSettings } from "../features/settings/ExperienceSettings";
 import { UpdateHistoryList } from "../features/settings/UpdateHistory";
@@ -52,6 +53,8 @@ import { AiTasksSettings } from "../features/settings/AiTasksSettings";
 import { AddonLendingSettings, LendRequests } from "../features/settings/AddonLendingSettings";
 import { StandbyRequests, StandbySettings } from "../features/standby/StandbySettings";
 import { InferenceNodesSettings } from "../features/settings/InferenceNodesSettings";
+import { KnownHostsSettings } from "../features/settings/KnownHostsSettings";
+import { LinkOffer } from "../features/settings/LinkOffer";
 import { ModelShareSettings } from "../features/settings/ModelShareSettings";
 import { RunpodSettingsCard } from "../features/settings/RunpodSettings";
 import { RunpodManualCard, RunpodSummaryCard } from "../features/settings/RunpodLifecycle";
@@ -451,7 +454,7 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
       ]} />
     </>;
     // カードの中身（推論の機械）は InferenceNodesSettings が持つ。仕事ごとにどれを使うかは「仕事の配り方」。
-    case "nodes": return <><StandbyRequests /><LendRequests /><InferenceNodesSettings /><StandbySettings /><AddonLendingSettings /><MachinesCard /></>;
+    case "nodes": return <><StandbyRequests /><LendRequests /><InferenceNodesSettings /><LinkOffer /><StandbySettings /><AddonLendingSettings /><MachinesCard /></>;
     case "placement": return <WorkPlacementSettings />;
     case "runpod": return <><RunpodSummaryCard /><RunpodSettingsCard /><RunpodManualCard /></>;
     case "cloud": return <>
@@ -491,6 +494,8 @@ function SettingsFaceBody({ id, from }: { id: FaceId; from: string }) {
     case "system": return <>
       {can("settings.manage") && <ControlDeckUpdateSection />}
       {can("settings.manage") && <BackupSection />}
+      {can("settings.manage") && <ExternalBackup />}
+      {can("settings.manage") && <KnownHostsSettings />}
       {can("audit.view") && expert && <AuditSection />}
       {can("audit.view") && <ExpertHint items={["監査ログ（だれが・いつ・何をしたか）"]} />}
     </>;
@@ -690,7 +695,7 @@ function BackupSection() {
   };
   return (
     <SettingsCard title="バックアップ"
-      description={<>データベース・設定・暗号鍵・アプリの定義を 1 つのファイルにまとめてダウンロードします。
+      description={<>データベース・設定・暗号鍵・アプリの定義を 1 つのファイルにまとめてダウンロードします（暗号化していません。鍵が入るので、人に渡さないでください）。
         <span className="mt-0.5 block">元に戻すときは、この PC のターミナルで <code className="font-mono">./deck.sh restore &lt;ファイル&gt;</code> を実行します。</span></>}
       action={<button onClick={download} disabled={busy} className="min-h-11 shrink-0 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
         {busy ? "作成中..." : "ダウンロード"}

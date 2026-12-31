@@ -49,6 +49,19 @@ if [ "$(uname -s)" = Darwin ]; then
   fi
 fi
 
+# Linux: SQLite を戻すときも、本体を止めてから置く（動いたまま置くと、前の DB の続き（-wal）が混ざる）。終わったら（失敗しても）起動し直す
+WAS_ACTIVE=0
+if [ "$(uname -s)" != Darwin ] && [ -f "$SRC/data/control-deck.db" ]; then
+  systemctl --user is-active --quiet control-deck-web.service 2>/dev/null && WAS_ACTIVE=1
+  if [ "$WAS_ACTIVE" -eq 1 ]; then
+    trap 'systemctl --user start control-deck-web.service || echo "AONEXIS を起動できませんでした: systemctl --user start control-deck-web.service" >&2; rm -rf "$TMP"' EXIT
+    systemctl --user stop control-deck-web.service
+  fi
+  if command -v lsof >/dev/null && [ -f "$DATA_DIR/control-deck.db" ] && lsof -t "$DATA_DIR/control-deck.db" >/dev/null 2>&1; then
+    echo "AONEXIS が動いています。止めてから、もう一度実行してください" >&2; exit 1
+  fi
+fi
+
 # 退避
 SAFETY="$DATA_DIR/pre-restore-$(date +%Y%m%d-%H%M%S)"
 mkdir -p -m 700 "$SAFETY"      # 鍵と設定も入る
@@ -57,7 +70,6 @@ DB_BACKEND="$(cd "$REPO_ROOT/backend" && "$VENV/bin/python" -c 'from app.config 
 for item in "$DATA_DIR"/control-deck.db "$DATA_DIR"/control-deck.db-wal "$DATA_DIR"/control-deck.db-shm "$DATA_DIR"/secret.key "$DATA_DIR"/rag "$DATA_DIR"/icons "$CONFIG"; do
   if [ -e "$item" ]; then cp -r "$item" "$SAFETY/"; fi
 done
-WAS_ACTIVE=0
 if [ -f "$SRC/data/control-deck.postgresql.dump" ]; then
   [ "$DB_BACKEND" = "postgresql" ] || { echo "PostgreSQL backupはPostgreSQL設定時だけ復元できます" >&2; exit 1; }
   (cd "$REPO_ROOT/backend" && "$VENV/bin/python" -m app.database.pg_tools dump "$SAFETY/control-deck.postgresql.dump") \
@@ -75,7 +87,15 @@ elif [ "$DB_BACKEND" = "postgresql" ]; then
 fi
 
 # 復元
-if [ "$(uname -s)" = Darwin ] && [ -f "$SRC/data/control-deck.db" ]; then rm -f "$DATA_DIR"/control-deck.db-wal "$DATA_DIR"/control-deck.db-shm; fi   # 前の DB の続きを混ぜない
+if [ -f "$SRC/data/control-deck.db" ]; then
+  # 置く前に検査する。壊れた写しで、今の DB を置き換えない
+  CHECK="$("$VENV/bin/python" -c 'import sqlite3,sys,pathlib; c=sqlite3.connect(pathlib.Path(sys.argv[1]).resolve().as_uri()+"?mode=ro", uri=True); print(c.execute("PRAGMA quick_check").fetchone()[0])' "$SRC/data/control-deck.db" 2>/dev/null || true)"
+  if [ "$CHECK" != "ok" ]; then
+    echo "バックアップの中の DB が検査に通りません。何も置き換えていません（退避: ${SAFETY}）" >&2
+    exit 1
+  fi
+  rm -f "$DATA_DIR"/control-deck.db-wal "$DATA_DIR"/control-deck.db-shm      # 前の DB の続きを混ぜない（Mac も Linux も）
+fi
 for item in control-deck.db secret.key rag icons; do
   [ -e "$SRC/data/$item" ] && cp -r "$SRC/data/$item" "$DATA_DIR/"
 done
@@ -93,4 +113,4 @@ command -v systemctl >/dev/null && systemctl --user daemon-reload 2>/dev/null ||
 [ "$WAS_ACTIVE" -eq 0 ] || systemctl --user start control-deck-web.service
 
 echo "リストア完了。退避データ: $SAFETY"
-[ "$(uname -s)" = Darwin ] || echo "サービスを再起動してください: ./deck.sh"
+[ "$(uname -s)" = Darwin ] || [ "$WAS_ACTIVE" -eq 1 ] || echo "サービスを起動してください: ./deck.sh"

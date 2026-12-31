@@ -150,7 +150,7 @@ def test_machine_is_not_alive_when_nothing_answers(monkeypatch, error):
         async def connect_tcp(self, *a, **kw):
             raise error
 
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Silent())
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: Silent())
     assert asyncio.run(node_wake._alive({"id": "x", "base_url": "http://127.0.0.1:9/v1"})) is False      # noqa: SLF001
 
 
@@ -168,14 +168,14 @@ def test_a_name_that_vanished_means_asleep_but_a_forbidden_address_is_unknown(mo
             raise self.error
 
     node = {"id": "x", "base_url": "http://127.0.0.1:9/v1"}
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Failing(egress.NameNotFound("名前を解決できません: pc.local")))
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: Failing(egress.NameNotFound("名前を解決できません: pc.local")))
     assert asyncio.run(node_wake._alive(node)) is False                           # noqa: SLF001
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: Failing(egress.EgressRejected("内部のアドレスへは接続しません")))
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: Failing(egress.EgressRejected("内部のアドレスへは接続しません")))
     with pytest.raises(egress.EgressRejected):
         asyncio.run(node_wake._alive(node))                                       # noqa: SLF001
 
     class Client:
-        async def get(self, *a, **kw):
+        def stream(self, *a, **kw):
             raise egress.NameNotFound("名前を解決できません: pc.local")
 
     status, body, _ = asyncio.run(nodes._get(Client(), "http://pc.local/v1/models", {}, 1.0))       # noqa: SLF001
@@ -202,7 +202,7 @@ def test_one_refusing_address_is_enough_to_be_alive(monkeypatch, order):
         return ["192.168.1.10", "192.168.1.11"]
 
     monkeypatch.setattr(egress, "resolve_public", two)
-    monkeypatch.setattr(nodes, "_tcp_backend", lambda host: backend)
+    monkeypatch.setattr(nodes, "_tcp_backend", lambda node, url: backend)
     assert asyncio.run(node_wake._alive({"id": "x", "base_url": "http://127.0.0.1:9/v1"})) is True  # noqa: SLF001
 
 
@@ -283,6 +283,23 @@ def test_gateway_wakes_sleeping_node_then_routes(admin_client, mocks, monkeypatc
                               json={"model": "mock-m", "messages": [{"role": "user", "content": "hi"}]})
     assert reply.status_code == 200 and reply.json()["choices"][0]["message"]["content"] == "from-mock"
     assert len(sender.sent) == 1
+
+
+def test_background_work_never_wakes_a_sleeping_machine(admin_client, mocks, monkeypatch):  # noqa: F811
+    """目的: 人が待っていない背景の仕事（X-LLM-Priority: background の印・ニュースや自動の更新の用途）のためだけには、眠っている機械を起こさないこと。
+      人が頼んだ仕事は、今までどおり起こす。背景の印は、その依頼の間だけ効く（次の依頼へ残らない）。
+    評価: 寝ている機械にしか無いモデルへ、背景の印つき・背景の用途・印なしの順で頼む。前の 2 つは 503 で合図を 1 本も送らず、印なしは起こして答える。
+    対象: feature:inference-nodes, file:backend/app/models_mgmt/node_router.py（mark_background・wake_asleep）。
+    根拠: 2026-12-28 利用者「頻繁につけたり落としたりするんではなくて」「パソコンの寿命を縮めるような操作はあんまりしたくない」。"""
+    node, revive = _sleeping(mocks)
+    sender = Sender(monkeypatch, revive)
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    auth, body = {"Authorization": f"Bearer {key}"}, {"model": "mock-m", "messages": [{"role": "user", "content": "hi"}]}
+    for mark in ({"X-LLM-Priority": "background"}, {"X-LLM-Usage": "news"}):
+        assert admin_client.post("/api/v1/llm/v1/chat/completions", headers={**auth, **mark}, json=body).status_code == 503
+    assert sender.sent == []
+    assert any("背景の仕事" in str(row.get("skipped")) for row in node_router.decisions())
+    assert admin_client.post("/api/v1/llm/v1/chat/completions", headers=auth, json=body).status_code == 200 and len(sender.sent) == 1
 
 
 def test_gateway_503_when_auto_wake_off_or_wake_fails(admin_client, mocks, monkeypatch):  # noqa: F811

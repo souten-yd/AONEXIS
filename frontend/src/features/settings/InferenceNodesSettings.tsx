@@ -60,7 +60,7 @@ export function InferenceNodesSettings() {
         {data.nodes.length === 0 && <p className={`mt-3 ${settingsHintClass}`} data-node-power>まだ別の機械は登録されていません。今は、この機械のモデルだけを使っています。起こす・眠らせる・電源を切るは、機械をつなぐと、その機械の所に出ます。</p>}
       </SettingsCard>
       {adding && (
-        <SettingsCard title="機械を追加" testId="inference-node-form" description="相手の機械で「つなぐ」を押して出る 6 桁の番号を入れるだけです。指紋を見比べて、つなぎます。">
+        <SettingsCard title="機械を追加" testId="inference-node-form" description="相手の機械の画面で「つなぐ」を押して出る、6 桁の番号を入れるだけです。">
           <NodePairing onDone={() => setAdding(false)} />
         </SettingsCard>
       )}

@@ -11,6 +11,7 @@ from datetime import datetime
 import pytest
 
 from app.features import auto_update
+from tests.conftest import only_in
 
 
 @pytest.fixture
@@ -150,7 +151,7 @@ def test_an_isolated_copy_updates_features_only_when_chosen(monkeypatch, isolate
         return None
 
     monkeypatch.setattr(auto_update, "tick", tick)
-    monkeypatch.setattr(auto_update.asyncio, "sleep", no_wait)
+    only_in(monkeypatch, auto_update, "asyncio", sleep=no_wait)
     with contextlib.suppress(asyncio.CancelledError):
         asyncio.run(auto_update.feature_auto_update_loop())
     assert bool(ticks) is runs

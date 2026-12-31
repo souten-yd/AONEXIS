@@ -23,7 +23,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
 
-from app.models_mgmt import homehub, node_wake, nodes
+from app.models_mgmt import homehub, node_ops, node_wake, nodes
 from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
 from tests.test_node_wake import Sender
@@ -243,6 +243,144 @@ def test_wol_first_is_the_default_then_hub_pressed_once(mocks, hub, monkeypatch)
     result = asyncio.run(node_wake.wake(node))
     assert result["ok"] and result["method"] == "homehub" and len(sender.sent) >= 1 and len(h.posts()) == 1
     assert result["waited_s"] >= 1.0
+
+
+def test_the_button_is_not_pressed_again_after_a_restart(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: 電源ボタンを押した直後にこの AONEXIS が再起動しても、起きかけの機械をもう一度押さない（2 回押すと切れる）。
+    評価: 押して起きなかった後、メモリの状態を捨てて（再起動と同じ）もう一度起こす。ハブへ届いた回数と、控える時間が残っているかを見る。
+    対象: file:backend/app/models_mgmt/node_wake.py（hub_pressed_at・wake_fails）。
+    根拠: 2026-12-28 の設計の棚卸し。押した印も失敗の印もメモリだけで、再起動で消えていた（docs/design-power-and-handover.md 3 節）。"""
+    node, _, _ = _sleeping(mocks, HUBPOWER)
+    h = hub()
+    _connect(h)
+    _short_timeout(monkeypatch)
+    assert asyncio.run(node_wake.wake(node))["ok"] is False and len(h.posts()) == 1
+    node_wake.reset()                                                # 再起動
+    assert node_wake.backing_off("pc")                               # 自動の起こしは、覚えから読んで控え続ける
+    result = asyncio.run(node_wake.wake(nodes.get("pc")))            # 手で起こす
+    assert result["ok"] is False and "押し直しません" in result["error"] and len(h.posts()) == 1
+    monkeypatch.setattr(node_wake, "PRESS_LOCK_S", 0.0)              # 時間がたてば、また 1 回だけ押せる
+    asyncio.run(node_wake.wake(nodes.get("pc")))
+    assert len(h.posts()) == 2
+
+
+def test_a_clock_that_went_back_does_not_lock_the_button_for_days(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: 時計が進んでいた間に押した・失敗した記録のせいで、時計が追いつくまで起こせなくならない。
+    評価: 1 日先の「押した時刻」「失敗した時刻」を残し、控えずに 1 回押す事を見る。対象: node_wake._pressed_ago・backing_off。
+    根拠: 2026-12-31 の別の組の評価。未来の記録は「たった今」と見え、丸 1 日ボタンを押せなかった。"""
+    node, revive, _ = _sleeping(mocks, HUBPOWER)
+    nodes.remember("pc", "hub_pressed_at", time.time() + 86400)
+    nodes.remember("pc", "wake_failed_at", time.time() + 86400)
+    nodes.remember("pc", "wake_fails", 3)
+    h = hub(on_power=lambda: revive())
+    _connect(h)
+    assert not node_wake.backing_off("pc")
+    assert asyncio.run(node_wake.wake(nodes.get("pc")))["ok"] is True and len(h.posts()) == 1
+
+
+def test_stopping_aonexis_while_waking_is_not_a_failure_of_the_machine(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: 起こしている途中で AONEXIS を止めた（更新・再起動）のを、起こせなかった回に数えない。知らせも、自動の起こしの控えも出さない。
+    評価: 電源ボタンを押した後の待ちで取り消し、失敗の回数・知らせ・控えが無い事と、押した印は残る（押し直さない）事を見る。対象: node_wake._run。
+    根拠: 2026-12-31 の別の組の評価。止めるたびに「起こせませんでした」が出て、次の 5 分は起こさなかった。"""
+    from app.models_mgmt import node_board
+
+    told = []
+    monkeypatch.setattr(node_ops, "_alert", lambda *a, **k: told.append(a[1]))
+    monkeypatch.setattr(node_board, "emit", lambda node, event, detail=None, **kw: told.append(event) or True)
+    node, _, _ = _sleeping(mocks, HUBPOWER)
+    h = hub()
+    _connect(h)
+    _short_timeout(monkeypatch, 5)
+
+    async def stopped_midway():
+        task = node_wake.start(node)
+        while not h.posts():
+            await asyncio.sleep(0.02)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    asyncio.run(stopped_midway())
+    node_wake.reset()                                                # 再起動
+    assert not nodes.get("pc").get("wake_fails") and told == [] and not node_wake.backing_off("pc")
+    assert nodes.get("pc")["hub_pressed_at"] > 0
+
+
+def test_the_time_spent_falling_asleep_does_not_shorten_the_time_to_wake(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: 眠りきるのを待った時間（最大 75 秒）が、起こす締め切りを食わない。
+    評価: 締め切り（1 秒）より長く眠りきるのを待たせ、電源ボタンを押した 0.5 秒後に起きてくる機械を、起きたと見る。対象: node_wake._run（_settle の後から数える）。
+    根拠: 2026-12-31 の別の組の評価。押した直後に「起きなかった」と決め、起きてくる機械を失敗に数えた。"""
+    import threading
+
+    node, revive, _ = _sleeping(mocks, HUBPOWER)
+    nodes.remember("pc", "sleep_asked", {"at": time.time(), "by": "auto"})
+    h = hub(on_power=lambda: threading.Timer(0.5, revive).start())
+    _connect(h)
+    _short_timeout(monkeypatch, 2.0)
+    monkeypatch.setattr(node_wake, "SETTLE_S", 2.2)
+    result = asyncio.run(node_wake.wake(nodes.get("pc")))
+    assert result["ok"] is True and result["waited_s"] < 2.0 and len(h.posts()) == 1
+    assert [row["what"] for row in nodes.get("pc")["power_log"]] == ["sleep", "wake"]        # 応答が切れたのを、ここで確かめた
+
+
+def test_repeated_failures_back_off_longer_and_tell_people_once(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: 起こせない機械へ、頼まれるたびに知らせを出さない・試し続けない。続けて失敗するほど長く控え、1 回起きれば元に戻る。
+    評価: 3 回続けて失敗させ、控える秒・通知と掲示板の件数を見る。そのあと起こして、回数が消えることを見る。対象: node_wake._run・_backoff。
+    根拠: 2026-12-28 利用者「不要になったら落とす…頻繁なオンオフはやめてほしい」と、設計 3 節（失敗したときの待ち方と、人への知らせ方）。"""
+    from app.alerts import events
+    from app.models_mgmt import node_board
+
+    sent, posts = [], []
+    monkeypatch.setattr(events, "notify_event", lambda kind, **kw: sent.append(kw["title"]) or {"users": 1})
+    monkeypatch.setattr(node_board, "emit", lambda node, event, detail=None, **kw: posts.append(event) or True)
+    monkeypatch.setattr(node_wake, "PRESS_LOCK_S", 0.0)
+    node, revive, _ = _sleeping(mocks, HUBPOWER)
+    h = hub()
+    _connect(h)
+    _short_timeout(monkeypatch)
+    waits = []
+    for _ in range(3):
+        asyncio.run(node_wake.wake(nodes.get("pc")))
+        waits.append(round(node_wake._failed_until["pc"] - time.monotonic(), -1))  # noqa: SLF001
+    assert waits == [300, 900, 3600] and nodes.get("pc")["wake_fails"] == 3
+    assert posts == ["wake_failed"] and len(sent) == 1 and "起こせませんでした" in sent[0]
+    h.on_power = lambda: revive()
+    assert asyncio.run(node_wake.wake(nodes.get("pc")))["ok"] is True
+    assert nodes.get("pc")["wake_fails"] == 0 and not node_wake.backing_off("pc") and posts[-1] == "woke"
+    assert nodes.get("pc")["power_log"][-1]["what"] == "wake"        # この機械が起こした回として残る（使い終わったら、この機械が眠らせる）
+
+
+def test_wol_gives_way_to_the_hub_after_twice_the_usual_wake_time(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: WoL が効かない日に、上限（120 秒）いっぱい待たずにハブへ進む。待つのは、前に起きた秒数の 2 倍（下限つき）。
+    評価: 上限 30 秒・前に 1 秒で起きた機械で、ハブが押されるまでの秒。対象: node_wake._run。根拠: 設計 3 節の 2。"""
+    power = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.168.1.255"}
+    node, revive, _ = _sleeping(mocks, power)
+    nodes.remember("pc", "wake_seconds", 1)
+    monkeypatch.setattr(node_wake, "WOL_FIRST_MIN_S", 0.3)
+    h = hub(on_power=lambda: revive())
+    _connect(h)
+    sender = Sender(monkeypatch)
+    _short_timeout(monkeypatch, 30.0)
+    result = asyncio.run(node_wake.wake(nodes.get("pc")))
+    assert result["ok"] and result["method"] == "homehub" and len(sender.sent) >= 1 and 2.0 <= result["waited_s"] < 6.0
+
+
+def test_a_machine_that_is_going_to_sleep_is_woken_only_after_it_is_down(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: 眠らせた直後に頼まれたとき、眠る途中の機械へ合図を送らない（取りこぼす。電源ボタンなら切れる）。
+    評価: 眠らせた記録の直後に起こし、機械が応答しなくなるまでハブへ何も届かないことを見る。対象: node_wake._settle。根拠: 設計 2.2「眠りかけに頼まれた」。"""
+    node, revive, _ = _sleeping(mocks, HUBPOWER)
+    node_ops.log_power("pc", "sleep", "auto")
+    h = hub(on_power=lambda: revive())
+    _connect(h)
+    seen = []
+
+    async def still_up(_node):
+        seen.append(len(h.posts()))
+        return len(seen) < 4
+
+    monkeypatch.setattr(node_wake, "_alive", still_up)
+    monkeypatch.setattr(node_wake, "SETTLE_S", 0.1)
+    assert asyncio.run(node_wake.wake(nodes.get("pc")))["ok"] is True
+    assert seen[:4] == [0, 0, 0, 0] and len(h.posts()) == 1
 
 
 BOTH = {**HUBPOWER, "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "10.0.0.255"}

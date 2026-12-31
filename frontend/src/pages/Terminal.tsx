@@ -7,13 +7,15 @@ function TerminalSide(props: React.ComponentProps<typeof TerminalSideLazy>) { re
 function TerminalEmpty(props: React.ComponentProps<typeof TerminalEmptyLazy>) { return useMediaQuery("(min-width: 1360px)") ? <Suspense fallback={null}><TerminalEmptyLazy {...props} /></Suspense> : null; }
 import { useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../api/client";
+import { useMachine } from "../api/machine";
 import { useToasts } from "../stores";
 import { ConfirmDialog, EmptyState, IconButton, Skeleton, primaryButtonClass } from "../components/ui";
 import { IconPlus, IconSettings } from "../components/icons";
 import { PageHeader } from "../components/PageHeader";
 import { useSessionOrder } from "../features/terminal/useSessionOrder";
 import { useDragReorder } from "../features/terminal/useDragReorder";
+import { MachineNotice, MachineSwitch } from "../features/machines/MachineParts";
+import { useMachineView } from "../features/machines/machines";
 
 const XtermView = lazy(() => import("../features/terminal/XtermView"));
 const XtermViewV2 = lazy(() => import("../features/terminal/XtermViewV2"));
@@ -36,32 +38,18 @@ interface TerminalSession {
 
 export default function TerminalPage() {
   const [searchParams] = useSearchParams();
+  const { api, key, here } = useMachine();
+  const { ready, view } = useMachineView();
   const terminalLabV2 = searchParams.get("terminalLab") === "v2";
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
-  // チャットの返事の「▶ 実行」から遷移してきたとき: ?session= で開くセッションと、流し込む本文の受け渡し
-  // （sessionStorage。XtermView が接続した後で、既存の入力の道を通して端末にそのまま見える）
-  const [autoRun, setAutoRun] = useState<{ text: string } | null>(() => {
-    try {
-      const stored = JSON.parse(sessionStorage.getItem("control-deck:terminal-autorun") || "null");
-      if (stored && typeof stored.sessionId === "string" && typeof stored.text === "string"
-        && stored.sessionId === searchParams.get("session")) {
-        return { text: stored.text };
-      }
-    } catch { /* 壊れた記録は無視 */ }
-    return null;
-  });
-  const clearAutoRun = () => {
-    setAutoRun(null);
-    try { sessionStorage.removeItem("control-deck:terminal-autorun"); } catch { /* 消せなくても再実行は鍵で防ぐ */ }
-  };
   const [active, setActive] = useState<string | null>(searchParams.get("session"));
   const [killing, setKilling] = useState<string | null>(null);
   const [automationOpen, setAutomationOpen] = useState(false);
   const [automationSession, setAutomationSession] = useState<string | null>(null);
   const [v2LabSessions, setV2LabSessions] = useState<string[]>(() => {
     try {
-      const stored = JSON.parse(sessionStorage.getItem("control-deck:terminal-v2-lab-sessions") || "[]");
+      const stored = JSON.parse(sessionStorage.getItem(key("control-deck:terminal-v2-lab-sessions")) || "[]");
       return Array.isArray(stored) ? stored.filter((id): id is string => typeof id === "string") : [];
     } catch {
       return [];
@@ -71,21 +59,22 @@ export default function TerminalPage() {
   const rememberV2Session = (id: string) => {
     setV2LabSessions((current) => {
       const next = current.includes(id) ? current : [...current, id];
-      try { sessionStorage.setItem("control-deck:terminal-v2-lab-sessions", JSON.stringify(next)); } catch { /* tab内stateを維持 */ }
+      try { sessionStorage.setItem(key("control-deck:terminal-v2-lab-sessions"), JSON.stringify(next)); } catch { /* tab内stateを維持 */ }
       return next;
     });
   };
   const forgetV2Session = (id: string) => {
     setV2LabSessions((current) => {
       const next = current.filter((candidate) => candidate !== id);
-      try { sessionStorage.setItem("control-deck:terminal-v2-lab-sessions", JSON.stringify(next)); } catch { /* tab内stateを維持 */ }
+      try { sessionStorage.setItem(key("control-deck:terminal-v2-lab-sessions"), JSON.stringify(next)); } catch { /* tab内stateを維持 */ }
       return next;
     });
   };
 
-  const { data, isLoading } = useQuery({
+  const { data, isLoading, error, refetch } = useQuery({
     queryKey: ["terminals"],
     queryFn: () => api<{ tmux: boolean; tmux_install?: string; sessions: TerminalSession[] }>("/terminals"),
+    enabled: ready,
     refetchInterval: active ? 3_000 : 10_000,
   });
   const visibleSessions = (data?.sessions ?? []).filter(
@@ -121,16 +110,17 @@ export default function TerminalPage() {
     setKilling(null);
   };
 
-  // 接続中は全画面ターミナル
-  if (active) {
+  // 接続中は全画面ターミナル（回線が切れただけなら、端末の側がつなぎ直すので閉じない）
+  if (active && (ready || view?.state === "unreachable")) {
     const shared = {
       sessionId: active,
       sessions: visibleSessions,
       onSwitch: setActive,
-      onAutomation: () => {
+      // オートメーション（Snippets・予約）は、手元の端末だけの機能
+      onAutomation: here ? () => {
         setAutomationSession(active);
         setAutomationOpen(true);
-      },
+      } : undefined,
       onExit: () => {
         setAutomationOpen(false);
         setActive(null);
@@ -140,10 +130,9 @@ export default function TerminalPage() {
     return (
       <>
         <Suspense fallback={<div className="grid h-full place-items-center text-sm text-zinc-400">ターミナルを読み込み中...</div>}>
-          {/* ▶ 実行 から来たのは常に安定版（v1）のセッション。autoRun を v2 には渡さない */}
           {terminalLabV2 && v2LabSessions.includes(active)
             ? <XtermViewV2 {...shared} />
-            : <XtermView {...shared} autoRun={autoRun} onAutoRan={clearAutoRun} />}
+            : <XtermView {...shared} />}
           {automationOpen && <TerminalAutomationPanel
             sessions={data?.sessions ?? []}
             initialSessionId={automationSession}
@@ -160,7 +149,7 @@ export default function TerminalPage() {
         Terminal V2 Labです。このtabで新規作成した検証sessionだけをV2で開き、既存sessionは常に安定版で開きます。
       </div>}
       <PageHeader title="Terminal" actions={<>
-        <IconButton
+        {here && <IconButton
           label="Snippets"
           onClick={() => {
             setAutomationSession(null);
@@ -168,13 +157,15 @@ export default function TerminalPage() {
           }}
         >
           <IconSettings />
-        </IconButton>
-        <IconButton variant="primary" label={terminalLabV2 ? "V2検証セッション" : "新規セッション"} onClick={create}>
+        </IconButton>}
+        {ready && <IconButton variant="primary" label={terminalLabV2 ? "V2検証セッション" : "新規セッション"} onClick={create}>
           <IconPlus />
-        </IconButton>
+        </IconButton>}
       </>} />
+      <div className="mb-3 max-w-md empty:hidden"><MachineSwitch to="/terminal" label="端末を開く機械" /></div>
+      {!ready && <MachineNotice />}
 
-      {data && !data.tmux && (
+      {ready && data && !data.tmux && (
         <p className="mb-4 rounded-xl bg-amber-50 px-4 py-3 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400">
           tmux が未インストールのため、セッションはバックエンド再起動で失われます。
           永続化するには <code className="font-mono select-all">{data.tmux_install ?? "sudo apt install tmux"}</code> を実行し、AONEXIS を再起動してください。
@@ -182,10 +173,13 @@ export default function TerminalPage() {
       )}
 
       {/* PC（1360px〜）: 左に一覧、右に「端末の今」。枠だけ（端末の画面には触らない） */}
-      <div className="tm-desk">
+      {ready && <div className="tm-desk">
       <div className="tm-main">
       {isLoading ? (
         <Skeleton className="h-24" />
+      ) : error && !data ? (
+        // 読めないだけ（tmux の失敗など）を「無い」と言わない。一度読めていれば、前の一覧を出したまま読み直す
+        <EmptyState actions={<button type="button" onClick={() => void refetch()} className={primaryButtonClass}>読み直す</button>}>{error.message}</EmptyState>
       ) : !data || visibleSessions.length === 0 ? (<>
         <TerminalEmpty onNew={create} label="セッションを開始" />
         <div className="tm-old-empty">
@@ -241,7 +235,7 @@ export default function TerminalPage() {
                   <code className="mt-0.5 block truncate text-[11px] text-zinc-500" title={s.cwd}>{s.cwd || "N/A"}</code>
                 </button>
                 <div className="flex shrink-0 items-center gap-0.5">
-                  <button
+                  {here && <button
                     type="button"
                     onClick={() => { setAutomationSession(s.id); setAutomationOpen(true); }}
                     aria-label={`${s.program || s.name}のオートメーション設定`}
@@ -249,7 +243,7 @@ export default function TerminalPage() {
                     className="grid h-9 w-9 place-items-center rounded-full text-base hover:bg-zinc-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent-500 dark:hover:bg-zinc-800"
                   >
                     <span aria-hidden="true">🔧</span>
-                  </button>
+                  </button>}
                   <button
                     type="button"
                     onClick={() => setKilling(s.id)}
@@ -281,7 +275,7 @@ export default function TerminalPage() {
       </div>
       <TerminalSide total={visibleSessions.length} running={visibleSessions.filter((s) => s.alive && s.workload === "running").length}
         persistent={visibleSessions.filter((s) => s.persistent).length} tmux={!!data?.tmux} />
-      </div>
+      </div>}
 
       {killing && (
         <ConfirmDialog

@@ -510,7 +510,7 @@ class LocalLlmCapacityProvider(ResourceProvider):
 
     async def release_on_request(
         self, *, include_helpers: bool = False, hold_new: bool = False, lend_to: str = "",
-        large: bool = True,
+        large: bool = True, quiet_seconds: float | None = None,
     ) -> tuple[bool, str, int]:
         """Honour an explicit "my AI turn is over" declaration from a consumer.
 
@@ -529,15 +529,24 @@ class LocalLlmCapacityProvider(ResourceProvider):
         honour is the idle loop's 30-minute recency window — see
         llama.release_reason for why keeping it would make the capability
         useless on a single GPU.
+
+        quiet_seconds: メモリの圧迫（resources/pressure）から呼ぶとき。使用中なら終わるのを待たずに断り、最後の返事から
+        この秒数がたっていなければ降ろさない（内部の直結の分も数える）。圧迫の手を drain で止めないため。
         """
+        from app.models_mgmt import live_stats
+
         policy = get_policy()
         if self.has_residency_hold():
             return False, "residency_held", 0
         if not policy.gateway_only:
             return False, "release_not_permitted_by_policy", 0
         async with self._condition:
-            if self._stopping:
+            if self._stopping or (quiet_seconds is not None and self._draining):
                 return False, "already_stopping", 0
+            if quiet_seconds is not None and self._active_requests:
+                return False, "in_use", 0
+            if quiet_seconds is not None and live_stats.busy_during(time.monotonic() - quiet_seconds):
+                return False, "recently_used", 0
             self._draining = True
             self._hold_new = hold_new
             deadline = asyncio.get_running_loop().time() + policy.drain_timeout_sec

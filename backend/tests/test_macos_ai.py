@@ -29,6 +29,7 @@ import pytest
 from app.platforms.base import HostPlatform, Memory
 from app.platforms.linux import LinuxPlatform
 from app.platforms.macos import MacPlatform
+from tests.conftest import only_in
 
 DUCK = '<div class="result"><a class="result__a" href="https://example.com/a">題</a><a class="result__snippet">要約</a></div>'
 
@@ -402,7 +403,7 @@ def test_stopping_an_unreadable_service_is_not_a_success(monkeypatch, tmp_path):
     plist.write_text("x")
     monkeypatch.setattr(macos, "_agent", lambda name: ("gui/1", "com.controldeck.llm", plist))
     monkeypatch.setattr(macos, "_isolated", lambda: False)
-    monkeypatch.setattr(macos.time, "sleep", lambda seconds: None)
+    only_in(monkeypatch, macos, "time", sleep=lambda seconds: None)
 
     def answers(first, later):
         states = iter([first])

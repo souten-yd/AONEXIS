@@ -24,6 +24,7 @@ import time
 from pathlib import Path
 
 from app.knowledge import storage, store
+from app.platforms import host
 
 SNAPSHOT_RE = re.compile(r"^\d{8}-\d{6}$")
 MANIFEST_VERSION = 1
@@ -42,14 +43,32 @@ def _sha256(path: Path) -> str:
 
 
 def snapshot_sqlite(src: Path, dst: Path, *, check: bool = True) -> None:
-    """動いている SQLite の、一貫した写しを作る。check=False は、受け取る側で確かめるとき（standby/snapshot.py）。"""
-    source = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=30)
-    target = sqlite3.connect(dst)
+    """動いている SQLite の、一貫した写しを作る。check=False は、受け取る側で確かめるとき（standby/snapshot.py）。
+
+    中身を共有した写し（APFS）ができる所では、それで写す。ディスクへ書くのは -wal に残っている分だけで済む。
+    読みの取引を開いている間は、本体のファイルは「-wal の中身で上書きされる」か「変わらない」かのどちらかで、-wal は巻き戻されない。
+    だから、本体 → -wal の順に写せば、開いたときに SQLite が一貫した所まで戻す（書き手は止めない）。"""
+    source = sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=30, isolation_level=None)
+    target: sqlite3.Connection | None = None
     try:
-        source.backup(target)
+        source.execute("BEGIN")
+        source.execute("SELECT count(*) FROM sqlite_master").fetchone()         # BEGIN だけでは、まだ何も押さえない
+        cloned = host.clone_tree(src, dst)
+        wal, wal_copy = Path(f"{src.resolve()}-wal"), Path(f"{dst}-wal")
+        if cloned and wal.exists() and not host.clone_tree(wal, wal_copy):
+            wal_copy.unlink(missing_ok=True)
+            dst.unlink()
+            cloned = False
+        source.execute("ROLLBACK")
+        target = sqlite3.connect(dst)
+        if cloned:
+            target.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchall()        # 残りを本体へ。閉じると -wal も消える
+        else:
+            source.backup(target)
         ok = target.execute("PRAGMA quick_check").fetchone()[0] if check else "ok"
     finally:
-        target.close()
+        if target is not None:
+            target.close()
         source.close()
     if ok != "ok":
         raise BackupError(f"スナップショットの整合性検査に失敗: {src.name}: {ok}")

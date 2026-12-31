@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { castApi, type CastFix, type CastPersonView, type CastSummary } from "../../../api/projectCast";
+import { useCastApi, type CastFix, type CastPersonView, type CastSummary } from "../../../api/projectCast";
 import { useExpert } from "../../../components/ExpertSwitch";
 import { useToasts } from "../../../stores";
 import { LinesBody } from "./CastLines";
@@ -13,6 +13,7 @@ import { cardState, defaultTrack, hasBothTracks, personStep, type StepOptions } 
 
 /** 人物 1 人を開く（一覧とは別に、この人の詳しい状態だけを取りに行く）。 */
 export function usePerson(project: string, id: string | undefined) {
+  const castApi = useCastApi();
   return useQuery({
     queryKey: ["project-cast", project, "person", id],
     queryFn: () => castApi.person(project, id as string),
@@ -53,6 +54,7 @@ export function PersonDetail({ project, view: listView, summary, index, total, p
   project: string; view: CastPersonView; summary: CastSummary | undefined; index: number; total: number;
   prevId?: string; nextId?: string; onOpen: (id: string) => void; onList: () => void;
 }) {
+  const castApi = useCastApi();
   const show = useToasts((s) => s.show);
   const queryClient = useQueryClient();
   const expert = useExpert();

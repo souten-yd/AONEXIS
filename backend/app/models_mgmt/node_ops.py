@@ -8,6 +8,7 @@ WOL や、電源操作、terminal からの API サーバアプリの開発や�
   載せる・外す・出来事。任意のシェルを動かす口は代理にも、ここにも無い（開発でシェルが要るときは利用者が自分で用意する SSH を使う）。
 - 出来事（代理の /control/events）は健康確認のたびに拾い（メインサーバーから代理へ。代理がメインサーバーへ出られなくても届く）、
   掲示板（node_board・送り箱）と通知（node_alert）へ出す。代理の出来事はディスクに残るので、メインサーバーが止まっていても後で拾える。
+- 代理の無い AONEXIS で、電源を任せてくれた機械（6 桁でつないだ）には、電源だけを貸し借りの口で頼む（lent_power）。
 - 使われていないノードを自動で眠らせる・電源を切る（power.idle_action・idle_suspend_min。既定は切。起こせるノードだけ）。
   相手が AONEXIS の機械なら、止める前に「いま使われている理由」を本体に聞き、あれば待つ（in_use）。
 """
@@ -22,12 +23,15 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.elapsed import since
 from app.models_mgmt import nodes
+from app.power import policy
 
 logger = logging.getLogger("control_deck.models.node_ops")
 _audit_log = logging.getLogger("control_deck.audit")
 
 POWER_ACTIONS = ("suspend", "poweroff", "reboot")
+DOWN_WAIT_S = 180.0            # 止めるよう頼んでから、応答が切れるのを待つ長さ（健康確認は 30 秒ごと・外すのは 2 回続けて失敗したとき）
 IDLE_ASK_TIMEOUT_S = 5.0       # 使用中かを聞く上限。健康確認の中で聞くので、返事の遅い機械を長く待たない
 LOG_SOURCES = ("agent", "server", "audit", "events", "starts")
 NODE_REPO_DEFAULT = "/data1tb/ControlDeck/ControlDeckNode"
@@ -44,17 +48,32 @@ ALERT_TEXT = {
     "update_failed": "更新に失敗しました",
     "power_failed": "電源の操作が断られました",
     "memory_low": "メモリが足りないので、モデルを外しました",
+    "wake_failed": "起こせませんでした",
 }
 _recent: dict[str, list[dict]] = {}          # ノードごとの最近の異常（診断・selftest 用。メモリだけ）
 _idle_since: dict[str, float] = {}
 _idle_wait: dict[str, list[str]] = {}        # 自動で止めるのを待っている理由（画面へ出す）
 _idle_refused: dict[str, list[str]] = {}     # 前に止めようとして断られた理由（次に試すまで画面に残す）
+_up_since: dict[str, float] = {}             # 起きているのを見た時刻（monotonic。起こしてすぐ眠らせないため）
+_rest: dict[str, policy.Rest] = {}           # 見張りの最後の判断（画面へ出す）
+
+
+def _clock() -> float:
+    """記録に書く時刻（試験が差し替える）。"""
+    return time.time()
 
 
 class OpsError(Exception):
     def __init__(self, status: int, message: str, code: str = "") -> None:
         super().__init__(message)
         self.status, self.message, self.code = status, message, code
+
+
+def lent_power(node: dict) -> bool | None:
+    """代理の無い AONEXIS が、電源を任せてくれたか（許可は貸し借りの `power`。docs/connect-machines.md）。貸し借りをしていない機械は None。"""
+    from app.addons import remote
+
+    return (remote.permission(node).get("allows") or {}).get("power") if nodes.is_hand(node) and not is_agent(node) else None
 
 
 def paired(node: dict) -> tuple[bool, str]:
@@ -64,11 +83,11 @@ def paired(node: dict) -> tuple[bool, str]:
     if not node.get("key"):
         return False, "鍵がありません（ペアしていません）"
     try:
-        base = nodes.normalize_url(node["base_url"])
+        base = nodes.base_of(node)
     except ValueError as exc:
         return False, f"宛先が許可されていません: {exc}"
     if base.startswith("https://"):
-        if not node.get("tls_fingerprint"):
+        if not node.get("tls_fingerprint") and not (node.get("linked") and nodes.secure_transport(node)):      # 6 桁でつないだ AONEXIS の https は、CA で確かめる
             return False, "証明書の指紋（sha256）を固定していません（ペアしていません）"
         return True, ""
     if nodes.secure_transport(node):
@@ -81,7 +100,7 @@ def is_agent(node: dict) -> bool:
 
 
 def _root(node: dict) -> str:
-    return nodes._root(nodes.normalize_url(node["base_url"]))  # noqa: SLF001
+    return nodes._root(nodes.base_of(node))  # noqa: SLF001
 
 
 async def call(node: dict, method: str, path: str, *, json_body: Any = None, content: bytes | None = None,
@@ -117,16 +136,76 @@ def _check(status: int, body: Any, ok=(200, 202)) -> dict:
 
 
 # ---------------------------------------------------------------- 操作
-async def power(node: dict, action: str, force: bool = False) -> dict:
+def log_power(node_id: str, what: str, by: str, at: float | None = None) -> None:
+    """眠った・起こした・起きていた、を機械の覚えに残す（power/policy.py が回数を数える。直近 32 件）。"""
+    node = nodes.get(node_id)
+    if node is not None:
+        nodes.remember(node_id, "power_log", policy.note(node.get("power_log"), _clock() if at is None else at, what, by))
+
+
+def _asked(node_id: str) -> dict[str, Any]:
+    """止めるよう頼んで、まだ応答が切れたのを見ていない印（無ければ空）。機械の覚えに置くので、この AONEXIS が再起動しても残る。"""
+    asked = (nodes.get(node_id) or {}).get("sleep_asked")
+    return asked if isinstance(asked, dict) else {}
+
+
+def going_down(node_id: str, within: float) -> bool:
+    """止めるよう頼んでから within 秒たっていないか（眠りかけかもしれない）。応答が切れたのを見た後も、同じ秒の間は眠りかけとみなす。"""
+    log = (nodes.get(node_id) or {}).get("power_log") or []
+    last = log[-1] if log and log[-1].get("what") == "sleep" else {}
+    return min(since(_asked(node_id).get("at"), _clock()), since(last.get("at"), _clock())) <= within
+
+
+def went_down(node_id: str) -> None:
+    """応答が切れたのを見た。頼んでいたなら「眠った」と数える（頼みが受け付けられただけでは数えない。眠れない機械が、眠った回数の上限に達するため）。"""
+    if asked := _asked(node_id):
+        log_power(node_id, "sleep", str(asked.get("by") or "hand"), float(asked["at"]))
+        nodes.remember(node_id, "sleep_asked", None)
+
+
+def _still_up(node_id: str) -> None:
+    """応答が続いている。頼んでから DOWN_WAIT_S たっていたら、止まらなかったとして理由を画面に残す。"""
+    asked = _asked(node_id)
+    if asked and not since(asked.get("at"), _clock()) < DOWN_WAIT_S:
+        nodes.remember(node_id, "sleep_asked", None)
+        _idle_refused[node_id] = ["止めるよう頼みましたが、動いたままです（その機械の OS が止めている物がないか確かめてください）"]
+        _audit_log.warning("audit action=inference_node.power node=%s result=still_up", node_id)
+
+
+def reports_use(node: dict) -> bool:
+    """使用中かを知らせてくる機械か（後ろに AONEXIS がいる。人が画面の前にいるかまで分かる）。"""
+    return bool(lent_power(node)) or (nodes.state(node["id"]).info or {}).get("upstream") == "controldeck"
+
+
+async def power(node: dict, action: str, force: bool = False, by: str = "hand") -> dict:
     if action not in POWER_ACTIONS:
         raise OpsError(400, "action は suspend・poweroff・reboot のどれかです", "bad_action")
-    body = _check(*await call(node, "POST", "/control/power", json_body={"action": action, "force": bool(force)}))
+    if await asyncio.to_thread(lent_power, node):
+        body = await _ask_lender(node, action)
+    else:
+        body = _check(*await call(node, "POST", "/control/power", json_body={"action": action, "force": bool(force)}))
     _audit_log.warning("audit action=inference_node.power node=%s power=%s force=%s result=accepted", node["id"], action, bool(force))
     from app.models_mgmt import node_board
 
     node_board.emit(node, f"power_{action}", {"force": bool(force)})
     _idle_since.pop(node["id"], None)
+    asked = {"at": round(_clock(), 1), "by": by} if action != "reboot" else None
+    await asyncio.to_thread(nodes.remember, node["id"], "sleep_asked", asked)      # 「眠った」と数えるのは、応答が切れてから（went_down）
     return body
+
+
+async def _ask_lender(node: dict, action: str) -> dict:
+    """相手の AONEXIS に頼む（power/lent.py）。使用中・OS が許していないなら、相手の言う理由で断られる。押し切る方法は無い。"""
+    from app.addons import remote
+    from app.placement.machines import theirs
+
+    if action == "reboot":
+        raise OpsError(400, "この機械に頼めるのは、眠らせる・電源を切るだけです", "bad_action")
+    try:
+        async with remote.Link(node) as link:
+            return await link.call("POST", "/power", json={"action": action})
+    except remote.RemoteError as exc:
+        raise OpsError(exc.status, theirs(node, exc), exc.code) from exc
 
 
 async def diag(node: dict) -> dict:
@@ -285,15 +364,47 @@ async def in_use(node: dict, action: str) -> list[str]:
     st = nodes.state(node["id"])
     if (st.fetch or {}).get("running"):
         return ["モデルの取得中"]
-    if (st.info or {}).get("upstream") == "controldeck":
-        status, body = await call(node, "GET", "/v1/node", timeout=IDLE_ASK_TIMEOUT_S)
+    direct = await asyncio.to_thread(lent_power, node)
+    if direct or (st.info or {}).get("upstream") == "controldeck":
+        status, body = await _own_words(node) if direct else await call(node, "GET", "/v1/node", timeout=IDLE_ASK_TIMEOUT_S)
         reasons = body.get("in_use") if status == 200 and isinstance(body, dict) else None
         return [str(r)[:200] for r in reasons][:8] if isinstance(reasons, list) else ["使用中かを確かめられません（相手の AONEXIS が古いか、応答しません）"]
     return ["使用中かを知らせてこない機械なので、電源は自動で切りません（眠らせる方は選べます）"] if action == "poweroff" else []
 
 
+async def _own_words(node: dict) -> tuple[int, Any]:
+    base = nodes.base_of(node)
+    async with nodes.http_client(node, base) as client:
+        return (await nodes._get(client, f"{base}/node", nodes.auth_headers(node), IDLE_ASK_TIMEOUT_S))[:2]  # noqa: SLF001
+
+
+def rest_view(node_id: str) -> dict | None:
+    """見張りの最後の判断（画面の札。見張っていない機械は None）。"""
+    rest = _rest.get(node_id)
+    return rest and {"count": rest.count, "limit": policy.DAILY_LIMIT, "wait_min": rest.wait_min, "left_min": -(-int(rest.left_s) // 60), "reason": rest.reason}
+
+
+def _note_up() -> None:
+    """健康確認の結果から、頼んだとおりに止まったかを確かめ、起きている機械を見つけた時刻を持つ。この機械が起こしたのでなければ「起きていた」と記録する（人が電源を入れた回）。"""
+    now = time.monotonic()
+    for node in nodes.list_nodes():
+        st, node_id = nodes.state(node["id"]), node["id"]
+        if not (st.healthy or st.busy):
+            _up_since.pop(node_id, None)
+            if st.healthy is False:                         # None は、まだ確かめ終わっていない
+                went_down(node_id)
+            continue
+        _still_up(node_id)
+        if node_id not in _up_since:
+            _up_since[node_id] = now
+            log = node.get("power_log") or []
+            if (node.get("power") or {}).get("idle_action") in ("suspend", "poweroff") and (not log or log[-1].get("what") == "sleep"):
+                log_power(node_id, "up", "other")
+
+
 def idle_watched() -> list[dict]:
-    """自動で止めてよいかを見張るノード: power.idle_action が眠らせる・電源を切る・起こせる（wol・homehub）・ペア済み・代理・起きていて busy でない・推論なし。
+    """自動で止めてよいかを見張るノード: power.idle_action が眠らせる・電源を切る・起こせる（wol・homehub）・ペア済みの代理か、
+    電源を任せてくれた AONEXIS・起きていて busy でない・推論なし。
     外れたノードは、数えていた時間と画面の理由を消す（起きてから・使い終わってから数え直す）。"""
     out = []
     for node in nodes.list_nodes():
@@ -301,7 +412,8 @@ def idle_watched() -> list[dict]:
             power = nodes.normalize_power(None, node.get("power"))
         except nodes.NodeError:                             # 保存した値が検査に通らない機械は見張らない（ほかの機械は続ける）
             continue
-        watched = node.get("enabled", True) and power["can_suspend"] and nodes.can_wake(power) and paired(node)[0] and is_agent(node)
+        watched = node.get("enabled", True) and power["idle_action"] != "none" and nodes.can_wake(power) and (
+            is_agent(node) and paired(node)[0] or lent_power(node))
         if watched:
             view = nodes.view(node)
             watched = view["status"] == "up" and not nodes.state(node["id"]).inflight and not view["slots_busy"]
@@ -311,15 +423,18 @@ def idle_watched() -> list[dict]:
             _idle_since.pop(node["id"], None)
             _idle_wait.pop(node["id"], None)
             _idle_refused.pop(node["id"], None)
+            _rest.pop(node["id"], None)
     return out
 
 
 async def _idle_one(node: dict) -> None:
-    """見張りの 1 回（健康確認のたび）。使われている理由があれば数え直し、無いまま idle_suspend_min 分たったら止める。
-    時間がたった瞬間に 1 回だけ聞くと、使い終わった直後の機械を切ってしまう。"""
+    """見張りの 1 回（健康確認のたび）。使われている理由があれば数え直し、無いまま待ち時間がたったら止める。
+    時間がたった瞬間に 1 回だけ聞くと、使い終わった直後の機械を切ってしまう。
+    待ち時間は idle_suspend_min を元に、起きてからの時間と、この 24 時間に止めた回数で延びる（power/policy.py。機械を傷めないため）。"""
     node_id, setting = node["id"], nodes.normalize_power(None, node.get("power"))
     action = setting["idle_action"]
     try:
+        from app.models_mgmt import node_status
         from app.standby import link as standby_link
 
         if standby_link.sending_to(node_id):               # 控えへ写している間は、使っていない時間を数え直さずに待つ
@@ -329,19 +444,30 @@ async def _idle_one(node: dict) -> None:
         if waiting:
             _idle_wait[node_id], _idle_since[node_id] = waiting, now
             return
+        unused = _idle_since.setdefault(node_id, now)
+        waiting = await asyncio.to_thread(node_status.booked_for, node_id)
+        if waiting:                                        # すぐ後に使うかもしれない。使っていない時間は数え続ける（予約がくり返しても、過ぎれば眠れる）
+            _idle_wait[node_id] = waiting
+            return
         _idle_wait.pop(node_id, None)
-        if now - max(nodes.state(node_id).last_used, _idle_since.setdefault(node_id, now)) < setting["idle_suspend_min"] * 60:
+        rest = _rest[node_id] = policy.decide(
+            _clock(), base_min=setting["idle_suspend_min"], log=(nodes.get(node_id) or node).get("power_log"),
+            idle_s=now - max(nodes.state(node_id).last_used, unused), up_s=now - _up_since.get(node_id, now),
+            reports_use=await asyncio.to_thread(reports_use, node))
+        if not rest.sleep:
+            if not rest.left_s:                             # 待っても止めない（回数の上限・人が起こした機械）。理由を画面に残す
+                _idle_wait[node_id] = [rest.reason]
             return
         _idle_refused.pop(node_id, None)
         if standby_link.before_sleep(node_id):             # 眠らせる前に、控えへ 1 回写す（失敗しても、次は眠らせる）
             return
         try:
-            await power(node, action, force=False)
+            await power(node, action, force=False, by="auto")
         except OpsError as exc:                             # 断られた（ゲーム中・代理の設定で切ってある など）。次に試すまで画面に残す
             _idle_refused[node_id] = [exc.message[:200]]
             raise
         _idle_since.pop(node_id, None)
-        logger.info("使われていないので止めました（%s）: %s", action, node_id)
+        logger.info("使われていないので、止めるよう頼みました（%s）: %s", action, node_id)
     except OpsError as exc:                                 # 届かない・断られた。また idle_suspend_min 待つ
         _idle_wait[node_id], _idle_since[node_id] = [exc.message[:200]], time.monotonic()
         logger.info("自動で止めるのを断られました（%s）: %s", node_id, exc.message[:120])
@@ -351,6 +477,7 @@ async def _idle_one(node: dict) -> None:
 
 
 async def idle_tick() -> None:
+    await asyncio.to_thread(_note_up)
     await asyncio.gather(*(_idle_one(node) for node in idle_watched()))
 
 
@@ -359,6 +486,8 @@ def reset() -> None:
     _idle_since.clear()
     _idle_wait.clear()
     _idle_refused.clear()
+    _up_since.clear()
+    _rest.clear()
 
 
 def _json(obj: Any) -> str:

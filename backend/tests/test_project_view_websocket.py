@@ -210,7 +210,8 @@ def test_launch_fills_base_but_does_not_record_the_token(tmp_path, monkeypatch):
         )
         base = runs.preview_base(row)
         assert captured["argv"][-2:] == ["--base", base]
-        assert f"--setenv=CONTROL_DECK_PREVIEW_BASE={base}" in captured["argv"]
+        # 渡し方は OS で違う（一時ユニットの --setenv か、箱の -e）
+        assert any(item.removeprefix("--setenv=") == f"CONTROL_DECK_PREVIEW_BASE={base}" for item in captured["argv"])
         assert "{base}" in row.command_json and runs.preview_token(row) not in row.command_json
         assert runs.preview_keeps_base(row)
         row.status = "SUCCEEDED"

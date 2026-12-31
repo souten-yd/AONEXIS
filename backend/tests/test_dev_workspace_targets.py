@@ -23,7 +23,7 @@ from app.maintenance import sandbox_gateway as gw
 
 # 読み込みの時に本物を掴む（単独で流すと、ほかの準備が先に ensure_gateway を差し替えていて、偽物を掴んでいた。2026-11-22）
 REAL_ENSURE_GATEWAY = sandbox.ensure_gateway
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 from tests.test_sandbox_gateway import _resp
 from tests.test_dev_workspace_adopt import external_factory, git, run_check  # noqa: F401
 from tests.test_dev_workspaces import api, repo  # noqa: F401  (fixture)
@@ -196,7 +196,7 @@ def test_ensure_gateway_passes_capabilities_and_restarts_a_mismatched_relay(repo
     monkeypatch.setattr(sandbox.shutil, "which", lambda name: f"/usr/bin/{name}")
     (repo / ".venv" / "bin").mkdir(parents=True)
     (repo / ".venv" / "bin" / "python").write_text("")
-    monkeypatch.setattr(sandbox.time, "sleep", lambda s: None)
+    only_in(monkeypatch, sandbox, "time", sleep=lambda s: None)
 
     cases = [("app", ["--allow-tools"], ["--allow-llm"]),
              ("llm_app", ["--allow-llm", "--allow-tools"], []),

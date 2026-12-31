@@ -2,7 +2,8 @@
 // 一覧は自分の作業場だけ。作る（AONEXIS 本体 / CodeDEV の git のプロジェクト）・消す（確認つき）。
 import { useEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../../api/client";
+import { ApiError } from "../../api/client";
+import { useMachine, webUrl } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
 import { badgeText, targetInfo } from "./workspaceTargets";
@@ -142,6 +143,7 @@ const PRIMARY = "min-h-11 shrink-0 rounded-lg bg-sky-600 px-3 text-sm font-mediu
  * （未確認→確認してから取り込む・不合格→直させる・合格→取り込む）。「それでも取り込む」は
  * エキスパート（細かい表示）の中で、管理者だけ。 */
 export function WorkspaceResultCard({ workspace, busy }: { workspace: DevWorkspace; busy: boolean }) {
+  const { api } = useMachine();
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const can = useAuth((s) => s.can);
@@ -438,7 +440,7 @@ export function WorkspaceResultCard({ workspace, busy }: { workspace: DevWorkspa
             <div data-testid="workspace-adopted" className="flex min-w-0 flex-wrap items-center gap-2 text-emerald-700 dark:text-emerald-400">
               <p className="min-w-0 flex-1 break-all">
                 {adopted.kind === "pr"
-                  ? <>PR を作りました。<a href={adopted.pr_url} target="_blank" rel="noreferrer" className="underline">{adopted.pr_url}</a>{info?.merged ? "（マージ済み）" : " で確認してマージします。"}</>
+                  ? <>PR を作りました。<a href={webUrl(adopted.pr_url) || undefined} target="_blank" rel="noreferrer" className="underline">{adopted.pr_url}</a>{info?.merged ? "（マージ済み）" : " で確認してマージします。"}</>
                   : <>元のリポジトリに ws/{name} のブランチとして取り込みました。</>}
               </p>
               {adopted.kind === "pr" && can("settings.manage") && (
@@ -491,6 +493,7 @@ export function WorkspaceBar({
   onCreated: (name: string) => void;
   onDeleted: (name: string) => void;
 }) {
+  const { api } = useMachine();
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [working, setWorking] = useState(false);

@@ -32,6 +32,17 @@ esac
 """
 
 
+# 偽の systemctl。本物を呼ぶと、試験を流している機械の本体（control-deck-web.service）を止めてしまう
+SYSTEMCTL = """#!/bin/sh
+echo "$*" >> "$HOME/systemctl.log"
+case "$*" in
+  *is-active*) [ -e "$HOME/active" ] ;;
+  *stop*) rm -f "$HOME/active" ;;
+  *start*) touch "$HOME/active" ;;
+esac
+"""
+
+
 def _write(path: Path, text: str, mode: int = 0o644) -> Path:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(text)
@@ -64,6 +75,8 @@ def _site(tmp_path: Path, system: str) -> SimpleNamespace:
     python = _write((root / "venv" if mac else repo / ".venv") / "bin" / "python", f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', 0o755)
     _write(tmp_path / "bin" / "uname", f"#!/bin/sh\necho {system}\n", 0o755)
     _write(tmp_path / "bin" / "launchctl", LAUNCHCTL, 0o755)
+    _write(tmp_path / "bin" / "systemctl", SYSTEMCTL, 0o755)
+    _write(tmp_path / "bin" / "lsof", "#!/bin/sh\nexit 1\n", 0o755)          # 本物は、試験の親が開いているファイルまで見る
     _write(data / "secret.key", "鍵 1", 0o600)
     _write(data / "rag" / "a b.txt", "索引 1")
     _write(data / "icons" / "1.svg", "絵 1")
@@ -109,8 +122,7 @@ def test_a_backup_brings_everything_back_and_keeps_what_was_there(tmp_path, syst
     archive = site.backup()
     _change(site)
     now = site.config.read_text()
-    if system == "Linux":           # 今までどおり、止めずに DB 本体を置き換える（Linux の本体は止まるときに -wal を片づける）
-        sqlite3.connect(site.data / "control-deck.db").execute("pragma wal_checkpoint(truncate)").connection.close()
+    # Linux でも、前の DB の続き（-wal）を消してから置く。前は残したままで、kill された本体の -wal が戻した DB に混ざった
     done = site.run("restore.sh", archive)
     assert done.returncode == 0 and "リストア完了" in done.stdout, done.stderr
     assert _rows(site.data / "control-deck.db") == ["1 件目"]
@@ -194,6 +206,50 @@ def test_mac_stops_when_the_settings_cannot_be_read(tmp_path, script, trouble):
     assert done.returncode != 0 and "完了" not in done.stdout and "作成しました" not in done.stdout
     assert ("導入先が見つかりません" if trouble == "venv が無い" else str(site.config)) in done.stderr
     assert not (site.home / ".local").exists() and (site.data / "secret.key").read_text() == "鍵 2"
+
+
+def test_linux_stops_the_web_before_it_replaces_the_database_and_starts_it_again(tmp_path):
+    """根拠: 2026-12-28 の設計（docs/design-resilience-and-security.md 3.3）。Linux は本体を止めずに DB を置き換えていた。"""
+    site = _site(tmp_path, "Linux")
+    archive = site.backup()
+    _change(site)
+    (site.home / "active").touch()
+    done = site.run("restore.sh", archive)
+    assert done.returncode == 0, done.stderr
+    calls = (site.home / "systemctl.log").read_text().splitlines()
+    stop, start = calls.index("--user stop control-deck-web.service"), calls.index("--user start control-deck-web.service")
+    assert stop < start and (site.home / "active").exists()
+    assert _rows(site.data / "control-deck.db") == ["1 件目"] and "起動してください" not in done.stdout
+
+
+@pytest.mark.parametrize("system", ["Darwin", "Linux"])
+def test_a_broken_database_in_the_archive_replaces_nothing(tmp_path, system):
+    """評価: 書庫の中の DB が検査に通らなければ、今の DB・鍵・-wal をそのままにして止まる。Linux では止めた本体を起動し直す。"""
+    site = _site(tmp_path, system)
+    archive = Path(site.backup())
+    with tarfile.open(archive) as source, tarfile.open(tmp_path / "broken.tar.gz", "w:gz") as target:
+        for member in source.getmembers():
+            body = source.extractfile(member).read() if member.isfile() else None
+            if member.name.endswith("data/control-deck.db"):
+                body = body[:100] + bytes(len(body) - 100)                       # 頭書きだけ残して、中身を潰す
+            target.addfile(member, io.BytesIO(body) if body is not None else None)
+    _change(site)
+    (site.home / "active").touch()
+    done = site.run("restore.sh", str(tmp_path / "broken.tar.gz"))
+    assert done.returncode == 1 and "検査に通りません" in done.stderr and "リストア完了" not in done.stdout
+    assert _rows(site.data / "control-deck.db") == ["1 件目", "2 件目"] and (site.data / "secret.key").read_text() == "鍵 2"
+    if system == "Linux":
+        assert (site.home / "active").exists()
+
+
+def test_a_backup_is_not_made_from_a_database_that_cannot_be_copied_whole(tmp_path):
+    """評価: 一貫した写しを作れないとき、普通の cp に落ちて「作成しました」と言わない（前は、壊れているかもしれない写しを黙って入れた）。"""
+    site = _site(tmp_path, "Linux")
+    (site.data / "control-deck.db-wal").unlink(missing_ok=True)
+    (site.data / "control-deck.db").write_bytes(b"SQLite format 3\x00" + bytes(5000))
+    done = site.run("backup.sh", str(tmp_path / "out 2"))
+    assert done.returncode == 1 and "作っていません" in done.stderr
+    assert not list((tmp_path / "out 2").glob("*.tar.gz"))
 
 
 def test_linux_still_falls_back_to_the_default_place(tmp_path):

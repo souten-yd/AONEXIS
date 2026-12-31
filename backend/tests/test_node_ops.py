@@ -21,8 +21,9 @@ from pathlib import Path
 
 import pytest
 
-from app.models_mgmt import node_board, node_cli, node_ops, nodes
+from app.models_mgmt import node_board, node_cli, node_ops, node_status, nodes
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
+from tests.conftest import only_in
 
 CONTRACT = json.loads((Path(__file__).parent / "fixtures" / "node_agent_contract.json").read_text(encoding="utf-8"))
 KEY = "node-key-123456"
@@ -111,6 +112,7 @@ def _contract_day(monkeypatch):
     fake = SimpleNamespace(**{k: getattr(_time, k) for k in dir(_time) if not k.startswith("__")})
     fake.time = lambda: fixed
     monkeypatch.setattr(node_ops, "time", fake)
+    monkeypatch.setattr(node_status, "booked_for", lambda node_id: [])        # 司令塔の予約（DB を使う）は、要る試験だけで差し替える
 
 
 @pytest.fixture()
@@ -294,23 +296,6 @@ def test_board_disabled_without_noesis(monkeypatch):
     assert node_board.emit({"id": "pc", "name": "PC"}, "woke") is False
 
 
-def test_task_candidates_protected_only_hand(mocks):  # noqa: F811
-    a, b = FakeAgent(), FakeAgent()
-    try:
-        hand = nodes.create(name="手元", base_url=a.url, api_key=KEY, trust="home_lan", trust_ack=True, node_id="hand")
-        ext = nodes.create(name="外", base_url=b.url, api_key=KEY, trust="external", node_id="ext")
-        for n in (hand, ext):
-            run(nodes.probe(n))
-        ids = lambda rows: [n["id"] for n in rows]  # noqa: E731
-        assert set(ids(node_board.task_candidates(False))) == {"hand", "ext"}
-        assert ids(node_board.task_candidates(True)) == ["hand"]
-        nodes.report_busy(nodes.get("hand"), "gaming")
-        assert ids(node_board.task_candidates(True)) == []
-    finally:
-        a.close()
-        b.close()
-
-
 # ---------------------------------------------------------------- 自動の眠り
 AONEXIS = {"upstream": {"mode": "controldeck", "healthy": True}}
 
@@ -319,7 +304,7 @@ AONEXIS = {"upstream": {"mode": "controldeck", "healthy": True}}
 def clock(monkeypatch):
     """見張りの時計（node_ops は _contract_day の偽の time を使う）。進めるのは試験だけ。"""
     now = {"t": 100_000.0}
-    monkeypatch.setattr(node_ops.time, "monotonic", lambda: now["t"])
+    only_in(monkeypatch, node_ops, "time", monotonic=lambda: now["t"])
     return now
 
 
@@ -328,6 +313,7 @@ def _idle_setup(a, action="poweroff", minutes=20, **status):
     nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "idle_action": action, "idle_suspend_min": minutes}})
     run(nodes.probe(nodes.get("pc")))
     nodes.state("pc").last_used = 0.0
+    node_ops._up_since["pc"] = 0.0                    # ずっと前から起きている（起きてすぐの決まりは、下で別に確かめる）
 
 
 def _powers(a):
@@ -461,7 +447,7 @@ def test_one_silent_machine_does_not_hold_up_the_health_check(agent, clock, monk
 def test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_machine(agent, monkeypatch):
     """新しい版が保存した知らない動きは「そのまま」と読む。見張りが失敗しても、健康確認は間をあけて続く（待たずに回り続けない）。"""
     assert nodes.normalize_power(None, {"idle_action": "hibernate"})["idle_action"] == "none"
-    assert nodes.normalize_power({"idle_suspend_min": 0})["idle_suspend_min"] == 20      # 空の欄（0）を 1 分にしない
+    assert nodes.normalize_power({"idle_suspend_min": 0})["idle_suspend_min"] == 30      # 空の欄（0）を 1 分にしない
     rounds = []
 
     async def broken():
@@ -478,6 +464,142 @@ def test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_m
 
     run(watch())
     assert 1 <= len(rounds) <= 4
+
+
+@pytest.fixture()
+def wall(monkeypatch):
+    """記録に書く時刻（node_ops._clock）。見張りの時計（clock）と一緒に進める。"""
+    now = {"t": 2_000_000.0}
+    monkeypatch.setattr(node_ops, "_clock", lambda: now["t"])
+    return now
+
+
+def _log_of():
+    return [(row["what"], row["by"]) for row in nodes.get("pc").get("power_log") or []]
+
+
+def _ticks(a, clock, wall, seconds, step=30):
+    """seconds だけ見張りを回す。止めた時刻（始めからの秒。止めなければ None）。"""
+    for second in range(0, seconds, step):
+        clock["t"] += step
+        wall["t"] += step
+        run(node_ops.idle_tick())
+        if _powers(a):
+            return second + step
+    return None
+
+
+def _goes_down():
+    """頼んだ機械の応答が切れたのを、健康確認が見つける。"""
+    nodes.state("pc").healthy = False
+    run(node_ops.idle_tick())
+
+
+def test_a_machine_is_not_stopped_right_after_it_came_up(agent, clock, wall):
+    """目的: 起こしてすぐ眠らせない（待ち時間を 1 分にしてあっても、起きてから 20 分は止めない）。
+    評価: 偽の機械を見張りが見つけてから止めるまでの秒。対象: file:backend/app/models_mgmt/node_ops.py（_note_up・_idle_one）。
+    根拠: 2026-12-28 利用者「頻繁なオンオフはやめてほしい」。前は、起きた 1 分後に止めることがあった。"""
+    a, _ = agent
+    _idle_setup(a, minutes=1, **AONEXIS)
+    node_ops._up_since.clear()
+    a.node_body = {"in_use": []}
+    stopped = _ticks(a, clock, wall, 40 * 60)
+    assert stopped is not None and 20 * 60 <= stopped <= 20 * 60 + 60
+    _goes_down()
+    assert _log_of() == [("up", "other"), ("sleep", "auto")]                 # 人が電源を入れた回と、自動で止めた回が残る
+
+
+def test_the_wait_grows_with_the_number_of_sleeps_and_stops_at_the_limit(agent, clock, wall):
+    """目的: 1 日に何度も止めない。4 回目からは待つ時間が延び、12 回で自動は止める。理由は画面に出る。
+    評価: 記録に止めた回数を入れ、見張りが止めるまでの秒と、機械の札（remote.rest・idle_wait）を見る。対象: node_ops._idle_one・rest_view。
+    根拠: 2026-12-28 利用者「パソコンの寿命を縮めるような操作はあんまりしたくない」。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30, **AONEXIS)
+    a.node_body = {"in_use": []}
+
+    def slept(count):
+        rows = []
+        for index in range(count, 0, -1):
+            rows += [{"at": wall["t"] - index * 7000, "what": "sleep", "by": "auto"}, {"at": wall["t"] - index * 7000 + 3600, "what": "wake", "by": "here"}]
+        nodes.remember("pc", "power_log", rows)
+        node_ops._idle_since.clear()
+        a.seen.clear()
+
+    slept(3)
+    stopped = _ticks(a, clock, wall, 70 * 60)
+    assert stopped is not None and 60 * 60 <= stopped <= 61 * 60             # 4 回目は 60 分
+    slept(3)
+    run(node_ops.idle_tick())
+    rest = nodes.view(nodes.get("pc"))["remote"]["rest"]
+    assert rest["count"] == 3 and rest["wait_min"] == 60 and rest["left_min"] == 60 and "延ばして" in rest["reason"]
+    slept(12)
+    assert _ticks(a, clock, wall, 1800, step=600) is None                      # 古い回が 24 時間を過ぎるまでは、止めない
+    assert "12 回" in _wait_text()[0] and nodes.view(nodes.get("pc"))["remote"]["rest"]["limit"] == 12
+
+
+def test_a_machine_that_a_person_turned_on_is_left_alone_unless_it_tells_its_use(agent, clock, wall):
+    """目的: 代理だけの機械（ゲーム用 PC）は、人が画面の前にいるかを知らせてこない。人が起こした回は止めず、この機械が起こした回だけ止める。
+    評価: 同じ機械で、記録の最後が「起きていた」のときと「起こした」のときの、見張りの動き。対象: node_ops._idle_one・reports_use。
+    根拠: 2026-12-28 利用者「ゲーム PC が、ゲームしている場合はそれを横取りしない」。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30)
+    node_ops._up_since.clear()
+    assert _ticks(a, clock, wall, 2 * 3600, step=300) is None and "人が起こした" in _wait_text()[0]
+    assert _log_of() == [("up", "other")]
+    node_ops.log_power("pc", "wake", "here")
+    assert _ticks(a, clock, wall, 3600, step=300) is not None
+    _goes_down()
+    assert _log_of()[-1] == ("sleep", "auto")
+
+
+def test_a_sleep_by_hand_is_logged_but_a_reboot_is_not(agent, wall):
+    a, node = agent
+    run(node_ops.power(node, "reboot"))
+    _goes_down()
+    assert _log_of() == []
+    run(node_ops.power(node, "suspend"))
+    _goes_down()
+    assert _log_of() == [("sleep", "hand")]
+
+
+def test_a_machine_that_only_said_yes_is_not_counted_as_asleep(agent, clock, wall):
+    """目的: 頼みを受け付けただけで眠らなかった機械を「眠った」と数えない（数えると、1 度も眠っていないのに待ち時間が延び、1 日の上限に達する）。
+    評価: 受け付けるが動き続ける機械を 24 時間見張り、頼んだ回数だけがあって眠った回数は 0、待ち時間は決めたまま、画面に理由が出る事を見る。
+      そのあと本当に応答が切れたら、頼んだ時刻で 1 回と数える。頼んだ印は、この AONEXIS が再起動しても残る（nodes.json の覚え）。
+    対象: file:backend/app/models_mgmt/node_ops.py（power・_note_up・went_down・_still_up）。根拠: 2026-12-31 の別の組の評価。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30, **AONEXIS)
+    a.node_body = {"in_use": []}
+    for _ in range(24 * 60):
+        clock["t"] += 60
+        wall["t"] += 60
+        run(node_ops.idle_tick())
+    assert len(_powers(a)) > 20 and _log_of() in ([], [("up", "other")])
+    assert node_ops.rest_view("pc")["count"] == 0 and node_ops.rest_view("pc")["wait_min"] == 30
+    assert "動いたままです" in _wait_text()[0]
+    before = len(_powers(a))
+    while len(_powers(a)) == before:
+        clock["t"] += 60
+        wall["t"] += 60
+        run(node_ops.idle_tick())
+    asked = wall["t"]
+    node_ops.reset()                                                         # 再起動
+    wall["t"] += 60
+    _goes_down()
+    assert _log_of()[-1] == ("sleep", "auto") and nodes.get("pc")["power_log"][-1]["at"] == asked
+
+
+def test_a_booking_of_the_hub_holds_the_machine_only_until_it_has_passed(agent, clock, wall, monkeypatch):
+    """目的: 司令塔の予約の直前には眠らせない。使っていない時間は数え続け、過ぎたらすぐ眠れる（1 時間ごとの予約があっても、いつまでも起きていない）。
+    評価: 使われていない機械に、司令塔の予約の理由を出し入れし、頼んだ回数を見る。対象: node_ops._idle_one・node_status.booked_for。根拠: 設計 2.2「予約」。"""
+    a, _ = agent
+    _idle_setup(a, action="suspend", minutes=30, **AONEXIS)
+    a.node_body = {"in_use": []}
+    soon = ["この司令塔に、もうすぐ予約がある（9 分後）"]
+    monkeypatch.setattr(node_status, "booked_for", lambda node_id: soon)
+    assert _ticks(a, clock, wall, 50 * 60) is None and _wait_text() == soon
+    soon = []
+    assert _ticks(a, clock, wall, 120) == 30
 
 
 def test_power_is_not_cut_on_a_machine_that_cannot_tell_its_use(agent):

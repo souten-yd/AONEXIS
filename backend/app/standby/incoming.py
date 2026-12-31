@@ -83,7 +83,7 @@ async def read_manifest(stream: AsyncIterator[bytes]) -> tuple[dict[str, Any], l
                 item = Item.read(line)
             except (ValueError, TypeError) as exc:
                 raise StandbyError(422, "invalid_manifest", "目録の形が違います") from exc
-            if item.path in paths or not manifest.safe(item.path) or len(items) >= MAX_FILES:
+            if item.path in paths or not manifest.safe(item.path) or len(items) >= MAX_FILES or not head.get("projects", True) and manifest.of_projects(item.path):
                 raise StandbyError(422, "invalid_manifest", "目録に、写す物の一覧に無い道があります")
             paths.add(item.path)
             items.append(item)
@@ -107,7 +107,7 @@ class Copy:
         return self.folder / "files" / path
 
     def view(self) -> dict[str, Any]:
-        return {"id": self.id, **{key: self.head.get(key) for key in ("made_at", "received_at", "bytes", "files", "name", "version", "schema", "epoch", "unknown", "skipped")}}
+        return {"id": self.id, **{key: self.head.get(key) for key in ("made_at", "received_at", "bytes", "files", "name", "version", "schema", "epoch", "unknown", "skipped", "projects")}}
 
 
 def copies() -> list[Copy]:
@@ -176,9 +176,34 @@ class Incoming:
         need_free(self.root, sum(item.size for _, item, _, _ in fresh) - sum(target.stat().st_size for _, _, target, _ in fresh if target.exists()))
         for number, item, target, old_file in fresh:
             self._step()
-            self._fill(number, item, target, [path for path in (old_file, manifest.place(item.path)) if path is not None])
+            live = self._live(item.path, old_file)
+            self._fill(number, item, target, [path for path in (old_file, live) if path is not None])
+        self._live_db.unlink(missing_ok=True)
         self._sweep({item.path for item in self.items})
         self.state = "receiving"
+
+    @property
+    def _live_db(self) -> Path:
+        return self.root / "live.db"
+
+    def _live(self, path: str, old_file: Path | None) -> Path | None:
+        """この機械の今のデータの中で、塊を探すファイル。DB は動いているので、直に開かない（閉じたときに本体の錠が外れる。app/sqlite_look.py）。
+        前の写しがあればそれで足り、無いときだけ一貫した写しを作って読む。"""
+        found = manifest.place(path)
+        if manifest.classify(path).kind != "db":               # type: ignore[union-attr] - 目録を読むときに確かめた
+            return found
+        if old_file is not None or not found.is_file():
+            return None
+        from app.knowledge.backup import snapshot_sqlite
+
+        self._live_db.unlink(missing_ok=True)
+        need_free(self.root, found.stat().st_size)
+        try:
+            snapshot_sqlite(found, self._live_db, check=False)      # 塊は 1 つずつ SHA-256 で確かめる
+        except (sqlite3.Error, OSError) as exc:                # 写せなければ、全部を送ってもらう
+            logger.warning("この機械の DB の塊を使えません（%s）: %s", path, exc)
+            return None
+        return self._live_db
 
     def _drop_twins(self) -> None:
         seen: set[str] = set()

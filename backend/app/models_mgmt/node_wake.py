@@ -15,7 +15,16 @@
 - **押すのは 1 回だけ**。起きなくても押し直さない（2 回押すと、起きかけた機械を切るおそれ）。失敗として出来事と通知に出す。
 - 長押し・forceOff はどこからも使わない。眠らせる・切るは代理の機能（ハブは起こすときだけ）。
 - mac_address もあるときは両方を試す。順は power.wake_order（既定 wol_first）。ハブが先なら、待ち時間の半分で見切って WoL へ進む。
-  WoL が先なら、上限いっぱい待ってからハブへ進む（合わせて最大で上限の 2 倍）。起きかけの機械の電源ボタンを押さないため。
+  WoL が先なら、前に起きた秒数の 2 倍（下限 WOL_FIRST_MIN_S。初めては上限いっぱい）待ってからハブへ進む。起きかけの機械の電源ボタンを押さないため。
+
+## 再起動をまたぐ印・回数（2026-12-28。docs/design-power-and-handover.md 3 節）
+- **押した時刻を機械の覚え（nodes.remember）に残し、PRESS_LOCK_S の間は押さない**。この AONEXIS が再起動しても、起きかけの機械（BIOS の間は
+  どの問いにも応答しない）の電源ボタンを、もう一度押さないため。
+- 失敗が続くほど、自動の起こしを長く控える（FAIL_BACKOFF_S の段。1 回起きれば戻る）。回数と時刻も覚えに残す。
+- 人への知らせ（通知・掲示板）は、続けて失敗している間は最初の 1 回だけ。頼んだ仕事には、毎回理由を返す。
+- 眠るよう頼んだ直後（SLEEPING_S のうち）に頼まれたら、機械が応答しなくなってから SETTLE_S 待って起こす（眠る途中の合図は取りこぼす）。
+  起こす締め切りは、その後から数える。
+- この AONEXIS を止めたための中断は、起こせなかった回に数えない（控えも知らせもしない）。
 """
 from __future__ import annotations
 
@@ -29,14 +38,20 @@ from urllib.parse import urlsplit
 
 import psutil
 
-from app.models_mgmt import nodes
+from app.elapsed import since
+from app.models_mgmt import node_ops, nodes
 
 _audit_log = logging.getLogger("control_deck.audit")
 logger = logging.getLogger(__name__)
 
 POLL_INTERVAL_S = 3.0          # 起きたかの確認の間隔
 RESEND_INTERVAL_S = 20.0       # パケットを送り直す間隔
-FAIL_BACKOFF_S = 300.0         # 失敗の後、自動の起こしを控える時間
+FAIL_BACKOFF_S = (300.0, 900.0, 3600.0)      # 失敗の後、自動の起こしを控える時間（続けて失敗した回数ごと。3 回目からは最後の値）
+PRESS_LOCK_S = 180.0           # 電源ボタンを押した後、押し直さない時間（再起動をまたぐ）
+WOL_FIRST_MIN_S = 45.0         # WoL の後、ハブへ進むまで待つ下限
+SLEEPING_S = 90.0              # 眠らせた直後とみなす長さ
+SLEEP_WAIT_S = 60.0            # 眠りきるのを待つ上限
+SETTLE_S = 15.0                # 応答しなくなってから、起こすまでの間
 LIMITED_BROADCAST = ipaddress.IPv4Address("255.255.255.255")
 TAILNET = ipaddress.ip_network("100.64.0.0/10")      # Tailscale の住所。broadcast が無い
 ALIVE_TIMEOUT_S = 2.0
@@ -184,7 +199,33 @@ def last_result(node_id: str) -> dict:
 
 
 def backing_off(node_id: str) -> bool:
-    return time.monotonic() < _failed_until.get(node_id, 0.0)
+    if node_id not in _failed_until:             # 再起動の後の 1 回目: 覚えから読む
+        node = nodes.get(node_id) or {}
+        left = _backoff(int(node.get("wake_fails") or 0)) - since(node.get("wake_failed_at"), time.time())
+        _failed_until[node_id] = time.monotonic() + left if node.get("wake_fails") else 0.0
+    return time.monotonic() < _failed_until[node_id]
+
+
+def _backoff(fails: int) -> float:
+    return FAIL_BACKOFF_S[min(max(fails, 1), len(FAIL_BACKOFF_S)) - 1]
+
+
+def _pressed_ago(node_id: str) -> float:
+    """最後に電源ボタンを押してからの秒（押していなければ inf）。"""
+    return since((nodes.get(node_id) or {}).get("hub_pressed_at"), time.time())
+
+
+async def _settle(node_id: str, node: dict) -> None:
+    """眠るよう頼んだ直後なら、眠りきるのを待つ（応答しなくなってから SETTLE_S）。眠らなかった機械は、待たずに進む。"""
+    if not await asyncio.to_thread(node_ops.going_down, node_id, SLEEPING_S):
+        return
+    deadline = time.monotonic() + SLEEP_WAIT_S
+    while await _alive(node):
+        if time.monotonic() >= deadline:
+            return
+        await asyncio.sleep(POLL_INTERVAL_S)
+    await asyncio.to_thread(node_ops.went_down, node_id)
+    await asyncio.sleep(SETTLE_S)
 
 
 def wakes_on_use(node: dict) -> bool:
@@ -229,17 +270,45 @@ async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *,
                 logger.info("Wake-on-LAN を送り直せませんでした（%s）: %s", node_id, exc)
 
 
+def _finish(node: dict, result: dict[str, Any]) -> None:
+    """起こした結果を機械の覚えに残し、人に知らせる。"""
+    node_id = node["id"]
+    fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
+    if fails:
+        _failed_until[node_id] = time.monotonic() + _backoff(fails)
+        nodes.remember(node_id, "wake_failed_at", round(time.time(), 1))
+    else:
+        _failed_until[node_id] = 0.0
+        if result["method"] not in ("", "none"):
+            nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」に使う
+            node_ops.log_power(node_id, "wake", "here")                            # この機械が起こした回（使い終わったら、この機械が眠らせる）
+    nodes.remember(node_id, "wake_fails", fails)
+    _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
+    if fails <= 1:                                   # 続けて失敗している間、人への知らせは最初の 1 回だけ
+        from app.models_mgmt import node_board
+
+        node_board.emit(node, "woke" if result["ok"] else "wake_failed", {"waited_s": result.get("waited_s", 0), "method": result.get("method") or ""})
+        if fails:
+            node_ops._alert(node, "wake_failed", {"reason": str(result.get("error") or "")[:160]})  # noqa: SLF001 - 機械の異常の知らせは 1 か所
+
+
 async def _run(node: dict) -> dict:
     node_id = node["id"]
     power = nodes.normalize_power(None, node.get("power"))
     timeout = float(power["wake_timeout_s"])
     started = time.monotonic()
     result: dict[str, Any] = {"ok": False, "error": "", "waited_s": 0.0, "method": ""}
+    canceled = False
     try:
         order = methods_of(node)
+        await _settle(node_id, node)
+        started = time.monotonic()           # 起こす時間は、眠りきるのを待った後から数える（待ちが締め切りを食うと、押した直後に失敗になる）
+        seen = float(node.get("wake_seconds") or 0)
         for index, method in enumerate(order):
             last = index == len(order) - 1
             deadline = time.monotonic() + timeout if order[0] == "wol" else started + (timeout if last else timeout / 2)
+            if method == "wol" and not last and seen:        # 前に起きた秒数の 2 倍で見切って、ハブへ進む
+                deadline = time.monotonic() + min(timeout, max(WOL_FIRST_MIN_S, 2 * seen))
             if method == "homehub":
                 probed = await nodes.probe(nodes.get(node_id) or node)
                 if probed.get("ok"):         # すでに応答している機械の電源ボタンは押さない（眠る・切れるため）
@@ -257,7 +326,16 @@ async def _run(node: dict) -> dict:
                     break
                 from app.models_mgmt import homehub
 
+                if _pressed_ago(node_id) < PRESS_LOCK_S:     # さっき押した（再起動の前でも）。起きかけの機械をもう一度押さない
+                    waited = await _wait_up(node_id, node, deadline, started, resend=False)
+                    if waited is None:
+                        result.update(error="さっき電源ボタンを押しましたが、まだ応答しません。押し直しません（起きかけた機械を切るおそれがあるため）",
+                                      waited_s=round(time.monotonic() - started, 1))
+                    else:
+                        result.update(ok=True, waited_s=waited)
+                    break
                 result["method"] = "homehub"
+                await asyncio.to_thread(nodes.remember, node_id, "hub_pressed_at", round(time.time(), 1))      # 押す前に残す（押した直後に落ちても、押し直さない）
                 try:
                     await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
                 except homehub.HubError as exc:
@@ -299,21 +377,14 @@ async def _run(node: dict) -> dict:
             result["error"] = f"パケットを送れませんでした: {exc}"
         else:
             raise
-    except asyncio.CancelledError:
-        result["error"] = "中断されました"
+    except asyncio.CancelledError:           # AONEXIS を止めた。機械の失敗ではないので、回数にも知らせにも入れない（押した印は残っている）
+        canceled, result["error"] = True, "中断されました"
+        _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=canceled", node_id, result.get("method") or "-")
         raise
     finally:
         _last[node_id] = {**result, "at": time.strftime("%Y-%m-%dT%H:%M:%S")}
-        if not result["ok"]:
-            _failed_until[node_id] = time.monotonic() + FAIL_BACKOFF_S
-        else:
-            _failed_until.pop(node_id, None)
-            if result["method"] != "none":
-                nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」に使う
-        _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
-        from app.models_mgmt import node_board
-
-        node_board.emit(node, "woke" if result["ok"] else "wake_failed", {"waited_s": result.get("waited_s", 0), "method": result.get("method") or ""})
+        if not canceled:
+            _finish(node, result)
     return result
 
 

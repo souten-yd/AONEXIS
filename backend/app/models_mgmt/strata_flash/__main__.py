@@ -11,6 +11,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from app.features.part_env import part_env
 from app.models_mgmt import hf, strata_flash as flash, strata_gateway
 from app.platforms import host
 from app.security.offline import ensure_external_allowed
@@ -30,7 +31,7 @@ def build() -> None:
     with tempfile.TemporaryDirectory(dir=target.parent) as tmp:
         def run(*args: str) -> None:
             subprocess.run(args, cwd=tmp, check=True, timeout=1800,
-                           env={**os.environ, "CPATH": str(rocm / "include"), "GIT_TERMINAL_PROMPT": "0"})
+                           env=part_env(CPATH=str(rocm / "include"), GIT_TERMINAL_PROMPT="0"))
 
         run("git", "init", "-q")
         run("git", "fetch", "--depth=1", "https://github.com/Niko1221/Strata.git", flash.SOURCE)

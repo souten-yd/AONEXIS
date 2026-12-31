@@ -10,6 +10,8 @@ import os
 import subprocess
 from pathlib import Path
 
+from app.features.part_env import part_env
+
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
@@ -38,9 +40,14 @@ def script_version(spec: dict) -> str:
     return out.stdout.strip()[:40] if out.returncode == 0 else ""
 
 
+# 本体の導入スクリプトが読む、置き場と番号（scripts/lib_paths.sh・setup-*.sh）
+_PLACES = ("CONTROL_DECK_ROOT", "CONTROL_DECK_CONFIG", "CONTROL_DECK_VENV", "PYTHON_BIN", "SEARXNG_DIR", "SEARXNG_PORT")
+
+
 def script_install(spec: dict, *, latest: bool) -> subprocess.CompletedProcess[str]:
     script = (REPO_ROOT / spec["script"]).resolve()
     if not script.is_relative_to(REPO_ROOT) or not script.is_file():
         raise FileNotFoundError(f"導入スクリプトがありません: {spec['script']}")
     args = ["bash", str(script), *(["update"] if latest else [])]
-    return subprocess.run(args, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=1800, check=False)
+    return subprocess.run(args, cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=1800, check=False,
+                          env=part_env(**{name: os.environ[name] for name in _PLACES if name in os.environ}))

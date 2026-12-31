@@ -153,7 +153,7 @@ def test_switching_the_feature_works_without_a_restart(admin_client):
     from app.workflows.nodes import NODE_EXECUTORS
 
     def seen() -> tuple[bool, bool, bool, bool]:
-        paths = admin_client.get("/openapi.json").json()["paths"]
+        paths = admin_client.get("/api/v1/openapi.json").json()["paths"]
         return (admin_client.get("/api/v1/opencode/status").status_code != 404, "code.agent" in valid_types(),
                 "code.agent" in NODE_EXECUTORS, "/api/v1/opencode/status" in paths)
 

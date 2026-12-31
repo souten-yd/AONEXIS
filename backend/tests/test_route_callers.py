@@ -38,6 +38,7 @@ VARIABLE_PATHS = {
     "/knowledge/translate-queue": "frontend/src/api/knowledge.ts",
     "/news/items/{item_id}/reader/": "frontend/src/api/news.ts",
     "/standby/": "frontend/src/api/standby.ts",
+    "/system/backups/": "frontend/src/features/settings/ExternalBackup.tsx",
 }
 
 # 頭がこれの入口は、丸ごと外との約束（相手はこのリポジトリの外）
@@ -46,6 +47,7 @@ OUTSIDE = {
     "/addon-frame/": "Add-on の画面の中継（中身は Add-on が決める）",
     "/appview/": "管理アプリの画面の中継（中身はアプリが決める）",
     "/project-view/": "Project Lab の画面の中継。URL は開くたびに発行する",
+    "/at/{machine}/": "ほかの機械の画面の API の中継。道は相手の口と同じ（docs/one-desk.md）",
     "/companion/device/": "持ち歩く機器（M5 など）のファームウェアが機器の鍵で呼ぶ",
     "/llm/": "OpenAI 互換のゲートウェイ（外のクライアント・peer・箱の中継）",
     "/hooks/": "外のサービスからの webhook",
@@ -72,6 +74,8 @@ UNCALLED = {
     "PUT /knowledge/ingest/tuning": "画面なし: 取り込みの並列数の調整（画面を作らないと決めて文書に書いた）",
     "GET /knowledge/patent-fields": "画面なし: 特許の分野の表",
     "POST /knowledge/patent-fields": "画面なし: 特許の分野の付け直し",
+    "GET /link/info": "外: ほかの機械の AONEXIS が、つなぐ前に名前と窓の様子を見る（link/join.py。docs/connect-machines.md）",
+    "POST /link/pair": "外: ほかの機械の AONEXIS が、画面に出た 6 桁を送る（同上）",
     "GET /models/hf/settings": "画面なし: Hugging Face の鍵の有無",
     "PUT /models/hf/settings": "画面なし: Hugging Face の鍵を入れる唯一の口",
     "GET /models/strata/start-timings": "画面なし: 起動の時間の記録（docs/ISSUES.md）",
@@ -81,6 +85,7 @@ UNCALLED = {
     "GET /news/hub/watch": "画面なし: ハブの見張りの状態",
     "GET /news/images/hub/{name}": "外: 記事の画像の URL（応答の中で渡す）",
     "GET /news/images/{item_id}.webp": "外: 記事の画像の URL（応答の中で渡す）",
+    "GET /openapi.json": "外: 管理者が API の一覧（OpenAPI の形）を道具へ渡す。だれでも読めた /openapi.json の代わり（security/hosts_router.py）",
     "GET /opencode/reports": "画面なし: OpenCode の報告（docs/PLAN-opencode-dev-environment.md）",
     "GET /opencode/reports/{report_id}": "画面なし: 同上",
     "DELETE /opencode/reports/{report_id}": "画面なし: 同上",

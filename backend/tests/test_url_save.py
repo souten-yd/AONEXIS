@@ -493,6 +493,7 @@ def test_slow_knowledge_urls_do_not_keep_a_conversation_waiting(admin_client, si
     from app.knowledge import upload
     from app.workflows import rag
 
+    before = left(upload.root())                  # 置き場は全部の試験で 1 つ。ほかの試験が送り途中で残した物は数えない
     monkeypatch.setattr(rag, "collection_exists", lambda name: True)
     monkeypatch.setattr(upload, "URL_DEADLINE_S", 2)
     Files.routes |= {"/slow.pdf": (200, {"size": 30_000_000, "drip": True, "Content-Type": "application/pdf"}, PDF + b"\0" * 70_000),
@@ -517,7 +518,7 @@ def test_slow_knowledge_urls_do_not_keep_a_conversation_waiting(admin_client, si
             break
         time.sleep(0.025)
     assert all(jobs.get(i).status == "failed" and "終わらないため、やめました" in jobs.get(i).error for i in ids), [jobs.get(i).error for i in ids]
-    assert not upload.root().exists() or left(upload.root()) == []
+    assert left(upload.root()) == before
 
 
 def test_a_save_cut_by_a_restart_is_shown_until_it_is_closed(admin_client, client, site, folder, monkeypatch):
@@ -751,6 +752,7 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
     from app.knowledge.reader import register
     from app.workflows import knowledge_router, rag
 
+    before = left(upload.root())
     pdfs, texts = [], []
 
     async def ingest_file(collection, path, **kw):
@@ -782,4 +784,20 @@ def test_a_pdf_url_goes_to_the_pdf_ingestion_with_the_original(admin_client, sit
     assert Files.hits == ["/page"]            # 普通のページは 1 回だけ取る（PDF かどうかを見るために、2 回取りに行かない）
     refused = admin_client.post("/api/v1/knowledge/collections/c/ingest-jobs", json={"url": site + "/no/a.pdf", "source": ""}, headers=CSRF_HEADERS)
     assert refused.status_code == 409 and refused.json()["detail"]["code"] == "robots_denied"       # 断られたサイトは、始める前に（画面が設定を変える道を出せる形で）返す
-    assert not upload.root().exists() or left(upload.root()) == []
+    assert left(upload.root()) == before
+
+
+def test_a_numbered_name_continues_from_its_number():
+    """目的: 番号の付いた名前をもう一度保存しても、「絵 (2) (2).png」のような読みにくい名前にしない。
+    評価: 「絵.png」は (2) から、「絵 (2).png」は (3) から。年号のような 4 桁は番号と見ない。フォルダの名前の点は、名前のうち。
+    対象: file:backend/app/web_collector/save.py
+    根拠: 2026-12-28 の実機の試し（2 台の間で成果物を受け取り直したとき）。"""
+    from itertools import islice
+
+    from app.web_collector.save import names
+
+    first = lambda name, **more: list(islice(names(name, **more), 3))  # noqa: E731
+    assert first("絵.png") == ["絵.png", "絵 (2).png", "絵 (3).png"]
+    assert first("絵 (2).png") == ["絵 (2).png", "絵 (3).png", "絵 (4).png"]
+    assert first("報告 (2024).pdf")[1] == "報告 (2024) (2).pdf"
+    assert first("v1.2 (9)", folder=True)[1] == "v1.2 (10)"

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+import json
 import shlex
 
 from app.commander import accounts, status, usage, workdir
@@ -111,6 +112,7 @@ def _command_for(cli: CliDef, workdir: str, user_id: int | None,
         command += " --effort " + shlex.quote(effort)
     elif effort and cli.id == "codex":
         command += " -c " + shlex.quote(f"model_reasoning_effort={effort}")
+    command += _aonexis_tools(cli.id)
     # 続きから（鍵をかけたコンソールの開き直し）。CLI ごとの公式の再開の形だけを使う。
     if resume:
         if cli.id == "claude":
@@ -123,6 +125,26 @@ def _command_for(cli: CliDef, workdir: str, user_id: int | None,
     current = os.environ.get("PATH", "/usr/bin:/bin")
     env_path = current if folder in current.split(os.pathsep) else f"{folder}{os.pathsep}{current}"
     return command, {"PATH": env_path[:4096]}
+
+
+AONEXIS_MCP_NAME = "aonexis"
+
+
+def _aonexis_tools(cli_id: str) -> str:
+    """コンソールの CLI に AONEXIS の道具（Add-on・掲示板・work）を付ける引数。切（既定）・deck.sh が無い・ほかの CLI では空。
+
+    入口は `./deck.sh addon mcp --with board,work` 1 つ（addons/tool_cli.py）。その実行の引数だけで渡すので、利用者の ~/.claude・~/.codex は変わらず、
+    利用者が自分で足した MCP も残る（--strict-mcp-config は付けない）。Claude は --mcp-config、Codex は -c mcp_servers…（箱の中の担い手と同じ渡し方）。
+    """
+    from app.board import settings as board_settings
+
+    deck = Path(__file__).resolve().parents[3] / "deck.sh"
+    if cli_id not in ("claude", "codex") or not board_settings.console_tools() or not deck.is_file():
+        return ""
+    args = ["addon", "mcp", "--with", "board,work"]
+    if cli_id == "claude":
+        return " --mcp-config " + shlex.quote(json.dumps({"mcpServers": {AONEXIS_MCP_NAME: {"command": str(deck), "args": args}}}))
+    return "".join(" -c " + shlex.quote(f"mcp_servers.{AONEXIS_MCP_NAME}.{key}={json.dumps(value)}") for key, value in (("command", str(deck)), ("args", args)))
 
 
 def create_consoles(

@@ -125,44 +125,40 @@ _loop_tick = time.monotonic()
 _STALL_SECONDS = 12.0
 
 
-# C の見張り（faulthandler の時限 dump）の秒。Python の見張りより後・WatchdogSec（30 秒）より前に出す。
-_C_DUMP_SECONDS = 20.0
+def dump_on_abort() -> None:
+    """落とされる・落ちるときに、全 thread の stack を標準エラー（journal・ログ）へ残す。本体の起動の最初に 1 回呼ぶ（app/server.py）。
+
+    C の処理が GIL を握ったまま止まると、下の見張り（_stall_watcher）は動けない。そのときも、起こした側（systemd の WatchdogSec・番人）が
+    30 秒で SIGABRT を送るので、signal を受けた所で書き出してから落ちる（2026-12-18 の 2 回は、これが無く何も残らなかった）。
+
+    同じプロセスでの時限の書き出し（faulthandler.dump_traceback_later）は使わない。別の thread が GIL を取らずに、動いている thread の
+    frame を読むので、まれに落ちるか、読み終わらない。読み終わらないと、かけ直し（次の拍）も外す処理も GIL を握ったまま待ち、
+    本体ごと固まる（2027-01-01 に試験で実測。CPU 100% のまま戻らない）。見張りが本体を止めてはいけない。
+    落とされるときの書き出しなら、読みそこねても、どのみち落ちる所なので失う物が無い。"""
+    try:
+        faulthandler.enable(file=sys.stderr, all_threads=True)
+    except (RuntimeError, ValueError, OSError):      # stderr が無い起動など。記録が無いだけで、本体は止めない
+        pass
 
 
 async def _loop_ticker() -> None:
-    """event loop が回っている限り、印を更新し続ける。
-
-    あわせて faulthandler の時限 dump を毎秒かけ直す。Python の見張り（_stall_watcher）は
-    GIL が取れないと動けず、C の処理が GIL を握ったまま止まると何も残せない（2026-12-18 23:27 は
-    12 秒の見張りが 24 秒後にやっと動き stack は出ず、23:38 は見張りの記録すら出ないまま落とされた）。
-    時限 dump は C の thread で GIL なしに書くので、その場合も止まった場所が残る。
-    loop が終わる時は外す。残すと、動き続けている process で時間切れになり、GIL なしの読み取りが
-    実行中の thread とぶつかって Python ごと落ちる（2026-12-26〜27 の CI の segfault）。
-    """
+    """event loop が回っている限り、印を更新し続ける。"""
     global _loop_tick
-    try:
-        while True:
-            _loop_tick = time.monotonic()
-            try:
-                faulthandler.dump_traceback_later(_C_DUMP_SECONDS, repeat=False, file=sys.stderr, exit=False)
-            except (RuntimeError, ValueError, OSError):  # stderr が無い起動など。見張りが無いだけで本体は止めない
-                pass
-            await asyncio.sleep(1.0)
-    finally:
-        faulthandler.cancel_dump_traceback_later()
+    while True:
+        _loop_tick = time.monotonic()
+        await asyncio.sleep(1.0)
 
 
-def _stall_watcher() -> None:
+def _stall_watcher(stop: threading.Event) -> None:
     """loop が止まったら、全 thread の stack を残す。
 
     watchdog に落とされる事象を追うのに、外から見た「無応答」以外の手掛かりが
     無かった。落ちた後では何が塞いでいたか分からないので、落ちる前に記録する。
     loop の外（daemon thread）から見張るのが要点で、loop の中に置くと、塞がれた
-    ときに見張り自身も動けない。
+    ときに見張り自身も動けない。書き出しは GIL を持ったまま行うので、ほかの thread の frame は動かない。
     """
     reported = False
-    while True:
-        time.sleep(1.0)
+    while not stop.wait(1.0):
         age = time.monotonic() - _loop_tick
         if age < _STALL_SECONDS:
             reported = False
@@ -179,9 +175,11 @@ def _stall_watcher() -> None:
         faulthandler.dump_traceback(file=sys.stderr, all_threads=True)
 
 
-def start_stall_watcher() -> None:
-    """停止検知を始める。loop の中と外に 1 つずつ置く。"""
-    threading.Thread(target=_stall_watcher, name="loop-stall-watch", daemon=True).start()
+def start_stall_watcher() -> threading.Event:
+    """停止検知を始める（loop の中の印は _loop_ticker）。返した物を set すると終わる。"""
+    stop = threading.Event()
+    threading.Thread(target=_stall_watcher, args=(stop,), name="loop-stall-watch", daemon=True).start()
+    return stop
 
 
 async def watchdog_loop() -> None:

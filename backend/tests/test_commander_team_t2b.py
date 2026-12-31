@@ -25,7 +25,7 @@ from app.commander import consoles, team_checks, team_watch, teams
 from app.config import get_config
 from app.database import SessionLocal
 from app.models import AuditLog
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 
 API = "/api/v1/commander/teams"
 REPORT5 = ("完了報告: 画面を作った\n変更ファイル: src/a.py\n試験: pytest 12 件合格\n"
@@ -179,7 +179,7 @@ def test_reset_command_per_cli_then_wait_then_body(admin_client, fake, monkeypat
         sleeps.append(seconds)
         fake.injected.append(("sleep", "", True))
 
-    monkeypatch.setattr(teams.time, "sleep", fake_sleep)
+    only_in(monkeypatch, teams, "time", sleep=fake_sleep)
     assert _dispatch(admin_client, tid, num).status_code == 200
     assert [i[1] for i in fake.injected[:2]] == [command, ""] and fake.injected[0][0] == sid
     assert fake.injected[1][0] == "sleep"

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import ctypes
 import errno
+import json
+import logging
 import os
 import platform
 import signal
@@ -14,9 +16,13 @@ from typing import Any
 
 from app.platforms.base import HostPlatform, Memory, SignalOrigin
 
+logger = logging.getLogger("control_deck.platforms")
 MEMINFO = "/proc/meminfo"
 WEB_SERVICE = "control-deck-web.service"
+UPDATE_UNITS = ("control-deck-update-*", "control-deck-rollback-*")     # maintenance/self_update.py が付ける名前
+PSI_PERCENT = 10.0        # メモリ待ちで止まった時間の割合（直近 10 秒）。これ以上を圧迫と読む
 M_ARENA_MAX = -8     # glibc の mallopt の番号
+NO_LOGIND = ("not provided by any .service files", "not activatable", "System has not been booted with systemd", "No such file or directory")      # busctl の断りの文
 
 
 def _libc():
@@ -27,6 +33,7 @@ def _libc():
 
 
 CGROUPS = Path("/sys/fs/cgroup")
+NET_CLASS = Path("/sys/class/net")
 
 
 def cgroup(pid: int) -> str:
@@ -60,6 +67,29 @@ class LinuxPlatform(HostPlatform):
         rows = [dict(line.split("=", 1) for line in block.splitlines() if "=" in line) for block in blocks]
         return any(r.get("Type") in ("x11", "wayland") and r.get("Class") == "user" and r.get("State") == "active" and r.get("Remote") == "no"
                    and r.get("IdleHint") != "yes" and r.get("LockedHint") != "yes" for r in rows)
+
+    _told: set[str] = set()            # 無い物を知らせるのは、起動ごとに 1 回
+
+    def sleep_blockers(self) -> list[str] | None:
+        """logind の抑止（systemd-inhibit）のうち、眠り・何もしていない時の眠りを「止める」物。待たせるだけ（delay）の物は数えない。
+        busctl や logind の無い機械には、この印を置く所が無いので空（待っても分かるようにはならず、いつまでも眠れなくなる）。
+        あるのに答えが読めないとき（時間切れ・一時の失敗）は None。"""
+        try:
+            done = subprocess.run(["busctl", "--system", "--json=short", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                                   "org.freedesktop.login1.Manager", "ListInhibitors"], capture_output=True, text=True, timeout=3, env={**os.environ, "LC_ALL": "C"})
+        except FileNotFoundError:
+            return self._no_blockers("busctl")
+        except (OSError, subprocess.SubprocessError):
+            return None
+        if done.returncode and any(word in done.stderr for word in NO_LOGIND):
+            return self._no_blockers("logind")
+        return blockers_of(done.stdout)
+
+    def _no_blockers(self, missing: str) -> list[str]:
+        if missing not in self._told:
+            self._told.add(missing)
+            logger.warning("%s が無いので、OS の「眠らせないで」の印（systemd-inhibit）は見ません", missing)
+        return []
 
     def supports_strata(self) -> bool:
         return platform.machine().lower() in ("x86_64", "amd64")
@@ -108,6 +138,15 @@ class LinuxPlatform(HostPlatform):
         return {"total": installed, "used": used, "percent": round(used / installed * 100, 1),
                 "mapped_files": info.get("Mapped", 0), "idle_cache": idle_cache, "reserved": reserved}
 
+    def memory_pressure(self) -> int | None:
+        """PSI（/proc/pressure/memory）の直近 10 秒。全部の仕事が待たされた割合（full）が 10% 以上で危険、どれかが待たされた割合（some）が 10% 以上で注意。"""
+        try:
+            with open("/proc/pressure/memory", encoding="ascii") as handle:
+                rows = {line.split()[0]: float(line.split("avg10=")[1].split()[0]) for line in handle if "avg10=" in line}
+        except (OSError, ValueError, IndexError):
+            return None
+        return 2 if rows.get("full", 0.0) >= PSI_PERCENT else 1 if rows.get("some", 0.0) >= PSI_PERCENT else 0
+
     def private_memory(self) -> int | None:
         """匿名メモリ（RssAnon。Python の確保と malloc の arena）。"""
         try:
@@ -142,13 +181,27 @@ class LinuxPlatform(HostPlatform):
         return ""
 
     def web_active(self, run: Callable[..., str]) -> bool:
-        return run(["systemctl", "--user", "show", "-p", "MainPID", "--value", WEB_SERVICE], check=False).strip() == str(os.getpid())
+        return run(["systemctl", "--user", "show", "-p", "MainPID", "--value", WEB_SERVICE], check=False).strip() in (str(os.getpid()), str(os.getppid()))      # 親は番人（guard/）
 
     def restart_web(self, run: Callable[..., str], *, confirm: bool = True) -> str:
         run(["systemctl", "--user", "restart", WEB_SERVICE], timeout=120)
         if confirm:
             run(["systemctl", "--user", "is-active", WEB_SERVICE], timeout=15)
         return ""
+
+    def update_job_lost(self) -> str:
+        # 更新の仕事は、本体と別の一時 unit。電源断・再起動・kill で消えると、状態は「更新中」のまま残る（2026-12-28）。
+        # 動いている unit が 1 つも無いと言い切れるときだけ、消えたと答える。systemctl が答えなければ空（分からない）。
+        try:
+            done = self.service("list-units", "--all", "--no-legend", "--plain", *UPDATE_UNITS, timeout=10)
+        except (OSError, subprocess.TimeoutExpired):
+            return ""
+        if done.returncode != 0:
+            return ""
+        alive = {"active", "activating", "deactivating", "reloading"}
+        if any(len(parts := line.split()) >= 3 and parts[2] in alive for line in done.stdout.splitlines()):
+            return ""
+        return "更新が途中で止まりました（電源が切れた・再起動した）。もう一度更新してください。起動しないときは ./deck.sh start をもう一度実行してください"
 
     def start_update_job(self, run: Callable[..., str], *, unit: str, argv: list[str], cwd: Path, description: str, options: list[str]) -> str:
         run(["systemd-run", "--user", "--collect", "--unit", unit, "--working-directory", str(cwd), *options,
@@ -292,9 +345,29 @@ class LinuxPlatform(HostPlatform):
             return 0
 
     def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
-        command = "reboot" if action == "reboot" else "poweroff"
+        command = action if action in ("reboot", "suspend") else "poweroff"
         argv = ["systemctl", "--force", command] if immediate else ["systemctl", command]
         return self._ran(argv, 15)
+
+    def power_abilities(self) -> dict[str, str]:
+        def ask(method: str) -> str:             # 答えの形は s "yes"
+            said = self._read(["busctl", "--system", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                               "org.freedesktop.login1.Manager", method]).split('"')
+            return said[1] if len(said) >= 3 else "unknown"
+
+        return {"can_suspend": ask("CanSuspend"), "can_poweroff": ask("CanPowerOff")}
+
+    def wired_ports(self) -> dict[str, str]:
+        found = {}
+        for port in sorted(NET_CLASS.glob("*")):
+            if not (port / "device").exists() or (port / "wireless").exists() or (port / "phy80211").exists():       # 仮想の口・Wi-Fi
+                continue
+            try:
+                wakeup = (port / "device/power/wakeup").read_text().strip()
+            except OSError:
+                wakeup = ""
+            found[port.name] = {"enabled": "", "disabled": "wakeup_disabled"}.get(wakeup, "unknown")
+        return found
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         if not self.web_active(lambda argv, **_: self._read(argv)):
@@ -375,3 +448,15 @@ class LinuxPlatform(HostPlatform):
         except (OSError, ValueError):
             pass
         return out
+
+
+def blockers_of(said: str) -> list[str] | None:
+    """`busctl --json=short … ListInhibitors` の答え（a(ssssuu) = 何を・だれが・なぜ・どう・uid・pid）から、眠りを止めている物の名前。読めない答えは None。"""
+    try:
+        rows = json.loads(said)["data"][0]
+    except (ValueError, KeyError, IndexError, TypeError):
+        return None
+    if not isinstance(rows, list):
+        return None
+    names = [str(row[1])[:40] for row in rows if isinstance(row, list) and len(row) >= 4 and row[3] == "block" and {"sleep", "idle"} & set(str(row[0]).split(":"))]
+    return sorted(set(names))

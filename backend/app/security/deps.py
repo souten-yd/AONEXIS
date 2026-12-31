@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request, WebSocket, status, Response
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from starlette.requests import HTTPConnection
 
 from app.auth.policy import totp_required_for
 from app.database import get_db
@@ -20,11 +22,32 @@ _TOTP_ENROLLMENT_PATHS = {
 }
 
 
+ACTING = "aonexis.acting"
+
+
+@dataclass(frozen=True)
+class Acting:
+    """許可した管理者として、ほかの機械の借り手が使っている印。addons/desk.py が同じプロセスの中で作る scope にだけ入る。
+    外から届く scope は ASGI サーバーが作り、見出しも Cookie も URL もこの印にはならない。"""
+    user_id: int
+    borrower: str
+
+
+def acting_user(connection: HTTPConnection, db: Session) -> User | None:
+    acting = connection.scope.get(ACTING)
+    if not isinstance(acting, Acting):
+        return None
+    user = db.get(User, acting.user_id, options=[joinedload(User.role)])
+    db.commit()                       # 流れている間、DB の接続を持ち続けない
+    return user if user is not None and user.is_active else None
+
+
 def get_current_user(
     request: Request, response: Response, db: Session = Depends(get_db)
 ) -> User:
     token = request.cookies.get(SESSION_COOKIE, "")
-    resolved = resolve_session(db, token)
+    acting = acting_user(request, db)
+    resolved = (None, acting) if acting is not None else resolve_session(db, token)
     if resolved is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="認証が必要です")
     row, user = resolved
@@ -101,8 +124,8 @@ async def authenticate_websocket_user(
         if parsed.netloc != host:
             await websocket.close(code=4403)
             return None
-    token = websocket.cookies.get(SESSION_COOKIE, "")
-    resolved = resolve_session(db, token)
+    acting = acting_user(websocket, db)
+    resolved = (None, acting) if acting is not None else resolve_session(db, websocket.cookies.get(SESSION_COOKIE, ""))
     if resolved is None:
         await websocket.close(code=4401)
         return None

@@ -134,6 +134,30 @@ async def dispatch_queue(conv_id: str, *, report_busy: bool = False) -> dict | N
             db.close()
 
 
+def whereabouts(db: Session, item_id: str) -> str:
+    """送信待ちに入れた 1 つの、いま。まだ送っていなければ "queued"、送っていれば、その返事を作っている仕事の番号。どちらでもなければ空。"""
+    item = db.get(ChatQueuedRequest, item_id)
+    if item is None or item.status == "queued":
+        return "" if item is None else "queued"
+    messages = select(ChatMessage).where(ChatMessage.conversation_id == item.conversation_id).order_by(ChatMessage.created_at.desc()).limit(1)
+    asked = db.scalars(messages.where(ChatMessage.role == "user")).first()          # 作っている途中の返事は、最後の発言への物だけ
+    reply = db.scalars(messages.where(ChatMessage.role == "assistant", ChatMessage.status == "generating")).first()
+    return reply.job_id or "" if item.status == "sent" and reply is not None and asked is not None and asked.id == item.message_id else ""
+
+
+async def withdraw(item_id: str) -> None:
+    """まだ送っていない 1 つを、送信待ちから外す（restore で戻せる）。"""
+    with SessionLocal() as db:
+        item = db.get(ChatQueuedRequest, item_id)
+        if item is None:
+            return
+        async with _queue_locks.setdefault(item.conversation_id, asyncio.Lock()):          # 送っている最中なら、送り終わるのを待つ
+            db.refresh(item)
+            if item.status == "queued":
+                item.status = "deleted"
+                db.commit()
+
+
 def _turn_finished(db: Session, conv_id: str) -> bool:
     """自動で送ってよい状態か: 生成中が無く、最後の回答が正常に終わっている（止めた・失敗した後は保留）。"""
     if _generating_id(db, conv_id):

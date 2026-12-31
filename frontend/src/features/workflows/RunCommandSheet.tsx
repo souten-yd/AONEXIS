@@ -7,7 +7,7 @@
  * 「ターミナルで開く」で同じセッションの Terminal へ移る。押せるのは管理者だけ。 */
 import { createContext, useEffect, useRef, useState } from "react";
 import { BottomSheet, ConfirmDialog } from "../../components/ui";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { useToasts } from "../../stores";
 
 /** コードブロックの「▶ 実行」を押した内容。command は端末へ流す本文（プロンプトの印は外してある） */
@@ -56,6 +56,7 @@ export function RunCommandSheet({ request, placeLabel, placeValue, onClose, onOp
   /** 結果をチャットの入力欄に添付する（押したときだけ。無ければボタンを出さない） */
   onAttach?: (text: string) => void;
 }) {
+  const { api } = useMachine();
   const show = useToasts((s) => s.show);
   const [working, setWorking] = useState(false);
   const [armed, setArmed] = useState(false);

@@ -27,7 +27,7 @@ SECRET = "他の人の会話の添付の本文"
 
 @pytest.fixture()
 def spaces(admin_client):
-    from app.knowledge import search_index, storage, store
+    from app.knowledge import storage, store
 
     shutil.rmtree(data_dir() / "knowledge", ignore_errors=True)
     storage.config_path().unlink(missing_ok=True)
@@ -50,9 +50,6 @@ def spaces(admin_client):
         shard = store.find_collection(name).shard
         refs[conv] = f"{shard}:{store.add_document(name, [store.NewChunk(body)], title='添付', body=body)['doc_id']}"
     yield refs
-    for timer in list(search_index._pending.values()):
-        timer.cancel()
-    search_index._pending.clear()
     db.query(Conversation).filter(Conversation.id.in_([MINE, OTHERS, SHARED])).delete()
     db.query(User).filter(User.username == "chat-space-other").delete()
     # 監査の件数を数える試験（test_knowledge_collection_trash）へ残さない

@@ -14,7 +14,7 @@ const workflow = {
   models: [{ alias: "maya-s", runtime: "llama.cpp" }, { alias: "qwen-flash-next", runtime: "llama.cpp" }],
   cloud_models: [{ id: "cloud:openrouter/x/y", name: "OpenRouter / x/y", provider: "openrouter" }],
   cloud_blocked: false, installed: {}, features: {}, browser: false, review_tool: false,
-  github: { installed: false, configured: false }, isolation_effective: "box",
+  github: { installed: false, configured: false },
 };
 
 for (const width of [320, 1280]) {

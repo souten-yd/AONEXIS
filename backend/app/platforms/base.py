@@ -65,6 +65,11 @@ class HostPlatform:
         """この機械の画面の前で人が使っているか（ログイン中で、ロックも、しばらく触っていない印も無い）。分からない OS では False。"""
         return False
 
+    def sleep_blockers(self) -> list[str] | None:
+        """OS に「眠らせないで」と頼んでいる物の名前（更新・バックアップ・動画の再生など。その OS の標準の印）。その印を持たない OS では空。
+        印はあるのに、いま確かめられないときは None（呼んだ側は眠らせない）。"""
+        return []
+
     def supports_irodori(self) -> bool:
         return False
 
@@ -123,6 +128,10 @@ class HostPlatform:
 
     def memory_breakdown(self) -> dict[str, Any] | None:
         """キャッシュの内訳まで含む利用量（監視の画面用）。内訳を持たない OS では None。"""
+        return None
+
+    def memory_pressure(self) -> int | None:
+        """OS が知らせるメモリの圧迫: 0 = 普通・1 = 注意・2 = 危険。知らせを持たない・読めないときは None（空きの量だけで決める）。"""
         return None
 
     def cpu_mhz(self) -> float | None:
@@ -379,8 +388,16 @@ class HostPlatform:
         resource.setrlimit(resource.RLIMIT_AS, (size, size))
 
     def power(self, action: str, immediate: bool = False) -> tuple[bool, str]:
-        """機械の再起動（reboot）・シャットダウン（shutdown）。(成否, 理由)。"""
+        """機械の再起動（reboot）・シャットダウン（shutdown）・眠らせる（suspend）。(成否, 理由)。"""
         return False, f"{self.name} では未対応です"
+
+    def power_abilities(self) -> dict[str, str]:
+        """AONEXIS がいまの権限のまま、この機械を眠らせられるか・電源を切れるか（yes・no・challenge＝人の認証が要る・unknown）。"""
+        return {"can_suspend": "no", "can_poweroff": "no"}
+
+    def wired_ports(self) -> dict[str, str]:
+        """有線の口の名前と、眠っている間に起こせない理由（node_pair.WAKE_REASONS の名前。空なら Wake-on-LAN で起こせる見込み）。"""
+        return {}
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         """応答を返したあと（delay 秒後）に AONEXIS 自身を起動し直す。(成否, 理由)。"""
@@ -419,17 +436,16 @@ class HostPlatform:
         return None
 
     keychain_logins = False                  # Claude Code がログインを OS のキーチェーンに置き、ファイルでは分からない OS か
-    needs_box = False                        # 箱が使えないとき、囲いなしで代わりに動かさず断る OS か
     shared_loopback = False          # 箱の 127.0.0.1 がこの機械と同じか（macOS の箱は通信の空間を分けられない）
     unit_timers = True               # 決まった時刻に動かす指示書（.timer）を扱えるか。扱えない OS では本体が時刻を見る
     box_python = "/usr/bin/python3"  # 箱の中で使える、標準ライブラリだけの Python
 
     def tool(self, name: str) -> str | None:
-        """箱と一時ユニットの道具（systemd-run・systemctl・journalctl・podman）の場所。無ければ None。"""
+        """OS で置き場や形の違う道具（systemd-run・systemctl・journalctl・podman・tailscale）の場所。無ければ None。"""
         return shutil.which(name)
 
     def clone_tree(self, source: Path, target: Path) -> bool:
-        """フォルダを、中身を共有した写し（書いても元は変わらない）で置く。できない OS・ディスクでは False。"""
+        """フォルダかファイルを、中身を共有した写し（書いても元は変わらない）で置く。置き場にもう物があるときは写さない。できない OS・ディスクでは False。"""
         return False
 
     def unit_binds(self, port: int) -> list[str]:
@@ -439,9 +455,11 @@ class HostPlatform:
     def forget_env(self, *names: str) -> None:
         """読み終えた鍵の環境変数を、ほかのプロセスから読める場所から消す。読めない OS では何もしない。"""
 
+    unit_closes = False              # 一時ユニットの指定（ProtectSystem・InaccessiblePaths など）が必ず効く OS か。効かない OS では、中で箱を動かす
+
     def unit_hides(self, places: list[Path], *, keep: Path) -> list[str]:
-        """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。"""
-        return []
+        """一時ユニットから読ませない場所の指定（systemd-run の引数）。keep はその中でも読ませるファイル。unit_closes の OS だけ。"""
+        raise NotImplementedError
 
     def repo_python(self, repo: Path) -> Path:
         """そのリポジトリの依存が入った Python。"""

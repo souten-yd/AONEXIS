@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -301,7 +302,7 @@ def test_abort_before_first_chunk_is_retried_and_after_is_not(mocks):
 
 
 def test_hand_trust_conditions(mocks):
-    base = {"id": "x", "base_url": "http://192.168.68.5:8080/v1", "trust": "home_lan", "key": "enc",
+    base = {"id": "x", "base_url": "http://192.168.1.5:8080/v1", "trust": "home_lan", "key": "enc",
             "trust_confirmed_at": "2026-12-03T00:00:00"}
     assert nodes.effective_trust(base)[0] == "external"                                    # 平文 HTTP の LAN
     https = {**base, "base_url": "https://mac.lan:8080/v1"}
@@ -444,7 +445,7 @@ def test_power_info_asleep_status_and_wake_hook(mocks):
     node = nodes.create(name="pc", base_url=m.url, api_key="k", on_demand=True,
                         power={"wake": "wol", "mac_address": "AA-BB-CC-DD-EE-FF", "can_suspend": True})
     power = nodes.view(node)["power"]
-    assert power["mac_address"] == "aa:bb:cc:dd:ee:ff" and power["wake_timeout_s"] == 120 and power["wake_port"] == 9 and power["auto_wake"] is False and power["idle_suspend_min"] == 20
+    assert power["mac_address"] == "aa:bb:cc:dd:ee:ff" and power["wake_timeout_s"] == 120 and power["wake_port"] == 9 and power["auto_wake"] is False and power["idle_suspend_min"] == 30
     assert nodes.local_view()["power"]["can_suspend"] is False          # この機械は眠らせない（固定）
     m.close()
     asyncio.run(nodes.probe(nodes.get("pc")))
@@ -474,6 +475,124 @@ def selfsigned(tmp_path):
     cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
     key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()))
     return str(cert_path), str(key_path), hashlib.sha256(cert.public_bytes(serialization.Encoding.DER)).hexdigest()
+
+
+def test_requests_to_one_machine_share_connections(monkeypatch, selfsigned):
+    """目的: 機械への頼みは、別々の操作でも同じ接続を使い回す（暗号化した通信のつなぎ直しを省く）。検査は弱めない。
+    評価: 3 回の操作で、つなぐのは 1 回。証明書のピンか、許した宛先が変われば、前の接続は使わずにつなぎ直して確かめる。
+    対象: file:backend/app/models_mgmt/nodes.py
+    根拠: 2026-12-28 利用者「ゲートウェイを接続してそこをハブとして経由するように設計し、スループットを高速化すること」。"""
+    import ssl
+
+    from app.config import get_config
+    from app.security import offline
+
+    cert, key, fingerprint = selfsigned
+    made = []
+
+    async def answer(reader, writer):
+        asked = 0
+        with contextlib.suppress(asyncio.IncompleteReadError, OSError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                asked += 1
+                made.extend([1] if asked == 1 else [])
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    async def go():
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(cert, key)
+        server = await asyncio.start_server(answer, "127.0.0.1", 0, ssl=context)
+        url = f"https://127.0.0.1:{server.sockets[0].getsockname()[1]}"
+
+        async def ask(pin):
+            async with nodes.http_client({"id": "x", "tls_fingerprint": pin}, url) as client:
+                return (await client.get(url)).text
+        assert [await ask(fingerprint) for _ in range(3)] == ["ok"] * 3 and len(made) == 1
+        with pytest.raises(Exception, match=nodes.PIN_MISMATCH):
+            await ask("00" * 32)
+        monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["192.168.1.0/24"])
+        before = len(made)
+        assert await ask(fingerprint) == "ok" and len(made) == before + 1
+        node = {"id": "x", "tls_fingerprint": fingerprint, "linked": ["127.0.0.1"]}
+        async with nodes.http_client(node, url) as client:
+            assert (await client.get(url)).text == "ok" and len(made) == before + 2
+        await asyncio.sleep(0.05)
+        pools = nodes._transports[asyncio.get_running_loop()]
+        assert len(pools) == 1                                      # 前の許しで開けた接続は、残さず閉じる
+        monkeypatch.setattr(nodes, "_is_loopback", lambda _host: False)
+        with offline.confidential_scope(True), pytest.raises(offline.ExternalResearchBlocked):
+            await ask(fingerprint)
+        server.close()
+    asyncio.run(go())
+
+
+def test_requests_given_up_on_the_way_do_not_fill_the_shared_connections():
+    """寝た機械（つなぐのが終わらない）へ、時間切れでやめる頼みが重なっても、起きた後はすぐ通る（束に、空かない接続が残らない）。"""
+    import httpcore
+
+    async def answer(reader, writer):
+        with contextlib.suppress(asyncio.IncompleteReadError, OSError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+
+    class Asleep(httpcore.AnyIOBackend):
+        awake = False
+
+        async def connect_tcp(self, *args, **kw):
+            if not self.awake:
+                await asyncio.sleep(60)
+            return await super().connect_tcp(*args, **kw)
+
+    async def go():
+        server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        url, line = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", Asleep()
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(nodes, "_tcp_backend", lambda _node, _url: line)
+
+            async def give_up():
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(0.02), nodes.http_client({"id": "x"}, url) as client:
+                        await client.get(url)
+
+            for _ in range(10):
+                await asyncio.gather(*[give_up() for _ in range(nodes.MAX_CONNECTIONS + 30)])
+            line.awake = True
+            got = await asyncio.gather(*[nodes.http_client({"id": "x"}, url, timeout=5).get(url) for _ in range(nodes.MAX_CONNECTIONS)])
+        assert {one.text for one in got} == {"ok"}
+        server.close()
+    asyncio.run(go())
+
+
+def test_requests_given_up_while_the_answer_is_closing_do_not_fill_the_shared_connections():
+    """起きている機械への頼みを、答えを閉じている瞬間に時間切れでやめても、接続も頼みも束に残らない。
+    残ると、同時 8 本・8,000 回で 100 本が全部埋まり、その機械へは起動し直すまで 1 本も通らなかった（2026-12-28 の安全の確かめ。寝た機械の形は上の試験）。"""
+    import random
+
+    async def answer(reader, writer):
+        with contextlib.suppress(asyncio.IncompleteReadError, OSError):
+            while await reader.readuntil(b"\r\n\r\n"):
+                await asyncio.sleep(0.004)
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+                await writer.drain()
+        writer.close()
+
+    async def go():
+        server = await asyncio.start_server(answer, "127.0.0.1", 0)
+        url, dice = f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", random.Random(7)
+
+        async def give_up():
+            for _ in range(250):                               # 直す前は、この数で 10 本を超えて残った
+                with contextlib.suppress(TimeoutError):
+                    async with asyncio.timeout(dice.random() * 0.01), nodes.http_client({"id": "x"}, url, timeout=5) as client:
+                        await client.get(url)
+
+        await asyncio.gather(*[give_up() for _ in range(8)])
+        await asyncio.sleep(0.2)                               # 取り消された後に、後ろで閉じ終えるのを待つ
+        [pool] = [transport._pool for transport in nodes._transports[asyncio.get_running_loop()].values()]
+        assert pool._requests == [] and all(one.is_idle() or one.is_closed() for one in pool.connections)
+        assert (await nodes.http_client({"id": "x"}, url, timeout=5).get(url)).text == "ok"
+        server.close()
+    asyncio.run(go())
 
 
 def test_tls_pin_match_mismatch_and_unpinned_self_signed(mocks, selfsigned):

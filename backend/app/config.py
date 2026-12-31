@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from functools import lru_cache
 from pathlib import Path
@@ -22,6 +23,25 @@ class ServerConfig(BaseModel):
     # 利用者が外から開く URL（例: Tailscale の https://<名前>.ts.net）。通知に開くための
     # リンクを付けるのに使う。空ならリンクを付けない。
     public_url: str = ""
+    # full = 画面もふくめて全部。lend = 貸す専用（画面を持たず、ほかの機械へ貸す物だけを動かす。app/parts.py）
+    form: Literal["full", "lend"] = "full"
+
+
+class GuardConfig(BaseModel):
+    """番人（guard/・docs/design-one-code.md）。ゲームをする PC で、ゲーム中は AONEXIS とモデルを落とし、終わったら戻す。Linux だけ。変えたら ./deck.sh start で入れ直す。"""
+
+    enabled: bool = False
+    resume_delay_seconds: int = Field(default=120, ge=0, le=3600)            # ゲームが見えなくなってから戻すまで
+    ignore_app_ids: list[str] = []                                           # ゲームと数えない Steam の AppId（Proton などの道具は、書かなくても数えない）
+    extra_game_patterns: list[str] = []                                      # Steam を通さないゲームの、コマンドの行の正規表現
+    steamshine: bool = True                                                  # SteamShine の配信中も明け渡す（SteamShine が動いているときだけ見る）
+
+    @field_validator("extra_game_patterns")
+    @classmethod
+    def _patterns(cls, value: list[str]) -> list[str]:
+        for pattern in value:
+            re.compile(pattern)
+        return value
 
 
 class SecurityConfig(BaseModel):
@@ -41,6 +61,8 @@ class SecurityConfig(BaseModel):
     api_rate_limit_per_minute: int = Field(default=5000, ge=60, le=100_000)
     download_rate_limit_per_minute: int = Field(default=300, ge=10, le=10_000)
     websocket_rate_limit_per_minute: int = Field(default=300, ge=10, le=10_000)
+    # 開発する箱（OpenCode・Nexarch の担い手・作業場）1 つのメモリの上限（GB）。0 は自動（この機械の 1/3。8 GB より小さくしない）
+    box_memory_gb: float = Field(default=0, ge=0, le=1024)
 
 
 class FilesConfig(BaseModel):
@@ -292,8 +314,9 @@ class ModelShareConfig(BaseModel):
     exclude: list[str] = Field(default_factory=list, max_length=64)
     # 公開しないモデルのフォルダ。"<根の名前>/<フォルダ名>"（glob 可）。refusal-directions は利用者の判断が要るので既定で非公開
     hidden: list[str] = Field(default_factory=lambda: ["*/refusal-directions"], max_length=512)
+    # 認証が無いので、既定は手元と tailnet だけ。家の LAN は環境で違うため、使う人が画面で足す
     allowed_peers: list[str] = Field(
-        default_factory=lambda: ["127.0.0.0/8", "192.168.68.0/22", "100.64.0.0/10", "fd7a:115c:a1e0::/48"], max_length=32)
+        default_factory=lambda: ["127.0.0.0/8", "100.64.0.0/10", "fd7a:115c:a1e0::/48"], max_length=32)
 
     @field_validator("allowed_peers")
     @classmethod
@@ -327,6 +350,7 @@ class ModelShareConfig(BaseModel):
 
 class Config(BaseModel):
     server: ServerConfig = ServerConfig()
+    guard: GuardConfig = GuardConfig()
     security: SecurityConfig = SecurityConfig()
     files: FilesConfig = FilesConfig()
     terminal: TerminalConfig = TerminalConfig()

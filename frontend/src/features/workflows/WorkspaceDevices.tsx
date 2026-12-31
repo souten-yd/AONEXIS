@@ -3,7 +3,7 @@
  *  選んだ機器だけが、次に箱を起こすときに渡される（箱の中の AI は変えられない）。 */
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { useAuth, useToasts } from "../../stores";
 
 type Entry = { kind: "serial" | "adb" | "fastboot" | "ios"; id: string };
@@ -11,6 +11,7 @@ type UsbDevice = Entry & { label: string; path: string; vendor: string; serial_t
 const KIND_LABEL: Record<Entry["kind"], string> = { serial: "シリアル", adb: "Android（adb）", fastboot: "Android（fastboot）", ios: "iOS" };
 
 export function WorkspaceDevices({ name, selected }: { name: string; selected: Entry[] }) {
+  const { api } = useMachine();
   const can = useAuth((s) => s.can);
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);

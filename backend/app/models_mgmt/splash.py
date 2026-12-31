@@ -234,7 +234,10 @@ def can_wake(item: dict) -> bool:
 async def start(alias: str, *, on_demand: bool) -> None:
     """ほかの大きなモデルを降ろしてから起動する（画面の操作と、要求による起動の共通の口）。できなければ理由つきの RuntimeError。"""
     from app.models_mgmt import large_model_lifecycle, model_turn
+    from app.resources import pressure
 
+    if pressure.acts() and pressure.stage() == pressure.DANGER:      # 圧迫で止めた直後の要求で、また載せない（ほかのモデルは vram_gate が断る）
+        raise SplashError(pressure.REFUSE_MESSAGE)
     async with model_turn.starting(RUNTIME, on_demand=on_demand) as turn:
         loaded = (await asyncio.to_thread(model) or {}).get("loaded")
         if not loaded or not (on_demand or (await engine_status()).get("ready")):       # 待つ間に載っていれば何もしない

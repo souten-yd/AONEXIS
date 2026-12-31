@@ -1,6 +1,7 @@
 /** DeepResearch 段 4: 主張ごとの根拠の箇所。主張の印（✓・△・↺・？）を押すと、根拠の抜粋・出典の番号・出典の中の位置が出る（PC は中央の窓・スマホは下からのシート）。
  *  データは research.verification.citation_stage.claims（サーバーが照合の結果から作る。画面は読むだけ）。無ければ何も出さない。 */
 import { useState } from "react";
+import { webUrl } from "../../api/machine";
 import { BottomSheet } from "../../components/ui";
 import type { SourceItem } from "./chatState";
 
@@ -54,7 +55,7 @@ export function ClaimEvidence({ claims, sources }: { claims?: ClaimRow[]; source
                 <p className="font-medium [overflow-wrap:anywhere]">出典 [{open.evidence.n}] {src?.title ?? ""}</p>
                 <blockquote data-testid="claim-quote" className="mt-2 max-h-48 overflow-y-auto whitespace-pre-wrap border-l-2 border-zinc-300 pl-2 text-xs leading-relaxed [overflow-wrap:anywhere] dark:border-zinc-600">{open.evidence.quote}</blockquote>
                 <p className="mt-1 text-[11px] text-zinc-500">{open.evidence.at >= 0 ? `出典の本文の ${open.evidence.at} 文字目` : "出典の本文の中の位置は特定できません"}{open.evidence.ok ? "" : "（抜粋が本文に見当たらない）"}</p>
-                {src?.url && <a href={src.url} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-11 items-center text-xs text-accent-700 underline dark:text-accent-300">出典を開く</a>}
+                {src && webUrl(src.url) && <a href={webUrl(src.url)} target="_blank" rel="noopener noreferrer" className="mt-2 inline-flex min-h-11 items-center text-xs text-accent-700 underline dark:text-accent-300">出典を開く</a>}
               </section>
             ) : <p className="text-xs text-zinc-500">この主張には、確認できた根拠の箇所がありません。</p>}
           </div>

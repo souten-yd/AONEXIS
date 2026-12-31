@@ -17,6 +17,7 @@ import tempfile
 from pathlib import Path
 
 from app.config import data_dir
+from app.features.part_env import part_env
 from app.platforms import host
 from app.web_collector import egress, github_api
 
@@ -52,7 +53,7 @@ def _marker() -> Path:
 
 
 def _env() -> dict[str, str]:
-    env = os.environ.copy()
+    env = part_env()
     home = _home()
     env.update({
         "HOME": str(home),

@@ -34,9 +34,6 @@ def fresh():
     yield
     from app.knowledge import search_index, unified_search as U
 
-    for kind, timer in list(search_index._pending.items()):     # intake.write の after_write が 2 秒後に索引を作り直すのを、ほかの試験へ持ち越さない
-        timer.cancel()
-        search_index._pending.pop(kind, None)
     search_index._built.update(docs="", news="")
     search_index._state.update(checked=0.0, path="")
     U._rows_cache.update(at=0.0, rows={}, stamp=None)

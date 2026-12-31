@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ConfirmDialog, Skeleton } from "../../components/ui";
 import { IconChevronRight } from "../../components/icons";
 import { api } from "../../api/client";
-import { getLlmSuccessors } from "../../api/models";
+import { getLlmSuccessors, queuedText } from "../../api/models";
 import { useToasts } from "../../stores";
 import { useExpert } from "../commander/TeamRoles";
 import {
@@ -159,7 +159,7 @@ export function AcquireJobCard({ jobId, title, restored, onFinished, onResumed, 
   const label = job.status === "succeeded" ? "取得しました"
     : job.status === "failed" ? `失敗: ${job.error}` : job.status === "canceled" ? "取り消しました"
       : job.status === "interrupted" ? "停止中（続きから再開できます）"
-        : job.status === "queued" ? "開始待ち" : job.progress?.status || "取得中";
+        : job.status === "queued" ? queuedText(job) : job.progress?.status || "取得中";
   return <>
     <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-acquire-job={jobId}>
       <p className="text-sm font-medium">{title}</p>

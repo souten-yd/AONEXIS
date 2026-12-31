@@ -23,6 +23,9 @@ from app.standby.snapshot import Item, blocks_of
 HERE, THERE = Fernet.generate_key(), Fernet.generate_key()
 
 
+audited: list[tuple[str, dict]] = []
+
+
 class Killed(BaseException):
     """kill -9 の代わり。後始末の except（OSError・Exception）を通らない。"""
 
@@ -31,9 +34,11 @@ def make_db(path: Path, mark: str, users: dict[int, str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA journal_mode=WAL")
-        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role_id INTEGER DEFAULT 1, is_active INTEGER DEFAULT 1)")
+        db.execute("CREATE TABLE roles (id INTEGER PRIMARY KEY, permissions_json TEXT)")
+        db.executemany("INSERT INTO roles VALUES (?, ?)", [(1, '["settings.manage"]'), (2, '["chat.use"]')])
         db.execute("CREATE TABLE mark (value TEXT)")
-        db.executemany("INSERT INTO users VALUES (?, ?)", users.items())
+        db.executemany("INSERT INTO users (id, username) VALUES (?, ?)", users.items())
         db.execute("INSERT INTO mark VALUES (?)", (mark,))
         db.commit()
 
@@ -65,6 +70,8 @@ def box(tmp_path, monkeypatch):
     monkeypatch.setattr(manifest, "main_db", lambda: data / "control-deck.db")
     monkeypatch.setattr("app.standby.snapshot.FREE_MARGIN", 0)
     crypto._fernet_material.cache_clear()
+    monkeypatch.setattr("app.audit.service.record", lambda _db, action, **more: audited.append((action, more["metadata"])))
+    audited.clear()
     make_db(data / "control-deck.db", "控え", {1: "other", 2: "owner"})
     make_db(data / "knowledge/general.sqlite3", "控えの知識", {})
     (data / "secret.key").write_bytes(HERE)
@@ -111,8 +118,8 @@ def tree(root: Path) -> dict[str, bytes]:
     return found
 
 
-def prepare() -> None:
-    swap.prepare(incoming.copies()[0], epoch=2, say=lambda _message: None, actor=2)
+def prepare(actor: int = 2) -> None:
+    swap.prepare(incoming.copies()[0], epoch=2, say=lambda _message: None, actor=actor)
 
 
 def assert_new(box: Path) -> None:
@@ -150,6 +157,112 @@ def test_swap_puts_the_copy_in_place_and_keeps_the_old_data(box):
     assert (box / "CodeDEV/both/node_modules/x/i.js").exists() and os.readlink(box / "CodeDEV/both/link") == "main.py"
     swap.drop_kept(kept["name"])
     assert swap.kept() == [] and not list((box / "CodeDEV/.aonexis-standby/kept").glob("*"))
+
+
+def without_projects(box: Path, **head) -> None:
+    """届いた写しを、プロジェクトの入っていない物にする（既定の設定で送られた形）。"""
+    copy = box / "data/standby/copies/20261228-000000-aaaa"
+    shutil.rmtree(copy / "files/@projects")
+    (copy / "items").write_text("".join(line for line in (copy / "items").read_text().splitlines(True) if "@projects" not in line))
+    (copy / "copy.json").write_text(json.dumps({**json.loads((copy / "copy.json").read_text()), "projects": False, "instance_id": "mac", **head}))
+
+
+def test_projects_stay_where_they_are_when_not_copied(box):
+    """プロジェクトの入っていない写しでは、この機械のプロジェクトを退けも消しもしない。どこにあるかを覚える。"""
+    (box / "data/project-lab").mkdir()
+    (box / "data/project-lab/publish.json").write_text("控えの公開の記録")
+    without_projects(box)
+    before = {path: body for path, body in tree(box).items() if path.startswith("CodeDEV/")}
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    swap.started()
+    assert marks(box / "data/control-deck.db") == ["司令塔"]
+    assert {path: body for path, body in tree(box).items() if path.startswith("CodeDEV/")} == before and "CodeDEV/only-here/a" in before
+    assert not (box / "CodeDEV/.aonexis-standby").exists() and (box / "data/project-lab/publish.json").read_text() == "控えの公開の記録"
+    assert role.load()["projects_at"] == {"id": "mac", "name": "司令塔"}
+
+
+@pytest.mark.parametrize("where, wanted", [({"id": "ここ", "name": "推論 PC"}, None), ({"id": "三台目", "name": "ほか"}, {"id": "三台目", "name": "ほか"})])
+def test_projects_come_home_with_the_role(box, where, wanted):
+    """戻すとき: 相手が「この機械にある」と言うなら、ここにある。ほかの機械にあるなら、その機械の名前を引き継ぐ。"""
+    role.update(instance_id="ここ")
+    without_projects(box, projects_at=where)
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    assert role.load()["projects_at"] == wanted and (box / "CodeDEV/only-here/a").exists()
+
+
+def people(box: Path, here: list[tuple], there: list[tuple]) -> None:
+    """この機械と、届いた写しの利用者を（番号・名前・役・有効か）で書き換える。役 1 は管理者。"""
+    copy = box / "data/standby/copies/20261228-000000-aaaa"
+    file = copy / "files/control-deck.db"
+    for path, rows in ((box / "data/control-deck.db", here), (file, there)):
+        with closing(sqlite3.connect(path)) as db:
+            db.execute("PRAGMA journal_mode=DELETE")
+            db.execute("DELETE FROM users")
+            db.executemany("INSERT INTO users VALUES (?, ?, ?, ?)", rows)
+            db.commit()
+    lines = [line for line in (copy / "items").read_text().splitlines(True) if '"control-deck.db"' not in line]
+    (copy / "items").write_text("".join(lines) + Item("control-deck.db", file.stat().st_size, 0o600, 1_700_000_000, blocks_of(file)).line() + "\n")
+
+
+def owners(path: str) -> list[int]:
+    return [row["approved_by"] for rows in json.loads(swap._hold(path, "next").read_text()).values() for row in rows]
+
+
+HERE_BOTH = [(1, "other", 1, 1), (2, "owner", 1, 1)]
+
+
+@pytest.mark.parametrize("users, owner", [
+    ([(3, "someone", 2, 1), (4, "stopped", 1, 0), (5, "boss", 1, 1)], 5),          # 同じ名前の人が居ない
+    ([(5, "boss", 1, 1), (7, "owner", 2, 1)], 5),                                   # 同じ名前でも、管理者ではない
+    ([(3, "boss", 1, 1), (7, "owner", 1, 1)], 7),
+    ([(3, "someone", 2, 1)], 0),
+])
+def test_the_permission_for_the_commander_survives(box, users, owner):
+    """2 台の管理者の名前が違っても、司令塔への許可は、次の DB の管理者に付いて残る（切れると、司令塔が控えになれず、2 台とも表になる）。"""
+    people(box, HERE_BOTH, users)
+    prepare()
+    assert owners(swap.PERMITS) == [owner]
+
+
+@pytest.mark.parametrize("stopped", [(2, "owner", 1, 0), (2, "owner", 2, 1)])
+def test_a_stopped_owners_permissions_stay_stopped(box, stopped):
+    """この機械で無効にした人・管理者でなくした人の許可は、次の DB に同じ名前の有効な管理者が居ても生き返らない。
+    司令塔への許可だけは、交代を押した有効な管理者が改めて認めた物として付き、監査に残る。"""
+    people(box, [(1, "boss", 1, 1), stopped], [(5, "boss", 1, 1), (7, "owner", 1, 1)])
+    prepare(actor=1)
+    assert owners(swap.BORROWERS) == [0, 5] and owners(swap.PERMITS) == [5]
+    assert audited == []
+    swap.arm()
+    swap.at_startup()
+    swap.started()
+    assert audited == [("standby.permit.renewed", {"by": "boss", "owner": "boss", "from": "司令塔"})]
+
+
+def test_a_stopped_person_cannot_renew_the_permission(box):
+    """押した人が、いまの DB で有効な管理者でなければ、司令塔への許可も付け直さない。"""
+    people(box, [(1, "boss", 1, 1), (2, "owner", 1, 0)], [(7, "owner", 1, 1)])
+    prepare(actor=2)
+    assert owners(swap.PERMITS) == [0] and swap.state()["again"] == []
+
+
+def test_lending_needs_an_active_manager_on_both_sides(box):
+    """貸し出しは、次の DB の側でも有効な管理者だけに付く。"""
+    people(box, HERE_BOTH, [(5, "other", 1, 0), (7, "owner", 2, 1), (9, "boss", 1, 1)])
+    prepare()
+    assert owners(swap.BORROWERS) == [0, 0]
+
+
+def test_copied_projects_are_here(box):
+    """プロジェクトも写したら、この機械にある。"""
+    role.update(projects_at={"id": "x", "name": "前にあった所"})
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    assert role.load()["projects_at"] is None and (box / "CodeDEV/new/.git/HEAD").exists()
 
 
 def test_unarmed_preparation_is_thrown_away(box):

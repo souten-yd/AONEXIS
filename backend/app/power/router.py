@@ -19,7 +19,7 @@ from app.database import get_db
 from app.models import ManagedApplication, User, WorkflowExecution
 from app.platforms import host
 from app.power import scheduler
-from app.security import ratelimit
+from app.security.rate_limit import failed_attempts
 from app.security.deps import require_permission
 
 router = APIRouter(prefix="/system", tags=["power"])
@@ -92,7 +92,7 @@ def _require_totp(code: str, *, action: str, request: Request, user: User, db: S
         return
     ip = request.client.host if request.client else "unknown"
     rate_key = f"power-reauth:{ip}:{user.id}"
-    if not ratelimit.check(rate_key, max_attempts=5, window_seconds=60):
+    if not failed_attempts.allows(rate_key, max_attempts=5, window_seconds=60):
         audit.record(db, f"power.{action}.reauth", user=user, resource_type="system", result="failure",
                      request=request, metadata={"reason": "rate_limited"})
         raise HTTPException(status_code=429, detail="認証試行回数が多すぎます。しばらく待ってから再試行してください")
@@ -107,11 +107,11 @@ def _require_totp(code: str, *, action: str, request: Request, user: User, db: S
         if valid:
             db.commit()
     if not valid:
-        ratelimit.record(rate_key)
+        failed_attempts.record(rate_key)
         audit.record(db, f"power.{action}.reauth", user=user, resource_type="system", result="failure",
                      request=request, metadata={"reason": "invalid_code"})
         raise HTTPException(status_code=403, detail="TOTP認証コードが正しくありません")
-    ratelimit.reset(rate_key)
+    failed_attempts.reset(rate_key)
 
 
 def _power_now(action: str, body: PowerNowRequest, request: Request, user: User, db: Session):
@@ -149,6 +149,7 @@ def power_safety(
         )
     ) or 0
     # どちらも接続本文・session IDを読まず、現在のWebSocket数だけを返す。
+    from app.models_mgmt import node_status
     from app.remote_desktop import activity as remote_activity
     from app.terminals.router import streams as terminal_streams
 
@@ -157,6 +158,7 @@ def power_safety(
         "running_workflows": running_workflows,
         "connected_terminals": terminal_streams.stream_count(),
         "connected_remote_desktops": remote_activity.count(),
+        "reasons": node_status.in_use(),          # 止めると困る理由。ほかの機械から眠らせる前に聞かれる答えと、同じ 1 つの数え方
         "totp_required": get_config().security.require_totp_for_power,
         "totp_enabled": user.totp_enabled,
         "immediate": host.immediate_power,

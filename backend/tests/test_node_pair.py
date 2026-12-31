@@ -14,6 +14,7 @@ import asyncio
 import datetime
 import hashlib
 import json
+import shutil
 import ssl
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -145,20 +146,34 @@ def test_discover_finds_agent_and_skips_disallowed(agent, monkeypatch):
     assert agent.paths() == [("GET", "/pair/info")]
 
 
+def test_a_mac_finds_the_command_inside_the_app(monkeypatch, tmp_path):
+    """Mac のアプリ版は、命令を PATH に置かない。それでも相手を探せる（2026-12-28 この Mac で見つからなかった）。"""
+    from app.platforms import macos
+
+    app = tmp_path / "Tailscale"
+    app.write_text("#!/bin/sh\n")
+    monkeypatch.setattr(shutil, "which", lambda name: None)
+    monkeypatch.setitem(macos.APP_TOOLS, "tailscale", str(app))
+    assert macos.MacPlatform().tool("tailscale") is None                # 動かせない物は使わない
+    app.chmod(0o755)
+    assert macos.MacPlatform().tool("tailscale") == str(app)
+    assert macos.MacPlatform().tool("git") is None
+
+
 def test_tailscale_missing_returns_empty(monkeypatch):
-    monkeypatch.setattr(node_pair.shutil, "which", lambda name: None)
+    monkeypatch.setattr(shutil, "which", lambda name: None)
     assert run(node_pair.tailscale_peers()) == ([], "missing")
 
 
 def test_tailscale_reads_online_ipv4_only(monkeypatch, tmp_path):
     fake = tmp_path / "tailscale"
     fake.write_text("#!/bin/sh\ncat <<'EOF'\n" + json.dumps({"Peer": {
-        "a": {"HostName": "pc", "Online": True, "TailscaleIPs": ["fd7a::1", "100.64.0.5"], "OS": "linux"},
+        "a": {"HostName": "pc", "Online": True, "TailscaleIPs": ["fd7a::1", "100.64.0.5"], "OS": "linux", "DNSName": "PC.example.ts.net."},
         "b": {"HostName": "off", "Online": False, "TailscaleIPs": ["100.64.0.6"]}}}) + "\nEOF\n")
     fake.chmod(0o755)
-    monkeypatch.setattr(node_pair.shutil, "which", lambda name: str(fake))
+    monkeypatch.setattr(shutil, "which", lambda name: str(fake))
     peers, state = run(node_pair.tailscale_peers())
-    assert state == "ok" and peers == [{"ip": "100.64.0.5", "name": "pc", "os": "linux"}]
+    assert state == "ok" and peers == [{"ip": "100.64.0.5", "name": "pc", "os": "linux", "dns": "pc.example.ts.net"}]
 
 
 def test_pair_success_registers_pinned_node_and_confirms(agent):
@@ -264,7 +279,8 @@ def test_address_prefers_tailscale_then_lan_and_respects_egress(agent, monkeypat
     item = {"host": ("127.0.0.1", 8791), "url": "https://127.0.0.1:8791", "name": "x", "kind": "linux", "profile": "", "network": sanitize(_net())}
     allowed = []
 
-    def fake_check(host, port):
+    def fake_check(host, port, *, chosen):
+        assert chosen is False                             # 代理が知らせてきた住所は、管理者が選んだ物ではない
         allowed.append(host)
         if host != "100.64.0.5":
             raise node_pair.PairError(422, "destination_not_allowed", "x")
@@ -276,7 +292,7 @@ def test_address_prefers_tailscale_then_lan_and_respects_egress(agent, monkeypat
 
 
 def test_lan_ipv4_used_when_no_tailscale(agent, monkeypatch):
-    monkeypatch.setattr(node_pair, "check_destination", lambda h, p: f"https://{h}:{p}")
+    monkeypatch.setattr(node_pair, "check_destination", lambda h, p, *, chosen: f"https://{h}:{p}")
     item = {"host": ("127.0.0.1", 8791), "url": "https://127.0.0.1:8791", "name": "x", "kind": "linux", "profile": "", "network": sanitize(_net(tailscale=""))}
     assert node_pair.plan_registration(item)["base_url"] == "https://192.168.1.50:8791"
     item["network"] = sanitize(_net(wired=False, tailscale=""))
@@ -342,6 +358,18 @@ def test_bad_inputs_and_disallowed_destination(agent):
     with pytest.raises(node_pair.PairError) as e:
         run(node_pair.start("8.8.8.8", "123456"))
     assert e.value.code == "destination_not_allowed"
+
+
+def test_only_the_chosen_tailscale_address_needs_no_setting(agent):
+    """Tailscale の住所は、設定に書いてなくてもつなげる。許すのは選んだ 1 つだけで、代理が知らせてきた別の住所・家の LAN は、設定で許した物だけ。
+    根拠: 2026-12-28 利用者の Mac の設定に egress.lan_allowed_hosts が無く、最初の 1 回で必ず止まっていた。"""
+    assert node_pair.check_destination("100.64.0.5", 8791) == "https://100.64.0.5:8791"
+    for host, chosen in (("192.168.1.50", True), ("pc.local", True), ("100.64.0.5", False)):
+        with pytest.raises(node_pair.PairError, match="Tailscale の住所"):
+            node_pair.check_destination(host, 8791, chosen=chosen)
+    item = {"host": ("100.64.0.7", 8791), "url": "https://100.64.0.7:8791", "name": "x", "kind": "linux", "profile": "", "network": sanitize(_net())}
+    plan = node_pair.plan_registration(item)
+    assert (plan["base_url"], plan["linked"]) == ("https://100.64.0.7:8791", ["100.64.0.7"])
 
 
 def test_api_flow_and_audit_has_no_secrets(admin_client, agent):

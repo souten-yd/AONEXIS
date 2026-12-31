@@ -30,9 +30,6 @@ def fresh():
     storage._cache = None
     store._schema_ready.clear()
     yield
-    for timer in list(search_index._pending.values()):
-        timer.cancel()
-    search_index._pending.clear()
     search_index._built.update(docs="", news="")
     store._schema_ready.clear()
 

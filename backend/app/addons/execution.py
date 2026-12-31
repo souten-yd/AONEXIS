@@ -14,7 +14,6 @@ from urllib.parse import unquote, urlsplit
 
 import httpx
 from app.http_tls import shared_ssl_context
-from jsonschema import Draft202012Validator, SchemaError, ValidationError
 
 from app.addon_runtime import grants as runtime_grants
 from app.addons import health, inbox, registry, remote, remote_run, tokens
@@ -238,6 +237,8 @@ async def schema(addon_id: str, path: str, *, subject: str = "discovery") -> dic
             raise AddonExecutionError("拡張機能のschemaを取得できません", code="schema_unavailable")
     else:
         value = await _fetch_schema(addon_id, path, subject)
+    from jsonschema import Draft202012Validator, SchemaError
+
     try:
         Draft202012Validator.check_schema(value)
     except SchemaError as exc:
@@ -251,6 +252,8 @@ async def schema(addon_id: str, path: str, *, subject: str = "discovery") -> dic
 
 
 def validate(schema_value: dict[str, Any], value: Any, *, label: str) -> None:
+    from jsonschema import Draft202012Validator, ValidationError
+
     try:
         Draft202012Validator(schema_value).validate(value)
     except ValidationError as exc:
@@ -618,6 +621,7 @@ async def agent_mcp_tools(
             "name": name,
             "description": description,
             "inputSchema": published,
+            "_meta": {"addon": str(contribution["addon_id"]), "machine": await asyncio.to_thread(registry.machine_of, str(contribution["addon_id"]))},
         })
     return result
 

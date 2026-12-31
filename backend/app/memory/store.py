@@ -16,6 +16,7 @@ from pathlib import Path
 
 from app.config import data_dir
 from app.security.crypto import decrypt_text, encrypt_text
+from app.sqlite_sync import CHECKPOINT_SYNC
 
 KINDS = ("preference", "fact", "work")
 KIND_LABELS = {"preference": "好み", "fact": "事実", "work": "仕事の文脈"}
@@ -69,6 +70,7 @@ def connect() -> sqlite3.Connection:
         except OSError:
             pass
     conn.execute("PRAGMA synchronous=NORMAL")
+    conn.execute(CHECKPOINT_SYNC)
     return conn
 
 

@@ -28,6 +28,7 @@ import time
 
 from app.commander import accounts, leader_mcp, team_attachments, team_git, team_inputs, team_roles, team_runner, teams, workdir
 from app.config import get_config
+from app.maintenance import sandbox
 from app.platforms import host
 from app.security.permissions import ALL_PERMISSIONS
 
@@ -183,7 +184,7 @@ def unavailable(team: dict) -> str:
         if not chain:
             return "守る会話・守る資料のチームはローカル LLM だけで動かしますが、ローカル LLM のチームリーダーがいません"
     if not host.tool("podman"):
-        return team_runner.NO_BOX
+        return sandbox.no_box("Claude・Codex ")
     if any(accounts.can_open(str(ep.get("cli")), str(ep.get("account") or accounts.DEFAULT_ACCOUNT)) for ep in chain):
         return ""
     names = "・".join(dict.fromkeys(accounts.CLIS[str(ep["cli"])].name for ep in chain if ep.get("cli") in accounts.CLIS))
@@ -598,16 +599,6 @@ def create_and_start(goal: object, name: object = "", work_path: object = "", *,
         teams.delete_team(team["id"])    # 資料を渡せないままチームだけ残さない
         raise
     return start(team["id"], goal_text, input_paths=input_paths)
-
-
-def create_for_assistant(goal: object, work_path: str, *, owner_user_id: int = 0) -> dict:
-    """AI アシスタントの会話の OpenCode の作業場所でチームを作って頼む（保存先は会話の作業場所そのまま）。"""
-    goal_text = teams.clean_text(goal, "依頼", GOAL_MAX)
-    if not goal_text:
-        raise teams.TeamError("依頼を入力してください")
-    team = teams.create_team(" ".join(goal_text.split())[:teams.NAME_MAX], workdir_path=work_path, created_by="assistant",
-                             owner_user_id=owner_user_id)
-    return start(team["id"], goal_text)
 
 
 # 会話からチームへ（CT1・2026-11-29）。アシスタントは会話の文脈から依頼書を書き、チームは下書きとして作る。

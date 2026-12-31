@@ -14,11 +14,20 @@ message を持ち回ることになり、壊したときの影響が読みにく
 
 from __future__ import annotations
 
-from starlette.middleware.gzip import GZipMiddleware
+from starlette.middleware.gzip import DEFAULT_EXCLUDED_CONTENT_TYPES, GZipMiddleware
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 # 逐次流す経路。LLM ゲートウェイは stream=true のとき token を 1 つずつ返す。
 STREAMING_PATH_PREFIXES = ("/api/v1/llm/",)
+
+# もう縮んでいる物・中身の分からない物は縮めない（Starlette の既定は画像・音・動画と zip だけ）。縮まないのに、この機械の中でも
+# 1 秒 42 MB しか流せなかった（モデル・PDF・Add-on に渡す資料。2026-12-28 実測。縮めなければ 20 倍以上）。
+ALREADY_SMALL = (*DEFAULT_EXCLUDED_CONTENT_TYPES, "application/octet-stream", "application/pdf", "application/x-tar", "application/zstd",
+                 "application/x-7z-compressed", "application/x-xz", "application/x-bzip2", "application/vnd.rar", "application/x-ndjson",
+                 "application/epub+zip", "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                 "application/vnd.openxmlformats-officedocument.presentationml.presentation")
+LEVEL = 5            # 既定の 9 と大きさは 1% も変わらず、かかる時間は 1/2〜1/4（一覧の JSON・画面の JS で実測）
 
 
 class SelectiveGZipMiddleware:
@@ -26,7 +35,7 @@ class SelectiveGZipMiddleware:
 
     def __init__(self, app: ASGIApp, *, minimum_size: int = 1024) -> None:
         self.app = app
-        self.compressed = GZipMiddleware(app, minimum_size=minimum_size)
+        self.compressed = GZipMiddleware(app, minimum_size=minimum_size, compresslevel=LEVEL, exclude_content_types=ALREADY_SMALL)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http" or self._plain(scope):

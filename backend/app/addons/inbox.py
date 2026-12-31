@@ -272,6 +272,12 @@ def find(addon_id: str, asset_id: str) -> dict[str, Any] | None:
     return {**_public(held[0]), "owner_user_ids": [record["owner_user_id"] for record in held]} if held else None
 
 
+def of_job(job_id: str) -> list[dict[str, Any]]:
+    """この Job で受け取った物の名前と置き場（頼んだ AI に、次に開く場所を教える）。"""
+    return [{"name": record["name"], "path": str(_path(record)), "size": record["size"], "content_type": record["content_type"]}
+            for record in _records() if record["job_id"] == job_id and record["state"] == "ready"]
+
+
 # ------------------------------------------------------------ 受け取り
 _receiving: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
 
@@ -329,6 +335,9 @@ class _Part:
         self.done, self.digest = 0, hashlib.sha256()
 
     def room(self, size: int) -> None:
+        from app.maintenance.service import require_room
+
+        require_room("成果物の受け取り", _path(self.record).parent)     # DiskTight は OSError（ENOSPC）。下の断りと同じ扱いになる
         free = shutil.disk_usage(_path(self.record).parent).free
         if free < size + RESERVE:
             raise OSError(errno.ENOSPC, f"空きが足りません（この成果物は {size / 1024 ** 2:,.0f} MB、空きは {free / 1024 ** 2:,.0f} MB）")
@@ -433,7 +442,7 @@ async def _fill(part: _Part, fetch: Fetch) -> None:
             await _io(part, part.create)
         held, cut = bytearray(), None
         try:
-            async for chunk in response.aiter_bytes():
+            async for chunk in response.aiter_raw():          # 圧縮は開かない（_head も断る）
                 held += chunk
                 if part.done + len(held) > record["size"]:
                     raise _Broken

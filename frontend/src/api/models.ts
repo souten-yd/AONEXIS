@@ -465,6 +465,10 @@ export interface ModelJob {
   finished_at?: number | null;
 }
 
+/** 始まっていない Job の様子。memory_pressure は、メモリの圧迫で始めていない印（backend/app/jobs/service.py の MEMORY_WAIT）。 */
+export const queuedText = (job: { wait_reason?: string | null }) =>
+  job.wait_reason === "memory_pressure" ? "メモリの空きを待っています" : "開始待ち";
+
 export const getModelJob = (jobId: string) =>
   api<ModelJob>(`/jobs/${encodeURIComponent(jobId)}`);
 

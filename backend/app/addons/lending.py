@@ -12,11 +12,13 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import hmac
 import json
 import logging
 import mimetypes
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -35,15 +37,18 @@ from app.addons.execution import AddonExecutionError
 from app.addons.schema import CONTRIBUTION_ID_PATTERN, PLUGIN_ID_PATTERN
 from app.jobs import service as jobs
 from app.jsonfile import write_json
+from app.maintenance import shutdown
 from app.security import keystore
-from app.security.permits import PENDING_SECONDS, Permits, TooMany, manager
+from app.security.permits import PENDING_SECONDS, Permits, TooMany, digest, manager
 
 logger = logging.getLogger("control_deck.addon_lending")
 
 TERMINAL = ("succeeded", "failed", "canceled")
 CHUNK_LIMIT = 4 * 1024 * 1024
+AHEAD = 3                            # 資料の送り手が、返事を待たずに送ってよい数
 UPLOAD_TOTAL_LIMIT = 8 * 1024 ** 3
 UPLOAD_COUNT_LIMIT = 200
+UPLOAD_ID = re.compile(r"[0-9a-f]{32}")
 ASSET_LIMIT = 2 * 1024 ** 3
 FREE_MARGIN = 1024 ** 3               # この機械に残しておく空き
 KEEP_SECONDS = 3 * 86400              # 受け取りの知らせが無い物・使われない資料を持つ長さ
@@ -60,8 +65,11 @@ _runs: dict[str, dict[str, Any]] = {}                     # 貸し出しの記�
 _runs_root: Path | None = None
 _active: dict[str, jobs.Job] = {}                         # 始めた Job。Job の一覧から先に消えても、答えを受け取り終えるまで持つ
 _upload_locks: dict[str, threading.Lock] = {}
+_upload_hashes: dict[str, tuple[int, Any]] = {}       # 届いた所までの SHA-256（この起動の間だけ。無ければ、終わりに読み直す）
 _copies: dict[tuple[str, str], asyncio.Task] = {}         # いま写している asset
-PERMITS = ("teams", "work")                               # Add-on のほかに、別に選んで許すこと（どれも既定は切）
+PERMITS = ("teams", "work", "desk", "power")              # Add-on のほかに、別に選んで許すこと（どれも既定は切）。名前は Session の項目にもする
+LINK_KEY = ".link"                                        # 6 桁でつないだ相手だけに渡すゲートウェイの鍵の終わり（共通の鍵は「.」を含まないので、取り違えない）
+TRIAL_SECONDS = 120                                       # つなぐ相手が確定するまでの、仮の許可の長さ
 _revoked: list[tuple[str, Callable[[str], Awaitable[None]]]] = []      # on_revoke で登録した片づけ
 _sweepers: list[Callable[[], None]] = []                  # on_sweep で登録した掃除
 
@@ -96,6 +104,8 @@ class Session:
     addons: frozenset[str]
     teams: bool                                           # Nexarch のチームも任せてよいか（docs/remote-teams.md）
     work: bool                                            # コマンドも箱の中で動かしてよいか（docs/distributed-work.md）
+    desk: bool                                            # この機械のファイル・プロジェクト・会話をそのまま使わせてよいか（docs/one-desk.md）
+    power: bool                                           # この機械を眠らせる・電源を切ってよいか（docs/connect-machines.md）
     owner_user_id: int
     permissions: set[str]
 
@@ -117,7 +127,9 @@ def _sha256(path: Path) -> str:
 
 
 def _need_free(size: int) -> None:
-    if shutil.disk_usage(grants.lending_root()).free < size + FREE_MARGIN:
+    from app.maintenance.service import disk_state
+
+    if disk_state(grants.lending_root())["level"] == "tight" or shutil.disk_usage(grants.lending_root()).free < size + FREE_MARGIN:
         raise LendError(507, "lender_disk_full", "貸す側の空き容量が足りません")
 
 
@@ -201,11 +213,12 @@ def _session(row: dict[str, Any]) -> Session:
         raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
     owner_user_id, permissions = _owner(row)
     addons = frozenset(row["addons"]) - set(registry.borrowed())        # この機械がほかから借りている物は、又貸ししない
-    return Session(row["id"], row["name"], addons, row["teams"], row["work"], owner_user_id, permissions)
+    return Session(id=row["id"], name=row["name"], addons=addons, **_allowed(row), owner_user_id=owner_user_id, permissions=permissions)
 
 
 async def open_session(secret: str) -> Session:
     row = await asyncio.to_thread(_who, secret)
+    await _moved_in(row)
     try:
         return await asyncio.to_thread(_session, row)
     except LendError as exc:
@@ -219,17 +232,21 @@ def _need_lent(session: Session, addon: str) -> None:
         raise LendError(403, "addon_not_lent", "この Add-on は貸し出されていません")
 
 
+def lendable() -> set[str]:
+    """貸せる Add-on（この機械に入っている物。ほかから借りている物は、又貸ししない）。"""
+    return registry.installed_ids() - set(registry.borrowed())
+
+
 def _chosen(addons: list[str], permits: dict[str, bool]) -> dict[str, Any]:
     if not addons and not any(permits.values()):
         raise LendError(422, "nothing_to_lend", "貸す物を 1 つ以上選んでください")
-    chosen = list(dict.fromkeys(addons))
-    if not set(chosen) <= registry.installed_ids() - set(registry.borrowed()):
+    if not set(addons) <= lendable():
         raise LendError(422, "addon_not_found", "貸す Add-on を、入っている物から選んでください")
-    return {"addons": chosen, **permits}
+    return {"addons": list(dict.fromkeys(addons)), **{name: permits.get(name, False) for name in PERMITS}}
 
 
-async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: bool = False, work: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work})
+async def approve(borrower_id: str, addons: list[str], user_id: int, **permits: bool) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, permits)
 
     def save() -> tuple[dict[str, Any], list[dict[str, Any]]]:
         with _LOCK:
@@ -238,18 +255,121 @@ async def approve(borrower_id: str, addons: list[str], user_id: int, *, teams: b
             if row["state"] != "pending":
                 raise LendError(409, "already_approved", "もう許可されています")
             row.update(state="approved", **chosen, approved_by=user_id, approved_at=time.time())
-            older = [r for r in rows if r["instance_id"] == row["instance_id"] and r["id"] != borrower_id]
+            older = _replace(rows, row)
+            if kept := next((r["key_hash"] for r in older if r.get("key_hash")), ""):
+                row["key_hash"] = kept           # 6 桁でつないだ機械が、許可だけを頼み直した。渡してある鍵はそのまま使える
             _save_borrowers([r for r in rows if r not in older])
         return row, older
 
     row, older = await asyncio.to_thread(save)
-    for old in older:                            # 同じ機械がつなぎ直した。前の許可と貸し出しは残さない
+    for old in older:
         await _forget(old)
     return row
 
 
-async def change(borrower_id: str, addons: list[str], *, teams: bool = False, work: bool = False) -> dict[str, Any]:
-    chosen = await asyncio.to_thread(_chosen, addons, {"teams": teams, "work": work})
+def _replace(rows: list[dict[str, Any]], row: dict[str, Any]) -> list[dict[str, Any]]:
+    """同じ機械がつなぎ直した。残さない、前の許可の行。"""
+    return [r for r in rows if r["instance_id"] == row["instance_id"] and r["id"] != row["id"]]
+
+
+# ---- 6 桁でつなぐ（link/offer.py）。番号はこちらの画面に出し、相手に入れてもらうので、行は初めから許可済み ----
+
+def link(name: str, instance_id: str, addons: list[str], permits: dict[str, bool], user_id: int) -> tuple[dict[str, Any], str, str]:
+    """つなぐ相手を許可する。(行, 秘密の値, この相手だけのゲートウェイの鍵) を返す。相手が確定する（settle）まで、2 分の仮の許可。"""
+    key = f"cdk-{secrets.token_urlsafe(32)}{LINK_KEY}"
+    chosen = {"addons": [one for one in addons if one in lendable()], **{name: permits.get(name, False) for name in PERMITS}}
+    row, secret = _permits.grant(name, instance_id, **chosen, key_hash=digest(key), approved_by=user_id, approved_at=time.time(),
+                                 trial_until=time.time() + TRIAL_SECONDS)
+    return row, secret, key
+
+
+def proof(secret_hash: str, new_secret: str, side: str) -> str:
+    """つなぎ直しで、前の許可を知っている印。相手が名乗る instance_id は、つないだことのある機械ならだれでも言えるので、置き換えはこの印で決める。
+    新しい秘密の値と、どちらが作ったかを混ぜるので、受け取っても、ほかの機械や逆の向きでは使えない。前の値もハッシュも渡さない。"""
+    return hmac.new(secret_hash.encode(), f"{side}:{new_secret}".encode(), "sha256").hexdigest()
+
+
+async def settle(secret: str, known: list[str] | None = None) -> tuple[dict[str, Any], list[str]]:
+    """つなぐ相手が、これから登録すると言ってきた。仮の許可を本物にする。同じ知らせが 2 度来てもよい。
+    known は、相手が持っている前の許可の印。(行, 合った許可を、こちらも知っている印) を返す。
+    同じ機械の前の許可は、まだ消さない（この答えが途切れると、相手は前の許可を使い続ける）。消すのは、新しい許可が使われた時（_moved_in）。"""
+    def save() -> tuple[dict[str, Any], list[str]]:
+        with _LOCK:
+            mine, rows = _who(secret), _borrowers()
+            row = _borrower(rows, mine["id"])
+            others = [old for old in rows if old["id"] != row["id"] and old["state"] == "approved" and not old.get("trial_until")]
+            proven = [old for old in others if proof(old["secret_hash"], secret, "borrower") in (known or [])]
+            if row["state"] != "approved":
+                raise LendError(403, "lend_not_approved", "貸す側の画面で、まだ許可されていません")
+            if row.pop("trial_until", None) is not None:
+                # 1 度も使われなかった許可（確定の答えが途切れた時の残り）は、だれの役にも立っていないので、名乗りだけで片づける
+                row["replaces"] = [old["id"] for old in others if old in proven or old["instance_id"] == row["instance_id"] and "replaces" in old]
+                _save_borrowers(rows)
+                _audit("addon.lend.linked", borrower=row["id"], name=row["name"])
+        return row, [proof(old["secret_hash"], secret, "lender") for old in proven]
+
+    return await asyncio.to_thread(save)
+
+
+async def _moved_in(row: dict[str, Any]) -> None:
+    """つなぎ直した相手が、新しい許可を使い始めた。もう戻らないので、前の許可を片づける。"""
+    if "replaces" not in row:
+        return
+
+    def save() -> list[dict[str, Any]]:
+        with _LOCK:
+            rows = _borrowers()
+            replaced = next((r.pop("replaces", []) for r in rows if r["id"] == row["id"]), [])
+            older = [r for r in rows if r["id"] in replaced]
+            _save_borrowers([r for r in rows if r not in older])
+        return older
+
+    for old in await asyncio.to_thread(save):
+        await _forget(old)
+
+
+async def hello(secret: str) -> dict[str, Any]:
+    """借りる側が、自分の許可を聞いた（`GET /borrowers/me`）。"""
+    await _moved_in(await asyncio.to_thread(_who, secret))
+    return await asyncio.to_thread(me, secret)
+
+
+def lent_to(same: Callable[[str], bool]) -> list[dict[str, Any]]:
+    """ある機械（instance_id で見分ける）へ、いま貸している許可の行。待ちと仮の物は入れない。"""
+    return [row for row in _borrowers() if row["state"] == "approved" and not row.get("trial_until") and same(row["instance_id"])]
+
+
+def held(borrower_id: str) -> bool:
+    """渡した許可を、相手が確定したか。まだなら、いま消す（遅れて届いた確定で、知らないうちに本物にならない）。"""
+    with _LOCK:
+        rows = _borrowers()
+        row = next((row for row in rows if row["id"] == borrower_id), None)
+        if row is not None and row.get("trial_until"):
+            _save_borrowers([one for one in rows if one is not row])
+        return row is not None and not row.get("trial_until")
+
+
+async def leave(secret: str) -> str:
+    """借りる側がやめた（つなぐ途中の失敗など）。許可と、この相手だけの鍵を捨てる。許可の行の id を返す。"""
+    row = await asyncio.to_thread(_who, secret)
+    await revoke(row["id"])
+    await asyncio.to_thread(_audit, "addon.lend.leave", borrower=row["id"], name=row["name"])
+    return row["id"]
+
+
+def key_owner(key: str) -> dict[str, Any] | None:
+    """6 桁でつないだ相手だけの鍵の持ち主。許可を取り消せば、鍵も使えなくなる。"""
+    return _permits.find("key_hash", key) if key.endswith(LINK_KEY) else None
+
+
+def key_works(key: str) -> bool:
+    """この相手だけの鍵なら、つなぐのを許した管理者がまだ有効か（ほかの鍵は見ない）。"""
+    row = key_owner(key)
+    return row is None or bool(manager(row["approved_by"]))
+
+
+async def change(borrower_id: str, addons: list[str], **permits: bool) -> dict[str, Any]:
+    chosen = await asyncio.to_thread(_chosen, addons, permits)
 
     def save() -> tuple[dict[str, Any], list[str]]:
         with _LOCK:
@@ -283,7 +403,7 @@ async def revoke(borrower_id: str) -> dict[str, Any]:
 
 
 def on_revoke(callback: Callable[[str], Awaitable[None]], permit: str = "teams") -> None:
-    """チームやコマンドを任せる許可（PERMITS の 1 つ）が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
+    """チーム・コマンド・画面の許可（PERMITS の 1 つ）が無くなったときに呼ぶ片づけを登録する。引数は借り手の id。
 
     呼ぶのは、許可の取り消し・同じ機械のつなぎ直し（前の id）・その許可を切ったとき・許可した管理者が無効になったとき。
     最後の場合は、相手が来るたびと 5 分ごとに呼ぶので、何度呼ばれてもよい形にする。
@@ -337,16 +457,19 @@ def going() -> list[dict[str, Any]]:
 
 def overview() -> dict[str, Any]:
     """管理者の画面。秘密の値もハッシュも出さない。"""
+    from app.addons import desk_started
     from app.database import SessionLocal
     from app.models import User
 
-    now, rows, running = time.time(), _borrowers(), going()
+    now, rows, running, opened = time.time(), _borrowers(), going(), desk_started.running()
     pending, approved = [], []
     with SessionLocal() as db:
         for row in rows:
             if row["state"] == "pending":
                 pending.append({"id": row["id"], "name": row["name"], "code": row["code"],
                                 "expires_in": max(0, int(row["created_at"] + PENDING_SECONDS - now))})
+                continue
+            if row.get("trial_until"):          # 6 桁でつないでいる途中
                 continue
             user = db.get(User, row["approved_by"])
             try:
@@ -359,6 +482,7 @@ def overview() -> dict[str, Any]:
                 "approved_by": user.username if user is not None else "", "owner_ok": working,
                 "last_used_at": row.get("last_used_at"),
                 "active_runs": sum(one["count"] for one in running if one["borrower"] == row["id"]),
+                "desk_open": opened.get(row["id"], {}),
             })
     return {"pending": pending, "borrowers": approved, "addons": [
         {"id": item["id"], "name": item["name"], "enabled": bool(item["enabled"])}
@@ -384,7 +508,7 @@ def catalog(session: Session) -> dict[str, Any]:
         body = manifest.model_dump(mode="json")
         result.append({"id": manifest.id, "name": manifest.name, "version": body["version"], "state": current["state"],
                        "manifest": body, "health": current["health"], "schema_paths": _schema_paths(body)})
-    return {"revision": registry.revision(), "addons": result, "teams": session.teams, "work": session.work}
+    return {"revision": registry.revision(), "addons": result, **{name: getattr(session, name) for name in PERMITS}}
 
 
 async def schema(session: Session, addon: str, path: str) -> dict[str, Any]:
@@ -416,6 +540,7 @@ def _drop_upload(meta: dict[str, Any]) -> None:
     for path in _upload_paths(meta["borrower_id"], meta["id"]):
         path.unlink(missing_ok=True)
     _upload_locks.pop(meta["id"], None)
+    _upload_hashes.pop(meta["id"], None)
 
 
 def _uploads_in_use() -> set[str]:
@@ -430,6 +555,8 @@ def add_upload(session: Session, name: str, size: int, sha256: str) -> dict[str,
         raise LendError(422, "invalid_name", "資料の名前には、ファイル名だけを使ってください")
     with _LOCK:
         mine = [meta for meta in _upload_metas(session.id) if meta["sha256"] == sha256 and meta["size"] == size]
+        half = next((meta["id"] for meta in mine if meta["name"] == name and not meta["done"]), "")
+        lock = _upload_locks.setdefault(half, threading.Lock()) if half else None
         for meta in sorted(mine, key=lambda meta: (meta["name"] != name, not meta["done"])):
             if meta["name"] == name or meta["done"]:
                 meta_path, data = _upload_paths(session.id, meta["id"])
@@ -438,22 +565,44 @@ def add_upload(session: Session, name: str, size: int, sha256: str) -> dict[str,
                     meta_path, linked = _upload_paths(session.id, copy)
                     os.link(data, linked)
                     meta, data = {**meta, "id": copy, "name": name}, linked
-                meta["used_at"] = time.time()
-                if meta["done"]:                 # 送っている途中の記録は、続きを受ける側（put_upload）だけが書く
-                    write_json(meta_path, meta, indent=None)
-                return {"upload_id": meta["id"], "received": data.stat().st_size}
-        _make_room(size)
-        _need_free(size)
-        upload_id = uuid.uuid4().hex
-        _folder("uploads", session.id)
-        meta_path, data = _upload_paths(session.id, upload_id)
-        os.close(os.open(data, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
-        if size == 0 and sha256 != hashlib.sha256(b"").hexdigest():
-            data.unlink()
-            raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
-        write_json(meta_path, {"id": upload_id, "name": name, "size": size, "sha256": sha256, "done": size == 0,
-                               "used_at": time.time()}, indent=None)
-    return {"upload_id": upload_id, "received": 0}
+                if not meta["done"]:
+                    break                        # 送っている途中の物は、下で（書いている最中なら、書き終わってから）続きの位置を答える
+                write_json(meta_path, {**meta, "used_at": time.time()}, indent=None)
+                return {"upload_id": meta["id"], "received": data.stat().st_size, "ahead": AHEAD}
+        else:
+            return _new_upload(session, name, size, sha256)
+    with lock:
+        meta_path, data = _upload_paths(session.id, half)
+        meta = keystore.read_json(meta_path)
+        if meta and (meta["done"] or data.stat().st_size < size or _finish_upload(session.id, meta)):
+            return {"upload_id": half, "received": data.stat().st_size, "ahead": AHEAD}
+    with _LOCK:                                  # 待つ間に捨てられた・中身が違った。はじめから受ける
+        return _new_upload(session, name, size, sha256)
+
+
+def _finish_upload(borrower_id: str, meta: dict[str, Any], digest: str = "") -> bool:
+    """最後まで届いた資料の SHA-256 を確かめて、済みの印を付ける。違えば捨てて False。資料ごとの鍵を持って呼ぶ。"""
+    meta_path, data = _upload_paths(borrower_id, meta["id"])
+    _upload_hashes.pop(meta["id"], None)
+    if (digest or _sha256(data)) != meta["sha256"]:
+        _drop_upload({**meta, "borrower_id": borrower_id})
+        return False
+    write_json(meta_path, {**meta, "done": True, "used_at": time.time()}, indent=None)
+    return True
+
+
+def _new_upload(session: Session, name: str, size: int, sha256: str) -> dict[str, Any]:
+    _make_room(size)
+    _need_free(size)
+    upload_id = uuid.uuid4().hex
+    _folder("uploads", session.id)
+    meta_path, data = _upload_paths(session.id, upload_id)
+    os.close(os.open(data, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600))
+    if size == 0 and sha256 != hashlib.sha256(b"").hexdigest():
+        data.unlink()
+        raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
+    write_json(meta_path, {"id": upload_id, "name": name, "size": size, "sha256": sha256, "done": size == 0, "used_at": time.time()}, indent=None)
+    return {"upload_id": upload_id, "received": 0, "ahead": AHEAD}
 
 
 def _make_room(size: int) -> None:
@@ -467,15 +616,34 @@ def _make_room(size: int) -> None:
         # 送っている途中の物は消さない（10 分送られてこない物は、やめたとみなす）
         if meta["id"] in in_use or time.time() - meta["used_at"] < 600:
             continue
-        _drop_upload(meta)
+        lock = _upload_locks.setdefault(meta["id"], threading.Lock())
+        if not lock.acquire(blocking=False):     # ちょうど続きを書いている
+            continue
+        try:
+            if keystore.read_json(_upload_paths(meta["borrower_id"], meta["id"])[0]).get("used_at") != meta["used_at"]:
+                continue                         # 一覧を見た後に、続きが届いた
+            _drop_upload(meta)
+        finally:
+            lock.release()
         total, count = total - meta["size"], count - 1
     if total + size > UPLOAD_TOTAL_LIMIT or count >= UPLOAD_COUNT_LIMIT:
         raise LendError(413, "upload_quota", "預かれる資料の上限です。前の貸し出しが終わってから、もう一度送ってください")
 
 
+def early(session: Session, upload_id: str, offset: int) -> bool:
+    """1 つ前がまだ届いていない続きか（返事を待たずに送れるのは AHEAD 個まで。それより先は、待たずに断る）。"""
+    if not UPLOAD_ID.fullmatch(upload_id):
+        return False
+    try:
+        gap = offset - _upload_paths(session.id, upload_id)[1].stat().st_size
+    except OSError:
+        return False
+    return gap in range(CHUNK_LIMIT, AHEAD * CHUNK_LIMIT, CHUNK_LIMIT)        # 前に抜けているのは、丸ごとの塊だけのはず
+
+
 def put_upload(session: Session, upload_id: str, offset: int, chunk: bytes) -> dict[str, Any]:
     """続きを 1 つ足す。最後まで届いたら SHA-256 を確かめる。"""
-    if not re.fullmatch(r"[0-9a-f]{32}", upload_id):
+    if not UPLOAD_ID.fullmatch(upload_id):
         raise LendError(404, "upload_not_found", "預かった資料が見つかりません")
     meta_path, data = _upload_paths(session.id, upload_id)
     with _LOCK:
@@ -493,19 +661,24 @@ def put_upload(session: Session, upload_id: str, offset: int, chunk: bytes) -> d
         try:
             with data.open("ab") as stream:
                 stream.write(chunk)
-                stream.flush()
-                os.fsync(stream.fileno())
+                if received + len(chunk) == meta["size"]:        # 途中は待たない（電源が落ちて欠けても、終わりの SHA-256 で分かる）
+                    stream.flush()
+                    os.fsync(stream.fileno())
         except OSError as exc:
             os.truncate(data, received)          # 半端に書けた分を残さない（続きの位置が合わなくなる）
             raise LendError(507, "lender_disk_full", "貸す側で資料を書けませんでした") from exc
+        at, digest = _upload_hashes.pop(upload_id, (0, None))
+        if at != received or digest is None:
+            digest = None if received else hashlib.sha256()
         received += len(chunk)
+        if digest is not None:
+            digest.update(chunk)
+            _upload_hashes[upload_id] = received, digest
         if received == meta["size"] and not meta["done"]:
-            if _sha256(data) != meta["sha256"]:
-                _drop_upload({**meta, "borrower_id": session.id})
+            if not _finish_upload(session.id, meta, digest.hexdigest() if digest is not None else ""):
                 raise LendError(422, "upload_checksum", "資料の中身が SHA-256 と一致しません")
-            meta["done"] = True
-        meta["used_at"] = time.time()
-        write_json(meta_path, meta, indent=None)
+        else:
+            write_json(meta_path, {**meta, "used_at": time.time()}, indent=None)
     return {"received": received}
 
 
@@ -525,6 +698,17 @@ def ready_uploads(borrower_id: str, uploads: dict[str, str]) -> dict[str, tuple[
         write_json(meta_path, {**meta, "used_at": time.time()}, indent=None)
         ready[grant_id] = (data, meta["name"])
     return ready
+
+
+def drop_uploads(borrower_id: str, name: str) -> list[str]:
+    """name で始まる名前の預かりを捨てる（使い終わった・送るのをやめた）。答えは、捨てた id。"""
+    mine = [meta for meta in _upload_metas(borrower_id) if meta["name"].startswith(name)]
+    for meta in mine:
+        with _LOCK:
+            lock = _upload_locks.setdefault(meta["id"], threading.Lock())
+        with lock:                               # 届いた続きを書いている最中なら、書き終わってから（後から記録だけが戻らないように）
+            _drop_upload(meta)
+    return [meta["id"] for meta in mine]
 
 
 # ---------------------------------------------------------------- 貸し出しの記録
@@ -833,9 +1017,7 @@ async def _execute(job: jobs.Job, run: dict[str, Any], body: RunRequest, ready: 
         state = "succeeded"
         return {"run_id": run["id"], "files": len(files), "assets": len(assets)}
     except asyncio.CancelledError:
-        if jobs.is_shutting_down():
-            error = {"code": "interrupted", "message": "貸す側が止まったため、中断しました"}
-        else:
+        if not shutdown.is_stopping():
             state = "canceled"
         raise
     except AddonExecutionError as exc:
@@ -846,6 +1028,9 @@ async def _execute(job: jobs.Job, run: dict[str, Any], body: RunRequest, ready: 
         error = {"code": "lend_failed", "message": "貸す側で、実行の用意か後始末に失敗しました"}
         raise
     finally:
+        if state == "failed" and shutdown.is_stopping():
+            # 停止の合図の後は、Add-on が先に失敗することがある（upstream_error などになる）。借りる側には、やり直せる中断として伝える
+            error = {"code": "interrupted", "message": "貸す側が止まったため、中断しました"}
         finished = _finish(run, state, revision=job.revision + 1, error=error, files=files, assets=assets)
         _active.pop(run["id"], None)
         await asyncio.shield(asyncio.to_thread(_close_box, run, job.id, finished))
@@ -1065,4 +1250,5 @@ def reset_for_tests() -> None:
         _runs_root = None
         _active.clear()
         _upload_locks.clear()
+        _upload_hashes.clear()
         _copies.clear()

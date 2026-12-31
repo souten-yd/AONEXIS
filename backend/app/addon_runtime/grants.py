@@ -212,15 +212,21 @@ def load(grant_id: str, principal: RuntimePrincipal, *, kind: str | None = None)
     if principal.grant_ids is not None and normalized_grant_id not in principal.grant_ids:
         raise GrantError("grantが見つかりません")
     value = _read(_root("addon-grants") / f"{_id(normalized_grant_id)}.json")
-    if value.get("addon_id") != principal.addon_id or value.get("owner_user_id") != _subject_user_id(principal):
-        raise GrantError("grantが見つかりません")
+    check_holder(value, principal)
     if float(value.get("expires_at", 0)) <= time.time():
         raise GrantError("grantの有効期限が切れています")
     if kind is not None and value.get("kind") != kind:
         raise GrantError("grant kindが一致しません")
+    return value
+
+
+def check_holder(value: dict[str, Any], principal: RuntimePrincipal) -> None:
+    """持ち主・Add-on・（預かり物なら）その Job の確かめ。期限は見ない: 期限のうちに load した物を、同じ仕事の間だけ使い直すとき
+    （相手の機械のゲームが終わるのを待った後のやり直し。addons/remote_run.py）にも、毎回通す。"""
+    if value.get("addon_id") != principal.addon_id or value.get("owner_user_id") != _subject_user_id(principal):
+        raise GrantError("grantが見つかりません")
     if value.get("staged"):
         _check_staged_scope(value, principal)
-    return value
 
 
 def _principal_job_id(principal: RuntimePrincipal) -> str | None:

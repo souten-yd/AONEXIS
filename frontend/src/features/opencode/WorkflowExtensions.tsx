@@ -37,8 +37,8 @@ export interface Workflow {
   github?: { installed: boolean; configured: boolean; podman?: boolean; git?: boolean };
   /** OpenCode を動かす場所。box: プロジェクトの箱（推奨）、host: 利用者と同じ権限。 */
   isolation?: "box" | "host";
-  /** いま実際に使われる場所（podman が無ければ host）。 */
-  isolation_effective?: "box" | "host";
+  /** 箱で動かす設定なのに箱を作れないときの、理由と直し方。 */
+  box_problem?: string;
   /** レビューで構文検索（ast-grep）が使えるか。 */
   review_tool?: boolean;
   /** このPCに Chrome が見つかったか。 */
@@ -75,9 +75,8 @@ export function WorkflowExtensions({ value, onChange, editable }: {
   return (
     <SettingsGroup title="開発ワークフロー" description="切り替えると自動で保存され、次に開くセッションから反映されます。">
       <Toggle label="プロジェクトの箱で動かす（推奨）"
-        hint={value.isolation_effective === "host" && (value.isolation ?? "box") === "box"
-          ? "podman が見つからないため、いまは利用者と同じ権限で動いています"
-          : "AI が書けるのは開いたプロジェクトだけになります。本番のデータ・他のプロジェクト・秘密鍵は見えません。ホストの機能（systemd やファン）を直す作業だけはオフにします"}
+        hint={(value.isolation ?? "box") === "box" && value.box_problem
+          || "AI が書けるのは開いたプロジェクトだけになります。本番のデータ・他のプロジェクト・秘密鍵は見えません。ホストの機能（systemd やファン）を直す作業だけはオフにします"}
         value={(value.isolation ?? "box") === "box"} disabled={!editable}
         onChange={(v) => onChange({ isolation: v ? "box" : "host" })} />
       {missing.length > 0 && (

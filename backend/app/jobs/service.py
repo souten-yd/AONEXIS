@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Awaitable, BinaryIO, Callable
 
+from app import parts
 from app.resources.broker import BrokerError, ResourceBroker, broker as resource_broker
 from app.resources.leases import LeaseError
 from app.resources.schema import RequestState, RequestStatus, ResourceRequest
@@ -70,6 +71,7 @@ def _end_resume_or_cancel(job_id: str) -> None:
         _resuming.discard(job_id)
 
 
+MEMORY_WAIT = "memory_pressure"      # wait_reason: メモリの圧迫で始めていない（resources/pressure）
 TERMINAL_STATUSES = ("succeeded", "failed", "canceled")
 
 
@@ -602,6 +604,8 @@ def _collect_resume_candidates() -> list[dict[str, Any]]:
                 _unlink_quietly(path)
                 continue
             if doc["kind"] not in _resumable_kinds:
+                if parts.lends():
+                    continue               # この形では読み込んでいない部品の Job。全部の形に戻したときのために残す
                 _unlink_quietly(path)
                 logger.info("再開の登録が無い Job の記録を消しました: kind=%s", doc["kind"])
                 continue
@@ -970,20 +974,36 @@ def chat_cancel_outcome(job: Job) -> tuple[str, str]:
     return "interrupted", "実行が中断されました（手動停止ではありません）"
 
 
+def kick() -> None:
+    """待たせていた Job を始める（メモリの段が下がったとき）。"""
+    _dispatch()
+
+
 def _dispatch() -> None:
     global _running_count
-    waiting = []            # 種類ごとの上限で待つ物。順番を変えずに戻す
+    from app.resources import pressure
+
+    waiting = []            # 種類ごとの上限・メモリの圧迫で待つ物。順番を変えずに戻す
     while _running_count < MAX_CONCURRENT and _pending:
         entry = heapq.heappop(_pending)
         _, _, job_id, runner = entry
         job = _jobs.get(job_id)
         if job is None or job.status != "queued":
             continue
+        if job.priority < 0 and pressure.holds_background(asked=job.owner_user_id is not None):      # 裏の仕事（導入・一括の処理）
+            waiting.append(entry)
+            if job.wait_reason != MEMORY_WAIT:
+                job.wait_reason = MEMORY_WAIT
+                _notify_job(job)
+                _schedule_progress_db(job)
+            continue
         if job.kind in _max_active:
             slow = [j.kind for j in _jobs.values() if j.kind in _max_active and j.status == "running"]
             if slow.count(job.kind) >= _max_active[job.kind] or len(slow) >= MAX_CONCURRENT - 1:
                 waiting.append(entry)
                 continue
+        if job.wait_reason == MEMORY_WAIT:
+            job.wait_reason = None
         job.status = "running"
         _running_count += 1
         _notify_job(job)
@@ -1032,6 +1052,11 @@ async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:
             job.log(job.error)
         elif job.kind == "chat.completion":
             job.status, job.error = chat_cancel_outcome(job)
+        elif _shutdown_started:
+            # 続きから再開できない種類も、止めたのは人ではない。「キャンセル」と書くと、後から見て人が止めたのと区別できない
+            job.status = "interrupted"
+            job.error = "サーバーの停止により中断しました"
+            job.log(job.error)
         else:
             job.status = "canceled"
             job.error = "キャンセルされました"

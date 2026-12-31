@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any
@@ -14,9 +15,10 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.routing import APIRoute
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, create_model, field_validator
+from starlette.requests import ClientDisconnect
 
 from app.addon_runtime.grants import MAX_TRANSFER_BYTES
 from app.addons import lending
@@ -24,12 +26,15 @@ from app.addons.execution import AddonExecutionError
 from app.addons.lending import LendError, RunRequest, Session
 from app.audit import service as audit
 from app.database import SessionLocal
+from app.files.router import Blocks
 from app.models import User
 from app.models_mgmt.gateway import _authorize, is_confidential_request
 from app.security.deps import require_permission
 
 logger = logging.getLogger("control_deck.addon_lending")
 JSON_LIMIT = 2 * 1024 * 1024
+AHEAD_WAIT_S = 20.0                     # 前の続きが届くのを待つ長さ。過ぎたら、届いた所を答えて送り直してもらう
+BODY_S = 120.0                          # 本文が届き終わるのを待つ長さ。8 MiB を、遅い線（毎秒 70 KB）でも送り終える
 
 
 class LendRoute(APIRoute):
@@ -43,6 +48,8 @@ class LendRoute(APIRoute):
                 return await handle(request)
             except AddonExecutionError as exc:
                 return JSONResponse({"detail": exc.public_detail()}, exc.status_code)
+            except ClientDisconnect:                      # 送っている途中で切れた（やめた・つなぎ直す）。受け取る人はもういない
+                return Response(status_code=499)
             except (RequestValidationError, ValidationError) as exc:
                 places = "・".join(".".join(str(part) for part in error["loc"]) for error in exc.errors()[:5])
                 return JSONResponse({"detail": {"code": "invalid_request", "message": f"頼みの形が違います（{places[:200]}）"}}, 422)
@@ -58,23 +65,35 @@ def _gateway_key(request: Request) -> None:
 
 
 router = APIRouter(prefix="/llm/v1/lend", tags=["addon-lending"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
-Secret = Annotated[str, Header(alias="X-Control-Deck-Lend", max_length=200)]
+SECRET = "X-Control-Deck-Lend"
+Secret = Annotated[str, Header(alias=SECRET, max_length=200)]
 
 
-async def _session(secret: Secret = "") -> Session:
-    return await lending.open_session(secret)
+async def _session(request: Request, secret: Secret = "") -> Session:
+    session = request.state.lend_session = await lending.open_session(secret)
+    return session
 
 
 Borrower = Annotated[Session, Depends(_session)]
 
 
 async def _read(request: Request, limit: int) -> bytes:
-    """本文を上限まで読む。鍵を確かめた後に呼ぶ（確かめる前に、大きな本文をメモリへ入れない）。"""
+    """本文を上限まで読む。鍵を確かめた後に呼ぶ（確かめる前に、大きな本文をメモリへ入れない）。
+    本文は相手の都合の速さで届くので、待つ時間に上限を置き、届き終わったら許可をもう一度確かめる。待っている間に取り消された頼みは、ここで断る。"""
     body = bytearray()
-    async for chunk in request.stream():
-        body += chunk
-        if len(body) > limit:
-            raise LendError(413, "body_too_large", f"1 回に送れるのは {limit // 1024 ** 2} MiB までです")
+    try:
+        async with asyncio.timeout(BODY_S):
+            async for chunk in request.stream():
+                body += chunk
+                if len(body) > limit:
+                    raise LendError(413, "body_too_large", f"1 回に送れるのは {limit // 1024} KiB までです")
+    except TimeoutError:
+        raise LendError(408, "body_too_slow", "本文が届き終わりませんでした") from None
+    except ClientDisconnect:
+        raise LendError(400, "body_cut", "本文が途中で切れました") from None
+    session = getattr(request.state, "lend_session", None)
+    if session is not None and await lending.open_session(request.headers.get(SECRET, "")) != session:
+        raise LendError(403, "lend_not_allowed", "本文を待つ間に、許可が変わりました")
     return bytes(body)
 
 
@@ -96,7 +115,7 @@ class BorrowerRequest(Strict):
 
 class UploadRequest(Strict):
     name: str = Field(min_length=1, max_length=255)
-    size: int = Field(ge=0, le=MAX_TRANSFER_BYTES)
+    size: int = Field(ge=0, le=lending.UPLOAD_TOTAL_LIMIT)
     sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -112,8 +131,31 @@ async def ask_to_borrow(request: Request) -> dict[str, Any]:
 
 
 @router.get("/borrowers/me")
-def who_am_i(secret: Secret = "") -> dict[str, Any]:
-    return lending.me(secret)
+async def who_am_i(secret: Secret = "") -> dict[str, Any]:
+    return await lending.hello(secret)
+
+
+class SettleRequest(Strict):
+    known: list[Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]] = Field(default_factory=list, max_length=64)          # 前の許可を知っている印（lending.proof）
+
+
+@router.put("/borrowers/me")
+async def settle_link(request: Request, secret: Secret = "") -> dict[str, Any]:
+    """6 桁でつなぐ相手が、これから登録する（仮の許可を本物にする）。"""
+    from app.link import offer
+
+    raw = await _read(request, 16 * 1024)
+    row, known = await lending.settle(secret, SettleRequest.model_validate_json(raw).known if raw else [])
+    offer.settled(row["id"])
+    return {**await asyncio.to_thread(lending.me, secret), "known": known}
+
+
+@router.delete("/borrowers/me", status_code=204)
+async def leave_lender(secret: Secret = "") -> None:
+    """借りる側がやめる。許可と、この相手だけの鍵を捨てる。"""
+    from app.link import offer
+
+    offer.settled(await lending.leave(secret), done=False)
 
 
 @router.get("/addons")
@@ -129,12 +171,17 @@ async def lent_schema(addon: str, session: Borrower, path: Annotated[str, Query(
 @router.post("/uploads", status_code=201)
 async def create_upload(request: Request, session: Borrower) -> dict[str, Any]:
     body = UploadRequest.model_validate_json(await _read(request, 16 * 1024))
+    if body.size > MAX_TRANSFER_BYTES and not session.desk:          # 大きい物は、機械の間の写し（docs/one-desk.md）だけ
+        raise LendError(413, "upload_too_large", f"1 つに送れるのは {MAX_TRANSFER_BYTES // 1024 ** 3} GiB までです")
     return await asyncio.to_thread(lending.add_upload, session, body.name, body.size, body.sha256)
 
 
 @router.put("/uploads/{upload_id}")
 async def continue_upload(upload_id: str, request: Request, session: Borrower, offset: Annotated[int, Query(ge=0)]) -> dict[str, Any]:
     chunk = await _read(request, lending.CHUNK_LIMIT)
+    until = time.monotonic() + AHEAD_WAIT_S
+    while await asyncio.to_thread(lending.early, session, upload_id, offset) and time.monotonic() < until:       # 返事を待たずに送られた続き。前が届くのを待つ
+        await asyncio.sleep(0.005)
     return await asyncio.to_thread(lending.put_upload, session, upload_id, offset, chunk)
 
 
@@ -164,7 +211,7 @@ async def run_received(run_id: str, request: Request, session: Borrower) -> dict
 
 
 def _content(path: Path, item: dict[str, Any]) -> FileResponse:
-    return FileResponse(path, media_type=item["content_type"], headers={
+    return Blocks(path, media_type=item["content_type"], headers={
         "ETag": f'"{item["sha256"]}"', "X-Content-SHA256": item["sha256"], "X-File-Name": quote(item["name"], safe=""),
         "Content-Disposition": "attachment", "Cache-Control": "private, no-store",
     })
@@ -185,17 +232,18 @@ admin_router = APIRouter(prefix="/addon-lending", tags=["addon-lending"], route_
 Manager = Annotated[User, Depends(require_permission("settings.manage"))]
 
 
-class LendBody(Strict):
-    """貸す物の全部（変えるときも、残す物を含めて送る）。teams と work はこの機械でコマンドを動かす許可なので、書かなければ切。"""
+class _Lent(Strict):
+    """貸す物の全部（変えるときも、残す物を含めて送る）。lending.PERMITS はどれも、この機械を動かせる許可なので、書かなければ切。"""
     addons: list[str] = Field(default_factory=list, max_length=100)
-    teams: bool = False
-    work: bool = False
+
+
+LendBody = create_model("LendBody", __base__=_Lent, **{name: (bool, False) for name in lending.PERMITS})
 
 
 def _record(action: str, user: User, request: Request, row: dict[str, Any]) -> None:
     with SessionLocal() as db:
         audit.record(db, action, user=user, resource_type="addon_borrower", resource_id=row["id"], request=request,
-                     metadata={"name": row["name"], "addons": row["addons"], "teams": row["teams"], "work": row["work"]})
+                     metadata={"name": row["name"], "addons": row["addons"], **{name: row[name] for name in lending.PERMITS}})
 
 
 @admin_router.get("")
@@ -205,14 +253,14 @@ def lending_overview(user: Manager) -> dict[str, Any]:
 
 @admin_router.post("/{borrower_id}/approve")
 async def approve_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.approve(borrower_id, body.addons, user.id, teams=body.teams, work=body.work)
+    row = await lending.approve(borrower_id, user_id=user.id, **body.model_dump())
     await asyncio.to_thread(_record, "addon.lend.approve", user, request, row)
     return await asyncio.to_thread(lending.overview)
 
 
 @admin_router.put("/{borrower_id}")
 async def change_borrower(borrower_id: str, body: LendBody, request: Request, user: Manager) -> dict[str, Any]:
-    row = await lending.change(borrower_id, body.addons, teams=body.teams, work=body.work)
+    row = await lending.change(borrower_id, **body.model_dump())
     await asyncio.to_thread(_record, "addon.lend.change", user, request, row)
     return await asyncio.to_thread(lending.overview)
 

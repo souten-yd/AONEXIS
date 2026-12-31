@@ -59,8 +59,9 @@ async def ask(request: Request) -> dict[str, Any]:
 
 
 @router.get("/me")
-def me(secret: Secret = "") -> dict[str, Any]:
-    return peer.me(secret)
+def me(secret: Secret = "", role: Annotated[str, Query(pattern="^(|active|standby|stopped)$")] = "") -> dict[str, Any]:
+    """role は、聞いてきた司令塔の役（この機械からは聞きに行けないので、教えてもらう）。"""
+    return peer.me(secret, role)
 
 
 @router.put("/key")
@@ -184,6 +185,7 @@ class NodeBody(Strict):
 
 class CopyBody(Strict):
     copy_id: str = Field(min_length=1, max_length=60)
+    force: bool = False
 
 
 class ReturnBody(Strict):
@@ -195,6 +197,7 @@ class SettingsBody(Strict):
     after_work: bool | None = None
     before_sleep: bool | None = None
     daily: str | None = Field(default=None, pattern=r"^(|([01]\d|2[0-3]):[0-5]\d)$")
+    projects: bool | None = None
 
 
 class TakeBody(Strict):
@@ -208,7 +211,12 @@ def _record(action: str, user: User, request: Request, **metadata: Any) -> None:
 
 def _overview() -> dict[str, Any]:
     return {**{key: value for key, value in facts().items() if key != "key"}, "configured": role.load()["peer"] is not None, "problem": manifest.problem(),
-            "commander": link.overview(), "standby": peer.overview(), "kept": swap.kept(), "last_swap": swap.last()}
+            "projects_at": _projects_at(), "commander": link.overview(), "standby": peer.overview(), "kept": swap.kept(), "last_swap": swap.last()}
+
+
+def _projects_at() -> str:
+    """プロジェクトを置いてある、ほかの機械の名前（この機械にあれば空）。"""
+    return str((role.load()["projects_at"] or {}).get("name") or "")
 
 
 @admin_router.get("")
@@ -220,7 +228,8 @@ def standby_overview(user: Manager) -> dict[str, Any]:
 def standby_banner(user: Annotated[User, Depends(get_current_user)]) -> dict[str, Any]:
     """画面の上に出す知らせ（控えのとき・書き込みを止めているとき）。"""
     state = role.load()
-    return {"role": state["role"], "active_name": (state["peer"] or {}).get("name", "") if state["role"] == "standby" else "", "frozen": role.frozen()}
+    return {"role": state["role"], "active_name": (state["peer"] or {}).get("name", "") if state["role"] == "standby" else "", "frozen": role.frozen(),
+            "projects_at": _projects_at()}
 
 
 @admin_router.post("/request")
@@ -276,26 +285,29 @@ def approve(permit_id: str, request: Request, user: Manager) -> dict[str, Any]:
 
 
 @admin_router.delete("/requests/{permit_id}")
-def revoke(permit_id: str, request: Request, user: Manager) -> dict[str, Any]:
-    """頼みを断る・控えをやめる。"""
-    row = peer.revoke(permit_id)
+def revoke(permit_id: str, request: Request, user: Manager, force: bool = False) -> dict[str, Any]:
+    """頼みを断る・控えをやめる。force は、表の間に、司令塔が控えなのを確かめられなくてもやめる。"""
+    row = peer.revoke(permit_id, force)
     _record("standby.deny" if row["state"] == "pending" else "standby.revoke", user, request, name=row["name"])
     return _overview()
 
 
 @admin_router.post("/takeover", status_code=202)
 def take_over(body: CopyBody, request: Request, user: Manager) -> dict[str, Any]:
-    peer.take_over(body.copy_id, user.id)
-    _record("standby.takeover", user, request, copy=body.copy_id)
+    peer.take_over(body.copy_id, user.id, body.force)
+    _record("standby.takeover", user, request, copy=body.copy_id, force=body.force)
     return _overview()
 
 
 @admin_router.post("/resume")
-def resume(request: Request, user: Manager) -> dict[str, Any]:
-    """入れ替えずに、いまのデータのまま、もう一度表になる。"""
-    peer.resume()
-    _record("standby.resume", user, request)
-    return _overview()
+async def resume(request: Request, user: Manager, body: ReturnBody = ReturnBody()) -> dict[str, Any]:
+    """入れ替えずに、いまのデータのまま、もう一度表になる。2 台が同時に表にならないよう、相手が控えなのを確かめる。force は、確かめられなくても進む。"""
+    if (role.load()["peer"] or {}).get("node"):
+        await link.lead(force=body.force)
+    else:
+        await asyncio.to_thread(peer.resume, body.force)
+    await asyncio.to_thread(_record, "standby.resume", user, request, force=body.force)
+    return await asyncio.to_thread(_overview)
 
 
 @admin_router.get("/kept/{name}/conversations")

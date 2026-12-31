@@ -22,6 +22,7 @@ from app.config import codedev_dir, data_dir, db_url
 MAIN_DB = "control-deck.db"
 KEY = "secret.key"
 PROJECTS = "@projects"                 # data の外にある Project Lab の置き場。道の先頭に付ける
+PROJECT_PATHS = (PROJECTS, "project-lab/publish.json")        # プロジェクトと一緒に動く物。写さない設定（既定）では、送らず、交代でも触らない
 HOLD = ".aonexis-standby"              # PROJECTS の中で、入れ替える物と退けた物を置くフォルダ（. で始まる名前は Project Lab に出ない）
 SIDES = ("-wal", "-shm")
 # 作り直せるフォルダ。CACHEDIR.TAG を持つフォルダ（cargo・pytest など）も送らない
@@ -44,6 +45,8 @@ def _rules(kind: str, why: str, *paths: str) -> list[Rule]:
 
 
 RULES: tuple[Rule, ...] = (
+    # ---- 下の「写す」の型（board/*.json）に当たるが、機械ごとの物（先に当たった行が勝つ）
+    *_rules("own", "この機械の CLI の様子を、掲示板へ何回書いたか（写すと、番号が戻って次の様子が届かない）", "board/cli-events.json"),
     # ---- 写す
     *_rules("db", "利用者・会話・Workflow・記録", MAIN_DB),
     *_rules("db", "知識・検索の索引・グラフ", "knowledge/*.sqlite3", "knowledge/graphs/*.sqlite3"),
@@ -59,8 +62,8 @@ RULES: tuple[Rule, ...] = (
     *_rules("key", "写した物を開く鍵", KEY),
     *_rules("aside", "知識の置き場（この機械の道が入っている。無ければ data の中を使う）", "knowledge-storage.json"),
     # ---- 写さない: 機械ごと
-    *_rules("own", "控えと交代の記録と写し", "standby", "standby.json", "secret-previous.key"),
-    *_rules("own", "機械ごとの鍵・つないだ機械・貸し借りの許可と箱", "addon-token.key", "llm-gateway.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json", "addon-lending", "addon-inbox", "addon-grants", "addon-staged"),
+    *_rules("own", "控えと交代の記録と写し", "standby", "standby.json", "secret-previous.key", ".aonexis-data"),
+    *_rules("own", "機械ごとの鍵・開ける名前・つないだ機械・貸し借りの許可と箱", "addon-token.key", "llm-gateway.json", "known-hosts.json", "nodes.json", "placement.json", "placement-machines.json", "addon-borrow.json", "addon-lending", "addon-inbox", "addon-grants", "addon-staged"),
     *_rules("own", "Add-on の登録と記録（どの機械が動かすかは Add-on が決める。2 台で同じ仕事をしない）", "addons", "feature-data", "features", "plugins"),
     *_rules("own", "モデルとランタイムの設定・測った値", "llama-runtime.json", "llm-tasks.json", "llm-gpu-measured.json", "llm-last-seen.json", "model-*.json", "model-share", "resource-load-profiles.json",
             "retrieval-settings.json", "embed-dims.json", "speech-engines.json", "integrations/opencode/*", "models", "runtimes", "archives", "tools"),
@@ -68,7 +71,7 @@ RULES: tuple[Rule, ...] = (
             "terminal-automation", "terminal-tmux.conf", "scripts"),
     *_rules("own", "Nexarch のチーム・ログイン・開発の作業場（動かしている機械の端末と結び付いている）", "ai-commander/*", "approvals", "gate-code", "sandboxes", "workspaces"),
     *_rules("own", "途中の仕事（動かしていた機械でだけ続けられる）", "jobs", "work", "chat_resume", "project-lab/live", "knowledge/uploads", "knowledge/imports", "uploads", "knowledge/knowledge-snap-*"),
-    *_rules("own", "更新の控え・ログ・診断・一時の物・取り直せる物", "devdata-seeded.json", "updates", "backups", "migration-backups", ".control-deck.db.migration.lock", "logs", "news/*.log", "diagnostics", "security", "trash", "tmp", "cache",
+    *_rules("own", "更新の控え・ログ・診断・一時の物・取り直せる物", "devdata-seeded.json", "updates", "backups", "backup.json", "backup-seen.json", "migration-backups", ".control-deck.db.migration.lock", "logs", "news/*.log", "diagnostics", "security", "trash", "tmp", "cache",
             "noesis-replica", "ocw-ocr", "knowledge/backups", "knowledge/README.txt", "knowledge/.controldeck-knowledge"),
 )
 
@@ -92,6 +95,11 @@ def parent(path: str) -> bool:
     parts = path.split("/")
     return any(len(wanted) > len(parts) and all(fnmatchcase(part, pattern) for part, pattern in zip(parts, wanted, strict=False))
                for wanted in (rule.path.split("/") for rule in RULES))
+
+
+def of_projects(path: str) -> bool:
+    """プロジェクトと一緒に動く物か。"""
+    return path.startswith(PROJECTS + "/") or path in PROJECT_PATHS
 
 
 def safe(path: str) -> bool:
@@ -173,10 +181,10 @@ def matches(rule: Rule) -> list[tuple[str, Path]]:
     return result
 
 
-def sources(skipped: list[str]) -> Iterator[tuple[str, Path, str]]:
+def sources(skipped: list[str], *, projects: bool = True) -> Iterator[tuple[str, Path, str]]:
     """送る物（道・場所・kind）。作り直せる物は飛ばす。道に使えない名前の物と、Project Lab のリンクは skipped へ入れる。"""
     for rule in RULES:
-        if not rule.copied:
+        if not rule.copied or not projects and rule.path in PROJECT_PATHS:
             continue
         for path, found in matches(rule):
             mode = found.lstat().st_mode

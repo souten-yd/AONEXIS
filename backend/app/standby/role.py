@@ -1,12 +1,13 @@
 """役（表・控え）と、表だけが動かす物の入切。
 
-data/standby.json（0600）: {role: "active"|"standby", epoch, instance_id, peer, last_copy, shared_until, home, settings}
+data/standby.json（0600）: {role: "active"|"standby", epoch, instance_id, peer, last_copy, shared_until, home, projects_at, settings}
 - epoch の大きい方が表。交代のたびに 1 増える。
 - peer: 相手。司令塔では控えのノードと封じた秘密の値、控えでは許可した相手の名前。
 - shared_until: この時刻までの中身は、相手も持っている（取り残された会話を探す起点。この機械の時計）。
 - last_copy: 司令塔では最後に写せた写し {id, at, made_at, bytes, sent}。
 - settings: 写す時の決まり（司令塔）。無い項目は SETTINGS。
 - home: いまの DB の「機械に結び付いた行」（登録したアプリ・端末の予約）の持ち主。違う機械では動かさない。
+- projects_at: プロジェクトを写さずに引き継いだとき、置いてある機械 {id, name}。この機械にあるなら None。
 ファイルが無ければ、いままでどおりの表（何も止めない）。
 """
 from __future__ import annotations
@@ -28,8 +29,8 @@ from app.security import keystore
 logger = logging.getLogger("control_deck.standby")
 
 FREEZE_SECONDS = 10 * 60             # 戻している途中の書き込み止め。相手から音沙汰が無ければ、自分で解く
-DEFAULT: dict[str, Any] = {"role": "active", "epoch": 1, "instance_id": "", "peer": None, "last_copy": None, "shared_until": None, "home": "", "settings": {}}
-SETTINGS: dict[str, Any] = {"interval_min": 60, "after_work": True, "before_sleep": True, "daily": ""}
+DEFAULT: dict[str, Any] = {"role": "active", "epoch": 1, "instance_id": "", "peer": None, "last_copy": None, "shared_until": None, "home": "", "projects_at": None, "settings": {}}
+SETTINGS: dict[str, Any] = {"interval_min": 60, "after_work": True, "before_sleep": True, "daily": "", "projects": False}
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 _LOCK = threading.RLock()

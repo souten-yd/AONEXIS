@@ -16,8 +16,11 @@ const btn = "min-h-10 whitespace-nowrap rounded-xl px-3.5 text-xs font-medium di
 const chip = "rounded-full px-2 py-0.5 text-[11px] font-normal tabular-nums";
 const errMsg = (e: unknown, fallback = "操作できませんでした") => (e instanceof Error ? e.message : fallback);
 
-/** 操作できる代理か（ペア済みで代理が応答している）。 */
-export const isRemoteReady = (n: InferenceNode) => !!n.remote?.paired && !!n.remote.agent;
+/** 電源を操作できる相手か（ペア済みで応答している代理か、電源を任せてくれた AONEXIS）。 */
+export const isRemoteReady = (n: InferenceNode) => !!n.remote?.lent_power || (!!n.remote?.paired && !!n.remote.agent);
+/** 電源を任されていても、相手の OS が許していなくてできない操作（無ければ空）。 */
+export const refusedPower = (n: InferenceNode) => (n.remote?.lent_power
+  ? ([["can_suspend", "眠らせる"], ["can_poweroff", "電源を切る"]] as const).filter(([key]) => n.agent_power?.[key] === false).map(([, label]) => `「${label}」`).join("") : "");
 /** 設定・モデル・電源・更新をしてよい鍵か（役割が primary か不明のとき）。 */
 export const canManage = (n: InferenceNode) => n.remote?.can_manage !== false;
 const ROLE: Record<string, string> = { primary: "主の司令塔", controller: "司令塔の候補", user: "使うだけ" };
@@ -66,9 +69,9 @@ export function RemotePowerMenu({ node, onChanged }: { node: InferenceNode; onCh
   if (["asleep", "waking", "disabled"].includes(node.status)) return null;
   if (!canManage(node)) return <span className="max-w-full text-xs text-zinc-500" data-testid={`power-disabled-${node.id}`}>電源の操作は使えません（{ROLE[node.remote?.role ?? ""] ?? "主ではない"}の鍵です）</span>;
   const caps = node.agent_power;     // 6 桁でつないだとき代理が申告した能力。false と分かっている操作は出さない（unknown・無いときは出す）
-  const can = (a: PowerAction) => !caps || caps[a === "suspend" ? "can_suspend" : a === "reboot" ? "can_reboot" : "can_poweroff"] !== false;
+  const can = (a: PowerAction) => !(a === "reboot" && node.remote?.lent_power) && (!caps || caps[a === "suspend" ? "can_suspend" : a === "reboot" ? "can_reboot" : "can_poweroff"] !== false);
   const items = (["suspend", "reboot", "poweroff"] as PowerAction[]).filter(can).map((a) => ({ label: POWER[a].menu, danger: true, onSelect: () => setPending(a) }));
-  if (items.length === 0) return null;
+  if (items.length === 0) return node.remote?.lent_power ? <span className="max-w-full text-xs text-zinc-500" data-testid={`power-disabled-${node.id}`}>電源の操作は使えません（相手の OS が許していません）</span> : null;
   return (
     <>
       <DropdownMenu ariaLabel={`${node.name} のその他の操作`} trigger="⋯" items={items} />
@@ -102,7 +105,7 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 /** エキスパート: 代理の詳細（行を開くと）。paired でない代理は理由だけ出す。 */
 export function RemoteExpert({ node }: { node: InferenceNode }) {
   const r = node.remote;
-  if (!r) return null;
+  if (!r || typeof r.lent_power === "boolean") return null;      // 代理の無い AONEXIS
   if (!r.paired) return <p className="text-xs text-zinc-500" data-testid={`remote-unpaired-${node.id}`}>代理の操作: 使えません（{r.reason || "ペアしていません"}）</p>;
   if (!r.agent) return <p className="text-xs text-zinc-500">代理の操作: 代理が応答していません{r.reason ? `（${r.reason}）` : ""}</p>;
   return (

@@ -14,6 +14,7 @@
 """
 from __future__ import annotations
 
+import json
 import logging
 import os
 import shutil
@@ -109,13 +110,20 @@ def prepare(copy: Any, *, epoch: int, say: Callable[[str], None], actor: int, mo
             check_db(target)
     say("鍵と許可を引き継いでいます")
     _keys(copy)
-    _rebind(actor)
-    mine = role.load()
-    write_json(_hold("standby.json", "next"), {**mine, "role": "active", "epoch": epoch, "home": copy.head.get("home") or "", "shared_until": time.time()})
+    again = _rebind(actor)
+    mine, projects = role.load(), bool(copy.head.get("projects", True))
+    write_json(_hold("standby.json", "next"), {**mine, "role": "active", "epoch": epoch, "home": copy.head.get("home") or "", "shared_until": time.time(),
+                                               "projects_at": None if projects else _projects_at(copy.head, mine["instance_id"])})
     os.sync()
     if move:
         shutil.rmtree(copy.folder, ignore_errors=True)
-    _write({"step": "ready", "epoch": epoch, "at": time.time(), "from": copy.head.get("name"), "made_at": copy.head.get("made_at"), "shared_until": mine["shared_until"]})
+    _write({"step": "ready", "epoch": epoch, "at": time.time(), "from": copy.head.get("name"), "made_at": copy.head.get("made_at"), "shared_until": mine["shared_until"], "projects": projects, "again": again})
+
+
+def _projects_at(head: dict[str, Any], mine: str) -> dict[str, Any] | None:
+    """写しに入っていないプロジェクトがある機械。送った機械にも無ければ、その機械が言う所。この機械なら None。"""
+    where = head.get("projects_at") or {"id": head.get("instance_id") or "", "name": head.get("name") or "相手の機械"}
+    return None if where["id"] == mine else where
 
 
 def _need_same_disk() -> None:
@@ -154,23 +162,44 @@ def _put(path: Path, data: bytes) -> None:
         os.fsync(stream.fileno())
 
 
-def _users(path: Path, options: str = "") -> dict[str, int]:
+def _read(path: Path, sql: str, options: str = "") -> list[tuple[Any, ...]]:
     with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro{options}", uri=True)) as db:
-        return {str(name): int(user_id) for user_id, name in db.execute("SELECT id, username FROM users")}
+        return db.execute(sql).fetchall()
 
 
-def _rebind(actor: int) -> None:
-    """この機械で出した許可の「許可した人」を、次の DB の同じ名前の利用者へ付け替える。居なければ 0（貸し出しは止まる）。"""
-    after = _users(_hold(manifest.MAIN_DB, "next"), "&immutable=1")      # 横に -wal を作らせない
-    names = {user_id: name for name, user_id in _users(manifest.main_db()).items()}
+def _people(path: Path, options: str = "") -> tuple[dict[int, str], set[str]]:
+    """その DB の利用者（番号 → 名前）と、有効で settings.manage を持つ人の名前。"""
+    names, managers = {}, set()
+    for user_id, name, active, allowed in _read(path, "SELECT users.id, username, is_active, permissions_json FROM users LEFT JOIN roles ON roles.id = role_id", options):
+        names[int(user_id)] = str(name)
+        if active and "settings.manage" in json.loads(allowed or "[]"):
+            managers.add(str(name))
+    return names, managers
+
+
+def _rebind(actor: int) -> list[dict[str, str]]:
+    """この機械で出した許可の「許可した人」を、次の DB の同じ名前の利用者へ付け替える。どちらの DB でも有効な管理者でなければ 0（止まったまま。
+    こちらで止めた人の許可を、同じ名前の別の人で生き返らせない）。
+
+    司令塔への許可（PERMITS）が 0 になると、戻った司令塔の頼みを全部断り、司令塔はこの機械が表になったことを知れず、2 台とも表のままになる。
+    そのときは、交代を押した人（いまの DB で有効な管理者）が改めて認めた物として、次の DB の管理者へ付ける。付けた分を返す（起動の後に監査へ残す）。"""
+    here, ours = _people(manifest.main_db())
+    there, theirs = _people(_hold(manifest.MAIN_DB, "next"), "&immutable=1")      # 横に -wal を作らせない
+    numbers = {name: user_id for user_id, name in there.items() if name in theirs}
+    presser = here.get(actor, "") if here.get(actor) in ours else ""
+    again = []
     for path in (BORROWERS, PERMITS):
         raw = keystore.read_json(data_dir() / path)
-        for rows in raw.values():
-            for row in rows:
-                if "approved_by" in row:
-                    row["approved_by"] = after.get(names.get(row["approved_by"], ""), after.get(names.get(actor, ""), 0) if path == PERMITS else 0)
+        for row in (row for rows in raw.values() for row in rows if "approved_by" in row and row.get("state") != "pending"):
+            name = here.get(row["approved_by"] or 0, "")
+            row["approved_by"] = numbers.get(name, 0) if name in ours else 0
+            if path == PERMITS and not row["approved_by"] and presser and numbers:
+                owner = presser if presser in numbers else min(numbers, key=lambda each: numbers[each])
+                row.update(approved_by=numbers[owner], approved_at=time.time())
+                again.append({"id": str(row["id"]), "by": presser, "owner": owner})
         if raw:
             write_json(_hold(path, "next"), raw, indent=None, make_parents=True)
+    return again
 
 
 def arm() -> None:
@@ -191,14 +220,16 @@ def discard() -> None:
 
 
 # ---------------------------------------------------------------- 入れ替え（起動の最初。DB を開く前）
-def _entries() -> list[dict[str, Any]]:
-    """置く物・退ける物。写す物の行に当たる、いまある物と次の物の全部。"""
+def _entries(projects: bool) -> list[dict[str, Any]]:
+    """置く物・退ける物。写す物の行に当たる、いまある物と次の物の全部。プロジェクトの入っていない写しなら、この機械のプロジェクトには触らない。"""
     found: dict[str, dict[str, Any]] = {}
 
     def add(path: str, kind: str) -> None:
         found[path] = {"path": path, "db": kind == "db", "next": _hold(path, "next").exists()}
 
     for rule in manifest.RULES:
+        if not projects and rule.path in manifest.PROJECT_PATHS:
+            continue
         if rule.path == manifest.PROJECTS:
             for folder in (codedev_dir(), codedev_dir() / manifest.HOLD / "next"):
                 for child in sorted(folder.iterdir()) if folder.is_dir() else ():
@@ -277,7 +308,7 @@ def at_startup() -> None:
     try:
         if step in ("armed", "moving"):
             if step == "armed":
-                held = {**held, "step": "moving", "name": time.strftime("%Y%m%d-%H%M%S"), "entries": _entries()}
+                held = {**held, "step": "moving", "name": time.strftime("%Y%m%d-%H%M%S"), "entries": _entries(held.get("projects", True))}
                 _write(held)
             _forward(held)
             _write({**held, "step": "started"})
@@ -311,7 +342,36 @@ def started() -> None:
     kept.mkdir(parents=True, exist_ok=True, mode=0o700)
     write_json(kept / "kept.json", {"at": time.time(), "from": held.get("from"), "shared_until": held.get("shared_until")})
     _finish({"result": "done", "epoch": held["epoch"], "at": time.time(), "kept": held["name"]})
+    _record_again(held)
     _carry(held)
+    _carry_board(held)
+
+
+BOARD_OUTBOX = "board/outbox.sqlite3"
+
+
+def _carry_board(held: dict[str, Any]) -> None:
+    """この機械が控えの間に貯めた、掲示板の未送信を新しい送り箱へ足す。入れ替えは送り箱ごと置き換えるので、足さないと退けた箱に残ったまま届かない。
+
+    同じ uid は足さない。失敗しても先へ進む（退けた箱は消さないので、後からでも足せる）。"""
+    try:
+        from app.board import outbox
+
+        moved = outbox.adopt(_hold(BOARD_OUTBOX, "kept", held["name"]))
+        if moved:
+            logger.warning("控えの間に貯めた掲示板の未送信 %d 件を、新しい送り箱へ足しました", moved)
+    except Exception:  # noqa: BLE001
+        logger.exception("前の送り箱の未送信を足せませんでした")
+
+
+def _record_again(held: dict[str, Any]) -> None:
+    """押した人が改めて認めた許可を、新しい DB の監査に残す（入れ替える前の DB に書くと、退けた方に残って見えない）。"""
+    from app.audit import service as audit
+    from app.database import SessionLocal
+
+    for row in held.get("again") or []:
+        with SessionLocal() as db:
+            audit.record(db, "standby.permit.renewed", resource_type="standby", resource_id=row["id"], metadata={"by": row["by"], "owner": row["owner"], "from": held.get("from")})
 
 
 def _carry(held: dict[str, Any]) -> None:

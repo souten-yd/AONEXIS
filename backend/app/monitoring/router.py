@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 import psutil
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.config import get_config
@@ -75,6 +76,79 @@ def download_backup(
         raise HTTPException(status_code=500, detail="バックアップファイルが生成されませんでした")
     audit.record(db, "system.backup", user=user, resource_type="system", request=request)
     return FileResponse(archives[-1], filename=archives[-1].name, media_type="application/gzip")
+
+
+class BackupPhraseBody(BaseModel):
+    phrase: str | None = Field(default=None, max_length=200)
+
+
+def _backup_job(kind: str, title: str, work, user: User):  # noqa: ANN001
+    """Job にして流す（動いている event loop の上から呼ぶ）。"""
+    from app.database import backup
+    from app.jobs import service as jobs
+
+    async def run(job):  # noqa: ANN001
+        loop = asyncio.get_running_loop()
+        try:
+            return await asyncio.to_thread(work, lambda text, done, total: loop.call_soon_threadsafe(job.set_progress, text, done, total))
+        except backup.BackupError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    return {"job_id": jobs.create(kind, title, run, user.id).id}
+
+
+@router.get("/backups")
+def backup_status(user: User = Depends(require_permission("settings.manage"))):
+    """外付けへの、暗号化したバックアップの様子（database/backup.py）。"""
+    from app.database import backup
+
+    return backup.status()
+
+
+@router.post("/backups/phrase")
+def backup_set_phrase(body: BackupPhraseBody, request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    """合言葉を決めて始める。空なら、こちらで作る。合言葉は、この答えの 1 回だけ返す（保存しない）。"""
+    from app.audit import service as audit
+    from app.database import backup
+
+    try:
+        phrase = backup.set_phrase(body.phrase)
+    except backup.BackupError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    audit.record(db, "system.backup.phrase", user=user, resource_type="system", request=request)
+    return {"phrase": phrase, **backup.status()}
+
+
+@router.delete("/backups")
+def backup_disable(request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    from app.audit import service as audit
+    from app.database import backup
+
+    backup.disable()
+    audit.record(db, "system.backup.disable", user=user, resource_type="system", request=request)
+    return backup.status()
+
+
+@router.post("/backups/run", status_code=202)
+async def backup_run(request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    from app.audit import service as audit
+    from app.database import backup
+
+    if not backup.settings()["key"]:
+        raise HTTPException(status_code=409, detail="バックアップの合言葉が決まっていません")
+    audit.record(db, "system.backup.run", user=user, resource_type="system", request=request)
+    return _backup_job("system.backup", "外付けへのバックアップ", backup.run, user)
+
+
+@router.post("/backups/drill", status_code=202)
+async def backup_drill(request: Request, user: User = Depends(require_permission("settings.manage")), db=Depends(get_db)):
+    from app.audit import service as audit
+    from app.database import backup
+
+    if not backup.settings()["key"]:
+        raise HTTPException(status_code=409, detail="バックアップの合言葉が決まっていません")
+    audit.record(db, "system.backup.drill", user=user, resource_type="system", request=request)
+    return _backup_job("system.backup.drill", "バックアップの戻す練習", backup.drill, user)
 
 
 @router.get("/self-status")
@@ -315,22 +389,9 @@ def metrics_history(
         samples = []
         # 先に写しを取る（測定の側が同時に足すので、そのまま回すと「deque mutated」で落ちることがある）。新しい方から見て、期間を出たら止める。
         for s in reversed(list(collector.history)):
-            if datetime.fromisoformat(s["timestamp"]).timestamp() < cutoff:
+            if datetime.fromisoformat(s.timestamp).timestamp() < cutoff:
                 break
-            samples.append(
-                {
-                    "timestamp": s["timestamp"],
-                    "cpu_percent": s["cpu"]["percent"],
-                    "memory_percent": s["memory"]["percent"],
-                    "gpu_percent": (s.get("gpu") or {}).get("utilization_percent"),
-                    "vram_percent": _vram_pct(s),
-                    "net_rx_bps": s["io"]["net_rx_bps"],
-                    "net_tx_bps": s["io"]["net_tx_bps"],
-                    # 残している平均には無い 2 つ（ホームの「流れ」が、開いた直後の線に使う）
-                    "disk_bps": s["io"].get("disk_read_bps", 0) + s["io"].get("disk_write_bps", 0),
-                    "power_watts": _power_watts(s),
-                }
-            )
+            samples.append(s._asdict())
         samples.reverse()
         # モバイル向けに最大 600 点へ間引き
         step = max(1, (len(samples) + 599) // 600)
@@ -367,21 +428,6 @@ def _stored(db, model, since: datetime, until: datetime | None = None) -> list[d
         }
         for r in db.execute(query).scalars()
     ]
-
-
-def _power_watts(s: dict) -> float | None:
-    """電源の出力の実測。読めないときは見積り。"""
-    power = s.get("power") or {}
-    if power.get("available") and power.get("output_power_w") is not None:
-        return power["output_power_w"]
-    return power.get("total_watts_estimated")
-
-
-def _vram_pct(s: dict) -> float | None:
-    gpu = s.get("gpu")
-    if gpu and gpu.get("vram_used_bytes") is not None and gpu.get("vram_total_bytes"):
-        return gpu["vram_used_bytes"] / gpu["vram_total_bytes"] * 100
-    return None
 
 
 @router.websocket("/metrics/stream")

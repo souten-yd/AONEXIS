@@ -242,6 +242,7 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
   { label: "モデルの保存場所・載せ替え・VRAM マージン", face: "models", anchor: "[data-testid='llm-common']", expert: true, was: "Models › LLM 共通設定", keywords: ["保存場所", "載せ替え", "VRAM マージン", "同時にロード", "排他"] },
   { label: "この機械の GPU をアドオンへ譲る（画像・音楽の生成）", face: "models", anchor: "[data-testid='llm-common']", was: "Add-on への GPU の譲り方・Models › LLM 共通設定", keywords: ["譲り方", "MediaForge", "SonicForge", "貸す"] },
   { label: "別の機械を登録する", face: "nodes", anchor: "[data-testid='inference-nodes']", was: "推論の機械", keywords: ["推論の機械", "ノード", "Mac mini", "ゲーム用 PC", "SteamOS", "Tailscale", "WireGuard", "宛先", "証明書のピン", "6 桁", "ペアリング", "つなぐ"] },
+  { label: "この機械を、ほかの AONEXIS につながせる（6 桁の番号を出す）", face: "nodes", anchor: "[data-testid='link-offer']", keywords: ["つなぐ", "6 桁", "ペアリング", "司令塔", "推論 PC", "接続"] },
   { label: "別の機械を起こす・眠らせる・電源を切る（Wake-on-LAN・使っていないとき）", face: "nodes", anchor: "[data-node-power]", expert: true,
     keywords: ["電源", "シャットダウン", "サスペンド", "スリープ", "寝かせる", "再起動", "WOL", "Wake on LAN", "起こし方", "自動で止める", "SwitchBot", "家のハブ", "推論 PC", "ゲーム用 PC"] },
   { label: "機械の状態・この機械の名前", face: "nodes", anchor: "[data-testid='machine-ledger']", was: "計算の場所 › 用途ごとの割り当て", keywords: ["台帳", "枠", "応答", "名前"] },
@@ -311,6 +312,8 @@ export const SETTINGS_ITEMS: SettingsItem[] = [
 
   // 更新と管理
   { label: "本体の更新・バックアップ", face: "system", keywords: ["アップデート", "リリース", "復元"] },
+  { label: "外付けディスクへの毎日のバックアップ", face: "system", anchor: "[data-testid='external-backup']", allowed: manage, keywords: ["外付け", "SSD", "暗号化", "合言葉", "写し", "停電", "復元"] },
+  { label: "開ける名前", face: "system", anchor: "[data-testid='known-hosts']", allowed: manage, keywords: ["ドメイン", "Host", "public_url", "https", "中継", "この名前では開けません"] },
   { label: "監査ログ", face: "system", expert: true, keywords: ["ログ", "だれが"] },
   { label: "ユーザーの追加・ロール・権限", face: "users", was: "この PC の管理 › ユーザーと権限", keywords: ["管理者", "ロール"] },
 ];

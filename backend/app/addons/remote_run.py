@@ -2,11 +2,19 @@
 
 起こす → 資料を送る → 始める → 様子を待つ → 受け取る。頼んだ側の Job には段を出し続け、取り消しは貸す側へも伝える。
 受け取りに失敗しても、できあがった仕事は失敗にしない（理由を Job に残して控えておき、次に相手が起きたとき・開いたときに取り直す）。
+
+相手がゲーム・配信を始めて止まったら（docs/design-power-and-handover.md 4.2）: 同じ Add-on を貸してくれる別の機械があれば、そこで最初からやり直す。
+無ければ、始めていた仕事は「ゲームが終わるのを待っています」として待ち、終わったら同じ機械で最初からやり直す。どちらも 1 回だけ。
+待つのは、様子を出せる Job がある頼みだけ。無い頼み（ワークフロー・委任・CLI）は待たずに、理由と「ゲームが終わってから」を返す。
+やり直すのは頼んだ側（ここ）だけで、貸す側は止まった仕事を自分からは再開しない。印（key）は回ごとに新しいので、同じ回が 2 度動くことは無い。
 """
 from __future__ import annotations
 
 import asyncio
+import collections
 import contextlib
+import functools
+import io
 import itertools
 import json
 import logging
@@ -40,6 +48,10 @@ RETRY_EVERY_S = 300.0          # 受け取れなかった物を、相手が起�
 RETRY_MAX_S = 6 * 3600.0
 KEEP_WAITING_S = 3 * 86400     # 貸す側の渡す箱と同じ長さ
 MAX_WAITING = 200
+HANDOVERS = 1                  # 相手のゲームで止まった仕事を、やり直す回数
+YIELD_WAIT_S = 6 * 3600.0      # ゲームが終わるのを待つ上限
+YIELD_POLL_S = 15.0
+CUT_SHORT = frozenset({"interrupted", "lender_lost", "lender_unreachable"})      # 相手が落ちた・切れた（ゲームで落とされたのかは、機械の様子で見分ける）
 FINISHED = frozenset({"succeeded", "failed", "canceled"})
 PHASES = {"waiting_resource": "GPU の順番を待っています", "starting": "準備しています", "generating": "作っています",
           "postprocess": "仕上げています", "validate": "確かめています", "package": "まとめています"}
@@ -73,6 +85,11 @@ class _Watch:
         self.local_only = bool(self.job is not None and self.job.local_only)
         self._shown: tuple[Any, ...] = ("始めています",)
 
+    @property
+    def shows(self) -> bool:
+        """待っている様子を、人が見る Job に出せるか。"""
+        return self.job is not None and self._writes
+
     def key(self) -> str:
         """同じ頼みを 2 度始めないための印（借りる側の Job と通し番号）。"""
         return f"{self.job_id or uuid.uuid4().hex}:{next(_serial)}"
@@ -100,24 +117,64 @@ class _Watch:
 
 # ---- 渡す資料 ----
 
-def _load_grants(addon_id: str, refs: list[str], *, subject: str, actor_user_id: int | None,
-                 grant_ids: tuple[str, ...] | None) -> dict[str, dict[str, Any]]:
-    """入力の中の grant。持ち主・期限・Add-on の確かめは、Add-on が自分で読むときと同じ（grants.load）。"""
-    capabilities = frozenset(registry.status(addon_id)["granted_capabilities"])
-    principal = RuntimePrincipal(addon_id=addon_id, subject=subject, actor_user_id=actor_user_id,
-                                 grant_ids=frozenset(grant_ids) if grant_ids is not None else None,
-                                 expires_at=int(time.time()) + 60, granted_capabilities=capabilities, active=True)
-    found = {}
-    for ref in refs:
-        try:
-            value = grants.load(ref, principal)
+class _Papers:
+    """渡す資料と書き出し先。頼みの始めに確かめて開き、その仕事が終わるまで持つ。
+
+    相手のゲームが終わるのを待つと（最長 YIELD_WAIT_S）、資料の期限（1 時間。委任は 10 分・預かり物は 30 分）が先に切れ、やり直しが必ず失敗する。
+    期限を延ばすのではなく、期限のうちに読んだ物を、同じ仕事の中でだけ使い直す。やり直しのたびに、期限のほかは全部確かめ直す:
+    Add-on が有効で権限があること・持ち主・（預かり物なら）Job・選んだときのままのファイルであること。"""
+
+    def __init__(self, addon_id: str, refs: list[str], *, subject: str, actor_user_id: int | None, grant_ids: tuple[str, ...] | None) -> None:
+        self._addon_id, self._refs, self._subject, self._actor = addon_id, refs, subject, actor_user_id
+        self._grant_ids = frozenset(grant_ids) if grant_ids is not None else None
+        self._held: dict[str, dict[str, Any]] = {}
+        self._open: dict[str, tuple[io.FileIO, int, str]] = {}
+        self._again = False                    # やり直しか
+
+    def check(self) -> dict[str, dict[str, Any]]:
+        """入力の中の grant。確かめは、Add-on が自分で読むときと同じ（grants.load）。2 回目からは、始めに読んだ物を期限のほかだけ確かめ直す。"""
+        row = registry.status(self._addon_id)
+        if self._again and not row["enabled"]:
+            raise RemoteError("addon_disabled", "待っている間に、この拡張機能が無効になりました", 409)
+        capabilities = frozenset(row["granted_capabilities"])
+        principal = RuntimePrincipal(addon_id=self._addon_id, subject=self._subject, actor_user_id=self._actor, grant_ids=self._grant_ids,
+                                     expires_at=int(time.time()) + 60, granted_capabilities=capabilities, active=True)
+        for ref in self._refs:
+            try:
+                value = self._held.get(ref)
+                if value is None:
+                    value = grants.load(ref, principal)
+                else:
+                    grants.check_holder(value, principal)
+                if not (ref in self._open and value.get("staged")):        # 開いてある預かり物は、期限の掃除で名前が消えていてもよい（中身は変えられない）
+                    grants.resolved_grant(value)
+            except grants.GrantError as exc:
+                raise RemoteError("grant_unavailable", f"渡す資料を読めません: {exc}", 403) from exc
+            if ("files.pick" if value["kind"] == "read" else "files.export") not in capabilities:
+                raise RemoteError("capability_not_granted", "この Add-on は、ファイルの受け渡しを宣言していません", 403)
+            self._held[ref] = value
+        self._again = True
+        return dict(self._held)
+
+    def open(self, ref: str) -> tuple[int, int, str]:
+        """資料を開く（選んだ後に差し替えられていないこと）。(fd, 大きさ, SHA-256)。2 回目からは、開いてある物を返す。"""
+        value = self._held[ref]
+        if ref not in self._open:
+            path = grants.resolved_grant(value)
+            stream = io.FileIO(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))       # 途中で取り消されて誰も閉じなくても、捨てられたときに閉じる
+            info = os.fstat(stream.fileno())
+            if (info.st_dev, info.st_ino) != (value["device"], value["inode"]):
+                raise grants.GrantError("grant対象が選択後に変更されました")
+            self._open[ref] = stream, info.st_size, grants.file_sha256(path)
+        elif not value.get("staged"):
             grants.resolved_grant(value)
-        except grants.GrantError as exc:
-            raise RemoteError("grant_unavailable", f"渡す資料を読めません: {exc}", 403) from exc
-        if ("files.pick" if value["kind"] == "read" else "files.export") not in capabilities:
-            raise RemoteError("capability_not_granted", "この Add-on は、ファイルの受け渡しを宣言していません", 403)
-        found[ref] = value
-    return found
+        stream, size, digest = self._open[ref]
+        return stream.fileno(), size, digest
+
+    def close(self) -> None:
+        for stream, _size, _digest in self._open.values():
+            stream.close()
+        self._open.clear()
 
 
 async def _guard(node: dict, payload: dict[str, Any], local_only: bool, sends_files: bool) -> None:
@@ -141,52 +198,57 @@ async def _guard(node: dict, payload: dict[str, Any], local_only: bool, sends_fi
         raise RemoteError("protected_content", content_guard.REFUSAL, 403)
 
 
-def _open_grant(value: dict[str, Any]) -> tuple[int, int, str]:
-    """grant の中身を開く（選んだ後に差し替えられていないこと）。(fd, 大きさ, SHA-256)。"""
-    path = grants.resolved_grant(value)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(fd)
-        if (info.st_dev, info.st_ino) != (value["device"], value["inode"]):
-            raise grants.GrantError("grant対象が選択後に変更されました")
-        return fd, info.st_size, grants.file_sha256(path)
-    except BaseException:
-        os.close(fd)
-        raise
-
-
-async def _send(link: Link, value: dict[str, Any], watch: _Watch) -> str:
+async def _send(link: Link, papers: _Papers, ref: str, name: str, watch: _Watch) -> str:
     """資料を 1 つ渡す。4 MiB ずつ、切れたら続きから。貸す側に同じ中身があれば送らない。"""
     try:
-        fd, size, digest = await asyncio.to_thread(_open_grant, value)
+        fd, size, digest = await asyncio.to_thread(papers.open, ref)
     except (OSError, grants.GrantError) as exc:
         raise RemoteError("grant_unavailable", f"渡す資料を読めません: {exc}", 403) from exc
-    try:
-        return await upload(link, fd, str(value["name"]), size, digest, watch.say)
-    finally:
-        os.close(fd)
+    return await upload(link, fd, name, size, digest, watch.say)
 
 
-async def upload(link: Link, fd: int, name: str, size: int, digest: str, say: Callable[..., None]) -> str:
-    """開いたファイルを 1 つ送り、upload の id を返す（Nexarch のチームの束も同じ道で送る。commander/remote_teams.py）。"""
+async def upload(link: Link, source: int | Callable[[int, int], bytes], name: str, size: int, digest: str, say: Callable[..., None]) -> str:
+    """開いたファイル（か、長さと位置を渡すと中身を返す物）を 1 つ送り、upload の id を返す（Nexarch のチームの束も同じ道で送る。commander/remote_teams.py）。"""
+    read = functools.partial(os.pread, source) if isinstance(source, int) else source
     answer = await link.patiently("POST", "/uploads", json={"name": name, "size": size, "sha256": digest}, say=say)
     upload_id, received, stuck = opaque(answer.get("upload_id")), _count(answer.get("received")), 0
-    while received < size:
-        say("資料を送っています", received, size)
-        chunk = await asyncio.to_thread(os.pread, fd, min(CHUNK, size - received), received)
-        if not chunk:
-            raise RemoteError("grant_unavailable", "渡す資料が、送っている間に変わりました", 409)
-        before = received
+    ahead = min(_count(answer.get("ahead") or 1), 8)          # 返事を待たずに送ってよい数（貸す側が決める。古い版は 1 つずつ）
+    flying: collections.deque[tuple[int, asyncio.Task[int]]] = collections.deque()
+
+    async def put(offset: int, chunk: bytes) -> int:
         try:
-            answer = await link.patiently("PUT", f"/uploads/{upload_id}", params={"offset": received}, content=chunk, say=say)
-            received = _count(answer.get("received"))
+            answer = await link.patiently("PUT", f"/uploads/{upload_id}", params={"offset": offset}, content=chunk, say=say)
         except RemoteError as exc:
             if exc.code != "upload_offset":
                 raise
-            received = _count(exc.data.get("received"))       # 届いていたのに返事だけ失われた。貸す側の長さから続ける
-        stuck = 0 if received > before else stuck + 1
-        if stuck > 3 or received > size:
-            raise RemoteError("upload_failed", f"{link.name} へ資料を送れませんでした")
+            answer = exc.data                                 # 届いていたのに返事だけ失われた。貸す側の長さから続ける
+        return _count(answer.get("received"))
+
+    sent = received
+    try:
+        while received < size:
+            say("資料を送っています", received, size)
+            while sent < size and len(flying) < ahead:
+                chunk = await asyncio.to_thread(read, min(CHUNK, size - sent), sent)
+                if not chunk:
+                    raise RemoteError("grant_unavailable", "渡す資料が、送っている間に変わりました", 409)
+                flying.append((sent + len(chunk), asyncio.create_task(put(sent, chunk))))
+                sent += len(chunk)
+            before, (end, first) = received, flying.popleft()
+            received = await first
+            if received < end:                                # 途中が抜けた。先に送った分も捨て、貸す側の長さから送り直す
+                await asyncio.gather(*(task for _, task in flying), return_exceptions=True)
+                flying.clear()
+                ahead = 1
+            if not flying:
+                sent = received
+            stuck = 0 if received > before else stuck + 1
+            if stuck > 3 or received > size:
+                raise RemoteError("upload_failed", f"{link.name} へ資料を送れませんでした")
+    finally:
+        for _, task in flying:
+            task.cancel()
+        await asyncio.gather(*(task for _, task in flying), return_exceptions=True)
     return upload_id
 
 
@@ -264,14 +326,89 @@ async def _ticking(work: Awaitable[Any], tick: Callable[[], None]) -> Any:
 
 async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], refs: list[str], *,
                  subject: str, actor_user_id: int | None, grant_ids: tuple[str, ...] | None, local_only: bool) -> dict[str, Any]:
-    """借りている Add-on を 1 回動かし、答え（Add-on の答えのまま）を返す。refs は payload の中の grant の id。"""
+    """借りている Add-on を動かし、答えを返す。相手がゲーム・配信で止まったときだけ、別の機械か、ゲームの後の同じ機械で、最初からやり直す。"""
+    papers = _Papers(addon_id, refs, subject=subject, actor_user_id=actor_user_id, grant_ids=grant_ids)
+    try:
+        return await _until_done(machine, kind, addon_id, contribution_id, payload, papers, subject=subject, actor_user_id=actor_user_id, local_only=local_only)
+    finally:
+        papers.close()
+
+
+async def _until_done(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], papers: _Papers, *,
+                      subject: str, actor_user_id: int | None, local_only: bool) -> dict[str, Any]:
+    tried = [machine]
+    while True:
+        try:
+            return await _invoke(tried[-1], kind, addon_id, contribution_id, payload, papers, subject=subject, actor_user_id=actor_user_id,
+                                 local_only=local_only)
+        except RemoteError as exc:
+            if len(tried) > HANDOVERS or not (reason := await _yielded(tried[-1], exc)):
+                raise
+            node = await remote.lender(tried[-1])
+            watch = _Watch(subject, str(node["name"]))
+            said = "ゲーム" if reason == "gaming" else "配信"
+            if other := await _other_lender(addon_id, tried, local_only or watch.local_only):
+                watch.log(f"{node['name']} で{said}が始まったので、{other['name']} で最初からやり直します", "handed_over")
+                tried.append(other["id"])
+            elif exc.data.get("started") and not watch.shows:
+                # 待っている様子を出せる Job が無い（ワークフロー・コマンド・委任・CLI）。黙って何時間も待たせず、理由と、いつやり直せるかを返す
+                raise RemoteError("lender_busy", f"{node['name']} で{said}が始まったので、途中で止めました。同じ拡張機能を貸してくれる機械がほかに無いので、"
+                                  f"{said}が終わってから、もう一度頼んでください（終わったかは、設定の「別の機械」で分かります）", 503,
+                                  data={**exc.data, "reason": reason, "retry": "after_game"}) from exc
+            elif exc.data.get("started"):
+                watch.log(f"{node['name']} で{said}が始まりました。終わるのを待って、最初からやり直します", "waiting_game")
+                await _until_free(node, watch, said, exc)
+                tried.append(tried[-1])
+            else:
+                raise
+
+
+async def _yielded(machine: str, exc: RemoteError) -> str:
+    """相手がゲーム・配信に明け渡したための失敗か（gaming・streaming。違えば空）。"""
+    if exc.code == "lender_busy":
+        return str(exc.data.get("reason") or "") if exc.data.get("reason") in remote.PLAYING else ""
+    if exc.code not in CUT_SHORT or (node := nodes.get(machine)) is None:
+        return ""
+    await nodes.probe(node)
+    state = nodes.state(machine)
+    return state.busy_reason if state.busy and state.busy_reason in remote.PLAYING else ""
+
+
+async def _other_lender(addon_id: str, tried: list[str], local_only: bool) -> dict[str, Any] | None:
+    """同じ Add-on を貸してくれる、まだ試していない別の機械（仕事の配り方の候補と同じ見方。起きている機械が先）。"""
+    from app.placement import choose, machines as places
+    from app.placement.store import Setting
+
+    rows = await places.listing()
+    refused = choose.choose(rows, [choose.Task()], Setting(), kind=f"addon:{addon_id}", local_only=local_only).refused
+    able = [row for row in rows if not row["here"] and row["id"] not in tried and row["id"] not in refused and (row["awake"] or row["wakeable"])]
+    return min(able, key=lambda row: not row["awake"], default=None)
+
+
+async def _until_free(node: dict, watch: _Watch, said: str, why: RemoteError) -> None:
+    """相手のゲーム・配信が終わるまで待つ（Job を取り消せば、すぐ止まる）。上限を過ぎたら、元の失敗で終わる。"""
+    deadline = time.monotonic() + YIELD_WAIT_S
+    while True:
+        watch.say(f"{said}が終わるのを待っています")
+        await asyncio.sleep(YIELD_POLL_S)
+        await nodes.probe(node)
+        state = nodes.state(node["id"])
+        if state.healthy and not state.busy:
+            return
+        if time.monotonic() >= deadline:
+            raise why
+
+
+async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], papers: _Papers, *,
+                  subject: str, actor_user_id: int | None, local_only: bool) -> dict[str, Any]:
+    """借りている Add-on を 1 回動かし、答え（Add-on の答えのまま）を返す。papers は payload の中の grant。"""
     if kind not in KINDS:
         raise RemoteError("contribution_unavailable", "この操作は、ほかの機械の Add-on では使えません", 409)
     node = await remote.lender(machine)
     if payload.get("context", {}).get("type", "file") != "file":
         raise RemoteError("invalid_context", f"{node['name']} の Add-on には、この機械の project・workflow・job を渡せません", 422)
     watch = _Watch(subject, str(node["name"]))
-    held = await asyncio.to_thread(_load_grants, addon_id, refs, subject=subject, actor_user_id=actor_user_id, grant_ids=grant_ids)
+    held = await asyncio.to_thread(papers.check)
     local_only = (local_only or watch.local_only or offline.in_confidential_scope()
                   or any(value.get("local_only") for value in held.values()))
     reads = {ref: value for ref, value in held.items() if value["kind"] == "read"}
@@ -282,7 +419,7 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
 
         async def work() -> dict[str, Any]:
             await remote.ready(link, watch.say)
-            uploads = {ref: await _send(link, value, watch) for ref, value in reads.items()}
+            uploads = {ref: await _send(link, papers, ref, str(value["name"]), watch) for ref, value in reads.items()}
             await run.start({"addon": addon_id, "kind": kind, "contribution": contribution_id, "payload": payload, "key": watch.key(),
                              "uploads": uploads, "exports": list(exports), "local_only": local_only})
             view = await run.follow()
@@ -296,9 +433,11 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
 
         try:
             view = await _ticking(work(), tick)
-        except BaseException:
+        except BaseException as exc:
             # 取り消し・通信切れ・こちらの失敗のどれでも、貸す側で走り続けさせない。伝わるまでは待たせすぎない
             await asyncio.wait({_spawn(run.cancel())}, timeout=CANCEL_WAIT_S)
+            if isinstance(exc, RemoteError) and run.body is not None:
+                exc.data = {**exc.data, "started": True}
             raise
     if view["state"] == "succeeded" and isinstance(view.get("output"), dict):
         return view["output"]
@@ -310,7 +449,7 @@ async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, p
     if failure.get("message"):
         watch.log(f"{node['name']}: {str(failure['message'])[:200]}", code)
     said = {"canceled": f"{node['name']} の側で取り消されました", "interrupted": f"{node['name']} の AONEXIS が再起動したため中断しました"}.get(code)
-    raise RemoteError(code, said or f"拡張機能の実行に失敗しました（{code}）", data={"status": view["state"]}, upstream_job_id=view.get("job_id"))
+    raise RemoteError(code, said or f"拡張機能の実行に失敗しました（{code}）", data={"status": view["state"], "started": True}, upstream_job_id=view.get("job_id"))
 
 
 # ---- 受け取り ----
@@ -435,7 +574,7 @@ async def download(link: Link, path: str, part: Path, size: int) -> None:
     """part の続きから size まで読む。切れたら、最後に進んでから RECONNECT_S までつなぎ直す。"""
     fd = await asyncio.to_thread(os.open, part, os.O_WRONLY | os.O_CREAT | os.O_NOFOLLOW, 0o600)
     try:
-        offset, moved, delay = os.fstat(fd).st_size, time.monotonic(), remote.RETRY_S
+        offset, line = os.fstat(fd).st_size, remote.Reconnect(link)
         if offset > size:
             offset = 0
         while offset < size:
@@ -446,16 +585,14 @@ async def download(link: Link, path: str, part: Path, size: int) -> None:
                         offset = 0             # Range が効かなかった。初めから
                     elif not response.headers.get("content-range", "").startswith(f"bytes {offset}-"):
                         raise RemoteError("lender_invalid_response", "続きの位置が違います")
-                    async for chunk in response.aiter_bytes(1024 * 1024):
+                    async for chunk in response.aiter_raw(1024 * 1024):          # 圧縮は開かない（Link.fetch も断る）
                         if offset + len(chunk) > size:
                             raise RemoteError("lender_invalid_response", "受け取る物が、知らされた大きさより大きいです")
                         await asyncio.to_thread(os.pwrite, fd, chunk, offset)
-                        offset, moved, delay = offset + len(chunk), time.monotonic(), remote.RETRY_S
+                        offset += len(chunk)
+                        line.moved()
             except httpx.HTTPError as exc:
-                if time.monotonic() - moved >= (link.reconnect_s or remote.RECONNECT_S):
-                    raise RemoteError("lender_lost", f"{link.name} との通信が切れたまま戻りません") from exc
-                await asyncio.sleep(delay)
-                delay = min(delay * 2, 5.0)
+                await line.again(exc)
             else:
                 if offset < size:
                     raise RemoteError("lender_invalid_response", "受け取った物が、知らされた大きさより小さいです")

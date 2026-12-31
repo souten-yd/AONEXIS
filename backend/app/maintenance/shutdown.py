@@ -29,7 +29,19 @@ logger = logging.getLogger("control_deck.shutdown")
 EXIT_GUARD_SECONDS = 25.0
 
 _event = threading.Event()
+_signaled = threading.Event()
 _generation = 0
+
+
+def signaled() -> None:
+    """停止の合図（SIGTERM など）が届いた印を立てる（signal_origin の見張り）。終了の印（begin）は、uvicorn が接続を閉じ終えた後の
+    lifespan の後始末で立つので、それまでの間に失敗した仕事を「停止のため」と見分けるために、先にこれを立てる。"""
+    _signaled.set()
+
+
+def is_stopping() -> bool:
+    """停止の合図が届いたか、終了を始めたか。この間の失敗は、仕事そのものの失敗でなく、止まるための中断として扱う。"""
+    return _signaled.is_set() or _event.is_set()
 
 
 def begin() -> None:
@@ -42,6 +54,7 @@ def reset() -> None:
     global _generation
     _generation += 1   # 前の見張りを無効にする
     _event.clear()
+    _signaled.clear()
 
 
 def is_shutting_down() -> bool:

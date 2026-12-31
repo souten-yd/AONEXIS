@@ -184,7 +184,7 @@ def test_smtp_lan_host_needs_the_admin_allow_list(monkeypatch):
     from app.web_collector import egress
 
     seen = []
-    monkeypatch.setattr(egress, "configured_lan_policy", lambda: egress.lan_policy(["192.168.68.10"]))
+    monkeypatch.setattr(egress, "configured_lan_policy", lambda: egress.lan_policy(["192.168.1.10"]))
 
     def fake_connect(self, host, port, timeout):
         seen.append((host, port))
@@ -193,10 +193,10 @@ def test_smtp_lan_host_needs_the_admin_allow_list(monkeypatch):
     monkeypatch.setattr(notify.smtplib.SMTP, "_get_socket", fake_connect)
     # 許可した LAN の宛先は検査を通り、固定したアドレスへ接続しようとする（ここで OSError で止める）
     with pytest.raises(OSError):
-        notify._send_email(_email_settings("192.168.68.10"), "t", "m")
-    assert seen == [("192.168.68.10", 587)]
+        notify._send_email(_email_settings("192.168.1.10"), "t", "m")
+    assert seen == [("192.168.1.10", 587)]
     with pytest.raises(egress.EgressRejected):
-        notify._send_email(_email_settings("192.168.68.11"), "t", "m")
+        notify._send_email(_email_settings("192.168.1.11"), "t", "m")
 
 
 def test_smtp_ports_are_limited(monkeypatch):

@@ -19,7 +19,7 @@ from app.database import SessionLocal, get_db
 from app.models import User
 from app.security.deps import authenticate_websocket, require_permission
 from app.terminals import attachments
-from app.terminals.manager import HISTORY_LINES, SessionLockedError, manager, tmux_available
+from app.terminals.manager import HISTORY_LINES, SessionLockedError, SessionStateError, manager, tmux_available
 from app.terminals.stream import JournalEntry, TerminalClientStream, TerminalStreamRegistry
 
 logger = logging.getLogger("control_deck.terminals")
@@ -195,6 +195,10 @@ async def terminal_ws(
         if engine == "v2":
             await websocket.close(code=4404)
             return
+    except SessionStateError as exc:      # 読めないだけで、終わったとは限らない。画面はつなぎ直しを続ける
+        logger.warning("terminal state unavailable: %s", exc)
+        await websocket.close(code=4500)
+        return
     else:
         expected_engine = "v2-lab" if engine == "v2" else "v1"
         if stored_engine != expected_engine:

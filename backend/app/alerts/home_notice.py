@@ -155,6 +155,13 @@ def _collect(db: Session, user: User | None, can, app_states: list[dict] | None 
             items.extend(watch.notices())
         except Exception:  # noqa: BLE001
             logger.debug("スキルの検知を読めません", exc_info=True)
+        # 掲示板（Noesis）へ届いていない・断られた書き込み（届けば消える。新しい画面は足さない）
+        try:
+            from app.board import outbox as board_outbox
+
+            items.extend(board_outbox.notices())
+        except Exception:  # noqa: BLE001
+            logger.debug("掲示板の送り箱を読めません", exc_info=True)
         # 7) 拡張機能の異常（健康確認で治れば消える）
         try:
             from app.addons import health

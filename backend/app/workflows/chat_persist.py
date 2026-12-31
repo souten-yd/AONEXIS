@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import re
@@ -1520,7 +1521,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
         raise RuntimeError(_offline.OPENCODE_REFUSAL)   # 秘密の会話は OpenCode へ流さない（送信時にも断る）
     thinking_mode = str(params.get("thinking") or "")
     max_output_tokens = int(params["max_output_tokens"])
-    from app.models_mgmt.runtime_provider import RuntimeChatRequest, ToolsUnsupported, provider_for_base_url
+    from app.models_mgmt.runtime_provider import RuntimeChatRequest, RuntimeProviderError, ToolsUnsupported, provider_for_base_url
     from app.workflows import assistant_image_sources, chat_tools
     think_spec = resolve_think(base_url, model, thinking_mode or None)
     think = think_spec.chat_thinking
@@ -1806,9 +1807,13 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                                                         params.get("code_project_path", ""))
             from app.integrations.opencode import provider as opencode_provider
             from app.models_mgmt import local_llm
-            from app.integrations.opencode import model_choice
+            from app.integrations.opencode import model_choice, project_model
             from app.security import caller_tier
 
+            if params.get("model_explicit") and not automatic_handoff:
+                # 次にこのプロジェクトで会話を始めるときの、初めのモデル（覚えられなくても、頼みは続ける）
+                with contextlib.suppress(OSError):
+                    await asyncio.to_thread(project_model.remember, project, str(params.get("chat_model") or params.get("model") or ""))
             # LLM（llama.cpp 等）は ondemand の仕組みを通らないので、先に起こしておく
             settings = await asyncio.to_thread(opencode_provider.get_settings)
             await on_status({"phase": "loading", "detail": "モデルを準備しています"})
@@ -2504,6 +2509,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
             # 調べ方の指示と今の日時（天気などで今日がいつか分からず過去を調べるのを防ぐ）。最初の system の直後に置く
             head = 1 if messages and messages[0].get("role") == "system" else 0
             messages = [*messages[:head], {"role": "system", "content": research_tools.guidance()}, *messages[head:]]
+        handed_over = False
         while True:
             tool_defs = ([chat_tools.TOOL_SEARCH_MATERIALS] if material_tool is not None else []) + (
                 [chat_tools.TOOL_SEARCH_KNOWLEDGE] if knowledge_tool is not None else []) + (
@@ -2519,6 +2525,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 messages = chat_tools.flatten_for_final(messages)
             calls: list[dict] = []
             round_content = ""
+            kept = (len(buf["content"]), len(buf["thinking"]))
             try:
                 guarded_payload = bool(selected_attachment_ids or historical_materials or knowledge_tool is not None)
                 with _offline.external_guard(check_dialog_state if guarded_payload else None):
@@ -2528,6 +2535,18 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                             calls = chunk.tool_calls
                         elif chunk.type == "content":
                             round_content += chunk.content
+            except RuntimeProviderError as exc:
+                # 返事を作っていた別の機械が、途中で止まった（ゲームが始まった・切れた）。その機械は振り分けからもう外れているので、
+                # この 1 回分だけを捨てて、同じ問いをもう一度流す（ほかの機械か、この機械が答える）。済ませた道具は、やり直さない。1 回だけ
+                # この機械がメモリ不足で、使用中のモデルを降ろしたとき（resources/pressure の危険の段）も同じ: 起きている機械があればそこが答える
+                from app.resources import pressure
+
+                if handed_over or ((exc.upstream or {}).get("code") != "node_aborted" and not pressure.just_cut()):
+                    raise
+                handed_over = True
+                buf["content"], buf["thinking"] = buf["content"][:kept[0]], buf["thinking"][:kept[1]]
+                job.log("rewind", content=buf["content"], thinking=buf["thinking"])
+                continue
             except ToolsUnsupported:
                 # このモデル・runtime は道具を受け付けない。覚えて、従来の言い方の判定で探して道具なしで続ける
                 chat_tools.mark_unsupported(base_url, model)
@@ -3642,7 +3661,8 @@ async def _start_job(db: Session, conv_id: str, body: SendBody, owner_user_id: i
     # assistant メッセージに job_id を紐付け（再接続時に購読を再開できる）
     db.query(ChatMessage).filter(ChatMessage.id == assistant_id).update({"job_id": job.id})
     db.commit()
-    return {"user_message_id": user_message_id, "assistant_message_id": assistant_id, "job_id": job.id, "status": "generating"}
+    return {"user_message_id": user_message_id, "assistant_message_id": assistant_id, "job_id": job.id, "status": "generating",
+            **({"code_project": body.code_project} if body.mode == "code" and body.code_project else {})}      # 名前を付けずに頼んだときの、自動で作った作業場所
 
 
 async def _remember_turn(conv_id: str, assistant_id: str, user_id: int | None, user_text: str, params: dict) -> None:
@@ -3815,7 +3835,9 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 cursor = next_cursor
                 continue
             for ev in events:
-                if ev.get("message") == "delta":
+                if ev.get("message") == "rewind":   # 途中まで出した 1 回分を捨てた（別の機械で作り直す）。画面の文を、残す所までに置き換える
+                    await websocket.send_text(json.dumps({"type": "snapshot", "content": ev.get("content", ""), "thinking": ev.get("thinking", "")}, ensure_ascii=False))
+                elif ev.get("message") == "delta":
                     await websocket.send_text(json.dumps({"type": "delta", "content": ev.get("delta", "")}))
                 elif ev.get("message") == "thinking":
                     await websocket.send_text(json.dumps({"type": "thinking", "content": ev.get("delta", "")}))
