@@ -26,51 +26,143 @@ from __future__ import annotations
 import argparse
 import getpass
 import http.cookiejar
+import importlib.util
+import ipaddress
 import json
 import os
 import shlex
+import socket
 import stat
 import subprocess
 import sys
 import time
+import types
 import urllib.error
+import urllib.parse
 import urllib.request
-from datetime import datetime, timezone
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-# どちらの機械でも同じ物を動かして、件数を比べる（読むだけ）。since より後に書かれた物の数も数える
-COUNT = r'''
-import json, os, sqlite3, sys
-root, since = sys.argv[1], sys.argv[2]
-def ask(path, sql, *values):
-    path = os.path.join(root, path)
-    if not os.path.exists(path): return None
+# どちらの機械でも同じ物を動かして、件数を比べる（読むだけ）
+READ = r'''
+import glob, hashlib, json, os, sqlite3, sys
+root = sys.argv[1]
+def opened(path):
     wal = path + "-wal"                        # 書きかけが無ければ、変わらない物として開く（横に -wal・-shm を作らない）
     still = not os.path.exists(wal) or not os.path.getsize(wal)
-    db = sqlite3.connect("file:%s?mode=ro%s" % (path, "&immutable=1" if still else ""), uri=True, timeout=30)
-    try: return db.execute(sql, values).fetchone()[0]
+    return sqlite3.connect("file:%s?mode=ro%s" % (path.replace("%", "%25").replace("?", "%3f").replace("#", "%23"), "&immutable=1" if still else ""), uri=True, timeout=30)
+'''
+COUNT = READ + r'''
+def ask(path, sql):
+    path = os.path.join(root, path)
+    if not os.path.exists(path): return None
+    db = opened(path)
+    try: return db.execute(sql).fetchone()[0]
     finally: db.close()
-main = "control-deck.db"
-rows = {name: ask(main, "SELECT count(*) FROM " + name) for name in ("users", "conversations", "chat_messages", "chat_references", "workflows", "companion_devices")}
+rows = {name: ask("control-deck.db", "SELECT count(*) FROM " + name) for name in ("users", "conversations", "chat_messages", "chat_references", "workflows", "companion_devices")}
 for name in ("general", "patents", "standards", "news"):
     rows["knowledge/" + name] = ask("knowledge/%s.sqlite3" % name, "SELECT count(*) FROM documents")
-late = {name: ask(main, "SELECT count(*) FROM %s WHERE updated_at > ?" % name, since) for name in ("conversations", "chat_messages", "workflows")} if since else {}
-print(json.dumps({"rows": rows, "late": late}))
+print(json.dumps(rows))
 '''
+# 写す物の全部の印（件数・いちばん新しい番号と時刻・中身のハッシュ）。元と、届いた写しで見くらべる。中身は出さない。
+# 大きい DB（ニュースの本文・検索の索引）と大きいファイルは、件数・番号・時刻・大きさだけを見る。全部を読むと、止めている時間が 1 分以上延びるため（実測）
+PRINTS = READ + r'''
+BIG_DB, BIG_FILE, FEW = 200 * 2 ** 20, 8 * 2 ** 20, 50000
+rules, quiet, counted, quiet_files = json.loads(sys.argv[2])
+def mark(data): return hashlib.blake2b(data, digest_size=8).hexdigest()
+def tables(path):
+    db, found, whole = opened(path), {}, os.path.getsize(path) <= BIG_DB
+    try:
+        virtual = [name for name, in db.execute("SELECT name FROM sqlite_master WHERE sql LIKE 'CREATE VIRTUAL%'")]
+        derived = {name + side for name in virtual for side in ("_data", "_idx", "_content", "_docsize", "_config")}      # 全文検索の内側の表。元の表から決まる
+        for name, in db.execute("SELECT name FROM sqlite_master WHERE type='table' AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT LIKE 'sqlite_%'").fetchall():
+            if name in quiet or name in derived: continue
+            table = '"%s"' % name.replace('"', '""')
+            try: seen = list(db.execute("SELECT max(rowid) FROM " + table).fetchone())
+            except sqlite3.OperationalError: seen = [None]                                    # 番号の無い表
+            if whole or (seen[0] or 0) < FEW or db.execute("PRAGMA index_list(%s)" % table).fetchone():      # 索引の無い大きな表は、数えるだけで全部を読む
+                seen += db.execute("SELECT count(*) FROM " + table).fetchone()
+            if name not in counted and (whole or (seen[0] or 0) < FEW):
+                for row in db.execute("PRAGMA table_info(%s)" % table).fetchall():
+                    if row[1].endswith("_at"): seen += db.execute('SELECT max("%s") FROM %s' % (row[1].replace('"', '""'), table)).fetchone()
+            if whole and name not in counted:
+                total = 0
+                for row in db.execute("SELECT * FROM " + table): total ^= int(mark(repr(row).encode("utf-8", "surrogatepass")), 16)
+                seen.append("%016x" % total)
+            found[name] = seen
+    finally: db.close()
+    return found
+def files(path):
+    if os.path.isfile(path): yield path
+    for folder, names, inside in os.walk(path):
+        names[:] = [name for name in names if not os.path.islink(os.path.join(folder, name))]
+        for name in inside: yield os.path.join(folder, name)
+out = {}
+for pattern, kind in rules:
+    for top in glob.glob(os.path.join(root, pattern)):
+        if os.path.islink(top): continue
+        for path in [top] if kind == "db" else files(top):
+            name = os.path.relpath(path, root)
+            if name in quiet_files or os.path.islink(path) or name.endswith((".tmp", ".part", ".DS_Store", "-wal", "-shm")): continue
+            if kind == "db": out.update({name + " の " + table: seen for table, seen in tables(path).items()})
+            else:
+                size = os.path.getsize(path)
+                with open(path, "rb") as stream: out[name] = [size, mark(stream.read()) if size <= BIG_FILE else ""]
+print(json.dumps(out))
+'''
+# 動いているだけで書かれる物（ログイン中の印・監査・測った値・Job の進み）。違っていても、写し直す理由にしない
+QUIET = ("sessions", "audit_logs", "metrics_minute", "metrics_hour", "electricity_daily", "electricity_state", "alert_log_cursors", "passkey_challenges", "job_controls")
+QUIET_FILES = ("news/hub.json",)                       # ニュースのつなぎ先と、毎分書く様子
+COUNTED = ("jobs", "users", "companion_devices")      # 最後に見た時刻などが変わり続ける物は、件数と番号だけを見る
 BUSY_WAIT = 30 * 60
 
 
 class Stop(SystemExit):
-    """先へ進めない理由。"""
+    """先へ進めない理由。code と名付けると、SystemExit の終わりの文を上書きして、理由が画面に出なくなる。"""
 
-    def __init__(self, reason: str, code: str = "") -> None:
+    def __init__(self, reason: str, kind: str = "", status: int = 0) -> None:
         super().__init__(f"止めました: {reason}")
-        self.reason, self.code = reason, code
+        self.reason, self.kind, self.status = reason, kind, status
 
 
 def say(message: str) -> None:
     print(f"{datetime.now():%H:%M:%S} {message}", flush=True)
+
+
+def _manifest() -> Any:
+    """写す物の一覧（backend/app/standby/manifest.py）。台本に書き写すと食い違うので、同じ物を読む。設定（app.config）は要らないので、空の物を渡す。"""
+    config = types.ModuleType("app.config")
+    config.codedev_dir = config.data_dir = config.db_url = None      # type: ignore[attr-defined] - 一覧を読むだけなので呼ばれない
+    spec = importlib.util.spec_from_file_location("move_manifest", Path(__file__).resolve().parents[1] / "backend/app/standby/manifest.py")
+    module = importlib.util.module_from_spec(spec)      # type: ignore[arg-type]
+    held = {name: sys.modules.get(name) for name in ("app", "app.config")}
+    sys.modules.update({"app": types.ModuleType("app"), "app.config": config, "move_manifest": module})
+    try:
+        spec.loader.exec_module(module)      # type: ignore[union-attr]
+    finally:
+        for name, before in held.items():
+            sys.modules.pop(name) if before is None else sys.modules.update({name: before})
+    return module
+
+
+HOME_NETS = [ipaddress.ip_network(net) for net in ("127.0.0.0/8", "::1/128", "100.64.0.0/10", "fd7a:115c:a1e0::/48")]      # この機械の中と、Tailscale（VPN が暗号化する）
+
+
+def need_safe_url(label: str, url: str) -> None:
+    """パスワードを平文で流さない。https か、この機械の中か、VPN の番地だけ。家の LAN の http も断る。"""
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme == "https" and parts.hostname:
+        return
+    if parts.scheme != "http" or not parts.hostname:
+        raise Stop(f"{label} の住所の形が違います（https://… か、VPN の http://…）")
+    try:
+        found = {ipaddress.ip_address(row[4][0].split("%")[0]) for row in socket.getaddrinfo(parts.hostname, parts.port or 80, type=socket.SOCK_STREAM)}
+    except OSError:
+        raise Stop(f"{label} の名前から番地が分かりません") from None
+    if not all(any(address.version == net.version and address in net for net in HOME_NETS) for address in found):
+        raise Stop(f"{label} の住所が、暗号化されていない http です。パスワードが平文で流れるので、ログインしません。https か VPN の番地にしてください")
 
 
 class Deck:
@@ -93,7 +185,7 @@ class Deck:
             except ValueError:
                 detail = None
             reason = detail.get("message") if isinstance(detail, dict) else detail if isinstance(detail, str) else f"HTTP {error.code}"
-            raise Stop(f"{self.label}: {reason}", str(detail.get("code") or "") if isinstance(detail, dict) else reason) from None
+            raise Stop(f"{self.label}: {reason}", str(detail.get("code") or "") if isinstance(detail, dict) else reason, error.code) from None
         except (urllib.error.URLError, OSError) as error:
             raise Stop(f"{self.label} につながりません（{type(error).__name__}）") from None
         return json.loads(raw) if raw else None
@@ -107,7 +199,9 @@ class Deck:
         self._name, self._password = other._name, other._password
         try:
             self.standby()
-        except Stop:
+        except Stop as stop:
+            if stop.status != 401:
+                raise
             self._login()
 
     def _login(self) -> None:
@@ -115,7 +209,7 @@ class Deck:
         try:
             self.call("POST", "/auth/login", body)
         except Stop as stop:
-            if stop.code != "two_factor_required":
+            if stop.kind != "two_factor_required":
                 raise
             for left in (2, 1, 0):                          # 切り替えの途中でも聞く。打ち間違いで、元を止めたまま終わらせない
                 try:
@@ -141,12 +235,17 @@ class Move:
         missing = [name for name in ("from_url", "to_url", "node", "from_shell", "from_data", "to_data", "from_stop", "from_start") if not config.get(name)]
         if missing:
             raise Stop(f"設定に足りない項目: {', '.join(missing)}")
+        for label, name in (("元の機械", "from_url"), ("先の機械", "to_url")):
+            need_safe_url(label, config[name])
         self.config, self.run = config, run
         self.old, self.new = Deck("元の機械", config["from_url"]), Deck("先の機械", config["to_url"])
 
     # ---- 道具
     def shell(self, command: str, stdin: str = "") -> str:
-        done = subprocess.run([*self.config["from_shell"], command], input=stdin, capture_output=True, text=True, timeout=600)
+        try:
+            done = subprocess.run([*self.config["from_shell"], command], input=stdin, capture_output=True, text=True, timeout=600)
+        except (OSError, subprocess.SubprocessError) as error:
+            raise Stop(f"元の機械の命令を流せません（{type(error).__name__}）") from None
         if done.returncode:
             raise Stop(f"元の機械の命令が失敗しました（{done.returncode}）: {done.stderr.strip()[-300:]}")
         return done.stdout
@@ -160,14 +259,36 @@ class Move:
         for deck in decks:
             deck.login(input(f"{deck.label} の利用者名: "), getpass.getpass(f"{deck.label} のパスワード: "))
 
-    def rows(self, old: bool, since: float | None = None) -> dict[str, Any]:
-        mark = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%d %H:%M:%S") if since else ""
+    def _ask(self, program: str, *words: str, old: bool) -> dict[str, Any]:
+        """数える物を、元の機械か、この機械（先）で動かす。"""
         if old:
-            return json.loads(self.shell(f"python3 - {shlex.quote(self.config['from_data'])} {shlex.quote(mark)}", COUNT))
-        done = subprocess.run([sys.executable, "-I", "-", self.config["to_data"], mark], input=COUNT, capture_output=True, text=True, timeout=600)
-        if done.returncode:
-            raise Stop(f"先の機械のデータを数えられません: {done.stderr.strip()[-300:]}")
-        return json.loads(done.stdout)
+            raw = self.shell(shlex.join(["python3", "-", *words]), program)
+        else:
+            done = subprocess.run([sys.executable, "-I", "-", *words], input=program, capture_output=True, text=True, timeout=600)
+            if done.returncode:
+                raise Stop(f"先の機械のデータを数えられません: {done.stderr.strip()[-300:]}")
+            raw = done.stdout
+        try:
+            return json.loads(raw)
+        except ValueError:
+            raise Stop("数えた答えの形が違います") from None
+
+    def rows(self, old: bool) -> dict[str, Any]:
+        return self._ask(COUNT, self.config["from_data" if old else "to_data"], old=old)
+
+    def missed(self, copy_id: str) -> list[str]:
+        """止めた元にあって、届いた写しと違う物の名前（写した後に書かれた物）。写す物の全部を見る。"""
+        manifest = _manifest()
+        rules = [[rule.path, rule.kind] for rule in manifest.RULES if rule.copied and rule.path not in manifest.PROJECT_PATHS]
+        words = json.dumps([rules, QUIET, COUNTED, QUIET_FILES])
+        copy = Path(self.config["to_data"], "standby", "copies", copy_id)
+        if not (copy / "copy.json").is_file():
+            raise Stop("先の機械に、いま送った写しがありません。to_data を確かめてください")
+        with ThreadPoolExecutor(2) as pool:
+            ours = pool.submit(self._ask, PRINTS, self.config["from_data"], words, old=True)
+            sent = pool.submit(self._ask, PRINTS, str(copy / "files"), words, old=False)
+            before, after = ours.result(), sent.result()
+        return sorted(name for name in before.keys() | after.keys() if before.get(name) != after.get(name) and (" の " in name or manifest.safe(name)))
 
     def wait(self, what: str, probe: Any, limit: float) -> Any:
         until = time.monotonic() + limit
@@ -192,7 +313,7 @@ class Move:
     def status(self) -> None:
         self.look()
         for deck, old in ((self.old, True), (self.new, False)):
-            say(f"{deck.label} の件数: {json.dumps(self.rows(old)['rows'], ensure_ascii=False)}")
+            say(f"{deck.label} の件数: {json.dumps(self.rows(old), ensure_ascii=False)}")
 
     def pair(self) -> None:
         old, new = self.look()
@@ -252,40 +373,53 @@ class Move:
         if old["role"] != "active" or new["role"] != "standby":
             raise Stop("先に pair と copy を済ませてください（元が表、先が控えのときだけ移せます）")
         if not self.run:
-            for step in ("最後の差分を写す（元は動いたまま）", f"元を止める: {self.config['from_stop']}", "写した後に書かれた会話・Workflow が無いか数える。あれば元を起こして写し直す",
+            for step in ("最後の差分を写す（元は動いたまま）", f"元を止める: {self.config['from_stop']}", "写した後に書かれた物（会話・知識・ニュース・記憶・設定の全部）が無いか、写しと見くらべる。あれば元を起こして写し直す",
                          "先の機械を表にする（写しへ入れ替えて起動し直す。いまの先のデータは standby/kept に残る）", "件数を元と比べる", f"元を控えとして起こす: {self.config['from_start']}"):
                 self.do(step)
             return
-        for _ in range(3):
-            last = self._copy()
-            say("元の機械を止めます")
-            began = time.monotonic()
-            self.shell(self.config["from_stop"])
-            late = {name: count for name, count in self.rows(True, last["made_at"])["late"].items() if count}
-            if not late:
-                break
-            say(f"写した後に書かれた物があります: {late}。元を起こして写し直します")
-            self._start_old()
-        else:
-            raise Stop("書き込みが続いています。元の機械は動いたままです。使うのをやめてから、もう一度流してください")
-        want = self.rows(True)["rows"]
+        stopped = False
         try:
+            for _ in range(3):
+                last = self._copy()
+                say("元の機械を止めます")
+                began, stopped = time.monotonic(), True
+                self.shell(self.config["from_stop"])
+                if self.old.alive():
+                    stopped = False
+                    raise Stop("止める命令を流しましたが、元の機械がまだ答えます。from_stop を確かめてください")
+                if not (late := self.missed(last["id"])):
+                    break
+                say(f"写した後に書かれた物があります（{len(late)} か所）: {'・'.join(late[:8])}。元を起こして写し直します")
+                self._start_old()
+                stopped = False
+            else:
+                raise Stop("書き込みが続いています。元の機械は動いたままです。使うのをやめてから、もう一度流してください")
+            want = self.rows(True)
             self._take_over(last["id"])
-            got = self.rows(False)["rows"]
+            got = self.rows(False)
             if wrong := {name: (count, got[name]) for name, count in want.items() if got[name] != count}:
                 raise Stop(f"件数が合いません（元, 先）: {wrong}")
-        except (Stop, KeyboardInterrupt):
-            say("途中で止まりました。元の機械は止めたままです（2 台が同時に表にならないように）。元へ戻すには back を流してください")
+        except BaseException:
+            if stopped:
+                say("途中で止まりました。元の機械は、止めたままにしてあります（2 台が同時に表にならないように）。元へ戻すには back を流してください")
             raise
         say(f"先の機械が表になりました。止まっていたのは {time.monotonic() - began:.0f} 秒です")
         self._start_old()
         try:
-            self.wait("元の機械が控えになりません", lambda: True if self.old.standby()["role"] == "standby" else None, 120)
+            self.wait("元の機械が控えになりません", self._old_waits, 120)
         except Stop:
             self.shell(self.config["from_stop"])
             say("2 台が同時に表にならないように、元の機械をまた止めました。元から先への道を確かめてから、起こしてください")
             raise
         say("元の機械は控えになりました。元のデータは、そのまま残っています")
+
+    def _old_waits(self) -> bool | None:
+        try:
+            return True if self.old.standby()["role"] == "standby" else None
+        except Stop as stop:
+            if stop.status and stop.status < 500:
+                raise
+            return None                                       # 1 回つながらないだけでは決めない
 
     def _start_old(self) -> None:
         self.shell(self.config["from_start"])
@@ -293,35 +427,61 @@ class Move:
         self.old.like(self.old)
 
     def _take_over(self, copy_id: str) -> None:
-        epoch = self.new.standby()["epoch"]
-        self.new.call("POST", "/standby/takeover", {"copy_id": copy_id})
-        say("先の機械が、写しを確かめて入れ替えています")
-        self._restarted(self.new, "standby", "to_restart", self.old)
-        state = self.new.standby()
-        if state["role"] != "active" or state["epoch"] <= epoch:
-            raise Stop(f"先の機械は表になっていません（{state['last_swap'].get('reason') or state['role']}）")
+        before = self.new.standby()
 
-    def _restarted(self, deck: Deck, side: str, restart: str, users: Deck) -> None:
-        """支度が終わり、起動し直した後まで待つ。"""
-        def ready() -> str | None:
-            if not deck.alive():
-                return "restarting"
+        def ask() -> bool | None:
+            """元は、この台本が止めて、答えないことも確かめた。止まる知らせが先へ届いていなければ、最後の連絡から 3 分は断られるので待つ。"""
+            try:
+                self.new.call("POST", "/standby/takeover", {"copy_id": copy_id, "force": True})
+            except Stop as stop:
+                if stop.kind != "peer_active":
+                    raise
+                say("先の機械が、元の止まったのを確かめています（3 分まで）")
+                time.sleep(10)
+                return None
+            return True
+
+        self.wait("先の機械が交代を受け付けません", ask, 300)
+        say("先の機械が、写しを確かめて入れ替えています")
+        self._restarted(self.new, before, "to_restart", self.old)
+
+    def _restarted(self, deck: Deck, before: dict[str, Any], restart: str, users: Deck) -> None:
+        """番号が増えて表になるまで待つ。答えが遅い・途切れるだけでは、起動し直したと決めない（番号は、入れ替えが済んだときにだけ増える）。"""
+        side, work_of = ("commander", "back") if before["commander"]["peer"] else ("standby", "work")
+        restarted, idle = False, 0
+
+        def ready() -> bool | None:
+            nonlocal restarted, idle
             try:
                 state = deck.standby()
-            except Stop:                                    # 起動し直した後は、前のログインが使えない
-                return "restarted"
-            work = state["standby"]["work"] if side == "standby" else state["commander"]["back"]
+            except Stop as stop:
+                if stop.status == 401:                       # 入れ替わって、利用者もログインも変わった
+                    try:
+                        deck.like(users)
+                    except Stop as wrong:
+                        if wrong.status and wrong.status < 500:
+                            raise
+                elif stop.status and stop.status < 500:
+                    raise
+                return None
+            if state["role"] == "active" and state["epoch"] > before["epoch"]:
+                return True
+            if state["last_swap"] != before["last_swap"] and state["last_swap"].get("result") == "returned":
+                raise Stop(f"{deck.label} は入れ替えを取り消し、元のデータへ戻りました（{state['last_swap'].get('reason')}）")
+            work = state[side][work_of]
             if work.get("state") == "failed":
                 raise Stop(work["message"])
-            return "restart" if work.get("state") == "restart" else None
+            if work.get("state") == "restart" and not restarted:
+                if not self.config.get(restart):
+                    raise Stop(f"{deck.label} は自分で起動し直せません。起動し直してから status で確かめてください")
+                restarted = True
+                subprocess.run(shlex.split(self.config[restart]), check=True, timeout=300)
+            idle = 0 if work.get("state") else idle + 1      # 支度の様子が消えた = 支度の途中で落ちて、元のまま起きた
+            if idle > 5:
+                raise Stop(f"{deck.label} は、支度の途中で起動し直しました。元のデータのままです")
+            return None
 
-        if self.wait("入れ替えの支度が終わりません", ready, BUSY_WAIT) == "restart":
-            if not self.config.get(restart):
-                raise Stop(f"{deck.label} は自分で起動し直せません。起動し直してから status で確かめてください")
-            subprocess.run(shlex.split(self.config[restart]), check=True, timeout=300)
-        time.sleep(3)
-        self.up(deck)
-        deck.like(users)
+        self.wait(f"{deck.label} が表になりません", ready, BUSY_WAIT)
 
     def mirror(self) -> None:
         old, new = self.look()
@@ -331,6 +491,7 @@ class Move:
             raise Stop("設定に back_node（先の一覧にある、元の機械の番号）がありません。先の機械の「別の機械」に、元の機械を登録してください")
         if not self.do("先の機械で前の許可を消し、元の機械を控えにして、先 → 元へ写す。この後は back で戻せない"):
             return
+        self.old.call("POST", "/standby/look")                  # 元が控えなのを先へ知らせる（表の間は、それを確かめないと許可を消せない）
         if permit := new["standby"]["permit"]:
             self.new.call("DELETE", f"/standby/requests/{permit['id']}")
         code = self.new.call("POST", "/standby/request", {"node": self.config["back_node"]})["commander"]["peer"]["code"]
@@ -361,7 +522,7 @@ class Move:
         try:
             self.old.call("POST", "/standby/resume", {})
         except Stop as stop:
-            if stop.code != "peer_unreachable":
+            if stop.kind != "peer_unreachable":
                 raise
             say(stop.reason)
             say("先がまだ動いていると、予定や通知が二重に動き、書いた物が 2 つに分かれます。先の機械の電源か AONEXIS を、先に止めてください")
@@ -375,11 +536,12 @@ class Move:
             return
         new = self.new.standby()
         if new["role"] == "active" and new["standby"]["permit"]:
-            self.wait("元の機械が控えになりません", lambda: True if self.old.standby()["role"] == "standby" else None, 120)
+            self.wait("元の機械が控えになりません", self._old_waits, 120)
             if not self.do("先の機械の書き込みを止め、先で書いた物も写して、元の機械を表に戻す"):
                 return
+            before = self.old.standby()
             self.old.call("POST", "/standby/return", {})
-            self._restarted(self.old, "commander", "from_restart", self.new)
+            self._restarted(self.old, before, "from_restart", self.new)
             old, new = self.look()
             if old["role"] != "active" or new["role"] != "standby":
                 raise Stop("元の機械は、まだ表ではありません。もう一度流してください")

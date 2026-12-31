@@ -190,8 +190,7 @@ def test_the_machine_that_owns_a_standby_is_not_put_to_sleep_by_another(quiet, m
 
     state = {**role.DEFAULT, "peer": {"node": "pc", "state": "approved"}}
     monkeypatch.setattr(role, "load", lambda: state)
-    [reason] = node_status.in_use()
-    assert "司令塔" in reason
+    assert node_status.in_use() == ["控えを持つ表として動いている"]
     state["peer"] = None
     assert node_status.in_use() == []
 

@@ -110,14 +110,14 @@ def prepare(copy: Any, *, epoch: int, say: Callable[[str], None], actor: int, mo
             check_db(target)
     say("鍵と許可を引き継いでいます")
     _keys(copy)
-    _rebind(actor)
+    again = _rebind(actor)
     mine, projects = role.load(), bool(copy.head.get("projects", True))
     write_json(_hold("standby.json", "next"), {**mine, "role": "active", "epoch": epoch, "home": copy.head.get("home") or "", "shared_until": time.time(),
                                                "projects_at": None if projects else _projects_at(copy.head, mine["instance_id"])})
     os.sync()
     if move:
         shutil.rmtree(copy.folder, ignore_errors=True)
-    _write({"step": "ready", "epoch": epoch, "at": time.time(), "from": copy.head.get("name"), "made_at": copy.head.get("made_at"), "shared_until": mine["shared_until"], "projects": projects})
+    _write({"step": "ready", "epoch": epoch, "at": time.time(), "from": copy.head.get("name"), "made_at": copy.head.get("made_at"), "shared_until": mine["shared_until"], "projects": projects, "again": again})
 
 
 def _projects_at(head: dict[str, Any], mine: str) -> dict[str, Any] | None:
@@ -167,28 +167,39 @@ def _read(path: Path, sql: str, options: str = "") -> list[tuple[Any, ...]]:
         return db.execute(sql).fetchall()
 
 
-def _rebind(actor: int) -> None:
-    """この機械で出した許可の「許可した人」を、次の DB の同じ名前の利用者へ付け替える。居なければ 0（貸し出しは止まる）。
+def _people(path: Path, options: str = "") -> tuple[dict[int, str], set[str]]:
+    """その DB の利用者（番号 → 名前）と、有効で settings.manage を持つ人の名前。"""
+    names, managers = {}, set()
+    for user_id, name, active, allowed in _read(path, "SELECT users.id, username, is_active, permissions_json FROM users LEFT JOIN roles ON roles.id = role_id", options):
+        names[int(user_id)] = str(name)
+        if active and "settings.manage" in json.loads(allowed or "[]"):
+            managers.add(str(name))
+    return names, managers
 
-    司令塔へ出した許可（PERMITS）だけは、同じ名前の管理者が居なければ、次の DB の管理者（司令塔の管理者）へ付ける。
-    許可した人が居なくなると司令塔の頼みを全部断り、司令塔はこの機械が表になったことを知れず、2 台とも表のままになる。"""
-    staged = (_hold(manifest.MAIN_DB, "next"), "&immutable=1")            # 横に -wal を作らせない
-    after = {str(name): int(user_id) for user_id, name in _read(staged[0], "SELECT id, username FROM users", staged[1])}
-    names = {int(user_id): str(name) for user_id, name in _read(manifest.main_db(), "SELECT id, username FROM users")}
-    managers = [int(user_id) for user_id, allowed in _read(staged[0], "SELECT users.id, permissions_json FROM users JOIN roles ON roles.id = role_id WHERE is_active ORDER BY users.id", staged[1])
-                if "settings.manage" in json.loads(allowed)]
+
+def _rebind(actor: int) -> list[dict[str, str]]:
+    """この機械で出した許可の「許可した人」を、次の DB の同じ名前の利用者へ付け替える。どちらの DB でも有効な管理者でなければ 0（止まったまま。
+    こちらで止めた人の許可を、同じ名前の別の人で生き返らせない）。
+
+    司令塔への許可（PERMITS）が 0 になると、戻った司令塔の頼みを全部断り、司令塔はこの機械が表になったことを知れず、2 台とも表のままになる。
+    そのときは、交代を押した人（いまの DB で有効な管理者）が改めて認めた物として、次の DB の管理者へ付ける。付けた分を返す（起動の後に監査へ残す）。"""
+    here, ours = _people(manifest.main_db())
+    there, theirs = _people(_hold(manifest.MAIN_DB, "next"), "&immutable=1")      # 横に -wal を作らせない
+    numbers = {name: user_id for user_id, name in there.items() if name in theirs}
+    presser = here.get(actor, "") if here.get(actor) in ours else ""
+    again = []
     for path in (BORROWERS, PERMITS):
         raw = keystore.read_json(data_dir() / path)
-        for rows in raw.values():
-            for row in rows:
-                if "approved_by" not in row:
-                    continue
-                same = after.get(names.get(row["approved_by"], ""), 0)
-                if path == PERMITS:
-                    same = next((found for found in (same, after.get(names.get(actor, ""), 0), *managers) if found in managers), 0)
-                row["approved_by"] = same
+        for row in (row for rows in raw.values() for row in rows if "approved_by" in row and row.get("state") != "pending"):
+            name = here.get(row["approved_by"] or 0, "")
+            row["approved_by"] = numbers.get(name, 0) if name in ours else 0
+            if path == PERMITS and not row["approved_by"] and presser and numbers:
+                owner = presser if presser in numbers else min(numbers, key=lambda each: numbers[each])
+                row.update(approved_by=numbers[owner], approved_at=time.time())
+                again.append({"id": str(row["id"]), "by": presser, "owner": owner})
         if raw:
             write_json(_hold(path, "next"), raw, indent=None, make_parents=True)
+    return again
 
 
 def arm() -> None:
@@ -331,6 +342,7 @@ def started() -> None:
     kept.mkdir(parents=True, exist_ok=True, mode=0o700)
     write_json(kept / "kept.json", {"at": time.time(), "from": held.get("from"), "shared_until": held.get("shared_until")})
     _finish({"result": "done", "epoch": held["epoch"], "at": time.time(), "kept": held["name"]})
+    _record_again(held)
     _carry(held)
     _carry_board(held)
 
@@ -350,6 +362,16 @@ def _carry_board(held: dict[str, Any]) -> None:
             logger.warning("控えの間に貯めた掲示板の未送信 %d 件を、新しい送り箱へ足しました", moved)
     except Exception:  # noqa: BLE001
         logger.exception("前の送り箱の未送信を足せませんでした")
+
+
+def _record_again(held: dict[str, Any]) -> None:
+    """押した人が改めて認めた許可を、新しい DB の監査に残す（入れ替える前の DB に書くと、退けた方に残って見えない）。"""
+    from app.audit import service as audit
+    from app.database import SessionLocal
+
+    for row in held.get("again") or []:
+        with SessionLocal() as db:
+            audit.record(db, "standby.permit.renewed", resource_type="standby", resource_id=row["id"], metadata={"by": row["by"], "owner": row["owner"], "from": held.get("from")})
 
 
 def _carry(held: dict[str, Any]) -> None:
