@@ -24,6 +24,7 @@ import { WorkspaceLab } from "../features/workflows/WorkspaceLab";
 import { WS_STATES, WorkspaceBadge, WorkspaceResultCard, ago, type WorkspaceProgressItem } from "../features/workflows/DevWorkspace";
 import { LS_CONV } from "../features/workflows/workspaceTargets";
 import { LabNoFiles, LabOverview, LabSide } from "../features/projectlab/LabDesk";
+import { ProjectsElsewhere } from "../features/standby/StandbyBanner";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 
 type SheetKind = "projects" | "files" | "info" | "runs" | null;
@@ -354,6 +355,7 @@ export default function ProjectLabPage() {
         </div>
       </header>
 
+      {labView === "projects" && <ProjectsElsewhere />}
       {labView === "projects" && detail && <CastBand project={detail.id} summary={castSummary.data} />}
 
       <div className="pl-body flex min-h-0 flex-1 gap-3 px-2 pb-2 md:px-3 md:pb-3" data-empty={labView === "projects" && !projectsQuery.isLoading && !projectsQuery.error && projects.length === 0}>

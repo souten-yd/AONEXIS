@@ -9,11 +9,11 @@ const HOST = { "X-Requested-With": "ControlDeck" };
 const NOW = Math.floor(Date.now() / 1000);
 
 const overview = {
-  role: "active", epoch: 1, version: "abc", configured: true, problem: "",
+  role: "active", epoch: 1, version: "abc", configured: true, problem: "", projects_at: "",
   commander: {
     peer: { node: "pc", name: "推論 PC", state: "approved", code: "" }, seen: { at: NOW, version: "abc", copy: { skipped: 2, unknown: [] } }, work: {}, back: {},
     last_copy: { made_at: NOW - 600, at: NOW - 590, bytes: 2_500_000_000, files: 4321, sent: 12_000_000 },
-    settings: { interval_min: 60, after_work: true, before_sleep: true, daily: "" }, candidates: [],
+    settings: { interval_min: 60, after_work: true, before_sleep: true, daily: "", projects: false }, candidates: [],
   },
   standby: { seen_at: null, work: {}, copies: [], receiving: null, own_newer: false, requests: [], permit: null }, kept: [] as object[], last_swap: {},
 };
@@ -74,10 +74,12 @@ for (const width of [1280, 320]) {
     await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "0"));
     let shown = structuredClone(overview);
     const sent: { path: string; body: unknown }[] = [];
+    let refuse = false;
     await page.route("**/api/v1/standby{,/**}", async (route) => {
       const path = new URL(route.request().url()).pathname.replace("/api/v1/standby", "");
       if (route.request().method() !== "GET") sent.push({ path, body: route.request().postDataJSON() });
-      if (path === "/banner") return route.fulfill({ json: { role: shown.role, active_name: "推論 PC", frozen: false } });
+      if (path === "/banner") return route.fulfill({ json: { role: shown.role, active_name: "推論 PC", frozen: false, projects_at: shown.projects_at } });
+      if (refuse) return route.fulfill({ status: 409, json: { detail: { code: "peer_unreachable", message: "相手が控えになったことを確かめられません" } } });
       if (path.endsWith("/conversations")) return route.fulfill({ json: route.request().method() === "GET"
         ? { conversations: [{ id: "a", title: "夜に書いた相談", updated_at: "2026-12-28T01:00:00Z", messages: 3, kind: "new" }, { id: "b", title: "長い題名の会話".repeat(8), updated_at: "2026-12-28T01:00:00Z", messages: 1, kind: "more" }] }
         : { taken: 1, conversations: [] } });
@@ -94,7 +96,9 @@ for (const width of [1280, 320]) {
     await card.getByText("写す時の決まり").click();
     await card.getByRole("checkbox", { name: "仕事が終わったとき" }).click();
     await card.getByRole("combobox").selectOption({ label: "15 分ごと" });
-    await expect.poll(() => sent.map((row) => row.body)).toEqual([{ after_work: false }, { interval_min: 15 }]);
+    await expect(card.getByRole("checkbox", { name: "プロジェクトも写す" })).not.toBeChecked();   // 既定は写さない
+    await card.getByRole("checkbox", { name: "プロジェクトも写す" }).click();
+    await expect.poll(() => sent.map((row) => row.body)).toEqual([{ after_work: false }, { interval_min: 15 }, { projects: true }]);
     await card.scrollIntoViewIfNeeded();
     await page.screenshot({ path: `test-results/standby-commander-${width}.png`, fullPage: true });
     await fits();
@@ -107,6 +111,21 @@ for (const width of [1280, 320]) {
     await page.getByRole("alertdialog").getByRole("checkbox", { name: "動いている仕事を待たない" }).click();
     await page.getByRole("alertdialog").getByRole("button", { name: "戻す", exact: true }).click();
     await expect.poll(() => sent.at(-1)).toEqual({ path: "/return", body: { force: true } });
+    await card.getByRole("button", { name: "推論 PC が壊れたとき" }).click();                // いまのデータのまま表にする
+    const lead = page.getByRole("alertdialog");
+    await expect(lead).toContainText("2 台が同時に表になり");
+    await page.screenshot({ path: `test-results/standby-lead-${width}.png` });
+    await fits();
+    refuse = true;
+    await lead.getByRole("button", { name: "表にする" }).click();
+    await expect.poll(() => sent.at(-1)).toEqual({ path: "/resume", body: { force: false } });
+    await expect(page.getByText("控えになったことを確かめられません")).toBeVisible();
+    await expect(lead).toBeVisible();                                                       // 断られても閉じない。読んで印を付ければ進める
+    refuse = false;
+    await lead.getByRole("checkbox", { name: /自分で確かめた/ }).click();
+    await lead.getByRole("button", { name: "表にする" }).click();
+    await expect.poll(() => sent.at(-1)).toEqual({ path: "/resume", body: { force: true } });
+    await expect(lead).toHaveCount(0);
     await card.getByRole("button", { name: "取り残された会話を見る" }).click();
     await card.getByRole("checkbox", { name: "夜に書いた相談 を取り込む" }).click();
     await page.screenshot({ path: `test-results/standby-return-${width}.png`, fullPage: true });
@@ -114,5 +133,15 @@ for (const width of [1280, 320]) {
     await card.getByRole("button", { name: "選んだ会話を取り込む" }).click();
     await expect(card.getByText("取り残された会話はありません")).toBeVisible();
     expect(sent.at(-1)).toEqual({ path: "/kept/20261228-010203/conversations", body: { ids: ["a"] } });
+
+    shown = { ...structuredClone(overview), projects_at: "推論 PC" };                          // 引き継いだ機械を、司令塔にした後
+    await page.reload();
+    await card.getByText("写す時の決まり").click();
+    await expect(card.getByRole("checkbox", { name: "プロジェクトも写す" })).toBeDisabled();
+    await expect(card.getByText("プロジェクトは 推論 PC にあるので、写しません")).toBeVisible();
+    await page.goto("/project-lab");
+    await expect(page.getByTestId("projects-elsewhere")).toContainText("プロジェクトは 推論 PC にあります");
+    await page.screenshot({ path: `test-results/standby-projects-elsewhere-${width}.png` });
+    await fits();
   });
 }

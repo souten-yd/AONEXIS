@@ -22,9 +22,11 @@ from app.standby.snapshot import Snapshot
 logger = logging.getLogger("control_deck.standby")
 HEADER = "X-Control-Deck-Standby"
 SEEN_EVERY = 30
+ALIVE = 180                             # 最後の連絡からこの間は、司令塔が動いていると見る（司令塔は 60 秒ごとに聞きに来る）
 
 permits = Permits(lambda: data_dir() / swap.PERMITS, "peers")
 _seen = 0.0                             # 司令塔から最後に連絡があった時刻
+_seen_role = ""                         # そのとき司令塔が言った役（空は、まだ聞いていない・古い版）
 _work: dict[str, Any] = {}              # 交代の支度の様子 {state, message}
 _snapshot: tuple[Snapshot, str, str] | None = None     # 戻すときに渡す写しの元（様子・理由）
 
@@ -63,13 +65,16 @@ def session(secret: str) -> dict[str, Any]:
     return row
 
 
-def me(secret: str) -> dict[str, Any]:
+def me(secret: str, its_role: str = "") -> dict[str, Any]:
+    """この機械の役と写し。its_role は、聞いてきた司令塔の役。"""
+    global _seen_role
     row = permits.who(secret)
     if row is None:
         raise StandbyError(403, "standby_not_approved", "この機械を控えにする許可がありません")
     if row["state"] != "approved":
         return {"state": "pending", "code": row["code"]}
     session(secret)
+    _seen_role = its_role
     newest = next(iter(incoming.copies()), None)
     return {"state": "approved", **facts(), "peer_key": key_mark(), "copy": newest.view() if newest else None, "busy": busy(), "frozen": role.frozen()}
 
@@ -90,7 +95,7 @@ def approve(permit_id: str, user_id: int) -> dict[str, Any]:
         if row["state"] != "pending":
             raise StandbyError(409, "already_approved", "もう許可されています")
         state = role.load()
-        if (state["peer"] or {}).get("node"):
+        if (state["peer"] or {}).get("node") and state["role"] == "active":      # 相手が表になった後は、その相手の控えになれる（向きを入れ替える）
             raise StandbyError(409, "has_standby", "この機械は、ほかの機械を控えにしています。控えの控えにはできません")
         row.update(state="approved", approved_by=user_id, approved_at=time.time())
         permits.save([other for other in rows if other["state"] == "pending" or other is row])
@@ -161,12 +166,19 @@ def own_newer() -> bool:
     return bool(state["role"] == "standby" and state["shared_until"] and (newest is None or state["shared_until"] > newest.head["received_at"]))
 
 
-def resume() -> None:
-    """入れ替えずに、いまのデータのまま、もう一度表になる（戻した直後に、司令塔がまた止まったとき）。"""
+def resume(force: bool = False) -> None:
+    """入れ替えずに、いまのデータのまま、もう一度表になる（戻した直後に、司令塔がまた止まったとき）。
+
+    この機械からは司令塔へ聞けないので、司令塔からの連絡で見分ける。表だと言っている間は断り、連絡が無ければ force（人が危険を読んで選んだ印）が要る。"""
     if not own_newer():
         raise StandbyError(409, "copy_newer", "受け取った写しの方が新しいので、写しから始めてください")
     if _work.get("state") == "running" or incoming.busy():
         raise StandbyError(409, "receiving", "写しを受け取っている途中です。終わるか、止まってから押してください")
+    alive = time.time() - _seen < ALIVE
+    if alive and _seen_role != "standby":
+        raise StandbyError(409, "peer_active", f"司令塔がいま表なので、2 台が同時に表になります。先に司令塔を止めてください（止めてから {ALIVE // 60} 分たつと、選べるようになります）")
+    if not alive and not force:
+        raise StandbyError(409, "peer_unreachable", "司令塔が止まっているかを確かめられません。まだ動いていると、2 台が同時に表になります")
     role.update(role="active", epoch=role.load()["epoch"] + 1)
 
 
@@ -213,7 +225,7 @@ def make_snapshot() -> dict[str, Any]:
     global _snapshot
     if _snapshot is None or _snapshot[1] != "preparing":
         drop_snapshot()
-        made = Snapshot()
+        made = Snapshot(projects=role.load()["projects_at"] is None)      # ここに無いプロジェクトは、戻さない（司令塔の側にそのままある）
         _snapshot = (made, "preparing", "")
         threading.Thread(target=_build, args=(made,), daemon=True, name="standby-snapshot").start()
     return {"id": _snapshot[0].id, "state": _snapshot[1]}
@@ -249,6 +261,8 @@ def hand_over(epoch: int, frozen: str | None) -> dict[str, Any]:
         raise StandbyError(409, "thawed", "戻している途中で、書き込みの受け付けが再開していました。もう一度戻してください")
     if state["role"] == "active":
         role.update(role="standby", epoch=epoch, shared_until=time.time())
+        global _seen_role
+        _seen_role = "active"
         logger.warning("控えに戻りました epoch=%d", epoch)
     freeze(False)
     return facts()
@@ -265,8 +279,8 @@ def in_use() -> list[str]:
 
 
 def reset_for_tests() -> None:
-    global _seen
-    _seen = 0.0
+    global _seen, _seen_role
+    _seen, _seen_role = 0.0, ""
     _work.clear()
     drop_snapshot()
     incoming.reset_for_tests()

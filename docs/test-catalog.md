@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7092 テスト（目的の未記入 7 ファイル）
+- backend: 583 ファイル、7105 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -5216,12 +5216,15 @@
 
 ### backend/tests/test_move_command.py
 
-目的: 目的: 司令塔を別の機械へ移す台本（tools/move-command.py）が、試しでは何も変えず、本番でも 2 台を同時に表にせず、写し漏れたまま進まないこと。 評価: --run が無ければ、読む口（GET）とログインのほかは呼ばず、元の機械の停止・起動の命令も流さない。写した後に書かれた会話があれば、元を起こして写し直し、3 回続けば止まる。 先の交代に失敗したら、元を起こさずに止まる。設定が他人に読める形なら断る。件数は、止まっている DB でも読むだけで数える。 対象: feature:standby, file:tools/move-command.py 根拠: 2026-12-31 の依頼「試しに流せる形を既定に」「どの段からでも戻せる」。docs/PLAN-mac-command-server.md。
+目的: 目的: 司令塔を別の機械へ移す台本（tools/move-command.py）が、試しでは何も変えず、本番でも 2 台を同時に表にせず、写し漏れたまま進まないこと。 評価: --run が無ければ、読む口（GET）とログインのほかは呼ばず、元の機械の停止・起動の命令も流さない。写した後に書かれた会話があれば、元を起こして写し直し、3 回続けば止まる。 先の交代に失敗したら、元を起こさずに止まる。起こした元が控えにならなければ、また止める。先に届かないまま元だけを表にするには、人の確かめが要る。2 段階認証の利用者でも入れる。設定が他人に読める形なら断る。件数は、止まっている DB でも読むだけで数える。 対象: feature:standby, file:tools/move-command.py 根拠: 2026-12-31 の依頼「試しに流せる形を既定に」「どの段からでも戻せる」。docs/PLAN-mac-command-server.md。
 
 - `test_a_trial_changes_nothing`
 - `test_what_was_written_after_the_copy_is_copied_again`
 - `test_endless_writing_stops_with_the_old_machine_running`
 - `test_a_failed_take_over_leaves_the_old_machine_stopped`
+- `test_the_old_machine_is_stopped_again_when_both_would_lead` — 起こした元が控えにならなければ、2 台が同時に表のままにせず、元をまた止める。
+- `test_leading_alone_needs_the_other_side_to_be_stopped` — 先に届かないときは、人が「止めた」と入力するまで、元を表にしない。
+- `test_login_asks_for_the_second_factor` — 2 段階認証の利用者は 6 桁を聞く。打ち間違いは聞き直し、有効なログインがあれば聞かない。本物のログインの口へ、作り物の利用者で流す。
 - `test_a_config_others_can_read_is_refused`
 - `test_rows_are_counted_without_writing`
 
@@ -8810,6 +8813,7 @@
 - `test_a_database_being_written_gives_a_consistent_copy` — 書きかけ（-wal）のある DB も、確定した所までの一貫した写しになる。
 - `test_broken_contents_never_become_a_usable_copy` — 壊れた塊は受けない。届いた後で壊れたファイル・壊れた DB は、確かめで見つけて使わない。
 - `test_a_manifest_outside_the_rules_is_refused` — 目録の形が違う・写す物の一覧に無い道は、置く前に断る。
+- `test_projects_in_a_copy_without_projects_are_refused` — 「プロジェクトは入っていない」と言う目録にプロジェクトの道があれば、断る（入れ替えのときに、置き去りになる）。
 - `test_a_cut_manifest_is_refused` — 途中で切れた目録は、足りないと分かって断る（ファイルが消えたのと取り違えない）。
 - `test_a_full_disk_stops_before_writing` — 空きが足りなければ、送る前に理由を出す。前の写しは残る。
 - `test_names_that_differ_only_in_case_keep_one` — 大文字と小文字を区別しないディスク（Mac）では、片方だけを置き、写せなかった数に数える。
@@ -8848,8 +8852,13 @@
 - `test_copies_are_taken_only_as_a_standby_of_the_same_version` — 版が違う・鍵をまだ受け取っていない・表になっている間は、理由を返して受けない。
 - `test_hand_over_needs_the_same_unbroken_freeze` — 表を渡すのは、書き込みを止めたままのときだけ。途中で解けていたら（書き込みがあり得る）断る。epoch の小さい相手には渡さない。
 - `test_after_handing_over_it_can_lead_again_with_its_own_data` — 渡した直後に司令塔がまた止まったら、古い写しではなく、いまのデータのまま表に戻れる。新しい写しが来た後は、写しを使う。
+- `test_when_both_are_standby_it_leads_without_asking` — 戻す途中で司令塔が落ち、両方が控えになった。司令塔が控えだと言っているので、印は要らない。
+- `test_the_direction_can_be_turned_around` — 前の司令塔（いまは控え）は、新しい表の控えになれる。自分が表のまま控えを持っている間は断る。
 - `test_the_leading_standby_is_not_put_to_sleep` — 代わりに表になっている間と、写しを受けている間は、眠らせない理由を返す。控えのときは返さない。
 - `test_plain_routes_are_refused` — 証明書のピン留めも VPN も無い道へは、頼みも鍵も写しも送らない。
+- `test_stepping_down_takes_the_number_of_the_one_that_leads` — 相手が表になっていたら控えになり、番号も合わせる。だから、この後また表になっても、相手と同じ番号にならない。
+- `test_the_commander_leads_only_after_the_other_steps_down` — 取りに行かずに表になる: 届く相手は先に控えにする。届かなければ断り、危険を読んだ印があるときだけ進む。どの後も、番号は相手より大きいか、相手が控え。
+- `test_projects_are_sent_only_when_chosen_and_here` — 既定は写さない。選んでも、プロジェクトがほかの機械にある間は送らない（この機械の別の物で、置いてある機械の物を退けないため）。
 - `test_schedule_follows_the_rules` — 間隔・仕事の終わり・決めた時刻。寝ている機械を起こすのは、決めた時刻だけ。続けて失敗しない。
 - `test_before_sleep_copies_once_and_then_lets_it_sleep` — 眠らせる前に 1 回だけ写し始める。写せなくても、次は眠らせる。切っていれば何もしない。
 - `test_the_commander_waits_for_the_standby_at_startup` — 控えがいる司令塔は、起動の直後、相手の役を聞き終わるまで表だけの仕事を始めない。聞けなければ、時間で始める。
@@ -8860,6 +8869,10 @@
 目的: 目的: 交代・戻すの入れ替え（standby/swap.py）が、どこで止まっても、次の起動で「元のまま」か「全部入れ替わった」のどちらか 1 つに決まること。 評価: 支度の途中・名前の変更の 1 つ 1 つ・初めての起動の途中・元へ戻す途中の全部で止め、起動し直した後の中身を、元か新しい方と 1 バイトずつ比べる。書きかけ（-wal）を失わない。 鍵は次の鍵へ替わり、前の鍵で封じた機械ごとの設定も開ける。作り直せるフォルダは新しい Project Lab へ引き継ぐ。 対象: feature:standby, file:backend/app/standby/swap.py, file:backend/app/security/crypto.py 根拠: 2026-12-28 の依頼「どの手順の間で落ちても、起動時に元へ戻るか先へ進むかが 1 通りに決まる事」。docs/design-standby.md の「交代」。
 
 - `test_swap_puts_the_copy_in_place_and_keeps_the_old_data` — 最後まで進めば写しの中身になり、元の物は残り、機械ごとの物は変わらない。
+- `test_projects_stay_where_they_are_when_not_copied` — プロジェクトの入っていない写しでは、この機械のプロジェクトを退けも消しもしない。どこにあるかを覚える。
+- `test_projects_come_home_with_the_role` — 戻すとき: 相手が「この機械にある」と言うなら、ここにある。ほかの機械にあるなら、その機械の名前を引き継ぐ。
+- `test_the_permission_for_the_commander_survives` — 2 台の管理者の名前が違っても、司令塔への許可は、次の DB の管理者に付いて残る（切れると、司令塔が控えになれず、2 台とも表になる）。
+- `test_copied_projects_are_here` — プロジェクトも写したら、この機械にある。
 - `test_unarmed_preparation_is_thrown_away` — 押し切る前に止まったら、起動し直しても元のまま。支度の残りは消える。
 - `test_every_stop_while_placing_goes_forward` — 置いている途中のどこで止まっても、起動し直せば全部が入れ替わる。
 - `test_every_stop_while_returning_goes_back` — 初めての起動が終わる前に止まったら元へ戻る。戻す途中のどこで止まっても、元の中身と 1 バイトも違わない。
@@ -12040,7 +12053,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7823・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 841・試験 7836・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12401,7 +12414,7 @@
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 7 | 62 |
-| `auth-access` | 16 | 72 |
+| `auth-access` | 16 | 73 |
 | `board` | 0 | 7 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 18 |
@@ -12420,11 +12433,11 @@
 | `opencode` | 3 | 38 |
 | `patents` | 1 | 10 |
 | `platform-core` | 1 | 3 |
-| `project-lab` | 7 | 24 |
+| `project-lab` | 7 | 25 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 122 |
-| `settings` | 2 | 26 |
+| `self-update` | 7 | 123 |
+| `settings` | 2 | 25 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |

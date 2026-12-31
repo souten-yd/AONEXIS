@@ -10,6 +10,8 @@
   switch   最後の差分 → 元を止める → 写し漏れが無いか確かめる → 先が表になる → 件数を比べる → 元を控えとして起こす
   mirror   向きを逆にする（先 → 元）。ここから先は back では戻らない。数日使ってから行う
   back     いまの段から戻す。switch の前は元を起こして控えをやめる。switch の後は、先で書いた物も持って元へ戻す
+  alone    先が壊れて back で戻せないとき。元を、いまのデータのまま表にする（先で書いた物は持ってこない）。
+           先に届けば、先に控えにする。届かなければ、先が止まっているのを人が確かめるまで進まない
 
 写し・入れ替え・戻しは、控えと交代の仕組み（backend/app/standby）の口を呼ぶだけで、この台本は中身を運ばない。
 設定（0600 で、リポジトリの外に置く）:
@@ -62,9 +64,9 @@ BUSY_WAIT = 30 * 60
 class Stop(SystemExit):
     """先へ進めない理由。"""
 
-    def __init__(self, reason: str) -> None:
+    def __init__(self, reason: str, code: str = "") -> None:
         super().__init__(f"止めました: {reason}")
-        self.reason = reason
+        self.reason, self.code = reason, code
 
 
 def say(message: str) -> None:
@@ -91,7 +93,7 @@ class Deck:
             except ValueError:
                 detail = None
             reason = detail.get("message") if isinstance(detail, dict) else detail if isinstance(detail, str) else f"HTTP {error.code}"
-            raise Stop(f"{self.label}: {reason}") from None
+            raise Stop(f"{self.label}: {reason}", str(detail.get("code") or "") if isinstance(detail, dict) else reason) from None
         except (urllib.error.URLError, OSError) as error:
             raise Stop(f"{self.label} につながりません（{type(error).__name__}）") from None
         return json.loads(raw) if raw else None
@@ -101,17 +103,27 @@ class Deck:
         self._login()
 
     def like(self, other: "Deck") -> None:
-        """入れ替えの後は、利用者も元の機械の物になる。同じ名前とパスワードで入り直す。"""
+        """入れ替えの後は、利用者も元の機械の物になる。前のログインが切れていたら、同じ名前とパスワードで入り直す。"""
         self._name, self._password = other._name, other._password
-        self._login()
+        try:
+            self.standby()
+        except Stop:
+            self._login()
 
     def _login(self) -> None:
+        body = {"username": self._name, "password": self._password}
         try:
-            self.call("POST", "/auth/login", {"username": self._name, "password": self._password})
+            self.call("POST", "/auth/login", body)
         except Stop as stop:
-            if not stop.reason.endswith("two_factor_required"):
+            if stop.code != "two_factor_required":
                 raise
-            self.call("POST", "/auth/login", {"username": self._name, "password": self._password, "totp_code": getpass.getpass(f"{self.label} の 6 桁の番号: ")})
+            for left in (2, 1, 0):                          # 切り替えの途中でも聞く。打ち間違いで、元を止めたまま終わらせない
+                try:
+                    return self.call("POST", "/auth/login", {**body, "totp_code": getpass.getpass(f"{self.label} の 6 桁の番号: ").strip()})
+                except Stop as wrong:
+                    if not left or "認証コード" not in wrong.reason:
+                        raise
+                    say(f"番号が違います。あと {left} 回")
 
     def alive(self) -> bool:
         try:
@@ -267,7 +279,12 @@ class Move:
             raise
         say(f"先の機械が表になりました。止まっていたのは {time.monotonic() - began:.0f} 秒です")
         self._start_old()
-        self.wait("元の機械が控えになりません", lambda: True if self.old.standby()["role"] == "standby" else None, 120)
+        try:
+            self.wait("元の機械が控えになりません", lambda: True if self.old.standby()["role"] == "standby" else None, 120)
+        except Stop:
+            self.shell(self.config["from_stop"])
+            say("2 台が同時に表にならないように、元の機械をまた止めました。元から先への道を確かめてから、起こしてください")
+            raise
         say("元の機械は控えになりました。元のデータは、そのまま残っています")
 
     def _start_old(self) -> None:
@@ -325,13 +342,37 @@ class Move:
         self.new.call("POST", "/standby/copy")
         say("向きを逆にしました。写しは裏で続きます。様子は先の機械の「設定 › 別の機械」に出ます")
 
-    def back(self) -> None:
+    def _wake_old(self) -> bool:
         if not self.old.alive():
             if not self.do(f"元の機械を起こす: {self.config['from_start']}"):
-                return
+                return False
             self.shell(self.config["from_start"])
             self.up(self.old)
         self.login(self.old)
+        return True
+
+    def alone(self) -> None:
+        if not self._wake_old():
+            return
+        if self.old.standby()["role"] == "active":
+            return say("元の機械は、もう表です")
+        if not self.do("先に届けば、先を控えにしてから、元をいまのデータのまま表にする。先で書いた物は、先に残る"):
+            return
+        try:
+            self.old.call("POST", "/standby/resume", {})
+        except Stop as stop:
+            if stop.code != "peer_unreachable":
+                raise
+            say(stop.reason)
+            say("先がまだ動いていると、予定や通知が二重に動き、書いた物が 2 つに分かれます。先の機械の電源か AONEXIS を、先に止めてください")
+            if input("先の機械が止まっているのを自分で確かめたら「止めた」と入力: ").strip() != "止めた":
+                raise Stop("何も変えていません") from None
+            self.old.call("POST", "/standby/resume", {"force": True})
+        say("元の機械が表になりました")
+
+    def back(self) -> None:
+        if not self._wake_old():
+            return
         new = self.new.standby()
         if new["role"] == "active" and new["standby"]["permit"]:
             self.wait("元の機械が控えになりません", lambda: True if self.old.standby()["role"] == "standby" else None, 120)
@@ -363,15 +404,17 @@ def load(path: Path) -> dict[str, Any]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="司令塔を別の機械へ移す（既定は試し）")
-    parser.add_argument("stage", choices=("status", "pair", "copy", "switch", "mirror", "back"))
+    parser.add_argument("stage", choices=("status", "pair", "copy", "switch", "mirror", "back", "alone"))
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--run", action="store_true", help="本当に行う（付けなければ、読むだけ）")
     args = parser.parse_args()
     os.umask(0o077)
     move = Move(load(args.config), args.run)
     if args.stage == "back":
+        if not move.new.alive():
+            raise Stop("先の機械につながりません。先が起きれば back で、壊れて起きないなら alone で戻せます")
         move.login(move.new)
-    else:
+    elif args.stage != "alone":                             # alone は、先が動いていなくても流せる
         move.login(move.old, move.new)
     getattr(move, args.stage)()
     return 0

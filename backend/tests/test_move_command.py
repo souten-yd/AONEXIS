@@ -1,6 +1,6 @@
 """目的: 司令塔を別の機械へ移す台本（tools/move-command.py）が、試しでは何も変えず、本番でも 2 台を同時に表にせず、写し漏れたまま進まないこと。
 評価: --run が無ければ、読む口（GET）とログインのほかは呼ばず、元の機械の停止・起動の命令も流さない。写した後に書かれた会話があれば、元を起こして写し直し、3 回続けば止まる。
-先の交代に失敗したら、元を起こさずに止まる。設定が他人に読める形なら断る。件数は、止まっている DB でも読むだけで数える。
+先の交代に失敗したら、元を起こさずに止まる。起こした元が控えにならなければ、また止める。先に届かないまま元だけを表にするには、人の確かめが要る。2 段階認証の利用者でも入れる。設定が他人に読める形なら断る。件数は、止まっている DB でも読むだけで数える。
 対象: feature:standby, file:tools/move-command.py
 根拠: 2026-12-31 の依頼「試しに流せる形を既定に」「どの段からでも戻せる」。docs/PLAN-mac-command-server.md。
 """
@@ -89,6 +89,81 @@ def test_a_failed_take_over_leaves_the_old_machine_stopped(tool, move, monkeypat
     with pytest.raises(tool.Stop):
         made.switch()
     assert "STOP" in move.calls and "START" not in move.calls
+
+
+def test_the_old_machine_is_stopped_again_when_both_would_lead(tool, move, monkeypatch):
+    """起こした元が控えにならなければ、2 台が同時に表のままにせず、元をまた止める。"""
+    made = move(True, [{}])
+    monkeypatch.setattr(made, "_take_over", lambda _copy: None)
+
+    def wait(what: str, *_a) -> bool:
+        raise tool.Stop(what)
+
+    monkeypatch.setattr(made, "wait", wait)
+    monkeypatch.setattr(made, "up", lambda _deck: None)
+    with pytest.raises(tool.Stop, match="控えになりません"):
+        made.switch()
+    assert [call for call in move.calls if call in ("STOP", "START")] == ["STOP", "START", "STOP"]
+
+
+@pytest.mark.parametrize("answer", ["", "止めた"])
+def test_leading_alone_needs_the_other_side_to_be_stopped(tool, monkeypatch, answer):
+    """先に届かないときは、人が「止めた」と入力するまで、元を表にしない。"""
+    made, sent = tool.Move(CONFIG, True), []
+
+    def call(_deck, method, path, body=None, **_kw):
+        if path == "/standby/resume":
+            sent.append(body)
+            if not body.get("force"):
+                raise tool.Stop("届かない", "peer_unreachable")
+        return _state("standby")
+
+    monkeypatch.setattr(tool.Deck, "call", call)
+    monkeypatch.setattr(tool.Deck, "alive", lambda _deck: True)
+    monkeypatch.setattr(made, "login", lambda *_decks: None)
+    monkeypatch.setattr("builtins.input", lambda _ask: answer)
+    if answer:
+        made.alone()
+        assert sent == [{}, {"force": True}]
+    else:
+        with pytest.raises(tool.Stop, match="何も変えていません"):
+            made.alone()
+        assert sent == [{}]
+
+
+def test_login_asks_for_the_second_factor(tool, monkeypatch, client):
+    """2 段階認証の利用者は 6 桁を聞く。打ち間違いは聞き直し、有効なログインがあれば聞かない。本物のログインの口へ、作り物の利用者で流す。"""
+    import pyotp
+
+    from app.auth import totp
+    from app.bootstrap import create_admin
+    from app.database import SessionLocal
+    from app.models import User
+
+    secret = totp.generate_secret()
+    with SessionLocal() as db:
+        name, password = "mover", "作り物の合言葉-0123456789"
+        create_admin(db, name, password)
+        user = db.query(User).filter_by(username=name).one()
+        totp.store_secret(user, secret)
+        user.totp_enabled = True
+        db.commit()
+
+    def call(deck, method, path, body=None, **_kw):
+        response = client.request(method, "/api/v1" + path, json=body, headers={"X-Requested-With": "ControlDeck"})
+        if response.status_code >= 400:
+            detail = response.json()["detail"]
+            raise tool.Stop(f"{deck.label}: {detail}", detail if isinstance(detail, str) else detail["code"])
+        return response.json()
+
+    monkeypatch.setattr(tool.Deck, "call", call)
+    codes, asked = ["000000", pyotp.TOTP(secret).now()], []
+    monkeypatch.setattr(tool.getpass, "getpass", lambda text: asked.append(text) or codes.pop(0))
+    deck = tool.Deck("元の機械", "https://old.test")
+    deck.login(name, password)
+    assert len(asked) == 2 and deck.standby()["role"] == "active"
+    deck.like(deck)
+    assert len(asked) == 2
 
 
 def test_a_config_others_can_read_is_refused(tool, tmp_path):

@@ -31,9 +31,11 @@ def make_db(path: Path, mark: str, users: dict[int, str]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     with closing(sqlite3.connect(path)) as db:
         db.execute("PRAGMA journal_mode=WAL")
-        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT)")
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, username TEXT, role_id INTEGER DEFAULT 1, is_active INTEGER DEFAULT 1)")
+        db.execute("CREATE TABLE roles (id INTEGER PRIMARY KEY, permissions_json TEXT)")
+        db.executemany("INSERT INTO roles VALUES (?, ?)", [(1, '["settings.manage"]'), (2, '["chat.use"]')])
         db.execute("CREATE TABLE mark (value TEXT)")
-        db.executemany("INSERT INTO users VALUES (?, ?)", users.items())
+        db.executemany("INSERT INTO users (id, username) VALUES (?, ?)", users.items())
         db.execute("INSERT INTO mark VALUES (?)", (mark,))
         db.commit()
 
@@ -150,6 +152,71 @@ def test_swap_puts_the_copy_in_place_and_keeps_the_old_data(box):
     assert (box / "CodeDEV/both/node_modules/x/i.js").exists() and os.readlink(box / "CodeDEV/both/link") == "main.py"
     swap.drop_kept(kept["name"])
     assert swap.kept() == [] and not list((box / "CodeDEV/.aonexis-standby/kept").glob("*"))
+
+
+def without_projects(box: Path, **head) -> None:
+    """届いた写しを、プロジェクトの入っていない物にする（既定の設定で送られた形）。"""
+    copy = box / "data/standby/copies/20261228-000000-aaaa"
+    shutil.rmtree(copy / "files/@projects")
+    (copy / "items").write_text("".join(line for line in (copy / "items").read_text().splitlines(True) if "@projects" not in line))
+    (copy / "copy.json").write_text(json.dumps({**json.loads((copy / "copy.json").read_text()), "projects": False, "instance_id": "mac", **head}))
+
+
+def test_projects_stay_where_they_are_when_not_copied(box):
+    """プロジェクトの入っていない写しでは、この機械のプロジェクトを退けも消しもしない。どこにあるかを覚える。"""
+    (box / "data/project-lab").mkdir()
+    (box / "data/project-lab/publish.json").write_text("控えの公開の記録")
+    without_projects(box)
+    before = {path: body for path, body in tree(box).items() if path.startswith("CodeDEV/")}
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    swap.started()
+    assert marks(box / "data/control-deck.db") == ["司令塔"]
+    assert {path: body for path, body in tree(box).items() if path.startswith("CodeDEV/")} == before and "CodeDEV/only-here/a" in before
+    assert not (box / "CodeDEV/.aonexis-standby").exists() and (box / "data/project-lab/publish.json").read_text() == "控えの公開の記録"
+    assert role.load()["projects_at"] == {"id": "mac", "name": "司令塔"}
+
+
+@pytest.mark.parametrize("where, wanted", [({"id": "ここ", "name": "推論 PC"}, None), ({"id": "三台目", "name": "ほか"}, {"id": "三台目", "name": "ほか"})])
+def test_projects_come_home_with_the_role(box, where, wanted):
+    """戻すとき: 相手が「この機械にある」と言うなら、ここにある。ほかの機械にあるなら、その機械の名前を引き継ぐ。"""
+    role.update(instance_id="ここ")
+    without_projects(box, projects_at=where)
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    assert role.load()["projects_at"] == wanted and (box / "CodeDEV/only-here/a").exists()
+
+
+@pytest.mark.parametrize("users, owner", [
+    ([(3, "someone", 2, 1), (4, "stopped", 1, 0), (5, "boss", 1, 1)], 5),          # 同じ名前の人が居ない
+    ([(5, "boss", 1, 1), (7, "owner", 2, 1)], 5),                                   # 同じ名前でも、管理者ではない
+    ([(3, "boss", 1, 1), (7, "owner", 1, 1)], 7),
+    ([(3, "someone", 2, 1)], 0),
+])
+def test_the_permission_for_the_commander_survives(box, users, owner):
+    """2 台の管理者の名前が違っても、司令塔への許可は、次の DB の管理者に付いて残る（切れると、司令塔が控えになれず、2 台とも表になる）。"""
+    copy = box / "data/standby/copies/20261228-000000-aaaa"
+    with closing(sqlite3.connect(copy / "files/control-deck.db")) as db:
+        db.execute("PRAGMA journal_mode=DELETE")
+        db.execute("DELETE FROM users")
+        db.executemany("INSERT INTO users VALUES (?, ?, ?, ?)", users)
+        db.commit()
+    file = copy / "files/control-deck.db"
+    lines = [line for line in (copy / "items").read_text().splitlines(True) if '"control-deck.db"' not in line]
+    (copy / "items").write_text("".join(lines) + Item("control-deck.db", file.stat().st_size, 0o600, 1_700_000_000, blocks_of(file)).line() + "\n")
+    prepare()
+    assert json.loads(swap._hold(swap.PERMITS, "next").read_text())["peers"][0]["approved_by"] == owner
+
+
+def test_copied_projects_are_here(box):
+    """プロジェクトも写したら、この機械にある。"""
+    role.update(projects_at={"id": "x", "name": "前にあった所"})
+    prepare()
+    swap.arm()
+    swap.at_startup()
+    assert role.load()["projects_at"] is None and (box / "CodeDEV/new/.git/HEAD").exists()
 
 
 def test_unarmed_preparation_is_thrown_away(box):

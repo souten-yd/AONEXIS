@@ -83,7 +83,7 @@ async def read_manifest(stream: AsyncIterator[bytes]) -> tuple[dict[str, Any], l
                 item = Item.read(line)
             except (ValueError, TypeError) as exc:
                 raise StandbyError(422, "invalid_manifest", "目録の形が違います") from exc
-            if item.path in paths or not manifest.safe(item.path) or len(items) >= MAX_FILES:
+            if item.path in paths or not manifest.safe(item.path) or len(items) >= MAX_FILES or not head.get("projects", True) and manifest.of_projects(item.path):
                 raise StandbyError(422, "invalid_manifest", "目録に、写す物の一覧に無い道があります")
             paths.add(item.path)
             items.append(item)
@@ -107,7 +107,7 @@ class Copy:
         return self.folder / "files" / path
 
     def view(self) -> dict[str, Any]:
-        return {"id": self.id, **{key: self.head.get(key) for key in ("made_at", "received_at", "bytes", "files", "name", "version", "schema", "epoch", "unknown", "skipped")}}
+        return {"id": self.id, **{key: self.head.get(key) for key in ("made_at", "received_at", "bytes", "files", "name", "version", "schema", "epoch", "unknown", "skipped", "projects")}}
 
 
 def copies() -> list[Copy]:

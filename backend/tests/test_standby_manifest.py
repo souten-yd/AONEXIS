@@ -104,3 +104,7 @@ def test_sources_skip_links_and_rebuilt_folders(tmp_path, monkeypatch):
     (data / "知らない物").write_text("x")
     assert {path for path, _, _ in manifest.sources([])} == {"control-deck.db", "chat-uploads/a/1.txt", "@projects/app/src/main.rs", "@projects/app/.env", "@projects/app/.git/HEAD"}
     assert manifest.unknown() == ["知らない物"]
+    (data / "project-lab").mkdir()
+    (data / "project-lab/publish.json").write_text("{}")
+    (data / "project-lab/settings.json").write_text("{}")
+    assert {path for path, _, _ in manifest.sources([], projects=False)} == {"control-deck.db", "chat-uploads/a/1.txt", "project-lab/settings.json"}      # 写さない設定（既定）
