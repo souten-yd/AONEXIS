@@ -389,11 +389,16 @@ def _start(project: Path, owner_user_id: int | None, key: str) -> Server:
                     models=provider.offered_models())
     set_mode(server, str(settings.get("chat_permission_mode") or "auto"))
     command = [str(binary), "serve", "--hostname", "127.0.0.1", "--port", str(port)]
-    command, launch_env = provider._launch(
-        runtime, command, project, config, interactive=False,
-        extra_env={"CONTROLDECK_PERMISSION_FILE": str(permission_file),
-                   "CONTROLDECK_ISOLATION": provider.isolation_mode(), **_scope_env(config / "opencode")}, env_file=env_file,
-    )
+    try:
+        command, launch_env = provider._launch(
+            runtime, command, project, config, interactive=False,
+            extra_env={"CONTROLDECK_PERMISSION_FILE": str(permission_file),
+                       "CONTROLDECK_ISOLATION": provider.isolation_mode(), **_scope_env(config / "opencode")}, env_file=env_file,
+        )
+    except provider.CodeAgentError as exc:      # 理由をそのまま会話へ出す（以前は「CodeAgentError」とだけ出た）
+        provider.release_box(config)
+        shutil.rmtree(config, ignore_errors=True)
+        raise ChatServerError(str(exc)) from exc
     _stop_unit(server.unit)  # 前回の残り（状態ファイルを失ったもの）
     argv = [systemd_run, "--user", "--quiet", "--collect", f"--unit={server.unit}",
             f"--working-directory={project}",

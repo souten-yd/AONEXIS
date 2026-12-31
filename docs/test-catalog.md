@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 584 ファイル、7105 テスト（目的の未記入 7 ファイル）
+- backend: 584 ファイル、7106 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -5990,6 +5990,7 @@
 - `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
 - `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
 - `test_the_wait_shows_how_far_the_model_has_read` — 目的: 長い入力を読む間も、止まって見えないよう進み具合を出すこと。
+- `test_box_failure_reason_reaches_the_chat` — 目的: 作業の箱を起こせない時、利用者が理由を読めること。
 
 ### backend/tests/test_opencode_chat_timeline.py
 
@@ -12058,7 +12059,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 842・試験 7836・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
+- 試験ファイル 842・試験 7837・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 416）
 - 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

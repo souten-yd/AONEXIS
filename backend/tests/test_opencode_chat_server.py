@@ -1207,3 +1207,28 @@ def test_the_wait_shows_how_far_the_model_has_read(monkeypatch, tmp_path):
                                      on_tool=noop, on_permission=noop, on_status=collect))
     assert calls
     assert any(s["phase"] == "prefill" and "12,288 / 34,000" in s["detail"] for s in statuses), statuses
+
+
+def test_box_failure_reason_reaches_the_chat(monkeypatch, tmp_path):
+    """目的: 作業の箱を起こせない時、利用者が理由を読めること。
+    評価: 起動の失敗が理由つきの ChatServerError になり（会話はその文をそのまま出す）、箱と設定を残さない。
+    対象: file:backend/app/integrations/opencode/chat_server.py
+    根拠: 2027-01-01 会話に「OpenCode の処理に失敗しました（CodeAgentError）」とだけ出て、原因が分からなかった。"""
+    from app.integrations.opencode import chat_server, provider
+
+    config = tmp_path / "runtime"
+    (config / "opencode").mkdir(parents=True)
+    monkeypatch.setattr(chat_server.host, "tool", lambda name: "/usr/bin/" + name)
+    monkeypatch.setattr(provider, "active_binary", lambda: ("v2", tmp_path / "opencode"))
+    monkeypatch.setattr(provider, "_runtime_config", lambda *a, **kw: config)
+    monkeypatch.setattr(provider, "isolation_mode", lambda: "box")
+    released = []
+    monkeypatch.setattr(provider, "release_box", released.append)
+
+    def refuse(*args, **kwargs):
+        raise provider.CodeAgentError("箱の中継を起こせません: 空きがありません")
+
+    monkeypatch.setattr(provider, "_launch", refuse)
+    with pytest.raises(chat_server.ChatServerError, match="箱の中継を起こせません: 空きがありません"):
+        chat_server._start(tmp_path, None, "k1")
+    assert released == [config] and not config.exists()
