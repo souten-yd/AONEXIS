@@ -56,7 +56,7 @@ def _stored(kind: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
         now = choose.choose(rows, [Task()] * PLENTY, setting, kind=kind)
     why = (one.why if now.machines == one.machines
            else f"仕事が 1 つなら{names[one.machines[0]]}、たくさんあれば{'・'.join(names[machine] for machine in now.machines)}で動かします")
-    shown = setting.model_dump(exclude={"spread"} if kind == "team" else None)
+    shown = setting.model_dump(exclude={"unavailable", *(("spread",) if kind == "team" else ())})          # unavailable は AI（llm）だけの欄
     return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why},
             "choices": _choices(rows, kind)}
 
