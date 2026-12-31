@@ -1885,7 +1885,7 @@ function StrataRegisterPanel({ onDone, initial, running = false }: { onDone: () 
           placeholder="96k" disabled={running} onChange={(v) => setContext(String(v ?? "32k").trim().toLowerCase())} /></div>
         <span className="text-[11px] text-zinc-500">Qwen系は256kを超えるとyarnで拡張します（精度は下がり得ます）。</span>
       </label>
-      {family !== "nemochonk-flash" && select("画像入力", vision, setVision, [["on", "自動（推奨）"], ["gpu", "GPUで処理"], ["cpu", "CPUで処理"], ["off", "使わない"]])}
+      {select("画像入力", vision, setVision, family === "nemochonk-flash" ? [["off", "使わない"], ["gpu", "GPUで処理"]] : [["on", "自動（推奨）"], ["gpu", "GPUで処理"], ["cpu", "CPUで処理"], ["off", "使わない"]])}
       {currentFamily?.picture_note && <p className="text-[11px] text-zinc-500">{currentFamily.picture_note}</p>}
     </SettingsGroup>
     <SettingsGroup title="起動と停止" description="アイドル時の自動アンロードは共通設定で切り替えます">

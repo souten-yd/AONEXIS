@@ -243,7 +243,7 @@ _FAMILIES: tuple[Family, ...] = (
             Quantization("iq2_xs", "IQ2_XS（Xylolabs）", 138.2, 128.8, maker="Xylolabs"),
             Quantization("mxfp4", "MXFP4 / FP8（Mistral 公式）", 258.3, None, maker="mistralai")),
            "Linux・AMD ROCm 開発環境用。初回に専用エンジンをビルドし、既定のライブラリへ取得します。"
-           "文章のみ・同時に 1 件。GGUF は AVX2・F16C・FMA 必須。メモリに収まらない分は SSD から読みます。"
+           "画像は「GPUで処理」を選ぶと初回ロード時に ggml-org の画像用ファイル（約1.86GB）を取得します。同時に 1 件。GGUF は AVX2・F16C・FMA 必須。メモリに収まらない分は SSD から読みます。"
            "先読みの自動設定は IQ2_XXS でのみ n-gram を使います。",
            kv=("int8", "q4_0"), drafting=("auto", "off")),
     # Strata 0.2.25 の inclusionAI Ling-3.2-Air（専用エンジン strata-ling32・画像も読む・ビルドは 1 つ）。

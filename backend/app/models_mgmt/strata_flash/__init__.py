@@ -26,6 +26,10 @@ PACKS = {
     for q, count in (("IQ2_XXS", 3), ("IQ2_XS", 4))
 }
 PACKS[MODEL] = (REPO, REVISION, FILES)
+VISION_REPO = "ggml-org/NemoChonk-Flash-422B-A24B-Preview-GGUF"
+VISION_REVISION = "0ae3ff0111b4c61970dbc979d863cb626a465179"
+VISION_FILE = "mmproj-NemoChonk-Flash-422B-A24B-Preview-Q8_0.gguf"
+VISION_SHA256 = "69a40f5f796cc887cc50f19219398a8c3da85df95c0ba2a4fa501af3512e3b4b"
 PATCH = Path(__file__).with_name("mmap.patch")
 
 
@@ -35,14 +39,25 @@ def binary() -> Path:
 
 
 def folder(model: str) -> Path:
-    from app.models_mgmt import libraries
-
     if model not in PACKS:
         raise ValueError("Flash は確認済みの配布元のみ取得できます")
+    return _directory(PACKS[model][0])
+
+
+def _directory(repo: str) -> Path:
+    from app.models_mgmt import libraries
+
     root = libraries.default_models_dir().resolve()
-    path = root / PACKS[model][0].replace("/", "--")
+    path = root / repo.replace("/", "--")
     if path.is_symlink() or path.resolve().parent != root:
         raise ValueError("Flash の保存先がモデルライブラリの外です")
+    return path
+
+
+def projector() -> Path:
+    path = _directory(VISION_REPO) / VISION_FILE
+    if path.is_symlink():
+        raise ValueError("Flash の画像用ファイルにリンクは使えません")
     return path
 
 
@@ -54,11 +69,13 @@ def command(alias: str, cfg: dict) -> list[str]:
     # IQ2_XXS では繰り返し使う専門家を GPU に入れ替える。他の版は固定配置を維持。
     promote = "3" if model == "iq2_xxs" else "0"
     lookup = ["--lookup", "3"] if model == "iq2_xxs" and cfg.get("drafting") == "auto" else []
+    # 最大1540角の画像で注意行列・重み・中間値に最大約1.62 GiBを使う。
+    vision = ["--mmproj", str(projector()), "--vram-reserve-gb", "2"] if cfg.get("vision") == "gpu" else []
     return [str(binary()), "--model", str(source), "--host", "127.0.0.1",
             "--port", str(cfg["port"]), "--served-model-name", alias, "--gpus", "1",
             "--ctx", str(int(cfg["context"][:-1]) * 1024),
             "--kv", {"int8": "q8_0", "q4_0": "q4_0"}[cfg["kv"]],
-            "--promote", promote, "--expert-profile", "off", "--mtp", "0", *lookup]
+            "--promote", promote, "--expert-profile", "off", "--mtp", "0", *lookup, *vision]
 
 
 def launch_record(alias: str) -> Path:
@@ -77,6 +94,8 @@ def identity(alias: str, cfg: dict) -> tuple[list[str], tuple]:
     if any((directory / name).is_symlink() for name in files):
         raise ValueError("Flash のモデルにリンクは使えません")
     metadata = {"--executable": _file(argv[0]), **{name: _file(directory / name) for name in files}}
+    if cfg.get("vision") == "gpu":
+        metadata["--mmproj"] = _file(projector())
     return argv, tuple(sorted(metadata.items()))
 
 
@@ -95,7 +114,8 @@ def start(alias: str, cfg: dict, explicit: bool) -> tuple[bool, str]:
     mode = "fetch" if explicit and not cfg.get("activated") else "local"
     if explicit and mode == "local":
         path = folder(cfg["model"])
-        if not binary().is_file() or not all((path / Path(name).name).is_file() for name in PACKS[cfg["model"]][2]):
+        missing_image = cfg.get("vision") == "gpu" and not projector().is_file()
+        if missing_image or not binary().is_file() or not all((path / Path(name).name).is_file() for name in PACKS[cfg["model"]][2]):
             mode = "fetch"
     if mode == "fetch":
         from app.security.offline import ensure_external_allowed

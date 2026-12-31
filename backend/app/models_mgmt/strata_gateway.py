@@ -410,9 +410,10 @@ def save_instance(alias: str, *, family: str, model: str,
     if not valid_context(context) or not (_MIN_PORT <= port <= _MAX_PORT):
         raise StrataGatewayError("コンテキストまたはポートがサポート範囲外です")
     if family == strata_flash.FAMILY:
-        if model_path or parallel != 1 or vision not in {"on", "off"} or drafting not in {"auto", "off"}:
-            raise StrataGatewayError("Flash は目録から取得する文章専用モデルです。同時実行数は 1、先読みは自動またはオフです")
-        vision = "off"
+        if model_path or parallel != 1 or vision not in {"on", "off", "gpu"} or drafting not in {"auto", "off"}:
+            raise StrataGatewayError("Flash は目録から取得し、画像は GPU で処理します。同時実行数は 1、先読みは自動またはオフです")
+        # 従来の API 既定値 on は画像なし。GPU を明示した場合だけ取得する。
+        vision = "gpu" if vision == "gpu" else "off"
         if model != "iq2_xxs":
             drafting = "off"
     model_path = _validate_model_path(model_path) if model_path else ""

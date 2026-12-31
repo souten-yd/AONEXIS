@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 582 ファイル、7083 テスト（目的の未記入 7 ファイル）
+- backend: 582 ファイル、7084 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、729 テスト
 
 ## backend（backend/tests）
@@ -8901,6 +8901,7 @@
 - `test_starts_and_catalog_reads_tell_strata_the_gpu_on_amd_only_machines` — 目的: AMD の GPU だけの PC では、起動・状態・本体の目録の読み取りに GPU の種類（hip）を渡し、
 - `test_mistral_flash_registration_and_explicit_launch` — 目的: Nano だけの本体目録でも Flash を選べ、明示的な起動まで取得しない。
 - `test_flash_download_and_identity_keep_gguf_variants_separate` — 目的: Flash は別の量子化が同居しても、選んだ版の分割だけを取得・照合する。
+- `test_flash_vision_fetch_only_pinned_projector` — 目的: Flash の画像用ファイルは明示した場合だけ取得し、照合してから使う。
 
 ### backend/tests/test_strata_mac.py
 
@@ -11746,7 +11747,7 @@
 
 ### frontend/e2e/strata-mistral-flash.spec.ts
 
-目的: 目的: 実際の目録と登録設定で Mistral 5 Flash を Nano と区別し、初回ロードまで取得しない。 根拠: IQ2_XXS は自動で n-gram を使い、画像は無効。先読みはオフにもできる。
+目的: 目的: 実際の目録と登録設定で Mistral 5 Flash を Nano と区別し、初回ロードまで取得しない。 根拠: IQ2_XXS は自動で n-gram を使い、画像は選択時だけ有効。先読みはオフにもできる。
 
 - Mistral 5 Flash の登録 (${width}px)
 
@@ -12024,7 +12025,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 840・試験 7812・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
+- 試験ファイル 840・試験 7813・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 417）
 - 対象が消えた試験（統廃合の候補）: 347 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
