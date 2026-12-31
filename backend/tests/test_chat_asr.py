@@ -22,6 +22,34 @@ def test_asr_status_reports_reusable_runtime(admin_client, monkeypatch, tmp_path
     assert response.json()["reusable"] is True
 
 
+def test_asr_status_haas15_and_fallback(admin_client, monkeypatch):
+    """目的: マイク開始時に選択中の Haas v1.5 と実際に使えるエンジンを正しく表示する。
+    評価: v1.5 導入済み、v1.0 への切り替え、どちらも未導入で状態 API が 200 を返す。
+    根拠: Mac と Linux の会話モードで v1.5 の表示名がなく 500 になった。
+    """
+    from app.workflows import asr
+
+    monkeypatch.setattr(asr, "selected_engine", lambda: "haas-v15")
+    monkeypatch.setattr(asr, "whisper_ready", lambda: False)
+    monkeypatch.setattr(asr, "_install_job_id", None)
+    for ready, engine, model in [
+        ({"haas-v15", "haas"}, "haas-v15", "Haas-ja-v1.5"),
+        ({"haas"}, "haas", "Haas-ja-v1.0"),
+        (set(), "", ""),
+    ]:
+        monkeypatch.setattr(asr, "haas15_ready", lambda: "haas-v15" in ready)
+        monkeypatch.setattr(asr, "haas_ready", lambda: "haas" in ready)
+        response = admin_client.get("/api/v1/chat/asr/status")
+        assert response.status_code == 200
+        data = response.json()
+        assert data["selected"] == "haas-v15"
+        assert (data["engine"], data["model"]) == (engine, model)
+        assert data["state"] == ("ready" if ready else "missing")
+        assert data["language"] == ("ja" if ready else "")
+        if engine == "haas-v15":
+            assert "onnxruntime" in data["runtime"]
+
+
 def test_asr_install_job_is_reused_while_running(admin_client, monkeypatch):
     import app.workflows.asr as asr
 

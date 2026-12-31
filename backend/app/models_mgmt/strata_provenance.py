@@ -16,7 +16,7 @@ from pathlib import Path
 
 import psutil
 
-from app.models_mgmt import strata, strata_gateway
+from app.models_mgmt import strata, strata_flash, strata_gateway
 from app.models_mgmt.ai_gateway import AITarget, AITargetUnavailable, require_local_target
 from app.models_mgmt.generation_provenance import ConfiguredIdentity, REVISION_KIND, _argument, _digest, _file
 from app.platforms import host
@@ -133,6 +133,12 @@ def _identity(alias: str) -> ConfiguredIdentity:
     item = strata_gateway.get_instance(alias)
     if not item.get('activated'):
         raise AITargetUnavailable('Strata provenance requires an activated local model')
+    if item.get("family") == strata_flash.FAMILY:
+        try:
+            argv, ordered = strata_flash.identity(alias, item)
+        except (OSError, ValueError) as exc:
+            raise AITargetUnavailable("Flash files cannot be verified") from exc
+        return ConfiguredIdentity(_digest([REVISION_KIND, ordered, argv]), ordered, alias, item["port"])
     config = _launch_config(alias)
     context = _argument([str(a) for a in config.get('args', [])], '--max-context')
     if config.get('port') != item['port'] or context not in (None, str(item['ctx_size'])):
@@ -154,6 +160,24 @@ def capture(target: AITarget, expected: ConfiguredIdentity | None) -> dict[str, 
     current = configured(target)
     if expected is not None and current != expected:
         raise AITargetUnavailable('Strata configuration changed')
+    item = strata_gateway.get_instance(target.model)
+    if item.get("family") == strata_flash.FAMILY:
+        unit = strata_gateway._unit_name(target.model)
+        pid = int(host.unit_state(unit).get("MainPID") or 0)
+        if pid <= 0 or not host.service_owns(unit, "", pid):
+            raise AITargetUnavailable("Flash service is not running")
+        process = psutil.Process(pid)
+        started = process.create_time()
+        argv = strata_flash.command(target.model, item)
+        record = json.loads(strata_flash.launch_record(target.model).read_text())
+        if (process.uids().real != os.getuid() or process.exe() != argv[0] or process.cmdline() != argv
+                or not any(c.status == psutil.CONN_LISTEN and c.laddr.ip == "127.0.0.1" and c.laddr.port == current.port
+                           for c in process.net_connections(kind="tcp"))
+                or record != {"pid": pid, "digest": _digest([argv, current.files])}
+                or configured(target) != current or not process.is_running()):
+            raise AITargetUnavailable("Flash engine, files or endpoint changed")
+        return {"execution_policy": "local_only", "revision_kind": REVISION_KIND, "model_ref": current.model_ref,
+                "runtime_ref": _digest([pid, started, argv, current.model_ref])}
     state_root = strata._home() / '.local/state/strata'
     state = json.loads((state_root / 'runtime' / f'launch-cd-{target.model}.json').read_text())
     owner = psutil.Process(int(state['host_pid']))

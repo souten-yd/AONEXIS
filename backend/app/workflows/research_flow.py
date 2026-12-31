@@ -174,7 +174,11 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
 
     # ---- 書く・確かめる ----
     quality = apply_quality(usable)
+    from app.workflows import research_evidence_diag as rediag
+    observe = rediag.enabled(allowed, gather.sources)
+    before_selection = rediag.snapshot(gather, usable) if observe else None
     selected = _nearest(usable)[:flow.sources or 36] if local else dr._select_evidence(usable, max_sources=flow.sources or 36)
+    after_selection = rediag.snapshot(gather, selected) if observe else None
     words = _words(found)
     rounds = len(gather.rounds)
     emit("synthesize", f"{len(selected)}件の根拠からレポートを統合", rounds)
@@ -232,6 +236,7 @@ async def run(query: str, *, flow: rbud.Budget, complete: Any, web_search: Any, 
             "discovery": {"words": [vars(w) for w in words], "rounds": [d.record() for d in found]},
             "gather": [dataclasses.asdict(r) for r in gather.rounds],
             "intent": {"adopted": plan.intent} if plan.intent else None, "compare": compare_record, "dig": dig_record, "budget": budget_record,
+            **rediag.final_report(allowed, gather, before_selection, after_selection, selected),
             "stop": {"reason": stop}, "llm": {"calls": meter.calls, "max_concurrent": meter.most, "parallel": llm_parallel, "by_role": meter.roles},
             "stage_log": meter.stages[:120], "elapsed_s": round(time.monotonic() - started, 1),
         },

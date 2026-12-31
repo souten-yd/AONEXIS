@@ -3,7 +3,7 @@
  *  章ごとの「この章を訳す」は翻訳キューへ範囲（本文の文字位置）で入れる（全文の訳と同じキュー・同じ手元のモデル）。
  *  既定に出すのは章の一覧・章の読み・訳すボタンだけ。節の表示・文字位置・モデルと優先度はエキスパートの中。
  *  購入した本は手元の LLM だけ。クラウドへ出す経路はここに無い。 */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { knowledgeApi, translateQueueApi, type BookChapter } from "../../../api/knowledge";
 import { useAuth } from "../../../stores";
@@ -19,21 +19,34 @@ const btn = "min-h-11 rounded-lg border border-zinc-300 px-3 text-sm hover:bg-zi
 const pageLabel = (c: BookChapter) => (c.first == null ? "" : c.first === c.last ? `p.${c.first}` : `p.${c.first}–${c.last}`);
 
 export function BookChapters({ docRef, hasOriginal, expert }: { docRef: string; hasOriginal: boolean; expert: boolean }) {
-  const { data, isLoading } = useQuery({ queryKey: ["knowledge-chapters", docRef], queryFn: () => knowledgeApi.chapters(docRef), staleTime: 60_000 });
+  const { data, isLoading, isError } = useQuery({ queryKey: ["knowledge-chapters", docRef], queryFn: () => knowledgeApi.chapters(docRef), staleTime: 60_000 });
   const [open, setOpen] = useState<number | null>(null);
   const [sections, setSections] = useState(false);
+  const [headingQuery, setHeadingQuery] = useState("");
+  // エキスパートを切り替えた後に、隠した節が自動で開き直さないようにする。
+  useEffect(() => { if (!expert) { setSections(false); setOpen(null); } }, [expert]);
   if (isLoading) return <Skeleton className="h-24" />;
+  if (isError) return null;
   const all = data?.chapters ?? [];
   if (all.length === 0) return null;                                  // 目次の無い本は章の欄を出さない
   const top = Math.min(...all.map((c) => c.level));
-  const shown = sections ? all : all.filter((c) => c.level === top);
-  const current = all.find((c) => c.i === open) ?? null;
+  // 既に表示できる目次だけを絞る。本文・別資料・新しい検索 API へは送らない。
+  const candidates = expert && sections ? all : all.filter((c) => c.level === top);
+  const normalize = (v: string) => v.normalize("NFKC").trim().toLocaleLowerCase();
+  const needle = normalize(headingQuery);
+  const shown = needle ? candidates.filter((c) => normalize(c.title).includes(needle)) : candidates;
+  const current = shown.find((c) => c.i === open) ?? null;
   return (
     <section className={card} data-testid="book-chapters" aria-label="章ごとに読む">
-      <h3 className={heading}>章ごとに読む<span className="num ml-2 font-normal">{shown.length} 章</span></h3>
+      <h3 className={heading}>章ごとに読む<span className="num ml-2 font-normal">{shown.length} 件</span></h3>
+      <label className="mb-2 block text-xs text-zinc-500">表示中の見出しを絞る
+        <input type="search" value={headingQuery} onChange={(e) => { setHeadingQuery(e.target.value); setOpen(null); }} placeholder="章・節の名称"
+          className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-zinc-300 bg-transparent px-3 text-sm dark:border-zinc-700" />
+      </label>
+      {needle && shown.length === 0 && <p className="my-2 text-xs text-zinc-500" role="status">一致する見出しはありません。</p>}
       {expert && all.some((c) => c.level > top) && (
         <label className="mb-2 flex min-h-11 items-center gap-2 text-xs text-zinc-500">
-          <input type="checkbox" checked={sections} onChange={(e) => { setSections(e.target.checked); }} />節も表示する
+          <input type="checkbox" checked={sections} onChange={(e) => { setSections(e.target.checked); setOpen(null); }} />節も表示する
         </label>
       )}
       <ol className="divide-y divide-zinc-100 dark:divide-zinc-800">
