@@ -337,13 +337,14 @@ async def _run(node: dict) -> dict:
                 result["method"] = "homehub"
                 await asyncio.to_thread(nodes.remember, node_id, "hub_pressed_at", round(time.time(), 1))      # 押す前に残す（押した直後に落ちても、押し直さない）
                 try:
-                    await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
+                    answered = await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
                 except homehub.HubError as exc:
                     if last:
                         raise
                     logger.warning("家のハブで起こせないので、次の方法を試します（%s）: %s", node_id, exc.message)
                     continue
-                _audit_log.warning("audit action=inference_node.wake node=%s method=homehub device=%s result=sent", node_id, power["homehub_device"])
+                _audit_log.warning("audit action=inference_node.wake node=%s method=homehub device=%s result=%s", node_id, power["homehub_device"],
+                                   "sent" if answered else "sent_no_reply")
                 waited = await _wait_up(node_id, node, deadline, started, resend=False)
             else:
                 result["method"] = "wol"

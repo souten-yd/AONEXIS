@@ -212,6 +212,29 @@ def test_failure_does_not_press_again(mocks, hub, monkeypatch):  # noqa: F811
     assert nodes.view(nodes.get("pc"))["wake_last"]["ok"] is False
 
 
+def test_a_late_reply_from_the_hub_is_not_a_failure(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: ハブの返事が遅れても（Bluetooth のつなぎ直し）、ボタンが押せていれば起きるまで待ち、起きたら成功にする。押し直さない。
+    評価: 頼みを受けて機械を起こすが、返事は待ち時間より遅らせる偽のハブ。起きない場合は、いつもの失敗になる。
+    根拠: 2027-01-01 の実機。8 秒で「失敗」と出たが、ゲーム PC は 1 分ほどで起きてきた。"""
+    node, revive, _ = _sleeping(mocks, HUBPOWER)
+    h = hub(on_power=lambda: (revive(), time.sleep(0.8)))
+    _connect(h)
+    monkeypatch.setattr(homehub, "PRESS_TIMEOUT_S", 0.3)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is True and result["method"] == "homehub" and len(h.posts()) == 1
+
+
+def test_no_reply_and_no_wake_is_still_a_failure(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: 返事が来ず、機械も起きないときは失敗と伝え、押し直さない。評価: 起こさずに返事だけ遅らせる偽のハブ。根拠: 上の試験と同じ。"""
+    node, _, _ = _sleeping(mocks, HUBPOWER)
+    h = hub(on_power=lambda: time.sleep(0.8))
+    _connect(h)
+    monkeypatch.setattr(homehub, "PRESS_TIMEOUT_S", 0.3)
+    _short_timeout(monkeypatch, 1.0)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is False and "押し直しません" in result["error"] and len(h.posts()) == 1
+
+
 def test_hub_errors_during_press_are_failures_in_japanese(mocks, hub):  # noqa: F811
     node, _, _ = _sleeping(mocks, HUBPOWER)
     h = hub()
