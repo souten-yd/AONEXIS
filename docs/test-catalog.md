@@ -13279,7 +13279,7 @@
 | `project-lab` | 7 | 30 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 134 |
+| `self-update` | 7 | 135 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
