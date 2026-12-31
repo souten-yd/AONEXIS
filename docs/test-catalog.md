@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 614 ファイル、7562 テスト（目的の未記入 7 ファイル）
+- backend: 614 ファイル、7569 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、778 テスト
 
 ## backend（backend/tests）
@@ -5306,7 +5306,7 @@
 
 ### backend/tests/test_memory_pressure.py
 
-目的: メモリの圧迫の段（余裕・注意・危険）と、段に合わせて手放す順（Mac の常駐を、メモリ不足で落とさない）。 目的: - OS の知らせ・空き・スワップの増えから段を決める。上がるのはすぐ、余裕へ戻るのは静かな読みが 5 分続いてから（行ったり来たりしない）。 - 入口: 新しく載せてよい量は、空きから「余白と常駐の取り分の大きい方」を引いた量。危険の間は 0。 - 出口: 注意で 使っていない LLM → 本体の空き → GPU の補助、危険で 使用中の LLM → 本体が起こした重い子、の順に 1 つずつ。 本体が起こした子のうち、端末（tmux）の下は止めない。GPU と RAM が別の機械では、段を出すだけで何も手放さない。 - 圧迫の間は、優先度が負の Job を始めない。余裕へ戻ったら始める。まだ載せていない手元は、ほかの機械の後ろへ回す。 - 使用中の LLM を切った直後だけ、会話は 1 回分をやり直してよい（just_cut）。 評価: 段の移り変わり・手の順・Job の待ちと再開・候補の順が、決めた通りであること。 根拠: 2026-12-28 の実測（docs/design-mac-memory-and-storage.md）。常駐は合わせて 0.53 GB で、メモリ不足の原因は LLM（15 GB 級）と ほかのアプリの重なり。起動前の確認は「空き ≥ 重み + 1 GiB」だけで、載せた後の圧迫には何もしていなかった。 対象: file:backend/app/resources/pressure.py, file:backend/app/resources/devices.py, file:backend/app/models_mgmt/vram_gate.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/jobs/service.py, file:backend/app/platforms/macos.py, file:backend/app/platforms/linux.py
+目的: メモリの圧迫の段（余裕・注意・危険）と、段に合わせて手放す順（Mac の常駐を、メモリ不足で落とさない）。 目的: - OS の知らせ・空き・スワップの増えから段を決める。上がるのはすぐ、余裕へ戻るのは静かな読みが 5 分続いてから（行ったり来たりしない）。 - 入口: 新しく載せてよい量は、空きから「余白と常駐の取り分の大きい方」を引いた量。危険の間は 0。 - 出口: 注意で しばらく使っていない LLM → 本体の空き → GPU の補助。危険で LLM（使用中でも）→ 本体の空き → GPU の補助 → 本体が起こした重い子。1 つずつ。 危険へ上がったら、進行中の注意の手を取り消して LLM を先に切る。危険へ上がるたびに初めからやり直し、試し直しは順ぐり。空きが足りている間は、段が下がる前でも何も手放さない。 本体が起こした子のうち、端末（tmux）の下は止めない。GPU と RAM が別の機械では、段を出すだけで何も手放さない。 - 優先度が負の Job は、自動の物を余裕へ戻るまで、人が押した物を危険の間だけ待たせ、理由を出す。待たせた自動の Job は、更新を止める理由に数えない。まだ載せていない手元は、ほかの機械の後ろへ回す。 - 使用中の LLM を切った直後だけ、会話は 1 回分をやり直してよい（just_cut）。 評価: 段の移り変わり・手の順・Job の待ちと再開・候補の順が、決めた通りであること。 根拠: 2026-12-28 の実測（docs/design-mac-memory-and-storage.md）。常駐は合わせて 0.53 GB で、メモリ不足の原因は LLM（15 GB 級）と ほかのアプリの重なり。起動前の確認は「空き ≥ 重み + 1 GiB」だけで、載せた後の圧迫には何もしていなかった。 対象: file:backend/app/resources/pressure.py, file:backend/app/resources/devices.py, file:backend/app/models_mgmt/vram_gate.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/jobs/service.py, file:backend/app/platforms/macos.py, file:backend/app/platforms/linux.py
 
 - `test_stage_rises_at_once_and_returns_only_after_a_quiet_five_minutes`
 - `test_swap_growth_twice_in_a_row_is_caution_and_one_burst_is_not`
@@ -5314,6 +5314,13 @@
 - `test_unified_room_for_a_model_subtracts_the_reserve`
 - `test_caution_lets_go_one_step_at_a_time_in_order_and_never_cuts`
 - `test_danger_goes_on_to_cut_the_model_and_stop_children_then_forgets_after_calm`
+- `test_danger_does_not_wait_for_a_step_in_progress` — 目的: 返事の途中で危険になったとき、注意の手が終わるのを待たずに LLM を切る。
+- `test_a_caution_step_started_while_settling_is_dropped_when_danger_returns` — 目的: 危険の段のまま、いっとき戻った間に始めた注意の手（LLM の様子見）が長引いても、また足りなくなった読みで取り消す。
+- `test_every_new_danger_starts_over_and_failed_steps_are_retried_in_turn` — 目的: 2 度目の危険でも LLM を切り、子を止める所まで届く。評価: 危険 → 注意 → 危険で、2 度目の最初の手が cut_llm。失敗し続ける手があっても、
+- `test_recovered_memory_stops_the_steps_before_a_child_is_killed` — 目的: LLM を切って空いたのに、段が下がるまでの 60 秒の間に、人の仕事（重い子）まで止めない。評価: 切った次の読みから空いていれば、ほかの手は動かない。
+- `test_caution_leaves_the_model_between_replies_and_waits_longer_each_time` — 目的: 注意の間に、会話の合間で LLM を降ろして読み直す行き来を起こさない。評価: 最後の返事から間が無ければ降ろさず、済みにもしない。
+- `test_danger_stops_splash_too_and_refuses_to_wake_it` — 目的: 危険で、ほかの一覧に出ない Splash も止める。止めた直後の要求で載せ直さない。評価: 重みを載せている Splash だけを 1 回止める
+- `test_resident_share_counts_the_addons_that_really_work_here` — 目的: 常駐の取り分を、決め打ちでなく、この機械で働いている Add-on の数で決める。評価: 借り物・止めた物・頼まれて働く物は数えない。
 - `test_a_machine_with_separate_vram_only_reports_the_stage`
 - `test_heavy_children_skip_the_terminal_tree`
 - `test_cut_marks_the_moment_only_when_a_model_was_stopped`
@@ -12747,8 +12754,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 879・試験 8340・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 412 件
+- 試験ファイル 879・試験 8347・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 416 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12915,6 +12922,10 @@
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
+  - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/resource_provider.py。根拠: 2026-12-28 の評価（drain の 120 秒、切るのが遅れた）。`（ファイルが無い）
+  - `backend/tests/test_memory_pressure.py`: `file:backend/app/resources/pressure.py。根拠: 2027-01-01、直しの途中で見つけた（前は 4 秒ごとに最後の手まで進んだ）。`（ファイルが無い）
+  - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/splash.py。根拠: 2026-12-28 の評価（一覧に Splash が無い。載せ替えのための意図で、圧迫では抜けていた）。`（ファイルが無い）
+  - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/node_status.py。根拠: 2026-12-28 の評価（無いモジュールを読み、いつも 3 つ分だった）。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/collector.py。評価: 本物の測定を 1 日分の件数に延ばした大きさが 40 MB に収まる。`（ファイルが無い）
   - `backend/tests/test_mlx_runtime.py`: `models_mgmt/mlx.py・mlx_serve.py・runtime_catalog.py・llm_adapters.py・gateway.py・hf.py・venv_locks の "mlx"。`（ファイルが無い）
@@ -13168,7 +13179,7 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 37 | 36 |
-| `ai-resources` | 9 | 14 |
+| `ai-resources` | 9 | 13 |
 | `alerts` | 2 | 17 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
@@ -13178,7 +13189,7 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 21 |
 | `distributed-work` | 4 | 6 |
-| `features-registry` | 15 | 36 |
+| `features-registry` | 15 | 35 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 9 |

@@ -32,7 +32,7 @@ import { MlxDetailSheet, MlxRegisterPanel } from "../features/models/MlxPanel";
 import { SlyRadianceDetailSheet, SlyRadianceRegisterPanel, useSlyRadianceState } from "../features/models/SlyRadiancePanel";
 import { MayaSDetailSheet, useMayaStatus } from "../features/models/MayaSModelPanel";
 import { MayaModelSheet, MayaRegisterPanel } from "../features/models/MayaRegisterPanel";
-import { deleteLlamaInstance, duplicateLlamaInstance, getRuntimeCatalog, listLlamaEndpoints, reorderLlamaInstances, type ThinkMode } from "../api/models";
+import { deleteLlamaInstance, duplicateLlamaInstance, getRuntimeCatalog, listLlamaEndpoints, queuedText, reorderLlamaInstances, type ThinkMode } from "../api/models";
 // 共通3部品（目録・ファイル登録・設定）。Strata / llama.cpp の登録と個別設定はこれへ寄せる。
 // どの量子化が使えるかは backend の目録・inspect が持つので、ここに固定一覧は持たない。
 import { RuntimeCatalog } from "../features/models/RuntimeCatalog";
@@ -227,7 +227,7 @@ function JobProgress({ job }: { job: JobInfo }) {
   const label = job.phase === "waiting_resource"
     ? waitLabels[job.wait_reason ?? ""] ?? "GPUリソースを待っています"
     :
-    job.status === "succeeded" ? "完了" : job.status === "failed" ? `エラー: ${job.error}` : job.status === "canceled" ? "キャンセル" : job.status === "queued" ? "開始待ち" : job.progress?.status || "処理中...";
+    job.status === "succeeded" ? "完了" : job.status === "failed" ? `エラー: ${job.error}` : job.status === "canceled" ? "キャンセル" : job.status === "queued" ? queuedText(job) : job.progress?.status || "処理中...";
   return (
     <div className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
       <p className="truncate text-xs text-zinc-500">{label}</p>

@@ -33,7 +33,7 @@
 | Patent（`patents`） | `/patents`<br>`/patents/:id` | 41 | 23 | 7 | 4 | 0 | 4 |
 | Models（`models`） | `/models` | 89 | 107 | 143 | 27 | 10 | 28 |
 | LLM ゲートウェイ（`llm-gateway`） | - | 146 | 44 | 21 | 0 | 5 | 53 |
-| AI リソース仲介（`ai-resources`） | - | 5 | 12 | 23 | 0 | 2 | 1 |
+| AI リソース仲介（`ai-resources`） | - | 5 | 12 | 22 | 0 | 2 | 1 |
 
 ## 情報
 
@@ -54,7 +54,7 @@
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 23 | 10 | 0 | 1 | 3 |
 | AONEXIS の更新・保守（`self-update`） | - | 15 | 46 | 139 | 0 | 10 | 28 |
 | 控えと交代（`standby`） | - | 15 | 14 | 9 | 0 | 1 | 3 |
-| オプション機能の導入（`features-registry`） | - | 31 | 21 | 46 | 0 | 1 | 12 |
+| オプション機能の導入（`features-registry`） | - | 31 | 21 | 45 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 62 | 0 | 9 | 53 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 10 | 0 | 1 | 5 |
 | ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 18 | 0 | 0 | 1 | 6 |
@@ -263,7 +263,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（5 本）: `/resources`（1）、`/resources/leases`（1）、`/resources/requests`（3）
 - ファイル（12 件）: `backend/app/resources/`（12）
-- 試験（backend 23 件）: `test_addon_gpu_lending.py`、`test_addon_residency_provider.py`、`test_event_loop_offload.py`、`test_gateway_cold_start.py`、`test_gateway_reuse_instances.py`、`test_gguf_lazy_footprint.py`、`test_jobs_persistence.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llm_admission.py`、`test_llm_trace.py`、`test_memory_pressure.py`、`test_model_fit_admission.py`、`test_perf_diag_fixes.py`、`test_resource_api.py`、`test_resource_broker.py`、`test_resource_devices.py`、`test_resource_exclusive_step_aside.py`、`test_resource_host_placement.py`、`test_resource_load_profile_persistence.py`、`test_resource_queue_receipt.py`、`test_resource_scheduler.py`、`test_resource_telemetry.py`
+- 試験（backend 22 件）: `test_addon_gpu_lending.py`、`test_addon_residency_provider.py`、`test_event_loop_offload.py`、`test_gateway_cold_start.py`、`test_gateway_reuse_instances.py`、`test_gguf_lazy_footprint.py`、`test_jobs_persistence.py`、`test_llama_reload_cost.py`、`test_llama_resource_provider.py`、`test_llm_admission.py`、`test_llm_trace.py`、`test_model_fit_admission.py`、`test_perf_diag_fixes.py`、`test_resource_api.py`、`test_resource_broker.py`、`test_resource_devices.py`、`test_resource_exclusive_step_aside.py`、`test_resource_host_placement.py`、`test_resource_load_profile_persistence.py`、`test_resource_queue_receipt.py`、`test_resource_scheduler.py`、`test_resource_telemetry.py`
 - 資料: `docs/design-ai-resource-broker.md`、`docs/models-vram-margin.md`
 - ルートマップ（1 本）: `ui-api-models`
 
@@ -380,7 +380,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（31 本）: `/features`（1）、`/features/auto-update`（3）、`/features/install-all-jobs`（1）、`/features/maya-s`（14）、`/features/rustxng`（1）、`/features/{feature_id}`（6）、`/jobs`（1）、`/jobs/{job_id}`（4）
 - ファイル（21 件）: `backend/app/features/`（17）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
-- 試験（backend 46 件）: `test_addon_inbox.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_interrupted_work.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_memory_pressure.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_part_env.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_web_fetch_limits.py`
+- 試験（backend 45 件）: `test_addon_inbox.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_interrupted_work.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_part_env.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_web_fetch_limits.py`
 - 資料: `docs/design-release-bundle-features.md`
 - ルートマップ（12 本）: `ui-api-models`、`ui-api-features`、`ext-package-updates`、`ext-release-update`、`ext-private-addon`、`ext-android-sdk`、`ext-lean-toolchain`、`sbx-lean-check`、`ext-box-playwright`、`sbx-box-playwright`、`sbx-android-sdk`、`ext-feature-install`
 - オプション機能: `system-gh`、`system-zstd`

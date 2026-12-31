@@ -156,19 +156,21 @@ def job_reasons(*, titles: bool = True) -> list[str]:
     取り込み・取得・生成の Job は再起動で途中が消える（再開できる種類でも、途中の 1 手分は失われる）。
     利用者が手で押した更新ではなく自動で再起動する以上、Job が動いている間は必ず待つ。
     理由には Job の名前・経過・最後の動きからの時間を添える（画面の「待っている理由」で何が止めているか分かるように）。
+    メモリの圧迫で始めていない自動の Job は数えない: いつ始まるか分からず、数えると更新も、使っていない機械を眠らせるのも止まり続ける（次の回に作り直される）。
     題名には会話の書き出しや文書の名前が入るので、ほかの機械へ渡すときは titles=False（件数だけ）。
     """
     try:
         from app.jobs import service as jobs
 
         now = time.time()
-        waiting = [job for job in list(jobs._jobs.values()) if job.status in ("queued", "running")]
+        waiting = [job for job in list(jobs._jobs.values()) if job.status in ("queued", "running")
+                   and not (job.status == "queued" and job.wait_reason == jobs.MEMORY_WAIT and job.owner_user_id is None)]
         if waiting and not titles:
             return [f"実行中の Job {len(waiting)} 件"]
         if waiting:
             shown = "・".join(
                 f"{job.title}（{_span(now - job.created_at)}・最後の動き {_span(now - job.last_activity_at())}前）"
-                if job.status == "running" else f"{job.title}（順番待ち）"
+                if job.status == "running" else f"{job.title}（{'メモリの空き待ち' if job.wait_reason == jobs.MEMORY_WAIT else '順番待ち'}）"
                 for job in waiting[:3])
             return [f"実行中の Job: {shown}" + (f" ほか {len(waiting) - 3} 件" if len(waiting) > 3 else "")]
     except Exception:  # noqa: BLE001 - 判定できないものは待つ
