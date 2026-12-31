@@ -50,10 +50,12 @@ export function Reader({ doc, focus }: { doc: DocumentDetail; focus?: { quote: s
   const [busy, setBusy] = useState(false);
   const [size, setSize] = useState(readSize);
   const [find, setFind] = useState("");
+  const [headingQuery, setHeadingQuery] = useState("");
   const [at, setAt] = useState(0);
   const [resume, setResume] = useState<number | null>(() => { const o = readPositions()[doc.ref]?.o ?? 0; return o >= RESUME_MIN ? o : null; });
   const [jump, setJump] = useState<number | null>(null);      // 読み込みを待って移る先（字の位置）
   const root = useRef<HTMLDivElement | null>(null);
+  const tools = useRef<HTMLDivElement | null>(null);
   const mark = useRef<HTMLElement | null>(null);
   const total = doc.text_chars ?? doc.text.length;
   const text = more.length ? doc.text + more.join("") : doc.text;
@@ -86,6 +88,11 @@ export function Reader({ doc, focus }: { doc: DocumentDetail; focus?: { quote: s
   }, [text]);
   const toc = useMemo(() => { const h = lines.filter((l) => l.heading); return h.length >= 3 ? h : []; }, [lines]);
   const minLevel = toc.length ? Math.min(...toc.map((l) => l.heading!.level)) : 1;
+  // 既に本文から拾った見出し候補だけを端末内で絞る。検索語を送信したり、続きを取得したりしない。
+  const headingNeedle = headingQuery.normalize("NFKC").trim().toLocaleLowerCase();
+  const shownToc = useMemo(() => headingNeedle
+    ? toc.filter((l) => l.heading!.title.normalize("NFKC").toLocaleLowerCase().includes(headingNeedle))
+    : toc, [toc, headingNeedle]);
 
   // 文書の中を探す: 読み込んだ範囲の当たり（大文字・小文字は区別しない）
   const needle = find.trim().toLowerCase();
@@ -108,6 +115,11 @@ export function Reader({ doc, focus }: { doc: DocumentDetail; focus?: { quote: s
     if (!els?.length) return;
     let lo = 0, hi = els.length - 1;
     while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (Number(els[mid].dataset.o) <= offset) lo = mid; else hi = mid - 1; }
+    // 見出し候補欄で道具の帯が折り返しても、移動先を帯の背後へ隠さない。
+    if (tools.current) {
+      const top = Number.parseFloat(getComputedStyle(tools.current).top) || 0;
+      els[lo].style.scrollMarginTop = `${top + tools.current.offsetHeight + 8}px`;
+    }
     els[lo].scrollIntoView({ block: "start" });
   };
   useEffect(() => {      // 読み込みが済んだら、待っていた所へ移る
@@ -172,10 +184,10 @@ export function Reader({ doc, focus }: { doc: DocumentDetail; focus?: { quote: s
 
   return (
     <section data-testid="doc-body" ref={root} className="space-y-3">
-      <div data-testid="reader-tools" className={`sticky z-[9] mx-auto flex max-w-[42rem] flex-wrap items-center gap-x-1 gap-y-1 rounded-xl border border-zinc-200 bg-white/95 px-1.5 py-1 shadow-sm backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95 top-12`}>
+      <div ref={tools} data-testid="reader-tools" className={`sticky z-[9] mx-auto flex max-w-[42rem] flex-wrap items-center gap-x-1 gap-y-1 rounded-xl border border-zinc-200 bg-white/95 px-1.5 py-1 shadow-sm backdrop-blur dark:border-zinc-700 dark:bg-zinc-900/95 top-12`}>
         <label className="flex min-h-11 min-w-[9rem] flex-1 items-center gap-1.5 pl-1.5">
           <span aria-hidden className="shrink-0 text-zinc-400"><IconSearch /></span>
-          <input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder="文書の中を探す" aria-label="文書の中を探す" enterKeyHint="search" data-testid="reader-find"
+          <input type="search" value={find} onChange={(e) => { setFind(e.target.value); setHeadingQuery(""); }} placeholder="文書の中を探す" aria-label="文書の中を探す" enterKeyHint="search" data-testid="reader-find"
             onKeyDown={(e) => { if (e.key === "Enter" && matches.length) { e.preventDefault(); setAt((current + (e.shiftKey ? matches.length - 1 : 1)) % matches.length); } }}
             className="min-w-0 flex-1 bg-transparent py-2 text-base outline-none placeholder:text-zinc-400 sm:text-sm [&::-webkit-search-cancel-button]:hidden" />
         </label>
@@ -188,18 +200,31 @@ export function Reader({ doc, focus }: { doc: DocumentDetail; focus?: { quote: s
             <button type="button" className={tool} aria-label="探すのをやめる" onClick={() => setFind("")}><IconX /></button>
           </>
         )}
-        {!needle && toc.length > 0 && (
-          <select aria-label="見出しへ移る" data-testid="reader-toc" value="" onChange={(e) => { if (e.target.value) goTo(Number(e.target.value)); }}
-            className="min-h-11 w-28 min-w-0 shrink-0 rounded-lg border-0 bg-transparent px-1 text-sm text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-zinc-800">
-            <option value="">見出し {toc.length}</option>
-            {toc.map((l) => <option key={l.start} value={l.start}>{"　".repeat(Math.min(3, l.heading!.level - minLevel))}{l.heading!.title}</option>)}
-          </select>
-        )}
         {!needle && (
           <span className="flex shrink-0 items-center" role="group" aria-label="字の大きさ">
             <button type="button" className={`${tool} text-xs`} aria-label="字を小さく" disabled={size === 0} onClick={() => setFont(size - 1)}>A</button>
             <button type="button" className={`${tool} text-lg`} aria-label="字を大きく" disabled={size === SIZES.length - 1} onClick={() => setFont(size + 1)}>A</button>
           </span>
+        )}
+        {!needle && toc.length > 0 && (
+          <div className="flex min-w-0 basis-full flex-wrap items-end gap-x-1 border-t border-zinc-100 px-1.5 pt-1 dark:border-zinc-800">
+            <label className="min-w-0 flex-1 text-xs text-zinc-500">
+              読込済み本文の見出し候補を絞る
+              <input type="search" value={headingQuery} onChange={(e) => setHeadingQuery(e.target.value)}
+                placeholder="見出しの名称・番号" data-testid="reader-heading-filter"
+                className="mt-1 block min-h-11 w-full min-w-0 rounded-lg border border-zinc-200 bg-transparent px-2 text-base dark:border-zinc-700 sm:text-sm" />
+            </label>
+            <select aria-label="見出しへ移る" data-testid="reader-toc" value="" disabled={!shownToc.length}
+              onChange={(e) => {
+                const selected = shownToc.find((l) => String(l.start) === e.target.value);
+                if (selected) scrollToOffset(selected.start);
+              }}
+              className="min-h-11 w-28 max-w-[45%] min-w-0 shrink-0 rounded-lg border-0 bg-transparent px-1 text-sm text-zinc-700 hover:bg-zinc-100 disabled:opacity-50 dark:text-zinc-200 dark:hover:bg-zinc-800">
+              <option value="">見出し候補 {shownToc.length} / {toc.length}</option>
+              {shownToc.map((l) => <option key={l.start} value={l.start}>{"　".repeat(Math.min(3, l.heading!.level - minLevel))}{l.heading!.title}</option>)}
+            </select>
+            {shownToc.length === 0 && <p className="basis-full pb-1 text-xs text-zinc-500" role="status">一致する見出し候補はありません。</p>}
+          </div>
         )}
       </div>
       {needle && next != null && (
