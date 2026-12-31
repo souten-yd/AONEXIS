@@ -164,6 +164,41 @@ for (const width of [1280, 320]) {
     await page.screenshot({ path: shot(`expert-${width}`), fullPage: true });
   });
 
+  test(`本の目次を画面内で絞り、今の章・節の範囲を開く（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
+    await establishSession(page, context);
+    await presetExpert(page, true);
+    await stub(page);
+    await page.goto("/knowledge?tab=collections&doc=general%3A7");
+    const panel = page.getByTestId("book-chapters");
+    const input = panel.getByRole("searchbox");
+    const rows = panel.getByTestId("book-chapter");
+    await expect(rows).toHaveCount(3);
+    const requests: string[] = [];
+    page.on("request", r => { if (r.url().includes("/api/v1/knowledge/")) requests.push(r.url()); });
+    await input.fill("Ｓｃｏｐｅ");
+    await expect(panel.getByRole("status")).toHaveText("一致する見出しはありません。");
+    await panel.getByLabel("節も表示する").check();
+    await expect(rows).toHaveCount(1);
+    await expect(rows.first()).toContainText("1.1 Scope");
+    expect(requests).toEqual([]);
+    const received = page.waitForResponse(r => r.url().includes("/translation?") && new URL(r.url()).searchParams.get("limit") === "20");
+    await rows.first().click();
+    const url = new URL((await received).url());
+    expect(url.searchParams.get("start")).toBe("200");
+    expect(url.searchParams.get("end")).toBe("4000");
+    await expect(panel.getByTestId("book-chapter-body")).toBeVisible();
+    await input.fill("不存在");
+    await expect(panel.getByRole("status")).toBeVisible();
+    await expect(panel.getByTestId("book-chapter-body")).toHaveCount(0);
+    await input.fill("");
+    await expect(rows).toHaveCount(4);
+    await panel.getByLabel("節も表示する").uncheck();
+    await expect(rows).toHaveCount(3);
+    await noHorizontalOverflow(page);
+  });
+
   test(`本の詳細: 目次の無い本は章の欄を出さず、足りない書誌は「本の情報を補う」で補える（${width}px）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 720 : 900 });
