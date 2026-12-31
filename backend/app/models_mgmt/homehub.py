@@ -94,17 +94,19 @@ def _explain(status: int) -> HubError:
                         code="rate_limited", status=429)
     if status == 404:
         return HubError("ハブにその機器がありません（機器の選び直しが要ります）", code="not_found", status=422)
-    return HubError(f"ハブがエラーを返しました（HTTP {status}）", code="hub_error")
+    return HubError(f"ハブがエラーを返しました（HTTP {status}）", code="no_reply" if status == 504 else "hub_error")      # 504 は、ハブが機器の返事を待ち切れなかった
 
 
-async def _request(method: str, base_url: str, key: str, path: str, timeout: float = TIMEOUT_S) -> Any:
-    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。"""
+async def _request(method: str, base_url: str, key: str, path: str, reply_s: float = TIMEOUT_S) -> Any:
+    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。reply_s は返事を待つ秒（つなぐのを待つのは、いつも TIMEOUT_S）。"""
     url = base_url.rstrip("/") + path
     try:
-        async with nodes.http_client({}, base_url, timeout=timeout) as client:
+        async with nodes.http_client({}, base_url, timeout=httpx.Timeout(TIMEOUT_S, read=reply_s)) as client:
             response = await client.request(method, url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
     except httpx.ReadTimeout as exc:         # 頼みは届いた。返事だけが来ない
         raise HubError("ハブの応答がありません（時間切れ）", code="no_reply") from exc
+    except (httpx.ReadError, httpx.RemoteProtocolError) as exc:      # 頼みは届いた。返事の前か途中で切れた
+        raise HubError("ハブの返事が途中で切れました", code="no_reply") from exc
     except httpx.TimeoutException as exc:
         raise HubError("ハブの応答がありません（時間切れ）", code="timeout") from exc
     except httpx.HTTPError as exc:

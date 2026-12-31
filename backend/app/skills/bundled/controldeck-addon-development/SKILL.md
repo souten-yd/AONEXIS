@@ -57,7 +57,8 @@ install → enable（capability の grant と health）を通った contribution
   動けるなら `vram.minimum_bytes` と `preferred_devices: ["gpu0", "host"]`（RAM でも動く）を申告する。
   AONEXIS は LLM を降ろして GPU を貸すことがある（Models の「Add-on への GPU の譲り方」）。生成が終わったら必ず release する。
 - 重い計算を別の機械でしたいときは、`compute.wake` を要求し、要る間だけ `GET /health` の応答に見出し `X-Control-Deck-Wants: compute <語>`（例 `compute 2027-01`）を付ける。
-  AONEXIS が、眠っている機械を起こす（6 時間に 1 回・続けて 2 時間まで）。起きたかの返事は無いので、自分で相手につながるかを見る。終わったら必ず外す。
+  AONEXIS が、眠っている機械を起こす（6 時間に 1 回）。起きたかの返事は無いので、自分で相手につながるかを見る。終わったら必ず外す。
+  印に眠らせない力は無い。相手の機械の計算は `systemd-inhibit --what=sleep --mode=block` の中で動かす。
 - agent tool の入力 schema の description は、道具を使う AI が読む。何を渡すと何が返るかを具体的に書く。
 - 秘密値（token、password、cookie）を URL・ログ・manifest・Job result に入れない。
 

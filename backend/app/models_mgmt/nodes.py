@@ -429,7 +429,7 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
 
 
 PAIR_ROLES = ("primary", "controller", "user")     # 代理の機器ごとの鍵の役割（約束 controldeck-node-pair/1 の追記）
-MANAGE_DENIED_REASON = "この機器の鍵は主の司令塔（primary）ではないので、設定・モデル・電源・更新はできません（相手の機械の画面で主を切り替えます）"
+MANAGE_DENIED_REASON = "この AONEXIS は、相手の機械の司令塔（primary）ではないので、設定・モデル・電源・更新はできません（相手の機械の画面で司令塔を切り替えます）"
 
 
 def can_manage(node: dict) -> bool:

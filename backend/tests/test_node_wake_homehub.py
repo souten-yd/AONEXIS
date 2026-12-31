@@ -235,6 +235,68 @@ def test_no_reply_and_no_wake_is_still_a_failure(mocks, hub, monkeypatch):  # no
     assert result["ok"] is False and "押し直しません" in result["error"] and len(h.posts()) == 1
 
 
+@pytest.mark.parametrize("cut", ["before", "inside", "504"])
+@pytest.mark.parametrize("wakes", [True, False])
+def test_a_broken_reply_after_the_press_is_not_a_failure(mocks, hub, monkeypatch, cut, wakes):  # noqa: F811
+    """目的: 頼みが届いた後に返事が切れても・ハブが 504 を返しても、押せたかもしれないので、押し直さず次の方法へも進まずに起きるのを待つ。
+    評価: 押す頼みを受けて、返事の前・途中で切る・504 を返す偽のハブ（機械が起きる・起きない）。対象: homehub._request・press_power。
+    根拠: 2027-01-01 の別の組の評価（返事が来ないのは時間切れだけではない）。"""
+    node, revive, _ = _sleeping(mocks, HUBPOWER)
+    h = hub()
+    _connect(h)
+
+    def answer(self):
+        h.requests.append(("POST", self.path, ""))
+        if wakes:
+            revive()
+        self.close_connection = True
+        if cut == "504":
+            self._send(504, {"error": "x"})
+        elif cut == "inside":
+            self.send_response(200)
+            self.send_header("content-length", "100")
+            self.end_headers()
+            self.wfile.write(b"{")
+
+    monkeypatch.setattr(h.server.RequestHandlerClass, "do_POST", answer)
+    _short_timeout(monkeypatch, 1.0)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is wakes and len(h.posts()) == 1
+    assert wakes or "押し直しません" in result["error"]
+
+
+def test_only_the_reply_is_waited_for_longer(monkeypatch):
+    """目的: 長く待つのは押した後の返事だけ。つながらないハブは 8 秒で見切り、次の方法へ進む。
+    評価: 通信の口に渡した待ち時間を、一覧と押す頼みで見る。対象: homehub._request。根拠: 2027-01-01 の別の組の評価。"""
+    import httpx
+
+    seen = []
+
+    def client(_node, _url, *, timeout):
+        seen.append(timeout)
+        return httpx.AsyncClient(transport=httpx.MockTransport(lambda request: httpx.Response(200, json={"devices": []})))
+
+    monkeypatch.setattr(nodes, "http_client", client)
+
+    async def both():
+        await homehub.connect("http://127.0.0.1:1", KEY)
+        return await homehub.press_power("SteamMachine")
+
+    assert asyncio.run(both()) is True
+    assert [(one.connect, one.read) for one in seen] == [(8.0, 8.0), (8.0, 30.0)]
+
+
+def test_the_wait_for_the_machine_starts_after_the_hub_has_answered(mocks, hub, monkeypatch):  # noqa: F811
+    """目的: ハブの返事が遅いぶん、機械が起きるのを待つ時間を短くしない。
+    評価: 返事に、待つ上限（0.6 秒）より長くかかるハブと、その 0.3 秒後に起きる機械。対象: node_wake._run。根拠: 2027-01-01 の別の組の評価。"""
+    node, revive, _ = _sleeping(mocks, HUBPOWER)
+    h = hub(on_power=lambda: (time.sleep(0.9), threading.Timer(0.3, revive).start()))
+    _connect(h)
+    _short_timeout(monkeypatch, 0.6)
+    result = asyncio.run(node_wake.wake(node))
+    assert result["ok"] is True and result["waited_s"] >= 1.1 and len(h.posts()) == 1
+
+
 def test_hub_errors_during_press_are_failures_in_japanese(mocks, hub):  # noqa: F811
     node, _, _ = _sleeping(mocks, HUBPOWER)
     h = hub()

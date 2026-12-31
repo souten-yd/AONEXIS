@@ -643,9 +643,9 @@ ROUTES: tuple[Route, ...] = (
           "寝ている推論ノードを Wake-on-LAN で起こす（マジックパケットを UDP のブロードキャストで 1 本送り、/v1/models が通るまで待つ。Settings の「起こす」ボタンと、ゲートウェイが寝ているノードにしかないモデルを要求されたときの自動の起こしと、許した Add-on の「重い計算をする機械を起こしてほしい」）",
           ("approval", "audit", "ssrf_guard"), _o("models_mgmt/node_wake.py", "models_mgmt/node_router.py", "addons/wants.py"), "llm",
           "送り先は家の LAN（プライベートの IPv4 の broadcast・既定は同じ LAN につながる自分の口の値。Tailscale の住所のノードは 255.255.255.255）だけ。公開 IP・loopback・multicast は登録時と送る直前に断る（外のネットワークへは送らない）。"
-          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。モデルの要求で自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
+          "パケットは MAC を入れた 102 バイトだけで、鍵・プロンプトは載らない。自動で起こすのは power.auto_wake が入のノードだけ（既定は切）。"
           "守る資料の要求は手元（home_lan）のノードだけ起こす。同じノードは 1 本にまとめ、失敗した直後は自動の起こしを 5 分控える。起こしは監査に残す。"
-          "Add-on の頼みは、compute.wake を許した有効な Add-on の /health の見出しだけを読む。起こす機械は Add-on に選ばせず（配り方の「頼まれたコマンド」）、ゲームをする機械は除き、1 つの頼みで 6 時間に 1 回・続けて 2 時間まで"),
+          "Add-on の頼みは、compute.wake を許した有効な Add-on の /health の見出しだけを読む。起こす機械は Add-on に選ばせず（配り方の「頼まれたコマンド」）、ゲームをする機械と power.auto_wake が切の機械は除き、1 つの頼みで 6 時間に 1 回・Add-on 1 つで 1 日 4 回まで"),
     Route("llm-node-homehub", "backend", "home_hub", "egress",
           "別の機械を家のハブ（QnapHomeHub）の SwitchBot で起こす（2026-12-19）。ハブの設定は Settings の「別の機械」で 1 回: 保存の前に GET /api/devices で鍵と機器の一覧を確かめる。起こすときは POST /api/devices/{id}/power を 1 本だけ（電源ボタンの短押し）",
           ("approval", "audit", "auth", "no_secrets", "ssrf_guard"), _o("models_mgmt/homehub.py", "models_mgmt/node_wake.py", "models_mgmt/nodes_api.py"), "llm",

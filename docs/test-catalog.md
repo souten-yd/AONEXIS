@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7592 テスト（目的の未記入 7 ファイル）
+- backend: 616 ファイル、7602 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、779 テスト
 
 ## backend（backend/tests）
@@ -558,17 +558,23 @@
 
 ### backend/tests/test_addon_wants.py
 
-目的: Add-on の「重い計算をする別の機械を起こしてほしい」（GET /health の見出し X-Control-Deck-Wants）。 目的: 許した Add-on の印だけで、選んだ機械を上限のうちで起こし、印が出ている間だけ眠らせないこと。上限を過ぎればふつうに眠り、 起こさない理由は 1 回だけ知らせること。ゲームをする機械・使用中の機械・控えの間は、起こさないこと。 評価: 偽の Add-on（MockTransport の応答）と偽の機械（配り先の姿・偽の代理）に、作り物の時計で何時間も見張りを回し、起こした回数・ 眠らせた時刻・覚え（nodes.json）・知らせを見る。起こす口（node_wake.start）は記録だけに差し替え、本物の合図は送らない。 対象: feature:addons, route:llm-node-wake, route:notify-addon, file:backend/app/addons/wants.py, file:backend/app/addons/health.py, file:backend/app/models_mgmt/node_ops.py 根拠: docs/design-addon-platform-v2.md 9.6・docs/design-power-and-handover.md 2.2（2026-12-28 利用者「要るときだけ起こす」「頻繁な入り切りはしない」）。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_node_wake は起こし方、test_node_ops は眠らせ方、test_addon_health は異常の数え方）。
+目的: Add-on の「重い計算をする別の機械を起こしてほしい」（GET /health の見出し X-Control-Deck-Wants）。 目的: 許した Add-on の印だけで、選んだ機械を上限のうちで起こし、起こせない理由は 1 回だけ知らせること。眠らせない力は持たないこと。 ゲームをする機械・使用中の機械・自動で起こす設定が切の機械・控えの間は、起こさないこと。 評価: 偽の Add-on（MockTransport の応答）と偽の機械（配り先の姿・偽の代理）に、作り物の時計で何時間も見張りを回し、起こした時刻・ 覚え（nodes.json）・知らせを見る。起こす口（node_wake.start）は、結果だけを本物の後始末（_finish）へ渡す偽物に差し替え、合図は送らない。 対象: feature:addons, route:llm-node-wake, route:notify-addon, file:backend/app/addons/wants.py, file:backend/app/addons/health.py, file:backend/app/models_mgmt/node_ops.py 根拠: docs/design-addon-platform-v2.md 9.6・docs/design-power-and-handover.md 2.2（2026-12-28 利用者「要るときだけ起こす」「頻繁な入り切りはしない」）。 同じ観点の試験は無い（./deck.sh test-catalog で確認。test_node_wake は起こし方、test_node_ops は眠らせ方、test_addon_health は異常の数え方）。
 
 - `test_only_a_granted_addon_with_the_right_form_is_believed` — 目的: 許していない Add-on・形の違う見出しを信じない。印を外す・無効にすると、すぐ忘れる。一時の失敗では忘れない。
-- `test_one_mark_wakes_the_machine_once_in_six_hours_and_holds_it_for_two` — 目的: 印が出続けても、起こすのは 6 時間に 1 回・眠らせないのは 2 時間まで。知らせは 1 回。AONEXIS が再起動しても数え続ける。
-- `test_the_hold_ends_when_the_mark_goes_away` — 目的: 計算が終わって印が消えたら、上限を待たずに眠れる。健康確認が途絶えても、5 分で眠れる。
+- `test_one_mark_wakes_the_machine_once_in_six_hours` — 目的: 印が出続けても、起こすのは 6 時間に 1 回。AONEXIS が再起動しても数え続ける。知らせは出ない。
 - `test_changing_the_word_does_not_get_around_the_limits` — 目的: 語を替え続ける Add-on でも、1 日に起こすのは 4 回まで。機械を 12 回眠らせた日は起こさない。
-- `test_an_awake_machine_is_only_kept_awake` — 目的: 起きている機械には合図を送らず、眠らせないだけにする。空きメモリが少なくても「起こせない」と言わない。
-- `test_a_failed_wake_is_told_by_the_machine_and_not_repeated` — 目的: 起こせなかった知らせは node_wake の 1 回だけ。控えている間は起こさず、上限の知らせも重ねない。
-- `test_nothing_happens_while_this_machine_is_the_standby` — 目的: 控えの間は、起こさず、眠らせない理由にもせず、知らせも出さない。
+- `test_an_awake_machine_is_left_alone_and_not_counted` — 目的: 起きている機械には何もせず、回数にも数えない。空きメモリが少なくても「起こせない」と言わない。眠ったら、そこで起こす。
+- `test_a_machine_that_answers_just_before_is_not_woken` — 目的: 健康確認の後に起きてきた機械へ、合図も電源ボタンも送らない。
+- `test_a_failed_wake_does_not_use_up_the_six_hours` — 目的: 起こせなかった回は 6 時間に数えず、機械の控え（5 分・15 分・1 時間）の後に試し直す。1 日 4 回には数え、知らせの文は事実と合う。
+- `test_waking_on_the_second_try_starts_the_six_hours` — 目的: 失敗の後に起こせたら、起こせた時から 6 時間を数える。評価: 1 回目だけ失敗する機械。対象: wants._woke。根拠: 上の試験と同じ。
+- `test_stopping_aonexis_while_waking_says_nothing_wrong` — 目的: 起こす途中で AONEXIS が再起動しても、「起こせません」と言わない。機械が起きていたと分かれば 6 時間に数え、分からなければもう 1 度だけ試す。
+- `test_no_machine_is_told_only_after_half_an_hour_and_again_after_it_worked` — 目的: 使える機械が無い事は、30 分続いてから 1 回だけ知らせる。何日続いても重ねない。起こせた後にまた無くなったら、もう 1 度知らせる。
+- `test_a_reason_told_days_ago_is_told_again` — 目的: 印が 1 日より長く消えていたら、前に知らせた理由は忘れ、次の頼みではまた知らせる。
+- `test_auto_wake_off_is_respected` — 目的: 機械ごとの「寝ていたら自動で起こす」が切なら、手で選んだ機械でも起こさず、そう知らせる。起きている間は、何も言わない。
+- `test_flapping_the_mark_does_not_ask_the_machines_every_time` — 目的: 印を出し入れする Add-on のために、見張りのたび（30 秒ごと）に機械へ問い合わせない。
+- `test_nothing_happens_while_this_machine_is_the_standby` — 目的: 控えの間は、起こさず、知らせも出さない。
 - `test_the_machine_follows_the_placement_and_is_never_a_gaming_one` — 目的: 起こす機械は配り方の「頼まれたコマンド」に従い、ゲームをする・ゲーム中の・許していない機械は選ばない。無ければ理由を 1 回だけ言う。
-- `test_the_idle_watch_waits_for_the_mark_and_then_sleeps_as_usual` — 目的: 印が出ている間は「使っていないので眠らせる」を止め、2 時間を過ぎたら、待ち直さずにふつうに眠らせる。
+- `test_the_mark_does_not_keep_a_machine_awake` — 目的: 印が出たままでも、使っていない機械はいつもの時間で眠る（眠らせない仕組みを、もう 1 つ作らない）。
 - `test_a_machine_tells_whether_it_is_for_games` — 目的: ゲームをする機械かを、本人の申告と代理の形から決め、分からないときは決めつけない。評価: 自己紹介の形の表。対象: nodes._games。根拠: 設計 9.6。
 - `test_the_answer_of_the_machine_is_remembered_while_it_sleeps` — 目的: 番人が入の機械が名乗り、司令塔がそれを覚える（寝ている間に選ぶため）。
 
@@ -6260,6 +6266,7 @@
 - `test_a_name_that_vanished_means_asleep_but_a_forbidden_address_is_unknown` — 目的: 寝ると名前（.local など）ごと消える機械を起こせること。許していない宛先は確かめようが無いので、押さない側へ倒すこと。
 - `test_one_refusing_address_is_enough_to_be_alive` — 目的: 住所が 2 つある機械で、片方が接続を断ったら（OS は動いている）電源ボタンを押さないこと。評価: 断る住所が先でも後でも「動いている」。
 - `test_wake_sends_once_and_waits_until_up`
+- `test_the_usual_wake_time_is_not_learned_from_a_machine_already_up` — 目的: 最初の確認でもう起きていた機械の秒を「起きるまでの秒」として覚えない（短い秒を覚えると WoL を早く見切り、起きかけの機械の電源ボタンを押す）。
 - `test_concurrent_wakes_become_one`
 - `test_gives_up_at_timeout_with_reason_and_backs_off`
 - `test_resends_while_waiting`
@@ -6284,6 +6291,9 @@
 - `test_failure_does_not_press_again`
 - `test_a_late_reply_from_the_hub_is_not_a_failure` — 目的: ハブの返事が遅れても（Bluetooth のつなぎ直し）、ボタンが押せていれば起きるまで待ち、起きたら成功にする。押し直さない。
 - `test_no_reply_and_no_wake_is_still_a_failure` — 目的: 返事が来ず、機械も起きないときは失敗と伝え、押し直さない。評価: 起こさずに返事だけ遅らせる偽のハブ。根拠: 上の試験と同じ。
+- `test_a_broken_reply_after_the_press_is_not_a_failure` — 目的: 頼みが届いた後に返事が切れても・ハブが 504 を返しても、押せたかもしれないので、押し直さず次の方法へも進まずに起きるのを待つ。
+- `test_only_the_reply_is_waited_for_longer` — 目的: 長く待つのは押した後の返事だけ。つながらないハブは 8 秒で見切り、次の方法へ進む。
+- `test_the_wait_for_the_machine_starts_after_the_hub_has_answered` — 目的: ハブの返事が遅いぶん、機械が起きるのを待つ時間を短くしない。
 - `test_hub_errors_during_press_are_failures_in_japanese`
 - `test_homehub_first_does_not_send_wol_when_the_button_works`
 - `test_wol_first_is_the_default_then_hub_pressed_once` — 2026-12-27 利用者「WOLが使えればそれが優先で、次に…switchbot」。WoL は上限いっぱい待つ（起動の途中で電源ボタンを押すと切れるため）。
@@ -12788,7 +12798,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 881・試験 8371・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
+- 試験ファイル 881・試験 8381・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 423 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
