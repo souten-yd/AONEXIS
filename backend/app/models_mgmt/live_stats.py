@@ -21,6 +21,7 @@ class _Request:
     first_at: float | None = None
     thinking: bool = False
     events: int = 0          # streamed deltas: ~tokens while a request is running
+    prefill: tuple[int, int] | None = None  # (読んだ, 全部) トークン。エンジンが流す注釈 ": prefill 1024/8192"
     timings: dict | None = None  # the engine's own, when its stream carries them
     local: bool = True           # a local engine (counts as "an LLM is working" for electricity)
     trace: tuple | None = None   # (caller, kind, model, wait_ms, swapped): 使用の記録（llm_trace）。None なら記録しない
@@ -135,6 +136,12 @@ def activity() -> tuple[int, float]:
     return len(rows), tps
 
 
+def reading() -> tuple[int, int] | None:
+    """いま長い入力を読んでいる手元のモデルの (読んだ, 全部) トークン。待つ画面が進み具合を出すのに使う。"""
+    with _lock:
+        return next((r.prefill for rows in _active.values() for r in rows if r.first_at is None and r.prefill), None)
+
+
 def snapshot(port: int) -> dict:
     """What the capacity view shows for one engine."""
     now = time.monotonic()
@@ -151,7 +158,9 @@ def snapshot(port: int) -> dict:
     phase = ("prefill" if prefilling and not generating
              else "think" if any(r.thinking for r in generating)
              else "generate" if generating else "idle")
+    reading = next((r.prefill for r in prefilling if r.prefill), (0, 0))
     return {
+        "prefill_done_tokens": reading[0], "prefill_total_tokens": reading[1],
         "busy": len(rows), "prefilling": len(prefilling), "phase": phase,
         "tokens_per_second": round(live if generating else last.decode_tps, 1),
         # 1 本あたり: 生成中の本数で割る（以前は常に直前の 1 件の値で、2 本同時のときも「1本あたり」に
@@ -174,6 +183,11 @@ def feed_sse(request: _Request, chunk: bytes, buffer: bytearray) -> dict | None:
     while b"\n" in buffer:
         line, _, rest = bytes(buffer).partition(b"\n")
         buffer[:] = rest
+        if line.startswith(b": prefill "):
+            done, _, total = line[10:].strip().partition(b"/")
+            if done.isdigit() and total.isdigit():
+                request.prefill = (int(done), int(total))
+            continue
         if not line.startswith(b"data:"):
             continue
         data = line[5:].strip()

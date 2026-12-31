@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 583 ファイル、7093 テスト（目的の未記入 7 ファイル）
+- backend: 584 ファイル、7100 テスト（目的の未記入 7 ファイル）
 - E2E: 258 spec、731 テスト
 
 ## backend（backend/tests）
@@ -3161,6 +3161,17 @@
 - `test_interrupted_startup_waiter_does_not_hold_the_model_lock`
 - `test_failed_model_start_releases_lease_and_allows_the_next_call`
 
+### backend/tests/test_gateway_hold.py
+
+目的: 目的: 答えの頭が遅いモデルでも、要求が切れて送り直しが積み重ならないこと。 評価: 遅い相手・切断・待った後の失敗・モデルの途中終了を、偽の転送で 1 件ずつ確かめる。 対象: file:backend/app/models_mgmt/gateway.py, live_stats.py, strata_gateway.py, provider_adapters.py 根拠: 2026-12-31 Mistral 5 Flash が長い入力を 10 分読む間に OpenCode が 300 秒で打ち切って送り直し、列が詰まった。 画面は「起動中」のまま、止めると 500 になった。
+
+- `test_slow_stream_gets_a_signal_then_the_answer`
+- `test_failure_after_the_signal_is_an_error_event`
+- `test_a_request_whose_client_left_is_cancelled`
+- `test_reading_progress_comes_from_the_engine_comment`
+- `test_a_busy_flash_is_not_shown_as_starting` — 1 件ずつ答えるエンジンは、読んでいる間 /health に答えない。ポートが開いていれば載っている。
+- `test_strata_rows_show_their_size`
+
 ### backend/tests/test_gateway_infer.py
 
 目的: ゲートウェイの埋め込み・reranker・音声認識・音声合成の口（gateway_infer）と、ノードへの振り分け・守り・内部の呼び出し側。 目的: (1) POST /llm/v1/embeddings（OpenAI 互換）・/rerank（Cohere／Jina 互換）・/audio/transcriptions・/audio/speech の形と、ゲートウェイの鍵（Bearer） (2) この機械で動かすときは llm_admission の受け入れを通ること（呼ばれたらロードする方式は ensure_ready のまま） (3) 登録したノードへの振り分け（チャットと同じ node_router）。埋め込みは次元の違うノードへ振らない（索引が壊れる） (4) 守る資料（機密の印・音声）は手元（home_lan）のノードだけ。external へは出さず、全部落ちていれば 503 (5) rag・時計・音声入力は、この機械で使えるなら今までの道、無いときだけノード（同じ結果） 根拠: 2026-12-05 API サーバ化の点検（司令塔が Mac でも推論 PC の bge-m3・ruri・Parakeet・Supertonic を使う）。 対象: feature:ai-gateway, file:backend/app/models_mgmt/gateway_infer.py, file:backend/app/models_mgmt/node_router.py 評価: 模擬のノード・模擬のランタイム（別ポートの実 HTTP サーバ）。実モデルは呼ばない。
@@ -5974,6 +5985,7 @@
 - `test_child_updates_are_throttled_to_about_once_a_second` — 目的: 子の文章は文字ごとに届くが、画面へ流すのは 1 秒に 1 回程度にまとめる（会話の meta・通信を膨らませない）。
 - `test_child_track_limits_redaction_and_dropped_count` — 目的: steps は最後の 30 件（古い分は steps_dropped に数だけ）・文章は 400 字・todo は 20 件・題は 120 字・
 - `test_unmatched_child_session_is_ignored_and_grandchild_does_not_take_a_task_row` — 目的: 親の Task が無い子・孫のイベントで落ちず、別の Task の行を取り違えない。根拠: 同上。
+- `test_the_wait_shows_how_far_the_model_has_read` — 目的: 長い入力を読む間も、止まって見えないよう進み具合を出すこと。
 
 ### backend/tests/test_opencode_chat_timeline.py
 
@@ -12041,8 +12053,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 841・試験 7824・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
-- 対象が消えた試験（統廃合の候補）: 347 件
+- 試験ファイル 842・試験 7831・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 417）
+- 対象が消えた試験（統廃合の候補）: 350 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12126,6 +12138,9 @@
   - `backend/tests/test_feature_host_support.py`: `registry._pip_install`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `ソースに書かれた data の下の置き場すべて。評価: 読み・書きとも断る。開けてよい所は下の決まった 4 つだけ （research は 2026-12-23 に外した。調べ物の鍵 keys.json がある）。`（ファイルが無い）
   - `backend/tests/test_files_data_roots.py`: `files.service・files.archives の、利用者のパスを受けて shutil / rename で中身ごと扱う関数。`（ファイルが無い）
+  - `backend/tests/test_gateway_hold.py`: `live_stats.py`（ファイルが無い）
+  - `backend/tests/test_gateway_hold.py`: `strata_gateway.py`（ファイルが無い）
+  - `backend/tests/test_gateway_hold.py`: `provider_adapters.py`（ファイルが無い）
   - `backend/tests/test_gateway_infer.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_home_notice.py`: `home_notice._collect、addons/lending・standby/peer の許可の表。`（ファイルが無い）
   - `backend/tests/test_hub_main.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
@@ -12415,7 +12430,7 @@
 | `llm-gateway` | 7 | 11 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 0 |
-| `models` | 22 | 143 |
+| `models` | 22 | 144 |
 | `news` | 3 | 35 |
 | `nexarch` | 7 | 53 |
 | `opencode` | 3 | 38 |

@@ -4,18 +4,32 @@ index 1eec73e..b9a4441 100644
 +++ b/engine/src/nemochonk/hip/CMakeLists.txt
 @@ -80,4 +80,6 @@ target_compile_options(nemochonk_core PUBLIC
  target_link_libraries(nemochonk_core PUBLIC hip::host roc::hipblas Threads::Threads)
-
+ 
 +target_compile_definitions(nemochonk_core PRIVATE NCX_CPUX_HAVE_X86)
 +target_sources(nemochonk_core PRIVATE ${_nc_dir}/ncx/ncx_cpu_expert_iq_avx2.cpp)
  add_executable(strata-nemochonk ${_nc_dir}/nc_main.cpp)
  target_compile_definitions(strata-nemochonk PRIVATE NEMOCHONK_VERSION="${NEMOCHONK_VERSION}")
+diff --git a/engine/src/nemochonk/nc_config.hpp b/engine/src/nemochonk/nc_config.hpp
+index 4c5491a..5da1f6c 100644
+--- a/engine/src/nemochonk/nc_config.hpp
++++ b/engine/src/nemochonk/nc_config.hpp
+@@ -476,5 +476,8 @@ inline bool parse_nc_config_from_gguf(const NcGgufDir& gguf, NcConfig& cfg, std:
+ 
+     // Optional GDP decay lower bound (e.g. -20.0 on NemoChonk-Flash-422B)
+-    if (const auto* lb = gguf.get_meta("nemochonk.ssm.decay_lower_bound")) {
++    // Some converters store the same bound as ssm.decay_min; ignoring it silently changes the model's output.
++    const auto* lb = gguf.get_meta("nemochonk.ssm.decay_lower_bound");
++    if (!lb) lb = gguf.get_meta("nemochonk.ssm.decay_min");
++    if (lb) {
+         cfg.has_gdp_decay_lower_bound = true;
+         cfg.gdp_decay_lower_bound = (float)lb->as_f64(-20.0);
 diff --git a/engine/src/nemochonk/nc_cpu_mxfp4.cpp b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
 index 608d761..f26ebe8 100644
 --- a/engine/src/nemochonk/nc_cpu_mxfp4.cpp
 +++ b/engine/src/nemochonk/nc_cpu_mxfp4.cpp
 @@ -25,5 +25,16 @@
  #endif
-
+ 
 +#include "ncx/ncx_cpu_expert_impl.hpp"
 +#include "ncx/ncx_iq_codec.cuh"
  namespace strata::nemochonk {
@@ -28,7 +42,7 @@ index 608d761..f26ebe8 100644
 +        basis[i % 256] = 0;
 +    }
 +}
-
+ 
  static inline void cpu_relax() noexcept {
 @@ -824,4 +835,14 @@ void CpuMxfp4Pool::run_single_range(int tid) {
                      }
@@ -73,19 +87,51 @@ index 608d761..f26ebe8 100644
 +        }
          else if (groups[g].fmt != ExpertFmt::MXFP4) has_sk_groups_ = true;
      }
+diff --git a/engine/src/nemochonk/nc_cpu_mxfp4.hpp b/engine/src/nemochonk/nc_cpu_mxfp4.hpp
+index f9b67b9..fd652be 100644
+--- a/engine/src/nemochonk/nc_cpu_mxfp4.hpp
++++ b/engine/src/nemochonk/nc_cpu_mxfp4.hpp
+@@ -39,4 +39,5 @@ struct CpuExpertGroup {
+     const uint8_t* w2_scale  = nullptr;  // MXFP4 w2 UE8M0 scales (null for K-quant / S_K)
+     int count = 0;                       // 1..8 tokens hitting this expert
++    int expert = 0;                      // index in the layer
+     int token_idx[8] = {};
+     float weight[8]  = {};
 diff --git a/engine/src/nemochonk/nc_engine.cu b/engine/src/nemochonk/nc_engine.cu
-index 1660cb3..3aba55d 100644
+index 1660cb3..5e5e5b3 100644
 --- a/engine/src/nemochonk/nc_engine.cu
 +++ b/engine/src/nemochonk/nc_engine.cu
-@@ -129,4 +129,5 @@ struct DenseFfnWeights {
-
+@@ -25,4 +25,14 @@ namespace strata::nemochonk {
+ // Tensor-core (nvcuda::wmma) kernels exist only for NVIDIA sm_80+. HIP reports gfx906 as "sm_90" (major 9), so a plain
+ // sm_version >= 80 check would select kernels that are compiled out (empty bodies) on HIP: always false there.
++static inline bool nc_tc_ok(int sm);
++// Cold experts can be sent to the GPU for a prefill chunk when a grouped kernel exists for them: the K-quant ones need no
++// tensor cores and run on HIP too.
++static inline bool nc_cold_gpu_ok(int sm, bool kquant) {
++#if defined(STRATA_USE_HIP)
++    (void)sm; return kquant;
++#else
++    (void)kquant; return nc_tc_ok(sm);
++#endif
++}
+ static inline bool nc_tc_ok(int sm) {
+ #if defined(STRATA_USE_HIP)
+@@ -129,4 +139,5 @@ struct DenseFfnWeights {
+ 
  struct HostExpertSlice {
 +    const uint8_t *w1 = nullptr, *w2 = nullptr, *s1 = nullptr, *s2 = nullptr;
      ExpertFmt fmt = ExpertFmt::MXFP4;
      size_t w1_off = 0, s1_off = 0, w2_off = 0, s2_off = 0;
-@@ -185,8 +186,19 @@ struct MoeLayerWeights {
+@@ -135,4 +146,6 @@ struct HostExpertSlice {
+ 
+ struct MoeLayerWeights {
++    std::vector<uint8_t> asked;   // experts already requested from the drive for the CPU path
++    int asked_age = 0;
+     float*         d_shortcut_read_logit = nullptr;
+     __nv_bfloat16* shortcut_pre_norm = nullptr;
+@@ -185,8 +198,19 @@ struct MoeLayerWeights {
      cudaEvent_t promo_ev = nullptr;
-
+ 
 -    const uint8_t* host_w1_p(int e) const { return host_arena.get() + slices[(size_t)e].w1_off; }
 -    const uint8_t* host_w1_s(int e) const { return slices[(size_t)e].fmt == ExpertFmt::MXFP4 ? (host_arena.get() + slices[(size_t)e].s1_off) : nullptr; }
 -    const uint8_t* host_w2_p(int e) const { return host_arena.get() + slices[(size_t)e].w2_off; }
@@ -94,20 +140,27 @@ index 1660cb3..3aba55d 100644
 +    void stage_expert(void* dst, int e) const {
 +        auto* p = static_cast<uint8_t*>(dst);
 +        if (!slices[e].w1) { std::memcpy(p, host_w1_p(e), eb.total()); return; }
-+        std::memcpy(p, host_w1_p(e), eb.w1_packed);
++        nc_fetch(p, host_w1_p(e), eb.w1_packed);
 +        p += eb.w1_packed;
 +        if (eb.w1_scale) std::memcpy(p, host_w1_s(e), eb.w1_scale);
 +        p += eb.w1_scale;
-+        std::memcpy(p, host_w2_p(e), eb.w2_packed);
++        nc_fetch(p, host_w2_p(e), eb.w2_packed);
 +        if (eb.w2_scale) std::memcpy(p + eb.w2_packed, host_w2_s(e), eb.w2_scale);
 +    }
 +    const uint8_t* host_w1_p(int e) const { if (slices[e].w1) return slices[e].w1; return host_arena.get() + slices[(size_t)e].w1_off; }
 +    const uint8_t* host_w1_s(int e) const { if (slices[e].s1) return slices[e].s1; return slices[(size_t)e].fmt == ExpertFmt::MXFP4 ? (host_arena.get() + slices[(size_t)e].s1_off) : nullptr; }
 +    const uint8_t* host_w2_p(int e) const { if (slices[e].w2) return slices[e].w2; return host_arena.get() + slices[(size_t)e].w2_off; }
 +    const uint8_t* host_w2_s(int e) const { if (slices[e].s2) return slices[e].s2; return slices[(size_t)e].fmt == ExpertFmt::MXFP4 ? (host_arena.get() + slices[(size_t)e].s2_off) : nullptr; }
-
+ 
      uint8_t* gpu_slot_base(int slot, const ExpertBytes& eb) const { return d_expert_pool + (size_t)slot * eb.total(); }
-@@ -1429,39 +1441,23 @@ struct NcEngine::Impl {
+@@ -640,4 +664,6 @@ struct NcEngine::Impl {
+     ExpertBytes eb;
+     size_t max_eb_total = 0;
++    NcIoPool io_pool{std::min(12, std::max(1, nc_usable_cpu_count() - 2))};
++    NcCacheWarmer warmer;
+     std::vector<GpuCtx> gpus;
+     std::vector<BlockWeights> blocks;
+@@ -1429,39 +1455,23 @@ struct NcEngine::Impl {
          }
          m.host_arena_bytes = cur_off;
 -        if (cur_off > 0) m.host_arena.reset(new uint8_t[cur_off]);
@@ -163,9 +216,9 @@ index 1660cb3..3aba55d 100644
          }
 -        for (auto& th : threads) th.join();
 -        for (const auto& te : terrs) if (!te.empty()) { err = te; return false; }
-
+ 
          // Upload VRAM-resident MXFP4 experts (either from host_arena or directly via tiny staging buffer!)
-@@ -1471,5 +1467,7 @@ struct NcEngine::Impl {
+@@ -1471,5 +1481,7 @@ struct NcEngine::Impl {
                  for (int s = 0; s < m.vram_slots; ++s) {
                      int e = m.slot_to_expert[(size_t)s];
 -                    NC_CUDA_CHECK(cudaMemcpy(m.gpu_slot_base(s, eb), m.host_w1_p(e), eb.total(), cudaMemcpyHostToDevice));
@@ -174,14 +227,14 @@ index 1660cb3..3aba55d 100644
 +                    NC_CUDA_CHECK(cudaMemcpy(m.gpu_slot_base(s, eb), stage.data(), eb.total(), cudaMemcpyHostToDevice));
                  }
              } else {
-@@ -1623,5 +1621,5 @@ struct NcEngine::Impl {
+@@ -1623,5 +1635,5 @@ struct NcEngine::Impl {
          }
-
+ 
 -        if (qt == NcQuantType::MXFP4_BLK) {
 +        if (qt == NcQuantType::MXFP4_BLK || nc_iq(qt)) {
              std::vector<float> tmp;
              if (!src.read_tensor_f32(name, tmp, err)) return false;
-@@ -1973,4 +1971,15 @@ struct NcEngine::Impl {
+@@ -1973,4 +1985,15 @@ struct NcEngine::Impl {
          }
          m.host_arena_bytes = cur_off;
 +        if (nc_iq(m.w1_qtype) && nc_iq(m.w2_qtype)) {
@@ -196,45 +249,464 @@ index 1660cb3..3aba55d 100644
 +            cur_off = 0;
 +        }
          if (cur_off > 0) m.host_arena.reset(new uint8_t[cur_off]);
-
-@@ -1997,5 +2006,5 @@ struct NcEngine::Impl {
+ 
+@@ -1997,5 +2020,5 @@ struct NcEngine::Impl {
          if (m.vram_slots > 0) {
              cudaSetDevice(g.dev_id);
 -            if (!skip_host_for_vram) {
 +            if (!skip_host_for_vram && !m.slices[0].w1) {
                  for (int s = 0; s < m.vram_slots; ++s) {
                      int e = m.slot_to_expert[(size_t)s];
-@@ -2875,5 +2884,5 @@ struct NcEngine::Impl {
+@@ -2264,8 +2287,24 @@ struct NcEngine::Impl {
+         std::vector<CpuExpertGroup> cpu_groups;
+         std::vector<std::pair<int, std::vector<std::pair<int32_t, float>>>> cold_pcie;
++        struct DenseHot { const uint8_t *w1, *w2; int tok, count; };
++        std::vector<DenseHot> dense_hot;   // experts in VRAM that enough tokens chose for the matrix path
+         std::vector<int> promote_candidates;
+         uint64_t pre_chunk_lru = 0;
+     };
+ 
++    // Tokens per expert from which decoding the weights once and multiplying beats the per-group kernel; 0 = never.
++    static int iq_dense_min(const GpuCtx& g, const MoeLayerWeights& m, const NcConfig& cfg) {
++        static const int min_c = [] { const char* v = std::getenv("STRATA_IQ_DENSE_MIN"); return v ? std::atoi(v) : 16; }();
++        const size_t need = (size_t)cfg.expert_latent_dim * (size_t)cfg.expert_hidden_dim;
++        return nc_iq(m.w1_qtype) && nc_iq(m.w2_qtype) && g.has_bf16_tc && g.d_fp8_deq && g.fp8_deq_elems >= need ? min_c : 0;
++    }
++    void run_iq_dense(GpuCtx& g, const MoeLayerWeights& m, const NcConfig& cfg, const uint8_t* w1, const uint8_t* w2,
++                      const int32_t* tok, const float* wt, int c) {
++        nc_iq_expert_gpu_dense(g.cublas, m.w1_qtype, m.w2_qtype, g.d_latent_in, w1, w2, tok, wt, c,
++                               cfg.expert_latent_dim, cfg.expert_hidden_dim, cfg.clamp_scale, g.d_fp8_deq,
++                               reinterpret_cast<__nv_bfloat16*>(g.d_moe_glat_q8), g.d_moe_inter,
++                               reinterpret_cast<float*>(g.d_moe_inter_q8), g.d_latent_accum, g.stream);
++    }
++
+     static size_t single_d2h_ids_bytes(int T, int K) {
+         return (((size_t)T * (size_t)K * sizeof(int32_t)) + 63u) & ~63u;
+@@ -2453,4 +2492,5 @@ struct NcEngine::Impl {
+                     stats.cpu_expert_misses++;
+                     CpuExpertGroup cg;
++                    cg.expert    = (int)e;
+                     cg.fmt       = m.slices[(size_t)e].fmt;
+                     cg.w1_qtype  = m.w1_qtype;
+@@ -2584,8 +2624,9 @@ struct NcEngine::Impl {
+             float*          p_wts_dst  = php ? php->weights : peer.h_task_wt;
+ 
++            const int dense_min = iq_dense_min(g, m, cfg);
+             int tok_off = 0, grp_cnt = 0;
+             int p_tok_off = 0, p_grp_cnt = 0;
+             const bool use_pcie_cold =
+-                (T >= g.cold_stage_min_t) && g.cold_stage_slots > 0 && nc_tc_ok(g.sm_version) &&
++                (T >= g.cold_stage_min_t) && g.cold_stage_slots > 0 && nc_cold_gpu_ok(g.sm_version, m.is_kquant) &&
+                 !m.pinned_mxfp4_no_host && !m.slices.empty() &&
+                 (m.slices[0].fmt == ExpertFmt::MXFP4 || m.slices[0].fmt == ExpertFmt::KQUANT);
+@@ -2594,4 +2635,9 @@ struct NcEngine::Impl {
+                 if (!gb.empty()) {
+                     int slot = m.expert_to_slot[(size_t)e];
++                    if (dense_min > 0 && !hgp && (int)gb.size() >= dense_min) {
++                        plan.dense_hot.push_back({m.gpu_w1_p(slot, m.eb), m.gpu_w2_p(slot, m.eb), tok_off, (int)gb.size()});
++                        for (const auto& tw : gb) { g_toks_dst[tok_off] = tw.first; g_wts_dst[tok_off++] = tw.second; }
++                        continue;
++                    }
+                     for (size_t i = 0; i < gb.size(); i += max_gpu_g) {
+                         int c = (int)std::min<size_t>(max_gpu_g, gb.size() - i);
+@@ -2641,4 +2687,5 @@ struct NcEngine::Impl {
+                             int c = (int)std::min<size_t>(8, cb.size() - i);
+                             CpuExpertGroup cg;
++                            cg.expert    = (int)e;
+                             cg.fmt       = m.slices[(size_t)e].fmt;
+                             cg.w1_qtype  = m.w1_qtype;
+@@ -2662,10 +2709,10 @@ struct NcEngine::Impl {
+             plan.n_peer_tasks = p_tok_off;
+             plan.n_peer_groups = p_grp_cnt;
+-            if (grp_cnt > 0) {
++            if (tok_off > 0) {
+                 if (hgp) {
+                     cudaMemcpyAsync(g.d_group_pkt + plan.grp_pkt_slot, hgp, sizeof(GpuGroupPacket),
+                                     cudaMemcpyHostToDevice, g.stream);
+                 } else {
+-                    cudaMemcpyAsync(g.d_groups, g.h_groups, (size_t)grp_cnt * sizeof(GpuExpertGroup), cudaMemcpyHostToDevice, g.stream);
++                    if (grp_cnt > 0) cudaMemcpyAsync(g.d_groups, g.h_groups, (size_t)grp_cnt * sizeof(GpuExpertGroup), cudaMemcpyHostToDevice, g.stream);
+                     cudaMemcpyAsync(g.d_task_tok, g.h_task_tok, (size_t)tok_off * sizeof(int32_t), cudaMemcpyHostToDevice, g.stream);
+                     cudaMemcpyAsync(g.d_task_wt, g.h_task_wt, (size_t)tok_off * sizeof(float), cudaMemcpyHostToDevice, g.stream);
+@@ -2799,4 +2846,14 @@ struct NcEngine::Impl {
+             float* h_cpu = g.h_latent_cpu_ring[cslot];
+             std::memset(h_cpu, 0, (size_t)T * L * sizeof(float));
++            if (m.slices[0].w1) {   // weights live in the files: request whole experts before the CPU walks them
++                if (m.asked.size() != m.slices.size() || ++m.asked_age > 512) { m.asked.assign(m.slices.size(), 0); m.asked_age = 0; }
++                for (const auto& cg : plan.cpu_groups) {
++                    const size_t e = (size_t)cg.expert;
++                    if (m.asked[e]) continue;
++                    m.asked[e] = 1;
++                    nc_will_need(cg.w1_packed, m.eb.w1_packed);
++                    nc_will_need(cg.w2_packed, m.eb.w2_packed);
++                }
++            }
+             if (overlap_cpu) {
+                 cpu_pool->start_groups_async(plan.cpu_groups.data(), (int)plan.cpu_groups.size(),
+@@ -2857,4 +2914,9 @@ struct NcEngine::Impl {
+         }
+ 
++        for (const auto& d : plan.dense_hot)
++            run_iq_dense(g, m, cfg, d.w1, d.w2, g.d_task_tok + d.tok, g.d_task_wt + d.tok, d.count);
++        const int dense_min = plan.cold_pcie.empty() ? 0 : iq_dense_min(g, m, cfg);
++        bool lat_img_ready = plan.n_gpu_groups > 0;   // the grouped kernel builds it from d_latent_in on first use
++
+         // Stream cold host-RAM experts over PCIe into ping-pong GPU staging and run on WMMA TC (overlaps with Peer GPU!)
+         if (!plan.cold_pcie.empty()) {
+@@ -2869,15 +2931,22 @@ struct NcEngine::Impl {
+ 
+                 int c_grps = 0, c_toks = 0;
++                plan.dense_hot.clear();
+                 uint8_t* h_stage_base = g.h_cold_stage[buf];
+                 uint8_t* d_stage_base = g.d_cold_stage[buf];
++                io_pool.run(n_exp, [&](int si) {
++                    m.stage_expert(h_stage_base + (size_t)si * m.eb.total(), plan.cold_pcie[(size_t)(base + si)].first);
++                });
+                 for (int si = 0; si < n_exp; ++si) {
+-                    const int e = plan.cold_pcie[(size_t)(base + si)].first;
                      const auto& toks = plan.cold_pcie[(size_t)(base + si)].second;
                      const size_t off = (size_t)si * m.eb.total();
 -                    std::memcpy(h_stage_base + off, m.host_w1_p(e), m.eb.total());
-+                    m.stage_expert(h_stage_base + off, e);
                      const uint8_t* dw1_p = d_stage_base + off;
                      const uint8_t* dw1_s = dw1_p + m.eb.w1_packed;
-@@ -2998,5 +3007,5 @@ struct NcEngine::Impl {
+                     const uint8_t* dw2_p = dw1_s + m.eb.w1_scale;
+                     const uint8_t* dw2_s = dw2_p + m.eb.w2_packed;
++                    if (dense_min > 0 && (int)toks.size() >= dense_min) {
++                        plan.dense_hot.push_back({dw1_p, dw2_p, c_toks, (int)toks.size()});
++                        for (const auto& tw : toks) { g.h_cold_tok[buf][c_toks] = tw.first; g.h_cold_wt[buf][c_toks++] = tw.second; }
++                        continue;
++                    }
+                     for (size_t ti = 0; ti < toks.size(); ti += max_cg) {
+                         const int c = (int)std::min<size_t>(max_cg, toks.size() - ti);
+@@ -2899,5 +2968,5 @@ struct NcEngine::Impl {
+                 cudaMemcpyAsync(g.d_cold_stage[buf], g.h_cold_stage[buf], (size_t)n_exp * m.eb.total(),
+                                 cudaMemcpyHostToDevice, g.copy_stream);
+-                cudaMemcpyAsync(g.d_cold_groups[buf], g.h_cold_groups[buf], (size_t)c_grps * sizeof(GpuExpertGroup),
++                if (c_grps > 0) cudaMemcpyAsync(g.d_cold_groups[buf], g.h_cold_groups[buf], (size_t)c_grps * sizeof(GpuExpertGroup),
+                                 cudaMemcpyHostToDevice, g.copy_stream);
+                 cudaMemcpyAsync(g.d_cold_tok[buf], g.h_cold_tok[buf], (size_t)c_toks * sizeof(int32_t),
+@@ -2909,5 +2978,6 @@ struct NcEngine::Impl {
+                 cudaStreamWaitEvent(g.stream, g.ev_cold_copy[buf], 0);
+                 if (m.is_kquant) {
+-                    const __nv_bfloat16* kq_lat_in = (base == 0 && plan.n_gpu_tasks == 0) ? g.d_latent_in : nullptr;
++                    const __nv_bfloat16* kq_lat_in = lat_img_ready ? nullptr : g.d_latent_in;
++                    lat_img_ready = lat_img_ready || c_grps > 0;
+                     nc_kquant_experts_gpu_grouped(
+                         m.w1_qtype, m.w2_qtype, kq_lat_in, T,
+@@ -2916,4 +2986,6 @@ struct NcEngine::Impl {
+                         g.d_moe_lat_q8, g.d_moe_glat_q8, g.d_moe_inter_q8, g.d_latent_accum,
+                         L, I, cfg.clamp_scale, g.stream);
++                    for (const auto& d : plan.dense_hot)
++                        run_iq_dense(g, m, cfg, d.w1, d.w2, g.d_cold_tok[buf] + d.tok, g.d_cold_wt[buf] + d.tok, d.count);
+                 } else {
+                     nc_mxfp4_experts_gpu_grouped(
+@@ -2998,5 +3070,5 @@ struct NcEngine::Impl {
                  if (old_e >= 0) m.expert_to_slot[(size_t)old_e] = -1;
                  m.slot_to_expert[(size_t)victim_slot] = -1;
 -                std::memcpy(g.h_promo_ring[ri], m.host_w1_p(cand), m.eb.total());
 +                m.stage_expert(g.h_promo_ring[ri], cand);
                  cudaMemcpyAsync(m.gpu_slot_base(victim_slot, m.eb),
                                  g.h_promo_ring[ri], m.eb.total(),
+@@ -3075,4 +3147,5 @@ NcEngine::~NcEngine() { unload(); }
+ void NcEngine::unload() {
+     if (!impl_) return;
++    impl_->warmer.stop();
+     if (!impl_->eprof_path.empty() && cfg_.num_moe_layers > 0 && cfg_.num_experts > 0) {
+         std::vector<uint64_t> merged((size_t)cfg_.num_moe_layers * cfg_.num_experts, 0);
+@@ -3845,5 +3918,7 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+         bool enable_cold_stage = false;
+         int cold_min_t = 32;
+-        if (Tmax >= 32 && nc_tc_ok(g.sm_version) && impl_->max_eb_total > 0 && !impl_->blocks.empty()) {
++        bool kq_moe = false;
++        for (const auto& bw : impl_->blocks) kq_moe = kq_moe || (bw.spec.ffn == FfnKind::MOE && bw.moe.is_kquant);
++        if (Tmax >= 32 && nc_cold_gpu_ok(g.sm_version, kq_moe) && impl_->max_eb_total > 0 && !impl_->blocks.empty()) {
+             const int eff_cpu_thr = (opts.cpu_threads > 0) ? opts.cpu_threads : nc_auto_cpu_threads();
+             if (pcie_cold_mode > 0) {
+@@ -3893,4 +3968,10 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+                     cudaEventDestroy(pe0);
+                     cudaEventDestroy(pe1);
++#if defined(STRATA_USE_HIP)
++                    if (gbps >= 12.0) {   // the CPU path reads every cold expert from RAM once per 8 tokens
++                        enable_cold_stage = true;
++                        cold_min_t = 32;
++                    } else
++#endif
+                     if (gbps >= 36.0) {
+                         enable_cold_stage = true;
+@@ -3908,5 +3989,12 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+         }
+         if (enable_cold_stage) {
+-            const int cslots = std::clamp((int)((32ULL << 20) / impl_->max_eb_total), 4, 32);
++            const char* cs_env = std::getenv("STRATA_COLD_STAGE_MIB");
++            const uint64_t cs_mib = cs_env ? (uint64_t)std::max(8, std::atoi(cs_env)) :
++#if defined(STRATA_USE_HIP)
++                128;   // enough experts per batch to read several files parts at once
++#else
++                32;
++#endif
++            const int cslots = std::clamp((int)((cs_mib << 20) / impl_->max_eb_total), 4, 64);
+             const size_t max_tk = (size_t)Tmax * (size_t)cfg_.num_experts_per_tok;
+             bool ok_cold = true;
+@@ -3931,4 +4019,6 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+                 g.cold_stage_slots = cslots;
+                 g.cold_stage_min_t = cold_min_t;
++            } else {
++                std::fprintf(stderr, "[nc]   GPU %d cold-expert GPU prefill OFF: no memory for the staging buffers\n", g.dev_id);
+             }
+         }
+@@ -4196,4 +4286,19 @@ bool NcEngine::load(const NcEngineOpts& opts, std::string& err) {
+     reset_state();
+ 
++    // Bring the experts that stay in the files into the page cache while the server already answers.
++    {
++        std::vector<NcCacheWarmer::Span> spans;
++        for (int e = 0; e < cfg_.num_experts; ++e)
++            for (const auto& bw : impl_->blocks) {
++                const auto& m = bw.moe;
++                if (bw.spec.ffn != FfnKind::MOE || m.slices.empty() || !m.slices[(size_t)e].w1 || m.expert_to_slot[(size_t)e] >= 0) continue;
++                spans.push_back({m.slices[(size_t)e].w1, m.eb.w1_packed});
++                spans.push_back({m.slices[(size_t)e].w2, m.eb.w2_packed});
++            }
++        const char* rv = std::getenv("STRATA_WARM_RESERVE_GIB");   // memory left alone; negative turns the warm-up off
++        const double reserve = rv ? std::atof(rv) : 10.0;
++        if (!spans.empty() && reserve >= 0) impl_->warmer.start(std::move(spans), (size_t)(reserve * 1073741824.0), 4);
++    }
++
+     double load_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+     if (!opts.quiet) {
+@@ -4545,4 +4650,6 @@ bool NcEngine::forward_input_impl(const int* token_ids, const uint16_t* emb_bf16
+     int done = 0;
+     while (done < T) {
++        // Between chunks the state is consistent: whatever was read so far is reused when the same prompt comes again.
++        if (T > 1 && on_chunk && !on_chunk(done)) { err = "cancelled"; return false; }
+         int chunk = std::min(T - done, opts_.max_chunk);
+         if (!impl_->ensure_kv_mapped(cur_pos_ + chunk, cfg_, opts_, stats_, err)) return false;
+diff --git a/engine/src/nemochonk/nc_engine.hpp b/engine/src/nemochonk/nc_engine.hpp
+index 32edb07..6e4b2b1 100644
+--- a/engine/src/nemochonk/nc_engine.hpp
++++ b/engine/src/nemochonk/nc_engine.hpp
+@@ -18,4 +18,5 @@
+ #include <memory>
+ #include <random>
++#include <functional>
+ #include <string>
+ #include <vector>
+@@ -324,4 +325,6 @@ public:
+     // token to evaluate for logits). Restores GDP state from a checkpoint if needed, or resets to 0.
+     // Returns the number of reused prefix tokens P in [0, max(0, prompt_len - 1)].
++    // Called before each prompt chunk with the tokens of this call read so far; returning false stops with err "cancelled".
++    std::function<bool(int)> on_chunk;
+     int reuse_prefix(const int* token_ids, int prompt_len, std::string& err);
+ 
+diff --git a/engine/src/nemochonk/nc_expert_io.hpp b/engine/src/nemochonk/nc_expert_io.hpp
+new file mode 100644
+index 0000000..9ebc720
+--- /dev/null
++++ b/engine/src/nemochonk/nc_expert_io.hpp
+@@ -0,0 +1,185 @@
++#pragma once
++// Reads routed-expert weights that stay in the model files (mmap'd shards).
++// Page faults fetch only a few 4 KiB pages at a time, which is far below what an NVMe drive can deliver, so whole
++// experts are copied with large reads: from the page cache when they are there, else straight from the drive.
++#include <algorithm>
++#include <atomic>
++#include <condition_variable>
++#include <cstdint>
++#include <cstdio>
++#include <cstdlib>
++#include <cstring>
++#include <functional>
++#include <mutex>
++#include <string>
++#include <thread>
++#include <vector>
++#if defined(__linux__)
++#include <cerrno>
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/uio.h>
++#include <unistd.h>
++#endif
++
++namespace strata::nemochonk {
++
++struct NcFileMap { const uint8_t* base; size_t size; int fd; int direct_fd; };
++inline std::vector<NcFileMap>& nc_file_maps() { static std::vector<NcFileMap> v; return v; }
++
++inline void nc_register_map(const void* base, size_t size, int fd, const char* path) {
++#if defined(__linux__)
++    nc_file_maps().push_back({static_cast<const uint8_t*>(base), size, fd, ::open(path, O_RDONLY | O_DIRECT)});
++#else
++    (void)base; (void)size; (void)fd; (void)path;
++#endif
++}
++inline void nc_unregister_map(const void* base) {
++#if defined(__linux__)
++    auto& v = nc_file_maps();
++    for (size_t i = 0; i < v.size(); ++i)
++        if (v[i].base == base) { if (v[i].direct_fd >= 0) ::close(v[i].direct_fd); v.erase(v.begin() + (long)i); return; }
++#else
++    (void)base;
++#endif
++}
++
++// Same result as memcpy(dst, src, n) for a src inside a registered map.
++inline void nc_fetch(uint8_t* dst, const uint8_t* src, size_t n) {
++#if defined(__linux__)
++    const NcFileMap* m = nullptr;
++    for (const auto& c : nc_file_maps())
++        if (src >= c.base && src < c.base + c.size && n <= (size_t)(c.base + c.size - src)) { m = &c; break; }
++    if (m) {
++        const off_t at = (off_t)(src - m->base);
++        size_t got = 0;
++        while (got < n) {
++            iovec iov{dst + got, n - got};
++            const ssize_t r = ::preadv2(m->fd, &iov, 1, at + (off_t)got, RWF_NOWAIT);
++            if (r <= 0) break;
++            got += (size_t)r;
++        }
++        if (got < n && m->direct_fd >= 0) {
++            constexpr size_t A = 4096;
++            const off_t a0 = (at + (off_t)got) & ~(off_t)(A - 1);
++            const size_t head = (size_t)(at + (off_t)got - a0), want = n - got;
++            const size_t len = (head + want + A - 1) & ~(A - 1);
++            struct Buf { uint8_t* p = nullptr; size_t n = 0; ~Buf() { std::free(p); } };
++            static thread_local Buf buf;
++            if (buf.n < len) { std::free(buf.p); buf.p = static_cast<uint8_t*>(std::aligned_alloc(A, len)); buf.n = buf.p ? len : 0; }
++            size_t have = 0;
++            while (buf.p && have < head + want) {
++                const ssize_t r = ::pread(m->direct_fd, buf.p + have, len - have, a0 + (off_t)have);
++                if (r <= 0) break;
++                have += (size_t)r;
++                if (have < head + want && (have & (A - 1))) break;
++            }
++            if (have >= head + want) { std::memcpy(dst + got, buf.p + head, want); return; }
++        }
++        if (got < n) std::memcpy(dst + got, src + got, n - got);
++        return;
++    }
++#endif
++    std::memcpy(dst, src, n);
++}
++
++// Small fixed pool: run(n, fn) calls fn(0..n-1) on the workers and the caller, and returns when all are done.
++class NcIoPool {
++public:
++    explicit NcIoPool(int workers) { for (int i = 0; i < workers; ++i) th_.emplace_back([this] { loop(); }); }
++    ~NcIoPool() {
++        { std::lock_guard<std::mutex> l(mu_); stop_ = true; }
++        cv_.notify_all();
++        for (auto& t : th_) t.join();
++    }
++    void run(int n, const std::function<void(int)>& fn) {
++        if (n <= 1 || th_.empty()) { for (int i = 0; i < n; ++i) fn(i); return; }
++        { std::lock_guard<std::mutex> l(mu_); fn_ = &fn; n_ = n; next_ = 0; active_ = (int)th_.size(); ++gen_; }
++        cv_.notify_all();
++        for (int i; (i = next_.fetch_add(1)) < n;) fn(i);
++        std::unique_lock<std::mutex> l(mu_);
++        done_.wait(l, [this] { return active_ == 0; });
++        fn_ = nullptr;
++    }
++private:
++    void loop() {
++        uint64_t seen = 0;
++        for (;;) {
++            const std::function<void(int)>* fn; int n;
++            { std::unique_lock<std::mutex> l(mu_); cv_.wait(l, [&] { return stop_ || gen_ != seen; }); if (stop_) return; seen = gen_; fn = fn_; n = n_; }
++            for (int i; (i = next_.fetch_add(1)) < n;) (*fn)(i);
++            { std::lock_guard<std::mutex> l(mu_); if (--active_ == 0) done_.notify_one(); }
++        }
++    }
++    std::vector<std::thread> th_;
++    std::mutex mu_;
++    std::condition_variable cv_, done_;
++    const std::function<void(int)>* fn_ = nullptr;
++    int n_ = 0, active_ = 0;
++    std::atomic<int> next_{0};
++    uint64_t gen_ = 0;
++    bool stop_ = false;
++};
++
++// Ask for whole experts at once instead of page by page; returns immediately and is cheap when already cached.
++inline void nc_will_need(const uint8_t* p, size_t n) {
++#if defined(__linux__)
++    const uintptr_t a = (uintptr_t)p & ~(uintptr_t)4095;
++    ::madvise(reinterpret_cast<void*>(a), n + ((uintptr_t)p - a), MADV_WILLNEED);
++#else
++    (void)p; (void)n;
++#endif
++}
++
++inline size_t nc_mem_available() {
++#if defined(__linux__)
++    if (FILE* f = std::fopen("/proc/meminfo", "r")) {
++        char line[160]; unsigned long long kb = 0;
++        while (std::fgets(line, sizeof(line), f)) if (std::sscanf(line, "MemAvailable: %llu", &kb) == 1) break;
++        std::fclose(f);
++        return (size_t)kb << 10;
++    }
++#endif
++    return 0;
++}
++
++// Fills the page cache in the background with the parts most likely to be read, leaving `reserve` bytes alone.
++class NcCacheWarmer {
++public:
++    struct Span { const uint8_t* p; size_t n; };
++    ~NcCacheWarmer() { stop(); }
++    void stop() { stop_ = true; for (auto& t : th_) t.join(); th_.clear(); }
++    void start(std::vector<Span> spans, size_t reserve, int workers) {
++        const size_t avail = nc_mem_available();
++        size_t budget = avail > reserve ? avail - reserve : 0, total = 0, keep = 0;
++        for (; keep < spans.size() && total + spans[keep].n <= budget; ++keep) total += spans[keep].n;
++        spans.resize(keep);
++        spans_ = std::move(spans);
++        std::fprintf(stderr, "[nc] page cache warm-up: %.1f GiB of expert weights in the background (%.1f GiB available)\n",
++                     total / 1073741824.0, avail / 1073741824.0);
++        for (int i = 0; i < workers && !spans_.empty(); ++i) th_.emplace_back([this] {
++            std::vector<uint8_t> sink(1u << 20);
++            for (size_t k; !stop_ && (k = next_.fetch_add(1)) < spans_.size();) warm(spans_[k], sink);
++        });
++    }
++private:
++    void warm(const Span& s, std::vector<uint8_t>& sink) {
++#if defined(__linux__)
++        for (const auto& c : nc_file_maps()) if (s.p >= c.base && s.p < c.base + c.size) {
++            const off_t at = (off_t)(s.p - c.base);
++            ::posix_fadvise(c.fd, at, (off_t)s.n, POSIX_FADV_WILLNEED);
++            for (size_t o = 0; o < s.n && !stop_; o += sink.size())
++                if (::pread(c.fd, sink.data(), std::min(sink.size(), s.n - o), at + (off_t)o) <= 0) return;
++            return;
++        }
++#else
++        (void)s; (void)sink;
++#endif
++    }
++    std::vector<Span> spans_;
++    std::vector<std::thread> th_;
++    std::atomic<size_t> next_{0};
++    std::atomic<bool> stop_{false};
++};
++
++}  // namespace strata::nemochonk
 diff --git a/engine/src/nemochonk/nc_gguf.hpp b/engine/src/nemochonk/nc_gguf.hpp
-index 63bf08d..cb68e75 100644
+index 63bf08d..c0c761a 100644
 --- a/engine/src/nemochonk/nc_gguf.hpp
 +++ b/engine/src/nemochonk/nc_gguf.hpp
-@@ -2,4 +2,5 @@
+@@ -2,4 +2,6 @@
  // Own multi-shard GGUF reader, no external library dependency. Thread-safe POSIX pread() / portable fallback.
  #pragma once
 +#include <sys/mman.h>
-
-
-@@ -44,4 +45,5 @@ enum class NcQuantType : uint8_t {
++#include "nc_expert_io.hpp"
+ 
+ 
+@@ -44,4 +46,5 @@ enum class NcQuantType : uint8_t {
      Q5_0      = 26,  // 32 elems, 22 B
      Q5_1      = 27,  // 32 elems, 24 B
 +    IQ3_XXS = 36, IQ2_XXS = 33, IQ2_XS = 34, // ncx codec IDs
      UNKNOWN   = 255
  };
-@@ -56,4 +58,7 @@ inline bool nc_qtype_from_gguf(uint32_t gid, NcQuantType& out) noexcept {
+@@ -56,4 +59,7 @@ inline bool nc_qtype_from_gguf(uint32_t gid, NcQuantType& out) noexcept {
          case 7:  out = NcQuantType::Q5_1;      return true;
          case 8:  out = NcQuantType::Q8_0;      return true;
 +        case 18: out = NcQuantType::IQ3_XXS; return true;
@@ -242,7 +714,7 @@ index 63bf08d..cb68e75 100644
 +        case 17: out = NcQuantType::IQ2_XS; return true;
          case 10: out = NcQuantType::Q2_K;      return true;
          case 11: out = NcQuantType::Q3_K;      return true;
-@@ -78,4 +83,7 @@ inline const char* nc_qtype_name(NcQuantType qt) noexcept {
+@@ -78,4 +84,7 @@ inline const char* nc_qtype_name(NcQuantType qt) noexcept {
          case NcQuantType::Q5_1:      return "Q5_1";
          case NcQuantType::Q8_0:      return "Q8_0";
 +        case NcQuantType::IQ3_XXS: return "IQ3_XXS";
@@ -250,7 +722,7 @@ index 63bf08d..cb68e75 100644
 +        case NcQuantType::IQ2_XS: return "IQ2_XS";
          case NcQuantType::Q2_K:      return "Q2_K";
          case NcQuantType::Q3_K:      return "Q3_K";
-@@ -105,4 +113,7 @@ inline int nc_qtype_block_elems(NcQuantType qt) noexcept {
+@@ -105,4 +114,7 @@ inline int nc_qtype_block_elems(NcQuantType qt) noexcept {
          case NcQuantType::MXFP4_OCP:
          case NcQuantType::MXFP4_BLK: return 32;
 +        case NcQuantType::IQ3_XXS:
@@ -258,7 +730,7 @@ index 63bf08d..cb68e75 100644
 +        case NcQuantType::IQ2_XS:
          case NcQuantType::Q2_K:
          case NcQuantType::Q3_K:
-@@ -129,4 +140,7 @@ inline size_t nc_qtype_block_bytes(NcQuantType qt) noexcept {
+@@ -129,4 +141,7 @@ inline size_t nc_qtype_block_bytes(NcQuantType qt) noexcept {
          case NcQuantType::Q5_1:      return 24;
          case NcQuantType::Q8_0:      return 34;
 +        case NcQuantType::IQ3_XXS: return 98;
@@ -266,9 +738,9 @@ index 63bf08d..cb68e75 100644
 +        case NcQuantType::IQ2_XS: return 74;
          case NcQuantType::Q2_K:      return 84;
          case NcQuantType::Q3_K:      return 110;
-@@ -152,8 +166,12 @@ inline size_t nc_qtype_row_bytes(NcQuantType qt, int64_t K) noexcept {
+@@ -152,8 +167,12 @@ inline size_t nc_qtype_row_bytes(NcQuantType qt, int64_t K) noexcept {
  }
-
+ 
 +inline bool nc_iq(NcQuantType qt) {
 +    return qt == NcQuantType::IQ3_XXS || qt == NcQuantType::IQ2_XXS || qt == NcQuantType::IQ2_XS;
 +}
@@ -280,23 +752,24 @@ index 63bf08d..cb68e75 100644
 +           nc_iq(qt) || qt == NcQuantType::Q8_0 || qt == NcQuantType::Q2_K ||
             qt == NcQuantType::Q3_K || qt == NcQuantType::Q4_K ||
             qt == NcQuantType::Q5_K || qt == NcQuantType::Q6_K;
-@@ -514,4 +532,6 @@ public:
+@@ -514,4 +533,6 @@ public:
          }
  #endif
-+        for (size_t i = 0; i < maps_.size(); ++i) munmap(maps_[i], shard_sizes_[i]);
++        for (size_t i = 0; i < maps_.size(); ++i) { nc_unregister_map(maps_[i]); munmap(maps_[i], shard_sizes_[i]); }
 +        maps_.clear();
          fds_.clear();
          shard_paths_.clear();
-@@ -622,4 +642,7 @@ public:
+@@ -622,4 +643,8 @@ public:
              }
              fds_[si] = fd;
 +            void* base = mmap(nullptr, shard_sizes_[si], PROT_READ, MAP_PRIVATE, fd, 0);
 +            if (base == MAP_FAILED) { err = "cannot map GGUF shard"; close(); return false; }
 +            maps_.push_back(base);
++            nc_register_map(base, shard_sizes_[si], fd, shard_paths_[si].c_str());
  #endif
          }
-@@ -640,4 +663,11 @@ public:
-
+@@ -640,4 +665,11 @@ public:
+ 
      // Thread-safe exact byte read from any tensor (or sub-slice at byte_off)
 +    const uint8_t* mapped(const std::string& name, size_t bytes) const {
 +        auto* ti = find(name);
@@ -307,7 +780,7 @@ index 63bf08d..cb68e75 100644
 +    }
      bool read_slice(const std::string& name, uint64_t byte_off, void* dst, size_t nbytes, std::string& err) const {
          auto it = tensors_.find(name);
-@@ -687,4 +717,9 @@ public:
+@@ -687,4 +719,9 @@ public:
          std::vector<uint8_t> raw((size_t)ti.nbytes);
          if (!read_raw(ti.shard_idx, ti.file_offset, raw.data(), raw.size(), err)) return false;
 +        if (nc_iq(ti.qtype)) {
@@ -317,14 +790,274 @@ index 63bf08d..cb68e75 100644
 +        }
          int64_t K = ti.dims.empty() ? total : ti.dims[0];
          int64_t rows = (K > 0) ? (total / K) : 1;
-@@ -712,4 +747,5 @@ private:
+@@ -712,4 +749,5 @@ private:
      std::vector<uint64_t> shard_sizes_;
      std::vector<int> fds_;
 +    std::vector<void*> maps_;
      std::unordered_map<std::string, GgufMetaVal> meta_;
      std::unordered_map<std::string, GgufTensorInfo> tensors_;
+diff --git a/engine/src/nemochonk/nc_http_server.hpp b/engine/src/nemochonk/nc_http_server.hpp
+index 398ac7f..3368f6a 100644
+--- a/engine/src/nemochonk/nc_http_server.hpp
++++ b/engine/src/nemochonk/nc_http_server.hpp
+@@ -18,5 +18,10 @@
+ #include <random>
+ #include <sstream>
++#include <atomic>
++#include <condition_variable>
++#include <deque>
++#include <mutex>
+ #include <string>
++#include <thread>
+ #include <vector>
+ 
+@@ -637,4 +642,17 @@ static inline std::string extract_message_text(const JVal& content_val, std::vec
+ }
+ 
++// True when the client closed its connection (nothing is read from it).
++static inline bool client_gone(nc_sock_t fd) {
++#ifdef _WIN32
++    (void)fd; return false;
++#else
++    char c;
++    const ssize_t n = ::recv(fd, &c, 1, MSG_PEEK | MSG_DONTWAIT);
++    return n == 0 || (n < 0 && errno != EAGAIN && errno != EWOULDBLOCK && errno != EINTR);
++#endif
++}
++
++struct Pending { nc_sock_t cli; HttpRequest req; std::string cors_hdrs; };
++
+ } // namespace http_detail
+ 
+@@ -721,15 +739,15 @@ inline int run_openai_http_server(NcEngine& eng,
+     std::fflush(stderr);
+ 
+-    uint64_t req_counter = 0;
++    // The model works on one request at a time. Connections are read on their own threads, so that status requests are
++    // answered at once while it is busy, and completions wait in a queue.
++    std::atomic<uint64_t> req_counter{0};
++    std::atomic<bool> busy{false};
++    std::atomic<int> read_done{0}, read_total{0};
++    std::mutex q_mu;
++    std::condition_variable q_cv;
++    std::deque<Pending> queue;
++
++    auto serve_connection = [&](nc_sock_t cli) {
+ 
+-    for (;;) {
+-        sockaddr_in cli_addr{};
+-#ifdef _WIN32
+-        int cli_len = sizeof(cli_addr);
+-#else
+-        socklen_t cli_len = sizeof(cli_addr);
+-#endif
+-        nc_sock_t cli = ::accept(srv, reinterpret_cast<sockaddr*>(&cli_addr), &cli_len);
+-        if (cli == NC_INVALID_SOCK) continue;
+         int nodelay = 1;
+         ::setsockopt(cli, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&nodelay), sizeof(nodelay));
+@@ -747,5 +765,5 @@ inline int run_openai_http_server(NcEngine& eng,
+         if (!read_http_request(cli, req)) {
+             nc_close_sock(cli);
+-            continue;
++            return;
+         }
+ 
+@@ -761,5 +779,5 @@ inline int run_openai_http_server(NcEngine& eng,
+             send_str(cli, resp);
+             nc_close_sock(cli);
+-            continue;
++            return;
+         }
+ 
+@@ -775,8 +793,10 @@ inline int run_openai_http_server(NcEngine& eng,
+                 << ",\"vram_experts\":" << pl.total_vram_experts
+                 << ",\"total_experts\":" << pl.total_moe_experts
+-                << ",\"requests_served\":" << req_counter << "}";
++                << ",\"requests_served\":" << req_counter.load() << ",\"busy\":" << (busy ? "true" : "false")
++                << ",\"prompt_done\":" << read_done.load() << ",\"prompt_total\":" << read_total.load()
++                << ",\"queued\":" << [&] { std::lock_guard<std::mutex> l(q_mu); return queue.size(); }() << "}";
+             send_json_response(cli, 200, "OK", oss.str(), cors_hdrs);
+             nc_close_sock(cli);
+-            continue;
++            return;
+         }
+ 
+@@ -788,5 +808,5 @@ inline int run_openai_http_server(NcEngine& eng,
+             send_json_response(cli, 200, "OK", oss.str(), cors_hdrs);
+             nc_close_sock(cli);
+-            continue;
++            return;
+         }
+ 
+@@ -797,5 +817,5 @@ inline int run_openai_http_server(NcEngine& eng,
+             send_json_response(cli, 200, "OK", oss.str(), cors_hdrs);
+             nc_close_sock(cli);
+-            continue;
++            return;
+         }
+ 
+@@ -803,6 +823,42 @@ inline int run_openai_http_server(NcEngine& eng,
+             send_json_response(cli, 404, "Not Found", "{\"error\":{\"message\":\"Not found\",\"type\":\"not_found\"}}", cors_hdrs);
+             nc_close_sock(cli);
+-            continue;
++            return;
++        }
++
++        {
++            std::lock_guard<std::mutex> l(q_mu);
++            if (queue.size() < 32) {
++                queue.push_back({cli, std::move(req), cors_hdrs});
++                q_cv.notify_one();
++                return;
++            }
++        }
++        send_json_response(cli, 503, "Service Unavailable", "{\"error\":{\"message\":\"Too many waiting requests\",\"type\":\"server_error\"}}", cors_hdrs);
++        nc_close_sock(cli);
++    };
++
++    std::thread([&] {
++        for (;;) {
++            const nc_sock_t cli = ::accept(srv, nullptr, nullptr);
++            if (cli == NC_INVALID_SOCK) { std::this_thread::sleep_for(std::chrono::milliseconds(20)); continue; }
++            std::thread(serve_connection, cli).detach();
+         }
++    }).detach();
++
++    for (;;) {
++        busy = false;
++        read_done = read_total = 0;
++        Pending next;
++        {
++            std::unique_lock<std::mutex> l(q_mu);
++            q_cv.wait(l, [&] { return !queue.empty(); });
++            next = std::move(queue.front());
++            queue.pop_front();
++            busy = true;
++        }
++        const nc_sock_t cli = next.cli;
++        HttpRequest& req = next.req;
++        const std::string& cors_hdrs = next.cors_hdrs;
++        if (client_gone(cli)) { nc_close_sock(cli); continue; }
+ 
+         JVal jreq;
+@@ -890,4 +946,8 @@ inline int run_openai_http_server(NcEngine& eng,
+         }
+ 
++        // The model's own template knows low, high and max only and maps "thinking off" to low. An empty think block, which
++        // "none" would write, makes it repeat the question instead of answering.
++        if (reasoning_effort == "none") reasoning_effort = "low";
++
+         std::vector<std::string> stop_seqs;
+         if (const auto* js = jreq.get("stop")) {
+@@ -926,4 +986,34 @@ inline int run_openai_http_server(NcEngine& eng,
+         }
+         const int delta_n = (int)prompt_ids.size() - cache_n;
++
++        // A streamed answer starts now: reading a long prompt can take minutes, and clients drop a connection that stays silent.
++        bool client_alive = true;
++        if (stream) {
++            client_alive = send_str(cli,
++                "HTTP/1.1 200 OK\r\n"
++                "Content-Type: text/event-stream; charset=utf-8\r\n"
++                "Cache-Control: no-cache\r\n"
++                "X-Accel-Buffering: no\r\n" +
++                cors_hdrs +
++                "Connection: close\r\n\r\n");
++        }
++        const auto fail = [&] {
++            eng.on_chunk = nullptr;
++            if (err == "cancelled") {
++                std::fprintf(stderr, "[nc-http] #%llu client left after %d/%d prompt tokens\n",
++                             (unsigned long long)req_counter.load(), read_done.load(), (int)prompt_ids.size());
++            } else if (stream) {
++                send_str(cli, "data: {\"error\":{\"message\":\"" + json_escape(err) + "\",\"type\":\"server_error\"}}\n\n");
++            } else {
++                send_json_response(cli, 500, "Internal Server Error", "{\"error\":{\"message\":\"" + json_escape(err) + "\",\"type\":\"server_error\"}}", cors_hdrs);
++            }
++            nc_close_sock(cli);
++        };
++        read_total = (int)prompt_ids.size();
++        eng.on_chunk = [&](int) {
++            read_done = std::min((int)prompt_ids.size(), eng.cur_pos());
++            if (client_gone(cli)) return false;
++            return !stream || send_str(cli, ": prefill " + std::to_string(read_done.load()) + "/" + std::to_string(prompt_ids.size()) + "\n\n");
++        };
+         eng.reset_stats();
+         std::mt19937_64 rng(seed);
+@@ -941,6 +1031,5 @@ inline int run_openai_http_server(NcEngine& eng,
+         if (nc_http_should_split_prefix(has_images, split_pos, cache_n, (int)prompt_ids.size())) {
+             if (!eng.forward_tokens(prompt_ids.data() + cache_n, split_pos - cache_n, false, nullptr, nullptr, err)) {
+-                send_json_response(cli, 500, "Internal Server Error", "{\"error\":{\"message\":\"" + json_escape(err) + "\",\"type\":\"server_error\"}}", cors_hdrs);
+-                nc_close_sock(cli);
++                fail();
+                 continue;
+             }
+@@ -948,6 +1037,5 @@ inline int run_openai_http_server(NcEngine& eng,
+             if (!eng.forward_and_sample(prompt_ids.data() + split_pos, (int)prompt_ids.size() - split_pos,
+                                         temp, top_p, min_p, top_k, rng(), &next_id, err)) {
+-                send_json_response(cli, 500, "Internal Server Error", "{\"error\":{\"message\":\"" + json_escape(err) + "\",\"type\":\"server_error\"}}", cors_hdrs);
+-                nc_close_sock(cli);
++                fail();
+                 continue;
+             }
+@@ -975,12 +1063,10 @@ inline int run_openai_http_server(NcEngine& eng,
+                 }
+                 if (!img_ok) {
+-                    send_json_response(cli, 500, "Internal Server Error", "{\"error\":{\"message\":\"" + json_escape(err) + "\",\"type\":\"server_error\"}}", cors_hdrs);
+-                    nc_close_sock(cli);
++                    fail();
+                     continue;
+                 }
+             } else if (!eng.forward_and_sample(prompt_ids.data() + cache_n, delta_n,
+                                                temp, top_p, min_p, top_k, rng(), &next_id, err)) {
+-                send_json_response(cli, 500, "Internal Server Error", "{\"error\":{\"message\":\"" + json_escape(err) + "\",\"type\":\"server_error\"}}", cors_hdrs);
+-                nc_close_sock(cli);
++                fail();
+                 continue;
+             }
+@@ -990,14 +1076,7 @@ inline int run_openai_http_server(NcEngine& eng,
+         if ((int)prompt_ids.size() >= 16) eng.save_prefix_checkpoint();
+ 
+-        bool client_alive = true;
++        eng.on_chunk = nullptr;   // reading only; the short windows of generation are not reported
++        read_done = read_total.load();
+         if (stream) {
+-            std::string sse_hdr =
+-                "HTTP/1.1 200 OK\r\n"
+-                "Content-Type: text/event-stream; charset=utf-8\r\n"
+-                "Cache-Control: no-cache\r\n"
+-                "X-Accel-Buffering: no\r\n" +
+-                cors_hdrs +
+-                "Connection: close\r\n\r\n";
+-            client_alive = send_str(cli, sse_hdr);
+             if (client_alive) {
+                 std::ostringstream c0;
+@@ -1298,5 +1377,5 @@ inline int run_openai_http_server(NcEngine& eng,
+         std::fprintf(stderr,
+             "[nc-http] #%llu %s pp=%d (%.1f tok/s) tg=%d (%.2f tok/s) hit=%.1f%% mtp=%.1f%% finish=%s\n",
+-            (unsigned long long)req_counter, stream ? "SSE" : "JSON",
++            (unsigned long long)req_counter.load(), stream ? "SSE" : "JSON",
+             pp_n, pp_tps, gen_cnt, tg_tps, hit_pct, mtp_pct, finish_reason);
+         std::fflush(stderr);
+diff --git a/engine/src/nemochonk/nc_kernels.cuh b/engine/src/nemochonk/nc_kernels.cuh
+index 48747e7..37dd5bc 100644
+--- a/engine/src/nemochonk/nc_kernels.cuh
++++ b/engine/src/nemochonk/nc_kernels.cuh
+@@ -332,4 +332,12 @@ void nc_kquant_experts_gpu_batched(
+     const uint8_t* latent_act_pre = nullptr);
+ 
++// One IQ-coded expert for many tokens: decode both matrices once, then two matrix products.
++// deq: I*L values, x: c*L, h: c*I, y: c*L floats. All on `stream`.
++void nc_iq_expert_gpu_dense(cublasHandle_t handle, NcQuantType w1_qt, NcQuantType w2_qt,
++                            const __nv_bfloat16* latent_in, const uint8_t* w1, const uint8_t* w2,
++                            const int32_t* d_tok, const float* d_wt, int c, int L, int I, float clamp_scale,
++                            __nv_bfloat16* deq, __nv_bfloat16* x, __nv_bfloat16* h, float* y,
++                            float* latent_accum, cudaStream_t stream);
++
+ void nc_kquant_experts_gpu_grouped(
+     NcQuantType w1_qt, NcQuantType w2_qt,
 diff --git a/engine/src/nemochonk/nc_kquant_kernels.cu b/engine/src/nemochonk/nc_kquant_kernels.cu
-index 897709f..e5e9cc5 100644
+index 897709f..783c28b 100644
 --- a/engine/src/nemochonk/nc_kquant_kernels.cu
 +++ b/engine/src/nemochonk/nc_kquant_kernels.cu
 @@ -2,4 +2,5 @@
@@ -332,7 +1065,7 @@ index 897709f..e5e9cc5 100644
  #include "nc_kernels.cuh"
 +#include "ncx/ncx_iq_codec.cuh"
  #include "strata/kernels/dp4a.hpp"
-
+ 
 @@ -700,5 +701,20 @@ __device__ __forceinline__ void warp_dot_dispatch(const uint8_t* const (&wr)[R],
                                                    const uint8_t* xb, size_t cs, int nc, int lane,
                                                    float (&acc)[R][NC]) {
@@ -363,7 +1096,62 @@ index 897709f..e5e9cc5 100644
 +    else if constexpr (QT == NcQuantType::IQ2_XS) return (size_t)(K >> 8) * 74u;
      else if constexpr (QT == NcQuantType::Q2_K)    return (size_t)(K >> 8) * 84u;
      else if constexpr (QT == NcQuantType::Q4_0)    return (size_t)(K >> 5) * 18u;
-@@ -1730,4 +1749,7 @@ void nc_kquant_experts_gpu_batched(
+@@ -1396,4 +1415,46 @@ void launch_kquant_gemv_t(const uint8_t* W, const uint8_t* act_img, OutT* C,
+ }
+ 
++template <NcQuantType QT, typename DstT>
++__global__ void __launch_bounds__(128, 8)
++k_dequant_iq(const uint8_t* __restrict__ src, DstT* __restrict__ dst, int64_t nsb) {
++    constexpr int bytes = QT == NcQuantType::IQ3_XXS ? 98 : (QT == NcQuantType::IQ2_XXS ? 66 : 74);
++    const int64_t sb = (int64_t)blockIdx.x * 4 + (threadIdx.x >> 5);
++    const int lane = threadIdx.x & 31;
++    if (sb >= nsb) return;
++    ncx::IqLaneW w;
++    ncx::iq_decode_lane<int(QT)>(src + sb * bytes, lane, w);
++    DstT* y = dst + sb * 256 + lane * 8;
++    #pragma unroll
++    for (int k = 0; k < 4; ++k) {
++        y[k]     = cvt_f32_dst<DstT>(w.s0 * (float)(int8_t)((uint32_t)w.w0 >> (8 * k)));
++        y[k + 4] = cvt_f32_dst<DstT>(w.s0 * (float)(int8_t)((uint32_t)w.w1 >> (8 * k)));
++    }
++}
++
++__global__ void __launch_bounds__(256)
++k_gather_rows_bf16(const __nv_bfloat16* __restrict__ src, const int32_t* __restrict__ tok,
++                   __nv_bfloat16* __restrict__ dst, int c, int L) {
++    const int64_t i = (int64_t)blockIdx.x * 256 + threadIdx.x;
++    if (i >= (int64_t)c * L) return;
++    const int r = (int)(i / L);
++    dst[i] = src[(int64_t)tok[r] * L + (i - (int64_t)r * L)];
++}
++
++__global__ void __launch_bounds__(256)
++k_clamped_relu2_bf16(__nv_bfloat16* v, int64_t n, float clamp_scale) {
++    const int64_t i = (int64_t)blockIdx.x * 256 + threadIdx.x;
++    if (i < n) v[i] = kq_f32_to_bf16(kq_clamped_relu2(kq_bf16_to_f32(v[i]), clamp_scale));
++}
++
++__global__ void __launch_bounds__(256)
++k_scatter_add_rows(const float* __restrict__ y, const int32_t* __restrict__ tok, const float* __restrict__ wt,
++                   float* __restrict__ accum, int c, int L) {
++    // A token selects an expert at most once, so no two rows of one call share a destination.
++    const int64_t i = (int64_t)blockIdx.x * 256 + threadIdx.x;
++    if (i >= (int64_t)c * L) return;
++    const int r = (int)(i / L);
++    accum[(int64_t)tok[r] * L + (i - (int64_t)r * L)] += wt[r] * y[i];
++}
++
+ template <typename DstT>
+ void launch_dequant_t(NcQuantType qt, const uint8_t* src, DstT* dst, int64_t total_elems, cudaStream_t stream) {
+@@ -1408,4 +1469,7 @@ void launch_dequant_t(NcQuantType qt, const uint8_t* src, DstT* dst, int64_t tot
+         else if (qt == NcQuantType::Q5_K) k_dequant_q5k<DstT><<<blocks, 128, 0, stream>>>(src, dst, nsb);
+         else if (qt == NcQuantType::Q3_K) k_dequant_q3k<DstT><<<blocks, 128, 0, stream>>>(src, dst, nsb);
++        else if (qt == NcQuantType::IQ3_XXS) k_dequant_iq<NcQuantType::IQ3_XXS, DstT><<<blocks, 128, 0, stream>>>(src, dst, nsb);
++        else if (qt == NcQuantType::IQ2_XXS) k_dequant_iq<NcQuantType::IQ2_XXS, DstT><<<blocks, 128, 0, stream>>>(src, dst, nsb);
++        else if (qt == NcQuantType::IQ2_XS) k_dequant_iq<NcQuantType::IQ2_XS, DstT><<<blocks, 128, 0, stream>>>(src, dst, nsb);
+     }
+ }
+@@ -1730,4 +1794,7 @@ void nc_kquant_experts_gpu_batched(
              case NcQuantType::Q3_K: k_kquant_moe_w1_batched_q8<NcQuantType::Q3_K><<<g1, 256, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_act_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
              case NcQuantType::Q8_0: k_kquant_moe_w1_batched_q8<NcQuantType::Q8_0><<<g1, 256, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_act_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
 +            case NcQuantType::IQ3_XXS: k_kquant_moe_w1_batched_q8<NcQuantType::IQ3_XXS><<<g1, 256, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_act_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
@@ -371,7 +1159,7 @@ index 897709f..e5e9cc5 100644
 +            case NcQuantType::IQ2_XS: k_kquant_moe_w1_batched_q8<NcQuantType::IQ2_XS><<<g1, 256, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_act_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
              case NcQuantType::Q2_K: k_kquant_moe_w1_batched_q8<NcQuantType::Q2_K><<<g1, 256, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_act_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
              case NcQuantType::Q4_0: k_kquant_moe_w1_batched_q8<NcQuantType::Q4_0><<<g1, 256, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_act_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
-@@ -1745,4 +1767,7 @@ void nc_kquant_experts_gpu_batched(
+@@ -1745,4 +1812,7 @@ void nc_kquant_experts_gpu_batched(
              case NcQuantType::Q3_K: k_kquant_moe_w1_batched<NcQuantType::Q3_K, 2><<<g1, 128, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, clamp_scale); break;
              case NcQuantType::Q8_0: k_kquant_moe_w1_batched<NcQuantType::Q8_0, 2><<<g1, 128, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, clamp_scale); break;
 +            case NcQuantType::IQ3_XXS: k_kquant_moe_w1_batched<NcQuantType::IQ3_XXS, 2><<<g1, 128, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, clamp_scale); break;
@@ -379,7 +1167,7 @@ index 897709f..e5e9cc5 100644
 +            case NcQuantType::IQ2_XS: k_kquant_moe_w1_batched<NcQuantType::IQ2_XS, 2><<<g1, 128, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, clamp_scale); break;
              case NcQuantType::Q2_K: k_kquant_moe_w1_batched<NcQuantType::Q2_K, 2><<<g1, 128, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, clamp_scale); break;
              case NcQuantType::Q4_0: k_kquant_moe_w1_batched<NcQuantType::Q4_0, 2><<<g1, 128, 0, stream>>>(lat_img, d_w1_ptrs, d_tok_idx, inter_scratch, n_tasks, latent_dim, inter_dim, l_cs, l_dsz, clamp_scale); break;
-@@ -1762,4 +1787,7 @@ void nc_kquant_experts_gpu_batched(
+@@ -1762,4 +1832,7 @@ void nc_kquant_experts_gpu_batched(
          case NcQuantType::Q3_K: k_kquant_moe_w2_batched<NcQuantType::Q3_K, 2><<<g2, 128, 0, stream>>>(inter_act_scratch, d_w2_ptrs, d_tok_idx, d_weights, latent_accum, n_tasks, latent_dim, inter_dim, i_cs, i_dsz); break;
          case NcQuantType::Q8_0: k_kquant_moe_w2_batched<NcQuantType::Q8_0, 2><<<g2, 128, 0, stream>>>(inter_act_scratch, d_w2_ptrs, d_tok_idx, d_weights, latent_accum, n_tasks, latent_dim, inter_dim, i_cs, i_dsz); break;
 +        case NcQuantType::IQ3_XXS:    k_kquant_moe_w2_batched<NcQuantType::IQ3_XXS, 2><<<g2, 128, 0, stream>>>(inter_act_scratch, d_w2_ptrs, d_tok_idx, d_weights, latent_accum, n_tasks, latent_dim, inter_dim, i_cs, i_dsz); break;
@@ -387,7 +1175,31 @@ index 897709f..e5e9cc5 100644
 +        case NcQuantType::IQ2_XS:    k_kquant_moe_w2_batched<NcQuantType::IQ2_XS, 2><<<g2, 128, 0, stream>>>(inter_act_scratch, d_w2_ptrs, d_tok_idx, d_weights, latent_accum, n_tasks, latent_dim, inter_dim, i_cs, i_dsz); break;
          case NcQuantType::Q2_K:    k_kquant_moe_w2_batched<NcQuantType::Q2_K, 2><<<g2, 128, 0, stream>>>(inter_act_scratch, d_w2_ptrs, d_tok_idx, d_weights, latent_accum, n_tasks, latent_dim, inter_dim, i_cs, i_dsz); break;
          case NcQuantType::Q4_0:    k_kquant_moe_w2_batched<NcQuantType::Q4_0, 2><<<g2, 128, 0, stream>>>(inter_act_scratch, d_w2_ptrs, d_tok_idx, d_weights, latent_accum, n_tasks, latent_dim, inter_dim, i_cs, i_dsz); break;
-@@ -1811,4 +1839,7 @@ void nc_kquant_experts_gpu_grouped(
+@@ -1771,4 +1844,23 @@ void nc_kquant_experts_gpu_batched(
+ }
+ 
++void nc_iq_expert_gpu_dense(cublasHandle_t handle, NcQuantType w1_qt, NcQuantType w2_qt,
++                            const __nv_bfloat16* latent_in, const uint8_t* w1, const uint8_t* w2,
++                            const int32_t* d_tok, const float* d_wt, int c, int L, int I, float clamp_scale,
++                            __nv_bfloat16* deq, __nv_bfloat16* x, __nv_bfloat16* h, float* y,
++                            float* latent_accum, cudaStream_t stream) {
++    const float alpha = 1.0f, beta = 0.0f;
++    const int lat_blocks = (int)(((int64_t)c * L + 255) / 256);
++    cublasSetStream(handle, stream);
++    k_gather_rows_bf16<<<lat_blocks, 256, 0, stream>>>(latent_in, d_tok, x, c, L);
++    nc_dequant_to_bf16(w1_qt, w1, deq, (int64_t)I * L, stream);
++    nc_check_cublas(cublasGemmEx(handle, CUBLAS_OP_T, CUBLAS_OP_N, I, c, L, &alpha, deq, CUDA_R_16BF, L, x, CUDA_R_16BF, L,
++                                 &beta, h, CUDA_R_16BF, I, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP), "expert w1");
++    k_clamped_relu2_bf16<<<(int)(((int64_t)c * I + 255) / 256), 256, 0, stream>>>(h, (int64_t)c * I, clamp_scale);
++    nc_dequant_to_bf16(w2_qt, w2, deq, (int64_t)I * L, stream);
++    nc_check_cublas(cublasGemmEx(handle, CUBLAS_OP_T, CUBLAS_OP_N, L, c, I, &alpha, deq, CUDA_R_16BF, I, h, CUDA_R_16BF, I,
++                                 &beta, y, CUDA_R_32F, L, CUBLAS_COMPUTE_32F, CUBLAS_GEMM_DEFAULT_TENSOR_OP), "expert w2");
++    k_scatter_add_rows<<<lat_blocks, 256, 0, stream>>>(y, d_tok, d_wt, latent_accum, c, L);
++}
++
+ void nc_kquant_experts_gpu_grouped(
+     NcQuantType w1_qt, NcQuantType w2_qt,
+@@ -1811,4 +1903,7 @@ void nc_kquant_experts_gpu_grouped(
          case NcQuantType::Q3_K: k_kquant_moe_w1_grouped<NcQuantType::Q3_K><<<g1, 256, 0, stream>>>(w1_lat_img, d_groups, w1_tok_ids, n_groups, inter_scratch, fused_i_q8, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
          case NcQuantType::Q8_0: k_kquant_moe_w1_grouped<NcQuantType::Q8_0><<<g1, 256, 0, stream>>>(w1_lat_img, d_groups, w1_tok_ids, n_groups, inter_scratch, fused_i_q8, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
 +        case NcQuantType::IQ3_XXS: k_kquant_moe_w1_grouped<NcQuantType::IQ3_XXS><<<g1, 256, 0, stream>>>(w1_lat_img, d_groups, w1_tok_ids, n_groups, inter_scratch, fused_i_q8, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
@@ -395,7 +1207,7 @@ index 897709f..e5e9cc5 100644
 +        case NcQuantType::IQ2_XS: k_kquant_moe_w1_grouped<NcQuantType::IQ2_XS><<<g1, 256, 0, stream>>>(w1_lat_img, d_groups, w1_tok_ids, n_groups, inter_scratch, fused_i_q8, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
          case NcQuantType::Q2_K: k_kquant_moe_w1_grouped<NcQuantType::Q2_K><<<g1, 256, 0, stream>>>(w1_lat_img, d_groups, w1_tok_ids, n_groups, inter_scratch, fused_i_q8, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
          case NcQuantType::Q4_0: k_kquant_moe_w1_grouped<NcQuantType::Q4_0><<<g1, 256, 0, stream>>>(w1_lat_img, d_groups, w1_tok_ids, n_groups, inter_scratch, fused_i_q8, latent_dim, inter_dim, l_cs, l_dsz, i_cs, i_dsz, clamp_scale); break;
-@@ -1830,4 +1861,7 @@ void nc_kquant_experts_gpu_grouped(
+@@ -1830,4 +1925,7 @@ void nc_kquant_experts_gpu_grouped(
          case NcQuantType::Q3_K: k_kquant_moe_w2_grouped<NcQuantType::Q3_K><<<g2, 256, 0, stream>>>(inter_act_scratch, d_groups, n_groups, d_group_tok_ids, d_group_weights, latent_accum, latent_dim, inter_dim, i_cs, i_dsz); break;
          case NcQuantType::Q8_0: k_kquant_moe_w2_grouped<NcQuantType::Q8_0><<<g2, 256, 0, stream>>>(inter_act_scratch, d_groups, n_groups, d_group_tok_ids, d_group_weights, latent_accum, latent_dim, inter_dim, i_cs, i_dsz); break;
 +        case NcQuantType::IQ3_XXS:    k_kquant_moe_w2_grouped<NcQuantType::IQ3_XXS><<<g2, 256, 0, stream>>>(inter_act_scratch, d_groups, n_groups, d_group_tok_ids, d_group_weights, latent_accum, latent_dim, inter_dim, i_cs, i_dsz); break;
@@ -415,7 +1227,7 @@ index 590ac0e..07bba5d 100644
  #endif
 @@ -38,4 +39,12 @@ struct SafetensorsDir {
      std::unordered_map<std::string, TensorLoc> tensors;
-
+ 
 +    std::vector<const uint8_t*> maps;
 +
 +    const uint8_t* mapped(const std::string& key, size_t bytes) const {

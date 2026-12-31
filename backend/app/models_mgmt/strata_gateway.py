@@ -351,8 +351,13 @@ def _validate_model_path(value: str) -> str:
 
 def _api_ready(port: int, flash_alias: str = "") -> bool:
     try:
-        with httpx.Client(verify=shared_ssl_context(), timeout=5, trust_env=False) as client:
-            response = client.get(f"http://127.0.0.1:{port}/health")
+        # Flash のサーバーは重みを載せ終えてから口を開き、以前のエンジンは答えを作る間ほかの問い合わせに答えない。
+        # その間を「起動中」と出すと、画面は止まって見え、載せ替えの調停は自分自身の起動を待ち続けた（2026-12-31）。
+        with httpx.Client(verify=shared_ssl_context(), timeout=2 if flash_alias else 5, trust_env=False) as client:
+            try:
+                response = client.get(f"http://127.0.0.1:{port}/health")
+            except httpx.ReadTimeout:
+                return bool(flash_alias)          # つながるが答えない = 1 件ずつの Flash が仕事の最中
             response.raise_for_status()
             status = response.json()
             if not isinstance(status, dict):
@@ -760,6 +765,9 @@ async def health(alias: str) -> dict:
             status = res.json()
             ready = strata_flash.healthy(status, alias) if cfg["family"] == strata_flash.FAMILY else status.get("loaded") is True
             return {"ok": ready, "status_code": 200}
+    except httpx.ReadTimeout:
+        # 上の get_instance が「載っている」と見た直後。Flash が仕事の最中で答えないだけ（_api_ready と同じ見方）。
+        return {"ok": cfg["family"] == strata_flash.FAMILY, "status_code": None}
     except (httpx.HTTPError, ValueError, TypeError):
         return {"ok": False, "status_code": None}
 
