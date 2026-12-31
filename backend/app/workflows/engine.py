@@ -1474,35 +1474,65 @@ def cancel_execution(execution_id: int) -> bool:
 # ---- スケジューラー ----
 
 
-def _next_run_after(trigger_config: dict, last: datetime | None, now: datetime) -> bool:
-    """トリガー設定に基づき、いま実行すべきか判定する。"""
+def _next_time(trigger_config: dict, last: datetime | None, now: datetime) -> datetime | None:
+    """トリガー設定の、次に実行する時刻（now 以前なら、いま実行する）。予約でなければ None。"""
     mode = trigger_config.get("mode", "manual")
     if mode == "interval":
         minutes = max(1, int(trigger_config.get("interval_minutes", 60)))
-        if last is None:
-            return True
-        return now - last >= timedelta(minutes=minutes)
+        return now if last is None else last + timedelta(minutes=minutes)
     if mode == "daily":
         hhmm = str(trigger_config.get("time", "08:00"))
         try:
             hour, minute = (int(x) for x in hhmm.split(":"))
         except ValueError:
-            return False
+            return None
         today_at = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
-        if now < today_at:
-            return False
-        return last is None or last < today_at
+        return today_at if now < today_at or last is None or last < today_at else today_at + timedelta(days=1)
     if mode == "cron":
         expr = str(trigger_config.get("cron", ""))
         try:
             from croniter import croniter
 
-            base = last or (now - timedelta(days=1))
-            next_time = croniter(expr, base).get_next(datetime)
-            return next_time <= now
+            return croniter(expr, last or (now - timedelta(days=1))).get_next(datetime)
         except Exception:
-            return False
-    return False
+            return None
+    return None
+
+
+def _next_run_after(trigger_config: dict, last: datetime | None, now: datetime) -> bool:
+    """トリガー設定に基づき、いま実行すべきか判定する。"""
+    at = _next_time(trigger_config, last, now)
+    return at is not None and at <= now
+
+
+def _schedules(db) -> list[tuple[int, dict, datetime | None]]:
+    """予約のある公開済みワークフロー（id・トリガー設定・最後に始めた時刻）。"""
+    found: list[tuple[int, dict, datetime | None]] = []
+    for wf, definition in _published_workflow_definitions(db):
+        try:
+            nodes, _ = parse_definition(definition)
+        except DefinitionError:
+            continue
+        trigger = next((n for n in nodes if n.get("type") == "trigger"), None)
+        config = (trigger or {}).get("config") or {}
+        if config.get("mode") in ("interval", "daily", "cron"):
+            last_row = db.execute(
+                select(WorkflowExecution.started_at)
+                .where(WorkflowExecution.workflow_id == wf.id)
+                .order_by(WorkflowExecution.started_at.desc())
+                .limit(1)
+            ).scalar_one_or_none()
+            if last_row is not None and last_row.tzinfo is None:
+                last_row = last_row.replace(tzinfo=timezone.utc)
+            found.append((wf.id, config, last_row))
+    return found
+
+
+def next_schedule(now: datetime) -> datetime | None:
+    """予約したワークフローが次に動く時刻（無ければ None）。予約の直前に機械を眠らせないために読む（node_status）。"""
+    with SessionLocal() as db:
+        times = [at for _id, config, last in _schedules(db) if (at := _next_time(config, last, now)) is not None]
+    return min(times, default=None)
 
 
 async def scheduler_loop() -> None:
@@ -1516,32 +1546,8 @@ async def scheduler_loop() -> None:
             now = datetime.now(timezone.utc)
 
             def find_due() -> list[tuple[int, dict]]:
-                db = SessionLocal()
-                due: list[tuple[int, dict]] = []
-                try:
-                    for wf, definition in _published_workflow_definitions(db):
-                        try:
-                            nodes, _ = parse_definition(definition)
-                        except DefinitionError:
-                            continue
-                        trigger = next((n for n in nodes if n.get("type") == "trigger"), None)
-                        if trigger is None:
-                            continue
-                        config = trigger.get("config") or {}
-                        if config.get("mode") in ("interval", "daily", "cron"):
-                            last_row = db.execute(
-                                select(WorkflowExecution.started_at)
-                                .where(WorkflowExecution.workflow_id == wf.id)
-                                .order_by(WorkflowExecution.started_at.desc())
-                                .limit(1)
-                            ).scalar_one_or_none()
-                            if last_row is not None and last_row.tzinfo is None:
-                                last_row = last_row.replace(tzinfo=timezone.utc)
-                            if _next_run_after(config, last_row, now):
-                                due.append((wf.id, config))
-                    return due
-                finally:
-                    db.close()
+                with SessionLocal() as db:
+                    return [(wf_id, config) for wf_id, config, last in _schedules(db) if _next_run_after(config, last, now)]
 
             for wf_id, _config in await asyncio.to_thread(find_due):
                 logger.info("scheduled workflow %s triggered", wf_id)

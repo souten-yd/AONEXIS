@@ -1365,6 +1365,7 @@ async def _gateway_chat(request: Request):
     from app.models_mgmt import usage_placement
 
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
+    node_router.mark_background(request, usage)                      # 背景の仕事は、眠っている機械を起こさない
     plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
                                             here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
     if not node_router.is_relayed(request):

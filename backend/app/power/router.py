@@ -149,6 +149,7 @@ def power_safety(
         )
     ) or 0
     # どちらも接続本文・session IDを読まず、現在のWebSocket数だけを返す。
+    from app.models_mgmt import node_status
     from app.remote_desktop import activity as remote_activity
     from app.terminals.router import streams as terminal_streams
 
@@ -157,6 +158,7 @@ def power_safety(
         "running_workflows": running_workflows,
         "connected_terminals": terminal_streams.stream_count(),
         "connected_remote_desktops": remote_activity.count(),
+        "reasons": node_status.in_use(),          # 止めると困る理由。ほかの機械から眠らせる前に聞かれる答えと、同じ 1 つの数え方
         "totp_required": get_config().security.require_totp_for_power,
         "totp_enabled": user.totp_enabled,
         "immediate": host.immediate_power,

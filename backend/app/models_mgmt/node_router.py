@@ -16,6 +16,7 @@ busy（ゲーム中）の応答・中断を受けたら、健康確認の 30 秒
 from __future__ import annotations
 
 import asyncio
+import contextvars
 import json
 import logging
 import re
@@ -121,12 +122,29 @@ def _record(**fields: Any) -> None:
     _decisions.append({"at": time.strftime("%Y-%m-%dT%H:%M:%S"), **fields})
 
 
+_background: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_background", default=False)
+BACKGROUND_USAGES = frozenset({"noesis", "news"})       # 人が待っていない仕事の用途（自動の更新・索引・ニュース）
+
+
+def mark_background(request: Request | None, usage: str = "") -> bool:
+    """この依頼が、人の待っていない背景の仕事かを覚える（X-LLM-Priority: background か、背景の用途）。背景の仕事は、眠っている機械を起こさない。"""
+    from app.models_mgmt import gateway
+
+    quiet = usage in BACKGROUND_USAGES or (request is not None and gateway._is_background(request))  # noqa: SLF001
+    _background.set(quiet)
+    return quiet
+
+
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
     """そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、自動で起こして起きるまで待つ。起きたら True。
     起こすのは power.auto_wake が入のノードだけ。起きる見込みが無い（直前に失敗・守る資料で手元でない・外への送信が止められている）ものは
     起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。"""
     from app.models_mgmt import node_wake
 
+    if _background.get():
+        # 頻繁な入り切りを避ける: 背景の仕事のためだけには起こさない。次に起きている時か、人が頼んだ時に動く（docs/design-power-and-handover.md 2.2）
+        _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
+        return False
     for node in asleep:
         power = nodes.normalize_power(None, node.get("power"))
         if not power["auto_wake"] or node_wake.backing_off(node["id"]):
