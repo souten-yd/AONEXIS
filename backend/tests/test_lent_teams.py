@@ -65,7 +65,8 @@ class TeamBorrower(Borrower):
 
     def until(self, team: str, check) -> dict:  # type: ignore[override]
         now = self.call("GET", f"/teams/{team}").json()
-        for _ in range(8):
+        end = time.monotonic() + 25                            # 回数で数えない（混んでいると、途中の変化が細かく届く）
+        while time.monotonic() < end:
             if check(now):
                 return now
             now = self.call("GET", f"/teams/{team}?after={now['revision']}&wait=3").json()
