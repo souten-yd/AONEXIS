@@ -55,6 +55,7 @@
 - 経緯　12/26 に 2 回、12/27 に 1 回、`python -m pytest` が終了コード 139（segfault）で落ちた（run 51897616254・51922142728・52055692524）。試験の不合格ではない。
 - 状況　3 回目で core の stack が残り、落ちた所は `faulthandler_thread` → `dump_frame` だった。`watchdog._loop_ticker` が毎秒かけ直す 20 秒の時限 dump を、loop が終わる時に外していなかった。試験では loop が何度も始まって終わるので、残った dump が 20 秒後の別の試験の最中に動き、GIL を取らずに実行中の frame を読んで落ちた。
 - 対処　loop が終わる時に時限 dump を外す。試験 `test_the_c_level_dump_is_disarmed_when_the_loop_ends`（直す前は不合格）。loop が本当に 20 秒止まった時の書き出しは今までどおり残る。その時の書き出し自体が落ちる見込みは残っている。
+- 続き（2027-01-01）　時限の書き出しは、落ちるだけでなく**読み終わらない**こともあった。全体試験の途中で CPU 100% のまま止まり、sample で見ると、書き出しの thread が動いている thread の frame を読み続け、次の拍（かけ直し）が GIL を握ったまま待っていた。本番でも本体ごと固まり得るので、時限の書き出しをやめた。代わりは下の「本体が GIL を握ったまま止まり」。
 - 担当　Claude。
 
 ## [未対応] 時計の配布物の試験が、時刻の刻みをまたぐと落ちる（2026-12-24）
@@ -166,8 +167,9 @@
 ## [対応中] 本体が GIL を握ったまま止まり、stack を残さず watchdog に ABRT される（根本・2026-12-19）
 - 経緯: 2026-12-18 23:27:33 と 23:38:24 に `control-deck-web` が `Watchdog timeout (limit 30s)` で ABRT。終了処理中ではなく稼働中。
 - 分かったこと: 23:27 は 12 秒で動くはずの Python の見張り（`_stall_watcher`）が 24.3 秒後にやっと記録し、stack は出なかった。23:38 は見張りの記録も出ていない。見張りの thread が GIL を取れなかった＝主 thread が C の処理の中で GIL を握ったまま止まっていた、と見る。どちらも直前に USB（cdc_acm）の抜き差しがあったが、抜き差しは他にも 10 回あって落ちていないので原因とは決めない。
-- 手当て（診断）: `_loop_ticker` が毎拍 `faulthandler.dump_traceback_later(20 秒)` をかけ直す。C の thread が GIL なしで全 thread の stack を書くので、次に起きれば止まった場所が journal に残る。
-- 次: 次の停止で journal の `Timeout (0:00:20)!` の後の stack を読み、塞いでいる処理を直す。
+- 手当て（診断。2027-01-01 に入れ替え）: 本体の起動の最初に `faulthandler.enable` を呼ぶ（`watchdog.dump_on_abort`）。systemd の `WatchdogSec`（30 秒）と番人は SIGABRT を送るので、その signal を受けた所で、GIL が取れなくても全 thread の stack が journal に残る。これまでは enable していなかったので、ABRT されても何も出なかった。前の手当て（20 秒の時限の書き出しを毎拍かけ直す）は、書き出しが終わらずに本体を固めることがあると分かったので外した。別のプロセスから採る形は、これで足りるので足していない。
+- 確かめ: 本体と同じ入口で起こしたプロセスを、GIL を握ったまま止めて SIGABRT を送り、塞いだ関数の名前が出ること（`test_a_process_stuck_with_the_gil_leaves_its_stack_when_it_is_aborted`。Mac で実測）。本物の systemd の下では未確認。Mac には落とす側が居ない（launchd は見張らない）ので、固まったら人が `kill -ABRT <番号>` を送ると同じ記録がログに残る。
+- 次: 次の停止で journal の `Fatal Python error: Aborted` の後の stack を読み、塞いでいる処理を直す。
 - 関連（同じ夜の観察）: Deep Research の比べる表の段の LLM 呼び出しに時間の上限がなかった → 下の「[解決] Deep Research の LLM 呼び出しに時間の上限がなかった」で解決。
 
 ## [解決] Deep Research の LLM 呼び出しに時間の上限がなかった（2026-12-18）

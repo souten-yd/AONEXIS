@@ -15,6 +15,7 @@ from collections import OrderedDict
 import pytest
 
 from app.maintenance import auto_update
+from tests.conftest import only_in
 
 
 def run(coro):
@@ -131,7 +132,7 @@ def test_heartbeat_writes_events_for_a_job_that_only_logs(jobs_env, monkeypatch)
     async def fast_sleep(_):
         await real_sleep(0)
 
-    monkeypatch.setattr(jobs_env.asyncio, "sleep", fast_sleep)
+    only_in(monkeypatch, jobs_env, "asyncio", sleep=fast_sleep)
     job = jobs_env.Job(id="hb", kind="chat.completion", title="OpenCode", status="running")
 
     async def go():

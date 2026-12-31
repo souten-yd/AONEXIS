@@ -178,7 +178,7 @@ async def lifespan(app: FastAPI):
         "board": machine_wide or os.environ.get("CONTROL_DECK_BOARD_AUTO") == "1",
         "lend": not full, "machine": machine_wide, "apart": not machine_wide, "no_timers": not host.unit_timers}.items() if holds}
     recorders, loops = diagnostics_recorder.start(), parts.start(app, here)
-    start_stall_watcher()
+    stall_watcher = start_stall_watcher()
     notify_ready()
     if full:
         from app.standby import swap as standby_swap
@@ -231,6 +231,7 @@ async def lifespan(app: FastAPI):
     if machine_wide and full:
         from app.monitoring.fan_control import shutdown as fan_control_shutdown
         await bounded("ファンを auto へ戻す", asyncio.to_thread(fan_control_shutdown))
+    stall_watcher.set()      # ここから先の詰まりは、終了の見張り（start_exit_guard）が見る
 
 
 app = FastAPI(title="AONEXIS", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)       # API の一覧は管理者の口だけ（security/hosts_router.py）

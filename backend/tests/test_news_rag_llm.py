@@ -20,24 +20,13 @@ import numpy as np
 import pytest
 from sqlalchemy import delete, select
 
-
-def _patch_module_sleep(monkeypatch, module, fake_sleep) -> None:
-    """module が使う asyncio.sleep だけを差し替える。`monkeypatch.setattr(module.asyncio, "sleep", ...)` は asyncio モジュールそのものを
-    プロセス全体で差し替えるので、試験の間に動いていたセッションの常駐の周期（pause_recovery_loop など）の `asyncio.sleep(1)` まで
-    fake_sleep（CancelledError を投げる）に当たって周期が黙って死に、後の全体実行の試験が待ちを使い切って落ちた（台帳 #56。
-    診断で fake_sleep:499 を特定）。module の名前 asyncio だけを、sleep だけ違う代理へ向ける。"""
-    import types
-
-    proxy = types.SimpleNamespace(**{name: getattr(asyncio, name) for name in dir(asyncio) if not name.startswith("__")})
-    proxy.sleep = fake_sleep
-    monkeypatch.setattr(module, "asyncio", proxy)
-
 from app.alerts import events
 from app.knowledge import context, ingest, store as kstore
 from app.models_mgmt import cloud
 from app.news import channels, digest, gist, llm, rag, service, settings, sources, store
 from app.news import db as news_db
 from app.news.db import NewsAction, NewsDigest, NewsItem
+from tests.conftest import only_in
 from tests.test_news import add, user_id
 
 NOW = datetime(2026, 11, 23, 12, 0, tzinfo=timezone.utc)
@@ -517,7 +506,7 @@ def test_news_loop_skips_fetch_in_quiet_hours(monkeypatch):
     monkeypatch.setattr(service, "FIRST_DELAY_SECONDS", 0)
     cfg = settings.normalize({"quiet": {"enabled": True, "start": "00:00", "end": "23:59"}})
     monkeypatch.setattr(settings, "load", lambda: cfg)
-    _patch_module_sleep(monkeypatch, service, fake_sleep)
+    only_in(monkeypatch, service, "asyncio", sleep=fake_sleep)
     with pytest.raises(asyncio.CancelledError):
         run(service.news_loop())
     assert calls == ["due"]                                                                # 取得はせず、まとめの確認だけ
@@ -826,7 +815,7 @@ def test_news_llm_retries_when_busy_and_not_when_over_budget(monkeypatch):
         return "まとめ"
 
     monkeypatch.setattr(llm, "_complete_once", flaky)
-    _patch_module_sleep(monkeypatch, llm, fake_sleep)
+    only_in(monkeypatch, llm, "asyncio", sleep=fake_sleep)
     assert asyncio.run(llm.complete("m", [])) == "まとめ"
     assert len(calls) == 3 and slept == list(llm.RETRY_DELAYS[:2])
 

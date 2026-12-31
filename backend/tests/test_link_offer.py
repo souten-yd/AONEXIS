@@ -21,7 +21,7 @@ import pytest
 
 from app.addons import lending
 from app.security.permits import digest
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 from tests.test_addon_lending import ADMIN, BASE, audits, lender, refused  # noqa: F401  (fixture)
 
 INFO, PAIR, WINDOW = "/api/v1/link/info", "/api/v1/link/pair", "/api/v1/link/window"
@@ -164,10 +164,10 @@ def test_the_window_ends_after_ten_minutes(desk, monkeypatch):
     from app.link import offer
 
     code, now = desk.open_window(), time.monotonic()
-    monkeypatch.setattr(offer.time, "monotonic", lambda: now + 601)
+    only_in(monkeypatch, offer, "time", monotonic=lambda: now + 601)
     refused(pair(code), 409, "window_closed")
     assert desk.window()["state"] == "expired" and send("GET", INFO).json()["open"] is False
-    monkeypatch.setattr(offer.time, "monotonic", lambda: now + 1201)
+    only_in(monkeypatch, offer, "time", monotonic=lambda: now + 1201)
     assert desk.window()["state"] == "closed"                                           # 済んだ結果は、しばらくしたら出さない
 
 
@@ -222,7 +222,7 @@ def test_nothing_remains_when_the_other_side_does_not_finish(desk, monkeypatch):
     assert len(desk.client.get(ADMIN).json()["borrowers"]) == 1                             # 途中の物は、一覧に出さない
     now = time.time()
     with monkeypatch.context() as later:
-        later.setattr(permits.time, "time", lambda: now + 121)
+        only_in(later, permits, "time", time=lambda: now + 121)
         assert me(given, "PUT").status_code == 401 and desk.window()["state"] == "failed"
     assert me(old).json()["state"] == "approved"
 
@@ -354,7 +354,7 @@ def switch(desk, monkeypatch):
     desk.able, desk.using, desk.done = {"can_suspend": "yes", "can_poweroff": "challenge"}, [], []
     monkeypatch.setattr(lent.host, "power_abilities", lambda: desk.able, raising=False)
     monkeypatch.setattr(lent.host, "power", lambda action, immediate=False: (desk.done.append(action), (True, ""))[1], raising=False)
-    monkeypatch.setattr(lent.time, "sleep", lambda _s: None)
+    only_in(monkeypatch, lent, "time", sleep=lambda _s: None)
     monkeypatch.setattr(node_status, "in_use", lambda: list(desk.using))
     return desk
 

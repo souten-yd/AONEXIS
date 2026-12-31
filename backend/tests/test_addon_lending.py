@@ -20,7 +20,7 @@ from urllib.parse import unquote
 import httpx
 import pytest
 
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 from tests.test_addon_contract import addon_manifest
 
 BASE = "/api/v1/llm/v1/lend"
@@ -253,14 +253,14 @@ def test_a_wrong_or_missing_secret_is_refused_everywhere(lender):
 
 
 def test_pending_requests_are_few_and_short_lived(lender, monkeypatch):
-    from app.addons import lending
+    from app.security import permits
 
     waiting = [lender.borrower(f"機械 {i}") for i in range(6)]
     assert [borrower.ask().status_code for borrower in waiting] == [201] * 5 + [429]
     assert waiting[0].ask().status_code == 201                                        # 同じ機械の頼み直しは、前の待ちと入れ替わる
     assert len({row["code"] for row in lender.client.get(ADMIN).json()["pending"]}) == 5
     now = time.time()
-    monkeypatch.setattr(lending.time, "time", lambda: now + 601)
+    only_in(monkeypatch, permits, "time", time=lambda: now + 601)
     refused(waiting[1].call("GET", "/borrowers/me"), 403, "lend_not_approved")
     assert lender.client.get(ADMIN).json()["pending"] == []
     assert lender.client.post(f"{ADMIN}/{waiting[1].id}/approve", json={"addons": ["fake-addon"]}, headers=CSRF_HEADERS).status_code == 404
@@ -381,7 +381,7 @@ def test_room_is_never_made_from_an_upload_that_is_being_written(lender, monkeyp
     borrower = lender.borrower().approved()
     made = borrower.call("POST", "/uploads", json={"name": "1", "size": 9, "sha256": "0" * 64}).json()
     now = time.time()
-    monkeypatch.setattr(lending.time, "time", lambda: now + 3600)
+    only_in(monkeypatch, lending, "time", time=lambda: now + 3600)
     more = {"name": "2", "size": 5, "sha256": "1" * 64}
     with lending._upload_locks.setdefault(made["upload_id"], threading.Lock()):
         refused(borrower.call("POST", "/uploads", json=more), 413, "upload_quota")
@@ -405,7 +405,7 @@ def test_old_uploads_make_room_and_the_rest_is_refused(lender, monkeypatch):
     borrower.send("1", b"one"), borrower.send("2", b"two")
     refused(borrower.call("POST", "/uploads", json={"name": "3", "size": 5, "sha256": "0" * 64}), 413, "upload_quota")
     now = time.time()
-    monkeypatch.setattr(lending.time, "time", lambda: now + 3600)
+    only_in(monkeypatch, lending, "time", time=lambda: now + 3600)
     assert borrower.send("3", b"three")
     assert len(list(lender.data.glob("uploads/*/*.bin"))) == 2
 
@@ -809,7 +809,7 @@ def test_three_days_later_nothing_is_left(lender, monkeypatch):
     assert lending.awaiting() == 1 and (lender.data / "runs" / run["run_id"]).is_dir()
     now = time.time()
     assert lending.awaiting(now + 6 * 3600 + 1) == 0                 # 6 時間たてば、機械を止めてよい
-    monkeypatch.setattr(lending.time, "time", lambda: now + 3 * 86400 + 60)
+    only_in(monkeypatch, lending, "time", time=lambda: now + 3 * 86400 + 60)
     asyncio.run(lending.sweep())
     refused(borrower.call("GET", f"/runs/{run['run_id']}"), 404, "run_not_found")
     assert not list(lender.data.glob("runs/*")) and not list(lender.data.glob("uploads/*/*"))

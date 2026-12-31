@@ -15,6 +15,7 @@ from contextlib import closing
 from pathlib import Path
 
 import pytest
+from tests.conftest import only_in
 
 TOOL = Path(__file__).resolve().parents[2] / "tools" / "move-command.py"
 CONFIG = {"from_url": "https://old.test", "to_url": "http://127.0.0.1:1", "node": "new", "from_shell": ["false"], "from_data": "/old", "to_data": "/new", "from_stop": "STOP", "from_start": "START"}
@@ -282,7 +283,7 @@ def _press(tool, move, monkeypatch, answers: list) -> object:
         return made.states[deck.label]
 
     monkeypatch.setattr(tool.Deck, "call", call)
-    monkeypatch.setattr(tool.time, "sleep", lambda _seconds: None)
+    only_in(monkeypatch, tool, "time", sleep=lambda _seconds: None)
     return made
 
 
@@ -318,7 +319,7 @@ def test_the_new_machine_is_asked_again_until_it_agrees(tool, move, monkeypatch)
         return answer
 
     monkeypatch.setattr(tool.Deck, "call", call)
-    monkeypatch.setattr(tool.time, "sleep", lambda _seconds: None)
+    only_in(monkeypatch, tool, "time", sleep=lambda _seconds: None)
     monkeypatch.setattr(made, "_restarted", lambda *_a: None)
     made._take_over("c1")
     assert answers == []

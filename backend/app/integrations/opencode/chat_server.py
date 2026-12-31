@@ -342,8 +342,6 @@ async def idle_reap_loop() -> None:
     前は次の会話を始めたとき（ensure）にだけ reap_idle を呼んでいたので、最後に使ったサーバーは
     止まらずに残った（2026-11-21 実機: 17.5 時間使われていない箱が host network のまま 21 時間動いていた）。
     """
-    import asyncio
-
     while True:
         await asyncio.sleep(REAP_INTERVAL_SECONDS)
         try:

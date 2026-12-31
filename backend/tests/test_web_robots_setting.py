@@ -26,7 +26,7 @@ import pytest
 from app.security import offline
 from app.web_collector import browser, egress, fetch, robots
 from app.workflows import nodes, research_gather, research_tools as rt
-from tests.conftest import CSRF_HEADERS, _sandbox
+from tests.conftest import CSRF_HEADERS, _sandbox, only_in
 
 BODY = "<html><head><title>題</title></head><body><p>" + "窒化ガリウムの素子は速く切り替わる。" * 30 + "</p></body></html>"
 DENY = "User-agent: *\nDisallow: /private/\n"
@@ -184,7 +184,7 @@ def test_a_short_failure_is_forgotten_soon(site, monkeypatch):
     Site.routes["/robots.txt"] = (200, {}, DENY)
     assert collect(site + "/open")["status"] == "robots_denied" and Site.hits == ["/robots.txt"]        # 続けて聞きに行かない
     real = time.monotonic
-    monkeypatch.setattr(robots.time, "monotonic", lambda: real() + robots.RETRY_S + 1)
+    only_in(monkeypatch, robots, "time", monotonic=lambda: real() + robots.RETRY_S + 1)
     assert collect(site + "/open")["status"] == "success"
     robots._cache.clear()  # noqa: SLF001
     del Site.routes["/robots.txt"]

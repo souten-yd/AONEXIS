@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 from app.maintenance import sandbox
+from tests.conftest import only_in
 
 
 REAL_ENSURE_POD = sandbox.ensure_pod
@@ -341,7 +342,7 @@ def test_relay_env_file_is_0600_outside_the_box_and_token_stays_out_of_argv(repo
         return subprocess.CompletedProcess(argv, 0, "", "")
 
     monkeypatch.setattr(sandbox.subprocess, "run", run)
-    monkeypatch.setattr(sandbox.time, "sleep", lambda s: None)
+    only_in(monkeypatch, sandbox, "time", sleep=lambda s: None)
     REAL_ENSURE_GATEWAY(box)
     path = sandbox.relay_env_file(box)
     assert stat.S_IMODE(path.stat().st_mode) == 0o600 and stat.S_IMODE(path.parent.stat().st_mode) == 0o700

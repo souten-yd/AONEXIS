@@ -22,6 +22,7 @@ import pytest
 
 from app.maintenance import self_update
 from app.platforms import launchd_web, macos
+from tests.conftest import only_in
 
 REPO = Path(__file__).resolve().parents[2]
 OLD, NEW = "a" * 40, "b" * 40
@@ -70,7 +71,7 @@ def launchd(monkeypatch, tmp_path):
     fake, clock = Launchd(), [0.0]
     monkeypatch.setattr(launchd_web, "launchctl", fake)
     monkeypatch.setattr(launchd_web, "time", SimpleNamespace(**{**vars(launchd_web.time), "monotonic": lambda: clock[0]}))
-    monkeypatch.setattr(launchd_web.time, "sleep", lambda seconds: clock.__setitem__(0, clock[0] + seconds))
+    only_in(monkeypatch, launchd_web, "time", sleep=lambda seconds: clock.__setitem__(0, clock[0] + seconds))
     monkeypatch.setattr(macos, "_isolated", lambda: False)
     monkeypatch.delenv("CONTROL_DECK_ISOLATED", raising=False)
     monkeypatch.setenv("CONTROL_DECK_SERVICE", WEB)

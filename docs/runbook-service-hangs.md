@@ -33,6 +33,13 @@ journalctl --user -u control-deck-web.service --since "<時刻>" \
 
 `Current thread` の側が、そのとき loop を握っていた場所である。
 
+この行が無いまま落ちていたら、C の処理が GIL を握ったまま止まり、見張りも動けなかったということ。落とされるとき（SIGABRT）の
+書き出しを読む（`watchdog.dump_on_abort`）。Mac は落とす側が居ないので、`kill -ABRT <本体の番号>` を送るとログに残る。
+
+```
+journalctl --user -u control-deck-web.service --since "<時刻>" | grep -A 400 "Fatal Python error: Aborted"
+```
+
 ## 3. これまでに見つかった原因
 
 ### async の endpoint から ORM を触る（2026-09-06, PR #283）

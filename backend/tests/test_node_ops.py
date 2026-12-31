@@ -23,6 +23,7 @@ import pytest
 
 from app.models_mgmt import node_board, node_cli, node_ops, node_status, nodes
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
+from tests.conftest import only_in
 
 CONTRACT = json.loads((Path(__file__).parent / "fixtures" / "node_agent_contract.json").read_text(encoding="utf-8"))
 KEY = "node-key-123456"
@@ -303,7 +304,7 @@ AONEXIS = {"upstream": {"mode": "controldeck", "healthy": True}}
 def clock(monkeypatch):
     """見張りの時計（node_ops は _contract_day の偽の time を使う）。進めるのは試験だけ。"""
     now = {"t": 100_000.0}
-    monkeypatch.setattr(node_ops.time, "monotonic", lambda: now["t"])
+    only_in(monkeypatch, node_ops, "time", monotonic=lambda: now["t"])
     return now
 
 

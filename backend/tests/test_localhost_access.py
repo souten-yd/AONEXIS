@@ -6,6 +6,7 @@ import pytest
 from fastapi import Request
 
 from app.security.localhost import is_loopback
+from tests.conftest import only_in
 
 
 def _request(host: str | None, headers: dict[str, str] | None = None, version: str = "1.1") -> Request:
@@ -126,7 +127,7 @@ def test_llm_gateway_needs_no_key_from_this_machine_but_still_does_from_outside(
     assert outside.value.status_code in (401, 503)
 
 
-def test_expired_mcp_token_is_refused_even_from_this_machine():
+def test_expired_mcp_token_is_refused_even_from_this_machine(monkeypatch):
     """目的: 期限切れの MCP token は loopback からでも通さない。根拠: 漏れた古い token が永続的に使える
     （2026-11-29 全体の監査 §1.3）。長い session は橋・中継が token を更新し続ける（別の試験）。"""
     import time
@@ -146,13 +147,9 @@ def test_expired_mcp_token_is_refused_even_from_this_machine():
     # エンドポイントの入口（loopback＋固定ヘッダ）でも通らない
     import app.addons.agent_mcp as module
 
-    real_time = time.time
-    time.time = lambda: real_time() + 5
-    try:
-        with pytest.raises(HTTPException) as refused:
-            module._bearer_user(f"Bearer {token}", None, _request("127.0.0.1", HEADER))
-    finally:
-        time.time = real_time
+    only_in(monkeypatch, tokens, "time", time=lambda: time.time() + 5)
+    with pytest.raises(HTTPException) as refused:
+        module._bearer_user(f"Bearer {token}", None, _request("127.0.0.1", HEADER))
     assert refused.value.status_code == 401
 
 

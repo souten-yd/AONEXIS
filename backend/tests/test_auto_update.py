@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from app.maintenance import auto_update, self_update
+from tests.conftest import only_in
 
 
 @pytest.fixture
@@ -288,7 +289,7 @@ def test_the_result_written_after_the_restart_is_still_reported(env, monkeypatch
         return None
 
     monkeypatch.setattr(auto_update, "tick", tick)
-    monkeypatch.setattr(auto_update.asyncio, "sleep", no_wait)
+    only_in(monkeypatch, auto_update, "asyncio", sleep=no_wait)
     monkeypatch.setattr("app.config.isolated", lambda: False)
     monkeypatch.setenv("CONTROL_DECK_NO_MACHINE_TASKS", "0")  # 直接動かす loop は全更新先を mock
     with pytest.raises(asyncio.CancelledError):

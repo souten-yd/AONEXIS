@@ -22,7 +22,7 @@ from app.addons import lending, remote
 from app.link import join, offer
 from app.models_mgmt import node_ops, node_pair, nodes
 from app.security.permits import digest
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 from tests.test_addon_lending import audits
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
 
@@ -107,7 +107,7 @@ def pc(mocks, admin_client, monkeypatch):  # noqa: F811
         return [], "missing"
 
     monkeypatch.setattr(node_pair, "tailscale_peers", no_peers)
-    monkeypatch.setattr(join.asyncio, "sleep", lambda _s, real=asyncio.sleep: real(0))
+    only_in(monkeypatch, join, "asyncio", sleep=lambda _s, real=asyncio.sleep: real(0))
     node_ops.reset()
     lender = Lender()
     lender.client = admin_client
@@ -622,7 +622,7 @@ def test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not(pc, monkeypatch
     nodes.update(node_id, {"power": {"idle_action": "suspend", "idle_suspend_min": 1}})
     assert [n["id"] for n in node_ops.idle_watched()] == [node_id]
     clock = [5000.0]
-    monkeypatch.setattr(node_ops.time, "monotonic", lambda: clock[0])
+    only_in(monkeypatch, node_ops, "time", monotonic=lambda: clock[0])
     nodes.state(node_id).last_used = 0.0
     node_ops._up_since[node_id] = 0.0                                    # 起きて 20 分は止めない決まりの外（ずっと起きていた機械）
 

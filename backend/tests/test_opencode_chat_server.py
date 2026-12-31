@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 
 # 宛先を指定しない送信の既定の宛先（ゲートウェイ）が、登録モデルのある既定のランタイムへ解決される状態で試験する（conftest.py）
 pytestmark = pytest.mark.usefixtures("registered_default_model")
@@ -256,13 +256,7 @@ def test_idle_reap_loop_stops_idle_servers_without_a_new_chat(monkeypatch):
     calls = []
     sleeps = []
 
-    real_sleep = asyncio.sleep
-
     async def fake_sleep(seconds):
-        # asyncio.sleep はプロセス全体の差し替えになる。asyncio 自身の短い待ち（0 秒など）まで数えると、
-        # 全体実行の負荷しだいで 2 回目の片付けの前に打ち切られて落ちた（2026-11-23）。見張りの待ちだけを数える
-        if seconds != chat_server.REAP_INTERVAL_SECONDS:
-            return await real_sleep(seconds)
         sleeps.append(seconds)
         if len(sleeps) > 2:
             raise asyncio.CancelledError
@@ -273,7 +267,7 @@ def test_idle_reap_loop_stops_idle_servers_without_a_new_chat(monkeypatch):
             raise RuntimeError("1 回の失敗で見張りを止めない")
         return ["abc123"]
 
-    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+    only_in(monkeypatch, chat_server, "asyncio", sleep=fake_sleep)
     monkeypatch.setattr(chat_server, "reap_idle", fake_reap)
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(chat_server.idle_reap_loop())
@@ -1193,7 +1187,7 @@ def test_the_wait_shows_how_far_the_model_has_read(monkeypatch, tmp_path):
     sequence = ["WAIT", {"type": "session.execution.succeeded", "data": {"sessionID": "ses_1"}}]
     _fake_events(monkeypatch, sequence, calls := [])
     real_sleep = asyncio.sleep
-    monkeypatch.setattr(chat_server.asyncio, "sleep", lambda s: real_sleep(min(s, 0.3)))
+    only_in(monkeypatch, chat_server, "asyncio", sleep=lambda s: real_sleep(min(s, 0.3)))
     monkeypatch.setattr(chat_server, "READING_SECONDS", 0.05)
     monkeypatch.setattr(chat_server, "_child_agent_models", lambda server: ("flash", {}))
     monkeypatch.setattr(chat_server.live_stats, "reading", lambda model: (12288, 34000) if model == "flash" else None)

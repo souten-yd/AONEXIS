@@ -30,6 +30,7 @@ from app.platforms.macos import MacPlatform
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
 from tests.test_model_turn import world  # noqa: F401 - fixture
 from tests.test_splash_runtime import engine, host  # noqa: F401 - fixture
+from tests.conftest import only_in
 
 GIB = 1024 ** 3
 
@@ -555,7 +556,7 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
         return next(states)
 
     monkeypatch.setattr(mlx, "health", health)
-    monkeypatch.setattr(mlx.cr.asyncio, "sleep", lambda _seconds, real=asyncio.sleep: real(0))
+    only_in(monkeypatch, mlx.cr, "asyncio", sleep=lambda _seconds, real=asyncio.sleep: real(0))
 
     def answers(capability="text.generate"):
         return asyncio.run(ai_gateway.resolve_ai_target(capability)).model
@@ -613,7 +614,7 @@ def swap(world, managed, monkeypatch):  # noqa: F811
 
     for name, fake in (("start_instance", start), ("stop_instance", stop), ("health", health), ("log_tail", lambda *a: "")):
         monkeypatch.setattr(mlx, name, fake)
-    monkeypatch.setattr(mlx.cr.asyncio, "sleep", lambda _seconds, *result, real=asyncio.sleep: real(min(_seconds, 0.02), *result))
+    only_in(monkeypatch, mlx.cr, "asyncio", sleep=lambda _seconds, *result, real=asyncio.sleep: real(min(_seconds, 0.02), *result))
     monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx})
     monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running})
     monkeypatch.setattr(provider_adapters, "_provider", provider)

@@ -4,6 +4,7 @@ import subprocess
 import pytest
 
 from app.maintenance import approvals
+from tests.conftest import only_in
 
 SHA = "a" * 40
 
@@ -61,7 +62,7 @@ def test_a_changed_pr_is_not_merged(store, monkeypatch):
 
 @pytest.fixture(autouse=True)
 def _no_wait(monkeypatch):
-    monkeypatch.setattr(approvals.time, "sleep", lambda _s: None)
+    only_in(monkeypatch, approvals, "time", sleep=lambda _s: None)
 
 
 def test_a_merge_github_reports_as_failed_but_did_land_counts_as_merged(store, monkeypatch):

@@ -8,6 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 import shlex
+from tests.conftest import only_in
 
 
 def test_backend_asset_matching():
@@ -960,7 +961,7 @@ def test_a_started_model_is_used_as_soon_as_it_answers(monkeypatch, tmp_path):
     for name in ("write_unit", "reset_failed", "set_enabled", "stop"):
         monkeypatch.setattr(sd, name, lambda *args, **kwargs: (True, ""))
     slept: list[float] = []
-    monkeypatch.setattr(llama.time, "sleep", slept.append)
+    only_in(monkeypatch, llama, "time", sleep=slept.append)
     unit = {"status": "STOPPED"}
     monkeypatch.setattr(sd, "query_status", lambda name: dict(unit))
 

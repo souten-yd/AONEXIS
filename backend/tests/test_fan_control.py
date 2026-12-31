@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
+from tests.conftest import only_in
 
 
 @pytest.fixture
@@ -165,7 +166,7 @@ def test_control_ticks_every_half_second_and_records_every_second(gpu, monkeypat
     fan, _, _, _, _ = gpu
     assert fan.INTERVAL == 0.5
     clock = [10_000.0]
-    monkeypatch.setattr(fan.time, "time", lambda: clock[0])
+    only_in(monkeypatch, fan, "time", time=lambda: clock[0])
     fan.configure(fan.FanSettings(enabled=True, bdf="0000:03:00.0"))
     for _ in range(6):
         clock[0] += 0.5

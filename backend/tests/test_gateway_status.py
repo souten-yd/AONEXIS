@@ -11,7 +11,7 @@ import pytest
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from app.models_mgmt import gateway
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 
 
 @pytest.fixture(autouse=True)
@@ -63,7 +63,7 @@ def test_background_never_touches_foreground_time(monkeypatch):
 
 def test_foreground_time_updates_at_start_and_end(monkeypatch):
     times = iter([100.0, 200.0])
-    monkeypatch.setattr(gateway.time, "time", lambda: next(times))
+    only_in(monkeypatch, gateway, "time", time=lambda: next(times))
     started = {}
 
     async def inner(request):

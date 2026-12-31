@@ -4,6 +4,7 @@ import tempfile
 import shutil
 import shlex
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -143,6 +144,16 @@ from app.database import SessionLocal  # noqa: E402
 from app.main import app  # noqa: E402
 
 CSRF_HEADERS = {"X-Requested-With": "ControlDeck"}
+
+
+def only_in(patch, module, name: str, **replaced) -> None:
+    """module が見る time（または asyncio）の関数だけを差し替える。
+
+    `setattr(module.time, "sleep", …)` は、標準の time そのものを全部のプロセスで差し替える。同じプロセスで動いているアプリの常駐
+    （拍・見張り・収集）まで、待たずに空回りしたり、進んだ時計で次の予定を立てて止まったりする（tests/test_no_global_clock.py が止める）。"""
+    import types
+
+    patch.setattr(module, name, types.SimpleNamespace(**{**vars(getattr(module, name)), **replaced}))
 
 
 class _LoggerTable(dict):
@@ -514,3 +525,19 @@ def registered_default_model(monkeypatch):
 
     monkeypatch.setattr(gateway, "resolve_instance", lambda model="", **_kw: {
         "alias": model or "test", "runtime": "llama.cpp", "port": 8123})
+
+
+@pytest.fixture(autouse=True)
+def no_index_work_left():
+    """取り込みの 2 秒後に検索の索引を作り直す裏の仕事（search_index.after_write）を、次の試験へ持ち越さない。
+
+    次の試験は、知識の置き場を消して同じ名前の DB を作る。その最中に前の試験の分が開くと、消えた DB と新しい DB の -wal を取り違え、
+    今作ったコレクションが消える（2027-01-01 の全体試験で 1 件。順番と速さで変わり、単独では出ない）。"""
+    yield
+    from app.knowledge import search_index
+
+    for timer in threading.enumerate():
+        if isinstance(timer, threading.Timer) and timer.function is search_index._run_pending:
+            timer.cancel()
+            timer.join(30)                  # もう動き出していれば、終わるまで待つ
+    search_index._pending.clear()

@@ -15,7 +15,7 @@ from uvicorn.config import LOGGING_CONFIG
 from app import guarded
 from app.config import get_config
 from app.platforms import host as platform_host
-from app.maintenance import memory_guard, signal_origin
+from app.maintenance import memory_guard, signal_origin, watchdog
 from app.standby import swap
 from app import datahome
 
@@ -45,6 +45,7 @@ def log_config() -> dict[str, Any]:
 def main() -> None:
     # glibc の arena の数は、thread を作る前に絞る（本番は MALLOC_ARENA_MAX を持たず、thread ごとに arena が膨らんでいた）
     memory_guard.limit_arenas()
+    watchdog.dump_on_abort()
     # 停止の合図の見張りは、他の thread を作る前に置く。block は呼んだ thread の
     # mask であり、以後に作る thread が引き継ぐためで、順序を違えると引き継がな
     # かった thread に配送されて素通りする。

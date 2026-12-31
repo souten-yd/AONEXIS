@@ -20,7 +20,7 @@ from app.addons import lending, remote
 from app.link import back, offer
 from app.models_mgmt import node_pair, node_router, nodes
 from app.security.permits import digest
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 from tests.test_addon_lending import ADMIN, BASE, audits, lender, refused  # noqa: F401  (fixture)
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
 from tests.test_link_join import API, CODE, KEY, SECRET, Lender, Wire, pc  # noqa: F401  (fixture)
@@ -228,7 +228,7 @@ def test_it_is_taken_only_once_and_only_right_after_connecting(host, monkeypatch
     given = host.link(peer="100.64.0.8")
     now = offer.time.monotonic()
     with monkeypatch.context() as later:
-        later.setattr(offer.time, "monotonic", lambda: now + offer.BACK_SECONDS + 1)
+        only_in(later, offer, "time", monotonic=lambda: now + offer.BACK_SECONDS + 1)
         refused(give(given), 409, "back_closed")
         assert host.window()["back"] == "failed"
     assert host.wire.went == []

@@ -27,6 +27,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "guard"))
 import aonexis_guard  # noqa: E402
 import detect  # noqa: E402
+from tests.conftest import only_in
 
 REAPER = ("/home/deck/.steam/ubuntu12_32/reaper", "SteamLaunch", "AppId=620", "--", "/games/portal2")
 
@@ -320,8 +321,8 @@ def test_an_update_waits_for_the_game_and_knows_a_machine_without_a_screen(monke
 
     client = httpx.Client
     monkeypatch.setattr(httpx, "Client", lambda **kwargs: client(transport=httpx.MockTransport(answer)))
-    monkeypatch.setattr(self_update.time, "monotonic", lambda: clock["now"])
-    monkeypatch.setattr(self_update.time, "sleep", lambda seconds: clock.update(now=clock["now"] + seconds))
+    only_in(monkeypatch, self_update, "time", monotonic=lambda: clock["now"])
+    only_in(monkeypatch, self_update, "time", sleep=lambda seconds: clock.update(now=clock["now"] + seconds))
     monkeypatch.setattr(gateway, "get_api_key", lambda create=False: "")
     monkeypatch.setattr(parts, "lends", lambda: True)
     self_update._health_check()

@@ -20,7 +20,7 @@ from app.config import data_dir
 from app.models_mgmt import node_status, nodes
 from app.security import crypto
 from app.standby import incoming, link, peer, restart, role, swap
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 
 BASE, ADMIN = "/api/v1/llm/v1/lend/standby", "/api/v1/standby"
 
@@ -157,7 +157,7 @@ def test_writes_are_refused_only_while_returning(admin_client, monkeypatch):
     assert admin_client.get("/api/v1/chat/conversations").status_code == 200 and admin_client.get(f"{ADMIN}/banner").json()["frozen"]
     assert not role.refuses("POST", "/api/v1/auth/login") and not role.refuses("POST", "/api/v1/llm/v1/lend/standby/yield") and role.refuses("DELETE", "/api/v1/files")
     now = time.monotonic()
-    monkeypatch.setattr(role.time, "monotonic", lambda: now + role.FREEZE_SECONDS + 1)
+    only_in(monkeypatch, role, "time", monotonic=lambda: now + role.FREEZE_SECONDS + 1)
     assert not role.frozen() and role.is_active()
 
 

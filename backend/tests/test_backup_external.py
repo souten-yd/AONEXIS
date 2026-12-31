@@ -22,6 +22,7 @@ import pytest
 from app import external_drive
 from app.database import backup
 from app.standby import manifest
+from tests.conftest import only_in
 
 BLOCK = backup.BLOCK
 SECRET_TEXT = b"KONO-NAKAMI-WA-HIMITSU-0123456789"
@@ -373,9 +374,9 @@ def test_a_clock_that_went_back_does_not_stop_the_schedule_or_drop_the_new_copy(
     評価: 記録と写しの名前を 29 日先にし、予定が動く事と、次の写しがいちばん新しい名前になって残る事を見る。対象: backup.due・_copy_name。"""
     backup.set_phrase()
     now, real = time.time(), time.time
-    monkeypatch.setattr(backup.time, "time", lambda: now + 29 * 86400)
+    only_in(monkeypatch, backup, "time", time=lambda: now + 29 * 86400)
     ahead = backup.run()["copy"]
-    monkeypatch.setattr(backup.time, "time", real)
+    only_in(monkeypatch, backup, "time", time=real)
     noon = datetime.now().replace(hour=12, minute=0).timestamp()
     assert backup.due(noon) == "run"
     made = backup.run()["copy"]

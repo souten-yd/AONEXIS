@@ -2,16 +2,6 @@
 
 ## 2027-01-01 [共通] 3 台を 1 つのように使う枝 9 本を、1 本にまとめる
 
-## 2027-01-01 [共通] 控えと交代: 評価で見つかった欠陥の直し
-
-- 写しから「こちらを表にする」も、司令塔が 3 分以内に「表だ」と言っていれば断る。連絡が無ければ、人が確かめた印が要る。司令塔は止まるときに控えへ知らせるので、正しく止めた後は待たない。支度の後、入れ替えを決める直前にも見る。
-- 交代で付け替える許可は、どちらの DB でも有効な管理者の分だけ。止めた人の貸し出しは生き返らない。司令塔への許可は、押した管理者が改めて認めた物として付け、監査に残す。
-- 表の間は、司令塔が控えだと確かめられるまで許可を消せない。控えを持つ表も、眠らせない理由を返す。
-- 台本: 写した後に書かれた物を、写す物の全部で見くらべる。答えの遅れを起動し直しと決めつけない。元を止めた後のどこで止まっても戻し方を出す。暗号化されていない道へパスワードを送らない。止まった理由が出ない欠陥も直した。
-- 確かめ: test_standby_{roles,swap}.py・test_move_command.py・settings-standby.spec.ts と、作り物の 2 台での台本の通し・急に落とす試験。見くらべの時間は、2 台の本番のデータを読むだけで測った。**本番の 2 台での切り替えと、直した台本を本番のデータの写しで通す事は、まだ**。
-
-## 2027-01-01 [共通] 控えと交代: 2 台が同時に表にならない・プロジェクトは置いたまま
-
 領域ごとの状態と残りは `docs/PLAN-three-machines.md` の 3 節。ここには、**枝を合わせて初めて起きた問題**と、合わせ方だけを書く。
 
 - **口と常駐の仕事は `app/parts.py` の表 1 つ**。各枝が `main.py` に足した分（開ける名前・掲示板の配達・残った Workflow を締める）は、表の行に直した。
@@ -22,9 +12,27 @@
 - 試験の直し: バックアップと API の一覧の口が機能の地図・呼び手の台帳に無かった。Host の検査の試験が、前の試験のログインを引き継いで倒れた。番人の試験が、明け渡しで答えの途中を切られて倒れた。
 - **設定の検索**: 「開ける名前」は、検索から開いても枠へ飛ばなかった。外付けディスクへのバックアップは、目録に無かった。どちらも直した。
 - **メモリの段**（plan/memory の M1〜M3。項がまだ無かったので、ここに書く）: 余裕・注意・危険を 2 秒ごとに決める（`resources/pressure.py`）。載せてよい量は、空きから、余白と常駐の取り分の大きい方を引いた量。Mac では、注意で使っていない LLM と補助を降ろし、裏の仕事を待たせ、危険で使用中の LLM も降ろす。ほかの機械は段を出すだけ。常駐の Add-on の申告を読む部品（`addons/residents.py`）は無く、3 つ分として引いている。
+- **全体試験が CPU 100% で止まる**: loop が 20 秒止まったときの時限の書き出し（faulthandler）が、動いている thread を読み終わらず、拍が GIL を握ったまま待っていた。本番でも起き得るので、時限の書き出しをやめ、落とす合図（SIGABRT）を受けたときに書く形にした（理由は `docs/ISSUES.md`、読み方は `docs/runbook-service-hangs.md`）。
+- **試験の時計**: 引き金は、試験が標準の `time`・`asyncio.sleep` を全体で差し替え、裏の常駐まで拾ったこと。31 の試験を、試す部品の分だけの差し替え（`conftest.only_in`）に直し、全体の差し替えを `test_no_global_clock.py` で禁じた。
+- **試験の間で知識の DB が混ざる**: 取り込みの 2 秒後に索引を作る裏の仕事が、次の試験が DB を消して作り直す最中に開き、今作ったコレクションが消えた。試験の終わりで必ず片づける。製品のコードに、動いている間に知識の DB のファイルを消す所は見つかっていない。
 - 残り: 控えの間に起きて、入れ替えずに表になったとき、残った Workflow が締まるのは次の起動。
 
+## 2027-01-01 [共通] 控えと交代: 評価で見つかった欠陥の直し
+
+- 写しから「こちらを表にする」も、司令塔が 3 分以内に「表だ」と言っていれば断る。連絡が無ければ、人が確かめた印が要る。司令塔は止まるときに控えへ知らせるので、正しく止めた後は待たない。支度の後、入れ替えを決める直前にも見る。
+- 交代で付け替える許可は、どちらの DB でも有効な管理者の分だけ。止めた人の貸し出しは生き返らない。司令塔への許可は、押した管理者が改めて認めた物として付け、監査に残す。
+- 表の間は、司令塔が控えだと確かめられるまで許可を消せない。控えを持つ表も、眠らせない理由を返す。
+- 台本: 写した後に書かれた物を、写す物の全部で見くらべる。答えの遅れを起動し直しと決めつけない。元を止めた後のどこで止まっても戻し方を出す。暗号化されていない道へパスワードを送らない。止まった理由が出ない欠陥も直した。
+- 確かめ: test_standby_{roles,swap}.py・test_move_command.py・settings-standby.spec.ts と、作り物の 2 台での台本の通し・急に落とす試験。見くらべの時間は、2 台の本番のデータを読むだけで測った。**本番の 2 台での切り替えと、直した台本を本番のデータの写しで通す事は、まだ**。
+
 ## 2026-12-28 [共通] AONEXIS どうしを、6 桁の番号だけでつなぐ（初めの版。今の形は、下の同じ題の項）
+
+相手の画面の「つなぐ」で出た 6 桁を、手元の「機械を追加」に入れるだけで、登録・貸し借りの許可・起こし方まで済む。相手に代理（ControlDeckNode）は要らない（約束は `docs/connect-machines.md`）。
+
+- **つながせる側**（`link/offer.py`・設定 › 別の機械 › ほかの AONEXIS につながせる）: 使わせる物は、全部か選ぶか。番号は 10 分・1 回・間違い 5 回まで。渡す鍵はその相手だけの物で、貸し出しを取り消すと一緒に使えなくなる。
+- **つなぐ側**（`link/join.py`・機械を追加）: 代理と並べて探す。前に手で登録した同じ宛先は入れ直しになる。途中で失敗したら、どちらの機械にも残さない。
+- **電源**（`power/lent.py`・許可 `power`）: 代理が無くても、任された機械を眠らせる・切ることができる（使っていないときの自動も）。相手が使用中か、相手の OS が許していなければ、理由を出して止めない。
+- 試験: `test_link_offer.py`・`test_link_join.py`、画面は `settings-link.spec.ts`。この Mac に AONEXIS を 2 つ起こし、つなぐ → 会話・拡張機能・仕事の配り方で使う → つなぎ直す → 取り消す、までを通した。
 
 ## 2027-01-01 [共通] ほかの機械の画面（one-desk）: 別の組の評価で見つかった欠陥の直し
 
@@ -36,15 +44,6 @@
 - **写し先が黙って替わる**: 機械を選ぶ面を開いている間に、ほかの機械が起きる・選んだ機械が寝ると、写し先が別の機械に替わっていた。開いたときの機械に固定した。`desk-copy.spec.ts`「開いている間に機械が寝ても起きても…」。
 - 片づけ: 端末の `control-deck:terminal-autorun`（「▶ 実行」の古い受け渡し。書く側が無い。今は確認のシートの中で実行する）を消した。寝ている機械に薄く出す一覧の控え（`features/machines/seen.ts` の `saved`）が、開いたフォルダの数だけ答えを持ち続けていたので、32 個までにした。
 - 試験: `test_desk.py`（送り込み 4 通り・401・印・枠の大きさ・取り消し後の使用中）。どれも、直しを外すと落ちることを確かめた。
-
-## 2026-12-28 [共通] AONEXIS どうしを、6 桁の番号だけでつなぐ
-
-相手の画面の「つなぐ」で出た 6 桁を、手元の「機械を追加」に入れるだけで、登録・貸し借りの許可・起こし方まで済む。相手に代理（ControlDeckNode）は要らない（約束は `docs/connect-machines.md`）。
-
-- **つながせる側**（`link/offer.py`・設定 › 別の機械 › ほかの AONEXIS につながせる）: 使わせる物は、全部か選ぶか。番号は 10 分・1 回・間違い 5 回まで。渡す鍵はその相手だけの物で、貸し出しを取り消すと一緒に使えなくなる。
-- **つなぐ側**（`link/join.py`・機械を追加）: 代理と並べて探す。前に手で登録した同じ宛先は入れ直しになる。途中で失敗したら、どちらの機械にも残さない。
-- **電源**（`power/lent.py`・許可 `power`）: 代理が無くても、任された機械を眠らせる・切ることができる（使っていないときの自動も）。相手が使用中か、相手の OS が許していなければ、理由を出して止めない。
-- 試験: `test_link_offer.py`・`test_link_join.py`、画面は `settings-link.spec.ts`。この Mac に AONEXIS を 2 つ起こし、つなぐ → 会話・拡張機能・仕事の配り方で使う → つなぎ直す → 取り消す、までを通した。
 
 ## 2026-12-31 [Linux] ゲームをする PC の番人と、画面の無い機械の入れ方
 
@@ -5589,7 +5588,6 @@ slot idle/容量availableでも進まなかった。MediaForge側ではgateway�
   exclusive resource job待ちのflaky（queued/running、単独再実行通過）。
   製品コードや待ち期限を変えず、最後に./deck.sh testを再実行し全体通過。
 
-
 最終更新: 2026-09-18
 
 ## Files: 置き場プリセットと Add-on ライブラリ（2026-09-18）
@@ -9153,7 +9151,6 @@ Lease inspection implementation: GET `/api/v1/addon-runtime/{addon_id}/resources
 
 Lease inspection final validation: initial full run had 1225 passes and one unrelated Project Lab 404/405 assertion failure because this fresh worktree lacked frontend/dist (SPA route not registered). Built frontend successfully (21.32s); the exact failed test then passed unchanged. Full rerun: 1226 passed, 2 skipped, existing Starlette warning, 112.41s. Logs `/tmp/pb-host-lease-{full,build,environment-test,full2}.log`. Tests were not relaxed. Live rollout and PatentBuddy recovery acceptance follow merge.
 
-
 ## Add-on local retrieval AI（2026-11-11・実機受入前）
 
 - PR351: ai.inference認可の /ai/retrieval/capabilities と /execute を追加。Host登録済みembedding/reranker GGUFだけを選択し、loopback/役割/原本fileを確認して既存gateway Broker lease→ensure_ready→推論→releaseを使う。cloud fallbackなし。
@@ -9182,7 +9179,6 @@ PR352をmain `2c951d7`へ統合。実行中Host jobs=0、ライブai.pyが変更
 実Hostの正規ai.inference/Jobs/CPU leaseを持つ一時Add-onから`require_provenance:true`を要求し、complete（61文字）とstream（provenance event→done）の双方で、実Qwen3.8ローカル生成と候補helperのmodel_ref/runtime_ref一致を確認。`/tmp/pb-generation-provenance-api-live.log`、err空。一時addon/user/session除去済み、Host Job/audit保持。新APIの実導入は成功し、PatentBuddyの生成版記録は呼出側実装が次工程。
 
 PR351の「実機受入前」は当時の履歴。現在embedding/reranker APIも実導入済みで、BGE-M3/Qwen3-RerankerとPatentBuddy候補の索引/チャート生成を検証済み。詳細はPatentBuddy docs/HANDOFF.mdのPR23検証記録を参照。生成provenanceはmetadata/process連続性の識別であり、重み内容hashや数値再現性の保証へ拡張解釈しない。
-
 
 ### 2026-11-11 Add-on opaque iframeのCSP接続先
 
@@ -9355,7 +9351,6 @@ Settings > ファンコントロールにamdgpuのファンカーブを使う多
   - `memory_saver`（状態 f16・画像エンコーダーを RAM）で KV に VRAM を回す。`ram_offload`（layer_offload・host pool 22GiB・flex kv）で重みを RAM へ逃がす。
   - 実測（i8・6 本）: 262K 全VRAM 1本 203 / 6本合計 744 tok/s。**320K 全VRAM（memory_saver）205 / 796**、KV 337,824 トークン。384K（重み 1.7GiB を RAM）50 / 272。512K（5.8GiB）32 / 171。640K 以上は静的な重みが VRAM に残せず起動しない。1M は 1 本の KV だけで 34GiB 要り不可。19 万トークン入力の読み取りはすべて正答。
   - 稼働設定: 327,680・i8・6 本・memory_saver（RAM へは逃がさない）。
-
 
 ### 2026-11-16 Models 共通 VRAM マージン
 

@@ -73,13 +73,15 @@ def _link_code(username: str, options: list[str]) -> None:
 
     from app.addons.lending import PERMITS
     from app.config import get_config
+    from app.http_tls import shared_ssl_context
 
     without = set(options[1:]) if options[:1] == ["--without"] else set()
     if options and not without or without - set(PERMITS):
         sys.exit(f"--without の後に書けるのは {'・'.join(PERMITS)} です")
     server = get_config().server
     host = "127.0.0.1" if server.host in ("0.0.0.0", "::") else server.host
-    with httpx.Client(base_url=f"http://{f'[{host}]' if ':' in host else host}:{server.port}/api/v1", headers={"X-Requested-With": "ControlDeck"}, timeout=30, trust_env=False) as http:
+    base = f"http://{f'[{host}]' if ':' in host else host}:{server.port}/api/v1"
+    with httpx.Client(verify=shared_ssl_context(), base_url=base, headers={"X-Requested-With": "ControlDeck"}, timeout=30, trust_env=False) as http:
         def ask(method: str, path: str, **body) -> httpx.Response:
             try:
                 return http.request(method, path, **body)

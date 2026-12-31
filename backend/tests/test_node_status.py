@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from app.models_mgmt import node_router, node_status, nodes
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_in
 
 OUTSIDE, BLOCKERS, SOON = node_status._outside_work, node_status._sleep_blockers, node_status._soon      # quiet が差し替える前の本物
 
@@ -123,7 +123,7 @@ def test_heavy_work_outside_aonexis_keeps_the_machine_awake(quiet, monkeypatch):
     monkeypatch.setattr(psutil, "cpu_count", lambda: 16)
     monkeypatch.setattr(psutil, "getloadavg", lambda: (9.0, load["v"], 0.0))            # 1 分の値は見ない（終わったばかりの仕事で止めない）
     monkeypatch.setattr(node_status, "gpu_section", lambda: {"busy_percent": gpu["v"]})
-    monkeypatch.setattr(node_status.time, "monotonic", lambda: now["t"])
+    only_in(monkeypatch, node_status, "time", monotonic=lambda: now["t"])
 
     def asked(minutes, **kw):
         for _ in range(minutes * 2):

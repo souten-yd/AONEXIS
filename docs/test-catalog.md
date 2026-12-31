@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 613 ファイル、7559 テスト（目的の未記入 7 ファイル）
+- backend: 614 ファイル、7562 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、778 テスト
 
 ## backend（backend/tests）
@@ -6104,6 +6104,13 @@
 - `test_done_result_lists_outputs_without_changing_summary`
 - `test_project_lab_output_file_only_from_listing`
 
+### backend/tests/test_no_global_clock.py
+
+目的: 試験が、標準の時計と待ちを全体で差し替えないこと。 目的: 同じプロセスで動いているアプリの常駐（拍・見張り・収集）まで、差し替えた時計を拾わないようにする。待ちを無くすと空回りし、時計を進めると、 その時刻で次の予定を立てた loop が、戻した後もその分だけ眠る。 評価: 試験のコードを読み、time の関数と asyncio.sleep を、標準の部品そのものに差し替えている所が無い。部品ごとの差し替え（conftest の only_in）は通す。 根拠: 2027-01-01、link の試験が time.monotonic を 121 秒進め、裏の拍がその間止まって、時限の書き出しが動いた（全体試験が CPU 100% で止まった）。 2026-12 の台帳 #56 も同じ形（asyncio.sleep の差し替えで、裏の周期が黙って死んだ）。 対象: file:backend/tests/conftest.py（only_in）
+
+- `test_the_check_sees_every_way_of_replacing`
+- `test_no_test_replaces_the_clock_for_the_whole_process`
+
 ### backend/tests/test_node_base_url_guard.py
 
 目的: 推論ノード・内部の宛先（base_url）の検証 models_mgmt/nodes.validate_base_url。 目的: ローカルとみなされた宛先へ、守るデータの LLM 呼び出しが向かう。宛先を外部の URL に書き換えられると守るデータが 外へ出るので、loopback か管理者が許した LAN の宛先だけを受ける。 根拠: 2026-11-29 全体の監査 §2.5。この検査は Ollama の宛先の検査（ollama.py）として作られ、Ollama の撤去（2026-12-19）で 推論ノードの登録（nodes.normalize_url）が使う 1 か所として models_mgmt/nodes.py へ移した。検査の規則を変えず、同じ試験で固定する。 対象: feature:models, file:backend/app/models_mgmt/nodes.py
@@ -10134,8 +10141,9 @@
 - `test_the_health_check_does_not_share_the_default_executor` — 共有プールが埋まっても確認は動く。
 - `test_a_slow_check_does_not_kill_the_process` — 確認が返らないだけで落とさない。この loop が動けている＝生きている。
 - `test_an_unhealthy_answer_still_stops_the_ping` — 本当に駄目なときは従来どおり黙り、systemd の再起動へ委ねる。
-- `test_the_loop_ticker_arms_a_c_level_dump` — GIL を握ったまま止まっても止まった場所が残る（2026-12-18 に 2 回、stack なしで落とされた）。
-- `test_the_c_level_dump_is_disarmed_when_the_loop_ends` — 目的: loop が終わる時に、時限 dump を外す。
+- `test_a_process_stuck_with_the_gil_leaves_its_stack_when_it_is_aborted` — 目的: C の処理が GIL を握ったまま止まっても、止まった場所が残る（2026-12-18 の 2 回は、stack なしで落とされた）。
+- `test_nothing_reads_the_stacks_on_a_timer` — 目的: 時限の書き出し（faulthandler.dump_traceback_later）を、本体に戻さない。GIL を取らずに動いている thread を読むので、まれに
+- `test_the_stall_watcher_records_a_blocked_loop_and_ends_when_told` — 目的: 塞がった loop の記録は残り、loop が終わったら見張りも終わる（残ると、終わった loop を「止まった」と書き続ける）。
 
 ### backend/tests/test_web_browser.py
 
@@ -12739,8 +12747,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 878・試験 8337・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 414）
-- 対象が消えた試験（統廃合の候補）: 409 件
+- 試験ファイル 879・試験 8340・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 412 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12934,6 +12942,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:GET /news/noesis/ranking`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
+  - `backend/tests/test_no_global_clock.py`: `file:backend/tests/conftest.py（only_in）`（ファイルが無い）
   - `backend/tests/test_node_base_url_guard.py`: `nodes.normalize_url。根拠: 道の付いた宛先を全部断っていて、画面が案内する base_url をそのまま登録できなかった（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
@@ -13108,6 +13117,8 @@
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/maintenance/watchdog.py（dump_on_abort）`（ファイルが無い）
+  - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/server.py。根拠: docs/ISSUES.md「本体が GIL を握ったまま止まり」。`（ファイルが無い）
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
   - `backend/tests/test_web_crawl_collect.py`: `app/web_collector/{crawl,crawl_http,crawl_run,router,site_policy}.py。外へは出ない（手元の模擬サイト）。`（ファイルが無い）
   - `backend/tests/test_work_box.py`: `file:backend/app/work/box.py file:backend/app/work/container.py file:backend/app/work/prepare.py file:backend/app/work/slots.py file:backend/app/placement/machines.py`（ファイルが無い）
@@ -13172,7 +13183,7 @@
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 9 |
 | `knowledge` | 29 | 78 |
-| `llm-gateway` | 7 | 15 |
+| `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
 | `models` | 22 | 150 |
