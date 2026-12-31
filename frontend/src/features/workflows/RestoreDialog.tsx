@@ -2,7 +2,7 @@
 // 会話の発言の「この時点に戻す」と、作業場の「保存の時点」の一覧が使う。
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine, type Machine } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { useToasts } from "../../stores";
 
@@ -41,8 +41,8 @@ export function RestoreDialog({ busy, onConfirm, onClose }: {
 }
 
 /** コードを保存の時点へ戻す（作業場の API）。失敗は例外で返る。 */
-export function restoreCode(workspace: string, sha: string) {
-  return api(`/opencode/workspaces/${encodeURIComponent(workspace)}/restore`, { method: "POST", json: { sha } });
+export function restoreCode(machine: Machine, workspace: string, sha: string) {
+  return machine.api(`/opencode/workspaces/${encodeURIComponent(workspace)}/restore`, { method: "POST", json: { sha } });
 }
 
 type Checkpoint = { sha: string; at: string; subject: string; count: number; conversation_id: string; kind: "save" | "before_restore" };
@@ -54,6 +54,8 @@ function when(iso: string): string {
 
 /** 作業場の「保存の時点」の一覧。初めは 5 件、「もっと見る」で全部。 */
 export function WorkspaceCheckpoints({ name, busy, onRestored }: { name: string; busy: boolean; onRestored: () => void }) {
+  const machine = useMachine();
+  const { api } = machine;
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const [all, setAll] = useState(false);
@@ -70,7 +72,7 @@ export function WorkspaceCheckpoints({ name, busy, onRestored }: { name: string;
     if (!target) return;
     setWorking(true);
     try {
-      await restoreCode(name, target.sha);
+      await restoreCode(machine, name, target.sha);
       show("コードを戻しました");
       await qc.invalidateQueries({ queryKey: key });
       onRestored();

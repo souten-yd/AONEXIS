@@ -3,12 +3,14 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 
 interface UsedItem { id: number; text: string; kind_label: string; protected: boolean }
 
 export function MemoryUsed({ conversationId, count, ids, created }: {
   conversationId: string; count: number; ids: number[]; created?: { created: number; pending: number };
 }) {
+  const { here } = useMachine();
   const [open, setOpen] = useState(false);
   const { data } = useQuery({
     queryKey: ["memory-used", conversationId, ids.join(",")],
@@ -16,7 +18,8 @@ export function MemoryUsed({ conversationId, count, ids, created }: {
     enabled: open && !!conversationId && ids.length > 0,
   });
   const made = created && (created.created > 0 || created.pending > 0);
-  if (count <= 0 && !made) return null;
+  // 記憶は手元の物だけを扱う（相手の番号で手元の記憶を引かない）
+  if (!here || (count <= 0 && !made)) return null;
   return (
     <div data-memory-used className="min-w-0 px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
       {count > 0 && (

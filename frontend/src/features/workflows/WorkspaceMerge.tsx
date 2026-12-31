@@ -2,7 +2,8 @@
 // L2（認証・権限・秘密・外部送信・移行・更新と隔離の仕組み）は、強い警告と確認の文言の入力が要る。Release はしない。
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError } from "../../api/client";
+import { ApiError } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { ConfirmDialog } from "../../components/ui";
 import { useToasts } from "../../stores";
 
@@ -30,6 +31,7 @@ export function WorkspaceMergeButton({ name, className, merged = false }: { name
 }
 
 function WorkspaceMergeDialog({ name, onClose }: { name: string; onClose: () => void }) {
+  const { api } = useMachine();
   const base = `/opencode/workspaces/${encodeURIComponent(name)}/merge`;
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);

@@ -9,7 +9,7 @@
 import { useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { BottomSheet } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
 
@@ -38,6 +38,7 @@ export function hasUsbError(text: string): boolean {
 }
 
 function useDevices(enabled: boolean) {
+  const { api } = useMachine();
   return useQuery({
     queryKey: ["opencode-usb-devices"], enabled, staleTime: 5_000, refetchInterval: 15_000,
     queryFn: () => api<DevicesResponse>("/opencode/devices"),
@@ -45,6 +46,7 @@ function useDevices(enabled: boolean) {
 }
 
 function UsbSheet({ project, data, onClose }: { project: string; data?: DevicesResponse; onClose: () => void }) {
+  const { api, here } = useMachine();
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const key = ["opencode-project-usb", project];
@@ -102,8 +104,8 @@ function UsbSheet({ project, data, onClose }: { project: string; data?: DevicesR
           <div data-testid="usb-host-adb" role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-2 text-xs text-amber-900 dark:border-amber-700 dark:bg-amber-950/30 dark:text-amber-200">
             <p className="font-medium">ホストの adb が機器を使っています</p>
             <p>ホストの adb サーバーが動いていると、箱の中の adb から機器が見えません。止めてから箱を起こし直してください（次に adb を使うと箱の側で起動します）。</p>
-            <button type="button" data-testid="usb-host-adb-stop" disabled={stopAdb.isPending} onClick={() => stopAdb.mutate()}
-              className="mt-1.5 min-h-11 rounded-lg border border-amber-400 bg-white px-3 dark:border-amber-600 dark:bg-transparent">ホストの adb を止める</button>
+            {here && <button type="button" data-testid="usb-host-adb-stop" disabled={stopAdb.isPending} onClick={() => stopAdb.mutate()}
+              className="mt-1.5 min-h-11 rounded-lg border border-amber-400 bg-white px-3 dark:border-amber-600 dark:bg-transparent">ホストの adb を止める</button>}
           </div>
         )}
         <ul className="space-y-1">
@@ -165,6 +167,7 @@ export type UsbControl = {
 };
 
 export function useProjectUsb(project: string): { control: UsbControl | null; sheet: ReactNode } {
+  const { api } = useMachine();
   const allowed = useAuth((s) => s.can)("settings.manage");
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);

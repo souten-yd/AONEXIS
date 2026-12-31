@@ -4,7 +4,7 @@
  * 作成は files API（パスの検証・監査つき、権限 files.edit）。 */
 import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { api } from "../api/client";
+import { useMachine, type Machine } from "../api/machine";
 import { IconChevronLeft, IconFile, IconFolder, IconX } from "./icons";
 
 interface Entry {
@@ -14,7 +14,7 @@ interface Entry {
   hidden: boolean;
 }
 
-/** 取得先の差し替え（既定は files API。Nexarch の作業フォルダは commander の API、ほかの機械のフォルダは /at の API） */
+/** 取得先の差し替え（既定は files API。Nexarch の作業フォルダは commander の API） */
 export interface FilePickerSource {
   rootsUrl: string;
   listUrl: string;
@@ -32,6 +32,7 @@ export function FilePicker({
   title,
   initialPath,
   source = FILES_SOURCE,
+  machine,
   confirmLabel = "このフォルダを選択",
   top,
   blocked,
@@ -42,6 +43,8 @@ export function FilePicker({
   title?: string;
   initialPath?: string;
   source?: FilePickerSource;
+  /** どの機械のフォルダか。省くと、今の画面の機械。 */
+  machine?: Machine;
   confirmLabel?: string;
   /** 一覧の上に出す物（機械の選択など）。 */
   top?: ReactNode;
@@ -50,6 +53,8 @@ export function FilePicker({
   onSelect: (path: string) => void;
   onClose: () => void;
 }) {
+  const current = useMachine();
+  const { api } = machine ?? current;
   const [roots, setRoots] = useState<string[]>([]);
   const [path, setPath] = useState<string | null>(null); // null = ルート一覧
   const [entries, setEntries] = useState<Entry[]>([]);

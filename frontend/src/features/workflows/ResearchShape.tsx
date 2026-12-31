@@ -9,6 +9,7 @@
  * 表・図・前提はサーバーが作った発言の meta.shape を読むだけで、報告の Markdown を読み直して組み立てない。
  * メニューと抜き書きは、押した指の位置に付けて出す（操作の手本は Claude アプリ）。 */
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { webUrl } from "../../api/machine";
 import { createPortal } from "react-dom";
 import { RESEARCH_AMOUNTS, RESEARCH_LEVELS, RESEARCH_SHAPES } from "../../api/researchStyles.generated";
 import { useExpert } from "../../components/ExpertSwitch";
@@ -296,7 +297,7 @@ const numberOf = (cell: ShapeCell | undefined): number | null => {
 };
 /** 値の無いマスに出す言葉。前の版の記録は、理由（note）があっても「不明」と出す長い文なので、短い物だけを使う。 */
 const noteOf = (cell: ShapeCell | undefined) => (cell?.unknown && cell.note === "資料に見当たらず" ? cell.note : "不明");
-const CiteLink = ({ cite }: { cite: { ref: string; host: string; url: string } }) => (cite.url ? (
+const CiteLink = ({ cite }: { cite: { ref: string; host: string; url: string } }) => (webUrl(cite.url) ? (
   <a href={cite.url} target="_blank" rel="noreferrer" className="inline-flex min-h-9 max-w-full items-center gap-1 text-xs text-accent-600 hover:underline dark:text-accent-400">
     {cite.ref && <span className="shrink-0 rounded bg-accent-100 px-1 font-mono text-[10px] font-semibold text-accent-700 dark:bg-accent-950/60 dark:text-accent-300">{cite.ref}</span>}
     <span className="min-w-0 truncate">{cite.host || cite.url}</span>

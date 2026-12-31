@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { addonLabel, useEffectiveAddons } from "../../api/addons";
 import { DropdownMenu } from "../../components/ui";
 import { useToasts } from "../../stores";
@@ -17,7 +18,8 @@ export function ContextActionsMenu({
   const [running, setRunning] = useState<string | null>(null);
   const { data } = useEffectiveAddons();
   const actions = (data?.contributions.context_actions ?? []).filter((item) => item.contexts?.includes(contextType));
-  if (actions.length === 0) return null;
+  // 手元の Add-on は手元の物だけを扱う（ほかの機械の同じ道のファイルへ効かせない）
+  if (!useMachine().here || actions.length === 0) return null;
 
   const invoke = async (addonId: string, contributionId: string, label: string) => {
     const key = `${addonId}:${contributionId}`;

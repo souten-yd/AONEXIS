@@ -2,7 +2,7 @@
 // 差分はホストが管理する export.git から取る（箱の作業ツリーでホストの git を動かさない）。
 import { useContext, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { DiffAskContext, DiffAskForm, askRowProps, type AskTarget } from "./DiffAsk";
 
 export type WorkspaceDiffFile = { path: string; added: number; removed: number; binary: boolean };
@@ -75,6 +75,7 @@ export function DiffLines({ diff, file }: { diff: string; file?: string }) {
 }
 
 export function WorkspaceDiff({ name }: { name: string }) {
+  const { api } = useMachine();
   const base = `/opencode/workspaces/${encodeURIComponent(name)}/diff`;
   const [path, setPath] = useState("");
   const { data, error, isFetching } = useQuery({

@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { useMachine } from "../../api/machine";
 import { machineLabel, useWorkPlacement, type PlacementMachine } from "../../api/placement";
 
 /** コマンドを動かせる、ほかの機械（仕事の配り方の「頼まれたコマンド」で使える物）。選んである機械は、使えなくなっても残す。 */
@@ -16,8 +17,10 @@ export function RunMachine({ stays = "", value, onChange, className = "" }: {
   value: string; onChange: (machine: string) => void; className?: string;
 }) {
   const id = useId();
+  const place = useMachine();
   const { here, others, fixed } = useOthers(value);
-  if (!here || !others.length) return null;
+  // ほかの機械のプロジェクトは、その機械で動かす（手元の配り方は使わない）
+  if (!place.here || !here || !others.length) return null;
   if (stays) return <p data-run-stays className={`break-words text-xs text-zinc-500 dark:text-zinc-400 ${className}`}>{stays}</p>;
   return (
     <div data-run-machine className={`min-w-0 ${className}`}>

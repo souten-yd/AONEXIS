@@ -2,7 +2,7 @@
  *  保存しない物（robots.txt で断っているサイト・ログイン画面・実行ファイルなど）の理由は、サーバーの文をそのまま見せる。 */
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "../../api/client";
+import { useMachine } from "../../api/machine";
 import { BottomSheet } from "../../components/ui";
 import { formatBytes } from "../../lib/format";
 import { useToasts } from "../../stores";
@@ -23,6 +23,7 @@ const closed = new Set<string>();          // 閉じた結果（サーバーは�
 
 export function UrlSaveDialog({ directory, onClose }: { directory: string; onClose: () => void }) {
   const qc = useQueryClient();
+  const { api } = useMachine();
   const [url, setUrl] = useState("");
   const start = useMutation({
     mutationFn: () => api<{ job_id: string }>("/files/url-saves", { method: "POST", json: { url: url.trim(), directory } }),
@@ -59,6 +60,7 @@ export function UrlSaveDialog({ directory, onClose }: { directory: string; onClo
 export function UrlSaveList({ onSaved }: { onSaved: () => void }) {
   const qc = useQueryClient();
   const show = useToasts((state) => state.show);
+  const { api } = useMachine();
   const [, redraw] = useState(0);
   const { data = [] } = useQuery({
     queryKey: key, queryFn: () => api<UrlSave[]>("/files/url-saves"),

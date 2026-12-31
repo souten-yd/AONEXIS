@@ -132,7 +132,7 @@ function MachineOffer({ machine, onBack }: { machine: BorrowMachine; onBack: () 
   const failed = request.error ?? forget.error ?? offer.error;
   const mine = (id: string) => overview?.borrowed.some((item) => item.id === id && item.machine === machine.id);
   const allows = offer.data?.allows ?? machine.allows ?? {};
-  const jobs: [string, boolean | undefined][] = [["Nexarch の AI チーム", allows.teams], ["試験・確認と、頼まれたコマンド", allows.work]];
+  const jobs: [string, boolean | undefined][] = [["Nexarch の AI チーム", allows.teams], ["試験・確認と、頼まれたコマンド", allows.work], ["ファイル・プロジェクト・会話", allows.desk]];
 
   return <div className="space-y-4" data-testid="borrow-machine">
     <div className="flex flex-wrap items-center gap-2">

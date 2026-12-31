@@ -5,13 +5,18 @@
  * /opencode?session=<id> で同じ画面に接続できる。
  */
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
+import { machineOf } from "../../api/machine";
+import { clientOf } from "../../api/queryClient";
 import { FilePicker } from "../../components/FilePicker";
 import { ConfirmDialog, SegmentedTabs, Skeleton } from "../../components/ui";
 import { IconFolder, IconPlus, IconTrash, IconX } from "../../components/icons";
-import { useToasts } from "../../stores";
+import { useProjectsElsewhere } from "../workflows/elsewhere";
+import { MakePlaceSelect, lastPlace, rememberPlace, useMakePlaces } from "../machines/MakePlace";
+import { useWakeMachine } from "../machines/machines";
+import { useAuth, useToasts } from "../../stores";
 import { PageHeader } from "../../components/PageHeader";
 
 const XtermView = lazy(() => import("../terminal/XtermView"));
@@ -64,6 +69,18 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
     queryKey: ["opencode-projects"],
     queryFn: () => api<{ root: string; projects: CodeProject[] }>("/opencode/projects"),
   });
+  const navigate = useNavigate();
+  const can = useAuth((state) => state.can);
+  const allPlaces = useMakePlaces(true);
+  const places = can("workflows.edit") ? allPlaces : [];
+  // 作る場所。初めの値は、前に選んだ場所。ほかの機械では、AI アシスタントの会話で作る
+  const [placeId, setPlaceId] = useState(lastPlace);
+  const place = places.find((item) => item.id === placeId && item.state !== "off") ?? places[0];
+  const away = place?.id ? place : null;
+  // ほかの機械のプロジェクト。値は「機械:名前」（名前に : は使えない）
+  const elsewhere = useProjectsElsewhere(can("workflows.edit"), true);
+  const { waking, wake } = useWakeMachine(away?.id ?? "");
+  const [makeAwake, setMakeAwake] = useState(false);     // 起きたら作る
   const [prompt, setPrompt] = useState("");
   // プロジェクト選択: 新規（既定）/ CodeDEV既存一覧 / 📁フォルダ（CodeDEV外はコピー取込）
   const [projectMode, setProjectMode] = useState<"new" | "existing" | "folder">("new");
@@ -128,6 +145,32 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
     (projectMode === "new" && !newName.trim()) ||
     (projectMode === "existing" && !existingName) ||
     (projectMode === "folder" && !otherPath.trim());
+  const makeAway = useMutation({
+    mutationFn: async (on: string) => {
+      const { name } = await machineOf(on).api<{ name: string }>("/opencode/projects", { method: "POST", json: { name: newName.trim() } });
+      return { on, name };
+    },
+    onSuccess: ({ on, name }) => {
+      clientOf(on).removeQueries({ queryKey: ["opencode-projects"] });       // 作る前の一覧で「見つからない」と言わない
+      navigate(machineOf(on).link(`/assistant?project=${encodeURIComponent(name)}`), { state: { draft: prompt } });
+    },
+    onError: (error) => show(error instanceof Error ? error.message : "作れませんでした", "error"),
+  });
+  useEffect(() => {
+    if (!makeAwake || !away || away.state !== "ready") return;
+    setMakeAwake(false);
+    makeAway.mutate(away.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [makeAwake, away?.id, away?.state]);
+  const [existingOn, existingAway] = existingName.includes(":") ? existingName.split(":", 2) : ["", ""];
+  const talksAway = (projectMode === "new" && !!away) || (projectMode === "existing" && !!existingAway);
+  const begin = () => {
+    if (projectMode === "existing" && existingAway) return navigate(machineOf(existingOn).link(`/assistant?project=${encodeURIComponent(existingAway)}`), { state: { draft: prompt } });
+    if (projectMode !== "new" || !away) return start.mutate();
+    if (away.state !== "asleep") return makeAway.mutate(away.id);
+    setMakeAwake(true);
+    wake();
+  };
   const start = useMutation({
     mutationFn: () => api<{ id: string }>("/opencode/sessions", {
       method: "POST",
@@ -203,7 +246,7 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
         <div className="block text-xs text-zinc-500">
           <p>プロジェクト（CodeDEVで管理: {projectsData?.root ?? "~/CodeDEV"}）</p>
           <div className="mt-1 flex gap-1.5">
-            <SegmentedTabs className="flex-1" value={projectMode} onChange={setProjectMode}
+            <SegmentedTabs className="min-w-0 flex-1" value={projectMode} onChange={setProjectMode}
               tabs={[["new", "➕ 新規作成"], ["existing", "📚 既存のプロジェクト"]] as const} />
             <button type="button" onClick={() => { setProjectMode("folder"); setPicker(true); }}
               aria-label="フォルダから選択"
@@ -216,9 +259,11 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
         {/* autoFocus は付けない。画面を開いただけで software keyboard が上がり、
             プロジェクト一覧も開始ボタンも隠れてしまう。入力は利用者がこの欄を
             選んだときに始める。 */}
-        {projectMode === "new" && (
+        {projectMode === "new" && <>
+          <MakePlaceSelect places={places} value={place?.id ?? ""} onPick={(next) => { setPlaceId(next.id); rememberPlace(next.id); setMakeAwake(false); }}
+            className="flex min-h-11 min-w-0 items-center gap-2 rounded-xl border border-zinc-300 bg-white pl-3 text-sm dark:border-zinc-700 dark:bg-zinc-900" />
           <input value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="プロジェクト名（例: my-app）— CodeDEV配下に作成し git init します" className={`${input} font-mono`} />
-        )}
+        </>}
         {projectMode === "existing" && (
           <div className="flex gap-1.5">
             <select value={existingName} onChange={(e) => setExistingName(e.target.value)} className={`${input} min-w-0 flex-1`}>
@@ -226,11 +271,14 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
               {(projectsData?.projects ?? []).map((p) => (
                 <option key={p.name} value={p.name}>{p.name}{p.git ? " · git" : ""}</option>
               ))}
+              {elsewhere.filter((item) => item.projects.length).map((item) => <optgroup key={item.on} label={item.name}>
+                {item.projects.map((p) => <option key={p.name} value={`${item.on}:${p.name}`}>{p.name}（{item.name}）</option>)}
+              </optgroup>)}
             </select>
             <button
               type="button"
               onClick={() => existingName && setDeletingProject(existingName)}
-              disabled={!existingName}
+              disabled={!existingName || !!existingAway}
               aria-label="選択中のプロジェクトを削除"
               title="選択中のプロジェクトをフォルダごと削除"
               className="grid w-11 shrink-0 place-items-center rounded-xl border border-zinc-300 text-zinc-400 hover:border-red-300 hover:text-red-600 disabled:opacity-40 dark:border-zinc-700 dark:hover:border-red-800"
@@ -248,12 +296,14 @@ export default function OpenCodePage({ runtime = "v2" }: { runtime?: string }) {
             <p className="text-[10px] text-zinc-400">CodeDEV外のフォルダは ~/CodeDEV へコピーして取り込みます（node_modules等の依存物は除外）</p>
           </div>
         )}
-        <label className="block text-xs text-zinc-500">最初の指示（任意 — 起動と同時に送信）
-          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} className={`${input} mt-1 resize-y`} placeholder="空のままでもOK。TUI内でいつでも指示できます" />
+        <label className="block text-xs text-zinc-500">最初の指示（任意{talksAway ? "" : " — 起動と同時に送信"}）
+          <textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} rows={2} className={`${input} mt-1 resize-y`} placeholder={talksAway ? "" : "空のままでもOK。TUI内でいつでも指示できます"} />
         </label>
-        <button onClick={() => start.mutate()} disabled={start.isPending || startDisabled}
+        <button onClick={begin} disabled={start.isPending || makeAway.isPending || startDisabled || (makeAwake && waking)}
           className="flex w-full items-center justify-center gap-1.5 rounded-xl bg-accent-600 py-2.5 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">
-          <IconPlus /> {start.isPending ? "起動中..." : "OpenCodeセッションを開始"}
+          <IconPlus /> {projectMode === "new" && away
+            ? makeAway.isPending ? "作っています…" : makeAwake && waking ? `${away.name} を起こしています…` : away.state === "asleep" ? "起こして作る" : `${away.name} に作る`
+            : talksAway ? "会話を始める" : start.isPending ? "起動中..." : "OpenCodeセッションを開始"}
         </button>
       </section>
 

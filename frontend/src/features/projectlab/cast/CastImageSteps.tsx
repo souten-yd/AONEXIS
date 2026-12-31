@@ -1,9 +1,10 @@
 import { useState } from "react";
-import { castApi } from "../../../api/projectCast";
+import { useCastApi } from "../../../api/projectCast";
 import { ByBadge, More, inputClass, secondaryButtonClass } from "./castParts";
 import { RedoNote, type StepCtx } from "./CastVoiceSteps";
 
 export function Img({ project, path, v, className = "" }: { project: string; path: string; v?: string | number | null; className?: string }) {
+  const castApi = useCastApi();
   return <img src={castApi.fileUrl(project, path, v)} alt="" loading="lazy" className={`rounded-xl bg-zinc-100 object-cover dark:bg-zinc-800 ${className}`} />;
 }
 
@@ -15,6 +16,7 @@ export function ImageSee({ project, view }: StepCtx) {
 
 /** ③選ぶ: 今の絵と 4 案を 2 列で並べ、案をタップで選ぶ（1 段。下の主ボタンで採用する）。 */
 export function ImageCandidates({ project, view, busy, run, redoOpen, note, onNote }: StepCtx & { redoOpen: boolean; note: string; onNote: (v: string) => void }) {
+  const castApi = useCastApi();
   const image = view.flow.image;
   const id = view.person.id;
   if (!image) return null;
@@ -43,6 +45,7 @@ export function ImageCandidates({ project, view, busy, run, redoOpen, note, onNo
 }
 
 export function ImagePrompt({ project, view, busy, run }: StepCtx) {
+  const castApi = useCastApi();
   const image = view.flow.image;
   const [prompt, setPrompt] = useState<string | null>(null);
   if (!image?.prompt) return null;
