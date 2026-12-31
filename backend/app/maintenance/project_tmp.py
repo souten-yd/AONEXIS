@@ -14,9 +14,11 @@ Project Lab の実行が書いた、ホームの道具の控え（data/sandboxes
 """
 from __future__ import annotations
 
+import contextlib
 import logging
 import os
 import shutil
+import subprocess
 import time
 from pathlib import Path
 
@@ -57,10 +59,16 @@ def cache_of(folder: Path, project: Path) -> Path:
 
 
 def drop(folder: Path) -> None:
-    """置き場ごと消す。書き込みを重ねる仕組みは、だれも開けないフォルダ（権限 000）を残すので、開けるようにしてから。"""
+    """置き場ごと消す。書き込みを重ねる仕組みは、だれも開けないフォルダ（権限 000）を残すので、開けるようにしてから。
+    古い podman では、そのフォルダの持ち主が箱の中の番号（subuid）になり、本人では開けない。箱の uid の名前空間で消す。"""
     for inner in folder.glob("*/work/work"):
-        inner.chmod(0o700)
+        with contextlib.suppress(OSError):
+            inner.chmod(0o700)
     shutil.rmtree(folder, ignore_errors=True)
+    podman = host.tool("podman") if folder.exists() else None
+    if podman:
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run([podman, "unshare", "rm", "-rf", str(folder)], capture_output=True, timeout=60, check=False)
 
 
 def last_used(folder: Path) -> float:

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 615 ファイル、7578 テスト（目的の未記入 7 ファイル）
+- backend: 615 ファイル、7579 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、779 テスト
 
 ## backend（backend/tests）
@@ -7436,6 +7436,7 @@
 - `test_cleanup_deletes_only_unused_scratch_and_keeps_live_projects` — 目的: 消す条件（作業場所が消えた・7 日使われない・試験の一時だけ）を満たすものだけを消し、使われているものは残すこと。
 - `test_plan_is_read_only_and_symlinks_are_not_followed` — 目的: plan は何も消さない。置き場の中のリンクは辿らず、root の外を消さない。
 - `test_mark_used_records_origin_once_and_task_is_registered`
+- `test_a_folder_owned_by_the_box_does_not_stop_the_cleanup` — 目的: 箱の中の番号が持ち主のフォルダが 1 つあっても、片付け全体が止まらず、それも消えること。
 
 ### backend/tests/test_project_view_websocket.py
 
@@ -12769,8 +12770,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 880・試験 8357・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 422 件
+- 試験ファイル 880・試験 8358・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 423 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13041,6 +13042,7 @@
   - `backend/tests/test_project_lab_run_box.py`: `run_box.tail・sandbox.container_argv。根拠: 覆う前に種類を調べると、そこで止まる。`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `runs._launch。根拠: ユニットの指定だけでは守れない機械がある。`（ファイルが無い）
   - `backend/tests/test_project_lab_run_box.py`: `project_tmp.run・cache_of・drop。根拠: モデルの取得で大きくなる。重ねる仕組みは、権限の無いフォルダを残す。`（ファイルが無い）
+  - `backend/tests/test_project_tmp_cleanup.py`: `project_tmp.drop。根拠: 2027-01-01 GitHub の Ubuntu（古い podman）で PermissionError になった。`（ファイルが無い）
   - `backend/tests/test_python311_syntax.py`: `backend/app・backend/tests・scripts の .py 全部。下限は backend/pyproject.toml の requires-python。`（ファイルが無い）
   - `backend/tests/test_radiance_vram_gate.py`: `container_runtime.ensure_ready。評価: False が返り、止める命令は 0 回、起動は 1 回。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams.start・tool・watch_loop。根拠: docs/remote-teams.md の「借りる側の動き」。`（ファイルが無い）

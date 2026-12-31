@@ -64,7 +64,7 @@ def quiet(monkeypatch):
 
     import psutil
 
-    from app.addons import registry
+    from app.addons import desk, registry
     from app.jobs import service as jobs
     from app.maintenance import auto_update
     from app.terminals.manager import manager
@@ -74,6 +74,7 @@ def quiet(monkeypatch):
         {"name": "動かせない", "enabled": True, "state": "incompatible"}],
         users=[SimpleNamespace(host=""), SimpleNamespace(host=":0"), SimpleNamespace(host=None)], processes=["sshd: /usr/sbin/sshd -D [listener] 0 of 10-100 startups"], desktop=False)
     monkeypatch.setattr(jobs, "_jobs", {})
+    monkeypatch.setattr(desk, "_last", {})                  # 前の試験が「ほかの機械の画面」を使ったままの時刻を見ない
     real = auto_update.busy_reasons
     monkeypatch.setattr(auto_update, "busy_reasons", lambda **kw: [r for r in real(**kw) if "Job" in r])      # この機械の LLM・端末の様子は見ない
     monkeypatch.setattr(manager, "list_sessions", lambda: state.terminals)

@@ -78,3 +78,24 @@ def test_mark_used_records_origin_once_and_task_is_registered(tmp_path):
     project_tmp.mark_used(folder, Path("/c/d"))
     assert (folder / ".origin").read_text() == "/a/b" and (folder / ".last-used").exists()
     assert "clean_project_tmp" in service.TASKS
+
+
+def test_a_folder_owned_by_the_box_does_not_stop_the_cleanup(tmp_path, monkeypatch):
+    """目的: 箱の中の番号が持ち主のフォルダが 1 つあっても、片付け全体が止まらず、それも消えること。
+    評価: 権限を変えられず消せないフォルダに見せた置き場で、例外が出ず、箱の uid の名前空間で消す命令が 1 回出る。
+    対象: project_tmp.drop。根拠: 2027-01-01 GitHub の Ubuntu（古い podman）で PermissionError になった。"""
+    from types import SimpleNamespace
+
+    keep = tmp_path / "demo-1"
+    (keep / ".cache" / "work" / "work").mkdir(parents=True)
+    asked = []
+
+    def refuse(*_args, **_kw):
+        raise PermissionError(1, "Operation not permitted")
+
+    monkeypatch.setattr(type(keep), "chmod", refuse)
+    monkeypatch.setattr(project_tmp, "shutil", SimpleNamespace(rmtree=lambda *_a, **_kw: None))
+    monkeypatch.setattr(project_tmp.host, "tool", lambda name: f"/usr/bin/{name}")
+    monkeypatch.setattr(project_tmp, "subprocess", SimpleNamespace(run=lambda argv, **_kw: asked.append(argv), SubprocessError=OSError))
+    project_tmp.drop(keep)
+    assert asked == [["/usr/bin/podman", "unshare", "rm", "-rf", str(keep)]]
