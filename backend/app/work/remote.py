@@ -104,20 +104,22 @@ class Borrowed:
         key = f"{self.run_id}:{unit.id}:{attempt}"
         body = {"key": key, "tree": self.tree, "unit": unit.model_dump(mode="json"), "prepare": [one.model_dump(mode="json") for one in prepare],
                 "local_only": self.local_only}
-        self._asked[key] = {"body": body, "run": ""}
+        asked = self._asked[key] = {"body": body, "run": ""}
         try:
             view = self._checked(await self.link.patiently("POST", "/work/runs", json=body, say=self.say))
         except RemoteError as exc:
             if exc.code != "lender_lost":
-                self._asked.pop(key)               # 断られた。始まっていない
+                self._asked.pop(key, None)         # 断られた。始まっていない
             if exc.code == "work_full":
                 raise Full(float(exc.data.get("retry_after") or 5)) from exc
             raise
-        self._asked[key]["run"] = view["run"]
+        asked["run"] = view["run"]
+        if key not in self._asked:                 # 始めた返事を待つ間に、この機械を外した（stop が取り消しを伝えている）。待っても終わりは届かない
+            raise RemoteError("lender_lost", f"{self.link.name} で動かすのをやめました")
         if view["state"] in RUNNING:
             view = await self._ended(view["run"], on_state)
         result = await self._receive(view, unit, folder)
-        self._asked.pop(key)
+        self._asked.pop(key, None)                 # 受け取る間に外したときは、もう無い
         return result
 
     # ---- 待つ ----

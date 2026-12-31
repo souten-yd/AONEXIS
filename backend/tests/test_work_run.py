@@ -411,6 +411,33 @@ def test_work_on_a_machine_that_starts_a_game_moves_at_once(farm, monkeypatch):
     assert report.machines["pc"]["state"] == "lost" and "ゲーム中" in report.machines["pc"]["said"]
 
 
+def test_a_late_yes_from_a_machine_already_dropped_moves_the_work(farm, monkeypatch):
+    """目的: 頼んだ仕事の「受け付けました」が届く前にその機械を外したとき、仕事を失敗にせず、別の機械でやり直すこと。
+    評価: 3 つ目を受けた所でゲームが始まり、その 3 つ目の返事だけが 1 秒遅れる偽の機械。全部通り、遅れた仕事は手元で 2 回目に通る。
+    対象: feature:distributed-work, file:backend/app/work/remote.py（Borrowed.run・stop）。
+    根拠: 2027-01-01 Linux の全体試験。混んだ機械で 4 割ほど、「思わぬ失敗です（KeyError）」で仕事が終わった。"""
+    from app.addons import remote
+    from app.work import run
+
+    monkeypatch.setattr(remote, "RECONNECT_S", 30)
+    monkeypatch.setattr(run, "LOST_S", 30)
+    pc = farm.add("pc")
+    work, late = pc._work, []
+
+    def slow_yes(method, path, query, body):
+        answer = work(method, path, query, body)
+        if (method, path) == ("POST", "/runs") and len(pc.units) >= 3 and not late:
+            late.append(body["unit"]["id"])
+            pc.busy = "gaming"
+            time.sleep(1.0)
+        return answer
+
+    monkeypatch.setattr(pc, "_work", slow_yes)
+    report = farm.run(units(8, "ok 0.3"), spread="many")
+    assert report.passed, [(row.unit.id, row.state, row.result) for row in report.rows if row.state != "passed"]
+    assert [(row.machine, row.tries) for row in report.rows if row.unit.id == late[0]] == [("local", 2)]
+
+
 def test_work_that_talks_to_the_outside_is_not_done_twice(farm):
     """目的: 外へ通信する仕事（network が none でない）が動き出した後で機械が止まったら、自動ではやり直さず、理由を返して人に任せること。
     評価: 相手の再起動で中断した仕事。通信しない仕事は別の機械で通り、通信する仕事は 1 回で終わって文に理由が出る。
