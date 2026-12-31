@@ -5,14 +5,14 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 39 件、画面: 31 本、API: 1204 本、ファイル: 1340 件、資料: 139 件、オプション機能: 32 件、ルートマップのルート: 248 本
+- 機能: 39 件、画面: 31 本、API: 1204 本、ファイル: 1342 件、資料: 139 件、オプション機能: 32 件、ルートマップのルート: 248 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 32・backend の試験 15・E2E 37 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 55 | 104 | 21 | 4 | 8 |
+| Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 55 | 105 | 21 | 4 | 8 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 1 | 1 | 2 |
 | Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 86 | 38 | 18 | 13 | 1 | 12 |
 | Terminal（`terminal`） | `/terminal` | 22 | 28 | 8 | 11 | 3 | 5 |
@@ -51,9 +51,9 @@
 | Files（`files`） | `/files` | 27 | 13 | 10 | 6 | 0 | 3 |
 | Remote（`remote`） | `/remote` | 11 | 22 | 5 | 2 | 0 | 1 |
 | System（`system`） | `/system` | 5 | 11 | 18 | 1 | 0 | 1 |
-| ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 22 | 8 | 0 | 1 | 3 |
+| ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 23 | 10 | 0 | 1 | 3 |
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 128 | 0 | 10 | 26 |
-| 控えと交代（`standby`） | - | 15 | 14 | 5 | 0 | 1 | 3 |
+| 控えと交代（`standby`） | - | 15 | 14 | 6 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 43 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 61 | 0 | 9 | 53 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 8 | 0 | 1 | 5 |
@@ -69,7 +69,7 @@
 
 | 機能 | 画面 | API | ファイル | 試験 | E2E | 資料 | ルート |
 |---|---|---|---|---|---|---|---|
-| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 26 | 4 | 0 | 6 | 3 |
+| 基盤（起動・設定・DB）（`platform-core`） | - | 2 | 27 | 5 | 0 | 6 | 3 |
 | 外への取得（Web 収集）（`web-egress`） | - | 16 | 23 | 19 | 0 | 3 | 13 |
 
 ## 機能ごと
@@ -81,7 +81,7 @@
 - 画面: `/workflows`（`frontend/src/pages/Workflows.tsx`）、`/runner`（`frontend/src/pages/WorkflowRunner.tsx`）、`/workflows/:id`（`frontend/src/pages/Workflows.tsx`）
 - API（60 本）: `/hooks/{token}`（1）、`/workflow-artifacts/{artifact_id}`（1）、`/workflow-executions`（1）、`/workflow-executions/{execution_id}`（5）、`/workflow-runner`（1）、`/workflow-runner/executions`（3）、`/workflow-runner/{workflow_id}`（3）、`/workflows`（2）、`/workflows-secrets`（1）、`/workflows-secrets/{name}`（2）、`/workflows/llm-endpoints`（1）、`/workflows/model-choices`（1）、`/workflows/node-catalog`（1）、`/workflows/samples`（2）、`/workflows/scrape`（2）、`/workflows/test-node`（1）、`/workflows/{workflow_id}`（32）
 - ファイル（55 件）: `backend/app/workflows/`（27）、`frontend/src/features/workflows/`（26）、`frontend/src/pages/`（2）
-- 試験（backend 104 件）: `test_archive_import.py`、`test_assistant_auto_model.py`、`test_assistant_image_sources.py`、`test_aux_model_platforms.py`、`test_chat_answered_by.py`、`test_chat_asr.py`、`test_chat_hand_node_models.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_resume.py`、`test_chat_tools.py`、`test_chat_update_gate.py`、`test_chatflow.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_confidential_local_only.py`、`test_dedupe_parts.py`、`test_deep_research.py`、`test_dev_context.py`、`test_engine_v2.py`、`test_gateway_infer.py`、`test_git_everyday_settings.py`、`test_git_guard.py`、`test_git_peers_and_paths.py`、`test_hf_search.py`、`test_hub_expand.py`、`test_js_render.py`、`test_knowledge_rebuild.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_macos_ai.py`、`test_model_successors.py`、`test_news_channels.py`、`test_nexarch_in_assistant_20261220.py`、`test_offline_research.py`、`test_opencode_confidential_boundary.py`、`test_parallel_slots.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_pdf_import.py`、`test_protection.py`、`test_rag_db_nodes.py`、`test_research_arrange.py`、`test_research_broad.py`、`test_research_check.py`、`test_research_citations.py`、`test_research_compare.py`、`test_research_concepts.py`、`test_research_discover.py`、`test_research_evidence_diag.py`、`test_research_evidence_share.py`、`test_research_explicit_ledger.py`、`test_research_flow.py`、`test_research_forums.py`、`test_research_gather.py`、`test_research_levels.py`、`test_research_linkage.py`、`test_research_lost_chapters.py`、`test_research_match.py`、`test_research_patterns.py`、`test_research_plan_confirm.py`、`test_research_primary_reach.py`、`test_research_quality.py`、`test_research_realrun_fixes.py`、`test_research_review_fixes.py`、`test_research_review_fixes2.py`、`test_research_rows.py`、`test_research_search_stage.py`、`test_research_sentences.py`、`test_research_tools.py`、`test_research_topic.py`、`test_research_verify.py`、`test_research_view.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_samplebook_chat.py`、`test_searxng_helper.py`、`test_security_small_holes.py`、`test_skill_serve.py`、`test_source_url.py`、`test_speech_engine_updates.py`、`test_speech_venv_locks.py`、`test_team_draft.py`、`test_url_save.py`、`test_validation.py`、`test_web_collector.py`、`test_web_fetch_limits.py`、`test_web_robots_setting.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_dry_run.py`、`test_workflow_events.py`、`test_workflow_flow_control.py`、`test_workflow_intelligence.py`、`test_workflow_node_catalog.py`、`test_workflow_nodes_v2.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_state.py`、`test_workflow_subflow_map.py`、`test_workflows.py`
+- 試験（backend 105 件）: `test_archive_import.py`、`test_assistant_auto_model.py`、`test_assistant_image_sources.py`、`test_aux_model_platforms.py`、`test_chat_answered_by.py`、`test_chat_asr.py`、`test_chat_hand_node_models.py`、`test_chat_memory.py`、`test_chat_persist.py`、`test_chat_queue.py`、`test_chat_resume.py`、`test_chat_tools.py`、`test_chat_update_gate.py`、`test_chatflow.py`、`test_code_research.py`、`test_companion_assistant_path.py`、`test_companion_model.py`、`test_confidential_local_only.py`、`test_dedupe_parts.py`、`test_deep_research.py`、`test_dev_context.py`、`test_engine_v2.py`、`test_gateway_infer.py`、`test_git_everyday_settings.py`、`test_git_guard.py`、`test_git_peers_and_paths.py`、`test_hf_search.py`、`test_hub_expand.py`、`test_js_render.py`、`test_knowledge_rebuild.py`、`test_knowledge_upload.py`、`test_llm_chokepoint.py`、`test_macos_ai.py`、`test_model_successors.py`、`test_news_channels.py`、`test_nexarch_in_assistant_20261220.py`、`test_node_status.py`、`test_offline_research.py`、`test_opencode_confidential_boundary.py`、`test_parallel_slots.py`、`test_patent_pages.py`、`test_patent_tools.py`、`test_pdf_import.py`、`test_protection.py`、`test_rag_db_nodes.py`、`test_research_arrange.py`、`test_research_broad.py`、`test_research_check.py`、`test_research_citations.py`、`test_research_compare.py`、`test_research_concepts.py`、`test_research_discover.py`、`test_research_evidence_diag.py`、`test_research_evidence_share.py`、`test_research_explicit_ledger.py`、`test_research_flow.py`、`test_research_forums.py`、`test_research_gather.py`、`test_research_levels.py`、`test_research_linkage.py`、`test_research_lost_chapters.py`、`test_research_match.py`、`test_research_patterns.py`、`test_research_plan_confirm.py`、`test_research_primary_reach.py`、`test_research_quality.py`、`test_research_realrun_fixes.py`、`test_research_review_fixes.py`、`test_research_review_fixes2.py`、`test_research_rows.py`、`test_research_search_stage.py`、`test_research_sentences.py`、`test_research_tools.py`、`test_research_topic.py`、`test_research_verify.py`、`test_research_view.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_samplebook_chat.py`、`test_searxng_helper.py`、`test_security_small_holes.py`、`test_skill_serve.py`、`test_source_url.py`、`test_speech_engine_updates.py`、`test_speech_venv_locks.py`、`test_team_draft.py`、`test_url_save.py`、`test_validation.py`、`test_web_collector.py`、`test_web_fetch_limits.py`、`test_web_robots_setting.py`、`test_workflow_artifacts.py`、`test_workflow_cache.py`、`test_workflow_dry_run.py`、`test_workflow_events.py`、`test_workflow_flow_control.py`、`test_workflow_intelligence.py`、`test_workflow_node_catalog.py`、`test_workflow_nodes_v2.py`、`test_workflow_pauses.py`、`test_workflow_queue.py`、`test_workflow_resilience.py`、`test_workflow_state.py`、`test_workflow_subflow_map.py`、`test_workflows.py`
 - E2E（21 件）: `addon-v2-execution.spec.ts`、`lux-pages-b.spec.ts`、`navigation-layout.spec.ts`、`work-uses.spec.ts`、`workflow-business-event.spec.ts`、`workflow-control-nodes.spec.ts`、`workflow-data-nodes.spec.ts`、`workflow-durable-cache.spec.ts`、`workflow-durable-pause.spec.ts`、`workflow-durable-queue.spec.ts`、`workflow-durable-state.spec.ts`、`workflow-event-stream.spec.ts`、`workflow-guided-config.spec.ts`、`workflow-intelligence.spec.ts`、`workflow-large-flow.spec.ts`、`workflow-llm-skills.spec.ts`、`workflow-preview.spec.ts`、`workflow-resilience.spec.ts`、`workflow-runner.spec.ts`、`workflow-samplebook-phase6.spec.ts`、`workflow-subflow-map.spec.ts`
 - 資料: `docs/PLAN-power-jobs-runtime.md`、`docs/design-workflow-dry-run-metadata.md`、`docs/design-workflow-integrated-ide.md`、`docs/design-workflow-node-catalog.md`
 - ルートマップ（8 本）: `ui-api-workflows`、`wf-rag-nodes`、`llm-gw-workflows`、`mcp-research-store`、`nx-team-draft-llm`、`ext-research-search`、`ext-assistant-reply-images`、`skills-serve-workflow`
@@ -347,8 +347,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。ファン制御・GPU の周波数調整・電源の予約・再起動・停止
 
 - API（18 本）: `/system/cpu-fan`（2）、`/system/fan-control`（7）、`/system/gpu-tuning`（3）、`/system/power`（4）、`/system/reboot`（1）、`/system/shutdown`（1）
-- ファイル（22 件）: `backend/app/maintenance/`（1）、`backend/app/monitoring/`（12）、`backend/app/power/`（6）、`frontend/src/features/settings/`（3）
-- 試験（backend 8 件）: `test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_link_offer.py`、`test_power_policy.py`、`test_power_schedule.py`
+- ファイル（23 件）: `backend/app/maintenance/`（1）、`backend/app/monitoring/`（12）、`backend/app/power/`（7）、`frontend/src/features/settings/`（3）
+- 試験（backend 10 件）: `test_electricity.py`、`test_fan_control.py`、`test_fan_core.py`、`test_fan_plant.py`、`test_fan_two_stage.py`、`test_link_offer.py`、`test_node_status.py`、`test_power_outside.py`、`test_power_policy.py`、`test_power_schedule.py`
 - 資料: `docs/design-amd-smart-fan.md`
 - ルートマップ（3 本）: `ui-api-monitor`、`link-pair`、`power-lend`
 - オプション機能: `system-nct6775`
@@ -369,7 +369,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（15 本）: `/standby`（1）、`/standby/banner`（1）、`/standby/copy`（1）、`/standby/kept`（3）、`/standby/look`（1）、`/standby/peer`（1）、`/standby/request`（1）、`/standby/requests`（2）、`/standby/resume`（1）、`/standby/return`（1）、`/standby/settings`（1）、`/standby/takeover`（1）
 - ファイル（14 件）: `backend/app/standby/`（11）、`frontend/src/api/`（1）、`frontend/src/features/standby/`（2）
-- 試験（backend 5 件）: `test_home_notice.py`、`test_standby_copy.py`、`test_standby_manifest.py`、`test_standby_roles.py`、`test_standby_swap.py`
+- 試験（backend 6 件）: `test_home_notice.py`、`test_node_status.py`、`test_standby_copy.py`、`test_standby_manifest.py`、`test_standby_roles.py`、`test_standby_swap.py`
 - 資料: `docs/design-standby.md`
 - ルートマップ（3 本）: `standby-send`、`standby-receive`、`standby-admin`
 
@@ -486,8 +486,8 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 基盤。アプリの起動・設定・DB モデル・共通の API（health・meta）・CLI
 
 - API（2 本）: `/health`（1）、`/meta`（1）
-- ファイル（26 件）: `backend/app/`（9）、`backend/app/models/`（1）、`backend/app/platforms/`（12）、`backend/app/schemas/`（4）
-- 試験（backend 4 件）: `test_addon_relay_tasks.py`、`test_macos_documents.py`、`test_platform_owners.py`、`test_platform_tools.py`
+- ファイル（27 件）: `backend/app/`（10）、`backend/app/models/`（1）、`backend/app/platforms/`（12）、`backend/app/schemas/`（4）
+- 試験（backend 5 件）: `test_addon_relay_tasks.py`、`test_elapsed.py`、`test_macos_documents.py`、`test_platform_owners.py`、`test_platform_tools.py`
 - 資料: `docs/HANDOFF-ai-commander.md`、`docs/PLAN-integrated-knowledge.md`、`docs/architecture.md`、`docs/implementation-plan.md`、`docs/research-model-catalog-20261128.md`、`docs/research-models-settings-ux-20261129.md`
 - ルートマップ（3 本）: `ui-browser`、`ui-api-core`、`addon-inbox`
 

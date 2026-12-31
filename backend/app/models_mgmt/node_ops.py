@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from app.elapsed import since
 from app.models_mgmt import nodes
 from app.power import policy
 
@@ -30,6 +31,7 @@ logger = logging.getLogger("control_deck.models.node_ops")
 _audit_log = logging.getLogger("control_deck.audit")
 
 POWER_ACTIONS = ("suspend", "poweroff", "reboot")
+DOWN_WAIT_S = 180.0            # 止めるよう頼んでから、応答が切れるのを待つ長さ（健康確認は 30 秒ごと・外すのは 2 回続けて失敗したとき）
 IDLE_ASK_TIMEOUT_S = 5.0       # 使用中かを聞く上限。健康確認の中で聞くので、返事の遅い機械を長く待たない
 LOG_SOURCES = ("agent", "server", "audit", "events", "starts")
 NODE_REPO_DEFAULT = "/data1tb/ControlDeck/ControlDeckNode"
@@ -134,11 +136,40 @@ def _check(status: int, body: Any, ok=(200, 202)) -> dict:
 
 
 # ---------------------------------------------------------------- 操作
-def log_power(node_id: str, what: str, by: str) -> None:
-    """眠らせた・起こした・起きていた、を機械の覚えに残す（power/policy.py が回数を数える。直近 32 件）。"""
+def log_power(node_id: str, what: str, by: str, at: float | None = None) -> None:
+    """眠った・起こした・起きていた、を機械の覚えに残す（power/policy.py が回数を数える。直近 32 件）。"""
     node = nodes.get(node_id)
     if node is not None:
-        nodes.remember(node_id, "power_log", policy.note(node.get("power_log"), _clock(), what, by))
+        nodes.remember(node_id, "power_log", policy.note(node.get("power_log"), _clock() if at is None else at, what, by))
+
+
+def _asked(node_id: str) -> dict[str, Any]:
+    """止めるよう頼んで、まだ応答が切れたのを見ていない印（無ければ空）。機械の覚えに置くので、この AONEXIS が再起動しても残る。"""
+    asked = (nodes.get(node_id) or {}).get("sleep_asked")
+    return asked if isinstance(asked, dict) else {}
+
+
+def going_down(node_id: str, within: float) -> bool:
+    """止めるよう頼んでから within 秒たっていないか（眠りかけかもしれない）。応答が切れたのを見た後も、同じ秒の間は眠りかけとみなす。"""
+    log = (nodes.get(node_id) or {}).get("power_log") or []
+    last = log[-1] if log and log[-1].get("what") == "sleep" else {}
+    return min(since(_asked(node_id).get("at"), _clock()), since(last.get("at"), _clock())) <= within
+
+
+def went_down(node_id: str) -> None:
+    """応答が切れたのを見た。頼んでいたなら「眠った」と数える（頼みが受け付けられただけでは数えない。眠れない機械が、眠った回数の上限に達するため）。"""
+    if asked := _asked(node_id):
+        log_power(node_id, "sleep", str(asked.get("by") or "hand"), float(asked["at"]))
+        nodes.remember(node_id, "sleep_asked", None)
+
+
+def _still_up(node_id: str) -> None:
+    """応答が続いている。頼んでから DOWN_WAIT_S たっていたら、止まらなかったとして理由を画面に残す。"""
+    asked = _asked(node_id)
+    if asked and not since(asked.get("at"), _clock()) < DOWN_WAIT_S:
+        nodes.remember(node_id, "sleep_asked", None)
+        _idle_refused[node_id] = ["止めるよう頼みましたが、動いたままです（その機械の OS が止めている物がないか確かめてください）"]
+        _audit_log.warning("audit action=inference_node.power node=%s result=still_up", node_id)
 
 
 def reports_use(node: dict) -> bool:
@@ -158,8 +189,8 @@ async def power(node: dict, action: str, force: bool = False, by: str = "hand") 
 
     node_board.emit(node, f"power_{action}", {"force": bool(force)})
     _idle_since.pop(node["id"], None)
-    if action != "reboot":
-        await asyncio.to_thread(log_power, node["id"], "sleep", by)
+    asked = {"at": round(_clock(), 1), "by": by} if action != "reboot" else None
+    await asyncio.to_thread(nodes.remember, node["id"], "sleep_asked", asked)      # 「眠った」と数えるのは、応答が切れてから（went_down）
     return body
 
 
@@ -354,13 +385,17 @@ def rest_view(node_id: str) -> dict | None:
 
 
 def _note_up() -> None:
-    """起きている機械を見つけた時刻を持つ。この機械が起こしたのでなければ「起きていた」と記録する（人が電源を入れた回）。"""
+    """健康確認の結果から、頼んだとおりに止まったかを確かめ、起きている機械を見つけた時刻を持つ。この機械が起こしたのでなければ「起きていた」と記録する（人が電源を入れた回）。"""
     now = time.monotonic()
     for node in nodes.list_nodes():
         st, node_id = nodes.state(node["id"]), node["id"]
         if not (st.healthy or st.busy):
             _up_since.pop(node_id, None)
-        elif node_id not in _up_since:
+            if st.healthy is False:                         # None は、まだ確かめ終わっていない
+                went_down(node_id)
+            continue
+        _still_up(node_id)
+        if node_id not in _up_since:
             _up_since[node_id] = now
             log = node.get("power_log") or []
             if (node.get("power") or {}).get("idle_action") in ("suspend", "poweroff") and (not log or log[-1].get("what") == "sleep"):
@@ -399,6 +434,7 @@ async def _idle_one(node: dict) -> None:
     node_id, setting = node["id"], nodes.normalize_power(None, node.get("power"))
     action = setting["idle_action"]
     try:
+        from app.models_mgmt import node_status
         from app.standby import link as standby_link
 
         if standby_link.sending_to(node_id):               # 控えへ写している間は、使っていない時間を数え直さずに待つ
@@ -408,10 +444,15 @@ async def _idle_one(node: dict) -> None:
         if waiting:
             _idle_wait[node_id], _idle_since[node_id] = waiting, now
             return
+        unused = _idle_since.setdefault(node_id, now)
+        waiting = await asyncio.to_thread(node_status.booked_for, node_id)
+        if waiting:                                        # すぐ後に使うかもしれない。使っていない時間は数え続ける（予約がくり返しても、過ぎれば眠れる）
+            _idle_wait[node_id] = waiting
+            return
         _idle_wait.pop(node_id, None)
         rest = _rest[node_id] = policy.decide(
             _clock(), base_min=setting["idle_suspend_min"], log=(nodes.get(node_id) or node).get("power_log"),
-            idle_s=now - max(nodes.state(node_id).last_used, _idle_since.setdefault(node_id, now)), up_s=now - _up_since.get(node_id, now),
+            idle_s=now - max(nodes.state(node_id).last_used, unused), up_s=now - _up_since.get(node_id, now),
             reports_use=await asyncio.to_thread(reports_use, node))
         if not rest.sleep:
             if not rest.left_s:                             # 待っても止めない（回数の上限・人が起こした機械）。理由を画面に残す
@@ -426,7 +467,7 @@ async def _idle_one(node: dict) -> None:
             _idle_refused[node_id] = [exc.message[:200]]
             raise
         _idle_since.pop(node_id, None)
-        logger.info("使われていないので止めました（%s）: %s", action, node_id)
+        logger.info("使われていないので、止めるよう頼みました（%s）: %s", action, node_id)
     except OpsError as exc:                                 # 届かない・断られた。また idle_suspend_min 待つ
         _idle_wait[node_id], _idle_since[node_id] = [exc.message[:200]], time.monotonic()
         logger.info("自動で止めるのを断られました（%s）: %s", node_id, exc.message[:120])

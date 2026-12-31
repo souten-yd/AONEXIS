@@ -1,5 +1,15 @@
 # 実装状況
 
+## 2027-01-01 [共通] 休ませ方・起こし方・引き継ぎの欠陥を直す（別の組の評価）
+
+一覧と理由は `docs/design-power-and-handover.md` 8.1。
+
+- **眠らせてはいけない時**: AONEXIS の外の仕事は、直近 15 分のうち重かった時間の合計で見る（`power/outside.py`。GPU・CPU・ディスク・通信）。司令塔の 30 分以内の予約の直前は眠らせない。控えを持つ司令塔は使用中と答える。OS の「止めないで」を読めない時は眠らせない。
+- **数え方**: 「眠った」は、応答が切れたのを見てから数える。AONEXIS を止めたための中断は、起こせなかった回に数えない。起こす締め切りは、眠りきるのを待った後から。時計が戻っても、未来の記録で止まらない（`app/elapsed.py`）。
+- **引き継ぎ**: ゲームが長引いて資料の期限が切れても、始めに確かめた物でやり直せる。
+- 試験: `test_power_outside.py`・`test_elapsed.py`（新しい）、`test_node_status.py`・`test_node_ops.py`・`test_node_wake_homehub.py`・`test_power_policy.py`・`test_addon_borrowing.py`（足した分。直す前に落ちる事を確かめた）。
+- 未確認: 実機の暇なときの CPU・ディスク・通信の量（境目の数字）、本物の busctl の断りの文、本物の眠り。
+
 ## 2026-12-28 [共通] 機械を休ませる回数を抑える・起こし方を再起動に耐える形に・ゲームで止まった仕事を引き継ぐ
 
 設計と、設計と違えた所は `docs/design-power-and-handover.md`（8 節）。`PLAN-three-machines.md` の U3・U4・U8。

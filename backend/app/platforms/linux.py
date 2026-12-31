@@ -4,6 +4,7 @@ from __future__ import annotations
 import ctypes
 import errno
 import json
+import logging
 import os
 import platform
 import signal
@@ -15,9 +16,11 @@ from typing import Any
 
 from app.platforms.base import HostPlatform, Memory, SignalOrigin
 
+logger = logging.getLogger("control_deck.platforms")
 MEMINFO = "/proc/meminfo"
 WEB_SERVICE = "control-deck-web.service"
 M_ARENA_MAX = -8     # glibc の mallopt の番号
+NO_LOGIND = ("not provided by any .service files", "not activatable", "System has not been booted with systemd", "No such file or directory")      # busctl の断りの文
 
 
 def _libc():
@@ -63,14 +66,28 @@ class LinuxPlatform(HostPlatform):
         return any(r.get("Type") in ("x11", "wayland") and r.get("Class") == "user" and r.get("State") == "active" and r.get("Remote") == "no"
                    and r.get("IdleHint") != "yes" and r.get("LockedHint") != "yes" for r in rows)
 
-    def sleep_blockers(self) -> list[str]:
-        """logind の抑止（systemd-inhibit）のうち、眠り・何もしていない時の眠りを「止める」物。待たせるだけ（delay）の物は数えない。"""
+    _told: set[str] = set()            # 無い物を知らせるのは、起動ごとに 1 回
+
+    def sleep_blockers(self) -> list[str] | None:
+        """logind の抑止（systemd-inhibit）のうち、眠り・何もしていない時の眠りを「止める」物。待たせるだけ（delay）の物は数えない。
+        busctl や logind の無い機械には、この印を置く所が無いので空（待っても分かるようにはならず、いつまでも眠れなくなる）。
+        あるのに答えが読めないとき（時間切れ・一時の失敗）は None。"""
         try:
-            said = subprocess.run(["busctl", "--system", "--json=short", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
-                                   "org.freedesktop.login1.Manager", "ListInhibitors"], capture_output=True, text=True, timeout=3).stdout
+            done = subprocess.run(["busctl", "--system", "--json=short", "call", "org.freedesktop.login1", "/org/freedesktop/login1",
+                                   "org.freedesktop.login1.Manager", "ListInhibitors"], capture_output=True, text=True, timeout=3, env={**os.environ, "LC_ALL": "C"})
+        except FileNotFoundError:
+            return self._no_blockers("busctl")
         except (OSError, subprocess.SubprocessError):
-            return []
-        return blockers_of(said)
+            return None
+        if done.returncode and any(word in done.stderr for word in NO_LOGIND):
+            return self._no_blockers("logind")
+        return blockers_of(done.stdout)
+
+    def _no_blockers(self, missing: str) -> list[str]:
+        if missing not in self._told:
+            self._told.add(missing)
+            logger.warning("%s が無いので、OS の「眠らせないで」の印（systemd-inhibit）は見ません", missing)
+        return []
 
     def supports_strata(self) -> bool:
         return platform.machine().lower() in ("x86_64", "amd64")
@@ -408,11 +425,13 @@ class LinuxPlatform(HostPlatform):
         return out
 
 
-def blockers_of(said: str) -> list[str]:
-    """`busctl --json=short … ListInhibitors` の答え（a(ssssuu) = 何を・だれが・なぜ・どう・uid・pid）から、眠りを止めている物の名前。"""
+def blockers_of(said: str) -> list[str] | None:
+    """`busctl --json=short … ListInhibitors` の答え（a(ssssuu) = 何を・だれが・なぜ・どう・uid・pid）から、眠りを止めている物の名前。読めない答えは None。"""
     try:
         rows = json.loads(said)["data"][0]
     except (ValueError, KeyError, IndexError, TypeError):
-        return []
+        return None
+    if not isinstance(rows, list):
+        return None
     names = [str(row[1])[:40] for row in rows if isinstance(row, list) and len(row) >= 4 and row[3] == "block" and {"sleep", "idle"} & set(str(row[0]).split(":"))]
     return sorted(set(names))

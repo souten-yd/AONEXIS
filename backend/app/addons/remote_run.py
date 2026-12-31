@@ -14,6 +14,7 @@ import asyncio
 import collections
 import contextlib
 import functools
+import io
 import itertools
 import json
 import logging
@@ -116,24 +117,64 @@ class _Watch:
 
 # ---- 渡す資料 ----
 
-def _load_grants(addon_id: str, refs: list[str], *, subject: str, actor_user_id: int | None,
-                 grant_ids: tuple[str, ...] | None) -> dict[str, dict[str, Any]]:
-    """入力の中の grant。持ち主・期限・Add-on の確かめは、Add-on が自分で読むときと同じ（grants.load）。"""
-    capabilities = frozenset(registry.status(addon_id)["granted_capabilities"])
-    principal = RuntimePrincipal(addon_id=addon_id, subject=subject, actor_user_id=actor_user_id,
-                                 grant_ids=frozenset(grant_ids) if grant_ids is not None else None,
-                                 expires_at=int(time.time()) + 60, granted_capabilities=capabilities, active=True)
-    found = {}
-    for ref in refs:
-        try:
-            value = grants.load(ref, principal)
+class _Papers:
+    """渡す資料と書き出し先。頼みの始めに確かめて開き、その仕事が終わるまで持つ。
+
+    相手のゲームが終わるのを待つと（最長 YIELD_WAIT_S）、資料の期限（1 時間。委任は 10 分・預かり物は 30 分）が先に切れ、やり直しが必ず失敗する。
+    期限を延ばすのではなく、期限のうちに読んだ物を、同じ仕事の中でだけ使い直す。やり直しのたびに、期限のほかは全部確かめ直す:
+    Add-on が有効で権限があること・持ち主・（預かり物なら）Job・選んだときのままのファイルであること。"""
+
+    def __init__(self, addon_id: str, refs: list[str], *, subject: str, actor_user_id: int | None, grant_ids: tuple[str, ...] | None) -> None:
+        self._addon_id, self._refs, self._subject, self._actor = addon_id, refs, subject, actor_user_id
+        self._grant_ids = frozenset(grant_ids) if grant_ids is not None else None
+        self._held: dict[str, dict[str, Any]] = {}
+        self._open: dict[str, tuple[io.FileIO, int, str]] = {}
+        self._again = False                    # やり直しか
+
+    def check(self) -> dict[str, dict[str, Any]]:
+        """入力の中の grant。確かめは、Add-on が自分で読むときと同じ（grants.load）。2 回目からは、始めに読んだ物を期限のほかだけ確かめ直す。"""
+        row = registry.status(self._addon_id)
+        if self._again and not row["enabled"]:
+            raise RemoteError("addon_disabled", "待っている間に、この拡張機能が無効になりました", 409)
+        capabilities = frozenset(row["granted_capabilities"])
+        principal = RuntimePrincipal(addon_id=self._addon_id, subject=self._subject, actor_user_id=self._actor, grant_ids=self._grant_ids,
+                                     expires_at=int(time.time()) + 60, granted_capabilities=capabilities, active=True)
+        for ref in self._refs:
+            try:
+                value = self._held.get(ref)
+                if value is None:
+                    value = grants.load(ref, principal)
+                else:
+                    grants.check_holder(value, principal)
+                if not (ref in self._open and value.get("staged")):        # 開いてある預かり物は、期限の掃除で名前が消えていてもよい（中身は変えられない）
+                    grants.resolved_grant(value)
+            except grants.GrantError as exc:
+                raise RemoteError("grant_unavailable", f"渡す資料を読めません: {exc}", 403) from exc
+            if ("files.pick" if value["kind"] == "read" else "files.export") not in capabilities:
+                raise RemoteError("capability_not_granted", "この Add-on は、ファイルの受け渡しを宣言していません", 403)
+            self._held[ref] = value
+        self._again = True
+        return dict(self._held)
+
+    def open(self, ref: str) -> tuple[int, int, str]:
+        """資料を開く（選んだ後に差し替えられていないこと）。(fd, 大きさ, SHA-256)。2 回目からは、開いてある物を返す。"""
+        value = self._held[ref]
+        if ref not in self._open:
+            path = grants.resolved_grant(value)
+            stream = io.FileIO(os.open(path, os.O_RDONLY | os.O_NOFOLLOW))       # 途中で取り消されて誰も閉じなくても、捨てられたときに閉じる
+            info = os.fstat(stream.fileno())
+            if (info.st_dev, info.st_ino) != (value["device"], value["inode"]):
+                raise grants.GrantError("grant対象が選択後に変更されました")
+            self._open[ref] = stream, info.st_size, grants.file_sha256(path)
+        elif not value.get("staged"):
             grants.resolved_grant(value)
-        except grants.GrantError as exc:
-            raise RemoteError("grant_unavailable", f"渡す資料を読めません: {exc}", 403) from exc
-        if ("files.pick" if value["kind"] == "read" else "files.export") not in capabilities:
-            raise RemoteError("capability_not_granted", "この Add-on は、ファイルの受け渡しを宣言していません", 403)
-        found[ref] = value
-    return found
+        stream, size, digest = self._open[ref]
+        return stream.fileno(), size, digest
+
+    def close(self) -> None:
+        for stream, _size, _digest in self._open.values():
+            stream.close()
+        self._open.clear()
 
 
 async def _guard(node: dict, payload: dict[str, Any], local_only: bool, sends_files: bool) -> None:
@@ -157,30 +198,13 @@ async def _guard(node: dict, payload: dict[str, Any], local_only: bool, sends_fi
         raise RemoteError("protected_content", content_guard.REFUSAL, 403)
 
 
-def _open_grant(value: dict[str, Any]) -> tuple[int, int, str]:
-    """grant の中身を開く（選んだ後に差し替えられていないこと）。(fd, 大きさ, SHA-256)。"""
-    path = grants.resolved_grant(value)
-    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    try:
-        info = os.fstat(fd)
-        if (info.st_dev, info.st_ino) != (value["device"], value["inode"]):
-            raise grants.GrantError("grant対象が選択後に変更されました")
-        return fd, info.st_size, grants.file_sha256(path)
-    except BaseException:
-        os.close(fd)
-        raise
-
-
-async def _send(link: Link, value: dict[str, Any], watch: _Watch) -> str:
+async def _send(link: Link, papers: _Papers, ref: str, name: str, watch: _Watch) -> str:
     """資料を 1 つ渡す。4 MiB ずつ、切れたら続きから。貸す側に同じ中身があれば送らない。"""
     try:
-        fd, size, digest = await asyncio.to_thread(_open_grant, value)
+        fd, size, digest = await asyncio.to_thread(papers.open, ref)
     except (OSError, grants.GrantError) as exc:
         raise RemoteError("grant_unavailable", f"渡す資料を読めません: {exc}", 403) from exc
-    try:
-        return await upload(link, fd, str(value["name"]), size, digest, watch.say)
-    finally:
-        os.close(fd)
+    return await upload(link, fd, name, size, digest, watch.say)
 
 
 async def upload(link: Link, source: int | Callable[[int, int], bytes], name: str, size: int, digest: str, say: Callable[..., None]) -> str:
@@ -303,11 +327,20 @@ async def _ticking(work: Awaitable[Any], tick: Callable[[], None]) -> Any:
 async def invoke(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], refs: list[str], *,
                  subject: str, actor_user_id: int | None, grant_ids: tuple[str, ...] | None, local_only: bool) -> dict[str, Any]:
     """借りている Add-on を動かし、答えを返す。相手がゲーム・配信で止まったときだけ、別の機械か、ゲームの後の同じ機械で、最初からやり直す。"""
+    papers = _Papers(addon_id, refs, subject=subject, actor_user_id=actor_user_id, grant_ids=grant_ids)
+    try:
+        return await _until_done(machine, kind, addon_id, contribution_id, payload, papers, subject=subject, actor_user_id=actor_user_id, local_only=local_only)
+    finally:
+        papers.close()
+
+
+async def _until_done(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], papers: _Papers, *,
+                      subject: str, actor_user_id: int | None, local_only: bool) -> dict[str, Any]:
     tried = [machine]
     while True:
         try:
-            return await _invoke(tried[-1], kind, addon_id, contribution_id, payload, refs, subject=subject, actor_user_id=actor_user_id,
-                                 grant_ids=grant_ids, local_only=local_only)
+            return await _invoke(tried[-1], kind, addon_id, contribution_id, payload, papers, subject=subject, actor_user_id=actor_user_id,
+                                 local_only=local_only)
         except RemoteError as exc:
             if len(tried) > HANDOVERS or not (reason := await _yielded(tried[-1], exc)):
                 raise
@@ -366,16 +399,16 @@ async def _until_free(node: dict, watch: _Watch, said: str, why: RemoteError) ->
             raise why
 
 
-async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], refs: list[str], *,
-                  subject: str, actor_user_id: int | None, grant_ids: tuple[str, ...] | None, local_only: bool) -> dict[str, Any]:
-    """借りている Add-on を 1 回動かし、答え（Add-on の答えのまま）を返す。refs は payload の中の grant の id。"""
+async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, payload: dict[str, Any], papers: _Papers, *,
+                  subject: str, actor_user_id: int | None, local_only: bool) -> dict[str, Any]:
+    """借りている Add-on を 1 回動かし、答え（Add-on の答えのまま）を返す。papers は payload の中の grant。"""
     if kind not in KINDS:
         raise RemoteError("contribution_unavailable", "この操作は、ほかの機械の Add-on では使えません", 409)
     node = await remote.lender(machine)
     if payload.get("context", {}).get("type", "file") != "file":
         raise RemoteError("invalid_context", f"{node['name']} の Add-on には、この機械の project・workflow・job を渡せません", 422)
     watch = _Watch(subject, str(node["name"]))
-    held = await asyncio.to_thread(_load_grants, addon_id, refs, subject=subject, actor_user_id=actor_user_id, grant_ids=grant_ids)
+    held = await asyncio.to_thread(papers.check)
     local_only = (local_only or watch.local_only or offline.in_confidential_scope()
                   or any(value.get("local_only") for value in held.values()))
     reads = {ref: value for ref, value in held.items() if value["kind"] == "read"}
@@ -386,7 +419,7 @@ async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, 
 
         async def work() -> dict[str, Any]:
             await remote.ready(link, watch.say)
-            uploads = {ref: await _send(link, value, watch) for ref, value in reads.items()}
+            uploads = {ref: await _send(link, papers, ref, str(value["name"]), watch) for ref, value in reads.items()}
             await run.start({"addon": addon_id, "kind": kind, "contribution": contribution_id, "payload": payload, "key": watch.key(),
                              "uploads": uploads, "exports": list(exports), "local_only": local_only})
             view = await run.follow()

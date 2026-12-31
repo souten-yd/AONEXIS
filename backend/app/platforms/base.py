@@ -65,8 +65,9 @@ class HostPlatform:
         """この機械の画面の前で人が使っているか（ログイン中で、ロックも、しばらく触っていない印も無い）。分からない OS では False。"""
         return False
 
-    def sleep_blockers(self) -> list[str]:
-        """OS に「眠らせないで」と頼んでいる物の名前（更新・バックアップ・動画の再生など。その OS の標準の印）。分からない OS では空。"""
+    def sleep_blockers(self) -> list[str] | None:
+        """OS に「眠らせないで」と頼んでいる物の名前（更新・バックアップ・動画の再生など。その OS の標準の印）。その印を持たない OS では空。
+        印はあるのに、いま確かめられないときは None（呼んだ側は眠らせない）。"""
         return []
 
     def supports_irodori(self) -> bool:
