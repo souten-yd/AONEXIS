@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7602 テスト（目的の未記入 7 ファイル）
+- backend: 616 ファイル、7604 テスト（目的の未記入 7 ファイル）
 - E2E: 265 spec、779 テスト
 
 ## backend（backend/tests）
@@ -333,6 +333,7 @@
 - `test_the_page_needs_the_administrator`
 - `test_uploads_arrive_in_pieces_and_must_match`
 - `test_pieces_sent_ahead_wait_for_the_one_before` — 目的: 返事を待たずに送られた続きを、順番どおりにつなぐ（送る側が回線を空けない）。
+- `test_a_piece_two_ahead_waits_while_an_earlier_one_is_half_written` — 目的: 前の塊を書いている最中に届いた続きを、「位置が違う」と断らない。
 - `test_an_upload_cut_before_its_last_check_is_checked_when_asked_again` — 目的: 最後の 1 つを書いた直後（SHA-256 の確認の前）に落ちた・同じ資料をもう一度頼まれた、で「全部届いた」と嘘をつかない。
 - `test_room_is_never_made_from_an_upload_that_is_being_written` — 目的: 10 分以上止まっていた資料の続きを書いている最中に、置き場を空けるために消さない。
 - `test_an_upload_name_is_only_a_file_name`
@@ -9451,6 +9452,7 @@
 - `test_an_interrupted_copy_continues_from_what_arrived` — 受ける側が落ちても、届いた塊は残り、次は残りだけを頼む。途中の写しは「使える写し」に出ない。
 - `test_blocks_already_on_this_machine_are_used` — 同じ道の同じ中身がこの機械にあれば、頼まない（戻すとき、司令塔の元の中身を使う）。
 - `test_a_file_that_changes_while_sending_is_copied_aside` — 書き込みが続くファイルは、目録と違うことに気づいて作り直し、次は手元へ写した物を送る。
+- `test_a_list_rebuilt_while_sending_starts_a_new_copy` — 目的: 送っている途中で目録を作り直しても、写しが最後まで届く。
 - `test_a_database_being_written_gives_a_consistent_copy` — 書きかけ（-wal）のある DB も、確定した所までの一貫した写しになる。
 - `test_broken_contents_never_become_a_usable_copy` — 壊れた塊は受けない。届いた後で壊れたファイル・壊れた DB は、確かめで見つけて使わない。
 - `test_a_manifest_outside_the_rules_is_refused` — 目録の形が違う・写す物の一覧に無い道は、置く前に断る。
@@ -12798,7 +12800,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 881・試験 8381・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
+- 試験ファイル 881・試験 8383・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 423 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -125,6 +125,7 @@ class Snapshot:
         if reason := manifest.problem():
             raise StandbyError(409, "cannot_copy", reason)
         self.close()
+        self.id = uuid.uuid4().hex                         # 目録ごとに変える。同じ番号だと、受ける側は前の目録の続きだと思い、無くなった塊を頼む
         self.made_at = time.time()
         self.items, self.skipped, self._files, self._where, self._late = [], [], [], {}, {}
         self._out = role.root("out", uuid.uuid4().hex)

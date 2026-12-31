@@ -351,6 +351,27 @@ def test_pieces_sent_ahead_wait_for_the_one_before(lender, monkeypatch):
     assert borrower.call("POST", "/uploads", json={"name": "a", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()["received"] == len(data)
 
 
+def test_a_piece_two_ahead_waits_while_an_earlier_one_is_half_written(lender):
+    """目的: 前の塊を書いている最中に届いた続きを、「位置が違う」と断らない。
+    評価: 書いている間（鍵が取られ、ファイルは半端な大きさ）は、次と 2 つ先は待ち、4 つ先と届き済みの所は待たせない。書き終わった後は元の決まりどおり。
+    対象: file:backend/app/addons/lending.py
+    根拠: 2027-01-01 Linux の全体の試験で、3 つを同時に送ると 1 つが 409 で断られた（半端な大きさで、丸ごとの塊の数と合わなくなっていた）。"""
+    from app.addons import lending
+
+    size = lending.CHUNK_LIMIT
+    borrower = lender.borrower().approved()
+    upload_id = borrower.call("POST", "/uploads", json={"name": "a", "size": 5 * size, "sha256": "0" * 64}).json()["upload_id"]
+    session = SimpleNamespace(id=borrower.id)
+    data = lending._upload_paths(borrower.id, upload_id)[1]
+    with lending._upload_locks.setdefault(upload_id, threading.Lock()):
+        with data.open("wb") as stream:
+            stream.truncate(size // 3)
+        assert [lending.early(session, upload_id, n * size) for n in (0, 1, 2, 4)] == [False, True, True, False]
+    with data.open("wb") as stream:
+        stream.truncate(size)
+    assert [lending.early(session, upload_id, n * size) for n in (1, 2, 3, 4)] == [False, True, True, False]
+
+
 def test_an_upload_cut_before_its_last_check_is_checked_when_asked_again(lender):
     """目的: 最後の 1 つを書いた直後（SHA-256 の確認の前）に落ちた・同じ資料をもう一度頼まれた、で「全部届いた」と嘘をつかない。
     評価: 中身が正しければ、済みの印が付いてから全長を答え、そのまま使える。中身が違えば、はじめから受け直す（id も変わる）。
