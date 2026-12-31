@@ -151,9 +151,9 @@ function NodeRow({ node, expert, onChanged, hub }: { node: InferenceNode; expert
   return (
     <li className="rounded-xl border border-zinc-200 p-3 dark:border-zinc-700" data-testid={`node-${node.id}`}>
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <p className="min-w-0 flex-1 text-sm font-semibold">
+        <p className="min-w-0 grow basis-48 text-sm font-semibold">
           {node.name}
-          <span className={`ml-2 rounded-full px-2 py-0.5 text-[11px] font-normal ${status.tone}`}>{status.label}</span>
+          <span className={`ml-2 inline-block max-w-full rounded-full px-2 py-0.5 text-[11px] font-normal ${status.tone}`}>{status.label}</span>
           <RemoteMarks node={node} />
           {node.busy_reason && node.status === "busy" && !node.remote?.agent && <span className="ml-2 text-[11px] font-normal text-zinc-500">（{node.busy_reason === "gaming" ? "ゲーム中" : node.busy_reason}）</span>}
         </p>

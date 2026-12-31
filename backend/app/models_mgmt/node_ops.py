@@ -477,7 +477,10 @@ async def _idle_one(node: dict) -> None:
 
 
 async def idle_tick() -> None:
+    from app.addons import wants
+
     await asyncio.to_thread(_note_up)
+    await wants.tick()                                      # Add-on の頼みで、計算する機械を起こす
     await asyncio.gather(*(_idle_one(node) for node in idle_watched()))
 
 

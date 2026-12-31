@@ -30,6 +30,7 @@ HUB_ID = "home"                      # 今は 1 つだけ（設定は id を持�
 SETTING = "homehub"
 KEY_RE = re.compile(r"^hh_[A-Za-z0-9_\-]{8,200}$")
 TIMEOUT_S = 8.0
+PRESS_TIMEOUT_S = 30.0               # ハブは押し終わってから返事をする（機器を探す・Bluetooth のつなぎ直しで 10 秒を超えることがある）
 POWER_ACTION = "power"               # 送ってよい操作はこれだけ（forceOff・on・off・press は使わない）
 
 
@@ -93,15 +94,19 @@ def _explain(status: int) -> HubError:
                         code="rate_limited", status=429)
     if status == 404:
         return HubError("ハブにその機器がありません（機器の選び直しが要ります）", code="not_found", status=422)
-    return HubError(f"ハブがエラーを返しました（HTTP {status}）", code="hub_error")
+    return HubError(f"ハブがエラーを返しました（HTTP {status}）", code="no_reply" if status == 504 else "hub_error")      # 504 は、ハブが機器の返事を待ち切れなかった
 
 
-async def _request(method: str, base_url: str, key: str, path: str) -> Any:
-    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。"""
+async def _request(method: str, base_url: str, key: str, path: str, reply_s: float = TIMEOUT_S) -> Any:
+    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。reply_s は返事を待つ秒（つなぐのを待つのは、いつも TIMEOUT_S）。"""
     url = base_url.rstrip("/") + path
     try:
-        async with nodes.http_client({}, base_url, timeout=TIMEOUT_S) as client:
+        async with nodes.http_client({}, base_url, timeout=httpx.Timeout(TIMEOUT_S, read=reply_s)) as client:
             response = await client.request(method, url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
+    except httpx.ReadTimeout as exc:         # 頼みは届いた。返事だけが来ない
+        raise HubError("ハブの応答がありません（時間切れ）", code="no_reply") from exc
+    except (httpx.ReadError, httpx.RemoteProtocolError) as exc:      # 頼みは届いた。返事の前か途中で切れた
+        raise HubError("ハブの返事が途中で切れました", code="no_reply") from exc
     except httpx.TimeoutException as exc:
         raise HubError("ハブの応答がありません（時間切れ）", code="timeout") from exc
     except httpx.HTTPError as exc:
@@ -150,14 +155,21 @@ def disconnect() -> None:
     nodes.put_raw_setting(SETTING, None)
 
 
-async def press_power(device_id: str) -> None:
-    """機器の電源ボタンを短押しする（POST /api/devices/{id}/power を 1 本だけ。再送しない）。失敗は HubError。"""
+async def press_power(device_id: str) -> bool:
+    """機器の電源ボタンを短押しする（POST /api/devices/{id}/power を 1 本だけ。再送しない）。失敗は HubError。
+    戻り値は、押せたとハブが答えたか。頼みは届いたのに返事が来ないときは False（**押せているかもしれない**ので、呼ぶ側は押し直さずに起きるのを待つ）。"""
     cfg = _stored()
     if not configured():
         raise HubError("家のハブがつながっていません（設定の「別の機械」でハブをつないでください）", code="not_configured", status=422)
     if not nodes._DEVICE_ID_RE.match(str(device_id or "")):  # noqa: SLF001
         raise HubError("ハブの機器の指定が正しくありません", code="bad_device", status=422)
-    await _request("POST", str(cfg["base_url"]), _key(cfg), f"/api/devices/{quote(device_id, safe='')}/{POWER_ACTION}")
+    try:
+        await _request("POST", str(cfg["base_url"]), _key(cfg), f"/api/devices/{quote(device_id, safe='')}/{POWER_ACTION}", PRESS_TIMEOUT_S)
+    except HubError as exc:
+        if exc.code != "no_reply":
+            raise
+        return False
+    return True
 
 
 def suggest(machine_name: str, devices: list[dict]) -> str:

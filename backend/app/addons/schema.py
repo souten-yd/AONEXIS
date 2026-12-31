@@ -36,6 +36,7 @@ HostCapability: TypeAlias = Literal[
     "ai.inference",
     "devices.relay",
     "audio.capture",
+    "compute.wake",
 ]
 LocalizedLabel: TypeAlias = str | dict[Literal["en", "ja"], str]
 
