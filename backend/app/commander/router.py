@@ -222,7 +222,12 @@ def workdir_mkdir(
 @router.get("/consoles")
 def list_consoles(user: User = Depends(require_permission("terminal.use"))):
     del user
-    return {"consoles": consoles.list_consoles()}
+    from app.terminals.manager import SessionStateError
+
+    try:
+        return {"consoles": consoles.list_consoles()}
+    except SessionStateError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
 
 
 @router.post("/consoles", status_code=201)

@@ -53,7 +53,7 @@
 | System（`system`） | `/system` | 5 | 11 | 18 | 1 | 0 | 1 |
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 21 | 7 | 0 | 1 | 3 |
 | AONEXIS の更新・保守（`self-update`） | - | 10 | 41 | 130 | 0 | 10 | 26 |
-| 控えと交代（`standby`） | - | 15 | 14 | 6 | 0 | 1 | 3 |
+| 控えと交代（`standby`） | - | 15 | 14 | 5 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 20 | 42 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 52 | 61 | 0 | 9 | 53 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 8 | 0 | 1 | 5 |
@@ -369,7 +369,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（15 本）: `/standby`（1）、`/standby/banner`（1）、`/standby/copy`（1）、`/standby/kept`（3）、`/standby/look`（1）、`/standby/peer`（1）、`/standby/request`（1）、`/standby/requests`（2）、`/standby/resume`（1）、`/standby/return`（1）、`/standby/settings`（1）、`/standby/takeover`（1）
 - ファイル（14 件）: `backend/app/standby/`（11）、`frontend/src/api/`（1）、`frontend/src/features/standby/`（2）
-- 試験（backend 6 件）: `test_board_delivery.py`、`test_home_notice.py`、`test_standby_copy.py`、`test_standby_manifest.py`、`test_standby_roles.py`、`test_standby_swap.py`
+- 試験（backend 5 件）: `test_home_notice.py`、`test_standby_copy.py`、`test_standby_manifest.py`、`test_standby_roles.py`、`test_standby_swap.py`
 - 資料: `docs/design-standby.md`
 - ルートマップ（3 本）: `standby-send`、`standby-receive`、`standby-admin`
 

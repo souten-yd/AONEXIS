@@ -19,7 +19,7 @@ from app.database import SessionLocal, get_db
 from app.models import User
 from app.security.deps import authenticate_websocket, require_permission
 from app.terminals import attachments
-from app.terminals.manager import HISTORY_LINES, SessionLockedError, manager, tmux_available
+from app.terminals.manager import HISTORY_LINES, SessionLockedError, SessionStateError, manager, tmux_available
 from app.terminals.stream import JournalEntry, TerminalClientStream, TerminalStreamRegistry
 
 logger = logging.getLogger("control_deck.terminals")
@@ -40,7 +40,11 @@ MAX_PRESENTATION_BYTES = 64 * 1024
 
 @router.get("")
 def list_terminals(user: User = Depends(require_permission("terminal.use"))):
-    return {"tmux": tmux_available(), "tmux_install": host.install_command("tmux"), "sessions": manager.list_sessions()}
+    try:
+        sessions = manager.list_sessions()
+    except SessionStateError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    return {"tmux": tmux_available(), "tmux_install": host.install_command("tmux"), "sessions": sessions}
 
 
 class TerminalCreateBody(BaseModel):
