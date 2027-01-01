@@ -233,22 +233,24 @@ _STRATA_QWEN4_DOC = "https://huggingface.co/strata-engine/Qwen4-35B-A3B-Strata" 
 _STRATA_UNSLOTH_QWEN4 = "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF"
 _STRATA_UKIS_QWEN4 = "https://huggingface.co/ukisai/Swift-Qwen4-35B-A3B-GSQ-RCO-GGUF"
 _STRATA_SC117_QWEN4 = "https://huggingface.co/SC117/Qwen4-35B-A3B-abliterated-GSQ-RCO-GGUF"
-_STRATA_HY4_GGUF = "https://huggingface.co/AngelSlim/Hy4-flash-GGUF"
 _STRATA_CATALOG_CHECKED = "2026-12-19"   # Strata 0.2.34 の README・docs・terminal/strata_control の表で確かめた日
 _STRATA_CHECKED_0240 = "2026-12-23"      # 同じく 0.2.40
+_STRATA_CHECKED_0248 = "2027-01-01"      # 同じく 0.2.48
 _STRATA_SOURCES: dict[tuple[str, str], tuple[str, str]] = {
     **{("qwen4-35b-a3b", q): (_STRATA_ISTA_QWEN4, "2026-12-12") for q in ("gsq-rco-iq2_s", "gsq-rco-iq3_xxs", "gsq-rco-iq3_s")},
     **{("qwen4-35b-a3b", q): (_STRATA_ISTA_QWEN4, _STRATA_CATALOG_CHECKED)
        for q in ("gsq-rco-q3_k_xxs", "gsq-rco-q3_k", "gsq-rco-q3_k_xl", "gsq-rco-q4_k_s")},
-    **{("qwen4-35b-a3b", q): (_STRATA_UNSLOTH_QWEN4, _STRATA_CATALOG_CHECKED)
-       for q in ("ud-q4_k_m", "ud-q5_k_xl", "ud-q6_k_xl", "ud-q8_k_xl")},
+    **{("qwen4-35b-a3b", q): (_STRATA_UNSLOTH_QWEN4, _STRATA_CHECKED_0248)
+       for q in ("ud-iq2_xs", "ud-q2_k_xl", "ud-iq3_xxs", "ud-iq4_xs", "ud-q4_k_m", "ud-q4_k_xl", "ud-q5_k_xl", "ud-q6_k_xl", "ud-q8_k_xl")},
     **{("qwen4-35b-a3b", q): (_STRATA_UKIS_QWEN4, _STRATA_CATALOG_CHECKED)
        for q in ("ukisai-gsq-rco-iq2_s", "ukisai-gsq-rco-iq3_xxs", "ukisai-gsq-rco-iq3_s")},
     **{("qwen4-35b-a3b", q): (_STRATA_SC117_QWEN4, _STRATA_CATALOG_CHECKED)
        for q in ("gsq-rco-iq3_xxs-abliterated", "gsq-rco-iq2_s-abliterated")},
     **{("qwen4-35b-a3b", q): (_STRATA_QWEN4_DOC, _STRATA_CATALOG_CHECKED) for q in ("compact", "balanced", "ultra")},
-    **{("hy4-flash", q): (_STRATA_HY4_GGUF, _STRATA_CATALOG_CHECKED)
-       for q in ("q4_k_m_mtp_q8_0", "q4_k_m_mtp_q8_0_prune25")},
+    **{("hy4-flash", q): (f"https://huggingface.co/{repo}", _STRATA_CHECKED_0248) for repo, quants in (
+        ("ISTA-DASLab/Hy4.1-flash-GSQ-RCO-GGUF", ("gsq-rco-iq2_xxs", "gsq-rco-iq2_s", "gsq-rco-q2_k_xl", "gsq-rco-q3_k_s")),
+        ("AngelSlim/Hy4.1-flash-GGUF", ("iq2_ch", "iq2_ah", "q4_k_m")),
+        ("Xylolabs/Hy4.1-flash-GGUF", ("iq2_m", "iq3_xxs", "iq3_s", "iq4_xs"))) for q in quants},
     ("qwen4-35b-a3b", "gsq-rco-q2_k_xl"): (_STRATA_ISTA_QWEN4, _STRATA_CHECKED_0240),
     **{("qwen4-35b-a3b", f"ad-uncensored-{q}"): ("https://huggingface.co/AtomicChat/Qwen4-35B-A3B-Uncensored-GGUF", _STRATA_CHECKED_0240)
        for q in ("iq2_xxs", "iq2_xs", "iq3_s", "iq4_xs", "q4_k_m", "q5_k_m", "q6_k", "q8_0")},
@@ -276,14 +278,14 @@ _STRATA_MODEL: dict[str, tuple[str, str]] = {
     "gyro": ("Qwen3.8-Flash-Next（Gyro 版）", "小さいが遅め。メモリの少ない PC 向け"),
     "qwen36": ("Qwen3.6-35B-A3B", "35B（有効 3B）の MoE。Flash-Next より小さい"),
     "ornith": ("Ornith-1.5-35B-A3B", "Qwen3.6-35B-A3B と同じ形の 35B MoE"),
-    "hy4-flash": ("Tencent Hy4-Flash", "Tencent の MoE。n-gram の表は SSD から読む"),
+    "hy4-flash": ("Tencent Hy4.1-Flash", "Tencent の MoE。n-gram の表は SSD から読む。Strata 0.2.45〜"),
     "inkling-2-mini": ("Inkling-2-Mini", "Thinking Machines の 26B MoE（有効 3.4B）。画像も読む・思考の深さを選べる"),
     "qwen4-35b-a3b": ("Qwen4-35B-A3B", "Qwen の 35B（有効 3B）MoE。Strata 0.2.26〜の専用エンジン。.strata の 3 段（Compact・Balanced は v3）・"
                       "Unsloth の UD-*・ISTA-DASLab の GSQ-RCO と K 量子（0.2.32〜）・UkisAI の Swift 版"),
     "ling-3.2-air": ("Ling-3.2-Air", "inclusionAI の MoE。画像も読む・ビルドは 1 つ（約 89GB）。Strata 0.2.25〜"),
     "glimmer": ("Muse Glimmer 1.5", "Meta の 30B（MoE ではない）。画像も読む・思考は切れない。DFlash-2 の下書きつき。Strata 0.2.38〜"),
     strata_flash.FAMILY: ("Mistral 5 Flash", "Mistral AI の NemoChonk-Flash-422B-A24B。Linux の AMD ROCm 用。文章のみ。"),
-    "nemochonk": ("Mistral 5 Nano", "Mistral AI の 95B（有効 7B）MoE（NemoChonk-Nano-95B-A7B-Preview）。画像も読む（Mac は文章だけ）。"
+    "nemochonk": ("Mistral 5 Nano", "Mistral AI の 95B（有効 7B）MoE（NemoChonk-Nano-95B-A7B-Preview）。画像も読む。"
                   "ISTA-DASLab の GSQ-RCO は Strata 0.2.44〜"),
     "deepseek41": ("DeepSeek-V4.1-Flash-1214", "DeepSeek の MoE の 1214 版。ダウンロードは 224GB から（110.6GB の表は SSD から読む）。Strata 0.2.40〜"),
 }
@@ -391,7 +393,7 @@ def _llama_entries() -> list[Entry]:
 
 
 # ---------------------------------------------------------------- MLX（Apple シリコンの Mac）
-_MLX_CHECKED = "2026-12-23"
+_MLX_CHECKED = "2027-01-01"
 # (id, repo, 版, 全ファイルの合計バイト, 重みのバイト, KV（32,768 トークン・16bit）のバイト, 名前, 量子化, ライセンス, 向き, 印, おすすめ)
 # バイトは HF の API（blobs=true）の値。KV は同じ版の config.json から mlx.kv_bytes で計算した値。
 _LMS, _MLXC = "lmstudio-community/", "mlx-community/"
@@ -427,20 +429,42 @@ _MLX: tuple[tuple, ...] = (
     ("mlx-gemma-4-e4b", _LMS + "gemma-4-E4B-it-MLX-4bit", "ce713a0013bb7090305edfb8e3773a07ccae35c1",
      6_861_844_944, 6_829_300_498, 506_462_208, "Gemma 4 E4B", "4bit", "Apache-2.0",
      "小さめの会話・画像", _IMAGE, False),
-    ("mlx-lfm2.5-8b-a1b", _MLXC + "LFM2.5-8B-A1B-MLX-4bit", "146590a491db88581884033023f51f6b49a27b89",
-     4_782_228_614, 4_764_265_165, 402_653_184, "LFM2.5-8B-A1B", "4bit", "LFM Open License v1.0（商用に条件あり）",
-     "小さい MoE（有効 1B）。道具・文章だけ", (), False),
     ("mlx-gemma-4-e2b", _LMS + "gemma-4-E2B-it-MLX-4bit", "31512dab743c73974a99795270031a6f85072d94",
      4_372_360_872, 4_339_886_573, 249_561_088, "Gemma 4 E2B", "4bit", "Apache-2.0",
      "いちばん小さい部類の会話・画像", _IMAGE, False),
     ("mlx-qwen4-35b-a3b", _LMS + "Qwen4-35B-A3B-MLX-4bit", "6a3a6ed7b4200b658fb10b690d869272e93cb598",
      32_173_180_700, 32_135_506_387, 671_088_640, "Qwen4-35B-A3B", "4bit", "Apache-2.0",
      "会話・コードの MoE（有効 3B）。48GB 以上の Mac 向け", _IMAGE, False),
+    # 2027-01-01 に足した行。小さい常駐・コード用と、48GB 以上の Mac 向け
+    ("mlx-granite-4.2-3b", "ibm-granite/granite-4.2-3b-q4-mlx", "0c6f39b1827afd5eb2c1c3b13751929857434953",
+     2_066_182_986, 2_059_005_430, 2_684_354_560, "Granite 4.2 3B", "4bit", "Apache-2.0",
+     "小さい常駐向け。道具・要約・思考の強さを選べる。文章だけ", (), False),
+    ("mlx-qwen3.5-2b", _LMS + "Qwen3.5-2B-MLX-4bit", "d6e65f9fd475d078d015ee4aa3f26d683b2f1c1a",
+     1_749_091_164, 1_722_271_715, 402_653_184, "Qwen3.5-2B", "4bit", "Apache-2.0",
+     "いちばん軽い画像つき。短い会話・画像の説明", _IMAGE, False),
+    ("mlx-minicpm5-15b-a2.5b", "openbmb/MiniCPM5-15B-A2.5B-MLX", "233b013dd0f63b6797f6df964957da157bc35287",
+     9_230_959_146, 9_220_689_496, 939_524_096, "MiniCPM5-15B-A2.5B", "4bit", "Apache-2.0",
+     "道具・コード・考える仕事の MoE（有効 2.5B）。文章だけ", (), False),
+    ("mlx-mellum2.1-12b-a2.5b", _MLXC + "Mellum2.1-12B-A2.5B-Thinking-6bit", "0c4927ce10ab23ff85db09c5bbede49dbebe1cb1",
+     9_880_304_125, 9_873_101_418, 513_802_240, "Mellum2.1 12B A2.5B Thinking", "6bit", "Apache-2.0",
+     "コード用の小さい MoE（有効 2.5B）。思考つき・文章だけ", (), False),
+    ("mlx-gemma-4-31b", _LMS + "gemma-4-31B-it-MLX-4bit", "6dafa401f876e1a1cfe3b846c9d26312c560d282",
+     18_444_444_812, 18_412_016_832, 6_207_569_920, "Gemma 4 31B", "4bit", "Apache-2.0",
+     "会話・画像の大きい版。48GB 以上の Mac 向け", _IMAGE, False),
+    ("mlx-qwen3.8-27b-8bit", _LMS + "Qwen3.8-27B-MLX-8bit", "241ebb5f1d60b122fd653da658836a55feb9e2b0",
+     29_528_178_639, 29_501_218_261, 2_147_483_648, "Qwen3.8-27B", "8bit", "Apache-2.0",
+     "コード・長い仕事・画像の高精度版。48GB 以上の Mac 向け", _IMAGE, False),
+    ("mlx-qwen4-35b-a3b-6bit", _LMS + "Qwen4-35B-A3B-MLX-6bit", "dfa8277d25d54c21478c56b30eb0a84b2d77ff9a",
+     46_047_005_219, 46_009_330_906, 671_088_640, "Qwen4-35B-A3B", "6bit", "Apache-2.0",
+     "会話・コードの MoE（有効 3B）の高精度版。64GB 以上の Mac 向け", _IMAGE, False),
+    ("mlx-qwen4-35b-a3b-uncensored", "AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-3bit", "2b0061e56a8c382724a0bd681b47ff2903dea741",
+     26_971_174_768, 26_950_208_541, 671_088_640, "Qwen4-35B-A3B 無検閲", "AD-3bit", "Apache-2.0",
+     "無検閲の会話・コードの MoE。48GB 以上の Mac 向け", _IMAGE, False),
 )
 
 
 def _mlx_entries() -> list[Entry]:
-    from app.models_mgmt import mlx
+    from app.models_mgmt import mlx, uncensored_whitelist
 
     rows = []
     for entry_id, repo, revision, total, weights, kv, name, quant, licence, use, tags, recommended in _MLX:
@@ -449,7 +473,7 @@ def _mlx_entries() -> list[Entry]:
             size_gib=round(total / 1e9, 2), memory_gib=round(mlx.need_bytes(weights, kv) / 1e9, 1), acquire="hf", source="hf",
             group=f"mlx:{entry_id.removeprefix('mlx-')}", group_name=name, label=quant, maker=repo.split("/")[0],
             note=f"ライセンス {licence}。必要なメモリーは重み＋文脈 32,768 の会話の記憶＋計算用", tags=tags, recommended=recommended,
-            checked=_MLX_CHECKED))
+            uncensored=uncensored_whitelist.looks_uncensored(repo), checked=_MLX_CHECKED))
     return rows
 
 

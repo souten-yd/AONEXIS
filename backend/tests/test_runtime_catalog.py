@@ -687,14 +687,15 @@ def test_strata_hand_table_follows_0_2_34_and_hides_unrunnable_rows(discrete_gpu
     rows = {(e.family, e.quantization): e for e in rc.entries_for("strata")}
     assert {quant for family, quant in rows if family == "deepseek41"} == {"gsq-rco-iq1_s", "gsq-rco-iq1_m", "gsq-rco-iq2_xxs"}
     assert ("inkling-2-mini", "ud-q8_k_xl") not in rows and ("inkling-2-mini", "sq-20") in rows
-    assert ("hy4-flash", "q4_k_m_mtp_q8_0") not in rows and ("hy4-flash", "sq-64") in rows
+    assert ("hy4-flash", "q4_k_m_mtp_q8_0") not in rows and ("hy4-flash", "sq-64") not in rows
+    assert rows[("hy4-flash", "iq2_m")].source_url == "https://huggingface.co/Xylolabs/Hy4.1-flash-GGUF"
     assert ("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated") in rows                # 2026-12-19 に SC117 を白名単へ
     assert rows[("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated")].uncensored and rows[("qwen4-35b-a3b", "gsq-rco-iq3_xxs-abliterated")].maker == "SC117"
     for quant in ("ud-q8_k_xl", "gsq-rco-q4_k_s", "ukisai-gsq-rco-iq3_s", "compact"):
         row = rows[("qwen4-35b-a3b", quant)].api_row("unknown")
-        assert row["checked"] == "2026-12-19" and row["source_url"].startswith("https://huggingface.co/"), quant
+        assert row["checked"] in ("2026-12-19", "2027-01-01") and row["source_url"].startswith("https://huggingface.co/"), quant
     assert rows[("qwen4-35b-a3b", "compact")].memory_gib == 31.3 and rows[("qwen4-35b-a3b", "compact")].fit_basis == "estimate"
-    assert rows[("qwen4-35b-a3b", "ud-q8_k_xl")].fit == "fits"            # 62.3GB に 96 + 32GB
+    assert rows[("qwen4-35b-a3b", "ud-q8_k_xl")].fit == "fits"            # 63.4GB に 96 + 32GB
     assert "Mistral" in rc._MAYA_MODEL["Mistral 5 Nano"]                  # Maya の probe が付ける model 名と同じ綴り
 
 

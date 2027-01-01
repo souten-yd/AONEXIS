@@ -444,19 +444,23 @@ def test_direct_calls_are_cleaned_too(sent, monkeypatch):
 
 
 TEMPLATES = json.loads((Path(__file__).parent / "fixtures" / "mlx-chat-templates.json").read_text(encoding="utf-8"))
-# 型が受ける強さ・切ったときに渡す強さ・何も指定しないときに考えるか（目録の 13 行の会話の型を読んだ結果。2026-12-23）
+# 型が受ける強さ・切ったときに渡す強さ・何も指定しないときに考えるか（目録の全行の会話の型を読んだ結果。2026-12-23・2027-01-01）
 CONTROLS = {
     "mlx-qwen3.5-9b": ((), "", True), "mlx-qwen3.5-4b": ((), "", True), "mlx-qwen3.8-27b": (("low", "medium", "xhigh"), "", True),
     "mlx-qwen4-35b-a3b": (("low", "high", "xhigh"), "", True), "mlx-muse-glimmer-1.5-30b": (("low", "medium", "high", "xhigh"), "low", True),
     "mlx-inkling-2-mini": (("none", "minimal", "low", "medium", "high", "xhigh", "max"), "none", True),
-    "mlx-gpt-oss-20b": (("low", "medium", "high"), "low", True), "mlx-ministral-3-14b": ((), "", None), "mlx-lfm2.5-8b-a1b": ((), "", None),
-    **{f"mlx-gemma-4-{size}": ((), "", False) for size in ("26b-a4b", "12b", "e4b", "e2b")},
+    "mlx-gpt-oss-20b": (("low", "medium", "high"), "low", True), "mlx-ministral-3-14b": ((), "", None),
+    **{f"mlx-gemma-4-{size}": ((), "", False) for size in ("31b", "26b-a4b", "12b", "e4b", "e2b")},
+    "mlx-granite-4.2-3b": (("low", "medium", "high"), "", True), "mlx-qwen3.5-2b": ((), "", False),          # 同じ Qwen3.5 でも 2B だけは既定が「考えない」
+    "mlx-minicpm5-15b-a2.5b": ((), "", True), "mlx-mellum2.1-12b-a2.5b": ((), "", True),
+    "mlx-qwen3.8-27b-8bit": (("low", "medium", "xhigh"), "", True),
+    "mlx-qwen4-35b-a3b-6bit": (("low", "high", "xhigh"), "", True), "mlx-qwen4-35b-a3b-uncensored": (("low", "high", "xhigh"), "", True),
 }
 
 
 @pytest.mark.parametrize("entry_id", CONTROLS)
 def test_thinking_fits_what_each_catalog_model_accepts(managed, entry_id):
-    """目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+    """目録の全行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
     型の本文は、思考に関わる行だけを fixtures に置いてある（revision と全文の sha256 つき）。"""
     model, _ = managed
     entry = runtime_catalog.get_entry("mlx", entry_id)
@@ -874,10 +878,12 @@ def test_mlx_rows_are_pinned_and_judged_by_unified_memory(quiet_catalog, monkeyp
     """MLX の行は版（commit）・大きさ・確認日が揃い、32GB の Mac で載る物だけが「載る」。載らない物は取得を断る。"""
     rows = {row["id"]: row for row in on(monkeypatch, MacPlatform())["mlx"]["entries"]}
     entries = {entry.id: entry for entry in runtime_catalog.entries_for("mlx")}
-    assert 8 <= len(entries) <= 15 and not any(entry.uncensored for entry in entries.values())
+    assert {name for name, entry in entries.items() if entry.uncensored} == {"mlx-qwen4-35b-a3b-uncensored"}      # 作り手が白名単にある物だけ
+    assert "mlx-lfm2.5-8b-a1b" not in entries          # mlx-vlm 0.8.6 の専門家の選び方が元の実装と違う（上流の修正待ち）
     for entry in entries.values():
         assert len(entry.revision) == 40 and entry.size_gib < entry.memory_gib and entry.checked and mlx._ALIAS.fullmatch(entry.id.removeprefix("mlx-"))
-    assert {row["fit"] for name, row in rows.items() if name != "mlx-qwen4-35b-a3b"} == {"fits"}
+    assert {name for name, row in rows.items() if row["fit"] != "fits"} == {
+        "mlx-gemma-4-31b", "mlx-qwen3.8-27b-8bit", "mlx-qwen4-35b-a3b", "mlx-qwen4-35b-a3b-6bit", "mlx-qwen4-35b-a3b-uncensored"}
     assert rows["mlx-qwen4-35b-a3b"]["fit"] == "no"
     monkeypatch.setattr(vram_gate, "room_bytes", lambda: None)
     assert "必要" in runtime_catalog.refusal(entries["mlx-qwen4-35b-a3b"]) and runtime_catalog.refusal(entries["mlx-qwen3.5-4b"]) == ""

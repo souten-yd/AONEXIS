@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7633 テスト（目的の未記入 7 ファイル）
+- backend: 616 ファイル、7634 テスト（目的の未記入 7 ファイル）
 - E2E: 267 spec、784 テスト
 
 ## backend（backend/tests）
@@ -5441,7 +5441,7 @@
 - `test_addon_requests_use_the_same_filter` — Add-on の AI は、どのランタイムへ行く要求でも、同じ関数で揃える。
 - `test_gateway_cleans_what_goes_to_mlx` — ゲートウェイは、許す形だけの会話を送り、サーバーの手元を指す欄を落とし、思考の切と出力の上限をモデルに合わせる。
 - `test_direct_calls_are_cleaned_too` — ゲートウェイを通らない出口（会話・Add-on・Workflow）も、流す・流さないの両方で同じ所を通る。
-- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の全行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
 - `test_effort_is_rounded_up_to_an_accepted_one` — 受けない強さは、頼まれた以上でいちばん近い物へ寄せる。無ければいちばん強い物。
 - `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
 - `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「載せてよい分（空きから余白と常駐の取り分を引いた量。resources/pressure）」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
@@ -9614,6 +9614,7 @@
 
 - `test_a_32gb_mac_lists_only_what_metal_runs_and_what_fits`
 - `test_a_larger_mac_gets_more_and_an_older_macos_gets_less`
+- `test_a_mac_asks_for_the_strata_that_fixed_qwen4` — 目的: Qwen4 の IQ2_S は、Linux では前の版でも動く。Mac では、起動時に落ちる不具合が直った版を求める。版の新しさは数で比べる。
 - `test_an_older_strata_says_which_version_is_needed`
 - `test_what_cannot_run_here_is_refused_at_registration`
 - `test_muse_is_started_with_only_the_arguments_it_takes`
@@ -12844,8 +12845,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 883・試験 8417・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 428 件
+- 試験ファイル 883・試験 8418・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 429 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13220,6 +13221,7 @@
   - `backend/tests/test_skill_watch.py`: `file:backend/app/alerts/home_notice.py。評価: まとめた 4 件だけが既読になり、別の検知は残る。`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
+  - `backend/tests/test_strata_mac.py`: `models_mgmt/strata_catalog.needs_update・strata_live。根拠: 上流 0.2.45〜0.2.48 のリリースノート（2027-01-01）。`（ファイルが無い）
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `chat_persist._team_draft_turn・team_machines.overview。根拠: 調整役の追加の依頼（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `team_draft.write・save。根拠: 2026-11-29 の評価（直すたびに下書きが増えた）。`（ファイルが無い）

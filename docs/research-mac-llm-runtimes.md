@@ -31,7 +31,7 @@
 ## 32GB の Mac 向けのモデル
 
 大きさは Hugging Face の API（`?blobs=true`）の全ファイルの合計。「要る量」は、重み＋（3 GiB の余白か、文脈 32,768 の会話の記憶（KV・16bit）＋計算用 1 GiB の大きい方）を、同じ版の `config.json` から計算した値で、
-実測ではない。どれもログインなしで取れ、モデルに Python は入っていない。版（commit）は `runtime_catalog.py` が固定する。確認日 2026-12-23。
+実測ではない。どれもログインなしで取れ、モデルに Python は入っていない。版（commit）は `runtime_catalog.py` が固定する。確認日 2027-01-01。
 
 | モデル | repo | 量子化 | 大きさ（バイト） | 要る量（GiB） | ライセンス | 向き |
 |---|---|---|---:|---:|---|---|
@@ -45,13 +45,23 @@
 | Ministral 3 14B | `mlx-community/Ministral-3-14B-Instruct-2512-4bit` | 4bit | 8,458,567,190 | 13.8 | Apache-2.0 | 会話・道具・画像。思考なし |
 | Gemma 4 12B | `lmstudio-community/gemma-4-12B-it-MLX-4bit` | 4bit | 6,773,394,640 | 9.6 | Apache-2.0 | 会話・画像 |
 | Gemma 4 E4B | `lmstudio-community/gemma-4-E4B-it-MLX-4bit` | 4bit | 6,861,844,944 | 9.4 | Apache-2.0 | 小さめの会話・画像 |
-| LFM2.5-8B-A1B | `mlx-community/LFM2.5-8B-A1B-MLX-4bit` | 4bit | 4,782,228,614 | 7.4 | LFM Open License v1.0（商用に条件あり） | 小さい MoE（有効 1B）。道具・文章だけ |
 | Gemma 4 E2B | `lmstudio-community/gemma-4-E2B-it-MLX-4bit` | 4bit | 4,372,360,872 | 7.0 | Apache-2.0 | いちばん小さい部類の会話・画像 |
 | Qwen4-35B-A3B | `lmstudio-community/Qwen4-35B-A3B-MLX-4bit` | 4bit | 32,173,180,700 | 32.9 | Apache-2.0 | 会話・コードの MoE（有効 3B）。48GB 以上の Mac 向け |
+| Granite 4.2 3B | `ibm-granite/granite-4.2-3b-q4-mlx` | 4bit | 2,066,182,986 | 5.4 | Apache-2.0 | 小さい常駐向け。道具・要約・思考の強さを選べる。文章だけ |
+| Qwen3.5-2B | `lmstudio-community/Qwen3.5-2B-MLX-4bit` | 4bit | 1,749,091,164 | 4.6 | Apache-2.0 | いちばん軽い画像つき。短い会話・画像の説明 |
+| MiniCPM5-15B-A2.5B | `openbmb/MiniCPM5-15B-A2.5B-MLX` | 4bit | 9,230,959,146 | 11.6 | Apache-2.0 | 道具・コード・考える仕事の MoE（有効 2.5B）。文章だけ |
+| Mellum2.1 12B A2.5B Thinking | `mlx-community/Mellum2.1-12B-A2.5B-Thinking-6bit` | 6bit | 9,880,304,125 | 12.2 | Apache-2.0 | コード用の小さい MoE（有効 2.5B）。思考つき・文章だけ |
+| Gemma 4 31B | `lmstudio-community/gemma-4-31B-it-MLX-4bit` | 4bit | 18,444,444,812 | 23.9 | Apache-2.0 | 会話・画像の大きい版。48GB 以上の Mac 向け |
+| Qwen3.8-27B | `lmstudio-community/Qwen3.8-27B-MLX-8bit` | 8bit | 29,528,178,639 | 30.5 | Apache-2.0 | コード・長い仕事・画像の高精度版。48GB 以上の Mac 向け |
+| Qwen4-35B-A3B | `lmstudio-community/Qwen4-35B-A3B-MLX-6bit` | 6bit | 46,047,005,219 | 45.8 | Apache-2.0 | 会話・コードの MoE（有効 3B）の高精度版。64GB 以上の Mac 向け |
+| Qwen4-35B-A3B 無検閲 | `AtomicChat/Qwen4-35B-A3B-Uncensored-MLX-AD-3bit` | AD-3bit | 26,971,174,768 | 28.1 | Apache-2.0 | 無検閲の会話・コードの MoE。48GB 以上の Mac 向け |
 
 - 32GB に載らない: Qwen4-35B-A3B の 4bit は 48GB 以上の Mac 向け。同じモデルの小さい版も、文章だけの 3bit（22.7 GiB）で上限を超える。この Mac では、今までどおり Splash の GGUF 版を使う。
 - Muse Glimmer 1.5 の oQ4e（19.2 GiB）と Gemma 4 31B（26.9 GiB）は、余白を足すと上限を超えるので載せない。
-- 無検閲の MLX 版は載せない。作り手が、無検閲を許す白名単（`uncensored_whitelist.py`）に無いため。
+- 無検閲の MLX 版は、作り手が白名単（`uncensored_whitelist.py`）にある AtomicChat の 1 件だけ（48GB 以上の Mac 向け。2027-01-01）。
+- LFM2.5-8B-A1B は 2027-01-01 に外した。mlx-vlm 0.8.6 は、専門家の選び方が元の実装（sigmoid）と違う softmax のままで、質が落ちている恐れがある。上流の修正（PR #2505）が入った版を固定したら戻す。
+- repo に Python のファイルがある物（LFM3-1.7B・LFM3-VL-2B・Ternary Bonsai 2.5）は、軽くて魅力があるが載せない。「モデルに Python は入っていない」という今の決まりに合わない。
+- mlx-vlm は 0.8.6・mlx は 0.33.0 が最新のまま（2027-01-01）。既存の行の版・大きさも上流と一致した。Mistral 5 Nano と Hy4.1 の MLX 版は、この版では読めない。
 - 「向き」は、モデルの公開の説明・会話のテンプレート（道具・思考）・`config.json`（画像）から書いた。AONEXIS で質を比べた結果ではない。
 
 ## ほかのランタイム
@@ -59,10 +69,21 @@
 | ランタイム | Mac での扱い |
 |---|---|
 | Splash | 手元にある本体とモデルを登録して使う正式なランタイム（2027-01-01）。既定は変えない |
-| Strata | 別の作業で対応中。使えるかは `features/host_support.py` の答えに従う |
+| Strata | 目録は 0.2.48 に合わせた（下の節）。使えるかは `features/host_support.py` の答えに従う |
 | llama.cpp | そのまま（Metal） |
 | Maya | 出すが選べない。Metal 版は試験的で、128GB 級のメモリーが要る |
 | Radiance・Sly-Radiance | 出さない。AMD の GPU 用 |
+
+## Strata の目録（2027-01-01・v0.2.48）
+
+32GB の Mac に載るのは Qwen4 の 2〜4bit・Muse Glimmer・Inkling-2-Mini。最初に試すなら Qwen4 の `gsq-rco-q3_k`（20.4 GB・上流の推奨）か、軽い `ud-iq2_xs`（17.2 GB）。
+
+- **足した**: Qwen4 の UD-IQ2_XS・UD-Q2_K_XL、Mac での IQ2_S（3 行）と Mistral 5 Nano の GSQ-RCO、Hy4.1-Flash の 11 行（一番小さい物でも 48 GB で、32GB の Mac には出ない）。
+- **直した**: Unsloth が差し替えた 3 行の大きさ。Mistral 5 Nano は macOS 26 から。
+- **出さなくした**: Hy4 4.0 の 5 行（上流が「手元にある物だけ」にした）。入れてある物は動く。
+- **Mac では 0.2.48 を求める**（Qwen4 の IQ2_S）: 0.2.45 は 24〜32GB の Mac で起動時に落ち、0.2.46 は下書きで失敗する報告がある。
+- **載せない**: Qwen3.8-Flash-Next を SSD から読んで動かす形。32GB の M4 で毎秒 9〜14 トークンという公式の実測があるが、メモリーをほぼ使い切るので、常駐のある Mac では勧められない。
+- Mac に置く量は、上流の式から計算した推定。この Mac では動かしていない。
 
 ## 取得の記録（2026-12-23・使い捨てのサーバーから AONEXIS の導入と取得の機能で）
 

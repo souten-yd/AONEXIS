@@ -83,9 +83,20 @@ def test_a_32gb_mac_lists_only_what_metal_runs_and_what_fits(mac):
 def test_a_larger_mac_gets_more_and_an_older_macos_gets_less(mac):
     mac.ram = 128 * GIB
     assert not shown("nemochonk-flash")  # Flash の HIP 版は大容量の Mac にも出さない
-    assert shown("glimmer")["bf16"] == "fits" and set(shown("nemochonk")) == {"ultra", "compact"}     # GSQ-RCO は Mac で動く裏づけが無い
-    mac.major = 26
-    assert shown("nemochonk") == {} and shown("glimmer")          # NemoChonk の Metal は macOS 27 から
+    assert shown("glimmer")["bf16"] == "fits" and set(shown("nemochonk")) == {"ultra", "compact", *(f"gsq-rco-{q}" for q in ("iq3_s", "iq3_xxs", "iq2_s", "iq2_xs", "iq2_xxs"))}
+    mac.major = 25
+    assert shown("nemochonk") == {} and shown("glimmer")          # NemoChonk の Metal は macOS 26 から
+
+
+def test_a_mac_asks_for_the_strata_that_fixed_qwen4(mac, monkeypatch):
+    """目的: Qwen4 の IQ2_S は、Linux では前の版でも動く。Mac では、起動時に落ちる不具合が直った版を求める。版の新しさは数で比べる。
+    対象: models_mgmt/strata_catalog.needs_update・strata_live。根拠: 上流 0.2.45〜0.2.48 のリリースノート（2027-01-01）。"""
+    assert shown("qwen4-35b-a3b")["gsq-rco-iq2_s"] == "fits" and shown("qwen4-35b-a3b")["ud-iq2_xs"] == "fits"
+    monkeypatch.setattr(strata_live, "control_version", lambda: (0, 1, 98))
+    assert "v0.2.48" in strata_catalog.unusable("qwen4-35b-a3b", "gsq-rco-iq2_s") and not strata_catalog.unusable("qwen4-35b-a3b", "ud-iq2_xs")
+    monkeypatch.setattr(strata_live, "control_version", lambda: (0, 1, 100))
+    assert not strata_catalog.unusable("qwen4-35b-a3b", "gsq-rco-iq2_s")
+    assert max(("0.1.99", "0.1.100", "0.1.100.2"), key=strata_live._order) == "0.1.100.2"
 
 
 def test_an_older_strata_says_which_version_is_needed(mac, store, monkeypatch):

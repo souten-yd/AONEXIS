@@ -29,6 +29,11 @@ _last_failure = 0.0
 _last_problem = ""          # 直近の読み取りが失敗した理由（成功したら空。診断が読む）
 
 
+def _order(name: str) -> tuple[int, ...]:
+    """版の新しさ。文字の順では 0.1.100 が 0.1.99 より古くなる。"""
+    return tuple(int(part) for part in re.findall(r"\d+", name))
+
+
 def _control_dir() -> Path | None:
     from app.models_mgmt import strata
 
@@ -39,8 +44,8 @@ def _control_dir() -> Path | None:
     except (OSError, ValueError):
         version = ""
     if not version:
-        versions = sorted(p.name for p in base.glob("[0-9]*") if p.is_dir())
-        version = versions[-1] if versions else ""
+        versions = [p.name for p in base.glob("[0-9]*") if p.is_dir()]
+        version = max(versions, key=_order, default="")
     # 入れた直後（`strata update` の前）は、インストーラーが置いた terminal/<版> だけがある。中の並びは同じ
     folder = base / version if version else (base.parents[1] / "terminal" / "current").resolve()
     if folder.is_symlink() or not (folder / "strata_cli" / "launch" / "catalog.py").is_file():
