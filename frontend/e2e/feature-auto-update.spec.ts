@@ -2,6 +2,8 @@
 //       一括更新の Job が始まり、終わると前回の結果（更新・失敗）が出ること。320px でも横にはみ出さないこと。
 // 根拠: 2026-11-20 利用者「オプション機能を 1 日 1 回ぐらい時間を決めて自動でバージョンアップ。ボタンと時間設定を」。
 //       API は模擬する（実際の更新は走らせない）。
+//       止まっては困る常駐（非公開の目録の印 keep_running）の札には、自動では更新しない理由が 1 行出て、「更新」は押せること。
+//       印の無い札には出ないこと（2027-01-01 利用者の依頼。更新で止まる時を人が選ぶ）。
 import { expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
@@ -50,5 +52,37 @@ for (const width of [320, 1280]) {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(0);
     await page.screenshot({ path: `test-results/feature-auto-update-${width}.png` });
+  });
+}
+
+const resident = {
+  id: "sample-resident", name: "Sample Resident", summary: "見本の常駐", kind: "release-bundle", category: "addon", route_gated: true, parent: "",
+  requires: "", preview: false, requires_installed: true, available: true, installed: true, managed: true, enabled: true,
+  requested_enabled: true, version: "1.2.3", health: "healthy", error: "", executable: "", pinned: "",
+};
+
+for (const width of [320, 1280]) {
+  test(`a resident that must keep running says why it is not updated automatically (${width}px)`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await page.setViewportSize({ width, height: 800 });
+    await establishSession(page, context);
+    await page.route(/\/api\/v1\/features$/, (route) => route.fulfill({ json: [
+      { ...resident, keep_running: true }, { ...resident, id: "sample-plain", name: "Sample Plain" },
+    ] }));
+    await page.goto("/settings/features");
+    const kept = page.locator("#feature-sample-resident");
+    await kept.getByText("詳細と操作").click();
+    await expect(kept.locator("[data-feature-keep-running]")).toContainText("毎日の自動更新では更新しません");
+    await expect(kept.getByRole("button", { name: "更新", exact: true })).toBeEnabled();
+    const plain = page.locator("#feature-sample-plain");
+    await plain.getByText("詳細と操作").click();
+    await expect(plain.getByRole("button", { name: "更新", exact: true })).toBeEnabled();
+    await expect(plain.locator("[data-feature-keep-running]")).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBeLessThanOrEqual(0);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await kept.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: `test-results/feature-keep-running-${width}-${colorScheme}.png` });
+    }
   });
 }

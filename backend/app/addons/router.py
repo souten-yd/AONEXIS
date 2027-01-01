@@ -385,11 +385,18 @@ async def enable_addon(
     user: User = Depends(require_permission("settings.manage")),
     db=Depends(get_db),
 ):
+    from app.features import registry as features
+
     try:
+        before = bool(registry.status(addon_id)["enabled"])
         registry.set_enabled(addon_id, True, body.granted_capabilities, body.approved_delegations)
+        # 止まっては困る常駐を持つ物は、ここで起こす（「機能」の面から有効にしたときと同じ）
+        await asyncio.to_thread(features.addon_enabled, addon_id, before)
         result = await health.recheck(addon_id)
     except registry.AddonRegistryError as exc:
         raise _registry_error(exc, 422) from exc
+    except features.FeatureError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     audit.record(
         db, "addon.enable", user=user, resource_type="addon", resource_id=addon_id, request=request,
         metadata={"granted_capability_count": len(result["granted_capabilities"]), "health_state": result["state"],
@@ -427,15 +434,21 @@ async def disable_addon(
     user: User = Depends(require_permission("settings.manage")),
     db=Depends(get_db),
 ):
+    from app.features import registry as features
+    from app.features import release_bundle
+
     try:
         pending = registry.begin_disable(addon_id)
         if pending["enabled"]:
             canceled_jobs = jobs_service.cancel_addon(addon_id)
             await _wait_for_disable_grace()
-        result = registry.complete_disable(addon_id)
+        # 登録を無効にし、この Add-on の常駐（止まっては困る物）も同じ鍵の中で止める
+        result = await asyncio.to_thread(features.withdraw_addon, addon_id, lambda: registry.complete_disable(addon_id))
         canceled_resources = await resource_broker.cancel_waiting_owner(f"addon:{addon_id}")
     except registry.AddonRegistryError as exc:
         raise _registry_error(exc) from exc
+    except release_bundle.ReleaseBundleError as exc:
+        raise HTTPException(status_code=409, detail=f"無効にしましたが、常駐を止められませんでした: {exc}") from exc
     audit.record(
         db,
         "addon.disable",
@@ -473,11 +486,16 @@ async def uninstall_addon(
     user: User = Depends(require_permission("settings.manage")),
     db=Depends(get_db),
 ):
+    from app.features import registry as features
+    from app.features import release_bundle
+
     try:
-        result = registry.uninstall(addon_id)
+        result = await asyncio.to_thread(features.remove_addon, addon_id)
         canceled_resources = await resource_broker.cancel_waiting_owner(f"addon:{addon_id}")
     except registry.AddonRegistryError as exc:
         raise _registry_error(exc) from exc
+    except release_bundle.ReleaseBundleError as exc:
+        raise HTTPException(status_code=409, detail=f"削除しましたが、常駐を止められませんでした: {exc}") from exc
     audit.record(
         db,
         "addon.uninstall",

@@ -58,6 +58,60 @@ endpoint answers 404. This repository is public, so it never names one.
   reason text and is neither installed, updated nor started. The unit file is the
   same on both; `launchd_units.py` runs it on a Mac. A Host older than this rejects
   the key, so update every Host before a catalog uses it.
+- `keep_running` (optional, default false) marks a resident that must not stay
+  down. Only the catalog can set it; the bundle's own manifest cannot. A marked
+  service is restarted after any exit (including exit 0) one second later with
+  no start limit (systemd: `Restart=always`, `RestartSec=1`,
+  `StartLimitIntervalSec=0`; launchd: `KeepAlive`, `ThrottleInterval` 1), is
+  enabled so the OS starts it at login without waiting for the Host, and is left
+  out of the daily automatic update (a person presses Update). Disabling it
+  stops it and removes the login start; removing it does the same. A failed
+  update brings the previous version back with the same strength. The mark is
+  read whenever the service is written (install, update, or starting a stopped
+  one): a mark added or removed later never touches a running service and takes
+  effect at the next such write, while the daily update follows the catalog at
+  once. The copy saved at install keeps the mark, so it works without `gh`. An
+  unmarked entry writes the same unit as before. As with `platforms`, a Host
+  older than this rejects the key, so update every Host before a catalog uses it.
+  One function (`release_bundle.settle`) brings a marked service to its wanted
+  state, and every operation (install, update, roll back, enable, disable,
+  remove, restore at boot) calls it last under a per-feature lock that holds
+  across threads and processes: enabled on this machine means running strong
+  and registered for login; disabled means stopped and not registered. While
+  it is disabled it is never started: a first install, an update or a roll back
+  runs the smoke test and swaps the version only, and the health check happens
+  the next time it is enabled (the card says that this version has not been run
+  yet). "Disabled" is only said when the Add-on registry state could be read
+  and says so (or has no entry); if the state cannot be read, the service is
+  neither stopped, unregistered nor started, updates and enabling are refused,
+  and the card asks for attention, while a person pressing Disable still stops
+  it; disabling or removing it from the extension list or
+  from the Add-on's own page stops it too (an Add-on borrowed from another
+  machine never stops this machine's service); a disable during an update waits
+  and is not undone; and the restore at boot stops one that is disabled but
+  still running or registered, registers one that is enabled but missing from
+  the login start, and only flags a running version that differs from the
+  selected one (read from the running process or the unit the OS has loaded,
+  never from a record kept by the Host). A second install or update of the same
+  feature is refused at once while one is in progress.
+  Whether it is enabled comes from one read of the registry state file
+  (`addons/registry.py::local_enabled`), not from the Add-on folder or its
+  manifest: a missing folder, an entry of the wrong type, or a state file that
+  is gone while a strong service still runs or a login start is still
+  registered all count as "cannot tell", never as disabled. Disable succeeds
+  only when "disabled" was written (or the entry is known to be gone);
+  otherwise the service is stopped and the failure says that the registry
+  still says enabled, so the restore will start it again once it is repaired.
+  If a version that was installed while disabled does not become healthy when
+  it is enabled, the Host stops it and goes back to the last version that did
+  run (`verified-version`, which the version clean-up never deletes), leaving
+  it disabled. A roll back after a failed update waits for the previous
+  version to answer and says so when it does not.
+  **Before rolling the Host back to a version that does not know the mark,
+  disable every marked Add-on** (the older Host neither stops it on disable nor
+  removes its login start). **Disable it as well before moving the data
+  directory** (the login start points into the old location and would keep
+  trying to start there every second).
 - Release files are read through `gh`, then pass the same signature, downgrade,
   extraction and rollback checks as public bundles. The publisher key comes from
   the same private repository, so the trust anchor is the owner's account.

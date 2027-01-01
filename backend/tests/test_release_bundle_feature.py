@@ -125,14 +125,15 @@ def test_failed_new_health_rolls_back_current_and_addon(monkeypatch, tmp_path):
     def fail_new_health(*_args, **_kwargs):
         nonlocal calls
         calls += 1
-        raise release_bundle.ReleaseBundleError("unhealthy")
+        if calls == 1:      # 新しい版だけが応答しない。戻した前の版の応答も待つ（2 回め）
+            raise release_bundle.ReleaseBundleError("unhealthy")
 
     monkeypatch.setattr(release_bundle, "_wait_health", fail_new_health)
-    with pytest.raises(release_bundle.ReleaseBundleError, match="unhealthy"):
+    with pytest.raises(release_bundle.ReleaseBundleError, match="^unhealthy$"):
         release_bundle.install("fake-addon", spec())
     root = tmp_path / "data" / "features" / "fake-addon"
     assert (root / "current").resolve() == (root / "versions" / "1.0.0").resolve()
-    assert installed[-1] == "1.0.0" and calls == 1
+    assert installed[-1] == "1.0.0" and calls == 2
 
 
 def test_unsafe_archive_never_changes_current(monkeypatch, tmp_path):
@@ -243,6 +244,7 @@ def test_release_bundle_status_uses_live_service_health(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(registry, "KNOWN_FEATURES", {*registry.KNOWN_FEATURES, "fake-addon"})
     monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _addon_id, **_: {"enabled": True})
+    monkeypatch.setattr(release_bundle.addon_registry, "local_enabled", lambda _addon_id: (True, "entry"))
     monkeypatch.setattr(release_bundle, "health", lambda *_args: (False, "service is stopped"))
     state = registry.status("fake-addon")
     assert state["installed"] is True
@@ -274,6 +276,7 @@ def test_release_bundle_enable_disable_controls_addon_registry(monkeypatch, tmp_
         return addon_status(_addon_id)
 
     monkeypatch.setattr(release_bundle.addon_registry, "status", addon_status)
+    monkeypatch.setattr(release_bundle.addon_registry, "local_enabled", lambda _addon_id: (enabled, "entry"))
     monkeypatch.setattr(release_bundle.addon_registry, "set_enabled", set_enabled)
     assert registry.status("fake-addon")["enabled"] is False
     assert registry.enable("fake-addon")["enabled"] is True

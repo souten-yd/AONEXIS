@@ -68,13 +68,18 @@ def build_unit_content(
     stop_timeout_seconds: int,
     stdout_path: Path,
     stderr_path: Path,
+    restart_seconds: int = 3,
+    start_limit: bool = True,
 ) -> str:
+    """start_limit=False は、続けて落ちても起動し直すのを諦めない指示書（止まっては困る常駐だけ）。"""
     if not exec_argv:
         raise ValueError("実行コマンドが空です")
     if restart_policy not in RESTART_POLICIES:
         raise ValueError(f"不正な再起動ポリシー: {restart_policy}")
     if not 1 <= stop_timeout_seconds <= 600:
         raise ValueError("停止タイムアウトは 1〜600 秒で指定してください")
+    if not 1 <= restart_seconds <= 600:
+        raise ValueError("起動し直すまでの間隔は 1〜600 秒で指定してください")
     exec_path = Path(exec_argv[0])
     if not exec_path.is_absolute():
         raise ValueError("実行ファイルは絶対パスで指定してください")
@@ -83,9 +88,8 @@ def build_unit_content(
         "[Unit]",
         f"Description=Control Deck: {_sanitize_description(name)}",
         "After=network-online.target",
-        # 再起動ループ検出: 60 秒に 5 回失敗で起動を止める
-        "StartLimitIntervalSec=60",
-        "StartLimitBurst=5",
+        # 再起動ループ検出: 60 秒に 5 回失敗で起動を止める。0 は数えない（systemd の決まり）
+        *(("StartLimitIntervalSec=60", "StartLimitBurst=5") if start_limit else ("StartLimitIntervalSec=0",)),
         "",
         "[Service]",
         "Type=exec",
@@ -105,7 +109,7 @@ def build_unit_content(
     lines += [
         "ExecStart=" + " ".join(_escape_exec_arg(a) for a in exec_argv),
         f"Restart={restart_policy}",
-        "RestartSec=3",
+        f"RestartSec={restart_seconds}",
         f"TimeoutStopSec={stop_timeout_seconds}",
         "KillSignal=SIGTERM",
         f"StandardOutput=append:{stdout_path}",
@@ -133,6 +137,14 @@ def write_unit(unit_name: str, content: str) -> Path:
     path.write_text(content, encoding="utf-8")
     _systemctl("daemon-reload")
     return path
+
+
+def read_unit(unit_name: str) -> str:
+    """書いてある指示書の中身。無ければ空。"""
+    try:
+        return (user_unit_dir() / unit_name).read_text(encoding="utf-8")
+    except OSError:
+        return ""
 
 
 def remove_unit(unit_name: str) -> None:
@@ -179,7 +191,7 @@ def query_status(unit_name: str, *, user_scope: bool = True) -> dict:
         user_scope,
         "show",
         unit_name,
-        "--property=ActiveState,SubState,MainPID,ExecMainStatus,NRestarts,LoadState,UnitFileState",
+        "--property=ActiveState,SubState,MainPID,ExecMainStatus,NRestarts,LoadState,UnitFileState,WorkingDirectory",
     )
     props: dict[str, str] = {}
     for line in r.stdout.splitlines():
@@ -229,6 +241,8 @@ def query_status(unit_name: str, *, user_scope: bool = True) -> dict:
         "exit_code": int(props.get("ExecMainStatus") or 0),
         "restart_count": int(props.get("NRestarts") or 0),
         "enabled": props.get("UnitFileState", "") == "enabled",
+        # OS に登録されている作業フォルダ（systemd の先頭の印 - ! ~ は外す）。動いている版を見分けるのに使う
+        "working_directory": props.get("WorkingDirectory", "").lstrip("-!~"),
         "started_at": started_at,
         "uptime_seconds": uptime_seconds,
     }

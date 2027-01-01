@@ -46,6 +46,7 @@ _SHA256 = re.compile(r"[0-9a-f]{64}")
 _loop: asyncio.AbstractEventLoop | None = None
 _tasks: dict[str, asyncio.Task] = {}
 _wake: dict[str, asyncio.Event] = {}
+_pressed: dict[str, int] = {}                   # 操作の結果を画面へ出した回数。それより前に頼んだ様子は古いので、後から届いても重ねない
 _live: dict[str, dict[str, Any]] = {}          # 画面に出す途中の段（said・done・total）と、つながらない理由（lost・tries）
 
 
@@ -201,11 +202,12 @@ async def _begin(team_id: str, node: dict) -> None:
             reason = str(offered.get("closed_reason" if team.get("local_only") else "reason") or "")
             if reason:
                 raise RemoteError("team_not_ready", f"{link.name}: {reason}", 409)
+        pressed = _pressed.get(team_id, 0)
         answer = await _ask(link, team)
         await asyncio.to_thread(_set, team_id, team=remote.opaque(answer.get("team")), step="running")
         if (await asyncio.to_thread(_read, team_id) or {"remote": {}})["remote"].get("stop"):
             await link.patiently("POST", f"/teams/{answer['team']}/tool", json=_call("control", {"action": "stop"}))
-        await _take(team_id, link, answer)
+        await _take(team_id, link, answer, pressed)
 
 
 async def _ask(link: Link, team: dict[str, Any]) -> dict[str, Any]:
@@ -334,10 +336,11 @@ async def _follow(team_id: str, link: Link) -> None:
     while (team := await asyncio.to_thread(_read, team_id)) is not None:
         row = team["remote"]
         wait = 0 if _live.get(team_id, {}).get("lost") else WAIT_S          # 切れた後は、変わるのを待たずに聞く（戻ったのに「つながりません」を出し続けない）
+        pressed = _pressed.get(team_id, 0)
         state = await link.call("GET", f"/teams/{row['team']}", params={"after": str(row.get("revision") or ""), "wait": wait}, timeout=remote.WATCH_TIMEOUT)
         for key in ("lost", "tries"):
             _live.get(team_id, {}).pop(key, None)
-        await _take(team_id, link, state)
+        await _take(team_id, link, state, pressed)
         team = await asyncio.to_thread(_read, team_id)
         if team is not None and team["remote"].get("closing") and _settled({**team, "remote": {**team["remote"], "closing": False}}):
             await link.call("POST", f"/teams/{team['remote']['team']}/received")
@@ -348,7 +351,7 @@ async def _follow(team_id: str, link: Link) -> None:
         await asyncio.sleep(GAP_S)
 
 
-async def _take(team_id: str, link: Link, state: dict[str, Any]) -> None:
+async def _take(team_id: str, link: Link, state: dict[str, Any], pressed: int) -> None:
     """相手の様子を 1 回分受け取る。変更と成果物を先に受け取り、そろってから画面の記録を進める。"""
     team = await asyncio.to_thread(_read, team_id)
     if team is None or not isinstance(state.get("state"), dict):
@@ -357,7 +360,7 @@ async def _take(team_id: str, link: Link, state: dict[str, Any]) -> None:
     if head and head not in (team["git"]["base_commit"], team["git"].get("head"), team["remote"].get("refused")):
         await _receive_branch(team_id, link, team, head)
     await _receive_outputs(team_id, link, team, state.get("outputs"))
-    events = await asyncio.to_thread(_adopt, team_id, state, head)
+    events = await asyncio.to_thread(_adopt, team_id, state, head, pressed)
     if events:
         await asyncio.to_thread(team_runner._notify, events)  # noqa: SLF001
 
@@ -445,11 +448,18 @@ def _place(part: Path, path: Path) -> None:
     shutil.move(part, path)
 
 
-def _adopt(team_id: str, state: dict[str, Any], head: str) -> list[dict[str, Any]]:
-    """写しを板へ重ねる。利用者へ知らせること（質問・完了・停止）を返す。"""
+def _adopt(team_id: str, state: dict[str, Any], head: str, pressed: int | None = None) -> list[dict[str, Any]]:
+    """写しを板へ重ねる。利用者へ知らせること（質問・完了・停止）を返す。
+
+    pressed は、見張りがこの様子を頼んだときの _pressed。その後に操作の結果（None で呼ぶ）を出していたら、古いので重ねない
+    （止めたのに、行き違いで届いた様子で「実行中」へ戻さない。版は空にしてあるので、見張りはすぐ聞き直す）。"""
     events: list[dict[str, Any]] = []
 
     def save(t: dict[str, Any]) -> None:
+        if pressed is None:
+            _pressed[team_id] = _pressed.get(team_id, 0) + 1
+        elif pressed != _pressed.get(team_id, 0):
+            return
         asked = {q.get("id") for q in t.get("questions") or []}
         was, finished = (t.get("leader_run") or {}).get("status"), (t.get("result") or {}).get("finished_at")
         team_copy.adopt(t, state["state"], theirs=t["remote"]["team"])
@@ -648,5 +658,5 @@ def before_delete(team: dict[str, Any]) -> None:
 def reset_for_tests() -> None:
     global _loop
     _loop = None
-    for registry in (_tasks, _wake, _live):
+    for registry in (_tasks, _wake, _live, _pressed):
         registry.clear()

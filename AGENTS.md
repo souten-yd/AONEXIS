@@ -89,6 +89,7 @@ scripts/ 配下は deck.sh への互換ラッパーのみ。新しい運用操�
 - **区分を見せる**: コミットと PR の題の頭に `[共通]`・`[Linux]`・`[Mac]` を付ける（またがるものは並べる）。PR の本文に `./deck.sh os-scope` の出力を貼る。区分は場所で決まる（規則 `config/os-scope.json`。OS 専用のファイルを足したらここへも足す）。「共通のコードに OS 固有の語」と出たら、窓口へ移せないかを見る。
 - **リリースは 1 つの版で両方**: 同じコミット・同じタグ（`ControlDeck_vX.Y`）を Linux と Mac の版とする。OS ごとに別のタグや版の番号を作らない（本体の更新は最新の正式 Release を見るので、片方だけの版があるともう片方へ誤って届く）。ノートは「## 共通」「## Linux」「## Mac」の 3 節を必ず持ち、変更の無い OS も「変更なし」と書く。
 - **両方の実機で確かめる**: Linux と Mac の節に「- 検証: …」を書く。共通の変更は両方の OS に効くので、両方で試験と起動を確かめる。片方で確かめていない版は Release しない。
+- **Mac の常駐（launchd）の試験は、出す前に隔離の外で流す**: `backend/tests/test_launchd_units.py` の本物の launchd を使う試験は、launchd へ登録できない隔離（sandbox）の中では理由を出して skip する。skip は合格ではないので、`platforms/launchd_units.py`・`features/release_bundle.py` の常駐まわりを変えたら、登録できる所（隔離の外）でこのファイルを流し、skip が 0 であることを確かめる（試験用の置き場と名前だけを使い、既存の常駐には触れない）。
 - **関門**: Release の前に `./deck.sh os-scope --base <前の Release のタグ> --notes <ノート>`。不合格なら Release しない。
 - **Mac の準備の間だけの扱い**: Mac の導入の仕組み（`deploy/macos/install.sh`）ができるまでは、Mac の節に「準備中」と書いて Linux を Release してよい。できた時点で、この扱いは自動で終わる（関門が「準備中」を断る）。
 

@@ -166,3 +166,39 @@ def test_effective_event_stream_ends_quickly_after_disconnect_without_parking_a_
     started = time.monotonic()
     events = asyncio.run(drain())
     assert len(events) == 1 and time.monotonic() - started < 2.0
+
+
+def test_disable_and_delete_also_settle_the_resident_service(addon_api, monkeypatch):
+    """目的: 「拡張機能」の面と Add-on 自身の画面の無効化（POST /addons/<id>/disable）・削除（DELETE /addons/<id>）・有効化が、
+    止まっては困る常駐を合わせる 1 か所（features.registry の withdraw_addon・remove_addon・addon_enabled）を通ること。
+    常駐を止められなかったら、成功と返さず 409 で理由を伝えること。
+    根拠: 2027-01-01 別の組の評価。この 2 つの口は登録だけを変え、常駐は動いたまま・ログイン時の起動にも残ったままだった。
+    評価: 1 か所の関数を差し替えて、呼ばれた順と、登録が実際に変わったことを見る（常駐そのものの動きは test_feature_keep_running.py）。"""
+    from app.features import registry as features
+    from app.features import release_bundle
+
+    client, registry = addon_api
+    assert client.post("/api/v1/addons", json=addon_manifest(), headers=CSRF_HEADERS).status_code == 201
+    seen: list[tuple] = []
+    stops = [True]
+
+    def withdraw(addon_id, change):
+        result = change()
+        seen.append(("withdraw", addon_id, registry.status(addon_id)["enabled"]))
+        if not stops[0]:
+            raise release_bundle.ReleaseBundleError("feature service failed to stop: busy")
+        return result
+
+    monkeypatch.setattr(features, "withdraw_addon", withdraw)
+    monkeypatch.setattr(features, "addon_enabled", lambda addon_id, before: seen.append(("enabled", addon_id, before)))
+    assert client.post("/api/v1/addons/fake-addon/enable", headers=CSRF_HEADERS).status_code == 200
+    assert client.post("/api/v1/addons/fake-addon/disable", headers=CSRF_HEADERS).status_code == 200
+    assert seen == [("enabled", "fake-addon", False), ("withdraw", "fake-addon", False)]
+    assert client.post("/api/v1/addons/fake-addon/enable", headers=CSRF_HEADERS).status_code == 200
+    stops[0] = False
+    refused = client.post("/api/v1/addons/fake-addon/disable", headers=CSRF_HEADERS)
+    assert refused.status_code == 409 and "常駐を止められませんでした" in refused.json()["detail"]
+    removed: list[str] = []
+    monkeypatch.setattr(features, "remove_addon", lambda addon_id: removed.append(addon_id) or registry.uninstall(addon_id))
+    assert client.delete("/api/v1/addons/fake-addon", headers=CSRF_HEADERS).status_code == 200
+    assert removed == ["fake-addon"]

@@ -1,9 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { api } from "../api/client";
 import { addonLabel, useEffectiveAddons, type AddonHealthAction } from "../api/addons";
 import { PageHeader } from "../components/PageHeader";
+import { ConfirmDialog } from "../components/ui";
+import { STILL_ENABLED, residentStopConfirm, useResidentAddons } from "../features/addons/resident";
 import { IconGrid } from "../components/icons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
 import { BorrowedScreenView } from "../features/addons/BorrowedAddons";
@@ -23,13 +25,21 @@ export default function AddonHostPage() {
   const contributions = useMemo(() => Object.entries(data?.contributions ?? {}).flatMap(([kind, values]) =>
     values.filter((value) => value.addon_id === addonId).map((value) => ({ kind, ...value }))), [addonId, data]);
 
-  const runAction = async (action: AddonHealthAction | null | undefined) => {
+  const residents = useResidentAddons(can("settings.manage"));
+  const [stopping, setStopping] = useState<AddonHealthAction | null>(null);
+  const runAction = async (action: AddonHealthAction | null | undefined, confirmed = false) => {
     if (!action) return;
     if (action.kind === "open_route" && action.route) return navigate(action.route);
     if (action.kind === "open_logs") return navigate("/logs");
     if (action.kind === "documentation") return navigate(`/settings?extension=${encodeURIComponent(addonId)}`);
     if (action.kind === "disable" && can("settings.manage")) {
-      await api(`/addons/${addonId}/disable`, { method: "POST" });
+      // 止まっては困る常駐を持つ物は、1 回押しただけで止めない（「機能」「拡張機能」の面と同じ確かめ）
+      if (!confirmed && residents.has(addonId) && !addon?.machine) return setStopping(action);
+      const left = await api<{ enabled?: boolean }>(`/addons/${addonId}/disable`, { method: "POST" });
+      if (left?.enabled) {
+        await queryClient.invalidateQueries({ queryKey: ["addons-effective"] });
+        return show(STILL_ENABLED, "error");
+      }
     } else if (action.kind === "retry" && can("settings.manage")) {
       await api(`/addons/${addonId}/recheck`, { method: "POST" });
     } else {
@@ -52,6 +62,8 @@ export default function AddonHostPage() {
   const requested = search.get("command") || search.get("action");
   return (
     <div className="ah-status mx-auto max-w-4xl space-y-5 p-4 md:p-6" data-testid="addon-status">
+      {stopping && <ConfirmDialog {...residentStopConfirm(addon.name)}
+        onConfirm={() => { const action = stopping; setStopping(null); void runAction(action, true); }} onClose={() => setStopping(null)} />}
       <PageHeader title={addon.name} description="AONEXISが描画する拡張機能の状態ページ" />
       <section className="ah-main rounded-2xl border border-zinc-200 bg-white p-5 dark:border-zinc-800 dark:bg-zinc-900">
         <div className="flex items-start gap-3">

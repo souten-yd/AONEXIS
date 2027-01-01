@@ -101,22 +101,86 @@ def _state_path() -> Path:
     return _root() / STATE_NAME
 
 
-def _read_state() -> dict[str, dict[str, Any]]:
+def _load_raw() -> tuple[str, dict[str, Any]]:
+    """登録の状態のファイルを 1 回読む。読んだ結果: "ok" / "no-file"（まだ無い＝何も登録が無い）/ "unreadable"。
+
+    unreadable は、一時的な OSError・壊れている・安全でない持ち主や権限。そのときの中身は空。"""
     path = _state_path()
     try:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_size > MAX_MANIFEST_BYTES:
-            return {}
+            return "unreadable", {}
         value = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(value, dict):
-            return {}
-        return {key: item for key, item in value.items() if isinstance(key, str) and isinstance(item, dict)}
-    except (FileNotFoundError, OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}
+            return "unreadable", {}
+        return "ok", value
+    except FileNotFoundError:
+        return "no-file", {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return "unreadable", {}
+
+
+def _load_state() -> tuple[str, dict[str, dict[str, Any]]]:
+    """登録の状態（形の合う項目だけ）と、読んだ結果（_load_raw と同じ）。"""
+    found, value = _load_raw()
+    return found, {key: item for key, item in value.items() if isinstance(key, str) and isinstance(item, dict)}
+
+
+def _read_state() -> dict[str, dict[str, Any]]:
+    return _load_state()[1]
+
+
+UNREADABLE_STATE = ("拡張機能の登録の状態を読めないため、書き換えません（ほかの拡張機能の登録を消さないため）。"
+                    f"{STATE_NAME} を直してからやり直してください")
+
+
+def _state_to_change() -> dict[str, dict[str, Any]]:
+    """書き換えるために読む。読めなければ、空の状態を元にせず失敗にする（ほかの Add-on の登録を消さないため）。"""
+    found, state = _load_state()
+    if found == "unreadable":
+        raise AddonRegistryError(UNREADABLE_STATE)
+    return state
 
 
 def _write_state(value: dict[str, dict[str, Any]]) -> None:
+    # 読めなかった時の空の状態を元に書くと、ほかの Add-on の登録（有効・許可・借り先）をまとめて消してしまう
+    if _load_state()[0] == "unreadable":
+        raise AddonRegistryError(UNREADABLE_STATE)
     _atomic_json(_state_path(), value)
+
+
+def local_enabled(addon_id: str) -> tuple[bool | None, str]:
+    """この機械に入れた方が有効かを、登録の状態から直に 1 回だけ読む（フォルダや manifest は通さない）。
+
+    答えは (有効か, 根拠)。根拠は "entry"（項目があった）/ "no-entry"（読めた上で、項目が無い）/ "no-file"（状態のファイルがまだ無い）/
+    "unreadable"。有効かが None なのは、分からないとき（読めない・項目の型が違う）。無効と言うのは、読めて、そう書いてある・または項目が無いときだけ。
+    借りている間は、この機械に入れた方の設定（local）を見る。"""
+    with _LOCK:
+        found, state = _load_raw()
+    if found != "ok":
+        return (None, found) if found == "unreadable" else (False, found)
+    if addon_id not in state:
+        return False, "no-entry"
+    whole = state[addon_id]
+    if not isinstance(whole, dict):
+        return None, "entry"
+    stored = whole.get("local") if whole.get("machine") else whole
+    if stored is None:              # 借りているだけで、この機械に入れた方は無い
+        return False, "no-entry"
+    if not isinstance(stored, dict) or not isinstance(stored.get("enabled", False), bool):
+        return None, "entry"
+    return stored.get("enabled", False), "entry"
+
+
+def local_present(addon_id: str) -> bool:
+    """この機械に入れた Add-on の manifest が残っているか（削除すると消える）。見られないときは、残っているとみなす。"""
+    try:
+        os.lstat(_addon_dir(addon_id) / MANIFEST_NAME)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError:
+        return True
+    return True
 
 
 # manifest の読み込み結果。health の poll が数秒おきに全 Add-on を読み直すため、
@@ -214,8 +278,8 @@ def install(parsed: ParsedManifest) -> dict[str, Any]:
     manifest = parsed.manifest
     with _LOCK:
         directory = _prepared_dir(manifest.id)
+        state = _state_to_change()
         _atomic_json(directory / MANIFEST_NAME, manifest.model_dump(mode="json"))
-        state = _read_state()
         _path, current = _source(directory, state.get(manifest.id, {}), True)
         declared = {item.key for item in manifest.delegations}
         _store(state, manifest.id, {
@@ -229,9 +293,7 @@ def install(parsed: ParsedManifest) -> dict[str, Any]:
                 item for item in current.get("approved_delegations", []) if item in declared
             ],
         }, True)
-        _write_state(state)
-        if not state[manifest.id].get("machine"):
-            _disable_pending.discard(manifest.id)
+        _write_state(state)      # 途中の無効化（_disable_pending）は消さない。更新は、人の無効化を取り消さない
         _bump_revision()
         return status(manifest.id)
 
@@ -257,9 +319,9 @@ def borrow(parsed: ParsedManifest, machine: str, schemas: dict[str, dict[str, An
     manifest = parsed.manifest
     with _LOCK:
         directory = _prepared_dir(manifest.id)
+        state = _state_to_change()
         _atomic_json(directory / BORROWED_SCHEMAS_NAME, schemas)
         _atomic_json(directory / BORROWED_NAME, manifest.model_dump(mode="json"))
-        state = _read_state()
         stored = state.get(manifest.id, {})
         moved = stored.get("machine") != machine
         local = stored.get("local") if stored.get("machine") else stored
@@ -285,7 +347,7 @@ def return_home(addon_id: str) -> dict[str, Any]:
     """借りるのをやめる。この機械に入れた物があればその設定へ戻し、無ければ登録ごと消す。"""
     with _LOCK:
         directory = _addon_dir(addon_id)
-        state = _read_state()
+        state = _state_to_change()
         stored = state.get(addon_id, {})
         if not stored.get("machine"):
             raise AddonRegistryError("借りている拡張機能ではありません")
@@ -457,7 +519,7 @@ def set_enabled(
     """有効・無効を切り替える。local なら、借りている間も、この機械に入れた方だけを変える。"""
     with _LOCK:
         current = status(addon_id, local=local)
-        state = _read_state()
+        state = _state_to_change()
         active = not (local and state.get(addon_id, {}).get("machine"))
         if current["state"] == "incompatible":
             if enabled:
@@ -507,7 +569,7 @@ def set_approved_delegations(addon_id: str, keys: list[str]) -> dict[str, Any]:
         current = status(addon_id)
         if current["state"] == "incompatible":
             raise AddonRegistryError("互換性のない拡張機能の委譲は変更できません")
-        state = _read_state()
+        state = _state_to_change()
         manifest = _load_path(_source(_addon_dir(addon_id), state.get(addon_id, {}), False)[0]).manifest
         approved = _validated_delegation_keys(manifest, keys)
         entry = dict(state.get(addon_id, {}))
@@ -568,6 +630,7 @@ def complete_disable(addon_id: str) -> dict[str, Any]:
     """Finish a pending disable, unless a concurrent enable canceled it."""
     with _LOCK:
         if addon_id not in _disable_pending:
+            _state_to_change()      # 読めないときの「無効」を、無効にできた証拠にしない
             return status(addon_id)
         return set_enabled(addon_id, False)
 
@@ -579,7 +642,7 @@ def uninstall(addon_id: str, *, local: bool = False) -> dict[str, Any]:
         directory = _addon_dir(addon_id)
         if directory.is_symlink() or not directory.is_dir() or not directory.is_relative_to(_root()):
             raise AddonRegistryError("削除対象がaddon管理directory外です")
-        state = _read_state()
+        state = _state_to_change()      # 書き換えられないなら、フォルダを消す前に失敗にする
         if local and state.get(addon_id, {}).get("machine"):
             (directory / MANIFEST_NAME).unlink(missing_ok=True)
             state[addon_id].pop("local", None)
