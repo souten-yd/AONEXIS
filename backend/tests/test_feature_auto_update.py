@@ -69,6 +69,8 @@ def test_updates_only_managed_healthy_features_and_keeps_going(monkeypatch, env)
         {"id": "llama-cpp", "name": "llama.cpp", "kind": "gpu-runtime", "installed": True, "managed": True, "version": "b1"},
         {"id": "strata", "name": "Strata", "kind": "gpu-runtime", "installed": True, "managed": True, "version": "v1"},
         {"id": "plugin", "name": "拡張", "kind": "npm", "installed": True, "managed": True, "version": "2.0"},
+        # 止まっては困る常駐（非公開の目録の印）は、更新で止まる時を人が選ぶ。自動では取りに行かない（2027-01-01）
+        {"id": "resident", "name": "常駐", "kind": "release-bundle", "installed": True, "managed": True, "version": "1.0", "keep_running": True},
     ]
     monkeypatch.setattr(registry, "list_features", lambda: [dict(i) for i in items])
     called: list[str] = []

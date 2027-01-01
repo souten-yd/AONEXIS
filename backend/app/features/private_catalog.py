@@ -59,6 +59,8 @@ class Entry(BaseModel):
     publisher_keys: list[str] = Field(min_length=1, max_length=4)
     # 配布物のある構成。無い目録は今までどおり Linux 用だけとみなす
     platforms: list[Literal["linux-x86_64", "macos-arm64"]] = Field(default=["linux-x86_64"], min_length=1, max_length=2)
+    # 止まっては困る常駐。どの終わり方でも起こし直し、ログインのときに OS が直接起こし、毎日の自動更新から外す
+    keep_running: bool = False
 
     def spec(self, repo: str) -> dict[str, Any]:
         return {
@@ -68,6 +70,7 @@ class Entry(BaseModel):
             "platforms": list(self.platforms),
             "max_download_bytes": 536870912, "max_expanded_bytes": 1073741824,
             "smoke_timeout_sec": 120, "provision_timeout_sec": 600, "retain_versions": 2, "preview": False,
+            **({"keep_running": True} if self.keep_running else {}),      # 印の無い物の写しは、今までと同じ中身のまま
         }
 
 

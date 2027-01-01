@@ -1042,6 +1042,8 @@ interface AddonState {
   components?: PlaywrightComponent[];
   /** 固定している版（RustXNG）。空なら固定していない。 */
   pinned?: string;
+  /** 止まっては困る常駐（非公開の目録の印）。毎日の自動更新から外れ、更新は押したときだけ。 */
+  keep_running?: boolean;
   /** RustXNG の設定（検索の窓口・検索サイトの結果の画面も読むか）。 */
   rustxng?: RustxngState;
   /** ニュースの画像生成: 精度の段（小・中・大）ごとのモデルの導入状況。 */
@@ -1998,6 +2000,7 @@ function AddonsSection() {
                             </ul>
                           )}
                           {addon.pinned && <p className="text-[11px] text-zinc-500">版は {addon.pinned} に固定し、SHA-256 が合う物だけを入れます。自動の更新では取りに行きません。</p>}
+                          {addon.keep_running && <p className="text-[11px] text-zinc-500" data-feature-keep-running>止まっては困る常駐なので、毎日の自動更新では更新しません（更新の間は止まります）。更新は「更新」を押したときだけ行います。</p>}
                           <div className="flex flex-wrap gap-1.5">
                             {/* 音声エンジン（Supertonic 3）は上流が開発終了。更新は無く、保管庫の版を使う */}
                             {addon.kind === "speech-engine" && !addon.host_note && (

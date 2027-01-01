@@ -37,6 +37,32 @@ def test_log_rotation_copytruncate(tmp_path):
     assert gzip.open(tmp_path / "stdout.log.3.gz", "rb").read() == b"C" * 1000
 
 
+def test_feature_service_logs_are_rotated_too(tmp_path, monkeypatch):
+    """目的: オプション機能の常駐の出力（features/<id>/logs/service.log）も、アプリの出力と同じ上限で切ること。
+    根拠: 2027-01-01 の調べ。常駐は動き続け、出力は追記だけで、どこも切っていなかった。対象: maintenance.service._rotate_app_logs。
+    評価: 上限を超えた物だけが gz へ移って空になり、古い世代は保存の日数で消える。ほかのファイルには触れない。"""
+    import os
+    import time
+
+    from app.maintenance import service
+
+    monkeypatch.setattr(service, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(service, "get_config", lambda: type("C", (), {"logs": type("L", (), {"rotate_size_mb": 1, "rotate_generations": 3, "retention_days": 7})()})())
+    big, small, app = (tmp_path / "features" / "big" / "logs" / "service.log", tmp_path / "features" / "small" / "logs" / "service.log",
+                       tmp_path / "logs" / "7" / "stdout.log")
+    for path, size in ((big, 2 * 1024 * 1024), (small, 10), (app, 2 * 1024 * 1024)):
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"A" * size)
+    other = big.parent.parent / "private-catalog.json"
+    other.write_bytes(b"B" * (2 * 1024 * 1024))
+    old = small.with_name("service.log.1.gz")
+    old.write_bytes(b"x")
+    os.utime(old, (time.time() - 8 * 86400,) * 2)
+    assert service._rotate_app_logs() == {"rotated": 2, "expired_removed": 1}
+    assert big.stat().st_size == 0 and gzip.open(big.with_name("service.log.1.gz"), "rb").read() == b"A" * (2 * 1024 * 1024)
+    assert small.stat().st_size == 10 and other.stat().st_size == 2 * 1024 * 1024 and not old.exists()
+
+
 def test_session_and_audit_purge(client):
     from app.database import SessionLocal
     from app.maintenance.service import _purge_audit_logs, _purge_sessions

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import contextlib
 import hashlib
 import json
 import os
@@ -530,7 +531,14 @@ def _runtime_environment(feature_id: str, version_root: Path) -> dict[str, str]:
     }
 
 
-def _write_service(feature_id: str, version_root: Path, package: PackageManifest, entrypoint: Path) -> None:
+def kept(spec: dict[str, Any]) -> bool:
+    """止まっては困る常駐か（非公開の目録の keep_running）。"""
+    return spec.get("keep_running") is True
+
+
+def _write_service(
+    feature_id: str, version_root: Path, package: PackageManifest, entrypoint: Path, *, keep: bool = False,
+) -> None:
     root = _feature_root(feature_id)
     logs = _managed_directory(root, "logs")
     content = systemd.build_unit_content(
@@ -538,12 +546,41 @@ def _write_service(feature_id: str, version_root: Path, package: PackageManifest
         exec_argv=[str(entrypoint), *package.service_args],
         working_directory=str(version_root),
         environment=_runtime_environment(feature_id, version_root),
-        restart_policy="on-failure",
+        restart_policy="always" if keep else "on-failure",
         stop_timeout_seconds=30,
         stdout_path=logs / "service.log",
         stderr_path=logs / "service.log",
+        # 止まっては困る常駐: どの終わり方でも 1 秒後に起こし直し、回数で諦めない
+        **({"restart_seconds": 1, "start_limit": False} if keep else {}),
     )
     systemd.write_unit(_unit_name(feature_id), content)
+
+
+def _autostart(feature_id: str, keep: bool) -> None:
+    """止まっては困る常駐だけ、ログインのときに OS が直接起こす（AONEXIS が起きていなくても）。
+
+    起動した後に呼ぶ（Mac は、登録した物と同じ中身を自動起動に置く）。印が外れた物・止めた物の登録は消す。
+    印の無い物は登録したことが無いので、何も変えない。
+    """
+    unit = _unit_name(feature_id)
+    if keep or systemd.query_status(unit).get("enabled"):
+        systemd.set_enabled(unit, keep)
+    if keep and not systemd.query_status(unit).get("enabled"):      # 登録の失敗は黙って通さない（ログインの後、起きないまま気づけない）
+        raise ReleaseBundleError("feature service could not be registered to start at login")
+
+
+def stand_down(feature_id: str, spec: dict[str, Any]) -> None:
+    """無効にした「止まっては困る常駐」を止め、自動起動の登録も消す。印の無い物は今までどおり触れない。
+
+    印が目録から外れた後でも、強く動かしている間（自動起動の登録がある間）は同じに止める。
+    """
+    unit = _unit_name(feature_id)
+    if not (kept(spec) or systemd.query_status(unit).get("enabled")):
+        return
+    systemd.set_enabled(unit, False)       # 先に消す。止めるのに失敗しても、次のログインで起きない
+    ok, error = systemd.stop(unit)
+    if not ok:
+        raise ReleaseBundleError(f"feature service failed to stop: {error[:200]}")
 
 
 def _wait_health(url: str, timeout: float = 30.0) -> None:
@@ -586,10 +623,11 @@ def ensure_running(feature_id: str, spec: dict[str, Any]) -> None:
     state = systemd.query_status(unit)
     if state["status"] not in {"RUNNING", "STARTING", "RESTARTING"}:
         # A missing unit can be rebuilt entirely from the validated installed bundle.
-        _write_service(feature_id, root, package, entrypoint)
+        _write_service(feature_id, root, package, entrypoint, keep=kept(spec))
         ok, error = systemd.start(unit)
         if not ok:
             raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
+        _autostart(feature_id, kept(spec))
     _wait_health(str(package.health_url))
 
 
@@ -670,20 +708,26 @@ def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
     package, entrypoint, addon_path = _load_package(destination, feature_id, version, spec)
     try:
         _atomic_current(root, destination)
-        _write_service(feature_id, destination, package, entrypoint)
+        _write_service(feature_id, destination, package, entrypoint, keep=kept(spec))
         ok, error = systemd.restart(_unit_name(feature_id))
         if not ok:
             raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
+        _autostart(feature_id, kept(spec))
         _wait_health(str(package.health_url))
         parsed = load_manifest_file(addon_path)
         addon_registry.install(parsed)
     except Exception:
         systemd.stop(_unit_name(feature_id))
+        _autostart(feature_id, False)          # 入らなかった版を、ログインのときに起こさない
         _atomic_current(root, old_target)
         if old_target is not None:
             old_package, old_entrypoint, old_addon = _load_package(old_target, feature_id, old_target.name, spec)
-            _write_service(feature_id, old_target, old_package, old_entrypoint)
-            systemd.restart(_unit_name(feature_id))
+            # 前の版も、同じ強さで起こす
+            _write_service(feature_id, old_target, old_package, old_entrypoint, keep=kept(spec))
+            ok, _error = systemd.restart(_unit_name(feature_id))
+            if ok and kept(spec):
+                with contextlib.suppress(ReleaseBundleError):      # 伝えるのは、元の失敗
+                    _autostart(feature_id, True)
             addon_registry.install(load_manifest_file(old_addon))
         raise
     keep = max(1, int(spec.get("retain_versions", 2)))

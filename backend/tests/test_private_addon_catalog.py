@@ -99,6 +99,34 @@ def test_a_public_id_cannot_be_replaced(gh):
     assert "private_repo" not in registry.FEATURES["media-forge"]
 
 
+def test_the_keep_running_mark_comes_from_the_catalog_only(gh, tmp_path):
+    """目的: 「止まっては困る常駐」の印（keep_running）は非公開の目録だけが付け、導入時の写しに残り、gh が無くても効くこと。
+    印の無い目録から作る物は、前と同じ中身であること。束の中の manifest からは付けられないこと。
+    根拠: 2027-01-01 利用者の依頼（印は目録に 1 つ・既定は無し）。対象: private_catalog.Entry・remember・installed、release_bundle.PackageManifest。
+    評価: 印の無い目録の結果を、変える前の全部の項目と比べる。印のある目録は、写しを読み直した結果で見る。"""
+    assert pc.Entry.model_validate(ENTRY).spec(REPO) == {
+        "name": "Hidden", "kind": "release-bundle", "route_gated": True, "summary": "非公開の試験用", "private_repo": REPO,
+        "artifact_name": "hidden-{version}-{platform}-{arch}.tar.gz", "addon_id": "hidden-deck", "allowed_host_capabilities": ["theme.read"],
+        "publisher_keys": ["a2V5"], "platforms": ["linux-x86_64"], "max_download_bytes": 536870912, "max_expanded_bytes": 1073741824,
+        "smoke_timeout_sec": 120, "provision_timeout_sec": 600, "retain_versions": 2, "preview": False}
+    assert "keep_running" not in pc.Entry.model_validate({**ENTRY, "keep_running": False}).spec(REPO)
+    gh.entry = {**ENTRY, "keep_running": True}
+    registry.sync_private()
+    assert release_bundle.kept(registry.FEATURES["hidden-deck"])
+    root = tmp_path / "features" / "hidden-deck"
+    (root / "versions" / "1.0.0").mkdir(parents=True)
+    (root / "current").symlink_to(root / "versions" / "1.0.0")
+    pc.remember("hidden-deck", registry.FEATURES["hidden-deck"])
+    gh.token = ""
+    registry.FEATURES.pop("hidden-deck")
+    registry.sync_private(look=False)               # 起動時の復旧と同じ。gh も通信も使わない
+    assert release_bundle.kept(registry.FEATURES["hidden-deck"])
+    with pytest.raises(ValueError):
+        release_bundle.PackageManifest.model_validate({
+            "schema_version": 1, "feature_id": "hidden-deck", "version": "1.0.0", "platform": "linux", "architecture": "x86_64",
+            "entrypoint": "run.sh", "addon_manifest": "addon.json", "health_url": "http://127.0.0.1:9/health", "keep_running": True})
+
+
 def test_an_installed_one_stays_after_logging_out(gh, tmp_path):
     registry.sync_private()
     root = tmp_path / "features" / "hidden-deck"

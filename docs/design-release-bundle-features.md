@@ -58,6 +58,21 @@ endpoint answers 404. This repository is public, so it never names one.
   reason text and is neither installed, updated nor started. The unit file is the
   same on both; `launchd_units.py` runs it on a Mac. A Host older than this rejects
   the key, so update every Host before a catalog uses it.
+- `keep_running` (optional, default false) marks a resident that must not stay
+  down. Only the catalog can set it; the bundle's own manifest cannot. A marked
+  service is restarted after any exit (including exit 0) one second later with
+  no start limit (systemd: `Restart=always`, `RestartSec=1`,
+  `StartLimitIntervalSec=0`; launchd: `KeepAlive`, `ThrottleInterval` 1), is
+  enabled so the OS starts it at login without waiting for the Host, and is left
+  out of the daily automatic update (a person presses Update). Disabling it
+  stops it and removes the login start; removing it does the same. A failed
+  update brings the previous version back with the same strength. The mark is
+  read whenever the service is written (install, update, or starting a stopped
+  one): a mark added or removed later never touches a running service and takes
+  effect at the next such write, while the daily update follows the catalog at
+  once. The copy saved at install keeps the mark, so it works without `gh`. An
+  unmarked entry writes the same unit as before. As with `platforms`, a Host
+  older than this rejects the key, so update every Host before a catalog uses it.
 - Release files are read through `gh`, then pass the same signature, downgrade,
   extraction and rollback checks as public bundles. The publisher key comes from
   the same private repository, so the trust anchor is the owner's account.

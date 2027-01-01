@@ -7,6 +7,9 @@
 """
 from __future__ import annotations
 
+import os
+import plistlib
+import signal
 import subprocess
 import sys
 import time
@@ -43,6 +46,79 @@ def test_unknown_specifiers_are_refused():
 def test_restart_policies(tmp_path, policy, keep):
     data = plist("x", parse(_unit(["/bin/echo"], tmp_path / "l", restart_policy=policy)), tmp_path)
     assert data["KeepAlive"] == keep and data["ProgramArguments"][-1] == "/bin/echo"
+
+
+def test_a_unit_that_never_gives_up_and_the_usual_one(tmp_path):
+    """目的: 諦めない指示書（StartLimitIntervalSec=0）だけを、どの終わり方でも指示書の間隔で起こし直し、回数を数えない形にすること。
+    ふだんの指示書の plist は、前と同じ中身のままであること。
+    根拠: 2027-01-01、止まっては困る常駐が「異常終了のときだけ・60 秒に 5 回まで・10 秒おき」でしか起き直らなかった。
+    対象: systemd.build_unit_content・launchd_units.parse・plist。評価: plist の全部の項目を、変える前の値と比べる。"""
+    usual = plist("x", parse(_unit(["/bin/echo", "a"], tmp_path / "l", environment={"K": "v"})), tmp_path)
+    assert usual == {
+        "Label": "x", "RunAtLoad": True, "ProcessType": "Interactive", "ExitTimeOut": 5,
+        "ProgramArguments": ["/bin/sh", "-c", launchd_units._GUARD, "x", str(tmp_path), "60", "5", str(Path.home()), "", "/bin/echo", "a"],
+        "EnvironmentVariables": {"K": "v"}, "KeepAlive": {"SuccessfulExit": False},
+        "StandardOutPath": str(tmp_path / "l"), "StandardErrorPath": str(tmp_path / "l")}
+    always = plist("x", parse(_unit(["/bin/echo"], tmp_path / "l", restart_policy="always")), tmp_path)
+    assert "ThrottleInterval" not in always, "起動し直すだけの指示書（アプリ）の間隔は、launchd の既定のまま"
+    kept = plist("x", parse(_unit(["/bin/echo", "a"], tmp_path / "l", environment={"K": "v"}, restart_policy="always", restart_seconds=1, start_limit=False)), tmp_path)
+    assert kept == {**usual, "KeepAlive": True, "ThrottleInterval": 1,
+                    "ProgramArguments": [*usual["ProgramArguments"][:5], "0", "0", *usual["ProgramArguments"][7:]]}
+    counted = plist("x", parse(_unit(["/bin/echo"], tmp_path / "l", start_limit=False)), tmp_path)
+    assert counted["ProgramArguments"][6] == "0" and counted["KeepAlive"] == {"SuccessfulExit": False}, "数えない指示書は、異常終了だけでも諦めない"
+    with pytest.raises(ValueError):
+        _unit(["/bin/echo"], tmp_path / "l", restart_seconds=0)
+
+
+def test_the_login_copy_is_what_was_registered(tmp_path, monkeypatch):
+    """目的: launchctl の代わりの命令が、登録のときに plist を書き換える Mac で、自動起動に置く物が、登録した後の物と同じ中身であること。
+    根拠: 2027-01-01 の調べ。登録のときに plist を書き換える命令を使う Mac で、自動起動の置き場へは書き換える前の物が置かれ、
+    ログインのときだけ違う形で起きるはずだった（自動起動を使う常駐はまだ無く、起きてはいない）。
+    対象: launchd_units.Units の start・enable・refresh。評価: 登録（bootstrap）に渡されたファイルを書き換える代わりの命令で、
+    自動起動の写しと見比べる。書き換えない命令では、前と同じく指示書から作り直す。"""
+    loaded: set[str] = set()
+    wrap = [True]
+
+    def fake(*args, **_k):
+        if args[0] == "bootstrap":
+            data = plistlib.loads(Path(args[2]).read_bytes())
+            if wrap[0] and data["ProgramArguments"][0] != "/usr/bin/env":
+                Path(args[2]).write_bytes(plistlib.dumps({**data, "ProgramArguments": ["/usr/bin/env", "BOXED=1", *data["ProgramArguments"]]}))
+            loaded.add(data["Label"])
+        elif args[0] == "bootout":
+            loaded.discard(args[1].split("/")[-1])
+        elif args[0] == "print":
+            return (0, "\tstate = running\n\tpid = 4242\n") if args[1].split("/")[-1] in loaded else (launchd_units.NOT_FOUND, "")
+        return 0, ""
+
+    monkeypatch.setattr(launchd_units, "launchctl", fake)
+    units, name, other = Units(tmp_path / "units", tmp_path / "agents"), "cdapp-feature-sample.service", "cdapp-other.service"
+    units.directory.mkdir()
+
+    def first(path: Path) -> str:
+        return plistlib.loads(path.read_bytes())["ProgramArguments"][0]
+
+    def write(version: str) -> None:
+        (units.directory / name).write_text(_unit(["/bin/sleep", version], tmp_path / "log", restart_policy="always"), encoding="utf-8")
+        units.command("daemon-reload")
+
+    registered, agent = units._state(name) / "launchd.plist", units._agent(name)
+    write("300")
+    assert units.command("start", name)[0] == 0 and units.command("enable", name)[0] == 0
+    assert first(agent) == "/usr/bin/env" and agent.read_bytes() == registered.read_bytes()
+    (units.directory / other).write_text(_unit(["/bin/sleep", "1"], tmp_path / "log"), encoding="utf-8")
+    units.command("daemon-reload")                  # ほかの常駐の指示書が変わっても、書き換える前の形に戻らない
+    assert agent.read_bytes() == registered.read_bytes() and first(agent) == "/usr/bin/env"
+    write("301")                                    # 指示書が変わった。起動し直すまで、自動起動は登録してある物のまま
+    assert first(agent) == "/usr/bin/env" and plistlib.loads(agent.read_bytes())["ProgramArguments"][-1] == "300"
+    assert units.command("restart", name)[0] == 0
+    assert agent.read_bytes() == registered.read_bytes() and plistlib.loads(agent.read_bytes())["ProgramArguments"][-1] == "301"
+    assert units.command("disable", "--now", name)[0] == 0 and not agent.exists()
+    assert units.command("enable", name)[0] == 0 and first(agent) == "/usr/bin/env", "止めてある間に入れても、最後に登録した形"
+    wrap[0] = False                                 # 書き換えない命令（ふつうの Mac）: 前と同じく、指示書から作り直した物を置く
+    assert units.command("restart", name)[0] == 0 and first(agent) == "/bin/sh" and not (units._state(name) / "rewritten").exists()
+    write("302")
+    assert plistlib.loads(agent.read_bytes())["ProgramArguments"][-1] == "302"
 
 
 def test_the_guard_gives_up_after_repeated_starts(tmp_path):
@@ -167,6 +243,47 @@ def test_a_crash_is_reported(tmp_path, monkeypatch):
         units.command("start", name)
         state = _until(units, name, "activating", sub="auto-restart")
         assert state["ExecMainStatus"] == "3"
+    finally:
+        units.stop(name)
+
+
+@mac_only
+def test_a_kept_service_comes_back_for_real(tmp_path, monkeypatch):
+    """目的・根拠: test_a_unit_that_never_gives_up_and_the_usual_one と同じ。対象: 本物の launchd。
+    評価: 強く止める（kill -9）を 6 回続けても、正常終了でも、毎回 1 秒ほどで別の pid で戻る。自動起動の写しを launchd へ直に登録しても同じに動く。
+    止めると戻らず、自動起動の写しも消える。"""
+    monkeypatch.setattr(launchd_units, "_LAUNCHCTL", "/bin/launchctl")
+    units = Units(tmp_path / "units", tmp_path / "agents")
+    units.directory.mkdir()
+    name, log = "cdapp-kept.service", tmp_path / "log"
+    body = 'trap "exit 0" USR1; echo up; while :; do /bin/sleep 0.1; done'
+    (units.directory / name).write_text(_unit(["/bin/sh", "-c", body], log, restart_policy="always", restart_seconds=1, start_limit=False), encoding="utf-8")
+
+    def again(after: str = "0", within: float = 8) -> str:
+        until = time.monotonic() + within
+        while time.monotonic() < until:
+            state = units.show(name)
+            if state["ActiveState"] == "active" and state["MainPID"] != after and log.is_file() and "up" in log.read_text(encoding="utf-8"):
+                return state["MainPID"]
+            time.sleep(0.1)
+        raise AssertionError(units.show(name))
+
+    try:
+        assert units.command("enable", "--now", name)[0] == 0
+        pid = again()
+        for _ in range(6):
+            os.kill(int(pid), signal.SIGKILL)
+            pid = again(pid)
+        log.write_text("", encoding="utf-8")
+        os.kill(int(pid), signal.SIGUSR1)                       # 正常終了（0）
+        pid = again(pid)
+        assert not (units._state(name) / "failed").exists() and units.show(name)["UnitFileState"] == "enabled"
+        assert units.stop(name) == (True, "")                   # ログアウトの代わり。自動起動の写しは残る
+        assert launchd_units.launchctl("bootstrap", units.domain, str(units._agent(name)))[0] == 0      # ログインのときに launchd がすること
+        pid = again(pid)
+        assert units.command("disable", "--now", name)[0] == 0 and not list(units.agents.iterdir())
+        time.sleep(3)
+        assert units.show(name)["ActiveState"] == "inactive" and units._print(name) is None
     finally:
         units.stop(name)
 

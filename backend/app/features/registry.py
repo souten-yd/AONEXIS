@@ -866,6 +866,8 @@ def _status(feature_id: str) -> dict:
                 release_enabled = bool(addon_registry.status(str(spec["addon_id"]), local=True)["enabled"])
             except addon_registry.AddonRegistryError:
                 release_enabled = False
+            if release_enabled is False and not healthy and release_bundle.kept(spec):
+                error = ""      # 止まっては困る常駐は、無効にすると止める。壊れているとは言わない
         elif outside:
             installed = True
             version, healthy, error, release_enabled = _outside_status(outside)
@@ -951,6 +953,7 @@ def _status(feature_id: str) -> dict:
         "error": error,
         "executable": str(binary) if binary else "",
         "pinned": str(spec.get("pinned", "")),       # 固定している版。空なら固定していない
+        **({"keep_running": True} if spec.get("keep_running") is True else {}),      # 止まっては困る常駐（自動の更新から外す）
         **({"outside": outside} if outside else {}),  # この画面の外で動かしている Add-on の id
         **({"model_tiers": _imagegen_tiers()} if spec.get("models") else {}),
         **({"rustxng": _rustxng_settings()} if feature_id == "rustxng" else {}),
@@ -1494,9 +1497,12 @@ def disable(feature_id: str) -> dict:
     if FEATURES[feature_id]["kind"] == "release-bundle":
         from app.addons import registry as addon_registry
 
+        from app.features import release_bundle
+
         try:
             addon_registry.set_enabled(str(FEATURES[feature_id]["addon_id"]), False, local=True)
-        except addon_registry.AddonRegistryError as exc:
+            release_bundle.stand_down(feature_id, FEATURES[feature_id])
+        except (addon_registry.AddonRegistryError, release_bundle.ReleaseBundleError) as exc:
             raise FeatureError(str(exc)) from exc
     return status(feature_id)
 

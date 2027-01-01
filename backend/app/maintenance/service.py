@@ -63,18 +63,20 @@ def rotate_log_file(path: Path, max_bytes: int, generations: int) -> bool:
 def _rotate_app_logs() -> dict:
     cfg = get_config().logs
     max_bytes = cfg.rotate_size_mb * 1024 * 1024
-    logs_root = data_dir() / "logs"
     rotated = 0
     removed = 0
-    if logs_root.is_dir():
-        cutoff = time.time() - cfg.retention_days * 86400
-        for log_file in logs_root.glob("*/std*.log"):
+    cutoff = time.time() - cfg.retention_days * 86400
+    # アプリの出力と、オプション機能の常駐の出力（features/<id>/logs/service.log。常駐は動き続けるので、切らないと育ち続ける）
+    for logs_root, pattern in ((data_dir() / "logs", "*/std*.log"), (data_dir() / "features", "*/logs/service.log")):
+        if not logs_root.is_dir():
+            continue
+        for log_file in logs_root.glob(pattern):
             try:
                 if rotate_log_file(log_file, max_bytes, cfg.rotate_generations):
                     rotated += 1
             except OSError as e:
                 logger.warning("ローテーション失敗 %s: %s", log_file, e)
-        for gz in logs_root.glob("*/std*.log.*.gz"):
+        for gz in logs_root.glob(pattern + ".*.gz"):
             try:
                 if gz.stat().st_mtime < cutoff:
                     gz.unlink()

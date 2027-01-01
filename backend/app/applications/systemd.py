@@ -68,13 +68,18 @@ def build_unit_content(
     stop_timeout_seconds: int,
     stdout_path: Path,
     stderr_path: Path,
+    restart_seconds: int = 3,
+    start_limit: bool = True,
 ) -> str:
+    """start_limit=False は、続けて落ちても起動し直すのを諦めない指示書（止まっては困る常駐だけ）。"""
     if not exec_argv:
         raise ValueError("実行コマンドが空です")
     if restart_policy not in RESTART_POLICIES:
         raise ValueError(f"不正な再起動ポリシー: {restart_policy}")
     if not 1 <= stop_timeout_seconds <= 600:
         raise ValueError("停止タイムアウトは 1〜600 秒で指定してください")
+    if not 1 <= restart_seconds <= 600:
+        raise ValueError("起動し直すまでの間隔は 1〜600 秒で指定してください")
     exec_path = Path(exec_argv[0])
     if not exec_path.is_absolute():
         raise ValueError("実行ファイルは絶対パスで指定してください")
@@ -83,9 +88,8 @@ def build_unit_content(
         "[Unit]",
         f"Description=Control Deck: {_sanitize_description(name)}",
         "After=network-online.target",
-        # 再起動ループ検出: 60 秒に 5 回失敗で起動を止める
-        "StartLimitIntervalSec=60",
-        "StartLimitBurst=5",
+        # 再起動ループ検出: 60 秒に 5 回失敗で起動を止める。0 は数えない（systemd の決まり）
+        *(("StartLimitIntervalSec=60", "StartLimitBurst=5") if start_limit else ("StartLimitIntervalSec=0",)),
         "",
         "[Service]",
         "Type=exec",
@@ -105,7 +109,7 @@ def build_unit_content(
     lines += [
         "ExecStart=" + " ".join(_escape_exec_arg(a) for a in exec_argv),
         f"Restart={restart_policy}",
-        "RestartSec=3",
+        f"RestartSec={restart_seconds}",
         f"TimeoutStopSec={stop_timeout_seconds}",
         "KillSignal=SIGTERM",
         f"StandardOutput=append:{stdout_path}",

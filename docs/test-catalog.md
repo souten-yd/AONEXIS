@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 618 ファイル、7695 テスト（目的の未記入 7 ファイル）
-- E2E: 268 spec、787 テスト
+- backend: 619 ファイル、7713 テスト（目的の未記入 7 ファイル）
+- E2E: 268 spec、788 テスト
 
 ## backend（backend/tests）
 
@@ -3318,6 +3318,24 @@
 - `test_boot_does_not_start_linux_bundles_on_mac` — 目的: Linux から写したデータに Forge が残っていても、Mac の起動のたびに失敗しないこと。評価: 起動を試さず、結果に残らない。
 - `test_the_list_is_fresh_right_after_an_install` — 目的: 導入が終わった直後に、画面へ「未導入」と出さないこと。
 
+### backend/tests/test_feature_keep_running.py
+
+目的: 止まっては困る常駐（非公開の目録の keep_running）。 目的: 印のある拡張機能の常駐だけを、どの終わり方でも起こし直し、回数で諦めず、ログインのときに OS が直接起こすこと。 無効化・更新・削除ではきちんと止まり、更新に失敗して前の版へ戻すときも同じ強さで上がること。 印の無い物は、書き出す指示書も、呼ぶ操作も、今までと 1 バイトも変わらないこと。 評価: 常駐の操作（指示書の書き出し・起動・停止・自動起動の入切）を差し替え、書いた中身と呼ばれた順を見る。 印の無い指示書は、変える前の全文と比べる。Linux では systemd に指示書を読ませて、文法の誤りが無いことも見る。 本物の launchd での起こし直しは tests/test_launchd_units.py。 対象: feature:features-registry, file:backend/app/features/release_bundle.py, file:backend/app/features/registry.py, file:backend/app/applications/systemd.py 根拠: 2027-01-01 利用者の依頼。拡張機能の常駐は、どれも「異常終了のときだけ・60 秒に 5 回まで・ログイン後は AONEXIS が起きてから」でしか 起き直らなかった。更新で止まる時を人が選べるよう、毎日の自動更新からも外す。
+
+- `test_an_unmarked_service_is_written_and_driven_exactly_as_before` — 導入・更新の失敗からの戻し・止まっている物の復旧・無効化のどれでも、指示書は前と同じ全文で、自動起動にも停止にも触れない。
+- `test_a_kept_service_never_gives_up_and_starts_at_login` — どの終わり方でも 1 秒後に起こし直し、回数で諦めない指示書。自動起動は、起動できた後に入れる（Mac は登録した物と同じ中身を置く）。
+- `test_only_a_true_mark_counts`
+- `test_a_failed_update_brings_the_previous_version_back_just_as_strong` — 新しい版が健康にならないとき: 止めて自動起動を消し、前の版を同じ強さで書いて起こし、起きてから自動起動を入れ直す。
+- `test_a_first_install_that_fails_leaves_nothing_to_start_at_login`
+- `test_a_previous_version_that_does_not_start_is_not_left_for_login` — 戻した前の版が起動できなかったら、自動起動に置かない（動くと確かめていない物を、ログインのたびに起こさない）。
+- `test_a_login_start_that_cannot_be_registered_is_not_passed_over` — 自動起動を登録できなかったら、黙って通さず失敗にする（前の版へ戻し、理由を伝える）。
+- `test_turning_it_off_stops_it_and_it_is_not_called_broken` — 無効化: 自動起動を先に消してから止める。止めた物を「修復が必要」と言わない。有効化で、同じ強さで戻る。
+- `test_a_stop_that_fails_is_reported`
+- `test_removing_it_stops_it_and_removes_the_login_start`
+- `test_a_running_one_is_left_alone_at_boot_and_a_stopped_one_comes_back_strong`
+- `test_a_mark_added_or_removed_later_waits_for_the_next_write` — 目録の印が後から変わっても、動いている物はその場では変えない。次に書き出す時（更新・入れ直し、止まっている物の起動）に効く。
+- `test_systemd_accepts_the_kept_unit` — 諦めない指示書（StartLimitIntervalSec=0・Restart=always・RestartSec=1）を、本物の systemd が誤りなく読む。
+
 ### backend/tests/test_feature_map.py
 
 目的: 機能マップ（backend/app/feature_map.py）が、コードの実際と食い違わないこと。 目的: 新しい API・画面・ファイル・オプション機能を足したのに、どの機能の持ち物か書き忘れると落とす（同じ仕事をするものを 探せる地図を、古くしない）。2 つの機能が同じパスを持つ・同じ経路が 2 回登録される・古い分類が残る、も落とす。 根拠: 2026-11-29 利用者「機能マップのようなものがあれば開発が効率的にならないか」。route_verify と同じ作り。
@@ -4454,6 +4472,8 @@
 - `test_values_survive_the_round_trip`
 - `test_unknown_specifiers_are_refused`
 - `test_restart_policies`
+- `test_a_unit_that_never_gives_up_and_the_usual_one` — 目的: 諦めない指示書（StartLimitIntervalSec=0）だけを、どの終わり方でも指示書の間隔で起こし直し、回数を数えない形にすること。
+- `test_the_login_copy_is_what_was_registered` — 目的: launchctl の代わりの命令が、登録のときに plist を書き換える Mac で、自動起動に置く物が、登録した後の物と同じ中身であること。
 - `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
 - `test_a_missing_folder_is_counted_and_given_up` — 目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
 - `test_an_unreadable_state_is_not_taken_for_stopped` — 目的: launchctl が答えないとき、止まったとみなさないこと（もう 1 つ起動しない・「止めました」と言わない）。登録が無い・1 度も起動していない物は止まっている。
@@ -4461,6 +4481,7 @@
 - `test_only_our_services_are_accepted`
 - `test_start_replace_and_stop_for_real`
 - `test_a_crash_is_reported`
+- `test_a_kept_service_comes_back_for_real` — 目的・根拠: test_a_unit_that_never_gives_up_and_the_usual_one と同じ。対象: 本物の launchd。
 - `test_the_mac_package_is_chosen_only_for_metal`
 - `test_without_a_ram_folder_nothing_is_parked_on_disk`
 - `test_models_have_a_place_to_be_chosen_from` — Mac には /data1tb が無く、どのモデルを選んでも「新しく選べるのは  の中だけ」と断られていた（2026-12-21）。
@@ -5209,6 +5230,7 @@
 目的: 目的: 定期保守（ヘルス・ログのローテーション・セッションと監査の掃除・sd_notify）が動き、自己状態の API が返ること。 評価: 全保守が成功する。ヘルスチェック、copytruncate のローテーション、期限切れのセッション・監査の削除、ソケット無しの sd_notify、自己状態 API。 対象: feature:self-update, file:backend/app/maintenance
 
 - `test_log_rotation_copytruncate`
+- `test_feature_service_logs_are_rotated_too` — 目的: オプション機能の常駐の出力（features/<id>/logs/service.log）も、アプリの出力と同じ上限で切ること。
 - `test_session_and_audit_purge`
 - `test_run_maintenance_all_tasks_ok`
 - `test_health_checks`
@@ -7316,6 +7338,7 @@
 - `test_only_the_owner_sees_it`
 - `test_anything_doubtful_stays_hidden`
 - `test_a_public_id_cannot_be_replaced`
+- `test_the_keep_running_mark_comes_from_the_catalog_only` — 目的: 「止まっては困る常駐」の印（keep_running）は非公開の目録だけが付け、導入時の写しに残り、gh が無くても効くこと。
 - `test_an_installed_one_stays_after_logging_out`
 - `test_release_files_come_through_the_login_and_stay_bounded`
 - `test_the_list_and_the_install_door_agree`
@@ -11460,9 +11483,10 @@
 
 ### frontend/e2e/feature-auto-update.spec.ts
 
-目的: 目的: 設定 → 自動の予定で毎日の自動更新のオン・時刻を保存でき、オプション機能の面の「今すぐすべて更新」で 一括更新の Job が始まり、終わると前回の結果（更新・失敗）が出ること。320px でも横にはみ出さないこと。 根拠: 2026-11-20 利用者「オプション機能を 1 日 1 回ぐらい時間を決めて自動でバージョンアップ。ボタンと時間設定を」。 API は模擬する（実際の更新は走らせない）。
+目的: 目的: 設定 → 自動の予定で毎日の自動更新のオン・時刻を保存でき、オプション機能の面の「今すぐすべて更新」で 一括更新の Job が始まり、終わると前回の結果（更新・失敗）が出ること。320px でも横にはみ出さないこと。 根拠: 2026-11-20 利用者「オプション機能を 1 日 1 回ぐらい時間を決めて自動でバージョンアップ。ボタンと時間設定を」。 API は模擬する（実際の更新は走らせない）。 止まっては困る常駐（非公開の目録の印 keep_running）の札には、自動では更新しない理由が 1 行出て、「更新」は押せること。 印の無い札には出ないこと（2027-01-01 利用者の依頼。更新で止まる時を人が選ぶ）。
 
 - feature auto update settings and run now (${width}px)
+- a resident that must keep running says why it is not updated automatically (${width}px)
 
 ### frontend/e2e/feature-boot-restore.spec.ts
 
@@ -12924,8 +12948,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 886・試験 8482・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 431 件
+- 試験ファイル 887・試験 8501・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 433 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13046,6 +13070,8 @@
   - `backend/tests/test_known_hosts.py`: `main.app・hosts_router.api_list。根拠: 約 1,000 の口の形が、鍵なしで読めた。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `systemd.build_unit_content・launchd_units.parse・plist。評価: plist の全部の項目を、変える前の値と比べる。`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `launchd_units.Units の start・enable・refresh。評価: 登録（bootstrap）に渡されたファイルを書き換える代わりの命令で、 自動起動の写しと見比べる。書き換えない命令では、前と同じく指示書から作り直す。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `launchd_units.Units・systemd.query_status・container_runtime.process_running。評価: launchctl の答えだけを差し替える。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
@@ -13367,14 +13393,14 @@
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
-| `apps` | 9 | 6 |
+| `apps` | 9 | 7 |
 | `assistant` | 7 | 68 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 21 |
 | `distributed-work` | 4 | 6 |
-| `features-registry` | 15 | 35 |
+| `features-registry` | 16 | 35 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 9 |

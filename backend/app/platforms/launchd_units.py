@@ -7,6 +7,9 @@
 - 名前には置き場所の印を入れる。同じ Mac で 2 つの写しや試験が動いても、互いの常駐に触れない。
 - 続けて落ちたら諦める決まり（StartLimit*）は launchd に無いので、起動の直前に sh が回数を見る。諦めると failed の印を残して正常終了し、
   「異常終了のときだけ起動し直す」設定の launchd はそこで止まる。sh は最後に exec で本体へ替わるので、pid は本体のもの。
+- 諦めない指示書（StartLimitIntervalSec=0）は数えず、起動し直す間隔も指示書の RestartSec にする（ほかは launchd の既定の 10 秒のまま）。
+- launchctl の代わりの命令（CONTROL_DECK_LAUNCHCTL）は、登録（bootstrap）に渡された plist を書き換えてよい（例: 隔離の中で動かす形にする）。
+  書き換えられた常駐の自動起動には、登録した後のそのファイルだけを置く。作り直した物を置くと、ログイン時だけ違う形で起きる。
 """
 from __future__ import annotations
 
@@ -150,7 +153,8 @@ def _argv(text: str) -> list[str]:
 
 def parse(content: str) -> dict:
     """指示書から、launchd に要るものだけを取り出す。"""
-    out: dict = {"before": [], "argv": [], "env": {}, "cwd": None, "restart": "no", "stop": 20, "burst": 5, "interval": 10, "stdout": None, "stderr": None}
+    out: dict = {"before": [], "argv": [], "env": {}, "cwd": None, "restart": "no", "stop": 20, "burst": 5, "interval": 10, "pause": 10,
+                 "stdout": None, "stderr": None}
     for raw in content.splitlines():
         key, sep, value = raw.strip().partition("=")
         if not sep or key.startswith(("#", ";", "[")):
@@ -167,8 +171,8 @@ def parse(content: str) -> dict:
             out["cwd"] = _value(value.replace('\\"', '"').replace("\\\\", "\\"))
         elif key == "Restart":
             out["restart"] = value
-        elif key in ("TimeoutStopSec", "StartLimitBurst", "StartLimitIntervalSec"):
-            out[{"TimeoutStopSec": "stop", "StartLimitBurst": "burst", "StartLimitIntervalSec": "interval"}[key]] = int(value)
+        elif key in ("TimeoutStopSec", "StartLimitBurst", "StartLimitIntervalSec", "RestartSec"):
+            out[{"TimeoutStopSec": "stop", "StartLimitBurst": "burst", "StartLimitIntervalSec": "interval", "RestartSec": "pause"}[key]] = int(value)
         elif key in ("StandardOutput", "StandardError") and value.startswith("append:"):
             out["stdout" if key == "StandardOutput" else "stderr"] = value.removeprefix("append:")
     if not out["argv"]:
@@ -177,9 +181,9 @@ def parse(content: str) -> dict:
 
 
 def plist(label: str, unit: dict, state: Path) -> dict:
-    on_failure = unit["restart"] == "on-failure"
+    counted = unit["restart"] == "on-failure" and unit["interval"] > 0      # 0 は「数えない＝諦めない」
     before = " && ".join(shlex.join(item) for item in unit["before"])
-    guard = [str(state), str(unit["interval"]), str(unit["burst"] if on_failure else 0), unit["cwd"] or "", before]
+    guard = [str(state), str(unit["interval"]), str(unit["burst"] if counted else 0), unit["cwd"] or "", before]
     data: dict = {
         "Label": label, "RunAtLoad": True, "ProcessType": "Interactive", "ExitTimeOut": unit["stop"],
         "ProgramArguments": ["/bin/sh", "-c", _GUARD, label, *guard, *unit["argv"]],
@@ -187,6 +191,8 @@ def plist(label: str, unit: dict, state: Path) -> dict:
         # always / on-success は launchd の形に合わせる。no は起動し直さない
         "KeepAlive": {"on-failure": {"SuccessfulExit": False}, "always": True, "on-success": {"SuccessfulExit": True}}.get(unit["restart"], False),
     }
+    if unit["interval"] == 0:
+        data["ThrottleInterval"] = unit["pause"]
     for key, value in (("StandardOutPath", unit["stdout"]), ("StandardErrorPath", unit["stderr"])):
         if value:
             data[key] = value
@@ -236,7 +242,18 @@ class Units:
             if not ok:
                 return ok, reason
         source = self._write(name)
+        asked = source.read_bytes()
         code, out = launchctl("bootstrap", self.domain, str(source))
+        rewritten = self._state(name) / "rewritten"       # 代わりの命令が plist を書き換えた印
+        try:
+            if source.read_bytes() != asked:
+                rewritten.touch()
+            else:
+                rewritten.unlink(missing_ok=True)
+        except OSError as exc:
+            return False, f"起動できません: {exc}"
+        if code == 0 and self._agent(name).is_file():
+            self.enable(name, True)                       # 自動起動の写しを、いま登録した物にそろえる
         return code == 0, "" if code == 0 else f"起動できません: {out}"
 
     def stop(self, name: str) -> tuple[bool, str]:
@@ -261,7 +278,9 @@ class Units:
             agent.unlink(missing_ok=True)
             return True, ""
         self.agents.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(self._write(name), agent)
+        registered = self._state(name) / "launchd.plist"
+        # 登録のときに書き換えられた物は、登録した後のそのファイルを置く（作り直すと、書き換えの無い形でログイン時に起きる）
+        shutil.copy2(registered if (self._state(name) / "rewritten").is_file() and registered.is_file() else self._write(name), agent)
         return True, ""
 
     def refresh(self) -> None:
