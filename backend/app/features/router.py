@@ -441,8 +441,10 @@ async def maya_s_start_model(
         if not ok:
             raise RuntimeError(message)
         # Avoid reporting success on a service launch that immediately fails.
-        if not await maya_s.wait_ready(timeout_seconds=900, alias=alias):
-            raise RuntimeError("MayaのAPIを確認できません。systemd --user のjournalを確認してください")
+        from app.models_mgmt import vram_gate
+
+        if not await maya_s.wait_ready(timeout_seconds=900, alias=alias, started=True):
+            raise RuntimeError(vram_gate.why(alias, "MayaのAPIを確認できません。systemd --user のjournalを確認してください"))
         job.set_progress("Maya APIの起動を確認", 1, 1)
         return maya_s.runtime_status()
 
@@ -650,12 +652,14 @@ async def maya_register(request: Request, body: MayaRegisterBody,
         state = await maya_s.register_stream(job, setup_id=body.setup_id, folder=body.folder,
                                              context=body.context, gpu_index=body.gpu_index)
         if body.start:
+            from app.models_mgmt import vram_gate
+
             job.set_progress("登録しました。起動中", 0, 1)
             ok, message = await asyncio.to_thread(maya_s.start_instance, state["alias"])
             if not ok:
                 raise RuntimeError(message)
-            if not await maya_s.wait_ready(timeout_seconds=900, alias=state["alias"]):
-                raise RuntimeError("MayaのAPIを確認できません。systemd --user のjournalを確認してください")
+            if not await maya_s.wait_ready(timeout_seconds=900, alias=state["alias"], started=True):
+                raise RuntimeError(vram_gate.why(state["alias"], "MayaのAPIを確認できません。systemd --user のjournalを確認してください"))
         job.set_progress("登録しました", 1, 1)
         return state
 

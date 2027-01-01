@@ -163,6 +163,7 @@ _stood: deque[dict] = deque(maxlen=50)             # 代わりに答えた記録
 _turn: contextvars.ContextVar[str] = contextvars.ContextVar("node_router_turn", default="")
 _stands: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_stands", default=False)       # この依頼は、だめならこの機械で答える
 _skipped: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_skipped", default=False)     # 起きるのを待たずに抜けた
+_refused_by: contextvars.ContextVar[str] = contextvars.ContextVar("node_router_refused_by", default="")   # この依頼に 5xx を返した機械（起きてはいる）
 
 
 def is_background() -> bool:
@@ -297,6 +298,7 @@ def will_stand(request: Any, asked: str, usage: str) -> bool:
 def expect_stand(ok: bool, turn: str = "") -> None:
     """will_stand の答えと、どの回の依頼か（TURN_HEADER）を、この依頼（task）に覚える。起きるのを待つ間に抜けられるか・代わりに答えるかは、これで決まる。"""
     _stands.set(ok)
+    _refused_by.set("")
     _turn.set(str(turn or "")[:64])
     _skipped.set(bool(turn) and turn in _left)          # もう「今すぐ答える」を押した回の続き（道具の往復）は、起こして待たない
 
@@ -366,8 +368,8 @@ def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "", confid
         raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=f"{machine} が使えません。{trouble}。{kept}{advice}")
     # ゲーム中と言うのは、相手がそう名乗ったときだけ（返事の途中で切れた機械も busy の印が付くが、理由は aborted）
     busy = nodes.state(node["id"])
-    # 機械は答えたが、モデルの起動などに失敗した（HTTP の失敗）。機械ごと使えないのとは分けて書く
-    refused = busy.fails > 0 and busy.last_error.startswith("HTTP ")
+    # この依頼に、機械は答えたが、モデルの起動などに失敗した。機械ごと使えないのとは分けて書く
+    refused = _refused_by.get() == node["id"]
     code = ("skipped" if _skipped.get() else "gaming" if busy.busy and busy.busy_reason not in ("aborted", "")
             else "model" if refused else "down")
     first = others[0] if others else None
@@ -986,6 +988,7 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
                 raise _Retry
             if response.status_code >= 500:
                 nodes.report_failure(node, f"HTTP {response.status_code}")
+                _refused_by.set(node["id"])
                 raise _Retry
             nodes.report_success(node, (time.monotonic() - started) * 1000, response.status_code)
             if 400 <= response.status_code < 500:
@@ -1008,6 +1011,7 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
                 raise _Retry
             if upstream.status_code >= 500:
                 nodes.report_failure(node, f"HTTP {upstream.status_code}")
+                _refused_by.set(node["id"])
                 raise _Retry
             nodes.report_success(node, (time.monotonic() - started) * 1000, upstream.status_code)
             return _client_error_response(node, upstream.status_code, body, upstream.headers)

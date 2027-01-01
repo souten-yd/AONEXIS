@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7785 テスト（目的の未記入 7 ファイル）
+- backend: 620 ファイル、7789 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、799 テスト
 
 ## backend（backend/tests）
@@ -5453,9 +5453,13 @@
 - `test_chat_starts_the_requested_maya_model_when_stopped` — 止まっている Maya を AI チャットから使うと、要求したモデルを起動してから答える（他の runtime と同じ）。
 - `test_verify_download_accepts_a_list_of_sha256` — 上流のマニフェストの sha256 は 1 つの値か、当てはまる値のリスト（どれかと一致すればよい）。
 - `test_a_new_major_version_is_not_taken` — 目的: 扱えない系統（v2）が出ても、自動更新が v1 の中にとどまる。
-- `test_an_update_that_breaks_a_registered_model_goes_back` — 目的: 更新で登録済みのモデルが準備できなくなったら、元の版へ戻し、失敗として伝える。
+- `test_an_update_that_breaks_a_registered_model_puts_everything_back` — 目的: 更新で登録済みのモデルが準備できなくなったら、コード・設定・登録・実行ファイル・版の記録を、更新の前とまったく同じに戻す。
+- `test_a_good_update_keeps_the_new_version_and_leaves_no_copy` — 評価: 成功した更新は新しい版のまま、控えを残さない。
+- `test_no_start_slips_into_an_update_and_a_cut_update_is_put_back` — 目的: 更新の途中にモデルの起動を挟ませない。更新の途中で本体が落ちたら、次の操作の前に、更新の前の姿へ戻す。
+- `test_an_update_without_room_for_the_copy_changes_nothing` — 評価: 控えを取れない（空きが無い）なら、始めない。
 - `test_a_server_without_a_model_is_a_failure_at_once` — 目的: エンジンがモデルを扱えず待機画面だけを立てたとき、すぐ失敗にし、残った物を止め、理由を残す。
 - `test_a_start_that_died_is_not_waited_for` — 目的: 起動したあとで落ちたら、時間いっぱい待たずに失敗にする。
+- `test_a_wait_that_ends_says_the_right_reason` — 目的: 起動していない・人が止めた、を「途中で落ちた」と言わない。
 
 ### backend/tests/test_memory_guard.py
 
@@ -13051,7 +13055,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 891・試験 8584・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
+- 試験ファイル 891・試験 8588・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 461 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

@@ -831,7 +831,7 @@ class MayaRuntimeProvider(OpenAICompatibleRuntimeProvider):
 
     async def _prepare(self, request: RuntimeChatRequest) -> None:
         await super()._prepare(request)
-        from app.models_mgmt import maya_s
+        from app.models_mgmt import maya_s, vram_gate
 
         # 要求されたモデル（登録名）を起動する。分からなければ動いているもの、それも無ければ最初に登録したもの
         aliases = [str(item["alias"]) for item in await asyncio.to_thread(maya_s.list_instances)]
@@ -839,7 +839,7 @@ class MayaRuntimeProvider(OpenAICompatibleRuntimeProvider):
         if request.managed_chat and alias != request.model:
             raise RuntimeProviderError("Maya のモデル登録が変更されたため、入力を送りません")
         if not await maya_s.ensure_ready(alias):
-            raise RuntimeProviderError("Mayaが起動していないか、読み込み中です。Modelsで起動してください")
+            raise RuntimeProviderError(vram_gate.why(alias, "Mayaが起動していないか、読み込み中です。Modelsで起動してください"))
         instances = await asyncio.to_thread(maya_s.list_instances)
         port = next((int(item["port"]) for item in instances if item["alias"] == alias), maya_s._PORT)
         instance = next((item for item in instances if item["alias"] == alias), {})
