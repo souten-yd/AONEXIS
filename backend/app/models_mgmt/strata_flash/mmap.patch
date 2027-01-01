@@ -896,7 +896,7 @@ index 63bf08d..c0c761a 100644
      std::unordered_map<std::string, GgufTensorInfo> tensors_;
  
 diff --git a/engine/src/nemochonk/nc_http_server.hpp b/engine/src/nemochonk/nc_http_server.hpp
-index 398ac7f..958b6c9 100644
+index 398ac7f..34d8315 100644
 --- a/engine/src/nemochonk/nc_http_server.hpp
 +++ b/engine/src/nemochonk/nc_http_server.hpp
 @@ -17,7 +17,12 @@
@@ -1055,18 +1055,33 @@ index 398ac7f..958b6c9 100644
  
          JVal jreq;
          JParser parser{req.body, 0};
-@@ -889,6 +945,10 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -889,6 +945,12 @@ inline int run_openai_http_server(NcEngine& eng,
              if (const auto* re2 = ctk->get("reasoning_effort")) reasoning_effort = re2->as_str(reasoning_effort);
          }
  
-+        // The model's own template knows low, high and max only and maps "thinking off" to low. An empty think block, which
-+        // "none" would write, makes it repeat the question instead of answering.
-+        if (reasoning_effort == "none") reasoning_effort = "low";
++        // The model's own template knows low, high and max only. An empty think block, which "none" would write, makes it repeat
++        // the question, and low alone still thinks for thousands of tokens on a long task. So "none" asks for low and hands the
++        // model a think block that is already finished.
++        const bool no_think = reasoning_effort == "none";
++        if (no_think) reasoning_effort = "low";
 +
          std::vector<std::string> stop_seqs;
          if (const auto* js = jreq.get("stop")) {
              if (js->type == JVal::Str && !js->s.empty()) stop_seqs.push_back(js->s);
-@@ -925,6 +985,36 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -900,6 +962,12 @@ inline int run_openai_http_server(NcEngine& eng,
+         }
+ 
+         std::vector<int> prompt_ids = tok.encode_chat_v15_messages(msgs, reasoning_effort, tools_json);
++        if (no_think && !msgs.empty() && msgs.back().role != "assistant") {
++            prompt_ids.push_back(TekkenTokenizer::ID_THINK);
++            const auto nids = tok.encode_plain("The task is clear. I will write the final answer directly.");
++            prompt_ids.insert(prompt_ids.end(), nids.begin(), nids.end());
++            prompt_ids.push_back(TekkenTokenizer::ID_THINK_END);
++        }
+         if ((int)prompt_ids.size() >= opts.max_ctx) {
+             send_json_response(cli, 400, "Bad Request", "{\"error\":{\"message\":\"Prompt exceeds configured max_ctx\",\"type\":\"invalid_request_error\"}}", cors_hdrs);
+             nc_close_sock(cli);
+@@ -925,6 +993,36 @@ inline int run_openai_http_server(NcEngine& eng,
              continue;
          }
          const int delta_n = (int)prompt_ids.size() - cache_n;
@@ -1103,7 +1118,7 @@ index 398ac7f..958b6c9 100644
          eng.reset_stats();
          std::mt19937_64 rng(seed);
          std::vector<float> logits;
-@@ -940,15 +1030,13 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -940,15 +1038,13 @@ inline int run_openai_http_server(NcEngine& eng,
              TekkenTokenizer::ID_EOS, TekkenTokenizer::ID_INST_END);
          if (nc_http_should_split_prefix(has_images, split_pos, cache_n, (int)prompt_ids.size())) {
              if (!eng.forward_tokens(prompt_ids.data() + cache_n, split_pos - cache_n, false, nullptr, nullptr, err)) {
@@ -1121,7 +1136,7 @@ index 398ac7f..958b6c9 100644
                  continue;
              }
          } else {
-@@ -974,14 +1062,12 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -974,14 +1070,12 @@ inline int run_openai_http_server(NcEngine& eng,
                                                      temp, top_p, min_p, top_k, rng(), &next_id, err);
                  }
                  if (!img_ok) {
@@ -1138,7 +1153,7 @@ index 398ac7f..958b6c9 100644
                  continue;
              }
          }
-@@ -989,16 +1075,9 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -989,16 +1083,9 @@ inline int run_openai_http_server(NcEngine& eng,
          double pp_ms = std::chrono::duration<double, std::milli>(t_pp1 - t_pp0).count();
          if ((int)prompt_ids.size() >= 16) eng.save_prefix_checkpoint();
  
@@ -1157,7 +1172,7 @@ index 398ac7f..958b6c9 100644
              if (client_alive) {
                  std::ostringstream c0;
                  c0 << "data: {\"id\":\"" << comp_id << "\",\"object\":\"chat.completion.chunk\",\"created\":"
-@@ -1036,6 +1115,14 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -1036,6 +1123,14 @@ inline int run_openai_http_server(NcEngine& eng,
                  cur_call_args.clear();
                  return true;
              }
@@ -1172,7 +1187,7 @@ index 398ac7f..958b6c9 100644
              OutToolCall tc;
              const size_t idx = tool_calls_acc.size();
              tc.id = "call_nc_" + std::to_string(req_counter) + "_" + std::to_string(idx);
-@@ -1189,6 +1276,8 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -1189,6 +1284,8 @@ inline int run_openai_http_server(NcEngine& eng,
          };
  
          while (client_alive && gen_cnt < max_tokens) {
@@ -1181,7 +1196,7 @@ index 398ac7f..958b6c9 100644
              if (!consume_token(next_id)) break;
              if ((pl.mtp_loaded || opts.lookup_min_match > 0) && (temp <= 0.0f || opts.mtp_sample)) {
                  std::vector<int> step_toks;
-@@ -1292,12 +1381,12 @@ inline int run_openai_http_server(NcEngine& eng,
+@@ -1292,12 +1389,12 @@ inline int run_openai_http_server(NcEngine& eng,
                  body << "]";
              }
              body << "},\"finish_reason\":\"" << finish_reason << "\"}]," << tail.str() << "}";
