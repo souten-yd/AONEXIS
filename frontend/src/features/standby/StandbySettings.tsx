@@ -7,8 +7,8 @@ import { useExpert } from "../../components/ExpertSwitch";
 import { formatBytes } from "../../lib/format";
 import { useToasts } from "../../stores";
 import {
-  type StandbyCopy, type StandbyOverview, type StandbyWork, approveStandby, askStandby, copyToStandby, dropKept, fetchLeft, fetchStandby, forgetStandby, lookStandby, removePermit, resumeActive,
-  saveStandbySettings, standbyKey, takeBack, takeLeft, takeOver,
+  type StandbyCopy, type StandbyOverview, type StandbyWork, approveStandby, askStandby, cancelReverse, copyToStandby, dropKept, fetchLeft, fetchStandby, forgetStandby, lookStandby, removePermit,
+  resumeActive, reverseStandby, saveStandbySettings, standbyKey, takeBack, takeLeft, takeOver,
 } from "../../api/standby";
 import { agoText } from "../settings/NodeCache";
 import { AttentionMark, SettingsCard, SwitchRow, settingsHintClass, settingsInputClass, settingsSelectClass } from "../settings/primitives";
@@ -24,7 +24,7 @@ const useStandby = () => useQuery({
   refetchInterval: (query) => {
     const data = query.state.data;
     const running = data && [data.commander.work, data.commander.back, data.standby.work].some((work) => work.state === "running");
-    return running || data?.standby.receiving ? 1500 : 5000;
+    return running || data?.standby.receiving ? 1500 : 5000;      // 向きを変える頼みを待つ間は、Leading が別に聞きに行く
   },
 }).data;
 
@@ -45,6 +45,8 @@ export function StandbyRequests() {
   const data = useStandby();
   const act = useAct();
   if (!data?.standby.requests.length) return null;
+  // この機械が、表になった相手（前の控え）の司令塔のまま控えになっている: 許可すると、向きが変わる
+  const turning = data.role === "standby" && data.commander.peer?.state === "approved" ? data.commander.peer.name : "";
   return (
     <SettingsCard title="控えにしたいという頼み" testId="standby-requests">
       <ul className="space-y-2">{data.standby.requests.map((row) => (
@@ -52,7 +54,9 @@ export function StandbyRequests() {
           <p className="break-words text-sm font-medium">{row.name}</p>
           <p className="mt-2 font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${row.code}`}>{row.code}</p>
           <p className={`mt-1 ${settingsHintClass}`}>
-            相手の画面に出ている番号と同じときだけ、許可してください。許可すると、この機械は控えになり、予定した Workflow・ニュース・通知が止まります（AI と Add-on はそのまま使えます）。
+            {turning
+              ? `相手の画面に出ている番号と同じときだけ、許可してください。いま表の ${turning} からの頼みなら、許可すると、${turning} がこのまま表を続け、この機械はその控えになります（${turning} から写しが届くようになります）。「こちらを表に戻す」は使えなくなります。この機械で書いて、まだ ${turning} へ写っていなかった会話は消えません。次にこの機械が表になったとき、「取り残された会話」から取り込めます。`
+              : "相手の画面に出ている番号と同じときだけ、許可してください。許可すると、この機械は控えになり、予定した Workflow・ニュース・通知が止まります（AI と Add-on はそのまま使えます）。"}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
             <button type="button" className={main} disabled={act.isPending} onClick={() => act.mutate({ run: () => approveStandby(row.id), done: `${row.name} の控えになりました` })}>許可する</button>
@@ -153,7 +157,7 @@ function Commander({ data, act }: { data: StandbyOverview; act: Act }) {
       <Rules data={data} act={act} />
       {leaving && (
         <ConfirmDialog title="控えをやめますか" confirmLabel="やめる" cancelLabel="続ける" busy={act.isPending}
-          message={`これからは ${name} へ写しません。置いてある写しと許可は、${name} の画面で消せます。`}
+          message={`これからは ${name} へ写しません。${name} は控えのまま置いておけます。${name} の画面で「控えをやめる」と、2 台とも表になり、予定と通知が二重に動きます。`}
           onConfirm={() => act.mutate({ run: forgetStandby, done: "控えをやめました" }, { onSettled: () => setLeaving(false) })} onClose={() => setLeaving(false)} />
       )}
     </div>
@@ -252,24 +256,20 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
   const [asking, setAsking] = useState<StandbyCopy | "own" | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [force, setForce] = useState(false);
-  const { copies, work, receiving, seen_at: seen, own_newer: own } = data.standby;
+  const [sure, setSure] = useState(false);
+  const { copies, work, receiving, seen_at: seen, own_newer: own, led } = data.standby;
   const permit = data.standby.permit!;
   const busy = work.state === "running" || work.state === "restart";
   const alive = seen !== null && Date.now() / 1000 - seen < 180;
   const start = own ? "own" as const : copies[0];
-  if (data.role === "active") return (
-    <div className={warn} data-testid="standby-leading">
-      <p className="font-medium">{permit.name} の代わりに、この機械が表です</p>
-      <p className={`mt-1 ${settingsHintClass}`}>戻すときは、{permit.name} の画面の「設定 › 別の機械」で「こちらを表に戻す」を押します。それまで、この機械は自動で眠りません。</p>
-      {data.projects_at && <p className={`mt-1 ${settingsHintClass}`}>プロジェクトは {data.projects_at} にあります（写していません）。</p>}
-    </div>
-  );
+  if (data.role === "active") return <Leading data={data} act={act} />;
   return (
     <div className="space-y-3" data-testid="standby-side">
       <div>
         <p className="text-sm font-medium">この機械は {permit.name} の控えです</p>
         <p className={settingsHintClass}>予定した Workflow・ニュース・通知は止まっています。{permit.name} からの最後の連絡: {seen ? agoText(seen) : "まだありません"}</p>
         {receiving && <p role="status" className="text-sm">写しを受け取っています（{formatBytes(receiving.received)}）</p>}
+        {led && <p className={settingsHintClass} data-testid="standby-left-note">この機械が表だった間に書いて、{permit.name} へ写っていなかった会話は、消えていません。次にこの機械が表になったとき、「取り残された会話」から取り込めます。</p>}
       </div>
       {copies.length === 0 && !own ? <p className={settingsHintClass}>使える写しはまだありません。{permit.name} の画面で「いま写す」を押すと届きます。</p> : (
         <ul className="space-y-1">
@@ -285,7 +285,7 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
       <Progress work={work} />
       <div className="flex flex-wrap gap-2">
         {start && <button type="button" className={main} disabled={busy || act.isPending} onClick={() => { setForce(false); setAsking(start); }}>{busy ? "入れ替えています" : "こちらを表にする"}</button>}
-        <button type="button" className={plain} disabled={busy} onClick={() => setLeaving(true)}>控えをやめる</button>
+        <button type="button" className={plain} disabled={busy} onClick={() => { setSure(false); setLeaving(true); }}>控えをやめる</button>
       </div>
       {asking === "own" && <Lead name={permit.name} act={act} onClose={() => setAsking(null)} message={`入れ替えはしません。いまのデータのまま、この機械が表になります。${permit.name} が表の間は、できません。`} />}
       {asking && asking !== "own" && (
@@ -298,8 +298,83 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
       )}
       {leaving && (
         <ConfirmDialog title="控えをやめますか" confirmLabel="やめる" cancelLabel="続ける" busy={act.isPending}
-          message={`${permit.name} から届いた写しは消え、この機械の予定・ニュース・通知が動き始めます。`}
-          onConfirm={() => act.mutate({ run: () => removePermit(permit.id), done: "控えをやめました" }, { onSettled: () => setLeaving(false) })} onClose={() => setLeaving(false)} />
+          message={led
+            ? `${permit.name} から届いた写しは消え、この機械も表になります。${permit.name} も表のままなので、予定・通知・ニュースが二重に動き、書いた物が 2 つに分かれます。この機械を表にしたいときは、ふつうは、${permit.name} を止めてから「こちらを表にする」を押します（届いた写しの続きから始まります）。${permit.name} が動いている間は、やめられません。`
+            : `${permit.name} から届いた写しは消え、この機械の予定・ニュース・通知が動き始めます。`}
+          onConfirm={() => act.mutate({ run: () => removePermit(permit.id, led && sure), done: "控えをやめました" }, { onSettled: () => setLeaving(false) })} onClose={() => setLeaving(false)}>
+          {led && alive && <p className={warn}>{permit.name} から {agoText(seen)}に連絡がありました。まだ動いているなら、やめられません。</p>}
+          {led && <Checked name={permit.name} checked={sure} onChange={setSure} />}
+        </ConfirmDialog>
+      )}
+    </div>
+  );
+}
+
+/** 5b. 代わりに表になっている間。元へ戻す（相手の画面で押す）か、このまま表を続ける（相手を新しい控えにする）かを選ぶ。
+ *  続ける方は、相手が許可するまで何も変えない（断られた・切れたら、前の形のまま。相手の「こちらを表に戻す」も使える）。 */
+function Leading({ data, act }: { data: StandbyOverview; act: Act }) {
+  const qc = useQueryClient();
+  const [asking, setAsking] = useState(false);
+  const [chosen, setChosen] = useState("");
+  const name = data.standby.permit!.name;
+  const reverse = data.commander.reverse ?? null;
+  const waiting = reverse?.state === "pending";
+  const usable = data.commander.candidates.filter((row) => !row.reason);
+  const node = usable.some((row) => row.id === chosen) ? chosen : (usable.find((row) => row.name === name) ?? usable[0])?.id ?? "";
+  const old = data.standby.copies;
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setInterval(() => { lookStandby().then((next) => { qc.setQueryData(standbyKey, next); qc.invalidateQueries({ queryKey: [...standbyKey, "banner"] }); }).catch(() => qc.invalidateQueries({ queryKey: standbyKey })); }, 4000);
+    return () => clearInterval(timer);
+  }, [qc, waiting]);
+  return (
+    <div className={`${warn} space-y-3`} data-testid="standby-leading">
+      <div>
+        <p className="font-medium">{name} の代わりに、この機械が表です</p>
+        <p className={`mt-1 ${settingsHintClass}`}>いま、ここで書いた物の写しはどこにもありません。この機械は自動で眠りません。どちらかを選んでください。</p>
+        {data.projects_at && <p className={`mt-1 ${settingsHintClass}`}>プロジェクトは {data.projects_at} にあります（写していません）。</p>}
+      </div>
+      <div>
+        <p className="text-sm font-medium">元へ戻す</p>
+        <p className={settingsHintClass}>{name} の画面の「設定 › 別の機械」で「こちらを表に戻す」を押します。ここで書いた物は {name} が受け取ります。</p>
+      </div>
+      <div className="space-y-2" data-testid="standby-reverse">
+        <p className="text-sm font-medium">このまま、この機械を表にし続ける</p>
+        {waiting ? (
+          <>
+            <AttentionMark label={`${reverse.name} の許可を待っています`} />
+            <p className="font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${reverse.code}`}>{reverse.code}</p>
+            <p className={settingsHintClass}>{reverse.name} の AONEXIS で「設定 › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。許可されるまで、何も変わりません。</p>
+            {reverse.message && <p role="alert" className="break-words text-sm text-red-600 dark:text-red-400" data-testid="standby-reverse-stuck">{reverse.message}。この画面を開いている間、続きを確かめ直します。{reverse.name} でもう許可されていれば、「やめる」を押しても向きを替え終えます。</p>}
+            <button type="button" className={plain} disabled={act.isPending} onClick={() => act.mutate({ run: cancelReverse, done: "頼みを取り下げました" })}>やめる</button>
+          </>
+        ) : (
+          <>
+            <p className={settingsHintClass}>{name} を、この機械の新しい控えにします。{name} の画面で許可すると、ここから {name} へ写し始めます。</p>
+            {reverse?.state === "refused" && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{reverse.name} で断られたか、10 分たって消えました。何も変わっていません。もう一度頼めます。</p>}
+            {reverse?.state === "withdrawing" && <p role="status" className="text-sm">{reverse.name} に届いたら、前の頼みを取り下げます。</p>}
+            {usable.length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <select aria-label="新しい控えにする機械" className={settingsSelectClass} value={node} onChange={(e) => setChosen(e.target.value)}>
+                  {usable.map((row) => <option key={row.id} value={row.id}>{row.name}</option>)}
+                </select>
+                <button type="button" className={main} disabled={act.isPending} onClick={() => setAsking(true)}>{name} を控えにする</button>
+              </div>
+            ) : <p className={settingsHintClass}>先に、上の一覧に {name} を登録してください（この機械から {name} へつなぐ道が要ります）。</p>}
+            {data.commander.candidates.filter((row) => row.reason).map((row) => <p key={row.id} className={settingsHintClass}>{row.name}: {row.reason}</p>)}
+          </>
+        )}
+      </div>
+      {asking && (
+        <ConfirmDialog title="この機械を表にし続けますか" confirmLabel="頼む" cancelLabel="やめる" danger={false} busy={act.isPending}
+          message={`${name} へ、この機械の控えになるよう頼みます。${name} の画面で、人が番号を見くらべて許可するまで、何も変わりません。`}
+          onConfirm={() => act.mutate({ run: () => reverseStandby(node) }, { onSettled: () => setAsking(false) })} onClose={() => setAsking(false)}>
+          <ul className={`list-disc space-y-1 pl-5 ${settingsHintClass}`} data-testid="standby-reverse-effects">
+            <li>消える物: {name} から前に届いていた写し{old.length > 0 ? `（${old.length} 件・${formatBytes(old.reduce((sum, copy) => sum + copy.bytes, 0))}。入れ替える前の古い物）` : "（いまはありません）"}と、{name} への前の許可。</li>
+            <li>消えない物: いまのデータ。入れ替える前のこの機械のデータと、取り残された会話{data.kept.length > 0 ? `（${data.kept.length} 件）` : ""}。</li>
+            <li>許可された後は、{name} の「こちらを表に戻す」は使えなくなります（戻すときは、{name} の画面の「こちらを表にする」で交代します）。</li>
+          </ul>
+        </ConfirmDialog>
       )}
     </div>
   );

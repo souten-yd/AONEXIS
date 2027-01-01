@@ -3,6 +3,7 @@
 - GET    /push/public-key     ブラウザの pushManager.subscribe に渡す公開鍵
 - GET    /push/subscriptions  自分の端末の一覧（endpoint は出さない）
 - POST   /push/subscriptions  この端末を登録（同じ endpoint は上書き）
+- POST   /push/subscriptions/check  この端末の購読が、いまの名簿にあるか・人が止めた物か・いまの公開鍵（endpoint は本文で。URL に置かない）
 - DELETE /push/subscriptions  この端末を外す（endpoint で指す）
 - POST   /push/test           自分の端末すべてへ試しに送る
 - POST   /push/receipts       端末の Service Worker が「受け取った」と返す（届いたかを画面で確かめるため）
@@ -51,6 +52,11 @@ class EndpointBody(BaseModel):
     endpoint: str = Field(min_length=10, max_length=2048)
 
 
+class UnsubscribeBody(EndpointBody):
+    # 鍵が替わって作り直すときの、前の購読の片づけは False（止めたとは覚えない）
+    stopped: bool = True
+
+
 def _subject(request: Request) -> str:
     """VAPID の sub。ControlDeck を開いている https の origin（Apple は mailto: か https: しか受けない）。"""
     origin = request.headers.get("origin") or f"{request.url.scheme}://{request.url.netloc}"
@@ -79,6 +85,19 @@ def list_subscriptions(user: User = Depends(get_current_user), db: Session = Dep
     rows = db.execute(select(PushSubscription).where(PushSubscription.user_id == user.id)
                       .order_by(PushSubscription.id)).scalars().all()
     return {"items": [_out(row) for row in rows]}
+
+
+@router.post("/subscriptions/check")
+def check_subscription(body: EndpointBody, user: User = Depends(get_current_user), db: Session = Depends(get_db)):
+    """端末が持っている購読と、サーバーの名簿・鍵のずれを、画面が 1 回の問い合わせで見つけるための口。
+
+    機械を入れ替えると、DB と鍵が前の表の物に替わり、端末は前の鍵で購読したままになる。端末の購読だけを見て「受け取っています」と出すと、
+    1 通も届かないのに気づけない。stopped は、人がこの端末を止めた・外した印（画面が勝手に登録し直さない）。監査には残さない（開くたびに聞く）。"""
+    digest = webpush.endpoint_digest(body.endpoint)
+    row = db.execute(select(PushSubscription).where(
+        PushSubscription.endpoint_digest == digest, PushSubscription.user_id == user.id,
+    )).scalar_one_or_none()
+    return {"registered": row is not None, "stopped": row is None and webpush.stopped(digest), "public_key": webpush.public_key()}
 
 
 @router.post("/subscriptions", status_code=201)
@@ -111,12 +130,13 @@ def subscribe(body: SubscriptionBody, request: Request, user: User = Depends(get
         row.subject = _subject(request)
         row.label = body.label.strip()[:128] or row.label
     db.commit()
+    webpush.note_stopped(digest, False)
     audit.record(db, "push.subscribe", user=user, resource_type="push_subscription", resource_id=str(row.id), request=request)
     return _out(row)
 
 
 @router.delete("/subscriptions")
-def unsubscribe(body: EndpointBody, request: Request, user: User = Depends(get_current_user),
+def unsubscribe(body: UnsubscribeBody, request: Request, user: User = Depends(get_current_user),
                 db: Session = Depends(get_db)):
     digest = webpush.endpoint_digest(body.endpoint)
     row = db.execute(select(PushSubscription).where(
@@ -126,6 +146,8 @@ def unsubscribe(body: EndpointBody, request: Request, user: User = Depends(get_c
         db.delete(row)
         db.commit()
         audit.record(db, "push.unsubscribe", user=user, resource_type="push_subscription", resource_id=str(row.id), request=request)
+    if body.stopped:                     # 人が「止める」を押した。名簿に無かった端末（入れ替えの後）も、止めたと覚える
+        webpush.note_stopped(digest, True)
     return {"removed": row is not None}
 
 
@@ -135,8 +157,10 @@ def remove_device(subscription_id: int, request: Request, user: User = Depends(g
     row = db.get(PushSubscription, subscription_id)
     if row is None or row.user_id != user.id:
         raise HTTPException(status_code=404, detail="端末が見つかりません")
+    digest = row.endpoint_digest
     db.delete(row)
     db.commit()
+    webpush.note_stopped(digest, True)   # 一覧から人が外した端末を、その端末の画面が勝手に戻さない
     audit.record(db, "push.unsubscribe", user=user, resource_type="push_subscription", resource_id=str(subscription_id), request=request)
     return {"removed": True}
 

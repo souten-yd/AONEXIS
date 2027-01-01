@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7795 テスト（目的の未記入 7 ファイル）
-- E2E: 271 spec、800 テスト
+- backend: 621 ファイル、7821 テスト（目的の未記入 7 ファイル）
+- E2E: 271 spec、806 テスト
 
 ## backend（backend/tests）
 
@@ -9687,6 +9687,36 @@
 - `test_paths_from_the_other_machine_stay_inside` — 相手が送ってきた道は、写す物の行に当たり、外へ出ない物だけを受ける。
 - `test_sources_skip_links_and_rebuilt_folders` — リンクの先・作り直せるフォルダ・途中のファイルは送らない。-wal は本体の写しに含まれるので並べない。
 
+### backend/tests/test_standby_reverse.py
+
+目的: 目的: 入れ替えの後、代わりに表になった機械が「このまま表を続ける」と決め、前の司令塔を新しい控えにするまで（standby/link.py の「向きを変える」）が、 どこで失敗・中断・起動し直しても、2 台が同時に表にならず、前の形のままか、もう一度頼めること。 評価: 頼む前に相手が控えなのを確かめる。相手が許可するまで、この機械の役・番号・前の司令塔への許可は 1 つも変えない（断られた・10 分で切れた・届かない・ 取り下げた、のどれの後も前の形）。許可を見たときだけ、1 回の書き込みで「相手を控えに持つ表」になり、前の許可と届いていた古い写しを消す。退けたデータ（kept）は消さない。 どの段でも、この機械は表のまま・相手は控えのままで、番号は変わらない。相手の側は、本物の口（/ask・/withdraw・許可）で確かめる。 対象: feature:standby, file:backend/app/standby/link.py, file:backend/app/standby/peer.py, file:backend/app/standby/router.py, file:backend/app/standby/role.py 根拠: 2027-01-01 の依頼。控えだった機械が表になると、画面に押せる物が無く、写しがどこにも無いまま続き、その機械が壊れると入れ替えの後に書いた物が全部失われた。 docs/design-standby.md「向きを変える」の表。
+
+- `test_it_keeps_leading_and_the_former_commander_becomes_its_standby` — 頼む → 番号 → 相手が許可 → この機械が、相手を控えに持つ表になる。それまでは何も変えない。役と番号は最後まで同じ。
+- `test_it_asks_only_after_the_other_side_itself_said_it_is_the_standby` — 頼む前に、相手その物に、何も書かない口（/who）で聞く: 向きの入れ替えを知っている版か・前の司令塔その物か・いま控えか。
+- `test_an_older_peer_that_answers_without_the_mark_is_not_asked` — /who に何か答えても、入れ替えを知っている印（turn）や機械の印が無ければ、前の版として扱い、頼まない。
+- `test_an_approved_request_is_never_forgotten_while_it_cannot_be_finished` — 相手が許可した後（= 相手はもうこの機械の控え）に、進めない理由があっても、秘密の値を捨てない。理由を見せ、次に確かめたときに続きから進む。
+- `test_registering_the_machine_again_in_the_list_does_not_strand_the_request` — 頼んだ後に、一覧で相手を登録し直した（番号が変わった）: 機械の印が同じ登録を探して続ける。見つからない間も、秘密の値は捨てず、どうすればよいかを言う。
+- `test_asking_again_finishes_a_request_the_other_side_already_approved` — 行き止まりからの出口: 相手がもう許可しているのに画面が待ちのまま（確かめが届いていなかった）でも、もう一度頼むと、新しい頼みを送らずに向きを替え終える。
+- `test_a_request_whose_secret_was_lost_can_be_asked_again_without_waiting_to_be_heard` — 秘密の値が無い記録（前の版が捨てた・断られた）からも、頼み直せる。相手はもうこの機械へ連絡して来ない（この機械の控えになっている）ので、heard には頼らない。
+- `test_two_checks_at_once_do_not_leave_a_failure_behind` — 画面の 4 秒ごとの確かめと見張りが重なった: 先の方が向きを替え、後の方は何も書かない（「向きを変えられませんでした」を残さない）。
+- `test_an_answer_that_arrives_after_the_roles_changed_does_not_write_the_peer` — 司令塔の見張りが相手に聞いている間に、この機械で人が向きを変える頼みを許可した（peer が「許可した相手」に替わった）:
+- `test_only_a_machine_that_leads_for_another_can_ask` — ふつうの表・控え・もう控えを持っている表には、この口は効かない。
+- `test_refused_or_expired_leaves_the_former_shape_and_can_be_asked_again` — 相手が断った・10 分で切れた: 前の形のまま（前の司令塔の「こちらを表に戻す」も使える）。理由が見え、もう一度頼める。
+- `test_withdrawing_reaches_the_other_side_or_waits` — やめる: 相手の頼みも消す。届かなければ、届くまで覚えておいて取り下げる。その間も、前の形のまま。
+- `test_withdrawing_after_the_other_side_approved_turns_around` — 取り下げより先に、相手が許可していた: 相手はもうこの機械の控えなので、宙に浮かせず、向きを変えて終える。
+- `test_a_restart_in_the_middle_goes_on_from_where_it_was` — 頼んだ後に起動し直しても、頼みは覚えていて、許可を見たら進む。替えた直後（片づけの前）に止まっても、次の起動で片づく。
+- `test_tidying_never_touches_an_ordinary_standby_or_leader` — 片づけは、控えを持つ表に前の許可が残っているときだけ。ふつうの控え・代わりの表の許可と写しは消さない。
+- `test_when_the_former_commander_took_it_back_meanwhile_the_request_is_withdrawn` — 頼んだ後で、前の司令塔が「こちらを表に戻す」を使った（この機械は控えに戻った）: 頼みは取り下げ、向きは変えない。
+- `test_nothing_is_decided_while_the_other_side_takes_it_back` — 相手が取りに来ている間（書き込みを止めている間）は、許可が見えても向きを変えない。
+- `test_the_former_commander_says_who_it_is_and_becomes_a_plain_standby` — 頼まれた側は、何も書かない口で、役と機械の印を答える。許可すると、相手の控えになり、前に送った写しの記録は捨てる（これからは相手の方が新しい）。
+- `test_a_standby_that_holds_the_live_data_cannot_quit_beside_a_running_leader` — 向きを変えた後の控え（表として使っていたデータを持つ）が「控えをやめる」: 相手が表のまま・連絡が取れないなら、確かめ無しには表にならない
+- `test_a_standby_that_never_led_quits_as_before` — 初めから控えの機械（自分のデータで動いてきた）は、今までどおり、確かめ無しでやめられる。
+- `test_the_snapshot_number_answered_at_the_start_is_the_one_that_gets_built` — 「こちらを表に戻す」: 写しの元を作り始めたときに答えた番号で、司令塔が取りに来る。作る途中で番号を替えると「この写しの元はもうありません」になる。
+- `test_it_cannot_be_approved_while_taking_back` — こちらを表に戻している途中は、許可できない（戻した後の表に、控えも司令塔も無くなる）。
+- `test_a_pending_request_can_be_withdrawn_but_an_approved_one_cannot` — 取り下げ: 待ちの頼みは消え、その後は許可できない。許可した後は断る。知らない値も断る。
+- `test_an_approval_cut_short_by_a_stop_is_finished_at_startup` — 許可を書いた直後に止まった（役は前のまま）: 次の起動で、許可のとおりの控えになる。許可が無ければ何もしない。
+- `test_the_whole_path_never_has_two_leaders` — 移り変わりの表（docs/design-standby.md）のどの段でも: この機械は表・相手は控え・番号は同じ。表になる道（/resume・/takeover）は、前と同じ確かめを通る。
+
 ### backend/tests/test_standby_roles.py
 
 目的: 目的: 控えにする許可・役・止める物・予定（standby/peer.py・role.py・link.py・router.py）が、決めた相手にだけ、決めた時にだけ働くこと。控えを決めていない人の動きは何も変わらないこと。 評価: 設定が無ければ表のままで、何も止まらず、記録のファイルも作らない。許可が無い・取り消した・許可した人が管理者でなくなった相手は断る。鍵は 1 回だけ受け取り、応答・監査に出ない。 控えの間は表だけの仕事が止まり、戻ると始まる。書き込み止めは、ログインと相手の口を通し、期限で解ける。途中で解けた引き渡しは断る。写す時刻・間隔・眠らせる前の決まりを守る。平文の道へは送らない。 対象: feature:standby, file:backend/app/standby/peer.py, file:backend/app/standby/role.py, file:backend/app/standby/link.py, file:backend/app/standby/router.py, file:backend/app/security/permits.py 根拠: 2026-12-28 の依頼「既定は今までどおり active で、設定しなければ何も変わらない事（これが一番大事）」。docs/design-standby.md。
@@ -10536,6 +10566,7 @@
 - `test_vapid_token_is_reused_for_an_hour_or_more` — Apple は JWT を 1 時間に 1 回より頻繁に作り直さないよう求める。期限の 1 時間前までは使い回す。
 - `test_only_known_push_services_are_accepted`
 - `test_subscription_api_rejects_internal_endpoints_and_hides_secrets`
+- `test_the_check_tells_a_device_whether_the_server_still_knows_it` — 目的: 端末が持っている購読と、サーバーの名簿・鍵のずれを、画面が 1 回の問い合わせで見つけられること（POST /push/subscriptions/check）。
 - `test_send_removes_gone_devices_and_records_success`
 - `test_send_refuses_offsite_urls_in_payload`
 - `test_finished_run_notifies_its_starter_once_and_not_on_cancel`
@@ -12665,6 +12696,8 @@
 
 - Settings: 控えになる・表にする（${width}px）
 - Settings: 司令塔の側の控えと交代（${width}px）
+- Settings: 代わりに表になった機械が、表を続ける（${width}px）
+- Settings: 前の司令塔の側の頼み（向きを変える）（${width}px）
 
 ### frontend/e2e/settings-usage-placement.spec.ts
 
@@ -12928,8 +12961,12 @@
 
 ### frontend/e2e/web-push.spec.ts
 
-目的: 目的: - 設定 → 通知 の「この端末で受け取る」で、ブラウザの購読をサーバーへ登録し、一覧に端末が出る。止めると消える。 - Service Worker が push を受けたら通知を出し、押したら中の url（実行結果など）を開く。 push service は外にあるので、購読は差し替え、push は Chromium の DevTools から直接 Service Worker へ届ける。 - push を受けたら、番号を添えて「受け取った」をサーバーへ返す（2026-11-21「届いていない気がする」）。 根拠: 2026-11-21 利用者の依頼（通知の片方向を塞ぐ）。本番は通知先が 0 件で、何も届いていなかった。
+目的: 目的: - 設定 → 通知 の「この端末で受け取る」で、ブラウザの購読をサーバーへ登録し、一覧に端末が出る。止めると消える。 - Service Worker が push を受けたら通知を出し、押したら中の url（実行結果など）を開く。 push service は外にあるので、購読は差し替え、push は Chromium の DevTools から直接 Service Worker へ届ける。 - push を受けたら、番号を添えて「受け取った」をサーバーへ返す（2026-11-21「届いていない気がする」）。 根拠: 2026-11-21 利用者の依頼（通知の片方向を塞ぐ）。本番は通知先が 0 件で、何も届いていなかった。 - 機械を入れ替えた後など、端末の購読とサーバーの名簿・鍵がずれたら、通知の設定を開かなくても、起動のときに登録し直す。 人が外した端末は戻さない。自動で直せないとき（許可が外れた）は、理由と「登録し直す」を出す（2027-01-01）。 - 作り直しの途中（前の購読を取り消した後）で途切れた端末は、購読が残らない。「受け取りたい」印で見つけ、次に開いたときに作り直す。 確かめの通信が失敗しただけのときは、ずれているとは言わない（起動のときは黙り、設定では「確かめられませんでした」）（2027-01-01 の評価）。 購読の偽物。前の鍵（いまのサーバーの鍵と違う）で購読したままの端末から始める。様子は localStorage に置き、読み込み直しても続く。 */
 
+- a device whose registration drifted is registered again at startup, but not one a person removed
+- a device whose re-subscription broke off halfway is picked up again at the next start
+- a failed check is not reported as a drifted registration
+- a drifted device that cannot be fixed silently says why and offers the button
 - subscribes this device, shows it, and the service worker shows pushed notifications
 - opening a notification link selects the run in Project Lab
 
@@ -13062,7 +13099,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 891・試験 8595・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
+- 試験ファイル 892・試験 8627・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 462 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13532,7 +13569,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 36 |
+| `addons` | 39 | 37 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
@@ -13551,22 +13588,22 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 24 | 152 |
+| `models` | 24 | 153 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 8 | 0 |
 | `opencode` | 4 | 40 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
-| `project-lab` | 7 | 29 |
+| `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 134 |
+| `self-update` | 7 | 133 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 6 | 5 |
+| `standby` | 7 | 5 |
 | `system` | 6 | 15 |
 | `terminal` | 11 | 9 |
 | `web-egress` | 3 | 19 |

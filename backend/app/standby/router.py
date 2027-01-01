@@ -58,6 +58,18 @@ async def ask(request: Request) -> dict[str, Any]:
     return await asyncio.to_thread(peer.ask, body.name, body.instance_id)
 
 
+@router.get("/who")
+def who() -> dict[str, Any]:
+    """役・機械の印・だれの控えか。頼む前に、何も書かずに相手を確かめる（許可は要らない。ゲートウェイの鍵だけ）。"""
+    return peer.who()
+
+
+@router.post("/withdraw")
+async def withdraw(secret: Secret = "") -> dict[str, Any]:
+    """頼んだ側が、許可を待っている頼みを取り下げる。"""
+    return await asyncio.to_thread(peer.withdraw, secret)
+
+
 @router.get("/me")
 def me(secret: Secret = "", role: Annotated[str, Query(pattern="^(|active|standby|stopped)$")] = "",
        addons: Annotated[str, Query(max_length=8000)] = "") -> dict[str, Any]:
@@ -229,8 +241,10 @@ def standby_overview(user: Manager) -> dict[str, Any]:
 def standby_banner(user: Annotated[User, Depends(get_current_user)]) -> dict[str, Any]:
     """画面の上に出す知らせ（控えのとき・書き込みを止めているとき）。"""
     state = role.load()
-    return {"role": state["role"], "active_name": (state["peer"] or {}).get("name", "") if state["role"] == "standby" else "", "frozen": role.frozen(),
-            "projects_at": _projects_at()}
+    known = state["peer"] or {}
+    # unmirrored: 代わりに表になったまま、写しがどこにも無い（前の司令塔が戻すか、この機械が表を続けると決めるまで）。名前は、前の司令塔
+    return {"role": state["role"], "active_name": known.get("name", "") if state["role"] == "standby" else "", "frozen": role.frozen(),
+            "projects_at": _projects_at(), "unmirrored": known.get("name", "") if state["role"] == "active" and known.get("permit_id") else ""}
 
 
 @admin_router.post("/request")
@@ -242,7 +256,25 @@ async def request_standby(body: NodeBody, request: Request, user: Manager) -> di
 
 @admin_router.post("/look")
 async def look(user: Manager) -> dict[str, Any]:
-    await link.look()
+    if role.load()["reverse"]:
+        await link.reverse_look()
+    else:
+        await link.look()
+    return await asyncio.to_thread(_overview)
+
+
+@admin_router.post("/reverse")
+async def reverse(body: NodeBody, request: Request, user: Manager) -> dict[str, Any]:
+    """代わりに表になっている機械が、このまま表を続ける: 前の司令塔へ、控えになってほしいと頼む。"""
+    await link.reverse_request(body.node)
+    await asyncio.to_thread(_record, "standby.reverse.ask", user, request, node=body.node)
+    return await asyncio.to_thread(_overview)
+
+
+@admin_router.delete("/reverse")
+async def cancel_reverse(request: Request, user: Manager) -> dict[str, Any]:
+    await link.reverse_cancel()
+    await asyncio.to_thread(_record, "standby.reverse.cancel", user, request)
     return await asyncio.to_thread(_overview)
 
 

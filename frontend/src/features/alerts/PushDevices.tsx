@@ -4,47 +4,30 @@
  * 端末で「受け取る」を押すだけで、Project Run の終わり（起動した人へ）と、通知チャンネル「この
  * AONEXIS の通知」を選んだアラート・自動更新が届く。通知をタップすると、その画面を開く。
  *
+ * 「受け取っています」と出すのは、端末の購読・サーバーの名簿・鍵の 3 つが合っているときだけ（pushSync.ts）。機械を入れ替えた後の
+ * ずれは、開いたときに黙って直す。直せなければ、理由と「登録し直す」を出す。
+ *
  * iPhone・iPad は iOS 16.4 以降で、ホーム画面に追加した AONEXIS の中からだけ受け取れる
  * （Safari のタブからは押せない）。通知への返信はできない。 */
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
 import { useToasts } from "../../stores";
+import { type PushHere, disablePush, enablePush, isIos, pushSupported as supported, syncPush } from "./pushSync";
 
 interface Device {
   id: number; label: string; created_at: string | null; last_success_at: string | null;
   last_received_at: string | null; last_receipt_error: string;
 }
 
-const supported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-const isIos = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const standalone = () => window.matchMedia?.("(display-mode: standalone)").matches || (navigator as Navigator & { standalone?: boolean }).standalone === true;
-
-function deviceLabel(): string {
-  const ua = navigator.userAgent;
-  const os = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) || isIos() ? "iPad" : /Android/.test(ua) ? "Android"
-    : /Mac OS X/.test(ua) ? "Mac" : /Windows/.test(ua) ? "Windows" : /Linux/.test(ua) ? "Linux" : "端末";
-  const browser = /Edg\//.test(ua) ? "Edge" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : "";
-  return browser ? `${os}・${browser}` : os;
-}
-
-function keyBytes(base64url: string): Uint8Array {
-  const padded = (base64url + "=".repeat((4 - (base64url.length % 4)) % 4)).replace(/-/g, "+").replace(/_/g, "/");
-  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
-}
-
-async function currentSubscription(): Promise<PushSubscription | null> {
-  if (!supported()) return null;
-  const registration = await navigator.serviceWorker.ready;
-  return registration.pushManager.getSubscription();
-}
 
 const when = (iso: string | null) => iso ? new Date(iso).toLocaleString("ja-JP", { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" }) : null;
 
 export function PushDevices() {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
-  const [here, setHere] = useState<string | null | undefined>(undefined);   // この端末の endpoint（undefined は確認中）
+  const [here, setHere] = useState<PushHere | undefined>(undefined);        // この端末の様子（undefined は確認中）
   const [busy, setBusy] = useState(false);
   // 試しに送った後、端末から「受け取った」の返事が来たか（Apple が受け取っても端末に届くとは限らない）
   const [check, setCheck] = useState<{ since: number; state: "waiting" | "received" | "silent" } | null>(null);
@@ -62,30 +45,25 @@ export function PushDevices() {
 
   useEffect(() => {
     let alive = true;
-    currentSubscription().then((sub) => { if (alive) setHere(sub?.endpoint ?? null); }).catch(() => { if (alive) setHere(null); });
+    // 端末の購読・サーバーの名簿・鍵を見くらべ、ずれていたら直す。直った登録が一覧に出るよう、読み直す
+    void syncPush().then((found) => { if (alive) { setHere(found); void qc.invalidateQueries({ queryKey: ["push-devices"] }); } });
     return () => { alive = false; };
-  }, []);
+  }, [qc]);
+
+  const recheck = async () => {
+    setBusy(true);
+    try {
+      setHere(await syncPush(true));
+      void qc.invalidateQueries({ queryKey: ["push-devices"] });
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const enable = async () => {
     setBusy(true);
     try {
-      // 押した操作の中で、最初の await より前に許可を求める。WebKit の PushManager::subscribe は、許可が
-      // まだ「未定」のときだけ操作の直後か（transient activation）を確かめて消費する。ここで許可済みに
-      // しておけば、鍵を取りに行った後の subscribe は操作を要らない（WebKit の PushManager.cpp で確認）。
-      const permission = await Notification.requestPermission();
-      if (permission !== "granted") {
-        show("通知が許可されていません。端末の設定で AONEXIS の通知を許可してください", "error");
-        return;
-      }
-      const { public_key } = await api<{ public_key: string }>("/push/public-key");
-      const registration = await navigator.serviceWorker.ready;
-      let sub = await registration.pushManager.getSubscription();
-      if (!sub) {
-        sub = await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(public_key) as BufferSource });
-      }
-      const json = sub.toJSON();
-      await api("/push/subscriptions", { method: "POST", json: { endpoint: sub.endpoint, keys: json.keys, label: deviceLabel() } });
-      setHere(sub.endpoint);
+      setHere(await enablePush());
       void qc.invalidateQueries({ queryKey: ["push-devices"] });
       show("この端末で通知を受け取ります", "success");
     } catch (error) {
@@ -98,12 +76,8 @@ export function PushDevices() {
   const disable = async () => {
     setBusy(true);
     try {
-      const sub = await currentSubscription();
-      if (sub) {
-        await api("/push/subscriptions", { method: "DELETE", json: { endpoint: sub.endpoint } });
-        await sub.unsubscribe();
-      }
-      setHere(null);
+      await disablePush();
+      setHere({ state: "off" });
       void qc.invalidateQueries({ queryKey: ["push-devices"] });
       show("この端末では受け取りません");
     } catch (error) {
@@ -142,7 +116,20 @@ export function PushDevices() {
         <p className="mt-3 text-xs text-zinc-500">このブラウザは通知に対応していません。</p>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          {here ? (
+          {here?.state === "stale" ? (
+            <>
+              <p role="alert" data-push-state="stale" className="w-full text-xs text-amber-700 dark:text-amber-300">{here.reason}</p>
+              <button type="button" onClick={() => void enable()} disabled={busy}
+                className="min-h-10 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">登録し直す</button>
+              <button type="button" onClick={() => void disable()} disabled={busy} className="min-h-9 rounded-lg px-3 text-xs text-zinc-500">止める</button>
+            </>
+          ) : here?.state === "unknown" ? (
+            <>
+              <p role="status" data-push-state="unknown" className="w-full text-xs text-zinc-500">この端末の登録を、いまは確かめられませんでした。</p>
+              <button type="button" onClick={() => void recheck()} disabled={busy} className="min-h-9 rounded-lg border border-zinc-300 px-3 text-xs dark:border-zinc-700">確かめ直す</button>
+              <button type="button" onClick={() => void disable()} disabled={busy} className="min-h-9 rounded-lg px-3 text-xs text-zinc-500">止める</button>
+            </>
+          ) : here?.state === "on" ? (
             <>
               <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400" data-push-state="on">この端末で受け取っています</span>
               <button type="button" onClick={() => test.mutate()} disabled={test.isPending} className="min-h-9 rounded-lg border border-zinc-300 px-3 text-xs dark:border-zinc-700">試しに送る</button>

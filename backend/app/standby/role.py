@@ -1,6 +1,6 @@
 """役（表・控え）と、表だけが動かす物の入切。
 
-data/standby.json（0600）: {role: "active"|"standby", epoch, instance_id, peer, last_copy, shared_until, home, projects_at, settings}
+data/standby.json（0600）: {role: "active"|"standby", epoch, instance_id, peer, last_copy, shared_until, home, projects_at, settings, reverse}
 - epoch の大きい方が表。交代のたびに 1 増える。
 - peer: 相手。司令塔では控えのノードと封じた秘密の値、控えでは許可した相手の名前。
 - shared_until: この時刻までの中身は、相手も持っている（取り残された会話を探す起点。この機械の時計）。
@@ -8,6 +8,8 @@ data/standby.json（0600）: {role: "active"|"standby", epoch, instance_id, peer
 - settings: 写す時の決まり（司令塔）。無い項目は SETTINGS。
 - home: いまの DB の「機械に結び付いた行」（登録したアプリ・端末の予約）の持ち主。違う機械では動かさない。
 - projects_at: プロジェクトを写さずに引き継いだとき、置いてある機械 {id, name}。この機械にあるなら None。
+- reverse: 代わりに表になっている間に、前の司令塔へ「これからは控えになってほしい」と頼んだ記録（link.py の「向きを変える」）。
+  相手が許可するまで、peer（前の司令塔への許可）はそのまま。頼んでいなければ None。
 ファイルが無ければ、いままでどおりの表（何も止めない）。
 """
 from __future__ import annotations
@@ -29,7 +31,7 @@ from app.security import keystore
 logger = logging.getLogger("control_deck.standby")
 
 FREEZE_SECONDS = 10 * 60             # 戻している途中の書き込み止め。相手から音沙汰が無ければ、自分で解く
-DEFAULT: dict[str, Any] = {"role": "active", "epoch": 1, "instance_id": "", "peer": None, "last_copy": None, "shared_until": None, "home": "", "projects_at": None, "settings": {}}
+DEFAULT: dict[str, Any] = {"role": "active", "epoch": 1, "instance_id": "", "peer": None, "last_copy": None, "shared_until": None, "home": "", "projects_at": None, "settings": {}, "reverse": None}
 SETTINGS: dict[str, Any] = {"interval_min": 60, "after_work": True, "before_sleep": True, "daily": "", "projects": False}
 WRITES = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 

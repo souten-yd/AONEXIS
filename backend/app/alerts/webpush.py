@@ -305,6 +305,33 @@ def take_receipt(rid: str) -> int | None:
     return found[0]
 
 
+# 人が止めた端末（「止める」「外す」）の endpoint の digest。端末に購読が残っていても、画面が勝手に登録し直さないために覚える。
+# 平文の endpoint は置かない。鍵と同じ push/ に置くので、控えへも DB と一緒に写る。
+STOPPED_LIMIT = 200
+_stopped_lock = threading.Lock()
+
+
+def _stopped_path():
+    return data_dir() / "push" / "stopped.json"
+
+
+def _stopped() -> list[str]:
+    found = keystore.read_json(_stopped_path()).get("digests")
+    return [str(one) for one in found if isinstance(one, str)] if isinstance(found, list) else []
+
+
+def stopped(digest: str) -> bool:
+    return digest in _stopped()
+
+
+def note_stopped(digest: str, on: bool) -> None:
+    with _stopped_lock:
+        held = [one for one in _stopped() if one != digest]
+        if not on and len(held) == len(_stopped()):
+            return                       # 覚えていない端末。ファイルも作らない
+        keystore.write_json(_stopped_path(), {"digests": ([*held, digest] if on else held)[-STOPPED_LIMIT:]})
+
+
 def endpoint_digest(endpoint: str) -> str:
     from app.security.crypto import keyed_digest
 

@@ -104,6 +104,7 @@ class Snapshot:
         self._late: dict[int, Path] = {}                   # まだ写しを作っていない DB（変わっていないので、頼まれるまで作らない）
         self._out: Path | None = None
         self._lock = threading.Lock()
+        self._built = False
 
     def __enter__(self) -> "Snapshot":
         return self
@@ -125,7 +126,9 @@ class Snapshot:
         if reason := manifest.problem():
             raise StandbyError(409, "cannot_copy", reason)
         self.close()
-        self.id = uuid.uuid4().hex                         # 目録ごとに変える。同じ番号だと、受ける側は前の目録の続きだと思い、無くなった塊を頼む
+        if self._built:                                    # 作り直すたびに変える。同じ番号だと、受ける側は前の目録の続きだと思い、無くなった塊を頼む
+            self.id = uuid.uuid4().hex                     # 初めての目録は、作った時の番号のまま（作り始める前に番号を答えた相手が、その番号で取りに来る）
+        self._built = True
         self.made_at = time.time()
         self.items, self.skipped, self._files, self._where, self._late = [], [], [], {}, {}
         self._out = role.root("out", uuid.uuid4().hex)

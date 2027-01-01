@@ -59,6 +59,19 @@ class StandbyLink(remote.Link):
         return RemoteError("standby_not_approved", f"{self.name} の側で、控えの許可がありません。もう一度頼んでください", 409)
 
 
+class ReverseLink(StandbyLink):
+    """向きを変える頼みの相手（前の司令塔）。許可の記録は reverse に置く。peer（前の司令塔への許可）には触れない。"""
+
+    def record(self) -> dict[str, Any]:
+        return _reverse() or {}
+
+    def forget(self) -> None:
+        """相手が、この秘密の値を知らないと答えた（断った・10 分で切れた・許可を消した）。このときだけ、秘密の値を捨てる。"""
+        row = _reverse()
+        if row and row.get("secret") == self._sealed:      # 取り下げている途中だったなら、もう済んでいる
+            role.update(reverse=None if row.get("state") == "withdrawing" else {**row, "secret": "", "code": "", "state": "refused", "message": ""})
+
+
 def _peer() -> dict[str, Any] | None:
     """控えにした（頼んだ）機械。この機械が控えの側なら None。"""
     row = role.load()["peer"]
@@ -108,11 +121,217 @@ def forget() -> None:
     _work.clear()
 
 
+# ---------------------------------------------------------------- 向きを変える（代わりに表になった機械が、表を続ける）
+# 頼んでから相手が許可するまで、この機械の役・番号・前の司令塔への許可は変えない。だから、断られた・切れた・途中で止まったときは、
+# 前の形のまま（前の司令塔の「こちらを表に戻す」も使える）。相手が許可した（= 相手がこの機械の控えになった）のを見てから、
+# この機械の記録を 1 回の書き込みで替える。役はどちらも変わらないので、2 台が同時に表になる組は通らない（docs/design-standby.md の表）。
+# 頼みの秘密の値は、相手が「知らない」と答えたときにだけ捨てる。相手が許可済み・分からない間に捨てると、相手だけがこの機械の控えになり、
+# この機械からは二度と届かない（相手の出口が「控えをやめる」＝ 2 台とも表、だけになる）。
+_turning = asyncio.Lock()               # 画面の確かめと見張りが、同じ頼みを同時に進めない
+
+
+def _reverse() -> dict[str, Any] | None:
+    row = role.load()["reverse"]
+    return row if isinstance(row, dict) else None
+
+
+def returning() -> bool:
+    return _back.get("state") in ("running", "restart")
+
+
+def _leading_for() -> dict[str, Any]:
+    """前の司令塔の代わりに表になっている間の、その司令塔への許可の行。違えば断る。"""
+    state = role.load()
+    permit_id = (state["peer"] or {}).get("permit_id")
+    permit = next((row for row in peer.permits.rows() if row["state"] == "approved" and row["id"] == permit_id), None)
+    if state["role"] != "active" or permit is None:
+        raise StandbyError(409, "not_leading", "この機械は、ほかの機械の代わりに表になっていません")
+    if role.frozen() or peer.switching():
+        raise StandbyError(409, "switching", f"{permit['name']} が表に戻している途中です。終わってから、もう一度押してください")
+    return permit
+
+
+async def _who(node: dict[str, Any]) -> dict[str, Any]:
+    """相手の役・機械の印・だれの控えか。何も書かずに聞く。向きの入れ替えを知らない版（この口が無い）なら断る。"""
+    try:
+        async with StandbyLink(node, asking=True) as link:
+            who = await link.call("GET", "/who")
+    except RemoteError as exc:
+        if exc.code != "lend_unsupported" and exc.status not in (404, 405):
+            raise
+        who = {}
+    if not isinstance(who, dict) or not who.get("turn") or not who.get("instance_id"):
+        raise StandbyError(409, "peer_outdated", f"{node['name']} の AONEXIS が古く、向きの入れ替えに対応していません。先に {node['name']} を同じ版に更新してください")
+    return who
+
+
+async def _find(row: dict[str, Any]) -> dict[str, Any] | None:
+    """頼んだ相手への道。一覧で登録し直されていたら、機械の印が同じ登録を探して、頼みの記録を付け替える。"""
+    node = nodes.get(row["node"])
+    if node is not None and node.get("created_at") == row.get("node_created_at"):
+        await asyncio.to_thread(_need_safe, node)
+        return node
+    for other in nodes.list_nodes():
+        if other.get("provider") or not other.get("enabled", True) or not nodes.is_hand(other) or not nodes.secure_transport(other):
+            continue
+        with contextlib.suppress(StandbyError, RemoteError):
+            if (await _who(other)).get("instance_id") == row.get("instance_id") and row.get("instance_id"):
+                _note({"node": other["id"], "name": other["name"], "node_created_at": other.get("created_at")}, row)
+                return other
+    return None
+
+
+def _note(values: dict[str, Any], row: dict[str, Any]) -> None:
+    """頼みの記録を書き足す。その間に替わっていたら（向きが替わった・頼み直した）書かない。"""
+    with peer.permits.lock:
+        held = _reverse()
+        if held is not None and held.get("secret") == row.get("secret"):
+            role.update(reverse={**held, **values})
+
+
+async def reverse_request(node_id: str) -> None:
+    """前の司令塔へ、これからはこの機械の控えになってほしいと頼む。
+
+    頼む前に、相手が向きの入れ替えを知っている版で、前の司令塔その物で、いま控えなのを、何も書かずに確かめる。確かめられなければ送らない。
+    前の頼みが残っていれば、先にその結末を見る: 相手がもう許可していたら、頼み直さずに向きを替え終える。"""
+    node = nodes.get(node_id)
+    if node is None or node.get("provider"):
+        raise StandbyError(404, "node_unknown", "その機械は登録されていません")
+    await asyncio.to_thread(_need_safe, node)
+    permit = await asyncio.to_thread(_leading_for)
+    who = await _who(node)
+    if who.get("instance_id") != permit["instance_id"]:
+        raise StandbyError(409, "wrong_machine", f"{node['name']} は {permit['name']} ではありません。{permit['name']} を選んでください")
+    if who.get("role") != "standby":
+        raise StandbyError(409, "peer_not_standby", f"{node['name']} がいま控えではないので、頼めません")
+    if (held := _reverse()) and held.get("secret"):
+        await reverse_look()                   # 許可済みなら、ここで向きが替わる。待ちなら、下で取り下げてから頼み直す
+        if _peer():
+            return
+        if (held := _reverse()) and held.get("secret"):
+            await _withdraw(node, held)
+    async with StandbyLink(node, asking=True) as link:
+        body = await link.call("POST", "/ask", json={"name": remote.own_name(), "instance_id": role.instance_id()})
+    secret, code = body.get("secret"), str(body.get("code") or "")
+    if not isinstance(secret, str) or not 16 <= len(secret) <= 512 or not re.fullmatch(r"\d{6}", code):
+        raise RemoteError("lender_invalid_response", f"{node['name']} の答えの形が違います")
+    role.update(reverse={"node": node_id, "name": node["name"], "node_created_at": node.get("created_at"), "secret": keystore.seal(secret),
+                         "code": code, "state": "pending", "message": "", "expires_at": time.time() + float(body.get("expires_in") or 600),
+                         "instance_id": permit["instance_id"]})
+
+
+async def _withdraw(node: dict[str, Any], row: dict[str, Any]) -> None:
+    """待ちの頼みを相手から消して、記録も消す。相手がもう許可していた・届かないときは、記録を残して断る（もう一度押すと、続きから進む）。"""
+    try:
+        async with ReverseLink(node) as link:
+            await link.call("POST", "/withdraw")
+    except RemoteError:
+        if (_reverse() or {}).get("secret"):               # 相手が「知らない」と答えたのではない（届かない・もう許可されていた）
+            raise
+    _drop(row)
+
+
+def _drop(row: dict[str, Any]) -> None:
+    """頼みの記録を消す。その間に頼み直していたら（別の秘密の値）消さない。"""
+    with peer.permits.lock:
+        held = _reverse()
+        if held is not None and held.get("secret") in ("", row.get("secret")):
+            role.update(reverse=None)
+
+
+async def reverse_cancel() -> None:
+    """頼みを取り下げる。相手がもう許可していたら、相手はこの機械の控えになっているので、向きを替えて終える。"""
+    row = _reverse()
+    if row is None:
+        return
+    if row.get("secret"):
+        _note({"state": "withdrawing"}, row)
+        try:
+            await reverse_look()
+        except RemoteError:
+            if (_reverse() or {}).get("secret"):           # 届かない。覚えておいて、届いたときに取り下げる
+                raise StandbyError(409, "peer_unreachable", f"{row['name']} に届かないので、頼みをまだ取り下げられていません。届いたときに取り下げます") from None
+        if (left := _reverse()) is not None and left.get("secret"):
+            raise StandbyError(409, "peer_unreachable", f"{row['name']} が応じないので、頼みをまだ取り下げられていません。届いたときに取り下げます")
+    if _reverse() is not None:
+        role.update(reverse=None)
+
+
+async def reverse_look() -> None:
+    async with _turning:
+        await _reverse_look()
+
+
+async def _reverse_look() -> None:
+    """頼みの様子を 1 回聞く。許可されていたら向きを替える。相手が「知らない」と答えたら（断った・10 分で切れた）、その印を残す（前の形のまま）。
+
+    進めない理由があるときは、秘密の値を持ったまま message に残し、次にまた聞く。"""
+    row = _reverse()
+    if row is None or not row.get("secret"):
+        return
+    if role.frozen() or peer.switching() or returning():      # 戻している途中。決まってから見る
+        return
+    leading = role.load()["role"] == "active" and _peer() is None      # 表のままで、まだ控えを持っていない
+    node = await _find(row)
+    if node is None:
+        _note({"message": f"{row['name']} の登録が見つかりません。上の一覧に {row['name']} を登録し直すと、続きから進みます"}, row)
+        return
+    row = _reverse() or row
+    async with ReverseLink(node) as link:
+        try:
+            theirs = await link.call("GET", "/me", params={"role": role.load()["role"], "addons": ",".join(await asyncio.to_thread(addons_here))})
+        except RemoteError as exc:
+            if exc.code == "standby_not_approved":         # 相手がこの頼みを知らない（断った・切れた）。ReverseLink.forget が印を残した
+                return
+            raise
+        if theirs.get("state") != "approved":
+            if not leading or row["state"] == "withdrawing":       # 前の司令塔が表に戻った後の頼みも、取り下げる
+                await link.call("POST", "/withdraw")
+                _drop(row)
+            elif row.get("message"):
+                _note({"message": ""}, row)
+            return
+    # ここから先は、相手が許可済み（= 相手はこの機械の控えになっている）。秘密の値は捨てない
+    problem = ("この機械がいま表ではないので、向きを替えられません" if not leading
+               else f"{row['name']} は、頼んだときの機械ではありません" if theirs.get("instance_id") != row.get("instance_id")
+               else f"{row['name']} が控えになっていません" if theirs.get("role") != "standby" else "")
+    if not problem and await asyncio.to_thread(_turn, row):
+        _seen.clear()
+        _work.clear()
+        start("向きを変えた")
+        return
+    _note({"state": "pending", "message": problem or "向きを替えられませんでした。次に確かめたときに、もう一度進めます"}, row)      # もう替わっていたら、何も書かない
+
+
+def _turn(row: dict[str, Any]) -> bool:
+    """相手が控えになったのを見た後。この機械を、相手を控えに持つ表にする（役と番号は変えない）。"""
+    with peer.permits.lock:
+        held = _reverse()
+        if role.load()["role"] != "active" or _peer() is not None or role.frozen() or held is None or held.get("secret") != row.get("secret"):
+            return False
+        role.update(peer={"node": held["node"], "name": held["name"], "node_created_at": held.get("node_created_at"), "secret": held["secret"], "code": "", "state": "approved"},
+                    reverse=None, last_copy=None, shared_until=None)
+        tidy()
+    peer.audit_as("standby.reverse", {"id": held["node"], "name": held["name"]})
+    logger.warning("向きを変えました。これからは %s が控えです", held["name"])
+    return True
+
+
+def tidy() -> None:
+    """控えを持つ表なのに、前の司令塔への許可が残っている（向きを変えた直後に止まった）なら、許可と、届いていた古い写し・鍵を消す。"""
+    state = role.load()
+    if state["role"] == "active" and _peer() and _peer().get("state") == "approved" and peer.drop_commander():
+        logger.info("前の司令塔への許可と、届いていた写しを消しました")
+
+
 # ---------------------------------------------------------------- 役を見くらべる
 async def compare(link: StandbyLink) -> dict[str, Any]:
     """控えの役と写しを聞き、epoch の大きい方を表にする。"""
+    asked = _peer() or {}
     theirs = await link.call("GET", "/me", params={"role": role.load()["role"], "addons": ",".join(await asyncio.to_thread(addons_here))})
-    row = _peer() or {}
+    row = _peer()
+    if row is None or row.get("secret") != asked.get("secret"):      # 聞いている間に、相手が替わった（この機械が、相手の控えになった）。古い答えで記録を書かない
+        return {"state": "changed"}
     if theirs.get("state") != "approved":
         return theirs
     role.heard_addons(theirs.get("addons"))
@@ -491,6 +710,7 @@ async def loop() -> None:
     looked = 0.0
     try:
         await asyncio.to_thread(snapshot.sweep)
+        await asyncio.to_thread(tidy)
         if _peer():
             async with asyncio.timeout(START_WAIT):
                 await look()
@@ -502,6 +722,9 @@ async def loop() -> None:
     while True:
         await asyncio.sleep(TICK_SECONDS)
         try:
+            if _reverse():                                 # 向きを変える頼みの様子（画面を閉じていても、許可されたら進む）
+                with contextlib.suppress(StandbyError, RemoteError):
+                    await reverse_look()
             row = _peer()
             if row is None or _busy.locked() or row.get("state") == "revoked":
                 continue
@@ -523,6 +746,7 @@ async def loop() -> None:
 
 def on_startup() -> None:
     """常駐の仕事を起こす前に 1 回。控えがいるなら、相手の役を聞き終わるまで表だけの仕事を待たせる。"""
+    peer.mend()
     if _peer() and role.load()["role"] == "active":
         role.hold(True)
 
@@ -553,14 +777,15 @@ def candidates() -> list[dict[str, Any]]:
 
 
 def overview() -> dict[str, Any]:
-    row = _peer()
+    row, turning = _peer(), _reverse()
     return {"peer": {key: row.get(key) for key in ("node", "name", "state", "code", "expires_at")} if row else None,
+            "reverse": {key: turning.get(key) for key in ("node", "name", "state", "code", "expires_at", "message")} if turning else None,
             "seen": dict(_seen), "work": dict(_work), "back": dict(_back), "sending": sending(), "last_copy": role.load()["last_copy"], "settings": role.settings(),
             "candidates": candidates()}
 
 
 def reset_for_tests() -> None:
-    global _asked, _was_busy, _after_work, _busy
-    _asked, _was_busy, _after_work, _busy = 0.0, False, False, asyncio.Lock()
+    global _asked, _was_busy, _after_work, _busy, _turning
+    _asked, _was_busy, _after_work, _busy, _turning = 0.0, False, False, asyncio.Lock(), asyncio.Lock()
     for held in (_work, _back, _seen):
         held.clear()

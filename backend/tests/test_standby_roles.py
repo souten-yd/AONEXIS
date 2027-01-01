@@ -82,7 +82,7 @@ def test_without_a_standby_nothing_changes(admin_client):
     """控えを決めていない機械: 表のまま・書き込みを断らない・眠らせる判断に足さない・画面を開いても記録を作らない。"""
     seen = admin_client.get(ADMIN).json()
     assert (seen["role"], seen["configured"], seen["commander"]["peer"], seen["standby"]["permit"], seen["kept"]) == ("active", False, None, None, [])
-    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "active", "active_name": "", "frozen": False, "projects_at": ""}
+    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "active", "active_name": "", "frozen": False, "projects_at": "", "unmirrored": ""}
     assert role.is_active() and role.owns_machine_rows() and not role.refuses("POST", "/api/v1/chat/conversations") and peer.in_use() == []
     link.on_startup()
     assert role.is_active() and not link.sending_to("pc") and not link.before_sleep("pc")
@@ -183,7 +183,7 @@ def test_permission_is_asked_compared_and_given(commander, admin_client):
     commander.client.post(f"{ADMIN}/requests/{commander.id}/approve", headers=CSRF_HEADERS)
     seen = commander.call("GET", "/me").json()
     assert (seen["state"], seen["role"], seen["epoch"], seen["copy"]) == ("approved", "standby", 1, None)
-    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "standby", "active_name": "司令塔", "frozen": False, "projects_at": ""}
+    assert admin_client.get(f"{ADMIN}/banner").json() == {"role": "standby", "active_name": "司令塔", "frozen": False, "projects_at": "", "unmirrored": ""}
     assert seen["addons"] == [] and not role.runs_elsewhere("some-addon")          # 控えは、自分の Add-on を「動かしている」と言わない
     commander.call("GET", "/me", params={"role": "active", "addons": "some-addon,other"})
     assert role.runs_elsewhere("some-addon") == "司令塔" and not role.runs_elsewhere("third")
