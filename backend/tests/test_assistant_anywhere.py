@@ -761,6 +761,10 @@ def test_a_long_chat_is_folded_for_the_window_of_the_stand_in(mac, peers):
     assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 65536
     _sleep(peer)
     assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 8192
+    nodes.update("pc", {"enabled": False})          # 「切」にした機械でも、代わりに答える窓で畳む
+    assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 8192
+    nodes.update("pc", {"enabled": True})
+    _sleep(peer)
     store.put("llm", store.Setting(unavailable="refuse"))
     assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 65536          # 代わりに答えない設定: 窓は選んだモデルのまま
 

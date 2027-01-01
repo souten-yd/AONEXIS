@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 617 ファイル、7668 テスト（目的の未記入 7 ファイル）
+- backend: 617 ファイル、7672 テスト（目的の未記入 7 ファイル）
 - E2E: 268 spec、785 テスト
 
 ## backend（backend/tests）
@@ -143,6 +143,8 @@
 - `test_names_stay_out_of_the_server_log` — 目的: 書ける Job が無い呼び方（Workflow）で受け取りや実行に失敗しても、ファイルの名前と Add-on の文をサーバーのログへ書かないこと。
 - `test_assets_open_while_the_lender_sleeps` — 目的: Add-on 自身の asset は受け取り箱に届き、貸す側が寝ていても、借りるのをやめた後でも開けること。届いていない物は起こして取りに行くこと。
 - `test_received_assets_have_names_people_can_read` — 目的: 相手がファイル名を付けていない物（id のまま）は、答えの中の題名、それも無ければ道具の題名と日時で届き、一覧には Add-on の名前が出ること。
+- `test_an_asset_named_like_an_exported_file_arrives_too` — 目的: id が asset:… の Add-on（SonicForge）の物も、受け取り箱へ届いて、後から開けること。
+- `test_one_wrong_schema_does_not_stop_the_other_tools` — 目的: 入力の形が誤った道具が 1 つあっても、Add-on を借りられて、ほかの道具は使えること。
 - `test_asset_failures_and_cancel_follow_the_inbox` — 目的: 受け取り箱が断った理由がそのまま利用者へ届き、Job を取り消したら受け取りも止まり、頼んだ Project の物はそのプロジェクトへ行くこと。
 - `test_schema_and_tools_are_readable_while_asleep_and_follow_updates` — 目的: 貸す側が寝ていても道具の一覧と入力の形が読め、起きて版が変わっていれば読み直すこと。
 - `test_health_follows_the_lender_without_alarms` — 目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
@@ -349,6 +351,7 @@
 - `test_an_unhealthy_addon_says_why`
 - `test_protected_material_is_marked_all_the_way`
 - `test_assets_are_only_the_ones_in_the_answers_and_can_be_resumed`
+- `test_an_assets_name_may_look_like_a_host_file` — 目的: id が asset:… の Add-on（SonicForge）の物も渡し、同じ形の、Host が書き出した物は渡さないこと。
 - `test_an_asset_over_the_limit_leaves_nothing_behind`
 - `test_revoking_stops_the_run_and_removes_everything`
 - `test_taking_one_addon_back_stops_only_its_runs`
@@ -553,6 +556,7 @@
 目的: 端末・Claude Code・Codex から Add-on の道具を使う口（./deck.sh addon）。 対象: file:backend/app/addons/tool_cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh 根拠: 2026-12-28 利用者「（Mac に）インストールしていなくても推論PCにインストールしていれば…自由に使えること。例えば Mac の OpenCode や CLI からアクセスできるように」。
 
 - `test_a_tool_on_another_machine_is_listed_and_run_by_name` — 目的: 入れていない Add-on も、動く機械が分かる形で並び、同じ名前で使えて、届いたファイルの場所が返る。
+- `test_received_files_can_be_saved_where_the_user_is` — 目的: ほかの機械で作った物が、頼んだ人のいるフォルダへ写り、前からある同じ名前の物を壊さないこと。
 - `test_wrong_requests_say_why` — 目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。
 - `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
 - `test_board_and_work_tools_are_added_only_when_asked` — 目的: コンソールで開いた Claude Code・Codex が、掲示板で伝え合い、コマンドをほかの機械へ配れる。頼んだ分だけ足し、本体の操作の道具は出さない。
@@ -12890,8 +12894,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 885・試験 8453・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 426 件
+- 試験ファイル 885・試験 8457・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 430 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12930,6 +12934,8 @@
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.fetch・remote_run.download・inbox._head。根拠: 2026-12-28 の安全の確かめ 止-1（Content-Encoding: gzip, gzip の 1,792 バイトで RSS 238 → 4,202 MB）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Watch.log。根拠: AGENTS.md「秘密をログに出さない」。2 台の通し（2026-12-28）で、同名の失敗が名前ごと出た。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.fetch_asset・remote_run.asset・inbox。根拠: 約束の「受け取り」3。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run.kept・asset。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote._adopt。根拠: 2027-01-01 に MediaForge を Mac へ登録できなかった。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._receive・asset・_ticking`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution._borrowed_asset（InboxError の読み替え）。根拠: 受け取り箱（addons/inbox.py）の約束。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.schema・registry.borrowed_schema・remote.catalog。根拠: 約束の「登録」。`（ファイルが無い）
@@ -12943,6 +12949,8 @@
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「回数と間をあける上限つき」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
+  - `backend/tests/test_addon_lending.py`: `lending._own_assets。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。`（ファイルが無い）
+  - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
   - `backend/tests/test_assistant_anywhere.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
