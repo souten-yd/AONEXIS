@@ -222,6 +222,8 @@ export interface RuntimeCatalogVariant {
   quantization: string;
   acquire: "hf" | "runtime" | "maya" | "none";
   size_gib: number | null;
+  /** これから取る量（手元にもうある分を除く。Splash）。無ければ size_gib */
+  download_gib?: number;
   memory_gib: number | null;
   fit: "fits" | "tight" | "no" | "unknown" | string;
   supported: boolean;
@@ -279,6 +281,7 @@ export interface RuntimeCatalogModel {
 export interface RuntimeCatalogDetailsVariant {
   id: string;
   size_gib: number | null;
+  download_gib?: number;
   fit: string;
   supported: boolean;
   reason: string;

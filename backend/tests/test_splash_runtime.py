@@ -222,12 +222,12 @@ def test_the_parts_on_this_mac_are_found_and_registered_in_one_step(host, admin_
     row, = body["found"]["models"]
     assert (row["model"], row["name"], row["quantization"], row["alias"], row["lora"], row["registered"]) == (MODEL, "Some-Model", "UD-Q4", ALIAS, LORA, "")
     assert row["size_bytes"] > 0 and body["found"]["loras"] == [LORA] and splash.runtime_status()["version"] == "1.9.0"
-    made = admin_client.post(INSTANCES, headers=CSRF_HEADERS, json={key: row[key] for key in ("alias", "model", "lora", "port")})
+    made = admin_client.post(INSTANCES, headers=CSRF_HEADERS, json={key: row[key] for key in ("alias", "model", "lora", "port", "max_memory")})
     assert made.status_code in (200, 201), made.text
     body = admin_client.get(INSTANCES).json()
     assert body["found"]["models"][0]["registered"] == ALIAS and len(body["instances"]) == 1
     item = body["instances"][0]
-    assert (item["alias"], item["runtime"], item["loaded"], item["max_num_seqs"], item["max_memory"], item["language_only"]) == (ALIAS, "splash", False, 2, "16G", True)
+    assert (item["alias"], item["runtime"], item["loaded"], item["max_num_seqs"], item["max_memory"], item["language_only"]) == (ALIAS, "splash", False, 2, "12G", True)
     assert str(host.base) not in json.dumps(body["found"])                      # 置き場の道は、選ぶのに要らない
 
 
@@ -275,19 +275,19 @@ def test_every_setting_reaches_the_command_line(host):
     pairs = dict(zip(args, args[1:]))
     assert (pairs["--host"], pairs["--port"], pairs["--model"], pairs["--served-model-name"]) == ("127.0.0.1", "18080", MODEL, ALIAS)
     assert (pairs["--max-memory"], pairs["--max-concurrent-requests"], pairs["--idle-release"], pairs["--max-cache-disk"],
-            pairs["--max-cache-disk-writes"], pairs["--ple-memory"]) == ("16G", "2", "10m", "16G", "50G", "auto")
+            pairs["--max-cache-disk-writes"], pairs["--ple-memory"]) == ("12G", "2", "10m", "16G", "50G", "auto")
     assert pairs["--lora"].endswith(f"models/lora/{LORA}") and "--language-only" in args and "--offline" in args
-    splash.save_instance(ALIAS, model=MODEL, port=18081, max_memory="12G", max_num_seqs=1, idle_release="off", max_cache_disk="0",
+    splash.save_instance(ALIAS, model=MODEL, port=18081, max_memory="20G", max_num_seqs=1, idle_release="off", max_cache_disk="0",
                          ple_memory="4G", replace=True)
     args = splash.launch_args(ALIAS, splash._read()[ALIAS])
     pairs = dict(zip(args, args[1:]))
     assert (pairs["--port"], pairs["--max-memory"], pairs["--max-concurrent-requests"], pairs["--idle-release"], pairs["--max-cache-disk"],
-            pairs["--ple-memory"]) == ("18081", "12G", "1", "off", "0", "4G")
+            pairs["--ple-memory"]) == ("18081", "20G", "1", "off", "0", "4G")
     assert "--max-cache-disk-writes" not in args and "--lora" not in args
 
 
 def test_the_need_is_always_the_limit_even_while_the_weights_are_out(engine, monkeypatch, tmp_path):
-    """目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（16 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
+    """目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（既定の 12 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
     根拠: 1 GiB と覚えて 1.5 GiB の空きで起動を許し、次に 16 GiB まで使った（評価）。"""
     from app.models_mgmt import model_fit, resource_provider
 
@@ -300,11 +300,11 @@ def test_the_need_is_always_the_limit_even_while_the_weights_are_out(engine, mon
     try:
         held = resource_provider.LocalLlmCapacityProvider(broker.devices, broker.telemetry, clock=lambda: now[0])
         for _ in range(3):
-            assert [row.reserved_bytes for row in held.reservations()] == [16 * GIB]
+            assert [row.reserved_bytes for row in held.reservations()] == [12 * GIB]
             now[0] += 120
         engine.on = False
         asked = held.resource_request(ALIAS, "j").vram
-        assert asked.resident_bytes == 16 * GIB and asked.minimum_bytes == 16 * GIB + GIB // 2
+        assert asked.resident_bytes == 12 * GIB and asked.minimum_bytes == 12 * GIB + GIB // 2
     finally:
         broker.devices.replace(before)
         model_fit.reset_for_tests()
@@ -421,7 +421,7 @@ def test_a_splash_that_keeps_failing_does_not_unload_the_others(server, monkeypa
     only_in(monkeypatch, model_turn, "time", monotonic=lambda: real() + model_turn.FAILURE_SECONDS)
     assert asyncio.run(ask()) is False and moves == [False, True, False, True]      # 5 分たてば、また試す
     launcher.write_text(works)
-    splash.save_instance(ALIAS, model=MODEL, port=server.port, max_memory="12G", replace=True)
+    splash.save_instance(ALIAS, model=MODEL, port=server.port, max_memory="8G", replace=True)
     assert asyncio.run(ask()) is True and gemma == [False]                          # 設定を直したら、すぐ試す
 
 

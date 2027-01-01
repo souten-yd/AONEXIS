@@ -372,7 +372,7 @@ def _splash() -> dict:
 
     found = splash.found_models()
     model = _api_field(body, "model", "モデル", "select", default=found[0]["model"] if found else "",
-                       choices=[item["model"] for item in found], note="Splash で取得済みの物から選ぶ")
+                       choices=[item["model"] for item in found], note="取得済みの物から選ぶ。足すときは、モデル登録の目録から")
     model["choice_labels"] = {item["model"]: " · ".join(filter(None, (item["name"], item["quantization"]))) for item in found}
     lora = {**_api_field(body, "lora", "追加の学習（LoRA）", "select", default="", choices=["", *splash.loras()]), "choice_labels": {"": "使わない"}}
 

@@ -13,6 +13,7 @@
 - llama.cpp: 目録なし（手元のファイルを選んで登録する）。
 - MLX（Mac だけ）: 32GB の Mac で実用になるものを、版（commit）と大きさを HF の API で確かめて載せる。
   選び方と根拠は docs/research-mac-llm-runtimes.md。
+- Splash（Mac だけ）: 表と取得は splash_catalog.py。
 
 大きさ・必要メモリの単位は GB（10^9 バイト。Strata・Maya・HF の表示と同じ）。推測の値は書かない。
 """
@@ -36,14 +37,15 @@ RUNTIMES: tuple[dict, ...] = (
     {"id": "maya", "name": "Maya", "formats": ("maya-quant",), "acquire": "maya", "feature": "maya-s"},
     {"id": "mlx", "name": "MLX", "formats": ("safetensors",), "acquire": "hf", "feature": "mlx",
      "notice": "速さはまだ実機で測っていません。大きさと必要なメモリーは公開の値からの計算です"},
-    {"id": "splash", "name": "Splash", "formats": ("gguf",), "acquire": "none"},
+    {"id": "splash", "name": "Splash", "formats": ("gguf",), "acquire": "hf",
+     "notice": "文章だけで動かします。実機で速さを測ったのは Qwen4-35B-A3B の UD-Q4_K_XL だけです。ほかの要るメモリーは、公開の値からの計算です"},
 )
 
 # OS ごとの並びと、ひとことの案内（空なら画面に出さない）。ここに無いランタイムは、その OS では出さない。
 HOST_RUNTIMES: dict[str, tuple[tuple[str, str], ...]] = {
     "linux": (("llama", ""), ("radiance", ""), ("sly-radiance", ""), ("strata", ""), ("maya", "")),
     "macos": (
-        ("splash", "この Mac で取得済みのモデルを登録して動かす"),
+        ("splash", "大きな MoE も、専門家の層を SSD から読んで速く動かす"),
         ("strata", "大きな MoE を SSD も使って動かす"),
         ("mlx", "Apple シリコン向けに変換したモデルを目録から取得"),
         ("llama", "手元の GGUF ファイルを選んで動かす"),
@@ -56,7 +58,7 @@ def host_runtimes() -> tuple[dict, ...]:
     """この OS の画面に出すランタイム（並びの順）。"""
     specs = {spec["id"]: spec for spec in RUNTIMES}
     return tuple({**specs[name], "summary": summary} for name, summary in HOST_RUNTIMES[host.name]
-                 if name != "splash" or _installed(name))        # Splash は AONEXIS からは入れられないので、ある機械だけに出す
+                 if name != "splash" or _installed(name))        # Splash の本体は AONEXIS からは入れられないので、ある機械だけに出す
 
 
 def unavailable(runtime: str) -> str:
@@ -111,6 +113,7 @@ class Entry:
     disk_short: bool = False             # メモリには載るが、取得に要るディスクの空きが足りない（Strata の verdict=disk）
     update: bool = False                 # 登録済みのモデルに新しい版がある（Strata の update）
     update_hint: str = ""
+    hint: str = ""                       # 量子化の行に添える、利用者向けのひとこと
 
     def api_row(self, fit: str) -> dict:
         return {
@@ -676,6 +679,10 @@ def _raw_entries(runtime: str) -> list[Entry]:
         return _llama_entries()
     if runtime == "mlx":
         return _mlx_entries()
+    if runtime == "splash":
+        from app.models_mgmt import splash_catalog
+
+        return splash_catalog.entries()
     return []
 
 
@@ -726,7 +733,7 @@ def refusal(entry: Entry) -> str:
 
     if reason := unavailable(entry.runtime):
         return reason
-    if entry.runtime != "mlx" or _fit_for(entry, None, model_fit.machine()["vram_total"] / model_fit.GIB) != "no":
+    if entry.runtime not in ("mlx", "splash") or _fit_for(entry, None, model_fit.machine()["vram_total"] / model_fit.GIB) != "no":
         return ""
     return f"この Mac のメモリーでは動きません（約 {entry.memory_gib:.0f}GB 必要です）"
 
@@ -791,6 +798,10 @@ def _description(runtime: str, first: Entry) -> str:
         return "Qwen3.8-27B のどの量子化とも組める先読みのモデル"
     if runtime == "mlx":
         return next((row[9] for row in _MLX if row[0] == first.id), "")
+    if runtime == "splash":
+        from app.models_mgmt import splash_catalog
+
+        return splash_catalog.description(first.id)
     return ""
 
 
@@ -817,7 +828,7 @@ def models_for(runtime: str, ram: float | None, vram: float | None, entries: lis
                 "files": list(entry.files), "state": "registered" if entry.registered else "available",
                 "registered": entry.registered, "folder_name": entry.folder_name,
                 "uncensored": entry.uncensored, "maker": entry.maker, "recommended": entry.recommended,
-                "note": "",
+                "note": entry.hint,
             })
         first = group[0]
         sizes = [v["size_gib"] for v in variants if v["size_gib"] is not None]
@@ -869,6 +880,13 @@ def api_payload() -> dict:
         download_root = str(libraries.default_models_dir())
     except Exception:  # noqa: BLE001 - 置き場が読めなくても目録は出す（Maya の取得だけ押せない）
         download_root = ""
+    def download_root_of(runtime: str) -> str:
+        if runtime != "splash":
+            return download_root
+        from app.models_mgmt import splash, splash_catalog
+
+        return str(splash_catalog.hf_home()) if splash.installed() else ""
+
     blocks = []
     for spec in host_runtimes():
         reason = unavailable(spec["id"])
@@ -882,9 +900,9 @@ def api_payload() -> dict:
         blocks.append({
             "id": spec["id"], "name": spec["name"], "installed": _installed(spec["id"]), "notice": spec.get("notice", ""),
             "formats": list(spec["formats"]), "acquire": spec["acquire"], "entries": rows,
-            "models": models_for(spec["id"], ram, vram, entries), "download_root": download_root,
+            "models": models_for(spec["id"], ram, vram, entries), "download_root": download_root_of(spec["id"]),
             **({"summary": spec["summary"]} if spec["summary"] else {}), **({"unavailable": reason} if reason else {}),
-            **({"room": _room()} if spec["id"] == "mlx" else {}),
+            **({"room": _room()} if spec["id"] in ("mlx", "splash") else {}),
         })
     return {"runtimes": blocks, "hardware": {"ram_total_gib": ram, "vram_total_gib": vram,
                                                  "ram_available_gib": round(machine["ram_available"] / model_fit.GIB, 1) or None}}

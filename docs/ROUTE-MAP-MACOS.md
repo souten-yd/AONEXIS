@@ -4,9 +4,9 @@
 線そのもの（何が流れるか・守りの意味）は [ROUTE-MAP.md](ROUTE-MAP.md)。ここには、同じ線が Mac でどうなるかだけを書く。
 証拠は `deploy/macos/check-routes.py --tests --record` が、使い捨ての AONEXIS と偽の相手で実際に動かして記録する。記録の無い線は「コードを読んだだけ」。
 
-- 線: 259 本（地図の 250 本と、Mac だけの 9 本）
-- 分類: 同じ 206・置き換え 30・作業中 0・Mac には無い 14・Mac だけ 9
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 140・コードを読んだだけ 40・通らない 0
+- 線: 260 本（地図の 250 本と、Mac だけの 10 本）
+- 分類: 同じ 206・置き換え 30・作業中 0・Mac には無い 14・Mac だけ 10
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 139・コードを読んだだけ 42・通らない 0
 
 ## 守りが弱い線
 
@@ -120,6 +120,7 @@ flowchart LR
   mac_host -->|"mac-host-state"| backend
   backend -->|"mac-launchd-units"| launchd
   gateway -->|"mac-splash-inference"| splash
+  backend -->|"mac-splash-prepare"| splash
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
@@ -286,7 +287,7 @@ flowchart LR
 | `ext-github-research` | Workflow エンジン・Project Lab → GitHub | - | Linux と同じ | 試験が通った | 試験 test_offline_research（20 件）・test_github_api（10 件） | 2026-12-23 |
 | `ext-hf-search` | モデル管理 → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_hf_search（11 件） | 2026-12-23 |
 | `ext-hf-catalog-details` | モデル管理 → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_model_catalog_models（17 件） | 2026-12-23 |
-| `ext-hf-download` | backend（FastAPI） → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_hf_download（27 件）・test_malware_scan（24 件） | 2026-12-23 |
+| `ext-hf-download` | backend（FastAPI） → Hugging Face | - | Linux と同じ | コードを読んだだけ | - | - |
 | `skills-fetch` | backend（FastAPI） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_skill_sources（19 件） | 2026-12-23 |
 | `skills-source-api` | backend（FastAPI） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_skill_sources（19 件） | 2026-12-23 |
 | `skills-asset-fetch` | backend（FastAPI） → PyPI・npm | - | Linux と同じ | 試験が通った | 試験 test_skill_assets（15 件） | 2026-12-23 |
@@ -393,7 +394,7 @@ flowchart LR
 | `sbx-usb-devices` | 箱の OpenCode（sandbox） → ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | USB の機器を Linux の /sys から探し、podman の --device で渡す作り。Mac の箱には渡す口が無く、頼まれても断る | - | - | - | - |
 | `sbx-usb-muxd` | 箱の OpenCode（sandbox） → ホストの USB 機器（/sys と /dev）と usbmuxd のソケット | Linux の usbmuxd のソケットを箱へ渡す線。Mac では iPhone の開発を Xcode が直接行う | - | - | - | - |
 
-## Mac だけ（9 本）
+## Mac だけ（10 本）
 
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
@@ -405,4 +406,5 @@ flowchart LR
 | `mac-host-state` | この Mac（電源・ログ・計測） → backend（FastAPI） | メモリ・CPU・GPU の値（psutil・ioreg。読むだけ）<br>`backend/app/platforms/macos.py` | Linux と同じ | 実際に動かした | 機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た | 2026-12-23 |
 | `mac-launchd-units` | backend（FastAPI） → launchd（Mac の常駐の管理） | アプリ・llama.cpp・MLX・Splash の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た | 2026-12-23 |
 | `mac-splash-inference` | LLM ゲートウェイ（/api/v1/llm/v1） → Splash（Mac の LLM サーバー） | ゲートウェイから 127.0.0.1 の Splash への要求（登録ごとの常駐。サーバーだけが知る鍵を付ける）<br>`backend/app/models_mgmt/splash.py`<br>`backend/app/models_mgmt/splash_serve.py` | Linux と同じ | 試験が通った | 試験 test_splash_runtime（11 件） | 2026-12-23 |
+| `mac-splash-prepare` | backend（FastAPI） → Splash（Mac の LLM サーバー） | 目録から取ったモデルの準備（Splash の models.py prepare を 1 回。通信なし・版を指定。Splash が止まっている間だけ）<br>`backend/app/models_mgmt/splash_catalog.py` | Linux と同じ | コードを読んだだけ | - | - |
 | `mac-mlx-inference` | LLM ゲートウェイ（/api/v1/llm/v1） → MLX（mlx-vlm のサーバー） | ゲートウェイから 127.0.0.1 の MLX のサーバーへの要求（登録ごとの常駐。サーバーだけが知る鍵を付ける。外の画像の URL は断る）<br>`backend/app/models_mgmt/mlx.py`<br>`backend/app/models_mgmt/mlx_serve.py` | Linux と同じ | コードを読んだだけ | - | - |
