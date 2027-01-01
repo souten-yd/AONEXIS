@@ -562,7 +562,7 @@ async def _receive_file(link: Link, entry: dict[str, Any], raw: dict[str, Any]) 
         return                                 # もう受け取っている（知らせだけが届かなかった）
     part = await asyncio.to_thread(_part, entry["run"], item["id"])
     await asyncio.to_thread(lambda: grants.ensure_vacant(grants.resolved_grant(destination), item["name"]))
-    await download(link, f"/runs/{entry['run']}/files/{item['id']}", part, item["size"])
+    await download(link, f"{entry.get('base') or '/runs/' + entry['run']}/files/{item['id']}", part, item["size"])        # base は、貸し出しの外の箱（借りた画面の書き出し。addons/screen.py）
     if await asyncio.to_thread(grants.file_sha256, part) != item["sha256"]:
         await asyncio.to_thread(part.unlink)
         raise RemoteError("checksum_mismatch", "受け取った中身が壊れていました（SHA-256 が違います）")

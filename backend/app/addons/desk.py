@@ -38,10 +38,14 @@ HOST = "desk.invalid"                   # 中の要求の Host。中で作られ
 APP = "x-control-deck-app"              # 動かしている Web アプリ自身の答えに、下見の中継（project_lab/webview.py）が付ける。アプリが自分で名乗った物は、中継が捨てる
 MARK = "x-control-deck-desk"            # この見出しがある答えは、中の API の答え（断りの番号でも）。無ければ、この口か手前の代理の断り
 VERSION = "x-control-deck-version"      # 手元の版
+BODY = "x-control-deck-desk-body"       # 本文の代わりの、預かり（lend/uploads）の id。借りた Add-on の画面の、BODY_LIMIT を超える本文だけ（APP_BODY_LIMIT まで）
+HELD = "aonexis-body-"                  # その預かりの名前の頭。中へ渡したら捨てる
 PLACE = "x-control-deck-desk-path"      # 頼む道（/api/v1/ から後。URL 符号化）。代理は /v1/lend/ の下を英数字の 5 区切りまでしか通さないので、URL には入れない
 CUT = "aonexis.cut"
 BODY_LIMIT = 8 * 1024 * 1024
-PASSED = ("accept", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since")     # 中へ渡す見出し
+APP_BODY_LIMIT = 16 * 1024 * 1024       # Add-on の画面の本文の上限（proxy.MAX_REQUEST_BYTES と同じ）
+APPS = ("project-view/", "addon-frame/")                # /api/v1/ の外にある、動かしている物（Web アプリの下見・Add-on の画面）自身の通信
+PASSED = ("accept", "accept-language", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since")     # 中へ渡す見出し
 RECENT_S = 600.0                        # 最後に使ってからこの間は、この機械を眠らせない
 BEAT_S = 20.0                           # WebSocket に何も流れない間の、生きている印の間
 LEAVE_S = 5.0                           # 線が切れた後、中の WebSocket が片づくのを待つ長さ
@@ -50,7 +54,8 @@ MAX_SOCKETS = 32                        # 借り手ごと。代理が同時に�
 # 通す道の全部。画面（Files・Project Lab・AI アシスタントのコードの会話・端末・Nexarch のコンソール・GitHub）が使う物だけで、機械全体の設定を変える道は入れない。
 # Nexarch のコンソール（その機械で動く Claude Code・Codex・OpenCode）は、一覧と状態・開く・1 つ閉じるだけ。つなぐのは端末と同じ道（terminals/{id}/connect）。
 # アカウントとログイン・自動再開の文・鍵かけ・一括で閉じる、は通さない（その機械の画面でする）。
-# アプリの入口と同じ字で書く（/api/v1/ から後。project-view は、動かしている Web アプリの下見で、/api/v1/ の外にある）。ほかの入口が巻き込まれないことは tests/test_desk.py が見る
+# addon-frame は、貸している Add-on の画面（借りた側の /addon-frame/ が上流にする。addons/screen.py）。file-grants は、その画面で相手のファイルを選んだとき。どちらも、貸した Add-on だけ。
+# アプリの入口と同じ字で書く（/api/v1/ から後。project-view と addon-frame は、/api/v1/ の外にある）。ほかの入口が巻き込まれないことは tests/test_desk.py が見る
 ROUTES = """
 GET         files/roots
 GET         files/presets
@@ -206,6 +211,8 @@ GET         project-view/r/{run_id}/{token}/__cd/live.js
 WS          project-view/r/{run_id}/{token}/__cd/live
 GET HEAD OPTIONS POST PUT PATCH DELETE WS project-view/r/{run_id}/{token}/{path:path}
 GET HEAD OPTIONS POST PUT PATCH DELETE WS project-view/w/{name}/{token}/{path:path}
+GET HEAD OPTIONS POST PUT PATCH DELETE WS addon-frame/{addon_id}/{path:path}
+POST        addons/{addon_id}/file-grants
 GET POST    gitrepos
 GET         gitrepos/auth-status
 POST        gitrepos/login-terminal
@@ -224,7 +231,7 @@ def _pattern(path: str) -> re.Pattern[str]:
 
 
 _TABLE = [(method, path, _pattern(path)) for *methods, path in map(str.split, ROUTES.strip().splitlines()) for method in methods]
-_NOT_LOGGED = ("files/uploads/{upload_id}/chunk", "project-view/")        # 量が多い。アップロードは始まりと終わりが残る。下見は、動かしたアプリ自身の通信
+_NOT_LOGGED = ("files/uploads/{upload_id}/chunk", *APPS)        # 量が多い。アップロードは始まりと終わりが残る。下見と Add-on の画面は、動かしたアプリ自身の通信
 JOB_KINDS = ("opencode.", "files.", "work.run")             # 題に守る資料の名前が入り得ない種類。会話の生成は、会話を見て決める
 
 
@@ -239,6 +246,12 @@ def find(method: str, path: str) -> tuple[str, dict[str, str]]:
 def need_desk(session: Session) -> None:
     if not session.desk:
         raise LendError(403, "lend_not_allowed", "この機械のファイル・プロジェクト・会話を使う許可がありません")
+
+
+def need_lent(session: Session, values: dict[str, str]) -> None:
+    """Add-on を指す道は、貸した Add-on だけ。"""
+    if "addon_id" in values:
+        lending._need_lent(session, values["addon_id"])  # noqa: SLF001
 
 
 # ---------------------------------------------------------------- 鍵つきの会話・守る資料
@@ -297,11 +310,13 @@ def _guard(shape: str, values: dict[str, str], query: str, body: dict[str, Any])
         raise _protected()
 
 
-async def _see_job(job_id: str) -> None:
+async def _see_job(job_id: str, session: Session) -> None:
+    """id で見せる仕事。一覧に出す種類のほかに、貸した Add-on が画面から始めた仕事（借りた側の画面が、進み具合を出す）。"""
     from app.jobs import service as jobs
 
     job = await jobs.get_any(job_id)
-    if job is not None and not await asyncio.to_thread(_shown_job, job):
+    lent = job is not None and not job.get("local_only") and any(job.get("kind") == f"addon.runtime.{addon}" for addon in session.addons)
+    if job is not None and not lent and not await asyncio.to_thread(_shown_job, job):
         raise LendError(404, "desk_not_offered", "この仕事は、ほかの機械からは見えません")
 
 
@@ -329,6 +344,7 @@ class _Use:
     stoppable: bool                     # 変更の途中は、取り消されても終わりまで行う（書きかけを残さない）
     scope: anyio.CancelScope = field(default_factory=anyio.CancelScope)
     counted: bool = True                # 終わったときに「最後に使った時刻」を書くか。許可が無くなった物は書かない
+    quiet: bool = False                 # 眠らせない理由に数えない（取り消しで切るためだけに覚える）。借りた Add-on の画面の、読むだけの通信
 
 
 _uses: set[_Use] = set()
@@ -336,10 +352,11 @@ _last: dict[str, float] = {}            # 借り手ごとの、最後に使っ�
 
 
 @contextlib.contextmanager
-def _using(borrower: str, stoppable: bool = True) -> Iterator[_Use]:
-    use = _Use(borrower, stoppable)
+def _using(borrower: str, stoppable: bool = True, quiet: bool = False) -> Iterator[_Use]:
+    use = _Use(borrower, stoppable, counted=not quiet, quiet=quiet)
     _uses.add(use)
-    _last[borrower] = time.monotonic()
+    if not quiet:
+        _last[borrower] = time.monotonic()
     try:
         with use.scope:
             yield use
@@ -349,10 +366,17 @@ def _using(borrower: str, stoppable: bool = True) -> Iterator[_Use]:
             _last[borrower] = time.monotonic()
 
 
+def _quiet(method: str, place: str) -> bool:
+    """借りた Add-on の画面（addon-frame）の、読むだけの通信か。開いたままの流れ（SSE・WebSocket）や GET を数えると、見ていない裏のタブが
+    この機械をいつまでも起こしておく。数えるのは、見えている画面が送る HEAD と、変更（POST など）だけ。Add-on が始めた仕事は、Job として別に数わる。"""
+    return place.startswith("addon-frame/") and method in ("GET", "OPTIONS", "WS")
+
+
 def _refused_use(use: _Use) -> None:
     """数え始めた後で、許可が無いと分かった。使ったことにしない（眠らせない理由を延ばさない）。"""
-    use.counted = False
-    _last.pop(use.borrower, None)
+    if not use.quiet:                   # 数えていない物は、前に使った時刻も変えていない
+        use.counted = False
+        _last.pop(use.borrower, None)
 
 
 async def cut(borrower: str) -> None:
@@ -375,7 +399,7 @@ def _still_allowed(borrower: str) -> bool:
 
 def in_use() -> list[str]:
     """ほかの機械の画面が使っている間の、この機械を眠らせない理由。"""
-    now, open_ = time.monotonic(), {use.borrower for use in _uses}
+    now, open_ = time.monotonic(), {use.borrower for use in _uses if not use.quiet}
     count = len(open_ | {borrower for borrower, at in _last.items() if now - at < RECENT_S})
     return [f"ほかの機械の画面から使われている {count} 台"] if count else []
 
@@ -383,7 +407,7 @@ def in_use() -> list[str]:
 # ---------------------------------------------------------------- 中を呼ぶ
 def _inner(outer: Scope, session: Session, kind: str, path: str, query: bytes, headers: list[tuple[bytes, bytes]]) -> Scope:
     """中の要求の scope。外の要求から持ち込むのは、確かめた道・query・許した見出しだけ。client は、回数の制限と監査に借り手の名前で出る。"""
-    path = f"/{path}" if path.startswith("project-view/") else API + path
+    path = f"/{path}" if path.startswith(APPS) else API + path
     return {"type": kind, "asgi": {"version": "3.0", "spec_version": "2.3"}, "http_version": "1.1", "scheme": "http" if kind == "http" else "ws", "root_path": "",
             "path": path, "raw_path": quote(path).encode(), "query_string": query, "headers": [(b"host", HOST.encode()), *headers],
             "client": (f"lend:{session.name}"[:64], 0), "server": outer.get("server"), "state": {}, ACTING: Acting(session.owner_user_id, session.name)}
@@ -436,7 +460,7 @@ class Relay(Response):
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         started: dict[str, Any] | None = None
         sift, held = _SIFT.get((self.method, self.shape)), bytearray()
-        starts, copy = self.method == "POST" and not self.shape.startswith("project-view/"), bytearray()
+        starts, copy = self.method == "POST" and not self.shape.startswith(APPS), bytearray()
 
         async def read() -> Message:
             if self.given is None:
@@ -463,9 +487,11 @@ class Relay(Response):
                     copy.extend(message.get("body", b""))              # 流しながら写す。始めた物の番号を読むため
                 await send(message)
 
-        given = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() in PASSED]
+        given = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() in PASSED and (self.given is None or k.lower() != b"content-length")]
+        if self.given is not None:                          # 読み終えた本文の長さ（預かりから読んだ本文は、外の要求の長さと違う）
+            given.append((b"content-length", str(len(self.given)).encode()))
         inner = {**_inner(scope, self.session, "http", self.path, scope["query_string"], [*given, (b"x-requested-with", b"ControlDeck")]), "method": self.method}
-        with _using(self.session.id, stoppable=self.method == "GET" or self.shape.startswith("project-view/")) as use:
+        with _using(self.session.id, stoppable=self.method == "GET" or self.shape.startswith(APPS), quiet=_quiet(self.method, self.shape)) as use:
             if not await asyncio.to_thread(_still_allowed, self.session.id):
                 _refused_use(use)
                 await _refusal(LendError(403, "lend_not_allowed", "許可が取り消されました"))(scope, receive, send)
@@ -594,7 +620,7 @@ class Socket(Response):
         try:
             await send({"type": "http.response.start", "status": 200, "headers": [
                 (b"content-type", b"application/x-ndjson"), (b"cache-control", b"no-store"), (MARK.encode(), b"1")]})
-            with _using(self.session.id) as use:
+            with _using(self.session.id, quiet=_quiet("WS", self.asked.path)) as use:
                 if await asyncio.to_thread(_still_allowed, self.session.id):
                     if self.asked.path.startswith("terminals/"):
                         await asyncio.to_thread(_log, self.session, "desk.terminal", path=self.asked.path)
@@ -660,15 +686,29 @@ def _need_same_version(request: Request) -> None:
 router = APIRouter(prefix="/llm/v1/lend/desk", tags=["one-desk"], route_class=LendRoute, dependencies=[Depends(_gateway_key)])
 
 
+def _held(session: Session, upload_id: str) -> bytes:
+    """預かりで届いた本文。読んだら捨てる（同じ中身の別の預かり＝名前が違う物は、捨てない）。"""
+    path, name = lending.ready_uploads(session.id, {"": upload_id})[""]
+    if path.stat().st_size > APP_BODY_LIMIT:
+        raise LendError(413, "body_too_large", f"1 回に送れるのは {APP_BODY_LIMIT // 1024 ** 2} MiB までです")
+    body = path.read_bytes()
+    if name.startswith(HELD):
+        lending.drop_uploads(session.id, name)
+    return body
+
+
 @router.api_route("/api", methods=["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
 async def desk_api(request: Request, session: Borrower) -> Response:
     need_desk(session)
     _need_same_version(request)
     path = unquote(request.headers.get(PLACE, ""))
     shape, values = find(request.method, path)
+    need_lent(session, values)
     if "transfer-encoding" in request.headers or int(request.headers.get("content-length") or 0) > BODY_LIMIT:
         raise LendError(413, "body_too_large", f"1 回に送れるのは {BODY_LIMIT // 1024 ** 2} MiB までです")
     body = None if request.method == "GET" else await _read(request, BODY_LIMIT)          # 変更は、本文が届き終わり、許可を確かめ直してから中へ渡す
+    if body is not None and shape.startswith("addon-frame/") and (held := request.headers.get(BODY, "")):
+        body = await asyncio.to_thread(_held, session, held)
     asked: Any = None
     if body and shape.startswith("chat/"):                  # 本文でも会話を指せる
         try:
@@ -679,7 +719,7 @@ async def desk_api(request: Request, session: Borrower) -> Response:
             raise LendError(422, "invalid_request", "頼みの入れ子が深すぎます") from None
     await asyncio.to_thread(_guard, shape, values, request.url.query, asked if isinstance(asked, dict) else {})
     if "job_id" in values and shape.startswith("jobs/"):
-        await _see_job(values["job_id"])
+        await _see_job(values["job_id"], session)
     return Relay(session, request.method, path, shape, values, body)
 
 
@@ -689,6 +729,7 @@ async def open_socket(request: Request, session: Borrower) -> Response:
     _need_same_version(request)
     body = NewSocket.model_validate_json(await _read(request, 64 * 1024))
     shape, values = find("WS", body.path)
+    need_lent(session, values)
     await asyncio.to_thread(_guard, shape, values, body.query, {})
     conversation = await asyncio.to_thread(lambda: _conversation_of(id=values["message_id"])) if "message_id" in values else ""
     return Socket(session, body, conversation)

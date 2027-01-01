@@ -9,6 +9,7 @@ import { presetExpert } from "./support/expert";
  *  評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。
  *  対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx,
  *        file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/addons/BorrowedAddons.tsx
+ *        AONEXIS が無く LLM だけを貸す機械（permission が llm_only）には、頼むボタンを出さず、そのことを書く（2027-01-01 の評価: 押しても必ず断られた）。
  *  根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節 */
 
 const machines = [
@@ -170,6 +171,23 @@ for (const width of [1280, 320]) {
       await expect(sheet.getByTestId("borrow-machine")).toContainText("ゲーム PC");
       await sheet.getByRole("button", { name: "閉じる" }).click();
       expect(state.puts).toEqual([]);
+    });
+
+    test("LLM だけを貸す機械（AONEXIS が無い）には、必ず断られる「許可を頼む」を出さない", async ({ page }, info) => {
+      const state = await fake(page);
+      const bare = "LLM だけ使えます（この機械には AONEXIS がありません）";
+      state.machines = state.machines.map((m) => (m.id === "game" ? { ...m, permission: "llm_only", reason: bare } : m));
+      state.kinds.forEach((k) => { k.choices = k.choices.map((c) => (c.machine === "game" && !c.ok ? { ...c, reason: bare } : c)); });
+      await page.goto("/settings/placement");
+      const gameRow = page.locator("[data-placement-machine='game']");
+      await expect(gameRow).toContainText(bare);
+      await expect(gameRow.locator("[data-placement-permission='llm_only']")).toBeVisible();
+      await expect(gameRow.getByRole("button")).toHaveCount(0);
+      const check = page.locator("[data-placement-kind='check']");
+      await expect(check.locator("[data-placement-refused]")).toHaveText(`「ゲーム PC」は選べません: ${bare}`);      // 横にも、頼むボタンを出さない
+      await expect(page.locator("[data-placement-machine='pc']").getByRole("button")).toHaveCount(1);                 // ほかの機械の行は、今までどおり
+      await page.screenshot({ path: info.outputPath(`llm-only-${width}.png`) });
+      await tidy(page);
     });
 
     test("待っている・取り消された機械は、行に様子とボタンが出て、許可されるとひとりでに変わる", async ({ page }, info) => {

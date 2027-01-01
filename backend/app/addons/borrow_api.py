@@ -11,7 +11,7 @@ from app.addons import health, registry, remote
 from app.audit import service as audit
 from app.database import get_db
 from app.models import User
-from app.security.deps import get_current_user, require_permission
+from app.security.deps import get_current_user, require_permission, user_permissions
 
 router = APIRouter(prefix="/addon-borrow", tags=["addons"])
 MANAGE = Depends(require_permission("settings.manage"))
@@ -81,5 +81,27 @@ async def place(addon_id: str, body: PlaceRequest, request: Request, db=Depends(
 
 @router.get("/addons/{addon_id}")
 async def where(addon_id: str, user: User = Depends(get_current_user)):
-    """借りている Add-on の画面の代わりに出す案内（機械の名前・様子・その機械の画面の住所）。"""
-    return await remote.where(addon_id)
+    """借りている Add-on の画面を出せるか（機械の名前・様子・出せない理由・手元へ届いた書き出し）と、予備の道（その機械の画面の住所）。"""
+    from app.addons import screen
+
+    return {**await remote.where(addon_id), **await screen.state(addon_id, "settings.manage" in user_permissions(user))}
+
+
+class GrantRequest(BaseModel):
+    grant_id: str = Field(pattern=r"^grant:[0-9a-f-]{36}$")
+
+
+@router.post("/addons/{addon_id}/grants", status_code=201)
+async def pass_grant(addon_id: str, body: GrantRequest, request: Request, db=Depends(get_db), user: User = MANAGE):
+    """借りている Add-on の画面で選んだファイル・書き出し先（この機械の grant）を、動かしている機械の Add-on に通じる grant に替える。"""
+    from app.addons import desk_copy, screen
+
+    try:
+        result = await screen.pass_grant(addon_id, body.grant_id, user.id)
+    except remote.RemoteError as exc:
+        await asyncio.to_thread(audit.record, db, "addon.borrow.grant", user=user, resource_type="addon", resource_id=addon_id, request=request,
+                                result="failure", metadata={"result_code": exc.code})
+        raise desk_copy.refusal(exc) from exc
+    await asyncio.to_thread(audit.record, db, "addon.borrow.grant", user=user, resource_type="addon", resource_id=addon_id, request=request,
+                            metadata={"kind": result["kind"], "size": result["size"]})
+    return result

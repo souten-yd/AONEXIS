@@ -27,6 +27,7 @@ from starlette.types import Receive, Scope, Send
 
 from app import http_body
 from app.addons import desk, desk_copy, remote
+from app.addons.contract import FRAME_SANDBOX
 from app.addons.remote import RemoteError
 from app.audit import service as audit
 from app.database import SessionLocal, get_db
@@ -80,7 +81,8 @@ async def _said(node: dict, exc: RemoteError) -> RemoteError:
         await nodes.probe(node)                     # 使っている間に寝たのかを、起こさずに確かめる
         return await asyncio.to_thread(_away, node) or RemoteError("machine_unreachable", str(exc), 503)
     if exc.code.startswith("lender_") or exc.code == "response_too_large":
-        return RemoteError("machine_unreachable", str(exc), 503)
+        playing = exc.data.get("reason") if exc.code == "lender_busy" and exc.data.get("reason") in remote.PLAYING else None
+        return RemoteError("machine_unreachable", str(exc), 503, data={"playing": playing} if playing else None)       # ゲーム中・配信中は、不通と言わない（借りた Add-on の画面）
     return exc
 
 
@@ -104,13 +106,14 @@ def _version() -> dict[str, str]:
 
 
 # ---------------------------------------------------------------- 使える機械
-async def _trouble(node: dict) -> RemoteError | None:
-    """いま使えない理由。使えるなら None。"""
+async def _trouble(node: dict, addon: str = "") -> RemoteError | None:
+    """いま使えない理由。使えるなら None。addon があれば、その Add-on の画面を出せるか（貸してもらっているか）も見る。"""
     if error := await asyncio.to_thread(_away, node):
         return error
     try:
         async with asyncio.timeout(ASK_S), remote.Link(node) as link:
-            row = await asyncio.to_thread(remote.note, node, await link.call("GET", "/borrowers/me"))
+            me = await link.call("GET", "/borrowers/me")
+            row = await asyncio.to_thread(remote.note, node, me)
     except TimeoutError:
         return RemoteError("machine_unreachable", f"{node['name']} の答えが遅すぎます", 503)
     except RemoteError as exc:
@@ -121,7 +124,16 @@ async def _trouble(node: dict) -> RemoteError | None:
         return RemoteError("desk_version", f"{node['name']} と版が違います。両方が自動で更新されるまで待ってください", 409)
     if not row["allows"].get("desk"):
         return RemoteError("desk_not_allowed", f"{node['name']} の画面で、ファイル・プロジェクト・会話を使う許可をしてください", 403)
+    if addon and addon not in (me.get("addons") or []):
+        return RemoteError("desk_not_allowed", f"{node['name']} の画面で、この Add-on を貸す許可をしてください", 403)
     return None
+
+
+def told(error: RemoteError | None) -> str:
+    """使えない理由を、画面に出す様子の字にする（機械の一覧と、借りた Add-on の画面とで同じ 1 つの表）。"""
+    if error is None:
+        return "ready"
+    return {"machine_asleep": "asleep", "desk_not_allowed": "not_allowed", "desk_version": "old_version"}.get(error.code, "unreachable")
 
 
 async def _look(node: dict) -> dict[str, Any] | None:
@@ -129,7 +141,7 @@ async def _look(node: dict) -> dict[str, Any] | None:
     if not await asyncio.to_thread(remote.permission, node):
         return None
     error = await _trouble(node)
-    state = {"machine_asleep": "asleep", "desk_not_allowed": "not_allowed", "desk_version": "old_version"}.get(error.code, "unreachable") if error else "ready"
+    state = told(error)
     return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or "")}
 
 
@@ -142,10 +154,14 @@ def _kind(given: str) -> str:
     return kind + "".join(f"; {name.lower()}={value}" for name, value in PARAMETER.findall(given))
 
 
-def _policy(answer: httpx.Response, kind: str, here: str, app: bool) -> str:
+def _policy(answer: httpx.Response, kind: str, origin: str, place: str, path: str) -> str:
     """相手の CSP。中の自分の住所を、この機械での住所に直す。プログラムが動かないと分かっている種類のほかは、必ず sandbox に入れる。
-    app は、動かしている Web アプリの下見（プログラムは動かすが、生まれは別にする）で、種類によらず入れる。"""
-    given = ", ".join(answer.headers.get_list("content-security-policy")).replace(f"http://{desk.HOST}{desk.API}", here)
+    動かしている Web アプリの下見（プログラムは動かすが、生まれは別にする）は、種類によらず入れる。
+    借りた Add-on の画面は、相手が何を付けていても、手元の Add-on に付けるのと同じ 1 行（FRAME_SANDBOX）を足す。"""
+    given = ", ".join(answer.headers.get_list("content-security-policy")).replace(f"http://{desk.HOST}{desk.API}", origin + place).replace(f"http://{desk.HOST}", origin)
+    app = path.startswith(desk.APPS)
+    if path.startswith("addon-frame/"):
+        return ", ".join(filter(None, [given, FRAME_SANDBOX]))
     if not app and INERT.fullmatch(kind.partition(";")[0]):
         return given
     boxes = [set(words.lower().split()) for words in re.findall(r"(?:^|[;,])\s*sandbox\b([^;,]*)", given, re.IGNORECASE)]
@@ -161,7 +177,7 @@ def _moved(answer: httpx.Response, method: str, path: str, place: str, app: bool
         if not app or not (status == 303 or status in (301, 302) and method == "POST"):       # アプリの、書き込んだ後に画面へ移る形だけ
             return None
         status = 303
-    under = "/" + "/".join(path.split("/")[:4]) + "/" if app else desk.API                    # project-view/r/<番号>/<鍵>/
+    under = "/" + "/".join(path.split("/")[:2 if path.startswith("addon-frame/") else 4]) + "/" if app else desk.API      # project-view/r/<番号>/<鍵>/・addon-frame/<Add-on>/
     try:
         target = urlsplit(urljoin(f"http://{desk.HOST}{'/' if app else desk.API}{quote(path)}", given))
     except ValueError:
@@ -175,15 +191,17 @@ def _moved(answer: httpx.Response, method: str, path: str, place: str, app: bool
 def _shown(answer: httpx.Response, name: str, origin: str, place: str, method: str, path: str) -> tuple[int, dict[str, str]]:
     """手元の画面へ返す番号と見出し。相手の見出しは、ここを通った物だけが出る。"""
     answer.headers.encoding = "latin-1"                      # 送る側と同じ。ほかの字が入っていても、そのままのバイトで返せる
-    status, app = answer.status_code, path.startswith("project-view/")
+    status, app = answer.status_code, path.startswith(desk.APPS)
     headers = {key: answer.headers[key] for key in (RENEWED if status == 304 else KEPT) if key in answer.headers}
     headers["x-content-type-options"] = "nosniff"
     if status != 304:
         kind = _kind(answer.headers.get("content-type", ""))
         if "content-type" in answer.headers:
             headers["content-type"] = kind or "application/octet-stream"
-        if policy := _policy(answer, kind, origin + place, app):
+        if policy := _policy(answer, kind, origin, place, path):
             headers["content-security-policy"] = policy
+        if kind.startswith("text/event-stream"):
+            headers["x-accel-buffering"] = "no"              # 間の代理に溜められると、送った端から届かない
     if answer.headers.get("x-frame-options", "").upper() == "SAMEORIGIN":
         headers["x-frame-options"] = "SAMEORIGIN"
     if answer.headers.get("access-control-allow-origin") == "*":
@@ -226,13 +244,18 @@ def whose(token: str) -> str:
 
 
 class Through(Response):
-    """相手へ 1 回頼み、答えを溜めずに流す。"""
+    """相手へ 1 回頼み、答えを溜めずに流す。ask は相手へ足す見出し、add は手元の答え（断りも）に足す見出し。"""
 
-    def __init__(self, node: dict, request: Request, path: str, body: bytes | None) -> None:
+    def __init__(self, node: dict, request: Request, path: str, body: bytes | None, *, ask: dict[str, str] | None = None, add: dict[str, str] | None = None) -> None:
         super().__init__()
         self.node, self.method, self.path, self.asked, self.origin = node, request.method, path, body, f"{request.url.scheme}://{request.url.netloc}"
-        self.shown = {key: request.headers[key] for key in desk.PASSED if key in request.headers and key != "content-length"}
-        self.query = request.url.query
+        self.shown = {key: request.headers[key] for key in desk.PASSED if key in request.headers and key != "content-length"} | (ask or {})
+        self.query, self.add = request.url.query, add or {}
+
+    def _refuse(self, exc: RemoteError) -> Response:
+        response = _refusal(exc)
+        response.headers.update(self.add)
+        return response
 
     async def _flow(self, scope: Scope, answer: httpx.Response) -> AsyncIterator[bytes]:
         try:
@@ -254,6 +277,7 @@ class Through(Response):
                 if answer.status_code == 401 and not (self.path.startswith("project-view/") and desk.APP in answer.headers):
                     raise RemoteError("desk_not_allowed", f"{link.name} で、許可した管理者が使えません", 403)
                 status, headers = _shown(answer, link.name, self.origin, f"{desk.API}at/{quote(machine)}/", self.method, self.path)
+                headers |= self.add
                 if KEYED.fullmatch(self.path) and answer.is_success:
                     read = await link.whole(answer)
                     _remember(machine, link.name, self.path, read.content)
@@ -264,9 +288,9 @@ class Through(Response):
                     response = StreamingResponse(self._flow(scope, answer), status, headers)
                 await response(scope, receive, send)
         except RemoteError as exc:
-            await _refusal(await _said(self.node, exc))(scope, receive, send)
+            await self._refuse(await _said(self.node, exc))(scope, receive, send)
         except httpx.HTTPError:                             # 流し始める前に読む答え（鍵の入った物）が、途中で切れた・開けない
-            await _refusal(RemoteError("machine_unreachable", f"{self.node['name']} の答えを読めませんでした", 503))(scope, receive, send)
+            await self._refuse(RemoteError("machine_unreachable", f"{self.node['name']} の答えを読めませんでした", 503))(scope, receive, send)
 
 
 # ---------------------------------------------------------------- WebSocket
@@ -294,7 +318,8 @@ def _frame(text: str | None, data: bytes | None) -> bytes:
     return json.dumps({"t": text} if text is not None else {"b": base64.b64encode(data or b"").decode()}, ensure_ascii=False).encode()
 
 
-async def _connect(websocket: WebSocket, link: remote.Link, path: str) -> None:
+async def _connect(websocket: WebSocket, link: remote.Link, path: str, offered: list[str] | None = None, chosen_else: str | None = None) -> None:
+    """offered は相手へ頼む protocol（無ければ、画面が頼んだ全部）。chosen_else は、相手が選ばなかったときに画面へ返す物（借りた Add-on の画面の、手元の bridge の印）。"""
     waiting: asyncio.Queue[bytes | None] = asyncio.Queue(256)         # 送る枠の JSON。None は、画面が閉じた
 
     async def read() -> None:
@@ -337,13 +362,13 @@ async def _connect(websocket: WebSocket, link: remote.Link, path: str) -> None:
         reason = str(line.get("reason") or "").encode(errors="ignore")[:120].decode(errors="ignore")             # 閉じる理由は 123 バイトまで
         await websocket.close(code if isinstance(code, int) and (code == 1000 or 3000 <= code < 5000) else 1011, reason)
 
-    offered = websocket.scope.get("subprotocols") or []
+    offered = websocket.scope.get("subprotocols") or [] if offered is None else offered
     async with link.through("POST", "/desk/sockets", mark=desk.MARK, headers=_version(), timeout=SOCKET_TIMEOUT,
                             content=json.dumps({"path": path, "query": websocket.url.query, "protocols": offered}).encode()) as answer:
         lines = _lines(answer)
         first = await anext(lines, {})
         chosen = first.get("protocol")
-        await websocket.accept(chosen if chosen in offered else None)          # 画面が頼んだ字だけを返す。断る理由を画面へ渡すために、断るときも受けてから閉じる
+        await websocket.accept(chosen if chosen in offered else chosen_else)   # 画面が頼んだ字だけを返す。断る理由を画面へ渡すために、断るときも受けてから閉じる
         if "socket" not in first:
             return await end(first)
         socket = remote.opaque(first["socket"])
@@ -430,12 +455,12 @@ async def at_socket(websocket: WebSocket, machine: str, path: str) -> None:
     await _join(websocket, machine, path)
 
 
-async def _join(websocket: WebSocket, machine: str, path: str) -> None:
+async def _join(websocket: WebSocket, machine: str, path: str, **protocols: Any) -> None:
     node: dict = {}
     try:
         node = await _machine(machine)
         async with remote.Link(node) as link:
-            await _connect(websocket, link, path)
+            await _connect(websocket, link, path, **protocols)
     except RemoteError as exc:
         await _lose(websocket, (await _said(node, exc)).code)
     except (httpx.HTTPError, ValueError):               # 途中で切れた・答えの形が違う

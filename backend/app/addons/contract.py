@@ -6,6 +6,8 @@ ADDON_CONTRACT_VERSION = "2.0"
 BRIDGE_SCHEMA_VERSION = "1.0"
 THEME_TOKEN_VERSION = "1.0"
 HEALTH_SCHEMA_VERSION = "1.0"
+# Add-on の画面（/addon-frame/…）の答えに必ず足す CSP。allow-same-origin を入れないので、画面は AONEXIS と別の生まれ（不透明 origin）で動く
+FRAME_SANDBOX = "sandbox allow-scripts allow-forms allow-popups allow-downloads"
 
 
 class AddonReasonCode(StrEnum):

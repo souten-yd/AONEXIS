@@ -55,7 +55,7 @@
 ### 口（`/api/v1/placement`）
 | 口 | 中身 |
 |---|---|
-| `GET /placement` | `{machines: […], kinds: [{kind, label, setting, now: {machine(s), why}, choices: [{machine, ok, reason}], old_main?}]}`。機械の `permission` は none・pending・lapsed（番号の期限切れ）・approved・revoked。許可を待っている間だけ、読むたびに相手へ聞き直す（3 秒に 1 回まで。答えを待つのは 0.5 秒までで、遅い相手の答えは次に読んだときに出る。寝ている機械へは聞かない）。`old_main` は前の設定「チャットの主の機械」が残っているときだけ |
+| `GET /placement` | `{machines: […], kinds: [{kind, label, setting, now: {machine(s), why}, choices: [{machine, ok, reason}], old_main?}]}`。機械の `permission` は none・pending・lapsed（番号の期限切れ）・approved・revoked・llm_only（AONEXIS が無く LLM だけを貸す機械。貸し借りの口 `/lend/*` が無いので、頼むボタンを出さず「LLM だけ使えます」と出す。頼んだことの無い起きている機械へ、何も変えない頼みで 10 分に 1 回まで確かめ、寝ている間は最後の覚えで出す）。許可を待っている間だけ、読むたびに相手へ聞き直す（3 秒に 1 回まで。答えを待つのは 0.5 秒までで、遅い相手の答えは次に読んだときに出る。寝ている機械へは聞かない）。`old_main` は前の設定「チャットの主の機械」が残っているときだけ |
 | `PUT /placement/{kind}` | 設定を変える（`settings.manage`・監査）。`addon:<id>` と `llm` は元の設定へ渡す（`llm` の `spread`・`unavailable` だけは `placement.json`） |
 | `POST /placement/preview` `{kind, count, needs}` | 今頼んだらどこへ行くか（何も始めない） |
 

@@ -32,6 +32,8 @@ const ROOT = "/api/v1";
 const DESK = ["files", "project-lab", "chat", "opencode", "jobs", "terminals", "gitrepos", "git-repos"];
 /** 会話を始めるのに要る、読むだけの道（相手のモデルの一覧）。 */
 const DESK_READ = ["workflows/model-choices"];
+/** 借りた Add-on の画面で、相手の機械にあるファイルを選ぶ口（相手の Add-on に渡す許可を、相手で作る）。 */
+const DESK_GRANT = /^addons\/[a-z][a-z0-9-]{0,63}\/file-grants$/;
 const ID = /^[a-z0-9][a-z0-9_-]{0,30}$/;
 
 export const validMachine = (id: string) => ID.test(id);
@@ -50,7 +52,7 @@ function onDesk(path: string): boolean {
   // eslint-disable-next-line no-control-regex
   if (/[\\\u0000-\u001f\u007f]/.test(clean)) return false;
   if (clean.split("/").some((part) => /^(\.|%2e){1,2}$/i.test(part))) return false;
-  return DESK.includes(clean.split("/", 1)[0]) || DESK_READ.includes(clean);
+  return DESK.includes(clean.split("/", 1)[0]) || DESK_READ.includes(clean) || DESK_GRANT.test(clean);
 }
 
 /** `/files/…`・`/api/v1/files/…`・すでに宛先の付いた URL の、どれでも `/files/…` にそろえる。 */
