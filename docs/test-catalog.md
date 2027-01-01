@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7789 テスト（目的の未記入 7 ファイル）
+- backend: 620 ファイル、7794 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、800 テスト
 
 ## backend（backend/tests）
@@ -5456,6 +5456,10 @@
 - `test_an_update_that_breaks_a_registered_model_puts_everything_back` — 目的: 更新で登録済みのモデルが準備できなくなったら、コード・設定・登録・実行ファイル・版の記録を、更新の前とまったく同じに戻す。
 - `test_a_good_update_keeps_the_new_version_and_leaves_no_copy` — 評価: 成功した更新は新しい版のまま、控えを残さない。
 - `test_no_start_slips_into_an_update_and_a_cut_update_is_put_back` — 目的: 更新の途中にモデルの起動を挟ませない。更新の途中で本体が落ちたら、次の操作の前に、更新の前の姿へ戻す。
+- `test_a_cut_update_is_put_back_even_if_git_was_killed` — 目的: git が途中で止められてロックのファイルが残っても、更新の前の姿へ戻す。
+- `test_a_copy_cut_before_it_was_complete_is_not_used` — 評価: commit が空の控え（電源断）は、無い物として扱う。次の更新は普通にできる。
+- `test_what_cannot_be_put_back_can_still_be_stopped_and_removed` — 目的: 戻せないときも、止める・消すはできる。起動は、待たずに理由を出して断る。
+- `test_a_new_start_forgets_the_old_reason_and_a_stop_is_remembered` — 目的: 起動し直したとき前の回の失敗の理由を出さず、人が止めた・載せ替えで止めたモデルを「途中で落ちた」と言わない。
 - `test_an_update_without_room_for_the_copy_changes_nothing` — 評価: 控えを取れない（空きが無い）なら、始めない。
 - `test_a_server_without_a_model_is_a_failure_at_once` — 目的: エンジンがモデルを扱えず待機画面だけを立てたとき、すぐ失敗にし、残った物を止め、理由を残す。
 - `test_a_start_that_died_is_not_waited_for` — 目的: 起動したあとで落ちたら、時間いっぱい待たずに失敗にする。
@@ -5499,6 +5503,7 @@
 - `test_every_new_danger_starts_over_and_failed_steps_are_retried_in_turn` — 目的: 2 度目の危険でも LLM を切り、子を止める所まで届く。評価: 危険 → 注意 → 危険で、2 度目の最初の手が cut_llm。失敗し続ける手があっても、
 - `test_recovered_memory_stops_the_steps_before_a_child_is_killed` — 目的: LLM を切って空いたのに、段が下がるまでの 60 秒の間に、人の仕事（重い子）まで止めない。評価: 切った次の読みから空いていれば、ほかの手は動かない。
 - `test_caution_leaves_the_model_between_replies_and_waits_longer_each_time` — 目的: 注意の間に、会話の合間で LLM を降ろして読み直す行き来を起こさない。評価: 最後の返事から間が無ければ降ろさず、済みにもしない。
+- `test_caution_leaves_a_model_that_is_still_loading` — 目的: 読み込みの途中と載ったばかりのモデルを、注意の段で「使っていない」と見て降ろさない。危険で切ったときは、理由をそう書く。
 - `test_danger_stops_splash_with_the_others` — 目的: 危険のとき、Splash もほかのランタイムと同じ一覧で止める。評価: 載っていれば 1 回止め、止まっていれば触らない。
 - `test_resident_share_counts_the_addons_that_really_work_here` — 目的: 常駐の取り分を、決め打ちでなく、この機械で働いている Add-on の数で決める。評価: 借り物・止めた物・頼まれて働く物は数えない。
 - `test_a_machine_with_separate_vram_only_reports_the_stage`
@@ -13056,8 +13061,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 891・試験 8589・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 461 件
+- 試験ファイル 891・試験 8594・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 462 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13263,6 +13268,7 @@
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/models_mgmt/vram_gate.py。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/resource_provider.py。根拠: 2026-12-28 の評価（drain の 120 秒、切るのが遅れた）。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/resources/pressure.py。根拠: 2027-01-01、直しの途中で見つけた（前は 4 秒ごとに最後の手まで進んだ）。`（ファイルが無い）
+  - `backend/tests/test_memory_pressure.py`: `model_turn.coming_up・resource_provider.release_on_request・container_runtime._last_words。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/node_status.py。根拠: 2026-12-28 の評価（無いモジュールを読み、いつも 3 つ分だった）。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/collector.py。評価: 本物の測定を 1 日分の件数に延ばした大きさが 40 MB に収まる。`（ファイルが無い）
@@ -13534,7 +13540,7 @@
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
-| `diagnostics` | 3 | 21 |
+| `diagnostics` | 3 | 20 |
 | `distributed-work` | 4 | 6 |
 | `features-registry` | 16 | 34 |
 | `files` | 10 | 11 |

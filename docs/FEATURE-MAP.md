@@ -58,7 +58,7 @@
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 81 | 54 | 64 | 0 | 9 | 54 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 10 | 0 | 1 | 5 |
 | ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 20 | 0 | 0 | 1 | 6 |
-| Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 19 | 4 | 1 | 6 |
+| Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 18 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 38 | 0 | 29 | 0 | 1 |
 | ログイン・権限・監査（`auth-access`） | `/login` | 25 | 43 | 58 | 38 | 1 | 9 |
@@ -423,7 +423,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 - 画面: `/diagnostics`（`frontend/src/pages/Diagnostics.tsx`）
 - API（14 本）: `/diagnostics/client`（1）、`/diagnostics/llm-usage`（1）、`/diagnostics/load`（3）、`/diagnostics/malware-scan`（1）、`/diagnostics/report`（1）、`/diagnostics/selftest`（1）、`/diagnostics/skills`（1）、`/diagnostics/summary`（1）、`/diagnostics/test-catalog`（1）、`/diagnostics/test-ledger`（2）、`/diagnostics/tests`（1）
 - ファイル（18 件）: `backend/app/diagnostics/`（12）、`frontend/src/features/diagnostics/`（5）、`frontend/src/pages/`（1）
-- 試験（backend 19 件）: `test_box_limits.py`、`test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_github_api.py`、`test_home_summary.py`、`test_llm_trace.py`、`test_load_history.py`、`test_macos_ops_tools.py`、`test_memory_pressure.py`、`test_node_ops.py`、`test_perf_diag_fixes.py`、`test_platforms.py`、`test_server_mode.py`、`test_shutdown_hang.py`、`test_sqlite_locks.py`、`test_testledger.py`
+- 試験（backend 18 件）: `test_box_limits.py`、`test_chat_queue.py`、`test_commander_team_stall_watch.py`、`test_commander_teams.py`、`test_diagnostics.py`、`test_fan_log.py`、`test_github_api.py`、`test_home_summary.py`、`test_llm_trace.py`、`test_load_history.py`、`test_macos_ops_tools.py`、`test_node_ops.py`、`test_perf_diag_fixes.py`、`test_platforms.py`、`test_server_mode.py`、`test_shutdown_hang.py`、`test_sqlite_locks.py`、`test_testledger.py`
 - E2E（4 件）: `diagnostics-load.spec.ts`、`diagnostics.spec.ts`、`skill-watch.spec.ts`、`test-ledger.spec.ts`
 - 資料: `docs/diagnostics.md`
 - ルートマップ（6 本）: `ui-api-monitor`、`llm-trace-record`、`mcp-research-store`、`mcp-diagnostics`、`skills-watch-ui`、`dev-test-ledger-read`

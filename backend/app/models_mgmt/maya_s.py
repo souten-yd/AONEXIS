@@ -10,7 +10,7 @@ import asyncio
 import fcntl
 import contextlib
 from contextlib import contextmanager
-from functools import wraps
+from functools import partial, wraps
 import json
 import logging
 import os
@@ -117,8 +117,13 @@ def _config() -> Path | None:
     return _find_config()
 
 
+class MayaBusy(MayaError):
+    """別の操作がロックを持っている（待てば終わる）。ほかの MayaError は、待っても直らない。"""
+
+
 @contextmanager
-def _operation_lock():
+def _operation_lock(*, strict: bool = True):
+    """strict=False は、途中で終わった更新を戻せなくても進む操作（止める・消す）。戻せないせいで、止めることまでできなくしない。"""
     directory = root()
     if directory.is_symlink():
         raise MayaError("管理ディレクトリがシンボリックリンクです")
@@ -133,24 +138,30 @@ def _operation_lock():
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise MayaError("Maya-Sの別の操作が実行中です") from exc
+            raise MayaBusy("Maya-Sの別の操作が実行中です") from exc
         # 更新は始めから終わりまでこのロックを持つ。取れたのに控えが残っていれば、更新の途中で本体が落ちている
         try:
             if _restore_previous():
                 logger.warning("途中で終わっていた Maya の更新を、更新の前の姿へ戻しました")
-        except OSError as exc:
-            raise MayaError("途中で終わった更新を元へ戻せません。空き容量を確かめてください") from exc
+        except (MayaError, OSError) as exc:
+            logger.warning("途中で終わった Maya の更新を、元へ戻せませんでした: %s", exc)
+            if strict:
+                raise MayaError("途中で終わった更新を元へ戻せません。空き容量を確かめて、もう一度試してください。"
+                                "直らなければ、Maya を削除して入れ直してください（モデルのファイルは残ります）") from exc
         yield
     finally:
         os.close(descriptor)
 
 
-def _serialized(fn):
+def _serialized(fn=None, *, strict: bool = True):
+    if fn is None:
+        return partial(_serialized, strict=strict)
+
     @wraps(fn)
     def call(*args, **kwargs):
         if os.geteuid() == 0:
             raise MayaError("Maya-Sの管理操作はrootで実行できません")
-        with _operation_lock():
+        with _operation_lock(strict=strict):
             return fn(*args, **kwargs)
     return call
 
@@ -345,6 +356,13 @@ def _previous() -> Path:
     return root() / "previous"
 
 
+def _clear_git_locks() -> None:
+    """途中で止められた git が残したロックを消す（残っていると、以後の git が全部失敗する）。
+    管理ディレクトリの git は、ここのロックの中でしか動かさないので、持ち主はもう居ない。Lock held by the caller."""
+    for name in ("index.lock", "HEAD.lock", "shallow.lock"):
+        (source() / ".git" / name).unlink(missing_ok=True)
+
+
 def _keep_previous(commit: str) -> None:
     """更新の前の姿を控える。commit のファイルは最後に書く（それがあれば、控えは完全）。"""
     kept = _previous()
@@ -358,7 +376,12 @@ def _keep_previous(commit: str) -> None:
             shutil.copy2(path, kept / "engine" / path.name)
     if _build_dir().is_dir():
         shutil.copytree(_build_dir(), kept / "build-hip", symlinks=True)
-    (kept / "commit").write_text(commit, encoding="utf-8")
+    os.sync()                              # 電源が落ちても、commit があるのに中身が無い控えを残さない
+    with open(kept / "commit.part", "w", encoding="utf-8") as file:
+        file.write(commit)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(kept / "commit.part", kept / "commit")
 
 
 def _restore_previous() -> bool:
@@ -367,7 +390,10 @@ def _restore_previous() -> bool:
     if not (kept / "commit").is_file():
         return False
     commit = (kept / "commit").read_text(encoding="utf-8").strip()
-    _exec(["git", "checkout", "--force", "--detach", commit], cwd=source(), timeout=120)
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return False                       # 控えが完全になる前に切れた = 更新はまだ何も変えていない
+    _clear_git_locks()
+    _exec(["git", "checkout", "--force", "--detach", commit], cwd=source(), timeout=600)
     for name in _KEPT_ROOT:
         if (kept / name).is_file():
             shutil.copy2(kept / name, root() / name)
@@ -412,6 +438,7 @@ def _update() -> dict:
         if broken:
             raise MayaError(f"登録済みのモデルを準備し直せませんでした: {broken}")
         return {**runtime_status(), "refreshed": refreshed}
+    _clear_git_locks()
     # Source stays in place so generated local configs are retained. Never reset dirty code.
     if _exec(["git", "status", "--porcelain", "--untracked-files=no"],
              cwd=source()).stdout.strip():
@@ -449,7 +476,7 @@ def _update() -> dict:
 def _switch(tag: str) -> None:
     """コードを tag にし、最初のモデル（maya-s）を準備し直して、版を記録する。"""
     keep_env = _config_env()
-    _exec(["git", "checkout", "--detach", tag], cwd=source(), timeout=60)
+    _exec(["git", "checkout", "--detach", tag], cwd=source(), timeout=600)
     if _config() is not None:
         # Rebuild the managed engine explicitly, not during ControlDeck startup.
         # Upstream --yes never downloads weights unless --download-model is present;
@@ -716,7 +743,9 @@ def start_instance(alias: str = _ALIAS) -> tuple[bool, str]:
         return False, "明示的なMayaモデル準備が必要です"
     if _running(alias):
         return True, ""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
     _stopped.discard(alias)
+    vram_gate.clear_problem(alias)         # 前の回の理由を、この回の結果として出さない
     try:
         if record["legacy"]:
             _ensure_alias_port_available()
@@ -736,13 +765,12 @@ def start_instance(alias: str = _ALIAS) -> tuple[bool, str]:
                str(record["port"]), "--host", "127.0.0.1"], cwd=source(), timeout=45)
     except (MayaError, OSError, ValueError) as exc:
         return False, str(exc)
-    from app.models_mgmt import large_model_lifecycle
     large_model_lifecycle.mark_used(large_model_lifecycle.MAYA, alias)
     large_model_lifecycle.follow_selection(large_model_lifecycle.MAYA)
     return True, ""
 
 
-@_serialized
+@_serialized(strict=False)
 def stop_instance(alias: str | None = None) -> tuple[bool, str]:
     """Stop one Maya model, or (no alias) whichever is running."""
     if alias is not None and alias != _ALIAS and not any(r["alias"] == alias for r in _registry()):
@@ -852,7 +880,7 @@ async def wait_ready(*, timeout_seconds: int = 900, alias: str = _ALIAS, started
                     vram_gate.record_problem(alias, f"Maya {await asyncio.to_thread(_version_now)} が、読み込みの途中で止まりました")
                 return False
         await asyncio.sleep(3)
-    if not seen:
+    if not seen and not vram_gate.why(alias, ""):       # 起動した側が書いた本当の理由を、上書きしない
         vram_gate.record_problem(alias, "Maya の別の操作（更新・登録など）が終わらず、起動できませんでした。終わってから、もう一度試してください")
     return False
 
@@ -1364,8 +1392,10 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420, start: bool | 
         try:
             ok, reason = await asyncio.to_thread(start_instance, alias)
             started = ok
-        except MayaError:
+        except MayaBusy:
             ok, reason = True, ""  # another request holds the operation lock and is starting it
+        except MayaError as exc:
+            ok, reason = False, str(exc)   # 待っても直らない
         if not ok:
             vram_gate.record_problem(alias, reason)
             return False
@@ -1378,7 +1408,7 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420, start: bool | 
 def mark_used_by_base_url(_base_url: str) -> None:
     return None
 
-@_serialized
+@_serialized(strict=False)
 def uninstall() -> dict:
     if not installed():
         raise MayaError("AONEXIS管理のMaya-Sがありません")
@@ -1389,6 +1419,7 @@ def uninstall() -> dict:
         raise MayaError("削除先にシンボリックリンクが含まれています")
     # Remove managed code only, preserve models_dir, secrets, global Maya installs.
     shutil.rmtree(source())
+    shutil.rmtree(_previous(), ignore_errors=True)      # 戻す先が無くなった控えを残さない
     _prepared_marker().unlink(missing_ok=True)
     _marker().unlink(missing_ok=True)
     return runtime_status()

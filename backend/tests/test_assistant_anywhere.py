@@ -94,14 +94,16 @@ def test_a_gaming_machine_says_so(mac, peers, admin_client):
     assert "ゲーム中" in node_router.stand_in_note("pc", "gaming", "mac-main")
 
 
-def test_a_model_that_fails_to_start_is_not_called_a_down_machine(mac, peers, admin_client):
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_model_that_fails_to_start_is_not_called_a_down_machine(mac, peers, admin_client, stream):
     """目的: 推論 PC は起きていて、選んだモデルの起動だけが失敗したとき、「機械が使えない」と書かない。
-    評価: 503 を返す機械の代わりにこの機械が答え、理由が「model」になる。その依頼で断られたのでなければ「down」。対象: node_router.stand_in・stand_in_note。
+    評価: 503 を返す機械の代わりにこの機械が答え、理由が「model」になる（続けて送って、外している間に当たった依頼も）。切にした機械は「down」。対象: node_router.stand_in・stand_in_note。
     根拠: 2027-01-01、起きている推論 PC を「使えない」と出し、原因がモデルの側だと分からなかった。"""
     peer = peers()
     _join(peer)
     peer.status = 503
-    assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;model") and len(peer.sent) >= 1
+    for _ in range(2):                                    # 2 回目は、外している間なので推論 PC へは送らない
+        assert _stood(_send(admin_client, CHAT, stream=stream)) == (HERE, "mac-main", "pc;model") and len(peer.sent) >= 1
     assert node_router.stand_in_note("pc", "model", "mac-main") == f"推論 PC で選んだモデルを使えなかったので、{nodes.self_name()}の mac-main で答えました"
     nodes.update("pc", {"enabled": False})                # 断られた後に切にした機械は「選んだモデルを使えなかった」ではない（頼んでいない）
     assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down")

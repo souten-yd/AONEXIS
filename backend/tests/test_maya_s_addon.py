@@ -777,6 +777,87 @@ def test_no_start_slips_into_an_update_and_a_cut_update_is_put_back(updatable, m
     assert _everything() == before
 
 
+def _cut(updatable, monkeypatch) -> dict[str, bytes]:
+    """更新の途中で本体が落ちた形を作り、更新の前の姿を返す。"""
+    before = _everything()
+    class Killed(BaseException):
+        pass
+    def register(setup_id, folder, **kw):
+        updatable.register(setup_id, folder, **kw)
+        raise Killed
+    with monkeypatch.context() as patch, pytest.raises(Killed):
+        patch.setattr(maya_s, "_register", register)
+        maya_s._update()
+    assert _everything() != before
+    return before
+
+
+def test_a_cut_update_is_put_back_even_if_git_was_killed(updatable, monkeypatch):
+    """目的: git が途中で止められてロックのファイルが残っても、更新の前の姿へ戻す。
+    評価: index.lock・HEAD.lock を置いた後の操作で、全部が元どおり。対象: maya_s._restore_previous。根拠: 2 回目の評価。以後の全操作が失敗していた。"""
+    before = _cut(updatable, monkeypatch)
+    for name in ("index.lock", "HEAD.lock"):
+        (updatable.source / ".git" / name).write_text("")
+    maya_s.start_instance("maya-none")         # 戻せなければ進まない操作
+    assert _everything() == before and not maya_s._previous().exists()
+
+
+def test_a_copy_cut_before_it_was_complete_is_not_used(updatable):
+    """評価: commit が空の控え（電源断）は、無い物として扱う。次の更新は普通にできる。"""
+    maya_s._previous().mkdir()
+    (maya_s._previous() / "commit").write_text("")
+    before = {k: v for k, v in _everything().items() if not k.startswith("previous/")}
+    maya_s.stop_instance()
+    assert {k: v for k, v in _everything().items() if not k.startswith("previous/")} == before
+    assert asyncio.run(maya_s.update_stream())["version"] == "v1.1.61" and not maya_s._previous().exists()
+
+
+def test_what_cannot_be_put_back_can_still_be_stopped_and_removed(updatable, monkeypatch):
+    """目的: 戻せないときも、止める・消すはできる。起動は、待たずに理由を出して断る。
+    評価: 控えのコミットが無い形で、stop・ensure_ready・uninstall。対象: maya_s._operation_lock(strict)・ensure_ready。
+    根拠: 2 回目の評価。止めることまで失敗し、会話は「別の要求が起動中」と思って 420 秒待っていた。"""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+
+    _cut(updatable, monkeypatch)
+    (maya_s._previous() / "commit").write_text("0" * 40)
+    async def room(_runtime): return None
+    async def waited(**_k): pytest.fail("待っても直らないのに待った")
+    monkeypatch.setattr(large_model_lifecycle, "release_for", room)
+    monkeypatch.setattr(maya_s, "_running", lambda *_a: False)
+    monkeypatch.setattr(maya_s, "wait_ready", waited)
+    assert maya_s.stop_instance() == (True, "")
+    assert asyncio.run(maya_s.ensure_ready("maya-deepseek-one", start=True)) is False
+    assert "元へ戻せません" in vram_gate.why("maya-deepseek-one", "")
+    maya_s.uninstall()
+    assert not maya_s._previous().exists() and not updatable.source.exists()
+    vram_gate.clear_problem("maya-deepseek-one")
+
+
+def test_a_new_start_forgets_the_old_reason_and_a_stop_is_remembered(updatable, monkeypatch):
+    """目的: 起動し直したとき前の回の失敗の理由を出さず、人が止めた・載せ替えで止めたモデルを「途中で落ちた」と言わない。
+    評価: 本物の start_instance・stop_instance の前後の _stopped と理由。対象: maya_s.start_instance・stop_instance。"""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+
+    one, two, up = "maya-deepseek-one", "maya-deepseek-two", set()
+    def execute(argv, **_kw):
+        if argv[0] == "systemd-run":
+            up.add(one if any(one in str(a) for a in argv) else two)
+        elif "stop" in argv:
+            up.discard(one if one in argv[-1] else two)
+        return SimpleNamespace(stdout="", returncode=0)
+    monkeypatch.setattr(maya_s, "_exec", execute)
+    monkeypatch.setattr(maya_s, "_running", lambda alias=maya_s._ALIAS: alias in up)
+    monkeypatch.setattr(maya_s, "_port_busy", lambda _p: False)
+    monkeypatch.setattr(maya_s, "_apply_vram_margin", lambda record: Path("x.json"))
+    monkeypatch.setattr(large_model_lifecycle, "mark_used", lambda *_a: None)
+    monkeypatch.setattr(large_model_lifecycle, "follow_selection", lambda *_a: None)
+    monkeypatch.setattr(maya_s, "_stopped", {one})
+    vram_gate.record_problem(one, "前の回の理由")
+    assert maya_s.start_instance(one) == (True, "") and maya_s._stopped == set() and vram_gate.why(one, "") == ""
+    assert maya_s.start_instance(two) == (True, "") and maya_s._stopped == {one} and up == {two}     # 載せ替えで止めた
+    assert maya_s.stop_instance(two) == (True, "") and maya_s._stopped == {one, two} and up == set()
+
+
 def test_an_update_without_room_for_the_copy_changes_nothing(updatable, monkeypatch):
     """評価: 控えを取れない（空きが無い）なら、始めない。"""
     before = _everything()
@@ -849,7 +930,7 @@ def test_a_start_that_died_is_not_waited_for(managed, monkeypatch):
     assert next(alive, None) is None
 
 
-@pytest.mark.parametrize("case, said", [("another", "別の操作"), ("stopped", "")])
+@pytest.mark.parametrize("case, said", [("another", "別の操作"), ("died", "途中で止まりました"), ("stopped", "")])
 def test_a_wait_that_ends_says_the_right_reason(managed, monkeypatch, case, said):
     """目的: 起動していない・人が止めた、を「途中で落ちた」と言わない。
     評価: 別の操作がロックを持つ間に待った要求・待っている間に AONEXIS が止めたモデルの、残る理由。対象: maya_s.wait_ready・stop_instance。"""
@@ -864,6 +945,8 @@ def test_a_wait_that_ends_says_the_right_reason(managed, monkeypatch, case, said
     monkeypatch.setattr(maya_s, "asyncio", SimpleNamespace(to_thread=asyncio.to_thread, sleep=lambda _s: asyncio.sleep(0.01)))
     monkeypatch.setattr(maya_s, "_stopped", {alias} if case == "stopped" else set())
     vram_gate.clear_problem(alias)
-    assert asyncio.run(maya_s.wait_ready(alias=alias, timeout_seconds=0.3 if case == "another" else 60)) is False
+    if case == "died":                    # 起動した側の要求が、先に本当の理由を書いた
+        vram_gate.record_problem(alias, "読み込みの途中で止まりました")
+    assert asyncio.run(maya_s.wait_ready(alias=alias, timeout_seconds=60 if case == "stopped" else 0.3)) is False
     got = vram_gate.why(alias, "")
     assert said in got if said else got == ""

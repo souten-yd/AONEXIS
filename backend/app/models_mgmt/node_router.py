@@ -369,7 +369,7 @@ def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "", confid
     # ゲーム中と言うのは、相手がそう名乗ったときだけ（返事の途中で切れた機械も busy の印が付くが、理由は aborted）
     busy = nodes.state(node["id"])
     # この依頼に、機械は答えたが、モデルの起動などに失敗した。機械ごと使えないのとは分けて書く
-    refused = _refused_by.get() == node["id"]
+    refused = _refused_by.get() == node["id"] or nodes.refused(node)
     code = ("skipped" if _skipped.get() else "gaming" if busy.busy and busy.busy_reason not in ("aborted", "")
             else "model" if refused else "down")
     first = others[0] if others else None

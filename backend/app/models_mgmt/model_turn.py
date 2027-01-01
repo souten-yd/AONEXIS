@@ -109,6 +109,15 @@ async def refuse_after_failure(alias: str) -> None:
         raise TurnRefused(f"さっき起動に失敗したので、いま動いているモデルを止めませんでした。Models の「ロード」でやり直すか、5 分ほど待ってください。理由: {reason}")
 
 
+def coming_up(seconds: float) -> str:
+    """モデルの起動の途中（"starting"）か、載ってから seconds 秒たっていない（"just_loaded"）か。どちらでもなければ空。
+
+    起動の途中は、待っている要求が「答えの途中」に数えられない。メモリの圧迫で、使っていないモデルと見て降ろさないため。"""
+    if _holder is not None:
+        return "starting"
+    return "just_loaded" if _settled_at and time.monotonic() - _settled_at < seconds else ""
+
+
 def _held() -> Turn | None:
     mine = _current.get()
     return mine if mine is not None and mine.open else None

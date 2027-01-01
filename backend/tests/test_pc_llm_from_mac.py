@@ -285,10 +285,10 @@ def test_agent_in_front_of_aonexis_hides_the_marks(peers, monkeypatch):
     assert _join(peer)["models"] == ["pc-main", "pc-side", "pc-small"]
 
 
-def _send(admin_client, headers=None, model="pc-main"):
+def _send(admin_client, headers=None, model="pc-main", stream=False):
     key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
     return admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}", **(headers or {})},
-                             json={"model": model, "messages": [{"role": "user", "content": "こんにちは"}]})
+                             json={"model": model, "messages": [{"role": "user", "content": "こんにちは"}], **({"stream": True} if stream else {})})
 
 
 def test_relay_carries_protection_usage_and_priority(peers, admin_client):
