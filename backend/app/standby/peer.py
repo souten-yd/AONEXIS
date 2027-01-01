@@ -46,11 +46,27 @@ def ask(name: str, instance_id: str) -> dict[str, Any]:
     except TooMany:
         raise StandbyError(429, "too_many_pending", "許可を待っている頼みが多すぎます。控えの画面で片づけてください") from None
     audit_as("standby.request", row)
+    state = role.load()
     from app.alerts.events import notify_event
 
     notify_event("node_alert", title="控えにしたいという頼みが届きました", body=f"{name}。番号を見くらべて許可してください",
                  url="/settings/nodes", tag="standby-request", permission="settings.manage", cooldown=60)
-    return {"permit_id": row["id"], "secret": secret, "code": row["code"], "state": "pending", "expires_in": PENDING_SECONDS}
+    # role と instance_id は、向きを変える頼み（いま表の機械から、控えになっている前の司令塔へ）が、相手を確かめるために読む
+    return {"permit_id": row["id"], "secret": secret, "code": row["code"], "state": "pending", "expires_in": PENDING_SECONDS,
+            "role": state["role"], "instance_id": state["instance_id"]}
+
+
+def withdraw(secret: str) -> dict[str, Any]:
+    """頼んだ側が、許可を待っている頼みを取り下げる。もう許可されていたら断る（頼んだ側は、許可された物として進める）。"""
+    with permits.lock:
+        row = permits.who(secret)
+        if row is None:
+            raise StandbyError(403, "standby_not_approved", "この機械を控えにする許可がありません")
+        if row["state"] == "approved":
+            raise StandbyError(409, "already_approved", "もう許可されています")
+        permits.save([other for other in permits.rows() if other["id"] != row["id"]])
+    audit_as("standby.withdraw", row)
+    return {"withdrawn": True}
 
 
 def session(secret: str) -> dict[str, Any]:
@@ -96,13 +112,62 @@ def approve(permit_id: str, user_id: int) -> dict[str, Any]:
         if row["state"] != "pending":
             raise StandbyError(409, "already_approved", "もう許可されています")
         state = role.load()
-        if (state["peer"] or {}).get("node") and state["role"] == "active":      # 相手が表になった後は、その相手の控えになれる（向きを入れ替える）
+        led = bool((state["peer"] or {}).get("node"))
+        if led and state["role"] == "active":      # 相手が表になった後は、その相手の控えになれる（向きを入れ替える）
             raise StandbyError(409, "has_standby", "この機械は、ほかの機械を控えにしています。控えの控えにはできません")
+        if led and _returning():                   # 取りに行っている途中で相手を替えると、戻した後の表に控えも司令塔も無くなる
+            raise StandbyError(409, "switching", "こちらを表に戻している途中なので、いまは許可できません")
         row.update(state="approved", approved_by=user_id, approved_at=time.time())
         permits.save([other for other in rows if other["state"] == "pending" or other is row])
-        swap.peer_key().unlink(missing_ok=True)
-        role.update(role="standby", peer={"permit_id": row["id"], "name": row["name"]})
+        _settle(row, state)
     return row
+
+
+def _returning() -> bool:
+    from app.standby import link
+
+    return link.returning()
+
+
+def _settle(row: dict[str, Any], state: dict[str, Any]) -> None:
+    """許可した相手の控えになる。司令塔だった機械（向きを変えた）は、前に送った写しの記録を捨てる: これからは相手の方が新しい。"""
+    swap.peer_key().unlink(missing_ok=True)
+    fresh = {"last_copy": None, "shared_until": None} if (state["peer"] or {}).get("node") else {}
+    role.update(role="standby", peer={"permit_id": row["id"], "name": row["name"]}, **fresh)
+
+
+def mend() -> None:
+    """起動のときに 1 回。向きを変える許可を書いた直後に止まった（許可はあるのに、まだ司令塔の記録のままの控え）なら、許可のとおりの控えにする。
+
+    役は変えない（控えのまま）。表の機械には触れない: 表のまま前の許可が残った側（頼んだ側）は、link.tidy が片づける。"""
+    with permits.lock:
+        row = next((row for row in permits.rows() if row["state"] == "approved"), None)
+        state = role.load()
+        if row is None or state["role"] != "standby" or not (state["peer"] or {}).get("node"):
+            return
+        logger.warning("許可の後で止まっていました。%s の控えになります", row["name"])
+        _settle(row, state)
+
+
+def heard() -> tuple[bool, str]:
+    """司令塔から少し前に連絡があったかと、そのとき言った役。"""
+    return time.time() - _seen < ALIVE, _seen_role
+
+
+def switching() -> bool:
+    return _work.get("state") in ("running", "restart")
+
+
+def drop_commander() -> bool:
+    """前の司令塔への許可と、そこから届いていた写し・鍵を消す（向きを変えた後）。退けたこの機械のデータ（kept）は残す。"""
+    with permits.lock:
+        rows = permits.rows()
+        if not any(row["state"] == "approved" for row in rows):
+            return False
+        permits.save([row for row in rows if row["state"] == "pending"])
+        swap.peer_key().unlink(missing_ok=True)
+        incoming.forget()
+    return True
 
 
 def revoke(permit_id: str, force: bool = False) -> dict[str, Any]:
@@ -159,7 +224,7 @@ def ready_for(head: dict[str, Any]) -> None:
 
 # ---- 交代（この機械の画面で人が押す）
 def overview() -> dict[str, Any]:
-    return {"seen_at": _seen or None, "work": dict(_work), "copies": [copy.view() for copy in incoming.copies()], "receiving": incoming.receiving(), "own_newer": own_newer(),
+    return {"seen_at": _seen or None, "seen_role": _seen_role, "work": dict(_work), "copies": [copy.view() for copy in incoming.copies()], "receiving": incoming.receiving(), "own_newer": own_newer(),
             "requests": [{key: row[key] for key in ("id", "name", "code", "created_at")} for row in permits.rows() if row["state"] == "pending"],
             "permit": next(({key: row.get(key) for key in ("id", "name", "approved_at", "last_used_at")} for row in permits.rows() if row["state"] == "approved"), None)}
 

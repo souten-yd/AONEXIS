@@ -158,6 +158,57 @@ def test_subscription_api_rejects_internal_endpoints_and_hides_secrets(admin_cli
     _clear_subscriptions()
 
 
+def test_the_check_tells_a_device_whether_the_server_still_knows_it(admin_client, caplog):
+    """目的: 端末が持っている購読と、サーバーの名簿・鍵のずれを、画面が 1 回の問い合わせで見つけられること（POST /push/subscriptions/check）。
+    根拠: 2027-01-01。機械を入れ替えると、名簿と鍵が前の表の物に替わり、端末は前の鍵で購読したままになる。画面は端末の購読だけを見て
+    「受け取っています」と出し、通知は 1 通も届かなかった。
+    評価: 名簿にある・無い・人が止めた（止める・一覧から外す）を見分け、いまの公開鍵を返す。入れ替えの後に名簿から消えただけの端末は「止めた」と言わない
+    （画面が登録し直してよい）。人が止めた端末は、もう一度登録するまで「止めた」のまま。endpoint は本文でだけ受け、答え・ログ・監査に出さない。
+    対象: file:backend/app/alerts/push_router.py, file:backend/app/alerts/webpush.py"""
+    from app.alerts import webpush
+    from app.models import AuditLog
+
+    _clear_subscriptions()
+    webpush._stopped_path().unlink(missing_ok=True)
+    _, p256dh, auth = _receiver()
+    body = {"endpoint": FCM, "keys": {"p256dh": p256dh, "auth": auth}, "label": "Mac・Chrome"}
+    check = lambda: admin_client.post("/api/v1/push/subscriptions/check", json={"endpoint": FCM}, headers=CSRF_HEADERS)      # noqa: E731
+    key = admin_client.get("/api/v1/push/public-key").json()["public_key"]
+    assert check().json() == {"registered": False, "stopped": False, "public_key": key} and not webpush._stopped_path().exists()
+    assert admin_client.get("/api/v1/push/subscriptions/check").status_code in (404, 405), "endpoint を URL に置く道は作らない"
+    created = admin_client.post("/api/v1/push/subscriptions", json=body, headers=CSRF_HEADERS).json()
+    assert check().json() == {"registered": True, "stopped": False, "public_key": key}
+
+    _clear_subscriptions()                                       # 入れ替えで、名簿が前の表の物に替わった（この端末の行が無い）
+    assert check().json() == {"registered": False, "stopped": False, "public_key": key}, "止めたのではない。画面が登録し直してよい"
+    created = admin_client.post("/api/v1/push/subscriptions", json=body, headers=CSRF_HEADERS).json()
+
+    # 鍵が替わって購読を作り直すときの、前の登録の片づけは「止めた」と覚えない
+    assert admin_client.request("DELETE", "/api/v1/push/subscriptions", json={"endpoint": FCM, "stopped": False}, headers=CSRF_HEADERS).json() == {"removed": True}
+    assert check().json()["stopped"] is False
+    created = admin_client.post("/api/v1/push/subscriptions", json=body, headers=CSRF_HEADERS).json()
+
+    assert admin_client.delete(f"/api/v1/push/subscriptions/{created['id']}", headers=CSRF_HEADERS).json() == {"removed": True}      # 一覧から人が外した
+    assert check().json() == {"registered": False, "stopped": True, "public_key": key}
+    admin_client.post("/api/v1/push/subscriptions", json=body, headers=CSRF_HEADERS)                                                # 人がもう一度「受け取る」
+    assert check().json() == {"registered": True, "stopped": False, "public_key": key}
+    admin_client.request("DELETE", "/api/v1/push/subscriptions", json={"endpoint": FCM}, headers=CSRF_HEADERS)                       # 端末で「止める」
+    assert check().json()["stopped"] is True
+    _clear_subscriptions()
+    admin_client.request("DELETE", "/api/v1/push/subscriptions", json={"endpoint": FCM}, headers=CSRF_HEADERS)                       # 名簿に無い端末で「止める」も覚える
+    assert check().json()["stopped"] is True
+
+    kept = webpush._stopped_path().read_text(encoding="utf-8")
+    assert "fcm.googleapis.com" not in kept and "fcm.googleapis.com" not in caplog.text
+    with SessionLocal() as db:
+        assert not db.query(AuditLog).filter(AuditLog.action.like("push.check%")).count()
+    for index in range(webpush.STOPPED_LIMIT + 5):               # 覚える数には上限がある
+        webpush.note_stopped(f"{index:064d}", True)
+    assert len(webpush._stopped()) == webpush.STOPPED_LIMIT
+    webpush._stopped_path().unlink()
+    _clear_subscriptions()
+
+
 def test_send_removes_gone_devices_and_records_success(admin_client):
     _clear_subscriptions()
     receivers = {}
