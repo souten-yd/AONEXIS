@@ -14,7 +14,7 @@
 |---|---|---|---|---|---|---|---|
 | Workflows（`workflows`） | `/workflows`<br>`/runner`<br>`/workflows/:id` | 60 | 57 | 109 | 21 | 4 | 8 |
 | App Studio（`app-studio`） | `/applications` | 6 | 9 | 1 | 1 | 1 | 2 |
-| Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 86 | 40 | 20 | 15 | 1 | 12 |
+| Project Lab（`project-lab`） | `/project-lab`<br>`/project-lab/:project/cast`<br>`/project-lab/:project/cast/:person` | 86 | 40 | 19 | 15 | 1 | 12 |
 | Terminal（`terminal`） | `/terminal` | 22 | 28 | 9 | 11 | 3 | 5 |
 | Nexarch（`nexarch`） | `/commander` | 59 | 63 | 52 | 13 | 4 | 52 |
 | OpenCode（`opencode`） | - | 49 | 26 | 39 | 3 | 6 | 27 |
@@ -54,7 +54,7 @@
 | ファン・GPU 調整・電源（`hardware-tuning`） | - | 18 | 23 | 10 | 0 | 1 | 3 |
 | AONEXIS の更新・保守（`self-update`） | - | 15 | 46 | 139 | 0 | 10 | 28 |
 | 控えと交代（`standby`） | - | 15 | 14 | 9 | 0 | 1 | 3 |
-| オプション機能の導入（`features-registry`） | - | 31 | 21 | 45 | 0 | 1 | 12 |
+| オプション機能の導入（`features-registry`） | - | 31 | 21 | 44 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 80 | 53 | 63 | 0 | 9 | 54 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 10 | 0 | 1 | 5 |
 | ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 18 | 0 | 0 | 1 | 6 |
@@ -106,7 +106,7 @@
 - 画面: `/project-lab`（`frontend/src/pages/ProjectLab.tsx`）、`/project-lab/:project/cast`（`frontend/src/features/projectlab/cast/CastPage.tsx`）、`/project-lab/:project/cast/:person`（`frontend/src/features/projectlab/cast/CastPage.tsx`）
 - API（86 本）: `/project-lab/preview`（1）、`/project-lab/projects`（60）、`/project-lab/runs`（4）、`/project-lab/settings`（2）、`/project-view/r`（7）、`/project-view/w`（6）、`/project-view/{run_id}`（6）
 - ファイル（40 件）: `backend/app/project_lab/`（20）、`frontend/src/api/`（2）、`frontend/src/features/projectlab/`（5）、`frontend/src/features/projectlab/cast/`（12）、`frontend/src/pages/`（1）
-- 試験（backend 20 件）: `test_addon_inbox.py`、`test_git_failures_are_told.py`、`test_irodori_native.py`、`test_lab_mcp_tools.py`、`test_machine_tools.py`、`test_nexarch_in_assistant_20261220.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_parts.py`、`test_project_lab.py`、`test_project_lab_cast.py`、`test_project_lab_export.py`、`test_project_lab_live_config.py`、`test_project_lab_live_preview.py`、`test_project_lab_live_supervisor.py`、`test_project_lab_publish.py`、`test_project_lab_run_box.py`、`test_project_lab_team_view.py`、`test_project_view_websocket.py`、`test_web_push.py`、`test_workspace_lab.py`
+- 試験（backend 19 件）: `test_git_failures_are_told.py`、`test_irodori_native.py`、`test_lab_mcp_tools.py`、`test_machine_tools.py`、`test_nexarch_in_assistant_20261220.py`、`test_nexarch_outputs_handoff_20261205.py`、`test_parts.py`、`test_project_lab.py`、`test_project_lab_cast.py`、`test_project_lab_export.py`、`test_project_lab_live_config.py`、`test_project_lab_live_preview.py`、`test_project_lab_live_supervisor.py`、`test_project_lab_publish.py`、`test_project_lab_run_box.py`、`test_project_lab_team_view.py`、`test_project_view_websocket.py`、`test_web_push.py`、`test_workspace_lab.py`
 - E2E（15 件）: `addon-v2-execution.spec.ts`、`desk-copy.spec.ts`、`lux-pages-c.spec.ts`、`one-desk.spec.ts`、`project-lab-cast-state.spec.ts`、`project-lab-cast.spec.ts`、`project-lab-machine.spec.ts`、`project-lab-rename.spec.ts`、`project-lab-team.spec.ts`、`project-lab-web.spec.ts`、`project-lab-workspaces.spec.ts`、`project-lab.spec.ts`、`projectlab-audio.spec.ts`、`settings-standby.spec.ts`、`web-push.spec.ts`
 - 資料: `docs/design-workflow-runner-project-lab.md`
 - ルートマップ（12 本）: `ui-api-workflows`、`project-lab-cast-addons`、`addon-inbox`、`work-run`、`desk-far`、`project-lab-cast-llm`、`mcp-lab`、`mcp-project-cast`、`nx-team-box-outputs`、`nx-team-assistant-request`、`ws-auto-project`、`notify-project`
@@ -380,7 +380,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 
 - API（31 本）: `/features`（1）、`/features/auto-update`（3）、`/features/install-all-jobs`（1）、`/features/maya-s`（14）、`/features/rustxng`（1）、`/features/{feature_id}`（6）、`/jobs`（1）、`/jobs/{job_id}`（4）
 - ファイル（21 件）: `backend/app/features/`（17）、`backend/app/jobs/`（3）、`frontend/src/features/settings/`（1）
-- 試験（backend 45 件）: `test_addon_inbox.py`、`test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_interrupted_work.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_part_env.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_web_fetch_limits.py`
+- 試験（backend 44 件）: `test_addon_runtime_resources_jobs.py`、`test_agent_tool_jobs_listing.py`、`test_android_sdk.py`、`test_auto_update.py`、`test_box_playwright.py`、`test_chat_queue.py`、`test_chat_update_gate.py`、`test_cli_features.py`、`test_cpu_fan.py`、`test_event_loop_offload.py`、`test_feature_auto_update.py`、`test_feature_boot_restore.py`、`test_feature_categories.py`、`test_feature_host_support.py`、`test_feature_map.py`、`test_feature_search_tools.py`、`test_features.py`、`test_flow_app.py`、`test_interrupted_work.py`、`test_jobs_persistence.py`、`test_jobs_result_snapshot.py`、`test_jobs_stream_cleanup.py`、`test_knowledge_upload.py`、`test_llama_idle_external_clients.py`、`test_llama_mac_update.py`、`test_model_download_progress.py`、`test_news_imagegen.py`、`test_node_status.py`、`test_opencode_feature.py`、`test_opencode_recovery.py`、`test_ops_tools.py`、`test_outside_addon_feature.py`、`test_part_env.py`、`test_playwright_browsers_feature.py`、`test_private_addon_catalog.py`、`test_release_bundle_feature.py`、`test_release_bundle_publisher_hardening.py`、`test_release_check.py`、`test_rustxng.py`、`test_rustxng_normal_lifecycle_witness.py`、`test_stalled_chat_jobs.py`、`test_team_draft.py`、`test_url_save.py`、`test_web_fetch_limits.py`
 - 資料: `docs/design-release-bundle-features.md`
 - ルートマップ（12 本）: `ui-api-models`、`ui-api-features`、`ext-package-updates`、`ext-release-update`、`ext-private-addon`、`ext-android-sdk`、`ext-lean-toolchain`、`sbx-lean-check`、`ext-box-playwright`、`sbx-box-playwright`、`sbx-android-sdk`、`ext-feature-install`
 - オプション機能: `system-gh`、`system-zstd`

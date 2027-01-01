@@ -526,3 +526,15 @@ def test_only_connected_writable_external_disks_can_be_chosen(monkeypatch):
     disks(**{"/": "rw", "/home": "rw", "/media/me/SSD": "rw,nosuid", "/mnt/cd": "ro", "/data1tb": "rw,noatime"})
     monkeypatch.setattr("app.config.get_config", lambda: SimpleNamespace(files=SimpleNamespace(mount_roots=["/data1tb"])))
     assert [row["path"] for row in LinuxPlatform().external_drives()] == ["/media/me/SSD", "/data1tb"]
+
+
+@pytest.mark.parametrize("called,kind,saved", [
+    ("speech.wav", "audio/wav", "speech.wav"), ("朝の声", "audio/wav", "朝の声.wav"), ("第1.5話", "audio/wav", "第1.5話.wav"),
+    ("港.png", "image/png", "港.png"), ("曲.mp3", "audio/wav", "曲.mp3.wav"),
+])
+def test_an_extension_is_never_added_twice(called, kind, saved):
+    """目的: id のままの物に題名を付けるとき、もう付いている拡張子を重ねないこと。題名の中の点や、中身と違う拡張子は、拡張子とみなさないこと。
+    根拠: 2027-01-01 に推論 PC から届いた音が speech.wav.wav になった（Python の表は .wav を audio/x-wav と言う）。 対象: inbox._file_name。"""
+    from app.addons import inbox
+
+    assert inbox._file_name("asset_1", "asset_1", kind, called) == saved

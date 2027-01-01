@@ -143,6 +143,15 @@ _SHARED_PREFIXES = ("/", "/usr", "/usr/local", "/opt/homebrew", "/opt/local")
 _INSTALLED = ("venv", "python", "tools", "bin", "run", "config", "env.sh")
 
 
+def _without_home(place: Path) -> list[Path]:
+    """place。中にホーム（利用者が Files で使う場所。Mac の本番は run/home）があれば、その隣だけ。"""
+    if not _same_or_within(Path.home(), place):
+        return [place]
+    with contextlib.suppress(OSError):
+        return [Path(entry.path) for entry in os.scandir(place) if not _same_or_within(Path.home(), Path(entry.path))]
+    return []
+
+
 def _own_programs() -> list[Path]:
     """本体が実際に使うプログラムの場所。書けると、git の認証や次の起動で動く。隣にあるだけの利用者のフォルダは入れない。"""
     places = [Path.home() / "ControlDeck" / "bin", Path(sys.executable), normalize(sys.executable)]
@@ -153,7 +162,7 @@ def _own_programs() -> list[Path]:
             places.append(prefix)
     root = install_root()
     if root is not None:
-        places += [root / name for name in _INSTALLED]
+        places += [part for name in _INSTALLED for part in _without_home(root / name)]
     gh = shutil.which("gh")
     for _step in range(10):                                 # リンクの途中も
         if not gh:
