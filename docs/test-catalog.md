@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7625 テスト（目的の未記入 7 ファイル）
-- E2E: 266 spec、782 テスト
+- backend: 616 ファイル、7633 テスト（目的の未記入 7 ファイル）
+- E2E: 267 spec、784 テスト
 
 ## backend（backend/tests）
 
@@ -143,6 +143,8 @@
 - `test_names_stay_out_of_the_server_log` — 目的: 書ける Job が無い呼び方（Workflow）で受け取りや実行に失敗しても、ファイルの名前と Add-on の文をサーバーのログへ書かないこと。
 - `test_assets_open_while_the_lender_sleeps` — 目的: Add-on 自身の asset は受け取り箱に届き、貸す側が寝ていても、借りるのをやめた後でも開けること。届いていない物は起こして取りに行くこと。
 - `test_received_assets_have_names_people_can_read` — 目的: 相手がファイル名を付けていない物（id のまま）は、答えの中の題名、それも無ければ道具の題名と日時で届き、一覧には Add-on の名前が出ること。
+- `test_an_asset_named_like_an_exported_file_arrives_too` — 目的: id が asset:… の Add-on（SonicForge）の物も、受け取り箱へ届いて、後から開けること。
+- `test_one_wrong_schema_does_not_stop_the_other_tools` — 目的: 入力の形が誤った道具が 1 つあっても、Add-on を借りられて、ほかの道具は使えること。
 - `test_asset_failures_and_cancel_follow_the_inbox` — 目的: 受け取り箱が断った理由がそのまま利用者へ届き、Job を取り消したら受け取りも止まり、頼んだ Project の物はそのプロジェクトへ行くこと。
 - `test_schema_and_tools_are_readable_while_asleep_and_follow_updates` — 目的: 貸す側が寝ていても道具の一覧と入力の形が読め、起きて版が変わっていれば読み直すこと。
 - `test_health_follows_the_lender_without_alarms` — 目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
@@ -284,6 +286,7 @@
 - `test_health_rejects_redirect_oversize_and_unapproved_origin`
 - `test_health_poll_skips_disabled_addons`
 - `test_lasting_trouble_is_told_once_and_leaves_home_when_healed` — 3 分続いた異常だけを 1 度知らせる。準備待ち（モデルの未導入など）と一瞬の切断では鳴らさない。
+- `test_stopped_on_the_standby_is_not_trouble_while_the_leader_runs_it` — 目的: 控えで止めてある Add-on を、異常として知らせない。
 - `test_trouble_at_night_is_told_in_the_morning_unless_healed` — 目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
 - `test_at_night_the_ai_decides_whether_to_wake` — 目的: 夜に役目が止まったとき、AI の答えどおりに、起こす・10 分後に聞き直すこと。治れば聞かないこと。
 - `test_rules_wake_when_the_ai_cannot_answer_or_waits_too_long` — 目的: 預かり物があるのに、AI の不調や様子見の続けすぎで朝まで黙らないこと。預かり物が無ければ起こさないこと。
@@ -348,6 +351,7 @@
 - `test_an_unhealthy_addon_says_why`
 - `test_protected_material_is_marked_all_the_way`
 - `test_assets_are_only_the_ones_in_the_answers_and_can_be_resumed`
+- `test_an_assets_name_may_look_like_a_host_file` — 目的: id が asset:… の Add-on（SonicForge）の物も渡し、同じ形の、Host が書き出した物は渡さないこと。
 - `test_an_asset_over_the_limit_leaves_nothing_behind`
 - `test_revoking_stops_the_run_and_removes_everything`
 - `test_taking_one_addon_back_stops_only_its_runs`
@@ -552,6 +556,7 @@
 目的: 端末・Claude Code・Codex から Add-on の道具を使う口（./deck.sh addon）。 対象: file:backend/app/addons/tool_cli.py, file:backend/app/addons/agent_mcp.py, file:deck.sh 根拠: 2026-12-28 利用者「（Mac に）インストールしていなくても推論PCにインストールしていれば…自由に使えること。例えば Mac の OpenCode や CLI からアクセスできるように」。
 
 - `test_a_tool_on_another_machine_is_listed_and_run_by_name` — 目的: 入れていない Add-on も、動く機械が分かる形で並び、同じ名前で使えて、届いたファイルの場所が返る。
+- `test_received_files_can_be_saved_where_the_user_is` — 目的: ほかの機械で作った物が、頼んだ人のいるフォルダへ写り、前からある同じ名前の物を壊さないこと。
 - `test_wrong_requests_say_why` — 目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。
 - `test_the_terminal_key_opens_only_addon_tools` — 目的: 端末用の鍵では、本体の操作の道具（運用・有料の GPU・ファイルなど）を、見せも呼ばせもしない。
 - `test_board_and_work_tools_are_added_only_when_asked` — 目的: コンソールで開いた Claude Code・Codex が、掲示板で伝え合い、コマンドをほかの機械へ配れる。頼んだ分だけ足し、本体の操作の道具は出さない。
@@ -2522,6 +2527,7 @@
 - `test_a_new_permission_starts_without_desk`
 - `test_who_is_acting_cannot_be_claimed_from_outside` — 「だれとして動くか」の印は scope にだけある。見出し・query・Cookie に書いても、形の違う印でも、だれにもならない。
 - `test_only_chosen_headers_go_in` — Cookie・鍵・借り手の秘密・知らない見出しは中へ渡らず、中の Set-Cookie は外へ出ない。
+- `test_the_standby_offers_only_what_was_said_after_it_was_copied` — 目的: 司令塔を移した後、同じ会話が「手元」と「控え」で二つずつ並ばないこと。控えになった後に控えで話した物は出ること。
 - `test_locked_conversations_are_neither_listed_nor_opened`
 - `test_jobs_with_private_titles_are_not_shown`
 - `test_a_team_with_protected_material_is_closed`
@@ -5329,6 +5335,8 @@
 - `test_mapped_model_files_count_as_used_but_idle_cache_does_not`
 - `test_falls_back_to_psutil_when_meminfo_is_unreadable`
 - `test_mac_amount_and_percent_use_the_same_count` — 目的: Mac で、メモリの量と割合が同じ数え方（総量 − 使える残り）になること。
+- `test_mac_model_gate_counts_what_the_os_can_give_back` — 目的: Mac で、OS がすぐ空けられる分（ファイルの控え・使っていないアプリの圧縮）を見込んでモデルを載せる判定をすること。段の判定に使う空きは変えないこと。
+- `test_mac_counts_are_read_from_the_os` — 目的: 実機の数を、構造体のずれ無しに読めること（空けられる量と確保した分が、全体を超えず、0 でもない）。対象: macos._free_and_programs。
 
 ### backend/tests/test_memory_pressure.py
 
@@ -10955,6 +10963,12 @@
 - attachment chip shows upload progress
 - the menu of the last message stays above the composer and its items can be pressed (${width}px)
 
+### frontend/e2e/assistant-missing-conversation.spec.ts
+
+目的: 目的: 覚えていた会話がもう無いとき（消した・本体のデータが入れ替わった）、入力できないまま止まらず、新しいチャットになること。 読めないだけ（500）のときは、鍵の会話かもしれないので、今までどおり送信を止めること。 根拠: 2027-01-01 利用者「なんか文字入力できない」。司令塔を別の機械へ移した後、前の会話の番号を覚えていた画面が 404 で止まっていた。 API は模擬する（LLM を動かさない）。
+
+- remembered conversation answers ${status} (${width}px)
+
 ### frontend/e2e/assistant-mobile.spec.ts
 
 目的: 目的: アシスタントのモバイル表示（スタンドアロン iPhone の入力欄・上の行・会話参照）が画面に収まり、操 作できる。 評価: スタンドアロンの寸法で入力欄が下に付く。上の行に専用の閉じるは無く、☰ から移動し会話の切替・削除は履歴 へ。会話の参照が簡潔に出て、1 件をプロンプトへ挿入できる。 対象: feature:assistant, api:GET /api/v1/chat/conversations
@@ -12145,6 +12159,7 @@
 目的: 目的: ログインを保つ（persistent）設定の cookie が、ブラウザの復元後も有効で、期限と属性が正 しい。 評価: 復元した文脈でログイン画面にならず auth/me が通る。cookie は HttpOnly・Same Site=Lax で期限が約 30 日。 対象: feature:auth-access, api:GET /api/v1/auth/me
 
 - persistent login survives restored browser context (${width}px)
+- signing in returns to the screen that was asked for
 
 ### frontend/e2e/positioned-figure.spec.ts
 
@@ -12829,8 +12844,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 882・試験 8407・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 422 件
+- 試験ファイル 883・試験 8417・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 428 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12869,6 +12884,8 @@
   - `backend/tests/test_addon_borrowing.py`: `remote.Link.fetch・remote_run.download・inbox._head。根拠: 2026-12-28 の安全の確かめ 止-1（Content-Encoding: gzip, gzip の 1,792 バイトで RSS 238 → 4,202 MB）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Watch.log。根拠: AGENTS.md「秘密をログに出さない」。2 台の通し（2026-12-28）で、同名の失敗が名前ごと出た。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.fetch_asset・remote_run.asset・inbox。根拠: 約束の「受け取り」3。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote_run.kept・asset。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote._adopt。根拠: 2027-01-01 に MediaForge を Mac へ登録できなかった。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._receive・asset・_ticking`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution._borrowed_asset（InboxError の読み替え）。根拠: 受け取り箱（addons/inbox.py）の約束。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.schema・registry.borrowed_schema・remote.catalog。根拠: 約束の「登録」。`（ファイルが無い）
@@ -12882,6 +12899,8 @@
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「回数と間をあける上限つき」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
+  - `backend/tests/test_addon_lending.py`: `lending._own_assets。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。`（ファイルが無い）
+  - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
@@ -12924,6 +12943,7 @@
   - `backend/tests/test_deep_research.py`: `local_research._best_files・_excerpt。評価: 名前に手がかりの無いファイルが先頭に来る。長いファイルは後ろにある該当の行が入り、字数の上限を超えない。`（ファイルが無い）
   - `backend/tests/test_deep_research.py`: `local_research._words・_best_files。評価: 助詞をまたぐ切れ端は数えず、語のまとまりが合うファイルが先に来る。まとまりの無い問いでも選べる。`（ファイルが無い）
   - `backend/tests/test_deep_research.py`: `local_research._kind。評価: 文書・試験・実装を場所の名前で見分ける。`（ファイルが無い）
+  - `backend/tests/test_desk.py`: `chat_persist.list_conversations。根拠: 2027-01-01 利用者「なんか二つあるのは何で？」。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
   - `backend/tests/test_feature_auto_update.py`: `feature_auto_update_loop。評価: 更新を許した起動と本番だけが、時刻の判断まで進む。`（ファイルが無い）
@@ -13000,6 +13020,7 @@
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
+  - `backend/tests/test_memory_net_usage.py`: `file:backend/app/models_mgmt/vram_gate.py。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/resource_provider.py。根拠: 2026-12-28 の評価（drain の 120 秒、切るのが遅れた）。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/resources/pressure.py。根拠: 2027-01-01、直しの途中で見つけた（前は 4 秒ごとに最後の手まで進んだ）。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/node_status.py。根拠: 2026-12-28 の評価（無いモジュールを読み、いつも 3 つ分だった）。`（ファイルが無い）
@@ -13264,7 +13285,7 @@
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 66 |
+| `assistant` | 7 | 67 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
@@ -13278,7 +13299,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 22 | 151 |
+| `models` | 23 | 151 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 7 | 0 |
