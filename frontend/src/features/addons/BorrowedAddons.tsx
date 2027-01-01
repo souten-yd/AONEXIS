@@ -148,7 +148,8 @@ function MachineOffer({ machine, onBack }: { machine: BorrowMachine; onBack: () 
       {machine.can_wake && <button type="button" className={primary} disabled={wake.isPending} onClick={() => wake.mutate(machine.id)}>起こす</button>}
     </div>}
     {!machine.hand && <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800 dark:bg-amber-950/30 dark:text-amber-300">{machine.name} は手元の機械とみなしていないので、ファイルと守る資料は渡せません（「別の機械」で変えられます）。</p>}
-    {!asked && <div className="space-y-3">
+    {!asked && machine.llm_only && <p className="rounded-xl bg-zinc-50 p-3 text-sm text-zinc-600 dark:bg-zinc-950 dark:text-zinc-300" data-testid="borrow-llm-only">LLM だけ使えます（この機械には AONEXIS がありません）。Add-on・AI チーム・コマンドは任せられません。</p>}
+    {!asked && !machine.llm_only && <div className="space-y-3">
       <p className="text-sm text-zinc-500 dark:text-zinc-400">{machine.permission === "none" ? "" : `${machine.why || "許可が取り消されています"}。`}使うには、{machine.name} の画面で許可が要ります。頼むと 6 桁の番号が出ます。何を任せるか（Add-on・AI チーム・コマンド）は、許可する人が選びます。</p>
       <button type="button" className={`${primary} w-full`} disabled={request.isPending} onClick={() => request.mutate()}>{request.isPending ? "頼んでいます…" : ASK[machine.permission]}</button>
     </div>}
@@ -174,12 +175,25 @@ function MachineOffer({ machine, onBack }: { machine: BorrowMachine; onBack: () 
 
 const WHY: Record<BorrowedScreen["screen"], (name: string) => string> = {
   ready: () => "", asleep: (name) => `${name} は寝ています`, not_allowed: (name) => `${name} で許可が要ります`, old_version: (name) => `${name} と AONEXIS の版が違います`,
-  unreachable: (name) => `${name} につながりません`, forbidden: () => "管理者だけが開けます", missing: () => "機械の登録が見つかりません",
+  unreachable: (name) => `${name} につながりません`, gaming: (name) => `${name} はゲーム中です`, streaming: (name) => `${name} は配信中です`, forbidden: () => "管理者だけが開けます", missing: () => "機械の登録が見つかりません",
 };
 const HELP: Partial<Record<BorrowedScreen["screen"], string>> = {
   asleep: "起こすと、このまま画面が開きます。1〜2 分かかることがあります。", old_version: "両方が同じ版になると、ひとりでに開きます。",
   forbidden: "この機械では、会話・Workflow・Project Lab から使えます。",
+  gaming: "ゲームが終わると、ひとりでに開きます。", streaming: "配信が終わると、ひとりでに開きます。",
 };
+/** 枠を外さずに待つ様子（一時の不通・ゲーム中）。寝た・許可が無くなった・版が違うときは、外して理由を出す。 */
+const WAITS: BorrowedScreen["screen"][] = ["unreachable", "gaming", "streaming"];
+/** 届いた知らせのうち、このブラウザでもう出した物。画面を開き直すたびに、同じ知らせを出さない。 */
+const TOLD = "aonexis.borrowed.told";
+function firstTime(id: string): boolean {
+  let seen: string[] = [];
+  try { seen = JSON.parse(localStorage.getItem(TOLD) ?? "[]") as string[]; } catch { /* 読めなければ、出す */ }
+  if (!Array.isArray(seen)) seen = [];
+  if (seen.includes(id)) return false;
+  try { localStorage.setItem(TOLD, JSON.stringify([...seen, id].slice(-100))); } catch { /* 覚えられなくても、出す */ }
+  return true;
+}
 
 /** 借りている Add-on の画面。動かしている機械につながれば、手元のログインのまま、この枠に本物の画面を出す（docs/one-desk.md「借りた Add-on の画面」）。
  *  出せない間は、理由と次の一手を 1 枚で出し、つながったらひとりでに画面へ替わる。寝ている機械を、開いただけでは起こさない。 */
@@ -196,21 +210,30 @@ export function BorrowedScreenView({ addon, contribution, routePath }: { addon: 
   /* 開いている間の一時の不通では、枠を外さない（画面の中の作業を失わせない）。寝た・許可が無くなった・版が違うときは、外して理由を出す。 */
   const [shown, setShown] = useState(false);
   const state = data?.screen;
-  useEffect(() => { if (state) setShown(state === "ready" || (state === "unreachable" && shown)); }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* 戻った回数。不通の間に読み直されて断りの答えが出たままの枠を、戻ったときに読み直させる。 */
+  const [back, setBack] = useState(0);
+  const before = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!state) return;
+    if (state === "ready" && before.current && before.current !== "ready" && shown) setBack((value) => value + 1);
+    before.current = state;
+    setShown(state === "ready" || (WAITS.includes(state) && shown));
+  }, [state]); // eslint-disable-line react-hooks/exhaustive-deps
   const told = useRef(new Set<string>());
   useEffect(() => {
     for (const note of data?.delivered ?? []) {
-      const id = `${note.at}:${note.name}`;
+      const id = note.id ?? `${note.at}:${note.name}`;
       if (told.current.has(id)) continue;
       told.current.add(id);
+      if (!firstTime(id)) continue;
       show(note.error ? `「${note.name}」を受け取れませんでした: ${note.error}` : `「${note.name}」を、この機械の「${note.folder}」へ受け取りました`, note.error ? "error" : "success");
     }
   }, [data?.delivered, show]);
   const away = useMemo(() => ({ id: data?.machine ?? "", name }), [data?.machine, name]);
 
   if (fits && shown && data) return <div className="flex h-full min-h-0 flex-col" data-testid="borrowed-screen">
-    {state !== "ready" && <p role="status" className="shrink-0 bg-amber-50 px-4 py-2 text-center text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{name} につながりません。つながると、このまま続けられます。</p>}
-    <div className="min-h-0 flex-1"><EmbeddedAddonView key={`${addon.id}:${contribution.id}`} addon={addon} contribution={contribution} routePath={routePath} away={away} /></div>
+    {state !== "ready" && <p role="status" className="shrink-0 bg-amber-50 px-4 py-2 text-center text-xs text-amber-800 dark:bg-amber-950/40 dark:text-amber-300">{state === "gaming" ? `${name} はゲーム中です。終わると、このまま続けられます。` : state === "streaming" ? `${name} は配信中です。終わると、このまま続けられます。` : `${name} につながりません。つながると、このまま続けられます。`}</p>}
+    <div className="min-h-0 flex-1"><EmbeddedAddonView key={`${addon.id}:${contribution.id}`} addon={addon} contribution={contribution} routePath={routePath} away={away} back={back} /></div>
   </div>;
 
   const why = !data ? "" : fits ? WHY[data.screen](name) : "この画面はデスクトップ向けです";

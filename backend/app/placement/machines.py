@@ -23,12 +23,15 @@ from app.work import container, slots
 FRESH_S = 30.0
 ASK_S = 8.0
 ALIVE_S = 1.5
-_KEPT = ("os", "arch", "cores", "memory_total_gb", "tools", "allows", "reasons", "wake_s")       # 寝ている間も使う値
+LENDS_S = 600.0                          # 許可を頼める機械か（_lends）を、確かめ直す間
+_KEPT = ("os", "arch", "cores", "memory_total_gb", "tools", "allows", "reasons", "wake_s", "llm_only")       # 寝ている間も使う値
+LLM_ONLY = "LLM だけ使えます（この機械には AONEXIS がありません）"
 _LIVE = ("load", "memory_free_gb", "slots")
 
 _lock = threading.Lock()
 _held: dict[str, tuple[float, dict[str, Any]]] = {}
 _asking: dict[str, asyncio.Lock] = {}
+_lends_at: dict[tuple[str, object], float] = {}                               # 機械 → 頼めるかを最後に確かめた時刻
 
 
 def own(*, share: float = 1.0) -> dict:
@@ -121,11 +124,34 @@ async def _ask(node: dict) -> dict[str, Any]:
     return {**(_clean(body) if body else {}), "allows": allows, "reasons": reasons}
 
 
+async def _lends(node: dict) -> bool | None:
+    """許可を頼める機械か。AONEXIS が無く LLM だけを貸す機械（ノードの代理など）は、貸し借りの口（/lend/*）が無い。
+    頼んでも必ず断られるので、頼むボタンを出す前に、何も変えない頼みで 1 回確かめる。分からなければ None。"""
+    try:
+        async with asyncio.timeout(ASK_S), Link(node, asking=True) as link:
+            await link.call("GET", "/borrowers/me")
+    except RemoteError as exc:
+        return None if exc.transient or exc.code == "lender_busy" else exc.code != "lend_unsupported"
+    except Exception:  # noqa: BLE001 - 時間切れ・宛先が許されていない。分からないままにする
+        return None
+    return True
+
+
+def llm_only(node: dict) -> bool:
+    """最後に確かめたとき、LLM だけを貸す機械だったか（許可を頼んだことの無い機械について）。"""
+    return _seen(node).get("llm_only") is True and not remote.permission(node).get("state")
+
+
 async def _look(node: dict) -> tuple[bool, str, dict[str, Any]]:
     """(起きているか, 使えない理由, 聞けた値)。寝ている機械は起こさない。許可が無いときの理由は、いつも許可の記録から出す（_node）。"""
     status = nodes.view(node)["status"]
-    if (await asyncio.to_thread(remote.permission, node)).get("state") != "approved":        # 待っている許可は、remote.refresh_waiting が聞く
-        return status not in ("asleep", "down"), "", {}
+    permission = await asyncio.to_thread(remote.permission, node)
+    if permission.get("state") != "approved":        # 待っている許可は、remote.refresh_waiting が聞く
+        lends = None
+        if status == "up" and not permission.get("state") and time.monotonic() - _lends_at.get((node["id"], node.get("created_at")), float("-inf")) >= LENDS_S:
+            if (lends := await _lends(node)) is not None:       # 頼んでいない機械へ、読むたびには聞かない
+                _lends_at[(node["id"], node.get("created_at"))] = time.monotonic()
+        return status not in ("asleep", "down"), "", {} if lends is None else {"llm_only": not lends}
     if status == "busy":
         return True, str(remote.busy_error(node["name"], nodes.state(node["id"]).busy_reason)), {}
     if status not in ("up", "unknown", "cooldown"):
@@ -157,13 +183,16 @@ async def _node(node: dict, fresh: bool) -> dict[str, Any]:
                     "kept": await asyncio.to_thread(_seen, node), "granted": (permission.get("state"), permission.get("allows"))}
             _held[node["id"]] = (time.monotonic(), held)
     kept, reason = held["kept"], remote.lacking(permission) or held["reason"]
+    bare = kept.get("llm_only") is True and not permission.get("state")
+    if bare:
+        reason = LLM_ONLY
     if not reason and not kept.get("allows"):
         reason = "まだ様子を見たことがありません（起きている間に、この画面を 1 度開いてください）"
     return {"id": node["id"], "name": node["name"], "here": False, "os": kept.get("os") or node.get("kind") or "", "arch": kept.get("arch") or "",
             "awake": held["awake"], "wakeable": nodes.can_wake(nodes.normalize_power(None, node.get("power"))), "wake_s": kept.get("wake_s"),
             "cores": kept.get("cores"), "memory_total_gb": kept.get("memory_total_gb"), **held["live"], "tools": kept.get("tools") or {},
             "allows": kept.get("allows") or {"work": False, "teams": False, "addons": []}, "hand": nodes.is_hand(node),
-            "permission": remote.standing(permission), "reason": reason, "reasons": kept.get("reasons") or {}}
+            "permission": "llm_only" if bare else remote.standing(permission), "reason": reason, "reasons": kept.get("reasons") or {}}
 
 
 async def listing(*, fresh: bool = False) -> list[dict[str, Any]]:
@@ -181,3 +210,4 @@ async def one(node: dict) -> dict[str, Any]:
 def reset_for_tests() -> None:
     _held.clear()
     _asking.clear()
+    _lends_at.clear()

@@ -81,7 +81,8 @@ async def _said(node: dict, exc: RemoteError) -> RemoteError:
         await nodes.probe(node)                     # 使っている間に寝たのかを、起こさずに確かめる
         return await asyncio.to_thread(_away, node) or RemoteError("machine_unreachable", str(exc), 503)
     if exc.code.startswith("lender_") or exc.code == "response_too_large":
-        return RemoteError("machine_unreachable", str(exc), 503)
+        playing = exc.data.get("reason") if exc.code == "lender_busy" and exc.data.get("reason") in remote.PLAYING else None
+        return RemoteError("machine_unreachable", str(exc), 503, data={"playing": playing} if playing else None)       # ゲーム中・配信中は、不通と言わない（借りた Add-on の画面）
     return exc
 
 
@@ -128,12 +129,19 @@ async def _trouble(node: dict, addon: str = "") -> RemoteError | None:
     return None
 
 
+def told(error: RemoteError | None) -> str:
+    """使えない理由を、画面に出す様子の字にする（機械の一覧と、借りた Add-on の画面とで同じ 1 つの表）。"""
+    if error is None:
+        return "ready"
+    return {"machine_asleep": "asleep", "desk_not_allowed": "not_allowed", "desk_version": "old_version"}.get(error.code, "unreachable")
+
+
 async def _look(node: dict) -> dict[str, Any] | None:
     """画面に並べる 1 台。頼んだことの無い機械は出さない。"""
     if not await asyncio.to_thread(remote.permission, node):
         return None
     error = await _trouble(node)
-    state = {"machine_asleep": "asleep", "desk_not_allowed": "not_allowed", "desk_version": "old_version"}.get(error.code, "unreachable") if error else "ready"
+    state = told(error)
     return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or "")}
 
 

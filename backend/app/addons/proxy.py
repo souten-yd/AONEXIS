@@ -307,7 +307,7 @@ async def addon_frame_proxy(
             ),
             stream=True,
         )
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:      # InvalidURL: 転送先（Location）が住所として読めない。httpx は、転送を追わなくても行き先を組もうとして投げる
         await client.aclose()
         registry.record_activity(addon_id, "addon-frame.http", "upstream_error")
         raise HTTPException(status_code=502, detail="拡張機能serviceへ接続できません") from exc

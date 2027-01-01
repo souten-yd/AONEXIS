@@ -3,7 +3,8 @@
 借り手の画面で選んだファイルの grant を、Add-on はこの機械の AONEXIS へ引き替えに来る。だから grant は、この機械で作る:
 - 読む物: 今ある預かり（lending の uploads）で届いたファイルを、箱へリンクして、読む許可にする（預かりが先に片づいても、期限まで読める）。
 - 書き出し: 空の箱を書き出し先にする。確定した物は借り手が取りに来て、取ったら消す。
-箱は data/addon-lending/screens/<借り手>/<箱>。場所を決めるのはこの機械だけで、借り手の字は path にならない。許可（desk）を取り消すと全部消え、残った箱も 3 日で消す。
+箱は data/addon-lending/screens/<借り手>/<箱>。場所を決めるのはこの機械だけで、借り手の字は path にならない。許可（desk）を取り消すと全部消え、
+読む物の箱は grant の期限（1 時間）で、書き出しの箱は借り手が閉じるか 3 日で消す。
 鍵・許可・版の見かたは desk.py と同じ。取りに来る頼みは「使っている」に数えない（書き出しを待つ間、この機械を起こしたままにしない）。
 """
 from __future__ import annotations
@@ -28,6 +29,7 @@ from app.addons.lending_router import Borrower, LendRoute, Strict, _content, _ga
 
 _BOX = re.compile(r"[0-9a-f]{32}")
 DATA = "data"                            # 読む物の、箱の中での名前（Add-on に見せる名前は grant が持つ）
+READ = ".read"                           # 読む物の箱の印（空のフォルダ。書き出しはファイルしか置かないので、書き出しの箱には作れない）
 
 
 class NewGrant(Strict):
@@ -58,6 +60,7 @@ def _make(session: Session, body: NewGrant) -> dict[str, Any]:
             if data.stat().st_size > grants.MAX_TRANSFER_BYTES:
                 raise LendError(413, "upload_too_large", f"Add-on へ渡せるのは {grants.MAX_TRANSFER_BYTES // 1024 ** 3} GiB までです")
             os.link(data, folder / DATA)
+            (folder / READ).mkdir()
             grant = grants.create_lent(body.addon, session.owner_user_id, folder / DATA, "read", job_id=_tag(session.id), name=name)
         else:
             grant = grants.create_lent(body.addon, session.owner_user_id, folder, "export", job_id=_tag(session.id), name="export")
@@ -104,10 +107,12 @@ async def clear(borrower_id: str) -> None:
 
 
 def sweep() -> None:
-    """3 日過ぎた箱を消す（取りに来なかった書き出し・読み終えた資料）。"""
-    oldest = time.time() - lending.KEEP_SECONDS
+    """古い箱を消す。読む物の箱は、grant の期限（1 時間）が過ぎたら、もう読めないので消す（大きな資料を 3 日置かない）。
+    書き出しの箱は、取りに来なかった物を 3 日待つ。"""
+    now = time.time()
     for folder in (grants.lending_root() / "screens").glob("*/*"):
-        if folder.stat().st_mtime < oldest:
+        keep = grants.GRANT_TTL_SECONDS + 60 if (folder / READ).is_dir() else lending.KEEP_SECONDS
+        if folder.stat().st_mtime < now - keep:
             shutil.rmtree(folder, ignore_errors=True)
 
 

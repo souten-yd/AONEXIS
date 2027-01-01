@@ -5,6 +5,8 @@ import { establishSession, hasSession } from "./support/session";
 /** 目的: ほかの機械で動いている（借りている）Add-on の画面が、手元のログインだけで、手元の枠の中にそのまま出ること。
  *        出せない間（寝ている・許可が無い・版が違う・管理者でない）は、理由と次の一手が 1 枚で出て、開いただけでは機械を起こさず、つながったらひとりでに画面へ替わること。
  *        画面の中から選ぶファイルは、手元の物（選ぶと相手へ渡す）と相手の物（機械の名前つき）のどちらも選べ、仕事とプロジェクトは動かしている機械の物を見ること。
+ *        ゲーム中は「つながりません」ではなくそう出し、不通の間に断りの答えへ替わった枠は、戻ったときに読み直すこと。届いた知らせは、開き直しても 1 回だけ出すこと。
+ *        貸す側で増えた権限は、手元の管理者が設定で承認するまで渡らないこと。
  *  評価: API と枠の中身を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 390px で横にはみ出さない。
  *        CONTROL_DECK_E2E_REAL_SCREEN（lend-test/screen.py hold が書く控え）があれば、本物の 2 台（手元と貸す側）と見本の Add-on で、同じ操作を差し替え無しで確かめる。
  *  対象: route:/x/:addonId/:viewId, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/features/addons/EmbeddedAddonView.tsx,
@@ -31,7 +33,7 @@ const FRAME = `<!doctype html><html><head><meta name="viewport" content="width=d
 </script></body></html>`;
 
 async function fake(page: Page, screen: string, message = "") {
-  const state = { screen, message, status: "up", wakes: 0, frames: 0, grants: [] as string[], passed: [] as unknown[], delivered: [] as unknown[], url: "" };
+  const state = { screen, message, status: "up", wakes: 0, frames: 0, grants: [] as string[], passed: [] as unknown[], delivered: [] as unknown[], url: "", refuse: false };
   await page.route("**/api/v1/addons/effective", (r) => r.fulfill({ json: { revision: 1, etag: "x", addons: [addon],
     contributions: { embedded_views: [{ addon_id: "media-forge", id: "workspace", label: "Media", permission: "", availability: "available", path: "/" }] } } }));
   await page.route("**/api/v1/addon-borrow/addons/media-forge", (r) => r.fulfill({ json: { machine: "pc", name: "推論 PC", status: state.status, can_wake: true, screen_url: state.url,
@@ -41,7 +43,9 @@ async function fake(page: Page, screen: string, message = "") {
   await page.route("**/api/v1/addons/media-forge/bridge/handshake", (r) => r.fulfill({ json: { addon_id: "media-forge", view_id: "workspace", bridge_version: "1.0", session_nonce: "nonce-1", expires_in: 600,
     allowed_methods: ["host.file.pick", "host.file.export"] } }));
   await page.route("**/api/v1/addons/media-forge/bridge/call", (r) => r.fulfill({ json: { ok: true, method: (r.request().postDataJSON() as { method: string }).method } }));
-  await page.route("**/addon-frame/media-forge/", (r) => { if (r.request().method() === "GET") state.frames += 1; return r.fulfill({ contentType: "text/html; charset=utf-8", body: FRAME }); });
+  await page.route("**/addon-frame/media-forge/", (r) => { if (r.request().method() === "GET") state.frames += 1;
+    if (state.refuse) return r.fulfill({ status: 503, json: { detail: { code: "machine_unreachable", message: "推論 PC は使用中です（ゲーム中）" } } });      // 不通の間の、手元の断り
+    return r.fulfill({ contentType: "text/html; charset=utf-8", body: FRAME }); });
   // 手元のファイルと、相手のファイル（同じ口を、機械の宛先つきで呼ぶ）
   await page.route("**/api/v1/files/roots", (r) => r.fulfill({ json: ["/home/me"] }));
   await page.route("**/api/v1/files/list?*", (r) => r.fulfill({ json: { path: "/home/me", entries: [{ name: "手元の絵.png", path: "/home/me/手元の絵.png", is_dir: false, size: 10, hidden: false }] } }));
@@ -137,6 +141,71 @@ for (const width of [1280, 390]) {
       state.screen = "forbidden";
       await expect(guide).toContainText("管理者だけが開けます", { timeout: 15_000 });
       await expect(page.locator("iframe")).toHaveCount(0);
+      await noOverflow(page);
+    });
+
+    test("ゲーム中はそう出し、戻ったら断りのままの枠を読み直す。届いた知らせは、開き直しても 1 回だけ", async ({ page }, info) => {
+      const state = await fake(page, "ready");
+      const arrived = page.getByText("「絵.png」を、この機械の「受け取り」へ受け取りました");
+      state.delivered = [{ id: `note-${width}-${Date.now()}`, at: 1, name: "絵.png", folder: "受け取り", error: "" }];
+      await page.goto("/x/media-forge/workspace");
+      const frame = page.frameLocator("iframe");
+      await expect(frame.locator("#state")).toHaveText("つながりました");
+      await expect(arrived).toBeVisible();
+      // 開いている間に、動かしている機械でゲームが始まった。「つながりません」ではなく、そう出す
+      state.screen = "gaming";
+      state.message = "推論 PC は使用中です（ゲーム中）。空いてからもう一度頼んでください";
+      state.refuse = true;
+      await expect(page.getByText("推論 PC はゲーム中です。終わると、このまま続けられます。")).toBeVisible({ timeout: 15_000 });
+      await page.screenshot({ path: info.outputPath(`gaming-${width}.png`) });
+      // その間に、枠が読み直された（Add-on が自分で読み直した）。出るのは断りの答え
+      await page.evaluate(() => { const inner = document.querySelector("iframe")!; inner.src = inner.getAttribute("src")!; });
+      await expect(frame.locator("body")).toContainText("machine_unreachable");
+      // ゲームが終わった。断りのままにせず、画面を読み直す
+      state.refuse = false;
+      state.screen = "ready";
+      await expect(frame.locator("#state")).toHaveText("つながりました", { timeout: 15_000 });
+      await expect(page.getByText("推論 PC はゲーム中です")).toHaveCount(0);
+      // 画面を開き直しても、同じ知らせをもう一度出さない
+      await page.goto("/");
+      await page.goto("/x/media-forge/workspace");
+      await expect(frame.locator("#state")).toHaveText("つながりました");
+      await page.waitForTimeout(800);
+      await expect(arrived).toHaveCount(0);
+      // ゲーム中に開いたときの見出し
+      state.screen = "gaming";
+      await page.goto("/x/media-forge/workspace");
+      const guide = page.getByTestId("borrowed-guide");
+      await expect(guide).toContainText("推論 PC はゲーム中です");
+      await expect(guide).toContainText("ゲームが終わると、ひとりでに開きます");
+      await expect(guide).not.toContainText("つながりません");
+      await noOverflow(page);
+    });
+
+    test("貸す側で増えた権限は、手元で承認するまで使えず、設定の承認で渡る", async ({ page }, info) => {
+      await fake(page, "ready");
+      const grown = { ...addon, host_capabilities: [...addon.host_capabilities, "audio.capture"] };
+      const state = { granted: addon.granted_capabilities, enabled: [] as unknown[] };
+      await page.route("**/api/v1/addons/effective", (r) => r.fulfill({ json: { revision: 1, etag: "x", addons: [{ ...grown, pending_capabilities: grown.host_capabilities.filter((item) => !state.granted.includes(item)) }],
+        contributions: { embedded_views: [{ addon_id: "media-forge", id: "workspace", label: "Media", permission: "", availability: "available", path: "/" }] } } }));
+      await page.route("**/api/v1/addons", (r) => r.fulfill({ json: [{ ...grown, granted_capabilities: state.granted }] }));
+      await page.route("**/api/v1/addons/media-forge/activity", (r) => r.fulfill({ json: [] }));
+      await page.route("**/api/v1/addons/media-forge/enable", (r) => { const body = r.request().postDataJSON() as { granted_capabilities: string[] }; state.enabled.push(body); state.granted = body.granted_capabilities;
+        return r.fulfill({ json: { ...grown, granted_capabilities: state.granted } }); });
+      await page.goto("/x/media-forge/workspace");
+      await expect(page.frameLocator("iframe").locator("#state")).toHaveText("つながりました");
+      await page.getByRole("button", { name: "権限の承認が必要" }).click();                            // 画面は使えるまま、承認の入口が出る
+      const pending = page.getByTestId("extension-pending-capabilities");
+      await expect(pending).toContainText("貸している機械の側で、求める権限が増えました");
+      await expect(pending).toContainText("audio.capture");
+      await page.screenshot({ path: info.outputPath(`pending-${width}.png`) });
+      expect(state.enabled).toEqual([]);                                                               // 見ただけでは渡らない
+      await pending.getByRole("button", { name: "増えた権限を確認する" }).click();
+      const review = page.getByRole("dialog", { name: "要求する権限を確認" });
+      await expect(review).toContainText("audio.capture");
+      await review.getByRole("button", { name: "許可して有効化" }).click();
+      await expect.poll(() => state.enabled).toEqual([{ granted_capabilities: ["files.pick", "files.export", "audio.capture"], approved_delegations: [] }]);
+      await expect(pending).toHaveCount(0);
       await noOverflow(page);
     });
 

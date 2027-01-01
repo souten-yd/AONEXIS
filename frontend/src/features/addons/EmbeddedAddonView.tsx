@@ -184,12 +184,15 @@ export function EmbeddedAddonView({
   contribution,
   routePath,
   away,
+  back = 0,
 }: {
   addon: EffectiveAddon;
   contribution: EffectiveContribution;
   routePath: string;
   /** 借りている Add-on を動かしている機械（docs/one-desk.md「借りた Add-on の画面」）。Add-on が引き替える物（仕事・プロジェクト・ファイル）は、その機械の物になる。 */
   away?: { id: string; name: string };
+  /** 動かしている機械が戻るたびに増える数。不通の間に読み直されて、つながっていない枠（断りの答えが出たまま）を、戻ったときに読み直す。 */
+  back?: number;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -207,6 +210,9 @@ export function EmbeddedAddonView({
   const [capturing, setCapturing] = useState(false);
   const initialPath = useRef(entryPath(routePath, contribution.path));
   const [connectionKey, setConnectionKey] = useState(0);
+  /* 枠の中身が、つなぎに来たか。読み込みが終わるまでに来なかった中身（Add-on の画面でない物。不通の間の断りの答えなど）は、つながっていない。 */
+  const askedRef = useRef(false);
+  const unlinkedRef = useRef(false);
   const [connection, setConnection] = useState<"connecting" | "ready" | "timeout" | "error">("connecting");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -450,17 +456,22 @@ export function EmbeddedAddonView({
           try {
             const value = await api<Record<string, unknown>>(`/jobs/${encodeURIComponent(subscribedId)}`);
             sendEvent("job.changed", { job_id: subscribedId, job: value });
-            if (["succeeded", "failed", "canceled", "interrupted"].includes(String(value.status).toLowerCase())) {
-              const timer = jobSubscriptions.current.get(subscribedId);
-              if (timer) window.clearInterval(timer);
-              jobSubscriptions.current.delete(subscribedId);
-            }
+            if (["succeeded", "failed", "canceled", "interrupted"].includes(String(value.status).toLowerCase())) stop();
           } catch (reason) {
             sendEvent("job.error", { job_id: subscribedId, error: bridgeError(reason) });
+            if (reason instanceof ApiError && reason.status === 404) stop();       // 無くなった仕事を、いつまでも聞かない
           }
         };
+        let over = false;
+        const stop = () => {
+          over = true;
+          const timer = jobSubscriptions.current.get(subscribedId);
+          if (timer) window.clearInterval(timer);
+          jobSubscriptions.current.delete(subscribedId);
+        };
         await poll();
-        jobSubscriptions.current.set(subscribedId, window.setInterval(() => void poll(), 1_000));
+        /* ほかの機械の仕事は、聞くたびに「その機械を使っている」と数わる。見ていない裏のタブが、機械を起こし続けないようにする。 */
+        if (!over) jobSubscriptions.current.set(subscribedId, window.setInterval(() => { if (!away || document.visibilityState === "visible") void poll(); }, 1_000));
       }
       return { subscribed: true, job_id: subscribedId };
     }
@@ -483,6 +494,8 @@ export function EmbeddedAddonView({
       const frameWindow = iframeRef.current?.contentWindow;
       const data = event.data as { type?: unknown; bridge_version?: unknown } | null;
       if (event.source !== frameWindow || event.origin !== "null" || !data || data.type !== "control-deck-addon.connect" || data.bridge_version !== "1.0") return;
+      askedRef.current = true;
+      unlinkedRef.current = false;
       try {
         const session = await openAddonBridge(addon.id, contribution.id);
         if (disposed || event.source !== iframeRef.current?.contentWindow) return;
@@ -584,13 +597,17 @@ export function EmbeddedAddonView({
   }, [sendEvent]);
   useEffect(() => sendEvent("route.changed", { path: routePath || "/" }), [routePath, sendEvent]);
 
-  /* 借りている画面を開いている間は、動かしている機械を自動で眠らせない（相手は「10 分以内に使った」で数える）。見ていない間は数えない。 */
+  /* 借りている画面を見ている間は、動かしている機械を自動で眠らせない（相手は「10 分以内に使った」で数える）。相手は、枠の中の読むだけの通信
+     （GET・開いたままの流れ）を数えないので、見えている間だけ、ここから軽い頼み（HEAD）を送る: つながったとき・見える所へ戻ったとき・4 分おき。 */
   useEffect(() => {
     if (!away || connection !== "ready") return;
-    const timer = window.setInterval(() => {
+    const seen = () => {
       if (document.visibilityState === "visible") void fetch(`/addon-frame/${encodeURIComponent(addon.id)}/`, { method: "HEAD", credentials: "same-origin" }).catch(() => undefined);
-    }, 240_000);
-    return () => window.clearInterval(timer);
+    };
+    seen();
+    const timer = window.setInterval(seen, 240_000);
+    document.addEventListener("visibilitychange", seen);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", seen); };
   }, [addon.id, away, connection]);
 
   const retry = () => {
@@ -600,6 +617,13 @@ export function EmbeddedAddonView({
     setError("");
     setConnectionKey((value) => value + 1);
   };
+  const retryRef = useRef(retry);
+  retryRef.current = retry;
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
+  useEffect(() => {
+    if (back > 0 && (unlinkedRef.current || connectionRef.current === "timeout" || connectionRef.current === "error")) retryRef.current();
+  }, [back]);
 
   const finishFileRequest = async (path: string) => {
     if (!fileRequest) return;
@@ -657,6 +681,7 @@ export function EmbeddedAddonView({
         title={`${addon.name} — ${contribution.id}`}
         src={frameSrc}
         sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+        onLoad={() => { unlinkedRef.current = !askedRef.current; askedRef.current = false; }}
         className={`h-full w-full border-0 ${connection === "ready" ? "visible" : "invisible"}`}
       />
     </div>

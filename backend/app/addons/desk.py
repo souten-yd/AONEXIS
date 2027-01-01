@@ -45,7 +45,7 @@ CUT = "aonexis.cut"
 BODY_LIMIT = 8 * 1024 * 1024
 APP_BODY_LIMIT = 16 * 1024 * 1024       # Add-on の画面の本文の上限（proxy.MAX_REQUEST_BYTES と同じ）
 APPS = ("project-view/", "addon-frame/")                # /api/v1/ の外にある、動かしている物（Web アプリの下見・Add-on の画面）自身の通信
-PASSED = ("accept", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since")     # 中へ渡す見出し
+PASSED = ("accept", "accept-language", "content-type", "content-length", "range", "if-range", "if-none-match", "if-modified-since")     # 中へ渡す見出し
 RECENT_S = 600.0                        # 最後に使ってからこの間は、この機械を眠らせない
 BEAT_S = 20.0                           # WebSocket に何も流れない間の、生きている印の間
 LEAVE_S = 5.0                           # 線が切れた後、中の WebSocket が片づくのを待つ長さ
@@ -344,6 +344,7 @@ class _Use:
     stoppable: bool                     # 変更の途中は、取り消されても終わりまで行う（書きかけを残さない）
     scope: anyio.CancelScope = field(default_factory=anyio.CancelScope)
     counted: bool = True                # 終わったときに「最後に使った時刻」を書くか。許可が無くなった物は書かない
+    quiet: bool = False                 # 眠らせない理由に数えない（取り消しで切るためだけに覚える）。借りた Add-on の画面の、読むだけの通信
 
 
 _uses: set[_Use] = set()
@@ -351,10 +352,11 @@ _last: dict[str, float] = {}            # 借り手ごとの、最後に使っ�
 
 
 @contextlib.contextmanager
-def _using(borrower: str, stoppable: bool = True) -> Iterator[_Use]:
-    use = _Use(borrower, stoppable)
+def _using(borrower: str, stoppable: bool = True, quiet: bool = False) -> Iterator[_Use]:
+    use = _Use(borrower, stoppable, counted=not quiet, quiet=quiet)
     _uses.add(use)
-    _last[borrower] = time.monotonic()
+    if not quiet:
+        _last[borrower] = time.monotonic()
     try:
         with use.scope:
             yield use
@@ -364,10 +366,17 @@ def _using(borrower: str, stoppable: bool = True) -> Iterator[_Use]:
             _last[borrower] = time.monotonic()
 
 
+def _quiet(method: str, place: str) -> bool:
+    """借りた Add-on の画面（addon-frame）の、読むだけの通信か。開いたままの流れ（SSE・WebSocket）や GET を数えると、見ていない裏のタブが
+    この機械をいつまでも起こしておく。数えるのは、見えている画面が送る HEAD と、変更（POST など）だけ。Add-on が始めた仕事は、Job として別に数わる。"""
+    return place.startswith("addon-frame/") and method in ("GET", "OPTIONS", "WS")
+
+
 def _refused_use(use: _Use) -> None:
     """数え始めた後で、許可が無いと分かった。使ったことにしない（眠らせない理由を延ばさない）。"""
-    use.counted = False
-    _last.pop(use.borrower, None)
+    if not use.quiet:                   # 数えていない物は、前に使った時刻も変えていない
+        use.counted = False
+        _last.pop(use.borrower, None)
 
 
 async def cut(borrower: str) -> None:
@@ -390,7 +399,7 @@ def _still_allowed(borrower: str) -> bool:
 
 def in_use() -> list[str]:
     """ほかの機械の画面が使っている間の、この機械を眠らせない理由。"""
-    now, open_ = time.monotonic(), {use.borrower for use in _uses}
+    now, open_ = time.monotonic(), {use.borrower for use in _uses if not use.quiet}
     count = len(open_ | {borrower for borrower, at in _last.items() if now - at < RECENT_S})
     return [f"ほかの機械の画面から使われている {count} 台"] if count else []
 
@@ -482,7 +491,7 @@ class Relay(Response):
         if self.given is not None:                          # 読み終えた本文の長さ（預かりから読んだ本文は、外の要求の長さと違う）
             given.append((b"content-length", str(len(self.given)).encode()))
         inner = {**_inner(scope, self.session, "http", self.path, scope["query_string"], [*given, (b"x-requested-with", b"ControlDeck")]), "method": self.method}
-        with _using(self.session.id, stoppable=self.method == "GET" or self.shape.startswith(APPS)) as use:
+        with _using(self.session.id, stoppable=self.method == "GET" or self.shape.startswith(APPS), quiet=_quiet(self.method, self.shape)) as use:
             if not await asyncio.to_thread(_still_allowed, self.session.id):
                 _refused_use(use)
                 await _refusal(LendError(403, "lend_not_allowed", "許可が取り消されました"))(scope, receive, send)
@@ -611,7 +620,7 @@ class Socket(Response):
         try:
             await send({"type": "http.response.start", "status": 200, "headers": [
                 (b"content-type", b"application/x-ndjson"), (b"cache-control", b"no-store"), (MARK.encode(), b"1")]})
-            with _using(self.session.id) as use:
+            with _using(self.session.id, quiet=_quiet("WS", self.asked.path)) as use:
                 if await asyncio.to_thread(_still_allowed, self.session.id):
                     if self.asked.path.startswith("terminals/"):
                         await asyncio.to_thread(_log, self.session, "desk.terminal", path=self.asked.path)

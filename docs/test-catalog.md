@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 619 ファイル、7701 テスト（目的の未記入 7 ファイル）
-- E2E: 269 spec、790 テスト
+- backend: 619 ファイル、7708 テスト（目的の未記入 7 ファイル）
+- E2E: 269 spec、793 テスト
 
 ## backend（backend/tests）
 
@@ -119,6 +119,7 @@
 - `test_local_copy_survives_borrowing_and_updates` — 目的: 同じ Add-on がこの機械にも入っているとき、動かす機械を行き来でき、更新の登録でも選んだ機械が変わらないこと。
 - `test_pending_and_revoked_permission_say_why` — 目的: 許可が無い・取り消されたとき、理由を出して止まり、もう一度許可されれば登録し直さずに続けられること。
 - `test_an_approval_takes_effect_without_the_sheet` — 目的: 頼んだ面を閉じていても、相手が許可すればチームの入口と「仕事の配り方」に出ること。待っていない間・寝ている機械へは聞かないこと。
+- `test_a_machine_that_only_lends_its_llm_is_not_asked` — 目的: AONEXIS が無く LLM だけを貸す機械（貸し借りの口が無い）に、必ず断られる「許可を頼む」を出さないこと。
 - `test_removed_machine_is_never_replaced_silently` — 目的: 機械の登録を消したら秘密の値を捨て、借りている Add-on は理由つきで使えなくなること。
 - `test_run_shows_the_lenders_steps` — 目的: 借りている Add-on の答えが今までの形で返り、Job に貸す側の段と進み具合が出続けること。
 - `test_workflow_and_delegation_use_the_same_road` — 目的: Workflow・委任・コマンドも、呼ぶ側を変えずに同じ道で借り物を使えること。約束に無い種類と、この機械の物を指す文脈は断ること。
@@ -147,6 +148,7 @@
 - `test_one_wrong_schema_does_not_stop_the_other_tools` — 目的: 入力の形が誤った道具が 1 つあっても、Add-on を借りられて、ほかの道具は使えること。
 - `test_asset_failures_and_cancel_follow_the_inbox` — 目的: 受け取り箱が断った理由がそのまま利用者へ届き、Job を取り消したら受け取りも止まり、頼んだ Project の物はそのプロジェクトへ行くこと。
 - `test_schema_and_tools_are_readable_while_asleep_and_follow_updates` — 目的: 貸す側が寝ていても道具の一覧と入力の形が読め、起きて版が変わっていれば読み直すこと。
+- `test_capabilities_the_lender_adds_later_wait_for_approval_here` — 目的: 貸す側（乗っ取られた相手でも）が manifest に権限を足しても、この機械の管理者が承認するまで渡さないこと。
 - `test_health_follows_the_lender_without_alarms` — 目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
 - `test_polling_does_not_count_as_use` — 目的: 様子の確認は、寝ている機械を起こさず、起きている機械を「使っている」と数えないこと（使わなければ自動で眠れる）。
 - `test_a_borrowed_addon_is_not_lent_on` — 目的: 借りている Add-on を、この機械からさらに貸さないこと（又貸しになり、持ち主の許可を越える）。
@@ -545,6 +547,11 @@
 - `test_a_taken_over_lender_cannot_leave_the_sandbox` — 目的: 相手が乗っ取られても、借りた画面の答えが手元の生まれで動かず、手元の API・ほかの Add-on の画面・外へ飛ばせないこと。
 - `test_picked_files_reach_the_addon_and_exports_come_home` — 目的: 借りた画面で選んだ手元のファイルを相手の Add-on が読め、Add-on の書き出しが手元の選んだフォルダへ届き、同じ名前を上書きせず、相手に残らないこと。
 - `test_boxes_belong_to_one_borrower_and_go_with_the_permission` — 目的: 相手の側の箱（渡した資料・書き出し先）が、その借り手と貸した Add-on にだけ作られ、許可の取り消しで消え、取りに来ない物が残り続けないこと。
+- `test_exports_with_the_same_name_at_once_all_arrive` — 目的: 同じフォルダへ同じ名前の書き出しが重なっても、1 つも失わず、取りかけのファイルを残さないこと。
+- `test_a_broken_export_is_given_up_and_the_next_one_arrives` — 目的: 中身が壊れている 1 つ（SHA-256 が合わない）が、後ろの書き出しを止めず、いつまでも取り直さず、人に知らされること。
+- `test_a_lost_delete_does_not_deliver_twice` — 目的: 置いた後に、相手の箱から消してもらう頼みが切れても、同じ物を二重に受け取らず、置いていないファイルを知らせないこと。
+- `test_reading_a_borrowed_screen_does_not_keep_the_lender_awake` — 目的: 借りた Add-on の画面の、読むだけの通信（GET・開いたままの流れ・WebSocket）が、貸す側を「使用中」にし続けないこと。
+- `test_a_game_on_the_lender_is_not_called_unreachable` — 目的: 貸す側がゲーム中・配信中で断っている間、借りた画面が「つながりません」ではなく、その理由を出せること。
 
 ### backend/tests/test_addon_staged.py
 
@@ -10827,11 +10834,13 @@
 
 ### frontend/e2e/addon-borrowed-screen.spec.ts
 
-目的: 目的: ほかの機械で動いている（借りている）Add-on の画面が、手元のログインだけで、手元の枠の中にそのまま出ること。 出せない間（寝ている・許可が無い・版が違う・管理者でない）は、理由と次の一手が 1 枚で出て、開いただけでは機械を起こさず、つながったらひとりでに画面へ替わること。 画面の中から選ぶファイルは、手元の物（選ぶと相手へ渡す）と相手の物（機械の名前つき）のどちらも選べ、仕事とプロジェクトは動かしている機械の物を見ること。 評価: API と枠の中身を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 390px で横にはみ出さない。 CONTROL_DECK_E2E_REAL_SCREEN（lend-test/screen.py hold が書く控え）があれば、本物の 2 台（手元と貸す側）と見本の Add-on で、同じ操作を差し替え無しで確かめる。 対象: route:/x/:addonId/:viewId, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/features/addons/EmbeddedAddonView.tsx, file:frontend/src/pages/AddonHost.tsx, file:frontend/src/api/addonBorrow.ts, file:frontend/src/api/machine.ts 根拠: 2027-01-01 利用者「推論 PC で実行するアドオンは、推論 PC にログイン操作をさせることなくシームレスに操作できるようにして」。約束は docs/one-desk.md「借りた Add-on の画面」 */
+目的: 目的: ほかの機械で動いている（借りている）Add-on の画面が、手元のログインだけで、手元の枠の中にそのまま出ること。 出せない間（寝ている・許可が無い・版が違う・管理者でない）は、理由と次の一手が 1 枚で出て、開いただけでは機械を起こさず、つながったらひとりでに画面へ替わること。 画面の中から選ぶファイルは、手元の物（選ぶと相手へ渡す）と相手の物（機械の名前つき）のどちらも選べ、仕事とプロジェクトは動かしている機械の物を見ること。 ゲーム中は「つながりません」ではなくそう出し、不通の間に断りの答えへ替わった枠は、戻ったときに読み直すこと。届いた知らせは、開き直しても 1 回だけ出すこと。 貸す側で増えた権限は、手元の管理者が設定で承認するまで渡らないこと。 評価: API と枠の中身を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 390px で横にはみ出さない。 CONTROL_DECK_E2E_REAL_SCREEN（lend-test/screen.py hold が書く控え）があれば、本物の 2 台（手元と貸す側）と見本の Add-on で、同じ操作を差し替え無しで確かめる。 対象: route:/x/:addonId/:viewId, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/features/addons/EmbeddedAddonView.tsx, file:frontend/src/pages/AddonHost.tsx, file:frontend/src/api/addonBorrow.ts, file:frontend/src/api/machine.ts 根拠: 2027-01-01 利用者「推論 PC で実行するアドオンは、推論 PC にログイン操作をさせることなくシームレスに操作できるようにして」。約束は docs/one-desk.md「借りた Add-on の画面」 */
 
 - つながっていれば、手元の枠に画面が出て、手元と相手のファイルを選べる
 - 寝ている機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる
 - 出せない理由（許可が無い・版が違う・管理者でない）を、それぞれの文で出す
+- ゲーム中はそう出し、戻ったら断りのままの枠を読み直す。届いた知らせは、開き直しても 1 回だけ
+- 貸す側で増えた権限は、手元で承認するまで使えず、設定の承認で渡る
 - 本物の 2 台: 手元のログインだけで、借りた画面が動く
 
 ### frontend/e2e/addon-fullscreen.spec.ts
@@ -12577,12 +12586,13 @@
 
 ### frontend/e2e/settings-work-placement.spec.ts
 
-目的: 目的: 設定の「仕事の配り方」で、仕事の種類ごとに動かす場所（自動・この機械・別の機械）を選べ、選べない機械は理由が読め、 今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。許可が無い・待っている・取り消された機械は、 その行と「選べません」の横から、頼む面をその場で開けること。前の設定「チャットの主の機械」が残る人には、何に効くかと外す所が出ること。AI の作業ごとの割り当てと、ほかの機械の Add-on を借りる手順がここから開き、同じ値を変える部品がほかの画面に無いこと。 評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。 対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/addons/BorrowedAddons.tsx 根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節 */
+目的: 目的: 設定の「仕事の配り方」で、仕事の種類ごとに動かす場所（自動・この機械・別の機械）を選べ、選べない機械は理由が読め、 今頼むとどこへ行くかが 1 行で分かり、保存に失敗したら前の設定のまま理由が出ること。許可が無い・待っている・取り消された機械は、 その行と「選べません」の横から、頼む面をその場で開けること。前の設定「チャットの主の機械」が残る人には、何に効くかと外す所が出ること。AI の作業ごとの割り当てと、ほかの機械の Add-on を借りる手順がここから開き、同じ値を変える部品がほかの画面に無いこと。 評価: API（/placement・/models/usage-placement・/addon-borrow）を差し替えた状態を実画面で見る。1280px と 320px で横にはみ出さず、押す所は 44px（PC は 34px）以上。 対象: route:/settings/placement, file:frontend/src/features/settings/WorkPlacementSettings.tsx, file:frontend/src/features/settings/UsagePlacementSettings.tsx, file:frontend/src/features/addons/BorrowedAddons.tsx AONEXIS が無く LLM だけを貸す機械（permission が llm_only）には、頼むボタンを出さず、そのことを書く（2027-01-01 の評価: 押しても必ず断られた）。 根拠: 2026-12-28 利用者「自動で分散する方法と、手動で設定できる方法を持って」。約束は docs/distributed-work.md の 1 節 */
 
 - 機械が 1 台で使えない仕事があるとき、理由は 1 度だけ出て、名前も重ならない
 - 機械の様子と、今頼むとどこへ行くかが読め、選べない機械は理由つきで選べない
 - 場所・台数・起こすかを選ぶとその場で保存し、断られたら前の設定のまま理由が出る
 - AI の作業ごとの割り当てと、借りる手順はここから開き、ほかの画面には値と行き先だけがある
+- LLM だけを貸す機械（AONEXIS が無い）には、必ず断られる「許可を頼む」を出さない
 - 待っている・取り消された機械は、行に様子とボタンが出て、許可されるとひとりでに変わる
 - 前の「チャットの主の機械」が残る人には、何に効くかが出て、その場で外せる
 - 仕事の配り方: 別の機械が無いときは、つなぐ所への案内が出る。エキスパートでは CPU と道具の版も出る
@@ -12943,8 +12953,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 888・試験 8491・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 440 件
+- 試験ファイル 888・試験 8501・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 451 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12958,6 +12968,9 @@
   - `backend/tests/test_addon_borrowing.py`: `team_machines.overview`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `placement/machines._node`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `api:GET /api/v1/commander/team-machines。`（api の一覧に無い（消えた・改名した））
+  - `backend/tests/test_addon_borrowing.py`: `placement/machines._lends・_node・llm_only`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.machine_view`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `api:GET /api/v1/addon-borrow。根拠: 2027-01-01 の評価（押しても必ず断られるボタンが出ていた）。`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_addon_borrowing.py`: `nodes.delete → remote.purge・remote.lender。根拠: タスク「機械の登録を消したときの扱い」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.invoke・remote_run.invoke。根拠: 約束の「始める」「様子」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.execute_workflow_node・invoke_command・invoke_delegated・invoke_context_action。根拠: タスク「分岐を作らない」。`（ファイルが無い）
@@ -12988,6 +13001,7 @@
   - `backend/tests/test_addon_borrowing.py`: `remote_run._receive・asset・_ticking`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution._borrowed_asset（InboxError の読み替え）。根拠: 受け取り箱（addons/inbox.py）の約束。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.schema・registry.borrowed_schema・remote.catalog。根拠: 約束の「登録」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `registry.borrow・effective_for_permissions・POST /addons/{id}/enable。根拠: 借りた画面はこの機械に出るので、権限の相手はこの機械のマイクとファイル。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.health・health.recheck。根拠: 約束の「健康」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.health・remote_run.invoke（nodes.state().last_used）。根拠: タスク「起きている機械を眠らせない」を避ける。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `addons/lending.py の _session・_chosen・overview。根拠: リーダーの指示「借りた Add-on は、貸せる一覧と GET /lend/addons から外す」。`（ファイルが無い）
@@ -13007,6 +13021,12 @@
   - `backend/tests/test_addon_screen.py`: `addons/screen.py の pass_grant・_deliver`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/desk_grants.py。根拠: 利用者の指示「Mac のファイルを選んで渡せる」「書き出しが Mac に届く」。`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/desk_grants.py。根拠: docs/one-desk.md「許可を取り消すと、相手は預かった物を捨てる」。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/screen.py の _take・_deliver。根拠: 2027-01-01 の評価（同時の 4 つが 1 つしか残らず、60 MiB の取りかけが 3 つ残った）。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/screen.py の _deliver。根拠: 2027-01-01 の評価（壊れた 1 つを 2 秒おきに取り直し続け、後ろの物が届かなかった）。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/screen.py の _take・_deliver。根拠: 2027-01-01 の評価（1 つの書き出しに「x」と「x (2)」の 2 つの知らせが出た）。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/desk.py の _using・_quiet・in_use。根拠: 2027-01-01 の評価（裏のタブの SSE と WebSocket が、貸す側を起こし続けた）。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/at.py の _said・told`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/screen.py の state。根拠: 2027-01-01 の評価（ゲーム中に「つながりません」と出た）。`（ファイルが無い）
   - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
@@ -13383,6 +13403,7 @@
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-work-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/settings-work-placement.spec.ts`: `file:frontend/src/features/addons/BorrowedAddons.tsx AONEXIS が無く LLM だけを貸す機械（permission が llm_only）には、頼むボタンを出さず、そのことを書く（2027-01-01 の評価: 押しても必ず断られた）。`（ファイルが無い）
   - `frontend/e2e/splash-runtime.spec.ts`: `features/models/SplashPanel.tsx・ProcessModelSheet.tsx・pages/Models.tsx。`（ファイルが無い）
   - `frontend/e2e/web-crawl.spec.ts`: `feature:web-collector`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/web-crawl.spec.ts`: `api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか`（api の一覧に無い（消えた・改名した））

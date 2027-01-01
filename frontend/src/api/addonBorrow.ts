@@ -9,6 +9,8 @@ export interface BorrowMachine {
   hand: boolean;
   /** lapsed は、待っているうちに番号の期限が過ぎた。 */
   permission: "none" | "pending" | "lapsed" | "approved" | "revoked";
+  /** AONEXIS が無く、LLM だけを貸す機械（許可を頼めない）。「仕事の配り方」が確かめた覚え。 */
+  llm_only?: boolean;
   /** 許可を待つ間だけの 6 桁。相手の画面の番号と見くらべる。 */
   code: string; expires_at: number | null;
   /** 許可が無いときの短い理由（許可を待っています・取り消されています…）。 */
@@ -31,9 +33,9 @@ export interface BorrowOffer extends BorrowMachine {
  *  forbidden は管理者でない、missing は機械の登録が無い。screen_url は予備の道（その機械の画面）で、住所が登録から分かるときだけ。 */
 export interface BorrowedScreen {
   machine: string; name: string; status: NodeStatus | "missing" | "here"; can_wake: boolean; screen_url: string;
-  screen: "ready" | "asleep" | "not_allowed" | "old_version" | "unreachable" | "forbidden" | "missing"; message: string;
+  screen: "ready" | "asleep" | "not_allowed" | "old_version" | "unreachable" | "gaming" | "streaming" | "forbidden" | "missing"; message: string;
   /** この Add-on の書き出しで、手元へ届いた（error があれば、届かなかった）物。 */
-  delivered: { at: number; name: string; folder: string; error: string }[];
+  delivered: { id?: string; at: number; name: string; folder: string; error: string }[];
 }
 
 const segment = encodeURIComponent;

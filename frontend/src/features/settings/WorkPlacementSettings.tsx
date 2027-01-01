@@ -116,7 +116,7 @@ function MachineRow({ machine: m, kinds, onAsk }: { machine: PlacementMachine; k
       {troubles.map((reason) => <p key={String(reason)} className="mt-1 text-xs text-amber-800 dark:text-amber-300">{reason}</p>)}
       {!m.here && onAsk && (permission === "approved"
         ? <button type="button" className={ask} onClick={onAsk}>{ASK.approved}</button>
-        : <button type="button" className={`${quiet} mt-2`} onClick={onAsk}>{ASK[permission]}</button>)}
+        : ASK[permission] && <button type="button" className={`${quiet} mt-2`} onClick={onAsk}>{ASK[permission]}</button>)}
       {expert && <p className={`mt-1 break-words ${settingsHintClass}`}>{[m.os === "mac" ? "macOS" : m.os === "linux" ? "Linux" : "", m.arch, m.cores ? `${m.cores} コア` : "", tools, m.hand ? "" : "手元とみなさない"].filter(Boolean).join("・")}</p>}
     </li>
   );
@@ -146,7 +146,7 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
   const told = !k.now.machines.length && k.setting.mode !== "fixed";      // 1 台も使えない自動では、「今頼むと」の行が全部の理由を言う（ここは、許可を頼むボタンだけ）
   const refused = k.choices.filter((c) => !c.ok).map((c) => {
     const m = machines.find((x) => x.id === c.machine);
-    return { ...c, fix: onAsk && m && !permitted(m, k.kind) ? ASK[m.permission && m.permission !== "approved" ? m.permission : "approved"] : "" };
+    return { ...c, fix: onAsk && m && !permitted(m, k.kind) ? ASK[m.permission && m.permission !== "approved" ? m.permission : "approved"] ?? "" : "" };
   }).filter((c) => !told || c.fix);
   const options: [string, string, string?][] = [...(k.modes.includes("auto") ? [["auto", "自動"] as [string, string]] : []), ...k.choices.map((c): [string, string, string?] => [c.machine, name(c.machine), c.ok ? undefined : c.reason])];
   const lost = chosen !== "auto" && !k.choices.some((c) => c.machine === chosen);

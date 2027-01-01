@@ -12,8 +12,8 @@ export interface PlacementMachine {
   /** その機械が、この機械に許していること（相手の画面で選ぶ）。 */
   allows: { work: boolean; teams: boolean; addons: string[]; desk?: boolean };
   hand: boolean;
-  /** 相手の許可。lapsed は、待っているうちに番号の期限が過ぎた。 */
-  permission?: "none" | "pending" | "lapsed" | "approved" | "revoked";
+  /** 相手の許可。lapsed は、待っているうちに番号の期限が過ぎた。llm_only は、AONEXIS が無く LLM だけを貸す機械（許可を頼めない）。 */
+  permission?: "none" | "pending" | "lapsed" | "approved" | "revoked" | "llm_only";
   /** 今は使えない理由。空なら使える。reasons は種類（work・teams）ごと。 */
   reason: string; reasons?: Record<string, string>;
 }
