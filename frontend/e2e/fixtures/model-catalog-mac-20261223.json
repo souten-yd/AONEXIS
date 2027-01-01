@@ -134,7 +134,7 @@
       "repo": "unsloth/Qwen3.8-27B-GGUF",
       "quantization": "UD-IQ3_XXS",
       "size_gib": 14.8,
-      "memory_gib": 20,
+      "memory_gib": 18,
       "uncensored": false,
       "supported": true,
       "note": "UD-IQ3_XXS（unsloth）: ライセンス Apache-2.0。公式: 24GB の M6 で 43.5 tok/s。先読み incoai/Qwen3.8-27B-DFlash2",
@@ -224,7 +224,7 @@
       "note": "PQ2_0（prism-ml）: ライセンス Apache-2.0。密な 27B でいちばん小さい。先読み incoai/Qwen3.8-27B-DFlash2",
       "acquire": "hf",
       "source": "hf",
-      "fit": "fits",
+      "fit": "tight",
       "family": "",
       "files": [
        "Ternary-Bonsai-2.5-27B-PQ2_0.gguf"
@@ -399,7 +399,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": true,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        },
        {
         "id": "splash-qwen4-35b-a3b-ud-q2-k-xl",
@@ -431,7 +431,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": false,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        },
        {
         "id": "splash-qwen4-35b-a3b-ud-q4-k-xl",
@@ -463,7 +463,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": false,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        },
        {
         "id": "splash-qwen4-35b-a3b-uncensored-ud-q4-k-m",
@@ -495,7 +495,7 @@
         "uncensored": true,
         "maker": "SC117",
         "recommended": false,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        }
       ]
      },
@@ -544,7 +544,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": false,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        }
       ]
      },
@@ -593,7 +593,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": false,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        },
        {
         "id": "splash-inkling-2-mini-uncensored-ad-q4-k",
@@ -624,14 +624,14 @@
         "uncensored": true,
         "maker": "AtomicChat",
         "recommended": false,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        }
       ]
      },
      {
       "id": "splash:bonsai",
       "name": "Ternary Bonsai 2.5 27B",
-      "description": "27B を 2bit まで小さくした版。ほかのアプリと並べて使いやすい",
+      "description": "27B を 2bit まで小さくした版。全部をメモリーに置く",
       "note_expert": "PQ2_0（prism-ml）: ライセンス Apache-2.0。密な 27B でいちばん小さい。先読み incoai/Qwen3.8-27B-DFlash2",
       "tags": [],
       "uncensored": false,
@@ -651,7 +651,7 @@
         "acquire": "hf",
         "size_gib": 11.1,
         "memory_gib": 16,
-        "fit": "fits",
+        "fit": "tight",
         "fit_basis": "estimate",
         "need_vram_gib": null,
         "need_ram_gib": null,
@@ -673,7 +673,7 @@
         "uncensored": false,
         "maker": "prism-ml",
         "recommended": false,
-        "note": "全部をメモリーに置く"
+        "note": "空きが 20 GB 要る。ほかのアプリを閉じる"
        }
       ]
      },
@@ -722,7 +722,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": false,
-        "note": "全部をメモリーに置く。ほかのアプリに残る分が少ない"
+        "note": "空きが 24 GB 要る。ほかのアプリを閉じる"
        },
        {
         "id": "splash-qwen3.8-27b-ud-iq3-xxs",
@@ -730,7 +730,7 @@
         "quantization": "UD-IQ3_XXS",
         "acquire": "hf",
         "size_gib": 14.8,
-        "memory_gib": 20,
+        "memory_gib": 18,
         "fit": "tight",
         "fit_basis": "estimate",
         "need_vram_gib": null,
@@ -753,7 +753,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": false,
-        "note": "全部をメモリーに置く。ほかのアプリに残る分が少ない"
+        "note": "空きが 22 GB 要る。ほかのアプリを閉じる"
        }
       ]
      },
@@ -802,7 +802,7 @@
         "uncensored": false,
         "maker": "meta-models",
         "recommended": false,
-        "note": "全部をメモリーに置く"
+        "note": "空きが 28 GB 要る"
        }
       ]
      },
@@ -851,7 +851,7 @@
         "uncensored": false,
         "maker": "unsloth",
         "recommended": false,
-        "note": "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
+        "note": "空きが 16 GB 要る。載らない分は SSD から読み、上限を上げるほど速い"
        }
       ]
      }
@@ -2093,6 +2093,7 @@
          "8G",
          "12G",
          "16G",
+         "18G",
          "20G"
         ],
         "note": "モデルと会話の記憶の合計。大きいほど速い。この Mac で選べるのは 20 GB まで。「自動」は、使う量が決まらず空きを確かめられないので選べません",
@@ -2100,6 +2101,7 @@
          "8G": "8 GB（空き 12 GB が必要）",
          "12G": "12 GB（空き 16 GB が必要）",
          "16G": "16 GB（空き 20 GB が必要）",
+         "18G": "18 GB（空き 22 GB が必要）",
          "20G": "20 GB（空き 24 GB が必要）"
         }
        }

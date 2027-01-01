@@ -1702,7 +1702,7 @@ async def models_acquire(
 
     停止・再開・取り消しは Job の API（POST /api/v1/jobs/{id}/stop・resume・cancel）。
     """
-    from app.models_mgmt import runtime_catalog
+    from app.models_mgmt import runtime_catalog, splash_catalog
 
     entry = runtime_catalog.get_entry(body.runtime, body.entry_id)
     if entry is None:
@@ -1738,6 +1738,14 @@ async def models_acquire(
             port = register.get("port")
             if port is not None and not (checker._MIN_PORT <= port <= checker._MAX_PORT):  # noqa: SLF001
                 raise HTTPException(status_code=422, detail="ポートは 8081〜65535 です")
+            if body.runtime == "splash":
+                limit = register.get("max_memory") or splash_catalog.suggested_memory(entry.id)
+                try:
+                    if reason := splash_catalog.problem(entry.id, limit):
+                        raise splash_values.SplashError(reason)
+                    await asyncio.to_thread(splash_values.refuse_new, register["alias"], port=port, max_memory=limit)
+                except splash_values.SplashError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
             if body.runtime == "strata":
                 # 既存の Strata 登録 API と同じ family/model を目録の行から渡す。
                 register["family"] = entry.family or ""
@@ -1759,13 +1767,15 @@ async def models_acquire(
         "library_id": body.library_id, "expected_bytes": 0, "fetch_sizes": True,
         "quantization": entry.quantization if entry.format == "gguf" and not files else "",
         "register": register,
-        **({"splash": entry.id} if body.runtime == "splash" else {}),
     }
+    if body.runtime == "splash":                 # 何をどこへ取るかは目録が持つ
+        resume = {"repo": entry.repo, "revision": entry.revision, "splash": entry.id, "register": register}
     # 同じ取得先・同じ repo の取得が実行中・停止中なら弾く。2 つの Job が同じ .part へ追記して壊し、
     # 取り消しで相手の .part まで消すため（2026-11-28 Claude のレビュー）。続きは Job の再開で。
     others = await asyncio.to_thread(jobs.resume_records, "model.hf_download")
     for other in others:
-        if other.get("repo") == entry.repo and (other.get("library_id") or None) == (body.library_id or None):
+        # Splash は行ごとに途中の置き場が分かれるので、同じ repo の別の量子化は並べて取れる
+        if other.get("repo") == entry.repo and (other.get("library_id") or None) == (body.library_id or None) and other.get("splash") == resume.get("splash"):
             raise HTTPException(status_code=409, detail="同じモデルの取得が実行中か停止中です。Job の画面から再開・取り消しをしてください")
     # jobs.create は中で asyncio.create_task で runner を立てるので event loop 上で呼ぶ
     # 必要がある（threadpool から呼ぶと RuntimeError: no running event loop で 500 になる）。

@@ -400,7 +400,7 @@ ONLY: tuple[tuple[Route, Line], ...] = (
            ("loopback", "local_only"), ("backend/app/models_mgmt/splash.py", "backend/app/models_mgmt/splash_serve.py"), "llm"),
      Line("only", tests=("test_splash_runtime",))),
     (Route("mac-splash-prepare", "backend", "splash", "subprocess",
-           "目録から取ったモデルの準備（Splash の models.py prepare を 1 回。通信なし・版を指定。Splash が止まっている間だけ）",
+           "目録から取ったモデルの準備（Splash の models.py prepare を 1 回。通信なし・版を指定。Splash が答えている間でもよい）",
            ("path_check", "no_secrets"), ("backend/app/models_mgmt/splash_catalog.py",), "llm"),
      Line("only", tests=("test_splash_catalog",))),
     (Route("mac-mlx-inference", "gateway", "mlx", "gateway",

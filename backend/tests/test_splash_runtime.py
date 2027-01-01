@@ -317,7 +317,7 @@ def test_only_limits_this_mac_can_hold_are_offered(host):
 
     block = runtime_settings.api_payload()["runtimes"]["splash"]
     field = next(f for section in block["sections"] for f in section["fields"] if f["id"] == "max_memory")
-    assert field["choices"] == ["8G", "12G", "16G", "20G"] and SplashModelBody(alias=ALIAS, model=MODEL).max_memory == splash.DEFAULT_MAX_MEMORY
+    assert field["choices"] == ["8G", "12G", "16G", "18G", "20G"] and SplashModelBody(alias=ALIAS, model=MODEL).max_memory == splash.DEFAULT_MAX_MEMORY
     assert field["choice_labels"]["16G"] == "16 GB（空き 20 GB が必要）"
     assert "20 GB まで" in field["note"] and "自動" in field["note"]
     host.memory = lambda: Memory(total=16 * GIB, available=12 * GIB)              # GPU の上限より、機械の全メモリーの方が先に足りない

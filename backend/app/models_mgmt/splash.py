@@ -20,9 +20,8 @@ import re
 import threading
 import time
 from collections import Counter
-from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 
 import httpx
 
@@ -45,7 +44,7 @@ STATUS_TTL_SECONDS = 2.0
 # メモリーの上限の初めの値。変えるのはここだけ。32GB の Mac（常駐あり）の実測（2027-01-01、Qwen4-35B-A3B UD-Q4_K_XL、短い返事 / 14,000 トークンの要約）:
 # 12G 36/32・16G 55/37・20G 64/44 tok/s、使える残りの最小 8.7・5.0・2.6 GiB。常駐を守るのを優先して 12G
 DEFAULT_MAX_MEMORY = "12G"
-MEMORY_SIZES = (8, 12, 16, 20, 24, 32, 48, 64)
+MEMORY_SIZES = (8, 12, 16, 18, 20, 24, 32, 48, 64)
 _PARTS = ("release.json", "install/launcher.py", "engine/splash", "python/bin/python3")
 _LORA_FILES = ("adapter_config.json", "adapter_model.safetensors")
 
@@ -60,7 +59,6 @@ PLE_MEMORY = rf"auto|off|{SIZE}"
 # いまの居かた（occupancy）。文は、載せ替えを断るときに利用者へそのまま見せる
 IDLE = "idle"
 ANSWERING = "Splash が答えている途中です。終わってからやり直してください"
-PREPARING = "Splash のモデルを準備している途中です。終わってからやり直してください"
 UNREADABLE = "Splash の状態を読めないため、止めませんでした。答えている途中でなければ、画面で止めてからやり直してください"
 
 _context: dict[str, int] = {}            # 動いていたときに聞いた文脈の長さ（Splash がモデルとメモリーから決める）
@@ -298,21 +296,6 @@ def memory_problem(cfg: dict) -> str:
 # ---- 登録 ----------------------------------------------------------------------------------
 
 _registry_lock = threading.RLock()
-_preparing = False           # モデルを置く・準備する間は True（その間は起動しない）
-
-
-@contextmanager
-def preparing() -> Iterator[bool]:
-    """Splash のモデルの置き場を書き替える間、起動を止める。Splash が動いているか、別の準備の途中なら False（書き替えてはいけない）。"""
-    global _preparing
-    with _registry_lock:
-        mine = not _preparing and running() is None and not host.login_service("llm")["running"]      # 前の形の常駐も、同じ置き場を使う
-        _preparing = _preparing or mine
-    try:
-        yield mine
-    finally:
-        if mine:
-            _preparing = False
 
 
 def _read() -> dict[str, dict]:
@@ -373,7 +356,7 @@ def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_
     found = next((item for item in found_models() if item["model"] == model), None)      # 見つけた物だけを起動の引数にする
     if found is None:
         raise SplashError("このモデルは手元にありません。目録から取得するか、取得済みのモデルから選んでください")
-    if reason := splash_catalog.version_problem(model):
+    if reason := splash_catalog.problem(model, max_memory):
         raise SplashError(reason)
     if lora and lora not in loras():
         raise SplashError("この LoRA は手元にありません。導入先の models/lora/<名前> に置いてください")
@@ -392,6 +375,16 @@ def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_
     cr.register_scanned(RUNTIME, alias, wanted, replace=replace, lock=_registry_lock, folders=tuple(sorted(names)), names=names,
                         read=_read, write=_write, running=_running, error=SplashError, label=LABEL, lifecycle_keys=LIFECYCLE_KEYS)
     return get_instance(alias)
+
+
+def refuse_new(alias: str, *, port: int | None, max_memory: str) -> None:
+    """この値では新しく登録できないとき、理由を SplashError で上げる。何十 GB も取った後に登録を断らないよう、取得の前に見る。"""
+    if alias in {"auto", RUNTIME}:
+        raise SplashError("この別名は使えません")
+    if reason := memory_problem({"max_memory": max_memory}):
+        raise SplashError(reason)
+    cr.register(RUNTIME, alias, {"port": port or _free_port()}, replace=False, read=_read, write=lambda _items: None,      # 確かめるだけで、書かない
+                running=_running, error=SplashError, label=LABEL, lifecycle_keys=LIFECYCLE_KEYS)
 
 
 def delete_instance(alias: str) -> dict:
@@ -441,7 +434,7 @@ def _start(alias: str) -> tuple[bool, str]:
         return False, "モデル設定が見つかりません"
     if _running(alias):
         return True, ""
-    if reason := PREPARING if _preparing else memory_problem(cfg):
+    if reason := memory_problem(cfg):
         return False, reason
     try:
         server_key()
@@ -487,8 +480,8 @@ async def wait_ready(alias: str, *, timeout_seconds: int = 900) -> bool:
 
 async def ensure_ready(alias: str, *, timeout_seconds: int = 900, start: bool | None = None) -> bool:
     cfg = _read().get(alias)
-    if cfg and (reason := PREPARING if _preparing else await asyncio.to_thread(memory_problem, cfg)):
-        vram_gate.record_problem(alias, reason)          # 起動できないモデルのために、ほかのモデルを降ろさない
+    if cfg and (reason := await asyncio.to_thread(memory_problem, cfg)):
+        vram_gate.record_problem(alias, reason)          # 載らないモデルのために、ほかのモデルを降ろさない
         return False
     return await cr.ensure_ready(RUNTIME, alias, config=_read().get, health=health, running=_running, start=start_instance,
                                  timeout_seconds=timeout_seconds, start_allowed=start, log_path=_log_path, stop=stop_instance)
