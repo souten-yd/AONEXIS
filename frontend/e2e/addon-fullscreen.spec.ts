@@ -86,6 +86,16 @@ test("an Add-on with its own top bar gets the whole phone screen and a way back"
   await page.keyboard.press("Escape");
   await expect(close).toBeHidden();
 
+  // PC ではドロワーが見えないので、メニューの合図は左の一覧を畳む／開く。全画面は、押した操作の中でだけ使える。
+  await page.setViewportSize({ width: 1280, height: 800 });
+  const wide = (await iframe.boundingBox())!.width;
+  await addon.getByRole("button", { name: "Host menu" }).click();
+  await expect.poll(async () => (await iframe.boundingBox())!.width).not.toBe(wide);
+  await addon.getByRole("button", { name: "Host menu" }).click();
+  await expect.poll(async () => (await iframe.boundingBox())!.width).toBe(wide);
+  expect(await html.evaluate(() => document.fullscreenEnabled)).toBe(true);
+  await page.setViewportSize({ width: 390, height: 844 });
+
   // 殻が言うことのある間は、その行が時計の余白を持つ。
   await addon.getByRole("button", { name: "Toggle unsaved" }).click();
   await expect(page.getByText("処理中", { exact: true })).toBeVisible();

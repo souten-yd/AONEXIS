@@ -185,6 +185,11 @@ export default function AppLayout() {
     return () => query.removeEventListener("change", onChange);
   }, []);
 
+  // PC には左の一覧が常に出ていて、ドロワーは見えない。メニューを呼ばれたら、一覧を畳む／開く。
+  const openNav = () => {
+    if (window.matchMedia("(min-width: 768px)").matches) toggleSidebar();
+    else setDrawerOpen(true);
+  };
   const toggleSidebar = () => {
     const next = !collapsed;
     setCollapsed(next);
@@ -274,7 +279,7 @@ export default function AppLayout() {
   const extras = <><ApprovalsCenter /><AutoUpdateNotice /></>;
 
   return (
-    <ShellContext.Provider value={{ openNav: () => setDrawerOpen(true), navOpen: drawerOpen, extras, headerSlot: ownsTopBar ? null : headerSlot, registerHeader, fullScreen, setFullScreen }}>
+    <ShellContext.Provider value={{ openNav, navOpen: drawerOpen, extras, headerSlot: ownsTopBar ? null : headerSlot, registerHeader, fullScreen, setFullScreen }}>
     <div className="lx-shell flex h-full overflow-hidden">
       {/* PC: 折りたためるサイドバー（☰ で開閉。状態は端末に覚える） */}
       <aside

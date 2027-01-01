@@ -681,6 +681,7 @@ export function EmbeddedAddonView({
         title={`${addon.name} — ${contribution.id}`}
         src={frameSrc}
         sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+        allow="fullscreen" // 利用者が押したときだけ、ブラウザの全画面にできる（再生・鑑賞の画面）
         onLoad={() => { unlinkedRef.current = !askedRef.current; askedRef.current = false; }}
         className={`h-full w-full border-0 ${connection === "ready" ? "visible" : "invisible"}`}
       />
