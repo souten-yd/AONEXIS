@@ -431,6 +431,16 @@ def test_what_the_borrower_opened_ends_with_the_permission(two, cut):          #
             manager.kill_session(one)
 
 
+def _gone(manager, ids) -> bool:
+    """どの端末も無くなったか。最後の端末が閉じて tmux が終わる瞬間は「確かめられない」なので、次に確かめる。"""
+    from app.terminals.manager import SessionStateError
+
+    try:
+        return not any(map(manager.session_exists, ids))
+    except SessionStateError:
+        return False
+
+
 def test_what_starts_while_the_permission_ends_is_stopped_too(two, monkeypatch):          # noqa: F811
     """中が端末を開いている間に取り消す。変更は終わりまで行うが、開いた端末は残さない。"""
     from app.addons import desk
@@ -445,7 +455,7 @@ def test_what_starts_while_the_permission_ends_is_stopped_too(two, monkeypatch):
     monkeypatch.setattr(desk, "_app", app)
     made = two.ask("POST", "terminals", json={})
     assert made.status_code == 201
-    until(lambda: not manager.session_exists(made.json()["id"]))
+    until(lambda: _gone(manager, [made.json()["id"]]))
 
 
 def test_the_flows_are_cut_before_the_started_things_are_stopped(two, monkeypatch):          # noqa: F811
@@ -545,7 +555,7 @@ def test_each_kind_of_started_thing_is_stopped_its_own_way(two, monkeypatch):   
 
 def test_everything_started_side_by_side_is_stopped(two, monkeypatch):          # noqa: F811
     """何本も同時に端末を開いている最中に取り消す。1 本の控えが、並んで開いた物の控えを消さない。"""
-    from app.terminals.manager import SessionStateError, manager
+    from app.terminals.manager import manager
 
     real, made = manager.create_session, []
 
@@ -563,13 +573,7 @@ def test_everything_started_side_by_side_is_stopped(two, monkeypatch):          
             assert two.http.delete(f"/api/v1/addon-lending/{two.id}").status_code < 300
             assert all(one.result().status_code in (201, 403) for one in asked)
         assert made
-        def gone() -> bool:
-            try:
-                return not any(map(manager.session_exists, made))
-            except SessionStateError:                      # 最後の端末が閉じて tmux が終わる瞬間は「確かめられない」。次に確かめる
-                return False
-
-        until(gone)
+        until(lambda: _gone(manager, made))
     finally:
         for one in made:
             manager.kill_session(one)

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import asyncio
 import socket
+import threading
 from types import SimpleNamespace
 
 import httpcore
@@ -223,9 +224,11 @@ def test_the_usual_wake_time_is_not_learned_from_a_machine_already_up(mocks, mon
     根拠: 2027-01-01 の別の組の評価。"""
     node, _ = _sleeping(mocks)
     Sender(monkeypatch)
-    left = {"n": checks}
+    left, here = {"n": checks}, threading.get_ident()
 
     async def probe(_node):
+        if threading.get_ident() != here:            # 本体の 30 秒ごとの確認（probe_all）が間に入っても、起こす側の回数に数えない
+            return {"ok": False}
         left["n"] -= 1
         return {"ok": left["n"] < 0}
 
