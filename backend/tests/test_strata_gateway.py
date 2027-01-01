@@ -755,3 +755,26 @@ def test_flash_engine_is_rebuilt_after_an_update(monkeypatch, tmp_path):
     (tmp_path / "flash/old/strata-nemochonk").write_bytes(b"x")
     runner.prepare("iq2_xxs", False)
     assert built == [1]
+
+
+def _missing_from_patch(patch: str, upstream) -> set[str]:
+    """パッチが足した #include と CMake のソースのうち、パッチにも上流にも無い物。"""
+    import re
+
+    new = set(re.findall(r"^--- /dev/null\n\+\+\+ b/engine/src/nemochonk/(\S+)", patch, re.M))
+    added = "\n".join(line for line in patch.splitlines() if line.startswith("+"))
+    used = set(re.findall(r'#include "([^"]+)"', added)) | set(re.findall(r"\$\{_nc_dir\}/([^\s)]+)", added))
+    return used - new - set(upstream)
+
+
+def test_flash_patch_carries_every_file_it_refers_to():
+    """目的: Flash のパッチが、新しく足したファイルを入れ忘れたまま公開されないこと。
+    評価: 足した #include と CMake のソースが、パッチの新しいファイルか上流の一覧にあるか。抜けた形を見つけることも確かめる。
+    対象: file:backend/app/models_mgmt/strata_flash/mmap.patch
+    根拠: 2027-01-02 v0.477 のパッチに 3 つのファイルが入っておらず、どの機械でも組み立てられず起動しなかった。"""
+    from app.models_mgmt import strata_flash as flash
+
+    patch = flash.PATCH.read_text()
+    assert _missing_from_patch(patch, flash.UPSTREAM_FILES) == set()
+    assert _missing_from_patch(patch.replace("--- /dev/null", "--- a/x"), flash.UPSTREAM_FILES) == {"nc_expert_io.hpp"}
+    assert _missing_from_patch(patch + "\n+  target_sources(x PRIVATE ${_nc_dir}/nc_gone.cpp)\n", flash.UPSTREAM_FILES) == {"nc_gone.cpp"}
