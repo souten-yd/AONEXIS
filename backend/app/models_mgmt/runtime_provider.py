@@ -121,6 +121,8 @@ class RuntimeChatRequest:
     # 記録用。答えた機械の id（この機械は local）と、答えたモデル。応答にある事実だけを provider が入れ、分からなければ空のまま
     answered_by: str = ""
     answered_model: str = ""
+    # 選んだ機械が使えず、この機械が代わりに答えたときの「機械の id;理由」（ゲートウェイの見出し。node_router.stand_in）
+    stood_in: str = ""
 
 
 @dataclass(slots=True)
@@ -248,15 +250,16 @@ async def _verify_managed_listener(request: RuntimeChatRequest, *, port: int | N
 
 
 async def _fit_to_server(root: str, payload: dict[str, Any]) -> dict[str, Any]:
-    """会話の要求を、送る先のサーバーに合わせる（MLX だけ。ほかはそのまま返す）。送る直前に、どの出口でも通る。"""
-    from app.models_mgmt import mlx
+    """会話の要求を、送る先のサーバーに合わせる（MLX・Splash だけ。ほかはそのまま返す）。送る直前に、どの出口でも通る。"""
+    from app.models_mgmt import container_runtime
 
-    cfg = await asyncio.to_thread(mlx.registered, root)
-    if cfg is None:
+    server = await asyncio.to_thread(container_runtime.process_module_at, root)
+    if server is None:
         return payload
+    module, cfg = server
     fitted = dict(payload)
     try:
-        await asyncio.to_thread(mlx.prepare, fitted, cfg)
+        await asyncio.to_thread(module.prepare, fitted, cfg)
     except ValueError as exc:
         raise RuntimeProviderError(str(exc), status=400) from exc
     return fitted
@@ -425,12 +428,13 @@ ANSWERED_BY = "X-Control-Deck-Node"      # ゲートウェイの応答の見出�
 
 def _note_answer(request: RuntimeChatRequest, response: httpx.Response) -> None:
     """答えた機械とモデルを控える。クラウド・外の URL・ミラーの上流など、こちらから見えない相手は空のまま（推測しない）。"""
-    from app.models_mgmt import gateway, nodes
+    from app.models_mgmt import gateway, node_router, nodes
 
     if str(request.model).startswith("cloud:") or gateway.upstream_base():
         return
     if gateway.is_gateway_url(request.base_url):
         request.answered_by = response.headers.get(ANSWERED_BY) or nodes.LOCAL_ID      # モデルは応答の中の名前を使う
+        request.stood_in = response.headers.get(node_router.STAND_IN_HEADER) or ""
     elif _timing_target(request.base_url)[1]:
         request.answered_by, request.answered_model = nodes.LOCAL_ID, request.model
 
@@ -667,6 +671,9 @@ class OpenAICompatibleRuntimeProvider(LlmRuntimeProvider):
                     if cancel_event.is_set():
                         raise GenerationCancelled("生成をキャンセルしました")
                     if not line.startswith("data:"):
+                        if line.startswith(": answered ") and request.answered_by and len(parts := line.split()) == 4:
+                            # 待たせた後の答え（ゲートウェイは頭を先に返したので、答えた機械と、代わりに答えた印は注釈で届く）
+                            request.answered_by, request.stood_in = (parts[2] if parts[2] != "-" else request.answered_by), (parts[3] if parts[3] != "-" else "")
                         continue
                     data = line[5:].strip()
                     if data == "[DONE]":
@@ -920,12 +927,20 @@ class MlxRuntimeProvider(SlyRadianceRuntimeProvider):
     label = "MLX"
 
 
+class SplashRuntimeProvider(SlyRadianceRuntimeProvider):
+    """Managed Splash model: also refuses prompt + max_tokens over the context."""
+
+    kind = "splash"
+    label = "Splash"
+
+
 _LLAMA = LlamaCppRuntimeProvider()
 _STRATA = StrataRuntimeProvider()
 _MAYA = MayaRuntimeProvider()
 _RADIANCE = RadianceRuntimeProvider()
 _SLY_RADIANCE = SlyRadianceRuntimeProvider()
 _MLX = MlxRuntimeProvider()
+_SPLASH = SplashRuntimeProvider()
 _OPENAI = OpenAICompatibleRuntimeProvider()
 
 
@@ -959,6 +974,10 @@ def provider_for_base_url(base_url: str) -> LlmRuntimeProvider:
 
             if mlx.installed() and parsed.port in {int(i["port"]) for i in mlx.list_instances()}:
                 return _MLX
+            from app.models_mgmt import splash
+
+            if splash.registered(normalized) is not None and splash.installed():
+                return _SPLASH
             if parsed.port in llama.endpoint_ports():
                 return _LLAMA
     except Exception:
@@ -994,7 +1013,7 @@ def provider_for_request(request: RuntimeChatRequest) -> LlmRuntimeProvider:
     return provider_for_base_url(request.base_url)
 
 
-_ALL_PROVIDERS = (_LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _MLX, _OPENAI)
+_ALL_PROVIDERS = (_LLAMA, _STRATA, _MAYA, _RADIANCE, _SLY_RADIANCE, _MLX, _SPLASH, _OPENAI)
 
 
 def tools_of(runtime: str) -> bool:

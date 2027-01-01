@@ -36,6 +36,7 @@ from starlette.background import BackgroundTask
 
 from app.config import data_dir
 from app.models_mgmt import llm_trace, vram_gate, weights
+from app.models_mgmt.container_runtime import PROCESS_RUNTIMES
 from app.security.crypto import decrypt_text, encrypt_text
 from app.security.localhost import is_loopback
 
@@ -284,15 +285,18 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
     instances = local_llm.list_instances()
     if model == AUTO_MODEL:
         model = ""
-    match = next((i for i in instances if str(i.get("alias")) == model), None)
+    match = next((i for i in instances if str(i.get("alias")) == model), None) or next(
+        (i for i in instances if local_llm.answers_to(i, model)), None)
     if match is None and model:
         from app.models_mgmt import nodes as inference_nodes
 
         # 別の機械のモデルの名指し。使えないからといって、黙ってこの機械の既定のモデルに替えない
-        owner = next((n for n in inference_nodes.list_nodes() if model in (n.get("models") or [])), None)
+        owner = inference_nodes.holder(model)
         if owner is not None:
             state = "切にしてある" if not owner.get("enabled", True) else "いまは使えない"
-            raise HTTPException(status_code=409, detail=f"モデル {model} は、{state}機械「{owner['name']}」の物です。機械を使えるようにするか、別のモデルを選んでください")
+            from app.models_mgmt import node_router
+
+            raise node_router.MachineDown(status_code=409, detail=f"モデル {model} は、{state}機械「{owner['name']}」の物です。機械を使えるようにするか、別のモデルを選んでください")
     if match is None:
         # Never choose a merely registered, never-activated Strata model by
         # default; it may require a massive first download requiring consent.
@@ -335,18 +339,11 @@ def resolve_endpoint(model: str) -> tuple[str, int]:
 def settle_auto(model: str) -> str:
     """「自動」（未指定を含む）のとき、この機械に使えるモデルが無ければ、手元のノードのモデル名に読み替える。
 
-    既定のランタイムが Splash なら、Splash のモデルを先に使う。それ以外で、この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
+    この機械に使えるモデルがあれば何も変えない（従来どおり resolve_instance が選ぶ）。手元でないノード・クラウドへは決して読み替えない。"""
     from app.models_mgmt import nodes as inference_nodes
 
     if model and model != AUTO_MODEL and (model != RETIRED_DEFAULT_MODEL or inference_nodes.has_remote_alias(model)):
         return model
-    if _selected_runtime() == "splash":
-        from app.models_mgmt import splash
-
-        # 載せ替えなどで止まっていても、ここから起動できるなら Splash のまま（要求が node_router で起動する）
-        item = splash.model()
-        if item is not None and (item["alias"] in inference_nodes.hand_models() or splash.can_wake(item)):
-            return item["alias"]
     try:
         resolve_instance(model)
     except HTTPException as exc:
@@ -478,17 +475,17 @@ def internal_api_key(base: str, api_key: str | None = None) -> str:
     ゲートウェイ宛で鍵が渡されていなければ発行済みの鍵を使う。宛先は Workflow などで利用者が書けるので、
     鍵を付けるのは自分のゲートウェイだけ（道の形が同じだけの、よその機械へは送らない）。
     """
-    from app.models_mgmt import mlx
+    from app.models_mgmt import container_runtime
 
-    if key := mlx.key_for(base):
-        return key              # この機械の MLX のサーバーは鍵が要る。呼び手の持つ鍵（ゲートウェイの鍵など）は渡さない
+    if (server := container_runtime.process_module_at(base)) is not None:
+        return server[0].server_key()      # この機械の MLX・Splash のサーバーは鍵が要る。呼び手の持つ鍵（ゲートウェイの鍵など）は渡さない
     if api_key:
         return api_key
     return (get_api_key(create=True) or "sk-no-key") if is_own_gateway(base) else "sk-no-key"
 
 
 def _runtime_headers(instance: dict) -> dict[str, str]:
-    """実インスタンスのサーバーが求める鍵のヘッダー（MLX だけ。ほかは空）。"""
+    """実インスタンスのサーバーが求める鍵のヘッダー（MLX・Splash だけ。ほかは空）。"""
     from app.models_mgmt import llm_adapters
 
     adapter = llm_adapters.get(str(instance.get("runtime")))
@@ -504,9 +501,11 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     """
     if not is_gateway_url(base):
         return {}
-    from app.models_mgmt import usage_placement
+    from app.models_mgmt import node_router, usage_placement
 
-    return {CLIENT_HEADER: caller, **usage_placement.header_for_current()}
+    # 人が待っていない仕事（予約で始まったワークフローなど）は、そう名乗る（眠っている機械を起こさない）
+    return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {}),
+            **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -934,11 +933,11 @@ async def gateway_load_model(model: str, request: Request):
     _authorize(request)
     await _gate(request)
     import time
-    from app.models_mgmt import swap_scheduler
+    from app.models_mgmt import local_llm, swap_scheduler
 
     instance = await asyncio.to_thread(resolve_instance, model)
     alias = str(instance["alias"])
-    if alias != model:
+    if not local_llm.answers_to(instance, model):
         raise HTTPException(status_code=404, detail=f"登録されていないモデルです: {model}")
     started = time.monotonic()
     already = bool(instance.get("loaded"))
@@ -947,7 +946,7 @@ async def gateway_load_model(model: str, request: Request):
     try:
         if ticket.needs_load:
             # 載せ替えを要さないモデル（並べて起動できる llama.cpp など）は、従来どおりこの要求が起動する。
-            from app.models_mgmt import local_llm, model_turn
+            from app.models_mgmt import model_turn
 
             async with _model_startup(alias, request):
                 try:
@@ -1343,6 +1342,9 @@ async def _answer_or_hold(request: Request):
                 yield _hold_error(500, f"モデルが答えられませんでした（{type(exc).__name__}）")
                 return
             if isinstance(response, StreamingResponse):
+                # 頭（200）はもう返したので、答えた機械・代わりに答えた印は、見出しの代わりに注釈の行で伝える（runtime_provider が読む）
+                state = getattr(request, "state", None)
+                yield f": answered {getattr(state, 'node_chosen', '') or '-'} {getattr(state, 'stood_in', '') or '-'}\n\n".encode()
                 async for chunk in response.body_iterator:
                     yield chunk
                 return
@@ -1402,29 +1404,64 @@ async def _gateway_chat(request: Request):
 
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
     node_router.mark_background(request, usage)                      # 背景の仕事は、眠っている機械を起こさない
-    plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
-                                            here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
-    if not node_router.is_relayed(request):
-        plan = await asyncio.to_thread(auto_spread.widen, payload, plan, asked=asked, usage=usage)      # 「自動」は、空いている手元の機械へも分ける
-    plan = await node_router.guard_external(request, payload, plan)
-    if plan is not None:
-        node_response = await node_router.dispatch(request, payload, plan, confidential=confidential, usage=usage)
-        if node_response is not None:
-            chain = llm_trace.current_chain()
-            if chain is not None:
-                chain.done = True        # ノードへの転送は鎖の記録の対象外（この機械の GPU の調停・起動を通らない）
-            return node_response
-    with llm_trace.stage("resolve"):
-        instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
+    stands = await asyncio.to_thread(node_router.will_stand, request, asked, usage)      # 選んだ機械が使えなければ、この機械で答える依頼か
+    node_router.expect_stand(stands, node_router.read_turn(request))
+    try:
+        plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
+                                                here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
+        if not node_router.is_relayed(request):
+            plan = await auto_spread.reach(payload, plan, asked=asked, usage=usage)      # 「自動」は、空いている手元の機械へも分ける
+        plan = await node_router.guard_external(request, payload, plan)
+        if plan is not None:
+            node_response = await node_router.dispatch(request, payload, plan, confidential=confidential, usage=usage)
+            if node_response is not None:
+                chain = llm_trace.current_chain()
+                if chain is not None:
+                    chain.done = True        # ノードへの転送は鎖の記録の対象外（この機械の GPU の調停・起動を通らない）
+                return node_response
+        with llm_trace.stage("resolve"):
+            instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
+    except node_router.MachineDown as exc:
+        # 選んだモデルの機械が使えない（落ちている・寝ている・切れた・ゲーム中）ときだけ、代わりが答える（node_router.stand_in）。
+        # 設定の食い違い・枠の満杯などの 409/503 は MachineDown ではないので、そのまま返る
+        if not stands:
+            if node_router.is_background() and exc.status_code == 503:
+                raise HTTPException(status_code=503, headers={"Retry-After": "300"},
+                                    detail=f"{exc.detail}。背景の仕事なので、この機械では代わりに答えません（次の回に回します）") from exc
+            raise
+        stood = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked, usage=usage, confidential=confidential)
+        if stood is None:
+            raise
+        instance, others = stood
+        if others:
+            # この機械のモデルも使えない（メモリーが足りない・収まらない など）: 起きている手元の別の機械を先に試す。全部だめなら、この機械で空きを待つ
+            here = [node_router.Candidate(node_router.nodes.LOCAL_ID, None, False, 1, 0.0, False, 0.0, True)] if instance is not None else []
+            try:
+                node_response = await node_router.dispatch(request, payload, [*others, *here], confidential=confidential, usage=usage)
+            except HTTPException as failed:
+                raise node_router.nothing_left(request) from failed
+            if node_response is not None:
+                chosen = next((c for c in others if c.id == getattr(request.state, "node_chosen", "")), others[0])
+                node_router.settle_stand(request, chosen, chosen.model)
+                return node_response
+        if instance is None:
+            raise node_router.nothing_left(request) from exc
     alias, port = str(instance["alias"]), int(instance["port"])
     caller = _clean_caller(request)
     # 載せ替えの調停 → 起動の直列 → GPU の借り受け → 起動の確認は llm_admission.admit に 1 つにまとめた
     # （中身は gateway_chat から移しただけ。内部の直結・Add-on 用 AI ゲートウェイも同じものを呼べる）。
     # 載せ替え = 要求の時点でそのモデルが載っていなかったとき「だけ」。順番待ち（ticket.waited）は wait_ms に
     # 入るので、載せ替えとは数えない（並列で待たされただけのものを載せ替えと数えていた誤りを直した）。
-    admission = await llm_admission.admit(alias, request, loaded=bool(instance.get("loaded")))
+    try:
+        admission = await llm_admission.admit(alias, request, loaded=bool(instance.get("loaded")))
+    except HTTPException as exc:
+        if exc.status_code == 503 and getattr(getattr(request, "state", None), "stand_trouble", ""):      # 選んだ機械が使えず、この機械も空きを待ち切れなかった
+            raise node_router.nothing_left(request) from exc
+        raise
     adapter, lease_id, renew, ticket, swapped = (
         admission.adapter, admission.lease_id, admission.renew, admission.ticket, admission.swapped)
+    if getattr(getattr(request, "state", None), "stood_in", ""):
+        node_router.settle_stand(request, None, alias)          # この機械が代わりに答えると決まった（受け入れを通った）。その回の来歴に残す
     release_all = admission.release
 
     try:
@@ -1436,14 +1473,15 @@ async def _gateway_chat(request: Request):
                 await _fit_maya_output(payload, port)
             elif instance.get("runtime") == "sly-radiance":
                 await _fit_sly_output(payload, alias)
-            elif instance.get("runtime") == "mlx":
-                from app.models_mgmt import mlx
+            elif instance.get("runtime") in PROCESS_RUNTIMES:
+                from app.models_mgmt import local_llm
 
+                server = local_llm.module_for(str(instance["runtime"]))
                 try:
-                    await asyncio.to_thread(mlx.prepare, payload, instance)
+                    await asyncio.to_thread(server.prepare, payload, instance)
                 except ValueError as exc:
                     raise HTTPException(status_code=400, detail=str(exc)) from exc
-                _clamp_output(payload, await mlx.prompt_room(alias, payload.get("messages") or []))
+                _clamp_output(payload, await server.prompt_room(alias, payload.get("messages") or []))
             headers = await asyncio.to_thread(_runtime_headers, instance)
     except (Exception, asyncio.CancelledError):
         await release_all()

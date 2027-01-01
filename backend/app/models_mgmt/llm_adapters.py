@@ -195,6 +195,28 @@ class MlxAdapter(_BaseAdapter):
         return await mlx.prompt_room(str(instance["alias"]), messages)
 
 
+class SplashAdapter(_BaseAdapter):
+    runtime = "splash"
+    measures_memory = False  # 使う量は、いつも起動の引数の上限（--max-memory）で見る
+    fits_output = True  # 「プロンプト＋出力の上限」が文脈を超える要求を断る
+
+    def gpu_footprint(self, instance: dict, *, include_mmproj: bool = True) -> int:
+        from app.models_mgmt import splash
+        return splash.start_bytes(instance)
+
+    def cold_load_peak(self, instance: dict, footprint: int) -> int:
+        """読み込みの間も、起動の引数で決めた上限（--max-memory）を超えない。"""
+        return footprint
+
+    def auth_headers(self) -> dict[str, str]:
+        from app.models_mgmt import splash
+        return splash.auth_headers()
+
+    async def prompt_room(self, instance: dict, messages: list) -> tuple[int, int] | None:
+        from app.models_mgmt import splash
+        return await splash.prompt_room(str(instance["alias"]), messages)
+
+
 _ADAPTERS: dict[str, Any] = {}
 
 
@@ -210,6 +232,11 @@ def get(runtime: str) -> Any | None:
 
 def adapters(*, managed_only: bool = False) -> list[Any]:
     return [a for a in _ADAPTERS.values() if a.managed or not managed_only]
+
+
+def measures_memory(runtime: str) -> bool:
+    """載せたときの使用量の実測（model_fit）を見積りに使うランタイムか。重みを降ろして待つ物は、その間の小さい値を覚えてしまうので使わない。"""
+    return bool(getattr(get(runtime), "measures_memory", True))
 
 
 def is_large(runtime: str) -> bool:
@@ -234,5 +261,5 @@ def gpu_footprint(instance: dict, *, include_mmproj: bool = True) -> int:
 
 
 for _adapter in (LlamaAdapter(), StrataAdapter(), MayaSAdapter(), RadianceAdapter(),
-                 SlyRadianceAdapter(), MlxAdapter()):
+                 SlyRadianceAdapter(), MlxAdapter(), SplashAdapter()):
     register(_adapter)

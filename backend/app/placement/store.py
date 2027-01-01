@@ -1,6 +1,6 @@
 """配り方の設定（data/placement.json）と、前に同じ仕事にかかった秒の記録（data/work-seconds.json）。
 
-設定は仕事の種類ごとに 1 つ。無い種類は自動。`addon:<id>` と `llm` は、それぞれの今の設定が正本なので、ここには持たない（`llm` は「混んだら分けるか」だけを持つ。router.py が渡す）。
+設定は仕事の種類ごとに 1 つ。無い種類は自動。`addon:<id>` と `llm` は、それぞれの今の設定が正本なので、ここには持たない（`llm` は「混んだら分けるか」と「選んだ機械が使えないとき」だけを持つ。router.py が渡す）。
 """
 from __future__ import annotations
 
@@ -32,6 +32,9 @@ class Setting(BaseModel):
     machines: list[str] = Field(default_factory=list, max_length=17)
     spread: Literal["auto", "one", "many"] = "auto"
     wake: bool = True
+    # llm だけ: 選んだモデルの機械が使えないとき。here = この機械の既定のモデルで答える（名乗らない外からの API は今までどおり断る）/
+    # here_api = 外からの API の名指しも替える / refuse = 断る
+    unavailable: Literal["here", "here_api", "refuse"] = "here"
 
     @field_validator("machines")
     @classmethod

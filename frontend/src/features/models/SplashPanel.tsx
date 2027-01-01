@@ -1,49 +1,84 @@
-/** Splash（Apple シリコン用の推論サーバー）の個別設定。モデルの登録と起動の引数は Mac 側の常駐が持つので、
- *  ここで変えられるのは「Mac の起動と一緒に動かすか」だけ。ほかは今の状態を見せる。 */
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+/** Splash（Apple シリコンの Mac）のモデル登録と個別設定。
+ *
+ *  手元のモデルは backend が見つけるので、選んで「登録」を押すだけ。無い物は、MLX と同じ目録（RuntimeCatalog）から取って登録する。
+ */
+import { useState } from "react";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api } from "../../api/client";
-import { BottomSheet } from "../../components/ui";
+import { Skeleton } from "../../components/ui";
 import { useAuth, useToasts } from "../../stores";
-import { CopyText, ModelStatusSummary, SettingsGroup, Toggle } from "./formControls";
+import { useExpert } from "../commander/TeamRoles";
+import { gbText } from "../settings/NodeCache";
+import { SettingsGroup } from "./formControls";
+import { ProcessModelSheet, useProcessState, type ProcessInstance, type ProcessState } from "./ProcessModelSheet";
+import { RuntimeCatalog } from "./RuntimeCatalog";
+import { RuntimeSettings } from "./RuntimeSettings";
+import { invalidateRuntimeQueries, type SettingValues } from "./runtimeSettingValues";
 
-interface SplashDetail {
-  alias: string; name: string; quantization: string; port: number; slots: number;
-  loaded: boolean; registered: boolean; controllable: boolean; autostart: boolean; selected: boolean;
-  status: { context?: number; memory_bytes?: number; memory_limit_bytes?: number; idle_release_seconds?: number; released?: boolean };
+interface SplashInstance extends ProcessInstance { model: string; lora: string; ctx_size: number }
+/** 手元で見つかったモデル。alias・port・max_memory は、そのまま登録できる値。 */
+interface FoundModel {
+  model: string; name: string; quantization: string; size_bytes: number; vision: boolean; lora: string; registered: string; alias: string; port: number; max_memory: string;
 }
+interface SplashState extends ProcessState<SplashInstance> { found: { models: FoundModel[]; loras: string[] } }
 
-const gb = (bytes?: number) => (bytes ? `${(bytes / 1024 ** 3).toFixed(1)} GB` : "—");
-
-export function SplashDetailSheet({ onClose }: { onClose: () => void }) {
+export function SplashRegisterPanel({ onDone }: { onDone: () => void }) {
   const qc = useQueryClient();
   const show = useToasts((s) => s.show);
   const can = useAuth((s) => s.can);
-  const { data } = useQuery({ queryKey: ["splash"], queryFn: () => api<SplashDetail | null>("/models/splash"), refetchInterval: 5000 });
-  const save = useMutation({
-    mutationFn: (autostart: boolean) => api<SplashDetail | null>("/models/splash", { method: "PUT", json: { autostart } }),
-    onSuccess: (next) => { qc.setQueryData(["splash"], next); show(next?.autostart ? "自動で起動します" : "自動では起動しません"); },
-    onError: (e) => show(e instanceof Error ? e.message : "変更できませんでした", "error"),
+  const expert = useExpert();
+  const [values, setValues] = useState<SettingValues>({});
+  const { data: state, error } = useProcessState<SplashState>("splash");
+  const register = useMutation({
+    mutationFn: ({ alias, model, lora, port, max_memory }: FoundModel) => api("/models/splash/instances", { method: "POST", json: { alias, model, lora, port, max_memory } }),
+    onSuccess: async () => {
+      await Promise.all(invalidateRuntimeQueries(qc, "splash"));
+      show("登録しました。ロードで起動できます");
+      onDone();
+    },
+    onError: (e) => show(e instanceof Error ? e.message : "登録できませんでした", "error"),
   });
-  const status = data?.status ?? {};
-  return <BottomSheet title={`${data?.name ?? "Splash"} · 個別設定`} onClose={onClose} wide>
-    {data ? <div className="space-y-3">
-      <ModelStatusSummary running={data.loaded} rows={[
-        ["ランタイム", `Splash（この Mac）${data.selected ? " · 既定" : ""}`],
-        ["量子化", data.quantization || "—"],
-        ["文脈の上限", status.context ? `${Math.round(status.context / 1024)}k` : "—"],
-        ["同時に答える数", String(data.slots)],
-        ["メモリ", status.released ? "使っていないので解放中（次の会話で読み直します）" : `${gb(status.memory_bytes)} / 上限 ${gb(status.memory_limit_bytes)}`],
-        ["ゲートウェイでの名前", <CopyText text={data.alias} />],
-      ]} />
-      <SettingsGroup title="起動と停止" description={status.idle_release_seconds
-        ? `${Math.round(status.idle_release_seconds / 60)} 分使わないと、動かしたままメモリだけを空けます` : undefined}>
-        {data.registered
-          ? <Toggle label="Mac の起動と一緒に動かす" hint="ログインしたときに自動で起動します。切にしても、今動いているものは止まりません"
-            value={data.autostart} disabled={save.isPending || !can("workflows.edit")} onChange={(v) => save.mutate(v)} />
-          : <p className="text-[11px] text-zinc-500">この Splash は自動起動に登録されていません。</p>}
-        {data.controllable && <p className="text-[11px] text-zinc-500">アンロードしても、次に使うと起動します。</p>}
-        {!data.controllable && <p className="text-[11px] text-zinc-500">今の AONEXIS の動かし方では、ここからロード・アンロードできません。</p>}
-      </SettingsGroup>
-    </div> : <p className="text-sm text-zinc-500">読み込み中です</p>}
-  </BottomSheet>;
+  if (error && !state) return <p className="text-xs text-red-600">手元のモデルを読めませんでした。閉じて開き直してください</p>;
+  if (!state) return <Skeleton className="h-24" />;
+  const found = state.found.models;
+  if (!state.runtime.installed) return <p className="rounded-xl border border-zinc-200 p-3 text-xs text-zinc-600 dark:border-zinc-700 dark:text-zinc-300" data-splash-empty>
+    Splash の本体が見つかりません。導入先の runtimes フォルダに splash-（版の番号）の名前で置いてから、開き直してください。
+  </p>;
+  if (values.model) {
+    const item = found.find((row) => row.model === values.model);          // 取得が済んだ直後は、まだ一覧に無いことがある
+    return <RuntimeSettings runtime="splash" expert={expert} values={{ ...(item && { alias: item.alias, port: item.port, max_memory: item.max_memory }), ...values }}
+      onValuesChange={setValues} onDone={onDone}
+      note={<button type="button" onClick={() => setValues({})} className="min-h-11 text-xs text-zinc-500 underline">モデルを選び直す</button>} />;
+  }
+  const local = found.length > 0 && <SettingsGroup title="この Mac にあるモデル" description="取得し直さずに登録できます"><div className="space-y-2" data-splash-found>
+    <ul className="space-y-2">
+      {found.map((item) => <li key={item.model} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2 rounded-xl border border-zinc-200 p-3 dark:border-zinc-700">
+        <div className="min-w-0 flex-1 basis-40">
+          <p className="break-words text-sm font-semibold">{item.name}</p>
+          <p className="break-words text-xs text-zinc-500">{[item.quantization, item.size_bytes ? gbText(item.size_bytes) : "", item.lora && `LoRA ${item.lora}`]
+            .filter(Boolean).join(" · ")}</p>
+        </div>
+        {item.registered
+          ? <span className="shrink-0 text-xs text-zinc-500">登録済み</span>
+          : can("workflows.edit") && <button type="button" className="min-h-11 shrink-0 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40" disabled={register.isPending} aria-label={`${item.name} を登録`}
+            onClick={() => register.mutate(item)}>{register.isPending && register.variables?.model === item.model ? "登録中…" : "登録"}</button>}
+      </li>)}
+    </ul>
+    <p className="text-[11px] text-zinc-500">使うメモリーや LoRA は、登録した後にモデルの一覧の「個別設定」で変えられます。</p>
+  </div></SettingsGroup>;
+  return <div className="space-y-3">
+    {local}
+    <SettingsGroup title="目録から取得" description="止めても続きから再開できます" collapsible defaultOpen>
+      <RuntimeCatalog runtime="splash" expert={expert} onRegister={(model) => {
+        void Promise.all([...invalidateRuntimeQueries(qc, "splash"), qc.invalidateQueries({ queryKey: ["runtime-capabilities", "splash"] })]);
+        setValues({ model });
+      }} />
+    </SettingsGroup>
+  </div>;
+}
+
+export function SplashDetailSheet({ alias, onClose }: { alias: string; onClose: () => void }) {
+  return <ProcessModelSheet<SplashInstance> runtime="splash" alias={alias} label={(version) => `Splash ${version}`}
+    rows={(item) => [["モデル", item.model.replace(/@(\w{7})\w*$/, "（版 $1）")], ...(item.ctx_size ? [["文脈の上限", `${Math.round(item.ctx_size / 1024)}k`] as [string, string]] : [])]}
+    onClose={onClose} />;
 }

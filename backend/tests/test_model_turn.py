@@ -4,12 +4,12 @@
 (1) 起動の途中・答えの途中の相手を見落として、2 つ載せたり途中で止めたりしないこと。待っても空かなければ理由を付けて断ること
 (2) Splash の状態が読めないときは、空いているとみなさないこと
 (3) 載せ替えの相手が起動しなかったら、止めた Splash を戻すこと
-(4) 載せ替えで止まった Splash が、用途の割り当て・「自動」の要求でも起動すること
+(4) 既定が Splash なら、載せ替えで止まっている間も「自動」が Splash のモデルになること
 (5) 交互の要求で行き来を続けないこと
 (6) GPU 専用のメモリを持つ機械（Linux の PC）では、何も待たず・何も止めないこと
 根拠: 2026-12-23 の評価。Splash のある Mac で、起動の途中の Strata と Splash が両方載る・答えの途中の Strata が止まる・
 /status の読めない Splash を止める・載せ替えのあと Splash が戻らない、の 4 件が見つかった。
-対象: file:backend/app/models_mgmt/model_turn.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/large_model_lifecycle.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py
+対象: file:backend/app/models_mgmt/model_turn.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/large_model_lifecycle.py, file:backend/app/models_mgmt/gateway.py
 評価: 常駐の操作・Strata の状態は偽物に差し替え、起きた事（起動・停止の順番）を記録して比べる。モデルは載せない。
 """
 from __future__ import annotations
@@ -24,44 +24,51 @@ import pytest
 from fastapi import HTTPException
 
 from app.models_mgmt import (container_runtime, gateway, large_model_lifecycle, live_stats, llama, local_llm, maya_s, model_turn,
-                             node_router, nodes, provider_adapters, runtime_policy, runtime_provider, splash, strata, vram_gate)
+                             provider_adapters, runtime_policy, runtime_provider, splash, strata, vram_gate)
 from app.models_mgmt import strata_gateway as gw
 from app.models_mgmt.resource_provider import own_requests, provider
 from app.platforms import host as machine
 from app.platforms.base import Memory
-from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
+from app.resources import pressure
 from tests.test_splash_runtime import ALIAS, engine, host  # noqa: F401 - fixture
 
 
 class World:
-    def __init__(self, splash_host):
+    def __init__(self, engine):
         self.events: list[tuple] = []
-        self.splash_host = splash_host
+        self.engine = engine
         self.strata = "stopped"
         self.status = {"ready": True, "waiting": 0, "active": 0, "released": False}
         self.starts = (True, "")
 
     def splash_on(self):
-        return self.splash_host.state["running"]
+        return self.engine.on
+
+    def moves(self):
+        """大きなモデルの起動と停止だけ（llama.cpp の解放は、大きなモデルを起こすたびに 1 回呼ばれる）。"""
+        return [event for event in self.events if event[0] != "llama"]
 
 
 @pytest.fixture()
-def world(engine, host, monkeypatch):  # noqa: F811
+def world(engine, monkeypatch):  # noqa: F811
     """Splash（動いている）と、登録済みの Strata のモデル muse（止まっている）がある Mac。"""
-    made = World(host)
+    made = World(engine)
 
     async def nothing(*_a, **_k):
         return []
 
-    async def released():
+    async def released(**_k):
         made.events.append(("llama", False))
+        return True, "already_released", 0
 
-    async def status():
+    async def status(_alias, *, fresh=False):
         return dict(made.status) if made.splash_on() else {}
 
-    def run(_name, on, real=host.login_service_run):
-        made.events.append(("splash", on))
-        return real(_name, on)
+    def turned(on, real):
+        def run(alias):
+            made.events.append(("splash", on))
+            return real(alias)
+        return run
 
     def start(alias, *, explicit):
         if made.strata == "ready":
@@ -80,13 +87,13 @@ def world(engine, host, monkeypatch):  # noqa: F811
 
     monkeypatch.setattr(machine, "unified_memory", True, raising=False)
     monkeypatch.setattr(large_model_lifecycle, "release_gpu_helpers", nothing)
-    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {})
+    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"splash": splash})
     monkeypatch.setattr(llama, "release_loaded_llms", released)
     monkeypatch.setattr(maya_s, "installed", lambda: False)
     monkeypatch.setattr(strata, "installed", lambda: True)
     monkeypatch.setattr(splash, "engine_status", status)
-    monkeypatch.setattr(splash, "_booting_until", 0.0)
-    monkeypatch.setattr(host, "login_service_run", run)
+    monkeypatch.setattr(splash, "start_instance", turned(True, splash.start_instance))
+    monkeypatch.setattr(splash, "stop_instance", turned(False, splash.stop_instance))
     monkeypatch.setattr(gw, "_read", lambda: {"muse": {"family": "glimmer", "model": "x", "port": 8130, "activated": True}})
     monkeypatch.setattr(gw, "_running", lambda: [] if made.strata == "stopped" else
                         [{"profile": "launch-cd-muse", "port": 8130, "state": made.strata}])
@@ -94,14 +101,19 @@ def world(engine, host, monkeypatch):  # noqa: F811
     monkeypatch.setattr(gw, "stop_instance", stop)
     monkeypatch.setattr(gw, "health", health)
     for name in ("list_instances", "llm_instances"):
-        monkeypatch.setattr(local_llm, name, lambda *a, **k: gw.list_instances())
+        monkeypatch.setattr(local_llm, name, lambda *a, **k: [*gw.list_instances(), *splash.list_instances()])
     monkeypatch.setattr(provider(), "_active_requests", 0)
     return made
 
 
-def test_splash_waits_for_strata_to_finish_starting_and_then_replaces_it(world, host, monkeypatch):  # noqa: F811
+def refusal() -> str:
+    """Splash の要求が断られた理由（画面の一覧に出る文）。"""
+    return vram_gate.status(ALIAS).get("vram_problem", "")
+
+
+def test_splash_waits_for_strata_to_finish_starting_and_then_replaces_it(world, monkeypatch):
     """目的: Strata の起動中に Splash 宛ての要求が来ても両方載せない。根拠: 起動中は loaded=False で、見落としていた。"""
-    host.state["running"] = False
+    world.engine.on = False
     world.strata = "starting"
 
     async def go():
@@ -124,8 +136,7 @@ def test_splash_waits_for_strata_to_finish_starting_and_then_replaces_it(world, 
     held.wait(5)
     try:
         assert gw.operating()
-        with pytest.raises(RuntimeError, match="起動が続いています"):
-            asyncio.run(splash.ensure_ready(ALIAS))
+        assert asyncio.run(splash.ensure_ready(ALIAS)) is False and "起動が続いています" in refusal()
     finally:
         done.set()
         thread.join()
@@ -136,11 +147,10 @@ def test_splash_waits_for_strata_to_finish_starting_and_then_replaces_it(world, 
     assert world.events == [("strata", False), ("llama", False), ("splash", True)]
 
 
-def test_strata_waits_for_splash_to_finish_starting(world, host, monkeypatch):  # noqa: F811
+def test_strata_waits_for_splash_to_finish_starting(world, monkeypatch):
     """目的: 起動の途中の Splash を止めない。待っていた Splash の要求が通ってから載せ替える。"""
-    host.state["running"] = False
+    world.engine.on = False
     world.status["ready"] = False
-    monkeypatch.setattr(splash, "START_TIMEOUT_SECONDS", 5.0)
 
     async def go():
         first = asyncio.create_task(splash.ensure_ready(ALIAS))
@@ -159,18 +169,17 @@ def test_strata_waits_for_splash_to_finish_starting(world, host, monkeypatch):  
 
 
 @pytest.mark.parametrize("how", ["gateway", "internal"])
-def test_a_model_that_is_answering_is_not_stopped(world, host, monkeypatch, how):  # noqa: F811
+def test_a_model_that_is_answering_is_not_stopped(world, monkeypatch, how):
     """目的: 答えの途中の Strata を、Splash 宛ての要求・画面のロードで止めない。終われば載せ替える。
     根拠: ゲートウェイの要求（_active_requests）のほか、アシスタントなどの内部の直結（live_stats）も答えの途中。"""
-    host.state["running"] = False
+    world.engine.on = False
     world.strata = "ready"
     if how == "gateway":
         monkeypatch.setattr(provider(), "_active_requests", 1)
     else:
         request = live_stats.begin(8130)
     try:
-        with pytest.raises(RuntimeError, match="答えている途中"):
-            asyncio.run(splash.ensure_ready(ALIAS))
+        assert asyncio.run(splash.ensure_ready(ALIAS)) is False and "答えている途中" in refusal()
         with pytest.raises(provider_adapters.ProviderError, match="答えている途中"):
             asyncio.run(provider_adapters.load_model("splash", ALIAS))
         assert world.events == [] and world.strata == "ready"
@@ -220,27 +229,36 @@ def test_splash_is_left_alone_when_it_is_answering_or_unreadable(world, monkeypa
     assert refused.value.status_code == 503 and world.events == [] and world.splash_on()
 
 
-def test_a_splash_left_booting_is_not_stopped(world, monkeypatch):
+def test_a_splash_left_booting_is_not_stopped(world):
     """目的: 起動を待っていた要求が去っても、起動の途中の Splash を止めない。根拠: 途中で止めると、次の要求がまた最初から待つ。"""
-    world.status = {"ready": False, "waiting": 0, "active": 0}
-    monkeypatch.setattr(splash, "START_TIMEOUT_SECONDS", 0.1)              # 終わるのを待つ上限
-    monkeypatch.setattr(splash, "_booting_until", time.monotonic() + 60)
-    with pytest.raises(RuntimeError, match=splash.STARTING):
-        asyncio.run(large_model_lifecycle.release_for("strata"))
-    assert world.events == [] and world.splash_on()
-    monkeypatch.setattr(splash, "_booting_until", 0.0)                     # 待つ上限を過ぎた物は、止めてよい
-    asyncio.run(large_model_lifecycle.release_for("strata"))
-    assert not world.splash_on()
+    world.engine.on = False
+    world.status["ready"] = False
+
+    async def go():
+        going = asyncio.create_task(splash.ensure_ready(ALIAS))
+        while not world.splash_on():
+            await asyncio.sleep(0.01)
+        going.cancel()
+        other = asyncio.create_task(gw.ensure_ready("muse"))
+        await asyncio.sleep(0.2)
+        assert world.splash_on() and world.strata == "stopped"
+        world.status["ready"] = True
+        with pytest.raises(asyncio.CancelledError):
+            await going
+        return await other
+
+    assert asyncio.run(go()) is True
+    assert world.events[1:] == [("splash", True), ("splash", False), ("llama", False), ("strata", True)]
 
 
-def test_a_request_relayed_to_splash_counts_as_answering(world, engine):  # noqa: F811
-    """目的: 中継の途中の要求（まだ Splash の数に出ていない）も数える。"""
-    nodes.state(engine["id"]).inflight = 1
+def test_a_direct_request_to_splash_counts_as_answering(world):
+    """目的: 内部の直結の要求（まだ Splash の数に出ていない）も、答えの途中に数える。"""
+    request = live_stats.begin(splash.get_instance(ALIAS)["port"])
     try:
         with pytest.raises(RuntimeError, match="答えている途中"):
             asyncio.run(large_model_lifecycle.release_for("strata"))
     finally:
-        nodes.state(engine["id"]).inflight = 0
+        live_stats.end(request)
     assert world.splash_on()
 
 
@@ -248,7 +266,7 @@ def test_splash_comes_back_when_the_other_model_fails_to_start(world):
     """目的: Strata の起動に失敗したら、止めた Splash を戻す。成功したら戻さない。"""
     world.starts = (False, "no memory")
     assert asyncio.run(gw.ensure_ready("muse")) is False
-    assert world.events == [("splash", False), ("llama", False), ("strata", True), ("splash", True)] and world.splash_on()
+    assert world.moves() == [("splash", False), ("strata", True), ("splash", True)] and world.splash_on()
     world.events.clear()
     world.starts = (True, "")
     assert asyncio.run(gw.ensure_ready("muse")) is True
@@ -266,50 +284,23 @@ def test_splash_comes_back_when_the_client_goes_away_before_the_start(world):
     assert world.splash_on()
 
 
-@pytest.mark.parametrize("placed", [False, True])
-def test_a_request_wakes_splash_with_or_without_a_usage_placement(world, host, engine, monkeypatch, placed):  # noqa: F811
-    """目的: 用途の割り当てがこの Mac を指すときも、止まっている Splash を起動する。ほかの機械を指すなら起こさない。"""
-    def plan(*_a, **_k):
-        if host.state["running"]:
-            return ["splash"]
-        raise HTTPException(503, "down")
-
-    host.state["running"] = False
-    monkeypatch.setattr(node_router, "plan_sync", plan)
-    monkeypatch.setattr(node_router, "placed_target", lambda _u, model: [(engine["id"], model)] if placed else [])
-    assert asyncio.run(node_router.plan_with_wake(ALIAS, "chat", False, usage="chat")) == ["splash"]
-    assert world.events[-1] == ("splash", True)
-    host.state["running"] = False
-    monkeypatch.setattr(node_router, "placed_target", lambda _u, model: [("another", model)])
-    with pytest.raises(HTTPException):
-        asyncio.run(node_router.plan_with_wake(ALIAS, "chat", False, usage="chat"))
-    assert not host.state["running"]
-    # 待っても起動できないときは、理由を返す
-    monkeypatch.setattr(node_router, "placed_target", lambda _u, _m: [])
-    monkeypatch.setattr(provider(), "_active_requests", 1)
-    with pytest.raises(HTTPException, match="答えている途中"):
-        asyncio.run(node_router.plan_with_wake(ALIAS, "chat", False))
-
-
-def test_auto_still_means_splash_while_it_is_stopped(world, host, monkeypatch):  # noqa: F811
+def test_auto_still_means_splash_while_it_is_stopped(world):
     """目的: 既定が Splash なら、載せ替えで止まっている間の「自動」も Splash のモデルになり、要求で起動する。"""
-    runtime_policy.save_policy(runtime_policy.RuntimePolicy(selected_runtime="splash"))
-    host.state["running"] = False
-    monkeypatch.setattr(nodes, "is_available", lambda _n: False)         # 止めたあとの健康確認の結果
-    assert gateway.settle_auto("auto") == ALIAS
     from app.models_mgmt import ai_gateway
 
+    runtime_policy.save_policy(runtime_policy.RuntimePolicy(selected_runtime="splash"))
+    world.engine.on = False
+    assert gateway.settle_auto("auto") == "auto" and gateway.resolve_instance("auto")["alias"] == ALIAS
     assert asyncio.run(ai_gateway.resolve_ai_target("text.generate")).model == ALIAS
-    host.state["operable"] = False                                       # ここから起動できないなら、今までどおり
-    assert gateway.settle_auto("auto") != ALIAS
 
 
-def test_loading_splash_from_the_screen_frees_the_others_first(world, host):  # noqa: F811
+def test_loading_splash_from_the_screen_frees_the_others_first(world):
     """目的: 画面からの Splash のロードでも、Strata と llama.cpp を先に降ろす。"""
-    host.state["running"] = False
+    world.engine.on = False
     world.strata = "ready"
     asyncio.run(provider_adapters.load_model("splash", ALIAS))
-    assert world.events == [("strata", False), ("llama", False), ("splash", True)]
+    assert world.moves() == [("strata", False), ("splash", True)]
+    assert world.events.index(("llama", False)) < world.events.index(("splash", True))
 
 
 def test_only_repeated_alternation_is_slowed_down(world, monkeypatch):
@@ -337,15 +328,21 @@ def test_split_files_and_released_weights_are_counted(world, monkeypatch, tmp_pa
     for index in (1, 2, 3):
         (tmp_path / f"m-{index:05d}-of-00003.gguf").write_bytes(b"x" * 100)
     item = {"model_path": str(tmp_path / "m-00001-of-00003.gguf")}
-    monkeypatch.setattr(machine, "memory", lambda: Memory(total=1000, available=400), raising=False)
-    monkeypatch.setattr(splash, "_weights_bytes", 90)
-    monkeypatch.setattr(splash, "_status", (0.0, "", {"released": False}))
-    assert not large_model_lifecycle._crowds_splash(item)                # 345 <= 400
-    monkeypatch.setattr(splash, "_status", (0.0, "", {"released": True}))
-    assert large_model_lifecycle._crowds_splash(item)                    # 345 + 90 > 400
-    monkeypatch.setattr(machine, "memory", lambda: Memory(total=1000, available=200), raising=False)
-    monkeypatch.setattr(splash, "_status", (0.0, "", None))
-    assert large_model_lifecycle._crowds_splash(item)                    # 1 つ目の 100 だけでは決めない
+    keep, limit = pressure.reserve(), splash.start_bytes(splash._read()[ALIAS])      # 載せてよいのは、常駐の取り分を引いた残り
+
+    def free(size):
+        monkeypatch.setattr(machine, "memory", lambda: Memory(total=1 << 40, available=keep + size), raising=False)
+
+    free(400)
+    monkeypatch.setattr(splash, "_status", {ALIAS: (0.0, {"released": False})})
+    assert not large_model_lifecycle._crowds_splash(item, ALIAS)                # 345 <= 400
+    monkeypatch.setattr(splash, "_status", {ALIAS: (0.0, {"released": True})})
+    assert large_model_lifecycle._crowds_splash(item, ALIAS)                    # 345 + 上限 > 400
+    free(limit + 400)
+    assert not large_model_lifecycle._crowds_splash(item, ALIAS)
+    free(200)
+    monkeypatch.setattr(splash, "_status", {})
+    assert large_model_lifecycle._crowds_splash(item, ALIAS)                    # 1 つ目の 100 だけでは決めない
 
 
 @pytest.mark.parametrize(("available", "stops"), [(1 << 40, False), (1, True)])
@@ -375,6 +372,7 @@ def test_a_llama_model_joins_the_same_queue(world, monkeypatch, tmp_path, availa
 def test_nothing_waits_or_stops_on_a_machine_with_its_own_gpu_memory(world, monkeypatch):
     """目的: Linux の PC の動きを変えない。順番を取らず、待たず、Splash の処理もしない。"""
     monkeypatch.setattr(machine, "unified_memory", False, raising=False)
+    monkeypatch.setattr(splash, "installed", lambda: False)             # Linux には Splash の本体が無い
     monkeypatch.setattr(splash, "occupancy", lambda: pytest.fail("Splash を見た"))
     monkeypatch.setattr(model_turn, "_others_starting", lambda *_a: pytest.fail("順番を待った"))
     monkeypatch.setattr(provider(), "_active_requests", 1)
@@ -453,9 +451,7 @@ def test_requests_are_refused_at_once_while_a_model_is_being_fetched(world, monk
         await asyncio.sleep(0.2)
         began = time.monotonic()
         try:
-            return await splash.ensure_ready(ALIAS), time.monotonic() - began
-        except RuntimeError as exc:
-            return str(exc), time.monotonic() - began
+            return await splash.ensure_ready(ALIAS) or refusal(), time.monotonic() - began
         finally:
             await loading
 
@@ -466,18 +462,17 @@ def test_requests_are_refused_at_once_while_a_model_is_being_fetched(world, monk
         assert "取得しています" in result and took < 0.3 and world.strata == "ready"
 
 
-def test_splash_comes_back_when_the_client_goes_away_while_it_is_stopping(world, host, monkeypatch):  # noqa: F811
+def test_splash_comes_back_when_the_client_goes_away_while_it_is_stopping(world, monkeypatch):
     """目的: Splash を止めている最中に要求が去っても、止め終わってから戻す。"""
-    real = host.login_service_run
+    real = splash.stop_instance
     stopping = threading.Event()
 
-    def run(name, on):
-        if not on:
-            stopping.set()
-            time.sleep(0.3)
-        return real(name, on)
+    def stop(alias):
+        stopping.set()
+        time.sleep(0.3)
+        return real(alias)
 
-    monkeypatch.setattr(host, "login_service_run", run)
+    monkeypatch.setattr(splash, "stop_instance", stop)
 
     async def go():
         going = asyncio.create_task(gateway._prepare_switch("muse"))
@@ -488,7 +483,7 @@ def test_splash_comes_back_when_the_client_goes_away_while_it_is_stopping(world,
         await asyncio.gather(*model_turn._tasks)
 
     asyncio.run(go())
-    assert world.events == [("splash", False), ("splash", True)] and world.splash_on()
+    assert world.moves() == [("splash", False), ("splash", True)] and world.splash_on()
 
 
 @pytest.mark.parametrize("when", ["refused", "left"])
@@ -522,7 +517,7 @@ def test_the_gateway_brings_splash_back_when_the_model_was_never_started(world, 
         await asyncio.gather(*model_turn._tasks)
 
     asyncio.run(go())
-    assert world.events == [("splash", False), ("llama", False), ("splash", True)]
+    assert world.moves() == [("splash", False), ("splash", True)]
 
 
 def test_splash_does_not_come_back_onto_another_loaded_model(world):
@@ -561,7 +556,7 @@ def test_container_runtimes_take_the_same_turn(world, monkeypatch):
     assert problems["m"] == splash.UNREADABLE and world.events == []
     world.status = {"ready": True, "waiting": 0}
     assert asyncio.run(ensure()) is False
-    assert world.events == [("splash", False), ("m", True), ("splash", True)]
+    assert world.moves() == [("splash", False), ("m", True), ("splash", True)]
 
 
 def test_a_direct_llama_call_reports_why_it_was_refused(world, monkeypatch):

@@ -126,15 +126,15 @@ def test_qwen4_and_ling_are_registerable_and_unwhitelisted_uncensored_is_hidden(
 
 def test_qwen4_gguf_rows_match_upstream_and_follow_the_existing_size_rule():
     """目的: Qwen4 の GGUF の行が上流の表の全部（Unsloth の UD-*・ISTA の K 量子・UkisAI の Swift）にそろい、
-    大きさが「1 つ目のファイル + PLE の表」の計算（既存の UD-Q4_K_XL の 38.1・36.2GB と同じ）で出ていること。
+    大きさが「1 つ目のファイル + PLE の表」の計算（2027-01-01 に Unsloth の v3.5 のファイルで計算し直した）で出ていること。
 
     根拠: 2026-12-19 利用者「Models の LLM 目録を更新」。上流の GGUF_QUANTS のファイルの大きさ（バイト）から計算した値。
     推測で埋めない: Compact・Balanced は 0.2.30 から v3（15.26・24.87GB）で必要メモリの公式値が無いので None。
     """
     ple = {"iq4_nl": 11_520_258_240, "q5_1": 15_360_344_256, "q8_0": 21_760_487_616}
-    shard1 = {"ud-q4_k_xl": (24_719_106_144, "iq4_nl"), "ud-q4_k_m": (23_664_328_800, "iq4_nl"),
+    shard1 = {"ud-q4_k_xl": (25_096_552_544, "iq4_nl"), "ud-iq3_xxs": (17_301_864_544, "iq4_nl"), "ud-q4_k_m": (23_664_328_800, "iq4_nl"),
               "ud-q5_k_xl": (27_838_636_640, "q5_1"), "ud-q6_k_xl": (30_450_999_392, "q8_0"),
-              "ud-q8_k_xl": (40_530_169_952, "q8_0"), "gsq-rco-q4_k_s": (20_924_383_520, "q8_0"),
+              "ud-q8_k_xl": (41_651_081_312, "q8_0"), "gsq-rco-q4_k_s": (20_924_383_520, "q8_0"),
               "gsq-rco-iq3_s": (16_613_949_728, "q8_0"), "ukisai-gsq-rco-iq2_s": (13_386_391_776, "q8_0")}
     for quant, (size, table) in shard1.items():
         row = next(q for q in strata_catalog.quantizations("qwen4-35b-a3b") if q.id == quant)
@@ -171,7 +171,7 @@ def test_unwhitelisted_uncensored_quant_is_neither_shown_nor_registerable(monkey
 
 def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkeypatch):
     """目的: 0.2.13 までの DeepSeek V4.1 の量子化は登録できない（0.2.40 の 1214 版は出る）。Inkling の Unsloth の 9 種（0.2.23 から提供終了）は
-    画面に出ないが、入れてある物は動くので登録の検査は通す。NVIDIA 専用の Hy4 の GGUF は NVIDIA の無い PC で出ない。
+    画面に出ないが、入れてある物は動くので登録の検査は通す。Hy4 は 4.0 の 5 種が「手元にある物だけ」になり、4.1 の GGUF が出る。
 
     根拠: 上流 docs/DEEPSEEK41.md「Strata no longer runs DeepSeek V4.1-Flash」・inkling_fit.py の LEGACY_UNSLOTH_ORDER・
     hy4_gguf.py の ENGINE_NOTE。「動かない物を目録に出さない」。
@@ -182,9 +182,9 @@ def test_retired_and_legacy_rows_are_hidden_but_installed_ones_stay_valid(monkey
     assert not strata_catalog.quant_visible("inkling-2-mini", "ud-q8_k_xl")
     for quant in ("sq-20", "sq-15", "sq-10", "ud-q4_k_xl", "gsq-rco-iq3_s"):
         assert strata_catalog.quant_visible("inkling-2-mini", quant), quant
-    assert not strata_catalog.quant_visible("hy4-flash", "q4_k_m_mtp_q8_0", nvidia=False)
-    assert strata_catalog.quant_visible("hy4-flash", "q4_k_m_mtp_q8_0", nvidia=True)
-    assert strata_catalog.quant_visible("hy4-flash", "sq-64", nvidia=False)
+    for quant in ("sq-64", "sq-96", "sq-128", "q4_k_m_mtp_q8_0", "q4_k_m_mtp_q8_0_prune25"):
+        assert strata_catalog.is_valid("hy4-flash", quant) and not strata_catalog.quant_visible("hy4-flash", quant, nvidia=True), quant
+    assert strata_catalog.quant_visible("hy4-flash", "gsq-rco-iq2_xxs", nvidia=False)
     monkeypatch.setattr(strata_catalog, "has_nvidia_gpu", lambda: False)
     monkeypatch.setattr(strata_catalog, "machine_gib", lambda: (64.0, 16.0))
     rows = {row["id"]: row for row in strata_catalog.api_payload()["families"]}

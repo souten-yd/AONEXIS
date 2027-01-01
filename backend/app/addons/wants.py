@@ -119,6 +119,16 @@ def _found(addon_id: str) -> None:
         _change(addon_id, told=[code for code in told if code != "nowhere"])
 
 
+def spend(who: str, node: dict) -> bool:
+    """人が名指ししていない起こし方の 1 回を、1 日の回数に数える（Add-on の印と同じ記録・同じ上限 PER_DAY と、眠らせた回数の上限）。
+    上限なら数えずに False。who は記録の名前（Add-on の id と重ならない物。重い仕事の裏起こしは "llm"）。"""
+    starts = _starts(_row(who))
+    if len(starts) >= PER_DAY or policy.auto_sleeps(node.get("power_log"), _clock()) >= policy.DAILY_LIMIT:
+        return False
+    _change(who, starts=[*starts, {"at": round(_clock(), 1), "word": "", "node": node["id"]}])
+    return True
+
+
 # ---- 起こす（node_ops.idle_tick から）
 async def tick() -> None:
     if not _marks:
@@ -191,7 +201,7 @@ async def _choose() -> tuple[dict | None, bool, str]:
              if node.get("enabled", True) and not node.get("provider") and not nodes.on_this_machine(node)}
     rows = []
     for row in await asyncio.gather(*(machines.one(node) for node in known.values())):
-        games = known[row["id"]].get("games")
+        games = nodes.games(known[row["id"]])
         apart = GAMES if games else UNSURE if games is None and setting.mode == "auto" else ""
         if not apart and row["wakeable"] and not row["awake"] and not nodes.normalize_power(None, known[row["id"]].get("power"))["auto_wake"]:
             apart = AUTO_OFF                                   # 人がいない時間にも動くので、機械ごとの「寝ていたら自動で起こす」に従う

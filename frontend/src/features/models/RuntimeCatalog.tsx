@@ -22,7 +22,7 @@ import {
 } from "../../api/models";
 
 export interface RuntimeCatalogProps {
-  /** backend の runtime id（llama / radiance / sly-radiance / strata / maya / mlx）。 */
+  /** backend の runtime id（llama / radiance / sly-radiance / strata / maya / mlx / splash）。 */
   runtime: string;
   /** 取得したファイルを登録画面へ渡す（取得後の登録は各ランタイムの API を使う）。 */
   onRegister?: (path: string, entry: RuntimeCatalogEntry) => void;
@@ -57,6 +57,9 @@ interface JobEntry {
   /** 再表示したジョブは最初の状態でトーストを出さない。 */
   restored?: boolean;
 }
+
+/** Mac で、全部を GPU と同じメモリーに置いて動くランタイム。メモリーの量が決め手なので、いつも見せる。 */
+const MAC_RUNTIMES = ["mlx", "splash"];
 
 const DOC_SUFFIX = /\.(md|txt|json|yaml|yml|py|html|pdf|part|lock|gitattributes)$/i;
 
@@ -326,7 +329,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
   // 目録の値に、開いたときに読んだ大きさ・載るか・取得済みを重ねる
   const variants: Array<RuntimeCatalogVariant & { local_path: string }> = model.variants.map((v) => {
     const d = details?.variants.find((item) => item.id === v.id);
-    return d ? { ...v, size_gib: d.size_gib ?? v.size_gib, fit: d.fit, supported: d.supported, reason: d.reason || v.reason,
+    return d ? { ...v, size_gib: d.size_gib ?? v.size_gib, download_gib: d.download_gib, fit: d.fit, supported: d.supported, reason: d.reason || v.reason,
       state: d.local_path && registeredPaths.has(d.local_path) ? "registered" : d.state, local_path: d.local_path }
       : { ...v, local_path: "" };
   });
@@ -414,7 +417,8 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
         disabled: busy || running || !downloadRoot, run: () => void startMaya() };
     }
     if (variant.acquire === "hf") {
-      return { label: busy ? "始めています…" : variant.size_gib != null ? `取得する（約 ${gib(variant.size_gib)}）` : "取得する",
+      const size = variant.download_gib ?? variant.size_gib;      // 手元にもうある分は取らない（Splash）
+      return { label: busy ? "始めています…" : size != null ? `取得する（約 ${gib(size)}）` : "取得する",
         disabled: busy || running, run: () => void start() };
     }
     return { label: "目録から取得できません（手元のファイルから登録してください）", disabled: true, run: () => {} };
@@ -493,7 +497,7 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
                       {/* 数字と単位の途中で折らない（区切りの「·」の後ろだけで折る） */}
                       {v.size_gib != null ? <span className="whitespace-nowrap">容量 {gib(v.size_gib)}</span>
                         : isFetching && v.acquire === "hf" ? "容量を読んでいます…" : ""}
-                      {(expert || runtime === "mlx") && v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
+                      {(expert || MAC_RUNTIMES.includes(runtime)) && v.memory_gib != null && <> · <span className="whitespace-nowrap">メモリ {gib(v.memory_gib)}</span></>}
                       {v.maker && <> · <span className="whitespace-nowrap">{v.maker} の版</span></>}
                     </span>
                     {(v.note || (!v.supported && v.reason)) && (
@@ -527,10 +531,10 @@ function ModelCard({ runtime, model, entries, expert, pick, subtitle, hardware, 
           {variant?.supported && variant.fit === "slow" && (
             <p className="text-[11px] text-amber-700 dark:text-amber-300">GPU に収まらない分を RAM や SSD から読むので、遅くなります。</p>
           )}
-          {variant?.supported && variant.fit === "no" && runtime === "mlx" && variant.memory_gib != null && (
+          {variant?.supported && variant.fit === "no" && MAC_RUNTIMES.includes(runtime) && variant.memory_gib != null && (
             <p className="text-xs text-amber-700 dark:text-amber-300">この Mac のメモリーでは動きません（約 {gib(variant.memory_gib)} 必要です）。</p>
           )}
-          {variant?.supported && variant.fit === "no" && runtime !== "mlx" && ram != null && vram != null && (
+          {variant?.supported && variant.fit === "no" && !MAC_RUNTIMES.includes(runtime) && ram != null && vram != null && (
             <p className="text-xs text-amber-700 dark:text-amber-300">
               この PC のメモリ（RAM {Math.round(ram)} GiB＋VRAM {Math.round(vram)} GiB）では足りない見込みです。小さい量子化を選んでください。
             </p>
@@ -679,7 +683,7 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
     <div className="space-y-3" data-runtime-catalog={runtime} data-expert={expert ? "on" : "off"}>
       {error && <p className="text-xs text-red-600">{error instanceof Error ? error.message : "目録を読めませんでした"}</p>}
       {isLoading && <Skeleton className="h-20" />}
-      {block && !block.installed && runtime !== "mlx" && (      // MLX は登録の画面が、導入の場所への案内を出す
+      {block && !block.installed && !MAC_RUNTIMES.includes(runtime) && (      // Mac の物は登録の画面が、導入の場所への案内を出す
         <p className="rounded-xl border border-amber-300 bg-amber-50 p-3 text-xs text-amber-700 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
           このランタイムはまだ導入されていません。導入してから登録してください。
         </p>
@@ -697,7 +701,7 @@ export function RuntimeCatalog({ runtime, onRegister, expert: expertProp }: Runt
       )}
       {models.length > 0 && block?.download_root && (
         <p className="text-[11px] text-zinc-500" data-download-root>
-          取得先 <span className="break-all font-mono">{block.download_root}</span>（LLM 共通設定の「モデルの保存場所」の既定。そこで変えられます）
+          取得先 <span className="break-all font-mono">{block.download_root}</span>{runtime === "splash" ? "（Splash が読む場所。変えられません）" : "（LLM 共通設定の「モデルの保存場所」の既定。そこで変えられます）"}
         </p>
       )}
       {models.length > 0 && (

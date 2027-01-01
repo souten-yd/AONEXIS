@@ -1013,6 +1013,28 @@ class RouteBody(BaseModel):
     model: str = "llama3.2"
 
 
+class AnswerHereBody(BaseModel):
+    node: str = Field(min_length=1, max_length=64)
+    message: str = Field(min_length=1, max_length=64)        # 押した返事の id。その回の待ちだけを抜く
+
+
+@router.post("/answer-here")
+async def answer_here(body: AnswerHereBody, user: User = Depends(require_permission("workflows.run"))) -> dict:
+    """別の機械が起きるのを待っている返事を、待たずにこの機械のモデルで答えさせる（起こすのは続け、次の発言は起きた機械を使う）。
+    自分の会話の、いま作っている返事だけ（ほかの人の待ちは抜けない）。"""
+    from app.models_mgmt import node_router
+
+    def mine() -> bool:
+        with SessionLocal() as db:
+            return db.query(ChatMessage.id).join(Conversation, Conversation.id == ChatMessage.conversation_id).filter(
+                ChatMessage.id == body.message, ChatMessage.role == "assistant", ChatMessage.status == "generating",
+                Conversation.owner_user_id == user.id).first() is not None
+
+    if not await asyncio.to_thread(mine):
+        raise HTTPException(status_code=404, detail="待っている返事が見つかりません")
+    return {"released": node_router.answer_here(body.node, body.message)}
+
+
 @router.post("/route")
 async def route_message(
     body: RouteBody, user: User = Depends(require_permission("workflows.run")),
@@ -1291,12 +1313,16 @@ def handoff_context(conv_id: str, current_user_id: str | None, limit_chars: int,
 
 def _answered(request, asked: str) -> dict:
     """返事を作った機械とモデル（応答にある事実だけ。provider が控えた物）。away は別の機械、auto はモデルを「自動」で頼んだ回。"""
-    from app.models_mgmt import nodes
+    from app.models_mgmt import node_router, nodes
 
     node = nodes.get(request.answered_by) if request.answered_by != nodes.LOCAL_ID else None
     away = request.answered_by != nodes.LOCAL_ID and not (node and nodes.on_this_machine(node))         # この機械の中の、別の実行環境は「別の機械」ではない
+    stood, _, why = str(getattr(request, "stood_in", "") or "").partition(";")
     return {"machine": ((node or {}).get("name") or request.answered_by) if away else nodes.self_name(), "model": request.answered_model,
-            "away": away, "auto": asked in ("", "auto")}
+            "away": away, "auto": asked in ("", "auto"),
+            # 選んだ機械が使えず、この機械が代わりに答えた回だけ: 返事のそばに出す 1 行（黙って替えない）
+            **({"note": node_router.stand_in_note(stood, why, request.answered_model, ((node or {}).get("name") or request.answered_by) if away else "")}
+               if stood and request.answered_by != stood else {})}
 
 
 async def _stream_round(provider, runtime_request, request_id: str, buf: dict, stats: dict, job, maybe_ckpt,
@@ -1440,6 +1466,9 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.models_mgmt import usage_placement
 
     usage_placement.assume("assistant")          # 別の thread で解く行き先（区分・実行元の確認）も、会話の割り当てで見る
+    from app.models_mgmt import node_router as _node_router
+
+    _node_router.mark_turn(assistant_id)         # この回の LLM の依頼に印を付ける（「この機械で今すぐ答える」と、代わりに答えた来歴を、この回にだけ当てる）
     from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
     def finish_if_pending(status: str, error: str) -> None:
@@ -1540,6 +1569,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     buf = {"content": "", "thinking": "", "last_ckpt": 0.0, "meta": {}}
     knowledge_sources: list[dict] = []  # display-only evidence, held until the successful DB checkpoint
 
+    from app.models_mgmt import node_router as _node_router
+
     def checkpoint(final: bool = False, status: str = "generating", error: str = "") -> None:
         db = SessionLocal()
         try:
@@ -1556,6 +1587,11 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     assistant_images.remove(conv_id, assistant_id)
                 except (OSError, ValueError) as exc:
                     logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
+            # 選んだ機械が使えず、代わりが答えた回（道具の往復の途中の 1 回だけでも・Deep Research でも）: そのことを来歴に残す。
+            # OpenCode の依頼は回の印を運べず、どの会話の物か確かには分からないので、付けない
+            stood_now = _node_router.stood(assistant_id)
+            if stood_now and not (buf["meta"].get("answered") or {}).get("note"):
+                buf["meta"]["answered"] = {**stood_now, **(buf["meta"].get("answered") or {}), "note": stood_now["note"]}
             meta = {**buf["meta"]}
             if params.get("resume_marker"):
                 meta["auto_resume"] = params["resume_marker"]   # 再起動からの再開の印を、回の途中の保存で消さない
@@ -2452,7 +2488,7 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 if (state["phase"], state["detail"]) != last_seen:
                     last_seen = (state["phase"], state["detail"])
                     job.log("stats", phase=state["phase"], detail=state["detail"], tok_per_sec=0, gen_tokens=0,
-                            prompt_tokens=None, context_max=stats["context_max"])
+                            prompt_tokens=None, context_max=stats["context_max"], waking=state.get("waking", ""))
                 await asyncio.sleep(model_wait.WAIT_POLL_SECONDS)
 
         wait_watch = asyncio.get_running_loop().create_task(watch_wait_phase())
@@ -3853,7 +3889,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                 elif ev.get("message") == "memory":   # 答えに使った記憶（件数と ID だけ。本文は流さない）
                     await websocket.send_text(json.dumps({"type": "memory", "count": ev.get("count", 0), "ids": ev.get("ids", [])}))
                 elif ev.get("message") == "answered":   # 返事を作っている機械とモデル
-                    await websocket.send_text(json.dumps({"type": "answered", **{k: ev.get(k) for k in ("machine", "model", "away", "auto")}}, ensure_ascii=False))
+                    await websocket.send_text(json.dumps({"type": "answered", **{k: ev.get(k) for k in ("machine", "model", "away", "auto", "note")}}, ensure_ascii=False))
                 elif ev.get("message") == "tool":
                     await websocket.send_text(json.dumps({"type": "tool", "tool": ev.get("tool", {})}, ensure_ascii=False))
                 elif ev.get("message") == "permission":
@@ -3880,6 +3916,7 @@ async def stream_message(websocket: WebSocket, message_id: str):
                         # OpenCode provides a per-step numerator, distinct from cumulative generation.
                         "used_tokens": ev.get("used_tokens"),
                         "detail": ev.get("detail", ""),
+                        **({"waking": ev["waking"]} if ev.get("waking") else {}),      # 起きるのを待っている機械（「この機械で今すぐ答える」を出す）
                     }))
                 elif ev.get("message") == "todos":
                     await websocket.send_text(json.dumps({"type": "todos", "todos": ev.get("todos", [])}, ensure_ascii=False))

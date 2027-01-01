@@ -1,4 +1,4 @@
-"""ControlDeck が管理するローカルランタイム（llama.cpp・Strata・Maya-S・Radiance・Sly-Radiance・MLX）の共通の入口。
+"""ControlDeck が管理するローカルランタイム（llama.cpp・Strata・Maya-S・Radiance・Sly-Radiance・MLX・Splash）の共通の入口。
 
 同名の関数を持つ各ランタイムのモジュールへ委譲する。Strata は任意の Terminal Add-on で、
 ControlDeck のローカル LLM ゲートウェイを暗黙に置き換えたり変更したりしない。
@@ -18,13 +18,16 @@ MAYA_S = "maya-s"
 RADIANCE = "radiance"
 SLY_RADIANCE = "sly-radiance"
 MLX = "mlx"
-RUNTIMES = (LLAMA, STRATA, MAYA_S, RADIANCE, SLY_RADIANCE, MLX)
+SPLASH = "splash"
+RUNTIMES = (LLAMA, STRATA, MAYA_S, RADIANCE, SLY_RADIANCE, MLX, SPLASH)
 
 
 def module_for(runtime: str):
-    from app.models_mgmt import llama, strata_gateway, maya_s, mlx, radiance, sly_radiance
+    from app.models_mgmt import llama, strata_gateway, maya_s, mlx, radiance, sly_radiance, splash
     if runtime == MLX:
         return mlx
+    if runtime == SPLASH:
+        return splash
     if runtime == RADIANCE:
         return radiance
     if runtime == SLY_RADIANCE:
@@ -119,7 +122,7 @@ def _list_instances(*, runtime: str = "", role: str = "", without_llama: bool = 
         items += _strata_instances()
     if runtime in ("", MAYA_S):
         items += _maya_s_instances()
-    for container in (RADIANCE, SLY_RADIANCE, MLX):
+    for container in (RADIANCE, SLY_RADIANCE, MLX, SPLASH):
         if runtime in ("", container):
             items += _container_instances(container)
     if role:
@@ -156,6 +159,19 @@ def get_instance(alias: str) -> dict:
     if item is None:
         raise KeyError(f"モデル設定が見つかりません: {alias}")
     return module_for(str(item["runtime"])).get_instance(alias)
+
+
+def taken_elsewhere(alias: str) -> str:
+    """別の機械の登録（切の物も）が同じ名前のモデルを持っていれば、断る文。名前だけで振り分けるので、違うモデルが同じ名前だと取り違える。"""
+    from app.models_mgmt import nodes
+
+    owner = nodes.holder(alias)
+    return f"別の機械「{owner['name']}」に同じ名前のモデルがあります。ほかの名前にしてください" if owner else ""
+
+
+def answers_to(instance: dict, name: str) -> bool:
+    """この登録を指す名前か。Splash は、前の形で使っていた長い名前（配布元/名前:量子化）でも受ける。"""
+    return str(instance.get("alias")) == name or (instance.get("runtime") == SPLASH and bool(name) and instance.get("model") == name)
 
 
 def alias_taken_by_other_runtime(alias: str, runtime: str) -> str:
@@ -328,11 +344,11 @@ async def await_capacity(alias: str, port: int, needed_tokens: int, *,
 def installed_runtimes() -> dict[str, bool]:
     from app.models_mgmt import llama
 
-    from app.models_mgmt import strata, maya_s, mlx, radiance, sly_radiance
+    from app.models_mgmt import strata, maya_s, mlx, radiance, sly_radiance, splash
 
     return {LLAMA: llama.is_installed(), STRATA: strata.installed(),
             MAYA_S: maya_s.installed(), RADIANCE: radiance.installed(),
-            SLY_RADIANCE: sly_radiance.installed(), MLX: mlx.installed()}
+            SLY_RADIANCE: sly_radiance.installed(), MLX: mlx.installed(), SPLASH: splash.installed()}
 
 
 def adapter_for(runtime: str):

@@ -172,14 +172,6 @@ class HostPlatform:
         unknown は、登録はあるのに、動いているかを読めなかったとき True（running は False のまま）。"""
         return {"installed": False, "operable": False, "running": False, "pid": None, "autostart": False, "unknown": False}
 
-    def login_service_run(self, name: str, running: bool) -> tuple[bool, str]:
-        """今すぐ起動・停止する（次のログインで起動するかは変えない）。(成否, 理由)。"""
-        return False, f"{self.name} では未対応です"
-
-    def login_service_autostart(self, name: str, enabled: bool) -> tuple[bool, str]:
-        """次のログインから起動するかを変える（今の稼働は変えない）。(成否, 理由)。"""
-        return False, f"{self.name} では未対応です"
-
     def wait_signal(self, signals: frozenset[int]) -> SignalOrigin:
         """block 済みの合図を 1 つ待つ。"""
         return SignalOrigin(signo=int(signal.sigwait(signals)))

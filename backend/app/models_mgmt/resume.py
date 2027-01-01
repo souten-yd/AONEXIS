@@ -19,6 +19,9 @@ def huggingface_download_runner(params: dict[str, Any]) -> Runner:
     """HuggingFace から GGUF を取る Job を、保存した引数から作り直す。"""
     from app.models_mgmt import hf
 
+    if params.get("splash"):
+        return _splash_runner(params)
+
     repo = str(params.get("repo") or "")
     files = [str(item) for item in params.get("files") or []]
     # 大きさは保存した引数ではなく、作り直した Job の開始時に HF の API から読む
@@ -48,7 +51,24 @@ def huggingface_download_runner(params: dict[str, Any]) -> Runner:
     return run
 
 
+def _splash_runner(params: dict[str, Any]) -> Runner:
+    """Splash の目録の行。何をどこへ取るかは目録が持つので、引数は行の id と版だけ。"""
+    async def run(job: jobs.Job) -> dict:
+        from app.models_mgmt import splash_catalog
+
+        return await splash_catalog.acquire(job, str(params["splash"]), revision=str(params.get("revision") or ""),
+                                            register=params.get("register"))
+
+    return run
+
+
 def huggingface_download_title(params: dict[str, Any]) -> str:
+    if params.get("splash"):
+        from app.models_mgmt import runtime_catalog
+
+        # 画面は、再開した取得を名前で目録の行に結び付ける（同じ repo に、いくつもの行がある）
+        if (entry := runtime_catalog.get_entry("splash", str(params["splash"]))) is not None:
+            return f"モデル取得: {entry.name}"
     return f"HuggingFace取得: {params.get('repo', '')}"
 
 
@@ -79,9 +99,12 @@ def strata_start_title(params: dict[str, Any]) -> str:
 
 def _hf_cleanup(params: dict[str, Any]) -> None:
     """取り消しのとき HF 取得の途中ファイルを消す（実処理は hf.py。遅延読み込み）。"""
-    from app.models_mgmt import hf
+    from app.models_mgmt import hf, splash_catalog
 
-    hf.cleanup_partial_files(params)
+    if params.get("splash"):
+        splash_catalog.discard(str(params["splash"]))
+    else:
+        hf.cleanup_partial_files(params)
 
 
 jobs.register_resumable(

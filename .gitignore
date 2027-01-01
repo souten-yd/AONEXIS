@@ -42,3 +42,6 @@ data/
 backups/
 !backend/tests/data/
 /dist/
+
+# Mac の画面のビルドが一時に置く設定
+frontend/.mac-vite.*/

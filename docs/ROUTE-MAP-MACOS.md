@@ -6,7 +6,7 @@
 
 - 線: 260 本（地図の 250 本と、Mac だけの 10 本）
 - 分類: 同じ 206・置き換え 30・作業中 0・Mac には無い 14・Mac だけ 10
-- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 141・コードを読んだだけ 40・通らない 0
+- 証拠（Mac に無い 14 本を除く）: 実際に動かした 65・試験が通った 139・コードを読んだだけ 42・通らない 0
 
 ## 守りが弱い線
 
@@ -119,8 +119,8 @@ flowchart LR
   launchd -->|"mac-log-rotate"| mac_host
   mac_host -->|"mac-host-state"| backend
   backend -->|"mac-launchd-units"| launchd
-  backend -->|"mac-splash-control"| launchd
   gateway -->|"mac-splash-inference"| splash
+  backend -->|"mac-splash-prepare"| splash
   gateway -->|"mac-mlx-inference"| mlx
 ```
 
@@ -287,7 +287,7 @@ flowchart LR
 | `ext-github-research` | Workflow エンジン・Project Lab → GitHub | - | Linux と同じ | 試験が通った | 試験 test_offline_research（20 件）・test_github_api（10 件） | 2026-12-23 |
 | `ext-hf-search` | モデル管理 → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_hf_search（11 件） | 2026-12-23 |
 | `ext-hf-catalog-details` | モデル管理 → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_model_catalog_models（17 件） | 2026-12-23 |
-| `ext-hf-download` | backend（FastAPI） → Hugging Face | - | Linux と同じ | 試験が通った | 試験 test_hf_download（27 件）・test_malware_scan（24 件） | 2026-12-23 |
+| `ext-hf-download` | backend（FastAPI） → Hugging Face | - | Linux と同じ | コードを読んだだけ | - | - |
 | `skills-fetch` | backend（FastAPI） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_skill_sources（19 件） | 2026-12-23 |
 | `skills-source-api` | backend（FastAPI） → GitHub | - | Linux と同じ | 試験が通った | 試験 test_skill_sources（19 件） | 2026-12-23 |
 | `skills-asset-fetch` | backend（FastAPI） → PyPI・npm | - | Linux と同じ | 試験が通った | 試験 test_skill_assets（15 件） | 2026-12-23 |
@@ -399,12 +399,12 @@ flowchart LR
 | 線 | from → to | Mac での形 | 守り | 証拠 | 確かめた方法 | 日付 |
 |---|---|---|---|---|---|---|
 | `mac-app-window` | AONEXIS.app（窓とメニューバー） → 画面（frontend / React） | 画面の操作・表示（同じ Web の画面を窓に出す。ログインも同じ）<br>`deploy/macos/app/WebScreen.swift`<br>`deploy/macos/build-app.sh` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
-| `mac-app-menu` | AONEXIS.app（窓とメニューバー） → launchd（Mac の常駐の管理） | 本体と LLM の起動・停止・再起動・ログイン時の自動起動の入切（決まった名前の常駐だけ）<br>`deploy/macos/app/Services.swift` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
+| `mac-app-menu` | AONEXIS.app（窓とメニューバー） → launchd（Mac の常駐の管理） | 本体とスリープ防止の起動・停止・再起動・ログイン時の自動起動の入切（決まった名前の常駐だけ）<br>`deploy/macos/app/Services.swift` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
 | `mac-autostart` | launchd（Mac の常駐の管理） → backend（FastAPI） | ログイン時の AONEXIS の起動と、落ちたときの起動し直し<br>`deploy/macos/service.sh`<br>`deploy/macos/run-web.sh`<br>`deploy/macos/install.sh` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
 | `mac-awake` | launchd（Mac の常駐の管理） → この Mac（電源・ログ・計測） | caffeinate でスリープを防ぐ（電源につないでいる間）<br>`deploy/macos/install.sh` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
 | `mac-log-rotate` | launchd（Mac の常駐の管理） → この Mac（電源・ログ・計測） | 1 時間ごとにログを圧縮し、古い世代を消す<br>`deploy/macos/rotate-logs.sh` | Linux と同じ | 試験が通った | 試験 test_macos_service（24 件） | 2026-12-23 |
 | `mac-host-state` | この Mac（電源・ログ・計測） → backend（FastAPI） | メモリ・CPU・GPU の値（psutil・ioreg。読むだけ）<br>`backend/app/platforms/macos.py` | Linux と同じ | 実際に動かした | 機能・ニュース・監視・診断の一覧を読み、メモリの大きさがこの Mac の値と合い、GPU を Apple と見ることを見た | 2026-12-23 |
-| `mac-launchd-units` | backend（FastAPI） → launchd（Mac の常駐の管理） | アプリ・llama.cpp・MLX の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た | 2026-12-23 |
-| `mac-splash-control` | backend（FastAPI） → launchd（Mac の常駐の管理） | Splash の起動・停止・自動起動（com.controldeck.llm だけ）<br>`backend/app/models_mgmt/splash.py`<br>`backend/app/platforms/macos.py` | Linux と同じ | 試験が通った | 試験 test_splash_runtime（11 件） | 2026-12-23 |
-| `mac-splash-inference` | LLM ゲートウェイ（/api/v1/llm/v1） → Splash（Mac の LLM サーバー） | ゲートウェイから 127.0.0.1 の Splash への要求（推論ノードの登録として扱う）<br>`backend/app/models_mgmt/splash.py`<br>`backend/app/models_mgmt/node_router.py` | Linux と同じ | 試験が通った | 試験 test_splash_runtime（11 件） | 2026-12-23 |
+| `mac-launchd-units` | backend（FastAPI） → launchd（Mac の常駐の管理） | アプリ・llama.cpp・MLX・Splash の常駐の登録・起動・停止（置き場所の印が付いた com.controldeck.unit.* だけ）<br>`backend/app/platforms/launchd_units.py` | Linux と同じ | 実際に動かした | アプリを登録して起動すると launchd に自分の印の常駐が増え、動いている状態になり、停止で消えることを見た | 2026-12-23 |
+| `mac-splash-inference` | LLM ゲートウェイ（/api/v1/llm/v1） → Splash（Mac の LLM サーバー） | ゲートウェイから 127.0.0.1 の Splash への要求（登録ごとの常駐。サーバーだけが知る鍵を付ける）<br>`backend/app/models_mgmt/splash.py`<br>`backend/app/models_mgmt/splash_serve.py` | Linux と同じ | 試験が通った | 試験 test_splash_runtime（11 件） | 2026-12-23 |
+| `mac-splash-prepare` | backend（FastAPI） → Splash（Mac の LLM サーバー） | 目録から取ったモデルの準備（Splash の models.py prepare を 1 回。通信なし・版を指定。Splash が答えている間でもよい）<br>`backend/app/models_mgmt/splash_catalog.py` | Linux と同じ | コードを読んだだけ | - | - |
 | `mac-mlx-inference` | LLM ゲートウェイ（/api/v1/llm/v1） → MLX（mlx-vlm のサーバー） | ゲートウェイから 127.0.0.1 の MLX のサーバーへの要求（登録ごとの常駐。サーバーだけが知る鍵を付ける。外の画像の URL は断る）<br>`backend/app/models_mgmt/mlx.py`<br>`backend/app/models_mgmt/mlx_serve.py` | Linux と同じ | コードを読んだだけ | - | - |

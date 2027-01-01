@@ -15,6 +15,7 @@ from app.jobs import service as jobs
 from app.models import User
 from app.platforms import host
 from app.models_mgmt import resume as model_resume
+from app.models_mgmt import splash as splash_values
 from app.schemas.models import AcquireBody
 from app.security.deps import require_permission
 from app.security.offline import ExternalResearchBlocked
@@ -27,32 +28,6 @@ async def runtime_environment(user: User = Depends(require_permission("workflows
     from app.models_mgmt import runtime_policy
 
     return await runtime_policy.environment()
-
-
-class SplashBody(BaseModel):
-    autostart: bool
-
-
-@router.get("/splash")
-async def splash_detail(user: User = Depends(require_permission("workflows.run"))):
-    """この Mac で動く Splash の状態（無ければ null）。"""
-    from app.models_mgmt import splash
-
-    return await splash.detail()
-
-
-@router.put("/splash")
-async def splash_update(body: SplashBody, request: Request,
-                        user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
-    from app.models_mgmt import splash
-
-    try:
-        await splash.set_autostart(body.autostart)
-    except splash.SplashError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    audit.record(db, "model.splash.autostart", user=user, resource_type="model", resource_id=splash.RUNTIME,
-                 request=request, metadata={"enabled": body.autostart})
-    return await splash.detail()
 
 
 @router.get("/swap-queue")
@@ -1257,7 +1232,7 @@ def strata_delete_instance(
     return result
 
 
-# ---- 同じ形のランタイム（Radiance・Sly-Radiance・MLX）の登録・起動・停止。入口は 3 組、仕事はここの 1 つ ----
+# ---- 同じ形のランタイム（Radiance・Sly-Radiance・MLX・Splash）の登録・起動・停止。入口は 4 組、仕事はここの 1 つ ----
 
 @dataclass(frozen=True)
 class _ContainerRuntime:
@@ -1488,6 +1463,70 @@ def mlx_instance_log(alias: str, user: User = Depends(require_permission("workfl
     return _MLX.log(alias)
 
 
+# ---- Splash（Apple シリコンの Mac）: 手元にある物を登録して、MLX と同じ形で起動・停止 ----
+
+_SPLASH = _ContainerRuntime("splash", "splash", "Splash", "SplashError", ())      # モデルは道でなく名前で選ぶ
+
+
+class SplashModelBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    alias: str = Field(min_length=1, max_length=48)
+    model: str = Field(min_length=3, max_length=200)         # 見つかったモデルの名前（配布元/名前:量子化）
+    lora: str = Field(default="", max_length=128)            # 見つかった LoRA の名前。空なら使わない
+    port: int = Field(default=8100, ge=8081, le=65535)
+    max_num_seqs: int = Field(default=2, ge=1, le=8)
+    max_memory: str = Field(default=splash_values.DEFAULT_MAX_MEMORY, pattern=f"^({splash_values.MAX_MEMORY})$")
+    idle_release: str = Field(default="10m", pattern=f"^({splash_values.IDLE_RELEASE})$")
+    max_cache_disk: str = Field(default="16G", pattern=f"^({splash_values.CACHE_DISK})$")
+    max_cache_disk_writes: str = Field(default="50G", pattern=f"^({splash_values.CACHE_DISK_WRITES})$")
+    ple_memory: str = Field(default="auto", pattern=f"^({splash_values.PLE_MEMORY})$")
+    language_only: bool = True
+    on_demand_start: bool = True
+    idle_exclude: bool = False
+    auto_start: bool = False
+
+
+@router.get("/splash/instances")
+def splash_instances(user: User = Depends(require_permission("workflows.run"))):
+    """登録と、登録できる物（Splash で取得済みのモデルと、手元の LoRA）。"""
+    return {**_SPLASH.listing(), "found": splash_values.registrable()}
+
+
+@router.post("/splash/instances", status_code=201)
+def splash_create_instance(body: SplashModelBody, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SPLASH.create(body, request, user, db)
+
+
+@router.put("/splash/instances/{alias}")
+def splash_update_instance(alias: str, body: SplashModelBody, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SPLASH.update(alias, body, request, user, db)
+
+
+@router.post("/splash/instances/{alias}/start-jobs", status_code=201)
+async def splash_start_job(alias: str, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _SPLASH.start(alias, request, user, db)
+
+
+@router.post("/splash/instances/{alias}/stop")
+async def splash_stop_instance(alias: str, request: Request,
+                               user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return await _SPLASH.stop(alias, request, user, db)
+
+
+@router.post("/splash/instances/{alias}/delete")
+def splash_delete_instance(alias: str, request: Request,
+                           user: User = Depends(require_permission("workflows.edit")), db=Depends(get_db)):
+    return _SPLASH.delete(alias, request, user, db)
+
+
+@router.get("/splash/instances/{alias}/log")
+def splash_instance_log(alias: str, user: User = Depends(require_permission("workflows.edit"))):
+    return _SPLASH.log(alias)
+
+
 # ---- Sly-Radiance（SlyBase/vllm-sly-radiance）: Radiance と同じ形の登録・起動・停止 ----
 
 class SlyRadianceModelBody(BaseModel):
@@ -1629,7 +1668,7 @@ async def models_catalog_entry_files(
     GGUF の量子化行はサブフォルダの分割全片を列挙し、選んだ量子化だけを返す（repo 全体の
     他量子化を混ぜない）。`.rad` は最上位の .rad だけ。フォルダ形式（Sly）は従来どおり。
     """
-    from app.models_mgmt import hf, libraries, runtime_catalog
+    from app.models_mgmt import hf, libraries, runtime_catalog, splash_catalog
 
     entry = runtime_catalog.get_entry(runtime, entry_id)
     if entry is None:
@@ -1637,7 +1676,9 @@ async def models_catalog_entry_files(
     if not entry.supported or entry.acquire != "hf" or not entry.repo:
         raise HTTPException(status_code=422, detail="この行は HF からの取得に対応していません")
     try:
-        if entry.quantization and entry.format == "gguf":
+        if runtime == "splash":
+            files = splash_catalog.listing(entry.id)
+        elif entry.quantization and entry.format == "gguf":
             files = await hf.list_quantization_files(entry.repo, quantization=entry.quantization)
         elif entry.format == "rad":
             files = [item for item in await hf.list_model_files(entry.repo)
@@ -1661,13 +1702,15 @@ async def models_acquire(
 
     停止・再開・取り消しは Job の API（POST /api/v1/jobs/{id}/stop・resume・cancel）。
     """
-    from app.models_mgmt import runtime_catalog
+    from app.models_mgmt import runtime_catalog, splash_catalog
 
     entry = runtime_catalog.get_entry(body.runtime, body.entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail="目録にないモデルです")
     if not entry.supported or entry.acquire != "hf" or not entry.repo:
-        raise HTTPException(status_code=422, detail="この行は HF からの取得に対応していません")
+        raise HTTPException(status_code=422, detail=entry.reason or "この行は HF からの取得に対応していません")
+    if body.runtime == "splash" and (body.library_id or body.files):
+        raise HTTPException(status_code=422, detail="Splash のモデルの置き場とファイルは、目録が決めます（選べません）")
     if refusal := await asyncio.to_thread(runtime_catalog.refusal, entry):
         raise HTTPException(status_code=422, detail=refusal)
     register = None
@@ -1684,15 +1727,25 @@ async def models_acquire(
             port = register.get("port")
             if port is not None and not (sly_radiance._MIN_PORT <= port <= sly_radiance._MAX_PORT):  # noqa: SLF001
                 raise HTTPException(status_code=422, detail="Sly-Radiance のポートは 8081〜65535 です")
-        elif body.runtime in ("radiance", "strata", "mlx"):
-            from app.models_mgmt import mlx, radiance, strata_gateway
+        elif body.runtime in ("radiance", "strata", "mlx", "splash"):
+            from app.models_mgmt import local_llm, mlx, radiance, strata_gateway
 
-            checker = {"radiance": radiance, "strata": strata_gateway, "mlx": mlx}[body.runtime]
+            checker = {"radiance": radiance, "strata": strata_gateway, "mlx": mlx, "splash": splash_values}[body.runtime]
             if checker._ALIAS.fullmatch(register["alias"]) is None:  # noqa: SLF001 - 検証の正規表現を共用
                 raise HTTPException(status_code=422, detail="別名は小文字英数字・ハイフン（先頭英字）にしてください")
+            if body.runtime in ("mlx", "splash") and (taken := await asyncio.to_thread(local_llm.taken_elsewhere, register["alias"])):
+                raise HTTPException(status_code=422, detail=taken)      # 取得を終えてから登録を断らない
             port = register.get("port")
             if port is not None and not (checker._MIN_PORT <= port <= checker._MAX_PORT):  # noqa: SLF001
                 raise HTTPException(status_code=422, detail="ポートは 8081〜65535 です")
+            if body.runtime == "splash":
+                limit = register.get("max_memory") or splash_catalog.suggested_memory(entry.id)
+                try:
+                    if reason := splash_catalog.problem(entry.id, limit):
+                        raise splash_values.SplashError(reason)
+                    await asyncio.to_thread(splash_values.refuse_new, register["alias"], port=port, max_memory=limit)
+                except splash_values.SplashError as exc:
+                    raise HTTPException(status_code=422, detail=str(exc)) from exc
             if body.runtime == "strata":
                 # 既存の Strata 登録 API と同じ family/model を目録の行から渡す。
                 register["family"] = entry.family or ""
@@ -1715,11 +1768,14 @@ async def models_acquire(
         "quantization": entry.quantization if entry.format == "gguf" and not files else "",
         "register": register,
     }
+    if body.runtime == "splash":                 # 何をどこへ取るかは目録が持つ
+        resume = {"repo": entry.repo, "revision": entry.revision, "splash": entry.id, "register": register}
     # 同じ取得先・同じ repo の取得が実行中・停止中なら弾く。2 つの Job が同じ .part へ追記して壊し、
     # 取り消しで相手の .part まで消すため（2026-11-28 Claude のレビュー）。続きは Job の再開で。
     others = await asyncio.to_thread(jobs.resume_records, "model.hf_download")
     for other in others:
-        if other.get("repo") == entry.repo and (other.get("library_id") or None) == (body.library_id or None):
+        # Splash は行ごとに途中の置き場が分かれるので、同じ repo の別の量子化は並べて取れる
+        if other.get("repo") == entry.repo and (other.get("library_id") or None) == (body.library_id or None) and other.get("splash") == resume.get("splash"):
             raise HTTPException(status_code=409, detail="同じモデルの取得が実行中か停止中です。Job の画面から再開・取り消しをしてください")
     # jobs.create は中で asyncio.create_task で runner を立てるので event loop 上で呼ぶ
     # 必要がある（threadpool から呼ぶと RuntimeError: no running event loop で 500 になる）。
@@ -1777,7 +1833,7 @@ async def models_instances(user: User = Depends(require_permission("workflows.ru
 
     systemd の状態読み取りを含むので threadpool へ出す（AGENTS.md 絶対ルール 9）。
     """
-    from app.models_mgmt import llama, mlx, radiance, sly_radiance, strata_gateway
+    from app.models_mgmt import llama, mlx, radiance, sly_radiance, splash, strata_gateway
 
     def collect() -> list[dict]:
         rows: list[dict] = []
@@ -1806,6 +1862,11 @@ async def models_instances(user: User = Depends(require_permission("workflows.ru
                 rows += [_instance_row(item, "mlx", "safetensors") for item in mlx.list_instances()]
         except Exception:  # noqa: BLE001
             rows.append({"runtime": "mlx", "alias": "", "error": "読み取れません"})
+        try:
+            if splash.installed():
+                rows += [_instance_row(item, "splash", "gguf") for item in splash.list_instances()]
+        except Exception:  # noqa: BLE001
+            rows.append({"runtime": "splash", "alias": "", "error": "読み取れません"})
         try:
             from app.models_mgmt import maya_s
 

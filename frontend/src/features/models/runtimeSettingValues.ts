@@ -29,7 +29,7 @@ export function invalidateRuntimeQueries(qc: QueryClient, runtime: string): Prom
   if (runtime === "strata") keys.push(["strata-instances"]);
   if (runtime === "radiance") keys.push(["radiance-instances"]);
   if (runtime === "sly-radiance") keys.push(["sly-radiance-instances"]);
-  if (runtime === "mlx") keys.push(["mlx-instances"]);
+  if (runtime === "mlx" || runtime === "splash") keys.push([`${runtime}-instances`]);
   if (runtime === "maya") keys.push(["maya-s-model"], ["maya-catalog"], ["maya-s-jobs"]);
   return keys.map((key) => qc.invalidateQueries({ queryKey: key }));
 }
@@ -171,7 +171,7 @@ export function fieldPresets(
     }
     return field.choices.map((choice) => ({
       v: choice,
-      label: choice === "" ? "モデルの既定" : field.choice_labels?.[String(choice)] ?? `${choice}`,
+      label: field.choice_labels?.[String(choice)] ?? (choice === "" ? "モデルの既定" : `${choice}`),
     }));
   }
   if (field.type === "int" && (field.id === "ctx_size" || field.id === "context")) {

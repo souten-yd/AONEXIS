@@ -38,6 +38,10 @@ from app.workflows.contracts import build_fields_schema
 from app.workflows.redaction import collect_sensitive_values, is_sensitive_key, redact
 from app.workflows import events as execution_events
 from app.workflows import artifacts as workflow_artifacts
+from app.models_mgmt import node_router as _node_router
+
+# 人も外の相手も待っていない実行（予約・出来事・仕組みが始めた物）。webhook は、呼んだ人・外の相手が答えを待つことがあるので入れない
+UNATTENDED_TRIGGERS = frozenset({"schedule", "event", "system"})
 
 logger = logging.getLogger("control_deck.workflows")
 
@@ -1299,7 +1303,13 @@ async def run_workflow(
         "__subflow_lineage__": list(subflow_lineage or []),
         "__secrets__": await asyncio.to_thread(_load_secrets),
     }
-    await _launch_execution(execution_id, workflow_id, nodes, edges, context)
+    # 人が始めていない実行（予約・出来事・外からの合図）の LLM は、背景の仕事（眠っている機械を起こさない。実行の task がこの印を写す）
+    quiet = _node_router.unattended() if trigger_type.split(":")[0] in UNATTENDED_TRIGGERS else None
+    try:
+        await _launch_execution(execution_id, workflow_id, nodes, edges, context)
+    finally:
+        if quiet is not None:
+            quiet.var.reset(quiet)
     return execution_id
 
 

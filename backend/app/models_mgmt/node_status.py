@@ -92,7 +92,7 @@ def models_section() -> list[dict]:
 
 
 def _inside_nodes(known: set[str]) -> list[dict]:
-    """この機械の中で動く、loopback に登録した実行環境（Splash など）のモデル。別の機械（ノード）の物は載せない。"""
+    """この機械の中で動く、loopback に登録した実行環境のモデル。別の機械（ノード）の物は載せない。"""
     from app.models_mgmt import nodes
 
     out: dict[str, dict] = {}

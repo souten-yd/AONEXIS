@@ -366,6 +366,48 @@ def _mlx() -> dict:
     }
 
 
+def _splash() -> dict:
+    from app.models_mgmt import splash
+    from app.models_mgmt.router import SplashModelBody as body
+
+    found = splash.found_models()
+    model = _api_field(body, "model", "モデル", "select", default=found[0]["model"] if found else "",
+                       choices=[item["model"] for item in found], note="取得済みの物から選ぶ。足すときは、モデル登録の目録から")
+    model["choice_labels"] = {item["model"]: " · ".join(filter(None, (item["name"], item["quantization"]))) for item in found}
+    lora = {**_api_field(body, "lora", "追加の学習（LoRA）", "select", default="", choices=["", *splash.loras()]), "choice_labels": {"": "使わない"}}
+
+    def sizes(field_id: str, label: str, choices: list[str], labels: dict[str, str], note: str = "", **kwargs) -> dict:
+        return {**_api_field(body, field_id, label, "select", choices=choices, note=note, **kwargs),
+                "choice_labels": {**{value: f"{value[:-1]} GB" for value in choices if value.endswith("G")}, **labels}}
+
+    off = {"0": "使わない", "auto": "自動"}
+    memory, memory_labels, memory_note = splash.memory_choices()
+    return {
+        "sections": [
+            _section("model", [_api_field(body, "alias", "モデル名", "text", default=""), model, lora]),
+            _section("parallel", [_api_field(body, "max_num_seqs", "同時に処理する数", "int")]),
+            _section("speed", [
+                sizes("max_memory", "使うメモリーの上限", memory, memory_labels, f"モデルと会話の記憶の合計。大きいほど速い。{memory_note}"),
+            ]),
+            _section("launch", _lifecycle_fields(body, on_demand=True)),
+            _section("expert", [
+                sizes("idle_release", "使わないとき重みを降ろすまで", ["off", "5m", "10m", "30m", "1h"],
+                      {"off": "降ろさない", "5m": "5 分", "10m": "10 分", "30m": "30 分", "1h": "1 時間"}, expert=True),
+                sizes("max_cache_disk", "会話の記憶を SSD に置く量", ["0", "auto", "8G", "16G", "32G"], off,
+                      "鍵の会話に使うなら「使わない」にする", expert=True),
+                sizes("max_cache_disk_writes", "1 日に SSD へ書く上限", ["0", "20G", "50G", "100G", "200G"], {"0": "上限なし"}, expert=True),
+                sizes("ple_memory", "大きな表に使うメモリー", ["auto", "off", "2G", "4G", "8G"], {"auto": "自動", "off": "全部をメモリーに置く"},
+                      expert=True),
+                _api_field(body, "language_only", "文章だけで動かす", "bool", expert=True, note="画像の部品を読み込まない。画像の部品が無いモデルは、いつも文章だけ"),
+                _api_field(body, "port", "ポート", "int", expert=True),
+            ]),
+        ],
+        "always_on": [],
+        "save_keys": _save_keys([body]),
+        "endpoints": {"instances": "/api/v1/models/splash/instances"},
+    }
+
+
 def _strata_families():
     from app.models_mgmt import strata_catalog
 
@@ -515,6 +557,7 @@ _BUILDERS = {
     "radiance": _radiance,
     "sly-radiance": _sly_radiance,
     "mlx": _mlx,
+    "splash": _splash,
     "strata": _strata,
     "maya": _maya,
 }

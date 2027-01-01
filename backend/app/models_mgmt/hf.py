@@ -657,6 +657,20 @@ def _register_mlx(register: dict, saved: list[str]) -> str:
     return alias
 
 
+def _register_splash(register: dict, saved: list[str]) -> str:
+    """Splash: 準備の済んだモデルを、Splash での名前（saved の 1 件目）で登録する。"""
+    from app.models_mgmt import splash, splash_catalog
+
+    alias = str(register.get("alias") or "").strip()
+    if not alias:
+        return ""
+    fields = {"max_num_seqs": int(register["max_num_seqs"])} if register.get("max_num_seqs") is not None else {}
+    _save_with_port(lambda *, port: splash.save_instance(
+        alias, model=saved[0], port=port, max_memory=register.get("max_memory") or splash_catalog.suggested_memory(saved[0]), **fields),
+        splash.SplashError, register)
+    return alias
+
+
 def _register_radiance(register: dict, saved: list[str]) -> str:
     """Radiance: 取得した .rad ファイルをそのまま既存の登録 API へ渡す（Sly と混ぜない）。"""
     from app.models_mgmt import radiance
@@ -722,6 +736,8 @@ def _register_dispatch(register: dict, saved: list[str]) -> str:
         return _register_sly_radiance(register, saved)
     if runtime == "mlx":
         return _register_mlx(register, saved)
+    if runtime == "splash":
+        return _register_splash(register, saved)
     if runtime == "strata":
         return _register_strata(register, saved)
     # Maya の登録は Maya 本体の目録（probe）から行う（#21 の担当）。ここでは受け付けない。
@@ -729,6 +745,83 @@ def _register_dispatch(register: dict, saved: list[str]) -> str:
         f"取得後の登録に対応していないランタイムです: {runtime}。"
         "Maya は /api/v1/features/maya-s/models/register-jobs から登録してください"
     )
+
+
+async def fetch(job, repo: str, revision: str, files: list[str], destination_dir: Path, *, listed: list[dict] | None = None,
+                expected_bytes: int = 0, before: int = 0, total: int = 0, recheck: bool = False) -> list[str]:
+    """ファイルを destination_dir へ取り、照合とマルウェアの検査まで済ませて、置いた場所を返す（全部の取得が通る）。
+
+    listed は大きさと sha256（lfs.oid）の一覧。before・total は、いくつかの repo を続けて取るときの進み具合の起点と全体。"""
+    await asyncio.to_thread(destination_dir.mkdir, parents=True, exist_ok=True)
+    if await asyncio.to_thread(lambda: destination_dir.is_symlink() or not destination_dir.is_dir()):
+        raise HfError("保存先のフォルダを準備できません")
+
+    # HF の tree を読めたときは 1 ファイルずつの大きさも持つ。既存ファイルを「取得済み」と
+    # して飛ばす前に、symlink・通常ファイルでないもの・大きさの違うものを弾く（途中で
+    # 壊れた残り物をそのまま使わない）。
+    expected_sizes = {str(item["path"]).rsplit("/", 1)[-1]: int(item.get("size") or 0)
+                      for item in (listed or [])}
+
+    # LFS の oid は中身の sha256。取得後の照合に使う（通常のファイルは git の oid で sha256 ではないので使わない）
+    expected_hashes = {str(item["path"]).rsplit("/", 1)[-1]: str((item.get("lfs") or {}).get("oid") or "")
+                       for item in (listed or []) if re.fullmatch(r"[0-9a-f]{64}", str((item.get("lfs") or {}).get("oid") or ""))}
+
+    saved: list[str] = []
+    pending: list[tuple[str, Path]] = []
+    done = 0
+    for path in files:
+        target = destination_dir / path.rsplit("/", 1)[-1]
+        saved.append(str(target))
+        if target.is_symlink() or (target.exists() and not target.is_file()):
+            raise HfError(f"保存先がファイルではありません: {target.name}")
+        expected_size = expected_sizes.get(target.name)
+        if target.is_file():
+            actual = target.stat().st_size
+            if expected_size is not None and actual != expected_size:
+                job.log(f"大きさが違うため取り直します: {target.name}")
+                pending.append((path, target))
+            else:
+                done += actual
+                job.log(f"既にあります: {target.name}")
+        else:
+            pending.append((path, target))
+
+    # 全部揃っていれば接続もしない（再取得も余計なセッションも避ける）
+    if pending:
+        # 分割モデルを再開するとき、上流のサイズと一致した取得済みの分を二重に要求しない。
+        if expected_bytes:
+            needed = expected_bytes - done if listed is not None else expected_bytes
+            await asyncio.to_thread(_ensure_free_space, destination_dir, needed)
+        ensure_external_allowed("Hugging Face のモデル取得")
+        await _security_precheck(job, repo, revision, [path for path, _ in pending])
+        # トークンは要求ごとに付ける（クライアントの既定にすると redirect 先へ漏れる）。
+        async with _client(None, with_auth=False) as client:
+            for index, (path, target) in enumerate(pending, 1):
+                url = f"{HF_RESOLVE}/{repo}/resolve/{revision}/{path}"
+                try:
+                    done += await _download_file(
+                        # 何個目のファイルかを進み具合の文に入れる（Models の「ダウンロード中」に出す。2026-11-28）
+                        job, client, url, target, label=f"{target.name}（{index}/{len(pending)} ファイル目）",
+                        done_bytes=before + done, total_bytes=total or expected_bytes,
+                        expected_size=int(expected_sizes.get(target.name) or 0),
+                    )
+                except asyncio.CancelledError:
+                    # 「取り消し」（cancel）だけが途中のファイルを消す。停止・サーバー停止は
+                    # 残す（Range で続きから。docs/PLAN-model-catalog.md「決めた意味」）。
+                    if not _keep_partial(job):
+                        target.with_suffix(target.suffix + ".part").unlink(missing_ok=True)
+                    raise
+                except Exception:
+                    # 失敗（通信エラー・4xx/5xx）: .part を残す。もう一度押せば続きから取れる。
+                    raise
+
+    # 取った物は全部、登録の前に検査する。取り直した物はハッシュ照合まで、前から在る物は形だけ（再計算しない。recheck なら全部を照合する）
+    fresh = {Path(item) for item in saved} if recheck else {target for _path, target in pending}
+    await _scan_downloaded(
+        job, repo, [(Path(item), expected_hashes.get(Path(item).name, "") if Path(item) in fresh else "") for item in saved],
+        destination_dir.parent / ".quarantine" / destination_dir.name,
+        light={Path(item) for item in saved if Path(item) not in fresh})
+    return saved
 
 
 async def download(job, repo: str, files: list[str], *, library_id: str = "",
@@ -784,76 +877,7 @@ async def download(job, repo: str, files: list[str], *, library_id: str = "",
     root = (libraries.library_path(library_id, create=True) if library_id
             else libraries.default_models_dir())
     destination_dir = root / repo.replace("/", "--")
-    await asyncio.to_thread(destination_dir.mkdir, parents=True, exist_ok=True)
-    if await asyncio.to_thread(lambda: destination_dir.is_symlink() or not destination_dir.is_dir()):
-        raise HfError("保存先のフォルダを準備できません")
-
-    # HF の tree を読めたときは 1 ファイルずつの大きさも持つ。既存ファイルを「取得済み」と
-    # して飛ばす前に、symlink・通常ファイルでないもの・大きさの違うものを弾く（途中で
-    # 壊れた残り物をそのまま使わない）。
-    expected_sizes = {str(item["path"]).rsplit("/", 1)[-1]: int(item.get("size") or 0)
-                      for item in (listed or [])}
-
-    # LFS の oid は中身の sha256。取得後の照合に使う（通常のファイルは git の oid で sha256 ではないので使わない）
-    expected_hashes = {str(item["path"]).rsplit("/", 1)[-1]: str((item.get("lfs") or {}).get("oid") or "")
-                       for item in (listed or []) if re.fullmatch(r"[0-9a-f]{64}", str((item.get("lfs") or {}).get("oid") or ""))}
-
-    saved: list[str] = []
-    pending: list[tuple[str, Path]] = []
-    done = 0
-    for path in files:
-        target = destination_dir / path.rsplit("/", 1)[-1]
-        saved.append(str(target))
-        if target.is_symlink() or (target.exists() and not target.is_file()):
-            raise HfError(f"保存先がファイルではありません: {target.name}")
-        expected_size = expected_sizes.get(target.name)
-        if target.is_file():
-            actual = target.stat().st_size
-            if expected_size is not None and actual != expected_size:
-                job.log(f"大きさが違うため取り直します: {target.name}")
-                pending.append((path, target))
-            else:
-                done += actual
-                job.log(f"既にあります: {target.name}")
-        else:
-            pending.append((path, target))
-
-    # 全部揃っていれば接続もしない（再取得も余計なセッションも避ける）
-    if pending:
-        # 分割モデルを再開するとき、上流のサイズと一致した取得済みの分を二重に要求しない。
-        if expected_bytes:
-            needed = expected_bytes - done if listed is not None else expected_bytes
-            await asyncio.to_thread(_ensure_free_space, destination_dir, needed)
-        ensure_external_allowed("Hugging Face のモデル取得")
-        await _security_precheck(job, repo, revision, [path for path, _ in pending])
-        # トークンは要求ごとに付ける（クライアントの既定にすると redirect 先へ漏れる）。
-        async with _client(None, with_auth=False) as client:
-            for index, (path, target) in enumerate(pending, 1):
-                url = f"{HF_RESOLVE}/{repo}/resolve/{revision}/{path}"
-                try:
-                    done += await _download_file(
-                        # 何個目のファイルかを進み具合の文に入れる（Models の「ダウンロード中」に出す。2026-11-28）
-                        job, client, url, target, label=f"{target.name}（{index}/{len(pending)} ファイル目）",
-                        done_bytes=done, total_bytes=expected_bytes,
-                        expected_size=int(expected_sizes.get(target.name) or 0),
-                    )
-                except asyncio.CancelledError:
-                    # 「取り消し」（cancel）だけが途中のファイルを消す。停止・サーバー停止は
-                    # 残す（Range で続きから。docs/PLAN-model-catalog.md「決めた意味」）。
-                    if not _keep_partial(job):
-                        target.with_suffix(target.suffix + ".part").unlink(missing_ok=True)
-                    raise
-                except Exception:
-                    # 失敗（通信エラー・4xx/5xx）: .part を残す。もう一度押せば続きから取れる。
-                    raise
-
-    # 取った物は全部、登録の前に検査する。取り直した物はハッシュ照合まで、前から在る物は形だけ（再計算しない）
-    fresh = {target for _path, target in pending}
-    await _scan_downloaded(
-        job, repo, [(Path(item), expected_hashes.get(Path(item).name, "") if Path(item) in fresh else "") for item in saved],
-        destination_dir.parent / ".quarantine" / destination_dir.name,
-        light={Path(item) for item in saved if Path(item) not in fresh})
-
+    saved = await fetch(job, repo, revision, files, destination_dir, listed=listed, expected_bytes=expected_bytes)
     result = {"repo": repo, "files": saved, "registered": ""}
     if register and saved:
         job.set_progress("モデルを登録中", 1, 1)

@@ -161,7 +161,7 @@ async def target_for(model: str = ""):
 
     inst = await asyncio.to_thread(local_llm.find, model)
     if inst is None and await asyncio.to_thread(nodes.hand_serves, model):
-        base_url = gateway.base_url()          # 手元のノードだけが持つモデル（Mac の Splash など）はゲートウェイが振り分ける
+        base_url = gateway.base_url()          # 手元のノードだけが持つモデルはゲートウェイが振り分ける
     elif not inst or str(inst.get("role", "llm")) != "llm" or not inst.get("base_url"):
         raise DocTranslateError(f"指定のモデル「{model}」は手元にありません", 503)
     else:

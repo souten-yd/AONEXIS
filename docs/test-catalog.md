@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7613 テスト（目的の未記入 7 ファイル）
-- E2E: 266 spec、781 テスト
+- backend: 618 ファイル、7694 テスト（目的の未記入 7 ファイル）
+- E2E: 268 spec、787 テスト
 
 ## backend（backend/tests）
 
@@ -743,6 +743,50 @@
 - `test_7z_with_a_link_is_rejected_and_a_lying_7z_is_stopped_while_extracting`
 - `test_imports_link_and_broken_layout_are_reported_as_archive_errors`
 - `test_canceled_archive_is_deleted`
+
+### backend/tests/test_assistant_anywhere.py
+
+目的: 選んだモデルの機械（推論 PC）が使えなくても、AI アシスタントが答えること。起こせるなら起こし、重い仕事は裏で起こして分けること。 目的: (1) 名指しのモデルの機械が落ちている・切にしてある・起きない・つながらないとき、この機械の既定のモデルで答え、そのことを見出しと来歴で伝える（黙って替えない） (2) 落ちていると分かっている機械へは、つなぎに行かない（待たせない） (3) 起こしている間は「この機械で今すぐ答える」で抜けられ、起こす処理は続く (4) 替えない場面: 設定「断る」・用途の割り当ての「待つ」「断る」・名乗らない外からの API（既定）・ほかの機械から回ってきた依頼・この機械のモデルに収まらない・画像を読めない (5) 「自動」の会話は起こさない。人が頼んだ重い仕事で、この機械では足りないときだけ、眠っている機械を裏で起こし、起きたら読み込んでいないモデルも使う。 背景の仕事・人が始めていないワークフロー・起こすのに失敗した直後・ゲーム中の機械では起こさない 根拠: 2027-01-01 利用者「推論 PC が落ちていても AI アシスタントが使えるようにして。推論 PC が起きている場合や起こせる場合には起こして分散処理させたい」。 直す前は、(1) が 503・409 で終わり、(5) は起きている機械の読み込み済みのモデルにしか分けなかった（この試験を直す前のコードで流して確かめた）。 対象: feature:ai-gateway, api:POST /api/v1/llm/v1/chat/completions, api:POST /api/v1/chat/answer-here, api:PUT /api/v1/placement/{kind}, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/auto_spread.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/models_mgmt/model_wait.py, file:backend/app/workflows/chat_persist.py, file:backend/app/placement/store.py 評価: 模擬の推論 PC（本物の HTTP）を止める・起こす。この機械の LLM は、受け入れの入口（llm_admission.admit）で「ここまで来た」と分かる作り物にして、行き先と見出しを見る。 本物の 2 台での通しは ~/ControlDeck/lend-test/real-anywhere.py。
+
+- `test_a_chat_naming_a_down_machine_is_answered_here` — 評価: 起こせない推論 PC を止めて会話を送ると、この機械の mac-main の入口へ来て、見出しが「pc;down」。つなぎに行かず、すぐ決まる。
+- `test_a_machine_turned_off_in_the_settings_is_also_answered_here` — 評価: 切にしてある機械のモデル（直す前は 409「切にしてある機械の物です」）も、この機械で答える。
+- `test_a_machine_that_dies_before_the_first_byte_is_answered_here` — 評価: 起きていると思っていた機械が、送ってみたらつながらない（健康確認の合間に落ちた）ときも、この機械で答える。次の依頼は、つなぎに行かない。
+- `test_a_gaming_machine_says_so` — 評価: ゲーム中の機械は使わず、理由が「gaming」になる。
+- `test_the_next_turn_tries_the_chosen_model_first` — 評価: 機械が戻ったら、同じ名指しの次の依頼は、また推論 PC が答える（会話の選択を書き換えない）。
+- `test_when_this_machine_has_no_memory_another_awake_machine_answers` — 評価: 推論 PC が落ちていて、この機械のモデルもメモリー不足で載らないと分かっているとき、待たずに、起きているゲーム PC の読み込み済みのモデルが答える。
+- `test_with_enough_memory_this_machine_still_answers_first` — 評価: 空きが足りる（または、もう載っている）なら、順番どおりこの機械が答え、起きている別の機械へは送らない。
+- `test_a_gaming_or_dead_machine_is_not_used_and_this_machine_waits_as_before` — 評価: 別の機械がゲーム中なら送らない。送ってみたらつながらない機械は飛ばす。回す先が無くなったら、今までどおりこの機械の入口（空きを待つ道）へ来る。
+- `test_when_nothing_can_answer_the_reason_names_each_machine` — 評価: 推論 PC は応答なし・ゲーム PC はゲーム中・この機械は空きを待ち切れなかったとき、失敗の文に、どの機械がなぜ使えないかと、
+- `test_a_chat_too_long_for_this_machine_goes_to_a_machine_that_fits` — 評価: この機械のモデル（窓 8192）に収まらない会話も、収まる窓を持つ起きている別の機械があれば、そこが答える（無ければ、今までどおり理由を出して断る）。
+- `test_who_is_not_switched` — 評価: 名乗らない API は既定で 503 のまま、設定 here_api で替える。設定「断る」・割り当ての「待つ」・回ってきた依頼は替えない。
+- `test_a_request_that_does_not_fit_here_is_refused_with_the_reason` — 評価: この機械のモデル（窓 8192）に収まらない会話・画像を読めないモデルへは替えず、理由と次に出来ることを返す。
+- `test_a_protected_request_stays_in_hand` — 評価: 守る資料の印の付いた依頼も、この機械で答える（手元）。この機械にモデルが無ければ、クラウドへ逃がさず 503 のまま。
+- `test_a_sleeping_machine_is_woken_and_a_failed_wake_is_answered_here` — 評価: 「寝ていたら自動で起こす」が入なら起こして推論 PC が答える。起きなければ、この機械で答える。背景の依頼では起こさず、代わりにもしない（次の回に回す）。
+- `test_answer_here_leaves_the_wait_and_the_wake_goes_on` — 評価: 起こしている途中で POST /chat/answer-here を押すと、待っている依頼がこの機械で答え（理由 skipped）、起こす処理は取り消されない。
+- `test_the_wait_line_offers_the_button_only_when_it_can_be_answered_here` — 評価: 起こしている間の段に、残りの目安と、待っている機械の id（画面のボタン用）が付く。この機械で答えない決まりなら付かない。
+- `test_the_answer_carries_the_note` — 評価: 見出し（すぐ答えたとき）と注釈の行（待たせた後）のどちらからも、代わりに答えた印が来歴の 1 行になる。別の機械が答えた回には付かない。
+- `test_a_held_answer_tells_who_answered_in_a_comment_line` — 評価: 頭を先に返した（待たせた）答えは、答えた機械と代わりに答えた印を、流れの注釈の行で伝える。
+- `test_heavy_work_wakes_a_sleeping_machine_in_the_background` — 評価: 調査の依頼で、この機械が埋まっていると、眠っている推論 PC を起こし始め、依頼そのものは待たずにこの機械で進む。
+- `test_chat_and_background_work_do_not_wake` — 評価: 会話・背景の印・人が始めていないワークフロー・起こすのに失敗した直後・この機械が空いているとき、は起こさない。
+- `test_unattended_triggers_are_the_ones_nobody_started_by_hand` — 評価: 予約・出来事・仕組みが始めた実行だけが「人が待っていない」。手で始めた実行・試し・やり直し・webhook（外の相手が待つことがある）は入らない。
+- `test_a_woken_machine_is_used_even_before_its_model_is_loaded` — 評価: 起きた推論 PC の、まだ読み込んでいないモデル（pc-small 以外は窓が足りる）へ、重い仕事だけが回る。会話は今までどおり回らない。
+- `test_the_setting_is_one_value_and_survives_other_changes` — 評価: 設定 › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。
+- `test_old_screen_put_keeps_refuse` — 前の版の画面（unavailable を送らない）が「混んだら分けるか」を変えても、「断る」が「この機械で答える」に戻らないこと。
+- `test_one_press_is_enough_with_a_placement_chain` — 用途の割り当て（会話 → 推論 PC、最後は自動）があるとき、「今すぐ答える」1 回で抜けること。
+- `test_setting_error_409_is_not_answered_as_machine_down` — 推論 PC は起きていて使える。設定の食い違い（この PC では動かさないモデル × 用途の割り当て「この PC」）の 409 を、「推論 PC が使えない」として替えないこと。
+- `test_background_named_request_stands_in` — 背景の仕事（X-LLM-Priority: background）が推論 PC のモデルを名指しし、PC が寝ているとき: この機械のモデルを起こして答えるか（記録）。
+- `test_heavy_wake_ignores_game_machine_flag` — ゲームをする機械（node.games を名乗る）が眠っていて auto_wake が入のとき、重い仕事で裏から起こす候補に入るか（記録）。
+- `test_count_presses_with_a_placement_chain` — 用途の割り当てがあるとき、抜けるまでに何回押す必要があるか（記録）。
+- `test_cut_midway_is_not_called_gaming` — 返事の途中で切れた（report_busy "aborted"。使えるときだけの機械）直後の送り直し: 理由を「ゲーム中」と言わないこと。
+- `test_wait_line_while_this_machine_stands_in` — 起こせない推論 PC が落ちていて、この機械が代わりに答える間（読み込み・プリフィル）の待ちの行に「推論 PC を起こしています」と出ないこと。
+- `test_one_press_releases_only_the_pressed_turn` — 評価: 同じ機械を 2 つの会話が待っているとき、押した回（返事の id）の待ちだけが抜け、もう一方は待ち続ける。押した回の次の依頼（道具の往復）も待たない。
+- `test_a_stand_in_during_tool_rounds_or_research_stays_in_the_record` — 評価: 回の印を付けた内部の依頼を代わりが答えると、その回の記録から来歴の 1 行を引ける（道具の往復の途中の 1 回だけ・Deep Research でも残せる）。
+- `test_a_protected_request_never_goes_to_a_machine_that_was_not_chosen` — 評価: 守る資料の印の依頼は、選んだ機械とこの機械まで。この機械がメモリー不足でも、起きているゲーム PC へは回さず、この機械の入口（空きを待つ道）へ来る。
+- `test_an_unloaded_model_elsewhere_is_loaded_only_when_there_is_no_other_way` — 評価: この機械が空きを待てば答えられる（メモリーだけが足りない）とき、別の機械のまだ読み込んでいないモデルは読み込ませず、この機械の入口へ来る。
+- `test_the_memory_check_counts_what_a_swap_would_free` — 評価: 空き 4 GiB・必要 15 GiB でも、載っているほかのモデル（12 GiB）を降ろせば入るなら、足りないとは言わない（今までの載せ替えの道へ）。
+- `test_a_chat_waiting_for_a_wake_is_folded_to_fit_this_machine_too` — 評価: 起こして使う見込みの間も、会話を畳む窓は小さい方（この機械の 8192）。起きなかった・「今すぐ答える」を押した後に「長すぎます」で止めないため。
+- `test_a_long_chat_is_folded_for_the_window_of_the_stand_in` — 評価: 選んだ機械が使えず、起こす見込みも無いとき、会話の圧縮が見る窓は、代わりに答えるこの機械のモデルの窓（8192）。機械が使える間・起こして使う間は、そのモデルの窓（65536）。
+- `test_heavy_wakes_stop_at_the_daily_limit` — 評価: 重い仕事の裏起こしは、Add-on の印で起こすときと同じ 1 日の回数（wants.PER_DAY）まで。起こしている最中は数えない。
 
 ### backend/tests/test_assistant_auto_model.py
 
@@ -4412,6 +4456,7 @@
 - `test_restart_policies`
 - `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
 - `test_a_missing_folder_is_counted_and_given_up` — 目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
+- `test_an_unreadable_state_is_not_taken_for_stopped` — 目的: launchctl が答えないとき、止まったとみなさないこと（もう 1 つ起動しない・「止めました」と言わない）。登録が無い・1 度も起動していない物は止まっている。
 - `test_launchd_stops_retrying_a_missing_folder` — 目的・根拠: 上の試験と同じ。対象: 本物の launchd。評価: 回数の上限に達した後、もう起動を予約していない（上限を 1 にして待ちを短くする）。
 - `test_only_our_services_are_accepted`
 - `test_start_replace_and_stop_for_real`
@@ -4768,7 +4813,7 @@
 - `test_provider_resource_request_and_reservations_use_the_same_numbers_as_before`
 - `test_resource_request_uses_the_runtime_from_find_when_the_registration_lacks_it` — 目的: 登録（get_instance）に runtime が無くても、稼働の一覧（find）の runtime で llama.cpp の見積り（lazy の
 - `test_chat_endpoint_matches_the_old_gateway_rule`
-- `test_only_maya_sly_and_mlx_shrink_the_output`
+- `test_only_maya_sly_mlx_and_splash_shrink_the_output`
 - `test_unmanaged_destinations_are_treated_differently_and_the_caller_aligns_them` — local_llm は管理外 False、llama は True。runtime_lifecycle は管理外を（例外なしで）通す。
 
 ### backend/tests/test_llm_admission.py
@@ -5018,14 +5063,12 @@
 - `test_a_burst_is_sent_at_once_and_the_rest_is_spaced` — 目的: 続けて送ってよい本数までは待たせず、その先だけ間隔を空けること。やめた検索が番を使い切らないこと。
 - `test_advertisements_are_not_results_and_do_not_use_up_the_limit` — 目的: 広告を資料として読まないこと。根拠: 2026-12-25 の実測で、蓄電池の補助金の検索 12 件中 2 件が広告（duckduckgo.com/y.js）で、上位の枠も使っていた。
 - `test_the_switch_is_visible_beside_the_source` — 目的: 別のエンジンで探したことが、利用者に見えること。根拠: 検索の語の送り先が変わる。出典の一覧は source を括弧で出す。
-- `test_translation_queue_can_use_the_splash_of_this_mac` — 目的: 翻訳キューの一覧から Splash を選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
-- `test_local_only_work_can_use_the_splash_of_this_mac` — 目的: 外へ出さない処理が Splash で動き、他の宛先・外のノードは断ること。根拠: 特許の AI・ナレッジの要約が Mac で全部 503 だった。
-- `test_skill_reader_uses_a_loaded_splash` — 目的: スキルの検査（LLM の読み取り）が、載っている Splash を使うこと。根拠: Mac では「載るのを待っています」のまま終わらなかった。
+- `test_translation_queue_can_use_a_trusted_node` — 目的: 翻訳キューの一覧から、手元と認めた別の機械のモデルを選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
+- `test_local_only_work_can_use_a_trusted_node` — 目的: 外へ出さない処理が、手元と認めた別の機械のモデルで動き、他の宛先・外のノードは断ること。根拠: 特許の AI・ナレッジの要約が Mac で全部 503 だった。
 - `test_network_disks_are_recognised_on_a_mac` — 目的: SQLite を通信先のディスク（SMB など）に置かせない守りが Mac でも効くこと。根拠: /proc が無く、種別がいつも空だった。
 - `test_the_real_mount_does_not_depend_on_the_spelling` — 目的: 場所の書き方が違っても、同じディスクと答えること。根拠: Mac のディスクは大文字小文字を区別しない。
 - `test_moving_the_database_is_refused_while_the_app_runs` — 目的: 動いている間に DB を移さない守りが Mac でも効くこと。根拠: systemctl が無く、いつも「止まっている」と見ていた。
 - `test_an_unreadable_service_is_not_called_stopped` — 目的: launchctl が答えないとき、「止まっている」と言い切らないこと。根拠: 動いている本体の DB を移すと壊れる。
-- `test_stopping_an_unreadable_service_is_not_a_success` — 目的: 動いているかを読めないとき、「止めました」と答えないこと。根拠: 読めないときの running は False なので、止める操作がすぐ成功になっていた。
 - `test_model_fit_counts_shared_memory_once` — 目的: GPU と RAM が同じメモリの Mac で、同じ量を 2 回数えて「載る」と言わないこと。根拠: Mac の目録は全部「不明」だった。
 - `test_this_machine_is_listed_with_its_own_kind` — 目的: 機械の一覧で、この Mac が Linux と出ないこと。根拠: 種類が固定の文字だった。対象: node_kind。評価: Mac は mac、Linux は linux。
 - `test_linux_has_no_substitute_for_ffmpeg` — 目的: Linux では ffmpeg だけを使い、画面にも WAV で送らせないこと。根拠: 本番の命令は変えない。対象: wav_argv・asr.status。評価: Linux は None と False。
@@ -5354,7 +5397,7 @@
 - `test_every_new_danger_starts_over_and_failed_steps_are_retried_in_turn` — 目的: 2 度目の危険でも LLM を切り、子を止める所まで届く。評価: 危険 → 注意 → 危険で、2 度目の最初の手が cut_llm。失敗し続ける手があっても、
 - `test_recovered_memory_stops_the_steps_before_a_child_is_killed` — 目的: LLM を切って空いたのに、段が下がるまでの 60 秒の間に、人の仕事（重い子）まで止めない。評価: 切った次の読みから空いていれば、ほかの手は動かない。
 - `test_caution_leaves_the_model_between_replies_and_waits_longer_each_time` — 目的: 注意の間に、会話の合間で LLM を降ろして読み直す行き来を起こさない。評価: 最後の返事から間が無ければ降ろさず、済みにもしない。
-- `test_danger_stops_splash_too_and_refuses_to_wake_it` — 目的: 危険で、ほかの一覧に出ない Splash も止める。止めた直後の要求で載せ直さない。評価: 重みを載せている Splash だけを 1 回止める
+- `test_danger_stops_splash_with_the_others` — 目的: 危険のとき、Splash もほかのランタイムと同じ一覧で止める。評価: 載っていれば 1 回止め、止まっていれば触らない。
 - `test_resident_share_counts_the_addons_that_really_work_here` — 目的: 常駐の取り分を、決め打ちでなく、この機械で働いている Add-on の数で決める。評価: 借り物・止めた物・頼まれて働く物は数えない。
 - `test_a_machine_with_separate_vram_only_reports_the_stage`
 - `test_heavy_children_skip_the_terminal_tree`
@@ -5442,7 +5485,7 @@
 - `test_addon_requests_use_the_same_filter` — Add-on の AI は、どのランタイムへ行く要求でも、同じ関数で揃える。
 - `test_gateway_cleans_what_goes_to_mlx` — ゲートウェイは、許す形だけの会話を送り、サーバーの手元を指す欄を落とし、思考の切と出力の上限をモデルに合わせる。
 - `test_direct_calls_are_cleaned_too` — ゲートウェイを通らない出口（会話・Add-on・Workflow）も、流す・流さないの両方で同じ所を通る。
-- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の全行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
 - `test_effort_is_rounded_up_to_an_accepted_one` — 受けない強さは、頼まれた以上でいちばん近い物へ寄せる。無ければいちばん強い物。
 - `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
 - `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「載せてよい分（空きから余白と常駐の取り分を引いた量。resources/pressure）」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
@@ -5468,7 +5511,7 @@
 目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
 
 - `test_llama_catalog_has_only_qwen4_rows` — llama.cpp の目録は Qwen4-35B-A3B の行だけ（2026-12-12 に足した。他は手元のファイルを選んで登録する）。
-- `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
+- `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
 - `test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family` — 目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
 - `test_strata_lists_qwen4_and_ling_from_the_live_catalog` — 目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
 - `test_every_uncensored_row_is_from_a_whitelisted_maker` — 目的: どのランタイムの目録でも、無検閲の行の repo の作り手が白名単にあること（外は出さない）。
@@ -5684,7 +5727,7 @@
 
 ### backend/tests/test_model_turn.py
 
-目的: 同じメモリを分け合う機械（Mac）で、大きなモデルの起動が 1 つずつ行われること（models_mgmt/model_turn）。 目的: (1) 起動の途中・答えの途中の相手を見落として、2 つ載せたり途中で止めたりしないこと。待っても空かなければ理由を付けて断ること (2) Splash の状態が読めないときは、空いているとみなさないこと (3) 載せ替えの相手が起動しなかったら、止めた Splash を戻すこと (4) 載せ替えで止まった Splash が、用途の割り当て・「自動」の要求でも起動すること (5) 交互の要求で行き来を続けないこと (6) GPU 専用のメモリを持つ機械（Linux の PC）では、何も待たず・何も止めないこと 根拠: 2026-12-23 の評価。Splash のある Mac で、起動の途中の Strata と Splash が両方載る・答えの途中の Strata が止まる・ /status の読めない Splash を止める・載せ替えのあと Splash が戻らない、の 4 件が見つかった。 対象: file:backend/app/models_mgmt/model_turn.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/large_model_lifecycle.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py 評価: 常駐の操作・Strata の状態は偽物に差し替え、起きた事（起動・停止の順番）を記録して比べる。モデルは載せない。
+目的: 同じメモリを分け合う機械（Mac）で、大きなモデルの起動が 1 つずつ行われること（models_mgmt/model_turn）。 目的: (1) 起動の途中・答えの途中の相手を見落として、2 つ載せたり途中で止めたりしないこと。待っても空かなければ理由を付けて断ること (2) Splash の状態が読めないときは、空いているとみなさないこと (3) 載せ替えの相手が起動しなかったら、止めた Splash を戻すこと (4) 既定が Splash なら、載せ替えで止まっている間も「自動」が Splash のモデルになること (5) 交互の要求で行き来を続けないこと (6) GPU 専用のメモリを持つ機械（Linux の PC）では、何も待たず・何も止めないこと 根拠: 2026-12-23 の評価。Splash のある Mac で、起動の途中の Strata と Splash が両方載る・答えの途中の Strata が止まる・ /status の読めない Splash を止める・載せ替えのあと Splash が戻らない、の 4 件が見つかった。 対象: file:backend/app/models_mgmt/model_turn.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/large_model_lifecycle.py, file:backend/app/models_mgmt/gateway.py 評価: 常駐の操作・Strata の状態は偽物に差し替え、起きた事（起動・停止の順番）を記録して比べる。モデルは載せない。
 
 - `test_splash_waits_for_strata_to_finish_starting_and_then_replaces_it` — 目的: Strata の起動中に Splash 宛ての要求が来ても両方載せない。根拠: 起動中は loaded=False で、見落としていた。
 - `test_strata_waits_for_splash_to_finish_starting` — 目的: 起動の途中の Splash を止めない。待っていた Splash の要求が通ってから載せ替える。
@@ -5692,10 +5735,9 @@
 - `test_a_request_does_not_wait_for_itself_or_for_others_waiting_their_turn` — 目的: 自分の要求と、起動の順番を待つ要求を「答えの途中」に数えない。根拠: 数えると、互いの終わりを待って止まる。
 - `test_splash_is_left_alone_when_it_is_answering_or_unreadable` — 目的: 答えの途中・状態の読めない Splash を止めない。根拠: 読めないときに waiting=0 とみなして止めていた。
 - `test_a_splash_left_booting_is_not_stopped` — 目的: 起動を待っていた要求が去っても、起動の途中の Splash を止めない。根拠: 途中で止めると、次の要求がまた最初から待つ。
-- `test_a_request_relayed_to_splash_counts_as_answering` — 目的: 中継の途中の要求（まだ Splash の数に出ていない）も数える。
+- `test_a_direct_request_to_splash_counts_as_answering` — 目的: 内部の直結の要求（まだ Splash の数に出ていない）も、答えの途中に数える。
 - `test_splash_comes_back_when_the_other_model_fails_to_start` — 目的: Strata の起動に失敗したら、止めた Splash を戻す。成功したら戻さない。
 - `test_splash_comes_back_when_the_client_goes_away_before_the_start` — 目的: 載せ替えのあと、起動しないまま要求が終わっても戻す（gateway は give_back を呼ぶ）。
-- `test_a_request_wakes_splash_with_or_without_a_usage_placement` — 目的: 用途の割り当てがこの Mac を指すときも、止まっている Splash を起動する。ほかの機械を指すなら起こさない。
 - `test_auto_still_means_splash_while_it_is_stopped` — 目的: 既定が Splash なら、載せ替えで止まっている間の「自動」も Splash のモデルになり、要求で起動する。
 - `test_loading_splash_from_the_screen_frees_the_others_first` — 目的: 画面からの Splash のロードでも、Strata と llama.cpp を先に降ろす。
 - `test_only_repeated_alternation_is_slowed_down` — 目的: 手で 1 往復替える人は待たせない。短い間に 3 回目が来たら、載ったばかりのモデルをしばらく残す。画面の操作は待たない。
@@ -9375,21 +9417,69 @@
 - `test_lock_missing_package_is_refused`
 - `test_ensure_sherpa_and_haas15_install_pass_lock`
 
+### backend/tests/test_splash_catalog.py
+
+目的: Splash のモデルを、画面の目録から取得して、そのまま登録できること。 目的: (1) 目録の行の版・大きさ・ハッシュがそろい、載るか・勧めるメモリーの上限・版の古い Splash での断りが、起動のときの見積りと食い違わないこと (2) 取得が、ほかのランタイムと同じ道（続きから・大きさと sha256 の照合・検査・取り消し）を通り、手元にある物を取り直さないこと (3) 照合の前・途中の失敗・取り消しでは、Splash の置き場と、今ある登録・モデルが変わらないこと。前の版も残ること (4) Splash が動いていても待たずに終わること。登録できない値・足りない空き・二重の取得は、取る前に断ること (5) Splash の無い機械では、何も増えないこと 根拠: 2027-01-01 の要望（Splash にも目録を付け、画面から取れるようにする）。Splash は、版を指定しないと、前に入れた版をオフラインで 使い続ける（1.9.0 の install/hub.py を読んだ結果）ので、版の指定も見る。(4) は同じ日の別の組の評価: Splash が止まるのを待つ Job が共通の枠を塞ぎ、 起動を断る前にほかのモデルを降ろした。答えている間の準備は、実物で問題なかった。 対象: feature:models, file:backend/app/models_mgmt/splash_catalog.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/hf.py, file:backend/app/models_mgmt/resume.py, file:backend/app/models_mgmt/catalog_details.py 評価: 小さい偽の repo（通信は httpx の差し替え）と、本物と同じ引数だけを受けて同じ形の記録を書く偽の「準備」を、実際に別のプロセスで動かして見る。 本物の Splash と本物の重みは使わない。
+
+- `test_every_row_is_pinned_and_says_what_this_mac_can_hold` — 目的: 版・大きさ・ハッシュ・確認日がそろい、専門家の層を SSD から読める MoE は既定の上限から、全部を載せるモデルは入る大きさを勧め、
+- `test_the_room_a_row_asks_for_is_what_the_start_gate_wants` — 目的: 行に出す「要る空き」が、起動の入口（vram_gate）が実際に通す空きと同じで、全メモリーの 6 割を超える行は、ほかのアプリを閉じるよう言うこと。
+- `test_a_big_mac_is_told_to_hold_everything` — 目的: 48GB の Mac では、MoE も全部がメモリーに載る上限を勧めること。
+- `test_a_model_that_needs_a_newer_splash_is_refused_first` — 目的: 古い Splash で動かないモデルは、取得の前に、要る版を言って断ること。新しい版なら断らないこと。
+- `test_nothing_is_offered_where_splash_is_missing` — 目的: Linux と、Splash の入っていない Mac では、目録に出ず、取得もできないこと。
+- `test_a_model_is_fetched_prepared_and_registered` — 目的: 目録の版のファイルだけを取り、Hugging Face のキャッシュの形に置き、版を指定して準備し、そのまま登録・起動の引数になること。
+- `test_the_version_already_here_stays_as_it_is` — 目的: 同じ名前の新しい版を入れても、前の版・その登録・起動の引数・refs/main が変わらず、画面では版で見分けられること。
+- `test_files_already_here_are_not_fetched_again` — 目的: 同じ repo の同じ中身は取らず、ほかの repo の同じ中身（表・先読み）は、照合してから使うこと。元の repo のファイルはそのまま残ること。
+- `test_a_damaged_copy_in_another_repo_is_left_alone` — 目的: ほかの repo の、名前と大きさだけが合う壊れた blob は使わずに普通に取り、そのファイルを移さず、中身も権限も変えないこと。
+- `test_a_cut_off_file_is_counted_and_fetched_again` — 目的: キャッシュに途中で切れた本体があるとき、「取得する量」に数え、取り直して使える形にすること。
+- `test_the_room_for_everything_is_checked_before_the_first_byte` — 目的: 先読みは入っても本体が入らないときは、1 つも取らずに断ること。取ってある途中の分は、要る量から引くこと。
+- `test_leftovers_of_another_version_are_not_continued` — 目的: 目録の版が変わった後に、前の版の途中のファイルへ続きをつながず、前の置き場を消すこと。
+- `test_changed_contents_never_reach_splash` — 目的: 大きさが同じでも中身が違えば止まり、Splash の置き場に 1 つも置かず、準備もせず、もう一度押せば取り直せること。
+- `test_a_stopped_download_continues_and_a_canceled_one_is_removed` — 目的: 停止なら途中のファイルが残って続きから取れ、取り消しなら途中の置き場が消えること。どちらも、Splash の置き場は変わらないこと。
+- `test_canceling_a_stopped_download_removes_only_its_own_files` — 目的: 停止した取得の取り消しが、その行の途中の置き場だけを消すこと。壊れた記録・目録に無い行では何も消さないこと。
+- `test_a_running_splash_is_not_waited_for` — 目的: Splash が答えている間でも、待たずに取得と準備が終わり、Splash を止めず、前の登録も起動できること。
+- `test_a_failed_or_stopped_preparation_leaves_the_rest_usable` — 目的: 準備の失敗は Splash の言う理由を出し、途中の停止では準備のプロセスが残らず、もう一度始めれば取り直さずに終わること。
+- `test_the_screen_starts_the_shared_job` — 目的: 画面の取得が、ほかのランタイムと同じ Job になり、行の id と版で作り直せること。カードの詳細・ファイルの一覧は通信しないこと。
+- `test_only_the_same_row_is_refused_while_it_is_fetched` — 目的: 同じ行の二重の取得は断り、同じ repo の別の量子化は並べて取れること。
+- `test_values_that_cannot_be_registered_are_refused_before_the_download` — 目的: 取得の後の登録で断られる値（載らない上限・重みより小さい上限・使われている別名とポート）は、取得を始める前に理由を言って断ること。
+- `test_an_old_record_is_not_continued_with_another_version` — 目的: 停止している間に目録の版が変わったら、違う中身を混ぜずに、もう一度取得するよう言うこと。
+
 ### backend/tests/test_splash_runtime.py
 
-目的: この Mac で動く Splash が、ほかのランタイムと同じ画面（Home・Models・既定のランタイム）に出て、操作できること。 目的: (1) 動いている Splash が稼働中のモデルとして出て、速さと「生成中」が分かること。止めれば出ないこと (2) Models の一覧に出て、起動・停止と自動起動の切り替えができること。失敗は理由つきで返すこと (3) 既定のランタイムとして選べ、「自動」の会話が Splash へ流れること。ほかの GPU の設定を触らないこと (4) Linux・別の機械の Mac・手元と認めていないノードでは、何も増えないこと (5) Mac の常駐の操作が、ControlDeck の部品だけを対象にし、止めても自動起動の設定を変えないこと 根拠: 2026-12-21 利用者「モデル乗っていないと出る。ランタイムも優先起動もない」（Mac の Home。Splash は動いていた）。 対象: feature:models, api:GET /api/v1/models/splash, api:PUT /api/v1/models/splash, file:backend/app/models_mgmt/splash.py, file:backend/app/platforms/macos.py, file:backend/app/monitoring/gpu.py 評価: 模擬の OpenAI 互換ノード（test_inference_nodes と同じ Mock）を実際の httpx で中継する。常駐の操作は偽の窓口・偽の命令に差し替える。
+目的: Splash（Apple シリコンの Mac の LLM サーバー）が、MLX などと同じ形のランタイムとして動くこと。 目的: (1) 手元の本体・モデル・LoRA を見つけ、取得し直さず、1 回の操作で登録できること。手元に無い物・使えない値は断ること (2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと (3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること (4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと (5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らず、前の名前の要求も受けること (6) 別の機械のモデルと同じ名前にしないこと。使うメモリーは、いつも上限で見ること。起動に失敗し続けても、ほかのモデルを降ろし続けないこと (7) Apple シリコンの Mac 以外では、何も増えないこと 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を 別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。(6) は同じ日の別の組の評価で見つかった。 対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py 評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
 
-- `test_a_running_splash_is_shown_as_the_loaded_model`
-- `test_requests_relayed_to_splash_are_timed`
-- `test_models_list_load_unload_and_autostart`
-- `test_splash_is_a_selectable_default_runtime`
-- `test_nothing_is_added_elsewhere`
-- `test_status_reads_only_what_the_screen_needs`
-- `test_mac_service_control_only_touches_controldeck_parts`
-- `test_the_gpu_of_a_mac_is_read_without_extra_tools`
-- `test_starting_another_large_model_stops_splash_unless_it_is_answering` — 目的: Strata などを載せる前に Splash を止め、2 つの大きなモデルを同時に載せないこと。答えている途中なら断ること。
-- `test_a_request_brings_splash_back_after_a_swap` — 目的: 載せ替えで止まった Splash へ要求が来たら、ほかを降ろしてから起動すること。止められない環境では触らないこと。
+- `test_the_parts_on_this_mac_are_found_and_registered_in_one_step` — 目的: 画面の「登録」1 回（一覧が返した値をそのまま送る）で登録でき、新しい版と、最後に使った LoRA を選ぶこと。
+- `test_values_splash_cannot_use_are_refused` — 目的: 手元に無い物・使えない形の値・この Mac の上限を超えるメモリーを断り、登録に残さないこと。
+- `test_weights_are_inspected_by_their_real_format` — 目的: 登録の検査が、拡張子の無い実体（Hugging Face のキャッシュ）でも、GGUF・safetensors として中を見ること。危険な中身なら登録しないこと。
+- `test_nothing_is_offered_without_the_parts` — 目的: 本体が無い・モデルが無い・重みが消えたときに、登録を勧めず、理由つきで断ること。
+- `test_every_setting_reaches_the_command_line` — 目的: 個別設定で変えた値が、そのまま起動の引数になること。SSD を使わない指定では、書く量の上限を渡さない（本体が断るため）。
+- `test_the_need_is_always_the_limit_even_while_the_weights_are_out` — 目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（既定の 12 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
+- `test_only_limits_this_mac_can_hold_are_offered` — 目的: 上限の選択肢に要る空きを添え、「自動」と、ほかを全部止めても載らない値を並べず、理由を出すこと。初めの値は 1 か所で決まること。
+- `test_a_request_starts_splash_and_is_answered_by_alias` — 目的: 登録 → 会話の要求（止まっている）→ 起動 → 別名で答える → 停止、がほかのランタイムと同じ口で通ること。
+- `test_the_key_never_leaves_its_file` — 目的: 鍵が 0600 のファイルだけにあり、引数・指示書・ログ・画面の API に出ないこと。鍵の無い要求は断られること。
+- `test_a_splash_that_dies_while_starting_leaves_a_reason` — 目的: 起動に失敗したら False で戻り、理由を読めるログが残ること。
+- `test_a_splash_that_keeps_failing_does_not_unload_the_others` — 目的: 起動に失敗したら、理由（鍵は伏せる）を残して既定の MLX を戻し、その後の要求では MLX を降ろさずに断ること。設定を直せば、また試すこと。
+- `test_a_stopped_splash_is_never_asked` — 目的: 止まっている間は /status へ問い合わせず、失敗も記録しないこと。根拠: 前の形では、止めた後の健康確認の失敗が何百回も残った。
+- `test_a_running_splash_is_shown_as_the_loaded_model` — 目的: Home の「稼働中のモデル」に、同時に答える数と文脈つきで出て、止めれば待機中になること。
+- `test_models_list_load_and_unload` — 目的: Models の一覧に出て、ロードとアンロードができ、失敗は理由つきで返ること。
+- `test_splash_is_a_selectable_default_runtime` — 目的: 既定のランタイムに選べ、「自動」と内部の仕事が Splash へ流れること。AMD の GPU の設定を触らないこと。登録しただけでは既定を変えないこと。
+- `test_settings_offer_every_value_and_the_saved_ones` — 目的: 個別設定の欄が、起動の引数すべてを持ち、保存した値で起動の引数が変わること。形の違う値は入口で断ること。
+- `test_occupancy_never_guesses` — 目的: 載せ替えのために止めてよいかを、読めないときに「空いている」としないこと。
+- `test_status_reads_only_what_the_screen_needs` — 目的: /status の形が欠けていても落ちず、要る値だけを取り出すこと。
+- `test_the_old_registration_is_moved_once` — 目的: 前の形の登録を、同じポート・同時の数・使っていた LoRA で新しい登録へ移し、「別の機械」の一覧から消すこと。2 回目は何もしないこと。
+- `test_a_really_saved_node_is_moved_out_of_the_list` — 目的: 本物の登録の形（nodes.json・健康確認で知ったモデル名）でも移り、ノードの一覧が空になること。偽の推論サーバーをノードとして登録して見る。
+- `test_nothing_is_moved_while_the_old_job_is_alive` — 目的: 前の形の常駐 com.controldeck.llm が動いている・状態を読めない・自動起動が入の間は移さず、理由を記録すること。
+- `test_a_name_used_on_another_machine_is_not_taken` — 目的: 別の機械（切の物も）が同じ名前のモデルを持つとき、この機械の Splash と分かる名前を勧め、同じ名前の手での登録は理由つきで断ること。
+- `test_an_mlx_name_is_checked_before_the_download` — 目的: MLX の登録も同じ所で断り、目録からの取得は、何 GB も取る前に断ること。
+- `test_the_move_picks_a_free_name_and_port` — 目的: 名前かポートがふさがっていても、空いている物で移り、起動のたびに失敗し続けないこと。
+- `test_the_old_model_name_still_reaches_splash` — 目的: 会話などが覚えている前のモデル名への要求が、既定のモデルでなく、移した登録へつながること。知らない名前は今までどおり。
+- `test_uses_that_pointed_at_the_old_node_stay_on_this_machine` — 目的: 前の形の Splash を指していた用途の割り当てが、移した後に行き先を失わず、この機械で答えること。ほかの機械の候補は残すこと。
+- `test_a_splash_that_was_the_unsaved_default_stays_the_default` — 目的: 既定を選んだことの無い環境では、前の形の既定（Splash）が移行の後も続くこと。
+- `test_other_registrations_are_left_alone` — 目的: よその機械・手元と認めていない物・知らないモデルの登録を消さないこと。本体が見つからない間も残すこと。
+- `test_nothing_is_added_on_other_machines` — 目的: Apple シリコンの Mac 以外では、選択肢にも一覧にも出ず、登録も既定にもできないこと。
+- `test_starting_another_large_model_stops_splash_unless_it_is_answering` — 目的: Strata などを載せる前に Splash を止め、2 つの大きなモデルを同時に載せないこと。答えている途中・「アイドルで止めない」なら断ること。
 - `test_a_llama_model_stops_splash_only_when_memory_is_short` — 目的: 小さな llama.cpp のモデルは Splash と並べ、空きに収まらないときだけ Splash を降ろすこと。
+- `test_mac_service_state_only_reads_our_parts` — 目的: 常駐の状態の読み取りが AONEXIS の部品の名前だけを受け、隔離した環境では操作できない物として見せること。
+- `test_the_gpu_of_a_mac_is_read_without_extra_tools` — 目的: Mac の GPU の使用率・メモリー・温度を、追加の道具なしで読めること。読めなければ None。
 
 ### backend/tests/test_sqlite_locks.py
 
@@ -9594,6 +9684,7 @@
 
 - `test_a_32gb_mac_lists_only_what_metal_runs_and_what_fits`
 - `test_a_larger_mac_gets_more_and_an_older_macos_gets_less`
+- `test_a_mac_asks_for_the_strata_that_fixed_qwen4` — 目的: Qwen4 の IQ2_S は、Linux では前の版でも動く。Mac では、起動時に落ちる不具合が直った版を求める。版の新しさは数で比べる。
 - `test_an_older_strata_says_which_version_is_needed`
 - `test_what_cannot_run_here_is_refused_at_registration`
 - `test_muse_is_started_with_only_the_arguments_it_takes`
@@ -10804,6 +10895,13 @@
 目的: 目的: アプリ追加で、system スコープのサービスは導入済みのカタログからしか選べない。 評価: 選択肢はカタログのサービスで、自由入力の欄が無い。root 所有の allowlist の説明が出て、は み出さない。 対象: feature:apps, api:GET /api/v1/apps/system-services
 
 - system scope service can only be selected from the installed catalog
+
+### frontend/e2e/assistant-anywhere.spec.ts
+
+目的: 目的: 選んだモデルの機械（推論 PC）が使えないとき、この機械が代わりに答えたことが返事のそばに 1 行で出ること。起きるのを待つ間は 「この機械で今すぐ答える」を押せて、押すと待っている依頼がこの機械へ移ること。設定 › 仕事の配り方で「選んだ機械が使えないとき」を選べること。 評価: 待ちの知らせ（waking つき）と、代わりに答えた知らせ（note つき）を流した実画面を、320・390・1280px の明と暗で見る。横にはみ出さない。 押した依頼の中身（機械の id）と、設定の保存の中身（unavailable）を見る。 対象: file:frontend/src/features/workflows/AssistantChat.tsx, file:frontend/src/features/workflows/ChatMessage.tsx, file:frontend/src/features/settings/WorkPlacementSettings.tsx, route:/settings/placement 根拠: 2027-01-01 利用者「推論 PC が落ちていても AI アシスタントが使えるようにして」。約束は docs/distributed-work.md
+
+- waiting for a machine offers to answer here, and a stand-in reply says so (${width}px ${colorScheme})
+- work placement lets you choose what happens when the chosen machine is unavailable (${width}px ${colorScheme})
 
 ### frontend/e2e/assistant-ask-param.spec.ts
 
@@ -12521,6 +12619,15 @@
 - irodori-cpu offers cast, WAV, and private mic choices at iPhone width
 - Mac では CPU の ruri と BGE の導入を追跡し、AMD 用や Qwen3 は出さない
 
+### frontend/e2e/splash-runtime.spec.ts
+
+目的: 目的: Mac の Splash が、ほかのランタイムと同じ形で使えること。手元のモデルを「登録」1 回で登録し、無いモデルは目録から取得 → 設定 → 登録まで進め、一覧からロード・個別設定・削除ができ、 本体やモデルが見つからないときは、次にすることが読めること。 評価: 320px と 390px・エキスパートの切と入で、登録と保存の本文・欄の出方・横のあふれを見る。API はすべてモック （設定の形は fixtures/model-catalog-mac-20261223.json。backend の runtime_settings が作った物）。 対象: features/models/SplashPanel.tsx・ProcessModelSheet.tsx・pages/Models.tsx。 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前は「別の機械」の登録で、消すと Models からも消えた。 */
+
+- 手元のモデルを 1 回押して登録し、ロードして消す（${width}px）
+- 個別設定で起動の値を変える（${width}px・エキスパート${expert ?
+- 見つからないときは、次にすることを出す（${width}px）
+- 目録から取得して登録する（${width}px・エキスパート${expert ?
+
 ### frontend/e2e/strata-catalog.spec.ts
 
 目的: Strata のモデル登録画面が backend の目録 API（GET /api/v1/models/strata/catalog）から 全系列・全量子化を読み、1280px と 320px の両方で崩れずに選べることを確かめる。 量子化の選択肢には id に加えてダウンロード目安・メモリ目安・「載る／ぎりぎり／載らない／不明」が出る。 手作業が要る orca は選べない案内表示になり、Inkling では 0.2.22 の思考欄が残る。 目録の取得失敗時は alert を出して保存ボタンを無効にする。 根拠: 2026-11-26 の指示書 M1（目録を backend の 1 か所に置き、画面は API から読む。Strata 0.2.22 の 全系列・全量子化を登録画面に出す）。AGENTS.md「不具合・診断・テストの決まり」（目的と根拠を書いてから足す） と UI ルール（320px・ダーク/ライト・等幅数字・日本語）。 API は page.route でモックし、外部（HF・npm・GitHub）へ取りに行かない。 #24 更新: 共通 UI では詳細な系列・量子化の選択はエキスパートの「従来の登録」に置かれた （不要な表示は隠す決まり）。導線を「モデル登録 → Strata → 従来の登録」へ更新した。 レビュー #25 / 2026-11-28 更新: 目録見出し「目録から取得」への統一とエキスパート導線の確認を受け、 共通 UI の回帰（models-runtime-common.spec.ts）と重複しないよう、従来の登録の目録データだけを確かめる。
@@ -12543,9 +12650,9 @@
 
 ### frontend/e2e/strata-muse-registration.spec.ts
 
-目的: 目的: 目録から Muse Glimmer を登録する画面で、(1) KV がその系列の既定（auto）になり int8 で保存しないこと、 (2) 画像の部品（約 2.1GB）を取りに行くことと、「使わない」で減ることが読めること。 Splash の行に「次に使うと起動します」が出ること。320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-23 の評価。KV が int8 と出る・画像の部品の取得が画面から分からない・止めた Splash が要求で起動することが分からない。 設定の形（capabilities）は本物の backend から読み、目録と保存先だけを模擬する。取得も起動もしない。 */
+目的: 目的: 目録から Muse Glimmer を登録する画面で、(1) KV がその系列の既定（auto）になり int8 で保存しないこと、 (2) 画像の部品（約 2.1GB）を取りに行くことと、「使わない」で減ることが読めること。 320px と 1280px で横にはみ出さないこと。 根拠: 2026-12-23 の評価。KV が int8 と出る・画像の部品の取得が画面から分からない。 設定の形（capabilities）は本物の backend から読み、目録と保存先だけを模擬する。取得も起動もしない。 */
 
-- Muse の登録と Splash の行 (${width}px)
+- Muse の登録 (${width}px)
 
 ### frontend/e2e/subagent-child-steps.spec.ts
 
@@ -12816,8 +12923,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 882・試験 8394・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 429 件
+- 試験ファイル 886・試験 8481・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 431 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12875,6 +12982,7 @@
   - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
+  - `backend/tests/test_assistant_anywhere.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_auto_update.py`: `auto_update_loop・stopped。評価: 選んだ起動だけが確かめ、動かない起動は理由を返す。`（ファイルが無い）
   - `backend/tests/test_backup_external.py`: `backup.sweep_work`（ファイルが無い）
   - `backend/tests/test_backup_external.py`: `file:backend/app/maintenance/service.py（LEFTOVERS）。`（ファイルが無い）
@@ -12937,6 +13045,7 @@
   - `backend/tests/test_known_hosts.py`: `main.app・hosts_router.api_list。根拠: 約 1,000 の口の形が、鍵なしで読めた。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `指示書の読み取り、launchd の設定、実際の起動・停止・入れ替え・失敗時の諦め`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `launchd_units.Units・systemd.query_status・container_runtime.process_running。評価: launchctl の答えだけを差し替える。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
   - `backend/tests/test_link_back.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
@@ -12960,12 +13069,10 @@
   - `backend/tests/test_macos_ai.py`: `run_search_tool・research_intent の出典。評価: 替えたときだけ DuckDuckGo、ほかの出典は今までどおり web。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `require_local_target。評価: 自分のゲートウェイ＋手元のノードのモデルだけ通る。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `pick_loaded_model。評価: 載っていれば名前、止まっていれば NoModelLoaded。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `storage.filesystem・mount_of。評価: OS の答え（書き方によらない）をそのまま使い、まだ無い場所は親で聞く。FUSE も通信先とみなす。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.mount_of。評価: 本物の一時フォルダで、大文字にした書き方・リンク越しでも同じ答え。無い場所は None。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `storage_cli._service_active。評価: Mac は常駐の状態と、本体の番号で待ち受けているか（名前を変えた導入）。Linux は systemctl の答え。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service。評価: 登録が無い（113）は止まっている、それ以外の失敗は分からない。`（ファイルが無い）
-  - `backend/tests/test_macos_ai.py`: `MacPlatform.login_service_run。評価: 最初から読めないときも、止めた後に読めなくなったときも失敗。読めて止まっていれば成功。`（ファイルが無い）
   - `backend/tests/test_macos_ai.py`: `judge_by_size・judge_by_total・gpu_memory_limit。評価: 32GB の Mac で 17GB は載る・40GB は載らない。Linux の判断は変わらない。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `pdfinfo・pdftoppm・pdfimages。評価: 2 ページ、長辺の指定どおりの大きさ、2 枚の絵。`（ファイルが無い）
   - `backend/tests/test_macos_documents.py`: `pdftotext・pdftoppm。評価: 3 ページのうち 2 ページ目だけ空で、改ページの数はページ数のまま。読めるページが無ければ失敗。`（ファイルが無い）
@@ -12996,7 +13103,6 @@
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/models_mgmt/vram_gate.py。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/resource_provider.py。根拠: 2026-12-28 の評価（drain の 120 秒、切るのが遅れた）。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/resources/pressure.py。根拠: 2027-01-01、直しの途中で見つけた（前は 4 秒ごとに最後の手まで進んだ）。`（ファイルが無い）
-  - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/splash.py。根拠: 2026-12-28 の評価（一覧に Splash が無い。載せ替えのための意図で、圧迫では抜けていた）。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/node_status.py。根拠: 2026-12-28 の評価（無いモジュールを読み、いつも 3 つ分だった）。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/router.py。評価: 生より前は 1 分平均が入り、重ならず、時刻の順で、どれも UTC の印を持つ。`（ファイルが無い）
   - `backend/tests/test_metrics_history.py`: `file:backend/app/monitoring/collector.py。評価: 本物の測定を 1 日分の件数に延ばした大きさが 40 MB に収まる。`（ファイルが無い）
@@ -13194,6 +13300,7 @@
   - `backend/tests/test_skill_watch.py`: `file:backend/app/alerts/home_notice.py。評価: まとめた 4 件だけが既読になり、別の検知は残る。`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
+  - `backend/tests/test_strata_mac.py`: `models_mgmt/strata_catalog.needs_update・strata_live。根拠: 上流 0.2.45〜0.2.48 のリリースノート（2027-01-01）。`（ファイルが無い）
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `chat_persist._team_draft_turn・team_machines.overview。根拠: 調整役の追加の依頼（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `team_draft.write・save。根拠: 2026-11-29 の評価（直すたびに下書きが増えた）。`（ファイルが無い）
@@ -13223,6 +13330,7 @@
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/assistant-anywhere.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/commander-far-consoles.spec.ts`: `route:/commander`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/desk-copy.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/desk-copy.spec.ts`: `route:/project-lab`（route の一覧に無い（消えた・改名した））
@@ -13246,6 +13354,7 @@
   - `frontend/e2e/settings-ux-shots.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-ux.spec.ts`: `route:/settings`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/settings-work-placement.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/splash-runtime.spec.ts`: `features/models/SplashPanel.tsx・ProcessModelSheet.tsx・pages/Models.tsx。`（ファイルが無い）
   - `frontend/e2e/web-crawl.spec.ts`: `feature:web-collector`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/web-crawl.spec.ts`: `api:GET /api/v1/web-collector/check, PUT /api/v1/web-collector/sites/{host}, POST /api/v1/web-collector/crawls ほか`（api の一覧に無い（消えた・改名した））
 
@@ -13254,11 +13363,11 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 38 | 36 |
-| `ai-resources` | 9 | 13 |
+| `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 67 |
+| `assistant` | 7 | 68 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
@@ -13272,7 +13381,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 23 | 150 |
+| `models` | 24 | 152 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 7 | 0 |

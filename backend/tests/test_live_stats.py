@@ -101,11 +101,10 @@ def test_home_shows_generation_before_nonstream_reply(monkeypatch):
     """2026-12-21: Maya-S が生成中なのに最初の応答まで Home が「読み込み中」になっていた。"""
     import asyncio
     from unittest.mock import AsyncMock
-    from app.models_mgmt import capacity, llama, llm_last_seen, local_llm, nodes, splash
+    from app.models_mgmt import capacity, llama, llm_last_seen, local_llm, nodes
 
     monkeypatch.setattr(llama, "list_instances", lambda: [])
     monkeypatch.setattr(llama, "list_endpoints", lambda _: [])
-    monkeypatch.setattr(splash, "endpoint", AsyncMock(return_value=None))
     monkeypatch.setattr(nodes, "capacity_remote", lambda: [])
     monkeypatch.setattr(llm_last_seen, "update", lambda _: None)
     monkeypatch.setattr(local_llm, "llm_instances", lambda **_: [

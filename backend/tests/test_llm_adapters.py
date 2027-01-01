@@ -107,9 +107,9 @@ def test_chat_endpoint_matches_the_old_gateway_rule(monkeypatch):
         assert gateway.resolve_internal_target(base, "x") == old
 
 
-def test_only_maya_sly_and_mlx_shrink_the_output(monkeypatch):
+def test_only_maya_sly_mlx_and_splash_shrink_the_output(monkeypatch):
     shrinking = {a.runtime for a in llm_adapters.adapters() if a.fits_output}
-    assert shrinking == {"maya-s", "sly-radiance", "mlx"}   # gateway_chat で出力を文脈に合わせて縮めるもの
+    assert shrinking == {"maya-s", "sly-radiance", "mlx", "splash"}   # gateway_chat で出力を文脈に合わせて縮めるもの
 
     async def maya_room(messages, *, port):
         return (3, 100 + port)

@@ -26,10 +26,10 @@ from app.models_mgmt.generation_provenance import ConfiguredIdentity, _digest, _
 from app.platforms import host
 
 UNIT_REVISION_KIND = 'host_unit_file_metadata_v1'
-UNIT_RUNTIMES = (local_llm.MAYA_S, local_llm.RADIANCE, local_llm.SLY_RADIANCE, local_llm.MLX)
+UNIT_RUNTIMES = (local_llm.MAYA_S, local_llm.RADIANCE, local_llm.SLY_RADIANCE, local_llm.MLX, local_llm.SPLASH)
 _SETTINGS = ('alias', 'runtime', 'port', 'base_url', 'model_path', 'drafter_path', 'context', 'ctx_size', 'n_parallel',
              'max_num_seqs', 'kv_cache', 'quantization', 'speculative_tokens', 'prefix_cache', 'gpu_memory_utilization',
-             'engine_settings', 'vision', 'family', 'model', 'folder', 'setup_id', 'reasoning_effort')
+             'engine_settings', 'vision', 'family', 'model', 'folder', 'setup_id', 'reasoning_effort', 'lora', 'max_memory', 'ple_memory')
 _MAX_FILES = 256
 
 

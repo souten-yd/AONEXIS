@@ -699,6 +699,13 @@ def report_failure(node: dict, error: str = "") -> None:
     logger.warning("推論ノード %s の失敗を記録しました（%d 回目）: %s", node["id"], st.fails, error[:120])
 
 
+def games(node: dict) -> bool | None:
+    """ゲームをする機械か（相手の AONEXIS が名乗る。まだ確かめていなければ None）。人が名指ししていない起こし方
+    （Add-on の印 addons/wants・重い仕事の裏起こし auto_spread）は、True の機械を起こさない。"""
+    value = node.get("games")
+    return None if value is None else bool(value)
+
+
 def report_busy(node: dict, reason: str = "gaming") -> None:
     """busy（ゲーム中）の応答・中断を受けた。健康確認の 30 秒を待たず、すぐ外す。戻すのは健康確認だけ。"""
     st = state(node["id"])
@@ -1259,6 +1266,11 @@ def nodes_serving(model: str) -> list[dict]:
     return [n for n in list_nodes() if n.get("enabled", True) and model in (n.get("models") or [])]
 
 
+def holder(model: str) -> dict | None:
+    """このモデル名を持つ登録（切の物も）。"""
+    return next((n for n in list_nodes() if model in (n.get("models") or [])), None)
+
+
 def is_wakeable(node: dict) -> bool:
     """応答が無いが起こせる（Wake-on-LAN・家のハブ）機械か。応答が途切れた直後（眠ったと決まる前の cooldown）と、起こしている最中も含める。"""
     row = view(node)
@@ -1271,7 +1283,7 @@ def asleep_nodes(model: str) -> list[dict]:
 
 
 def on_this_machine(node: dict) -> bool:
-    """この機械の中で動く実行環境（Splash など、loopback に登録したもの）か。トンネルの先の機械は含めない。"""
+    """この機械の中で動く実行環境（loopback に登録したもの）か。トンネルの先の機械は含めない。"""
     return not node.get("tunnel") and not node.get("provider") and _is_loopback((urlsplit(str(node.get("base_url") or "")).hostname or "").lower())
 
 

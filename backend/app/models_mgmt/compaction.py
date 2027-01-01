@@ -92,8 +92,14 @@ def window_for(base_url: str, model: str, usage: str = "") -> int:
     from app.models_mgmt import gateway, local_llm, node_router, nodes
 
     try:
-        if gateway.is_gateway_url(base_url) and (found := node_router.destination(model, usage)):
-            return int(nodes.fact_of(*found).get("ctx") or 0)
+        ours = gateway.is_gateway_url(base_url)
+        if ours and ((found := node_router.destination(model, usage)) or node_router.standing(model, usage) is not None):
+            there = int(nodes.fact_of(*found).get("ctx") or 0) if found else 0           # 無いのは、機械を「切」にしてあるとき
+            # 選んだ機械がいま使えない（落ちている・寝ていて起こす所）回は、この機械が代わりに答えることになっても収まるように、
+            # 小さい方の窓で畳む（起きなかった・「今すぐ答える」を押した後に「長すぎます」で止めないため）
+            stand = node_router.standing(model, usage, sure=False)
+            here = window_of(stand) if stand is not None else 0
+            return min(there, here) if there and here else here or there
         port = urlsplit(base_url).port
         rows = local_llm.llm_instances()
     except Exception:  # noqa: BLE001 - unknown window = no compaction, never a failed chat

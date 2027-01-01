@@ -257,7 +257,7 @@ def test_llm_is_only_a_window_to_the_usage_placement(admin_client, rows, monkeyp
 
     monkeypatch.setattr(local_llm, "llm_instances", lambda **_more: [{"alias": "own"}])
     usage_placement.set_chain("other", [{"node": "pc", "model": "", "when": []}], "auto")
-    assert kinds(admin_client)["llm"]["setting"] == {"mode": "fixed", "machines": ["pc", "local"]}
+    assert kinds(admin_client)["llm"]["setting"] == {"mode": "fixed", "machines": ["pc", "local"], "unavailable": "here"}
     assert put(admin_client, "llm", mode="fixed", machines=["pc"]).status_code == 200
     held = usage_placement.resolve("other")
     assert [row["node"] for row in held["chain"]] == ["pc"] and held["last"] == "wait"

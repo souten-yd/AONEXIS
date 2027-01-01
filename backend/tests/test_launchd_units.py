@@ -17,6 +17,7 @@ import pytest
 from app.applications import systemd
 from app.platforms import launchd_units
 from app.platforms.launchd_units import Units, parse, plist
+from tests.conftest import only_in
 
 mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="launchd は macOS だけ")
 
@@ -71,6 +72,31 @@ def test_a_missing_folder_is_counted_and_given_up(tmp_path):
     assert third.returncode == 0 and (state / "failed").is_file()
     (state / "starts").unlink()
     assert run(there).stdout.strip().endswith("/a b")
+
+
+def test_an_unreadable_state_is_not_taken_for_stopped(tmp_path, monkeypatch):
+    """目的: launchctl が答えないとき、止まったとみなさないこと（もう 1 つ起動しない・「止めました」と言わない）。登録が無い・1 度も起動していない物は止まっている。
+    根拠: 2027-01-01 の評価。状態を読めない 16 GB の Splash を止まったと数え、並べて MLX を起動できた。
+    対象: launchd_units.Units・systemd.query_status・container_runtime.process_running。評価: launchctl の答えだけを差し替える。"""
+    from app.models_mgmt import container_runtime
+
+    answer, calls, now = [(launchd_units.NOT_FOUND, "")], [], [0.0]
+    monkeypatch.setattr(launchd_units, "launchctl", lambda *args, **_k: (calls.append(args[0]), answer[0])[1])
+    only_in(monkeypatch, launchd_units, "time", monotonic=lambda: now[0], sleep=lambda seconds: now.__setitem__(0, now[0] + 30))
+    units, name = Units(tmp_path / "units", tmp_path / "agents"), "cdapp-splash-x.service"
+    units.directory.mkdir()
+    (units.directory / name).write_text(_unit(["/bin/sleep", "1"], tmp_path / "log"), encoding="utf-8")
+    monkeypatch.setattr(systemd.host, "service", lambda *args, **_k: subprocess.CompletedProcess(args, *units.command(*args)), raising=False)
+    assert container_runtime.process_running(name) is False and units.stop(name) == (True, "")
+    answer[0] = (-1, "timed out")
+    assert container_runtime.process_running(name) is False                    # 1 度も起動していない
+    units._write(name)
+    assert container_runtime.process_running(name) is True
+    assert units.start(name) == (False, launchd_units.UNREADABLE) and "bootstrap" not in calls
+    assert units.stop(name) == (False, launchd_units.UNREADABLE)
+    assert systemd.query_status(name)["status"] == "UNKNOWN"
+    answer[0] = (launchd_units.NOT_FOUND, "")
+    assert container_runtime.process_running(name) is False and units.stop(name) == (True, "")
 
 
 @mac_only

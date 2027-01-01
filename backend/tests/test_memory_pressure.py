@@ -269,35 +269,30 @@ def test_caution_leaves_the_model_between_replies_and_waits_longer_each_time(mon
     assert asyncio.run(go())[0] is True
 
 
-def test_danger_stops_splash_too_and_refuses_to_wake_it(monkeypatch):
-    """目的: 危険で、ほかの一覧に出ない Splash も止める。止めた直後の要求で載せ直さない。評価: 重みを載せている Splash だけを 1 回止める
-    （自分で降ろした後・ここから止められない物は触らない）。危険の間の起動は、理由つきで断る。1 つが止まらなくても、残りは止める。
-    対象: file:backend/app/resources/pressure.py, file:backend/app/models_mgmt/splash.py。根拠: 2026-12-28 の評価（一覧に Splash が無い。載せ替えのための意図で、圧迫では抜けていた）。"""
-    from app.models_mgmt import splash
+def test_danger_stops_splash_with_the_others(monkeypatch):
+    """目的: 危険のとき、Splash もほかのランタイムと同じ一覧で止める。評価: 載っていれば 1 回止め、止まっていれば触らない。
+    1 つが止まらなくても、残りは止める。対象: file:backend/app/resources/pressure.py, file:backend/app/models_mgmt/splash.py。
+    根拠: 2026-12-28 の評価（一覧に Splash が無く、圧迫では抜けていた）。2027-01-01 に正式なランタイムになり、専用の止め方をやめた。"""
+    from app.models_mgmt import large_model_lifecycle, local_llm, maya_s, mlx, splash, strata
 
     unified(monkeypatch)
-    ran, state = [], {"released": False}
-    item = {"alias": "m", "loaded": True, "controllable": True}
-
-    async def status():
-        return state
-
-    async def run(alias, running):
-        ran.append((alias, running))
-
-    monkeypatch.setattr(splash, "model", lambda: item)
-    monkeypatch.setattr(splash, "engine_status", status)
-    monkeypatch.setattr(splash, "set_running", run)
-    monkeypatch.setattr(pressure, "_stop_loaded_llms", lambda: (_ for _ in ()).throw(pressure.NotYet("残った")))
-    with pytest.raises(pressure.NotYet):
+    ran, loaded = [], {"splash": True}
+    monkeypatch.setattr(maya_s, "installed", lambda: False)
+    monkeypatch.setattr(strata, "installed", lambda: False)
+    monkeypatch.setattr(local_llm, "list_instances", lambda **_k: [])
+    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx, "splash": splash})
+    monkeypatch.setattr(mlx, "installed", lambda: True)
+    monkeypatch.setattr(mlx, "list_instances", lambda: [{"alias": "g", "loaded": True}])
+    monkeypatch.setattr(mlx, "stop_instance", lambda alias: (False, "残った"))
+    monkeypatch.setattr(splash, "installed", lambda: True)
+    monkeypatch.setattr(splash, "list_instances", lambda: [{"alias": "s", "loaded": loaded["splash"]}])
+    monkeypatch.setattr(splash, "stop_instance", lambda alias: (ran.append(alias), (True, ""))[1])
+    with pytest.raises(pressure.NotYet, match="残った"):
         asyncio.run(pressure._cut_llm())  # noqa: SLF001
-    assert ran == [("m", False)]
-    monkeypatch.setattr(pressure, "_stop_loaded_llms", lambda: [])
-    state["released"] = True
-    assert "ありません" in asyncio.run(pressure._cut_llm()) and len(ran) == 1  # noqa: SLF001
-    pressure.watch.stage = pressure.DANGER
-    with pytest.raises(splash.SplashError, match="メモリ"):
-        asyncio.run(splash.start("m", on_demand=True))
+    assert ran == ["s"]
+    loaded["splash"] = False
+    monkeypatch.setattr(mlx, "list_instances", lambda: [])
+    assert "ありません" in asyncio.run(pressure._cut_llm()) and ran == ["s"]  # noqa: SLF001
 
 
 def test_resident_share_counts_the_addons_that_really_work_here(monkeypatch):

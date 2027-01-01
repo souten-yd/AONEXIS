@@ -236,6 +236,9 @@ def wakes_on_use(node: dict) -> bool:
 def seconds_text(node: dict) -> str:
     """起きるまでの目安。前に起こした時の秒数があればそれ、無ければ待つ上限。"""
     seen = int(node.get("wake_seconds") or 0)
+    if seen and is_waking(node["id"]):               # 起こしている最中は残り（10 秒きざみ。細かく変えると、画面の行が毎秒変わる）
+        left = seen - (time.monotonic() - _started.get(node["id"], time.monotonic()))
+        return f"あと約 {max(10, -(-int(left) // 10) * 10)} 秒"
     return f"約 {seen} 秒" if seen else f"最大 {nodes.normalize_power(None, node.get('power'))['wake_timeout_s']} 秒"
 
 

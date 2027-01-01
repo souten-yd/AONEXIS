@@ -148,8 +148,10 @@ class ThinkingControls:
 # 強さの確かめ方は 2 通り: 並び（effort not in ('xhigh', 'low')）か、対応の表（effort_map = {'low': 8, …}）
 _EFFORT_LIST = re.compile(r"effort\w*\s+not\s+in\s*[(\[]([^)\]]*)[)\]]|effort\w*\s*=\s*\{([^}]*)\}")
 _WORD = re.compile(r"""['"](\w+)['"]""")
-_DEFAULT_ON = re.compile(r"enable_thinking\s+is\s+(?:undefined|false)|enable_thinking\s*\|\s*default\(\s*(?:none|true)", re.I)
-_DEFAULT_OFF = re.compile(r"enable_thinking\s+is\s+defined\s+and\s+enable_thinking\b(?!\s+is)|enable_thinking\s*\|\s*default\(\s*false", re.I)
+_DEFAULT_ON = re.compile(r"enable_thinking\s+is\s+(?:undefined|false)|enable_thinking\s*\|\s*default\(\s*(?:none|true)"
+                         r"|enable_thinking\s+is\s+defined\s+else\s+true", re.I)
+_DEFAULT_OFF = re.compile(r"enable_thinking\s+is\s+defined\s+and\s+enable_thinking\b(?!\s+is\s+(?!true))"
+                          r"|enable_thinking\s*\|\s*default\(\s*false|enable_thinking\s+is\s+defined\s+else\s+false", re.I)
 
 
 def _controls(template: str) -> ThinkingControls:

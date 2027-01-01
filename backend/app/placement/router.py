@@ -56,7 +56,7 @@ def _stored(kind: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
         now = choose.choose(rows, [Task()] * PLENTY, setting, kind=kind)
     why = (one.why if now.machines == one.machines
            else f"仕事が 1 つなら{names[one.machines[0]]}、たくさんあれば{'・'.join(names[machine] for machine in now.machines)}で動かします")
-    shown = setting.model_dump(exclude={"spread"} if kind == "team" else None)
+    shown = setting.model_dump(exclude={"unavailable", *(("spread",) if kind == "team" else ())})          # unavailable は AI（llm）だけの欄
     return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why},
             "choices": _choices(rows, kind)}
 
@@ -90,7 +90,7 @@ def _llm_reason(view: dict[str, Any] | None) -> str:
 
 
 def _llm_here() -> str:
-    """この機械で AI を動かせない理由。モデル（Splash など、この機械の中の実行環境の物も）が 1 つも無いとき。"""
+    """この機械で AI を動かせない理由。モデル（この機械の中の、loopback に登録した実行環境の物も）が 1 つも無いとき。"""
     own = local_llm.llm_instances() or [node for node in nodes.list_nodes() if node.get("enabled", True) and node.get("models") and nodes.on_this_machine(node)]
     return "" if own else "AI のモデルが入っていません"
 
@@ -105,8 +105,10 @@ def _llm_auto(views: dict[str, dict[str, Any]], reasons: dict[str, str]) -> list
 
 def _llm(rows: list[dict[str, Any]]) -> dict[str, Any]:
     setting = _llm_setting(usage_placement.resolve(LLM_USAGE))
+    kept = store.get("llm")
+    setting["unavailable"] = kept.unavailable          # 選んだモデルの機械が使えないとき（node_router.stands_in）
     if setting["mode"] == "auto":          # 決めた機械では、並び順がそのまま使い方になる
-        setting["spread"] = "one" if store.get("llm").spread == "one" else "auto"
+        setting["spread"] = "one" if kept.spread == "one" else "auto"
     views = {node["id"]: nodes.view(node) for node in nodes.list_nodes() if not node.get("provider")}
     reasons = {one: _llm_here() if one == LOCAL_ID else _llm_reason(views.get(one)) for one in [*(row["id"] for row in rows), *setting["machines"]]}
     named = [usage["label"] for usage in usage_placement.USAGES if usage["id"] != LLM_USAGE and usage_placement.resolve(usage["id"])["from"] == usage["id"]]
@@ -120,7 +122,7 @@ def _llm(rows: list[dict[str, Any]]) -> dict[str, Any]:
         able = [one for one in setting["machines"] if not reasons[one]]
         why = "選んだ順に、使える機械で動かします" if able else "選んだ機械が使えません"
     main = nodes.settings()["chat_main_node"]          # 前の設定「チャットの主の機械」。まだ値がある人にだけ見せる（変える口は PUT /inference-nodes/settings のまま）
-    return {"kind": "llm", "label": "会話・コード・調査などの AI", "modes": ["auto", "fixed"], "spreads": ["auto", "one"], "setting": setting,
+    return {"kind": "llm", "label": "会話・コード・調査などの AI", "modes": ["auto", "fixed"], "spreads": ["auto", "one"], "unavailables": ["here", "here_api", "refuse"], "setting": setting,
             **({"old_main": main} if main else {}),
             "now": {"machines": able, "why": why + (f"（用途ごとの指定あり: {'・'.join(named)}）" if named else "")},
             "choices": [{"machine": row["id"], "ok": not reasons[row["id"]], "reason": reasons[row["id"]]} for row in rows]}
@@ -161,8 +163,11 @@ def _put_llm(setting: Setting) -> None:
         raise _refuse("AI では、この機械は最後に並べてください（この機械を先に使うのは「自動」です）")
     last = "auto" if setting.mode == "auto" else "local" if LOCAL_ID in setting.machines else "wait"
     try:
-        if setting.mode == "auto" and (setting.spread == "one") != (store.get("llm").spread == "one"):
-            store.put("llm", Setting(spread="one" if setting.spread == "one" else "auto"))
+        kept = store.get("llm")
+        spread = ("one" if setting.spread == "one" else "auto") if setting.mode == "auto" else kept.spread
+        unavailable = setting.unavailable if "unavailable" in setting.model_fields_set else kept.unavailable      # 送られなければ、前の値のまま（前の版の画面）
+        if (spread, unavailable) != (kept.spread, kept.unavailable):
+            store.put("llm", Setting(spread=spread, unavailable=unavailable))
         usage_placement.set_chain(LLM_USAGE, [held.get(one, {"node": one, "model": "", "when": []}) for one in order], last)
     except usage_placement.PlacementError as exc:
         raise _refuse(str(exc)) from exc

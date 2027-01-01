@@ -27,7 +27,6 @@ from fastapi import HTTPException
 from app.models_mgmt import gateway, large_model_lifecycle, llm_adapters, local_llm, mlx, runtime_catalog, runtime_settings, vram_gate
 from app.platforms.linux import LinuxPlatform
 from app.platforms.macos import MacPlatform
-from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
 from tests.test_model_turn import world  # noqa: F401 - fixture
 from tests.test_splash_runtime import engine, host  # noqa: F401 - fixture
 from tests.conftest import only_in
@@ -271,7 +270,7 @@ def test_key_goes_only_to_our_server(managed):
     key = mlx.server_key()
     assert gateway.internal_api_key("http://127.0.0.1:8100/v1", "caller-key") == key
     assert gateway._runtime_headers({"runtime": "mlx"}) == {"Authorization": f"Bearer {key}"}
-    assert gateway._runtime_headers({"runtime": "llama.cpp"}) == {} and mlx.key_for("http://192.0.2.1:8100/v1") == ""
+    assert gateway._runtime_headers({"runtime": "llama.cpp"}) == {} and gateway.internal_api_key("http://192.0.2.1:8100/v1", "caller-key") == "caller-key"
     assert gateway.internal_api_key("http://127.0.0.1:8101/v1", "caller-key") == "caller-key"
 
 
@@ -445,19 +444,23 @@ def test_direct_calls_are_cleaned_too(sent, monkeypatch):
 
 
 TEMPLATES = json.loads((Path(__file__).parent / "fixtures" / "mlx-chat-templates.json").read_text(encoding="utf-8"))
-# 型が受ける強さ・切ったときに渡す強さ・何も指定しないときに考えるか（目録の 13 行の会話の型を読んだ結果。2026-12-23）
+# 型が受ける強さ・切ったときに渡す強さ・何も指定しないときに考えるか（目録の全行の会話の型を読んだ結果。2026-12-23・2027-01-01）
 CONTROLS = {
     "mlx-qwen3.5-9b": ((), "", True), "mlx-qwen3.5-4b": ((), "", True), "mlx-qwen3.8-27b": (("low", "medium", "xhigh"), "", True),
     "mlx-qwen4-35b-a3b": (("low", "high", "xhigh"), "", True), "mlx-muse-glimmer-1.5-30b": (("low", "medium", "high", "xhigh"), "low", True),
     "mlx-inkling-2-mini": (("none", "minimal", "low", "medium", "high", "xhigh", "max"), "none", True),
-    "mlx-gpt-oss-20b": (("low", "medium", "high"), "low", True), "mlx-ministral-3-14b": ((), "", None), "mlx-lfm2.5-8b-a1b": ((), "", None),
-    **{f"mlx-gemma-4-{size}": ((), "", False) for size in ("26b-a4b", "12b", "e4b", "e2b")},
+    "mlx-gpt-oss-20b": (("low", "medium", "high"), "low", True), "mlx-ministral-3-14b": ((), "", None),
+    **{f"mlx-gemma-4-{size}": ((), "", False) for size in ("31b", "26b-a4b", "12b", "e4b", "e2b")},
+    "mlx-granite-4.2-3b": (("low", "medium", "high"), "", True), "mlx-qwen3.5-2b": ((), "", False),          # 同じ Qwen3.5 でも 2B だけは既定が「考えない」
+    "mlx-minicpm5-15b-a2.5b": ((), "", True), "mlx-mellum2.1-12b-a2.5b": ((), "", True),
+    "mlx-qwen3.8-27b-8bit": (("low", "medium", "xhigh"), "", True),
+    "mlx-qwen4-35b-a3b-6bit": (("low", "high", "xhigh"), "", True), "mlx-qwen4-35b-a3b-uncensored": (("low", "high", "xhigh"), "", True),
 }
 
 
 @pytest.mark.parametrize("entry_id", CONTROLS)
 def test_thinking_fits_what_each_catalog_model_accepts(managed, entry_id):
-    """目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+    """目録の全行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
     型の本文は、思考に関わる行だけを fixtures に置いてある（revision と全文の sha256 つき）。"""
     model, _ = managed
     entry = runtime_catalog.get_entry("mlx", entry_id)
@@ -542,10 +545,10 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
 
     model, running = managed
     mlx.save_instance("m", model_path=str(model), port=8100)
-    state = {"loaded": False}
-    splash_target = ai_gateway.AITarget(base_url="http://127.0.0.1:18080/v1", model="s", gateway_managed=True)
-    monkeypatch.setattr(splash, "model", lambda: dict(state))
-    monkeypatch.setattr(ai_gateway, "_splash_target", lambda capability: splash_target)
+    state = {}
+    monkeypatch.setattr(splash, "installed", lambda: True)
+    monkeypatch.setattr(splash, "running", lambda: state or None)
+    monkeypatch.setattr(splash, "list_instances", lambda: [{"alias": "s", "loaded": bool(state), "vision": True, "base_url": "http://127.0.0.1:18080/v1"}])
     monkeypatch.setattr(ai_gateway, "_upstream", lambda: "")
     policy = SimpleNamespace(selected_runtime="splash", preferred_models={})
     monkeypatch.setattr("app.models_mgmt.runtime_policy.get_policy", lambda: policy)
@@ -574,7 +577,7 @@ def test_internal_work_goes_to_the_loaded_mlx_model_while_splash_is_stopped(mana
     monkeypatch.setattr(mlx, "list_instances", lambda: [{"alias": "m", "loaded": True, "vision": False, "base_url": "http://127.0.0.1:8100/v1"}])
     seen.clear()
     assert answers("vision.analyze") == "s" and seen == []      # 画像を読めないモデルには回さない
-    state["loaded"] = True
+    state["alias"] = "s"
     assert answers() == "s" and seen == []
 
 
@@ -584,7 +587,7 @@ def swap(world, managed, monkeypatch):  # noqa: F811
     import threading
     from types import SimpleNamespace
 
-    from app.models_mgmt import large_model_lifecycle, provider_adapters
+    from app.models_mgmt import large_model_lifecycle, provider_adapters, splash
 
     model, running = managed
     mlx.save_instance("m", model_path=str(model), port=8100)
@@ -616,8 +619,8 @@ def swap(world, managed, monkeypatch):  # noqa: F811
     for name, fake in (("start_instance", start), ("stop_instance", stop), ("health", health), ("log_tail", lambda *a: "")):
         monkeypatch.setattr(mlx, name, fake)
     only_in(monkeypatch, mlx.cr, "asyncio", sleep=lambda _seconds, *result, real=asyncio.sleep: real(min(_seconds, 0.02), *result))
-    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx})
-    monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running})
+    monkeypatch.setattr(large_model_lifecycle, "container_modules", lambda: {"mlx": mlx, "splash": splash})
+    monkeypatch.setattr(local_llm, "find", lambda alias: {"alias": "m", "runtime": "mlx", "loaded": "m" in running} if alias == "m" else splash.get_instance(alias))
     monkeypatch.setattr(provider_adapters, "_provider", provider)
     monkeypatch.setattr(provider_adapters, "_enforce_load_limit", nothing)
     monkeypatch.setattr("app.models_mgmt.runtime_policy.ensure_gpu_profile", lambda **kwargs: None)
@@ -641,7 +644,9 @@ def test_splash_comes_back_when_the_mlx_model_cannot_be_loaded(swap, how):
     assert swap.moves() == [("splash", False), ("mlx", True), ("mlx", False), ("splash", True)] and swap.world.splash_on()
     swap.world.events.clear()
     swap.fails = False
-    assert asyncio.run(swap.load[how]()) is True
+    if how == "request":            # 要求では、しばらく Splash を降ろさない。画面の「ロード」は、すぐ試す
+        assert asyncio.run(swap.load[how]()) is False and swap.moves() == []
+    assert asyncio.run(swap.load["screen"]()) is True
     assert swap.moves() == [("splash", False), ("mlx", True)] and not swap.world.splash_on()
 
 
@@ -798,7 +803,7 @@ def test_status_windows_do_not_wait_for_a_loading_model(swap, monkeypatch):
     loading, failed = asyncio.run(go())
     assert loading == ({"text.generate": (True, True), "vision.analyze": (True, True)}, {"text.generate": True, "vision.analyze": True},
                        {"released": False, "reason": "model_loading", "freed_bytes": 0})
-    assert failed[1] == {"text.generate": True, "vision.analyze": False} and failed[2]["reason"] == "runtime_not_gateway_managed"
+    assert failed[1] == {"text.generate": True, "vision.analyze": False} and failed[2]["released"] and failed[2]["reason"] == "released"
 
 
 def test_output_limit_leaves_room_for_the_prompt(managed):
@@ -828,7 +833,7 @@ def quiet_catalog(monkeypatch):
 
     monkeypatch.setattr(strata_live, "rows", lambda **kw: [])
     monkeypatch.setattr(maya_s, "catalog", lambda *a, **k: {"models": []}, raising=False)
-    monkeypatch.setattr(splash, "model", lambda: None)
+    monkeypatch.setattr(splash, "installed", lambda: False)
     monkeypatch.setattr(runtime_catalog, "_installed", lambda runtime: False)
     monkeypatch.setattr(model_fit, "machine", lambda: {"ram_total": 32 * GIB, "ram_available": 10 * GIB, "vram_total": 64 * GIB // 3, "vram_available": 0})
 
@@ -873,10 +878,12 @@ def test_mlx_rows_are_pinned_and_judged_by_unified_memory(quiet_catalog, monkeyp
     """MLX の行は版（commit）・大きさ・確認日が揃い、32GB の Mac で載る物だけが「載る」。載らない物は取得を断る。"""
     rows = {row["id"]: row for row in on(monkeypatch, MacPlatform())["mlx"]["entries"]}
     entries = {entry.id: entry for entry in runtime_catalog.entries_for("mlx")}
-    assert 8 <= len(entries) <= 15 and not any(entry.uncensored for entry in entries.values())
+    assert {name for name, entry in entries.items() if entry.uncensored} == {"mlx-qwen4-35b-a3b-uncensored"}      # 作り手が白名単にある物だけ
+    assert "mlx-lfm2.5-8b-a1b" not in entries          # mlx-vlm 0.8.6 の専門家の選び方が元の実装と違う（上流の修正待ち）
     for entry in entries.values():
         assert len(entry.revision) == 40 and entry.size_gib < entry.memory_gib and entry.checked and mlx._ALIAS.fullmatch(entry.id.removeprefix("mlx-"))
-    assert {row["fit"] for name, row in rows.items() if name != "mlx-qwen4-35b-a3b"} == {"fits"}
+    assert {name for name, row in rows.items() if row["fit"] != "fits"} == {
+        "mlx-gemma-4-31b", "mlx-qwen3.8-27b-8bit", "mlx-qwen4-35b-a3b", "mlx-qwen4-35b-a3b-6bit", "mlx-qwen4-35b-a3b-uncensored"}
     assert rows["mlx-qwen4-35b-a3b"]["fit"] == "no"
     monkeypatch.setattr(vram_gate, "room_bytes", lambda: None)
     assert "必要" in runtime_catalog.refusal(entries["mlx-qwen4-35b-a3b"]) and runtime_catalog.refusal(entries["mlx-qwen3.5-4b"]) == ""

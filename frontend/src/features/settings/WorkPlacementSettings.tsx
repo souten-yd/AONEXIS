@@ -33,6 +33,7 @@ const LLM_SPREAD_HINTS: Partial<Record<Spread, string>> = {
   auto: "この機械の AI が埋まっているか、まだ読み込んでいないときは、起きている機械の読み込み済みの AI も使います。会話の続きは同じ機械で動かします。",
   one: "この機械だけで動かし、埋まっていれば順番を待ちます。",
 };
+const UNAVAILABLE: ReadonlyArray<readonly ["here" | "refuse", string]> = [["here", "この機械で答える"], ["refuse", "断る"]];
 const isAddon = (kind: string) => kind.startsWith("addon:");
 /** 相手が、この種類の仕事を許しているか（AI は、機械の登録だけで使えるので許可が要らない）。allows は、取り消された後も前の値が残ることがある。 */
 const permitted = (m: PlacementMachine, kind: string) => m.here || kind === "llm" || ((m.permission ?? "approved") === "approved"
@@ -151,7 +152,8 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
   const lost = chosen !== "auto" && !k.choices.some((c) => c.machine === chosen);
   const others = set.mode === "fixed" ? k.choices.filter((c) => c.ok && c.machine !== chosen) : [];
   const now = k.now.machines.map(name).join("・");
-  const more = set.spread !== undefined || set.wake !== undefined;
+  const more = set.spread !== undefined || set.wake !== undefined || set.unavailable !== undefined;
+  const stands = set.unavailable !== undefined && set.unavailable !== "refuse";
   return (
     <li className="py-4 first:pt-0 last:pb-0" data-placement-kind={k.kind}>
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
@@ -179,6 +181,7 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
         <div className="mt-1">
           <FoldButton open={open} onToggle={() => setOpen((v) => !v)} label="動かし方" value={[
             set.spread && SPREAD_NOW[set.spread], set.wake !== undefined && (set.wake ? "寝ている機械は起こす" : "寝ている機械は起こさない"),
+            set.unavailable !== undefined && (stands ? "選んだ機械が使えなければ、この機械で答える" : "選んだ機械が使えなければ断る"),
           ].filter(Boolean).join("・")} />
           {open && (
             <div className={`${foldBodyClass} space-y-3`}>
@@ -196,6 +199,19 @@ function KindRow({ kind: k, machines, canEdit, onAsk, onBorrow }: { kind: Placem
                       onChange={(on) => put({ machines: on ? [...set.machines, c.machine] : set.machines.filter((id) => id !== c.machine) })} />
                   ))}
                 </div>
+              )}
+              {set.unavailable !== undefined && (
+                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2" data-placement-unavailable>
+                  <div className="min-w-0 flex-1 basis-40"><p className="text-sm">選んだ機械が使えないとき</p>
+                    <p className={settingsHintClass}>{stands
+                      ? "選んだモデルの機械が落ちている・起きない・ゲーム中のときは、この機械のモデルで答え、そのことを返事に書きます。次の発言では、選んだモデルをまた先に試します。"
+                      : "この機械では答えず、理由を出して止まります。"}</p></div>
+                  <ChoiceButtons ariaLabel="選んだ機械が使えないとき" value={stands ? "here" : "refuse"} options={UNAVAILABLE} disabled={!canEdit || save.isPending} onChange={(unavailable) => put({ unavailable })} />
+                </div>
+              )}
+              {expert && stands && (
+                <SwitchRow label="外からの API の名指しも、この機械で答える" hint="切のときは、名乗らないプログラムからの依頼は今までどおり断ります。入のときは、返事の model と見出し（X-Control-Deck-Stand-In）で分かります"
+                  ariaLabel="外からの API の名指しも、この機械で答える" checked={set.unavailable === "here_api"} disabled={!canEdit || save.isPending} onChange={(on) => put({ unavailable: on ? "here_api" : "here" })} />
               )}
               {set.wake !== undefined && (
                 <SwitchRow label="寝ている機械を起こして使う" hint="切にすると、起きている機械だけを使います" ariaLabel={`${k.label}で、寝ている機械を起こす`}

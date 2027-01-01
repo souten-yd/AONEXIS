@@ -9,7 +9,8 @@
 busy（ゲーム中）の応答・中断を受けたら、健康確認の 30 秒を待たずに即座にそのノードを外す。
 
 この機械（local）は候補の 1 つ。ただしモデルが「この PC では動かさない」（node_only）なら候補に入れない。ノードが全部使えない・
-枠が埋まったまま待ち切れないときは 503 + Retry-After（あとで再試行）を返し、この機械へは落とさない・自動で載せない。
+枠が埋まったまま待ち切れないときは 503 + Retry-After（あとで再試行）を返す。名指しのモデルを持つ機械が使えない（落ちている・起きない・ゲーム中）ときだけは、
+設定（仕事の配り方の unavailable。既定は here）に従って、この機械の既定のモデルが代わりに答える（`will_stand`・`stand_in`。黙って替えず、来歴と見出しに残す）。
 先頭が local なら従来の経路（Host の起動・受け入れ制御・載せ替えの調停）へそのまま渡す
 （この機械の「呼ばれたらロードする」動きは変えない）。守る資料の仕事で手元の候補が全部落ちていたら、クラウドへ逃がさず失敗させる。
 """
@@ -17,9 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hmac
 import json
 import logging
 import re
+import secrets
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -146,12 +149,249 @@ def mark_background(request: Request | None, usage: str = "") -> bool:
     return quiet
 
 
+class MachineDown(HTTPException):
+    """選んだモデルの機械が、落ちている・寝ている・切れた・ゲーム中で使えない失敗。代わりに答えてよいのはこれだけ
+    （設定の食い違い・枠の満杯・RunPod の上限などの 409/503 は、そのまま返す）。"""
+
+
+STAND_IN_HEADER = "X-Control-Deck-Stand-In"      # ゲートウェイの応答の見出し: 選んだ機械が使えず、この機械が代わりに答えたときの「機械の id;理由」
+TURN_HEADER = "X-Control-Deck-Turn"              # 内部の依頼の見出し: どの会話の回（返事の id）の依頼か。「今すぐ答える」と来歴を、その回にだけ当てる
+_TURN_KEY = secrets.token_bytes(32)              # この起動だけの鍵。回の印は、これで署名した物だけを受ける（外から来た見出しは捨てる）
+_waiting: dict[str, dict[asyncio.Future, str]] = {}      # 機械 → 起きるのを待っている依頼（→ その回）。「この機械で今すぐ答える」で抜ける
+_left: deque[str] = deque(maxlen=200)              # 「今すぐ答える」で待つのをやめた回
+_stood: deque[dict] = deque(maxlen=50)             # 代わりに答えた記録（回・用途・答えた機械とモデル）。会話の来歴に 1 行を残すため
+_turn: contextvars.ContextVar[str] = contextvars.ContextVar("node_router_turn", default="")
+_stands: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_stands", default=False)       # この依頼は、だめならこの機械で答える
+_skipped: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_skipped", default=False)     # 起きるのを待たずに抜けた
+
+
+def is_background() -> bool:
+    return _background.get()
+
+
+def unattended() -> contextvars.Token:
+    """この先の LLM の依頼は、人が待っていない（予約・出来事で始まったワークフローなど）。戻すときは token を _background.reset へ。"""
+    return _background.set(True)
+
+
+def stands_in(usage: str, *, api: bool = False) -> bool:
+    """選んだ機械が使えないとき、この機械の既定のモデルで答える決まりか（設定 › 仕事の配り方）。用途の割り当てで「待つ」「断る」を選んだ用途は、そちらに従う。
+    api = 名乗らない外からの呼び手。名指しを黙って替えると困る人がいるので、設定で選んだときだけ。"""
+    from app.models_mgmt import usage_placement
+    from app.placement import store
+
+    mode = store.get("llm").unavailable
+    if mode == "refuse" or (api and mode != "here_api"):
+        return False
+    return usage_placement.resolve(usage or "other")["last"] not in ("wait", "refuse")
+
+
+def mark_turn(turn: str) -> None:
+    """この task（会話の 1 回の仕事）が出す LLM の依頼に、回の印を付ける（gateway.client_headers が見出しにする）。"""
+    _turn.set(str(turn or "")[:64])
+
+
+def _sign(turn: str) -> str:
+    return hmac.new(_TURN_KEY, turn.encode("utf-8", "replace"), "sha256").hexdigest()[:32]
+
+
+def turn_header() -> dict[str, str]:
+    """この task の回の印を、内部の依頼に付ける見出し（署名つき）。印が無ければ空。"""
+    turn = _turn.get()
+    return {TURN_HEADER: f"{turn}.{_sign(turn)}"} if turn else {}
+
+
+def read_turn(request: Any) -> str:
+    """依頼の回の印。この起動の AONEXIS が付けた物（署名が合う物）だけを受け、外の呼び手が書いた見出しは無い物とする。"""
+    value = str((getattr(request, "headers", None) or {}).get(TURN_HEADER.lower()) or (getattr(request, "headers", None) or {}).get(TURN_HEADER) or "")
+    turn, _, mark = value.rpartition(".")
+    return turn if turn and hmac.compare_digest(mark, _sign(turn)) else ""
+
+
+def answer_here(node_id: str, turn: str) -> int:
+    """その機械が起きるのを待っている依頼のうち、押した回（turn）の物だけを、待たせずにこの機械で答えさせる
+    （起こすのは続ける。次の発言は起きた機械を使う。ほかの会話・ほかの人の待ちには触らない。回が分からなければ何も抜かない）。抜けた数。"""
+    if not turn:
+        return 0
+    waiting = [one for one, whose in _waiting.get(node_id, {}).items() if whose == turn and not one.done()]
+    for one in waiting:
+        one.set_result(None)
+    if turn not in _left:
+        _left.append(turn)                  # 同じ回の次の依頼（道具の往復・待ちの行）も、待たない
+    return len(waiting)
+
+
+def stood(turn: str) -> dict | None:
+    """その回（turn）で、代わりが答えた記録（返事の来歴の形）。無ければ None。回の印の無い依頼（OpenCode・外の呼び手）は引けない
+    （用途や時刻で別の会話に付けない）。"""
+    return next((dict(one["answered"]) for one in reversed(_stood) if turn and one["turn"] == turn), None)
+
+
+async def _wake(node: dict) -> dict:
+    """起こして待つ。この機械で答えられる依頼は、answer_here で途中で抜けられる。"""
+    from app.models_mgmt import node_wake
+
+    if not _stands.get():
+        return await node_wake.wake(node)
+    leave = asyncio.get_running_loop().create_future()
+    waking = asyncio.ensure_future(node_wake.wake(node))
+    _waiting.setdefault(node["id"], {})[leave] = _turn.get()
+    try:
+        await asyncio.wait({waking, leave}, return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        _waiting[node["id"]].pop(leave, None)
+        if not waking.done():
+            waking.cancel()              # 待つのをやめるだけ（起こす処理そのものは node_wake が 1 本で続ける）
+    if leave.done():
+        _skipped.set(True)
+        return {"ok": False, "error": "待たずに、この機械で答えます"}
+    return waking.result()
+
+
+def _away(model: str) -> dict | None:
+    """名指しのモデルが、この機械では動かせず、登録した別の機械の物なら、その機械（切にしてある機械も）。"""
+    if not model or model == "auto" or (_local_candidate(model) is not None and not node_only.is_on(model)):
+        return None
+    owners = [n for n in nodes.list_nodes() if model in (n.get("models") or [])]
+    return next((n for n in owners if n.get("enabled", True)), next(iter(owners), None))
+
+
+def stand_in_note(node_id: str, code: str, model: str, machine: str = "") -> str:
+    """返事のそばに出す 1 行（黙って替えない）。machine = 実際に答えた別の機械の名前（空ならこの機械）。"""
+    asked = (nodes.get(node_id) or {}).get("name") or node_id or "選んだ機械"
+    why = {"gaming": f"{asked} はゲーム中なので", "skipped": f"{asked} を待たずに"}.get(code, f"{asked} が使えないので")
+    where = f"{machine} " if machine else nodes.self_name()
+    return f"{why}、{where}の {model} で答えました" if model else f"{why}、{where.strip()}で答えました"
+
+
+def unusable() -> str:
+    """いま使えない機械と、その理由（どこも答えられなかったときの文に使う）。"""
+    from app.models_mgmt import node_wake
+
+    def why(node: dict) -> str:
+        if not node.get("enabled", True):
+            return "切にしてあります"
+        if nodes.state(node["id"]).busy:
+            return "ゲーム中"
+        return "起こしている途中" if node_wake.is_waking(node["id"]) else "応答がありません"
+    return "・".join(f"{n.get('name') or n['id']}（{why(n)}）" for n in nodes.list_nodes()
+                    if not n.get("provider") and not nodes.on_this_machine(n) and not nodes.is_available(n))
+
+
+def nothing_left(request: Any) -> HTTPException:
+    """代わりの機械も、この機械も答えられなかったときの失敗: どの機械がなぜ使えないかと、この機械に何が足りないか。"""
+    here = str(getattr(getattr(request, "state", None), "stand_trouble", "") or "")
+    return HTTPException(status_code=503, headers={"Retry-After": "30"}, detail="。".join(
+        part for part in (f"使える機械がありません: {unusable()}" if unusable() else "", here) if part) + "。")
+
+
+def will_stand(request: Any, asked: str, usage: str) -> bool:
+    """この依頼は、選んだ機械が使えなければ、この機械で答えるか。振り分けの前に 1 回確かめ、答えを expect_stand で覚える。"""
+    headers = getattr(request, "headers", None) or {}
+    named = bool(headers.get("x-control-deck-client") or headers.get("x-llm-usage"))
+    # 背景の仕事（人が待っていない）は代わりにしない: この機械のメモリーを食うので、次の回に回す
+    return not _background.get() and _away(asked) is not None and not is_relayed(request) and stands_in(usage, api=not named)
+
+
+def expect_stand(ok: bool, turn: str = "") -> None:
+    """will_stand の答えと、どの回の依頼か（TURN_HEADER）を、この依頼（task）に覚える。起きるのを待つ間に抜けられるか・代わりに答えるかは、これで決まる。"""
+    _stands.set(ok)
+    _turn.set(str(turn or "")[:64])
+    _skipped.set(bool(turn) and turn in _left)          # もう「今すぐ答える」を押した回の続き（道具の往復）は、起こして待たない
+
+
+def standing(model: str, usage: str = "", *, sure: bool = True) -> dict | None:
+    """名指しのモデルの機械がいま使えず、起こして待つ見込みも無く、この機械が代わりに答える見込みなら、その既定のモデル（local_llm の行）。
+    待ちの行を、実際に答えるモデルに合わせるため（振り分けはしない・記録も残さない）。sure=False は、起こして使う見込みの間も返す
+    （起きない・「今すぐ答える」を押す、でこの機械が答えることになっても収まるように、会話を畳む窓を決めるため）。"""
+    from app.models_mgmt import gateway, node_wake, usage_placement
+
+    node = _away(model)
+    if node is None or any(nodes.is_available(n) for n in nodes.nodes_serving(model)):
+        return None
+    left = bool(_turn.get()) and _turn.get() in _left
+    if sure and not left and (node_wake.is_waking(node["id"]) or (nodes.is_wakeable(node) and node_wake.wakes_on_use(node))):
+        return None                     # 起こして使う
+    if _background.get() or not stands_in(usage or usage_placement.current_usage()):
+        return None
+    try:
+        return gateway.resolve_instance("auto", eligible=lambda item: not node_only.is_on(str(item.get("alias") or "")))
+    except HTTPException:
+        return None
+
+
+def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "", confidential: bool = False) -> tuple[dict | None, list[Candidate]] | None:
+    """選んだモデルの機械が使えなかった依頼を、代わりに答える先。答えない決まりなら None（元の失敗を返す）。順番を決めるのはここだけ:
+    ① この機械の既定のモデル（local_llm の行）。② それが使えない（モデルが無い・依頼が収まらない・画像を読めない・メモリーが足りず今は載らないと
+    分かっている）ときは、起きている手元の別の機械（読み込み済みで空きのある物。ゲーム中・外の機械・クラウドへは回さない）。
+    まだ読み込んでいないモデルを別の機械に読み込ませるのは、この機械では答えられない（ほかに道が無い）ときだけ。
+    守る資料の依頼（confidential）は、選んだ機械とこの機械まで。選んでいない機械へは回さず、理由を返す。
+    返すのは（この機械のモデル, 先に試す別の機械）。メモリーだけが足りないときは両方を返す（別の機械が全部だめなら、この機械で空きを待つ）。
+    だれが答えたかの記録（stood）は、実際に答える機械が決まってから settle_stand が書く。"""
+    from app.models_mgmt import auto_spread, compaction, gateway, vram_gate
+    from app.workflows import chat_compaction
+
+    node = _away(asked) if _stands.get() else None
+    if node is None:
+        return None
+    machine = node.get("name") or node["id"]
+    try:
+        instance = gateway.resolve_instance("auto", eligible=lambda item: not node_only.is_on(str(item.get("alias") or "")))
+    except HTTPException:
+        instance = None
+    trouble, advice, short = "この機械には、使えるモデルがありません" if instance is None else "", "", None
+    if instance is not None:
+        alias, window = str(instance["alias"]), compaction.window_of(instance)
+        said = sum(chat_compaction.estimate_tokens(m) for m in payload.get("messages") or [] if isinstance(m, dict))
+        if window and said > window:
+            trouble = f"この機械の {alias} には、この会話は長すぎます（約 {said} トークン・上限 {window}）"
+            advice = f"{machine} が使えるようになってから送り直すか、新しい会話で続けてください"
+        elif _has_images(payload) and not gateway.instance_sees_images(instance):
+            trouble = f"この機械の {alias} は画像を読めません"
+            advice = f"画像を外して送り直すか、{machine} が使えるようになってから送ってください"
+        else:
+            short = vram_gate.shortfall(instance)
+            if short is not None:
+                trouble = (f"この機械の {alias} は、メモリーがあと約 {(short.need - (short.free or 0)) / vram_gate.GIB:.1f} GiB 足りません"
+                           f"（空き {(short.free or 0) / vram_gate.GIB:.1f} GiB・必要 {short.need / vram_gate.GIB:.1f} GiB）")
+    others = [c for c in auto_spread.elsewhere(payload, unloaded=short is None) if c.id != node["id"]] \
+        if trouble and not confidential and auto_spread.enabled() else []
+    if hasattr(request, "state"):
+        request.state.stand_trouble = trouble
+    if trouble and not short and not others:
+        kept = "守る資料の依頼なので、選んでいない機械へは回しません。" if confidential else ""
+        if instance is None:
+            return None
+        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=f"{machine} が使えません。{trouble}。{kept}{advice}")
+    # ゲーム中と言うのは、相手がそう名乗ったときだけ（返事の途中で切れた機械も busy の印が付くが、理由は aborted）
+    busy = nodes.state(node["id"])
+    code = "skipped" if _skipped.get() else "gaming" if busy.busy and busy.busy_reason not in ("aborted", "") else "down"
+    first = others[0] if others else None
+    _record(model=asked, chosen=first.id if first else nodes.LOCAL_ID, stand_in=first.model if first else str(instance["alias"]),
+            reason=f"{code}（{trouble}）" if trouble else code)
+    if hasattr(request, "state") and node["id"].isascii():
+        request.state.stood_in = f"{node['id']};{code}"
+    return (None if trouble and not short else instance), others
+
+
+def settle_stand(request: Any, answered: Candidate | None, model: str) -> None:
+    """代わりに答える機械が決まった（answered = 別の機械の候補。この機械なら None）。その回の来歴の 1 行になる記録を残す。"""
+    asked, _, code = str(getattr(getattr(request, "state", None), "stood_in", "") or "").partition(";")
+    if not asked or not _turn.get():
+        return                          # 回の印の無い依頼（OpenCode・外の呼び手）は、どの返事の物か分からないので残さない
+    there = ((answered.node or {}).get("name") or answered.id) if answered is not None else ""
+    _stood.append({"turn": _turn.get(), "answered": {"machine": there or nodes.self_name(), "model": model, "away": answered is not None, "auto": False,
+                                                     "note": stand_in_note(asked, code, model, there)}})
+
+
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:
     """そのモデルを持つノードが asleep（応答なし・起こせる）しか無いとき、自動で起こして起きるまで待つ。起きたら True。
     起こすのは power.auto_wake が入のノードだけ。起きる見込みが無い（直前に失敗・守る資料で手元でない・外への送信が止められている）ものは
     起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。"""
     from app.models_mgmt import node_wake
 
+    if _skipped.get():
+        return False                    # 「この機械で今すぐ答える」を押した依頼: 割り当ての列の機械も、もう起こして待たない
     if _background.get():
         # 頻繁な入り切りを避ける: 背景の仕事のためだけには起こさない。次に起きている時か、人が頼んだ時に動く（docs/design-power-and-handover.md 2.2）
         _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
@@ -169,11 +409,13 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
                 ensure_external_allowed("外部のノードへの LLM 送信")
             except Exception:  # noqa: BLE001 - 止められているなら起こしても使えない
                 continue
-        result = await node_wake.wake(node)
+        result = await _wake(node)
         _record(model=model, chosen=None, skipped=f"{node['id']} を Wake-on-LAN で起こしました" if result["ok"]
                 else f"{node['id']} を起こせませんでした: {result['error']}"[:200], confidential=confidential)
         if result["ok"]:
             return True
+        if _skipped.get():
+            return False
     return False
 
 
@@ -450,11 +692,11 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
                 raise HTTPException(status_code=503, detail=f"RunPod は使えません: {reason}", headers={"Retry-After": "30"})
         if confidential:
             _audit_log.warning("audit action=gateway.confidential_node_unavailable model=%s result=denied", model[:120])
-            raise HTTPException(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
-                                headers={"Retry-After": "30"})
+            raise MachineDown(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
+                              headers={"Retry-After": "30"})
         suffix = "。この PC へは回しません（別の機械だけで使う設定）。あとで再試行してください" if only_nodes else ""
-        raise HTTPException(status_code=503, detail=f"モデル {model} を持つノードが使えません"
-                                                     f"（{excluded_unhealthy} 台が外れています）{suffix}", headers={"Retry-After": "30"})
+        raise MachineDown(status_code=503, detail=f"モデル {model} を持つノードが使えません"
+                                                   f"（{excluded_unhealthy} 台が外れています）{suffix}", headers={"Retry-After": "30"})
     ordered = order(cands, model=model, intent=intent, chat_main=nodes.settings()["chat_main_node"])
     return _apply_role_placement(ordered, role_placement, model) if role_placement else ordered
 
@@ -475,21 +717,6 @@ def _apply_role_placement(ordered: list[Candidate], placement: dict, model: str)
     if last == "local":
         return first + [c for c in ordered if c.node is None]
     return first + [c for c in ordered if c.id not in chain_ids]
-
-
-async def _wake_splash(targets: list[tuple[str, str]]) -> bool:
-    """この機械の Splash が載せ替えで止まっていたら起動する（用途の割り当てがあれば、その機械を指すときだけ）。
-    待っても起動できないときは、理由を付けて断る。"""
-    from app.models_mgmt import splash
-
-    for node_id, name in targets:
-        try:
-            if await splash.ensure_ready(name, node_id=node_id):
-                return True
-        except RuntimeError as exc:
-            raise HTTPException(status_code=503, detail=f"モデル {name} を起動できませんでした: {exc}",
-                                headers={"Retry-After": "30"}) from exc
-    return False
 
 
 async def _settle_wakeable(model: str, usage: str) -> None:
@@ -530,8 +757,6 @@ async def _plan_here(model: str, intent: str) -> list[Candidate] | None:
         return order(cands, model=model, intent=intent, chat_main="")
 
     found = await asyncio.to_thread(plan)
-    if found == [] and await _wake_splash([("", model)]):
-        found = await asyncio.to_thread(plan)
     if found == []:
         raise HTTPException(status_code=404, detail=f"モデル {model} は、頼まれた機械にありません（一覧を取り直すまで少し待つか、別のモデルを選んでください）")
     return found
@@ -551,8 +776,6 @@ async def plan_with_wake(model: str, intent: str, confidential: bool, data_class
         return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
     except HTTPException as exc:
         placed = await asyncio.to_thread(placed_target, usage, named)
-        if exc.status_code == 503 and await _wake_splash(placed or [("", model)]):
-            return await asyncio.to_thread(lambda: plan_sync(model, intent, confidential, data_class, usage=usage, asked=named))
         if exc.status_code == 503 and placed:
             # 用途の割り当てが指す機械が寝ているなら起こす（割り当てた機械だけ。他の機械は起こさない）
             asleep: list[dict] = []
@@ -634,7 +857,7 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
         return response
     detail = ("守る資料の仕事を受けられる手元のノードが落ちています（クラウドへは回しません）" if confidential
               else f"モデル {model} を持つノードが全部使えません")
-    raise HTTPException(status_code=503, detail=detail, headers={"Retry-After": "30"})
+    raise MachineDown(status_code=503, detail=detail, headers={"Retry-After": "30"})
 
 
 def _json_or_none(content: bytes) -> Any:
@@ -686,27 +909,6 @@ def _client_error_response(node: dict, status: int, body: Any, headers: Any) -> 
     return JSONResponse(status_code=status, content=content, headers=out_headers or None)
 
 
-class _Timing:
-    """この機械の中で動くノード（Splash）の要求を、ほかのローカルのランタイムと同じ計測（live_stats）に入れる。別の機械の分は数えない。"""
-
-    def __init__(self, node: dict) -> None:
-        from app.models_mgmt import live_stats, splash
-
-        self._stats = live_stats
-        self._request = live_stats.begin(splash.port_of(node)) if splash.is_ours(node) else None
-        self._pending = bytearray()
-        self.usage: dict | None = None
-
-    def feed(self, chunk: bytes) -> None:
-        if self._request is not None:
-            self.usage = self._stats.feed_sse(self._request, chunk, self._pending) or self.usage
-
-    def end(self) -> None:
-        request, self._request = self._request, None        # 二重に呼んでよい
-        if request is not None:
-            self._stats.end(request, self.usage, request.timings)
-
-
 RELAY_HEADER = "x-control-deck-relay"
 _CARRIED = ("x-llm-priority", INTENT_HEADER, "x-control-deck-data-class")      # 手元の機械へそのまま渡す、依頼の名乗り（優先度・会話か一括か・資料の区分）
 
@@ -754,7 +956,6 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
         wait = float(runpod.settings()["cold_start_wait_s"])
         timeout = httpx.Timeout(max(wait, 600.0) if not payload.get("stream") else wait, connect=10)
     client = nodes.http_client(node, base, timeout=timeout)
-    timing = _Timing(node)
     st.inflight += 1
     swap_scheduler.arrived(node["id"])
     st.last_used = time.monotonic()
@@ -787,7 +988,6 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
                 return _client_error_response(node, response.status_code, body, response.headers)
             if body is None:
                 raise HTTPException(status_code=502, detail="ノードが JSON でない応答を返しました")
-            timing.usage = body.get("usage") if isinstance(body, dict) else None
             return JSONResponse(status_code=response.status_code, content=body)
         try:
             upstream = await client.send(client.build_request("POST", url, json=payload, headers=headers), stream=True)
@@ -837,10 +1037,8 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
 
         async def relay() -> AsyncIterator[bytes]:
             try:
-                timing.feed(first)
                 yield first
                 async for chunk in iterator:
-                    timing.feed(chunk)
                     aborted = _abort_reason(chunk)
                     if aborted:
                         nodes.report_busy(node, aborted)
@@ -855,14 +1053,12 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
                     nodes.report_failure(node, exc.__class__.__name__)
                 yield _error_chunk("aborted")
             finally:
-                timing.end()
                 await upstream.aclose()
                 await client.aclose()
                 st.inflight = max(0, st.inflight - 1)
 
         async def finish() -> None:
             # relay が一度も始まらない（クライアントが先に切れた等）と finally が走らない。二重に呼んでよい
-            timing.end()
             try:
                 await upstream.aclose()
             finally:
@@ -882,7 +1078,6 @@ async def _relay(node: dict, payload: dict, request: Any = None, usage: str = ""
         if warming:
             runpod.mark_warming(node, False)
         if not handed_over:
-            timing.end()
             st.inflight = max(0, st.inflight - 1)
             await client.aclose()
 
@@ -965,3 +1160,6 @@ def snapshot() -> dict:
 def reset() -> None:
     _decisions.clear()
     _last_node.clear()
+    _waiting.clear()
+    _left.clear()
+    _stood.clear()

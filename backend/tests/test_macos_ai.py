@@ -29,7 +29,6 @@ import pytest
 from app.platforms.base import HostPlatform, Memory
 from app.platforms.linux import LinuxPlatform
 from app.platforms.macos import MacPlatform
-from tests.conftest import only_in
 
 DUCK = '<div class="result"><a class="result__a" href="https://example.com/a">題</a><a class="result__snippet">要約</a></div>'
 
@@ -271,8 +270,8 @@ def test_the_switch_is_visible_beside_the_source(web):
     assert {s["url"][-1]: s["source"] for s in found.sources()} == {"a": "DuckDuckGo", "b": "web"}
 
 
-def test_translation_queue_can_use_the_splash_of_this_mac(monkeypatch):
-    """目的: 翻訳キューの一覧から Splash を選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
+def test_translation_queue_can_use_a_trusted_node(monkeypatch):
+    """目的: 翻訳キューの一覧から、手元と認めた別の機械のモデルを選ぶと訳せること。根拠: 一覧には出るのに、この PC の登録だけを探して必ず「手元にありません」になっていた。
     対象: doc_translate.target_for。評価: 宛先は自分のゲートウェイで、手元の確認を通る。手元でない名前と、確認を通らない物は断る。"""
     from app.knowledge import doc_translate
     from app.models_mgmt import ai_gateway, gateway, local_llm, nodes
@@ -294,8 +293,8 @@ def test_translation_queue_can_use_the_splash_of_this_mac(monkeypatch):
         asyncio.run(doc_translate.target_for("mine"))
 
 
-def test_local_only_work_can_use_the_splash_of_this_mac(monkeypatch):
-    """目的: 外へ出さない処理が Splash で動き、他の宛先・外のノードは断ること。根拠: 特許の AI・ナレッジの要約が Mac で全部 503 だった。
+def test_local_only_work_can_use_a_trusted_node(monkeypatch):
+    """目的: 外へ出さない処理が、手元と認めた別の機械のモデルで動き、他の宛先・外のノードは断ること。根拠: 特許の AI・ナレッジの要約が Mac で全部 503 だった。
     対象: require_local_target。評価: 自分のゲートウェイ＋手元のノードのモデルだけ通る。"""
     from app.models_mgmt import ai_gateway, gateway, local_llm, nodes
 
@@ -307,21 +306,6 @@ def test_local_only_work_can_use_the_splash_of_this_mac(monkeypatch):
     for base, model in ((own, "outside"), ("http://127.0.0.1:1/v1", "mine"), ("https://example.com/v1", "mine")):
         with pytest.raises(ai_gateway.AITargetUnavailable):
             ai_gateway.require_local_target(ai_gateway.AITarget(base_url=base, model=model, gateway_managed=False))
-
-
-def test_skill_reader_uses_a_loaded_splash(monkeypatch):
-    """目的: スキルの検査（LLM の読み取り）が、載っている Splash を使うこと。根拠: Mac では「載るのを待っています」のまま終わらなかった。
-    対象: pick_loaded_model。評価: 載っていれば名前、止まっていれば NoModelLoaded。"""
-    from app.models_mgmt import local_llm, splash
-    from app.skills.scan import llm
-
-    monkeypatch.setattr(local_llm, "llm_instances", lambda *a, **k: [])
-    monkeypatch.setattr(splash, "model", lambda: {"alias": "mine", "loaded": True})
-    assert llm.pick_loaded_model() == "mine"
-    for item in ({"alias": "mine", "loaded": False}, None):
-        monkeypatch.setattr(splash, "model", lambda item=item: item)
-        with pytest.raises(llm.NoModelLoaded):
-            llm.pick_loaded_model()
 
 
 def test_network_disks_are_recognised_on_a_mac(monkeypatch, tmp_path):
@@ -392,28 +376,6 @@ def test_an_unreadable_service_is_not_called_stopped(monkeypatch, tmp_path):
         monkeypatch.setattr(macos, "_run", lambda *argv, code=code, **k: (code, ""))
         state = MacPlatform().login_service("web")
         assert (state["installed"], state["running"], state["unknown"]) == (True, False, unknown)
-
-
-def test_stopping_an_unreadable_service_is_not_a_success(monkeypatch, tmp_path):
-    """目的: 動いているかを読めないとき、「止めました」と答えないこと。根拠: 読めないときの running は False なので、止める操作がすぐ成功になっていた。
-    対象: MacPlatform.login_service_run。評価: 最初から読めないときも、止めた後に読めなくなったときも失敗。読めて止まっていれば成功。"""
-    from app.platforms import macos
-
-    plist = tmp_path / "com.controldeck.llm.plist"
-    plist.write_text("x")
-    monkeypatch.setattr(macos, "_agent", lambda name: ("gui/1", "com.controldeck.llm", plist))
-    monkeypatch.setattr(macos, "_isolated", lambda: False)
-    only_in(monkeypatch, macos, "time", sleep=lambda seconds: None)
-
-    def answers(first, later):
-        states = iter([first])
-        monkeypatch.setattr(macos, "_run", lambda *argv, **k: next(states, later) if argv[1] == "print" else (0, ""))
-        return MacPlatform().login_service_run("llm", False)[0]
-
-    running = (0, "\tpid = 42\n")
-    assert answers((-1, "timeout"), (-1, "timeout")) is False
-    assert answers(running, (-1, "timeout")) is False
-    assert answers(running, (113, "")) is True
 
 
 def test_model_fit_counts_shared_memory_once(monkeypatch):
