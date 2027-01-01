@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 617 ファイル、7648 テスト（目的の未記入 7 ファイル）
+- backend: 617 ファイル、7655 テスト（目的の未記入 7 ファイル）
 - E2E: 267 spec、785 テスト
 
 ## backend（backend/tests）
@@ -9375,22 +9375,29 @@
 
 ### backend/tests/test_splash_catalog.py
 
-目的: Splash のモデルを、画面の目録から取得して、そのまま登録できること。 目的: (1) 目録の行の版・大きさ・ハッシュがそろい、載るか・勧めるメモリーの上限・版の古い Splash での断りが、起動のときの見積りと食い違わないこと (2) 取得が、ほかのランタイムと同じ道（続きから・大きさと sha256 の照合・検査・取り消し）を通り、手元にある物を取り直さないこと (3) 照合の前・途中の失敗・取り消しでは、Splash の置き場と、今ある登録・モデルが変わらないこと。前の版も残ること (4) Splash が動いている間は置かず、止まったら続きを進めること。準備の間は起動させないこと (5) Splash の無い機械では、何も増えないこと 根拠: 2027-01-01 の要望（Splash にも目録を付け、画面から取れるようにする）。Splash は、版を指定しないと、前に入れた版をオフラインで 使い続ける（1.9.0 の install/hub.py を読んだ結果）ので、版の指定も見る。 対象: feature:models, file:backend/app/models_mgmt/splash_catalog.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/hf.py, file:backend/app/models_mgmt/resume.py, file:backend/app/models_mgmt/catalog_details.py 評価: 小さい偽の repo（通信は httpx の差し替え）と、本物と同じ引数だけを受けて同じ形の記録を書く偽の「準備」を、実際に別のプロセスで動かして見る。 本物の Splash と本物の重みは使わない。
+目的: Splash のモデルを、画面の目録から取得して、そのまま登録できること。 目的: (1) 目録の行の版・大きさ・ハッシュがそろい、載るか・勧めるメモリーの上限・版の古い Splash での断りが、起動のときの見積りと食い違わないこと (2) 取得が、ほかのランタイムと同じ道（続きから・大きさと sha256 の照合・検査・取り消し）を通り、手元にある物を取り直さないこと (3) 照合の前・途中の失敗・取り消しでは、Splash の置き場と、今ある登録・モデルが変わらないこと。前の版も残ること (4) Splash が動いていても待たずに終わること。登録できない値・足りない空き・二重の取得は、取る前に断ること (5) Splash の無い機械では、何も増えないこと 根拠: 2027-01-01 の要望（Splash にも目録を付け、画面から取れるようにする）。Splash は、版を指定しないと、前に入れた版をオフラインで 使い続ける（1.9.0 の install/hub.py を読んだ結果）ので、版の指定も見る。(4) は同じ日の別の組の評価: Splash が止まるのを待つ Job が共通の枠を塞ぎ、 起動を断る前にほかのモデルを降ろした。答えている間の準備は、実物で問題なかった。 対象: feature:models, file:backend/app/models_mgmt/splash_catalog.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/hf.py, file:backend/app/models_mgmt/resume.py, file:backend/app/models_mgmt/catalog_details.py 評価: 小さい偽の repo（通信は httpx の差し替え）と、本物と同じ引数だけを受けて同じ形の記録を書く偽の「準備」を、実際に別のプロセスで動かして見る。 本物の Splash と本物の重みは使わない。
 
 - `test_every_row_is_pinned_and_says_what_this_mac_can_hold` — 目的: 版・大きさ・ハッシュ・確認日がそろい、専門家の層を SSD から読める MoE は既定の上限から、全部を載せるモデルは入る大きさを勧め、
+- `test_the_room_a_row_asks_for_is_what_the_start_gate_wants` — 目的: 行に出す「要る空き」が、起動の入口（vram_gate）が実際に通す空きと同じで、全メモリーの 6 割を超える行は、ほかのアプリを閉じるよう言うこと。
+- `test_a_big_mac_is_told_to_hold_everything` — 目的: 48GB の Mac では、MoE も全部がメモリーに載る上限を勧めること。
 - `test_a_model_that_needs_a_newer_splash_is_refused_first` — 目的: 古い Splash で動かないモデルは、取得の前に、要る版を言って断ること。新しい版なら断らないこと。
 - `test_nothing_is_offered_where_splash_is_missing` — 目的: Linux と、Splash の入っていない Mac では、目録に出ず、取得もできないこと。
 - `test_a_model_is_fetched_prepared_and_registered` — 目的: 目録の版のファイルだけを取り、Hugging Face のキャッシュの形に置き、版を指定して準備し、そのまま登録・起動の引数になること。
 - `test_the_version_already_here_stays_as_it_is` — 目的: 同じ名前の新しい版を入れても、前の版・その登録・起動の引数・refs/main が変わらず、画面では版で見分けられること。
 - `test_files_already_here_are_not_fetched_again` — 目的: 同じ repo の同じ中身は取らず、ほかの repo の同じ中身（表・先読み）は、照合してから使うこと。元の repo のファイルはそのまま残ること。
+- `test_a_damaged_copy_in_another_repo_is_left_alone` — 目的: ほかの repo の、名前と大きさだけが合う壊れた blob は使わずに普通に取り、そのファイルを移さず、中身も権限も変えないこと。
+- `test_a_cut_off_file_is_counted_and_fetched_again` — 目的: キャッシュに途中で切れた本体があるとき、「取得する量」に数え、取り直して使える形にすること。
+- `test_the_room_for_everything_is_checked_before_the_first_byte` — 目的: 先読みは入っても本体が入らないときは、1 つも取らずに断ること。取ってある途中の分は、要る量から引くこと。
+- `test_leftovers_of_another_version_are_not_continued` — 目的: 目録の版が変わった後に、前の版の途中のファイルへ続きをつながず、前の置き場を消すこと。
 - `test_changed_contents_never_reach_splash` — 目的: 大きさが同じでも中身が違えば止まり、Splash の置き場に 1 つも置かず、準備もせず、もう一度押せば取り直せること。
 - `test_a_stopped_download_continues_and_a_canceled_one_is_removed` — 目的: 停止なら途中のファイルが残って続きから取れ、取り消しなら途中の置き場が消えること。どちらも、Splash の置き場は変わらないこと。
 - `test_canceling_a_stopped_download_removes_only_its_own_files` — 目的: 停止した取得の取り消しが、その行の途中の置き場だけを消すこと。壊れた記録・目録に無い行では何も消さないこと。
-- `test_a_running_splash_is_waited_for` — 目的: Splash が動いている間は、取得だけを済ませて何も置かず、次にすることを出し、止まったら自分で続きを進めること。
-- `test_splash_does_not_start_while_a_model_is_prepared` — 目的: 準備の間は、起動も、ほかの準備も断り、ほかのモデルを降ろさないこと。終われば（失敗でも）元に戻ること。
+- `test_a_running_splash_is_not_waited_for` — 目的: Splash が答えている間でも、待たずに取得と準備が終わり、Splash を止めず、前の登録も起動できること。
 - `test_a_failed_or_stopped_preparation_leaves_the_rest_usable` — 目的: 準備の失敗は Splash の言う理由を出し、途中の停止では準備のプロセスが残らず、もう一度始めれば取り直さずに終わること。
 - `test_the_screen_starts_the_shared_job` — 目的: 画面の取得が、ほかのランタイムと同じ Job になり、行の id と版で作り直せること。カードの詳細・ファイルの一覧は通信しないこと。
-- `test_an_old_record_is_not_continued_with_another_version` — 目的: 停止している間に目録の版が変わったら、違う中身を混ぜずに、取り消してやり直すよう言うこと。
+- `test_only_the_same_row_is_refused_while_it_is_fetched` — 目的: 同じ行の二重の取得は断り、同じ repo の別の量子化は並べて取れること。
+- `test_values_that_cannot_be_registered_are_refused_before_the_download` — 目的: 取得の後の登録で断られる値（載らない上限・重みより小さい上限・使われている別名とポート）は、取得を始める前に理由を言って断ること。
+- `test_an_old_record_is_not_continued_with_another_version` — 目的: 停止している間に目録の版が変わったら、違う中身を混ぜずに、もう一度取得するよう言うこと。
 
 ### backend/tests/test_splash_runtime.py
 
@@ -12865,7 +12872,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 884・試験 8433・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 試験ファイル 884・試験 8440・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 429 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13303,7 +13310,7 @@
 | 機能 | 宣言 | 推定 |
 |---|---|---|
 | `addons` | 38 | 36 |
-| `ai-resources` | 9 | 14 |
+| `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |

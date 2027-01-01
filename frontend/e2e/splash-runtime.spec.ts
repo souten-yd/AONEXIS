@@ -96,7 +96,7 @@ for (const width of [320, 390]) {
       const sheet = page.getByRole("dialog", { name: /個別設定/ });
       await expect(sheet).toContainText("Splash 1.9.0");
       await expect(sheet.getByLabel("使うメモリーの上限")).toHaveValue("16G");
-      await expect(sheet.getByLabel("使うメモリーの上限").locator("option")).toHaveText([/^8 GB/, /^12 GB/, "16 GB（空き 20 GB が必要）", /^20 GB/]);
+      await expect(sheet.getByLabel("使うメモリーの上限").locator("option")).toHaveText([/^8 GB/, /^12 GB/, "16 GB（空き 20 GB が必要）", /^18 GB/, /^20 GB/]);
       await expect(sheet).toContainText("この Mac で選べるのは 20 GB まで");
       await expect(sheet.getByLabel("追加の学習（LoRA）")).toHaveValue("plain-words");
       for (const label of ["会話の記憶を SSD に置く量", "使わないとき重みを降ろすまで"]) await expect(sheet.getByLabel(label)).toHaveCount(expert ? 1 : 0);
@@ -150,7 +150,7 @@ for (const width of [320, 390]) {
       await expect(old).toContainText("Splash 1.9.3 以降が要ります");
       await expect(old.getByTestId("catalog-primary")).toBeDisabled();
       await card.locator("> button").click();
-      await expect(card.getByRole("radio").first()).toContainText("載らない分は SSD から読む");
+      await expect(card.getByRole("radio").first()).toContainText("空きが 16 GB 要る。載らない分は SSD から読み");
       await expect(card.getByTestId("catalog-primary")).toHaveText("取得する（約 24 GB）");               // 手元にもうある分は数えない
       await expect(card.getByLabel("取得の保存先")).toHaveCount(0);
       await noOverflow(page);

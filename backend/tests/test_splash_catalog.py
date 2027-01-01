@@ -4,10 +4,11 @@
 (1) 目録の行の版・大きさ・ハッシュがそろい、載るか・勧めるメモリーの上限・版の古い Splash での断りが、起動のときの見積りと食い違わないこと
 (2) 取得が、ほかのランタイムと同じ道（続きから・大きさと sha256 の照合・検査・取り消し）を通り、手元にある物を取り直さないこと
 (3) 照合の前・途中の失敗・取り消しでは、Splash の置き場と、今ある登録・モデルが変わらないこと。前の版も残ること
-(4) Splash が動いている間は置かず、止まったら続きを進めること。準備の間は起動させないこと
+(4) Splash が動いていても待たずに終わること。登録できない値・足りない空き・二重の取得は、取る前に断ること
 (5) Splash の無い機械では、何も増えないこと
 根拠: 2027-01-01 の要望（Splash にも目録を付け、画面から取れるようにする）。Splash は、版を指定しないと、前に入れた版をオフラインで
-使い続ける（1.9.0 の install/hub.py を読んだ結果）ので、版の指定も見る。
+使い続ける（1.9.0 の install/hub.py を読んだ結果）ので、版の指定も見る。(4) は同じ日の別の組の評価: Splash が止まるのを待つ Job が共通の枠を塞ぎ、
+起動を断る前にほかのモデルを降ろした。答えている間の準備は、実物で問題なかった。
 対象: feature:models, file:backend/app/models_mgmt/splash_catalog.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/hf.py, file:backend/app/models_mgmt/resume.py, file:backend/app/models_mgmt/catalog_details.py
 評価: 小さい偽の repo（通信は httpx の差し替え）と、本物と同じ引数だけを受けて同じ形の記録を書く偽の「準備」を、実際に別のプロセスで動かして見る。
 本物の Splash と本物の重みは使わない。
@@ -15,10 +16,13 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import gc
 import hashlib
 import json
 import os
 import re
+import stat
 import struct
 from pathlib import Path
 from types import SimpleNamespace
@@ -26,11 +30,12 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
-from app.models_mgmt import hf, resume, router, runtime_catalog, splash, splash_catalog
+from app.models_mgmt import hf, resume, router, runtime_catalog, splash, splash_catalog, vram_gate
 from app.models_mgmt.splash_catalog import File, Model, Source
+from app.platforms.base import Memory
 from app.platforms.linux import LinuxPlatform
 from tests.conftest import CSRF_HEADERS
-from tests.test_splash_runtime import ALIAS, INSTANCES, MODEL, host  # noqa: F401 - fixture
+from tests.test_splash_runtime import ALIAS, GIB, INSTANCES, MODEL, host  # noqa: F401 - fixture
 
 ACQUIRE = "/api/v1/models/acquire-jobs"
 NEW, DRAFT = "a" * 40, "b" * 40
@@ -120,10 +125,9 @@ def site(host, monkeypatch):  # noqa: F811
         return httpx.Response(206, content=data[int(start[1]):]) if start else httpx.Response(200, content=data)
 
     monkeypatch.setattr(splash_catalog, "MODELS", (made.model,))
-    monkeypatch.setattr(splash_catalog, "WAIT_SECONDS", 0.01)
     monkeypatch.setattr(hf, "_client", lambda *_a, **_k: httpx.AsyncClient(transport=httpx.MockTransport(answer)))
     made.get = lambda job=None, **kwargs: asyncio.run(splash_catalog.acquire(job or Job(), "splash-small", revision=made.model.source.commit, **kwargs))
-    made.staging = host.base / "models" / "hf" / ".aonexis" / "splash-small"
+    made.staging = splash_catalog._staging(made.model)
     return made
 
 
@@ -135,7 +139,7 @@ def tree(folder: Path) -> dict[str, str]:
 
 # ---- 目録 ------------------------------------------------------------------------------------
 
-def test_every_row_is_pinned_and_says_what_this_mac_can_hold(host, monkeypatch):  # noqa: F811
+def test_every_row_is_pinned_and_says_what_this_mac_can_hold(host):  # noqa: F811
     """目的: 版・大きさ・ハッシュ・確認日がそろい、専門家の層を SSD から読める MoE は既定の上限から、全部を載せるモデルは入る大きさを勧め、
     選べる上限（20 GB）で足りない物は「載らない」として取得を断ること。無検閲は、白名単の作り手だけ。"""
     rows = {entry.id: entry for entry in runtime_catalog.entries_for("splash")}
@@ -146,19 +150,40 @@ def test_every_row_is_pinned_and_says_what_this_mac_can_hold(host, monkeypatch):
             assert all(file.size and re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", file.digest) for file in source.files)
         names = [Path(file.path).name for file in (*model.source.files, *model.draft.files)]
         assert len(names) == len(set(names)) and rows[model.id].revision == model.source.commit and rows[model.id].checked
-    limits = {model.id: splash_catalog.memory_limit(model) for model in splash_catalog.MODELS}
-    assert {name for name, (_size, fit) in limits.items() if fit == "no"} == {"splash-muse-glimmer-1.5-30b-int4-q4-k"}
-    assert {name: size for name, (size, _fit) in limits.items() if size != 12} == {
-        "splash-qwen3.8-27b-ud-iq4-xs": 20, "splash-qwen3.8-27b-ud-iq3-xxs": 20, "splash-bonsai-2.5-27b-pq2-0": 16, "splash-muse-glimmer-1.5-30b-int4-q4-k": 24}
-    assert limits["splash-qwen3.8-27b-ud-iq4-xs"][1] == "tight"
+    dense = {name: (entry.memory_gib, entry.fit) for name, entry in rows.items() if entry.memory_gib != 12}
+    assert dense == {"splash-qwen3.8-27b-ud-iq4-xs": (20, "tight"), "splash-qwen3.8-27b-ud-iq3-xxs": (18, "tight"),
+                     "splash-bonsai-2.5-27b-pq2-0": (16, "tight"), "splash-muse-glimmer-1.5-30b-int4-q4-k": (24, "no")}
+    assert {entry.fit for name, entry in rows.items() if name not in dense} == {"fits"}
     assert {entry.maker for entry in rows.values() if entry.uncensored} == {"SC117", "AtomicChat"}
     assert "動きません" in runtime_catalog.refusal(rows["splash-muse-glimmer-1.5-30b-int4-q4-k"])
     assert runtime_catalog.refusal(rows[splash_catalog.RECOMMENDED]) == "" and rows[splash_catalog.RECOMMENDED].recommended
-    for model in splash_catalog.MODELS:                         # 勧める値は、起動のときの見積りも通る
-        size, fit = limits[model.id]
-        assert bool(splash.memory_problem({"max_memory": f"{size}G"})) == (fit == "no")
+    for entry in rows.values():                                 # 勧める値は、起動のときの見積りも通る
+        assert bool(splash.memory_problem({"max_memory": f"{entry.memory_gib}G"})) == (entry.fit == "no")
     host.memory = lambda: None                                  # 量が分からないときは、載るとも載らないとも言わない
-    assert splash_catalog.memory_limit(splash_catalog.MODELS[0]) == (12, "unknown")
+    assert {entry.fit for entry in runtime_catalog.entries_for("splash")} == {"unknown"}
+
+
+def test_the_room_a_row_asks_for_is_what_the_start_gate_wants(host, monkeypatch):  # noqa: F811
+    """目的: 行に出す「要る空き」が、起動の入口（vram_gate）が実際に通す空きと同じで、全メモリーの 6 割を超える行は、ほかのアプリを閉じるよう言うこと。"""
+    from app.resources import pressure
+
+    for name in (splash_catalog.RECOMMENDED, "splash-bonsai-2.5-27b-pq2-0", "splash-qwen3.8-27b-ud-iq4-xs"):
+        entry = runtime_catalog.get_entry("splash", name)
+        need = int(re.search(r"空きが (\d+) GB 要る", entry.hint)[1])
+        assert ("ほかのアプリを閉じる" in entry.hint) == (entry.fit == "tight") == (need > 32 * 0.6)
+        for free, passes in ((need, True), (need - 1, False)):
+            monkeypatch.setattr(vram_gate, "room_bytes", lambda free=free: (pressure.room(free * GIB), 21 * GIB))
+            assert asyncio.run(vram_gate.wait_for_room("splash", "x", {"max_memory": f"{entry.memory_gib}G"}, timeout=0)).ok is passes
+
+
+def test_a_big_mac_is_told_to_hold_everything(host, monkeypatch):  # noqa: F811
+    """目的: 48GB の Mac では、MoE も全部がメモリーに載る上限を勧めること。"""
+    host.memory, host.gpu_memory_limit = (lambda: Memory(total=48 * GIB, available=40 * GIB)), (lambda: 36 * GIB)
+    monkeypatch.setattr(vram_gate, "room_bytes", lambda: (36 * GIB, 37 * GIB))
+    rows = {entry.id: entry for entry in runtime_catalog.entries_for("splash")}
+    for model in splash_catalog.MODELS:
+        assert rows[model.id].memory_gib >= model.weights + model.draft_gib + splash_catalog.KEEP_GIB
+    assert rows[splash_catalog.RECOMMENDED].memory_gib == 32 and "no" not in {entry.fit for entry in rows.values()}
 
 
 def test_a_model_that_needs_a_newer_splash_is_refused_first(host, monkeypatch, admin_client):  # noqa: F811
@@ -242,6 +267,55 @@ def test_files_already_here_are_not_fetched_again(site):
     assert (site.hub / "models--maker--Some-Model-GGUF" / "blobs" / sha(TABLE)).samefile(other / sha(TABLE))
 
 
+def test_a_damaged_copy_in_another_repo_is_left_alone(site):
+    """目的: ほかの repo の、名前と大きさだけが合う壊れた blob は使わずに普通に取り、そのファイルを移さず、中身も権限も変えないこと。"""
+    other = site.hub / "models--other--repo" / "blobs" / sha(TABLE)
+    other.parent.mkdir(parents=True)
+    other.write_bytes(TABLE[:-1] + b"X")
+    other.chmod(0o644)
+    assert site.get()["files"] == [f"{MODEL}@{NEW}"] and len(site.asked) == 4
+    assert other.read_bytes() == TABLE[:-1] + b"X" and stat.S_IMODE(other.stat().st_mode) == 0o644
+    assert not list(site.staging.parent.glob(".quarantine/**/*.gguf"))
+
+
+def test_a_cut_off_file_is_counted_and_fetched_again(site, monkeypatch):
+    """目的: キャッシュに途中で切れた本体があるとき、「取得する量」に数え、取り直して使える形にすること。"""
+    file = max(site.model.source.files, key=lambda item: item.size)
+    monkeypatch.setattr(splash_catalog, "MODELS", (big := dataclasses.replace(site.model, source=dataclasses.replace(
+        site.model.source, files=tuple(dataclasses.replace(item, size=3 * 10**9) if item is file else item for item in site.model.source.files))),))
+    blob = splash_catalog._blob(big.source, file)
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    blob.write_bytes(WEIGHTS[:10])
+    assert splash_catalog.local_state("splash-small")["download_gib"] == 3.0
+    monkeypatch.setattr(splash_catalog, "MODELS", (site.model,))
+    assert site.get()["files"] == [f"{MODEL}@{NEW}"] and blob.stat().st_size == file.size
+
+
+def test_the_room_for_everything_is_checked_before_the_first_byte(site, monkeypatch):
+    """目的: 先読みは入っても本体が入らないときは、1 つも取らずに断ること。取ってある途中の分は、要る量から引くこと。"""
+    total, asked = sum(map(len, site.serve.values())), []
+
+    def room(_folder, needed):
+        asked.append(needed)
+        if needed > total - 2000:
+            raise hf.HfError("空き容量が足りません")
+
+    monkeypatch.setattr(hf, "_ensure_free_space", room)
+    with pytest.raises(hf.HfError, match="空き容量"):
+        site.get()
+    assert site.asked == [] and asked == [total]
+    (site.staging / "Some-UD-Q4-00001-of-00002.gguf.part").write_bytes(WEIGHTS[:2000])
+    assert site.get()["files"] == [f"{MODEL}@{NEW}"] and asked[1:] == [total - 2000]
+
+
+def test_leftovers_of_another_version_are_not_continued(site):
+    """目的: 目録の版が変わった後に、前の版の途中のファイルへ続きをつながず、前の置き場を消すこと。"""
+    old = site.staging.with_name(site.staging.name.replace(NEW[:12], "e" * 12))
+    old.mkdir(parents=True)
+    (old / "Some-UD-Q4-00001-of-00002.gguf.part").write_bytes(b"old" * 100)
+    assert site.get()["files"] == [f"{MODEL}@{NEW}"] and not old.exists() and site.ranges == [0] * 4
+
+
 @pytest.mark.parametrize("name", ["Some-UD-Q4-00001-of-00002.gguf", "config.json"])
 def test_changed_contents_never_reach_splash(site, name):
     """目的: 大きさが同じでも中身が違えば止まり、Splash の置き場に 1 つも置かず、準備もせず、もう一度押せば取り直せること。"""
@@ -293,49 +367,27 @@ def test_canceling_a_stopped_download_removes_only_its_own_files(site):
     """目的: 停止した取得の取り消しが、その行の途中の置き場だけを消すこと。壊れた記録・目録に無い行では何も消さないこと。"""
     site.staging.mkdir(parents=True)
     (site.staging / "x.part").write_bytes(b"1")
-    other = site.staging.parent / "splash-other" / "x.part"
+    other = site.staging.parent / "splash-small-2@x" / "x.part"
     other.parent.mkdir()
     other.write_bytes(b"1")
-    for name in ("../../hub", "splash-other"):
+    for name in ("../../hub", "splash-small-2"):
         resume._hf_cleanup({"splash": name})
     assert other.exists() and site.staging.exists()
     resume._hf_cleanup({"splash": "splash-small"})
     assert other.exists() and not site.staging.exists()
 
 
-def test_a_running_splash_is_waited_for(site, monkeypatch):
-    """目的: Splash が動いている間は、取得だけを済ませて何も置かず、次にすることを出し、止まったら自分で続きを進めること。"""
-    on, kept = [True], tree(site.base / "models" / "hf" / "blobs")
+def test_a_running_splash_is_not_waited_for(site, monkeypatch):
+    """目的: Splash が答えている間でも、待たずに取得と準備が終わり、Splash を止めず、前の登録も起動できること。"""
     splash.save_instance(ALIAS, model=MODEL, port=18080)
-    monkeypatch.setattr(splash, "_running", lambda _alias: on[0])
+    monkeypatch.setattr(splash, "_running", lambda _alias: True)
+    monkeypatch.setattr(splash, "stop_instance", None)              # 呼ばれたら落ちる
 
-    class Watched(Job):
-        def set_progress(self, text, *args):
-            super().set_progress(text, *args)
-            if text == splash_catalog.STOP_TO_CONTINUE:
-                assert not (site.hub / "models--maker--Some-Model-GGUF").exists() and not (site.install / "ran.json").exists()
-                on[0] = self.seen.count(text) < 3
+    async def soon():
+        return await asyncio.wait_for(splash_catalog.acquire(Job(), "splash-small", revision=NEW), timeout=20)
 
-    job = Watched()
-    assert site.get(job)["files"] == [f"{MODEL}@{NEW}"] and job.seen.count(splash_catalog.STOP_TO_CONTINUE) == 3
-    assert tree(site.base / "models" / "hf" / "blobs") == kept
-
-
-def test_splash_does_not_start_while_a_model_is_prepared(host, monkeypatch):  # noqa: F811
-    """目的: 準備の間は、起動も、ほかの準備も断り、ほかのモデルを降ろさないこと。終われば（失敗でも）元に戻ること。"""
-    splash.save_instance(ALIAS, model=MODEL, port=18080)
-    monkeypatch.setattr(splash.cr, "ensure_ready", None)            # 呼ばれたら落ちる（ここから先は、ほかのモデルを降ろす）
-    with pytest.raises(ValueError), splash.preparing() as free:
-        with splash.preparing() as second:
-            assert free and not second
-        assert splash.start_instance(ALIAS) == (False, splash.PREPARING)
-        assert asyncio.run(splash.ensure_ready(ALIAS)) is False and splash.get_instance(ALIAS)["vram_problem"] == splash.PREPARING
-        raise ValueError
-    with splash.preparing() as free:
-        assert free
-    host.login_service = lambda name: {"running": True, "unknown": False, "autostart": False}      # 前の形の常駐も、同じ置き場を使う
-    with splash.preparing() as free:
-        assert not free
+    assert asyncio.run(soon())["files"] == [f"{MODEL}@{NEW}"]
+    assert splash.start_instance(ALIAS) == (True, "")
 
 
 def test_a_failed_or_stopped_preparation_leaves_the_rest_usable(site):
@@ -347,7 +399,10 @@ def test_a_failed_or_stopped_preparation_leaves_the_rest_usable(site):
     (site.install / "mode").write_text("hang")
     (site.install / "ran.json").unlink()
 
+    lost = []
+
     async def stop():
+        asyncio.get_running_loop().set_exception_handler(lambda _loop, context: lost.append(context["message"]))
         job = Job()
         job.pause_requested = True
         task = asyncio.create_task(splash_catalog.acquire(job, "splash-small", revision=NEW))
@@ -356,11 +411,15 @@ def test_a_failed_or_stopped_preparation_leaves_the_rest_usable(site):
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
+        del task
+        gc.collect()
+        await asyncio.sleep(0)
 
     asyncio.run(stop())
+    assert lost == []                                               # 中断の知らせを、受け取られなかった例外として残さない
     with pytest.raises(ProcessLookupError):
         os.kill(json.loads((site.install / "ran.json").read_text())["pid"], 0)
-    assert splash._preparing is False and [row["model"] for row in splash.found_models()] == [MODEL]
+    assert [row["model"] for row in splash.found_models()] == [MODEL]
     (site.install / "mode").unlink()
     asked = len(site.asked)
     assert site.get()["files"] == [f"{MODEL}@{NEW}"] and len(site.asked) == asked == 4
@@ -375,6 +434,7 @@ def test_the_screen_starts_the_shared_job(site, monkeypatch, admin_client):
     body = {"runtime": "splash", "entry_id": "splash-small", "register": {"alias": "got", "max_memory": "16G"}}
     assert admin_client.post(ACQUIRE, headers=CSRF_HEADERS, json=body).status_code == 201
     assert (seen["kind"], seen["splash"], seen["revision"], seen["register"]["max_memory"]) == ("model.hf_download", "splash-small", NEW, "16G")
+    assert set(seen) == {"kind", "title", "repo", "revision", "splash", "register"}                # 使わない項目を記録に残さない
     assert resume.huggingface_download_title(seen) == seen["title"] == "モデル取得: Qwen4-35B-A3B UD-Q4"
     for wrong in ({"library_id": "x"}, {"files": ["a.gguf"]}, {"register": {"alias": "got", "context": 8192}}, {"register": {"alias": "Got"}}):
         assert admin_client.post(ACQUIRE, headers=CSRF_HEADERS, json={**body, **wrong}).status_code == 422
@@ -385,7 +445,29 @@ def test_the_screen_starts_the_shared_job(site, monkeypatch, admin_client):
     assert len(listed["files"]) == 4 and listed["total_bytes"] == sum(map(len, site.serve.values()))
 
 
+def test_only_the_same_row_is_refused_while_it_is_fetched(site, monkeypatch, admin_client):
+    """目的: 同じ行の二重の取得は断り、同じ repo の別の量子化は並べて取れること。"""
+    other = dataclasses.replace(site.model, id="splash-small-2", variant="UD-Q2")
+    monkeypatch.setattr(splash_catalog, "MODELS", (site.model, other))
+    monkeypatch.setattr(router.jobs, "create", lambda *_a, **_k: SimpleNamespace(id="j"))
+    monkeypatch.setattr(router.jobs, "resume_records", lambda _kind: [{"repo": site.model.source.repo, "splash": "splash-small", "revision": NEW}])
+    answers = [admin_client.post(ACQUIRE, headers=CSRF_HEADERS, json={"runtime": "splash", "entry_id": name}).status_code for name in ("splash-small", "splash-small-2")]
+    assert answers == [409, 201]
+
+
+@pytest.mark.parametrize(("values", "reason"), [
+    ({"max_memory": "24G"}, "載りません"), ({"max_memory": "1G"}, "入りません"), ({"alias": ALIAS}, "同じ別名"), ({"alias": "auto"}, "使えません"), ({"port": 18080}, "ポート"),
+])
+def test_values_that_cannot_be_registered_are_refused_before_the_download(site, monkeypatch, admin_client, values, reason):
+    """目的: 取得の後の登録で断られる値（載らない上限・重みより小さい上限・使われている別名とポート）は、取得を始める前に理由を言って断ること。"""
+    splash.save_instance(ALIAS, model=MODEL, port=18080)
+    monkeypatch.setattr(router.jobs, "create", None)                # 呼ばれたら落ちる
+    body = {"runtime": "splash", "entry_id": "splash-small", "register": {"alias": "got", **values}}
+    refused = admin_client.post(ACQUIRE, headers=CSRF_HEADERS, json=body)
+    assert refused.status_code == 422 and reason in refused.json()["detail"] and set(splash._read()) == {ALIAS}
+
+
 def test_an_old_record_is_not_continued_with_another_version(site):
-    """目的: 停止している間に目録の版が変わったら、違う中身を混ぜずに、取り消してやり直すよう言うこと。"""
+    """目的: 停止している間に目録の版が変わったら、違う中身を混ぜずに、もう一度取得するよう言うこと。"""
     with pytest.raises(hf.HfError, match="目録の版が変わりました"):
         asyncio.run(splash_catalog.acquire(Job(), "splash-small", revision="d" * 40))

@@ -1,9 +1,10 @@
 """Splash（Apple シリコンの Mac）のモデルの目録と、目録からの取得。
 
 取得は、ほかのランタイムと同じ通り道（hf.fetch: 続きから・大きさ・sha256・マルウェアの検査・空きの確認・外への通信の守り）を使う。違うのは置き場だけ:
-  1. 足りないファイルだけを models/hf/.aonexis/<行の id>/ へ取り、照合する（ここまでは、Splash が動いていてもよい）
-  2. Splash が止まっている間に、Hugging Face のキャッシュの形（blobs・snapshots・refs）へ移す。もうある物は書き替えない
+  1. 足りないファイルだけを models/hf/.aonexis/<行の id>@<版>/ へ取り、照合する
+  2. Hugging Face のキャッシュの形（blobs・snapshots・refs）へ移す。もうある物は書き替えない
   3. Splash の「準備」（models.py prepare）を通信なしで動かし、起動に使う組み立てを作らせる
+どれも、Splash が答えている間に行ってよい（2027-01-01 に 1.9.0 の実物で確かめた: 会話は途切れず、前の組み立ても残った。順番は Splash 自身の鍵がつける）。
 起動も準備も、目録に書いた版（commit）を指定する。指定しないと、Splash は、前に入れた版をオフラインで使い続ける。版ごとに組み立てが分かれるので、
 前の版とその登録はそのまま残る。大きさと sha256 は Hugging Face の API、必要なメモリーは GGUF の頭の部分（2027-01-01）。選び方と根拠は
 docs/research-mac-llm-runtimes.md。
@@ -29,9 +30,9 @@ logger = logging.getLogger("control_deck.splash")
 
 CHECKED = "2027-01-01"
 KEEP_GIB = 3                     # 重みのほかに要る量（会話の記憶と作業領域）の目安
-WAIT_SECONDS = 5.0               # Splash が止まるのを待つ間の、見る間隔
+BIG_MAC_GIB = 48                 # 全部をメモリーに載せる上限を勧める機械の大きさ
+CROWDED = 0.6                    # 起動に要る空きが、全メモリーのこの割合を超えれば「ぎりぎり」（ほかのアプリを閉じないと空かない）
 PREPARE_LIMIT_SECONDS = 2 * 3600
-STOP_TO_CONTINUE = "取得できました。Splash を止めると、続き（モデルの準備）を自動で進めます"
 
 
 @dataclass(frozen=True)
@@ -73,7 +74,7 @@ _FAMILIES = {
     "qwen38": ("Qwen3.8-27B", "コード・長い仕事。全部をメモリーに置く"),
     "qwen36": ("Qwen3.6-35B-A3B", "速さを優先する会話の MoE（有効 3B）"),
     "inkling": ("Inkling-2-Mini", "会話の MoE。Qwen とは別の系統"),
-    "bonsai": ("Ternary Bonsai 2.5 27B", "27B を 2bit まで小さくした版。ほかのアプリと並べて使いやすい"),
+    "bonsai": ("Ternary Bonsai 2.5 27B", "27B を 2bit まで小さくした版。全部をメモリーに置く"),
     "muse": ("Muse Glimmer 1.5", "道具・コード。全部をメモリーに置く"),
     "nemochonk": ("NemoChonk Nano 95B", "会話の大きい MoE（有効 7B）。試験版"),
 }
@@ -168,29 +169,41 @@ def _known(name: str) -> Model | None:
     return next((model for model in MODELS if name == model.id or plain == model.name), None)
 
 
-def memory_limit(model: Model) -> tuple[int, str]:
-    """（勧めるメモリーの上限 GB, 載るか）。
+def memory_limit(model: Model) -> int:
+    """勧めるメモリーの上限（GB）。
 
-    全部を載せるモデルは、重みと会話の記憶が入る大きさ。MoE は、専門家の層を SSD から読めるので、既定の上限から始める（大きくするほど速い）。"""
-    most, small = splash.most_bytes(), int(splash.DEFAULT_MAX_MEMORY[:-1])
+    全部を載せるモデルは、重みと会話の記憶が入る大きさ。MoE は、専門家の層を SSD から読めるので、既定の上限から始める（大きくするほど速い）。
+    大きい Mac では、MoE も全部が載る大きさ。"""
+    most, memory = splash.most_bytes(), splash.host.memory()
     sizes = [size for size in splash.MEMORY_SIZES if most is None or size * vram_gate.GIB <= most]
     whole = model.weights + model.draft_gib + KEEP_GIB
     want = next((size for size in splash.MEMORY_SIZES if size >= whole), splash.MEMORY_SIZES[-1])
-    if model.experts:
-        floor = whole - model.experts
-        want = min(want, small)
-        want = max((size for size in sizes if floor <= size <= want), default=want)
-    if most is None:
-        return want, "unknown"
-    if want not in sizes:
-        return want, "no"
-    return want, "tight" if not model.experts and want == sizes[-1] else "fits"
+    if not model.experts or want in sizes and memory is not None and memory.total >= BIG_MAC_GIB * vram_gate.GIB:
+        return want
+    want = min(want, int(splash.DEFAULT_MAX_MEMORY[:-1]))
+    return max((size for size in sizes if whole - model.experts <= size <= want), default=want)
+
+
+def _room_needed(limit: int) -> int:
+    """その上限で起動するのに要る空き。起動の入口（vram_gate）と同じく、上限に常駐の取り分を足す。"""
+    from app.resources import pressure
+
+    return limit * vram_gate.GIB + pressure.reserve()
+
+
+def _fit(limit: int) -> str:
+    most, memory = splash.most_bytes(), splash.host.memory()
+    if most is None or memory is None:
+        return "unknown"
+    if limit * vram_gate.GIB > most:
+        return "no"
+    return "tight" if _room_needed(limit) > memory.total * CROWDED else "fits"
 
 
 def suggested_memory(name: str) -> str:
     """このモデルの登録に勧める、メモリーの上限。目録に無いモデルは既定。"""
     model = _known(name)
-    return f"{memory_limit(model)[0]}G" if model else splash.DEFAULT_MAX_MEMORY
+    return f"{memory_limit(model)}G" if model else splash.DEFAULT_MAX_MEMORY
 
 
 def version_problem(name: str) -> str:
@@ -201,14 +214,24 @@ def version_problem(name: str) -> str:
     return f"Splash {model.min_version} 以降が要ります（入っているのは {release[2]}）。Splash を {model.min_version} 以降へ更新してください"
 
 
+def problem(name: str, max_memory: str) -> str:
+    """このモデルを、この上限では動かせないときの理由（版が古い・上限が重みより小さい）。分からなければ空。"""
+    model = _known(name)
+    if reason := version_problem(name):
+        return reason
+    if model is None or not max_memory.endswith("G"):
+        return ""
+    least = model.weights + model.draft_gib - model.experts          # SSD から読めない分だけで、もう入らない
+    return "" if int(max_memory[:-1]) >= least else f"使うメモリーの上限（{max_memory[:-1]} GB）に、このモデルは入りません。{memory_limit(model)} GB にしてください"
+
+
 def _numbers(version: str) -> tuple[int, ...]:
     return tuple(int(part) for part in version.split("."))
 
 
-def _hint(model: Model, fit: str) -> str:
-    if model.experts:
-        return "載らない分は SSD から読む。メモリーの上限を上げるほど速い"
-    return "全部をメモリーに置く" + ("。ほかのアプリに残る分が少ない" if fit == "tight" else "")
+def _hint(model: Model, limit: int, fit: str) -> str:
+    room = f"空きが {_room_needed(limit) / vram_gate.GIB:.0f} GB 要る" + ("。ほかのアプリを閉じる" if fit == "tight" else "")
+    return room + ("。載らない分は SSD から読み、上限を上げるほど速い" if model.experts else "")
 
 
 def entries() -> list:
@@ -222,7 +245,8 @@ def entries() -> list:
     for model in MODELS:
         name, _use = _FAMILIES[model.family]
         uncensored = uncensored_whitelist.looks_uncensored(model.source.repo)
-        limit, fit = memory_limit(model)
+        limit = memory_limit(model)
+        fit = _fit(limit)
         reason = version_problem(model.id)
         files = (*model.source.files, *model.draft.files)
         rows.append(Entry(
@@ -230,7 +254,7 @@ def entries() -> list:
             revision=model.source.commit, quantization=model.variant, size_gib=round(sum(file.size for file in files) / 1e9, 1), memory_gib=limit,
             uncensored=uncensored, acquire="hf", source="hf", files=tuple(file.path for file in model.source.files), supported=not reason, reason=reason,
             group=f"splash:{model.family}", group_name=name, label=model.variant, maker=model.source.repo.split("/")[0], fit=fit,
-            fit_basis="unknown" if fit == "unknown" else "estimate", recommended=model.id == RECOMMENDED, checked=CHECKED, hint=_hint(model, fit),
+            fit_basis="unknown" if fit == "unknown" else "estimate", recommended=model.id == RECOMMENDED, checked=CHECKED, hint=_hint(model, limit, fit),
             note="。".join(filter(None, (f"{model.variant}（{model.source.repo.split('/')[0]}）: ライセンス {model.licence}", model.note,
                                         f"先読み {model.draft.repo}")))))
     return rows
@@ -252,17 +276,17 @@ def local_state(entry_id: str) -> dict:
     model = _known(entry_id)
     if model is None:
         return {}
-    have = installed(model)
+    have = _prepared(model)
     if have is not None:
         alias = next((alias for alias, cfg in splash._read().items() if cfg.get("model") == have["model"]), "")  # noqa: SLF001
         return {"state": "registered" if alias else "downloaded", "local_path": have["model"], "download_gib": 0.0}
     return {"state": "available", "local_path": "",
             "download_gib": round(sum(file.size for source in (model.draft, model.source) for file in source.files
-                                      if not _blob(source, file).is_file() and _elsewhere(file) is None) / 1e9, 1)}
+                                      if not _complete(_blob(source, file), file) and not _elsewhere(file)) / 1e9, 1)}
 
 
-def installed(model: Model) -> dict | None:
-    """この行の版が、もう使える形で手元にあれば、その行（splash.found_models）。"""
+def _prepared(model: Model) -> dict | None:
+    """この行の版が、準備まで済んで手元にあれば、その行（splash.found_models）。"""
     return next((row for row in splash.found_models() if row["model"].partition("@")[0] == model.name
                  and (row["revision"], row["draft_revision"]) == (model.source.commit, model.draft.commit)), None)
 
@@ -276,8 +300,9 @@ def hf_home() -> Path:
     return release[0] / "models" / "hf"
 
 
-def _staging(entry_id: str) -> Path:
-    return hf_home() / ".aonexis" / entry_id
+def _staging(model: Model) -> Path:
+    """取得の途中の置き場。版ごとに分ける（前の版の途中のファイルに、続きをつながない）。"""
+    return hf_home() / ".aonexis" / f"{model.id}@{model.source.commit[:12]}-{model.draft.commit[:12]}"
 
 
 def _repo_home(source: Source) -> Path:
@@ -292,46 +317,75 @@ def _complete(path: Path, file: File) -> bool:
     return path.is_file() and not path.is_symlink() and path.stat().st_size == file.size
 
 
-def _elsewhere(file: File) -> Path | None:
-    """ほかの repo の同じ中身（名前が中身の sha256）。表や先読みは、いくつもの版で同じ物が使われる。"""
-    return next((path for path in (hf_home() / "hub").glob(f"models--*/blobs/{file.digest}") if _complete(path, file)), None)
+def _elsewhere(file: File) -> list[Path]:
+    """ほかの repo の同じ名前（中身のハッシュ）の blob。表や先読みは、いくつもの版で同じ物が使われる。"""
+    return [path for path in (hf_home() / "hub").glob(f"models--*/blobs/{file.digest}") if _complete(path, file)]
+
+
+def _matches(path: Path, file: File) -> bool:
+    """中身が目録のハッシュと合うか。40 桁は git の blob の名前の決まり。"""
+    with path.open("rb") as handle:
+        if len(file.digest) == 64:
+            return hashlib.file_digest(handle, "sha256").hexdigest() == file.digest
+        return hashlib.sha1(b"blob %d\0" % file.size + handle.read()).hexdigest() == file.digest  # noqa: S324
 
 
 def _missing(model: Model) -> list[tuple[Source, list[File]]]:
-    """これから staging にそろえるファイル。ほかの repo に同じ中身があれば、取らずに固いリンクで持ってくる（照合は取った物と同じに行う）。"""
-    staging = _staging(model.id)
-    for folder in (staging.parent, staging):
-        if folder.is_symlink():
-            raise hf.HfError("取得の途中の置き場がリンクになっているため、使えません")
-        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    """これから取るファイル。ほかの repo に同じ中身があれば、照合してから固いリンクで使う（取った物と違い、隔離や権限の変更は元の repo に
+    及ぶので、検査の道には通さない。登録のときの検査は、動かさずに中を見る）。"""
     out = []
     for source in (model.draft, model.source):
-        files = [file for file in source.files if not _complete(_blob(source, file), file)]
-        for file in files:
-            target = staging / Path(file.path).name
-            if not target.exists() and (same := _elsewhere(file)) is not None:
-                try:
-                    os.link(same, target)
-                except OSError:
-                    logger.info("同じ中身のファイルをリンクできないので、取得します: %s", target.name)
+        files = []
+        for file in source.files:
+            blob = _blob(source, file)
+            if _complete(blob, file):
+                continue
+            same = next((path for path in _elsewhere(file) if _matches(path, file)), None)
+            try:
+                if same is None:
+                    raise FileNotFoundError
+                blob.parent.mkdir(parents=True, exist_ok=True)
+                blob.unlink(missing_ok=True)                # 大きさの違う残り物
+                os.link(same, blob)
+            except OSError:
+                files.append(file)
         if files:
             out.append((source, files))
     return out
 
 
+def _open_staging(model: Model) -> Path:
+    """途中の置き場を作る。同じ行の前の版の置き場は、もう使わないので消す。"""
+    staging = _staging(model)
+    if staging.parent.is_symlink() or staging.is_symlink():
+        raise hf.HfError("取得の途中の置き場がリンクになっているため、使えません")
+    _clear(model, keep=staging)
+    staging.mkdir(mode=0o700, parents=True, exist_ok=True)
+    return staging
+
+
+def _clear(model: Model, keep: Path | None = None) -> None:
+    for folder in (hf_home() / ".aonexis").glob(f"{model.id}@*"):
+        if folder != keep and not folder.is_symlink():
+            shutil.rmtree(folder, ignore_errors=True)
+
+
+def _staged_bytes(staging: Path, files: list[File]) -> int:
+    """もう取ってある分（途中の .part も）。"""
+    names = [Path(file.path).name for file in files]
+    return sum(path.stat().st_size for name in names for path in (staging / name, staging / f"{name}.part") if path.is_file())
+
+
 def discard(entry_id: str) -> None:
     """取り消し: 取得の途中の置き場を消す。キャッシュへ移した物と、隔離した物には触らない。"""
     model = _known(entry_id)
-    if model is None or splash._release() is None:  # noqa: SLF001
-        return
-    staging = _staging(model.id)
-    if not staging.is_symlink() and not staging.parent.is_symlink():
-        shutil.rmtree(staging, ignore_errors=True)
+    if model is not None and splash.installed() and not (hf_home() / ".aonexis").is_symlink():
+        _clear(model)
 
 
 def _place(model: Model) -> None:
     """照合の済んだファイルを、Hugging Face のキャッシュの形へ移す。もうある blob・版・refs は書き替えない。refs/main は最後。"""
-    staging = _staging(model.id)
+    staging = _staging(model)
     for source in (model.draft, model.source):
         home = _repo_home(source)
         for file in source.files:
@@ -339,7 +393,7 @@ def _place(model: Model) -> None:
             if not _complete(blob, file):
                 if not _complete(staged, file):
                     raise hf.HfError(f"取得したファイルがそろっていません: {staged.name}")
-                if len(file.digest) == 40 and _git_digest(staged) != file.digest:      # sha256 の物は、取得の後の検査で照合済み
+                if len(file.digest) == 40 and not _matches(staged, file):      # sha256 の物は、取得の後の検査で照合済み
                     staged.unlink()
                     raise hf.HfError(f"中身が目録と合いません: {staged.name}")
                 blob.parent.mkdir(parents=True, exist_ok=True)
@@ -360,11 +414,6 @@ def _place(model: Model) -> None:
             fresh.write_text(source.commit, encoding="utf-8")
             os.replace(fresh, main)
     shutil.rmtree(staging, ignore_errors=True)
-
-
-def _git_digest(path: Path) -> str:
-    data = path.read_bytes()
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()  # noqa: S324 - git の blob の名前の決まり
 
 
 # ---- 取得と準備 --------------------------------------------------------------------------------
@@ -417,56 +466,56 @@ def _reason(lines: list[str]) -> str:
     return next((line.strip()[:300] for line in reversed(lines) if line.strip()), "理由は出ませんでした")
 
 
-def _install(model: Model, stop: threading.Event) -> bool:
-    """置いて、準備する。Splash が動いていれば、何もせず False。"""
-    with splash.preparing() as free:
-        if free:
-            _place(model)
-            _prepare(model, stop)
-        return free
+_place_lock = threading.Lock()          # 同じ先読みを使う 2 つの行が、同時に置かないように
 
 
-async def _install_when_stopped(job, model: Model) -> None:
+def _install(model: Model, stop: threading.Event) -> None:
+    with _place_lock:
+        _place(model)
+    _prepare(model, stop)
+
+
+async def _install_or_stop(model: Model) -> None:
+    """置いて、準備する。取り消されたら、準備のプロセスを終わらせてから伝える（別のスレッドは、ひとりでには止まらない）。"""
     stop = threading.Event()
-    while True:
-        work = asyncio.create_task(asyncio.to_thread(_install, model, stop))
-        try:
-            if await asyncio.shield(work):
-                return
-        except asyncio.CancelledError:
-            stop.set()                       # 別のスレッドは止まらない。Splash の準備を終わらせてから、取り消しを伝える
-            await asyncio.wait({work})
-            raise
-        job.set_progress(STOP_TO_CONTINUE, 0, None)
-        await asyncio.sleep(WAIT_SECONDS)
-        job.set_progress("モデルを準備しています", 0, None)
+    work = asyncio.create_task(asyncio.to_thread(_install, model, stop))
+    try:
+        await asyncio.shield(work)
+    except asyncio.CancelledError:
+        stop.set()
+        await asyncio.wait({work})
+        work.exception()                 # 中断の知らせ。受け取っておかないと、後で「受け取られなかった例外」としてログに出る
+        raise
 
 
 async def acquire(job, entry_id: str, *, revision: str, register: dict | None = None) -> dict:
     """目録の 1 行を取得して、登録できる形にする（resume.py の model.hf_download から呼ぶ）。"""
     model = _known(entry_id)
     if model is None or model.source.commit != revision:
-        raise hf.HfError("目録の版が変わりました。この取得を取り消してから、もう一度取得してください")
+        raise hf.HfError("目録の版が変わりました。もう一度取得してください")
     if reason := await asyncio.to_thread(version_problem, entry_id):
         raise hf.HfError(reason)
     try:
-        if await asyncio.to_thread(installed, model) is None:
+        if await asyncio.to_thread(_prepared, model) is None:
+            staging = await asyncio.to_thread(_open_staging, model)
+            job.set_progress("手元のファイルを確かめています", 0, None)
             missing = await asyncio.to_thread(_missing, model)
-            total = sum(file.size for _source, files in missing for file in files)
-            done = 0
+            wanted = [file for _source, files in missing for file in files]
+            total, done = sum(file.size for file in wanted), 0
+            # 先読みだけ取って本体で足りなくならないよう、全部の分を始めに 1 回見る
+            await asyncio.to_thread(lambda: hf._ensure_free_space(staging, total - _staged_bytes(staging, wanted)))  # noqa: SLF001
             for source, files in missing:
-                size = sum(file.size for file in files)
-                await hf.fetch(job, source.repo, source.commit, [file.path for file in files], _staging(model.id), expected_bytes=size,
+                await hf.fetch(job, source.repo, source.commit, [file.path for file in files], staging,
                                listed=[{"path": file.path, "size": file.size, "lfs": {"oid": file.digest}} for file in files],
                                before=done, total=total, recheck=True)
-                done += size
+                done += sum(file.size for file in files)
             job.set_progress("モデルを準備しています", 0, None)
-            await _install_when_stopped(job, model)
+            await _install_or_stop(model)
     except asyncio.CancelledError:
         if not hf._keep_partial(job):  # noqa: SLF001 - 取り消しのときだけ消す、同じ決まり
             await asyncio.to_thread(discard, model.id)
         raise
-    have = await asyncio.to_thread(installed, model)
+    have = await asyncio.to_thread(_prepared, model)
     if have is None:
         raise hf.HfError("準備は終わりましたが、Splash の記録にこのモデルが見つかりません")
     result = {"repo": model.source.repo, "files": [have["model"]], "registered": ""}
