@@ -6,6 +6,8 @@
 // 根拠: 2026-11-21 利用者の依頼（通知の片方向を塞ぐ）。本番は通知先が 0 件で、何も届いていなかった。
 // - 機械を入れ替えた後など、端末の購読とサーバーの名簿・鍵がずれたら、通知の設定を開かなくても、起動のときに登録し直す。
 //   人が外した端末は戻さない。自動で直せないとき（許可が外れた）は、理由と「登録し直す」を出す（2027-01-01）。
+// - 作り直しの途中（前の購読を取り消した後）で途切れた端末は、購読が残らない。「受け取りたい」印で見つけ、次に開いたときに作り直す。
+//   確かめの通信が失敗しただけのときは、ずれているとは言わない（起動のときは黙り、設定では「確かめられませんでした」）（2027-01-01 の評価）。
 import { type BrowserContext, expect, test } from "@playwright/test";
 import { establishSession, hasSession } from "./support/session";
 
@@ -33,6 +35,7 @@ async function staleDevice(context: BrowserContext) {
     const ready = localStorage.getItem(KEY) === null ? make(new Uint8Array(65).fill(7)) : Promise.resolve(load());      // 前の表の鍵
     PushManager.prototype.getSubscription = async function () { await ready; return wrap(load()) as unknown as PushSubscription | null; };
     PushManager.prototype.subscribe = async function (options?: PushSubscriptionOptionsInit) {
+      if (localStorage.getItem("e2e-push-fail")) throw new DOMException("push service error", "AbortError");      // push service が断った・途切れた
       return wrap(await make(new Uint8Array(options!.applicationServerKey as ArrayBuffer))) as unknown as PushSubscription;
     };
   });
@@ -75,6 +78,63 @@ test("a device whose registration drifted is registered again at startup, but no
   await panel.getByRole("button", { name: "止める" }).click();
   await expect(panel.getByRole("button", { name: "この端末で受け取る" })).toBeVisible();
   expect(await devices()).toEqual([]);
+});
+
+test("a device whose re-subscription broke off halfway is picked up again at the next start", async ({ page, context }) => {
+  // 目的: 前の鍵の購読を取り消した後で、新しい購読を作れなかった端末が、次の起動から黙ったままにならない。
+  // 評価: 途切れた直後は購読が無い。次に開くと、通知の設定を開かなくても、名簿に 1 台戻る。「止める」の後は戻らない。
+  // 対象: pushSync.ts の「受け取りたい」印（localStorage）。根拠: 2027-01-01 の評価 C。
+  test.skip(!hasSession(), "E2E credentials required");
+  await context.grantPermissions(["notifications"]);
+  await staleDevice(context);
+  await context.addInitScript(() => { if (localStorage.getItem("e2e-push-fail") === null) localStorage.setItem("e2e-push-fail", "1"); });
+  await establishSession(page, context);
+  const api = page.context().request;
+  const devices = async () => ((await (await api.get("/api/v1/push/subscriptions")).json()) as { items: { id: number }[] }).items;
+  for (const item of await devices()) await api.delete(`/api/v1/push/subscriptions/${item.id}`, { headers: { "X-Requested-With": "ControlDeck" } });
+  await page.goto("/");
+  // 1 回め: 前の購読を取り消し、作り直しに失敗する（Service Worker がまだ無い初回は、次に開いたとき）
+  await expect.poll(async () => { const held = await page.evaluate(() => localStorage.getItem("e2e-push")); if (held !== "null") await page.reload(); return held; }, { timeout: 30_000, intervals: [3000] }).toBe("null");
+  expect(await devices()).toEqual([]);
+  // 2 回め: push service が戻った。購読は無いが、印があるので作り直す
+  await page.evaluate(() => localStorage.setItem("e2e-push-fail", ""));
+  await page.reload();
+  await expect.poll(async () => (await devices()).length, { timeout: 20_000 }).toBe(1);
+  await page.goto("/settings/notifications");
+  const panel = page.locator("[data-push-devices]");
+  await expect(panel.locator("[data-push-state='on']")).toBeVisible();
+  // 人が止めたら、印も消える: 購読が無くなった後で開いても、戻さない
+  await panel.getByRole("button", { name: "止める" }).click();
+  await expect(panel.getByRole("button", { name: "この端末で受け取る" })).toBeVisible();
+  await page.reload();
+  await expect(panel.getByRole("button", { name: "この端末で受け取る" })).toBeEnabled();
+  await page.waitForTimeout(1000);
+  expect(await devices()).toEqual([]);
+});
+
+test("a failed check is not reported as a drifted registration", async ({ page, context }) => {
+  // 目的: 確かめの通信が 1 回失敗しただけで「登録がずれています」と赤く出さない。
+  // 評価: 起動のときは何も知らせない。設定では「確かめられませんでした」と「確かめ直す」。通信が戻って押すと、受け取っている表示になる。
+  // 対象: pushSync.ts の unknown、AppLayout の知らせ、PushDevices。根拠: 2027-01-01 の評価 D。
+  test.skip(!hasSession(), "E2E credentials required");
+  await context.grantPermissions(["notifications"]);
+  await staleDevice(context);
+  await establishSession(page, context);
+  let asked = 0;
+  await page.route("**/api/v1/push/subscriptions/check", (route) => { asked += 1; return route.abort("connectionfailed"); });
+  await page.goto("/");
+  await expect.poll(async () => { if (asked === 0) await page.reload(); return asked; }, { timeout: 30_000, intervals: [3000] }).toBeGreaterThan(0);
+  await page.waitForTimeout(1500);
+  await expect(page.getByText("この端末への通知の登録がずれています")).toHaveCount(0);
+  await page.goto("/settings/notifications");
+  const panel = page.locator("[data-push-devices]");
+  await expect(panel.locator("[data-push-state='unknown']")).toContainText("確かめられませんでした");
+  await expect(panel.locator("[data-push-state='stale']")).toHaveCount(0);
+  await page.unroute("**/api/v1/push/subscriptions/check");
+  await panel.getByRole("button", { name: "確かめ直す" }).click();
+  await expect(panel.locator("[data-push-state='on']")).toBeVisible();
+  await panel.getByRole("button", { name: "止める" }).click();
+  await expect(panel.getByRole("button", { name: "この端末で受け取る" })).toBeVisible();
 });
 
 test("a drifted device that cannot be fixed silently says why and offers the button", async ({ page, context }) => {

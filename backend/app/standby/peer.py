@@ -46,14 +46,19 @@ def ask(name: str, instance_id: str) -> dict[str, Any]:
     except TooMany:
         raise StandbyError(429, "too_many_pending", "許可を待っている頼みが多すぎます。控えの画面で片づけてください") from None
     audit_as("standby.request", row)
-    state = role.load()
     from app.alerts.events import notify_event
 
     notify_event("node_alert", title="控えにしたいという頼みが届きました", body=f"{name}。番号を見くらべて許可してください",
                  url="/settings/nodes", tag="standby-request", permission="settings.manage", cooldown=60)
-    # role と instance_id は、向きを変える頼み（いま表の機械から、控えになっている前の司令塔へ）が、相手を確かめるために読む
-    return {"permit_id": row["id"], "secret": secret, "code": row["code"], "state": "pending", "expires_in": PENDING_SECONDS,
-            "role": state["role"], "instance_id": state["instance_id"]}
+    return {"permit_id": row["id"], "secret": secret, "code": row["code"], "state": "pending", "expires_in": PENDING_SECONDS}
+
+
+def who() -> dict[str, Any]:
+    """この機械の役・機械の印・だれの控えか（許可した相手の機械の印）。向きを変える頼みの前に、頼む側が、何も書かずに相手を確かめるための口。
+    この口があること自体が、向きの入れ替え（取り下げ・起動時の仕上げ）を知っている版の印になる。"""
+    state = role.load()
+    held = next((row for row in permits.rows() if row["state"] == "approved"), None)
+    return {"role": state["role"], "instance_id": state["instance_id"] or role.instance_id(), "standby_of": held["instance_id"] if held and state["role"] == "standby" else "", "turn": 1}
 
 
 def withdraw(secret: str) -> dict[str, Any]:
@@ -180,7 +185,7 @@ def revoke(permit_id: str, force: bool = False) -> dict[str, Any]:
             raise StandbyError(404, "permit_unknown", "この許可はもうありません")
         if row["state"] == "approved" and _work.get("state") in ("running", "restart"):
             raise StandbyError(409, "switching", "入れ替えの途中なので、いまはやめられません")
-        if row["state"] == "approved" and role.load()["role"] == "active":
+        if row["state"] == "approved" and (role.load()["role"] == "active" or led()):
             _need_commander_down(force)
         permits.save([other for other in rows if other is not row])
         if row["state"] == "approved":
@@ -188,6 +193,15 @@ def revoke(permit_id: str, force: bool = False) -> dict[str, Any]:
             role.update(role="active", peer=None)
             incoming.forget()
     return row
+
+
+def led() -> bool:
+    """この機械のいまのデータが、表として使われていた物か（交代を 1 回でも経た）。初めから控えの機械は False。
+
+    そういう控えが「控えをやめる」と、本番だったデータを持つ 2 台めの表になる（予定・通知・ニュースが二重に動き、書いた物が分かれる）。
+    だから、表の間に許可を消すときと同じ確かめ（相手が止まった・控えだと言った、または人が確かめた印）を通す。
+    初めから控えの機械（自分の DB で動いてきた）は、やめても自分のデータへ戻るだけなので、今までどおり確かめない。"""
+    return role.load()["epoch"] > 1
 
 
 # ---- 鍵。1 回だけ受け取り、交代まで使わない場所（0600）に置く
@@ -224,7 +238,7 @@ def ready_for(head: dict[str, Any]) -> None:
 
 # ---- 交代（この機械の画面で人が押す）
 def overview() -> dict[str, Any]:
-    return {"seen_at": _seen or None, "seen_role": _seen_role, "work": dict(_work), "copies": [copy.view() for copy in incoming.copies()], "receiving": incoming.receiving(), "own_newer": own_newer(),
+    return {"seen_at": _seen or None, "seen_role": _seen_role, "led": led(), "work": dict(_work), "copies": [copy.view() for copy in incoming.copies()], "receiving": incoming.receiving(), "own_newer": own_newer(),
             "requests": [{key: row[key] for key in ("id", "name", "code", "created_at")} for row in permits.rows() if row["state"] == "pending"],
             "permit": next(({key: row.get(key) for key in ("id", "name", "approved_at", "last_used_at")} for row in permits.rows() if row["state"] == "approved"), None)}
 

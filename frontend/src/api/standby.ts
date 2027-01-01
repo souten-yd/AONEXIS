@@ -18,7 +18,7 @@ export interface StandbyOverview {
   commander: {
     peer: { node: string; name: string; state: "pending" | "approved" | "revoked"; code: string } | null;
     /** 代わりに表になっている間に、前の司令塔へ「これからは控えに」と頼んだ様子。許可されると peer に替わる。頼んでいなければ null。 */
-    reverse?: { node: string; name: string; state: "pending" | "withdrawing" | "refused" | "failed"; code: string; expires_at: number; message?: string } | null;
+    reverse?: { node: string; name: string; state: "pending" | "withdrawing" | "refused"; code: string; expires_at: number; message?: string } | null;
     seen: { at?: number; version?: string; copy?: StandbyCopy | null };
     work: StandbyWork;
     back: StandbyWork;
@@ -36,6 +36,8 @@ export interface StandbyOverview {
     receiving: { received: number; left: number } | null;
     /** 司令塔へ渡した後で、まだ次の写しが来ていない（いまのデータの方が新しい）。 */
     own_newer: boolean;
+    /** この機械のデータが、表として使われていた物か。そういう控えは、相手が止まっているのを確かめないと、やめられない。 */
+    led?: boolean;
     requests: { id: string; name: string; code: string; created_at: number }[];
     permit: { id: string; name: string } | null;
   };
@@ -63,7 +65,8 @@ export const saveStandbySettings = (json: Partial<StandbySettings>) => api<Stand
 export const copyToStandby = () => post("/copy");
 export const takeBack = (force: boolean) => post("/return", { force });
 export const approveStandby = (id: string) => post(`/requests/${id}/approve`);
-export const removePermit = (id: string) => remove(`/requests/${id}`);
+/** force は、相手が止まっているのを人が確かめた印（表だったデータを持つ控えをやめるとき）。 */
+export const removePermit = (id: string, force = false) => remove(`/requests/${id}${force ? "?force=true" : ""}`);
 export const takeOver = (copy_id: string, force: boolean) => post("/takeover", { copy_id, force });
 export const resumeActive = (force: boolean) => post("/resume", { force });
 export const dropKept = (name: string) => remove(`/kept/${name}`);

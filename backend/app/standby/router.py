@@ -58,6 +58,12 @@ async def ask(request: Request) -> dict[str, Any]:
     return await asyncio.to_thread(peer.ask, body.name, body.instance_id)
 
 
+@router.get("/who")
+def who() -> dict[str, Any]:
+    """役・機械の印・だれの控えか。頼む前に、何も書かずに相手を確かめる（許可は要らない。ゲートウェイの鍵だけ）。"""
+    return peer.who()
+
+
 @router.post("/withdraw")
 async def withdraw(secret: Secret = "") -> dict[str, Any]:
     """頼んだ側が、許可を待っている頼みを取り下げる。"""

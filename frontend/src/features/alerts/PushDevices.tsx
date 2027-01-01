@@ -50,6 +50,16 @@ export function PushDevices() {
     return () => { alive = false; };
   }, [qc]);
 
+  const recheck = async () => {
+    setBusy(true);
+    try {
+      setHere(await syncPush(true));
+      void qc.invalidateQueries({ queryKey: ["push-devices"] });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const enable = async () => {
     setBusy(true);
     try {
@@ -111,6 +121,12 @@ export function PushDevices() {
               <p role="alert" data-push-state="stale" className="w-full text-xs text-amber-700 dark:text-amber-300">{here.reason}</p>
               <button type="button" onClick={() => void enable()} disabled={busy}
                 className="min-h-10 rounded-xl bg-accent-600 px-4 text-sm font-medium text-white hover:bg-accent-700 disabled:opacity-40">登録し直す</button>
+              <button type="button" onClick={() => void disable()} disabled={busy} className="min-h-9 rounded-lg px-3 text-xs text-zinc-500">止める</button>
+            </>
+          ) : here?.state === "unknown" ? (
+            <>
+              <p role="status" data-push-state="unknown" className="w-full text-xs text-zinc-500">この端末の登録を、いまは確かめられませんでした。</p>
+              <button type="button" onClick={() => void recheck()} disabled={busy} className="min-h-9 rounded-lg border border-zinc-300 px-3 text-xs dark:border-zinc-700">確かめ直す</button>
               <button type="button" onClick={() => void disable()} disabled={busy} className="min-h-9 rounded-lg px-3 text-xs text-zinc-500">止める</button>
             </>
           ) : here?.state === "on" ? (

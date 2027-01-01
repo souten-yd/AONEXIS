@@ -55,7 +55,7 @@ export function StandbyRequests() {
           <p className="mt-2 font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${row.code}`}>{row.code}</p>
           <p className={`mt-1 ${settingsHintClass}`}>
             {turning
-              ? `相手の画面に出ている番号と同じときだけ、許可してください。いま表の ${turning} からの頼みなら、許可すると、${turning} がこのまま表を続け、この機械はその控えになります（${turning} から写しが届くようになります）。「こちらを表に戻す」は使えなくなります。`
+              ? `相手の画面に出ている番号と同じときだけ、許可してください。いま表の ${turning} からの頼みなら、許可すると、${turning} がこのまま表を続け、この機械はその控えになります（${turning} から写しが届くようになります）。「こちらを表に戻す」は使えなくなります。この機械で書いて、まだ ${turning} へ写っていなかった会話は消えません。次にこの機械が表になったとき、「取り残された会話」から取り込めます。`
               : "相手の画面に出ている番号と同じときだけ、許可してください。許可すると、この機械は控えになり、予定した Workflow・ニュース・通知が止まります（AI と Add-on はそのまま使えます）。"}
           </p>
           <div className="mt-3 flex flex-wrap gap-2">
@@ -256,7 +256,8 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
   const [asking, setAsking] = useState<StandbyCopy | "own" | null>(null);
   const [leaving, setLeaving] = useState(false);
   const [force, setForce] = useState(false);
-  const { copies, work, receiving, seen_at: seen, own_newer: own } = data.standby;
+  const [sure, setSure] = useState(false);
+  const { copies, work, receiving, seen_at: seen, own_newer: own, led } = data.standby;
   const permit = data.standby.permit!;
   const busy = work.state === "running" || work.state === "restart";
   const alive = seen !== null && Date.now() / 1000 - seen < 180;
@@ -268,6 +269,7 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
         <p className="text-sm font-medium">この機械は {permit.name} の控えです</p>
         <p className={settingsHintClass}>予定した Workflow・ニュース・通知は止まっています。{permit.name} からの最後の連絡: {seen ? agoText(seen) : "まだありません"}</p>
         {receiving && <p role="status" className="text-sm">写しを受け取っています（{formatBytes(receiving.received)}）</p>}
+        {led && <p className={settingsHintClass} data-testid="standby-left-note">この機械が表だった間に書いて、{permit.name} へ写っていなかった会話は、消えていません。次にこの機械が表になったとき、「取り残された会話」から取り込めます。</p>}
       </div>
       {copies.length === 0 && !own ? <p className={settingsHintClass}>使える写しはまだありません。{permit.name} の画面で「いま写す」を押すと届きます。</p> : (
         <ul className="space-y-1">
@@ -283,7 +285,7 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
       <Progress work={work} />
       <div className="flex flex-wrap gap-2">
         {start && <button type="button" className={main} disabled={busy || act.isPending} onClick={() => { setForce(false); setAsking(start); }}>{busy ? "入れ替えています" : "こちらを表にする"}</button>}
-        <button type="button" className={plain} disabled={busy} onClick={() => setLeaving(true)}>控えをやめる</button>
+        <button type="button" className={plain} disabled={busy} onClick={() => { setSure(false); setLeaving(true); }}>控えをやめる</button>
       </div>
       {asking === "own" && <Lead name={permit.name} act={act} onClose={() => setAsking(null)} message={`入れ替えはしません。いまのデータのまま、この機械が表になります。${permit.name} が表の間は、できません。`} />}
       {asking && asking !== "own" && (
@@ -296,8 +298,13 @@ function StandbySide({ data, act }: { data: StandbyOverview; act: Act }) {
       )}
       {leaving && (
         <ConfirmDialog title="控えをやめますか" confirmLabel="やめる" cancelLabel="続ける" busy={act.isPending}
-          message={`${permit.name} から届いた写しは消え、この機械の予定・ニュース・通知が動き始めます。`}
-          onConfirm={() => act.mutate({ run: () => removePermit(permit.id), done: "控えをやめました" }, { onSettled: () => setLeaving(false) })} onClose={() => setLeaving(false)} />
+          message={led
+            ? `${permit.name} から届いた写しは消え、この機械も表になります。${permit.name} も表のままなので、予定・通知・ニュースが二重に動き、書いた物が 2 つに分かれます。この機械を表にしたいときは、ふつうは、${permit.name} を止めてから「こちらを表にする」を押します（届いた写しの続きから始まります）。${permit.name} が動いている間は、やめられません。`
+            : `${permit.name} から届いた写しは消え、この機械の予定・ニュース・通知が動き始めます。`}
+          onConfirm={() => act.mutate({ run: () => removePermit(permit.id, led && sure), done: "控えをやめました" }, { onSettled: () => setLeaving(false) })} onClose={() => setLeaving(false)}>
+          {led && alive && <p className={warn}>{permit.name} から {agoText(seen)}に連絡がありました。まだ動いているなら、やめられません。</p>}
+          {led && <Checked name={permit.name} checked={sure} onChange={setSure} />}
+        </ConfirmDialog>
       )}
     </div>
   );
@@ -338,13 +345,13 @@ function Leading({ data, act }: { data: StandbyOverview; act: Act }) {
             <AttentionMark label={`${reverse.name} の許可を待っています`} />
             <p className="font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${reverse.code}`}>{reverse.code}</p>
             <p className={settingsHintClass}>{reverse.name} の AONEXIS で「設定 › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。許可されるまで、何も変わりません。</p>
+            {reverse.message && <p role="alert" className="break-words text-sm text-red-600 dark:text-red-400" data-testid="standby-reverse-stuck">{reverse.message}。この画面を開いている間、続きを確かめ直します。{reverse.name} でもう許可されていれば、「やめる」を押しても向きを替え終えます。</p>}
             <button type="button" className={plain} disabled={act.isPending} onClick={() => act.mutate({ run: cancelReverse, done: "頼みを取り下げました" })}>やめる</button>
           </>
         ) : (
           <>
             <p className={settingsHintClass}>{name} を、この機械の新しい控えにします。{name} の画面で許可すると、ここから {name} へ写し始めます。</p>
             {reverse?.state === "refused" && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{reverse.name} で断られたか、10 分たって消えました。何も変わっていません。もう一度頼めます。</p>}
-            {reverse?.state === "failed" && <p role="alert" className="break-words text-sm text-red-600 dark:text-red-400">{reverse.message || "向きを変えられませんでした"}。何も変わっていません。</p>}
             {reverse?.state === "withdrawing" && <p role="status" className="text-sm">{reverse.name} に届いたら、前の頼みを取り下げます。</p>}
             {usable.length > 0 ? (
               <div className="flex flex-wrap items-center gap-2">
