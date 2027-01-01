@@ -209,15 +209,15 @@ async def tailscale_peers() -> tuple[list[dict], str]:
 
 async def tailnet_twin(address: str) -> str:
     """LAN の住所 address の機械の、Tailscale の住所（分からない・2 つ以上あって決められないなら空）。どの機械かは、Tailscale が直に話している住所で決める。
-    休んでいる相手の住所は出ないので、そのときだけ 1 回ずつ呼びかけてから見直す。"""
-    for again in (False, True):
-        peers, _ = await tailscale_peers()
-        if twins := [peer["ip"] for peer in peers if peer["direct"] == address]:
-            return twins[0] if len(twins) == 1 else ""          # 中の仮想の機械も、外からは同じ住所に見える
-        if again or not (quiet := [peer["ip"] for peer in peers if not peer["direct"]][:16]):
+    休んでいる相手の住所は出ないので、いれば 1 回ずつ呼びかけてから決める（中の仮想の機械も、外からは同じ住所に見える。片方が休んでいる間に、もう片方へ決めない）。"""
+    peers, _ = await tailscale_peers()
+    if quiet := [peer["ip"] for peer in peers if not peer["direct"]]:
+        if len(quiet) > 32:
             return ""
         await asyncio.gather(*(tailscale("ping", "--c=3", "--timeout=1s", ip) for ip in quiet))
-    return ""
+        peers, _ = await tailscale_peers()
+    twins = [peer["ip"] for peer in peers if peer["direct"] == address]
+    return twins[0] if len(twins) == 1 else ""
 
 
 async def _info(host: str, port: int, label: str) -> dict | None:
@@ -557,6 +557,7 @@ def learn(node_id: str, raw: Any, base_url: str = "") -> None:
             return
         if not seen["sure"]:
             if moved and power["wake"] == "wol" and "mac_address" not in nodes.by_hand(node) and power["mac_address"] not in told:
+                node["wake_kept"] = {key: power[key] for key in ("mac_address", "auto_wake", "can_suspend", "idle_action")}
                 node["power"] = {**power, "wake": "none", "mac_address": "", "broadcast": "", "auto_wake": False, "can_suspend": False, "idle_action": "none"}
                 node["wake_auto"] = {"wake": "none"}              # 宛先の先が、起こせない別の機械になった。前の機械へ合図を送らない
             return
@@ -568,6 +569,9 @@ def learn(node_id: str, raw: Any, base_url: str = "") -> None:
         auto = dict(node["wake_auto"])
         if power["wake"] == "none" and "wake" not in nodes.by_hand(node):
             power["wake"] = auto["wake"] = "wol"
+            kept = node.pop("wake_kept", None) or {}
+            if kept.pop("mac_address", "") == seen["mac"]:        # 有線を外していただけの、同じ機械だった
+                power.update(kept)
             if paired:
                 node["pair_auto"] = {**paired, "wake": "wol", "wake_interface": seen["interface"], "wake_reason": "", "wake_reason_text": "",
                                      "fields": list(dict.fromkeys([*(paired.get("fields") or []), *WAKE_FIELDS]))}

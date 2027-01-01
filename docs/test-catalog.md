@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 622 ファイル、7845 テスト（目的の未記入 7 ファイル）
+- backend: 622 ファイル、7850 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
@@ -6319,6 +6319,9 @@
 - `test_a_lost_cable_keeps_the_wired_address` — ケーブルが抜けて Wi-Fi だけになった・起きた直後で有線の口が 1 つも使えない知らせでは、空きの口や Wi-Fi の MAC へ移らない。
 - `test_the_reported_port_is_the_one_with_a_cable_not_the_one_with_an_address` — 起きた直後（まだ住所が無い）と、ブリッジの下（住所はブリッジが持つ）でも、ケーブルのある口を知らせる。
 - `test_an_address_typed_on_the_version_before_stays` — 前の版は印を知らない。上げる前・戻している間に打ち直した値も、上げた後に消えない。
+- `test_an_emptied_field_goes_back_to_automatic` — 手で打った値が、機械の知らせと同じでも、空にして保存すれば自動へ戻り、その後の知らせに付いていく。
+- `test_settings_come_back_with_the_same_wired_port` — USB の有線を外して Wi-Fi の住所へ替えると起こせなくなるが、挿し直せば「自動で起こす」「使わないとき」も戻る。別の機械の口なら戻さない。
+- `test_linking_the_same_machine_again_over_wifi_keeps_how_it_wakes` — つなぎ直し（同じ機械と分かっている）では、宛先が替わっても起こし方を消さない。
 - `test_a_late_answer_from_the_machine_before_is_not_used`
 - `test_a_wifi_only_machine_behind_the_new_address` — 宛先を替えた先が Wi-Fi だけの別の機械なら、前の機械の MAC へ合図を送らない。同じ機械なら（空きの有線の口に同じ MAC がある）、値は残す。
 - `test_useless_reports_change_nothing`
@@ -6497,6 +6500,8 @@
 - `test_a_hub_saved_with_the_lan_address_recovers_by_itself` — LAN の住所で保存済みの物（前の版・Linux から写した設定）も、電源ボタンを押すときに別の道でつながる。元の道が戻れば、そちらも使える。
 - `test_the_button_is_not_pressed_twice_over_two_routes` — つながった後の失敗（書いている途中で切れた・返事が来ない）では、もう一方の道へ送り直さない。
 - `test_the_key_goes_only_to_the_same_machine` — どの機械か決められなければ、鍵をほかの住所へ送らず、分かる理由を返す。
+- `test_a_change_made_while_talking_to_the_hub_stays` — 道が切り替わる途中で、切った・鍵を入れ直したら、古い設定へ戻さない。
+- `test_a_second_machine_at_rest_behind_the_same_address_is_noticed` — 同じ住所に見える 2 台のうち、片方が休んでいる間も、もう片方へ鍵を送らない。呼びかけて、住所が分かってから決める。
 - `test_a_resting_machine_is_called_once_before_giving_up` — 休んでいる相手の LAN の住所は、status に出ない。本物の命令の形（ping は --json を受けない）の偽物で通す。
 
 ### backend/tests/test_noesis_docs_sync.py
@@ -13129,7 +13134,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 893・試験 8652・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 893・試験 8657・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 464 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

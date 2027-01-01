@@ -166,6 +166,13 @@ def _save(cfg: dict, routes: list[dict], **more: Any) -> None:
     nodes.put_raw_setting(SETTING, {**cfg, **more, "base_url": routes[0]["url"], "routes": routes})
 
 
+def _keep(cfg: dict, routes: list[dict], **more: Any) -> None:
+    """ハブと話した後の保存。話している間に、切った・鍵を入れ直した・つなぎ先を替えたなら、そちらを残す（cfg は話す前の設定）。"""
+    now = _stored()
+    if (now.get("key"), now.get("base_url")) == (cfg.get("key"), cfg.get("base_url")):
+        _save(now, routes, **more)
+
+
 async def _own_address(root: str) -> list[str]:
     """利用者が入れた宛先が、いまオンラインの、自分の Tailscale の相手の住所ならその住所（設定に書かなくても出てよい）。"""
     from app.models_mgmt import node_pair
@@ -205,7 +212,7 @@ async def refresh() -> dict:
     if not configured():
         raise HubError("家のハブがつながっていません", code="not_configured", status=422)
     answer, routes = await _reach(_routes(cfg), _key(cfg), "GET", "/api/devices")
-    _save(cfg, routes, devices=normalize_devices(answer), checked_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
+    _keep(cfg, routes, devices=normalize_devices(answer), checked_at=time.strftime("%Y-%m-%dT%H:%M:%S"))
     return view()
 
 
@@ -228,7 +235,7 @@ async def press_power(device_id: str) -> bool:
             raise
         return False
     if routes != _routes(cfg):
-        _save(cfg, routes)                   # 次からは、つながった道を先に使う
+        _keep(cfg, routes)                   # 次からは、つながった道を先に使う
     return True
 
 

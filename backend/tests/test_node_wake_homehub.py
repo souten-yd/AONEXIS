@@ -675,6 +675,44 @@ def test_the_key_goes_only_to_the_same_machine(far, peers):
     assert far.sent == [LAN]
 
 
+@pytest.mark.parametrize("use", [lambda: homehub.press_power("SteamMachine"), homehub.refresh], ids=["電源ボタン", "確かめる"])
+def test_a_change_made_while_talking_to_the_hub_stays(far, monkeypatch, use):
+    """道が切り替わる途中で、切った・鍵を入れ直したら、古い設定へ戻さない。"""
+    other, real = KEY[:-1] + ("1" if KEY[-1] != "1" else "2"), homehub._request
+    for during in ("切った", "入れ直した"):
+        far.closed.clear()
+        asyncio.run(homehub.connect(LAN, KEY))
+        far.closed.add("192.168.1.57")
+
+        async def talk(*args, **kw):
+            answer = await real(*args, **kw)
+            monkeypatch.setattr(homehub, "_request", real)
+            homehub.disconnect()
+            if during == "入れ直した":
+                await homehub.connect(TAIL, other)
+            return answer
+
+        monkeypatch.setattr(homehub, "_request", talk)
+        asyncio.run(use())
+        assert homehub.configured() is (during == "入れ直した")
+        assert during == "切った" or homehub._key(homehub._stored()) == other
+
+
+def test_a_second_machine_at_rest_behind_the_same_address_is_noticed(monkeypatch):
+    """同じ住所に見える 2 台のうち、片方が休んでいる間も、もう片方へ鍵を送らない。呼びかけて、住所が分かってから決める。"""
+    from app.models_mgmt import node_pair
+
+    called: list[str] = []
+
+    async def tailscale(*args):
+        called.extend(args[-1:] if args[0] == "ping" else [])
+        return {"Peer": {ip: {"Online": True, "HostName": ip, "TailscaleIPs": [ip], "CurAddr": "192.168.1.57:41641" if ip in {"100.64.0.66", *called} else ""}
+                         for ip in ("100.64.0.66", "100.64.0.7")}}, "ok"
+
+    monkeypatch.setattr(node_pair, "tailscale", tailscale)
+    assert asyncio.run(node_pair.tailnet_twin("192.168.1.57")) == "" and called == ["100.64.0.7"]
+
+
 def test_a_resting_machine_is_called_once_before_giving_up(monkeypatch, tmp_path):
     """休んでいる相手の LAN の住所は、status に出ない。本物の命令の形（ping は --json を受けない）の偽物で通す。"""
     from app.models_mgmt import node_pair

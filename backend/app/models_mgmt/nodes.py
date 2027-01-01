@@ -384,8 +384,8 @@ def by_hand(node: dict) -> set[str]:
     return hand | {"wake"} if chosen else hand
 
 
-def _after_hand(node: dict, patch: Any, before: dict) -> None:
-    """人の保存の後の wake_auto。起こし方を送ってきたら、人が決めた物。空にした・知らせてきた値を選んだ欄は、自動へ戻る。"""
+def _after_hand(node: dict, patch: Any, before: dict, emptied: set[str]) -> None:
+    """人の保存の後の wake_auto。起こし方を送ってきたら、人が決めた物。空にした（emptied。patch では知らせの値で埋めてある）・知らせてきた値を選んだ欄は、自動へ戻る。"""
     sent, seen, power = patch if isinstance(patch, dict) else {}, node.get("wake_seen") or {}, node["power"]
     if not {"wake", "mac_address", "broadcast"} & set(sent):
         return
@@ -393,9 +393,9 @@ def _after_hand(node: dict, patch: Any, before: dict) -> None:
     if "wake" in sent:
         auto.pop("wake", None)
     for key, name in (("mac_address", "mac"), ("broadcast", "broadcast")):
-        if key in sent and (not sent[key] or power[key] != (before.get(key) or "")):
+        if key in emptied or (key in sent and power[key] != (before.get(key) or "")):
             auto.pop(key, None)
-            if not sent[key] or power[key] == seen.get(name):
+            if key in emptied or power[key] == seen.get(name):
                 auto[key] = power[key]
     node["wake_auto"] = auto
 
@@ -555,7 +555,8 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
                     raise NodeError("同じ URL のノードが登録されています")
                 node["base_url"], node["models"], demote = url, [], True
                 node.pop("model_facts", None)
-                if node.pop("wake_seen", None):
+                same_machine = bool(patch.get("instance")) and patch["instance"] == node.get("instance")       # つなぎ直し（link/join.py）
+                if node.pop("wake_seen", None) and not same_machine:
                     node["wake_moved"] = True             # 別の機械かもしれない。次の知らせで確かめる（node_pair.learn）
                 node["linked"] = []                       # 前の宛先への許しは、持ち越さない
                 changed.append("base_url")
@@ -587,7 +588,7 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
         if patch.get("power") is not None:
             before, sent = node.get("power") or {}, _fill_address(node, patch["power"])
             node["power"] = normalize_power(sent, before)
-            _after_hand(node, sent, before)
+            _after_hand(node, sent, before, {key for key, value in patch["power"].items() if not value} if isinstance(patch["power"], dict) else set())
             changed.append("power")
         if patch.get("enabled") is not None:
             node["enabled"] = bool(patch["enabled"])

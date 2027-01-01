@@ -201,6 +201,41 @@ def test_an_address_typed_on_the_version_before_stays(machine):
     assert address(pc)[1] == "aa:bb:cc:dd:ee:98"
 
 
+def test_an_emptied_field_goes_back_to_automatic(machine):
+    """手で打った値が、機械の知らせと同じでも、空にして保存すれば自動へ戻り、その後の知らせに付いていく。"""
+    pc = machine({"wake": "wol", "mac_address": MAC, "broadcast": CAST})
+    node_pair.learn(pc, report())
+    assert {"mac_address", "broadcast"} <= nodes.by_hand(nodes.get(pc))
+    nodes.update(pc, {"power": {"mac_address": "", "broadcast": ""}})
+    assert address(pc) == ("wol", MAC, CAST)
+    node_pair.learn(pc, report(OTHER))
+    assert address(pc) == ("wol", OTHER, CAST)
+
+
+@pytest.mark.parametrize("back", [MAC, OTHER], ids=["同じ機械", "別の機械"])
+def test_settings_come_back_with_the_same_wired_port(machine, back):
+    """USB の有線を外して Wi-Fi の住所へ替えると起こせなくなるが、挿し直せば「自動で起こす」「使わないとき」も戻る。別の機械の口なら戻さない。"""
+    pc = learned(machine)
+    nodes.amend(pc, lambda node: node["power"].update(auto_wake=True, can_suspend=True, idle_action="suspend"))
+    nodes.update(pc, {"base_url": "http://127.0.0.1:59233/v1", "trust": "home_lan", "trust_ack": True})
+    node_pair.learn(pc, report("aa:bb:cc:dd:ee:44", issue="wifi_only", wired=False, name="wlan0"))
+    power = nodes.get(pc)["power"]
+    assert (power["wake"], power["auto_wake"], power["idle_action"]) == ("none", False, "none")
+    node_pair.learn(pc, report(back))
+    power = nodes.get(pc)["power"]
+    assert (power["wake"], power["mac_address"]) == ("wol", back)
+    assert (power["auto_wake"], power["can_suspend"], power["idle_action"]) == ((True, True, "suspend") if back == MAC else (False, False, "none"))
+
+
+def test_linking_the_same_machine_again_over_wifi_keeps_how_it_wakes(machine):
+    """つなぎ直し（同じ機械と分かっている）では、宛先が替わっても起こし方を消さない。"""
+    pc = learned(machine)
+    nodes.amend(pc, lambda node: node.update(instance="same"))
+    nodes.update(pc, {"base_url": "http://127.0.0.1:59233/v1", "trust": "home_lan", "trust_ack": True, "linked": [], "instance": "same"})
+    node_pair.learn(pc, report("aa:bb:cc:dd:ee:44", issue="wifi_only", wired=False, name="wlan0"))
+    assert address(pc) == ("wol", MAC, CAST)
+
+
 def test_a_late_answer_from_the_machine_before_is_not_used(machine):
     pc = learned(machine)
     asked = nodes.get(pc)["base_url"]
