@@ -102,7 +102,7 @@ class FakeAgent:
 
 
 @pytest.fixture(autouse=True)
-def _contract_day(monkeypatch):
+def _contract_day(monkeypatch, no_node_rounds):
     """見本の知らせ（node_agent_contract.json）は 2026-12-19 の日時。recent_alerts は 24 時間以内だけを見るので、
     試験の時計を見本の日に固定する（日が過ぎると落ちる試験にしない）。"""
     import time as _time
@@ -451,7 +451,7 @@ def test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_m
     rounds = []
 
     async def broken():
-        rounds.append(1)
+        rounds.append(threading.current_thread() is threading.main_thread())        # 裏で動いているアプリの見回りは数えない
         raise RuntimeError("壊れた設定")
 
     monkeypatch.setattr(node_ops, "idle_tick", broken)
@@ -463,7 +463,7 @@ def test_the_health_loop_always_rests_and_unknown_saved_values_do_not_stop_the_m
         task.cancel()
 
     run(watch())
-    assert 1 <= len(rounds) <= 4
+    assert 1 <= sum(rounds) <= 4
 
 
 @pytest.fixture()
