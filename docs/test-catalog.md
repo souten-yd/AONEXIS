@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 618 ファイル、7694 テスト（目的の未記入 7 ファイル）
-- E2E: 268 spec、787 テスト
+- backend: 619 ファイル、7701 テスト（目的の未記入 7 ファイル）
+- E2E: 269 spec、790 テスト
 
 ## backend（backend/tests）
 
@@ -150,7 +150,7 @@
 - `test_health_follows_the_lender_without_alarms` — 目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
 - `test_polling_does_not_count_as_use` — 目的: 様子の確認は、寝ている機械を起こさず、起きている機械を「使っている」と数えないこと（使わなければ自動で眠れる）。
 - `test_a_borrowed_addon_is_not_lent_on` — 目的: 借りている Add-on を、この機械からさらに貸さないこと（又貸しになり、持ち主の許可を越える）。
-- `test_screens_point_to_the_machine` — 目的: 借り物の画面・機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。案内には機械の名前と様子が出ること。
+- `test_screens_point_to_the_machine` — 目的: 借り物の機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。画面は、相手が画面を出せる版でなければ理由を返し、様子の口に機械の名前と様子が出ること。
 - `test_borrow_api_needs_settings_permission_and_is_audited` — 目的: 借りる設定は settings.manage だけが変えられ、監査に残り、秘密の値は出ないこと。
 - `test_this_machines_addon_is_untouched` — 目的: 借りていない Add-on は、今までどおりこの機械の runtime へ頼み、貸す側へは何も送らないこと。
 
@@ -533,6 +533,18 @@
 - `test_host_bytes_without_host_in_preferred_devices_is_refused`
 - `test_a_request_without_host_bytes_still_works`
 - `test_lease_inspection_retains_owner_scope_and_terminal_states`
+
+### backend/tests/test_addon_screen.py
+
+目的: 借りている Add-on の画面を、手元のログインだけで、手元の /addon-frame/<Add-on>/… に出す（docs/one-desk.md「借りた Add-on の画面」）。 目的: 動かしている機械にログインしなくても、手元の枠に本物の画面が出て、選んだ手元のファイルが相手の Add-on に届き、書き出しが手元の選んだフォルダへ届くこと。 手元の cookie・鍵が相手へ渡らず、相手の答え（Set-Cookie・CSP・転送）が手元の画面と API を動かせず、管理者でない人・貸していない Add-on・取り消した後には出ないこと。 評価: このアプリを本物の HTTP（127.0.0.1 の uvicorn）で立て、自分自身を「相手」に登録する（tests/test_desk.py と同じ土台）。Add-on の本体だけを差し替え、 手元の口 → 通信（remote.Link）→ 相手の口（desk）→ 相手の画面の中継 → Add-on を、差し替えずに通す。1 つのプロセスが手元と相手を兼ねるので、 「手元では借り物・相手では自分の物」の見分けだけを差し替える（その見分け自体は test_borrowed_screens_are_not_lent_again で見る）。2 台と本物の代理・ブラウザでの確かめは別に行う。 対象: feature:one-desk, feature:addons, file:backend/app/addons/screen.py, file:backend/app/addons/desk_grants.py, file:backend/app/addons/proxy.py, file:backend/app/addons/at.py, file:backend/app/addons/desk.py, file:backend/app/addons/borrow_api.py, api:POST /api/v1/addon-borrow/addons/{addon_id}/grants, api:GET /api/v1/addon-borrow/addons/{addon_id}, api:POST /api/v1/llm/v1/lend/desk/grants, api:GET /api/v1/llm/v1/lend/desk/grants/{box}, api:GET /api/v1/llm/v1/lend/desk/grants/{box}/files/{file_id}, api:DELETE /api/v1/llm/v1/lend/desk/grants/{box} 根拠: 2027-01-01 利用者「推論 PC で実行するアドオンは、推論 PC にログイン操作をさせることなくシームレスに操作できるようにして」。 同じ観点の試験は無い（test_addon_proxy はこの機械の Add-on の画面、test_desk は相手の画面の API、test_addon_borrowing は借りた Add-on の実行）。
+
+- `test_borrowed_screen_opens_with_the_hand_login_only` — 目的: 手元のログインだけで、借りた Add-on の本物の画面が手元の入口に出て、手元の資格情報が相手へ渡らず、相手の Set-Cookie が手元に付かないこと。
+- `test_bodies_over_one_request_go_by_the_held_upload` — 目的: 相手へ 1 回で送れる大きさ（8 MiB）を超える本文も、画面の上限（16 MiB）までは届き、預かった物が残らないこと。
+- `test_only_admins_and_only_lent_addons` — 目的: 借りた画面を手元で開けるのは管理者だけで、相手が貸すのをやめた Add-on・desk を取り消した後には出ないこと。
+- `test_borrowed_screens_are_not_lent_again` — 目的: 借りている Add-on の画面を、さらに別の機械へは出さないこと（又貸しをしない）。この機械で開くときは、動かしている機械の名前が返ること。
+- `test_a_taken_over_lender_cannot_leave_the_sandbox` — 目的: 相手が乗っ取られても、借りた画面の答えが手元の生まれで動かず、手元の API・ほかの Add-on の画面・外へ飛ばせないこと。
+- `test_picked_files_reach_the_addon_and_exports_come_home` — 目的: 借りた画面で選んだ手元のファイルを相手の Add-on が読め、Add-on の書き出しが手元の選んだフォルダへ届き、同じ名前を上書きせず、相手に残らないこと。
+- `test_boxes_belong_to_one_borrower_and_go_with_the_permission` — 目的: 相手の側の箱（渡した資料・書き出し先）が、その借り手と貸した Add-on にだけ作られ、許可の取り消しで消え、取りに来ない物が残り続けないこと。
 
 ### backend/tests/test_addon_staged.py
 
@@ -10808,11 +10820,19 @@
 
 ### frontend/e2e/addon-borrow.spec.ts
 
-目的: 目的: 「仕事の配り方」から開く「ほかの機械を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 相手のどの画面で許可するかが番号と一緒に出て、取り消された・期限が切れたときは、理由と頼み直すボタンが同じ面に出ること。 借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, route:/settings/placement, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
+目的: 目的: 「仕事の配り方」から開く「ほかの機械を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。 相手のどの画面で許可するかが番号と一緒に出て、取り消された・期限が切れたときは、理由と頼み直すボタンが同じ面に出ること。 借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。（借り物の画面そのものは addon-borrowed-screen.spec.ts） 評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。 対象: route:/settings/extensions, route:/settings/placement, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx 根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
 
 - 頼む → 番号 → 許可 → 使う → 機械を変える・やめる
 - 取り消された・期限が切れたときは、理由と頼み直すボタンが同じ面にあり、頼み直すと番号が出る
-- 借り物の画面は案内になり、起こす・その機械で開くができる
+
+### frontend/e2e/addon-borrowed-screen.spec.ts
+
+目的: 目的: ほかの機械で動いている（借りている）Add-on の画面が、手元のログインだけで、手元の枠の中にそのまま出ること。 出せない間（寝ている・許可が無い・版が違う・管理者でない）は、理由と次の一手が 1 枚で出て、開いただけでは機械を起こさず、つながったらひとりでに画面へ替わること。 画面の中から選ぶファイルは、手元の物（選ぶと相手へ渡す）と相手の物（機械の名前つき）のどちらも選べ、仕事とプロジェクトは動かしている機械の物を見ること。 評価: API と枠の中身を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 390px で横にはみ出さない。 CONTROL_DECK_E2E_REAL_SCREEN（lend-test/screen.py hold が書く控え）があれば、本物の 2 台（手元と貸す側）と見本の Add-on で、同じ操作を差し替え無しで確かめる。 対象: route:/x/:addonId/:viewId, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/features/addons/EmbeddedAddonView.tsx, file:frontend/src/pages/AddonHost.tsx, file:frontend/src/api/addonBorrow.ts, file:frontend/src/api/machine.ts 根拠: 2027-01-01 利用者「推論 PC で実行するアドオンは、推論 PC にログイン操作をさせることなくシームレスに操作できるようにして」。約束は docs/one-desk.md「借りた Add-on の画面」 */
+
+- つながっていれば、手元の枠に画面が出て、手元と相手のファイルを選べる
+- 寝ている機械は、開いただけでは起こさない。起こすと、ひとりでに画面へ替わる
+- 出せない理由（許可が無い・版が違う・管理者でない）を、それぞれの文で出す
+- 本物の 2 台: 手元のログインだけで、借りた画面が動く
 
 ### frontend/e2e/addon-fullscreen.spec.ts
 
@@ -12923,8 +12943,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 886・試験 8481・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 431 件
+- 試験ファイル 888・試験 8491・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 440 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12971,7 +12991,7 @@
   - `backend/tests/test_addon_borrowing.py`: `remote.health・health.recheck。根拠: 約束の「健康」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote.health・remote_run.invoke（nodes.state().last_used）。根拠: タスク「起きている機械を眠らせない」を避ける。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `addons/lending.py の _session・_chosen・overview。根拠: リーダーの指示「借りた Add-on は、貸せる一覧と GET /lend/addons から外す」。`（ファイルが無い）
-  - `backend/tests/test_addon_borrowing.py`: `addons/proxy.py・device_sessions.py・remote.where。根拠: タスク 5・6。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `addons/proxy.py・screen.py・device_sessions.py・remote.where。根拠: タスク 5・6 と docs/one-desk.md「借りた Add-on の画面」（出せる相手との通しは test_addon_screen.py）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `addons/borrow_api.py。根拠: AGENTS.md「API ごとに認証と権限」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `execution.invoke・schema・fetch_asset。根拠: タスク「この機械の Add-on の動きが今までと同じ」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 約束の「相手が 200 で頭から返したら書き直す」。`（ファイルが無い）
@@ -12979,6 +12999,14 @@
   - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_addon_lending.py`: `lending._own_assets。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/proxy.py・screen.py・at.py・desk.py。根拠: 利用者「推論 PC にログイン操作をさせることなく」。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/screen.py の _body・desk.py の _held。根拠: docs/one-desk.md「1 回の本文は 8 MiB」と Add-on の画面の 16 MiB。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/screen.py・desk.py の need_lent・at._trouble。根拠: docs/one-desk.md「手元で使えるのは管理者だけ」。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/proxy.py の _authorized_runtime。根拠: docs/addon-lending.md（借りた物は貸せない）。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/at.py の _shown・_policy・_moved。根拠: docs/one-desk.md「相手の答えは信じない」。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/screen.py の pass_grant・_deliver`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/desk_grants.py。根拠: 利用者の指示「Mac のファイルを選んで渡せる」「書き出しが Mac に届く」。`（ファイルが無い）
+  - `backend/tests/test_addon_screen.py`: `addons/desk_grants.py。根拠: docs/one-desk.md「許可を取り消すと、相手は預かった物を捨てる」。`（ファイルが無い）
   - `backend/tests/test_addon_tool_cli.py`: `tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。`（ファイルが無い）
   - `backend/tests/test_aonexis_name.py`: `画面の題名・PWA の名前・設定の既定値、本番の自動更新の取得元と Release の名前、画面と API の合言葉。`（ファイルが無い）
   - `backend/tests/test_api_rate_limit.py`: `rate_limit.SlidingWindowRateLimiter の allows・record・reset。根拠: 同じ物が 2 つのファイルにあり、片方だけ直る恐れがあった。`（ファイルが無い）
@@ -13329,6 +13357,7 @@
   - `backend/tests/test_work_run.py`: `_here・UNABLE。根拠: 約束の「守る資料が入ったプロジェクトは…部品の配布元へも通信しない」。`（ファイルが無い）
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/extensions`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-borrow.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
+  - `frontend/e2e/addon-borrowed-screen.spec.ts`: `route:/x/:addonId/:viewId`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/addon-inbox.spec.ts`: `route:/files`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/assistant-anywhere.spec.ts`: `route:/settings/placement`（route の一覧に無い（消えた・改名した））
   - `frontend/e2e/commander-far-consoles.spec.ts`: `route:/commander`（route の一覧に無い（消えた・改名した））
@@ -13362,7 +13391,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 38 | 36 |
+| `addons` | 39 | 36 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
@@ -13384,7 +13413,7 @@
 | `models` | 24 | 152 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
-| `one-desk` | 7 | 0 |
+| `one-desk` | 8 | 0 |
 | `opencode` | 4 | 40 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |

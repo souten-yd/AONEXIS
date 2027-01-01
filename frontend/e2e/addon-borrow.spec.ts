@@ -3,7 +3,7 @@ import { establishSession, hasSession } from "./support/session";
 
 /** 目的: 「仕事の配り方」から開く「ほかの機械を使う」で、機械を選ぶ → 番号を見くらべる → 許可されたら選んで使う、までを迷わず進めること。
  *        相手のどの画面で許可するかが番号と一緒に出て、取り消された・期限が切れたときは、理由と頼み直すボタンが同じ面に出ること。
- *        借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。借り物の画面を開くと、起こす・その機械で開くの案内が出ること。
+ *        借り物には機械の名前と様子が出て、動かす機械を変える所（仕事の配り方）へ行けること。この機械に無い物は、使うのをやめられること。（借り物の画面そのものは addon-borrowed-screen.spec.ts）
  *  評価: API を page.route で差し替えた状態を実画面で見る（本物の機械へは何も送らない）。1280px と 320px で横にはみ出さない。
  *  対象: route:/settings/extensions, route:/settings/placement, file:frontend/src/features/addons/BorrowedAddons.tsx, file:frontend/src/pages/AddonHost.tsx
  *  根拠: 2026-12-27 利用者「推論 PC の Add-on を司令塔から使いたい」。約束は docs/addon-lending.md */
@@ -110,24 +110,6 @@ for (const width of [1280, 320]) {
       await sheet.getByRole("button", { name: "もう一度頼む" }).click();
       await expect(sheet.getByText("123456")).toBeVisible();
       expect(state.asked).toBe(1);
-      await noOverflow(page);
-    });
-
-    test("借り物の画面は案内になり、起こす・その機械で開くができる", async ({ page }, info) => {
-      const state = await fake(page);
-      state.machine = { ...state.machine, status: "asleep", permission: "approved" };
-      await page.goto("/x/media-forge/workspace");
-      const guide = page.getByTestId("borrowed-guide");
-      await expect(guide).toContainText("推論 PC の画面で開きます");
-      await expect(guide).toContainText("寝ている");
-      await expect(guide.getByRole("link")).toHaveCount(0);                                          // 住所が分からなければ出さない
-      await expect(page.locator("iframe")).toHaveCount(0);
-      await guide.getByRole("button", { name: "起こす" }).click();
-      await expect(guide).toContainText("起こしています");
-      expect(state.wakes).toBe(1);
-      state.screen = "https://192.168.1.20:8443/x/media-forge";
-      await expect(guide.getByRole("link", { name: "推論 PC で開く" })).toHaveAttribute("href", "https://192.168.1.20:8443/x/media-forge/workspace", { timeout: 10_000 });
-      await page.screenshot({ path: info.outputPath("guide.png") });
       await noOverflow(page);
     });
   });

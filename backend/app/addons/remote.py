@@ -548,9 +548,10 @@ async def catalog(node: dict, *, fresh: bool = False) -> dict[str, dict[str, Any
                 except (RemoteError, registry.AddonRegistryError) as exc:
                     logger.warning("借りている Add-on の manifest を読み直せません id=%s: %s", addon_id, exc)
         _catalogs[node["id"]] = (time.monotonic(), offered)
-    from app.addons import remote_run
+    from app.addons import remote_run, screen
 
     remote_run.resume_waiting(node)
+    screen.resume(node)
     return offered
 
 

@@ -123,7 +123,7 @@ out["left"] = [route.path for route in app.router.routes if isinstance(route, pa
 """)
     assert (out["first"], out["again"], out["lab"], out["other"]) == (200, 200, 200, 404)
     assert out["chat"] == ["app.workflows.chat_persist"] and out["loops"] == ["only_active"]
-    assert out["view"] in (403, 404) and out["left"] == ["/commander", "/workflows", parts.TOOLS]
+    assert out["view"] in (403, 404) and out["left"] == ["/addon-frame", "/commander", "/workflows", parts.TOOLS]       # Add-on の画面の中継も、借りた機械が画面を出すまで読み込まない
     assert out["log"].count("/api/v1/chat を読み込みました") == 1
 
 

@@ -1374,20 +1374,21 @@ def test_a_borrowed_addon_is_not_lent_on(world):
 # ---- 画面と口 ----
 
 def test_screens_point_to_the_machine(world):
-    """目的: 借り物の画面・機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。案内には機械の名前と様子が出ること。
-    評価: 画面の中継は 409。機器の組み合わせは RelayElsewhere。案内の住所は、AONEXIS をじかに登録したときだけ作る。
-    対象: addons/proxy.py・device_sessions.py・remote.where。根拠: タスク 5・6。"""
+    """目的: 借り物の機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。画面は、相手が画面を出せる版でなければ理由を返し、様子の口に機械の名前と様子が出ること。
+    評価: 古い版の相手（desk を知らない）には、画面の中継が 409（版が違う）で、様子は old_version。機器の組み合わせは RelayElsewhere。予備の道の住所は、AONEXIS をじかに登録したときだけ作る。
+    対象: addons/proxy.py・screen.py・device_sessions.py・remote.where。根拠: タスク 5・6 と docs/one-desk.md「借りた Add-on の画面」（出せる相手との通しは test_addon_screen.py）。"""
     from app.addon_runtime import device_sessions
     from app.addons import remote
     from app.models_mgmt import nodes
 
     world.borrow()
     page = world.client.get("/addon-frame/media-forge/")
-    assert page.status_code == 409 and page.json()["detail"] == "推論 PC の画面で開きます"
+    assert page.status_code == 409 and page.json()["detail"]["code"] == "desk_version"
     with pytest.raises(PermissionError, match="推論 PC の画面で開きます"):
         device_sessions._resolve_relay("media-forge", "mic", set())
     guide = world.client.get("/api/v1/addon-borrow/addons/media-forge").json()
-    assert guide == {"machine": "pc", "name": "推論 PC", "status": "up", "can_wake": False, "screen_url": ""}
+    assert "版" in guide.pop("message")
+    assert guide == {"machine": "pc", "name": "推論 PC", "status": "up", "can_wake": False, "screen_url": "", "screen": "old_version", "delivered": []}
     nodes.state("pc").info = {"kind": "controldeck"}
     root = world.lender.url.removesuffix("/v1")
     assert world.client.get("/api/v1/addon-borrow/addons/media-forge").json()["screen_url"] == f"{root}/x/media-forge"
@@ -1396,7 +1397,8 @@ def test_screens_point_to_the_machine(world):
         assert remote.screen_url({**nodes.get("pc"), "base_url": base}, "media-forge") == f"{root}/x/media-forge", base
     nodes.state("pc").info = {"kind": "controldeck", "agent_version": "0.9.0"}
     assert world.client.get("/api/v1/addon-borrow/addons/media-forge").json()["screen_url"] == ""
-    assert world.client.get("/api/v1/addon-borrow/addons/other").json()["status"] == "here"
+    here = world.client.get("/api/v1/addon-borrow/addons/other").json()
+    assert here["status"] == "here" and here["screen"] == "missing"
 
 
 def test_borrow_api_needs_settings_permission_and_is_audited(world):
