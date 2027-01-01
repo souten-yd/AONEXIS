@@ -699,6 +699,13 @@ def report_failure(node: dict, error: str = "") -> None:
     logger.warning("推論ノード %s の失敗を記録しました（%d 回目）: %s", node["id"], st.fails, error[:120])
 
 
+def games(node: dict) -> bool | None:
+    """ゲームをする機械か（相手の AONEXIS が名乗る。まだ確かめていなければ None）。人が名指ししていない起こし方
+    （Add-on の印 addons/wants・重い仕事の裏起こし auto_spread）は、True の機械を起こさない。"""
+    value = node.get("games")
+    return None if value is None else bool(value)
+
+
 def report_busy(node: dict, reason: str = "gaming") -> None:
     """busy（ゲーム中）の応答・中断を受けた。健康確認の 30 秒を待たず、すぐ外す。戻すのは健康確認だけ。"""
     st = state(node["id"])

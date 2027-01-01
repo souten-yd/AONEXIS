@@ -24,7 +24,7 @@ import types
 import pytest
 from fastapi import HTTPException
 
-from app.models_mgmt import auto_spread, gateway, llm_admission, model_wait, node_router, node_wake, nodes, runtime_provider, usage_placement, vram_gate
+from app.models_mgmt import auto_spread, gateway, llm_admission, model_wait, node_only, node_router, node_wake, nodes, runtime_provider, usage_placement, vram_gate
 from app.placement import store
 from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture（登録と状態の片付け）
@@ -254,13 +254,14 @@ def test_a_protected_request_stays_in_hand(mac, peers, admin_client, monkeypatch
 # ---- (3) 起こす・待たずに答える ----
 
 def test_a_sleeping_machine_is_woken_and_a_failed_wake_is_answered_here(mac, peers, admin_client, monkeypatch):
-    """評価: 「寝ていたら自動で起こす」が入なら起こして推論 PC が答える。起きなければ、この機械で答える。背景の依頼では起こさず、この機械で答える。"""
+    """評価: 「寝ていたら自動で起こす」が入なら起こして推論 PC が答える。起きなければ、この機械で答える。背景の依頼では起こさず、代わりにもしない（次の回に回す）。"""
     peer = peers()
     _join(peer, power=AUTO_WAKE)
     port = peer.port
     _sleep(peer)
     calls = _waker(monkeypatch, None)
-    assert _stood(_send(admin_client, {**CHAT, "X-LLM-Priority": "background"})) == (HERE, "mac-main", "pc;down") and calls == []
+    quiet = _stood(_send(admin_client, {**CHAT, "X-LLM-Priority": "background"}))          # 背景の仕事は起こさず、代わりにもしない（次の回に回す）
+    assert quiet[0] == 503 and "次の回に回します" in quiet[1] and calls == []
     assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down") and calls == ["pc"]
     calls = _waker(monkeypatch, lambda: peers(port))
     assert _send(admin_client, CHAT).status_code == 200 and calls == ["pc"]
@@ -474,3 +475,209 @@ def test_the_setting_is_one_value_and_survives_other_changes(mac, admin_client):
     with SessionLocal() as db:      # 監査の記録を数える別の試験（test_placement）へ、この試験の行を残さない
         assert db.query(AuditLog).filter(AuditLog.action == "placement.change", AuditLog.resource_id == "llm").delete() == 2
         db.commit()
+
+
+# ---- 別の組の評価（2027-01-01）で見つかった穴 ----
+
+def test_old_screen_put_keeps_refuse(mac, admin_client):
+    """前の版の画面（unavailable を送らない）が「混んだら分けるか」を変えても、「断る」が「この機械で答える」に戻らないこと。"""
+    assert admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "auto", "unavailable": "refuse"}).status_code == 200
+    assert admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "one"}).status_code == 200
+    assert store.get("llm").unavailable == "refuse"
+
+
+def _slow_wake(monkeypatch, seconds=3.0):
+    state = {"waits": 0}
+
+    async def wake(node):
+        state["waits"] += 1
+        await asyncio.shield(asyncio.sleep(seconds))
+        return {"ok": False, "error": "起きません", "waited_s": seconds}
+
+    monkeypatch.setattr(node_wake, "wake", wake)
+    return state
+
+
+def test_one_press_is_enough_with_a_placement_chain(mac, peers, monkeypatch):
+    """用途の割り当て（会話 → 推論 PC、最後は自動）があるとき、「今すぐ答える」1 回で抜けること。"""
+    peer = peers()
+    _join(peer, power=AUTO_WAKE)
+    _sleep(peer)
+    usage_placement.set_chain("assistant", [{"node": "pc", "model": "pc-main", "when": []}], "auto")
+    state = _slow_wake(monkeypatch)
+
+    async def play():
+        node_router.expect_stand(True)
+        asyncio.get_running_loop().call_later(0.1, lambda: node_router.answer_here("pc"))
+        started = time.monotonic()
+        try:
+            await asyncio.wait_for(node_router.plan_with_wake("pc-main", "chat", False, usage="assistant"), 1.5)
+        except HTTPException:
+            return "left", time.monotonic() - started
+        except asyncio.TimeoutError:
+            return "still waiting", time.monotonic() - started
+        return "planned", time.monotonic() - started
+
+    try:
+        result = asyncio.run(play())
+    finally:
+        usage_placement.set_chain("assistant", [], "auto")
+    assert (result[0], state["waits"]) == ("left", 1), (result, state)
+
+
+def test_setting_error_409_is_not_answered_as_machine_down(mac, peers, admin_client):
+    """推論 PC は起きていて使える。設定の食い違い（この PC では動かさないモデル × 用途の割り当て「この PC」）の 409 を、「推論 PC が使えない」として替えないこと。"""
+    peer = peers()
+    _join(peer)
+    node_only.set_flag("pc-main", True)
+    usage_placement.set_chain("assistant", [], "local")
+    try:
+        assert nodes.is_available(nodes.get("pc"))
+        got = _stood(_send(admin_client, CHAT))
+    finally:
+        usage_placement.set_chain("assistant", [], "auto")
+        node_only.set_flag("pc-main", False)
+    assert got[0] == 409, got
+
+
+def test_background_named_request_stands_in(mac, peers, admin_client):
+    """背景の仕事（X-LLM-Priority: background）が推論 PC のモデルを名指しし、PC が寝ているとき: この機械のモデルを起こして答えるか（記録）。"""
+    peer = peers()
+    _join(peer, power=AUTO_WAKE)
+    _sleep(peer)
+    got = _stood(_send(admin_client, {"X-Control-Deck-Client": "noesis", "X-LLM-Priority": "background"}))
+    assert got[0] == 503 and "次の回に回します" in got[1] and not got[2], got
+
+
+def test_heavy_wake_ignores_game_machine_flag(mac, peers, monkeypatch):
+    """ゲームをする機械（node.games を名乗る）が眠っていて auto_wake が入のとき、重い仕事で裏から起こす候補に入るか（記録）。"""
+    monkeypatch.setattr(node_router, "_local_candidate", lambda model: node_router.Candidate(nodes.LOCAL_ID, None, True, 0, 0.0, False, 0.0, True))
+    peer = peers()
+    _join(peer, power=AUTO_WAKE, node_id="game", name="ゲーム PC")
+    _sleep(peer, "game")
+    nodes.remember("game", "games", True)
+    found = auto_spread._asleep({"model": "auto", "messages": []})  # noqa: SLF001
+    assert found is None, f"起こす候補: {found and found['id']}"
+
+
+def test_count_presses_with_a_placement_chain(mac, peers, monkeypatch):
+    """用途の割り当てがあるとき、抜けるまでに何回押す必要があるか（記録）。"""
+    peer = peers()
+    _join(peer, power=AUTO_WAKE)
+    _sleep(peer)
+    usage_placement.set_chain("assistant", [{"node": "pc", "model": "pc-main", "when": []}], "auto")
+    state = _slow_wake(monkeypatch, 5.0)
+    presses = []
+
+    async def play():
+        node_router.expect_stand(True)
+
+        async def press():
+            while True:
+                await asyncio.sleep(0.1)
+                if node_router.answer_here("pc"):
+                    presses.append(1)
+
+        presser = asyncio.create_task(press())
+        try:
+            with pytest.raises(HTTPException):
+                await asyncio.wait_for(node_router.plan_with_wake("pc-main", "chat", False, usage="assistant"), 4)
+        finally:
+            presser.cancel()
+
+    try:
+        asyncio.run(play())
+    finally:
+        usage_placement.set_chain("assistant", [], "auto")
+    assert (len(presses), state["waits"]) == (1, 1), (len(presses), state["waits"])
+
+
+def test_cut_midway_is_not_called_gaming(mac, peers, admin_client):
+    """返事の途中で切れた（report_busy "aborted"。使えるときだけの機械）直後の送り直し: 理由を「ゲーム中」と言わないこと。"""
+    _join(peers())
+    nodes.report_busy(nodes.get("pc"), "aborted")
+    got = _stood(_send(admin_client, CHAT))
+    assert got == (HERE, "mac-main", "pc;down"), (got, nodes.state("pc").busy_reason)
+
+
+def test_wait_line_while_this_machine_stands_in(mac, peers):
+    """起こせない推論 PC が落ちていて、この機械が代わりに答える間（読み込み・プリフィル）の待ちの行に「推論 PC を起こしています」と出ないこと。"""
+    from app.models_mgmt import model_wait
+
+    peer = peers()
+    _join(peer)                      # 起こす手段なし
+    _sleep(peer)
+
+    async def line():
+        usage_placement.assume("assistant")
+        return await model_wait.current(gateway.base_url(), "pc-main")
+
+    state = asyncio.run(line())
+    assert not (state and "起こしています" in state.get("detail", "")), state
+
+
+def test_one_press_releases_only_the_pressed_turn(mac, peers, monkeypatch):
+    """評価: 同じ機械を 2 つの会話が待っているとき、押した回（返事の id）の待ちだけが抜け、もう一方は待ち続ける。押した回の次の依頼（道具の往復）も待たない。"""
+    peer = peers()
+    _join(peer, power=AUTO_WAKE)
+    _sleep(peer)
+    state = _slow_wake(monkeypatch, 1.0)
+
+    async def one(turn):
+        node_router.expect_stand(True, turn)
+        started = time.monotonic()
+        with pytest.raises(HTTPException):
+            await node_router.plan_with_wake("pc-main", "chat", False, usage="assistant")
+        return time.monotonic() - started
+
+    async def play():
+        a, b = asyncio.create_task(one("turn-a")), asyncio.create_task(one("turn-b"))
+        await asyncio.sleep(0.2)
+        released = node_router.answer_here("pc", "turn-a"), node_router.answer_here("pc", "turn-x")
+        first, second = await a, await b
+        return released, first, second, await one("turn-a")
+
+    released, a, b, again = asyncio.run(play())
+    assert released == (1, 0) and a < 0.6 and b >= 0.9 and again < 0.3, (released, a, b, again)
+    assert state["waits"] == 2
+
+
+def test_a_stand_in_during_tool_rounds_or_research_stays_in_the_record(mac, peers, admin_client):
+    """評価: 回の印（TURN_HEADER）を付けた依頼を代わりが答えると、その回の記録から来歴の 1 行を引ける（道具の往復の途中の 1 回だけ・Deep Research でも残せる）。
+    印の無い OpenCode の依頼は、用途と時刻で引ける。"""
+    peer = peers()
+    _join(peer)
+    _sleep(peer)
+    began = time.monotonic()
+    assert _stood(_send(admin_client, {**CHAT, node_router.TURN_HEADER: "m1"}))[0] == HERE
+    found = node_router.stood("m1")
+    assert found["note"] == f"推論 PC が使えないので、{nodes.self_name()}の mac-main で答えました" and found["model"] == "mac-main" and found["away"] is False
+    assert node_router.stood("m2") is None and node_router.stood(usage="opencode", since=began) is None
+    assert _stood(_send(admin_client, {"X-Control-Deck-Client": "opencode"}))[0] == HERE
+    assert node_router.stood(usage="opencode", since=began)["note"] == found["note"] and node_router.stood(usage="opencode", since=time.monotonic()) is None
+
+
+def test_a_long_chat_is_folded_for_the_window_of_the_stand_in(mac, peers):
+    """評価: 選んだ機械が使えず、起こす見込みも無いとき、会話の圧縮が見る窓は、代わりに答えるこの機械のモデルの窓（8192）。機械が使える間・起こして使う間は、そのモデルの窓（65536）。"""
+    from app.models_mgmt import compaction
+
+    peer = peers()
+    _join(peer)
+    assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 65536
+    _sleep(peer)
+    assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 8192
+    store.put("llm", store.Setting(unavailable="refuse"))
+    assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 65536          # 代わりに答えない設定: 窓は選んだモデルのまま
+
+
+def test_heavy_wakes_stop_at_the_daily_limit(mac, peers, monkeypatch):
+    """評価: 重い仕事の裏起こしは、Add-on の印で起こすときと同じ 1 日の回数（wants.PER_DAY）まで。起こしている最中は数えない。"""
+    from app.addons import wants
+
+    peer = peers()
+    node = _join(peer, power=AUTO_WAKE)
+    nodes.put_raw_setting(wants.KEPT, None)
+    try:
+        assert [wants.spend("llm", node) for _ in range(wants.PER_DAY + 1)] == [True] * wants.PER_DAY + [False]
+    finally:
+        nodes.put_raw_setting(wants.KEPT, None)

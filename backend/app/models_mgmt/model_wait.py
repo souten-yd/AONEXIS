@@ -83,6 +83,9 @@ def _on_machine(model: str, messages: list[dict]) -> dict | None:
     if node_wake.is_waking(node["id"]) or not nodes.is_available(node):
         from app.models_mgmt import usage_placement
 
+        if node_router.standing(model) is not None:
+            return None                 # だれも起こしていない（または「今すぐ答える」を押した）: この機械が代わりに答える。この機械の段を出す
+
         # waking = 待たずにこの機械で答えられる依頼のときだけ、その機械の id（画面が「この機械で今すぐ答える」を出す）
         here = node_wake.is_waking(node["id"]) and node_router._away(model) is not None and node_router.stands_in(usage_placement.current_usage())  # noqa: SLF001
         return {"phase": "loading", "detail": f"{machine} を起こしています（{node_wake.seconds_text(node)}）", **({"waking": node["id"]} if here else {})}
@@ -125,7 +128,12 @@ async def current(base_url: str, model: str, messages: list[dict] | None = None)
         elif remote := await asyncio.to_thread(_on_machine, model, messages or []):
             return remote
         else:
-            alias = str((await asyncio.to_thread(gateway.resolve_instance, model))["alias"])
+            from app.models_mgmt import node_router
+
+            stand = await asyncio.to_thread(node_router.standing, model)
+            alias = str((stand or await asyncio.to_thread(gateway.resolve_instance, model))["alias"])
+            if stand is not None and not stand.get("loaded") and not vram_gate.status(alias).get("vram_wait"):
+                return {"phase": "loading", "detail": "この機械でモデルを読み込んでいます"}
         if room := vram_gate.status(alias).get("vram_wait"):
             return _short_of_room(room)
         loaded, starting = await asyncio.to_thread(_loaded_state, alias)

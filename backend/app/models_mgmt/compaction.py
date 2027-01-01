@@ -92,6 +92,8 @@ def window_for(base_url: str, model: str, usage: str = "") -> int:
     from app.models_mgmt import gateway, local_llm, node_router, nodes
 
     try:
+        if gateway.is_gateway_url(base_url) and (stand := node_router.standing(model, usage)) is not None:
+            return window_of(stand)         # 選んだ機械が使えず、この機械が代わりに答える回: 代わりのモデルの窓に合わせて畳む
         if gateway.is_gateway_url(base_url) and (found := node_router.destination(model, usage)):
             return int(nodes.fact_of(*found).get("ctx") or 0)
         port = urlsplit(base_url).port

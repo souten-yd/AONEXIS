@@ -586,7 +586,7 @@ export default function AssistantChat() {
             setGenStats({
               phase: d.phase || "", tokPerSec: d.tok_per_sec ?? 0, genTokens: d.gen_tokens ?? 0,
               promptTokens: d.prompt_tokens ?? null, contextMax: d.context_max ?? null, detail: d.detail || "",
-              usedTokens: d.used_tokens ?? null, waking: d.waking || undefined,
+              usedTokens: d.used_tokens ?? null, waking: d.waking || undefined, turn: d.waking ? messageId : undefined,
             });
           } else if (d.type === "todos") {
             patchMsg((m) => ({ ...m, todos: d.todos as OpenCodeTodo[] }));
@@ -3085,7 +3085,7 @@ export default function AssistantChat() {
                 <GenStatsBadge stats={genStats} busy={busy} />
                 {busy && genStats?.waking && (
                   // 別の機械が起きるのを待っている間だけ。押すと、この機械のモデルがすぐ答える（起こすのは続き、次の発言は起きた機械が答える）
-                  <button type="button" data-answer-here onClick={() => { void api("/chat/answer-here", { method: "POST", json: { node: genStats.waking } }).catch(() => show("切り替えられませんでした", "error")); }}
+                  <button type="button" data-answer-here onClick={() => { void api("/chat/answer-here", { method: "POST", json: { node: genStats.waking, message: genStats.turn ?? "" } }).catch(() => show("切り替えられませんでした", "error")); }}
                     className="flex h-7 shrink-0 items-center whitespace-nowrap rounded-lg bg-accent-50 px-2 text-[11px] font-semibold text-accent-700 outline-none hover:bg-accent-100 focus-visible:ring-2 focus-visible:ring-accent-500/50 dark:bg-accent-950/40 dark:text-accent-300 [@media(pointer:coarse)]:h-9">
                     この機械で今すぐ答える
                   </button>

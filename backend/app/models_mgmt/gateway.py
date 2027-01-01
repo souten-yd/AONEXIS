@@ -294,7 +294,9 @@ def resolve_instance(model: str, *, eligible: Callable[[dict], bool] | None = No
         owner = inference_nodes.holder(model)
         if owner is not None:
             state = "切にしてある" if not owner.get("enabled", True) else "いまは使えない"
-            raise HTTPException(status_code=409, detail=f"モデル {model} は、{state}機械「{owner['name']}」の物です。機械を使えるようにするか、別のモデルを選んでください")
+            from app.models_mgmt import node_router
+
+            raise node_router.MachineDown(status_code=409, detail=f"モデル {model} は、{state}機械「{owner['name']}」の物です。機械を使えるようにするか、別のモデルを選んでください")
     if match is None:
         # Never choose a merely registered, never-activated Strata model by
         # default; it may require a massive first download requiring consent.
@@ -502,7 +504,8 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     from app.models_mgmt import node_router, usage_placement
 
     # 人が待っていない仕事（予約で始まったワークフローなど）は、そう名乗る（眠っている機械を起こさない）
-    return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {})}
+    return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {}),
+            **({node_router.TURN_HEADER: node_router.turn()} if node_router.turn() else {})}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため）
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -1402,7 +1405,7 @@ async def _gateway_chat(request: Request):
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
     node_router.mark_background(request, usage)                      # 背景の仕事は、眠っている機械を起こさない
     stands = await asyncio.to_thread(node_router.will_stand, request, asked, usage)      # 選んだ機械が使えなければ、この機械で答える依頼か
-    node_router.expect_stand(stands)
+    node_router.expect_stand(stands, request.headers.get(node_router.TURN_HEADER, ""))
     try:
         plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
                                                 here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
@@ -1418,11 +1421,15 @@ async def _gateway_chat(request: Request):
                 return node_response
         with llm_trace.stage("resolve"):
             instance = await asyncio.to_thread(resolve_instance, str(payload.get("model") or ""))
-    except HTTPException as exc:
-        # 選んだモデルの機械が使えない（落ちている・起きない・切れた・ゲーム中・枠が空かない）: この機械の既定のモデルで答える（node_router.stand_in）
-        if not stands or exc.status_code not in (409, 503):
+    except node_router.MachineDown as exc:
+        # 選んだモデルの機械が使えない（落ちている・寝ている・切れた・ゲーム中）ときだけ、代わりが答える（node_router.stand_in）。
+        # 設定の食い違い・枠の満杯などの 409/503 は MachineDown ではないので、そのまま返る
+        if not stands:
+            if node_router.is_background() and exc.status_code == 503:
+                raise HTTPException(status_code=503, headers={"Retry-After": "300"},
+                                    detail=f"{exc.detail}。背景の仕事なので、この機械では代わりに答えません（次の回に回します）") from exc
             raise
-        stood = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked)
+        stood = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked, usage=usage)
         if stood is None:
             raise
         instance, others = stood

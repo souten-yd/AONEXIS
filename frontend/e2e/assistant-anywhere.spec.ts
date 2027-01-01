@@ -52,7 +52,7 @@ for (const width of [320, 390, 1280]) {
       expect(box.x + box.width).toBeLessThanOrEqual(width);
       await page.screenshot({ path: `test-results/anywhere-waiting-${width}-${colorScheme}.png` });
       await button.click();
-      await expect.poll(() => pressed).toEqual([{ node: "pc" }]);
+      await expect.poll(() => pressed).toEqual([{ node: "pc", message: "a" }]);      // 押した返事の待ちだけを抜く
       await expect(page.locator("[data-stand-in]")).toHaveText([NOTE, "推論 PC を待たずに、この機械の mac-main で答えました"]);
       await expect(button).toHaveCount(0);      // 待ちが終われば消える
       expect(await fits(page)).toBeLessThanOrEqual(0);

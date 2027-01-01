@@ -165,8 +165,9 @@ def _put_llm(setting: Setting) -> None:
     try:
         kept = store.get("llm")
         spread = ("one" if setting.spread == "one" else "auto") if setting.mode == "auto" else kept.spread
-        if (spread, setting.unavailable) != (kept.spread, kept.unavailable):
-            store.put("llm", Setting(spread=spread, unavailable=setting.unavailable))
+        unavailable = setting.unavailable if "unavailable" in setting.model_fields_set else kept.unavailable      # 送られなければ、前の値のまま（前の版の画面）
+        if (spread, unavailable) != (kept.spread, kept.unavailable):
+            store.put("llm", Setting(spread=spread, unavailable=unavailable))
         usage_placement.set_chain(LLM_USAGE, [held.get(one, {"node": one, "model": "", "when": []}) for one in order], last)
     except usage_placement.PlacementError as exc:
         raise _refuse(str(exc)) from exc

@@ -147,8 +147,17 @@ def mark_background(request: Request | None, usage: str = "") -> bool:
     return quiet
 
 
+class MachineDown(HTTPException):
+    """選んだモデルの機械が、落ちている・寝ている・切れた・ゲーム中で使えない失敗。代わりに答えてよいのはこれだけ
+    （設定の食い違い・枠の満杯・RunPod の上限などの 409/503 は、そのまま返す）。"""
+
+
 STAND_IN_HEADER = "X-Control-Deck-Stand-In"      # ゲートウェイの応答の見出し: 選んだ機械が使えず、この機械が代わりに答えたときの「機械の id;理由」
-_waiting: dict[str, set[asyncio.Future]] = {}      # 機械 → 起きるのを待っている依頼（「この機械で今すぐ答える」で抜ける）
+TURN_HEADER = "X-Control-Deck-Turn"              # 内部の依頼の見出し: どの会話の回（返事の id）の依頼か。「今すぐ答える」と来歴を、その回にだけ当てる
+_waiting: dict[str, dict[asyncio.Future, str]] = {}      # 機械 → 起きるのを待っている依頼（→ その回）。「この機械で今すぐ答える」で抜ける
+_left: deque[str] = deque(maxlen=200)              # 「今すぐ答える」で待つのをやめた回
+_stood: deque[dict] = deque(maxlen=50)             # 代わりに答えた記録（回・用途・答えた機械とモデル）。会話の来歴に 1 行を残すため
+_turn: contextvars.ContextVar[str] = contextvars.ContextVar("node_router_turn", default="")
 _stands: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_stands", default=False)       # この依頼は、だめならこの機械で答える
 _skipped: contextvars.ContextVar[bool] = contextvars.ContextVar("node_router_skipped", default=False)     # 起きるのを待たずに抜けた
 
@@ -174,12 +183,30 @@ def stands_in(usage: str, *, api: bool = False) -> bool:
     return usage_placement.resolve(usage or "other")["last"] not in ("wait", "refuse")
 
 
-def answer_here(node_id: str) -> int:
-    """その機械が起きるのを待っている依頼を、待たせずにこの機械で答えさせる（起こすのは続ける。次の発言は起きた機械を使う）。抜けた数。"""
-    waiting = [one for one in _waiting.get(node_id, ()) if not one.done()]
+def mark_turn(turn: str) -> None:
+    """この task（会話の 1 回の仕事）が出す LLM の依頼に、回の印を付ける（gateway.client_headers が見出しにする）。"""
+    _turn.set(str(turn or "")[:64])
+
+
+def turn() -> str:
+    return _turn.get()
+
+
+def answer_here(node_id: str, turn: str = "") -> int:
+    """その機械が起きるのを待っている依頼のうち、押した回（turn）の物だけを、待たせずにこの機械で答えさせる
+    （起こすのは続ける。次の発言は起きた機械を使う。ほかの会話・ほかの人の待ちには触らない）。抜けた数。"""
+    waiting = [one for one, whose in _waiting.get(node_id, {}).items() if whose == turn and not one.done()]
     for one in waiting:
         one.set_result(None)
+    if turn and turn not in _left:
+        _left.append(turn)                  # 同じ回の次の依頼（道具の往復・待ちの行）も、待たない
     return len(waiting)
+
+
+def stood(turn: str = "", *, usage: str = "", since: float = 0.0) -> dict | None:
+    """その回（turn）で、または since（monotonic）より後にその用途で、代わりに答えた記録（返事の来歴の形）。無ければ None。"""
+    return next((dict(one["answered"]) for one in reversed(_stood)
+                 if (turn and one["turn"] == turn) or (usage and one["usage"] == usage and one["at"] >= since)), None)
 
 
 async def _wake(node: dict) -> dict:
@@ -190,11 +217,11 @@ async def _wake(node: dict) -> dict:
         return await node_wake.wake(node)
     leave = asyncio.get_running_loop().create_future()
     waking = asyncio.ensure_future(node_wake.wake(node))
-    _waiting.setdefault(node["id"], set()).add(leave)
+    _waiting.setdefault(node["id"], {})[leave] = _turn.get()
     try:
         await asyncio.wait({waking, leave}, return_when=asyncio.FIRST_COMPLETED)
     finally:
-        _waiting[node["id"]].discard(leave)
+        _waiting[node["id"]].pop(leave, None)
         if not waking.done():
             waking.cancel()              # 待つのをやめるだけ（起こす処理そのものは node_wake が 1 本で続ける）
     if leave.done():
@@ -244,16 +271,37 @@ def will_stand(request: Any, asked: str, usage: str) -> bool:
     """この依頼は、選んだ機械が使えなければ、この機械で答えるか。振り分けの前に 1 回確かめ、答えを expect_stand で覚える。"""
     headers = getattr(request, "headers", None) or {}
     named = bool(headers.get("x-control-deck-client") or headers.get("x-llm-usage"))
-    return _away(asked) is not None and not is_relayed(request) and stands_in(usage, api=not named)
+    # 背景の仕事（人が待っていない）は代わりにしない: この機械のメモリーを食うので、次の回に回す
+    return not _background.get() and _away(asked) is not None and not is_relayed(request) and stands_in(usage, api=not named)
 
 
-def expect_stand(ok: bool) -> None:
-    """will_stand の答えを、この依頼（task）に覚える。起きるのを待つ間に抜けられるか・代わりに答えるかは、これで決まる。"""
+def expect_stand(ok: bool, turn: str = "") -> None:
+    """will_stand の答えと、どの回の依頼か（TURN_HEADER）を、この依頼（task）に覚える。起きるのを待つ間に抜けられるか・代わりに答えるかは、これで決まる。"""
     _stands.set(ok)
-    _skipped.set(False)
+    _turn.set(str(turn or "")[:64])
+    _skipped.set(bool(turn) and turn in _left)          # もう「今すぐ答える」を押した回の続き（道具の往復）は、起こして待たない
 
 
-def stand_in(request: Any, payload: dict, *, asked: str) -> tuple[dict | None, list[Candidate]] | None:
+def standing(model: str, usage: str = "") -> dict | None:
+    """名指しのモデルの機械がいま使えず、起こして待つ見込みも無く、この機械が代わりに答える見込みなら、その既定のモデル（local_llm の行）。
+    会話の圧縮の窓と待ちの行を、実際に答えるモデルに合わせるため（振り分けはしない・記録も残さない）。"""
+    from app.models_mgmt import gateway, node_wake, usage_placement
+
+    node = _away(model)
+    if node is None or any(nodes.is_available(n) for n in nodes.nodes_serving(model)):
+        return None
+    left = bool(_turn.get()) and _turn.get() in _left
+    if not left and (node_wake.is_waking(node["id"]) or (nodes.is_wakeable(node) and node_wake.wakes_on_use(node))):
+        return None                     # 起こして使う
+    if _background.get() or not stands_in(usage or usage_placement.current_usage()):
+        return None
+    try:
+        return gateway.resolve_instance("auto", eligible=lambda item: not node_only.is_on(str(item.get("alias") or "")))
+    except HTTPException:
+        return None
+
+
+def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "") -> tuple[dict | None, list[Candidate]] | None:
     """選んだモデルの機械が使えなかった依頼を、代わりに答える先。答えない決まりなら None（元の失敗を返す）。順番を決めるのはここだけ:
     ① この機械の既定のモデル（local_llm の行）。② それが使えない（モデルが無い・依頼が収まらない・画像を読めない・メモリーが足りず今は載らないと
     分かっている）ときは、起きている手元の別の機械（読み込み済みで空きのある物を先に。ゲーム中・外の機械・クラウドへは回さない）。
@@ -291,8 +339,14 @@ def stand_in(request: Any, payload: dict, *, asked: str) -> tuple[dict | None, l
         if instance is None:
             return None
         raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=f"{machine} が使えません。{trouble}。{advice}")
-    code = "skipped" if _skipped.get() else "gaming" if nodes.state(node["id"]).busy else "down"
+    # ゲーム中と言うのは、相手がそう名乗ったときだけ（返事の途中で切れた機械も busy の印が付くが、理由は aborted）
+    busy = nodes.state(node["id"])
+    code = "skipped" if _skipped.get() else "gaming" if busy.busy and busy.busy_reason not in ("aborted", "") else "down"
     first = others[0] if others else None
+    there = (first.node or {}).get("name") or first.id if first else ""
+    model = first.model if first else str(instance["alias"])
+    _stood.append({"at": time.monotonic(), "turn": _turn.get(), "usage": usage, "answered": {
+        "machine": there or nodes.self_name(), "model": model, "away": bool(first), "auto": False, "note": stand_in_note(node["id"], code, model, there)}})
     _record(model=asked, chosen=first.id if first else nodes.LOCAL_ID, stand_in=first.model if first else str(instance["alias"]),
             reason=f"{code}（{trouble}）" if trouble else code)
     if hasattr(request, "state") and node["id"].isascii():
@@ -306,6 +360,8 @@ async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = Fa
     起こさず False（呼び出し側が元の失敗を返す。他のノード・手元があれば plan_sync がそちらへ振っている）。"""
     from app.models_mgmt import node_wake
 
+    if _skipped.get():
+        return False                    # 「この機械で今すぐ答える」を押した依頼: 割り当ての列の機械も、もう起こして待たない
     if _background.get():
         # 頻繁な入り切りを避ける: 背景の仕事のためだけには起こさない。次に起きている時か、人が頼んだ時に動く（docs/design-power-and-handover.md 2.2）
         _record(model=model, chosen=None, skipped="背景の仕事なので、眠っている機械は起こしません", confidential=confidential)
@@ -606,11 +662,11 @@ def plan_sync(model: str, intent: str, confidential: bool, data_class: str = "",
                 raise HTTPException(status_code=503, detail=f"RunPod は使えません: {reason}", headers={"Retry-After": "30"})
         if confidential:
             _audit_log.warning("audit action=gateway.confidential_node_unavailable model=%s result=denied", model[:120])
-            raise HTTPException(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
-                                headers={"Retry-After": "30"})
+            raise MachineDown(status_code=503, detail="守る資料の仕事を受けられる手元のノードがありません（クラウドへは回しません）",
+                              headers={"Retry-After": "30"})
         suffix = "。この PC へは回しません（別の機械だけで使う設定）。あとで再試行してください" if only_nodes else ""
-        raise HTTPException(status_code=503, detail=f"モデル {model} を持つノードが使えません"
-                                                     f"（{excluded_unhealthy} 台が外れています）{suffix}", headers={"Retry-After": "30"})
+        raise MachineDown(status_code=503, detail=f"モデル {model} を持つノードが使えません"
+                                                   f"（{excluded_unhealthy} 台が外れています）{suffix}", headers={"Retry-After": "30"})
     ordered = order(cands, model=model, intent=intent, chat_main=nodes.settings()["chat_main_node"])
     return _apply_role_placement(ordered, role_placement, model) if role_placement else ordered
 
@@ -771,7 +827,7 @@ async def dispatch(request: Request, payload: dict, ordered: list[Candidate], *,
         return response
     detail = ("守る資料の仕事を受けられる手元のノードが落ちています（クラウドへは回しません）" if confidential
               else f"モデル {model} を持つノードが全部使えません")
-    raise HTTPException(status_code=503, detail=detail, headers={"Retry-After": "30"})
+    raise MachineDown(status_code=503, detail=detail, headers={"Retry-After": "30"})
 
 
 def _json_or_none(content: bytes) -> Any:
@@ -1075,3 +1131,5 @@ def reset() -> None:
     _decisions.clear()
     _last_node.clear()
     _waiting.clear()
+    _left.clear()
+    _stood.clear()

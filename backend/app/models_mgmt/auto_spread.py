@@ -137,7 +137,8 @@ def _asleep(payload: dict) -> dict | None:
 
     return next((node for node in nodes.list_nodes()
                  if node.get("enabled", True) and not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
-                 and not nodes.is_available(node) and not nodes.state(node["id"]).busy and nodes.is_wakeable(node) and node_wake.wakes_on_use(node)
+                 and not nodes.is_available(node) and not nodes.state(node["id"]).busy and not nodes.games(node)
+                 and nodes.is_wakeable(node) and node_wake.wakes_on_use(node)
                  and any(_fits(payload, node, model) for model in node.get("models") or [])), None)
 
 
@@ -204,8 +205,11 @@ async def reach(payload: dict, plan: list[Candidate] | None, *, asked: str, usag
 
     from app.models_mgmt import node_wake
 
+    from app.addons import wants
+
     node = await asyncio.to_thread(lambda: _help(payload, _choose(payload, plan, asked=asked, usage=usage), usage))
-    if node is not None:
+    # 1 日の回数の上限は、Add-on の印で起こすときと同じ仕組み（数えるのは、起こし始める回だけ）
+    if node is not None and not node_wake.is_waking(node["id"]) and await asyncio.to_thread(wants.spend, "llm", node):
         node_wake.start(node)
         node_router._record(model=asked or "auto", usage=usage, chosen=None, skipped=f"この機械では足りないので、{node['id']} を裏で起こします")  # noqa: SLF001
     return await asyncio.to_thread(widen, payload, plan, asked=asked, usage=usage)

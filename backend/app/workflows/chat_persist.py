@@ -1008,6 +1008,7 @@ class RouteBody(BaseModel):
 
 class AnswerHereBody(BaseModel):
     node: str = Field(min_length=1, max_length=64)
+    message: str = Field(default="", max_length=64)          # 押した返事の id。その回の待ちだけを抜く
 
 
 @router.post("/answer-here")
@@ -1015,7 +1016,7 @@ async def answer_here(body: AnswerHereBody, _user: User = Depends(require_permis
     """別の機械が起きるのを待っている返事を、待たずにこの機械のモデルで答えさせる（起こすのは続け、次の発言は起きた機械を使う）。"""
     from app.models_mgmt import node_router
 
-    return {"released": node_router.answer_here(body.node)}
+    return {"released": node_router.answer_here(body.node, body.message)}
 
 
 @router.post("/route")
@@ -1449,6 +1450,9 @@ async def _run_chat_job(job: jobs.Job, assistant_id: str, conv_id: str,
     from app.models_mgmt import usage_placement
 
     usage_placement.assume("assistant")          # 別の thread で解く行き先（区分・実行元の確認）も、会話の割り当てで見る
+    from app.models_mgmt import node_router as _node_router
+
+    _node_router.mark_turn(assistant_id)         # この回の LLM の依頼に印を付ける（「この機械で今すぐ答える」と、代わりに答えた来歴を、この回にだけ当てる）
     from app.security.offline import OPENCODE_REFUSAL, confidential_scope
 
     def finish_if_pending(status: str, error: str) -> None:
@@ -1549,6 +1553,10 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
     buf = {"content": "", "thinking": "", "last_ckpt": 0.0, "meta": {}}
     knowledge_sources: list[dict] = []  # display-only evidence, held until the successful DB checkpoint
 
+    from app.models_mgmt import node_router as _node_router
+
+    turn_began = time.monotonic()
+
     def checkpoint(final: bool = False, status: str = "generating", error: str = "") -> None:
         db = SessionLocal()
         try:
@@ -1565,6 +1573,12 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                     assistant_images.remove(conv_id, assistant_id)
                 except (OSError, ValueError) as exc:
                     logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
+            # 選んだ機械が使えず、代わりが答えた回（道具の往復の途中の 1 回だけでも・Deep Research でも）: そのことを来歴に残す。
+            # OpenCode は回の印を運べないので、この回が始まってからの OpenCode の依頼の記録で見る
+            stood_now = _node_router.stood(assistant_id) or (
+                _node_router.stood(usage="opencode", since=turn_began) if params.get("mode") == "code" else None)
+            if stood_now and not (buf["meta"].get("answered") or {}).get("note"):
+                buf["meta"]["answered"] = {**stood_now, **(buf["meta"].get("answered") or {}), "note": stood_now["note"]}
             meta = {**buf["meta"]}
             if params.get("resume_marker"):
                 meta["auto_resume"] = params["resume_marker"]   # 再起動からの再開の印を、回の途中の保存で消さない

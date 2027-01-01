@@ -216,6 +216,8 @@ export interface GenStats {
   usedTokens?: number | null;
   /** 起きるのを待っている機械の id（待たずにこの機械で答えられる回だけ。「この機械で今すぐ答える」を出す） */
   waking?: string;
+  /** waking があるときの、待っている返事の id（押した回の待ちだけを抜く） */
+  turn?: string;
 }
 
 /** 再起動で中断した回の自動再開の印（サーバーの chat_resume.py が meta.auto_resume に書く） */

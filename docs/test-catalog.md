@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 617 ファイル、7648 テスト（目的の未記入 7 ファイル）
+- backend: 617 ファイル、7660 テスト（目的の未記入 7 ファイル）
 - E2E: 267 spec、784 テスト
 
 ## backend（backend/tests）
@@ -756,7 +756,7 @@
 - `test_who_is_not_switched` — 評価: 名乗らない API は既定で 503 のまま、設定 here_api で替える。設定「断る」・割り当ての「待つ」・回ってきた依頼は替えない。
 - `test_a_request_that_does_not_fit_here_is_refused_with_the_reason` — 評価: この機械のモデル（窓 8192）に収まらない会話・画像を読めないモデルへは替えず、理由と次に出来ることを返す。
 - `test_a_protected_request_stays_in_hand` — 評価: 守る資料の印の付いた依頼も、この機械で答える（手元）。この機械にモデルが無ければ、クラウドへ逃がさず 503 のまま。
-- `test_a_sleeping_machine_is_woken_and_a_failed_wake_is_answered_here` — 評価: 「寝ていたら自動で起こす」が入なら起こして推論 PC が答える。起きなければ、この機械で答える。背景の依頼では起こさず、この機械で答える。
+- `test_a_sleeping_machine_is_woken_and_a_failed_wake_is_answered_here` — 評価: 「寝ていたら自動で起こす」が入なら起こして推論 PC が答える。起きなければ、この機械で答える。背景の依頼では起こさず、代わりにもしない（次の回に回す）。
 - `test_answer_here_leaves_the_wait_and_the_wake_goes_on` — 評価: 起こしている途中で POST /chat/answer-here を押すと、待っている依頼がこの機械で答え（理由 skipped）、起こす処理は取り消されない。
 - `test_the_wait_line_offers_the_button_only_when_it_can_be_answered_here` — 評価: 起こしている間の段に、残りの目安と、待っている機械の id（画面のボタン用）が付く。この機械で答えない決まりなら付かない。
 - `test_the_answer_carries_the_note` — 評価: 見出し（すぐ答えたとき）と注釈の行（待たせた後）のどちらからも、代わりに答えた印が来歴の 1 行になる。別の機械が答えた回には付かない。
@@ -766,6 +766,18 @@
 - `test_unattended_triggers_are_the_ones_nobody_started_by_hand` — 評価: 予約・出来事・外からの合図で始まる実行だけが「人が待っていない」。手で始めた実行・試し・やり直しは入らない。
 - `test_a_woken_machine_is_used_even_before_its_model_is_loaded` — 評価: 起きた推論 PC の、まだ読み込んでいないモデル（pc-small 以外は窓が足りる）へ、重い仕事だけが回る。会話は今までどおり回らない。
 - `test_the_setting_is_one_value_and_survives_other_changes` — 評価: 設定 › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。
+- `test_old_screen_put_keeps_refuse` — 前の版の画面（unavailable を送らない）が「混んだら分けるか」を変えても、「断る」が「この機械で答える」に戻らないこと。
+- `test_one_press_is_enough_with_a_placement_chain` — 用途の割り当て（会話 → 推論 PC、最後は自動）があるとき、「今すぐ答える」1 回で抜けること。
+- `test_setting_error_409_is_not_answered_as_machine_down` — 推論 PC は起きていて使える。設定の食い違い（この PC では動かさないモデル × 用途の割り当て「この PC」）の 409 を、「推論 PC が使えない」として替えないこと。
+- `test_background_named_request_stands_in` — 背景の仕事（X-LLM-Priority: background）が推論 PC のモデルを名指しし、PC が寝ているとき: この機械のモデルを起こして答えるか（記録）。
+- `test_heavy_wake_ignores_game_machine_flag` — ゲームをする機械（node.games を名乗る）が眠っていて auto_wake が入のとき、重い仕事で裏から起こす候補に入るか（記録）。
+- `test_count_presses_with_a_placement_chain` — 用途の割り当てがあるとき、抜けるまでに何回押す必要があるか（記録）。
+- `test_cut_midway_is_not_called_gaming` — 返事の途中で切れた（report_busy "aborted"。使えるときだけの機械）直後の送り直し: 理由を「ゲーム中」と言わないこと。
+- `test_wait_line_while_this_machine_stands_in` — 起こせない推論 PC が落ちていて、この機械が代わりに答える間（読み込み・プリフィル）の待ちの行に「推論 PC を起こしています」と出ないこと。
+- `test_one_press_releases_only_the_pressed_turn` — 評価: 同じ機械を 2 つの会話が待っているとき、押した回（返事の id）の待ちだけが抜け、もう一方は待ち続ける。押した回の次の依頼（道具の往復）も待たない。
+- `test_a_stand_in_during_tool_rounds_or_research_stays_in_the_record` — 評価: 回の印（TURN_HEADER）を付けた依頼を代わりが答えると、その回の記録から来歴の 1 行を引ける（道具の往復の途中の 1 回だけ・Deep Research でも残せる）。
+- `test_a_long_chat_is_folded_for_the_window_of_the_stand_in` — 評価: 選んだ機械が使えず、起こす見込みも無いとき、会話の圧縮が見る窓は、代わりに答えるこの機械のモデルの窓（8192）。機械が使える間・起こして使う間は、そのモデルの窓（65536）。
+- `test_heavy_wakes_stop_at_the_daily_limit` — 評価: 重い仕事の裏起こしは、Add-on の印で起こすときと同じ 1 日の回数（wants.PER_DAY）まで。起こしている最中は数えない。
 
 ### backend/tests/test_assistant_auto_model.py
 
@@ -12864,7 +12876,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 884・試験 8432・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
+- 試験ファイル 884・試験 8444・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 424 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13306,7 +13318,7 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 21 |
-| `distributed-work` | 4 | 7 |
+| `distributed-work` | 4 | 6 |
 | `features-registry` | 15 | 35 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
@@ -13325,7 +13337,7 @@
 | `project-lab` | 7 | 30 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 135 |
+| `self-update` | 7 | 134 |
 | `settings` | 2 | 27 |
 | `shell` | 3 | 1 |
 | `skills` | 2 | 8 |
