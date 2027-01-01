@@ -21,6 +21,8 @@ const STOPPED_KEY = "control-deck:push-stopped";
 /** この端末で受け取りたい印。購読を作り直す（取り消して作る）前に必ず付ける。取り消した後で作れなかった・閉じられたとき、
  *  端末には購読が残らないので、この印だけが「直す物がある」と教える。人が「止める」を押したら消す。 */
 const WANTED_KEY = "control-deck:push-wanted";
+/** 起動のときの知らせを、もう出した印。同じずれを、開くたびに赤く言わない（端末の設定で通知を切った人には、ずっと続く）。受け取れる形に戻ったら消す。 */
+const TOLD_KEY = "control-deck:push-told";
 const FRESH_MS = 30_000;
 
 export const pushSupported = () => typeof window !== "undefined" && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -108,7 +110,7 @@ async function look(repair: boolean): Promise<PushHere> {
   }
   const same = sameKey(sub, seen.public_key);
   if (seen.registered && same !== false) { if (!stoppedHere()) markWanted(); return { state: "on" }; }
-  if (seen.stopped || stoppedHere()) return { state: "off" };      // 人が止めた・外した。戻さない
+  if (seen.stopped || stoppedHere()) { put(WANTED_KEY, false); return { state: "off" }; }      // 人が止めた・外した。後で購読が消えても、戻さない
   if (Notification.permission !== "granted") return { state: "stale", reason: "通知の許可が外れています。端末の設定で AONEXIS の通知を許可してから、「登録し直す」を押してください。" };
   if (!repair) return { state: "stale", reason: "この端末の登録が、サーバーの登録とずれています。" };
   try {
@@ -130,6 +132,15 @@ export function syncPush(fresh = false): Promise<PushHere> {
   last = { at: Date.now(), result };
   void result.then((found) => { if (found.state === "unknown" && last?.result === result) last = null; });      // 分からなかった答えは使い回さない（次に開いたときに聞き直す）
   return result;
+}
+
+/** 起動のときに、ずれを知らせるか。1 つのずれに 1 回だけ。設定 › 通知 には、直るまで理由とボタンが出ている。 */
+export function tellDrift(found: PushHere): boolean {
+  if (found.state === "on" || found.state === "off") put(TOLD_KEY, false);
+  if (found.state !== "stale") return false;
+  try { if (localStorage.getItem(TOLD_KEY) === "1") return false; } catch { /* 覚えられなければ、知らせる */ }
+  put(TOLD_KEY, true);
+  return true;
 }
 
 /** 人が「受け取る」「登録し直す」を押した。許可は、押した操作の中で、最初の await より前に求める（WebKit は、許可が未定のときだけ操作の直後かを確かめる）。 */

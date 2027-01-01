@@ -7,7 +7,7 @@ import { useAuth, useMetrics, useToasts } from "../stores";
 import { useLiveStats } from "../lib/liveStats";
 import { LiveOffBanner } from "../components/LiveOffBanner";
 import { StandbyBanner } from "../features/standby/StandbyBanner";
-import { syncPush } from "../features/alerts/pushSync";
+import { syncPush, tellDrift } from "../features/alerts/pushSync";
 import { useMetricsStream } from "../hooks/useMetricsStream";
 import { useNavSwipe } from "../hooks/useNavSwipe";
 import { useKeyboardViewportFit } from "../hooks/useKeyboardViewportFit";
@@ -136,11 +136,11 @@ export default function AppLayout() {
 
   useMetricsStream(can("system.view") && !enrollmentPending);
   // 通知の登録のずれ（機械を入れ替えた後など）を、起動のときに 1 回だけ見て直す。通知の設定を開かなくても、黙って途切れたままにしない。
-  // 端末に購読が無ければ、サーバーへは何も聞かない。自動で直せなかったときだけ、どこを押すかを知らせる
+  // 端末に購読が無ければ、サーバーへは何も聞かない。自動で直せなかったときだけ、どこを押すかを 1 回知らせる
   useEffect(() => {
     if (enrollmentPending) return;
     void syncPush().then((found) => {
-      if (found.state === "stale" && location.pathname !== "/settings/notifications") show("この端末への通知の登録がずれています。設定 › 通知 の「登録し直す」を押してください", "error");
+      if (location.pathname !== "/settings/notifications" && tellDrift(found)) show("この端末への通知の登録がずれています。設定 › 通知 の「登録し直す」を押してください", "error");
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps -- 起動のときに 1 回だけ
   }, [enrollmentPending]);

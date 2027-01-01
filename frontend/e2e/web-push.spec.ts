@@ -72,6 +72,12 @@ test("a device whose registration drifted is registered again at startup, but no
   await expect(panel.locator("[data-push-state='on']")).toHaveCount(0);
   await page.waitForTimeout(1000);
   expect(await devices()).toEqual([]);
+  // その後でブラウザが購読を捨てても（許可の入れ直し・期限切れ）、外した端末は戻らない
+  await page.evaluate(() => localStorage.setItem("e2e-push", "null"));
+  await page.reload();
+  await expect(panel.getByRole("button", { name: "この端末で受け取る" })).toBeEnabled();
+  await page.waitForTimeout(1000);
+  expect(await devices()).toEqual([]);
   // 人がもう一度押せば、受け取る
   await panel.getByRole("button", { name: "この端末で受け取る" }).click();
   await expect(panel.locator("[data-push-state='on']")).toBeVisible();
@@ -143,10 +149,17 @@ test("a drifted device that cannot be fixed silently says why and offers the but
   await context.addInitScript(() => Object.defineProperty(Notification, "permission", { get: () => "denied" }));
   await establishSession(page, context);
   await page.goto("/");
+  const told = page.getByText("この端末への通知の登録がずれています");
+  let opened = true;
   await expect(async () => {                                     // 設定を開かなくても知らせる（Service Worker がまだ無い初回は、次に開いたとき）
-    await page.reload();
-    await expect(page.getByText("この端末への通知の登録がずれています")).toBeVisible({ timeout: 4000 });
+    if (!opened) await page.reload();
+    opened = false;
+    await expect(told).toBeVisible({ timeout: 4000 });
   }).toPass({ timeout: 30_000 });
+  await page.reload();                                           // 同じずれを、開くたびには言わない
+  await expect(page.getByRole("main").first()).toBeVisible();
+  await page.waitForTimeout(2000);
+  await expect(told).toHaveCount(0);
   await page.goto("/settings/notifications");
   const panel = page.locator("[data-push-devices]");
   await expect(panel.locator("[data-push-state='stale']")).toContainText("通知の許可が外れています");

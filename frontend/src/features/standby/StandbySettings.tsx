@@ -157,7 +157,7 @@ function Commander({ data, act }: { data: StandbyOverview; act: Act }) {
       <Rules data={data} act={act} />
       {leaving && (
         <ConfirmDialog title="控えをやめますか" confirmLabel="やめる" cancelLabel="続ける" busy={act.isPending}
-          message={`これからは ${name} へ写しません。置いてある写しと許可は、${name} の画面で消せます。`}
+          message={`これからは ${name} へ写しません。${name} は控えのまま置いておけます。${name} の画面で「控えをやめる」と、2 台とも表になり、予定と通知が二重に動きます。`}
           onConfirm={() => act.mutate({ run: forgetStandby, done: "控えをやめました" }, { onSettled: () => setLeaving(false) })} onClose={() => setLeaving(false)} />
       )}
     </div>
