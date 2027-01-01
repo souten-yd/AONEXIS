@@ -243,6 +243,32 @@ def test_only_chosen_headers_go_in(two, monkeypatch):
     assert "set-cookie" not in two.http.get(f"{LEND}/api", headers={**two.lend(), desk.PLACE: "files/roots"}).headers           # 相手の側でも落とす
 
 
+# ---------------------------------------------------------------- 控えにある、表の写しの会話
+def test_the_standby_offers_only_what_was_said_after_it_was_copied(two, monkeypatch):
+    """目的: 司令塔を移した後、同じ会話が「手元」と「控え」で二つずつ並ばないこと。控えになった後に控えで話した物は出ること。
+    対象: chat_persist.list_conversations。根拠: 2027-01-01 利用者「なんか二つあるのは何で？」。"""
+    from datetime import datetime, timedelta, timezone
+
+    from app.database import SessionLocal
+    from app.models import Conversation
+    from app.standby import role
+
+    old, new = (two.ask("POST", "chat/conversations", json={}).json()["id"] for _ in range(2))
+    now = datetime.now(timezone.utc)
+    with SessionLocal() as db:
+        db.get(Conversation, old).updated_at = now + timedelta(hours=1)         # どちらも先の時刻にする（一覧は新しい順に上限まで。ほかの試験の会話に押し出されない）
+        db.get(Conversation, new).updated_at = now + timedelta(hours=3)
+        db.commit()
+
+    def listed(asked):
+        return {row["id"] for row in asked.json()} & {old, new}
+
+    assert listed(two.ask("GET", "chat/conversations")) == {old, new}                       # 控えでなければ、全部
+    monkeypatch.setattr(role, "load", lambda: {**role.DEFAULT, "role": "standby", "shared_until": (now + timedelta(hours=2)).timestamp()})
+    assert listed(two.ask("GET", "chat/conversations")) == {new}
+    assert listed(two.http.get("/api/v1/chat/conversations")) == {old, new}                 # その機械の画面では、全部
+
+
 # ---------------------------------------------------------------- 鍵つきの会話・守る資料
 def test_locked_conversations_are_neither_listed_nor_opened(two):
     from app.database import SessionLocal

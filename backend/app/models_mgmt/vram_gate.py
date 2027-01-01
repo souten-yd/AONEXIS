@@ -60,7 +60,7 @@ def card_bytes() -> tuple[int, int] | None:
 
 def room_bytes() -> tuple[int, int] | None:
     """モデルを載せられる（空き, 全体）。専用の VRAM があればそれ。本体のメモリーを GPU と分け合う機械（Mac）は、
-    GPU が使える上限と、いま空いている分から余白と常駐の取り分を引いた量（resources/pressure.room）の小さい方。読めなければ None。"""
+    GPU が使える上限と、いま空けられる分から余白と常駐の取り分を引いた量（resources/pressure.room）の小さい方。読めなければ None。"""
     card = card_bytes()
     if card is not None:
         return card
@@ -69,7 +69,7 @@ def room_bytes() -> tuple[int, int] | None:
         return None
     from app.resources import pressure
 
-    return min(limit, pressure.room(memory.available)), limit
+    return min(limit, pressure.room(memory.loadable or memory.available)), limit
 
 
 def _path_bytes(path: Path) -> int:

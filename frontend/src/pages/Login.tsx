@@ -1,6 +1,6 @@
 import { lazy, Suspense, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { useNavigate } from "react-router-dom";
+import { useLocation, useNavigate, type Location } from "react-router-dom";
 import { api } from "../api/client";
 import { useMeta } from "../api/hooks";
 import { useAuth } from "../stores";
@@ -22,6 +22,9 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const navigate = useNavigate();
+  // ログインを求められる前に開こうとした画面（App.tsx が渡す、この画面の中の道だけ）へ戻る。ほかの機械の「〈機械〉で開く」から来たとき、ホームに落とさない
+  const asked = (useLocation().state as { from?: Location } | null)?.from;
+  const home = asked && asked.pathname !== "/login" ? { pathname: asked.pathname, search: asked.search, hash: asked.hash } : "/";
   const qc = useQueryClient();
   // 未ログインの /meta は最小限（機能の構成は返さない）。ログインできたら取り直してから画面へ進む
   const refreshMeta = () => qc.invalidateQueries({ queryKey: ["meta"] });
@@ -41,7 +44,7 @@ export default function LoginPage() {
       rememberUsername(user.username);
       setUser(user);
       await refreshMeta();
-      navigate("/", { replace: true });
+      navigate(home, { replace: true });
     } catch (err) {
       const msg = err instanceof Error ? err.message : "ログインに失敗しました";
       if (msg === "two_factor_required") {
@@ -59,7 +62,7 @@ export default function LoginPage() {
     setBusy(true); setError(null);
     try {
       const user = await loginWithPasskey();
-      rememberUsername(user.username); setUser(user); await refreshMeta(); navigate("/", { replace: true });
+      rememberUsername(user.username); setUser(user); await refreshMeta(); navigate(home, { replace: true });
     } catch (error) { setError(passkeyError(error)); }
     finally { setBusy(false); }
   };

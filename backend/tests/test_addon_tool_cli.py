@@ -83,6 +83,24 @@ def test_a_tool_on_another_machine_is_listed_and_run_by_name(cli, capsys):
     assert cli.granted == [("media-forge", str(cli.folder / "下絵.png"), "read"), ("media-forge", str(cli.folder / "../assets"), "export")]
 
 
+def test_received_files_can_be_saved_where_the_user_is(cli, monkeypatch, capsys, tmp_path):
+    """目的: ほかの機械で作った物が、頼んだ人のいるフォルダへ写り、前からある同じ名前の物を壊さないこと。
+    評価: --save . を 2 回で「音.wav」「音 (2).wav」。写せない場所なら、届いた物の場所を添えて断る。
+    対象: tool_cli._save。根拠: 2027-01-01 利用者「Mac の OpenCode や CLI から生成したい」。"""
+    from app.addons import inbox
+
+    made = tmp_path / "箱" / "音.wav"
+    made.parent.mkdir()
+    made.write_bytes(b"RIFF")
+    monkeypatch.setattr(inbox, "of_job", lambda job: [{"name": made.name, "path": str(made), "size": 4, "content_type": "audio/wav"}])
+    for name in ("音.wav", "音 (2).wav"):
+        assert cli.module.main(["run", "media.generate", "--save", "."]) == 0
+        assert json.loads(capsys.readouterr().out)["received"][0]["saved"] == str(cli.folder / name)
+    assert sorted(path.name for path in cli.folder.iterdir()) == ["音 (2).wav", "音.wav"] and made.read_bytes() == b"RIFF"
+    assert cli.module.main(["run", "media.generate", "--save", str(made)]) == 1
+    assert str(made) in capsys.readouterr().err
+
+
 def test_wrong_requests_say_why(cli, capsys):
     """目的: 頼み方の誤りは、理由を出して 1 で終わる（Python の失敗の表示を見せない）。"""
     for args, why in ((["run", "media.nothing"], "使える道具: media.generate"), (["run", "media.generate", "--json", "{"], "JSON ではありません"),

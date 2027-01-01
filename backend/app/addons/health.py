@@ -15,6 +15,7 @@ from app.addons.contract import AddonHealthState, AddonReasonCode
 from app.addons.schema import AddonHealthReport
 from app.config import get_config
 from app.http_tls import shared_ssl_context
+from app.standby import role
 
 logger = logging.getLogger("control_deck.addons.health")
 HEALTH_RESPONSE_LIMIT = 64 * 1024
@@ -101,7 +102,8 @@ def _watch(current: dict, report: AddonHealthReport) -> None:
             _kept[addon_id] = (report.message, time.time())
         else:
             _kept.pop(addon_id, None)
-    if report.reason_code not in TROUBLE_REASONS or report.status == AddonHealthState.HEALTHY:
+    away = report.reason_code in URGENT_REASONS and role.runs_elsewhere(addon_id)      # 控えで止まっているのは、表の機械が動かしているから
+    if report.reason_code not in TROUBLE_REASONS or report.status == AddonHealthState.HEALTHY or away:
         _trouble.pop(addon_id, None)
         return
     row = _trouble.get(addon_id)
@@ -191,6 +193,8 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
         _failure_counts[addon_id] = count
         _healthy_streaks[addon_id] = 0
         fetched = _failure_report(count >= FAILURES_BEFORE_UNAVAILABLE)
+        if where := await asyncio.to_thread(role.runs_elsewhere, addon_id):
+            fetched = fetched.model_copy(update={"message": f"{where} で動いています。この機械は控えなので、止まったままで構いません"[:200]})
         logger.info("addon health失敗 id=%s count=%d type=%s", addon_id, count, type(exc).__name__)
     else:
         _failure_counts[addon_id] = 0
