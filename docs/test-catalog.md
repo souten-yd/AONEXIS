@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 617 ファイル、7672 テスト（目的の未記入 7 ファイル）
-- E2E: 268 spec、786 テスト
+- backend: 618 ファイル、7687 テスト（目的の未記入 7 ファイル）
+- E2E: 268 spec、787 テスト
 
 ## backend（backend/tests）
 
@@ -5485,7 +5485,7 @@
 - `test_addon_requests_use_the_same_filter` — Add-on の AI は、どのランタイムへ行く要求でも、同じ関数で揃える。
 - `test_gateway_cleans_what_goes_to_mlx` — ゲートウェイは、許す形だけの会話を送り、サーバーの手元を指す欄を落とし、思考の切と出力の上限をモデルに合わせる。
 - `test_direct_calls_are_cleaned_too` — ゲートウェイを通らない出口（会話・Add-on・Workflow）も、流す・流さないの両方で同じ所を通る。
-- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の 13 行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
+- `test_thinking_fits_what_each_catalog_model_accepts` — 目録の全行の会話の型で、入切・強さのどの組み合わせでも、型が受ける値だけを渡す。指定が無ければ型の既定に任せる。
 - `test_effort_is_rounded_up_to_an_accepted_one` — 受けない強さは、頼まれた以上でいちばん近い物へ寄せる。無ければいちばん強い物。
 - `test_start_goes_through_the_shared_switch_and_never_doubles_up` — 起動は共通の載せ替え（release_for）を通る。ほかのモデル（Splash など）がメモリーを空けなければ、起動せずに理由を残す。
 - `test_room_on_a_mac_is_the_smaller_of_free_memory_and_the_gpu_limit` — GPU と本体が同じメモリーの機械では、空きは「載せてよい分（空きから余白と常駐の取り分を引いた量。resources/pressure）」と「GPU の上限」の小さい方。上限が読めなければ判定しない。
@@ -5511,7 +5511,7 @@
 目的: 目的: Models の目録（系列 → 検閲あり／無検閲 → 量子化。容量・必要メモリ・載るか）を、ランタイム本体の目録の 実データで確かめる。 根拠: 2026-11-28 利用者「目録はまず大きな種類（Qwen・Hy4・Inkling など）を選ばせ、検閲・無検閲、量子化を選べる ように。載るかどうかと容量を調査して、Strata・Maya・Radiance それぞれの目録を作って。Maya は DeepSeek・GLM・ （Tencent の）Hy4 など。llama.cpp は目録をやめて従来のファイル選択に戻す」。調査は docs/research-model-catalog-20261128.md。 試験データ: tests/fixtures/strata-catalog-0.2.27.json（本番の Strata 0.2.27（control 0.1.74.4） の `Catalog().rows()`）・ tests/fixtures/maya-catalog-1.1.84.json（本番の Maya 1.1.84 の probe）。
 
 - `test_llama_catalog_has_only_qwen4_rows` — llama.cpp の目録は Qwen4-35B-A3B の行だけ（2026-12-12 に足した。他は手元のファイルを選んで登録する）。
-- `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
+- `test_strata_families_come_from_strata_itself` — Strata の系列は本体の目録から: Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。
 - `test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family` — 目的: Strata の無検閲版が白名単の作り手（huihui-ai）の GSQ-RCO だけで、同じ系列のカードの中に出ること。
 - `test_strata_lists_qwen4_and_ling_from_the_live_catalog` — 目的: Strata 0.2.26 の Qwen4-35B-A3B（.strata 3 段と Unsloth の GGUF 3 種）と 0.2.25 の Ling-3.2-Air が登録画面に出ること。
 - `test_every_uncensored_row_is_from_a_whitelisted_maker` — 目的: どのランタイムの目録でも、無検閲の行の repo の作り手が白名単にあること（外は出さない）。
@@ -9417,6 +9417,25 @@
 - `test_lock_missing_package_is_refused`
 - `test_ensure_sherpa_and_haas15_install_pass_lock`
 
+### backend/tests/test_splash_catalog.py
+
+目的: Splash のモデルを、画面の目録から取得して、そのまま登録できること。 目的: (1) 目録の行の版・大きさ・ハッシュがそろい、載るか・勧めるメモリーの上限・版の古い Splash での断りが、起動のときの見積りと食い違わないこと (2) 取得が、ほかのランタイムと同じ道（続きから・大きさと sha256 の照合・検査・取り消し）を通り、手元にある物を取り直さないこと (3) 照合の前・途中の失敗・取り消しでは、Splash の置き場と、今ある登録・モデルが変わらないこと。前の版も残ること (4) Splash が動いている間は置かず、止まったら続きを進めること。準備の間は起動させないこと (5) Splash の無い機械では、何も増えないこと 根拠: 2027-01-01 の要望（Splash にも目録を付け、画面から取れるようにする）。Splash は、版を指定しないと、前に入れた版をオフラインで 使い続ける（1.9.0 の install/hub.py を読んだ結果）ので、版の指定も見る。 対象: feature:models, file:backend/app/models_mgmt/splash_catalog.py, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/hf.py, file:backend/app/models_mgmt/resume.py, file:backend/app/models_mgmt/catalog_details.py 評価: 小さい偽の repo（通信は httpx の差し替え）と、本物と同じ引数だけを受けて同じ形の記録を書く偽の「準備」を、実際に別のプロセスで動かして見る。 本物の Splash と本物の重みは使わない。
+
+- `test_every_row_is_pinned_and_says_what_this_mac_can_hold` — 目的: 版・大きさ・ハッシュ・確認日がそろい、専門家の層を SSD から読める MoE は既定の上限から、全部を載せるモデルは入る大きさを勧め、
+- `test_a_model_that_needs_a_newer_splash_is_refused_first` — 目的: 古い Splash で動かないモデルは、取得の前に、要る版を言って断ること。新しい版なら断らないこと。
+- `test_nothing_is_offered_where_splash_is_missing` — 目的: Linux と、Splash の入っていない Mac では、目録に出ず、取得もできないこと。
+- `test_a_model_is_fetched_prepared_and_registered` — 目的: 目録の版のファイルだけを取り、Hugging Face のキャッシュの形に置き、版を指定して準備し、そのまま登録・起動の引数になること。
+- `test_the_version_already_here_stays_as_it_is` — 目的: 同じ名前の新しい版を入れても、前の版・その登録・起動の引数・refs/main が変わらず、画面では版で見分けられること。
+- `test_files_already_here_are_not_fetched_again` — 目的: 同じ repo の同じ中身は取らず、ほかの repo の同じ中身（表・先読み）は、照合してから使うこと。元の repo のファイルはそのまま残ること。
+- `test_changed_contents_never_reach_splash` — 目的: 大きさが同じでも中身が違えば止まり、Splash の置き場に 1 つも置かず、準備もせず、もう一度押せば取り直せること。
+- `test_a_stopped_download_continues_and_a_canceled_one_is_removed` — 目的: 停止なら途中のファイルが残って続きから取れ、取り消しなら途中の置き場が消えること。どちらも、Splash の置き場は変わらないこと。
+- `test_canceling_a_stopped_download_removes_only_its_own_files` — 目的: 停止した取得の取り消しが、その行の途中の置き場だけを消すこと。壊れた記録・目録に無い行では何も消さないこと。
+- `test_a_running_splash_is_waited_for` — 目的: Splash が動いている間は、取得だけを済ませて何も置かず、次にすることを出し、止まったら自分で続きを進めること。
+- `test_splash_does_not_start_while_a_model_is_prepared` — 目的: 準備の間は、起動も、ほかの準備も断り、ほかのモデルを降ろさないこと。終われば（失敗でも）元に戻ること。
+- `test_a_failed_or_stopped_preparation_leaves_the_rest_usable` — 目的: 準備の失敗は Splash の言う理由を出し、途中の停止では準備のプロセスが残らず、もう一度始めれば取り直さずに終わること。
+- `test_the_screen_starts_the_shared_job` — 目的: 画面の取得が、ほかのランタイムと同じ Job になり、行の id と版で作り直せること。カードの詳細・ファイルの一覧は通信しないこと。
+- `test_an_old_record_is_not_continued_with_another_version` — 目的: 停止している間に目録の版が変わったら、違う中身を混ぜずに、取り消してやり直すよう言うこと。
+
 ### backend/tests/test_splash_runtime.py
 
 目的: Splash（Apple シリコンの Mac の LLM サーバー）が、MLX などと同じ形のランタイムとして動くこと。 目的: (1) 手元の本体・モデル・LoRA を見つけ、取得し直さず、1 回の操作で登録できること。手元に無い物・使えない値は断ること (2) 要求で起動し、別名で答え、止まること。鍵が引数・常駐の指示書・ログ・画面の API に出ないこと (3) 稼働中のモデル・一覧・既定のランタイム・「自動」・個別設定に、ほかのランタイムと同じ形で出ること (4) 止まっている間は、状態を問い合わせず、失敗も記録しないこと (5) 前の形（推論ノードとしての登録）は 1 度だけ移し、「別の機械」の一覧に残さないこと。よその機械の登録は触らず、前の名前の要求も受けること (6) 別の機械のモデルと同じ名前にしないこと。使うメモリーは、いつも上限で見ること。起動に失敗し続けても、ほかのモデルを降ろし続けないこと (7) Apple シリコンの Mac 以外では、何も増えないこと 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前の形では、一覧の「Mac mini Splash」を 別の機械だと思って消すと Models からも消え、止めてある間は健康確認の失敗が何百回も記録された。(6) は同じ日の別の組の評価で見つかった。 対象: feature:models, file:backend/app/models_mgmt/splash.py, file:backend/app/models_mgmt/splash_serve.py, file:backend/app/models_mgmt/container_runtime.py, file:backend/app/models_mgmt/capacity.py, file:backend/app/main.py 評価: 本物と同じ引数だけを受ける偽のサーバーを、本物と同じ入口（splash_serve.py）で実際に起動して見る。引数と /status の形は Splash 1.9.0 を読んだ結果。
@@ -9426,7 +9445,7 @@
 - `test_weights_are_inspected_by_their_real_format` — 目的: 登録の検査が、拡張子の無い実体（Hugging Face のキャッシュ）でも、GGUF・safetensors として中を見ること。危険な中身なら登録しないこと。
 - `test_nothing_is_offered_without_the_parts` — 目的: 本体が無い・モデルが無い・重みが消えたときに、登録を勧めず、理由つきで断ること。
 - `test_every_setting_reaches_the_command_line` — 目的: 個別設定で変えた値が、そのまま起動の引数になること。SSD を使わない指定では、書く量の上限を渡さない（本体が断るため）。
-- `test_the_need_is_always_the_limit_even_while_the_weights_are_out` — 目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（16 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
+- `test_the_need_is_always_the_limit_even_while_the_weights_are_out` — 目的: 予約・受け入れの見積り・下限が、いつも起動の引数の上限（既定の 12 GiB）で決まり、重みを降ろしている間の小さい使用量を覚えないこと。
 - `test_only_limits_this_mac_can_hold_are_offered` — 目的: 上限の選択肢に要る空きを添え、「自動」と、ほかを全部止めても載らない値を並べず、理由を出すこと。初めの値は 1 か所で決まること。
 - `test_a_request_starts_splash_and_is_answered_by_alias` — 目的: 登録 → 会話の要求（止まっている）→ 起動 → 別名で答える → 停止、がほかのランタイムと同じ口で通ること。
 - `test_the_key_never_leaves_its_file` — 目的: 鍵が 0600 のファイルだけにあり、引数・指示書・ログ・画面の API に出ないこと。鍵の無い要求は断られること。
@@ -9658,6 +9677,7 @@
 
 - `test_a_32gb_mac_lists_only_what_metal_runs_and_what_fits`
 - `test_a_larger_mac_gets_more_and_an_older_macos_gets_less`
+- `test_a_mac_asks_for_the_strata_that_fixed_qwen4` — 目的: Qwen4 の IQ2_S は、Linux では前の版でも動く。Mac では、起動時に落ちる不具合が直った版を求める。版の新しさは数で比べる。
 - `test_an_older_strata_says_which_version_is_needed`
 - `test_what_cannot_run_here_is_refused_at_registration`
 - `test_muse_is_started_with_only_the_arguments_it_takes`
@@ -12594,11 +12614,12 @@
 
 ### frontend/e2e/splash-runtime.spec.ts
 
-目的: 目的: Mac の Splash が、ほかのランタイムと同じ形で使えること。手元のモデルを「登録」1 回で登録し、一覧からロード・個別設定・削除ができ、 本体やモデルが見つからないときは、次にすることが読めること。 評価: 320px と 390px・エキスパートの切と入で、登録と保存の本文・欄の出方・横のあふれを見る。API はすべてモック （設定の形は fixtures/model-catalog-mac-20261223.json。backend の runtime_settings が作った物）。 対象: features/models/SplashPanel.tsx・ProcessModelSheet.tsx・pages/Models.tsx。 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前は「別の機械」の登録で、消すと Models からも消えた。 */
+目的: 目的: Mac の Splash が、ほかのランタイムと同じ形で使えること。手元のモデルを「登録」1 回で登録し、無いモデルは目録から取得 → 設定 → 登録まで進め、一覧からロード・個別設定・削除ができ、 本体やモデルが見つからないときは、次にすることが読めること。 評価: 320px と 390px・エキスパートの切と入で、登録と保存の本文・欄の出方・横のあふれを見る。API はすべてモック （設定の形は fixtures/model-catalog-mac-20261223.json。backend の runtime_settings が作った物）。 対象: features/models/SplashPanel.tsx・ProcessModelSheet.tsx・pages/Models.tsx。 根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前は「別の機械」の登録で、消すと Models からも消えた。 */
 
 - 手元のモデルを 1 回押して登録し、ロードして消す（${width}px）
 - 個別設定で起動の値を変える（${width}px・エキスパート${expert ?
 - 見つからないときは、次にすることを出す（${width}px）
+- 目録から取得して登録する（${width}px・エキスパート${expert ?
 
 ### frontend/e2e/strata-catalog.spec.ts
 
@@ -12895,8 +12916,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 885・試験 8458・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 430 件
+- 試験ファイル 886・試験 8474・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 431 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13272,6 +13293,7 @@
   - `backend/tests/test_skill_watch.py`: `file:backend/app/alerts/home_notice.py。評価: まとめた 4 件だけが既読になり、別の検知は残る。`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one`（ファイルが無い）
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
+  - `backend/tests/test_strata_mac.py`: `models_mgmt/strata_catalog.needs_update・strata_live。根拠: 上流 0.2.45〜0.2.48 のリリースノート（2027-01-01）。`（ファイルが無い）
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `chat_persist._team_draft_turn・team_machines.overview。根拠: 調整役の追加の依頼（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `team_draft.write・save。根拠: 2026-11-29 の評価（直すたびに下書きが増えた）。`（ファイルが無い）
@@ -13352,7 +13374,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 23 | 152 |
+| `models` | 24 | 152 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 7 | 0 |
