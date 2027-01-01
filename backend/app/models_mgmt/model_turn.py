@@ -68,6 +68,7 @@ _inside = 0                       # 順番の中・順番待ちの流れが持�
 _holder: Turn | None = None       # いま順番を持っている起動
 _displaced: _Displaced | None = None      # 載せ替えで止めて、まだ戻しても載せ替え終えてもいないモデル
 _settled_at = 0.0                 # 最後に載せ替えが終わった時刻
+_ready_at = 0.0                   # 最後にモデルが載った時刻（載せ替えを伴わない llama.cpp も含む）
 _swaps: deque[float] = deque(maxlen=2)    # 要求による載せ替え（Splash とほかの間）の、最近 2 回の時刻
 _tasks: set[asyncio.Task] = set()
 _failures: dict[str, tuple[float, str]] = {}      # 起動に失敗したモデル → (時刻, 理由)
@@ -75,8 +76,8 @@ _failures: dict[str, tuple[float, str]] = {}      # 起動に失敗したモデ�
 
 def reset() -> None:
     """覚えていることを捨てる（試験用）。"""
-    global _inside, _holder, _displaced, _settled_at
-    _inside, _holder, _displaced, _settled_at = 0, None, None, 0.0
+    global _inside, _holder, _displaced, _settled_at, _ready_at
+    _inside, _holder, _displaced, _settled_at, _ready_at = 0, None, None, 0.0, 0.0
     _swaps.clear()
     _failures.clear()
 
@@ -115,7 +116,7 @@ def coming_up(seconds: float) -> str:
     起動の途中は、待っている要求が「答えの途中」に数えられない。メモリの圧迫で、使っていないモデルと見て降ろさないため。"""
     if _holder is not None:
         return "starting"
-    return "just_loaded" if _settled_at and time.monotonic() - _settled_at < seconds else ""
+    return "just_loaded" if _ready_at and time.monotonic() - _ready_at < seconds else ""
 
 
 def _held() -> Turn | None:
@@ -179,7 +180,7 @@ async def turn(runtime: str, *, keep: str = "", on_demand: bool = True) -> Async
 @asynccontextmanager
 async def starting(runtime: str, *, keep: str = "", on_demand: bool = True) -> AsyncIterator[Turn]:
     """1 つのモデルの起動を包む。使う側は、起動できたら `turn.ready = True` にする。できなければ、止めたモデルを戻す。"""
-    global _displaced, _settled_at
+    global _displaced, _settled_at, _ready_at
     from app.models_mgmt import large_model_lifecycle
 
     nested = _held() is not None or not host.unified_memory
@@ -191,6 +192,7 @@ async def starting(runtime: str, *, keep: str = "", on_demand: bool = True) -> A
                 await large_model_lifecycle.prepare_switch(keep)
             yield mine
             if mine.ready and not nested:
+                _ready_at = time.monotonic()
                 if runtime != "llama.cpp" or _displaced:
                     _settled_at = time.monotonic()
                 _displaced = None

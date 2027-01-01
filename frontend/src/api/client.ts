@@ -55,6 +55,15 @@ function reach(): Promise<void> {
   return reaching;
 }
 
+/** 呼び手がやめたら失敗する（やめなければ、いつまでも終わらない）。 */
+function whenAborted(signal?: AbortSignal | null): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    const stop = () => reject(new DOMException("中断しました", "AbortError"));
+    if (signal?.aborted) stop();
+    else signal?.addEventListener("abort", stop, { once: true });
+  });
+}
+
 export const api = <T = unknown>(path: string, options: ApiOptions = {}): Promise<T> => requestJson<T>("/api/v1", path, options);
 
 /** api() の本体。base は宛先（手元は /api/v1、ほかの機械は /api/v1/at/<機械>）。画面からは api() か useMachine().api() を使う。 */
@@ -69,7 +78,9 @@ export async function requestJson<T = unknown>(base: string, path: string, optio
     init.body = JSON.stringify(json);
   }
   const writes = !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase());
-  if (writes && !init.keepalive && Date.now() - lastReply > QUIET_MS) await reach();
+  if (writes && !init.keepalive && Date.now() - lastReply > QUIET_MS) {
+    await Promise.race([reach(), whenAborted(init.signal)]);     // 待つ間に呼び手がやめたら、つながっても送らない
+  }
   let res: Response;
   try {
     res = await fetch(`${base}${path}`, {

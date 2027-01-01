@@ -376,7 +376,7 @@ def _last_words(runtime: str, alias: str, log_path, offset: int) -> str:
     from app.models_mgmt import local_llm
     from app.resources import pressure
 
-    if pressure.just_cut():
+    if pressure.was_cut(alias):
         return "この機械のメモリが足りなくなったので、モデルの読み込みを途中で止めました。使っていないアプリを閉じてから、もう一度試してください"
     module = local_llm.module_for(runtime)
     line = ""

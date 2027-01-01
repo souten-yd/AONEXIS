@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7794 テスト（目的の未記入 7 ファイル）
+- backend: 620 ファイル、7795 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、800 テスト
 
 ## backend（backend/tests）
@@ -5459,6 +5459,7 @@
 - `test_a_cut_update_is_put_back_even_if_git_was_killed` — 目的: git が途中で止められてロックのファイルが残っても、更新の前の姿へ戻す。
 - `test_a_copy_cut_before_it_was_complete_is_not_used` — 評価: commit が空の控え（電源断）は、無い物として扱う。次の更新は普通にできる。
 - `test_what_cannot_be_put_back_can_still_be_stopped_and_removed` — 目的: 戻せないときも、止める・消すはできる。起動は、待たずに理由を出して断る。
+- `test_a_removal_cut_halfway_does_not_block_a_new_install` — 評価: コードだけが消えて控えが残った形でも、次の操作が「元へ戻せません」で止まらず、登録は残る。
 - `test_a_new_start_forgets_the_old_reason_and_a_stop_is_remembered` — 目的: 起動し直したとき前の回の失敗の理由を出さず、人が止めた・載せ替えで止めたモデルを「途中で落ちた」と言わない。
 - `test_an_update_without_room_for_the_copy_changes_nothing` — 評価: 控えを取れない（空きが無い）なら、始めない。
 - `test_a_server_without_a_model_is_a_failure_at_once` — 目的: エンジンがモデルを扱えず待機画面だけを立てたとき、すぐ失敗にし、残った物を止め、理由を残す。
@@ -11162,12 +11163,12 @@
 
 ### frontend/e2e/assistant-message-actions.spec.ts
 
-目的: 目的: アシスタントのメッセージメニュー（分岐・削除・編集）と添付の進捗が使え、最後のメッセージのメニューが入力 欄に隠れない。 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に 進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。通信が切れている間の送り直しは、つながるのを待って 1 回だけ送り、 つながらなければ日本語で理由を出して、書いた文を残す（2027-01-01 利用者の画面「Load failed」）。 対象: feature:assistant
+目的: 目的: アシスタントのメッセージメニュー（分岐・削除・編集）と添付の進捗が使え、最後のメッセージのメニューが入力 欄に隠れない。 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に 進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。通信が切れている間の送り直しは、つながるのを待って 1 回だけ送り、 つながらなければ日本語で理由を出して、書いた文を残す。待つ間に取り消したら送らない（2027-01-01 利用者の画面「Load failed」）。 対象: feature:assistant
 
 - message menu forks, deletes and edits (${width}px)
 - attachment chip shows upload progress
 - the menu of the last message stays above the composer and its items can be pressed (${width}px)
-- resending while the phone is offline ${comesBack ?
+- resending while the phone is offline ${then}
 
 ### frontend/e2e/assistant-missing-conversation.spec.ts
 
@@ -13061,7 +13062,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 891・試験 8594・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
+- 試験ファイル 891・試験 8595・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 462 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

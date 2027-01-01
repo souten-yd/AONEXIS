@@ -828,9 +828,20 @@ def test_what_cannot_be_put_back_can_still_be_stopped_and_removed(updatable, mon
     assert maya_s.stop_instance() == (True, "")
     assert asyncio.run(maya_s.ensure_ready("maya-deepseek-one", start=True)) is False
     assert "元へ戻せません" in vram_gate.why("maya-deepseek-one", "")
+    (updatable.source / "maya.sh").unlink()                # 起動スクリプトまで無くなっていても消せる
+    assert [r["setup_id"] for r in maya_s._registry()] != ["one", "two"]
     maya_s.uninstall()
     assert not maya_s._previous().exists() and not updatable.source.exists()
+    assert [r["setup_id"] for r in maya_s._registry()] == ["one", "two"]      # 途中で外れた登録は、控えの一覧へ戻す
     vram_gate.clear_problem("maya-deepseek-one")
+
+
+def test_a_removal_cut_halfway_does_not_block_a_new_install(updatable, monkeypatch):
+    """評価: コードだけが消えて控えが残った形でも、次の操作が「元へ戻せません」で止まらず、登録は残る。"""
+    _cut(updatable, monkeypatch)
+    maya_s.shutil.rmtree(updatable.source)
+    assert maya_s.start_instance("maya-none")[0] is False
+    assert not maya_s._previous().exists() and [r["setup_id"] for r in maya_s._registry()] == ["one", "two"]
 
 
 def test_a_new_start_forgets_the_old_reason_and_a_stop_is_remembered(updatable, monkeypatch):

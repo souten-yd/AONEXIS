@@ -153,17 +153,21 @@ export function MessageActions({ actions, align, disabled, onSelect }: {
 
 /** 自分の発言をその場で書き直す欄。 */
 export function MessageEditor({ initial, disabled = false, onSubmit, onCancel }: {
-  initial: string; disabled?: boolean; onSubmit: (text: string) => Promise<void>; onCancel: () => void;
+  initial: string; disabled?: boolean; onSubmit: (text: string, signal: AbortSignal) => Promise<void>; onCancel: () => void;
 }) {
   const [text, setText] = useState(initial);
   const [sending, setSending] = useState(false);
   const ready = !!text.trim() && !disabled && !sending;
   // つながり直しを待つ間に押し直しても、会話を 2 つに分けない。失敗したら、書いた文を残して押せる状態へ戻す
+  // 待つ間に取り消したら（会話を移って欄が消えたときも）、つながった後に送らない
+  const sent = useRef<AbortController | null>(null);
+  useEffect(() => () => sent.current?.abort(), []);
   const submit = async () => {
     if (!ready) return;
     setSending(true);
+    sent.current = new AbortController();
     try {
-      await onSubmit(text.trim());
+      await onSubmit(text.trim(), sent.current.signal);
     } finally {
       setSending(false);
     }

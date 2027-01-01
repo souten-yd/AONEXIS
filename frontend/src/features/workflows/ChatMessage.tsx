@@ -386,7 +386,7 @@ export function MessageBubble({
   editing?: boolean;
   actionsDisabled?: boolean;
   onAction: (action: MessageAction) => void;
-  onResend: (text: string) => Promise<void>;
+  onResend: (text: string, signal: AbortSignal) => Promise<void>;
   onCancelEdit: () => void;
   msg: Msg;
   onRegister: (g: GenData) => void;

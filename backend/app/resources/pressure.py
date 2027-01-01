@@ -183,6 +183,7 @@ _tried: dict[str, int] = {}   # 手ごとの、最後に試した順番（大き
 _said: dict[str, str] = {}    # 手ごとの、最後の結果（同じ結果を何度も書かない）
 _unloads: deque[float] = deque(maxlen=8)      # 注意で LLM を降ろした時刻
 _cut_at = 0.0             # 使用中の LLM を切った時刻
+_cut_names: set[str] = set()      # その時に切ったモデル
 _told_at = 0.0
 _acting: asyncio.Task | None = None
 _acting_name = ""
@@ -200,6 +201,11 @@ def holds_background(*, asked: bool = False) -> bool:
 def just_cut(now: float | None = None) -> bool:
     """少し前に、使用中の LLM をメモリ不足で切ったか（会話は、この 1 回分だけをほかの機械でやり直す）。"""
     return bool(_cut_at) and (time.time() if now is None else now) - _cut_at <= CUT_WINDOW
+
+
+def was_cut(alias: str) -> bool:
+    """このモデルを、少し前にメモリ不足で切ったか（起動の失敗の理由に書く）。"""
+    return just_cut() and alias in _cut_names
 
 
 def read() -> Reading | None:
@@ -254,7 +260,9 @@ def _stop_loaded_llms() -> list[str]:
     rows += [("llama.cpp", str(item.get("alias") or "llama")) for item in local_llm.list_instances(runtime="llama.cpp")
              if item.get("loaded") and str(item.get("role", "llm")) == "llm"]
     stopped, left = [], []
+    _cut_names.clear()
     for runtime, alias in rows:
+        _cut_names.add(alias)          # 止める前に覚える（起動を待つ側が、止まったのを先に見る）
         try:
             ok, reason = (llama if runtime == "llama.cpp" else modules[runtime]).stop_instance(alias)
         except Exception as exc:  # noqa: BLE001 - 1 つが止まらなくても、残りを止める

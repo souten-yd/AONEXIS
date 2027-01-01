@@ -384,6 +384,15 @@ def _keep_previous(commit: str) -> None:
     os.replace(kept / "commit.part", kept / "commit")
 
 
+def _drop_previous() -> None:
+    """控えを捨てる。途中で終わった更新は、登録の一覧からモデルを外したままのことがあるので、一覧だけは控えの物へ戻す
+    （重みは残っているので、入れ直せばまた使える）。Lock held by the caller."""
+    kept = _previous()
+    if (kept / "commit").is_file() and (kept / "instances.json").is_file():
+        shutil.copy2(kept / "instances.json", root() / "instances.json")
+    shutil.rmtree(kept, ignore_errors=True)
+
+
 def _restore_previous() -> bool:
     """完全な控えがあれば、更新の前の姿へ戻す。Lock held by the caller."""
     kept = _previous()
@@ -392,6 +401,9 @@ def _restore_previous() -> bool:
     commit = (kept / "commit").read_text(encoding="utf-8").strip()
     if not re.fullmatch(r"[0-9a-f]{40}", commit):
         return False                       # 控えが完全になる前に切れた = 更新はまだ何も変えていない
+    if not source().exists():              # 削除の途中で切れた。戻す先のコードはもう無いので、登録だけを戻す
+        _drop_previous()
+        return False
     _clear_git_locks()
     _exec(["git", "checkout", "--force", "--detach", commit], cwd=source(), timeout=600)
     for name in _KEPT_ROOT:
@@ -1410,7 +1422,7 @@ def mark_used_by_base_url(_base_url: str) -> None:
 
 @_serialized(strict=False)
 def uninstall() -> dict:
-    if not installed():
+    if not installed() and not _previous().exists():     # 更新の途中で壊れた物は、起動スクリプトが無くても消せる
         raise MayaError("AONEXIS管理のMaya-Sがありません")
     if _any_running():
         raise MayaError("モデル稼働中は削除できません。停止してください")
@@ -1418,8 +1430,8 @@ def uninstall() -> dict:
     if target.is_symlink() or source().is_symlink() or not source().is_dir():
         raise MayaError("削除先にシンボリックリンクが含まれています")
     # Remove managed code only, preserve models_dir, secrets, global Maya installs.
+    _drop_previous()                       # 先に捨てる（戻す先の無い控えを残さない）
     shutil.rmtree(source())
-    shutil.rmtree(_previous(), ignore_errors=True)      # 戻す先が無くなった控えを残さない
     _prepared_marker().unlink(missing_ok=True)
     _marker().unlink(missing_ok=True)
     return runtime_status()

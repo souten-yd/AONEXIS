@@ -3,7 +3,7 @@
  *       欄に隠れない。
  * 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に
  *       進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。通信が切れている間の送り直しは、つながるのを待って 1 回だけ送り、
- *       つながらなければ日本語で理由を出して、書いた文を残す（2027-01-01 利用者の画面「Load failed」）。
+ *       つながらなければ日本語で理由を出して、書いた文を残す。待つ間に取り消したら送らない（2027-01-01 利用者の画面「Load failed」）。
  * 対象: feature:assistant
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -159,8 +159,8 @@ for (const [width, height] of [[320, 640], [430, 932], [1280, 800]] as const) {
   });
 }
 
-for (const comesBack of [true, false]) {
-  test(`resending while the phone is offline ${comesBack ? "waits and sends once" : "says why and keeps the text"}`, async ({ page }) => {
+for (const then of ["waits and sends once", "says why and keeps the text", "sends nothing after cancel"]) {
+  test(`resending while the phone is offline ${then}`, async ({ page }) => {
     test.skip(!username || !password, "CONTROL_DECK_E2E_USER/PASSWORD are required");
     await page.setViewportSize({ width: 390, height: 844 });
     await page.goto("/assistant");
@@ -190,7 +190,17 @@ for (const comesBack of [true, false]) {
     await expect(shell.getByRole("button", { name: "送っています…" })).toBeDisabled();
     await page.waitForTimeout(1500);
     expect(calls).toEqual([]);
-    if (comesBack) {
+    if (then === "sends nothing after cancel") {
+      await shell.getByRole("button", { name: "取消" }).click();
+      await expect(editor).toHaveCount(0);
+      const back = page.waitForResponse(/\/api\/v1\/health/);
+      down = false;
+      await back;                                                   // つながった後も
+      await page.waitForTimeout(1500);
+      expect(calls).toEqual([]);                                    // 送らない
+      await expect(shell.getByText("次の回答")).toBeVisible();       // 元の会話のまま
+      await expect(page.getByText(/届きませんでした|中断しました/)).toHaveCount(0);
+    } else if (then === "waits and sends once") {
       down = false;
       await expect.poll(() => calls).toEqual(["fork:u1:false"]);
       await expect(editor).toHaveCount(0);

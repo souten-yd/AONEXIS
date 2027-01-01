@@ -269,7 +269,8 @@ def test_caution_leaves_the_model_between_replies_and_waits_longer_each_time(mon
     assert asyncio.run(go())[0] is True
 
 
-def test_caution_leaves_a_model_that_is_still_loading(monkeypatch):
+@pytest.mark.parametrize("runtime", ["mlx", "llama.cpp"])
+def test_caution_leaves_a_model_that_is_still_loading(monkeypatch, runtime):
     """目的: 読み込みの途中と載ったばかりのモデルを、注意の段で「使っていない」と見て降ろさない。危険で切ったときは、理由をそう書く。
     評価: 本物の model_turn.turn の中・載った直後・3 分後の release_on_request。切った直後の起動の失敗の文。
     対象: model_turn.coming_up・resource_provider.release_on_request・container_runtime._last_words。
@@ -292,6 +293,7 @@ def test_caution_leaves_a_model_that_is_still_loading(monkeypatch):
     monkeypatch.setattr(llama, "release_loaded_llms", released)
     monkeypatch.setattr(large_model_lifecycle, "release_for_addon", none)
     monkeypatch.setattr(model_turn, "_wait_other_starts", no_others)
+    monkeypatch.setattr(large_model_lifecycle, "prepare_switch", no_others)
     monkeypatch.setattr(live_stats, "_last_end", live_stats.time.monotonic() - 9999)
     model_turn.reset()
 
@@ -299,12 +301,12 @@ def test_caution_leaves_a_model_that_is_still_loading(monkeypatch):
         provider = resource_provider.provider()
         monkeypatch.setattr(provider, "_condition", asyncio.Condition())
         monkeypatch.setattr(provider, "_active_requests", 0)
-        async with model_turn.starting("mlx", keep="gemma") as turn:
+        async with model_turn.starting(runtime, keep="gemma") as turn:
             loading = await provider.release_on_request(quiet_seconds=180)
             turn.ready = True
         fresh = await provider.release_on_request(quiet_seconds=180)
         assert stopped == []
-        monkeypatch.setattr(model_turn, "_settled_at", model_turn.time.monotonic() - 181)
+        monkeypatch.setattr(model_turn, "_ready_at", model_turn.time.monotonic() - 181)
         return loading[:2], fresh[:2], (await provider.release_on_request(quiet_seconds=180))[0]
 
     try:
@@ -312,7 +314,9 @@ def test_caution_leaves_a_model_that_is_still_loading(monkeypatch):
     finally:
         model_turn.reset()
     monkeypatch.setattr(pressure, "_cut_at", pressure.time.time())
+    monkeypatch.setattr(pressure, "_cut_names", {"gemma"})
     assert "メモリが足りなくなった" in container_runtime._last_words("mlx", "gemma", None, 0)  # noqa: SLF001
+    assert container_runtime._last_words("mlx", "other", None, 0) == ""  # noqa: SLF001 - 切っていないモデルの失敗は、本当の理由のまま
 
 
 def test_danger_stops_splash_with_the_others(monkeypatch):
