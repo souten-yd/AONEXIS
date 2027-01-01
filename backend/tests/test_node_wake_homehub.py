@@ -579,3 +579,77 @@ def test_api_connect_audit_and_secret_never_leaks(admin_client, hub, mocks, capl
     finally:
         db.close()
     assert admin_client.delete("/api/v1/inference-nodes/homehub", headers=CSRF_HEADERS).json()["connected"] is False
+
+
+# ---- LAN の住所へ届かないとき（2027-01-02 利用者「Mac から QnapHomeHub に接続できない」。macOS は、常駐のプログラムが家の LAN へ出るのを断る） ----
+
+@pytest.fixture()
+def far(monkeypatch):
+    """LAN の住所 192.168.1.57 へは出られず、同じ機械が Tailscale の 100.64.0.7 で答える。sent に、送った宛先と鍵が残る。"""
+    import errno
+
+    import httpx
+
+    from app.config import get_config
+    from app.models_mgmt import node_pair
+
+    sent, peers = [], [{"ip": "100.64.0.9", "direct": "192.168.1.9"}, {"ip": "100.64.0.7", "direct": "192.168.1.57"}]
+
+    def answer(request: httpx.Request) -> httpx.Response:
+        sent.append((str(request.url), request.headers.get("authorization", "")))
+        if request.url.host.startswith("192."):
+            raise httpx.ConnectError("No route to host") from OSError(errno.EHOSTUNREACH, "No route to host")
+        return httpx.Response(200, json={"devices": DEVICES})
+
+    def client(node, base_url, **kw):
+        host = base_url.split("//")[1].split(":")[0]
+        assert host.startswith("192.") or node["linked"] == [host]                   # 設定に無い住所は、このハブの分だけ許す
+        return httpx.AsyncClient(transport=httpx.MockTransport(answer))
+
+    async def tailscale_peers():
+        return [dict(peer) for peer in peers], "ok"
+
+    monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["192.168.1.57"])
+    monkeypatch.setattr(nodes, "http_client", client)
+    monkeypatch.setattr(node_pair, "tailscale_peers", tailscale_peers)
+    yield sent, peers
+    homehub.disconnect()
+
+
+def test_a_hub_out_of_reach_on_the_lan_is_reached_over_tailscale(far):
+    sent, _ = far
+    out = asyncio.run(homehub.connect("http://192.168.1.57:8787", KEY))
+    assert out["connected"] and out["base_url"] == "http://100.64.0.7:8787" and len(out["devices"]) == 2
+    asyncio.run(homehub.refresh())
+    assert asyncio.run(homehub.press_power("SteamMachine"))
+    assert [url.split("/api")[0] for url, _ in sent] == ["http://192.168.1.57:8787"] + ["http://100.64.0.7:8787"] * 3
+
+
+def test_the_key_goes_only_to_the_same_machine(far):
+    """どの機械か分からなければ、鍵をほかの住所へ送らず、分かる理由を返す。"""
+    sent, peers = far
+    peers[1]["direct"] = "192.168.1.58"
+    with pytest.raises(homehub.HubError, match="100. で始まる住所"):
+        asyncio.run(homehub.connect("http://192.168.1.57:8787", KEY))
+    assert len(sent) == 1 and not homehub.configured()
+
+
+def test_a_resting_machine_is_called_once_before_giving_up(monkeypatch, tmp_path):
+    """休んでいる相手の LAN の住所は、status に出ない。本物の命令の形（ping は --json を受けない）の偽物で通す。"""
+    from app.models_mgmt import node_pair
+
+    log, tool = tmp_path / "called", tmp_path / "tailscale"
+    tool.write_text(f"""#!/bin/sh
+echo "$@" >> {log}
+case "$1 $*" in
+  "ping "*--json*) exit 1;;
+  "ping "*) touch {tmp_path}/awake;;
+  *) [ -e {tmp_path}/awake ] && at=192.168.1.57:41641
+     echo '{{"Peer":{{"a":{{"Online":true,"HostName":"nas","TailscaleIPs":["100.64.0.7"],"CurAddr":"'$at'"}}}}}}';;
+esac
+""")
+    tool.chmod(0o755)
+    monkeypatch.setattr(node_pair.platform, "tool", lambda name: str(tool))
+    assert asyncio.run(node_pair.tailnet_twin("192.168.1.57")) == "100.64.0.7"
+    assert [line.split()[0] for line in log.read_text().splitlines()] == ["status", "ping", "status"]
+    assert asyncio.run(node_pair.tailnet_twin("192.168.1.99")) == ""

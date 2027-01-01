@@ -9,6 +9,7 @@
   **forceOff・長押し・on・off・press はどこからも送らない**（電源の操作は power だけ。眠らせる・切るは代理の機能）。
 - 通信は nodes.http_client（loopback 以外は egress の guarded_client＝設定 egress.lan_allowed_hosts に書いた LAN の宛先だけ・リダイレクトは辿らない）。
   宛先は保存の前に nodes.validate_base_url で検査する。
+  LAN の宛先へ届かないときは、同じ機械の Tailscale の住所でつなぎ、そちらを保存する（_over_tailnet）。
 - 失敗は日本語で返す: 401 鍵が違う・403 許していない操作・429 誤りが続いて一時停止・つながらない・時間切れ。
 """
 from __future__ import annotations
@@ -17,7 +18,7 @@ import logging
 import re
 import time
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 import httpx
 
@@ -97,11 +98,12 @@ def _explain(status: int) -> HubError:
     return HubError(f"ハブがエラーを返しました（HTTP {status}）", code="no_reply" if status == 504 else "hub_error")      # 504 は、ハブが機器の返事を待ち切れなかった
 
 
-async def _request(method: str, base_url: str, key: str, path: str, reply_s: float = TIMEOUT_S) -> Any:
-    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。reply_s は返事を待つ秒（つなぐのを待つのは、いつも TIMEOUT_S）。"""
+async def _request(method: str, base_url: str, key: str, path: str, reply_s: float = TIMEOUT_S, *, linked: list[str] | None = None) -> Any:
+    """ハブへ 1 本だけ送る（再送しない）。応答の JSON（なければ None）を返す。失敗は HubError。reply_s は返事を待つ秒（つなぐのを待つのは、いつも TIMEOUT_S）。
+    linked は、設定に書いていなくても出てよい、このハブの Tailscale の住所（_over_tailnet が決めた物）。"""
     url = base_url.rstrip("/") + path
     try:
-        async with nodes.http_client({}, base_url, timeout=httpx.Timeout(TIMEOUT_S, read=reply_s)) as client:
+        async with nodes.http_client({"linked": linked or []}, base_url, timeout=httpx.Timeout(TIMEOUT_S, read=reply_s)) as client:
             response = await client.request(method, url, headers={"Authorization": f"Bearer {key}", "Accept": "application/json"})
     except httpx.ReadTimeout as exc:         # 頼みは届いた。返事だけが来ない
         raise HubError("ハブの応答がありません（時間切れ）", code="no_reply") from exc
@@ -112,13 +114,24 @@ async def _request(method: str, base_url: str, key: str, path: str, reply_s: flo
     except httpx.HTTPError as exc:
         # 例外の文には宛先が入ることがあるが、鍵は入らない（ヘッダーは出さない）。種類だけ記録する
         logger.info("ハブへつながりません: %s", exc.__class__.__name__)
-        raise HubError("ハブへつながりません（宛先・LAN・egress.lan_allowed_hosts を確かめてください）", code="unreachable") from exc
+        raise HubError("ハブへつながりません（宛先・LAN・egress.lan_allowed_hosts を確かめてください。ハブの機械に Tailscale が入っていれば、100. で始まる住所でもつなげます）",
+                       code="unreachable") from exc
     if response.status_code >= 400:
         raise _explain(response.status_code)
     try:
         return response.json()
     except ValueError:
         return None
+
+
+async def _over_tailnet(root: str) -> tuple[str, list[str]]:
+    """LAN の宛先 root と同じ機械の、Tailscale の宛先（無ければ空）。
+    macOS は、常駐のプログラムが家の LAN へ出るのを断る（Tailscale の住所へは出られる）ので、利用者が LAN の住所を入れてもつながるようにする。"""
+    from app.models_mgmt import node_pair
+
+    parts = urlsplit(root)
+    twin = await node_pair.tailnet_twin(parts.hostname or "")
+    return (f"{parts.scheme}://{twin}" + (f":{parts.port}" if parts.port else ""), [twin]) if twin else ("", [])
 
 
 async def connect(base_url: str, key: str) -> dict:
@@ -133,10 +146,20 @@ async def connect(base_url: str, key: str) -> dict:
     token = str(key or "").strip()
     if not KEY_RE.match(token):
         raise HubError("鍵は hh_ で始まる文字列です（QnapHomeHub の管理画面で作った鍵を貼ってください）", code="bad_key", status=422)
-    devices = normalize_devices(await _request("GET", root, token, "/api/devices"))
+    linked: list[str] = []
+    try:
+        answer = await _request("GET", root, token, "/api/devices")
+    except HubError as exc:
+        if exc.code not in ("unreachable", "timeout"):
+            raise
+        other, linked = await _over_tailnet(root)
+        if not other:
+            raise
+        answer, root = await _request("GET", other, token, "/api/devices", linked=linked), other
+    devices = normalize_devices(answer)
     from app.security.crypto import encrypt_text
 
-    nodes.put_raw_setting(SETTING, {"id": HUB_ID, "base_url": root, "key": encrypt_text(token), "devices": devices,
+    nodes.put_raw_setting(SETTING, {"id": HUB_ID, "base_url": root, "key": encrypt_text(token), "devices": devices, "linked": linked,
                                     "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     return view()
 
@@ -146,7 +169,7 @@ async def refresh() -> dict:
     cfg = _stored()
     if not configured():
         raise HubError("家のハブがつながっていません", code="not_configured", status=422)
-    devices = normalize_devices(await _request("GET", str(cfg["base_url"]), _key(cfg), "/api/devices"))
+    devices = normalize_devices(await _request("GET", str(cfg["base_url"]), _key(cfg), "/api/devices", linked=cfg.get("linked")))
     nodes.put_raw_setting(SETTING, {**cfg, "devices": devices, "checked_at": time.strftime("%Y-%m-%dT%H:%M:%S")})
     return view()
 
@@ -164,7 +187,8 @@ async def press_power(device_id: str) -> bool:
     if not nodes._DEVICE_ID_RE.match(str(device_id or "")):  # noqa: SLF001
         raise HubError("ハブの機器の指定が正しくありません", code="bad_device", status=422)
     try:
-        await _request("POST", str(cfg["base_url"]), _key(cfg), f"/api/devices/{quote(device_id, safe='')}/{POWER_ACTION}", PRESS_TIMEOUT_S)
+        await _request("POST", str(cfg["base_url"]), _key(cfg), f"/api/devices/{quote(device_id, safe='')}/{POWER_ACTION}", PRESS_TIMEOUT_S,
+                       linked=cfg.get("linked"))
     except HubError as exc:
         if exc.code != "no_reply":
             raise

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 622 ファイル、7832 テスト（目的の未記入 7 ファイル）
+- backend: 622 ファイル、7839 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
@@ -6306,17 +6306,21 @@
 
 ### backend/tests/test_node_address.py
 
-目的: 機械が知らせてきた MAC と送り先が、起こし方の欄へ自動で入ること（node_pair.learn・node_status.network_section）。 目的: つないだ後も値が自動で入り、変わったら直る。人が打った値・起こす順・自動で起こすかは、勝手に変えない。 評価: 登録の中身を、知らせを受ける前と後で比べる。健康確認は、本物の HTTP の相手（手元の口）で通す。 対象: feature:inference-nodes, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/models_mgmt/node_ops.py 根拠: 2027-01-02 利用者「各機器のMACとブロードキャストアドレスは自動で入力するようにして」。それまでは 6 桁でつないだ瞬間だけ入り、後から有線にしても、機器を替えても変わらなかった。
+目的: 機械が知らせてきた MAC と送り先が、起こし方の欄へ自動で入ること（node_pair.learn・node_status.network_section）。 目的: つないだ後も値が自動で入り、変わったら直る。人が打った値・起こす順・自動で起こすかは、勝手に変えない。 評価: 登録の中身を、知らせを受ける前と後で比べる。健康確認は、本物の HTTP の相手（手元の口）で通す。 対象: feature:inference-nodes, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/models_mgmt/node_ops.py 根拠: 2027-01-02 利用者「各機器のMACとブロードキャストアドレスは自動で入力するようにして」。それまでは 6 桁でつないだ瞬間だけ入り、後から有線にしても、機器を替えても変わらなかった。 同じ日の別の組の評価（値の一致で「自動の値」を推し量ると、人の選びを取り消し、宛先を替えた後に固まり、空きの口の MAC へ移った）。
 
 - `test_a_changed_address_follows_but_a_typed_one_stays`
+- `test_a_typed_address_stays_even_after_the_machine_says_the_same` — 人が打った値と同じ値を機械が 1 度知らせても、「自動の値」にはならない。前の版で手で入れた登録も同じ。
 - `test_emptying_the_fields_brings_back_the_reported_address`
+- `test_another_machine_behind_the_address_replaces_the_old_one` — 宛先を別の機械へ替えたら、前の機械の MAC へ合図を送り続けない。
 - `test_a_machine_that_could_not_wake_gets_it_once_it_can`
-- `test_the_way_to_wake_is_not_changed` — 家のハブの機械に MAC を入れると Wake-on-LAN を先に試すようになる。手で「起こさない」にした機械も、そのまま。
-- `test_a_lost_cable_keeps_the_wired_address`
+- `test_a_machine_a_person_chose_not_to_wake_is_left_alone`
+- `test_the_way_to_wake_is_not_changed` — 家のハブの機械に MAC を入れると Wake-on-LAN を先に試すようになる。手で登録した機械の「起こさない」も、そのまま。
+- `test_a_lost_cable_keeps_the_wired_address` — ケーブルが抜けて Wi-Fi だけになった・起きた直後で有線の口が 1 つも使えない知らせでは、空きの口や Wi-Fi の MAC へ移らない。
+- `test_the_reported_port_is_the_one_with_a_cable_not_the_one_with_an_address` — 起きた直後（まだ住所が無い）と、ブリッジの下（住所はブリッジが持つ）でも、ケーブルのある口を知らせる。
 - `test_useless_reports_change_nothing`
-- `test_a_report_with_an_outside_destination_is_not_used`
+- `test_a_report_with_a_wrong_destination_is_not_used`
 - `test_the_status_tells_the_address_without_asking_the_os_every_time`
-- `test_an_agent_is_asked_once_a_day`
+- `test_an_agent_is_asked_once_a_day_without_holding_up_the_check`
 
 ### backend/tests/test_node_base_url_guard.py
 
@@ -6485,6 +6489,9 @@
 - `test_power_validation`
 - `test_suggest_prefers_name_match_and_power_devices`
 - `test_api_connect_audit_and_secret_never_leaks`
+- `test_a_hub_out_of_reach_on_the_lan_is_reached_over_tailscale`
+- `test_the_key_goes_only_to_the_same_machine` — どの機械か分からなければ、鍵をほかの住所へ送らず、分かる理由を返す。
+- `test_a_resting_machine_is_called_once_before_giving_up` — 休んでいる相手の LAN の住所は、status に出ない。本物の命令の形（ping は --json を受けない）の偽物で通す。
 
 ### backend/tests/test_noesis_docs_sync.py
 
@@ -13116,7 +13123,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 893・試験 8639・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 893・試験 8646・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 464 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

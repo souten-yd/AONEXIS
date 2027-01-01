@@ -109,7 +109,7 @@ for (const width of [1280, 320]) {
       expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
       await box.screenshot({ path: `test-results/node-idle-${width}.png` });
       await box.getByRole("button", { name: "電源の設定を保存" }).click();
-      await expect.poll(() => saved.power).toMatchObject({ idle_action: "poweroff", can_suspend: true, idle_suspend_min: 45 });
+      await expect.poll(() => saved.power).toEqual({ idle_action: "poweroff", idle_suspend_min: 45 });       // 変えた欄だけを送る
     });
 
     test("使用中かを知らせてこない機械では、電源を切る方を選べない・代理の無い機械には欄を出さない", async ({ page }) => {

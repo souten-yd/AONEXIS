@@ -159,12 +159,12 @@ def check_destination(host: str, port: int, *, chosen: bool = True) -> str:
 # ---- 探す ----
 
 async def tailscale(*args: str) -> tuple[dict, str]:
-    """`tailscale … --json` の答えと、状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。"""
+    """`tailscale … --json` の答えと、状態（ok / missing / error）。読むだけ（引数の並び・shell=False・5 秒）。ping は --json を受けないので、答えは常に空。"""
     exe = platform.tool("tailscale")
     if not exe:
         return {}, "missing"
     try:
-        proc = await asyncio.create_subprocess_exec(exe, *args, "--json", stdin=asyncio.subprocess.DEVNULL,
+        proc = await asyncio.create_subprocess_exec(exe, *args, *(() if args[0] == "ping" else ("--json",)), stdin=asyncio.subprocess.DEVNULL,
                                                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
                                                     env={**os.environ, "TAILSCALE_BE_CLI": "1"})      # Mac のアプリの中の命令が、画面を開かずに答える
     except OSError:
@@ -187,7 +187,7 @@ async def tailscale(*args: str) -> tuple[dict, str]:
 
 
 async def tailscale_peers() -> tuple[list[dict], str]:
-    """Tailscale のオンラインの相手（[{ip, name, os, dns}]）と状態（ok / missing / error）。"""
+    """Tailscale のオンラインの相手（[{ip, name, os, dns, direct}]）と状態（ok / missing / error）。direct は、いま直に話している住所（家の中なら LAN の住所。休んでいる相手は空）。"""
     status, state = await tailscale("status")
     peers = status.get("Peer") or {}
     found: list[dict] = []
@@ -201,9 +201,23 @@ async def tailscale_peers() -> tuple[list[dict], str]:
             except ValueError:
                 continue
             found.append({"ip": str(ip), "name": str(peer.get("HostName") or peer.get("DNSName") or "")[:60], "os": str(peer.get("OS") or "")[:20],
-                          "dns": str(peer.get("DNSName") or "").rstrip(".").lower()[:200]})
+                          "dns": str(peer.get("DNSName") or "").rstrip(".").lower()[:200],
+                          "direct": str(peer.get("CurAddr") or "").rsplit(":", 1)[0].strip("[]")})
             break
     return found, state
+
+
+async def tailnet_twin(address: str) -> str:
+    """LAN の住所 address の機械の、Tailscale の住所（分からなければ空）。どの機械かは、Tailscale が直に話している住所で決める。
+    休んでいる相手の住所は出ないので、そのときだけ 1 回ずつ呼びかけてから見直す。"""
+    for again in (False, True):
+        peers, _ = await tailscale_peers()
+        if twin := next((peer["ip"] for peer in peers if peer["direct"] == address), ""):
+            return twin
+        if again or not (quiet := [peer["ip"] for peer in peers if not peer["direct"]][:16]):
+            return ""
+        await asyncio.gather(*(tailscale("ping", "--c=3", "--timeout=1s", ip) for ip in quiet))
+    return ""
 
 
 async def _info(host: str, port: int, label: str) -> dict | None:

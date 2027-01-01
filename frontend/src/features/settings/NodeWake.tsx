@@ -187,7 +187,11 @@ export function HomeHubSettings({ hub, onChanged }: { hub?: HubView; onChanged: 
   const fail = (e: unknown) => show(e instanceof Error ? e.message : "操作できませんでした", "error");
   const connect = useMutation({
     mutationFn: () => connectHub(url.trim() || hub?.base_url || "", key.trim()),
-    onSuccess: (h) => { setKey(""); onChanged(); show(`ハブにつなぎました（機器 ${h.devices.length} 個）`); },
+    onSuccess: (h) => {
+      const moved = !!url.trim() && !h.base_url.endsWith(url.trim().replace(/\/+$/, "").replace(/^https?:\/\//, ""));
+      setKey(""); setUrl(""); onChanged();
+      show(`ハブにつなぎました（機器 ${h.devices.length} 個）${moved ? `。その住所へは届かなかったので、同じ機械の Tailscale の住所（${h.base_url}）でつないでいます` : ""}`);
+    },
     onError: fail,
   });
   const refresh = useMutation({ mutationFn: refreshHub, onSuccess: () => { onChanged(); show("機器の一覧を読み直しました"); }, onError: fail });
@@ -196,7 +200,7 @@ export function HomeHubSettings({ hub, onChanged }: { hub?: HubView; onChanged: 
   return (
     <div className="space-y-2" data-testid="homehub-settings">
       <SettingRows>
-        <SettingRow label="ハブの宛先" htmlFor="hub-url" hint="QnapHomeHub の LAN の住所（例 http://192.168.1.57:8787）。設定 egress.lan_allowed_hosts に書いた宛先だけ受けます">
+        <SettingRow label="ハブの宛先" htmlFor="hub-url" hint="QnapHomeHub の LAN の住所（例 http://192.168.1.57:8787）。設定 egress.lan_allowed_hosts に書いた宛先だけ受けます。届かなければ、同じ機械の Tailscale の住所を自動で使います">
           <input id="hub-url" className={settingsInputClass} value={url || hub?.base_url || ""} onChange={(e) => setUrl(e.target.value)} placeholder="http://192.168.1.57:8787" />
         </SettingRow>
         <SettingRow label="ハブの鍵（hh_…）" htmlFor="hub-key" hint="QnapHomeHub の管理画面で、機器と操作（power）を絞って作った鍵です。暗号化して保存し、画面には出しません">
