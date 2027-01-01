@@ -371,25 +371,33 @@ _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 def by_hand(node: dict) -> set[str]:
     """起こし方のうち、人が決めた欄（wake・mac_address・broadcast）。ここに無い欄は、機械が知らせてきた値で直してよい（node_pair.learn）。
-    印（wake_hand）の無い前の版の登録は、つないだときに自動で入れた記録（pair_auto）から決める。分からない物は、人が決めたとみなす。"""
-    if isinstance(node.get("wake_hand"), list):
-        return set(node["wake_hand"])
-    power, auto = node.get("power") or {}, node.get("pair_auto") or {}
-    hand = {key for key in ("mac_address", "broadcast") if power.get(key) and f"power.{key}" not in (auto.get("fields") or [])}
-    untouched = (auto.get("wake") == "none" and (power.get("wake") or "none") == "none" and not hand and not power.get("homehub_device")
-                 and not power.get("auto_wake") and (power.get("idle_action") or "none") == "none")
-    return hand if untouched else hand | {"wake"}
+    自動で入れた値を wake_auto に覚えておき、今の値がそれと違えば人の値とみなす（前の版へ戻して打ち直した値も分かる）。まだ覚えていない登録の値は、人の値とみなす。"""
+    power, auto = node.get("power") or {}, node.get("wake_auto")
+    hand = {key for key in ("mac_address", "broadcast") if power.get(key) and power[key] != (auto or {}).get(key)}
+    wake = power.get("wake") or "none"
+    if auto is None:
+        chosen = wake != "none" or (node.get("pair_auto") or {}).get("wake") != "none"          # つないだとき「起こせない」と入れたまま
+    else:
+        chosen = wake != auto.get("wake")
+    if wake == "none" and (hand or power.get("homehub_device") or power.get("auto_wake") or (power.get("idle_action") or "none") != "none"):
+        chosen = True                        # 人が別の起こし方を決めた跡がある
+    return hand | {"wake"} if chosen else hand
 
 
-def _hand_after(hand: set[str], patch: Any, before: dict, node: dict) -> set[str]:
-    """人の保存の後の by_hand。起こし方を送ってきたら、人が決めた物。空にした・知らせてきた値を選んだ欄は、自動へ戻る。"""
-    hand, sent, seen = set(hand), patch if isinstance(patch, dict) else {}, node.get("wake_seen") or {}
+def _after_hand(node: dict, patch: Any, before: dict) -> None:
+    """人の保存の後の wake_auto。起こし方を送ってきたら、人が決めた物。空にした・知らせてきた値を選んだ欄は、自動へ戻る。"""
+    sent, seen, power = patch if isinstance(patch, dict) else {}, node.get("wake_seen") or {}, node["power"]
+    if not {"wake", "mac_address", "broadcast"} & set(sent):
+        return
+    auto = dict(node.get("wake_auto") or {})
     if "wake" in sent:
-        hand.add("wake")
+        auto.pop("wake", None)
     for key, name in (("mac_address", "mac"), ("broadcast", "broadcast")):
-        if key in sent and (not sent[key] or node["power"][key] != (before.get(key) or "")):
-            (hand.discard if not sent[key] or node["power"][key] == seen.get(name) else hand.add)(key)
-    return hand
+        if key in sent and (not sent[key] or power[key] != (before.get(key) or "")):
+            auto.pop(key, None)
+            if not sent[key] or power[key] == seen.get(name):
+                auto[key] = power[key]
+    node["wake_auto"] = auto
 
 
 def _fill_address(node: dict, patch: Any) -> Any:
@@ -547,7 +555,8 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
                     raise NodeError("同じ URL のノードが登録されています")
                 node["base_url"], node["models"], demote = url, [], True
                 node.pop("model_facts", None)
-                node.pop("wake_seen", None)
+                if node.pop("wake_seen", None):
+                    node["wake_moved"] = True             # 別の機械かもしれない。次の知らせで確かめる（node_pair.learn）
                 node["linked"] = []                       # 前の宛先への許しは、持ち越さない
                 changed.append("base_url")
         if patch.get("linked") is not None:               # 画面の編集からは来ない（nodes_api の NodePatch に無い）
@@ -576,9 +585,9 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
                 state(node_id).ca_verified = False
                 changed.append("tls_fingerprint")
         if patch.get("power") is not None:
-            before, hand = node.get("power") or {}, by_hand(node)
-            node["power"] = normalize_power(_fill_address(node, patch["power"]), before)
-            node["wake_hand"] = sorted(_hand_after(hand, patch["power"], before, node))
+            before, sent = node.get("power") or {}, _fill_address(node, patch["power"])
+            node["power"] = normalize_power(sent, before)
+            _after_hand(node, sent, before)
             changed.append("power")
         if patch.get("enabled") is not None:
             node["enabled"] = bool(patch["enabled"])
@@ -1084,7 +1093,7 @@ async def probe(node: dict) -> dict:
                 parsed = {**parsed, **own, "info": {**(own.get("info") or {}), **(parsed.get("info") or {})}}
                 from app.models_mgmt import node_pair
 
-                await asyncio.to_thread(node_pair.learn, node["id"], n_body.get("network"))
+                await asyncio.to_thread(node_pair.learn, node["id"], n_body.get("network"), node["base_url"])
                 able = n_body.get("power")
                 if isinstance(able, dict) and "can_poweroff" in able and not parsed["info"].get("agent_version"):       # 相手の OS の設定は、あとで変わる
                     remember(node["id"], "agent_power", {"can_reboot": False, **{key: able.get(key) is True for key in ("can_suspend", "can_poweroff")}})

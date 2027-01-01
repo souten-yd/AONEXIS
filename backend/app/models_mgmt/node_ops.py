@@ -376,7 +376,7 @@ async def _learn_network(node: dict, key: tuple[str, str]) -> None:
         if status == 200 and isinstance(body, dict):
             from app.models_mgmt import node_pair
 
-            await asyncio.to_thread(node_pair.learn, node["id"], body.get("network"))
+            await asyncio.to_thread(node_pair.learn, node["id"], body.get("network"), key[1])
         if status in (200, 401, 403, 404):              # 診断を見せない役割の鍵・古い代理にも、何度も聞かない
             _network_due[key] = time.monotonic() + NETWORK_EVERY_S
     except OpsError as exc:

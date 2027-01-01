@@ -36,7 +36,7 @@ def network() -> dict[str, Any]:
         lan = next((a for a in addresses if a.family == socket.AF_INET), None)
         rows.append({"name": name, "mac": "" if mac == HIDDEN_MAC else mac, "ipv4": lan.address if lan else "", "broadcast": (lan.broadcast or "") if lan else "",
                      "wired": ports[name].issue != "wifi_only", "carrier": ports[name].linked})
-    rows.sort(key=lambda row: not (row["wired"] and row["carrier"]))               # つながっている有線が先
+    rows.sort(key=lambda row: (not (row["wired"] and row["carrier"]), row["name"]))      # つながっている有線が先。同じなら名前順（psutil の順は、住所の有無で変わる）
     connected = [row for row in rows if row["carrier"]]
     best = next((row for row in connected if row["mac"] and not ports[row["name"]].issue), None)
     issue = ("" if best else (ports[connected[0]["name"]].issue or "unknown") if connected else

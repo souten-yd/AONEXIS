@@ -178,13 +178,15 @@ def _register(base: str, addresses: list[str], given: dict[str, Any], before: di
         return nodes.get(made["id"]) or made
     patch: dict[str, Any] = {"base_url": base, **ours, "api_key": given["api_key"], "kind": kind, "trust": "home_lan", "trust_ack": True, "enabled": True}
     if power["wake"] == "wol":               # 前から決めてある起こし方（家のハブ・手で決めたポートなど）は変えず、相手が知らせてきた宛先だけを新しくする
-        chosen = nodes.can_wake(before.get("power") or {})
+        chosen = nodes.can_wake(before.get("power") or {}) or (before.get("wake_auto") is not None and "wake" in nodes.by_hand(before))       # 「起こさない」と決めた機械も
         patch["power"] = {key: power[key] for key in ("mac_address", "broadcast", *(() if chosen else ("wake",)))}
+    old = [name for name in (before.get("pair_auto") or {}).get("fields") or [] if name.startswith("power.")]
+    pair_auto["fields"] = list(dict.fromkeys([*pair_auto["fields"], *old]))          # 前に自動で入れた欄の記録は残す
     nodes.update(before["id"], patch, username=username)
     nodes.remember(before["id"], "agent_power", agent_power)
     nodes.remember(before["id"], "pair_auto", pair_auto)
-    if power["wake"] == "wol":
-        nodes.remember(before["id"], "wake_hand", [])          # つなぎ直して、いま入れた値。これからも相手の知らせで直す
+    if power["wake"] == "wol":               # つなぎ直して、いま入れた値。これからも相手の知らせで直す
+        nodes.remember(before["id"], "wake_auto", {key: power[key] for key in patch["power"]})
     node_pair.learn(before["id"], network)
     return nodes.get(before["id"]) or before
 

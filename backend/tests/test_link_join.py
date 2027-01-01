@@ -559,6 +559,17 @@ def test_two_connections_to_the_same_machine_at_once(pc, monkeypatch):
     assert held[asked[-1][1]] == nodes.api_key_of(node) and remote.keystore.unseal(remote.permission(node)["secret"]) == asked[-1][1]
 
 
+def test_a_machine_chosen_not_to_wake_stays_so_when_linked_again(pc):
+    """「起こさない」と決めた機械は、つなぎ直しても Wake-on-LAN にしない。自動で入っていた MAC は、これからも相手の知らせで直す。"""
+    assert press(pc).status_code == 200
+    [node] = nodes.list_nodes()
+    assert node["power"]["wake"] == "wol" and not {"mac_address", "broadcast"} & nodes.by_hand(node)
+    nodes.update(node["id"], {"power": {"wake": "none"}})
+    assert press(pc).status_code == 200
+    [node] = nodes.list_nodes()
+    assert node["power"]["wake"] == "none" and nodes.by_hand(node) == {"wake"}
+
+
 def test_the_port_chosen_by_hand_to_wake_it_stays(pc):
     """つなぎ直しても、手で決めた Wake-on-LAN の番号（ポート）は変えない。相手の機械は、番号を知らせてこない。"""
     by_hand(pc, power={"wake": "wol", "mac_address": "11:22:33:44:55:66", "broadcast": "192.168.1.255", "wake_port": 7})

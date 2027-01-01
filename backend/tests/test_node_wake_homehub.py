@@ -583,55 +583,96 @@ def test_api_connect_audit_and_secret_never_leaks(admin_client, hub, mocks, capl
 
 # ---- LAN の住所へ届かないとき（2027-01-02 利用者「Mac から QnapHomeHub に接続できない」。macOS は、常駐のプログラムが家の LAN へ出るのを断る） ----
 
+LAN, TAIL = "http://192.168.1.57:8787", "http://100.64.0.7:8787"
+
+
 @pytest.fixture()
 def far(monkeypatch):
-    """LAN の住所 192.168.1.57 へは出られず、同じ機械が Tailscale の 100.64.0.7 で答える。sent に、送った宛先と鍵が残る。"""
+    """ハブは LAN の 192.168.1.57 と、Tailscale の 100.64.0.7。closed の宛先へは出られない。sent に、送った宛先が残る。"""
     import errno
+    from types import SimpleNamespace
 
     import httpx
 
     from app.config import get_config
     from app.models_mgmt import node_pair
 
-    sent, peers = [], [{"ip": "100.64.0.9", "direct": "192.168.1.9"}, {"ip": "100.64.0.7", "direct": "192.168.1.57"}]
+    world = SimpleNamespace(sent=[], closed={"192.168.1.57"}, lost=httpx.ConnectError,
+                            peers=[{"ip": "100.64.0.9", "direct": "192.168.1.9"}, {"ip": "100.64.0.7", "direct": "192.168.1.57"}])
 
     def answer(request: httpx.Request) -> httpx.Response:
-        sent.append((str(request.url), request.headers.get("authorization", "")))
-        if request.url.host.startswith("192."):
-            raise httpx.ConnectError("No route to host") from OSError(errno.EHOSTUNREACH, "No route to host")
+        world.sent.append(str(request.url).split("/api")[0])
+        if request.url.host in world.closed:
+            raise world.lost("No route to host") from OSError(errno.EHOSTUNREACH, "No route to host")
         return httpx.Response(200, json={"devices": DEVICES})
 
     def client(node, base_url, **kw):
         host = base_url.split("//")[1].split(":")[0]
-        assert host.startswith("192.") or node["linked"] == [host]                   # 設定に無い住所は、このハブの分だけ許す
+        assert host == "192.168.1.57" or node["linked"] == [host]                   # 設定に無い住所は、このハブの分だけ許す
         return httpx.AsyncClient(transport=httpx.MockTransport(answer))
 
     async def tailscale_peers():
-        return [dict(peer) for peer in peers], "ok"
+        return [dict(peer) for peer in world.peers], "ok"
 
     monkeypatch.setattr(get_config().egress, "lan_allowed_hosts", ["192.168.1.57"])
     monkeypatch.setattr(nodes, "http_client", client)
     monkeypatch.setattr(node_pair, "tailscale_peers", tailscale_peers)
-    yield sent, peers
+    yield world
     homehub.disconnect()
 
 
 def test_a_hub_out_of_reach_on_the_lan_is_reached_over_tailscale(far):
-    sent, _ = far
-    out = asyncio.run(homehub.connect("http://192.168.1.57:8787", KEY))
-    assert out["connected"] and out["base_url"] == "http://100.64.0.7:8787" and len(out["devices"]) == 2
+    out = asyncio.run(homehub.connect(LAN, KEY))
+    assert out["connected"] and out["base_url"] == TAIL and len(out["devices"]) == 2
     asyncio.run(homehub.refresh())
     assert asyncio.run(homehub.press_power("SteamMachine"))
-    assert [url.split("/api")[0] for url, _ in sent] == ["http://192.168.1.57:8787"] + ["http://100.64.0.7:8787"] * 3
+    assert far.sent == [LAN] + [TAIL] * 3
+    assert asyncio.run(homehub.connect(TAIL, KEY))["base_url"] == TAIL       # 画面に出ている宛先のまま、鍵を入れ直せる
 
 
-def test_the_key_goes_only_to_the_same_machine(far):
-    """どの機械か分からなければ、鍵をほかの住所へ送らず、分かる理由を返す。"""
-    sent, peers = far
-    peers[1]["direct"] = "192.168.1.58"
+def test_a_hub_saved_with_the_lan_address_recovers_by_itself(far):
+    """LAN の住所で保存済みの物（前の版・Linux から写した設定）も、電源ボタンを押すときに別の道でつながる。元の道が戻れば、そちらも使える。"""
+    far.closed.clear()
+    assert asyncio.run(homehub.connect(LAN, KEY))["base_url"] == LAN and far.sent == [LAN]      # LAN で届くなら、今までどおり
+    nodes.put_raw_setting(homehub.SETTING, {k: v for k, v in nodes.raw_setting(homehub.SETTING).items() if k != "routes"})
+    far.closed.add("192.168.1.57")
+    far.sent.clear()
+    assert asyncio.run(homehub.press_power("SteamMachine")) and far.sent == [LAN, TAIL]
+    assert asyncio.run(homehub.press_power("SteamMachine")) and far.sent == [LAN, TAIL, TAIL]    # 次からは、つながった道が先
+    far.closed.clear(), far.closed.add("100.64.0.7")
+    far.peers.clear()                                                                           # Tailscale が止まった
+    assert asyncio.run(homehub.press_power("SteamMachine")) and homehub.view()["base_url"] == LAN
+
+
+def test_the_button_is_not_pressed_twice_over_two_routes(far):
+    """つながった後の失敗（書いている途中で切れた・返事が来ない）では、もう一方の道へ送り直さない。"""
+    import httpx
+
+    far.closed.clear()
+    asyncio.run(homehub.connect(LAN, KEY))
+    far.closed.add("192.168.1.57")
+    for lost in (httpx.WriteError, httpx.ReadTimeout, httpx.ReadError, httpx.WriteTimeout):
+        far.lost = lost
+        far.sent.clear()
+        try:
+            assert asyncio.run(homehub.press_power("SteamMachine")) is False
+        except homehub.HubError:
+            pass
+        assert far.sent == [LAN], lost
+
+
+@pytest.mark.parametrize("peers", [[], [{"ip": "100.64.0.9", "direct": "192.168.1.58"}],
+                                   [{"ip": "100.64.0.66", "direct": "192.168.1.57"}, {"ip": "100.64.0.7", "direct": "192.168.1.57"}]],
+                         ids=["Tailscale なし", "別の機械だけ", "同じ住所に見える機械が 2 つ"])
+def test_the_key_goes_only_to_the_same_machine(far, peers):
+    """どの機械か決められなければ、鍵をほかの住所へ送らず、分かる理由を返す。"""
+    far.peers[:] = peers
     with pytest.raises(homehub.HubError, match="100. で始まる住所"):
-        asyncio.run(homehub.connect("http://192.168.1.57:8787", KEY))
-    assert len(sent) == 1 and not homehub.configured()
+        asyncio.run(homehub.connect(LAN, KEY))
+    assert far.sent == [LAN] and not homehub.configured()
+    with pytest.raises(homehub.HubError, match="lan_allowed_hosts"):                            # 自分の Tailscale の相手でない住所は、今までどおり断る
+        asyncio.run(homehub.connect("http://100.64.0.50:8787", KEY))
+    assert far.sent == [LAN]
 
 
 def test_a_resting_machine_is_called_once_before_giving_up(monkeypatch, tmp_path):

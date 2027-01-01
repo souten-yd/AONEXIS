@@ -126,7 +126,7 @@ def test_a_machine_a_person_chose_not_to_wake_is_left_alone(machine, saves, old)
     for power in saves:
         nodes.update(pc, {"power": power})
     if old:
-        nodes.amend(pc, lambda node: node.pop("wake_hand"))
+        nodes.amend(pc, lambda node: node.pop("wake_auto", None))
     before = nodes.get(pc)["power"]
     node_pair.learn(pc, report())
     if old and len(saves) == 1:
@@ -183,6 +183,43 @@ def test_the_reported_port_is_the_one_with_a_cable_not_the_one_with_an_address(m
                       {"enp3s0": nic(OTHER), "enp9s0": nic(MAC, "192.168.1.9")}):
         monkeypatch.setattr(psutil, "net_if_addrs", lambda addresses=addresses: addresses)
         assert lent.network()["preferred_wake"]["mac"] == MAC
+    monkeypatch.setattr(lent.host, "lan_ports", lambda: {"enp3s0": LanPort("", "", True), "enp9s0": LanPort("", "", True)}, raising=False)
+    for addresses in ({"enp9s0": nic(MAC, "192.168.1.9"), "enp3s0": nic(OTHER)}, {"enp3s0": nic(OTHER, "192.168.1.3"), "enp9s0": nic(MAC)}):
+        monkeypatch.setattr(psutil, "net_if_addrs", lambda addresses=addresses: addresses)
+        assert lent.network()["preferred_wake"]["mac"] == OTHER          # 2 口とも使えるなら、いつも同じ口
+
+
+def test_an_address_typed_on_the_version_before_stays(machine):
+    """前の版は印を知らない。上げる前・戻している間に打ち直した値も、上げた後に消えない。"""
+    pc = machine({"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:99", "broadcast": "192.168.3.255"}, paired="ok")        # つないだ後に、前の版で打ち直した
+    node_pair.learn(pc, report())
+    assert address(pc) == ("wol", "aa:bb:cc:dd:ee:99", "192.168.3.255")
+    nodes.delete(pc)
+    pc = learned(machine)
+    nodes.amend(pc, lambda node: node["power"].update(mac_address="aa:bb:cc:dd:ee:98"))                                 # 前の版へ戻して打った
+    node_pair.learn(pc, report(OTHER))
+    assert address(pc)[1] == "aa:bb:cc:dd:ee:98"
+
+
+def test_a_late_answer_from_the_machine_before_is_not_used(machine):
+    pc = learned(machine)
+    asked = nodes.get(pc)["base_url"]
+    nodes.update(pc, {"base_url": "http://127.0.0.1:59233/v1", "trust": "home_lan", "trust_ack": True})
+    node_pair.learn(pc, report(OTHER), nodes.get(pc)["base_url"])
+    node_pair.learn(pc, report("aa:bb:cc:dd:ee:77"), asked)
+    assert address(pc) == ("wol", OTHER, CAST)
+
+
+@pytest.mark.parametrize("same", [False, True], ids=["別の機械", "同じ機械"])
+def test_a_wifi_only_machine_behind_the_new_address(machine, same):
+    """宛先を替えた先が Wi-Fi だけの別の機械なら、前の機械の MAC へ合図を送らない。同じ機械なら（空きの有線の口に同じ MAC がある）、値は残す。"""
+    pc = learned(machine)
+    nodes.update(pc, {"base_url": "http://127.0.0.1:59233/v1", "trust": "home_lan", "trust_ack": True})
+    free = {"name": "eth0", "mac": MAC if same else "aa:bb:cc:dd:ee:55", "ipv4": "", "broadcast": "", "wired": True, "carrier": False}
+    node_pair.learn(pc, report(OTHER, issue="wifi_only", wired=False, name="wlan0", more=[free]))
+    assert address(pc) == (("wol", MAC, CAST) if same else ("none", "", ""))
+    node_pair.learn(pc, report("aa:bb:cc:dd:ee:55"))                     # 有線をつないだ
+    assert address(pc) == ("wol", "aa:bb:cc:dd:ee:55", CAST)
 
 
 @pytest.mark.parametrize("raw", [None, "x", {}, {"interfaces": []}, report("02:00:00:00:00:00"), report("ff:ff:ff:ff:ff:ff"), report("zz"),
