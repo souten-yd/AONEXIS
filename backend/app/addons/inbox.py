@@ -518,7 +518,9 @@ def _file_name(raw: str, asset_id: str, kind: str, called: str = "") -> str:
 
     name, suffix = safe_name(raw), _SUFFIXES.get(kind) or mimetypes.guess_extension(kind) or ""
     if _nameless(name, asset_id) and (better := safe_name(called.replace("/", "／"))):
-        name = better if mimetypes.guess_type(better)[0] == kind else better + (suffix or Path(name).suffix)      # 題名の中の点は、拡張子とは限らない
+        # 題名の中の点は、拡張子とは限らない。Python の表は .wav を audio/x-wav と言うので、付ける拡張子そのものとも比べる
+        named = mimetypes.guess_type(better)[0] == kind or bool(suffix) and Path(better).suffix.lower() == suffix
+        name = better if named else better + (suffix or Path(name).suffix)
     name = name or safe_name(asset_id.replace(":", "-")) or "asset"
     if kind != "application/octet-stream" and not re.search("[A-Za-z]", Path(name).suffix):       # 「第1.5話」の .5 は拡張子でない
         name += suffix

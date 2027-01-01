@@ -156,6 +156,17 @@ def only_in(patch, module, name: str, **replaced) -> None:
     patch.setattr(module, name, types.SimpleNamespace(**{**vars(getattr(module, name)), **replaced}))
 
 
+def only_these_devices(patch, devices) -> None:
+    """broker が見る機器を、試験の間だけ devices に固定する。
+
+    `broker.devices.replace([...])` で置くだけでは、`client` のアプリの 2 秒ごとの取り直し（resources/devices.refresh_loop）が、本物の
+    機械の読みで上書きする。GPU の無い CI では仮の GPU が消え、起動が断られた（2027-01-01）。元へ戻すのは monkeypatch がする。"""
+    from app.resources.broker import broker
+
+    patch.setattr(broker.devices, "_devices", {item.id: item for item in devices})
+    patch.setattr(broker.devices, "replace", lambda _observed: None)
+
+
 @pytest.fixture
 def no_node_rounds(monkeypatch):
     """`client` のアプリは、試験の終わりまで同じプロセスで動き続ける。その 30 秒ごとの機械の見張り（nodes.health_loop）が、

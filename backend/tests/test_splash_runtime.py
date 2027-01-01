@@ -40,7 +40,7 @@ from app.platforms.linux import LinuxPlatform
 from app.resources.broker import broker
 from app.resources import pressure
 from app.resources.devices import ResourceDevice
-from tests.conftest import CSRF_HEADERS
+from tests.conftest import CSRF_HEADERS, only_these_devices
 from tests.test_inference_nodes import mocks  # noqa: F401 - fixture
 
 GIB = 1024 ** 3
@@ -206,11 +206,9 @@ def server(host, monkeypatch):
     monkeypatch.setattr(splash.sd, "reset_failed", lambda name: None)
     monkeypatch.setattr(splash.sd, "start", start)
     monkeypatch.setattr(splash.sd, "stop", stop)
-    before = broker.devices.list()
-    broker.devices.replace([ResourceDevice(id="gpu0", name="GPU", total_bytes=21 * GIB, observed_used_bytes=0),
-                            ResourceDevice(id="host", name="RAM", total_bytes=32 * GIB, observed_used_bytes=0, kind="host")])
+    only_these_devices(monkeypatch, [ResourceDevice(id="gpu0", name="GPU", total_bytes=21 * GIB, observed_used_bytes=0),
+                                     ResourceDevice(id="host", name="RAM", total_bytes=32 * GIB, observed_used_bytes=0, kind="host")])
     yield made
-    broker.devices.replace(before)
     stop("")
 
 
@@ -295,8 +293,8 @@ def test_the_need_is_always_the_limit_even_while_the_weights_are_out(engine, mon
     (tmp_path / "measured.json").write_text(json.dumps({f"splash:{ALIAS}": {"gpu_bytes": GIB}}))      # 前の版が覚えた値も使わない
     model_fit.reset_for_tests()
     engine.status = {**engine.status, "released": True}
-    before, now = broker.devices.list(), [1000.0]
-    broker.devices.replace([ResourceDevice(id="gpu0", name="GPU", total_bytes=21 * GIB, observed_used_bytes=GIB)])
+    now = [1000.0]
+    only_these_devices(monkeypatch, [ResourceDevice(id="gpu0", name="GPU", total_bytes=21 * GIB, observed_used_bytes=GIB)])
     try:
         held = resource_provider.LocalLlmCapacityProvider(broker.devices, broker.telemetry, clock=lambda: now[0])
         for _ in range(3):
@@ -306,7 +304,6 @@ def test_the_need_is_always_the_limit_even_while_the_weights_are_out(engine, mon
         asked = held.resource_request(ALIAS, "j").vram
         assert asked.resident_bytes == 12 * GIB and asked.minimum_bytes == 12 * GIB + GIB // 2
     finally:
-        broker.devices.replace(before)
         model_fit.reset_for_tests()
     assert splash.start_bytes({"max_memory": "8G"}) == 8 * GIB
 

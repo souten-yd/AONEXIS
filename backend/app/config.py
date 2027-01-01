@@ -1,7 +1,9 @@
 """アプリ設定。config/config.yaml（または CONTROL_DECK_CONFIG）を読み込む。"""
 from __future__ import annotations
 
+import contextlib
 import os
+import pwd
 import re
 import sys
 from functools import lru_cache
@@ -382,9 +384,20 @@ def install_root() -> Path | None:
     """プログラムをソースの外に置く入れ方（deploy/macos）の導入先。渡されていなければ、使っている仮想環境の隣に env.sh がある所。無ければ None。"""
     told = os.environ.get("CONTROL_DECK_ROOT")
     root = Path(told) if told else Path(sys.prefix).parent
-    if not told and not (root / "env.sh").is_file() or Path.home().resolve().is_relative_to(root.resolve()):       # ホームとその親は、利用者の場所
+    if not told and not (root / "env.sh").is_file():
+        return None
+    place = root.resolve()
+    if any(home.is_relative_to(place) and not home.is_relative_to(place / "run") for home in _homes()):       # ホームとその親は、利用者の場所
         return None
     return root
+
+
+def _homes() -> list[Path]:
+    """いまのホームと、アカウントの本当のホーム。Mac の本番は HOME を導入先の run/home に置き、利用者のホームを汚さない。"""
+    homes = [Path.home()]
+    with contextlib.suppress(KeyError):
+        homes.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    return [home.resolve() for home in homes]
 
 
 def config_path() -> Path | None:
