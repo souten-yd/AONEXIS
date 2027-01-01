@@ -598,11 +598,12 @@ def wanted(feature_id: str, spec: dict[str, Any]) -> bool | None:
     """この機械で有効か（ほかの機械から借りている間も、この機械に入れた方を見る）。登録の状態を 1 回だけ読んで決める。
 
     True = 有効。False = 登録の状態を読めて、無効と書いてある（または、読めた上で項目が無い）。
-    None = 分からない。登録の状態を読めない・項目の型が違う。状態のファイルごと無いのに、強い常駐が動いている・
-    ログイン時の起動に登録がある（一度は書かれたはずのファイルが消えた）ときも、分からない。
+    None = 分からない。登録の状態を読めない・項目の型が違う。強い常駐が動いている・ログイン時の起動に登録があるのに、
+    状態のファイルごと無い、または（Add-on は残っているのに）項目だけが無いときも、分からない（一度は書かれたはずの物が消えた）。
     分からない物を、無効として止めてはいけない。"""
-    enabled, found = addon_registry.local_enabled(str(spec["addon_id"]))
-    if found == "no-file" and _left_behind(feature_id):
+    addon_id = str(spec["addon_id"])
+    enabled, found = addon_registry.local_enabled(addon_id)
+    if (found == "no-file" or (found == "no-entry" and addon_registry.local_present(addon_id))) and _left_behind(feature_id):
         return None
     return enabled
 
@@ -771,11 +772,12 @@ def fall_back(feature_id: str, spec: dict[str, Any]) -> tuple[str, str] | None:
             return None
         try:
             package, entrypoint, addon_path = _load_package(target, feature_id, good, spec)
+            parsed = load_manifest_file(addon_path)      # 入れ替える前に、戻す版の中身を全部確かめる
             _atomic_current(root, target)
             _write_service(feature_id, target, package, entrypoint, keep=kept(spec))
             with contextlib.suppress(addon_registry.AddonRegistryError):
-                addon_registry.install(load_manifest_file(addon_path))
-        except (ReleaseBundleError, OSError) as exc:
+                addon_registry.install(parsed)
+        except (ReleaseBundleError, OSError, ValueError) as exc:
             logger.error("確かめ済みの版へ戻せません: %s（%s）", feature_id, exc)
             return None
         return selected[1].name, good

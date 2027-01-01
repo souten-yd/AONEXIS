@@ -292,3 +292,57 @@ def test_removing_fails_before_anything_is_deleted_when_the_state_is_unreadable(
     path.chmod(0o600)
     registry.uninstall("fake-addon")
     assert not registry._addon_dir("fake-addon").exists() and "fake-addon" not in json.loads(path.read_text(encoding="utf-8"))
+
+
+def test_an_update_in_the_middle_does_not_cancel_a_persons_disable(isolated_registry):
+    """目的: 人が無効化を押してから済むまでの間に更新（install）が入っても、無効化が取り消されないこと。取り消すのは、有効化だけ。
+    根拠: 2027-01-01 別の組の評価（46be5610）。更新の終わりの install が無効化の途中の印を消し、常駐が動き続けるのに「無効化しました」と出た。
+    評価: 始める → 更新 → 済ませる で無効。始める → 有効化 → 済ませる は、今までどおり有効のまま。
+    対象: addons/registry.py の install・begin_disable・complete_disable。"""
+    registry = isolated_registry
+    _install(registry)
+    registry.set_enabled("fake-addon", True)
+    assert registry.begin_disable("fake-addon")["state"] == "disable_pending"
+    _install(registry)
+    assert registry.complete_disable("fake-addon")["enabled"] is False
+    registry.set_enabled("fake-addon", True)
+    registry.begin_disable("fake-addon")
+    registry.set_enabled("fake-addon", True)
+    assert registry.complete_disable("fake-addon")["enabled"] is True
+
+
+def test_every_change_refuses_when_its_own_read_fails(isolated_registry, tmp_path):
+    """目的: 書き換えの元にする読みだけが失敗しても、空の状態から書いて、ほかの Add-on の登録を消さないこと。
+    根拠: 2027-01-01 別の組の評価（46be5610）。書く直前の確かめは通り、元の読みだけが失敗すると、登録が 1 件だけの状態に置き換わった。
+    評価: 導入・有効化・無効化・委譲の許可・借用・削除で、何回めの読みを落としても、もう 1 つの Add-on の登録が残る。
+    対象: addons/registry.py の _state_to_change を使う書き手の全部。"""
+    from app.addons.schema import parse_manifest
+
+    registry = isolated_registry
+    other = {**addon_manifest(), "id": "other-addon"}
+    real = registry._load_raw
+    changes = (
+        lambda: _install(registry), lambda: registry.set_enabled("fake-addon", True), lambda: registry.set_enabled("fake-addon", False),
+        lambda: registry.set_approved_delegations("fake-addon", []), lambda: registry.complete_disable("fake-addon"),
+        lambda: registry.borrow(parse_manifest(addon_manifest()), "node-1", {}, "digest"), lambda: registry.uninstall("fake-addon"),
+    )
+    for change in changes:
+        for broken in range(1, 9):
+            registry._state_path().unlink(missing_ok=True)
+            _install(registry)
+            _install(registry, other)
+            registry.set_enabled("other-addon", True)
+            reads = []
+
+            def load():
+                reads.append(1)
+                return ("unreadable", {}) if len(reads) == broken else real()
+
+            registry._load_raw = load
+            try:
+                change()
+            except registry.AddonRegistryError:
+                pass
+            finally:
+                registry._load_raw = real
+            assert registry.local_enabled("other-addon") == (True, "entry"), (changes.index(change), broken)

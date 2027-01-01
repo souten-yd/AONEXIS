@@ -26,6 +26,9 @@ export function residentStopConfirm(name: string) {
   };
 }
 
+/** 無効化の返事が「有効のまま」のときの文。同時の有効化で取り消されることがあり、そのときは常駐も動き続ける。 */
+export const STILL_ENABLED = "無効にできませんでした（まだ有効のままです）。もう一度お試しください";
+
 /** 要対応の案内と、そのとき前に出すボタン。文に書いたボタンは、必ずここで出す（文とボタンを 1 か所で決める）。 */
 export type ResidentAlert = { line: string; start: boolean; stop: boolean };
 

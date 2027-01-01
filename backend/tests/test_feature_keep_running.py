@@ -777,6 +777,23 @@ def test_a_lost_state_file_is_not_taken_for_disabled_while_something_is_left(ser
     assert (shown["enabled"], shown["service"]["alert"]) == (False, "")
 
 
+def test_a_lost_entry_is_not_taken_for_disabled_while_the_addon_is_left(service, kept, monkeypatch):
+    """状態のファイルはあるが、この Add-on の項目だけが無いとき: Add-on が残っていて、強い常駐が動いている・登録があるなら「分からない」。
+    Add-on ごと消えた（削除した）後なら、今までどおり無効として止める。
+    根拠: 2027-01-01 別の組の評価（46be5610）。状態のファイルを退けた後に別の Add-on が 1 つ書くと、項目の無いファイルができ、
+    次の起動で、有効な常駐が黙って止まった。"""
+    service.put(kept)
+    addons = release_bundle.addon_registry
+    monkeypatch.setattr(addons, "local_enabled", lambda _id: (False, "no-entry"))
+    monkeypatch.setattr(addons, "local_present", lambda _id: True)
+    registry.restore_feature_services()
+    assert service.calls == [] and service.running and service.autostart
+    assert registry.status("fake-addon")["service"]["alert"] == "state_unreadable"
+    monkeypatch.setattr(addons, "local_present", lambda _id: False)
+    registry.restore_feature_services()
+    assert not service.running and not service.autostart
+
+
 def test_whether_it_is_on_comes_from_one_read_only(service, kept, monkeypatch):
     """1 回の判定で、登録の状態を読むのは 1 回だけ。別の読み（status）が失敗して空を返しても、それを「無効」と読まない。
     根拠: 2027-01-01 リーダーの評価（175e85ee）。読めるかの確かめと、中身の読みが別々で、後の方だけが失敗すると無効になった。"""
@@ -850,6 +867,28 @@ def test_an_unverified_version_that_does_not_run_falls_back_to_the_verified_one(
     service.healthy = True
     registry.enable("fake-addon")
     assert service.running and service.autostart and release_bundle.current("fake-addon")[1].name == "1.0.0"
+
+
+def test_a_broken_verified_version_is_not_fallen_back_to(service, kept, tmp_path, monkeypatch):
+    """戻す先の manifest が壊れていたら、入れ替えずに、止めて無効のまま、元の理由で終える（生の例外で落とさない）。
+    根拠: 2027-01-01 別の組の評価（46be5610）。壊れた manifest の ValueError が、そのまま有効化の口から出た。"""
+    service.put(kept)
+    registry.disable("fake-addon")
+    service.offer("2.0.0")
+    release_bundle.install("fake-addon", kept)
+    root = tmp_path / "data" / "features" / "fake-addon"
+    real = release_bundle.load_manifest_file
+
+    def load(path):
+        if "1.0.0" in str(path):
+            raise ValueError("broken manifest")
+        return real(path)
+
+    monkeypatch.setattr(release_bundle, "load_manifest_file", load)
+    service.healthy = False
+    with pytest.raises(registry.FeatureError, match="did not become healthy"):
+        registry.enable("fake-addon")
+    assert (root / "current").resolve().name == "2.0.0" and not service.running and not service.enabled
 
 
 def test_a_first_version_that_does_not_run_has_nowhere_to_fall_back(service, kept, tmp_path):

@@ -5,7 +5,7 @@ import { api } from "../api/client";
 import { addonLabel, useEffectiveAddons, type AddonHealthAction } from "../api/addons";
 import { PageHeader } from "../components/PageHeader";
 import { ConfirmDialog } from "../components/ui";
-import { residentStopConfirm, useResidentAddons } from "../features/addons/resident";
+import { STILL_ENABLED, residentStopConfirm, useResidentAddons } from "../features/addons/resident";
 import { IconGrid } from "../components/icons";
 import { AddonStatusChip, addonStateMessage } from "../features/addons/AddonStatus";
 import { BorrowedScreenView } from "../features/addons/BorrowedAddons";
@@ -35,7 +35,11 @@ export default function AddonHostPage() {
     if (action.kind === "disable" && can("settings.manage")) {
       // 止まっては困る常駐を持つ物は、1 回押しただけで止めない（「機能」「拡張機能」の面と同じ確かめ）
       if (!confirmed && residents.has(addonId) && !addon?.machine) return setStopping(action);
-      await api(`/addons/${addonId}/disable`, { method: "POST" });
+      const left = await api<{ enabled?: boolean }>(`/addons/${addonId}/disable`, { method: "POST" });
+      if (left?.enabled) {
+        await queryClient.invalidateQueries({ queryKey: ["addons-effective"] });
+        return show(STILL_ENABLED, "error");
+      }
     } else if (action.kind === "retry" && can("settings.manage")) {
       await api(`/addons/${addonId}/recheck`, { method: "POST" });
     } else {

@@ -167,6 +167,10 @@ test("the extension side and the add-on's own page ask the same question", async
   await expect.poll(() => sent).toEqual(["/api/v1/addons/sample-resident-addon/disable"]);
   await row("Sample Plain").getByRole("button", { name: "無効化" }).click();      // 印の無い物は、今までどおりすぐ
   await expect.poll(() => sent).toEqual(["/api/v1/addons/sample-resident-addon/disable", "/api/v1/addons/sample-plain-addon/disable"]);
+  // 返事が有効のまま（同時の有効化で取り消された）なら、無効にしたとは出さない
+  await page.route(/\/api\/v1\/addons\/sample-plain-addon\/disable$/, (route) => route.fulfill({ json: { id: "sample-plain-addon", enabled: true } }));
+  await row("Sample Plain").getByRole("button", { name: "無効化" }).click();
+  await expect(page.getByText("無効にできませんでした（まだ有効のままです）")).toBeVisible();
 
   // Add-on 自身の画面（状態のページ）の「対応する」= 無効化 でも、同じ窓
   await page.route(/\/api\/v1\/addons\/effective$/, (route) => route.fulfill({ json: {

@@ -11,7 +11,7 @@ import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHist
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
 import { useUxPrefs } from "../stores/uxPrefs";
 import { BottomSheet, ConfirmDialog, Skeleton } from "../components/ui";
-import { RESIDENT_PENDING_LINE, RESIDENT_START_LABEL, RESIDENT_STOP_LABEL, RESIDENT_UNVERIFIED_LINE, residentAlert, residentAlertLine, residentStopConfirm, useResidentAddons, type ResidentService } from "../features/addons/resident";
+import { RESIDENT_PENDING_LINE, RESIDENT_START_LABEL, RESIDENT_STOP_LABEL, RESIDENT_UNVERIFIED_LINE, STILL_ENABLED, residentAlert, residentAlertLine, residentStopConfirm, useResidentAddons, type ResidentService } from "../features/addons/resident";
 import { AlertsSettings } from "../features/alerts/AlertsSettings";
 import { TotpSettings } from "../features/auth/TotpSettings";
 import { PasskeySettings } from "../features/auth/PasskeySettings";
@@ -1319,6 +1319,7 @@ function ExtensionsSection() {
     else void actV2(extension, "disable");
   };
   const actV2 = async (extension: InstalledAddon, action: "enable" | "disable" | "recheck" | "uninstall") => {
+    let stillEnabled = false;
     try {
       if (action === "enable") {
         await api(`/addons/${extension.id}/enable`, {
@@ -1331,7 +1332,8 @@ function ExtensionsSection() {
       } else if (action === "uninstall") {
         await api(`/addons/${extension.id}`, { method: "DELETE" });
       } else {
-        await api(`/addons/${extension.id}/${action}`, { method: "POST" });
+        const left = await api<{ enabled?: boolean }>(`/addons/${extension.id}/${action}`, { method: "POST" });
+        stillEnabled = action === "disable" && !!left?.enabled;
       }
       await Promise.all([
         qc.invalidateQueries({ queryKey: ["addons"] }),
@@ -1340,6 +1342,7 @@ function ExtensionsSection() {
       ]);
       setReviewing(null);
       if (action === "uninstall") setSelected(null);
+      if (stillEnabled) return show(STILL_ENABLED, "error");
       show(action === "enable" ? "拡張機能を有効化しました" : action === "disable" ? "拡張機能を無効化しました" : action === "recheck" ? "状態を再確認しました" : "拡張機能を削除しました");
     } catch (error) {
       show(error instanceof Error ? error.message : "拡張機能の操作に失敗しました", "error");
