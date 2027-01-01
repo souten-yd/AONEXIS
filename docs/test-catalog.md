@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7779 テスト（目的の未記入 7 ファイル）
+- backend: 620 ファイル、7780 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、799 テスト
 
 ## backend（backend/tests）
@@ -7897,6 +7897,7 @@
 - `test_default_and_recommended_machine` — 目的: 既定の機械を選べ、この機械にリーダーになれる CLI が無い時は、動かせる機械を勧めること。
 - `test_revoked_or_forgotten_team_stops_here_too` — 目的: 相手が許可を取り消した・片付けたチームを、いつまでも「実行中」にしないこと。受け取った変更は残ること。
 - `test_stop_before_it_starts` — 目的: 送っている途中でも止められ、下書きに戻ること。
+- `test_an_older_answer_does_not_undo_a_stop` — 目的: 止めた結果を出した後に、止める前に頼んだ様子が届いても、「実行中」へ戻らないこと。
 - `test_bad_changes_and_outputs_are_refused` — 目的: 相手から来た物を信じず、作業場所の外・.git へ書かず、受け取れない変更は理由を出すこと。
 - `test_next_team_sends_only_the_difference` — 目的: 同じ作業場所から続けて任せるとき、全部を送り直さないこと。相手が前の物を失っていたら、初めから送り直すこと。
 - `test_folder_without_git` — 目的: git でない作業場所も任せられ、できた物がそのまま入ること。鍵がある時は、git にする前に断ること。
@@ -13045,8 +13046,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 891・試験 8578・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 460 件
+- 試験ファイル 891・試験 8579・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 461 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13362,6 +13363,7 @@
   - `backend/tests/test_remote_teams.py`: `team_machines.overview・set_default。根拠: 約束の要点「既定は設定、札で 1 回ごとに変えられる」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._gone・before_delete。根拠: 約束の「許可を取り消したら、その相手のチームを止める」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams.tool・_still_wanted。根拠: 札の「止める」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._adopt・_pressed。根拠: 2027-01-01 Linux の全部の試験で、止めた直後に running と読めた（16 回に 3 回）。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._output_path・_receive_branch。根拠: 約束の 6。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._previous_base・_ask。根拠: 約束の「足りない分を送る」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._fast_forward・team_bundle.check_folder。根拠: 手元のチームの git の決まり。`（ファイルが無い）

@@ -473,6 +473,24 @@ def test_stop_before_it_starts(board):
     board.until(team, lambda t: (t.get("result") or {}).get("can_land"))
 
 
+def test_an_older_answer_does_not_undo_a_stop(board, caplog):
+    """目的: 止めた結果を出した後に、止める前に頼んだ様子が届いても、「実行中」へ戻らないこと。
+    評価: 走っている様子を取っておき、止めた後にそれを重ねる → 止まったまま。止めた後に頼んだ様子は重なる。
+    対象: remote_teams._adopt・_pressed。根拠: 2027-01-01 Linux の全部の試験で、止めた直後に running と読めた（16 回に 3 回）。"""
+    import copy
+
+    team = board.draft()
+    board.start(team)
+    board.running(team)
+    before, old = remote_teams._pressed.get(team, 0), copy.deepcopy(board.lender.state)  # noqa: SLF001
+    assert board.post(f"{team}/leader/stop").status_code == 200 and get_team(team)["leader_run"]["status"] == "stopped"
+    remote_teams._adopt(team, {"state": old, "revision": "old"}, "", before)  # noqa: SLF001
+    assert get_team(team)["leader_run"]["status"] == "stopped" and get_team(team)["remote"]["revision"] != "old"
+    remote_teams._adopt(team, {"state": old, "revision": "new"}, "", remote_teams._pressed[team])  # noqa: SLF001
+    assert get_team(team)["leader_run"]["status"] == "running"
+    assert "進められません" not in caplog.text        # 見張りの中の間違いは、やり直しで隠れる（結果だけでは分からない）
+
+
 def test_bad_changes_and_outputs_are_refused(board):
     """目的: 相手から来た物を信じず、作業場所の外・.git へ書かず、受け取れない変更は理由を出すこと。
     評価: 成果物の名前に .. と隠しファイル・大きさの違い。枝に外を指すリンク。どれも置かれず、チームは見え続ける。直した変更は、次に受け取れる。

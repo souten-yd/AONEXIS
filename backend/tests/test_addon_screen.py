@@ -547,6 +547,7 @@ def test_reading_a_borrowed_screen_does_not_keep_the_lender_awake(lent, monkeypa
     before = running()
     started = lent.http.post(f"{FRAME}/start", json={})
     assert started.status_code == 200
+    until(lambda: not desk._uses)               # 返事が届いた後、数えていた分が片付くまで（ほかの所と同じ）
     desk._last.clear()
     assert desk.in_use() == [] and any("Job" in reason for reason in seen[-1]) and running() == before + 1      # 画面を閉じても、仕事の間は眠らせない
     assert lent.http.post(f"{FRAME}/start", params={"end": started.json()["job"]}, json={}).json() == {"ended": 200}
