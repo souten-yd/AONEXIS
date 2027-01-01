@@ -46,9 +46,9 @@ def test_llama_catalog_has_only_qwen4_rows():
 
 
 def test_strata_families_come_from_strata_itself(discrete_gpu, live):
-    """Strata の系列は本体の目録から: Hy4-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。"""
+    """Strata の系列は本体の目録から: Hy4.1-Flash・Inkling・Ornith・Gyro を含む。NVIDIA だけの NVFP4 と提供終了は出さない。"""
     models = _by_name("strata")
-    for name in ("Qwen3.8-Flash-Next", "Swift 1.5", "Tencent Hy4-Flash", "Inkling-2-Mini", "Ornith-1.5-35B-A3B",
+    for name in ("Qwen3.8-Flash-Next", "Swift 1.5", "Tencent Hy4.1-Flash", "Inkling-2-Mini", "Ornith-1.5-35B-A3B",
                  "Qwen3.8-Flash-Next（Gyro 版）", "Qwen3.6-35B-A3B"):
         assert name in models, name
     assert not any("NVFP4" in m["name"] for m in models.values())
@@ -80,7 +80,7 @@ def test_strata_uncensored_variants_are_whitelisted_makers_in_the_same_family(di
     one = [v for v in inkling["variants"] if v["uncensored"]]
     assert [v["label"] for v in one] == ["GSQ-RCO-IQ3_S"]
     assert one[0]["files"] == ["GSQ-RCO/Huihui-Inkling-2-Mini-abliterated-GSQ-RCO-IQ3_S.gguf"]
-    assert not models["Tencent Hy4-Flash"]["has_uncensored"]          # Hy4 の無検閲版は Strata で動かない（調査）
+    assert not models["Tencent Hy4.1-Flash"]["has_uncensored"]          # Hy4 の無検閲版は Strata で動かない（調査）
     assert not models["Qwen3.8-Flash-Next"]["has_uncensored"]          # SC117 は白名単の外
 
 
@@ -257,7 +257,7 @@ def test_details_do_not_touch_network_for_rows_runtimes_fetch_themselves(discret
 
     monkeypatch.setattr(hf, "list_quantization_files", boom)
     monkeypatch.setattr(hf, "list_model_files", boom)
-    for runtime, name in (("strata", "Tencent Hy4-Flash"), ("maya", "GLM-5.3-Flash")):
+    for runtime, name in (("strata", "Tencent Hy4.1-Flash"), ("maya", "GLM-5.3-Flash")):
         model = next(m for m in _models(runtime) if m["name"] == name)
         assert asyncio.run(catalog_details.model_details(runtime, model["id"]))["variants"]
 
