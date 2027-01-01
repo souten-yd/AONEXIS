@@ -22,7 +22,18 @@ from app.platforms import launchd_units
 from app.platforms.launchd_units import Units, parse, plist
 from tests.conftest import only_in
 
-mac_only = pytest.mark.skipif(sys.platform != "darwin", reason="launchd は macOS だけ")
+def _cannot_register() -> str:
+    """本物の launchd へ登録できない理由（登録できるなら空）。「Mac か」ではなく「登録できるか」で見分ける。"""
+    if sys.platform != "darwin":
+        return "launchd は macOS だけ"
+    from app.platforms.macos import _isolated
+
+    if _isolated():
+        return "この隔離（sandbox）の中では launchd へ登録できない。出す前に隔離の外で流す（AGENTS.md）"
+    return ""
+
+
+real_launchd = pytest.mark.skipif(bool(_cannot_register()), reason=_cannot_register() or "登録できる")
 
 
 def _unit(argv: list[str], log: Path, **over) -> str:
@@ -70,20 +81,23 @@ def test_a_unit_that_never_gives_up_and_the_usual_one(tmp_path):
         _unit(["/bin/echo"], tmp_path / "l", restart_seconds=0)
 
 
-def test_the_login_copy_is_what_was_registered(tmp_path, monkeypatch):
-    """目的: launchctl の代わりの命令が、登録のときに plist を書き換える Mac で、自動起動に置く物が、登録した後の物と同じ中身であること。
-    根拠: 2027-01-01 の調べ。登録のときに plist を書き換える命令を使う Mac で、自動起動の置き場へは書き換える前の物が置かれ、
-    ログインのときだけ違う形で起きるはずだった（自動起動を使う常駐はまだ無く、起きてはいない）。
-    対象: launchd_units.Units の start・enable・refresh。評価: 登録（bootstrap）に渡されたファイルを書き換える代わりの命令で、
-    自動起動の写しと見比べる。書き換えない命令では、前と同じく指示書から作り直す。"""
+def test_the_login_copy_is_only_ever_what_was_registered(tmp_path, monkeypatch):
+    """目的: 自動起動に置かれるのが、登録（bootstrap）に成功した後の plist の写しだけであること。
+    launchctl の代わりの命令が登録のときに plist を書き換える Mac（例: 隔離の中で動かす形にする）で、書き換えを通っていない物が
+    ログインのときに起きないこと。
+    根拠: 2027-01-01 の調べと、別の組の評価。代わりの命令が失敗したとき・plist を作った直後に電源が落ちたとき、
+    作っただけ（書き換え前）の plist が自動起動に置かれ、ログインのときだけ隔離なしで起きる道があった。
+    対象: launchd_units.Units の start・enable・refresh。評価: 登録に渡されたファイルを書き換える代わりの命令を置き、
+    成功・失敗・作った直後の中断・登録の前の「入」のそれぞれで、自動起動の写しを見る。"""
     loaded: set[str] = set()
-    wrap = [True]
+    works = [True]
 
     def fake(*args, **_k):
         if args[0] == "bootstrap":
+            if not works[0]:
+                return 5, "Bootstrap failed: 5: Input/output error"      # 書き換える前に、代わりの命令が失敗した
             data = plistlib.loads(Path(args[2]).read_bytes())
-            if wrap[0] and data["ProgramArguments"][0] != "/usr/bin/env":
-                Path(args[2]).write_bytes(plistlib.dumps({**data, "ProgramArguments": ["/usr/bin/env", "BOXED=1", *data["ProgramArguments"]]}))
+            Path(args[2]).write_bytes(plistlib.dumps({**data, "ProgramArguments": ["/usr/bin/env", "BOXED=1", *data["ProgramArguments"]]}))
             loaded.add(data["Label"])
         elif args[0] == "bootout":
             loaded.discard(args[1].split("/")[-1])
@@ -95,30 +109,61 @@ def test_the_login_copy_is_what_was_registered(tmp_path, monkeypatch):
     units, name, other = Units(tmp_path / "units", tmp_path / "agents"), "cdapp-feature-sample.service", "cdapp-other.service"
     units.directory.mkdir()
 
-    def first(path: Path) -> str:
-        return plistlib.loads(path.read_bytes())["ProgramArguments"][0]
+    def arguments(path: Path) -> list[str]:
+        return plistlib.loads(path.read_bytes())["ProgramArguments"]
 
     def write(version: str) -> None:
         (units.directory / name).write_text(_unit(["/bin/sleep", version], tmp_path / "log", restart_policy="always"), encoding="utf-8")
         units.command("daemon-reload")
 
-    registered, agent = units._state(name) / "launchd.plist", units._agent(name)
+    agent = units._agent(name)
     write("300")
-    assert units.command("start", name)[0] == 0 and units.command("enable", name)[0] == 0
-    assert first(agent) == "/usr/bin/env" and agent.read_bytes() == registered.read_bytes()
+    assert units.command("enable", name)[0] == 0 and not agent.exists(), "登録に成功したことが無い物は、自動起動に置かない"
+    assert units.show(name)["UnitFileState"] == "disabled"
+    works[0] = False
+    assert units.command("start", name)[0] != 0 and not agent.exists(), "登録に失敗した物も置かない"
+    units.command("daemon-reload")
+    assert not agent.exists()
+    works[0] = True
+    assert units.command("start", name)[0] == 0
+    assert arguments(agent)[0] == "/usr/bin/env" and arguments(agent)[-1] == "300", "入にしてあった物は、最初に登録できたときに置く"
+    assert units.show(name)["UnitFileState"] == "enabled"
+    good = agent.read_bytes()
+
     (units.directory / other).write_text(_unit(["/bin/sleep", "1"], tmp_path / "log"), encoding="utf-8")
-    units.command("daemon-reload")                  # ほかの常駐の指示書が変わっても、書き換える前の形に戻らない
-    assert agent.read_bytes() == registered.read_bytes() and first(agent) == "/usr/bin/env"
     write("301")                                    # 指示書が変わった。起動し直すまで、自動起動は登録してある物のまま
-    assert first(agent) == "/usr/bin/env" and plistlib.loads(agent.read_bytes())["ProgramArguments"][-1] == "300"
-    assert units.command("restart", name)[0] == 0
-    assert agent.read_bytes() == registered.read_bytes() and plistlib.loads(agent.read_bytes())["ProgramArguments"][-1] == "301"
+    assert agent.read_bytes() == good
+    works[0] = False                                # 起こし直しで、代わりの命令が失敗する
+    assert units.command("restart", name)[0] != 0
+    assert arguments(units._state(name) / "launchd.plist")[0] != "/usr/bin/env", "作っただけの（書き換え前の）plist が残っている"
+    units.command("daemon-reload")
+    assert agent.read_bytes() == good, "失敗した後の後始末が、書き換え前の物を自動起動へ置かない"
+    assert units.command("disable", name)[0] == 0 and not agent.exists()
+    assert units.command("enable", name)[0] == 0 and agent.read_bytes() == good, "止まっている間に入れても、最後に登録できた形"
+
+    units._write(name)                              # 作った直後に電源が落ちた（登録はしていない）
+    units.command("daemon-reload")
+    assert agent.read_bytes() == good
+    works[0] = True
+    assert units.command("start", name)[0] == 0
+    assert arguments(agent) == ["/usr/bin/env", "BOXED=1", *arguments(agent)[2:]] and arguments(agent)[-1] == "301"
+    assert not [item.name for item in units.agents.iterdir() if item != agent], "置き換えの途中のファイルを残さない"
     assert units.command("disable", "--now", name)[0] == 0 and not agent.exists()
-    assert units.command("enable", name)[0] == 0 and first(agent) == "/usr/bin/env", "止めてある間に入れても、最後に登録した形"
-    wrap[0] = False                                 # 書き換えない命令（ふつうの Mac）: 前と同じく、指示書から作り直した物を置く
-    assert units.command("restart", name)[0] == 0 and first(agent) == "/bin/sh" and not (units._state(name) / "rewritten").exists()
-    write("302")
-    assert plistlib.loads(agent.read_bytes())["ProgramArguments"][-1] == "302"
+
+
+def test_a_login_entry_from_before_is_left_as_it_is(tmp_path, monkeypatch):
+    """目的: この決まりより前に置かれた自動起動（登録の写しが無い）を、消しも作り直しもしないこと。根拠: 前の版が置いた常駐の
+    自動起動を、更新しただけで失わないため。対象: Units.refresh・enable。評価: 写しの無い所に自動起動の plist だけを置いて後始末を流す。"""
+    monkeypatch.setattr(launchd_units, "launchctl", lambda *a, **k: (launchd_units.NOT_FOUND, ""))
+    units, name = Units(tmp_path / "units", tmp_path / "agents"), "cdapp-old.service"
+    units.directory.mkdir()
+    (units.directory / name).write_text(_unit(["/bin/sleep", "1"], tmp_path / "log"), encoding="utf-8")
+    units._state(name).mkdir(parents=True)
+    units.agents.mkdir()
+    units._agent(name).write_bytes(b"placed by an earlier version")
+    units.command("daemon-reload")
+    assert units.command("enable", name)[0] == 0
+    assert units._agent(name).read_bytes() == b"placed by an earlier version" and units.show(name)["UnitFileState"] == "enabled"
 
 
 def test_the_guard_gives_up_after_repeated_starts(tmp_path):
@@ -175,7 +220,7 @@ def test_an_unreadable_state_is_not_taken_for_stopped(tmp_path, monkeypatch):
     assert container_runtime.process_running(name) is False and units.stop(name) == (True, "")
 
 
-@mac_only
+@real_launchd
 def test_launchd_stops_retrying_a_missing_folder(tmp_path, monkeypatch):
     """目的・根拠: 上の試験と同じ。対象: 本物の launchd。評価: 回数の上限に達した後、もう起動を予約していない（上限を 1 にして待ちを短くする）。"""
     monkeypatch.setattr(launchd_units, "_LAUNCHCTL", "/bin/launchctl")
@@ -202,7 +247,7 @@ def test_only_our_services_are_accepted(tmp_path):
         assert "not-found" in units.command("show", name)[1]
 
 
-@mac_only
+@real_launchd
 def test_start_replace_and_stop_for_real(tmp_path, monkeypatch):
     monkeypatch.setattr(launchd_units, "_LAUNCHCTL", "/bin/launchctl")
     units = Units(tmp_path / "units", tmp_path / "agents")
@@ -232,7 +277,7 @@ def test_start_replace_and_stop_for_real(tmp_path, monkeypatch):
         units.stop(name)
 
 
-@mac_only
+@real_launchd
 def test_a_crash_is_reported(tmp_path, monkeypatch):
     monkeypatch.setattr(launchd_units, "_LAUNCHCTL", "/bin/launchctl")
     units = Units(tmp_path / "units", tmp_path / "agents")
@@ -247,7 +292,7 @@ def test_a_crash_is_reported(tmp_path, monkeypatch):
         units.stop(name)
 
 
-@mac_only
+@real_launchd
 def test_a_kept_service_comes_back_for_real(tmp_path, monkeypatch):
     """目的・根拠: test_a_unit_that_never_gives_up_and_the_usual_one と同じ。対象: 本物の launchd。
     評価: 強く止める（kill -9）を 6 回続けても、正常終了でも、毎回 1 秒ほどで別の pid で戻る。自動起動の写しを launchd へ直に登録しても同じに動く。

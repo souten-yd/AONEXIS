@@ -9,7 +9,7 @@ import subprocess
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Literal
+from typing import Literal, TypeVar
 
 from app import parts
 from app.config import data_dir
@@ -856,6 +856,7 @@ def _status(feature_id: str) -> dict:
         from app.addons import registry as addon_registry
 
         selected = release_bundle.current(feature_id)
+        service = None
         managed = selected is not None
         binary = _managed_executable(feature_id) if selected else None
         installed = selected is not None
@@ -866,8 +867,9 @@ def _status(feature_id: str) -> dict:
                 release_enabled = bool(addon_registry.status(str(spec["addon_id"]), local=True)["enabled"])
             except addon_registry.AddonRegistryError:
                 release_enabled = False
-            if release_enabled is False and not healthy and release_bundle.kept(spec):
-                error = ""      # 止まっては困る常駐は、無効にすると止める。壊れているとは言わない
+            service = _service_view(release_bundle.resident(feature_id, spec), bool(release_enabled), healthy, selected[1].name)
+            if service and not release_enabled and not healthy and not service["running"] and not service["autostart"]:
+                error = ""      # 止まっては困る常駐は、無効にすると止める。止まっていて登録も無いときだけ、壊れているとは言わない
         elif outside:
             installed = True
             version, healthy, error, release_enabled = _outside_status(outside)
@@ -954,10 +956,31 @@ def _status(feature_id: str) -> dict:
         "executable": str(binary) if binary else "",
         "pinned": str(spec.get("pinned", "")),       # 固定している版。空なら固定していない
         **({"keep_running": True} if spec.get("keep_running") is True else {}),      # 止まっては困る常駐（自動の更新から外す）
+        **({"service": service} if spec["kind"] == "release-bundle" and service else {}),   # 常駐の様子（強く動かす物だけ）
+        # 無効化で常駐も止まる物は、「拡張機能」の面と Add-on の画面でも確かめの窓を出す。どの Add-on かを伝える
+        **({"addon_id": str(spec.get("addon_id", ""))} if spec["kind"] == "release-bundle" and (service or spec.get("keep_running") is True) else {}),
         **({"outside": outside} if outside else {}),  # この画面の外で動かしている Add-on の id
         **({"model_tiers": _imagegen_tiers()} if spec.get("models") else {}),
         **({"rustxng": _rustxng_settings()} if feature_id == "rustxng" else {}),
     }
+
+
+def _service_view(resident: dict | None, wanted: bool, healthy: bool, selected_version: str) -> dict | None:
+    """止まっては困る常駐の様子を、画面に出す形にする。alert は、人が見て動く必要がある食い違い（無ければ空）。"""
+    if resident is None:
+        return None
+    if not wanted:
+        alert = "running_while_disabled" if resident["running"] or resident["autostart"] else ""
+    elif resident["stale_version"]:
+        alert = "version_mismatch"          # 更新の途中で本体が落ちた等。勝手には入れ替えない
+    elif not healthy and resident["strong"]:
+        alert = "restarting"                # 強い形は諦めない。応答が無い間は、起こし直しを繰り返している
+    elif resident["strong"] and not resident["autostart"]:
+        alert = "not_registered"            # ログインの後は起きない
+    else:
+        alert = ""
+    return {"running": resident["running"], "autostart": resident["autostart"], "alert": alert,
+            "running_version": resident["stale_version"], "selected_version": selected_version}
 
 
 def _rustxng_settings() -> dict:
@@ -1354,13 +1377,7 @@ def enable(feature_id: str) -> dict:
         # route_gated ではないので導入＝有効。切り替えるべき状態を持たない。
         return current
     if FEATURES[feature_id]["kind"] == "release-bundle" and current["installed"]:
-        from app.features import release_bundle
-
-        try:
-            release_bundle.ensure_running(feature_id, FEATURES[feature_id])
-        except release_bundle.ReleaseBundleError as exc:
-            raise FeatureError(str(exc)) from exc
-        current = status(feature_id)
+        return _enable_bundle(feature_id)
     if not current["installed"] or current["health"] != "healthy":
         raise FeatureError(f"正常な{FEATURES[feature_id]['name']}を先に導入してください")
     state = _read_state()
@@ -1370,16 +1387,44 @@ def enable(feature_id: str) -> dict:
         "external_executable": remembered,
     }
     _write_state(state)
-    if FEATURES[feature_id]["kind"] == "release-bundle":
-        from app.addons import registry as addon_registry
-
-        try:
-            # Repairing an already enabled service must preserve its capability grants.
-            if not current["requested_enabled"]:
-                addon_registry.set_enabled(str(FEATURES[feature_id]["addon_id"]), True, local=True)
-        except addon_registry.AddonRegistryError as exc:
-            raise FeatureError(str(exc)) from exc
     # 外部PATHの実体を有効化した場合は install を通らないので、ここでも整える。
+    _autoconfigure(feature_id)
+    return status(feature_id)
+
+
+def _enable_bundle(feature_id: str) -> dict:
+    """導入済みの束を有効にする（修復も同じ道）。失敗したら、元が無効なら止めて、ログイン時の起動からも外す。"""
+    from app.addons import registry as addon_registry
+    from app.features import release_bundle
+
+    spec = FEATURES[feature_id]
+    with release_bundle.feature_lock(feature_id):
+        before = release_bundle.wanted(spec)
+        try:
+            release_bundle.ensure_running(feature_id, spec)
+            invalidate_feature_cache()
+            current = status(feature_id)
+            if current["health"] != "healthy":
+                raise FeatureError(f"正常な{spec['name']}を先に導入してください")
+            state = _read_state()
+            state[feature_id] = {**state.get(feature_id, {}), "enabled": True, "external_executable": ""}
+            _write_state(state)
+            # Repairing an already enabled service must preserve its capability grants.
+            if not before:
+                addon_registry.set_enabled(str(spec["addon_id"]), True, local=True)
+            release_bundle.settle(feature_id, spec)
+        except (release_bundle.ReleaseBundleError, addon_registry.AddonRegistryError, FeatureError) as exc:
+            if not before:      # 有効にできなかった物を、動いたまま・登録したままにしない
+                try:
+                    addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
+                except addon_registry.AddonRegistryError:
+                    pass
+                left = release_bundle.settle_quietly(feature_id, spec, want=False)
+                if left:
+                    raise FeatureError(f"{exc}（止めることもできませんでした: {left}）") from exc
+            raise exc if isinstance(exc, FeatureError) else FeatureError(str(exc)) from exc
+        finally:
+            invalidate_feature_cache()
     _autoconfigure(feature_id)
     return status(feature_id)
 
@@ -1462,9 +1507,83 @@ def restore_enabled_services() -> None:
     restore_feature_services()
 
 
+T = TypeVar("T")
+
+
+def _bundle_of(addon_id: str) -> str:
+    """この Add-on を入れている束の機能の id（無ければ空）。"""
+    sync_private(look=False)
+    return next((feature_id for feature_id, spec in FEATURES.items()
+                 if spec["kind"] == "release-bundle" and spec.get("addon_id") == addon_id), "")
+
+
+def withdraw_addon(addon_id: str, change: Callable[[], T]) -> T:
+    """「拡張機能」の面・Add-on 自身の画面からの無効化と削除（change）。この面から入れた束の常駐も、同じ鍵の中で合わせる。
+
+    ほかの機械から借りている間の操作は、借りている方に効く。この機械の常駐は変えない。"""
+    from app.addons import registry as addon_registry
+    from app.features import release_bundle
+
+    feature_id = _bundle_of(addon_id)
+    if not feature_id:
+        return change()
+    try:
+        return release_bundle.withdraw(feature_id, FEATURES[feature_id], change, force=not addon_registry.machine_of(addon_id))
+    finally:
+        invalidate_feature_cache()
+
+
+def remove_addon(addon_id: str) -> dict:
+    """「拡張機能」の面からの削除。止まっては困る常駐を持つ物を借りている間は、借りるのをやめるだけ（この機械の物は元の設定へ戻る）。"""
+    from app.addons import registry as addon_registry
+    from app.features import release_bundle
+
+    feature_id = _bundle_of(addon_id)
+
+    def change() -> dict:
+        if (feature_id and addon_registry.machine_of(addon_id) and release_bundle.current(feature_id) is not None
+                and release_bundle.resident(feature_id, FEATURES[feature_id]) is not None):
+            addon_registry.return_home(addon_id)
+            return {**addon_registry.status(addon_id), "returned_home": True}
+        return addon_registry.uninstall(addon_id)
+
+    return withdraw_addon(addon_id, change)
+
+
+def addon_enabled(addon_id: str, before: bool) -> None:
+    """「拡張機能」の面から有効にした後。止まっては困る常駐は、ここで起こして登録する（止まったまま有効にしない）。
+
+    起こせなければ、元が無効なら無効へ戻して止め、失敗として伝える。印の無い物・借りている物は今のまま。"""
+    from app.addons import registry as addon_registry
+    from app.features import release_bundle
+
+    feature_id = _bundle_of(addon_id)
+    if not feature_id or addon_registry.machine_of(addon_id):
+        return
+    spec = FEATURES[feature_id]
+    if not release_bundle.kept(spec) or release_bundle.current(feature_id) is None or host_support.unsupported(feature_id):
+        return
+    try:
+        with release_bundle.feature_lock(feature_id):
+            if not release_bundle.wanted(spec):
+                return
+            try:
+                release_bundle.ensure_running(feature_id, spec)
+                release_bundle.settle(feature_id, spec)
+            except release_bundle.ReleaseBundleError as exc:
+                if not before:
+                    try:
+                        addon_registry.set_enabled(addon_id, False, local=True)
+                    except addon_registry.AddonRegistryError:
+                        pass
+                    release_bundle.settle_quietly(feature_id, spec, want=False)
+                raise FeatureError(f"常駐を起動できませんでした: {exc}") from exc
+    finally:
+        invalidate_feature_cache()
+
+
 def restore_feature_services() -> None:
     """導入済みで有効な機能のサービスだけを起こす（取得・再導入・許可の付け直しはしない）。"""
-    from app.addons import registry as addon_registry
     from app.features import release_bundle
 
     sync_private(look=False)
@@ -1474,10 +1593,17 @@ def restore_feature_services() -> None:
         try:
             if release_bundle.current(feature_id) is None:
                 continue
-            if not addon_registry.status(str(spec["addon_id"]), local=True)["enabled"]:
-                continue
-            release_bundle.ensure_running(feature_id, spec)
-            logger.info("有効なfeatureのサービスを起動確認しました: %s", feature_id)
+            with release_bundle.feature_lock(feature_id):
+                if release_bundle.wanted(spec):
+                    release_bundle.ensure_running(feature_id, spec)      # 動いている物は起こし直さない
+                    logger.info("有効なfeatureのサービスを起動確認しました: %s", feature_id)
+                # 止まっては困る常駐の食い違いを直す: 無効なのに動いている・登録がある → 止めて外す。
+                # 有効なのに登録が無い → 入れ直す。印の無い物には触れない。
+                release_bundle.settle(feature_id, spec)
+                seen = release_bundle.resident(feature_id, spec)
+                if seen and seen["stale_version"]:
+                    logger.error("featureの常駐が、選ばれている版と違う版で動いています（入れ替えません）: %s（動いている版 %s）",
+                                 feature_id, seen["stale_version"])
         except Exception:
             # One broken package must not prevent the Host or other Add-ons from starting.
             logger.exception("featureサービスの起動復旧に失敗しました: %s", feature_id)
@@ -1499,11 +1625,21 @@ def disable(feature_id: str) -> dict:
 
         from app.features import release_bundle
 
+        spec = FEATURES[feature_id]
+
+        def change() -> None:
+            try:
+                addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
+            except addon_registry.AddonRegistryError:
+                if release_bundle.wanted(spec):      # 登録がもう無い（「拡張機能」の面で消した後）なら、無効にする物が無いだけ
+                    raise
+
         try:
-            addon_registry.set_enabled(str(FEATURES[feature_id]["addon_id"]), False, local=True)
-            release_bundle.stand_down(feature_id, FEATURES[feature_id])
+            release_bundle.withdraw(feature_id, spec, change)
         except (addon_registry.AddonRegistryError, release_bundle.ReleaseBundleError) as exc:
             raise FeatureError(str(exc)) from exc
+        finally:
+            invalidate_feature_cache()
     return status(feature_id)
 
 

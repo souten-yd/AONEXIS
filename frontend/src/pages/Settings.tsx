@@ -11,6 +11,7 @@ import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHist
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
 import { useUxPrefs } from "../stores/uxPrefs";
 import { BottomSheet, ConfirmDialog, Skeleton } from "../components/ui";
+import { residentAlertLine, residentStopConfirm, useResidentAddons, type ResidentService } from "../features/addons/resident";
 import { AlertsSettings } from "../features/alerts/AlertsSettings";
 import { TotpSettings } from "../features/auth/TotpSettings";
 import { PasskeySettings } from "../features/auth/PasskeySettings";
@@ -988,13 +989,13 @@ const FEATURE_KIND_CHIPS: Record<string, string> = { opencode: "開発", cli: "A
 
 /** 導入済みなのに動いていない（修復・復旧が要る）。左の一覧と面の札の「要対応」の印にも使う。 */
 function featureBroken(addon: AddonState): boolean {
-  return addon.installed && (!!addon.error || (addon.kind === "release-bundle" && addon.requested_enabled && !addon.enabled));
+  return addon.installed && (!!addon.error || !!addon.service?.alert || (addon.kind === "release-bundle" && addon.requested_enabled && !addon.enabled));
 }
 
 /** 左の一覧・面の札に出す「要対応」（オプション機能）。一覧と同じ問い合わせを使い回す。 */
 function useFeatureAttention(enabled: boolean): string[] {
   const { data } = useQuery({ queryKey: ["features"], queryFn: () => api<AddonState[]>("/features"), enabled, staleTime: 60_000 });
-  return (data ?? []).filter(featureBroken).map((a) => `${a.name} の修復が必要です`);
+  return (data ?? []).filter(featureBroken).map((a) => a.service?.alert ? `${a.name}: ${residentAlertLine(a.service)}` : `${a.name} の修復が必要です`);
 }
 
 /** その機能の個別の設定が置いてある画面（札から 1 回で開く）。設定が札の中（詳細と操作）だけの機能は null。 */
@@ -1044,6 +1045,9 @@ interface AddonState {
   pinned?: string;
   /** 止まっては困る常駐（非公開の目録の印）。毎日の自動更新から外れ、更新は押したときだけ。 */
   keep_running?: boolean;
+  /** 止まっては困る常駐の様子（強く動かす物だけ）。alert があれば要対応。 */
+  service?: ResidentService;
+  addon_id?: string;
   /** RustXNG の設定（検索の窓口・検索サイトの結果の画面も読むか）。 */
   rustxng?: RustxngState;
   /** ニュースの画像生成: 精度の段（小・中・大）ごとのモデルの導入状況。 */
@@ -1307,6 +1311,13 @@ function ExtensionsSection() {
       show(error instanceof Error ? error.message : "委譲の許可を変更できませんでした", "error");
     }
   };
+  // 止まっては困る常駐を持つ物は、無効化で常駐も止まる（この機械に入れた物だけ。借りている物は止まらない）
+  const residents = useResidentAddons(true);
+  const [stoppingV2, setStoppingV2] = useState<InstalledAddon | null>(null);
+  const askDisableV2 = (extension: InstalledAddon) => {
+    if (residents.has(extension.id) && !extension.machine) setStoppingV2(extension);
+    else void actV2(extension, "disable");
+  };
   const actV2 = async (extension: InstalledAddon, action: "enable" | "disable" | "recheck" | "uninstall") => {
     try {
       if (action === "enable") {
@@ -1356,7 +1367,7 @@ function ExtensionsSection() {
             <div className="min-w-0 flex-1"><div className="flex flex-wrap items-center gap-2"><p title={extension.name} className="min-w-0 truncate text-sm font-semibold">{extension.name}<span className="num ml-2 text-[10px] font-normal text-zinc-400">v{extension.version}</span></p><span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[9px] font-semibold text-zinc-500 dark:bg-zinc-800">SERVICE</span><AddonStatusChip state={extension.state} /></div><p className="mt-1 truncate text-[11px] text-zinc-400">{extension.health?.message || addonStateMessage(extension.state)}</p>{extension.machine && <BorrowedMachine machineId={extension.machine} />}</div>
             <div className="flex w-full flex-wrap justify-end gap-2 sm:w-auto">
               <button onClick={() => setSelected(extension.id)} className="rounded-xl px-3 py-2 text-xs font-medium text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">詳細</button>
-              {extension.enabled ? <button onClick={() => void actV2(extension, "disable")} className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-medium dark:bg-zinc-800">無効化</button> : <button onClick={() => openReview(extension)} disabled={extension.state === "incompatible"} className="rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40">有効化</button>}
+              {extension.enabled ? <button onClick={() => askDisableV2(extension)} className="rounded-xl bg-zinc-100 px-3.5 py-2 text-xs font-medium dark:bg-zinc-800">無効化</button> : <button onClick={() => openReview(extension)} disabled={extension.state === "incompatible"} className="rounded-xl bg-accent-600 px-3.5 py-2 text-xs font-medium text-white disabled:opacity-40">有効化</button>}
               {extension.machine ? <StopBorrowing id={extension.id} name={extension.name} /> : <button onClick={() => setRemoving({ id: extension.id, api: "v2" })} className="rounded-xl px-3 py-2 text-xs text-red-600 hover:bg-red-50 dark:hover:bg-red-950/40">削除</button>}
             </div>
           </div>
@@ -1388,10 +1399,12 @@ function ExtensionsSection() {
             <p>{selectedExtension.machine ? "貸している機械の側で、求める権限が増えました。" : "更新で、求める権限が増えました。"}承認するまで、増えた分は使えません: {(selectedExtension.host_capabilities ?? []).filter((item) => !selectedExtension.granted_capabilities.includes(item)).join("、")}</p>
             <button onClick={() => openReview(selectedExtension)} className="mt-2 min-h-11 rounded-xl bg-amber-600 px-4 text-sm font-semibold text-white">増えた権限を確認する</button>
           </div>}
-          <div className="flex flex-wrap gap-2"><button onClick={() => void actV2(selectedExtension, "recheck")} disabled={!selectedExtension.enabled} className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white disabled:opacity-40">再確認</button>{selectedExtension.enabled && <button onClick={() => void actV2(selectedExtension, "disable")} className="min-h-11 rounded-xl bg-zinc-100 px-4 text-sm dark:bg-zinc-800">無効化</button>}</div>
+          <div className="flex flex-wrap gap-2"><button onClick={() => void actV2(selectedExtension, "recheck")} disabled={!selectedExtension.enabled} className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white disabled:opacity-40">再確認</button>{selectedExtension.enabled && <button onClick={() => askDisableV2(selectedExtension)} className="min-h-11 rounded-xl bg-zinc-100 px-4 text-sm dark:bg-zinc-800">無効化</button>}</div>
         </div>
       </BottomSheet>}
-      {removing && <ConfirmDialog title="拡張機能を削除しますか？" message="AONEXISが管理するmanifestと有効化状態を削除します。外部service本体とdataは削除しません。" confirmLabel="削除する" onConfirm={() => { const target = removing; setRemoving(null); if (target.api === "v1") void actV1(target.id, "uninstall"); else { const extension = extensions?.find((item) => item.id === target.id); if (extension) void actV2(extension, "uninstall"); } }} onClose={() => setRemoving(null)} />}
+      {stoppingV2 && <ConfirmDialog {...residentStopConfirm(stoppingV2.name)}
+        onConfirm={() => { const target = stoppingV2; setStoppingV2(null); void actV2(target, "disable"); }} onClose={() => setStoppingV2(null)} />}
+      {removing && <ConfirmDialog title="拡張機能を削除しますか？" message={`AONEXISが管理するmanifestと有効化状態を削除します。外部service本体とdataは削除しません。${residents.has(removing.id) && !extensions?.find((item) => item.id === removing.id)?.machine ? "この拡張機能の常駐も止まります。" : ""}`} confirmLabel="削除する" onConfirm={() => { const target = removing; setRemoving(null); if (target.api === "v1") void actV1(target.id, "uninstall"); else { const extension = extensions?.find((item) => item.id === target.id); if (extension) void actV2(extension, "uninstall"); } }} onClose={() => setRemoving(null)} />}
     </section>
   );
 }
@@ -1689,6 +1702,13 @@ function AddonsSection() {
     }
   };
 
+  // 止まっては困る常駐は、無効化で止まる。1 回押しただけで止めない（確かめる）
+  const [stopping, setStopping] = useState<AddonState | null>(null);
+  const askDisable = (addon: AddonState) => {
+    if (addon.keep_running || addon.service) setStopping(addon);
+    else void act(addon, "disable");
+  };
+
   const btn = "min-h-10 rounded-xl px-3.5 text-xs font-medium";
   const busy = jobId !== null || reloading;
   const requiresName = (addon: AddonState) => (addons ?? []).find((a) => a.id === addon.requires)?.name ?? addon.requires;
@@ -1699,6 +1719,7 @@ function AddonsSection() {
     addon.host_note && !addon.available ? addon.summary
       : addon.outside && addon.error ? addon.error
       : addon.outside && !addon.enabled ? "登録済み（無効）— 「拡張機能」で有効にできます"
+      : addon.installed && addon.service?.alert ? residentAlertLine(addon.service)
       : addon.installed && addon.error ? `修復が必要: ${addon.error}`
       : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「OpenCode の設定」で開発ワークフローを確認）"
       : addon.enabled ? addon.summary
@@ -1740,6 +1761,11 @@ function AddonsSection() {
         className={`${btn} bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40`}>
         {mine(addon) && jobKind === "install" ? "再導入中…" : "再導入"}
       </button>;
+    }
+    if (addon.service && ["running_while_disabled", "restarting", "version_mismatch"].includes(addon.service.alert)) {
+      // 切なのに動いている・起動を繰り返している: 止めるのを前に出す（畳んだ中を探させない）
+      return <button data-feature-stop onClick={() => askDisable(addon)} disabled={busy}
+        className={`${btn} bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-40`}>無効化</button>;
     }
     if (!addon.enabled && addon.route_gated) {
       return <button onClick={() => void act(addon, "enable")} disabled={busy}
@@ -2025,8 +2051,9 @@ function AddonsSection() {
                                 {mine(addon) && jobKind === "update" ? "更新中…" : "更新"}
                               </button>
                             )}
-                            {addon.enabled && addon.route_gated && (
-                              <button onClick={() => void act(addon, "disable")} disabled={busy}
+                            {/* 起動に失敗し続ける物・切なのに動いている物も、ここから止められる */}
+                            {(addon.enabled || (addon.installed && addon.requested_enabled) || addon.service?.running || addon.service?.autostart) && addon.route_gated && (
+                              <button onClick={() => askDisable(addon)} disabled={busy}
                                 className={`${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800 dark:text-zinc-300`}>無効化</button>
                             )}
                             {/* llama.cpp は登録済みモデル全部の土台なので、アドオン画面からは消させない。 */}
@@ -2061,6 +2088,11 @@ function AddonsSection() {
         <p className="mt-3 animate-pulse rounded-xl bg-accent-50 px-3 py-2 text-xs text-accent-700 dark:bg-accent-600/10 dark:text-accent-300">
           AONEXISを再読み込みして反映しています…
         </p>
+      )}
+      {stopping && (
+        <ConfirmDialog {...residentStopConfirm(stopping.name)}
+          onConfirm={() => { const target = stopping; setStopping(null); void act(target, "disable"); }}
+          onClose={() => setStopping(null)} />
       )}
       {uninstalling && (
         <ConfirmDialog

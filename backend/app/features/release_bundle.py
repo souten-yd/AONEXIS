@@ -3,8 +3,10 @@ from __future__ import annotations
 import base64
 import binascii
 import contextlib
+import fcntl
 import hashlib
 import json
+import logging
 import os
 import platform
 import re
@@ -13,12 +15,14 @@ import stat
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import urllib.parse
 import urllib.request
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any
+from typing import Any, TypeVar
 
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
@@ -33,6 +37,7 @@ from app.features import part_env, private_catalog
 from app.platforms import host
 from app.web_collector import download, egress, github_api
 
+logger = logging.getLogger("control_deck.features")
 PACKAGE_MANIFEST = "control-deck-feature.json"
 MAX_METADATA_BYTES = 2 * 1024 * 1024
 VERSION_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$")
@@ -556,31 +561,149 @@ def _write_service(
     systemd.write_unit(_unit_name(feature_id), content)
 
 
-def _autostart(feature_id: str, keep: bool) -> None:
-    """止まっては困る常駐だけ、ログインのときに OS が直接起こす（AONEXIS が起きていなくても）。
+# ── 止まっては困る常駐: 望む状態に合わせる 1 か所 ─────────────────────────────
+#
+# 望む状態は 1 つ: この機械で有効なら「強く動く＋ログイン時の起動に登録」、無効なら「止まっている＋登録なし」。
+# 導入・更新・戻し・有効化・無効化・削除・起動時の復旧は、どれも機能ごとの鍵の中で最後に settle を呼ぶ。
+# 守ること: 2 つ同時に動かさない／人が止めたら止まったまま／黙って止まったまま・黙って動いたままにしない。
 
-    起動した後に呼ぶ（Mac は、登録した物と同じ中身を自動起動に置く）。印が外れた物・止めた物の登録は消す。
-    印の無い物は登録したことが無いので、何も変えない。
-    """
-    unit = _unit_name(feature_id)
-    if keep or systemd.query_status(unit).get("enabled"):
-        systemd.set_enabled(unit, keep)
-    if keep and not systemd.query_status(unit).get("enabled"):      # 登録の失敗は黙って通さない（ログインの後、起きないまま気づけない）
-        raise ReleaseBundleError("feature service could not be registered to start at login")
+_held = threading.local()
+T = TypeVar("T")
 
 
-def stand_down(feature_id: str, spec: dict[str, Any]) -> None:
-    """無効にした「止まっては困る常駐」を止め、自動起動の登録も消す。印の無い物は今までどおり触れない。
-
-    印が目録から外れた後でも、強く動かしている間（自動起動の登録がある間）は同じに止める。
-    """
-    unit = _unit_name(feature_id)
-    if not (kept(spec) or systemd.query_status(unit).get("enabled")):
+@contextlib.contextmanager
+def feature_lock(feature_id: str) -> Iterator[None]:
+    """機能ごとの鍵。スレッドにも、別のプロセス（CLI など）にも効く。同じスレッドからは重ねて取れる。"""
+    depth: dict[str, int] = _held.__dict__.setdefault("depth", {})
+    if depth.get(feature_id):
+        depth[feature_id] += 1
+        try:
+            yield
+        finally:
+            depth[feature_id] -= 1
         return
-    systemd.set_enabled(unit, False)       # 先に消す。止めるのに失敗しても、次のログインで起きない
-    ok, error = systemd.stop(unit)
-    if not ok:
-        raise ReleaseBundleError(f"feature service failed to stop: {error[:200]}")
+    descriptor = os.open(_feature_root(feature_id) / ".lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        depth[feature_id] = 1
+        try:
+            yield
+        finally:
+            depth[feature_id] = 0
+    finally:
+        os.close(descriptor)      # 閉じると鍵も外れる
+
+
+def wanted(spec: dict[str, Any]) -> bool:
+    """この機械で有効か（ほかの機械から借りている間も、この機械に入れた方を見る）。登録が無ければ無効。"""
+    try:
+        return bool(addon_registry.status(str(spec["addon_id"]), local=True)["enabled"])
+    except addon_registry.AddonRegistryError:
+        return False
+
+
+def _strong(feature_id: str) -> bool:
+    """いま書いてある指示書が、止まっては困る常駐の形か（目録の印が後から外れても、動いている物はこの形のまま）。"""
+    content = systemd.read_unit(_unit_name(feature_id))
+    return "\nRestart=always\n" in content and "\nStartLimitIntervalSec=0\n" in content
+
+
+def resident(feature_id: str, spec: dict[str, Any]) -> dict[str, Any] | None:
+    """止まっては困る常駐として扱う物の今の様子。扱わない物（印が無く、強い形でも登録済みでもない）は None。"""
+    state = systemd.query_status(_unit_name(feature_id))
+    strong = _strong(feature_id)
+    if not (kept(spec) or strong or state.get("enabled")):
+        return None
+    selected = current(feature_id)
+    started = _started(feature_id)
+    return {
+        "strong": strong, "autostart": bool(state.get("enabled")), "status": state["status"],
+        # 止まっている（登録も無い）と言えるのは、読めて、止まっているときだけ
+        "running": state["status"] not in ("STOPPED", "UNKNOWN") or state.get("readable") is False,
+        "restarts": int(state.get("restart_count") or 0),
+        # 更新の途中で本体が落ちると、前の版が動いたまま current だけが進む
+        "stale_version": started if selected and started and started != selected[1].name and state["status"] == "RUNNING" else "",
+    }
+
+
+def _started_path(feature_id: str) -> Path:
+    return _feature_root(feature_id) / "started-version"
+
+
+def _started(feature_id: str) -> str:
+    try:
+        return _started_path(feature_id).read_text(encoding="utf-8").strip()
+    except OSError:
+        return ""
+
+
+def _note_started(feature_id: str, version_root: Path | None) -> None:
+    """最後に起動に成功した版を残す（None なら消す）。動いている版と current の食い違いを、後から見つけるため。"""
+    path = _started_path(feature_id)
+    if version_root is None:
+        path.unlink(missing_ok=True)
+        return
+    partial = path.with_suffix(".part")
+    partial.write_text(version_root.name, encoding="utf-8")
+    os.replace(partial, path)
+
+
+def settle(feature_id: str, spec: dict[str, Any], *, want: bool | None = None) -> None:
+    """止まっては困る常駐を、望む状態に合わせる。印の無い物（強い形でも登録済みでもない）には触れない。
+
+    有効: 強い形で動いていれば、ログイン時の起動に登録する（起動した後にだけ。Mac は登録した物と同じ中身を置く）。
+          強い形でない物の登録は消す。止まっている物はここでは起こさない（起こすのは ensure_running・install）。
+    無効: 登録を先に消し、止める。止められなければ失敗として伝える。
+    want を渡すと、登録（有効・無効）を読まずにその向きへ合わせる（登録の側が失敗しても止めるため）。
+    """
+    with feature_lock(feature_id):
+        now = resident(feature_id, spec)
+        if now is None:
+            return
+        unit = _unit_name(feature_id)
+        if wanted(spec) if want is None else want:
+            register = now["strong"] and now["status"] == "RUNNING"
+            if now["autostart"] and not now["strong"]:
+                systemd.set_enabled(unit, False)
+            elif register and not now["autostart"]:
+                systemd.set_enabled(unit, True)
+                if not systemd.query_status(unit).get("enabled"):      # 黙って通さない（ログインの後、起きないまま気づけない）
+                    raise ReleaseBundleError("feature service could not be registered to start at login")
+            return
+        if now["autostart"]:
+            systemd.set_enabled(unit, False)       # 先に消す。止めるのに失敗しても、次のログインで起きない
+        ok, error = systemd.stop(unit)
+        after = systemd.query_status(unit)
+        if not ok or after["status"] not in ("STOPPED", "UNKNOWN") or after.get("readable") is False:
+            raise ReleaseBundleError(f"feature service failed to stop: {error[:200]}")
+        _note_started(feature_id, None)
+
+
+def settle_quietly(feature_id: str, spec: dict[str, Any], *, want: bool | None = None) -> str:
+    """失敗の途中の後始末として合わせる。ここでの失敗は記録に残し、理由を返す（元の失敗に添える）。"""
+    try:
+        settle(feature_id, spec, want=want)
+    except ReleaseBundleError as exc:
+        logger.error("常駐を望む状態に合わせられません: %s（%s）", feature_id, exc)
+        return str(exc)
+    return ""
+
+
+def withdraw(feature_id: str, spec: dict[str, Any], change: Callable[[], T], *, force: bool = True) -> T:
+    """無効化・削除の 1 か所。鍵の中で登録の側（change）を変え、常駐を合わせる。
+
+    登録の側が失敗しても、この機械の物を無効にする・消す操作（force）なら、必ず止めてから伝える。
+    ほかの機械から借りている Add-on への操作（force=False）は、この機械の登録を変えないので、常駐も変わらない。
+    """
+    with feature_lock(feature_id):
+        try:
+            result = change()
+        except Exception:
+            if force:
+                settle_quietly(feature_id, spec, want=False)
+            raise
+        settle(feature_id, spec)
+        return result
 
 
 def _wait_health(url: str, timeout: float = 30.0) -> None:
@@ -613,22 +736,26 @@ def health(feature_id: str, package: PackageManifest) -> tuple[bool, str]:
 
 
 def ensure_running(feature_id: str, spec: dict[str, Any]) -> None:
-    """Restore an installed service without downloading, provisioning, or restarting it."""
-    selected = current(feature_id)
-    if selected is None:
-        raise ReleaseBundleError("installed release bundle is missing")
-    selected_package, root = selected
-    package, entrypoint, _addon_path = _load_package(root, feature_id, selected_package.version, spec)
-    unit = _unit_name(feature_id)
-    state = systemd.query_status(unit)
-    if state["status"] not in {"RUNNING", "STARTING", "RESTARTING"}:
-        # A missing unit can be rebuilt entirely from the validated installed bundle.
-        _write_service(feature_id, root, package, entrypoint, keep=kept(spec))
-        ok, error = systemd.start(unit)
-        if not ok:
-            raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
-        _autostart(feature_id, kept(spec))
-    _wait_health(str(package.health_url))
+    """Restore an installed service without downloading, provisioning, or restarting it.
+
+    ログイン時の起動への登録は、呼んだ側が有効・無効を決めた後の settle がする。
+    """
+    with feature_lock(feature_id):
+        selected = current(feature_id)
+        if selected is None:
+            raise ReleaseBundleError("installed release bundle is missing")
+        selected_package, root = selected
+        package, entrypoint, _addon_path = _load_package(root, feature_id, selected_package.version, spec)
+        unit = _unit_name(feature_id)
+        state = systemd.query_status(unit)
+        if state["status"] not in {"RUNNING", "STARTING", "RESTARTING"}:
+            # A missing unit can be rebuilt entirely from the validated installed bundle.
+            _write_service(feature_id, root, package, entrypoint, keep=kept(spec))
+            ok, error = systemd.start(unit)
+            if not ok:
+                raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
+            _note_started(feature_id, root)
+        _wait_health(str(package.health_url))
 
 
 def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
@@ -706,30 +833,40 @@ def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
     final_download.unlink(missing_ok=True)
     partial.rename(final_download)
     package, entrypoint, addon_path = _load_package(destination, feature_id, version, spec)
-    try:
-        _atomic_current(root, destination)
-        _write_service(feature_id, destination, package, entrypoint, keep=kept(spec))
-        ok, error = systemd.restart(_unit_name(feature_id))
-        if not ok:
-            raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
-        _autostart(feature_id, kept(spec))
-        _wait_health(str(package.health_url))
-        parsed = load_manifest_file(addon_path)
-        addon_registry.install(parsed)
-    except Exception:
-        systemd.stop(_unit_name(feature_id))
-        _autostart(feature_id, False)          # 入らなかった版を、ログインのときに起こさない
-        _atomic_current(root, old_target)
-        if old_target is not None:
-            old_package, old_entrypoint, old_addon = _load_package(old_target, feature_id, old_target.name, spec)
-            # 前の版も、同じ強さで起こす
-            _write_service(feature_id, old_target, old_package, old_entrypoint, keep=kept(spec))
-            ok, _error = systemd.restart(_unit_name(feature_id))
-            if ok and kept(spec):
-                with contextlib.suppress(ReleaseBundleError):      # 伝えるのは、元の失敗
-                    _autostart(feature_id, True)
-            addon_registry.install(load_manifest_file(old_addon))
-        raise
+    # ここからが入れ替え。無効化・有効化・削除・復旧と同時には進めない
+    with feature_lock(feature_id):
+        old_target = (root / "current").resolve() if (root / "current").is_symlink() else None
+        try:
+            _atomic_current(root, destination)
+            _write_service(feature_id, destination, package, entrypoint, keep=kept(spec))
+            ok, error = systemd.restart(_unit_name(feature_id))
+            if not ok:
+                raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
+            _note_started(feature_id, destination)
+            _wait_health(str(package.health_url))
+            parsed = load_manifest_file(addon_path)
+            addon_registry.install(parsed)
+            # 有効かは、ここで読み直す（更新の間に無効化されていれば、確かめのために起こした物を止める）
+            settle(feature_id, spec)
+        except Exception as exc:
+            systemd.stop(_unit_name(feature_id))
+            _atomic_current(root, old_target)
+            if old_target is not None:
+                old_package, old_entrypoint, old_addon = _load_package(old_target, feature_id, old_target.name, spec)
+                # 前の版も、同じ強さで起こす
+                _write_service(feature_id, old_target, old_package, old_entrypoint, keep=kept(spec))
+                ok, _error = systemd.restart(_unit_name(feature_id))
+                _note_started(feature_id, old_target if ok else None)
+                if not ok and resident(feature_id, spec) is not None:
+                    # 戻した版も起きない。動くと確かめていない物を、ログインのたびに起こさない
+                    systemd.set_enabled(_unit_name(feature_id), False)
+                addon_registry.install(load_manifest_file(old_addon))
+            else:
+                _note_started(feature_id, None)
+            # 有効なら登録し直し、無効（初めての導入を含む）なら止めて登録を消す。ここでの失敗は、元の失敗に添えて伝える
+            if left := settle_quietly(feature_id, spec):
+                raise ReleaseBundleError(f"{exc} (and the service could not be settled afterwards: {left})") from exc
+            raise
     keep = max(1, int(spec.get("retain_versions", 2)))
     ordered = sorted(
         (item for item in versions.iterdir() if item.is_dir() and not item.is_symlink()),
@@ -750,18 +887,20 @@ def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
 
 def uninstall(feature_id: str, spec: dict[str, Any]) -> None:
     root = _feature_root(feature_id)
-    systemd.stop(_unit_name(feature_id))
-    systemd.remove_unit(_unit_name(feature_id))
-    try:
-        addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
-        addon_registry.uninstall(str(spec["addon_id"]), local=True)      # ほかの機械から借りている分は残す
-    except addon_registry.AddonRegistryError:
-        pass
-    (root / "current").unlink(missing_ok=True)
-    for name in ("versions", "downloads", "logs"):
-        target = root / name
-        if target.exists() and target.is_dir() and not target.is_symlink():
-            shutil.rmtree(target)
+    with feature_lock(feature_id):
+        systemd.stop(_unit_name(feature_id))
+        systemd.remove_unit(_unit_name(feature_id))
+        _note_started(feature_id, None)
+        try:
+            addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
+            addon_registry.uninstall(str(spec["addon_id"]), local=True)      # ほかの機械から借りている分は残す
+        except addon_registry.AddonRegistryError:
+            pass
+        (root / "current").unlink(missing_ok=True)
+        for name in ("versions", "downloads", "logs"):
+            target = root / name
+            if target.exists() and target.is_dir() and not target.is_symlink():
+                shutil.rmtree(target)
 
 
 def current(feature_id: str) -> tuple[PackageManifest, Path] | None:

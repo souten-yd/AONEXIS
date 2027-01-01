@@ -139,6 +139,14 @@ def write_unit(unit_name: str, content: str) -> Path:
     return path
 
 
+def read_unit(unit_name: str) -> str:
+    """書いてある指示書の中身。無ければ空。"""
+    try:
+        return (user_unit_dir() / unit_name).read_text(encoding="utf-8")
+    except OSError:
+        return ""
+
+
 def remove_unit(unit_name: str) -> None:
     if not unit_name.startswith(UNIT_PREFIX):
         raise ValueError(f"AONEXIS 管理外のユニットは削除できません: {unit_name}")

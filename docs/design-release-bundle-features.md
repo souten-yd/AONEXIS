@@ -73,6 +73,24 @@ endpoint answers 404. This repository is public, so it never names one.
   once. The copy saved at install keeps the mark, so it works without `gh`. An
   unmarked entry writes the same unit as before. As with `platforms`, a Host
   older than this rejects the key, so update every Host before a catalog uses it.
+  One function (`release_bundle.settle`) brings a marked service to its wanted
+  state, and every operation (install, update, roll back, enable, disable,
+  remove, restore at boot) calls it last under a per-feature lock that holds
+  across threads and processes: enabled on this machine means running strong
+  and registered for login; disabled means stopped and not registered. So a
+  first install, or an update of a disabled one, is started only to check its
+  health and stopped again; disabling or removing it from the extension list or
+  from the Add-on's own page stops it too (an Add-on borrowed from another
+  machine never stops this machine's service); a disable during an update waits
+  and is not undone; and the restore at boot stops one that is disabled but
+  still running or registered, registers one that is enabled but missing from
+  the login start, and only flags a running version that differs from the
+  selected one.
+  **Before rolling the Host back to a version that does not know the mark,
+  disable every marked Add-on** (the older Host neither stops it on disable nor
+  removes its login start). **Disable it as well before moving the data
+  directory** (the login start points into the old location and would keep
+  trying to start there every second).
 - Release files are read through `gh`, then pass the same signature, downgrade,
   extraction and rollback checks as public bundles. The publisher key comes from
   the same private repository, so the trust anchor is the owner's account.

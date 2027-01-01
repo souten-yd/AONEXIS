@@ -9,7 +9,9 @@
   「異常終了のときだけ起動し直す」設定の launchd はそこで止まる。sh は最後に exec で本体へ替わるので、pid は本体のもの。
 - 諦めない指示書（StartLimitIntervalSec=0）は数えず、起動し直す間隔も指示書の RestartSec にする（ほかは launchd の既定の 10 秒のまま）。
 - launchctl の代わりの命令（CONTROL_DECK_LAUNCHCTL）は、登録（bootstrap）に渡された plist を書き換えてよい（例: 隔離の中で動かす形にする）。
-  書き換えられた常駐の自動起動には、登録した後のそのファイルだけを置く。作り直した物を置くと、ログイン時だけ違う形で起きる。
+  自動起動に置くのは、登録に成功した後のその plist の写し（state/<名前>/registered.plist）だけ。指示書から作っただけの物は置かない
+  （登録に失敗した・作った直後に電源が落ちたとき、書き換えを通っていない形でログイン時に起きてしまう）。
+  一度も登録に成功していない物の自動起動を入にすると、印だけを残し、最初に登録できたときに置く。
 """
 from __future__ import annotations
 
@@ -242,19 +244,37 @@ class Units:
             if not ok:
                 return ok, reason
         source = self._write(name)
-        asked = source.read_bytes()
         code, out = launchctl("bootstrap", self.domain, str(source))
-        rewritten = self._state(name) / "rewritten"       # 代わりの命令が plist を書き換えた印
+        if code != 0:                   # 登録できなかった物は、自動起動へ置かない（前に登録できた写しは、そのまま残す）
+            return False, f"起動できません: {out}"
         try:
-            if source.read_bytes() != asked:
-                rewritten.touch()
-            else:
-                rewritten.unlink(missing_ok=True)
+            # 代わりの命令（CONTROL_DECK_LAUNCHCTL）は、登録のときに plist を書き換えることがある。登録できた後の中身を残す
+            self._put(source.read_bytes(), self._registered(name))
+            if self._agent(name).is_file() or self._wish(name).is_file():
+                self.enable(name, True)
         except OSError as exc:
-            return False, f"起動できません: {exc}"
-        if code == 0 and self._agent(name).is_file():
-            self.enable(name, True)                       # 自動起動の写しを、いま登録した物にそろえる
-        return code == 0, "" if code == 0 else f"起動できません: {out}"
+            return False, f"起動しましたが、ログイン時の起動の写しを置けません: {exc}"
+        return True, ""
+
+    def _registered(self, name: str) -> Path:
+        """登録に成功した plist の写し。自動起動に置くのは、これだけ。"""
+        return self._state(name) / "registered.plist"
+
+    def _wish(self, name: str) -> Path:
+        """まだ登録に成功していないうちに、自動起動を入にした印。最初に登録できたときに置く。"""
+        return self._state(name) / "autostart-wanted"
+
+    @staticmethod
+    def _put(content: bytes, target: Path) -> None:
+        """途中で止まっても、半端な物や別の中身が残らないように置き換える。"""
+        target.parent.mkdir(parents=True, exist_ok=True)
+        partial = target.with_name(f".{target.name}.part")
+        descriptor = os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(descriptor, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(partial, target)
 
     def stop(self, name: str) -> tuple[bool, str]:
         if self._look(name) == (True, None):
@@ -276,23 +296,33 @@ class Units:
         agent = self._agent(name)
         if not enabled:
             agent.unlink(missing_ok=True)
+            self._wish(name).unlink(missing_ok=True)
             return True, ""
-        self.agents.mkdir(parents=True, exist_ok=True)
-        registered = self._state(name) / "launchd.plist"
-        # 登録のときに書き換えられた物は、登録した後のそのファイルを置く（作り直すと、書き換えの無い形でログイン時に起きる）
-        shutil.copy2(registered if (self._state(name) / "rewritten").is_file() and registered.is_file() else self._write(name), agent)
+        registered = self._registered(name)
+        if registered.is_file():
+            self._put(registered.read_bytes(), agent)
+            self._wish(name).unlink(missing_ok=True)
+        elif not agent.is_file():
+            # 登録に成功したことが無い物は、置かない（作っただけの plist は、登録のときの書き換えを通っていない）。
+            # 前からある自動起動（この決まりより前に置いた物）には触れない。
+            self._state(name).mkdir(parents=True, exist_ok=True)
+            self._wish(name).touch()
         return True, ""
 
     def refresh(self) -> None:
-        """指示書が変わった・消えたあとの後始末（daemon-reload）。動いているものには触れない。"""
+        """指示書が変わった・消えたあとの後始末（daemon-reload）。動いているものには触れない。
+
+        自動起動の plist は、ここでは作り直さない（指示書から作っただけの物は、登録を通っていない）。
+        登録に成功した写しがあれば、それにそろえるだけ。中身が変わるのは、次に登録に成功したとき。"""
         for state in (self.directory / "state").glob("*"):
             name = f"{state.name}.service"
             if not (self.directory / name).is_file():
                 if self._look(name) == (True, None):
                     self._agent(name).unlink(missing_ok=True)
                     shutil.rmtree(state, ignore_errors=True)
-            elif self._agent(name).is_file():
-                self.enable(name, True)
+            elif self._agent(name).is_file() and self._registered(name).is_file():
+                if self._agent(name).read_bytes() != self._registered(name).read_bytes():
+                    self._put(self._registered(name).read_bytes(), self._agent(name))
 
     def forget_failure(self, name: str) -> None:
         for item in ("starts", "failed"):
