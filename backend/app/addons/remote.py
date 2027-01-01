@@ -563,7 +563,14 @@ async def _adopt(link: Link, item: dict[str, Any]) -> dict[str, Any]:
     paths = [path for path in item.get("schema_paths") or [] if isinstance(path, str)]
     if not isinstance(parsed.manifest, AddonManifestV2) or parsed.manifest.id != item["id"] or len(paths) > MAX_SCHEMAS:
         raise RemoteError("contract_incompatible", f"{link.name} の Add-on の manifest を、この版では読めません", 409)
-    schemas = {path: await link.call("GET", f"/addons/{parsed.manifest.id}/schema", params={"path": path}) for path in paths}
+    schemas: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        try:
+            schemas[path] = await link.call("GET", f"/addons/{parsed.manifest.id}/schema", params={"path": path})
+        except RemoteError as exc:              # 形の誤った 1 つの道具で、ほかの道具まで借りられなくしない（使えないのは、その道具だけ。貸す側でも同じ）
+            if exc.code != "invalid_schema":
+                raise
+            logger.warning("借りる Add-on の入力の形が正しくないので、その道具だけ使えません id=%s path=%s", parsed.manifest.id, path[:200])
     return await asyncio.to_thread(registry.borrow, parsed, link.node["id"], schemas, _digest(item))
 
 

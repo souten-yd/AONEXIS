@@ -376,7 +376,7 @@ async def _borrowed_asset(addon_id: str, asset_id: str, *, subject: str, actor_u
     """ほかの機械で作った物の、この機械での場所。この機械の Add-on の物なら None。"""
     machine = await asyncio.to_thread(registry.machine_of, addon_id)
     if not machine:
-        return None if asset_id.startswith("asset:") else await asyncio.to_thread(remote_run.kept, addon_id, asset_id, actor_user_id)
+        return await asyncio.to_thread(remote_run.kept, addon_id, asset_id, actor_user_id)
     try:
         return await remote_run.asset(machine, addon_id, asset_id, subject=subject, actor_user_id=actor_user_id)
     except remote.RemoteError as exc:
