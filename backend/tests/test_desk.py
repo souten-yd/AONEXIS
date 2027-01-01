@@ -256,15 +256,15 @@ def test_the_standby_offers_only_what_was_said_after_it_was_copied(two, monkeypa
     old, new = (two.ask("POST", "chat/conversations", json={}).json()["id"] for _ in range(2))
     now = datetime.now(timezone.utc)
     with SessionLocal() as db:
-        db.get(Conversation, old).updated_at = now - timedelta(hours=1)
-        db.get(Conversation, new).updated_at = now + timedelta(hours=1)
+        db.get(Conversation, old).updated_at = now + timedelta(hours=1)         # どちらも先の時刻にする（一覧は新しい順に上限まで。ほかの試験の会話に押し出されない）
+        db.get(Conversation, new).updated_at = now + timedelta(hours=3)
         db.commit()
 
     def listed(asked):
         return {row["id"] for row in asked.json()} & {old, new}
 
     assert listed(two.ask("GET", "chat/conversations")) == {old, new}                       # 控えでなければ、全部
-    monkeypatch.setattr(role, "load", lambda: {**role.DEFAULT, "role": "standby", "shared_until": now.timestamp()})
+    monkeypatch.setattr(role, "load", lambda: {**role.DEFAULT, "role": "standby", "shared_until": (now + timedelta(hours=2)).timestamp()})
     assert listed(two.ask("GET", "chat/conversations")) == {new}
     assert listed(two.http.get("/api/v1/chat/conversations")) == {old, new}                 # その機械の画面では、全部
 
