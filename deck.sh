@@ -1004,6 +1004,11 @@ cmd_work() {
 cmd_addon() {
   check_root
   export AONEXIS_WORK_DIR="$PWD"
+  if [ "$(uname -s)" = Darwin ]; then        # Mac の Python と設定は、ソースの外の導入先にある
+    ensure_installed
+    cd "$REPO_ROOT/backend"
+    exec "$VENV/bin/python" -m app.addons.tool_cli "$@"
+  fi
   run_dev_tool app.addons.tool_cli "$@"
 }
 
