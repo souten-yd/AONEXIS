@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 618 ファイル、7696 テスト（目的の未記入 7 ファイル）
+- backend: 618 ファイル、7697 テスト（目的の未記入 7 ファイル）
 - E2E: 268 spec、787 テスト
 
 ## backend（backend/tests）
@@ -6898,9 +6898,10 @@
 
 ### backend/tests/test_outside_addon_feature.py
 
-目的: 目的: この画面の外で動かし、登録だけしてある Add-on を「未導入」と見せず、「導入」で別の版を重ねないこと。 評価: 登録があり current が無いと、導入済み・管理外・登録の版と有効の状態で出る。観測がまだ無い間は壊れたと言わず、つながらないときは理由が出る。導入・有効化・無効化・削除・更新は断られ、取得も登録の変更も起きない。ここで導入した物（壊れた current も含む）と、登録の無い物は今までどおり。 対象: feature:features-registry, file:backend/app/features/registry.py, api:GET /api/v1/features 根拠: 2026-12-27 利用者「Linuxで導入されているはずなのに、ボタン出てるよ」
+目的: 目的: この画面の外で動かし、登録だけしてある Add-on を「未導入」と見せず、「導入」で別の版を重ねないこと。 評価: 登録があり current が無いと、導入済み・管理外・登録の版と有効の状態で出る。配る物が無い OS（Mac）でも、動いていれば「利用中」と出る。観測がまだ無い間は壊れたと言わず、つながらないときは理由が出る。導入・有効化・無効化・削除・更新は断られ、取得も登録の変更も起きない。ここで導入した物（壊れた current も含む）と、登録の無い物は今までどおり。 対象: feature:features-registry, file:backend/app/features/registry.py, api:GET /api/v1/features 根拠: 2026-12-27 利用者「Linuxで導入されているはずなのに、ボタン出てるよ」。2027-01-01 Mac で動いている Add-on が「切」と出た
 
 - `test_a_registered_service_counts_as_installed`
+- `test_the_switch_is_shown_as_it_is_where_no_package_exists`
 - `test_a_service_that_answers_is_not_broken`
 - `test_a_silent_service_says_why`
 - `test_a_switched_off_one_stays_installed`
@@ -12925,7 +12926,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 886・試験 8483・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
+- 試験ファイル 886・試験 8484・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 431 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

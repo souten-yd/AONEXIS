@@ -770,6 +770,8 @@ def _cpu_llm_status(feature_id: str, spec: dict) -> dict:
 def status(feature_id: str) -> dict:
     """機能の状態。この OS で導入・更新できないものには理由（host_note）を付ける（Linux では付かない）。"""
     value = _status(feature_id)
+    if "outside" in value:
+        return value      # 自前の常駐は、配る物が無い OS でも動く。入・切は登録のまま見せる
     if note := host_support.reason(feature_id):
         value["host_note"] = note
         value["available"] = value["installed"]
