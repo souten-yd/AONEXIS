@@ -37,6 +37,7 @@ _LOCK = threading.RLock()
 _waiting: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
 _held = False                        # 起動の直後、相手に役を聞き終わるまで
 _frozen_until = 0.0
+_elsewhere: frozenset[str] = frozenset()      # 相手（表）で動いている Add-on。役を見くらべるたびに聞く
 _frozen_mark = ""                    # 止めた回ごとの印。途中で解けたことを、戻す側が見分ける
 
 
@@ -74,6 +75,25 @@ def instance_id() -> str:
 def is_active() -> bool:
     """予定・ニュース・通知などを動かしてよいか。"""
     return not _held and not frozen() and load()["role"] == "active"
+
+
+def heard_addons(ids: Any) -> None:
+    """相手が「自分で動かしている」と言った Add-on。言わない相手（控え・古い版）なら空にする。"""
+    global _elsewhere
+    _elsewhere = frozenset(str(one) for one in ids[:200]) if isinstance(ids, list) else frozenset()
+
+
+def runs_elsewhere(addon_id: str) -> str:
+    """控えの間、この Add-on を表の機械が動かしているなら、その機械の名前（ここで止まっているのは異常ではない）。違えば空。"""
+    if addon_id not in _elsewhere or (state := load())["role"] != "standby":
+        return ""
+    return str((state["peer"] or {}).get("name") or "表の機械")
+
+
+def copied_until() -> float | None:
+    """控えの間、この時刻までの中身は表の写し（表にも同じ物がある）。控えでなければ None。"""
+    state = load()
+    return state["shared_until"] if state["role"] == "standby" else None
 
 
 def owns_machine_rows() -> bool:
@@ -150,5 +170,5 @@ async def only_active(run: Callable[[], Awaitable[Any]]) -> Any:
 
 
 def reset_for_tests() -> None:
-    global _held, _frozen_until
-    _held, _frozen_until = False, 0.0
+    global _held, _frozen_until, _elsewhere
+    _held, _frozen_until, _elsewhere = False, 0.0, frozenset()

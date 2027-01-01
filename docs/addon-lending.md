@@ -87,7 +87,7 @@
 | 画面・ワークフロー・Skill | 今までどおり（`addons/execution.py`） |
 | AI アシスタントのコードの作業・端末の OpenCode・Nexarch の担い手 | 道具の口（`/api/v1/addons/agent-mcp`） |
 | Claude Code・Codex など、MCP に対応した道具 | `claude mcp add aonexis -- <AONEXIS の置き場>/deck.sh addon mcp`（codex も同じ形） |
-| 端末 | `./deck.sh addon list` / `show <道具>` / `run <道具> --json '{…}'` |
+| 端末 | `./deck.sh addon list` / `show <道具>` / `run <道具> --json '{…}' --save .`（`--save` は、できた物の写しをそのフォルダにも置く） |
 
 - どれも、この機械の AONEXIS（ハブ）だけに話す。相手の住所・鍵・起こし方・順番待ち・受け取りはハブが持つので、使う側は、どの機械で動くかを知らなくてよい。
 - 答えの `received` に、この機械に届いたファイルの名前と場所が入る。プロジェクトのフォルダで頼めば、そのプロジェクトの `assets/` に届く。

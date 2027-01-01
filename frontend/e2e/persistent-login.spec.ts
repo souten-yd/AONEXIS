@@ -42,3 +42,19 @@ for (const width of [1280, 320]) {
     }
   });
 }
+
+// ほかの機械の「〈機械〉で開く」から来ると、まずログインになる。その後ホームへ落ちて、開きたかった画面が分からなくなっていた（2027-01-01）
+test("signing in returns to the screen that was asked for", async ({ page, context }) => {
+  test.skip(!process.env.CONTROL_DECK_E2E_USER || !process.env.CONTROL_DECK_E2E_PASSWORD, "requires a test account");
+  for (const path of ["/settings/placement?from=other", "/"]) {
+    await context.clearCookies();
+    await page.goto("/login");
+    await page.evaluate(() => localStorage.clear());                 // 覚えた利用者名があると、名前の欄が出ない
+    await page.goto(path);
+    await expect(page).toHaveURL(/\/login$/);
+    await page.getByLabel("ユーザー名").fill(process.env.CONTROL_DECK_E2E_USER!);
+    await page.getByLabel("パスワード", { exact: true }).fill(process.env.CONTROL_DECK_E2E_PASSWORD!);
+    await page.getByRole("button", { name: "ログイン", exact: true }).click();
+    await expect(page).toHaveURL(new URL(path, page.url()).href);
+  }
+});

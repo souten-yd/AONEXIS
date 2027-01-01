@@ -10,11 +10,12 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.addons import night_judge, registry, remote
+from app.addons import night_judge, registry, remote, wants
 from app.addons.contract import AddonHealthState, AddonReasonCode
 from app.addons.schema import AddonHealthReport
 from app.config import get_config
 from app.http_tls import shared_ssl_context
+from app.standby import role
 
 logger = logging.getLogger("control_deck.addons.health")
 HEALTH_RESPONSE_LIMIT = 64 * 1024
@@ -83,7 +84,9 @@ async def fetch_health(addon_id: str, client: httpx.AsyncClient | None = None) -
         if len(response.content) > HEALTH_RESPONSE_LIMIT:
             raise ValueError("health responseは64KiB以下にしてください")
         raw = json.loads(response.content)
-        return AddonHealthReport.model_validate(raw)
+        report = AddonHealthReport.model_validate(raw)
+        wants.hear(current, response.headers.get(wants.HEADER, ""))
+        return report
     finally:
         if owns_client:
             await client.aclose()
@@ -99,7 +102,8 @@ def _watch(current: dict, report: AddonHealthReport) -> None:
             _kept[addon_id] = (report.message, time.time())
         else:
             _kept.pop(addon_id, None)
-    if report.reason_code not in TROUBLE_REASONS or report.status == AddonHealthState.HEALTHY:
+    away = report.reason_code in URGENT_REASONS and role.runs_elsewhere(addon_id)      # 控えで止まっているのは、表の機械が動かしているから
+    if report.reason_code not in TROUBLE_REASONS or report.status == AddonHealthState.HEALTHY or away:
         _trouble.pop(addon_id, None)
         return
     row = _trouble.get(addon_id)
@@ -189,6 +193,8 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
         _failure_counts[addon_id] = count
         _healthy_streaks[addon_id] = 0
         fetched = _failure_report(count >= FAILURES_BEFORE_UNAVAILABLE)
+        if where := await asyncio.to_thread(role.runs_elsewhere, addon_id):
+            fetched = fetched.model_copy(update={"message": f"{where} で動いています。この機械は控えなので、止まったままで構いません"[:200]})
         logger.info("addon health失敗 id=%s count=%d type=%s", addon_id, count, type(exc).__name__)
     else:
         _failure_counts[addon_id] = 0
@@ -203,6 +209,7 @@ async def recheck(addon_id: str, client: httpx.AsyncClient | None = None) -> dic
     result = await asyncio.to_thread(registry.update_health, addon_id, fetched, failed=failed)
     if current["machine"]:
         _trouble.pop(addon_id, None)       # 借りている物の異常は、動いている機械の側が知らせる
+        wants.forget(addon_id)
     else:
         await asyncio.to_thread(_watch, current, fetched)
     _judge_when_due(addon_id)
@@ -224,6 +231,7 @@ async def poll_once(client: httpx.AsyncClient | None = None) -> None:
             _healthy_streaks.pop(addon_id, None)
             _trouble.pop(addon_id, None)
             _kept.pop(addon_id, None)
+            wants.forget(addon_id)
     for addon_id in sorted(enabled_ids):
         if now < _next_checks.get(addon_id, 0):
             continue
@@ -247,3 +255,4 @@ def reset_for_tests() -> None:
     _trouble.clear()
     _kept.clear()
     _judging.clear()
+    wants.reset_for_tests()

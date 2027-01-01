@@ -1620,7 +1620,8 @@ def _project_output_tool(project_id: object, permissions: set[str]) -> dict[str,
             "type": "object",
             "properties": {
                 "addon_id": {"type": "string", "enum": addons},
-                "relative_directory": {"type": "string", "minLength": 1, "maxLength": 512},
+                "relative_directory": {"type": "string", "minLength": 1, "maxLength": 512,
+                                       "description": "A folder inside the project, e.g. assets/images. Created if missing. Not '.' and not an absolute path."},
             },
             "required": ["addon_id", "relative_directory"],
             "additionalProperties": False,
@@ -1709,6 +1710,24 @@ def _resolve_project_directory(project_id: str, relative_directory: object) -> P
     if not resolved.is_dir():
         raise HTTPException(status_code=422, detail="project内のdirectoryを指定してください")
     return resolved
+
+
+def _output_directory(project_id: str, relative_directory: object) -> Path:
+    """書き出し先のフォルダ。まだ無ければ、project の中にだけ作る（無いと断ると、agent が作り方を探して何度も頼み直す）。"""
+    try:
+        return _resolve_project_directory(project_id, relative_directory)
+    except HTTPException as exc:
+        if not isinstance(exc.__cause__, FileNotFoundError):
+            raise
+    project = project_lab.resolve_project(project_id).resolve()
+    target = (project / str(relative_directory)).resolve()          # 途中の symlink が外を指していれば、ここで外に出る
+    if not target.is_relative_to(project):
+        raise HTTPException(status_code=422, detail="project directoryが不正です")
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise HTTPException(status_code=422, detail=f"フォルダを作れません: {exc.strerror}") from exc
+    return _resolve_project_directory(project_id, relative_directory)
 
 
 # 生成物を project へ置くツールは project_output_grant を必須にしている。agent は
@@ -1993,7 +2012,7 @@ async def call_tool(
         )
         if not allowed or not isinstance(project_id, str):
             raise HTTPException(status_code=404, detail="project output grant toolが見つかりません")
-        directory = _resolve_project_directory(project_id, relative_directory)
+        directory = _output_directory(project_id, relative_directory)
         try:
             result = runtime_grants.create(addon_id, user.id, str(directory), "export")
         except runtime_grants.GrantError as exc:

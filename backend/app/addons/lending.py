@@ -58,7 +58,7 @@ MAX_ACTIVE_RUNS = 16                  # 借り手ごとの、待ちと実行中�
 MAX_ASSETS = 5000
 SWEEP_SECONDS = 300
 _GRANT = re.compile(r"grant:[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
-_ASSET = re.compile(r"asset_[A-Za-z0-9._:-]{1,128}")
+_ASSET = re.compile(r"asset[_:][A-Za-z0-9._:-]{1,128}")
 _MEDIA_TYPE = re.compile(r"[a-z0-9][a-z0-9.+-]*/[a-z0-9][a-z0-9.+-]*")
 
 _runs: dict[str, dict[str, Any]] = {}                     # 貸し出しの記録。書くときは必ず run.json へも書く
@@ -634,10 +634,17 @@ def early(session: Session, upload_id: str, offset: int) -> bool:
     """1 つ前がまだ届いていない続きか（返事を待たずに送れるのは AHEAD 個まで。それより先は、待たずに断る）。"""
     if not UPLOAD_ID.fullmatch(upload_id):
         return False
+    lock = _upload_locks.get(upload_id)
+    writing = lock is not None and not lock.acquire(blocking=False)
     try:
         gap = offset - _upload_paths(session.id, upload_id)[1].stat().st_size
     except OSError:
         return False
+    finally:
+        if lock is not None and not writing:
+            lock.release()
+    if writing:                                  # 前の塊を書いている最中。いまの大きさは半端なので、書き終わってから見直す
+        return 0 < gap < AHEAD * CHUNK_LIMIT
     return gap in range(CHUNK_LIMIT, AHEAD * CHUNK_LIMIT, CHUNK_LIMIT)        # 前に抜けているのは、丸ごとの塊だけのはず
 
 
@@ -979,6 +986,13 @@ def _open_box(job_id: str, run: dict[str, Any], body: RunRequest, ready: dict[st
     return swaps, folders
 
 
+def _own_assets(output: dict[str, Any], files: list[dict[str, Any]]) -> list[str]:
+    """答えに出てきた、Add-on 自身の asset。名前の形は Add-on で違う（asset_…・asset:…）。asset:… は Host の書き出しとも同じ形なので、そちらは除く。"""
+    exported = {item["asset_id"] for item in files}
+    found = dict.fromkeys(value for value in _strings(output) if _ASSET.fullmatch(value) and value not in exported)
+    return [value for value in found if not (value.startswith("asset:") and grants.asset_record(value))][:MAX_ASSETS]
+
+
 def _collect(folders: dict[str, Path], since: float) -> list[dict[str, Any]]:
     """渡す箱へ確定した書き出し。"""
     files = []
@@ -1013,7 +1027,7 @@ async def _execute(job: jobs.Job, run: dict[str, Any], body: RunRequest, ready: 
         await asyncio.to_thread(write_json, _run_folder(run["id"]) / "output.json", output, indent=None)
         files = await asyncio.to_thread(_collect, folders, since)
         if body.addon in execution.ASSET_CONTENT_PATHS:
-            assets = list(dict.fromkeys(value for value in _strings(output) if _ASSET.fullmatch(value)))[:MAX_ASSETS]
+            assets = await asyncio.to_thread(_own_assets, output, files)
         state = "succeeded"
         return {"run_id": run["id"], "files": len(files), "assets": len(assets)}
     except asyncio.CancelledError:

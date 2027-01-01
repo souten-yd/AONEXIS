@@ -150,6 +150,22 @@ def _active(run: Callable) -> Coroutine:
     return only_active(run)
 
 
+def _pulsed(name: str) -> Callable:
+    """_active と同じ。自己点検（watchdog）へ心拍を打つ仕事は、休む間は心拍も消す。"""
+    def make(run: Callable) -> Coroutine:
+        from app.maintenance.watchdog import rest
+
+        async def steady() -> None:
+            try:
+                await run()
+            finally:
+                rest(name)
+
+        return _active(steady)
+
+    return make
+
+
 def _thread(run: Callable) -> Coroutine:
     return asyncio.to_thread(run)
 
@@ -184,7 +200,7 @@ LOOPS: tuple[Loop, ...] = (
     Loop("app.knowledge.atlas_queue:queue_loop", make=_active),
     # 実行中のまま残った Workflow を、失敗（中断）として締める。全部の形では、予約が動き出すより前に main.py の lifespan が締める
     Loop("app.workflows.engine:settle_interrupted_executions", "/workflows", on="lend", make=_thread, first=True),
-    Loop("app.workflows.engine:scheduler_loop", make=_active),
+    Loop("app.workflows.engine:scheduler_loop", make=_pulsed("scheduler")),
     Loop("app.workflows.engine:pause_recovery_loop", make=_active),
     Loop("app.workflows.engine:system_event_loop", make=_active),
     Loop("app.workflows.business_events:delivery_loop", make=_active),
@@ -220,7 +236,7 @@ LOOPS: tuple[Loop, ...] = (
     # サーバーモードが入のまま再起動したとき、ControlDeck 側の設定とデスクトップの常駐を入に揃える
     Loop("app.server_mode.service:reconcile", on="machine", make=_thread),
     Loop("app.maintenance.service:maintenance_loop", NOW, on="machine"),
-    Loop("app.alerts.engine:alert_loop", on="machine", make=_active),
+    Loop("app.alerts.engine:alert_loop", on="machine", make=_pulsed("alerts")),
     Loop("app.models_mgmt.large_model_lifecycle:autostart", NOW, on="machine"),
     Loop("app.speech.updates:speech_auto_update_loop", on="machine"),
     # Project Run の終わりを見つけて、起動した人へ通知する（画面を閉じていても）

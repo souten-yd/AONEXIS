@@ -11,7 +11,7 @@ import { ChoicePicker, depthChoices, shapeChoices, validShape, type ResearchLeve
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { api as hereApi, wsUrl } from "../../api/client";
+import { ApiError, api as hereApi, wsUrl } from "../../api/client";
 import { AWAY_MAX_BYTES, machineOf, useMachine } from "../../api/machine";
 import { clientOf, shellClient } from "../../api/queryClient";
 import { useMeta } from "../../api/hooks";
@@ -322,9 +322,16 @@ export default function AssistantChat() {
           setBusy(true);
           streamMessage(gen.id).finally(() => setBusy(false));
         }
-      } catch {
+      } catch (e) {
+        if (cancelled || convIdRef.current !== id) return;
+        if (e instanceof ApiError && e.status === 404) {
+          // 覚えていた会話がもう無い（消した・本体のデータが入れ替わった）。行き止まりにせず、新しいチャットにする
+          newConversation();
+          show("前に開いていた会話は、ここにはありません。新しいチャットを開きました");
+          return;
+        }
         // 取得失敗を「通常の会話」と扱わない。再読み込み/履歴から開くまで送信しない。
-        if (!cancelled && convIdRef.current === id) setPrivacyLoadFailed(true);
+        setPrivacyLoadFailed(true);
       }
     })();
     return () => {

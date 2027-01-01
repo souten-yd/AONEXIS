@@ -168,6 +168,50 @@ def test_lasting_trouble_is_told_once_and_leaves_home_when_healed(health_registr
     asyncio.run(scenario())
 
 
+def test_stopped_on_the_standby_is_not_trouble_while_the_leader_runs_it(health_registry, monkeypatch, tmp_path):
+    """目的: 控えで止めてある Add-on を、異常として知らせない。
+    評価: 表の機械が動かしていると聞いた Add-on は、つながらなくてもホームにも通知にも出ず、どこで動いているかを言う。聞いていない Add-on
+    （控えで動かして貸している物）と、この機械が表になった後は、今までどおり知らせる。
+    根拠: 2027-01-01 の依頼「Linux の AONEXIS に異常と表示されるが、Mac で動いているので異常ではないはず」。"""
+    from types import SimpleNamespace
+
+    from app.alerts import events
+    from app.standby import role
+
+    registry, health = health_registry
+    monkeypatch.setattr(role, "data_dir", lambda: tmp_path / "data")
+    clock, told = [1000.0], []
+    monkeypatch.setattr(health, "time", SimpleNamespace(time=lambda: clock[0], monotonic=lambda: clock[0]))
+    monkeypatch.setattr(events, "notify_event", lambda kind, **kw: told.append(kind) or {"users": 1, "resting": []})
+
+    async def down() -> None:
+        for _ in range(4):
+            clock[0] += 100
+            client = _client([httpx.Response(503)])
+            try:
+                await health.recheck("fake-addon", client)
+            finally:
+                await client.aclose()
+
+    try:
+        role.update(role="standby", peer={"name": "司令塔"})
+        role.heard_addons(["fake-addon"])
+        asyncio.run(down())
+        assert not told and not health.notices()
+        assert registry.health_observation("fake-addon").report.message.startswith("司令塔 で動いています")
+        role.heard_addons(["other"])
+        asyncio.run(down())
+        assert told == ["addon_alert"] and len(health.notices()) == 1
+        role.heard_addons(["fake-addon"])
+        asyncio.run(down())
+        assert not health.notices()
+        role.update(role="active")                       # 引き継いだ後は、ここで動いていなければ異常
+        asyncio.run(down())
+        assert len(told) == 2 and len(health.notices()) == 1
+    finally:
+        role.reset_for_tests()
+
+
 def test_trouble_at_night_is_told_in_the_morning_unless_healed(health_registry, monkeypatch, tmp_path):
     """目的: お休み中に始まった異常が、朝になっても誰にも届かないままにならないこと。
     根拠: 2026-12-26。知らせは 1 件に 1 回だけなので、休み中に捨てると治るまで二度と届かなかった。"""

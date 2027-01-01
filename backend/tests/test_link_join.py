@@ -615,7 +615,7 @@ def test_without_the_permission_the_power_is_not_offered(pc):
     assert "/llm/v1/lend/power" not in str(pc.seen)
 
 
-def test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not(pc, monkeypatch):
+def test_an_unused_machine_is_put_to_sleep_and_a_used_one_is_not(pc, monkeypatch, no_node_rounds):
     """自動で眠らせる: 使われている間は理由を出して待ち、空いて決めた時間がたったら頼む。任されていない機械・外の機械は見張らない。"""
     press(pc)
     node_id = nodes.list_nodes()[0]["id"]

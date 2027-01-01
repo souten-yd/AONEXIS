@@ -251,17 +251,19 @@ async def _alive(node: dict) -> bool:
     return await nodes.machine_alive(node, ALIVE_TIMEOUT_S)
 
 
-async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *, resend: bool) -> float | None:
-    """起きる（健康確認が通る）まで deadline まで待つ。起きたら待った秒数、起きなければ None。resend が真なら WoL のパケットを送り直す。"""
-    last_send = time.monotonic()
+async def _wait_up(result: dict[str, Any], node: dict, deadline: float, started: float, *, resend: bool = False) -> bool:
+    """起きる（健康確認が通る）まで deadline まで待つ。起きたら result に待った秒を書いて True。resend が真なら WoL のパケットを送り直す。"""
+    node_id, last_send, first = node["id"], time.monotonic(), True
     while True:
         await asyncio.sleep(POLL_INTERVAL_S)
         probed = await nodes.probe(nodes.get(node_id) or node)
         now = time.monotonic()
         if probed.get("ok"):
-            return round(now - started, 1)
+            result.update(ok=True, waited_s=round(now - started, 1), at_once=first)
+            return True
         if now >= deadline:
-            return None
+            return False
+        first = False
         if resend and now - last_send >= RESEND_INTERVAL_S:
             last_send = now
             try:
@@ -272,7 +274,7 @@ async def _wait_up(node_id: str, node: dict, deadline: float, started: float, *,
 
 def _finish(node: dict, result: dict[str, Any]) -> None:
     """起こした結果を機械の覚えに残し、人に知らせる。"""
-    node_id = node["id"]
+    node_id, at_once = node["id"], result.pop("at_once", False)
     fails = 0 if result["ok"] else int((nodes.get(node_id) or {}).get("wake_fails") or 0) + 1
     if fails:
         _failed_until[node_id] = time.monotonic() + _backoff(fails)
@@ -280,7 +282,8 @@ def _finish(node: dict, result: dict[str, Any]) -> None:
     else:
         _failed_until[node_id] = 0.0
         if result["method"] not in ("", "none"):
-            nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」に使う
+            if not at_once:                          # 最初の確認で起きていたなら、起きるのにかかった秒ではない（短い秒を覚えると、WoL を早く見切って起きかけの機械を押す）
+                nodes.remember(node_id, "wake_seconds", round(result["waited_s"]))     # 画面の「約 N 秒」と、WoL の見切りに使う
             node_ops.log_power(node_id, "wake", "here")                            # この機械が起こした回（使い終わったら、この機械が眠らせる）
     nodes.remember(node_id, "wake_fails", fails)
     _audit_log.warning("audit action=inference_node.wake node=%s method=%s result=%s", node_id, result.get("method") or "-", "ok" if result["ok"] else "failed")
@@ -306,7 +309,10 @@ async def _run(node: dict) -> dict:
         seen = float(node.get("wake_seconds") or 0)
         for index, method in enumerate(order):
             last = index == len(order) - 1
-            deadline = time.monotonic() + timeout if order[0] == "wol" else started + (timeout if last else timeout / 2)
+            share = timeout if len(order) == 1 or order[0] == "wol" else timeout / 2      # この方法だけで待つ長さ（ハブが先なら半分ずつ）
+            deadline = time.monotonic() + share
+            if last:
+                deadline = max(deadline, started + timeout)
             if method == "wol" and not last and seen:        # 前に起きた秒数の 2 倍で見切って、ハブへ進む
                 deadline = time.monotonic() + min(timeout, max(WOL_FIRST_MIN_S, 2 * seen))
             if method == "homehub":
@@ -318,33 +324,28 @@ async def _run(node: dict) -> dict:
                     result.update(error=f"機械は動いていて、いまは使えません（{probed.get('reason') or '使用中'}）。電源ボタンは押していません")
                     break
                 if await _alive(node):       # 起きかけている・代理だけが止まっている。押すと切れるので待つだけにする
-                    waited = await _wait_up(node_id, node, max(deadline, started + timeout), started, resend=False)
-                    if waited is None:
+                    if not await _wait_up(result, node, max(deadline, started + timeout), started):
                         result.update(error="機械は動いていますが、代理が応答しません。電源ボタンは押していません", waited_s=round(time.monotonic() - started, 1))
-                    else:
-                        result.update(ok=True, waited_s=waited)
                     break
                 from app.models_mgmt import homehub
 
                 if _pressed_ago(node_id) < PRESS_LOCK_S:     # さっき押した（再起動の前でも）。起きかけの機械をもう一度押さない
-                    waited = await _wait_up(node_id, node, deadline, started, resend=False)
-                    if waited is None:
+                    if not await _wait_up(result, node, deadline, started):
                         result.update(error="さっき電源ボタンを押しましたが、まだ応答しません。押し直しません（起きかけた機械を切るおそれがあるため）",
                                       waited_s=round(time.monotonic() - started, 1))
-                    else:
-                        result.update(ok=True, waited_s=waited)
                     break
                 result["method"] = "homehub"
                 await asyncio.to_thread(nodes.remember, node_id, "hub_pressed_at", round(time.time(), 1))      # 押す前に残す（押した直後に落ちても、押し直さない）
                 try:
-                    await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
+                    answered = await homehub.press_power(power["homehub_device"])        # 1 回だけ。押し直さない
                 except homehub.HubError as exc:
                     if last:
                         raise
                     logger.warning("家のハブで起こせないので、次の方法を試します（%s）: %s", node_id, exc.message)
                     continue
-                _audit_log.warning("audit action=inference_node.wake node=%s method=homehub device=%s result=sent", node_id, power["homehub_device"])
-                waited = await _wait_up(node_id, node, deadline, started, resend=False)
+                _audit_log.warning("audit action=inference_node.wake node=%s method=homehub device=%s result=%s", node_id, power["homehub_device"],
+                                   "sent" if answered else "sent_no_reply")
+                up = await _wait_up(result, node, max(deadline, time.monotonic() + share), started)      # 起きるまでの時間は、ハブの返事を待ち終えてから数える
             else:
                 result["method"] = "wol"
                 try:
@@ -355,9 +356,8 @@ async def _run(node: dict) -> dict:
                     logger.warning("Wake-on-LAN を送れないので、次の方法を試します（%s）: %s", node_id, exc)
                     continue
                 _audit_log.warning("audit action=inference_node.wake node=%s method=wol dest=%s port=%s result=sent", node_id, info["dest"], info["port"])
-                waited = await _wait_up(node_id, node, deadline, started, resend=True)
-            if waited is not None:
-                result.update(ok=True, waited_s=waited)
+                up = await _wait_up(result, node, deadline, started, resend=True)
+            if up:
                 break
             if last:
                 elapsed = round(time.monotonic() - started, 1)

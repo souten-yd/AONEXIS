@@ -325,6 +325,15 @@ def test_project_output_grant_tool_is_project_scoped_and_opaque(admin_client, mo
     )
     assert root_response.status_code == 422
 
+    # まだ無いフォルダは作る。作るのも project の中だけで、外を指す symlink・`..` の先には作らない（2027-01-01、agent が「フォルダが無い」で何度も頼み直していた）
+    project = agent_mcp.project_lab.resolve_project("game")
+    for directory, code in (("new/voices", 200), ("linked/made", 422), ("assets/../../made", 422), ("/made", 422)):
+        answer = local_client.post("/api/v1/addons/agent-mcp/call", headers=headers, json={
+            "name": agent_mcp.PROJECT_OUTPUT_GRANT_TOOL, "arguments": {"addon_id": "fake-addon", "relative_directory": directory}})
+        assert answer.status_code == code, (directory, answer.text)
+    assert (project / "new" / "voices").is_dir()
+    assert not (project / "linked" / "made").exists() and not (project.parent / "made").exists()
+
     unscoped = agent_mcp.issue_opencode_token(user.id, "no-project")
     unscoped_headers = {"Authorization": f"Bearer {unscoped}", "X-Requested-With": "ControlDeck"}
     assert [t["name"] for t in local_client.get("/api/v1/addons/agent-mcp/tools", headers=unscoped_headers).json()["tools"] if t["name"] != agent_mcp.UI_CHECK_TOOL] == [agent_mcp.REPORT_TOOL, agent_mcp.RESEARCH_TOOL, agent_mcp.DIAGNOSTICS_TOOL, agent_mcp.KNOWLEDGE_TOOL, *agent_mcp.NOESIS_TOOLS, *agent_mcp.BOARD_TOOLS, *agent_mcp.PATENT_TOOLS, *agent_mcp.RESEARCH_STORE_TOOLS, *agent_mcp.RUNPOD_TOOLS, *agent_mcp.LAB_TOOLS, *agent_mcp.work_tools.TOOLS]

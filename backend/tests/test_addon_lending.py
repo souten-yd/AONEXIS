@@ -27,6 +27,7 @@ BASE = "/api/v1/llm/v1/lend"
 ADMIN = "/api/v1/addon-lending"
 SCHEMA = {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}}}
 MOVIE = bytes(range(256)) * 9000                     # 2.3 MB。Add-on 自身の asset の中身
+SOUND = "asset:0c9f2a8e-5c1e-4c55-9a4e-9d5f0f6f2b11"
 
 
 def grant() -> str:
@@ -82,6 +83,8 @@ class FakeAddon:
             return httpx.Response(200, json={"asset_id": asset["asset_id"], "source": source})
         if mode == "asset":
             return httpx.Response(200, json={"asset_ids": ["asset_movie1", "asset_movie1"], "note": "asset の話", "nested": [{"id": "asset_movie2"}]})
+        if mode == "sound":
+            return httpx.Response(200, json={"result": {"asset_id": SOUND}, "saved": given["saved"]})
         return httpx.Response(200, json={"answer": "できました"})
 
 
@@ -351,6 +354,27 @@ def test_pieces_sent_ahead_wait_for_the_one_before(lender, monkeypatch):
     assert borrower.call("POST", "/uploads", json={"name": "a", "size": len(data), "sha256": hashlib.sha256(data).hexdigest()}).json()["received"] == len(data)
 
 
+def test_a_piece_two_ahead_waits_while_an_earlier_one_is_half_written(lender):
+    """目的: 前の塊を書いている最中に届いた続きを、「位置が違う」と断らない。
+    評価: 書いている間（鍵が取られ、ファイルは半端な大きさ）は、次と 2 つ先は待ち、4 つ先と届き済みの所は待たせない。書き終わった後は元の決まりどおり。
+    対象: file:backend/app/addons/lending.py
+    根拠: 2027-01-01 Linux の全体の試験で、3 つを同時に送ると 1 つが 409 で断られた（半端な大きさで、丸ごとの塊の数と合わなくなっていた）。"""
+    from app.addons import lending
+
+    size = lending.CHUNK_LIMIT
+    borrower = lender.borrower().approved()
+    upload_id = borrower.call("POST", "/uploads", json={"name": "a", "size": 5 * size, "sha256": "0" * 64}).json()["upload_id"]
+    session = SimpleNamespace(id=borrower.id)
+    data = lending._upload_paths(borrower.id, upload_id)[1]
+    with lending._upload_locks.setdefault(upload_id, threading.Lock()):
+        with data.open("wb") as stream:
+            stream.truncate(size // 3)
+        assert [lending.early(session, upload_id, n * size) for n in (0, 1, 2, 4)] == [False, True, True, False]
+    with data.open("wb") as stream:
+        stream.truncate(size)
+    assert [lending.early(session, upload_id, n * size) for n in (1, 2, 3, 4)] == [False, True, True, False]
+
+
 def test_an_upload_cut_before_its_last_check_is_checked_when_asked_again(lender):
     """目的: 最後の 1 つを書いた直後（SHA-256 の確認の前）に落ちた・同じ資料をもう一度頼まれた、で「全部届いた」と嘘をつかない。
     評価: 中身が正しければ、済みの印が付いてから全長を答え、そのまま使える。中身が違えば、はじめから受け直す（id も変わる）。
@@ -606,6 +630,21 @@ def test_assets_are_only_the_ones_in_the_answers_and_can_be_resumed(lender):
     assert borrower.call("POST", f"/runs/{run['run_id']}/received", json={"assets": ["asset_movie1"]}).json() == {"remaining": 1}
     assert list(box.iterdir()) == []
     refused(borrower.call("POST", f"/runs/{run['run_id']}/received", json={"assets": ["asset_other"]}), 404, "item_not_found")
+
+
+def test_an_assets_name_may_look_like_a_host_file(lender, monkeypatch):
+    """目的: id が asset:… の Add-on（SonicForge）の物も渡し、同じ形の、Host が書き出した物は渡さないこと。
+    評価: 答えに両方あるとき、渡す一覧に入るのは Add-on の物だけ。中身も取れる。書き出した物は 404。
+    対象: lending._own_assets。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。"""
+    from app.addon_runtime import grants
+
+    host = f"asset:{uuid.uuid4()}"
+    monkeypatch.setattr(grants, "asset_record", lambda asset_id: {"id": asset_id} if asset_id == host else None)
+    borrower = lender.borrower().approved()
+    run = borrower.finish(borrower.start({"mode": "sound", "saved": host}))
+    assert [item["id"] for item in run["assets"]] == [SOUND]
+    assert borrower.call("GET", f"/assets/fake-addon/{SOUND}").content == MOVIE
+    refused(borrower.call("GET", f"/assets/fake-addon/{host}"), 404, "asset_not_found")
 
 
 def test_an_asset_over_the_limit_leaves_nothing_behind(lender, monkeypatch):

@@ -563,7 +563,14 @@ async def _adopt(link: Link, item: dict[str, Any]) -> dict[str, Any]:
     paths = [path for path in item.get("schema_paths") or [] if isinstance(path, str)]
     if not isinstance(parsed.manifest, AddonManifestV2) or parsed.manifest.id != item["id"] or len(paths) > MAX_SCHEMAS:
         raise RemoteError("contract_incompatible", f"{link.name} の Add-on の manifest を、この版では読めません", 409)
-    schemas = {path: await link.call("GET", f"/addons/{parsed.manifest.id}/schema", params={"path": path}) for path in paths}
+    schemas: dict[str, dict[str, Any]] = {}
+    for path in paths:
+        try:
+            schemas[path] = await link.call("GET", f"/addons/{parsed.manifest.id}/schema", params={"path": path})
+        except RemoteError as exc:              # 形の誤った 1 つの道具で、ほかの道具まで借りられなくしない（使えないのは、その道具だけ。貸す側でも同じ）
+            if exc.code != "invalid_schema":
+                raise
+            logger.warning("借りる Add-on の入力の形が正しくないので、その道具だけ使えません id=%s path=%s", parsed.manifest.id, path[:200])
     return await asyncio.to_thread(registry.borrow, parsed, link.node["id"], schemas, _digest(item))
 
 
@@ -639,11 +646,17 @@ def _asleep(node: dict) -> AddonHealthReport:
 
 def screen_url(node: dict, addon_id: str) -> str:
     """その機械の、Add-on の画面の住所。AONEXIS をじかに登録したときだけ分かる（代理の後ろの住所は、登録からは作れない）。"""
+    from app.models_mgmt import gateway
+
     info = nodes.state(node["id"]).info or {}
     if info.get("kind") != "controldeck" or info.get("agent_version"):
         return ""
     try:
-        return f"{nodes.base_of(node).removesuffix('/v1')}/x/{addon_id}"
+        root = nodes.base_of(node)
+        for path in (gateway.API_PATH, "/v1"):                 # 登録は、ゲートウェイの口（…/api/v1/llm/v1）でも、その短い名前（…/v1）でもある
+            if root.endswith(path):
+                return f"{root.removesuffix(path)}/x/{addon_id}"
+        return f"{root}/x/{addon_id}"
     except ValueError:
         return ""
 

@@ -16,7 +16,7 @@ from app.addons.lending import LendError as StandbyError
 from app.config import data_dir
 from app.security import crypto
 from app.security.permits import PENDING_SECONDS, Permits, TooMany, manager
-from app.standby import facts, incoming, role, swap
+from app.standby import addons_here, facts, incoming, role, swap
 from app.standby.snapshot import Snapshot
 
 logger = logging.getLogger("control_deck.standby")
@@ -65,8 +65,8 @@ def session(secret: str) -> dict[str, Any]:
     return row
 
 
-def me(secret: str, its_role: str = "") -> dict[str, Any]:
-    """この機械の役と写し。its_role は、聞いてきた司令塔の役。"""
+def me(secret: str, its_role: str = "", its_addons: str = "") -> dict[str, Any]:
+    """この機械の役と写し。its_role は、聞いてきた司令塔の役。its_addons は、そこで動いている Add-on（コンマ区切り）。"""
     global _seen_role
     row = permits.who(secret)
     if row is None:
@@ -75,8 +75,9 @@ def me(secret: str, its_role: str = "") -> dict[str, Any]:
         return {"state": "pending", "code": row["code"]}
     session(secret)
     _seen_role = its_role
+    role.heard_addons([one for one in its_addons.split(",") if one])
     newest = next(iter(incoming.copies()), None)
-    return {"state": "approved", **facts(), "peer_key": key_mark(), "copy": newest.view() if newest else None, "busy": busy(), "frozen": role.frozen()}
+    return {"state": "approved", **facts(), "peer_key": key_mark(), "copy": newest.view() if newest else None, "busy": busy(), "frozen": role.frozen(), "addons": addons_here()}
 
 
 def busy() -> list[str]:

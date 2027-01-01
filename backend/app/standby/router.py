@@ -59,9 +59,10 @@ async def ask(request: Request) -> dict[str, Any]:
 
 
 @router.get("/me")
-def me(secret: Secret = "", role: Annotated[str, Query(pattern="^(|active|standby|stopped)$")] = "") -> dict[str, Any]:
+def me(secret: Secret = "", role: Annotated[str, Query(pattern="^(|active|standby|stopped)$")] = "",
+       addons: Annotated[str, Query(max_length=8000)] = "") -> dict[str, Any]:
     """role は、聞いてきた司令塔の役（この機械からは聞きに行けないので、教えてもらう）。"""
-    return peer.me(secret, role)
+    return peer.me(secret, role, addons)
 
 
 @router.put("/key")

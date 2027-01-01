@@ -156,6 +156,25 @@ def only_in(patch, module, name: str, **replaced) -> None:
     patch.setattr(module, name, types.SimpleNamespace(**{**vars(getattr(module, name)), **replaced}))
 
 
+@pytest.fixture
+def no_node_rounds(monkeypatch):
+    """`client` のアプリは、試験の終わりまで同じプロセスで動き続ける。その 30 秒ごとの機械の見張り（nodes.health_loop）が、
+    別の試験の偽の機械にも重なって手を出し、電源を切る頼みが 2 回になった（2027-01-01 の CI）。この試験の間は、裏の見回りだけを休ませる。"""
+    import sys
+    import threading
+
+    from app.models_mgmt import node_ops, nodes
+
+    async def rest() -> None:
+        return None
+
+    def skip(real):
+        return lambda: rest() if sys._getframe(1).f_code is nodes.health_loop.__code__ and threading.current_thread() is not threading.main_thread() else real()
+
+    monkeypatch.setattr(nodes, "probe_all", skip(nodes.probe_all))
+    monkeypatch.setattr(node_ops, "idle_tick", skip(node_ops.idle_tick))
+
+
 class _LoggerTable(dict):
     """全 logger の一覧。pytest は試験の段ごとにこれを写さずに回すので、その間にアプリの裏の thread が部品を
     読み込む（logger が増える）と、合格した試験が片付けだけ落ちた（2026-12-27）。回す時に写しを渡す。"""

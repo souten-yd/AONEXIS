@@ -37,7 +37,7 @@
 | project_run | Project Lab の実行の終わり | 有効 | `project_lab/runs.py::_announce_finished` |
 | media_done | 画像・音楽・3D などの生成・編集の完了・失敗 | 有効 | `addons/execution.py::create_agent_tool_job` |
 | model_error | モデルの起動の失敗（管理者・10 分に 1 回） | 有効 | `models_mgmt/gateway.py` |
-| addon_alert | 拡張機能につながらない・拡張機能が伝えてきた異常が 3 分続いた（管理者・治るまで 1 回。お休み中なら明けてから） | 有効 | `addons/health.py::_watch` |
+| addon_alert | 拡張機能につながらない・拡張機能が伝えてきた異常が 3 分続いた（管理者・治るまで 1 回。お休み中なら明けてから） | 有効 | `addons/health.py::_watch`。拡張機能の頼みで機械を起こせない理由も、この種類で 1 回だけ（使える機械が無いのは、30 分続いてから。`addons/wants.py::_tell`） |
 | disk_low | この機械の空きが少ない・少なすぎて預かりや取得を止めた（管理者・6 時間に 1 回） | 有効 | `maintenance/service.py`（毎時の点検と `require_room`） |
 | backup | 外付けへのバックアップを作れない・戻す練習に失敗（管理者・6 時間に 1 回） | 有効 | `database/backup.py::tick`（毎時の手入れから） |
 | update | 更新・承認待ち | 有効 | `maintenance/auto_update.notify`（通知チャンネル push 経由） |
