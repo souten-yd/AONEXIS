@@ -1455,12 +1455,12 @@ async def _gateway_chat(request: Request):
     try:
         admission = await llm_admission.admit(alias, request, loaded=bool(instance.get("loaded")))
     except HTTPException as exc:
-        if exc.status_code == 503 and getattr(request.state, "stand_trouble", ""):      # 選んだ機械が使えず、この機械も空きを待ち切れなかった
+        if exc.status_code == 503 and getattr(getattr(request, "state", None), "stand_trouble", ""):      # 選んだ機械が使えず、この機械も空きを待ち切れなかった
             raise node_router.nothing_left(request) from exc
         raise
     adapter, lease_id, renew, ticket, swapped = (
         admission.adapter, admission.lease_id, admission.renew, admission.ticket, admission.swapped)
-    if getattr(request.state, "stood_in", ""):
+    if getattr(getattr(request, "state", None), "stood_in", ""):
         node_router.settle_stand(request, None, alias)          # この機械が代わりに答えると決まった（受け入れを通った）。その回の来歴に残す
     release_all = admission.release
 
