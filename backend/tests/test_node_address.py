@@ -4,15 +4,17 @@
 評価: 登録の中身を、知らせを受ける前と後で比べる。健康確認は、本物の HTTP の相手（手元の口）で通す。
 対象: feature:inference-nodes, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/models_mgmt/node_ops.py
 根拠: 2027-01-02 利用者「各機器のMACとブロードキャストアドレスは自動で入力するようにして」。それまでは 6 桁でつないだ瞬間だけ入り、後から有線にしても、機器を替えても変わらなかった。
+  同じ日の別の組の評価（値の一致で「自動の値」を推し量ると、人の選びを取り消し、宛先を替えた後に固まり、空きの口の MAC へ移った）。
 """
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import time
 
 import pytest
 
-from app.models_mgmt import node_ops, node_pair, node_status, nodes
+from app.models_mgmt import node_ops, node_pair, node_status, node_wake, nodes
 
 MAC, OTHER, CAST = "aa:bb:cc:dd:ee:01", "aa:bb:cc:dd:ee:02", "192.168.1.255"
 
@@ -23,13 +25,16 @@ def report(mac=MAC, cast=CAST, *, issue="", wired=True, name="eth0", more=()):
 
 
 @pytest.fixture()
-def machine():
+def machine(monkeypatch):
+    monkeypatch.setattr(node_wake, "_own_networks", lambda: [ipaddress.ip_network("192.168.1.0/24"), ipaddress.ip_network("192.168.3.0/24")])
     nodes.reset()
     for node in nodes.list_nodes():
         nodes.delete(node["id"])
 
     def make(power=None, *, paired="", trust="home_lan"):
-        auto = {"fields": ["name"], "wake": "none", "wake_reason": paired, "wake_reason_text": "", "wake_interface": "", "network_reported": True}
+        """paired は、6 桁でつないだときに起こせなかった理由。「ok」なら起こせて、MAC と送り先が自動で入った登録。"""
+        filled = node_pair.WAKE_FIELDS if paired == "ok" else ()
+        auto = {"fields": ["name", *filled], "wake": "wol" if filled else "none", "wake_reason": "" if filled else paired, "wake_reason_text": "", "wake_interface": "", "network_reported": True}
         return nodes.create(name="pc", base_url="http://127.0.0.1:59231/v1", api_key="k", trust=trust, trust_ack=True, power=power,
                             pair_auto=auto if paired else None)["id"]
 
@@ -44,16 +49,37 @@ def address(node_id):
     return power["wake"], power["mac_address"], power["broadcast"]
 
 
-def test_a_changed_address_follows_but_a_typed_one_stays(machine):
-    pc = machine({"wake": "wol", "mac_address": MAC, "broadcast": ""})
+def learned(machine):
+    """自動で MAC が入った機械。"""
+    pc = machine({"wake": "wol", "mac_address": MAC}, paired="ok")
     node_pair.learn(pc, report())
-    assert address(pc) == ("wol", MAC, CAST)                       # 空の欄が埋まる
+    assert address(pc) == ("wol", MAC, CAST) and nodes.view(nodes.get(pc))["wake_seen"]["auto"] is True
+    return pc
+
+
+def test_a_changed_address_follows_but_a_typed_one_stays(machine):
+    pc = learned(machine)
     node_pair.learn(pc, report(OTHER, "192.168.3.255"))
     assert address(pc) == ("wol", OTHER, "192.168.3.255")          # 機器や LAN が変わったら付いていく
     nodes.update(pc, {"power": {"mac_address": "aa:bb:cc:dd:ee:99", "broadcast": "192.168.9.255"}})
     node_pair.learn(pc, report())
     assert address(pc) == ("wol", "aa:bb:cc:dd:ee:99", "192.168.9.255")
-    assert nodes.view(nodes.get(pc))["wake_seen"]["mac"] == MAC     # 画面が「この値を使う」を出せる
+    seen = nodes.view(nodes.get(pc))["wake_seen"]
+    assert seen["mac"] == MAC and seen["auto"] is False              # 画面が「この値を使う」を出せる
+    nodes.update(pc, {"power": {"mac_address": MAC, "broadcast": CAST}})       # 「この値を使う」を押したら、また自動で直す
+    node_pair.learn(pc, report(OTHER))
+    assert address(pc) == ("wol", OTHER, CAST)
+
+
+def test_a_typed_address_stays_even_after_the_machine_says_the_same(machine):
+    """人が打った値と同じ値を機械が 1 度知らせても、「自動の値」にはならない。前の版で手で入れた登録も同じ。"""
+    pc = machine({"wake": "wol", "mac_address": OTHER, "broadcast": CAST})
+    node_pair.learn(pc, report(OTHER))
+    node_pair.learn(pc, report(MAC, "192.168.3.255"))
+    assert address(pc) == ("wol", OTHER, CAST)
+    nodes.update(pc, {"power": {"wake_timeout_s": 200}})              # 別の欄の保存では、印は変わらない
+    node_pair.learn(pc, report(MAC))
+    assert address(pc) == ("wol", OTHER, CAST)
 
 
 def test_emptying_the_fields_brings_back_the_reported_address(machine):
@@ -62,12 +88,20 @@ def test_emptying_the_fields_brings_back_the_reported_address(machine):
     assert address(pc)[1] == OTHER
     nodes.update(pc, {"power": {"mac_address": "", "broadcast": ""}})
     assert address(pc) == ("wol", MAC, CAST)
+    node_pair.learn(pc, report(OTHER))
+    assert address(pc) == ("wol", OTHER, CAST)
+    plain = nodes.create(name="other", base_url="http://127.0.0.1:59232/v1", trust="external")["id"]
     with pytest.raises(nodes.NodeError):                            # 知らせが無ければ、今までどおり断る
-        nodes.update(machine_without_report(), {"power": {"wake": "wol", "mac_address": ""}})
+        nodes.update(plain, {"power": {"wake": "wol", "mac_address": ""}})
 
 
-def machine_without_report():
-    return nodes.create(name="other", base_url="http://127.0.0.1:59232/v1", trust="external")["id"]
+def test_another_machine_behind_the_address_replaces_the_old_one(machine):
+    """宛先を別の機械へ替えたら、前の機械の MAC へ合図を送り続けない。"""
+    pc = learned(machine)
+    nodes.update(pc, {"base_url": "http://127.0.0.1:59233/v1", "trust": "home_lan", "trust_ack": True})
+    assert nodes.get(pc).get("wake_seen") is None
+    node_pair.learn(pc, report(OTHER))
+    assert address(pc) == ("wol", OTHER, CAST)
 
 
 def test_a_machine_that_could_not_wake_gets_it_once_it_can(machine):
@@ -83,8 +117,26 @@ def test_a_machine_that_could_not_wake_gets_it_once_it_can(machine):
     assert address(pc)[0] == "none"
 
 
+@pytest.mark.parametrize("saves", [[{"wake": "none"}], [{"wake": "wol", "mac_address": OTHER}, {"wake": "none"}],
+                                   [{"wake": "homehub", "homehub_device": "pc", "auto_wake": True, "idle_action": "poweroff"}, {"wake": "none"}]],
+                         ids=["起こさないのまま保存", "Wake-on-LAN から戻した", "家のハブから戻した"])
+@pytest.mark.parametrize("old", [False, True], ids=["この版で保存", "前の版で保存"])
+def test_a_machine_a_person_chose_not_to_wake_is_left_alone(machine, saves, old):
+    pc = machine(paired="wifi_only")
+    for power in saves:
+        nodes.update(pc, {"power": power})
+    if old:
+        nodes.amend(pc, lambda node: node.pop("wake_hand"))
+    before = nodes.get(pc)["power"]
+    node_pair.learn(pc, report())
+    if old and len(saves) == 1:
+        assert address(pc)[0] == "wol"                               # 触った跡が無い前の版の登録は、自動で入れる
+    else:
+        assert nodes.get(pc)["power"] == before
+
+
 def test_the_way_to_wake_is_not_changed(machine):
-    """家のハブの機械に MAC を入れると Wake-on-LAN を先に試すようになる。手で「起こさない」にした機械も、そのまま。"""
+    """家のハブの機械に MAC を入れると Wake-on-LAN を先に試すようになる。手で登録した機械の「起こさない」も、そのまま。"""
     pc = machine({"wake": "homehub", "homehub_device": "pc-button"}, paired="no_carrier")
     node_pair.learn(pc, report())
     assert address(pc) == ("homehub", "", "")
@@ -92,26 +144,51 @@ def test_the_way_to_wake_is_not_changed(machine):
     pc = machine()
     node_pair.learn(pc, report())
     assert address(pc) == ("none", "", "")
+    nodes.update(pc, {"power": {"wake": "wol"}})                     # 選べば、知らせてきた値が入る
+    assert address(pc) == ("wol", MAC, CAST)
     nodes.delete(pc)
     pc = machine({"wake": "wol", "mac_address": MAC}, trust="external")       # 自分の機械でもつないだ機械でもない
-    node_pair.learn(pc, report(MAC, "192.168.7.255"))
+    node_pair.learn(pc, report(MAC))
     assert address(pc) == ("wol", MAC, "")
 
 
 def test_a_lost_cable_keeps_the_wired_address(machine):
-    pc = machine({"wake": "wol", "mac_address": MAC, "broadcast": CAST})
-    node_pair.learn(pc, report())
-    node_pair.learn(pc, report(OTHER, issue="wifi_only", wired=False, name="wlan0"))
-    seen = nodes.view(nodes.get(pc))["wake_seen"]
-    assert address(pc) == ("wol", MAC, CAST) and seen["mac"] == MAC and "有線をつなぐ" in seen["reason_text"]
+    """ケーブルが抜けて Wi-Fi だけになった・起きた直後で有線の口が 1 つも使えない知らせでは、空きの口や Wi-Fi の MAC へ移らない。"""
+    pc = learned(machine)
+    for gone in (report(OTHER, issue="wifi_only", wired=False, name="wlan0"), {**report(OTHER, "", issue="no_carrier"), "interfaces": [
+            {"name": "eth1", "mac": OTHER, "ipv4": "", "broadcast": "", "wired": True, "carrier": False}]}):
+        node_pair.learn(pc, gone)
+        seen = nodes.view(nodes.get(pc))["wake_seen"]
+        assert address(pc) == ("wol", MAC, CAST) and seen["mac"] == MAC and "有線をつなぐ" in seen["reason_text"]
     node_pair.learn(pc, report(OTHER))
     assert address(pc) == ("wol", OTHER, CAST)
+
+
+def test_the_reported_port_is_the_one_with_a_cable_not_the_one_with_an_address(monkeypatch):
+    """起きた直後（まだ住所が無い）と、ブリッジの下（住所はブリッジが持つ）でも、ケーブルのある口を知らせる。"""
+    import socket
+    from types import SimpleNamespace as N
+
+    import psutil
+
+    from app.platforms.base import LanPort
+    from app.power import lent
+
+    def nic(mac, ip=""):
+        return [N(family=psutil.AF_LINK, address=mac, broadcast=None), *([N(family=socket.AF_INET, address=ip, broadcast=CAST)] if ip else [])]
+
+    monkeypatch.setattr(lent, "abilities", dict)
+    monkeypatch.setattr(lent.host, "lan_ports", lambda: {"enp3s0": LanPort("", "", False), "enp9s0": LanPort("", "", True)}, raising=False)
+    for addresses in ({"enp3s0": nic(OTHER), "enp9s0": nic(MAC)}, {"enp3s0": nic(OTHER), "enp9s0": nic(MAC), "br0": nic(MAC, "192.168.1.9")},
+                      {"enp3s0": nic(OTHER), "enp9s0": nic(MAC, "192.168.1.9")}):
+        monkeypatch.setattr(psutil, "net_if_addrs", lambda addresses=addresses: addresses)
+        assert lent.network()["preferred_wake"]["mac"] == MAC
 
 
 @pytest.mark.parametrize("raw", [None, "x", {}, {"interfaces": []}, report("02:00:00:00:00:00"), report("ff:ff:ff:ff:ff:ff"), report("zz"),
                                  report(name="docker0")], ids=["古い機械", "文字", "空", "口なし", "macOS が隠した値", "全員宛て", "形違い", "仮想の口"])
 def test_useless_reports_change_nothing(machine, raw):
-    pc = machine({"wake": "wol", "mac_address": MAC, "broadcast": CAST})
+    pc = machine({"wake": "wol", "mac_address": MAC, "broadcast": CAST}, paired="ok")
     if raw == report(name="docker0"):
         raw["preferred_wake"], raw["wake_issue"] = None, "unknown"
     before = nodes.get(pc)
@@ -119,13 +196,13 @@ def test_useless_reports_change_nothing(machine, raw):
     assert nodes.get(pc) == before
 
 
-def test_a_report_with_an_outside_destination_is_not_used(machine):
-    pc = machine({"wake": "wol", "mac_address": MAC})
-    node_pair.learn(pc, report())
-    node_pair.learn(pc, report(OTHER, "8.8.8.8"))
+def test_a_report_with_a_wrong_destination_is_not_used(machine):
+    pc = learned(machine)
+    node_pair.learn(pc, report(OTHER, "8.8.8.8"))                  # 家の外
     assert address(pc) == ("wol", MAC, CAST)
-    node_pair.learn(pc, report(OTHER.upper().replace(":", "-"), ""))              # 送り先が読めないだけなら、前の送り先のまま
-    assert address(pc) == ("wol", OTHER, CAST)
+    for odd in ("", "192.168.1.20", "10.9.9.9"):                     # 読めない・1 台の住所・この機械がつながっていない LAN なら、前の送り先のまま
+        node_pair.learn(pc, report(OTHER.upper().replace(":", "-"), odd))
+        assert address(pc) == ("wol", OTHER, CAST)
 
 
 def test_the_status_tells_the_address_without_asking_the_os_every_time(monkeypatch):
@@ -143,16 +220,35 @@ def test_the_status_tells_the_address_without_asking_the_os_every_time(monkeypat
 
 @pytest.mark.parametrize("answer,wait", [((200, {"network": report()}), node_ops.NETWORK_EVERY_S), ((403, {}), node_ops.NETWORK_EVERY_S),
                                          ((0, "切れた"), node_ops.NETWORK_RETRY_S)], ids=["読めた", "役割で断られた", "届かない"])
-def test_an_agent_is_asked_once_a_day(machine, monkeypatch, answer, wait):
-    pc, seen = machine({"wake": "wol", "mac_address": MAC}), []
-
-    async def call(node, method, path, **_):
-        seen.append(path)
-        return answer
-
-    monkeypatch.setattr(node_ops, "call", call)
+def test_an_agent_is_asked_once_a_day_without_holding_up_the_check(machine, monkeypatch, answer, wait):
+    pc, seen = machine({"wake": "wol", "mac_address": MAC}, paired="ok"), []
     monkeypatch.setattr(node_ops, "_network_due", {})
-    for _ in range(3):
-        asyncio.run(node_ops._learn_network(nodes.get(pc)))
-    assert seen == ["/diag"] and abs(node_ops._network_due[pc] - time.monotonic() - wait) < 60
+    monkeypatch.setattr(node_ops, "paired", lambda node: (True, ""))
+
+    async def go():
+        slow = asyncio.Event()
+
+        async def call(node, method, path, **_):
+            seen.append(path)
+            await slow.wait()
+            return answer
+
+        async def no_events(node):
+            return []
+
+        monkeypatch.setattr(node_ops, "call", call)
+        monkeypatch.setattr(node_ops, "pull_events", no_events)
+        for _ in range(3):
+            await asyncio.wait_for(node_ops.after_probe(nodes.get(pc), {}), 5)          # 診断が答えなくても、健康確認は終わる
+        slow.set()
+        await asyncio.gather(*node_ops._network_asking)
+        due = node_ops._network_due[(pc, nodes.get(pc)["base_url"])]
+        assert seen == ["/diag"] and abs(due - time.monotonic() - wait) < 60
+        nodes.update(pc, {"base_url": "http://127.0.0.1:59234/v1"})
+        for info in ({"busy": True}, {"info": {"upstream": "controldeck"}}, {}):       # ゲーム中と、自分で知らせてくる AONEXIS には聞かない
+            await node_ops.after_probe(nodes.get(pc), info)
+        await asyncio.gather(*node_ops._network_asking)
+        assert seen == ["/diag"] * 2                                 # 宛先を替えたら聞き直す
+
+    asyncio.run(go())
     assert (address(pc)[2] == CAST) is (answer[0] == 200)

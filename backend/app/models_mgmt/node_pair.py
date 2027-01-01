@@ -491,61 +491,64 @@ def plan_power(network: dict | None) -> tuple[dict, dict, list[str]]:
 
 
 def _wake_address(network: dict) -> dict | None:
-    """起こすときに使う口の MAC・送り先と、起こせない理由（空なら起こせる）。口は、相手の推し → つながっている有線 → つながっている Wi-Fi → ほか の順。"""
+    """起こすときに使う口の MAC・送り先と、起こせない理由（空なら起こせる）。起こせる口が無ければ、見せるために、つながっている口 → ほか の順で選ぶ。"""
     from app.models_mgmt import node_wake
 
-    rows = [i for i in network["interfaces"] if not i["name"].startswith(_SKIP_IFACE_PREFIX)]
     if pref := network["preferred_wake"]:
-        rows.insert(0, {"wired": True, "carrier": True, **{k: pref[k] for k in ("mac", "broadcast")}, "name": pref["interface"]})
+        rows = [{"name": pref["interface"], "mac": pref["mac"], "broadcast": pref["broadcast"], "wired": True, "carrier": True}]
+    else:
+        rows = [i for i in network["interfaces"] if not i["name"].startswith(_SKIP_IFACE_PREFIX)]
     rows = [{**i, "mac": i["mac"].lower().replace("-", ":")} for i in rows if nodes._MAC_RE.match(i["mac"])]  # noqa: SLF001
     rows = [i for i in rows if i["mac"] not in _NOT_MACS]
     if not rows:
         return None
-    row = rows[0] if pref else min(rows, key=lambda i: (not i["carrier"], not i["wired"]))
+    row = min(rows, key=lambda i: (not i["carrier"], not i["wired"]))
     if row["broadcast"]:
         try:
             node_wake.allowed_endpoint(row["broadcast"])
         except node_wake.WakeError:
             return None                                       # 家の外へ送らせようとする知らせは、丸ごと使わない
     reason = "" if pref else network["wake_reason"] if network["wake_reason"] in WAKE_REASONS else _UNKNOWN
-    return {"interface": row["name"], "mac": row["mac"], "broadcast": row["broadcast"], "wired": row["wired"], "reason": reason}
+    return {"interface": row["name"], "mac": row["mac"], "broadcast": row["broadcast"], "reason": reason, "sure": bool(pref)}
 
 
 def learn(node_id: str, raw: Any) -> None:
     """機械が知らせてきた network を覚え（wake_seen）、起こし方の MAC・送り先を自動で入れる。
-    入れるのは、空の欄と、前に知らせてきた値のままの欄だけ（人が打った別の値は変えない）。家のハブで起こす機械の任意の MAC は、試す順が変わるので入れない。
-    つないだとき「起こせない」理由があった機械は、起こせるようになった時に Wake-on-LAN を選ぶ（自動で起こす auto_wake は切のまま）。"""
+    入れるのは、「この口で起こせる」と知らせてきた値だけ、人が決めていない欄（nodes.by_hand）にだけ。家のハブで起こす機械の任意の MAC は、試す順が変わるので入れない。
+    つないだとき起こせなかった機械は、起こせるようになった時に Wake-on-LAN を選ぶ（自動で起こす auto_wake は切のまま）。"""
+    from app.models_mgmt import node_wake
+
     network = sanitize_network(raw)
     seen = network and _wake_address(network)
     if not seen:
         return
+    near = seen["broadcast"] in {str(net.broadcast_address) for net in node_wake._own_networks()}  # noqa: SLF001 - ほかの LAN・1 台の住所へは送らない
 
     def change(node: dict) -> None:
         before, auto = node.get("wake_seen") or {}, node.get("pair_auto")
-        now = dict(seen)
-        if before.get("wired") and not now["wired"]:              # 有線が抜けて Wi-Fi になっただけ。起こすのは有線の口なので、値は残す
-            now = {**before, "reason": now["reason"]}
-        elif before.get("mac") == now["mac"]:
-            now["broadcast"] = now["broadcast"] or before.get("broadcast", "")
-        node["wake_seen"] = now
-        if not now["wired"] or not (auto or nodes.is_hand(node)):
+        if before.get("sure") and not seen["sure"]:               # ケーブルが抜けた・起きた直後など。起こす口の値は残し、理由だけ替える
+            node["wake_seen"] = {**before, "reason": seen["reason"]}
+            return
+        node["wake_seen"] = {**seen, "broadcast": seen["broadcast"] or (before.get("broadcast", "") if before.get("mac") == seen["mac"] else "")}
+        if not seen["sure"] or not (auto or nodes.is_hand(node)):
             return
         try:
             power = nodes.normalize_power(None, node.get("power"))
         except nodes.NodeError:
             return
-        if auto and auto.get("wake") == "none" and auto.get("wake_reason") and power["wake"] == "none" and not now["reason"]:
-            power.update(wake="wol", mac_address="", broadcast="")
-            node["pair_auto"] = {**auto, "wake": "wol", "wake_interface": now["interface"], "wake_reason": "", "wake_reason_text": "",
+        hand = nodes.by_hand(node)
+        if power["wake"] == "none" and "wake" not in hand and auto:
+            power["wake"] = "wol"
+            node["pair_auto"] = {**auto, "wake": "wol", "wake_interface": seen["interface"], "wake_reason": "", "wake_reason_text": "",
                                  "fields": list(dict.fromkeys([*(auto.get("fields") or []), *WAKE_FIELDS]))}
-        if power["wake"] != "wol" or power["mac_address"] not in ("", before.get("mac"), now["mac"]):
+        if power["wake"] != "wol" or "mac_address" in hand:
             return
-        power["mac_address"] = now["mac"]
-        if power["broadcast"] in ("", before.get("broadcast")):
-            power["broadcast"] = now["broadcast"] or power["broadcast"]
+        power["mac_address"] = seen["mac"]
+        if near and "broadcast" not in hand:
+            power["broadcast"] = seen["broadcast"]
         if power != node.get("power"):
-            node["power"] = power
-            logger.info("起こし方の MAC と送り先を、機械が知らせてきた値にしました（%s・%s）", node_id, now["interface"])
+            node["power"], node["wake_hand"] = power, sorted(hand)
+            logger.info("起こし方の MAC と送り先を、機械が知らせてきた値にしました（%s・%s）", node_id, seen["interface"])
 
     nodes.amend(node_id, change)
 

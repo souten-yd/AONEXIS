@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from app.platforms.base import HostPlatform, Memory, SignalOrigin
+from app.platforms.base import HostPlatform, LanPort, Memory, SignalOrigin
 
 logger = logging.getLogger("control_deck.platforms")
 MEMINFO = "/proc/meminfo"
@@ -357,19 +357,23 @@ class LinuxPlatform(HostPlatform):
 
         return {"can_suspend": ask("CanSuspend"), "can_poweroff": ask("CanPowerOff")}
 
-    def lan_ports(self) -> dict[str, tuple[str, str]]:
+    def lan_ports(self) -> dict[str, LanPort]:
         found = {}
         for port in sorted(NET_CLASS.glob("*")):
             if not (port / "device").exists():       # 仮想の口
                 continue
+            try:
+                linked = (port / "carrier").read_text().strip() == "1"
+            except OSError:                          # 止めてある口は読めない
+                linked = False
             if (port / "wireless").exists() or (port / "phy80211").exists():
-                found[port.name] = ("", "wifi_only")
+                found[port.name] = LanPort("", "wifi_only", linked)
                 continue
             try:
                 wakeup = (port / "device/power/wakeup").read_text().strip()
             except OSError:
                 wakeup = ""
-            found[port.name] = ("", {"enabled": "", "disabled": "wakeup_disabled"}.get(wakeup, "unknown"))
+            found[port.name] = LanPort("", {"enabled": "", "disabled": "wakeup_disabled"}.get(wakeup, "unknown"), linked)
         return found
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:

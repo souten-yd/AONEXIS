@@ -1,6 +1,6 @@
 /** 推論の機械の Wake-on-LAN（2026-12-04）。「起こす」ボタンと、MAC などの細かい項目（エキスパート）。
  *  設定画面の配置替えで動かしやすいよう、InferenceNodesSettings から切り離した部品にしてある。 */
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { useToasts } from "../../stores";
 import { type HubDevice, type HubView, type InferenceNode, type NodePower, connectHub, disconnectHub, patchNode, refreshHub, wakeNode } from "../../api/inferenceNodes";
@@ -33,10 +33,11 @@ export const powerDevices = (hub?: HubView): HubDevice[] => (hub?.devices ?? [])
 
 /** 機械が知らせてきた MAC と送り先。欄が空なら入れ、人が打った別の値なら、知らせてきた値へ戻すボタンを出す。 */
 function SeenAddress({ seen, value, set }: { seen: NonNullable<InferenceNode["wake_seen"]>; value: Partial<NodePower>; set: (v: Partial<NodePower>) => void }) {
+  const auto = seen.auto && value.wake === "wol";
   const same = value.mac_address === seen.mac && (!seen.broadcast || value.broadcast === seen.broadcast);
   return (
     <div className={settingsHintClass} data-testid="wake-seen">
-      {same ? `機械が知らせてきた値です（${seen.interface}）。${value.wake === "wol" ? "変わったら自動で直します。" : ""}`
+      {same ? `機械が知らせてきた値です（${seen.interface}）。${auto ? "変わったら自動で直します。" : ""}`
         : <>この機械が知らせてきた値: MAC {seen.mac}{seen.broadcast && `・送り先 ${seen.broadcast}`}（{seen.interface}）{" "}
           <button type="button" className={`${btn} ml-1`} onClick={() => set({ mac_address: seen.mac, broadcast: seen.broadcast })}>この値を使う</button></>}
       {seen.reason_text && <p className="mt-1">{seen.reason_text}</p>}
@@ -82,7 +83,7 @@ export function WakeFields({ value, onChange, idPrefix, hub, seen }: { value: Pa
       {wolFields && (
         <>
           {seen && <SeenAddress seen={seen} value={value} set={set} />}
-          <SettingRow label={method === "homehub" ? "MAC アドレス（任意）" : "MAC アドレス"} htmlFor={`${idPrefix}-mac`} hint="例 aa:bb:cc:dd:ee:ff（有線 LAN のもの）">
+          <SettingRow label={method === "homehub" ? "MAC アドレス（任意）" : "MAC アドレス"} htmlFor={`${idPrefix}-mac`} hint={`例 aa:bb:cc:dd:ee:ff（有線 LAN のもの）${seen && method === "wol" ? "。空にして保存すると、機械が知らせてきた値に戻ります" : ""}`}>
             <input id={`${idPrefix}-mac`} className={settingsInputClass} value={value.mac_address ?? ""} onChange={(e) => set({ mac_address: e.target.value })} placeholder="aa:bb:cc:dd:ee:ff" />
           </SettingRow>
           <SettingRow label="送り先（broadcast）" htmlFor={`${idPrefix}-bc`} hint="空なら、機械が知らせてきた値か、この AONEXIS がつながっている LAN の値を使います。家の LAN の範囲だけ">
@@ -148,16 +149,19 @@ function IdleFields({ node, value, onChange, idPrefix }: { node: InferenceNode; 
 }
 
 /** 登録済みのノードの起こし方の設定（エキスパート）。保存は power だけを PATCH する。 */
-export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; onChanged: () => void; hub?: HubView }) {
+export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; onChanged: () => void | Promise<void>; hub?: HubView }) {
   const show = useToasts((s) => s.show);
-  const [value, setValue] = useState<Partial<NodePower>>(node.power);
-  useEffect(() => setValue(node.power), [node.power]);
+  // 人が変えた欄だけを持つ。30 秒ごとの読み直しや自動の入力で打ちかけが消えず、触っていない欄を古い値で上書きしない
+  const [draft, setDraft] = useState<Partial<NodePower>>({});
+  const differs = (v: Partial<NodePower>) => Object.fromEntries(Object.entries(v).filter(([k, x]) => x !== node.power[k as keyof NodePower])) as Partial<NodePower>;
+  const changed = differs(draft), value: Partial<NodePower> = { ...node.power, ...changed };
+  const setValue = (v: Partial<NodePower>) => setDraft(differs(v));
   const save = useMutation({
-    mutationFn: () => patchNode(node.id, { power: value }),
-    onSuccess: () => { onChanged(); show("電源の設定を保存しました"); },
+    mutationFn: () => patchNode(node.id, { power: changed }),
+    onSuccess: async () => { await onChanged(); setDraft({}); show("電源の設定を保存しました"); },
     onError: (e) => show(e instanceof Error ? e.message : "保存できませんでした", "error"),
   });
-  const dirty = JSON.stringify(value) !== JSON.stringify(node.power);
+  const dirty = Object.keys(changed).length > 0;
   return (
     <div className="space-y-2" data-testid={`wake-settings-${node.id}`}>
       <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} seen={node.wake_seen} />

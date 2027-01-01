@@ -369,6 +369,29 @@ IDLE_ACTIONS = ("none", "suspend", "poweroff")      # 使わないとき: その
 _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 
+def by_hand(node: dict) -> set[str]:
+    """起こし方のうち、人が決めた欄（wake・mac_address・broadcast）。ここに無い欄は、機械が知らせてきた値で直してよい（node_pair.learn）。
+    印（wake_hand）の無い前の版の登録は、つないだときに自動で入れた記録（pair_auto）から決める。分からない物は、人が決めたとみなす。"""
+    if isinstance(node.get("wake_hand"), list):
+        return set(node["wake_hand"])
+    power, auto = node.get("power") or {}, node.get("pair_auto") or {}
+    hand = {key for key in ("mac_address", "broadcast") if power.get(key) and f"power.{key}" not in (auto.get("fields") or [])}
+    untouched = (auto.get("wake") == "none" and (power.get("wake") or "none") == "none" and not hand and not power.get("homehub_device")
+                 and not power.get("auto_wake") and (power.get("idle_action") or "none") == "none")
+    return hand if untouched else hand | {"wake"}
+
+
+def _hand_after(hand: set[str], patch: Any, before: dict, node: dict) -> set[str]:
+    """人の保存の後の by_hand。起こし方を送ってきたら、人が決めた物。空にした・知らせてきた値を選んだ欄は、自動へ戻る。"""
+    hand, sent, seen = set(hand), patch if isinstance(patch, dict) else {}, node.get("wake_seen") or {}
+    if "wake" in sent:
+        hand.add("wake")
+    for key, name in (("mac_address", "mac"), ("broadcast", "broadcast")):
+        if key in sent and (not sent[key] or node["power"][key] != (before.get(key) or "")):
+            (hand.discard if not sent[key] or node["power"][key] == seen.get(name) else hand.add)(key)
+    return hand
+
+
 def _fill_address(node: dict, patch: Any) -> Any:
     """Wake-on-LAN の MAC・送り先を空にして保存したら、その機械が知らせてきた値（node_pair.learn）を入れる。"""
     seen, want = node.get("wake_seen") or {}, {**(node.get("power") or {}), **(patch if isinstance(patch, dict) else {})}
@@ -553,7 +576,9 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
                 state(node_id).ca_verified = False
                 changed.append("tls_fingerprint")
         if patch.get("power") is not None:
-            node["power"] = normalize_power(_fill_address(node, patch["power"]), node.get("power"))
+            before, hand = node.get("power") or {}, by_hand(node)
+            node["power"] = normalize_power(_fill_address(node, patch["power"]), before)
+            node["wake_hand"] = sorted(_hand_after(hand, patch["power"], before, node))
             changed.append("power")
         if patch.get("enabled") is not None:
             node["enabled"] = bool(patch["enabled"])
@@ -1406,7 +1431,8 @@ def view(node: dict) -> dict:
 def _wake_seen_view(node: dict) -> dict | None:
     from app.models_mgmt import node_pair
 
-    return (seen := node.get("wake_seen")) and {**seen, "reason_text": node_pair.WAKE_REASONS.get(seen["reason"], "")}
+    return (seen := node.get("wake_seen")) and {**seen, "reason_text": node_pair.WAKE_REASONS.get(seen["reason"], ""),
+                                                 "auto": "mac_address" not in by_hand(node)}
 
 
 def _remote_view(node: dict, st: State) -> dict:

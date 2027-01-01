@@ -28,18 +28,18 @@ def abilities() -> dict[str, str]:
 
 def network() -> dict[str, Any]:
     """起こすのに要る値と、電源の能力。形は代理の network（models_mgmt/node_pair.sanitize_network が読む形）。Wi-Fi の口も、起こせない理由と一緒に知らせる。"""
-    ports, up, rows = host.lan_ports(), psutil.net_if_stats(), []
+    ports, rows = host.lan_ports(), []
     for name, addresses in psutil.net_if_addrs().items():
         if name not in ports:
             continue
-        mac = (ports[name][0] or next((a.address for a in addresses if a.family == psutil.AF_LINK), "")).lower()
+        mac = (ports[name].mac or next((a.address for a in addresses if a.family == psutil.AF_LINK), "")).lower()
         lan = next((a for a in addresses if a.family == socket.AF_INET), None)
         rows.append({"name": name, "mac": "" if mac == HIDDEN_MAC else mac, "ipv4": lan.address if lan else "", "broadcast": (lan.broadcast or "") if lan else "",
-                     "wired": ports[name][1] != "wifi_only", "carrier": bool(lan and name in up and up[name].isup)})
+                     "wired": ports[name].issue != "wifi_only", "carrier": ports[name].linked})
     rows.sort(key=lambda row: not (row["wired"] and row["carrier"]))               # つながっている有線が先
     connected = [row for row in rows if row["carrier"]]
-    best = next((row for row in connected if row["mac"] and not ports[row["name"]][1]), None)
-    issue = ("" if best else (ports[connected[0]["name"]][1] or "unknown") if connected else
+    best = next((row for row in connected if row["mac"] and not ports[row["name"]].issue), None)
+    issue = ("" if best else (ports[connected[0]["name"]].issue or "unknown") if connected else
              "no_carrier" if any(row["wired"] for row in rows) else "wifi_only" if rows else "no_interface")
     return {"interfaces": rows, "preferred_wake": best and {"interface": best["name"], "mac": best["mac"], "broadcast": best["broadcast"]},
             "wake_issue": issue, "power": abilities()}

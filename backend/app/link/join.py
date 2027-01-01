@@ -183,6 +183,8 @@ def _register(base: str, addresses: list[str], given: dict[str, Any], before: di
     nodes.update(before["id"], patch, username=username)
     nodes.remember(before["id"], "agent_power", agent_power)
     nodes.remember(before["id"], "pair_auto", pair_auto)
+    if power["wake"] == "wol":
+        nodes.remember(before["id"], "wake_hand", [])          # つなぎ直して、いま入れた値。これからも相手の知らせで直す
     node_pair.learn(before["id"], network)
     return nodes.get(before["id"]) or before
 

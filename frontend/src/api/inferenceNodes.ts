@@ -56,8 +56,8 @@ export interface InferenceNode {
   agent_power?: { can_suspend: boolean | "unknown"; can_poweroff: boolean | "unknown"; can_reboot: boolean | "unknown"; mem_sleep: string } | null;
   /** 6 桁でつないだとき自動で入れた項目の記録（値は持たない。MAC は power にある）。 */
   pair_auto?: { fields: string[]; wake: "none" | "wol" | "homehub"; wake_interface: string; wake_reason: string; wake_reason_text: string; network_reported: boolean } | null;
-  /** 機械が知らせてきた、起こすときの MAC と送り先（reason_text は、起こせない理由。空なら起こせる）。知らせてこない機械は null。 */
-  wake_seen?: { interface: string; mac: string; broadcast: string; wired: boolean; reason: string; reason_text: string } | null;
+  /** 機械が知らせてきた、起こすときの MAC と送り先（reason_text は、起こせない理由。空なら起こせる。auto は、変わったら自動で直すか）。知らせてこない機械は null。 */
+  wake_seen?: { interface: string; mac: string; broadcast: string; reason: string; sure: boolean; reason_text: string; auto: boolean } | null;
   /** つないだ直後の応答だけ: ハブがつながっていれば、機械の名前に似た電源つきの機器の id（無ければ空）。 */
   homehub_suggest?: string;
   wake_last?: { ok?: boolean; error?: string; waited_s?: number; at?: string };
