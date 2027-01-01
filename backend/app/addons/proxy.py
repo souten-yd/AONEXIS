@@ -13,11 +13,12 @@ from fastapi.responses import Response, StreamingResponse
 from sqlalchemy.orm import Session, joinedload
 
 from app.addons import bridge, health, registry, remote, tokens
+from app.addons.contract import FRAME_SANDBOX
 from app.websocket_tasks import run_websocket_tasks
 from app.auth.policy import totp_required_for
 from app.database import SessionLocal, get_db
 from app.models import User
-from app.security.deps import authenticate_websocket_user, user_permissions
+from app.security.deps import ACTING, acting_user, authenticate_websocket_user, user_permissions
 from app.security.rate_limit import api_rate_limiter
 from app.security.sessions import SESSION_COOKIE, resolve_session
 from app.config import get_config
@@ -115,7 +116,9 @@ def _frame_user(request: Request, db: Session = Depends(get_db)) -> User | None:
     ):
         return None
     resolved = resolve_session(db, request.cookies.get(SESSION_COOKIE, ""))
-    if resolved is not None:
+    if (acting := acting_user(request, db)) is not None:
+        user = acting                    # ほかの機械が、借りた Add-on の画面を出している（addons/desk.py。許可した管理者として動く）
+    elif resolved is not None:
         _session, user = resolved
     else:
         addon_id = request.path_params.get("addon_id", "")
@@ -212,14 +215,16 @@ def _connect_websocket(url: str, headers: dict[str, str], subprotocols: list[str
     )
 
 
-def _authorized_runtime(addon_id: str, permissions: set[str]) -> str:
+def _authorized_runtime(addon_id: str, permissions: set[str], far: bool = False) -> tuple[str, str]:
+    """開いてよい画面の (動かしている機械, 上流の住所)。この機械の Add-on なら機械は空で、借りている Add-on なら住所が空（上流は addons/screen.py が相手にする）。
+    far は、ほかの機械からの頼み（addons/desk.py）。借りている物を、又貸しはしない。"""
     try:
         current = registry.status(addon_id)
     except registry.AddonRegistryError as exc:
         raise HTTPException(status_code=404, detail="拡張機能が登録されていません") from exc
     if not current["enabled"]:
         raise HTTPException(status_code=409, detail="拡張機能は無効です")
-    if current["machine"]:
+    if current["machine"] and far:
         raise HTTPException(status_code=409, detail=remote.screen_refusal(addon_id))
     effective = registry.effective_for_permissions(permissions)
     views = effective.get("contributions", {}).get("embedded_views", [])
@@ -229,7 +234,17 @@ def _authorized_runtime(addon_id: str, permissions: set[str]) -> str:
             status_code=409 if has_declared_view else 404,
             detail="利用可能な埋め込み画面がありません",
         )
-    return health.approved_health_url(current["runtime"]["base_url"], "/").rstrip("/")
+    if current["machine"]:
+        return current["machine"], ""
+    return "", health.approved_health_url(current["runtime"]["base_url"], "/").rstrip("/")
+
+
+def _frame_headers(request: Request, addon_id: str, user_id: int) -> dict[str, str]:
+    """画面の答えに、この機械が必ず付ける見出し（上流がこの機械の Add-on でも、ほかの機械でも同じ）。"""
+    headers = {"cache-control": "no-store", "Set-Cookie": _frame_cookie(addon_id, user_id)}
+    if request.headers.get("origin") == "null":
+        headers |= {"Access-Control-Allow-Origin": "null", "Access-Control-Allow-Credentials": "true"}
+    return headers
 
 
 def _content_length(request: Request) -> int | None:
@@ -266,7 +281,12 @@ async def addon_frame_proxy(
     origin = str(request.url.replace(path='', query='', fragment='')).rstrip('/')
     if not re.fullmatch(r'https?://[A-Za-z0-9.\-:\[\]]+', origin):
         raise HTTPException(status_code=400, detail="Host originが不正です")
-    base_url = _authorized_runtime(addon_id, user_permissions(user))
+    permissions = user_permissions(user)
+    machine, base_url = _authorized_runtime(addon_id, permissions, ACTING in request.scope)
+    if machine:
+        from app.addons import screen          # 借りている物を開くときだけ読み込む（貸す専用の形では要らない）
+
+        return await screen.answer(machine, addon_id, path, request, permissions, _frame_headers(request, addon_id, user.id))
     declared_length = _content_length(request)
     if declared_length is not None and declared_length > MAX_REQUEST_BYTES:
         raise HTTPException(status_code=413, detail="拡張機能へのrequestが16MiBを超えています")
@@ -287,7 +307,7 @@ async def addon_frame_proxy(
             ),
             stream=True,
         )
-    except httpx.HTTPError as exc:
+    except (httpx.HTTPError, httpx.InvalidURL) as exc:      # InvalidURL: 転送先（Location）が住所として読めない。httpx は、転送を追わなくても行き先を組もうとして投げる
         await client.aclose()
         registry.record_activity(addon_id, "addon-frame.http", "upstream_error")
         raise HTTPException(status_code=502, detail="拡張機能serviceへ接続できません") from exc
@@ -323,15 +343,11 @@ async def addon_frame_proxy(
         if lower == "content-security-policy":
             continue
         headers[lower] = value
-    headers["cache-control"] = "no-store"
     # The request origin is the browser-facing Host, never the upstream service.
     policies = [_sandbox_csp(policy, origin) for policy in upstream.headers.get_list('content-security-policy')]
-    policies.append("sandbox allow-scripts allow-forms allow-popups allow-downloads")
+    policies.append(FRAME_SANDBOX)
     headers["content-security-policy"] = ', '.join(policies)
-    headers["Set-Cookie"] = _frame_cookie(addon_id, user.id)
-    if request.headers.get("origin") == "null":
-        headers["Access-Control-Allow-Origin"] = "null"
-        headers["Access-Control-Allow-Credentials"] = "true"
+    headers |= _frame_headers(request, addon_id, user.id)
     if lowered.startswith("text/event-stream"):
         # 途中で溜められると、送った端から届かなくなる。音や動画は途中で溜まっても
         # 困らないので、こちらは event-stream にだけ付ける。
@@ -423,9 +439,15 @@ async def addon_frame_websocket(websocket: WebSocket, addon_id: str, path: str):
     finally:
         db.close()
     try:
-        base_url = _authorized_runtime(addon_id, permissions)
+        machine, base_url = _authorized_runtime(addon_id, permissions, ACTING in websocket.scope)
     except HTTPException as exc:
         await websocket.close(code={403: 4403, 404: 4404, 409: 4409}.get(exc.status_code, 4500))
+        return
+    if machine:
+        from app.addons import screen
+
+        await screen.join(websocket, machine, addon_id, path, permissions,
+                          [item for item in requested_protocols if not item.startswith(_BRIDGE_PROTOCOL_PREFIX)], bridge_protocol)
         return
     parsed = urlsplit(base_url)
     scheme = "wss" if parsed.scheme == "https" else "ws"

@@ -62,7 +62,7 @@ ROUTERS: tuple[Router, ...] = (
     Router("app.applications.router"),
     Router("app.applications.webview", prefix=""),                    # 同じ origin の iframe で見せる物は API の prefix を持たない
     Router("app.project_lab.webview", "/project-view", prefix=""),
-    Router("app.addons.proxy", prefix=""),
+    Router("app.addons.proxy", "/addon-frame", prefix=""),           # 貸した Add-on の画面を、借りた機械が出すとき（通す道は addons/desk.py）
     Router("app.logs.router", NOW),
     Router("app.monitoring.router", NOW),
     Router("app.monitoring.fan_router"),
@@ -131,6 +131,7 @@ ROUTERS: tuple[Router, ...] = (
     Router("app.link.router:admin_router", NOW),
     Router("app.link.router:lent_router", NOW),
     Router("app.addons.desk", NOW),
+    Router("app.addons.desk_grants", NOW),
     Router("app.addons.at"),
     Router("app.placement.router"),
     Router("app.standby.router"),

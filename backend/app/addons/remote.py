@@ -284,6 +284,8 @@ class Link:
             response = await self._client.send(request, stream=True)
         except (httpx.HTTPError, egress.EgressRejected) as exc:
             raise self._lost(exc) from exc
+        except httpx.InvalidURL as exc:                     # 転送先（Location）が住所として読めない。httpx は、転送を追わなくても行き先を組もうとして、ここで投げる
+            raise RemoteError("machine_redirect", f"{self.name} が、読めない宛先へ移そうとしました。通しません", 502) from exc
         try:
             if mark not in response.headers:
                 try:
@@ -548,9 +550,10 @@ async def catalog(node: dict, *, fresh: bool = False) -> dict[str, dict[str, Any
                 except (RemoteError, registry.AddonRegistryError) as exc:
                     logger.warning("借りている Add-on の manifest を読み直せません id=%s: %s", addon_id, exc)
         _catalogs[node["id"]] = (time.monotonic(), offered)
-    from app.addons import remote_run
+    from app.addons import remote_run, screen
 
     remote_run.resume_waiting(node)
+    screen.resume(node)
     return offered
 
 
@@ -662,9 +665,11 @@ def screen_url(node: dict, addon_id: str) -> str:
 
 
 async def machine_view(node: dict) -> dict[str, Any]:
+    from app.placement import machines              # 「仕事の配り方」が確かめた覚え（LLM だけを貸す機械には、頼むボタンを出さない）
+
     row = await asyncio.to_thread(permission, node)
     view = nodes.view(node)
-    return {"id": node["id"], "name": node["name"], "status": view["status"], "busy_reason": view["busy_reason"],
+    return {"id": node["id"], "name": node["name"], "status": view["status"], "busy_reason": view["busy_reason"], "llm_only": await asyncio.to_thread(machines.llm_only, node),
             "can_wake": nodes.can_wake(view["power"]), "hand": nodes.is_hand(node), "permission": standing(row),
             "code": row.get("code", ""), "expires_at": row.get("expires_at") if row.get("state") == "pending" else None,
             "why": lacking(row), "allows": row.get("allows") or {}, "lender": row.get("lender") or {}}

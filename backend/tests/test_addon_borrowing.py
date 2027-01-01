@@ -67,6 +67,7 @@ class Lender:
         self.runs: dict[str, dict] = {}
         self.steps: list[dict] = []                     # 様子を聞かれるたびに 1 つ進む段
         self.hold = False                               # 取り消されるまで終わらない
+        self.bare = False                               # AONEXIS が無く、LLM だけを貸す機械（ノードの代理）。貸し借りの口が無い
         self.output: dict = {"ok": True}
         self.error: dict | None = None
         self.files: list[tuple[str, bytes]] = []        # 最初の書き出し先へ書く物（名前・中身）
@@ -117,6 +118,8 @@ class Lender:
             return self._hang_up(request)
         self.seen.append({"method": request.command, "path": path, "query": parse_qs(parts.query), "body": content,
                           "headers": {key.lower(): value for key, value in request.headers.items()}})
+        if self.bare and parts.path.startswith("/v1/lend"):
+            return self._json(request, 404, {"detail": {"code": "lend_unsupported", "message": "この機械は LLM だけを貸します"}})
         when = next((item for item in self.cut if item[1] == request.command and re.fullmatch(item[2], path)), None)
         if when is not None:
             self.cut.remove(when)
@@ -513,8 +516,9 @@ def test_an_approval_takes_effect_without_the_sheet(world, monkeypatch, tmp_path
     world.register(power=WAKE)
     assert teams() == (False, []) and asks() == 0
     assert (placed()["permission"], placed()["reason"]) == ("none", "まだ許可をもらっていません")
+    assert asks() == 1                                                # 許可を頼める機械かの確かめ（placement/machines._lends）。読むたびには聞かない
     world.request()
-    assert teams() == (True, []) and placed()["reason"] == "許可を待っています" and asks() == 1
+    assert teams() == (True, []) and placed()["reason"] == "許可を待っています" and asks() == 2
     monkeypatch.setattr(remote, "WAITING_S", 0.0)
     world.lender.approve(teams=True, work=False)
     assert teams() == (False, ["pc"])
@@ -548,6 +552,42 @@ def test_an_approval_takes_effect_without_the_sheet(world, monkeypatch, tmp_path
     assert not node_wake.is_waking("pc")
     remote.update(lambda raw: raw["machines"]["pc"].update(expires_at=time.time() - 1))
     assert (placed()["permission"], placed()["reason"]) == ("lapsed", "番号の期限が切れました")
+
+
+def test_a_machine_that_only_lends_its_llm_is_not_asked(world, monkeypatch, tmp_path):
+    """目的: AONEXIS が無く LLM だけを貸す機械（貸し借りの口が無い）に、必ず断られる「許可を頼む」を出さないこと。
+    評価: 「使える機械」の行の permission が llm_only になり、理由が「LLM だけ使えます」。確かめる頼みは何も変えない GET だけで、許可の記録を作らない。
+      寝ている間も覚えで同じに出る。AONEXIS が入った（口が出来た）後は、頼める行へ戻る。ふつうの機械（まだ頼んでいない）は none のまま。
+    対象: placement/machines._lends・_node・llm_only、remote.machine_view、api:GET /api/v1/addon-borrow。根拠: 2027-01-01 の評価（押しても必ず断られるボタンが出ていた）。"""
+    from app.addons import remote
+    from app.models_mgmt import nodes
+    from app.placement import machines, store
+
+    for module in (machines, store):
+        monkeypatch.setattr(module, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(machines, "own", lambda **_more: {"os": "mac", "cores": 8, "ready": True, "reason": ""})
+    machines.reset_for_tests()
+    monkeypatch.setattr(machines, "LENDS_S", 0.0)
+    placed = lambda: world.call(machines.listing, fresh=True)[1]          # noqa: E731
+    sheet = lambda: world.client.get("/api/v1/addon-borrow").json()["machines"][0]          # noqa: E731
+
+    world.register()
+    assert (placed()["permission"], placed()["reason"], sheet()["llm_only"]) == ("none", "まだ許可をもらっていません", False)
+    world.lender.bare = True
+    row = placed()
+    assert (row["permission"], row["reason"], row["awake"]) == ("llm_only", "LLM だけ使えます（この機械には AONEXIS がありません）", True)
+    assert sheet()["llm_only"] is True and sheet()["permission"] == "none"
+    assert not world.lender.calls("POST", ".*") and remote.permission(nodes.get("pc")) == {}             # 確かめるだけで、頼んでいない
+    world.sleep()
+    assert placed()["permission"] == "llm_only"                                                           # 寝ている間は、最後に確かめた覚えで出す
+    world.lender.down = False
+    world.call(nodes.probe, nodes.get("pc"))
+    world.lender.bare = False
+    assert (placed()["permission"], sheet()["llm_only"]) == ("none", False)
+    monkeypatch.setattr(machines, "LENDS_S", 600.0)
+    asked = len(world.lender.calls("GET", "/borrowers/me"))
+    assert placed()["permission"] == placed()["permission"] == "none" and len(world.lender.calls("GET", "/borrowers/me")) == asked      # 読むたびには聞かない
+    assert world.request()["permission"] == "pending" and placed()["permission"] == "pending"
 
 
 def test_removed_machine_is_never_replaced_silently(world):
@@ -1308,6 +1348,45 @@ def test_schema_and_tools_are_readable_while_asleep_and_follow_updates(world, mo
     assert world.call(execution.schema, "media-forge", "/schemas/agent-tool")["title"] == "2.0.0"
 
 
+def test_capabilities_the_lender_adds_later_wait_for_approval_here(world):
+    """目的: 貸す側（乗っ取られた相手でも）が manifest に権限を足しても、この機械の管理者が承認するまで渡さないこと。
+    評価: 読み直しの後、足された audio.capture は granted に入らず承認待ちに出て、録音の口は開かない。消えた権限は外れ、前から有る権限は残る。
+    今ある「有効化」の承認で渡り、借りている先はそのまま。
+    対象: registry.borrow・effective_for_permissions・POST /addons/{id}/enable。根拠: 借りた画面はこの機械に出るので、権限の相手はこの機械のマイクとファイル。"""
+    from app.addons import bridge, registry
+    from app.security.permissions import ALL_PERMISSIONS
+
+    world.borrow()
+    first = registry.status("media-forge")["granted_capabilities"]
+    assert "files.export" in first and "audio.capture" not in first
+    grown = lent_manifest(version="1.1.0")
+    grown["host_capabilities"] = [item for item in grown["host_capabilities"] if item != "files.export"] + ["audio.capture"]
+    world.lender.manifests["media-forge"] = grown
+    world.health()
+
+    now = registry.status("media-forge")
+    assert now["version"] == "1.1.0" and now["enabled"] and now["machine"] == "pc"
+    assert now["granted_capabilities"] == [item for item in first if item != "files.export"]
+    shown = next(item for item in registry.effective_for_permissions(set(ALL_PERMISSIONS))["addons"] if item["id"] == "media-forge")
+    assert shown["pending_capabilities"] == ["audio.capture"]
+    handshake = world.client.post("/api/v1/addons/media-forge/bridge/handshake", json={"bridge_version": "1.0", "view_id": "workspace"}, headers=CSRF_HEADERS)
+    assert handshake.status_code == 200, handshake.text
+    assert bridge.METHOD_CAPABILITY["host.audio.record.start"] == "audio.capture"
+    assert not [name for name in handshake.json()["allowed_methods"] if "audio" in name]
+    assert "host.file.pick" in handshake.json()["allowed_methods"]
+
+    world.health()                                                   # 何度読み直しても、ひとりでには増えない
+    assert "audio.capture" not in registry.status("media-forge")["granted_capabilities"]
+    too_much = world.client.post("/api/v1/addons/media-forge/enable", json={"granted_capabilities": [*grown["host_capabilities"], "files.export"]}, headers=CSRF_HEADERS)
+    assert too_much.status_code == 422, too_much.text              # 宣言に無い物は、承認でも渡せない
+    approved = world.client.post("/api/v1/addons/media-forge/enable", json={"granted_capabilities": grown["host_capabilities"]}, headers=CSRF_HEADERS)
+    assert approved.status_code == 200, approved.text
+    after = registry.status("media-forge")
+    assert "audio.capture" in after["granted_capabilities"] and after["machine"] == "pc" and after["enabled"]
+    world.health()                                                   # 承認した分は、読み直しで失わない
+    assert "audio.capture" in registry.status("media-forge")["granted_capabilities"]
+
+
 def test_health_follows_the_lender_without_alarms(world):
     """目的: 起きている間は貸す側の本当の様子を出し、貸すのをやめた・無効にしたときは理由を出すこと。異常の知らせは貸す側に任せること。
     評価: 貸す側の degraded がそのまま出て、この機械の「異常が続いている」には数えない。貸すのをやめると permission_denied。
@@ -1374,20 +1453,21 @@ def test_a_borrowed_addon_is_not_lent_on(world):
 # ---- 画面と口 ----
 
 def test_screens_point_to_the_machine(world):
-    """目的: 借り物の画面・機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。案内には機械の名前と様子が出ること。
-    評価: 画面の中継は 409。機器の組み合わせは RelayElsewhere。案内の住所は、AONEXIS をじかに登録したときだけ作る。
-    対象: addons/proxy.py・device_sessions.py・remote.where。根拠: タスク 5・6。"""
+    """目的: 借り物の機器の中継は、この機械では開かず「〈機械〉の画面で開きます」と断ること。画面は、相手が画面を出せる版でなければ理由を返し、様子の口に機械の名前と様子が出ること。
+    評価: 古い版の相手（desk を知らない）には、画面の中継が 409（版が違う）で、様子は old_version。機器の組み合わせは RelayElsewhere。予備の道の住所は、AONEXIS をじかに登録したときだけ作る。
+    対象: addons/proxy.py・screen.py・device_sessions.py・remote.where。根拠: タスク 5・6 と docs/one-desk.md「借りた Add-on の画面」（出せる相手との通しは test_addon_screen.py）。"""
     from app.addon_runtime import device_sessions
     from app.addons import remote
     from app.models_mgmt import nodes
 
     world.borrow()
     page = world.client.get("/addon-frame/media-forge/")
-    assert page.status_code == 409 and page.json()["detail"] == "推論 PC の画面で開きます"
+    assert page.status_code == 409 and page.json()["detail"]["code"] == "desk_version"
     with pytest.raises(PermissionError, match="推論 PC の画面で開きます"):
         device_sessions._resolve_relay("media-forge", "mic", set())
     guide = world.client.get("/api/v1/addon-borrow/addons/media-forge").json()
-    assert guide == {"machine": "pc", "name": "推論 PC", "status": "up", "can_wake": False, "screen_url": ""}
+    assert "版" in guide.pop("message")
+    assert guide == {"machine": "pc", "name": "推論 PC", "status": "up", "can_wake": False, "screen_url": "", "screen": "old_version", "delivered": []}
     nodes.state("pc").info = {"kind": "controldeck"}
     root = world.lender.url.removesuffix("/v1")
     assert world.client.get("/api/v1/addon-borrow/addons/media-forge").json()["screen_url"] == f"{root}/x/media-forge"
@@ -1396,7 +1476,8 @@ def test_screens_point_to_the_machine(world):
         assert remote.screen_url({**nodes.get("pc"), "base_url": base}, "media-forge") == f"{root}/x/media-forge", base
     nodes.state("pc").info = {"kind": "controldeck", "agent_version": "0.9.0"}
     assert world.client.get("/api/v1/addon-borrow/addons/media-forge").json()["screen_url"] == ""
-    assert world.client.get("/api/v1/addon-borrow/addons/other").json()["status"] == "here"
+    here = world.client.get("/api/v1/addon-borrow/addons/other").json()
+    assert here["status"] == "here" and here["screen"] == "missing"
 
 
 def test_borrow_api_needs_settings_permission_and_is_audited(world):

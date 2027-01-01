@@ -248,7 +248,10 @@ def _prepared_dir(addon_id: str) -> Path:
 def borrow(parsed: ParsedManifest, machine: str, schemas: dict[str, dict[str, Any]], digest: str) -> dict[str, Any]:
     """ほかの機械（machine = ノードの id）の Add-on を、この機械の Add-on として使う。読み直しでも呼ぶ（有効・無効は変えない）。
 
-    権限は貸す側の管理者が許しているので、宣言された分をそのまま持つ（資料の grant はこの機械が都度確かめる）。"""
+    借り始め（と、借りる機械を替えたとき）は、この機械の管理者が選んだ操作なので、そのとき宣言されていた権限を持つ。
+    読み直しでは権限を増やさない。貸す側が後から足した分は承認待ち（pending_capabilities）になり、この機械の管理者が
+    有効化の承認をし直すまで渡さない（画面がこの機械に出るので、権限の相手は貸す側ではなく、この機械の人・マイク・ファイル）。
+    宣言から消えた分は外す。"""
     if not isinstance(parsed.manifest, AddonManifestV2) or not machine:
         raise AddonRegistryError("v2 Add-on registryにはapi_version 2 manifestが必要です")
     manifest = parsed.manifest
@@ -265,7 +268,8 @@ def borrow(parsed: ParsedManifest, machine: str, schemas: dict[str, dict[str, An
             "digest": digest,
             **({"local": local} if local else {}),
             "enabled": moved or bool(stored.get("enabled", False)),
-            "granted_capabilities": list(manifest.host_capabilities),
+            "granted_capabilities": [item for item in manifest.host_capabilities
+                                     if moved or item in stored.get("granted_capabilities", [])],
             "warnings": list(parsed.warnings),
             "approved_delegations": [],
         }

@@ -9,11 +9,12 @@ import {
   type EffectiveAddon,
   type EffectiveContribution,
 } from "../../api/addons";
+import { passAddonGrant } from "../../api/addonBorrow";
 import { ApiError } from "../../api/client";
-import { api } from "../../api/client";
+import { HERE, machineOf } from "../../api/machine";
 import { FilePicker } from "../../components/FilePicker";
 import { BottomSheet } from "../../components/ui";
-import { projectLabApi } from "../../api/projectLab";
+import type { ProjectLabSummary } from "../../api/projectLab";
 import { ACCENTS, useTheme, useToasts } from "../../stores";
 import { useShell } from "../../layouts/shell";
 import { AddonStatusChip, addonStateMessage } from "./AddonStatus";
@@ -182,10 +183,16 @@ export function EmbeddedAddonView({
   addon,
   contribution,
   routePath,
+  away,
+  back = 0,
 }: {
   addon: EffectiveAddon;
   contribution: EffectiveContribution;
   routePath: string;
+  /** 借りている Add-on を動かしている機械（docs/one-desk.md「借りた Add-on の画面」）。Add-on が引き替える物（仕事・プロジェクト・ファイル）は、その機械の物になる。 */
+  away?: { id: string; name: string };
+  /** 動かしている機械が戻るたびに増える数。不通の間に読み直されて、つながっていない枠（断りの答えが出たまま）を、戻ったときに読み直す。 */
+  back?: number;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
@@ -203,6 +210,9 @@ export function EmbeddedAddonView({
   const [capturing, setCapturing] = useState(false);
   const initialPath = useRef(entryPath(routePath, contribution.path));
   const [connectionKey, setConnectionKey] = useState(0);
+  /* 枠の中身が、つなぎに来たか。読み込みが終わるまでに来なかった中身（Add-on の画面でない物。不通の間の断りの答えなど）は、つながっていない。 */
+  const askedRef = useRef(false);
+  const unlinkedRef = useRef(false);
   const [connection, setConnection] = useState<"connecting" | "ready" | "timeout" | "error">("connecting");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -210,13 +220,18 @@ export function EmbeddedAddonView({
   const [fileRequest, setFileRequest] = useState<FileBridgeRequest | null>(null);
   const [projectRequest, setProjectRequest] = useState<ProjectBridgeRequest | null>(null);
   const [jobId, setJobId] = useState<string | null>(null);
+  const runs = away ? machineOf(away.id) : HERE;
+  const api = runs.api;
+  /* ファイルは、手元の物（選んだら相手へ送る）と、相手にある物（相手でそのまま渡す）のどちらも選べる。 */
+  const [filesAway, setFilesAway] = useState(false);
+  const [passing, setPassing] = useState("");
   const projects = useQuery({
-    queryKey: ["project-lab", "projects", "addon-picker"],
-    queryFn: projectLabApi.list,
+    queryKey: ["project-lab", "projects", "addon-picker", runs.id],
+    queryFn: () => api<ProjectLabSummary[]>("/project-lab/projects"),
     enabled: projectRequest !== null,
   });
   const job = useQuery({
-    queryKey: ["addon-job", jobId],
+    queryKey: ["addon-job", runs.id, jobId],
     queryFn: () => api<Record<string, unknown>>(`/jobs/${encodeURIComponent(jobId as string)}`),
     enabled: jobId !== null,
     refetchInterval: jobId ? 1_000 : false,
@@ -441,22 +456,27 @@ export function EmbeddedAddonView({
           try {
             const value = await api<Record<string, unknown>>(`/jobs/${encodeURIComponent(subscribedId)}`);
             sendEvent("job.changed", { job_id: subscribedId, job: value });
-            if (["succeeded", "failed", "canceled", "interrupted"].includes(String(value.status).toLowerCase())) {
-              const timer = jobSubscriptions.current.get(subscribedId);
-              if (timer) window.clearInterval(timer);
-              jobSubscriptions.current.delete(subscribedId);
-            }
+            if (["succeeded", "failed", "canceled", "interrupted"].includes(String(value.status).toLowerCase())) stop();
           } catch (reason) {
             sendEvent("job.error", { job_id: subscribedId, error: bridgeError(reason) });
+            if (reason instanceof ApiError && reason.status === 404) stop();       // 無くなった仕事を、いつまでも聞かない
           }
         };
+        let over = false;
+        const stop = () => {
+          over = true;
+          const timer = jobSubscriptions.current.get(subscribedId);
+          if (timer) window.clearInterval(timer);
+          jobSubscriptions.current.delete(subscribedId);
+        };
         await poll();
-        jobSubscriptions.current.set(subscribedId, window.setInterval(() => void poll(), 1_000));
+        /* ほかの機械の仕事は、聞くたびに「その機械を使っている」と数わる。見ていない裏のタブが、機械を起こし続けないようにする。 */
+        if (!over) jobSubscriptions.current.set(subscribedId, window.setInterval(() => { if (!away || document.visibilityState === "visible") void poll(); }, 1_000));
       }
       return { subscribed: true, job_id: subscribedId };
     }
     throw new Error("このHost Bridge methodは画面側でまだ利用できません");
-  }, [addon.id, contribution.id, location.pathname, navigate, sendEvent, show, themeTokens, startAudioCapture, stopAudioCapture]);
+  }, [addon.id, api, contribution.id, location.pathname, navigate, sendEvent, show, themeTokens, startAudioCapture, stopAudioCapture]);
   const executeRef = useRef(execute);
   const themeTokensRef = useRef(themeTokens);
   const shellRef = useRef(shell);
@@ -474,6 +494,8 @@ export function EmbeddedAddonView({
       const frameWindow = iframeRef.current?.contentWindow;
       const data = event.data as { type?: unknown; bridge_version?: unknown } | null;
       if (event.source !== frameWindow || event.origin !== "null" || !data || data.type !== "control-deck-addon.connect" || data.bridge_version !== "1.0") return;
+      askedRef.current = true;
+      unlinkedRef.current = false;
       try {
         const session = await openAddonBridge(addon.id, contribution.id);
         if (disposed || event.source !== iframeRef.current?.contentWindow) return;
@@ -575,6 +597,19 @@ export function EmbeddedAddonView({
   }, [sendEvent]);
   useEffect(() => sendEvent("route.changed", { path: routePath || "/" }), [routePath, sendEvent]);
 
+  /* 借りている画面を見ている間は、動かしている機械を自動で眠らせない（相手は「10 分以内に使った」で数える）。相手は、枠の中の読むだけの通信
+     （GET・開いたままの流れ）を数えないので、見えている間だけ、ここから軽い頼み（HEAD）を送る: つながったとき・見える所へ戻ったとき・4 分おき。 */
+  useEffect(() => {
+    if (!away || connection !== "ready") return;
+    const seen = () => {
+      if (document.visibilityState === "visible") void fetch(`/addon-frame/${encodeURIComponent(addon.id)}/`, { method: "HEAD", credentials: "same-origin" }).catch(() => undefined);
+    };
+    seen();
+    const timer = window.setInterval(seen, 240_000);
+    document.addEventListener("visibilitychange", seen);
+    return () => { window.clearInterval(timer); document.removeEventListener("visibilitychange", seen); };
+  }, [addon.id, away, connection]);
+
   const retry = () => {
     initialPath.current = entryPath(routePath, contribution.path);
     setConnection("connecting");
@@ -582,25 +617,42 @@ export function EmbeddedAddonView({
     setError("");
     setConnectionKey((value) => value + 1);
   };
+  const retryRef = useRef(retry);
+  retryRef.current = retry;
+  const connectionRef = useRef(connection);
+  connectionRef.current = connection;
+  useEffect(() => {
+    if (back > 0 && (unlinkedRef.current || connectionRef.current === "timeout" || connectionRef.current === "error")) retryRef.current();
+  }, [back]);
 
   const finishFileRequest = async (path: string) => {
     if (!fileRequest) return;
+    const kind = fileRequest.purpose === "pick" ? "read" : "export";
+    setFileRequest(null);
     try {
-      const grant = await createAddonFileGrant(
-        addon.id,
-        path,
-        fileRequest.purpose === "pick" ? "read" : "export",
-      );
+      let grant;
+      if (away && filesAway) {
+        grant = await api<Awaited<ReturnType<typeof createAddonFileGrant>>>(`/addons/${encodeURIComponent(addon.id)}/file-grants`, { method: "POST", json: { path, kind } });
+      } else {
+        grant = await createAddonFileGrant(addon.id, path, kind);
+        if (away) {
+          // Add-on は相手の機械で引き替えるので、相手で通じる許可に替える（読む物は、ここで送る）
+          setPassing(kind === "read" ? `${away.name} へ送っています…` : "");
+          grant = await passAddonGrant(addon.id, grant.grant_id);
+          if (kind === "export") show(`書き出した物は、この機械の選んだフォルダへ届きます`, "info");
+        }
+      }
       fileRequest.resolve({
         grant_id: grant.grant_id,
         name: fileRequest.suggestedName ?? grant.name,
         kind: fileRequest.mode,
         expires_at: grant.expires_at,
       });
-      setFileRequest(null);
     } catch (reason) {
+      if (reason instanceof Error) show(reason.message, "error");       // 送れない理由（手元の機械とみなしていない・大きすぎる…）は、Add-on でなく人に出す
       fileRequest.reject(reason instanceof Error ? reason : new Error("grant_create_failed"));
-      setFileRequest(null);
+    } finally {
+      setPassing("");
     }
   };
 
@@ -629,11 +681,16 @@ export function EmbeddedAddonView({
         title={`${addon.name} — ${contribution.id}`}
         src={frameSrc}
         sandbox="allow-scripts allow-forms allow-popups allow-downloads"
+        onLoad={() => { unlinkedRef.current = !askedRef.current; askedRef.current = false; }}
         className={`h-full w-full border-0 ${connection === "ready" ? "visible" : "invisible"}`}
       />
     </div>
-    {fileRequest && <FilePicker mode={fileRequest.mode} title={fileRequest.title} onSelect={finishFileRequest} onClose={() => { fileRequest.reject(new Error("picker_canceled")); setFileRequest(null); }} />}
-    {projectRequest && <BottomSheet title={projectRequest.title} onClose={() => { projectRequest.reject(new Error("picker_canceled")); setProjectRequest(null); }}>
+    {passing && <p role="status" data-testid="addon-passing" className="shrink-0 border-t px-4 py-2 text-center text-xs" style={{ borderColor: themeTokens.border, color: themeTokens.text }}>{passing}</p>}
+    {fileRequest && <FilePicker key={filesAway ? runs.id : ""} mode={fileRequest.mode} title={fileRequest.title} machine={filesAway ? runs : HERE} onSelect={finishFileRequest} onClose={() => { fileRequest.reject(new Error("picker_canceled")); setFileRequest(null); }}
+      top={away && <select aria-label="どの機械のファイルか" value={filesAway ? "away" : "here"} onChange={(event) => setFilesAway(event.target.value === "away")}
+        className="h-11 w-full rounded-xl border border-zinc-300 bg-white px-3 text-base dark:border-zinc-700 dark:bg-zinc-950 sm:text-sm">
+        <option value="here">この機械</option><option value="away">{away.name}</option></select>} />}
+    {projectRequest && <BottomSheet title={away ? `${projectRequest.title}（${away.name}）` : projectRequest.title} onClose={() => { projectRequest.reject(new Error("picker_canceled")); setProjectRequest(null); }}>
       <div className="space-y-2">{projects.isLoading && <p className="text-sm text-zinc-400">プロジェクトを読み込んでいます…</p>}{projects.isError && <p className="text-sm text-red-500">プロジェクトを取得できませんでした</p>}{projects.data?.map((project) => <button key={project.id} onClick={() => { projectRequest.resolve({ project_id: project.id, name: project.name }); setProjectRequest(null); }} className="min-h-12 w-full rounded-xl border border-zinc-200 px-3 text-left dark:border-zinc-700"><span className="block text-sm font-medium">{project.name}</span><span className="block truncate text-xs text-zinc-400">{project.description || project.id}</span></button>)}</div>
     </BottomSheet>}
     {jobId && <BottomSheet title="ジョブ詳細" onClose={() => setJobId(null)}><div className="space-y-3">{job.isLoading && <p className="text-sm text-zinc-400">ジョブを確認しています…</p>}{job.isError && <p className="text-sm text-red-500">ジョブを表示できません</p>}{job.data && <><p className="font-mono text-xs text-zinc-400">{jobId}</p><p className="text-sm font-semibold">{String(job.data.status ?? "unknown")}</p>{job.data.progress && <pre className="overflow-x-auto rounded-xl bg-zinc-50 p-3 text-xs dark:bg-zinc-950">{JSON.stringify(job.data.progress, null, 2)}</pre>}</>}</div></BottomSheet>}

@@ -241,3 +241,28 @@ def test_the_home_folder_is_never_the_install_folder(programs, monkeypatch, told
     (programs / "tools").mkdir()
     service.write_text(str(programs / "tools" / "mine.sh"), "ok")
     service.write_text(str(programs / "env.sh"), "ok")
+
+
+def test_a_home_made_by_the_installer_still_finds_the_install_folder(programs, monkeypatch):
+    """目的: 本体が自分用のホームを導入先の run/home に置いていても、導入先を見つけ、本体のプログラムを Files から書き換えられないこと。
+    そのホーム（利用者が Files で使う場所）には、これまでどおり書けること。アカウントの本当のホームは、HOME を差し替えても導入先とみなさないこと。
+    根拠: Mac の本番がこの形で、導入先が「無し」になり、手元の Splash が見つからず、本体を守る場所も減っていた（2027-01-01）。
+    対象: file:backend/app/config.py, file:backend/app/files/service.py"""
+    from app import config
+
+    deck = programs / "ControlDeck"
+    home = deck / "run" / "home"
+    (home / "notes").mkdir(parents=True)
+    for name in ("bin", "config", "run/prod"):
+        (deck / name).mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("CONTROL_DECK_ROOT", str(deck))
+    monkeypatch.setattr(service.Path, "home", classmethod(lambda cls: home))
+    assert config.install_root() == deck
+    for name in ("bin/gh", "config/config.yaml", "run/prod/web.sh", "env.sh"):
+        with pytest.raises(service.FileAccessError):
+            service.write_text(str(deck / name), "evil")
+    service.write_text(str(home / "notes" / "mine.txt"), "ok")
+    assert (home / "notes" / "mine.txt").read_text() == "ok"
+
+    monkeypatch.setattr(config.pwd, "getpwuid", lambda _uid: type("Row", (), {"pw_dir": str(deck / "data")})())
+    assert config.install_root() is None
