@@ -396,11 +396,17 @@ def test_a_kept_service_comes_back_for_real(tmp_path, monkeypatch):
     body = 'trap "exit 0" USR1; echo up; while :; do /bin/sleep 0.1; done'
     (units.directory / name).write_text(_unit(["/bin/sh", "-c", body], log, restart_policy="always", restart_seconds=1, start_limit=False), encoding="utf-8")
 
+    ups = 0
+
     def again(after: str = "0", within: float = 8) -> str:
+        # 本体が「up」と書くまで待つ。pid が出た直後はまだ launchd の準備役（持ち主が違う）で、そこへ送る kill は EPERM になる
+        nonlocal ups
         until = time.monotonic() + within
         while time.monotonic() < until:
             state = units.show(name)
-            if state["ActiveState"] == "active" and state["MainPID"] != after and log.is_file() and "up" in log.read_text(encoding="utf-8"):
+            seen = log.read_text(encoding="utf-8").count("up") if log.is_file() else 0
+            if state["ActiveState"] == "active" and state["MainPID"] != after and seen > ups:
+                ups = seen
                 return state["MainPID"]
             time.sleep(0.1)
         raise AssertionError(units.show(name))
@@ -411,7 +417,6 @@ def test_a_kept_service_comes_back_for_real(tmp_path, monkeypatch):
         for _ in range(6):
             os.kill(int(pid), signal.SIGKILL)
             pid = again(pid)
-        log.write_text("", encoding="utf-8")
         os.kill(int(pid), signal.SIGUSR1)                       # 正常終了（0）
         pid = again(pid)
         assert not (units._state(name) / "failed").exists() and units.show(name)["UnitFileState"] == "enabled"
