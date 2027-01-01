@@ -59,7 +59,8 @@ for (const width of [320, 1280]) {
       const sheet = await openSheet(page);
       const buttons = sheet.getByRole("group", { name: "ランタイム" }).getByRole("button");
       await expect(buttons).toHaveText(["Splash", "Strata", "MLX", "llama.cpp", "Maya"]);
-      await expect(sheet.getByRole("button", { name: "MLX", exact: true })).toHaveAttribute("aria-pressed", "true");
+      await expect(sheet.getByRole("button", { name: "Splash", exact: true })).toHaveAttribute("aria-pressed", "true");      // 導入済みの先頭
+      await sheet.getByRole("button", { name: "MLX", exact: true }).click();
       await expect(sheet.getByRole("button", { name: "Maya", exact: true })).toBeDisabled();
       await expect(sheet.locator("[data-runtime-guide]")).toContainText("128GB 以上のメモリー");
       const catalog = sheet.locator('[data-runtime-catalog="mlx"]');
@@ -73,9 +74,6 @@ for (const width of [320, 1280]) {
       await expect(card.locator("[data-catalog-expert]")).toHaveCount(colorScheme === "dark" ? 1 : 0);
       await noOverflow(page);
       await page.screenshot({ path: testInfo.outputPath("mlx-catalog.png") });
-      await sheet.getByRole("button", { name: "Splash", exact: true }).click();
-      await expect(sheet.locator("[data-splash-empty]")).toContainText("取得済みのモデルが見つかりません");      // 登録は splash-runtime.spec.ts
-      await noOverflow(page);
     });
   }
 
@@ -94,6 +92,7 @@ for (const width of [320, 1280]) {
       return r.fulfill({ status: 201, json: saved });
     });
     const sheet = await openSheet(page);
+    await sheet.getByRole("button", { name: "MLX", exact: true }).click();
     await openCardAndAct(sheet.locator('[data-catalog-model="mlx:qwen3.5-4b"]'));
     await expect.poll(() => acquired).toMatchObject({ runtime: "mlx", entry_id: "mlx-qwen3.5-4b" });
     await expect(sheet.locator('[data-runtime-settings="mlx"]')).toBeVisible();

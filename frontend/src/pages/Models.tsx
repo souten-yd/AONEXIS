@@ -1490,9 +1490,9 @@ function ModelRegisterSheet({ onClose }: { onClose: () => void }) {
   const mac = useIsMac();
   const served = (catalog?.runtimes ?? []).filter((block) => block.summary || block.unavailable)
     .map((block) => ({ ...block, choice: ({ llama: "llama.cpp", maya: "maya-s" }[block.id] ?? block.id) as LocalRuntime }));
-  // Mac は導入済みのランタイムから開く（Splash は手元のモデルを登録するだけで、目録が無いので除く）。無ければ MLX
+  // Mac は導入済みのランタイムから開く。無ければ MLX
   const runtime: LocalRuntime = chosen ?? (served.length
-    ? served.find((block) => block.installed && !block.unavailable && block.id !== "splash")?.choice ?? "mlx" : "llama.cpp");
+    ? served.find((block) => block.installed && !block.unavailable)?.choice ?? "mlx" : "llama.cpp");
   const current = served.find((block) => block.choice === runtime);
   // 目録／ファイルで選んだ後に共通設定で仕上げるための値。ランタイム切替で捨てる。
   const [pending, setPending] = useState<{ runtime: "llama" | "strata"; values: SettingValues } | null>(null);

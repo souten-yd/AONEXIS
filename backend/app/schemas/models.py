@@ -12,7 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 # 共通取得に対応する全 5 ランタイム（HF の取得 Job を停止・再開・取り消しできる道）。
 # Strata はランタイム自身が取る既存の経路も残す（互換）。HF から取った分はここから登録する。
-AcquireRuntime = Literal["llama", "radiance", "sly-radiance", "strata", "maya", "mlx"]
+AcquireRuntime = Literal["llama", "radiance", "sly-radiance", "strata", "maya", "mlx", "splash"]
 
 
 class AcquireRegister(BaseModel):
@@ -26,6 +26,7 @@ class AcquireRegister(BaseModel):
     - strata: alias・port・context・family・model（取得した分割 GGUF のフォルダを既存の
       strata_gateway.save_instance へ。ランタイム自身が取る既存の経路は残す）。
     - mlx: alias・port・context・max_num_seqs（mlx.save_instance）。
+    - splash: alias・port・max_num_seqs・max_memory（splash.save_instance）。
     - maya: 登録は Maya 本体の目録（probe）から行うので、ここでは alias だけ予約できない
       （使わない。省略してダウンロードのみ）。
     """
@@ -47,6 +48,8 @@ class AcquireRegister(BaseModel):
     gpu_memory_utilization: float | None = Field(default=None, ge=0.50, le=0.98)
     prefill_chunk: int | None = None
     reasoning_effort: str | None = Field(default=None, max_length=16)
+    # Splash のメモリーの上限。省略なら目録の勧める値
+    max_memory: str | None = Field(default=None, pattern=r"^[1-9]\d{0,2}G$")
     # Strata の既存の保存 API と同じ引数名（目録の family と量子化 id を渡す）。
     family: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9._-]+$")
     model: str | None = Field(default=None, max_length=64, pattern=r"^[a-z0-9._-]+$")
@@ -99,6 +102,7 @@ _REGISTER_FIELDS: dict[str, frozenset[str]] = {
     }),
     "strata": frozenset({"alias", "port", "context", "family", "model"}),
     "mlx": frozenset({"alias", "port", "context", "max_num_seqs"}),
+    "splash": frozenset({"alias", "port", "max_num_seqs", "max_memory"}),
     "maya": frozenset(),  # 登録は Maya 本体の目録から（登録の欄は受け付けない）
 }
 

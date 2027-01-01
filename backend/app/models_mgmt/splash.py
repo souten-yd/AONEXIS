@@ -1,6 +1,6 @@
 """Splash: Apple シリコンの Mac で、GGUF と専用の先読みモデルを動かす推論サーバー。
 
-本体とモデルは AONEXIS が取得しない。導入先（config.install_root。無ければ data_dir）の決まった場所にある物を見つけて使う:
+本体は AONEXIS が取得しない。モデルの目録と取得は splash_catalog.py。ここは、導入先（config.install_root。無ければ data_dir）の決まった場所にある物を見つけて使う:
   runtimes/splash-<版>/   本体（release.json・install/・engine/・同梱の python）
   runtimes/splash-data/   Splash が書いた、取得済みのモデルの記録（models/.resolved/*/model.json）
   models/hf/              重み（Hugging Face のキャッシュの形）
@@ -13,13 +13,16 @@ Hugging Face へは接続させない（--offline）。引数の出どころ: Sp
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
 import threading
 import time
+from collections import Counter
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 import httpx
 
@@ -39,8 +42,10 @@ _MIN_PORT, _MAX_PORT = 8081, 65535
 MAX_SEQS = 8
 LIFECYCLE_KEYS = ("on_demand_start", "idle_exclude", "auto_start")
 STATUS_TTL_SECONDS = 2.0
-DEFAULT_MAX_MEMORY = "16G"           # メモリーの上限の初めの値。変えるのはここだけ
-_MEMORY_SIZES = (8, 12, 16, 20, 24, 32, 48, 64)
+# メモリーの上限の初めの値。変えるのはここだけ。32GB の Mac（常駐あり）の実測（2027-01-01、Qwen4-35B-A3B UD-Q4_K_XL、短い返事 / 14,000 トークンの要約）:
+# 12G 36/32・16G 55/37・20G 64/44 tok/s、使える残りの最小 8.7・5.0・2.6 GiB。常駐を守るのを優先して 12G
+DEFAULT_MAX_MEMORY = "12G"
+MEMORY_SIZES = (8, 12, 16, 20, 24, 32, 48, 64)
 _PARTS = ("release.json", "install/launcher.py", "engine/splash", "python/bin/python3")
 _LORA_FILES = ("adapter_config.json", "adapter_model.safetensors")
 
@@ -55,6 +60,7 @@ PLE_MEMORY = rf"auto|off|{SIZE}"
 # いまの居かた（occupancy）。文は、載せ替えを断るときに利用者へそのまま見せる
 IDLE = "idle"
 ANSWERING = "Splash が答えている途中です。終わってからやり直してください"
+PREPARING = "Splash のモデルを準備している途中です。終わってからやり直してください"
 UNREADABLE = "Splash の状態を読めないため、止めませんでした。答えている途中でなければ、画面で止めてからやり直してください"
 
 _context: dict[str, int] = {}            # 動いていたときに聞いた文脈の長さ（Splash がモデルとメモリーから決める）
@@ -133,7 +139,7 @@ def runtime_status() -> dict:
     release = _release()
     return {"installed": release is not None, "available": release is not None, "version": release[2] if release else "",
             "binary": str(release[1] / "engine" / "splash") if release else "", "digest": "", "error": unavailable_reason(),
-            "warning": "Apple シリコン用。本体とモデルは AONEXIS からは取得しません（手元にある物を見つけて使います）"}
+            "warning": "Apple シリコン用。本体は AONEXIS からは取得しません（手元にある物を見つけて使います）"}
 
 
 def short_name(model: str) -> str:
@@ -142,7 +148,7 @@ def short_name(model: str) -> str:
 
 
 def quantization(model: str) -> str:
-    return model.split(":", 1)[1] if ":" in model else ""
+    return model.partition("@")[0].split(":", 1)[1] if ":" in model else ""
 
 
 def describe(item: dict) -> tuple[str, str]:
@@ -170,28 +176,49 @@ def _record(path: Path) -> dict | None:
         if not isinstance(model, str) or not target or not all(file.is_absolute() and file.is_file() for file in files.values()):
             return None
         lora = next((file.parent.name for name, file in files.items() if name.startswith("lora/")), "")
+        sources = value.get("sources") or {}
+        target_revision, draft_revision = (str((sources.get(part) or {}).get("revision") or "") for part in ("target", "draft"))
         return {"model": model, "model_path": str(target[0]), "vision": value.get("vision_format", "none") != "none", "lora": lora,
+                "revision": target_revision, "draft_revision": draft_revision, "folder": path.parent.resolve(),
                 "files": [file for name, file in files.items() if not name.startswith("lora/")], "at": path.stat().st_mtime}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return None
 
 
+def _selected(models: Path, model: str, revision: str = "", draft_revision: str = "") -> Path:
+    """Splash が、この指定（文章だけ）のときに使う組み立てのフォルダ。Splash の models.py の selection_link と同じ決まり。"""
+    selection = [model, revision or None, True, None, *([draft_revision] if draft_revision else [])]
+    return (models / ".selections" / hashlib.sha256(json.dumps(selection, separators=(",", ":")).encode()).hexdigest()).resolve()
+
+
 def found_models() -> list[dict]:
-    """Splash が取得済みのモデル（1 つのモデルに 1 行）。同じモデルの記録がいくつもあれば、最後に使った組み合わせを見せる。"""
+    """Splash が使えるモデル（1 つのモデルの 1 つの版に 1 行）。同じ版の記録がいくつもあれば、最後に使った組み合わせを見せる。
+
+    目録から入れた物は、版（commit）を指定して起動する。その名前は「配布元/名前:量子化@commit」。版を指定せずに入れた物は、これまでの名前のまま。"""
     from app.models_mgmt import model_names
 
     release = _release()
     if release is None:
         return []
-    known, rows = set(loras()), {}
-    records = [record for path in (release[0] / "runtimes" / "splash-data" / "models" / ".resolved").glob("*/model.json")
-               if (record := _record(path)) is not None]
-    for record in sorted(records, key=lambda item: item["at"]):
-        before = rows.get(record["model"])
-        rows[record["model"]] = {**record, "vision": record["vision"] or bool(before and before["vision"]),
-                                 "lora": record["lora"] if record["lora"] in known else ""}
-    return [{**row, "name": short_name(model), "quantization": quantization(model), "size_bytes": model_names.file_size(row["model_path"])}
-            for model, row in sorted(rows.items())]
+    models = release[0] / "runtimes" / "splash-data" / "models"
+    groups: dict[tuple[str, str, str], list[dict]] = {}
+    for path in (models / ".resolved").glob("*/model.json"):
+        if (record := _record(path)) is not None:
+            groups.setdefault((record["model"], record["revision"], record["draft_revision"]), []).append(record)
+    known, named = set(loras()), []
+    for (model, revision, draft_revision), records in groups.items():
+        folders = {record["folder"] for record in records}
+        plain = _selected(models, model) in folders
+        pinned = not plain and bool(revision and draft_revision) and _selected(models, model, revision, draft_revision) in folders
+        last = max(records, key=lambda item: item["at"])
+        named.append((plain, last["at"], f"{model}@{revision}" if pinned else model,
+                      {**last, "vision": any(record["vision"] for record in records), "lora": last["lora"] if last["lora"] in known else "",
+                       "pinned": pinned}))
+    rows = {name: row for _plain, _at, name, row in sorted(named, key=lambda item: item[:3])}
+    same = Counter(name.partition("@")[0] for name in rows)
+    return [{**row, "model": name, "name": short_name(name), "size_bytes": model_names.file_size(row["model_path"]),
+             "quantization": quantization(name) + (f"（版 {row['revision'][:7]}）" if row["pinned"] and same[name.partition('@')[0]] > 1 else "")}
+            for name, row in sorted(rows.items())]
 
 
 def suggested_alias(model: str) -> str:
@@ -213,12 +240,15 @@ def _free_port(wanted: int = 0) -> int:
 
 def registrable() -> dict:
     """画面の「登録」が使う: 手元のモデル（空いている別名とポートを添える。押せばそのまま登録できる）と LoRA。"""
+    from app.models_mgmt import splash_catalog
+
     models = found_models()
     if not models:
         return {"models": [], "loras": loras()}
     port, mine = _free_port(), {cfg.get("model"): alias for alias, cfg in _read().items()}
     return {"models": [{**{key: item[key] for key in ("model", "name", "quantization", "size_bytes", "vision", "lora")},
-                        "registered": mine.get(item["model"], ""), "alias": suggested_alias(item["model"]), "port": port} for item in models],
+                        "registered": mine.get(item["model"], ""), "alias": suggested_alias(item["model"]), "port": port,
+                        "max_memory": splash_catalog.suggested_memory(item["model"])} for item in models],
             "loras": loras()}
 
 
@@ -249,7 +279,7 @@ def memory_choices() -> tuple[list[str], dict[str, str], str]:
     from app.resources import pressure
 
     most = most_bytes() if installed() else None
-    sizes = [size for size in _MEMORY_SIZES if most is None or size * vram_gate.GIB <= most]
+    sizes = [size for size in MEMORY_SIZES if most is None or size * vram_gate.GIB <= most]
     keep = pressure.reserve() / vram_gate.GIB
     labels = {f"{size}G": f"{size} GB（空き {size + keep:.0f} GB が必要）" for size in sizes}
     upper = f"この Mac で選べるのは {max(most, 0) // vram_gate.GIB} GB まで。" if most is not None else ""
@@ -268,6 +298,21 @@ def memory_problem(cfg: dict) -> str:
 # ---- 登録 ----------------------------------------------------------------------------------
 
 _registry_lock = threading.RLock()
+_preparing = False           # モデルを置く・準備する間は True（その間は起動しない）
+
+
+@contextmanager
+def preparing() -> Iterator[bool]:
+    """Splash のモデルの置き場を書き替える間、起動を止める。Splash が動いているか、別の準備の途中なら False（書き替えてはいけない）。"""
+    global _preparing
+    with _registry_lock:
+        mine = not _preparing and running() is None and not host.login_service("llm")["running"]      # 前の形の常駐も、同じ置き場を使う
+        _preparing = _preparing or mine
+    try:
+        yield mine
+    finally:
+        if mine:
+            _preparing = False
 
 
 def _read() -> dict[str, dict]:
@@ -309,6 +354,8 @@ def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_
                   idle_release: str = "10m", max_cache_disk: str = "16G", max_cache_disk_writes: str = "50G", ple_memory: str = "auto",
                   language_only: bool = True, on_demand_start: bool = True, idle_exclude: bool = False, auto_start: bool = False,
                   replace: bool = False) -> dict:
+    from app.models_mgmt import splash_catalog
+
     release = _release()
     if release is None:
         raise SplashError("Splash が見つかりません。本体を導入先の runtimes/splash-<版> に置いてください")
@@ -325,7 +372,9 @@ def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_
             raise SplashError(f"{label}の値が使えない形です: {value}")
     found = next((item for item in found_models() if item["model"] == model), None)      # 見つけた物だけを起動の引数にする
     if found is None:
-        raise SplashError("このモデルは手元にありません。Splash で取得済みのモデルから選んでください")
+        raise SplashError("このモデルは手元にありません。目録から取得するか、取得済みのモデルから選んでください")
+    if reason := splash_catalog.version_problem(model):
+        raise SplashError(reason)
     if lora and lora not in loras():
         raise SplashError("この LoRA は手元にありません。導入先の models/lora/<名前> に置いてください")
     wanted = {"model": model, "model_path": found["model_path"], "lora": lora, "port": int(port), "max_num_seqs": int(max_num_seqs),
@@ -333,6 +382,8 @@ def save_instance(alias: str, *, model: str, port: int, lora: str = "", max_num_
               "max_cache_disk_writes": max_cache_disk_writes, "ple_memory": ple_memory,
               "language_only": bool(language_only) or not found["vision"], "vision": found["vision"] and not language_only,
               "on_demand_start": bool(on_demand_start), "idle_exclude": bool(idle_exclude), "auto_start": bool(auto_start)}
+    if found["pinned"]:
+        wanted["draft_revision"] = found["draft_revision"]
     if reason := memory_problem(wanted):
         raise SplashError(reason)
     files = [*found["files"], *((release[0] / "models" / "lora" / lora / name) for name in (_LORA_FILES if lora else ()))]
@@ -358,13 +409,16 @@ def launch_args(alias: str, cfg: dict) -> list[str]:
     if release is None:
         raise SplashError("Splash が見つかりません")
     base, home, _version_name = release
+    model, _, revision = cfg["model"].partition("@")
     args = [str(home / "python" / "bin" / "python3"), "-I", "-B", str(Path(__file__).with_name("splash_serve.py")), str(_key_path()), str(home),
-            "serve", "--offline", "--host", "127.0.0.1", "--port", str(int(cfg["port"])), "--model", cfg["model"],
+            "serve", "--offline", "--host", "127.0.0.1", "--port", str(int(cfg["port"])), "--model", model,
             "--served-model-name", alias, "--announce-served-name", "--max-concurrent-requests", str(int(cfg["max_num_seqs"])),
             "--max-memory", cfg["max_memory"], "--idle-release", cfg["idle_release"], "--ple-memory", cfg["ple_memory"],
             "--max-cache-disk", cfg["max_cache_disk"]]
     if cfg["max_cache_disk"] != "0":          # SSD を使わない指定と、書く量の上限は、同時には渡せない
         args += ["--max-cache-disk-writes", cfg["max_cache_disk_writes"]]
+    if revision:
+        args += ["--revision", revision, "--draft-revision", cfg["draft_revision"]]
     if cfg["language_only"]:
         args.append("--language-only")
     if cfg.get("lora"):
@@ -387,7 +441,7 @@ def _start(alias: str) -> tuple[bool, str]:
         return False, "モデル設定が見つかりません"
     if _running(alias):
         return True, ""
-    if reason := memory_problem(cfg):
+    if reason := PREPARING if _preparing else memory_problem(cfg):
         return False, reason
     try:
         server_key()
@@ -433,8 +487,8 @@ async def wait_ready(alias: str, *, timeout_seconds: int = 900) -> bool:
 
 async def ensure_ready(alias: str, *, timeout_seconds: int = 900, start: bool | None = None) -> bool:
     cfg = _read().get(alias)
-    if cfg and (reason := await asyncio.to_thread(memory_problem, cfg)):
-        vram_gate.record_problem(alias, reason)          # 載らないモデルのために、ほかのモデルを降ろさない
+    if cfg and (reason := PREPARING if _preparing else await asyncio.to_thread(memory_problem, cfg)):
+        vram_gate.record_problem(alias, reason)          # 起動できないモデルのために、ほかのモデルを降ろさない
         return False
     return await cr.ensure_ready(RUNTIME, alias, config=_read().get, health=health, running=_running, start=start_instance,
                                  timeout_seconds=timeout_seconds, start_allowed=start, log_path=_log_path, stop=stop_instance)

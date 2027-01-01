@@ -124,7 +124,7 @@ async def model_details(runtime: str, model_id: str) -> dict:
     """1 つのモデル（カード）の量子化ごとの大きさ・載るか・取得済みか。"""
     import asyncio
 
-    from app.models_mgmt import hf, libraries, runtime_catalog, strata_catalog
+    from app.models_mgmt import hf, libraries, runtime_catalog, splash_catalog, strata_catalog
 
     model = next((m for m in runtime_catalog.models_for(runtime, None, None) if m["id"] == model_id), None)
     if model is None:
@@ -142,6 +142,10 @@ async def model_details(runtime: str, model_id: str) -> dict:
             # Strata が初回の起動で取る行・Maya の行は本体の値（通信しない）
             if entry is not None:
                 row["fit"] = runtime_catalog._fit_for(entry, ram, vram)  # noqa: SLF001 - 同じ判定を使う
+            out.append(row)
+            continue
+        if runtime == "splash":                  # 大きさ・中身・載るかは目録が持つ（通信しない）
+            row.update(await asyncio.to_thread(splash_catalog.local_state, entry.id), fit=entry.fit)
             out.append(row)
             continue
         key = f"{runtime}/{entry.id}"
@@ -176,4 +180,4 @@ async def model_details(runtime: str, model_id: str) -> dict:
     if changed:
         await asyncio.to_thread(_cache_write, cache)
     return {"model_id": model_id, "variants": out, "hardware": {"ram_total_gib": ram, "vram_total_gib": vram},
-            "libraries": await asyncio.to_thread(libraries.list_libraries)}
+            "libraries": [] if runtime == "splash" else await asyncio.to_thread(libraries.list_libraries)}

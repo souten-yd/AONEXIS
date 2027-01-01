@@ -102,11 +102,6 @@
    "{%- if enable_thinking is defined and enable_thinking -%}"
   ]
  },
- "mlx-lfm2.5-8b-a1b": {
-  "revision": "146590a491db88581884033023f51f6b49a27b89",
-  "sha256": "f434e8c96e6c0a63a022a3ad0a299bb94e58aa90e3c9ebe65034f8e8c6188aa9",
-  "lines": []
- },
  "mlx-gemma-4-e2b": {
   "revision": "31512dab743c73974a99795270031a6f85072d94",
   "sha256": "781d10940fbc44be40064b5d43a056fc486c84ceaa55538226368b57314132bf",
@@ -137,6 +132,101 @@
    "{{- '<|im_start|>system\\n' + 'Reasoning effort is set to ' + effort + '.' -}}",
    "{%- if effort == 'off' and not reasoning -%}",
    "{%- if effort == 'off' -%}"
+  ]
+ },
+ "mlx-granite-4.2-3b": {
+  "revision": "0c6f39b1827afd5eb2c1c3b13751929857434953",
+  "sha256": "f0ba43f79b3cabca5e5a7584c77aec92f49feae45cdf7779c87d9fc54cd90258",
+  "lines": [
+   "{%- set enable_thinking = enable_thinking if enable_thinking is defined else True %}",
+   "{%- if reasoning_effort is defined and reasoning_effort is not none %}",
+   "{%- set low_effort = reasoning_effort == \"low\" %}",
+   "{%- if enable_thinking %}"
+  ]
+ },
+ "mlx-qwen3.5-2b": {
+  "revision": "d6e65f9fd475d078d015ee4aa3f26d683b2f1c1a",
+  "sha256": "273d8e0e683b885071fb17e08d71e5f2a5ddfb5309756181681de4f5a1822d80",
+  "lines": [
+   "{%- if enable_thinking is defined and enable_thinking is true %}"
+  ]
+ },
+ "mlx-minicpm5-15b-a2.5b": {
+  "revision": "233b013dd0f63b6797f6df964957da157bc35287",
+  "sha256": "f921403fdf57b3c8ee5bfef4c8ede0260a80c89e1e4f51b2bf13f5fbdf707a55",
+  "lines": [
+   "{%- if enable_thinking is defined and enable_thinking is false %}"
+  ]
+ },
+ "mlx-mellum2.1-12b-a2.5b": {
+  "revision": "0c4927ce10ab23ff85db09c5bbede49dbebe1cb1",
+  "sha256": "4593a34d52f3364ac13ce57f4bea5688924e8942da6df8201e411db17e729f48",
+  "lines": [
+   "{%- if enable_thinking is defined and enable_thinking is false %}"
+  ]
+ },
+ "mlx-gemma-4-31b": {
+  "revision": "6dafa401f876e1a1cfe3b846c9d26312c560d282",
+  "sha256": "ae53464bf3be25802b3a5b37def7fd89667067d7577049b3b2d74c4d8de4c6d4",
+  "lines": [
+   "{%- set enable_thinking = enable_thinking | default(false) -%}",
+   "{%- if enable_thinking or tools or (messages and messages[0]['role'] in ['system', 'developer']) -%}",
+   "{%- if enable_thinking -%}",
+   "{%- if not enable_thinking -%}",
+   "{%- elif ns.prev_message_type == 'tool_response' and enable_thinking -%}"
+  ]
+ },
+ "mlx-qwen3.8-27b-8bit": {
+  "revision": "241ebb5f1d60b122fd653da658836a55feb9e2b0",
+  "sha256": "c3cf9e34abf4f9e36c2d72165aa9c132d3e2a725b6c2586aaa3a8af9d7a81041",
+  "lines": [
+   "{%- if enable_thinking is undefined or enable_thinking is true %}",
+   "{%- set resolved_reasoning_effort = reasoning_effort|default('xhigh') %}",
+   "{%- if resolved_reasoning_effort not in ('xhigh', 'medium', 'low') %}",
+   "{{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort ~ '. Supported types are xhigh (default), medium, and low.') }}",
+   "{%- if resolved_reasoning_effort == 'xhigh' %}",
+   "{%- elif resolved_reasoning_effort == 'low' %}",
+   "{%- if enable_thinking is defined and enable_thinking is false %}"
+  ]
+ },
+ "mlx-qwen4-35b-a3b-6bit": {
+  "revision": "dfa8277d25d54c21478c56b30eb0a84b2d77ff9a",
+  "sha256": "fa5c7fb06ab489f810663114f507c0473460162d89721c3b6b85081a1b65da4f",
+  "lines": [
+   "{%- set enable_thinking = enable_thinking | default(none) -%}",
+   "{%- if enable_thinking is not none and enable_thinking is not boolean -%}",
+   "{{- raise_exception('Unexpected enable_thinking ' ~ enable_thinking ~ '. Expected true, false or none.') -}}",
+   "{%- set reasoning_effort = reasoning_effort | default(none) -%}",
+   "{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}",
+   "{{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort ~ '. Supported efforts are xhigh, high, low and off.') -}}",
+   "{%- if enable_thinking is none -%}",
+   "{%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}",
+   "{%- elif enable_thinking -%}",
+   "{%- if reasoning_effort == 'off' -%}",
+   "{{- raise_exception('Conflicting thinking settings: enable_thinking=true with reasoning_effort=off.') -}}",
+   "{%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}",
+   "{%- if reasoning_effort is not none and reasoning_effort != 'off' -%}",
+   "{{- raise_exception('Conflicting thinking settings: enable_thinking=false with reasoning_effort=' ~ reasoning_effort ~ '.') -}}"
+  ]
+ },
+ "mlx-qwen4-35b-a3b-uncensored": {
+  "revision": "2b0061e56a8c382724a0bd681b47ff2903dea741",
+  "sha256": "fa5c7fb06ab489f810663114f507c0473460162d89721c3b6b85081a1b65da4f",
+  "lines": [
+   "{%- set enable_thinking = enable_thinking | default(none) -%}",
+   "{%- if enable_thinking is not none and enable_thinking is not boolean -%}",
+   "{{- raise_exception('Unexpected enable_thinking ' ~ enable_thinking ~ '. Expected true, false or none.') -}}",
+   "{%- set reasoning_effort = reasoning_effort | default(none) -%}",
+   "{%- if reasoning_effort is not none and reasoning_effort not in ('xhigh', 'high', 'low', 'off') -%}",
+   "{{- raise_exception('Unexpected reasoning effort ' ~ reasoning_effort ~ '. Supported efforts are xhigh, high, low and off.') -}}",
+   "{%- if enable_thinking is none -%}",
+   "{%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}",
+   "{%- elif enable_thinking -%}",
+   "{%- if reasoning_effort == 'off' -%}",
+   "{{- raise_exception('Conflicting thinking settings: enable_thinking=true with reasoning_effort=off.') -}}",
+   "{%- set effort = reasoning_effort if reasoning_effort is not none else 'high' -%}",
+   "{%- if reasoning_effort is not none and reasoning_effort != 'off' -%}",
+   "{{- raise_exception('Conflicting thinking settings: enable_thinking=false with reasoning_effort=' ~ reasoning_effort ~ '.') -}}"
   ]
  }
 }

@@ -1,4 +1,4 @@
-/** 目的: Mac の Splash が、ほかのランタイムと同じ形で使えること。手元のモデルを「登録」1 回で登録し、一覧からロード・個別設定・削除ができ、
+/** 目的: Mac の Splash が、ほかのランタイムと同じ形で使えること。手元のモデルを「登録」1 回で登録し、無いモデルは目録から取得 → 設定 → 登録まで進め、一覧からロード・個別設定・削除ができ、
  *        本体やモデルが見つからないときは、次にすることが読めること。
  *  評価: 320px と 390px・エキスパートの切と入で、登録と保存の本文・欄の出方・横のあふれを見る。API はすべてモック
  *        （設定の形は fixtures/model-catalog-mac-20261223.json。backend の runtime_settings が作った物）。
@@ -6,13 +6,14 @@
  *  根拠: 2027-01-01 利用者「MAC で Splash を登録して欲しい。他の LLM ランタイムと同様にして」。前は「別の機械」の登録で、消すと Models からも消えた。 */
 import { readFileSync } from "node:fs";
 import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { openCardAndAct } from "./support/catalog";
 import { establishSession, hasSession } from "./support/session";
 
 const fixture = JSON.parse(readFileSync(new URL("./fixtures/model-catalog-mac-20261223.json", import.meta.url), "utf8"));
 const MODEL = "maker/Some-Model-35B-GGUF:UD-Q4_K_XL";
 const ALIAS = "some-model-35b";
 const row = { model: MODEL, name: "Some-Model-35B", quantization: "UD-Q4_K_XL", size_bytes: 22_000_000_000, vision: false, lora: "plain-words",
-  registered: "", alias: ALIAS, port: 8101 };
+  registered: "", alias: ALIAS, port: 8101, max_memory: "12G" };
 const instance = { alias: ALIAS, model: MODEL, lora: "plain-words", port: 8101, max_num_seqs: 2, max_memory: "16G", idle_release: "10m", max_cache_disk: "16G",
   max_cache_disk_writes: "50G", ple_memory: "auto", language_only: true, on_demand_start: true, idle_exclude: false, auto_start: false, ctx_size: 0 };
 
@@ -69,7 +70,7 @@ for (const width of [320, 390]) {
     await page.screenshot({ path: testInfo.outputPath("splash-register.png") });
     await sheet.getByRole("button", { name: "Some-Model-35B を登録" }).click();
     await expect(sheet).toHaveCount(0);
-    expect(mac.calls).toEqual([{ at: "POST ", body: { alias: ALIAS, model: MODEL, lora: "plain-words", port: 8101 } }]);
+    expect(mac.calls).toEqual([{ at: "POST ", body: { alias: ALIAS, model: MODEL, lora: "plain-words", port: 8101, max_memory: "12G" } }]);
 
     await page.getByRole("button", { name: "ロード", exact: true }).click();
     await expect.poll(() => mac.calls.at(-1)?.at).toBe(`POST /${ALIAS}/start-jobs`);
@@ -115,9 +116,55 @@ for (const width of [320, 390]) {
     await page.setViewportSize({ width, height: 844 });
     const mac = await openMac(page, context, { found: [] });
     const sheet = await openRegister(page);
-    await expect(sheet.locator("[data-splash-empty]")).toContainText("Splash で 1 度動かしたモデルが、ここに並びます");
+    await expect(sheet.locator('[data-runtime-catalog="splash"] [data-catalog-model]').first()).toBeVisible();      // 手元に無ければ、目録から
+    await expect(sheet.locator("[data-splash-found]")).toHaveCount(0);
     mac.installed = false;
     await expect(sheet.locator("[data-splash-empty]")).toContainText("runtimes フォルダ", { timeout: 10_000 });
     await noOverflow(page);
   });
+
+  for (const expert of [false, true]) {
+    test(`目録から取得して登録する（${width}px・エキスパート${expert ? "入" : "切"}）`, async ({ page, context }, testInfo) => {
+      await page.setViewportSize({ width, height: 844 });
+      const mac = await openMac(page, context, { expert });
+      const entry = "splash-qwen4-35b-a3b-ud-q4-k-m", got = `unsloth/Qwen4-35B-A3B-GGUF:UD-Q4_K_M@${"a".repeat(40)}`;
+      const model = fixture.catalog.runtimes.find((item: { id: string }) => item.id === "splash").models
+        .find((item: { id: string }) => item.id === "splash:qwen4");
+      let acquired: Record<string, unknown> | null = null;
+      await page.route("**/api/v1/models/catalog/splash/details*", (r) => r.fulfill({ json: { model_id: "splash:qwen4", libraries: [], hardware: fixture.catalog.hardware,
+        variants: model.variants.map((item: Record<string, unknown>) => ({ ...item, state: "available", local_path: "", download_gib: 23.7 })) } }));
+      await page.route("**/api/v1/models/acquire-jobs", (r) => { acquired = r.request().postDataJSON(); return r.fulfill({ status: 201, json: { job_id: "job-9" } }); });
+      await page.route("**/api/v1/jobs/job-9", (r) => {
+        mac.found = [row, { ...row, model: got, name: "Qwen4-35B-A3B", quantization: "UD-Q4_K_M", lora: "", alias: "splash-qwen4", port: 8102 }];
+        return r.fulfill({ json: { id: "job-9", kind: "model.hf_download", title: "x", status: "succeeded", progress: { status: "完了", completed: 1, total: 1 },
+          error: "", can_resume: false, result: { files: [got] } } });
+      });
+      const sheet = await openRegister(page);
+      const catalog = sheet.locator('[data-runtime-catalog="splash"]'), card = catalog.locator('[data-catalog-model="splash:qwen4"]');
+      await expect(sheet.locator("[data-splash-found]")).toContainText("Some-Model-35B");
+      await expect(catalog.locator("[data-catalog-notice]")).toContainText("実機で速さを測ったのは");
+      await expect(card).toContainText("この PC のおすすめ");
+      await expect(catalog.locator('[data-catalog-model="splash:muse"]')).toHaveCount(0);                 // 載らない物は隠す
+      const old = catalog.locator('[data-catalog-model="splash:nemochonk"]');
+      await old.locator("> button").click();
+      await expect(old).toContainText("Splash 1.9.3 以降が要ります");
+      await expect(old.getByTestId("catalog-primary")).toBeDisabled();
+      await card.locator("> button").click();
+      await expect(card.getByRole("radio").first()).toContainText("載らない分は SSD から読む");
+      await expect(card.getByTestId("catalog-primary")).toHaveText("取得する（約 24 GB）");               // 手元にもうある分は数えない
+      await expect(card.getByLabel("取得の保存先")).toHaveCount(0);
+      await noOverflow(page);
+      await card.scrollIntoViewIfNeeded();
+      await page.screenshot({ path: testInfo.outputPath("splash-catalog.png") });
+      await openCardAndAct(card);
+      await expect.poll(() => acquired).toMatchObject({ runtime: "splash", entry_id: entry, library_id: "" });
+      await expect(sheet.locator('[data-runtime-settings="splash"]')).toBeVisible();
+      await expect(sheet.getByLabel("モデル名", { exact: true })).toHaveValue("splash-qwen4");
+      await expect(sheet.getByLabel("使うメモリーの上限")).toHaveValue("12G");
+      await noOverflow(page);
+      await page.screenshot({ path: testInfo.outputPath("splash-acquired.png") });
+      await sheet.getByTestId("runtime-settings-save").click();
+      await expect.poll(() => mac.calls.at(-1)).toMatchObject({ at: "POST ", body: { alias: "splash-qwen4", model: got, port: 8102, max_memory: "12G" } });
+    });
+  }
 }

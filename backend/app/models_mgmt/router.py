@@ -1668,7 +1668,7 @@ async def models_catalog_entry_files(
     GGUF の量子化行はサブフォルダの分割全片を列挙し、選んだ量子化だけを返す（repo 全体の
     他量子化を混ぜない）。`.rad` は最上位の .rad だけ。フォルダ形式（Sly）は従来どおり。
     """
-    from app.models_mgmt import hf, libraries, runtime_catalog
+    from app.models_mgmt import hf, libraries, runtime_catalog, splash_catalog
 
     entry = runtime_catalog.get_entry(runtime, entry_id)
     if entry is None:
@@ -1676,7 +1676,9 @@ async def models_catalog_entry_files(
     if not entry.supported or entry.acquire != "hf" or not entry.repo:
         raise HTTPException(status_code=422, detail="この行は HF からの取得に対応していません")
     try:
-        if entry.quantization and entry.format == "gguf":
+        if runtime == "splash":
+            files = splash_catalog.listing(entry.id)
+        elif entry.quantization and entry.format == "gguf":
             files = await hf.list_quantization_files(entry.repo, quantization=entry.quantization)
         elif entry.format == "rad":
             files = [item for item in await hf.list_model_files(entry.repo)
@@ -1706,7 +1708,9 @@ async def models_acquire(
     if entry is None:
         raise HTTPException(status_code=404, detail="目録にないモデルです")
     if not entry.supported or entry.acquire != "hf" or not entry.repo:
-        raise HTTPException(status_code=422, detail="この行は HF からの取得に対応していません")
+        raise HTTPException(status_code=422, detail=entry.reason or "この行は HF からの取得に対応していません")
+    if body.runtime == "splash" and (body.library_id or body.files):
+        raise HTTPException(status_code=422, detail="Splash のモデルの置き場とファイルは、目録が決めます（選べません）")
     if refusal := await asyncio.to_thread(runtime_catalog.refusal, entry):
         raise HTTPException(status_code=422, detail=refusal)
     register = None
@@ -1723,13 +1727,13 @@ async def models_acquire(
             port = register.get("port")
             if port is not None and not (sly_radiance._MIN_PORT <= port <= sly_radiance._MAX_PORT):  # noqa: SLF001
                 raise HTTPException(status_code=422, detail="Sly-Radiance のポートは 8081〜65535 です")
-        elif body.runtime in ("radiance", "strata", "mlx"):
+        elif body.runtime in ("radiance", "strata", "mlx", "splash"):
             from app.models_mgmt import local_llm, mlx, radiance, strata_gateway
 
-            checker = {"radiance": radiance, "strata": strata_gateway, "mlx": mlx}[body.runtime]
+            checker = {"radiance": radiance, "strata": strata_gateway, "mlx": mlx, "splash": splash_values}[body.runtime]
             if checker._ALIAS.fullmatch(register["alias"]) is None:  # noqa: SLF001 - 検証の正規表現を共用
                 raise HTTPException(status_code=422, detail="別名は小文字英数字・ハイフン（先頭英字）にしてください")
-            if body.runtime == "mlx" and (taken := await asyncio.to_thread(local_llm.taken_elsewhere, register["alias"])):
+            if body.runtime in ("mlx", "splash") and (taken := await asyncio.to_thread(local_llm.taken_elsewhere, register["alias"])):
                 raise HTTPException(status_code=422, detail=taken)      # 取得を終えてから登録を断らない
             port = register.get("port")
             if port is not None and not (checker._MIN_PORT <= port <= checker._MAX_PORT):  # noqa: SLF001
@@ -1755,6 +1759,7 @@ async def models_acquire(
         "library_id": body.library_id, "expected_bytes": 0, "fetch_sizes": True,
         "quantization": entry.quantization if entry.format == "gguf" and not files else "",
         "register": register,
+        **({"splash": entry.id} if body.runtime == "splash" else {}),
     }
     # 同じ取得先・同じ repo の取得が実行中・停止中なら弾く。2 つの Job が同じ .part へ追記して壊し、
     # 取り消しで相手の .part まで消すため（2026-11-28 Claude のレビュー）。続きは Job の再開で。

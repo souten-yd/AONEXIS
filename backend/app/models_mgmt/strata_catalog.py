@@ -1,4 +1,4 @@
-"""Strata 0.2.44 までの系列・量子化の目録（唯一の情報源）。
+"""Strata 0.2.48 までの系列・量子化の目録（唯一の情報源）。
 
 表示名・大きさ・メモリの目安・エンジン・思考・GPU の制限をここだけに持ち、
 gateway・router・表示名・HF 検索・画面（API 経由）はここから読む。
@@ -29,6 +29,12 @@ README の v0.2.29 と docs/QWEN4_35B.md 14 節（2026-12-12 に確認）。
 - Qwen4 に AtomicChat の無検閲 8 種（0.2.37〜・NVIDIA だけ）、GSQ-RCO-Q2_K_XL（NVIDIA・AMD・Intel Arc）、Abiray の無検閲（白名単の外）を足した。
 2026-12-26 に Mistral 5 Nano（NemoChonk）を 0.2.44 へ合わせた: ISTA-DASLab の GSQ-RCO 5 種を足し、作り手の誤り（NVIDIA → Mistral AI）を直した。
 無検閲の CHiPS（作り手が白名単の外）は載せない。
+
+2027-01-01 に 0.2.45〜0.2.48 へ合わせた（出典は上流の v0.2.48 の qwen4_family.py・nemochonk_family.py・hy4_*.py とリリースノート。docs/research-mac-llm-runtimes.md）:
+- Qwen4: Unsloth がファイルを差し替えた（v3.5）3 行の大きさを直し、UD-IQ2_XS・UD-Q2_K_XL を足した（新しいファイルを指すのは 0.2.46 から）。
+  IQ2_S の 3 行は Mac でも動くようになった。0.2.45・0.2.46 は Mac の Qwen4 に不具合があるので、Mac では 0.2.48 を求める（metal_since）。
+- Mistral 5 Nano: Mac は macOS 26 から。GSQ-RCO の 5 種も Mac で動く（上流のリリースノート）。
+- Hy4-Flash: 4.1 の GGUF 11 種を足した。4.0 の 5 種は上流が「手元にある物だけ」にしたので画面に出さない（legacy）。
 
 - `metal_gb` は、Mac（GPU と RAM が同じ）で GPU に置く量。None は上流の Metal のエンジンが読まない量子化で、Mac では出さない。
 
@@ -69,6 +75,7 @@ class Quantization:
     maker: str = ""
     metal_gb: float | None = None   # Mac の GPU に置く量（重み + 下書き + 画像の部品か、128K の文脈の KV）。None = Mac では動かない
     since: tuple[str, str] | None = None    # 系列より後の版で増えた量子化（Strata 本体の版, 公開の版）
+    metal_since: tuple[str, str] | None = None    # Mac だけ、もっと新しい版が要るとき
 
 
 @dataclass(frozen=True)
@@ -137,23 +144,26 @@ _INKLING = (
 # GSQ-RCO-Q2_K_XL は ISTA の物だけ（0.2.37 から NVIDIA・AMD でも動く）。UkisAI の同じ量子化は Intel Arc だけなので載せない。
 # 無検閲（uncensored・maker）は作り手が白名単にあるときだけ出る。AtomicChat は 0.2.37 から（上流の CUDA のエンジンだけが読む）。
 # Mac の metal_gb は 128K の文脈・int8 の KV で GPU に置く量（qwen4_fit.py）。PLE の表は SSD から読むので入らない。
+_V46 = ("0.1.98", "v0.2.46")
+_MAC48 = dict(metal_gb=17.2, metal_since=("0.1.100", "v0.2.48"))
 _SC117 = dict(uncensored=True, maker="SC117")
 _ATOMIC = dict(uncensored=True, maker="AtomicChat", nvidia_only=True, since=("0.1.89", "v0.2.37"))
 _QWEN4 = (
     Quantization("compact", "Compact", 27.2, 31.3, metal_gb=19.7), Quantization("balanced", "Balanced", 36.8, 40.9, metal_gb=29.3),
     Quantization("ultra", "Ultra", 40.0, 44.1, metal_gb=34.6),
-    _q("ud-q4_k_xl", 38.1, 36.2, metal_gb=28.9), _q("ud-iq4_xs", 33.9, 32.0, metal_gb=24.7), _q("ud-iq3_xxs", 30.6, 28.7, metal_gb=21.4),
+    _q("ud-q4_k_xl", 38.5, 36.6, metal_gb=29.3), _q("ud-iq4_xs", 33.9, 32.0, metal_gb=24.7), _q("ud-iq3_xxs", 30.7, 28.8, metal_gb=21.5),
+    _q("ud-q2_k_xl", 29.6, 27.7, metal_gb=20.4, since=_V46), _q("ud-iq2_xs", 26.4, 24.5, metal_gb=17.2, since=_V46),
     _q("ud-q4_k_m", 37.1, 35.2, metal_gb=27.9), _q("ud-q5_k_xl", 45.1, 43.2, metal_gb=32.0), _q("ud-q6_k_xl", 54.1, 52.2, metal_gb=34.6),
-    _q("ud-q8_k_xl", 64.2, 62.3, metal_gb=44.7),
+    _q("ud-q8_k_xl", 65.3, 63.4, metal_gb=45.8),
     # ISTA-DASLab の GSQ-RCO（Strata 0.2.29〜でアプリの一覧に出る）。id は Inkling の gsq-rco-iq3_s と同じ綴り。
-    _q("gsq-rco-iq2_s", 36, 35.1), _q("gsq-rco-iq3_xxs", 38.2, 37.3, metal_gb=19.4), _q("gsq-rco-iq3_s", 39.3, 38.4, metal_gb=20.4),
+    _q("gsq-rco-iq2_s", 36, 35.1, **_MAC48), _q("gsq-rco-iq3_xxs", 38.2, 37.3, metal_gb=19.4), _q("gsq-rco-iq3_s", 39.3, 38.4, metal_gb=20.4),
     # ISTA-DASLab の K 量子の 4 種（0.2.32〜・NVIDIA・AMD・Intel Arc・Mac）。
     _q("gsq-rco-q3_k_xxs", 37.1, 36.2, metal_gb=18.3), _q("gsq-rco-q3_k", 39.3, 38.4, metal_gb=20.4), _q("gsq-rco-q3_k_xl", 41.4, 40.5, metal_gb=22.6),
     _q("gsq-rco-q4_k_s", 43.6, 42.7, metal_gb=24.8),
     # UkisAI の Swift（思考が短い fine-tune）の GSQ-RCO（0.2.31〜・コミュニティの対応）。id は上流の綴り（Flash-Next の swift- と分ける）。
-    _q("ukisai-gsq-rco-iq2_s", 36, 35.1), _q("ukisai-gsq-rco-iq3_xxs", 38.2, 37.3, metal_gb=19.4),
+    _q("ukisai-gsq-rco-iq2_s", 36, 35.1, **_MAC48), _q("ukisai-gsq-rco-iq3_xxs", 38.2, 37.3, metal_gb=19.4),
     _q("ukisai-gsq-rco-iq3_s", 39.3, 38.4, metal_gb=20.4),
-    _q("gsq-rco-iq3_xxs-abliterated", 38.2, 37.3, metal_gb=19.4, **_SC117), _q("gsq-rco-iq2_s-abliterated", 36, 35.1, **_SC117),
+    _q("gsq-rco-iq3_xxs-abliterated", 38.2, 37.3, metal_gb=19.4, **_SC117), _q("gsq-rco-iq2_s-abliterated", 36, 35.1, **_SC117, **_MAC48),
     _q("gsq-rco-q2_k_xl", 37.1, 36.2, since=("0.1.89", "v0.2.37")),
     _q("ad-uncensored-iq2_xxs", 24.0, 23.1, **_ATOMIC), _q("ad-uncensored-iq2_xs", 25.1, 24.2, **_ATOMIC),
     _q("ad-uncensored-iq3_s", 32.0, 31.1, **_ATOMIC), _q("ad-uncensored-iq4_xs", 38.9, 38.0, **_ATOMIC),
@@ -178,8 +188,9 @@ _GLIMMER = (
 
 def _nemo_gsq(bits: str, file_gb: float) -> Quantization:
     """ISTA-DASLab の GSQ-RCO（GGUF・0.2.44〜）。取得 = 本体 + 画像の部品 1.74GB + 下書き（DMTP5）1.08GB。
-    Mac で動くかは上流に記述が無いので metal_gb を入れない（Mac には出さない）。"""
-    return _q(f"gsq-rco-{bits}", round(file_gb + 2.8, 1), file_gb, since=("0.1.96", "v0.2.44"))
+    Mac の置く量は .strata の 2 種と同じ数え方（本体 + 1.8GB）の推定。上流の実測は M5 Max の IQ2_XXS・IQ2_S だけ。"""
+    return _q(f"gsq-rco-{bits}", round(file_gb + 2.8, 1), file_gb, metal_gb=round(file_gb + 1.8, 1), since=("0.1.96", "v0.2.44"),
+              metal_since=("0.1.99", "v0.2.47"))
 
 
 # Mistral 5 Nano（NemoChonk-Nano-95B-A7B・専用エンジン）。大きさは nemochonk_family.py の FILES・GSQRCO_FILES。
@@ -187,6 +198,25 @@ def _nemo_gsq(bits: str, file_gb: float) -> Quantization:
 _NEMOCHONK = (
     _nemo_gsq("iq3_s", 40.0), _nemo_gsq("iq3_xxs", 37.0), _nemo_gsq("iq2_s", 34.1), _nemo_gsq("iq2_xs", 31.1), _nemo_gsq("iq2_xxs", 28.1),
     Quantization("ultra", "Ultra", 53.6, 50.7, metal_gb=52.5), Quantization("compact", "Compact", 41.0, 38.2, metal_gb=40.0),
+)
+
+# Tencent Hy4.1-Flash の GGUF（0.2.44〜0.2.45〜。NVIDIA・AMD・Mac）。取得には Engram の表も入る。必要メモリは上流の表の RAM の段。
+# 4.0 の 5 種は、上流が「手元にある物だけ動く」にした（新しくは取れない）。
+_HY4 = (
+    Quantization("gsq-rco-iq2_xxs", "GSQ-RCO-IQ2_XXS（ISTA-DASLab）", 172.8, 48, metal_gb=48.2, since=("0.1.97", "v0.2.45")),
+    Quantization("gsq-rco-iq2_s", "GSQ-RCO-IQ2_S（ISTA-DASLab）", 182.5, 64, metal_gb=57.9, since=("0.1.97", "v0.2.45")),
+    Quantization("gsq-rco-q2_k_xl", "GSQ-RCO-Q2_K_XL（ISTA-DASLab）", 187.3, 64, metal_gb=62.7, since=("0.1.97", "v0.2.45")),
+    Quantization("gsq-rco-q3_k_s", "GSQ-RCO-Q3_K_S（ISTA-DASLab）", 197.1, 80, metal_gb=72.5, since=("0.1.97", "v0.2.45")),
+    Quantization("iq2_ch", "IQ2_CH（AngelSlim）", 127.8, 64, metal_gb=66.5, since=("0.1.96", "v0.2.44")),
+    Quantization("iq2_ah", "IQ2_AH（AngelSlim）", 136.7, 80, metal_gb=75.4, since=("0.1.96", "v0.2.44")),
+    Quantization("q4_k_m", "Q4_K_M（AngelSlim）", 170.0, 128, metal_gb=108.8, since=("0.1.96", "v0.2.44")),
+    Quantization("iq2_m", "IQ2_M（Xylolabs）", 93.6, 64, metal_gb=60.1, since=("0.1.97", "v0.2.45")),
+    Quantization("iq3_xxs", "IQ3_XXS（Xylolabs）", 102.2, 64, metal_gb=68.7, since=("0.1.97", "v0.2.45")),
+    Quantization("iq3_s", "IQ3_S（Xylolabs）", 109.6, 64, metal_gb=76.0, since=("0.1.97", "v0.2.45")),
+    Quantization("iq4_xs", "IQ4_XS（Xylolabs）", 124.3, 96, metal_gb=90.7, since=("0.1.97", "v0.2.45")),
+    _q("sq-64", 130.5, 61.84, legacy=True, metal_gb=67.3), _q("sq-96", 158.1, 89.43, legacy=True, metal_gb=94.9),
+    _q("sq-128", 182.2, 113.06, legacy=True, metal_gb=118.5),
+    _q("q4_k_m_mtp_q8_0", 165.9, 128.0, legacy=True, nvidia_only=True), _q("q4_k_m_mtp_q8_0_prune25", 142.5, 96.0, legacy=True, nvidia_only=True),
 )
 
 _FAMILIES: tuple[Family, ...] = (
@@ -208,16 +238,8 @@ _FAMILIES: tuple[Family, ...] = (
     Family("ornith", "Ornith-1.5-35B-A3B", "Ornith-1.5-35B-A3B",
            "other", True, (_q("q4_k_m", 21.7, 21.2), _q("q5_k_m", 25.3, 24.6), _q("q6_k", 29.2, 28.2),
                            _q("q8_0", 37.8, 36.2))),
-    Family("hy4-flash", "Tencent Hy4-Flash", "Tencent Hy4-Flash",
-           "other", True, (_q("sq-64", 130.5, 61.84, metal_gb=67.3),
-                           _q("sq-96", 158.1, 89.43, metal_gb=94.9),
-                           _q("sq-128", 182.2, 113.06, metal_gb=118.5),
-                           # AngelSlim の GGUF 2 種（0.2.25〜）。Strata の CUDA エンジンだけ＝NVIDIA の GPU が要る。
-                           # ダウンロード = 2 つのファイル + 画像の部品 1.04GB（terminal/strata_control/hy4_gguf.py の FILES）、
-                           # 必要メモリ = 同じファイルの ram_need_gb（128・96）。
-                           _q("q4_k_m_mtp_q8_0", 165.9, 128.0, nvidia_only=True),
-                           _q("q4_k_m_mtp_q8_0_prune25", 142.5, 96.0, nvidia_only=True)),
-           "Engram の 67.6GB は SSD から読む。AngelSlim の GGUF 2 種は NVIDIA だけ（MTP つき・エキスパートは 1/4 を削った版が prune25）"),
+    Family("hy4-flash", "Tencent Hy4.1-Flash", "Tencent Hy4.1-Flash", "other", True, _HY4,
+           "n-gram の表（Engram・35〜127GB）は SSD から読む。Mac の要る量は粗い推定"),
     Family("inkling-2-mini", "Inkling 2 Mini（Thinking Machines）", "Inkling-2-Mini",
            "other", True, _INKLING,
            "0.2.22 で思考の段（none/minimal/low/medium/high/xhigh/max・0〜0.99）に対応。既定 low。"
@@ -232,11 +254,11 @@ _FAMILIES: tuple[Family, ...] = (
            "other", True, _GLIMMER,
            "思考は切れない（「使わない」は low になる）。文脈は 1M まで。画像の部品と下書き（DFlash-2）も一緒に取得する",
            since=("0.1.90", "v0.2.38"), deepest="xhigh", kv=("auto", "q4_0", "fp16"), drafting=("auto", "dflash2", "off"), picture_gb=2.1),
-    # ダウンロードは本体 + 画像の部品 + 下書き（nemochonk_family.py）。Mac は macOS 27 からで、画像は読まない。
+    # ダウンロードは本体 + 画像の部品 + 下書き（nemochonk_family.py）。Mac は macOS 26 から（0.2.47〜）。
     Family("nemochonk", "Mistral 5 Nano（Mistral AI NemoChonk-Nano-95B-A7B・Preview）", "Mistral 5 Nano",
            "other", True, _NEMOCHONK,
            "推奨は GSQ-RCO の IQ3_S。思考は low・high・max の 3 段（medium は high になる）。同時に答えるのは 1 件。文脈は 1M まで",
-           since=("0.1.85", "v0.2.35"), metal_macos=27, deepest="max", kv=("auto", "q4_0"), drafting=("auto", "mtp", "off")),
+           since=("0.1.85", "v0.2.35"), metal_macos=26, deepest="max", kv=("auto", "q4_0"), drafting=("auto", "mtp", "off")),
     Family("nemochonk-flash", "Mistral 5 Flash（Mistral AI NemoChonk-Flash-422B-A24B・Preview）",
            "Mistral 5 Flash", "other", False,
            (Quantization("iq2_xxs", "IQ2_XXS（Xylolabs）", 120.3, 112.1, maker="Xylolabs"),
@@ -308,7 +330,7 @@ def needs_update(family_id: str, model_id: str = "") -> str:
     from app.models_mgmt import strata_live
 
     item, quant = get(family_id), get_quant(family_id, model_id)
-    since = (quant and quant.since) or (item and item.since)
+    since = (host.unified_memory and quant and quant.metal_since) or (quant and quant.since) or (item and item.since)
     have = strata_live.control_version()
     if not since or not have:
         return ""
