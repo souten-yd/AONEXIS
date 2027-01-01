@@ -35,7 +35,8 @@ from app.jobs import service as jobs
 from app.models import ChatMessage, ChatQueuedRequest, ChatReference, Conversation, User
 from app.models import utcnow
 from app.schemas.assistant import AssistantPlan, ResearchStep
-from app.security.deps import authenticate_websocket, require_permission
+from app.security.deps import ACTING, authenticate_websocket, require_permission
+from app.standby import role as standby_role
 from app.models_mgmt.gateway import default_llm_url
 from app.workflows.chat_router import resolve_think
 from app.workflows import research_levels, research_tools
@@ -216,13 +217,19 @@ async def make_conversation_confidential(
 
 @router.get("/conversations")
 def list_conversations(
-    archived: bool = False,
+    request: Request, archived: bool = False,
     user: User = Depends(require_permission("workflows.run")), db: Session = Depends(get_db),
 ):
-    """会話の一覧。既定はアーカイブしていないもの、archived=true でアーカイブしたもの。"""
-    condition = Conversation.archived_at.is_not(None) if archived else Conversation.archived_at.is_(None)
+    """会話の一覧。既定はアーカイブしていないもの、archived=true でアーカイブしたもの。
+
+    控えの機械は、ほかの機械の画面へは、控えになった後に話した物だけを渡す。前の物は表にも同じ物があり、並べると
+    二つずつ出る（表で消した会話も、写しだけが残って出る）。この機械の画面には全部を出す。"""
+    wanted = [Conversation.owner_user_id == user.id,
+              Conversation.archived_at.is_not(None) if archived else Conversation.archived_at.is_(None)]
+    if ACTING in request.scope and (until := standby_role.copied_until()):
+        wanted.append(Conversation.updated_at > datetime.fromtimestamp(until, timezone.utc))
     rows = db.execute(
-        select(Conversation).where(Conversation.owner_user_id == user.id, condition)
+        select(Conversation).where(*wanted)
         .order_by(Conversation.updated_at.desc()).limit(100)
     ).scalars().all()
     return [_conv_out(c) for c in rows]

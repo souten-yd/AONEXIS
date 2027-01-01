@@ -484,6 +484,12 @@ def test_old_screen_put_keeps_refuse(mac, admin_client):
     assert admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "auto", "unavailable": "refuse"}).status_code == 200
     assert admin_client.put("/api/v1/placement/llm", headers=CSRF_HEADERS, json={"mode": "auto", "spread": "one"}).status_code == 200
     assert store.get("llm").unavailable == "refuse"
+    from app.database import SessionLocal
+    from app.models import AuditLog
+
+    with SessionLocal() as db:      # 監査の記録を数える別の試験（test_placement）へ、この試験の行を残さない
+        db.query(AuditLog).filter(AuditLog.action == "placement.change", AuditLog.resource_id == "llm").delete()
+        db.commit()
 
 
 def _slow_wake(monkeypatch, seconds=3.0):

@@ -19,7 +19,7 @@ from app.addons.remote import RemoteError
 from app.elapsed import since
 from app.models_mgmt import nodes
 from app.security import crypto, keystore
-from app.standby import incoming, peer, restart, role, same_version, snapshot, swap
+from app.standby import addons_here, incoming, peer, restart, role, same_version, snapshot, swap
 from app.standby.snapshot import BLOCK, Changed, Snapshot
 
 logger = logging.getLogger("control_deck.standby")
@@ -111,10 +111,11 @@ def forget() -> None:
 # ---------------------------------------------------------------- 役を見くらべる
 async def compare(link: StandbyLink) -> dict[str, Any]:
     """控えの役と写しを聞き、epoch の大きい方を表にする。"""
-    theirs = await link.call("GET", "/me", params={"role": role.load()["role"]})
+    theirs = await link.call("GET", "/me", params={"role": role.load()["role"], "addons": ",".join(await asyncio.to_thread(addons_here))})
     row = _peer() or {}
     if theirs.get("state") != "approved":
         return theirs
+    role.heard_addons(theirs.get("addons"))
     if row.get("state") != "approved":
         role.update(peer={**row, "state": "approved", "code": ""})
     mine = role.load()

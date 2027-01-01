@@ -26,6 +26,7 @@ class Memory:
     available: int
     swap_total: int = 0
     swap_free: int = 0
+    loadable: int = 0          # 大きい物を新しく載せるときに空けられる量。available と違う OS だけが入れる（0 は同じ）
 
 
 @dataclass(frozen=True)
