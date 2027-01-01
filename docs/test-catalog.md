@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 616 ファイル、7607 テスト（目的の未記入 7 ファイル）
+- backend: 616 ファイル、7609 テスト（目的の未記入 7 ファイル）
 - E2E: 266 spec、780 テスト
 
 ## backend（backend/tests）
@@ -5332,6 +5332,8 @@
 - `test_mapped_model_files_count_as_used_but_idle_cache_does_not`
 - `test_falls_back_to_psutil_when_meminfo_is_unreadable`
 - `test_mac_amount_and_percent_use_the_same_count` — 目的: Mac で、メモリの量と割合が同じ数え方（総量 − 使える残り）になること。
+- `test_mac_model_gate_counts_what_the_os_can_give_back` — 目的: Mac で、OS がすぐ空けられる分（ファイルの控え・使っていないアプリの圧縮）を見込んでモデルを載せる判定をすること。段の判定に使う空きは変えないこと。
+- `test_mac_counts_are_read_from_the_os` — 目的: 実機の数を、構造体のずれ無しに読めること（空けられる量と確保した分が、全体を超えず、0 でもない）。対象: macos._free_and_programs。
 
 ### backend/tests/test_memory_pressure.py
 
@@ -12809,8 +12811,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 882・試験 8387・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 424 件
+- 試験ファイル 882・試験 8389・目的の未記入 3（ラベル無しの従来の説明 194・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 425 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -12982,6 +12984,7 @@
   - `backend/tests/test_malware_scan.py`: `route:external`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `feature:monitoring`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_memory_net_usage.py`: `file:backend/app/platforms/macos.py。評価: 量 / 総量 が割合と合い、「プログラム」の分も同じ量になる。`（ファイルが無い）
+  - `backend/tests/test_memory_net_usage.py`: `file:backend/app/models_mgmt/vram_gate.py。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/resource_provider.py。根拠: 2026-12-28 の評価（drain の 120 秒、切るのが遅れた）。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/resources/pressure.py。根拠: 2027-01-01、直しの途中で見つけた（前は 4 秒ごとに最後の手まで進んだ）。`（ファイルが無い）
   - `backend/tests/test_memory_pressure.py`: `file:backend/app/models_mgmt/splash.py。根拠: 2026-12-28 の評価（一覧に Splash が無い。載せ替えのための意図で、圧迫では抜けていた）。`（ファイルが無い）
@@ -13260,7 +13263,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 22 | 150 |
+| `models` | 23 | 150 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 7 | 0 |

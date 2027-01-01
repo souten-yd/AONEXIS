@@ -81,6 +81,45 @@ class _Statfs(ctypes.Structure):
                 ("kind", ctypes.c_char * 16), ("mount", ctypes.c_char * 1024), ("source", ctypes.c_char * 1024), ("rest", ctypes.c_uint32 * 8)]
 
 
+class _VMStatistics(ctypes.Structure):
+    """mach/vm_statistics.h の struct vm_statistics64（rev1 まで）。"""
+
+    _fields_ = [("free", ctypes.c_uint32), ("active", ctypes.c_uint32), ("inactive", ctypes.c_uint32), ("wired", ctypes.c_uint32),
+                ("totals", ctypes.c_uint64 * 9), ("purgeable", ctypes.c_uint32), ("speculative", ctypes.c_uint32), ("more", ctypes.c_uint64 * 4),
+                ("compressor", ctypes.c_uint32), ("throttled", ctypes.c_uint32), ("files", ctypes.c_uint32), ("programs", ctypes.c_uint32),
+                ("compressed", ctypes.c_uint64)]
+
+
+SQUEEZE_LIMIT = 2 * 1024 ** 3
+
+
+@functools.cache
+def _mach() -> tuple[Any, int]:
+    """(libSystem, この機械を指す port)。port は呼ぶたびに参照が増えるので、1 度だけ取る。"""
+    libc = ctypes.CDLL(None)
+    libc.mach_host_self.restype = ctypes.c_uint32
+    libc.host_statistics64.argtypes = [ctypes.c_uint32, ctypes.c_int, ctypes.c_void_p, ctypes.POINTER(ctypes.c_uint32)]
+    return libc, libc.mach_host_self()
+
+
+def _free_and_programs() -> tuple[int, int] | None:
+    """(すぐ空けられる量, プログラムが確保した分)。アクティビティモニタの「使用済み」の残りと同じ数え方。
+
+    すぐ空けられるのは、空き・ファイルの控え・捨ててよいと印の付いた分。psutil の available（空き + inactive）は、よく読むファイルの
+    控え（active）を「使用中」と数える。2027-01-01 の実測では、3 GiB 少なく出ていた。"""
+    stat = _VMStatistics()
+    count = ctypes.c_uint32(ctypes.sizeof(stat) // 4)
+    try:
+        libc, port = _mach()
+        if libc.host_statistics64(port, 4, ctypes.byref(stat), ctypes.byref(count)) != 0:            # HOST_VM_INFO64
+            return None
+        page = os.sysconf("SC_PAGE_SIZE")
+    except (OSError, AttributeError, ValueError):
+        return None
+    # free は speculative（先読みしたファイル）を含み、files にも入っているので、1 度だけ数える
+    return (stat.free - stat.speculative + stat.files + stat.purgeable) * page, max(0, stat.programs - stat.purgeable) * page
+
+
 def _agent(name: str) -> tuple[str, str, Path]:
     """(利用者の領域, 登録の名前, 設定ファイル)。"""
     if not _NAME.fullmatch(name):
@@ -266,10 +305,15 @@ class MacPlatform(HostPlatform):
             ram, swap = psutil.virtual_memory(), psutil.swap_memory()
         except (OSError, RuntimeError):
             return None
-        return Memory(ram.total, ram.available, swap.total, swap.free)
+        found, loadable = _free_and_programs(), ram.available
+        if found:
+            # 使っていないアプリの分は、OS が圧縮して空ける。確保した分の 1/4（上限 2 GiB）だけを見込む。2026-12-25 の実測では、RAM 58% の所へ
+            # 15 GB のモデルを載せて 81%（7 GB ほどは OS が空けた）。段（resources/pressure）は今までどおり available で見る。
+            loadable = max(loadable, found[0] + min(found[1] // 4, SQUEEZE_LIMIT))
+        return Memory(ram.total, ram.available, swap.total, swap.free, loadable)
 
     def memory_breakdown(self) -> dict[str, Any] | None:
-        """使っている量を、割合と同じ「総量 − 使える残り」で数える。
+        """使っている量を「総量 − すぐ空けられる量」で数える（アクティビティモニタの「使用済みメモリ」と合う）。
 
         psutil の used は、Mac では圧縮した分などを含まない（active + wired だけ）。割合は使える残りから出すので、
         「74%」の横に「10 / 32 GB」と出ていた（2026-12-26）。キャッシュの内訳は出さない。
@@ -280,7 +324,8 @@ class MacPlatform(HostPlatform):
             ram = psutil.virtual_memory()
         except (OSError, RuntimeError):
             return None
-        used = ram.total - ram.available
+        found = _free_and_programs()
+        used = max(0, ram.total - (found[0] if found else ram.available))
         return {"total": ram.total, "used": used, "percent": round(100 * used / ram.total, 1), "used_by_programs": used,
                 "mapped_files": None, "idle_cache": None, "reserved": 0}
 
