@@ -594,8 +594,13 @@ def feature_lock(feature_id: str) -> Iterator[None]:
         os.close(descriptor)      # 閉じると鍵も外れる
 
 
-def wanted(spec: dict[str, Any]) -> bool:
-    """この機械で有効か（ほかの機械から借りている間も、この機械に入れた方を見る）。登録が無ければ無効。"""
+def wanted(spec: dict[str, Any]) -> bool | None:
+    """この機械で有効か（ほかの機械から借りている間も、この機械に入れた方を見る）。
+
+    True = 有効。False = 登録の状態を読めて、無効と書いてある（または、読めた上で登録が無い）。
+    None = 分からない（登録の状態を読めない）。分からない物を、無効として止めてはいけない。"""
+    if not addon_registry.state_readable():
+        return None
     try:
         return bool(addon_registry.status(str(spec["addon_id"]), local=True)["enabled"])
     except addon_registry.AddonRegistryError:
@@ -608,6 +613,33 @@ def _strong(feature_id: str) -> bool:
     return "\nRestart=always\n" in content and "\nStartLimitIntervalSec=0\n" in content
 
 
+def _running_version(feature_id: str, state: dict[str, Any]) -> str:
+    """動いている実物の版（読めなければ空）。プロセスの作業フォルダ、無ければ OS に登録されている作業フォルダから読む。
+
+    本体の記録には頼らない（起動と記録の間で落ちると、正常なのに食い違って見える）。"""
+    import psutil
+
+    folders: list[str] = []
+    try:
+        if state.get("pid"):
+            folders.append(psutil.Process(int(state["pid"])).cwd())
+    except (psutil.Error, OSError, ValueError):
+        pass
+    folders.append(str(state.get("working_directory") or ""))
+    try:
+        versions = (_feature_root(feature_id) / "versions").resolve()
+    except (OSError, ReleaseBundleError):
+        return ""
+    for folder in folders:
+        try:
+            inside = Path(folder).resolve().relative_to(versions).parts if folder else ()
+        except (OSError, ValueError):
+            continue
+        if inside:
+            return inside[0]
+    return ""
+
+
 def resident(feature_id: str, spec: dict[str, Any]) -> dict[str, Any] | None:
     """止まっては困る常駐として扱う物の今の様子。扱わない物（印が無く、強い形でも登録済みでもない）は None。"""
     state = systemd.query_status(_unit_name(feature_id))
@@ -615,34 +647,32 @@ def resident(feature_id: str, spec: dict[str, Any]) -> dict[str, Any] | None:
     if not (kept(spec) or strong or state.get("enabled")):
         return None
     selected = current(feature_id)
-    started = _started(feature_id)
+    runs = _running_version(feature_id, state) if selected and state["status"] == "RUNNING" else ""
     return {
         "strong": strong, "autostart": bool(state.get("enabled")), "status": state["status"],
         # 止まっている（登録も無い）と言えるのは、読めて、止まっているときだけ
         "running": state["status"] not in ("STOPPED", "UNKNOWN") or state.get("readable") is False,
-        "restarts": int(state.get("restart_count") or 0),
-        # 更新の途中で本体が落ちると、前の版が動いたまま current だけが進む
-        "stale_version": started if selected and started and started != selected[1].name and state["status"] == "RUNNING" else "",
+        # 更新の途中で本体が落ちると、前の版が動いたまま current だけが進む。読めなければ、食い違いとは言わない
+        "stale_version": runs if selected and runs and runs != selected[1].name else "",
+        # 入れただけで、まだ動かして確かめていない版か（無効のまま導入・更新した物。確かめは有効化のとき）
+        "unverified": bool(selected) and _verified(feature_id) != selected[1].name,
     }
 
 
-def _started_path(feature_id: str) -> Path:
-    return _feature_root(feature_id) / "started-version"
+def _verified_path(feature_id: str) -> Path:
+    return _feature_root(feature_id) / "verified-version"
 
 
-def _started(feature_id: str) -> str:
+def _verified(feature_id: str) -> str:
     try:
-        return _started_path(feature_id).read_text(encoding="utf-8").strip()
+        return _verified_path(feature_id).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
 
 
-def _note_started(feature_id: str, version_root: Path | None) -> None:
-    """最後に起動に成功した版を残す（None なら消す）。動いている版と current の食い違いを、後から見つけるため。"""
-    path = _started_path(feature_id)
-    if version_root is None:
-        path.unlink(missing_ok=True)
-        return
+def _note_verified(feature_id: str, version_root: Path) -> None:
+    """動かして、健康を確かめられた版を残す（画面の「まだ確かめていません」の 1 行のためだけ。動きは変えない）。"""
+    path = _verified_path(feature_id)
     partial = path.with_suffix(".part")
     partial.write_text(version_root.name, encoding="utf-8")
     os.replace(partial, path)
@@ -654,14 +684,19 @@ def settle(feature_id: str, spec: dict[str, Any], *, want: bool | None = None) -
     有効: 強い形で動いていれば、ログイン時の起動に登録する（起動した後にだけ。Mac は登録した物と同じ中身を置く）。
           強い形でない物の登録は消す。止まっている物はここでは起こさない（起こすのは ensure_running・install）。
     無効: 登録を先に消し、止める。止められなければ失敗として伝える。
-    want を渡すと、登録（有効・無効）を読まずにその向きへ合わせる（登録の側が失敗しても止めるため）。
+    分からない（登録の状態を読めない）: 止めない・登録も外さない・起こさない。記録に残す（画面は要対応を出す）。
+    want を渡すと、登録（有効・無効）を読まずにその向きへ合わせる（人が無効化・削除を押したときは、読めなくても止める）。
     """
     with feature_lock(feature_id):
         now = resident(feature_id, spec)
         if now is None:
             return
         unit = _unit_name(feature_id)
-        if wanted(spec) if want is None else want:
+        goal = wanted(spec) if want is None else want
+        if goal is None:
+            logger.error("拡張機能の登録の状態を読めないため、常駐には触れません（止めない・ログイン時の起動も変えない）: %s", feature_id)
+            return
+        if goal:
             register = now["strong"] and now["status"] == "RUNNING"
             if now["autostart"] and not now["strong"]:
                 systemd.set_enabled(unit, False)
@@ -676,7 +711,6 @@ def settle(feature_id: str, spec: dict[str, Any], *, want: bool | None = None) -
         after = systemd.query_status(unit)
         if not ok or after["status"] not in ("STOPPED", "UNKNOWN") or after.get("readable") is False:
             raise ReleaseBundleError(f"feature service failed to stop: {error[:200]}")
-        _note_started(feature_id, None)
 
 
 def settle_quietly(feature_id: str, spec: dict[str, Any], *, want: bool | None = None) -> str:
@@ -754,11 +788,29 @@ def ensure_running(feature_id: str, spec: dict[str, Any]) -> None:
             ok, error = systemd.start(unit)
             if not ok:
                 raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
-            _note_started(feature_id, root)
         _wait_health(str(package.health_url))
+        _note_verified(feature_id, root)
+
+
+UNREADABLE = "the Add-on registry state cannot be read, so a service that must keep running is not updated (fix the registry state first)"
 
 
 def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
+    """導入・更新。同じ機能の導入・更新が進んでいる間は、待たずに断る（2 つめが途中のファイルを踏まない）。"""
+    descriptor = os.open(_feature_root(feature_id) / ".install.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise ReleaseBundleError("この機能の導入・更新の途中です。終わってからやり直してください") from None
+        return _install(feature_id, spec)
+    finally:
+        os.close(descriptor)
+
+
+def _install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
+    if kept(spec) and wanted(spec) is None:
+        raise ReleaseBundleError(UNREADABLE)
     root = _feature_root(feature_id)
     versions = _managed_directory(root, "versions")
     downloads = _managed_directory(root, "downloads")
@@ -836,36 +888,44 @@ def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
     # ここからが入れ替え。無効化・有効化・削除・復旧と同時には進めない
     with feature_lock(feature_id):
         old_target = (root / "current").resolve() if (root / "current").is_symlink() else None
+        # 有効かは、起動の直前に、鍵の中で読み直す。止まっては困る常駐が無効なら、どこでも起動しない
+        # （試運転と入れ替えだけ。健康の確かめは、次に有効にするとき）。分からないなら、入れ替えの前に断る。
+        enabled = wanted(spec)
+        if kept(spec) and enabled is None:
+            raise ReleaseBundleError(UNREADABLE)
+        start = not (kept(spec) and enabled is False)
         try:
             _atomic_current(root, destination)
             _write_service(feature_id, destination, package, entrypoint, keep=kept(spec))
-            ok, error = systemd.restart(_unit_name(feature_id))
-            if not ok:
-                raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
-            _note_started(feature_id, destination)
-            _wait_health(str(package.health_url))
+            if start:
+                ok, error = systemd.restart(_unit_name(feature_id))
+                if not ok:
+                    raise ReleaseBundleError(f"feature service failed to start: {error[:200]}")
+                _wait_health(str(package.health_url))
+                _note_verified(feature_id, destination)
             parsed = load_manifest_file(addon_path)
             addon_registry.install(parsed)
-            # 有効かは、ここで読み直す（更新の間に無効化されていれば、確かめのために起こした物を止める）
             settle(feature_id, spec)
         except Exception as exc:
-            systemd.stop(_unit_name(feature_id))
+            if start:
+                systemd.stop(_unit_name(feature_id))
             _atomic_current(root, old_target)
             if old_target is not None:
                 old_package, old_entrypoint, old_addon = _load_package(old_target, feature_id, old_target.name, spec)
-                # 前の版も、同じ強さで起こす
+                # 前の版も、同じ強さで起こす（無効な常駐は、戻すときも起こさない）
                 _write_service(feature_id, old_target, old_package, old_entrypoint, keep=kept(spec))
-                ok, _error = systemd.restart(_unit_name(feature_id))
-                _note_started(feature_id, old_target if ok else None)
-                if not ok and resident(feature_id, spec) is not None:
-                    # 戻した版も起きない。動くと確かめていない物を、ログインのたびに起こさない
-                    systemd.set_enabled(_unit_name(feature_id), False)
-                addon_registry.install(load_manifest_file(old_addon))
-            else:
-                _note_started(feature_id, None)
+                if start:
+                    ok, _error = systemd.restart(_unit_name(feature_id))
+                    if not ok and resident(feature_id, spec) is not None:
+                        # 戻した版も起きない。動くと確かめていない物を、ログインのたびに起こさない
+                        systemd.set_enabled(_unit_name(feature_id), False)
+                with contextlib.suppress(addon_registry.AddonRegistryError):
+                    addon_registry.install(load_manifest_file(old_addon))
             # 有効なら登録し直し、無効（初めての導入を含む）なら止めて登録を消す。ここでの失敗は、元の失敗に添えて伝える
             if left := settle_quietly(feature_id, spec):
                 raise ReleaseBundleError(f"{exc} (and the service could not be settled afterwards: {left})") from exc
+            if isinstance(exc, addon_registry.AddonRegistryError):
+                raise ReleaseBundleError(str(exc)) from exc
             raise
     keep = max(1, int(spec.get("retain_versions", 2)))
     ordered = sorted(
@@ -890,7 +950,8 @@ def uninstall(feature_id: str, spec: dict[str, Any]) -> None:
     with feature_lock(feature_id):
         systemd.stop(_unit_name(feature_id))
         systemd.remove_unit(_unit_name(feature_id))
-        _note_started(feature_id, None)
+        for leftover in ("verified-version", "started-version"):       # started-version は前の作りの記録（今は使わない）
+            (root / leftover).unlink(missing_ok=True)
         try:
             addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
             addon_registry.uninstall(str(spec["addon_id"]), local=True)      # ほかの機械から借りている分は残す

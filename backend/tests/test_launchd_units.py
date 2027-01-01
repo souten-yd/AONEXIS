@@ -82,7 +82,7 @@ def test_a_unit_that_never_gives_up_and_the_usual_one(tmp_path):
 
 
 def test_the_login_copy_is_only_ever_what_was_registered(tmp_path, monkeypatch):
-    """目的: 自動起動に置かれるのが、登録（bootstrap）に成功した後の plist の写しだけであること。
+    """目的: 諦めない形の常駐の自動起動に置かれるのが、登録（bootstrap）に成功した後の plist の写しだけであること。
     launchctl の代わりの命令が登録のときに plist を書き換える Mac（例: 隔離の中で動かす形にする）で、書き換えを通っていない物が
     ログインのときに起きないこと。
     根拠: 2027-01-01 の調べと、別の組の評価。代わりの命令が失敗したとき・plist を作った直後に電源が落ちたとき、
@@ -113,12 +113,13 @@ def test_the_login_copy_is_only_ever_what_was_registered(tmp_path, monkeypatch):
         return plistlib.loads(path.read_bytes())["ProgramArguments"]
 
     def write(version: str) -> None:
-        (units.directory / name).write_text(_unit(["/bin/sleep", version], tmp_path / "log", restart_policy="always"), encoding="utf-8")
+        (units.directory / name).write_text(_unit(["/bin/sleep", version], tmp_path / "log", restart_policy="always", restart_seconds=1,
+                                                  start_limit=False), encoding="utf-8")
         units.command("daemon-reload")
 
     agent = units._agent(name)
     write("300")
-    assert units.command("enable", name)[0] == 0 and not agent.exists(), "登録に成功したことが無い物は、自動起動に置かない"
+    assert units.command("enable", name)[0] == 0 and not agent.exists(), "諦めない形で、登録に成功したことが無い物は、自動起動に置かない"
     assert units.show(name)["UnitFileState"] == "disabled"
     works[0] = False
     assert units.command("start", name)[0] != 0 and not agent.exists(), "登録に失敗した物も置かない"
@@ -151,19 +152,110 @@ def test_the_login_copy_is_only_ever_what_was_registered(tmp_path, monkeypatch):
     assert units.command("disable", "--now", name)[0] == 0 and not agent.exists()
 
 
-def test_a_login_entry_from_before_is_left_as_it_is(tmp_path, monkeypatch):
-    """目的: この決まりより前に置かれた自動起動（登録の写しが無い）を、消しも作り直しもしないこと。根拠: 前の版が置いた常駐の
-    自動起動を、更新しただけで失わないため。対象: Units.refresh・enable。評価: 写しの無い所に自動起動の plist だけを置いて後始末を流す。"""
+def test_an_ordinary_service_starts_at_login_as_it_always_did(tmp_path, monkeypatch):
+    """目的: 印の無いふつうの常駐（アプリ・モデル）の自動起動が、前（v0.481）と同じに効くこと。
+    (1) 起動したことの無い物を「入」にすると、次のログインで起きる（plist が置かれる）。
+    (2) 前の版の本体が起動して、動いたままの物（登録の写しが無い）を「入」にできる。
+    (3)「入」の物を止めて設定を変えると、次のログインは新しい設定で起きる。
+    根拠: 2027-01-01 別の組の評価。「登録に成功した写しだけを置く」を全部の常駐に広げたため、この 3 つが効かなくなっていた。
+    写しだけを置くのは、諦めない形の指示書と、登録のときに実際に書き換えられた物に限る。
+    対象: launchd_units.Units の enable・refresh・start。評価: 書き換えない launchctl の代わりで、置かれた plist の中身を見る。"""
+    loaded: set[str] = set()
+
+    def fake(*args, **_k):
+        if args[0] == "bootstrap":
+            loaded.add(plistlib.loads(Path(args[2]).read_bytes())["Label"])
+        elif args[0] == "bootout":
+            loaded.discard(args[1].split("/")[-1])
+        elif args[0] == "print":
+            return (0, "\tstate = running\n\tpid = 4242\n") if args[1].split("/")[-1] in loaded else (launchd_units.NOT_FOUND, "")
+        return 0, ""
+
+    monkeypatch.setattr(launchd_units, "launchctl", fake)
+    units, name = Units(tmp_path / "units", tmp_path / "agents"), "cdapp-plain.service"
+    units.directory.mkdir()
+    agent = units._agent(name)
+
+    def write(seconds: str) -> None:
+        (units.directory / name).write_text(_unit(["/bin/sleep", seconds], tmp_path / "log"), encoding="utf-8")
+        units.command("daemon-reload")
+
+    def last(path: Path) -> str:
+        return plistlib.loads(path.read_bytes())["ProgramArguments"][-1]
+
+    write("300")
+    assert units.command("enable", name)[0] == 0 and last(agent) == "300", "(1) 起動したことが無くても置く"
+    assert units.show(name)["UnitFileState"] == "enabled"
+    assert units.command("disable", name)[0] == 0 and not agent.exists()
+
+    loaded.add(units.label(name))                   # (2) 前の版の本体が起動して、動いたまま（この版の写しは無い）
+    assert not units._registered(name).exists()
+    assert units.command("enable", name)[0] == 0 and last(agent) == "300"
+
+    assert units.command("stop", name)[0] == 0      # (3) 止めて、設定を変える
+    write("301")
+    assert last(agent) == "301", "次のログインは、新しい設定で起きる"
+    assert units.command("start", name)[0] == 0 and last(agent) == "301"
+    assert not units._registered(name).exists(), "書き換えられていないふつうの常駐は、写しを持たない"
+    assert units.command("disable", "--now", name)[0] == 0 and not agent.exists()
+
+
+def test_an_ordinary_service_that_was_rewritten_keeps_the_rewritten_form(tmp_path, monkeypatch):
+    """目的: ふつうの形の常駐でも、登録のときに実際に書き換えられた物（隔離の中で動かす形）は、その形の写しだけが自動起動に置かれること。
+    指示書が変わっても・後始末が走っても・次の登録が失敗しても、書き換え前の形で置かれないこと。
+    根拠: 同上。隔離の要る物を、隔離なしの形でログイン時に起こさない。対象・評価: 同上（登録に渡された plist を書き換える代わりの命令）。"""
+    loaded: set[str] = set()
+    works = [True]
+
+    def fake(*args, **_k):
+        if args[0] == "bootstrap":
+            if not works[0]:
+                return 5, "Bootstrap failed: 5: Input/output error"
+            data = plistlib.loads(Path(args[2]).read_bytes())
+            Path(args[2]).write_bytes(plistlib.dumps({**data, "ProgramArguments": ["/usr/bin/env", "BOXED=1", *data["ProgramArguments"]]}))
+            loaded.add(data["Label"])
+        elif args[0] == "bootout":
+            loaded.discard(args[1].split("/")[-1])
+        elif args[0] == "print":
+            return (0, "\tstate = running\n\tpid = 4242\n") if args[1].split("/")[-1] in loaded else (launchd_units.NOT_FOUND, "")
+        return 0, ""
+
+    monkeypatch.setattr(launchd_units, "launchctl", fake)
+    units, name = Units(tmp_path / "units", tmp_path / "agents"), "cdapp-boxed.service"
+    units.directory.mkdir()
+    agent = units._agent(name)
+    (units.directory / name).write_text(_unit(["/bin/sleep", "300"], tmp_path / "log"), encoding="utf-8")
+    assert units.command("enable", "--now", name)[0] == 0
+    good = agent.read_bytes()
+    assert plistlib.loads(good)["ProgramArguments"][0] == "/usr/bin/env" and good == units._registered(name).read_bytes()
+    assert units.command("stop", name)[0] == 0
+    (units.directory / name).write_text(_unit(["/bin/sleep", "301"], tmp_path / "log"), encoding="utf-8")
+    units.command("daemon-reload")
+    assert agent.read_bytes() == good, "作り直した（書き換え前の）物を置かない"
+    works[0] = False
+    assert units.command("start", name)[0] != 0
+    units.command("daemon-reload")
+    assert agent.read_bytes() == good
+    works[0] = True
+    assert units.command("start", name)[0] == 0
+    assert plistlib.loads(agent.read_bytes())["ProgramArguments"][:2] == ["/usr/bin/env", "BOXED=1"]
+    assert plistlib.loads(agent.read_bytes())["ProgramArguments"][-1] == "301"
+
+
+def test_a_strong_login_entry_without_a_registered_copy_is_left_as_it_is(tmp_path, monkeypatch):
+    """目的: 諦めない形なのに登録の写しが無い自動起動を、後始末が作り直さないこと（登録を通っていない物を置かない）。消しもしない。
+    対象: Units.refresh・enable。評価: 写しの無い所に自動起動の plist だけを置いて後始末を流す。"""
     monkeypatch.setattr(launchd_units, "launchctl", lambda *a, **k: (launchd_units.NOT_FOUND, ""))
     units, name = Units(tmp_path / "units", tmp_path / "agents"), "cdapp-old.service"
     units.directory.mkdir()
-    (units.directory / name).write_text(_unit(["/bin/sleep", "1"], tmp_path / "log"), encoding="utf-8")
+    (units.directory / name).write_text(_unit(["/bin/sleep", "1"], tmp_path / "log", restart_policy="always", restart_seconds=1, start_limit=False),
+                                        encoding="utf-8")
     units._state(name).mkdir(parents=True)
     units.agents.mkdir()
-    units._agent(name).write_bytes(b"placed by an earlier version")
+    units._agent(name).write_bytes(b"placed before")
     units.command("daemon-reload")
     assert units.command("enable", name)[0] == 0
-    assert units._agent(name).read_bytes() == b"placed by an earlier version" and units.show(name)["UnitFileState"] == "enabled"
+    assert units._agent(name).read_bytes() == b"placed before" and units.show(name)["UnitFileState"] == "enabled"
 
 
 def test_the_guard_gives_up_after_repeated_starts(tmp_path):

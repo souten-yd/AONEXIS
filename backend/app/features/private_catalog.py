@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import logging
@@ -16,6 +17,7 @@ import os
 import subprocess
 import threading
 import time
+from collections.abc import Iterator
 from pathlib import Path
 from typing import IO, Any, Literal
 
@@ -210,6 +212,27 @@ def remember(feature_id: str, spec: dict[str, Any]) -> None:
     partial = path.with_suffix(".part")
     partial.write_text(json.dumps(spec, ensure_ascii=False), encoding="utf-8")
     partial.replace(path)
+
+
+@contextlib.contextmanager
+def remembering(feature_id: str, spec: dict[str, Any]) -> Iterator[None]:
+    """導入・更新の間、目録の写しを先に書いておく（途中で本体が落ちても、起動時の復旧がこの機能を知っている）。
+
+    失敗したら、元の写しへ戻す（初めての導入なら消す）。書くのは、呼んだ側が初めに読んだ目録の中身そのまま。"""
+    path: Path = data_dir() / "features" / feature_id / SAVED
+    before = path.read_bytes() if path.is_file() else None
+    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    remember(feature_id, spec)
+    try:
+        yield
+    except BaseException:
+        if before is None:
+            path.unlink(missing_ok=True)
+        else:
+            partial = path.with_suffix(".part")
+            partial.write_bytes(before)
+            partial.replace(path)
+        raise
 
 
 def release(repo: str) -> bytes:

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7751 テスト（目的の未記入 7 ファイル）
+- backend: 620 ファイル、7762 テスト（目的の未記入 7 ファイル）
 - E2E: 270 spec、797 テスト
 
 ## backend（backend/tests）
@@ -412,6 +412,7 @@
 - `test_effective_etag_and_revision_change_deterministically`
 - `test_disable_pending_remains_effective_until_completion_and_can_be_canceled`
 - `test_incompatible_managed_manifest_remains_visible_but_never_effective`
+- `test_an_unreadable_state_is_not_taken_for_disabled_and_is_never_overwritten` — 目的: 登録の状態（有効・許可・借り先）を読めないとき、読めないと分かること（status は空の状態として無効と答えるので、それだけを信じない）。読めなかった空の状態を元に
 
 ### backend/tests/test_addon_relay_tasks.py
 
@@ -3346,11 +3347,12 @@
 - `test_an_unmarked_service_is_written_and_driven_exactly_as_before` — 導入・更新の失敗からの戻し・止まっている物の復旧・無効化・「拡張機能」の面からの無効化のどれでも、指示書は前と同じ全文で、自動起動にも停止にも触れない。
 - `test_a_kept_service_never_gives_up_and_starts_at_login` — どの終わり方でも 1 秒後に起こし直し、回数で諦めない指示書。自動起動は、有効にして、起動できた後に入れる（Mac は登録した物と同じ中身を置く）。
 - `test_only_a_true_mark_counts`
-- `test_a_first_install_is_not_started_at_login_before_it_is_turned_on` — 初めての導入は、健康を確かめたら止める。有効にするまで、動かさず、ログイン時の起動にも入れない。
-- `test_updating_one_that_is_off_leaves_it_stopped_and_off_the_login_start` — 無効のまま「更新」しても動き出さない。確かめのために起こした物は止め、ログイン時の起動にも入れない。失敗して前の版へ戻したときも同じ。
+- `test_a_first_install_is_never_started_before_it_is_turned_on` — 初めての導入は、起動しない（試運転と入れ替えだけ）。無効のまま、確かめは有効化のとき。画面には「まだ確かめていない」と出る。
+- `test_updating_one_that_is_off_never_starts_it` — 無効のまま「更新」しても、一度も起動しない（確かめのためにも起こさない）。入れ替えだけ行い、ログイン時の起動にも入れない。
+- `test_one_that_is_off_but_was_left_running_is_stopped_by_the_update_not_restarted` — 印が後から付いた物: 無効でも（印の無い間の決まりで）動いたままだった。印のある目録で更新すると、起こし直さずに止める。
 - `test_an_update_of_one_that_is_on_keeps_it_on`
 - `test_a_failed_update_brings_the_previous_version_back_just_as_strong` — 新しい版が健康にならないとき: 止めて、前の版を同じ強さで書いて起こす。有効な物は、ログイン時の起動に入ったまま。
-- `test_a_first_install_that_fails_leaves_nothing_to_start_at_login`
+- `test_a_first_install_that_fails_leaves_nothing_behind`
 - `test_a_previous_version_that_does_not_start_is_not_left_for_login` — 戻した前の版が起動できなかったら、自動起動に置かない（動くと確かめていない物を、ログインのたびに起こさない）。
 - `test_a_login_start_that_cannot_be_registered_is_not_passed_over` — 自動起動を登録できなかったら、黙って通さず失敗にする（有効化でも、復旧でも）。
 - `test_a_roll_back_that_cannot_register_says_so` — 前の版へ戻した後、ログイン時の起動に入れ直せなかったら、更新の失敗の理由に添えて伝える（黙って捨てない）。
@@ -3369,8 +3371,15 @@
 - `test_boot_stops_one_that_is_off_but_still_running_or_registered` — 無効化の途中で本体が落ちると、無効なのに動いたまま・ログイン時の起動に入ったままが残る。復旧で止めて外す。
 - `test_boot_registers_one_that_is_on_but_missing_from_the_login_start` — 有効で印付きなのに、ログイン時の起動に無い（登録の前に落ちた等）→ 復旧で入れ直す。動いている物は起こし直さない。
 - `test_a_version_that_differs_from_the_running_one_is_flagged_not_swapped` — 更新の途中で落ちると、前の版が動いたまま current だけが進む。復旧は要対応と出すだけで、勝手に入れ替えない。
+- `test_the_running_version_comes_from_the_real_thing_not_from_a_record` — 起動の成功と記録の間で落ちても、正常な物に要対応を出し続けない（記録を持たない）。実物から読めなければ、食い違いとは言わない。
 - `test_one_that_is_off_but_running_is_shown_as_needing_attention` — 「切なのに動いている」は、壊れていないことにしない。error を空にするのは、止まっていて登録も無いときだけ。
-- `test_one_that_keeps_failing_to_start_is_shown_and_can_be_turned_off` — 起動に失敗し続ける物: 「起動を繰り返している」と出し、無効化で止められる。
+- `test_one_that_keeps_failing_to_start_is_shown_and_can_be_turned_off` — 起動に失敗し続ける物（登録はあり、応答が無い）: 「起動を繰り返している」と出し、無効化で止められる。
+- `test_one_that_is_on_but_stopped_is_called_stopped_not_restarting` — 有効なのに止まっている物を「起動を繰り返している」と言わない（D）。別の要対応「止まっています」で、起動して復旧できる。
+- `test_an_unreadable_registry_never_stops_a_running_one` — 拡張機能の登録の状態を読めない（一時的な失敗・壊れたファイル）だけで、動いている有効な常駐を止めない・自動起動からも外さない。
+- `test_a_person_can_still_stop_it_when_the_registry_is_unreadable` — 人が無効化を押したときは、登録の状態を読めなくても止める（失敗は伝える）。
+- `test_nothing_is_updated_or_turned_on_while_the_registry_is_unreadable` — 分からないなら、入れ替えの前に更新を断る。有効化も断る（起こさない）。
+- `test_the_catalog_copy_is_written_before_the_swap_and_put_back_on_failure` — 目録の写しは、入れ替えの前に書く（初めての導入の途中で本体が落ちても、起動時の復旧がこの機能を知っている）。
+- `test_a_second_update_of_the_same_feature_is_refused_at_once` — 同じ機能の導入・更新を 2 つ同時に頼むと、2 つめは最初に「途中です」と断る（待たない・途中のファイルを踏まない）。無効化は断られない。
 - `test_turning_on_that_fails_goes_back_to_off` — 有効化に失敗したら、元が無効なら止めて、ログイン時の起動からも外す（起動を繰り返す物を残さない）。
 - `test_a_repair_that_fails_leaves_one_that_was_on_alone` — 元が有効な物の「修復」が失敗しても、止めない（人が止めていない物を、勝手に止めない）。
 - `test_turning_off_is_not_reported_done_while_it_still_runs` — 止めるのに失敗 → 目録の印が外れる → もう一度無効化。動いたままなのに、成功と返さない。
@@ -4515,8 +4524,10 @@
 - `test_unknown_specifiers_are_refused`
 - `test_restart_policies`
 - `test_a_unit_that_never_gives_up_and_the_usual_one` — 目的: 諦めない指示書（StartLimitIntervalSec=0）だけを、どの終わり方でも指示書の間隔で起こし直し、回数を数えない形にすること。
-- `test_the_login_copy_is_only_ever_what_was_registered` — 目的: 自動起動に置かれるのが、登録（bootstrap）に成功した後の plist の写しだけであること。
-- `test_a_login_entry_from_before_is_left_as_it_is` — 目的: この決まりより前に置かれた自動起動（登録の写しが無い）を、消しも作り直しもしないこと。根拠: 前の版が置いた常駐の
+- `test_the_login_copy_is_only_ever_what_was_registered` — 目的: 諦めない形の常駐の自動起動に置かれるのが、登録（bootstrap）に成功した後の plist の写しだけであること。
+- `test_an_ordinary_service_starts_at_login_as_it_always_did` — 目的: 印の無いふつうの常駐（アプリ・モデル）の自動起動が、前（v0.481）と同じに効くこと。
+- `test_an_ordinary_service_that_was_rewritten_keeps_the_rewritten_form` — 目的: ふつうの形の常駐でも、登録のときに実際に書き換えられた物（隔離の中で動かす形）は、その形の写しだけが自動起動に置かれること。
+- `test_a_strong_login_entry_without_a_registered_copy_is_left_as_it_is` — 目的: 諦めない形なのに登録の写しが無い自動起動を、後始末が作り直さないこと（登録を通っていない物を置かない）。消しもしない。
 - `test_the_guard_gives_up_after_repeated_starts` — 2 回まで動かし、3 回目は本体を動かさずに正常終了して印を残す（launchd はそこで起動し直さなくなる）。
 - `test_a_missing_folder_is_counted_and_given_up` — 目的: 作業フォルダが無い常駐も、決めた回数で諦める。根拠: 2026-12-26 PC から写した登録（作業フォルダが Mac に無い）が、
 - `test_an_unreadable_state_is_not_taken_for_stopped` — 目的: launchctl が答えないとき、止まったとみなさないこと（もう 1 つ起動しない・「止めました」と言わない）。登録が無い・1 度も起動していない物は止まっている。
@@ -11556,7 +11567,7 @@
 
 ### frontend/e2e/feature-resident.spec.ts
 
-目的: 目的: 止まっては困る常駐（非公開の目録の印 keep_running）を持つ拡張機能の「無効化」が、1 回押しただけでは止めず、 確かめの窓（「無効にすると、この常駐も止まります」）を出すこと。「機能」の面・「拡張機能」の面・Add-on 自身の画面の どこから押しても同じ窓が出ること。印の無い物は、今までどおりすぐ無効になること。 「切なのに動いている」「起動を繰り返している」が、畳まない所に要対応として出て、その場から止められること。 根拠: 2027-01-01 別の組と使う側の開発者の評価。無効化 1 回で常駐まで止まる・起動に失敗し続ける物を画面から止められない （「無効化」が利用中のときだけ出ていた）・無効なのに動いたままの物が黙って残る、の 3 点。 評価: API は模擬する（本物の常駐は動かさない）。窓の言葉・取り消しでは何も送らないこと・確かめた後にだけ送ることを見る。 320px と 1280px、明・暗の写しを残し、横にはみ出さないことも見る。
+目的: 目的: 止まっては困る常駐（非公開の目録の印 keep_running）を持つ拡張機能の「無効化」が、1 回押しただけでは止めず、 確かめの窓（「無効にすると、この常駐も止まります」）を出すこと。「機能」の面・「拡張機能」の面・Add-on 自身の画面の どこから押しても同じ窓が出ること。印の無い物は、今までどおりすぐ無効になること。 「切なのに動いている」「起動を繰り返している」が、畳まない所に要対応として出て、その場から止められること。 「止まっている」は「起動を繰り返している」と言わず「起動して復旧」と「無効化」が出ること、「ログイン時の起動に無い」にも 「起動して復旧」が出ること（案内の文と、出ているボタンが一致する）。登録の状態を読めないときは「有効か無効かを読めません」、 無効のまま入れた版は「まだ動かして確かめていません」と出ること。 根拠: 2027-01-01 別の組と使う側の開発者の評価。無効化 1 回で常駐まで止まる・起動に失敗し続ける物を画面から止められない （「無効化」が利用中のときだけ出ていた）・無効なのに動いたままの物が黙って残る、の 3 点。 評価: API は模擬する（本物の常駐は動かさない）。窓の言葉・取り消しでは何も送らないこと・確かめた後にだけ送ることを見る。 320px と 1280px、明・暗の写しを残し、横にはみ出さないことも見る。
 
 - turning off a resident asks first, a plain one does not (${width}px)
 - a resident that runs while off, or keeps restarting, is flagged and can be stopped (${width}px)
@@ -13010,8 +13021,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 890・試験 8548・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 453 件
+- 試験ファイル 890・試験 8559・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 456 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13070,6 +13081,7 @@
   - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_addon_lending.py`: `lending._own_assets。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。`（ファイルが無い）
+  - `backend/tests/test_addon_registry.py`: `addons/registry.py の _load_state・state_readable・_write_state。`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/proxy.py・screen.py・at.py・desk.py。根拠: 利用者「推論 PC にログイン操作をさせることなく」。`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/screen.py の _body・desk.py の _held。根拠: docs/one-desk.md「1 回の本文は 8 MiB」と Add-on の画面の 16 MiB。`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/screen.py・desk.py の need_lent・at._trouble。根拠: docs/one-desk.md「手元で使えるのは管理者だけ」。`（ファイルが無い）
@@ -13152,6 +13164,8 @@
   - `backend/tests/test_launchd_units.py`: `llama.cpp の引数と配布物の選び方。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `systemd.build_unit_content・launchd_units.parse・plist。評価: plist の全部の項目を、変える前の値と比べる。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `launchd_units.Units の start・enable・refresh。評価: 登録に渡されたファイルを書き換える代わりの命令を置き、 成功・失敗・作った直後の中断・登録の前の「入」のそれぞれで、自動起動の写しを見る。`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `launchd_units.Units の enable・refresh・start。評価: 書き換えない launchctl の代わりで、置かれた plist の中身を見る。`（ファイルが無い）
+  - `backend/tests/test_launchd_units.py`: `Units.refresh・enable。評価: 写しの無い所に自動起動の plist だけを置いて後始末を流す。`（ファイルが無い）
   - `backend/tests/test_launchd_units.py`: `launchd_units.Units・systemd.query_status・container_runtime.process_running。評価: launchctl の答えだけを差し替える。`（ファイルが無い）
   - `backend/tests/test_lent_teams.py`: `team_copy.hide。根拠: 2026-12-28 の独立した評価で、home と data の外の道が素通りしていた。`（ファイルが無い）
   - `backend/tests/test_lent_work.py`: `file:backend/app/work/lent.py file:backend/app/work/lent_router.py file:backend/app/addons/lending.py`（ファイルが無い）
@@ -13475,7 +13489,7 @@
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
-| `apps` | 9 | 7 |
+| `apps` | 9 | 6 |
 | `assistant` | 7 | 68 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |

@@ -9,9 +9,11 @@
   「異常終了のときだけ起動し直す」設定の launchd はそこで止まる。sh は最後に exec で本体へ替わるので、pid は本体のもの。
 - 諦めない指示書（StartLimitIntervalSec=0）は数えず、起動し直す間隔も指示書の RestartSec にする（ほかは launchd の既定の 10 秒のまま）。
 - launchctl の代わりの命令（CONTROL_DECK_LAUNCHCTL）は、登録（bootstrap）に渡された plist を書き換えてよい（例: 隔離の中で動かす形にする）。
-  自動起動に置くのは、登録に成功した後のその plist の写し（state/<名前>/registered.plist）だけ。指示書から作っただけの物は置かない
+  書き換えられた物と、諦めない形（StartLimitIntervalSec=0）の物は、登録に成功した後のその plist の写し
+  （state/<名前>/registered.plist）だけを自動起動に置く。指示書から作っただけの物は置かない
   （登録に失敗した・作った直後に電源が落ちたとき、書き換えを通っていない形でログイン時に起きてしまう）。
-  一度も登録に成功していない物の自動起動を入にすると、印だけを残し、最初に登録できたときに置く。
+  諦めない形で、まだ登録に成功していない物の自動起動を入にすると、印だけを残し、最初に登録できたときに置く。
+  ほかのふつうの常駐（アプリ・モデル）の自動起動は、指示書から作る（起動したことが無くても入にでき、設定を変えれば次のログインに効く）。
 """
 from __future__ import annotations
 
@@ -244,17 +246,30 @@ class Units:
             if not ok:
                 return ok, reason
         source = self._write(name)
+        asked = source.read_bytes()
         code, out = launchctl("bootstrap", self.domain, str(source))
         if code != 0:                   # 登録できなかった物は、自動起動へ置かない（前に登録できた写しは、そのまま残す）
             return False, f"起動できません: {out}"
         try:
-            # 代わりの命令（CONTROL_DECK_LAUNCHCTL）は、登録のときに plist を書き換えることがある。登録できた後の中身を残す
-            self._put(source.read_bytes(), self._registered(name))
+            # 代わりの命令（CONTROL_DECK_LAUNCHCTL）は、登録のときに plist を書き換えることがある。書き換えられた物と、
+            # 諦めない形の物は、登録できた後の中身を残す。ほかは指示書から作れば同じ物なので、写しは持たない。
+            loaded = source.read_bytes()
+            if loaded != asked or self._guarded(name):
+                self._put(loaded, self._registered(name))
+            else:
+                self._registered(name).unlink(missing_ok=True)
             if self._agent(name).is_file() or self._wish(name).is_file():
                 self.enable(name, True)
         except OSError as exc:
             return False, f"起動しましたが、ログイン時の起動の写しを置けません: {exc}"
         return True, ""
+
+    def _guarded(self, name: str) -> bool:
+        """諦めない形（StartLimitIntervalSec=0）の指示書か。この形の物は、登録に成功した写しだけを自動起動に置く。"""
+        try:
+            return parse((self.directory / name).read_text(encoding="utf-8"))["interval"] == 0
+        except (OSError, ValueError):
+            return False
 
     def _registered(self, name: str) -> Path:
         """登録に成功した plist の写し。自動起動に置くのは、これだけ。"""
@@ -300,29 +315,32 @@ class Units:
             return True, ""
         registered = self._registered(name)
         if registered.is_file():
+            # 登録のときに書き換えられた物・諦めない形の物: 登録に成功した写しだけを置く（作り直すと、書き換えを通っていない形で起きる）
             self._put(registered.read_bytes(), agent)
-            self._wish(name).unlink(missing_ok=True)
-        elif not agent.is_file():
-            # 登録に成功したことが無い物は、置かない（作っただけの plist は、登録のときの書き換えを通っていない）。
-            # 前からある自動起動（この決まりより前に置いた物）には触れない。
+        elif self._guarded(name):
+            # 諦めない形なのに、登録に成功した写しがまだ無い: 書き換えられる物かが分からない。印だけ残し、最初に登録できたときに置く
             self._state(name).mkdir(parents=True, exist_ok=True)
             self._wish(name).touch()
+            return True, ""
+        else:
+            # ふつうの常駐: 指示書から作る（起動したことが無くても、止めて設定を変えた後でも、次のログインはこの形）
+            self._put(self._write(name).read_bytes(), agent)
+        self._wish(name).unlink(missing_ok=True)
         return True, ""
 
     def refresh(self) -> None:
         """指示書が変わった・消えたあとの後始末（daemon-reload）。動いているものには触れない。
 
-        自動起動の plist は、ここでは作り直さない（指示書から作っただけの物は、登録を通っていない）。
-        登録に成功した写しがあれば、それにそろえるだけ。中身が変わるのは、次に登録に成功したとき。"""
+        自動起動が入の物は、置いてある plist をそろえ直す: 登録に成功した写しがあればそれ、ふつうの常駐は指示書から作り直す。
+        諦めない形で写しの無い物は、作り直さない（登録を通っていない物を置かない）。"""
         for state in (self.directory / "state").glob("*"):
             name = f"{state.name}.service"
             if not (self.directory / name).is_file():
                 if self._look(name) == (True, None):
                     self._agent(name).unlink(missing_ok=True)
                     shutil.rmtree(state, ignore_errors=True)
-            elif self._agent(name).is_file() and self._registered(name).is_file():
-                if self._agent(name).read_bytes() != self._registered(name).read_bytes():
-                    self._put(self._registered(name).read_bytes(), self._agent(name))
+            elif self._agent(name).is_file() and (self._registered(name).is_file() or not self._guarded(name)):
+                self.enable(name, True)
 
     def forget_failure(self, name: str) -> None:
         for item in ("starts", "failed"):
@@ -409,8 +427,15 @@ class Units:
             values.update(ActiveState="unknown", SubState="unknown")
         elif values["ActiveState"] != "active" and (self._state(name) / "failed").is_file():
             values.update(ActiveState="failed", SubState="failed")
-        return {**values, "LoadState": "loaded" if out is not None or (self.directory / name).is_file() else "not-found",
+        return {**values, "WorkingDirectory": self._loaded_folder(out or ""),
+                "LoadState": "loaded" if out is not None or (self.directory / name).is_file() else "not-found",
                 "UnitFileState": "enabled" if self._agent(name).is_file() else "disabled"}
+
+    @staticmethod
+    def _loaded_folder(out: str) -> str:
+        """いま登録されている物の作業フォルダ（分からなければ空）。launchd の答えから読む。"""
+        found = re.search(r"^\tworking directory = (.+)$", out, re.MULTILINE)
+        return found.group(1).strip() if found else ""
 
     def names(self) -> list[str]:
         """動いている・自動起動が入・諦めたままの常駐（systemctl list-units に当たる。止めてあるだけの物は出ない）。"""

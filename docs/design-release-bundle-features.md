@@ -77,15 +77,23 @@ endpoint answers 404. This repository is public, so it never names one.
   state, and every operation (install, update, roll back, enable, disable,
   remove, restore at boot) calls it last under a per-feature lock that holds
   across threads and processes: enabled on this machine means running strong
-  and registered for login; disabled means stopped and not registered. So a
-  first install, or an update of a disabled one, is started only to check its
-  health and stopped again; disabling or removing it from the extension list or
+  and registered for login; disabled means stopped and not registered. While
+  it is disabled it is never started: a first install, an update or a roll back
+  runs the smoke test and swaps the version only, and the health check happens
+  the next time it is enabled (the card says that this version has not been run
+  yet). "Disabled" is only said when the Add-on registry state could be read
+  and says so (or has no entry); if the state cannot be read, the service is
+  neither stopped, unregistered nor started, updates and enabling are refused,
+  and the card asks for attention, while a person pressing Disable still stops
+  it; disabling or removing it from the extension list or
   from the Add-on's own page stops it too (an Add-on borrowed from another
   machine never stops this machine's service); a disable during an update waits
   and is not undone; and the restore at boot stops one that is disabled but
   still running or registered, registers one that is enabled but missing from
   the login start, and only flags a running version that differs from the
-  selected one.
+  selected one (read from the running process or the unit the OS has loaded,
+  never from a record kept by the Host). A second install or update of the same
+  feature is refused at once while one is in progress.
   **Before rolling the Host back to a version that does not know the mark,
   disable every marked Add-on** (the older Host neither stops it on disable nor
   removes its login start). **Disable it as well before moving the data

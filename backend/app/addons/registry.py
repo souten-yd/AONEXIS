@@ -101,22 +101,43 @@ def _state_path() -> Path:
     return _root() / STATE_NAME
 
 
-def _read_state() -> dict[str, dict[str, Any]]:
+def _load_state() -> tuple[bool, dict[str, dict[str, Any]]]:
+    """登録の状態と、それを読めたか。ファイルがまだ無いのは「読めた・何も登録が無い」。
+
+    読めない（一時的な OSError・壊れている・安全でない持ち主や権限）ときは (False, {})。"""
     path = _state_path()
     try:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_size > MAX_MANIFEST_BYTES:
-            return {}
+            return False, {}
         value = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(value, dict):
-            return {}
-        return {key: item for key, item in value.items() if isinstance(key, str) and isinstance(item, dict)}
-    except (FileNotFoundError, OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {}
+            return False, {}
+        return True, {key: item for key, item in value.items() if isinstance(key, str) and isinstance(item, dict)}
+    except FileNotFoundError:
+        return True, {}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return False, {}
+
+
+def _read_state() -> dict[str, dict[str, Any]]:
+    return _load_state()[1]
 
 
 def _write_state(value: dict[str, dict[str, Any]]) -> None:
+    # 読めなかった時の空の状態を元に書くと、ほかの Add-on の登録（有効・許可・借り先）をまとめて消してしまう
+    if not _load_state()[0]:
+        raise AddonRegistryError("拡張機能の登録の状態を読めないため、書き換えません（ほかの拡張機能の登録を消さないため）。"
+                                 f"{STATE_NAME} を直すか、退避してからやり直してください")
     _atomic_json(_state_path(), value)
+
+
+def state_readable() -> bool:
+    """登録の状態を読めるか（ファイルがまだ無いのは、読めた・何も登録が無い）。
+
+    読めないとき、status などは空の状態として「無効」と答える。その答えで動いている物を止めてはいけない所は、先にこれを見る。"""
+    with _LOCK:
+        return _load_state()[0]
 
 
 # manifest の読み込み結果。health の poll が数秒おきに全 Add-on を読み直すため、

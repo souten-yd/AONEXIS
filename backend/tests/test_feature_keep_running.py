@@ -16,6 +16,7 @@
 from __future__ import annotations
 
 import fcntl
+import json
 import os
 import subprocess
 import threading
@@ -78,7 +79,7 @@ def linux_host(monkeypatch):
 def service(monkeypatch, tmp_path):
     """常駐の操作と Add-on の登録の代わり。書いた指示書・呼ばれた順・動いているか・自動起動の入切・有効かを覚える。offer(版) で次に配る束を決める。"""
     seen = SimpleNamespace(units=[], calls=[], running=False, autostart=False, healthy=True, installed=False, enabled=False, machine="",
-                           stops=True, registers=True)
+                           stops=True, registers=True, readable=True, pid=None, folder="")
     addons = release_bundle.addon_registry
 
     def write(name, body):
@@ -108,10 +109,13 @@ def service(monkeypatch, tmp_path):
     def addon_status(_id, **_):
         if not seen.installed:
             raise addons.AddonRegistryError("not installed")
-        return {"enabled": seen.enabled, "granted_capabilities": ["theme.read"]}
+        # 本物と同じ: 登録の状態を読めないと、空の状態として「無効」と答える（これを信じて止めてはいけない）
+        return {"enabled": seen.enabled and seen.readable, "granted_capabilities": ["theme.read"]}
 
     def addon_enable(_id, enabled, *_a, **_k):
         addon_status(_id)
+        if not seen.readable:
+            raise addons.AddonRegistryError("the registry state cannot be read")
         seen.enabled = enabled
 
     def addon_remove(_id, **_):
@@ -123,12 +127,21 @@ def service(monkeypatch, tmp_path):
         for name, value in (("write_unit", write), ("start", run("start", True)), ("restart", run("restart", True)), ("stop", run("stop", False)),
                             ("set_enabled", set_enabled), ("read_unit", lambda _name: seen.units[-1] if seen.units else ""),
                             ("remove_unit", lambda _name: (seen.calls.append("remove"), setattr(seen, "autostart", False))),
-                            ("query_status", lambda _name: {"status": "RUNNING" if seen.running else "STOPPED", "enabled": seen.autostart})):
+                            ("query_status", lambda _name: {"status": "RUNNING" if seen.running else "STOPPED", "enabled": seen.autostart,
+                                                            "pid": seen.pid, "working_directory": seen.folder})):
             monkeypatch.setattr(release_bundle.systemd, name, value)
         monkeypatch.setattr(release_bundle, "_wait_health", health)
         for name, value in (("status", addon_status), ("set_enabled", addon_enable), ("uninstall", addon_remove),
-                            ("install", lambda _parsed: setattr(seen, "installed", True)), ("machine_of", lambda _id: seen.machine)):
+                            ("state_readable", lambda: seen.readable),
+                            ("install", lambda parsed: seen.register(parsed)), ("machine_of", lambda _id: seen.machine)):
             monkeypatch.setattr(addons, name, value)
+
+    def register(_parsed) -> None:
+        if not seen.readable:
+            raise addons.AddonRegistryError("the registry state cannot be read")
+        seen.installed = True
+
+    seen.register = register
 
     def put(definition: dict, version: str = "1.0.0", *, on: bool = True) -> None:
         """導入し、（on なら）有効にして、呼ばれた順の記録を空にする。"""
@@ -207,28 +220,53 @@ def test_only_a_true_mark_counts(mark):
 
 # ── 1. ログイン時の起動へは、有効なときだけ ─────────────────────────────
 
-def test_a_first_install_is_not_started_at_login_before_it_is_turned_on(service, kept):
-    """初めての導入は、健康を確かめたら止める。有効にするまで、動かさず、ログイン時の起動にも入れない。"""
+def test_a_first_install_is_never_started_before_it_is_turned_on(service, kept):
+    """初めての導入は、起動しない（試運転と入れ替えだけ）。無効のまま、確かめは有効化のとき。画面には「まだ確かめていない」と出る。"""
     service.offer("1.0.0")
     release_bundle.install("fake-addon", kept)
-    assert service.calls == ["write", "restart", "stop"] and not service.running and not service.autostart
+    assert "restart" not in service.calls and "start" not in service.calls and "enable" not in service.calls
+    assert not service.running and not service.autostart
+    shown = registry.status("fake-addon")
+    assert (shown["enabled"], shown["error"], shown["service"]["alert"], shown["service"]["unverified"]) == (False, "", "", True)
+    registry.enable("fake-addon")
+    assert service.running and registry.status("fake-addon")["service"]["unverified"] is False
 
 
-def test_updating_one_that_is_off_leaves_it_stopped_and_off_the_login_start(service, kept, tmp_path):
-    """無効のまま「更新」しても動き出さない。確かめのために起こした物は止め、ログイン時の起動にも入れない。失敗して前の版へ戻したときも同じ。"""
-    service.put(kept, on=False)
+def test_updating_one_that_is_off_never_starts_it(service, kept, tmp_path, monkeypatch):
+    """無効のまま「更新」しても、一度も起動しない（確かめのためにも起こさない）。入れ替えだけ行い、ログイン時の起動にも入れない。
+    失敗して前の版へ戻すときも、起こさない。"""
+    service.put(kept)
+    registry.disable("fake-addon")
+    assert registry.status("fake-addon")["service"]["unverified"] is False, "動かして確かめた版を止めただけ"
+    del service.calls[:]
     service.offer("2.0.0")
     release_bundle.install("fake-addon", kept)
-    assert service.calls == ["write", "restart", "stop"] and not service.running and not service.autostart
+    assert service.calls == ["write", "stop"] and not service.running and not service.autostart
     root = tmp_path / "data" / "features" / "fake-addon"
     assert (root / "current").resolve() == (root / "versions" / "2.0.0").resolve(), "版は新しくなる"
+    assert registry.status("fake-addon")["service"]["unverified"] is True, "この版は、まだ動かして確かめていない"
     service.offer("3.0.0")
-    service.healthy = False
+
+    def refuse(_parsed):
+        raise release_bundle.addon_registry.AddonRegistryError("manifest is not acceptable")
+
+    monkeypatch.setattr(release_bundle.addon_registry, "install", lambda parsed: refuse(parsed) if parsed.manifest.version == "3.0.0" else None)
     del service.calls[:]
-    with pytest.raises(release_bundle.ReleaseBundleError, match="healthy"):
+    with pytest.raises(release_bundle.ReleaseBundleError, match="not acceptable"):
         release_bundle.install("fake-addon", kept)
-    assert service.calls[-2:] == ["restart", "stop"] and "enable" not in service.calls
-    assert not service.running and not service.autostart, "戻した前の版も、止めた状態へ戻す"
+    assert "restart" not in service.calls and "start" not in service.calls and "enable" not in service.calls
+    assert not service.running and not service.autostart and (root / "current").resolve() == (root / "versions" / "2.0.0").resolve()
+
+
+def test_one_that_is_off_but_was_left_running_is_stopped_by_the_update_not_restarted(service, listed, tmp_path):
+    """印が後から付いた物: 無効でも（印の無い間の決まりで）動いたままだった。印のある目録で更新すると、起こし直さずに止める。"""
+    service.put(listed)
+    service.enabled = False
+    assert service.running
+    listed["keep_running"] = True
+    service.offer("2.0.0")
+    release_bundle.install("fake-addon", listed)
+    assert service.calls == ["write", "stop"] and not service.running and service.units[-1] == _text(KEPT, tmp_path, "2.0.0")
 
 
 def test_an_update_of_one_that_is_on_keeps_it_on(service, kept, tmp_path):
@@ -253,12 +291,17 @@ def test_a_failed_update_brings_the_previous_version_back_just_as_strong(service
     assert (root / "current").resolve() == (root / "versions" / "1.0.0").resolve()
 
 
-def test_a_first_install_that_fails_leaves_nothing_to_start_at_login(service, kept):
+def test_a_first_install_that_fails_leaves_nothing_behind(service, kept, monkeypatch, tmp_path):
     service.offer("1.0.0")
-    service.healthy = False
+
+    def refuse(_parsed):
+        raise release_bundle.addon_registry.AddonRegistryError("manifest is not acceptable")
+
+    monkeypatch.setattr(release_bundle.addon_registry, "install", refuse)
     with pytest.raises(release_bundle.ReleaseBundleError):
         release_bundle.install("fake-addon", kept)
-    assert "enable" not in service.calls and not service.running and not service.autostart
+    assert not {"start", "restart", "enable"} & set(service.calls) and not service.running and not service.autostart
+    assert not (tmp_path / "data" / "features" / "fake-addon" / "current").exists()
 
 
 def test_a_previous_version_that_does_not_start_is_not_left_for_login(service, kept, monkeypatch):
@@ -304,7 +347,8 @@ def test_turning_it_off_stops_it_and_it_is_not_called_broken(service, kept):
     state = registry.disable("fake-addon")
     assert service.calls == ["disable", "stop"] and not service.running and not service.autostart
     assert (state["enabled"], state["error"], state["keep_running"]) == (False, "", True)
-    assert state["service"] == {"running": False, "autostart": False, "alert": "", "running_version": "", "selected_version": "1.0.0"}
+    assert state["service"] == {"running": False, "autostart": False, "alert": "", "running_version": "", "selected_version": "1.0.0",
+                                "unverified": False}
     del service.calls[:]
     registry.restore_feature_services()
     assert "start" not in service.calls and not service.running, "無効にした物を、起動時の復旧が起こさない"
@@ -478,18 +522,39 @@ def test_boot_registers_one_that_is_on_but_missing_from_the_login_start(service,
 
 
 def test_a_version_that_differs_from_the_running_one_is_flagged_not_swapped(service, kept, tmp_path, caplog):
-    """更新の途中で落ちると、前の版が動いたまま current だけが進む。復旧は要対応と出すだけで、勝手に入れ替えない。"""
+    """更新の途中で落ちると、前の版が動いたまま current だけが進む。復旧は要対応と出すだけで、勝手に入れ替えない。
+
+    版は、動いている実物（OS に登録されている作業フォルダ・プロセスの作業フォルダ）から読む。"""
     service.put(kept)
-    root = tmp_path / "data" / "features" / "fake-addon"
-    assert (root / "started-version").read_text(encoding="utf-8") == "1.0.0"
-    (root / "started-version").write_text("0.9.0", encoding="utf-8")      # 動いているのは前の版
+    versions = tmp_path / "data" / "features" / "fake-addon" / "versions"
+    service.folder = str(versions / "0.9.0")      # 動いているのは前の版
     registry.restore_feature_services()
     assert service.calls == [] and "0.9.0" in caplog.text
     shown = registry.status("fake-addon")["service"]
     assert (shown["alert"], shown["running_version"], shown["selected_version"]) == ("version_mismatch", "0.9.0", "1.0.0")
     registry.disable("fake-addon")
     registry.enable("fake-addon")      # 止めて起こし直すと、選ばれている版で動く
+    service.folder = str(versions / "1.0.0")
     assert registry.status("fake-addon")["service"]["alert"] == ""
+
+
+def test_the_running_version_comes_from_the_real_thing_not_from_a_record(service, kept, tmp_path):
+    """起動の成功と記録の間で落ちても、正常な物に要対応を出し続けない（記録を持たない）。実物から読めなければ、食い違いとは言わない。"""
+    service.put(kept)
+    root = tmp_path / "data" / "features" / "fake-addon"
+    (root / "started-version").write_text("0.9.0", encoding="utf-8")      # 前の作りの、古いままの記録
+    service.folder = str(root / "versions" / "1.0.0")
+    assert registry.status("fake-addon")["service"]["alert"] == ""
+    service.folder = ""                # 読めない
+    assert registry.status("fake-addon")["service"]["alert"] == ""
+    service.pid, service.folder = os.getpid(), ""      # プロセスの作業フォルダからも読む
+    here = Path.cwd()
+    try:
+        (root / "versions" / "0.8.0").mkdir()
+        os.chdir(root / "versions" / "0.8.0")
+        assert registry.status("fake-addon")["service"]["running_version"] == "0.8.0"
+    finally:
+        os.chdir(here)
 
 
 # ── 5. 黙って動いたまま・止まったままにしない ─────────────────────────────
@@ -505,19 +570,140 @@ def test_one_that_is_off_but_running_is_shown_as_needing_attention(service, kept
     assert shown["service"]["alert"] == "running_while_disabled" and shown["error"], "登録が残っている間は、壊れていないとは言わない"
 
 
-def test_one_that_keeps_failing_to_start_is_shown_and_can_be_turned_off(service, kept):
-    """起動に失敗し続ける物: 「起動を繰り返している」と出し、無効化で止められる。"""
+def test_one_that_keeps_failing_to_start_is_shown_and_can_be_turned_off(service, kept, monkeypatch):
+    """起動に失敗し続ける物（登録はあり、応答が無い）: 「起動を繰り返している」と出し、無効化で止められる。"""
     service.put(kept)
-    service.healthy = False
-    monkeypatch_health = release_bundle.health
-    release_bundle.health = lambda *_a: (False, "service does not answer")
-    try:
-        shown = registry.status("fake-addon")
-        assert shown["enabled"] is False and shown["requested_enabled"] is True and shown["service"]["alert"] == "restarting"
-        registry.disable("fake-addon")
-    finally:
-        release_bundle.health = monkeypatch_health
+    monkeypatch.setattr(release_bundle, "health", lambda *_a: (False, "service does not answer"))
+    shown = registry.status("fake-addon")
+    assert shown["enabled"] is False and shown["requested_enabled"] is True and shown["service"]["alert"] == "restarting"
+    registry.disable("fake-addon")
     assert not service.running and not service.autostart and registry.status("fake-addon")["service"]["alert"] == ""
+
+
+def test_one_that_is_on_but_stopped_is_called_stopped_not_restarting(service, kept):
+    """有効なのに止まっている物を「起動を繰り返している」と言わない（D）。別の要対応「止まっています」で、起動して復旧できる。"""
+    service.put(kept)
+    service.running = service.autostart = False
+    shown = registry.status("fake-addon")
+    assert shown["service"]["alert"] == "stopped" and shown["service"]["running"] is False and shown["requested_enabled"] is True
+    registry.enable("fake-addon")      # 「起動して復旧」
+    assert service.running and service.autostart and registry.status("fake-addon")["service"]["alert"] == ""
+
+
+# ── A. 登録の状態を読めないときは、止めない ─────────────────────────────
+
+def test_an_unreadable_registry_never_stops_a_running_one(service, kept, caplog):
+    """拡張機能の登録の状態を読めない（一時的な失敗・壊れたファイル）だけで、動いている有効な常駐を止めない・自動起動からも外さない。
+
+    分からないときは、止めない・登録も外さない・起こさない。記録に残し、画面は要対応を出す。"""
+    service.put(kept)
+    service.readable = False
+    assert release_bundle.wanted(kept) is None
+    registry.restore_feature_services()
+    release_bundle.settle("fake-addon", kept)
+    assert service.calls == [] and service.running and service.autostart
+    assert "登録の状態を読めない" in caplog.text
+    shown = registry.status("fake-addon")
+    assert shown["service"]["alert"] == "state_unreadable" and shown["service"]["running"] is True
+    service.running = False            # 止まっている物も、分からない間は起こさない
+    registry.restore_feature_services()
+    assert service.calls == [] and service.autostart and registry.status("fake-addon")["error"], "壊れていないとは言わない"
+    service.readable = True
+    registry.restore_feature_services()
+    assert service.calls == ["write", "start"] and service.running
+
+
+def test_a_person_can_still_stop_it_when_the_registry_is_unreadable(service, kept):
+    """人が無効化を押したときは、登録の状態を読めなくても止める（失敗は伝える）。"""
+    service.put(kept)
+    service.readable = False
+    with pytest.raises(registry.FeatureError, match="cannot be read"):
+        registry.disable("fake-addon")
+    assert service.calls == ["disable", "stop"] and not service.running and not service.autostart
+
+
+def test_nothing_is_updated_or_turned_on_while_the_registry_is_unreadable(service, kept, tmp_path):
+    """分からないなら、入れ替えの前に更新を断る。有効化も断る（起こさない）。"""
+    service.put(kept)
+    service.readable = False
+    service.offer("2.0.0")
+    with pytest.raises(release_bundle.ReleaseBundleError, match="cannot be read"):
+        release_bundle.install("fake-addon", kept)
+    root = tmp_path / "data" / "features" / "fake-addon"
+    assert service.calls == [] and service.running and (root / "current").resolve() == (root / "versions" / "1.0.0").resolve()
+    service.running = False
+    with pytest.raises(registry.FeatureError, match="読めない"):
+        registry.enable("fake-addon")
+    assert service.calls == [] and service.autostart
+
+
+# ── F. G. 導入・更新の途中 ─────────────────────────────
+
+def test_the_catalog_copy_is_written_before_the_swap_and_put_back_on_failure(service, kept, tmp_path, monkeypatch):
+    """目録の写しは、入れ替えの前に書く（初めての導入の途中で本体が落ちても、起動時の復旧がこの機能を知っている）。
+
+    失敗したら元へ戻す。書くのは、更新の初めに読んだ目録の中身で、途中で読み直した古い写しでは上書きしない。"""
+    from app.features import host_support, private_catalog
+
+    monkeypatch.setattr(private_catalog, "data_dir", lambda: tmp_path / "data")
+    monkeypatch.setattr(host_support, "unsupported", lambda _id: "")
+    kept["private_repo"] = "example-owner/fake-addon"
+    saved = tmp_path / "data" / "features" / "fake-addon" / private_catalog.SAVED
+    seen: list[object] = []
+    real = release_bundle.install
+
+    def watched(feature_id, definition, fail=False):
+        seen.append(json.loads(saved.read_text(encoding="utf-8")).get("keep_running"))
+        registry.FEATURES[feature_id] = {**definition, "summary": "re-read from an older copy"}      # 途中で読み直された
+        if fail:
+            raise release_bundle.ReleaseBundleError("download failed")
+        return real(feature_id, definition)
+
+    service.offer("1.0.0")
+    monkeypatch.setattr(release_bundle, "install", lambda f, d: watched(f, d, fail=True))
+    with pytest.raises(registry.FeatureError, match="download failed"):
+        registry.install("fake-addon")
+    assert seen == [True] and not saved.exists(), "初めての導入の失敗: 写しを残さない"
+    registry.FEATURES["fake-addon"] = kept
+    monkeypatch.setattr(release_bundle, "install", watched)
+    registry.install("fake-addon")
+    assert json.loads(saved.read_text(encoding="utf-8"))["summary"] == "Fake", "初めに読んだ中身のまま"
+    before = saved.read_bytes()
+    registry.FEATURES["fake-addon"] = {**kept, "summary": "Newer catalog"}
+    service.offer("2.0.0")
+    monkeypatch.setattr(release_bundle, "install", lambda f, d: watched(f, d, fail=True))
+    with pytest.raises(registry.FeatureError):
+        registry.update("fake-addon")
+    assert saved.read_bytes() == before, "更新の失敗: 前の写しへ戻す"
+
+
+def test_a_second_update_of_the_same_feature_is_refused_at_once(service, kept):
+    """同じ機能の導入・更新を 2 つ同時に頼むと、2 つめは最初に「途中です」と断る（待たない・途中のファイルを踏まない）。無効化は断られない。"""
+    service.put(kept)
+    service.offer("2.0.0")
+    second: list[str] = []
+
+    def again():
+        try:
+            release_bundle.install("fake-addon", kept)
+            second.append("ran")
+        except release_bundle.ReleaseBundleError as exc:
+            second.append(str(exc))
+
+    def while_checking():
+        thread = threading.Thread(target=again)
+        thread.start()
+        thread.join(3)
+        assert not thread.is_alive(), "2 つめは待たずに返る"
+
+    service.healthy = while_checking
+    assert release_bundle.install("fake-addon", kept)["version"] == "2.0.0"
+    assert len(second) == 1 and "途中" in second[0]
+    service.healthy = True
+    service.offer("3.0.0")
+    assert release_bundle.install("fake-addon", kept)["version"] == "3.0.0", "終われば、次の更新は通る"
+
+
 
 
 def test_turning_on_that_fails_goes_back_to_off(service, kept):

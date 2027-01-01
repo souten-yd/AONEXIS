@@ -2,6 +2,9 @@
 //       確かめの窓（「無効にすると、この常駐も止まります」）を出すこと。「機能」の面・「拡張機能」の面・Add-on 自身の画面の
 //       どこから押しても同じ窓が出ること。印の無い物は、今までどおりすぐ無効になること。
 //       「切なのに動いている」「起動を繰り返している」が、畳まない所に要対応として出て、その場から止められること。
+//       「止まっている」は「起動を繰り返している」と言わず「起動して復旧」と「無効化」が出ること、「ログイン時の起動に無い」にも
+//       「起動して復旧」が出ること（案内の文と、出ているボタンが一致する）。登録の状態を読めないときは「有効か無効かを読めません」、
+//       無効のまま入れた版は「まだ動かして確かめていません」と出ること。
 // 根拠: 2027-01-01 別の組と使う側の開発者の評価。無効化 1 回で常駐まで止まる・起動に失敗し続ける物を画面から止められない
 //       （「無効化」が利用中のときだけ出ていた）・無効なのに動いたままの物が黙って残る、の 3 点。
 // 評価: API は模擬する（本物の常駐は動かさない）。窓の言葉・取り消しでは何も送らないこと・確かめた後にだけ送ることを見る。
@@ -66,9 +69,18 @@ for (const width of [320, 1280]) {
       { ...kept, enabled: false, requested_enabled: false, health: "healthy", service: { ...service, alert: "running_while_disabled" } },
       { ...kept, id: "sample-looping", name: "Sample Looping", addon_id: "sample-looping-addon", enabled: false, health: "error",
         error: "service does not answer", service: { ...service, alert: "restarting" } },
+      { ...kept, id: "sample-stopped", name: "Sample Stopped", addon_id: "sample-stopped-addon", enabled: false, health: "error",
+        error: "service is stopped", service: { ...service, running: false, autostart: false, alert: "stopped" } },
+      { ...kept, id: "sample-unregistered", name: "Sample Unregistered", addon_id: "sample-unregistered-addon",
+        service: { ...service, autostart: false, alert: "not_registered" } },
+      { ...kept, id: "sample-unknown", name: "Sample Unknown", addon_id: "sample-unknown-addon", enabled: false, requested_enabled: false,
+        service: { ...service, alert: "state_unreadable" } },
+      { ...kept, id: "sample-fresh", name: "Sample Fresh", addon_id: "sample-fresh-addon", enabled: false, requested_enabled: false,
+        health: "error", service: { ...service, running: false, autostart: false, unverified: true } },
       plain,
     ] }));
     const sent = await posts(page, /\/api\/v1\/features\/[^/]+\/disable$/);
+    const started = await posts(page, /\/api\/v1\/features\/[^/]+\/enable$/);
     await page.goto("/settings/features");
     const off = page.locator("#feature-sample-resident");
     // 畳んだ中を開かなくても、要対応の印・理由・止めるボタンが見える
@@ -84,6 +96,32 @@ for (const width of [320, 1280]) {
       await off.scrollIntoViewIfNeeded();
       await page.screenshot({ path: `test-results/feature-resident-alert-${width}-${colorScheme}.png` });
     }
+    // 止まっている物は「起動を繰り返している」と言わず、「起動して復旧」と「無効化」の両方が出る（文とボタンが一致する）
+    const stopped = page.locator("#feature-sample-stopped");
+    await expect(stopped).toContainText("有効なのに、常駐が止まっています");
+    await expect(stopped).not.toContainText("起動を繰り返しています");
+    await expect(stopped.locator("[data-feature-start]")).toHaveText("起動して復旧");
+    await expect(stopped.locator("[data-feature-stop]")).toHaveText("無効化");
+    await expect(looping.locator("[data-feature-start]")).toHaveCount(0);
+    const unregistered = page.locator("#feature-sample-unregistered");
+    await expect(unregistered).toContainText("ログイン時の起動に入っていません — 「起動して復旧」で入れ直せます");
+    await expect(unregistered.locator("[data-feature-start]")).toBeVisible();
+    await expect(unregistered.locator("[data-feature-stop]")).toHaveCount(0);
+    // 登録の状態を読めない: 止めも起こしもしていないと伝え、止めるボタンだけを出す
+    const unknown = page.locator("#feature-sample-unknown");
+    await expect(unknown.locator("[data-feature-state]")).toHaveAttribute("data-feature-state", "attention");
+    await expect(unknown).toContainText("有効か無効かを読めません");
+    await expect(unknown.locator("[data-feature-stop]")).toBeVisible();
+    await expect(unknown.locator("[data-feature-start]")).toHaveCount(0);
+    // 無効のまま導入・更新した版: 要対応ではなく、まだ確かめていないと 1 行で伝える
+    const fresh = page.locator("#feature-sample-fresh");
+    await expect(fresh.locator("[data-feature-state]")).toHaveAttribute("data-feature-state", "off");
+    await expect(fresh).toContainText("この版は、まだ動かして確かめていません。有効にすると確かめます");
+    await expect(fresh.getByRole("button", { name: "有効化" })).toBeVisible();
+    await stopped.locator("[data-feature-start]").click();
+    await expect.poll(() => started).toEqual(["/api/v1/features/sample-stopped/enable"]);
+    await unregistered.locator("[data-feature-start]").click();
+    await expect.poll(() => started).toEqual(["/api/v1/features/sample-stopped/enable", "/api/v1/features/sample-unregistered/enable"]);
     await looping.locator("[data-feature-stop]").click();
     const dialog = page.getByRole("alertdialog").or(page.getByRole("dialog")).filter({ hasText: "この常駐も止まります" });
     await dialog.getByRole("button", { name: "無効にして止める" }).click();

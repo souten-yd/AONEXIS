@@ -186,3 +186,45 @@ def test_incompatible_managed_manifest_remains_visible_but_never_effective(isola
         registry.set_enabled("fake-addon", True)
     assert registry.effective_for_permissions({"apps.view"})["addons"] == []
     assert registry.uninstall("fake-addon")["state"] == "not_installed"
+
+
+def test_an_unreadable_state_is_not_taken_for_disabled_and_is_never_overwritten(isolated_registry, tmp_path):
+    """目的: 登録の状態（有効・許可・借り先）を読めないとき、読めないと分かること（status は空の状態として無効と答えるので、それだけを信じない）。読めなかった空の状態を元に
+    書き換えて、ほかの Add-on の登録を消さないこと。
+    根拠: 2027-01-01 リーダーの評価。_read_state は読めない・壊れているときも {} を返すので、一時的な OSError や壊れたファイル 1 つで、
+    有効な Add-on が無効に見え、止まっては困る常駐が黙って止まる道があった。書き込みは、その {} を元に全体を上書きしていた。
+    評価: 本物のファイルを壊す・安全でない権限にする・フォルダに替える、のそれぞれで state_readable と書き込みを見る。
+    ファイルがまだ無いのは「読めた・登録が無い」。ほかの読み手（status など）の答えは今までどおり。
+    対象: addons/registry.py の _load_state・state_readable・_write_state。"""
+    registry = isolated_registry
+    path = registry._state_path()
+    assert registry.state_readable() is True, "ファイルがまだ無い: 読めた上で、登録が無い"
+    _install(registry)
+    registry.set_enabled("fake-addon", True)
+    assert registry.state_readable() is True and registry.status("fake-addon")["enabled"] is True
+    good = path.read_bytes()
+
+    def refused() -> None:
+        before = path.read_bytes() if path.is_file() else None
+        with pytest.raises(registry.AddonRegistryError, match="読めない"):
+            registry.set_enabled("fake-addon", False)
+        assert (path.read_bytes() if path.is_file() else None) == before, "読めない状態を元に、上書きしない"
+
+    path.write_text('{"fake-addon": {"enabled": tr', encoding="utf-8")       # 書きかけ・壊れた
+    assert registry.state_readable() is False
+    assert registry.status("fake-addon")["enabled"] is False, "ほかの読み手の答えは今までどおり"
+    refused()
+    path.write_bytes(good)
+    path.chmod(0o666)                                                          # ほかの人が書ける（安全でない）
+    assert registry.state_readable() is False
+    refused()
+    path.chmod(0o600)
+    assert registry.state_readable() is True and registry.status("fake-addon")["enabled"] is True
+    path.unlink()
+    path.mkdir()                                                               # 読めない（通常のファイルでない）
+    assert registry.state_readable() is False
+    refused()
+    path.rmdir()
+    path.write_bytes(good)
+    path.chmod(0o600)               # 作り直したファイルは umask しだい（Linux の既定ではグループが書ける＝安全でない扱い）
+    assert registry.set_enabled("fake-addon", False)["enabled"] is False and registry.state_readable() is True

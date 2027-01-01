@@ -191,7 +191,7 @@ def query_status(unit_name: str, *, user_scope: bool = True) -> dict:
         user_scope,
         "show",
         unit_name,
-        "--property=ActiveState,SubState,MainPID,ExecMainStatus,NRestarts,LoadState,UnitFileState",
+        "--property=ActiveState,SubState,MainPID,ExecMainStatus,NRestarts,LoadState,UnitFileState,WorkingDirectory",
     )
     props: dict[str, str] = {}
     for line in r.stdout.splitlines():
@@ -241,6 +241,8 @@ def query_status(unit_name: str, *, user_scope: bool = True) -> dict:
         "exit_code": int(props.get("ExecMainStatus") or 0),
         "restart_count": int(props.get("NRestarts") or 0),
         "enabled": props.get("UnitFileState", "") == "enabled",
+        # OS に登録されている作業フォルダ（systemd の先頭の印 - ! ~ は外す）。動いている版を見分けるのに使う
+        "working_directory": props.get("WorkingDirectory", "").lstrip("-!~"),
         "started_at": started_at,
         "uptime_seconds": uptime_seconds,
     }

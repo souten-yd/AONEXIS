@@ -6,9 +6,11 @@ export type ResidentService = {
   running: boolean;
   autostart: boolean;
   /** 人が見て動く必要がある食い違い。無ければ空。 */
-  alert: "" | "running_while_disabled" | "restarting" | "version_mismatch" | "not_registered";
+  alert: "" | "running_while_disabled" | "restarting" | "stopped" | "version_mismatch" | "not_registered" | "state_unreadable";
   running_version: string;
   selected_version: string;
+  /** 無効のまま導入・更新した版で、まだ動かして確かめていない（有効にすると確かめる）。 */
+  unverified?: boolean;
 };
 
 type Listed = { name: string; installed: boolean; keep_running?: boolean; service?: ResidentService; addon_id?: string };
@@ -22,21 +24,40 @@ export function residentStopConfirm(name: string) {
   };
 }
 
-/** 要対応の 1 行（無ければ空）。畳まない所に出す。 */
-export function residentAlertLine(service: ResidentService | undefined): string {
+/** 要対応の案内と、そのとき前に出すボタン。文に書いたボタンは、必ずここで出す（文とボタンを 1 か所で決める）。 */
+export type ResidentAlert = { line: string; start: boolean; stop: boolean };
+
+export const RESIDENT_START_LABEL = "起動して復旧";
+export const RESIDENT_STOP_LABEL = "無効化";
+
+export function residentAlert(service: ResidentService | undefined): ResidentAlert | null {
   switch (service?.alert) {
     case "running_while_disabled":
-      return service.running ? "切なのに、常駐が動いています — 「無効化」で止められます" : "切なのに、ログイン時の起動に残っています — 「無効化」で外せます";
+      return { start: false, stop: true, line: service.running
+        ? `切なのに、常駐が動いています — 「${RESIDENT_STOP_LABEL}」で止められます`
+        : `切なのに、ログイン時の起動に残っています — 「${RESIDENT_STOP_LABEL}」で外せます` };
     case "restarting":
-      return "常駐が起動を繰り返しています（応答がありません）— 「無効化」で止められます";
+      return { start: false, stop: true, line: `常駐が起動を繰り返しています（応答がありません）— 「${RESIDENT_STOP_LABEL}」で止められます` };
+    case "stopped":
+      return { start: true, stop: true, line: `有効なのに、常駐が止まっています — 「${RESIDENT_START_LABEL}」で起こせます（使わないなら「${RESIDENT_STOP_LABEL}」）` };
     case "version_mismatch":
-      return `動いている版（${service.running_version}）が、選ばれている版（${service.selected_version}）と違います — 無効にしてから有効にすると、選ばれている版で動きます`;
+      return { start: false, stop: true, line: `動いている版（${service.running_version}）が、選ばれている版（${service.selected_version}）と違います — 「${RESIDENT_STOP_LABEL}」してから有効にすると、選ばれている版で動きます` };
     case "not_registered":
-      return "ログイン時の起動に入っていません — 「起動して復旧」で入れ直せます";
+      return { start: true, stop: false, line: `ログイン時の起動に入っていません — 「${RESIDENT_START_LABEL}」で入れ直せます` };
+    case "state_unreadable":
+      return { start: false, stop: true, line: `有効か無効かを読めません（拡張機能の登録の状態を読めません）。常駐には触れていません — 止めるなら「${RESIDENT_STOP_LABEL}」` };
     default:
-      return "";
+      return null;
   }
 }
+
+/** 要対応の 1 行（無ければ空）。畳まない所に出す。 */
+export function residentAlertLine(service: ResidentService | undefined): string {
+  return residentAlert(service)?.line ?? "";
+}
+
+/** 無効のまま導入・更新した版の 1 行（まだ動かして確かめていない）。 */
+export const RESIDENT_UNVERIFIED_LINE = "導入済み（無効）— この版は、まだ動かして確かめていません。有効にすると確かめます";
 
 /** 無効化で常駐も止まる Add-on の id。設定を変えられる人にだけ問い合わせる（一覧と同じ問い合わせを使い回す）。 */
 export function useResidentAddons(enabled: boolean): Set<string> {

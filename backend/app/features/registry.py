@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import functools
 import json
 import logging
@@ -863,12 +864,10 @@ def _status(feature_id: str) -> dict:
         version = selected[0].version if selected else ""
         healthy, error = release_bundle.health(feature_id, selected[0]) if selected else (False, "")
         if selected:
-            try:
-                release_enabled = bool(addon_registry.status(str(spec["addon_id"]), local=True)["enabled"])
-            except addon_registry.AddonRegistryError:
-                release_enabled = False
-            service = _service_view(release_bundle.resident(feature_id, spec), bool(release_enabled), healthy, selected[1].name)
-            if service and not release_enabled and not healthy and not service["running"] and not service["autostart"]:
+            known = release_bundle.wanted(spec)       # None = 登録の状態を読めない（無効とは言わない）
+            release_enabled = bool(known)
+            service = _service_view(release_bundle.resident(feature_id, spec), known, healthy, selected[1].name)
+            if service and known is False and not healthy and not service["running"] and not service["autostart"]:
                 error = ""      # 止まっては困る常駐は、無効にすると止める。止まっていて登録も無いときだけ、壊れているとは言わない
         elif outside:
             installed = True
@@ -965,22 +964,30 @@ def _status(feature_id: str) -> dict:
     }
 
 
-def _service_view(resident: dict | None, wanted: bool, healthy: bool, selected_version: str) -> dict | None:
-    """止まっては困る常駐の様子を、画面に出す形にする。alert は、人が見て動く必要がある食い違い（無ければ空）。"""
+def _service_view(resident: dict | None, wanted: bool | None, healthy: bool, selected_version: str) -> dict | None:
+    """止まっては困る常駐の様子を、画面に出す形にする。alert は、人が見て動く必要がある食い違い（無ければ空）。
+
+    画面は alert ごとに、案内の文と押せるボタンを決める（frontend/src/features/addons/resident.ts）。"""
     if resident is None:
         return None
-    if not wanted:
+    if wanted is None:
+        alert = "state_unreadable"          # 有効か無効かを読めない。止めも起こしもしていない
+    elif not wanted:
         alert = "running_while_disabled" if resident["running"] or resident["autostart"] else ""
     elif resident["stale_version"]:
         alert = "version_mismatch"          # 更新の途中で本体が落ちた等。勝手には入れ替えない
-    elif not healthy and resident["strong"]:
-        alert = "restarting"                # 強い形は諦めない。応答が無い間は、起こし直しを繰り返している
+    elif not resident["running"]:
+        alert = "stopped"                   # 有効なのに止まっている（起動の登録も無い）
+    elif not healthy:
+        alert = "restarting"                # 登録はあり、応答が無い。強い形は諦めずに起こし直しを繰り返している
     elif resident["strong"] and not resident["autostart"]:
         alert = "not_registered"            # ログインの後は起きない
     else:
         alert = ""
     return {"running": resident["running"], "autostart": resident["autostart"], "alert": alert,
-            "running_version": resident["stale_version"], "selected_version": selected_version}
+            "running_version": resident["stale_version"], "selected_version": selected_version,
+            # 無効のまま導入・更新した版は、まだ動かして確かめていない（有効にするときに確かめる）
+            "unverified": wanted is False and not resident["running"] and resident["unverified"]}
 
 
 def _rustxng_settings() -> dict:
@@ -1188,12 +1195,14 @@ def install(feature_id: str, *, accept_licenses: bool = False, platform: str | N
     if FEATURES[feature_id]["kind"] == "release-bundle":
         from app.features import release_bundle
 
+        spec = FEATURES[feature_id]       # 初めに読んだ目録の中身。途中で読み直した古い写しは使わない
         try:
-            release_bundle.install(feature_id, FEATURES[feature_id])
+            with private_catalog.remembering(feature_id, spec) if spec.get("private_repo") else contextlib.nullcontext():
+                release_bundle.install(feature_id, spec)
         except release_bundle.ReleaseBundleError as exc:
             raise FeatureError(str(exc)) from exc
-        if FEATURES[feature_id].get("private_repo"):
-            private_catalog.remember(feature_id, FEATURES[feature_id])
+        finally:
+            invalidate_feature_cache()
         return status(feature_id)
     result = _install_package(feature_id, latest=False)
     if result.returncode != 0 or not _managed_executable(feature_id).is_file():
@@ -1343,12 +1352,14 @@ def update(feature_id: str) -> dict:
     if FEATURES[feature_id]["kind"] == "release-bundle":
         from app.features import release_bundle
 
+        spec = FEATURES[feature_id]       # 初めに読んだ目録の中身。途中で読み直した古い写しは使わない
         try:
-            result = release_bundle.install(feature_id, FEATURES[feature_id])
+            with private_catalog.remembering(feature_id, spec) if spec.get("private_repo") else contextlib.nullcontext():
+                result = release_bundle.install(feature_id, spec)
         except release_bundle.ReleaseBundleError as exc:
             raise FeatureError(str(exc)) from exc
-        if FEATURES[feature_id].get("private_repo"):
-            private_catalog.remember(feature_id, FEATURES[feature_id])
+        finally:
+            invalidate_feature_cache()
         return {**status(feature_id), "previous_version": result["previous_version"] or previous}
     result = _install_package(feature_id, latest=True)
     if result.returncode != 0 or not _managed_executable(feature_id).is_file():
@@ -1400,6 +1411,8 @@ def _enable_bundle(feature_id: str) -> dict:
     spec = FEATURES[feature_id]
     with release_bundle.feature_lock(feature_id):
         before = release_bundle.wanted(spec)
+        if before is None:
+            raise FeatureError("拡張機能の登録の状態を読めないため、有効にできません（登録の状態を直してからやり直してください）")
         try:
             release_bundle.ensure_running(feature_id, spec)
             invalidate_feature_cache()
@@ -1565,7 +1578,7 @@ def addon_enabled(addon_id: str, before: bool) -> None:
         return
     try:
         with release_bundle.feature_lock(feature_id):
-            if not release_bundle.wanted(spec):
+            if release_bundle.wanted(spec) is not True:
                 return
             try:
                 release_bundle.ensure_running(feature_id, spec)
@@ -1594,7 +1607,7 @@ def restore_feature_services() -> None:
             if release_bundle.current(feature_id) is None:
                 continue
             with release_bundle.feature_lock(feature_id):
-                if release_bundle.wanted(spec):
+                if release_bundle.wanted(spec) is True:
                     release_bundle.ensure_running(feature_id, spec)      # 動いている物は起こし直さない
                     logger.info("有効なfeatureのサービスを起動確認しました: %s", feature_id)
                 # 止まっては困る常駐の食い違いを直す: 無効なのに動いている・登録がある → 止めて外す。
@@ -1631,7 +1644,9 @@ def disable(feature_id: str) -> dict:
             try:
                 addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
             except addon_registry.AddonRegistryError:
-                if release_bundle.wanted(spec):      # 登録がもう無い（「拡張機能」の面で消した後）なら、無効にする物が無いだけ
+                # 登録がもう無い（「拡張機能」の面で消した後）なら、無効にする物が無いだけ。
+                # 有効のまま・読めないときは失敗として伝える（常駐は、その前に必ず止める）
+                if release_bundle.wanted(spec) is not False:
                     raise
 
         try:

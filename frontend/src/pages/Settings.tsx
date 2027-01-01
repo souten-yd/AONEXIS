@@ -11,7 +11,7 @@ import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHist
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
 import { useUxPrefs } from "../stores/uxPrefs";
 import { BottomSheet, ConfirmDialog, Skeleton } from "../components/ui";
-import { residentAlertLine, residentStopConfirm, useResidentAddons, type ResidentService } from "../features/addons/resident";
+import { RESIDENT_START_LABEL, RESIDENT_STOP_LABEL, RESIDENT_UNVERIFIED_LINE, residentAlert, residentAlertLine, residentStopConfirm, useResidentAddons, type ResidentService } from "../features/addons/resident";
 import { AlertsSettings } from "../features/alerts/AlertsSettings";
 import { TotpSettings } from "../features/auth/TotpSettings";
 import { PasskeySettings } from "../features/auth/PasskeySettings";
@@ -1721,6 +1721,7 @@ function AddonsSection() {
       : addon.outside && !addon.enabled ? "登録済み（無効）— 「拡張機能」で有効にできます"
       : addon.installed && addon.service?.alert ? residentAlertLine(addon.service)
       : addon.installed && addon.error ? `修復が必要: ${addon.error}`
+      : addon.installed && !addon.requested_enabled && addon.service?.unverified ? RESIDENT_UNVERIFIED_LINE
       : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「OpenCode の設定」で開発ワークフローを確認）"
       : addon.enabled ? addon.summary
       : addon.kind === "release-bundle" && addon.installed && addon.requested_enabled ? "導入済み — サービスの復旧が必要です"
@@ -1762,10 +1763,15 @@ function AddonsSection() {
         {mine(addon) && jobKind === "install" ? "再導入中…" : "再導入"}
       </button>;
     }
-    if (addon.service && ["running_while_disabled", "restarting", "version_mismatch"].includes(addon.service.alert)) {
-      // 切なのに動いている・起動を繰り返している: 止めるのを前に出す（畳んだ中を探させない）
-      return <button data-feature-stop onClick={() => askDisable(addon)} disabled={busy}
-        className={`${btn} bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-40`}>無効化</button>;
+    const alert = residentAlert(addon.service);
+    if (alert) {
+      // 要対応の案内に書いたボタンを、そのまま前に出す（畳んだ中を探させない）
+      return <span className="flex flex-col items-stretch gap-1.5">
+        {alert.start && <button data-feature-start onClick={() => void act(addon, "enable")} disabled={busy}
+          className={`${btn} bg-accent-600 text-white hover:bg-accent-700 disabled:opacity-40`}>{RESIDENT_START_LABEL}</button>}
+        {alert.stop && <button data-feature-stop onClick={() => askDisable(addon)} disabled={busy}
+          className={`${btn} ${alert.start ? "border border-zinc-200 text-zinc-700 hover:bg-zinc-100 dark:border-zinc-700 dark:text-zinc-300 dark:hover:bg-zinc-800" : "bg-amber-600 text-white hover:bg-amber-700"} disabled:opacity-40`}>{RESIDENT_STOP_LABEL}</button>}
+      </span>;
     }
     if (!addon.enabled && addon.route_gated) {
       return <button onClick={() => void act(addon, "enable")} disabled={busy}
@@ -1917,7 +1923,8 @@ function AddonsSection() {
                           {hasUpdate && <span className="rounded bg-accent-50 px-1.5 py-0.5 text-[10px] font-medium text-accent-700 dark:bg-accent-600/15 dark:text-accent-300">更新あり</span>}
                           {addon.preview && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">PREVIEW</span>}
                         </p>
-                        <p className="line-clamp-2 text-xs text-zinc-500">
+                        {/* 要対応の案内と「まだ確かめていない」は、途中で切らない（押すボタンの名前が文の終わりにある） */}
+                        <p className={`${addon.service?.alert || addon.service?.unverified ? "" : "line-clamp-2 "}text-xs text-zinc-500`}>
                           <span className={addon.installed && addon.error ? "text-red-600 dark:text-red-400" : undefined}>{statusLine(addon)}</span>
                           {addon.error && !addon.installed && <span className="text-red-600 dark:text-red-400"> · {addon.error}</span>}
                           {addon.requires_installed === false && ` · 先に ${requiresName(addon)} の導入が必要です`}
@@ -2052,7 +2059,7 @@ function AddonsSection() {
                               </button>
                             )}
                             {/* 起動に失敗し続ける物・切なのに動いている物も、ここから止められる */}
-                            {(addon.enabled || (addon.installed && addon.requested_enabled) || addon.service?.running || addon.service?.autostart) && addon.route_gated && (
+                            {(addon.enabled || (addon.installed && addon.requested_enabled) || addon.service?.running || addon.service?.autostart || addon.service?.alert === "state_unreadable") && addon.route_gated && (
                               <button onClick={() => askDisable(addon)} disabled={busy}
                                 className={`${btn} bg-zinc-100 text-zinc-700 hover:bg-zinc-200 disabled:opacity-40 dark:bg-zinc-800 dark:text-zinc-300`}>無効化</button>
                             )}
