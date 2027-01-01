@@ -72,7 +72,7 @@ def both(pc, monkeypatch):  # noqa: F811
         return MINE, ""
 
     monkeypatch.setattr(back, "own_hosts", mine)
-    monkeypatch.setattr(back.lent.host, "wired_ports", dict, raising=False)
+    monkeypatch.setattr(back.lent.host, "lan_ports", dict, raising=False)
     lending.reset_for_tests()
     usual = pc.usual
     pc.settles, pc.back, pc.had = True, (200, {"state": "linked"}), []

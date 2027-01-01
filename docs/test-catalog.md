@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 621 ファイル、7822 テスト（目的の未記入 7 ファイル）
-- E2E: 271 spec、806 テスト
+- backend: 622 ファイル、7831 テスト（目的の未記入 7 ファイル）
+- E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
 
@@ -4739,9 +4739,9 @@
 - `test_this_machine_itself_is_refused`
 - `test_the_machine_sleeps_only_when_lent_allowed_and_unused`
 - `test_a_copy_for_checking_never_touches_the_power` — この Mac で並べて動かす検証用の本体（CONTROL_DECK_ISOLATED=1）は、頼まれても機械を止めない。
-- `test_the_values_needed_to_wake_it_are_handed_over` — 有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は渡さない。
-- `test_linux_reports_the_wired_ports_and_what_logind_allows`
-- `test_a_mac_reports_its_wired_ports`
+- `test_the_values_needed_to_wake_it_are_handed_over` — 有線でつながっている口の MAC と broadcast を渡し、受け手（node_pair）がそのまま Wake-on-LAN の設定にできる。Wi-Fi は、起こせない理由と一緒に渡す。
+- `test_linux_reports_its_ports_and_what_logind_allows`
+- `test_a_mac_reports_its_ports_with_the_real_addresses` — macOS は常駐のプログラムに MAC を 02:00:00:00:00:00 と隠して返すので、networksetup の答えを使う（2027-01-02 本番の Mac で確かめた）。
 
 ### backend/tests/test_live_stats.py
 
@@ -6303,6 +6303,20 @@
 
 - `test_the_check_sees_every_way_of_replacing`
 - `test_no_test_replaces_the_clock_for_the_whole_process`
+
+### backend/tests/test_node_address.py
+
+目的: 機械が知らせてきた MAC と送り先が、起こし方の欄へ自動で入ること（node_pair.learn・node_status.network_section）。 目的: つないだ後も値が自動で入り、変わったら直る。人が打った値・起こす順・自動で起こすかは、勝手に変えない。 評価: 登録の中身を、知らせを受ける前と後で比べる。健康確認は、本物の HTTP の相手（手元の口）で通す。 対象: feature:inference-nodes, file:backend/app/models_mgmt/node_pair.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/models_mgmt/node_ops.py 根拠: 2027-01-02 利用者「各機器のMACとブロードキャストアドレスは自動で入力するようにして」。それまでは 6 桁でつないだ瞬間だけ入り、後から有線にしても、機器を替えても変わらなかった。
+
+- `test_a_changed_address_follows_but_a_typed_one_stays`
+- `test_emptying_the_fields_brings_back_the_reported_address`
+- `test_a_machine_that_could_not_wake_gets_it_once_it_can`
+- `test_the_way_to_wake_is_not_changed` — 家のハブの機械に MAC を入れると Wake-on-LAN を先に試すようになる。手で「起こさない」にした機械も、そのまま。
+- `test_a_lost_cable_keeps_the_wired_address`
+- `test_useless_reports_change_nothing`
+- `test_a_report_with_an_outside_destination_is_not_used`
+- `test_the_status_tells_the_address_without_asking_the_os_every_time`
+- `test_an_agent_is_asked_once_a_day`
 
 ### backend/tests/test_node_base_url_guard.py
 
@@ -12597,6 +12611,7 @@
 - Settings: 機械を選んで 6 桁でつなぐ・自動の内容（${width}px）
 - Settings: 電源の情報が無い・使えないときの理由（320px）
 - Settings: 家のハブ（SwitchBot）で起こす（${width}px）
+- Settings: 機械が知らせてきた MAC と送り先を自動で入れる（${width}px）
 - Settings: つないだ後に SwitchBot で起こす（${width}px・普段の画面）
 
 ### frontend/e2e/settings-keys-research.spec.ts
@@ -13100,8 +13115,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 892・試験 8628・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 462 件
+- 試験ファイル 893・試験 8638・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 463 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13338,6 +13353,7 @@
   - `backend/tests/test_news_topic_recommend.py`: `api:POST /news/noesis/seen`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_nexarch_dogfood_20261205.py`: `route:agent-mcp`（route の一覧に無い（消えた・改名した））
   - `backend/tests/test_no_global_clock.py`: `file:backend/tests/conftest.py（only_in）`（ファイルが無い）
+  - `backend/tests/test_node_address.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_base_url_guard.py`: `nodes.normalize_url。根拠: 道の付いた宛先を全部断っていて、画面が案内する base_url をそのまま登録できなかった（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_node_cache.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
   - `backend/tests/test_node_ops.py`: `feature:inference-nodes`（feature の一覧に無い（消えた・改名した））
@@ -13584,12 +13600,12 @@
 | `features-registry` | 16 | 34 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 9 |
+| `hardware-tuning` | 1 | 10 |
 | `knowledge` | 29 | 78 |
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 24 | 153 |
+| `models` | 24 | 154 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 57 |
 | `one-desk` | 8 | 0 |

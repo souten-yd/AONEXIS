@@ -31,8 +31,21 @@ export function WakeFailure({ node }: { node: InferenceNode }) {
 /** 電源ボタンを押せる（power の操作を持つ）ハブの機器。 */
 export const powerDevices = (hub?: HubView): HubDevice[] => (hub?.devices ?? []).filter((d) => d.actions.includes("power"));
 
+/** 機械が知らせてきた MAC と送り先。欄が空なら入れ、人が打った別の値なら、知らせてきた値へ戻すボタンを出す。 */
+function SeenAddress({ seen, value, set }: { seen: NonNullable<InferenceNode["wake_seen"]>; value: Partial<NodePower>; set: (v: Partial<NodePower>) => void }) {
+  const same = value.mac_address === seen.mac && (!seen.broadcast || value.broadcast === seen.broadcast);
+  return (
+    <div className={settingsHintClass} data-testid="wake-seen">
+      {same ? `機械が知らせてきた値です（${seen.interface}）。${value.wake === "wol" ? "変わったら自動で直します。" : ""}`
+        : <>この機械が知らせてきた値: MAC {seen.mac}{seen.broadcast && `・送り先 ${seen.broadcast}`}（{seen.interface}）{" "}
+          <button type="button" className={`${btn} ml-1`} onClick={() => set({ mac_address: seen.mac, broadcast: seen.broadcast })}>この値を使う</button></>}
+      {seen.reason_text && <p className="mt-1">{seen.reason_text}</p>}
+    </div>
+  );
+}
+
 /** 起こし方（なし・Wake-on-LAN・家のハブ）と、MAC・送り先・ポート・待つ上限・自動の起こし（エキスパート）。value は部分でよい（空は既定）。 */
-export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string; hub?: HubView }) {
+export function WakeFields({ value, onChange, idPrefix, hub, seen }: { value: Partial<NodePower>; onChange: (v: Partial<NodePower>) => void; idPrefix: string; hub?: HubView; seen?: InferenceNode["wake_seen"] }) {
   const method = value.wake ?? "none";
   const set = (patch: Partial<NodePower>) => onChange({ ...value, ...patch });
   const devices = powerDevices(hub);
@@ -40,7 +53,8 @@ export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<
   return (
     <SettingRows>
       <SettingRow label="起こし方" htmlFor={`${idPrefix}-method`} hint="Wake-on-LAN は BIOS と OS の設定が前提で、家の LAN の中だけへ送ります。家のハブは SwitchBot が電源ボタンを押すので、切った状態からも起こせます（Wi-Fi だけの機械向け）">
-        <select id={`${idPrefix}-method`} className={settingsSelectClass} value={method} onChange={(e) => set({ wake: e.target.value as NodePower["wake"] })}>
+        <select id={`${idPrefix}-method`} className={settingsSelectClass} value={method} onChange={(e) => set({ wake: e.target.value as NodePower["wake"],
+          ...(e.target.value === "wol" && !value.mac_address && seen ? { mac_address: seen.mac, broadcast: seen.broadcast } : {}) })}>
           <option value="none">起こさない</option>
           <option value="wol">Wake-on-LAN</option>
           <option value="homehub">家のハブ（SwitchBot で電源ボタンを押す）</option>
@@ -67,10 +81,11 @@ export function WakeFields({ value, onChange, idPrefix, hub }: { value: Partial<
       )}
       {wolFields && (
         <>
+          {seen && <SeenAddress seen={seen} value={value} set={set} />}
           <SettingRow label={method === "homehub" ? "MAC アドレス（任意）" : "MAC アドレス"} htmlFor={`${idPrefix}-mac`} hint="例 aa:bb:cc:dd:ee:ff（有線 LAN のもの）">
             <input id={`${idPrefix}-mac`} className={settingsInputClass} value={value.mac_address ?? ""} onChange={(e) => set({ mac_address: e.target.value })} placeholder="aa:bb:cc:dd:ee:ff" />
           </SettingRow>
-          <SettingRow label="送り先（broadcast）" htmlFor={`${idPrefix}-bc`} hint="空なら、この AONEXIS がつながっている LAN の値を使います。家の LAN の範囲だけ">
+          <SettingRow label="送り先（broadcast）" htmlFor={`${idPrefix}-bc`} hint="空なら、機械が知らせてきた値か、この AONEXIS がつながっている LAN の値を使います。家の LAN の範囲だけ">
             <input id={`${idPrefix}-bc`} className={settingsInputClass} value={value.broadcast ?? ""} onChange={(e) => set({ broadcast: e.target.value })} placeholder="192.168.1.255" />
           </SettingRow>
           <SettingRow label="ポート" htmlFor={`${idPrefix}-port`}>
@@ -145,7 +160,7 @@ export function WakeSettings({ node, onChanged, hub }: { node: InferenceNode; on
   const dirty = JSON.stringify(value) !== JSON.stringify(node.power);
   return (
     <div className="space-y-2" data-testid={`wake-settings-${node.id}`}>
-      <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} />
+      <WakeFields value={value} onChange={setValue} idPrefix={`wake-${node.id}`} hub={hub} seen={node.wake_seen} />
       {(value.wake ?? "none") !== "none" && node.remote?.paired && node.remote.can_manage !== false && (isRemoteReady(node) || !!node.agent_power || idleAction(node.power) !== "none") && (
         <IdleFields node={node} value={value} onChange={setValue} idPrefix={`wake-${node.id}`} />)}
       {!!node.remote?.idle_wait?.length && <p className={settingsHintClass} data-testid={`idle-wait-${node.id}`}>まだ止めません: {node.remote.idle_wait.join("・")}</p>}

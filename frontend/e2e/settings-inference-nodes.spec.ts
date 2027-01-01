@@ -215,6 +215,40 @@ for (const width of [1280, 320]) {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
+  test(`Settings: 機械が知らせてきた MAC と送り先を自動で入れる（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "ログイン情報がありません");
+    await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });
+    await establishSession(page, context);
+    await page.addInitScript(() => localStorage.setItem("control-deck:commander-expert", "1"));
+    const body = (o: unknown) => ({ status: 200, contentType: "application/json", body: JSON.stringify(o) });
+    const power = { wake: "none", mac_address: "", broadcast: "", wake_port: 9, wake_timeout_s: 120, auto_wake: false, can_suspend: false, idle_suspend_min: 20 };
+    const common = { kind: "linux", trust: "home_lan", effective_trust: "home_lan", status: "up", models: [], slots: 0, slots_total: 1, slots_busy: 0, has_key: true, enabled: true, on_demand: false, secure_transport: true, latency_ms: 5 };
+    const seen = { interface: "eth0", mac: "aa:bb:cc:dd:ee:01", broadcast: "192.168.1.255", wired: true, reason: "", reason_text: "" };
+    const nodes = [
+      { ...common, id: "fresh", name: "新しい PC", base_url: "https://100.64.0.5:8791/v1", power, wake_seen: seen },
+      { ...common, id: "typed", name: "手で入れた PC", base_url: "https://100.64.0.6:8791/v1", power: { ...power, wake: "wol", mac_address: "aa:bb:cc:dd:ee:99", broadcast: "192.168.1.255" },
+        wake_seen: { ...seen, reason: "wakeup_disabled", reason_text: "この機械の Wake-on-LAN が無効のため起こせません" } }];
+    await page.route("**/api/v1/inference-nodes", (r) => r.fulfill(body({ local: { ...common, id: "local", name: "この機械", trust: "local", effective_trust: "local", power, base_url: "" }, nodes, settings: { chat_main_node: "" }, decisions: [] })));
+    const patched: Record<string, unknown> = {};
+    await page.route(/inference-nodes\/(fresh|typed)$/, (r) => { patched[r.request().url().split("/").pop()!] = r.request().postDataJSON(); return r.fulfill(body(nodes[0])); });
+    await page.goto("/settings/nodes");
+    const fresh = page.getByTestId("wake-settings-fresh");
+    if (!(await fresh.isVisible())) for (const more of await page.getByText("詳細", { exact: true }).all()) await more.click();
+    await fresh.getByLabel("起こし方").selectOption("wol");
+    await expect(fresh.getByLabel("MAC アドレス")).toHaveValue(seen.mac);               // 選ぶだけで入る
+    await expect(fresh.getByLabel("送り先（broadcast）")).toHaveValue(seen.broadcast);
+    await expect(fresh.getByTestId("wake-seen")).toContainText("機械が知らせてきた値です（eth0）");
+    await fresh.getByRole("button", { name: "電源の設定を保存" }).click();
+    await expect.poll(() => patched.fresh).toMatchObject({ power: { wake: "wol", mac_address: seen.mac, broadcast: seen.broadcast } });
+    const typed = page.getByTestId("wake-settings-typed");
+    await expect(typed.getByLabel("MAC アドレス")).toHaveValue("aa:bb:cc:dd:ee:99");      // 人が打った値は変えない
+    await expect(typed.getByTestId("wake-seen")).toContainText("無効のため起こせません");
+    await page.screenshot({ path: `test-results/settings-nodes-wake-seen-${width}.png`, fullPage: true });
+    await typed.getByRole("button", { name: "この値を使う" }).click();
+    await expect(typed.getByLabel("MAC アドレス")).toHaveValue(seen.mac);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+  });
+
   test(`Settings: つないだ後に SwitchBot で起こす（${width}px・普段の画面）`, async ({ page, context }) => {
     test.skip(!hasSession(), "ログイン情報がありません");
     await page.setViewportSize({ width, height: width === 320 ? 640 : 900 });

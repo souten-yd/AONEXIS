@@ -346,10 +346,31 @@ async def after_probe(node: dict, parsed: dict) -> None:
         return
     try:
         await pull_events(node)
+        if not parsed.get("busy"):
+            await _learn_network(node)
     except OpsError as exc:
         logger.info("代理の出来事を拾えませんでした（%s）: %s", node["id"], exc.message[:120])
     except Exception:  # noqa: BLE001
         logger.exception("代理の出来事の取り込みに失敗しました（%s）", node["id"])
+
+
+NETWORK_EVERY_S, NETWORK_RETRY_S = 86400.0, 3600.0
+_network_due: dict[str, float] = {}
+
+
+async def _learn_network(node: dict) -> None:
+    """代理の機械の MAC・送り先を読む（診断の network。1 日に 1 回。AONEXIS の機械は健康確認の /node で知らせてくる）。"""
+    now = time.monotonic()
+    if now < _network_due.get(node["id"], 0.0):
+        return
+    _network_due[node["id"]] = now + NETWORK_RETRY_S
+    status, body = await call(node, "GET", "/diag", timeout=15.0)
+    if status == 200 and isinstance(body, dict):
+        from app.models_mgmt import node_pair
+
+        await asyncio.to_thread(node_pair.learn, node["id"], body.get("network"))
+    if status in (200, 401, 403, 404):                  # 診断を見せない役割の鍵・古い代理にも、何度も聞かない
+        _network_due[node["id"]] = now + NETWORK_EVERY_S
 
 
 # ---------------------------------------------------------------- 使われていないときの自動の眠り（既定は切）

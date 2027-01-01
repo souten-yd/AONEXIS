@@ -17,6 +17,7 @@ from app.config import isolated
 from app.platforms import host
 
 logger = logging.getLogger("control_deck.power")
+HIDDEN_MAC = "02:00:00:00:00:00"          # macOS が、本物の代わりに返す値
 ACTIONS = {"suspend": ("can_suspend", "眠らせる"), "poweroff": ("can_poweroff", "電源を切る")}
 
 
@@ -26,18 +27,20 @@ def abilities() -> dict[str, str]:
 
 
 def network() -> dict[str, Any]:
-    """起こすのに要る値と、電源の能力。形は代理の network（models_mgmt/node_pair.sanitize_network が読む形）。"""
-    ports, up, rows = host.wired_ports(), psutil.net_if_stats(), []
+    """起こすのに要る値と、電源の能力。形は代理の network（models_mgmt/node_pair.sanitize_network が読む形）。Wi-Fi の口も、起こせない理由と一緒に知らせる。"""
+    ports, up, rows = host.lan_ports(), psutil.net_if_stats(), []
     for name, addresses in psutil.net_if_addrs().items():
         if name not in ports:
             continue
-        mac = next((a.address for a in addresses if a.family == psutil.AF_LINK), "")
+        mac = (ports[name][0] or next((a.address for a in addresses if a.family == psutil.AF_LINK), "")).lower()
         lan = next((a for a in addresses if a.family == socket.AF_INET), None)
-        rows.append({"name": name, "mac": mac.lower(), "ipv4": lan.address if lan else "", "broadcast": (lan.broadcast or "") if lan else "",
-                     "wired": True, "carrier": bool(lan and mac and name in up and up[name].isup)})
+        rows.append({"name": name, "mac": "" if mac == HIDDEN_MAC else mac, "ipv4": lan.address if lan else "", "broadcast": (lan.broadcast or "") if lan else "",
+                     "wired": ports[name][1] != "wifi_only", "carrier": bool(lan and name in up and up[name].isup)})
+    rows.sort(key=lambda row: not (row["wired"] and row["carrier"]))               # つながっている有線が先
     connected = [row for row in rows if row["carrier"]]
-    best = next((row for row in connected if not ports[row["name"]]), None)
-    issue = "" if best else ports[connected[0]["name"]] if connected else "no_carrier" if rows else "no_interface"
+    best = next((row for row in connected if row["mac"] and not ports[row["name"]][1]), None)
+    issue = ("" if best else (ports[connected[0]["name"]][1] or "unknown") if connected else
+             "no_carrier" if any(row["wired"] for row in rows) else "wifi_only" if rows else "no_interface")
     return {"interfaces": rows, "preferred_wake": best and {"interface": best["name"], "mac": best["mac"], "broadcast": best["broadcast"]},
             "wake_issue": issue, "power": abilities()}
 

@@ -322,6 +322,7 @@ class FakeNode:
                 if self.path == "/v1/node" and outer.full:
                     return self._json(200, {"schema": "controldeck-node/1", "node": {"name": "pc", "os": "linux", "version": "abc", "kind": "controldeck", "roles": ["chat"]},
                                             "busy": False, "reason": None,
+                                            "network": {"interfaces": [], "preferred_wake": {"interface": "eth0", "mac": "AA:BB:CC:DD:EE:01", "broadcast": "192.168.1.255"}},
                                             "gpu": {"name": "R9700", "busy_percent": 5, "vram_used_mb": 100, "vram_total_mb": 1000, "vram_free_mb": 900, "temperature_c": 50.0},
                                             "server": {"state": "running", "loaded": ["chat-a"], "available": ["chat-a", "embed-a"], "slots": {"total": 4, "in_use": 1}},
                                             "models": [{"id": "chat-a", "kind": "chat", "loaded": True, "context_length": 4096, "embedding_dim": None}]})
@@ -372,6 +373,7 @@ def test_probe_reads_full_controldeck_node(fresh_nodes):
     assert view["gpu"]["vram_free_mb"] == 900 and view["loaded"] == ["chat-a"]
     assert view["slots_total"] == 4 and view["slots_busy"] == 1
     assert view["info"]["os"] == "linux" and view["model_info"][0]["context_length"] == 4096
+    assert view["wake_seen"]["mac"] == "aa:bb:cc:dd:ee:01" and view["wake_seen"]["broadcast"] == "192.168.1.255"      # 起こし方の欄を自動で埋める値
     assert view["models"] == ["chat-a"]            # 埋め込みの役は会話のモデルに数えない（役の一覧は infer_models が持つ）
 
 

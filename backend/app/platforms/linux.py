@@ -357,16 +357,19 @@ class LinuxPlatform(HostPlatform):
 
         return {"can_suspend": ask("CanSuspend"), "can_poweroff": ask("CanPowerOff")}
 
-    def wired_ports(self) -> dict[str, str]:
+    def lan_ports(self) -> dict[str, tuple[str, str]]:
         found = {}
         for port in sorted(NET_CLASS.glob("*")):
-            if not (port / "device").exists() or (port / "wireless").exists() or (port / "phy80211").exists():       # 仮想の口・Wi-Fi
+            if not (port / "device").exists():       # 仮想の口
+                continue
+            if (port / "wireless").exists() or (port / "phy80211").exists():
+                found[port.name] = ("", "wifi_only")
                 continue
             try:
                 wakeup = (port / "device/power/wakeup").read_text().strip()
             except OSError:
                 wakeup = ""
-            found[port.name] = {"enabled": "", "disabled": "wakeup_disabled"}.get(wakeup, "unknown")
+            found[port.name] = ("", {"enabled": "", "disabled": "wakeup_disabled"}.get(wakeup, "unknown"))
         return found
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:

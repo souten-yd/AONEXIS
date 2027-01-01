@@ -171,9 +171,11 @@ def _register(base: str, addresses: list[str], given: dict[str, Any], before: di
         name = node_pair._unique_name(str(given.get("name") or urlsplit(base).hostname)[:60])  # noqa: SLF001
         taken = {n["id"] for n in nodes.list_nodes()}
         slug = node_pair._slug(name)  # noqa: SLF001
-        return nodes.create(name=name, base_url=base, api_key=given["api_key"], kind=kind, trust="home_lan", trust_ack=True, username=username,
+        made = nodes.create(name=name, base_url=base, api_key=given["api_key"], kind=kind, trust="home_lan", trust_ack=True, username=username,
                             power=power, agent_power=agent_power, pair_auto=pair_auto, **ours,
                             node_id=f"{slug}-{secrets.token_hex(2)}" if slug in {*taken, nodes.LOCAL_ID} else slug)
+        node_pair.learn(made["id"], network)
+        return nodes.get(made["id"]) or made
     patch: dict[str, Any] = {"base_url": base, **ours, "api_key": given["api_key"], "kind": kind, "trust": "home_lan", "trust_ack": True, "enabled": True}
     if power["wake"] == "wol":               # 前から決めてある起こし方（家のハブ・手で決めたポートなど）は変えず、相手が知らせてきた宛先だけを新しくする
         chosen = nodes.can_wake(before.get("power") or {})
@@ -181,6 +183,7 @@ def _register(base: str, addresses: list[str], given: dict[str, Any], before: di
     nodes.update(before["id"], patch, username=username)
     nodes.remember(before["id"], "agent_power", agent_power)
     nodes.remember(before["id"], "pair_auto", pair_auto)
+    node_pair.learn(before["id"], network)
     return nodes.get(before["id"]) or before
 
 

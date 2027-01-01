@@ -27,6 +27,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import ipaddress
+import json
 import logging
 import re
 import socket
@@ -35,7 +36,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -368,6 +369,15 @@ IDLE_ACTIONS = ("none", "suspend", "poweroff")      # 使わないとき: その
 _DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}$")
 
 
+def _fill_address(node: dict, patch: Any) -> Any:
+    """Wake-on-LAN の MAC・送り先を空にして保存したら、その機械が知らせてきた値（node_pair.learn）を入れる。"""
+    seen, want = node.get("wake_seen") or {}, {**(node.get("power") or {}), **(patch if isinstance(patch, dict) else {})}
+    if want.get("wake") != "wol" or not seen.get("mac"):
+        return patch
+    mac = want.get("mac_address") or seen["mac"]
+    return {**patch, "mac_address": mac, "broadcast": want.get("broadcast") or (seen["broadcast"] if mac == seen["mac"] else "")}
+
+
 def can_wake(power: dict) -> bool:
     """起こせる設定か（Wake-on-LAN か、家のハブ＝SwitchBot の電源ボタン）。"""
     return str((power or {}).get("wake") or "none") in ("wol", "homehub")
@@ -514,6 +524,7 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
                     raise NodeError("同じ URL のノードが登録されています")
                 node["base_url"], node["models"], demote = url, [], True
                 node.pop("model_facts", None)
+                node.pop("wake_seen", None)
                 node["linked"] = []                       # 前の宛先への許しは、持ち越さない
                 changed.append("base_url")
         if patch.get("linked") is not None:               # 画面の編集からは来ない（nodes_api の NodePatch に無い）
@@ -542,7 +553,7 @@ def update(node_id: str, patch: dict, *, username: str = "") -> tuple[dict, list
                 state(node_id).ca_verified = False
                 changed.append("tls_fingerprint")
         if patch.get("power") is not None:
-            node["power"] = normalize_power(patch["power"], node.get("power"))
+            node["power"] = normalize_power(_fill_address(node, patch["power"]), node.get("power"))
             changed.append("power")
         if patch.get("enabled") is not None:
             node["enabled"] = bool(patch["enabled"])
@@ -1046,6 +1057,9 @@ async def probe(node: dict) -> dict:
             if n_status == 200 and isinstance(n_body, dict) and n_body.get("schema"):
                 own = parse_status(n_body)
                 parsed = {**parsed, **own, "info": {**(own.get("info") or {}), **(parsed.get("info") or {})}}
+                from app.models_mgmt import node_pair
+
+                await asyncio.to_thread(node_pair.learn, node["id"], n_body.get("network"))
                 able = n_body.get("power")
                 if isinstance(able, dict) and "can_poweroff" in able and not parsed["info"].get("agent_version"):       # 相手の OS の設定は、あとで変わる
                     remember(node["id"], "agent_power", {"can_reboot": False, **{key: able.get(key) is True for key in ("can_suspend", "can_poweroff")}})
@@ -1213,6 +1227,19 @@ def remember(node_id: str, key: str, value: Any) -> None:
                 return
 
 
+def amend(node_id: str, change: Callable[[dict], None]) -> None:
+    """登録の 1 件を、読んでから書くまで他の変更を挟まずに変える（変わったときだけ保存する）。"""
+    with _lock:
+        data = _load()
+        node = next((n for n in data["nodes"] if n["id"] == node_id), None)
+        if node is None:
+            return
+        before = json.dumps(node, sort_keys=True)
+        change(node)
+        if json.dumps(node, sort_keys=True) != before:
+            _save(data)
+
+
 def _remember_models(node_id: str, models: list[str]) -> None:
     with _lock:
         data = _load()
@@ -1372,7 +1399,14 @@ def view(node: dict) -> dict:
         "p95_ms": round(st.stat.p95(), 1) if st.stat.ring else None, "gpu": st.gpu, "vram": st.vram, "info": st.info, "model_info": st.model_info,
         "loaded": st.loaded, "fetch": st.fetch, "auto_fetch": bool(node.get("auto_fetch")), "switching": st.switching, "power": power, "remote": _remote_view(node, st),
         "agent_power": node.get("agent_power"), "pair_auto": node.get("pair_auto"),
+        "wake_seen": _wake_seen_view(node),
     }
+
+
+def _wake_seen_view(node: dict) -> dict | None:
+    from app.models_mgmt import node_pair
+
+    return (seen := node.get("wake_seen")) and {**seen, "reason_text": node_pair.WAKE_REASONS.get(seen["reason"], "")}
 
 
 def _remote_view(node: dict, st: State) -> dict:

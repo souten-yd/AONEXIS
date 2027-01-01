@@ -630,10 +630,12 @@ class MacPlatform(HostPlatform):
     def power_abilities(self) -> dict[str, str]:
         return {"can_suspend": "yes", "can_poweroff": "yes"}         # 電源を切る方は、初回だけこの Mac の画面で許可が要る（power）
 
-    def wired_ports(self) -> dict[str, str]:
-        ports = re.findall(r"Hardware Port: (.+)\nDevice: (\S+)", _run("/usr/sbin/networksetup", "-listallhardwareports")[1])
+    def lan_ports(self) -> dict[str, tuple[str, str]]:
+        # macOS は、常駐のプログラムには MAC を 02:00:00:00:00:00 と隠して返す（getifaddrs・ifconfig）。本物は networksetup が答える
+        ports = re.findall(r"Hardware Port: (.+)\nDevice: (\S+)\nEthernet Address: (\S+)", _run("/usr/sbin/networksetup", "-listallhardwareports")[1])
         wakes = re.search(r"^\s*womp\s+1\b", _run("/usr/bin/pmset", "-g")[1], re.M)       # 「ネットワークアクセスによってスリープを解除」
-        return {device: "" if wakes else "wakeup_disabled" for name, device in ports if re.search(r"Ethernet|LAN", name)}
+        return {device: (mac, "wifi_only" if name == "Wi-Fi" else "" if wakes else "wakeup_disabled")
+                for name, device, mac in ports if re.search(r"Ethernet|LAN|^Wi-Fi$", name)}
 
     def reload_web(self, delay: int = 1) -> tuple[bool, str]:
         """自分に終了の合図を送る。登録（KeepAlive）が起動し直す。登録されていなければ、止まったままになるので断る。"""
