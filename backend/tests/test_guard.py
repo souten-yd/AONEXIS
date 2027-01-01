@@ -11,6 +11,7 @@ import asyncio
 import http.client
 import json
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -96,7 +97,10 @@ def machine(tmp_path, monkeypatch):
     for name, body in (("systemctl", f'case "$2" in list-units) /bin/cat {tmp_path}/units;; kill) {gone};; esac'), ("podman", 'case "$1" in ps) echo cd-strata-a; echo postgres;; esac')):
         (tools / name).write_text(f'#!/bin/sh\necho {name} >> {tmp_path}/begun\n{slow}\necho "{name} $*" >> {calls}\n{body}\n')
         (tools / name).chmod(0o755)
-    monkeypatch.setenv("PATH", str(tools))
+    # PATH そのものは替えない。同じプロセスで動いているアプリの常駐（数値の収集など）まで、この道具を呼んでしまう（2027-01-01 の CI）
+    real = subprocess.Popen
+    only_in(monkeypatch, aonexis_guard, "shutil", which=lambda name: shutil.which(name, path=str(tools)))
+    only_in(monkeypatch, aonexis_guard, "subprocess", Popen=lambda argv, **how: real(argv, **{**how, "env": {**(how.get("env") or os.environ), "PATH": str(tools)}}))
     monkeypatch.delenv("CONTROL_DECK_ISOLATED", raising=False)
     monkeypatch.setattr(aonexis_guard, "PROC", str(tmp_path / "proc"))
     (tmp_path / "proc").mkdir()
