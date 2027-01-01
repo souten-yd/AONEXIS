@@ -5,9 +5,10 @@
 
   ./deck.sh addon list [--json]
   ./deck.sh addon show <道具>
-  ./deck.sh addon run <道具> [--json '{"prompt": "…", "inputs": [{"grant_id": "@下絵.png"}]}']
+  ./deck.sh addon run <道具> [--json '{"prompt": "…", "inputs": [{"grant_id": "@下絵.png"}]}'] [--save <フォルダ>]
   ./deck.sh addon mcp
   どれも [--with board,work] を付けられる
+  --save は、ほかの機械で作った物の写しをそのフォルダにも置く（. なら、いるフォルダ。同じ名前があれば番号を付ける）
 
 @<ファイル> は、その場でファイルを読む許可に替わる（@out:<フォルダ> は、書き出す許可）。run の --json は - で標準入力からも読める。
 mcp は、MCP に対応した AI の道具箱になる。登録の例:
@@ -21,6 +22,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from typing import Any
@@ -87,6 +89,26 @@ def _granted(value: Any, addon_id: str, user_id: int) -> Any:
         raise Asked(f"{path} を渡せません: {exc}") from exc
 
 
+def _save(answer: dict[str, Any], folder: str) -> None:
+    """ほかの機械から届いた物を、頼んだ人のフォルダへ写す。同じ名前の物は消さずに、番号を付ける。"""
+    target = _here() / Path(folder).expanduser()
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        for item in answer.get("received") or []:
+            source, count = Path(item["path"]), 1
+            while True:
+                path = target / (source.name if count == 1 else f"{source.stem} ({count}){source.suffix}")
+                try:
+                    with source.open("rb") as read, path.open("xb") as write:
+                        shutil.copyfileobj(read, write)
+                    break
+                except FileExistsError:
+                    count += 1
+            item["saved"] = str(path)
+    except OSError as exc:
+        raise Asked(f"作れましたが、{target} へ写せません: {exc.strerror or exc}。届いた物: {', '.join(item['path'] for item in answer.get('received') or [])}") from exc
+
+
 def _tool(name: str) -> dict[str, Any]:
     tools = {tool["name"]: tool for tool in bridge._host_request("/tools")["tools"]}      # noqa: SLF001
     found = execution._match_tool_name(name, list(tools))                                 # noqa: SLF001
@@ -112,6 +134,7 @@ def _parser() -> argparse.ArgumentParser:
             sub.add_argument("--json", action="store_true")
         if verb == "run":
             sub.add_argument("--json", default="{}")
+            sub.add_argument("--save", default="", metavar="フォルダ")
         sub.add_argument("--with", dest="extra", default="", help="Add-on のほかに足す道具（board,work）")
     return parser
 
@@ -142,6 +165,8 @@ def main(argv: list[str] | None = None) -> int:
         if addon_id := (tool.get("_meta") or {}).get("addon"):
             arguments = _granted(arguments, addon_id, user_id)
         answer = bridge._host_request("/call", payload={"name": tool["name"], "arguments": arguments})      # noqa: SLF001
+        if args.save:
+            _save(answer, args.save)
         print(json.dumps(answer, ensure_ascii=False, indent=2))
         return 0
     except (Asked, bridge.BridgeError) as exc:

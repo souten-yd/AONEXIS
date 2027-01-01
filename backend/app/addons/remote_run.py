@@ -678,7 +678,7 @@ async def asset(machine: str, addon_id: str, asset_id: str, *, subject: str, act
     row = next((row for row in await asyncio.to_thread(_waiting, addon_id) if _owed(node, row) and (
         asset_id in row["assets"] or any(item.get("asset_id") == asset_id for item in row["files"]))), None)
     if row is None:                        # 書き出した物の控えが無い・ほかの人が頼んだ物
-        refused = asset_id.startswith("asset:") or await asyncio.to_thread(inbox.find, addon_id, asset_id) is not None
+        refused = await asyncio.to_thread(lambda: grants.asset_record(asset_id) or inbox.find(addon_id, asset_id)) is not None
     else:
         refused = actor_user_id is not None and row["owner"] != actor_user_id
     if refused:
@@ -701,11 +701,11 @@ async def asset(machine: str, addon_id: str, asset_id: str, *, subject: str, act
 
 
 def kept(addon_id: str, asset_id: str, actor_user_id: int | None = None) -> Path | None:
-    """もう受け取っている物の場所（書き出しは addon-assets の記録、Add-on 自身の asset は受け取り箱）。"""
-    if not asset_id.startswith("asset:"):
-        found = inbox.find(addon_id, asset_id)
-        return Path(found["path"]) if found and (actor_user_id is None or actor_user_id in found["owner_user_ids"]) else None
-    record = grants.asset_record(asset_id)
+    """もう受け取っている物の場所（Add-on 自身の asset は受け取り箱、書き出しは addon-assets の記録）。"""
+    found = inbox.find(addon_id, asset_id)
+    if found is not None:
+        return Path(found["path"]) if actor_user_id is None or actor_user_id in found["owner_user_ids"] else None
+    record = grants.asset_record(asset_id) if asset_id.startswith("asset:") else None
     if record is None or record.get("addon_id") != addon_id or (actor_user_id is not None and record.get("owner_user_id") != actor_user_id):
         return None
     path = Path(record["path"])

@@ -201,6 +201,8 @@ class Lender:
                  "schema_paths": ["/schemas/agent-tool", "/schemas/workflow-input", "/schemas/workflow-output"]}
                 for key, value in self.manifests.items() if key in me["addons"]]}
         if re.fullmatch(r"/addons/[^/]+/schema", path):
+            if query["path"] == [getattr(self, "bad_schema", "")]:
+                return self._no(502, "invalid_schema")
             title = self.manifests[path.split("/")[2]]["version"]
             return 200, {**TOOL_SCHEMA, "title": title} if query["path"] == ["/schemas/agent-tool"] else {"type": "object"}
         if (method, path) == ("POST", "/uploads"):
@@ -1193,6 +1195,43 @@ def test_received_assets_have_names_people_can_read(world):
     assert names[0] == "港の朝.png" and names[2] == "夕焼けの海 v1.5.png", names
     assert re.fullmatch(r"\S.* \d{4}-\d\d-\d\d \d\d時\d\d分\.png", names[1]) and "asset" not in names[1], names
     assert {item["addon_name"] for item in items} == {"Media Forge"}
+
+
+def test_an_asset_named_like_an_exported_file_arrives_too(world):
+    """目的: id が asset:… の Add-on（SonicForge）の物も、受け取り箱へ届いて、後から開けること。
+    評価: 届いて貸す側へ知らせ、通信なしで中身を返す。ほかの人には見せない。控えの無い id は貸す側へ尋ねて、無ければ断る。
+    対象: remote_run.kept・asset。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。"""
+    from app.addons import execution
+
+    world.borrow()
+    sound = f"asset:{uuid.uuid4()}"
+    world.lender.asset_name, world.lender.assets = "speech.wav", {sound: b"RIFF"}
+    assert world.tool(prompt="a")["error"] is None
+    assert world.lender.runs["r1"]["received"] == {"files": [], "assets": [sound]}
+    count = len(world.lender.seen)
+
+    def fetch(asset_id, user=world.user_id):
+        return world.call(execution.fetch_asset, "media-forge", ASSETS, asset_id, subject="test", actor_user_id=user)
+
+    assert fetch(sound) == b"RIFF" and len(world.lender.seen) == count
+    for asset_id, user in ((sound, world.user_id + 999), (f"asset:{uuid.uuid4()}", world.user_id)):
+        with pytest.raises(execution.AddonExecutionError):
+            fetch(asset_id, user)
+
+
+def test_one_wrong_schema_does_not_stop_the_other_tools(world):
+    """目的: 入力の形が誤った道具が 1 つあっても、Add-on を借りられて、ほかの道具は使えること。
+    評価: 1 つだけ invalid_schema で断られても登録が済み、ほかの schema は読めて、道具が動く。誤った物だけ schema_unavailable。
+    対象: remote._adopt。根拠: 2027-01-01 に MediaForge を Mac へ登録できなかった。"""
+    from app.addons import execution
+
+    world.lender.bad_schema = "/schemas/workflow-input"
+    world.borrow()
+    assert world.call(execution.schema, "media-forge", "/schemas/agent-tool")["title"] == "1.0.0"
+    assert world.tool(prompt="a")["error"] is None
+    with pytest.raises(execution.AddonExecutionError) as bad:
+        world.call(execution.schema, "media-forge", "/schemas/workflow-input")
+    assert bad.value.code == "schema_unavailable"
 
 
 def test_asset_failures_and_cancel_follow_the_inbox(world, monkeypatch, tmp_path):

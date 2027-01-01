@@ -27,6 +27,7 @@ BASE = "/api/v1/llm/v1/lend"
 ADMIN = "/api/v1/addon-lending"
 SCHEMA = {"type": "object", "required": ["prompt"], "properties": {"prompt": {"type": "string"}}}
 MOVIE = bytes(range(256)) * 9000                     # 2.3 MB。Add-on 自身の asset の中身
+SOUND = "asset:0c9f2a8e-5c1e-4c55-9a4e-9d5f0f6f2b11"
 
 
 def grant() -> str:
@@ -82,6 +83,8 @@ class FakeAddon:
             return httpx.Response(200, json={"asset_id": asset["asset_id"], "source": source})
         if mode == "asset":
             return httpx.Response(200, json={"asset_ids": ["asset_movie1", "asset_movie1"], "note": "asset の話", "nested": [{"id": "asset_movie2"}]})
+        if mode == "sound":
+            return httpx.Response(200, json={"result": {"asset_id": SOUND}, "saved": given["saved"]})
         return httpx.Response(200, json={"answer": "できました"})
 
 
@@ -627,6 +630,21 @@ def test_assets_are_only_the_ones_in_the_answers_and_can_be_resumed(lender):
     assert borrower.call("POST", f"/runs/{run['run_id']}/received", json={"assets": ["asset_movie1"]}).json() == {"remaining": 1}
     assert list(box.iterdir()) == []
     refused(borrower.call("POST", f"/runs/{run['run_id']}/received", json={"assets": ["asset_other"]}), 404, "item_not_found")
+
+
+def test_an_assets_name_may_look_like_a_host_file(lender, monkeypatch):
+    """目的: id が asset:… の Add-on（SonicForge）の物も渡し、同じ形の、Host が書き出した物は渡さないこと。
+    評価: 答えに両方あるとき、渡す一覧に入るのは Add-on の物だけ。中身も取れる。書き出した物は 404。
+    対象: lending._own_assets。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。"""
+    from app.addon_runtime import grants
+
+    host = f"asset:{uuid.uuid4()}"
+    monkeypatch.setattr(grants, "asset_record", lambda asset_id: {"id": asset_id} if asset_id == host else None)
+    borrower = lender.borrower().approved()
+    run = borrower.finish(borrower.start({"mode": "sound", "saved": host}))
+    assert [item["id"] for item in run["assets"]] == [SOUND]
+    assert borrower.call("GET", f"/assets/fake-addon/{SOUND}").content == MOVIE
+    refused(borrower.call("GET", f"/assets/fake-addon/{host}"), 404, "asset_not_found")
 
 
 def test_an_asset_over_the_limit_leaves_nothing_behind(lender, monkeypatch):
