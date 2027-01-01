@@ -47,6 +47,7 @@ class Peer:
                             {"id": "pc-side", "kind": "chat", "loaded": True, "context_length": None},
                             {"id": "pc-embed", "kind": "embedding", "loaded": True, "context_length": 2048}]
         self.sent: list[tuple[dict, dict]] = []
+        self.status = 200                       # 200 以外: 機械は起きているが、モデルの起動などに失敗して断る
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -74,6 +75,8 @@ class Peer:
             def do_POST(self):  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
                 outer.sent.append(({k.lower(): v for k, v in self.headers.items()}, body))
+                if outer.status != 200:
+                    return self._json(outer.status, {"detail": "モデル pc-main の起動に失敗しました"})
                 self._json(200, {"choices": [{"message": {"content": f"from {body.get('model')}"}}]})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
@@ -282,10 +285,10 @@ def test_agent_in_front_of_aonexis_hides_the_marks(peers, monkeypatch):
     assert _join(peer)["models"] == ["pc-main", "pc-side", "pc-small"]
 
 
-def _send(admin_client, headers=None, model="pc-main"):
+def _send(admin_client, headers=None, model="pc-main", stream=False):
     key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
     return admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}", **(headers or {})},
-                             json={"model": model, "messages": [{"role": "user", "content": "こんにちは"}]})
+                             json={"model": model, "messages": [{"role": "user", "content": "こんにちは"}], **({"stream": True} if stream else {})})
 
 
 def test_relay_carries_protection_usage_and_priority(peers, admin_client):

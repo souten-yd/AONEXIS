@@ -90,7 +90,7 @@ def _maya_prepared(monkeypatch, *, on_demand=True):
         healthy["ok"] = True
         return True, ""
     monkeypatch.setattr(maya_s, "start_instance", start)
-    async def wait_ready(*, timeout_seconds=900, alias="maya-s"):
+    async def wait_ready(**_kwargs):
         return healthy["ok"]
     monkeypatch.setattr(maya_s, "wait_ready", wait_ready)
     return started, released.calls

@@ -374,7 +374,10 @@ def _last_words(runtime: str, alias: str, log_path, offset: int) -> str:
     """起動に失敗した理由として見せる、今回の起動のログの最後の行（鍵は伏せる）。"""
     from app.logs.service import redact_text
     from app.models_mgmt import local_llm
+    from app.resources import pressure
 
+    if pressure.was_cut(alias):
+        return "この機械のメモリが足りなくなったので、モデルの読み込みを途中で止めました。使っていないアプリを閉じてから、もう一度試してください"
     module = local_llm.module_for(runtime)
     line = ""
     if log_path is not None:

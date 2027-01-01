@@ -532,8 +532,9 @@ class LocalLlmCapacityProvider(ResourceProvider):
 
         quiet_seconds: メモリの圧迫（resources/pressure）から呼ぶとき。使用中なら終わるのを待たずに断り、最後の返事から
         この秒数がたっていなければ降ろさない（内部の直結の分も数える）。圧迫の手を drain で止めないため。
+        起動の途中・載ったばかりのモデルも降ろさない（待っている人の要求が、起動の失敗になる）。
         """
-        from app.models_mgmt import live_stats
+        from app.models_mgmt import live_stats, model_turn
 
         policy = get_policy()
         if self.has_residency_hold():
@@ -545,6 +546,8 @@ class LocalLlmCapacityProvider(ResourceProvider):
                 return False, "already_stopping", 0
             if quiet_seconds is not None and self._active_requests:
                 return False, "in_use", 0
+            if quiet_seconds is not None and (coming := model_turn.coming_up(quiet_seconds)):
+                return False, coming, 0
             if quiet_seconds is not None and live_stats.busy_during(time.monotonic() - quiet_seconds):
                 return False, "recently_used", 0
             self._draining = True

@@ -212,7 +212,9 @@ def test_broken_contents_never_become_a_usable_copy(two):
             list(snapshot.unpack(bytes(data[:-5])))
     copy, _ = send(two, finish=False)
     victim = two.pc / "data/standby/incoming/files" / VIDEO
-    victim.write_bytes(b"x" + victim.read_bytes()[1:])
+    body = bytearray(victim.read_bytes())
+    body[0] ^= 1                                   # 中身は乱数。決まった字へ書き換えると、256 回に 1 回は元と同じになる
+    victim.write_bytes(body)
     copy.run(copy.check)
     assert copy.state == "failed" and "合いません" in copy.error and incoming.copies() == []
 

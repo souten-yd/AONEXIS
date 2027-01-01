@@ -683,6 +683,12 @@ def is_available(node: dict) -> bool:
     return not st.busy and st.healthy is not False and time.monotonic() >= st.cooldown_until
 
 
+def refused(node: dict) -> bool:
+    """直前の依頼に、起きているが失敗を返した（HTTP 5xx）ので外している間か。機械が落ちているのとは分けて伝えるため。"""
+    st = state(node["id"])
+    return bool(node.get("enabled", True)) and time.monotonic() < st.cooldown_until and st.last_error.startswith("HTTP ")
+
+
 def _fail_threshold(node: dict) -> int:
     return 1 if node.get("on_demand") else ALLOWED_FAILS
 

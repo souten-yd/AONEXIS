@@ -10,7 +10,7 @@ import asyncio
 import fcntl
 import contextlib
 from contextlib import contextmanager
-from functools import wraps
+from functools import partial, wraps
 import json
 import logging
 import os
@@ -34,7 +34,11 @@ logger = logging.getLogger(__name__)
 
 _REPO = "https://github.com/mw00/project-maya.git"
 _RELEASE = "https://api.github.com/repos/mw00/project-maya/releases/latest"
+_RELEASES = "https://api.github.com/repos/mw00/project-maya/releases?per_page=30"
 _TAG = re.compile(r"^v[0-9]+[.][0-9]+[.][0-9]+$")
+# AONEXIS が扱える系統。v2 は、準備の手順・一覧・設定の形・モデルの持ち方が別物で、v1 で登録したモデルは起動しない
+# （2027-01-01: 自動更新が v1.2.48 から v2.0.1 へ上げ、登録済みの 3 つとも動かなくなった）。系統が変わる版は、対応してから入れる。
+_MAJOR = 1
 _UNIT = "control-deck-maya-s.service"
 _ALIAS = "maya-s"
 ALIAS = _ALIAS
@@ -113,8 +117,13 @@ def _config() -> Path | None:
     return _find_config()
 
 
+class MayaBusy(MayaError):
+    """別の操作がロックを持っている（待てば終わる）。ほかの MayaError は、待っても直らない。"""
+
+
 @contextmanager
-def _operation_lock():
+def _operation_lock(*, strict: bool = True):
+    """strict=False は、途中で終わった更新を戻せなくても進む操作（止める・消す）。戻せないせいで、止めることまでできなくしない。"""
     directory = root()
     if directory.is_symlink():
         raise MayaError("管理ディレクトリがシンボリックリンクです")
@@ -129,18 +138,30 @@ def _operation_lock():
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
-            raise MayaError("Maya-Sの別の操作が実行中です") from exc
+            raise MayaBusy("Maya-Sの別の操作が実行中です") from exc
+        # 更新は始めから終わりまでこのロックを持つ。取れたのに控えが残っていれば、更新の途中で本体が落ちている
+        try:
+            if _restore_previous():
+                logger.warning("途中で終わっていた Maya の更新を、更新の前の姿へ戻しました")
+        except (MayaError, OSError) as exc:
+            logger.warning("途中で終わった Maya の更新を、元へ戻せませんでした: %s", exc)
+            if strict:
+                raise MayaError("途中で終わった更新を元へ戻せません。空き容量を確かめて、もう一度試してください。"
+                                "直らなければ、Maya を削除して入れ直してください（モデルのファイルは残ります）") from exc
         yield
     finally:
         os.close(descriptor)
 
 
-def _serialized(fn):
+def _serialized(fn=None, *, strict: bool = True):
+    if fn is None:
+        return partial(_serialized, strict=strict)
+
     @wraps(fn)
     def call(*args, **kwargs):
         if os.geteuid() == 0:
             raise MayaError("Maya-Sの管理操作はrootで実行できません")
-        with _operation_lock():
+        with _operation_lock(strict=strict):
             return fn(*args, **kwargs)
     return call
 
@@ -215,18 +236,35 @@ def _exec(argv: list[str], *, cwd: Path | None = None, timeout: int = 120,
 
 
 def _latest_release() -> str:
-    try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
-        meta = json.loads(github_api.get_sync(
-            _RELEASE, hosts=egress.GITHUB_API, limit=2_000_000,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Maya-S"}))
-    except (OSError, ValueError, egress.EgressRejected) as exc:
-        raise MayaError("Project MayaのGitHub Releaseを取得できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")) from exc
-    tag = meta.get("tag_name")
+    """AONEXIS が扱える系統（_MAJOR）の、いちばん新しい正式な版。"""
+    meta = _github(_RELEASE)
+    tag = meta.get("tag_name") if isinstance(meta, dict) else None
     if not isinstance(tag, str) or not _TAG.fullmatch(tag):
         raise MayaError("Project Mayaのリリースタグが不正です")
     if meta.get("draft") or meta.get("prerelease"):
         raise MayaError("プレリリースは導入できません")
-    return tag
+    if _version(tag)[0] == _MAJOR:
+        return tag
+    rows = _github(_RELEASES)
+    usable = [str(row["tag_name"]) for row in (rows if isinstance(rows, list) else [])
+              if isinstance(row, dict) and _TAG.fullmatch(str(row.get("tag_name") or ""))
+              and not row.get("draft") and not row.get("prerelease") and _version(str(row["tag_name"]))[0] == _MAJOR]
+    if not usable:
+        raise MayaError(f"AONEXISが扱える Maya v{_MAJOR} 系の版が見つかりません（最新は {tag}）")
+    return max(usable, key=_version)
+
+
+def _version(tag: str) -> tuple[int, ...]:
+    return tuple(map(int, tag.lstrip("v").split(".")))
+
+
+def _github(url: str) -> object:
+    try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
+        return json.loads(github_api.get_sync(
+            url, hosts=egress.GITHUB_API, limit=2_000_000,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Maya-S"}))
+    except (OSError, ValueError, egress.EgressRejected) as exc:
+        raise MayaError("Project MayaのGitHub Releaseを取得できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")) from exc
 
 
 def _running(alias: str = _ALIAS) -> bool:
@@ -309,8 +347,97 @@ async def install_stream(job=None) -> dict:
     return await asyncio.to_thread(_install)
 
 
+# 更新の前の姿。コードだけを戻しても、作り直した実行ファイル・設定・登録は新しい版のまま残るので、まとめて控える。
+_KEPT_ROOT = ("instances.json", "model-prepared.json", "settings.json", "managed.json", "build-version")
+_KEPT_ENGINE = ("maya-*.json", "run-maya-*.sh")
+
+
+def _previous() -> Path:
+    return root() / "previous"
+
+
+def _clear_git_locks() -> None:
+    """途中で止められた git が残したロックを消す（残っていると、以後の git が全部失敗する）。
+    管理ディレクトリの git は、ここのロックの中でしか動かさないので、持ち主はもう居ない。Lock held by the caller."""
+    for name in ("index.lock", "HEAD.lock", "shallow.lock"):
+        (source() / ".git" / name).unlink(missing_ok=True)
+
+
+def _keep_previous(commit: str) -> None:
+    """更新の前の姿を控える。commit のファイルは最後に書く（それがあれば、控えは完全）。"""
+    kept = _previous()
+    shutil.rmtree(kept, ignore_errors=True)
+    (kept / "engine").mkdir(parents=True, mode=0o700)
+    for name in _KEPT_ROOT:
+        if (root() / name).is_file():
+            shutil.copy2(root() / name, kept / name)
+    for path in (p for pattern in _KEPT_ENGINE for p in source().glob(pattern)):
+        if path.is_file() and not path.is_symlink():
+            shutil.copy2(path, kept / "engine" / path.name)
+    if _build_dir().is_dir():
+        shutil.copytree(_build_dir(), kept / "build-hip", symlinks=True)
+    os.sync()                              # 電源が落ちても、commit があるのに中身が無い控えを残さない
+    with open(kept / "commit.part", "w", encoding="utf-8") as file:
+        file.write(commit)
+        file.flush()
+        os.fsync(file.fileno())
+    os.replace(kept / "commit.part", kept / "commit")
+
+
+def _drop_previous() -> None:
+    """控えを捨てる。途中で終わった更新は、登録の一覧からモデルを外したままのことがあるので、一覧だけは控えの物へ戻す
+    （重みは残っているので、入れ直せばまた使える）。Lock held by the caller."""
+    kept = _previous()
+    if (kept / "commit").is_file() and (kept / "instances.json").is_file():
+        shutil.copy2(kept / "instances.json", root() / "instances.json")
+    shutil.rmtree(kept, ignore_errors=True)
+
+
+def _restore_previous() -> bool:
+    """完全な控えがあれば、更新の前の姿へ戻す。Lock held by the caller."""
+    kept = _previous()
+    if not (kept / "commit").is_file():
+        return False
+    commit = (kept / "commit").read_text(encoding="utf-8").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", commit):
+        return False                       # 控えが完全になる前に切れた = 更新はまだ何も変えていない
+    if not source().exists():              # 削除の途中で切れた。戻す先のコードはもう無いので、登録だけを戻す
+        _drop_previous()
+        return False
+    _clear_git_locks()
+    _exec(["git", "checkout", "--force", "--detach", commit], cwd=source(), timeout=600)
+    for name in _KEPT_ROOT:
+        if (kept / name).is_file():
+            shutil.copy2(kept / name, root() / name)
+        else:
+            (root() / name).unlink(missing_ok=True)
+    for path in (p for pattern in _KEPT_ENGINE for p in source().glob(pattern)):
+        if not (kept / "engine" / path.name).is_file():
+            path.unlink()
+    for path in (kept / "engine").iterdir():
+        shutil.copy2(path, source() / path.name)
+    if (kept / "build-hip").is_dir():
+        shutil.rmtree(_build_dir(), ignore_errors=True)
+        (kept / "build-hip").rename(_build_dir())
+    (kept / "commit").unlink()
+    shutil.rmtree(kept, ignore_errors=True)
+    return True
+
+
+def _refused() -> dict:
+    """前に入れて、登録済みのモデルを準備できなかった版。毎日の自動更新は、次の版が出るまで飛ばす（人が押せば試す）。"""
+    try:
+        value = json.loads((root() / "refused.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
 @_serialized
 def _update() -> dict:
+    """更新し、登録済みのモデルも新しい版に合わせて準備し直す（ダウンロードはしない）。途中のどこで失敗しても、
+    準備し直せないモデルが 1 つでもあっても、更新の前の姿へ戻す: 動いていたモデルを、更新のせいで動かなくしない。
+    全部を 1 つのロックの中で行う（間にモデルの起動や登録を挟ませない）。"""
     if not installed():
         raise MayaError("管理導入したMaya-Sがありません")
     if _any_running():
@@ -319,7 +446,11 @@ def _update() -> dict:
     current = runtime_status()["version"]
     if current == tag:
         ensure_tokenizers()   # 版が同じでも、足りない tokenizers は入れる（更新ボタンが直す入口）
-        return runtime_status()
+        refreshed, broken = _refresh_all()
+        if broken:
+            raise MayaError(f"登録済みのモデルを準備し直せませんでした: {broken}")
+        return {**runtime_status(), "refreshed": refreshed}
+    _clear_git_locks()
     # Source stays in place so generated local configs are retained. Never reset dirty code.
     if _exec(["git", "status", "--porcelain", "--untracked-files=no"],
              cwd=source()).stdout.strip():
@@ -328,60 +459,78 @@ def _update() -> dict:
     if not re.fullmatch(r"[0-9a-f]{40}", previous_commit):
         raise MayaError("更新前のコミットを確認できません")
     _exec(["git", "fetch", "--depth", "1", "origin", "tag", tag], cwd=source(), timeout=600)
-    keep_env = _config_env()
-    changed = False
     try:
-        _exec(["git", "checkout", "--detach", tag], cwd=source(), timeout=60)
-        changed = True
-        if _config() is not None:
-            # Rebuild the managed engine explicitly, not during ControlDeck startup.
-            # Upstream --yes never downloads weights unless --download-model is present;
-            # it does fetch the 1.14 GB image encoder once (pictures are on).
-            gpu = 0
-            try:
-                gpu = int(json.loads(_prepared_marker().read_text(encoding="utf-8")).get("gpu_index", 0))
-            except (ValueError, OSError, AttributeError):
-                pass
-            _exec(["bash", str(entrypoint()), "--setup", "--backend", "hip",
-                   "--gpu", str(gpu), "--model", _MODEL, "--context", "8192",
-                   "--yes", "--plain", "--no-start",
-                   "--models-dir", str(models_dir()), "--port", str(_PORT),
-                   "--host", "127.0.0.1"], cwd=source(), timeout=3*3600)
-    except MayaError:
-        if changed:
-            try:
-                _exec(["git", "checkout", "--detach", previous_commit],
-                      cwd=source(), timeout=60)
-            except MayaError:
-                raise MayaError("Maya更新とコード復旧に失敗しました。手動確認が必要です") from None
-        raise
+        _keep_previous(previous_commit)
+    except OSError as exc:
+        shutil.rmtree(_previous(), ignore_errors=True)
+        raise MayaError("更新の前の姿を控えられないので、更新しません（空き容量を確かめてください）") from exc
+    try:
+        _switch(tag)
+        refreshed, broken = _refresh_all()
+        if broken:
+            raise MayaError(f"登録済みのモデル（{broken}）を準備できません")
+    except Exception as exc:  # noqa: BLE001 - 何で失敗しても、動いていた姿へ戻す
+        logger.warning("Maya を %s へ更新できませんでした: %s", tag, exc)
+        try:
+            _restore_previous()
+        except (MayaError, OSError) as failed:
+            raise MayaError(f"{tag} への更新に失敗し、{current} へも戻せませんでした（{failed}）。"
+                            "次の操作で、もう一度戻します") from exc
+        reason = str(exc) if isinstance(exc, MayaError) else f"{exc.__class__.__name__}"
+        (root() / "refused.json").write_text(json.dumps({"tag": tag, "reason": reason}, ensure_ascii=False), encoding="utf-8")
+        raise MayaError(f"{tag} へ更新できなかったので、{current} へ戻しました: {reason}") from exc
+    (_previous() / "commit").unlink()      # 先に「完全な控え」でなくす（消す途中で落ちても、戻さない）
+    shutil.rmtree(_previous(), ignore_errors=True)
+    (root() / "refused.json").unlink(missing_ok=True)
+    return {**runtime_status(), "refreshed": refreshed}
+
+
+def _switch(tag: str) -> None:
+    """コードを tag にし、最初のモデル（maya-s）を準備し直して、版を記録する。"""
+    keep_env = _config_env()
+    _exec(["git", "checkout", "--detach", tag], cwd=source(), timeout=600)
+    if _config() is not None:
+        # Rebuild the managed engine explicitly, not during ControlDeck startup.
+        # Upstream --yes never downloads weights unless --download-model is present;
+        # it does fetch the 1.14 GB image encoder once (pictures are on).
+        gpu = 0
+        try:
+            gpu = int(json.loads(_prepared_marker().read_text(encoding="utf-8")).get("gpu_index", 0))
+        except (ValueError, OSError, AttributeError):
+            pass
+        _exec(["bash", str(entrypoint()), "--setup", "--backend", "hip",
+               "--gpu", str(gpu), "--model", _MODEL, "--context", "8192",
+               "--yes", "--plain", "--no-start",
+               "--models-dir", str(models_dir()), "--port", str(_PORT),
+               "--host", "127.0.0.1"], cwd=source(), timeout=3*3600)
     _enable_fit_max_tokens(keep_env)
     ensure_tokenizers()
     _marker().write_text(json.dumps({"source": _REPO, "tag": tag}), encoding="utf-8")
-    return runtime_status()
+
+
+def _refresh_all() -> tuple[list[dict], str]:
+    """登録済みのモデルの準備し直しの結果と、できなかったモデルの名前。"""
+    refreshed = _refresh_registered()
+    return refreshed, "、".join(row["alias"] for row in refreshed if row["status"] == "failed")
 
 
 async def update_stream(job=None) -> dict:
     if job:
         job.set_progress("Project Maya正式Releaseへ更新中。モデルは再取得しません", 0, 1)
-    state = await asyncio.to_thread(_update)
-    # 追加で登録したモデルも新しいエンジンと一覧に合わせて準備し直す（ダウンロードはしない）。
-    if _registry():
-        if job:
-            job.set_progress("登録済みのモデルを新しい版に合わせて準備し直しています", 0, 1)
-        state = {**state, "refreshed": await asyncio.to_thread(refresh_registered)}
-    return state
+    return await asyncio.to_thread(_update)
 
 
 async def available_update() -> dict:
     current = (await asyncio.to_thread(runtime_status))["version"]
     try:
         latest = await asyncio.to_thread(_latest_release)
-        def ver(tag: str) -> tuple[int, int, int]:
-            return tuple(map(int, tag.lstrip("v").split(".")))
-        newer = bool(current and _TAG.fullmatch(current) and ver(latest) > ver(current))
+        # 扱えない系統が入っている機械では、扱える系統へ戻すことも「更新」として出す
+        newer = bool(current and _TAG.fullmatch(current)
+                     and (_version(current)[0] != _MAJOR or _version(latest) > _version(current)))
+        refused = await asyncio.to_thread(_refused)
         return {"installed_tag": current, "latest_tag": latest, "update_available": newer,
-                "published_at": "", "error": ""}
+                "published_at": "", "error": "",
+                "held": str(refused.get("reason") or "前に失敗した版です") if newer and refused.get("tag") == latest else ""}
     except MayaError as exc:
         return {"installed_tag": current, "latest_tag": "",
                 "update_available": False, "published_at": "", "error": str(exc)}
@@ -606,12 +755,16 @@ def start_instance(alias: str = _ALIAS) -> tuple[bool, str]:
         return False, "明示的なMayaモデル準備が必要です"
     if _running(alias):
         return True, ""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+    _stopped.discard(alias)
+    vram_gate.clear_problem(alias)         # 前の回の理由を、この回の結果として出さない
     try:
         if record["legacy"]:
             _ensure_alias_port_available()
         # One Maya model fills the card: stop the other one first.
         for other in _records():
             if other["alias"] != alias and _running(other["alias"]):
+                _stopped.add(other["alias"])
                 _exec(["systemctl", "--user", "stop", _unit(other["alias"])], timeout=600)
         if _port_busy(record["port"]):
             raise MayaError(f"127.0.0.1:{record['port']}が別のサーバーに使用されています")
@@ -624,13 +777,12 @@ def start_instance(alias: str = _ALIAS) -> tuple[bool, str]:
                str(record["port"]), "--host", "127.0.0.1"], cwd=source(), timeout=45)
     except (MayaError, OSError, ValueError) as exc:
         return False, str(exc)
-    from app.models_mgmt import large_model_lifecycle
     large_model_lifecycle.mark_used(large_model_lifecycle.MAYA, alias)
     large_model_lifecycle.follow_selection(large_model_lifecycle.MAYA)
     return True, ""
 
 
-@_serialized
+@_serialized(strict=False)
 def stop_instance(alias: str | None = None) -> tuple[bool, str]:
     """Stop one Maya model, or (no alias) whichever is running."""
     if alias is not None and alias != _ALIAS and not any(r["alias"] == alias for r in _registry()):
@@ -638,6 +790,7 @@ def stop_instance(alias: str | None = None) -> tuple[bool, str]:
     try:
         for name in [alias] if alias is not None else [_ALIAS] + [r["alias"] for r in _registry()]:
             if _running(name):
+                _stopped.add(name)
                 _exec(["systemctl", "--user", "stop", _unit(name)], timeout=600)
         return True, ""
     except MayaError as exc:
@@ -659,6 +812,9 @@ async def health(alias: str = _ALIAS) -> dict:
                 return {"ok": False, "status_code": response.status_code}
             # Maya reports unloaded after an idle unload. Do not claim ready.
             state = response.json()
+            if isinstance(state, dict) and state.get("model_loaded") is False and state.get("running") is False:
+                # エンジンが設定のモデルを扱えず、モデルの無い待機画面だけを立てた。待っても載らない
+                return {"ok": False, "status_code": 200, "failed": True}
             if not isinstance(state, dict) or state.get("status") != "ok" or state.get("unloaded") is True:
                 return {"ok": False, "status_code": 200}
             # A port collision must never make an unrelated server look like our model.
@@ -702,14 +858,47 @@ async def prompt_room(messages: list, *, port: int = _PORT) -> tuple[int, int] |
         return None
 
 
-async def wait_ready(*, timeout_seconds: int = 900, alias: str = _ALIAS) -> bool:
+_stopped: set[str] = set()       # AONEXIS が止めたモデル。待っていた要求が「途中で落ちた」と言わないため
+
+
+async def wait_ready(*, timeout_seconds: int = 900, alias: str = _ALIAS, started: bool = False) -> bool:
+    """載るまで待つ。待っても載らないと分かったら、時間いっぱい待たずに終え、理由を残す（vram_gate.why。会話・通知に出る）。
+    started = 呼び手が起動した（動いていなければ、もう落ちている）。そうでなければ、ほかの要求が起動するのを待つ。"""
     import time
+
+    from app.models_mgmt import vram_gate
+
     deadline = time.monotonic() + timeout_seconds
+    seen, gone = started, 0
     while time.monotonic() < deadline:
-        if (await health(alias))["ok"]:
+        state = await health(alias)
+        if state["ok"]:
+            vram_gate.clear_problem(alias)
             return True
+        if state.get("failed"):
+            vram_gate.record_problem(alias, f"Maya {await asyncio.to_thread(_version_now)} が、このモデルを読み込めませんでした。"
+                                            "エンジンの版とモデルの形が合っていません")
+            try:
+                await asyncio.to_thread(stop_instance, alias)        # 待機画面だけの物を残さない（次の起動の邪魔になる）
+            except MayaError:
+                pass                      # ほかの操作の途中。人が止めるか、次の更新の前に止める
+            return False
+        if await asyncio.to_thread(_running, alias):
+            seen, gone = True, 0
+        else:
+            gone += 1                     # 1 回だけの見間違いでは決めない
+            if seen and gone >= 2:
+                if alias not in _stopped:
+                    vram_gate.record_problem(alias, f"Maya {await asyncio.to_thread(_version_now)} が、読み込みの途中で止まりました")
+                return False
         await asyncio.sleep(3)
+    if not seen and not vram_gate.why(alias, ""):       # 起動した側が書いた本当の理由を、上書きしない
+        vram_gate.record_problem(alias, "Maya の別の操作（更新・登録など）が終わらず、起動できませんでした。終わってから、もう一度試してください")
     return False
+
+
+def _version_now() -> str:
+    return runtime_status()["version"] or "（版は不明）"
 
 
 def _config_context(config: Path) -> int:
@@ -1195,7 +1384,7 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420, start: bool | 
     Never downloads or prepares weights: only an already prepared model starts.
     `start` overrides the setting (autostart passes True).
     """
-    from app.models_mgmt import large_model_lifecycle
+    from app.models_mgmt import large_model_lifecycle, vram_gate
 
     if await asyncio.to_thread(_record, alias) is None:
         return False
@@ -1205,18 +1394,24 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420, start: bool | 
     allowed = get_settings().get("on_demand_start", True) if start is None else start
     if not allowed:
         return False
+    started = False
     if not await asyncio.to_thread(_running, alias):
+        vram_gate.clear_problem(alias)
         try:
             await large_model_lifecycle.release_for(large_model_lifecycle.MAYA)
         except RuntimeError:
             return False
         try:
-            ok, _reason = await asyncio.to_thread(start_instance, alias)
-        except MayaError:
-            ok = True  # another request holds the operation lock and is starting it
+            ok, reason = await asyncio.to_thread(start_instance, alias)
+            started = ok
+        except MayaBusy:
+            ok, reason = True, ""  # another request holds the operation lock and is starting it
+        except MayaError as exc:
+            ok, reason = False, str(exc)   # 待っても直らない
         if not ok:
+            vram_gate.record_problem(alias, reason)
             return False
-    if not await wait_ready(timeout_seconds=timeout_seconds, alias=alias):
+    if not await wait_ready(timeout_seconds=timeout_seconds, alias=alias, started=started):
         return False
     large_model_lifecycle.mark_used(large_model_lifecycle.MAYA, alias)
     return True
@@ -1225,9 +1420,9 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420, start: bool | 
 def mark_used_by_base_url(_base_url: str) -> None:
     return None
 
-@_serialized
+@_serialized(strict=False)
 def uninstall() -> dict:
-    if not installed():
+    if not installed() and not _previous().exists():     # 更新の途中で壊れた物は、起動スクリプトが無くても消せる
         raise MayaError("AONEXIS管理のMaya-Sがありません")
     if _any_running():
         raise MayaError("モデル稼働中は削除できません。停止してください")
@@ -1235,6 +1430,7 @@ def uninstall() -> dict:
     if target.is_symlink() or source().is_symlink() or not source().is_dir():
         raise MayaError("削除先にシンボリックリンクが含まれています")
     # Remove managed code only, preserve models_dir, secrets, global Maya installs.
+    _drop_previous()                       # 先に捨てる（戻す先の無い控えを残さない）
     shutil.rmtree(source())
     _prepared_marker().unlink(missing_ok=True)
     _marker().unlink(missing_ok=True)
@@ -1962,7 +2158,7 @@ def _setup_again(alias: str, folder: Path | None = None) -> dict:
         return _register(row["setup_id"], str(folder or _row_folder(row)), context=context,
                          gpu_index=int((keep.get("gpu") or [0])[0]) if isinstance(keep.get("gpu"), list) else 0,
                          port=int(row["port"]), keep=keep)
-    except MayaError:
+    except Exception:
         # Put the working registration back: a failed refresh must not lose the model.
         if backup:
             config.write_bytes(backup)
@@ -1973,29 +2169,33 @@ def _setup_again(alias: str, folder: Path | None = None) -> dict:
 def refresh_registered() -> list[dict]:
     """After an engine update: set every registered model up again (no download) so its config
     follows the new engine and manifest. A model whose manifest now lists other files (a new
-    version of the weights) keeps its old registration and is marked 「新しい版あり」."""
-    results = []
+    version of the weights) keeps its old registration and is marked 「新しい版あり」. A model the engine
+    no longer knows, or whose list cannot be read, has failed: it would not start."""
     with _operation_lock():
-        for row in list(_registry()):
-            folder = _row_folder(row)
-            item = None
-            try:
-                item = next((q for q in _probe(folder)["quants"] if q["setup_id"] == row["setup_id"]), None) \
-                    if folder and folder.is_dir() else None
-            except MayaError:
-                item = None
+        return _refresh_registered()
+
+
+def _refresh_registered() -> list[dict]:
+    """The work of refresh_registered(). Lock held by the caller."""
+    results = []
+    for row in list(_registry()):
+        folder = _row_folder(row)
+        try:
+            present = bool(folder and folder.is_dir())       # 重みのフォルダが無いのは、エンジンの版のせいではない
+            item = next((q for q in _probe(folder)["quants"] if q["setup_id"] == row["setup_id"]), None) if present else None
+            if present and item is None:
+                raise MayaError("このエンジンの一覧に、このモデルがありません")
             missing = [f for f in (item or {}).get("files") or [] if f.get("required") and not f.get("present")]
             if item is None or missing:
                 gb = round(sum(int(f.get("size") or 0) for f in missing) / 1e9, 1)
                 _mark(row["alias"], update_available=True, update_gb=gb)
                 results.append({"alias": row["alias"], "status": "new_version", "update_gb": gb})
                 continue
-            try:
-                _setup_again(row["alias"], folder)
-                _mark(row["alias"], update_available=False, update_gb=0)
-                results.append({"alias": row["alias"], "status": "refreshed"})
-            except MayaError as exc:
-                results.append({"alias": row["alias"], "status": "failed", "error": str(exc)[:200]})
+            _setup_again(row["alias"], folder)
+            _mark(row["alias"], update_available=False, update_gb=0)
+            results.append({"alias": row["alias"], "status": "refreshed"})
+        except Exception as exc:  # noqa: BLE001 - 新しい版の一覧・設定の形が違えば、何が起きるか分からない
+            results.append({"alias": row["alias"], "status": "failed", "error": (str(exc) or exc.__class__.__name__)[:200]})
     return results
 
 

@@ -127,6 +127,8 @@ async def _update_one(item: dict, job=None) -> dict:
                 return {**entry, "status": "failed", "message": str(release["error"])}
             if not release.get("update_available"):
                 return entry
+            if release.get("held"):                # 前に失敗して戻した版。次の版が出るまで、毎日は試さない（人が押せば試す）
+                return {**entry, "message": f"{release.get('latest_tag')} は見送りました: {release['held']}"}
             result = await gpu_runtime.update(feature_id, job)
         else:
             if item.get("kind") == "release-bundle" and before == await asyncio.to_thread(

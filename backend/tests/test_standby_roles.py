@@ -335,6 +335,7 @@ def test_the_copy_leads_only_after_the_commander_is_down(commander, admin_client
     支度の間に司令塔が表として起きてきたら、入れ替えを決める前にやめる。"""
     commander.approved()
     offer(commander, manifest_of())
+    commander.call("GET", "/copies/a", params={"wait": 10})                  # 準備の途中の「仕上げ」は何もしない。本物の送り手と同じに待つ
     commander.call("POST", "/copies/a/finish")
     copy = commander.call("GET", "/copies/a", params={"wait": 10}).json()["copy"]
     begun = []

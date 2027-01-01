@@ -1185,11 +1185,11 @@ export default function AssistantChat() {
   const [restoreBusy, setRestoreBusy] = useState(false);
   const pendingResend = useRef<string | null>(null);
   type ForkResult = { id: string; title: string; attachments: string[]; documents_copied: boolean; opencode_context_reset: boolean };
-  const forkAt = async (messageId: string, include: boolean, vault = false): Promise<ForkResult | null> => {
+  const forkAt = async (messageId: string, include: boolean, vault = false, signal?: AbortSignal): Promise<ForkResult | null> => {
     if (!convIdRef.current || busy) return null;
     try {
       const fork = await api<ForkResult>(`/chat/conversations/${convIdRef.current}/fork`, {
-        method: "POST", json: vault ? { message_id: messageId, include, confidential: true } : { message_id: messageId, include },
+        method: "POST", signal, json: vault ? { message_id: messageId, include, confidential: true } : { message_id: messageId, include },
       });
       qc.invalidateQueries({ queryKey: ["chat-conversations"] });
       // 分岐・編集して送り直しても、いまの選択を引き継ぐ（履歴が空の分岐でも固定が外れない）
@@ -1206,7 +1206,7 @@ export default function AssistantChat() {
       if (fork.opencode_context_reset) show("分岐しました。OpenCode は新しいセッションで始まります（前のやり取りは引き継がれません）");
       return fork;
     } catch (e) {
-      show(e instanceof Error ? e.message : "分岐できませんでした", "error");
+      if (!signal?.aborted) show(e instanceof Error ? e.message : "分岐できませんでした", "error");
       return null;
     }
   };
@@ -1306,8 +1306,8 @@ export default function AssistantChat() {
       setRestoreBusy(false);
     }
   };
-  const resendEdited = async (messageId: string, text: string) => {
-    const fork = await forkAt(messageId, false);
+  const resendEdited = async (messageId: string, text: string, signal: AbortSignal) => {
+    const fork = await forkAt(messageId, false, false, signal);
     if (!fork) return;
     setEditingId(null);
     // 書き直した発言に付いていた画像は、分岐先に写してあるので送り直しに載せる
@@ -2705,7 +2705,7 @@ export default function AssistantChat() {
                 editing={!!m.messageId && editingId === m.messageId}
                 actionsDisabled={busy}
                 onAction={(action) => void onMessageAction(m, action)}
-                onResend={(text) => m.messageId && void resendEdited(m.messageId, text)}
+                onResend={async (text, signal) => { if (m.messageId) await resendEdited(m.messageId, text, signal); }}
                 resendDisabled={busy}
                 onCancelEdit={() => setEditingId(null)}
               />

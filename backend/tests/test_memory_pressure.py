@@ -269,6 +269,56 @@ def test_caution_leaves_the_model_between_replies_and_waits_longer_each_time(mon
     assert asyncio.run(go())[0] is True
 
 
+@pytest.mark.parametrize("runtime", ["mlx", "llama.cpp"])
+def test_caution_leaves_a_model_that_is_still_loading(monkeypatch, runtime):
+    """目的: 読み込みの途中と載ったばかりのモデルを、注意の段で「使っていない」と見て降ろさない。危険で切ったときは、理由をそう書く。
+    評価: 本物の model_turn.turn の中・載った直後・3 分後の release_on_request。切った直後の起動の失敗の文。
+    対象: model_turn.coming_up・resource_provider.release_on_request・container_runtime._last_words。
+    根拠: 2027-01-01、会話のために Gemma を読み込んでいる最中に注意になり、降ろされて「起動に失敗しました（INFO: Finished server process）」になった。"""
+    from app.models_mgmt import container_runtime, large_model_lifecycle, live_stats, llama, model_turn, resource_provider
+
+    unified(monkeypatch)
+    stopped = []
+
+    async def released(**_kwargs):
+        stopped.append("llm")
+        return True, "released", 15 * GIB
+
+    async def none():
+        return [], ""
+
+    async def no_others(*_a):
+        return None
+
+    monkeypatch.setattr(llama, "release_loaded_llms", released)
+    monkeypatch.setattr(large_model_lifecycle, "release_for_addon", none)
+    monkeypatch.setattr(model_turn, "_wait_other_starts", no_others)
+    monkeypatch.setattr(large_model_lifecycle, "prepare_switch", no_others)
+    monkeypatch.setattr(live_stats, "_last_end", live_stats.time.monotonic() - 9999)
+    model_turn.reset()
+
+    async def go():
+        provider = resource_provider.provider()
+        monkeypatch.setattr(provider, "_condition", asyncio.Condition())
+        monkeypatch.setattr(provider, "_active_requests", 0)
+        async with model_turn.starting(runtime, keep="gemma") as turn:
+            loading = await provider.release_on_request(quiet_seconds=180)
+            turn.ready = True
+        fresh = await provider.release_on_request(quiet_seconds=180)
+        assert stopped == []
+        monkeypatch.setattr(model_turn, "_ready_at", model_turn.time.monotonic() - 181)
+        return loading[:2], fresh[:2], (await provider.release_on_request(quiet_seconds=180))[0]
+
+    try:
+        assert asyncio.run(go()) == ((False, "starting"), (False, "just_loaded"), True) and stopped == ["llm"]
+    finally:
+        model_turn.reset()
+    monkeypatch.setattr(pressure, "_cut_at", pressure.time.time())
+    monkeypatch.setattr(pressure, "_cut_names", {"gemma"})
+    assert "メモリが足りなくなった" in container_runtime._last_words("mlx", "gemma", None, 0)  # noqa: SLF001
+    assert container_runtime._last_words("mlx", "other", None, 0) == ""  # noqa: SLF001 - 切っていないモデルの失敗は、本当の理由のまま
+
+
 def test_danger_stops_splash_with_the_others(monkeypatch):
     """目的: 危険のとき、Splash もほかのランタイムと同じ一覧で止める。評価: 載っていれば 1 回止め、止まっていれば触らない。
     1 つが止まらなくても、残りは止める。対象: file:backend/app/resources/pressure.py, file:backend/app/models_mgmt/splash.py。

@@ -153,9 +153,25 @@ export function MessageActions({ actions, align, disabled, onSelect }: {
 
 /** 自分の発言をその場で書き直す欄。 */
 export function MessageEditor({ initial, disabled = false, onSubmit, onCancel }: {
-  initial: string; disabled?: boolean; onSubmit: (text: string) => void; onCancel: () => void;
+  initial: string; disabled?: boolean; onSubmit: (text: string, signal: AbortSignal) => Promise<void>; onCancel: () => void;
 }) {
   const [text, setText] = useState(initial);
+  const [sending, setSending] = useState(false);
+  const ready = !!text.trim() && !disabled && !sending;
+  // つながり直しを待つ間に押し直しても、会話を 2 つに分けない。失敗したら、書いた文を残して押せる状態へ戻す
+  // 待つ間に取り消したら（会話を移って欄が消えたときも）、つながった後に送らない
+  const sent = useRef<AbortController | null>(null);
+  useEffect(() => () => sent.current?.abort(), []);
+  const submit = async () => {
+    if (!ready) return;
+    setSending(true);
+    sent.current = new AbortController();
+    try {
+      await onSubmit(text.trim(), sent.current.signal);
+    } finally {
+      setSending(false);
+    }
+  };
   const area = useRef<HTMLTextAreaElement>(null);
   useEffect(() => {
     const node = area.current;
@@ -169,15 +185,15 @@ export function MessageEditor({ initial, disabled = false, onSubmit, onCancel }:
         aria-label="発言を書き直す"
         onKeyDown={(event) => {
           if (event.key === "Escape") onCancel();
-          if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && text.trim() && !disabled) onSubmit(text.trim());
+          if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void submit();
         }}
         className="w-full resize-none bg-transparent px-1.5 py-1 text-base outline-none sm:text-sm" />
       <p className="px-1.5 text-[11px] text-zinc-500">{disabled ? "回答の生成が終わってから送り直せます。" : "送り直すと、ここから別の会話になります（元の会話は残ります）。"}</p>
       <div className="mt-1.5 flex justify-end gap-2">
         <button type="button" onClick={onCancel}
           className="min-h-11 rounded-xl px-4 text-sm text-zinc-600 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-zinc-800">取消</button>
-        <button type="button" onClick={() => text.trim() && onSubmit(text.trim())} disabled={!text.trim() || disabled}
-          className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white hover:bg-accent-700 disabled:opacity-50">送り直す</button>
+        <button type="button" onClick={() => void submit()} disabled={!ready}
+          className="min-h-11 rounded-xl bg-accent-600 px-4 text-sm font-semibold text-white hover:bg-accent-700 disabled:opacity-50">{sending ? "送っています…" : "送り直す"}</button>
       </div>
     </div>
   );

@@ -8,6 +8,7 @@ import asyncio
 import json
 import os
 from pathlib import Path
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -613,3 +614,350 @@ def test_verify_download_accepts_a_list_of_sha256(monkeypatch, tmp_path):
         else:
             with pytest.raises(maya_s.MayaError):
                 maya_s._verify_download("x", tmp_path)
+
+
+# ---------------------------------------------------------------- 系統の変わる版・更新の失敗・載らない起動
+def _releases(monkeypatch, *tags: str, latest: str):
+    rows = [{"tag_name": tag, "draft": False, "prerelease": False} for tag in tags]
+    monkeypatch.setattr(maya_s, "_github", lambda url: rows if url == maya_s._RELEASES else
+                        {"tag_name": latest, "draft": False, "prerelease": False})
+
+
+def test_a_new_major_version_is_not_taken(managed, monkeypatch):
+    """目的: 扱えない系統（v2）が出ても、自動更新が v1 の中にとどまる。
+    評価: 選ぶ版と、更新の有無。対象: maya_s._latest_release・available_update。
+    根拠: 2027-01-01、自動更新が v1.2.48 を v2.0.1 へ上げ、登録済みのモデルが 1 つも起動しなくなった。"""
+    _installed(managed)
+    _releases(monkeypatch, "v2.0.1", "v2.0.0", "v1.2.48", "v1.2.9", "v1.2.47", latest="v2.0.1")
+    assert maya_s._latest_release() == "v1.2.48"          # 数として比べる（v1.2.9 ではない）
+    assert asyncio.run(maya_s.available_update())["latest_tag"] == "v1.2.48"
+    maya_s._marker().write_text('{"tag": "v1.2.48"}')
+    assert asyncio.run(maya_s.available_update())["update_available"] is False
+    maya_s._marker().write_text('{"tag": "v2.0.1"}')       # もう上がってしまった機械では、戻すことが更新になる
+    assert asyncio.run(maya_s.available_update())["update_available"] is True
+    _releases(monkeypatch, "v2.0.1", latest="v2.0.1")
+    with pytest.raises(maya_s.MayaError, match="見つかりません"):
+        maya_s._latest_release()
+
+
+def _git(cwd: Path, *argv: str) -> str:
+    return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", *argv], cwd=cwd, check=True,
+                          capture_output=True, text=True).stdout.strip()
+
+
+@pytest.fixture
+def updatable(managed, monkeypatch, tmp_path):
+    """本物の git で v1.1.60 を入れ、maya-s と登録済み 2 つ・作った実行ファイルを持つ置き場。v1.1.61 が公開されている。
+    準備（maya.sh --setup）と一覧（probe）だけが偽物。準備は、本物と同じく設定と build-hip を書き換える。"""
+    upstream = tmp_path / "upstream"
+    upstream.mkdir()
+    _git(upstream, "init", "-q")
+    (upstream / ".gitignore").write_text("build-hip/\nmaya-*.json\nrun-maya-*.sh\n")
+    for tag in ("v1.1.60", "v1.1.61"):
+        (upstream / "maya.sh").write_text(f"#!/bin/bash\n# {tag}\n")
+        _git(upstream, "add", "-A")
+        _git(upstream, "commit", "-q", "-m", tag)
+        _git(upstream, "tag", tag)
+    source = maya_s.source()
+    source.parent.mkdir(parents=True)
+    _git(tmp_path, "clone", "-q", "--branch", "v1.1.60", str(upstream), str(source))
+    maya_s._marker().write_text('{"tag": "v1.1.60"}')
+    maya_s._prepared_marker().write_text('{"model": "glm-maya-s", "gpu_index": 0}')
+    (source / "maya-maya-s-hip.json").write_text('{"args": ["--max-context", "8192"], "env": {"TUNED": "0"}}')
+    (source / "build-hip").mkdir()
+    (source / "build-hip" / "maya").write_bytes(b"old engine")
+    rows = []
+    for name in ("one", "two"):
+        folder = tmp_path / "LLM" / name
+        folder.mkdir(parents=True)
+        (source / f"maya-{name}-hip.json").write_text(json.dumps({"args": ["--max-context", "65536"], "env": {"TUNED": name}}))
+        rows.append({"alias": f"maya-deepseek-{name}", "setup_id": name, "family": "deepseek", "tier": name,
+                     "config": f"maya-{name}-hip.json", "port": 8100 + len(rows), "folder": str(folder), "size_gb": 1.0})
+    maya_s._save_registry(rows)
+    real = maya_s._exec
+
+    def execute(argv, **kw):
+        if argv[0] == "git":
+            return real(argv, **kw)
+        if "--setup" in argv:                                   # 最初のモデル（maya-s）の準備し直し
+            (source / "maya-maya-s-hip.json").write_text('{"args": ["--new"], "env": {"NEW": "1"}}')
+            (source / "build-hip" / "maya").write_bytes(b"new engine")
+        return SimpleNamespace(stdout="", returncode=0)
+
+    def register(setup_id, folder, *, port=None, **kw):          # 登録済みのモデルの準備し直し
+        (source / f"maya-{setup_id}-hip.json").write_text('{"args": ["--new"], "env": {"NEW": "1"}}')
+        (source / "build-hip" / f"maya-{setup_id}").write_bytes(b"new engine")
+        maya_s._save_registry(maya_s._registry() + [{"alias": f"maya-deepseek-{setup_id}", "setup_id": setup_id, "family": "deepseek",
+                                                     "tier": setup_id, "config": f"maya-{setup_id}-hip.json", "port": port,
+                                                     "folder": folder, "size_gb": 1.0}])
+        return {}
+
+    monkeypatch.setattr(maya_s, "_exec", execute)
+    monkeypatch.setattr(maya_s, "_register", register)
+    monkeypatch.setattr(maya_s, "_probe", lambda folder: {"quants": [{"setup_id": n, "files": []} for n in ("one", "two")]})
+    monkeypatch.setattr(maya_s, "_latest_release", lambda: "v1.1.61")
+    monkeypatch.setattr(maya_s, "ensure_tokenizers", lambda: True)
+    return SimpleNamespace(source=source, register=register, upstream=upstream)
+
+
+def _everything() -> dict[str, bytes]:
+    """置き場の全部のファイル（git の中身・ロック・失敗の控えは除く）と、コードの版。"""
+    base = maya_s.root()
+    files = {str(p.relative_to(base)): p.read_bytes() for p in base.rglob("*")
+             if p.is_file() and ".git/" not in str(p) and p.name not in ("operation.lock", "refused.json")}
+    return {**files, "HEAD": _git(maya_s.source(), "rev-parse", "HEAD").encode()}
+
+
+def _break(updatable, monkeypatch, how: str) -> None:
+    old = _git(updatable.source, "rev-parse", "v1.1.60")
+    def new_version() -> bool:
+        return _git(updatable.source, "rev-parse", "HEAD") != old
+    def register(setup_id, folder, **kw):
+        if how == "setup" and setup_id == "two" and new_version():      # 1 つめは成功し、2 つめで失敗
+            raise maya_s.MayaError("セットアップに失敗しました")
+        if how == "shape" and new_version():                             # 新しい版が書く設定の形が違う
+            raise KeyError("args")
+        return updatable.register(setup_id, folder, **kw)
+    def probe(folder):
+        if how == "list" and new_version():
+            raise maya_s.MayaError("一覧を読めません")
+        names = () if how == "unknown" and new_version() else ("one", "two")
+        return {"quants": [{"setup_id": n, "files": []} for n in names]}
+    monkeypatch.setattr(maya_s, "_register", register)
+    monkeypatch.setattr(maya_s, "_probe", probe)
+
+
+@pytest.mark.parametrize("how", ["setup", "shape", "list", "unknown"])
+def test_an_update_that_breaks_a_registered_model_puts_everything_back(updatable, monkeypatch, how):
+    """目的: 更新で登録済みのモデルが準備できなくなったら、コード・設定・登録・実行ファイル・版の記録を、更新の前とまったく同じに戻す。
+    評価: 置き場の全部のファイルを前と比べる。同じ版は、毎日の自動更新では見送る。対象: maya_s._update・available_update・auto_update._update_one。
+    根拠: 2027-01-01 は準備のし直しが失敗したのに「更新しました」と記録し、壊れた版が残った。コードだけを戻すと、1 つめの設定や実行ファイルが新しいまま残る。"""
+    from app.features import auto_update
+
+    before = _everything()
+    _break(updatable, monkeypatch, how)
+    with pytest.raises(maya_s.MayaError, match="v1.1.60 へ戻しました"):
+        asyncio.run(maya_s.update_stream())
+    assert _everything() == before
+    assert asyncio.run(maya_s.available_update())["held"]
+    monkeypatch.setattr(maya_s, "_update", lambda: pytest.fail("見送る版を、自動でまた試した"))
+    entry = asyncio.run(auto_update._update_one({"id": "maya-s", "kind": "gpu-runtime", "version": "v1.1.60"}))
+    assert entry["status"] == "current" and "見送りました" in entry["message"]
+    monkeypatch.setattr(maya_s, "_latest_release", lambda: "v1.1.62")
+    assert asyncio.run(maya_s.available_update())["held"] == ""           # 次の版は試す
+
+
+def test_a_good_update_keeps_the_new_version_and_leaves_no_copy(updatable):
+    """評価: 成功した更新は新しい版のまま、控えを残さない。"""
+    state = asyncio.run(maya_s.update_stream())
+    assert state["version"] == "v1.1.61" and [r["status"] for r in state["refreshed"]] == ["refreshed", "refreshed"]
+    assert not maya_s._previous().exists() and (updatable.source / "build-hip" / "maya").read_bytes() == b"new engine"
+
+
+def test_no_start_slips_into_an_update_and_a_cut_update_is_put_back(updatable, monkeypatch):
+    """目的: 更新の途中にモデルの起動を挟ませない。更新の途中で本体が落ちたら、次の操作の前に、更新の前の姿へ戻す。
+    評価: 準備し直しの最中の起動が断られる。途中で切れた後、次にロックを取った操作の前に全部が元どおり。対象: maya_s._operation_lock・_restore_previous。"""
+    before, tried = _everything(), []
+
+    class Killed(BaseException):
+        pass
+
+    def register(setup_id, folder, **kw):
+        with pytest.raises(maya_s.MayaError, match="別の操作"):
+            maya_s.start_instance("maya-deepseek-one")
+        updatable.register(setup_id, folder, **kw)
+        tried.append(setup_id)
+        if setup_id == "two":
+            raise Killed
+    monkeypatch.setattr(maya_s, "_register", register)
+    with pytest.raises(Killed):
+        maya_s._update()
+    assert tried == ["one", "two"] and _everything() != before
+    maya_s.stop_instance()
+    assert _everything() == before
+
+
+def _cut(updatable, monkeypatch) -> dict[str, bytes]:
+    """更新の途中で本体が落ちた形を作り、更新の前の姿を返す。"""
+    before = _everything()
+    class Killed(BaseException):
+        pass
+    def register(setup_id, folder, **kw):
+        updatable.register(setup_id, folder, **kw)
+        raise Killed
+    with monkeypatch.context() as patch, pytest.raises(Killed):
+        patch.setattr(maya_s, "_register", register)
+        maya_s._update()
+    assert _everything() != before
+    return before
+
+
+def test_a_cut_update_is_put_back_even_if_git_was_killed(updatable, monkeypatch):
+    """目的: git が途中で止められてロックのファイルが残っても、更新の前の姿へ戻す。
+    評価: index.lock・HEAD.lock を置いた後の操作で、全部が元どおり。対象: maya_s._restore_previous。根拠: 2 回目の評価。以後の全操作が失敗していた。"""
+    before = _cut(updatable, monkeypatch)
+    for name in ("index.lock", "HEAD.lock"):
+        (updatable.source / ".git" / name).write_text("")
+    maya_s.start_instance("maya-none")         # 戻せなければ進まない操作
+    assert _everything() == before and not maya_s._previous().exists()
+
+
+def test_a_copy_cut_before_it_was_complete_is_not_used(updatable):
+    """評価: commit が空の控え（電源断）は、無い物として扱う。次の更新は普通にできる。"""
+    maya_s._previous().mkdir()
+    (maya_s._previous() / "commit").write_text("")
+    before = {k: v for k, v in _everything().items() if not k.startswith("previous/")}
+    maya_s.stop_instance()
+    assert {k: v for k, v in _everything().items() if not k.startswith("previous/")} == before
+    assert asyncio.run(maya_s.update_stream())["version"] == "v1.1.61" and not maya_s._previous().exists()
+
+
+def test_what_cannot_be_put_back_can_still_be_stopped_and_removed(updatable, monkeypatch):
+    """目的: 戻せないときも、止める・消すはできる。起動は、待たずに理由を出して断る。
+    評価: 控えのコミットが無い形で、stop・ensure_ready・uninstall。対象: maya_s._operation_lock(strict)・ensure_ready。
+    根拠: 2 回目の評価。止めることまで失敗し、会話は「別の要求が起動中」と思って 420 秒待っていた。"""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+
+    _cut(updatable, monkeypatch)
+    (maya_s._previous() / "commit").write_text("0" * 40)
+    async def room(_runtime): return None
+    async def waited(**_k): pytest.fail("待っても直らないのに待った")
+    monkeypatch.setattr(large_model_lifecycle, "release_for", room)
+    monkeypatch.setattr(maya_s, "_running", lambda *_a: False)
+    monkeypatch.setattr(maya_s, "wait_ready", waited)
+    assert maya_s.stop_instance() == (True, "")
+    assert asyncio.run(maya_s.ensure_ready("maya-deepseek-one", start=True)) is False
+    assert "元へ戻せません" in vram_gate.why("maya-deepseek-one", "")
+    (updatable.source / "maya.sh").unlink()                # 起動スクリプトまで無くなっていても消せる
+    assert [r["setup_id"] for r in maya_s._registry()] != ["one", "two"]
+    maya_s.uninstall()
+    assert not maya_s._previous().exists() and not updatable.source.exists()
+    assert [r["setup_id"] for r in maya_s._registry()] == ["one", "two"]      # 途中で外れた登録は、控えの一覧へ戻す
+    vram_gate.clear_problem("maya-deepseek-one")
+
+
+def test_a_removal_cut_halfway_does_not_block_a_new_install(updatable, monkeypatch):
+    """評価: コードだけが消えて控えが残った形でも、次の操作が「元へ戻せません」で止まらず、登録は残る。"""
+    _cut(updatable, monkeypatch)
+    maya_s.shutil.rmtree(updatable.source)
+    assert maya_s.start_instance("maya-none")[0] is False
+    assert not maya_s._previous().exists() and [r["setup_id"] for r in maya_s._registry()] == ["one", "two"]
+
+
+def test_a_new_start_forgets_the_old_reason_and_a_stop_is_remembered(updatable, monkeypatch):
+    """目的: 起動し直したとき前の回の失敗の理由を出さず、人が止めた・載せ替えで止めたモデルを「途中で落ちた」と言わない。
+    評価: 本物の start_instance・stop_instance の前後の _stopped と理由。対象: maya_s.start_instance・stop_instance。"""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+
+    one, two, up = "maya-deepseek-one", "maya-deepseek-two", set()
+    def execute(argv, **_kw):
+        if argv[0] == "systemd-run":
+            up.add(one if any(one in str(a) for a in argv) else two)
+        elif "stop" in argv:
+            up.discard(one if one in argv[-1] else two)
+        return SimpleNamespace(stdout="", returncode=0)
+    monkeypatch.setattr(maya_s, "_exec", execute)
+    monkeypatch.setattr(maya_s, "_running", lambda alias=maya_s._ALIAS: alias in up)
+    monkeypatch.setattr(maya_s, "_port_busy", lambda _p: False)
+    monkeypatch.setattr(maya_s, "_apply_vram_margin", lambda record: Path("x.json"))
+    monkeypatch.setattr(large_model_lifecycle, "mark_used", lambda *_a: None)
+    monkeypatch.setattr(large_model_lifecycle, "follow_selection", lambda *_a: None)
+    monkeypatch.setattr(maya_s, "_stopped", {one})
+    vram_gate.record_problem(one, "前の回の理由")
+    assert maya_s.start_instance(one) == (True, "") and maya_s._stopped == set() and vram_gate.why(one, "") == ""
+    assert maya_s.start_instance(two) == (True, "") and maya_s._stopped == {one} and up == {two}     # 載せ替えで止めた
+    assert maya_s.stop_instance(two) == (True, "") and maya_s._stopped == {one, two} and up == set()
+
+
+def test_an_update_without_room_for_the_copy_changes_nothing(updatable, monkeypatch):
+    """評価: 控えを取れない（空きが無い）なら、始めない。"""
+    before = _everything()
+    def full(*_a, **_k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(maya_s.shutil, "copytree", full)
+    with pytest.raises(maya_s.MayaError, match="更新しません"):
+        maya_s._update()
+    assert _everything() == before
+
+
+def _served(monkeypatch, body: dict):
+    import httpx
+
+    class Client:
+        def __init__(self, **_kw): pass
+        async def __aenter__(self): return self
+        async def __aexit__(self, *_): pass
+        async def get(self, url):
+            return httpx.Response(200, json=body, request=httpx.Request("GET", url))
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
+
+
+def _bring_up(managed, monkeypatch, *, runs) -> list[str]:
+    """登録済みの 1 つを ensure_ready で起こす。runs = 起動のあと、プロセスが動いているか。止めた名前を返す。"""
+    from app.models_mgmt import large_model_lifecycle, vram_gate
+
+    _installed(managed)
+    alias, stopped, up = "maya-deepseek-x", [], {"on": False}
+    async def room(_runtime): return None
+    async def no_wait(_s): return None
+    def stop(name=None):
+        stopped.append(name)
+        up["on"] = False
+        maya_s._stopped.add(name)
+        return True, ""
+    monkeypatch.setattr(maya_s, "_record", lambda _a: {"alias": alias, "port": 1, "legacy": False, "tier": "UD-IQ1_S"})
+    monkeypatch.setattr(maya_s, "_running", lambda *_a: runs() if up["on"] else False)
+    monkeypatch.setattr(maya_s, "start_instance", lambda _a: (up.update(on=True) or True, ""))
+    monkeypatch.setattr(maya_s, "stop_instance", stop)
+    monkeypatch.setattr(maya_s, "asyncio", SimpleNamespace(to_thread=asyncio.to_thread, sleep=no_wait))
+    monkeypatch.setattr(large_model_lifecycle, "release_for", room)
+    vram_gate.clear_problem(alias)
+    maya_s._stopped.clear()
+    assert asyncio.run(asyncio.wait_for(maya_s.ensure_ready(alias, timeout_seconds=600), 20)) is False
+    return stopped
+
+
+def test_a_server_without_a_model_is_a_failure_at_once(managed, monkeypatch):
+    """目的: エンジンがモデルを扱えず待機画面だけを立てたとき、すぐ失敗にし、残った物を止め、理由を残す。
+    評価: 待ち時間・停止・文。対象: maya_s.health・wait_ready・ensure_ready。
+    根拠: 2027-01-01 の実物の /health。失敗と分からず 10 分と 7 分待たせ、役に立たないプロセスが残った。"""
+    from app.models_mgmt import vram_gate
+
+    _served(monkeypatch, {"service": "maya", "version": "2.0.1", "status": "ok", "running": False, "ui_ready": True,
+                          "loaded": False, "model_loaded": False, "mcp_tools": False})
+    assert _bring_up(managed, monkeypatch, runs=lambda: True) == ["maya-deepseek-x"]
+    assert "v1.1.60" in vram_gate.why("maya-deepseek-x", "") and "合っていません" in vram_gate.why("maya-deepseek-x", "")
+
+
+def test_a_start_that_died_is_not_waited_for(managed, monkeypatch):
+    """目的: 起動したあとで落ちたら、時間いっぱい待たずに失敗にする。
+    評価: 待ち時間と文。対象: maya_s.wait_ready。根拠: 落ちた後も上限（7〜10 分）まで待っていた。"""
+    from app.models_mgmt import vram_gate
+
+    alive = iter([True, False, True])        # 途中の 1 回の見間違いでは、落ちたと決めない
+    _served(monkeypatch, {"status": "loading"})
+    assert _bring_up(managed, monkeypatch, runs=lambda: next(alive, False)) == []
+    assert "途中で止まりました" in vram_gate.why("maya-deepseek-x", "")
+    assert next(alive, None) is None
+
+
+@pytest.mark.parametrize("case, said", [("another", "別の操作"), ("died", "途中で止まりました"), ("stopped", "")])
+def test_a_wait_that_ends_says_the_right_reason(managed, monkeypatch, case, said):
+    """目的: 起動していない・人が止めた、を「途中で落ちた」と言わない。
+    評価: 別の操作がロックを持つ間に待った要求・待っている間に AONEXIS が止めたモデルの、残る理由。対象: maya_s.wait_ready・stop_instance。"""
+    from app.models_mgmt import vram_gate
+
+    _installed(managed)
+    alias = "maya-deepseek-x"
+    running = iter([True] if case == "stopped" else [])
+    async def not_yet(_alias): return {"ok": False, "status_code": None}
+    monkeypatch.setattr(maya_s, "health", not_yet)
+    monkeypatch.setattr(maya_s, "_running", lambda *_a: next(running, False))
+    monkeypatch.setattr(maya_s, "asyncio", SimpleNamespace(to_thread=asyncio.to_thread, sleep=lambda _s: asyncio.sleep(0.01)))
+    monkeypatch.setattr(maya_s, "_stopped", {alias} if case == "stopped" else set())
+    vram_gate.clear_problem(alias)
+    if case == "died":                    # 起動した側の要求が、先に本当の理由を書いた
+        vram_gate.record_problem(alias, "読み込みの途中で止まりました")
+    assert asyncio.run(maya_s.wait_ready(alias=alias, timeout_seconds=60 if case == "stopped" else 0.3)) is False
+    got = vram_gate.why(alias, "")
+    assert said in got if said else got == ""
