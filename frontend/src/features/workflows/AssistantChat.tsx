@@ -858,6 +858,7 @@ export default function AssistantChat() {
   };
 
   const [deletingConversation, setDeletingConversation] = useState<ConversationSummary | null>(null);
+  const japaneseRetentionCopy = navigator.language.toLowerCase().startsWith("ja");
   const [deleteMemories, setDeleteMemories] = useState(false);   // 「この会話から作った記憶も消す」
   const confirmDeleteConversation = async () => {
     const target = deletingConversation;
@@ -2368,15 +2369,18 @@ export default function AssistantChat() {
       )}
       {deletingConversation && (
         <ConfirmDialog
-          title="会話を削除"
-          message={`「${deletingConversation.title}」を削除します。発言・添付・会話の資料も消え、元に戻せません。`}
-          confirmLabel="削除する"
+          title={japaneseRetentionCopy ? "会話を削除" : "Delete conversation"}
+          message={japaneseRetentionCopy
+            ? `「${deletingConversation.title}」の発言と会話に保存した添付原本を削除します。この操作は元に戻せません。Knowledge の検索用資料や開発プロジェクトにコピーしたファイルは別管理で、この操作では削除されません。`
+            : `Delete the messages and original attachments stored with “${deletingConversation.title}”. This action cannot be undone. Knowledge search materials and files copied into development projects are managed separately and are not deleted by this action.`}
+          confirmLabel={japaneseRetentionCopy ? "削除する" : "Delete"}
+          cancelLabel={japaneseRetentionCopy ? "キャンセル" : "Cancel"}
           onConfirm={() => void confirmDeleteConversation()}
           onClose={() => { setDeletingConversation(null); setDeleteMemories(false); }}
         >
           <label className="mt-3 flex min-h-11 items-center gap-2 text-sm">
             <input type="checkbox" checked={deleteMemories} onChange={(e) => setDeleteMemories(e.target.checked)} className="h-5 w-5 shrink-0" />
-            この会話から作った記憶も消す
+            {japaneseRetentionCopy ? "この会話から作った記憶も消す" : "Also delete memories created from this conversation"}
           </label>
         </ConfirmDialog>
       )}
@@ -2834,6 +2838,13 @@ export default function AssistantChat() {
             onEdit={editQueued} onDelete={(id) => void deleteQueued(id)} onRestore={() => void restoreQueued()}
             onSendNow={() => void sendQueuedNow()} onClear={() => void clearQueued()}
             canSteer={canSteer} onSteer={(id) => void steerQueued(id)} />}
+          {effectiveMode === "code" && attachments.some((a) => a.kind === "document" && a.status === "ready") && (
+            <p className="mb-1 px-1 text-xs text-zinc-500 dark:text-zinc-400">
+              {japaneseRetentionCopy
+                ? "開発に送る資料は作業フォルダにもコピーします。コピーされたファイルは会話を削除しても残ります。"
+                : "Documents sent for development are copied to the work folder. Copies are not deleted when this conversation is deleted."}
+            </p>
+          )}
           {attachments.length > 0 && (
             <div aria-label="今回の添付" className="mb-1.5 flex max-h-[30dvh] flex-wrap gap-1.5 overflow-y-auto">
               {attachments.map((a) => (

@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 619 ファイル、7711 テスト（目的の未記入 7 ファイル）
-- E2E: 269 spec、793 テスト
+- E2E: 270 spec、795 テスト
 
 ## backend（backend/tests）
 
@@ -10942,6 +10942,13 @@
 - ?ask= puts the question in the composer of a new conversation and does not send it (${width}px)
 - ?ask= is cut at the length limit
 
+### frontend/e2e/assistant-attachment-retention.spec.ts
+
+目的: 目的: 会話の削除確認で会話原本と別管理資料・開発コピーを区別する。 評価: 日英・320/1280px・通常/鍵付き/開発の合成会話を表示し、取消で削除要求が出ないことを確認する。実際の削除は行わない。 対象: feature:assistant 根拠: 2027-01-01 v0.475 #1290 添付全文コピーの保持確認。会話削除時の説明が別管理の資料の実態と一致しなかった。
+
+- retention copy and cancellation ${locale} ${width}px
+- retention cancellation leaves both mock machines unchanged
+
 ### frontend/e2e/assistant-auto-resume.spec.ts
 
 目的: 目的: AI アシスタントの上部の設定に「更新・再起動の後に自動で再開する」のスイッチがあり、切り替えがサーバーへ保存されること。 再起動で中断して自動で再開した回に「更新のため中断 → 自動で再開しました」の印が出ること。副作用の途中で止めた回は 「止まりました。再開しますか」と確認を待ち、押すと再開の API を呼ぶこと。320px と PC 幅ではみ出さないこと。 根拠: 2026-12-19 利用者「更新後、事前に動いていた AI アシスタントの作業が止まる。自動で再開し、上部の設定で選べるように」。 API・WebSocket は模擬する（LLM を動かさない）。
@@ -12956,7 +12963,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 888・試験 8504・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
+- 試験ファイル 889・試験 8506・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 451 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13420,7 +13427,7 @@
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
-| `assistant` | 7 | 68 |
+| `assistant` | 8 | 68 |
 | `auth-access` | 15 | 81 |
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
