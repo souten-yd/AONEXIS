@@ -11,7 +11,7 @@ import { HISTORY_MAX, HISTORY_MIN, HISTORY_RANGES, readHistoryMinutes, writeHist
 import { ACCENTS, useAuth, useTheme, useToasts, type Theme } from "../stores";
 import { useUxPrefs } from "../stores/uxPrefs";
 import { BottomSheet, ConfirmDialog, Skeleton } from "../components/ui";
-import { RESIDENT_START_LABEL, RESIDENT_STOP_LABEL, RESIDENT_UNVERIFIED_LINE, residentAlert, residentAlertLine, residentStopConfirm, useResidentAddons, type ResidentService } from "../features/addons/resident";
+import { RESIDENT_PENDING_LINE, RESIDENT_START_LABEL, RESIDENT_STOP_LABEL, RESIDENT_UNVERIFIED_LINE, residentAlert, residentAlertLine, residentStopConfirm, useResidentAddons, type ResidentService } from "../features/addons/resident";
 import { AlertsSettings } from "../features/alerts/AlertsSettings";
 import { TotpSettings } from "../features/auth/TotpSettings";
 import { PasskeySettings } from "../features/auth/PasskeySettings";
@@ -1722,6 +1722,7 @@ function AddonsSection() {
       : addon.installed && addon.service?.alert ? residentAlertLine(addon.service)
       : addon.installed && addon.error ? `修復が必要: ${addon.error}`
       : addon.installed && !addon.requested_enabled && addon.service?.unverified ? RESIDENT_UNVERIFIED_LINE
+      : addon.enabled && addon.service?.pending_strong ? RESIDENT_PENDING_LINE
       : addon.enabled && pendingSetup(addon) ? "導入済み — 初期設定がまだです（「OpenCode の設定」で開発ワークフローを確認）"
       : addon.enabled ? addon.summary
       : addon.kind === "release-bundle" && addon.installed && addon.requested_enabled ? "導入済み — サービスの復旧が必要です"
@@ -1924,7 +1925,7 @@ function AddonsSection() {
                           {addon.preview && <span className="rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-medium text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">PREVIEW</span>}
                         </p>
                         {/* 要対応の案内と「まだ確かめていない」は、途中で切らない（押すボタンの名前が文の終わりにある） */}
-                        <p className={`${addon.service?.alert || addon.service?.unverified ? "" : "line-clamp-2 "}text-xs text-zinc-500`}>
+                        <p className={`${addon.service?.alert || addon.service?.unverified || addon.service?.pending_strong ? "" : "line-clamp-2 "}text-xs text-zinc-500`}>
                           <span className={addon.installed && addon.error ? "text-red-600 dark:text-red-400" : undefined}>{statusLine(addon)}</span>
                           {addon.error && !addon.installed && <span className="text-red-600 dark:text-red-400"> · {addon.error}</span>}
                           {addon.requires_installed === false && ` · 先に ${requiresName(addon)} の導入が必要です`}

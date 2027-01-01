@@ -594,17 +594,24 @@ def feature_lock(feature_id: str) -> Iterator[None]:
         os.close(descriptor)      # 閉じると鍵も外れる
 
 
-def wanted(spec: dict[str, Any]) -> bool | None:
-    """この機械で有効か（ほかの機械から借りている間も、この機械に入れた方を見る）。
+def wanted(feature_id: str, spec: dict[str, Any]) -> bool | None:
+    """この機械で有効か（ほかの機械から借りている間も、この機械に入れた方を見る）。登録の状態を 1 回だけ読んで決める。
 
-    True = 有効。False = 登録の状態を読めて、無効と書いてある（または、読めた上で登録が無い）。
-    None = 分からない（登録の状態を読めない）。分からない物を、無効として止めてはいけない。"""
-    if not addon_registry.state_readable():
+    True = 有効。False = 登録の状態を読めて、無効と書いてある（または、読めた上で項目が無い）。
+    None = 分からない。登録の状態を読めない・項目の型が違う。状態のファイルごと無いのに、強い常駐が動いている・
+    ログイン時の起動に登録がある（一度は書かれたはずのファイルが消えた）ときも、分からない。
+    分からない物を、無効として止めてはいけない。"""
+    enabled, found = addon_registry.local_enabled(str(spec["addon_id"]))
+    if found == "no-file" and _left_behind(feature_id):
         return None
-    try:
-        return bool(addon_registry.status(str(spec["addon_id"]), local=True)["enabled"])
-    except addon_registry.AddonRegistryError:
-        return False
+    return enabled
+
+
+def _left_behind(feature_id: str) -> bool:
+    """強い形の常駐が動いている、またはログイン時の起動に登録があるか。"""
+    state = systemd.query_status(_unit_name(feature_id))
+    running = state["status"] not in ("STOPPED", "UNKNOWN") or state.get("readable") is False
+    return bool(state.get("enabled")) or (running and _strong(feature_id))
 
 
 def _strong(feature_id: str) -> bool:
@@ -656,6 +663,8 @@ def resident(feature_id: str, spec: dict[str, Any]) -> dict[str, Any] | None:
         "stale_version": runs if selected and runs and runs != selected[1].name else "",
         # 入れただけで、まだ動かして確かめていない版か（無効のまま導入・更新した物。確かめは有効化のとき）
         "unverified": bool(selected) and _verified(feature_id) != selected[1].name,
+        # 目録に印があるのに、弱い形のまま動いている（強い形は、次に書き出すとき＝有効にし直したときに効く）
+        "pending_strong": kept(spec) and not strong and state["status"] == "RUNNING",
     }
 
 
@@ -671,14 +680,19 @@ def _verified(feature_id: str) -> str:
 
 
 def _note_verified(feature_id: str, version_root: Path) -> None:
-    """動かして、健康を確かめられた版を残す（画面の「まだ確かめていません」の 1 行のためだけ。動きは変えない）。"""
-    path = _verified_path(feature_id)
-    partial = path.with_suffix(".part")
-    partial.write_text(version_root.name, encoding="utf-8")
-    os.replace(partial, path)
+    """動かして、健康を確かめられた版を残す（「まだ確かめていません」の 1 行と、有効化に失敗したときに戻す先）。
+
+    書けなくても（空きが無いなど）、有効化・更新は落とさない。記録に残して続ける。"""
+    try:
+        path = _verified_path(feature_id)
+        partial = path.with_suffix(".part")
+        partial.write_text(version_root.name, encoding="utf-8")
+        os.replace(partial, path)
+    except OSError as exc:
+        logger.error("確かめ済みの版を記録できません（続けます）: %s（%s）", feature_id, exc)
 
 
-def settle(feature_id: str, spec: dict[str, Any], *, want: bool | None = None) -> None:
+def settle(feature_id: str, spec: dict[str, Any], *, want: bool | None = None, must: bool = False) -> None:
     """止まっては困る常駐を、望む状態に合わせる。印の無い物（強い形でも登録済みでもない）には触れない。
 
     有効: 強い形で動いていれば、ログイン時の起動に登録する（起動した後にだけ。Mac は登録した物と同じ中身を置く）。
@@ -686,13 +700,16 @@ def settle(feature_id: str, spec: dict[str, Any], *, want: bool | None = None) -
     無効: 登録を先に消し、止める。止められなければ失敗として伝える。
     分からない（登録の状態を読めない）: 止めない・登録も外さない・起こさない。記録に残す（画面は要対応を出す）。
     want を渡すと、登録（有効・無効）を読まずにその向きへ合わせる（人が無効化・削除を押したときは、読めなくても止める）。
+    must は、分からないまま「成功」と返してはいけない呼び手（導入・更新・有効化）用。分からなければ失敗にする。
     """
     with feature_lock(feature_id):
         now = resident(feature_id, spec)
         if now is None:
             return
         unit = _unit_name(feature_id)
-        goal = wanted(spec) if want is None else want
+        goal = wanted(feature_id, spec) if want is None else want
+        if goal is None and must:
+            raise ReleaseBundleError(UNREADABLE)
         if goal is None:
             logger.error("拡張機能の登録の状態を読めないため、常駐には触れません（止めない・ログイン時の起動も変えない）: %s", feature_id)
             return
@@ -726,18 +743,42 @@ def settle_quietly(feature_id: str, spec: dict[str, Any], *, want: bool | None =
 def withdraw(feature_id: str, spec: dict[str, Any], change: Callable[[], T], *, force: bool = True) -> T:
     """無効化・削除の 1 か所。鍵の中で登録の側（change）を変え、常駐を合わせる。
 
-    登録の側が失敗しても、この機械の物を無効にする・消す操作（force）なら、必ず止めてから伝える。
+    この機械の物を無効にする・消す操作（force）は、登録を読み直した答えに頼らず、必ず止める: change が失敗しても、
+    成功した後に登録を読めなくても。ただし、change の後も有効とはっきり読めるとき（無効化が、同時の有効化で取り消された）は止めない。
     ほかの機械から借りている Add-on への操作（force=False）は、この機械の登録を変えないので、常駐も変わらない。
     """
     with feature_lock(feature_id):
         try:
             result = change()
-        except Exception:
-            if force:
-                settle_quietly(feature_id, spec, want=False)
+        except Exception as exc:
+            if force and (left := settle_quietly(feature_id, spec, want=False)):
+                raise ReleaseBundleError(f"{exc}（常駐も止められませんでした: {left}）") from exc
             raise
-        settle(feature_id, spec)
+        settle(feature_id, spec, want=False if force and wanted(feature_id, spec) is not True else None)
         return result
+
+
+def fall_back(feature_id: str, spec: dict[str, Any]) -> tuple[str, str] | None:
+    """有効化で動かなかった、まだ確かめていない版から、確かめ済みの版へ戻す（止めた後に呼ぶ。起動はしない）。
+
+    current・指示書・manifest をその版へ戻す。戻したら (動かなかった版, 戻した版)。戻す先が無ければ None。"""
+    with feature_lock(feature_id):
+        selected = current(feature_id)
+        good = _verified(feature_id)
+        root = _feature_root(feature_id)
+        target = root / "versions" / good if good else None
+        if selected is None or target is None or good == selected[1].name or not target.is_dir() or target.is_symlink():
+            return None
+        try:
+            package, entrypoint, addon_path = _load_package(target, feature_id, good, spec)
+            _atomic_current(root, target)
+            _write_service(feature_id, target, package, entrypoint, keep=kept(spec))
+            with contextlib.suppress(addon_registry.AddonRegistryError):
+                addon_registry.install(load_manifest_file(addon_path))
+        except (ReleaseBundleError, OSError) as exc:
+            logger.error("確かめ済みの版へ戻せません: %s（%s）", feature_id, exc)
+            return None
+        return selected[1].name, good
 
 
 def _wait_health(url: str, timeout: float = 30.0) -> None:
@@ -809,7 +850,7 @@ def install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
 
 
 def _install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
-    if kept(spec) and wanted(spec) is None:
+    if kept(spec) and wanted(feature_id, spec) is None:
         raise ReleaseBundleError(UNREADABLE)
     root = _feature_root(feature_id)
     versions = _managed_directory(root, "versions")
@@ -890,7 +931,7 @@ def _install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
         old_target = (root / "current").resolve() if (root / "current").is_symlink() else None
         # 有効かは、起動の直前に、鍵の中で読み直す。止まっては困る常駐が無効なら、どこでも起動しない
         # （試運転と入れ替えだけ。健康の確かめは、次に有効にするとき）。分からないなら、入れ替えの前に断る。
-        enabled = wanted(spec)
+        enabled = wanted(feature_id, spec)
         if kept(spec) and enabled is None:
             raise ReleaseBundleError(UNREADABLE)
         start = not (kept(spec) and enabled is False)
@@ -905,8 +946,9 @@ def _install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
                 _note_verified(feature_id, destination)
             parsed = load_manifest_file(addon_path)
             addon_registry.install(parsed)
-            settle(feature_id, spec)
+            settle(feature_id, spec, must=kept(spec))      # 分からなくなっていたら、成功と返さない
         except Exception as exc:
+            silent = ""
             if start:
                 systemd.stop(_unit_name(feature_id))
             _atomic_current(root, old_target)
@@ -919,13 +961,20 @@ def _install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
                     if not ok and resident(feature_id, spec) is not None:
                         # 戻した版も起きない。動くと確かめていない物を、ログインのたびに起こさない
                         systemd.set_enabled(_unit_name(feature_id), False)
+                    if ok:
+                        try:        # 戻した版が本当に応答するまで待つ（待たずに「戻した」と返さない）
+                            _wait_health(str(old_package.health_url))
+                        except ReleaseBundleError:
+                            ok = False
+                    if not ok:
+                        silent = "前の版も応答しません"
                 with contextlib.suppress(addon_registry.AddonRegistryError):
                     addon_registry.install(load_manifest_file(old_addon))
             # 有効なら登録し直し、無効（初めての導入を含む）なら止めて登録を消す。ここでの失敗は、元の失敗に添えて伝える
-            if left := settle_quietly(feature_id, spec):
-                raise ReleaseBundleError(f"{exc} (and the service could not be settled afterwards: {left})") from exc
-            if isinstance(exc, addon_registry.AddonRegistryError):
-                raise ReleaseBundleError(str(exc)) from exc
+            left = settle_quietly(feature_id, spec)
+            notes = [note for note in (silent, f"and the service could not be settled afterwards: {left}" if left else "") if note]
+            if notes or isinstance(exc, addon_registry.AddonRegistryError):
+                raise ReleaseBundleError(f"{exc} ({'; '.join(notes)})" if notes else str(exc)) from exc
             raise
     keep = max(1, int(spec.get("retain_versions", 2)))
     ordered = sorted(
@@ -936,8 +985,12 @@ def _install(feature_id: str, spec: dict[str, Any]) -> dict[str, Any]:
     protected = {destination.resolve()}
     if old_target is not None:
         protected.add(old_target.resolve())
+    # 確かめ済みの版は、有効化に失敗したときの戻し先。数に入れずに残す
+    spare = (versions / _verified(feature_id)).resolve() if _verified(feature_id) else None
     retained = 0
     for item in ordered:
+        if item.resolve() == spare and spare not in protected:
+            continue
         if item.resolve() in protected or retained < keep:
             retained += 1
             continue

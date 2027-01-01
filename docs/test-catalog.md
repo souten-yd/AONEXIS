@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7762 テスト（目的の未記入 7 ファイル）
+- backend: 620 ファイル、7775 テスト（目的の未記入 7 ファイル）
 - E2E: 270 spec、797 テスト
 
 ## backend（backend/tests）
@@ -413,6 +413,8 @@
 - `test_disable_pending_remains_effective_until_completion_and_can_be_canceled`
 - `test_incompatible_managed_manifest_remains_visible_but_never_effective`
 - `test_an_unreadable_state_is_not_taken_for_disabled_and_is_never_overwritten` — 目的: 登録の状態（有効・許可・借り先）を読めないとき、読めないと分かること（status は空の状態として無効と答えるので、それだけを信じない）。読めなかった空の状態を元に
+- `test_whether_this_machines_one_is_on_is_read_straight_from_the_state_in_one_read` — 目的: この機械に入れた方が有効かを、登録の状態のファイル 1 回の読みだけで答えること（local_enabled）。「分からない」を「無効」と答えないこと。
+- `test_removing_fails_before_anything_is_deleted_when_the_state_is_unreadable` — 目的: 登録の状態を読めないとき、削除が失敗と返るなら、登録フォルダも消していないこと（半端に終わらない）。
 
 ### backend/tests/test_addon_relay_tasks.py
 
@@ -3382,6 +3384,17 @@
 - `test_a_second_update_of_the_same_feature_is_refused_at_once` — 同じ機能の導入・更新を 2 つ同時に頼むと、2 つめは最初に「途中です」と断る（待たない・途中のファイルを踏まない）。無効化は断られない。
 - `test_turning_on_that_fails_goes_back_to_off` — 有効化に失敗したら、元が無効なら止めて、ログイン時の起動からも外す（起動を繰り返す物を残さない）。
 - `test_a_repair_that_fails_leaves_one_that_was_on_alone` — 元が有効な物の「修復」が失敗しても、止めない（人が止めていない物を、勝手に止めない）。
+- `test_a_missing_addon_folder_is_not_taken_for_disabled` — 登録フォルダが無い・権限がゆるい（status が答えられない）だけでは、無効としない。状態に有効とあれば、有効。
+- `test_turning_off_one_whose_entry_is_gone_is_done` — 無効と書けなくても、登録の状態を読めて、項目がもう無いと分かったときだけは、済んだことにする（止めて、成功）。
+- `test_a_lost_state_file_is_not_taken_for_disabled_while_something_is_left` — 状態のファイルごと消えたとき: 強い常駐が動いている・ログイン時の起動に登録があるなら、一度は書かれたはずなので「分からない」。
+- `test_whether_it_is_on_comes_from_one_read_only` — 1 回の判定で、登録の状態を読むのは 1 回だけ。別の読み（status）が失敗して空を返しても、それを「無効」と読まない。
+- `test_a_person_turning_it_off_stops_it_even_if_the_state_cannot_be_read_afterwards` — 人の無効化・削除は、登録の側が成功した後に状態を読めなくても、止める（読み直しに頼らない）。
+- `test_turning_on_is_not_reported_done_when_the_state_cannot_be_read_afterwards` — 有効化・更新は、終わりに有効かを読めなければ、成功と返さない（ログイン時の起動に登録できていないのに「有効」と言わない）。
+- `test_an_unverified_version_that_does_not_run_falls_back_to_the_verified_one` — 無効のまま更新した版（まだ動かしていない）を有効化して、健康にならないとき: 止めて、current・指示書・manifest を
+- `test_a_first_version_that_does_not_run_has_nowhere_to_fall_back` — 確かめ済みの版が無い（初めての導入）なら、戻さない。今までどおり、止めて無効のまま、元の失敗を伝える。
+- `test_a_roll_back_waits_for_the_previous_version_to_answer` — 更新に失敗して前の版へ戻したとき、戻した版の応答も待つ。応答しなければ「前の版も応答しません」を元の失敗に添える。
+- `test_a_verified_mark_that_cannot_be_written_fails_nothing` — 確かめ済みの版の記録を書けなくても（空きが無いなど）、有効化・更新は落ちない・戻しにも入らない。記録に残して続ける。
+- `test_one_marked_but_still_running_weak_says_when_the_strong_form_takes_effect` — 印を後から付けた物が、弱い形のまま動いている間は、要対応ではなく 1 行の知らせ（pending_strong）。書き直すと消える。
 - `test_turning_off_is_not_reported_done_while_it_still_runs` — 止めるのに失敗 → 目録の印が外れる → もう一度無効化。動いたままなのに、成功と返さない。
 - `test_a_mark_added_or_removed_later_waits_for_the_next_write` — 目録の印が後から変わっても、動いている物はその場では変えない。次に書き出す時（更新・入れ直し、止まっている物の起動）に効く。
 - `test_systemd_accepts_the_kept_unit` — 諦めない指示書（StartLimitIntervalSec=0・Restart=always・RestartSec=1）を、本物の systemd が誤りなく読む。
@@ -13021,8 +13034,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 890・試験 8559・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
-- 対象が消えた試験（統廃合の候補）: 456 件
+- 試験ファイル 890・試験 8572・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 対象が消えた試験（統廃合の候補）: 458 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13081,7 +13094,9 @@
   - `backend/tests/test_addon_inbox.py`: `receive の名前。 根拠: 依頼の「名前はファイル名としてだけ使い、危ない文字・長さ・重なりを直す」。`（ファイルが無い）
   - `backend/tests/test_addon_inbox.py`: `receive。 根拠: 依頼の「駄目なら内蔵へ自分で切り替え」。`（ファイルが無い）
   - `backend/tests/test_addon_lending.py`: `lending._own_assets。根拠: 2027-01-01 に推論 PC で作った音が、Mac に届かなかった。`（ファイルが無い）
-  - `backend/tests/test_addon_registry.py`: `addons/registry.py の _load_state・state_readable・_write_state。`（ファイルが無い）
+  - `backend/tests/test_addon_registry.py`: `addons/registry.py の _load_state・local_enabled・_write_state。`（ファイルが無い）
+  - `backend/tests/test_addon_registry.py`: `addons/registry.py の local_enabled・_load_raw。`（ファイルが無い）
+  - `backend/tests/test_addon_registry.py`: `addons/registry.py の uninstall。`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/proxy.py・screen.py・at.py・desk.py。根拠: 利用者「推論 PC にログイン操作をさせることなく」。`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/screen.py の _body・desk.py の _held。根拠: docs/one-desk.md「1 回の本文は 8 MiB」と Add-on の画面の 16 MiB。`（ファイルが無い）
   - `backend/tests/test_addon_screen.py`: `addons/screen.py・desk.py の need_lent・at._trouble。根拠: docs/one-desk.md「手元で使えるのは管理者だけ」。`（ファイルが無い）

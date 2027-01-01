@@ -32,6 +32,7 @@ def installed(monkeypatch, tmp_path):
     monkeypatch.setattr(registry, "data_dir", lambda: tmp_path / "data")
     addon = {"enabled": True, "granted_capabilities": ["theme.read"]}
     monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id, **_: dict(addon))
+    monkeypatch.setattr(release_bundle.addon_registry, "local_enabled", lambda _id: (addon["enabled"], "entry"))
     state = {"status": "STOPPED"}
     monkeypatch.setattr(release_bundle.systemd, "query_status", lambda _name: dict(state))
     monkeypatch.setattr(release_bundle, "health", lambda *_args: (
@@ -136,6 +137,7 @@ def test_one_failed_feature_does_not_block_others(monkeypatch, caplog):
     })
     monkeypatch.setattr(release_bundle, "current", lambda _id: (object(), Path("/unused")))
     monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id, **_: {"enabled": True})
+    monkeypatch.setattr(release_bundle.addon_registry, "local_enabled", lambda _id: (True, "entry"))
     calls = []
 
     def restore(name, _spec):

@@ -864,7 +864,7 @@ def _status(feature_id: str) -> dict:
         version = selected[0].version if selected else ""
         healthy, error = release_bundle.health(feature_id, selected[0]) if selected else (False, "")
         if selected:
-            known = release_bundle.wanted(spec)       # None = 登録の状態を読めない（無効とは言わない）
+            known = release_bundle.wanted(feature_id, spec)       # None = 登録の状態を読めない（無効とは言わない）
             release_enabled = bool(known)
             service = _service_view(release_bundle.resident(feature_id, spec), known, healthy, selected[1].name)
             if service and known is False and not healthy and not service["running"] and not service["autostart"]:
@@ -987,7 +987,9 @@ def _service_view(resident: dict | None, wanted: bool | None, healthy: bool, sel
     return {"running": resident["running"], "autostart": resident["autostart"], "alert": alert,
             "running_version": resident["stale_version"], "selected_version": selected_version,
             # 無効のまま導入・更新した版は、まだ動かして確かめていない（有効にするときに確かめる）
-            "unverified": wanted is False and not resident["running"] and resident["unverified"]}
+            "unverified": wanted is False and not resident["running"] and resident["unverified"],
+            # 印があるのに弱い形で動いている（要対応ではない。強い形は、次に有効にし直したときに効く）
+            "pending_strong": wanted is True and resident["pending_strong"]}
 
 
 def _rustxng_settings() -> dict:
@@ -1410,7 +1412,7 @@ def _enable_bundle(feature_id: str) -> dict:
 
     spec = FEATURES[feature_id]
     with release_bundle.feature_lock(feature_id):
-        before = release_bundle.wanted(spec)
+        before = release_bundle.wanted(feature_id, spec)
         if before is None:
             raise FeatureError("拡張機能の登録の状態を読めないため、有効にできません（登録の状態を直してからやり直してください）")
         try:
@@ -1425,7 +1427,7 @@ def _enable_bundle(feature_id: str) -> dict:
             # Repairing an already enabled service must preserve its capability grants.
             if not before:
                 addon_registry.set_enabled(str(spec["addon_id"]), True, local=True)
-            release_bundle.settle(feature_id, spec)
+            release_bundle.settle(feature_id, spec, must=True)      # 有効かを読めなくなっていたら、成功と返さない
         except (release_bundle.ReleaseBundleError, addon_registry.AddonRegistryError, FeatureError) as exc:
             if not before:      # 有効にできなかった物を、動いたまま・登録したままにしない
                 try:
@@ -1435,6 +1437,10 @@ def _enable_bundle(feature_id: str) -> dict:
                 left = release_bundle.settle_quietly(feature_id, spec, want=False)
                 if left:
                     raise FeatureError(f"{exc}（止めることもできませんでした: {left}）") from exc
+                # まだ確かめていない版が動かなかった: 確かめ済みの版が残っていれば、そこへ戻す（無効のまま。起動はしない）
+                if back := release_bundle.fall_back(feature_id, spec):
+                    raise FeatureError(f"新しい版 {back[0]} は動かなかったので、確かめ済みの版 {back[1]} に戻しました（無効のまま）。"
+                                       f"もう一度有効にすると {back[1]} が動きます。（{exc}）") from exc
             raise exc if isinstance(exc, FeatureError) else FeatureError(str(exc)) from exc
         finally:
             invalidate_feature_cache()
@@ -1578,18 +1584,23 @@ def addon_enabled(addon_id: str, before: bool) -> None:
         return
     try:
         with release_bundle.feature_lock(feature_id):
-            if release_bundle.wanted(spec) is not True:
+            known = release_bundle.wanted(feature_id, spec)
+            if known is None:       # 有効にしたはずなのに読めない。起こしていないのに、成功と返さない
+                raise FeatureError("拡張機能の登録の状態を読めないため、常駐を起動していません（登録の状態を直してからやり直してください）")
+            if not known:
                 return
             try:
                 release_bundle.ensure_running(feature_id, spec)
-                release_bundle.settle(feature_id, spec)
+                release_bundle.settle(feature_id, spec, must=True)
             except release_bundle.ReleaseBundleError as exc:
                 if not before:
                     try:
                         addon_registry.set_enabled(addon_id, False, local=True)
                     except addon_registry.AddonRegistryError:
                         pass
-                    release_bundle.settle_quietly(feature_id, spec, want=False)
+                    if not release_bundle.settle_quietly(feature_id, spec, want=False) and (back := release_bundle.fall_back(feature_id, spec)):
+                        raise FeatureError(f"新しい版 {back[0]} は動かなかったので、確かめ済みの版 {back[1]} に戻しました（無効のまま）。"
+                                           f"もう一度有効にすると {back[1]} が動きます。（{exc}）") from exc
                 raise FeatureError(f"常駐を起動できませんでした: {exc}") from exc
     finally:
         invalidate_feature_cache()
@@ -1607,7 +1618,7 @@ def restore_feature_services() -> None:
             if release_bundle.current(feature_id) is None:
                 continue
             with release_bundle.feature_lock(feature_id):
-                if release_bundle.wanted(spec) is True:
+                if release_bundle.wanted(feature_id, spec) is True:
                     release_bundle.ensure_running(feature_id, spec)      # 動いている物は起こし直さない
                     logger.info("有効なfeatureのサービスを起動確認しました: %s", feature_id)
                 # 止まっては困る常駐の食い違いを直す: 無効なのに動いている・登録がある → 止めて外す。
@@ -1644,14 +1655,18 @@ def disable(feature_id: str) -> dict:
             try:
                 addon_registry.set_enabled(str(spec["addon_id"]), False, local=True)
             except addon_registry.AddonRegistryError:
-                # 登録がもう無い（「拡張機能」の面で消した後）なら、無効にする物が無いだけ。
-                # 有効のまま・読めないときは失敗として伝える（常駐は、その前に必ず止める）
-                if release_bundle.wanted(spec) is not False:
+                # 無効と書けなかった。登録の状態に「有効」と残っていない（項目が無い・もう無効）と読めたときだけ、済んだことにする
+                if addon_registry.local_enabled(str(spec["addon_id"]))[0] is not False:
                     raise
 
         try:
             release_bundle.withdraw(feature_id, spec, change)
-        except (addon_registry.AddonRegistryError, release_bundle.ReleaseBundleError) as exc:
+        except addon_registry.AddonRegistryError as exc:
+            # withdraw は、登録の側が失敗しても常駐を止めてから伝える（止められなければ ReleaseBundleError で来る）
+            told = ("常駐は止めましたが、拡張機能の登録は有効のままです。登録を直した後の復旧で、また起きます"
+                    if release_bundle.resident(feature_id, spec) is not None else "拡張機能の登録を無効にできませんでした")
+            raise FeatureError(f"{told}（{exc}）") from exc
+        except release_bundle.ReleaseBundleError as exc:
             raise FeatureError(str(exc)) from exc
         finally:
             invalidate_feature_cache()

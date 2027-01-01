@@ -101,43 +101,67 @@ def _state_path() -> Path:
     return _root() / STATE_NAME
 
 
-def _load_state() -> tuple[bool, dict[str, dict[str, Any]]]:
-    """登録の状態と、それを読めたか。ファイルがまだ無いのは「読めた・何も登録が無い」。
+def _load_raw() -> tuple[str, dict[str, Any]]:
+    """登録の状態のファイルを 1 回読む。読んだ結果: "ok" / "no-file"（まだ無い＝何も登録が無い）/ "unreadable"。
 
-    読めない（一時的な OSError・壊れている・安全でない持ち主や権限）ときは (False, {})。"""
+    unreadable は、一時的な OSError・壊れている・安全でない持ち主や権限。そのときの中身は空。"""
     path = _state_path()
     try:
         info = path.lstat()
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o022 or info.st_size > MAX_MANIFEST_BYTES:
-            return False, {}
+            return "unreadable", {}
         value = json.loads(path.read_text(encoding="utf-8"))
         if not isinstance(value, dict):
-            return False, {}
-        return True, {key: item for key, item in value.items() if isinstance(key, str) and isinstance(item, dict)}
+            return "unreadable", {}
+        return "ok", value
     except FileNotFoundError:
-        return True, {}
+        return "no-file", {}
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return False, {}
+        return "unreadable", {}
+
+
+def _load_state() -> tuple[str, dict[str, dict[str, Any]]]:
+    """登録の状態（形の合う項目だけ）と、読んだ結果（_load_raw と同じ）。"""
+    found, value = _load_raw()
+    return found, {key: item for key, item in value.items() if isinstance(key, str) and isinstance(item, dict)}
 
 
 def _read_state() -> dict[str, dict[str, Any]]:
     return _load_state()[1]
 
 
+UNREADABLE_STATE = ("拡張機能の登録の状態を読めないため、書き換えません（ほかの拡張機能の登録を消さないため）。"
+                    f"{STATE_NAME} を直すか、退避してからやり直してください")
+
+
 def _write_state(value: dict[str, dict[str, Any]]) -> None:
     # 読めなかった時の空の状態を元に書くと、ほかの Add-on の登録（有効・許可・借り先）をまとめて消してしまう
-    if not _load_state()[0]:
-        raise AddonRegistryError("拡張機能の登録の状態を読めないため、書き換えません（ほかの拡張機能の登録を消さないため）。"
-                                 f"{STATE_NAME} を直すか、退避してからやり直してください")
+    if _load_state()[0] == "unreadable":
+        raise AddonRegistryError(UNREADABLE_STATE)
     _atomic_json(_state_path(), value)
 
 
-def state_readable() -> bool:
-    """登録の状態を読めるか（ファイルがまだ無いのは、読めた・何も登録が無い）。
+def local_enabled(addon_id: str) -> tuple[bool | None, str]:
+    """この機械に入れた方が有効かを、登録の状態から直に 1 回だけ読む（フォルダや manifest は通さない）。
 
-    読めないとき、status などは空の状態として「無効」と答える。その答えで動いている物を止めてはいけない所は、先にこれを見る。"""
+    答えは (有効か, 根拠)。根拠は "entry"（項目があった）/ "no-entry"（読めた上で、項目が無い）/ "no-file"（状態のファイルがまだ無い）/
+    "unreadable"。有効かが None なのは、分からないとき（読めない・項目の型が違う）。無効と言うのは、読めて、そう書いてある・または項目が無いときだけ。
+    借りている間は、この機械に入れた方の設定（local）を見る。"""
     with _LOCK:
-        return _load_state()[0]
+        found, state = _load_raw()
+    if found != "ok":
+        return (None, found) if found == "unreadable" else (False, found)
+    if addon_id not in state:
+        return False, "no-entry"
+    whole = state[addon_id]
+    if not isinstance(whole, dict):
+        return None, "entry"
+    stored = whole.get("local") if whole.get("machine") else whole
+    if stored is None:              # 借りているだけで、この機械に入れた方は無い
+        return False, "no-entry"
+    if not isinstance(stored, dict) or not isinstance(stored.get("enabled", False), bool):
+        return None, "entry"
+    return stored.get("enabled", False), "entry"
 
 
 # manifest の読み込み結果。health の poll が数秒おきに全 Add-on を読み直すため、
@@ -600,7 +624,9 @@ def uninstall(addon_id: str, *, local: bool = False) -> dict[str, Any]:
         directory = _addon_dir(addon_id)
         if directory.is_symlink() or not directory.is_dir() or not directory.is_relative_to(_root()):
             raise AddonRegistryError("削除対象がaddon管理directory外です")
-        state = _read_state()
+        found, state = _load_state()
+        if found == "unreadable":       # 登録を書き換えられない。フォルダを先に消して、半端に終わらない
+            raise AddonRegistryError(UNREADABLE_STATE)
         if local and state.get(addon_id, {}).get("machine"):
             (directory / MANIFEST_NAME).unlink(missing_ok=True)
             state[addon_id].pop("local", None)

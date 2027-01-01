@@ -94,6 +94,19 @@ endpoint answers 404. This repository is public, so it never names one.
   selected one (read from the running process or the unit the OS has loaded,
   never from a record kept by the Host). A second install or update of the same
   feature is refused at once while one is in progress.
+  Whether it is enabled comes from one read of the registry state file
+  (`addons/registry.py::local_enabled`), not from the Add-on folder or its
+  manifest: a missing folder, an entry of the wrong type, or a state file that
+  is gone while a strong service still runs or a login start is still
+  registered all count as "cannot tell", never as disabled. Disable succeeds
+  only when "disabled" was written (or the entry is known to be gone);
+  otherwise the service is stopped and the failure says that the registry
+  still says enabled, so the restore will start it again once it is repaired.
+  If a version that was installed while disabled does not become healthy when
+  it is enabled, the Host stops it and goes back to the last version that did
+  run (`verified-version`, which the version clean-up never deletes), leaving
+  it disabled. A roll back after a failed update waits for the previous
+  version to answer and says so when it does not.
   **Before rolling the Host back to a version that does not know the mark,
   disable every marked Add-on** (the older Host neither stops it on disable nor
   removes its login start). **Disable it as well before moving the data

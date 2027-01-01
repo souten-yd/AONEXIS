@@ -77,6 +77,8 @@ for (const width of [320, 1280]) {
         service: { ...service, alert: "state_unreadable" } },
       { ...kept, id: "sample-fresh", name: "Sample Fresh", addon_id: "sample-fresh-addon", enabled: false, requested_enabled: false,
         health: "error", service: { ...service, running: false, autostart: false, unverified: true } },
+      { ...kept, id: "sample-weak", name: "Sample Weak", addon_id: "sample-weak-addon", health: "healthy",
+        service: { ...service, autostart: false, pending_strong: true } },
       plain,
     ] }));
     const sent = await posts(page, /\/api\/v1\/features\/[^/]+\/disable$/);
@@ -118,6 +120,11 @@ for (const width of [320, 1280]) {
     await expect(fresh.locator("[data-feature-state]")).toHaveAttribute("data-feature-state", "off");
     await expect(fresh).toContainText("この版は、まだ動かして確かめていません。有効にすると確かめます");
     await expect(fresh.getByRole("button", { name: "有効化" })).toBeVisible();
+    // 印があるのに今までの形で動いている物: 要対応ではなく 1 行。「起動して復旧」は出さない
+    const weak = page.locator("#feature-sample-weak");
+    await expect(weak.locator("[data-feature-state]")).toHaveAttribute("data-feature-state", "on");
+    await expect(weak).toContainText("強い形は、次に有効にし直したときに効きます");
+    await expect(weak.locator("[data-feature-start]")).toHaveCount(0);
     await stopped.locator("[data-feature-start]").click();
     await expect.poll(() => started).toEqual(["/api/v1/features/sample-stopped/enable"]);
     await unregistered.locator("[data-feature-start]").click();

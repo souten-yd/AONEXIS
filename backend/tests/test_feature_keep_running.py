@@ -79,7 +79,7 @@ def linux_host(monkeypatch):
 def service(monkeypatch, tmp_path):
     """常駐の操作と Add-on の登録の代わり。書いた指示書・呼ばれた順・動いているか・自動起動の入切・有効かを覚える。offer(版) で次に配る束を決める。"""
     seen = SimpleNamespace(units=[], calls=[], running=False, autostart=False, healthy=True, installed=False, enabled=False, machine="",
-                           stops=True, registers=True, readable=True, pid=None, folder="")
+                           stops=True, registers=True, readable=True, pid=None, folder="", broken=False, lost=False, reads=0)
     addons = release_bundle.addon_registry
 
     def write(name, body):
@@ -107,16 +107,25 @@ def service(monkeypatch, tmp_path):
             raise release_bundle.ReleaseBundleError("feature service did not become healthy")
 
     def addon_status(_id, **_):
-        if not seen.installed:
+        if not seen.installed or seen.broken:       # broken: 登録フォルダが無い・権限がゆるい（状態のファイルは読める）
             raise addons.AddonRegistryError("not installed")
         # 本物と同じ: 登録の状態を読めないと、空の状態として「無効」と答える（これを信じて止めてはいけない）
-        return {"enabled": seen.enabled and seen.readable, "granted_capabilities": ["theme.read"]}
+        return {"enabled": seen.enabled and seen.readable and not seen.lost, "granted_capabilities": ["theme.read"]}
 
     def addon_enable(_id, enabled, *_a, **_k):
         addon_status(_id)
         if not seen.readable:
             raise addons.AddonRegistryError("the registry state cannot be read")
         seen.enabled = enabled
+
+    def addon_local(_id):
+        """本物の local_enabled と同じ答え: 登録の状態を 1 回だけ読んだ結果（フォルダは通さない）。lost は、状態のファイルごと無い。"""
+        seen.reads += 1
+        if not seen.readable:
+            return None, "unreadable"
+        if seen.lost:
+            return False, "no-file"
+        return (seen.enabled, "entry") if seen.installed else (False, "no-entry")
 
     def addon_remove(_id, **_):
         addon_status(_id)
@@ -132,7 +141,7 @@ def service(monkeypatch, tmp_path):
             monkeypatch.setattr(release_bundle.systemd, name, value)
         monkeypatch.setattr(release_bundle, "_wait_health", health)
         for name, value in (("status", addon_status), ("set_enabled", addon_enable), ("uninstall", addon_remove),
-                            ("state_readable", lambda: seen.readable),
+                            ("local_enabled", addon_local),
                             ("install", lambda parsed: seen.register(parsed)), ("machine_of", lambda _id: seen.machine)):
             monkeypatch.setattr(addons, name, value)
 
@@ -347,7 +356,7 @@ def test_turning_it_off_stops_it_and_it_is_not_called_broken(service, kept):
     state = registry.disable("fake-addon")
     assert service.calls == ["disable", "stop"] and not service.running and not service.autostart
     assert (state["enabled"], state["error"], state["keep_running"]) == (False, "", True)
-    assert state["service"] == {"running": False, "autostart": False, "alert": "", "running_version": "", "selected_version": "1.0.0",
+    assert state["service"] == {"running": False, "autostart": False, "alert": "", "running_version": "", "selected_version": "1.0.0", "pending_strong": False,
                                 "unverified": False}
     del service.calls[:]
     registry.restore_feature_services()
@@ -598,7 +607,7 @@ def test_an_unreadable_registry_never_stops_a_running_one(service, kept, caplog)
     分からないときは、止めない・登録も外さない・起こさない。記録に残し、画面は要対応を出す。"""
     service.put(kept)
     service.readable = False
-    assert release_bundle.wanted(kept) is None
+    assert release_bundle.wanted("fake-addon", kept) is None
     registry.restore_feature_services()
     release_bundle.settle("fake-addon", kept)
     assert service.calls == [] and service.running and service.autostart
@@ -723,6 +732,188 @@ def test_a_repair_that_fails_leaves_one_that_was_on_alone(service, kept):
     with pytest.raises(registry.FeatureError):
         registry.enable("fake-addon")
     assert "stop" not in service.calls and service.enabled and service.autostart
+
+
+# ── 「分からない」を「無効」と読まない（登録の状態は 1 回だけ読む） ─────────────────────────────
+
+def test_a_missing_addon_folder_is_not_taken_for_disabled(service, kept):
+    """登録フォルダが無い・権限がゆるい（status が答えられない）だけでは、無効としない。状態に有効とあれば、有効。
+
+    人の無効化は、無効と書けなかったら、常駐は止めた上で失敗として伝える（「成功」と返して、後の復旧でまた起きる、をなくす）。
+    根拠: 2027-01-01 リーダーの評価（175e85ee）。wanted() が status() の失敗を「無効」にし、disable() は書けない失敗を飲んでいた。"""
+    service.put(kept)
+    service.broken = True
+    registry.restore_feature_services()
+    release_bundle.settle("fake-addon", kept)
+    assert service.calls == [] and service.running and service.autostart, "止めない・ログイン時の起動からも外さない"
+    with pytest.raises(registry.FeatureError, match="常駐は止めましたが、拡張機能の登録は有効のままです。登録を直した後の復旧で、また起きます"):
+        registry.disable("fake-addon")
+    assert not service.running and not service.autostart and service.enabled is True
+
+
+def test_turning_off_one_whose_entry_is_gone_is_done(service, kept):
+    """無効と書けなくても、登録の状態を読めて、項目がもう無いと分かったときだけは、済んだことにする（止めて、成功）。"""
+    service.put(kept)
+    service.installed = service.enabled = False
+    assert registry.disable("fake-addon")["enabled"] is False
+    assert not service.running and not service.autostart
+
+
+def test_a_lost_state_file_is_not_taken_for_disabled_while_something_is_left(service, kept, caplog):
+    """状態のファイルごと消えたとき: 強い常駐が動いている・ログイン時の起動に登録があるなら、一度は書かれたはずなので「分からない」。
+    何も動いておらず登録も無いなら、今までどおり無効（初めての導入の前と同じ）。
+    根拠: 2027-01-01 リーダーの評価（175e85ee）。state.json だけが消えると、有効な常駐が無効として止まった。"""
+    service.put(kept)
+    service.lost = True
+    registry.restore_feature_services()
+    release_bundle.settle("fake-addon", kept)
+    assert service.calls == [] and service.running and service.autostart
+    assert registry.status("fake-addon")["service"]["alert"] == "state_unreadable"
+    service.running = False                                    # 止まっていても、登録が残っていれば同じ
+    registry.restore_feature_services()
+    assert service.calls == [] and service.autostart, "分からない物は、起こさない・外さない"
+    service.autostart = False                                  # 何も残っていない: 無効
+    shown = registry.status("fake-addon")
+    assert (shown["enabled"], shown["service"]["alert"]) == (False, "")
+
+
+def test_whether_it_is_on_comes_from_one_read_only(service, kept, monkeypatch):
+    """1 回の判定で、登録の状態を読むのは 1 回だけ。別の読み（status）が失敗して空を返しても、それを「無効」と読まない。
+    根拠: 2027-01-01 リーダーの評価（175e85ee）。読めるかの確かめと、中身の読みが別々で、後の方だけが失敗すると無効になった。"""
+    service.put(kept)
+    monkeypatch.setattr(release_bundle.addon_registry, "status", lambda _id, **_: {"enabled": False, "granted_capabilities": []})
+    before = service.reads
+    release_bundle.settle("fake-addon", kept)
+    assert service.reads - before == 1 and service.calls == [] and service.running and service.autostart
+
+
+# ── 「成功」と返すなら、望む形になっている ─────────────────────────────
+
+def test_a_person_turning_it_off_stops_it_even_if_the_state_cannot_be_read_afterwards(service, kept):
+    """人の無効化・削除は、登録の側が成功した後に状態を読めなくても、止める（読み直しに頼らない）。
+    同時の有効化で無効化が取り消され、有効とはっきり読めるときだけは、止めない。
+    根拠: 2027-01-01 リーダーの評価（175e85ee）。change() の後の settle が「分からない」だと、何もせず成功を返していた。"""
+    service.put(kept)
+    registry.withdraw_addon("fake-addon", lambda: setattr(service, "readable", False))
+    assert service.calls == ["disable", "stop"] and not service.running and not service.autostart
+    service.readable = True
+    service.put(kept, "1.0.0")
+    registry.withdraw_addon("fake-addon", lambda: None)        # 取り消された無効化: 登録は有効のまま
+    assert service.calls == [] and service.running and service.autostart
+
+
+def test_turning_on_is_not_reported_done_when_the_state_cannot_be_read_afterwards(service, kept, monkeypatch):
+    """有効化・更新は、終わりに有効かを読めなければ、成功と返さない（ログイン時の起動に登録できていないのに「有効」と言わない）。"""
+    service.put(kept, on=False)
+
+    def enable_then_break(_id, enabled, *_a, **_k):
+        service.enabled = enabled
+        service.readable = not enabled
+
+    monkeypatch.setattr(release_bundle.addon_registry, "set_enabled", enable_then_break)
+    with pytest.raises(registry.FeatureError, match="registry state cannot be read"):
+        registry.enable("fake-addon")
+    assert not service.running and not service.autostart, "有効にできなかった物は、止める"
+    service.readable, service.enabled = True, True
+    service.put(kept, "1.0.0")
+    service.readable = False
+    with pytest.raises(registry.FeatureError, match="読めない"):
+        registry.addon_enabled("fake-addon", False)
+
+
+# ── 確かめていない版が動かなかったら、確かめ済みの版へ戻す ─────────────────────────────
+
+def test_an_unverified_version_that_does_not_run_falls_back_to_the_verified_one(service, kept, tmp_path):
+    """無効のまま更新した版（まだ動かしていない）を有効化して、健康にならないとき: 止めて、current・指示書・manifest を
+    確かめ済みの版へ戻し、無効のまま終える。もう一度有効にすれば、確かめ済みの版が動く。版の掃除は、確かめ済みの版を消さない。
+    根拠: 2027-01-01 リーダーの評価（175e85ee）。古い版へは導入し直せない（refusing to downgrade）ので、動かない版から戻る道が無かった。"""
+    kept["retain_versions"] = 1
+    service.put(kept)
+    registry.disable("fake-addon")
+    root = tmp_path / "data" / "features" / "fake-addon"
+    for version in ("2.0.0", "2.5.0", "3.0.0"):                # 無効のまま 3 度更新: 掃除の数からあふれても、1.0.0 は残る
+        service.offer(version)
+        release_bundle.install("fake-addon", kept)
+    assert (root / "versions" / "1.0.0").is_dir() and not (root / "versions" / "2.0.0").exists()
+    assert (root / "current").resolve() == (root / "versions" / "3.0.0").resolve()
+    del service.calls[:]
+    registered = []
+    service.register = lambda parsed: registered.append(parsed.manifest.version)
+    service.healthy = False
+    with pytest.raises(registry.FeatureError, match=r"新しい版 3\.0\.0 は動かなかったので、確かめ済みの版 1\.0\.0 に戻しました（無効のまま）"):
+        registry.enable("fake-addon")
+    assert not service.running and not service.autostart and not service.enabled
+    assert (root / "current").resolve() == (root / "versions" / "1.0.0").resolve()
+    assert service.units[-1] == _text(KEPT, tmp_path, "1.0.0") and registered == ["1.0.0"]
+    assert service.calls[-2:] == ["stop", "write"], "止めた後に書き、起こさない"
+    assert registry.status("fake-addon")["service"]["unverified"] is False
+    service.healthy = True
+    registry.enable("fake-addon")
+    assert service.running and service.autostart and release_bundle.current("fake-addon")[1].name == "1.0.0"
+
+
+def test_a_first_version_that_does_not_run_has_nowhere_to_fall_back(service, kept, tmp_path):
+    """確かめ済みの版が無い（初めての導入）なら、戻さない。今までどおり、止めて無効のまま、元の失敗を伝える。"""
+    service.put(kept, on=False)
+    service.healthy = False
+    with pytest.raises(registry.FeatureError, match="healthy") as caught:
+        registry.enable("fake-addon")
+    assert "戻しました" not in str(caught.value) and release_bundle.current("fake-addon")[1].name == "1.0.0"
+
+
+# ── 戻した版の応答も待つ・確かめの記録で落とさない ─────────────────────────────
+
+def test_a_roll_back_waits_for_the_previous_version_to_answer(service, kept, tmp_path):
+    """更新に失敗して前の版へ戻したとき、戻した版の応答も待つ。応答しなければ「前の版も応答しません」を元の失敗に添える。
+    根拠: 2027-01-01 リーダーの評価（175e85ee）。戻した版を起動しただけで、応答を待たずに返っていた。"""
+    service.put(kept)
+    waits = []
+    service.healthy = lambda: (waits.append(1), len(waits) == 1 and _unhealthy())
+    service.offer("2.0.0")
+    with pytest.raises(release_bundle.ReleaseBundleError, match="healthy") as caught:
+        release_bundle.install("fake-addon", kept)
+    assert len(waits) == 2 and "前の版も応答しません" not in str(caught.value), "戻した版を待ち、応答したら、添えない"
+    del waits[:]
+    service.healthy = lambda: (waits.append(1), _unhealthy())
+    service.offer("2.0.0")
+    with pytest.raises(release_bundle.ReleaseBundleError, match="healthy.*前の版も応答しません"):
+        release_bundle.install("fake-addon", kept)
+    root = tmp_path / "data" / "features" / "fake-addon"
+    assert len(waits) == 2 and (root / "current").resolve() == (root / "versions" / "1.0.0").resolve()
+
+
+def _unhealthy():
+    raise release_bundle.ReleaseBundleError("feature service did not become healthy")
+
+
+def test_a_verified_mark_that_cannot_be_written_fails_nothing(service, kept, tmp_path, caplog):
+    """確かめ済みの版の記録を書けなくても（空きが無いなど）、有効化・更新は落ちない・戻しにも入らない。記録に残して続ける。
+    根拠: 2027-01-01 リーダーの評価（175e85ee）。1 行の記録の失敗で、健康な版を止めて戻していた。"""
+    service.put(kept, on=False)
+    mark = tmp_path / "data" / "features" / "fake-addon" / "verified-version"
+    mark.unlink(missing_ok=True)
+    mark.with_suffix(".part").mkdir()                          # 書き込みが OSError になる
+    registry.enable("fake-addon")
+    assert service.running and service.autostart and service.enabled
+    service.offer("2.0.0")
+    assert release_bundle.install("fake-addon", kept)["version"] == "2.0.0"
+    assert service.running and "stop" not in service.calls and "確かめ済みの版を記録できません" in caplog.text
+
+
+# ── 印があるのに弱い形で動いている物 ─────────────────────────────
+
+def test_one_marked_but_still_running_weak_says_when_the_strong_form_takes_effect(service, listed):
+    """印を後から付けた物が、弱い形のまま動いている間は、要対応ではなく 1 行の知らせ（pending_strong）。書き直すと消える。"""
+    service.put(listed)
+    assert not (registry.status("fake-addon").get("service") or {}).get("pending_strong")
+    listed["keep_running"] = True
+    shown = registry.status("fake-addon")["service"]
+    assert (shown["alert"], shown["pending_strong"]) == ("", True)
+    registry.restore_feature_services()
+    assert service.calls == [], "「起動して復旧」では変えない"
+    registry.disable("fake-addon")
+    registry.enable("fake-addon")
+    assert registry.status("fake-addon")["service"]["pending_strong"] is False
 
 
 # ── 9. 目録の印が外れた後も、強い形で動いている物は止める ─────────────────────────────

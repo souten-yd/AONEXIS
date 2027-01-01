@@ -276,6 +276,7 @@ def test_a_bundle_made_for_mac_is_offered_and_started_there(mac, monkeypatch):
     monkeypatch.setattr(registry, "FEATURES", {"both": spec, "linux-only": {**spec, "platforms": ["linux-x86_64"]}})
     monkeypatch.setattr(release_bundle, "current", lambda _id: ("1.0.0", None))
     monkeypatch.setattr(addon_registry, "status", lambda _id, **_: {"enabled": True})
+    monkeypatch.setattr(addon_registry, "local_enabled", lambda _id: (True, "entry"))
     started = []
     monkeypatch.setattr(release_bundle, "ensure_running", lambda feature_id, _spec: started.append(feature_id))
     assert host_support.reason("both") == "" and host_support.reason("linux-only")

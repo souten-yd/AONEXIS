@@ -11,6 +11,8 @@ export type ResidentService = {
   selected_version: string;
   /** 無効のまま導入・更新した版で、まだ動かして確かめていない（有効にすると確かめる）。 */
   unverified?: boolean;
+  /** 目録に印があるのに、まだ今までの（弱い）形で動いている。要対応ではない。有効にし直すと強い形になる。 */
+  pending_strong?: boolean;
 };
 
 type Listed = { name: string; installed: boolean; keep_running?: boolean; service?: ResidentService; addon_id?: string };
@@ -58,6 +60,9 @@ export function residentAlertLine(service: ResidentService | undefined): string 
 
 /** 無効のまま導入・更新した版の 1 行（まだ動かして確かめていない）。 */
 export const RESIDENT_UNVERIFIED_LINE = "導入済み（無効）— この版は、まだ動かして確かめていません。有効にすると確かめます";
+
+/** 印があるのに弱い形で動いている物の 1 行（要対応ではない。「起動して復旧」では変わらない）。 */
+export const RESIDENT_PENDING_LINE = "今までの形で動いています（止まっても、必ずは起き直りません）。強い形は、次に有効にし直したときに効きます";
 
 /** 無効化で常駐も止まる Add-on の id。設定を変えられる人にだけ問い合わせる（一覧と同じ問い合わせを使い回す）。 */
 export function useResidentAddons(enabled: boolean): Set<string> {
