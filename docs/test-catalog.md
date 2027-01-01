@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 620 ファイル、7789 テスト（目的の未記入 7 ファイル）
-- E2E: 271 spec、799 テスト
+- E2E: 271 spec、800 テスト
 
 ## backend（backend/tests）
 
@@ -11157,11 +11157,12 @@
 
 ### frontend/e2e/assistant-message-actions.spec.ts
 
-目的: 目的: アシスタントのメッセージメニュー（分岐・削除・編集）と添付の進捗が使え、最後のメッセージのメニューが入力 欄に隠れない。 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に 進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。 対象: feature:assistant
+目的: 目的: アシスタントのメッセージメニュー（分岐・削除・編集）と添付の進捗が使え、最後のメッセージのメニューが入力 欄に隠れない。 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に 進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。通信が切れている間の送り直しは、つながるのを待って 1 回だけ送り、 つながらなければ日本語で理由を出して、書いた文を残す（2027-01-01 利用者の画面「Load failed」）。 対象: feature:assistant
 
 - message menu forks, deletes and edits (${width}px)
 - attachment chip shows upload progress
 - the menu of the last message stays above the composer and its items can be pressed (${width}px)
+- resending while the phone is offline ${comesBack ?
 
 ### frontend/e2e/assistant-missing-conversation.spec.ts
 
@@ -13055,7 +13056,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 891・試験 8588・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
+- 試験ファイル 891・試験 8589・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 461 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

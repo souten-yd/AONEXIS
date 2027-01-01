@@ -19,6 +19,42 @@ export function setUnauthorizedHandler(fn: () => void) {
 
 export type ApiOptions = RequestInit & { json?: unknown };
 
+/** 通信そのものが届かなかった（サーバーの返事ではない）。ブラウザの文（Load failed など）のまま出さない。 */
+export class UnreachableError extends Error {
+  constructor() {
+    super("AONEXIS に届きませんでした。電波や VPN（Tailscale など）のつながりを確かめて、もう一度試してください");
+  }
+}
+
+/** 最後に返事が届いた時刻。届かなかったら 0（次に送る前に、つながっているかを確かめる）。 */
+let lastReply = Date.now();
+const QUIET_MS = 60_000;          // これより長く返事が無ければ、スマホの通信（VPN）が切れているかもしれない
+const REACH_MS = 12_000;          // つながり直すのを待つ長さ
+let reaching: Promise<void> | null = null;
+
+/** しばらく通信していなかった後に、書き込む要求を送る前の確かめ。つながり直すまで待つ。
+ *  書き込む要求そのものは送り直さない: 届いたのに返事だけが切れたとき、2 回実行してしまう。 */
+function reach(): Promise<void> {
+  reaching ??= (async () => {
+    const until = performance.now() + REACH_MS;
+    for (;;) {
+      const stop = new AbortController();
+      const timer = setTimeout(() => stop.abort(), 3000);      // 切れた回線では、返事も失敗も来ないことがある
+      try {
+        await fetch("/api/v1/health", { cache: "no-store", credentials: "same-origin", signal: stop.signal });
+        lastReply = Date.now();
+        return;
+      } catch {
+        if (performance.now() >= until) throw new UnreachableError();
+      } finally {
+        clearTimeout(timer);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    }
+  })().finally(() => { reaching = null; });
+  return reaching;
+}
+
 export const api = <T = unknown>(path: string, options: ApiOptions = {}): Promise<T> => requestJson<T>("/api/v1", path, options);
 
 /** api() の本体。base は宛先（手元は /api/v1、ほかの機械は /api/v1/at/<機械>）。画面からは api() か useMachine().api() を使う。 */
@@ -32,11 +68,21 @@ export async function requestJson<T = unknown>(base: string, path: string, optio
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(json);
   }
-  const res = await fetch(`${base}${path}`, {
-    credentials: "same-origin",
-    ...init,
-    headers,
-  });
+  const writes = !["GET", "HEAD"].includes((init.method ?? "GET").toUpperCase());
+  if (writes && !init.keepalive && Date.now() - lastReply > QUIET_MS) await reach();
+  let res: Response;
+  try {
+    res = await fetch(`${base}${path}`, {
+      credentials: "same-origin",
+      ...init,
+      headers,
+    });
+  } catch (error) {
+    if (init.signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) throw error;     // 呼び手がやめた
+    lastReply = 0;
+    throw new UnreachableError();
+  }
+  lastReply = Date.now();
   if (!res.ok) {
     let detail = res.status === 401 ? "認証が必要です" : `エラー (${res.status})`;
     let responseDetail: unknown;

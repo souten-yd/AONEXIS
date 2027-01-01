@@ -2,7 +2,8 @@
  * 目的: アシスタントのメッセージメニュー（分岐・削除・編集）と添付の進捗が使え、最後のメッセージのメニューが入力
  *       欄に隠れない。
  * 評価: 分岐で新しい会話に移る。自分の発言を消すと回答も消える（確認つき）。編集はその場で開き取消で戻る。添付に
- *       進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。
+ *       進捗が出る。最後の発言のメニューは入力欄の上に出て押せる。通信が切れている間の送り直しは、つながるのを待って 1 回だけ送り、
+ *       つながらなければ日本語で理由を出して、書いた文を残す（2027-01-01 利用者の画面「Load failed」）。
  * 対象: feature:assistant
  */
 import { expect, test, type Page } from "@playwright/test";
@@ -155,5 +156,53 @@ for (const [width, height] of [[320, 640], [430, 932], [1280, 800]] as const) {
     await last.click();
     await page.getByRole("menuitem", { name: /編集して送り直す/ }).click();   // 押せる（隠れていない）
     await expect(shell.getByLabel("発言を書き直す")).toHaveValue(/インダクタンスの最小値/);
+  });
+}
+
+for (const comesBack of [true, false]) {
+  test(`resending while the phone is offline ${comesBack ? "waits and sends once" : "says why and keeps the text"}`, async ({ page }) => {
+    test.skip(!username || !password, "CONTROL_DECK_E2E_USER/PASSWORD are required");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.goto("/assistant");
+    await page.getByLabel("ユーザー名").fill(username!);
+    await page.getByLabel("パスワード").fill(password!);
+    await page.getByRole("button", { name: "ログイン", exact: true }).click();
+    await expect(page.getByLabel("ユーザー名")).toBeHidden();
+    const calls = await mockConversation(page);
+    await page.evaluate(() => localStorage.setItem("cd-chat-conversation", "orig"));
+    await page.goto("/assistant");
+    const shell = page.locator("[data-assistant-shell]");
+    await expect(shell.getByText("次の回答")).toBeVisible();
+    await shell.getByRole("button", { name: "メッセージの操作" }).first().click();
+    await page.getByRole("menuitem", { name: /編集して送り直す/ }).click();
+    const editor = shell.getByLabel("発言を書き直す");
+    await editor.fill("書き直した質問");
+
+    // 通信が切れる（届いた数は calls と sent で数える）。しばらく置いた後に押す
+    const sent: string[] = [];
+    await page.route(/\/api\/v1\/chat\/conversations\/fork1\/generate|\/api\/v1\/chat\/(stream|jobs)/, (route) => { sent.push(route.request().url()); return route.abort(); });
+    let down = true;
+    await page.route(/\/api\/v1\//, (route) => (down ? route.abort("internetdisconnected") : route.fallback()));
+    await page.waitForTimeout(500);                                  // 切る前に出ていた要求の返事が、時計を進めた後に届かないように
+    await page.evaluate(() => { const now = Date.now; Date.now = () => now() + 120_000; });
+    const pressed = Date.now();
+    await shell.getByRole("button", { name: "送り直す", exact: true }).click();
+    await expect(shell.getByRole("button", { name: "送っています…" })).toBeDisabled();
+    await page.waitForTimeout(1500);
+    expect(calls).toEqual([]);
+    if (comesBack) {
+      down = false;
+      await expect.poll(() => calls).toEqual(["fork:u1:false"]);
+      await expect(editor).toHaveCount(0);
+      await page.waitForTimeout(1500);
+      expect(calls).toEqual(["fork:u1:false"]);                     // 1 回だけ
+    } else {
+      await expect(page.getByText(/AONEXIS に届きませんでした/)).toBeVisible({ timeout: 20_000 });
+      expect(Date.now() - pressed).toBeGreaterThan(10_000);         // すぐに諦めない
+      await expect(page.getByText(/Failed to fetch|Load failed/)).toHaveCount(0);
+      await expect(editor).toHaveValue("書き直した質問");
+      await expect(shell.getByRole("button", { name: "送り直す", exact: true })).toBeEnabled();
+      expect(calls).toEqual([]);
+    }
   });
 }

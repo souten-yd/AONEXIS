@@ -2705,7 +2705,7 @@ export default function AssistantChat() {
                 editing={!!m.messageId && editingId === m.messageId}
                 actionsDisabled={busy}
                 onAction={(action) => void onMessageAction(m, action)}
-                onResend={(text) => m.messageId && void resendEdited(m.messageId, text)}
+                onResend={async (text) => { if (m.messageId) await resendEdited(m.messageId, text); }}
                 resendDisabled={busy}
                 onCancelEdit={() => setEditingId(null)}
               />
