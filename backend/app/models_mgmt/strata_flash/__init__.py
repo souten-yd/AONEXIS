@@ -30,7 +30,10 @@ VISION_REPO = "ggml-org/NemoChonk-Flash-422B-A24B-Preview-GGUF"
 VISION_REVISION = "0ae3ff0111b4c61970dbc979d863cb626a465179"
 VISION_FILE = "mmproj-NemoChonk-Flash-422B-A24B-Preview-Q8_0.gguf"
 VISION_SHA256 = "69a40f5f796cc887cc50f19219398a8c3da85df95c0ba2a4fa501af3512e3b4b"
+# 作り直すときは、新しく足したファイルも入れる（`git add -N <ファイル>` の後で `git diff HEAD`）。素の `git diff` は黙って落とす。
 PATCH = Path(__file__).with_name("mmap.patch")
+# パッチが参照する物のうち、SOURCE の版の上流に元からあるファイル（engine/src/nemochonk から見た道）。
+UPSTREAM_FILES = frozenset({"ncx/ncx_cpu_expert_impl.hpp", "ncx/ncx_iq_codec.cuh", "ncx/ncx_cpu_expert_iq_avx2.cpp"})
 
 
 def binary() -> Path:
