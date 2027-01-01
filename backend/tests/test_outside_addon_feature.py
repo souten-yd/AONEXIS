@@ -1,7 +1,7 @@
 """目的: この画面の外で動かし、登録だけしてある Add-on を「未導入」と見せず、「導入」で別の版を重ねないこと。
-評価: 登録があり current が無いと、導入済み・管理外・登録の版と有効の状態で出る。観測がまだ無い間は壊れたと言わず、つながらないときは理由が出る。導入・有効化・無効化・削除・更新は断られ、取得も登録の変更も起きない。ここで導入した物（壊れた current も含む）と、登録の無い物は今までどおり。
+評価: 登録があり current が無いと、導入済み・管理外・登録の版と有効の状態で出る。配る物が無い OS（Mac）でも、動いていれば「利用中」と出る。観測がまだ無い間は壊れたと言わず、つながらないときは理由が出る。導入・有効化・無効化・削除・更新は断られ、取得も登録の変更も起きない。ここで導入した物（壊れた current も含む）と、登録の無い物は今までどおり。
 対象: feature:features-registry, file:backend/app/features/registry.py, api:GET /api/v1/features
-根拠: 2026-12-27 利用者「Linuxで導入されているはずなのに、ボタン出てるよ」
+根拠: 2026-12-27 利用者「Linuxで導入されているはずなのに、ボタン出てるよ」。2027-01-01 Mac で動いている Add-on が「切」と出た
 """
 from __future__ import annotations
 
@@ -32,6 +32,16 @@ def test_a_registered_service_counts_as_installed(outside):
     assert (value["installed"], value["managed"], value["enabled"]) == (True, False, True)
     assert value["version"] == "9.8.7" and value["error"] == ""
     assert value["outside"] == registry.FEATURES[FEATURE]["addon_id"]
+
+
+@pytest.mark.parametrize("on", [True, False])
+def test_the_switch_is_shown_as_it_is_where_no_package_exists(outside, monkeypatch, on):
+    for name in ("reason", "unsupported"):
+        monkeypatch.setattr(registry.host_support, name, lambda _id: "Linux 用だけが公開されています。Mac では使えません")
+    outside["enabled"] = on
+    value = registry.status(FEATURE)
+    assert (value["enabled"], value["requested_enabled"]) == (on, on) and value["health"] == "healthy"
+    assert "host_note" not in value
 
 
 @pytest.mark.parametrize("state", ["healthy", "degraded", "setup_required"])
