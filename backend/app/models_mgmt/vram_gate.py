@@ -82,7 +82,18 @@ def shortfall(instance: dict) -> Room | None:
     if card is None:
         return None
     need = required_bytes(runtime, instance, card[1])
-    return Room(False, free=card[0], need=need) if card[0] < need else None
+    if card[0] >= need:
+        return None
+    # 載せ替えで空く分: いま載っている、ControlDeck が管理するほかのモデル（起動のときに release_for が降ろす相手）。
+    # それを足せば入るなら「足りない」と言い切らず、今までの載せ替えの道へ任せる。数えられないときも同じ
+    try:
+        from app.models_mgmt import llm_adapters, local_llm
+
+        freed = sum(llm_adapters.gpu_footprint(item) for item in local_llm.list_instances()
+                    if item.get("loaded") and str(item.get("alias") or "") != str(instance.get("alias") or ""))
+    except Exception:  # noqa: BLE001 - 数えられなければ、足りないとは言わない
+        return None
+    return Room(False, free=card[0], need=need) if card[0] + freed < need else None
 
 
 def _path_bytes(path: Path) -> int:

@@ -281,17 +281,19 @@ def test_answer_here_leaves_the_wait_and_the_wake_goes_on(mac, peers, admin_clie
         return {"ok": False, "error": "起きません", "waited_s": 0.6}
 
     monkeypatch.setattr(node_wake, "wake", wake)
-    assert admin_client.post("/api/v1/chat/answer-here", headers=CSRF_HEADERS, json={"node": "pc"}).json() == {"released": 0}
+    # 押せるのは、自分の会話の、いま作っている返事だけ。返事の id が無い・他人の物・作り終えた物では何も抜けない
+    press = lambda **body: admin_client.post("/api/v1/chat/answer-here", headers=CSRF_HEADERS, json={"node": "pc", **body}).status_code  # noqa: E731
+    assert (press(), press(message="no-such-reply")) == (422, 404)
 
     async def play():
         request = types.SimpleNamespace(headers={"x-control-deck-client": "assistant"}, state=types.SimpleNamespace())
         assert node_router.will_stand(request, "pc-main", "assistant")
-        node_router.expect_stand(True)
+        node_router.expect_stand(True, "t0")
         pressed: list[int] = []
-        asyncio.get_running_loop().call_later(0.1, lambda: pressed.extend([node_router.answer_here("pc"), node_router.answer_here("pc")]))
+        asyncio.get_running_loop().call_later(0.1, lambda: pressed.extend([node_router.answer_here("pc", ""), node_router.answer_here("pc", "t0"), node_router.answer_here("pc", "t0")]))
         with pytest.raises(HTTPException):
             await node_router.plan_with_wake("pc-main", "chat", False, usage="assistant")       # ゲートウェイと同じく、依頼の task の中で待つ
-        assert pressed == [1, 0]
+        assert pressed == [0, 1, 0]          # 回の分からない押下では、何も抜けない
         instance, others = node_router.stand_in(request, {"messages": []}, asked="pc-main")
         assert not others
         return instance["alias"], request.state.stood_in, state["finished"]
@@ -438,11 +440,12 @@ def test_chat_and_background_work_do_not_wake(busy_mac, monkeypatch):
 
 
 def test_unattended_triggers_are_the_ones_nobody_started_by_hand():
-    """評価: 予約・出来事・外からの合図で始まる実行だけが「人が待っていない」。手で始めた実行・試し・やり直しは入らない。"""
+    """評価: 予約・出来事・仕組みが始めた実行だけが「人が待っていない」。手で始めた実行・試し・やり直し・webhook（外の相手が待つことがある）は入らない。"""
     from app.workflows import engine
 
-    assert {"schedule", "event", "system", "webhook"} == set(engine.UNATTENDED_TRIGGERS)
-    assert not {"manual", "test", "runner", "chat-gen", "retry", "resume", "node_test"} & set(engine.UNATTENDED_TRIGGERS)
+    assert {"schedule", "event", "system"} == set(engine.UNATTENDED_TRIGGERS)
+    # webhook は、呼んだ人・外の相手が答えを待つことがあるので、予約と分けて、起こしてよい側に置く
+    assert not {"manual", "test", "runner", "chat-gen", "retry", "resume", "node_test", "webhook"} & set(engine.UNATTENDED_TRIGGERS)
 
 
 def test_a_woken_machine_is_used_even_before_its_model_is_loaded(busy_mac):
@@ -513,8 +516,8 @@ def test_one_press_is_enough_with_a_placement_chain(mac, peers, monkeypatch):
     state = _slow_wake(monkeypatch)
 
     async def play():
-        node_router.expect_stand(True)
-        asyncio.get_running_loop().call_later(0.1, lambda: node_router.answer_here("pc"))
+        node_router.expect_stand(True, "t1")
+        asyncio.get_running_loop().call_later(0.1, lambda: node_router.answer_here("pc", "t1"))
         started = time.monotonic()
         try:
             await asyncio.wait_for(node_router.plan_with_wake("pc-main", "chat", False, usage="assistant"), 1.5)
@@ -576,12 +579,12 @@ def test_count_presses_with_a_placement_chain(mac, peers, monkeypatch):
     presses = []
 
     async def play():
-        node_router.expect_stand(True)
+        node_router.expect_stand(True, "t2")
 
         async def press():
             while True:
                 await asyncio.sleep(0.1)
-                if node_router.answer_here("pc"):
+                if node_router.answer_here("pc", "t2"):
                     presses.append(1)
 
         presser = asyncio.create_task(press())
@@ -648,19 +651,105 @@ def test_one_press_releases_only_the_pressed_turn(mac, peers, monkeypatch):
     assert state["waits"] == 2
 
 
-def test_a_stand_in_during_tool_rounds_or_research_stays_in_the_record(mac, peers, admin_client):
-    """評価: 回の印（TURN_HEADER）を付けた依頼を代わりが答えると、その回の記録から来歴の 1 行を引ける（道具の往復の途中の 1 回だけ・Deep Research でも残せる）。
-    印の無い OpenCode の依頼は、用途と時刻で引ける。"""
+def _turn(turn: str) -> dict:
+    """AONEXIS の中の依頼が付ける、回の印の見出し（署名つき）。"""
+    node_router.mark_turn(turn)
+    try:
+        return node_router.turn_header()
+    finally:
+        node_router.mark_turn("")
+
+
+def test_a_stand_in_during_tool_rounds_or_research_stays_in_the_record(mac, tight, peers, admin_client, monkeypatch):
+    """評価: 回の印を付けた内部の依頼を代わりが答えると、その回の記録から来歴の 1 行を引ける（道具の往復の途中の 1 回だけ・Deep Research でも残せる）。
+    記録は、実際に答えた機械とモデル（別の機械が答えたなら、その名前）。外の呼び手が見出しに他人の返事の id を書いても、その返事には付かない。
+    印の無い OpenCode の依頼は、どの会話の物か分からないので、どこにも付かない。"""
     peer = peers()
     _join(peer)
     _sleep(peer)
-    began = time.monotonic()
-    assert _stood(_send(admin_client, {**CHAT, node_router.TURN_HEADER: "m1"}))[0] == HERE
+    assert _stood(_send(admin_client, {**CHAT, **_turn("m1")}))[0] == HERE and node_router.stood("m1") is None      # 受け入れで失敗した回は「答えました」と書かない
+
+    async def admit(alias, *_a, **_k):                    # 受け入れを通って、その先（KV の空き待ち）で 418 を返す作り物
+        async def release():
+            return None
+        return types.SimpleNamespace(adapter=None, lease_id="", renew=None, ticket=None, swapped=False, release=release)
+
+    async def stop(alias, port, payload):
+        raise HTTPException(status_code=HERE, detail=alias)
+
+    monkeypatch.setattr(llm_admission, "admit", admit)
+    monkeypatch.setattr(gateway, "_admit", stop)
+    assert _stood(_send(admin_client, {**CHAT, **_turn("m1")}))[0] == HERE
     found = node_router.stood("m1")
     assert found["note"] == f"推論 PC が使えないので、{nodes.self_name()}の mac-main で答えました" and found["model"] == "mac-main" and found["away"] is False
-    assert node_router.stood("m2") is None and node_router.stood(usage="opencode", since=began) is None
+    assert _stood(_send(admin_client, {**CHAT, node_router.TURN_HEADER: "victim"}))[0] == HERE             # 署名の無い見出し
+    assert _stood(_send(admin_client, {**CHAT, node_router.TURN_HEADER: _turn("m1")[node_router.TURN_HEADER].replace("m1.", "victim.")}))[0] == HERE
     assert _stood(_send(admin_client, {"X-Control-Deck-Client": "opencode"}))[0] == HERE
-    assert node_router.stood(usage="opencode", since=began)["note"] == found["note"] and node_router.stood(usage="opencode", since=time.monotonic()) is None
+    assert node_router.stood("victim") is None and node_router.stood("") is None and len(node_router._stood) == 1  # noqa: SLF001
+    game = _game(peers)                                           # この機械はメモリー不足: 起きているゲーム PC が答えた回
+    assert _send(admin_client, {**CHAT, **_turn("m2")}).status_code == 200 and game.sent
+    assert node_router.stood("m2") == {"machine": "ゲーム PC", "model": "game-main", "away": True, "auto": False,
+                                       "note": "推論 PC が使えないので、ゲーム PC の game-main で答えました"}
+
+
+def test_a_protected_request_never_goes_to_a_machine_that_was_not_chosen(mac, tight, peers, admin_client, monkeypatch):
+    """評価: 守る資料の印の依頼は、選んだ機械とこの機械まで。この機械がメモリー不足でも、起きているゲーム PC へは回さず、この機械の入口（空きを待つ道）へ来る。
+    この機械では答えられない（会話が長すぎる）ときも回さず、理由を返す。"""
+    peer, game = peers(), _game(peers)
+    _join(peer)
+    _sleep(peer)
+    secret = {**CHAT, "X-Control-Deck-Confidential": "1"}
+    assert _stood(_send(admin_client, secret)) == (HERE, "mac-main", "pc;down") and not game.sent
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    long = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}", **secret},
+                             json={"model": "pc-main", "messages": [{"role": "user", "content": "長い文。" * 6000}]})
+    assert long.status_code == 503 and "選んでいない機械へは回しません" in long.json()["detail"] and not game.sent, long.text
+
+
+def test_an_unloaded_model_elsewhere_is_loaded_only_when_there_is_no_other_way(mac, tight, peers, admin_client):
+    """評価: この機械が空きを待てば答えられる（メモリーだけが足りない）とき、別の機械のまだ読み込んでいないモデルは読み込ませず、この機械の入口へ来る。
+    この機械では答えられない（会話が長すぎる）ときだけ、読み込ませてよい。"""
+    peer, game = peers(), _game(peers)
+    _join(peer)
+    _sleep(peer)
+    nodes.state("game").loaded = []
+    assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down") and not game.sent
+    key = admin_client.post("/api/v1/models/llm-gateway/key", headers=CSRF_HEADERS).json()["api_key"]
+    long = admin_client.post("/api/v1/llm/v1/chat/completions", headers={"Authorization": f"Bearer {key}", **CHAT},
+                             json={"model": "pc-main", "messages": [{"role": "user", "content": "長い文。" * 6000}]})
+    assert long.status_code == 200 and game.sent[-1][1]["model"] == "game-main", long.text
+
+
+def test_the_memory_check_counts_what_a_swap_would_free(monkeypatch):
+    """評価: 空き 4 GiB・必要 15 GiB でも、載っているほかのモデル（12 GiB）を降ろせば入るなら、足りないとは言わない（今までの載せ替えの道へ）。
+    降ろせる物が足りなければ足りないと言い、数えられなければ言い切らない。もう載っているモデルには何も言わない。"""
+    from app.models_mgmt import llm_adapters, local_llm
+
+    want = {"alias": "mac-main", "runtime": "mlx", "loaded": False}
+    other = {"alias": "mac-code", "runtime": "mlx", "loaded": True}
+    monkeypatch.setattr(vram_gate, "room_bytes", lambda: (4 * GIB, 24 * GIB))
+    monkeypatch.setattr(vram_gate, "required_bytes", lambda runtime, instance, total: 15 * GIB)
+    monkeypatch.setattr(llm_adapters, "gpu_footprint", lambda item, **_: 12 * GIB)
+    monkeypatch.setattr(local_llm, "list_instances", lambda *a, **k: [want, other])
+    assert vram_gate.shortfall(want) is None and vram_gate.shortfall({**want, "loaded": True}) is None
+    monkeypatch.setattr(llm_adapters, "gpu_footprint", lambda item, **_: 5 * GIB)
+    short = vram_gate.shortfall(want)
+    assert short is not None and (short.free, short.need) == (4 * GIB, 15 * GIB)
+    monkeypatch.setattr(local_llm, "list_instances", lambda *a, **k: [want])
+    assert vram_gate.shortfall(want) is not None          # 降ろせる物が無い: ほかのアプリが使っている
+    monkeypatch.setattr(local_llm, "list_instances", lambda *a, **k: 1 / 0)
+    assert vram_gate.shortfall(want) is None
+
+
+def test_a_chat_waiting_for_a_wake_is_folded_to_fit_this_machine_too(mac, peers):
+    """評価: 起こして使う見込みの間も、会話を畳む窓は小さい方（この機械の 8192）。起きなかった・「今すぐ答える」を押した後に「長すぎます」で止めないため。"""
+    from app.models_mgmt import compaction
+
+    peer = peers()
+    _join(peer, power=AUTO_WAKE)
+    assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 65536
+    _sleep(peer)
+    assert compaction.window_for(gateway.base_url(), "pc-main", "assistant") == 8192
 
 
 def test_a_long_chat_is_folded_for_the_window_of_the_stand_in(mac, peers):

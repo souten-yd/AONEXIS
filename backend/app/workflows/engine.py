@@ -40,7 +40,8 @@ from app.workflows import events as execution_events
 from app.workflows import artifacts as workflow_artifacts
 from app.models_mgmt import node_router as _node_router
 
-UNATTENDED_TRIGGERS = frozenset({"schedule", "event", "system", "webhook"})       # 人が画面の前で始めていない実行
+# 人も外の相手も待っていない実行（予約・出来事・仕組みが始めた物）。webhook は、呼んだ人・外の相手が答えを待つことがあるので入れない
+UNATTENDED_TRIGGERS = frozenset({"schedule", "event", "system"})
 
 logger = logging.getLogger("control_deck.workflows")
 

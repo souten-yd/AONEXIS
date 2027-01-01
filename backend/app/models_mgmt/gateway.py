@@ -505,7 +505,7 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
 
     # 人が待っていない仕事（予約で始まったワークフローなど）は、そう名乗る（眠っている機械を起こさない）
     return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {}),
-            **({node_router.TURN_HEADER: node_router.turn()} if node_router.turn() else {})}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため）
+            **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -1405,7 +1405,7 @@ async def _gateway_chat(request: Request):
     usage = usage_placement.usage_of_headers(request.headers)        # 用途ごとの「どの機械で動かすか」（usage_placement）
     node_router.mark_background(request, usage)                      # 背景の仕事は、眠っている機械を起こさない
     stands = await asyncio.to_thread(node_router.will_stand, request, asked, usage)      # 選んだ機械が使えなければ、この機械で答える依頼か
-    node_router.expect_stand(stands, request.headers.get(node_router.TURN_HEADER, ""))
+    node_router.expect_stand(stands, node_router.read_turn(request))
     try:
         plan = await node_router.plan_with_wake(str(payload.get("model") or ""), intent, confidential, data_class, usage=usage, asked=asked,
                                                 here=node_router.is_relayed(request))      # 別の機械から回ってきた依頼は、この機械の中だけで動かす
@@ -1429,7 +1429,7 @@ async def _gateway_chat(request: Request):
                 raise HTTPException(status_code=503, headers={"Retry-After": "300"},
                                     detail=f"{exc.detail}。背景の仕事なので、この機械では代わりに答えません（次の回に回します）") from exc
             raise
-        stood = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked, usage=usage)
+        stood = await asyncio.to_thread(node_router.stand_in, request, payload, asked=asked, usage=usage, confidential=confidential)
         if stood is None:
             raise
         instance, others = stood
@@ -1441,6 +1441,8 @@ async def _gateway_chat(request: Request):
             except HTTPException as failed:
                 raise node_router.nothing_left(request) from failed
             if node_response is not None:
+                chosen = next((c for c in others if c.id == getattr(request.state, "node_chosen", "")), others[0])
+                node_router.settle_stand(request, chosen, chosen.model)
                 return node_response
         if instance is None:
             raise node_router.nothing_left(request) from exc
@@ -1458,6 +1460,8 @@ async def _gateway_chat(request: Request):
         raise
     adapter, lease_id, renew, ticket, swapped = (
         admission.adapter, admission.lease_id, admission.renew, admission.ticket, admission.swapped)
+    if getattr(request.state, "stood_in", ""):
+        node_router.settle_stand(request, None, alias)          # この機械が代わりに答えると決まった（受け入れを通った）。その回の来歴に残す
     release_all = admission.release
 
     try:

@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 617 ファイル、7664 テスト（目的の未記入 7 ファイル）
+- backend: 617 ファイル、7668 テスト（目的の未記入 7 ファイル）
 - E2E: 268 spec、785 テスト
 
 ## backend（backend/tests）
@@ -764,7 +764,7 @@
 - `test_a_held_answer_tells_who_answered_in_a_comment_line` — 評価: 頭を先に返した（待たせた）答えは、答えた機械と代わりに答えた印を、流れの注釈の行で伝える。
 - `test_heavy_work_wakes_a_sleeping_machine_in_the_background` — 評価: 調査の依頼で、この機械が埋まっていると、眠っている推論 PC を起こし始め、依頼そのものは待たずにこの機械で進む。
 - `test_chat_and_background_work_do_not_wake` — 評価: 会話・背景の印・人が始めていないワークフロー・起こすのに失敗した直後・この機械が空いているとき、は起こさない。
-- `test_unattended_triggers_are_the_ones_nobody_started_by_hand` — 評価: 予約・出来事・外からの合図で始まる実行だけが「人が待っていない」。手で始めた実行・試し・やり直しは入らない。
+- `test_unattended_triggers_are_the_ones_nobody_started_by_hand` — 評価: 予約・出来事・仕組みが始めた実行だけが「人が待っていない」。手で始めた実行・試し・やり直し・webhook（外の相手が待つことがある）は入らない。
 - `test_a_woken_machine_is_used_even_before_its_model_is_loaded` — 評価: 起きた推論 PC の、まだ読み込んでいないモデル（pc-small 以外は窓が足りる）へ、重い仕事だけが回る。会話は今までどおり回らない。
 - `test_the_setting_is_one_value_and_survives_other_changes` — 評価: 設定 › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。
 - `test_old_screen_put_keeps_refuse` — 前の版の画面（unavailable を送らない）が「混んだら分けるか」を変えても、「断る」が「この機械で答える」に戻らないこと。
@@ -776,7 +776,11 @@
 - `test_cut_midway_is_not_called_gaming` — 返事の途中で切れた（report_busy "aborted"。使えるときだけの機械）直後の送り直し: 理由を「ゲーム中」と言わないこと。
 - `test_wait_line_while_this_machine_stands_in` — 起こせない推論 PC が落ちていて、この機械が代わりに答える間（読み込み・プリフィル）の待ちの行に「推論 PC を起こしています」と出ないこと。
 - `test_one_press_releases_only_the_pressed_turn` — 評価: 同じ機械を 2 つの会話が待っているとき、押した回（返事の id）の待ちだけが抜け、もう一方は待ち続ける。押した回の次の依頼（道具の往復）も待たない。
-- `test_a_stand_in_during_tool_rounds_or_research_stays_in_the_record` — 評価: 回の印（TURN_HEADER）を付けた依頼を代わりが答えると、その回の記録から来歴の 1 行を引ける（道具の往復の途中の 1 回だけ・Deep Research でも残せる）。
+- `test_a_stand_in_during_tool_rounds_or_research_stays_in_the_record` — 評価: 回の印を付けた内部の依頼を代わりが答えると、その回の記録から来歴の 1 行を引ける（道具の往復の途中の 1 回だけ・Deep Research でも残せる）。
+- `test_a_protected_request_never_goes_to_a_machine_that_was_not_chosen` — 評価: 守る資料の印の依頼は、選んだ機械とこの機械まで。この機械がメモリー不足でも、起きているゲーム PC へは回さず、この機械の入口（空きを待つ道）へ来る。
+- `test_an_unloaded_model_elsewhere_is_loaded_only_when_there_is_no_other_way` — 評価: この機械が空きを待てば答えられる（メモリーだけが足りない）とき、別の機械のまだ読み込んでいないモデルは読み込ませず、この機械の入口へ来る。
+- `test_the_memory_check_counts_what_a_swap_would_free` — 評価: 空き 4 GiB・必要 15 GiB でも、載っているほかのモデル（12 GiB）を降ろせば入るなら、足りないとは言わない（今までの載せ替えの道へ）。
+- `test_a_chat_waiting_for_a_wake_is_folded_to_fit_this_machine_too` — 評価: 起こして使う見込みの間も、会話を畳む窓は小さい方（この機械の 8192）。起きなかった・「今すぐ答える」を押した後に「長すぎます」で止めないため。
 - `test_a_long_chat_is_folded_for_the_window_of_the_stand_in` — 評価: 選んだ機械が使えず、起こす見込みも無いとき、会話の圧縮が見る窓は、代わりに答えるこの機械のモデルの窓（8192）。機械が使える間・起こして使う間は、そのモデルの窓（65536）。
 - `test_heavy_wakes_stop_at_the_daily_limit` — 評価: 重い仕事の裏起こしは、Add-on の印で起こすときと同じ 1 日の回数（wants.PER_DAY）まで。起こしている最中は数えない。
 
@@ -12886,7 +12890,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 885・試験 8449・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 試験ファイル 885・試験 8453・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 426 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13358,7 +13362,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 11 | 9 |
 | `web-egress` | 3 | 19 |
-| `workflows` | 36 | 98 |
+| `workflows` | 36 | 97 |
 
 試験の無い機能: なし
 

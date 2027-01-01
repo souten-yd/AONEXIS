@@ -18,9 +18,11 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import hmac
 import json
 import logging
 import re
+import secrets
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -154,6 +156,7 @@ class MachineDown(HTTPException):
 
 STAND_IN_HEADER = "X-Control-Deck-Stand-In"      # ゲートウェイの応答の見出し: 選んだ機械が使えず、この機械が代わりに答えたときの「機械の id;理由」
 TURN_HEADER = "X-Control-Deck-Turn"              # 内部の依頼の見出し: どの会話の回（返事の id）の依頼か。「今すぐ答える」と来歴を、その回にだけ当てる
+_TURN_KEY = secrets.token_bytes(32)              # この起動だけの鍵。回の印は、これで署名した物だけを受ける（外から来た見出しは捨てる）
 _waiting: dict[str, dict[asyncio.Future, str]] = {}      # 機械 → 起きるのを待っている依頼（→ その回）。「この機械で今すぐ答える」で抜ける
 _left: deque[str] = deque(maxlen=200)              # 「今すぐ答える」で待つのをやめた回
 _stood: deque[dict] = deque(maxlen=50)             # 代わりに答えた記録（回・用途・答えた機械とモデル）。会話の来歴に 1 行を残すため
@@ -188,25 +191,40 @@ def mark_turn(turn: str) -> None:
     _turn.set(str(turn or "")[:64])
 
 
-def turn() -> str:
-    return _turn.get()
+def _sign(turn: str) -> str:
+    return hmac.new(_TURN_KEY, turn.encode("utf-8", "replace"), "sha256").hexdigest()[:32]
 
 
-def answer_here(node_id: str, turn: str = "") -> int:
+def turn_header() -> dict[str, str]:
+    """この task の回の印を、内部の依頼に付ける見出し（署名つき）。印が無ければ空。"""
+    turn = _turn.get()
+    return {TURN_HEADER: f"{turn}.{_sign(turn)}"} if turn else {}
+
+
+def read_turn(request: Any) -> str:
+    """依頼の回の印。この起動の AONEXIS が付けた物（署名が合う物）だけを受け、外の呼び手が書いた見出しは無い物とする。"""
+    value = str((getattr(request, "headers", None) or {}).get(TURN_HEADER.lower()) or (getattr(request, "headers", None) or {}).get(TURN_HEADER) or "")
+    turn, _, mark = value.rpartition(".")
+    return turn if turn and hmac.compare_digest(mark, _sign(turn)) else ""
+
+
+def answer_here(node_id: str, turn: str) -> int:
     """その機械が起きるのを待っている依頼のうち、押した回（turn）の物だけを、待たせずにこの機械で答えさせる
-    （起こすのは続ける。次の発言は起きた機械を使う。ほかの会話・ほかの人の待ちには触らない）。抜けた数。"""
+    （起こすのは続ける。次の発言は起きた機械を使う。ほかの会話・ほかの人の待ちには触らない。回が分からなければ何も抜かない）。抜けた数。"""
+    if not turn:
+        return 0
     waiting = [one for one, whose in _waiting.get(node_id, {}).items() if whose == turn and not one.done()]
     for one in waiting:
         one.set_result(None)
-    if turn and turn not in _left:
+    if turn not in _left:
         _left.append(turn)                  # 同じ回の次の依頼（道具の往復・待ちの行）も、待たない
     return len(waiting)
 
 
-def stood(turn: str = "", *, usage: str = "", since: float = 0.0) -> dict | None:
-    """その回（turn）で、または since（monotonic）より後にその用途で、代わりに答えた記録（返事の来歴の形）。無ければ None。"""
-    return next((dict(one["answered"]) for one in reversed(_stood)
-                 if (turn and one["turn"] == turn) or (usage and one["usage"] == usage and one["at"] >= since)), None)
+def stood(turn: str) -> dict | None:
+    """その回（turn）で、代わりが答えた記録（返事の来歴の形）。無ければ None。回の印の無い依頼（OpenCode・外の呼び手）は引けない
+    （用途や時刻で別の会話に付けない）。"""
+    return next((dict(one["answered"]) for one in reversed(_stood) if turn and one["turn"] == turn), None)
 
 
 async def _wake(node: dict) -> dict:
@@ -282,16 +300,17 @@ def expect_stand(ok: bool, turn: str = "") -> None:
     _skipped.set(bool(turn) and turn in _left)          # もう「今すぐ答える」を押した回の続き（道具の往復）は、起こして待たない
 
 
-def standing(model: str, usage: str = "") -> dict | None:
+def standing(model: str, usage: str = "", *, sure: bool = True) -> dict | None:
     """名指しのモデルの機械がいま使えず、起こして待つ見込みも無く、この機械が代わりに答える見込みなら、その既定のモデル（local_llm の行）。
-    会話の圧縮の窓と待ちの行を、実際に答えるモデルに合わせるため（振り分けはしない・記録も残さない）。"""
+    待ちの行を、実際に答えるモデルに合わせるため（振り分けはしない・記録も残さない）。sure=False は、起こして使う見込みの間も返す
+    （起きない・「今すぐ答える」を押す、でこの機械が答えることになっても収まるように、会話を畳む窓を決めるため）。"""
     from app.models_mgmt import gateway, node_wake, usage_placement
 
     node = _away(model)
     if node is None or any(nodes.is_available(n) for n in nodes.nodes_serving(model)):
         return None
     left = bool(_turn.get()) and _turn.get() in _left
-    if not left and (node_wake.is_waking(node["id"]) or (nodes.is_wakeable(node) and node_wake.wakes_on_use(node))):
+    if sure and not left and (node_wake.is_waking(node["id"]) or (nodes.is_wakeable(node) and node_wake.wakes_on_use(node))):
         return None                     # 起こして使う
     if _background.get() or not stands_in(usage or usage_placement.current_usage()):
         return None
@@ -301,11 +320,14 @@ def standing(model: str, usage: str = "") -> dict | None:
         return None
 
 
-def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "") -> tuple[dict | None, list[Candidate]] | None:
+def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "", confidential: bool = False) -> tuple[dict | None, list[Candidate]] | None:
     """選んだモデルの機械が使えなかった依頼を、代わりに答える先。答えない決まりなら None（元の失敗を返す）。順番を決めるのはここだけ:
     ① この機械の既定のモデル（local_llm の行）。② それが使えない（モデルが無い・依頼が収まらない・画像を読めない・メモリーが足りず今は載らないと
-    分かっている）ときは、起きている手元の別の機械（読み込み済みで空きのある物を先に。ゲーム中・外の機械・クラウドへは回さない）。
-    返すのは（この機械のモデル, 先に試す別の機械）。メモリーだけが足りないときは両方を返す（別の機械が全部だめなら、この機械で空きを待つ）。"""
+    分かっている）ときは、起きている手元の別の機械（読み込み済みで空きのある物。ゲーム中・外の機械・クラウドへは回さない）。
+    まだ読み込んでいないモデルを別の機械に読み込ませるのは、この機械では答えられない（ほかに道が無い）ときだけ。
+    守る資料の依頼（confidential）は、選んだ機械とこの機械まで。選んでいない機械へは回さず、理由を返す。
+    返すのは（この機械のモデル, 先に試す別の機械）。メモリーだけが足りないときは両方を返す（別の機械が全部だめなら、この機械で空きを待つ）。
+    だれが答えたかの記録（stood）は、実際に答える機械が決まってから settle_stand が書く。"""
     from app.models_mgmt import auto_spread, compaction, gateway, vram_gate
     from app.workflows import chat_compaction
 
@@ -332,26 +354,34 @@ def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "") -> tup
             if short is not None:
                 trouble = (f"この機械の {alias} は、メモリーがあと約 {(short.need - (short.free or 0)) / vram_gate.GIB:.1f} GiB 足りません"
                            f"（空き {(short.free or 0) / vram_gate.GIB:.1f} GiB・必要 {short.need / vram_gate.GIB:.1f} GiB）")
-    others = [c for c in auto_spread.elsewhere(payload) if c.id != node["id"]] if trouble and auto_spread.enabled() else []
+    others = [c for c in auto_spread.elsewhere(payload, unloaded=short is None) if c.id != node["id"]] \
+        if trouble and not confidential and auto_spread.enabled() else []
     if hasattr(request, "state"):
         request.state.stand_trouble = trouble
     if trouble and not short and not others:
+        kept = "守る資料の依頼なので、選んでいない機械へは回しません。" if confidential else ""
         if instance is None:
             return None
-        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=f"{machine} が使えません。{trouble}。{advice}")
+        raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=f"{machine} が使えません。{trouble}。{kept}{advice}")
     # ゲーム中と言うのは、相手がそう名乗ったときだけ（返事の途中で切れた機械も busy の印が付くが、理由は aborted）
     busy = nodes.state(node["id"])
     code = "skipped" if _skipped.get() else "gaming" if busy.busy and busy.busy_reason not in ("aborted", "") else "down"
     first = others[0] if others else None
-    there = (first.node or {}).get("name") or first.id if first else ""
-    model = first.model if first else str(instance["alias"])
-    _stood.append({"at": time.monotonic(), "turn": _turn.get(), "usage": usage, "answered": {
-        "machine": there or nodes.self_name(), "model": model, "away": bool(first), "auto": False, "note": stand_in_note(node["id"], code, model, there)}})
     _record(model=asked, chosen=first.id if first else nodes.LOCAL_ID, stand_in=first.model if first else str(instance["alias"]),
             reason=f"{code}（{trouble}）" if trouble else code)
     if hasattr(request, "state") and node["id"].isascii():
         request.state.stood_in = f"{node['id']};{code}"
     return (None if trouble and not short else instance), others
+
+
+def settle_stand(request: Any, answered: Candidate | None, model: str) -> None:
+    """代わりに答える機械が決まった（answered = 別の機械の候補。この機械なら None）。その回の来歴の 1 行になる記録を残す。"""
+    asked, _, code = str(getattr(getattr(request, "state", None), "stood_in", "") or "").partition(";")
+    if not asked or not _turn.get():
+        return                          # 回の印の無い依頼（OpenCode・外の呼び手）は、どの返事の物か分からないので残さない
+    there = ((answered.node or {}).get("name") or answered.id) if answered is not None else ""
+    _stood.append({"turn": _turn.get(), "answered": {"machine": there or nodes.self_name(), "model": model, "away": answered is not None, "auto": False,
+                                                     "note": stand_in_note(asked, code, model, there)}})
 
 
 async def wake_asleep(model: str, asleep: list[dict], *, confidential: bool = False) -> bool:

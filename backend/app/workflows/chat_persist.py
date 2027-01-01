@@ -1015,14 +1015,23 @@ class RouteBody(BaseModel):
 
 class AnswerHereBody(BaseModel):
     node: str = Field(min_length=1, max_length=64)
-    message: str = Field(default="", max_length=64)          # 押した返事の id。その回の待ちだけを抜く
+    message: str = Field(min_length=1, max_length=64)        # 押した返事の id。その回の待ちだけを抜く
 
 
 @router.post("/answer-here")
-async def answer_here(body: AnswerHereBody, _user: User = Depends(require_permission("workflows.run"))) -> dict:
-    """別の機械が起きるのを待っている返事を、待たずにこの機械のモデルで答えさせる（起こすのは続け、次の発言は起きた機械を使う）。"""
+async def answer_here(body: AnswerHereBody, user: User = Depends(require_permission("workflows.run"))) -> dict:
+    """別の機械が起きるのを待っている返事を、待たずにこの機械のモデルで答えさせる（起こすのは続け、次の発言は起きた機械を使う）。
+    自分の会話の、いま作っている返事だけ（ほかの人の待ちは抜けない）。"""
     from app.models_mgmt import node_router
 
+    def mine() -> bool:
+        with SessionLocal() as db:
+            return db.query(ChatMessage.id).join(Conversation, Conversation.id == ChatMessage.conversation_id).filter(
+                ChatMessage.id == body.message, ChatMessage.role == "assistant", ChatMessage.status == "generating",
+                Conversation.owner_user_id == user.id).first() is not None
+
+    if not await asyncio.to_thread(mine):
+        raise HTTPException(status_code=404, detail="待っている返事が見つかりません")
     return {"released": node_router.answer_here(body.node, body.message)}
 
 
@@ -1562,8 +1571,6 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
 
     from app.models_mgmt import node_router as _node_router
 
-    turn_began = time.monotonic()
-
     def checkpoint(final: bool = False, status: str = "generating", error: str = "") -> None:
         db = SessionLocal()
         try:
@@ -1581,9 +1588,8 @@ async def _run_chat_job_impl(job: jobs.Job, assistant_id: str, conv_id: str,
                 except (OSError, ValueError) as exc:
                     logger.warning("未完了の返答画像を削除できませんでした: %s", type(exc).__name__)
             # 選んだ機械が使えず、代わりが答えた回（道具の往復の途中の 1 回だけでも・Deep Research でも）: そのことを来歴に残す。
-            # OpenCode は回の印を運べないので、この回が始まってからの OpenCode の依頼の記録で見る
-            stood_now = _node_router.stood(assistant_id) or (
-                _node_router.stood(usage="opencode", since=turn_began) if params.get("mode") == "code" else None)
+            # OpenCode の依頼は回の印を運べず、どの会話の物か確かには分からないので、付けない
+            stood_now = _node_router.stood(assistant_id)
             if stood_now and not (buf["meta"].get("answered") or {}).get("note"):
                 buf["meta"]["answered"] = {**stood_now, **(buf["meta"].get("answered") or {}), "note": stood_now["note"]}
             meta = {**buf["meta"]}
