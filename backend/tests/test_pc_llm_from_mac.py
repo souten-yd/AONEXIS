@@ -47,6 +47,7 @@ class Peer:
                             {"id": "pc-side", "kind": "chat", "loaded": True, "context_length": None},
                             {"id": "pc-embed", "kind": "embedding", "loaded": True, "context_length": 2048}]
         self.sent: list[tuple[dict, dict]] = []
+        self.status = 200                       # 200 以外: 機械は起きているが、モデルの起動などに失敗して断る
         outer = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -74,6 +75,8 @@ class Peer:
             def do_POST(self):  # noqa: N802
                 body = json.loads(self.rfile.read(int(self.headers.get("content-length") or 0)) or b"{}")
                 outer.sent.append(({k.lower(): v for k, v in self.headers.items()}, body))
+                if outer.status != 200:
+                    return self._json(outer.status, {"detail": "モデル pc-main の起動に失敗しました"})
                 self._json(200, {"choices": [{"message": {"content": f"from {body.get('model')}"}}]})
 
         self.server = ThreadingHTTPServer(("127.0.0.1", port), Handler)

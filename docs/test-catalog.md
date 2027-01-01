@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 620 ファイル、7780 テスト（目的の未記入 7 ファイル）
+- backend: 620 ファイル、7785 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、799 テスト
 
 ## backend（backend/tests）
@@ -778,6 +778,7 @@
 - `test_a_machine_turned_off_in_the_settings_is_also_answered_here` — 評価: 切にしてある機械のモデル（直す前は 409「切にしてある機械の物です」）も、この機械で答える。
 - `test_a_machine_that_dies_before_the_first_byte_is_answered_here` — 評価: 起きていると思っていた機械が、送ってみたらつながらない（健康確認の合間に落ちた）ときも、この機械で答える。次の依頼は、つなぎに行かない。
 - `test_a_gaming_machine_says_so` — 評価: ゲーム中の機械は使わず、理由が「gaming」になる。
+- `test_a_model_that_fails_to_start_is_not_called_a_down_machine` — 目的: 推論 PC は起きていて、選んだモデルの起動だけが失敗したとき、「機械が使えない」と書かない。
 - `test_the_next_turn_tries_the_chosen_model_first` — 評価: 機械が戻ったら、同じ名指しの次の依頼は、また推論 PC が答える（会話の選択を書き換えない）。
 - `test_when_this_machine_has_no_memory_another_awake_machine_answers` — 評価: 推論 PC が落ちていて、この機械のモデルもメモリー不足で載らないと分かっているとき、待たずに、起きているゲーム PC の読み込み済みのモデルが答える。
 - `test_with_enough_memory_this_machine_still_answers_first` — 評価: 空きが足りる（または、もう載っている）なら、順番どおりこの機械が答え、起きている別の機械へは送らない。
@@ -5451,6 +5452,10 @@
 - `test_start_lowers_ondemand_helpers_but_refuses_other_llms` — 資料検索の補助（埋め込み・並べ替え）は Maya の起動を塞がず、先に降ろす。本物の LLM は 409。
 - `test_chat_starts_the_requested_maya_model_when_stopped` — 止まっている Maya を AI チャットから使うと、要求したモデルを起動してから答える（他の runtime と同じ）。
 - `test_verify_download_accepts_a_list_of_sha256` — 上流のマニフェストの sha256 は 1 つの値か、当てはまる値のリスト（どれかと一致すればよい）。
+- `test_a_new_major_version_is_not_taken` — 目的: 扱えない系統（v2）が出ても、自動更新が v1 の中にとどまる。
+- `test_an_update_that_breaks_a_registered_model_goes_back` — 目的: 更新で登録済みのモデルが準備できなくなったら、元の版へ戻し、失敗として伝える。
+- `test_a_server_without_a_model_is_a_failure_at_once` — 目的: エンジンがモデルを扱えず待機画面だけを立てたとき、すぐ失敗にし、残った物を止め、理由を残す。
+- `test_a_start_that_died_is_not_waited_for` — 目的: 起動したあとで落ちたら、時間いっぱい待たずに失敗にする。
 
 ### backend/tests/test_memory_guard.py
 
@@ -13046,7 +13051,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 891・試験 8579・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 試験ファイル 891・試験 8584・目的の未記入 3（ラベル無しの従来の説明 193・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 461 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

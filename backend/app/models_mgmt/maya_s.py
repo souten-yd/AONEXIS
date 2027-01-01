@@ -34,7 +34,11 @@ logger = logging.getLogger(__name__)
 
 _REPO = "https://github.com/mw00/project-maya.git"
 _RELEASE = "https://api.github.com/repos/mw00/project-maya/releases/latest"
+_RELEASES = "https://api.github.com/repos/mw00/project-maya/releases?per_page=30"
 _TAG = re.compile(r"^v[0-9]+[.][0-9]+[.][0-9]+$")
+# AONEXIS が扱える系統。v2 は、準備の手順・一覧・設定の形・モデルの持ち方が別物で、v1 で登録したモデルは起動しない
+# （2027-01-01: 自動更新が v1.2.48 から v2.0.1 へ上げ、登録済みの 3 つとも動かなくなった）。系統が変わる版は、対応してから入れる。
+_MAJOR = 1
 _UNIT = "control-deck-maya-s.service"
 _ALIAS = "maya-s"
 ALIAS = _ALIAS
@@ -215,18 +219,35 @@ def _exec(argv: list[str], *, cwd: Path | None = None, timeout: int = 120,
 
 
 def _latest_release() -> str:
-    try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
-        meta = json.loads(github_api.get_sync(
-            _RELEASE, hosts=egress.GITHUB_API, limit=2_000_000,
-            headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Maya-S"}))
-    except (OSError, ValueError, egress.EgressRejected) as exc:
-        raise MayaError("Project MayaのGitHub Releaseを取得できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")) from exc
-    tag = meta.get("tag_name")
+    """AONEXIS が扱える系統（_MAJOR）の、いちばん新しい正式な版。"""
+    meta = _github(_RELEASE)
+    tag = meta.get("tag_name") if isinstance(meta, dict) else None
     if not isinstance(tag, str) or not _TAG.fullmatch(tag):
         raise MayaError("Project Mayaのリリースタグが不正です")
     if meta.get("draft") or meta.get("prerelease"):
         raise MayaError("プレリリースは導入できません")
-    return tag
+    if _version(tag)[0] == _MAJOR:
+        return tag
+    rows = _github(_RELEASES)
+    usable = [str(row["tag_name"]) for row in (rows if isinstance(rows, list) else [])
+              if isinstance(row, dict) and _TAG.fullmatch(str(row.get("tag_name") or ""))
+              and not row.get("draft") and not row.get("prerelease") and _version(str(row["tag_name"]))[0] == _MAJOR]
+    if not usable:
+        raise MayaError(f"AONEXISが扱える Maya v{_MAJOR} 系の版が見つかりません（最新は {tag}）")
+    return max(usable, key=_version)
+
+
+def _version(tag: str) -> tuple[int, ...]:
+    return tuple(map(int, tag.lstrip("v").split(".")))
+
+
+def _github(url: str) -> object:
+    try:   # 取得先は GitHub API だけ（egress の固定ホストの取得）
+        return json.loads(github_api.get_sync(
+            url, hosts=egress.GITHUB_API, limit=2_000_000,
+            headers={"Accept": "application/vnd.github+json", "User-Agent": "ControlDeck-Maya-S"}))
+    except (OSError, ValueError, egress.EgressRejected) as exc:
+        raise MayaError("Project MayaのGitHub Releaseを取得できません" + (f"（{github_api.note(exc)}）" if github_api.note(exc) else "")) from exc
 
 
 def _running(alias: str = _ALIAS) -> bool:
@@ -361,25 +382,46 @@ def _update() -> dict:
     return runtime_status()
 
 
+@_serialized
+def _return_to(tag: str) -> None:
+    """更新の前の版のコードへ戻す（登録済みのモデルは、この後で準備し直す）。"""
+    _exec(["git", "checkout", "--detach", tag], cwd=source(), timeout=60)
+    _marker().write_text(json.dumps({"source": _REPO, "tag": tag}), encoding="utf-8")
+
+
+def _update_registered() -> dict:
+    """更新し、登録済みのモデルも新しい版に合わせて準備し直す（ダウンロードはしない）。準備し直せないモデルが
+    1 つでもあれば元の版へ戻す: 動いていたモデルが、更新のせいで起動しなくなるのを防ぐ。"""
+    before = runtime_status()["version"]
+    state = _update()
+    if not _registry():
+        return state
+    refreshed = refresh_registered()
+    broken = "、".join(row["alias"] for row in refreshed if row["status"] == "failed")
+    if not broken:
+        return {**state, "refreshed": refreshed}
+    after = state["version"]
+    if after == before or not _TAG.fullmatch(before) or _version(before)[0] != _MAJOR:
+        raise MayaError(f"登録済みのモデルを準備し直せませんでした: {broken}")
+    _return_to(before)
+    left = "、".join(row["alias"] for row in refresh_registered() if row["status"] == "failed")
+    raise MayaError(f"{after} では登録済みのモデル（{broken}）を準備できなかったので、{before} へ戻しました"
+                    + (f"。戻しても準備できないモデルがあります: {left}" if left else ""))
+
+
 async def update_stream(job=None) -> dict:
     if job:
         job.set_progress("Project Maya正式Releaseへ更新中。モデルは再取得しません", 0, 1)
-    state = await asyncio.to_thread(_update)
-    # 追加で登録したモデルも新しいエンジンと一覧に合わせて準備し直す（ダウンロードはしない）。
-    if _registry():
-        if job:
-            job.set_progress("登録済みのモデルを新しい版に合わせて準備し直しています", 0, 1)
-        state = {**state, "refreshed": await asyncio.to_thread(refresh_registered)}
-    return state
+    return await asyncio.to_thread(_update_registered)
 
 
 async def available_update() -> dict:
     current = (await asyncio.to_thread(runtime_status))["version"]
     try:
         latest = await asyncio.to_thread(_latest_release)
-        def ver(tag: str) -> tuple[int, int, int]:
-            return tuple(map(int, tag.lstrip("v").split(".")))
-        newer = bool(current and _TAG.fullmatch(current) and ver(latest) > ver(current))
+        # 扱えない系統が入っている機械では、扱える系統へ戻すことも「更新」として出す
+        newer = bool(current and _TAG.fullmatch(current)
+                     and (_version(current)[0] != _MAJOR or _version(latest) > _version(current)))
         return {"installed_tag": current, "latest_tag": latest, "update_available": newer,
                 "published_at": "", "error": ""}
     except MayaError as exc:
@@ -659,6 +701,9 @@ async def health(alias: str = _ALIAS) -> dict:
                 return {"ok": False, "status_code": response.status_code}
             # Maya reports unloaded after an idle unload. Do not claim ready.
             state = response.json()
+            if isinstance(state, dict) and state.get("model_loaded") is False and state.get("running") is False:
+                # エンジンが設定のモデルを扱えず、モデルの無い待機画面だけを立てた。待っても載らない
+                return {"ok": False, "status_code": 200, "failed": True}
             if not isinstance(state, dict) or state.get("status") != "ok" or state.get("unloaded") is True:
                 return {"ok": False, "status_code": 200}
             # A port collision must never make an unrelated server look like our model.
@@ -705,9 +750,17 @@ async def prompt_room(messages: list, *, port: int = _PORT) -> tuple[int, int] |
 async def wait_ready(*, timeout_seconds: int = 900, alias: str = _ALIAS) -> bool:
     import time
     deadline = time.monotonic() + timeout_seconds
+    seen = False
     while time.monotonic() < deadline:
-        if (await health(alias))["ok"]:
+        state = await health(alias)
+        if state["ok"]:
             return True
+        if state.get("failed"):
+            return False
+        if await asyncio.to_thread(_running, alias):
+            seen = True
+        elif seen:
+            return False              # 起動したあとで落ちた。待っても載らない（まだ起動していない間は、ほかの要求の起動を待つ）
         await asyncio.sleep(3)
     return False
 
@@ -1195,7 +1248,7 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420, start: bool | 
     Never downloads or prepares weights: only an already prepared model starts.
     `start` overrides the setting (autostart passes True).
     """
-    from app.models_mgmt import large_model_lifecycle
+    from app.models_mgmt import large_model_lifecycle, vram_gate
 
     if await asyncio.to_thread(_record, alias) is None:
         return False
@@ -1217,9 +1270,26 @@ async def ensure_ready(alias: str, *, timeout_seconds: int = 420, start: bool | 
         if not ok:
             return False
     if not await wait_ready(timeout_seconds=timeout_seconds, alias=alias):
+        await _explain_failure(alias)
         return False
+    vram_gate.clear_problem(alias)
     large_model_lifecycle.mark_used(large_model_lifecycle.MAYA, alias)
     return True
+
+
+async def _explain_failure(alias: str) -> None:
+    """載らなかった理由を、会話と通知に出る形で残す。モデルの無い待機画面だけが残っていれば止める（次の起動の邪魔になる）。"""
+    from app.models_mgmt import vram_gate
+
+    version = (await asyncio.to_thread(runtime_status))["version"] or "（版は不明）"
+    if (await health(alias)).get("failed"):
+        try:
+            await asyncio.to_thread(stop_instance, alias)
+        except MayaError:
+            pass                      # ほかの操作の途中。次の起動が止める
+        vram_gate.record_problem(alias, f"Maya {version} が、このモデルを読み込めませんでした。エンジンの版とモデルの形が合っていません")
+    elif not await asyncio.to_thread(_running, alias):
+        vram_gate.record_problem(alias, f"Maya {version} が、読み込みの途中で止まりました")
 
 
 def mark_used_by_base_url(_base_url: str) -> None:

@@ -259,7 +259,8 @@ def _away(model: str) -> dict | None:
 def stand_in_note(node_id: str, code: str, model: str, machine: str = "") -> str:
     """返事のそばに出す 1 行（黙って替えない）。machine = 実際に答えた別の機械の名前（空ならこの機械）。"""
     asked = (nodes.get(node_id) or {}).get("name") or node_id or "選んだ機械"
-    why = {"gaming": f"{asked} はゲーム中なので", "skipped": f"{asked} を待たずに"}.get(code, f"{asked} が使えないので")
+    why = {"gaming": f"{asked} はゲーム中なので", "skipped": f"{asked} を待たずに",
+           "model": f"{asked} で選んだモデルを使えなかったので"}.get(code, f"{asked} が使えないので")
     where = f"{machine} " if machine else nodes.self_name()
     return f"{why}、{where}の {model} で答えました" if model else f"{why}、{where.strip()}で答えました"
 
@@ -365,7 +366,10 @@ def stand_in(request: Any, payload: dict, *, asked: str, usage: str = "", confid
         raise HTTPException(status_code=503, headers={"Retry-After": "30"}, detail=f"{machine} が使えません。{trouble}。{kept}{advice}")
     # ゲーム中と言うのは、相手がそう名乗ったときだけ（返事の途中で切れた機械も busy の印が付くが、理由は aborted）
     busy = nodes.state(node["id"])
-    code = "skipped" if _skipped.get() else "gaming" if busy.busy and busy.busy_reason not in ("aborted", "") else "down"
+    # 機械は答えたが、モデルの起動などに失敗した（HTTP の失敗）。機械ごと使えないのとは分けて書く
+    refused = busy.fails > 0 and busy.last_error.startswith("HTTP ")
+    code = ("skipped" if _skipped.get() else "gaming" if busy.busy and busy.busy_reason not in ("aborted", "")
+            else "model" if refused else "down")
     first = others[0] if others else None
     _record(model=asked, chosen=first.id if first else nodes.LOCAL_ID, stand_in=first.model if first else str(instance["alias"]),
             reason=f"{code}（{trouble}）" if trouble else code)
