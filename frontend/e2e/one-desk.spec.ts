@@ -239,7 +239,8 @@ test("AI アシスタント: 会話の一覧に両方が並び、行の操作は
   // 同じ id の会話が両方にある。相手の行を消しても、手元は残る
   await list.locator('[data-machine=pc][data-history-row="aaaaaaaaaaaaaaaa"]').getByRole("button", { name: /の操作/ }).click();
   await page.getByRole("menuitem", { name: "削除" }).click();
-  await page.getByRole("alertdialog").getByRole("button", { name: "削除する" }).click();
+  const deleteLabel = await page.evaluate(() => navigator.language.toLowerCase().startsWith("ja") ? "削除する" : "Delete");
+  await page.getByRole("alertdialog").getByRole("button", { name: deleteLabel, exact: true }).click();
   await expect(list.locator("[data-history-row]")).toHaveCount(2);
   expect(desk.writes("pc")).toEqual(["DELETE /chat/conversations/aaaaaaaaaaaaaaaa"]);
   expect(desk.writes("")).toEqual([]);
