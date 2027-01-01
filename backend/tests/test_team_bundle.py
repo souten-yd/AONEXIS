@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import subprocess
+import time
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,25 @@ def work(tmp_path, monkeypatch) -> Path:
     git(path, "add", ".")
     git(path, "commit", "-qm", "first")
     return path
+
+
+@pytest.mark.parametrize("history", [True, False])
+def test_a_change_in_the_same_second_as_the_commit_is_not_missed(work, history):
+    """目的: コミットと同じ 1 秒の間に、同じ大きさで書き換えたファイルも、変わったと分かること（古い中身を、ほかの機械で動かさない）。
+    評価: ファイルと index の更新時刻を同じ秒にそろえ、中身だけを替えて姿を取る。取った姿の中身が新しい。利用者の index は 1 バイトも変わらない。
+    対象: team_bundle.snapshot（index の写しの更新時刻）。根拠: 2027-01-02 test_work_run の「2 回目は差分だけを送る」が、1 度だけ「何も送らない」で落ちた。"""
+    git(work, "config", "core.trustCtime", "false")          # ctime は試験で決められないので、更新時刻だけで比べさせる
+    then = (time.time_ns() // 10**9 - 10) * 10**9
+    os.utime(work / "a.txt", ns=(then, then))
+    git(work, "add", "a.txt")
+    (work / "a.txt").write_text("A\n")
+    index = work / ".git" / "index"
+    os.utime(work / "a.txt", ns=(then, then))
+    os.utime(index, ns=(then, then))
+    before = index.read_bytes()
+    snap = team_bundle.snapshot(work, TEAM, history=history)
+    assert git(work, "show", f"{snap.commit}:a.txt") == "A\n"
+    assert index.read_bytes() == before
 
 
 def _bundle(repo: Path, tmp: Path, ref: str, *more: str) -> Path:

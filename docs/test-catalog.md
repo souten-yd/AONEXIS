@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 622 ファイル、7831 テスト（目的の未記入 7 ファイル）
+- backend: 622 ファイル、7832 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
@@ -9973,6 +9973,7 @@
 
 目的: チームの作業場所を git の束で渡す・受け取る部分の試験（docs/remote-teams.md）。 目的: ほかの機械へ任せるとき、利用者の作業場所を 1 つも変えずに今の姿を送り、戻ってきた束は信じない物として確かめてから入れる。 評価: 本物の git で、束を作る前後の status・HEAD・index の中身（バイトまで）・stash が同じこと。悪い束（別の ref・壊れた中身・.git・外へのリンク・ submodule・つながらない履歴・頭の改ざん）が、どれも本物のリポジトリに何も残さずに断られること。 対象: file:backend/app/commander/team_bundle.py 根拠: 2026-12-27 利用者「Mac で開始した AI アシスタントの作業も、ネクサークを使いたい」と docs/remote-teams.md の約束。
 
+- `test_a_change_in_the_same_second_as_the_commit_is_not_missed` — 目的: コミットと同じ 1 秒の間に、同じ大きさで書き換えたファイルも、変わったと分かること（古い中身を、ほかの機械で動かさない）。
 - `test_snapshot_leaves_the_workspace_exactly_as_it_was`
 - `test_clean_workspace_sends_head_itself`
 - `test_untracked_things_that_cannot_travel_are_named_and_tracked_ones_stop`
@@ -13115,8 +13116,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 893・試験 8638・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 463 件
+- 試験ファイル 893・試験 8639・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 464 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13524,6 +13525,7 @@
   - `backend/tests/test_speech_updates.py`: `app/speech/updates.py の check_one・run_all`（ファイルが無い）
   - `backend/tests/test_strata_mac.py`: `models_mgmt/strata_catalog.needs_update・strata_live。根拠: 上流 0.2.45〜0.2.48 のリリースノート（2027-01-01）。`（ファイルが無い）
   - `backend/tests/test_swap_scheduler.py`: `run_prefetch・SwapScheduler._prefetch。評価: ファイルを開かずに 0 を返す。載せ替えた要求は通り、状態に理由が出る。`（ファイルが無い）
+  - `backend/tests/test_team_bundle.py`: `team_bundle.snapshot（index の写しの更新時刻）。根拠: 2027-01-02 test_work_run の「2 回目は差分だけを送る」が、1 度だけ「何も送らない」で落ちた。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `chat_persist._team_draft_turn・team_machines.overview。根拠: 調整役の追加の依頼（2026-12-28）。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `team_draft.write・save。根拠: 2026-11-29 の評価（直すたびに下書きが増えた）。`（ファイルが無い）
   - `backend/tests/test_team_draft.py`: `chat_persist._say_drafting。根拠: 2026-12-28 の評価。約 19 秒、何も出ないままだった。`（ファイルが無い）
