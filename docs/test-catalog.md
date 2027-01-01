@@ -4,7 +4,7 @@
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
 - backend: 617 ファイル、7672 テスト（目的の未記入 7 ファイル）
-- E2E: 268 spec、785 テスト
+- E2E: 268 spec、786 テスト
 
 ## backend（backend/tests）
 
@@ -12210,6 +12210,7 @@
 目的: 目的: ログインを保つ（persistent）設定の cookie が、ブラウザの復元後も有効で、期限と属性が正 しい。 評価: 復元した文脈でログイン画面にならず auth/me が通る。cookie は HttpOnly・Same Site=Lax で期限が約 30 日。 対象: feature:auth-access, api:GET /api/v1/auth/me
 
 - persistent login survives restored browser context (${width}px)
+- signing in returns to the screen that was asked for
 
 ### frontend/e2e/positioned-figure.spec.ts
 
@@ -12894,7 +12895,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 885・試験 8457・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 試験ファイル 885・試験 8458・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
 - 対象が消えた試験（統廃合の候補）: 430 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
