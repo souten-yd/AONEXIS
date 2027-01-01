@@ -646,11 +646,17 @@ def _asleep(node: dict) -> AddonHealthReport:
 
 def screen_url(node: dict, addon_id: str) -> str:
     """その機械の、Add-on の画面の住所。AONEXIS をじかに登録したときだけ分かる（代理の後ろの住所は、登録からは作れない）。"""
+    from app.models_mgmt import gateway
+
     info = nodes.state(node["id"]).info or {}
     if info.get("kind") != "controldeck" or info.get("agent_version"):
         return ""
     try:
-        return f"{nodes.base_of(node).removesuffix('/v1')}/x/{addon_id}"
+        root = nodes.base_of(node)
+        for path in (gateway.API_PATH, "/v1"):                 # 登録は、ゲートウェイの口（…/api/v1/llm/v1）でも、その短い名前（…/v1）でもある
+            if root.endswith(path):
+                return f"{root.removesuffix(path)}/x/{addon_id}"
+        return f"{root}/x/{addon_id}"
     except ValueError:
         return ""
 

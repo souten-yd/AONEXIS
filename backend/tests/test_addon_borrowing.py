@@ -1378,6 +1378,7 @@ def test_screens_point_to_the_machine(world):
     評価: 画面の中継は 409。機器の組み合わせは RelayElsewhere。案内の住所は、AONEXIS をじかに登録したときだけ作る。
     対象: addons/proxy.py・device_sessions.py・remote.where。根拠: タスク 5・6。"""
     from app.addon_runtime import device_sessions
+    from app.addons import remote
     from app.models_mgmt import nodes
 
     world.borrow()
@@ -1390,6 +1391,9 @@ def test_screens_point_to_the_machine(world):
     nodes.state("pc").info = {"kind": "controldeck"}
     root = world.lender.url.removesuffix("/v1")
     assert world.client.get("/api/v1/addon-borrow/addons/media-forge").json()["screen_url"] == f"{root}/x/media-forge"
+    # 「機械を追加」で登録した住所はゲートウェイの口そのもの。その後ろに足すと Not Found になる（2027-01-01、利用者の iPhone で）
+    for base in (f"{root}/api/v1/llm/v1", f"{root}/v1", root):
+        assert remote.screen_url({**nodes.get("pc"), "base_url": base}, "media-forge") == f"{root}/x/media-forge", base
     nodes.state("pc").info = {"kind": "controldeck", "agent_version": "0.9.0"}
     assert world.client.get("/api/v1/addon-borrow/addons/media-forge").json()["screen_url"] == ""
     assert world.client.get("/api/v1/addon-borrow/addons/other").json()["status"] == "here"
