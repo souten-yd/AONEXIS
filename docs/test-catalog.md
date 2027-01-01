@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 618 ファイル、7695 テスト（目的の未記入 7 ファイル）
+- backend: 618 ファイル、7697 テスト（目的の未記入 7 ファイル）
 - E2E: 268 spec、787 テスト
 
 ## backend（backend/tests）
@@ -323,6 +323,7 @@
 - `test_media_is_seekable_and_pages_are_only_saved` — 目的: 画像・音・動画は途中からも読めて画面の中で開け、HTML と SVG は保存だけになること。機械の中の場所を画面へ出さないこと。
 - `test_settings_moves_and_removals_are_recorded` — 目的: 設定・移す・消すが監査に残り、つないでいない場所や範囲の外の値は断ること。Project Lab へ移した物を一覧から外しても、プロジェクトの物は残ること。
 - `test_only_connected_writable_external_disks_can_be_chosen` — 目的: 選べる外付けは、今つながっている、読むだけでない、別に足したディスクだけであること（起動ディスク・復旧用・開いた .dmg・ほかの場所は出さない）。
+- `test_an_extension_is_never_added_twice` — 目的: id のままの物に題名を付けるとき、もう付いている拡張子を重ねないこと。題名の中の点や、中身と違う拡張子は、拡張子とみなさないこと。
 
 ### backend/tests/test_addon_lending.py
 
@@ -3415,6 +3416,7 @@
 - `test_every_place_trusted_for_gh_cannot_be_written` — git の守りが本物の gh とみなす場所のうち、ホームの中にある物は、どれも Files から書けない。
 - `test_an_archive_cannot_make_a_denied_place` — まだ無い拒否の場所を、書庫の展開で作れない。
 - `test_the_home_folder_is_never_the_install_folder` — ホームの直下の仮想環境と、利用者自身の env.sh があっても、ホームを本体の導入先とみなさない。
+- `test_a_home_made_by_the_installer_still_finds_the_install_folder` — 目的: 本体が自分用のホームを導入先の run/home に置いていても、導入先を見つけ、本体のプログラムを Files から書き換えられないこと。
 
 ### backend/tests/test_files_moved_stores.py
 
@@ -12924,7 +12926,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 886・試験 8482・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 413）
+- 試験ファイル 886・試験 8484・目的の未記入 3（ラベル無しの従来の説明 195・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 431 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13374,7 +13376,7 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 21 |
 | `distributed-work` | 4 | 6 |
-| `features-registry` | 15 | 35 |
+| `features-registry` | 15 | 34 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 9 |
@@ -13389,7 +13391,7 @@
 | `opencode` | 4 | 40 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
-| `project-lab` | 7 | 30 |
+| `project-lab` | 7 | 29 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
 | `self-update` | 7 | 134 |
