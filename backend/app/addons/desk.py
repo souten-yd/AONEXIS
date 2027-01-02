@@ -541,6 +541,8 @@ class Relay(Response):
             else:
                 if starts and len(copy) <= desk_started.ANSWER_LIMIT:
                     copy.extend(message.get("body", b""))              # 流しながら写す。始めた物の番号を読むため
+                if starts and started and started["status"] < 300 and not message.get("more_body"):
+                    await asyncio.to_thread(desk_marks.made, self.session.id, self.shape, copy)      # 「作れた」と答える前に印を付ける
                 await send(message)
 
         given = [(k, v) for k, v in scope["headers"] if k.decode("latin-1").lower() in PASSED and (self.given is None or k.lower() != b"content-length")]

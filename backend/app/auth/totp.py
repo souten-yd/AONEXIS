@@ -89,9 +89,9 @@ def refusal(user: User, code: str, *, recovery: bool = True) -> str:
     recovery が真なら、リカバリーコードも受けて消費する（保存は呼び手の commit）。"""
     secret, text = get_secret(user), code.strip().replace(" ", "")
     if secret and text:
-        made, now = pyotp.TOTP(secret), _now()
-        step = int(now) // made.interval
-        hits = [step + offset for offset in range(-WINDOW, WINDOW + 1) if secrets.compare_digest(made.at(now, offset).encode(), text.encode())]
+        made = pyotp.TOTP(secret)
+        step = int(_now()) // made.interval
+        hits = [step + offset for offset in range(-WINDOW, WINDOW + 1) if secrets.compare_digest(made.at((step + offset) * made.interval).encode(), text.encode())]      # 時刻だけを渡す（ずれの段は、pyotp の版で受け方が違う）
         if hits:
             of = hashlib.sha256(secret.encode()).hexdigest()[:16]      # 登録し直した秘密には、前の覚えを当てない
             with _lock:

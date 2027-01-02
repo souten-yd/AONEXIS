@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8066 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8067 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -2749,7 +2749,7 @@
 - `test_the_tools_follow_the_permission_of_who_asked` — 画面だけの相手の会話に、強い道具は出ない。許しを変えると、同じ鍵のまますぐ変わる。持ち主の会話は変わらない。
 - `test_reading_and_renaming_leave_no_mark`
 - `test_a_setting_the_owners_next_message_would_use_leaves_a_mark` — 目的: 借り手が、後の持ち主の送信で AI の力が増える設定（AI チームの入切など）を会話に書いたら、印を付ける。持ち主がその会話で送っても、チームの道具は渡らない。
-- `test_a_workspace_made_by_the_borrower_is_marked` — 目的: 作業場の AI の道具は、作る時に選ぶ。借り手が選んで作った作業場を、後で持ち主が使っても、強い道具は出ない。評価: 名前を任せて作り、答えの名前に印が付くか、作れなかったときは付かないかを見る。対象: desk_marks.made
+- `test_a_workspace_made_by_the_borrower_is_marked` — 目的: 作業場の AI の道具は、作る時に選ぶ。借り手が選んで作った作業場を、後で持ち主が使っても、強い道具は出ない。評価: 名前を任せて作り、答えが届いた時にはもう印が付いているか、作れなかったときは付かないかを見る。対象: desk_marks.made
 - `test_the_mark_survives_every_handover`
 - `test_a_forked_conversation_keeps_the_mark_through_the_real_entry`
 - `test_linking_again_hands_the_marks_to_the_new_permission` — 同じ機械がつなぎ直すと、許しの行の id が変わる。前に使っていた会話は、新しい許しで決まる。
@@ -10467,6 +10467,7 @@
 - `test_the_same_code_at_the_same_moment_opens_one_session` — 同時に来ても、通るのは 1 つ。
 - `test_a_broken_memory_is_written_again` — 覚えのファイルの形が壊れていても、正しい番号は通り、正しい形で書き直される。2 度目は断る。ほかの人の覚えは残す。
 - `test_nobody_is_locked_out_when_the_memory_cannot_be_written` — 書けない所では、警告を残して通す。起動し直すまでは、同じ番号の 2 度目も、前の番号も断る。
+- `test_the_newer_library_that_takes_only_the_time` — 目的: 番号を作る部品（pyotp）の新しい版は、ずれの段を位置で受けない。部品が上がった日に、二要素の人が誰も入れなくなる。
 
 ### backend/tests/test_totp_policy.py
 
@@ -13488,7 +13489,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8926・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 試験ファイル 910・試験 8927・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 486 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

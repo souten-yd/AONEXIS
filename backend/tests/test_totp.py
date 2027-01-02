@@ -253,3 +253,20 @@ def _person(clock):
     user, secret = User(id=uuid.uuid4().int % 10**9 + 10**9), totp.generate_secret()
     totp.store_secret(user, secret)
     return user, pyotp.TOTP(secret).at(clock["at"]), hashlib.sha256(secret.encode()).hexdigest()[:16]
+
+
+def test_the_newer_library_that_takes_only_the_time(admin_client, monkeypatch):
+    """目的: 番号を作る部品（pyotp）の新しい版は、ずれの段を位置で受けない。部品が上がった日に、二要素の人が誰も入れなくなる。
+    評価: 時刻だけを受ける形に差し替え、今と前後 1 段の番号が通り、2 段前が断られるかを見る。対象: app/auth/totp.py の refusal。根拠: 2027-01-02 の GitHub の検査（pyotp 2.12.5）。"""
+    from types import SimpleNamespace
+
+    from app.auth import totp
+
+    old = pyotp.TOTP.at
+    monkeypatch.setattr(pyotp.TOTP, "at", lambda self, for_time: old(self, for_time))
+    secret, now = pyotp.random_base32(), 1_800_000_000
+    monkeypatch.setattr(totp, "get_secret", lambda _user: secret)
+    monkeypatch.setattr(totp, "_now", lambda: now)
+    for index, (drift, passes) in enumerate([(0, True), (-30, True), (30, True), (-60, False)]):
+        user = SimpleNamespace(id=f"newer-{index}")
+        assert (totp.refusal(user, old(pyotp.TOTP(secret), now + drift), recovery=False) == "") is passes, drift

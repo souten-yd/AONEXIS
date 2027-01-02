@@ -115,13 +115,18 @@ def test_a_setting_the_owners_next_message_would_use_leaves_a_mark(desk, admin_c
 
 
 def test_a_workspace_made_by_the_borrower_is_marked(desk, monkeypatch):
-    """目的: 作業場の AI の道具は、作る時に選ぶ。借り手が選んで作った作業場を、後で持ち主が使っても、強い道具は出ない。評価: 名前を任せて作り、答えの名前に印が付くか、作れなかったときは付かないかを見る。対象: desk_marks.made"""
+    """目的: 作業場の AI の道具は、作る時に選ぶ。借り手が選んで作った作業場を、後で持ち主が使っても、強い道具は出ない。評価: 名前を任せて作り、答えが届いた時にはもう印が付いているか、作れなかったときは付かないかを見る。対象: desk_marks.made"""
     from app.addons import desk as relay
 
     async def app(scope, receive, send, status=201):
         await send({"type": "http.response.start", "status": status, "headers": [(b"content-type", b"application/json")]})
         await send({"type": "http.response.body", "body": f'{{"name": "{BOX}"}}'.encode()})
 
+    def slow(*given, mark=desk_marks.made):          # 印が付く前に「作れた」と答えると、その間だけ、制限の無い作業場になる
+        time.sleep(0.2)
+        mark(*given)
+
+    monkeypatch.setattr(desk_marks, "made", slow)
     desk.two.allow(desk=True, shell=False)
     monkeypatch.setattr(relay, "_app", lambda *a: app(*a, status=422))
     desk.touch("opencode/workspaces")
