@@ -5,7 +5,7 @@
 画面・API・ファイル・オプション機能がどの機能にも属さない、2 つの機能が同じパスを持つ、などは `./deck.sh feature-map --check`（dev-check の 1 項目）が落とす。
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
-- 機能: 39 件、画面: 31 本、API: 1230 本、ファイル: 1387 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
+- 機能: 39 件、画面: 31 本、API: 1230 本、ファイル: 1388 件、資料: 147 件、オプション機能: 32 件、ルートマップのルート: 250 本
 - どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 39・backend の試験 15・E2E 38 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
@@ -57,7 +57,7 @@
 | オプション機能の導入（`features-registry`） | - | 31 | 21 | 46 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 81 | 54 | 67 | 0 | 9 | 54 |
 | 仕事の配り方（`distributed-work`） | - | 3 | 25 | 11 | 0 | 1 | 5 |
-| ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 21 | 0 | 0 | 1 | 6 |
+| ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 22 | 0 | 0 | 1 | 6 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 18 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
 | Settings（`settings`） | `/settings`<br>`/settings/:section` | 7 | 40 | 0 | 30 | 0 | 1 |
@@ -412,7 +412,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使う（相手の画面の API を、許可した道だけ通す）。機械の間でファイルとフォルダを写す
 
 - API（8 本）: `/at`（1）、`/at/transfers`（1）、`/at/{machine}`（6）
-- ファイル（21 件）: `backend/app/`（1）、`backend/app/addons/`（8）、`backend/app/files/`（1）、`frontend/src/api/`（2）、`frontend/src/features/desk/`（3）、`frontend/src/features/machines/`（6）
+- ファイル（22 件）: `backend/app/`（1）、`backend/app/addons/`（8）、`backend/app/files/`（1）、`frontend/src/api/`（2）、`frontend/src/features/desk/`（3）、`frontend/src/features/machines/`（7）
 - 資料: `docs/one-desk.md`
 - ルートマップ（6 本）: `desk-copy`、`desk-copy-lend`、`ui-desk-copy`、`desk-far`、`desk-lend`、`mcp-machine-files`
 

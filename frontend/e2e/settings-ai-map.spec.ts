@@ -16,7 +16,7 @@
 // 撮影は test-results/ai-map/*.png。
 import { mkdirSync } from "node:fs";
 import { expect, test, type Page } from "@playwright/test";
-import { establishSession, hasSession } from "./support/session";
+import { establishSession, hasSession, serverIsMac } from "./support/session";
 
 type Target = { model: string | null; place: string | null };
 const m = (model: string | null, place: string | null): Target => ({ model, place });
@@ -65,7 +65,7 @@ const MAP = {
       row("t_eval", "評価", { chosen: m("GPT-5 Codex", "codex"), now: now("GPT-5 Codex", "codex"), fallback: [fb("Claude Sonnet 5.6", "claude")], details: d("アカウント", "仕事用"), outside: "always", edit: TEAM }),
       row("t_research", "調査", { mode: "auto", now: now(G, "local"), fallback: [fb("Gemini 3 Flash", "openrouter")], outside: "allowed", limit: "月 $20", edit: TEAM }),
       row("t_ui", "画面の確認", { chosen: m("Qwen3-VL 8B", "local"), now: now("Qwen3-VL 8B", "local"), edit: TEAM }),
-      row("t_cmd", "確認のコマンドを動かす機械", { mode: "auto", now: now(null, null, "頼むたびに、空いている機械を選びます"), fallback: [fb(null, "game"), fb(null, "local")], details: d("並列", "2"), edit: PLACE }),
+      row("t_cmd", "確認のコマンドを動かす機械", { mode: "auto", chosen: m(null, "pc"), now: now(null, null, "頼むたびに、空いている機械を選びます"), fallback: [{ model: null, place: "game", usable: null }, fb(null, "local")], details: d("並列", "2"), edit: PLACE }),
       row("t_cli", "Claude Code（チームの担い手）", { now: now(null, "claude", "モデルは、始めるときに選びます"), outside: "always", edit: TEAM }),
     ] },
     { id: "research", label: "調査と資料", rows: [
@@ -76,7 +76,7 @@ const MAP = {
       row("embed", "埋め込み", { expert: true, chosen: m("BGE-M3", "local"), now: now("BGE-M3", "local"), edit: HERE }),
       row("rerank", "並べ替え", { expert: true, chosen: m("BGE Reranker v2", "local"), now: now("BGE Reranker v2", "local"), edit: HERE }),
       row("translate", "翻訳・抽出", { enabled: true, mode: "auto", now: now(G, "local"), fallback: [fb(G, "pc", false)], details: d("考える", "切"), edit: LIB }),
-      row("patent", "特許", { chosen: m("Gemini 3 Pro", "openrouter"), now: now("Gemini 3 Pro", "openrouter"), details: d("文脈", "200K"), outside: "always", limit: "月 $20", edit: RES }),
+      row("patent", "特許", { chosen: m("google/gemini-3-pro:free", "openrouter"), now: now("google/gemini-3-pro:free", "openrouter"), details: d("文脈", "200K"), outside: "always", limit: "月 $20", edit: RES }),
     ] },
     { id: "news", label: "ニュース", rows: [
       row("news_sum", "まとめ", { enabled: true, mode: "auto", now: now(G, "local"), fallback: [fb(G, "pc", false)], edit: NEWS }),
@@ -167,9 +167,15 @@ for (const s of SIZES) {
     await expect(cmd.locator(".am-now")).toContainText("頼むたびに、空いている機械を選びます");
     await expect(page.getByTestId("ai-map-row-t_cli").locator(".am-now")).toContainText("モデルは、始めるときに選びます");
     // 機械は絵、家の外は字の印
-    await expect(page.getByTestId("ai-map-place-local").locator("[data-machine-shape='mini']")).toHaveCount(1);
-    await expect(page.getByTestId("ai-map-place-pc").locator("[data-machine-shape='tower']")).toHaveCount(1);
-    await expect(page.getByTestId("ai-map-place-game").locator("[data-machine-shape='console']")).toHaveCount(1);
+    await expect(page.getByTestId("ai-map-place-local").locator(`svg[data-shape='${(await serverIsMac(page)) ? "mini" : "tower"}']`)).toHaveCount(1);
+    await expect(page.getByTestId("ai-map-place-pc").locator("svg[data-shape='tower']")).toHaveCount(1);
+    await expect(page.getByTestId("ai-map-place-game").locator("svg[data-shape='game']")).toHaveCount(1);
+    // 色は役で決まる（この機械＝1、控え＝2、ゲーム＝3）
+    expect(await page.getByTestId("ai-map-places").locator(".am-place").evaluateAll((els) => els.slice(0, 3).map((e) => (e as HTMLElement).style.getPropertyValue("--c")))).toEqual(["var(--m-1)", "var(--m-2)", "var(--m-3)"]);
+    // 指定があっても、頼むまで決まらないだけの行に破線は出さない（困りごとの時だけ）
+    await expect(cmd.locator(".am-g[data-k='held']")).toHaveCount(0);
+    // 長いモデル名は末尾の名前が主（全体は開いた行）
+    await expect(page.getByTestId("ai-map-row-patent").locator(".am-md")).toHaveText("gemini-3-pro:free");
     await expect(page.getByTestId("ai-map-place-openrouter").locator(".am-g")).toHaveText("Or");
     await expect(page.getByTestId("ai-map-place-pc")).toContainText("寝ている");
     await expect(page.getByTestId("ai-map-place-local")).not.toContainText("使える");
@@ -291,6 +297,14 @@ for (const s of [{ w: 1440, h: 900, theme: "dark" }, { w: 390, h: 844, theme: "l
     await expect(panel.locator(".am-hops li").first()).toContainText("寝ている");
     await expect(panel.locator(".am-hops li").nth(1)).toContainText("推論 PC が寝ている");
     await expect(panel).toContainText("64K");
+    // 候補: まだ確かめていない（null）は「使えない」と別。モデルが無い候補は場所だけ。長いモデル名の全体は開いた行に
+    await page.getByTestId("ai-map-row-t_cmd").locator(".am-task").click();
+    const hops = page.getByTestId("ai-map-panel-t_cmd").locator(".am-hops li");
+    await expect(hops.filter({ hasText: "次 1" })).toContainText("ゲーム PC");
+    await expect(hops.filter({ hasText: "次 1" })).toContainText("まだ確かめていない");
+    await expect(hops.filter({ hasText: "次 1" }).locator(".am-g")).not.toHaveAttribute("data-usable", "false");
+    await page.getByTestId("ai-map-row-patent").locator(".am-task").click();
+    await expect(page.getByTestId("ai-map-panel-patent")).toContainText("google/gemini-3-pro:free");
     await quality(page);
     await page.waitForTimeout(300);
     await shot(page, `open-${s.w}-${s.theme}`);
@@ -363,3 +377,23 @@ for (const s of [{ w: 1280, h: 720, theme: "dark" }, { w: 390, h: 844, theme: "l
     await shot(page, `real-${s.w}-${s.theme}`);
   });
 }
+
+test("早見表 1440 でメニューをたたむと「細かい値」の列が出る・下へ送っても表の見出しは上に残る", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await page.addInitScript((k) => { try { localStorage.setItem(k, "min"); } catch { /* 無視 */ } }, "cd-sidebar");
+  await openMap(page, { w: 1440, h: 900, theme: "dark", expert: true });
+  const chat = page.getByTestId("ai-map-row-chat");
+  await expect(chat.locator(".am-det")).toBeVisible();
+  await expect(chat.locator(".am-det")).toContainText("32K");
+  await expect(page.getByTestId("ai-map").locator(".am-hdet")).toBeVisible();
+  await quality(page);
+  await page.getByTestId("ai-map-row-gateway").scrollIntoViewIfNeeded();
+  await page.waitForTimeout(200);
+  const head = page.getByTestId("ai-map").locator(".am-head");
+  await expect(head).toBeInViewport({ ratio: 1 });
+  // 見出しは行の上に重なって残る（行より上にあり、隠れていない）
+  const top = await head.evaluate((e) => { const r = e.getBoundingClientRect(); return document.elementFromPoint(r.left + 8, r.top + r.height / 2)?.closest(".am-head") === e; });
+  expect(top).toBe(true);
+  await shot(page, "folded-1440-dark-scrolled");
+});

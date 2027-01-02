@@ -1,33 +1,34 @@
-/** 機械の小さい絵（小箱・塔・ゲーム機）と色の番号。ホームの機械の区画と、設定の AI の早見表で同じ物を使う。
- *  色は styles/machines.css の --m-1..（1＝この機械、2＝控え、3＝ゲーム PC、4＝そのほか）。絵は線だけで、色は currentColor。 */
-import "../../styles/machines.css";
+/** 機械の線画（小箱・塔・ゲームの塔）。大きさと様子を受け取る。色は currentColor か、親の --m（styles/machines.css）。
+ *  様子は色でなく形と明るさで: 動く = 灯が点き脈打つ、空き = 灯が点く、寝る・切 = 灯が消え薄い、ゲーム中 = 面を塗る、つながらない = 破線。
+ *  16px でも読めるよう、24px 未満では中の細い線を省く。 */
+import type { MachineShape } from "./colors";
 
-export type MachineRole = "command" | "standby" | "gaming" | "node";
-export type MachineShape = "mini" | "tower" | "console";
+export type MachineIconState = "ready" | "working" | "gaming" | "asleep" | "waking" | "unreachable" | "off";
 
-/** 役から絵を決める。役が分からないときは並びの順（1 台目＝小箱、2 台目＝塔、3 台目＝ゲーム機、あとは塔）。 */
-export function machineShape(role: MachineRole | null | undefined, index = 0): MachineShape {
-  if (role === "command") return "mini";
-  if (role === "gaming") return "console";
-  if (role === "standby" || role === "node") return "tower";
-  return index === 0 ? "mini" : index === 2 ? "console" : "tower";
-}
-
-/** 役から色の番号（--m-N の N）を決める。 */
-export function machineTone(role: MachineRole | null | undefined, index = 0): 1 | 2 | 3 | 4 {
-  if (role === "command") return 1;
-  if (role === "standby") return 2;
-  if (role === "gaming") return 3;
-  if (role === "node") return 4;
-  return index === 0 ? 1 : index === 1 ? 2 : index === 2 ? 3 : 4;
-}
-
-export function MachineIcon({ shape, size = 16, className }: { shape: MachineShape; size?: number; className?: string }) {
+export function MachineIcon({ shape, state = "ready", size = 48, className = "", title }: {
+  shape: MachineShape; state?: MachineIconState; size?: number; className?: string; title?: string;
+}) {
+  const small = size < 24;
+  const dim = state === "asleep" || state === "off";
+  const lit = state === "working" || state === "ready" || state === "gaming" || state === "waking";
+  const sw = small ? 3.2 : size < 40 ? 2 : 1.5;
+  const body = shape === "mini" ? <rect x="5" y="16" width="38" height="16" rx="5" />
+    : shape === "game" ? <rect x="12" y="5" width="24" height="38" rx="3.5" />
+      : <rect x="14" y="5" width="20" height="38" rx="3.5" />;
+  const led = shape === "mini" ? [36.5, 24] : shape === "game" ? [24, 16.5] : [24, 37];
   return (
-    <svg viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden className={className} data-machine-shape={shape}>
-      {shape === "mini" && <><rect x="3" y="8" width="18" height="8.5" rx="2.6" /><path d="M7 12.3h.01M7.5 19.5h9" /></>}
-      {shape === "tower" && <><rect x="6.5" y="2.5" width="11" height="19" rx="2.2" /><path d="M10 6.5h4M10 9.8h4M12 16.8h.01" /></>}
-      {shape === "console" && <><path d="M7.2 7h9.6a4.4 4.4 0 0 1 4.3 3.5l1 4.6a2.6 2.6 0 0 1-4.5 2.3L15.6 15H8.4l-2 2.4a2.6 2.6 0 0 1-4.5-2.3l1-4.6A4.4 4.4 0 0 1 7.2 7z" /><path d="M7.5 9.8v3M6 11.3h3M15.6 11.3h.01M17.8 11.3h.01" /></>}
+    <svg viewBox="0 0 48 48" width={size} height={size} role={title ? "img" : undefined} aria-label={title} aria-hidden={title ? undefined : true}
+      className={`mc-icon ${className}`} data-shape={shape} data-state={state} fill="none" stroke="currentColor" strokeWidth={sw}
+      strokeLinecap="round" strokeLinejoin="round" strokeDasharray={state === "unreachable" ? (small ? "5 4" : "3 3.5") : undefined}
+      style={{ color: "var(--m, currentColor)", opacity: dim ? 0.5 : undefined, flex: "none" }}>
+      <g fill={state === "gaming" ? "color-mix(in srgb, var(--m, currentColor) 22%, transparent)" : "none"}>{body}</g>
+      {!small && shape === "mini" && <path d="M13 36.5h22" />}
+      {!small && shape === "tower" && <><path d="M18.5 11.5h11" /><rect x="18.5" y="18" width="11" height="4.5" rx="1" /><rect x="18.5" y="25.5" width="11" height="4.5" rx="1" /></>}
+      {shape === "game" && <><circle cx="24" cy="16.5" r={small ? 5 : 6} /><circle cx="24" cy="31.5" r={small ? 5 : 6} /></>}
+      {small && shape === "tower" && <path d="M19.5 14h9" />}
+      {!small && <circle className={state === "working" || state === "waking" ? "mc-led on" : "mc-led"} cx={led[0]} cy={led[1]} r="1.8" stroke="none"
+        fill={lit ? "var(--m, currentColor)" : "none"} />}
+      {!small && !lit && <circle cx={led[0]} cy={led[1]} r="1.5" strokeWidth="1" />}
     </svg>
   );
 }
