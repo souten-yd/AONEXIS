@@ -25,7 +25,7 @@ import { HereMeters, MachineDetail, Meta, Meters, Right, rowClass, rowLabel, sta
 import { Starts } from "./Fleet";
 import { noticeAct } from "./Lead";
 import { busyMachines, canWake, downWorry, pickRows, ROLE_LABEL, sinceText, stateShort, stateText, type Board, type HomeMachine, type HomeStandby, type Lane, type LeadView } from "./model";
-import { aiRows, Pips, useAppsState } from "./Strip";
+import { aiRows, Old, Pips, useAppsState } from "./Strip";
 
 const ROW = 44;
 const isUp = (m: HomeMachine) => m.state === "ready" || m.state === "working" || m.state === "gaming";
@@ -41,15 +41,15 @@ function HereTemp({ fallback }: { fallback: string }) {
 export function DenseTodo({ lead, onToggleList }: { lead: LeadView; onToggleList: () => void }) {
   const data = useHomeSummary(useAttentionSelect()).data;
   const items = (data?.items ?? []).filter((n) => n.title !== lead.ask);
-  if (!items.length) return null;
   const toggle = Boolean(lead.list) || items.length > 4;
+  if (!items.length && !toggle) return null;
   const shown = items.slice(0, toggle ? 3 : 4), rest = (data?.total ?? items.length) - (data?.items.length ?? 0) + items.length - shown.length;
   const kind = (n: HomeNotice) => (n.key.startsWith("approval:") ? "許可" : n.level === "error" ? "エラー" : n.level === "info" ? "情報" : "注意");
   return (
     <ul className="hd-todo" aria-label="待っている事" data-testid="home-todo">
       {shown.map((n) => <li key={n.key}><Link to={n.to} className="hd-chip" data-level={n.level} aria-label={`${kind(n)}: ${n.title}（${noticeAct(n)}）`}>
         <span className="hd-lv"><HomeIcon name={n.level === "error" ? "close" : "alert"} strokeWidth={2.4} />{kind(n)}</span><b>{n.title}</b></Link></li>)}
-      {toggle && <li><button type="button" className="hd-chip more" onClick={onToggleList} data-testid="home-todo-more">{rest > 0 ? `ほか ${rest} 件` : "一覧で見る"}<HomeIcon name="chev" /></button></li>}
+      {toggle && <li><button type="button" className="hd-chip more" onClick={onToggleList} data-testid="home-status-list" aria-expanded={false}>{rest > 0 ? `ほか ${rest} 件` : "一覧で見る"}<HomeIcon name="chev" /></button></li>}
     </ul>
   );
 }
@@ -115,7 +115,7 @@ function Work({ board, now, running, fit }: { board: Board; now: number; running
 }
 
 /** 下の行: 常駐と Add-on（落ちた物は名前で）・ニュース（流れる 1 行）。roomy = 作業が無い時。余った高さに見出しを入れるだけ並べる。 */
-function Foot({ roomy, telop }: { roomy: boolean; telop: boolean }) {
+function Foot({ roomy, telop, stale }: { roomy: boolean; telop: boolean; stale: string[] }) {
   const a = useAppsState();
   const news = useHomeSummary(selectNews).data;
   const act = useNewsAction();
@@ -129,19 +129,19 @@ function Foot({ roomy, telop }: { roomy: boolean; telop: boolean }) {
   return (
     <section className="hd-foot" data-roomy={roomy ? "1" : undefined} aria-label="常駐とニュース" data-testid="home-foot">
       {roomy && items.length > 0 && <>
-        <header className="hd-cap"><h3>ニュース</h3>{!line && <Link to="/news" className="hd-more go">開く<HomeIcon name="chev" /></Link>}</header>
+        <header className="hd-cap"><h3>ニュース<Old on={stale.includes("news")} /></h3>{!line && <Link to="/news" className="hd-more go">開く<HomeIcon name="chev" /></Link>}</header>
         <ul className="hd-heads" ref={list} data-testid="home-heads">
           {items.slice(0, Math.min(n, 6)).map((i) => <li key={i.id}><ArticleLink item={i} className="hd-head" onOpen={() => act.mutate({ id: i.id, action: "open" })}><b><Headline item={i} /></b><span className="num">{i.source}　{relativeTime(i.published_at)}</span></ArticleLink></li>)}
         </ul>
       </>}
       <div className="hd-bar">
         {a.known ? <Link to={bad[0]?.to ?? "/addons"} className="hd-cell hd-apps" data-bad={bad.length ? "1" : undefined} data-testid="home-apps" aria-label={`常駐と Add-on: ${bad.length ? `${bad[0].name} が止まりました。` : ""}${a.text}`}>
-          <span className="hd-k">常駐と Add-on<Pips ok={a.ok} bad={bad} /></span>
+          <span className="hd-k">常駐と Add-on<Old on={stale.includes("apps") || stale.includes("addons")} /><Pips ok={a.ok} bad={bad} /></span>
           {bad.length ? <span className="hd-v bad" data-testid="home-app-failed"><HomeIcon name="alert" strokeWidth={2.2} />{bad[0].name} が止まりました{bad.length > 1 ? `　ほか ${bad.length - 1}` : ""}</span>
             : <span className="hd-v">{a.text}{a.others ? `　${a.others}` : ""}</span>}
         </Link> : a.lost ? <span className="hd-cell hd-apps" data-testid="home-apps" data-lost="1"><span className="hd-k">常駐と Add-on</span><span className="hd-v">読めませんでした</span></span> : null}
         {line && <Link to="/news" className="hd-cell hd-news hm-news" data-testid="home-news-line" aria-label="ニュースを開く">
-          <span className="hd-k">{digest?.label ?? "ニュース"}<HomeIcon name="chev" /></span>
+          <span className="hd-k">{digest?.label ?? "ニュース"}<Old on={stale.includes("news")} /><HomeIcon name="chev" /></span>
           <span {...newsRootProps({ ...DEFAULT_PREFS.display, design: "text" })} className="nw nwh"><NewsTelop pauseMs={2500} /></span>
           <span className="hd-v hd-news-none">{items[0] ? <Headline item={items[0]} /> : "まだ記事がありません"}</span>
         </Link>}
@@ -150,9 +150,9 @@ function Foot({ roomy, telop }: { roomy: boolean; telop: boolean }) {
   );
 }
 
-export interface DenseProps { board: Board; standby: HomeStandby | null; now: number; running: number; expert: boolean; openId: string | null; onOpen: (id: string | null) => void }
+export interface DenseProps { board: Board; standby: HomeStandby | null; now: number; running: number; expert: boolean; stale: string[]; openId: string | null; onOpen: (id: string | null) => void }
 
-export function Dense({ board, standby, now, running, expert, openId, onOpen }: DenseProps) {
+export function Dense({ board, standby, now, running, expert, stale, openId, onOpen }: DenseProps) {
   const rt = useHomeSummary(selectRuntimes).data;
   const busy = busyMachines(board);
   const empty = Object.keys(board.tracks).length === 0;
@@ -169,7 +169,7 @@ export function Dense({ board, standby, now, running, expert, openId, onOpen }: 
       {!empty && <Work board={board} now={now} running={running} fit={!expert} />}
     </section>
     <Starts dense />
-    <Foot roomy={empty && !expert} telop={!expert} />
+    <Foot roomy={empty && !expert} telop={!expert} stale={stale} />
     {open && <BottomSheet title={open.machine.name} onClose={() => onOpen(null)}>
       <div className="hm hd-sheet" data-m-slot={open.slot || undefined} data-state={open.machine.state}>
         <MachineDetail m={open.machine} standby={standby} now={now} full />

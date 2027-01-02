@@ -75,12 +75,12 @@ export default function NewHomePage() {
     <div className="hm" ref={root} data-testid="new-home">
       <PageHeader title="Home" className="mb-0" actions={<><LiveState /><ExpertSwitch /></>} />
       <div className="hb" data-view={pc ? "pc" : phone ? "dense" : "mobile"} data-tone={lead.tone} data-machines={board.lanes.length} data-active={board.active ? "1" : "0"} data-empty={empty ? "1" : undefined} data-testid="home-grid">
-        <Lead lead={lead} total={total} loaded={loaded} board={board} listOpen={listOpen} onToggleList={() => setListOpen((v) => !v)} />
+        <Lead lead={lead} total={total} loaded={loaded} board={board} listOpen={listOpen} listBelow={phone && !showList && loaded} onToggleList={() => setListOpen((v) => !v)} />
         {notes.length > 0 && <p className="hb-health" data-testid="home-health">{notes.map((n) => <span key={n.t} data-kind={n.k}>{n.t}</span>)}</p>}
         {phone && !showList && loaded && <DenseTodo lead={lead} onToggleList={() => setListOpen((v) => !v)} />}
         {showList && <div className="hm-home hb-detail hb-list" data-state="attention" data-testid="home-attention-wrap"><AttentionCard /></div>}
         {!ready ? <section className="hb-skel" aria-hidden data-testid="home-skeleton"><i /><i /><i /></section>
-          : phone ? <Dense board={board} standby={standby} now={now} running={running} expert={expert} openId={openId} onOpen={setOpenId} />
+          : phone ? <Dense board={board} standby={standby} now={now} running={running} expert={expert} stale={health.stale} openId={openId} onOpen={setOpenId} />
           : empty ? <Fleet board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
           : pc ? <PcBoard board={capped.board} standby={standby} now={now} openId={openId} onOpen={setOpenId} {...moreProps} />
           : <MobileBoard board={capped.board} standby={standby} now={now} openId={openId} onOpen={setOpenId} narrow={narrow} {...moreProps} />}

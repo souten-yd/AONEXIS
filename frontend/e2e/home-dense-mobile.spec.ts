@@ -168,7 +168,7 @@ test("1 画面: 「ほか n」を押すと全部の作業が出て、もう一�
   expect((await measure(page)).scroll).toBeLessThanOrEqual(0);
   await open(page, "alert", SAFARI);
   await expect(page.getByTestId("home-attention")).toHaveCount(0);
-  await page.getByTestId("home-todo-more").click();
+  await page.getByTestId("home-status-list").click();
   await expect(page.getByTestId("home-attention")).toBeVisible();
   await expect(page.getByTestId("home-notice-pos")).toHaveText("3");
   await expect(page.getByTestId("home-todo")).toHaveCount(0);      // 一覧を開いている間は、同じ物を 2 つ出さない

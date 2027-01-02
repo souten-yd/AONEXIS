@@ -19,8 +19,8 @@
 .hb[data-view="dense"] .hb-lead-acts { gap: 6px; }
 .hb[data-view="dense"] .hb-lead .hb-btn { padding-inline: 12px; }
 .hb[data-view="dense"] .hb-lead .hb-btn.pri { height: 44px; padding-inline: 16px; }
-/* 一覧の開け閉めは、下の「待っている事」の最後の枠にある */
-.hb[data-view="dense"] .hb-lead [data-testid="home-status-list"] { display: none; }
+/* × の押せる範囲（右上へ広げてある）を、札の角の丸みで切らない */
+.hb[data-view="dense"] .hm-att-row { border-radius: 8px; }
 .hb[data-view="dense"] .hb-health { margin: -2px 0 0; font-size: 11px; }
 
 /* ---- 待っている事（ひとことに出ていない物） ---- */
@@ -142,6 +142,8 @@
 .hd-sheet .hb-open { padding: 0; gap: 10px; } .hd-sheet .hb-kv { font-size: 13px; } .hd-sheet .hb-meters { gap: 9px; font-size: 13px; }
 .hd-sheet .hb-meter { grid-template-columns: 52px 1fr auto; } .hd-sheet .hb-meter i { background: var(--lx-line-2); height: 4px; } .hd-sheet .hb-meter .num { font-size: 12px; }
 .hd-sheet .hb-open-acts { margin-top: 4px; } .hd-sheet .hb-open-acts > * { flex: 1; min-height: 44px; font-size: 13px; }
+/* シートの中のカードの「Models ›」「System ›」も 44px */
+.hd-sheet .hm-more { min-height: 44px; margin-block: -12px; padding-left: 12px; }
 .hd-sheet code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .92em; }
 
 /* 幅の狭い端末（320px 級）: 並列は出さない（シートにある）。入口の名前は短い物だけ */

@@ -15,7 +15,7 @@ import type { Board } from "./model";
 const GB = 1024 ** 3;
 const ADDON_BAD = (state: string) => !["healthy", "enabling", "setup_required", "degraded", "installed_disabled"].includes(state);
 /** 区画が前の値の時の小さい印 */
-const Old = ({ on }: { on: boolean }) => (on ? <small className="hb-old" data-testid="home-old">前の値</small> : null);
+export const Old = ({ on }: { on: boolean }) => (on ? <small className="hb-old" data-testid="home-old">前の値</small> : null);
 
 /** どの機械にどのモデルが載っているか（帯の AI と、スマホの機械の板が同じ行を使う）。この機械は、手元のモデルの細かい値（速さ・並列・文脈）。 */
 export function aiRows(board: Board, rt: HomeSections["runtimes"]) {
