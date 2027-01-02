@@ -132,6 +132,7 @@ def test_power_api_without_body_remains_graceful(admin_client, monkeypatch):
 
 
 def test_power_safety_returns_counts_without_session_details(admin_client, monkeypatch):
+    from app.models_mgmt import node_status
     from app.power import router
     from app.remote_desktop import activity
     from app.terminals.router import streams
@@ -139,15 +140,18 @@ def test_power_safety_returns_counts_without_session_details(admin_client, monke
     monkeypatch.setattr(streams, "stream_count", lambda: 3)
     monkeypatch.setattr(activity, "count", lambda: 2)
     monkeypatch.setattr(router.application_service, "runtime_info", lambda item, **kwargs: SimpleNamespace(status="STOPPED"))
+    monkeypatch.setattr(node_status, "in_use", lambda: ["端末で動いている作業 1 件"])
+    monkeypatch.setattr(node_status, "left_open", lambda: ["入力待ちで開いたままの端末 2 件"])
     response = admin_client.get("/api/v1/system/power/safety")
     assert response.status_code == 200
     body = response.json()
     assert body["connected_terminals"] == 3
+    assert body["reasons"] == ["端末で動いている作業 1 件"] and body["left_open"] == ["入力待ちで開いたままの端末 2 件"], "待っているだけの端末を「困る物」と言わない"
     assert body["connected_remote_desktops"] == 2
     assert isinstance(body["running_apps"], int) and isinstance(body["running_workflows"], int)
     assert set(body) == {
         "running_apps", "running_workflows", "connected_terminals", "connected_remote_desktops",
-        "totp_required", "totp_enabled", "immediate", "reasons",
+        "totp_required", "totp_enabled", "immediate", "reasons", "left_open",
     }
     assert "sessions" not in response.text and "connection_id" not in response.text
 

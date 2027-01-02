@@ -276,7 +276,7 @@ async def resume_loop() -> None:
                 logger.info("AI Commander: 上限から自動で再開を送りました: %s", ", ".join(sent))
         except Exception:  # noqa: BLE001 - 見回りの失敗で loop を止めない
             logger.exception("AI Commander の自動再開の見回りに失敗しました")
-        try:      # 「返事待ち」は、前に見た値との差で決まる。だれも聞いていない間も見ておく
+        try:      # 「入力待ち」は、前に見た値との差で決まる。だれも聞いていない間も見ておく
             await asyncio.to_thread(activity.look)
         except Exception:  # noqa: BLE001
             logger.debug("端末の CLI の様子を読めませんでした", exc_info=True)

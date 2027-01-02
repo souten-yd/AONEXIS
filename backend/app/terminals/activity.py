@@ -1,14 +1,15 @@
-"""端末の CLI が「動いている」か「返事待ち」か（見分けはここ 1 つ。docs/design-remote-dev.md の 3 節）。
+"""端末の CLI が「動いている」か「入力待ち」か（見分けはここ 1 つ。docs/design-remote-dev.md の 3 節）。
 
 使う所: 眠らせない理由（models_mgmt/node_status）・ホームの「作業と分岐」（home/work.py）・AONEXIS の外で開いた CLI（SSH の tmux・画面の前の端末）。
 
-見るのは、AI の CLI と、開いたままにする対話のコマンド（エディターなど）。ほかのコマンドは、終わるまで「動いている」。
-「動いている」と言うのは、次のどれかが直近 MOVED_S にあった時:
-- CPU: その下のプロセスまで合わせて SPENT_S 秒以上使った。子の数では見ない（CLI は、道具のサーバーを子として持ち続ける）。CLI 自身も数える（答えを待つ間も、画面を描き、流れを読む）。
-- 会話の記録: CLI が会話を書くファイルの更新時刻が動いた。中身は読まない（開かない）。
-- 画面（AONEXIS の端末の中だけ）: AI の CLI は、画面の文字が作業中（commander/status.classify）。ほかは、画面が動いた。
-全部外れたら「返事待ち」で、機械を休ませるのを妨げない。**どれかを読めない・見始めたばかりで分からない時は「動いている」**（仕事を途中で眠らせない方が大事）。
+動いている印が無い事は、入力待ちの証拠にしない（静かな見張り・画面なしの CLI の途中で眠る）。**次の全部を確かめられた時だけ「入力待ち」**で、1 つでも外れる・読めない・見始めたばかりなら「動いている」:
+- 形: 対話の形で起こした AI の CLI（_form）。1 回きりの形（-p・exec・run など）・名前が引数に出るだけの命令・画面につながっていない物は、終わるまで動いている。
+- 道具: CLI の下に、後から始まった子（シェル・命令）が残っていない（_Table.tools）。CLI と同時に起きた道具のサーバーは除く。同じシェルの裏の仕事も無い。
+- 画面（AONEXIS の端末の中だけ。外の CLI の画面は読めない）: 入力欄か選ぶ窓が出ていて、作業中の行も知らない形の行も無い（commander/status.asking）。
+- CPU: その下のプロセスまで合わせて、直近 MOVED_S に SPENT_S 秒以上使っていない。CLI 自身も数える（答えを待つ間も、画面を描き、流れを読む）。
+- 会話の記録: CLI が会話を書くファイルの更新時刻が、直近 MOVED_S に変わっていない。中身は読まない（開かない）。
 上限で止まり、時刻が来たら続ける CLI は LIMITED。続けるのはこの機械なので、眠らせない。
+AI の CLI ではない命令も、終わるまで動いている（ssh も。線の先で何が動いているか分からない）。開いたままにするエディターなどだけは、CPU と画面が動かなければ入力待ち。
 
 新しい常駐は作らない。眠らせてよいかは 30 秒ごとに聞かれるので、その時に見た値との差で決める。
 """
@@ -36,14 +37,21 @@ WORKING, WAITING, LIMITED = "working", "waiting", "limited"
 MOVED_S = 300.0            # 印のゆれを吸う長さ。機械を休ませるまでの待ち（power/policy.py）とは別で、設定にしない
 SPENT_S = 1.5              # その間に使った CPU。開いたままの Codex 3 つは 5 分で 0.06〜0.5 秒、画面なしで働く Claude Code は 2 秒以上（Mac で実測）
 REUSE_S = 5.0              # ホームと、眠らせない理由が続けて聞いても、見るのは 1 回
+START_S = 10.0             # CLI のこの後までに起きた子は、CLI と同時に起きた道具のサーバーとみなす
 CLI_NAMES = {"claude": "claude", "claude.exe": "claude", "codex": "codex", "codex.js": "codex",
              "gemini": "gemini", "opencode": "opencode", "opencode.exe": "opencode", "opencode2": "opencode"}
 AI_CLIS = frozenset(CLI_NAMES.values())
-OPEN_ENDED = AI_CLIS | {"vi", "vim", "nvim", "nano", "emacs", "less", "man", "top", "htop", "btop", "ssh"}
+OPEN_ENDED = {"vi", "vim", "nvim", "nano", "emacs", "less", "man", "top", "htop", "btop"}
+# CLI の起こし方。言い切れない物は ONCE
+TALK, ONCE, SERVER = "talk", "once", "server"
+RUNNERS = re.compile(r"(?:node|bun|deno|python)[\d.]*")                         # CLI の名前が 2 つ目に出る物
+SERVER_WORDS = {"app-server", "mcp-server", "exec-server", "serve", "--chrome-native-host", "--claude-in-chrome-mcp"}       # エディター・ブラウザー・ほかの CLI とつなぐ常駐
+ONCE_WORDS = {"exec", "e", "run", "review", "--print", "--output-format", "--input-format", "--sdk-url", "--args-from-env"}
+TALK_WORDS = {"resume", "fork"}                                                  # 頭に来ても対話のままの副命令。ほかの副命令（update など）は、終わるまで
 # 会話を書く場所: CLI → (置き場を変える環境変数, ふだんの置き場, 記録の形)。ここに無い CLI は、記録を読めない物として扱う
 RECORDS = {"claude": ("CLAUDE_CONFIG_DIR", ".claude", ("projects/{folder}/*.jsonl", "projects/{folder}/*/subagents/*.jsonl")),
            "codex": ("CODEX_HOME", ".codex", ("sessions/*/*/*/rollout-*.jsonl",)),
-           "opencode": ("", ".local/share/opencode", ("opencode.db", "opencode.db-wal"))}
+           "opencode": ("XDG_DATA_HOME", ".local/share", ("opencode/opencode.db", "opencode/opencode.db-wal"))}
 
 
 class Look(NamedTuple):
@@ -52,9 +60,46 @@ class Look(NamedTuple):
     outside: collections.Counter       # AONEXIS の外で開いた AI の CLI の、様子 → 件数
 
 
-def cli_in(args: Iterable[str] | None) -> str:
-    """起動の引数から、AI の CLI の名前。CLI でなければ空。node で動く CLI は 2 つ目に出る。"""
-    return next((CLI_NAMES[name] for name in (Path(arg).name for arg in list(args or ())[:2]) if name in CLI_NAMES), "")
+def _form(args: Iterable[str] | None) -> tuple[str, str]:
+    """起動の引数から、(AI の CLI の名前, 起こし方)。CLI でなければ空。"""
+    first, *rest = list(args or ()) or [""]
+    if RUNNERS.fullmatch(Path(first).name):
+        at = next((at for at, one in enumerate(rest) if not one.startswith("-")), None)
+        first, rest = ("", []) if at is None else (rest[at], rest[at + 1:])
+    cli = CLI_NAMES.get(Path(first).name, "")
+    words = {one.split("=")[0] for one in rest}
+    if not cli or words & SERVER_WORDS:
+        return cli, SERVER if cli else ""
+    printing = cli in ("claude", "gemini") and any(re.fullmatch(r"-[A-Za-z]*p[A-Za-z]*", one) for one in rest)       # -p は、Codex では設定の名前
+    command = rest and re.fullmatch(r"[a-z][a-z-]*", rest[0]) and rest[0] not in TALK_WORDS
+    # 空の引数は、CLI が自分の名前を書き換えた跡（元の引数が分からない）
+    return cli, ONCE if printing or command or "" in rest or words & ONCE_WORDS else TALK
+
+
+def _is_shell(args: list[str] | None) -> bool:
+    from app.terminals.manager import IDLE_COMMANDS
+
+    return bool(args) and Path(args[0]).name.lstrip("-") in IDLE_COMMANDS
+
+
+def _env(pid: int) -> dict[str, str] | None:
+    """プロセスの環境変数（記録の置き場を知るため）。読めなければ None。"""
+    import psutil
+
+    try:
+        return psutil.Process(pid).environ()
+    except (psutil.Error, OSError, SystemError):
+        return None
+
+
+def _has_tty(pid: int) -> bool:
+    """画面（端末）につながっているか。エディターやアプリが起こした CLI には無い。"""
+    import psutil
+
+    try:
+        return bool(psutil.Process(pid).terminal())
+    except (psutil.Error, OSError, SystemError):
+        return False
 
 
 # ---------------------------------------------------------------- CPU
@@ -62,7 +107,8 @@ class _Table:
     """いま動いているプロセスの親子。"""
 
     def __init__(self) -> None:
-        self.rows = {proc.info["pid"]: proc.info for proc in processes("pid", "ppid", "create_time", "cmdline", "cpu_times")}
+        # 終わって、親の片付けを待つだけの物（ゾンビ）は、もう何もしない。macOS では CPU も読めないので、いない物とする
+        self.rows = {proc.info["pid"]: proc.info for proc in processes("pid", "ppid", "create_time", "cmdline", "cpu_times", "status") if proc.info["status"] != "zombie"}
         self._below: dict[int, list[int]] = {}
         for pid, row in self.rows.items():
             self._below.setdefault(row["ppid"], []).append(pid)
@@ -76,16 +122,43 @@ class _Table:
 
     def cli(self, pid: int) -> tuple[str, int]:
         """pid の端末で開いている AI の CLI と、その番号。間にシェルのほかの物（make など）があれば、CLI ではなくその仕事なので空。"""
-        from app.terminals.manager import IDLE_COMMANDS
-
         level = [pid] if pid in self.rows else []
         for one in level:
             args = self.rows[one]["cmdline"]
-            if name := cli_in(args):
+            if name := _form(args)[0]:
                 return name, one
-            if args and Path(args[0]).name.lstrip("-") in IDLE_COMMANDS:
+            if _is_shell(args):
                 level += [child for child in self._below.get(one, ()) if child not in level]
         return "", 0
+
+    def _after(self, pid: int, start: float) -> bool:
+        return self.rows[pid]["create_time"] - start > START_S
+
+    def tools(self, pid: int) -> bool:
+        """CLI pid の下に、道具らしい子がいるか。道具でないと言い切れるのは、CLI 自身の包み（node と本体）・CLI と同時に起きたシェルでない物・同じ CLI のサーバーと、
+        それらが起きてすぐ始めた物だけ（CLI は道具のサーバーを、開いている間ずっと持つ）。頼みを付けて起こした CLI は、すぐ道具を始め得るので、同時でも除かない。"""
+        cli, body = _form(self.rows[pid]["cmdline"])[0], [pid]
+        for one in body:
+            args, start = self.rows[one]["cmdline"], self.rows[one]["create_time"]
+            at_once = not any(not word.startswith("-") and (" " in word or not word.isascii()) for word in args[1:])
+            for child in self._below.get(one, ()):
+                name, form = _form(said := self.rows[child]["cmdline"])
+                if name == cli and form == TALK:
+                    body.append(child)
+                elif form != SERVER and (form or not at_once or _is_shell(said) or self._after(child, start)):
+                    return True
+                elif any(self._after(below, self.rows[child]["create_time"]) for below in self.tree(child)[1:]):
+                    return True
+        return False
+
+    def beside(self, root: int, pid: int) -> bool:
+        """端末 root から CLI pid までの間に、ほかの仕事（シェルの裏の命令）がいるか。"""
+        while pid != root:
+            above = self.rows[pid]["ppid"]
+            if self._below[above] != [pid]:
+                return True
+            pid = above
+        return False
 
     def spent(self, pid: int) -> dict[tuple[int, float], float | None]:
         """pid と、その下の、使った CPU 秒。読めない物は None。終わった子の分は、Linux では親の children_* に入る。"""
@@ -97,20 +170,22 @@ class _Table:
 
 
 class _Meter:
-    """木ごとに、直近 MOVED_S に使った CPU が SPENT_S 以上か。"""
+    """木ごとに、直近 MOVED_S に動いたか。CPU を SPENT_S 以上使う・会話の記録の時刻が変わる・道具が動いているのどれか。"""
 
     def __init__(self) -> None:
-        self._last: dict[Any, dict[Any, float]] = {}
+        self._last: dict[Any, tuple[dict[Any, float], float]] = {}
         self._sums: dict[Any, collections.deque[tuple[float, float]]] = {}
 
-    def add(self, now: float, key: Any, spent: dict[Any, float | None]) -> bool | None:
-        """いまの値を 1 つ足し、動いたかを返す。読めない・見ていた長さが足りない時は None。now は戻らない時計。"""
-        if not spent or None in spent.values():
+    def add(self, now: float, key: Any, spent: dict[Any, float | None], record: float | None = 0.0, tools: bool = False) -> bool | None:
+        """いまの値を 1 つ足し、動いたかを返す。読めない・見ていた長さが足りない時は None。now は戻らない時計。記録は時計と比べない（戻ると見落とす）。"""
+        if not spent or None in spent.values() or record is None:
             self._last.pop(key, None), self._sums.pop(key, None)          # 読めるようになったら、見始めからやり直す
             return None
         last, sums = self._last.get(key), self._sums.setdefault(key, collections.deque())
-        grown = 0.0 if last is None else sum(max(0.0, cpu - last.get(one, 0.0)) for one, cpu in spent.items())
-        self._last[key] = spent          # type: ignore[assignment]
+        grown = 0.0 if last is None else sum(max(0.0, cpu - last[0].get(one, 0.0)) for one, cpu in spent.items())
+        if tools or last is not None and record != last[1]:
+            grown += SPENT_S
+        self._last[key] = spent, record          # type: ignore[assignment]
         sums.append((now, (sums[-1][1] if sums else 0.0) + grown))
         while len(sums) > 1 and now - sums[1][0] >= MOVED_S:
             sums.popleft()
@@ -125,16 +200,6 @@ class _Meter:
 
 
 # ---------------------------------------------------------------- 会話の記録（更新時刻だけ）
-def _homes(cli: str) -> list[Path]:
-    """CLI の置き場（ふだんの物と、Nexarch のアカウントごとの物）のうち、有る物。"""
-    from app.commander import accounts
-
-    variable, folder, _shapes = RECORDS[cli]
-    usual = Path((os.environ.get(variable) if variable else "") or Path.home() / folder)
-    root = accounts.accounts_root() / cli
-    return [path for path in [usual, *(root.iterdir() if root.is_dir() else ())] if path.is_dir()]
-
-
 def _times(folder: Path, parts: list[str]) -> Iterator[float]:
     """folder の下の、形 parts に合うファイルの更新時刻。無い物は飛ばし、読めない所があれば OSError（pathlib の glob は、読めない所を黙って飛ばす）。"""
     try:
@@ -150,19 +215,33 @@ def _times(folder: Path, parts: list[str]) -> Iterator[float]:
                     yield entry.stat().st_mtime
 
 
-def _recorded(cli: str, cwd: str) -> float | None:
-    """会話の記録が最後に動いた時刻。まだ 1 つも無ければ 0、置き場が分からない・読めないなら None。
-    どの会話がどのプロセスの物かは、中を読まないと分からない。Claude Code だけは、作業フォルダごとに分かれている。"""
-    if cli not in RECORDS:
-        return None
-    try:
-        homes = _homes(cli)
+class _Records:
+    """会話の記録が最後に動いた時刻。同じ置き場の答えは、1 回の look の中で使い回す。"""
+
+    def __init__(self) -> None:
+        self._known: dict[Any, float | None] = {}
+
+    def at(self, cli: str, pid: int) -> float | None:
+        """CLI pid の記録の時刻。置き場が分からない・読めない・まだ 1 つも無いなら None。置き場は、その CLI が受け取った環境変数で決まる。
+        どの会話がどのプロセスの物かは、中を読まないと分からない。Claude Code だけは、作業フォルダごとに分かれている。"""
+        if cli not in RECORDS or not (env := _env(pid)):
+            return None
+        variable, usual, _shapes = RECORDS[cli]
+        home = env.get(variable) or (env.get("HOME") and os.path.join(env["HOME"], usual))
+        key = cli, home, host.process_name_and_cwd(pid)[1] if cli == "claude" else ""
+        if home and key not in self._known:
+            self._known[key] = self._newest(*key)
+        return self._known.get(key)
+
+    @staticmethod
+    def _newest(cli: str, home: str, cwd: str) -> float | None:
         # 作業フォルダの名前で見つからなければ、名前の決まりが違うか、まだ話していない。全部のフォルダで見る
-        for folder in (re.sub(r"[^A-Za-z0-9]", "-", cwd) or "*", "*") if homes else ():
-            if newest := max((at for home in homes for shape in RECORDS[cli][2] for at in _times(home, shape.replace("{folder}", folder).split("/"))), default=0.0):
-                return newest
-        return 0.0 if homes else None
-    except OSError:
+        for folder in (re.sub(r"[^A-Za-z0-9]", "-", cwd) or "*", "*"):
+            try:
+                if newest := max((at for shape in RECORDS[cli][2] for at in _times(Path(home), shape.replace("{folder}", folder).split("/"))), default=0.0):
+                    return newest
+            except OSError:
+                return None
         return None
 
 
@@ -172,12 +251,10 @@ def _screen(session: dict[str, Any], cli: str) -> str:
     from app.terminals.manager import manager
 
     text = manager.capture_text(str(session["id"]), status.CAPTURE_LINES)
-    if not text.strip():                   # 読めない時も空が返る
-        return WORKING
     seen = status.classify(cli, text)
     if seen["state"] == status.LIMITED and resume.plan({**session, "commander_state": status.LIMITED, "commander_detail": seen["detail"]}, time.time())["action"] in ("wait", "send"):
         return LIMITED
-    return WORKING if seen["state"] == status.WORKING else WAITING
+    return WAITING if status.asking(cli, text) else WORKING          # 読めない時は、空の画面が返る（待っているとは言えない）
 
 
 # ---------------------------------------------------------------- まとめ
@@ -186,59 +263,67 @@ _meter = _Meter()
 _kept: tuple[float, Look] | None = None
 
 
-def _quiet(now: float, table: _Table, root: int, cli: str, pid: int, keys: set[Any]) -> bool:
-    """CPU と会話の記録の、どちらにも動きが無いと確かめられたか。"""
-    key = (root, table.rows[root]["create_time"]) if root in table.rows else None
-    if key is None:
-        return False
-    keys.add(key)
-    if _meter.add(now, key, table.spent(root)) is not False:
-        return False
-    at = _recorded(cli, host.process_name_and_cwd(pid)[1]) if cli else 0.0
-    return at is not None and since(at, time.time()) >= MOVED_S
+class _Seen:
+    """1 回の look で見る物。"""
+
+    def __init__(self) -> None:
+        self.now, self.table, self.records, self.keys = time.monotonic(), _Table(), _Records(), set()
+
+    def quiet(self, root: int, cli: str = "", pid: int = 0) -> bool:
+        """root の下の CPU と、（CLI なら）会話の記録・道具の、どれにも動きが無いと確かめられたか。"""
+        rows = self.table.rows
+        if root not in rows or cli and pid not in rows:
+            return False
+        key = root, rows[root]["create_time"], pid
+        self.keys.add(key)
+        signs = (self.records.at(cli, pid), self.table.tools(pid) or root != pid and self.table.beside(root, pid)) if cli else ()
+        return _meter.add(self.now, key, self.table.spent(root), *signs) is False
 
 
-def _terminal(now: float, table: _Table, session: dict[str, Any], keys: set[Any]) -> tuple[str, str]:
+def _terminal(seen: _Seen, session: dict[str, Any]) -> tuple[str, str]:
     """(様子, CLI の名前)。待っているだけのシェルは、様子が空。"""
     from app.terminals.manager import IDLE_COMMANDS
 
     program, root = str(session.get("program") or ""), int(session.get("pid") or 0)
     if program in IDLE_COMMANDS:           # シェルのスクリプトは、表示がシェルの名前のまま
         return ("" if host.shell_idle(root) else WORKING), ""
-    cli, pid = table.cli(root)
-    cli = CLI_NAMES.get(program, cli)
-    if not cli and program not in OPEN_ENDED:
-        return WORKING, ""
-    if not _quiet(now, table, root, cli, pid, keys):
-        return WORKING, cli
+    cli, pid = seen.table.cli(root)
     if cli:
-        return _screen(session, cli), cli
+        talks = _form(seen.table.rows[pid]["cmdline"])[1] == TALK
+        return (_screen(session, cli) if talks and seen.quiet(root, cli, pid) else WORKING), cli
+    if program not in OPEN_ENDED or not seen.quiet(root):
+        return WORKING, CLI_NAMES.get(program, "")
     return (WORKING if since(session.get("activity_at"), time.time()) < MOVED_S else WAITING), ""
 
 
-def _outside(now: float, table: _Table, inside: set[int], keys: set[Any]) -> collections.Counter:
-    """AONEXIS の端末でも、AONEXIS が自分で始めた物でもない AI の CLI。"""
-    clis = {pid: cli for pid, row in table.rows.items() if pid not in inside and (cli := cli_in(row["cmdline"])) and "serve" not in list(row["cmdline"])[1:3]}
+def _outside(seen: _Seen, inside: set[int]) -> collections.Counter:
+    """AONEXIS の端末でも、AONEXIS が自分で始めた物でもない AI の CLI。つなぐための常駐（SERVER）は、働いている時だけ数える。"""
+    table, found = seen.table, collections.Counter()
+    clis = {pid: said for pid, row in table.rows.items() if pid not in inside and (said := _form(row["cmdline"]))[0] and "serve" not in list(row["cmdline"])[1:3]}
     below = {child for pid in clis for child in table.tree(pid)[1:]}
-    return collections.Counter(WAITING if _quiet(now, table, pid, cli, pid, keys) else WORKING for pid, cli in clis.items() if pid not in below)
+    for pid, (cli, form) in clis.items():
+        if pid not in below:
+            quiet = form != ONCE and seen.quiet(pid, cli, pid)
+            if form != SERVER or not quiet:
+                found[WAITING if quiet and _has_tty(pid) else WORKING] += 1
+    return found
 
 
-def look() -> Look:
-    """いまの様子。端末の一覧を読めなければ例外（呼ぶ側は「分からない」として扱う）。"""
+def look(*, again: bool = False) -> Look:
+    """いまの様子。端末の一覧を読めなければ例外（呼ぶ側は「分からない」として扱う）。again は、少し前の答えを使い回さない（止める直前）。"""
     from app.terminals.manager import manager
 
     global _kept
     with _lock:
-        now = time.monotonic()
-        if _kept and now - _kept[0] < REUSE_S:
+        if not again and _kept and time.monotonic() - _kept[0] < REUSE_S:
             return _kept[1]
-        sessions, table, keys = [one for one in manager.list_sessions() if one.get("alive", True)], _Table(), set()
-        seen = {str(one["id"]): _terminal(now, table, one, keys) for one in sessions}
-        inside = {pid for root in [os.getpid(), *(int(one.get("pid") or 0) for one in sessions)] for pid in table.tree(root)}
-        found = Look({name: state for name, (state, _cli) in seen.items() if state}, {name: cli for name, (state, cli) in seen.items() if state and cli},
-                     _outside(now, table, inside, keys))
-        _meter.keep(keys)
-        _kept = now, found
+        sessions, seen = [one for one in manager.list_sessions() if one.get("alive", True)], _Seen()
+        states = {str(one["id"]): _terminal(seen, one) for one in sessions}
+        inside = {pid for root in [os.getpid(), *(int(one.get("pid") or 0) for one in sessions)] for pid in seen.table.tree(root)}
+        found = Look({name: state for name, (state, _cli) in states.items() if state}, {name: cli for name, (state, cli) in states.items() if state and cli},
+                     _outside(seen, inside))
+        _meter.keep(seen.keys)
+        _kept = seen.now, found
         return found
 
 

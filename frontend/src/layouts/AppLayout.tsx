@@ -846,7 +846,7 @@ function PowerConfirm({ action, onConfirm, onClose }: {
 }) {
   const [safety, setSafety] = useState<{
     running_apps: number; running_workflows: number; connected_terminals: number;
-    connected_remote_desktops: number; totp_required: boolean; totp_enabled: boolean; immediate: boolean; reasons?: string[];
+    connected_remote_desktops: number; totp_required: boolean; totp_enabled: boolean; immediate: boolean; reasons?: string[]; left_open?: string[];
   } | null>(null);
   const [safetyError, setSafetyError] = useState(false);
   const [delay, setDelay] = useState(0);
@@ -905,6 +905,7 @@ function PowerConfirm({ action, onConfirm, onClose }: {
       </div>}
       {!!safety?.reasons?.length && <p className="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700 dark:bg-amber-950/40 dark:text-amber-400" data-testid="power-in-use">
         いま止めると困る物: {safety.reasons.join("・")}</p>}
+      {!!safety?.left_open?.length && <p className="mt-2 px-1 text-xs text-zinc-500" data-testid="power-left-open">{label}すると閉じる物: {safety.left_open.join("・")}</p>}
       {safetyError && <p role="alert" className="mt-3 rounded-lg bg-red-50 px-3 py-2 text-xs text-red-600 dark:bg-red-950/40 dark:text-red-400">稼働状況を確認できないため、電源操作を実行できません。</p>}
       {safety?.totp_required && <label className="mt-3 block text-xs text-zinc-500">TOTP再認証
         <input value={totpCode} onChange={(event) => setTotpCode(event.target.value)} inputMode="numeric" autoComplete="one-time-code" placeholder="6桁コードまたはリカバリーコード"

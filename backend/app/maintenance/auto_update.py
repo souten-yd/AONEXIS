@@ -238,8 +238,9 @@ async def reap_stalled_chat_jobs(now: float | None = None) -> list[str]:
     return closed
 
 
-def busy_reasons(*, titles: bool = True) -> list[str]:
-    """いま本番が使われている理由。空なら使われていない。titles=False なら Job の題名を入れない。"""
+def busy_reasons(*, titles: bool = True, sessions: bool = True) -> list[str]:
+    """いま本番が使われている理由。空なら使われていない。titles=False なら Job の題名を入れない。
+    sessions=False は、機械を眠らせる前に聞く時（node_status）: 開いているだけの OpenCode は、再起動では消えても、眠っても残る。働いているかは terminals/activity が見る。"""
     reasons: list[str] = []
     try:
         from app.models_mgmt.resource_provider import provider
@@ -255,7 +256,7 @@ def busy_reasons(*, titles: bool = True) -> list[str]:
     try:
         from app.terminals.manager import manager as terminals
 
-        for session in terminals.list_sessions():
+        for session in terminals.list_sessions() if sessions else ():
             if str(session.get("program") or "") in OPENCODE_COMMANDS:
                 reasons.append("OpenCode のセッションが開いている")
                 break

@@ -57,6 +57,14 @@ def test_build_shape_matches_node_agent_words(fake_machine, monkeypatch):
     assert body["power"] == {"can_suspend": True, "can_poweroff": False, "wake": "none"} and body["jobs"]["background"] == 2
 
 
+def test_what_power_off_closes_reaches_the_other_machine(fake_machine, monkeypatch):
+    """電源を切ると閉じる物は、眠らせない理由とは別の欄で、頼む側の機械に届く（node_ops.in_use が読む。無いと、開いたままの端末ごと電源を切る）。"""
+    monkeypatch.setattr(node_status, "in_use", lambda: [])
+    monkeypatch.setattr(node_status, "left_open", lambda: ["入力待ちで開いたままの端末 1 件"])
+    body = node_status.build()
+    assert body["in_use"] == [] and body["left_open"] == ["入力待ちで開いたままの端末 1 件"]
+
+
 @pytest.fixture()
 def quiet(monkeypatch):
     """誰も使っていない機械。試験ごとに 1 つずつ使われている状態を足す。"""
