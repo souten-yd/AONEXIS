@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7942 テスト（目的の未記入 7 ファイル）
+- backend: 625 ファイル、7946 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -10340,10 +10340,14 @@
 
 ### backend/tests/test_totp.py
 
-目的: 目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。 対象: feature:auth-access, file:backend/app/auth
+目的: 目的: TOTP（二要素）の登録から無効化までの流れが動き、秘密が暗号化されること。 評価: 登録・確認・ログイン・無効化の一連が通る。TOTP の秘密は暗号化して保存される。6 桁の番号は、受ける口がどこでも 1 回だけ通り、 起動し直した後も 2 度目は通らない。時計の前後 1 つ分のずれ・時計が戻った機械・登録し直した鍵では、今までどおり通る。 対象: feature:auth-access, file:backend/app/auth, file:backend/app/auth/totp.py 根拠: 2027-01-02 の守りの見直し（番号は 1 回限り。RFC 6238 の 5.2）
 
 - `test_totp_full_lifecycle`
 - `test_totp_secret_is_encrypted`
+- `test_a_code_works_only_once_even_after_a_restart` — 1 度通った番号は、起動し直しても、別の口でも通らない。次の番号は通る。断る文は「もう使った」と分かる。
+- `test_clock_drift_is_still_allowed` — 前後 1 つ分のずれは通り、2 つ分は通らない（前と同じ幅）。
+- `test_nobody_is_locked_out_by_a_wrong_clock_or_a_new_secret` — 機械の時計が先の時刻から戻っても、二要素を登録し直しても、正しい番号は通る。
+- `test_the_same_code_at_the_same_moment_opens_one_session` — 同時に来ても、通るのは 1 つ。
 
 ### backend/tests/test_totp_policy.py
 
@@ -13284,7 +13288,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8782・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 898・試験 8786・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））

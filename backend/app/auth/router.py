@@ -84,14 +84,10 @@ def login(
         if not body.totp_code:
             # パスワードは正しいが 2FA が必要（クライアントはこのコードで入力欄を出す）
             raise HTTPException(status_code=401, detail="two_factor_required")
-        secret = totp.get_secret(user)
-        code_ok = (secret is not None and totp.verify_code(secret, body.totp_code)) or totp.consume_recovery_code(
-            user, body.totp_code
-        )
-        if not code_ok:
+        if refused := totp.refusal(user, body.totp_code):
             failed_attempts.record(f"login:{ip}:{body.username}")
             audit.record(db, "login", user=user, result="totp_failure", request=request)
-            raise HTTPException(status_code=401, detail="認証コードが正しくありません")
+            raise HTTPException(status_code=401, detail=refused)
 
     from app.models import utcnow
 
@@ -200,13 +196,12 @@ def totp_verify(
     key = _check_credential_limit(
         "totp.verify", request, user, db, window_seconds=_TOTP_WINDOW_SECONDS,
     )
-    secret = totp.get_secret(user)
-    if secret is None:
+    if totp.get_secret(user) is None:
         raise HTTPException(status_code=409, detail="先に setup を実行してください")
-    if not totp.verify_code(secret, body.code):
+    if refused := totp.refusal(user, body.code, recovery=False):
         failed_attempts.record(key)
         audit.record(db, "totp.verify", user=user, result="failure", request=request)
-        raise HTTPException(status_code=400, detail="認証コードが正しくありません")
+        raise HTTPException(status_code=400, detail=refused)
     codes = totp.generate_recovery_codes()
     totp.store_recovery_codes(user, codes)
     user.totp_enabled = True
@@ -232,12 +227,10 @@ def totp_disable(
     )
     if not user.totp_enabled:
         raise HTTPException(status_code=409, detail="二要素認証は有効ではありません")
-    secret = totp.get_secret(user)
-    ok = (secret is not None and totp.verify_code(secret, body.code)) or totp.consume_recovery_code(user, body.code)
-    if not ok:
+    if refused := totp.refusal(user, body.code):
         failed_attempts.record(key)
         audit.record(db, "totp.disable", user=user, result="failure", request=request)
-        raise HTTPException(status_code=400, detail="認証コードが正しくありません")
+        raise HTTPException(status_code=400, detail=refused)
     user.totp_enabled = False
     user.totp_secret_encrypted = None
     user.recovery_codes_encrypted = None
