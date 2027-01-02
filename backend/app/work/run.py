@@ -27,10 +27,11 @@ from app.addons import remote as lenders
 from app.addons.remote import RemoteError
 from app.commander.team_git import GitError
 from app.config import data_dir
+from app.jobs import service as jobs
 from app.jsonfile import write_json
 from app.models_mgmt import nodes
 from app.models_mgmt.nodes import LOCAL_ID
-from app.placement import choose, machines as places, pick, store
+from app.placement import asks, choose, machines as places, pick, store, wake
 from app.security import keystore, offline
 from app.work.remote import Borrowed, Full, plain
 from app.work.source import Source
@@ -49,6 +50,7 @@ AGAIN = frozenset({"interrupted", "work_box", "work_prepare", "work_protected", 
 NOT_STARTED = AGAIN - {"interrupted"}                          # コマンドを動かす前に断られた（やり直しても、同じ事は 2 度起きない）
 UNABLE = frozenset({"work_prepare", "work_protected"})          # その機械では、同じ支度の仕事を動かせない
 ASK_PERSON = "外へ通信する仕事なので、自動ではやり直しません。確かめてから、もう一度頼んでください"
+CUT = frozenset({"lender_lost", "lender_unreachable"})
 # 相手ではなく、頼んだ中身への断り。ほかの機械でも同じ答えになる
 REFUSED = frozenset({"invalid_request", "body_too_large"})
 
@@ -56,7 +58,18 @@ Prepares = Sequence[Prepare] | Mapping[str, Sequence[Prepare]]
 
 
 class WorkError(ValueError):
-    """始められない（作業場所を用意できない・使える機械が無い）。文は画面に出せる。"""
+    """始められない（作業場所を用意できない・使える機械が無い）。文は画面に出せる。ask は、起こしてよいか聞く問い（あれば。答えてから、もう一度頼む）。"""
+
+    def __init__(self, message: str, ask: dict[str, Any] | None = None) -> None:
+        super().__init__(message)
+        self.ask = ask
+
+
+def refused(found: choose.Choice, questions: list[dict[str, Any]]) -> WorkError:
+    """使える機械が無いときの断り（どの頼み方でも同じ形）。"""
+    if questions:
+        return WorkError(f"{found.why}。{asks.HOW}", questions[0])
+    return WorkError(f"{found.why}。設定の「仕事の配り方」で直せます" if found.refused else found.why)
 
 
 @dataclass
@@ -147,15 +160,22 @@ async def run(project: Path, units: Sequence[Unit], *, prepare: Prepares = (), k
         choice, rows = await pick.pick(kind, units, on=machines, spread=spread, local_only=local_only, unsendable=refusal, past=past, fresh=True)
         report = Report(run_id, kind, str(source.path), folder, [Row(unit) for unit in units], choice.spread, choice.why, left_out=source.left_out, job_id=job_id or str(getattr(job, "id", "")),
                         refused=[{"machine": one, "name": rows[one]["name"] if one in rows else one, "reason": why} for one, why in choice.refused.items()])
+        questions = pick.questions(choice, rows, _owner(report.job_id))
         if not choice.machines:
-            raise WorkError(f"{choice.why}。設定の「仕事の配り方」で直せます" if choice.refused else choice.why)
-        await _Run(report, source, choice, rows, past, prepare, local_only=local_only, fail_fast=fail_fast, on_change=on_change, job=job).go()
+            raise refused(choice, questions)
+        allowed, by = await asyncio.gather(asyncio.to_thread(lambda: pick.setting_of(kind).wake), asyncio.to_thread(pick.asker))
+        await _Run(report, source, choice, rows, past, prepare, local_only=local_only, fail_fast=fail_fast, on_change=on_change, job=job, allowed=allowed, by=by).go()
         return report
     except WorkError:
         await asyncio.to_thread(shutil.rmtree, folder, ignore_errors=True)
         raise
     finally:
         await asyncio.to_thread(source.close)
+
+
+def _owner(job_id: str) -> int | None:
+    job = jobs.get(job_id) if job_id else None
+    return job.owner_user_id if job is not None else None
 
 
 class _Place:
@@ -170,6 +190,7 @@ class _Place:
         self.most, self.full_until = 0, 0.0          # 枠が埋まっていると言われたときに動いていた数と、次に試す時刻
         self.full_since: float | None = None         # 続けて断られ始めた時刻
         self.borrowed: Borrowed | None = None
+        self.cut = False                             # 断られたのではなく、通信が切れて外した
 
     def ready(self) -> bool:
         return self.alive and (self.here or self.borrowed is not None)
@@ -200,7 +221,8 @@ class _Run:
     """1 回の頼みの配り手。"""
 
     def __init__(self, report: Report, source: Source, choice: choose.Choice, machines: dict[str, dict[str, Any]], past: store.Past, prepare: Prepares, *,
-                 local_only: bool, fail_fast: bool, on_change: OnChange | None, job: Any) -> None:
+                 local_only: bool, fail_fast: bool, on_change: OnChange | None, job: Any, allowed: bool, by: choose.By) -> None:
+        self.allowed, self.by = allowed, by          # 途中で切れた機械を、もう 1 回起こしてよいか
         self.report, self.source, self.choice, self.machines, self.prepare = report, source, choice, machines, prepare
         self.local_only, self.fail_fast, self.on_change, self.job = local_only, fail_fast, on_change, job
         rows = {row.unit.id: row for row in report.rows}
@@ -209,6 +231,7 @@ class _Run:
         self.past, self.lengths = past, {}
         self.places: dict[str, _Place] = {}
         self.standby = list(choice.standby)
+        self.again: set[str] = set()                 # 切れた後に、もう 1 回つなぎ直した機械
         self.tasks: set[asyncio.Task] = set()
         self.changed = asyncio.Event()
         self.sent: list[tuple[str, str, float]] = []
@@ -275,7 +298,7 @@ class _Run:
                 if len(self.choice.machines) + len(self.choice.standby) > 1:
                     borrowed.link.reconnect_s = LOST_S
                 asleep = not place.machine["awake"]
-                await lenders.ready(borrowed.link, say)
+                await lenders.ready(borrowed.link, say, owner=_owner(self.report.job_id))
                 if asleep:
                     await asyncio.to_thread(places.woke, node)
                     place.machine = await places.one(node)
@@ -291,7 +314,7 @@ class _Run:
                     nodes.state(place.id).last_used = time.monotonic()        # 使っている間は、自動で眠らせない
                     await self._turn()
         except RemoteError as exc:
-            self._lose(place, str(exc))
+            self._lose(place, str(exc), cut=exc.code in CUT)
         except GitError as exc:
             self._lose(place, f"作業場所を送れません: {exc}")
         except Exception as exc:  # noqa: BLE001 - 1 台の思わぬ失敗で、ほかの機械の仕事まで止めない
@@ -304,10 +327,10 @@ class _Run:
         await self._changes(5.0)
         await asyncio.sleep(0.02)
 
-    def _lose(self, place: _Place, reason: str) -> None:
+    def _lose(self, place: _Place, reason: str, *, cut: bool = False) -> None:
         """この機械はもう使わない。動かしていた仕事は、それぞれの待ちが失敗して列へ戻る。"""
         if place.alive:
-            place.alive = False
+            place.alive, place.cut = False, cut
             place.shown.update(state="lost", said=reason)
             logger.warning("仕事を配る機械を外しました machine=%s", place.id)
         self.changed.set()
@@ -335,6 +358,20 @@ class _Run:
                 one not in row.lost and not choose.lacks(self.machines[one], row.unit.needs) for row in rows)), "")):
             self.standby.remove(spare)
             self._open(spare)
+        # そこでしか動かせない仕事が残ったら、切れた機械を 1 回だけ起こして（眠った・電源が切れた）続ける。断られた機械は開け直さない
+        cut = [one for one in self.places.values() if one.cut and not one.alive and one.id not in self.again]
+        for place in cut:
+            if any(self._able(place, row) for row in stuck()):
+                self.again.add(place.id)
+                answer = wake.judge(wake.facts(nodes.get(place.id) or {"id": place.id}), *self.by, allowed=self.allowed)      # 名指しの仕事でも、切れた後に起こすのは自動
+                if answer.ok:
+                    self.machines[place.id] = {**place.machine, "awake": False}
+                    self._open(place.id)
+                    continue
+                place.shown["said"] += f"。{answer.text}"
+                if answer.ask:
+                    asks.wake(place.machine, answer.text, owner=_owner(self.report.job_id))
+                    place.shown["said"] += f"。{asks.HOW}"
         for row in list(self.queue):
             if not any(self._may(place, row) for place in self._alive()):
                 self.queue.remove(row)
@@ -414,7 +451,7 @@ class _Run:
             if exc.code in REFUSED:
                 self._ended(place, row, result)
             else:
-                self._lose(place, str(exc))
+                self._lose(place, str(exc), cut=exc.code in CUT)
                 self._again(place, row, result)
         except Exception as exc:  # noqa: BLE001 - 仕事 1 つの思わぬ失敗で、ほかの仕事まで止めない
             logger.exception("仕事を動かせません machine=%s", place.id)

@@ -48,10 +48,10 @@ AUTO, MANY, ONE = Setting(), Setting(spread="many"), Setting(spread="one")
     ({}, {"unsendable": "鍵らしいファイルがあります"}, "鍵らしいファイルがあります"),
     ({"awake": False}, {}, "応答しません（この機械から起こす設定はありません）"),
     (ASLEEP, {}, ""),
-    (ASLEEP, {"setting": Setting(wake=False)}, "寝ています（起こさない設定です）"),
-    ({**ASLEEP, "by_hand": True}, {}, "寝ています（ゲームをする機械なので、自動では起こしません）"),
-    ({**ASLEEP, "by_hand": True}, {"setting": Setting(mode="fixed", machines=["pc"])}, ""),                 # 人がこの機械を選んだときは起こす
-    ({"by_hand": True}, {}, ""),                                                                            # 起きていれば使う
+    (ASLEEP, {"setting": Setting(wake=False)}, "応答がありません（休んでいるか、電源が切れています）。起こさない設定です"),
+    ({**ASLEEP, "rest": "resting", "facts": {"games": True}}, {}, "休んでいます。ゲームをする機械なので、自動では起こしません"),
+    ({**ASLEEP, "facts": {"games": True}}, {"setting": Setting(mode="fixed", machines=["pc"])}, ""),                 # 人がこの機械を選んだときは起こす
+    ({"facts": {"games": True}}, {}, ""),                                                                            # 起きていれば使う
     ({"tools": {"python": "3.12.3"}}, {"needs": Needs(tools=["node", "python"])}, "node がありません"),
     ({}, {"needs": Needs(os="mac")}, "Mac が要ります"),
     ({}, {"needs": Needs(cores=9)}, "CPU が足りません（9 個要ります）"),
@@ -143,6 +143,18 @@ def test_jobs_only_one_machine_can_run_do_not_stop_the_rest():
     tasks = [Task("画面", Needs(os="mac")), Task("計測", Needs(os="linux")), *(Task(f"a{n}") for n in range(20))]
     assert sorted(choose.choose([LOCAL, PC], tasks, AUTO).machines) == ["local", "pc"]
     assert choose.choose([LOCAL, PC], tasks, ONE).why.startswith("1 台で全部を動かせる機械がありません")
+
+
+def test_awake_machines_keep_working_while_another_wakes():
+    """目的: 寝ている機械でしか動かない仕事が混ざっていても、起きるのを待つ間、ほかの仕事は起きている機械で進むこと。1 台でと言われたら、その 1 台だけ。
+    評価: Linux の仕事 1 つとどこでもよい 3 個を、Mac と寝ている Linux へ。対象: choose.choose。根拠: Mac だけなら 7 秒の仕事が、起きるまで 61 秒 1 つも進まなかった（2027-01-02 の通しの試し）。"""
+    mac, asleep = machine(os="mac"), machine("pc", **ASLEEP, wake_s=40)
+    mixed = [Task("計測", Needs(os="linux")), *(Task(f"a{n}") for n in range(3))]
+    found = choose.choose([mac, asleep], mixed, AUTO)
+    assert (found.machines, found.spread) == (["local", "pc"], "many") and "起きるのを待つ間も" in found.why
+    assert choose.choose([mac, asleep], mixed[:1], AUTO).machines == ["pc"]
+    assert choose.choose([mac, asleep], [mixed[0], mixed[0]], AUTO).machines == ["pc"]                # どれも寝ている機械の仕事
+    assert choose.choose([mac, asleep], mixed, ONE).machines == ["pc"]
 
 
 # ---- 設定と記録 ----

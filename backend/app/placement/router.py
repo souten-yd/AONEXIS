@@ -16,9 +16,9 @@ from app.audit import service as audit
 from app.commander.teams import TeamError
 from app.database import SessionLocal
 from app.models import User
-from app.models_mgmt import gateway, local_llm, node_wake, nodes, usage_placement
+from app.models_mgmt import gateway, local_llm, node_wake, node_words, nodes, usage_placement
 from app.models_mgmt.nodes import LOCAL_ID
-from app.placement import asks, choose, machines, pick, pins, prefs, store, teams
+from app.placement import asks, choose, machines, pick, pins, prefs, store, teams, wake
 from app.placement.choose import Task
 from app.placement.store import KINDS, Setting
 from app.security.deps import require_permission, user_permissions
@@ -57,7 +57,8 @@ def _refuse(message: str, status: int = 422) -> HTTPException:
 
 def _choices(rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
     """機械ごとに、この種類で使えるか（いまの設定に関わらず）。"""
-    refused = choose.choose(rows, [Task()], Setting(), kind=kind).refused
+    by = pick.asker()
+    refused = choose.choose(rows, [Task()], Setting(), kind=kind, by=by._replace(want="auto" if by.want == "ask" else by.want)).refused          # 聞けば使える機械は、使える
     return [{"machine": row["id"], "ok": row["id"] not in refused, "reason": refused.get(row["id"], "")} for row in rows]
 
 
@@ -65,13 +66,14 @@ def _choices(rows: list[dict[str, Any]], kind: str) -> list[dict[str, Any]]:
 
 def _stored(kind: str, rows: list[dict[str, Any]]) -> dict[str, Any]:
     setting, names = pick.setting_of(kind), {row["id"]: row["name"] for row in rows}
-    one = now = choose.choose(rows, [Task()], setting, kind=kind)
+    by = pick.asker()
+    one = now = choose.choose(rows, [Task()], setting, kind=kind, by=by)
     if kind != "team":                     # チームは 1 台で動く。コマンドは、数で変わる
-        now = choose.choose(rows, [Task()] * PLENTY, setting, kind=kind)
-    why = (one.why if now.machines == one.machines
+        now = choose.choose(rows, [Task()] * PLENTY, setting, kind=kind, by=by)
+    why = (one.why if now.machines == one.machines or not one.machines
            else f"仕事が 1 つなら{names[one.machines[0]]}、たくさんあれば{'・'.join(names[machine] for machine in now.machines)}で動かします")
     shown = setting.model_dump(exclude={"unavailable", *(("spread",) if kind == "team" else ())})          # unavailable は AI（llm）だけの欄
-    return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why},
+    return {"kind": kind, "label": KINDS[kind], "modes": ["auto", "fixed"], "setting": shown, "now": {"machines": now.machines, "why": why, "ask": now.ask},
             "choices": _choices(rows, kind)}
 
 
@@ -98,9 +100,13 @@ def _llm_setting(row: dict[str, Any]) -> dict[str, Any]:
 def _llm_reason(view: dict[str, Any] | None) -> str:
     if view is None:
         return "登録が消えています"
-    if view["status"] in ("up", "unknown", "cooldown") or view["status"] == "asleep" and view["power"]["auto_wake"]:
-        return "" if view["models"] else "モデルがありません"
-    return {"busy": "使用中です", "asleep": "寝ています。自動で起こす設定が切です（別の機械の設定で入れられます）", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
+    if view["status"] in ("asleep", "waking") and (node := nodes.get(view["id"])) is not None:
+        answer = wake.ask(node, wake.PERSON, wake.LLM)
+        if not answer.ok and answer.code != "ask":
+            return node_words.say(view["rest"] or "silent", answer.text)
+    elif view["status"] not in ("up", "unknown", "cooldown"):
+        return {"busy": "使用中です", "disabled": "登録が無効です"}.get(view["status"], "応答しません")
+    return "" if view["models"] else "モデルがありません"
 
 
 def _llm_here() -> str:
@@ -158,12 +164,12 @@ async def preview(body: PreviewBody, _user: User = Depends(require_permission("w
         shown = await asyncio.to_thread(lambda: _llm(rows) if body.kind == "llm" else next((row for row in _addons(rows) if row["kind"] == body.kind), None))
         if shown is None:
             raise _refuse("その拡張機能は登録されていません", 404)
-        return {"machines": shown["now"]["machines"][:1], "spread": "one", "why": shown["now"]["why"], "seconds": None,
+        return {"machines": shown["now"]["machines"][:1], "spread": "one", "why": shown["now"]["why"], "seconds": None, "ask": [],
                 "refused": [{"machine": row["machine"], "reason": row["reason"]} for row in shown["choices"] if not row["ok"]]}
     if body.kind not in KINDS:
         raise _refuse("その種類の仕事はありません", 404)
     choice, _rows = await pick.pick(body.kind, [Task(needs=body.needs)] * (1 if body.kind == "team" else body.count))
-    return {"machines": choice.machines, "spread": choice.spread, "why": choice.why, "seconds": round(choice.seconds) if choice.machines else None,
+    return {"machines": choice.machines, "spread": choice.spread, "why": choice.why, "seconds": round(choice.seconds) if choice.machines else None, "ask": choice.ask,
             "refused": [{"machine": machine, "reason": reason} for machine, reason in choice.refused.items()]}
 
 

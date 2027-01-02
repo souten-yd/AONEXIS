@@ -119,7 +119,7 @@ def test_sleeping_machine_says_whether_it_wakes_or_is_replaced(world):
     world.place("assistant", "infer", "m-far")
     world.down("infer")
     talk = _rows()["assistant"]
-    assert talk["now"] == {"model": "m-far", "place": "infer", "reason": "推論機 は眠っています。頼むと起こして使います", "ok": True} and talk["warn"] is None
+    assert talk["now"] == {"model": "m-far", "place": "infer", "reason": "推論機: 応答がありません（休んでいるか、電源が切れています）。使うと起こします（最大 120 秒）", "ok": True} and talk["warn"] is None
     assert talk["fallback"] == [{"model": "m-here", "place": "local", "usable": True}] and talk["chosen"] == {"model": "m-far", "place": "infer"}
     world.nodes_[0]["power"] = {**WAKE, "auto_wake": False}
     out = ai_map.collect()
@@ -427,7 +427,7 @@ def test_work_without_a_person_does_not_wake_or_stand_in(world, monkeypatch):
     for ident in ("news", "noesis", "workflow:unattended"):
         assert rows[ident]["now"]["place"] == "local" and "起こさない" in rows[ident]["now"]["reason"] and rows[ident]["warn"]["kind"] == "asleep"
     assert _sent("auto", "news") == _sent("auto", "workflow", background=True) == "local"
-    assert rows["workflow"]["now"]["place"] == "infer" and "起こして使います" in rows["workflow"]["now"]["reason"]
+    assert rows["workflow"]["now"]["place"] == "infer" and "使うと起こします" in rows["workflow"]["now"]["reason"]
     world.placement.clear()
     world.nodes_[0]["power"] = {"wake": "none"}
     _news_models(monkeypatch, digest_model="m-far")

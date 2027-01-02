@@ -123,6 +123,7 @@ class Job:
     # 守る資料を扱う Job の印（Add-on が名乗る。立ったら下ろせない）と、別の Add-on から
     # 委譲されて作られた Job の印（呼んだ側の id）。どちらも生きている間だけ（DB へは出さない）。
     local_only: bool = field(default=False, repr=False)
+    unattended: bool = field(default=False, repr=False)      # 人が待っていない所（予約で始まったワークフローなど）で作った Job。順番を待ってから動いても、起こしてよいかの判定が変わらないように覚える
     delegated_by: str | None = field(default=None, repr=False)
     last_external_update_at: float = field(default=0.0, repr=False)
     # 動いている間に最後に DB へ書いた時のイベント番号（イベントだけが増える Job を心拍で DB へ写すため）
@@ -701,6 +702,12 @@ async def resume_after_startup() -> list[str]:
     return resumed
 
 
+def _unattended() -> bool:
+    from app.models_mgmt import node_router
+
+    return node_router.is_background()
+
+
 def create(
     kind: str, title: str, runner: Callable[[Job], Awaitable[Any]],
     owner_user_id: int | None = None,
@@ -732,7 +739,7 @@ def create(
     job = Job(
         id=uuid.uuid4().hex[:12], kind=kind, title=title, owner_user_id=owner_user_id,
         idempotency_key=idempotency_key, priority=priority,
-        resumable=resume is not None,
+        resumable=resume is not None, unattended=_unattended(),
     )
     resource_request = resource(job.id) if resource is not None else None
     if resource_request is not None and resource_request.job_id != job.id:
@@ -1032,6 +1039,9 @@ async def _heartbeat(job: Job) -> None:
 
 async def _run_job(job: Job, runner: Callable[[Job], Awaitable[Any]]) -> None:
     global _running_count
+    from app.models_mgmt import node_router
+
+    node_router.attend(not job.unattended)          # 順番を待った Job は、ほかの Job の終わりから始まる。そちらの印を引き継がない
     heartbeat = asyncio.create_task(_heartbeat(job))
     try:
         result = await runner(job)

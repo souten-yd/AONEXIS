@@ -13,6 +13,7 @@ from typing import Any
 
 from app.models_mgmt import nodes
 from app.models_mgmt.nodes import LOCAL_ID
+from app.placement import prefs, wake
 
 logger = logging.getLogger("control_deck.models_mgmt.ai_map")
 
@@ -243,7 +244,7 @@ class _Look:
         who = self.machine(place)
         sure = bool(seen.node.get("provider")) or nodes.state(seen.node["id"]).healthy is not None
         if seen.how == "wake":
-            reason = f"{who} は眠っています。頼むと起こして使います"
+            reason = f"{who}: {wake.note(seen.node)}"
         elif why:
             reason = f"{why}、{who} が代わりに答えます" if seen.how == "stand" else f"{why}、次の候補です"
         elif name == AUTO and item is None:
@@ -274,7 +275,7 @@ class _Look:
                 return "", f"{who} は、選んだ条件（{when}）に合っていません", f"{who} が条件（{when}）に合わないので"
             return "other", said, f"{who} を使えないので"
         if background and state.get("state") == "asleep":
-            return "asleep", said, f"{who} は眠っていて、人の待っていない仕事では起こさないので"
+            return "asleep", said, f"{who} は応答がなく、人の待っていない仕事では起こさないので"
         return self.trouble(ident), said, self.because(ident)
 
     def _here(self, alias: str) -> Aim:
@@ -591,9 +592,10 @@ def _team(look: _Look) -> list[dict[str, Any]]:
         names = [one for one in how.machines if one in look.machines]
         fixed = how.mode == "fixed"
         top = look.machines.get(names[0]) if names else None
-        ready = top is not None and (top["state"] == "ready" or top["state"] == "asleep" and top["can_wake"] and how.wake)
+        rouse = wake.judge(wake.facts(nodes.get(top["id"]) or {"id": top["id"]}), wake.PERSON, prefs.wake(), named=fixed, allowed=how.wake) if top and top["state"] == "asleep" else None
+        ready = top is not None and (top["state"] == "ready" or rouse is not None and (rouse.ok or rouse.code == "ask"))
         said = f"{top['name']}：{top['note'] or '使えません'}" if top and not ready else "選んだ機械の登録がありません" if fixed and not top else ""
-        reason = said or ("眠っています。頼むと起こして使います" if top and top["state"] == "asleep" else "") if fixed else "頼むたびに、空いている機械を選びます"
+        reason = said or (top["note"] if top and top["state"] == "asleep" else "") if fixed else "頼むたびに、空いている機械を選びます"
         calm = top is not None and (top["id"] in look.playing or top["id"] in look.unsure)          # ゲーム中・まだ確かめていないは、困りごとに数えない
         return _row(f"nexarch:{kind}", label, edit("placement", "[data-testid='placement-kinds']"), mode="fixed" if fixed else AUTO, chosen={"model": None, "place": top["id"]} if top else None,
                     now={"model": None, "place": top["id"] if top else None, "reason": reason, "ok": look.runs(top["id"]) if top and said else not said},

@@ -196,7 +196,7 @@ async def _begin(team_id: str, node: dict) -> None:
     _say(team_id, "作業場所の今の姿をまとめています")
     team = await asyncio.to_thread(_prepare, team_id)
     async with Link(node) as link:
-        await remote.ready(link, _speaker(team_id))
+        await remote.ready(link, _speaker(team_id), owner=team.get("owner_user_id"))
         if team["remote"]["step"] != "asking":                # もう頼んだかもしれないなら、受けられるかは聞き直さない
             offered = await link.patiently("GET", "/teams/choices", say=_speaker(team_id))
             reason = str(offered.get("closed_reason" if team.get("local_only") else "reason") or "")
@@ -612,7 +612,7 @@ async def _tell(team: dict[str, Any], body: dict[str, Any]) -> dict[str, Any]:
             await nodes.probe(link.node)
             try:
                 async with asyncio.timeout(PRESS_S if nodes.state(link.node["id"]).healthy else None):
-                    await remote.ready(link, _speaker(team["id"]))
+                    await remote.ready(link, _speaker(team["id"]), owner=team.get("owner_user_id"))
                     answer = await link.patiently("POST", f"{path}/tool", json=body)
             except TimeoutError:
                 raise RemoteError("lender_unreachable", f"{link.name} が応答しません。つながってから、もう一度押してください", 503) from None

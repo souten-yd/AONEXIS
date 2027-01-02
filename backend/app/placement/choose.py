@@ -10,6 +10,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, NamedTuple
 
+from app.models_mgmt import node_words
+from app.placement import wake
 from app.placement.store import SEND, Setting
 from app.work.units import Needs
 
@@ -23,6 +25,13 @@ GROUPS = {"check": "work", "run": "work", "team": "teams"}
 OS_NAMES = {"linux": "Linux", "mac": "Mac"}
 DENIED = {"work": "コマンドを動かす許可がありません", "teams": "チームを任せる許可がありません", "addons": "この拡張機能を貸していません"}
 NOT_HERE = "この拡張機能は、この機械に入っていません"
+
+
+class By(NamedTuple):
+    """だれの頼みか（起こしてよいかは placement/wake.py の表が決める）。want は「休んでいる機械」の設定（選んでいなければ None）。"""
+    who: str = wake.PERSON
+    want: str | None = None
+    way: str = wake.WORK
 
 
 class Task(NamedTuple):
@@ -39,6 +48,7 @@ class Choice:
     refused: dict[str, str]              # 外した機械 → 理由
     standby: list[str] = field(default_factory=list)     # 使えるが、使わない機械（動かしている機械が落ちたときの代わり）
     seconds: float = 0                   # 終わるまでの見込み
+    ask: list[str] = field(default_factory=list)         # 人がよいと言えば、起こして使う機械（起こす前に聞く決まりのとき）
 
 
 def group(kind: str) -> str:
@@ -75,11 +85,7 @@ def _refusal(machine: Mapping[str, Any], kind: str, tasks: Sequence[Any], settin
     if unsendable and not machine["here"]:
         return unsendable
     if not machine["awake"] and not machine["wakeable"]:
-        return "応答しません（この機械から起こす設定はありません）"
-    if not machine["awake"] and not setting.wake:
-        return "寝ています（起こさない設定です）"
-    if not machine["awake"] and setting.mode != "fixed" and machine.get("by_hand"):
-        return "寝ています（ゲームをする機械なので、自動では起こしません）"
+        return f"応答しません（{node_words.NO_WAKE['unwakeable']}）"
     if where != "work":
         return ""
     reasons = [lacks(machine, task.needs) for task in tasks]
@@ -157,19 +163,41 @@ def in_order(tasks: Sequence[Any], past: Mapping[tuple[str, str], float]) -> lis
 
 
 def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting: Setting, *, kind: str = "run", local_only: bool = False,
-           unsendable: str = "", past: Mapping[tuple[str, str], float] | None = None) -> Choice:
+           unsendable: str = "", past: Mapping[tuple[str, str], float] | None = None, by: By = By()) -> Choice:
     """tasks を動かす機械。unsendable は、作業場所をほかの機械へ送れない理由（あれば、この機械だけ）。"""
     past = past or {}
     tasks = in_order(tasks or [Task()], past)
-    refused, usable = {}, []
+    refused, usable, asks = {}, [], {}
     for machine in machines:
         if reason := _refusal(machine, kind, tasks, setting, local_only=local_only, unsendable=unsendable):
             refused[machine["id"]] = reason
+        elif not (answer := _wakes(machine, setting, by)).ok:
+            refused[machine["id"]] = node_words.say(machine.get("rest") or "silent", answer.text)
+            if answer.ask:
+                asks[machine["id"]] = answer.code
         else:
             usable.append(machine)
     if setting.mode == "fixed":
         refused |= {one: "登録が消えています" for one in setting.machines if one not in {machine["id"] for machine in machines}}
     names = {machine["id"]: machine["name"] for machine in machines}
+    found = _among(usable, tasks, setting, kind=kind, past=past, refused=refused, names=names)
+    if not found.machines:
+        found.ask = list(asks)
+    elif held := [machine for machine in machines if asks.get(machine["id"]) == "ask"]:          # 手元で続けられる。起こせば使う機械だけを聞く
+        better = _among([*usable, *held], tasks, setting, kind=kind, past=past, refused=refused, names=names)
+        found.ask = [one for one in better.machines if one in asks]
+    return found
+
+
+def _wakes(machine: Mapping[str, Any], setting: Setting, by: By) -> wake.Answer:
+    if machine["awake"]:
+        return wake.Answer(True)
+    return wake.judge(wake.Facts(**machine.get("facts") or {}), by.who, by.want, by.way, named=setting.mode == "fixed", allowed=setting.wake)
+
+
+def _among(usable: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting: Setting, *, kind: str, past: Mapping[tuple[str, str], float],
+           refused: dict[str, str], names: Mapping[str, str]) -> Choice:
+    """使える機械の中から選ぶ。"""
     if not usable:
         return _nowhere("使える機械がありません", refused, setting, names)
 
@@ -197,6 +225,11 @@ def choose(machines: Sequence[Mapping[str, Any]], tasks: Sequence[Any], setting:
             compared = f"{names[first]} だけなら約 {alone[first]:.0f} 秒、並べて" if first else ""
             why = f"{len(used)} 台に並べます（{compared}約 {together:.0f} 秒の見込み）" if together < float("inf") else f"{len(used)} 台に並べます（動かせない仕事があります）"
             return Choice(used, "many", why, refused, [one for one in order if one not in used], together)
+    awake = {machine["id"]: machine["awake"] for machine in usable}
+    if counted and setting.mode == "auto" and setting.spread != "one" and len(tasks) > 1 and first and not awake[first] and (
+            ready := [one for one in order if awake[one] and any(one in row for row in lengths)]):
+        return Choice([*ready, first], "many", f"{names[first]} が起きるのを待つ間も、{'・'.join(names[one] for one in ready)} で進めます（約 {together:.0f} 秒の見込み）",
+                      refused, [one for one in order if one != first and one not in ready], together)
     if not first and setting.spread == "one" and together < float("inf"):
         return _nowhere("1 台で全部を動かせる機械がありません", refused, setting, names)
     first = first or order[0]

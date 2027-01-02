@@ -97,7 +97,7 @@ def _here(uses: list[str], *, standby: bool) -> dict[str, Any]:
     latest = collector.latest or {}
     memory, mine = latest.get("memory") or {}, current(uses)
     return {"id": nodes.LOCAL_ID, "name": name_here(), "here": True, "role": role_of(None, standby=standby), "kind": host.node_kind,
-            "state": "working" if slots["in_use"] or _works(mine) else "ready", "since": None, "reason": "", "can_wake": False, "hold": None, "ours": _ours(mine, slots["in_use"]),
+            "state": "working" if slots["in_use"] or _works(mine) else "ready", "since": None, "reason": "", "can_wake": False, "hold": None, "rest": "", "ours": _ours(mine, slots["in_use"]),
             "gpu": _gpu(node_status.gpu_section()), "cpu": rounded((latest.get("cpu") or {}).get("percent")),
             "memory": {"used_mb": rounded(memory["used"] / node_status.MB, MEMORY_STEP_MB), "total_mb": int(memory["total"] // node_status.MB)} if memory.get("total") else None,
             "models": _models(models, _speeds()), "slots": {"total": slots["total"], "busy": slots["in_use"]}, "uses": mine, "game": None, "seen_at": None}
@@ -106,7 +106,7 @@ def _here(uses: list[str], *, standby: bool) -> dict[str, Any]:
 def _state(node: dict[str, Any], view: dict[str, Any], uses: list[str]) -> tuple[str, str]:
     """(様子, 理由の 1 文)。"""
     from app.addons.remote import BUSY_SAID, PLAYING
-    from app.models_mgmt import node_wake
+    from app.placement import wake
 
     status, why = view["status"], str(view["busy_reason"] or "")
     if status == "disabled":
@@ -116,7 +116,7 @@ def _state(node: dict[str, Any], view: dict[str, Any], uses: list[str]) -> tuple
     if status == "waking":
         return "waking", "起こしています"
     if status == "asleep":
-        return "asleep", node_wake.sleep_note(node)
+        return "asleep", wake.note(node)
     if status == "busy":
         if why in PLAYING:
             return "gaming", f"{BUSY_SAID[why]}です"
@@ -151,12 +151,12 @@ def _there(node: dict[str, Any], *, standby: bool) -> dict[str, Any]:
     loaded = view["model_info"] if isinstance(view["model_info"], list) else [{"id": one} for one in view["loaded"] or []]
     return {"id": node["id"], "name": node["name"], "here": False, "role": role_of(node, standby=standby),
             "kind": "mac" if node["kind"] == "mac" else "linux", "state": state, "since": _since(node, state), "reason": reason, "can_wake": nodes.can_wake(view["power"]),
-            "hold": _hold(view), "ours": up and _ours(told, view["slots_busy"]) or _loading(view),
+            "hold": _hold(view), "rest": view["rest"], "ours": up and _ours(told, view["slots_busy"]) or _loading(view),
             "gpu": _gpu(view["gpu"]) if up else None, **_system(kept.system if up else None),
             "models": _models([{"loaded": nodes.has_loaded(node, str(row.get("id") or "")), **row} for row in loaded if isinstance(row, dict)]) if up else [],
             "slots": {"total": view["slots_total"], "busy": view["slots_busy"] if up else 0},
             "uses": [theirs(node, one) for one in told] if up else [], "game": kept.game if state == "gaming" else None,
-            "seen_at": rounded(kept.answered_at, SEEN_STEP_S) if kept.answered_at else None}
+            "seen_at": rounded(view["seen_at"], SEEN_STEP_S) if view["seen_at"] else None}
 
 
 def _system(said: dict[str, Any] | None) -> dict[str, Any]:

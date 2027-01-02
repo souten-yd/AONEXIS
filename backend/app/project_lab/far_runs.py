@@ -15,7 +15,7 @@ from app.models import ProjectRun
 from app.models_mgmt.nodes import LOCAL_ID
 from app.placement import pick
 from app.project_lab import service
-from app.work import uses
+from app.work import run, uses
 from app.work.run import WorkError
 
 MARK = "work:"
@@ -59,7 +59,7 @@ def stays_here(project_id: str) -> dict[str, str]:
     return {key: reason for key, profile in targets if (reason := stays(project, profile))}
 
 
-async def _goes(ask: uses.Ask) -> str:
+async def _goes(ask: uses.Ask, owner: int | None) -> str:
     """行き先の機械の名前。この機械なら空。機械を選んでいなければ、頼まれたコマンドの配り方で決めた機械（自動なら、この機械。作ったファイルが写しに残るので、頼まれずに送らない）。"""
     on, setting = await uses._named(ask.on), pick.setting_of("run")  # noqa: SLF001
     if on is None and (setting.mode == "auto" or setting.machines == [LOCAL_ID]):
@@ -69,11 +69,11 @@ async def _goes(ask: uses.Ask) -> str:
         return "" if choice.machines[0] == LOCAL_ID else rows[choice.machines[0]]["name"]
     if on is None and LOCAL_ID in setting.machines:
         return ""
-    raise WorkError(choice.why)
+    raise run.refused(choice, pick.questions(choice, rows, owner))
 
 
 async def _begin(project: Path, ask: uses.Ask, owner: int | None) -> str:
-    name = await _goes(ask)
+    name = await _goes(ask, owner)
     return f"{MARK}{uses.start(project, ask, owner=owner).id}:{name}"[:128] if name else ""
 
 

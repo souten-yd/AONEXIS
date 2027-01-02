@@ -28,7 +28,8 @@ from app import http_body
 from app.addons import registry
 from app.addons.schema import AddonHealthReport, AddonManifestV2, parse_manifest
 from app.config import data_dir
-from app.models_mgmt import node_wake, nodes
+from app.models_mgmt import node_router, node_wake, node_words, nodes
+from app.placement import asks, wake
 from app.security import keystore
 from app.web_collector import egress
 
@@ -410,18 +411,21 @@ async def lender(machine: str) -> dict:
     return node
 
 
-async def rouse(node: dict, reason: str, say: Callable[[str], None]) -> None:
-    """応答しない機械を、寝ていれば起こす。使用中・起こせないなら理由を上げる。"""
+async def rouse(node: dict, reason: str, say: Callable[[str], None], *, who: str = "", owner: int | None = None) -> None:
+    """応答しない機械を、寝ていれば起こす。使用中・起こせない・起こす前に聞く決まりなら理由を上げる。who はだれの頼みか（wake の表。空なら、いまの仕事から分かる）。"""
     probed = await nodes.probe(node)
     state = nodes.state(node["id"])
     if state.busy:
         raise busy_error(node["name"], state.busy_reason)
     # healthy は 2 回続けて失敗するまで変わらない。眠った直後の機械を「起きている」と読むと、起こさずに待ち続ける
     if not state.healthy or not probed.get("ok") and not await nodes.machine_alive(node, ALIVE_S):
-        if not nodes.can_wake(nodes.normalize_power(None, node.get("power"))):
-            raise RemoteError("lender_unreachable", f"{reason}。寝ているなら起こしてください（この機械から起こす設定はありません）", 503)
-        if node_wake.backing_off(node["id"]):
+        answer = await asyncio.to_thread(lambda: wake.ask(nodes.get(node["id"]) or node, who or node_router.work_for(), wake.BORROW))
+        if answer.ask:
+            raise RemoteError(asks.CODE, f"{node['name']}: {answer.text}。{asks.HOW}", 409, data={"ask": asks.wake(node, answer.text, owner=owner)})
+        if answer.code == "failed":
             raise RemoteError("lender_wake_failed", f"{node['name']} をさっき起こせませんでした: {node_wake.last_result(node['id']).get('error', '')}", 503)
+        if not answer.ok:
+            raise RemoteError("lender_unreachable", f"{reason}。{answer.text}", 503)
         say("起こしています")
         result = await node_wake.wake(node)
         if not result["ok"]:
@@ -429,7 +433,7 @@ async def rouse(node: dict, reason: str, say: Callable[[str], None]) -> None:
         _catalogs.pop(node["id"], None)
 
 
-async def ready(link: Link, say: Callable[[str], None]) -> None:
+async def ready(link: Link, say: Callable[[str], None], *, owner: int | None = None) -> None:
     """頼める状態にする。寝ていれば起こして待つ。使用中なら待たずに理由を返す。"""
     node = link.node
     say("つないでいます")
@@ -439,7 +443,7 @@ async def ready(link: Link, say: Callable[[str], None]) -> None:
     except RemoteError as exc:
         if not exc.transient:
             raise
-        await rouse(node, str(exc), say)
+        await rouse(node, str(exc), say, owner=owner)
     # 起きた直後は、代理だけが先に答える。後ろの AONEXIS が答えるまで待つ
     await _confirm(link, say)
     try:
@@ -638,13 +642,14 @@ async def health(addon_id: str, machine: str) -> AddonHealthReport:
 
 def _asleep(node: dict) -> AddonHealthReport:
     name = node["name"]
-    if not nodes.can_wake(nodes.normalize_power(None, node.get("power"))):
-        return _report("unavailable", f"{name} が応答しません（この機械から起こす設定はありません）", "resource_unavailable")
     if node_wake.is_waking(node["id"]):
         return _report("healthy", f"{name} を起こしています")
-    if node_wake.backing_off(node["id"]):
+    answer, rest = wake.ask(node, wake.PERSON, wake.BORROW), node_words.rest(node, nodes.state(node["id"]).answered_at)
+    if answer.ok or answer.code == "ask":
+        return _report("healthy", f"{name}: {node_words.say(rest, node_words.WAKES if answer.ok else node_words.ASKS)}")
+    if answer.code == "failed":
         return _report("degraded", f"{name} をさっき起こせませんでした: {node_wake.last_result(node['id']).get('error', '')}", "resource_unavailable")
-    return _report("healthy", f"{name} は寝ています。使うと起こします")
+    return _report("unavailable", f"{name}: {node_words.say(rest, answer.text)}", "resource_unavailable")
 
 
 # ---- 画面 ----
