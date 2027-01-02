@@ -22,7 +22,7 @@ from app.platforms import host
 
 FEATURE_ID = "remote-desktop"
 DISABLED_DETAIL = "リモートデスクトップは無効です（設定で有効にできます）"
-HELPER_UPDATE_MESSAGE = "補助の更新が要ります（sudo ./deck.sh service を 1 回）"
+HELPER_UPDATE_MESSAGE = "補助の更新が要ります（./deck.sh service を 1 回）"
 
 # xrdp 本体と、そのセッション管理。止める順は本体 → sesman、起こす順は sesman → 本体。
 SERVICE_IDS = ("remote-desktop", "remote-desktop-session")

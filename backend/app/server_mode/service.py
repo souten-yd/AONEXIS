@@ -27,7 +27,7 @@ from app.platforms.base import processes
 HELPER_PATH = display.HELPER_PATH
 SUDO_PATH = display.SUDO_PATH
 SYSTEMCTL = display.SYSTEMCTL
-SETUP_MESSAGE = ("一度だけの設定が要ります（本番の置き場でこの PC のターミナルから sudo ./deck.sh service を 1 回実行。"
+SETUP_MESSAGE = ("一度だけの設定が要ります（本番の置き場でこの PC のターミナルから ./deck.sh service を 1 回実行。"
                  "サーバーモードの 3 つの命令だけが許されます）")
 IDLE_MINUTES = 10
 MALLOC_ENV = (("MALLOC_ARENA_MAX", "2"), ("MALLOC_TRIM_THRESHOLD_", "262144"), ("MALLOC_MMAP_THRESHOLD_", "262144"))

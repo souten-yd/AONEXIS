@@ -54,7 +54,7 @@ export function RemoteDesktopSettings() {
         <p role="alert" data-remote-desktop-helper-update
           className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
           設定は保存しました。ただし、サーバー（xrdp）の{apply.enabled ? "起動" : "停止"}はまだ行えていません。
-          補助の更新が要ります（<code className="break-all font-mono">sudo ./deck.sh service</code> を 1 回）。実行後にもう一度切り替えてください。
+          補助の更新が要ります（<code className="break-all font-mono">./deck.sh service</code> を 1 回）。実行後にもう一度切り替えてください。
         </p>
       )}
       {apply?.state === "error" && (

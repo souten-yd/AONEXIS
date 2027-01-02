@@ -109,6 +109,21 @@ def test_work_that_would_be_lost_is_counted(quiet, change, word):
     assert word in reason
 
 
+@pytest.mark.parametrize("phase,lost,kept", [("scheduled", "", True), ("running", "", True), ("running", "途中で止まりました", False), ("succeeded", "", False), ("failed", "", False)])
+def test_an_update_of_aonexis_keeps_the_machine_awake(quiet, monkeypatch, tmp_path, phase, lost, kept):
+    """目的: 本体の更新（予定・実行中）の途中で眠らせない・電源を切らない。消えた更新の記録が残っていても、いつまでも眠れなくはならない。
+    評価: 更新の状態のファイルを置き、理由が出る・出ないを見る。対象: file:backend/app/models_mgmt/node_status.py, file:backend/app/maintenance/self_update.py
+    根拠: 2027-01-02 の通しの試し。更新は Job ではないので使用中の理由に無く、「実行中」のまま自動の眠りに入った。"""
+    import time
+
+    from app.maintenance import self_update
+
+    monkeypatch.setattr(self_update, "_state_path", lambda: tmp_path / "state.json")
+    monkeypatch.setattr(self_update.host, "update_job_lost", lambda: lost, raising=False)
+    (tmp_path / "state.json").write_text(json.dumps({"phase": phase, "started_at": int(time.time())}), encoding="utf-8")
+    assert node_status.in_use() == (["AONEXIS の更新が動いている"] if kept else [])
+
+
 def test_heavy_work_outside_aonexis_keeps_the_machine_awake(quiet, monkeypatch):
     """目的: SSH を切った後も動く学習・変換のように、AONEXIS の知らない重い仕事がある間は眠らせない。CPU の重い仕事は、聞かれた最初の 1 回から分かる。
     評価: 5 分の負荷と GPU の使用率を差し替え、理由が出る・出ないを見る（量の決まりは test_power_outside）。AONEXIS 自身が働いていた間の分は、終わった後に数えない。

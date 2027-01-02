@@ -194,7 +194,9 @@ class FakeSystemctl:
         verb = argv[2]
         unit = argv[-1]
         if verb == "show":
-            return SimpleNamespace(returncode=0, stdout="loaded\n" if unit in ("gdm.service", *self.enabled) else "not-found\n")
+            if unit == "display-manager.service":
+                return SimpleNamespace(returncode=0, stdout="Id=gdm.service\nLoadState=loaded\n")
+            return SimpleNamespace(returncode=0, stdout="loaded\n" if unit in self.enabled | {"gdm.service"} else "not-found\n")
         if verb == "is-enabled":
             return SimpleNamespace(returncode=0, stdout="enabled\n" if unit in self.enabled else "disabled\n")
         if verb == "is-active":

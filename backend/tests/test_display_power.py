@@ -129,6 +129,26 @@ def _helper_module():
     return module
 
 
+@pytest.mark.parametrize(("said", "manager"), [
+    ("Id=gdm.service\nLoadState=loaded\n", "gdm.service"), ("LoadState=loaded\nId=sddm.service\n", "sddm.service"),
+    ("Id=display-manager.service\nLoadState=not-found\n", None), ("Id=unknown-dm.service\nLoadState=loaded\n", None)])
+def test_the_manager_is_the_one_the_os_uses(monkeypatch, said, manager):
+    """目的: 画面を止める機能が、Ubuntu でも使える。評価: OS が決めている 1 つ（display-manager.service の本名）に決まり、無い・表に無い物なら決めない。
+    対象: 本体（manager_unit）と特権補助（_display_manager）。根拠: 実機の Ubuntu には gdm の別名 gdm3 と、使っていない lightdm も読み込まれていて、
+    1 つずつ数えると 3 つになり、「見つかりません」で一度も押せなかった（2027-01-02）。"""
+    helper = _helper_module()
+    asked = []
+    for module, name in ((service, "_run"), (helper, "_systemctl")):
+        monkeypatch.setattr(module, name, lambda *args, **kw: asked.append(args) or SimpleNamespace(returncode=0, stdout=said))
+    assert service.manager_unit() == manager
+    if manager:
+        assert helper._display_manager() == manager  # noqa: SLF001
+    else:
+        with pytest.raises(SystemExit):
+            helper._display_manager()  # noqa: SLF001
+    assert len(asked) == 2 and all("display-manager.service" in str(args) for args in asked)
+
+
 @linux_only("systemd と sudo の補助プログラム")
 def test_privileged_helper_only_starts_or_stops_one_allowlisted_manager(monkeypatch, capsys):
     helper = _helper_module()
@@ -137,7 +157,7 @@ def test_privileged_helper_only_starts_or_stops_one_allowlisted_manager(monkeypa
     def run(argv, **kw):
         calls.append(argv)
         if "show" in argv:
-            return SimpleNamespace(returncode=0, stdout="loaded\n" if argv[-1] == "gdm.service" else "not-found\n")
+            return SimpleNamespace(returncode=0, stdout="Id=gdm.service\nLoadState=loaded\n")
         return SimpleNamespace(returncode=0)
     monkeypatch.setattr(helper.subprocess, "run", run)
     helper.control_display("off")

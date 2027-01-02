@@ -427,6 +427,8 @@ def _seen(node: dict, every: float) -> None:
 
 def _note_up() -> None:
     """健康確認の結果から、頼んだとおりに止まったかを確かめ、起きている機械を見つけた時刻を持つ。この機械が起こしたのでなければ「起きていた」と記録する（人が電源を入れた回）。"""
+    from app.models_mgmt import node_wake
+
     now = time.monotonic()
     for node in nodes.list_nodes():
         st, node_id = nodes.state(node["id"]), node["id"]
@@ -438,6 +440,8 @@ def _note_up() -> None:
             continue
         _still_up(node_id)
         _seen(node, SEEN_KEEP_S)
+        if node.get("wake_fails"):                          # 起きているのを見た。前に起こせなかったことは、次に眠ったときに起こさない理由にしない
+            node_wake.forget_failures(node_id)
         if node_id not in _up_since:
             _up_since[node_id] = now
             log = node.get("power_log") or []

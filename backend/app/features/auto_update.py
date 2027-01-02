@@ -5,7 +5,9 @@
 
 - 決めた時刻（サーバーの時計）を過ぎたら、その日のうちに 1 回だけまとめて更新する
 - 使われている間（推論中・Job・OpenCode のセッション・Add-on の GPU）は待ち、空いたら始める
-  （判定は本体の自動更新と同じ maintenance.auto_update.busy_reasons）
+  （判定は本体の自動更新と同じ maintenance.auto_update.busy_reasons と、ほかの機械から任された仕事）
+- そのために眠っている機械を起こさない。眠っている間に時刻を過ぎたら、次に起きた日のうちに、起きて SETTLE_S たち、空いてから始める
+  （仕事のために起こされた直後に、使う物を入れ替えない）。時刻の AHEAD_S 前からと、済むまでの間は、眠らせない（awaited）
 - 更新するのは ControlDeck が導入した（managed）もので、壊れていないもの。音声エンジンは開発終了なので除く。
   GPU ランタイムと release bundle は新しい Release があるときだけ。npm は各自の更新（最新を取得）に任せる
 - 1 つが失敗しても残りは続ける。結果は保存して設定画面に出し、通知先へも送る
@@ -22,7 +24,7 @@ import logging
 import os
 import re
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from app.config import data_dir
@@ -31,6 +33,12 @@ logger = logging.getLogger("control_deck.feature_auto_update")
 
 DEFAULTS = {"enabled": False, "time": "04:00"}
 JOB_KIND = "feature.auto_update"
+AHEAD_S = 10 * 60
+SETTLE_S = 10 * 60
+HOLD_S = SETTLE_S + 5 * 60      # 始められるのに始まらない（更新の仕組みが壊れている など）とき、眠らせないのはここまで
+SLEPT_S = 120                   # 60 秒の待ちがこれより長くかかったら、機械が眠っていた
+_awake_since: float | None = None       # 起きた・起動した時刻（monotonic。見張りが動いていなければ None）
+_free_since: float | None = None        # ほかに使う人がいなくなった時刻（monotonic。使われている間と、まだ見ていない間は None）
 _TIME = re.compile(r"([01][0-9]|2[0-3]):[0-5][0-9]")
 
 
@@ -93,6 +101,31 @@ def due(settings: dict, state: dict, now: datetime) -> bool:
     if now.strftime("%H:%M") < settings["time"]:
         return False
     return state.get("scheduled_date") != now.strftime("%Y-%m-%d")
+
+
+def awaited(now: datetime) -> str:
+    """この機械を眠らせない理由（node_status.in_use が足す）。時刻の少し前と、過ぎてから始まるまで。無ければ空。"""
+    settings, state = get_settings(), get_state()
+    if not settings["enabled"] or _awake_since is None:
+        return ""
+    if due(settings, state, now):
+        return "" if _free_since is not None and time.monotonic() - max(_awake_since, _free_since) >= HOLD_S else "もうすぐ予約がある（オプション機能の自動更新。空いたら始めます）"
+    hour, minute = map(int, settings["time"].split(":"))
+    start = now.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if start < now:
+        start += timedelta(days=1)
+    left = (start - now).total_seconds()
+    if left > AHEAD_S or state.get("scheduled_date") == start.strftime("%Y-%m-%d"):
+        return ""
+    return f"もうすぐ予約がある（オプション機能の自動更新。{int(left // 60)} 分後）"
+
+
+def _busy() -> list[str]:
+    """更新を始めずに待つ理由。"""
+    from app.maintenance.auto_update import busy_reasons
+    from app.models_mgmt import node_status
+
+    return busy_reasons() + node_status.lent_out()
 
 
 def running() -> bool:
@@ -193,16 +226,21 @@ def start_job(owner_user_id: int | None = None, *, trigger: str = "manual"):
 
 async def tick(now: datetime) -> bool:
     """1 回分の判断。自動の更新を始めたら True。"""
+    global _free_since
     settings = get_settings()
     state = get_state()
     if not due(settings, state, now) or running():
+        _free_since = None
         return False
     from app.maintenance import self_update
-    from app.maintenance.auto_update import busy_reasons
 
-    reasons = await asyncio.to_thread(busy_reasons)
+    reasons = await asyncio.to_thread(_busy)
     if reasons:
+        _free_since = None
         logger.info("オプション機能の自動更新を待っています: %s", "、".join(reasons))
+        return False
+    _free_since = _free_since or time.monotonic()
+    if _awake_since is not None and time.monotonic() - _awake_since < SETTLE_S:
         return False
     # 本体の更新が予定・実行中なら重ねない（本体の再起動でこちらの Job が途中で切れる）
     try:
@@ -222,9 +260,15 @@ async def feature_auto_update_loop() -> None:
 
     if not updates_itself():
         return
+    global _awake_since, _free_since
+    _awake_since = time.monotonic()
     while True:
+        before = time.time()
         await asyncio.sleep(60)
+        if time.time() - before > SLEPT_S:
+            _awake_since, _free_since = time.monotonic(), None
         try:
             await tick(datetime.now())
         except Exception:  # noqa: BLE001 - 判断の失敗で service を止めない
+            _free_since = _free_since or time.monotonic()       # 確かめられないまま、いつまでも眠れなくしない（awaited）
             logger.exception("オプション機能の自動更新の判断に失敗しました")

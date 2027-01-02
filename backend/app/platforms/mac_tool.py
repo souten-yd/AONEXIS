@@ -567,6 +567,8 @@ def _podman_run(tool: list[str], store: mac_supervisor.Store, rest: list[str]) -
     env["PATH"] = ":".join([*path[: path.index("/usr/local/sbin") if "/usr/local/sbin" in path else len(path)], "/opt/homebrew/bin", CLT_BIN,
                             "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin"])
     env.setdefault("USER", os.environ.get("USER", ""))
+    if not any(key.lower().endswith("_proxy") for key in env):       # 無いと Python は代理の設定を OS へ聞きに行き、箱の中では返事が来ないことがある
+        env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
     if "-it" in flags:
         env.setdefault("TERM", os.environ.get("TERM", "xterm-256color"))
     rules = seatbelt.Rules(store.box(name), places, internet=internet, local_ports=local, closed_ports=_closed_ports(store, [*ports, *dev]),

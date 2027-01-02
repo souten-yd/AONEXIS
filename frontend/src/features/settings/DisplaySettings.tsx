@@ -78,7 +78,7 @@ export function DisplaySettings() {
       {data && !data.helper_ready && (
         <p role="alert" data-display-setup
           className="mt-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-xs leading-relaxed text-amber-800 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300">
-          一度だけの設定が要ります。この PC のターミナルで <code className="break-all font-mono">sudo ./deck.sh service</code> を 1 回実行してください
+          一度だけの設定が要ります。この PC のターミナルで <code className="break-all font-mono">./deck.sh service</code> を 1 回実行してください
           （画面の入・切 2 つの命令だけをパスワードなしで許す設定が入ります）。それまでこのスイッチは押せません。
         </p>
       )}

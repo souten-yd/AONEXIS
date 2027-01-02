@@ -34,6 +34,8 @@
         "size": 4,
         "glob": [
           "tests/test_addon_borrowing.py",
+          "tests/test_addon_screen.py",
+          "tests/test_addon_wants.py",
           "tests/test_app_health.py",
           "tests/test_apps_api.py",
           "tests/test_assistant_github.py",
@@ -146,7 +148,7 @@
       "needs": { "tools": ["node"], "cores": 1, "memory_gb": 3 }
     },
     "build": {
-      "command": "vite build",
+      "command": "node --max-old-space-size=4096 node_modules/vite/bin/vite.js build",
       "cwd": "frontend",
       "uses": ["frontend"],
       "needs": { "tools": ["node"], "cores": 2, "memory_gb": 4 }

@@ -1,6 +1,6 @@
 /**
  * 目的: 設定 → 機能と拡張 → この PC の動き →「サーバーモード」の見え方を守る。
- * 補助が未設定なら案内（sudo ./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、
+ * 補助が未設定なら案内（./deck.sh service を 1 回）が出てスイッチは押せない／準備済みでスイッチを押すと確かめの小窓が出て、
  * 注意（端末・Chrome が閉じる・tmux/SSH から）が読める／確かめて進むと PUT {enabled:true} が出て、前後の空き RAM が残る／
  * 試験の残りのプロセスがあれば「片付ける」の確かめの小窓が出る／Home の RAM の札に「サーバーモード」の印が出る／
  * 320px と 1280px・ライトとダークで横にはみ出さない。
@@ -52,7 +52,7 @@ for (const [label, width, height] of [["pc-1280", 1280, 800], ["mobile-320", 320
       await page.goto("/settings/machine");
       const card = page.locator("[data-server-mode]");
       await expect(card).toBeVisible();
-      await expect(card.locator("[data-server-mode-setup]")).toContainText("sudo ./deck.sh service");
+      await expect(card.locator("[data-server-mode-setup]")).toContainText("./deck.sh service");
       await expect(card.getByRole("switch")).toBeDisabled();
       expect(await noOverflow()).toBe(true);
       await shot("setup-needed");

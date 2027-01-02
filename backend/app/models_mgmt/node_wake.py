@@ -213,6 +213,12 @@ def backing_off(node_id: str) -> bool:
     return time.monotonic() < _failed_until[node_id]
 
 
+def forget_failures(node_id: str) -> None:
+    """起こせなかった覚え（回数と、次に試すまでの間）を消す。"""
+    _failed_until[node_id] = 0.0
+    nodes.remember(node_id, "wake_fails", 0)
+
+
 def _backoff(fails: int) -> float:
     return FAIL_BACKOFF_S[min(max(fails, 1), len(FAIL_BACKOFF_S)) - 1]
 

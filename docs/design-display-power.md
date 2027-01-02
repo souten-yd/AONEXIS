@@ -34,7 +34,7 @@ isolate／set-default を案内する。(b) の `stop gdm` を直接裏づける
 ### 実装
 - `backend/app/display_power/`（`service.py`・`router.py`）: `GET/PUT /api/v1/settings/display`（settings.manage・監査 `display.enable|disable`）。
   状態（入・切・RAM・VRAM・補助の準備・linger）を返し、切る前に補助の準備と linger を確かめ、切った後に状態を確かめ、切れなければ自動で戻す。
-- `helper/control-deck-hw-helper.py` の `display on|off`: 許可リスト（gdm・gdm3・lightdm・sddm）の unit が 1 つだけ読み込まれているときに start/stop だけ。
+- `helper/control-deck-hw-helper.py` の `display on|off`: OS が決めているディスプレイマネージャ（display-manager.service の本名）が許可リスト（gdm・gdm3・lightdm・sddm）にあるときに start/stop だけ。
   isolate・set-default・任意の unit は受け付けない。
 - `deploy/sudoers/control-deck-hw-helper.in` に 2 行（`display on`・`display off` を完全一致で）。
 - 画面: 設定 → 機能と拡張 →「画面表示（RAM の解放）」。補助が未設定なら案内を出し、スイッチは押せない。
@@ -43,7 +43,7 @@ isolate／set-default を案内する。(b) の `stop gdm` を直接裏づける
 既存の特権補助（ファン・GPU・リモートデスクトップと同じ仕組み）の更新です。この PC のターミナルで本番の checkout（または main を取り込んだ作業場）から:
 
 ```
-sudo ./deck.sh service
+./deck.sh service
 ```
 
 これで `/usr/local/libexec/control-deck-hw-helper` が更新され、`/etc/sudoers.d/control-deck-hw-helper`（visudo で検証してから設置）に次の 2 行が増えます（USER は AONEXIS の利用者）:
