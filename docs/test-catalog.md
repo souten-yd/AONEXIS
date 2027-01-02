@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7945 テスト（目的の未記入 7 ファイル）
+- backend: 626 ファイル、7950 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -9296,6 +9296,16 @@
 - `test_the_process_still_stops_the_way_it_did_before` — 記録を取るために止まらなくなっては、直した意味が無い。
 - `test_shutdown_is_bounded_so_systemd_never_has_to_sigkill` — 停止は上限付きにする。接続が空くのを待ち続けない。
 
+### backend/tests/test_silent_machine.py
+
+目的: 返事を待っている間に、相手の機械が眠った・電源が切れたとき。 目的: 寝た機械は接続を閉じないので、待つ側からは「長く考えている」と見分けが付かない。機械そのものが応答しないと確かめたら待つのをやめ、 動いている限りは、どれだけ無音でも待つこと。 評価: 127.0.0.1 の偽の機械へ本物の nodes.http_client で頼み、つなぐ口（_tcp_backend）だけを「寝た機械」（新しい接続が終わらない）に替える。秒の決まりは短くする。 対象: file:backend/app/models_mgmt/nodes.py, file:backend/app/models_mgmt/node_router.py, api:POST /api/v1/llm/v1/chat/completions 根拠: 2027-01-02 の通しの試し。答えの途中で推論 PC を眠らせると、110 秒たってもエラーも終わりも出なかった。使い回しの接続で頼んだ Add-on は、起こし始めるまで 65 秒かかった。
+
+- `test_an_answer_from_a_machine_that_fell_asleep_ends` — 評価: 1 語流した後に眠ると、待つのをやめて MachineGone。その機械は、健康確認を待たずに外れる。
+- `test_a_silent_machine_that_is_awake_is_waited_for` — 評価: 動いている機械が、外すまでの秒（0.5）の倍より長く黙っていても（長い読み込み・長く考えるモデル）、切らずに答えを受け取る。
+- `test_a_short_cut_does_not_throw_the_answer_away` — 評価: 途中で 0.25 秒だけつながらなくなっても（外すまでは 0.5 秒）、続きを受け取る。
+- `test_a_request_on_a_kept_connection_to_a_sleeping_machine_gives_up_soon` — 評価: 1 回目の接続が残っている間に眠り、同じ接続で頼むと、途中の無音より短い時間でやめる。起きている間の続けての頼みは、つなぎ直しも見に行くのも無い。
+- `test_a_cut_answer_says_why_and_an_unstarted_one_is_tried_again` — 目的: 1 文字でも流した後は、やり直さずに中断と理由を出すこと。まだ何も流していなければ、起こして送り直す道（_Retry）へ進むこと。
+
 ### backend/tests/test_simbench.py
 
 目的: シミュレーション検証用ベンチマーク（app/simbench）の試験。 目的: 注文で作ったシミュレーションの正確さを「機械が決める合否」で担保する土台（docs/PLAN-sim-knowledge.md §2）が、 (1) 本の形を壊さず、(2) 根拠のある問題だけを合否に使い、(3) 境界・参考・センサレスの形を正しく判定することを守る。 根拠: 基準値や許容を黙って緩める・参考の問題が合否に混ざる・出典の無い問題が verified を名乗る、のどれも 開発の完了の条件を無意味にする。
@@ -13287,7 +13297,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8785・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 899・試験 8790・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13781,7 +13791,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 157 |
+| `models` | 25 | 158 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |

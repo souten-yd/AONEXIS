@@ -1040,6 +1040,7 @@ def test_a_reply_cut_by_a_game_on_another_machine_is_made_again_once(client, mon
     assert calls["n"] == 2 and saved.content == "作り直した答え" and "途中まで" not in (saved.content or "")
     rewinds = [ev for ev in job.events if ev.get("message") == "rewind"]
     assert len(rewinds) == 1 and rewinds[0]["content"] == "" and rewinds[0]["thinking"] == ""
+    assert [ev["detail"] for ev in job.events if ev.get("phase") == "retry"] == ["中断・ゲーム中。同じ質問に、もう一度答えています"]      # 黙って作り直さない
     calls.update(n=0, always=True)
     job, saved = run("ho-cv-2", "ho-am-2")
     assert job.status == "failed" and calls["n"] == 2

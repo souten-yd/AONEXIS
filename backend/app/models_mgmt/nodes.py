@@ -36,7 +36,7 @@ import threading
 import time
 import uuid
 import weakref
-from collections.abc import AsyncIterator, Callable, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -968,24 +968,37 @@ def _tcp_backend(node: dict, url: str) -> httpcore.AsyncNetworkBackend:
 async def machine_alive(node: dict, timeout: float) -> bool:
     """機械そのものが動いているか。TCP だけを見る（つながった・接続を断られた（RST）なら OS は動いている。TLS・鍵・代理の様子は問わない）。
     宛先が許されていないときは確かめようが無いので、EgressRejected をそのまま上げる（電源ボタンを押さない側へ倒す）。"""
-    from app.web_collector import egress
-
     try:
         base = base_of(node)
-        parts = urlsplit(base)
-        host = (parts.hostname or "").lower()
-        stream = await _tcp_backend(node, base).connect_tcp(host, parts.port or (443 if parts.scheme == "https" else 80), timeout=timeout)
+    except ValueError:
+        return False
+    return await _tcp_answers(node, base, timeout)
+
+
+async def _tcp_answers(node: dict, url: str, timeout: float) -> bool:
+    from app.web_collector import egress
+
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    try:
+        stream = await _tcp_backend(node, url).connect_tcp(host, parts.port or (443 if parts.scheme == "https" else 80), timeout=timeout)
     except egress.NameNotFound:                             # 寝ると名前（.local など）ごと消える機械
         return False
-    except (httpcore.NetworkError, httpcore.TimeoutException, OSError, ValueError) as exc:
+    except (httpcore.NetworkError, httpcore.TimeoutException, OSError) as exc:
         return egress.refused(exc)
     await stream.aclose()
     return True
 
 
 # 機械ごとの接続の束。貸し借り・モデル・ファイル・画面のどれで頼んでも、続けて使う間は同じ接続を通る（つなぎ直しは、暗号化した
-# 通信ほど遅い）。残すのは 4 秒だけ: 相手が先に閉じる（uvicorn は 5 秒）前に手放し、寝た機械へ古い接続で頼んで待たされない。
+# 通信ほど遅い）。残すのは 4 秒だけ: 相手が先に閉じる（uvicorn は 5 秒）前に手放す。その間に寝た機械へ頼んだ分は、_Watch が気づく。
 KEEP_CONNECTION_S = 4.0
+# 返事を待つ間の見張り（_Watch）。無音が SILENT_S 続いたら機械へ TCP でつないでみて、つながらないまま次の秒がたてば、待つのをやめる
+SILENT_S = 5.0
+LOOK_MAX_S = 30.0                # 動いている機械が無音のときの、見に行く間（倍々に延ばす上限）
+LOOK_TIMEOUT_S, LOOK_AGAIN_S = 2.0, 1.0
+GONE_FIRST_S = 5.0               # 頼んだ直後から返事が無い（寝た機械へ、使い回しの接続で頼んだ）
+GONE_S = 25.0                    # 途中から。短い回線切れでは、作りかけの答えを捨てない
 MAX_CONNECTIONS = 100
 _transports: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, dict[tuple, httpx.AsyncBaseTransport]] = weakref.WeakKeyDictionary()
 
@@ -994,8 +1007,8 @@ class _Shared(httpx.AsyncBaseTransport):
     """束を借りる。閉じても束は残る（使い終わった接続は、上の時間で束が閉じる）。
     宛先の検査はつなぐときに済んでいるが、秘密の会話の中から外へ出ない決まりは頼む側で変わるので、使い回す接続でも 1 回ごとに見る。"""
 
-    def __init__(self, transport: httpx.AsyncBaseTransport, *, outside: bool) -> None:
-        self._transport, self._outside = transport, outside
+    def __init__(self, transport: httpx.AsyncBaseTransport, node: dict, *, outside: bool) -> None:
+        self._transport, self._node, self._outside = transport, node, outside
 
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         if self._outside:
@@ -1003,9 +1016,95 @@ class _Shared(httpx.AsyncBaseTransport):
 
             ensure_external_allowed(f"接続 {request.url.host}")
         await _drop_lost(self._transport._pool)  # noqa: SLF001
-        response = await self._transport.handle_async_request(request)
-        response.stream = _Closed(response.stream)
+        watch = _Watch(self._node, str(request.url))
+        try:
+            response = await watch.wait(self._transport.handle_async_request(request))
+        except BaseException:
+            watch.stop()
+            raise
+        watch.answered()
+        response.stream = _Closed(response.stream, watch)
         return response
+
+
+class MachineGone(httpx.ReadTimeout):
+    """返事を待っている間に、機械そのものが応答しなくなった（眠った・電源が切れた・回線が切れた）。頼みは届いていたかもしれない。"""
+
+
+class _Watch:
+    """1 つの頼みの、返事を待つ間の見張り。寝た機械は接続を閉じないので、待つ側からは「長く考えている」と見分けが付かない。
+    無音だけでは切らない（長く考えるモデル・長い読み込みは、何分も何も流さない）。無音の間だけ機械へ TCP でつないでみて、動いていれば
+    いくらでも待つ。返事がすぐ来る頼みには、通信も task も足さない。"""
+
+    def __init__(self, node: dict, url: str) -> None:
+        self._node, self._url, self._loop = node, url, asyncio.get_running_loop()
+        self._limit: asyncio.Timeout | None = None          # いま待っている読み取り（待っていなければ None）
+        self._since, self._pause, self._first, self._gone = self._loop.time(), SILENT_S, True, False      # _pause は、次に見に行くまでの間
+        self._looking: asyncio.Task | None = None
+        self._timer = self._loop.call_later(SILENT_S, self._tick)
+
+    async def wait(self, work: Awaitable[Any]) -> Any:
+        self._since = self._loop.time()
+        try:
+            async with asyncio.timeout(None) as self._limit:
+                return await work
+        except TimeoutError:
+            if self._gone:
+                raise MachineGone(f"{self._node.get('name') or '相手の機械'} が応答しなくなりました") from None
+            raise
+        finally:
+            self._limit = None
+
+    def answered(self) -> None:
+        self._first = False
+
+    def stop(self) -> None:
+        self._timer.cancel()
+        if self._looking is not None:
+            self._looking.cancel()
+
+    def _tick(self) -> None:
+        quiet = self._loop.time() - self._since if self._limit is not None else 0.0
+        if quiet < SILENT_S:
+            self._pause = SILENT_S
+            self._timer = self._loop.call_later(SILENT_S - quiet, self._tick)
+        else:
+            self._looking = self._loop.create_task(self._look())
+
+    async def _look(self) -> None:
+        since, lost_at = self._since, self._loop.time()
+        while self._since == since and self._limit is not None:            # 返事が来た・待つのをやめたら、数え直す
+            if await self._alive():
+                self._first = False
+                break
+            if self._loop.time() - lost_at >= (GONE_FIRST_S if self._first else GONE_S):
+                if self._since == since and self._limit is not None:
+                    self._gone = True
+                    _went_silent(self._node)
+                    self._limit.reschedule(self._loop.time())
+                return
+            await asyncio.sleep(LOOK_AGAIN_S)
+        self._timer = self._loop.call_later(self._pause, self._tick)
+        self._pause = min(LOOK_MAX_S, 2 * self._pause)
+
+    async def _alive(self) -> bool:
+        from app.web_collector import egress
+
+        try:
+            return await _tcp_answers(self._node, self._url, LOOK_TIMEOUT_S)
+        except egress.EgressRejected:                       # 確かめようが無い。待ち続ける側へ倒す
+            return True
+
+
+def _went_silent(node: dict) -> None:
+    """機械が応答しないと、続けて確かめた。健康確認が 2 回失敗するのを待たずに外す（起こす・ほかの機械へ回す道が、すぐ進めるように）。"""
+    if not node.get("id"):
+        return
+    report_failure(node, "応答しなくなりました")
+    with _lock:
+        st = state(node["id"])
+        st.healthy = False
+        st.turn()
 
 
 _closing: set[asyncio.Future] = set()
@@ -1015,13 +1114,17 @@ class _Closed(httpx.AsyncByteStream):
     """答えを閉じる途中で、頼みが取り消されても、閉じ終える。httpcore 1.0.9 の閉じる処理は、asyncio の取り消し（asyncio.timeout・画面が閉じた）を
     防げず、途中でやめると、接続が「使用中」のまま、頼みごと束に残る（だれの物でもあるので _drop_lost でも外せない）。"""
 
-    def __init__(self, stream: Any) -> None:
-        self._stream = stream
+    def __init__(self, stream: Any, watch: _Watch) -> None:
+        self._stream, self._watch = stream, watch
 
-    def __aiter__(self) -> AsyncIterator[bytes]:
-        return self._stream.__aiter__()
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        chunks = self._stream.__aiter__()
+        while (chunk := await self._watch.wait(anext(chunks, None))) is not None:
+            self._watch.answered()
+            yield chunk
 
     async def aclose(self) -> None:
+        self._watch.stop()
         closing = asyncio.ensure_future(self._stream.aclose())
         _closing.add(closing)
         closing.add_done_callback(_closing.discard)
@@ -1074,7 +1177,7 @@ def http_client(node: dict, base_url: str, *, timeout: Any = PROBE_TIMEOUT) -> h
         for old in [old for old in held if old[:3] == key[:3]]:         # 同じ機械への、前の許しやピンの束
             asyncio.get_running_loop().create_task(_retire(held.pop(old)), name="node-connections-retire")
         held[key] = egress.guarded_transport(ssl_context=context, backend=network, connections=MAX_CONNECTIONS, keep_s=KEEP_CONNECTION_S)
-    return httpx.AsyncClient(transport=_Shared(held[key], outside=not _is_loopback(host)), timeout=timeout, follow_redirects=False, trust_env=False)
+    return httpx.AsyncClient(transport=_Shared(held[key], node, outside=not _is_loopback(host)), timeout=timeout, follow_redirects=False, trust_env=False)
 
 
 def note_connect_error(node: dict, exc: Exception) -> str:
