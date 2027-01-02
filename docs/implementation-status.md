@@ -1,12 +1,22 @@
 # 実装状況
 
+## 2027-01-02 [共通] 「子エージェント」の割り当てを、本当に効かせる（fix/subagent-usage）
+
+- 前から: 設定 › AI を動かす場所 の「子エージェント」は、`subagent` と名乗る送り手が無く、選んでも OpenCode と同じ所で動いていた。
+- 見分け方: OpenCode は、子エージェントの会話の依頼にだけ `x-opencode-parent-session-id` を自分で付ける。ゲートウェイ（`usage_placement.usage_of_headers`）は、OpenCode の依頼にこれがあれば `subagent` と数える。文面では決めない。
+  `X-LLM-Usage` の名乗りが先なので、Nexarch の担い手の子は Nexarch のまま。箱の中継（`sandbox_gateway`）も、この見出しを通す。
+- 割り当てが無ければ、今までどおり OpenCode に従う。「AI を使う作業」で OpenCode を切ると、子も止まる（前と同じ）。子だけを切ることもできる。
+- ホーム・会話の子のカードの機械も、子の割り当ての行き先を出す。
+- 確かめ: 使い捨ての OpenCode 2.7.0（Mac）→ ゲートウェイ → 偽の機械 2 台。役割つき・組み込みの子と、子の会話の圧縮は子の機械へ、親・題名・分岐した会話は親の機械へ行った。
+- 残り: 2.7.0 より前の OpenCode と、Linux の実機は確かめていない（見出しが無い版では、子も OpenCode と同じ所で動く）。OpenCode に伝える窓の大きさは親の機械の分なので、子の機械の窓が小さいと、子は溢れてから圧縮する。
+
 ## 2027-01-02 [共通] ホームを複数の機械の盤に作り直し、AI の早見表を足す（feat/home-and-ai-map）
 
 - ホーム: 機械が列、作業が線。分かれた仕事・合流・質問待ちを 1 枚で見せる。作業が無い時は機械の様子と始める入口。切れているだけの機械は警告にしない。
 - 情報: `GET /home/summary` に `machines`・`work`。区画ごとに 4 秒の時間切れを置き、`stale`・`stale_at`・`errors` で古い値と読めない所を知らせる。git は索引を書き換えない。
 - 早見表: `GET /models/ai-map` と 設定 › AI の使い方。行き先は `node_router.look`（本番の選び方を見るだけで呼ぶ口）で決め、表で二重に決めない。
 - 設計: `docs/design-home-three-machines.md`・`docs/design-ai-map.md`
-- 残り: 「子エージェント」の割り当ては、名乗る送り手が無いため効かない（前から）。ControlDeckNode だけの機械の CPU・メモリ。iPhone の実機。
+- 残り: ControlDeckNode だけの機械の CPU・メモリ。iPhone の実機。
 
 ## 2027-01-02 [共通] 機械の MAC アドレスと送り先を、自動で入れて保つ（feat/auto-wake-address）
 

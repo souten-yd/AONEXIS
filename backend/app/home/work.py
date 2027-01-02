@@ -252,7 +252,7 @@ def _children(look: _Look, tools: list[dict[str, Any]], to: str, *, running: boo
         spec, child = tool.get("input") if isinstance(tool.get("input"), dict) else {}, tool.get("child") or {}
         role = str(spec.get("agent") or spec.get("subagent_type") or "子エージェント")
         model = str(tool.get("model") or "").removeprefix("controldeck/") or parent
-        machine, via = look.placed(model, "opencode", _whole(tool.get("started_at")), _whole(tool.get("ended_at")))          # 子の依頼も、ゲートウェイには OpenCode と名乗る
+        machine, via = look.placed(model, "subagent", _whole(tool.get("started_at")), _whole(tool.get("ended_at")))          # ゲートウェイも、子の依頼をこの用途で振り分ける
         todos = [todo for todo in child.get("todos") or [] if isinstance(todo, dict)]
         step = next((f"{one.get('name') or ''} {one.get('title') or ''}" for one in reversed(child.get("steps") or []) if one.get("status") == "running"), "")
         parts.append(_part(tool.get("id"), role if secret else spec.get("description") or role, status, to, machine=machine, via=via, model=model,
