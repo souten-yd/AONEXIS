@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 622 ファイル、7850 テスト（目的の未記入 7 ファイル）
+- backend: 624 ファイル、7872 テスト（目的の未記入 7 ファイル）
 - E2E: 271 spec、807 テスト
 
 ## backend（backend/tests）
@@ -3920,6 +3920,20 @@
 - `test_tool_registered_and_answer_shape`
 - `test_inkling_repos_map_to_the_inkling_family` — Inkling 2 Mini の Unsloth の置き場は Strata の inkling-2-mini 系列（strata-inkling、0.2.19〜）として出す。
 
+### backend/tests/test_home_machines.py
+
+目的: ホームの「機械」の区画（GET /api/v1/home/summary の machines・app/home/machines.py）。 目的: 3 台の役・様子・載っているモデル・いまの仕事が、覚えてある値だけから正しく出ること。相手へ聞きに行かないこと、宛先・MAC・鍵を出さないこと。 評価: 登録した機械と、健康確認が覚える値（nodes.State）を作り物で置き、区画の返す形を確かめる。通信の口は、呼んだら落ちる物に替える。 対象: feature:shell, api:GET /api/v1/home/summary, file:backend/app/home/machines.py, file:backend/app/models_mgmt/nodes.py 根拠: 2027-01-02 利用者「PC の状況がわかるようにして」（docs/design-home-three-machines.md 4）。寝ている機械を起こす・秘密が混ざる・毎回 ETag が変わると、 ホームを開いておくだけで害が出るので、そこを落とす。
+
+- `test_roles_and_states` — 役は控え・ゲーム・司令塔、クラウドの GPU とこの機械の中の実行環境は機械に数えない。寝た・ゲーム中・切・つながらないを言い分ける。
+- `test_working_models_and_uses` — 働いている機械は、載っているモデルだけと、いまの仕事を出す。相手の言う「この機械」は名前に替える。いつもある理由は仕事に数えない。
+- `test_stale_values_are_hidden_when_not_answering` — 答えていない機械の GPU・モデル・仕事は、前に見た値が残っていても出さない。
+- `test_nothing_private_in_the_answer` — 宛先・IP・MAC・鍵は、どの様子でも出さない。
+- `test_small_changes_keep_the_etag` — 使用率や温度の小さな揺れ・数秒の時間では、本文が変わらない（ETag が効く）。
+- `test_standby_copy_age` — 写しは、間隔の 2 倍を過ぎたら遅れ。控えが寝ている間は写せないので、1 日まで待つ。まだ写していなければ none、控えが無ければ null。
+- `test_health_answer_keeps_the_uses` — /node の in_use は、健康確認の答えから読む（新しく聞きに行かない）。形の違う物は捨て、長さを切る。
+- `test_standing_reasons_match_the_real_words` — 「仕事ではない」理由の見分けは、node_status が本当に言う文に当たる（文が変わったら、ここで気づく）。
+- `test_section_needs_system_view` — API から読め、区画は system.view が要る。この機械の使用中の理由の元（machine_uses）は、応答に出さない。
+
 ### backend/tests/test_home_notice.py
 
 目的: Home の通知の 1 行（/home-notices）の順位・解決で消える・閉じる。 目的: - 未解決の元（監視の警報・更新の失敗）を、重要度（エラー > 警告 > 注意 > 情報）→ 新しさの順に返す。 - 元が解決したら（警報の解除・次の更新の成功）一覧から消え、次に重要なものが先頭に来る。 - 「閉じる」は本人の画面だけ。閉じた件は出ず、元が解決した後は印も掃除される。 - 何も無ければ空（画面は行ごと出さない）。外へは出ない（承認・アプリ・更新の状態はモック）。 根拠: 2026-11-23 利用者「ホーム画面に最終的な通知の内容…重要度でインフォメーション、アテンション、ワーニング、エラー…解決されたら消して次に優先度の高い内容を表示」。
@@ -3948,6 +3962,24 @@
 - `test_stats_and_load_metrics_and_diagnose`
 - `test_diagnose_flags_slow_section_and_broken_reuse`
 - `test_apps_section_keeps_degraded_from_health_check` — 目的: 要約のアプリの区画でも、健康確認で不調（DEGRADED）のアプリを RUNNING と見せない。
+
+### backend/tests/test_home_work.py
+
+目的: ホームの「作業と分岐」の区画（GET /api/v1/home/summary の work・app/home/work.py）。 目的: 動いている作業が 1 件ずつ、分かれた仕事（子エージェント・チームの仕事・配ったコマンド）と機械・モデル・git の枝つきで出ること。本人の物だけが見え、秘密の会話の中身が出ないこと。 評価: Job・会話・チーム・配ったコマンドの記録を作り物で置き、返す形を確かめる。git は試験のフォルダに作った本物のリポジトリで読む。 対象: feature:shell, api:GET /api/v1/home/summary, file:backend/app/home/work.py, file:backend/app/home/branches.py 根拠: 2027-01-02 利用者「実行中の作業や分岐状況や PC の状況がわかるようにして」（docs/design-home-three-machines.md 4）。ほかの人の作業・秘密の会話の題・作業場所の道が ホームへ漏れる、git が固まってホームが止まる、分からない値を作って出す、を落とす。
+
+- `test_code_chat_with_children_and_branch` — OpenCode の会話は、返事を作っている機械・git の枝・予定の進みを持ち、子エージェントが枝になる。
+- `test_waiting_chat_and_auto_model` — 許可・質問で止まっている会話は「待っている」。まだ返事が無く「自動」で頼んだ会話のモデルは null（作り話をしない）。
+- `test_secret_chat_shows_no_words` — 秘密の会話は、題・予定・子の仕事の文を出さない。会話の記録が読めないときも、発言の頭が入った Job の題は出さない。
+- `test_users_do_not_see_each_other` — ほかの人の物は、管理者にも見せない。だれの物でもない物は、管理者にだけ見せる。
+- `test_recent_and_order` — 動いている → 待っている → 直前に終わった物（30 分以内・3 件まで）。取り消した物・いつ始まるか分からない自動の物は出さない。
+- `test_addon_tool_is_one_item` — Add-on の道具は、Add-on の側が作る Job と 2 つに見せない。借りている Add-on は、動く機械を出す。
+- `test_work_run_splits_by_machine` — 配ったコマンドは、仕事ごとに動いている機械が付く。まだ決まっていない仕事の機械は空。
+- `test_team_parts_and_remote_team` — チームは仕事ごとに枝・モデルを持つ。手元の枝は変わった数まで読み、ほかの機械で動くチームは、その機械と枝の名前だけ（数は null）。
+- `test_lent_team_and_secret_team` — ほかの機械から任されたチームは管理者にだけ lent で出す。秘密の会話から作ったチームは、名前も仕事の題も出さない。
+- `test_terminals_skip_idle_consoles` — 端末は管理者にだけ見せる。開いたままの AI の CLI は、画面が動いている間だけ数える。道は出さない。
+- `test_git_is_reused_and_bounded` — git は 60 秒使い回し、1 回の時間切れは 2 秒。時間を使い切ったら、残りは読まない。
+- `test_one_broken_source_keeps_the_rest` — 1 つの元が壊れていても、ほかの作業は出る。形の壊れた会話の記録は、題を伏せて残す。
+- `test_outside_model_is_told` — 機械の外で動くモデルは、機械を偽らず、どこの物か（via）を添える。
 
 ### backend/tests/test_hub_expand.py
 
@@ -13134,7 +13166,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 893・試験 8657・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 895・試験 8679・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 464 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13606,7 +13638,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 37 |
+| `addons` | 39 | 38 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
@@ -13616,8 +13648,8 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
-| `distributed-work` | 4 | 6 |
-| `features-registry` | 16 | 34 |
+| `distributed-work` | 4 | 7 |
+| `features-registry` | 16 | 35 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 10 |
@@ -13625,9 +13657,9 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 24 | 154 |
+| `models` | 24 | 156 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 57 |
+| `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
 | `opencode` | 4 | 40 |
 | `patents` | 1 | 10 |
@@ -13635,14 +13667,14 @@
 | `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 133 |
+| `self-update` | 7 | 134 |
 | `settings` | 2 | 27 |
-| `shell` | 3 | 1 |
+| `shell` | 5 | 1 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
-| `standby` | 7 | 5 |
+| `standby` | 7 | 6 |
 | `system` | 6 | 15 |
-| `terminal` | 11 | 9 |
+| `terminal` | 11 | 10 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 97 |
 

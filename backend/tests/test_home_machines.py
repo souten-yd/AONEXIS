@@ -1,0 +1,151 @@
+"""ホームの「機械」の区画（GET /api/v1/home/summary の machines・app/home/machines.py）。
+
+目的: 3 台の役・様子・載っているモデル・いまの仕事が、覚えてある値だけから正しく出ること。相手へ聞きに行かないこと、宛先・MAC・鍵を出さないこと。
+評価: 登録した機械と、健康確認が覚える値（nodes.State）を作り物で置き、区画の返す形を確かめる。通信の口は、呼んだら落ちる物に替える。
+対象: feature:shell, api:GET /api/v1/home/summary, file:backend/app/home/machines.py, file:backend/app/models_mgmt/nodes.py
+根拠: 2027-01-02 利用者「PC の状況がわかるようにして」（docs/design-home-three-machines.md 4）。寝ている機械を起こす・秘密が混ざる・毎回 ETag が変わると、
+ホームを開いておくだけで害が出るので、そこを落とす。
+"""
+from __future__ import annotations
+
+import json
+import time
+
+import pytest
+
+from app.home import machines, summary
+from app.models_mgmt import node_status, node_wake, nodes
+from app.standby import role
+
+MAC, KEY = "02:00:00:aa:bb:cc", "secret-key-value"
+WAKE = {"wake": "wol", "mac_address": MAC, "broadcast": "192.0.2.255", "auto_wake": True}
+
+
+def _node(ident: str, name: str, **extra):
+    return {"id": ident, "name": name, "base_url": f"http://192.0.2.{len(ident)}:8000/v1", "kind": "linux", "trust": "home_lan", "key": KEY, "models": ["m-chat"], "enabled": True,
+            "power": {"wake": "none"}, **extra}
+
+
+@pytest.fixture()
+def world(monkeypatch):
+    """推論の機械（控え）・ゲームの機械・クラウドの GPU・この機械の中の実行環境の 4 つを登録した形。"""
+    rows = [_node("infer", "推論機", power=WAKE), _node("game", "ゲーム機", games=True), _node("cloud-gpu", "借りた GPU", provider="runpod"),
+            {**_node("inside", "中の実行環境"), "base_url": "http://127.0.0.1:9000/v1"}]
+    monkeypatch.setattr(nodes, "list_nodes", lambda: rows)
+    monkeypatch.setattr(nodes, "get", lambda ident: next((row for row in rows if row["id"] == ident), None))
+    monkeypatch.setattr(nodes, "_states", {})
+    monkeypatch.setattr(role, "load", lambda: {**role.DEFAULT, "peer": {"node": "infer", "name": "推論機", "state": "approved"}, "last_copy": {"at": time.time() - 600}})
+    for name in ("http_client", "probe", "machine_alive"):
+        monkeypatch.setattr(nodes, name, lambda *a, **k: pytest.fail("機械へ通信した"))
+    for name in ("send", "wake", "start"):
+        monkeypatch.setattr(node_wake, name, lambda *a, **k: pytest.fail("機械を起こした"))
+    return rows
+
+
+def _up(ident: str, **values):
+    state = nodes.state(ident)
+    state.healthy, state.answered_at = True, time.time()
+    for name, value in values.items():
+        setattr(state, name, value)
+    return state
+
+
+def _rows(uses=()):
+    return {row["id"]: row for row in machines.collect(list(uses))["items"]}
+
+
+def test_roles_and_states(world):
+    """役は控え・ゲーム・司令塔、クラウドの GPU とこの機械の中の実行環境は機械に数えない。寝た・ゲーム中・切・つながらないを言い分ける。"""
+    _up("infer")
+    nodes.state("game").busy, nodes.state("game").busy_reason = True, "gaming"
+    rows = _rows()
+    assert {ident: row["role"] for ident, row in rows.items()} == {"local": "command", "infer": "standby", "game": "gaming"}
+    assert (rows["infer"]["state"], rows["game"]["state"]) == ("ready", "gaming") and rows["game"]["reason"] == "ゲーム中です"
+    nodes.state("infer").healthy, nodes.state("game").busy, nodes.state("game").healthy = False, False, False
+    rows = _rows()
+    assert (rows["infer"]["state"], rows["infer"]["can_wake"]) == ("asleep", True) and "眠っています" in rows["infer"]["reason"]
+    assert (rows["game"]["state"], rows["game"]["can_wake"]) == ("unreachable", False)
+    world[1]["enabled"] = False
+    assert _rows()["game"]["state"] == "off"
+
+
+def test_working_models_and_uses(world):
+    """働いている機械は、載っているモデルだけと、いまの仕事を出す。相手の言う「この機械」は名前に替える。いつもある理由は仕事に数えない。"""
+    _up("infer", model_info=[{"id": "m-chat", "kind": "chat", "runtime": "llama.cpp", "loaded": True}, {"id": "m-off", "kind": "chat", "loaded": False}],
+        gpu={"name": "GPU X", "busy_percent": 43, "vram_used_mb": 10_001, "vram_total_mb": 24_000, "temperature_c": 61.4},
+        in_use=["常駐の Add-on: 何か", "実行中の Job 2 件", "この機械の画面で使っている人がいる（画面をロックすれば数えません）"])
+    row = _rows()["infer"]
+    assert row["state"] == "working" and row["models"] == [{"id": "m-chat", "kind": "chat", "runtime": "llama.cpp"}]
+    assert row["uses"] == ["実行中の Job 2 件", "推論機の画面で使っている人がいる"]
+    assert row["gpu"] == {"name": "GPU X", "busy": 45, "vram_used_mb": 9984, "vram_total_mb": 24_000, "temp": 60}
+    nodes.state("infer").in_use = ["常駐の Add-on: 何か", "OS が眠りを止められている: x", "使用中かを確かめられない物がある", "SSH で使っている人がいる"]
+    row = _rows()["infer"]
+    assert row["state"] == "ready" and row["uses"] == ["SSH で使っている人がいる"]
+
+
+def test_stale_values_are_hidden_when_not_answering(world):
+    """答えていない機械の GPU・モデル・仕事は、前に見た値が残っていても出さない。"""
+    state = _up("infer", model_info=[{"id": "m-chat", "loaded": True}], gpu={"busy_percent": 90}, in_use=["実行中の Job 1 件"], slots_busy_remote=1)
+    state.healthy = False
+    row = _rows()["infer"]
+    assert row["gpu"] is None and row["models"] == [] and row["uses"] == [] and row["slots"]["busy"] == 0 and row["seen_at"] % 60 == 0
+
+
+def test_nothing_private_in_the_answer(world):
+    """宛先・IP・MAC・鍵は、どの様子でも出さない。"""
+    _up("infer")
+    nodes.state("game").last_error = "http://192.0.2.4:8000 へつながりません"
+    for healthy in (True, False):
+        nodes.state("infer").healthy = nodes.state("game").healthy = healthy
+        text = json.dumps(machines.collect([]), ensure_ascii=False)
+        assert "192.0.2" not in text and MAC not in text and KEY not in text and "http" not in text
+
+
+def test_small_changes_keep_the_etag(world, monkeypatch):
+    """使用率や温度の小さな揺れ・数秒の時間では、本文が変わらない（ETag が効く）。"""
+    monkeypatch.setattr(node_status, "gpu_section", lambda: {"name": "G", "busy_percent": 41, "vram_used_mb": 5000, "vram_total_mb": 9000, "temperature_c": 50.2})
+    _up("infer", answered_at=1_800_000_005.0)
+    first = summary.etag_of(machines.collect([]))
+    monkeypatch.setattr(node_status, "gpu_section", lambda: {"name": "G", "busy_percent": 42, "vram_used_mb": 5010, "vram_total_mb": 9000, "temperature_c": 51.9})
+    nodes.state("infer").answered_at += 20
+    assert summary.etag_of(machines.collect([])) == first
+
+
+def test_standby_copy_age(world, monkeypatch):
+    """写しは、間隔の 2 倍を過ぎたら遅れ。控えが寝ている間は写せないので、1 日まで待つ。まだ写していなければ none、控えが無ければ null。"""
+    def at(seconds, **extra):
+        peer = {"node": "infer", "name": "推論機", "state": "approved"}
+        monkeypatch.setattr(role, "load", lambda: {**role.DEFAULT, "peer": peer, "last_copy": {"at": time.time() - seconds} if seconds else None, **extra})
+        return machines.collect([])["standby"]
+
+    _up("infer")
+    assert at(600)["state"] == "ok" and at(600)["active"] == "local" and at(600)["standby"] == "infer"
+    assert at(3 * 3600)["state"] == "late" and at(0)["state"] == "none"
+    nodes.state("infer").healthy = False
+    assert at(3 * 3600)["state"] == "ok" and at(25 * 3600)["state"] == "late"
+    assert at(600, peer=None) is None
+    here = at(0, role="standby", peer={"permit_id": "p", "name": "推論機"}, shared_until=time.time())
+    assert (here["active"], here["standby"], here["state"]) == ("infer", "local", "ok")
+    assert _rows()["local"]["role"] == "standby"
+
+
+def test_health_answer_keeps_the_uses():
+    """/node の in_use は、健康確認の答えから読む（新しく聞きに行かない）。形の違う物は捨て、長さを切る。"""
+    assert nodes.parse_status({"busy": False, "in_use": ["実行中の Job 1 件", "x" * 500]})["in_use"] == ["実行中の Job 1 件", "x" * 200]
+    assert "in_use" not in nodes.parse_status({"busy": False, "in_use": "文字"})
+
+
+def test_standing_reasons_match_the_real_words(monkeypatch):
+    """「仕事ではない」理由の見分けは、node_status が本当に言う文に当たる（文が変わったら、ここで気づく）。"""
+    monkeypatch.setattr(node_status, "resident_addon_names", lambda: ["何か"])
+    monkeypatch.setattr(node_status.host, "sleep_blockers", lambda: ["x"])
+    monkeypatch.setattr(role, "load", lambda: {**role.DEFAULT, "peer": {"node": "n", "state": "approved"}})
+    said = [*node_status._resident_addons(), *node_status._sleep_blockers(), *node_status._standby()]
+    assert len(said) == 3 and machines.current(said) == []
+
+
+def test_section_needs_system_view(admin_client, world):
+    """API から読め、区画は system.view が要る。この機械の使用中の理由の元（machine_uses）は、応答に出さない。"""
+    body = admin_client.get("/api/v1/home/summary").json()["sections"]
+    assert {row["id"] for row in body["machines"]["items"]} == {"local", "infer", "game"} and "machine_uses" not in body
+    assert summary.SECTIONS["machines"].perm == "system.view" and summary.SECTIONS["work"].perm == "workflows.run" and summary.SECTIONS["work"].per_user
