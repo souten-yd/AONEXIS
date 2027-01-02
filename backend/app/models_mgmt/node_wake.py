@@ -194,6 +194,12 @@ def is_waking(node_id: str) -> bool:
     return bool(task and not task.done())
 
 
+def waking_since(node_id: str) -> float | None:
+    """起こし始めた時刻（起こしている間だけ）。"""
+    began = _started.get(node_id)
+    return time.time() - (time.monotonic() - began) if began is not None and is_waking(node_id) else None
+
+
 def last_result(node_id: str) -> dict:
     return dict(_last.get(node_id) or {})
 

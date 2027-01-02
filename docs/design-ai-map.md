@@ -41,19 +41,17 @@
 ```ts
 {
   places: { id: string; name: string; type: "machine" | "cloud" | "cli" | "gpu_cloud"; state: "ready" | "asleep" | "unreachable" | "no_key" | "login" | "off"; note: string;
-            can_wake: boolean;                              // 寝ていても、頼めば起こせる
-            role?: "command" | "standby" | "gaming" | "node" | null   // 機械だけ。ホームの machines.items[].role と同じ（絵と色を揃える。無ければ並びの順）
-          }[];
+            can_wake: boolean }[];            // 手元の機械も入る（id は "local"、名前はホームと同じ）。can_wake = 起こせる設定がある
   groups: { id: string; label: string; rows: Row[] }[];
   warnings: number;
 }
 Row = {
   id: string; label: string; expert: boolean;
   enabled: boolean | null;                                  // 入切の無い物は null
-  mode: "auto" | "fixed" | "inherit" | null; inherit_from: string | null;      // 従う先の行の id。rows がある親は mode が null
+  mode: "auto" | "fixed" | "inherit" | null; inherit_from: string | null;      // 従う先の行の id。mode は、rows のある親の行だけ null
   chosen: { model: string | null; place: string | null } | null;        // 指定した物
   now: { model: string | null; place: string | null; reason: string } | null;     // いま頼むと動く物（分からなければ null と理由）
-  fallback: { model: string | null; place: string; usable: boolean }[];   // usable: いま使えるか
+  fallback: { model: string | null; place: string; usable: boolean | null }[];      // usable = いま使えるか（分からなければ null）
   details: { label: string; value: string }[];              // 考えるレベル・文脈・並列・アカウントの呼び名
   outside: "never" | "allowed" | "always"; limit: string | null;
   edit: { to: string; anchor: string | null; where: string };
@@ -63,4 +61,7 @@ Row = {
 ```
 
 - 「いま頼むと動く物」は、本番の選び方の関数（ゲートウェイの振り分け・OpenCode・Nexarch の役の解決）をそのまま呼ぶ。同じ判断をここへ書き写さない。問い合わせのためにモデルを起動したり、寝ている機械を起こしたりしない。
+- 寝ている機械を指定した行の `now.reason` は、起こして使うのか、ほかへ回すのかを言う。起こして使う決まりのときは困りごとに数えない（`warn` は null）。
+- `warnings` は `warn` のある行の数（子の行も 1 件）。従っている行の困りごとは、従う先の行にだけ出す。利用者が 1 つだけ切った自動の作業と、入れていない拡張機能は数えない。
+- 権限は `settings.manage`。
 - 鍵・アカウントのメール・宛先の IP は入れない。アカウントは画面で付けた呼び名だけ。

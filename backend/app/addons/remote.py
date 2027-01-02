@@ -360,13 +360,13 @@ class Reconnect:
 
 
 PLAYING = ("gaming", "streaming")
+BUSY_SAID = {"gaming": "ゲーム中", "streaming": "配信中", "manual": "使わない設定", "power": "電源の操作中", "loading": "モデルを読み込み中", "slow": "応答が遅い"}
 
 
 def busy_error(name: str, reason: str) -> RemoteError:
     if reason == "server_down":            # 代理だけが答えた。後ろの AONEXIS は、再起動の途中なら戻ってくる
         return RemoteError("lender_unreachable", f"{name} の AONEXIS が動いていません", 503, transient=True)
-    said = {"gaming": "ゲーム中", "streaming": "配信中", "manual": "使わない設定", "power": "電源の操作中", "loading": "モデルを読み込み中",
-            "slow": "応答が遅い", "busy": "", "node_busy": ""}.get(reason, reason)
+    said = {**BUSY_SAID, "busy": "", "node_busy": ""}.get(reason, reason)
     return RemoteError("lender_busy", f"{name} は使用中です{f'（{said}）' if said else ''}。空いてからもう一度頼んでください", 409, data={"reason": reason})
 
 
