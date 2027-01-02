@@ -40,21 +40,24 @@
 
 ```ts
 {
-  places: { id: string; name: string; type: "machine" | "cloud" | "cli" | "gpu_cloud"; state: "ready" | "asleep" | "unreachable" | "no_key" | "login" | "off"; note: string }[];
+  places: { id: string; name: string; type: "machine" | "cloud" | "cli" | "gpu_cloud"; state: "ready" | "asleep" | "unreachable" | "no_key" | "login" | "off"; note: string;
+            can_wake: boolean;                              // 寝ていても、頼めば起こせる
+            role?: "command" | "standby" | "gaming" | "node" | null   // 機械だけ。ホームの machines.items[].role と同じ（絵と色を揃える。無ければ並びの順）
+          }[];
   groups: { id: string; label: string; rows: Row[] }[];
   warnings: number;
 }
 Row = {
   id: string; label: string; expert: boolean;
   enabled: boolean | null;                                  // 入切の無い物は null
-  mode: "auto" | "fixed" | "inherit"; inherit_from: string | null;      // 従う先の行の id
+  mode: "auto" | "fixed" | "inherit" | null; inherit_from: string | null;      // 従う先の行の id。rows がある親は mode が null
   chosen: { model: string | null; place: string | null } | null;        // 指定した物
   now: { model: string | null; place: string | null; reason: string } | null;     // いま頼むと動く物（分からなければ null と理由）
-  fallback: { model: string | null; place: string }[];
+  fallback: { model: string | null; place: string; usable: boolean }[];   // usable: いま使えるか
   details: { label: string; value: string }[];              // 考えるレベル・文脈・並列・アカウントの呼び名
   outside: "never" | "allowed" | "always"; limit: string | null;
   edit: { to: string; anchor: string | null; where: string };
-  warn: string | null;
+  warn: { kind: "off" | "no_key" | "asleep" | "unreachable" | "no_model" | "login" | "other"; text: string } | null;
   rows?: Row[];                                             // 役・作業ごとの子
 }
 ```

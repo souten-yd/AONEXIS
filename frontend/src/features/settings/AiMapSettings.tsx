@@ -1,0 +1,268 @@
+/** 設定 › AI の使い方 › 早見表: どの作業が、いま頼むとどのモデル・どこで動くか（設計 docs/design-ai-map.md）。
+ *  表の真ん中が「配線の盤」: 場所ごとに 1 列。塗りの印＝いま動く所、数字の輪＝次の候補（順番）、破線＝指定だが今は使えない所。
+ *  上の場所の札を押すと、その場所に頼る作業だけが残る（そこしか無い行には「ここだけ」）。
+ *  ここは見るだけ。行を押すとその場で開き、道すじを言葉で出して、変える面へ送る。値を変える部品は置かない。
+ *  携帯（〜767px）は盤を出さず 1 行 2 段。エキスパートが切の間は expert の行を隠す（確かめる行は隠さない）。 */
+import { useMemo, useState, type CSSProperties, type ReactNode } from "react";
+import { Link, useSearchParams } from "react-router-dom";
+import { useAiMap, type AiMapPlace, type AiMapPlaceState, type AiMapRow, type AiMapView } from "../../api/aiMap";
+import { ExpertHint, useExpert } from "../../components/ExpertSwitch";
+import { MachineIcon, machineShape, machineTone, type MachineShape } from "../machines/MachineIcon";
+import "./aimap.css";
+
+const STATE: Record<AiMapPlaceState, string> = { ready: "使える", asleep: "寝ている", unreachable: "つながらない", no_key: "鍵が無い", login: "ログインが要る", off: "切" };
+const OUTSIDE = { never: "", allowed: "外も使う", always: "外へ出る" } as const;
+/** 家の外の場所の印（字）と色。知らない id は名前の頭 2 字（重なったら 2 字目以降を使う）・色は墨。 */
+const KNOWN: Record<string, { mark: string; tone: string }> = {
+  openrouter: { mark: "Or", tone: "or" }, claude: { mark: "Cl", tone: "claude" }, codex: { mark: "Cx", tone: "codex" }, runpod: { mark: "Rp", tone: "runpod" },
+};
+
+interface PlaceLook extends AiMapPlace { index: number; mark: string; tone: string; shape: MachineShape | null }
+type CellKind = "now" | "held" | number;
+
+function lookOf(places: AiMapPlace[]): PlaceLook[] {
+  const used = new Set<string>();
+  let machines = 0;
+  return places.map((p, index) => {
+    if (p.type === "machine") {
+      const n = machines++;
+      return { ...p, index, mark: "", tone: `m${machineTone(p.role, n)}`, shape: machineShape(p.role, n) };
+    }
+    const known = KNOWN[p.id];
+    const chars = [...p.name.replace(/\s+/g, "")];
+    let mark = known?.mark ?? chars.slice(0, 2).join("");
+    for (let i = 2; used.has(mark) && i < chars.length; i++) mark = chars[0] + chars[i];
+    used.add(mark);
+    return { ...p, index, mark, tone: known?.tone ?? "other", shape: null };
+  });
+}
+
+const isParent = (r: AiMapRow) => (r.rows?.length ?? 0) > 0;
+const isOff = (r: AiMapRow) => r.enabled === false;
+const flat = (rows: AiMapRow[]): AiMapRow[] => rows.flatMap((r) => (r.rows ? [r, ...flat(r.rows)] : [r]));
+
+/** その行の、場所ごとの役。 */
+function cellsOf(r: AiMapRow): Map<string, CellKind> {
+  const out = new Map<string, CellKind>();
+  if (isParent(r)) return out;
+  r.fallback.forEach((f, i) => { if (f.place) out.set(f.place, i + 1); });
+  if (r.chosen?.place && r.chosen.place !== r.now?.place) out.set(r.chosen.place, "held");
+  if (r.now?.place && !isOff(r)) out.set(r.now.place, "now");
+  return out;
+}
+
+const IconWarn = () => <svg className="am-ic am-warn" viewBox="0 0 24 24" aria-hidden><path d="M12 4 2.8 19.5h18.4z" /><path d="M12 10v4.5M12 17.2v.1" /></svg>;
+const IconGo = () => <svg className="am-ic" viewBox="0 0 24 24" aria-hidden><path d="m9 6 6 6-6 6" /></svg>;
+const IconOut = () => <svg className="am-ic" viewBox="0 0 24 24" aria-hidden><path d="M8 16 17 7M10 7h7v7" /></svg>;
+const IconX = () => <svg className="am-ic" viewBox="0 0 24 24" aria-hidden><path d="m6 6 12 12M18 6 6 18" /></svg>;
+
+/** 場所の印。kind: now（塗り）・held（破線）・数字（次の候補）・chip（札。場所の様子で見え方が替わる）。 */
+function Glyph({ place, kind, usable = true }: { place: PlaceLook | undefined; kind: CellKind | "chip"; usable?: boolean }) {
+  if (!place) return null;
+  const k = typeof kind === "number" ? "next" : kind;
+  return (
+    <i className="am-g" data-tone={place.tone} data-type={place.type} data-k={k} data-s={kind === "chip" ? place.state : undefined} data-usable={usable ? undefined : "false"} aria-hidden>
+      {typeof kind === "number" ? kind : place.shape ? <MachineIcon shape={place.shape} size={14} /> : place.mark}
+    </i>
+  );
+}
+
+export default function AiMapSettings() {
+  const q = useAiMap();
+  if (q.data) return <AiMap data={q.data} />;
+  if (q.isError) return (
+    <div className="am-empty" role="alert" data-testid="ai-map-error">
+      <p>早見表を読めませんでした</p>
+      <button type="button" className="am-btn" onClick={() => void q.refetch()}>もう一度読む</button>
+    </div>
+  );
+  return <p className="am-empty" role="status">読み込んでいます…</p>;
+}
+
+function AiMap({ data }: { data: AiMapView }) {
+  const expert = useExpert();
+  const [params, setParams] = useSearchParams();
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  const places = useMemo(() => lookOf(data.places), [data.places]);
+  const byId = useMemo(() => new Map(places.map((p) => [p.id, p])), [places]);
+  const all = useMemo(() => data.groups.flatMap((g) => flat(g.rows)), [data.groups]);
+  const labels = useMemo(() => new Map(all.map((r) => [r.id, r.label])), [all]);
+  const sel = byId.has(params.get("place") ?? "") ? params.get("place")! : null;
+  const check = params.get("view") === "check";
+  const board = places.length > 1;      // 場所が 1 つだけなら、札も盤も出さない
+  const set = (next: { place?: string | null; view?: "check" | null }) => setParams((prev) => {
+    const p = new URLSearchParams(prev);
+    p.delete("place"); p.delete("view");
+    if (next.place) p.set("place", next.place);
+    if (next.view) p.set("view", next.view);
+    return p;
+  }, { replace: true });
+
+  const hiddenByExpert = (r: AiMapRow) => !expert && r.expert && !r.warn;
+  const shown = (r: AiMapRow): boolean => {
+    if (isParent(r)) return r.rows!.some(shown) || (check && !!r.warn);
+    if (hiddenByExpert(r)) return false;
+    if (check) return !!r.warn;
+    if (sel) return cellsOf(r).has(sel);
+    return true;
+  };
+  const leaves = all.filter((r) => !isParent(r));
+  const warns = all.filter((r) => r.warn);
+  const hidden = leaves.filter(hiddenByExpert);
+  const countOf = (id: string) => leaves.filter((r) => !hiddenByExpert(r) && cellsOf(r).has(id)).length;
+  const toggle = (id: string) => setOpen((prev) => { const next = new Set(prev); if (!next.delete(id)) next.add(id); return next; });
+
+  const hit = sel ? leaves.filter((r) => !hiddenByExpert(r) && cellsOf(r).has(sel)) : [];
+  const kindCount = (test: (k: CellKind) => boolean) => hit.filter((r) => test(cellsOf(r).get(sel!)!)).length;
+  const solo = (r: AiMapRow) => { const c = cellsOf(r); return !!sel && c.size === 1 && c.has(sel); };
+  const parts: [string, number][] = sel ? ([["いま", kindCount((k) => k === "now")], ["指定", kindCount((k) => k === "held")], ["控え", kindCount((k) => typeof k === "number")], ["ここだけ", hit.filter(solo).length]] as [string, number][]).filter(([, n]) => n > 0) : [];
+
+  const renderRow = (r: AiMapRow, child: boolean): ReactNode => {
+    const cells = cellsOf(r);
+    const parent = isParent(r);
+    const off = isOff(r);
+    const dead = !parent && !off && !r.now?.place;
+    const moved = !!r.chosen?.place && !!r.now?.place && r.chosen.place !== r.now.place;
+    const nowPlace = r.now?.place ? byId.get(r.now.place) : undefined;
+    const idx = [...cells.keys()].map((id) => byId.get(id)?.index ?? -1).filter((i) => i >= 0);
+    const isOpen = open.has(r.id) !== (check && !!r.warn);      // 確かめる時は、困りごとの行を開いておく（押せば閉じる）
+    const mode = parent ? `${r.rows!.filter(shown).length} 件` : r.mode === "auto" ? "自動で選ぶ" : r.mode === "inherit" ? `${(labels.get(r.inherit_from ?? "") ?? "").replace(/^AI アシスタントの/, "")}に従う` : "指定";
+    return (
+      <li key={r.id} className="am-row" data-testid={`ai-map-row-${r.id}`} data-child={child ? "" : undefined} data-parent={parent ? "" : undefined} data-off={off ? "" : undefined}
+        data-warn={r.warn?.kind} data-open={isOpen ? "" : undefined}>
+        <div className="am-main">
+          <button type="button" className="am-task" aria-expanded={isOpen} onClick={() => toggle(r.id)}>
+            <span className="am-lb">{r.warn && <IconWarn />}<span className="am-t">{r.label}</span>{off && <span className="am-offtag">切</span>}{solo(r) && <span className="am-solo">ここだけ</span>}</span>
+            {!parent && <span className="am-mo">{mode}</span>}
+          </button>
+          <span className="am-mode">{mode}</span>
+          <div className="am-now">
+            {parent ? <span className="am-md" data-quiet>{mode}</span>
+              : off ? <span className="am-md" data-quiet>切</span>
+              : dead ? <><span className="am-md" data-bad>動かせない</span><span className="am-pl"><span className="am-why" data-bad>{r.warn?.text ?? r.now?.reason ?? ""}</span></span></>
+              : <>
+                <span className="am-md">{r.now!.model ?? nowPlace?.name ?? ""}</span>
+                <span className="am-pl"><Glyph place={nowPlace} kind="now" /><span className="am-pn">{r.now!.model ? nowPlace?.name : "モデルは使わない"}</span>
+                  {moved && <span className="am-why">指定は{byId.get(r.chosen!.place!)?.name}</span>}</span>
+              </>}
+          </div>
+          <div className="am-next">
+            {!off && !parent && <>
+              {moved && <Glyph place={byId.get(r.chosen!.place!)} kind="held" />}
+              {r.fallback.map((f, i) => (f.place === r.now?.place ? null : <Glyph key={i} place={byId.get(f.place)} kind={i + 1} usable={f.usable !== false} />))}
+            </>}
+          </div>
+          {board && <div className="am-mx" aria-hidden>
+            {!parent && places.map((p) => {
+              const k = cells.get(p.id);
+              const fb = typeof k === "number" ? r.fallback[k - 1] : undefined;
+              return <span key={p.id} className="am-cell">{k !== undefined && <Glyph place={p} kind={k} usable={fb?.usable !== false} />}</span>;
+            })}
+            {!parent && idx.length > 1 && <span className="am-wire" style={{ "--a": Math.min(...idx), "--b": Math.max(...idx) } as CSSProperties} />}
+          </div>}
+          <div className="am-det num">{r.details.map((d) => <span key={d.label}><span className="am-k">{d.label}</span>{d.value}</span>)}</div>
+          <div className="am-out">
+            {!parent && !off && r.outside !== "never" && <>
+              <span className="am-o" data-o={r.outside}><IconOut />{OUTSIDE[r.outside]}</span>
+              {r.limit && <span className="am-lim num">{r.limit} まで</span>}
+            </>}
+          </div>
+          <EditLink row={r} className="am-go" label={`${r.label}を${r.edit.where}で変える`}><IconGo /></EditLink>
+        </div>
+        {isOpen && <Panel row={r} byId={byId} />}
+      </li>
+    );
+  };
+
+  return (
+    <div className="am" data-testid="ai-map" data-board={board ? "" : undefined} data-sel={!check && sel ? byId.get(sel)!.tone : undefined}
+      style={{ "--n": places.length, "--sel": sel ? byId.get(sel)!.index : 0 } as CSSProperties}>
+      <div className="am-top">
+      {warns.length > 0 && (
+        <div className="am-chk" data-on={check ? "" : undefined} data-testid="ai-map-check">
+          <button type="button" className="am-chk-h" aria-pressed={check} onClick={() => set({ view: check ? null : "check" })}><IconWarn /><span>確かめる</span><b className="num">{warns.length} 件</b></button>
+          {!check && <ul>{warns.map((r) => <li key={r.id}><button type="button" onClick={() => set({ view: "check" })}><b>{r.label}</b><span>{r.warn!.text}</span></button></li>)}</ul>}
+          {check && <button type="button" className="am-clear" onClick={() => set({})}><IconX /><span>全部を見る</span></button>}
+        </div>
+      )}
+      {board && (
+        <div className="am-places" role="group" aria-label="場所で絞る" data-testid="ai-map-places">
+          {places.map((p, i) => (
+            <button key={p.id} type="button" className="am-place" data-tone={p.tone} data-s={p.state} data-first-outside={p.type !== "machine" && places[i - 1]?.type === "machine" ? "" : undefined}
+              aria-pressed={sel === p.id} title={p.note || undefined} data-testid={`ai-map-place-${p.id}`} onClick={() => set({ place: sel === p.id ? null : p.id })}>
+              <Glyph place={p} kind="chip" /><span className="am-pn">{p.name}</span>
+              <span className="am-ps">{p.state !== "ready" && <span className="am-st">{STATE[p.state]}{p.state === "asleep" && p.can_wake ? "・起こせる" : ""}</span>}<span className="num">{countOf(p.id)}</span></span>
+            </button>
+          ))}
+        </div>
+      )}
+      </div>
+      {sel && !check && (
+        <div className="am-fbar" data-tone={byId.get(sel)!.tone} data-testid="ai-map-filter">
+          <p><Glyph place={byId.get(sel)} kind="chip" /><b>{byId.get(sel)!.name} に頼る作業</b><span className="num">{hit.length}</span></p>
+          <button type="button" className="am-clear" onClick={() => set({})}><IconX /><span>全部を見る</span></button>
+          <ul className="num">{parts.map(([k, n]) => <li key={k} data-k={k}><span>{k}</span>{n}</li>)}</ul>
+        </div>
+      )}
+      <div className="am-tbl" data-testid="ai-map-table">
+        <div className="am-head">
+          <span>作業</span><span>いま使う物</span>
+          {board && <span className="am-hmx">{places.map((p) => <span key={p.id} className="am-cell" title={`${p.name}（${STATE[p.state]}）`}><Glyph place={p} kind="chip" /></span>)}</span>}
+          <span className="am-hdet">細かい値</span><span>外・上限</span><span />
+        </div>
+        {data.groups.map((g) => {
+          const rows = g.rows.filter(shown);
+          if (rows.length === 0) return null;
+          return (
+            <section key={g.id} className="am-grp" aria-label={g.label} data-testid={`ai-map-group-${g.id}`}>
+              <h3><span>{g.label}</span><span className="num">{flat(rows).filter((r) => !isParent(r) && shown(r)).length}</span></h3>
+              <ul>{rows.map((r) => [renderRow(r, false), ...(r.rows ?? []).filter(shown).map((c) => renderRow(c, true))])}</ul>
+            </section>
+          );
+        })}
+        {all.filter(shown).length === 0 && <p className="am-empty">当てはまる作業はありません</p>}
+      </div>
+      {board && (
+        <p className="am-legend" aria-label="印の読み方">
+          <span><i className="am-g" data-k="now" />いま動く所</span>
+          <span><i className="am-g" data-k="next">1</i>次の候補</span>
+          <span><i className="am-g" data-k="held" />指定（いま使えない）</span>
+        </p>
+      )}
+      {!check && !sel && <ExpertHint items={hidden.map((r) => r.label)} />}
+    </div>
+  );
+}
+
+/** 変える面へ。行き先はアプリの中の道だけ（それ以外は出さない）。 */
+function EditLink({ row, className, label, children }: { row: AiMapRow; className: string; label?: string; children: ReactNode }) {
+  const to = row.edit.to.startsWith("/") && !row.edit.to.startsWith("//") ? row.edit.to : "/settings";
+  return <Link to={to} state={row.edit.anchor ? { anchor: row.edit.anchor } : null} className={className} aria-label={label} title={label} data-testid={`ai-map-edit-${row.id}`}>{children}</Link>;
+}
+
+/** 開いた行: 道すじを言葉で（指定 → いま → 次）・細かい値・変える所。 */
+function Panel({ row: r, byId }: { row: AiMapRow; byId: Map<string, PlaceLook> }) {
+  const off = isOff(r);
+  const moved = !!r.chosen?.place && r.chosen.place !== r.now?.place;
+  const hops: { k: string; kind: CellKind; place: PlaceLook | undefined; model: string | null; note: string; usable: boolean }[] = [];
+  if (r.chosen?.place && (moved || off)) {
+    const p = byId.get(r.chosen.place);
+    hops.push({ k: "指定", kind: "held", place: p, model: r.chosen.model, note: off || !p || p.state === "ready" ? "" : STATE[p.state] + (p.state === "asleep" && p.can_wake ? "・起こせる" : ""), usable: true });
+  }
+  if (r.now?.place && !off) hops.push({ k: "いま", kind: "now", place: byId.get(r.now.place), model: r.now.model, note: r.now.reason, usable: true });
+  r.fallback.forEach((f, i) => { if (f.place !== r.now?.place) hops.push({ k: `次 ${i + 1}`, kind: i + 1, place: byId.get(f.place), model: f.model, note: f.usable === false ? "いまは使えない" : "", usable: f.usable !== false }); });
+  const facts = [...r.details.map((d) => [d.label, d.value]), ...(!isParent(r) && !off && r.outside !== "never" ? [["外", OUTSIDE[r.outside] + (r.limit ? `・${r.limit} まで` : "")]] : [])];
+  return (
+    <div className="am-panel" data-testid={`ai-map-panel-${r.id}`}>
+      <div className="am-pi">
+      {r.warn && <p className="am-pw"><IconWarn />{r.warn.text}</p>}
+      {hops.length > 0 && <ol className="am-hops">{hops.map((h) => (
+        <li key={h.k}><span className="am-hk">{h.k}</span><Glyph place={h.place} kind={h.kind} usable={h.usable} />
+          <span className="am-hv"><b>{h.model ?? h.place?.name ?? "—"}</b>{h.model && h.place && <span>{h.place.name}</span>}{h.note && <span className="am-hn">{h.note}</span>}</span></li>
+      ))}</ol>}
+      {facts.length > 0 && <dl className="am-facts num">{facts.map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+      </div>
+      <EditLink row={r} className="am-btn am-edit">{r.edit.where}で変える<IconGo /></EditLink>
+    </div>
+  );
+}

@@ -38,6 +38,9 @@
   :root[data-motion="reduce"] .st .st-savebar { animation: none; }
 }
 
+/* 早見表は携帯で表を早く見せる: 分類の説明の 1 行を出さない */
+@media (max-width: 767px) { .st[data-face="ai-map"] .st-main > header > p:last-child { display: none; } .st[data-face="ai-map"] .st-body > * { margin-block: 0 12px; } }
+
 /* ---- 2. 並び（1100px〜） ---- */
 .st-toc { display: none; }
 /* 枠の幅は面が変わっても同じ（左の分類が動かない）。中の設定は読みやすい幅で止める */
@@ -45,7 +48,7 @@
 .st[data-layout="pc"] .st-grid { grid-template-columns: 15.5rem minmax(0, 1fr); gap: clamp(24px, 2.4vw, 52px); }
 .st[data-layout="pc"] .st-main > * { max-width: 62rem; }
 .st[data-layout="pc"]:is([data-face="aitasks"], [data-face="features"], [data-face="hardware"]) .st-main > * { max-width: 76rem; }
-.st[data-layout="pc"]:is([data-face="overview"], [data-face="search"]) .st-main > * { max-width: none; }
+.st[data-layout="pc"]:is([data-face="overview"], [data-face="search"], [data-face="ai-map"]) .st-main > * { max-width: none; }
 .st[data-layout="pc"] .st-main > header h2 { font-size: var(--lx-fs-h1); letter-spacing: .01em; }
 .st[data-layout="pc"] .st-main > header { margin-bottom: 18px; }
 /* 左の分類: 選んだ行は面と左の指針で示す（色だけにしない） */
@@ -63,7 +66,7 @@
 
 /* この面の目次（右の列・1500px〜）。見ている所に印 */
 @media (min-width: 1500px) {
-  .st[data-layout="pc"]:not([data-face="overview"], [data-face="search"]) .st-grid { grid-template-columns: 15.5rem minmax(0, 1fr) 13rem; }
+  .st[data-layout="pc"]:not([data-face="overview"], [data-face="search"], [data-face="ai-map"]) .st-grid { grid-template-columns: 15.5rem minmax(0, 1fr) 13rem; }
   .st[data-layout="pc"] .st-toc { display: block; position: sticky; top: 16px; align-self: start; max-height: calc(100dvh - 140px); overflow-y: auto; padding-top: 6px; }
   .st-toc ol { margin: 10px 0 0; padding: 0; list-style: none; border-left: 1px solid var(--lx-line); }
   .st-toc button { display: block; width: 100%; text-align: left; padding: 6px 0 6px 14px; margin-left: -1px; border-left: 2px solid transparent; font-size: var(--lx-fs-small); line-height: 1.45; color: var(--lx-ink-3); transition: color var(--lx-t1), border-color var(--lx-t1); }
