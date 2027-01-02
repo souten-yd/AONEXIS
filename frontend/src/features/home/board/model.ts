@@ -3,7 +3,8 @@
 import { MOOD, moodOf, moodSentence, type Rest } from "../../machines/mood.ts";
 
 export type MachineState = "ready" | "working" | "gaming" | "asleep" | "waking" | "unreachable" | "off";
-export type WorkStatus = "running" | "queued" | "waiting" | "done" | "failed";
+/** idle = 開いたままで、次のひとことを待っている CLI（答えの要る質問 waiting とは別。進行中にも数えない） */
+export type WorkStatus = "running" | "queued" | "waiting" | "idle" | "done" | "failed";
 
 export interface HomeMachine {
   id: string; name: string; here: boolean;
@@ -126,12 +127,12 @@ function indexColumns(list: Track[]): number[] {
 }
 
 /** 作業が多い時に、機械ごとに出す行を cap までに絞った盤（元の盤は変えない）。hidden は機械ごとの隠した数。
- *  隠す順は、終わった物 → 順番待ち → 進行中 → 失敗。幹と質問待ちは隠さない（線の元と、答えを待っている物）。open の機械は絞らない。
+ *  隠す順は、終わった物 → 返事待ちの CLI → 順番待ち → 進行中 → 失敗。幹と質問待ちは隠さない（線の元と、答えを待っている物）。open の機械は絞らない。
  *  失敗は最後まで残す。それでも隠れた時は failed に数を入れる（「ほか 16（失敗 2）」）。 */
 export function capBoard(board: Board, cap: number, open: ReadonlySet<string> = new Set()): { board: Board; hidden: Record<string, number>; failed: Record<string, number> } {
   const hidden: Record<string, number> = {}, failed: Record<string, number> = {};
   const drop = new Set<string>();
-  const rank = (t: Track) => (t.status === "done" ? 0 : t.status === "queued" ? 1 : t.status === "failed" ? 3 : 2);
+  const rank = (t: Track) => (t.status === "done" ? 0 : t.status === "idle" ? 1 : t.status === "queued" ? 2 : t.status === "failed" ? 4 : 3);
   for (const lane of board.lanes) {
     const over = lane.tracks.length - cap;
     if (over <= 0 || open.has(lane.machine.id)) continue;
@@ -149,11 +150,11 @@ export function capBoard(board: Board, cap: number, open: ReadonlySet<string> = 
 }
 
 /** スマホの 1 画面（Dense.tsx）に出す行を n 本に絞る。並びは盤と同じ（幹 → その枝）で、残す物だけを選ぶ。
- *  残す順は、質問待ち → 失敗 → 進行中の幹・ひとりの作業 → 進行中の枝 → 順番待ち → 終わった物。hidden は隠した数、failed はそのうちの失敗。 */
+ *  残す順は、質問待ち → 失敗 → 進行中の幹・ひとりの作業 → 進行中の枝 → 順番待ち → 返事待ちの CLI → 終わった物。hidden は隠した数、failed はそのうちの失敗。 */
 export function pickRows(board: Board, n: number): { ids: string[]; hidden: number; failed: number } {
   const all = board.works.flatMap((w) => [w.id, ...w.parts]);
   if (all.length <= n) return { ids: all, hidden: 0, failed: 0 };
-  const rank = (t: Track) => (t.status === "waiting" ? 0 : t.status === "failed" ? 1 : t.status === "running" ? (t.part ? 3 : 2) : t.status === "queued" ? 4 : 5);
+  const rank = (t: Track) => (t.status === "waiting" ? 0 : t.status === "failed" ? 1 : t.status === "running" ? (t.part ? 3 : 2) : t.status === "queued" ? 4 : t.status === "idle" ? 5 : 6);
   const keep = new Set(all.map((id, i) => ({ id, i, r: rank(board.tracks[id]) })).sort((a, b) => a.r - b.r || a.i - b.i).slice(0, Math.max(0, n)).map((x) => x.id));
   const gone = all.filter((id) => !keep.has(id));
   return { ids: all.filter((id) => keep.has(id)), hidden: gone.length, failed: gone.filter((id) => board.tracks[id].status === "failed").length };
@@ -217,8 +218,9 @@ export function sinceText(m: HomeMachine, now: number): string {
 export function trackMeta(t: Track, now: number, machine = ""): { machine: string; model: string; branch: string; tail: string } {
   if (t.via) machine = t.via;      // 機械の外で動く物は、機械の名前の代わりにその名前
   const ago = agoText(Math.min(t.end ?? now, now), now), end = (word: string) => (ago === "たった今" ? `たった今、${word}` : `${ago}に${word}`);
+  const opened = agoText(t.start, now);
   const tail = t.status === "done" ? end(t.part ? "合流" : "完了")
-    : t.status === "failed" ? end("失敗") : t.progress?.text ? t.progress.text : t.status === "queued" ? "順番待ち" : spanText(now - t.start);
+    : t.status === "failed" ? end("失敗") : t.progress?.text ? t.progress.text : t.status === "queued" ? "順番待ち" : t.status === "idle" ? opened === "たった今" ? "たった今、開きました" : `${opened}に開きました` : spanText(now - t.start);
   return { machine, model: t.model ?? "", branch: t.branch?.name ?? "", tail: t.more ? `${tail}　ほか ${t.more}` : tail };
 }
 

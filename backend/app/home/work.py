@@ -23,20 +23,17 @@ logger = logging.getLogger("control_deck.home.work")
 RECENT_S, RECENT_MAX = 30 * 60, 3          # 直前に終わった物（動いている物があるとき）
 DAY_S, DAY_MAX = 24 * 3600, 6              # 動いている物が無いときに見せる、終わった物
 ITEMS_MAX, PARTS_MAX = 30, 24              # 超えた分は数だけ返す
-QUIET_S = 60                               # 開いたままの対話のコマンド（AI の CLI・エディタ）は、画面が動いている間だけ「作業」に数える
 TITLE_MAX, TEXT_MAX = 120, 120
 NO_HANDS = "引き継ぐ担い手がありません"
 SECRET = "秘密の会話"
 ASKS = ("許可を待っています", "答えを待っています")
-ORDER = {"running": 0, "waiting": 1, "queued": 2, "failed": 3, "done": 4}
+ORDER = {"running": 0, "waiting": 1, "queued": 2, "idle": 3, "failed": 4, "done": 5}          # idle = 開いたままで、次のひとことを待っている CLI（答えの要る waiting とは別）
 JOB_STATUS = {"running": "running", "queued": "queued", "succeeded": "done", "failed": "failed", "interrupted": "failed"}          # 取り消した物は出さない
 TASK_STATUS = {"doing": "running", "todo": "queued", "rejected": "queued", "review": "waiting", "blocked": "waiting", "done": "done"}
 UNIT_STATUS = {"waiting": "queued", "preparing": "running", "running": "running", "passed": "done", "failed": "failed", "error": "failed"}
 TOOL_STATUS = {"running": "running", "pending": "queued", "completed": "done", "failed": "failed", "error": "failed"}
 RUN_STATUS = {"RUNNING": "running", "CANCELING": "running", "QUEUED": "queued", "WAITING": "waiting"}
 CLOUD_NAMES = {"zen": "OpenCode", "runpod": "RunPod"}
-AI_CLIS = {"claude", "codex", "opencode", "gemini"}
-OPEN_ENDED = AI_CLIS | {"vi", "vim", "nvim", "nano", "emacs", "less", "man", "top", "htop", "btop", "ssh"}
 MEDIA = ("image", "picture", "3d", "video", "music", "audio", "sound", "voice", "sonic", "画像", "動画", "音楽")
 # Job の種類の頭 → (区画の kind, 押すと開く画面)。ここに無い種類は道具
 JOB_KINDS = {"opencode.": ("code", "/opencode-v2"), "workflow.": ("workflow", "/workflows"), "knowledge.": ("tool", "/knowledge"), "rag.": ("tool", "/knowledge"),
@@ -440,20 +437,22 @@ def _projects(look: _Look) -> list[tuple[dict[str, Any], None]]:
 
 
 def _terminals(look: _Look) -> list[tuple[dict[str, Any], None]]:
-    from app.platforms import host
+    """端末。返事を待っているだけの AI の CLI は idle、開いたままのエディターなどは出さない。見分けは眠らせない理由と同じ 1 つ（terminals/activity.py）。"""
+    from app.terminals import activity
     from app.terminals.manager import IDLE_COMMANDS, manager
 
-    out = []
-    for row in manager.list_sessions():
-        program = str(row.get("program") or "")
-        if not (look.admin or look.mine(row.get("owner") or None)) or not row.get("alive", True):
-            continue
-        if program in OPEN_ENDED and look.now - float(row.get("activity_at") or 0) > QUIET_S or program in IDLE_COMMANDS and host.shell_idle(int(row.get("pid") or 0)):
+    rows = [row for row in manager.list_sessions() if row.get("alive", True) and (look.admin or look.mine(row.get("owner") or None))]
+    seen, out = activity.look() if rows else None, []
+    for row in rows:
+        ident, program = str(row["id"]), str(row.get("program") or "")
+        cli, state = seen.clis.get(ident, ""), seen.terminals.get(ident, "")
+        if not state or state == activity.WAITING and not cli:
             continue
         folder = str(row.get("cwd") or "")
-        place = "ホーム" if folder == "~" else Path(folder).name
-        out.append((_item(f"terminal:{row['id']}", "code" if program in AI_CLIS else "terminal", f"{'スクリプト' if program in IDLE_COMMANDS else program}（{place}）", "running",
-                          f"/terminal?session={row['id']}", started=row.get("created_at"), branch=look.git.of(folder)), None))
+        place, going = "ホーム" if folder == "~" else Path(folder).name, state == activity.WORKING
+        out.append((_item(f"terminal:{ident}", "code" if cli else "terminal", f"{cli or ('スクリプト' if program in IDLE_COMMANDS else program)}（{place}）", "running" if going else "idle",
+                          f"/terminal?session={ident}", started=row.get("created_at"), branch=look.git.of(folder),
+                          progress=_progress(None, None, "上限が戻るのを待っています") if state == activity.LIMITED else None), None))
     return out
 
 
@@ -469,7 +468,7 @@ def collect(user_id: int, *, admin: bool) -> dict[str, Any]:
             logger.warning("作業の一覧の元を読めません: %s", source.__name__, exc_info=True)
     going = [pair for pair in found if pair[0]["status"] not in ("done", "failed")]
     ended = sorted((pair for pair in found if pair[0]["status"] in ("done", "failed")), key=lambda pair: -(pair[0]["finished_at"] or 0))
-    ended = [pair for pair in ended if look.now - (pair[0]["finished_at"] or 0) <= RECENT_S][:RECENT_MAX] if going else ended[:DAY_MAX]
+    ended = [pair for pair in ended if look.now - (pair[0]["finished_at"] or 0) <= RECENT_S][:RECENT_MAX] if any(pair[0]["status"] != "idle" for pair in going) else ended[:DAY_MAX]
     going.sort(key=lambda pair: (ORDER[pair[0]["status"]], -(pair[0]["started_at"] or 0)))
     rows = []
     for base, detail in [*going[:ITEMS_MAX], *ended]:
@@ -480,7 +479,7 @@ def collect(user_id: int, *, admin: bool) -> dict[str, Any]:
             rows.append({**base, "title": "作業", "progress": None})
     live = [row for row in rows if row["status"] not in ("done", "failed")]
     live.sort(key=lambda row: (ORDER[row["status"]], -(row["started_at"] or 0)))           # 会話は、読んで初めて「待っている」と分かる
+    counted = [row["status"] for row in (*live, *(pair[0] for pair in going[ITEMS_MAX:]))]
     talking = {row["to"] for row in live if row["kind"] in ("chat", "code")}
     return {"items": [*live, *(row for row in rows if row["status"] in ("done", "failed") and row["to"] not in talking)],
-            "running": sum(row["status"] == "running" for row in live) + sum(pair[0]["status"] == "running" for pair in going[ITEMS_MAX:]),
-            "waiting": sum(row["status"] in ("waiting", "queued") for row in live) + sum(pair[0]["status"] != "running" for pair in going[ITEMS_MAX:])}
+            "running": counted.count("running"), "waiting": counted.count("waiting") + counted.count("queued")}

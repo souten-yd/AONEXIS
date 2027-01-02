@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8067 テスト（目的の未記入 7 ファイル）
+- backend: 635 ファイル、8079 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、860 テスト
 
 ## backend（backend/tests）
@@ -4084,7 +4084,7 @@
 - `test_work_run_splits_by_machine` — 配ったコマンドは、仕事ごとに動いている機械が付く。まだ決まっていない仕事の機械は空。
 - `test_team_parts_and_remote_team` — チームは仕事ごとに枝・モデルを持つ。手元の枝は変わった数まで読み、ほかの機械で動くチームは、その機械と枝の名前だけ（数は null）。
 - `test_lent_team_and_secret_team` — ほかの機械から任されたチームは管理者にだけ lent で出す。秘密の会話から作ったチームは、名前も仕事の題も出さない。
-- `test_terminals_skip_idle_consoles` — 端末は管理者にだけ見せる。開いたままの AI の CLI は、画面が動いている間だけ数える。道は出さない。
+- `test_terminals_tell_working_from_waiting` — 端末は管理者にだけ見せる。返事を待っているだけの AI の CLI は、消さずに idle で出し、「待っている」には数えない。静かなエディターは出さない。道は出さない。
 - `test_git_is_reused_and_bounded` — git は 60 秒使い回し、1 回の時間切れは 2 秒。時間を使い切ったら、残りは読まない。
 - `test_one_broken_source_keeps_the_rest` — 1 つの元が壊れていても、ほかの作業は出る。形の壊れた会話の記録は、題を伏せて残す。
 - `test_outside_model_is_told` — 機械の外で動くモデルは、機械を偽らず、どこの物か（via）を添える。
@@ -10275,6 +10275,23 @@
 - `test_send_passes_the_kind_to_the_channel`
 - `test_team_notification_opens_the_conversation_or_the_team` — 目的: チームの通知を押すと、会話から頼んだチームはその会話、ほかはチームの画面のそのチームを開く（CT2・2026-11-29）。
 
+### backend/tests/test_terminal_activity.py
+
+目的: 端末の CLI が「動いている」か「返事待ち」か（app/terminals/activity.py）と、それを使う 3 か所。 目的: 返事を待っているだけの CLI が機械を起こし続けない。働いている CLI・確かめられない CLI の途中では、決して眠らせない。 評価: 作り物のプロセスの一覧・会話の記録・画面の文字で、3 つの印（CPU・記録・画面）の有無 8 通りと、読めない時を 1 つずつ確かめる。時計は差し替えて進める。 対象: file:backend/app/terminals/activity.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/home/work.py, file:backend/app/power/lent.py 根拠: 2027-01-02 利用者「Mac しか起動しなくとも、推論 PC を起こして従来通りに開発ができるように」（docs/design-remote-dev.md 3）。 それまで、眠らせない理由はシェル以外の端末を全部数え（返事待ちの CLI 1 つで一晩起きたまま）、ホームは画面が 60 秒動かないと消していた。
+
+- `test_any_one_sign_means_working` — 3 つの印の有無 8 通り。1 つでもあれば動いている。全部無い時だけ返事待ち。
+- `test_work_of_a_child_counts_and_a_resting_tool_server_does_not` — CLI が始めた道具の仕事は数える。子として持ち続ける道具のサーバーが静かなら、子がいるだけでは数えない。終わって一覧から消えた子の分も、窓の間は残る。
+- `test_just_opened_or_just_started_watching_is_working` — 見始めたばかりでは、静かだと言えない。
+- `test_what_cannot_be_read_is_working` — 1 つでも読めなければ、動いているに倒す。
+- `test_records_of_accounts_and_other_clis` — アカウントごとの置き場の記録も、node で動く Codex・OpenCode の記録も見る。
+- `test_other_programs_and_shells` — 終わるまで動く物（make）は静かでも動いている。待っているだけのシェルは数えず、スクリプトの途中のシェルは数える。開いたままのエディターは、画面が動かなければ返事待ち。
+- `test_a_cli_inside_another_job_is_that_job` — make の下で動く CLI は、対話の CLI ではない。make が終わるまで動いている。
+- `test_a_cli_waiting_for_its_limit_keeps_the_machine` — 上限で止まり、この機械が時刻に続ける CLI は LIMITED（眠ると続けられない）。自動の再開を切ってあれば、ただの返事待ち。
+- `test_outside_clis` — AONEXIS の外（SSH の tmux など）の CLI。働いていれば理由に出し、返事待ちは出さない。AONEXIS の端末の中・常駐の serve・CLI が呼んだ CLI・CLI でない物は数えない。
+- `test_waiting_lets_the_machine_sleep_but_not_power_off` — 返事待ちだけなら、眠らせない理由は空。電源を切ると消えるので、切る前にだけ理由にする（頼まれた側・頼む側のどちらでも）。
+- `test_unreadable_terminals_keep_the_machine` — 端末の一覧そのものを読めない時は、電源を切る前に理由を出す。
+- `test_looking_twice_reads_once` — ホームと眠らせない理由が続けて聞いても、プロセスの一覧は 1 回だけ読む。
+
 ### backend/tests/test_terminal_attachments.py
 
 目的: ターミナルへ渡す一時画像の置き場。溜め込まないことを確かめる。
@@ -13489,7 +13506,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8927・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 試験ファイル 911・試験 8939・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 486 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13997,14 +14014,14 @@
 | `features-registry` | 16 | 37 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 11 |
+| `hardware-tuning` | 1 | 12 |
 | `knowledge` | 29 | 78 |
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 163 |
+| `models` | 25 | 164 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 60 |
+| `nexarch` | 8 | 61 |
 | `one-desk` | 10 | 0 |
 | `opencode` | 5 | 41 |
 | `patents` | 1 | 10 |
@@ -14019,7 +14036,7 @@
 | `speech` | 1 | 9 |
 | `standby` | 7 | 5 |
 | `system` | 6 | 15 |
-| `terminal` | 12 | 11 |
+| `terminal` | 12 | 13 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 97 |
 

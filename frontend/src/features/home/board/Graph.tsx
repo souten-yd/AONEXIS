@@ -32,13 +32,15 @@ function useGeo(host: RefObject<HTMLElement | null>, key: string): Geo | null {
   return geo;
 }
 
-const lineKind = (t: Track) => (t.status === "done" || t.status === "failed" ? "hb-g-done" : t.status === "queued" ? "hb-g-queued" : "");
+/** 進んでいない行（順番待ち・返事待ち）。線は破線、先は輪 */
+const STILL = new Set<string>(["queued", "idle"]);
+const lineKind = (t: Track) => (t.status === "done" || t.status === "failed" ? "hb-g-done" : STILL.has(t.status) ? "hb-g-queued" : "");
 const spineKind = (state: string, used: boolean, worry = true) => (state === "unreachable" && worry ? "cut" : state === "unreachable" ? "off" : state === "asleep" || state === "off" ? "off" : used ? "on" : "");
 
 function Head({ t, x, y, color }: { t: Track; x: number; y: number; color: string }) {
   if (t.status === "running") return <g style={{ color }}><circle className="hb-halo" cx={x} cy={y} r="7" /><circle className="hb-n-run" cx={x} cy={y} r={t.trunk ? 6.5 : 5.5} /></g>;
   if (t.status === "waiting") return <g><circle className="hb-halo w" cx={x} cy={y} r="10" /><circle className="hb-n-wait" cx={x} cy={y} r="5.5" /></g>;
-  if (t.status === "queued") return <circle className="hb-n-ring" cx={x} cy={y} r="4.5" />;
+  if (STILL.has(t.status)) return <circle className="hb-n-ring" cx={x} cy={y} r="4.5" />;
   return null;
 }
 const End = ({ t, x, y }: { t: Track; x: number; y: number }) => (t.status === "failed"
@@ -131,7 +133,7 @@ export function MobileGraph({ host, board, layoutKey, narrow }: { host: RefObjec
     const id = `hbm-${t.id.replace(/[^a-zA-Z0-9_-]/g, "_")}`;
     if (!over) defs.push(<linearGradient key={id} id={id} gradientUnits="userSpaceOnUse" x1="0" y1={r.y} x2="0" y2={Math.max(endY, r.y + 1)}><stop offset="0" style={{ stopColor: colorOf(t), stopOpacity: 1 }} /><stop offset="1" style={{ stopColor: colorOf(t), stopOpacity: 0.35 }} /></linearGradient>);
     lines.push(<path key={t.id} className={`hb-g-trunk ${lineKind(t)}`} stroke={over ? undefined : `url(#${id})`} d={`M${TX} ${r.y}V${endY}`} />);
-    nodes.push(over ? <End key={`n-${t.id}`} t={t} x={TX} y={r.y} /> : <Head key={`n-${t.id}`} t={{ ...t, status: t.status === "waiting" ? "waiting" : "running" }} x={TX} y={r.y} color={colorOf(t)} />);
+    nodes.push(over ? <End key={`n-${t.id}`} t={t} x={TX} y={r.y} /> : <Head key={`n-${t.id}`} t={{ ...t, status: t.status === "waiting" || t.status === "idle" ? t.status : "running" }} x={TX} y={r.y} color={colorOf(t)} />);
     for (const { p, r: pr } of parts) {
       const x = nodeX(p), y = pr.y, gray = lineKind(p);
       lines.push(<path key={p.id} className={gray} style={gray ? undefined : { color: colorOf(p) }} stroke={gray ? undefined : "currentColor"} d={`M${TX} ${y - 16}C${TX} ${y - 5} ${TX + 5} ${y} ${TX + 15} ${y}H${x}`} />);

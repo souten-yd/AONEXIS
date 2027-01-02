@@ -286,3 +286,18 @@ test("スマホの 1 画面: 行を n 本に絞る時、質問待ち → 失敗 
   assert.equal(M.pickRows(b, 5).ids.join(), "t,p0,p1,f,r");
   assert.equal(Object.keys(b.tracks).length, 7, "元の盤は変えない");
 });
+
+test("返事待ちの CLI: 行は残すが、質問・進行中・動いている機械に数えない。多い時は終わった物の次に隠す", async () => {
+  const { busyMachines, capBoard, pickRows, runningMachines, trackMeta } = await import("./model.ts");
+  const idle = work("cli", "pc", NOW - 3600, [], null, { kind: "code", status: "idle" });
+  const b = buildBoard(three, [idle], {}, NOW);
+  assert.equal(b.active, false);
+  assert.equal(busyMachines(b).size + runningMachines(b).size, 0);
+  const lead = leadOf({ attention: [], attentionTotal: 0, board: b, running: 0, startTo: "/a" });
+  assert.equal(lead.count, 0);
+  assert.notEqual(lead.tone, "wait");
+  assert.equal(trackMeta(b.tracks.cli, NOW).tail, "1 時間前に開きました");
+  const many = buildBoard([machine("pc")], [idle, work("ask", "pc", 1, [], null, { status: "waiting" }), work("run", "pc", 2), work("q", "pc", 3, [], null, { status: "queued" }), work("old", "pc", 4, [], 50)], {}, NOW);
+  assert.deepEqual(pickRows(many, 3).ids, ["ask", "run", "q"]);
+  assert.deepEqual(Object.keys(capBoard(many, 4).board.tracks).sort(), ["ask", "q", "run"]);
+});

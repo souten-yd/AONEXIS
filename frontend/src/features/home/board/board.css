@@ -88,7 +88,7 @@
 .trunk .hb-tt b, .solo .hb-tt b { font-size: 14px; font-weight: 650; }
 .hb-meta { display: flex; align-items: baseline; gap: 0 1em; font-size: 11px; color: var(--lx-ink-3); white-space: nowrap; overflow: hidden; }
 .hb-meta > * { flex: none; } .hb-meta > :last-child { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; min-width: 2em; }
-.done .hb-tt b, .failed .hb-tt b { color: var(--lx-ink-2); font-weight: 500; }
+.done .hb-tt b, .failed .hb-tt b, .idle .hb-tt b { color: var(--lx-ink-2); font-weight: 500; }
 .waiting .hb-ic { color: var(--lx-warn); }
 .hb-pg { display: grid; justify-items: end; gap: 5px; font-size: 12px; color: var(--lx-ink-2); white-space: nowrap; }
 .hb-pg i { width: 56px; height: 3px; border-radius: 2px; background: var(--lx-bg-3); overflow: hidden; display: block; }

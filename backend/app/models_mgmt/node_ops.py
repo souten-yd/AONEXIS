@@ -415,6 +415,8 @@ async def in_use(node: dict, action: str) -> list[str]:
     if direct or (st.info or {}).get("upstream") == "controldeck":
         status, body = await _own_words(node) if direct else await call(node, "GET", "/v1/node", timeout=IDLE_ASK_TIMEOUT_S)
         reasons = body.get("in_use") if status == 200 and isinstance(body, dict) else None
+        if action == "poweroff" and isinstance(reasons, list) and isinstance(body.get("left_open"), list):      # 眠りでは残るが、電源を切ると消える物
+            reasons = reasons + body["left_open"]
         return [str(r)[:200] for r in reasons][:8] if isinstance(reasons, list) else ["使用中かを確かめられません（相手の AONEXIS が古いか、応答しません）"]
     return ["使用中かを知らせてこない機械なので、電源は自動で切りません（眠らせる方は選べます）"] if action == "poweroff" else []
 
