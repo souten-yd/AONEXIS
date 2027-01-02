@@ -767,7 +767,7 @@ async def desk_work(session: Borrower) -> dict[str, Any]:
     from app.home import work
 
     need_desk(session)
-    return await asyncio.to_thread(work.brief, session.owner_user_id, admin="settings.manage" in session.permissions, shell=session.shell, shown=_shown_job)
+    return await asyncio.to_thread(work.brief, session.owner_user_id, admin="settings.manage" in session.permissions, terminals=session.shell, shown=_shown_job)
 
 
 @router.api_route("/api", methods=["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
