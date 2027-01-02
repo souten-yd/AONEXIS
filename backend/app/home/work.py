@@ -527,8 +527,8 @@ def _sayable(*names: str) -> bool:
     return fine
 
 
-def brief(user_id: int, *, admin: bool, shell: bool, shown: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
-    """この機械の作業の、名前と様子だけ。会話の題・Job の題・進みの文・聞かれている事は渡さない。端末は shell の許可がある時だけ。shown は、見せてよい仕事か。
+def brief(user_id: int, *, admin: bool, terminals: bool, shown: Callable[[dict[str, Any]], bool]) -> dict[str, Any]:
+    """この機械の作業の、名前と様子だけ。会話の題・Job の題・進みの文・聞かれている事は渡さない。terminals は、端末の行も返すか（相手に shell の許可がある時だけ）。shown は、見せてよい仕事か。
     チームとワークフローは、守る資料を扱うことがあるので渡さない。"""
     look, out = _Look(user_id, admin), []
 
@@ -550,7 +550,7 @@ def brief(user_id: int, *, admin: bool, shell: bool, shown: Callable[[dict[str, 
     for row, _detail in _projects(look):
         project, _, run = row["to"].removeprefix("/project-lab?project=").rpartition("&run=")
         add(row, f"{project} の実行", f"{project}/{run}")
-    for row, _detail in _terminals(look) if shell else ():
+    for row, _detail in _terminals(look) if terminals else ():
         add(row, row["title"], row["id"].removeprefix("terminal:"), "AI の CLI" if row["kind"] == "code" else "")
         out[-1]["limited"] = row["progress"] is not None
     live = sorted((row for row in out if row["status"] not in OVER), key=_order)
