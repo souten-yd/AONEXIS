@@ -1,15 +1,15 @@
 """寝ている機械を起こしてよいか（placement/wake.py の表 1 つ）と、「聞いてから」がどの道でも同じ形で返ること。
 
 目的: 起こす道（会話・重い仕事の裏起こし・コマンドと試験・借りた Add-on・Add-on の頼み・予約・控えの写し）が同じ表に従い、次を守ること。
-  (1) 設定を選ぶ前は、道ごとに前の版のとおり (2) 選んだ後は新しい設定だけに従う (3) 回数は機械ごとの 1 本で、人が「起こす」を押した回だけは止めない
-  (4) 予約と控えの写しは「起こさない」でも止まらない (5) ゲームをする機械と、まだ分からない機械は最後に使い、起こすのは人が押したときか、
+  (1) 設定を選ぶ前は、道ごとに前の版のとおり (2) 選んだ後は新しい設定だけに従う (3) 回数は機械ごとの 1 本
+  (4) 予約と控えの写しは「起こさない」でも止まらない (5) ゲームをする機械と、まだ分からない機械は最後に使い、起こすのは、
   人の待つ仕事に要る訳を 1 文で言えるときだけ（訳は様子と監査に残す）
   (6) 起こす前・家の外へ送る前に聞く決まりなら、起こさず・送らずに needs_ask を返す。人の待っていない仕事は聞かず、起こさず、送らない
 評価: 表は judge に値を渡して全部の行を見る。道は、模擬の別の機械（本物の HTTP）と、起こす手段・外への通信の作り物で、起こした数・送った数・答えの形を見る。
 対象: file:backend/app/placement/wake.py, file:backend/app/placement/asks.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py,
   file:backend/app/addons/remote.py, file:backend/app/placement/choose.py, file:backend/app/jobs/service.py
 根拠: docs/design-one-computer.md の 3 節・3.1（2027-01-02）。直す前は、起こしてよいかの判定が 18 か所にあり、回数の数えが 2 つあった。
-  同じ観点の試験は無い（test_placement_prefs は設定と口、test_node_wake は起こし方、test_addon_wants は Add-on の印の間隔）。
+  同じ観点の試験は無い（問いの答え方・名指し・回数の忘れ方は test_wake_answers、test_placement_prefs は設定と口、test_node_wake は起こし方、test_addon_wants は Add-on の印の間隔）。
 """
 from __future__ import annotations
 
@@ -22,8 +22,8 @@ import pytest
 
 from app.addons import remote
 from app.models_mgmt import cloud, node_router, node_wake, nodes
-from app.placement import asks, choose, machines, pick, prefs, store, wake
-from app.placement.wake import ADDON, BACKGROUND, BOOKED, BORROW, HAND, HEAVY, LLM, PERSON, WANT, WORK, Facts
+from app.placement import asks, choose, prefs, store, wake
+from app.placement.wake import ADDON, BACKGROUND, BOOKED, BORROW, HEAVY, LLM, PERSON, WANT, WORK, Facts
 from app.power import policy
 from tests.test_assistant_anywhere import CHAT, HERE, _reach, _stood, busy_mac, mac  # noqa: F401 - fixture
 from tests.test_cloud_models import _configure, _gateway_headers, _Upstream
@@ -54,14 +54,13 @@ def want(monkeypatch, tmp_path):
     (BOOKED, Facts(), "", "", ""),                                           # 予約と控えの写しは止めない
     (BOOKED, Facts(kept=True), "", "", ""),
     (BOOKED, Facts(games=True), "games", "games", "games"),
-    (BOOKED, Facts(games=None), "unsure", "unsure", "unsure"),
-    (ADDON, Facts(auto=True), "", "", ""),                                   # 機械ごとの許し
-    (ADDON, Facts(), "off", "off", "off"),
+    (BOOKED, Facts(games=None), "", "", ""),                                 # 利用者が決めた仕事。まだ分からないだけの機械では止めない
+    (ADDON, Facts(), "", "ask", "never"),                                    # 人と同じ設定と、画面に出す切り替え（kept）に従う。聞けないので「聞いてから」では起こさない
+    (ADDON, Facts(auto=True), "", "ask", "never"),
     (ADDON, Facts(auto=True, kept=True), "kept", "kept", "kept"),
     (ADDON, Facts(auto=True, games=True), "games", "games", "games"),
     (BACKGROUND, Facts(auto=True), "background", "background", "background"),
     (BACKGROUND, Facts(auto=True, waking=True), "background", "background", "background"),
-    (HAND, Facts(games=True, kept=True, failing=True, count=99), "", "", ""),
 ])
 def test_after_choosing_every_road_follows_one_table(way, who, one, auto, ask, never):
     """目的: 設定を選んだ後は、どの道で頼んでも同じ答え。評価: 設計 3.1 の表の行 × ゲームをする機械 × 設定の 3 つを、道の全部で見る。聞けるのは人が待っているときだけ。"""
@@ -78,8 +77,9 @@ def test_after_choosing_every_road_follows_one_table(way, who, one, auto, ask, n
     (HEAVY, PERSON, Facts(auto=True), {}, ""), (HEAVY, PERSON, Facts(auto=True, games=True), {}, "games"), (HEAVY, PERSON, Facts(), {}, "off"),
     (WORK, PERSON, Facts(), {}, ""), (WORK, PERSON, Facts(), {"allowed": False}, "never"),
     (WORK, PERSON, Facts(games=True), {}, "games"), (WORK, PERSON, Facts(games=True, auto=True), {}, ""), (WORK, PERSON, Facts(games=True), {"named": True}, ""),
-    (WORK, PERSON, Facts(games=None), {}, "unsure"),                         # ここだけは前と違う（前は起こしていた）
-    (WORK, BOOKED, Facts(), {}, ""),
+    (WORK, PERSON, Facts(games=None), {}, ""), (WORK, BOOKED, Facts(games=None), {}, ""), (WORK, BOOKED, Facts(), {}, ""),
+    (LLM, PERSON, Facts(games=True), {"need": "要る"}, "off"), (WORK, PERSON, Facts(games=True), {"need": "要る"}, "games"),          # 要る訳があっても、選ぶ前は起こさない
+    (LLM, PERSON, Facts(games=None), {"need": "要る"}, "off"),
     (BORROW, PERSON, Facts(games=True), {}, ""), (BORROW, BOOKED, Facts(), {}, ""),
     (WANT, ADDON, Facts(auto=True), {}, ""), (WANT, ADDON, Facts(), {"named": True}, "off"), (WANT, ADDON, Facts(auto=True, games=True), {"named": True}, "games"),
     (WANT, ADDON, Facts(auto=True, games=None), {}, "unsure"), (WANT, ADDON, Facts(auto=True, games=None), {"named": True}, ""),
@@ -92,18 +92,19 @@ def test_before_choosing_each_road_stays_as_it_was(way, who, one, more, code):
 
 
 @pytest.mark.parametrize("setting", [None, "auto"])
-def test_the_count_is_one_per_machine_and_only_a_person_goes_past_it(setting):
-    """目的: 1 日の回数は、だれの頼みでもどの道でも同じ所で止まり、人が「起こす」を押したときだけ通る。もう起こしている機械を待つのは止めない。さっき起こせなかった機械は控える。"""
+def test_the_count_is_one_per_machine(setting):
+    """目的: 1 日の回数は、だれの頼みでもどの道でも同じ所で止まり、聞いても越えない。起きなかった回は別に、同じ回数まで。もう起こしている機械を待つのは止めない。さっき起こせなかった機械は控える。"""
     full = Facts(auto=True, count=policy.DAILY_LIMIT)
     for way, who in ((LLM, PERSON), (HEAVY, PERSON), (WORK, PERSON), (WORK, BOOKED), (BORROW, BOOKED), (WANT, ADDON)):
         answer = wake.judge(full, who, setting, way)
-        assert (answer.code, answer.ask) == ("limit", who == PERSON) and str(policy.DAILY_LIMIT) in answer.text
+        assert (answer.code, answer.ask) == ("limit", False) and str(policy.DAILY_LIMIT) in answer.text
+        assert wake.judge(Facts(auto=True, missed=policy.DAILY_LIMIT), who, setting, way).code == "missed"
         assert wake.judge(full._replace(count=policy.DAILY_LIMIT - 1), who, setting, way).ok and wake.judge(full._replace(waking=True), who, setting, way).ok
         assert wake.judge(Facts(auto=True, failing=True), who, setting, way).code == "failed"
     used = Facts(auto=True, asked=wake.ADDON_LIMIT)                          # Add-on 1 つの分だけが先に止まる。人と予約の頼みは通る
     assert wake.judge(used, ADDON, setting, WANT).code == wake.judge(used, ADDON, setting, LLM).code == "addon"
     assert wake.judge(used._replace(asked=wake.ADDON_LIMIT - 1), ADDON, setting, WANT).ok and wake.judge(used, PERSON, setting, LLM).ok and wake.judge(used, BOOKED, setting, WORK).ok
-    assert wake.judge(full, HAND, setting).ok and wake.judge(Facts(wakeable=False), HAND, setting).code == "unwakeable"
+    assert wake.judge(Facts(wakeable=False), PERSON, setting).code == "unwakeable"
 
 
 def test_every_try_is_counted_once_at_the_one_place_that_wakes(mac, peers, monkeypatch):
@@ -118,15 +119,15 @@ def test_every_try_is_counted_once_at_the_one_place_that_wakes(mac, peers, monke
     monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.05)
 
     async def ask(usage):
-        node_router.mark_background(None, usage)
-        return await node_router.wake_asleep("pc-main", [nodes.get("pc")])
+        return await node_router.wake_asleep("pc-main", [nodes.get("pc")], usage)
 
     for usage in ("assistant", "addon:fake-addon"):
         assert asyncio.run(ask(usage)) is False
         node_wake.reset()                                        # 起こせなかった後の控えを忘れる（覚えの分も）
         nodes.remember("pc", "wake_fails", 0)
+    full = nodes.get("pc")
     assert [one["by"] for one in nodes.get("pc")["wake_tries"]] == ["", "fake-addon"] and len(sent) == 2
-    assert wake.facts(node).asked == 0 and wake.facts(nodes.get("pc"), "fake-addon")[-2:] == (2, 1) and wake.facts(nodes.get("pc"), "other").asked == 0
+    assert wake.facts(node).asked == 0 and wake.facts(full, "fake-addon")[-3:] == (0, 2, 1) and wake.facts(full, "other").asked == 0          # 起こした回 0・起きなかった回 2・この Add-on 1
     nodes.remember("pc", "wake_tries", [{"at": time.time() - policy.DAY_S - 5, "by": ""}, {"at": time.time() - 5, "by": ""}])
     assert wake.facts(nodes.get("pc")).count == 1
     node_wake.reset()
@@ -148,13 +149,14 @@ def test_a_gaming_machine_is_woken_only_for_a_reason(way, games):
         answer = wake.judge(one, PERSON, setting, way, need=WHY)
         assert (answer.ok, answer.code, answer.ask, answer.need) == (not code, code, ask, WHY) and answer.text.startswith(WHY if code else "")
         assert wake.judge(one, PERSON, setting, way).code == ("games" if games else "unsure")
-        for who in (BOOKED, ADDON, BACKGROUND):
+        for who in (BOOKED, ADDON, BACKGROUND) if games else (ADDON, BACKGROUND):
             refused = wake.judge(one, who, setting, way, need=WHY)
             assert not refused.ok and refused.need == ""
     assert wake.judge(one._replace(kept=True), PERSON, "auto", way, need=WHY).code == "kept"
-    for setting in (None, "auto"):
-        assert wake.judge(one._replace(count=policy.DAILY_LIMIT), PERSON, setting, way, need=WHY).code == "limit"
-    assert wake.judge(Facts(games=games), PERSON, None, WORK, need=WHY).ok and not wake.judge(Facts(games=games), PERSON, None, WORK, need=WHY, allowed=False).ok
+    for setting in ("auto", "ask"):
+        full = wake.judge(one._replace(count=policy.DAILY_LIMIT), PERSON, setting, way, need=WHY)
+        assert (full.code, full.ask) == ("limit", False)          # 使い切った機械は、聞きもしない
+    assert not wake.judge(Facts(games=games), PERSON, None, LLM, need=WHY).ok          # 設定を選ぶまでは、訳があっても、機械ごとの「自動で起こす」だけ
 
 
 TIMES = {(f"t{n}", "local"): 100.0 for n in range(40)}
@@ -173,16 +175,15 @@ TIMES = {(f"t{n}", "local"): 100.0 for n in range(40)}
 ], ids=lambda value: value if isinstance(value, str) else "")
 def test_the_choice_uses_a_gaming_machine_last_and_says_why(label, rows, tasks, past, woken, why):
     """目的: 起きている機械 → 推論の機械 → ゲームをする機械の順に使い、ゲームをする機械は、ほかで出来ないか、はっきり早いときだけ。訳を残す。
-    評価: 機械の姿と仕事を変えて選び、「聞いてから」では起こさずに聞き、「起こさない」では聞きもしないことも見る。対象: choose._need。"""
+    評価: 機械の姿と仕事を変えて選び、「聞いてから」では起こさずに聞き、「起こさない」と、設定を選ぶ前では、聞きもしないことも見る。対象: choose._need。"""
     jobs = [choose.Task(f"t{n}") for n in range(tasks)] if isinstance(tasks, int) else [choose.Task("t0", tasks)]
     for setting in (None, "auto", "ask", "never"):
         found = choose.choose(rows, jobs, store.Setting(), past=past, by=choose.By(PERSON, setting))
         used = [one for one in found.machines if one == "game"]
-        assert used == (woken if setting in (None, "auto") else []), setting
-        needed = bool(woken) or "回数" in label
-        assert ("game" in found.need) == needed or setting == "never"            # 「起こさない」なら、先に起こす機械も使えない
-        assert ("game" in found.ask) == (needed and setting != "never" and ("回数" in label or setting == "ask"))
-        if woken:
+        assert used == (woken if setting == "auto" else []), setting
+        assert ("game" in found.need) == bool(woken) or setting in (None, "never")            # 「起こさない」なら、先に起こす機械も使えない
+        assert ("game" in found.ask) == (bool(woken) and setting == "ask")
+        if woken and setting is not None:
             assert why in found.need["game"] and (why in found.why if used else why in found.refused["game"])
     for who in (BOOKED, ADDON, BACKGROUND):
         assert "game" not in choose.choose(rows, jobs, store.Setting(), past=past, by=choose.By(who, "auto")).machines
@@ -204,8 +205,7 @@ def test_a_model_only_a_gaming_machine_has_wakes_it_and_leaves_the_reason(mac, p
     monkeypatch.setattr(node_wake, "POLL_INTERVAL_S", 0.05)
 
     async def ask(model="pc-main"):
-        node_router.mark_background(None, "assistant")
-        return await node_router.wake_asleep(model, [nodes.get("pc")])
+        return await node_router.wake_asleep(model, [nodes.get("pc")], "assistant")
 
     def turn(**power):
         nodes.update("pc", {"power": power})
@@ -252,9 +252,9 @@ def test_a_chat_asks_and_goes_on_here_and_yes_wakes_it(mac, peers, admin_client,
     _sleep(peer)
     calls = _waker(monkeypatch, None)
     want(wake="ask")
-    assert _send(admin_client, {**CHAT, "X-LLM-Priority": "background"}).status_code == 503 and asks.listing(0, everyone=True) == []
+    assert _send(admin_client, {**CHAT, "X-LLM-Priority": "background"}).status_code == 503 and asks.listing(0, manager=True) == []
     assert _stood(_send(admin_client, CHAT)) == (HERE, "mac-main", "pc;down") and calls == []
-    assert [(one["what"], one["target"]) for one in asks.listing(0, everyone=True)] == [("wake", "pc")]
+    assert [(one["what"], one["target"]) for one in asks.listing(0, manager=True)] == [("wake", "pc")]
     store.put("llm", store.Setting(unavailable="refuse"))
     refused = _send(admin_client, CHAT)
     detail = refused.json()["detail"]
@@ -262,7 +262,7 @@ def test_a_chat_asks_and_goes_on_here_and_yes_wakes_it(mac, peers, admin_client,
     assert asks.said(refused.text) == detail["message"]
     asks.reset_for_tests()
     want(wake="never")
-    assert _send(admin_client, CHAT).status_code == 503 and asks.listing(0, everyone=True) == [] and calls == []
+    assert _send(admin_client, CHAT).status_code == 503 and asks.listing(0, manager=True) == [] and calls == []
     want(wake="auto")
     _send(admin_client, CHAT)
     assert calls == ["pc"]                                       # 選んだ後は、機械ごとの前の設定（切）を見ない
@@ -275,7 +275,7 @@ def test_heavy_work_asks_instead_of_waking(busy_mac, want, setting, woken, asked
     nodes.remember("pc", "games", False)
     if setting:
         want(wake=setting)
-    assert _reach("research") == ["local"] and (len(started), len(asks.listing(0, everyone=True))) == (woken, asked)
+    assert _reach("research") == ["local"] and (len(started), len(asks.listing(0, manager=True))) == (woken, asked)
 
 
 # ---- コマンド・試験・チーム ----
@@ -289,16 +289,17 @@ def test_work_goes_on_here_when_it_can_and_asks(setting, kind, machines, asked):
 
     chosen = store.Setting(spread="many") if kind == "auto" else store.Setting(mode="fixed", machines=["pc"])
     found = choose.choose([machine(), machine("pc", **ASLEEP, cores=64)], [choose.Task(f"t{n}") for n in range(200)], chosen, by=choose.By(PERSON, setting))
-    assert sorted(found.machines) == sorted(machines) and found.ask == asked
+    assert sorted(found.machines) == sorted(machines) and list(found.ask) == asked
     if not machines:
         refusal = run.refused(found, [{"id": "q"}] if asked else [])
         assert refusal.ask == ({"id": "q"} if asked else None) and (asks.HOW in str(refusal)) == bool(asked)
+        assert not asked or "「いいえ」と答えたので" in str(run.refused(found, []))
 
 
 def test_booked_work_wakes_even_when_the_setting_says_never():
     """目的: 予約で動くコマンドは、「起こさない」でも止めない。"""
     found = choose.choose([machine("pc", **ASLEEP)], [choose.Task()], store.Setting(mode="fixed", machines=["pc"]), by=choose.By(BOOKED, "never"))
-    assert found.machines == ["pc"] and found.ask == []
+    assert found.machines == ["pc"] and not found.ask
 
 
 def test_a_job_keeps_who_was_waiting_when_it_was_made():
@@ -353,23 +354,15 @@ def test_asking_another_machine_follows_the_setting_but_the_copy_does_not_stop(m
 
     assert rouse() == ("", None, 1)
     want(wake="ask")
-    assert rouse(owner=7) == (asks.CODE, "pc", 0) and len(asks.listing(7, everyone=False)) == 1
+    assert rouse(owner=7) == (asks.CODE, "pc", 0) and len(asks.listing(7, manager=False)) == 1
     want(wake="never")
     assert rouse() == ("lender_unreachable", None, 0) and rouse(who=BOOKED) == ("", None, 1)
     token = node_router.unattended()
     assert rouse() == ("", None, 1)                              # 予約で始まったワークフローの中
     token.var.reset(token)
-    # ゲームをする機械は、選ぶときと同じ見方で要る訳があるときだけ（同じ物を貸す機械がほかに起きていれば、要らない）
-    nodes.remember("pc", "games", True)
+    nodes.remember("pc", "games", True)                          # ゲームをする機械は、要る訳があるときだけ
     want(wake="auto")
-    for here, need in (({"allows": {"work": True, "teams": True, "addons": []}}, True), ({}, False)):
-        async def listing(here=here, **_):
-            return [machine(**here), machine("pc", **GAMING)]
-
-        monkeypatch.setattr(machines, "listing", listing)
-        why = asyncio.run(pick.need_of("addon:media-forge", nodes.get("pc")))
-        assert bool(why) == need
-        assert rouse(need=why) == (("", None, 1) if need else (asks.CODE, "pc", 0)) and whys[-1] == (why or whys[-1])
+    assert rouse(need="要る") == ("", None, 1) and whys[-1] == "要る" and rouse() == (asks.CODE, "pc", 0)
     assert rouse(who=BOOKED, need="要る") == ("lender_unreachable", None, 0)
 
 
@@ -398,7 +391,7 @@ def test_the_cloud_is_asked_first_and_quiet_work_stays_here(mac, client, want, m
         return
     question = answer.json()["detail"]["ask"]
     assert question["what"] == "outside" and "x" not in json.dumps(question["text"]).split()
-    asks.let(asks.take(question["id"], 0, everyone=True))
+    asks.let(asks.find(question["id"], 0, manager=True)[0])
     assert post().status_code == 200 and len(upstream.sent) == 1
 
 
@@ -421,8 +414,8 @@ def test_a_rented_gpu_is_left_out_until_someone_says_yes(mac, peers, want, monke
     gate = ["ask"]
     monkeypatch.setattr(prefs, "outside_gate", lambda: gate[0])
     assert plan() == (409, asks.CODE)
-    question = asks.listing(0, everyone=True)[0]
-    asks.let(asks.take(question["id"], 0, everyone=True))
+    question = asks.listing(0, manager=True)[0]
+    asks.let(asks.find(question["id"], 0, manager=True)[0])
     assert plan() == ["pc"]
     gate[0] = "never"
     assert plan() == (403, "")

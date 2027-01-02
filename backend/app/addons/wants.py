@@ -179,14 +179,14 @@ async def _choose() -> tuple[dict | None, bool, str]:
     """(機械, 起きているか, 使える機械が無い理由)。配り方の「頼まれたコマンド」の設定で、この機械を除いて選ぶ。"""
     from app.placement import choose, machines, prefs, store, wake
 
-    by = choose.By(wake.ADDON, await asyncio.to_thread(prefs.wake), wake.WANT)
+    by = choose.By(wake.ADDON, await asyncio.to_thread(prefs.wanted), wake.WANT)
     setting = await asyncio.to_thread(store.get, "run")
     setting = setting.model_copy(update={"machines": [one for one in setting.machines if one != nodes.LOCAL_ID]})
     known = {node["id"]: node for node in await asyncio.to_thread(nodes.list_nodes)
              if node.get("enabled", True) and not node.get("provider") and not nodes.on_this_machine(node)}
     rows = []
     for row in await asyncio.gather(*(machines.one(node) for node in known.values())):
-        facts = (await asyncio.to_thread(wake.facts, known[row["id"]]))._replace(wakeable=True, waking=False, failing=False, count=0)                     # 控えと回数は、機械が決まってから _answer が見る
+        facts = (await asyncio.to_thread(wake.facts, known[row["id"]]))._replace(wakeable=True, waking=False, failing=False, count=0, missed=0)                     # 控えと回数は、機械が決まってから _answer が見る
         answer = wake.judge(facts, *by, named=setting.mode == "fixed")
         apart = answer.text if answer.code in ("games", "unsure") else ""                       # 起きていても、ゲームをする機械は計算する機械に数えない
         # 起きている機械の空きメモリは見ない（計算を始めてよいかは、始める側が決める）

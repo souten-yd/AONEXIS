@@ -12,8 +12,9 @@ from __future__ import annotations
 import pytest
 
 from app.models_mgmt import cloud, node_wake, node_words, nodes, runpod, usage_placement
-from app.placement import asks, prefs, store
+from app.placement import asks, prefs, store, wake
 from app.placement.store import Setting
+from app.power import policy
 from tests.conftest import CSRF_HEADERS
 from tests.test_inference_nodes import mocks, no_local  # noqa: F401  (fixture)
 from tests.test_placement import machine, put, rows  # noqa: F401  (fixture)
@@ -48,7 +49,7 @@ def choose(client, **body):
 def test_before_choosing_the_old_settings_are_only_read(admin_client, ways):
     """鍵が無ければ、家の外の AI は出さない印。選ぶまでは chosen が偽で、どこにも書かない。"""
     shown = admin_client.get(f"{URL}/prefs").json()
-    assert shown == {"wake": "auto", "outside": "never", "chosen": {"wake": False, "outside": False}, "outside_available": False,
+    assert shown == {"wake": "auto", "outside": "never", "chosen": {"wake": False, "outside": False}, "wake_limit": policy.DAILY_LIMIT, "outside_available": False,
                      "outside_limit": {"set": False, "where": "/settings/cloud"}}
     assert not (store.data_dir() / "placement.json").exists() and prefs.wake() is None and prefs.outside_gate() == ""
     ways(pod=True, limit=5)
@@ -156,36 +157,38 @@ def test_a_question_is_answered_by_its_owner_and_lets_one_turn_through(admin_cli
     asks.own("turn-1", me)
     asks.own("turn-9", me + 1)
     mine, other = asks.outside("cloud:x/m", "assistant", turn="turn-1"), asks.outside("cloud:x/m", "assistant", turn="turn-9")
-    assert asks.outside("cloud:x/m", "assistant", turn="turn-1")["id"] == mine["id"]                # 同じ事を 2 度聞かない
+    assert asks.outside("cloud:x/m", "assistant", turn="turn-1").id == mine.id                # 同じ事を 2 度聞かない
     nobody = asks.outside("cloud:x/m", "opencode")
-    assert {row["id"] for row in admin_client.get(f"{URL}/asks").json()["asks"]} == {mine["id"], nobody["id"]}
+    assert {row["id"] for row in admin_client.get(f"{URL}/asks").json()["asks"]} == {mine.id, nobody.id}
 
     def answer(ident, yes):
         return admin_client.post(f"{URL}/asks/{ident}", json={"yes": yes}, headers=CSRF_HEADERS)
 
-    assert answer(other["id"], True).status_code == 404 and not asks.passes("cloud:x/m", "assistant", "turn-1")
-    assert answer(mine["id"], True).json() == {"ok": True, "what": "outside", "target": "cloud:x/m"} and answer(mine["id"], True).status_code == 404
+    assert answer(other.id, True).status_code == 404 and not asks.passes("cloud:x/m", "assistant", "turn-1")
+    assert answer(mine.id, True).json() == {"ok": True, "what": "outside", "target": "cloud:x/m"} and answer(mine.id, True).status_code == 404
     asks.own("turn-2", me)
     assert not asks.passes("cloud:x/m", "assistant", "turn-9") and not asks.passes("cloud:x/other", "assistant", "turn-2") and not asks.passes("cloud:x/m", "opencode", "turn-2")
     assert asks.passes("cloud:x/m", "assistant", "turn-2") and asks.passes("cloud:x/m", "assistant", "turn-2")      # 道具の往復
     asks.own("turn-3", me)
     assert not asks.passes("cloud:x/m", "assistant", "turn-3")
-    assert answer(nobody["id"], False).json()["ok"] is False and not asks.passes("cloud:x/m", "opencode")
+    assert answer(nobody.id, False).json()["ok"] is False and not asks.passes("cloud:x/m", "opencode")
     late = asks.outside("cloud:x/m", "opencode")
     now = asks._now()
     monkeypatch.setattr(asks, "_now", lambda: now + asks.EXPIRES_S + 1)
-    assert answer(late["id"], True).status_code == 404
+    assert answer(late.id, True).status_code == 404
 
 
 def test_saying_yes_to_a_machine_is_the_same_as_pressing_wake(admin_client, rows, ways, monkeypatch):  # noqa: F811
     """起こす方の「はい」は、起こし始めるだけで待たない。登録の消えた機械は 404。"""
     began = []
-    monkeypatch.setattr(node_wake, "start", lambda node: began.append(node["id"]))
-    asked = asks.wake(nodes.get("pc"), "起こす前に聞く設定です")
-    assert "推論 PC を起こして使いますか" in asked["text"]
-    assert admin_client.post(f"{URL}/asks/{asked['id']}", json={"yes": True}, headers=CSRF_HEADERS).json()["ok"] and began == ["pc"]
-    gone = asks.wake({"id": "gone", "name": "x"}, "")
-    assert admin_client.post(f"{URL}/asks/{gone['id']}", json={"yes": True}, headers=CSRF_HEADERS).status_code == 404 and began == ["pc"]
+    monkeypatch.setattr(node_wake, "start", lambda node, **_: began.append(node["id"]))
+    nodes.update("pc", {"power": {"wake": "wol", "mac_address": "02:00:00:00:00:01", "broadcast": "192.168.1.255"}})
+    why = wake.Answer(False, "ask", True)
+    asked = asks.wake(nodes.get("pc"), why)
+    assert "推論 PC を起こして使いますか" in asked.text
+    assert admin_client.post(f"{URL}/asks/{asked.id}", json={"yes": True}, headers=CSRF_HEADERS).json()["ok"] and began == ["pc"]
+    gone = asks.wake({"id": "gone", "name": "x"}, why)
+    assert admin_client.post(f"{URL}/asks/{gone.id}", json={"yes": True}, headers=CSRF_HEADERS).status_code == 404 and began == ["pc"]
 
 
 @pytest.mark.parametrize(("node", "answered", "state"), [

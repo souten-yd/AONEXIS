@@ -361,6 +361,7 @@ from app.addons.desk import CutShort  # noqa: E402
 from app.features.registry import follow_switch, is_enabled as feature_enabled  # noqa: E402
 from app.models_mgmt.node_router import STAND_IN_HEADER as STAND_IN  # noqa: E402
 from app.models_mgmt.runtime_provider import ANSWERED_BY  # noqa: E402
+from app.placement.prefs import ReadSkip  # noqa: E402
 from app.security.hosts import KnownHosts  # noqa: E402
 from app.standby import role as standby_role  # noqa: E402
 from app.terminals.manager import SessionStateError  # noqa: E402
@@ -374,6 +375,7 @@ async def _terminals_unreadable(_request: Request, exc: SessionStateError):
 
 API = parts.API
 parts.install(app)                           # 口の一覧と順番は app/parts.py
+app.add_middleware(ReadSkip)
 app.add_middleware(CutShort)
 app.add_middleware(KnownHosts)               # いちばん外（後から足した物が外側になる）。知らない名前で来た物は、ほかの処理へ渡さない
 _opencode_routes: list = []

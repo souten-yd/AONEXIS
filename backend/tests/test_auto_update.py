@@ -194,7 +194,7 @@ def test_stopped_job_does_not_block_a_forced_update(env):
 
 def test_force_waits_for_lent_inference_but_not_forever(env, monkeypatch):
     """目的: ほかの機械から頼まれた推論の途中では、強制の設定でも再起動しない。頼みが切れ目なく続いても、上限（1 時間）で更新する。終われば、すぐ更新する。
-    評価: 数えの入口（gateway._usage_begin・_lend）で頼みを 1 つ始め、時刻を進めて tick を回す。自分の機械の中の推論は数えない。対象: auto_update.lent_reasons。
+    評価: 数えの入口（gateway._usage_begin・_lend_mark）で頼みを 1 つ始め、時刻を進めて tick を回す。自分の機械の中の推論は数えない。対象: auto_update.lent_reasons。
     根拠: 1 台の利用の設計の 8 節（貸している推論が、更新の再起動で切れていた）。"""
     from types import SimpleNamespace
 
@@ -204,7 +204,8 @@ def test_force_waits_for_lent_inference_but_not_forever(env, monkeypatch):
     monkeypatch.setattr(auto_update, "last_check", {})
     monkeypatch.setattr(gateway, "_lent", set())
     auto_update.save_settings({"force": True})
-    own, lent = gateway._usage_begin(True), gateway._usage_begin(True, True)
+    relayed = SimpleNamespace(headers={"x-control-deck-relay": "1"})
+    own, lent = gateway._usage_begin(True), gateway._usage_begin(True, gateway._lend_mark(relayed))
     assert gateway.lending() == 1
     for at in (0.0, auto_update.LENT_MAX_S - 1):
         run(auto_update.tick(None, at))
@@ -213,11 +214,11 @@ def test_force_waits_for_lent_inference_but_not_forever(env, monkeypatch):
     assert len(env["started"]) == 1                                  # 上限
     gateway._usage_end(lent)
     gateway._usage_end(own)
-    with gateway._lend(SimpleNamespace(headers={"x-control-deck-relay": "1"})):
+    with gateway._lend(relayed):
         run(auto_update.tick(None, 9000.0))
     assert len(env["started"]) == 2, "前の頼みで待った時間は、数え直さない（更新を始めた後の確認）"
     run(auto_update.tick(None, 9300.0))
-    with gateway._lend(SimpleNamespace(headers={"x-control-deck-relay": "1"})):
+    with gateway._lend(relayed):
         run(auto_update.tick(None, 9600.0))
     assert len(env["started"]) == 3 and gateway.lending() == 0       # 頼みの無い回で、数え直しになる
 

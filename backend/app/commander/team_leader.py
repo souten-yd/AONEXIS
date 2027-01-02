@@ -552,6 +552,7 @@ def start(team_id: str, goal: object, *, resume: bool = False, input_paths: obje
                               "resumes": 0, "crashes": 0, "finish": None}
         team.pop("result", None)
         if not resume:
+            teams.asked_now(team)
             leader_mcp.add_timeline(team, "request", "依頼: " + text[:200])
         teams._save(all_teams)  # noqa: SLF001
         view = dict(team)

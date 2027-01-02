@@ -414,14 +414,11 @@ async def _invoke(machine: str, kind: str, addon_id: str, contribution_id: str, 
     reads = {ref: value for ref, value in held.items() if value["kind"] == "read"}
     exports = {ref: value for ref, value in held.items() if value["kind"] == "export"}
     await _guard(node, payload, local_only, bool(reads))
-    from app.placement import pick
-
-    need = await pick.need_of(f"addon:{addon_id}", node, local_only=local_only)
     async with Link(node) as link:
         run = _Run(link, watch)
 
         async def work() -> dict[str, Any]:
-            await remote.ready(link, watch.say, owner=actor_user_id, need=need)
+            await remote.ready(link, watch.say, owner=actor_user_id, need=f"この拡張機能は、{node['name']} から借りています")
             uploads = {ref: await _send(link, papers, ref, str(value["name"]), watch) for ref, value in reads.items()}
             await run.start({"addon": addon_id, "kind": kind, "contribution": contribution_id, "payload": payload, "key": watch.key(),
                              "uploads": uploads, "exports": list(exports), "local_only": local_only})

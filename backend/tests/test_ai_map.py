@@ -231,7 +231,7 @@ def test_a_machine_in_a_game_is_not_a_warning(world, monkeypatch, last, where):
     monkeypatch.setattr(provider, "get_settings", lambda: {**provider.DEFAULT_SETTINGS, "model": "auto", "child_mode": "model", "child_model": "m-game"})
     out = ai_map.collect()
     rows, place = _all(out), next(one for one in out["places"] if one["id"] == "game")
-    assert (place["state"], place["note"]) == ("unreachable", "ゲーム中です") and set(place) == {"id", "name", "type", "role", "state", "note", "can_wake"}
+    assert (place["state"], place["note"]) == ("unreachable", "ゲーム中です") and set(place) == {"id", "name", "type", "role", "state", "note", "can_wake", *ai_map.NO_MOOD}
     assert rows["assistant"]["warn"] is None and rows["assistant"]["now"]["place"] == where and "ゲーム中" in rows["assistant"]["now"]["reason"]
     for ident in ("nexarch:team", "nexarch:check", "addon:paint"):
         assert rows[ident]["warn"] is None and "ゲーム中" in rows[ident]["now"]["reason"], ident

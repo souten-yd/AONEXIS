@@ -422,7 +422,9 @@ async def rouse(node: dict, reason: str, say: Callable[[str], None], *, who: str
     if not state.healthy or not probed.get("ok") and not await nodes.machine_alive(node, ALIVE_S):
         answer = await asyncio.to_thread(lambda: wake.ask(nodes.get(node["id"]) or node, who or node_router.work_for(), wake.BORROW, need=need))
         if answer.ask:
-            raise RemoteError(asks.CODE, f"{node['name']}: {answer.text}。{asks.HOW}", 409, data={"ask": asks.wake(node, answer.text, owner=owner)})
+            if (question := await asyncio.to_thread(lambda: (asked := asks.wake(node, answer, owner=owner)) and asks.shown(asked))) is None:
+                raise RemoteError("lender_unreachable", f"{reason}。{node_words.NO_WAKE['declined']}", 503)
+            raise RemoteError(asks.CODE, f"{node['name']}: {answer.text}。{asks.HOW}", 409, data={"ask": question})
         if answer.code == "failed":
             raise RemoteError("lender_wake_failed", f"{node['name']} をさっき起こせませんでした: {node_wake.last_result(node['id']).get('error', '')}", 503)
         if not answer.ok:
@@ -645,7 +647,7 @@ def _asleep(node: dict) -> AddonHealthReport:
     name = node["name"]
     if node_wake.is_waking(node["id"]):
         return _report("healthy", f"{name} を起こしています")
-    answer, rest = wake.ask(node, wake.PERSON, wake.BORROW, need="ほかに貸してくれる機械がなければ起こします"), node_words.rest(node, nodes.state(node["id"]).answered_at)
+    answer, rest = wake.ask(node, wake.PERSON, wake.BORROW, need=wake.CHOSEN), node_words.rest(node, nodes.state(node["id"]).answered_at)
     if answer.ok or answer.code == "ask":
         return _report("healthy", f"{name}: {node_words.say(rest, node_words.WAKES if answer.ok else node_words.ASKS)}")
     if answer.code == "failed":
@@ -677,7 +679,7 @@ async def machine_view(node: dict) -> dict[str, Any]:
 
     row = await asyncio.to_thread(permission, node)
     view = nodes.view(node)
-    return {"id": node["id"], "name": node["name"], "status": view["status"], "busy_reason": view["busy_reason"], "llm_only": await asyncio.to_thread(machines.llm_only, node),
+    return {"id": node["id"], "name": node["name"], "status": view["status"], **nodes.mood(view), "busy_reason": view["busy_reason"], "llm_only": await asyncio.to_thread(machines.llm_only, node),
             "can_wake": nodes.can_wake(view["power"]), "hand": nodes.is_hand(node), "permission": standing(row),
             "code": row.get("code", ""), "expires_at": row.get("expires_at") if row.get("state") == "pending" else None,
             "why": lacking(row), "allows": row.get("allows") or {}, "lender": row.get("lender") or {}}
@@ -700,7 +702,7 @@ async def where(addon_id: str) -> dict[str, Any]:
     if node is None:
         return {"machine": machine, "name": "", "status": "missing" if machine else "here", "can_wake": False, "screen_url": ""}
     view = nodes.view(node)
-    return {"machine": machine, "name": node["name"], "status": view["status"], "can_wake": nodes.can_wake(view["power"]),
+    return {"machine": machine, "name": node["name"], "status": view["status"], **nodes.mood(view), "can_wake": nodes.can_wake(view["power"]),
             "screen_url": screen_url(node, addon_id)}
 
 

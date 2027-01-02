@@ -64,8 +64,7 @@ def _away(node: dict) -> RemoteError | None:
     """寝ている・応答が無いと分かっている機械なら、その理由。送って待たせない。"""
     row = nodes.view(node)
     if row["status"] in ("asleep", "waking"):
-        said = "起こしている途中です" if row["status"] == "waking" else "寝ています"
-        return RemoteError("machine_asleep", f"{node['name']} は{said}", 409, data={"can_wake": True})
+        return RemoteError("machine_asleep", f"{node['name']}: {'起こしている途中です' if row['status'] == 'waking' else row['rest_text']}", 409, data={"can_wake": True})
     if row["status"] == "down":
         return RemoteError("machine_unreachable", f"{node['name']} が応答しません", 503)
     return None
@@ -142,7 +141,7 @@ async def _look(node: dict) -> dict[str, Any] | None:
         return None
     error = await _trouble(node)
     state = told(error)
-    return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or "")}
+    return {"id": node["id"], "name": node["name"], "state": state, "can_wake": state == "asleep", "message": str(error or ""), **nodes.mood(nodes.view(node))}
 
 
 # ---------------------------------------------------------------- HTTP

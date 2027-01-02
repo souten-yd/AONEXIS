@@ -468,10 +468,11 @@ def test_a_standby_machine_steps_in(farm):
 
 @pytest.mark.parametrize(("wake", "games", "want", "tried", "asked"), [
     (True, False, None, 0, 0), (False, False, None, 0, 0),
-    (True, True, None, 0, 0), (True, None, None, 0, 0), (True, True, "auto", 0, 0), (False, True, None, 0, 0),      # ゲームをする機械も、そこでしか出来ない仕事が残ったので起こす
-    (True, True, "ask", 0, 1), (True, True, "never", 0, 0), (True, True, None, 12, 1),
+    (True, True, None, 0, 0), (True, None, None, 0, 0), (False, True, None, 0, 0),      # 設定を選ぶ前は、前の版のとおり（ゲームをする機械は起こさない）
+    (True, True, "auto", 0, 0), (True, None, "auto", 0, 0),                              # 選んだ後は、そこでしか出来ない仕事が残ったので起こす
+    (True, True, "ask", 0, 1), (True, True, "never", 0, 0), (True, True, "ask", 12, 0),
     (True, False, "ask", 0, 1), (True, False, "never", 0, 0), (False, False, "auto", 0, 0),
-    (True, False, None, 12, 1),                                             # その日の回数を使い切っている
+    (True, False, None, 12, 0),                                             # その日の回数を使い切っている
 ])
 def test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do(farm, monkeypatch, tmp_path, wake, games, want, tried, asked):
     """目的: 途中で眠った・電源が切れた機械でしか動かない仕事が残ったら、1 回だけ起こして続けること。起こしてよいかは wake.judge に聞き、だめなら起こさず、理由を返すこと。
@@ -502,9 +503,9 @@ def test_a_machine_that_fell_asleep_midway_is_woken_once_for_work_only_it_can_do
     report = farm.run([*units(2, needs=Needs(os="linux")), Unit(id="here", name="here", command="ok")], spread="many")
     linux = [row for row in report.rows if row.unit.id != "here"]
     assert report.rows[2].state == "passed"
-    woken = not tried and (wake if want is None else want == "auto")          # 種類ごとの「起こしてよい」は、設定を選んだ後は見ない
-    assert len(nodes.get("pc")["wake_tries"]) == tried + woken and len(asks.listing(0, everyone=True)) == asked
-    assert ("残りの仕事を動かせる機械がほかにありません" in nodes.view(nodes.get("pc"))["wake_why"]) == (woken and games is not False)
+    woken = not tried and (wake and games is not True if want is None else want == "auto")          # 種類ごとの「起こしてよい」は、設定を選んだ後は見ない
+    assert len(nodes.get("pc")["wake_tries"]) == tried + woken and len(asks.listing(0, manager=True)) == asked
+    assert ("残りの仕事を動かせる機械がほかにありません" in nodes.view(nodes.get("pc"))["wake_why"]) == (woken and games is not False and want is not None)
     asks.reset_for_tests()
     if woken:
         assert len(sent) == 1 and [row.state for row in linux] == ["passed", "passed"] and {row.machine for row in linux} == {"pc"}
@@ -639,8 +640,7 @@ def test_a_sleeping_gaming_machine_is_woken_only_by_name(farm, monkeypatch):
 
     many = Setting(spread="many")
     assert asked(many, games=False, auto=False) == (True, "")
-    held, why = asked(many, games=None, auto=False)                              # まだ確かめていない機械は、ゲームをする機械と同じに扱う
-    assert not held and "まだ確かめていない" in why
+    assert asked(many, games=None, auto=False) == (True, "")                     # まだ確かめていない機械は、前の版のとおり起こす
     assert asked(many, games=True, auto=True) == (True, "")
     assert asked(many, games=True, auto=False) == (False, "応答がありません（休んでいるか、電源が切れています）。ゲームをする機械なので、起こすのは、人の待つ仕事がほかの機械では足りないときだけです")
     assert asked(Setting(mode="fixed", machines=["pc"]), games=True, auto=False) == (True, "")

@@ -83,6 +83,7 @@ def issue(
     project_id: str | None = None,
     delegated_by: str | None = None,
     local_only: bool = False,
+    unattended: bool = False,
     ttl_seconds: int = TOKEN_TTL_SECONDS,
     now: int | None = None,
 ) -> str:
@@ -143,6 +144,8 @@ def issue(
         claims["delegated_by"] = delegated_by
     if local_only:
         claims["local_only"] = True
+    if unattended:                     # 予約・出来事で始まった仕事の中で作った。この鍵で頼む事も、人は待っていない
+        claims["unattended"] = True
     payload = json.dumps(claims, sort_keys=True, separators=(",", ":")).encode()
     encoded = _b64encode(payload)
     signature = _b64encode(

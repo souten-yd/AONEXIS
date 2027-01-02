@@ -184,7 +184,7 @@ def brief(node: dict[str, Any]) -> dict[str, Any]:
     """機械 1 台の様子だけ（AI の早見表の場所の札が、ホームと同じ言葉を使うため）。"""
     view = nodes.view(node)
     state, reason = _state(node, view, current(nodes.state(node["id"]).in_use))
-    return {"state": state, "reason": reason, "can_wake": nodes.can_wake(view["power"])}
+    return {"state": state, "reason": reason, "can_wake": nodes.can_wake(view["power"]), **nodes.mood(view)}
 
 
 def others() -> list[dict[str, Any]]:

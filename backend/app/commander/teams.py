@@ -267,6 +267,22 @@ def is_remote(team: dict) -> bool:
     return bool(team.get("machine"))
 
 
+def asked_now(team: dict) -> None:
+    """いま頼んだのが人か、人の待っていない所（予約・出来事で始まったワークフロー）かを、板に覚える。動かすのは別の task・別のプロセスなので、そこでは attend で読む。"""
+    from app.models_mgmt import node_router
+
+    team.pop("unattended", None)
+    if node_router.is_background():
+        team["unattended"] = True
+
+
+def attend(team: dict) -> None:
+    """この先の仕事は、このチームの頼み（だれの頼みかで、眠っている機械を起こしてよいかが変わる）。"""
+    from app.models_mgmt import node_router
+
+    node_router.attend(team.get("unattended") is not True)
+
+
 def here(teams: list[dict]) -> list[dict]:
     """この機械で動かすチームだけ。配り手・見張り・起動時の回収が使う。"""
     return [team for team in teams if not is_remote(team)]

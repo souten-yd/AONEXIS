@@ -330,6 +330,43 @@ def test_a_cut_line_is_shown_and_continues_after_a_restart(board, monkeypatch):
     assert remote_teams.view(done)["lost"] == "" and git(board.work, "show", f"nexarch/{team}:late.txt") == "late\n"
 
 
+@pytest.mark.parametrize("setting", ["auto", "ask", "never"])
+def test_a_machine_that_falls_asleep_midway_is_woken_once(board, monkeypatch, tmp_path, setting):
+    """目的: チームの途中で機械が眠ったら、だれかが起こすまで待ち続けず、起こしてよいかの表を通して 1 回だけ起こし、続きから写すこと。「聞いてから」なら 1 度だけ聞き、「起こさない」なら訳を札に出して待つこと。
+    評価: 動いている途中で眠らせ、合図の数・問いの数・札の文を見る。起きた後にもう 1 度眠らせても、同じ頼みでは起こさない。人が起こせば、どの設定でも続きが届く。
+    対象: remote_teams._rouse。根拠: 2027-01-02 の点検（途中で眠ると待ち続ける）。"""
+    from app.placement import asks, store
+
+    team = board.draft()
+    board.start(team)
+    board.running(team)
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    store.put_raw("prefs", {"wake": setting})
+    asks.reset_for_tests()
+
+    async def alive(_node, _seconds=0):          # 偽の機械は、寝ていても TCP だけは受ける
+        return not board.world.lender.down
+
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    nodes.remember("pc", "games", False)
+    sent = _wakes(board.world, monkeypatch)
+    board.world.sleep()
+    if setting == "auto":
+        board.until(team, lambda t: sent and not remote_teams.view(t)["lost"])
+        board.world.sleep()
+    why = {"auto": "つながりません", "ask": "起こす前に聞く設定です", "never": "起こさない設定です"}[setting]
+    board.until(team, lambda t: why in remote_teams.view(t)["lost"] if setting != "auto" else remote_teams.view(t)["lost"])
+    time.sleep(0.5)                              # 何度かつなぎ直しても、増えない
+    assert len(sent) == (setting == "auto") and len(asks._asks) == (setting == "ask")  # noqa: SLF001
+    assert get_team(team)["leader_run"]["status"] == "running"
+    board.lender.commit("late.txt", "late\n")
+    board.lender.finish()
+    board.world.lender.down = False
+    done = board.until(team, lambda t: (t.get("result") or {}).get("can_land"))
+    assert remote_teams.view(done)["lost"] == ""
+    asks.reset_for_tests()
+
+
 def test_the_card_recovers_as_soon_as_the_line_is_back(board, monkeypatch):
     """目的: 線が戻ったら、相手に変化が無くても、すぐ「つながりません」を消すこと。
     評価: 変わるまで 4 秒待つ相手で、切って戻す → 2 秒以内に lost が消える。

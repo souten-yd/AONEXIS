@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 628 ファイル、7984 テスト（目的の未記入 7 ファイル）
+- backend: 629 ファイル、8001 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -8066,6 +8066,7 @@
 - `test_wakes_a_sleeping_machine_and_shows_the_steps` — 目的: 寝ている機械を選んでも、起こしてから任せ、途中の段が札に出ること。
 - `test_the_same_request_twice_makes_one_team` — 目的: 頼んだ返事が届かなくても、2 つ目のチームを作らないこと。
 - `test_a_cut_line_is_shown_and_continues_after_a_restart` — 目的: 通信が切れてもチームは動き続け、札に「つながりません」と出し、戻ったら・起動し直しても続きから写すこと。
+- `test_a_machine_that_falls_asleep_midway_is_woken_once` — 目的: チームの途中で機械が眠ったら、だれかが起こすまで待ち続けず、起こしてよいかの表を通して 1 回だけ起こし、続きから写すこと。「聞いてから」なら 1 度だけ聞き、「起こさない」なら訳を札に出して待つこと。
 - `test_the_card_recovers_as_soon_as_the_line_is_back` — 目的: 線が戻ったら、相手に変化が無くても、すぐ「つながりません」を消すこと。
 - `test_restart_while_starting` — 目的: 始めている途中で AONEXIS を起動し直しても、2 つに増えず、下書きにも戻らず、続きから始まること。
 - `test_refusals_come_back_to_the_draft` — 目的: 任せられなかったら、直した文を残して下書きに戻り、理由が札に出ること。
@@ -10600,13 +10601,34 @@
 - `test_maya_ik2_has_no_reserve_flag_and_ling_uses_gib` — Inkling 2（maya-ik2）のエンジンには VRAM の余白の設定が無く（Maya の set_vram_reserve が None を返す）、
 - `test_deepseek_slot_keep_is_not_forced_until_measured` — MAYA_DS4_SLOT_KEEP（会話を取っておく）は、本番で RAM・ディスク・読み直しの時間を測るまで既定で入れない（測ってから入れる決まり）。
 
+### backend/tests/test_wake_answers.py
+
+目的: 起こしてよいかの問いへの答え方・名指しした機械・回数の忘れ方・「だれの頼みか」が途中で変わらないこと。 目的: (1) Add-on の AI は、どの入口から来ても Add-on の頼みとして扱う (2) 人が選んだ機械は、それだけで起こす訳になる (3) 問いに答えられるのは、越える決まりに見合う人だけで、 答えた時にも見直す。「いいえ」は覚える (4) 途中で眠ったと分かった頼みも、同じ形の問いになる (5) 起きなかった回は、人が電源を入れれば忘れる。それでも送り続けない (6) 予約で始まった仕事は、再起動・承認待ち・別のプロセスを通っても、人の頼みに変わらない (7)「起こさずに」と頼まれた回は、起こさず、聞きもしない (8) 画面が見せる値は、判断が見る値と同じ 評価: 模擬の別の機械（本物の HTTP）を眠らせ、本体の口と部品を呼び、起こした数・断りの形・台帳・覚えを見る。 対象: file:backend/app/placement/asks.py, file:backend/app/placement/prefs.py, file:backend/app/placement/router.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/node_wake.py, file:backend/app/addon_runtime/ai.py, file:backend/app/jobs/service.py, file:backend/app/workflows/engine.py, file:backend/app/commander/teams.py, file:backend/app/addons/agent_mcp.py 根拠: 2027-01-02 の点検（Add-on の AI が人の頼みに数えられる・権限の低い人の「はい」が上限を越える・名指しした機械が動かす時に止まる ほか）。表そのものは test_wake_rules。
+
+- `test_an_add_on_using_the_ai_inside_the_server_is_still_an_add_on` — 目的: サーバーの中の Add-on 用 AI から来ても、設定・機械ごとの切り替え・1 日 4 回・ゲームをする機械の決まりに従い、Add-on の名前で数える。聞く相手がいないので、問いも残さない。
+- `test_before_choosing_a_reason_does_not_wake_a_gaming_machine` — 目的: 設定を選んでいない利用者のゲームをする機械は、「自動で起こす」が切なら、そこにしか無いモデルを頼まれても起こさない（前の版のとおり）。選んだ後は起こす。
+- `test_a_machine_someone_chose_needs_no_other_reason` — 目的: 人が行き先に選んだゲームをする機械は、手元でも出来る仕事でも、そこを使う（選ぶ時と動かす時で答えが変わらない）。2 番目に選んだ機械は、1 番目で足りれば起こさない。
+- `test_a_gaming_machine_chosen_for_a_usage_is_woken_in_the_chosen_order` — 目的: 用途の割り当てで選んだ機械も同じ。見込みの表示（look・takes・destination）も、起こして使うと言う。評価: 手元のモデルでも答えられる用途に、眠っているゲームの機械を割り当てる。
+- `test_only_someone_who_may_change_the_setting_answers_past_it` — 目的: 頼んだ本人が「はい」と言えるのは、設定が「聞いてから」のときだけ。「自動で起こさない」機械・ゲームをする機械の問いは、答えられないことと、だれに頼むかを付けて見せる。
+- `test_yes_is_checked_again_and_never_passes_the_daily_limit` — 目的: 聞いた後に決まりが変わっていれば、「はい」でも起こさない。1 日の上限は、だれの「はい」でも越えず、使い切った機械は聞きもしない。評価: 問いを残してから、設定・機械ごとの決まり・回数を変えて答える。
+- `test_no_is_remembered_for_an_hour_for_that_person` — 目的: 「いいえ」と答えた機械は、その人には 1 時間聞き直さず、起こさない扱いで断る。ほかの人には聞く。評価: 答えた後に同じ頼みを送り、断りの形と台帳を見る。時計を進めると、また聞く。
+- `test_a_machine_found_asleep_on_the_way_is_asked_the_same` — 目的: 起きていると思って送り、途中で眠っていたと分かった頼みも、初めから眠っていた頼みと同じ断り（問いか、起こさない訳）になる。評価: 健康確認の間に機械を落として 1 回、眠ったと分かってからもう 1 回送る。対象: node_router._refusal。
+- `test_a_request_to_go_without_waking_neither_wakes_waits_nor_asks` — 目的: 見出し X-Placement-Wake: no の頼みは、設定が何でも（選ぶ前でも）、起こさず・起きるのを待たず・聞かず、いま使える所で動かす。どこでも出来なければ、いつもの 503。予約や Add-on の頼みでも同じ。
+- `test_the_switch_shows_what_really_happens` — 目的: 画面の「休んでいたら自動で起こす」は、サーバーの 1 つの値（wake_on）で、人の頼みでも Add-on の頼みでも、実際に起こすかと同じ。切り替えれば、その場で両方変わる。
+- `test_every_road_that_shows_a_machine_says_the_same_about_it` — 目的: 応答しない機械の様子（言葉・最後に見た時刻・起きるまでの秒）は、どの口でも同じ値。上限と一言もサーバーが作る。設定を変えられない人にも、配り方の口から届く。
+- `test_failed_wakes_are_forgotten_once_the_machine_is_seen_up` — 目的: 起きなかった回で 1 日の回数を使い切らない。人が電源を入れて起きているのを見たら忘れる。見るまでは、同じ回数で止めて、合図を送り続けない。Add-on の 1 日 4 回は忘れない。
+- `test_a_booked_job_is_still_booked_after_a_restart` — 目的: 予約で始まった Job が再起動で止まり、続きから始まっても、人の頼みに変わらない。人が頼んだ Job の続きは、人の頼みのまま。評価: 再開の記録を書いて読み直し、続きの Job の中で見える印を比べる。対象: jobs._write_resume_file・resume_after_startup。
+- `test_a_booked_workflow_stays_booked_after_a_pause` — 目的: 予約で始まったワークフローが、承認待ち・再起動をはさんで続きから動いても、人の頼みに変わらない。サブフロー（きっかけは subflow）も同じ。古い記録は、きっかけから分かる。
+- `test_a_key_made_in_a_booked_run_keeps_that_nobody_waits` — 目的: 予約の中で始めたエージェントとチームは、別のプロセスから鍵で呼んでも、人の頼みに変わらない。人が頼み直したチームは、人の頼みに戻る。
+- `test_a_booking_wakes_a_machine_nobody_has_looked_at_yet` — 目的: 予約と控えの写しは、ゲームをする機械かをまだ確かめていない機械でも止まらない（利用者が決めた仕事。前の版のとおり）。
+
 ### backend/tests/test_wake_rules.py
 
-目的: 寝ている機械を起こしてよいか（placement/wake.py の表 1 つ）と、「聞いてから」がどの道でも同じ形で返ること。 目的: 起こす道（会話・重い仕事の裏起こし・コマンドと試験・借りた Add-on・Add-on の頼み・予約・控えの写し）が同じ表に従い、次を守ること。 (1) 設定を選ぶ前は、道ごとに前の版のとおり (2) 選んだ後は新しい設定だけに従う (3) 回数は機械ごとの 1 本で、人が「起こす」を押した回だけは止めない (4) 予約と控えの写しは「起こさない」でも止まらない (5) ゲームをする機械と、まだ分からない機械は最後に使い、起こすのは人が押したときか、 人の待つ仕事に要る訳を 1 文で言えるときだけ（訳は様子と監査に残す） (6) 起こす前・家の外へ送る前に聞く決まりなら、起こさず・送らずに needs_ask を返す。人の待っていない仕事は聞かず、起こさず、送らない 評価: 表は judge に値を渡して全部の行を見る。道は、模擬の別の機械（本物の HTTP）と、起こす手段・外への通信の作り物で、起こした数・送った数・答えの形を見る。 対象: file:backend/app/placement/wake.py, file:backend/app/placement/asks.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/addons/remote.py, file:backend/app/placement/choose.py, file:backend/app/jobs/service.py 根拠: docs/design-one-computer.md の 3 節・3.1（2027-01-02）。直す前は、起こしてよいかの判定が 18 か所にあり、回数の数えが 2 つあった。 同じ観点の試験は無い（test_placement_prefs は設定と口、test_node_wake は起こし方、test_addon_wants は Add-on の印の間隔）。
+目的: 寝ている機械を起こしてよいか（placement/wake.py の表 1 つ）と、「聞いてから」がどの道でも同じ形で返ること。 目的: 起こす道（会話・重い仕事の裏起こし・コマンドと試験・借りた Add-on・Add-on の頼み・予約・控えの写し）が同じ表に従い、次を守ること。 (1) 設定を選ぶ前は、道ごとに前の版のとおり (2) 選んだ後は新しい設定だけに従う (3) 回数は機械ごとの 1 本 (4) 予約と控えの写しは「起こさない」でも止まらない (5) ゲームをする機械と、まだ分からない機械は最後に使い、起こすのは、 人の待つ仕事に要る訳を 1 文で言えるときだけ（訳は様子と監査に残す） (6) 起こす前・家の外へ送る前に聞く決まりなら、起こさず・送らずに needs_ask を返す。人の待っていない仕事は聞かず、起こさず、送らない 評価: 表は judge に値を渡して全部の行を見る。道は、模擬の別の機械（本物の HTTP）と、起こす手段・外への通信の作り物で、起こした数・送った数・答えの形を見る。 対象: file:backend/app/placement/wake.py, file:backend/app/placement/asks.py, file:backend/app/models_mgmt/node_router.py, file:backend/app/models_mgmt/gateway.py, file:backend/app/addons/remote.py, file:backend/app/placement/choose.py, file:backend/app/jobs/service.py 根拠: docs/design-one-computer.md の 3 節・3.1（2027-01-02）。直す前は、起こしてよいかの判定が 18 か所にあり、回数の数えが 2 つあった。 同じ観点の試験は無い（問いの答え方・名指し・回数の忘れ方は test_wake_answers、test_placement_prefs は設定と口、test_node_wake は起こし方、test_addon_wants は Add-on の印の間隔）。
 
 - `test_after_choosing_every_road_follows_one_table` — 目的: 設定を選んだ後は、どの道で頼んでも同じ答え。評価: 設計 3.1 の表の行 × ゲームをする機械 × 設定の 3 つを、道の全部で見る。聞けるのは人が待っているときだけ。
 - `test_before_choosing_each_road_stays_as_it_was` — 目的: 設定を選んでいない利用者の動きを、黙って変えない。評価: 前の版の道ごとの決まりを表にして見る。起こさない設定（wake=False）は、どの道でも効く。
-- `test_the_count_is_one_per_machine_and_only_a_person_goes_past_it` — 目的: 1 日の回数は、だれの頼みでもどの道でも同じ所で止まり、人が「起こす」を押したときだけ通る。もう起こしている機械を待つのは止めない。さっき起こせなかった機械は控える。
+- `test_the_count_is_one_per_machine` — 目的: 1 日の回数は、だれの頼みでもどの道でも同じ所で止まり、聞いても越えない。起きなかった回は別に、同じ回数まで。もう起こしている機械を待つのは止めない。さっき起こせなかった機械は控える。
 - `test_every_try_is_counted_once_at_the_one_place_that_wakes` — 目的: どの道で起こしても、起きなかった回も、1 か所（node_wake）で 1 回だけ、だれの Add-on の頼みかを付けて数える。1 日たった回は忘れる。
 - `test_a_gaming_machine_is_woken_only_for_a_reason` — 目的: ゲームをする機械も、人の待つ仕事に要る訳があれば起こせる。設定・機械ごとの「起こさない」・回数は、ほかの機械と同じに効く。予約・Add-on・背景は、訳があっても起こさない。
 - `test_the_choice_uses_a_gaming_machine_last_and_says_why` — 目的: 起きている機械 → 推論の機械 → ゲームをする機械の順に使い、ゲームをする機械は、ほかで出来ないか、はっきり早いときだけ。訳を残す。
@@ -13341,8 +13363,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 901・試験 8824・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 411）
-- 対象が消えた試験（統廃合の候補）: 471 件
+- 試験ファイル 902・試験 8841・目的の未記入 3（ラベル無しの従来の説明 191・対象を書いていない 411）
+- 対象が消えた試験（統廃合の候補）: 472 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13660,6 +13682,7 @@
   - `backend/tests/test_remote_teams.py`: `team_machines.overview・remote_teams.view。根拠: 約束の「起こす → 送る → 頼む」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._ask。根拠: 約束の「同じ key は同じチームを返す」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams.watch_loop。根拠: 約束の 7・8。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._rouse。根拠: 2027-01-02 の点検（途中で眠ると待ち続ける）。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._prepare・_begin。根拠: 約束の 7。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._back_to_draft・team_bundle.check_contents。根拠: 約束の 1・4。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `team_machines.overview・known。根拠: 約束の 4 と「許可」。`（ファイルが無い）
@@ -13820,7 +13843,7 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 38 |
+| `addons` | 39 | 39 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
@@ -13830,16 +13853,16 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
-| `distributed-work` | 5 | 8 |
+| `distributed-work` | 5 | 9 |
 | `features-registry` | 16 | 36 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 10 |
+| `hardware-tuning` | 1 | 11 |
 | `knowledge` | 29 | 78 |
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 162 |
+| `models` | 25 | 163 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
@@ -13849,7 +13872,7 @@
 | `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 135 |
+| `self-update` | 7 | 136 |
 | `settings` | 2 | 28 |
 | `shell` | 5 | 2 |
 | `skills` | 2 | 8 |

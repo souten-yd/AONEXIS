@@ -502,10 +502,11 @@ def client_headers(base: str, caller: str) -> dict[str, str]:
     if not is_gateway_url(base):
         return {}
     from app.models_mgmt import node_router, usage_placement
+    from app.placement import prefs
 
     # 人が待っていない仕事（予約で始まったワークフローなど）は、そう名乗る（眠っている機械を起こさない）
     return {CLIENT_HEADER: caller, **usage_placement.header_for_current(), **({PRIORITY_HEADER: "background"} if node_router.is_background() else {}),
-            **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
+            **prefs.skip_header(), **node_router.turn_header()}      # どの会話の回の依頼か（「今すぐ答える」と来歴のため。署名つき）
 
 
 def confidential_headers(base: str, confidential: bool) -> dict[str, str]:
@@ -1111,13 +1112,19 @@ def lending() -> int:
     return len(_lent)
 
 
-@contextmanager
-def _lend(request: Request):
+def _lend_mark(request: Request) -> object:
+    """ほかの機械から回ってきた依頼なら、動いている間の印を付ける。終わったら _lent.discard へ。"""
     from app.models_mgmt import node_router
 
     mark = object()
     if node_router.is_relayed(request):
         _lent.add(mark)
+    return mark
+
+
+@contextmanager
+def _lend(request: Request):
+    mark = _lend_mark(request)
     try:
         yield
     finally:
@@ -1133,14 +1140,11 @@ def _is_background(request: Request) -> bool:
     return (request.headers.get(PRIORITY_HEADER) or "").strip().lower() == "background"
 
 
-def _usage_begin(background: bool, lent: bool = False) -> list[Any]:
-    """処理中の数を 1 つ増やす。返す札は _usage_end に渡す（二重に呼んでも 1 回しか戻らない）。"""
+def _usage_begin(background: bool, mark: object = None) -> list[Any]:
+    """処理中の数を 1 つ増やす（mark は _lend_mark の印）。返す札は _usage_end に渡す（二重に呼んでも 1 回しか戻らない）。"""
     _usage["background" if background else "foreground"] += 1
     if not background:
         _usage["last_foreground_at"] = time.time()
-    mark = object()
-    if lent:
-        _lent.add(mark)
     return [background, False, mark]
 
 
@@ -1230,9 +1234,7 @@ async def gateway_chat(request: Request):
     with llm_trace.stage("auth"):
         _authorize(request)
         await _gate(request)
-    from app.models_mgmt import node_router
-
-    token = _usage_begin(_is_background(request), node_router.is_relayed(request))
+    token = _usage_begin(_is_background(request), _lend_mark(request))
     try:
         response = await _answer_or_hold(request)
     except BaseException:

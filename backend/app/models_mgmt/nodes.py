@@ -1561,6 +1561,11 @@ def slots_busy(node: dict) -> int:
     return min(slots_total(node), max(st.inflight, st.slots_busy_remote))
 
 
+def mood(view: dict) -> dict[str, Any]:
+    """応答しない機械の様子（言葉の表は node_words.py）。機械の様子を出す口は、どれもこの値を足す。"""
+    return {key: view[key] for key in ("rest", "rest_text", "seen_at", "wake_s")}
+
+
 def view(node: dict) -> dict:
     """画面・API へ返す形。鍵の値は出さない（has_key だけ）。"""
     st = state(node["id"])
@@ -1589,10 +1594,11 @@ def view(node: dict) -> dict:
     if not node.get("enabled", True):
         status = "disabled"
     from app.models_mgmt import node_words
+    from app.placement import wake
 
     rest = node_words.rest(node, st.answered_at) if status in ("asleep", "down") and not provider else ""
     return {"provider": provider, "rest": rest, "rest_text": node_words.REST.get(rest, ""), "seen_at": max(st.answered_at, float(node.get("seen_at") or 0)) or None,
-        "warming": warming, "wake_last": node_wake.last_result(node["id"]), "wake_why": str(((node.get("wake_tries") or [{}])[-1] or {}).get("why") or ""), "block_reason": (runpod.block_reason() if provider else ""),
+        "warming": warming, "wake_last": node_wake.last_result(node["id"]), "wake_s": node.get("wake_seconds") or None, "wake_on": wake.on(node), "wake_why": str(((node.get("wake_tries") or [{}])[-1] or {}).get("why") or ""), "block_reason": (runpod.block_reason() if provider else ""),
         "id": node["id"], "name": node["name"], "base_url": node["base_url"], "kind": node["kind"],
         "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
         "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),

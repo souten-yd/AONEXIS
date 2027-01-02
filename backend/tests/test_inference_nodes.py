@@ -452,7 +452,7 @@ def test_power_info_asleep_status_and_wake_hook(mocks):
     asyncio.run(nodes.probe(nodes.get("pc")))
     assert nodes.view(nodes.get("pc"))["status"] == "asleep"             # 応答なし＋起こせる
     assert [n["id"] for n in nodes.asleep_nodes("mock-m")] == ["pc"] or nodes.get("pc")["models"] == []
-    assert asyncio.run(node_router.wake_asleep("mock-m", [node])) is False   # auto_wake が切なら起こさない（実際の起こしは test_node_wake.py）
+    assert asyncio.run(node_router.wake_asleep("mock-m", [node], "assistant")) is False   # auto_wake が切なら起こさない（実際の起こしは test_node_wake.py）
 
 
 @pytest.fixture()
