@@ -300,7 +300,7 @@ class _Run:
                     await self._turn()
                 if len(self.choice.machines) + len(self.choice.standby) > 1:
                     borrowed.link.reconnect_s = LOST_S
-                borrowed.link.rouses = self.wake
+                borrowed.link.rouses = self.allowed
                 asleep = not place.machine["awake"]
                 await lenders.ready(borrowed.link, say, owner=_owner(self.report.job_id), need=self.need.get(place.id, ""))
                 if asleep:
