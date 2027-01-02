@@ -755,7 +755,7 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
     返すのは件数＋最大 5 行と、上位の手元の文書の骨格（[D番号] つき）。続きは noesis_read（Noesis の行）。"""
     import asyncio
 
-    from app.knowledge import documents, unified_search
+    from app.knowledge import context, documents, unified_search
 
     query = arguments.get("query")
     if set(arguments) != {"query"} or not isinstance(query, str) or not query.strip() or len(query) > 500:
@@ -775,7 +775,8 @@ async def _run_knowledge(arguments: dict[str, Any]) -> dict:
             continue
         parts.append(f"[D{n}] {it['title']}\n{text}")
         sources.append({"label": f"D{n}", "title": it["title"]})
-    out = {"count": found["total"], "shown": len(lines), "lines": lines, "text": "\n\n".join(parts) or "", "sources": sources,
+    told = context._preamble("outline") + "\n\n".join(parts) if parts else f"（題名と書誌だけです。{context.NO_ORDERS}）"  # noqa: SLF001
+    out = {"count": found["total"], "shown": len(lines), "lines": lines, "text": told, "sources": sources,
            "noesis_status": next((n for n in found["notes"] if "Noesis" in n), "ok")}
     if not items:
         out["text"] = "関係する公開の文書は見つかりませんでした。"
