@@ -116,12 +116,13 @@ class Far:
     def __init__(self) -> None:
         self.rows: list[dict] = []
         self.boot, self.asked, self.error = 1000, 0, None
+        self.cut, self.terminals = False, True
 
     def answer(self):
         self.asked += 1
         if self.error:
             raise self.error
-        return {"boot": self.boot, "rows": self.rows}
+        return {"boot": self.boot, "rows": self.rows, "cut": self.cut, "terminals": self.terminals}
 
 
 @pytest.fixture()
@@ -216,15 +217,17 @@ def test_rows_that_vanished_while_resting(world, rebooted):
 
 
 def test_it_writes_only_when_something_changed(world):
-    """同じ様子なら、何度読んでも書かない。続けて変わっても 1 分に 1 回まで。休んだのを見た時は、時刻も 1 回書く。"""
+    """同じ様子なら、見た時刻を残すために 10 分に 1 回だけ書く。続けて変わっても 1 分に 1 回まで。休んだのを見た時は、時刻も 1 回書く。"""
     world.far.rows = [_row()]
-    for _ in range(20):
+    for _ in range(19):
         world.tick()
     assert world.writes == 1
+    world.tick(), world.tick()
+    assert world.writes == 2
     for state in ("running", "idle") * 4:
         world.far.rows = [_row(status=state)]
         world.tick(10)
-    assert world.writes <= 3
+    assert world.writes <= 4
     world.tick(60)
     before = world.writes
     nodes.state("pc").healthy = False
@@ -284,3 +287,154 @@ def test_home_shows_them_to_admins_only(world, monkeypatch):
     world.tick()
     answer = work.collect(1, admin=True)
     assert (len(answer["items"]), answer["running"], answer["waiting"]) == (3, 0, 0) and all(row["seen_at"] for row in answer["items"])
+
+
+# ---------------------------------------------------------------- 2027-01-03 の点検で見つけた道
+def test_a_secret_project_name_is_not_in_the_link_either(far, monkeypatch):
+    """秘密らしい・守る資料のプロジェクト名は、題だけでなく、開く所（ref）にも入れない。受け取る側は、行を捨てずに Project Lab の先頭を開く。"""
+    from app.board import guard
+
+    def check(names):
+        if any("守る資料" in name for name in names):
+            raise guard.Refused("guarded", "x")
+
+    monkeypatch.setattr(guard, "check_content_sync", check)
+    monkeypatch.setattr(work, "_names", {})
+    projects = [(work._item(f"project:{at}", "command", name, "running", f"/project-lab?project={name}&run={at}"), None) for at, name in enumerate((KEY, "守る資料", "my-app"))]
+    monkeypatch.setattr(work, "_projects", lambda _look: projects)
+    answer = far.work()
+    assert KEY not in answer.text and "守る資料" not in answer.json().__repr__()
+    rows = [desk_seen._row(row) for row in answer.json()["rows"] if row["id"].startswith("project:")]
+    assert {(row["title"], desk_seen._place("pc", row["id"], row["ref"])) for row in rows} == {("実行", "/project-lab?on=pc"), ("my-app の実行", "/project-lab?on=pc&project=my-app&run=2")}
+
+
+def test_rows_beyond_the_limit_are_told(far, monkeypatch):
+    """全部は返せない時は、切った事を答えに入れる。"""
+    assert far.work().json()["cut"] is False
+    rows = [(work._item(f"project:{at}", "command", "a", "running", f"/project-lab?project=a&run={at}"), None) for at in range(40)]
+    monkeypatch.setattr(work, "_projects", lambda _look: rows)
+    body = far.work().json()
+    assert body["cut"] is True and len(body["rows"]) == work.ITEMS_MAX - work.RECENT_MAX
+
+
+TWO = [_row(), _row("project:7", ref="my-app/7", kind="command", title="my-app の実行", status="running")]
+
+
+def _rest_and_return(world, rows: list[dict]) -> list[dict]:
+    nodes.state("pc").healthy = False
+    world.tick(600)
+    nodes.state("pc").healthy, world.far.rows = True, rows
+    return world.tick()
+
+
+@pytest.mark.parametrize("told", ["resting", "answer", "gone"])
+def test_terminal_rows_go_with_the_shell_permission(world, told):
+    """端末の許可だけが外れたら、端末の行は「終わった」にもせず、画面からもファイルからも消える。ほかの行は残る。"""
+    world.far.rows = TWO
+    world.tick()
+    if told == "gone":                                                             # もう「終わった」になっていた行も
+        assert {row["status"] for row in _rest_and_return(world, TWO[1:])} == {"gone", "running"}
+    nodes.state("pc").healthy = False
+    world.tick()
+    if told == "answer":                                                           # 司令塔はまだ知らず、相手の答えで分かる
+        world.far.terminals = False
+        rows = _rest_and_return(world, TWO[1:])
+    else:
+        world.permit = {"state": "approved", "allows": {"desk": True, "shell": False}}
+        rows = world.tick()
+    world.tick(60)
+    assert [row["id"] for row in rows] == ["pc:project:7"] and "aaaaaaaa" not in world.file.read_text()
+
+
+def test_an_old_machine_is_not_asked_every_time(world):
+    """この口の無い版（404 は addons/remote が lend_unsupported に直す）には、10 分休んでから頼む。"""
+    world.far.error = remote.RemoteError("lend_unsupported", "x", 409)
+    for _ in range(10):
+        world.tick()
+    assert world.far.asked == 1
+    world.tick(600)
+    assert world.far.asked == 2
+
+
+@pytest.mark.parametrize("text", ["", "{", "[]", "null", '{"pc": 3}', '{"pc": {"rows": [], "gone": [], "boot": 1e999, "seen_at": 1, "away": true, "created_at": "x"}}', "[" * 200000], ids=["empty", "half", "list", "null", "number", "endless", "deep"])
+def test_a_broken_file_is_made_again(world, text):
+    """控えが壊れていても、一覧は出て、次に読めた時に作り直す。"""
+    world.file.write_text(text)
+    assert desk_seen.rows() == []
+    world.far.rows = [_row()]
+    assert len(world.tick()) == 1 and json.loads(world.file.read_text())["pc"]["rows"]
+
+
+def test_one_row_for_one_thing(world):
+    """同じ id の行は 1 つ。答えに 2 つあっても、「終わった」とした物が戻っても。"""
+    world.far.rows = [_row(), _row(title="claude（二つ目）")]
+    assert len(world.tick()) == 1
+    assert [row["status"] for row in _rest_and_return(world, [])] == ["gone"]
+    world.far.rows = [_row()]
+    assert [row["status"] for row in world.tick()] == ["idle"]
+
+
+def test_rows_cut_by_the_limit_have_not_ended(world):
+    """相手が全部を返していない時は、無い行を「終わった」と言わない。"""
+    world.far.rows, world.far.cut = TWO, True
+    world.tick()
+    assert [row["status"] for row in _rest_and_return(world, TWO[:1])] == ["idle"]
+
+
+def test_times_and_names_are_made_sane(world):
+    """相手の時刻は「いま」より先にしない（先の時刻の行が、直前に終わった枠を取り続けない）。題が空なら、種類の言葉。"""
+    world.far.rows = [_row(started_at=1e300), _row("job:1", ref="", kind="tool", title=" \n", status="done", finished_at=world.now + 9e6)]
+    first, second = world.tick()
+    assert first["started_at"] == second["finished_at"] == int(world.now) and second["title"] == "作業"
+
+
+def test_rows_of_a_machine_that_never_returns_go(world):
+    """休んだまま 1 週間たった機械の様子は捨てる。"""
+    world.far.rows = TWO
+    world.tick()
+    nodes.state("pc").healthy = False
+    assert len(world.tick(6 * 86400)) == 2 and world.tick(86400) == [] and "aaaaaaaa" not in world.file.read_text()
+
+
+def test_the_time_of_seeing_survives_a_restart(world):
+    """様子が変わらないまま長く起きていても、司令塔を起動し直した後に出る「最後に見た時刻」は 10 分より古くならない。"""
+    world.far.rows = [_row()]
+    for _ in range(600):
+        world.tick()
+    last = world.now
+    desk_seen.reset()
+    nodes.state("pc").healthy = False
+    [row] = world.tick()
+    assert last - row["seen_at"] <= 630
+
+
+def test_a_machine_registered_again_is_another_machine(world):
+    """同じ番号で登録し直した機械に、前の機械の様子を出さない。控えも捨てる。"""
+    world.far.rows = [_row()]
+    world.tick()
+    nodes.state("pc").healthy = False
+    world.nodes = [{**PC, "created_at": "2027-01-09"}]
+    assert desk_seen.rows() == [], "次の見回りの前でも"
+    world.nodes = [PC]
+    assert len(desk_seen.rows()) == 1
+    world.nodes = [{**PC, "created_at": "2027-01-09"}]
+    world.tick()
+    assert "aaaaaaaa" not in world.file.read_text()
+
+
+def test_the_health_check_reads_them(world, monkeypatch):
+    """健康確認の 1 回ごとに読む（これが無いと、一覧そのものが出ない）。"""
+    world.far.rows = [_row()]
+
+    async def nothing(*_args, **_kw):
+        return None
+
+    async def stop(_seconds):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(nodes, "probe_all", nothing)
+    monkeypatch.setattr(node_ops, "idle_tick", nothing)
+    only_in(monkeypatch, nodes, "asyncio", sleep=stop)
+    with pytest.raises(asyncio.CancelledError):
+        asyncio.run(nodes.health_loop())
+    assert len(desk_seen.rows()) == 1
