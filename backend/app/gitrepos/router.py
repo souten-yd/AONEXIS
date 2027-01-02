@@ -68,6 +68,7 @@ def login_terminal(
     try:
         session = manager.create_session(
             command="gh auth status || gh auth login --web --git-protocol https; gh auth setup-git 2>/dev/null; exec bash",
+            owner=user.id,
         )
     except RuntimeError as e:
         raise HTTPException(status_code=409, detail=str(e))

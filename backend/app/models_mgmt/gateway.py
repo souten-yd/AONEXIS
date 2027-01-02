@@ -38,7 +38,7 @@ from app.config import data_dir
 from app.models_mgmt import llm_trace, vram_gate, weights
 from app.models_mgmt.container_runtime import PROCESS_RUNTIMES
 from app.security.crypto import decrypt_text, encrypt_text
-from app.security.localhost import is_loopback
+from app.security.localhost import bearer_of, is_loopback
 
 router = APIRouter(prefix="/llm", tags=["llm-gateway"])
 
@@ -106,18 +106,17 @@ def _authorize(request: Request) -> None:
     from app.addons import lending
     from app.news import hub_main
 
-    if hub_main.link_of_key(hub_main.bearer_of(request)) is not None:
+    bearer = bearer_of(request)
+    if hub_main.link_of_key(bearer) is not None:
         return            # つないだ Noesis ごとの専用の鍵。使ってよいのがメインだけなのは _gate が見る
-    if (bearer := hub_main.bearer_of(request)).endswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
+    if bearer.endswith(lending.LINK_KEY):      # 6 桁でつないだ AONEXIS ごとの専用の鍵（link/offer.py）
         if lending.key_owner(bearer) is not None:
             return        # 許可した管理者がまだ有効かは _gate が見る
         raise HTTPException(status_code=401, detail="この鍵のつながりは取り消されています")
     expected = get_api_key()
     if not expected:
         raise HTTPException(status_code=503, detail="ゲートウェイのAPIキーが未発行です")
-    header = request.headers.get("authorization") or ""
-    provided = header[7:].strip() if header.lower().startswith("bearer ") else ""
-    if not provided or not secrets.compare_digest(provided, expected):
+    if not bearer or not secrets.compare_digest(bearer, expected):
         raise HTTPException(status_code=401, detail="APIキーが正しくありません")
 
 
@@ -128,7 +127,7 @@ async def _gate(request: Request, *, task: bool = True) -> None:
     from app.news import hub_main
 
     await asyncio.to_thread(hub_main.refuse_other, request)
-    bearer = hub_main.bearer_of(request)
+    bearer = bearer_of(request)
     if bearer.endswith(lending.LINK_KEY) and not await asyncio.to_thread(lending.key_works, bearer):
         raise HTTPException(status_code=403, detail="この機械をつないだ管理者が無効になったため、使えません")
     reason = await asyncio.to_thread(llm_tasks.off_reason, usage_placement.usage_of_headers(request.headers)) if task else ""

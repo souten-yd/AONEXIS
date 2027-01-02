@@ -570,7 +570,7 @@ def goes_there(name: str, arguments: dict[str, Any]) -> bool:
 def tool(team: dict[str, Any], name: str, arguments: dict[str, Any], *, trusted: bool) -> dict[str, Any]:
     """道具を相手の機械で行う。形と答えは、手元のチームと同じ。通信の失敗は TeamError。"""
     short, args = name.removeprefix("control_deck.nexarch_team_"), {k: v for k, v in arguments.items() if k != "team_id"}
-    if trusted and short in ("roles", "settings", "finish"):
+    if trusted and (short in ("roles", "settings", "finish") or short == "task" and args.get("action") == "fix_checks"):
         args["confirmed_by_user"] = True
     settings = args.get("settings")
     if short == "settings" and isinstance(settings, dict) and "notify" in settings and args.get("confirmed_by_user") is True:

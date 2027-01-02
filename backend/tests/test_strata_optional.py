@@ -74,3 +74,20 @@ def test_strata_uninstall_only_managed_cli_and_engine(tmp_path, monkeypatch):
     assert not (root / "managed.json").exists()
     assert not component.exists()
     assert (models / "example.gguf").exists()
+
+
+def test_update_failure_names_the_engine_that_failed():
+    """目的: Strata の更新が一部だけ通らなかった時に、本当に失敗した所を見せる。
+    評価: 失敗を言う行が出る。うまくいった種類の行と「既定の整え直し」の覚え書きは出ない。終了コード 6 は「前の版のまま使えます」。失敗を言う行が無ければ、出力の終わりを見せる。
+    対象: app/models_mgmt/strata.py の _update_failure
+    根拠: 2027-01-02 の自動更新。出力の終わりだけを見せていて、失敗していない行が失敗に見えた。"""
+    out = (
+        "Engine   0.1.98 failed its test start: it did not answer a one-token probe. 0.1.94 is still in use.\n"
+        "Model engine  Engine for Qwen4-35B-A3B updated from 0.1.100 to 0.1.101.\n"
+        "Models  Could not auto-refresh defaults for: strata-x.json.\n"
+    )
+    text = strata._update_failure(subprocess.CompletedProcess([], 6, out, ""))
+    assert "0.1.98 failed its test start" in text and "前の版のまま使えます" in text
+    assert "0.1.100" not in text and "auto-refresh" not in text
+    plain = strata._update_failure(subprocess.CompletedProcess([], 1, "stopped halfway\n", ""))
+    assert plain == "Strata更新に失敗しました: stopped halfway"

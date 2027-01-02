@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from fastapi import Depends, HTTPException, Request, WebSocket, status, Response
@@ -68,6 +69,14 @@ def user_permissions(user: User) -> set[str]:
         return set(json.loads(user.role.permissions_json))
     except Exception:
         return set()
+
+
+def sight(user: User) -> Callable[[object], bool]:
+    """持ち主のある物（端末・コンソール・チーム・自動実行）を、この人に見せてよいか。本人と管理者だけ（sees(0) が真なら管理者）。
+    持ち主の記録が無い物（前の版で作った物）は、管理者の物として扱う。見えない物は「無い」と答える（在ることも教えない）。"""
+    if "settings.manage" in user_permissions(user):
+        return lambda _owner: True
+    return lambda owner: bool(owner) and str(owner) == str(user.id)
 
 
 def require_permission(permission: str):

@@ -40,7 +40,7 @@ def _fake(monkeypatch, tmp_path, turn, *, autosave_results=None, chain=None, swi
     async def fake_resolve(name="", path=""):
         return tmp_path
 
-    async def fake_ensure(project, owner):
+    async def fake_ensure(project, owner, *, conversation):
         return server
 
     async def fake_exists(srv, sid):

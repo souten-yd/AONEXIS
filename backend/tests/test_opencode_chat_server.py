@@ -287,7 +287,7 @@ def test_code_mode_records_tools_and_permissions_and_answers_them(admin_client, 
     async def fake_resolve(name="", path=""):
         return tmp_path
 
-    async def fake_ensure(project, owner):
+    async def fake_ensure(project, owner, *, conversation):
         server.owner = owner
         return server
 

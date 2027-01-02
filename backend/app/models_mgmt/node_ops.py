@@ -156,6 +156,14 @@ def going_down(node_id: str, within: float) -> bool:
     return min(since(_asked(node_id).get("at"), _clock()), since(last.get("at"), _clock())) <= within
 
 
+def rests_by_us(node_id: str) -> bool:
+    """この AONEXIS が自動で止めて、その後に起きたのをまだ見ていないか（人が止めた機械は数えない）。"""
+    if asked := _asked(node_id):
+        return asked.get("by") == "auto"
+    log = (nodes.get(node_id) or {}).get("power_log") or []
+    return bool(log) and log[-1].get("what") == "sleep" and log[-1].get("by") == "auto"
+
+
 def went_down(node_id: str) -> None:
     """応答が切れたのを見た。頼んでいたなら「眠った」と数える（頼みが受け付けられただけでは数えない。眠れない機械が、眠った回数の上限に達するため）。"""
     if asked := _asked(node_id):
@@ -164,8 +172,13 @@ def went_down(node_id: str) -> None:
 
 
 def _still_up(node_id: str) -> None:
-    """応答が続いている。頼んでから DOWN_WAIT_S たっていたら、止まらなかったとして理由を画面に残す。"""
+    """応答が続いている。相手がやめたと知らせてきたら、そう出す。知らせが無いまま DOWN_WAIT_S たっていたら、止まらなかったとして理由を画面に残す。"""
     asked = _asked(node_id)
+    if asked.get("ask") and asked["ask"] == nodes.state(node_id).stayed:
+        nodes.remember(node_id, "sleep_asked", None)
+        _idle_refused[node_id] = ["使い始めたので、休むのをやめました"]
+        _audit_log.warning("audit action=inference_node.power node=%s result=stayed", node_id)
+        return
     if asked and not since(asked.get("at"), _clock()) < DOWN_WAIT_S:
         nodes.remember(node_id, "sleep_asked", None)
         _idle_refused[node_id] = ["止めるよう頼みましたが、動いたままです（その機械の OS が止めている物がないか確かめてください）"]
@@ -189,7 +202,7 @@ async def power(node: dict, action: str, force: bool = False, by: str = "hand") 
 
     node_board.emit(node, f"power_{action}", {"force": bool(force)})
     _idle_since.pop(node["id"], None)
-    asked = {"at": round(_clock(), 1), "by": by} if action != "reboot" else None
+    asked = {"at": round(_clock(), 1), "by": by, "ask": str(body.get("ask") or "")[:64]} if action != "reboot" else None
     await asyncio.to_thread(nodes.remember, node["id"], "sleep_asked", asked)      # 「眠った」と数えるのは、応答が切れてから（went_down）
     return body
 

@@ -58,13 +58,14 @@ class AttachmentStore:
         if self._root.exists():
             shutil.rmtree(self._root, ignore_errors=True)
         self._root.mkdir(parents=True, exist_ok=True)
+        self._owners: dict[str, int] = {}       # 名前 → 置いた人（置き場と同じく、このプロセスの間だけ）
         os.chmod(self._root, 0o700)
 
     @property
     def root(self) -> Path:
         return self._root
 
-    def put(self, data: bytes, content_type: str) -> Attachment:
+    def put(self, data: bytes, content_type: str, owner: int = 0) -> Attachment:
         """画像を置いて、ターミナルへ打ち込むパスを返す。"""
         suffix = IMAGE_SUFFIXES.get(content_type.split(";")[0].strip().lower())
         if suffix is None:
@@ -83,6 +84,7 @@ class AttachmentStore:
         staging.write_bytes(data)
         os.chmod(staging, 0o600)
         staging.replace(path)
+        self._owners = {**{name: who for name, who in self._owners.items() if (self._root / name).exists()}, path.name: owner}
         self._enforce_limits()
         logger.info("terminal attachment stored: %s (%d bytes)", path.name, len(data))
         return Attachment(identifier, path, len(data), time.time() + TTL_SECONDS)
@@ -90,6 +92,9 @@ class AttachmentStore:
     def list(self) -> list[Attachment]:
         self._sweep()
         return sorted(self._entries(), key=lambda item: item.path.stat().st_mtime)
+
+    def owner(self, name: str) -> int:
+        return self._owners.get(name, 0)
 
     def clear(self) -> None:
         for entry in self._entries():

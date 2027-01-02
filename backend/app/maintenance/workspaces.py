@@ -29,6 +29,7 @@ from pathlib import Path
 from app.maintenance import sandbox
 from app.maintenance.sandbox import Sandbox, SandboxError
 from app.platforms import host
+from app.security import git_guard
 
 logger = logging.getLogger("control_deck.workspaces")
 
@@ -233,11 +234,7 @@ def create(username: str, source: str, name: str = "", *, target: str = "",
     box = sandbox.create(name, str(repo), ref, owner=username, capabilities=caps, target=target, adopt=adopt_mode)
     box.meta["workspace_source"] = source
     sandbox._save_meta(box.path, box.meta)
-    result = summary(box)
-    if source.startswith(CODEDEV_PREFIX):
-        # 作業場は git の履歴から作る。元のフォルダの未コミットの変更は入らない
-        result["source_dirty"] = bool(sandbox._git("status", "--porcelain", cwd=repo))  # 元は利用者のもの（信用する）
-    return result
+    return summary(box)          # 作業場は git の履歴から作る。元のフォルダの未コミットの変更は入らない
 
 
 def set_ops(name: str, username: str, level: str) -> dict:
@@ -325,15 +322,22 @@ def ws_ref(name: str) -> str:
 
 
 def _host_git(*args: str, cwd: Path, timeout: int = GIT_TIMEOUT) -> str:
-    """ホストの git。箱の作業ツリー（の中）では動かさない（箱の AI が書ける設定・フックで実行されるため）。"""
+    """ホストの git。箱の作業ツリー（の中）では動かさない（箱の AI が書ける設定・フックで実行されるため）。
+    export.git（設定はホストが書いた物だけ）のほかは、Files で書けるリポジトリなので、別のプログラムを起こす設定があれば断る。"""
     try:
         inside = cwd.resolve().is_relative_to(sandbox.root().resolve())
     except OSError:
         inside = True
     if inside:
         raise SandboxError("箱の中ではホストの git を動かしません")
+    argv, env = ["git", *args], None
+    if sandbox._data_dir() / "workspaces" not in (cwd, cwd.parent):
+        try:
+            argv, env = git_guard.command(cwd, *args), git_guard.environment(os.environ)
+        except git_guard.UnsafeRepository as exc:
+            raise SandboxError(str(exc)) from exc
     try:
-        result = subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, timeout=timeout, check=False)
+        result = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, text=True, timeout=timeout, check=False)
     except subprocess.TimeoutExpired as exc:
         raise SandboxError(f"git {' '.join(args[:2])} がタイムアウトしました") from exc
     if result.returncode != 0:

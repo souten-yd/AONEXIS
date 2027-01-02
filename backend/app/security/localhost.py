@@ -69,3 +69,9 @@ def is_loopback(request: Request) -> bool:
     if not address.is_loopback or request.scope.get("http_version") in ("0.9", "1.0") or _relayed(request) or not _addressed_to_loopback(request):
         return False
     return request.headers.getlist(REQUIRED_HEADER) == [REQUIRED_VALUE]
+
+
+def bearer_of(request: Request) -> str:
+    """Authorization の Bearer の鍵。無ければ空。"""
+    header = request.headers.get("authorization") or ""
+    return header[7:].strip() if header.lower().startswith("bearer ") else ""
