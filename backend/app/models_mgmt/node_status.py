@@ -155,6 +155,11 @@ def _self_update() -> list[str]:
     return ["AONEXIS の更新が動いている"] if self_update.going() else []
 
 
+def lent_out() -> list[str]:
+    """ほかの機械から任された仕事（コマンド・チーム・画面）だけの理由。"""
+    return _lent_work() + _lent_teams() + _desk()
+
+
 def _desk() -> list[str]:
     from app.addons import desk
 
@@ -281,9 +286,11 @@ def _due_soon(due: datetime | None, now: datetime, whose: str) -> list[str]:
 
 
 def _soon() -> list[str]:
-    """この機械が、すぐ後に自分で動かす予約。"""
-    now = datetime.now(timezone.utc)
-    return _due_soon(_next_booking(now), now, "")
+    """この機械が、すぐ後に自分で動かす予約と、オプション機能の自動更新。"""
+    from app.features import auto_update
+
+    now, update = datetime.now(timezone.utc), auto_update.awaited(datetime.now())
+    return _due_soon(_next_booking(now), now, "") + ([update] if update else [])
 
 
 def booked_for(node_id: str) -> list[str]:

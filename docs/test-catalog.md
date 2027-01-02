@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 626 ファイル、7950 テスト（目的の未記入 7 ファイル）
+- backend: 626 ファイル、7955 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -3331,6 +3331,9 @@
 - `test_off_by_default_and_time_is_validated`
 - `test_runs_once_a_day_after_the_time`
 - `test_waits_while_in_use`
+- `test_a_machine_is_kept_awake_shortly_before_the_update` — 目的: 決めた時刻の直前に眠らせない。評価: 10 分前からだけ理由が出る。切・済んだ日・見張りの無い起動では出ない。日をまたぐ時刻でも同じ。
+- `test_an_update_missed_in_sleep_waits_for_the_work_the_machine_was_woken_for` — 目的: 時刻を眠って過ぎた機械が仕事のために起こされても、すぐには更新しない。起きて 10 分たち、任された仕事も済んでから始め、始まるまで眠らせない。
+- `test_an_update_that_cannot_start_does_not_keep_the_machine_awake` — 目的: 更新が始められないまま、機械がいつまでも眠れなくならない。始めて失敗した分は、その日はもう待たない。
 - `test_updates_only_managed_healthy_features_and_keeps_going`
 - `test_api_routes_are_not_taken_by_feature_actions` — /features/auto-update は /{feature_id}/{action} に取られない（固定のパスを先に置く）。
 - `test_an_isolated_copy_updates_features_only_when_chosen` — 目的: 隔離したまま使い続ける本体でも、更新を許した起動ならオプション機能の自動更新が動く。検証用の起動では動かない。
@@ -6509,6 +6512,7 @@
 - `test_build_shape_matches_node_agent_words`
 - `test_a_quiet_machine_may_be_stopped` — 呼ばれて働く Add-on（GPU を借りる・成果物を書き出す）・動かせない Add-on・待っているだけのシェル・画面に入ったまま触っていない人は数えない。
 - `test_work_that_would_be_lost_is_counted`
+- `test_an_update_of_aonexis_keeps_the_machine_awake` — 目的: 本体の更新（予定・実行中）の途中で眠らせない・電源を切らない。消えた更新の記録が残っていても、いつまでも眠れなくはならない。
 - `test_heavy_work_outside_aonexis_keeps_the_machine_awake` — 目的: SSH を切った後も動く学習・変換のように、AONEXIS の知らない重い仕事がある間は眠らせない。CPU の重い仕事は、聞かれた最初の 1 回から分かる。
 - `test_the_sleep_blockers_of_the_os_are_read` — 目的: 更新・バックアップ・動画の再生などが OS に頼んだ「眠らせないで」を尊重する。待たせるだけの印（delay）では止めない。
 - `test_unknown_blockers_keep_the_machine_awake_but_a_machine_without_them_may_sleep` — 目的: 眠りを止めている物があるかを OS に確かめられないときは眠らせない。busctl・logind の無い機械を、そのためにいつまでも起こしておかない。
@@ -6546,6 +6550,7 @@
 - `test_the_usual_wake_time_is_not_learned_from_a_machine_already_up` — 目的: 最初の確認でもう起きていた機械の秒を「起きるまでの秒」として覚えない（短い秒を覚えると WoL を早く見切り、起きかけの機械の電源ボタンを押す）。
 - `test_concurrent_wakes_become_one`
 - `test_gives_up_at_timeout_with_reason_and_backs_off`
+- `test_a_machine_seen_awake_is_woken_again_after_an_earlier_failure` — 目的: 1 回起こせなかった機械でも、その後に人が起こして使えていたなら、次に眠ったときはまた起こす。
 - `test_resends_while_waiting`
 - `test_status_shows_waking_while_waiting`
 - `test_auto_wake_off_does_not_wake`
@@ -13297,8 +13302,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 899・試験 8790・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
-- 対象が消えた試験（統廃合の候補）: 467 件
+- 試験ファイル 899・試験 8795・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 対象が消えた試験（統廃合の候補）: 469 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13424,6 +13429,8 @@
   - `backend/tests/test_desk.py`: `chat_persist.list_conversations。根拠: 2027-01-01 利用者「なんか二つあるのは何で？」。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `箱へ写す・つなぐ Python のファイル。評価: 写した 1 枚を、app も追加の部品も無い Python で読み込んで例外が出ない。`（ファイルが無い）
   - `backend/tests/test_dev_sandbox.py`: `file:backend/app/maintenance/sandbox.py。評価: どの thread が受け取った時点でも、/bin などがそろっている。`（ファイルが無い）
+  - `backend/tests/test_feature_auto_update.py`: `file:backend/app/features/auto_update.py（awaited）。根拠: 2027-01-02 の通しの試しで、10 分後に更新がある機械が自動で眠った。`（ファイルが無い）
+  - `backend/tests/test_feature_auto_update.py`: `file:backend/app/models_mgmt/node_status.py（lent_out）。根拠: 2027-01-02 の通しの試し。起きて 1 分以内に更新の判断が走った。`（ファイルが無い）
   - `backend/tests/test_feature_auto_update.py`: `feature_auto_update_loop。評価: 更新を許した起動と本番だけが、時刻の判断まで進む。`（ファイルが無い）
   - `backend/tests/test_feature_boot_restore.py`: `restore_feature_services。評価: 有効なサービスを 1 度だけ起こし、片付けを呼ばない。切ってあれば起こさない。`（ファイルが無い）
   - `backend/tests/test_feature_host_support.py`: `features/router・ops_tools.addon_update・features/cli・auto_update。根拠: 一覧から外すのは list_features だけで、ほかは KNOWN_FEATURES を見る。`（ファイルが無い）
@@ -13791,7 +13798,7 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 158 |
+| `models` | 25 | 159 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
