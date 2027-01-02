@@ -108,12 +108,17 @@ def test_machines_busy_only_for_our_own_work():
 
 
 def test_outside_cpu_work_shows_working_but_does_not_speed_up(admin_client, monkeypatch):
-    """本物の道筋（node_status.in_use → 機械の区画 → 要約）: AONEXIS の外の CPU の仕事が基準に届くと、この機械は「動いている」と理由を出すが、要約の busy は偽のまま。"""
+    """本物の道筋（node_status.in_use → 機械の区画 → 要約）: AONEXIS の外の CPU の仕事が基準に届くと、この機械は「動いている」と理由を出すが、要約の busy は偽のまま。
+    全部の試験を 1 つのプロセスで流すと、前の試験の Job の記録や机の覚えが残っている（Linux の検査で落ちた。2027-01-02）。それは AONEXIS の仕事に数えるのが正しいので、ここでは空にしておく。"""
     import psutil
 
+    from app.maintenance import auto_update
     from app.models_mgmt import node_status
 
     summary.reset()
+    monkeypatch.setattr(auto_update, "job_reasons", lambda *, titles=True: [])
+    for other in ("_terminal_work", "_project_runs", "_resident_addons", "_lent_results", "_lent_teams", "_lent_work", "_desk", "_standby"):
+        monkeypatch.setattr(node_status, other, lambda: [])
     cores = psutil.cpu_count() or 1
     monkeypatch.setattr(psutil, "getloadavg", lambda: (cores, cores, cores))          # 5 分の負荷が基準（コア数の 3 割）を大きく超える
     reasons = node_status.in_use()
@@ -122,7 +127,9 @@ def test_outside_cpu_work_shows_working_but_does_not_speed_up(admin_client, monk
     body = admin_client.get(URL).json()
     here = next(item for item in body["sections"]["machines"]["items"] if item["here"])
     assert here["state"] == "working" and any(node_status.is_outside(one) for one in here["uses"]), here
-    assert here["ours"] is False and body["busy"] is False, {k: summary._is_busy(k, v) for k, v in body["sections"].items()}
+    busy = {k: summary._is_busy(k, v) for k, v in body["sections"].items()}
+    assert here["ours"] is False and busy["machines"] is False, here
+    assert body["busy"] is any(busy.values()), busy          # ほかの区画（実行中のジョブなど）が忙しければ、前の試験の残りでも真
     summary.reset()
 
 

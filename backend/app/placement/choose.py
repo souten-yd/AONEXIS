@@ -78,6 +78,8 @@ def _refusal(machine: Mapping[str, Any], kind: str, tasks: Sequence[Any], settin
         return "応答しません（この機械から起こす設定はありません）"
     if not machine["awake"] and not setting.wake:
         return "寝ています（起こさない設定です）"
+    if not machine["awake"] and setting.mode != "fixed" and machine.get("by_hand"):
+        return "寝ています（ゲームをする機械なので、自動では起こしません）"
     if where != "work":
         return ""
     reasons = [lacks(machine, task.needs) for task in tasks]
