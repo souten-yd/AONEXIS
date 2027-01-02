@@ -23,6 +23,7 @@ import json
 import logging
 import re
 import secrets
+import threading
 import time
 from collections import deque
 from dataclasses import dataclass
@@ -163,6 +164,8 @@ STAND_IN_HEADER = "X-Control-Deck-Stand-In"      # ゲートウェイの応答�
 TURN_HEADER = "X-Control-Deck-Turn"              # 内部の依頼の見出し: どの会話の回（返事の id）の依頼か。「今すぐ答える」と来歴を、その回にだけ当てる
 _TURN_KEY = secrets.token_bytes(32)              # この起動だけの鍵。回の印は、これで署名した物だけを受ける（外から来た見出しは捨てる）
 _waiting: dict[str, dict[asyncio.Future, str]] = {}      # 機械 → 起きるのを待っている依頼（→ その回）。「この機械で今すぐ答える」で抜ける
+_answers: dict[tuple[str, str], tuple[float, str]] = {}          # (用途, 頼まれたモデル) → 最後に送った・答え始めた (時刻, 機械)。ホームが、動いている作業の機械を描くため
+_answers_lock = threading.Lock()
 _left: deque[str] = deque(maxlen=200)              # 「今すぐ答える」で待つのをやめた回
 _stood: deque[dict] = deque(maxlen=50)             # 代わりに答えた記録（回・用途・答えた機械とモデル）。会話の来歴に 1 行を残すため
 _turn: contextvars.ContextVar[str] = contextvars.ContextVar("node_router_turn", default="")
@@ -212,6 +215,22 @@ def read_turn(request: Any) -> str:
     value = str((getattr(request, "headers", None) or {}).get(TURN_HEADER.lower()) or (getattr(request, "headers", None) or {}).get(TURN_HEADER) or "")
     turn, _, mark = value.rpartition(".")
     return turn if turn and hmac.compare_digest(mark, _sign(turn)) else ""
+
+
+def note_answer(usage: str, asked: str, machine: str) -> None:
+    """この用途・このモデルの依頼に、いま送った・答え始めた機械を覚える（この起動の間だけ。中身も、だれの依頼かも残さない）。"""
+    key = (usage, (asked or "auto")[:200])
+    with _answers_lock:          # 振り分けは別のスレッドから、答え始めはイベントループから書く
+        _answers.pop(key, None)
+        while len(_answers) >= 200:
+            _answers.pop(next(iter(_answers)))
+        _answers[key] = (time.time(), machine or nodes.LOCAL_ID)
+
+
+def answering(usage: str, asked: str, since: float, until: float | None = None) -> str | None:
+    """この用途・このモデルの依頼に、since（〜until）の間に最後に送った・答え始めた機械。その間の記録が無ければ None。"""
+    at, machine = _answers.get((usage, (asked or "auto")[:200]), (0.0, ""))
+    return machine if machine and since <= at and (until is None or at <= until) else None
 
 
 def answer_here(node_id: str, turn: str) -> int:
@@ -1274,3 +1293,4 @@ def reset() -> None:
     _waiting.clear()
     _left.clear()
     _stood.clear()
+    _answers.clear()

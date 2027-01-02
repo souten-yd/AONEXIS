@@ -63,10 +63,10 @@ work: {
     id: string;
     kind: "chat" | "team" | "code" | "command" | "tool" | "media" | "workflow" | "terminal" | "lent";
     title: string; status: "running" | "queued" | "waiting" | "done" | "failed";
-    machine: string;               // machines.items[].id
+    machine: string;               // machines.items[].id。実際に送った機械の記録が先、無ければいま頼むと行く所（node_router.look）。機械が決まっていなければ空の文字
     model: string | null; started_at: number | null; finished_at: number | null;
     progress: { done: number | null; total: number | null; text: string } | null;
-    branch: { repo: string; name: string; base: string | null; changes: number | null } | null;
+    branch: { repo: string; name: string; base: string | null; changes: number | null; stale?: true } | null;      // stale = 読み直せず、前の値を出している（置き場が返らない・時間切れ）
     ask: string | null;            // 人を待っている中身の短い文（質問・許可）。待っていなければ null
     to: string;                    // 押すと開く画面
     via: string | null;            // モデルが機械の外（OpenRouter・契約の CLI など）で動くとき、その名前
@@ -80,7 +80,7 @@ work: {
 
 - 毎秒変わる値（GPU の使用率など）は 5 に丸める。手元の細かい値は、今のメトリクスの WebSocket から画面が足す。
 - `git` を呼ぶのは動いている作業の作業場所だけ・60 秒使い回し・時間切れ 2 秒（1 つの場所の全部で 4 秒、要約が待つのは 1 秒）・イベントループの外。利用者の索引（`.git/index`）は書き換えない。
-- 固まったディスクで全体を止めない: 区画を待つのは 4 秒まで。間に合わない区画は前の値を出して `stale: string[]` に名前を入れ、前の値が無ければ `errors: string[]` に入れて抜く。返らない置き場は 5 分読まず、2 本目も出さない。
+- 固まったディスクで全体を止めない: 区画を待つのは 4 秒まで。間に合わない区画は前の値を出して `stale: string[]` に名前を入れ、前の値が無ければ `errors: string[]` に入れて抜く。前の値の区画から作った区画（アプリ → 要対応、使用中の理由 → 機械）も `stale` に入れる。`stale_at: { [区画名]: 秒 }` は元の値を取った時刻（画面が「◯分前」と出す。一度も読めていない物が元なら、その区画の時刻は無い）。返らない置き場は 5 分読まず、2 本目も出さない。
 - 権限: `machines` は `system.view`、`work` は `workflows.run`（本人の物。だれの物でもない仕事は、今の `_not_jobs` と同じく管理者だけ）。
 
 ## 5. 見た目

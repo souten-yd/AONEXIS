@@ -40,7 +40,8 @@ def world(client, monkeypatch, tmp_path):
     monkeypatch.setattr(run, "runs_dir", lambda: tmp_path / "runs")
     monkeypatch.setattr(manager, "list_sessions", lambda: [])
     monkeypatch.setattr(nodes, "list_nodes", lambda: [INFER])
-    monkeypatch.setattr(node_router, "destination", lambda model, usage="": (INFER, model) if model == "m-far" else None)
+    monkeypatch.setattr(node_router, "look", lambda model, usage, **_: node_router.Outlook(INFER if model == "m-far" else None, model))
+    monkeypatch.setattr(node_router, "_answers", {})
     with SessionLocal() as db:
         db.query(ProjectRun).delete(), db.query(WorkflowExecution).delete()
         db.commit()
@@ -320,3 +321,46 @@ def test_reading_git_does_not_write_the_users_index(tmp_path):
     before = (index.read_bytes(), index.stat().st_mtime_ns, index.stat().st_ino)
     assert branches.Reader().of(str(repo))["changes"] == 1
     assert (index.read_bytes(), index.stat().st_mtime_ns, index.stat().st_ino) == before
+
+
+def test_running_auto_is_drawn_where_it_runs(me, monkeypatch):
+    """「自動」の会話・OpenCode・子エージェントは、実際に送った機械に描く。次の依頼の行き先（node_router.look）が別の機械でも、動いている作業は動かさない。
+    始まる前の記録・終わった後の記録・ほかの用途の記録は使わず、そのときは look の答え。断られる依頼は、機械を決めない（空の文字）。"""
+    monkeypatch.setattr(nodes, "get", lambda ident: INFER if ident == "infer" else None)
+    now, next_one = time.time(), [node_router.Outlook(None, "m-here")]
+    monkeypatch.setattr(node_router, "look", lambda model, usage, **_: next_one[0])
+    child = {"id": "t1", "name": "task", "status": "running", "input": {"description": "調べる"}, "started_at": now - 5}
+    code = _chat(me, {"mode": "code", "model_ref": "auto", "tools": [child]}, title="作る", created_at=now - 60)
+    chat = _chat(me, {"model_ref": "auto"}, title="話す", created_at=now - 60)
+
+    def seen() -> list[str]:
+        rows = {row["id"]: row for row in _items(me)}
+        return [rows[f"job:{code.id}"]["machine"], rows[f"job:{code.id}"]["parts"][0]["machine"], rows[f"job:{chat.id}"]["machine"]]
+
+    assert seen() == ["local", "local", "local"]
+    node_router.note_answer("opencode", "auto", "infer")
+    assert seen() == ["infer", "infer", "local"]
+    node_router.note_answer("assistant", "auto", "infer")
+    assert seen() == ["infer", "infer", "infer"]
+    next_one[0] = node_router.Outlook(INFER, "m-far")
+    for usage in ("opencode", "assistant"):
+        node_router.note_answer(usage, "auto", "local")
+    assert seen() == ["local", "local", "local"]
+    monkeypatch.setattr(node_router, "_answers", {("opencode", "auto"): (now - 600, "local"), ("assistant", "auto"): (now - 600, "local")})
+    assert seen() == ["infer", "infer", "infer"]
+    next_one[0] = node_router.Outlook(None, "", "refuse")
+    assert seen() == ["", "", ""]
+
+
+def test_old_branch_is_marked(tmp_path, monkeypatch):
+    """読み直せない間の枝は、前の値に stale: true を付ける（いまの値と見せない）。読めれば印は消える。"""
+    repo, clock, real = _repo(tmp_path / "r"), [0.0], time.monotonic
+    fresh = branches.Reader().of(str(repo))
+    assert fresh["name"] == "feat/x" and "stale" not in fresh
+    monkeypatch.setattr(branches.time, "monotonic", lambda: real() + clock[0])
+    clock[0] = branches.KEEP_S + 1
+    monkeypatch.setattr(branches, "_resting", lambda disk, now: True)
+    assert branches.Reader().of(str(repo)) == {**fresh, "stale": True}
+    monkeypatch.undo()
+    monkeypatch.setattr(branches, "KEEP_S", 0.0)
+    assert branches.Reader().of(str(repo)) == fresh

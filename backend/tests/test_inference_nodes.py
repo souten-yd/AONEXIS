@@ -427,6 +427,7 @@ def test_gateway_end_to_end_routes_to_node(admin_client, mocks):
     reply = admin_client.post("/api/v1/llm/v1/chat/completions", headers=auth,
                               json={"model": "mock-m", "messages": [{"role": "user", "content": "hi"}]})
     assert reply.status_code == 200 and reply.json()["choices"][0]["message"]["content"] == "from-mock"
+    assert node_router.answering("other", "mock-m", 0) == "mac"          # 答えた機械の記録（ホームが、動いている作業の機械を描く）
     # 守る資料の要求（機密の印）は手元のノードへ。手元が落ちたらクラウドへ逃がさず 503
     conf = {**auth, "x-control-deck-confidential": "1"}
     assert admin_client.post("/api/v1/llm/v1/chat/completions", headers=conf, json={"model": "mock-m", "messages": []}).status_code == 200

@@ -398,3 +398,54 @@ def test_a_section_that_stops_later_shows_the_last_value(fake, monkeypatch):
 
     fresh, old = asyncio.run(go())
     assert "stale" not in fresh and old["stale"] == ["machines"] and old["sections"]["machines"] == fresh["sections"]["machines"] and "errors" not in old
+
+
+def test_sections_made_from_an_old_section_are_marked_too(fake, monkeypatch):
+    """前の値で出すアプリから作った要対応・返らない「使用中の理由」から作った機械の区画にも stale を付け、stale_at は元の値を取った時刻（秒）。使い回している間も印は残り、読めれば消える。
+    使用中の理由を一度も読めていなければ、機械の区画は印だけで、時刻は入れない。"""
+    import threading
+
+    gate, hang, clock = threading.Event(), [True], Clock()
+    monkeypatch.setattr(summary, "_now", clock)
+    monkeypatch.setattr(summary, "SECTION_SECONDS", .3)
+
+    def source(value):
+        async def compute(user):
+            if hang[0]:
+                await asyncio.to_thread(gate.wait, 10)
+            return value
+        return compute
+
+    async def attention(user):
+        await summary._get("apps", None, wait=.1)
+        return []
+
+    async def machines(user):
+        try:
+            await summary._get("machine_uses", None, wait=.1)
+        except summary.Unread:
+            pass
+        return {"items": [], "standby": None}
+
+    for name, compute in {"apps": source({"items": [], "n": 1}), "machine_uses": source([]), "attention": attention, "machines": machines}.items():
+        monkeypatch.setitem(summary._COMPUTE, name, compute)
+
+    async def go():
+        first = await summary.build(_user(1))          # 一度も読めていない
+        gate.set()
+        await asyncio.sleep(.1)
+        hang[0], clock.t = False, clock.t + 3600
+        fresh, taken = await summary.build(_user(1)), int(time.time())
+        gate.clear()
+        hang[0], clock.t = True, clock.t + 3600
+        old, again = await summary.build(_user(1)), await summary.build(_user(1))
+        gate.set()
+        await asyncio.sleep(.1)
+        hang[0], clock.t = False, clock.t + 3600
+        return first, fresh, taken, old, again, await summary.build(_user(1))
+
+    first, fresh, taken, old, again, after = asyncio.run(go())
+    assert first["stale"] == ["machines"] and first["stale_at"] == {} and {"apps", "attention"} <= set(first["errors"])
+    assert "stale" not in fresh and "stale_at" not in fresh and "stale" not in after
+    assert old["stale"] == again["stale"] == ["apps", "attention", "machines"] and old["stale_at"] == again["stale_at"]
+    assert set(old["stale_at"]) == {"apps", "attention", "machines"} and all(abs(at - taken) <= 1 for at in old["stale_at"].values())
