@@ -945,6 +945,15 @@ def test_lost_reply_does_not_start_twice(world):
     assert len(world.lender.runs) == 2
 
 
+def test_the_key_of_a_request_is_not_used_again_after_a_restart():
+    """目的: 本体を起動し直して続きから動いた Job が、前の起動と同じ印で頼まない（相手は同じ印なら前の答えを返すので、別の頼みが前の物に化ける）。
+    評価: 同じ Job の印を、別のプロセス 2 つと、1 つのプロセスの中で 2 回作り、全部違う。対象: remote_run._Watch.key。根拠: 2027-01-03 の点検（通し番号が起動ごとに 1 へ戻っていた）。"""
+    code = "from app.addons import remote_run as r; w = r._Watch('job:j1'); print(w.key(), w.key())"
+    made = [subprocess.run([sys.executable, "-c", code], cwd=Path(__file__).parents[1], env={**os.environ, "CONTROL_DECK_ISOLATED": "1"}, capture_output=True, text=True, timeout=60).stdout.split() for _ in range(2)]
+    keys = [key for one in made for key in one]
+    assert len(set(keys)) == 4 and all(key.startswith("j1:") and len(key) <= 120 for key in keys)
+
+
 @pytest.mark.parametrize("lost_reply", [False, True])
 def test_cancel_reaches_the_lender(world, monkeypatch, lost_reply):
     """目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。

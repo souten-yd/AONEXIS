@@ -44,7 +44,7 @@
 ```
 { "addon": "media-forge", "kind": "agent_tools", "contribution": "media.generate",
   "payload": { "input": {…}, "correlation": {"job_id": "…"} },
-  "key": "<借りる側の Job と通し番号>",
+  "key": "<借りる側の Job・起動ごとの印・通し番号>",
   "uploads": { "grant:<借りる側の id>": "<upload_id>" },
   "exports": [ "grant:<借りる側の id>" ],
   "local_only": false }

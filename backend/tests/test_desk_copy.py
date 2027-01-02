@@ -637,15 +637,20 @@ def test_the_other_side_keeps_its_own_file_rules(two, path, code):
     assert sorted(one.name for one in two.here.iterdir()) == ["a"]
 
 
-def test_no_room_on_the_receiving_side(two, monkeypatch):
+@pytest.mark.parametrize(("seen", "why"), [(False, "ディスクの空きが少ない"), (True, "空き容量")])
+def test_no_room_on_the_receiving_side(two, monkeypatch, seen, why):
+    """目的: 受ける側に空きが無ければ、どちら向きの写しも理由を出して失敗し、途中の物を残さない。空きは 30 秒覚えているので、もう分かっている時（始める前に断る）と、まだ前の値が残っている時（書く前に断る）の両方。
+    評価: 覚えている空きをどちらかに決めて（前後の試験へ漏らさず、時間でも変わらない）、両向きに写す。対象: maintenance.service.require_room・archives。"""
     from app.files import archives
     from app.addons import lending
+    from app.maintenance import service
 
+    monkeypatch.setattr(service, "_disk_seen", {two.here.stat().st_dev: (time.monotonic() + 3600, "ok", 10**12)} if seen else {})
     top = fill(two.there)
     full = lambda _path: shutil._ntuple_diskusage(10**12, 10**12, 65 * 1024 * 1024)  # noqa: E731
     monkeypatch.setattr(archives.shutil, "disk_usage", full)
     job = two.job(two.take(top))
-    assert job["status"] == "failed" and "空き容量" in job["error"] and list(two.here.iterdir()) == []
+    assert job["status"] == "failed" and why in job["error"] and list(two.here.iterdir()) == []
     assert lending.shutil is archives.shutil
     job = two.job(two.give(top))
     assert job["status"] == "failed" and "空き容量" in job["error"]

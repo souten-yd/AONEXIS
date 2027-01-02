@@ -88,9 +88,10 @@ def _groups(items: list[ChatQueuedRequest]) -> list[list[ChatQueuedRequest]]:
     return groups
 
 
-async def dispatch_queue(conv_id: str, *, report_busy: bool = False) -> dict | None:
+async def dispatch_queue(conv_id: str, *, pressed: bool = False) -> dict | None:
     """生成中でなければ、送信待ちの先頭のまとまりを送る。送れないまとまりは「送れなかった」にして次へ進む
-    （先頭が送れないと後ろが永久に残っていた。レビュー指摘）。送ったら send の結果を返す。"""
+    （先頭が送れないと後ろが永久に残っていた。レビュー指摘）。送ったら send の結果を返す。
+    pressed は、人が「今すぐ送る」を押した: 「起こさずに」は押した頼みのとおりにし（中断した回の「再開」と同じ）、更新中で送れない時はその断りを返す。"""
     lock = _queue_locks.setdefault(conv_id, asyncio.Lock())
     async with lock:
         db = SessionLocal()
@@ -110,11 +111,11 @@ async def dispatch_queue(conv_id: str, *, report_busy: bool = False) -> dict | N
                     body = cp.SendBody.model_validate({**first, "content": "\n\n".join(i.content for i in group),
                                                     "attachments": attachments, "mode_choice": "",
                                                     "research_depth": "", "agent_choice": "", "model_choice": ""})
-                    with prefs.skipping(first.get(NO_WAKE) is True):       # 前の回の Job の中から送ることがある。そちらの頼み方を引き継がない
+                    with prefs.skipping(prefs.wanted() == prefs.SKIP if pressed else first.get(NO_WAKE) is True):       # 前の回の Job の中から送ることがある。そちらの頼み方を引き継がない
                         result = await cp._start_send(db, conv, body, conv.owner_user_id)
                 except cp.ChatUpdateBusy:
                     db.rollback()
-                    if report_busy:
+                    if pressed:
                         raise
                     return None  # Leave it queued; the user can send it after the update.
                 except Exception as e:  # noqa: BLE001 - 送れないまとまりは印を付けて次へ
@@ -368,7 +369,7 @@ async def dispatch_queue_now(conv_id: str, user: User = Depends(require_permissi
         item.status = "queued"          # 失敗したものも送り直す
         item.error = ""
     db.commit()
-    result = await dispatch_queue(conv_id, report_busy=True)
+    result = await dispatch_queue(conv_id, pressed=True)
     if result is None:
         raise HTTPException(status_code=409, detail="送れませんでした（送信待ちが空か、送れない内容です）")
     return result

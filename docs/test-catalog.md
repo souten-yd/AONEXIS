@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8097 テスト（目的の未記入 7 ファイル）
+- backend: 634 ファイル、8099 テスト（目的の未記入 7 ファイル）
 - E2E: 276 spec、862 テスト
 
 ## backend（backend/tests）
@@ -135,6 +135,7 @@
 - `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
 - `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
+- `test_the_key_of_a_request_is_not_used_again_after_a_restart` — 目的: 本体を起動し直して続きから動いた Job が、前の起動と同じ印で頼まない（相手は同じ印なら前の答えを返すので、別の頼みが前の物に化ける）。
 - `test_cancel_reaches_the_lender` — 目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
 - `test_a_cancel_waits_for_a_sleeping_lender_without_waking_it` — 目的: 取り消しを伝えるためだけには、眠っている機械を起こさず、聞きもしない。控えに残し、本体を起動し直しても、相手が次に起きた時に必ず伝える。
 - `test_a_run_the_lender_never_got_is_not_started_by_the_cancel` — 目的: 届く前にやめた仕事を、取り消しのために始めてしまわない。遅れて届くことがあるので、間を空けてもう 1 回だけ聞き、それで終わりにする。
@@ -2723,7 +2724,7 @@
 - `test_only_an_administrator_can_start_a_copy`
 - `test_what_cannot_work_is_refused_before_it_starts` — 寝ている・版が違う・場所が違うは、Job を作らずに理由を返す。寝ている機械は起こさない（fixture が、起こせば失敗にする）。
 - `test_the_other_side_keeps_its_own_file_rules` — 相手の置き場の外・見せない場所は、相手が断る。手元の Job は、その理由で失敗する。
-- `test_no_room_on_the_receiving_side`
+- `test_no_room_on_the_receiving_side` — 目的: 受ける側に空きが無ければ、どちら向きの写しも理由を出して失敗し、途中の物を残さない。空きは 30 秒覚えているので、もう分かっている時（始める前に断る）と、まだ前の値が残っている時（書く前に断る）の両方。
 - `test_a_restart_resumes_the_copy_and_leftovers_are_swept` — 手元が落ちた後は、同じ引数で始め直せる。相手が落ちて残った広げかけは、掃除が消す。
 - `test_the_copy_is_known_to_the_app_when_it_starts` — 起動しただけで、続きから始められる Job に登録されている（使うときまで読み込まないと、再起動の後に続かない。2026-12-28、2 台の確かめで見つけた）。
 - `test_a_file_on_the_other_machine_can_be_attached_to_a_chat` — 目的: 会話の添付に、相手のファイルを選べる。手元へ写してから、ふつうの添付と同じ決まり（種類・大きさ）で扱い、途中の物は残さない。
@@ -10724,6 +10725,7 @@
 - `test_a_machine_found_asleep_on_the_way_is_asked_the_same` — 目的: 起きていると思って送り、途中で眠っていたと分かった頼みも、初めから眠っていた頼みと同じ断り（問いか、起こさない訳）になる。評価: 健康確認の間に機械を落として 1 回、眠ったと分かってからもう 1 回送る。対象: node_router._refusal。
 - `test_a_request_to_go_without_waking_neither_wakes_waits_nor_asks` — 目的: 見出し X-Placement-Wake: no の頼みは、設定が何でも（選ぶ前でも）、起こさず・起きるのを待たず・聞かず、いま使える所で動かす。どこでも出来なければ、いつもの 503。予約や Add-on の頼みでも同じ。
 - `test_a_waiting_message_keeps_its_own_request_not_to_wake` — 目的: 送信待ちの発言は、送った時の「起こさずに」で動く。前の回の頼み方が漏れず、自分の分も失わない。頼み方の違う発言は 1 つにまとめない。
+- `test_sending_now_follows_the_press` — 目的: 止まっていた発言を人が「今すぐ送る」で送る時は、入れた時ではなく、押した時の頼み方で動く（中断した回の「再開」と同じ扱い）。
 - `test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
 - `test_the_switch_shows_what_really_happens` — 目的: 画面の「休んでいたら自動で起こす」は、サーバーの 1 つの値（wake_on）で、人の頼みでも Add-on の頼みでも、実際に起こすかと同じ。切り替えれば、その場で両方変わる。
 - `test_every_road_that_shows_a_machine_says_the_same_about_it` — 目的: 応答しない機械の様子（言葉・最後に見た時刻・起きるまでの秒）は、どの口でも同じ値。上限と一言もサーバーが作る。設定を変えられない人にも、配り方の口から届く。
@@ -13521,7 +13523,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8959・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 試験ファイル 910・試験 8961・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
 - 対象が消えた試験（統廃合の候補）: 494 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -14034,7 +14036,7 @@
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
 | `distributed-work` | 5 | 9 |
-| `features-registry` | 16 | 37 |
+| `features-registry` | 16 | 36 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 11 |
@@ -14061,7 +14063,7 @@
 | `system` | 6 | 15 |
 | `terminal` | 12 | 11 |
 | `web-egress` | 3 | 19 |
-| `workflows` | 36 | 98 |
+| `workflows` | 36 | 97 |
 
 試験の無い機能: なし
 

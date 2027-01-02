@@ -308,6 +308,33 @@ def test_a_waiting_message_keeps_its_own_request_not_to_wake(admin_client, monke
     assert seen == [("ふつう", False, False), ("起こさずに", True, True), ("またふつう", False, False)]
 
 
+@pytest.mark.parametrize(("stored", "pressed"), [(True, False), (False, True), (True, True)])
+def test_sending_now_follows_the_press(admin_client, monkeypatch, stored, pressed):
+    """目的: 止まっていた発言を人が「今すぐ送る」で送る時は、入れた時ではなく、押した時の頼み方で動く（中断した回の「再開」と同じ扱い）。
+    評価: 「起こさずに」で入れた・ふつうに入れた発言を、逆の頼み方で押して送り、始まった回と Job の印を見る。対象: chat_queue.dispatch_queue_now。根拠: 2027-01-03 の点検。"""
+    from app.database import SessionLocal
+    from app.models import ChatMessage, Conversation, User
+
+    seen, cid = [], f"n{time.time_ns()}"
+    _chat_turn(monkeypatch, seen)
+    with SessionLocal() as db:
+        db.add(Conversation(id=cid, owner_user_id=db.query(User).filter(User.username == "admin").one().id, title="t"))
+        db.flush()
+        db.add(ChatMessage(id=f"m{cid}", conversation_id=cid, role="assistant", content="", status="stopped", meta_json="{}"))
+        db.commit()
+
+    def post(path, quiet, body):
+        answer = admin_client.post(f"/api/v1/chat/conversations/{cid}/queue{path}", json=body, headers={**CSRF_HEADERS, **({prefs.NO_WAKE_HEADER: "no"} if quiet else {})})
+        assert answer.status_code in (200, 201), answer.text
+
+    post("", stored, {"content": "待っていた発言", "model": "test", "base_url": "http://127.0.0.1:9/v1", "hold": True})
+    post("/dispatch", pressed, {})
+    until = time.time() + 20
+    while not seen and time.time() < until:
+        time.sleep(0.02)
+    assert seen == [("待っていた発言", pressed, pressed)]
+
+
 def test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake(admin_client, monkeypatch, tmp_path):
     """目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
     評価: 送る時に書かれる記録を見て、中断した形から再開し、始まった回の印を見る。対象: chat_resume.save_record・_handle・resume_turn。"""
