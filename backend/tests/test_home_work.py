@@ -26,6 +26,7 @@ from app.models import ChatMessage, Conversation, ProjectRun, User, Workflow, Wo
 from app.models_mgmt import node_router, nodes
 from app.terminals.manager import manager
 from app.work import run
+from tests.conftest import only_in
 
 INFER = {"id": "infer", "name": "推論機", "base_url": "http://192.0.2.5:8000/v1", "kind": "linux", "models": ["m-far"], "enabled": True}
 SAID = "内緒の相談の書き出し"
@@ -357,7 +358,7 @@ def test_old_branch_is_marked(tmp_path, monkeypatch):
     repo, clock, real = _repo(tmp_path / "r"), [0.0], time.monotonic
     fresh = branches.Reader().of(str(repo))
     assert fresh["name"] == "feat/x" and "stale" not in fresh
-    monkeypatch.setattr(branches.time, "monotonic", lambda: real() + clock[0])
+    only_in(monkeypatch, branches, "time", monotonic=lambda: real() + clock[0])
     clock[0] = branches.KEEP_S + 1
     monkeypatch.setattr(branches, "_resting", lambda disk, now: True)
     assert branches.Reader().of(str(repo)) == {**fresh, "stale": True}

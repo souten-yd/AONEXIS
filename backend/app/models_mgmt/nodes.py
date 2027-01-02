@@ -1107,6 +1107,12 @@ async def _get(client: httpx.AsyncClient, url: str, headers: dict, timeout: floa
     return response.status_code, http_body.json_of(response.content), (time.monotonic() - started) * 1000
 
 
+def _replaced(node: dict) -> bool:
+    """確かめている間に、登録の宛先か証明書が変わったか。前の宛先の答えで、新しい登録の様子を上書きしないために見る。"""
+    now = get(node["id"])
+    return now is not None and any((now.get(key) or "") != (node.get(key) or "") for key in ("base_url", "tls_fingerprint"))
+
+
 async def probe(node: dict) -> dict:
     """1 台の健康確認（/v1/models と /health を並べて読む）。結果を状態へ反映し、読んだ内容を返す。"""
     st = state(node["id"])
@@ -1154,8 +1160,10 @@ async def probe(node: dict) -> dict:
             if sl_status == 200 and isinstance(sl_body, list):
                 slots_total = len(sl_body)
                 st.slots_busy_remote = sum(1 for s in sl_body if isinstance(s, dict) and s.get("is_processing"))
-    st.last_checked = time.time()
     result: dict = {"ok": False, "ms": round(m_ms, 1), "busy": False}
+    if await asyncio.to_thread(_replaced, node):
+        return {**result, "error": "確かめている間に登録が変わりました"}
+    st.last_checked = time.time()
     if (parsed.get("info") or {}).get("agent_version"):
         st.info = parsed.get("info")
         from app.models_mgmt import node_ops
