@@ -427,9 +427,10 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
     homehub = 家のハブ（QnapHomeHub）経由で SwitchBot が電源ボタンを押す（homehub_device = ハブの機器の id）。電源を切った状態からも起こせる。
     homehub で mac_address もあれば、wake_order（wol_first = 既定 / homehub_first）の順で両方を試す。
     wake_timeout_s（起きるまで待つ上限。既定 120 秒）・auto_wake（寝ていたら振り分けから自動で起こす。既定 切）・
+    keep_asleep（この機械は、自動では起こさない。「まかせ方」を選んだ後だけに効く例外 = placement/wake.py）・
     idle_action（使われていないとき none / suspend / poweroff。既定 none。処理は node_ops.idle_tick・代理の /control/power）・idle_suspend_min（既定 30。回数で延びる = power/policy.py）。
     can_suspend は idle_action が none でない印（idle_action が無い頃の設定と版のため。true だけ来たら suspend と読む）。broadcast は家の LAN（プライベートの範囲）だけ受ける。"""
-    base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False,
+    base = {"wake": "none", "mac_address": "", "broadcast": "", "wake_port": 9, "wake_timeout_s": 120, "auto_wake": False, "keep_asleep": False,
             "can_suspend": False, "idle_action": None, "idle_suspend_min": 30, "homehub_device": "", "wake_order": "wol_first"}
     base.update(current or {})
     if isinstance(value, dict):
@@ -471,7 +472,7 @@ def normalize_power(value: Any, current: dict | None = None) -> dict:
     if not 1 <= port <= 65535:
         raise NodeError("power.wake_port は 1〜65535 の数です")
     return {"wake": base["wake"], "mac_address": mac.lower().replace("-", ":"), "broadcast": broadcast, "wake_port": port,
-            "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]),
+            "wake_timeout_s": _bounded_int(base["wake_timeout_s"], 10, 900, 120), "auto_wake": bool(base["auto_wake"]), "keep_asleep": bool(base["keep_asleep"]),
             "can_suspend": base["idle_action"] != "none", "idle_action": base["idle_action"], "idle_suspend_min": _bounded_int(base["idle_suspend_min"] or 30, 1, 1440, 30),
             "homehub_device": device, "wake_order": base["wake_order"]}
 
@@ -1480,7 +1481,11 @@ def view(node: dict) -> dict:
         warming, status = True, "waking"       # 起こして待っている間は、RunPod の「起動中」と同じ見せ方
     if not node.get("enabled", True):
         status = "disabled"
-    return {"provider": provider, "warming": warming, "wake_last": node_wake.last_result(node["id"]), "block_reason": (runpod.block_reason() if provider else ""),
+    from app.models_mgmt import node_words
+
+    rest = node_words.rest(node, st.answered_at) if status in ("asleep", "down") and not provider else ""
+    return {"provider": provider, "rest": rest, "rest_text": node_words.REST.get(rest, ""), "seen_at": max(st.answered_at, float(node.get("seen_at") or 0)) or None,
+        "warming": warming, "wake_last": node_wake.last_result(node["id"]), "block_reason": (runpod.block_reason() if provider else ""),
         "id": node["id"], "name": node["name"], "base_url": node["base_url"], "kind": node["kind"],
         "trust": node["trust"], "effective_trust": trust, "trust_reason": reason,
         "trust_confirmed_at": node.get("trust_confirmed_at", ""), "trust_confirmed_by": node.get("trust_confirmed_by", ""),

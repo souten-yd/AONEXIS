@@ -218,6 +218,11 @@ def test_changing_the_setting_needs_the_right_and_is_recorded(admin_client, rows
     from app.database import SessionLocal
     from app.models import AuditLog
 
+    def written() -> list[str]:
+        with SessionLocal() as db:
+            return [row.resource_id for row in db.query(AuditLog).filter(AuditLog.action == "placement.change")]
+
+    before = len(written())                              # 同じ DB で、ほかの試験も配り方を変える
     changed = put(admin_client, "check", mode="fixed", machines=["pc"], spread="one", wake=False)
     assert changed.status_code == 200, changed.text
     assert store.get("check") == Setting(mode="fixed", machines=["pc"], spread="one", wake=False)
@@ -225,8 +230,7 @@ def test_changing_the_setting_needs_the_right_and_is_recorded(admin_client, rows
     assert put(admin_client, "check", mode="fixed", machines=["gone"]).status_code == 422
     assert put(admin_client, "check", mode="fixed").status_code == 422
     assert put(admin_client, "moon").status_code == 404
-    with SessionLocal() as db:
-        assert [row.resource_id for row in db.query(AuditLog).filter(AuditLog.action == "placement.change")] == ["check"]
+    assert written()[before:] == ["check"]
     admin_client.cookies.clear()
     assert put(admin_client, "check", mode="auto").status_code == 401 and admin_client.get("/api/v1/placement").status_code == 401
 

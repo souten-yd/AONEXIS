@@ -437,9 +437,9 @@ ROUTES: tuple[Route, ...] = (
           "借りている Add-on の画面（/addon-frame/<Add-on>/…。addons/screen.py）も同じ道で出す: 入口と確かめ（cookie・bridge の印）は手元のままで、上流だけを相手の同じ口に替える。答えには必ず sandbox を足し、転送は同じ Add-on の画面の下だけ。"
           "8 MiB を超える本文（16 MiB まで）と、画面で選んだ手元のファイルは、今ある預かり（/lend/uploads）で送る（ファイルは、手元の機械とみなした相手だけ）。書き出しは、相手の箱（/lend/desk/grants）から取り、大きさと SHA-256 を確かめて、選んだフォルダへ上書きせずに置く"),
     Route("ui-placement", "frontend", "backend", "api",
-          "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）", ("auth", "audit", "no_secrets"),
-          _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py"), "ui",
-          "見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。様子を見るだけでは、寝ている機械を起こさない"),
+          "仕事の配り方（種類ごとに、自動か手で決めた機械か・1 台か並べてか・起こしてよいか）と、機械の姿・使えない理由・いま頼んだらどこへ行くか（/api/v1/placement）。まかせ方の設定 2 つ（/prefs。休んでいる機械・家の外の AI）、自分で決めた物の一覧（/pins）、聞いてからの問いと答え（/asks）", ("auth", "audit", "no_secrets"),
+          _o("placement/router.py", "placement/store.py", "placement/pick.py", "placement/teams.py", "placement/prefs.py", "placement/pins.py", "placement/asks.py", "placement/wake.py"), "ui",
+          "見るのは workflows.run、変えるのは settings.manage。Add-on・LLM・Nexarch のチームは、それぞれの今の設定が正本で、ここは読み書きを渡すだけ。家の外の AI も、RunPod の「お任せ」と上限・クラウドの「外部への送信」と上限が正本で、前に許した所より広げず、上限が無ければ「上限まで自動」を断る。問いに答えられるのは頼んだ人だけ（だれの頼みか分からない物は settings.manage）で、「はい」は 1 回だけ通す。様子を見るだけでは、寝ている機械を起こさない"),
     Route("addon-delegation", "addons", "addons", "api",
           "Add-on が別の Add-on の機能を、実行中の Host Job の中から呼ぶ（委譲。最初の使い手は TaleForge→SonicForge の声と音声の生成）。"
           "入力・出力の本文は Host を通るだけで記録しない。ファイルは呼ぶ側の grant を相手向けの短命な写し（10 分）にして渡す",

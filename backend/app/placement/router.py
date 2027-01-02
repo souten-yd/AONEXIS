@@ -6,7 +6,7 @@
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
@@ -16,12 +16,12 @@ from app.audit import service as audit
 from app.commander.teams import TeamError
 from app.database import SessionLocal
 from app.models import User
-from app.models_mgmt import gateway, local_llm, nodes, usage_placement
+from app.models_mgmt import gateway, local_llm, node_wake, nodes, usage_placement
 from app.models_mgmt.nodes import LOCAL_ID
-from app.placement import choose, machines, pick, store, teams
+from app.placement import asks, choose, machines, pick, pins, prefs, store, teams
 from app.placement.choose import Task
 from app.placement.store import KINDS, Setting
-from app.security.deps import require_permission
+from app.security.deps import require_permission, user_permissions
 from app.work.units import UNITS_MAX, Needs
 
 router = APIRouter(prefix="/placement", tags=["placement"])
@@ -35,6 +35,20 @@ class PreviewBody(BaseModel):
     kind: str = Field(max_length=100)
     count: int = Field(default=1, ge=1, le=UNITS_MAX)
     needs: Needs = Needs()
+
+
+class PrefsBody(BaseModel):
+    """渡した設定だけを選ぶ。"""
+    model_config = ConfigDict(extra="forbid")
+
+    wake: Literal["auto", "ask", "never"] | None = None
+    outside: Literal["never", "ask", "auto"] | None = None
+
+
+class AnswerBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    yes: bool
 
 
 def _refuse(message: str, status: int = 422) -> HTTPException:
@@ -196,6 +210,55 @@ def _known(setting: Setting) -> None:
         raise _refuse(f"登録されていない機械です: {missing[0][:64]}")
 
 
+# ---- まかせ方（prefs.py）・自分で決めた物（pins.py）・聞いてから（asks.py） ----
+
+@router.get("/prefs")
+def get_prefs(_user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    return prefs.view()
+
+
+@router.put("/prefs")
+def put_prefs(body: PrefsBody, request: Request, user: User = Depends(require_permission("settings.manage"))) -> dict[str, Any]:
+    try:
+        shown = prefs.choose(wake=body.wake, outside=body.outside)
+    except prefs.PrefError as exc:
+        raise HTTPException(status_code=422, detail={"code": "prefs_refused", "message": str(exc), "where": exc.where}) from exc
+    _record("placement.prefs", "prefs", body.model_dump(exclude_none=True), user, request)
+    return shown
+
+
+@router.get("/pins")
+def get_pins(_user: User = Depends(require_permission("settings.manage"))) -> dict[str, Any]:
+    return {"pins": pins.listing()}
+
+
+def _everyone(user: User) -> bool:
+    return "settings.manage" in user_permissions(user)
+
+
+@router.get("/asks")
+def get_asks(user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    """答えを待っている問い（自分の頼みの物。だれの頼みか分からない物は、管理者だけ）。"""
+    return {"asks": asks.listing(user.id, everyone=_everyone(user))}
+
+
+@router.post("/asks/{ask_id}")
+async def answer_ask(ask_id: str, body: AnswerBody, request: Request, user: User = Depends(require_permission("workflows.run"))) -> dict[str, Any]:
+    """はい = 起こし始める（待たない）か、その 1 回の送信を通す。頼み直すのは画面の側。いいえ = 何もしないで消す。"""
+    found = asks.take(ask_id, user.id, everyone=_everyone(user))
+    if found is None:
+        raise _refuse("その問いは、もうありません（期限が切れたか、答え終わっています）", 404)
+    if body.yes and found.what == "outside":
+        asks.let(found)
+    elif body.yes:
+        node = await asyncio.to_thread(nodes.get, found.target)
+        if node is None:
+            raise _refuse("その機械の登録が消えています", 404)
+        node_wake.start(node)
+    await asyncio.to_thread(_record, f"placement.ask.{found.what}", found.target, {"yes": body.yes, "by": found.by}, user, request)
+    return {"ok": body.yes, "what": found.what, "target": found.target}
+
+
 @router.put("/{kind}")
 async def change(kind: str, body: Setting, request: Request, user: User = Depends(require_permission("settings.manage"))) -> dict[str, Any]:
     """配り方を変える。`addon:<id>` と `llm` は、元の設定へ渡す。答えは、変えた後の GET と同じ。"""
@@ -215,10 +278,10 @@ async def change(kind: str, body: Setting, request: Request, user: User = Depend
         await asyncio.to_thread(store.put, kind, body)
     else:
         raise _refuse("その種類の仕事はありません", 404)
-    await asyncio.to_thread(_audited, kind, body, user, request)
+    await asyncio.to_thread(_record, "placement.change", kind, body.model_dump(), user, request)
     return await overview(user)
 
 
-def _audited(kind: str, setting: Setting, user: User, request: Request) -> None:
+def _record(action: str, target: str, values: dict[str, Any], user: User, request: Request) -> None:
     with SessionLocal() as db:
-        audit.record(db, "placement.change", user=user, resource_type="placement", resource_id=kind, request=request, metadata=setting.model_dump())
+        audit.record(db, action, user=user, resource_type="placement", resource_id=target, request=request, metadata=values)

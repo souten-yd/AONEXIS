@@ -3,7 +3,7 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 625 ファイル、7943 テスト（目的の未記入 7 ファイル）
+- backend: 626 ファイル、7953 テスト（目的の未記入 7 ファイル）
 - E2E: 273 spec、840 テスト
 
 ## backend（backend/tests）
@@ -7437,6 +7437,21 @@
 - `test_llm_is_only_a_window_to_the_usage_placement` — LLM の設定は、用途の割り当て（そのほか）がそのまま正本。並べ替えても、選んであるモデルは残る。
 - `test_team_follows_the_setting_of_nexarch` — チームの機械は Nexarch の設定が正本。ここで選べばそちらも変わり、そちらで変えればここにも出る。使えない理由は、チームの側の理由。
 
+### backend/tests/test_placement_prefs.py
+
+目的: 「まかせ方」の設定 2 つ・自分で決めた物の一覧・「聞いてから」の台帳と口（/api/v1/placement/prefs・pins・asks）。 目的: 選ぶまでは前の設定を読み替えて見せるだけで、選んでも前の設定より広く家の外へ出ないこと。上限が無ければ「上限まで自動」を選べないこと。 前に決めた指定が 1 行ずつ出て、書いてある戻し方がそのまま通ること。聞いた事は、頼んだ人だけが答えられ、1 回だけ通ること。 評価: RunPod とクラウドの設定のファイルを本物のまま書き、口を HTTP で呼んで、元の設定・監査・応答を見る。通信はしない。 対象: feature:distributed-work, file:backend/app/placement/prefs.py, file:backend/app/placement/pins.py, file:backend/app/placement/asks.py, file:backend/app/models_mgmt/node_words.py, api:GET /api/v1/placement/prefs, api:PUT /api/v1/placement/prefs, api:GET /api/v1/placement/pins, api:GET /api/v1/placement/asks, api:POST /api/v1/placement/asks/{ask_id} 根拠: docs/design-one-computer.md の 3 節・3.2・8.1。同じ観点の試験は無い（test_placement は種類ごとの配り方、test_runpod と test_cloud はそれぞれの設定そのもの）。
+
+- `test_before_choosing_the_old_settings_are_only_read` — 鍵が無ければ、家の外の AI は出さない印。選ぶまでは chosen が偽で、どこにも書かない。
+- `test_choosing_needs_the_right_and_is_recorded` — 見るのは誰でも（ログインした人）、変えるのは settings.manage。知らない値は 422、監査に残る。
+- `test_never_closes_the_old_switches_and_comes_back_to_the_same_width` — 「使わない」は、お任せと外部への送信を切る。戻すと、前に許していた所だけが開く。写しは持たない（ほかの画面で変えれば、答えも変わる）。
+- `test_auto_needs_a_limit_on_every_way_out` — 上限の無い出口が 1 つでもあれば「上限まで自動」は断り、直す所を返す。選んだ後で上限が消えたら、聞いてからに戻る。
+- `test_a_closed_cloud_is_not_opened_wider_than_a_person_chose` — 送ってよい機能を 1 つも選んでいない人の「聞いてから」は、機能を勝手に選ばず、選ぶ所を返す。
+- `test_every_pin_can_be_put_back_the_way_it_says` — 既定のままなら空。変えた物は 1 行ずつ出て、書いてある口をそのまま呼ぶと、その行だけが消える。
+- `test_a_question_is_answered_by_its_owner_and_lets_one_turn_through` — 持ち主の分かる問いは、その人だけが見て答える。送る方の「はい」は 1 回の返事だけを通し、いいえ・期限切れは何も通さない。
+- `test_saying_yes_to_a_machine_is_the_same_as_pressing_wake` — 起こす方の「はい」は、起こし始めるだけで待たない。登録の消えた機械は 404。
+- `test_resting_is_said_only_when_we_put_it_to_rest` — こちらが休ませた記録があり、その後に起きていなければ「休んでいます」。無ければ言い切らない。起こして失敗した後は「届きません」。
+- `test_the_view_says_how_it_rests_and_when_it_was_seen` — nodes.view は、今の status を変えずに rest・rest_text・seen_at を足す。起きている機械の rest は空。最後に見た時刻は再起動の後も残る。
+
 ### backend/tests/test_platform_owners.py
 
 目的: 待受の持ち主と、常駐の中のプロセスを答える OS の窓口（手元の LLM の証明の土台）。 目的: `listeners`・`unit_pids` が、本物の口とプロセスに対して正しく答え、言い切れない相手を「分からない」にすること。 根拠: 証明の側の試験はこの窓口を差し替えるので、窓口が常に空を返す壊れ方をしても合格していた（2026-12-27 の評価）。 そうなると、Linux では来歴の証明が、Mac では鍵の会話が全部断られる。 対象: platforms/linux.py・platforms/macos.py。評価: 自分で口を開け、子を起こして聞く。systemd と launchd の答えだけ差し替える。
@@ -13285,7 +13300,7 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 898・試験 8783・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
+- 試験ファイル 899・試験 8793・目的の未記入 3（ラベル無しの従来の説明 192・対象を書いていない 412）
 - 対象が消えた試験（統廃合の候補）: 467 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13770,8 +13785,8 @@
 | `board` | 0 | 10 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
-| `distributed-work` | 4 | 7 |
-| `features-registry` | 16 | 35 |
+| `distributed-work` | 5 | 7 |
+| `features-registry` | 16 | 36 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
 | `hardware-tuning` | 1 | 10 |
@@ -13779,17 +13794,17 @@
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 157 |
+| `models` | 25 | 158 |
 | `news` | 3 | 38 |
 | `nexarch` | 8 | 58 |
 | `one-desk` | 8 | 0 |
-| `opencode` | 5 | 39 |
+| `opencode` | 5 | 40 |
 | `patents` | 1 | 10 |
 | `platform-core` | 3 | 4 |
 | `project-lab` | 7 | 28 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 134 |
+| `self-update` | 7 | 135 |
 | `settings` | 2 | 28 |
 | `shell` | 5 | 2 |
 | `skills` | 2 | 8 |

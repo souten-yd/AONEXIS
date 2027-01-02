@@ -66,6 +66,18 @@ def put(kind: str, setting: Setting) -> None:
         keystore.write_json(_path("placement.json"), raw)
 
 
+def raw(name: str) -> dict:
+    """placement.json の、種類ごとの設定でない項目（prefs.py）。"""
+    value = keystore.read_json(_path("placement.json")).get(name)
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def put_raw(name: str, value: dict) -> None:
+    with _lock:
+        held = keystore.read_json(_path("placement.json"))
+        keystore.write_json(_path("placement.json"), {**held, name: value})
+
+
 def local_share() -> float:
     """この機械の cores のうち、配る仕事に使ってよい割合。残りは画面の応答のため。"""
     value = keystore.read_json(_path("placement.json")).get("local_share")
@@ -94,4 +106,4 @@ def remember(project: str, seconds: Iterable[tuple[str, str, float]]) -> None:
         keystore.write_json(_path("work-seconds.json"), {"rows": [*held, *new.values()][-SECONDS_KEPT:]})
 
 
-__all__ = ["KINDS", "LOCAL_ID", "SEND", "Past", "Setting", "get", "local_share", "past", "put", "remember"]
+__all__ = ["KINDS", "LOCAL_ID", "SEND", "Past", "Setting", "get", "local_share", "past", "put", "put_raw", "raw", "remember"]
