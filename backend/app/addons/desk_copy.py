@@ -21,7 +21,7 @@ from urllib.parse import urlencode
 import httpx
 from fastapi import HTTPException
 
-from app.addons import lending, remote, remote_run
+from app.addons import lending, remote, remote_run, stops
 from app.addons.desk_tree import BLOCK, DIGEST, SENT
 from app.addons.remote import Link, RemoteError
 from app.files import service as files
@@ -55,7 +55,11 @@ async def reach(machine: str) -> dict:
 
 
 class DeskLink(Link):
-    """相手の desk の口への通信。どの頼みにも、手元の版を添える。"""
+    """相手の desk の口への通信。どの頼みにも、手元の版を添える。owner は、写しを頼んだ人（起こす前に聞く相手）。"""
+
+    def __init__(self, node: dict, owner: int | None = None) -> None:
+        super().__init__(node)
+        self.owner = owner
 
     async def __aenter__(self) -> "DeskLink":
         from app.addons import at
@@ -131,9 +135,9 @@ class _Pull:
             self._asked.cancel()
 
 
-async def _take(node: dict, path: str, put: Callable[[_Pull], dict[str, Any]], say: Say, *,
+async def _take(node: dict, path: str, put: Callable[[_Pull], dict[str, Any]], say: Say, *, owner: int | None = None,
                 skip_rebuilt: bool = False, undo: Callable[[dict[str, Any]], None] | None = None) -> dict[str, Any]:
-    async with DeskLink(node) as link, contextlib.aclosing(_pieces(link, path, say, skip_rebuilt)) as flow:
+    async with DeskLink(node, owner) as link, contextlib.aclosing(_pieces(link, path, say, skip_rebuilt)) as flow:
         pull = _Pull(flow)
         return await save._disk(put, pull, stop=pull.stop, undo=undo)  # noqa: SLF001
 
@@ -152,14 +156,15 @@ def _need_hand(node: dict) -> None:
         raise RemoteError("lender_not_hand", f"{node['name']} は手元の機械として扱われていないため、ファイルを送れません（{nodes.effective_trust(node)[1]}）", 403)
 
 
-async def _give(node: dict, path: str, folder: str, name: str, say: Say, skip_rebuilt: bool) -> dict[str, Any]:
+async def _give(node: dict, path: str, folder: str, name: str, say: Say, skip_rebuilt: bool, owner: int | None) -> dict[str, Any]:
     _need_hand(node)
     say("中身を確かめています")
     pack, halt = await asyncio.to_thread(tree.Pack, path, skip_rebuilt=skip_rebuilt), threading.Event()
     try:
         if pack.size > lending.UPLOAD_TOTAL_LIMIT:
             raise tree.TreeError(f"ほかの機械へ一度に送れるのは {lending.UPLOAD_TOTAL_LIMIT // 1024**3} GB までです。中のフォルダを分けて写してください")
-        async with DeskLink(node) as link:
+        await stops.forget(node, stops.COPY, name)          # 前にやめた写しの続き。その時の取り消しが後から届いて、これから送る物を消さないように
+        async with DeskLink(node, owner) as link:
             digest = await save._disk(pack.sha256, halt.is_set, stop=halt.set)  # noqa: SLF001
             try:
                 upload_id = await remote_run.upload(link, pack.read, name, pack.size, digest, say)
@@ -176,17 +181,11 @@ async def _give(node: dict, path: str, folder: str, name: str, say: Say, skip_re
                 say(f"{node['name']} で広げています", answer.get("completed"), answer.get("total"))
     except BaseException:
         if not jobs.is_shutting_down():            # 再起動なら、送った分を残して続きから
-            await asyncio.wait({remote_run._spawn(_withdraw(node, name))}, timeout=remote_run.CANCEL_WAIT_S)  # noqa: SLF001
+            # 送った分を消してもらう。届かなければ控えに残る。伝わらなくても、相手が 3 日で消す
+            await asyncio.wait({remote_run._spawn(stops.stop(node, stops.COPY, [(name, "")]))}, timeout=remote_run.CANCEL_WAIT_S)  # noqa: SLF001
         raise
     finally:
         pack.close()
-
-
-async def _withdraw(node: dict, name: str) -> None:
-    """やめたことを相手へ伝え、送った分を消してもらう。伝わらなくても、相手が 3 日で消す。"""
-    with contextlib.suppress(RemoteError):
-        async with DeskLink(node) as link:
-            await link.patiently("DELETE", "/desk/tree", params={"name": name}, through_busy=True)
 
 
 # ---- Job ----
@@ -207,10 +206,10 @@ def _runner(params: dict[str, Any]) -> Callable[[jobs.Job], Awaitable[Any]]:
 
         if params["to_here"]:
             place = await asyncio.to_thread(tree.destination, folder)
-            made = await _take(node, path, lambda pull: tree.receive(pull, place, token), say, skip_rebuilt=lean,
+            made = await _take(node, path, lambda pull: tree.receive(pull, place, token), say, owner=job.owner_user_id, skip_rebuilt=lean,
                                undo=lambda made: tree.clear(Path(made["path"])))
         else:
-            made = await _give(node, path, folder, f"{SENT}{token}.tar", say, lean)
+            made = await _give(node, path, folder, f"{SENT}{token}.tar", say, lean, job.owner_user_id)
         if made.get("skipped_count"):
             names = "、".join(f"{row['path']}（{row['why']}）" for row in made["skipped"][:20])
             job.log(f"写さなかった物が {made['skipped_count']} 個あります: {names}")

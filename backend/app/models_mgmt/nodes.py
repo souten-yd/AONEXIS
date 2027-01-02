@@ -1280,6 +1280,13 @@ async def probe(node: dict) -> dict:
         from app.models_mgmt import node_ops
 
         await node_ops.after_probe(node, parsed)       # 代理の出来事（ゲーム・配信・異常・戻し）を拾い、板と通知へ。失敗しても健康確認は続ける
+    if m_status == 200 or parsed.get("busy"):
+        from app.addons import stops
+
+        try:
+            stops.came(node)           # 眠っている間に伝えられなかった取り消しを、裏で伝える
+        except Exception:  # noqa: BLE001 - 取り消しの後始末の失敗で、健康確認を落とさない
+            logger.exception("伝えていない取り消しを見られません node=%s", node["id"])
     if parsed.get("busy"):
         st.answered_at, st.game, st.busy_since = time.time(), parsed.get("game"), parsed.get("busy_since") or 0.0
         report_busy(node, parsed.get("reason") or "busy")
@@ -1465,8 +1472,10 @@ async def health_loop() -> None:
     while True:
         try:
             await probe_all()          # 起動の直後にも 1 回（CA の検証済みの印はメモリだけなので）
+            from app.addons import desk_seen
             from app.models_mgmt import node_ops
 
+            await desk_seen.tick()     # 起きている機械の、作業の一覧を覚える（休んだ後も、ホームに残すため）
             await node_ops.idle_tick()  # 使われていないノードを止める（power.idle_action のノードだけ。既定はそのまま）
         except asyncio.CancelledError:
             raise

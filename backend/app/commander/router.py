@@ -1044,6 +1044,9 @@ def stop_team_leader(
 
     if (answer := _elsewhere(team_id, "control", {"action": "stop"})) is not None:
         stopped = bool(answer.get("stopped"))
+        if not stopped:                     # 相手が休んでいる。次に起きた時に止まる
+            _team_audit(db, user, request, "leader.stop", team_id, running=True, waiting=True)
+            return {"stopped": False, "note": answer["note"]}
     else:
         stopped = _team_call(team_leader.stop, team_id)
         team_runner.stop_team(team_id)

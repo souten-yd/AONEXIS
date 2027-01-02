@@ -147,17 +147,18 @@ def _need(payload: dict) -> str:
     return "この長さの頼みが収まるモデルが、起きている機械にありません"
 
 
-def _asleep(payload: dict) -> tuple[dict, Any] | None:
+def _asleep(payload: dict, usage: str) -> tuple[dict, Any] | None:
     """起こせば使える、休んでいる手元の機械と、起こしてよいかの答え（起こしてよいかの表が許すか、聞けばよい機械で、依頼の収まるモデルを持つ）。起こしてよい機械が先で、
     ゲームをする機械は、ほかに起こす・聞く機械が無いときだけ。"""
     from app.placement import wake
 
+    who, by = node_router.asker(usage)
     asleep = [node for node in nodes.list_nodes()
               if node.get("enabled", True) and not node.get("provider") and nodes.is_hand(node) and not nodes.on_this_machine(node)
               and not nodes.is_available(node) and not nodes.state(node["id"]).busy and nodes.is_wakeable(node)
               and any(_fits(payload, node, model) for model in node.get("models") or [])]
     need = _need(payload) if any(nodes.games(node) is not False for node in asleep) else ""
-    answers = [(node, answer) for node in asleep if (answer := wake.ask(node, wake.PERSON, wake.HEAVY, need=need)).ok or answer.code == "ask"]
+    answers = [(node, answer) for node in asleep if (answer := wake.ask(node, who, wake.HEAVY, by=by, need=need)).ok or answer.code == "ask"]
     return min(answers, key=lambda row: (nodes.games(row[0]) is not False, not row[1].ok), default=None)
 
 
@@ -241,7 +242,7 @@ def _help(payload: dict, found: tuple | None, usage: str) -> tuple[dict, Any] | 
     """人が頼んだ重い仕事で、この機械では足りず、起きている機械にも空きが無いとき、起こす機械と、起こしてよいかの答え。found は _choose の答え。"""
     if found is None or found[2] is not None or not _heavy(usage) or not _short(payload, found[0]):
         return None
-    return _asleep(payload)
+    return _asleep(payload, usage)
 
 
 async def reach(payload: dict, plan: list[Candidate] | None, *, asked: str, usage: str) -> list[Candidate] | None:

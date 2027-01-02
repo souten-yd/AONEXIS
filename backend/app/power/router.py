@@ -154,6 +154,7 @@ def power_safety(
         "connected_terminals": terminal_streams.stream_count(),
         "connected_remote_desktops": remote_activity.count(),
         "reasons": node_status.in_use(),          # 止めると困る理由。ほかの機械から眠らせる前に聞かれる答えと、同じ 1 つの数え方
+        "left_open": node_status.left_open(),     # 働いてはいないが、電源を切る・再起動すると閉じる物
         "totp_required": get_config().security.require_totp_for_power,
         "totp_enabled": user.totp_enabled,
         "immediate": host.immediate_power,

@@ -27,6 +27,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.commander import status
 from app.platforms import host
+from app.terminals import activity
+from app.terminals.activity import CLI_NAMES
 
 logger = logging.getLogger(__name__)
 
@@ -134,26 +136,22 @@ def plan(row: dict, now: float) -> dict:
     return {"action": "send" if now >= due else "wait", "due": due}
 
 
-_CLI_NAMES = {"claude": "claude", "claude.exe": "claude", "codex": "codex", "codex.js": "codex",
-              "gemini": "gemini", "opencode": "opencode", "opencode.exe": "opencode", "opencode2": "opencode"}
-
-
 def _cli_of(session: dict) -> str:
     """普通のターミナルで動いている AI の CLI（claude・codex・gemini・opencode）。無ければ空。
 
     tmux の pane_current_command は Codex のように node で動くと「node」になるので、シェルの子を
     3 段まで辿り、実行ファイルの名前（引数の最初の 2 つ）で見分ける。"""
     program = str(session.get("program") or "")
-    if program in _CLI_NAMES:
-        return _CLI_NAMES[program]
+    if program in CLI_NAMES:
+        return CLI_NAMES[program]
     try:
         pid = int(session.get("pid") or 0)
     except (TypeError, ValueError):
         return ""
     for args in host.descendant_args(pid, 3) if pid > 0 else ():
         for arg in args[:2]:
-            if Path(arg).name in _CLI_NAMES:
-                return _CLI_NAMES[Path(arg).name]
+            if Path(arg).name in CLI_NAMES:
+                return CLI_NAMES[Path(arg).name]
     return ""
 
 
@@ -278,3 +276,7 @@ async def resume_loop() -> None:
                 logger.info("AI Commander: 上限から自動で再開を送りました: %s", ", ".join(sent))
         except Exception:  # noqa: BLE001 - 見回りの失敗で loop を止めない
             logger.exception("AI Commander の自動再開の見回りに失敗しました")
+        try:      # 「入力待ち」は、前に見た値との差で決まる。だれも聞いていない間も見ておく
+            await asyncio.to_thread(activity.look)
+        except Exception:  # noqa: BLE001
+            logger.debug("端末の CLI の様子を読めませんでした", exc_info=True)

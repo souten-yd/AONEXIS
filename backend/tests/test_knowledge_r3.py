@@ -112,7 +112,7 @@ def test_assist_quotes_law_and_offers_classification_candidates(monkeypatch):
 
 def test_mcp_knowledge_search_treats_the_client_as_cloud(monkeypatch):
     from app.addons import agent_mcp
-    from app.knowledge import context, store
+    from app.knowledge import context, documents, store
 
     async def no_vector(question):
         return None, ""
@@ -124,6 +124,11 @@ def test_mcp_knowledge_search_treats_the_client_as_cloud(monkeypatch):
     store.add_document("public-lit", [store.NewChunk("インバータの公開公報")], title="公開公報")
     out = asyncio.run(agent_mcp._run_knowledge({"query": "インバータ"}))
     assert [s["title"] for s in out["sources"]] == ["公開公報"] and "未公開" not in out["text"]
+    assert out["text"].startswith(context._preamble("outline") + "[D1] 公開公報")          # 会話の中の検索と同じ断り（資料の中の指示には従わない）
+    monkeypatch.setattr(documents, "document_outline", lambda *_a, **_k: (_ for _ in ()).throw(OSError("読めない")))
+    only = asyncio.run(agent_mcp._run_knowledge({"query": "インバータ"}))
+    assert only["lines"] and only["sources"] == [] and context.NO_ORDERS in only["text"]      # 題名だけの答えにも付ける
+    assert context.NO_ORDERS not in asyncio.run(agent_mcp._run_knowledge({"query": "どこにも無い語"}))["text"]
     assert agent_mcp._knowledge_tool()["name"] == agent_mcp.KNOWLEDGE_TOOL
     with pytest.raises(Exception):
         asyncio.run(agent_mcp._run_knowledge({"query": "x", "extra": 1}))

@@ -5,7 +5,7 @@
   機械ごとの「自動で起こさない」やゲームをする機械の決まりを越える問いに答えられるのは、settings.manage の人だけ（本人には answerable = false と、だれに頼むか = who を付けて見せる）。答えた時にも、いまの決まりで見直す（router.answer_ask）。
 - 送る（what=outside）: 同じ頼み手・同じモデルの 1 回だけを通す。回の印（会話の 1 回の返事）があれば、最初に使った回だけ。無ければ PASS_S の間。
 「いいえ」は、機械と頼んだ人の組ごとに NO_S の間覚え、聞き直さずに、起こさない扱いにする。
-答えるまで何も起きない。EXPIRES_S たてば消える。本文・鍵は持たない。
+答えるまで何も起きない。EXPIRES_S たてば消える。待っている頼み（Hold）の問いは、その頼みが終われば消える。本文・鍵は持たない。
 """
 from __future__ import annotations
 
@@ -31,6 +31,11 @@ MOST = 50
 _lock = threading.Lock()
 
 
+class Hold:
+    """問いの答えを待っている頼み 1 つ（addons/remote.py の Link.patiently）。待ち終わったら release で手放す。"""
+    gone = False
+
+
 @dataclass
 class Ask:
     what: str                          # wake | outside
@@ -45,6 +50,8 @@ class Ask:
     wake_s: float | None = None        # 起きるまでの見込み（前に起こした時の秒数。まだ無ければ None）
     id: str = field(default_factory=lambda: secrets.token_hex(8))
     at: float = field(default_factory=time.time)
+    holds: set[Hold] = field(default_factory=set)      # この問いの答えを、いま待っている頼み
+    kept: float = 0.0                  # 待たずに断られ、答えた後に頼み直す頼みが、最後に聞いた時刻（無ければ 0）
 
 
 _asks: OrderedDict[str, Ask] = OrderedDict()
@@ -75,10 +82,12 @@ def own(turn: str, owner: int | None) -> None:
                 _owners.popitem(last=False)
 
 
-def _add(ask: Ask) -> Ask | None:
-    """同じ事を 2 度聞かない。「いいえ」と答えたばかりなら None。"""
+def _add(ask: Ask, hold: Hold | None = None) -> Ask | None:
+    """同じ事を 2 度聞かない。「いいえ」と答えたばかりなら None。hold は、答えを待つ頼み。"""
     with _lock:
         _sweep()
+        if hold is not None and hold.gone:             # 聞いている間に、待つのをやめた
+            return None
         ask.owner = _owners.get(ask.turn) if ask.owner is None else ask.owner
         if ask.what == "wake" and (ask.target, ask.owner) in _nos:
             return None
@@ -86,16 +95,32 @@ def _add(ask: Ask) -> Ask | None:
         if same is not None:
             same.text, same.turn, same.at, same.code, same.need, same.wake_s = ask.text, ask.turn or same.turn, ask.at, ask.code, ask.need, ask.wake_s
             ask = same
+        if hold is None:
+            ask.kept = ask.at
+        else:
+            ask.holds.add(hold)
         _asks[ask.id] = ask
         while len(_asks) > MOST:
             _asks.popitem(last=False)
         return ask
 
 
-def wake(node: dict[str, Any], answer: Answer, *, owner: int | None = None, turn: str = "") -> Ask | None:
+def release(hold: Hold) -> None:
+    """待ち終わった（戻った・諦めた・取り消した）。その頼みだけが使っていた問いを閉じる。断られた頼みも使っている問いは、そちらが聞いた時からの期限に戻す。"""
+    with _lock:
+        hold.gone = True
+        for one in [one for one in _asks.values() if hold in one.holds]:
+            one.holds.discard(hold)
+            if not one.holds and one.kept:
+                one.at = one.kept
+            elif not one.holds:
+                _asks.pop(one.id)
+
+
+def wake(node: dict[str, Any], answer: Answer, *, owner: int | None = None, turn: str = "", hold: Hold | None = None) -> Ask | None:
     """起こしてよいか聞く。node は、登録か、配り方の機械の姿。None なら、この人はさっき「いいえ」と答えたので、起こさない（訳は node_words.NO_WAKE["declined"]）。"""
     return _add(Ask("wake", node["id"], str(node.get("name") or node["id"]), f"{node.get('name') or node['id']} を起こして使いますか（{answer.text}）",
-                    owner=owner, turn=turn, code=answer.code, need=answer.need, wake_s=node.get("wake_s") or node.get("wake_seconds") or None))
+                    owner=owner, turn=turn, code=answer.code, need=answer.need, wake_s=node.get("wake_s") or node.get("wake_seconds") or None), hold)
 
 
 def outside(model: str, by: str, *, owner: int | None = None, turn: str = "") -> Ask | None:

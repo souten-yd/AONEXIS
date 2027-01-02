@@ -579,6 +579,8 @@ export async function putTeamMachine(machine: string): Promise<void> {
 export interface RemoteTeam {
   machine: string; name: string; step: string; said?: string; done?: number | null; total?: number | null;
   uncommitted: boolean; left_out: string[]; problem: string; seen: number; closed: boolean; lost: string;
+  /** 止めると決めたが、相手が休んでいてまだ伝わっていない（次に起きた時に止まる） */
+  stopping?: boolean;
 }
 
 export interface Team {
@@ -728,8 +730,9 @@ export async function discardTeamDraft(id: string): Promise<void> {
 export async function noteLeader(id: string, text: string): Promise<void> {
   await api(`${teamUrl(id)}/leader/note`, { method: "POST", json: { text } });
 }
-export async function stopLeader(id: string): Promise<void> {
-  await api(`${teamUrl(id)}/leader/stop`, { method: "POST" });
+/** 止める。答えは、すぐには止まらない時の知らせ（相手の機械が休んでいる）。すぐ止まれば空。 */
+export async function stopLeader(id: string): Promise<string> {
+  return (await api<{ stopped: boolean; note?: string }>(`${teamUrl(id)}/leader/stop`, { method: "POST" })).note ?? "";
 }
 /** 「取り込む」: チームのブランチを元のブランチへ（元から git の作業場所だけ）。 */
 export async function landTeam(id: string): Promise<Team> {

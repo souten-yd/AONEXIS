@@ -55,8 +55,15 @@ def accept(session: Session, action: str) -> None:
     if (answer := abilities()[ability]) != "yes":
         raise LendError(409, "power_not_allowed", f"この機械の OS が、AONEXIS に「{label}」を許していません（OS の答え: {answer}）。"
                                                   "許し方は docs/connect-machines.md にあります")
-    if reasons := node_status.in_use():
+    if reasons := node_status.in_use() + _lost(action):
         raise LendError(409, "in_use", f"使用中なので止めません（{'・'.join(reasons)[:200]}）", reasons=reasons[:8])
+
+
+def _lost(action: str) -> list[str]:
+    """電源を切るときだけの、止めると困る理由（眠りでは残る）。"""
+    from app.models_mgmt import node_status
+
+    return node_status.left_open() if action == "poweroff" else []
 
 
 _stayed = ""                              # 受けた後で、使い始めたのでやめた頼みの番号（いちばん新しい物）
@@ -71,9 +78,14 @@ def run(session: Session, action: str, ask: str = "") -> None:
     全部の理由を見るには時間がかかるので、止める直前に、よく来る物だけをもう一度見る。その後に届いた仕事は受けたまま眠る（司令塔が起こす。addons/remote.Link）。"""
     global _stayed
     from app.models_mgmt import node_status
+    from app.terminals import activity
 
     time.sleep(1)
-    if reasons := node_status.in_use() or node_status.taken():
+    try:
+        activity.look(again=True)        # 受けた時の答えを使い回さない
+    except Exception:  # noqa: BLE001 - 読めない事は、下の in_use が理由にする
+        logger.warning("端末の様子を確かめ直せません", exc_info=True)
+    if reasons := node_status.in_use() or node_status.taken() or _lost(action):
         _stayed = ask
         _audit("power.lend", borrower=session.id, result="canceled", name=session.name, power=action)
         logger.info("使い始めたので、頼まれた電源の操作をやめました action=%s: %s", action, "・".join(reasons)[:200])

@@ -340,6 +340,37 @@ for (const width of [320, 1280]) {
     await page.screenshot({ path: `test-results/team-remote-lost-${width}.png` });
   });
 
+  // 目的: 休んでいる機械のチームを止めた時、「次に起きた時に止めます」と分かり、気が変わったら「再開」で取りやめられること。
+  // 評価: 返事の文が知らせに出る。札・たたんだ行・開いた中に待ちが出て、「止める」の代わりに「再開」が出る。「チームは相手の側で続いています」とは出さない。横にはみ出さない。
+  // 対象: file:frontend/src/features/workflows/ConversationTeams.tsx, file:frontend/src/features/commander/TeamMachine.tsx, file:frontend/src/features/commander/LeaderTimeline.tsx,
+  //       api:POST /api/v1/commander/teams/{team_id}/leader/stop。根拠: docs/remote-teams.md の 7（2027-01-03 の点検）。
+  test(`休んでいる機械のチームを止める（${width}px）`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E 資格情報がありません");
+    await page.setViewportSize({ width, height: 900 });
+    await establishSession(page, context);
+    const far = (extra: Record<string, unknown>) => ({ ...RUNNING, room: { ...RUNNING.room, attention: [], state: "running" }, machine: "pc",
+      remote: remote({ lost: "応答がありません", seen: Date.now() / 1000 - 300, ...extra }) });
+    const { board, calls } = await openAssistant(page, { codeTeam: true, machines: MACHINES, teams: [far({})] });
+    const note = "推論 PC は休んでいるか、つながりません。起こさずに、次に起きた時に止めます";
+    await page.route(/\/leader\/stop$/, (route) => { board.teams = [far({ stopping: true })]; return route.fulfill({ json: { stopped: false, note } }); });
+    const card = page.locator('[data-conversation-team="t0000000b"]');
+    await card.locator("[data-conversation-team-toggle]").click();
+    await expect(card.locator("[data-team-remote]")).toContainText("チームは相手の側で続いています");
+    await card.getByRole("button", { name: "止める", exact: true }).click();
+    await expect(page.getByText(note)).toBeVisible();
+    await expect(card.locator("[data-team-chip]")).toHaveText("止めます");
+    await expect(card.locator("[data-team-remote]")).toContainText("推論 PC が次に起きた時に止めます");
+    await expect(card.locator("[data-team-remote-stopping]")).toContainText("「再開」");
+    await expect(card.locator("[data-team-remote]")).not.toContainText("続いています");
+    await expect(card.getByRole("button", { name: "止める", exact: true })).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(0);
+    await page.screenshot({ path: `test-results/team-remote-stopping-${width}.png` });
+    await card.locator("[data-team-resume]").click();
+    await expect.poll(() => calls.some((c) => c.url.endsWith("leader/resume"))).toBe(true);
+    await card.locator("[data-conversation-team-toggle]").click();
+    await expect(card.locator("[data-team-last]")).toHaveText("推論 PC が次に起きた時に止めます");
+  });
+
   // 目的: 会話を開いたまま、相手の機械で許可されると、＋に AI チームの入口がひとりでに出ること。
   // 評価: 許可を待つ間だけ読み直す（waiting が偽になった後は増えない）。読み込み直しも、設定の面を開くことも要らない。
   // 対象: file:frontend/src/features/commander/TeamMachine.tsx, api:GET /api/v1/commander/team-machines。根拠: 2026-12-28 の評価（30 秒待っても出なかった）。

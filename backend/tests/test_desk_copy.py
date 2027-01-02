@@ -11,6 +11,7 @@
 """
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import re
@@ -327,6 +328,151 @@ def test_canceling_stops_both_sides_and_cleans_up(two, way, at):
     assert list((two.here if way == "take" else two.there).iterdir()) == [] and top.is_dir()
 
 
+def _asleep_then_cancel(two, monkeypatch):
+    """送っている途中で相手を眠らせ、写しをやめる。伝えるのを諦めるまで待つ。"""
+    from app.addons import remote
+    from app.models_mgmt import node_ops, node_wake, nodes
+
+    async def alive(*_):
+        return not two.relay.down
+
+    async def wake(*_args, **_more):
+        woken.append(1)
+        return {"ok": False, "error": "起きません", "waited_s": 0.0}
+
+    woken: list[int] = []
+    monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: two.relay.down)
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(node_wake, "wake", wake)
+    monkeypatch.setattr(remote, "RECONNECT_S", 0.3)
+    reached = threading.Event()
+
+    def sleep(method, path):
+        if method == "PUT" and "/uploads/" in path:
+            two.relay.down = True
+            reached.set()
+    two.relay.on = sleep
+    answer = two.give(fill(two.here))
+    assert reached.wait(10)
+    two.client.post(f"/api/v1/jobs/{answer.json()['id']}/cancel", headers=CSRF_HEADERS)
+    two.job(answer)
+    woken.clear()                                                                # 送っている間の分は、ここでは見ない
+    two.relay.on = lambda method, path: None
+    time.sleep(0.6)
+    [row] = remote.load()["stops"]
+    assert woken == [] and row["what"] == "copy" and two.left()                                  # 相手に、送った分が残っている
+
+
+def test_a_canceled_copy_is_cleaned_up_when_the_sleeping_machine_comes_back(two, monkeypatch):
+    """目的: 相手が眠っている間にやめた写しの預かりも、起こさずに、次に起きた時に消してもらうこと。評価: 起こせば落ちる（two の wake）。起きた後の健康確認 1 回で、預かりと控えが消える。対象: desk_copy._give・stops。"""
+    from app.addons import remote
+    from app.models_mgmt import nodes
+
+    _asleep_then_cancel(two, monkeypatch)
+    two.relay.down = False
+    two.client.portal.call(nodes.probe, nodes.get("pc"))
+    two.quiet()
+    until = time.time() + 5
+    while remote.load()["stops"] and time.time() < until:
+        time.sleep(0.02)
+    assert remote.load()["stops"] == [] and two.relay.count("DELETE", "/desk/tree") == 1
+
+
+def test_a_copy_started_again_is_not_cleaned_up_by_the_old_cancel(two, monkeypatch):
+    """目的: やめた写しをもう一度始めたとき（預かりの名前は同じ）、前の取り消しが後から届いて、いま送っている物を消さないこと。
+    評価: 眠っている間にやめ、起きた所で同じ名前の続きを始め、途中で健康確認を入れる。写し終わり、取り消しは 1 度も届かない。対象: stops.forget。"""
+    from app.addons import desk_copy, remote
+    from app.models_mgmt import nodes
+
+    _asleep_then_cancel(two, monkeypatch)
+    [row] = remote.load()["stops"]
+    two.relay.down = False
+    node = nodes.get("pc")
+
+    async def again():
+        said = []
+
+        def say(text, *_more):
+            said.append(text)
+
+        task = asyncio.ensure_future(desk_copy._give(node, str(two.here / "研究"), str(two.there), row["key"], say, False, None))  # noqa: SLF001
+        while not any("送って" in one for one in said) and not task.done():
+            await asyncio.sleep(0.005)
+        await nodes.probe(node)
+        return await task
+
+    two.client.portal.call(again)
+    assert same(two.here / "研究", two.there / "研究") and two.relay.count("DELETE", "/desk/tree") == 0 and remote.load()["stops"] == []
+
+
+@pytest.mark.parametrize("what", ["run", "work"])
+def test_the_real_lender_only_answers_about_a_run_it_knows(two, what):
+    """目的: 取り消すために印だけで聞く頼みを、本物の貸す側が「知っている物の id を返す・知らなければ断る」で受け、新しい仕事を 1 つも始めないこと。
+    評価: 本物の貸す口へ、知らない印と、相手の記録にある印で伝え、控えと仕事の数を見る。対象: stops._ASK、lending.start、work/lent.start。根拠: 偽の貸す側の答えが、本物と食い違わないようにする。"""
+    from app.addons import lending, remote, stops
+    from app.jobs import service as jobs
+    from app.models_mgmt import nodes
+    from app.work import lent
+
+    two.allow(desk=True, work=True)
+    node, before = nodes.get("pc"), {job.id for job in jobs.list_jobs("", jobs.MAX_JOBS)}
+    records = lending._records() if what == "run" else lent._records()  # noqa: SLF001
+    count = len(records)
+    two.client.portal.call(stops.stop, node, what, [("知らない印", "")])
+    [row] = remote.load()["stops"]
+    assert row["missed"] and len(records) == count and {job.id for job in jobs.list_jobs("", jobs.MAX_JOBS)} == before
+    borrower = two.client.get("/api/v1/addon-lending").json()["borrowers"][0]["id"]
+    seen = []
+    answer = {"run": lambda *_a: {"run_id": "r1", "state": "running"}, "work": lambda *_a: {"run": "r1", "state": "running"}}[what]
+    held = {"id": "r1", "borrower_id": borrower, "borrower": borrower, "key": "知っている印", "state": "running"}
+    with pytest.MonkeyPatch.context() as patch:
+        async def canceled(*args):
+            seen.append(args[-1])
+            return answer()
+
+        async def status(*_args):
+            return answer()
+
+        patch.setattr(lending, "_by_key", lambda _who, key: held if key == held["key"] else None)
+        patch.setattr(lent, "_by_key", lambda _who, key: held if key == held["key"] else None)
+        patch.setattr(lending, "status", status)
+        patch.setattr(lent, "_view", answer)
+        patch.setattr(lending if what == "run" else lent, "cancel", canceled)
+        two.client.portal.call(stops.stop, node, what, [(held["key"], "")])
+    assert seen == ["r1"] and [one["key"] for one in remote.load()["stops"]] == ["知らない印"]
+
+
+def test_a_copy_asks_the_person_who_started_it(two, monkeypatch, tmp_path):
+    """目的: 写している途中で相手が眠り、起こしてよいか聞くとき、写しを始めた本人に聞く（管理者だけに見える、持ち主の分からない問いにしない）。取り消せば、問いも消える。
+    評価: 送っている途中で相手を休ませ、台帳の持ち主と、本人の一覧を見る。対象: desk_copy._give・DeskLink。根拠: 2027-01-02 の v0.492 の点検。"""
+    from app.models_mgmt import node_ops, nodes
+    from app.placement import asks, store
+
+    async def alive(*_):
+        return not two.relay.down
+
+    monkeypatch.setattr(store, "data_dir", lambda: tmp_path)
+    monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: two.relay.down)
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    store.put_raw("prefs", {"wake": "ask"})
+    asks.reset_for_tests()
+    nodes.remember("pc", "games", False)
+    nodes.update("pc", {"power": {"wake": "wol", "mac_address": "aa:bb:cc:dd:ee:ff", "broadcast": "192.0.2.255"}})
+    me = two.client.get("/api/v1/auth/me").json()["id"]
+    two.relay.on = lambda method, path: setattr(two.relay, "down", method == "PUT" and "/uploads/" in path or two.relay.down)
+    answer = two.give(fill(two.here))
+    until = time.time() + 20
+    while not asks._asks and time.time() < until:  # noqa: SLF001
+        time.sleep(0.02)
+    [question] = asks.listing(me, manager=False)
+    assert [one.owner for one in asks._asks.values()] == [me] and question["answerable"] and question["target"] == "pc"  # noqa: SLF001
+    assert two.client.post(f"/api/v1/jobs/{answer.json()['id']}/cancel", headers=CSRF_HEADERS).status_code == 200
+    two.relay.on, two.relay.down = lambda method, path: None, False
+    assert two.job(answer)["status"] == "canceled"
+    two.quiet()
+    assert asks.listing(me, manager=True) == []
+
+
 def test_dropping_waits_for_a_piece_that_is_being_written(two, monkeypatch):
     """書いている最中に捨てると、書き終わりの記録だけが後から戻った（2026-12-28、2 台の確かめで 800 MB の取り消しの後に見つけた）。"""
     from app.addons import lending
@@ -491,15 +637,20 @@ def test_the_other_side_keeps_its_own_file_rules(two, path, code):
     assert sorted(one.name for one in two.here.iterdir()) == ["a"]
 
 
-def test_no_room_on_the_receiving_side(two, monkeypatch):
+@pytest.mark.parametrize(("seen", "why"), [(False, "ディスクの空きが少ない"), (True, "空き容量")])
+def test_no_room_on_the_receiving_side(two, monkeypatch, seen, why):
+    """目的: 受ける側に空きが無ければ、どちら向きの写しも理由を出して失敗し、途中の物を残さない。空きは 30 秒覚えているので、もう分かっている時（始める前に断る）と、まだ前の値が残っている時（書く前に断る）の両方。
+    評価: 覚えている空きをどちらかに決めて（前後の試験へ漏らさず、時間でも変わらない）、両向きに写す。対象: maintenance.service.require_room・archives。"""
     from app.files import archives
     from app.addons import lending
+    from app.maintenance import service
 
+    monkeypatch.setattr(service, "_disk_seen", {two.here.stat().st_dev: (time.monotonic() + 3600, "ok", 10**12)} if seen else {})
     top = fill(two.there)
     full = lambda _path: shutil._ntuple_diskusage(10**12, 10**12, 65 * 1024 * 1024)  # noqa: E731
     monkeypatch.setattr(archives.shutil, "disk_usage", full)
     job = two.job(two.take(top))
-    assert job["status"] == "failed" and "空き容量" in job["error"] and list(two.here.iterdir()) == []
+    assert job["status"] == "failed" and why in job["error"] and list(two.here.iterdir()) == []
     assert lending.shutil is archives.shutil
     job = two.job(two.give(top))
     assert job["status"] == "failed" and "空き容量" in job["error"]

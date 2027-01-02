@@ -24,7 +24,7 @@ import {
 import { primaryButtonClass, secondaryButtonClass } from "../../components/ui";
 import { useToasts } from "../../stores";
 import { IconCommander } from "../../navigation";
-import { MachineSelect, RemoteNote, remoteLine, useMachineChoice } from "../commander/TeamMachine";
+import { MachineSelect, RemoteNote, remoteLine, useMachineChoice, waitsToStop } from "../commander/TeamMachine";
 import { TeamWorkChip } from "./workKinds";
 
 /** 取り直しの間隔（ミリ秒）。ほかの機械へ渡している・起こしている間は 2 秒、そこで動いている間は 5 秒（切れた事に気づくため）、
@@ -152,6 +152,7 @@ function chipOf(team: Team): { text: string; tone: string } {
   const waits = attentionOf(team);
   const amber = "bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-100";
   const red = "bg-red-100 text-red-800 dark:bg-red-950/60 dark:text-red-200";
+  if (team.remote?.stopping && phase === "running") return { text: "止めます", tone: amber };
   if (team.remote?.lost && phase === "running") return { text: "つながりません", tone: amber };
   if (phase === "draft") return { text: "確認待ち", tone: "bg-accent-100 text-accent-800 dark:bg-accent-950/60 dark:text-accent-200" };
   const pending = pendingOf(team).length;
@@ -172,7 +173,7 @@ function chipOf(team: Team): { text: string; tone: string } {
 
 /** たたんだカードの 2 行目: いま一番知りたい 1 行（つながらない・渡している途中 → 待ちの内容 → 最新の動き → 結果の要約）。 */
 function secondLine(team: Team): string {
-  if (team.remote && phaseOf(team) === "running" && (team.remote.lost || team.remote.step !== "running")) return remoteLine(team);
+  if (team.remote && phaseOf(team) === "running" && (team.remote.lost || team.remote.stopping || team.remote.step !== "running")) return remoteLine(team);
   const first = ORDER.map((k) => attentionOf(team).find((a) => a.kind === k)).find(Boolean);
   if (first && first.kind !== "draft" && "text" in first && first.text) return first.text;
   if (first?.kind === "draft" && team.room?.draft_error) return team.room.draft_error;
@@ -247,7 +248,7 @@ function TeamBody({ team, talks, onAsk, onDraftInput }: { team: Team; talks: boo
   const refresh = () => void qc.invalidateQueries({ queryKey: ["commander-teams"] });
   const act = async (fn: () => Promise<unknown>, done: string) => {
     setBusy(true);
-    try { await fn(); show(done); refresh(); } catch (e) {
+    try { const said = await fn(); show(typeof said === "string" && said ? said : done); refresh(); } catch (e) {
       show(e instanceof Error ? e.message : "操作できませんでした", "error");
     } finally { setBusy(false); }
   };
@@ -261,12 +262,13 @@ function TeamBody({ team, talks, onAsk, onDraftInput }: { team: Team; talks: boo
   const stopped = waits.find((a) => a.kind === "stopped");
   const stuck = waits.filter((a): a is Extract<RoomAttention, { kind: "stuck" }> => a.kind === "stuck");
   const land = waits.find((a): a is Extract<RoomAttention, { kind: "land" }> => a.kind === "land");
-  const canResume = phase !== "running" && ["failed", "blocked", "stopped"].includes(status);
+  const waiting = waitsToStop(team);                 // 止めると決めて、相手の機械が起きるのを待っている
+  const canResume = waiting || (phase !== "running" && ["failed", "blocked", "stopped"].includes(status));
   return (
     <div data-conversation-team-body>
       <p className="text-xs text-zinc-600 dark:text-zinc-300" role="status">
         {phase === "running"
-          ? <>進めています{room?.progress.total ? `・仕事 ${room.progress.done}/${room.progress.total} 済み` : ""}{room?.last ? `・${room.last}` : ""}</>
+          ? waiting ? "まだ止まっていません" : <>進めています{room?.progress.total ? `・仕事 ${room.progress.done}/${room.progress.total} 済み` : ""}{room?.last ? `・${room.last}` : ""}</>
           : OUTCOME[status] ?? "止まっています"}
       </p>
       <RemoteNote team={team} className="mt-1" />
@@ -283,14 +285,14 @@ function TeamBody({ team, talks, onAsk, onDraftInput }: { team: Team; talks: boo
       {stuck.map((s) => <StuckRow key={s.task} team={team} item={s} />)}
       {land && <LandRow team={team} item={land} />}
       <div className="relative mt-1 flex flex-wrap items-center gap-x-3 gap-y-0">
-        {phase === "running" ? (
+        {phase === "running" && !waiting ? (
           <button type="button" disabled={busy} className={`${DANGER} ${HIT}`}
             onClick={() => void act(() => stopLeader(team.id), "チームを止めました")}>止める</button>
         ) : (
           <>
             {canResume && <button type="button" disabled={busy} className={`${LINK} ${HIT}`} data-team-resume
               onClick={() => void act(() => resumeLeader(team.id), "続きから進めます")}>再開</button>}
-            {!room?.landed && <CloseButton team={team} />}
+            {!waiting && !room?.landed && <CloseButton team={team} />}
           </>
         )}
         {!talks ? <button type="button" className={`${LINK} ${HIT}`} data-team-tell onClick={() => setNoting(true)}>{phase === "running" ? "伝える" : "直してほしいこと"}</button>

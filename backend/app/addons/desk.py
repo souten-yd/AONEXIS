@@ -761,6 +761,15 @@ def _held(session: Session, upload_id: str) -> bytes:
     return body
 
 
+@router.get("/work")
+async def desk_work(session: Borrower) -> dict[str, Any]:
+    """この機械の作業の、名前と様子だけの一覧（手元の側は desk_seen.py。健康確認のたびに読まれるので、「使用中」には数えず、監査にも書かない）。"""
+    from app.home import work
+
+    need_desk(session)
+    return await asyncio.to_thread(work.brief, session.owner_user_id, admin="settings.manage" in session.permissions, terminals=session.shell, shown=_shown_job)
+
+
 @router.api_route("/api", methods=["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"], include_in_schema=False)
 async def desk_api(request: Request, session: Borrower) -> Response:
     need_desk(session)

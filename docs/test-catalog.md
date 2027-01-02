@@ -3,8 +3,8 @@
 `./deck.sh test-catalog` が作る。作り直しても既存の手書きの説明は残る（コードに説明が無いものだけ引き継ぐ）。テストを足す前にここを検索し、同じ観点のテストがあれば
 足さずにそれを直す・広げる。決まりは `AGENTS.md` の「不具合・診断・テストの決まり」。
 
-- backend: 634 ファイル、8067 テスト（目的の未記入 7 ファイル）
-- E2E: 276 spec、860 テスト
+- backend: 636 ファイル、8159 テスト（目的の未記入 7 ファイル）
+- E2E: 277 spec、864 テスト
 
 ## backend（backend/tests）
 
@@ -135,7 +135,21 @@
 - `test_lender_restarting_behind_its_relay_is_not_busy` — 目的: 代理（ControlDeckNode）だけが答え、後ろの AONEXIS が止まっている間を「使用中」と取り違えないこと。
 - `test_dropped_connection_resumes_and_gives_up_after_the_limit` — 目的: 途中で通信が切れても待ち直して続け、戻らないまま 3 分（RECONNECT_S）を超えたら失敗にすること。
 - `test_lost_reply_does_not_start_twice` — 目的: 始めた返事だけが失われても、2 度始めないこと。
+- `test_the_key_of_a_request_is_not_used_again_after_a_restart` — 目的: 本体を起動し直して続きから動いた Job が、前の起動と同じ印で頼まない（相手は同じ印なら前の答えを返すので、別の頼みが前の物に化ける）。
 - `test_cancel_reaches_the_lender` — 目的: こちらの Job を取り消したら、貸す側の仕事も止まること（始めた返事を受け取る前でも）。
+- `test_a_cancel_waits_for_a_sleeping_lender_without_waking_it` — 目的: 取り消しを伝えるためだけには、眠っている機械を起こさず、聞きもしない。控えに残し、本体を起動し直しても、相手が次に起きた時に必ず伝える。
+- `test_a_run_the_lender_never_got_is_not_started_by_the_cancel` — 目的: 届く前にやめた仕事を、取り消しのために始めてしまわない。遅れて届くことがあるので、間を空けてもう 1 回だけ聞き、それで終わりにする。
+- `test_undelivered_cancels_are_bounded_and_die_with_the_machine` — 目的: 伝わらない控えを、際限なく溜めない。登録し直した別の機械へ、前の機械の取り消しを送らない。評価: 上限・期限・登録し直し・登録の削除の後の控えを見る。対象: stops._keep・_rows・abandon。
+- `test_a_failure_nobody_knows_does_not_throw_the_cancel_away` — 目的: 「もう無い」と分かる断りのほかは、知らない失敗でも取り消しの控えを捨てない。相手が直れば止める。断り続ける相手へは、だんだん間を空ける。
+- `test_the_wait_between_refusals_grows_but_stays_within_an_hour` — 目的: 断り続ける相手へ、30 秒ごとに 30 日も聞き続けない。評価: 断りを重ね、次に聞くまでの長さを見る。対象: stops._later。
+- `test_a_full_disk_does_not_keep_the_cancel_from_a_lender_that_is_up` — 目的: 控えを書けない時も、起きている相手へは、その場で直接伝える。呼んだ側へは投げない。評価: 記録の書き込みを失敗させて取り消す。対象: stops.stop。根拠: 2027-01-03 の点検（控えを足した版で、伝わらなくなっていた）。
+- `test_a_broken_note_does_not_stop_the_health_check` — 目的: 控えの形が壊れていても、その機械の健康確認を落とさず、次の取り消しも伝えられる。壊れていない行は生かす。
+- `test_the_health_check_survives_a_failure_in_the_cancels` — 目的: 取り消しの後始末が落ちても、健康確認は続ける。評価: 控えを読む所で投げる。対象: nodes.probe・stops.came。
+- `test_a_lender_that_is_busy_or_unreadable_for_now_keeps_the_cancel` — 目的: 使用中・住所や証明書や鍵の食い違いは、後で直る。取り消しを捨てない。使用中（ゲーム中など）だけは間を延ばさず、次の健康確認で伝える。
+- `test_starting_again_stops_the_cancel_that_is_on_its_way` — 目的: 同じ印の物をもう一度始める時、いま伝えている最中の取り消しも止める。ほかの印の取り消しは、そのまま伝える。
+- `test_cancels_waiting_in_line_do_not_each_wait_for_a_lost_lender` — 目的: 届かないと分かった機械へ、順番を待っていた取り消しが 1 つずつ待ち直さない（10 件なら 10 倍かかる）。控えは全部残り、次に相手が答えた時に伝わる。
+- `test_two_processes_writing_at_once_lose_nothing` — 目的: 本体と、コマンドを配る別のプロセスが同時に書いても、取り消しの控えも許可の記録も消えない。錠のファイルは 0600。評価: 2 つのプロセスで 40 件ずつ交互に書き、全部残る。
+- `test_a_process_stuck_with_the_lock_does_not_stop_the_screen_or_the_health_check` — 目的: 錠を持ったまま固まったプロセスがいても、画面の読み込みと健康確認は待たず、書く側も上限だけ待って先へ進む。落ちたプロセスの錠は残らない。
 - `test_files_are_sent_in_pieces_and_only_once` — 目的: 入力の中の grant（この機械の id）は中身を送って渡し、切れたら続きから、同じ中身は送り直さないこと。
 - `test_pieces_are_sent_ahead_only_when_the_lender_allows` — 目的: 貸す側が受けると言った数だけ、返事を待たずに続きを送る。途中が抜けたら、貸す側の長さから 1 つずつ送り直す。
 - `test_someone_elses_or_expired_file_is_never_sent` — 目的: 別の人の grant・期限切れ・選んだ後に差し替えられたファイルは、1 バイトも送らないこと。
@@ -1817,6 +1831,10 @@
 - `test_last_line_skips_frames_prompts_and_hints` — 最後の行は枠・空の入力欄・操作の案内を除いた、意味のある最後の行。
 - `test_console_list_carries_state_and_last_line` — コンソールの一覧に状態・最後の行・上限の行が付く（画面は tmux の capture-pane）。
 - `test_narrow_screen_with_queued_message_is_still_working` — 幅が狭くて中断の案内が切れても、作業中の行（記号＋動詞…＋経過時間）で作業中と判定する。
+- `test_working_line_in_every_length_and_shape` — 作業中の行は、1 時間を超えても、語が複数でも、下にやる事が並んでいても、作業中と判定する。
+- `test_old_working_line_above_the_answer_does_not_hide_a_limit` — 上に残った作業中の行は、その後に答えが続いていれば見ない（上限の表示を隠すと、自動再開が止まる）。
+- `test_asking_when_the_input_is_open` — 入力欄か、選ぶ窓が下に出ていて、作業中の印が無ければ「入力を待っている」と言える。
+- `test_not_asking_when_unsure` — 作業中・裏の仕事がある・入力欄が見えない・知らない形の行が入力欄の上にある時は、「入力を待っている」と言わない。
 
 ### backend/tests/test_commander_team_capabilities.py
 
@@ -2698,6 +2716,10 @@
 - `test_a_line_that_stays_cut_fails_and_leaves_nothing`
 - `test_a_source_that_changes_after_a_cut_is_not_mixed` — 切れた後に元が変わっていたら、前半と後半をつながずに、理由を出して失敗する。
 - `test_canceling_stops_both_sides_and_cleans_up` — 受け取りの途中・送っている途中・相手が広げている途中のどこでやめても、どちらの機械にも途中の物が残らない。
+- `test_a_canceled_copy_is_cleaned_up_when_the_sleeping_machine_comes_back` — 目的: 相手が眠っている間にやめた写しの預かりも、起こさずに、次に起きた時に消してもらうこと。評価: 起こせば落ちる（two の wake）。起きた後の健康確認 1 回で、預かりと控えが消える。対象: desk_copy._give・stops。
+- `test_a_copy_started_again_is_not_cleaned_up_by_the_old_cancel` — 目的: やめた写しをもう一度始めたとき（預かりの名前は同じ）、前の取り消しが後から届いて、いま送っている物を消さないこと。
+- `test_the_real_lender_only_answers_about_a_run_it_knows` — 目的: 取り消すために印だけで聞く頼みを、本物の貸す側が「知っている物の id を返す・知らなければ断る」で受け、新しい仕事を 1 つも始めないこと。
+- `test_a_copy_asks_the_person_who_started_it` — 目的: 写している途中で相手が眠り、起こしてよいか聞くとき、写しを始めた本人に聞く（管理者だけに見える、持ち主の分からない問いにしない）。取り消せば、問いも消える。
 - `test_dropping_waits_for_a_piece_that_is_being_written` — 書いている最中に捨てると、書き終わりの記録だけが後から戻った（2026-12-28、2 台の確かめで 800 MB の取り消しの後に見つけた）。
 - `test_without_the_permission_nothing_is_read_or_written` — ファイルを使う許可は、ほかの許可とは別。無ければ相手の口が断り、手元も始める前に理由を出す。
 - `test_revoking_cuts_a_copy_that_is_under_way`
@@ -2706,7 +2728,7 @@
 - `test_only_an_administrator_can_start_a_copy`
 - `test_what_cannot_work_is_refused_before_it_starts` — 寝ている・版が違う・場所が違うは、Job を作らずに理由を返す。寝ている機械は起こさない（fixture が、起こせば失敗にする）。
 - `test_the_other_side_keeps_its_own_file_rules` — 相手の置き場の外・見せない場所は、相手が断る。手元の Job は、その理由で失敗する。
-- `test_no_room_on_the_receiving_side`
+- `test_no_room_on_the_receiving_side` — 目的: 受ける側に空きが無ければ、どちら向きの写しも理由を出して失敗し、途中の物を残さない。空きは 30 秒覚えているので、もう分かっている時（始める前に断る）と、まだ前の値が残っている時（書く前に断る）の両方。
 - `test_a_restart_resumes_the_copy_and_leftovers_are_swept` — 手元が落ちた後は、同じ引数で始め直せる。相手が落ちて残った広げかけは、掃除が消す。
 - `test_the_copy_is_known_to_the_app_when_it_starts` — 起動しただけで、続きから始められる Job に登録されている（使うときまで読み込まないと、再起動の後に続かない。2026-12-28、2 台の確かめで見つけた）。
 - `test_a_file_on_the_other_machine_can_be_attached_to_a_chat` — 目的: 会話の添付に、相手のファイルを選べる。手元へ写してから、ふつうの添付と同じ決まり（種類・大きさ）で扱い、途中の物は残さない。
@@ -2759,6 +2781,34 @@
 - `test_marks_of_a_removed_workspace_do_not_reach_the_next_one`
 - `test_a_broken_store_restricts_instead_of_opening` — 印の控えが壊れたら、だれが触ったか分からない。新しく出す鍵も、端末を許していない機械がある間は制限する（書き直しても解けない）。
 - `test_deleting_the_conversation_does_not_free_a_team_started_from_it`
+
+### backend/tests/test_desk_seen.py
+
+目的: ほかの機械の作業の一覧を、相手が休んでも残す（app/addons/desk_seen.py・/llm/v1/lend/desk/work・app/home/work.py）。 目的: 司令塔のホームに、作業場の端末・CLI・実行・会話が並び、作業場が休んでも消えず「最後に見た様子」で残る。読むために起こさない・使用中にしない。 画面の文字・打ったコマンド・会話の題・秘密の名前が、控えにも一覧にも入らない。 評価: 相手の口は、1 つのアプリを 2 台の役にして本物の通信で読む。休む・戻る・消えるは、作り物の答えと時計で確かめる。 対象: file:backend/app/addons/desk_seen.py, file:backend/app/home/work.py, api:GET /api/v1/llm/v1/lend/desk/work 根拠: 2027-01-02 利用者「基本 Mac 側で JOB を管理したい」（docs/design-remote-dev.md 4）。それまで、遠くの作業はホームに出ず、相手が休むと何が開いていたか分からなかった。
+
+- `test_rows_have_names_only` — 題は、種類の言葉・プログラム・フォルダーの名前だけ。会話の題・Job の題と進みの文・フォルダーの道・秘密らしい名前は渡さない。鍵つきの会話・ほかの種類の仕事は、行そのものが無い。
+- `test_terminals_need_their_own_permit_and_reading_is_not_using` — 端末の許可が無ければ端末の行は無い。見るだけの口なので、読んでも「使用中」にならない（読まれ続けて眠れなくならない）。許可が無ければ断る。
+- `test_the_reader_takes_the_real_answer` — 手元の側が、本物の口の答えをそのまま読める（両側の形が合っている）。
+- `test_rows_stay_while_the_machine_rests` — 休むと、行は最後に見た様子と時刻のまま残る。休んでいる間は 1 度も頼まない。戻って読めたら、いまの様子に戻る。司令塔を起動し直しても残る。
+- `test_an_old_reading_is_told_even_when_the_machine_answers` — 機械は起きているのに読めない時も、古い様子を「いま」と言わない。
+- `test_rows_that_vanished_while_resting` — 休んでいる間に消えた行は「終わった」として 1 日残す（再起動なら、そう言う）。起きている間に消えた行は、終わるのを見ていたので、ただ消す。
+- `test_it_writes_only_when_something_changed` — 同じ様子なら、見た時刻を残すために 10 分に 1 回だけ書く。続けて変わっても 1 分に 1 回まで。休んだのを見た時は、時刻も 1 回書く。
+- `test_sleeping_reads_once_more_first` — 眠らせる・電源を切る前に、1 回読んで覚える。読めなくても、眠らせるのは止めない。
+- `test_rows_go_with_the_permission` — 登録を消した・許可が無くなった・相手が断ったら、控えも捨てる。
+- `test_what_the_other_side_says_is_checked` — 形の違う行は捨てる（ほかの行は残す）。長い題は切り、多すぎる行は読まない。
+- `test_home_shows_them_to_admins_only` — ホームには管理者だけに出る。いまの様子は数え、古い様子は数えず後ろに置く。
+- `test_a_secret_project_name_is_not_in_the_link_either` — 秘密らしい・守る資料のプロジェクト名は、題だけでなく、開く所（ref）にも入れない。受け取る側は、行を捨てずに Project Lab の先頭を開く。
+- `test_rows_beyond_the_limit_are_told` — 全部は返せない時は、切った事を答えに入れる。
+- `test_terminal_rows_go_with_the_shell_permission` — 端末の許可だけが外れたら、端末の行は「終わった」にもせず、画面からもファイルからも消える。ほかの行は残る。
+- `test_an_old_machine_is_not_asked_every_time` — この口の無い版（404 は addons/remote が lend_unsupported に直す）には、10 分休んでから頼む。
+- `test_a_broken_file_is_made_again` — 控えが壊れていても、一覧は出て、次に読めた時に作り直す。
+- `test_one_row_for_one_thing` — 同じ id の行は 1 つ。答えに 2 つあっても、「終わった」とした物が戻っても。
+- `test_rows_cut_by_the_limit_have_not_ended` — 相手が全部を返していない時は、無い行を「終わった」と言わない。
+- `test_times_and_names_are_made_sane` — 相手の時刻は「いま」より先にしない（先の時刻の行が、直前に終わった枠を取り続けない）。題が空なら、種類の言葉。
+- `test_rows_of_a_machine_that_never_returns_go` — 休んだまま 1 週間たった機械の様子は捨てる。
+- `test_the_time_of_seeing_survives_a_restart` — 様子が変わらないまま長く起きていても、司令塔を起動し直した後に出る「最後に見た時刻」は 10 分より古くならない。
+- `test_a_machine_registered_again_is_another_machine` — 同じ番号で登録し直した機械に、前の機械の様子を出さない。控えも捨てる。
+- `test_the_health_check_reads_them` — 健康確認の 1 回ごとに読む（これが無いと、一覧そのものが出ない）。
 
 ### backend/tests/test_desk_shell.py
 
@@ -4084,7 +4134,7 @@
 - `test_work_run_splits_by_machine` — 配ったコマンドは、仕事ごとに動いている機械が付く。まだ決まっていない仕事の機械は空。
 - `test_team_parts_and_remote_team` — チームは仕事ごとに枝・モデルを持つ。手元の枝は変わった数まで読み、ほかの機械で動くチームは、その機械と枝の名前だけ（数は null）。
 - `test_lent_team_and_secret_team` — ほかの機械から任されたチームは管理者にだけ lent で出す。秘密の会話から作ったチームは、名前も仕事の題も出さない。
-- `test_terminals_skip_idle_consoles` — 端末は管理者にだけ見せる。開いたままの AI の CLI は、画面が動いている間だけ数える。道は出さない。
+- `test_terminals_tell_working_from_waiting` — 端末は管理者にだけ見せる。返事を待っているだけの AI の CLI は、消さずに idle で出し、「待っている」には数えない。静かなエディターは出さない。道は出さない。
 - `test_git_is_reused_and_bounded` — git は 60 秒使い回し、1 回の時間切れは 2 秒。時間を使い切ったら、残りは読まない。
 - `test_one_broken_source_keeps_the_rest` — 1 つの元が壊れていても、ほかの作業は出る。形の壊れた会話の記録は、題を伏せて残す。
 - `test_outside_model_is_told` — 機械の外で動くモデルは、機械を偽らず、どこの物か（via）を添える。
@@ -6578,6 +6628,7 @@
 目的: 目的: ノードの自己紹介と状態の口（GET /api/v1/llm/v1/node）の形・鍵・GPU 計測なしの無事と、司令塔の健康確認（nodes.probe）が フルの ControlDeck のノード（/health 無し・/node 有り）と node-agent のノード（/health・/status 有り・server{} の入れ子）の両方の形を読めること。 根拠: 2026-12-05 API サーバ化の点検（司令塔の probe は /health と /slots だけを読み、フルの ControlDeck には両方無かった。 GPU・VRAM・空き枠・読み込み済みが取れなかった）。同じ意味の物を 2 つの形で持たない＝node-agent の /status と同じ語に合わせる。
 
 - `test_build_shape_matches_node_agent_words`
+- `test_what_power_off_closes_reaches_the_other_machine` — 電源を切ると閉じる物は、眠らせない理由とは別の欄で、頼む側の機械に届く（node_ops.in_use が読む。無いと、開いたままの端末ごと電源を切る）。
 - `test_a_quiet_machine_may_be_stopped` — 呼ばれて働く Add-on（GPU を借りる・成果物を書き出す）・動かせない Add-on・待っているだけのシェル・画面に入ったまま触っていない人は数えない。
 - `test_work_that_would_be_lost_is_counted`
 - `test_an_update_of_aonexis_keeps_the_machine_awake` — 目的: 本体の更新（予定・実行中）の途中で眠らせない・電源を切らない。消えた更新の記録が残っていても、いつまでも眠れなくはならない。
@@ -8153,6 +8204,10 @@
 - `test_default_and_recommended_machine` — 目的: 既定の機械を選べ、この機械にリーダーになれる CLI が無い時は、動かせる機械を勧めること。
 - `test_revoked_or_forgotten_team_stops_here_too` — 目的: 相手が許可を取り消した・片付けたチームを、いつまでも「実行中」にしないこと。受け取った変更は残ること。
 - `test_stop_before_it_starts` — 目的: 送っている途中でも止められ、下書きに戻ること。
+- `test_stopping_a_team_on_a_sleeping_machine_does_not_wake_it` — 目的: 止めるためだけには、眠っている機械を起こさず、聞きもしない。どの設定でも「次に起きた時に止めます」と分かり、起きたら続きを動かす前に止まる。本体を起動し直しても忘れない。
+- `test_going_on_throws_the_old_stop_away` — 目的: 眠っている間に止めた後で、再開・伝言・やり直しをしたら、前の「止める」が後から届いて、続けた仕事を止めないこと。まだ動いていると断られた再開は、断りを見せずに続ける。
+- `test_a_stop_stands_when_going_on_could_not_be_told` — 目的: 続ける操作を伝えられなければ、前の「止める」は生きたまま。動かす機械を変えない操作（設定など）でも消えない。
+- `test_stop_while_asking_a_machine_that_fell_asleep` — 目的: 頼んだ返事を受け取れないまま眠った機械のチームも、止めるために起こさない。次に起きた時に番号を聞き、止める。
 - `test_an_older_answer_does_not_undo_a_stop` — 目的: 止めた結果を出した後に、止める前に頼んだ様子が届いても、「実行中」へ戻らないこと。
 - `test_bad_changes_and_outputs_are_refused` — 目的: 相手から来た物を信じず、作業場所の外・.git へ書かず、受け取れない変更は理由を出すこと。
 - `test_next_team_sends_only_the_difference` — 目的: 同じ作業場所から続けて任せるとき、全部を送り直さないこと。相手が前の物を失っていたら、初めから送り直すこと。
@@ -10275,6 +10330,41 @@
 - `test_send_passes_the_kind_to_the_channel`
 - `test_team_notification_opens_the_conversation_or_the_team` — 目的: チームの通知を押すと、会話から頼んだチームはその会話、ほかはチームの画面のそのチームを開く（CT2・2026-11-29）。
 
+### backend/tests/test_terminal_activity.py
+
+目的: 端末の CLI が「動いている」か「入力待ち」か（app/terminals/activity.py）と、それを使う 3 か所。 目的: 返事を待っているだけの CLI が機械を起こし続けない。働いている CLI・確かめられない CLI の途中では、決して眠らせない。 評価: 作り物のプロセスの一覧・会話の記録・画面の文字で、3 つの印（CPU・記録・画面）の有無 8 通り、対話の形でない起こし方、道具の子、読めない時を 1 つずつ確かめる。時計は差し替えて進める。 対象: file:backend/app/terminals/activity.py, file:backend/app/models_mgmt/node_status.py, file:backend/app/home/work.py, file:backend/app/power/lent.py 根拠: 2027-01-02 利用者「Mac しか起動しなくとも、推論 PC を起こして従来通りに開発ができるように」（docs/design-remote-dev.md 3）。 2027-01-03 の点検: 印が無いだけで「入力待ち」にすると、画面なしの CLI・静かな道具・見張り・ssh の途中で眠った。言い切れる条件が全部そろう時だけにした。 それまで、眠らせない理由はシェル以外の端末を全部数え（入力待ちの CLI 1 つで一晩起きたまま）、ホームは画面が 60 秒動かないと消していた。
+
+- `test_any_one_sign_means_working` — 3 つの印の有無 8 通り。1 つでもあれば動いている。全部無い時だけ入力待ち。
+- `test_work_of_a_child_counts_and_a_resting_tool_server_does_not` — CLI が始めた道具の仕事は数える。子として持ち続ける道具のサーバーが静かなら、子がいるだけでは数えない。終わって一覧から消えた子の分も、窓の間は残る。
+- `test_just_opened_or_just_started_watching_is_working` — 見始めたばかりでは、静かだと言えない。
+- `test_what_cannot_be_read_is_working` — 1 つでも読めなければ、動いているに倒す。
+- `test_records_of_accounts_and_other_clis` — アカウントごとの置き場の記録も、node で動く Codex・OpenCode の記録も見る。置き場は、その CLI に渡された環境変数で決まる（既定と違っても見落とさない）。
+- `test_other_programs_and_shells` — 終わるまで動く物（make）は静かでも動いている。待っているだけのシェルは数えず、スクリプトの途中のシェルは数える。開いたままのエディターは、画面が動かなければ入力待ち。
+- `test_a_cli_inside_another_job_is_that_job` — make の下で動く CLI は、対話の CLI ではない。make が終わるまで動いている。
+- `test_a_cli_waiting_for_its_limit_keeps_the_machine` — 上限で止まり、この機械が時刻に続ける CLI は LIMITED（眠ると続けられない）。自動の再開を切ってあれば、ただの入力待ち。
+- `test_outside_clis` — AONEXIS の外（SSH の tmux など）の CLI。働いていれば理由に出し、入力待ちは出さない。AONEXIS の端末の中・常駐の serve・CLI が呼んだ CLI・CLI でない物は数えない。
+- `test_waiting_lets_the_machine_sleep_but_not_power_off` — 入力待ちだけなら、眠らせない理由は空。電源を切ると消えるので、切る前にだけ理由にする（頼まれた側・頼む側のどちらでも）。
+- `test_unreadable_terminals_keep_the_machine` — 端末の一覧そのものを読めない時は、電源を切る前に理由を出す。
+- `test_looking_twice_reads_once` — ホームと眠らせない理由が続けて聞いても、プロセスの一覧は 1 回だけ読む。
+- `test_only_a_talking_cli_can_wait` — 1 回きりの形（-p・exec・run など）と、対話だと言い切れない起こし方は、終わるまで動いている。端末の中でも外でも同じ。
+- `test_a_name_in_the_arguments_is_not_the_cli` — 引数に名前が出るだけの命令は、CLI ではない。外でも CLI に数えない。
+- `test_ssh_keeps_the_machine` — ssh の先で何が動いているかは分からない。眠ると線が切れるので、画面が静かでも動いている。
+- `test_a_tool_that_goes_on_quietly_is_work` — 静かな道具（CI の見張りなど）が CLI の下に続く間は、入力欄が空いていても動いている。終わって 5 分で入力待ち。
+- `test_servers_started_with_the_cli_are_not_tools` — CLI と同時に起きた道具のサーバー（npx が起こした孫も）と、CLI 自身の包み・同じ CLI のサーバーは数えない。そのサーバーが後から始めた仕事と、同時でもシェルは数える。
+- `test_work_given_at_the_start_may_begin_at_once` — 頼みを付けて起こした CLI は、起きてすぐ道具を始め得る。同時に起きた子も、道具かもしれない。
+- `test_a_job_beside_the_cli_is_work` — 同じシェルの裏で続く命令は、CLI が静かでも動いている。
+- `test_the_line_between_resting_and_working_cpu` — 5 分に使う CPU の境目は 1.5 秒（放置の Codex は 0.5 秒まで、画面なしで働く Claude Code は 2 秒から。Mac で実測）。
+- `test_cpu_of_ended_children_counts_on_linux` — 見回りの間に始まって終わった子の CPU は、Linux では親の children_* に入る。
+- `test_a_dead_child_does_not_keep_the_machine` — 終わったのに片付けられていない子（ゾンビ）は、CPU を読めなくても、道具でも読めない物でもない。
+- `test_records_are_watched_by_change_not_by_the_clock` — 時計が戻ると、いま動いた記録も昔か未来に見える。前に見た時から変わったかで決める。
+- `test_unknown_record_place_is_working` — CLI の環境変数を読めなければ、どこに記録を書いているか分からない。
+- `test_records_are_read_once_for_all_clis` — 同じ置き場の記録は、CLI が何個でも 1 回の中では 1 度だけ読む（30 個で 0.41 秒かかっていた）。
+- `test_resident_servers_are_not_open_terminals` — エディターやブラウザーとつなぐ常駐は、静かなら「開いたままの端末」に数えず（電源を切る邪魔をしない）、働いていれば動いている。画面につながっていない、ほかの CLI は、対話だと言い切れないので動いている。
+- `test_a_quiet_opencode_lets_the_machine_sleep_but_not_update` — OpenCode の端末は、更新の再起動では待つ（終わると消える）が、眠る邪魔はしない。働いていれば、端末の作業として理由になる。
+- `test_outside_clis_reach_the_reasons` — 外の CLI の仕事が、眠らせない理由の全体（in_use）に入る。
+- `test_last_check_before_sleep_looks_again` — 受けた 1 秒後の確かめ直しは、受けた時の答えを使い回さない。その間に動き始めた CLI で止める。
+- `test_last_check_before_power_off_sees_what_is_left_open` — 電源を切る直前にも、入力待ちで開いたままの端末を見る。眠らせる時は見ない。
+
 ### backend/tests/test_terminal_attachments.py
 
 目的: ターミナルへ渡す一時画像の置き場。溜め込まないことを確かめる。
@@ -10702,13 +10792,24 @@
 - `test_no_is_remembered_for_an_hour_for_that_person` — 目的: 「いいえ」と答えた機械は、その人には 1 時間聞き直さず、起こさない扱いで断る。ほかの人には聞く。評価: 答えた後に同じ頼みを送り、断りの形と台帳を見る。時計を進めると、また聞く。
 - `test_a_machine_found_asleep_on_the_way_is_asked_the_same` — 目的: 起きていると思って送り、途中で眠っていたと分かった頼みも、初めから眠っていた頼みと同じ断り（問いか、起こさない訳）になる。評価: 健康確認の間に機械を落として 1 回、眠ったと分かってからもう 1 回送る。対象: node_router._refusal。
 - `test_a_request_to_go_without_waking_neither_wakes_waits_nor_asks` — 目的: 見出し X-Placement-Wake: no の頼みは、設定が何でも（選ぶ前でも）、起こさず・起きるのを待たず・聞かず、いま使える所で動かす。どこでも出来なければ、いつもの 503。予約や Add-on の頼みでも同じ。
+- `test_a_waiting_message_keeps_its_own_request_not_to_wake` — 目的: 送信待ちの発言は、送った時の「起こさずに」で動く。前の回の頼み方が漏れず、自分の分も失わない。頼み方の違う発言は 1 つにまとめない。
+- `test_sending_now_follows_the_press` — 目的: 止まっていた発言を人が「今すぐ送る」で送る時は、入れた時ではなく、押した時の頼み方で動く（中断した回の「再開」と同じ扱い）。
+- `test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
 - `test_the_switch_shows_what_really_happens` — 目的: 画面の「休んでいたら自動で起こす」は、サーバーの 1 つの値（wake_on）で、人の頼みでも Add-on の頼みでも、実際に起こすかと同じ。切り替えれば、その場で両方変わる。
 - `test_every_road_that_shows_a_machine_says_the_same_about_it` — 目的: 応答しない機械の様子（言葉・最後に見た時刻・起きるまでの秒）は、どの口でも同じ値。上限と一言もサーバーが作る。設定を変えられない人にも、配り方の口から届く。
+- `test_a_question_is_closed_when_the_request_behind_it_is_over` — 目的: 待っていた頼みの用が済んだら（機械がひとりでに戻った・待つのを諦めた・取り消した）、その頼みが残した問いを閉じる。済んだ事を 10 分も聞き続けない。
+- `test_a_question_someone_else_still_needs_stays` — 目的: 同じ人の別の頼みが使っている問いは、片方が終わっても残す。断って問いを残した頼み（答えた後に頼み直す）の分は、その頼みの 10 分まで残す。ほかの人の問いにも触らない。
+- `test_a_question_written_after_the_request_ended_is_not_left` — 目的: 聞く仕事は別のスレッドで動くので、取り消した後に書き終わることがある。その問いも残さない。評価: 先に手放してから聞く。対象: asks.release・_add。
 - `test_failed_wakes_are_forgotten_once_the_machine_is_seen_up` — 目的: 起きなかった回で 1 日の回数を使い切らない。人が電源を入れて起きているのを見たら忘れる。見るまでは、同じ回数で止めて、合図を送り続けない。Add-on の 1 日 4 回は忘れない。
 - `test_a_booked_job_is_still_booked_after_a_restart` — 目的: 予約で始まった Job が再起動で止まり、続きから始まっても、人の頼みに変わらない。人が頼んだ Job の続きは、人の頼みのまま。評価: 再開の記録を書いて読み直し、続きの Job の中で見える印を比べる。対象: jobs._write_resume_file・resume_after_startup。
 - `test_a_job_keeps_its_own_request_not_to_wake` — 目的: 「起こさずに」は、そう頼んだ Job だけに効く。順番を待っても、再起動の後の続きでも変わらず、前に終わった Job の物が移らない。
 - `test_a_booked_workflow_stays_booked_after_a_pause` — 目的: 予約で始まったワークフローが、承認待ち・再起動をはさんで続きから動いても、人の頼みに変わらない。サブフロー（きっかけは subflow）も同じ。古い記録は、きっかけから分かる。
 - `test_a_key_made_in_a_booked_run_keeps_that_nobody_waits` — 目的: 予約の中で始めたエージェントとチームは、別のプロセスから鍵で呼んでも、人の頼みに変わらない。人が頼み直したチームは、人の頼みに戻る。
+- `test_opencode_in_a_booked_run_is_a_booking` — 目的: 予約のワークフローの中の OpenCode が送る AI の頼みも「予約」と数え、ゲームをする機械を起こさない。人が画面から頼んだ OpenCode は、人の頼みのまま。
+- `test_a_booked_opencode_never_rouses_a_gaming_machine_behind_the_scenes` — 目的: この機械で足りない重い仕事が裏で起こす機械も、予約の中の OpenCode ならゲームをする機械を選ばない（人の頼みなら、要る訳があれば選ぶ）。対象: auto_spread._asleep。
+- `test_the_booked_mark_cannot_be_made_up_and_never_sticks_to_a_shared_server` — 目的: 予約の印は「起こさない」でも止まらないので、外の呼び手が書いた物は受けない。会話のサーバーは人の頼みと使い回すので、印を付けない。起動し直しても印は生きる。箱の中継は印を通す。
+- `test_the_booked_mark_lasts_for_days_and_then_wakes_nothing` — 目的: 予約の印は、何日も動く予約の途中では切れない。期限を過ぎた印は、人の頼みにも予約にも戻さず、人の待っていない仕事として、何も起こさず、聞きもしない。どの実行の物かが印で分かる。
+- `test_whether_a_machine_may_be_woken_depends_on_who_asked` — 目的: 行き先の見込みと一覧も、だれの頼みかで答えを変える。人なら、訳のあるゲームをする機械と推論の機械を起こせる。予約なら、ゲームをする機械は起こさない。「起こさない」では、予約だけが推論の機械を起こせる。
 - `test_a_booking_wakes_a_machine_nobody_has_looked_at_yet` — 目的: 予約と控えの写しは、ゲームをする機械かをまだ確かめていない機械でも止まらない（利用者が決めた仕事。前の版のとおり）。
 
 ### backend/tests/test_wake_rules.py
@@ -11012,6 +11113,7 @@
 - `test_a_broken_supply_only_stops_the_work_that_needs_it` — 目的: 支度を作れない機械でも、その支度の要らない仕事は続けられること。評価: 支度の要る物だけが error になり、その支度を何度も試さない。対象: _Place.unable。
 - `test_nothing_can_run_it` — 目的: どの機械でも動かせない仕事だけが、理由つきで終わること。対象: _settle・WorkError。
 - `test_canceling_reaches_every_machine` — 目的: 頼みを取り消すと、この機械の箱も相手の仕事も止まり、記録には取り消しと残ること。評価: 両方で動き始めてから取り消す。対象: run の取り消し・Borrowed.stop。
+- `test_canceled_work_is_stopped_when_the_sleeping_machine_comes_back` — 目的: 相手が眠っている間に取り消したコマンドと試験も、起こさずに控えへ残し、起きた時に全部止めること。続きを動かさせない。
 - `test_fail_fast_stops_the_rest` — 目的: fail_fast なら、1 つ落ちた所で残りを全部の機械で止めること。対象: _finish。
 - `test_nothing_keeps_running_afterwards` — 目的: 終わったら、待つ通信もタスクも残らないこと（常駐のループを足さない）。評価: 終わった後の 0.3 秒に要求が 1 つも来ず、run のタスクが無い。
 - `test_a_sleeping_gaming_machine_is_woken_only_by_name` — 目的: ゲームをする機械が寝ていて「自動で起こす」が切で、ほかの機械でも出来る仕事なら、長さの分からない仕事がたくさんあっても自動では起こさない。人が選んだとき・「自動で起こす」が入のときは起こす。
@@ -11673,6 +11775,7 @@
 - ＋の Nexarch のトグルで AI チームに任せる（390px）
 - 会話を開いている間の新しい質問で知らせて札を開く（390px）
 - ほかの機械へ任せたチームのカード（${width}px）
+- 休んでいる機械のチームを止める（${width}px）
 - 相手が許可すると、＋に AI チームの入口が出る（${width}px）
 - 下書きの場所と札の速さ・切断・現在形（${width}px）
 - OpenCode の動かない機械で AI チームに頼む（${width}px）
@@ -12058,6 +12161,13 @@
 - 1 画面: 機械が 4 台・5 台でも板を 2 列に折り返して崩れない（名前・様子・値 1 本。細かい値はシート）
 - 1 画面: PC（1440）とタブレット（768）の形は変えない・エキスパートでは細かい計器が下に続く
 - 1 画面: 動きを控える設定では繰り返しの動きが無く、流れる 1 行は止めて省略表示。動かす設定でも 1 画面のまま
+
+### frontend/e2e/home-far-work.spec.ts
+
+目的: 目的: ほかの機械で開いた CLI・端末の行が、その機械が休んでもホームに残り、「いま」の様子と間違えないこと。 - 休ませた推論 PC の行は「休んでいます・38 分前の様子」。進行中・質問・入力待ちの数にも、見出しにも数えない。押すと、その機械の端末を開く。 - 開いたままの CLI（この機械）は「入力待ち」。「質問」とは言わない。 - 動いている途中で応答が無くなった機械の行は「止まったかもしれません」と言い、見出しで知らせる。見ていない間に終わった行は、完了とも失敗とも言わない。 - 320・390（スマホ）と 1440（PC）× 明るい・暗い: 横にはみ出さない。スマホの行は、ほかの行と同じく高さ 44px から。 対象: frontend/src/features/home/board/（model.ts・Board.tsx・Dense.tsx・Graph.tsx）。 根拠: 2027-01-02 利用者「基本 Mac 側で JOB を管理したい」、docs/design-remote-dev.md 4。要約は作り物（覚える側は backend/tests/test_desk_seen.py）。 写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、far-<様子>-<幅>-<明暗>.png を撮る（コミットしない）。
+
+- ほかの機械の作業: ${state} ${w}x${h} ${scheme}
+- 電源の確認: 開いたままの端末は「閉じる物」
 
 ### frontend/e2e/home-marquee-mobile.spec.ts
 
@@ -12600,6 +12710,7 @@
 
 目的: Nexarch の管制室の中のチームの詳細（案 E の段 2）: 進み具合・やり取り・成果・設定の 4 つのタブ。API はモック（架空のデータ）。 目的: 作り直す前はチームの「…」に 18 項目（入り切り・シート・画面の移動・作る・消す）が 1 列に並び、押すとすぐ変わった。 設定を「設定」タブへ移して見出し・説明・スイッチ（今の値が見える）にし、危ない操作（止める・取り込む・片付ける・削除・ 閉じたチームをやめる）は確かめてから実行すること。要対応はどのタブでも上に出ること。名前を変える・片付けるが画面からできること。 評価: ① タブの切り替えと中身 ② 「…」は 3 項目まで ③ スイッチが今の値を示し、押すと送った欄だけ PUT する ④ 危ない操作は確認の後に API を呼ぶ ⑤ エキスパート切は 進め方・守り・通知 だけ、入で 担い手・上限と並列・板 ⑥ 320／390／1280px で横にはみ出さない。 根拠: 2026-12-04 利用者「機能が増えてきて、意味が分からなくなった。全部をチームの三点リーダーにまとめるのではなく」。 対象: feature:nexarch, file:frontend/src/features/commander/TeamDetail.tsx, file:frontend/src/features/commander/TeamSettings.tsx 撮影: NEXARCH_SHOTS=<フォルダ> で、前（作り直す前の画面）と後を <フォルダ>/{before,after}/<幅>-<場面>.png に残す。 */
 
+- 休んでいる機械のチームを止める（詳細・320px）
 - 詳細のタブ ${label}px: 進み具合・やり取り・成果を分け、要対応は常に上。止める・取り込むは確かめる
 - 詳細の設定 ${label}px: 見出しごとのスイッチ。危ない操作は確かめる。名前を変える・片付ける
 - 詳細 1280px エキスパート入: 担い手・上限と並列の設定と、進み具合の板が開く
@@ -13489,8 +13600,8 @@
 
 ## 集計（`./deck.sh tests catalog|coverage|dupes|orphans` と同じ）
 
-- 試験ファイル 910・試験 8927・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
-- 対象が消えた試験（統廃合の候補）: 486 件
+- 試験ファイル 913・試験 9023・目的の未記入 3（ラベル無しの従来の説明 189・対象を書いていない 410）
+- 対象が消えた試験（統廃合の候補）: 495 件
 
   - `backend/tests/test_access_gate_scenes.py`: `api:GET /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_access_gate_scenes.py`: `api:PUT /knowledge/access-rules`（api の一覧に無い（消えた・改名した））
@@ -13524,6 +13635,9 @@
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.start・_Watch.key。根拠: 約束の key。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Run.cancel`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `jobs.cancel。根拠: 約束の「取り消しは貸す側へも伝える」。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `stops.stop・came`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `Link.patiently。根拠: 2027-01-02 の v0.492 の点検（前は、起こすか、3 分で忘れて、相手が起きた時に続きを動かした）。`（ファイルが無い）
+  - `backend/tests/test_addon_borrowing.py`: `remote.update・jsonfile.locked。根拠: 2027-01-03 の点検（120 件中 66 件しか残らなかった）。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._send。根拠: 約束の `/lend/uploads`。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._Papers.check（grants.load の決まり）。根拠: タスク「grant の持ち主・期限・Add-on の確かめは grants.py の決まりのまま」。`（ファイルが無い）
   - `backend/tests/test_addon_borrowing.py`: `remote_run._guard（nodes.is_hand）。根拠: 約束の「守る資料」。`（ファイルが無い）
@@ -13822,6 +13936,9 @@
   - `backend/tests/test_remote_teams.py`: `team_machines.overview・set_default。根拠: 約束の要点「既定は設定、札で 1 回ごとに変えられる」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._gone・before_delete。根拠: 約束の「許可を取り消したら、その相手のチームを止める」。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams.tool・_still_wanted。根拠: 札の「止める」。`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `remote_teams._stop・_rouse・view`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `stops.TEAM`（ファイルが無い）
+  - `backend/tests/test_remote_teams.py`: `api:POST /api/v1/commander/teams/{team_id}/leader/stop。根拠: 2027-01-03 の点検（自動なら起こし、聞く・起こさない設定では止めたい事がどこにも残らなかった）。`（api の一覧に無い（消えた・改名した））
   - `backend/tests/test_remote_teams.py`: `remote_teams._adopt・_pressed。根拠: 2027-01-01 Linux の全部の試験で、止めた直後に running と読めた（16 回に 3 回）。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._output_path・_receive_branch。根拠: 約束の 6。`（ファイルが無い）
   - `backend/tests/test_remote_teams.py`: `remote_teams._previous_base・_ask。根拠: 約束の「足りない分を送る」。`（ファイルが無い）
@@ -13921,6 +14038,8 @@
   - `backend/tests/test_terminal_automation_clock.py`: `時刻の来た予約だけを動かす・止めた予約は動かさない・本体が止まっていた間に過ぎた予約の扱い（run_if_missed）・Linux の指示。`（ファイルが無い）
   - `backend/tests/test_terminals.py`: `file:backend/app/terminals/manager.py。評価: 作ったセッションは off。on のまま残っていたセッションも、つなぐと off になる。`（ファイルが無い）
   - `backend/tests/test_usage_placement.py`: `feature:ai-gateway`（feature の一覧に無い（消えた・改名した））
+  - `backend/tests/test_wake_answers.py`: `chat_queue.add_queue・dispatch_queue。根拠: 2027-01-02 の v0.492 の点検（前の回の Job の中で、次の送信を始めていた）。`（ファイルが無い）
+  - `backend/tests/test_wake_answers.py`: `provider._runtime_config・node_router.mark_background・asker。根拠: 2027-01-02 の v0.492 の点検（文書の「予約では起こさない」と食い違っていた）。`（ファイルが無い）
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/maintenance/watchdog.py（dump_on_abort）`（ファイルが無い）
   - `backend/tests/test_watchdog_liveness.py`: `file:backend/app/server.py。根拠: docs/ISSUES.md「本体が GIL を握ったまま止まり」。`（ファイルが無い）
   - `backend/tests/test_web_collector.py`: `fetch.visible_text・biblio・_CANONICAL。評価: どれも 1 秒未満で終わり、ふつうのページの読み取りは変わらない。`（ファイルが無い）
@@ -13957,6 +14076,7 @@
   - `frontend/e2e/home-dense-mobile.spec.ts`: `frontend/src/features/home/board/Dense.tsx・dense.css`（ファイルが無い）
   - `frontend/e2e/home-dense-mobile.spec.ts`: `NewHome.tsx の切り替え`（ファイルが無い）
   - `frontend/e2e/home-dense-mobile.spec.ts`: `model.ts の pickRows。`（ファイルが無い）
+  - `frontend/e2e/home-far-work.spec.ts`: `frontend/src/features/home/board/（model.ts・Board.tsx・Dense.tsx・Graph.tsx）。`（ファイルが無い）
   - `frontend/e2e/lux-desktop.spec.ts`: `feature:home`（feature の一覧に無い（消えた・改名した））
   - `frontend/e2e/mlx-mac-catalog.spec.ts`: `pages/Models.tsx の ModelRegisterSheet・features/models/MlxPanel.tsx・RuntimeCatalog.tsx。`（ファイルが無い）
   - `frontend/e2e/node-status.spec.ts`: `route:/settings/nodes`（route の一覧に無い（消えた・改名した））
@@ -13983,28 +14103,28 @@
 
 | 機能 | 宣言 | 推定 |
 |---|---|---|
-| `addons` | 39 | 42 |
+| `addons` | 39 | 43 |
 | `ai-resources` | 9 | 15 |
 | `alerts` | 2 | 18 |
 | `app-studio` | 4 | 2 |
 | `apps` | 9 | 6 |
 | `assistant` | 8 | 69 |
 | `auth-access` | 15 | 84 |
-| `board` | 0 | 10 |
+| `board` | 0 | 11 |
 | `companion` | 0 | 9 |
 | `diagnostics` | 3 | 20 |
 | `distributed-work` | 5 | 9 |
 | `features-registry` | 16 | 37 |
 | `files` | 10 | 11 |
 | `github` | 1 | 4 |
-| `hardware-tuning` | 1 | 11 |
+| `hardware-tuning` | 1 | 12 |
 | `knowledge` | 29 | 78 |
 | `llm-gateway` | 7 | 16 |
 | `logs` | 3 | 1 |
 | `memory` | 0 | 2 |
-| `models` | 25 | 163 |
+| `models` | 25 | 165 |
 | `news` | 3 | 38 |
-| `nexarch` | 8 | 60 |
+| `nexarch` | 8 | 61 |
 | `one-desk` | 10 | 0 |
 | `opencode` | 5 | 41 |
 | `patents` | 1 | 10 |
@@ -14012,14 +14132,14 @@
 | `project-lab` | 7 | 29 |
 | `remote` | 3 | 4 |
 | `route-map` | 0 | 3 |
-| `self-update` | 7 | 137 |
+| `self-update` | 7 | 139 |
 | `settings` | 2 | 29 |
-| `shell` | 5 | 3 |
+| `shell` | 5 | 4 |
 | `skills` | 2 | 8 |
 | `speech` | 1 | 9 |
 | `standby` | 7 | 5 |
 | `system` | 6 | 15 |
-| `terminal` | 12 | 11 |
+| `terminal` | 12 | 14 |
 | `web-egress` | 3 | 19 |
 | `workflows` | 36 | 97 |
 

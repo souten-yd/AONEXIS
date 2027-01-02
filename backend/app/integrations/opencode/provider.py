@@ -991,6 +991,10 @@ def _runtime_config(
     payload = _config_payload(safe_job_id, base_url, model, owner_user_id=owner_user_id, project_id=project_id,
                               with_local_models=chat_server, box_link=link,
                               skill_ids=skill_ids, skill_context=skill_context, data_class=data_class, usage=usage, lent=lent)
+    if not chat_server and is_gateway_url(base_url):              # 会話のサーバーは人の頼みと使い回すので、だれが起動しても予約の印を付けない
+        from app.models_mgmt import node_router
+
+        payload["provider"]["controldeck"]["options"]["headers"].update(node_router.booked_header(safe_job_id))
     settings = get_settings()
     boxed = isolation_mode() == "box"
     github = allow_github and not _confidential() and settings.get("github_box" if boxed else "github_cli")

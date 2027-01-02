@@ -8,8 +8,10 @@
 """
 from __future__ import annotations
 
+import contextlib
 import contextvars
 import threading
+from collections.abc import Iterator
 from typing import Any
 
 from app.models_mgmt import cloud, nodes, runpod
@@ -52,6 +54,16 @@ def skip(on: bool) -> None:
     _skip.set(on)
 
 
+@contextlib.contextmanager
+def skipping(on: bool) -> Iterator[None]:
+    """この間に始める仕事だけを、「起こさずに」動かすか（会話の送信待ち・再起動の後の続き。自分の頼み方を覚えていて、付け直す）。"""
+    token = _skip.set(on)
+    try:
+        yield
+    finally:
+        _skip.reset(token)
+
+
 def skip_header() -> dict[str, str]:
     """この頼みから出す内部の依頼にも、「起こさずに」を伝える見出し。"""
     return {NO_WAKE_HEADER: "no"} if _skip.get() else {}
@@ -65,11 +77,8 @@ class ReadSkip:
 
     async def __call__(self, scope: Any, receive: Any, send: Any) -> None:
         held = [value for name, value in scope.get("headers") or [] if name == NO_WAKE_HEADER.lower().encode()]
-        token = _skip.set(any(value.strip().lower() == b"no" for value in held))
-        try:
+        with skipping(any(value.strip().lower() == b"no" for value in held)):
             await self.app(scope, receive, send)
-        finally:
-            _skip.reset(token)
 
 
 def _shown_wake() -> str:

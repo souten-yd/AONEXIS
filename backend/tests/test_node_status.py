@@ -57,6 +57,14 @@ def test_build_shape_matches_node_agent_words(fake_machine, monkeypatch):
     assert body["power"] == {"can_suspend": True, "can_poweroff": False, "wake": "none"} and body["jobs"]["background"] == 2
 
 
+def test_what_power_off_closes_reaches_the_other_machine(fake_machine, monkeypatch):
+    """電源を切ると閉じる物は、眠らせない理由とは別の欄で、頼む側の機械に届く（node_ops.in_use が読む。無いと、開いたままの端末ごと電源を切る）。"""
+    monkeypatch.setattr(node_status, "in_use", lambda: [])
+    monkeypatch.setattr(node_status, "left_open", lambda: ["入力待ちで開いたままの端末 1 件"])
+    body = node_status.build()
+    assert body["in_use"] == [] and body["left_open"] == ["入力待ちで開いたままの端末 1 件"]
+
+
 @pytest.fixture()
 def quiet(monkeypatch):
     """誰も使っていない機械。試験ごとに 1 つずつ使われている状態を足す。"""
@@ -67,6 +75,7 @@ def quiet(monkeypatch):
     from app.addons import desk, registry
     from app.jobs import service as jobs
     from app.maintenance import auto_update
+    from app.terminals import activity
     from app.terminals.manager import manager
 
     state = SimpleNamespace(terminals=[{"program": "bash", "alive": True, "pid": 11}, {"program": "vim", "alive": False, "pid": 12}], busy_shells=set(), addons=[
@@ -77,7 +86,10 @@ def quiet(monkeypatch):
     monkeypatch.setattr(desk, "_last", {})                  # 前の試験が「ほかの機械の画面」を使ったままの時刻を見ない
     real = auto_update.busy_reasons
     monkeypatch.setattr(auto_update, "busy_reasons", lambda **kw: [r for r in real(**kw) if "Job" in r])      # この機械の LLM・端末の様子は見ない
-    monkeypatch.setattr(manager, "list_sessions", lambda: state.terminals)
+    monkeypatch.setattr(manager, "list_sessions", lambda: [{"id": str(row["pid"]), **row} for row in state.terminals])
+    monkeypatch.setattr(activity, "processes", lambda *_: [])                                                # この試験を流している機械の CLI は見ない
+    monkeypatch.setattr(activity, "REUSE_S", 0.0)
+    activity.reset()
     monkeypatch.setattr(node_status.host, "shell_idle", lambda pid: pid not in state.busy_shells, raising=False)
     monkeypatch.setattr(node_status.host, "desktop_in_use", lambda: state.desktop, raising=False)
     monkeypatch.setattr(node_status, "_project_runs", lambda: [])

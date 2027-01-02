@@ -95,7 +95,7 @@ function Work({ board, now, running, fit }: { board: Board; now: number; running
   const tracks = Object.values(board.tracks), tops = tracks.filter((t) => !t.part);
   const count = (status: string) => tops.filter((t) => t.status === status).length;
   const asks = tracks.filter((t) => t.status === "waiting" && !(t.trunk && tracks.some((p) => p.part && p.work === t.id && p.status === "waiting"))).length;
-  const counts: [string, number, string?][] = [["進行", Math.max(running, count("running"))], ["待機", count("queued")], ["質問", asks, "wait"], ["失敗", tracks.filter((t) => t.status === "failed").length, "bad"],
+  const counts: [string, number, string?][] = [["進行", Math.max(running, count("running"))], ["待機", count("queued")], ["質問", asks, "wait"], ["失敗", tracks.filter((t) => t.status === "failed").length, "bad"], ["入力待ち", count("idle")],
     ["完了", board.active ? 0 : count("done")], ["外の AI", cloud]];
   return (
     <section className="hd-work" data-all={open ? "1" : undefined} aria-label="作業">

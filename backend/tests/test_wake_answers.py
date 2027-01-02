@@ -251,6 +251,140 @@ def test_a_request_to_go_without_waking_neither_wakes_waits_nor_asks(mac, peers,
     assert _send(admin_client, CHAT).status_code == (503 if waking else 409)
 
 
+def _chat_turn(monkeypatch, seen):
+    """会話の回の Job の中身を、見えている「起こさずに」を書き留めるだけの物にする。"""
+    from app.database import SessionLocal
+    from app.models import ChatMessage
+    from app.workflows import chat_persist
+
+    async def turn(job, assistant_id, _conv_id, history, _params):
+        seen.append((history[-1]["content"], prefs.wanted() == prefs.SKIP, job.no_wake))
+        with SessionLocal() as db:
+            db.get(ChatMessage, assistant_id).status = "completed"
+            db.commit()
+        return {}
+
+    monkeypatch.setattr(chat_persist, "_run_chat_job", turn)
+
+
+@pytest.mark.parametrize("before", [True, False])
+def test_a_waiting_message_keeps_its_own_request_not_to_wake(admin_client, monkeypatch, before):
+    """目的: 送信待ちの発言は、送った時の「起こさずに」で動く。前の回の頼み方が漏れず、自分の分も失わない。頼み方の違う発言は 1 つにまとめない。
+    評価: 前の回（起こさずに・ふつう）の終わりに、両方の発言を待たせて送り、始まった回と Job の印を見る。前の版でも読める形（body_json）に入れる。
+    対象: chat_queue.add_queue・dispatch_queue。根拠: 2027-01-02 の v0.492 の点検（前の回の Job の中で、次の送信を始めていた）。"""
+    from app.database import SessionLocal
+    from app.jobs import service as jobs
+    from app.models import ChatMessage, ChatQueuedRequest, Conversation, User
+    from app.workflows import chat_persist, chat_queue
+
+    seen, cid, aid = [], f"q{time.time_ns()}", f"a{time.time_ns()}"
+    _chat_turn(monkeypatch, seen)
+    with SessionLocal() as db:
+        db.add(Conversation(id=cid, owner_user_id=db.query(User).filter(User.username == "admin").one().id, title="t"))
+        db.flush()
+        db.add(ChatMessage(id=aid, conversation_id=cid, role="assistant", content="", status="generating", meta_json="{}"))
+        db.commit()
+    sent = (("ふつう", {}), ("起こさずに", {prefs.NO_WAKE_HEADER: "no"}), ("またふつう", {}))
+    for text, header in sent:
+        made = admin_client.post(f"/api/v1/chat/conversations/{cid}/queue", json={"content": text, "model": "test", "base_url": "http://127.0.0.1:9/v1", "hold": True}, headers={**CSRF_HEADERS, **header})
+        assert made.status_code == 201, made.text
+    with SessionLocal() as db:
+        kept = [json.loads(one.body_json) for one in db.query(ChatQueuedRequest).filter_by(conversation_id=cid).order_by(ChatQueuedRequest.created_at)]
+        assert [chat_persist.SendBody.model_validate({**one, "content": "x"}).mode for one in kept] == ["chat"] * 3
+        assert ["no_wake" in one for one in kept] == [False, True, False]
+        db.get(ChatMessage, aid).status = "completed"
+        db.commit()
+
+    async def last(job):
+        chat_queue._after_turn(cid, aid, job)  # noqa: SLF001
+
+    async def go():
+        with prefs.skipping(before):
+            jobs.create("test.turn", "前の回", last)
+        while len(seen) < 3:
+            await asyncio.sleep(0.02)
+
+    asyncio.run(asyncio.wait_for(go(), 30))
+    assert seen == [("ふつう", False, False), ("起こさずに", True, True), ("またふつう", False, False)]
+
+
+@pytest.mark.parametrize(("stored", "pressed"), [(True, False), (False, True), (True, True)])
+def test_sending_now_follows_the_press(admin_client, monkeypatch, stored, pressed):
+    """目的: 止まっていた発言を人が「今すぐ送る」で送る時は、入れた時ではなく、押した時の頼み方で動く（中断した回の「再開」と同じ扱い）。
+    評価: 「起こさずに」で入れた・ふつうに入れた発言を、逆の頼み方で押して送り、始まった回と Job の印を見る。対象: chat_queue.dispatch_queue_now。根拠: 2027-01-03 の点検。"""
+    from app.database import SessionLocal
+    from app.models import ChatMessage, Conversation, User
+
+    seen, cid = [], f"n{time.time_ns()}"
+    _chat_turn(monkeypatch, seen)
+    with SessionLocal() as db:
+        db.add(Conversation(id=cid, owner_user_id=db.query(User).filter(User.username == "admin").one().id, title="t"))
+        db.flush()
+        db.add(ChatMessage(id=f"m{cid}", conversation_id=cid, role="assistant", content="", status="stopped", meta_json="{}"))
+        db.commit()
+
+    def post(path, quiet, body):
+        answer = admin_client.post(f"/api/v1/chat/conversations/{cid}/queue{path}", json=body, headers={**CSRF_HEADERS, **({prefs.NO_WAKE_HEADER: "no"} if quiet else {})})
+        assert answer.status_code in (200, 201), answer.text
+
+    post("", stored, {"content": "待っていた発言", "model": "test", "base_url": "http://127.0.0.1:9/v1", "hold": True})
+    post("/dispatch", pressed, {})
+    until = time.time() + 20
+    while not seen and time.time() < until:
+        time.sleep(0.02)
+    assert seen == [("待っていた発言", pressed, pressed)]
+
+
+def test_a_turn_cut_by_a_restart_keeps_its_own_request_not_to_wake(admin_client, monkeypatch, tmp_path):
+    """目的: 「起こさずに」と頼んだ会話の回が、再起動の後に自動で続くときも、起こさない。人が押して続けるときは、押した頼みのとおり（Job の手の再開と同じ）。前の版の記録（印が無い）も読める。
+    評価: 送る時に書かれる記録を見て、中断した形から再開し、始まった回の印を見る。対象: chat_resume.save_record・_handle・resume_turn。"""
+    from app.database import SessionLocal
+    from app.jobs import service as jobs
+    from app.models import ChatMessage, JobControl
+    from app.workflows import chat_resume
+
+    seen, kept = [], {}
+    monkeypatch.setattr(chat_resume, "_root", lambda: tmp_path / "chat_resume")
+    _chat_turn(monkeypatch, seen)
+    drop = chat_resume.discard
+    monkeypatch.setattr(chat_resume, "discard", lambda one: (kept.setdefault(one, chat_resume.load_record(one)), drop(one)))
+    saved = {}
+    for name, header in (("起こさずに", {prefs.NO_WAKE_HEADER: "no"}), ("ふつう", {})):
+        cid = admin_client.post("/api/v1/chat/conversations", headers=CSRF_HEADERS).json()["id"]
+        made = admin_client.post(f"/api/v1/chat/conversations/{cid}/send", json={"content": name, "model": "test", "base_url": "http://127.0.0.1:9/v1"}, headers={**CSRF_HEADERS, **header}).json()
+        aid, until = made["assistant_message_id"], time.time() + 20
+        while (aid not in kept or jobs.get(made["job_id"]).status == "running") and time.time() < until:
+            time.sleep(0.02)
+        saved[name] = (cid, aid, kept[aid])
+    assert [saved[name][2].get("no_wake") for name in saved] == [True, False]
+
+    def cut(name, **change):
+        cid, aid, record = saved[name]
+        with SessionLocal() as db:
+            db.get(ChatMessage, aid).status = "interrupted"
+            db.query(JobControl).filter_by(idempotency_key=aid).update({"idempotency_key": None})     # 終わった Job の使い回しをさせない
+            db.commit()
+        chat_resume.write_json(chat_resume._record_path(aid), {**record, **change}, indent=None)  # noqa: SLF001
+        seen.clear()
+        return cid, aid
+
+    async def again():
+        await chat_resume.resume_after_startup(0)
+        while not seen:
+            await asyncio.sleep(0.02)
+
+    for name, skip in (("起こさずに", True), ("ふつう", False)):
+        cut(name)
+        asyncio.run(asyncio.wait_for(again(), 20))
+        assert seen == [(name, skip, skip)]
+    cid, aid = cut("起こさずに", handled=True)
+    assert admin_client.post(f"/api/v1/chat/conversations/{cid}/resume-turn", json={"message_id": aid}, headers=CSRF_HEADERS).status_code == 201
+    until = time.time() + 20
+    while not seen and time.time() < until:
+        time.sleep(0.02)
+    assert seen == [("起こさずに", False, False)]
+
+
 # ---- 画面が見せる値 ----
 @pytest.mark.parametrize("power", [OFF, AUTO_WAKE, KEPT, {**AUTO_WAKE, "keep_asleep": True}])
 def test_the_switch_shows_what_really_happens(mac, peers, admin_client, want, power):  # noqa: F811
@@ -301,6 +435,99 @@ def test_every_road_that_shows_a_machine_says_the_same_about_it(mac, peers, admi
     assert f"{policy.DAILY_LIMIT} 回起こしたので" in row(operator[1], "placement", "machines")["wake_note"]
     assert operator[1].get("/api/v1/placement/prefs").json()["wake_limit"] == policy.DAILY_LIMIT
     assert "休んでいます" in str(at._away(nodes.get("pc")))  # noqa: SLF001
+
+
+# ---- 用が済んだ問い ----
+@pytest.fixture()
+def resting(mac, peers, monkeypatch, want):  # noqa: F811
+    """この AONEXIS が休ませた機械。up を真にすると、ひとりでに戻る。"""
+    _asleep_pc(peers)
+    want(wake="ask")
+    state = types.SimpleNamespace(up=False)
+
+    async def alive(*_):
+        return state.up
+
+    async def once(*_args, **_more):
+        if not state.up:
+            raise remote.RemoteError("lender_unreachable", "応答がありません", 503, transient=True)
+        return {"fine": True}
+
+    monkeypatch.setattr(node_ops, "rests_by_us", lambda _node: not state.up)
+    monkeypatch.setattr(nodes, "machine_alive", alive)
+    monkeypatch.setattr(remote, "RETRY_S", 0.02)
+    state.ask = lambda owner=7: _patient(owner, once)
+    return state
+
+
+def _patient(owner, once):
+    link = remote.Link(nodes.get("pc"))
+    link.owner = owner
+    return asyncio.create_task(link.patiently("GET", "/x", once=once, say=lambda _said: None))
+
+
+async def _asked(count=1):
+    while len(_questions()) < count:
+        await asyncio.sleep(0.01)
+
+
+@pytest.mark.parametrize("way", ["戻った", "諦めた", "取り消した"])
+def test_a_question_is_closed_when_the_request_behind_it_is_over(resting, monkeypatch, way):
+    """目的: 待っていた頼みの用が済んだら（機械がひとりでに戻った・待つのを諦めた・取り消した）、その頼みが残した問いを閉じる。済んだ事を 10 分も聞き続けない。
+    評価: 問いが出てから、3 つの終わり方で抜け、台帳を見る。対象: remote.Link.patiently・asks.release。根拠: 2027-01-02 の v0.492 の点検。"""
+    monkeypatch.setattr(remote, "RECONNECT_S", 0.5 if way == "諦めた" else 30)
+
+    async def go():
+        waiting = resting.ask()
+        await _asked()
+        if way == "戻った":
+            resting.up = True
+        elif way == "取り消した":
+            waiting.cancel()
+        return (await asyncio.gather(waiting, return_exceptions=True))[0]
+
+    ended = asyncio.run(asyncio.wait_for(go(), 20))
+    assert {"戻った": ended == {"fine": True}, "諦めた": getattr(ended, "code", "") == "lender_lost", "取り消した": isinstance(ended, asyncio.CancelledError)}[way]
+    assert _questions() == []
+
+
+def test_a_question_someone_else_still_needs_stays(resting, monkeypatch):
+    """目的: 同じ人の別の頼みが使っている問いは、片方が終わっても残す。断って問いを残した頼み（答えた後に頼み直す）の分は、その頼みの 10 分まで残す。ほかの人の問いにも触らない。
+    評価: 2 つの頼みを待たせて片方ずつやめる。待たない頼みが先に聞いた問いを、待つ頼みが使って終わる。対象: asks._add・release。"""
+    monkeypatch.setattr(remote, "RECONNECT_S", 30)
+
+    async def stop(waiting):
+        waiting.cancel()
+        await asyncio.gather(waiting, return_exceptions=True)
+
+    async def go():
+        first, second, other = resting.ask(), resting.ask(), resting.ask(owner=8)
+        await _asked(2)
+        await asyncio.sleep(0.3)
+        await stop(first)
+        assert {one.owner for one in _questions()} == {7, 8}
+        await stop(second)
+        assert {one.owner for one in _questions()} == {8}
+        await stop(other)
+        assert _questions() == []
+        kept = _ask(owner=7)
+        at, clock = kept.at, asks._now  # noqa: SLF001
+        third = resting.ask()
+        await asyncio.sleep(0.3)
+        assert [one.id for one in _questions()] == [kept.id] and kept.at > at
+        await stop(third)
+        assert [(one.id, one.at) for one in _questions()] == [(kept.id, at)]
+        monkeypatch.setattr(asks, "_now", lambda: clock() + asks.EXPIRES_S + 1)
+        assert asks.listing(7, manager=True) == []
+
+    asyncio.run(asyncio.wait_for(go(), 20))
+
+
+def test_a_question_written_after_the_request_ended_is_not_left(resting):
+    """目的: 聞く仕事は別のスレッドで動くので、取り消した後に書き終わることがある。その問いも残さない。評価: 先に手放してから聞く。対象: asks.release・_add。"""
+    hold = asks.Hold()
+    asks.release(hold)
+    assert asks.wake(nodes.get("pc"), wake.ask(nodes.get("pc"), PERSON), owner=7, hold=hold) is None and _questions() == []
 
 
 # ---- 起きなかった回 ----
@@ -502,6 +729,126 @@ def test_a_key_made_in_a_booked_run_keeps_that_nobody_waits(monkeypatch):
     assert seen(booked) == seen(renewed) == seen(worker) == BOOKED
     teams.asked_now(team)
     assert seen(worker) == PERSON
+
+
+def _opencode(booked, **more):
+    """OpenCode に渡す設定のうち、AI への頼みに付ける見出し。本物の作り方で作り、読んだら捨てる。"""
+    from app.integrations.opencode import provider
+
+    token = node_router._background.set(booked)  # noqa: SLF001
+    try:
+        config = provider._runtime_config("wf-booked", gateway.base_url(), "pc-main", **more)  # noqa: SLF001
+    finally:
+        token.var.reset(token)
+    try:
+        text = next(path for path in config.rglob("opencode*.json")).read_text()
+    finally:
+        provider._discard_runtime_config("v2", config)  # noqa: SLF001
+
+    def find(value):
+        if isinstance(value, dict):
+            if gateway.CLIENT_HEADER in value:
+                return value
+            value = list(value.values())
+        return next((found for one in value if (found := find(one))), None) if isinstance(value, list) else None
+
+    return {key: str(value) for key, value in find(json.loads(text)).items()}
+
+
+@pytest.mark.parametrize(("booked", "setting", "games", "power", "woken", "asked"), [
+    (True, "auto", True, OFF, 0, 0), (True, "ask", True, OFF, 0, 0),                # 予約は、訳があってもゲームをする機械を起こさない。見ている人がいないので、聞きもしない
+    (True, "auto", False, OFF, 1, 0), (True, "ask", False, OFF, 1, 0), (True, "never", False, KEPT, 1, 0),      # 推論の機械は起こす（予約のコマンドと同じ）
+    (False, "auto", True, OFF, 1, 0), (False, "ask", True, OFF, 0, 1), (False, "never", False, OFF, 0, 0),       # 人が頼んだ OpenCode は今のまま
+    (True, None, False, AUTO_WAKE, 1, 0), (True, None, False, OFF, 0, 0),           # 設定を選ぶ前は、前の版のとおり
+])
+def test_opencode_in_a_booked_run_is_a_booking(mac, peers, admin_client, monkeypatch, want, booked, setting, games, power, woken, asked):  # noqa: F811
+    """目的: 予約のワークフローの中の OpenCode が送る AI の頼みも「予約」と数え、ゲームをする機械を起こさない。人が画面から頼んだ OpenCode は、人の頼みのまま。
+    評価: 予約の中と外で作った OpenCode の設定の見出しで、本物のゲートウェイへ頼み、起こした数と問いを見る。
+    対象: provider._runtime_config・node_router.mark_background・asker。根拠: 2027-01-02 の v0.492 の点検（文書の「予約では起こさない」と食い違っていた）。"""
+    _asleep_pc(peers, games=games, power=power)
+    if setting:
+        want(wake=setting)
+    woke = _waker(monkeypatch, None)
+    _send(admin_client, _opencode(booked))
+    assert (len(woke), len(_questions())) == (woken, asked)
+
+
+def test_a_booked_opencode_never_rouses_a_gaming_machine_behind_the_scenes(mac, peers, monkeypatch, want):  # noqa: F811
+    """目的: この機械で足りない重い仕事が裏で起こす機械も、予約の中の OpenCode ならゲームをする機械を選ばない（人の頼みなら、要る訳があれば選ぶ）。対象: auto_spread._asleep。"""
+    from app.models_mgmt import auto_spread
+
+    _asleep_pc(peers, games=True)
+    want(wake="auto")
+    monkeypatch.setattr(auto_spread, "_need", lambda _payload: "収まるモデルが、ほかにありません")
+    found = {}
+    for booked in (False, True):
+        headers = {key: value for key, value in _opencode(booked).items()}
+        token = node_router._booked.set(False)  # noqa: SLF001
+        try:
+            node_router.mark_background(types.SimpleNamespace(headers=headers), "opencode")
+            found[booked] = auto_spread._asleep({"model": "auto", "messages": []}, "opencode")  # noqa: SLF001
+        finally:
+            token.var.reset(token)
+    assert found[False][0]["id"] == "pc" and found[False][1].ok and found[True] is None
+
+
+def test_the_booked_mark_cannot_be_made_up_and_never_sticks_to_a_shared_server(mac, peers, admin_client, monkeypatch, want):  # noqa: F811
+    """目的: 予約の印は「起こさない」でも止まらないので、外の呼び手が書いた物は受けない。会話のサーバーは人の頼みと使い回すので、印を付けない。起動し直しても印は生きる。箱の中継は印を通す。
+    評価: 作り物・別の用途の鍵の印で頼む。会話の設定を予約の中で作る。対象: node_router.booked_header・_booking。"""
+    from app.addons import agent_mcp
+    from app.maintenance import sandbox_gateway
+
+    _asleep_pc(peers, games=False)
+    want(wake="never")
+    woke = _waker(monkeypatch, None)
+    real = _opencode(True)
+    name = next(key for key in real if key.lower() == node_router.BOOKED_HEADER.lower())
+    assert name.lower() in sandbox_gateway.FORWARD_REQUEST_HEADERS
+    for fake in ("1", "yes", real[name][:-4] + "AAAA", agent_mcp.issue_opencode_token(1, "job1")):
+        _send(admin_client, {**real, name: fake})
+    assert woke == []
+    assert name not in _opencode(True, chat_server=True) and name not in _opencode(False)
+    monkeypatch.setattr(node_router, "_TURN_KEY", b"another start")
+    _send(admin_client, real)
+    assert len(woke) == 1
+
+
+@pytest.mark.parametrize(("days", "woken"), [(0, 1), (2.9, 1), (3.1, 0), (400, 0)])
+def test_the_booked_mark_lasts_for_days_and_then_wakes_nothing(mac, peers, admin_client, monkeypatch, want, days, woken):  # noqa: F811
+    """目的: 予約の印は、何日も動く予約の途中では切れない。期限を過ぎた印は、人の頼みにも予約にも戻さず、人の待っていない仕事として、何も起こさず、聞きもしない。どの実行の物かが印で分かる。
+    評価: 印を作った時刻をずらし、本物のゲートウェイへ頼んで、起こした数と問いを見る（人の頼みなら起こすか聞く設定で）。対象: node_router.booked_header・mark_background。根拠: 2027-01-03 の点検。"""
+    from app.addons import tokens
+
+    _asleep_pc(peers, games=False)
+    want(wake="auto")
+    woke, clock = _waker(monkeypatch, None), time.time
+    with monkeypatch.context() as patch:
+        patch.setattr(tokens.time, "time", lambda: clock() - days * 86400)
+        headers = _opencode(True)
+    mark = next(value for key, value in headers.items() if key.lower() == node_router.BOOKED_HEADER.lower())
+    claims = tokens.verify(mark, addon_id="control-deck", kind="booked", max_ttl_seconds=tokens.BOOKED_TOKEN_TTL_SECONDS, allow_expired=True)
+    assert claims["sub"] == "wf-booked" and claims["exp"] - claims["iat"] == tokens.BOOKED_TOKEN_TTL_SECONDS
+    _send(admin_client, headers)
+    assert (len(woke), len(_questions())) == (woken, 0)
+
+
+def test_whether_a_machine_may_be_woken_depends_on_who_asked(mac, peers, want):  # noqa: F811
+    """目的: 行き先の見込みと一覧も、だれの頼みかで答えを変える。人なら、訳のあるゲームをする機械と推論の機械を起こせる。予約なら、ゲームをする機械は起こさない。「起こさない」では、予約だけが推論の機械を起こせる。
+    評価: 受けている依頼の印だけを変えて、同じ機械について聞く。対象: node_router.may_wake。根拠: 2027-01-03 の点検（人と予約を取り違えても、試験が落ちなかった）。"""
+    _asleep_pc(peers)
+
+    def ask(booked, games, setting):
+        nodes.remember("pc", "games", games)
+        want(wake=setting)
+        token = node_router._booked.set(booked)  # noqa: SLF001
+        try:
+            return node_router.may_wake(nodes.get("pc"), "pc-main", need=wake.CHOSEN)
+        finally:
+            token.var.reset(token)
+
+    assert [ask(booked, True, "auto") for booked in (False, True)] == [True, False]
+    assert [ask(booked, False, "auto") for booked in (False, True)] == [True, True]
+    assert [ask(booked, False, "never") for booked in (False, True)] == [False, True]
 
 
 def test_a_booking_wakes_a_machine_nobody_has_looked_at_yet(mac, peers, monkeypatch, want):  # noqa: F811

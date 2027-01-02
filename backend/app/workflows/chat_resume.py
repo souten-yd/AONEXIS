@@ -41,6 +41,7 @@ from app.database import SessionLocal, get_db
 from app.jobs import service as jobs
 from app.jsonfile import write_json
 from app.models import ChatMessage, Conversation, User
+from app.placement import prefs as placement_prefs
 from app.security.deps import require_permission
 from app.workflows import chat_persist as cp
 
@@ -146,7 +147,7 @@ def save_record(assistant_id: str, *, conv_id: str, user_message_id: str, owner_
             "assistant_id": assistant_id, "conv_id": conv_id, "user_message_id": user_message_id,
             "owner_user_id": owner_user_id, "body": dump,
             "chain": resume.get("chain") or assistant_id, "attempts": int(resume.get("attempts") or 0),
-            "total": int(resume.get("total") or 0),
+            "total": int(resume.get("total") or 0), "no_wake": placement_prefs.wanted() == placement_prefs.SKIP,
             "created_at": float(resume.get("created_at") or time.time()), "handled": False,
         }, make_parents=True, indent=None)
     except (OSError, TypeError, ValueError):
@@ -350,7 +351,7 @@ async def _handle(rec: dict, planned: bool) -> str:
         await asyncio.to_thread(discard, assistant_id)
         return "no_owner"
     try:
-        with SessionLocal() as db:
+        with SessionLocal() as db, placement_prefs.skipping(rec.get("no_wake") is True):      # 人が押した再開（resume_turn）は、押した頼みのとおり
             await _run_resume(db, _row_snapshot(db, assistant_id), rec, owner, marker=marker,
                               attempts=attempts + (0 if planned else 1), total=total + 1)
             audit.record(db, "chat.auto_resume", username="system", resource_type="conversation",
