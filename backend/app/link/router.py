@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from typing import Any, Literal
 
 from fastapi import APIRouter, BackgroundTasks, Depends, Request
@@ -104,8 +105,9 @@ class PowerRequest(Strict):
 async def lent_power(request: Request, session: Borrower, background: BackgroundTasks) -> dict[str, Any]:
     action = PowerRequest.model_validate_json(await _read(request, BODY_LIMIT)).action
     await asyncio.to_thread(lent.accept, session, action)
-    background.add_task(lent.run, session, action)
-    return {"accepted": True, "action": action}
+    ask = uuid.uuid4().hex
+    background.add_task(lent.run, session, action, ask)
+    return {"accepted": True, "action": action, "ask": ask}
 
 
 class BackHost(Strict):
