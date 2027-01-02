@@ -177,13 +177,14 @@ desk  GET         opencode/status
 desk  GET         opencode/workflow
 desk  GET POST    opencode/projects
 desk  DELETE      opencode/projects/{name}
-desk  GET PUT     opencode/projects/{name}/usb
-desk  POST        opencode/projects/{name}/usb/restart
+desk  GET         opencode/projects/{name}/usb
+shell PUT         opencode/projects/{name}/usb
+shell POST        opencode/projects/{name}/usb/restart
 desk  GET         opencode/devices
 desk  GET POST    opencode/workspaces
 desk  GET         opencode/workspaces/progress
 desk  DELETE      opencode/workspaces/{name}
-desk  PUT         opencode/workspaces/{name}/devices
+shell PUT         opencode/workspaces/{name}/devices
 desk  GET         opencode/workspaces/{name}/changes
 desk  GET         opencode/workspaces/{name}/diff
 desk  GET POST    opencode/workspaces/{name}/check
