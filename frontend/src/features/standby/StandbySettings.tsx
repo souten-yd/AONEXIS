@@ -130,7 +130,7 @@ function Waiting({ data, act }: { data: StandbyOverview; act: Act }) {
     <div className={warn} data-testid="standby-waiting">
       <AttentionMark label="許可を待っています" />
       <p className="mt-2 font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${peer.code}`}>{peer.code}</p>
-      <p className={`mt-1 ${settingsHintClass}`}>{peer.name} の AONEXIS で「設定 › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。</p>
+      <p className={`mt-1 ${settingsHintClass}`}>{peer.name} の AONEXIS で「設定 › まかせ方 › くわしく › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。</p>
       <button type="button" className={`${plain} mt-3`} disabled={act.isPending} onClick={() => act.mutate({ run: forgetStandby })}>やめる</button>
     </div>
   );
@@ -340,7 +340,7 @@ function Leading({ data, act }: { data: StandbyOverview; act: Act }) {
       </div>
       <div>
         <p className="text-sm font-medium">元へ戻す</p>
-        <p className={settingsHintClass}>{name} の画面の「設定 › 別の機械」で「こちらを表に戻す」を押します。ここで書いた物は {name} が受け取ります。</p>
+        <p className={settingsHintClass}>{name} の画面の「設定 › まかせ方 › くわしく › 別の機械」で「こちらを表に戻す」を押します。ここで書いた物は {name} が受け取ります。</p>
       </div>
       <div className="space-y-2" data-testid="standby-reverse">
         <p className="text-sm font-medium">このまま、この機械を表にし続ける</p>
@@ -348,7 +348,7 @@ function Leading({ data, act }: { data: StandbyOverview; act: Act }) {
           <>
             <AttentionMark label={`${reverse.name} の許可を待っています`} />
             <p className="font-mono text-3xl font-semibold tracking-[0.2em] tabular-nums" aria-label={`確認の番号 ${reverse.code}`}>{reverse.code}</p>
-            <p className={settingsHintClass}>{reverse.name} の AONEXIS で「設定 › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。許可されるまで、何も変わりません。</p>
+            <p className={settingsHintClass}>{reverse.name} の AONEXIS で「設定 › まかせ方 › くわしく › 別の機械」を開き、同じ番号の頼みを許可してください。10 分で消えます。許可されるまで、何も変わりません。</p>
             {reverse.message && <p role="alert" className="break-words text-sm text-red-600 dark:text-red-400" data-testid="standby-reverse-stuck">{reverse.message}。この画面を開いている間、続きを確かめ直します。{reverse.name} でもう許可されていれば、「やめる」を押しても向きを替え終えます。</p>}
             <button type="button" className={plain} disabled={act.isPending} onClick={() => act.mutate({ run: cancelReverse, done: "頼みを取り下げました" })}>やめる</button>
           </>

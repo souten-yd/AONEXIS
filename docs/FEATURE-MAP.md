@@ -6,7 +6,7 @@
 関数単位の地図は作らない。同じ内容は画面（ルートマップの「機能」）と `GET /api/v1/feature-map` でも引ける。
 
 - 機能: 39 件、画面: 31 本、API: 1235 本、ファイル: 1411 件、資料: 148 件、オプション機能: 32 件、ルートマップのルート: 250 本
-- どの機能にも属さない: API 0・画面 0・ファイル 4・オプション機能 0（資料 40・backend の試験 15・E2E 40 は持ち主が決まらないだけで不合格にしない）
+- どの機能にも属さない: API 0・画面 0・ファイル 0・オプション機能 0（資料 40・backend の試験 15・E2E 40 は持ち主が決まらないだけで不合格にしない）
 
 ## 開発
 
@@ -56,7 +56,7 @@
 | 控えと交代（`standby`） | - | 17 | 14 | 10 | 0 | 1 | 3 |
 | オプション機能の導入（`features-registry`） | - | 31 | 21 | 48 | 0 | 1 | 12 |
 | Add-on（`addons`） | `/x/:addonId/:viewId/*` | 81 | 54 | 70 | 0 | 9 | 54 |
-| 仕事の配り方（`distributed-work`） | - | 8 | 29 | 14 | 0 | 1 | 6 |
+| 仕事の配り方（`distributed-work`） | - | 8 | 33 | 14 | 0 | 1 | 6 |
 | ほかの機械を手元の画面で使う（`one-desk`） | - | 8 | 24 | 0 | 0 | 1 | 6 |
 | Diagnostics（`diagnostics`） | `/diagnostics` | 14 | 18 | 18 | 4 | 1 | 6 |
 | ルートマップ・機能マップ（`route-map`） | `/route-map` | 2 | 14 | 1 | 2 | 4 | 1 |
@@ -402,7 +402,7 @@ AI。GPU・メモリの貸し借り（Resource Broker・スケジューラ）
 管理。仕事（LLM・Add-on・Nexarch のチーム・コマンド）をどの機械で動かすかと、コマンドの実行をほかの機械へ配る・並べる
 
 - API（8 本）: `/placement`（1）、`/placement/asks`（2）、`/placement/pins`（1）、`/placement/prefs`（2）、`/placement/preview`（1）、`/placement/{kind}`（1）
-- ファイル（29 件）: `backend/app/`（1）、`backend/app/addons/`（1）、`backend/app/placement/`（11）、`backend/app/work/`（14）、`frontend/src/api/`（1）、`frontend/src/features/settings/`（1）
+- ファイル（33 件）: `backend/app/`（1）、`backend/app/addons/`（1）、`backend/app/placement/`（11）、`backend/app/work/`（14）、`frontend/src/api/`（1）、`frontend/src/features/placement/`（4）、`frontend/src/features/settings/`（1）
 - 試験（backend 14 件）: `test_auto_spread.py`、`test_box_limits.py`、`test_home_work.py`、`test_lent_work.py`、`test_placement.py`、`test_placement_prefs.py`、`test_project_lab_far_runs.py`、`test_project_lab_run_box.py`、`test_wake_answers.py`、`test_wake_rules.py`、`test_work_box.py`、`test_work_cli.py`、`test_work_run.py`、`test_work_uses.py`
 - 資料: `docs/distributed-work.md`
 - ルートマップ（6 本）: `work-run`、`ui-placement`、`work-lend`、`work-box`、`llm-node-wake`、`mcp-work`

@@ -115,7 +115,7 @@ def _link_code(username: str, options: list[str]) -> None:
     print(f"番号: {window['code']}（{window['expires_in'] // 60} 分・1 回だけ）")
     print(f"使わせる物: {'・'.join([name for name, on in things.items() if on] + addons)}")
     if not things["shell"]:
-        print("端末と CLI（Claude Code・Codex・OpenCode）は、相手の画面から使えません。使わせるなら --with shell を付けるか、つないだ後に「設定 › 別の機械」で許してください")
+        print("端末と CLI（Claude Code・Codex・OpenCode）は、相手の画面から使えません。使わせるなら --with shell を付けるか、つないだ後に「設定 › まかせ方 › くわしく › 別の機械」で許してください")
 
 
 def main() -> None:

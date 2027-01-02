@@ -477,7 +477,7 @@ def test_a_woken_machine_is_used_even_before_its_model_is_loaded(busy_mac):
 # ---- 設定 ----
 
 def test_the_setting_is_one_value_and_survives_other_changes(mac, admin_client):
-    """評価: 設定 › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。"""
+    """評価: 設定 › まかせ方 › くわしく › 仕事の配り方の AI の行に「選んだ機械が使えないとき」が出て、変えられ、「混んだら分けるか」を変えても消えない。"""
     def llm():
         return next(k for k in admin_client.get("/api/v1/placement").json()["kinds"] if k["kind"] == "llm")
 

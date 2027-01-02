@@ -163,7 +163,7 @@ def store_root(key: bytes | None = None, *, write: bool = True) -> Path:
     write=False は、見るだけ（画面の様子）。書けるかの試し書きをしない。"""
     drive = _drive()
     if not drive:
-        raise BackupError("外付けのディスクを選んでいません（設定 › 別の機械 › 受け取った成果物の置き場）。内蔵へは作りません")
+        raise BackupError("外付けのディスクを選んでいません（設定 › まかせ方 › くわしく › 別の機械 › 受け取った成果物の置き場）。内蔵へは作りません")
     key = key or _key()
     root = Path(drive) / "AONEXIS" / "backups" / f"{settings()['store']}-{key_check(key)}"
     try:

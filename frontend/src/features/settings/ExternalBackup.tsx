@@ -106,7 +106,7 @@ export function ExternalBackup() {
             <input type="password" autoComplete="new-password" value={own} onChange={(e) => setOwn(e.target.value)}
               className="mt-1 block min-h-11 w-full max-w-md rounded-xl border border-zinc-300 bg-white px-3 text-sm text-zinc-900 dark:border-zinc-700 dark:bg-zinc-950 dark:text-zinc-100" />
           </label>
-          {!data.drive && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">外付けのディスクを選んでいません（設定 › 別の機械 › 受け取った成果物の置き場）。選ぶまで、写しは作りません。</p>}
+          {!data.drive && <p className="mt-2 text-xs text-amber-700 dark:text-amber-400">外付けのディスクを選んでいません（設定 › まかせ方 › くわしく › 別の機械 › 受け取った成果物の置き場）。選ぶまで、写しは作りません。</p>}
           <button onClick={start} disabled={working} className={`${button} mt-3 bg-accent-600 text-white hover:bg-accent-700`}>合言葉を決めて始める</button>
         </div>
       ) : (

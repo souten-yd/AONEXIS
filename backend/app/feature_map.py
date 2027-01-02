@@ -175,7 +175,7 @@ FEATURES: tuple[Feature, ...] = (
        code=[_B + "addons/**", _B + "addon_runtime/**", _B + "plugins/**", _F + "features/addons/**", _F + "pages/AddonHost.tsx", _F + "api/addon*.ts"],
        docs=["addon-*.md", "design-addon-platform-v2.md", "plugin-sdk.md", "PLAN-agent-production-tools.md"], addons=["media-forge", "sonic-forge", "tale-forge"]),
     _f("distributed-work", "仕事の配り方", "system", "仕事（LLM・Add-on・Nexarch のチーム・コマンド）をどの機械で動かすかと、コマンドの実行をほかの機械へ配る・並べる",
-       api=["/placement"], code=[_B + "placement/**", _B + "work/**", _B + "external_drive.py", _B + "addons/work_tools.py", _F + "api/placement.ts", _F + "features/settings/WorkPlacementSettings.tsx"],
+       api=["/placement"], code=[_B + "placement/**", _B + "work/**", _B + "external_drive.py", _B + "addons/work_tools.py", _F + "api/placement.ts", _F + "features/placement/**", _F + "features/settings/WorkPlacementSettings.tsx"],
        docs=["distributed-work.md"]),
     _f("one-desk", "ほかの機械を手元の画面で使う", "system", "ほかの機械のファイル・プロジェクト・会話・端末を、手元の画面でそのまま使う（相手の画面の API を、許可した道だけ通す）。機械の間でファイルとフォルダを写す",
        api=["/at"], code=[_B + "addons/desk.py", _B + "addons/desk_started.py", _B + "addons/desk_marks.py", _B + "http_body.py", _B + "addons/at.py", _B + "addons/desk_copy*.py", _B + "addons/desk_tree.py", _B + "addons/desk_grants.py", _B + "addons/screen.py", _B + "addons/machine_tools.py", _B + "files/tree.py", _F + "features/desk/**",

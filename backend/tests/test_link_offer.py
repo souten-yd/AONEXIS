@@ -356,6 +356,7 @@ def switch(desk, monkeypatch):
     monkeypatch.setattr(lent.host, "power", lambda action, immediate=False: (desk.done.append(action), (True, ""))[1], raising=False)
     only_in(monkeypatch, lent, "time", sleep=lambda _s: None)
     monkeypatch.setattr(node_status, "in_use", lambda: list(desk.using))
+    monkeypatch.setattr(node_status, "taken", lambda: [])          # 同じプロセスで先に流した試験の、残った仕事を見ない（見る試験は、自分で差し替える）
     return desk
 
 
