@@ -1,34 +1,31 @@
-/** 新しいホーム（ホームの作り直し 段 3・4・docs/design-home-redesign.md・見本 docs/ui-mock-home/）。
- *  データは useHomeSummary（要約 1 本）とメトリクスの WebSocket・グラフの種だけ。新しい取得は増やさない。
- *  段 4 で既定にした（旧い Dashboard.tsx と切り替えは消した。保存済みの newHome:false は読まず新しいホームで開く）。 */
-import { useEffect, useMemo, useRef, useState } from "react";
-import { filterAttention, selectRuntimes, useHomeApprovalsSync, useHomeSummary, type HomeSummary } from "../../api/homeSummary";
-import { useUxPrefs } from "../../stores/uxPrefs";
-import { ExpertSwitch } from "../../components/ExpertSwitch";
+/** ホーム（docs/design-home-three-machines.md・見本 docs/ui-mock-home-machines/）。
+ *  上から: ひとこと（待っている事）→ 盤（機械が列・作業が枝）→ 帯（AI・常駐・ニュース）。ここまでが、PC ではスクロールなしの 1 画面。
+ *  細かい計器（GPU とモデル・システム・流れ・動いているもの・次の一手）は、ふだんは出さず、機械を開いた時かエキスパートで下に出す。
+ *  データは要約 1 本（useHomeSummary）とメトリクスの WebSocket だけ。新しい取得は増やさない。 */
+import { useEffect, useRef, useState } from "react";
+import { useHomeApprovalsSync } from "../../api/homeSummary";
+import { ExpertSwitch, useExpert } from "../../components/ExpertSwitch";
 import { PageHeader } from "../../components/PageHeader";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { countRender } from "../../lib/debugFlags";
 import { useMetrics } from "../../stores";
 import { ActivityCard } from "./ActivityCard";
 import { AttentionCard } from "./AttentionCard";
+import { MobileBoard, PcBoard } from "./board/Board";
+import { Lead, useLead } from "./board/Lead";
+import { Strip } from "./board/Strip";
+import { useBoard, useMinute } from "./board/useBoard";
 import { FlowCard } from "./FlowCard";
 import { GpuCard } from "./GpuCard";
 import { NewsCard } from "./NewsCard";
 import { NextCard } from "./NextCard";
-import { StatusBand } from "./StatusBand";
 import { SystemCard } from "./SystemCard";
 import { usePauseWhenHidden } from "./useHomeLive";
 import "./home.css";
+import "./board/board.css";
 
-/** 時間帯（PC の盤の地の階調と、ひとことに使う）。開いたときに 1 回だけ決める */
-export function daypart(hour = new Date().getHours()): "morning" | "day" | "dusk" | "night" {
-  return hour >= 5 && hour < 10 ? "morning" : hour >= 10 && hour < 16 ? "day" : hour >= 16 && hour < 19 ? "dusk" : "night";
-}
-
-const selectStateFor = (showTests: boolean) => (s: HomeSummary) => {
-  if (!s.sections.attention && !s.sections.runtimes) return "loading";
-  if ((filterAttention(s.sections.attention, showTests)?.total ?? 0) > 0) return "attention";
-  return (selectRuntimes(s)?.endpoints ?? []).some((e) => e.busy > 0) ? "ok" : "idle";
-};
+/** PC の盤（機械が横の列）にする幅。それより狭い画面は、縦の枝。 */
+export const BOARD_QUERY = "(min-width: 1024px)";
 
 function LiveState() {
   const status = useMetrics((s) => s.status);
@@ -39,22 +36,36 @@ export default function NewHomePage() {
   useEffect(() => countRender("NewHomePage"));
   useHomeApprovalsSync();           // 殻の承認の 30 秒ごとの取り直しを、ホームを開いている間は要約の値で代える
   const root = useRef<HTMLDivElement>(null);
-  usePauseWhenHidden(root);         // 画面が隠れたら CSS の動きを全部止める（数字の rAF は Count が止める・取得は要約が止める）
-  const [part] = useState(() => daypart());
-  const showTests = useUxPrefs((s) => s.homeTestFailures);
-  const state = useHomeSummary(useMemo(() => selectStateFor(showTests), [showTests])).data ?? "loading";
+  usePauseWhenHidden(root);         // 画面が隠れたら CSS の動きを全部止める
+  const pc = useMediaQuery(BOARD_QUERY);
+  const narrow = useMediaQuery("(max-width: 359px)");
+  const expert = useExpert();
+  const now = useMinute();
+  const { board, standby, running } = useBoard(now);
+  const { lead, total, loaded } = useLead(board, running);
+  const [openId, setOpenId] = useState<string | null>(null);
+  const [listOpen, setListOpen] = useState(false);
+  const here = board.lanes.find((l) => l.machine.here)?.machine.id ?? null;
+  const showList = expert || (listOpen && total > 0);
+  const showHere = expert || (openId !== null && openId === here);
   return (
-    <div className="hm" ref={root} data-testid="new-home" data-daypart={part}>
+    <div className="hm" ref={root} data-testid="new-home">
       <PageHeader title="Home" className="mb-0" actions={<><LiveState /><ExpertSwitch /></>} />
-      <div className="hm-home" data-state={state === "loading" ? "idle" : state} data-testid="home-grid">
-        <StatusBand state={state as "attention" | "ok" | "idle" | "loading"} />
-        {/* 機械の今（GPU とシステム）は、PC では 1 枚の主役の盤にまとめる。それより狭い幅では包みは消え（display: contents）、前と同じ 2 枚のカード */}
-        <div className="hm-deck" data-testid="home-deck"><GpuCard /><SystemCard /></div>
-        <FlowCard />
-        <AttentionCard />
-        <NewsCard />
-        <ActivityCard />
-        <NextCard />
+      <div className="hb" data-view={pc ? "pc" : "mobile"} data-tone={lead.tone} data-machines={board.lanes.length} data-active={board.active ? "1" : "0"} data-testid="home-grid">
+        <Lead lead={lead} total={total} loaded={loaded} board={board} listOpen={listOpen} onToggleList={() => setListOpen((v) => !v)} />
+        {showList && <div className="hm-home hb-detail hb-list" data-state="attention" data-testid="home-attention-wrap"><AttentionCard /></div>}
+        {pc ? <PcBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} />
+          : <MobileBoard board={board} standby={standby} now={now} openId={openId} onOpen={setOpenId} narrow={narrow} />}
+        <Strip board={board} pc={pc} />
+        {(showHere || expert || !pc) && (
+          <div className="hm-home hb-detail" data-state="attention" data-testid="home-detail">
+            {showHere && <><GpuCard /><SystemCard /></>}
+            {expert && <FlowCard />}
+            {(!pc || expert) && <NewsCard />}
+            {expert && <ActivityCard />}
+            {expert && <NextCard />}
+          </div>
+        )}
       </div>
     </div>
   );

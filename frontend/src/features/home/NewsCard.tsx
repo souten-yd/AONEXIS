@@ -14,7 +14,7 @@ const TONES = ["var(--cd-accent)", "var(--cd-ram)", "var(--cd-ok)", "var(--cd-fa
 const toneOf = (key: string) => TONES[[...key].reduce((s, c) => s + c.charCodeAt(0), 0) % TONES.length];
 
 /** 見出し: 記事にすでに訳した題（title_ja）があればそれ、無ければ原題。訳したときは原題を title 属性に残す。 */
-function Headline({ item }: { item: NewsItem }) {
+export function Headline({ item }: { item: NewsItem }) {
   const ja = item.title_ja?.trim();
   if (!ja || ja === item.title) return <>{item.title}</>;
   return <span title={item.title} data-original={item.title}>{ja}</span>;

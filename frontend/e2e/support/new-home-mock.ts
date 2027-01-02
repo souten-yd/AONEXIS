@@ -18,7 +18,59 @@ export const snapshot = () => ({
 
 const LONG_TELOP = "とても長い 1 本目の見出しで、狭い画面では収まらず右から左へ流れていく必要がある文章です。さらにもう少しだけ長くして確実にはみ出させます。";
 
-export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean; longTelop?: boolean }
+export type BoardState = "busy" | "quiet" | "down" | "single";
+export interface SummaryOptions { attention?: unknown[]; idle?: boolean; news?: boolean; longTelop?: boolean; board?: BoardState; appsOk?: boolean }
+
+/** 盤の区画（machines・work）の作り物。忙しい（3 台・4 つに枝分かれ）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ。 */
+export function boardSections(state: BoardState) {
+  const now = Math.floor(Date.now() / 1000);
+  const ago = (m: number) => now - m * 60;
+  const gb = (u: number, t: number) => ({ used_mb: u * 1024, total_mb: t * 1024 });
+  const base = { reason: "", can_wake: false, gpu: null, cpu: null, memory: null, models: [], slots: { total: 0, busy: 0 }, uses: [], game: null, seen_at: ago(0), since: null };
+  const mac = { ...base, id: "local", name: "Mac mini", here: true, role: "command", kind: "mac", state: "working", gpu: { name: null, busy: 45, vram_used_mb: null, vram_total_mb: null, temp: null }, cpu: 30, memory: gb(38, 64),
+    models: [{ id: "gemma-4-26b", kind: "llm", runtime: "mlx", tps: 42 }], slots: { total: 4, busy: 2 }, uses: ["会話", "チームの作業"] };
+  const pc = { ...base, id: "pc", name: "推論 PC", here: false, role: "standby", kind: "linux", state: "working", gpu: { name: "GPU", busy: 85, vram_used_mb: 27 * 1024, vram_total_mb: 32 * 1024, temp: 71 }, cpu: 35, memory: gb(41, 128),
+    models: [{ id: "coder-32b", kind: "llm", runtime: "strata", tps: 31 }], slots: { total: 4, busy: 3 }, uses: ["チームの作業"] };
+  const game = { ...base, id: "game", name: "ゲーム PC", here: false, role: "gaming", kind: "linux", state: "working", gpu: { name: "GPU", busy: 70, vram_used_mb: 11 * 1024, vram_total_mb: 24 * 1024, temp: 64 }, cpu: 20, memory: gb(14, 32),
+    models: [{ id: "image-xl", kind: "image", runtime: null, tps: null }], slots: { total: 1, busy: 1 }, uses: ["画像の生成"] };
+  const part = (id: string, title: string, machine: string, start: number, end: number | null, extra = {}) => ({ id, title, status: end == null ? "running" : "done", machine, model: machine === "local" ? "gemma-4-26b" : "coder-32b",
+    branch: null, progress: null, started_at: ago(start), finished_at: end == null ? null : ago(end), to: `/teams?part=${id}`, ask: null, ...extra });
+  const standby = { active: "local", standby: "pc", copied_at: ago(190), state: "ok" };
+  if (state === "quiet") {
+    return { machines: { standby, items: [{ ...mac, state: "ready", gpu: { ...mac.gpu, busy: 5 }, memory: gb(22, 64), slots: { total: 4, busy: 0 }, uses: [] },
+      { ...pc, state: "asleep", reason: "02:14 から寝ています", can_wake: true, since: ago(400), gpu: null, memory: null, cpu: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
+      { ...game, state: "ready", gpu: { ...game.gpu, busy: 0, vram_used_mb: 1024 }, memory: gb(6, 32), models: [], slots: { total: 1, busy: 0 }, uses: [] }] },
+    work: { running: 0, waiting: 0, items: [
+      { ...part("w-week", "週報をまとめる", "local", 41, 12), kind: "team", to: "/teams?id=w-week", branch: { repo: "notes", name: "weekly", base: "main", changes: 3 }, parts: [part("q-a", "記録を集める", "pc", 38, 21), part("q-b", "下書きを書く", "local", 30, 15)] },
+      { ...part("w-chat", "旅行の計画を相談", "local", 200, 185), kind: "chat", to: "/assistant?c=1", parts: [] },
+      { ...part("w-img", "画像の生成　夕暮れの港", "game", 320, 300, { model: "image-xl" }), kind: "media", to: "/apps", parts: [] }] } };
+  }
+  if (state === "down") {
+    return { machines: { standby: { ...standby, state: "late" }, items: [{ ...mac, gpu: { ...mac.gpu, busy: 60 }, memory: gb(44, 64), slots: { total: 4, busy: 3 }, uses: ["会話", "コード"] },
+      { ...pc, state: "unreachable", reason: "電源と回線を確かめてください", seen_at: ago(14), gpu: null, memory: null, cpu: null, models: [], slots: { total: 0, busy: 0 }, uses: [] },
+      { ...game, state: "gaming", reason: "ゲームを優先しています", game: "ゲーム中", since: ago(130), gpu: { ...game.gpu, busy: 90, vram_used_mb: 19 * 1024, temp: 74 }, memory: gb(21, 32), models: [], slots: { total: 0, busy: 0 }, uses: [] }] },
+    work: { running: 2, waiting: 0, items: [
+      { ...part("w-fix", "設定画面の不具合を直す", "local", 12, null, { progress: { done: 0, total: 2, text: "" } }), kind: "code", to: "/code?id=w-fix", branch: { repo: "app", name: "fix/settings", base: "main", changes: 4 },
+        parts: [part("d-a", "原因を直す", "local", 10, null, { branch: { name: "fix/settings" }, progress: { done: 2, total: 5, text: "" } }), part("d-b", "手順を書き直す", "local", 6, null, { status: "queued", progress: { done: null, total: null, text: "順番待ち" } })] },
+      { ...part("w-chat", "献立を考える", "local", 4, null, { progress: { done: null, total: null, text: "返事を書いています" } }), kind: "chat", to: "/assistant?c=2", parts: [] }] } };
+  }
+  if (state === "single") {
+    return { machines: { standby: null, items: [{ ...mac, role: "node", gpu: { ...mac.gpu, busy: 75 }, memory: gb(47, 64), slots: { total: 4, busy: 3 } }] },
+    work: { running: 2, waiting: 0, items: [
+      { ...part("w-home", "家計の表を整える", "local", 14, null, { progress: { done: 0, total: 2, text: "" } }), kind: "team", to: "/teams?id=w-home", branch: { repo: "home", name: "tidy/budget", base: "main", changes: 2 },
+        parts: [part("s-1", "項目をそろえる", "local", 12, null, { branch: { name: "tidy/items" }, progress: { done: 4, total: 6, text: "" } }), part("s-2", "月ごとに集計する", "local", 8, null, { branch: { name: "tidy/monthly" }, progress: { done: 1, total: 4, text: "" } })] },
+      { ...part("w-chat", "読書の感想をまとめる", "local", 3, null, { progress: { done: null, total: null, text: "返事を書いています" } }), kind: "chat", to: "/assistant?c=3", parts: [] }] } };
+  }
+  return { machines: { standby, items: [mac, pc, game] },
+    work: { running: 3, waiting: 1, items: [
+      { ...part("w-team", "検索の作り直し", "pc", 18, null, { progress: { done: 1, total: 4, text: "" } }), kind: "team", to: "/teams?id=w-team", branch: { repo: "app", name: "feat/search", base: "main", changes: 12 }, parts: [
+        part("p-ui", "画面の部品を書く", "local", 16, null, { branch: { name: "feat/search-ui" }, progress: { done: 5, total: 8, text: "" } }),
+        part("p-test", "結合テストを流す", "game", 15, 2, { model: null }),
+        part("p-index", "索引の設計", "pc", 11, null, { status: "waiting", ask: "索引を作り直す範囲は？", branch: { name: "feat/search-index" } }),
+        part("p-api", "API を実装する", "pc", 7, null, { branch: { name: "feat/search-api" }, progress: { done: 3, total: 7, text: "" } })] },
+      { ...part("w-chat", "旅行の計画を相談", "local", 9, null, { progress: { done: null, total: null, text: "返事を書いています" } }), kind: "chat", to: "/assistant?c=1", parts: [] },
+      { ...part("w-img", "画像の生成　夕暮れの港", "game", 5, null, { model: "image-xl", progress: { done: 12, total: 30, text: "" } }), kind: "media", to: "/apps", parts: [] }] } };
+}
 
 export const attentionItems = [
   { key: "app:1", level: "error", title: "Noesis が失敗しています", message: "ログを確認してください", to: "/logs?app=1&stream=stderr", at: 3 },
@@ -36,7 +88,7 @@ export function summaryBody(opt: SummaryOptions = {}) {
     sections: {
       runtimes: { endpoints: [ep], failed: [], power: { enabled: true, today_yen: 12.3 }, last_local: null },
       apps: { total: 6, running: 5, failed: 1, items: ["Noesis", "MediaForge", "SonicForge", "Web 収集", "RDH", "SearXNG"].map((name, i) => ({
-        id: i + 1, name, application_type: "service", status: i === 0 ? "FAILED" : "RUNNING", web_port: null, url: null, started_at: iso(300 + i), listening_ports: [], icon_path: null, updated_at: 0 })) },
+        id: i + 1, name, application_type: "service", status: i === 0 && !opt.appsOk ? "FAILED" : "RUNNING", web_port: null, url: null, started_at: iso(300 + i), listening_ports: [], icon_path: null, updated_at: 0 })) },
       attention: { items: attention, total: attention.length },
       jobs: { running: 2, items: [
         { id: "j1", kind: "addon.agent_tool.mediaforge.image", title: "mediaforge: image", status: "running", error: "", created_at: now / 1000 - 90, progress: { completed: 5, total: 8 } },
@@ -54,6 +106,7 @@ export function summaryBody(opt: SummaryOptions = {}) {
           ...(i === 1 ? { title_ja: "オープンソースの推論エンジンが大型更新" } : {}) })) },
       addons: { revision: 1, items: [{ id: "mediaforge", name: "MediaForge", state: "healthy", pending: 0 }, { id: "sonicforge", name: "SonicForge", state: "degraded", pending: 0 }] },
       host: { boot_time: Math.floor(now / 1000 - 6 * 86400) },
+      ...(opt.board ? boardSections(opt.board) : {}),
     },
   };
 }

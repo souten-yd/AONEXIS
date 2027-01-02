@@ -1,0 +1,164 @@
+// 目的: ホームの盤（docs/design-home-three-machines.md）が、機械と作業の枝分かれを 1 画面で見せ、決まりを守ること。
+//   - 忙しい（3 台・4 つに枝分かれ・質問待ち 1 件）・静か（その日に終わった作業だけ）・1 台つながらない＋ゲーム中・1 台だけ ×
+//     1440×900・390×844・320×568 × 暗い・明るい: 横のはみ出し 0・PC はスクロールなし・機械と行と見出しが出る・押す所は 44px（スマホ）。
+//   - エキスパートの切: 細かい計器（GPU とモデル・システム・動いているもの・次の一手）は出ない。入: 出る。機械を押すと、その場で開く。
+//   - 要対応が 2 件以上なら、見出しのボタンで一覧が開く。1 件なら、ボタンがその行き先へ。
+//   - machines・work の区画が無い本体（古い版）でも、この機械 1 台の盤で崩れない。
+//   - 動き: 進行中は光と脈が動き、控えめ・画面が隠れた時は止まる。静かな時は動く物が無い。
+// 根拠: docs/design-home-three-machines.md、AGENTS.md「UI ルール」。要約は page.route の作り物（実体は home-summary-calls.spec.ts）。
+//   写真: SHOTS_DIR（または frontend/.shots-dir に書いた置き場）を指定すると、そこへ 6 枚撮る（コミットしない）。
+import { existsSync, readFileSync } from "node:fs";
+import { expect, test, type Page } from "@playwright/test";
+import { establishSession, hasSession } from "./support/session";
+import { mockNewHome, presetNewHome, type BoardState, type SummaryOptions } from "./support/new-home-mock";
+
+// 環境変数を渡せない流し方では、frontend/.shots-dir に置き場を書く（コミットしない）
+const SHOTS = process.env.SHOTS_DIR || (existsSync(".shots-dir") ? readFileSync(".shots-dir", "utf8").trim() : "");
+const open = async (page: Page, w: number, h: number, scheme: "light" | "dark", summary: SummaryOptions, o: Parameters<typeof presetNewHome>[1] = {}) => {
+  await page.setViewportSize({ width: w, height: h });
+  await page.emulateMedia({ colorScheme: scheme });
+  await presetNewHome(page, { theme: scheme, ...o });
+  const mock = await mockNewHome(page, { attention: [], appsOk: true, ...summary });
+  await page.goto("/");
+  await expect(page.getByTestId("home-board")).toBeVisible();
+  await expect(page.getByTestId("home-status-head")).not.toHaveText("読み込み中");
+  await page.waitForTimeout(500);
+  return mock;
+};
+const overflowX = (page: Page) => page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+const scrolls = (page: Page) => page.getByTestId("home-grid").evaluate((el) => { const m = el.closest("[data-shell-main]")!; return m.scrollHeight - m.clientHeight; });
+/** 動いている CSS アニメーション（盤の中） */
+const running = (page: Page) => page.evaluate(() => document.getAnimations().filter((a) => a.playState === "running" && (a.effect as KeyframeEffect | null)?.target?.closest?.("[data-testid=home-board]")).length);
+/** 押す所が 44px より小さい物（スマホ） */
+const small = (page: Page) => page.evaluate(() => [...document.querySelectorAll<HTMLElement>("[data-testid=home-grid] :is(a, button)")].filter((el) => {
+  const r = el.getBoundingClientRect();
+  return r.width > 0 && !el.closest(".hm-card") && (r.height < 43.5 || r.width < 43.5);
+}).map((el) => `${el.textContent?.trim().slice(0, 14)} ${Math.round(el.getBoundingClientRect().width)}x${Math.round(el.getBoundingClientRect().height)}`));
+
+const HEAD: Record<BoardState, string> = { busy: "質問が 1 件、待っています", quiet: "静かです", down: "推論 PC につながりません", single: "2 つの作業が進行中" };
+const TRACKS: Record<BoardState, number> = { busy: 7, quiet: 5, down: 4, single: 4 };
+const VIEWS = [[1440, 900], [390, 844], [320, 568]] as const;
+
+for (const state of ["busy", "quiet", "down", "single"] as const) for (const [w, h] of VIEWS) for (const scheme of ["dark", "light"] as const) {
+  test(`盤: ${state} ${w}x${h} ${scheme}`, async ({ page, context }) => {
+    test.skip(!hasSession(), "E2E credentials required");
+    await establishSession(page, context);
+    await open(page, w, h, scheme, { board: state }, { motion: "calm" });
+    expect(await overflowX(page), "横のはみ出し").toBeLessThanOrEqual(0);
+    await expect(page.getByTestId("home-status-head")).toHaveText(HEAD[state]);
+    await expect(page.getByTestId("home-track")).toHaveCount(TRACKS[state]);
+    for (const id of state === "single" ? ["local"] : ["local", "pc", "game"]) await expect(page.getByTestId(`home-machine-${id}`)).toBeVisible();
+    await expect(page.getByTestId("home-graph").locator("path").first()).toBeAttached();
+    for (const id of ["home-gpu", "home-system", "home-activity", "home-next", "home-attention"]) await expect(page.getByTestId(id), `エキスパート切では ${id} を出さない`).toHaveCount(0);
+    if (w >= 1024) {
+      expect(await scrolls(page), "PC はスクロールなし").toBeLessThanOrEqual(0);
+      // 仕事の無い機械の列は畳む
+      const folded = await page.locator(".hb-lane.fold").count();
+      expect(folded).toBe(state === "quiet" ? 1 : state === "down" ? 2 : 0);
+      await expect(page.getByTestId("home-news-brief")).toBeVisible();
+    } else {
+      expect(await small(page), "押す所は 44px").toEqual([]);
+      // 最初の画面に、ひとこと・機械・作業の先頭が入る
+      expect(await page.getByTestId("home-track").first().evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThan(h);
+      await expect(page.getByTestId("home-news")).toBeVisible();
+    }
+    if (state === "busy") await expect(page.getByTestId("home-status-btn")).toHaveAttribute("href", /part=p-index/);
+    if (state === "quiet") { await expect(page.getByTestId("home-status-btn")).toHaveText("作業を始める"); await expect(page.getByTestId("home-graph").locator(".hb-halo, .hb-comet")).toHaveCount(0); }
+    if (state === "single") await expect(page.getByTestId("home-traces")).toBeVisible();
+    await expect(page.getByTestId("home-ai").getByRole("link", { name: /早見表/ })).toHaveAttribute("href", "/settings/ai-map");
+    const shot = SHOTS && ({ "busy-1440-dark": "pc-1440-dark-busy", "busy-390-dark": "iphone-390-dark-busy", "quiet-1440-light": "pc-1440-light-quiet", "down-320-dark": "iphone-320-dark-down", "single-1440-dark": "pc-1440-dark-single" } as Record<string, string>)[`${state}-${w}-${scheme}`];
+    if (shot) await page.screenshot({ path: `${SHOTS}/${shot}.png`, fullPage: w < 1024 });
+  });
+}
+
+test("盤: 機械を押すとその場で開き、この機械は細かい計器（温度とファン・CPU・通信）も出る。寝ている機械は起こせる", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await open(page, 390, 844, "dark", { board: "quiet" }, { motion: "calm" });
+  await page.getByTestId("home-machine-pc").click();
+  const detail = page.getByTestId("home-machine-detail");
+  await expect(detail).toContainText("02:14 から寝ています");
+  await expect(detail.getByRole("button", { name: "起こす" })).toBeVisible();
+  expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  await page.getByTestId("home-machine-local").click();
+  await expect(detail).toContainText("62°C");
+  await expect(detail).toContainText("1480");
+  await expect(detail).toContainText("↓");
+  await expect(page.getByTestId("home-gpu")).toBeVisible();          // GPU とモデル・システムのカードは、この機械を開いた時だけ
+  await expect(page.getByTestId("home-system").getByTestId("capacity")).toContainText("52 / 128 GB");
+  expect(await small(page)).toEqual([]);
+  await page.getByTestId("home-machine-local").click();
+  await expect(detail).toHaveCount(0);
+  await expect(page.getByTestId("home-gpu")).toHaveCount(0);
+});
+
+test("盤: エキスパートでは細かい計器が下に出る（1440 と 390・横のはみ出し 0）", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of [[1440, 900], [390, 844]] as const) {
+    await open(page, w, h, "dark", { board: "busy" }, { motion: "calm", expert: true });
+    for (const id of ["home-attention", "home-gpu", "home-system", "home-activity", "home-next", "home-news"]) await expect(page.getByTestId(id)).toBeVisible();
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+    if (SHOTS && w === 1440) await page.screenshot({ path: `${SHOTS}/pc-1440-dark-busy-expert.png`, fullPage: true });
+  }
+});
+
+test("盤: 要対応が 2 件以上なら見出しから一覧が開き、1 件ならボタンがその行き先へ", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  const two = [{ key: "app:1", level: "error", title: "収集が失敗しています", message: "ログを確認してください", to: "/logs?app=1&stream=stderr", at: 3 }, { key: "approval:2", level: "attention", title: "変更の取り込み", message: "関門は合格", to: "/?approvals=1", at: 2 }];
+  const mock = await open(page, 1440, 900, "dark", { board: "busy", attention: two }, { motion: "calm" });
+  await expect(page.getByTestId("home-status-head")).toHaveText("2 件が待っています");
+  await expect(page.getByTestId("home-attention")).toHaveCount(0);
+  await page.getByTestId("home-status-btn").click();
+  await expect(page.getByTestId("home-attention")).toBeVisible();
+  await expect(page.getByTestId("home-notice-pos")).toHaveText("2");
+  await expect(page.getByTestId("home-attention").getByRole("link", { name: "確認" })).toBeVisible();
+  await page.getByTestId("home-status-btn").click();
+  await expect(page.getByTestId("home-attention")).toHaveCount(0);
+  mock.set({ board: "busy", attention: [two[1]], appsOk: true });
+  await page.waitForTimeout(2200); await page.evaluate(() => document.dispatchEvent(new Event("visibilitychange")));
+  await expect(page.getByTestId("home-status-head")).toHaveText("1 件が待っています");
+  await expect(page.getByTestId("home-status-ask")).toHaveText("変更の取り込み");
+  await expect(page.getByTestId("home-status-btn")).toHaveAttribute("href", "/?approvals=1");
+});
+
+test("盤: machines・work の区画が無い本体でも、この機械 1 台の盤になる（仕事は jobs から）・落ちたアプリは帯に出る", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  for (const [w, h] of [[1440, 900], [320, 568]] as const) {
+    await open(page, w, h, "light", { appsOk: false }, { motion: "calm" });
+    await expect(page.getByTestId("home-machine-local")).toBeVisible();
+    await expect(page.getByTestId("home-track")).toHaveCount(3);          // 実行中・順番待ち・直前に終わった物
+    await expect(page.getByTestId("home-app-failed")).toContainText("Noesis");
+    await expect(page.getByTestId("home-cloud-running")).toContainText("OpenRouter");
+    await expect(page.getByTestId("home-ai")).toContainText("qwen-4-32b");
+    expect(await overflowX(page)).toBeLessThanOrEqual(0);
+  }
+});
+
+test("盤の動き: 進行中は光と脈が動き、画面が隠れると止まり、控えめでは動かない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await open(page, 1440, 900, "dark", { board: "busy" }, { motion: "full" });
+  expect(await running(page)).toBeGreaterThan(0);
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => true }); document.dispatchEvent(new Event("visibilitychange")); });
+  await expect.poll(() => running(page)).toBe(0);
+  await page.evaluate(() => { Object.defineProperty(document, "hidden", { configurable: true, get: () => false }); document.dispatchEvent(new Event("visibilitychange")); });
+  await expect.poll(() => running(page)).toBeGreaterThan(0);
+  await open(page, 1440, 900, "dark", { board: "busy" }, { motion: "calm" });
+  expect(await running(page)).toBe(0);
+});
+
+test("盤の描き直し: 2 秒ごとの値では、枝の絵を作り直さない", async ({ page, context }) => {
+  test.skip(!hasSession(), "E2E credentials required");
+  await establishSession(page, context);
+  await open(page, 1440, 900, "dark", { board: "busy" }, { motion: "calm" });
+  await page.evaluate(() => {
+    const w = window as unknown as { __hb: number };
+    w.__hb = 0;
+    new MutationObserver((list) => { w.__hb += list.length; }).observe(document.querySelector("[data-testid=home-graph]")!.parentElement!.querySelector("svg.hb-graph")!, { childList: true, subtree: true, attributes: true });
+  });
+  await page.waitForTimeout(3000);          // メトリクスは 700ms ごとに届く
+  expect(await page.evaluate(() => (window as unknown as { __hb: number }).__hb)).toBe(0);
+});
